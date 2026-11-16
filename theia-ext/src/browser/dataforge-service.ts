@@ -65,6 +65,14 @@ export class DataforgeService {
     protected readonly logEmitter = new Emitter<LogEntry>();
     readonly onDidAppendLog: Event<LogEntry> = this.logEmitter.event;
 
+    protected readonly treeReloadEmitter = new Emitter<void>();
+    /** 工作页 header 的刷新按钮 → 文件浏览器重新读取目录树 */
+    readonly onDidRequestTreeReload: Event<void> = this.treeReloadEmitter.event;
+
+    reloadFileTree(): void {
+        this.treeReloadEmitter.fire();
+    }
+
     get selectedProject(): ProjectInfo | undefined {
         return this.currentProject;
     }
@@ -473,9 +481,16 @@ export class DataforgeService {
         name.className = 'df-workspace-header__name';
         const code = document.createElement('span');
         code.className = 'df-workspace-header__code';
+        const refresh = document.createElement('button');
+        refresh.type = 'button';
+        refresh.className = 'df-workspace-header__refresh';
+        refresh.title = '重新加载文件树';
+        refresh.textContent = '⟳';
+        refresh.addEventListener('click', () => this.reloadFileTree());
         header.appendChild(back);
         header.appendChild(name);
         header.appendChild(code);
+        header.appendChild(refresh);
 
         const host = document.createElement('div');
         host.className = 'df-page-host';

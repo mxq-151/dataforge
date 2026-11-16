@@ -147,6 +147,28 @@ html body {
   border-radius: 4px;
 }
 
+.df-workspace-header__refresh {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #9d9d9d;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.df-workspace-header__refresh:hover {
+  background: #333333;
+  border-color: #555555;
+  color: #ffffff;
+}
+
 /* 工作页激活时：主区整体下移 header 高度；编辑器分组再下移自己的 tab 条 */
 #theia-main-content-panel.df-workspace-active .lm-DockPanel-widget {
   top: var(--df-workspace-header-height, 30px) !important;
@@ -858,33 +880,6 @@ html body {
   font-size: 11px;
   color: #f48771;
   word-break: break-all;
-}
-
-.df-explorer__tree-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-bottom: 1px solid var(--df-border-soft);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--df-text);
-  flex-shrink: 0;
-  min-height: 32px;
-}
-
-.df-explorer__tree-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.df-explorer__tree-actions {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
 }
 
 .df-explorer__tree-scroll {

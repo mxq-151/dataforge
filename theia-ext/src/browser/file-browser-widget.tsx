@@ -35,6 +35,9 @@ export class FileBrowserWidget extends ReactWidget {
 
     protected project: ProjectInfo | undefined;
 
+    /** 工作页 header 刷新按钮触发的重新加载序号 */
+    protected reloadSeq = 0;
+
     constructor() {
         super();
         this.id = FileBrowserWidget.ID;
@@ -50,6 +53,10 @@ export class FileBrowserWidget extends ReactWidget {
     protected init(): void {
         this.toDispose.push(this.service.onDidChangeProject(project => {
             this.project = project;
+            this.update();
+        }));
+        this.toDispose.push(this.service.onDidRequestTreeReload(() => {
+            this.reloadSeq += 1;
             this.update();
         }));
         this.project = this.service.selectedProject;
@@ -110,11 +117,10 @@ export class FileBrowserWidget extends ReactWidget {
         return (
             <FileBrowserView
                 key={this.project.id}
-                rootLabel={this.project.name}
                 rootPath={TEST_PROJECT_ROOT}
+                reloadSeq={this.reloadSeq}
                 readDir={this.readDir}
                 onOpenFile={this.openFile}
-                onBack={() => this.service.showProjectList()}
             />
         );
     }

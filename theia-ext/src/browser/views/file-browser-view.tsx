@@ -1,5 +1,5 @@
 import * as React from '@theia/core/shared/react';
-import { IconArrowLeft, IconChevron, IconFile, IconFolder, IconFolderOpen, IconRefresh } from '../icons';
+import { IconChevron, IconFile, IconFolder, IconFolderOpen } from '../icons';
 
 export interface FsNode {
     name: string;
@@ -8,11 +8,11 @@ export interface FsNode {
 }
 
 export interface FileBrowserViewProps {
-    rootLabel: string;
     rootPath: string;
+    /** 外部（工作页 header 刷新按钮）触发的重新加载序号 */
+    reloadSeq?: number;
     readDir: (path: string) => Promise<FsNode[]>;
     onOpenFile: (path: string) => void;
-    onBack: () => void;
 }
 
 const EXT_COLOR: Record<string, string> = {
@@ -80,14 +80,13 @@ function TreeNode({ node, depth, expanded, loading, childrenOf, selected, onTogg
     );
 }
 
-export const FileBrowserView: React.FC<FileBrowserViewProps> = ({ rootLabel, rootPath, readDir, onOpenFile, onBack }) => {
+export const FileBrowserView: React.FC<FileBrowserViewProps> = ({ rootPath, reloadSeq, readDir, onOpenFile }) => {
     const [roots, setRoots] = React.useState<FsNode[]>([]);
     const [expanded, setExpanded] = React.useState<Set<string>>(() => new Set());
     const [loading, setLoading] = React.useState<Set<string>>(() => new Set());
     const [childrenOf, setChildrenOf] = React.useState<Map<string, FsNode[]>>(() => new Map());
     const [selected, setSelected] = React.useState<string | undefined>(undefined);
     const [error, setError] = React.useState<string | undefined>(undefined);
-    const [reloadKey, setReloadKey] = React.useState(0);
 
     React.useEffect(() => {
         let alive = true;
@@ -96,7 +95,7 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({ rootLabel, roo
             .then(nodes => { if (alive) { setRoots(nodes); } })
             .catch(err => { if (alive) { setError(String(err && err.message || err)); } });
         return () => { alive = false; };
-    }, [rootPath, reloadKey, readDir]);
+    }, [rootPath, reloadSeq, readDir]);
 
     const toggle = (path: string): void => {
         const next = new Set(expanded);
@@ -136,16 +135,6 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({ rootLabel, roo
         <div className='df-explorer'>
             <div className='df-explorer__body'>
                 <div className='df-explorer__tree'>
-                    <div className='df-explorer__tree-head' title={rootPath}>
-                        <button className='df-icon-btn df-icon-btn--back' title='返回项目列表' onClick={onBack}>
-                            <IconArrowLeft size={13} />
-                        </button>
-                        <span className='df-explorer__tree-name'>{rootLabel}</span>
-                        <div className='df-explorer__tree-actions'>
-                            <button className='df-icon-btn' title='重新加载' onClick={() => setReloadKey(k => k + 1)}><IconRefresh size={13} /></button>
-                            <span className='df-chip df-chip--muted'>{roots.length} items</span>
-                        </div>
-                    </div>
                     <div className='df-explorer__tree-scroll'>
                         {error && <div className='df-explorer__error'>{error}</div>}
                         {roots.map(node => (
