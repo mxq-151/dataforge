@@ -1,0 +1,40 @@
+{
+  "name": "@dataforge/dev-assistant",
+  "version": "0.1.0",
+  "description": "DataForge 开发助手 UI：项目列表、智能体对话、文件浏览器、执行结果",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "theia-extension"
+  ],
+  "files": [
+    "lib",
+    "src"
+  ],
+  "dependencies": {
+    "@theia/core": "1.77.0",
+    "@theia/editor": "1.77.0",
+    "@theia/filesystem": "1.77.0",
+    "crypto-js": "^4.2.0",
+    "lucide-react": "^1.34.0",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/crypto-js": "^4.2.2",
+    "rimraf": "^5.0.10",
+    "typescript": "~5.9.2"
+  },
+  "scripts": {
+    "clean": "rimraf lib",
+    "build": "tsc -b && mkdir -p lib/browser/style && cp src/browser/style/*.css lib/browser/style/ && rsync -a --include='*/' --include='*.css' --exclude='*' src/browser/dataforge/ lib/browser/dataforge/",
+    "watch": "tsc -b -w"
+  },
+  "theiaExtensions": [
+    {
+      "frontend": "lib/browser/dev-assistant-frontend-module"
+    }
+  ]
+}
