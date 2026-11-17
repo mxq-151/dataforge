@@ -403,7 +403,8 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
         file,
         content: body,
         projectCode,
-        projectRoot
+        projectRoot,
+        deployEnv
       });
       prepared.logs.forEach(line => onLog('INFO', line));
       if (prepared.errors.length > 0) {
@@ -424,7 +425,7 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
     } finally {
       setIsCompiling(false);
     }
-  }, [step, isCompiling, content, readFile, collectErrors, api, readJarBytes, buildNode, file, projectCode, projectRoot, onLog]);
+  }, [step, isCompiling, content, readFile, collectErrors, api, readJarBytes, buildNode, file, projectCode, projectRoot, deployEnv, onLog]);
 
   // ---------- 提交 ----------
   const handleSubmit = React.useCallback(async (): Promise<void> => {

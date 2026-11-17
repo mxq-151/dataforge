@@ -8,7 +8,10 @@
  * 与 DS 3.4.1 的约定（已用真实接口验证）：
  * - 资源上传：POST /resources（multipart：type=FILE, name, file, currentDir）
  * - 目录创建：POST /resources/directory（type=FILE, name=/项目/目录, currentDir=/base）
- * - mainJar：任务参数里的 `{ resourceName: "<baseDir>/<项目>/<目录>/<文件>.jar" }`
+ * - 资源目录：`{baseDir}/{项目编码}/{中段}/{环境}`，中段=「除去 groupId 的 Java/Scala 包名 /
+ *   python 包名 / sql 所在目录」（与工作流、任务名同一口径，见 name-rules.scheduleScopeOf），
+ *   同一份代码在测试/灰度/生产各存一份，互不覆盖
+ * - mainJar：任务参数里的 `{ resourceName: "<baseDir>/<项目编码>/<中段>/<环境>/<文件>.jar" }`
  *   （API 客户端会把字符串 mainJar 自动包装成 {resourceName}）
  * - appName（YARN / Spark 应用名）：与调度任务名完全一致
  *   （`{项目编码}_{中段}_{环境}_{类名}`，见 `name-rules.composeTaskName`）
@@ -53,14 +56,20 @@ export function buildUploadFileName(fileName: string, date: Date): string {
   return `${base}_${formatUploadStamp(date)}.jar`;
 }
 
-/** 资源中心内创建的目录：/项目编码/相对目录 */
-export function buildResourceDir(projectCode: string | undefined, dirPath: string): string {
-  return `/${[projectCode, dirPath].filter(Boolean).join('/')}`;
+/** 资源中心内创建的目录：/项目编码/中段/环境 */
+export function buildResourceDir(projectCode: string | undefined, scope: string, env: string): string {
+  return `/${[projectCode, scope, env].filter(Boolean).join('/')}`;
 }
 
-/** 回填到 mainJar 的完整资源路径 */
-export function buildResourceFullName(baseDir: string, projectCode: string | undefined, dirPath: string, uploadFileName: string): string {
-  return [baseDir.replace(/\/+$/, ''), projectCode, dirPath, uploadFileName].filter(Boolean).join('/');
+/** 回填到 mainJar 的完整资源路径：{baseDir}/项目编码/中段/环境/文件名 */
+export function buildResourceFullName(
+  baseDir: string,
+  projectCode: string | undefined,
+  scope: string,
+  env: string,
+  uploadFileName: string
+): string {
+  return [baseDir.replace(/\/+$/, ''), projectCode, scope, env, uploadFileName].filter(Boolean).join('/');
 }
 
 /** DS 任务参数里的程序类型枚举（SPARK / FLINK 共用同一组取值） */

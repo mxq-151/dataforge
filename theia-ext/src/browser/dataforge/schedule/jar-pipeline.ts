@@ -17,9 +17,10 @@ import {
   buildResourceDir,
   buildResourceFullName,
   buildUploadFileName,
-  dirPathOf,
   needsCompiledJar
 } from './jar-resource';
+import { dirNameOf, scheduleScopeOf } from './name-rules';
+import type { DeployEnv } from '../utils/deployEnv';
 
 export interface PreparedNode {
   node: DSWorkflowTaskNode;
@@ -49,7 +50,7 @@ export function jarCompilePlan(file: ScheduleFile, content: string): JarCompileP
 async function uploadJar(
   api: DolphinSchedulerApi,
   readJarBytes: JarReader,
-  input: { projectCode?: string; dirPath: string; jarPath: string; uploadFileName: string }
+  input: { projectCode?: string; scope: string; env: DeployEnv; jarPath: string; uploadFileName: string }
 ): Promise<{ path?: string; error?: string }> {
   let baseDir = '/';
   try {
@@ -61,16 +62,23 @@ async function uploadJar(
     // 保持默认根目录；真正上传失败会在下面返回
   }
 
-  const resourceDir = buildResourceDir(input.projectCode, input.dirPath);
-  try {
-    await api.resource.createDir({
-      type: 'FILE',
-      name: resourceDir,
-      currentDir: baseDir,
-      description: `Auto-created for project ${input.projectCode || ''}`
-    });
-  } catch {
-    // 目录已存在时 DS 会报错，忽略后继续上传
+  // 目录按层级逐个创建（项目编码 → 中段 → 环境）：DS 的 /resources/directory 只保证
+  // 在已存在的父目录下建一级，逐级创建可避免父目录缺失时整条路径建不出来。
+  const resourceDir = buildResourceDir(input.projectCode, input.scope, input.env);
+  const segments = resourceDir.split('/').filter(Boolean);
+  let parentDir = baseDir.replace(/\/+$/, '');
+  for (const segment of segments) {
+    try {
+      await api.resource.createDir({
+        type: 'FILE',
+        name: segment,
+        currentDir: parentDir || '/',
+        description: `Auto-created for project ${input.projectCode || ''}`
+      });
+    } catch {
+      // 目录已存在时 DS 会报错，忽略后继续下一级/上传
+    }
+    parentDir = `${parentDir}/${segment}`;
   }
 
   const bytes = await readJarBytes(input.jarPath);
@@ -81,12 +89,12 @@ async function uploadJar(
       type: 'FILE',
       name: input.uploadFileName,
       file,
-      currentDir: `${baseDir.replace(/\/+$/, '')}${resourceDir}`
+      currentDir: parentDir || '/'
     });
     if (res.code !== 0) {
       return { error: `资源上传失败：code=${res.code}，msg=${res.msg || '(空)'}` };
     }
-    return { path: buildResourceFullName(baseDir, input.projectCode, input.dirPath, input.uploadFileName) };
+    return { path: buildResourceFullName(baseDir, input.projectCode, input.scope, input.env, input.uploadFileName) };
   } catch (err) {
     return { error: `资源上传异常：${err instanceof Error ? err.message : String(err)}` };
   }
@@ -104,6 +112,8 @@ export async function prepareJarNode(options: {
   content: string;
   projectCode?: string;
   projectRoot: string;
+  /** 部署环境：参与资源中心目录（/项目编码/中段/环境） */
+  deployEnv: DeployEnv;
 }): Promise<PreparedNode> {
   const { api, readJarBytes, node, file, content } = options;
   if (!needsCompiledJar(node.taskType, file.name)) {
@@ -127,9 +137,15 @@ export async function prepareJarNode(options: {
   }
 
   const uploadName = buildUploadFileName(file.name, new Date());
+  // 资源目录与工作流/任务名同口径：{项目编码}/{包名去 groupId | sql 目录 | python 包}/{环境}
+  const scope = scheduleScopeOf({
+    dirPath: dirNameOf(file.relativePath),
+    packageName: plan.packageName || undefined
+  });
   const uploaded = await uploadJar(api, readJarBytes, {
     projectCode: options.projectCode,
-    dirPath: dirPathOf(file.path, options.projectRoot),
+    scope,
+    env: options.deployEnv,
     jarPath: compile.jarPath,
     uploadFileName: uploadName
   });

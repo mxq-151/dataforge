@@ -451,7 +451,8 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
           file,
           content: contents.get(file.path) ?? '',
           projectCode,
-          projectRoot
+          projectRoot,
+          deployEnv
         });
         prepared.logs.forEach(line => onLog('INFO', line));
         if (prepared.errors.length > 0) {
@@ -473,7 +474,7 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
         message: jarCount > 0 ? `校验通过：已编译并回填 ${jarCount} 个任务的主 Jar 包` : `校验通过：${nodes.length} 个任务节点参数完整`
       };
     },
-    [api, fileByTaskName, contents, projectCode, projectRoot, readJarBytes, onLog]
+    [api, fileByTaskName, contents, projectCode, projectRoot, deployEnv, readJarBytes, onLog]
   );
 
   // ---------- 保存：创建或更新调度工作流 ----------
