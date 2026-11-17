@@ -142,8 +142,13 @@ const detectFramework = async (entryPath: string | undefined, files: string[], c
  * 编译并打包。失败时 success=false：
  * - 依赖解析缺失项在 missing 中逐条列出
  * - Maven 的 [ERROR] 段原样放在 error 中
+ *
+ * onOutput 会实时收到阶段提示与 Maven 的 stdout/stderr，供界面展示编译过程。
  */
-export async function compileJavaScala(req: CompileRequest): Promise<CompileResult> {
+export async function compileJavaScala(
+    req: CompileRequest,
+    onOutput?: (chunk: string) => void
+): Promise<CompileResult> {
     const packageName = (req.packageName ?? extractPackageName(req.codeContent)).trim();
     const className = extractClassName(req.codeContent, req.codeType);
     const mainClass = packageName ? `${packageName}.${className}` : className;
@@ -159,8 +164,12 @@ export async function compileJavaScala(req: CompileRequest): Promise<CompileResu
         return empty('源代码为空，无法编译');
     }
 
+    onOutput?.(`[compile] 入口：${req.entryPath || req.fileName || mainClass}\n`);
+    onOutput?.(`[compile] 包名：${packageName || '(默认包)'} · 主类：${mainClass}\n`);
+
     let resolved: ResolvedSources;
     if (req.entryPath && sourceRoot) {
+        onOutput?.('[compile] 解析项目内源码依赖…\n');
         try {
             resolved = await resolveSourceClosure({
                 entryPath: req.entryPath,
@@ -170,6 +179,7 @@ export async function compileJavaScala(req: CompileRequest): Promise<CompileResu
             if (resolved.files.length === 0) {
                 resolved.files = [req.entryPath];
             }
+            onOutput?.(`[compile] 已收集 ${resolved.files.length} 个源文件，缺失 ${resolved.missing.length} 项\n`);
         } catch (err) {
             return empty(`依赖解析失败：${err instanceof Error ? err.message : String(err)}`);
         }
@@ -179,6 +189,7 @@ export async function compileJavaScala(req: CompileRequest): Promise<CompileResu
         await fsp.mkdir(path.dirname(fallback), { recursive: true });
         await fsp.writeFile(fallback, req.codeContent, 'utf8');
         resolved = { files: [fallback], resources: [], missing: [], wildcardPackages: [] };
+        onOutput?.('[compile] 未提供入口路径，按单文件编译\n');
     }
 
     const framework = req.framework ?? await detectFramework(req.entryPath, resolved.files, req.codeContent);
@@ -194,20 +205,23 @@ export async function compileJavaScala(req: CompileRequest): Promise<CompileResu
             mainClass,
             framework
         });
+        onOutput?.(`[compile] 已生成 Maven 工程（${framework ? `${framework} 依赖按 provided 引入` : '无框架依赖'}）\n\n`);
     } catch (err) {
         return empty(`准备 Maven 工程失败：${err instanceof Error ? err.message : String(err)}`, '', resolved.missing, resolved.files);
     }
 
-    const maven = await runMavenPackage(buildDir, artifactId, req.mavenHome);
+    const maven = await runMavenPackage(buildDir, artifactId, req.mavenHome, undefined, onOutput);
     const missingNote = resolved.missing.length > 0
         ? `\n依赖解析未找到（项目内）：\n${resolved.missing.map(item => `  - ${item}`).join('\n')}`
         : '';
     if (!maven.success) {
+        onOutput?.(`\n[compile] 编译失败：${maven.error}${missingNote}\n`);
         return {
             ...empty(`${maven.error}${missingNote}`, maven.output, resolved.missing, resolved.files),
             command: maven.output.split('\n')[0] ?? ''
         };
     }
+    onOutput?.(`\n[compile] 编译成功，产物：${maven.jarPath}\n`);
 
     return {
         success: true,

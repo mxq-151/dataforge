@@ -216,7 +216,13 @@ export interface MavenRunResult {
     jarPath: string;
 }
 
-export async function runMavenPackage(buildDir: string, artifactId: string, mavenHome?: string, timeoutMs = 300000): Promise<MavenRunResult> {
+export async function runMavenPackage(
+    buildDir: string,
+    artifactId: string,
+    mavenHome?: string,
+    timeoutMs = 300000,
+    onOutput?: (chunk: string) => void
+): Promise<MavenRunResult> {
     const found = resolveMavenBinary(mavenHome);
     const jarPath = path.join(buildDir, 'target', 'app.jar');
     if (found.error) {
@@ -229,6 +235,8 @@ export async function runMavenPackage(buildDir: string, artifactId: string, mave
     if (process.env.JAVA_HOME) {
         env.JAVA_HOME = process.env.JAVA_HOME;
     }
+    // 先把命令本身推给调用方，界面立刻有反馈，不用等 Maven 首行输出
+    onOutput?.(`$ ${command}\n`);
 
     const result = await new Promise<{ code: number | null; stdout: string; stderr: string; spawnError?: string }>(resolve => {
         const child = spawn(found.command, args, { cwd: buildDir, env });
@@ -237,8 +245,16 @@ export async function runMavenPackage(buildDir: string, artifactId: string, mave
         const timer = setTimeout(() => {
             child.kill('SIGKILL');
         }, timeoutMs);
-        child.stdout.on('data', chunk => { stdout += String(chunk); });
-        child.stderr.on('data', chunk => { stderr += String(chunk); });
+        child.stdout.on('data', chunk => {
+            const text = String(chunk);
+            stdout += text;
+            onOutput?.(text);
+        });
+        child.stderr.on('data', chunk => {
+            const text = String(chunk);
+            stderr += text;
+            onOutput?.(text);
+        });
         child.on('error', err => { clearTimeout(timer); resolve({ code: null, stdout, stderr, spawnError: err.message }); });
         child.on('close', code => { clearTimeout(timer); resolve({ code, stdout, stderr }); });
     });

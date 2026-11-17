@@ -18,6 +18,7 @@ import {
     SERVER_URL,
 } from './opencode-manager';
 import { CompileRequest, compileJavaScala } from './compile-service';
+import { streamCompile } from './compile-stream';
 
 export const AGENT_CONTROL_PORT = 4097;
 
@@ -100,6 +101,16 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     if (method === 'POST' && url.startsWith('/agent/stop')) {
         await stopOpencode();
         sendJson(res, 200, { ok: true });
+        return;
+    }
+    if (method === 'POST' && url.startsWith('/compile/java-scala/stream')) {
+        const body = await readJsonBody(req, MAX_COMPILE_BODY_BYTES) as unknown as CompileRequest;
+        if (!body || typeof body.codeContent !== 'string' || (body.codeType !== 'java' && body.codeType !== 'scala')) {
+            sendJson(res, 400, { ok: false, error: '缺少 codeContent 或 codeType（java/scala）' });
+            return;
+        }
+        // 边编译边推送输出（NDJSON），界面据此实时展示编译过程
+        await streamCompile(req, res, body);
         return;
     }
     if (method === 'POST' && url.startsWith('/compile/java-scala')) {
