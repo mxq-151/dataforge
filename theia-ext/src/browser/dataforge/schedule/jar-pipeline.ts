@@ -104,7 +104,6 @@ export async function prepareJarNode(options: {
   content: string;
   projectCode?: string;
   projectRoot: string;
-  workflowName: string;
 }): Promise<PreparedNode> {
   const { api, readJarBytes, node, file, content } = options;
   if (!needsCompiledJar(node.taskType, file.name)) {
@@ -144,10 +143,7 @@ export async function prepareJarNode(options: {
     ext: file.ext,
     mainClass: compile.mainClass
   });
-  params = applyAppName(params, {
-    projectCode: options.projectCode,
-    workflowName: options.workflowName,
-    taskName: node.name
-  });
+  // YARN 应用名 = 调度任务名（任务名已含 项目编码_中段_环境_类名）
+  params = applyAppName(params, node.name);
   return { node: { ...node, taskParams: params }, errors: [], logs };
 }

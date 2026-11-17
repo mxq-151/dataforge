@@ -23,7 +23,17 @@ let toastId = 0;
 const ERROR_TOAST_DURATION = 3500;
 const DEFAULT_DURATION = 2000;
 
-export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+/**
+ * 全局提示容器。
+ *
+ * `registerApiErrorHandler`：是否接管全局接口错误提示（默认接管）。挂在
+ * `showOverlay` 这类独立 React root 上的 Provider 必须传 false —— 否则它卸载时
+ * 会把主应用注册的处理器置空，后续接口错误就不再弹提示。
+ */
+export const ToastProvider: React.FC<{ children: React.ReactNode; registerApiErrorHandler?: boolean }> = ({
+  children,
+  registerApiErrorHandler = true
+}) => {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const timersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
@@ -42,9 +52,12 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   useEffect(() => {
+    if (!registerApiErrorHandler) {
+      return;
+    }
     setApiErrorHandler(msg => addToast(msg, 'error'));
     return () => setApiErrorHandler(null);
-  }, [addToast]);
+  }, [addToast, registerApiErrorHandler]);
 
   const removeToast = useCallback((id: number) => {
     const timer = timersRef.current.get(id);

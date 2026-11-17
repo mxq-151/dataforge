@@ -7,6 +7,9 @@
  */
 import { DSDataSource, DSWorkflowEdge, DSWorkflowGlobalParam, DSWorkflowTaskNode, ExecutionType } from '../types/dolphinscheduler';
 import { ScheduleFile, buildTaskNode, deriveSingleTaskName, sanitizeDsName, stripFileHeader } from './task-node';
+import { composeTaskName, dirNameOf, scheduleScopeOf } from './name-rules';
+import { packageOfSource } from '../services/projectLayout';
+import type { DeployEnv } from '../utils/deployEnv';
 import {
   ResolvedDependency,
   buildDependentTaskNode,
@@ -58,6 +61,8 @@ export interface BuildGraphOptions {
   workerGroup: string;
   environmentCode: number;
   description: string;
+  /** 部署环境：参与任务名 `{项目编码}_{中段}_{环境}_{类名}` 的环境段 */
+  deployEnv: DeployEnv;
   /** 当前调度项目名，用于判断 @依赖 是否指向同项目 */
   projectName?: string;
   /** 当前调度项目 code，用于判断 @依赖 是否指向同项目 */
@@ -85,11 +90,28 @@ export async function buildScheduleGraph(options: BuildGraphOptions): Promise<Sc
   const taskNameByPath = new Map<string, string>();
   const taskNameByRelativePath = new Map<string, string>();
   const nodeByKey = new Map<string, DSWorkflowTaskNode>();
+  /** 末段（类名 / sql 文件名）→ 节点：兼容代码头 @依赖 只写作业名的旧口径 */
+  const nodeByLeaf = new Map<string, DSWorkflowTaskNode>();
   const depsByTask = new Map<string, ReturnType<typeof parseDependencyHeader>>();
+
+  /** 任务命名的中段：Java/Scala 取 package（去 groupId），其余按 sql/python 目录 */
+  const scopeOf = (file: ScheduleFile, text: string): string =>
+    scheduleScopeOf({
+      dirPath: dirNameOf(file.relativePath),
+      packageName: file.ext === 'java' || file.ext === 'scala' ? packageOfSource(text) : undefined
+    });
 
   selectedFiles.forEach((file, index) => {
     const text = contents.get(file.path) ?? '';
-    const taskName = nextTaskName(deriveSingleTaskName(file), used);
+    const taskName = nextTaskName(
+      composeTaskName({
+        projectCode: options.projectCode === undefined || options.projectCode === null ? '' : String(options.projectCode),
+        scope: scopeOf(file, text),
+        env: options.deployEnv,
+        leaf: deriveSingleTaskName(file)
+      }),
+      used
+    );
     const node = buildTaskNode(file, text, index, {
       datasource: options.datasource,
       workerGroup: options.workerGroup || 'default',
@@ -103,6 +125,10 @@ export async function buildScheduleGraph(options: BuildGraphOptions): Promise<Sc
     taskNameByRelativePath.set(file.relativePath, taskName);
     if (!nodeByKey.has(depKey(taskName))) {
       nodeByKey.set(depKey(taskName), node);
+    }
+    const leafKey = depKey(deriveSingleTaskName(file));
+    if (!nodeByLeaf.has(leafKey)) {
+      nodeByLeaf.set(leafKey, node);
     }
     depsByTask.set(taskName, parseDependencyHeader(parseFileHeader(text)?.dependency));
   });
@@ -138,7 +164,9 @@ export async function buildScheduleGraph(options: BuildGraphOptions): Promise<Sc
         !dep.projectCode ||
         dep.projectCode.toLowerCase() === currentProjectName ||
         (!!currentProjectCode && dep.projectCode === currentProjectCode);
-      const source = sameProject ? nodeByKey.get(depKey(dep.taskName)) : undefined;
+      const source = sameProject
+        ? (nodeByKey.get(depKey(dep.taskName)) ?? nodeByLeaf.get(depKey(dep.taskName)))
+        : undefined;
       if (source && source.code !== node.code) {
         addEdge(source.code, node.code);
         resolvedLocal.push(dep.taskName);

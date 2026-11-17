@@ -1,4 +1,5 @@
 import { DSDataSource, DSTaskType, DSWorkflowEdge, DSWorkflowTaskNode, Priority, getDefaultTaskParams } from '../types/dolphinscheduler';
+import { leafNameOf } from './name-rules';
 
 /** 一个可提交的代码文件（服务端扫描结果） */
 export interface ScheduleFile {
@@ -69,37 +70,16 @@ export const detectSqlType = (sql: string): '0' | '1' => {
 
 export const formatSize = (size: number): string => (size >= 1024 ? `${(size / 1024).toFixed(1)} KB` : `${size} B`);
 
-const dirOf = (relativePath: string): string => {
-  const idx = relativePath.lastIndexOf('/');
-  return idx > 0 ? relativePath.slice(0, idx) : '';
-};
-
 const baseNameOf = (name: string): string => name.replace(/\.[^.]+$/, '');
 
-/** 单文件：工作流名取「项目内相对目录」（分隔符转下划线）；根目录文件退回文件名 */
-export function deriveSingleWorkflowName(file: ScheduleFile): string {
-  const dir = dirOf(file.relativePath).replace(/[/\\]/g, '_');
-  return sanitizeDsName(dir || baseNameOf(file.name));
-}
-
-/** 单文件：任务名取文件名（不含扩展名），对齐原项目 mapCodeFileToTask */
+/**
+ * 任务名的末段（类名 / sql 文件名，去扩展名）。
+ *
+ * 完整的调度任务名由 `name-rules.composeTaskName` 拼出（项目编码_中段_环境_本段），
+ * 这里只负责末段，供 `buildTaskNode` 在没有显式名字时兜底。
+ */
 export function deriveSingleTaskName(file: ScheduleFile): string {
-  return sanitizeDsName(baseNameOf(file.name));
-}
-
-/** 文件夹：工作流名取「右键文件夹相对项目根的路径」，根目录退回文件夹名 */
-export function deriveFolderWorkflowName(folderPath: string, projectRoot: string): string {
-  const folderName =
-    folderPath
-      .replace(/[/\\]+$/, '')
-      .split('/')
-      .pop() ?? '';
-  const root = projectRoot.replace(/[/\\]+$/, '');
-  if (root && folderPath.startsWith(`${root}/`)) {
-    const rel = folderPath.slice(root.length + 1).replace(/[/\\]/g, '_');
-    return sanitizeDsName(rel || folderName);
-  }
-  return sanitizeDsName(folderName || 'workflow');
+  return leafNameOf(baseNameOf(file.name));
 }
 
 export interface TaskNodeOptions {

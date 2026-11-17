@@ -4,14 +4,20 @@
  * 覆盖：
  * - schedule/gate.ts classifyScheduleFile：扩展名、目录闸门、java/scala 包名规则、
  *   spark-app / flink-app → SPARK / FLINK 的判定；
- * - schedule/task-node.ts deriveSingleWorkflowName / deriveSingleTaskName / deriveFolderWorkflowName；
+ * - schedule/name-rules.ts 工作流名 / 任务名（中段、环境段、末段）的拼接规则；
  * - schedule/lineage.ts 在 jar-resource.test.ts 之外未覆盖的边界（缺省 transport / namespace、
  *   非法 taskParams、空参数）。
  */
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import { SUPPORTED_EXT_REASON, classifyScheduleFile } from '../src/browser/dataforge/schedule/gate';
-import { deriveFolderWorkflowName, deriveSingleTaskName, deriveSingleWorkflowName } from '../src/browser/dataforge/schedule/task-node';
+import {
+  composeTaskName,
+  composeWorkflowBaseName,
+  dirNameOf,
+  leafNameOf,
+  scheduleScopeOf
+} from '../src/browser/dataforge/schedule/name-rules';
 import { applyLineageToOthers, buildOpenLineageArgs, extractLineageParams } from '../src/browser/dataforge/schedule/lineage';
 import { GATE_REASON, PACKAGE_RULE_HINT } from '../src/browser/dataforge/services/projectLayout';
 
@@ -119,56 +125,68 @@ describe('classifyScheduleFile：java / scala 框架与包名', () => {
   });
 });
 
-describe('deriveSingleWorkflowName / deriveSingleTaskName', () => {
-  const scheduleFile = (relativePath: string) => ({
-    path: `/repo/${relativePath}`,
-    relativePath,
-    name: relativePath.split('/').pop()!,
-    ext: relativePath.split('.').pop()!,
-    size: 1
+describe('名称中段：scheduleScopeOf', () => {
+  test('Java/Scala 取 package 去掉 groupId，子包用下划线连接', () => {
+    assert.equal(scheduleScopeOf({ packageName: 'com.dataforge.ods' }), 'ods');
+    assert.equal(scheduleScopeOf({ packageName: 'com.dataforge.ods.spark' }), 'ods_spark');
   });
 
-  test('工作流名取相对目录，目录分隔符转下划线', () => {
-    assert.equal(deriveSingleWorkflowName(scheduleFile('test_project/olist/code/ods/SimulateTest.scala')), 'test_project_olist_code_ods');
-    assert.equal(deriveSingleWorkflowName(scheduleFile('jobs/daily/a.py')), 'jobs_daily');
+  test('SQL 取 sqls/ 之后的目录，Python 取 python/ 之后的包', () => {
+    assert.equal(scheduleScopeOf({ dirPath: 'sqls/ods' }), 'ods');
+    assert.equal(scheduleScopeOf({ dirPath: 'sqls/ods/daily' }), 'ods_daily');
+    assert.equal(scheduleScopeOf({ dirPath: 'python/olist/ods' }), 'olist_ods');
   });
 
-  test('根目录文件退回文件名（不含扩展名）', () => {
-    assert.equal(deriveSingleWorkflowName(scheduleFile('A.py')), 'A');
-    assert.equal(deriveSingleWorkflowName(scheduleFile('my job.py')), 'my_job');
-    assert.equal(deriveSingleWorkflowName(scheduleFile('作业一.sql')), '作业一');
+  test('spark-app / flink-app 目录去掉 src/main/{java,scala} 与 groupId 目录段', () => {
+    assert.equal(scheduleScopeOf({ dirPath: 'spark-app/src/main/scala/com/dataforge/ods' }), 'ods');
+    assert.equal(scheduleScopeOf({ dirPath: 'flink-app/src/main/java/com/dataforge/dws/job' }), 'dws_job');
+    assert.equal(scheduleScopeOf({ dirPath: 'spark-app/src/main/scala/com/dataforge' }), '');
   });
 
-  test('任务名取文件名去扩展名并清洗非法字符', () => {
-    assert.equal(deriveSingleTaskName(scheduleFile('jobs/SimulateTest.scala')), 'SimulateTest');
-    assert.equal(deriveSingleTaskName(scheduleFile('jobs/my job.v2.py')), 'my_job');
-    assert.equal(deriveSingleTaskName(scheduleFile('jobs/noext')), 'noext');
-    assert.equal(deriveSingleTaskName(scheduleFile('jobs/作业一.py')), '作业一');
+  test('代码区之外的目录按项目相对目录连接，根目录为空', () => {
+    assert.equal(scheduleScopeOf({ dirPath: 'jobs' }), 'jobs');
+    assert.equal(scheduleScopeOf({ dirPath: 'a/b c' }), 'a_b_c');
+    assert.equal(scheduleScopeOf({ dirPath: '' }), '');
   });
 });
 
-describe('deriveFolderWorkflowName', () => {
-  test('文件夹在项目根下时取相对路径（下划线连接）', () => {
-    assert.equal(deriveFolderWorkflowName('/repo/proj/sqls/ods', '/repo/proj'), 'sqls_ods');
-    assert.equal(deriveFolderWorkflowName('/repo/proj/a/b/c', '/repo/proj'), 'a_b_c');
+describe('工作流名 / 任务名拼接', () => {
+  test('工作流名 = {项目编码}_{中段}，环境由调用方作为后缀拼上', () => {
+    assert.equal(composeWorkflowBaseName({ projectCode: 'olist', scope: 'ods' }), 'olist_ods');
+    assert.equal(composeWorkflowBaseName({ projectCode: 'olist', scope: 'ods_daily' }), 'olist_ods_daily');
+    assert.equal(composeWorkflowBaseName({ scope: 'ods' }), 'ods');
+    assert.equal(composeWorkflowBaseName({ projectCode: 'olist' }), 'olist');
   });
 
-  test('末尾多余分隔符被忽略', () => {
-    assert.equal(deriveFolderWorkflowName('/repo/proj/sqls/ods/', '/repo/proj/'), 'sqls_ods');
+  test('任务名 = {项目编码}_{中段}_{环境}_{类名|sql 文件名}', () => {
+    assert.equal(
+      composeTaskName({ projectCode: 'olist', scope: 'ods', env: 'test', leaf: 'OrderLoad' }),
+      'olist_ods_test_OrderLoad'
+    );
+    assert.equal(
+      composeTaskName({ projectCode: 'olist', scope: 'ods_daily', env: 'prod', leaf: 'ods_trade_order_load_d' }),
+      'olist_ods_daily_prod_ods_trade_order_load_d'
+    );
   });
 
-  test('文件夹即项目根时退回文件夹名', () => {
-    assert.equal(deriveFolderWorkflowName('/repo/proj', '/repo/proj'), 'proj');
+  test('缺项目编码时省略该段，不产生前导下划线', () => {
+    assert.equal(composeTaskName({ scope: 'ods', env: 'gray', leaf: 'OrderLoad' }), 'ods_gray_OrderLoad');
   });
 
-  test('不在指定项目根下时只取文件夹名', () => {
-    assert.equal(deriveFolderWorkflowName('/other/place/sqls', '/repo/proj'), 'sqls');
-    assert.equal(deriveFolderWorkflowName('/other/place/my jobs', '/repo/proj'), 'my_jobs');
+  test('各段单独清洗，不因末段点号被截断', () => {
+    assert.equal(composeTaskName({ projectCode: 'my proj', scope: 'ods.v2', env: 'test', leaf: 'my job' }), 'my_proj_ods_v2_test_my_job');
   });
 
-  test('根目录 / 空路径退回 workflow', () => {
-    assert.equal(deriveFolderWorkflowName('/', '/repo/proj'), 'workflow');
-    assert.equal(deriveFolderWorkflowName('', '/repo/proj'), 'workflow');
+  test('文件名取末段：去扩展名并清洗非法字符', () => {
+    assert.equal(leafNameOf('SimulateTest.scala'), 'SimulateTest');
+    assert.equal(leafNameOf('my job.v2.py'), 'my_job_v2');
+    assert.equal(leafNameOf('noext'), 'noext');
+    assert.equal(leafNameOf('作业一.sql'), '作业一');
+  });
+
+  test('目录部分：文件路径取所在目录，无目录返回空串', () => {
+    assert.equal(dirNameOf('sqls/ods/daily/a.sql'), 'sqls/ods/daily');
+    assert.equal(dirNameOf('A.py'), '');
   });
 });
 

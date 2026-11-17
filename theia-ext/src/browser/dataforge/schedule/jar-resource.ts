@@ -10,7 +10,8 @@
  * - 目录创建：POST /resources/directory（type=FILE, name=/项目/目录, currentDir=/base）
  * - mainJar：任务参数里的 `{ resourceName: "<baseDir>/<项目>/<目录>/<文件>.jar" }`
  *   （API 客户端会把字符串 mainJar 自动包装成 {resourceName}）
- * - appName：`{开发项目编码}.{最终工作流名}.{任务名}`
+ * - appName（YARN / Spark 应用名）：与调度任务名完全一致
+ *   （`{项目编码}_{中段}_{环境}_{类名}`，见 `name-rules.composeTaskName`）
  */
 
 /** 运行方式是「提交 jar」的 DS 任务类型；其余任务只提交脚本正文 */
@@ -107,10 +108,9 @@ export function applyJarParams(taskParams: unknown, input: { resourcePath: strin
   return JSON.stringify(params);
 }
 
-/** appName = {开发项目编码}.{最终工作流名}.{任务名}，与原项目保存前重建口径一致 */
-export function applyAppName(taskParams: unknown, input: { projectCode?: string; workflowName: string; taskName: string }): string {
+/** YARN / Spark 应用名 = 调度任务名（两者保持一致，便于从 YARN 反查调度任务） */
+export function applyAppName(taskParams: unknown, taskName: string): string {
   const params = parseTaskParams(taskParams);
-  const prefix = [input.projectCode, input.workflowName, input.taskName].filter(Boolean).join('.');
-  params.appName = prefix;
+  params.appName = taskName;
   return JSON.stringify(params);
 }

@@ -42,6 +42,7 @@ const datasource: DSDataSource = {
   other: {}
 };
 
+/** 默认测试环境 test：任务名里的环境段由它决定 */
 const graphOptions = (files: ScheduleFile[], contents: Map<string, string>) => ({
   selectedFiles: files,
   contents,
@@ -49,6 +50,7 @@ const graphOptions = (files: ScheduleFile[], contents: Map<string, string>) => (
   workerGroup: 'default',
   environmentCode: -1,
   description: '测试工作流',
+  deployEnv: 'test' as const,
   codeBase: 1000
 });
 
@@ -63,9 +65,10 @@ describe('任务节点与本地依赖', () => {
     const graph = await buildScheduleGraph(graphOptions([a, b], contents));
 
     assert.equal(graph.nodes.length, 2);
+    // 任务名 = {项目编码}_{中段}_{环境}_{类名}；此处无项目编码，中段取代码区外目录 jobs
     assert.deepEqual(
       graph.nodes.map(node => node.name),
-      ['a', 'b']
+      ['jobs_test_a', 'jobs_test_b']
     );
     assert.equal(graph.edges.length, 1);
     assert.equal(graph.edges[0].sourceCode, graph.nodes[0].code);
@@ -75,20 +78,34 @@ describe('任务节点与本地依赖', () => {
     assert.equal(graph.cycle, null);
   });
 
-  test('同名文件自动去重为 name、name_2', async () => {
-    const f1 = file('x/job.py');
-    const f2 = file('y/job.py');
+  test('同一目录下末段同名的文件自动去重为 name、name_2', async () => {
+    const f1 = file('jobs/job.py');
+    const f2 = file('jobs/job.sql', 'SQL', 'sql');
     const contents = new Map([
       [f1.path, header('无') + 'print(1)'],
-      [f2.path, header('无') + 'print(2)']
+      [f2.path, 'select 1']
     ]);
     const graph = await buildScheduleGraph(graphOptions([f1, f2], contents));
     assert.deepEqual(
       graph.nodes.map(node => node.name),
-      ['job', 'job_2']
+      ['jobs_test_job', 'jobs_test_job_2']
     );
-    assert.equal(graph.taskNameByPath.get(f2.path), 'job_2');
-    assert.equal(graph.taskNameByRelativePath.get('y/job.py'), 'job_2');
+    assert.equal(graph.taskNameByPath.get(f2.path), 'jobs_test_job_2');
+    assert.equal(graph.taskNameByRelativePath.get('jobs/job.sql'), 'jobs_test_job_2');
+  });
+
+  test('任务名 = {项目编码}_{中段}_{环境}_{类名}（Java 取包名去 groupId，SQL 取所在目录）', async () => {
+    const java = file('spark-app/src/main/scala/com/dataforge/ods/OrderLoad.scala', 'SPARK', 'scala');
+    const sql = file('sqls/ods/daily/ods_trade_order_load_d.sql', 'SQL', 'sql');
+    const contents = new Map([
+      [java.path, 'package com.dataforge.ods\nobject OrderLoad {}\n'],
+      [sql.path, 'select 1']
+    ]);
+    const graph = await buildScheduleGraph({ ...graphOptions([java, sql], contents), projectCode: 'olist' });
+    assert.deepEqual(
+      graph.nodes.map(node => node.name),
+      ['olist_ods_test_OrderLoad', 'olist_ods_daily_test_ods_trade_order_load_d']
+    );
   });
 
   test('同文件夹内缺失的依赖进入未解析清单', async () => {
@@ -111,7 +128,7 @@ describe('任务节点与本地依赖', () => {
     const graph = await buildScheduleGraph(graphOptions([a, b], contents));
     assert.equal(graph.edges.length, 2);
     assert.ok(graph.cycle && graph.cycle.length >= 2);
-    assert.deepEqual(new Set(graph.cycle), new Set(['a', 'b']));
+    assert.deepEqual(new Set(graph.cycle), new Set(['jobs_test_a', 'jobs_test_b']));
   });
 
   test('有依赖时按依赖分层：前置节点 x 小于后继节点 x', async () => {
@@ -148,7 +165,7 @@ describe('跨项目依赖（DEPENDENT 节点）', () => {
     assert.equal(graph.nodes.length, 2);
     const depNode = graph.nodes.find(node => node.taskType === 'DEPENDENT');
     assert.ok(depNode);
-    assert.equal(depNode!.name, '前置依赖_a');
+    assert.equal(depNode!.name, '前置依赖_1_jobs_test_a');
     assert.equal(graph.edges.length, 1);
     assert.equal(graph.edges[0].sourceCode, depNode!.code);
     assert.equal(graph.edges[0].targetCode, graph.nodes[0].code);

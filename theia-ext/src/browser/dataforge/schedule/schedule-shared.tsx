@@ -15,9 +15,7 @@ import {
   stripFileHeader,
   detectSqlType,
   formatSize,
-  deriveSingleWorkflowName,
   deriveSingleTaskName,
-  deriveFolderWorkflowName,
   TaskNodeOptions,
   buildTaskNode,
   chainEdges
@@ -29,15 +27,24 @@ export {
   stripFileHeader,
   detectSqlType,
   formatSize,
-  deriveSingleWorkflowName,
   deriveSingleTaskName,
-  deriveFolderWorkflowName,
   TaskNodeOptions,
   buildTaskNode,
   chainEdges
 } from './task-node';
 
-/** 部署环境：作为工作流名称后缀，不同环境互不影响（对齐原项目 DeployEnvRadio） */
+export {
+  composeTaskName,
+  composeWorkflowBaseName,
+  dirNameOf,
+  leafNameOf,
+  scheduleScopeOf
+} from './name-rules';
+
+/**
+ * 部署环境：既作为工作流名称后缀（`{项目编码}_{中段}_{环境}`），也是任务名称的环境段
+ * （`{项目编码}_{中段}_{环境}_{类名}`），不同环境互不影响。
+ */
 export type DeployEnv = 'prod' | 'gray' | 'test';
 
 export const DEFAULT_DEPLOY_ENV: DeployEnv = 'test';
@@ -231,7 +238,7 @@ export const Field: React.FC<{ label: string; required?: boolean; hint?: React.R
   </div>
 );
 
-/** 环境单选（生产 / 灰度 / 测试），作为工作流名称后缀；disabledValues 用于角色准入置灰 */
+/** 环境单选（生产 / 灰度 / 测试），同时参与工作流名后缀与任务名环境段；disabledValues 用于角色准入置灰 */
 export const EnvRadio: React.FC<{
   value: DeployEnv;
   onChange: (env: DeployEnv) => void;

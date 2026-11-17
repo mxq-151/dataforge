@@ -86,9 +86,10 @@ interface TaskConfigModalProps {
   /** 只读查看任务详情时，在弹窗顶部展示「查看运行日志」入口（仅工作流实例详情传入） */
   onViewLog?: () => void;
   /**
-   * 「应用名称」自动生成上下文（`{project}.{workflow}.{task}`，见 utils/appName.ts）。
-   * 仅提交入口（单文件 / 文件夹提交调度）传入 —— 此时应用名称只读、恒等于
-   * 「项目.工作流.任务」；调度管理里编辑已有工作流不传，保持历史值可编辑。
+   * 「应用名称」自动生成上下文（见 utils/appName.ts）。
+   * 仅由提交入口（单文件 / 文件夹提交调度）派生场景传入 —— 此时应用名称只读、
+   * 恒等于当前「任务名称」（YARN 应用名 = 调度任务名）；
+   * 调度管理里编辑已有工作流不传，保持历史值可编辑。
    * 任务名取当前表单里的「任务名称」（改名时应用名称实时跟随）。
    */
   appNameContext?: { project: string; workflow: string };
@@ -143,14 +144,12 @@ export default function TaskConfigModal({
   }, []);
 
   /**
-   * 自动生成的应用名称（`{project}.{workflow}.{task}`）。
+   * 自动生成的应用名称（= 任务名，YARN 应用名与调度任务名一致）。
    * 传了 appNameContext 才生成：任务名用**表单里的任务名称**，改名时应用名称跟着变。
    * 该值只对带「应用名称」项的任务类型有意义（SPARK / FLINK / MR）。
    */
   const autoAppName =
-    appNameContext && taskTypeHasAppName(form.taskType)
-      ? buildTaskAppName({ project: appNameContext.project, workflow: appNameContext.workflow, task: form.name })
-      : undefined;
+    appNameContext && taskTypeHasAppName(form.taskType) ? buildTaskAppName({ task: form.name }) : undefined;
 
   // 应用名称是派生值：参数对象里同步写一份，保证「不打开该字段直接保存」时提交的也是同一个值
   React.useEffect(() => {

@@ -11,8 +11,8 @@ export interface TaskFormProps<T> {
   workflowDefinitions?: { code: number; name: string }[];
   api?: DolphinSchedulerApi;
   /**
-   * 「应用名称」的自动值（`{project}.{workflow}.{task}`，见 utils/appName.ts）。
-   * 传入时该字段渲染为**只读**并展示此值（提交入口传，保证与工作流基本信息一致）；
+   * 「应用名称」的自动值（= 调度任务名，见 utils/appName.ts）。
+   * 传入时该字段渲染为**只读**并展示此值（提交入口传，YARN 应用名与调度任务名一致）；
    * 不传时保持可编辑（调度管理里编辑已有工作流，允许沿用历史手工值）。
    */
   appName?: string;
@@ -40,7 +40,7 @@ export function AppNameField({
       <div className="tc-field">
         <label>应用名称</label>
         <input type="text" value={autoValue} readOnly disabled title={autoValue} data-testid="task-app-name" />
-        <div className="tc-help-text">由「项目.工作流.任务」自动生成，与工作流基本信息保持一致</div>
+        <div className="tc-help-text">与调度任务名一致（YARN 应用名 = 任务名）</div>
       </div>
     );
   }

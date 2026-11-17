@@ -73,6 +73,8 @@ export class ScheduleSubmitService {
             projectRoot={projectRoot}
             projectName={project?.name}
             projectCode={project?.code}
+            canSubmitSchedule={allowSchedule}
+            canSubmitProd={allowProd}
             readFile={path => this.readFile(path)}
             readJarBytes={path => this.readJarBytes(path)}
             openlineageTransportUrl={(config as { openlineageTransportUrl?: string }).openlineageTransportUrl}

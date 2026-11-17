@@ -187,20 +187,16 @@ describe('节点参数回填', () => {
     assert.equal(params.rawScript, 'x');
   });
 
-  test('appName = 开发项目编码.最终工作流名.任务名', () => {
-    const json = applyAppName(JSON.stringify({ mainJar: '/x.jar' }), {
-      projectCode: 'test_project',
-      workflowName: 'olist_code_ods_test',
-      taskName: 'SimulateTest'
-    });
-    assert.equal(JSON.parse(json).appName, 'test_project.olist_code_ods_test.SimulateTest');
+  test('appName 与调度任务名完全一致（YARN 应用名 = 任务名）', () => {
+    const json = applyAppName(JSON.stringify({ mainJar: '/x.jar' }), 'olist_ods_test_SimulateTest');
+    assert.equal(JSON.parse(json).appName, 'olist_ods_test_SimulateTest');
   });
 
   test('非法 taskParams 字符串回退为空对象后仍能回填', () => {
     assert.deepEqual(parseTaskParams('not-json'), {});
     assert.deepEqual(parseTaskParams(null), {});
-    const parsed = JSON.parse(applyAppName('not-json', { workflowName: 'w', taskName: 't' }));
-    assert.equal(parsed.appName, 'w.t');
+    const parsed = JSON.parse(applyAppName('not-json', 'olist_ods_test_t'));
+    assert.equal(parsed.appName, 'olist_ods_test_t');
   });
 });
 
@@ -270,9 +266,10 @@ const dsApiStub = (calls: { dirs: string[]; uploads: Array<{ name: string; curre
     }
   }) as unknown as DolphinSchedulerApi;
 
-const node = (taskType: ScheduleFile['taskType']) => ({
+/** 节点桩：任务名用新口径（{项目编码}_{中段}_{环境}_{类名}），appName 应与之完全一致 */
+const node = (taskType: ScheduleFile['taskType'], name = 'olist_ods_test_Job') => ({
   code: 1,
-  name: 'Job',
+  name,
   taskType,
   taskParams: JSON.stringify({ rawScript: 'x' })
 });
@@ -288,8 +285,7 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
       node: untouched as never,
       file: file('sqls/ods/job.sql', 'SQL', 'sql'),
       content: 'select 1',
-      projectRoot: '/repo',
-      workflowName: 'wf'
+      projectRoot: '/repo'
     });
     assert.equal(result.node, untouched);
     assert.deepEqual(result.logs, []);
@@ -306,8 +302,7 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
       node: untouched as never,
       file: file('spark-app/src/main/resources/job.sql', 'SPARK', 'sql'),
       content: 'select 1',
-      projectRoot: '/repo',
-      workflowName: 'wf'
+      projectRoot: '/repo'
     });
     assert.equal(result.node, untouched);
     assert.deepEqual(result.errors, []);
@@ -324,8 +319,7 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
       file: target,
       content: 'package com.dataforge.ods\nobject Job {}',
       projectCode: 'olist',
-      projectRoot: '/repo',
-      workflowName: 'spark_wf_test'
+      projectRoot: '/repo'
     });
 
     assert.deepEqual(result.errors, []);
@@ -343,7 +337,7 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
     assert.match(params.mainJar, new RegExp(`^/base/olist/${dir}/Job_\\d{14}\\.jar$`));
     assert.equal(params.mainClass, 'com.dataforge.ods.Job');
     assert.equal(params.programType, 'SCALA');
-    assert.equal(params.appName, 'olist.spark_wf_test.Job');
+    assert.equal(params.appName, 'olist_ods_test_Job');
     assert.ok(result.logs.some(line => line.includes('JAR 已上传：/base/olist/')));
   });
 
@@ -358,8 +352,7 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
       file: target,
       content: 'package com.dataforge.dwd;\npublic class Job {}',
       projectCode: 'olist',
-      projectRoot: '/repo',
-      workflowName: 'flink_wf_test'
+      projectRoot: '/repo'
     });
 
     assert.deepEqual(result.errors, []);
@@ -367,7 +360,7 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
     assert.equal(seenCompileRequests[0].framework, 'flink');
     const params = JSON.parse(result.node.taskParams);
     assert.equal(params.programType, 'JAVA');
-    assert.equal(params.appName, 'olist.flink_wf_test.Job');
+    assert.equal(params.appName, 'olist_ods_test_Job');
     assert.match(params.mainJar, /^\/base\/olist\/flink-app\/src\/main\/java\/com\/dataforge\/dwd\/Job_\d{14}\.jar$/);
   });
 });
