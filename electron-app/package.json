@@ -26,7 +26,7 @@
   },
   "scripts": {
     "clean": "theia clean",
-    "build": "theia build --mode development",
+    "build": "node language-plugins/build.mjs && theia build --mode development",
     "start": "theia start --root-dir \"$HOME/.dataforge\" --plugins=local-dir:./plugins",
     "download:plugins": "theia download:plugins",
     "watch": "theia build --watch --mode development"
@@ -58,7 +58,21 @@
           "files.associations": {
             "*.java": "java",
             "*.scala": "scala"
-          }
+          },
+          "java.import.maven.enabled": true,
+          "java.configuration.updateBuildConfiguration": "automatic",
+          "java.import.exclusions": [
+            "**/node_modules/**",
+            "**/.metadata/**",
+            "**/archetype-resources/**",
+            "**/META-INF/maven/**",
+            "**/target/**",
+            "**/warehouse/*",
+            "!**/warehouse/*/spark-app",
+            "!**/warehouse/*/spark-app/**",
+            "!**/warehouse/*/flink-app",
+            "!**/warehouse/*/flink-app/**"
+          ]
         }
       }
     }

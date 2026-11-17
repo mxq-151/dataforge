@@ -24,7 +24,7 @@
     "clean": "theia clean",
     "build": "theia build --mode development",
     "start": "theia start --port ${DATAFORGE_PORT:-3100}",
-    "start:test-theia": "PATH=\"$HOME/.local/node22/bin:$PATH\" theia start --root-dir /Users/mxq/.dataforge/test_theia --port ${DATAFORGE_PORT:-3100} --plugins=local-dir:./plugins",
+    "start:local": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" theia start --root-dir \"$HOME/.dataforge\" --port ${DATAFORGE_PORT:-3100} --plugins=local-dir:./plugins",
     "download:plugins": "theia download:plugins",
     "watch": "theia build --watch --mode development"
   },

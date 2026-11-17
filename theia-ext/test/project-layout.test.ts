@@ -286,7 +286,7 @@ describe('脚手架（内存文件系统）', () => {
         assert.ok(!/shade|assembly/i.test(spark));
 
         const flink = buildAppPom({ code: 'olist' }, 'flink');
-        assert.match(flink, /<artifactId>flink-streaming-java_2\.12<\/artifactId>[\s\S]*?<scope>provided<\/scope>/);
+        assert.match(flink, /<artifactId>flink-streaming-java<\/artifactId>[\s\S]*?<scope>provided<\/scope>/);
         assert.ok(!/shade|assembly/i.test(flink));
     });
 });

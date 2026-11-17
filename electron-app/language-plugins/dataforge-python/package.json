@@ -1,0 +1,21 @@
+{
+  "name": "dataforge-python",
+  "displayName": "DataForge Python (pyright)",
+  "description": "按 DataForge 项目根启动 pyright，为 python/olist/<分层> 提供 hover/补全/定义跳转",
+  "publisher": "dataforge",
+  "version": "0.1.0",
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:python"
+  ],
+  "main": "./extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "contributes": {}
+}

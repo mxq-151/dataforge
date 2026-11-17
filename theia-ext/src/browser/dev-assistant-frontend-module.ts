@@ -29,6 +29,7 @@ import { SIDE_ENTRIES } from './widget-ids';
 import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-service';
 import { EditorActionsService } from './dataforge/editor/editor-actions-service';
 import { EditorContextMenuContribution } from './dataforge/editor/editor-context-menu-contribution';
+import { LanguageSupportContribution } from './dataforge/services/language-support';
 
 import './style/dataforge.css';
 
@@ -177,6 +178,10 @@ export default new ContainerModule(bind => {
     // 补齐 Monaco basic-languages（xml/js/html/sql/python）的语法着色
     bind(BasicLanguagesContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(BasicLanguagesContribution);
+
+    // 启动/切换项目后触发 JDT.LS 重新导入 spark-app / flink-app 两个独立 Maven 工程
+    bind(LanguageSupportContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(LanguageSupportContribution);
 
     // JSON 用 VS Code 官方 TextMate 语法着色
     bind(JsonGrammarContribution).toSelf().inSingletonScope();

@@ -52,13 +52,13 @@ export function buildPomXml(options: PomOptions): string {
     } else if (options.framework === 'flink') {
         deps.push(`        <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-streaming-java_2.12</artifactId>
+            <artifactId>flink-streaming-java</artifactId>
             <version>${FLINK_VERSION}</version>
             <scope>provided</scope>
         </dependency>`);
         deps.push(`        <dependency>
             <groupId>org.apache.flink</groupId>
-            <artifactId>flink-clients_2.12</artifactId>
+            <artifactId>flink-clients</artifactId>
             <version>${FLINK_VERSION}</version>
             <scope>provided</scope>
         </dependency>`);

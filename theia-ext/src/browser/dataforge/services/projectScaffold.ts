@@ -87,13 +87,13 @@ export function buildAppPom(project: ProjectLike, framework: 'spark' | 'flink'):
     </dependency>`
         : `    <dependency>
       <groupId>org.apache.flink</groupId>
-      <artifactId>flink-streaming-java_2.12</artifactId>
+      <artifactId>flink-streaming-java</artifactId>
       <version>1.18.1</version>
       <scope>provided</scope>
     </dependency>
     <dependency>
       <groupId>org.apache.flink</groupId>
-      <artifactId>flink-clients_2.12</artifactId>
+      <artifactId>flink-clients</artifactId>
       <version>1.18.1</version>
       <scope>provided</scope>
     </dependency>`;

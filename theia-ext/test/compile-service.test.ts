@@ -148,8 +148,8 @@ describe('pom 生成（薄 jar 语义）', () => {
 
     test('flink-app 使用 Flink provided 依赖，同样不打进 jar', () => {
         const pom = buildPomXml({ artifactId: 'demo', mainClass: 'com.dataforge.ods.Main', codeType: 'java', framework: 'flink' });
-        assert.match(pom, /<artifactId>flink-streaming-java_2\.12<\/artifactId>[\s\S]*?<scope>provided<\/scope>/);
-        assert.match(pom, /<artifactId>flink-clients_2\.12<\/artifactId>[\s\S]*?<scope>provided<\/scope>/);
+        assert.match(pom, /<artifactId>flink-streaming-java<\/artifactId>[\s\S]*?<scope>provided<\/scope>/);
+        assert.match(pom, /<artifactId>flink-clients<\/artifactId>[\s\S]*?<scope>provided<\/scope>/);
         assert.ok(!pom.includes('spark-core'), 'Flink 工程不应引入 Spark 依赖');
         assert.ok(!/shade|assembly/i.test(pom), '不应出现 shade/assembly');
     });
