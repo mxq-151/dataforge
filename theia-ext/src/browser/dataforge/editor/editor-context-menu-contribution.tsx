@@ -5,6 +5,7 @@ import { EditorManager } from '@theia/editor/lib/browser/editor-manager';
 import { EditorWidget } from '@theia/editor/lib/browser/editor-widget';
 import { showOverlay } from '../components/overlay';
 import { EditorActionsService, languageOfPath } from './editor-actions-service';
+import { CompileActionsService, isCompilableSource } from '../compile/compile-actions-service';
 
 interface MenuEntry {
     label?: string;
@@ -67,6 +68,9 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
     @inject(EditorActionsService)
     protected readonly actions: EditorActionsService;
 
+    @inject(CompileActionsService)
+    protected readonly compile: CompileActionsService;
+
     onStart(): void {
         document.addEventListener('contextmenu', this.onContextMenu, true);
     }
@@ -90,6 +94,7 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
 
     protected entries(widget: EditorWidget, language: string): MenuEntry[] {
         const runAction = (actionId: string): (() => void) => () => this.trigger(widget, actionId);
+        const path = widget.editor.uri.path.toString();
         const isCode = language === 'sql' || language === 'python' || language === 'java' || language === 'scala';
         const entries: MenuEntry[] = [
             { label: '撤销', shortcut: '⌘Z', run: runAction('undo') },
@@ -112,6 +117,11 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
                 label: '运行程序',
                 disabled: language !== 'sql' && language !== 'python',
                 run: () => void this.actions.runProgram()
+            });
+            entries.push({
+                label: '编译程序',
+                disabled: !isCompilableSource(path),
+                run: () => void this.compile.compile(path)
             });
             entries.push({ label: '配置参数', run: () => void this.actions.openConfigParams() });
             entries.push({ label: '提交调度', run: () => void this.actions.submitSchedule() });

@@ -28,6 +28,7 @@ import { PlaceholderWidget } from './placeholder-widget';
 import { SIDE_ENTRIES } from './widget-ids';
 import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-service';
 import { EditorActionsService } from './dataforge/editor/editor-actions-service';
+import { CompileActionsService } from './dataforge/compile/compile-actions-service';
 import { EditorContextMenuContribution } from './dataforge/editor/editor-context-menu-contribution';
 import { LanguageSupportContribution } from './dataforge/services/language-support';
 
@@ -37,8 +38,9 @@ export default new ContainerModule(bind => {
     bind(DataforgeService).toSelf().inSingletonScope();
     bind(ScheduleSubmitService).toSelf().inSingletonScope();
     bind(EditorActionsService).toSelf().inSingletonScope();
+    bind(CompileActionsService).toSelf().inSingletonScope();
 
-    // 编辑器右键菜单：自绘中文菜单 + 运行程序 / 配置参数 / 提交调度
+    // 编辑器右键菜单：自绘中文菜单 + 运行程序 / 编译程序 / 配置参数 / 提交调度
     bind(EditorContextMenuContribution).toSelf().inSingletonScope();
     bind(FrontendApplicationContribution).toService(EditorContextMenuContribution);
 

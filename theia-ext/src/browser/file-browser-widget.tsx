@@ -28,6 +28,8 @@ import {
     uniqueDest
 } from './dataforge/explorer/file-operations';
 import { createFileOpsAdapter } from './dataforge/explorer/file-service-adapter';
+import { createPackage as createPackageOp, SourceLanguage } from './dataforge/explorer/package-creation';
+import { CompileActionsService } from './dataforge/compile/compile-actions-service';
 import { ProjectInfo } from './mock-data';
 import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-service';
 
@@ -78,6 +80,9 @@ export class FileBrowserWidget extends ReactWidget {
 
     @inject(ScheduleSubmitService)
     protected readonly scheduleService: ScheduleSubmitService;
+
+    @inject(CompileActionsService)
+    protected readonly compileService: CompileActionsService;
 
     @inject(MessageService)
     protected readonly messages: MessageService;
@@ -269,12 +274,31 @@ export class FileBrowserWidget extends ReactWidget {
         const result = await createEntryOp(this.ops(), { root: this.root(), parentDir, name, kind });
         if (result.ok && result.path) {
             this.log('INFO', `[explorer] 已创建${kind === 'file' ? '文件' : '文件夹'} ${result.path}`);
-            if (kind === 'file') {
-                void this.editorManager.open(URI.fromFilePath(result.path), { mode: 'activate' });
-            }
+            // 新建后在文件浏览器中定位（树里展开并选中），不抢占编辑器标签
         }
         return result;
     }
+
+    /** 右键 → 新建 Java / Scala 包：按源码根 + 当前包前缀解析出目标目录 */
+    protected async createPackage(parentDir: string, language: SourceLanguage, packageName: string): Promise<FileOpResult> {
+        const result = await createPackageOp(this.ops(), {
+            rootPath: this.root() ?? '',
+            anchorDir: parentDir,
+            language,
+            input: packageName
+        });
+        if (result.ok) {
+            this.log('INFO', `[explorer] ${result.message ?? `已创建包 ${result.packageName}`}（${result.path}）`);
+        } else {
+            this.log('WARN', `[explorer] 新建包失败：${result.error ?? '未知原因'}`);
+        }
+        return result;
+    }
+
+    /** 右键 → 编译程序：与编辑器右键菜单走同一份编译动作 */
+    protected compileFile = (node: FsNode): void => {
+        void this.compileService.compile(node.path);
+    };
 
     protected async renameEntry(path: string, newName: string): Promise<FileOpResult> {
         const dirty = this.dirtyUnder([path]);
@@ -520,7 +544,9 @@ export class FileBrowserWidget extends ReactWidget {
                 onOpenFile={this.openFile}
                 onOpenDir={this.openDir}
                 onSubmitSchedule={this.submitSchedule}
+                onCompile={this.compileFile}
                 onCreateEntry={(parentDir, name, kind) => this.createEntry(parentDir, name, kind)}
+                onCreatePackage={(parentDir, language, name) => this.createPackage(parentDir, language, name)}
                 onRenameEntry={(path, newName) => this.renameEntry(path, newName)}
                 onDeleteEntries={paths => this.deleteEntries(paths)}
                 onMoveEntries={(paths, targetDir) => this.moveEntries(paths, targetDir)}

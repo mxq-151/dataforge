@@ -11,13 +11,17 @@ interface PromptDialogProps {
     initialValue?: string;
     confirmText?: string;
     placeholder?: string;
+    /** 自定义校验；缺省按文件/文件夹名规则校验（包名等场景可覆盖） */
+    validate?: (value: string) => string | undefined;
+    /** 输入时的实时提示（例如包名对应的目标目录） */
+    renderHint?: (value: string) => React.ReactNode;
     onConfirm: (value: string) => Promise<FileOpResult>;
     onCancel: () => void;
 }
 
-/** 新建文件 / 新建文件夹 / 重命名共用的输入弹窗 */
+/** 新建文件 / 新建文件夹 / 新建包 / 重命名共用的输入弹窗 */
 export const PromptDialog: React.FC<PromptDialogProps> = ({
-    title, label, initialValue = '', confirmText = '确定', placeholder, onConfirm, onCancel
+    title, label, initialValue = '', confirmText = '确定', placeholder, validate, renderHint, onConfirm, onCancel
 }) => {
     const [value, setValue] = React.useState(initialValue);
     const [error, setError] = React.useState<string | undefined>(undefined);
@@ -33,7 +37,7 @@ export const PromptDialog: React.FC<PromptDialogProps> = ({
     }, []);
 
     const submit = async (): Promise<void> => {
-        const invalid = validateEntryName(value);
+        const invalid = validate ? validate(value) : validateEntryName(value);
         if (invalid) {
             setError(invalid);
             return;
@@ -76,6 +80,7 @@ export const PromptDialog: React.FC<PromptDialogProps> = ({
                         }}
                         disabled={busy}
                     />
+                    {renderHint && value.trim() && <div className='df-fs-dialog__hint'>{renderHint(value.trim())}</div>}
                     {error && <div className='df-form__error'>{error}</div>}
                 </div>
                 <div className='df-modal__footer'>

@@ -1157,6 +1157,8 @@ body.df-macos-titlebar #df-titlebar {
   position: fixed;
   z-index: 10000;
   min-width: 168px;
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
   padding: 4px 0;
   background: #252526;
   border: 1px solid #454545;
@@ -1552,6 +1554,17 @@ body.df-macos-titlebar #df-titlebar {
 .df-tree__label {
   overflow: hidden;
   text-overflow: ellipsis;
+  /* 单子目录链拼接后label变长，需要允许在 flex 行内收缩并省略 */
+  min-width: 0;
+}
+
+/* 单子目录链：路径分隔符弱化，各段仍是正常文字色 */
+.df-tree__label-sep {
+  color: #7a7a7a;
+}
+
+.df-tree__row--selected .df-tree__label-sep {
+  color: #bcd7ee;
 }
 
 .df-tree__size {
@@ -1957,6 +1970,19 @@ body.df-macos-titlebar #df-titlebar {
   line-height: 1.7;
   color: var(--df-text-strong);
   word-break: break-all;
+}
+
+/* 新建包等输入框下方的实时提示：包名 + 落盘目录 */
+.df-fs-dialog__hint {
+  margin-top: 8px;
+  color: #b0b0b0;
+  font-size: 12px;
+  line-height: 1.8;
+  word-break: break-all;
+}
+
+.df-fs-dialog__hint-error {
+  color: #f48771;
 }
 
 .df-fs-dialog__warning {
