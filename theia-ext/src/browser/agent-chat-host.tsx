@@ -4,7 +4,6 @@ import { OpencodeClientProvider, useOpencodeClient } from './dataforge/hooks/ope
 import AIPanel from './dataforge/components/ai/AIPanel';
 import { useAuth } from './dataforge/contexts/AuthContext';
 import {
-    DEFAULT_AGENT_CWD,
     ensureOpencodeStarted,
     readAgentConfig,
 } from './dataforge/services/opencodeLifecycle';
@@ -13,6 +12,8 @@ import type { LogEntry, ProjectInfo } from './mock-data';
 
 export interface AgentChatHostProps {
     project: ProjectInfo;
+    /** 文件浏览器当前工作目录（开发助手 cwd 跟随它变化） */
+    workspaceRoot: string;
     onLog: (entry: LogEntry) => void;
     onOpenFile?: (path: string) => void;
 }
@@ -32,10 +33,25 @@ function nowTime(): string {
  * 先用应用内 LLM 配置确保 sidecar 就绪（失败时显示后端返回的真实原因，不回落模拟数据），
  * 再挂上 opencode 的 Provider 栈渲染原项目的 AIPanel（会话/流式/工具/权限均走真实后端）。
  */
-export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, onLog, onOpenFile }) => {
+export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workspaceRoot, onLog, onOpenFile }) => {
     const [phase, setPhase] = React.useState<Phase>({ kind: 'starting' });
     const [attempt, setAttempt] = React.useState(0);
     const { user } = useAuth();
+
+    // 目录切换时给出明确说明：旧会话已在旧目录结束，新消息在新目录建会话
+    const previousRoot = React.useRef(workspaceRoot);
+    React.useEffect(() => {
+        if (previousRoot.current === workspaceRoot) {
+            return;
+        }
+        const from = previousRoot.current;
+        previousRoot.current = workspaceRoot;
+        onLog({
+            time: nowTime(),
+            level: 'WARN',
+            text: `[agent] 工作目录已切换：${from} → ${workspaceRoot}；旧目录会话已结束，新消息将在新目录创建会话`
+        });
+    }, [workspaceRoot, onLog]);
 
     React.useEffect(() => {
         let alive = true;
@@ -51,7 +67,7 @@ export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, onLog, on
                 onLog({
                     time: nowTime(),
                     level: 'OK',
-                    text: `[agent] opencode 就绪：${status.url} · model=${status.model ?? '(服务端默认)'} · cwd=${status.cwd ?? DEFAULT_AGENT_CWD}`
+                    text: `[agent] opencode 就绪：${status.url} · model=${status.model ?? '(服务端默认)'} · cwd=${workspaceRoot}`
                 });
             })
             .catch(error => {
@@ -105,7 +121,7 @@ export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, onLog, on
                 username={user?.username}
                 moduleId='dev-assistant'
                 projectId={project.code}
-                directory={DEFAULT_AGENT_CWD}
+                directory={workspaceRoot}
             >
                 <AgentPanelBridge
                     config={phase.config}

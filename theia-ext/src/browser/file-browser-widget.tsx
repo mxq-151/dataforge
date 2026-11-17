@@ -11,9 +11,9 @@ import { DataforgeService } from './dataforge-service';
 import { FILE_BROWSER_WIDGET_ID } from './widget-ids';
 import { FileBrowserView, FsNode } from './views/file-browser-view';
 import { ProjectInfo } from './mock-data';
-
-/** 真实工程根目录（演示统一指向 test_theia） */
-export const TEST_PROJECT_ROOT = '/Users/mxq/.dataforge/test_theia';
+import { getPlatformDefaultWorkspace } from './dataforge/utils/workspacePath';
+import { isUnderDataforgeRoot } from './dataforge/utils/projectWorkspace';
+import { exists as fsExists } from './dataforge/bridge/fs';
 
 /** 文件浏览器：展示真实文件系统目录树，点击文件用 Theia 编辑器打开 */
 @injectable()
@@ -59,9 +59,45 @@ export class FileBrowserWidget extends ReactWidget {
             this.reloadSeq += 1;
             this.update();
         }));
+        this.toDispose.push(this.service.onDidChangeWorkspaceRoot(() => this.update()));
         this.project = this.service.selectedProject;
         this.update();
     }
+
+    /**
+     * 文件浏览器内切换工作目录：仅接受 ~/.dataforge 下已存在的目录。
+     * 成功时写入 DataforgeService，开发助手随之在新目录建立会话；返回错误文案（成功为 undefined）。
+     */
+    protected changeRoot = async (input: string): Promise<string | undefined> => {
+        const base = await getPlatformDefaultWorkspace();
+        let target = input.trim();
+        if (target === '~') {
+            target = base;
+        } else if (target.startsWith('~/')) {
+            target = `${base}${target.slice(1)}`;
+        }
+        target = target.replace(/[\\/]+$/, '');
+        if (!target) {
+            return '请输入目录路径';
+        }
+        if (!isUnderDataforgeRoot(target, base)) {
+            return `目录必须位于 ${base} 下`;
+        }
+        // FileService.resolve 对不存在路径可能返回空 stat，这里以 fs 桥的 exists 为准
+        if (!(await fsExists(target))) {
+            return '目录不存在';
+        }
+        try {
+            const stat = await this.fileService.resolve(new URI(`file://${target}`));
+            if (!stat.isDirectory) {
+                return '目标不是目录';
+            }
+        } catch {
+            return '目录不存在';
+        }
+        this.service.setWorkspaceRoot(target);
+        return undefined;
+    };
 
     /** 通过 Theia FileService 读取真实目录 */
     protected readDir = async (path: string): Promise<FsNode[]> => {
@@ -114,13 +150,19 @@ export class FileBrowserWidget extends ReactWidget {
         if (!this.project) {
             return <div className='df-placeholder'><div className='df-placeholder__desc'>尚未选择项目</div></div>;
         }
+        const rootPath = this.service.workspaceRoot;
+        if (!rootPath) {
+            return <div className='df-placeholder'><div className='df-placeholder__desc'>正在准备项目目录…</div></div>;
+        }
         return (
             <FileBrowserView
-                key={this.project.id}
-                rootPath={TEST_PROJECT_ROOT}
+                key={`${this.project.id}::${rootPath}`}
+                rootPath={rootPath}
+                defaultRoot={this.service.projectWorkspaceRoot ?? rootPath}
                 reloadSeq={this.reloadSeq}
                 readDir={this.readDir}
                 onOpenFile={this.openFile}
+                onChangeRoot={this.changeRoot}
             />
         );
     }

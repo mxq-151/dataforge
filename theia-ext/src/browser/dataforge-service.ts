@@ -17,6 +17,10 @@ import { Emitter, Event } from '@theia/core/lib/common/event';
 import { LogEntry, ProjectInfo } from './mock-data';
 import { CHAT_WIDGET_ID, FILE_BROWSER_WIDGET_ID, OUTPUT_WIDGET_ID, PROJECT_LIST_WIDGET_ID } from './widget-ids';
 import { TAB_TRACE_ENABLED, shellSnapshot, trace } from './dataforge-tab-trace';
+import { readAgentConfig } from './dataforge/services/opencodeLifecycle';
+import { buildProjectWorkspaceRoot } from './dataforge/utils/projectWorkspace';
+import { ensureProjectLayout } from './dataforge/services/projectScaffold';
+import { getApiHost } from './dataforge/api';
 
 /** 旧版本会把模块 screen 直接放进主区 dock；启动时清理这些遗留 widget */
 const LEGACY_MODULE_SCREEN_IDS = [
@@ -76,6 +80,71 @@ export class DataforgeService {
     protected readonly treeReloadEmitter = new Emitter<void>();
     /** 工作页 header 的刷新按钮 → 文件浏览器重新读取目录树 */
     readonly onDidRequestTreeReload: Event<void> = this.treeReloadEmitter.event;
+
+    /** 当前项目工作区根目录（文件浏览器根 + 开发助手 cwd） */
+    protected workspaceRootValue: string | undefined;
+    /** 项目默认根目录（用于「恢复默认」，不随手动切换变化） */
+    protected projectWorkspaceRootValue: string | undefined;
+    protected readonly workspaceRootEmitter = new Emitter<string | undefined>();
+    readonly onDidChangeWorkspaceRoot: Event<string | undefined> = this.workspaceRootEmitter.event;
+    /** latest-wins：连续切项目时只允许最后一次解析结果落盘/广播 */
+    protected workspaceResolveToken = 0;
+
+    get workspaceRoot(): string | undefined {
+        return this.workspaceRootValue;
+    }
+
+    get projectWorkspaceRoot(): string | undefined {
+        return this.projectWorkspaceRootValue;
+    }
+
+    /** 手动切换工作目录（文件浏览器内切换）；不负责校验，调用方先确认目录存在 */
+    setWorkspaceRoot(root: string | undefined): void {
+        if (root === this.workspaceRootValue) {
+            return;
+        }
+        this.workspaceRootValue = root;
+        this.workspaceRootEmitter.fire(root);
+    }
+
+    /**
+     * 解析项目根目录并补齐目录结构。
+     * 字段来源：backendHost=getApiHost()，仓库地址=设置页 gitRepoUrl/gitRepoDirName，
+     * projectCode=项目列表接口的 projectCode（ProjectInfo.code）。
+     */
+    async resolveProjectWorkspace(project: ProjectInfo): Promise<string> {
+        const token = ++this.workspaceResolveToken;
+        const config = readAgentConfig();
+        const root = await buildProjectWorkspaceRoot(project.code, config.gitRepoUrl, config.gitRepoDirName, getApiHost());
+        try {
+            const result = await ensureProjectLayout(root, {
+                code: project.code,
+                name: project.name,
+                description: project.description
+            });
+            if (result.createdDirs.length > 0 || result.pomCreated) {
+                this.appendLog({
+                    time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+                    level: 'INFO',
+                    text: `[workspace] 已补齐项目目录 ${root}${result.pomCreated ? '（生成 pom.xml）' : ''}`
+                });
+            }
+        } catch (error) {
+            // 目录补齐失败不阻断打开项目，但错误必须可见
+            console.error('[workspace] 补齐项目目录失败:', error);
+            this.appendLog({
+                time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+                level: 'WARN',
+                text: `[workspace] 补齐项目目录失败：${error instanceof Error ? error.message : String(error)}`
+            });
+        }
+        if (token !== this.workspaceResolveToken) {
+            return root;
+        }
+        this.projectWorkspaceRootValue = root;
+        this.setWorkspaceRoot(root);
+        return root;
+    }
 
     reloadFileTree(): void {
         this.treeReloadEmitter.fire();
@@ -273,7 +342,15 @@ export class DataforgeService {
         const token = this.beginNavigation();
         trace('page.openProject.enter', this.snap({ projectId: project.id, token }));
         this.setProject(project);
+        // 进入/切换项目时清除上一会话的手动目录，加载期间不得残留旧路径
+        this.setWorkspaceRoot(undefined);
         this.activeModuleId = undefined;
+        // 先把项目根目录解析/补齐好再切页，避免文件浏览器与对话各自异步解析产生竞态
+        await this.resolveProjectWorkspace(project);
+        if (!this.isCurrentNavigation(token)) {
+            trace('page.openProject.superseded', this.snap({ projectId: project.id, token }));
+            return;
+        }
         this.workspaceView = {
             leftWidth: 390,
             leftExpanded: true,
@@ -725,6 +802,10 @@ export class DataforgeService {
 
     protected setProject(project: ProjectInfo | undefined): void {
         this.currentProject = project;
+        if (!project) {
+            this.projectWorkspaceRootValue = undefined;
+            this.setWorkspaceRoot(undefined);
+        }
         this.projectChangedEmitter.fire(project);
     }
 

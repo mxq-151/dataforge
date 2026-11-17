@@ -124,7 +124,6 @@ export function buildFileTree(project: ProjectInfo): MockFileNode[] {
     return [
         node(`${project.code}`, [
             file(`${project.code}/README.md`, 'md', '4.8 KB'),
-            file(`${project.code}/pom.xml`, 'xml', '9.1 KB'),
             node(`${project.code}/src`, [
                 node(`${project.code}/src/main`, [
                     node(`${project.code}/src/main/scala`, [

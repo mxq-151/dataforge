@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Settings, RotateCcw, Server, Sliders, Wifi, Loader2, Bot, Cpu, Trash2, Calendar, Info, Pencil, Check, X, Plug, CheckCircle, XCircle, Coffee, GitBranch, Plus, Boxes, AlertCircle, Download } from 'lucide-react';
-import { type OpenCodeConfig, type LLMModelConfig, isResponsesApiSupported, DEFAULT_POM_TEMPLATE } from '../../types/opencode-backend';
+import { type OpenCodeConfig, type LLMModelConfig, isResponsesApiSupported } from '../../types/opencode-backend';
 import { testDolphinSchedulerConnection } from '../../api/dolphinscheduler';
 import { testMarquezConnection } from '../../api/marquez';
 import { canExportConfig, exportDiagnosticConfig } from '../../utils/configExport';
@@ -337,7 +337,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
             <section className="settings-section">
               <div className="settings-section__header">
                 <Coffee size={14} />
-                <span>Java/Scala 环境</span>
+                <span>Java 环境</span>
               </div>
               <div className="settings-field">
                 <label className="settings-field__label">JAVA_HOME</label>
@@ -349,7 +349,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                   readOnly={!isEditing}
                   placeholder={placeholders.javaHome}
                 />
-                <span className="settings-field__hint">JDK 安装目录路径（如 /Library/Java/JavaVirtualMachines/temurin-21/Contents/Home），编译运行 Java/Scala 及代码智能提示时使用</span>
+                <span className="settings-field__hint">JDK 安装目录路径（如 /Library/Java/JavaVirtualMachines/temurin-21/Contents/Home），编译运行 Java 及代码智能提示时使用</span>
               </div>
               <div className="settings-field">
                 <label className="settings-field__label">MAVEN_HOME</label>
@@ -361,55 +361,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                   readOnly={!isEditing}
                   placeholder={placeholders.mavenHome}
                 />
-                <span className="settings-field__hint">Maven 安装目录，编译 Java/Scala 程序时使用；不填写时使用系统 PATH 中的 mvn</span>
-              </div>
-              <div className="settings-field">
-                <label className="settings-field__label">Scala 版本</label>
-                <input
-                  type="text"
-                  className={`settings-field__input ${!isEditing ? 'settings-field__input--readonly' : ''}`}
-                  value={getFieldValue('scalaVersion')}
-                  onChange={e => handleFieldChange('scalaVersion', e.target.value)}
-                  readOnly={!isEditing}
-                  placeholder="2.12.21"
-                />
-                <span className="settings-field__hint">编译 Scala 程序时使用的 Scala 版本（如 2.12.21、2.12.18、3.3.1）；不填写时默认 2.12.21</span>
-              </div>
-              <div className="settings-field">
-                <label className="settings-field__label">Maven groupId</label>
-                <input
-                  type="text"
-                  className={`settings-field__input ${!isEditing ? 'settings-field__input--readonly' : ''}`}
-                  value={getFieldValue('mavenGroupId')}
-                  onChange={e => handleFieldChange('mavenGroupId', e.target.value)}
-                  readOnly={!isEditing}
-                  placeholder="com.dataforge"
-                />
-                <span className="settings-field__hint">编译生成的 pom.xml 中的 groupId；不填写时默认 com.dataforge</span>
-              </div>
-              <div className="settings-field">
-                <label className="settings-field__label">Maven artifactId</label>
-                <input
-                  type="text"
-                  className={`settings-field__input ${!isEditing ? 'settings-field__input--readonly' : ''}`}
-                  value={getFieldValue('mavenArtifactId')}
-                  onChange={e => handleFieldChange('mavenArtifactId', e.target.value)}
-                  readOnly={!isEditing}
-                  placeholder="data_procs"
-                />
-                <span className="settings-field__hint">编译生成的 pom.xml 中的 artifactId；不填写时默认 data_procs</span>
-              </div>
-              <div className="settings-field">
-                <label className="settings-field__label">POM 模板</label>
-                <textarea
-                  className={`settings-field__textarea ${!isEditing ? 'settings-field__textarea--readonly' : ''}`}
-                  value={getFieldValue('pomTemplate') || DEFAULT_POM_TEMPLATE}
-                  onChange={e => handleFieldChange('pomTemplate', e.target.value)}
-                  readOnly={!isEditing}
-                  placeholder="在此输入自定义 Maven pom.xml 模板..."
-                  rows={16}
-                />
-                <span className="settings-field__hint">Maven pom.xml 模板。可用占位符: {`{group_id}`} (groupId), {`{artifact_id}`} (artifactId), {`{main_class}`} (主类), {`{final_name}`} (JAR文件名), {`{scala_version}`}, {`{deps}`}, {`{scala_plugin}`}</span>
+                <span className="settings-field__hint">Maven 安装目录，编译 Java 程序时使用；不填写时使用系统 PATH 中的 mvn</span>
               </div>
             </section>
 

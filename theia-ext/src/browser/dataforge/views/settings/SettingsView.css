@@ -350,42 +350,6 @@
   width: 80px;
 }
 
-.settings-field__textarea {
-  background-color: #3c3c3c;
-  border: 1px solid #5a5a5a;
-  border-radius: 4px;
-  padding: 8px;
-  color: #cccccc;
-  font-size: 12px;
-  outline: none;
-  transition: border-color 0.15s;
-  font-family: 'Courier New', Courier, monospace;
-  resize: vertical;
-  width: 100%;
-  box-sizing: border-box;
-  line-height: 1.5;
-}
-
-.settings-field__textarea:focus {
-  border-color: #4EC9B0;
-}
-
-.settings-field__textarea--readonly {
-  background-color: #333333;
-  border-color: #3e3e42;
-  color: #858585;
-  cursor: default;
-  resize: none;
-}
-
-.settings-field__textarea--readonly:focus {
-  border-color: #3e3e42;
-}
-
-.settings-field__textarea::placeholder {
-  color: #5a5a5a;
-}
-
 .settings-field__select {
   background-color: #3c3c3c;
   border: 1px solid #5a5a5a;

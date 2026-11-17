@@ -19,10 +19,21 @@ import {
 import type { LogEntry } from '../../../types/opencode-backend';
 import type { TaskRecord } from './types';
 
+/** 目录比较（忽略末尾分隔符与分隔符方向）；任一侧为空视为同目录（兼容旧数据） */
+function sameDirectory(a?: string | null, b?: string | null): boolean {
+  if (!a || !b) {
+    return true;
+  }
+  const norm = (value: string): string => value.replace(/\\/g, '/').replace(/\/+$/, '');
+  return norm(a) === norm(b);
+}
+
 export interface UseSessionHistoryOptions {
   username?: string;
   moduleId?: string;
   projectId?: string;
+  /** 当前工作目录：会话历史按目录隔离，切换目录后不混入旧目录会话 */
+  directory?: string | null;
   clientRef: MutableRefObject<OpencodeClient | null>;
   listSessions: (client: OpencodeClient | null) => Promise<Session[]>;
   addLog: (entry: LogEntry) => void;
@@ -45,7 +56,7 @@ export interface UseSessionHistoryReturn {
 }
 
 export function useSessionHistory(options: UseSessionHistoryOptions): UseSessionHistoryReturn {
-  const { username, moduleId, projectId, clientRef, listSessions, addLog } = options;
+  const { username, moduleId, projectId, directory, clientRef, listSessions, addLog } = options;
 
   const [tasks, setTasks] = useState<TaskRecord[]>([]);
 
@@ -53,8 +64,8 @@ export function useSessionHistory(options: UseSessionHistoryOptions): UseSession
   // model_id 为模块标识（数据探索=data-explore / 开发助手=dev-assistant），host 由
   // buildSessionHistoryKey 内部从当前全局 apiHost 读取
   const sessionHistoryKey = useMemo(
-    () => buildSessionHistoryKey({ username, modelId: moduleId, projectId }),
-    [username, moduleId, projectId],
+    () => buildSessionHistoryKey({ username, modelId: moduleId, projectId, directory }),
+    [username, moduleId, projectId, directory],
   );
 
   // 已从服务端做过初始播种的存储 key：本地被清空（如删除全部会话）后不再从
@@ -89,17 +100,20 @@ export function useSessionHistory(options: UseSessionHistoryOptions): UseSession
     if (!c) return;
     try {
       const sessions = await listSessions(c);
+      // 只播种当前目录的会话（服务端 session.list 可能是全局列表），
+      // 避免切换工作目录后旧目录会话混进新目录的任务历史。
+      const inDirectory = sessions.filter(s => sameDirectory((s as { directory?: string }).directory, directory));
       // 播种前先剔除「被用户删除过」的会话：本地删除是最终结果，服务端可能仍持有
       // 该会话（删除请求失败/挂起，或该会话属于别的目录），不能把它们放回列表。
       const deletedIds = loadDeletedSessionIds(key);
-      const mapped = mapSessionsToTasks(sessions).filter(t => !deletedIds.has(t.sessionId));
+      const mapped = mapSessionsToTasks(inDirectory).filter(t => !deletedIds.has(t.sessionId));
       setTasks(mapped);
       saveSessionHistory(key, mapped);
       seededHistoryKeysRef.current.add(key);
     } catch (err) {
       addLog({ source: 'agent', text: `刷新任务列表失败: ${err instanceof Error ? err.message : String(err)}`, timestamp: new Date(), level: 'warn' });
     }
-  }, [sessionHistoryKey, clientRef, listSessions, mapSessionsToTasks, addLog]);
+  }, [sessionHistoryKey, directory, clientRef, listSessions, mapSessionsToTasks, addLog]);
 
   // 存储 key（模型/host/用户/项目变化）变化时重新加载对应维度的会话历史
   useEffect(() => {

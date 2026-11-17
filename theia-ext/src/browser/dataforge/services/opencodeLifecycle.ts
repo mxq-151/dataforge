@@ -20,9 +20,6 @@ export const AGENT_CONFIG_STORAGE_KEY = 'dataforge_opencode_config';
 /** 后端控制接口（Theia 后端扩展监听在 127.0.0.1:4097） */
 const AGENT_CONTROL_URL = 'http://127.0.0.1:4097';
 
-/** 开发助手工作台的默认工作目录（与文件浏览器展示的工程根一致） */
-export const DEFAULT_AGENT_CWD = '/Users/mxq/.dataforge/test_theia';
-
 /** 前端可订阅的 agent 状态变化事件 */
 export const AGENT_STATUS_EVENT = 'dataforge:agent-status-changed';
 
@@ -56,22 +53,25 @@ function notify(status: AgentStatusPayload | undefined, error?: string): void {
     }
 }
 
-/** 读取应用内 LLM 配置（设置页保存的同一份），并补齐登录态与默认工作目录 */
+/** 读取应用内 LLM 配置（设置页保存的同一份），并补齐登录态 */
 export function readAgentConfig(): OpenCodeConfig {
     let stored: Partial<OpenCodeConfig> = {};
     try {
         const raw = window.localStorage.getItem(AGENT_CONFIG_STORAGE_KEY);
         if (raw) {
             const parsed = JSON.parse(raw) as Partial<OpenCodeConfig>;
-            stored = Object.fromEntries(Object.entries(parsed).filter(([, value]) => value !== null)) as Partial<OpenCodeConfig>;
+            // 仅保留当前配置模型已定义的键，已移除的配置项不会继续下发给 agent
+            stored = Object.fromEntries(
+                Object.entries(parsed).filter(([key, value]) => value !== null && key in DEFAULT_CONFIG)
+            ) as Partial<OpenCodeConfig>;
         }
     } catch (error) {
         console.warn('[agent] 读取应用内 LLM 配置失败，使用默认值:', error);
     }
     const config: OpenCodeConfig = { ...DEFAULT_CONFIG, ...stored };
-    if (!config.cwd) {
-        config.cwd = DEFAULT_AGENT_CWD;
-    }
+    // 项目工作目录由文件浏览器当前目录决定（每请求 x-opencode-directory），
+    // sidecar 进程级 cwd 固定为 ~/.dataforge（后端兜底），这里不再保留任何写死路径
+    config.cwd = '';
     if (!config.opencodeServerUrl) {
         config.opencodeServerUrl = 'http://127.0.0.1:4096';
     }

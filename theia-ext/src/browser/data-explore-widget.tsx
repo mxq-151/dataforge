@@ -11,9 +11,7 @@ import { buildDeBaseDir, createDeSessionService } from './dataforge/hooks/openco
 import DataExploreView from './dataforge/views/data-explore/DataExploreView';
 import type { OpenCodeConfig } from './dataforge/types/opencode-backend';
 import { ensureOpencodeStarted, readAgentConfig } from './dataforge/services/opencodeLifecycle';
-
-/** 数据探索的基础目录根（其下为 <username>/individual/<timestamp>/user_<username>.sql） */
-const DATA_EXPLORE_BASE = '/Users/mxq/.dataforge';
+import { getPlatformDefaultWorkspace } from './dataforge/utils/workspacePath';
 
 type Phase =
     | { kind: 'starting' }
@@ -66,14 +64,19 @@ const DataExploreHost: React.FC = () => {
         let alive = true;
         setPhase({ kind: 'starting' });
         ensureOpencodeStarted()
-            .then(() => {
+            .then(async () => {
+                if (!alive) {
+                    return;
+                }
+                // 基础目录根为 $HOME/.dataforge（其下为 <username>/individual/<timestamp>/）
+                const base = await getPlatformDefaultWorkspace();
                 if (!alive) {
                     return;
                 }
                 setPhase({
                     kind: 'ready',
                     config: readAgentConfig(),
-                    deBaseDir: buildDeBaseDir(DATA_EXPLORE_BASE, user?.username),
+                    deBaseDir: buildDeBaseDir(base, user?.username),
                 });
             })
             .catch(error => {

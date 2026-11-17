@@ -8,6 +8,7 @@ import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shel
 import { DataforgeService } from './dataforge-service';
 import { CHAT_WIDGET_ID } from './widget-ids';
 import { ProjectInfo } from './mock-data';
+import type { LogEntry } from './mock-data';
 import { trace } from './dataforge-tab-trace';
 import { DataforgeModuleHost } from './dataforge-module-host';
 import { DataSourceProvider } from './dataforge/contexts/DataSourceContext';
@@ -47,9 +48,16 @@ export class ChatWidget extends ReactWidget {
             this.project = project;
             this.update();
         }));
+        // 文件浏览器切换工作目录后，对话的 cwd 要同步跟随
+        this.toDispose.push(this.service.onDidChangeWorkspaceRoot(() => this.update()));
         this.project = this.service.selectedProject;
         this.update();
     }
+
+    /** 稳定的 onLog 引用，避免 AgentChatHost 的 effect 每次渲染重跑 */
+    protected appendLog = (entry: LogEntry): void => {
+        this.service.appendLog(entry);
+    };
 
     /**
      * 这里不再驱动主区导航：
@@ -88,13 +96,25 @@ export class ChatWidget extends ReactWidget {
                 </div>
             );
         }
+        const workspaceRoot = this.service.workspaceRoot;
+        if (!workspaceRoot) {
+            return (
+                <div className='df-chat df-chat--idle'>
+                    <div className='df-placeholder'>
+                        <div className='df-placeholder__title'>正在准备项目目录</div>
+                        <div className='df-placeholder__desc'>待项目工作目录解析完成后即可开始对话。</div>
+                    </div>
+                </div>
+            );
+        }
         return (
             <DataforgeModuleHost>
                 <DataSourceProvider>
                     <AgentChatHost
                         key={this.project.id}
                         project={this.project}
-                        onLog={entry => this.service.appendLog(entry)}
+                        workspaceRoot={workspaceRoot}
+                        onLog={this.appendLog}
                         onOpenFile={this.openFile}
                     />
                 </DataSourceProvider>

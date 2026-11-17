@@ -1,11 +1,9 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { Plus, Edit3, Trash2, Plug, Database, HardDrive, Package, RefreshCw } from 'lucide-react';
+import { Plus, Edit3, Trash2, Plug, Database, HardDrive, RefreshCw } from 'lucide-react';
 import type { DataSource, DatasourceTypeMeta } from '../../../api/datasource';
 import { fetchDatasourceList, fetchDatasourceTypes, fetchConnectionTypes, createDatasource, updateDatasource, deleteDatasource, syncDatasourceMetadata, fetchDatabasesByDatasourceConfig, testDatasourceConnectionByConfig } from '../../../api/datasource';
 import type { StorageConfig } from '../../../api/fileExplorer';
 import { fileExplorerApi } from '../../../api/fileExplorer';
-import type { DependencyRecord } from '../../../api/dependency';
-import { fetchDependencyPageList, fetchJarSources, fetchJarCategories, fetchJarProgramTypes, createJarDependency, updateJarDependency, deleteJarDependency } from '../../../api/dependency';
 import { useToast } from '../../../components/Toast';
 import { validateName } from '../../../utils/validation';
 
@@ -24,20 +22,8 @@ const DATASOURCE_TYPE_MAP: Record<string, string> = {
 
 // 存储引擎已合并为统一的 DatasourceType，由 /types 返回的 exec/store 描述「计算 / 存储」能力，
 // 不再有独立的 storageEngine 字段（见 frontend-integration-changes.md）。
-const SCOPE_MAP: Record<string, string> = { compile: '编译', runtime: '运行时', provided: '提供', test: '测试' };
-const SOURCE_MAP: Record<string, string> = { system: '系统内置', custom: '自定义' };
 
-const getJarStoragePlaceholder = (): string => {
-  const isWindows = navigator.userAgent.includes('Windows');
-  if (isWindows) {
-    return 'C:\\jars\\ 或 hdfs:///jars/';
-  }
-  return '/opt/jars/ 或 hdfs:///jars/';
-};
-
-const jarStoragePlaceholder = getJarStoragePlaceholder();
-
-type ConfigSubTab = 'datasource' | 'storage' | 'dependency';
+type ConfigSubTab = 'datasource' | 'storage';
 
 interface ConfirmModalState {
   visible: boolean;
@@ -79,17 +65,6 @@ const SystemConfigTab: React.FC = () => {
   const [stForm, setStForm] = useState<Partial<StorageConfig> & { accessKey?: string; secretKey?: string }>({ storageName: '', storageType: 'hdfs', endpoint: '', bucketName: '', accessKey: '', secretKey: '', rootPath: '/', localMountPath: '', extraParams: '' });
   const [extraParams, setExtraParams] = useState<{ key: string; value: string }[]>([]);
 
-  const [depList, setDepList] = useState<DependencyRecord[]>([]);
-  const [depTotal, setDepTotal] = useState(0);
-  const [depPage, setDepPage] = useState(1);
-  const [depLoading, setDepLoading] = useState(false);
-  const [depSourceOptions, setDepSourceOptions] = useState<string[]>([]);
-  const [depCategoryOptions, setDepCategoryOptions] = useState<string[]>([]);
-  const [depProgramTypeOptions, setDepProgramTypeOptions] = useState<string[]>([]);
-  const [depDialogOpen, setDepDialogOpen] = useState(false);
-  const [depDialogTitle, setDepDialogTitle] = useState('新增依赖');
-  const [depForm, setDepForm] = useState<Partial<DependencyRecord>>({ jarName: '', groupId: '', artifactId: '', version: '', scope: 'compile', source: 'system', jarPath: '', repositoryUrl: '', status: 1, description: '', category: '', programType: '', autoChoose: 0 });
-
   const [submitLoading, setSubmitLoading] = useState(false);
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState>({ visible: false, title: '', message: '', onConfirm: () => {} });
 
@@ -113,16 +88,6 @@ const SystemConfigTab: React.FC = () => {
     finally { setStLoading(false); }
   }, [stPage]);
 
-  const loadDepList = useCallback(async () => {
-    setDepLoading(true);
-    try {
-      const res = await fetchDependencyPageList(depPage, 10);
-      setDepList(res.data.records || []);
-      setDepTotal(res.data.total || 0);
-    } catch (e) { console.error(e); }
-    finally { setDepLoading(false); }
-  }, [depPage]);
-
   useEffect(() => {
     loadDsList();
     fetchDatasourceTypes().then(res => setDsTypes(res.data || [])).catch(() => {});
@@ -133,13 +98,6 @@ const SystemConfigTab: React.FC = () => {
     loadStList();
     fileExplorerApi.getStorageTypeOptions().then(res => setStTypeOptions(res.data || [])).catch(() => {});
   }, [loadStList]);
-
-  useEffect(() => {
-    loadDepList();
-    Promise.all([fetchJarSources(), fetchJarCategories(), fetchJarProgramTypes()])
-      .then(([s, c, pt]) => { setDepSourceOptions(s.data || []); setDepCategoryOptions(c.data || []); setDepProgramTypeOptions(pt.data || []); })
-      .catch(() => {});
-  }, [loadDepList]);
 
   const loadAvailableDatabases = async (dsConfig: Partial<DataSource>) => {
     setLoadingDatabases(true);
@@ -376,41 +334,6 @@ const SystemConfigTab: React.FC = () => {
     return JSON.stringify(obj);
   };
 
-  const handleDepAdd = () => {
-    setDepDialogTitle('新增依赖');
-    setDepForm({ jarName: '', groupId: '', artifactId: '', version: '', scope: 'compile', source: 'system', jarPath: '', repositoryUrl: '', status: 1, description: '', category: '', programType: '', autoChoose: 0 });
-    setDepDialogOpen(true);
-  };
-
-  const handleDepEdit = (row: DependencyRecord) => {
-    setDepDialogTitle('编辑依赖');
-    setDepForm({ id: row.id, jarName: row.jarName, groupId: row.groupId, artifactId: row.artifactId, version: row.version, scope: 'compile', source: row.source, jarPath: row.jarPath, repositoryUrl: row.repositoryUrl, status: row.status, description: row.description, category: row.category, programType: row.programType || '', autoChoose: row.autoChoose || 0 });
-    setDepDialogOpen(true);
-  };
-
-  const handleDepDelete = (row: DependencyRecord) => {
-    setConfirmModal({
-      visible: true, title: '确认删除', message: `确定要删除依赖"${row.jarName}"吗？`,
-      onConfirm: async () => {
-        try { await deleteJarDependency(row.id); loadDepList(); } catch (e) { console.error(e); }
-        setConfirmModal(prev => ({ ...prev, visible: false }));
-      },
-    });
-  };
-
-  const handleDepSubmit = async () => {
-    if (!depForm.jarName || !depForm.source || !depForm.programType) { toast.warning('请填写必填项（JAR包名称、来源、程序类型）'); return; }
-    if (depForm.source === 'custom' && !depForm.jarPath) { toast.warning('来源为自定义时，必须填写存储目录'); return; }
-    setSubmitLoading(true);
-    try {
-      if (depForm.id) await updateJarDependency(depForm);
-      else await createJarDependency(depForm);
-      setDepDialogOpen(false);
-      loadDepList();
-    } catch (e) { console.error(e); }
-    finally { setSubmitLoading(false); }
-  };
-
   const renderPagination = (page: number, total: number, onPageChange: (p: number) => void) => {
     const totalPages = Math.ceil(total / 10);
     if (totalPages <= 1) return null;
@@ -426,7 +349,6 @@ const SystemConfigTab: React.FC = () => {
   const subTabs: { id: ConfigSubTab; label: string; icon: React.ReactNode }[] = [
     { id: 'datasource', label: '数据源配置', icon: <Database size={14} /> },
     { id: 'storage', label: '存储配置', icon: <HardDrive size={14} /> },
-    { id: 'dependency', label: '依赖包配置', icon: <Package size={14} /> },
   ];
 
   return (
@@ -520,42 +442,6 @@ const SystemConfigTab: React.FC = () => {
         </div>
       )}
 
-      {activeSubTab === 'dependency' && (
-        <div className="sys-mgmt__section">
-          <div className="sys-mgmt__toolbar">
-            <h3 className="sys-mgmt__section-title">依赖包配置</h3>
-            <button className="sys-mgmt__btn sys-mgmt__btn--primary" onClick={handleDepAdd}><Plus size={14} /> 新增依赖</button>
-          </div>
-          <div className="sys-mgmt__table-wrap">
-            <table className="sys-mgmt__table">
-              <thead><tr><th>JAR包名称</th><th>Group ID</th><th>Artifact ID</th><th>版本号</th><th>作用域</th><th>来源</th><th>分类</th><th>程序类型</th><th>状态</th><th className="sys-mgmt__th-actions">操作</th></tr></thead>
-              <tbody>
-                {depLoading ? <tr><td colSpan={10} className="sys-mgmt__table-empty">加载中...</td></tr> :
-                depList.length === 0 ? <tr><td colSpan={10} className="sys-mgmt__table-empty">暂无数据</td></tr> :
-                depList.map(row => (
-                  <tr key={row.id}>
-                    <td className="sys-mgmt__td-ellipsis" title={row.jarName}>{row.jarName}</td>
-                    <td className="sys-mgmt__td-ellipsis" title={row.groupId}>{row.groupId || '-'}</td>
-                    <td className="sys-mgmt__td-ellipsis" title={row.artifactId}>{row.artifactId || '-'}</td>
-                    <td>{row.version || '-'}</td>
-                    <td><span className="sys-mgmt__tag sys-mgmt__tag--info">{SCOPE_MAP[row.scope] || row.scope}</span></td>
-                    <td><span className="sys-mgmt__tag">{SOURCE_MAP[row.source] || row.source}</span></td>
-                    <td>{row.category ? <span className="sys-mgmt__tag sys-mgmt__tag--warning">{row.category}</span> : '-'}</td>
-                    <td><span className="sys-mgmt__tag sys-mgmt__tag--info">{row.programType || '-'}</span></td>
-                    <td><span className={`sys-mgmt__tag sys-mgmt__tag--${row.status === 1 ? 'success' : 'danger'}`}>{row.status === 1 ? '正常' : '禁用'}</span></td>
-                    <td className="sys-mgmt__td-actions">
-                      <button className="sys-mgmt__btn-link" onClick={() => handleDepEdit(row)}><Edit3 size={12} /> 编辑</button>
-                      <button className="sys-mgmt__btn-link sys-mgmt__btn-link--danger" onClick={() => handleDepDelete(row)}><Trash2 size={12} /> 删除</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {renderPagination(depPage, depTotal, setDepPage)}
-        </div>
-      )}
-
       {dsDialogOpen && (
         <div className="sys-mgmt__modal-overlay">
           <div className="sys-mgmt__modal">
@@ -623,33 +509,6 @@ const SystemConfigTab: React.FC = () => {
               </div>
             </div>
             <div className="sys-mgmt__modal-footer"><button className="sys-mgmt__btn" onClick={() => setStDialogOpen(false)}>取消</button><button className="sys-mgmt__btn sys-mgmt__btn--primary" disabled={submitLoading} onClick={handleStSubmit}>{submitLoading ? '提交中...' : '确定'}</button></div>
-          </div>
-        </div>
-      )}
-
-      {depDialogOpen && (
-        <div className="sys-mgmt__modal-overlay">
-          <div className="sys-mgmt__modal">
-            <div className="sys-mgmt__modal-header"><h3>{depDialogTitle}</h3><button className="sys-mgmt__modal-close" onClick={() => setDepDialogOpen(false)}>×</button></div>
-            <div className="sys-mgmt__modal-body">
-              <div className="sys-mgmt__form-group"><label>JAR包名称 <span className="sys-mgmt__required">*</span></label><input className="sys-mgmt__input" value={depForm.jarName || ''} onChange={e => setDepForm(f => ({ ...f, jarName: e.target.value }))} placeholder="请输入JAR包名称" /></div>
-              <div className="sys-mgmt__form-group"><label>来源 <span className="sys-mgmt__required">*</span></label><select className="sys-mgmt__select" value={depForm.source || 'system'} onChange={e => setDepForm(f => ({ ...f, source: e.target.value, repositoryUrl: '' }))}>{depSourceOptions.map(s => <option key={s} value={s}>{SOURCE_MAP[s] || s}</option>)}{depSourceOptions.length === 0 && Object.entries(SOURCE_MAP).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></div>
-              <div className="sys-mgmt__form-row">
-                <div className="sys-mgmt__form-group"><label>Group ID</label><input className="sys-mgmt__input" value={depForm.groupId || ''} onChange={e => setDepForm(f => ({ ...f, groupId: e.target.value }))} placeholder="org.apache.spark" /></div>
-                <div className="sys-mgmt__form-group"><label>Artifact ID</label><input className="sys-mgmt__input" value={depForm.artifactId || ''} onChange={e => setDepForm(f => ({ ...f, artifactId: e.target.value }))} placeholder="spark-sql_2.12" /></div>
-              </div>
-              <div className="sys-mgmt__form-row">
-                <div className="sys-mgmt__form-group"><label>版本号</label><input className="sys-mgmt__input" value={depForm.version || ''} onChange={e => setDepForm(f => ({ ...f, version: e.target.value }))} placeholder="3.5.0" /></div>
-                <div className="sys-mgmt__form-group"><label>功能分类</label><select className="sys-mgmt__select" value={depForm.category || ''} onChange={e => setDepForm(f => ({ ...f, category: e.target.value }))}><option value="">请选择</option>{depCategoryOptions.map(c => <option key={c} value={c}>{c}</option>)}</select></div>
-              </div>
-              <div className="sys-mgmt__form-row">
-                <div className="sys-mgmt__form-group"><label>程序类型 <span className="sys-mgmt__required">*</span></label><select className="sys-mgmt__select" value={depForm.programType || ''} onChange={e => setDepForm(f => ({ ...f, programType: e.target.value }))}><option value="">请选择程序类型</option>{depProgramTypeOptions.map(pt => <option key={pt} value={pt}>{pt}</option>)}</select></div>
-                <div className="sys-mgmt__form-group"><label>自动选择</label><select className="sys-mgmt__select" value={String(depForm.autoChoose || 0)} onChange={e => setDepForm(f => ({ ...f, autoChoose: Number(e.target.value) }))}><option value="0">否</option><option value="1">是</option></select></div>
-              </div>
-              <div className="sys-mgmt__form-group"><label>存储目录 {depForm.source === 'custom' && <span className="sys-mgmt__required">*</span>}</label><input className="sys-mgmt__input" value={depForm.jarPath || ''} onChange={e => setDepForm(f => ({ ...f, jarPath: e.target.value }))} placeholder={jarStoragePlaceholder} /></div>
-              <div className="sys-mgmt__form-group"><label>描述</label><textarea className="sys-mgmt__textarea" value={depForm.description || ''} onChange={e => setDepForm(f => ({ ...f, description: e.target.value }))} placeholder="请输入描述" rows={2} /></div>
-            </div>
-            <div className="sys-mgmt__modal-footer"><button className="sys-mgmt__btn" onClick={() => setDepDialogOpen(false)}>取消</button><button className="sys-mgmt__btn sys-mgmt__btn--primary" disabled={submitLoading} onClick={handleDepSubmit}>{submitLoading ? '提交中...' : '确定'}</button></div>
           </div>
         </div>
       )}

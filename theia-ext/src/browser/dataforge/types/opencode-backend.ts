@@ -110,8 +110,6 @@ export interface OpenCodeConfig {
   llmModels: LLMModelConfig[];
   /** JAVA_HOME 路径 */
   javaHome: string;
-  /** SCALA_HOME 路径 */
-  scalaHome: string;
   /** MAVEN_HOME 路径 */
   mavenHome: string;
   /** 基准工作目录（自动计算：$HOME/.dataforge/{后端host}/，无需用户配置）。
@@ -133,14 +131,6 @@ export interface OpenCodeConfig {
   marquezApiUrl: string;
   /** OpenLineage Transport URL */
   openlineageTransportUrl: string;
-  /** POM 模板 */
-  pomTemplate: string;
-  /** Scala 版本 */
-  scalaVersion: string;
-  /** Maven groupId（覆盖从包名自动推导的值，留空则按包名推导） */
-  mavenGroupId: string;
-  /** Maven artifactId（覆盖从包名自动推导的值，留空则按包名推导） */
-  mavenArtifactId: string;
   /** 最大轮次 */
   maxTurns: number;
   /** 是否以沙箱模式运行 AI 助手（默认开启；限制文件系统写范围与进程执行，模型 API 网络不受影响） */
@@ -250,50 +240,6 @@ export interface FileChange {
   partID?: string;
 }
 
-// ─── 默认 POM 模板 ───────────────────────────────────────────────
-
-export const DEFAULT_POM_TEMPLATE = `<?xml version="1.0" encoding="UTF-8"?>
-<project xmlns="http://maven.apache.org/POM/4.0.0"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
-    <modelVersion>4.0.0</modelVersion>
-
-    <groupId>{group_id}</groupId>
-    <artifactId>{artifact_id}</artifactId>
-    <version>1.0-SNAPSHOT</version>
-    <packaging>jar</packaging>
-
-    <properties>
-        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <maven.compiler.source>17</maven.compiler.source>
-        <maven.compiler.target>17</maven.compiler.target>
-        <scala.version>{scala_version}</scala.version>
-    </properties>
-
-    <dependencies>
-{deps}
-    </dependencies>
-
-    <build>
-        <plugins>
-{scala_plugin}            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-jar-plugin</artifactId>
-                <version>3.3.0</version>
-                <configuration>
-                    <archive>
-                        <manifest>
-                            <mainClass>{main_class}</mainClass>
-                        </manifest>
-                    </archive>
-                    <finalName>{final_name}</finalName>
-                </configuration>
-            </plugin>
-        </plugins>
-    </build>
-</project>
-`;
-
 // ─── 默认配置 ────────────────────────────────────────────────────
 
 export const DEFAULT_CONFIG: OpenCodeConfig = {
@@ -304,7 +250,6 @@ export const DEFAULT_CONFIG: OpenCodeConfig = {
   baseUrl: '',
   llmModels: [],
   javaHome: '',
-  scalaHome: '',
   mavenHome: '',
   cwd: '',
   gitRepoUrl: '',
@@ -315,10 +260,6 @@ export const DEFAULT_CONFIG: OpenCodeConfig = {
   dolphinSchedulerToken: '',
   marquezApiUrl: '',
   openlineageTransportUrl: '',
-  pomTemplate: DEFAULT_POM_TEMPLATE,
-  scalaVersion: '2.12.21',
-  mavenGroupId: 'com.dataforge',
-  mavenArtifactId: 'data_procs',
   maxTurns: 20,
   enableSandbox: true,
   // sidecar 本地服务地址：opencode 以本地进程方式启动，固定监听 127.0.0.1:4096，非远程地址

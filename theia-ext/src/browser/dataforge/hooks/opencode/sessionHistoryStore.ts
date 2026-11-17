@@ -22,20 +22,23 @@ export interface SessionHistoryEntry {
 }
 
 /**
- * 按「后端host / 用户 / 模型 / 项目」四维隔离构建存储 key。
- * host 未显式传入时取自当前全局 apiHost。
+ * 按「后端host / 用户 / 模型 / 项目 / 工作目录」隔离构建存储 key。
+ * host 未显式传入时取自当前全局 apiHost；未传 directory 时保持旧四维 key 不变。
  */
 export function buildSessionHistoryKey(opts: {
   host?: string;
   username?: string;
   modelId?: string;
   projectId?: string;
+  directory?: string | null;
 }): string {
   const host = opts.host || getApiHost() || '';
   const user = opts.username || 'unknown-user';
   const modelId = opts.modelId || 'unknown-model';
   const projectId = opts.projectId || '';
-  return `${host}/${user}/${modelId}/${projectId}`;
+  const base = `${host}/${user}/${modelId}/${projectId}`;
+  const directory = (opts.directory ?? '').trim().replace(/\/+$/, '');
+  return directory ? `${base}/${directory}` : base;
 }
 
 /** 读取会话历史（解析失败或非数组时返回 []，并保证按更新时间降序） */

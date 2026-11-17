@@ -16,7 +16,10 @@ function loadConfig(): OpenCodeConfig {
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
         const stored: Partial<OpenCodeConfig> = raw ? JSON.parse(raw) : {};
-        const cleaned = Object.fromEntries(Object.entries(stored).filter(([, v]) => v !== null));
+        // 仅保留当前配置模型已定义的键，避免已移除的配置项（如 pom/scala 相关）继续留在本地存储
+        const cleaned = Object.fromEntries(
+            Object.entries(stored).filter(([key, value]) => value !== null && key in DEFAULT_CONFIG)
+        ) as Partial<OpenCodeConfig>;
         const config = { ...DEFAULT_CONFIG, ...cleaned };
         if (!config.marquezApiUrl) {
             config.marquezApiUrl = readConfig().marquezApiUrl;

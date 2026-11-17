@@ -56,6 +56,29 @@ html body {
   box-sizing: border-box;
 }
 
+/* ------------------------------ macOS 一体式标题栏 ------------------------------ */
+/* 原生标题栏已由 titleBarStyle: hiddenInset 隐藏，顶部条由 DataForge 自绘。
+ * DataForge 的页面底色是 --df-bg（#1e1e1e，见上方变量区），且现有页面/卡片均为暗色硬编码，
+ * Theia 的 --theia-editor-background 在强制浅色主题下会变成 #fff、与页面脱节。
+ * 因此这里取 DataForge 自己的工作区底色变量，保证两种主题设置下都与主工作区一致，不引入第三套颜色。 */
+body.df-macos-titlebar #theia-top-panel {
+  background: var(--df-bg);
+  border-bottom: none;
+}
+
+body.df-macos-titlebar #df-titlebar {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-size: 12px;
+  color: var(--df-text-dim);
+  user-select: none;
+  -webkit-app-region: drag;
+}
+
 /* ------------------------------ 活动栏细节 ------------------------------ */
 /* 无工作区时的状态栏默认是 Theia 紫色，这里统一成 VS Code 蓝 */
 #theia-statusBar {
@@ -1055,6 +1078,60 @@ html body {
   height: 100%;
   background: var(--df-bg);
   overflow: hidden;
+}
+
+.df-explorer__cwd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--df-border);
+  background: var(--df-bg-panel);
+  font-size: 12px;
+  flex-wrap: wrap;
+}
+
+.df-explorer__cwd-label {
+  color: var(--df-text-dim);
+  white-space: nowrap;
+}
+
+.df-explorer__cwd-input {
+  flex: 1;
+  min-width: 160px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--df-border);
+  border-radius: 4px;
+  background: var(--df-bg);
+  color: var(--df-text);
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: 12px;
+}
+
+.df-explorer__cwd-input:focus {
+  outline: none;
+  border-color: var(--df-accent);
+}
+
+.df-explorer__cwd-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--df-border);
+  border-radius: 4px;
+  background: var(--df-bg);
+  color: var(--df-text);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.df-explorer__cwd-btn:hover {
+  border-color: var(--df-accent);
+}
+
+.df-explorer__cwd-error {
+  color: var(--df-danger, #f48771);
+  white-space: nowrap;
 }
 
 .df-explorer__body {

@@ -9,10 +9,14 @@ export interface FsNode {
 
 export interface FileBrowserViewProps {
     rootPath: string;
+    /** 项目默认根目录（「恢复默认」目标） */
+    defaultRoot?: string;
     /** 外部（工作页 header 刷新按钮）触发的重新加载序号 */
     reloadSeq?: number;
     readDir: (path: string) => Promise<FsNode[]>;
     onOpenFile: (path: string) => void;
+    /** 切换当前工作目录；返回错误文案（成功为 undefined） */
+    onChangeRoot?: (path: string) => Promise<string | undefined>;
 }
 
 const EXT_COLOR: Record<string, string> = {
@@ -80,13 +84,28 @@ function TreeNode({ node, depth, expanded, loading, childrenOf, selected, onTogg
     );
 }
 
-export const FileBrowserView: React.FC<FileBrowserViewProps> = ({ rootPath, reloadSeq, readDir, onOpenFile }) => {
+export const FileBrowserView: React.FC<FileBrowserViewProps> = ({ rootPath, defaultRoot, reloadSeq, readDir, onOpenFile, onChangeRoot }) => {
     const [roots, setRoots] = React.useState<FsNode[]>([]);
     const [expanded, setExpanded] = React.useState<Set<string>>(() => new Set());
     const [loading, setLoading] = React.useState<Set<string>>(() => new Set());
     const [childrenOf, setChildrenOf] = React.useState<Map<string, FsNode[]>>(() => new Map());
     const [selected, setSelected] = React.useState<string | undefined>(undefined);
     const [error, setError] = React.useState<string | undefined>(undefined);
+    const [cwdDraft, setCwdDraft] = React.useState(rootPath);
+    const [cwdError, setCwdError] = React.useState<string | undefined>(undefined);
+
+    React.useEffect(() => {
+        setCwdDraft(rootPath);
+        setCwdError(undefined);
+    }, [rootPath]);
+
+    const submitCwd = async (target: string): Promise<void> => {
+        if (!onChangeRoot) {
+            return;
+        }
+        const message = await onChangeRoot(target);
+        setCwdError(message);
+    };
 
     React.useEffect(() => {
         let alive = true;
@@ -133,6 +152,25 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({ rootPath, relo
 
     return (
         <div className='df-explorer'>
+            <div className='df-explorer__cwd'>
+                <span className='df-explorer__cwd-label'>工作目录</span>
+                <input
+                    className='df-explorer__cwd-input'
+                    value={cwdDraft}
+                    title={rootPath}
+                    onChange={e => setCwdDraft(e.target.value)}
+                    onKeyDown={e => {
+                        if (e.key === 'Enter') {
+                            void submitCwd(cwdDraft);
+                        }
+                    }}
+                />
+                <button className='df-explorer__cwd-btn' onClick={() => void submitCwd(cwdDraft)}>切换</button>
+                {defaultRoot && defaultRoot !== rootPath && (
+                    <button className='df-explorer__cwd-btn' onClick={() => void submitCwd(defaultRoot)}>恢复默认</button>
+                )}
+                {cwdError && <span className='df-explorer__cwd-error'>{cwdError}</span>}
+            </div>
             <div className='df-explorer__body'>
                 <div className='df-explorer__tree'>
                     <div className='df-explorer__tree-scroll'>

@@ -334,8 +334,22 @@ export async function startOpencode(config: AgentConfig): Promise<AgentStatus> {
         throw new Error(message);
     }
 
+    // 进程级基准目录固定为 ~/.dataforge（项目目录由每请求 x-opencode-directory 决定）。
+    // 目录不存在时递归创建；创建失败再退回用户主目录。
+    const baseCwd = path.join(os.homedir(), '.dataforge');
     const requestedCwd = config.cwd?.trim();
-    const cwd = requestedCwd && fs.existsSync(requestedCwd) ? requestedCwd : os.homedir();
+    let cwd = requestedCwd || baseCwd;
+    try {
+        fs.mkdirSync(cwd, { recursive: true });
+    } catch (error) {
+        console.warn(`[opencode] 工作目录不可用，回退到 ${baseCwd}:`, error);
+        cwd = baseCwd;
+        try {
+            fs.mkdirSync(cwd, { recursive: true });
+        } catch {
+            cwd = os.homedir();
+        }
+    }
 
     const env: Record<string, string> = {
         ...process.env as Record<string, string>,

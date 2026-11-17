@@ -165,6 +165,7 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
     username,
     moduleId,
     projectId,
+    directory,
     clientRef,
     listSessions,
     addLog,
@@ -183,6 +184,7 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
     clearTasks: history.clearTasks,
     clientRef,
     unsubscribeRef,
+    currentSessionIdRef,
   });
 
   // ── SSE 事件流订阅（需要 events.subscribe，故必须在两者之后） ──

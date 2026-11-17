@@ -98,6 +98,7 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
         // 给 dataforge 模块的 fs 桥接真实磁盘（替代 localStorage 版 Web FS）
         installTheiaFsBridge(this.fileService);
         await this.installTheiaPathBridge();
+        this.installMacTitleBar();
         this.installActivityBarNavigation();
         this.installTabDiagnostics();
         // 活动栏：每个一级入口一个 side panel widget（图标栏由 SidePanelHandler 的原生 tab bar 渲染）
@@ -315,6 +316,35 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
         } catch (error) {
             console.error('[dataforge] 安装路径桥失败（homeDir/tempDir 将不可用）:', error);
         }
+    }
+
+    /**
+     * macOS 原生标题栏由系统绘制，CSS 改不了它的颜色；这里把 BrowserWindow 切成
+     * titleBarStyle: 'hiddenInset'（见 electron-app/package.json），由 DataForge 自绘顶部标题区，
+     * 背景取 DataForge 自己的工作区底色变量 --df-bg，与主工作区同源，不引入第三套颜色。
+     *
+     * Theia 的 Electron 菜单贡献在 macOS 上会隐藏原生 theia-top-panel 并改用系统菜单栏，
+     * 因此这里在启动末期重新显示 top 区域，挂一个只负责标题与窗口拖动的 widget；
+     * 系统菜单栏与红绿灯按钮保持原生行为。
+     */
+    protected installMacTitleBar(): void {
+        const electron = (window as unknown as { electronTheiaCore?: unknown }).electronTheiaCore;
+        if (!electron || !/Macintosh/i.test(navigator.userAgent)) {
+            return;
+        }
+        const install = (): void => {
+            this.shell.topPanel.show();
+            if (!document.getElementById('df-titlebar')) {
+                const titleBar = new Widget();
+                titleBar.id = 'df-titlebar';
+                titleBar.node.textContent = 'DataForge';
+                void this.shell.addWidget(titleBar, { area: 'top' });
+            }
+            document.body.classList.add('df-macos-titlebar');
+        };
+        // 等 ElectronMenuContribution 的 hideTopPanel（启动时执行）结束后再接管顶部区域
+        void this.stateService.reachedState('ready').then(install);
+        window.setTimeout(install, 1500);
     }
 
     protected installActivityBarNavigation(): void {

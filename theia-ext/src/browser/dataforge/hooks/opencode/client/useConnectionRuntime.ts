@@ -66,6 +66,8 @@ export interface UseOpencodeConnectionOptions {
   clientRef: MutableRefObject<OpencodeClient | null>;
   /** 当前 SSE 订阅的取消函数 ref（同样由 core 创建并共享） */
   unsubscribeRef: MutableRefObject<(() => void) | null>;
+  /** 当前展示会话 ID 的 ref：切目录前据此中止旧目录里仍在运行的轮次 */
+  currentSessionIdRef: MutableRefObject<string | null>;
 }
 
 export interface OpencodeConnectionRuntime {
@@ -87,7 +89,7 @@ export interface OpencodeConnectionRuntime {
 export function useOpencodeConnectionRuntime(
   options: UseOpencodeConnectionOptions,
 ): OpencodeConnectionRuntime {
-  const { backend, moduleId, projectId, directory, addLog, resetState, clearBusy, clearCurrentSession, clearTasks, clientRef, unsubscribeRef } = options;
+  const { backend, moduleId, projectId, directory, addLog, resetState, clearBusy, clearCurrentSession, clearTasks, clientRef, unsubscribeRef, currentSessionIdRef } = options;
 
   // ── 本客户端实例的独立状态 ──
   const [connected, setConnected] = useState(false);
@@ -139,6 +141,37 @@ export function useOpencodeConnectionRuntime(
     setReady(false);
     setError(null);
   }, [clearTasks]);
+
+  /**
+   * 切目录前中止旧目录里仍在运行的会话。
+   * 旧会话的流式输出属于旧目录，UI 即将清空；不中止会让它在后台继续跑（耗 token、可能继续改旧目录文件）。
+   */
+  const abortSessionForDirectoryChange = useCallback(async () => {
+    const sessionID = currentSessionIdRef.current;
+    const client = clientRef.current;
+    if (!sessionID || !client) {
+      return;
+    }
+    try {
+      await Promise.race([
+        Promise.resolve(client.session.abort({ sessionID })),
+        new Promise(resolve => setTimeout(resolve, 2000)),
+      ]);
+      addLog({
+        source: 'agent',
+        text: `切换工作目录：已请求中止旧目录会话 ${sessionID}`,
+        timestamp: new Date(),
+        level: 'warn',
+      });
+    } catch (error) {
+      addLog({
+        source: 'agent',
+        text: `切换工作目录：中止旧会话失败 ${error instanceof Error ? error.message : String(error)}`,
+        timestamp: new Date(),
+        level: 'warn',
+      });
+    }
+  }, [addLog, currentSessionIdRef, clientRef]);
 
   /** 创建客户端并连接到指定目录 */
   const connectWithDirectory = useCallback(async (dir: string | null) => {
@@ -243,14 +276,26 @@ export function useOpencodeConnectionRuntime(
     directoryPropRef.current = directory;
 
     if (connected && directory !== undefined && directory !== currentDirectory) {
-      // directory prop 变了，需要重建客户端
-      unsubscribeRef.current?.();
-      unsubscribeRef.current = null;
-      resetState();
-      clearCurrentSession();
-      connectWithDirectory(directory ?? null);
+      const nextDirectory = directory ?? null;
+      void (async () => {
+        // 先收尾旧目录：中止在跑的会话 → 断开 SSE → 清空会话/消息状态
+        await abortSessionForDirectoryChange();
+        unsubscribeRef.current?.();
+        unsubscribeRef.current = null;
+        resetState();
+        clearCurrentSession();
+        // 旧目录的任务列表不带到新目录（历史按目录隔离，key 变更后会重新加载）
+        clearTasks();
+        addLog({
+          source: 'agent',
+          text: `工作目录已切换：${currentDirectory ?? '(未设置)'} → ${nextDirectory ?? '(未设置)'}；旧会话已结束`,
+          timestamp: new Date(),
+          level: 'info',
+        });
+        await connectWithDirectory(nextDirectory);
+      })();
     }
-  }, [directory, connected, currentDirectory, connectWithDirectory, resetState, clearCurrentSession]);
+  }, [directory, connected, currentDirectory, connectWithDirectory, resetState, clearCurrentSession, clearTasks, abortSessionForDirectoryChange, addLog, unsubscribeRef]);
 
   // 断开时重置状态
   const disconnect = useCallback(() => {
@@ -357,7 +402,8 @@ export function useOpencodeConnectionRuntime(
     console.log('[agent-client] 切换工作目录开始:', currentDirectory, '→', newCwd);
 
     try {
-      // 断开旧连接，重建客户端
+      // 断开旧连接，重建客户端（先中止旧目录里仍在跑的会话）
+      await abortSessionForDirectoryChange();
       unsubscribeRef.current?.();
       unsubscribeRef.current = null;
       resetState();
@@ -374,7 +420,7 @@ export function useOpencodeConnectionRuntime(
     } finally {
       releaseStartBusy();
     }
-  }, [currentDirectory, addLog, resetState, clearCurrentSession, doDisconnect, backend, connectWithDirectory, beginStartBusy]);
+  }, [currentDirectory, addLog, resetState, clearCurrentSession, doDisconnect, backend, connectWithDirectory, beginStartBusy, abortSessionForDirectoryChange]);
 
   return {
     connected,
