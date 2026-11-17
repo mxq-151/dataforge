@@ -81,9 +81,9 @@ export class DataforgeService {
     /** 工作页 header 的刷新按钮 → 文件浏览器重新读取目录树 */
     readonly onDidRequestTreeReload: Event<void> = this.treeReloadEmitter.event;
 
-    /** 当前项目工作区根目录（文件浏览器根 + 开发助手 cwd） */
+    /** 当前项目工作区根目录（文件浏览器树根 + 开发助手 cwd 的边界） */
     protected workspaceRootValue: string | undefined;
-    /** 项目默认根目录（用于「恢复默认」，不随手动切换变化） */
+    /** 项目根目录：cwd 只能在它内部切换，进入/重开项目时 cwd 回到这里 */
     protected projectWorkspaceRootValue: string | undefined;
     protected readonly workspaceRootEmitter = new Emitter<string | undefined>();
     readonly onDidChangeWorkspaceRoot: Event<string | undefined> = this.workspaceRootEmitter.event;
@@ -98,7 +98,7 @@ export class DataforgeService {
         return this.projectWorkspaceRootValue;
     }
 
-    /** 手动切换工作目录（文件浏览器内切换）；不负责校验，调用方先确认目录存在 */
+    /** 切换工作目录（文件浏览器内打开/收起目录时调用）；不负责校验，调用方先确认目录存在且在项目根内 */
     setWorkspaceRoot(root: string | undefined): void {
         if (root === this.workspaceRootValue) {
             return;

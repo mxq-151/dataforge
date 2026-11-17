@@ -17,10 +17,13 @@ import {
     stopOpencode,
     SERVER_URL,
 } from './opencode-manager';
+import { CompileRequest, compileJavaScala } from './compile-service';
 
 export const AGENT_CONTROL_PORT = 4097;
 
 const MAX_BODY_BYTES = 1024 * 1024;
+/** 编译请求带源码，单独放宽 */
+const MAX_COMPILE_BODY_BYTES = 8 * 1024 * 1024;
 
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
     const body = JSON.stringify(payload);
@@ -34,13 +37,13 @@ function sendJson(res: http.ServerResponse, status: number, payload: unknown): v
     res.end(body);
 }
 
-function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
+function readJsonBody(req: http.IncomingMessage, limit = MAX_BODY_BYTES): Promise<unknown> {
     return new Promise((resolve, reject) => {
         const chunks: Buffer[] = [];
         let size = 0;
         req.on('data', (chunk: Buffer) => {
             size += chunk.length;
-            if (size > MAX_BODY_BYTES) {
+            if (size > limit) {
                 reject(new Error('请求体过大'));
                 req.destroy();
                 return;
@@ -97,6 +100,21 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     if (method === 'POST' && url.startsWith('/agent/stop')) {
         await stopOpencode();
         sendJson(res, 200, { ok: true });
+        return;
+    }
+    if (method === 'POST' && url.startsWith('/compile/java-scala')) {
+        const body = await readJsonBody(req, MAX_COMPILE_BODY_BYTES) as unknown as CompileRequest;
+        if (!body || typeof body.codeContent !== 'string' || (body.codeType !== 'java' && body.codeType !== 'scala')) {
+            sendJson(res, 400, { ok: false, error: '缺少 codeContent 或 codeType（java/scala）' });
+            return;
+        }
+        try {
+            // 编译可能持续数十秒，不做超时截断，真实结果/错误原样返回
+            const result = await compileJavaScala(body);
+            sendJson(res, 200, { ok: result.success, result });
+        } catch (error) {
+            sendJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+        }
         return;
     }
     sendJson(res, 404, { ok: false, error: `未知接口: ${method} ${url}` });

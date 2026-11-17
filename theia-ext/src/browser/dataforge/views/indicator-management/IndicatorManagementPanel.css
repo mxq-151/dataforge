@@ -233,6 +233,25 @@
   font-size: 13px;
 }
 
+/* 接口失败：展示真实错误与重试（区别于「暂无数据」空态） */
+.indicator-mgmt__empty--error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: #f48771;
+  word-break: break-all;
+}
+
+/* 项目下拉接口失败提示（不阻塞指标列表） */
+.indicator-mgmt__filters-hint {
+  padding: 4px 12px;
+  font-size: 11px;
+  color: #e2a03f;
+  border-bottom: 1px solid #2d2d2d;
+  word-break: break-all;
+}
+
 .indicator-mgmt__item {
   padding: 6px 12px;
   cursor: pointer;

@@ -1,5 +1,6 @@
 import { request } from './index';
 import type { ApiResponse, PageResult } from './types';
+import { buildIndicatorListQuery, type IndicatorListQuery } from '../utils/indicatorData';
 
 export interface IndicatorFieldVO {
   id: number;
@@ -36,26 +37,10 @@ export interface IndicatorVO {
 import type { IndicatorFieldDTO, IndicatorDTO } from '../types/indicator';
 export type { IndicatorFieldDTO, IndicatorDTO };
 
-interface IndicatorListParams {
-  current?: number;
-  size?: number;
-  projectCode?: string;
-  topic?: string;
-  name?: string;
-  keyword?: string;
-}
-
 export const indicatorApi = {
-  async getList(params: IndicatorListParams = {}): Promise<ApiResponse<PageResult<IndicatorVO>>> {
-    const qs: Record<string, string> = {};
-    if (params.current !== undefined) qs.current = String(params.current);
-    if (params.size !== undefined) qs.size = String(params.size);
-    if (params.projectCode) qs.projectCode = params.projectCode;
-    if (params.topic) qs.topic = params.topic;
-    if (params.name) qs.name = params.name;
-    if (params.keyword) qs.keyword = params.keyword;
+  async getList(params: IndicatorListQuery = {}): Promise<ApiResponse<PageResult<IndicatorVO>>> {
     return request<ApiResponse<PageResult<IndicatorVO>>>('/api/metadata/indicators/list', {
-      params: qs,
+      params: buildIndicatorListQuery(params),
     });
   },
 

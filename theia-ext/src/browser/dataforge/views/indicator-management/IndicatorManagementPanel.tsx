@@ -6,6 +6,7 @@ import { fetchProjectList, type ProjectInfo } from '../../api/devProject';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../contexts/AuthContext';
 import { FIRST_LEVEL_MENU_CODES } from '../../types';
+import { extractTopics, formatRefreshText, normalizeIndicatorPage } from '../../utils/indicatorData';
 import './IndicatorManagementPanel.css';
 
 const PAGE_SIZE = 15;
@@ -42,6 +43,8 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
+  /** 列表接口真实错误；有值时界面显示错误与重试，不再显示「暂无数据」 */
+  const [listError, setListError] = useState<string | null>(null);
 
   // 过滤条件
   const [filterProject, setFilterProject] = useState('');
@@ -50,12 +53,15 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
 
   // 下拉选项数据
   const [projects, setProjects] = useState<ProjectInfo[]>([]);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
   const [topics, setTopics] = useState<string[]>([]);
 
   // 详情弹窗
   const [detailIndicator, setDetailIndicator] = useState<IndicatorVO | null>(null);
   const [detailFields, setDetailFields] = useState<IndicatorFieldVO[]>([]);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<number | null>(null);
 
   // 删除确认弹窗
   const [deleteTarget, setDeleteTarget] = useState<IndicatorVO | null>(null);
@@ -72,22 +78,21 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
     return () => trace('panel.unmount.indicators');
   }, []);
 
-  // 加载项目列表
+  // 加载项目列表（失败时展示真实错误，不用空数组冒充成功）
   useEffect(() => {
     fetchProjectList({ size: 200 })
-      .then(res => setProjects(res.data.records || []))
-      .catch(() => {});
+      .then(res => {
+        setProjects(res.data.records || []);
+        setProjectsError(null);
+      })
+      .catch((e: unknown) => {
+        setProjectsError(e instanceof Error ? e.message : String(e));
+      });
   }, []);
-
-  // 加载指标列表时提取去重的 topic
-  const extractTopics = (records: IndicatorVO[]) => {
-    const topicSet = new Set<string>();
-    records.forEach(r => { if (r.topic) topicSet.add(r.topic); });
-    setTopics(Array.from(topicSet).sort());
-  };
 
   const loadIndicators = useCallback(async () => {
     setLoading(true);
+    setListError(null);
     try {
       const res = await indicatorApi.getList({
         current: page,
@@ -96,13 +101,18 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
         topic: filterTopic || undefined,
         keyword: filterKeyword || undefined,
       });
-      trace('data.apply.indicators', { count: (res.data.records || []).length, page, project: filterProject, keyword: filterKeyword });
-      setIndicators(res.data.records || []);
-      setTotal(res.data.total || 0);
+      const normalized = normalizeIndicatorPage(res.data);
+      trace('data.apply.indicators', { count: normalized.records.length, page, project: filterProject, keyword: filterKeyword });
+      setIndicators(normalized.records);
+      setTotal(normalized.total);
       setSelectedIds(new Set());
-      extractTopics(res.data.records || []);
+      setTopics(extractTopics(normalized.records));
     } catch (e) {
-      console.error(e);
+      // 接口失败 ≠ 空数据：清空列表并展示真实错误，避免把失败伪装成「暂无数据」
+      setIndicators([]);
+      setTotal(0);
+      setSelectedIds(new Set());
+      setListError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
     }
@@ -112,15 +122,13 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
     loadIndicators();
   }, [loadIndicators]);
 
-  // 加载全部 topic（首次加载时获取大列表来提取）
+  // 加载全部 topic（取大列表提取；失败时保留当前页已提取的 topic，不构造假主题域）
   useEffect(() => {
     indicatorApi.getList({ size: 200 })
       .then(res => {
-        const allTopics = new Set<string>();
-        (res.data.records || []).forEach(r => { if (r.topic) allTopics.add(r.topic); });
-        setTopics(Array.from(allTopics).sort());
+        setTopics(extractTopics(normalizeIndicatorPage(res.data).records));
       })
-      .catch(() => {});
+      .catch(() => { /* 主题域下拉是辅助信息，失败不阻塞列表；不填充示例值 */ });
   }, []);
 
   const handleReset = () => {
@@ -132,12 +140,16 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
 
   const handleViewDetail = async (id: number) => {
     setDetailLoading(true);
+    setDetailError(null);
+    setDetailId(id);
     try {
       const res = await indicatorApi.getById(id);
       setDetailIndicator(res.data);
       setDetailFields(res.data.fields || []);
     } catch (e) {
-      console.error(e);
+      setDetailIndicator(null);
+      setDetailFields([]);
+      setDetailError(e instanceof Error ? e.message : String(e));
     } finally {
       setDetailLoading(false);
     }
@@ -264,10 +276,21 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
           </div>
         </div>
 
+        {projectsError && (
+          <div className="indicator-mgmt__filters-hint">项目列表加载失败：{projectsError}</div>
+        )}
+
         {/* 指标列表 */}
         <div className="indicator-mgmt__list">
           {loading && indicators.length === 0 ? (
             <div className="indicator-mgmt__empty">加载中...</div>
+          ) : listError ? (
+            <div className="indicator-mgmt__empty indicator-mgmt__empty--error">
+              <span>加载指标列表失败：{listError}</span>
+              <button className="indicator-mgmt__btn indicator-mgmt__btn--small" onClick={() => void loadIndicators()}>
+                重试
+              </button>
+            </div>
           ) : indicators.length === 0 ? (
             <div className="indicator-mgmt__empty">暂无指标数据</div>
           ) : (
@@ -340,6 +363,15 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
       <div className="indicator-mgmt__detail-panel">
         {detailLoading ? (
           <div className="indicator-mgmt__detail-empty">加载中...</div>
+        ) : detailError ? (
+          <div className="indicator-mgmt__detail-empty indicator-mgmt__empty--error">
+            <span>加载指标详情失败：{detailError}</span>
+            {detailId !== null && (
+              <button className="indicator-mgmt__btn indicator-mgmt__btn--small" onClick={() => void handleViewDetail(detailId)}>
+                重试
+              </button>
+            )}
+          </div>
         ) : detailIndicator ? (
           <div className="indicator-mgmt__detail">
             <div className="indicator-mgmt__detail-header">
@@ -387,11 +419,7 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
               </div>
               <div className="indicator-mgmt__detail-item">
                 <span className="indicator-mgmt__detail-label">刷新策略</span>
-                <span className="indicator-mgmt__detail-value">
-                  {detailIndicator.refreshInterval
-                    ? `${detailIndicator.refreshInterval} ${detailIndicator.refreshUnit || ''}${detailIndicator.refreshDesc ? ` (${detailIndicator.refreshDesc})` : ''}`
-                    : '-'}
-                </span>
+                <span className="indicator-mgmt__detail-value">{formatRefreshText(detailIndicator)}</span>
               </div>
               <div className="indicator-mgmt__detail-item">
                 <span className="indicator-mgmt__detail-label">创建时间</span>

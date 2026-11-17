@@ -930,7 +930,7 @@ export function getDefaultTaskParams(taskType: DSTaskType): Record<string, unkno
     case 'DATAX':
       return { customConfig: false, dsType: 'MYSQL', dtType: 'MYSQL', datasource: 0, dtDatasource: 0, sql: '', targetTable: '', jobSpeedByte: 0, jobSpeedRecord: 1000, xms: 1, xmx: 1, preStatements: [], postStatements: [], json: '', localParams: [], resourceList: [] };
     case 'SPARK':
-      return { programType: 'SCALA', mainClass: '', mainJar: '', rawScript: '', master: '', deployMode: 'cluster', driverCores: 1, driverMemory: '512M', numExecutors: 2, executorMemory: '2G', executorCores: 2, appName: '', mainArgs: '', others: '', yarnQueue: '', sqlExecutionType: 'SCRIPT', localParams: [], resourceList: [] };
+      return { programType: 'SCALA', mainClass: '', mainJar: '', rawScript: '', master: '', deployMode: 'client', driverCores: 1, driverMemory: '512M', numExecutors: 1, executorCores: 2, executorMemory: '512M', appName: '', mainArgs: '', others: '', yarnQueue: 'default', sqlExecutionType: 'SCRIPT', localParams: [], resourceList: [] };
     case 'FLINK':
       return { programType: 'SCALA', mainClass: '', mainJar: '', deployMode: 'cluster', flinkVersion: '<1.10', jobManagerMemory: '1G', taskManagerMemory: '2G', slot: 1, taskManager: 2, parallelism: 1, appName: '', mainArgs: '', others: '', yarnQueue: '', rawScript: '', initScript: '', localParams: [], resourceList: [] };
     case 'FLINK_STREAM':

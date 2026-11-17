@@ -58,7 +58,7 @@ const BUILTIN_ACTIVITY_VIEW_IDS = new Set([
 
 const PLACEHOLDER_DESCRIPTIONS: Record<string, string> = {
     'dataforge.widget.data-explore': '基于自然语言的数据探索与取数（演示未接入）。',
-    'dataforge.widget.indicators': '指标定义、口径与血缘的统一管理（演示未接入）。',
+    'dataforge.widget.indicators': '指标定义、口径与血缘的统一管理（数据来自 /api/metadata/indicators）。',
     'dataforge.widget.integration': '数据集成任务的编排与运行监控（演示未接入）。',
     'dataforge.widget.knowledge': '项目文档与规范知识库检索（演示未接入）。',
     'dataforge.widget.files': '跨项目的文件浏览入口（演示未接入）。',

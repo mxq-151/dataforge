@@ -26,11 +26,20 @@ import { DataExploreWidget } from './data-explore-widget';
 import { ModuleLauncherWidget } from './module-launcher-widget';
 import { PlaceholderWidget } from './placeholder-widget';
 import { SIDE_ENTRIES } from './widget-ids';
+import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-service';
+import { EditorActionsService } from './dataforge/editor/editor-actions-service';
+import { EditorContextMenuContribution } from './dataforge/editor/editor-context-menu-contribution';
 
 import './style/dataforge.css';
 
 export default new ContainerModule(bind => {
     bind(DataforgeService).toSelf().inSingletonScope();
+    bind(ScheduleSubmitService).toSelf().inSingletonScope();
+    bind(EditorActionsService).toSelf().inSingletonScope();
+
+    // 编辑器右键菜单：自绘中文菜单 + 运行程序 / 配置参数 / 提交调度
+    bind(EditorContextMenuContribution).toSelf().inSingletonScope();
+    bind(FrontendApplicationContribution).toService(EditorContextMenuContribution);
 
     bind(ProjectListWidget).toSelf();
     bind(WidgetFactory).toDynamicValue(ctx => ({

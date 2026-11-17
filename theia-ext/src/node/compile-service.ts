@@ -1,0 +1,204 @@
+/**
+ * Java / Scala 编译服务（Node 侧，Maven 实现）。
+ *
+ * 流程：
+ * 1. 从入口文件出发解析项目内依赖（source-dependency-resolver），拷贝真正需要的源码/资源
+ * 2. 生成最小 pom（外部依赖 provided，不 shade），执行 `mvn package`
+ * 3. 产出薄 jar（target/app.jar），只含项目自身 class 与资源
+ *
+ * 工具链：本机没有系统级 mvn，使用独立解压的 Apache Maven
+ * （~/.dataforge/toolchain/apache-maven-3.9.16，可用 MAVEN_HOME 覆盖），不改系统环境。
+ */
+import * as fs from 'node:fs';
+import * as fsp from 'node:fs/promises';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import {
+    ResolvedSources,
+    deriveSourceRoot,
+    resolveSourceClosure
+} from './source-dependency-resolver.js';
+import { prepareMavenProject, runMavenPackage } from './maven-build.js';
+
+export interface CompileRequest {
+    codeContent: string;
+    codeType: 'java' | 'scala';
+    /** 入口文件绝对路径；提供后会解析项目内依赖 */
+    entryPath?: string;
+    /** 项目源码根目录 */
+    projectRoot?: string;
+    sourceRoots?: string[];
+    packageName?: string;
+    fileName?: string;
+    projectCode?: string;
+    /** Maven 根目录；缺省按 MAVEN_HOME / ~/.dataforge/toolchain 查找 */
+    mavenHome?: string;
+    /** 临时编译目录根，默认系统临时目录/dataforge-compile */
+    buildRoot?: string;
+    /** 强制启用 Spark provided 依赖；缺省按源码是否 import Spark 判断 */
+    usesSpark?: boolean;
+}
+
+export interface CompileResult {
+    success: boolean;
+    jarPath: string;
+    output: string;
+    error: string;
+    packageName: string;
+    className: string;
+    mainClass: string;
+    buildDir: string;
+    command: string;
+    /** 解析到的项目内源文件 */
+    sourceFiles: string[];
+    /** 解析不到的依赖 */
+    missing: string[];
+}
+
+/** 从源码里取 package 声明 */
+export function extractPackageName(code: string): string {
+    const match = code.match(/^package\s+([\w.]+)\s*;?\s*$/m);
+    return match ? match[1] : '';
+}
+
+/** 取第一个 class/object 名（与原项目 compile.ts 一致） */
+export function extractClassName(code: string, codeType: 'java' | 'scala'): string {
+    for (const lineRaw of code.split('\n')) {
+        const trimmed = lineRaw.trim();
+        if (codeType === 'scala') {
+            for (const prefix of ['object ', 'class ']) {
+                if (trimmed.startsWith(prefix)) {
+                    const name = trimmed.slice(prefix.length).trim().split(/\s+/)[0];
+                    if (name && /^[A-Za-z_]/.test(name)) {
+                        return name;
+                    }
+                }
+            }
+        } else {
+            let rest = trimmed;
+            for (const modifier of ['public', 'private', 'protected', 'static', 'final', 'abstract', 'strictfp']) {
+                if (rest.startsWith(`${modifier} `)) {
+                    rest = rest.slice(modifier.length + 1).trim();
+                }
+            }
+            for (const prefix of ['class ', 'interface ', 'enum ']) {
+                if (rest.startsWith(prefix)) {
+                    const name = rest.slice(prefix.length).trim().split(/\s+/)[0];
+                    if (name && /^[A-Za-z_]/.test(name)) {
+                        return name;
+                    }
+                }
+            }
+        }
+    }
+    return 'App';
+}
+
+const timestamp = (): string => {
+    const d = new Date();
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+};
+
+const detectSpark = async (files: string[], codeContent: string): Promise<boolean> => {
+    if (/org\.apache\.spark|SparkSession|SparkConf|spark-submit/.test(codeContent)) {
+        return true;
+    }
+    for (const file of files) {
+        try {
+            const code = await fsp.readFile(file, 'utf8');
+            if (/org\.apache\.spark|SparkSession|SparkConf/.test(code)) {
+                return true;
+            }
+        } catch {
+            // 单个文件读失败不影响整体判断
+        }
+    }
+    return false;
+};
+
+/**
+ * 编译并打包。失败时 success=false：
+ * - 依赖解析缺失项在 missing 中逐条列出
+ * - Maven 的 [ERROR] 段原样放在 error 中
+ */
+export async function compileJavaScala(req: CompileRequest): Promise<CompileResult> {
+    const packageName = (req.packageName ?? extractPackageName(req.codeContent)).trim();
+    const className = extractClassName(req.codeContent, req.codeType);
+    const mainClass = packageName ? `${packageName}.${className}` : className;
+    const sourceRoot = req.projectRoot || (req.entryPath ? deriveSourceRoot(req.entryPath, packageName) : '');
+    const root = req.buildRoot ?? path.join(os.tmpdir(), 'dataforge-compile');
+    const buildDir = path.join(root, req.projectCode || 'default', timestamp());
+    const empty = (error: string, output = '', missing: string[] = [], sourceFiles: string[] = []): CompileResult => ({
+        success: false, jarPath: '', output, error, packageName, className, mainClass,
+        buildDir, command: '', sourceFiles, missing
+    });
+
+    if (!req.codeContent || !req.codeContent.trim()) {
+        return empty('源代码为空，无法编译');
+    }
+
+    let resolved: ResolvedSources;
+    if (req.entryPath && sourceRoot) {
+        try {
+            resolved = await resolveSourceClosure({
+                entryPath: req.entryPath,
+                projectRoot: sourceRoot,
+                sourceRoots: req.sourceRoots
+            });
+            if (resolved.files.length === 0) {
+                resolved.files = [req.entryPath];
+            }
+        } catch (err) {
+            return empty(`依赖解析失败：${err instanceof Error ? err.message : String(err)}`);
+        }
+    } else {
+        // 兜底：没有入口路径时只编译单文件（调用方仍会收到 missing=[]）
+        const fallback = path.join(buildDir, 'src', 'main', req.codeType, req.fileName || `${className}.${req.codeType}`);
+        await fsp.mkdir(path.dirname(fallback), { recursive: true });
+        await fsp.writeFile(fallback, req.codeContent, 'utf8');
+        resolved = { files: [fallback], resources: [], missing: [], wildcardPackages: [] };
+    }
+
+    const usesSpark = req.usesSpark ?? await detectSpark(resolved.files, req.codeContent);
+    const artifactId = (req.fileName || className).replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]/g, '_') || 'app';
+    try {
+        await prepareMavenProject({
+            files: resolved.files,
+            resources: resolved.resources,
+            sourceRoot,
+            codeType: req.codeType,
+            buildDir,
+            artifactId,
+            mainClass,
+            usesSpark
+        });
+    } catch (err) {
+        return empty(`准备 Maven 工程失败：${err instanceof Error ? err.message : String(err)}`, '', resolved.missing, resolved.files);
+    }
+
+    const maven = await runMavenPackage(buildDir, artifactId, req.mavenHome);
+    const missingNote = resolved.missing.length > 0
+        ? `\n依赖解析未找到（项目内）：\n${resolved.missing.map(item => `  - ${item}`).join('\n')}`
+        : '';
+    if (!maven.success) {
+        return {
+            ...empty(`${maven.error}${missingNote}`, maven.output, resolved.missing, resolved.files),
+            command: maven.output.split('\n')[0] ?? ''
+        };
+    }
+
+    return {
+        success: true,
+        jarPath: maven.jarPath,
+        output: maven.output + (missingNote ? `\n${missingNote}` : ''),
+        error: '',
+        packageName,
+        className,
+        mainClass,
+        buildDir,
+        command: maven.output.split('\n')[0] ?? '',
+        sourceFiles: resolved.files,
+        missing: resolved.missing
+    };
+}
