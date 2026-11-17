@@ -21,46 +21,45 @@ const RETRY_DELAYS_MS = [1500, 3000, 6000, 10000, 20000, 30000];
 
 @injectable()
 export class LanguageSupportContribution implements FrontendApplicationContribution {
+  @inject(DataforgeService)
+  protected readonly dataforge: DataforgeService;
 
-    @inject(DataforgeService)
-    protected readonly dataforge: DataforgeService;
+  @inject(CommandRegistry)
+  protected readonly commands: CommandRegistry;
 
-    @inject(CommandRegistry)
-    protected readonly commands: CommandRegistry;
+  protected timer: number | undefined;
 
-    protected timer: number | undefined;
+  onStart(): void {
+    this.dataforge.onDidChangeWorkspaceRoot(() => this.scheduleImport(true));
+    this.scheduleImport(true);
+  }
 
-    onStart(): void {
-        this.dataforge.onDidChangeWorkspaceRoot(() => this.scheduleImport(true));
-        this.scheduleImport(true);
+  protected scheduleImport(retry: boolean): void {
+    if (this.timer !== undefined) {
+      window.clearTimeout(this.timer);
+      this.timer = undefined;
     }
+    const delay = retry ? RETRY_DELAYS_MS[0] : 0;
+    this.timer = window.setTimeout(() => {
+      this.timer = undefined;
+      this.triggerImport(0);
+    }, delay);
+  }
 
-    protected scheduleImport(retry: boolean): void {
-        if (this.timer !== undefined) {
-            window.clearTimeout(this.timer);
-            this.timer = undefined;
-        }
-        const delay = retry ? RETRY_DELAYS_MS[0] : 0;
+  protected triggerImport(attempt: number): void {
+    const command = this.commands.getCommand(JAVA_IMPORT_COMMAND);
+    if (!command) {
+      // root 切换后插件可能还没激活：有限次退避，避免无意义轮询
+      if (attempt < RETRY_DELAYS_MS.length) {
         this.timer = window.setTimeout(() => {
-            this.timer = undefined;
-            this.triggerImport(0);
-        }, delay);
+          this.timer = undefined;
+          this.triggerImport(attempt + 1);
+        }, RETRY_DELAYS_MS[attempt]);
+      }
+      return;
     }
-
-    protected triggerImport(attempt: number): void {
-        const command = this.commands.getCommand(JAVA_IMPORT_COMMAND);
-        if (!command) {
-            // root 切换后插件可能还没激活：有限次退避，避免无意义轮询
-            if (attempt < RETRY_DELAYS_MS.length) {
-                this.timer = window.setTimeout(() => {
-                    this.timer = undefined;
-                    this.triggerImport(attempt + 1);
-                }, RETRY_DELAYS_MS[attempt]);
-            }
-            return;
-        }
-        this.commands.executeCommand(JAVA_IMPORT_COMMAND).catch(error => {
-            console.warn('[language-support] java.project.import.command 执行失败', error);
-        });
-    }
+    this.commands.executeCommand(JAVA_IMPORT_COMMAND).catch(error => {
+      console.warn('[language-support] java.project.import.command 执行失败', error);
+    });
+  }
 }

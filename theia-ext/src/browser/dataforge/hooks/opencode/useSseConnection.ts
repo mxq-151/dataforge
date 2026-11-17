@@ -83,10 +83,7 @@ export function useSseConnection(): SseConnection {
     recoveryTimersRef.current = [];
   }, []);
 
-  const nextBackoffDelay = useCallback(
-    (current: number) => Math.min(current * 2, MAX_RECONNECT_DELAY_MS),
-    [],
-  );
+  const nextBackoffDelay = useCallback((current: number) => Math.min(current * 2, MAX_RECONNECT_DELAY_MS), []);
 
   // 卸载兜底：清理尚未触发的恢复定时器，避免回调打到已卸载组件
   useEffect(() => clearRecoveryTimers, [clearRecoveryTimers]);
@@ -102,15 +99,8 @@ export function useSseConnection(): SseConnection {
       trackRecoveryTimer,
       clearRecoveryTimers,
       nextBackoffDelay,
-      initialReconnectDelay: INITIAL_RECONNECT_DELAY_MS,
+      initialReconnectDelay: INITIAL_RECONNECT_DELAY_MS
     }),
-    [
-      noteActivity,
-      startHeartbeatWatch,
-      consumeHeartbeatTimeout,
-      trackRecoveryTimer,
-      clearRecoveryTimers,
-      nextBackoffDelay,
-    ],
+    [noteActivity, startHeartbeatWatch, consumeHeartbeatTimeout, trackRecoveryTimer, clearRecoveryTimers, nextBackoffDelay]
   );
 }

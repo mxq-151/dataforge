@@ -60,16 +60,13 @@ const TimelineDiffSummaryRow: React.FC<TimelineDiffSummaryRowProps> = ({ diffs }
           <span className="ai-panel__tool-card-diff-del">-{total.deletions}</span>
         </span>
         {overflow > 0 && (
-          <button
-            className="ai-panel__timeline-diffs-toggle"
-            onClick={() => setShowAll((prev) => !prev)}
-          >
+          <button className="ai-panel__timeline-diffs-toggle" onClick={() => setShowAll(prev => !prev)}>
             {showAll ? 'Show less' : `Show all (${diffs.length})`}
           </button>
         )}
       </div>
       <div className="ai-panel__timeline-diffs-content">
-        {visible.map((diff) => {
+        {visible.map(diff => {
           const filename = getFilename(diff.file);
           const directory = getDirectory(diff.file);
           const isOpen = expandedFile === diff.file;
@@ -94,17 +91,12 @@ const TimelineDiffSummaryRow: React.FC<TimelineDiffSummaryRowProps> = ({ diffs }
                   </span>
                 </span>
               </CollapsibleHeader>
-              {isOpen && hasPatch && (
-                <pre className="ai-panel__timeline-diff-view">{diff.patch}</pre>
-              )}
+              {isOpen && hasPatch && <pre className="ai-panel__timeline-diff-view">{diff.patch}</pre>}
             </div>
           );
         })}
         {!showAll && overflow > 0 && (
-          <button
-            className="ai-panel__timeline-diffs-more"
-            onClick={() => setShowAll(true)}
-          >
+          <button className="ai-panel__timeline-diffs-more" onClick={() => setShowAll(true)}>
             {overflow} more file{overflow > 1 ? 's' : ''}…
           </button>
         )}

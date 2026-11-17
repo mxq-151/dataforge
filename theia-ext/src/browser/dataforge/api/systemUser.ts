@@ -80,8 +80,8 @@ export const systemUserApi = {
       method: 'POST',
       body: JSON.stringify({
         username: params.username,
-        password: aesEncryptWithTimestamp(params.password),
-      }),
+        password: aesEncryptWithTimestamp(params.password)
+      })
     });
   },
 
@@ -101,14 +101,14 @@ export const systemUserApi = {
   async createUser(data: Partial<UserInfo>): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>('/api/system/user', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
   async updateUser(data: Partial<UserInfo>): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>('/api/system/user', {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
@@ -122,8 +122,8 @@ export const systemUserApi = {
       body: JSON.stringify({
         oldPassword: aesEncryptWithTimestamp(data.oldPassword),
         newPassword: aesEncryptWithTimestamp(data.newPassword),
-        confirmPassword: aesEncryptWithTimestamp(data.confirmPassword),
-      }),
+        confirmPassword: aesEncryptWithTimestamp(data.confirmPassword)
+      })
     });
-  },
+  }
 };

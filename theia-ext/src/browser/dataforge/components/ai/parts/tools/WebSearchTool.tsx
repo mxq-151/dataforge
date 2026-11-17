@@ -34,9 +34,9 @@ const WebSearchTool: React.FC<ToolProps> = ({ input, metadata, output, status })
   const trigger: TriggerTitle = useMemo(
     () => ({
       title: providerLabel,
-      subtitle: query || undefined,
+      subtitle: query || undefined
     }),
-    [providerLabel, query],
+    [providerLabel, query]
   );
 
   return (
@@ -45,13 +45,7 @@ const WebSearchTool: React.FC<ToolProps> = ({ input, metadata, output, status })
         <div className="ai-panel__websearch-links">
           <div className="ai-panel__basic-tool-content-label">搜索结果</div>
           {links.map((url, i) => (
-            <a
-              key={i}
-              href={url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ai-panel__websearch-link"
-            >
+            <a key={i} href={url} target="_blank" rel="noopener noreferrer" className="ai-panel__websearch-link">
               {url}
             </a>
           ))}

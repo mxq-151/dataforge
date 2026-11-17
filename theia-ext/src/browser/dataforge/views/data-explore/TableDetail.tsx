@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X, Loader2 } from 'lucide-react';
-import { fetchTableColumns, fetchTableMetadata, TableDetailColumn } from '../../api/datasource';
+import type { TableDetailColumn } from '../../api/datasource';
+import { dataExploreService } from '../../services/data-explore-service';
 import { useDataSourceCache } from '../../contexts/DataSourceContext';
 import TableDetailContent from './TableDetailContent';
 import type { TableDetailColumnItem, TableDetailData } from './TableDetailContent';
@@ -15,7 +16,7 @@ function toColumnItem(column: TableDetailColumn): TableDetailColumnItem {
     columnComment: column.columnComment || '',
     isPartition: column.isPartition === 1,
     isPrimaryKey: column.isPrimaryKey === 1,
-    nullable: column.nullable === 1,
+    nullable: column.nullable === 1
   };
 }
 
@@ -43,15 +44,15 @@ const TableDetailView: React.FC<TableDetailProps> = ({ datasourceId, storageEngi
       setLoading(true);
       setError(null);
       try {
-        const [columnsRes, metadataRes] = await Promise.all([
-          fetchTableColumns(storageEngine, databaseName, tableName),
-          fetchTableMetadata(datasourceId, databaseName, tableName),
-        ]);
+        const { columns: columnsRes, metadata: metadataRes } = await dataExploreService.loadTableDetail(
+          datasourceId,
+          storageEngine,
+          databaseName,
+          tableName
+        );
 
-        const columns = (columnsRes && Array.isArray(columnsRes.data)) ? columnsRes.data : [];
-        const tableMeta = (metadataRes?.code === 200 && metadataRes.data?.records?.length > 0)
-          ? metadataRes.data.records[0]
-          : null;
+        const columns = columnsRes && Array.isArray(columnsRes.data) ? columnsRes.data : [];
+        const tableMeta = metadataRes?.code === 200 && metadataRes.data?.records?.length > 0 ? metadataRes.data.records[0] : null;
 
         if (columns.length === 0 && !tableMeta) {
           setError('未获取到表详情数据');
@@ -81,7 +82,7 @@ const TableDetailView: React.FC<TableDetailProps> = ({ datasourceId, storageEngi
           hotDays: tableMeta?.hotDays ?? 90,
           coldDays: tableMeta?.coldDays ?? 180,
           keepDays: tableMeta?.keepDays ?? 720,
-          columns: sortedColumns.map(toColumnItem),
+          columns: sortedColumns.map(toColumnItem)
         };
 
         setDetail(tableInfo);
@@ -119,7 +120,9 @@ const TableDetailView: React.FC<TableDetailProps> = ({ datasourceId, storageEngi
     <div className="table-detail-modal" onClick={handleOverlayClick}>
       <div className="table-detail-modal__container">
         <header className="table-detail-modal__header">
-          <h3 className="table-detail-modal__title" title={`${databaseName}.${tableName}`}>{databaseName}.{tableName}</h3>
+          <h3 className="table-detail-modal__title" title={`${databaseName}.${tableName}`}>
+            {databaseName}.{tableName}
+          </h3>
           <button className="table-detail-modal__close-btn" onClick={onClose} title="关闭">
             <X size={16} />
           </button>

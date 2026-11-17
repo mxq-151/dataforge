@@ -16,11 +16,9 @@
 export const WHOLE_DATABASE_TABLE = '*';
 
 /** `tableNames` 是否表示整库授权。 */
-export function isWholeDatabaseSelection(
-  tableNames: readonly string[] | null | undefined,
-): boolean {
+export function isWholeDatabaseSelection(tableNames: readonly string[] | null | undefined): boolean {
   if (!tableNames || tableNames.length === 0) return false;
-  return tableNames.some((name) => typeof name === 'string' && name.trim() === WHOLE_DATABASE_TABLE);
+  return tableNames.some(name => typeof name === 'string' && name.trim() === WHOLE_DATABASE_TABLE);
 }
 
 /** 整库授权对应的 `tableNames` 取值。 */
@@ -42,7 +40,7 @@ export function supportsWholeDatabase(permissionScope: number | null | undefined
 /** 剔除整库占位符，只保留可参与列配置的具体表名。 */
 export function splitPerTableNames(tableNames: readonly string[] | null | undefined): string[] {
   if (!tableNames) return [];
-  return tableNames.filter((name) => name !== WHOLE_DATABASE_TABLE);
+  return tableNames.filter(name => name !== WHOLE_DATABASE_TABLE);
 }
 
 /** 列表/回显用的表名展示文案：整库显示「全部表（整库）」，其余用顿号连接。 */
@@ -87,6 +85,6 @@ export function normalizeScopeSelection(params: {
   }
   return {
     tableNames: [...(params.tableNames ?? [])],
-    tableMetadataIds: [...(params.tableMetadataIds ?? [])],
+    tableMetadataIds: [...(params.tableMetadataIds ?? [])]
   };
 }

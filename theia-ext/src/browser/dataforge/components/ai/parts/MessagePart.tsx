@@ -25,12 +25,12 @@ const PART_MAPPING: Record<string, React.FC<MessagePartProps> | undefined> = {
   tool: ToolPartDisplay,
   text: TextPartDisplay,
   reasoning: ReasoningPartDisplay,
-  compaction: CompactionPartDisplay,
+  compaction: CompactionPartDisplay
 };
 
 // ── MessagePart 分发组件 ──────────────────────────────────────
 
-const MessagePart: React.FC<MessagePartProps> = (props) => {
+const MessagePart: React.FC<MessagePartProps> = props => {
   const Component = PART_MAPPING[props.part.type];
   if (!Component) return null;
   return <Component {...props} />;

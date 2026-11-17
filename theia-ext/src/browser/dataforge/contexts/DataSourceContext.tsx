@@ -40,9 +40,7 @@ export const DataSourceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       if (dsRes.code === 200 && dsRes.data) {
         setDataSources(dsRes.data);
 
-        const results = await Promise.allSettled(
-          dsRes.data.map(ds => fetchTablesByDataSourceId(ds.id))
-        );
+        const results = await Promise.allSettled(dsRes.data.map(ds => fetchTablesByDataSourceId(ds.id)));
 
         const newTablesMap: Record<string, TableInfo[]> = {};
         dsRes.data.forEach((ds, index) => {
@@ -68,24 +66,26 @@ export const DataSourceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     await loadAllDataSources();
   }, [loadAllDataSources]);
 
-  const getTablesByDataSourceId = useCallback((id: number): TableInfo[] => {
-    return tablesMap[makeCacheKey(currentUserId, id)] || [];
-  }, [tablesMap, currentUserId]);
+  const getTablesByDataSourceId = useCallback(
+    (id: number): TableInfo[] => {
+      return tablesMap[makeCacheKey(currentUserId, id)] || [];
+    },
+    [tablesMap, currentUserId]
+  );
 
   /** 按需更新某张表的字段信息 */
-  const updateTableColumns = useCallback((datasourceId: number, databaseName: string, tableName: string, columns: ColumnInfo[]) => {
-    const key = makeCacheKey(currentUserId, datasourceId);
-    setTablesMap(prev => {
-      const tables = prev[key];
-      if (!tables) return prev;
-      const updated = tables.map(t =>
-        t.databaseName === databaseName && t.tableName === tableName
-          ? { ...t, columns }
-          : t
-      );
-      return { ...prev, [key]: updated };
-    });
-  }, [currentUserId]);
+  const updateTableColumns = useCallback(
+    (datasourceId: number, databaseName: string, tableName: string, columns: ColumnInfo[]) => {
+      const key = makeCacheKey(currentUserId, datasourceId);
+      setTablesMap(prev => {
+        const tables = prev[key];
+        if (!tables) return prev;
+        const updated = tables.map(t => (t.databaseName === databaseName && t.tableName === tableName ? { ...t, columns } : t));
+        return { ...prev, [key]: updated };
+      });
+    },
+    [currentUserId]
+  );
 
   const value: DataSourceCache = {
     dataSources,
@@ -94,14 +94,10 @@ export const DataSourceProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     error,
     refresh,
     getTablesByDataSourceId,
-    updateTableColumns,
+    updateTableColumns
   };
 
-  return (
-    <DataSourceContext.Provider value={value}>
-      {children}
-    </DataSourceContext.Provider>
-  );
+  return <DataSourceContext.Provider value={value}>{children}</DataSourceContext.Provider>;
 };
 
 export const useDataSourceCache = (): DataSourceCache => {

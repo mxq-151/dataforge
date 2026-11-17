@@ -26,13 +26,22 @@ const AGENT_TONES: Record<string, string> = {
   ask: '#58a6ff',
   build: '#3fb950',
   docs: '#d2a8ff',
-  plan: '#f0883e',
+  plan: '#f0883e'
 };
 
 const PALETTE = [
-  '#58a6ff', '#3fb950', '#d2a8ff', '#f0883e',
-  '#f85149', '#79c0ff', '#56d364', '#bc8cff',
-  '#ffa657', '#ff7b72', '#7ee787', '#a5d6ff',
+  '#58a6ff',
+  '#3fb950',
+  '#d2a8ff',
+  '#f0883e',
+  '#f85149',
+  '#79c0ff',
+  '#56d364',
+  '#bc8cff',
+  '#ffa657',
+  '#ff7b72',
+  '#7ee787',
+  '#a5d6ff'
 ];
 
 function agentTone(agent: string): string {
@@ -61,18 +70,17 @@ function capitalizeAgent(name: string): string {
 function taskSession(
   input: Record<string, unknown>,
   currentSessionID: string | undefined,
-  sessions: Session[] | undefined,
+  sessions: Session[] | undefined
 ): string | undefined {
   if (!currentSessionID || !sessions?.length) return undefined;
-  const description =
-    typeof input.description === 'string' && input.description ? input.description : '';
+  const description = typeof input.description === 'string' && input.description ? input.description : '';
   const agentRaw = typeof input.subagent_type === 'string' ? input.subagent_type : '';
   const agent = agentRaw ? capitalizeAgent(agentRaw) : '';
 
   return sessions
-    .filter((s) => s.parentID === currentSessionID && !s.time?.archived)
-    .filter((s) => (description ? s.title.startsWith(description) : true))
-    .filter((s) => (agent ? s.title.includes(`@${agent}`) : true))
+    .filter(s => s.parentID === currentSessionID && !s.time?.archived)
+    .filter(s => (description ? s.title.startsWith(description) : true))
+    .filter(s => (agent ? s.title.includes(`@${agent}`) : true))
     .sort((a, b) => (b.time?.created ?? 0) - (a.time?.created ?? 0))[0]?.id;
 }
 
@@ -99,7 +107,7 @@ function toolPartProps(part: Part): ToolProps {
     metadata: (state.metadata ?? {}) as Record<string, unknown>,
     output: typeof state.output === 'string' ? state.output : undefined,
     status: state.status ?? 'pending',
-    defaultOpen: false,
+    defaultOpen: false
   };
 }
 
@@ -126,7 +134,10 @@ const SubagentTranscript: React.FC<SubagentTranscriptProps> = ({ sessionID, runn
     };
 
     void load();
-    if (running) timer = setInterval(() => { void load(); }, SUBAGENT_REFRESH_MS);
+    if (running)
+      timer = setInterval(() => {
+        void load();
+      }, SUBAGENT_REFRESH_MS);
 
     return () => {
       cancelled = true;
@@ -135,10 +146,7 @@ const SubagentTranscript: React.FC<SubagentTranscriptProps> = ({ sessionID, runn
   }, [sessionID, running, loadSessionMessages]);
 
   // 只展示子代理自己的输出：跳过主会话注入的任务 prompt（user 消息）
-  const assistantEntries = useMemo(
-    () => (entries ?? []).filter((entry) => entry.info.role === 'assistant'),
-    [entries],
-  );
+  const assistantEntries = useMemo(() => (entries ?? []).filter(entry => entry.info.role === 'assistant'), [entries]);
 
   if (failed && !entries) {
     return <div className="ai-panel__subagent-transcript-empty">子代理对话读取失败</div>;
@@ -149,17 +157,13 @@ const SubagentTranscript: React.FC<SubagentTranscriptProps> = ({ sessionID, runn
   }
 
   if (assistantEntries.length === 0) {
-    return (
-      <div className="ai-panel__subagent-transcript-empty">
-        {running ? '子代理正在执行，等待输出...' : '子代理没有输出内容'}
-      </div>
-    );
+    return <div className="ai-panel__subagent-transcript-empty">{running ? '子代理正在执行，等待输出...' : '子代理没有输出内容'}</div>;
   }
 
   return (
     <div className="ai-panel__subagent-transcript">
-      {assistantEntries.map((entry) => {
-        const parts = entry.parts.filter((part) => {
+      {assistantEntries.map(entry => {
+        const parts = entry.parts.filter(part => {
           if (!renderable(part)) return false;
           // 压缩标记不属于子代理对话内容
           return part.type === 'text' || part.type === 'reasoning' || part.type === 'tool';
@@ -168,7 +172,7 @@ const SubagentTranscript: React.FC<SubagentTranscriptProps> = ({ sessionID, runn
 
         return (
           <div className="ai-panel__subagent-transcript-message" key={entry.info.id}>
-            {parts.map((part) => {
+            {parts.map(part => {
               if (part.type === 'text') {
                 return <TextPartDisplay key={part.id} part={part} message={entry.info} />;
               }
@@ -231,9 +235,7 @@ const TaskTool: React.FC<ToolProps> = ({ input, metadata, status, open, onOpenCh
         <span className="ai-panel__basic-tool-title" style={{ color: tone }}>
           <TextShimmer text={agentName} active={isRunning} />
         </span>
-        {subtitle && !isRunning && (
-          <span className="ai-panel__basic-tool-subtitle">{subtitle}</span>
-        )}
+        {subtitle && !isRunning && <span className="ai-panel__basic-tool-subtitle">{subtitle}</span>}
       </div>
     </div>
   );
@@ -250,9 +252,7 @@ const TaskTool: React.FC<ToolProps> = ({ input, metadata, status, open, onOpenCh
       trigger={triggerContent}
       className="ai-panel__basic-tool--sub-agent"
     >
-      {expandable ? (
-        <SubagentTranscript sessionID={childSessionId!} running={isRunning} />
-      ) : null}
+      {expandable ? <SubagentTranscript sessionID={childSessionId!} running={isRunning} /> : null}
     </BasicTool>
   );
 };

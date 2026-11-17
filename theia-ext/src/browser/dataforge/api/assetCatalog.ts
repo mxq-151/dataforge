@@ -399,15 +399,31 @@ function toQuery(params: Record<string, unknown>): Record<string, string> {
 
 export const assetCatalogApi = {
   /** 目录树。view=convention 时返回「分层→业务域→表」的规范视角；env 按库名后缀过滤 */
-  async getCatalogTree(params: { view?: CatalogViewMode; datasourceId?: number; databaseName?: string; keyword?: string; env?: AssetEnvCode } = {}) {
+  async getCatalogTree(
+    params: { view?: CatalogViewMode; datasourceId?: number; databaseName?: string; keyword?: string; env?: AssetEnvCode } = {}
+  ) {
     return request<ApiResponse<CatalogTreeNode[]>>(`${BASE}/catalog/tree`, {
-      params: toQuery({ view: params.view ?? 'engine', datasourceId: params.datasourceId, databaseName: params.databaseName, keyword: params.keyword, env: params.env }),
-      suppressError: true,
+      params: toQuery({
+        view: params.view ?? 'engine',
+        datasourceId: params.datasourceId,
+        databaseName: params.databaseName,
+        keyword: params.keyword,
+        env: params.env
+      }),
+      suppressError: true
     });
   },
 
   /** 统一检索：表 / 字段 / 指标三类，服务端已按权限过滤；env 只对表 / 字段生效（指标无环境维度） */
-  async search(params: { keyword: string; types?: AssetSearchType[]; current?: number; size?: number; layerCode?: string; domainCode?: string; env?: AssetEnvCode }) {
+  async search(params: {
+    keyword: string;
+    types?: AssetSearchType[];
+    current?: number;
+    size?: number;
+    layerCode?: string;
+    domainCode?: string;
+    env?: AssetEnvCode;
+  }) {
     return request<ApiResponse<AssetSearchResult>>(`${BASE}/search`, {
       params: toQuery({
         keyword: params.keyword,
@@ -416,9 +432,9 @@ export const assetCatalogApi = {
         size: params.size,
         layerCode: params.layerCode,
         domainCode: params.domainCode,
-        env: params.env,
+        env: params.env
       }),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -448,7 +464,7 @@ export const assetCatalogApi = {
   async previewTable(id: number, params: { limit?: number; partition?: string } = {}) {
     return request<ApiResponse<{ columns: string[]; rows: Array<Array<string | null>> }>>(`${BASE}/table/${id}/preview`, {
       params: toQuery({ limit: params.limit ?? 20, partition: params.partition }),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -458,7 +474,7 @@ export const assetCatalogApi = {
     return request<ApiResponse<null>>(`${BASE}/table/${id}/owner`, {
       method: 'PUT',
       body: JSON.stringify(payload),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -466,7 +482,7 @@ export const assetCatalogApi = {
     return request<ApiResponse<null>>(`${BASE}/table/${id}/category`, {
       method: 'PUT',
       body: JSON.stringify(payload),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -474,7 +490,7 @@ export const assetCatalogApi = {
     return request<ApiResponse<null>>(`${BASE}/table/${id}/tags`, {
       method: 'PUT',
       body: JSON.stringify({ tagCodes }),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -487,24 +503,28 @@ export const assetCatalogApi = {
     return request<ApiResponse<null>>(`${BASE}/table/${id}/lifecycle`, {
       method: 'PUT',
       body: JSON.stringify(payload),
-      suppressError: true,
+      suppressError: true
     });
   },
 
   async getTableDoc(id: number) {
-    return request<ApiResponse<{ content: string; updateTime: string; updateBy: string }>>(`${BASE}/table/${id}/doc`, { suppressError: true });
+    return request<ApiResponse<{ content: string; updateTime: string; updateBy: string }>>(`${BASE}/table/${id}/doc`, {
+      suppressError: true
+    });
   },
 
   async saveTableDoc(id: number, content: string) {
     return request<ApiResponse<null>>(`${BASE}/table/${id}/doc`, {
       method: 'PUT',
       body: JSON.stringify({ content }),
-      suppressError: true,
+      suppressError: true
     });
   },
 
   async listDocHistory(id: number) {
-    return request<ApiResponse<Array<{ version: number; updateTime: string; updateBy: string }>>>(`${BASE}/table/${id}/doc/history`, { suppressError: true });
+    return request<ApiResponse<Array<{ version: number; updateTime: string; updateBy: string }>>>(`${BASE}/table/${id}/doc/history`, {
+      suppressError: true
+    });
   },
 
   /** 刷新单表元数据（复用既有同步能力，此处仅做入口收口） */
@@ -530,12 +550,10 @@ export const assetCatalogApi = {
    * 注意：domainCode ≠ projectCode（后者是调度项目编码，如 test_project）。
    * 选中层级下推服务端，保证「表总数 / 字段总数 / 占用空间 / 质检规划覆盖率」四项口径一致。
    */
-  async getInventoryOverview(
-    params: { projectCode?: string; domainCode?: string; layerCode?: string; env?: AssetEnvCode } = {}
-  ) {
+  async getInventoryOverview(params: { projectCode?: string; domainCode?: string; layerCode?: string; env?: AssetEnvCode } = {}) {
     return request<ApiResponse<AssetInventoryVO>>(`${BASE}/inventory/overview`, {
       params: toQuery(params as Record<string, unknown>),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -543,7 +561,7 @@ export const assetCatalogApi = {
   async getInventoryHealth(params: { env?: AssetEnvCode; domainCode?: string; layerCode?: string } = {}) {
     return request<ApiResponse<AssetHealthIssueVO[]>>(`${BASE}/inventory/health`, {
       params: toQuery(params as Record<string, unknown>),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -558,7 +576,7 @@ export const assetCatalogApi = {
   async getTopAssets(params: { limit?: number; env?: AssetEnvCode } = {}) {
     return request<ApiResponse<AssetTopAssetVO[]>>(`${BASE}/inventory/top-assets`, {
       params: toQuery({ limit: params.limit ?? 100, env: params.env }),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -566,7 +584,7 @@ export const assetCatalogApi = {
   async getTopComputeTasks(params: { sortBy: AssetTaskSortBy; limit?: number; env?: AssetEnvCode }) {
     return request<ApiResponse<AssetTopComputeTaskVO[]>>(`${BASE}/inventory/top-compute`, {
       params: toQuery({ sortBy: params.sortBy, limit: params.limit ?? 50, env: params.env }),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -574,7 +592,7 @@ export const assetCatalogApi = {
   async getTaskDelayRate(params: { days?: number; env?: AssetEnvCode } = {}) {
     return request<ApiResponse<AssetTaskDelayVO>>(`${BASE}/inventory/task-delay`, {
       params: toQuery({ days: params.days ?? 30, env: params.env }),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -584,21 +602,19 @@ export const assetCatalogApi = {
       params: toQuery({
         growthPercent: params.growthPercent ?? 10,
         minSizeBytes: params.minSizeBytes ?? 10 * 1024 ** 3,
-        env: params.env,
+        env: params.env
       }),
-      suppressError: true,
+      suppressError: true
     });
   },
 
   /** 元数据标注缺口：既有接口，作为治理项之一接入健康度；env 按库名后缀过滤，domainCode / layerCode 同口径收窄 */
-  async getAnnotationGaps(
-    params: { current?: number; size?: number; env?: AssetEnvCode; domainCode?: string; layerCode?: string } = {}
-  ) {
+  async getAnnotationGaps(params: { current?: number; size?: number; env?: AssetEnvCode; domainCode?: string; layerCode?: string } = {}) {
     return request<ApiResponse<AnnotationGapSummary>>(`/api/metadata/annotation-gaps`, {
       params: toQuery(params as Record<string, unknown>),
-      suppressError: true,
+      suppressError: true
     });
-  },
+  }
 };
 
 export default assetCatalogApi;

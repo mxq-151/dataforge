@@ -18,42 +18,37 @@ import { LEGACY_DIRS, PROJECT_LAYOUT_DIRS } from './projectLayout';
 export { PROJECT_LAYOUT_DIRS } from './projectLayout';
 
 export interface ProjectLike {
-    code: string;
-    name?: string;
-    description?: string;
+  code: string;
+  name?: string;
+  description?: string;
 }
 
 /** 脚手架用到的文件系统能力；测试可注入内存实现 */
 export interface ScaffoldFs {
-    exists(path: string): Promise<boolean>;
-    mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
-    writeFile(path: string, data: Uint8Array): Promise<void>;
-    readDir(path: string): Promise<{ name: string; isDirectory: boolean }[]>;
-    remove(path: string, options?: { recursive?: boolean }): Promise<void>;
+  exists(path: string): Promise<boolean>;
+  mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
+  writeFile(path: string, data: Uint8Array): Promise<void>;
+  readDir(path: string): Promise<{ name: string; isDirectory: boolean }[]>;
+  remove(path: string, options?: { recursive?: boolean }): Promise<void>;
 }
 
 export interface ScaffoldResult {
-    createdDirs: string[];
-    pomsCreated: string[];
-    /** 被清掉的旧结构空目录 */
-    removedLegacyDirs: string[];
-    /** 根 pom.xml 已存在且未删除（可能是用户配置，需要人工迁移） */
-    legacyPomKept: boolean;
+  createdDirs: string[];
+  pomsCreated: string[];
+  /** 被清掉的旧结构空目录 */
+  removedLegacyDirs: string[];
+  /** 根 pom.xml 已存在且未删除（可能是用户配置，需要人工迁移） */
+  legacyPomKept: boolean;
 }
 
 function escapeXml(value: string): string {
-    return value
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&apos;');
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 }
 
 /** artifactId 只保留 Maven 坐标允许的字符 */
 function artifactIdOf(project: ProjectLike, suffix = ''): string {
-    const cleaned = (project.code ?? '').replace(/[^A-Za-z0-9._-]/g, '-').replace(/^-+|-+$/g, '');
-    return `${cleaned || 'dataforge-project'}${suffix}`;
+  const cleaned = (project.code ?? '').replace(/[^A-Za-z0-9._-]/g, '-').replace(/^-+|-+$/g, '');
+  return `${cleaned || 'dataforge-project'}${suffix}`;
 }
 
 const JAR_PLUGIN = `      <plugin>
@@ -69,11 +64,12 @@ const JAR_PLUGIN = `      <plugin>
  * - 同时启用 Java 与 Scala 源码目录（scala-maven-plugin 会编译 src/main/scala）。
  */
 export function buildAppPom(project: ProjectLike, framework: 'spark' | 'flink'): string {
-    const artifactId = artifactIdOf(project, `-${framework}-app`);
-    const name = escapeXml(project.name?.trim() || project.code || artifactId);
-    const description = escapeXml(project.description?.trim() || `${project.code || artifactId} ${framework} app`);
-    const dependencies = framework === 'spark'
-        ? `    <dependency>
+  const artifactId = artifactIdOf(project, `-${framework}-app`);
+  const name = escapeXml(project.name?.trim() || project.code || artifactId);
+  const description = escapeXml(project.description?.trim() || `${project.code || artifactId} ${framework} app`);
+  const dependencies =
+    framework === 'spark'
+      ? `    <dependency>
       <groupId>org.apache.spark</groupId>
       <artifactId>spark-core_2.12</artifactId>
       <version>3.5.9</version>
@@ -85,7 +81,7 @@ export function buildAppPom(project: ProjectLike, framework: 'spark' | 'flink'):
       <version>3.5.9</version>
       <scope>provided</scope>
     </dependency>`
-        : `    <dependency>
+      : `    <dependency>
       <groupId>org.apache.flink</groupId>
       <artifactId>flink-streaming-java</artifactId>
       <version>1.18.1</version>
@@ -98,7 +94,7 @@ export function buildAppPom(project: ProjectLike, framework: 'spark' | 'flink'):
       <scope>provided</scope>
     </dependency>`;
 
-    return `<?xml version="1.0" encoding="UTF-8"?>
+  return `<?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
@@ -162,51 +158,50 @@ ${JAR_PLUGIN}
 }
 
 /** 补齐项目目录结构；root 不存在时递归创建 */
-export async function ensureProjectLayout(
-    root: string,
-    project: ProjectLike,
-    fsImpl: ScaffoldFs
-): Promise<ScaffoldResult> {
-    const result: ScaffoldResult = { createdDirs: [], pomsCreated: [], removedLegacyDirs: [], legacyPomKept: false };
+export async function ensureProjectLayout(root: string, project: ProjectLike, fsImpl: ScaffoldFs): Promise<ScaffoldResult> {
+  const result: ScaffoldResult = { createdDirs: [], pomsCreated: [], removedLegacyDirs: [], legacyPomKept: false };
 
-    if (!(await fsImpl.exists(root))) {
-        await fsImpl.mkdir(root, { recursive: true });
-        result.createdDirs.push(root);
+  if (!(await fsImpl.exists(root))) {
+    await fsImpl.mkdir(root, { recursive: true });
+    result.createdDirs.push(root);
+  }
+  for (const dir of PROJECT_LAYOUT_DIRS) {
+    const target = joinPath(root, dir);
+    if (!(await fsImpl.exists(target))) {
+      await fsImpl.mkdir(target, { recursive: true });
+      result.createdDirs.push(target);
     }
-    for (const dir of PROJECT_LAYOUT_DIRS) {
-        const target = joinPath(root, dir);
-        if (!(await fsImpl.exists(target))) {
-            await fsImpl.mkdir(target, { recursive: true });
-            result.createdDirs.push(target);
-        }
-    }
+  }
 
-    for (const [framework, dir] of [['spark', 'spark-app'], ['flink', 'flink-app']] as const) {
-        const pomPath = joinPath(root, dir, 'pom.xml');
-        if (!(await fsImpl.exists(pomPath))) {
-            await fsImpl.writeFile(pomPath, new TextEncoder().encode(buildAppPom(project, framework)));
-            result.pomsCreated.push(pomPath);
-        }
+  for (const [framework, dir] of [
+    ['spark', 'spark-app'],
+    ['flink', 'flink-app']
+  ] as const) {
+    const pomPath = joinPath(root, dir, 'pom.xml');
+    if (!(await fsImpl.exists(pomPath))) {
+      await fsImpl.writeFile(pomPath, new TextEncoder().encode(buildAppPom(project, framework)));
+      result.pomsCreated.push(pomPath);
     }
+  }
 
-    // 旧结构空目录清理：由深到浅，只删空目录
-    for (const legacy of LEGACY_DIRS) {
-        const target = joinPath(root, legacy);
-        if (!(await fsImpl.exists(target))) {
-            continue;
-        }
-        try {
-            const entries = await fsImpl.readDir(target);
-            if (entries.length === 0) {
-                await fsImpl.remove(target);
-                result.removedLegacyDirs.push(target);
-            }
-        } catch {
-            // 删除失败不影响新结构，保留旧目录并在后续日志里可见
-        }
+  // 旧结构空目录清理：由深到浅，只删空目录
+  for (const legacy of LEGACY_DIRS) {
+    const target = joinPath(root, legacy);
+    if (!(await fsImpl.exists(target))) {
+      continue;
     }
+    try {
+      const entries = await fsImpl.readDir(target);
+      if (entries.length === 0) {
+        await fsImpl.remove(target);
+        result.removedLegacyDirs.push(target);
+      }
+    } catch {
+      // 删除失败不影响新结构，保留旧目录并在后续日志里可见
+    }
+  }
 
-    const legacyPom = joinPath(root, 'pom.xml');
-    result.legacyPomKept = await fsImpl.exists(legacyPom);
-    return result;
+  const legacyPom = joinPath(root, 'pom.xml');
+  result.legacyPomKept = await fsImpl.exists(legacyPom);
+  return result;
 }

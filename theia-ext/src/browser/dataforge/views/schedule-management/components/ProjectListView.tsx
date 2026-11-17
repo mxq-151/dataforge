@@ -1,21 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { FolderKanban, Play, Edit3, Trash2, RefreshCw } from 'lucide-react';
 import { useAuth } from '../../../contexts/AuthContext';
-import {
-  PROJECT_PERM_EDIT,
-  PROJECT_PERM_DELETE,
-} from '../../../hooks/useProjectPermissions';
+import { PROJECT_PERM_EDIT, PROJECT_PERM_DELETE } from '../../../hooks/useProjectPermissions';
 import type { DSProject, DolphinSchedulerApi } from '../../../types/dolphinscheduler';
-import {
-  PAGE_SIZE,
-  SearchBar,
-  Pagination,
-  ErrorBar,
-  InputModal,
-  type InputModalProps,
-  ConfirmModal,
-  formatDateTime,
-} from '../shared';
+import { PAGE_SIZE, SearchBar, Pagination, ErrorBar, InputModal, type InputModalProps, ConfirmModal, formatDateTime } from '../shared';
 
 /**
  * 项目列表页 —— 多标签页里每个标签页的入口。
@@ -44,7 +32,7 @@ const ProjectListView: React.FC<ProjectListViewProps> = ({
   permissionByCode,
   onEnterProject,
   onProjectRenamed,
-  onProjectDeleted,
+  onProjectDeleted
 }) => {
   const { user } = useAuth();
   const [projects, setProjects] = useState<DSProject[]>([]);
@@ -69,7 +57,7 @@ const ProjectListView: React.FC<ProjectListViewProps> = ({
       const res = await api.project.list({
         pageNo: projectsPage,
         pageSize: PAGE_SIZE,
-        searchVal: appliedSearch || undefined,
+        searchVal: appliedSearch || undefined
       });
       if (res.code === 0 && res.data) {
         setProjects(res.data.totalList || []);
@@ -89,8 +77,7 @@ const ProjectListView: React.FC<ProjectListViewProps> = ({
   }, [fetchProjects, refreshToken]);
 
   /** 是否可编辑项目：超管放行，否则需拥有「可编辑」及以上权限（按项目名称匹配权限映射） */
-  const canEditProject = (project: DSProject) =>
-    !!user?.isSuperAdmin || (permissionByCode?.get(project.name) ?? 0) >= PROJECT_PERM_EDIT;
+  const canEditProject = (project: DSProject) => !!user?.isSuperAdmin || (permissionByCode?.get(project.name) ?? 0) >= PROJECT_PERM_EDIT;
 
   /** 是否可删除项目：超管放行，否则需拥有「可删除」权限 */
   const canDeleteProject = (project: DSProject) =>
@@ -116,15 +103,15 @@ const ProjectListView: React.FC<ProjectListViewProps> = ({
       title: '编辑项目',
       fields: [
         { key: 'projectName', label: '项目名称', placeholder: '请输入项目名称', required: true, defaultValue: project.name },
-        { key: 'description', label: '项目描述', placeholder: '请输入项目描述', type: 'textarea', defaultValue: project.description },
+        { key: 'description', label: '项目描述', placeholder: '请输入项目描述', type: 'textarea', defaultValue: project.description }
       ],
-      onConfirm: async (values) => {
+      onConfirm: async values => {
         if (!values.projectName?.trim()) return;
         setInputModal(null);
         try {
           const res = await api.project.update(project.code, {
             projectName: values.projectName.trim(),
-            description: values.description?.trim(),
+            description: values.description?.trim()
           });
           if (res.code === 0) {
             // 同步其它标签页里该项目的标题，避免标签名停留在旧名称
@@ -137,7 +124,7 @@ const ProjectListView: React.FC<ProjectListViewProps> = ({
           setError(e.message || '编辑失败');
         }
       },
-      onCancel: () => setInputModal(null),
+      onCancel: () => setInputModal(null)
     });
   };
 
@@ -162,7 +149,7 @@ const ProjectListView: React.FC<ProjectListViewProps> = ({
         } catch (e: any) {
           setError(e.message || '删除失败');
         }
-      },
+      }
     });
   };
 
@@ -177,12 +164,7 @@ const ProjectListView: React.FC<ProjectListViewProps> = ({
             项目管理
           </h2>
           <div className="sm-section__toolbar-actions">
-            <SearchBar
-              value={searchInput}
-              onChange={setSearchInput}
-              onSearch={handleSearch}
-              placeholder="搜索项目..."
-            />
+            <SearchBar value={searchInput} onChange={setSearchInput} onSearch={handleSearch} placeholder="搜索项目..." />
             <button className="sm-btn sm-btn--ghost" onClick={fetchProjects} title="刷新">
               <RefreshCw size={14} className={loading ? 'sm-spin' : undefined} />
             </button>
@@ -205,7 +187,11 @@ const ProjectListView: React.FC<ProjectListViewProps> = ({
             </thead>
             <tbody>
               {projects.length === 0 ? (
-                <tr><td colSpan={8} className="sm-table__empty">{loading ? '加载中...' : '暂无项目数据'}</td></tr>
+                <tr>
+                  <td colSpan={8} className="sm-table__empty">
+                    {loading ? '加载中...' : '暂无项目数据'}
+                  </td>
+                </tr>
               ) : (
                 projects.map((p, idx) => (
                   <tr key={p.code}>
@@ -215,7 +201,9 @@ const ProjectListView: React.FC<ProjectListViewProps> = ({
                         {p.name}
                       </button>
                     </td>
-                    <td className="sm-table__desc" title={p.description}>{p.description || '-'}</td>
+                    <td className="sm-table__desc" title={p.description}>
+                      {p.description || '-'}
+                    </td>
                     <td>{p.userName || '-'}</td>
                     <td className="sm-table__count">-</td>
                     <td className="sm-table__time">{formatDateTime(p.createTime)}</td>
@@ -251,11 +239,7 @@ const ProjectListView: React.FC<ProjectListViewProps> = ({
       </div>
 
       {confirmModal && (
-        <ConfirmModal
-          message={confirmModal.message}
-          onConfirm={confirmModal.onConfirm}
-          onCancel={() => setConfirmModal(null)}
-        />
+        <ConfirmModal message={confirmModal.message} onConfirm={confirmModal.onConfirm} onCancel={() => setConfirmModal(null)} />
       )}
       {inputModal && <InputModal {...inputModal} />}
     </div>

@@ -28,7 +28,7 @@ const EditDocumentModal: React.FC<EditDocumentModalProps> = ({ document, onClose
       id: document.id,
       title: title.trim(),
       docType,
-      description: description.trim(),
+      description: description.trim()
     });
   };
 
@@ -57,7 +57,7 @@ const EditDocumentModal: React.FC<EditDocumentModalProps> = ({ document, onClose
               id="edit-doc-title"
               type="text"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={e => setTitle(e.target.value)}
               placeholder="请输入文档标题"
               className="edit-document-modal__input"
               autoFocus
@@ -71,11 +71,13 @@ const EditDocumentModal: React.FC<EditDocumentModalProps> = ({ document, onClose
             <select
               id="edit-doc-type"
               value={docType}
-              onChange={(e) => setDocType(e.target.value as DocType)}
+              onChange={e => setDocType(e.target.value as DocType)}
               className="edit-document-modal__select"
             >
               {DOC_TYPE_OPTIONS.map(opt => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
               ))}
             </select>
           </div>
@@ -87,7 +89,7 @@ const EditDocumentModal: React.FC<EditDocumentModalProps> = ({ document, onClose
             <textarea
               id="edit-doc-description"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={e => setDescription(e.target.value)}
               placeholder="请输入文档简要描述（可选）"
               className="edit-document-modal__textarea edit-document-modal__textarea--small"
               rows={3}
@@ -98,11 +100,7 @@ const EditDocumentModal: React.FC<EditDocumentModalProps> = ({ document, onClose
             <button type="button" className="edit-document-modal__btn edit-document-modal__btn--cancel" onClick={onClose}>
               取消
             </button>
-            <button
-              type="submit"
-              className="edit-document-modal__btn edit-document-modal__btn--confirm"
-              disabled={!title.trim()}
-            >
+            <button type="submit" className="edit-document-modal__btn edit-document-modal__btn--confirm" disabled={!title.trim()}>
               保存修改
             </button>
           </div>

@@ -31,13 +31,29 @@ interface FieldSpec {
 }
 
 const MONTH_ALIASES: Record<string, number> = {
-  JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6,
-  JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12,
+  JAN: 1,
+  FEB: 2,
+  MAR: 3,
+  APR: 4,
+  MAY: 5,
+  JUN: 6,
+  JUL: 7,
+  AUG: 8,
+  SEP: 9,
+  OCT: 10,
+  NOV: 11,
+  DEC: 12
 };
 
 /** Quartz 周字段：1=周日 … 7=周六（与 JS 的 0=周日 差 1） */
 const DOW_ALIASES: Record<string, number> = {
-  SUN: 1, MON: 2, TUE: 3, WED: 4, THU: 5, FRI: 6, SAT: 7,
+  SUN: 1,
+  MON: 2,
+  TUE: 3,
+  WED: 4,
+  THU: 5,
+  FRI: 6,
+  SAT: 7
 };
 
 const DOW_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -49,7 +65,7 @@ const FIELD_SPECS: FieldSpec[] = [
   { key: 'dayOfMonth', label: '日', min: 1, max: 31, allowQuestion: true, allowLast: true },
   { key: 'month', label: '月', min: 1, max: 12, aliases: MONTH_ALIASES, allowQuestion: false },
   { key: 'dayOfWeek', label: '周', min: 1, max: 7, aliases: DOW_ALIASES, allowQuestion: true },
-  { key: 'year', label: '年', min: 1970, max: 2099, allowQuestion: false },
+  { key: 'year', label: '年', min: 1970, max: 2099, allowQuestion: false }
 ];
 
 /** 单字段解析结果 */
@@ -88,9 +104,7 @@ export interface ParsedCron {
   needsServerPreview: boolean;
 }
 
-export type CrontabParseResult =
-  | { ok: true; cron: ParsedCron }
-  | { ok: false; error: string };
+export type CrontabParseResult = { ok: true; cron: ParsedCron } | { ok: false; error: string };
 
 function expandRange(min: number, max: number): number[] {
   const out: number[] = [];
@@ -136,7 +150,7 @@ function parseField(raw: string, spec: FieldSpec): FieldResult | { error: string
       question: true,
       needsServerPreview: false,
       lastDayOfMonth: false,
-      raw: trimmed,
+      raw: trimmed
     };
   }
 
@@ -147,7 +161,7 @@ function parseField(raw: string, spec: FieldSpec): FieldResult | { error: string
       question: false,
       needsServerPreview: false,
       lastDayOfMonth: false,
-      raw: trimmed,
+      raw: trimmed
     };
   }
 
@@ -215,7 +229,7 @@ function parseField(raw: string, spec: FieldSpec): FieldResult | { error: string
           question: false,
           needsServerPreview: false,
           lastDayOfMonth: false,
-          raw: trimmed,
+          raw: trimmed
         };
       }
       start = spec.min;
@@ -259,7 +273,7 @@ function parseField(raw: string, spec: FieldSpec): FieldResult | { error: string
     question: false,
     needsServerPreview,
     lastDayOfMonth,
-    raw: trimmed,
+    raw: trimmed
   };
 }
 
@@ -278,7 +292,7 @@ export function parseCrontab(expression: string): CrontabParseResult {
   if (parts.length !== 6 && parts.length !== 7) {
     return {
       ok: false,
-      error: `需要 6 或 7 段（秒 分 时 日 月 周 [年]），当前是 ${parts.length} 段`,
+      error: `需要 6 或 7 段（秒 分 时 日 月 周 [年]），当前是 ${parts.length} 段`
     };
   }
 
@@ -311,8 +325,8 @@ export function parseCrontab(expression: string): CrontabParseResult {
       dayOfMonthRestricted: !dom.question,
       dayOfWeekRestricted: !dow.question,
       lastDayOfMonth: dom.lastDayOfMonth,
-      needsServerPreview: results.some(r => r.needsServerPreview),
-    },
+      needsServerPreview: results.some(r => r.needsServerPreview)
+    }
   };
 }
 
@@ -375,7 +389,7 @@ function getFormatter(timeZone: string): Intl.DateTimeFormat {
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit',
-        weekday: 'short',
+        weekday: 'short'
       });
     } catch {
       // 非法时区名（用户手输）时退回本地时区，避免整个预览崩掉
@@ -388,7 +402,7 @@ function getFormatter(timeZone: string): Intl.DateTimeFormat {
         hour: '2-digit',
         minute: '2-digit',
         second: '2-digit',
-        weekday: 'short',
+        weekday: 'short'
       });
     }
     formatterCache.set(timeZone, fmt);
@@ -397,7 +411,13 @@ function getFormatter(timeZone: string): Intl.DateTimeFormat {
 }
 
 const WEEKDAY_INDEX: Record<string, number> = {
-  Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6,
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6
 };
 
 /** 取某时刻在指定时区下的「墙上时间」各分量 */
@@ -414,7 +434,7 @@ export function zonedParts(date: Date, timeZone: string): ZonedParts {
     hour: Number(get('hour')),
     minute: Number(get('minute')),
     second: Number(get('second')),
-    quartzDow: jsDay + 1,
+    quartzDow: jsDay + 1
   };
 }
 
@@ -464,7 +484,7 @@ function nextCalendarDay(date: WallDate): WallDate {
   return {
     year: d.getUTCFullYear(),
     month: d.getUTCMonth() + 1,
-    day: d.getUTCDate(),
+    day: d.getUTCDate()
   };
 }
 
@@ -481,7 +501,7 @@ export function nextFireTimes(
   expression: string,
   count = 5,
   timezoneId: string = DEFAULT_SCHEDULE_TIMEZONE,
-  from: Date = new Date(),
+  from: Date = new Date()
 ): string[] {
   const parsed = parseCrontab(expression);
   if (!parsed.ok) return [];
@@ -517,9 +537,9 @@ export function nextFireTimes(
 
     const monthOk = cron.months.includes(parts.month);
     const domOk = cron.dayOfMonthRestricted
-      ? (cron.lastDayOfMonth
-          ? parts.day === cachedLastDay
-          : cron.daysOfMonth.includes(parts.day))
+      ? cron.lastDayOfMonth
+        ? parts.day === cachedLastDay
+        : cron.daysOfMonth.includes(parts.day)
       : true;
     const dowOk = cron.dayOfWeekRestricted ? cron.daysOfWeek.includes(parts.quartzDow) : true;
 
@@ -537,9 +557,7 @@ export function nextFireTimes(
     if (match) {
       for (const sec of cron.seconds) {
         if (results.length >= count) break;
-        results.push(
-          `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)} ${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(sec)}`,
-        );
+        results.push(`${parts.year}-${pad2(parts.month)}-${pad2(parts.day)} ${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(sec)}`);
       }
     }
 
@@ -596,7 +614,10 @@ export function describeCrontab(expression: string): string {
     } else if (set.size === 5 && [2, 3, 4, 5, 6].every(d => set.has(d))) {
       datePart = '每个工作日';
     } else {
-      datePart = `每${Array.from(set).sort((a, b) => a - b).map(d => DOW_LABELS[d - 1]).join('、')}`;
+      datePart = `每${Array.from(set)
+        .sort((a, b) => a - b)
+        .map(d => DOW_LABELS[d - 1])
+        .join('、')}`;
     }
   } else if (isMonthlyLast) {
     datePart = monthAll ? '每月最后一天' : `${cron.months.join('、')} 月的最后一天`;
@@ -614,7 +635,9 @@ export function describeCrontab(expression: string): string {
     datePart = '';
   }
 
-  const suffix = cron.years ? `（仅 ${cron.years.length === 1 ? cron.years[0] : `${cron.years[0]}-${cron.years[cron.years.length - 1]}`} 年）` : '';
+  const suffix = cron.years
+    ? `（仅 ${cron.years.length === 1 ? cron.years[0] : `${cron.years[0]}-${cron.years[cron.years.length - 1]}`} 年）`
+    : '';
   return `${[datePart, timePart].filter(Boolean).join(' ')} 执行${suffix}`;
 }
 
@@ -634,17 +657,20 @@ export const CRON_PRESETS: CronPreset[] = [
   { label: '每个工作日 02:00', value: '0 0 2 ? * MON-FRI' },
   { label: '每周一 02:00', value: '0 0 2 ? * MON' },
   { label: '每月 1 日 02:00', value: '0 0 2 1 * ?' },
-  { label: '每月最后一天 02:00', value: '0 0 2 L * ?' },
+  { label: '每月最后一天 02:00', value: '0 0 2 L * ?' }
 ];
 
 /** 定时的默认生效区间：立即生效、长期有效（2099 年底） */
-export function defaultScheduleRange(now: Date = new Date(), timezoneId = DEFAULT_SCHEDULE_TIMEZONE): {
+export function defaultScheduleRange(
+  now: Date = new Date(),
+  timezoneId = DEFAULT_SCHEDULE_TIMEZONE
+): {
   startTime: string;
   endTime: string;
 } {
   return {
     startTime: formatScheduleDateTime(now, timezoneId),
-    endTime: '2099-12-31 23:59:59',
+    endTime: '2099-12-31 23:59:59'
   };
 }
 

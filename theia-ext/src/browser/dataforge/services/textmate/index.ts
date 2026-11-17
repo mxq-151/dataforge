@@ -14,20 +14,20 @@
 
 /** 原实现用于停止 grammar 预热的后台定时任务，Theia 版无线程可停 */
 export function stopTextmateBackgroundTasks(): void {
-    // Theia 版没有 grammar 预热任务
+  // Theia 版没有 grammar 预热任务
 }
 
 /** 注册 TextMate 语法：Theia 版由 basic-languages-contribution 负责，这里无需注册 */
 export async function registerAllTextmateLanguages(_monaco?: unknown): Promise<void> {
-    // Theia 版使用 Monaco 内置/Monarch 语言定义，不做 TextMate 扩展注册
+  // Theia 版使用 Monaco 内置/Monarch 语言定义，不做 TextMate 扩展注册
 }
 
 /** 预热 grammar 缓存：Theia 版无缓存可预热 */
 export function warmUpTextmate(): Promise<void> {
-    return Promise.resolve();
+  return Promise.resolve();
 }
 
 /** 等待预热完成：Theia 版没有预热过程，立即完成 */
 export function whenTextmateWarmedUp(): Promise<void> {
-    return Promise.resolve();
+  return Promise.resolve();
 }

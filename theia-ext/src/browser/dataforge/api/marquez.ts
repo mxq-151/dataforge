@@ -1,13 +1,5 @@
 import { buildQuery, createTimeout, ensureOkWithBody } from './httpCore';
-import type {
-  MarquezApi,
-  Lineage,
-  NamespaceList,
-  DatasetList,
-  DatasetData,
-  SearchResponse,
-  LineageEventsResponse,
-} from '../types/marquez';
+import type { MarquezApi, Lineage, NamespaceList, DatasetList, DatasetData, SearchResponse, LineageEventsResponse } from '../types/marquez';
 
 export function createMarquezApi(apiUrl: string, extraHeaders?: Record<string, string>): MarquezApi {
   const baseUrl = apiUrl.replace(/\/+$/, '');
@@ -17,7 +9,7 @@ export function createMarquezApi(apiUrl: string, extraHeaders?: Record<string, s
     options: {
       method?: string;
       params?: Record<string, unknown>;
-    } = {},
+    } = {}
   ): Promise<T> => {
     const { method = 'GET', params } = options;
     const fullUrl = `${baseUrl}${path}${buildQuery(params)}`;
@@ -28,7 +20,7 @@ export function createMarquezApi(apiUrl: string, extraHeaders?: Record<string, s
       const res = await fetch(fullUrl, {
         method,
         headers: { Accept: 'application/json', ...extraHeaders },
-        signal,
+        signal
       });
 
       await ensureOkWithBody(res);
@@ -43,31 +35,31 @@ export function createMarquezApi(apiUrl: string, extraHeaders?: Record<string, s
     lineage: {
       get(nodeId, depth = 20) {
         return marquezRequest<Lineage>('/api/v1/lineage', {
-          params: { nodeId, depth },
+          params: { nodeId, depth }
         });
       },
       getColumnLineage(nodeId, depth = 20, withDownstream = false) {
         return marquezRequest<Lineage>('/api/v1/column-lineage', {
-          params: { nodeId, depth, withDownstream },
+          params: { nodeId, depth, withDownstream }
         });
-      },
+      }
     },
     namespaces: {
       list(limit = 100, offset = 0) {
         return marquezRequest<NamespaceList>('/api/v1/namespaces', {
-          params: { limit, offset },
+          params: { limit, offset }
         });
-      },
+      }
     },
     datasets: {
       list(namespace: string, limit = 100, offset = 0) {
         return marquezRequest<DatasetList>(`/api/v1/namespaces/${namespace}/datasets`, {
-          params: { limit, offset },
+          params: { limit, offset }
         });
       },
       get(namespace: string, dataset: string) {
         return marquezRequest<DatasetData>(`/api/v1/namespaces/${namespace}/datasets/${dataset}`);
-      },
+      }
     },
     search: {
       query(q, filter, sort, limit = 100, namespace) {
@@ -76,15 +68,15 @@ export function createMarquezApi(apiUrl: string, extraHeaders?: Record<string, s
         if (sort) params.sort = sort;
         if (namespace) params.namespace = namespace;
         return marquezRequest<SearchResponse>('/api/v1/search', { params });
-      },
+      }
     },
     events: {
       list(limit = 100, offset = 0) {
         return marquezRequest<LineageEventsResponse>('/api/v1/events/lineage', {
-          params: { limit, offset },
+          params: { limit, offset }
         });
-      },
-    },
+      }
+    }
   };
 }
 
@@ -95,7 +87,7 @@ export async function testMarquezConnection(apiUrl: string): Promise<{ success: 
     try {
       const res = await fetch(`${baseUrl}/api/v1/namespaces?limit=1`, {
         signal,
-        headers: { Accept: 'application/json' },
+        headers: { Accept: 'application/json' }
       });
       if (!res.ok) {
         return { success: false, message: `HTTP ${res.status}: ${res.statusText}` };

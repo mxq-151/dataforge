@@ -9,7 +9,7 @@ interface DolphinSchedulerContextValue {
 
 const DolphinSchedulerContext = createContext<DolphinSchedulerContextValue>({
   api: null,
-  isRealApi: false,
+  isRealApi: false
 });
 
 export const DolphinSchedulerProvider: React.FC<{
@@ -21,20 +21,16 @@ export const DolphinSchedulerProvider: React.FC<{
     if (apiUrl && token) {
       return {
         api: createRealDolphinSchedulerApi(apiUrl, token),
-        isRealApi: true,
+        isRealApi: true
       };
     }
     return {
       api: null,
-      isRealApi: false,
+      isRealApi: false
     };
   }, [apiUrl, token]);
 
-  return (
-    <DolphinSchedulerContext.Provider value={value}>
-      {children}
-    </DolphinSchedulerContext.Provider>
-  );
+  return <DolphinSchedulerContext.Provider value={value}>{children}</DolphinSchedulerContext.Provider>;
 };
 
 export function useDolphinSchedulerApi(): DolphinSchedulerContextValue {

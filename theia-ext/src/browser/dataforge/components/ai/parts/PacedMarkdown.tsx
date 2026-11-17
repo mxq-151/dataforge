@@ -204,7 +204,7 @@ function mergeRiskyBlocks(blocks: string[]): string[] {
       out.push(block);
       continue;
     }
-    const firstLine = (block.replace(/^\s*\n+/, '').split('\n')[0] ?? '');
+    const firstLine = block.replace(/^\s*\n+/, '').split('\n')[0] ?? '';
     const indentedContinuation = /^[ \t]{1,3}\S/.test(firstLine);
     const prev = out[out.length - 1];
     const prevHasReferenceDefinition = /^[ \t]*\[[^\]]+\]:/m.test(prev);
@@ -333,7 +333,7 @@ const PacedMarkdown: React.FC<PacedMarkdownProps> = ({ text, cacheKey, streaming
     const split = findStableSplit(pacedText);
     return {
       stableText: split > 0 ? pacedText.slice(0, split) : '',
-      activeText: split > 0 ? pacedText.slice(split) : pacedText,
+      activeText: split > 0 ? pacedText.slice(split) : pacedText
     };
   }, [pacedText]);
 
@@ -360,7 +360,7 @@ const PacedMarkdown: React.FC<PacedMarkdownProps> = ({ text, cacheKey, streaming
       nodes.push(
         <ReactMarkdown key={i} components={markdownComponents}>
           {blocks[i]}
-        </ReactMarkdown>,
+        </ReactMarkdown>
       );
     }
     blockCacheRef.current = { texts: blocks, nodes };

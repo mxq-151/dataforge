@@ -24,7 +24,7 @@ const CHART_TYPES: { key: ChartTypeKey; label: string; icon: React.ReactNode }[]
   { key: 'bar', label: '柱状图', icon: <BarChart3 size={14} /> },
   { key: 'line', label: '折线图', icon: <TrendingUp size={14} /> },
   { key: 'pie', label: '饼图', icon: <PieChart size={14} /> },
-  { key: 'scatter', label: '散点图', icon: <ScatterChart size={14} /> },
+  { key: 'scatter', label: '散点图', icon: <ScatterChart size={14} /> }
 ];
 
 /** 将单元格字符串解析为数值，失败返回 NaN */
@@ -123,21 +123,23 @@ export default function ChartAnalysisModal({ visible, onClose, results }: ChartA
       const data = r.rows
         .map(row => ({
           name: String(row[xIdx] ?? ''),
-          value: yIdx >= 0 && !isNaN(toNumber(row[yIdx])) ? toNumber(row[yIdx]) : 0,
+          value: yIdx >= 0 && !isNaN(toNumber(row[yIdx])) ? toNumber(row[yIdx]) : 0
         }))
         .filter(d => d.name !== '' || d.value !== 0);
       return {
         tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
         legend: { bottom: 0, textStyle: { color: legendColor }, type: 'scroll' },
-        series: [{
-          name: xColumn || '分类',
-          type: 'pie',
-          radius: ['30%', '65%'],
-          center: ['50%', '45%'],
-          data,
-          label: { color: '#cccccc', formatter: '{b}' },
-          itemStyle: { borderColor: '#1e1e1e', borderWidth: 1 },
-        }],
+        series: [
+          {
+            name: xColumn || '分类',
+            type: 'pie',
+            radius: ['30%', '65%'],
+            center: ['50%', '45%'],
+            data,
+            label: { color: '#cccccc', formatter: '{b}' },
+            itemStyle: { borderColor: '#1e1e1e', borderWidth: 1 }
+          }
+        ]
       };
     }
 
@@ -149,12 +151,24 @@ export default function ChartAnalysisModal({ visible, onClose, results }: ChartA
       return {
         tooltip: {
           trigger: 'item',
-          formatter: (params: any) => `${params.value[0]}, ${params.value[1]}`,
+          formatter: (params: any) => `${params.value[0]}, ${params.value[1]}`
         },
         grid: { left: 50, right: 24, top: 30, bottom: 48 },
-        xAxis: { name: xColumn || '', type: 'value', nameTextStyle: { color: axisLabelColor }, axisLabel: { color: axisLabelColor }, splitLine: { lineStyle: { color: splitLineColor } } },
-        yAxis: { name: yColumns[0] || '', type: 'value', nameTextStyle: { color: axisLabelColor }, axisLabel: { color: axisLabelColor }, splitLine: { lineStyle: { color: splitLineColor } } },
-        series: [{ type: 'scatter', symbolSize: 8, data, itemStyle: { color: '#4EC9B0' } }],
+        xAxis: {
+          name: xColumn || '',
+          type: 'value',
+          nameTextStyle: { color: axisLabelColor },
+          axisLabel: { color: axisLabelColor },
+          splitLine: { lineStyle: { color: splitLineColor } }
+        },
+        yAxis: {
+          name: yColumns[0] || '',
+          type: 'value',
+          nameTextStyle: { color: axisLabelColor },
+          axisLabel: { color: axisLabelColor },
+          splitLine: { lineStyle: { color: splitLineColor } }
+        },
+        series: [{ type: 'scatter', symbolSize: 8, data, itemStyle: { color: '#4EC9B0' } }]
       };
     }
 
@@ -169,7 +183,7 @@ export default function ChartAnalysisModal({ visible, onClose, results }: ChartA
       nameGap: 35,
       nameTextStyle: { color: axisLabelColor },
       axisLabel: { color: axisLabelColor },
-      splitLine: i === 0 ? { lineStyle: { color: splitLineColor } } : { show: false },
+      splitLine: i === 0 ? { lineStyle: { color: splitLineColor } } : { show: false }
     }));
     const series = yCols.map((name, i) => {
       const idx = r.columns.indexOf(name);
@@ -182,7 +196,7 @@ export default function ChartAnalysisModal({ visible, onClose, results }: ChartA
           return isNaN(v) ? null : v;
         }),
         smooth: chartType === 'line' ? true : undefined,
-        emphasis: { focus: 'series' as const },
+        emphasis: { focus: 'series' as const }
       };
     });
     return {
@@ -195,10 +209,10 @@ export default function ChartAnalysisModal({ visible, onClose, results }: ChartA
         name: xColumn || '',
         nameTextStyle: { color: axisLabelColor },
         axisLabel: { color: axisLabelColor },
-        axisLine: { lineStyle: { color: '#555' } },
+        axisLine: { lineStyle: { color: '#555' } }
       },
       yAxis: yAxes,
-      series,
+      series
     };
   }, [activeResult, chartType, xColumn, yColumns]);
 
@@ -253,7 +267,13 @@ export default function ChartAnalysisModal({ visible, onClose, results }: ChartA
             <span>图表分析</span>
             {results.length > 0 && <span className="ca-title-count">{results.length} 个结果</span>}
           </div>
-          <button className="ca-close" onMouseDown={(e) => { e.preventDefault(); onClose(); }}>
+          <button
+            className="ca-close"
+            onMouseDown={e => {
+              e.preventDefault();
+              onClose();
+            }}
+          >
             <X size={16} />
           </button>
         </header>
@@ -302,103 +322,97 @@ export default function ChartAnalysisModal({ visible, onClose, results }: ChartA
 
                 {chartType !== 'table' && (
                   <>
-                  <div className="ca-config-row">
-                    <span className="ca-config-label">横轴</span>
-                    <select
-                      className="ca-select"
-                      value={xColumn}
-                      onChange={(e) => setXColumn(e.target.value)}
-                    >
-                      {activeResult.columns.map(col => (
-                        <option key={col} value={col}>{col}</option>
-                      ))}
-                    </select>
-                    <span className="ca-hint">（{chartType === 'scatter' ? '作为 X 轴数值列' : '作为类目 X 轴'}）</span>
-                  </div>
-
-                  <div className="ca-config-row">
-                    <span className="ca-config-label">纵轴</span>
-                    <div className="ca-y-axis-list">
-                      {yColumns.map((col, i) => (
-                        <div className="ca-y-axis-row" key={i}>
-                          <select
-                            className="ca-select"
-                            value={col}
-                            onChange={(e) => updateYColumn(i, e.target.value)}
-                          >
-                            {numericColumns.map(nc => (
-                              <option key={nc} value={nc} disabled={yColumns.includes(nc) && nc !== col}>
-                                {nc}
-                              </option>
-                            ))}
-                          </select>
-                          {multiY && (
-                          <button
-                            className="ca-y-remove"
-                            title="移除该列"
-                            onClick={() => removeYColumn(i)}
-                          >
-                            <X size={12} />
-                          </button>
-                          )}
-                        </div>
-                      ))}
-                      {multiY && yColumns.length < 3 && (
-                        <div className="ca-y-axis-row">
-                          <select className="ca-select" value="" onChange={(e) => addYColumn(e.target.value)}>
-                            <option value="" disabled>选择纵轴列</option>
-                            {availableNumeric.map(nc => (
-                              <option key={nc} value={nc}>{nc}</option>
-                            ))}
-                          </select>
-                          <span className="ca-hint">选择后自动增加</span>
-                        </div>
-                      )}
+                    <div className="ca-config-row">
+                      <span className="ca-config-label">横轴</span>
+                      <select className="ca-select" value={xColumn} onChange={e => setXColumn(e.target.value)}>
+                        {activeResult.columns.map(col => (
+                          <option key={col} value={col}>
+                            {col}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="ca-hint">（{chartType === 'scatter' ? '作为 X 轴数值列' : '作为类目 X 轴'}）</span>
                     </div>
-                  </div>
+
+                    <div className="ca-config-row">
+                      <span className="ca-config-label">纵轴</span>
+                      <div className="ca-y-axis-list">
+                        {yColumns.map((col, i) => (
+                          <div className="ca-y-axis-row" key={i}>
+                            <select className="ca-select" value={col} onChange={e => updateYColumn(i, e.target.value)}>
+                              {numericColumns.map(nc => (
+                                <option key={nc} value={nc} disabled={yColumns.includes(nc) && nc !== col}>
+                                  {nc}
+                                </option>
+                              ))}
+                            </select>
+                            {multiY && (
+                              <button className="ca-y-remove" title="移除该列" onClick={() => removeYColumn(i)}>
+                                <X size={12} />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                        {multiY && yColumns.length < 3 && (
+                          <div className="ca-y-axis-row">
+                            <select className="ca-select" value="" onChange={e => addYColumn(e.target.value)}>
+                              <option value="" disabled>
+                                选择纵轴列
+                              </option>
+                              {availableNumeric.map(nc => (
+                                <option key={nc} value={nc}>
+                                  {nc}
+                                </option>
+                              ))}
+                            </select>
+                            <span className="ca-hint">选择后自动增加</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </>
                 )}
               </div>
 
               {/* 表格 / 图表：由显示类型决定 */}
               {chartType === 'table' ? (
-              <div className="ca-table-section">
-                <div className="ca-section-title">
-                  <Table2 size={13} />
-                  <span>结果数据（表格）</span>
-                  <span className="ca-section-count">{activeResult.rows.length} 行</span>
-                </div>
-                <div className="ca-table-wrapper">
-                  <table className="ca-table">
-                    <thead>
-                      <tr>
-                        {activeResult.columns.map((col, i) => (
-                          <th key={i}>{col}</th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {activeResult.rows.map((row, ri) => (
-                        <tr key={ri}>
-                          {row.map((cell, cj) => (
-                            <td key={cj}>{cell}</td>
+                <div className="ca-table-section">
+                  <div className="ca-section-title">
+                    <Table2 size={13} />
+                    <span>结果数据（表格）</span>
+                    <span className="ca-section-count">{activeResult.rows.length} 行</span>
+                  </div>
+                  <div className="ca-table-wrapper">
+                    <table className="ca-table">
+                      <thead>
+                        <tr>
+                          {activeResult.columns.map((col, i) => (
+                            <th key={i}>{col}</th>
                           ))}
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {activeResult.rows.map((row, ri) => (
+                          <tr key={ri}>
+                            {row.map((cell, cj) => (
+                              <td key={cj}>{cell}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
-              </div>
               ) : (
-              <div className="ca-chart-section">
-                <div className="ca-section-title">
-                  <BarChart3 size={13} />
-                  <span>图表预览</span>
+                <div className="ca-chart-section">
+                  <div className="ca-section-title">
+                    <BarChart3 size={13} />
+                    <span>图表预览</span>
+                  </div>
+                  <div className="ca-chart-wrap">
+                    <div ref={chartRef} className="ca-chart" />
+                  </div>
                 </div>
-                <div className="ca-chart-wrap">
-                  <div ref={chartRef} className="ca-chart" />
-                </div>
-              </div>
               )}
             </>
           )}
@@ -407,7 +421,10 @@ export default function ChartAnalysisModal({ visible, onClose, results }: ChartA
         <footer className="ca-footer">
           <button
             className="ca-btn ca-btn--cancel"
-            onMouseDown={(e) => { e.preventDefault(); onClose(); }}
+            onMouseDown={e => {
+              e.preventDefault();
+              onClose();
+            }}
           >
             关闭
           </button>

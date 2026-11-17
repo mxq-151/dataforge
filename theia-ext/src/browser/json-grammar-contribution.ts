@@ -13,23 +13,22 @@ import jsonGrammar from './grammars/json.tmLanguage.json';
 
 @injectable()
 export class JsonGrammarContribution implements LanguageGrammarDefinitionContribution {
-
-    registerTextmateLanguage(registry: TextmateRegistry): void {
-        // TextMate 的 tokenizer 需要语言本身先存在，否则 setTokensProvider 无处可挂
-        if (!monaco.languages.getLanguages().some(language => language.id === 'json')) {
-            monaco.languages.register({
-                id: 'json',
-                extensions: ['.json'],
-                aliases: ['JSON']
-            });
-        }
-
-        registry.registerTextmateGrammarScope('source.json', {
-            getGrammarDefinition: async () => ({
-                format: 'json',
-                content: jsonGrammar
-            })
-        });
-        registry.mapLanguageIdToTextmateGrammar('json', 'source.json');
+  registerTextmateLanguage(registry: TextmateRegistry): void {
+    // TextMate 的 tokenizer 需要语言本身先存在，否则 setTokensProvider 无处可挂
+    if (!monaco.languages.getLanguages().some(language => language.id === 'json')) {
+      monaco.languages.register({
+        id: 'json',
+        extensions: ['.json'],
+        aliases: ['JSON']
+      });
     }
+
+    registry.registerTextmateGrammarScope('source.json', {
+      getGrammarDefinition: async () => ({
+        format: 'json',
+        content: jsonGrammar
+      })
+    });
+    registry.mapLanguageIdToTextmateGrammar('json', 'source.json');
+  }
 }

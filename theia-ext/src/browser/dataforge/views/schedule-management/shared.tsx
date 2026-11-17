@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
+import { Search, Plus, ChevronLeft, ChevronRight, FileText, RefreshCw, AlertTriangle, GitBranch, Play, ArrowRight } from 'lucide-react';
 import {
-  Search, Plus, ChevronLeft, ChevronRight, FileText, RefreshCw,
-  AlertTriangle, GitBranch, Play, ArrowRight,
-} from 'lucide-react';
-import {
-  ReleaseState, parseReleaseState,
-  WorkflowExecutionStatus, TaskExecutionStatus,
-  type DSTaskInstance,
+  ReleaseState,
+  parseReleaseState,
+  WorkflowExecutionStatus,
+  TaskExecutionStatus,
+  type DSTaskInstance
 } from '../../types/dolphinscheduler';
 import { LogDiagnosisMenu } from './diagnosis/LogDiagnosisMenu';
 
@@ -23,30 +22,30 @@ export const PAGE_SIZE = 10;
 
 /** 后端返回的工作流实例状态是字符串枚举，需要映射成数字后才能查表取样式。 */
 export const WORKFLOW_STATE_STRING_TO_ENUM: Record<string, WorkflowExecutionStatus> = {
-  'SUBMITTED_SUCCESS': WorkflowExecutionStatus.SUBMITTED_SUCCESS,
-  'RUNNING_EXECUTION': WorkflowExecutionStatus.RUNNING_EXECUTION,
-  'READY_PAUSE': WorkflowExecutionStatus.READY_PAUSE,
-  'PAUSE': WorkflowExecutionStatus.PAUSE,
-  'READY_STOP': WorkflowExecutionStatus.READY_STOP,
-  'STOP': WorkflowExecutionStatus.STOP,
-  'FAILURE': WorkflowExecutionStatus.FAILURE,
-  'SUCCESS': WorkflowExecutionStatus.SUCCESS,
+  SUBMITTED_SUCCESS: WorkflowExecutionStatus.SUBMITTED_SUCCESS,
+  RUNNING_EXECUTION: WorkflowExecutionStatus.RUNNING_EXECUTION,
+  READY_PAUSE: WorkflowExecutionStatus.READY_PAUSE,
+  PAUSE: WorkflowExecutionStatus.PAUSE,
+  READY_STOP: WorkflowExecutionStatus.READY_STOP,
+  STOP: WorkflowExecutionStatus.STOP,
+  FAILURE: WorkflowExecutionStatus.FAILURE,
+  SUCCESS: WorkflowExecutionStatus.SUCCESS
 };
 
 export const TASK_STATE_STRING_TO_ENUM: Record<string, TaskExecutionStatus> = {
-  'SUBMITTED_SUCCESS': TaskExecutionStatus.SUBMITTED_SUCCESS,
-  'RUNNING_EXECUTION': TaskExecutionStatus.RUNNING_EXECUTION,
-  'READY_PAUSE': TaskExecutionStatus.READY_PAUSE,
-  'PAUSE': TaskExecutionStatus.PAUSE,
-  'READY_STOP': TaskExecutionStatus.READY_STOP,
-  'STOP': TaskExecutionStatus.STOP,
-  'FAILURE': TaskExecutionStatus.FAILURE,
-  'SUCCESS': TaskExecutionStatus.SUCCESS,
-  'NEED_FAULT_TOLERANCE': TaskExecutionStatus.NEED_FAULT_TOLERANCE,
-  'KILL': TaskExecutionStatus.KILL,
-  'WAITTING_THREAD': TaskExecutionStatus.WAITTING_THREAD,
-  'WAITTING_DEPEND': TaskExecutionStatus.WAITTING_DEPEND,
-  'DELAY_EXECUTION': TaskExecutionStatus.DELAY_EXECUTION,
+  SUBMITTED_SUCCESS: TaskExecutionStatus.SUBMITTED_SUCCESS,
+  RUNNING_EXECUTION: TaskExecutionStatus.RUNNING_EXECUTION,
+  READY_PAUSE: TaskExecutionStatus.READY_PAUSE,
+  PAUSE: TaskExecutionStatus.PAUSE,
+  READY_STOP: TaskExecutionStatus.READY_STOP,
+  STOP: TaskExecutionStatus.STOP,
+  FAILURE: TaskExecutionStatus.FAILURE,
+  SUCCESS: TaskExecutionStatus.SUCCESS,
+  NEED_FAULT_TOLERANCE: TaskExecutionStatus.NEED_FAULT_TOLERANCE,
+  KILL: TaskExecutionStatus.KILL,
+  WAITTING_THREAD: TaskExecutionStatus.WAITTING_THREAD,
+  WAITTING_DEPEND: TaskExecutionStatus.WAITTING_DEPEND,
+  DELAY_EXECUTION: TaskExecutionStatus.DELAY_EXECUTION
 };
 
 export interface StatusConfig {
@@ -64,7 +63,7 @@ export const WORKFLOW_STATUS_CONFIG: Record<number, StatusConfig> = {
   [WorkflowExecutionStatus.READY_STOP]: { label: '准备停止', color: '#d18555', bgColor: '#4d2d1e' },
   [WorkflowExecutionStatus.STOP]: { label: '已停止', color: '#999999', bgColor: '#3c3c3c' },
   [WorkflowExecutionStatus.FAILURE]: { label: '失败', color: '#f48771', bgColor: '#5a1d1d' },
-  [WorkflowExecutionStatus.SUCCESS]: { label: '成功', color: '#89d185', bgColor: '#1e4d1e' },
+  [WorkflowExecutionStatus.SUCCESS]: { label: '成功', color: '#89d185', bgColor: '#1e4d1e' }
 };
 
 export const TASK_STATUS_CONFIG: Record<number, StatusConfig> = {
@@ -80,12 +79,12 @@ export const TASK_STATUS_CONFIG: Record<number, StatusConfig> = {
   [TaskExecutionStatus.KILL]: { label: '已Kill', color: '#999999', bgColor: '#3c3c3c' },
   [TaskExecutionStatus.WAITTING_THREAD]: { label: '等待线程', color: '#75beff', bgColor: '#1e3a5f' },
   [TaskExecutionStatus.WAITTING_DEPEND]: { label: '等待依赖', color: '#75beff', bgColor: '#1e3a5f' },
-  [TaskExecutionStatus.DELAY_EXECUTION]: { label: '延迟执行', color: '#d1a855', bgColor: '#4d3a1e' },
+  [TaskExecutionStatus.DELAY_EXECUTION]: { label: '延迟执行', color: '#d1a855', bgColor: '#4d3a1e' }
 };
 
 export const RELEASE_STATE_CONFIG: Record<number, StatusConfig> = {
   [ReleaseState.OFFLINE]: { label: '下线', color: '#999999', bgColor: '#3c3c3c' },
-  [ReleaseState.ONLINE]: { label: '上线', color: '#89d185', bgColor: '#1e4d1e' },
+  [ReleaseState.ONLINE]: { label: '上线', color: '#89d185', bgColor: '#1e4d1e' }
 };
 
 export type ProjectSubTab = 'workflowDefinitions' | 'workflowInstances' | 'taskInstances';
@@ -94,13 +93,20 @@ export type ProjectSubTab = 'workflowDefinitions' | 'workflowInstances' | 'taskI
 export const PROJECT_SUB_TAB_META: { id: ProjectSubTab; label: string; icon: React.ReactNode }[] = [
   { id: 'workflowDefinitions', label: '工作流定义', icon: <GitBranch size={14} /> },
   { id: 'workflowInstances', label: '工作流实例', icon: <Play size={14} /> },
-  { id: 'taskInstances', label: '任务实例', icon: <FileText size={14} /> },
+  { id: 'taskInstances', label: '任务实例', icon: <FileText size={14} /> }
 ];
 
 export function formatDateTime(dt: string | null | undefined): string {
   if (!dt) return '-';
   try {
-    return new Date(dt).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return new Date(dt).toLocaleString('zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
   } catch {
     return dt;
   }
@@ -116,7 +122,9 @@ export function ErrorBar({ message, onClose }: { message: string; onClose: () =>
     <div className="sm-error-bar">
       <AlertTriangle size={14} />
       <span>{message}</span>
-      <button className="sm-error-bar__close" onClick={onClose} title="关闭提示">×</button>
+      <button className="sm-error-bar__close" onClick={onClose} title="关闭提示">
+        ×
+      </button>
     </div>
   );
 }
@@ -136,7 +144,11 @@ export function ReleaseBadge({ state }: { state: ReleaseState | string }) {
   const normalized = parseReleaseState(state);
   const cfg = RELEASE_STATE_CONFIG[normalized];
   if (!cfg) return <span className="sm-status-badge">未知</span>;
-  return <span className="sm-status-badge" style={{ color: cfg.color, backgroundColor: cfg.bgColor }}>{cfg.label}</span>;
+  return (
+    <span className="sm-status-badge" style={{ color: cfg.color, backgroundColor: cfg.bgColor }}>
+      {cfg.label}
+    </span>
+  );
 }
 
 export function TaskTypeBadge({ type }: { type: string }) {
@@ -147,7 +159,7 @@ export function SearchBar({
   value,
   onChange,
   onSearch,
-  placeholder = '搜索...',
+  placeholder = '搜索...'
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -173,15 +185,7 @@ export function SearchBar({
   );
 }
 
-export function Pagination({
-  current,
-  total,
-  onPageChange,
-}: {
-  current: number;
-  total: number;
-  onPageChange: (p: number) => void;
-}) {
+export function Pagination({ current, total, onPageChange }: { current: number; total: number; onPageChange: (p: number) => void }) {
   const totalPages = Math.ceil(total / PAGE_SIZE);
   if (totalPages <= 1) return null;
   return (
@@ -189,7 +193,9 @@ export function Pagination({
       <button className="sm-pagination__btn" disabled={current <= 1} onClick={() => onPageChange(current - 1)}>
         <ChevronLeft size={14} />
       </button>
-      <span className="sm-pagination__info">{current} / {totalPages}</span>
+      <span className="sm-pagination__info">
+        {current} / {totalPages}
+      </span>
       <button className="sm-pagination__btn" disabled={current >= totalPages} onClick={() => onPageChange(current + 1)}>
         <ChevronRight size={14} />
       </button>
@@ -198,15 +204,7 @@ export function Pagination({
   );
 }
 
-export function ConfirmModal({
-  message,
-  onConfirm,
-  onCancel,
-}: {
-  message: string;
-  onConfirm: () => void;
-  onCancel: () => void;
-}) {
+export function ConfirmModal({ message, onConfirm, onCancel }: { message: string; onConfirm: () => void; onCancel: () => void }) {
   return (
     <div className="sm-modal-overlay" onClick={onCancel}>
       <div className="sm-modal" onClick={e => e.stopPropagation()}>
@@ -216,8 +214,12 @@ export function ConfirmModal({
         </div>
         <div className="sm-modal__body">{message}</div>
         <div className="sm-modal__footer">
-          <button className="sm-btn sm-btn--secondary" onClick={onCancel}>取消</button>
-          <button className="sm-btn sm-btn--danger" onClick={onConfirm}>确认</button>
+          <button className="sm-btn sm-btn--secondary" onClick={onCancel}>
+            取消
+          </button>
+          <button className="sm-btn sm-btn--danger" onClick={onConfirm}>
+            确认
+          </button>
         </div>
       </div>
     </div>
@@ -243,7 +245,9 @@ export interface InputModalProps {
 export function InputModal({ title, fields, onConfirm, onCancel }: InputModalProps) {
   const [values, setValues] = useState<Record<string, string>>(() => {
     const init: Record<string, string> = {};
-    fields.forEach(f => { init[f.key] = f.defaultValue || ''; });
+    fields.forEach(f => {
+      init[f.key] = f.defaultValue || '';
+    });
     return init;
   });
 
@@ -257,7 +261,10 @@ export function InputModal({ title, fields, onConfirm, onCancel }: InputModalPro
         <div className="sm-modal__body">
           {fields.map(f => (
             <div key={f.key} className="sm-modal__field">
-              <label>{f.label}{f.required && <span className="sm-required">*</span>}</label>
+              <label>
+                {f.label}
+                {f.required && <span className="sm-required">*</span>}
+              </label>
               {f.type === 'textarea' ? (
                 <textarea
                   placeholder={f.placeholder || ''}
@@ -278,8 +285,12 @@ export function InputModal({ title, fields, onConfirm, onCancel }: InputModalPro
           ))}
         </div>
         <div className="sm-modal__footer">
-          <button className="sm-btn sm-btn--secondary" onClick={onCancel}>取消</button>
-          <button className="sm-btn sm-btn--primary" onClick={() => onConfirm(values)}>确认</button>
+          <button className="sm-btn sm-btn--secondary" onClick={onCancel}>
+            取消
+          </button>
+          <button className="sm-btn sm-btn--primary" onClick={() => onConfirm(values)}>
+            确认
+          </button>
         </div>
       </div>
     </div>
@@ -290,7 +301,7 @@ export function LogModal({
   log,
   loading,
   onClose,
-  task,
+  task
 }: {
   log: string;
   loading: boolean;
@@ -315,7 +326,9 @@ export function LogModal({
           )}
         </div>
         <div className="sm-modal__footer">
-          <button className="sm-btn sm-btn--secondary" onClick={onClose}>关闭</button>
+          <button className="sm-btn sm-btn--secondary" onClick={onClose}>
+            关闭
+          </button>
         </div>
       </div>
     </div>

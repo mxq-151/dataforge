@@ -13,9 +13,7 @@ import { ToastProvider } from './dataforge/components/Toast';
  * 而不是每个模块各写一套 Provider。当前只有指标管理消费 AuthContext。
  */
 export const DataforgeModuleHost: React.FC<{ children?: React.ReactNode }> = ({ children }) => (
-    <AuthProvider>
-        <ToastProvider>
-            {children}
-        </ToastProvider>
-    </AuthProvider>
+  <AuthProvider>
+    <ToastProvider>{children}</ToastProvider>
+  </AuthProvider>
 );

@@ -1,7 +1,11 @@
 import { generateId } from '../../utils';
 import {
-  executeCode, cancelExecution, submitCode, submitCodeWithJar,
-  pollUntilComplete, shouldUseAsyncExecution,
+  executeCode,
+  cancelExecution,
+  submitCode,
+  submitCodeWithJar,
+  pollUntilComplete,
+  shouldUseAsyncExecution
 } from '../../api/codeExecution';
 import type { CodeExecutionResult, CodeExecutionRequest } from '../../api/codeExecution';
 import type { DevJarDependency } from '../../api/devProject';
@@ -86,7 +90,7 @@ export class TaskExecutionService {
       status: 'PENDING' as TaskStatus,
       result: null,
       executionId: null,
-      index,
+      index
     }));
 
     this.taskSet = {
@@ -94,7 +98,7 @@ export class TaskExecutionService {
       tasks: taskItems,
       status: 'RUNNING',
       currentTaskIndex: -1,
-      logs: '',
+      logs: ''
     };
 
     this.abortController = new AbortController();
@@ -133,7 +137,9 @@ export class TaskExecutionService {
   /** 订阅任务集状态变更，返回取消订阅函数 */
   subscribe(callback: Subscriber): () => void {
     this.subscribers.add(callback);
-    return () => { this.subscribers.delete(callback); };
+    return () => {
+      this.subscribers.delete(callback);
+    };
   }
 
   /** 销毁服务 */
@@ -208,10 +214,7 @@ export class TaskExecutionService {
         if (error instanceof DOMException && error.name === 'AbortError') break;
 
         task.status = 'FAILED';
-        task.result = makeFailResult(
-          task.id,
-          error instanceof Error ? error.message : String(error),
-        );
+        task.result = makeFailResult(task.id, error instanceof Error ? error.message : String(error));
         hasFailure = true;
         this.updateLogs(`${prefix}执行失败: ${error instanceof Error ? error.message : String(error)}`);
         this.notify();
@@ -262,11 +265,11 @@ export class TaskExecutionService {
           jarDependencyCatalogs: def.jarDependencyCatalogs,
           runParams: def.runParams,
           computeResources: def.computeResources,
-          remark: def.remark || '',
+          remark: def.remark || ''
         },
         def.jarData,
         def.jarFileName || '',
-        signal,
+        signal
       );
 
       if (submitRes.code !== 200 || !submitRes.data) {
@@ -276,11 +279,7 @@ export class TaskExecutionService {
       task.executionId = submitRes.data.executionId;
       this.notify();
 
-      const pollResult = await pollUntilComplete(
-        submitRes.data.executionId,
-        (logs) => this.updateLogs(logs),
-        signal,
-      );
+      const pollResult = await pollUntilComplete(submitRes.data.executionId, logs => this.updateLogs(logs), signal);
 
       const result = pollResult.result;
       if (pollResult.logs && (!result.outputLog || pollResult.logs.length > result.outputLog.length)) {
@@ -298,7 +297,7 @@ export class TaskExecutionService {
       jarDependencyCatalogs: def.jarDependencyCatalogs,
       runParams: def.runParams,
       computeResources: def.computeResources,
-      remark: def.remark || '',
+      remark: def.remark || ''
     };
 
     const useAsync = shouldUseAsyncExecution(def.codeType, def.code, def.engineType);
@@ -315,11 +314,7 @@ export class TaskExecutionService {
 
       // 先更新中间状态
       const submitted = submitRes.data;
-      const pollResult = await pollUntilComplete(
-        submitted.executionId,
-        (logs) => this.updateLogs(logs),
-        signal,
-      );
+      const pollResult = await pollUntilComplete(submitted.executionId, logs => this.updateLogs(logs), signal);
 
       const result = pollResult.result;
       if (pollResult.logs && (!result.outputLog || pollResult.logs.length > result.outputLog.length)) {
@@ -340,9 +335,7 @@ export class TaskExecutionService {
 
   private async cancelBackendExecutions(): Promise<void> {
     if (!this.taskSet) return;
-    const ids = this.taskSet.tasks
-      .filter(t => t.executionId)
-      .map(t => t.executionId!);
+    const ids = this.taskSet.tasks.filter(t => t.executionId).map(t => t.executionId!);
     await Promise.allSettled(ids.map(id => cancelExecution(id).catch(() => {})));
   }
 
@@ -357,7 +350,11 @@ export class TaskExecutionService {
     const snapshot = this.snapshotTaskSet();
     if (!snapshot) return;
     this.subscribers.forEach(cb => {
-      try { cb(snapshot); } catch { /* 忽略订阅者异常 */ }
+      try {
+        cb(snapshot);
+      } catch {
+        /* 忽略订阅者异常 */
+      }
     });
   }
 
@@ -365,7 +362,7 @@ export class TaskExecutionService {
     if (!this.taskSet) return null;
     return {
       ...this.taskSet,
-      tasks: this.taskSet.tasks.map(t => ({ ...t })),
+      tasks: this.taskSet.tasks.map(t => ({ ...t }))
     };
   }
 }
@@ -383,6 +380,6 @@ function makeFailResult(execId: string, message: string): CodeExecutionResult {
     resultData: null,
     startTime: null,
     endTime: null,
-    durationMs: null,
+    durationMs: null
   };
 }

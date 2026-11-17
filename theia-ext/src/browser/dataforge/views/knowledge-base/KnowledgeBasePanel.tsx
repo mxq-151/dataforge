@@ -1,8 +1,24 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Plus, Search, FileText, FolderOpen, ChevronRight, ChevronDown, Trash2, AlertTriangle, Pencil, Save, X, Eye, Edit3 } from 'lucide-react';
+import {
+  Plus,
+  Search,
+  FileText,
+  FolderOpen,
+  ChevronRight,
+  ChevronDown,
+  Trash2,
+  AlertTriangle,
+  Pencil,
+  Save,
+  X,
+  Eye,
+  Edit3
+} from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { knowledgeApi, KnowledgeDocument, DocType, DOC_TYPE_OPTIONS } from '../../api/knowledge';
+import { DocType, DOC_TYPE_OPTIONS } from '../../api/knowledge';
+import type { KnowledgeDocument } from '../../api/knowledge';
+import { knowledgeService } from '../../services/knowledge-service';
 import AddDocumentModal from './AddDocumentModal';
 import EditDocumentModal from './EditDocumentModal';
 import { appendTermTemplate, hasTermTable, TERM_TABLE_HINT } from './termTableTemplate';
@@ -33,7 +49,7 @@ const KnowledgeBasePanel: React.FC = () => {
       const params: { keyword?: string } = {};
       if (searchQuery) params.keyword = searchQuery;
 
-      const res = await knowledgeApi.getDocumentList(current, size, params);
+      const res = await knowledgeService.listDocuments(current, size, params);
       trace('data.apply.knowledge', { code: res.code, count: res.data ? res.data.records.length : 0, keyword: searchQuery });
       if (res.code === 200 && res.data) {
         setDocuments(res.data.records);
@@ -58,11 +74,11 @@ const KnowledgeBasePanel: React.FC = () => {
 
   const handleAddDocument = async (doc: { title: string; docType: DocType; content: string; description?: string }) => {
     try {
-      await knowledgeApi.createDocument({
+      await knowledgeService.createDocument({
         title: doc.title,
         docType: doc.docType,
         content: doc.content,
-        description: doc.description,
+        description: doc.description
       });
       setShowAddModal(false);
       fetchDocuments();
@@ -82,11 +98,11 @@ const KnowledgeBasePanel: React.FC = () => {
 
   const handleEditDocument = async (doc: { id: number; title: string; docType: DocType; description?: string }) => {
     try {
-      await knowledgeApi.updateDocument({
+      await knowledgeService.updateDocument({
         id: doc.id,
         title: doc.title,
         docType: doc.docType,
-        description: doc.description,
+        description: doc.description
       });
       setShowEditModal(false);
       setEditingDoc(null);
@@ -109,11 +125,11 @@ const KnowledgeBasePanel: React.FC = () => {
     if (!currentDoc) return;
 
     try {
-      await knowledgeApi.updateDocument({
+      await knowledgeService.updateDocument({
         id: selectedDocId,
         title: currentDoc.title,
         docType: currentDoc.docType,
-        content: editingContent,
+        content: editingContent
       });
       setIsEditingContent(false);
       setIsPreviewMode(true);
@@ -133,7 +149,7 @@ const KnowledgeBasePanel: React.FC = () => {
     if (!deleteConfirm) return;
 
     try {
-      await knowledgeApi.deleteDocument(deleteConfirm.docId);
+      await knowledgeService.removeDocument(deleteConfirm.docId);
       if (selectedDocId === deleteConfirm.docId) {
         setSelectedDocId(null);
       }
@@ -154,7 +170,7 @@ const KnowledgeBasePanel: React.FC = () => {
     setIsEditingContent(false);
     setIsPreviewMode(true);
     try {
-      await knowledgeApi.incrementViewCount(doc.id);
+      await knowledgeService.incrementViewCount(doc.id);
     } catch (error) {
       console.error('更新浏览次数失败:', error);
     }
@@ -200,11 +216,7 @@ const KnowledgeBasePanel: React.FC = () => {
     <div className="knowledge-base-panel">
       <div className="knowledge-base-panel__header">
         <h2 className="knowledge-base-panel__title">知识库</h2>
-        <button
-          className="knowledge-base-panel__add-btn"
-          onClick={() => setShowAddModal(true)}
-          title="新增文档"
-        >
+        <button className="knowledge-base-panel__add-btn" onClick={() => setShowAddModal(true)} title="新增文档">
           <Plus size={16} />
         </button>
       </div>
@@ -215,7 +227,7 @@ const KnowledgeBasePanel: React.FC = () => {
           type="text"
           placeholder="搜索文档..."
           value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
+          onChange={e => setSearchQuery(e.target.value)}
           className="knowledge-base-panel__search-input"
         />
       </div>
@@ -258,7 +270,7 @@ const KnowledgeBasePanel: React.FC = () => {
                           <div className="knowledge-base-panel__document-actions">
                             <button
                               className="knowledge-base-panel__action-btn"
-                              onClick={(e) => {
+                              onClick={e => {
                                 e.stopPropagation();
                                 handleEditClick(doc);
                               }}
@@ -268,7 +280,7 @@ const KnowledgeBasePanel: React.FC = () => {
                             </button>
                             <button
                               className="knowledge-base-panel__action-btn knowledge-base-panel__action-btn--danger"
-                              onClick={(e) => {
+                              onClick={e => {
                                 e.stopPropagation();
                                 handleDeleteClick(doc.id, doc.title);
                               }}
@@ -286,15 +298,9 @@ const KnowledgeBasePanel: React.FC = () => {
             })
           )}
 
-          {!loading && documents.length === 0 && (
-            <div className="knowledge-base-panel__empty">暂无文档</div>
-          )}
+          {!loading && documents.length === 0 && <div className="knowledge-base-panel__empty">暂无文档</div>}
 
-          {!loading && documents.length > 0 && (
-            <div className="knowledge-base-panel__footer-info">
-              共 {total} 条文档
-            </div>
-          )}
+          {!loading && documents.length > 0 && <div className="knowledge-base-panel__footer-info">共 {total} 条文档</div>}
         </div>
 
         {selectedDocId && (
@@ -392,16 +398,14 @@ const KnowledgeBasePanel: React.FC = () => {
                     {isEditingContent ? (
                       isPreviewMode ? (
                         <div className="knowledge-base-panel__markdown-preview">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                            {editingContent || '暂无内容'}
-                          </ReactMarkdown>
+                          <ReactMarkdown remarkPlugins={[remarkGfm]}>{editingContent || '暂无内容'}</ReactMarkdown>
                         </div>
                       ) : (
                         <>
                           <textarea
                             className="knowledge-base-panel__content-editor"
                             value={editingContent}
-                            onChange={(e) => setEditingContent(e.target.value)}
+                            onChange={e => setEditingContent(e.target.value)}
                             placeholder="请输入文档内容（支持Markdown格式）..."
                           />
                           {doc.docType === DocType.BUSINESS_KNOWLEDGE && (
@@ -410,7 +414,7 @@ const KnowledgeBasePanel: React.FC = () => {
                               <button
                                 type="button"
                                 className="knowledge-base-panel__term-hint-action"
-                                onClick={() => setEditingContent((prev) => appendTermTemplate(prev))}
+                                onClick={() => setEditingContent(prev => appendTermTemplate(prev))}
                               >
                                 {hasTermTable(editingContent) ? '再插入一组术语' : '插入术语表模板'}
                               </button>
@@ -418,16 +422,12 @@ const KnowledgeBasePanel: React.FC = () => {
                           )}
                         </>
                       )
+                    ) : isPreviewMode ? (
+                      <div className="knowledge-base-panel__markdown-preview">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{doc.content || '暂无内容'}</ReactMarkdown>
+                      </div>
                     ) : (
-                      isPreviewMode ? (
-                        <div className="knowledge-base-panel__markdown-preview">
-                          <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                            {doc.content || '暂无内容'}
-                          </ReactMarkdown>
-                        </div>
-                      ) : (
-                        <pre className="knowledge-base-panel__source-view">{doc.content || '暂无内容'}</pre>
-                      )
+                      <pre className="knowledge-base-panel__source-view">{doc.content || '暂无内容'}</pre>
                     )}
                   </div>
                 </>
@@ -437,12 +437,7 @@ const KnowledgeBasePanel: React.FC = () => {
         )}
       </div>
 
-      {showAddModal && (
-        <AddDocumentModal
-          onClose={() => setShowAddModal(false)}
-          onConfirm={handleAddDocument}
-        />
-      )}
+      {showAddModal && <AddDocumentModal onClose={() => setShowAddModal(false)} onConfirm={handleAddDocument} />}
 
       {showEditModal && editingDoc && (
         <EditDocumentModal
@@ -457,25 +452,17 @@ const KnowledgeBasePanel: React.FC = () => {
 
       {deleteConfirm?.show && (
         <div className="knowledge-base-panel__confirm-backdrop" onClick={cancelDelete}>
-          <div className="knowledge-base-panel__confirm-dialog" onClick={(e) => e.stopPropagation()}>
+          <div className="knowledge-base-panel__confirm-dialog" onClick={e => e.stopPropagation()}>
             <div className="knowledge-base-panel__confirm-icon">
               <AlertTriangle size={32} />
             </div>
             <h3 className="knowledge-base-panel__confirm-title">确认删除</h3>
-            <p className="knowledge-base-panel__confirm-message">
-              确定要删除文档 "{deleteConfirm.docTitle}" 吗？此操作无法撤销。
-            </p>
+            <p className="knowledge-base-panel__confirm-message">确定要删除文档 "{deleteConfirm.docTitle}" 吗？此操作无法撤销。</p>
             <div className="knowledge-base-panel__confirm-actions">
-              <button
-                className="knowledge-base-panel__confirm-btn knowledge-base-panel__confirm-btn--cancel"
-                onClick={cancelDelete}
-              >
+              <button className="knowledge-base-panel__confirm-btn knowledge-base-panel__confirm-btn--cancel" onClick={cancelDelete}>
                 取消
               </button>
-              <button
-                className="knowledge-base-panel__confirm-btn knowledge-base-panel__confirm-btn--danger"
-                onClick={confirmDelete}
-              >
+              <button className="knowledge-base-panel__confirm-btn knowledge-base-panel__confirm-btn--danger" onClick={confirmDelete}>
                 确认删除
               </button>
             </div>

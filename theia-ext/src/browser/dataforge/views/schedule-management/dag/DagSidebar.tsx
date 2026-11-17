@@ -17,12 +17,10 @@ interface DagSidebarProps {
 }
 
 const DagSidebar: React.FC<DagSidebarProps> = ({ readonly = false, onAddTask }) => {
-  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(
-    () => new Set(TASK_CATEGORIES.map((c) => c.id))
-  );
+  const [expandedCategories, setExpandedCategories] = useState<Set<string>>(() => new Set(TASK_CATEGORIES.map(c => c.id)));
 
   const toggleCategory = (catId: string) => {
-    setExpandedCategories((prev) => {
+    setExpandedCategories(prev => {
       const next = new Set(prev);
       if (next.has(catId)) next.delete(catId);
       else next.add(catId);
@@ -36,28 +34,21 @@ const DagSidebar: React.FC<DagSidebarProps> = ({ readonly = false, onAddTask }) 
     <div className="dag-sidebar">
       <div className="dag-sidebar__header">任务节点</div>
       <div className="dag-sidebar__content">
-        {TASK_CATEGORIES.map((cat) => (
+        {TASK_CATEGORIES.map(cat => (
           <div key={cat.id} className="dag-sidebar__category">
-            <button
-              className="dag-sidebar__category-header"
-              onClick={() => toggleCategory(cat.id)}
-            >
-              {expandedCategories.has(cat.id) ? (
-                <ChevronDown size={14} />
-              ) : (
-                <ChevronRight size={14} />
-              )}
+            <button className="dag-sidebar__category-header" onClick={() => toggleCategory(cat.id)}>
+              {expandedCategories.has(cat.id) ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
               <span>{cat.label}</span>
               <span className="dag-sidebar__count">{cat.tasks.length}</span>
             </button>
             {expandedCategories.has(cat.id) && (
               <div className="dag-sidebar__category-tasks">
-                {cat.tasks.map((taskType) => (
+                {cat.tasks.map(taskType => (
                   <div
                     key={taskType}
                     className="dag-sidebar__task-item"
                     draggable
-                    onDragStart={(e) => {
+                    onDragStart={e => {
                       e.dataTransfer.setData('taskType', taskType);
                     }}
                     onDoubleClick={() => onAddTask?.(taskType)}
@@ -69,9 +60,7 @@ const DagSidebar: React.FC<DagSidebarProps> = ({ readonly = false, onAddTask }) 
                         backgroundImage: `url(${ASSET_BASE_URL}images/task-icons/${getTaskTypeIconName(taskType)}.png)`
                       }}
                     />
-                    <span className="dag-sidebar__task-name">
-                      {TASK_TYPE_LABELS[taskType]}
-                    </span>
+                    <span className="dag-sidebar__task-name">{TASK_TYPE_LABELS[taskType]}</span>
                   </div>
                 ))}
               </div>

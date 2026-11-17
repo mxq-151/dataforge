@@ -34,7 +34,12 @@ export interface TenantDTO {
 }
 
 export const tenantApi = {
-  async getList(params: { current: number; size: number; tenantName?: string; status?: number }): Promise<ApiResponse<PageResult<TenantVO>>> {
+  async getList(params: {
+    current: number;
+    size: number;
+    tenantName?: string;
+    status?: number;
+  }): Promise<ApiResponse<PageResult<TenantVO>>> {
     const qs: Record<string, string> = { current: String(params.current), size: String(params.size) };
     if (params.tenantName) qs.tenantName = params.tenantName;
     if (params.status !== undefined) qs.status = String(params.status);
@@ -44,14 +49,14 @@ export const tenantApi = {
   async createTenant(data: TenantDTO): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>('/api/system/tenant', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
   async updateTenant(data: TenantDTO): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>('/api/system/tenant', {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
@@ -65,5 +70,5 @@ export const tenantApi = {
 
   async unbindUser(tenantId: number, userId: number): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>(`/api/system/tenant/${tenantId}/unbind-user/${userId}`, { method: 'DELETE' });
-  },
+  }
 };

@@ -19,7 +19,7 @@ const getSupportedLang = (filename: string): SupportedLang | null => {
     sql: 'sql',
     java: 'java',
     scala: 'scala',
-    py: 'python',
+    py: 'python'
   };
   return extMap[ext || ''] || null;
 };
@@ -44,11 +44,7 @@ export const generateFileHeader = (filePath: string, _rootPath?: string): string
 
   if (!lang) return '';
 
-  const lines = [
-    '/*',
-    ...HEADER_FIELDS.map(field => ` * @${field}: `),
-    ' */',
-  ];
+  const lines = ['/*', ...HEADER_FIELDS.map(field => ` * @${field}: `), ' */'];
 
   return lines.join('\n');
 };
@@ -79,14 +75,30 @@ const LINE_HEADER_PATTERN = /^\s*(?:--|\/\/|#)\s*@(\S+):\s*(.*)$/;
 
 function parseHeaderField(key: string, value: string, info: FileHeaderInfo): void {
   switch (key) {
-    case '语言': info.language = value; break;
-    case '文件': info.filePath = value; break;
-    case '备注': info.remark = value; break;
-    case '数仓': info.warehouse = value; break;
-    case '引擎': info.engine = value; break;
-    case '依赖': info.dependency = value; break;
-    case '程序参数': info.programArgs = value; break;
-    case '数据源': info.dataSource = value; break;
+    case '语言':
+      info.language = value;
+      break;
+    case '文件':
+      info.filePath = value;
+      break;
+    case '备注':
+      info.remark = value;
+      break;
+    case '数仓':
+      info.warehouse = value;
+      break;
+    case '引擎':
+      info.engine = value;
+      break;
+    case '依赖':
+      info.dependency = value;
+      break;
+    case '程序参数':
+      info.programArgs = value;
+      break;
+    case '数据源':
+      info.dataSource = value;
+      break;
   }
 }
 
@@ -106,7 +118,7 @@ export const parseFileHeader = (content: string): FileHeaderInfo | null => {
     dependency: '',
     programArgs: '',
     dataSource: '',
-    style: 'none',
+    style: 'none'
   };
 
   let foundAny = false;
@@ -160,7 +172,7 @@ export const parseFileHeader = (content: string): FileHeaderInfo | null => {
     }
   }
 
-  return foundAny ? info : (info.style === 'none' ? null : info);
+  return foundAny ? info : info.style === 'none' ? null : info;
 };
 
 export interface HeaderValidationResult {
@@ -186,7 +198,12 @@ function extractClassName(code: string, ext: string): string | null {
   return null;
 }
 
-export const validateFileHeader = (content: string, fileName?: string, relativePath?: string, projectCode?: string): HeaderValidationResult => {
+export const validateFileHeader = (
+  content: string,
+  fileName?: string,
+  relativePath?: string,
+  projectCode?: string
+): HeaderValidationResult => {
   const missingFields: string[] = [];
   const packageErrors: string[] = [];
   const ext = fileName?.split('.').pop()?.toLowerCase() || '';
@@ -203,7 +220,7 @@ export const validateFileHeader = (content: string, fileName?: string, relativeP
       valid: false,
       message: `文件规范校验失败: ${packageErrors.join('；')}`,
       missingFields,
-      packageErrors,
+      packageErrors
     };
   }
 
@@ -222,9 +239,7 @@ export const validateFileHeader = (content: string, fileName?: string, relativeP
     if (!declaredPackage) {
       packageErrors.push('代码缺少 package 声明');
     } else if (projectCode && relativePath) {
-      const dirPart = relativePath.includes('/')
-        ? relativePath.substring(0, relativePath.lastIndexOf('/')).replace(/\//g, '.')
-        : '';
+      const dirPart = relativePath.includes('/') ? relativePath.substring(0, relativePath.lastIndexOf('/')).replace(/\//g, '.') : '';
       const expectedPackagePrefix = dirPart ? `${projectCode}.${dirPart}` : projectCode;
       if (!declaredPackage.startsWith(expectedPackagePrefix)) {
         packageErrors.push(`包声明 "${declaredPackage}" 应以 "${expectedPackagePrefix}" 开头（项目编码.目录路径）`);
@@ -242,7 +257,7 @@ export const validateFileHeader = (content: string, fileName?: string, relativeP
       valid: false,
       message: `代码头文件不合规，缺少必填字段: ${missingFields.join('、')}`,
       missingFields,
-      packageErrors,
+      packageErrors
     };
   }
 
@@ -251,7 +266,7 @@ export const validateFileHeader = (content: string, fileName?: string, relativeP
       valid: false,
       message: `文件规范校验失败: ${packageErrors.join('；')}`,
       missingFields,
-      packageErrors,
+      packageErrors
     };
   }
 

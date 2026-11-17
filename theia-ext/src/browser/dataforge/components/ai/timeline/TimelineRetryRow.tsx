@@ -74,13 +74,7 @@ const TimelineRetryRow: React.FC<TimelineRetryRowProps> = ({ retry }) => {
         <div className="ai-panel__timeline-retry-info">{info}</div>
       </div>
       {retry.action?.link && (
-        <a
-          className="ai-panel__timeline-retry-action"
-          href={retry.action.link}
-          target="_blank"
-          rel="noreferrer"
-          title={retry.action.title}
-        >
+        <a className="ai-panel__timeline-retry-action" href={retry.action.link} target="_blank" rel="noreferrer" title={retry.action.title}>
           {retry.action.label}
         </a>
       )}

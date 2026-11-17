@@ -19,7 +19,7 @@ import type {
   OpenCodeConfig,
   Part,
   RetryState,
-  Todo,
+  Todo
 } from '../../../types/opencode-backend';
 
 /** 数据探索模块标识（与 App.tsx 里 Provider 的 moduleId 一致） */
@@ -34,7 +34,7 @@ export const DEV_ASSISTANT_MODULE_ID = 'dev-assistant';
  */
 export const DEFAULT_TASK_TYPE_BY_MODULE: Record<string, string> = {
   [DATA_EXPLORE_MODULE_ID]: AGENTKIT_TASK_IDS.ANALYSIS,
-  [DEV_ASSISTANT_MODULE_ID]: AGENTKIT_TASK_IDS.DW_DEV,
+  [DEV_ASSISTANT_MODULE_ID]: AGENTKIT_TASK_IDS.DW_DEV
 };
 
 /** 任务历史记录（从 SDK Session 映射） */
@@ -75,7 +75,10 @@ export interface OpencodeClientBackend {
   /** 审批文件变更（按 partID 标识具体变更） */
   approveFileChange: (partID: string) => void;
   /** 拒绝文件变更（含变更详情，用于调用 SDK revert API 回退文件） */
-  rejectFileChange: (filePath: string, change: { type: 'edit' | 'write' | 'apply_patch'; messageID?: string; partID?: string }) => void | Promise<void>;
+  rejectFileChange: (
+    filePath: string,
+    change: { type: 'edit' | 'write' | 'apply_patch'; messageID?: string; partID?: string }
+  ) => void | Promise<void>;
   /** 全部审批通过 */
   approveAllFileChanges: () => void;
   /** 当前会话的 token 使用情况 */

@@ -1,8 +1,31 @@
 import React, { useState } from 'react';
-import { Settings, RotateCcw, Server, Sliders, Wifi, Loader2, Bot, Cpu, Trash2, Calendar, Info, Pencil, Check, X, Plug, CheckCircle, XCircle, Coffee, GitBranch, Plus, Boxes, AlertCircle, Download } from 'lucide-react';
+import {
+  Settings,
+  RotateCcw,
+  Server,
+  Sliders,
+  Wifi,
+  Loader2,
+  Bot,
+  Cpu,
+  Trash2,
+  Calendar,
+  Info,
+  Pencil,
+  Check,
+  X,
+  Plug,
+  CheckCircle,
+  XCircle,
+  Coffee,
+  GitBranch,
+  Plus,
+  Boxes,
+  AlertCircle,
+  Download
+} from 'lucide-react';
 import { type OpenCodeConfig, type LLMModelConfig, isResponsesApiSupported } from '../../types/opencode-backend';
-import { testDolphinSchedulerConnection } from '../../api/dolphinscheduler';
-import { testMarquezConnection } from '../../api/marquez';
+import { settingsService } from '../../services/settings-service';
 import { canExportConfig, exportDiagnosticConfig } from '../../utils/configExport';
 import './SettingsView.css';
 
@@ -24,7 +47,7 @@ const getPlatformPlaceholders = (): Record<string, string> => {
       sshKey: 'C:\\Users\\{username}\\.ssh\\id_rsa',
       python: 'python 或 C:\\Users\\{username}\\anaconda3\\python.exe',
       javaHome: 'C:\\Program Files\\Java\\jdk-17',
-      mavenHome: 'C:\\apache-maven',
+      mavenHome: 'C:\\apache-maven'
     };
   }
 
@@ -33,7 +56,7 @@ const getPlatformPlaceholders = (): Record<string, string> => {
       sshKey: '/Users/{username}/.ssh/id_rsa',
       python: '',
       javaHome: '/usr/lib/jvm/java-17',
-      mavenHome: '/usr/local/maven',
+      mavenHome: '/usr/local/maven'
     };
   }
 
@@ -41,17 +64,13 @@ const getPlatformPlaceholders = (): Record<string, string> => {
     sshKey: '/home/{username}/.ssh/id_rsa',
     python: '/usr/bin/python3',
     javaHome: '/usr/lib/jvm/java-17',
-    mavenHome: '/usr/local/maven',
+    mavenHome: '/usr/local/maven'
   };
 };
 
 const placeholders = getPlatformPlaceholders();
 
-const SettingsView: React.FC<SettingsViewProps> = ({
-  config,
-  onUpdateConfig,
-  onResetConfig,
-}) => {
+const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onResetConfig }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('basic');
   const [isEditing, setIsEditing] = useState(false);
   const [editDraft, setEditDraft] = useState<Partial<OpenCodeConfig>>({});
@@ -68,7 +87,14 @@ const SettingsView: React.FC<SettingsViewProps> = ({
   const [llmModalOpen, setLlmModalOpen] = useState(false);
   const [llmEditingId, setLlmEditingId] = useState<string | null>(null);
   const [llmDraft, setLlmDraft] = useState<LLMModelConfig>({
-    id: '', name: '', providerID: 'deepseek', modelID: '', apiKey: '', baseUrl: '', useResponsesApi: false, reasoningEffort: 'high',
+    id: '',
+    name: '',
+    providerID: 'deepseek',
+    modelID: '',
+    apiKey: '',
+    baseUrl: '',
+    useResponsesApi: false,
+    reasoningEffort: 'high'
   });
   const [llmFormError, setLlmFormError] = useState('');
 
@@ -108,9 +134,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({
   const handleTestConnection = async () => {
     setTestState('testing');
     setTestMessage('');
-    const result = await testDolphinSchedulerConnection(
+    const result = await settingsService.testDolphinSchedulerConnection(
       getFieldValue('dolphinSchedulerApiUrl'),
-      getFieldValue('dolphinSchedulerToken'),
+      getFieldValue('dolphinSchedulerToken')
     );
     if (result.success) {
       setTestState('success');
@@ -124,7 +150,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
   const handleTestMarquezConnection = async () => {
     setMarquezTestState('testing');
     setMarquezTestMessage('');
-    const result = await testMarquezConnection(getFieldValue('marquezApiUrl'));
+    const result = await settingsService.testMarquezConnection(getFieldValue('marquezApiUrl'));
     if (result.success) {
       setMarquezTestState('success');
       setMarquezTestMessage(result.message);
@@ -141,7 +167,16 @@ const SettingsView: React.FC<SettingsViewProps> = ({
 
   const openLLMCreate = () => {
     setLlmEditingId(null);
-    setLlmDraft({ id: '', name: '', providerID: 'deepseek', modelID: '', apiKey: '', baseUrl: '', useResponsesApi: false, reasoningEffort: 'high' });
+    setLlmDraft({
+      id: '',
+      name: '',
+      providerID: 'deepseek',
+      modelID: '',
+      apiKey: '',
+      baseUrl: '',
+      useResponsesApi: false,
+      reasoningEffort: 'high'
+    });
     setLlmFormError('');
     setLlmModalOpen(true);
   };
@@ -152,7 +187,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     setLlmDraft({
       ...model,
       useResponsesApi: model.useResponsesApi ?? isResponsesApiSupported(model.providerID, model.modelID),
-      reasoningEffort: model.reasoningEffort || 'high',
+      reasoningEffort: model.reasoningEffort || 'high'
     });
     setLlmFormError('');
     setLlmModalOpen(true);
@@ -168,32 +203,47 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     const name = llmDraft.name.trim();
     const providerID = llmDraft.providerID.trim();
     const modelID = llmDraft.modelID.trim();
-    if (!name) { setLlmFormError('请填写模型名称'); return; }
-    if (!providerID) { setLlmFormError('请选择提供商'); return; }
-    if (!modelID) { setLlmFormError('请填写模型 ID'); return; }
+    if (!name) {
+      setLlmFormError('请填写模型名称');
+      return;
+    }
+    if (!providerID) {
+      setLlmFormError('请选择提供商');
+      return;
+    }
+    if (!modelID) {
+      setLlmFormError('请填写模型 ID');
+      return;
+    }
 
     const current = config.llmModels ?? [];
     // 内置支持模型强制启用 Responses API（不可关闭）
     const forcedResponsesApi = isResponsesApiSupported(providerID, modelID);
     const useResponsesApi = forcedResponsesApi || llmDraft.useResponsesApi;
     // 思考强度：必选，缺失时兜底为 high
-    const reasoningEffort: LLMModelConfig['reasoningEffort'] = (llmDraft.reasoningEffort?.trim() || 'high') as LLMModelConfig['reasoningEffort'];
+    const reasoningEffort: LLMModelConfig['reasoningEffort'] = (llmDraft.reasoningEffort?.trim() ||
+      'high') as LLMModelConfig['reasoningEffort'];
     let next: LLMModelConfig[];
     if (llmEditingId) {
-      next = current.map(m => m.id === llmEditingId
-        ? { ...m, name, providerID, modelID, apiKey: llmDraft.apiKey, baseUrl: llmDraft.baseUrl, useResponsesApi, reasoningEffort }
-        : m);
+      next = current.map(m =>
+        m.id === llmEditingId
+          ? { ...m, name, providerID, modelID, apiKey: llmDraft.apiKey, baseUrl: llmDraft.baseUrl, useResponsesApi, reasoningEffort }
+          : m
+      );
     } else {
-      next = [...current, {
-        id: genLLMId(),
-        name,
-        providerID,
-        modelID,
-        apiKey: llmDraft.apiKey,
-        baseUrl: llmDraft.baseUrl,
-        useResponsesApi,
-        reasoningEffort,
-      }];
+      next = [
+        ...current,
+        {
+          id: genLLMId(),
+          name,
+          providerID,
+          modelID,
+          apiKey: llmDraft.apiKey,
+          baseUrl: llmDraft.baseUrl,
+          useResponsesApi,
+          reasoningEffort
+        }
+      ];
     }
     onUpdateConfig({ llmModels: next });
     closeLLMModal();
@@ -275,7 +325,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                   readOnly={!isEditing}
                   placeholder="http://openlineage.com"
                 />
-                <span className="settings-field__hint">OpenLineage 数据血缘传输地址，提交 Spark 调度任务时自动注入 spark.openlineage.transport.url 参数</span>
+                <span className="settings-field__hint">
+                  OpenLineage 数据血缘传输地址，提交 Spark 调度任务时自动注入 spark.openlineage.transport.url 参数
+                </span>
               </div>
               {isEditing && getFieldValue('marquezApiUrl') && (
                 <div className="settings-field settings-field--test-connection">
@@ -318,7 +370,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                   readOnly={!isEditing}
                   placeholder="https://github.com/example/repo.git 或 git@github.com:example/repo.git"
                 />
-                <span className="settings-field__hint">Git 仓库的远程地址（支持 HTTPS 和 SSH 协议）。留空时在本地初始化名为 warehouse 的仓库</span>
+                <span className="settings-field__hint">
+                  Git 仓库的远程地址（支持 HTTPS 和 SSH 协议）。留空时在本地初始化名为 warehouse 的仓库
+                </span>
               </div>
               <div className="settings-field">
                 <label className="settings-field__label">SSH 私钥路径（免密配置）</label>
@@ -330,7 +384,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                   readOnly={!isEditing}
                   placeholder={placeholders.sshKey}
                 />
-                <span className="settings-field__hint">SSH 私钥文件路径，用于免密克隆和拉取代码。如果使用 HTTPS 地址且需要密码，请配置 Git Credential Helper 或改用 SSH 地址</span>
+                <span className="settings-field__hint">
+                  SSH 私钥文件路径，用于免密克隆和拉取代码。如果使用 HTTPS 地址且需要密码，请配置 Git Credential Helper 或改用 SSH 地址
+                </span>
               </div>
             </section>
 
@@ -349,7 +405,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                   readOnly={!isEditing}
                   placeholder={placeholders.javaHome}
                 />
-                <span className="settings-field__hint">JDK 安装目录路径（如 /Library/Java/JavaVirtualMachines/temurin-21/Contents/Home），编译运行 Java 及代码智能提示时使用</span>
+                <span className="settings-field__hint">
+                  JDK 安装目录路径（如 /Library/Java/JavaVirtualMachines/temurin-21/Contents/Home），编译运行 Java 及代码智能提示时使用
+                </span>
               </div>
               <div className="settings-field">
                 <label className="settings-field__label">MAVEN_HOME</label>
@@ -439,23 +497,20 @@ const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <div className="settings-field">
                 <span className="settings-field__hint">
-                  把本机全部配置文件（userData/df-stores）打包成一个 JSON，用于排查问题或留档。
-                  导出前会在主进程侧把 API Key、令牌、口令等凭据字段替换为 ***，可直接发给他人；
-                  凭据本身在磁盘上也已由系统钥匙串加密，不再以明文存储。
+                  把本机全部配置文件（userData/df-stores）打包成一个 JSON，用于排查问题或留档。 导出前会在主进程侧把 API
+                  Key、令牌、口令等凭据字段替换为 ***，可直接发给他人； 凭据本身在磁盘上也已由系统钥匙串加密，不再以明文存储。
                 </span>
               </div>
               {canExportConfig() && (
                 <div className="settings-field settings-field--test-connection">
-                  <button
-                    className="settings-view__btn settings-view__btn--test"
-                    onClick={handleExportConfig}
-                    disabled={exportingConfig}
-                  >
+                  <button className="settings-view__btn settings-view__btn--test" onClick={handleExportConfig} disabled={exportingConfig}>
                     {exportingConfig ? <Loader2 size={12} className="settings-section__spinner" /> : <Download size={12} />}
                     {exportingConfig ? '导出中...' : '导出诊断配置'}
                   </button>
                   {exportResult && (
-                    <span className={`settings-field__test-result ${exportResult.ok ? 'settings-field__test-result--success' : 'settings-field__test-result--error'}`}>
+                    <span
+                      className={`settings-field__test-result ${exportResult.ok ? 'settings-field__test-result--success' : 'settings-field__test-result--error'}`}
+                    >
                       {exportResult.ok ? <CheckCircle size={12} /> : <XCircle size={12} />}
                       {exportResult.text}
                     </span>
@@ -474,15 +529,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                 <Boxes size={14} />
                 <span>LLM 模型管理</span>
                 {(config.llmModels?.length ?? 0) > 0 && (
-                  <span className="settings-section__badge settings-section__badge--connected">
-                    已配置 {config.llmModels.length} 个
-                  </span>
+                  <span className="settings-section__badge settings-section__badge--connected">已配置 {config.llmModels.length} 个</span>
                 )}
-                <button
-                  className="settings-view__btn settings-view__btn--edit"
-                  onClick={openLLMCreate}
-                  style={{ marginLeft: 'auto' }}
-                >
+                <button className="settings-view__btn settings-view__btn--edit" onClick={openLLMCreate} style={{ marginLeft: 'auto' }}>
                   <Plus size={12} />
                   新增模型
                 </button>
@@ -507,15 +556,15 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                         <div className="settings-llm-item-meta">
                           <span className="settings-llm-item-provider">{model.providerID}</span>
                           <span className="settings-llm-item-modelid">{model.modelID}</span>
-                          {model.baseUrl && <span className="settings-llm-item-baseurl" title={model.baseUrl}>{model.baseUrl}</span>}
+                          {model.baseUrl && (
+                            <span className="settings-llm-item-baseurl" title={model.baseUrl}>
+                              {model.baseUrl}
+                            </span>
+                          )}
                         </div>
                       </div>
                       <div className="settings-llm-item-actions">
-                        <button
-                          className="settings-view__btn"
-                          onClick={() => openLLMEdit(model)}
-                          title="编辑"
-                        >
+                        <button className="settings-view__btn" onClick={() => openLLMEdit(model)} title="编辑">
                           <Pencil size={12} />
                           编辑
                         </button>
@@ -562,9 +611,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
               编辑
             </button>
           )}
-          <div className="settings-view__status">
-            配置已自动保存到本地存储
-          </div>
+          <div className="settings-view__status">配置已自动保存到本地存储</div>
         </div>
       </div>
 
@@ -630,7 +677,17 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                     setLlmDraft(prev => ({ ...prev, modelID: newModelID, useResponsesApi: supported ? true : prev.useResponsesApi }));
                   }}
                   placeholder={
-                    { openai: 'gpt-4o', deepseek: 'deepseek-chat', 'deepseek-relay': 'deepseek-chat', doubao: 'doubao-pro-32k', qwen: 'qwen-plus', zhipu: 'glm-4', gemini: 'gemini-2.0-flash', ollama: 'llama3', 'lm-studio': 'local-model' }[llmDraft.providerID] || '自定义模型 ID'
+                    {
+                      openai: 'gpt-4o',
+                      deepseek: 'deepseek-chat',
+                      'deepseek-relay': 'deepseek-chat',
+                      doubao: 'doubao-pro-32k',
+                      qwen: 'qwen-plus',
+                      zhipu: 'glm-4',
+                      gemini: 'gemini-2.0-flash',
+                      ollama: 'llama3',
+                      'lm-studio': 'local-model'
+                    }[llmDraft.providerID] || '自定义模型 ID'
                   }
                 />
                 <span className="settings-field__hint">对应 Agent 中的 modelID</span>
@@ -672,7 +729,9 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                   <option value="high">high - 高推理</option>
                   <option value="xhigh">xhigh - 超高推理</option>
                 </select>
-                <span className="settings-field__hint">控制模型推理/思考的深度，必选，默认 high。仅对支持思考的模型（如 qwen3-*、deepseek-v4-flash）生效，更改后需重启应用生效</span>
+                <span className="settings-field__hint">
+                  控制模型推理/思考的深度，必选，默认 high。仅对支持思考的模型（如 qwen3-*、deepseek-v4-flash）生效，更改后需重启应用生效
+                </span>
               </div>
               {llmFormError && (
                 <div className="settings-llm-modal__error">

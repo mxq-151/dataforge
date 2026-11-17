@@ -30,7 +30,7 @@ const API_BASE = '/api';
 export const fileExplorerApi = {
   async getStorageConfigList(current = 1, size = 100): Promise<ApiResponse<PageResult<StorageConfig>>> {
     return request<ApiResponse<PageResult<StorageConfig>>>(`${API_BASE}/devops/storage/list`, {
-      params: { current: String(current), size: String(size) },
+      params: { current: String(current), size: String(size) }
     });
   },
 
@@ -49,7 +49,7 @@ export const fileExplorerApi = {
     if (configId) params.configId = String(configId);
     return request<ApiResponse<void>>(`${API_BASE}/file/explorer/directory`, {
       method: 'POST',
-      params,
+      params
     });
   },
 
@@ -58,7 +58,7 @@ export const fileExplorerApi = {
     if (configId) params.configId = String(configId);
     return request<ApiResponse<void>>(`${API_BASE}/file/explorer/file`, {
       method: 'DELETE',
-      params,
+      params
     });
   },
 
@@ -67,7 +67,7 @@ export const fileExplorerApi = {
     if (configId) params.configId = String(configId);
     return request<ApiResponse<void>>(`${API_BASE}/file/explorer/file`, {
       method: 'PUT',
-      params,
+      params
     });
   },
 
@@ -83,7 +83,7 @@ export const fileExplorerApi = {
     const res = await fetch(url, {
       method: 'POST',
       body: formData,
-      headers,
+      headers
     });
 
     ensureOk(res);
@@ -125,14 +125,14 @@ export const fileExplorerApi = {
   async createStorage(data: Partial<StorageConfig>): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>(`${API_BASE}/devops/storage`, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
   async updateStorage(data: Partial<StorageConfig>): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>(`${API_BASE}/devops/storage`, {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
@@ -146,5 +146,5 @@ export const fileExplorerApi = {
 
   async getStorageTypeOptions(): Promise<ApiResponse<string[]>> {
     return request<ApiResponse<string[]>>(`${API_BASE}/devops/storage/types`);
-  },
+  }
 };

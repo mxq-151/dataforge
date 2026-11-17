@@ -36,7 +36,7 @@ export class Command {
   private constructor(
     private readonly program: string,
     private readonly args: string[],
-    private readonly options: CommandOptions,
+    private readonly options: CommandOptions
   ) {}
 
   async execute(): Promise<CommandOutput> {
@@ -48,7 +48,7 @@ export class Command {
       program: this.program,
       args: this.args,
       cwd: this.options.cwd,
-      env: this.options.env,
+      env: this.options.env
     };
     return bridge.shell(opts) as Promise<CommandOutput>;
   }

@@ -12,37 +12,37 @@
 
 /** 数仓分层（最短合法包名的第三段，也是提交闸门要求出现的目录名） */
 export const WAREHOUSE_LAYERS = ['ods', 'dwd', 'dws', 'dim', 'ads'] as const;
-export type WarehouseLayer = typeof WAREHOUSE_LAYERS[number];
+export type WarehouseLayer = (typeof WAREHOUSE_LAYERS)[number];
 
 /** 允许提交调度的顶层目录 */
 export const CODE_AREAS = ['sqls', 'python', 'spark-app', 'flink-app'] as const;
-export type CodeArea = typeof CODE_AREAS[number];
+export type CodeArea = (typeof CODE_AREAS)[number];
 
 /** 打包/编译框架：spark-app 与 flink-app 各自独立 Maven 工程 */
 export const APP_AREAS = ['spark-app', 'flink-app'] as const;
-export type AppArea = typeof APP_AREAS[number];
+export type AppArea = (typeof APP_AREAS)[number];
 export type BuildFramework = 'spark' | 'flink';
 
 /** 新项目脚手架：只建缺失项，不覆盖用户文件 */
 export const PROJECT_LAYOUT_DIRS = [
-    'docs',
-    'ddls/hive',
-    'ddls/doris',
-    'spark-app/src/main/java',
-    'spark-app/src/main/scala',
-    'flink-app/src/main/java',
-    'flink-app/src/main/scala',
-    'sqls/ods',
-    'sqls/dwd',
-    'sqls/dws',
-    'sqls/dim',
-    'sqls/ads',
-    'python/olist/ods',
-    'python/olist/dwd',
-    'python/olist/dws',
-    'python/olist/dim',
-    'python/olist/ads',
-    'python/test'
+  'docs',
+  'ddls/hive',
+  'ddls/doris',
+  'spark-app/src/main/java',
+  'spark-app/src/main/scala',
+  'flink-app/src/main/java',
+  'flink-app/src/main/scala',
+  'sqls/ods',
+  'sqls/dwd',
+  'sqls/dws',
+  'sqls/dim',
+  'sqls/ads',
+  'python/olist/ods',
+  'python/olist/dwd',
+  'python/olist/dws',
+  'python/olist/dim',
+  'python/olist/ads',
+  'python/test'
 ] as const;
 
 /** 旧结构遗留目录（仅当为空时清理，避免留下与新结构冲突的空壳） */
@@ -53,32 +53,32 @@ const VENV_MARKERS = new Set(['site-packages', '__pycache__', '.venv', 'venv', '
 
 /** 统一分隔符与大小写比较前的规范形式：反斜杠转 /、去 ./ 前缀、压缩重复分隔符 */
 export function normalizeRelativePath(input: string): string {
-    return input
-        .replace(/\\/g, '/')
-        .replace(/^\.\//, '')
-        .replace(/^\/+/, '')
-        .replace(/\/{2,}/g, '/')
-        .replace(/\/+$/, '');
+  return input
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/^\/+/, '')
+    .replace(/\/{2,}/g, '/')
+    .replace(/\/+$/, '');
 }
 
 /** 路径分段（保留原始大小写） */
 export function pathSegments(input: string): string[] {
-    return normalizeRelativePath(input).split('/').filter(Boolean);
+  return normalizeRelativePath(input).split('/').filter(Boolean);
 }
 
 const isLayer = (segment: string | undefined): segment is WarehouseLayer =>
-    !!segment && (WAREHOUSE_LAYERS as readonly string[]).includes(segment.toLowerCase());
+  !!segment && (WAREHOUSE_LAYERS as readonly string[]).includes(segment.toLowerCase());
 
 /** 目录名是否属于允许提交的顶层代码区 */
 export function areaOf(relativePath: string): CodeArea | undefined {
-    const first = pathSegments(relativePath)[0]?.toLowerCase();
-    return (CODE_AREAS as readonly string[]).includes(first ?? '') ? first as CodeArea : undefined;
+  const first = pathSegments(relativePath)[0]?.toLowerCase();
+  return (CODE_AREAS as readonly string[]).includes(first ?? '') ? (first as CodeArea) : undefined;
 }
 
 export interface LayerHit {
-    layer: WarehouseLayer;
-    /** 命中的分段下标（文件名不算） */
-    index: number;
+  layer: WarehouseLayer;
+  /** 命中的分段下标（文件名不算） */
+  index: number;
 }
 
 /**
@@ -88,15 +88,15 @@ export interface LayerHit {
  * - 大小写不敏感，反斜杠路径先规范化。
  */
 export function detectLayer(relativePath: string): LayerHit | undefined {
-    const segments = pathSegments(relativePath);
-    const area = areaOf(relativePath);
-    const start = area ? 1 : 0;
-    for (let i = start; i < segments.length - 1; i++) {
-        if (isLayer(segments[i])) {
-            return { layer: segments[i].toLowerCase() as WarehouseLayer, index: i };
-        }
+  const segments = pathSegments(relativePath);
+  const area = areaOf(relativePath);
+  const start = area ? 1 : 0;
+  for (let i = start; i < segments.length - 1; i++) {
+    if (isLayer(segments[i])) {
+      return { layer: segments[i].toLowerCase() as WarehouseLayer, index: i };
     }
-    return undefined;
+  }
+  return undefined;
 }
 
 /**
@@ -105,16 +105,16 @@ export function detectLayer(relativePath: string): LayerHit | undefined {
  * site-packages/__pycache__/.venv/lib/scripts 等 venv 特征目录都算环境区。
  */
 export function isVenvInternal(relativePath: string): boolean {
-    const segments = pathSegments(relativePath);
-    if (areaOf(relativePath) !== 'python') {
-        return false;
-    }
-    const lowered = segments.map(segment => segment.toLowerCase());
-    if (lowered.some(segment => VENV_MARKERS.has(segment))) {
-        return true;
-    }
-    // python/<env>/<layer>/file → 代码；python/<env>/file 或 python/test/... → 环境
-    return !isLayer(segments[2]) || segments.length < 4;
+  const segments = pathSegments(relativePath);
+  if (areaOf(relativePath) !== 'python') {
+    return false;
+  }
+  const lowered = segments.map(segment => segment.toLowerCase());
+  if (lowered.some(segment => VENV_MARKERS.has(segment))) {
+    return true;
+  }
+  // python/<env>/<layer>/file → 代码；python/<env>/file 或 python/test/... → 环境
+  return !isLayer(segments[2]) || segments.length < 4;
 }
 
 /**
@@ -122,25 +122,25 @@ export function isVenvInternal(relativePath: string): boolean {
  * 只跳过明确的 venv 内部目录；python/<env> 本身仍会进入，以便把散落文件标为不可提交。
  */
 export function shouldSkipDirectory(relativePath: string): boolean {
-    if (areaOf(relativePath) !== 'python') {
-        return false;
-    }
-    const segments = pathSegments(relativePath).map(segment => segment.toLowerCase());
-    return segments.some(segment => VENV_MARKERS.has(segment));
+  if (areaOf(relativePath) !== 'python') {
+    return false;
+  }
+  const segments = pathSegments(relativePath).map(segment => segment.toLowerCase());
+  return segments.some(segment => VENV_MARKERS.has(segment));
 }
 
 export interface GateDecision {
-    submittable: boolean;
-    area?: CodeArea;
-    layer?: WarehouseLayer;
-    /** 不可提交的具体原因（界面逐项展示） */
-    reason?: string;
+  submittable: boolean;
+  area?: CodeArea;
+  layer?: WarehouseLayer;
+  /** 不可提交的具体原因（界面逐项展示） */
+  reason?: string;
 }
 
 export const GATE_REASON = {
-    outsideArea: '不在可提交目录（sqls/、python/、spark-app/、flink-app/）下',
-    venv: '位于 python 虚拟环境目录（仅 python/<环境>/ods|dwd|dws|dim|ads 为代码区）',
-    noLayer: '路径中缺少数仓分层目录（ods/dwd/dws/dim/ads）'
+  outsideArea: '不在可提交目录（sqls/、python/、spark-app/、flink-app/）下',
+  venv: '位于 python 虚拟环境目录（仅 python/<环境>/ods|dwd|dws|dim|ads 为代码区）',
+  noLayer: '路径中缺少数仓分层目录（ods/dwd/dws/dim/ads）'
 } as const;
 
 /**
@@ -148,30 +148,30 @@ export const GATE_REASON = {
  * Windows 反斜杠、大小写差异都在 normalizeRelativePath / lowercase 里统一处理。
  */
 export function classifyCodePath(relativePath: string): GateDecision {
-    const area = areaOf(relativePath);
-    if (!area) {
-        return { submittable: false, reason: GATE_REASON.outsideArea };
-    }
-    if (isVenvInternal(relativePath)) {
-        return { submittable: false, area, reason: GATE_REASON.venv };
-    }
-    const hit = detectLayer(relativePath);
-    if (!hit) {
-        return { submittable: false, area, reason: GATE_REASON.noLayer };
-    }
-    return { submittable: true, area, layer: hit.layer };
+  const area = areaOf(relativePath);
+  if (!area) {
+    return { submittable: false, reason: GATE_REASON.outsideArea };
+  }
+  if (isVenvInternal(relativePath)) {
+    return { submittable: false, area, reason: GATE_REASON.venv };
+  }
+  const hit = detectLayer(relativePath);
+  if (!hit) {
+    return { submittable: false, area, reason: GATE_REASON.noLayer };
+  }
+  return { submittable: true, area, layer: hit.layer };
 }
 
 /** spark-app / flink-app：编译打包时据此选择框架与 pom */
 export function buildFrameworkOf(relativePath: string): BuildFramework | undefined {
-    const area = areaOf(relativePath);
-    if (area === 'spark-app') {
-        return 'spark';
-    }
-    if (area === 'flink-app') {
-        return 'flink';
-    }
-    return undefined;
+  const area = areaOf(relativePath);
+  if (area === 'spark-app') {
+    return 'spark';
+  }
+  if (area === 'flink-app') {
+    return 'flink';
+  }
+  return undefined;
 }
 
 /** 包名：com.dataforge 是 groupId，第三段必须是 ods|dwd|dws|dim|ads，之后允许任意子包 */
@@ -180,19 +180,19 @@ export const DATAFORGE_GROUP_ID = 'com.dataforge';
 const PACKAGE_PATTERN = /^com\.dataforge\.(ods|dwd|dws|dim|ads)(\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 
 export function isValidDataForgePackage(packageName: string): boolean {
-    return PACKAGE_PATTERN.test((packageName ?? '').trim());
+  return PACKAGE_PATTERN.test((packageName ?? '').trim());
 }
 
 /** 包名里的数仓分层（合法包名才有值） */
 export function layerOfPackage(packageName: string): WarehouseLayer | undefined {
-    const match = /^com\.dataforge\.(ods|dwd|dws|dim|ads)(?:\.|$)/i.exec((packageName ?? '').trim());
-    return match ? match[1].toLowerCase() as WarehouseLayer : undefined;
+  const match = /^com\.dataforge\.(ods|dwd|dws|dim|ads)(?:\.|$)/i.exec((packageName ?? '').trim());
+  return match ? (match[1].toLowerCase() as WarehouseLayer) : undefined;
 }
 
 /** Java/Scala 源码的 package 声明（无声明返回空串） */
 export function packageOfSource(code: string): string {
-    const match = code.match(/^\s*package\s+([\w.]+)\s*;?\s*$/m);
-    return match ? match[1] : '';
+  const match = code.match(/^\s*package\s+([\w.]+)\s*;?\s*$/m);
+  return match ? match[1] : '';
 }
 
 export const PACKAGE_RULE_HINT = '包名必须形如 com.dataforge.ods[.子包]（第三段为 ods/dwd/dws/dim/ads）';

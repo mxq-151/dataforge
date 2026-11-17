@@ -23,7 +23,9 @@ import type { MessagePartProps } from './ToolPartDisplay';
 const REMARK_PLUGINS = [remarkGfm];
 
 // 无订阅能力时的占位退订函数（保持引用稳定，避免 useSyncExternalStore 反复重订阅）
-const NOOP_UNSUBSCRIBE = () => { /* noop */ };
+const NOOP_UNSUBSCRIBE = () => {
+  /* noop */
+};
 
 // ── duration 格式化 ───────────────────────────────────────────
 
@@ -61,12 +63,9 @@ const TextPartDisplay: React.FC<MessagePartProps> = ({ part, message, turnDurati
   const streamID = textPart.id;
   const subscribe = useCallback(
     (onChange: () => void) => subscribePartText?.(streamID, onChange) ?? NOOP_UNSUBSCRIBE,
-    [subscribePartText, streamID],
+    [subscribePartText, streamID]
   );
-  const getText = useCallback(
-    () => readPartText?.(streamID, textPart) ?? (textPart as any).text ?? '',
-    [readPartText, streamID, textPart],
-  );
+  const getText = useCallback(() => readPartText?.(streamID, textPart) ?? (textPart as any).text ?? '', [readPartText, streamID, textPart]);
   const text = useSyncExternalStore(subscribe, getText, getText);
 
   // meta 信息：agent · model · duration · interrupted
@@ -107,7 +106,9 @@ const TextPartDisplay: React.FC<MessagePartProps> = ({ part, message, turnDurati
         <PacedMarkdown text={text} cacheKey={textPart.id} streaming={streaming} />
       ) : (
         <div className="ai-panel__markdown" key={textPart.id}>
-          <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>{text}</ReactMarkdown>
+          <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>
+            {text}
+          </ReactMarkdown>
         </div>
       )}
       {meta && (

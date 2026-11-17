@@ -45,7 +45,7 @@ export interface DSWorkflowDefinition {
 
 export enum ReleaseState {
   OFFLINE = 0,
-  ONLINE = 1,
+  ONLINE = 1
 }
 
 export function parseReleaseState(value: unknown): ReleaseState {
@@ -62,7 +62,7 @@ export enum ExecutionType {
   PARALLEL = 0,
   SERIAL_WAIT = 1,
   SERIAL_DISCARD = 2,
-  SERIAL_PRIORITY = 3,
+  SERIAL_PRIORITY = 3
 }
 
 export enum WorkflowExecutionStatus {
@@ -73,7 +73,7 @@ export enum WorkflowExecutionStatus {
   READY_STOP = 4,
   STOP = 5,
   FAILURE = 6,
-  SUCCESS = 7,
+  SUCCESS = 7
 }
 
 export enum TaskExecutionStatus {
@@ -89,19 +89,19 @@ export enum TaskExecutionStatus {
   KILL = 9,
   WAITTING_THREAD = 10,
   WAITTING_DEPEND = 11,
-  DELAY_EXECUTION = 12,
+  DELAY_EXECUTION = 12
 }
 
 export enum FailureStrategy {
   END = 'END',
-  CONTINUE = 'CONTINUE',
+  CONTINUE = 'CONTINUE'
 }
 
 export enum WarningType {
   NONE = 'NONE',
   SUCCESS = 'SUCCESS',
   FAILURE = 'FAILURE',
-  ALL = 'ALL',
+  ALL = 'ALL'
 }
 
 export enum Priority {
@@ -109,7 +109,7 @@ export enum Priority {
   HIGH = 'HIGH',
   MEDIUM = 'MEDIUM',
   LOW = 'LOW',
-  LOWEST = 'LOWEST',
+  LOWEST = 'LOWEST'
 }
 
 export interface DSWorkflowInstance {
@@ -264,7 +264,7 @@ export const SCHEDULE_TIMEZONE_OPTIONS: { value: string; label: string }[] = [
   { value: 'Europe/Moscow', label: '(GMT+03:00) Europe/Moscow' },
   { value: 'America/New_York', label: '(GMT-05:00) America/New_York' },
   { value: 'America/Los_Angeles', label: '(GMT-08:00) America/Los_Angeles' },
-  { value: 'UTC', label: '(GMT+00:00) UTC' },
+  { value: 'UTC', label: '(GMT+00:00) UTC' }
 ];
 
 export type DSTaskType =
@@ -315,38 +315,38 @@ export const TASK_CATEGORIES: DSTaskCategory[] = [
   {
     id: 'universal',
     label: '通用任务',
-    tasks: ['SHELL', 'SUB_PROCESS', 'PROCEDURE', 'SQL', 'SPARK', 'FLINK', 'FLINK_STREAM', 'MR', 'PYTHON', 'HTTP', 'JAVA'],
+    tasks: ['SHELL', 'SUB_PROCESS', 'PROCEDURE', 'SQL', 'SPARK', 'FLINK', 'FLINK_STREAM', 'MR', 'PYTHON', 'HTTP', 'JAVA']
   },
   {
     id: 'logic',
     label: '逻辑控制',
-    tasks: ['CONDITIONS', 'SWITCH', 'DEPENDENT'],
+    tasks: ['CONDITIONS', 'SWITCH', 'DEPENDENT']
   },
   {
     id: 'dataIntegration',
     label: '数据集成',
-    tasks: ['DATAX', 'SEATUNNEL', 'SQOOP', 'CHUNJUN', 'DATASYNC'],
+    tasks: ['DATAX', 'SEATUNNEL', 'SQOOP', 'CHUNJUN', 'DATASYNC']
   },
   {
     id: 'compute',
     label: '计算引擎',
-    tasks: ['HIVECLI', 'LINKIS', 'DINKY', 'GRPC'],
+    tasks: ['HIVECLI', 'LINKIS', 'DINKY', 'GRPC']
   },
   {
     id: 'cloud',
     label: '云服务',
-    tasks: ['EMR', 'K8S', 'KUBEFLOW', 'SAGEMAKER', 'ALIYUN_SERVERLESS_SPARK'],
+    tasks: ['EMR', 'K8S', 'KUBEFLOW', 'SAGEMAKER', 'ALIYUN_SERVERLESS_SPARK']
   },
   {
     id: 'ml',
     label: '机器学习',
-    tasks: ['MLFLOW', 'JUPYTER', 'OPENMLDB', 'DVC'],
+    tasks: ['MLFLOW', 'JUPYTER', 'OPENMLDB', 'DVC']
   },
   {
     id: 'other',
     label: '其他',
-    tasks: ['ZEPPELIN', 'DMS', 'DATA_FACTORY', 'REMOTESHELL'],
-  },
+    tasks: ['ZEPPELIN', 'DMS', 'DATA_FACTORY', 'REMOTESHELL']
+  }
 ];
 
 export const TASK_TYPE_LABELS: Record<DSTaskType, string> = {
@@ -385,7 +385,7 @@ export const TASK_TYPE_LABELS: Record<DSTaskType, string> = {
   LINKIS: 'Linkis',
   DATA_FACTORY: 'DataFactory',
   REMOTESHELL: 'RemoteShell',
-  ALIYUN_SERVERLESS_SPARK: 'Aliyun Serverless Spark',
+  ALIYUN_SERVERLESS_SPARK: 'Aliyun Serverless Spark'
 };
 
 export interface DSWorkflowTaskNode {
@@ -457,7 +457,7 @@ export const EXECUTION_TYPE_OPTIONS = [
   { value: ExecutionType.PARALLEL, label: '并行' },
   { value: ExecutionType.SERIAL_WAIT, label: '串行等待' },
   { value: ExecutionType.SERIAL_DISCARD, label: '串行丢弃' },
-  { value: ExecutionType.SERIAL_PRIORITY, label: '串行优先' },
+  { value: ExecutionType.SERIAL_PRIORITY, label: '串行优先' }
 ];
 
 export const GLOBAL_PARAM_TYPE_OPTIONS = [
@@ -470,12 +470,12 @@ export const GLOBAL_PARAM_TYPE_OPTIONS = [
   { value: 'TIME', label: 'TIME' },
   { value: 'BOOLEAN', label: 'BOOLEAN' },
   { value: 'LIST', label: 'LIST' },
-  { value: 'FILE', label: 'FILE' },
+  { value: 'FILE', label: 'FILE' }
 ];
 
 export const GLOBAL_PARAM_DIRECT_OPTIONS = [
   { value: 'IN', label: 'IN' },
-  { value: 'OUT', label: 'OUT' },
+  { value: 'OUT', label: 'OUT' }
 ];
 
 export interface DSLocalParam {
@@ -498,10 +498,7 @@ export interface DSDatasource {
   type: string;
 }
 
-export const DATASOURCE_TYPES = [
-  'MYSQL', 'POSTGRESQL', 'HIVE', 'SPARK', 'CLICKHOUSE',
-  'ORACLE', 'SQLSERVER', 'DB2', 'PRESTO', 'H2',
-];
+export const DATASOURCE_TYPES = ['MYSQL', 'POSTGRESQL', 'HIVE', 'SPARK', 'CLICKHOUSE', 'ORACLE', 'SQLSERVER', 'DB2', 'PRESTO', 'H2'];
 
 export const MOCK_DATASOURCES: DSDatasource[] = [
   { id: 1, code: 400001, name: '业务MySQL库', type: 'MYSQL' },
@@ -509,7 +506,7 @@ export const MOCK_DATASOURCES: DSDatasource[] = [
   { id: 3, code: 400003, name: '报表PostgreSQL库', type: 'POSTGRESQL' },
   { id: 4, code: 400004, name: '实时ClickHouse库', type: 'CLICKHOUSE' },
   { id: 5, code: 400005, name: '风控MySQL库', type: 'MYSQL' },
-  { id: 6, code: 400006, name: 'Oracle生产库', type: 'ORACLE' },
+  { id: 6, code: 400006, name: 'Oracle生产库', type: 'ORACLE' }
 ];
 
 export interface DSShellTaskParams {
@@ -924,41 +921,209 @@ export function getDefaultTaskParams(taskType: DSTaskType): Record<string, unkno
     case 'SHELL':
       return { rawScript: '', localParams: [], resourceList: [], environmentCode: -1, cpuQuota: -1, memoryMax: -1 };
     case 'SQL':
-      return { type: 'MYSQL', datasource: 0, sql: '', sqlType: '0', displayRows: 10, preStatements: [], postStatements: [], connParams: '', localParams: [] };
+      return {
+        type: 'MYSQL',
+        datasource: 0,
+        sql: '',
+        sqlType: '0',
+        displayRows: 10,
+        preStatements: [],
+        postStatements: [],
+        connParams: '',
+        localParams: []
+      };
     case 'PYTHON':
       return { rawScript: '', localParams: [], resourceList: [], environmentCode: -1, cpuQuota: -1, memoryMax: -1 };
     case 'DATAX':
-      return { customConfig: false, dsType: 'MYSQL', dtType: 'MYSQL', datasource: 0, dtDatasource: 0, sql: '', targetTable: '', jobSpeedByte: 0, jobSpeedRecord: 1000, xms: 1, xmx: 1, preStatements: [], postStatements: [], json: '', localParams: [], resourceList: [] };
+      return {
+        customConfig: false,
+        dsType: 'MYSQL',
+        dtType: 'MYSQL',
+        datasource: 0,
+        dtDatasource: 0,
+        sql: '',
+        targetTable: '',
+        jobSpeedByte: 0,
+        jobSpeedRecord: 1000,
+        xms: 1,
+        xmx: 1,
+        preStatements: [],
+        postStatements: [],
+        json: '',
+        localParams: [],
+        resourceList: []
+      };
     case 'SPARK':
-      return { programType: 'SCALA', mainClass: '', mainJar: '', rawScript: '', master: '', deployMode: 'client', driverCores: 1, driverMemory: '512M', numExecutors: 1, executorCores: 2, executorMemory: '512M', appName: '', mainArgs: '', others: '', yarnQueue: 'default', sqlExecutionType: 'SCRIPT', localParams: [], resourceList: [] };
+      return {
+        programType: 'SCALA',
+        mainClass: '',
+        mainJar: '',
+        rawScript: '',
+        master: '',
+        deployMode: 'client',
+        driverCores: 1,
+        driverMemory: '512M',
+        numExecutors: 1,
+        executorCores: 2,
+        executorMemory: '512M',
+        appName: '',
+        mainArgs: '',
+        others: '',
+        yarnQueue: 'default',
+        sqlExecutionType: 'SCRIPT',
+        localParams: [],
+        resourceList: []
+      };
     case 'FLINK':
-      return { programType: 'SCALA', mainClass: '', mainJar: '', deployMode: 'cluster', flinkVersion: '<1.10', jobManagerMemory: '1G', taskManagerMemory: '2G', slot: 1, taskManager: 2, parallelism: 1, appName: '', mainArgs: '', others: '', yarnQueue: '', rawScript: '', initScript: '', localParams: [], resourceList: [] };
+      return {
+        programType: 'SCALA',
+        mainClass: '',
+        mainJar: '',
+        deployMode: 'cluster',
+        flinkVersion: '<1.10',
+        jobManagerMemory: '1G',
+        taskManagerMemory: '2G',
+        slot: 1,
+        taskManager: 2,
+        parallelism: 1,
+        appName: '',
+        mainArgs: '',
+        others: '',
+        yarnQueue: '',
+        rawScript: '',
+        initScript: '',
+        localParams: [],
+        resourceList: []
+      };
     case 'FLINK_STREAM':
-      return { programType: 'SCALA', deployMode: 'cluster', flinkVersion: '<1.10', jobManagerMemory: '1G', taskManagerMemory: '2G', slot: 1, taskManager: 2, parallelism: 1, yarnQueue: '', rawScript: '', initScript: '', localParams: [], resourceList: [] };
+      return {
+        programType: 'SCALA',
+        deployMode: 'cluster',
+        flinkVersion: '<1.10',
+        jobManagerMemory: '1G',
+        taskManagerMemory: '2G',
+        slot: 1,
+        taskManager: 2,
+        parallelism: 1,
+        yarnQueue: '',
+        rawScript: '',
+        initScript: '',
+        localParams: [],
+        resourceList: []
+      };
     case 'HTTP':
-      return { url: '', httpMethod: 'GET', httpParams: [], httpBody: '', httpCheckCondition: 'STATUS_CODE_DEFAULT', condition: '', connectTimeout: 60000, socketTimeout: 60000, localParams: [] };
+      return {
+        url: '',
+        httpMethod: 'GET',
+        httpParams: [],
+        httpBody: '',
+        httpCheckCondition: 'STATUS_CODE_DEFAULT',
+        condition: '',
+        connectTimeout: 60000,
+        socketTimeout: 60000,
+        localParams: []
+      };
     case 'SUB_PROCESS':
       return { workflowDefinitionCode: 0 };
     case 'PROCEDURE':
       return { type: 'MYSQL', datasource: 0, method: '', localParams: [] };
     case 'MR':
-      return { programType: 'SCALA', mainClass: '', mainJar: '', appName: '', mainArgs: '', others: '', yarnQueue: '', localParams: [], resourceList: [] };
+      return {
+        programType: 'SCALA',
+        mainClass: '',
+        mainJar: '',
+        appName: '',
+        mainArgs: '',
+        others: '',
+        yarnQueue: '',
+        localParams: [],
+        resourceList: []
+      };
     case 'DEPENDENT':
-      return { dependence: { relation: 'AND', dependTaskList: [], failurePolicy: 'DEPENDENT_FAILURE_FAILURE', checkInterval: 10, failureWaitingTime: 0 } };
+      return {
+        dependence: {
+          relation: 'AND',
+          dependTaskList: [],
+          failurePolicy: 'DEPENDENT_FAILURE_FAILURE',
+          checkInterval: 10,
+          failureWaitingTime: 0
+        }
+      };
     case 'CONDITIONS':
       return { relation: 'AND', dependTaskList: [], successBranch: null, failedBranch: null };
     case 'SWITCH':
       return { switchResult: { dependTaskList: [], nextNode: null } };
     case 'SEATUNNEL':
-      return { startupScript: 'seatunnel.sh', runMode: 'RUN', useCustom: true, deployMode: 'client', master: 'YARN', masterUrl: '', rawScript: '', resourceList: [] };
+      return {
+        startupScript: 'seatunnel.sh',
+        runMode: 'RUN',
+        useCustom: true,
+        deployMode: 'client',
+        master: 'YARN',
+        masterUrl: '',
+        rawScript: '',
+        resourceList: []
+      };
     case 'K8S':
-      return { namespace: '', image: '', imagePullPolicy: 'IfNotPresent', pullSecret: '', command: '', args: '', minCpuCores: 0, minMemorySpace: '', customizedLabels: [], nodeSelectors: [] };
+      return {
+        namespace: '',
+        image: '',
+        imagePullPolicy: 'IfNotPresent',
+        pullSecret: '',
+        command: '',
+        args: '',
+        minCpuCores: 0,
+        minMemorySpace: '',
+        customizedLabels: [],
+        nodeSelectors: []
+      };
     case 'JAVA':
-      return { runType: 'FAT_JAR', isModulePath: false, mainClass: '', mainJar: '', mainArgs: '', jvmArgs: '', localParams: [], resourceList: [] };
+      return {
+        runType: 'FAT_JAR',
+        isModulePath: false,
+        mainClass: '',
+        mainJar: '',
+        mainArgs: '',
+        jvmArgs: '',
+        localParams: [],
+        resourceList: []
+      };
     case 'SQOOP':
-      return { isCustomTask: false, modelType: 'import', sourceType: 'MYSQL', targetType: 'HIVE', sourceMysqlType: 'MYSQL', targetMysqlType: 'MYSQL', targetHdfsDeleteTargetDir: true, targetHdfsCompressionCodec: 'snappy', targetHdfsFileType: '--as-avrodatafile', targetHiveCreateTable: false, targetHiveOverWrite: true, targetMysqlUpdateMode: 'allowinsert', concurrency: 1, splitBy: '', srcQueryType: '1', srcColumnType: '0', hadoopCustomParams: [], sqoopAdvancedParams: [], mapColumnHive: [], mapColumnJava: [], localParams: [], resourceList: [] };
+      return {
+        isCustomTask: false,
+        modelType: 'import',
+        sourceType: 'MYSQL',
+        targetType: 'HIVE',
+        sourceMysqlType: 'MYSQL',
+        targetMysqlType: 'MYSQL',
+        targetHdfsDeleteTargetDir: true,
+        targetHdfsCompressionCodec: 'snappy',
+        targetHdfsFileType: '--as-avrodatafile',
+        targetHiveCreateTable: false,
+        targetHiveOverWrite: true,
+        targetMysqlUpdateMode: 'allowinsert',
+        concurrency: 1,
+        splitBy: '',
+        srcQueryType: '1',
+        srcColumnType: '0',
+        hadoopCustomParams: [],
+        sqoopAdvancedParams: [],
+        mapColumnHive: [],
+        mapColumnJava: [],
+        localParams: [],
+        resourceList: []
+      };
     case 'GRPC':
-      return { url: '', grpcCredentialType: 'INSECURE', grpcCheckCondition: 'STATUS_CODE_DEFAULT', grpcServiceDefinitionJSON: '', condition: '', grpcConnectTimeoutMs: 60000, socketTimeout: 60000, localParams: [] };
+      return {
+        url: '',
+        grpcCredentialType: 'INSECURE',
+        grpcCheckCondition: 'STATUS_CODE_DEFAULT',
+        grpcServiceDefinitionJSON: '',
+        condition: '',
+        grpcConnectTimeoutMs: 60000,
+        socketTimeout: 60000,
+        localParams: []
+      };
     case 'EMR':
       return { programType: 'ADD_JOB_FLOW_STEPS', jobFlowDefinitionJSON: '', localParams: [] };
     case 'ZEPPELIN':
@@ -966,7 +1131,18 @@ export function getDefaultTaskParams(taskType: DSTaskType): Record<string, unkno
     case 'JUPYTER':
       return { rawScript: '', localParams: [], resourceList: [], environmentCode: -1, cpuQuota: -1, memoryMax: -1 };
     case 'MLFLOW':
-      return { mlflowTaskType: 'MLflow Projects', mlflowTrackingUri: 'http://127.0.0.1:5000', algorithm: 'svm', mlflowJobType: 'CustomProject', automlTool: 'flaml', deployType: 'MLFLOW', deployPort: '7000', mlflowCustomProjectParameters: [], localParams: [], resourceList: [] };
+      return {
+        mlflowTaskType: 'MLflow Projects',
+        mlflowTrackingUri: 'http://127.0.0.1:5000',
+        algorithm: 'svm',
+        mlflowJobType: 'CustomProject',
+        automlTool: 'flaml',
+        deployType: 'MLFLOW',
+        deployPort: '7000',
+        mlflowCustomProjectParameters: [],
+        localParams: [],
+        resourceList: []
+      };
     case 'OPENMLDB':
       return { zk: '', zkPath: '', executeMode: 'offline', sql: '', localParams: [] };
     case 'DVC':
@@ -976,7 +1152,19 @@ export function getDefaultTaskParams(taskType: DSTaskType): Record<string, unkno
     case 'SAGEMAKER':
       return { awsRegion: '', sagemakerJobType: 'TrainingJob', sagemakerJobConfigJSON: '', localParams: [] };
     case 'CHUNJUN':
-      return { customConfig: true, deployMode: 'local', json: '', dsType: 'MYSQL', dtType: 'MYSQL', datasource: 0, dtDatasource: 0, preStatements: [], postStatements: [], localParams: [], resourceList: [] };
+      return {
+        customConfig: true,
+        deployMode: 'local',
+        json: '',
+        dsType: 'MYSQL',
+        dtType: 'MYSQL',
+        datasource: 0,
+        dtDatasource: 0,
+        preStatements: [],
+        postStatements: [],
+        localParams: [],
+        resourceList: []
+      };
     case 'HIVECLI':
       return { hiveCliTaskExecutionType: 'SCRIPT', hiveSql: '', hiveCliArgs: '', localParams: [], resourceList: [] };
     case 'DMS':
@@ -986,11 +1174,30 @@ export function getDefaultTaskParams(taskType: DSTaskType): Record<string, unkno
     case 'KUBEFLOW':
       return { kubeflowNamespace: '', kubeflowPipelineYaml: '', kubeflowParameters: [], localParams: [] };
     case 'LINKIS':
-      return { useCustom: false, rawScript: '', paramScript: [], linkisJobContent: '', localParams: [], resourceList: [], environmentCode: -1, cpuQuota: -1, memoryMax: -1 };
+      return {
+        useCustom: false,
+        rawScript: '',
+        paramScript: [],
+        linkisJobContent: '',
+        localParams: [],
+        resourceList: [],
+        environmentCode: -1,
+        cpuQuota: -1,
+        memoryMax: -1
+      };
     case 'DATA_FACTORY':
       return { factoryName: '', resourceGroupName: '', pipelineName: '', localParams: [] };
     case 'REMOTESHELL':
-      return { type: 'SSH', datasource: 0, rawScript: '', localParams: [], resourceList: [], environmentCode: -1, cpuQuota: -1, memoryMax: -1 };
+      return {
+        type: 'SSH',
+        datasource: 0,
+        rawScript: '',
+        localParams: [],
+        resourceList: [],
+        environmentCode: -1,
+        cpuQuota: -1,
+        memoryMax: -1
+      };
     case 'ALIYUN_SERVERLESS_SPARK':
       return { restEndpoint: '', username: '', password: '', jobId: '', sparkJobConfigJSON: '', localParams: [] };
     default:
@@ -1006,45 +1213,73 @@ export interface DolphinSchedulerApi {
     delete(projectCode: number): Promise<DolphinSchedulerResponse<null>>;
   };
   workflowDefinition: {
-    list(projectCode: number, params: { pageNo: number; pageSize: number; searchVal?: string; releaseState?: string }): Promise<DolphinSchedulerResponse<PageResult<DSWorkflowDefinition>>>;
-    detail(projectCode: number, code: number): Promise<DolphinSchedulerResponse<{
-      workflowDefinition: DSWorkflowDefinition;
-      taskNodes: DSWorkflowTaskNode[];
-      edges: DSWorkflowEdge[];
-      globalParams: DSWorkflowGlobalParam[];
-    }>>;
+    list(
+      projectCode: number,
+      params: { pageNo: number; pageSize: number; searchVal?: string; releaseState?: string }
+    ): Promise<DolphinSchedulerResponse<PageResult<DSWorkflowDefinition>>>;
+    detail(
+      projectCode: number,
+      code: number
+    ): Promise<
+      DolphinSchedulerResponse<{
+        workflowDefinition: DSWorkflowDefinition;
+        taskNodes: DSWorkflowTaskNode[];
+        edges: DSWorkflowEdge[];
+        globalParams: DSWorkflowGlobalParam[];
+      }>
+    >;
     create(projectCode: number, data: { name: string; description: string }): Promise<DolphinSchedulerResponse<null>>;
-    createWithTasks(projectCode: number, data: {
-      name: string;
-      description: string;
-      executionType: ExecutionType;
-      timeout: number;
-      globalParams: DSWorkflowGlobalParam[];
-      nodes: DSWorkflowTaskNode[];
-      edges: DSWorkflowEdge[];
-    }): Promise<DolphinSchedulerResponse<null>>;
-    update(projectCode: number, code: number, data: {
-      name: string;
-      description: string;
-      executionType: ExecutionType;
-      timeout: number;
-      globalParams: DSWorkflowGlobalParam[];
-      nodes: DSWorkflowTaskNode[];
-      edges: DSWorkflowEdge[];
-      release: boolean;
-    }): Promise<DolphinSchedulerResponse<null>>;
+    createWithTasks(
+      projectCode: number,
+      data: {
+        name: string;
+        description: string;
+        executionType: ExecutionType;
+        timeout: number;
+        globalParams: DSWorkflowGlobalParam[];
+        nodes: DSWorkflowTaskNode[];
+        edges: DSWorkflowEdge[];
+      }
+    ): Promise<DolphinSchedulerResponse<null>>;
+    update(
+      projectCode: number,
+      code: number,
+      data: {
+        name: string;
+        description: string;
+        executionType: ExecutionType;
+        timeout: number;
+        globalParams: DSWorkflowGlobalParam[];
+        nodes: DSWorkflowTaskNode[];
+        edges: DSWorkflowEdge[];
+        release: boolean;
+      }
+    ): Promise<DolphinSchedulerResponse<null>>;
     release(projectCode: number, code: number, releaseState: ReleaseState): Promise<DolphinSchedulerResponse<null>>;
     delete(projectCode: number, code: number): Promise<DolphinSchedulerResponse<null>>;
     trigger(projectCode: number, params: DSTriggerWorkflowParams): Promise<DolphinSchedulerResponse<number[]>>;
   };
   workflowInstance: {
-    list(params: { pageNo: number; pageSize: number; searchVal?: string; projectCode?: string; executionStatus?: string }): Promise<DolphinSchedulerResponse<PageResult<DSWorkflowInstance>>>;
+    list(params: {
+      pageNo: number;
+      pageSize: number;
+      searchVal?: string;
+      projectCode?: string;
+      executionStatus?: string;
+    }): Promise<DolphinSchedulerResponse<PageResult<DSWorkflowInstance>>>;
     detail(id: number, projectCode: number): Promise<DolphinSchedulerResponse<DSWorkflowInstance>>;
     tasks(id: number, projectCode: number): Promise<DolphinSchedulerResponse<DSTaskInstance[]>>;
     execute(id: number, executeType: string, projectCode?: number): Promise<DolphinSchedulerResponse<null>>;
   };
   taskInstance: {
-    list(params: { pageNo: number; pageSize: number; projectCode?: string; processInstanceId?: string; searchVal?: string; executionStatus?: string }): Promise<DolphinSchedulerResponse<PageResult<DSTaskInstance>>>;
+    list(params: {
+      pageNo: number;
+      pageSize: number;
+      projectCode?: string;
+      processInstanceId?: string;
+      searchVal?: string;
+      executionStatus?: string;
+    }): Promise<DolphinSchedulerResponse<PageResult<DSTaskInstance>>>;
     log(projectCode: number, taskInstanceId: number): Promise<DolphinSchedulerResponse<string>>;
     forceSuccess(taskInstanceId: number, projectCode?: number): Promise<DolphinSchedulerResponse<null>>;
   };
@@ -1052,7 +1287,10 @@ export interface DolphinSchedulerApi {
     list(params: { pageNo: number; pageSize: number; searchVal?: string }): Promise<DolphinSchedulerResponse<PageResult<DSDataSource>>>;
   };
   workerGroup: {
-    list(projectCode: number, params: { pageNo: number; pageSize: number; searchVal?: string }): Promise<DolphinSchedulerResponse<PageResult<DSWorkerGroup>>>;
+    list(
+      projectCode: number,
+      params: { pageNo: number; pageSize: number; searchVal?: string }
+    ): Promise<DolphinSchedulerResponse<PageResult<DSWorkerGroup>>>;
   };
   tenant: {
     list(params: { pageNo: number; pageSize: number; searchVal?: string }): Promise<DolphinSchedulerResponse<PageResult<DSTenant>>>;
@@ -1072,7 +1310,12 @@ export interface DolphinSchedulerApi {
   schedule: {
     list(projectCode: number, params: DSScheduleListParams): Promise<DolphinSchedulerResponse<PageResult<DSSchedule>>>;
     create(projectCode: number, workflowDefinitionCode: number, form: DSScheduleForm): Promise<DolphinSchedulerResponse<null>>;
-    update(projectCode: number, scheduleId: number, workflowDefinitionCode: number, form: DSScheduleForm): Promise<DolphinSchedulerResponse<null>>;
+    update(
+      projectCode: number,
+      scheduleId: number,
+      workflowDefinitionCode: number,
+      form: DSScheduleForm
+    ): Promise<DolphinSchedulerResponse<null>>;
     delete(projectCode: number, scheduleId: number): Promise<DolphinSchedulerResponse<null>>;
     online(projectCode: number, scheduleId: number): Promise<DolphinSchedulerResponse<null>>;
     offline(projectCode: number, scheduleId: number): Promise<DolphinSchedulerResponse<null>>;

@@ -1,5 +1,6 @@
 import { request } from './index';
 import type { ApiResponse, PageResult } from './types';
+import type { ProjectInfo as ProjectSummary } from '../types/project';
 
 export interface ProjectInfo {
   id: number;
@@ -9,6 +10,24 @@ export interface ProjectInfo {
   createTime?: string;
   updateTime?: string;
   [key: string]: unknown;
+}
+
+/**
+ * 后端项目记录 → 工作台域模型。
+ * 只映射后端真实返回的字段；缺失即留空，不补默认值（原 toWorkbenchProject 的 branch/accent/fileCount 已删除）。
+ */
+export function projectFromApi(project: ProjectInfo): ProjectSummary {
+  const extra = project as Record<string, unknown>;
+  return {
+    id: String(project.id),
+    name: project.projectName,
+    code: project.projectCode,
+    description: project.description ?? '',
+    owner: typeof extra.ownerName === 'string' ? extra.ownerName : undefined,
+    updatedAt: project.updateTime || project.createTime || undefined,
+    status: typeof extra.status === 'number' ? (extra.status === 1 ? 'active' : 'paused') : undefined,
+    scriptCount: typeof extra.scriptCount === 'number' ? extra.scriptCount : undefined
+  };
 }
 
 /**
@@ -70,12 +89,12 @@ export interface CreateProjectDTO {
 export const createProject = (data: CreateProjectDTO) =>
   request<ApiResponse<null>>('/api/development/project', {
     method: 'POST',
-    body: JSON.stringify(data),
+    body: JSON.stringify(data)
   });
 
 export const deleteProject = (id: number) =>
   request<ApiResponse<null>>(`/api/development/project/${id}`, {
-    method: 'DELETE',
+    method: 'DELETE'
   });
 
 export const fetchProjectList = (params: FetchProjectListParams = {}) =>
@@ -84,8 +103,8 @@ export const fetchProjectList = (params: FetchProjectListParams = {}) =>
       current: String(params.current ?? 1),
       size: String(params.size ?? 100),
       projectName: params.projectName ?? '',
-      projectCode: params.projectCode ?? '',
-    },
+      projectCode: params.projectCode ?? ''
+    }
   });
 
 export interface ProgramParamsDTO {
@@ -101,7 +120,7 @@ export interface ProgramParamsDTO {
 
 export const fetchProjectConfigByFilePath = (projectId: number, filePath: string) =>
   request<ApiResponse<ProgramParamsVO>>(`/api/development/project/${projectId}/params`, {
-    params: { filePath },
+    params: { filePath }
   });
 
 /**
@@ -114,5 +133,5 @@ export const fetchProjectConfigByFilePath = (projectId: number, filePath: string
 export const saveProjectConfig = (projectId: number, body: ProgramParamsDTO) =>
   request<ApiResponse<null>>(`/api/development/project/${projectId}/params`, {
     method: 'PUT',
-    body: JSON.stringify(body),
+    body: JSON.stringify(body)
   });

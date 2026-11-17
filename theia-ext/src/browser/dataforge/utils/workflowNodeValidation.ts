@@ -14,11 +14,7 @@
  * 回填的派生值（见 `views/dev-assistant/SubmitToSchedulerModal`，编译 → 上传 jar →
  * 回填 `taskParams.mainJar`），不是用户填写的参数。把它当必填会误拦提交。
  */
-import {
-  TASK_TYPE_LABELS,
-  type DSTaskType,
-  type DSWorkflowTaskNode,
-} from '../types/dolphinscheduler';
+import { TASK_TYPE_LABELS, type DSTaskType, type DSWorkflowTaskNode } from '../types/dolphinscheduler';
 
 /** 单条校验失败记录 */
 export interface TaskNodeIssue {
@@ -83,7 +79,7 @@ const REQUIRED_PARAMS: Partial<Record<DSTaskType, ParamRule[]>> = {
   DATAX: [
     { field: 'json', label: 'JSON模板', when: p => !!p.customConfig },
     { field: 'sql', label: 'SQL抽取语句', when: p => !p.customConfig },
-    { field: 'targetTable', label: '目标表名', when: p => !p.customConfig },
+    { field: 'targetTable', label: '目标表名', when: p => !p.customConfig }
   ],
   FLINK: [{ field: 'rawScript', label: 'SQL脚本', when: p => p.programType === 'SQL' }],
   HTTP: [{ field: 'url', label: '请求地址' }],
@@ -91,17 +87,17 @@ const REQUIRED_PARAMS: Partial<Record<DSTaskType, ParamRule[]>> = {
   SEATUNNEL: [{ field: 'rawScript', label: 'SeaTunnel配置(HOCON)', when: p => !!p.useCustom }],
   K8S: [
     { field: 'namespace', label: '命名空间' },
-    { field: 'image', label: '镜像地址' },
+    { field: 'image', label: '镜像地址' }
   ],
   GRPC: [{ field: 'url', label: '请求地址' }],
   ZEPPELIN: [
     { field: 'restEndpoint', label: 'RestEndpoint' },
-    { field: 'noteId', label: 'Note ID' },
+    { field: 'noteId', label: 'Note ID' }
   ],
   JUPYTER: [{ field: 'rawScript', label: '脚本' }],
   OPENMLDB: [
     { field: 'zk', label: 'ZooKeeper地址' },
-    { field: 'sql', label: 'SQL语句' },
+    { field: 'sql', label: 'SQL语句' }
   ],
   DINKY: [{ field: 'dinkyTaskId', label: 'Dinky任务ID', positive: true }],
   CHUNJUN: [{ field: 'json', label: 'JSON配置', when: p => !!p.customConfig }],
@@ -112,7 +108,7 @@ const REQUIRED_PARAMS: Partial<Record<DSTaskType, ParamRule[]>> = {
   LINKIS: [{ field: 'rawScript', label: '脚本', when: p => !!p.useCustom }],
   DATA_FACTORY: [{ field: 'factoryName', label: '工厂名称' }],
   REMOTESHELL: [{ field: 'rawScript', label: '脚本' }],
-  ALIYUN_SERVERLESS_SPARK: [{ field: 'restEndpoint', label: 'RestEndpoint' }],
+  ALIYUN_SERVERLESS_SPARK: [{ field: 'restEndpoint', label: 'RestEndpoint' }]
 };
 
 /** 需要逐行校验「参数名不能为空」的 DSLocalParam 列表字段 */
@@ -145,13 +141,11 @@ function checkRequiredParams(taskType: DSTaskType, params: Record<string, unknow
   for (const rule of rules) {
     if (rule.when && !rule.when(params)) continue;
     const value = params[rule.field];
-    const missing = rule.positive
-      ? !(typeof value === 'number' && value > 0)
-      : isBlank(value);
+    const missing = rule.positive ? !(typeof value === 'number' && value > 0) : isBlank(value);
     if (missing) {
       issues.push({
         field: rule.field,
-        message: rule.positive ? `请选择${rule.label}` : `请填写${rule.label}`,
+        message: rule.positive ? `请选择${rule.label}` : `请填写${rule.label}`
       });
     }
   }
@@ -162,16 +156,12 @@ function checkRequiredParams(taskType: DSTaskType, params: Record<string, unknow
 function checkDependentParams(params: Record<string, unknown>): SimpleIssue[] {
   const issues: SimpleIssue[] = [];
   const dependence = params.dependence as { dependTaskList?: unknown } | undefined;
-  const groups = Array.isArray(dependence?.dependTaskList)
-    ? (dependence!.dependTaskList as { dependItemList?: unknown }[])
-    : [];
+  const groups = Array.isArray(dependence?.dependTaskList) ? (dependence!.dependTaskList as { dependItemList?: unknown }[]) : [];
   if (groups.length === 0) {
     return [{ field: 'dependence.dependTaskList', message: '请至少添加一个依赖组' }];
   }
   groups.forEach((group, gi) => {
-    const items = Array.isArray(group?.dependItemList)
-      ? (group.dependItemList as Record<string, unknown>[])
-      : [];
+    const items = Array.isArray(group?.dependItemList) ? (group.dependItemList as Record<string, unknown>[]) : [];
     if (items.length === 0) {
       issues.push({ field: `dependence.dependTaskList[${gi}]`, message: `依赖组 ${gi + 1} 中没有依赖项` });
       return;
@@ -197,9 +187,7 @@ function checkDependentParams(params: Record<string, unknown>): SimpleIssue[] {
 
 /** 条件分支（CONDITIONS）任务：前置任务检查条件不能为空 */
 function checkConditionsParams(params: Record<string, unknown>): SimpleIssue[] {
-  const list = Array.isArray(params.dependTaskList)
-    ? (params.dependTaskList as Record<string, unknown>[])
-    : [];
+  const list = Array.isArray(params.dependTaskList) ? (params.dependTaskList as Record<string, unknown>[]) : [];
   if (list.length === 0) {
     return [{ field: 'dependTaskList', message: '请至少添加一个前置任务检查条件' }];
   }
@@ -215,9 +203,7 @@ function checkConditionsParams(params: Record<string, unknown>): SimpleIssue[] {
 /** 开关分支（SWITCH）任务：每个条件分支都要有表达式与分支任务 */
 function checkSwitchParams(params: Record<string, unknown>): SimpleIssue[] {
   const switchResult = params.switchResult as { dependTaskList?: unknown } | undefined;
-  const list = Array.isArray(switchResult?.dependTaskList)
-    ? (switchResult!.dependTaskList as Record<string, unknown>[])
-    : [];
+  const list = Array.isArray(switchResult?.dependTaskList) ? (switchResult!.dependTaskList as Record<string, unknown>[]) : [];
   if (list.length === 0) {
     return [{ field: 'switchResult.dependTaskList', message: '请至少添加一个条件分支' }];
   }
@@ -282,7 +268,7 @@ export function validateWorkflowNodes(nodes: DSWorkflowTaskNode[]): WorkflowNode
       taskName: node.name?.trim() || `任务#${node.code}`,
       taskType: node.taskType,
       field,
-      message,
+      message
     });
   };
 
@@ -328,7 +314,7 @@ export function validateWorkflowNodes(nodes: DSWorkflowTaskNode[]): WorkflowNode
         taskName: issue.taskName,
         taskType: issue.taskType,
         taskTypeLabel: TASK_TYPE_LABELS[issue.taskType] || issue.taskType,
-        messages: [],
+        messages: []
       };
       byCode.set(issue.taskCode, entry);
       failedNodes.push(entry);

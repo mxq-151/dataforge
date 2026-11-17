@@ -15,30 +15,29 @@ import { trace } from './dataforge-tab-trace';
  */
 @injectable()
 export class ModuleLauncherWidget extends ReactWidget {
+  constructor(
+    readonly service: DataforgeService,
+    readonly moduleId: string,
+    readonly label: string,
+    readonly icon: string
+  ) {
+    super();
+    this.id = moduleId;
+    this.title.label = label;
+    this.title.caption = label;
+    this.title.iconClass = codicon(icon);
+    this.title.closable = false;
+  }
 
-    constructor(
-        readonly service: DataforgeService,
-        readonly moduleId: string,
-        readonly label: string,
-        readonly icon: string
-    ) {
-        super();
-        this.id = moduleId;
-        this.title.label = label;
-        this.title.caption = label;
-        this.title.iconClass = codicon(icon);
-        this.title.closable = false;
-    }
+  protected onActivateRequest(msg: Message): void {
+    super.onActivateRequest(msg);
+    trace('trigger.moduleLauncher', { moduleId: this.moduleId });
+    // 左栏展开与主区替换都由 service 统一处理，这里不再单独 focusChat，
+    // 否则会和 openModuleInMain 里的面板操作互相覆盖（曾导致左栏被折叠）。
+    void this.service.openModuleInMain(this.moduleId + '.view');
+  }
 
-    protected onActivateRequest(msg: Message): void {
-        super.onActivateRequest(msg);
-        trace('trigger.moduleLauncher', { moduleId: this.moduleId });
-        // 左栏展开与主区替换都由 service 统一处理，这里不再单独 focusChat，
-        // 否则会和 openModuleInMain 里的面板操作互相覆盖（曾导致左栏被折叠）。
-        void this.service.openModuleInMain(this.moduleId + '.view');
-    }
-
-    protected render(): React.ReactNode {
-        return <div className='df-module-launcher' />;
-    }
+  protected render(): React.ReactNode {
+    return <div className="df-module-launcher" />;
+  }
 }

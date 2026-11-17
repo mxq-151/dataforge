@@ -32,11 +32,11 @@ export const projectPermissionApi = {
   async batchAssignPermissions(data: BatchProjectPermissionDTO): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>('/api/system/project-permission/batch', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
   async removePermission(roleId: number, projectId: number): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>(`/api/system/project-permission/${roleId}/${projectId}`, { method: 'DELETE' });
-  },
+  }
 };

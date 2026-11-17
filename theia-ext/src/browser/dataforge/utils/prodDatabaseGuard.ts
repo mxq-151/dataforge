@@ -28,8 +28,21 @@ export const PROD_DB_SUFFIX = '_prod';
 
 /** 限定名（`库.表`）前的语境关键字；只有这些关键字之后的点号才可能是库名 */
 const REF_KEYWORDS = new Set([
-  'from', 'join', 'into', 'overwrite', 'table', 'exists', 'update', 'delete', 'truncate',
-  'describe', 'analyze', 'insert', 'saveastable', 'insertinto', 'load',
+  'from',
+  'join',
+  'into',
+  'overwrite',
+  'table',
+  'exists',
+  'update',
+  'delete',
+  'truncate',
+  'describe',
+  'analyze',
+  'insert',
+  'saveastable',
+  'insertinto',
+  'load'
 ]);
 
 /** 标识符：裸名 / 反引号 / 双引号包裹 */
@@ -58,8 +71,7 @@ export function isProdDatabase(name: string): boolean {
 /** 是否为「库名候选」：分层库或带环境后缀的库，避免把代码里的普通点号误判成库 */
 function isDatabaseCandidate(name: string): boolean {
   const lower = (name || '').toLowerCase();
-  return LAYER_PREFIXES.some(p => lower.startsWith(`${p}_`))
-    || NON_PROD_SUFFIXES.some(s => lower.endsWith(s));
+  return LAYER_PREFIXES.some(p => lower.startsWith(`${p}_`)) || NON_PROD_SUFFIXES.some(s => lower.endsWith(s));
 }
 
 /** 去掉包裹标识符的反引号 / 双引号 */
@@ -100,8 +112,7 @@ function blankComments(code: string): string {
     }
 
     // 行注释：// 、# （python/shell/mysql），以及前面不是标识符字符的 -- （SQL）
-    if ((ch === '/' && text[i + 1] === '/') || ch === '#' ||
-        (ch === '-' && text[i + 1] === '-' && !/[\w$]/.test(text[i - 1] ?? ' '))) {
+    if ((ch === '/' && text[i + 1] === '/') || ch === '#' || (ch === '-' && text[i + 1] === '-' && !/[\w$]/.test(text[i - 1] ?? ' '))) {
       let end = i;
       while (end < text.length && text[end] !== '\n') end++;
       blankTo(i, end - 1);
@@ -147,7 +158,8 @@ function lineAt(starts: number[], offset: number): number {
   let hi = starts.length - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
-    if (starts[mid] <= offset) lo = mid; else hi = mid - 1;
+    if (starts[mid] <= offset) lo = mid;
+    else hi = mid - 1;
   }
   return lo + 1;
 }
@@ -188,9 +200,7 @@ export function collectDatabaseRefs(code: string): DatabaseRef[] {
 }
 
 /** 逐个文件找出非生产库引用（环境为生产时调用；无引用则返回空数组，即放行） */
-export function findNonProdDatabases(
-  files: ReadonlyArray<{ file: string; content: string }>,
-): ProdDatabaseViolation[] {
+export function findNonProdDatabases(files: ReadonlyArray<{ file: string; content: string }>): ProdDatabaseViolation[] {
   const violations: ProdDatabaseViolation[] = [];
   for (const f of files) {
     for (const ref of collectDatabaseRefs(f.content)) {

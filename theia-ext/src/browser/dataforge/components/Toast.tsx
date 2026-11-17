@@ -27,19 +27,22 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const timersRef = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map());
 
-  const addToast = useCallback((message: string, type: ToastItem['type'] = 'error', duration = type === 'error' ? ERROR_TOAST_DURATION : DEFAULT_DURATION) => {
-    const id = ++toastId;
-    setToasts(prev => [...prev, { id, message, type }]);
+  const addToast = useCallback(
+    (message: string, type: ToastItem['type'] = 'error', duration = type === 'error' ? ERROR_TOAST_DURATION : DEFAULT_DURATION) => {
+      const id = ++toastId;
+      setToasts(prev => [...prev, { id, message, type }]);
 
-    const timer = setTimeout(() => {
-      setToasts(prev => prev.filter(t => t.id !== id));
-      timersRef.current.delete(id);
-    }, duration);
-    timersRef.current.set(id, timer);
-  }, []);
+      const timer = setTimeout(() => {
+        setToasts(prev => prev.filter(t => t.id !== id));
+        timersRef.current.delete(id);
+      }, duration);
+      timersRef.current.set(id, timer);
+    },
+    []
+  );
 
   useEffect(() => {
-    setApiErrorHandler((msg) => addToast(msg, 'error'));
+    setApiErrorHandler(msg => addToast(msg, 'error'));
     return () => setApiErrorHandler(null);
   }, [addToast]);
 
@@ -56,11 +59,14 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // 消费者拿到的 toast 引用每帧都变，会导致依赖 [toast] 的 effect 反复
   // cleanup + 重注册。曾导致 DevAssistantView 的 definitionOpener 在每次渲染
   // 先被置 null 再重注册，跳转若落在该窗口期 → 跨文件目标被丢弃 →「无响应」。
-  const value: ToastContextValue = useMemo(() => ({
-    error: (msg: string) => addToast(msg, 'error'),
-    warning: (msg: string) => addToast(msg, 'warning'),
-    info: (msg: string) => addToast(msg, 'info'),
-  }), [addToast]);
+  const value: ToastContextValue = useMemo(
+    () => ({
+      error: (msg: string) => addToast(msg, 'error'),
+      warning: (msg: string) => addToast(msg, 'warning'),
+      info: (msg: string) => addToast(msg, 'info')
+    }),
+    [addToast]
+  );
 
   return (
     <ToastContext.Provider value={value}>

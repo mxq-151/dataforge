@@ -25,12 +25,7 @@ import { OpencodeClientContext } from './context';
 import { useOpencodeClientCore } from './useOpencodeClientCore';
 import { useOpencodeClientActions, useOpencodeClientValue } from './useOpencodeClientActions';
 import type { WorkspaceContext, WorkspaceStrategy } from './workspace';
-import {
-  DATA_EXPLORE_MODULE_ID,
-  DEFAULT_TASK_TYPE_BY_MODULE,
-  type OpencodeClientProviderProps,
-  type TaskRecord,
-} from './types';
+import { DATA_EXPLORE_MODULE_ID, DEFAULT_TASK_TYPE_BY_MODULE, type OpencodeClientProviderProps, type TaskRecord } from './types';
 
 /** 数据探索「会话 ↔ 工作目录」映射的存储 key 前缀（按 host+user 隔离） */
 const DE_DIR_MAP_KEY = 'dataforge_dataexplore_sessiondirs';
@@ -98,13 +93,16 @@ export function useDataExploreWorkspace(options: UseDataExploreWorkspaceOptions)
   }, [connected]);
 
   /** 把一个新建的会话目录登记进「已打开」列表（最新在前） */
-  const registerDir = useCallback((created: { dir: string; filePath: string }) => {
-    setDirs(prev => {
-      const rest = (prev || []).filter(d => d.dir !== created.dir);
-      return [created, ...rest];
-    });
-    bumpVersion();
-  }, [bumpVersion]);
+  const registerDir = useCallback(
+    (created: { dir: string; filePath: string }) => {
+      setDirs(prev => {
+        const rest = (prev || []).filter(d => d.dir !== created.dir);
+        return [created, ...rest];
+      });
+      bumpVersion();
+    },
+    [bumpVersion]
+  );
 
   /**
    * 首发消息且尚无会话时调用：确保 opencode 工作目录已实际落到会话时间戳目录
@@ -136,17 +134,20 @@ export function useDataExploreWorkspace(options: UseDataExploreWorkspaceOptions)
   }, [service, ctxRef, registerDir]);
 
   /** 续聊已有会话：把连接切回该会话的独立工作目录 */
-  const ensureSessionDirectory = useCallback(async (sessionId: string) => {
-    const ctx = ctxRef.current;
-    if (!service) return;
-    const mappedDir = dirMapRef.current[sessionId];
-    if (mappedDir && mappedDir !== ctx.currentDirectory) {
-      await ctx.setWorkingDirectory(mappedDir);
-      // setWorkingDirectory 内部会清空当前会话（含子代理标记），这里恢复为当前会话。
-      // 数据探索会话均为根会话（无 parentID），因此 parentID 恢复为 null。
-      ctx.restoreSession(sessionId);
-    }
-  }, [service, ctxRef]);
+  const ensureSessionDirectory = useCallback(
+    async (sessionId: string) => {
+      const ctx = ctxRef.current;
+      if (!service) return;
+      const mappedDir = dirMapRef.current[sessionId];
+      if (mappedDir && mappedDir !== ctx.currentDirectory) {
+        await ctx.setWorkingDirectory(mappedDir);
+        // setWorkingDirectory 内部会清空当前会话（含子代理标记），这里恢复为当前会话。
+        // 数据探索会话均为根会话（无 parentID），因此 parentID 恢复为 null。
+        ctx.restoreSession(sessionId);
+      }
+    },
+    [service, ctxRef]
+  );
 
   /** 新建会话 = 新建独立时间戳工作目录并切过去（会话=标签页） */
   const onNewSession = useCallback(async () => {
@@ -172,19 +173,22 @@ export function useDataExploreWorkspace(options: UseDataExploreWorkspaceOptions)
   }, []);
 
   /** 会话被删除 → 撤映射、关标签页、异步清理会话目录（不阻塞 UI） */
-  const onSessionDeleted = useCallback((sessionId: string) => {
-    const dir = dirMapRef.current[sessionId];
-    if (!dir) return;
-    delete dirMapRef.current[sessionId];
-    saveDeDirMap(dirMapKeyRef.current, dirMapRef.current);
-    setDirs(prev => (prev || []).filter(d => d.dir !== dir));
-    bumpVersion();
-    if (service) {
-      void service.removeDir(dir).catch(err => {
-        console.warn('[agent-client] 删除数据探索会话目录失败:', err);
-      });
-    }
-  }, [service, bumpVersion]);
+  const onSessionDeleted = useCallback(
+    (sessionId: string) => {
+      const dir = dirMapRef.current[sessionId];
+      if (!dir) return;
+      delete dirMapRef.current[sessionId];
+      saveDeDirMap(dirMapKeyRef.current, dirMapRef.current);
+      setDirs(prev => (prev || []).filter(d => d.dir !== dir));
+      bumpVersion();
+      if (service) {
+        void service.removeDir(dir).catch(err => {
+          console.warn('[agent-client] 删除数据探索会话目录失败:', err);
+        });
+      }
+    },
+    [service, bumpVersion]
+  );
 
   /**
    * 删除数据探索会话（由编辑器标签页按「目录」触发，而非按 sessionId）。
@@ -193,59 +197,74 @@ export function useDataExploreWorkspace(options: UseDataExploreWorkspaceOptions)
    * 删除必须立即生效；若把 removeSessionHistoryEntry 放在 await 之后，
    * 一旦 removeDir / session.delete 挂起或抛错，这一行就会永远留在下拉框里。
    */
-  const deleteSessionByDir = useCallback(async (dir: string) => {
-    const ctx = ctxRef.current;
-    let sid: string | null = null;
-    for (const [k, v] of Object.entries(dirMapRef.current)) {
-      if (v === dir) { sid = k; break; }
-    }
-    if (sid) {
-      delete dirMapRef.current[sid];
-      saveDeDirMap(dirMapKeyRef.current, dirMapRef.current);
-      // 本地删除 + 立墓碑（后续服务端播种不得复活）
-      ctx.setTasks(removeSessionHistoryEntry(ctx.sessionHistoryKey, sid));
-    }
-    if (sid && sid === ctx.currentSessionId) ctx.clearCurrentSession();
-    setDirs(prev => (prev || []).filter(d => d.dir !== dir));
-    bumpVersion();
-    if (service) {
-      void service.removeDir(dir).catch(err => {
-        console.warn('[agent-client] 删除数据探索会话目录失败:', err);
-      });
-    }
-    if (sid) ctx.deleteSessionRemote(sid);
-  }, [service, ctxRef, bumpVersion]);
+  const deleteSessionByDir = useCallback(
+    async (dir: string) => {
+      const ctx = ctxRef.current;
+      let sid: string | null = null;
+      for (const [k, v] of Object.entries(dirMapRef.current)) {
+        if (v === dir) {
+          sid = k;
+          break;
+        }
+      }
+      if (sid) {
+        delete dirMapRef.current[sid];
+        saveDeDirMap(dirMapKeyRef.current, dirMapRef.current);
+        // 本地删除 + 立墓碑（后续服务端播种不得复活）
+        ctx.setTasks(removeSessionHistoryEntry(ctx.sessionHistoryKey, sid));
+      }
+      if (sid && sid === ctx.currentSessionId) ctx.clearCurrentSession();
+      setDirs(prev => (prev || []).filter(d => d.dir !== dir));
+      bumpVersion();
+      if (service) {
+        void service.removeDir(dir).catch(err => {
+          console.warn('[agent-client] 删除数据探索会话目录失败:', err);
+        });
+      }
+      if (sid) ctx.deleteSessionRemote(sid);
+    },
+    [service, ctxRef, bumpVersion]
+  );
 
   /** 打开/关闭指定目录的文件标签（仅操作编辑器标签，不动 AI 工作目录） */
-  const setDirOpen = useCallback((dir: string, open: boolean) => {
-    if (!dir) return;
-    setDirs(prev => {
-      const list = prev || [];
-      const exists = list.some(d => d.dir === dir);
-      if (open && !exists) {
-        const filePath = joinPath(dir, `user_${username || 'user'}.sql`);
-        return [{ dir, filePath }, ...list];
-      }
-      if (!open && exists) {
-        return list.filter(d => d.dir !== dir);
-      }
-      return prev;
-    });
-    bumpVersion();
-  }, [username, bumpVersion]);
+  const setDirOpen = useCallback(
+    (dir: string, open: boolean) => {
+      if (!dir) return;
+      setDirs(prev => {
+        const list = prev || [];
+        const exists = list.some(d => d.dir === dir);
+        if (open && !exists) {
+          const filePath = joinPath(dir, `user_${username || 'user'}.sql`);
+          return [{ dir, filePath }, ...list];
+        }
+        if (!open && exists) {
+          return list.filter(d => d.dir !== dir);
+        }
+        return prev;
+      });
+      bumpVersion();
+    },
+    [username, bumpVersion]
+  );
 
   /** 任务下拉勾选 → 打开/关闭该会话文件标签（与 AI 对话无关） */
-  const toggleSession = useCallback((sessionId: string) => {
-    const dir = dirMapRef.current[sessionId];
-    if (!dir) return;
-    const currentlyOpen = (dirs || []).some(d => d.dir === dir);
-    setDirOpen(dir, !currentlyOpen);
-  }, [dirs, setDirOpen]);
+  const toggleSession = useCallback(
+    (sessionId: string) => {
+      const dir = dirMapRef.current[sessionId];
+      if (!dir) return;
+      const currentlyOpen = (dirs || []).some(d => d.dir === dir);
+      setDirOpen(dir, !currentlyOpen);
+    },
+    [dirs, setDirOpen]
+  );
 
   /** 编辑器关标签 → 关闭该目录文件（不删会话/目录） */
-  const closeFile = useCallback((dir: string) => {
-    setDirOpen(dir, false);
-  }, [setDirOpen]);
+  const closeFile = useCallback(
+    (dir: string) => {
+      setDirOpen(dir, false);
+    },
+    [setDirOpen]
+  );
 
   /** 任务（用户对话）→ 工作目录 SQL 文件（供下拉勾选展示，仅已关联会话） */
   const taskFiles = useMemo(() => {
@@ -257,34 +276,37 @@ export function useDataExploreWorkspace(options: UseDataExploreWorkspaceOptions)
         sessionId: t.sessionId,
         dir,
         filePath: joinPath(dir, `user_${username || 'user'}.sql`),
-        title: t.title || '新对话',
+        title: t.title || '新对话'
       });
     }
     return list;
     // dirsVersion 参与依赖：映射表是 ref（变更不触发渲染），它的增删都会 bump 版本号
   }, [tasks, username, dirsVersion]);
 
-  const extras = useMemo(() => ({
-    dataExploreDirs: dirs,
-    dataExploreDirsVersion: dirsVersion,
-    dataExploreDeleteSession: deleteSessionByDir,
-    dataExploreTaskFiles: taskFiles,
-    dataExploreToggleSession: toggleSession,
-    dataExploreCloseFile: closeFile,
-  }), [dirs, dirsVersion, deleteSessionByDir, taskFiles, toggleSession, closeFile]);
+  const extras = useMemo(
+    () => ({
+      dataExploreDirs: dirs,
+      dataExploreDirsVersion: dirsVersion,
+      dataExploreDeleteSession: deleteSessionByDir,
+      dataExploreTaskFiles: taskFiles,
+      dataExploreToggleSession: toggleSession,
+      dataExploreCloseFile: closeFile
+    }),
+    [dirs, dirsVersion, deleteSessionByDir, taskFiles, toggleSession, closeFile]
+  );
 
-  return useMemo(() => ({
-    moduleId: DATA_EXPLORE_MODULE_ID,
-    prepareNewSessionDirectory,
-    ensureSessionDirectory,
-    onNewSession,
-    onSessionCreated,
-    onSessionDeleted,
-    extras,
-  }), [
-    prepareNewSessionDirectory, ensureSessionDirectory, onNewSession,
-    onSessionCreated, onSessionDeleted, extras,
-  ]);
+  return useMemo(
+    () => ({
+      moduleId: DATA_EXPLORE_MODULE_ID,
+      prepareNewSessionDirectory,
+      ensureSessionDirectory,
+      onNewSession,
+      onSessionCreated,
+      onSessionDeleted,
+      extras
+    }),
+    [prepareNewSessionDirectory, ensureSessionDirectory, onNewSession, onSessionCreated, onSessionDeleted, extras]
+  );
 }
 
 export function DataExploreClientProvider({
@@ -294,7 +316,7 @@ export function DataExploreClientProvider({
   moduleId,
   projectId,
   directory,
-  dataExploreService,
+  dataExploreService
 }: OpencodeClientProviderProps) {
   const core = useOpencodeClientCore({
     config,
@@ -302,7 +324,7 @@ export function DataExploreClientProvider({
     moduleId,
     projectId,
     directory,
-    defaultTaskType: DEFAULT_TASK_TYPE_BY_MODULE[DATA_EXPLORE_MODULE_ID],
+    defaultTaskType: DEFAULT_TASK_TYPE_BY_MODULE[DATA_EXPLORE_MODULE_ID]
   });
 
   const workspace = useDataExploreWorkspace({
@@ -310,15 +332,11 @@ export function DataExploreClientProvider({
     service: dataExploreService,
     username,
     connected: core.conn.connected,
-    tasks: core.history.tasks,
+    tasks: core.history.tasks
   });
 
   const actions = useOpencodeClientActions(core, workspace);
   const value = useOpencodeClientValue(core, workspace, actions);
 
-  return (
-    <OpencodeClientContext.Provider value={value}>
-      {children}
-    </OpencodeClientContext.Provider>
-  );
+  return <OpencodeClientContext.Provider value={value}>{children}</OpencodeClientContext.Provider>;
 }

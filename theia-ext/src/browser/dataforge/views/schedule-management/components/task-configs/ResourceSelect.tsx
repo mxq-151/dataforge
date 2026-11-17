@@ -29,7 +29,7 @@ export function ResourceSelect({
   api,
   resourceType = 'FILE',
   placeholder = '请选择主程序包',
-  label = '主程序包',
+  label = '主程序包'
 }: ResourceSelectProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [resources, setResources] = useState<ResourceNode[]>([]);
@@ -74,10 +74,7 @@ export function ResourceSelect({
       setLoading(true);
       setError(null);
 
-      const [baseDirResponse, listResponse] = await Promise.all([
-        api.resource.queryBaseDir(resourceType),
-        api.resource.list(resourceType),
-      ]);
+      const [baseDirResponse, listResponse] = await Promise.all([api.resource.queryBaseDir(resourceType), api.resource.list(resourceType)]);
 
       if (baseDirResponse.code === 0 && baseDirResponse.data) {
         setBaseDir(baseDirResponse.data.replace(/\/+$/, ''));
@@ -87,12 +84,10 @@ export function ResourceSelect({
         const resourceNodes: ResourceNode[] = listResponse.data.map(item => ({
           ...item,
           currentDir: item.fullName.substring(0, item.fullName.lastIndexOf('/')) || '/',
-          children: (item as any).children || [],
+          children: (item as any).children || []
         }));
         setResources(resourceNodes);
-        const rootPaths = resourceNodes
-          .filter(r => r.directory)
-          .map(r => getRelativePath(r.fullName));
+        const rootPaths = resourceNodes.filter(r => r.directory).map(r => getRelativePath(r.fullName));
         setExpandedNodes(new Set(rootPaths));
       } else {
         setError(listResponse.msg || '获取资源列表失败');
@@ -134,16 +129,20 @@ export function ResourceSelect({
     return result;
   };
 
-  const filteredFlatResources = flattenNodes(resources).filter(resource =>
-    resource.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    getRelativePath(resource.fullName).toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredFlatResources = flattenNodes(resources).filter(
+    resource =>
+      resource.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      getRelativePath(resource.fullName).toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   // 归一化路径：去掉 hdfs:// 协议头与首尾斜杠。mainJar 从 JSON 解析可能是对象（{resourceName}）或数字等，
   // 先做类型防御避免 (p||"").replace 抛错
   const normalizePath = (p: unknown): string => {
     const v = typeof p === 'string' ? p : '';
-    return v.replace(/^[a-zA-Z]+:\/\/[^/]*/, '').replace(/^\/+/, '').replace(/\/+$/, '');
+    return v
+      .replace(/^[a-zA-Z]+:\/\/[^/]*/, '')
+      .replace(/^\/+/, '')
+      .replace(/\/+$/, '');
   };
 
   // 从可能为对象（DS 3.x 的 mainJar 形如 {resourceName: "完整路径"}）的 value 中提取字符串
@@ -185,26 +184,14 @@ export function ResourceSelect({
           }}
         >
           <span className={`tc-resource-select__tree-icon ${hasChildren ? 'tc-resource-select__tree-icon--expandable' : ''}`}>
-            {node.directory ? (
-              isExpanded ? (
-                <ChevronDown size={14} />
-              ) : (
-                <ChevronRight size={14} />
-              )
-            ) : (
-              <FileText size={14} />
-            )}
+            {node.directory ? isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} /> : <FileText size={14} />}
           </span>
-          {node.directory ? (
-            <FolderOpen size={14} className="tc-resource-select__tree-folder" />
-          ) : null}
+          {node.directory ? <FolderOpen size={14} className="tc-resource-select__tree-folder" /> : null}
           <span className="tc-resource-select__tree-name">{node.name}</span>
         </div>
 
         {node.directory && isExpanded && hasChildren && (
-          <div className="tc-resource-select__tree-children">
-            {node.children!.map(child => renderTreeNode(child, level + 1))}
-          </div>
+          <div className="tc-resource-select__tree-children">{node.children!.map(child => renderTreeNode(child, level + 1))}</div>
         )}
       </div>
     );
@@ -212,7 +199,10 @@ export function ResourceSelect({
 
   return (
     <div className="tc-resource-select" ref={containerRef}>
-      <label>{label}<span className="sm-required">*</span></label>
+      <label>
+        {label}
+        <span className="sm-required">*</span>
+      </label>
       <div className="tc-resource-select__trigger" onClick={() => setIsOpen(!isOpen)}>
         <div className="tc-resource-select__value">
           {selectedResource ? (
@@ -247,17 +237,13 @@ export function ResourceSelect({
             </div>
           )}
 
-          {error && (
-            <div className="tc-resource-select__error">{error}</div>
-          )}
+          {error && <div className="tc-resource-select__error">{error}</div>}
 
           {!loading && !error && searchTerm && filteredFlatResources.length === 0 && (
             <div className="tc-resource-select__empty">未找到匹配的文件</div>
           )}
 
-          {!loading && !error && !searchTerm && resources.length === 0 && (
-            <div className="tc-resource-select__empty">暂无可用资源文件</div>
-          )}
+          {!loading && !error && !searchTerm && resources.length === 0 && <div className="tc-resource-select__empty">暂无可用资源文件</div>}
 
           {!loading && !error && searchTerm && filteredFlatResources.length > 0 && (
             <div className="tc-resource-select__list">
@@ -282,9 +268,7 @@ export function ResourceSelect({
           )}
 
           {!loading && !error && !searchTerm && resources.length > 0 && (
-            <div className="tc-resource-select__tree">
-              {resources.map(node => renderTreeNode(node))}
-            </div>
+            <div className="tc-resource-select__tree">{resources.map(node => renderTreeNode(node))}</div>
           )}
         </div>
       )}

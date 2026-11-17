@@ -24,7 +24,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({ onClose, onConfirm 
       title: title.trim(),
       docType,
       content: content.trim(),
-      description: description.trim(),
+      description: description.trim()
     });
   };
 
@@ -53,7 +53,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({ onClose, onConfirm 
               id="doc-title"
               type="text"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={e => setTitle(e.target.value)}
               placeholder="请输入文档标题"
               className="add-document-modal__input"
               autoFocus
@@ -67,11 +67,13 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({ onClose, onConfirm 
             <select
               id="doc-type"
               value={docType}
-              onChange={(e) => setDocType(e.target.value as DocType)}
+              onChange={e => setDocType(e.target.value as DocType)}
               className="add-document-modal__select"
             >
               {DOC_TYPE_OPTIONS.map(opt => (
-                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
               ))}
             </select>
           </div>
@@ -84,7 +86,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({ onClose, onConfirm 
               id="doc-description"
               type="text"
               value={description}
-              onChange={(e) => setDescription(e.target.value)}
+              onChange={e => setDescription(e.target.value)}
               placeholder="请输入文档简要描述（可选）"
               className="add-document-modal__input"
             />
@@ -97,7 +99,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({ onClose, onConfirm 
             <textarea
               id="doc-content"
               value={content}
-              onChange={(e) => setContent(e.target.value)}
+              onChange={e => setContent(e.target.value)}
               placeholder="请输入文档内容（支持Markdown格式）..."
               className="add-document-modal__textarea"
               rows={8}
@@ -108,7 +110,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({ onClose, onConfirm 
                 <button
                   type="button"
                   className="add-document-modal__term-hint-action"
-                  onClick={() => setContent((prev) => appendTermTemplate(prev))}
+                  onClick={() => setContent(prev => appendTermTemplate(prev))}
                 >
                   {hasTermTable(content) ? '再插入一组术语' : '插入术语表模板'}
                 </button>
@@ -120,11 +122,7 @@ const AddDocumentModal: React.FC<AddDocumentModalProps> = ({ onClose, onConfirm 
             <button type="button" className="add-document-modal__btn add-document-modal__btn--cancel" onClick={onClose}>
               取消
             </button>
-            <button
-              type="submit"
-              className="add-document-modal__btn add-document-modal__btn--confirm"
-              disabled={!title.trim()}
-            >
+            <button type="submit" className="add-document-modal__btn add-document-modal__btn--confirm" disabled={!title.trim()}>
               确认添加
             </button>
           </div>

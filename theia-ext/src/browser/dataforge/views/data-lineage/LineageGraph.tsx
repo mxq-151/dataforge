@@ -8,7 +8,7 @@ import {
   type Node,
   type Edge,
   MarkerType,
-  BackgroundVariant,
+  BackgroundVariant
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { Lineage, NodeType } from '../../types/marquez';
@@ -54,7 +54,7 @@ const EDGE_COLORS = [
   '#f9f871', // 荧光黄
   '#2de0b4', // 青绿
   '#ff6b6b', // 柔红
-  '#a3e635', // 荧光绿
+  '#a3e635' // 荧光绿
 ];
 
 function buildEdgeColor(groupId: string, paletteCursor: Map<string, number>): string {
@@ -66,7 +66,7 @@ function buildEdgeColor(groupId: string, paletteCursor: Map<string, number>): st
 
 function computeLayout(rawGraph: Lineage['graph']): { nodes: Node[]; edges: Edge[] } {
   // 过滤需要隐藏的中间节点（如以 .adaptive_spark_plan、.deserialize_to_object 结尾），不渲染其关系图
-  const graph = rawGraph.filter((n) => !shouldHideNode(n.id));
+  const graph = rawGraph.filter(n => !shouldHideNode(n.id));
   const adjacency = new Map<string, string[]>();
 
   for (const n of graph) {
@@ -132,7 +132,7 @@ function computeLayout(rawGraph: Lineage['graph']): { nodes: Node[]; edges: Edge
   const HORIZONTAL_SPACING = 400;
   const VERTICAL_SPACING = 120;
 
-  const rfNodes: Node[] = graph.map((n) => {
+  const rfNodes: Node[] = graph.map(n => {
     const id = buildNodeId(n.id);
     const level = levels.get(id) || 0;
     const group = levelGroups.get(level) || [id];
@@ -144,12 +144,12 @@ function computeLayout(rawGraph: Lineage['graph']): { nodes: Node[]; edges: Edge
       type: getNodeType(n.type),
       position: {
         x: level * HORIZONTAL_SPACING + 40,
-        y: indexInGroup * VERTICAL_SPACING + 40 + (3 - groupSize) * (VERTICAL_SPACING / 2),
+        y: indexInGroup * VERTICAL_SPACING + 40 + (3 - groupSize) * (VERTICAL_SPACING / 2)
       },
       data: {
         nodeData: n.data,
-        nodeType: n.type,
-      },
+        nodeType: n.type
+      }
     };
   });
 
@@ -182,9 +182,9 @@ function computeLayout(rawGraph: Lineage['graph']): { nodes: Node[]; edges: Edge
           type: MarkerType.ArrowClosed,
           width: 16,
           height: 16,
-          color,
+          color
         },
-        style: { stroke: color, strokeWidth: 1.5 },
+        style: { stroke: color, strokeWidth: 1.5 }
       });
     }
   }
@@ -204,11 +204,14 @@ const LineageGraph: React.FC<LineageGraphProps> = ({ lineage, onNodeClick }) => 
   const [nodes, , onNodesChange] = useNodesState(initialNodes);
   const [edges, , onEdgesChange] = useEdgesState(initialEdges);
 
-  const handleNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
-    if (onNodeClick && (node.data as Record<string, unknown>)?.nodeType) {
-      onNodeClick(node.id, (node.data as Record<string, unknown>).nodeType as NodeType);
-    }
-  }, [onNodeClick]);
+  const handleNodeClick = useCallback(
+    (_: React.MouseEvent, node: Node) => {
+      if (onNodeClick && (node.data as Record<string, unknown>)?.nodeType) {
+        onNodeClick(node.id, (node.data as Record<string, unknown>).nodeType as NodeType);
+      }
+    },
+    [onNodeClick]
+  );
 
   if (!lineage || !lineage.graph || lineage.graph.length === 0) {
     return (
@@ -236,10 +239,7 @@ const LineageGraph: React.FC<LineageGraphProps> = ({ lineage, onNodeClick }) => 
         proOptions={{ hideAttribution: true }}
       >
         <Background variant={BackgroundVariant.Dots} gap={16} size={1} color="#333" />
-        <Controls
-          showInteractive={false}
-          style={{ background: '#2d2d2d', borderRadius: '6px', border: '1px solid #444' }}
-        />
+        <Controls showInteractive={false} style={{ background: '#2d2d2d', borderRadius: '6px', border: '1px solid #444' }} />
       </ReactFlow>
     </div>
   );

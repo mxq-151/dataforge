@@ -35,157 +35,186 @@ import { LanguageSupportContribution } from './dataforge/services/language-suppo
 import './style/dataforge.css';
 
 export default new ContainerModule(bind => {
-    bind(DataforgeService).toSelf().inSingletonScope();
-    bind(ScheduleSubmitService).toSelf().inSingletonScope();
-    bind(EditorActionsService).toSelf().inSingletonScope();
-    bind(CompileActionsService).toSelf().inSingletonScope();
+  bind(DataforgeService).toSelf().inSingletonScope();
+  bind(ScheduleSubmitService).toSelf().inSingletonScope();
+  bind(EditorActionsService).toSelf().inSingletonScope();
+  bind(CompileActionsService).toSelf().inSingletonScope();
 
-    // 编辑器右键菜单：自绘中文菜单 + 运行程序 / 编译程序 / 配置参数 / 提交调度
-    bind(EditorContextMenuContribution).toSelf().inSingletonScope();
-    bind(FrontendApplicationContribution).toService(EditorContextMenuContribution);
+  // 编辑器右键菜单：自绘中文菜单 + 运行程序 / 编译程序 / 配置参数 / 提交调度
+  bind(EditorContextMenuContribution).toSelf().inSingletonScope();
+  bind(FrontendApplicationContribution).toService(EditorContextMenuContribution);
 
-    bind(ProjectListWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: ProjectListWidget.ID,
-        createWidget: () => ctx.container.get(ProjectListWidget)
-    })).inSingletonScope();
+  bind(ProjectListWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: ProjectListWidget.ID,
+      createWidget: () => ctx.container.get(ProjectListWidget)
+    }))
+    .inSingletonScope();
 
-    bind(ChatWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: ChatWidget.ID,
-        createWidget: () => ctx.container.get(ChatWidget)
-    })).inSingletonScope();
+  bind(ChatWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: ChatWidget.ID,
+      createWidget: () => ctx.container.get(ChatWidget)
+    }))
+    .inSingletonScope();
 
-    bind(FileBrowserWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: FileBrowserWidget.ID,
-        createWidget: () => ctx.container.get(FileBrowserWidget)
-    })).inSingletonScope();
+  bind(FileBrowserWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: FileBrowserWidget.ID,
+      createWidget: () => ctx.container.get(FileBrowserWidget)
+    }))
+    .inSingletonScope();
 
-    bind(OutputWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: OutputWidget.ID,
-        createWidget: () => ctx.container.get(OutputWidget)
-    })).inSingletonScope();
+  bind(OutputWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: OutputWidget.ID,
+      createWidget: () => ctx.container.get(OutputWidget)
+    }))
+    .inSingletonScope();
 
-    // 知识库：真实 dataforge 模块（views/knowledge-base）直接挂到主区
-    bind(KnowledgeBaseWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: KnowledgeBaseWidget.ID,
-        createWidget: () => ctx.container.get(KnowledgeBaseWidget)
-    })).inSingletonScope();
+  // 知识库：真实 dataforge 模块（views/knowledge-base）直接挂到主区
+  bind(KnowledgeBaseWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: KnowledgeBaseWidget.ID,
+      createWidget: () => ctx.container.get(KnowledgeBaseWidget)
+    }))
+    .inSingletonScope();
 
-    // 指标管理：真实 dataforge 模块（views/indicator-management）挂到主区
-    bind(IndicatorManagementWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: IndicatorManagementWidget.ID,
-        createWidget: () => ctx.container.get(IndicatorManagementWidget)
-    })).inSingletonScope();
+  // 指标管理：真实 dataforge 模块（views/indicator-management）挂到主区
+  bind(IndicatorManagementWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: IndicatorManagementWidget.ID,
+      createWidget: () => ctx.container.get(IndicatorManagementWidget)
+    }))
+    .inSingletonScope();
 
-    // 系统管理：真实 dataforge 模块（views/system-management）挂到主区
-    bind(SystemManagementWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: SystemManagementWidget.ID,
-        createWidget: () => ctx.container.get(SystemManagementWidget)
-    })).inSingletonScope();
+  // 系统管理：真实 dataforge 模块（views/system-management）挂到主区
+  bind(SystemManagementWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: SystemManagementWidget.ID,
+      createWidget: () => ctx.container.get(SystemManagementWidget)
+    }))
+    .inSingletonScope();
 
-    // 数据集成：真实 dataforge 模块（views/data-integration）挂到主区
-    bind(DataIntegrationWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: DataIntegrationWidget.ID,
-        createWidget: () => ctx.container.get(DataIntegrationWidget)
-    })).inSingletonScope();
+  // 数据集成：真实 dataforge 模块（views/data-integration）挂到主区
+  bind(DataIntegrationWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: DataIntegrationWidget.ID,
+      createWidget: () => ctx.container.get(DataIntegrationWidget)
+    }))
+    .inSingletonScope();
 
-    // 数据血缘：真实 dataforge 模块（views/data-lineage）挂到主区
-    bind(DataLineageWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: DataLineageWidget.ID,
-        createWidget: () => ctx.container.get(DataLineageWidget)
-    })).inSingletonScope();
+  // 数据血缘：真实 dataforge 模块（views/data-lineage）挂到主区
+  bind(DataLineageWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: DataLineageWidget.ID,
+      createWidget: () => ctx.container.get(DataLineageWidget)
+    }))
+    .inSingletonScope();
 
-    // 文件浏览器：真实 dataforge 模块（views/file-browser）挂到主区
-    bind(FileBrowserModuleWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: FileBrowserModuleWidget.ID,
-        createWidget: () => ctx.container.get(FileBrowserModuleWidget)
-    })).inSingletonScope();
+  // 文件浏览器：真实 dataforge 模块（views/file-browser）挂到主区
+  bind(FileBrowserModuleWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: FileBrowserModuleWidget.ID,
+      createWidget: () => ctx.container.get(FileBrowserModuleWidget)
+    }))
+    .inSingletonScope();
 
-    // 资产管理：真实 dataforge 模块（views/asset-catalog）挂到主区
-    bind(AssetCatalogWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: AssetCatalogWidget.ID,
-        createWidget: () => ctx.container.get(AssetCatalogWidget)
-    })).inSingletonScope();
+  // 资产管理：真实 dataforge 模块（views/asset-catalog）挂到主区
+  bind(AssetCatalogWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: AssetCatalogWidget.ID,
+      createWidget: () => ctx.container.get(AssetCatalogWidget)
+    }))
+    .inSingletonScope();
 
-    // 设置：真实 dataforge 模块（views/settings）挂到主区
-    bind(SettingsModuleWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: SettingsModuleWidget.ID,
-        createWidget: () => ctx.container.get(SettingsModuleWidget)
-    })).inSingletonScope();
+  // 设置：真实 dataforge 模块（views/settings）挂到主区
+  bind(SettingsModuleWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: SettingsModuleWidget.ID,
+      createWidget: () => ctx.container.get(SettingsModuleWidget)
+    }))
+    .inSingletonScope();
 
-    // 调度管理：真实 dataforge 模块（views/schedule-management）挂到主区
-    bind(ScheduleModuleWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: ScheduleModuleWidget.ID,
-        createWidget: () => ctx.container.get(ScheduleModuleWidget)
-    })).inSingletonScope();
+  // 调度管理：真实 dataforge 模块（views/schedule-management）挂到主区
+  bind(ScheduleModuleWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: ScheduleModuleWidget.ID,
+      createWidget: () => ctx.container.get(ScheduleModuleWidget)
+    }))
+    .inSingletonScope();
 
-    // 数据探索：真实 dataforge 模块（views/data-explore + 真实 opencode 会话）挂到主区
-    bind(DataExploreWidget).toSelf();
-    bind(WidgetFactory).toDynamicValue(ctx => ({
-        id: DataExploreWidget.ID,
-        createWidget: () => ctx.container.get(DataExploreWidget)
-    })).inSingletonScope();
+  // 数据探索：真实 dataforge 模块（views/data-explore + 真实 opencode 会话）挂到主区
+  bind(DataExploreWidget).toSelf();
+  bind(WidgetFactory)
+    .toDynamicValue(ctx => ({
+      id: DataExploreWidget.ID,
+      createWidget: () => ctx.container.get(DataExploreWidget)
+    }))
+    .inSingletonScope();
 
-    // 其余一级入口：每一个都是一等模块单元。
-    // - 左栏只放入口（ModuleLauncherWidget），点击后把对应模块挂到主区；
-    // - 真实模块（知识库/指标管理）复用已有 widget；
-    // - 其余入口注册一个主区占位 screen（<id>.view），与知识库/指标管理走同一套路由。
-    for (const entry of SIDE_ENTRIES.slice(1)) {
-        bind(WidgetFactory).toDynamicValue(ctx => ({
-            id: entry.id,
-            createWidget: () => new ModuleLauncherWidget(ctx.container.get(DataforgeService), entry.id, entry.label, entry.icon)
-        })).inSingletonScope();
+  // 其余一级入口：每一个都是一等模块单元。
+  // - 左栏只放入口（ModuleLauncherWidget），点击后把对应模块挂到主区；
+  // - 真实模块（知识库/指标管理）复用已有 widget；
+  // - 其余入口注册一个主区占位 screen（<id>.view），与知识库/指标管理走同一套路由。
+  for (const entry of SIDE_ENTRIES.slice(1)) {
+    bind(WidgetFactory)
+      .toDynamicValue(ctx => ({
+        id: entry.id,
+        createWidget: () => new ModuleLauncherWidget(ctx.container.get(DataforgeService), entry.id, entry.label, entry.icon)
+      }))
+      .inSingletonScope();
 
-        if (entry.id === 'dataforge.widget.knowledge'
-            || entry.id === 'dataforge.widget.indicators'
-            || entry.id === 'dataforge.widget.system'
-            || entry.id === 'dataforge.widget.integration'
-            || entry.id === 'dataforge.widget.lineage'
-            || entry.id === 'dataforge.widget.files'
-            || entry.id === 'dataforge.widget.assets'
-            || entry.id === 'dataforge.widget.schedule'
-            || entry.id === 'dataforge.widget.data-explore'
-            || entry.id === 'dataforge.widget.settings') {
-            continue;
-        }
-        const screenId = `${entry.id}.view`;
-        bind(WidgetFactory).toDynamicValue(() => ({
-            id: screenId,
-            createWidget: () => new PlaceholderWidget(
-                screenId,
-                entry.label,
-                entry.icon,
-                PLACEHOLDER_DESCRIPTIONS[entry.id] ?? '演示占位模块'
-            )
-        })).inSingletonScope();
+    if (
+      entry.id === 'dataforge.widget.knowledge' ||
+      entry.id === 'dataforge.widget.indicators' ||
+      entry.id === 'dataforge.widget.system' ||
+      entry.id === 'dataforge.widget.integration' ||
+      entry.id === 'dataforge.widget.lineage' ||
+      entry.id === 'dataforge.widget.files' ||
+      entry.id === 'dataforge.widget.assets' ||
+      entry.id === 'dataforge.widget.schedule' ||
+      entry.id === 'dataforge.widget.data-explore' ||
+      entry.id === 'dataforge.widget.settings'
+    ) {
+      continue;
     }
+    const screenId = `${entry.id}.view`;
+    bind(WidgetFactory)
+      .toDynamicValue(() => ({
+        id: screenId,
+        createWidget: () => new PlaceholderWidget(screenId, entry.label, entry.icon, PLACEHOLDER_DESCRIPTIONS[entry.id] ?? '演示占位模块')
+      }))
+      .inSingletonScope();
+  }
 
-    bind(DataforgeContribution).toSelf().inSingletonScope();
-    bind(FrontendApplicationContribution).toService(DataforgeContribution);
-    bind(CommandContribution).toService(DataforgeContribution);
-    bind(MenuContribution).toService(DataforgeContribution);
+  bind(DataforgeContribution).toSelf().inSingletonScope();
+  bind(FrontendApplicationContribution).toService(DataforgeContribution);
+  bind(CommandContribution).toService(DataforgeContribution);
+  bind(MenuContribution).toService(DataforgeContribution);
 
-    // 补齐 Monaco basic-languages（xml/js/html/sql/python）的语法着色
-    bind(BasicLanguagesContribution).toSelf().inSingletonScope();
-    bind(FrontendApplicationContribution).toService(BasicLanguagesContribution);
+  // 补齐 Monaco basic-languages（xml/js/html/sql/python）的语法着色
+  bind(BasicLanguagesContribution).toSelf().inSingletonScope();
+  bind(FrontendApplicationContribution).toService(BasicLanguagesContribution);
 
-    // 启动/切换项目后触发 JDT.LS 重新导入 spark-app / flink-app 两个独立 Maven 工程
-    bind(LanguageSupportContribution).toSelf().inSingletonScope();
-    bind(FrontendApplicationContribution).toService(LanguageSupportContribution);
+  // 启动/切换项目后触发 JDT.LS 重新导入 spark-app / flink-app 两个独立 Maven 工程
+  bind(LanguageSupportContribution).toSelf().inSingletonScope();
+  bind(FrontendApplicationContribution).toService(LanguageSupportContribution);
 
-    // JSON 用 VS Code 官方 TextMate 语法着色
-    bind(JsonGrammarContribution).toSelf().inSingletonScope();
-    bind(LanguageGrammarDefinitionContribution).toService(JsonGrammarContribution);
+  // JSON 用 VS Code 官方 TextMate 语法着色
+  bind(JsonGrammarContribution).toSelf().inSingletonScope();
+  bind(LanguageGrammarDefinitionContribution).toService(JsonGrammarContribution);
 });

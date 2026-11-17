@@ -45,7 +45,7 @@ async function deleteMessagesFromBoundary(
   client: OpencodeClient,
   sessionID: string,
   boundaryMessageID: string,
-  onError: (msg: string) => void,
+  onError: (msg: string) => void
 ): Promise<void> {
   // 分页拉取全部消息（与 loadSession 相同的 x-next-cursor 游标机制）
   const all: Array<{ info: { id: string } }> = [];
@@ -56,7 +56,7 @@ async function deleteMessagesFromBoundary(
     const result = await client.session.messages({
       sessionID,
       limit: MESSAGE_PAGE_SIZE,
-      ...(cursor ? { before: cursor } : {}),
+      ...(cursor ? { before: cursor } : {})
     });
     if (result.error) {
       onError(`回滚后拉取消息失败：${JSON.stringify(result.error)}`);
@@ -94,7 +94,12 @@ async function deleteMessagesFromBoundary(
 }
 
 export interface UseOpencodeChatReturn {
-  sendMessage: (client: OpencodeClient | null, line: string, existingSessionId?: string | null, model?: { providerID: string; modelID: string }) => Promise<string | null>;
+  sendMessage: (
+    client: OpencodeClient | null,
+    line: string,
+    existingSessionId?: string | null,
+    model?: { providerID: string; modelID: string }
+  ) => Promise<string | null>;
   sendInterrupt: (client: OpencodeClient | null) => Promise<void>;
   sendRollback: (client: OpencodeClient | null, messageId: string) => Promise<{ success: boolean }>;
   sendPermissionResponse: (client: OpencodeClient | null, requestId: string, response: 'once' | 'always' | 'reject') => void;
@@ -113,18 +118,21 @@ export function useOpencodeChat(options: UseOpencodeChatOptions): UseOpencodeCha
   const { moduleId, taskType, currentSessionId, setCurrentSessionId, addLog } = options;
 
   /** 上报错误到 UI 日志面板（如果 addLog 可用）+ console.error */
-  const reportError = useCallback((label: string, err: unknown) => {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[agent-chat] ${label}:`, err);
-    if (addLog) {
-      addLog({
-        source: 'agent',
-        text: `${label}: ${msg}`,
-        timestamp: new Date(),
-        level: 'error',
-      });
-    }
-  }, [addLog]);
+  const reportError = useCallback(
+    (label: string, err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.error(`[agent-chat] ${label}:`, err);
+      if (addLog) {
+        addLog({
+          source: 'agent',
+          text: `${label}: ${msg}`,
+          timestamp: new Date(),
+          level: 'error'
+        });
+      }
+    },
+    [addLog]
+  );
 
   /**
    * 发送用户消息
@@ -132,109 +140,114 @@ export function useOpencodeChat(options: UseOpencodeChatOptions): UseOpencodeCha
    * @param model 可选，指定本次对话使用的模型（覆盖服务端默认配置）
    * @returns sessionId（可能是新创建的），用于调用方保存任务记录
    */
-  const sendMessage = useCallback(async (
-    client: OpencodeClient | null,
-    line: string,
-    existingSessionId?: string | null,
-    model?: { providerID: string; modelID: string }
-  ): Promise<string | null> => {
-    if (!client) return null;
+  const sendMessage = useCallback(
+    async (
+      client: OpencodeClient | null,
+      line: string,
+      existingSessionId?: string | null,
+      model?: { providerID: string; modelID: string }
+    ): Promise<string | null> => {
+      if (!client) return null;
 
-    const agentKitTask = resolveAgentKitTask(taskType);
+      const agentKitTask = resolveAgentKitTask(taskType);
 
-    // 如果没有 session，先创建一个
-    let sessionId = existingSessionId || currentSessionId;
-    if (!sessionId) {
+      // 如果没有 session，先创建一个
+      let sessionId = existingSessionId || currentSessionId;
+      if (!sessionId) {
+        try {
+          const result = await client.session.create({
+            title: line.slice(0, 80)
+          });
+          if (result.data) {
+            sessionId = result.data.id;
+            setCurrentSessionId(sessionId);
+          } else {
+            throw new Error('Failed to create session: empty response');
+          }
+        } catch (err) {
+          console.error('[agent-chat] Failed to create session:', err);
+          throw err;
+        }
+      }
+
+      // 发送请求。
+      // - AgentKit：走 session.command，显式带 command + agent（command frontmatter 也声明了同一 agent）。
+      // - 非 AgentKit 任务（如运维管理）：走 session.prompt，把任务提示词作为 system 逐轮下发。
       try {
-        const result = await client.session.create({
-          title: line.slice(0, 80),
-        });
-        if (result.data) {
-          sessionId = result.data.id;
-          setCurrentSessionId(sessionId);
+        if (agentKitTask) {
+          addLog?.({
+            source: 'agent',
+            text: `AgentKit 路由：command=${agentKitTask.command} agent=${agentKitTask.agent} 参数=${line}`,
+            timestamp: new Date(),
+            level: 'info'
+          });
+          const result = await client.session.command({
+            sessionID: sessionId!,
+            command: agentKitTask.command,
+            arguments: line,
+            agent: agentKitTask.agent,
+            ...(model ? { model: `${model.providerID}/${model.modelID}` } : {})
+          });
+          // v2 SDK 默认不在 HTTP 错误时抛异常，错误放在 result.error 里，必须显式检查
+          if (result.error) {
+            throw result.error;
+          }
         } else {
-          throw new Error('Failed to create session: empty response');
+          const result = await client.session.prompt({
+            sessionID: sessionId!,
+            parts: [{ type: 'text', text: line }],
+            ...(model ? { model } : {})
+          });
+          if (result.error) {
+            throw result.error;
+          }
         }
       } catch (err) {
-        console.error('[agent-chat] Failed to create session:', err);
-        throw err;
+        // 带上请求上下文：光看 message 很难判断是模型配置问题、鉴权问题还是服务不可达
+        const detail =
+          err instanceof Error
+            ? err.message
+            : typeof (err as { message?: unknown } | null)?.message === 'string'
+              ? String((err as { message: string }).message)
+              : JSON.stringify(err);
+        const status = (err as { status?: number } | null)?.status;
+        console.error(
+          agentKitTask ? '[agent-chat] Failed to send command:' : '[agent-chat] Failed to send prompt:',
+          {
+            sessionId,
+            moduleId,
+            taskType,
+            command: agentKitTask?.command,
+            agent: agentKitTask?.agent,
+            model,
+            status,
+            detail
+          },
+          err
+        );
+        // 包装后抛出，让上层 catch 后能直接展示可读原因（原错误常是 SDK 内部对象）
+        throw new Error(`${agentKitTask ? '发送 AgentKit 命令' : '发送 prompt'} 失败${status ? ` (HTTP ${status})` : ''}：${detail}`);
       }
-    }
 
-    // 发送请求。
-    // - AgentKit：走 session.command，显式带 command + agent（command frontmatter 也声明了同一 agent）。
-    // - 非 AgentKit 任务（如运维管理）：走 session.prompt，把任务提示词作为 system 逐轮下发。
-    try {
-      if (agentKitTask) {
-        addLog?.({
-          source: 'agent',
-          text: `AgentKit 路由：command=${agentKitTask.command} agent=${agentKitTask.agent} 参数=${line}`,
-          timestamp: new Date(),
-          level: 'info',
-        });
-        const result = await client.session.command({
-          sessionID: sessionId!,
-          command: agentKitTask.command,
-          arguments: line,
-          agent: agentKitTask.agent,
-          ...(model ? { model: `${model.providerID}/${model.modelID}` } : {}),
-        });
-        // v2 SDK 默认不在 HTTP 错误时抛异常，错误放在 result.error 里，必须显式检查
-        if (result.error) {
-          throw result.error;
-        }
-      } else {
-        const result = await client.session.prompt({
-          sessionID: sessionId!,
-          parts: [{ type: 'text', text: line }],
-          ...(model ? { model } : {}),
-        });
-        if (result.error) {
-          throw result.error;
-        }
-      }
-    } catch (err) {
-      // 带上请求上下文：光看 message 很难判断是模型配置问题、鉴权问题还是服务不可达
-      const detail = err instanceof Error
-        ? err.message
-        : typeof (err as { message?: unknown } | null)?.message === 'string'
-          ? String((err as { message: string }).message)
-          : JSON.stringify(err);
-      const status = (err as { status?: number } | null)?.status;
-      console.error(
-        agentKitTask ? '[agent-chat] Failed to send command:' : '[agent-chat] Failed to send prompt:',
-        {
-          sessionId,
-          moduleId,
-          taskType,
-          command: agentKitTask?.command,
-          agent: agentKitTask?.agent,
-          model,
-          status,
-          detail,
-        },
-        err,
-      );
-      // 包装后抛出，让上层 catch 后能直接展示可读原因（原错误常是 SDK 内部对象）
-      throw new Error(
-        `${agentKitTask ? '发送 AgentKit 命令' : '发送 prompt'} 失败${status ? ` (HTTP ${status})` : ''}：${detail}`,
-      );
-    }
-
-    return sessionId || null;
-  }, [moduleId, taskType, currentSessionId, setCurrentSessionId, addLog]);
+      return sessionId || null;
+    },
+    [moduleId, taskType, currentSessionId, setCurrentSessionId, addLog]
+  );
 
   /**
    * 中断当前对话
    */
-  const sendInterrupt = useCallback(async (client: OpencodeClient | null) => {
-    if (!client || !currentSessionId) return;
-    try {
-      await client.session.abort({ sessionID: currentSessionId });
-    } catch (err) {
-      reportError('中断对话失败', err);
-    }
-  }, [currentSessionId, reportError]);
+  const sendInterrupt = useCallback(
+    async (client: OpencodeClient | null) => {
+      if (!client || !currentSessionId) return;
+      try {
+        await client.session.abort({ sessionID: currentSessionId });
+      } catch (err) {
+        reportError('中断对话失败', err);
+      }
+    },
+    [currentSessionId, reportError]
+  );
 
   /**
    * 回滚到指定消息
@@ -243,29 +256,29 @@ export function useOpencodeChat(options: UseOpencodeChatOptions): UseOpencodeCha
    * revert 成功后立即删除边界之后的消息（deleteMessagesFromBoundary），
    * 否则服务端只是暂存回滚点，重进会话时消息会全部恢复。
    */
-  const sendRollback = useCallback(async (
-    client: OpencodeClient | null,
-    messageId: string
-  ): Promise<{ success: boolean }> => {
-    if (!client || !currentSessionId) return { success: false };
-    try {
-      const result = await client.session.revert({
-        sessionID: currentSessionId,
-        messageID: messageId,
-      });
-      if (result.error) {
-        reportError('回滚消息失败', result.error);
+  const sendRollback = useCallback(
+    async (client: OpencodeClient | null, messageId: string): Promise<{ success: boolean }> => {
+      if (!client || !currentSessionId) return { success: false };
+      try {
+        const result = await client.session.revert({
+          sessionID: currentSessionId,
+          messageID: messageId
+        });
+        if (result.error) {
+          reportError('回滚消息失败', result.error);
+          return { success: false };
+        }
+        await deleteMessagesFromBoundary(client, currentSessionId, messageId, msg => {
+          reportError('回滚清理', msg);
+        });
+        return { success: true };
+      } catch (err) {
+        reportError('回滚消息失败', err);
         return { success: false };
       }
-      await deleteMessagesFromBoundary(client, currentSessionId, messageId, (msg) => {
-        reportError('回滚清理', msg);
-      });
-      return { success: true };
-    } catch (err) {
-      reportError('回滚消息失败', err);
-      return { success: false };
-    }
-  }, [currentSessionId, reportError]);
+    },
+    [currentSessionId, reportError]
+  );
 
   /**
    * 响应权限请求
@@ -273,25 +286,24 @@ export function useOpencodeChat(options: UseOpencodeChatOptions): UseOpencodeCha
    * v2 SDK 使用 client.permission.reply({ requestID, reply }) 全局权限响应 API。
    * requestID 直接来自 permission.asked 事件的 properties.id（纯 ID，无 sessionID 前缀）。
    */
-  const sendPermissionResponse = useCallback(async (
-    client: OpencodeClient | null,
-    requestId: string,
-    response: 'once' | 'always' | 'reject'
-  ) => {
-    if (!client) return;
-    try {
-      const result = await client.permission.reply({
-        requestID: requestId,
-        reply: response,
-      });
-      // v2 SDK 不抛错，错误在 result.error 中；不检查会导致「点了没反应」
-      if (result.error) {
-        reportError('权限响应失败', result.error);
+  const sendPermissionResponse = useCallback(
+    async (client: OpencodeClient | null, requestId: string, response: 'once' | 'always' | 'reject') => {
+      if (!client) return;
+      try {
+        const result = await client.permission.reply({
+          requestID: requestId,
+          reply: response
+        });
+        // v2 SDK 不抛错，错误在 result.error 中；不检查会导致「点了没反应」
+        if (result.error) {
+          reportError('权限响应失败', result.error);
+        }
+      } catch (err) {
+        reportError('权限响应失败', err);
       }
-    } catch (err) {
-      reportError('权限响应失败', err);
-    }
-  }, [reportError]);
+    },
+    [reportError]
+  );
 
   /**
    * 回复提问请求
@@ -299,38 +311,40 @@ export function useOpencodeChat(options: UseOpencodeChatOptions): UseOpencodeCha
    * v2 SDK 使用 client.question.reply({ requestID, answers }) API。
    * answers 是 string[][]，每个元素对应一个 question 的选中项数组（多 question 时按序对应）。
    */
-  const sendQuestionReply = useCallback(async (
-    client: OpencodeClient | null,
-    requestId: string,
-    answers: string[][],
-  ) => {
-    if (!client) return;
-    try {
-      const result = await client.question.reply({ requestID: requestId, answers });
-      if (result.error) {
-        reportError('回复提问失败', result.error);
+  const sendQuestionReply = useCallback(
+    async (client: OpencodeClient | null, requestId: string, answers: string[][]) => {
+      if (!client) return;
+      try {
+        const result = await client.question.reply({ requestID: requestId, answers });
+        if (result.error) {
+          reportError('回复提问失败', result.error);
+        }
+      } catch (err) {
+        reportError('回复提问失败', err);
       }
-    } catch (err) {
-      reportError('回复提问失败', err);
-    }
-  }, [reportError]);
+    },
+    [reportError]
+  );
 
   /**
    * 拒绝提问请求
    *
    * v2 SDK 使用 client.question.reject({ requestID }) API。
    */
-  const sendQuestionReject = useCallback(async (client: OpencodeClient | null, requestId: string) => {
-    if (!client) return;
-    try {
-      const result = await client.question.reject({ requestID: requestId });
-      if (result.error) {
-        reportError('拒绝提问失败', result.error);
+  const sendQuestionReject = useCallback(
+    async (client: OpencodeClient | null, requestId: string) => {
+      if (!client) return;
+      try {
+        const result = await client.question.reject({ requestID: requestId });
+        if (result.error) {
+          reportError('拒绝提问失败', result.error);
+        }
+      } catch (err) {
+        reportError('拒绝提问失败', err);
       }
-    } catch (err) {
-      reportError('拒绝提问失败', err);
-    }
-  }, [reportError]);
+    },
+    [reportError]
+  );
 
   /**
    * 压缩当前会话的历史消息。
@@ -340,31 +354,31 @@ export function useOpencodeChat(options: UseOpencodeChatOptions): UseOpencodeCha
    * @param options.providerID 可选，压缩使用的 provider（默认沿用会话模型）
    * @param options.modelID 可选，压缩使用的 model
    */
-  const sendSummarize = useCallback(async (
-    client: OpencodeClient | null,
-    options?: { providerID?: string; modelID?: string }
-  ): Promise<{ success: boolean }> => {
-    if (!client || !currentSessionId) {
-      console.warn('[agent-chat] sendSummarize skipped: client or sessionId missing');
-      return { success: false };
-    }
-    try {
-      const result = await client.session.summarize({
-        sessionID: currentSessionId,
-        ...(options?.providerID ? { providerID: options.providerID } : {}),
-        ...(options?.modelID ? { modelID: options.modelID } : {}),
-      });
-      // v2 SDK 不抛错：必须检查 result.error，否则压缩失败会被当成成功
-      if (result.error) {
-        reportError('压缩会话失败', result.error);
+  const sendSummarize = useCallback(
+    async (client: OpencodeClient | null, options?: { providerID?: string; modelID?: string }): Promise<{ success: boolean }> => {
+      if (!client || !currentSessionId) {
+        console.warn('[agent-chat] sendSummarize skipped: client or sessionId missing');
         return { success: false };
       }
-      return { success: true };
-    } catch (err) {
-      reportError('压缩会话失败', err);
-      return { success: false };
-    }
-  }, [currentSessionId, reportError]);
+      try {
+        const result = await client.session.summarize({
+          sessionID: currentSessionId,
+          ...(options?.providerID ? { providerID: options.providerID } : {}),
+          ...(options?.modelID ? { modelID: options.modelID } : {})
+        });
+        // v2 SDK 不抛错：必须检查 result.error，否则压缩失败会被当成成功
+        if (result.error) {
+          reportError('压缩会话失败', result.error);
+          return { success: false };
+        }
+        return { success: true };
+      } catch (err) {
+        reportError('压缩会话失败', err);
+        return { success: false };
+      }
+    },
+    [currentSessionId, reportError]
+  );
 
   return {
     sendMessage,
@@ -373,6 +387,6 @@ export function useOpencodeChat(options: UseOpencodeChatOptions): UseOpencodeCha
     sendPermissionResponse,
     sendQuestionReply,
     sendQuestionReject,
-    sendSummarize,
+    sendSummarize
   };
 }

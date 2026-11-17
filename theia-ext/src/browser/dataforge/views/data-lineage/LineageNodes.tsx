@@ -58,8 +58,14 @@ const DatasetNode = memo(({ data, selected }: NodeProps) => {
         <Database size={14} />
       </div>
       <div className="lineage-node__content">
-        <div className="lineage-node__label" title={label}>{label}</div>
-        {desc && <div className="lineage-node__desc" title={desc}>{desc}</div>}
+        <div className="lineage-node__label" title={label}>
+          {label}
+        </div>
+        {desc && (
+          <div className="lineage-node__desc" title={desc}>
+            {desc}
+          </div>
+        )}
       </div>
       <Handle type="source" position={Position.Right} className="lineage-handle lineage-handle--source" />
     </div>
@@ -79,8 +85,14 @@ const JobNode = memo(({ data, selected }: NodeProps) => {
         <Cog size={14} />
       </div>
       <div className="lineage-node__content">
-        <div className="lineage-node__label" title={label}>{label}</div>
-        {desc && <div className="lineage-node__desc" title={desc}>{desc}</div>}
+        <div className="lineage-node__label" title={label}>
+          {label}
+        </div>
+        {desc && (
+          <div className="lineage-node__desc" title={desc}>
+            {desc}
+          </div>
+        )}
       </div>
       <Handle type="source" position={Position.Right} className="lineage-handle lineage-handle--source" />
     </div>
@@ -100,8 +112,14 @@ const FieldNode = memo(({ data, selected }: NodeProps) => {
         <FileText size={14} />
       </div>
       <div className="lineage-node__content">
-        <div className="lineage-node__label" title={label}>{label}</div>
-        {desc && <div className="lineage-node__desc" title={desc}>{desc}</div>}
+        <div className="lineage-node__label" title={label}>
+          {label}
+        </div>
+        {desc && (
+          <div className="lineage-node__desc" title={desc}>
+            {desc}
+          </div>
+        )}
       </div>
       <Handle type="source" position={Position.Right} className="lineage-handle lineage-handle--source" />
     </div>
@@ -112,7 +130,7 @@ FieldNode.displayName = 'FieldNode';
 export const nodeTypes = {
   dataset: DatasetNode,
   job: JobNode,
-  field: FieldNode,
+  field: FieldNode
 };
 
 export { DatasetNode, JobNode, FieldNode };

@@ -2,10 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Plus, X, FolderKanban, GitBranch, AlertTriangle } from 'lucide-react';
 import { useDolphinSchedulerApi } from '../../contexts/DolphinSchedulerContext';
 import { useProjectPermissions } from '../../hooks/useProjectPermissions';
-import type {
-  DolphinSchedulerApi,
-  DSProject, DSEnvironment, DSAlertGroup,
-} from '../../types/dolphinscheduler';
+import type { DolphinSchedulerApi, DSProject, DSEnvironment, DSAlertGroup } from '../../types/dolphinscheduler';
 import type { OpenCodeConfig } from '../../types/opencode-backend';
 import ProjectListView from './components/ProjectListView';
 import ProjectDetailView from './components/ProjectDetailView';
@@ -65,18 +62,18 @@ const ScheduleManagementPanelInner: React.FC<{
       try {
         const [envRes, agRes] = await Promise.all([
           api.environment.list({ pageNo: 1, pageSize: 100 }),
-          api.alertGroup.list({ pageNo: 1, pageSize: 100 }),
+          api.alertGroup.list({ pageNo: 1, pageSize: 100 })
         ]);
         if (cancelled) return;
         if (envRes.code === 0 && envRes.data) {
-          const list = Array.isArray(envRes.data) ? envRes.data : (envRes.data.totalList || []);
+          const list = Array.isArray(envRes.data) ? envRes.data : envRes.data.totalList || [];
           setEnvironments(list);
         } else {
           console.warn('[ScheduleManagement] Environments response:', envRes);
         }
         // 个别版本的 DS 返回 status=SUCCESS 而非 code=0，两种成功形态都认
         if ((agRes.code === 0 || (agRes as any).status === 'SUCCESS') && agRes.data) {
-          const list = Array.isArray(agRes.data) ? agRes.data : (agRes.data.totalList || []);
+          const list = Array.isArray(agRes.data) ? agRes.data : agRes.data.totalList || [];
           setAlertGroups(list);
         } else {
           console.warn('[ScheduleManagement] Alert groups response:', agRes);
@@ -86,7 +83,9 @@ const ScheduleManagementPanelInner: React.FC<{
       }
     };
     fetchSharedConfig();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [api]);
 
   // 右键菜单：点击空白处或按 Esc 关闭
@@ -115,22 +114,25 @@ const ScheduleManagementPanelInner: React.FC<{
     setActiveTabId(id);
   }, []);
 
-  const closeTab = useCallback((tabId: string) => {
-    // 始终保留至少一个标签页：关到最后一个时把它重置回项目列表而不是一起关掉
-    if (tabs.length <= 1) {
-      const only = tabs[0];
-      setTabs([{ id: only.id, project: null }]);
-      setActiveTabId(only.id);
-      return;
-    }
-    const closedIndex = tabs.findIndex(t => t.id === tabId);
-    const remaining = tabs.filter(t => t.id !== tabId);
-    setTabs(remaining);
-    // 关掉的是当前激活页时，激活它左侧（没有左侧则右侧）的邻居
-    if (activeTabId === tabId) {
-      setActiveTabId(remaining[Math.min(closedIndex, remaining.length - 1)].id);
-    }
-  }, [tabs, activeTabId]);
+  const closeTab = useCallback(
+    (tabId: string) => {
+      // 始终保留至少一个标签页：关到最后一个时把它重置回项目列表而不是一起关掉
+      if (tabs.length <= 1) {
+        const only = tabs[0];
+        setTabs([{ id: only.id, project: null }]);
+        setActiveTabId(only.id);
+        return;
+      }
+      const closedIndex = tabs.findIndex(t => t.id === tabId);
+      const remaining = tabs.filter(t => t.id !== tabId);
+      setTabs(remaining);
+      // 关掉的是当前激活页时，激活它左侧（没有左侧则右侧）的邻居
+      if (activeTabId === tabId) {
+        setActiveTabId(remaining[Math.min(closedIndex, remaining.length - 1)].id);
+      }
+    },
+    [tabs, activeTabId]
+  );
 
   const closeOtherTabs = useCallback((tabId: string) => {
     setTabs(prev => prev.filter(t => t.id === tabId));
@@ -144,15 +146,18 @@ const ScheduleManagementPanelInner: React.FC<{
   }, []);
 
   /** 项目列表里点「进入项目」：已在别的标签打开则直接激活，否则在当前标签页原地切换 */
-  const handleEnterProject = useCallback((tabId: string, project: DSProject) => {
-    const existing = tabs.find(t => t.project?.code === project.code);
-    if (existing) {
-      setActiveTabId(existing.id);
-      return;
-    }
-    setTabs(prev => prev.map(t => (t.id === tabId ? { ...t, project } : t)));
-    setActiveTabId(tabId);
-  }, [tabs]);
+  const handleEnterProject = useCallback(
+    (tabId: string, project: DSProject) => {
+      const existing = tabs.find(t => t.project?.code === project.code);
+      if (existing) {
+        setActiveTabId(existing.id);
+        return;
+      }
+      setTabs(prev => prev.map(t => (t.id === tabId ? { ...t, project } : t)));
+      setActiveTabId(tabId);
+    },
+    [tabs]
+  );
 
   /** 项目详情页点「返回项目列表」：当前标签页退回入口，标签标题恢复为「项目列表」 */
   const handleBackToProjectList = useCallback((tabId: string) => {
@@ -199,9 +204,7 @@ const ScheduleManagementPanelInner: React.FC<{
                     setTabContextMenu({ x: e.clientX, y: e.clientY, tabId: tab.id });
                   }}
                 >
-                  <span className="sm-tab__icon">
-                    {tab.project ? <GitBranch size={13} /> : <FolderKanban size={13} />}
-                  </span>
+                  <span className="sm-tab__icon">{tab.project ? <GitBranch size={13} /> : <FolderKanban size={13} />}</span>
                   <span className="sm-tab__label">{title}</span>
                   <span
                     className="sm-tab__close"
@@ -223,27 +226,32 @@ const ScheduleManagementPanelInner: React.FC<{
         </div>
 
         {tabContextMenu && (
-          <div
-            ref={menuRef}
-            className="sm-tab-menu"
-            style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
-          >
+          <div ref={menuRef} className="sm-tab-menu" style={{ left: tabContextMenu.x, top: tabContextMenu.y }}>
             <button
               className="sm-tab-menu__item"
-              onClick={() => { closeTab(tabContextMenu.tabId); setTabContextMenu(null); }}
+              onClick={() => {
+                closeTab(tabContextMenu.tabId);
+                setTabContextMenu(null);
+              }}
             >
               关闭
             </button>
             <button
               className="sm-tab-menu__item"
               disabled={tabs.length <= 1}
-              onClick={() => { closeOtherTabs(tabContextMenu.tabId); setTabContextMenu(null); }}
+              onClick={() => {
+                closeOtherTabs(tabContextMenu.tabId);
+                setTabContextMenu(null);
+              }}
             >
               关闭其他
             </button>
             <button
               className="sm-tab-menu__item"
-              onClick={() => { closeAllTabs(); setTabContextMenu(null); }}
+              onClick={() => {
+                closeAllTabs();
+                setTabContextMenu(null);
+              }}
             >
               关闭全部
             </button>
@@ -252,11 +260,7 @@ const ScheduleManagementPanelInner: React.FC<{
 
         <div className="sm-tab-pages">
           {tabs.map(tab => (
-            <div
-              key={tab.id}
-              className={`sm-tab-page ${tab.id === activeTabId ? 'sm-tab-page--active' : ''}`}
-              role="tabpanel"
-            >
+            <div key={tab.id} className={`sm-tab-page ${tab.id === activeTabId ? 'sm-tab-page--active' : ''}`} role="tabpanel">
               {tab.project ? (
                 <ProjectDetailView
                   key={`${tab.id}:${tab.project.code}`}
@@ -295,11 +299,7 @@ interface ScheduleManagementPanelProps {
   diagnosisWorkspace?: string;
 }
 
-const ScheduleManagementPanel: React.FC<ScheduleManagementPanelProps> = ({
-  config,
-  username,
-  diagnosisWorkspace,
-}) => {
+const ScheduleManagementPanel: React.FC<ScheduleManagementPanelProps> = ({ config, username, diagnosisWorkspace }) => {
   const { api } = useDolphinSchedulerApi();
   const { permissionByCode } = useProjectPermissions();
 

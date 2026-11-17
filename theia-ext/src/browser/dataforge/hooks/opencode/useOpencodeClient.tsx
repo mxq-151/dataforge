@@ -37,9 +37,7 @@ export type { OpencodeClientBackend, OpencodeClientProviderProps, TaskRecord } f
  * 即使项目当前未激活（未显示），只要 Provider 仍在组件树中，状态就会被保留。
  */
 export function OpencodeClientProvider(props: OpencodeClientProviderProps) {
-  return props.moduleId === DATA_EXPLORE_MODULE_ID
-    ? <DataExploreClientProvider {...props} />
-    : <DevAssistantClientProvider {...props} />;
+  return props.moduleId === DATA_EXPLORE_MODULE_ID ? <DataExploreClientProvider {...props} /> : <DevAssistantClientProvider {...props} />;
 }
 
 export default useOpencodeClient;

@@ -76,7 +76,7 @@ const TabBar: React.FC<TabBarProps> = ({ tabs, activeTabId, onTabSelect, onTabCl
 
     if (nx !== menu.x || ny !== menu.y) {
       menuAdjustedRef.current = { x: nx, y: ny };
-      setMenu(prev => prev ? { ...prev, x: nx, y: ny } : prev);
+      setMenu(prev => (prev ? { ...prev, x: nx, y: ny } : prev));
     } else {
       menuAdjustedRef.current = { x: nx, y: ny };
     }
@@ -118,19 +118,18 @@ const TabBar: React.FC<TabBarProps> = ({ tabs, activeTabId, onTabSelect, onTabCl
             key={tab.id}
             className={`tab ${activeTabId === tab.id ? 'tab--active' : ''}`}
             onClick={() => onTabSelect(tab.id)}
-            onContextMenu={(e) => handleContextMenu(e, tab.id)}
+            onContextMenu={e => handleContextMenu(e, tab.id)}
             title={getRelativePath(tab.path, rootPath)}
           >
-            {tab.isSaving
-              ? <Circle size={8} className="tab__saving" />
-              : tab.isModified
-                ? <Circle size={8} className="tab__modified" />
-                : null
-            }
+            {tab.isSaving ? (
+              <Circle size={8} className="tab__saving" />
+            ) : tab.isModified ? (
+              <Circle size={8} className="tab__modified" />
+            ) : null}
             <span className="tab__name">{tab.name}</span>
             <button
               className="tab__close"
-              onClick={(e) => {
+              onClick={e => {
                 e.stopPropagation();
                 onTabClose(tab.id);
               }}
@@ -148,21 +147,11 @@ const TabBar: React.FC<TabBarProps> = ({ tabs, activeTabId, onTabSelect, onTabCl
             <XCircle size={14} />
             <span>关闭当前页</span>
           </button>
-          <button
-            className="tab-bar__context-menu-item"
-            onClick={handleCloseOthers}
-            disabled={tabs.length <= 1}
-            title="关闭其他页"
-          >
+          <button className="tab-bar__context-menu-item" onClick={handleCloseOthers} disabled={tabs.length <= 1} title="关闭其他页">
             <Layers size={14} />
             <span>关闭其他页</span>
           </button>
-          <button
-            className="tab-bar__context-menu-item"
-            onClick={handleCloseAll}
-            disabled={tabs.length === 0}
-            title="关闭全部页"
-          >
+          <button className="tab-bar__context-menu-item" onClick={handleCloseAll} disabled={tabs.length === 0} title="关闭全部页">
             <XOctagon size={14} />
             <span>关闭全部页</span>
           </button>

@@ -13,10 +13,10 @@ import { useDataSourceCache } from '../../contexts/DataSourceContext';
 import type { FileNode } from '../../types';
 
 export interface AutoCompleteItem {
-  label: string;       // 显示名称
-  detail?: string;     // 附加信息（如列类型、文件路径）
+  label: string; // 显示名称
+  detail?: string; // 附加信息（如列类型、文件路径）
   kind: 'table' | 'column' | 'file';
-  insertText: string;  // 插入到输入框的文本
+  insertText: string; // 插入到输入框的文本
 }
 
 /**
@@ -45,7 +45,7 @@ function collectFiles(nodes: FileNode[], workspacePath?: string): AutoCompleteIt
       items.push({
         label: relative,
         kind: 'file' as const,
-        insertText: relative,
+        insertText: relative
       });
     }
     if (node.type === 'folder' && node.children) {
@@ -73,15 +73,13 @@ export function useAutoCompleteData(fileTree?: FileNode[], workspacePath?: strin
         if (!key.endsWith(`:${ds.id}`)) continue;
         for (const table of tables) {
           // 表的补全文本带库名（databaseName.tableName），便于智能体定位表
-          const qualifiedName = table.databaseName
-            ? `${table.databaseName}.${table.tableName}`
-            : table.tableName;
+          const qualifiedName = table.databaseName ? `${table.databaseName}.${table.tableName}` : table.tableName;
           // 添加表名
           items.push({
             label: qualifiedName,
             detail: table.tableComment || ds.datasourceName,
             kind: 'table' as const,
-            insertText: qualifiedName,
+            insertText: qualifiedName
           });
           // 添加列名
           if (table.columns) {
@@ -90,7 +88,7 @@ export function useAutoCompleteData(fileTree?: FileNode[], workspacePath?: strin
                 label: col.columnName,
                 detail: col.columnType || col.columnComment || qualifiedName,
                 kind: 'column' as const,
-                insertText: col.columnName,
+                insertText: col.columnName
               });
             }
           }

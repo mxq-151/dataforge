@@ -18,21 +18,16 @@ interface AutoCompleteDropdownProps {
 const KIND_ICON = {
   table: Table2,
   column: Columns3,
-  file: FileText,
+  file: FileText
 };
 
 const KIND_COLOR = {
   table: '#4ec9b0',
   column: '#9cdcfe',
-  file: '#dcdcaa',
+  file: '#dcdcaa'
 };
 
-const AutoCompleteDropdown: React.FC<AutoCompleteDropdownProps> = ({
-  items,
-  selectedIndex,
-  onSelect,
-  onHover,
-}) => {
+const AutoCompleteDropdown: React.FC<AutoCompleteDropdownProps> = ({ items, selectedIndex, onSelect, onHover }) => {
   const listRef = useRef<HTMLDivElement>(null);
 
   // 滚动到选中项
@@ -58,21 +53,18 @@ const AutoCompleteDropdown: React.FC<AutoCompleteDropdownProps> = ({
           <div
             key={`${item.kind}-${item.label}-${index}`}
             className={`ai-panel__autocomplete-item ${index === selectedIndex ? 'ai-panel__autocomplete-item--active' : ''}`}
-            onMouseDown={(e) => { e.preventDefault(); onSelect(item); }}
+            onMouseDown={e => {
+              e.preventDefault();
+              onSelect(item);
+            }}
             onMouseEnter={() => onHover(index)}
           >
             <Icon size={12} style={{ color, flexShrink: 0 }} />
             <span className="ai-panel__autocomplete-label" style={{ color }}>
               {item.label}
             </span>
-            {item.detail && (
-              <span className="ai-panel__autocomplete-detail">
-                {item.detail}
-              </span>
-            )}
-            <span className="ai-panel__autocomplete-kind">
-              {item.kind === 'table' ? '表' : item.kind === 'column' ? '列' : '文件'}
-            </span>
+            {item.detail && <span className="ai-panel__autocomplete-detail">{item.detail}</span>}
+            <span className="ai-panel__autocomplete-kind">{item.kind === 'table' ? '表' : item.kind === 'column' ? '列' : '文件'}</span>
           </div>
         );
       })}

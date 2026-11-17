@@ -24,12 +24,7 @@ import { useOpencodeEvents, type UseOpencodeEventsReturn } from '../useOpencodeE
 import { useOpencodeSessions, type UseOpencodeSessionsReturn } from '../useOpencodeSessions';
 import { useOpencodeChat, type UseOpencodeChatReturn } from '../useOpencodeChat';
 import { useOpencodeBackend, type UseOpencodeBackendReturn } from '../useOpencodeBackend';
-import {
-  useAgentLog,
-  useOpencodeConnectionRuntime,
-  useOpencodeEventStream,
-  type OpencodeConnectionRuntime,
-} from './useConnectionRuntime';
+import { useAgentLog, useOpencodeConnectionRuntime, useOpencodeEventStream, type OpencodeConnectionRuntime } from './useConnectionRuntime';
 import { useFileReview, type UseFileReviewReturn } from './useFileReview';
 import { useSessionHistory, type UseSessionHistoryReturn } from './useSessionHistory';
 import { useModelContextLimit } from './useModelContextLimit';
@@ -118,14 +113,8 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
 
   // ── 会话标识 ──
   const sessions = useOpencodeSessions();
-  const {
-    currentSessionId,
-    setCurrentSessionId,
-    currentSessionParentID,
-    setCurrentSessionParentID,
-    listSessions,
-    deleteSession,
-  } = sessions;
+  const { currentSessionId, setCurrentSessionId, currentSessionParentID, setCurrentSessionParentID, listSessions, deleteSession } =
+    sessions;
 
   /**
    * 清空当前会话（同时清空「子代理会话」标记）。
@@ -141,10 +130,13 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
    * 恢复会话标识（切换工作目录会清空会话态，数据探索续聊时用它切回来）。
    * 切换目录只可能发生在根会话上（子代理会话共享父目录），故 parentID 归零。
    */
-  const restoreSession = useCallback((sessionId: string | null) => {
-    setCurrentSessionId(sessionId);
-    setCurrentSessionParentID(null);
-  }, [setCurrentSessionId, setCurrentSessionParentID]);
+  const restoreSession = useCallback(
+    (sessionId: string | null) => {
+      setCurrentSessionId(sessionId);
+      setCurrentSessionParentID(null);
+    },
+    [setCurrentSessionId, setCurrentSessionParentID]
+  );
 
   // ── 当前展示会话 ID 的 ref（事件按会话过滤用） ──
   // 子代理子会话与主会话共享同一个工作目录，SSE 的目录过滤无法区分二者；
@@ -168,7 +160,7 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
     directory,
     clientRef,
     listSessions,
-    addLog,
+    addLog
   });
 
   // ── 连接运行时 ──
@@ -184,7 +176,7 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
     clearTasks: history.clearTasks,
     clientRef,
     unsubscribeRef,
-    currentSessionIdRef,
+    currentSessionIdRef
   });
 
   // ── SSE 事件流订阅（需要 events.subscribe，故必须在两者之后） ──
@@ -193,7 +185,7 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
     client: conn.client,
     currentDirectory: conn.currentDirectory,
     subscribe: events.subscribe,
-    unsubscribeRef: conn.unsubscribeRef,
+    unsubscribeRef: conn.unsubscribeRef
   });
 
   // 连接成功后自动加载任务列表
@@ -218,7 +210,7 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
     config,
     activeLLMModel,
     setContextLimit: events.setContextLimit,
-    addLog,
+    addLog
   });
 
   // ── 任务类型（决定 AgentKit 路由与非 kit 任务的模块级系统指令） ──
@@ -228,7 +220,7 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
   const review = useFileReview({
     messages: events.messages,
     currentSessionId,
-    client: conn.client,
+    client: conn.client
   });
 
   // ── 对话控制 ──
@@ -237,22 +229,25 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
     taskType,
     currentSessionId,
     setCurrentSessionId,
-    addLog,
+    addLog
   });
 
   /** 删除服务端会话（不阻塞 UI；失败只记日志，不回滚本地已删除的事实） */
-  const deleteSessionRemote = useCallback((sessionId: string) => {
-    const c = clientRef.current;
-    if (!c) return;
-    void deleteSession(c, sessionId).catch(err => {
-      addLog({
-        source: 'agent',
-        text: `删除会话失败（已从本地历史移除）: ${err instanceof Error ? err.message : String(err)}`,
-        timestamp: new Date(),
-        level: 'warn',
+  const deleteSessionRemote = useCallback(
+    (sessionId: string) => {
+      const c = clientRef.current;
+      if (!c) return;
+      void deleteSession(c, sessionId).catch(err => {
+        addLog({
+          source: 'agent',
+          text: `删除会话失败（已从本地历史移除）: ${err instanceof Error ? err.message : String(err)}`,
+          timestamp: new Date(),
+          level: 'warn'
+        });
       });
-    });
-  }, [deleteSession, clientRef, addLog]);
+    },
+    [deleteSession, clientRef, addLog]
+  );
 
   // ── 交给 WorkspaceStrategy 的实时上下文 ──
   // 渲染期赋值：策略钩子只在异步动作里调用，读到的永远是最新值。
@@ -270,7 +265,7 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
     sessionHistoryKey: history.sessionHistoryKey,
     clientRef,
     deleteSessionRemote,
-    addLog,
+    addLog
   };
 
   return {
@@ -301,6 +296,6 @@ export function useOpencodeClientCore(options: UseOpencodeClientCoreOptions): Op
     setActiveLLMModel,
     taskType,
     setTaskType,
-    ctxRef,
+    ctxRef
   };
 }

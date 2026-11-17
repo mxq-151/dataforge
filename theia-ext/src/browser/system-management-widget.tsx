@@ -9,40 +9,39 @@ import { DataforgeModuleHost } from './dataforge-module-host';
 /** 系统管理模块宿主：外壳由 Theia 提供，内容复用 dataforge 原模块。 */
 @injectable()
 export class SystemManagementWidget extends ReactWidget {
+  static readonly ID = 'dataforge.widget.system.view';
 
-    static readonly ID = 'dataforge.widget.system.view';
+  constructor() {
+    super();
+    this.id = SystemManagementWidget.ID;
+    this.title.label = '系统管理';
+    this.title.caption = '系统管理';
+    this.title.iconClass = codicon('shield');
+    this.title.closable = false;
+    this.addClass('df-widget');
+    this.addClass('df-widget--system');
+  }
 
-    constructor() {
-        super();
-        this.id = SystemManagementWidget.ID;
-        this.title.label = '系统管理';
-        this.title.caption = '系统管理';
-        this.title.iconClass = codicon('shield');
-        this.title.closable = false;
-        this.addClass('df-widget');
-        this.addClass('df-widget--system');
-    }
+  @postConstruct()
+  protected init(): void {
+    this.update();
+  }
 
-    @postConstruct()
-    protected init(): void {
-        this.update();
-    }
+  protected onAfterAttach(msg: Message): void {
+    super.onAfterAttach(msg);
+    trace('widget.attach', { widgetId: this.id });
+  }
 
-    protected onAfterAttach(msg: Message): void {
-        super.onAfterAttach(msg);
-        trace('widget.attach', { widgetId: this.id });
-    }
+  protected onBeforeDetach(msg: Message): void {
+    trace('widget.detach', { widgetId: this.id });
+    super.onBeforeDetach(msg);
+  }
 
-    protected onBeforeDetach(msg: Message): void {
-        trace('widget.detach', { widgetId: this.id });
-        super.onBeforeDetach(msg);
-    }
-
-    protected render(): React.ReactNode {
-        return (
-            <DataforgeModuleHost>
-                <SystemManagementPanel />
-            </DataforgeModuleHost>
-        );
-    }
+  protected render(): React.ReactNode {
+    return (
+      <DataforgeModuleHost>
+        <SystemManagementPanel />
+      </DataforgeModuleHost>
+    );
+  }
 }

@@ -44,7 +44,7 @@ const SessionSwitcher: React.FC<SessionSwitcherProps> = ({
   disabled = false,
   dataExploreDirs,
   dataExploreTaskFiles,
-  dataExploreToggleSession,
+  dataExploreToggleSession
 }) => {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -102,11 +102,7 @@ const SessionSwitcher: React.FC<SessionSwitcherProps> = ({
     const handleScroll = (e: Event) => {
       const target = e.target as Node | null;
       // window/document 触发的滚动（target 不是节点）照旧关闭；下拉框内部滚动忽略
-      if (
-        target
-        && typeof (target as unknown as { nodeType?: number }).nodeType === 'number'
-        && dropdownRef.current?.contains(target)
-      ) {
+      if (target && typeof (target as unknown as { nodeType?: number }).nodeType === 'number' && dropdownRef.current?.contains(target)) {
         return;
       }
       handleClose();
@@ -130,22 +126,28 @@ const SessionSwitcher: React.FC<SessionSwitcherProps> = ({
   const currentTask = tasks.find(t => t.sessionId === currentSessionId);
   const displayTitle = currentTask?.title || '请选择对话';
 
-  const handleSwitch = useCallback(async (sessionId: string) => {
-    setOpen(false);
-    await onSwitchSession(sessionId);
-  }, [onSwitchSession]);
+  const handleSwitch = useCallback(
+    async (sessionId: string) => {
+      setOpen(false);
+      await onSwitchSession(sessionId);
+    },
+    [onSwitchSession]
+  );
 
   const handleNew = useCallback(async () => {
     setOpen(false);
     await onNewSession();
   }, [onNewSession]);
 
-  const handleDelete = useCallback((e: React.MouseEvent, sessionId: string) => {
-    e.stopPropagation();
-    // 正在重命名的那一行被删掉时，顺带退出编辑态（否则 editingId 指向已不存在的行）
-    setEditingId(prev => (prev === sessionId ? null : prev));
-    onDeleteSession(sessionId);
-  }, [onDeleteSession]);
+  const handleDelete = useCallback(
+    (e: React.MouseEvent, sessionId: string) => {
+      e.stopPropagation();
+      // 正在重命名的那一行被删掉时，顺带退出编辑态（否则 editingId 指向已不存在的行）
+      setEditingId(prev => (prev === sessionId ? null : prev));
+      onDeleteSession(sessionId);
+    },
+    [onDeleteSession]
+  );
 
   const handleStartRename = useCallback((e: React.MouseEvent, task: TaskRecord) => {
     e.stopPropagation();
@@ -166,15 +168,18 @@ const SessionSwitcher: React.FC<SessionSwitcherProps> = ({
     setEditText('');
   }, []);
 
-  const handleEditKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      handleConfirmRename();
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      handleCancelRename();
-    }
-  }, [handleConfirmRename, handleCancelRename]);
+  const handleEditKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        handleConfirmRename();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        handleCancelRename();
+      }
+    },
+    [handleConfirmRename, handleCancelRename]
+  );
 
   /** 格式化时间戳为可读字符串 */
   const formatTime = (ts: number): string => {
@@ -196,10 +201,13 @@ const SessionSwitcher: React.FC<SessionSwitcherProps> = ({
     return m;
   }, [dataExploreTaskFiles]);
   const openDeDirs = useMemo(() => new Set((dataExploreDirs ?? []).map(d => d.dir)), [dataExploreDirs]);
-  const handleToggleFile = useCallback((e: React.MouseEvent, taskFile: DataExploreTaskFile | undefined) => {
-    e.stopPropagation();
-    if (taskFile) dataExploreToggleSession?.(taskFile.sessionId);
-  }, [dataExploreToggleSession]);
+  const handleToggleFile = useCallback(
+    (e: React.MouseEvent, taskFile: DataExploreTaskFile | undefined) => {
+      e.stopPropagation();
+      if (taskFile) dataExploreToggleSession?.(taskFile.sessionId);
+    },
+    [dataExploreToggleSession]
+  );
 
   return (
     <div className="ai-panel__session-switcher" ref={dropdownRef}>
@@ -228,9 +236,7 @@ const SessionSwitcher: React.FC<SessionSwitcherProps> = ({
             <span>新建会话</span>
           </button>
           <div className="ai-panel__session-list">
-            {tasks.length === 0 && (
-              <div className="ai-panel__session-empty">暂无历史任务</div>
-            )}
+            {tasks.length === 0 && <div className="ai-panel__session-empty">暂无历史任务</div>}
             {tasks.map(task => {
               const taskFile = deTaskFileMap.get(task.sessionId);
               const deMode = !!dataExploreTaskFiles;
@@ -264,7 +270,10 @@ const SessionSwitcher: React.FC<SessionSwitcherProps> = ({
                       <button
                         type="button"
                         className="ai-panel__session-edit-confirm"
-                        onClick={e => { e.stopPropagation(); handleConfirmRename(); }}
+                        onClick={e => {
+                          e.stopPropagation();
+                          handleConfirmRename();
+                        }}
                         title="确认"
                       >
                         <Check size={12} />
@@ -272,7 +281,10 @@ const SessionSwitcher: React.FC<SessionSwitcherProps> = ({
                       <button
                         type="button"
                         className="ai-panel__session-edit-cancel"
-                        onClick={e => { e.stopPropagation(); handleCancelRename(); }}
+                        onClick={e => {
+                          e.stopPropagation();
+                          handleCancelRename();
+                        }}
                         title="取消"
                       >
                         <X size={12} />
@@ -280,12 +292,8 @@ const SessionSwitcher: React.FC<SessionSwitcherProps> = ({
                     </div>
                   ) : (
                     <>
-                      <span className="ai-panel__session-item-title">
-                        {task.title}
-                      </span>
-                      <span className="ai-panel__session-item-time">
-                        {formatTime(task.updatedAt)}
-                      </span>
+                      <span className="ai-panel__session-item-title">{task.title}</span>
+                      <span className="ai-panel__session-item-time">{formatTime(task.updatedAt)}</span>
                       <button
                         type="button"
                         className="ai-panel__session-rename-btn"

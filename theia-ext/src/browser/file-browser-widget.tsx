@@ -14,23 +14,23 @@ import { DataforgeService } from './dataforge-service';
 import { FILE_BROWSER_WIDGET_ID } from './widget-ids';
 import { FileBrowserView, FsNode, DroppedItem } from './views/file-browser-view';
 import {
-    FileOpResult,
-    checkInsideRoot,
-    copyEntries as copyEntriesOp,
-    createEntry as createEntryOp,
-    deleteEntries as deleteEntriesOp,
-    importFromPath as importFromPathOp,
-    isSameOrInside,
-    moveEntries as moveEntriesOp,
-    nameOf,
-    renameEntry as renameEntryOp,
-    stripPath,
-    uniqueDest
+  FileOpResult,
+  checkInsideRoot,
+  copyEntries as copyEntriesOp,
+  createEntry as createEntryOp,
+  deleteEntries as deleteEntriesOp,
+  importFromPath as importFromPathOp,
+  isSameOrInside,
+  moveEntries as moveEntriesOp,
+  nameOf,
+  renameEntry as renameEntryOp,
+  stripPath,
+  uniqueDest
 } from './dataforge/explorer/file-operations';
 import { createFileOpsAdapter } from './dataforge/explorer/file-service-adapter';
 import { createPackage as createPackageOp, SourceLanguage } from './dataforge/explorer/package-creation';
 import { CompileActionsService } from './dataforge/compile/compile-actions-service';
-import { ProjectInfo } from './mock-data';
+import { ProjectInfo } from './dataforge/types/project';
 import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-service';
 
 /** 兼容文件内既有命名 */
@@ -46,513 +46,527 @@ const MAX_IMPORT_ENTRIES = 5000;
 const MAX_BROWSER_FILE_BYTES = 200 * 1024 * 1024;
 
 interface ElectronCore {
-    getPathForFile?: (file: File) => string;
+  getPathForFile?: (file: File) => string;
 }
 
 interface DuResult {
-    bytes: number;
-    files: number;
-    truncated: boolean;
+  bytes: number;
+  files: number;
+  truncated: boolean;
 }
 
 interface EditorRef {
-    widget: EditorWidget;
-    path: string;
+  widget: EditorWidget;
+  path: string;
 }
 
 /** 文件浏览器：展示真实文件系统目录树，点击文件用 Theia 编辑器打开 */
 @injectable()
 export class FileBrowserWidget extends ReactWidget {
+  static readonly ID = FILE_BROWSER_WIDGET_ID;
 
-    static readonly ID = FILE_BROWSER_WIDGET_ID;
+  @inject(DataforgeService)
+  protected readonly service: DataforgeService;
 
-    @inject(DataforgeService)
-    protected readonly service: DataforgeService;
+  @inject(FileService)
+  protected readonly fileService: FileService;
 
-    @inject(FileService)
-    protected readonly fileService: FileService;
+  @inject(EditorManager)
+  protected readonly editorManager: EditorManager;
 
-    @inject(EditorManager)
-    protected readonly editorManager: EditorManager;
+  @inject(ApplicationShell)
+  protected readonly shell: ApplicationShell;
 
-    @inject(ApplicationShell)
-    protected readonly shell: ApplicationShell;
+  @inject(ScheduleSubmitService)
+  protected readonly scheduleService: ScheduleSubmitService;
 
-    @inject(ScheduleSubmitService)
-    protected readonly scheduleService: ScheduleSubmitService;
+  @inject(CompileActionsService)
+  protected readonly compileService: CompileActionsService;
 
-    @inject(CompileActionsService)
-    protected readonly compileService: CompileActionsService;
+  @inject(MessageService)
+  protected readonly messages: MessageService;
 
-    @inject(MessageService)
-    protected readonly messages: MessageService;
+  protected project: ProjectInfo | undefined;
 
-    protected project: ProjectInfo | undefined;
+  /** 工作页 header 刷新按钮触发的重新加载序号 */
+  protected reloadSeq = 0;
 
-    /** 工作页 header 刷新按钮触发的重新加载序号 */
-    protected reloadSeq = 0;
+  constructor() {
+    super();
+    this.id = FileBrowserWidget.ID;
+    this.title.label = '文件浏览器';
+    this.title.caption = '项目文件浏览器';
+    this.title.iconClass = codicon('files');
+    this.title.closable = false;
+    this.addClass('df-widget');
+    this.addClass('df-widget--explorer');
+  }
 
-    constructor() {
-        super();
-        this.id = FileBrowserWidget.ID;
-        this.title.label = '文件浏览器';
-        this.title.caption = '项目文件浏览器';
-        this.title.iconClass = codicon('files');
-        this.title.closable = false;
-        this.addClass('df-widget');
-        this.addClass('df-widget--explorer');
-    }
-
-    @postConstruct()
-    protected init(): void {
-        this.toDispose.push(this.service.onDidChangeProject(project => {
-            this.project = project;
-            this.update();
-        }));
-        this.toDispose.push(this.service.onDidRequestTreeReload(() => {
-            this.reloadSeq += 1;
-            this.update();
-        }));
-        this.toDispose.push(this.service.onDidChangeWorkspaceRoot(() => this.update()));
-        this.project = this.service.selectedProject;
+  @postConstruct()
+  protected init(): void {
+    this.toDispose.push(
+      this.service.onDidChangeProject(project => {
+        this.project = project;
         this.update();
-    }
+      })
+    );
+    this.toDispose.push(
+      this.service.onDidRequestTreeReload(() => {
+        this.reloadSeq += 1;
+        this.update();
+      })
+    );
+    this.toDispose.push(this.service.onDidChangeWorkspaceRoot(() => this.update()));
+    this.project = this.service.selectedProject;
+    this.update();
+  }
 
-    /**
-     * 树中打开目录 → 工作目录跟随。
-     * 只允许在项目根内切换：越界（含 ../、绝对路径穿越）时写入日志说明，不静默忽略。
-     */
-    protected openDir = (path: string): void => {
-        const root = this.service.projectWorkspaceRoot;
-        const target = path.replace(/[/\\]+$/, '');
-        if (!root) {
+  /**
+   * 树中打开目录 → 工作目录跟随。
+   * 只允许在项目根内切换：越界（含 ../、绝对路径穿越）时写入日志说明，不静默忽略。
+   */
+  protected openDir = (path: string): void => {
+    const root = this.service.projectWorkspaceRoot;
+    const target = path.replace(/[/\\]+$/, '');
+    if (!root) {
+      return;
+    }
+    const base = root.replace(/[/\\]+$/, '');
+    if (target !== base && !target.startsWith(`${base}/`)) {
+      this.service.appendLog({
+        time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+        level: 'WARN',
+        text: `[workspace] 拒绝切换工作目录：${path} 不在项目根 ${root} 下`
+      });
+      return;
+    }
+    this.service.setWorkspaceRoot(target);
+  };
+
+  /** 右键节点 → 单任务（文件）/ 批量（文件夹）提交调度 */
+  protected submitSchedule = (node: FsNode): void => {
+    void this.scheduleService.open(node.type === 'folder' ? 'folder' : 'file', node.path);
+  };
+
+  /** 通过 Theia FileService 读取真实目录 */
+  protected readDir = async (path: string): Promise<FsNode[]> => {
+    const stat = await this.fileService.resolve(URI.fromFilePath(path));
+    const children = stat.children ?? [];
+    return children
+      .map(
+        child =>
+          ({
+            name: child.name,
+            path: child.resource.path.toString(),
+            type: child.isDirectory ? 'folder' : 'file'
+          }) as FsNode
+      )
+      .sort((a, b) => {
+        if (a.type !== b.type) {
+          return a.type === 'folder' ? -1 : 1;
+        }
+        return a.name.localeCompare(b.name);
+      });
+  };
+
+  /** 点击文件：用 Theia 原生编辑器（Monaco）打开，LSP 能力随语言服务生效 */
+  protected openFile = (path: string): void => {
+    const uri = URI.fromFilePath(path);
+    const editors = this.editorManager.all;
+    const currentIsEditor = !!this.shell.currentWidget && editors.indexOf(this.shell.currentWidget as never) !== -1;
+
+    if (editors.length === 0) {
+      // 主区当前只有文件浏览器：分栏到右侧打开，目录树保持可见
+      void this.editorManager.open(uri, { mode: 'activate', widgetOptions: { mode: 'split-right' } });
+    } else if (currentIsEditor) {
+      // 已经在编辑器分组里：直接开新标签，不再产生新的分栏
+      void this.editorManager.open(uri, { mode: 'activate' });
+    } else {
+      // 当前焦点在目录树上：先切到已有编辑器分组，再打开，避免覆盖目录树
+      void this.shell.activateWidget(editors[0].id);
+      window.setTimeout(() => void this.editorManager.open(uri, { mode: 'activate' }), 150);
+    }
+  };
+
+  // ============================== 文件操作 ==============================
+
+  protected root(): string | undefined {
+    return this.service.projectWorkspaceRoot ?? this.service.workspaceRoot;
+  }
+
+  protected log(level: 'INFO' | 'WARN' | 'ERROR' | 'OK', text: string): void {
+    this.service.appendLog({ time: now(), level, text });
+  }
+
+  protected openEditors(): EditorRef[] {
+    const result: EditorRef[] = [];
+    for (const widget of this.editorManager.all) {
+      const uri = widget.getResourceUri();
+      if (uri) {
+        result.push({ widget, path: uri.path.toString() });
+      }
+    }
+    return result;
+  }
+
+  protected editorsUnder(paths: string[]): EditorRef[] {
+    return this.openEditors().filter(editor => paths.some(path => isSameOrInside(editor.path, path)));
+  }
+
+  /** 删除/移动前检查未保存修改：有脏编辑器时拒绝操作，避免磁盘与编辑器内容互相覆盖 */
+  protected dirtyUnder(paths: string[]): string[] {
+    return this.editorsUnder(paths)
+      .filter(editor => editor.widget.saveable.dirty)
+      .map(editor => editor.path);
+  }
+
+  protected closeEditors(editors: EditorRef[]): void {
+    for (const editor of editors) {
+      editor.widget.close();
+    }
+  }
+
+  protected async reopenEditors(editors: EditorRef[]): Promise<void> {
+    for (const editor of editors) {
+      try {
+        await this.editorManager.open(URI.fromFilePath(editor.path), { mode: 'activate' });
+      } catch {
+        // 原路径已不可打开时忽略：文件本身未发生移动
+      }
+    }
+  }
+
+  /** 移动/重命名后把已打开的编辑器标签跟随到新路径 */
+  protected async reopenMoved(editors: EditorRef[], moves: { from: string; to: string }[]): Promise<void> {
+    for (const editor of editors) {
+      const hit = moves.find(move => isSameOrInside(editor.path, move.from));
+      if (!hit) {
+        continue;
+      }
+      const suffix = stripSlash(editor.path).slice(stripSlash(hit.from).length);
+      const nextPath = `${stripSlash(hit.to)}${suffix}`;
+      try {
+        await this.editorManager.open(URI.fromFilePath(nextPath), { mode: 'activate' });
+      } catch (err) {
+        this.log('WARN', `[explorer] 重新打开 ${nextPath} 失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
+  /** 若当前工作目录被移动/删除，把它收敛回项目根或新路径，避免 cwd 指向不存在的目录 */
+  protected syncWorkspaceRootAfter(moves: { from: string; to: string }[]): void {
+    const cwd = this.service.workspaceRoot;
+    const root = this.root();
+    if (!cwd || !root) {
+      return;
+    }
+    for (const move of moves) {
+      if (isSameOrInside(cwd, move.from)) {
+        const suffix = stripSlash(cwd).slice(stripSlash(move.from).length);
+        this.service.setWorkspaceRoot(`${stripSlash(move.to)}${suffix}`);
+        return;
+      }
+    }
+  }
+
+  /** 把 Theia FileService 适配给纯逻辑层；文件操作/拖入都走这一份实现，便于单测覆盖 */
+  protected ops(): ReturnType<typeof createFileOpsAdapter> {
+    return createFileOpsAdapter(this.fileService, path => this.measureDir(path));
+  }
+
+  protected async createEntry(parentDir: string, name: string, kind: 'file' | 'folder'): Promise<FileOpResult> {
+    const result = await createEntryOp(this.ops(), { root: this.root(), parentDir, name, kind });
+    if (result.ok && result.path) {
+      this.log('INFO', `[explorer] 已创建${kind === 'file' ? '文件' : '文件夹'} ${result.path}`);
+      // 新建后在文件浏览器中定位（树里展开并选中），不抢占编辑器标签
+    }
+    return result;
+  }
+
+  /** 右键 → 新建 Java / Scala 包：按源码根 + 当前包前缀解析出目标目录 */
+  protected async createPackage(parentDir: string, language: SourceLanguage, packageName: string): Promise<FileOpResult> {
+    const result = await createPackageOp(this.ops(), {
+      rootPath: this.root() ?? '',
+      anchorDir: parentDir,
+      language,
+      input: packageName
+    });
+    if (result.ok) {
+      this.log('INFO', `[explorer] ${result.message ?? `已创建包 ${result.packageName}`}（${result.path}）`);
+    } else {
+      this.log('WARN', `[explorer] 新建包失败：${result.error ?? '未知原因'}`);
+    }
+    return result;
+  }
+
+  /** 右键 → 编译程序：与编辑器右键菜单走同一份编译动作 */
+  protected compileFile = (node: FsNode): void => {
+    void this.compileService.compile(node.path);
+  };
+
+  protected async renameEntry(path: string, newName: string): Promise<FileOpResult> {
+    const dirty = this.dirtyUnder([path]);
+    if (dirty.length > 0) {
+      return { ok: false, error: `以下文件有未保存修改，请先保存或关闭再重命名：${dirty.join('、')}` };
+    }
+    const editors = this.editorsUnder([path]);
+    this.closeEditors(editors);
+    const result = await renameEntryOp(this.ops(), { root: this.root(), path, newName });
+    if (!result.ok || !result.path) {
+      await this.reopenEditors(editors);
+      return result;
+    }
+    await this.reopenMoved(editors, [{ from: path, to: result.path }]);
+    this.syncWorkspaceRootAfter([{ from: path, to: result.path }]);
+    this.log('INFO', `[explorer] 已重命名 ${path} → ${result.path}`);
+    return result;
+  }
+
+  protected async deleteEntries(paths: string[]): Promise<FileOpResult> {
+    const dirty = this.dirtyUnder(paths);
+    if (dirty.length > 0) {
+      return { ok: false, error: `以下文件有未保存修改，请先保存或关闭再删除：${dirty.join('、')}` };
+    }
+    const editors = this.editorsUnder(paths);
+    this.closeEditors(editors);
+    const root = this.root();
+    const result = await deleteEntriesOp(this.ops(), { root, paths });
+    if (!result.ok) {
+      this.log('ERROR', `[explorer] 删除失败：${result.error ?? '未知原因'}`);
+    } else {
+      paths.forEach(path => this.log('INFO', `[explorer] 已删除 ${path}`));
+    }
+    this.syncWorkspaceRootAfter(paths.map(path => ({ from: path, to: root ?? path })));
+    return result;
+  }
+
+  protected async moveEntries(paths: string[], targetDir: string): Promise<FileOpResult> {
+    const dirty = this.dirtyUnder(paths);
+    if (dirty.length > 0) {
+      return { ok: false, error: `以下文件有未保存修改，请先保存或关闭再移动：${dirty.join('、')}` };
+    }
+    const editors = this.editorsUnder(paths);
+    this.closeEditors(editors);
+    const result = await moveEntriesOp(this.ops(), { root: this.root(), paths, targetDir });
+    const moves = result.moves ?? [];
+    if (!result.ok && moves.length === 0) {
+      // 预检失败（同名冲突 / 目标非法）时没有发生移动，把标签原样恢复
+      await this.reopenEditors(editors);
+      return result;
+    }
+    await this.reopenMoved(editors, moves);
+    this.syncWorkspaceRootAfter(moves);
+    if (result.ok) {
+      moves.forEach(move => this.log('INFO', `[explorer] 已移动 ${move.from} → ${move.to}`));
+    } else {
+      this.log('ERROR', `[explorer] 移动失败：${result.error ?? '未知原因'}`);
+    }
+    return result;
+  }
+
+  protected async copyEntries(paths: string[], targetDir: string): Promise<FileOpResult> {
+    const result = await copyEntriesOp(this.ops(), { root: this.root(), paths, targetDir });
+    if (result.ok) {
+      paths.forEach(path => this.log('INFO', `[explorer] 已复制 ${path} → ${targetDir}`));
+      if (result.message) {
+        this.log('WARN', `[explorer] ${result.message}`);
+      }
+    } else {
+      this.log('ERROR', `[explorer] 复制失败：${result.error ?? '未知原因'}`);
+    }
+    return result;
+  }
+
+  // ============================== 系统拖入 ==============================
+
+  protected electronCore(): ElectronCore | undefined {
+    return (window as unknown as { electronTheiaCore?: ElectronCore }).electronTheiaCore;
+  }
+
+  protected async measureDir(path: string): Promise<DuResult> {
+    const bridge = (window as unknown as { dataforge?: { fs?: (op: string, args: Record<string, unknown>) => Promise<unknown> } })
+      .dataforge;
+    if (typeof bridge?.fs !== 'function') {
+      return { bytes: 0, files: 0, truncated: false };
+    }
+    try {
+      return (await bridge.fs('du', { path, maxEntries: MAX_IMPORT_ENTRIES })) as DuResult;
+    } catch {
+      return { bytes: 0, files: 0, truncated: false };
+    }
+  }
+
+  /** 拖入的外部真实路径：目录判定、重名改名、大小/条目限制都在纯逻辑层完成 */
+  protected importFromPath(sourcePath: string, targetDir: string): Promise<FileOpResult> {
+    return importFromPathOp(this.ops(), { root: this.root(), sourcePath, targetDir });
+  }
+
+  protected entryFile(entry: FileSystemFileEntry): Promise<File> {
+    return new Promise((resolve, reject) => entry.file(resolve, reject));
+  }
+
+  protected readDirectoryEntries(entry: FileSystemDirectoryEntry): Promise<FileSystemEntry[]> {
+    return new Promise((resolve, reject) => {
+      const reader = entry.createReader();
+      const all: FileSystemEntry[] = [];
+      const readBatch = (): void => {
+        reader.readEntries(batch => {
+          if (batch.length === 0) {
+            resolve(all);
             return;
-        }
-        const base = root.replace(/[/\\]+$/, '');
-        if (target !== base && !target.startsWith(`${base}/`)) {
-            this.service.appendLog({
-                time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
-                level: 'WARN',
-                text: `[workspace] 拒绝切换工作目录：${path} 不在项目根 ${root} 下`
-            });
-            return;
-        }
-        this.service.setWorkspaceRoot(target);
-    };
+          }
+          all.push(...batch);
+          readBatch();
+        }, reject);
+      };
+      readBatch();
+    });
+  }
 
-    /** 右键节点 → 单任务（文件）/ 批量（文件夹）提交调度 */
-    protected submitSchedule = (node: FsNode): void => {
-        void this.scheduleService.open(node.type === 'folder' ? 'folder' : 'file', node.path);
-    };
+  /** 浏览器端（无真实路径）：按 webkitGetAsEntry 的目录结构逐文件读取并落盘 */
+  protected async importBrowserEntry(
+    entry: FileSystemEntry,
+    targetDir: string,
+    limits: { bytes: number; files: number }
+  ): Promise<string[]> {
+    const name = entry.name || '未命名';
+    if (entry.isDirectory) {
+      const dirPath = await uniqueDest(this.ops(), targetDir, name, true);
+      await this.fileService.createFolder(URI.fromFilePath(dirPath));
+      const children = await this.readDirectoryEntries(entry as FileSystemDirectoryEntry);
+      const created: string[] = [];
+      for (const child of children) {
+        created.push(...(await this.importBrowserEntry(child, dirPath, limits)));
+      }
+      return created;
+    }
+    if (!entry.isFile) {
+      return [];
+    }
+    const file = await this.entryFile(entry as FileSystemFileEntry);
+    if (file.size > MAX_BROWSER_FILE_BYTES) {
+      throw new Error(`${file.name} 超过浏览器端 ${Math.round(MAX_BROWSER_FILE_BYTES / 1024 / 1024)} MB 单文件上限，请在桌面端拖入`);
+    }
+    limits.bytes += file.size;
+    limits.files += 1;
+    if (limits.bytes > MAX_IMPORT_TOTAL_BYTES || limits.files > MAX_IMPORT_ENTRIES) {
+      throw new Error(`本次导入超过 ${MAX_IMPORT_ENTRIES} 个文件或 ${Math.round(MAX_IMPORT_TOTAL_BYTES / 1024 / 1024 / 1024)} GB 上限`);
+    }
+    const dest = await uniqueDest(this.ops(), targetDir, name, false);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    await this.fileService.writeFile(URI.fromFilePath(dest), BinaryBuffer.wrap(bytes));
+    return [nameOf(dest)];
+  }
 
-    /** 通过 Theia FileService 读取真实目录 */
-    protected readDir = async (path: string): Promise<FsNode[]> => {
-        const stat = await this.fileService.resolve(URI.fromFilePath(path));
-        const children = stat.children ?? [];
-        return children
-            .map(child => ({
-                name: child.name,
-                path: child.resource.path.toString(),
-                type: child.isDirectory ? 'folder' : 'file'
-            } as FsNode))
-            .sort((a, b) => {
-                if (a.type !== b.type) {
-                    return a.type === 'folder' ? -1 : 1;
-                }
-                return a.name.localeCompare(b.name);
-            });
-    };
+  protected importDropped = async (items: DroppedItem[], targetDir: string): Promise<FileOpResult> => {
+    const invalid = checkInsideRoot(this.root(), targetDir);
+    if (invalid) {
+      return { ok: false, error: invalid };
+    }
+    if (!(await this.fileService.exists(URI.fromFilePath(targetDir)))) {
+      return { ok: false, error: `目标目录不存在：${targetDir}` };
+    }
+    const core = this.electronCore();
+    const electron = typeof core?.getPathForFile === 'function';
+    const names: string[] = [];
+    const renamedNames: string[] = [];
+    const errors: string[] = [];
+    const limits = { bytes: 0, files: 0 };
 
-    /** 点击文件：用 Theia 原生编辑器（Monaco）打开，LSP 能力随语言服务生效 */
-    protected openFile = (path: string): void => {
-        const uri = URI.fromFilePath(path);
-        const editors = this.editorManager.all;
-        const currentIsEditor = !!this.shell.currentWidget && editors.indexOf(this.shell.currentWidget as never) !== -1;
-
-        if (editors.length === 0) {
-            // 主区当前只有文件浏览器：分栏到右侧打开，目录树保持可见
-            void this.editorManager.open(uri, { mode: 'activate', widgetOptions: { mode: 'split-right' } });
-        } else if (currentIsEditor) {
-            // 已经在编辑器分组里：直接开新标签，不再产生新的分栏
-            void this.editorManager.open(uri, { mode: 'activate' });
+    for (const item of items) {
+      try {
+        if (electron) {
+          const sourcePath = core!.getPathForFile!(item.file);
+          if (!sourcePath) {
+            errors.push(`${item.file.name}：无法从系统拖拽事件中获取真实路径`);
+            continue;
+          }
+          const result = await this.importFromPath(sourcePath, targetDir);
+          if (result.ok && result.path) {
+            names.push(nameOf(result.path));
+            if (result.renamedTo) {
+              renamedNames.push(`${item.file.name} → ${result.renamedTo}`);
+            }
+          } else {
+            errors.push(`${item.file.name}：${result.error ?? '导入失败'}`);
+          }
+        } else if (item.dirEntry) {
+          names.push(...(await this.importBrowserEntry(item.dirEntry, targetDir, limits)));
+        } else if (item.file.size > MAX_BROWSER_FILE_BYTES) {
+          errors.push(`${item.file.name} 超过浏览器端 ${Math.round(MAX_BROWSER_FILE_BYTES / 1024 / 1024)} MB 单文件上限，请在桌面端拖入`);
         } else {
-            // 当前焦点在目录树上：先切到已有编辑器分组，再打开，避免覆盖目录树
-            void this.shell.activateWidget(editors[0].id);
-            window.setTimeout(() => void this.editorManager.open(uri, { mode: 'activate' }), 150);
+          const dest = await uniqueDest(this.ops(), targetDir, item.file.name, false);
+          const bytes = new Uint8Array(await item.file.arrayBuffer());
+          await this.fileService.writeFile(URI.fromFilePath(dest), BinaryBuffer.wrap(bytes));
+          names.push(nameOf(dest));
         }
-    };
-
-    // ============================== 文件操作 ==============================
-
-    protected root(): string | undefined {
-        return this.service.projectWorkspaceRoot ?? this.service.workspaceRoot;
+      } catch (err) {
+        errors.push(`${item.file.name}：${err instanceof Error ? err.message : String(err)}`);
+      }
     }
 
-    protected log(level: 'INFO' | 'WARN' | 'ERROR' | 'OK', text: string): void {
-        this.service.appendLog({ time: now(), level, text });
+    if (names.length === 0) {
+      const message = errors.length > 0 ? errors.join('；') : '没有可导入的文件';
+      this.messages.error(`导入失败：${message}`);
+      this.log('ERROR', `[explorer] 拖入 ${targetDir} 失败：${message}`);
+      return { ok: false, error: message };
     }
+    const summary =
+      `已导入 ${names.length} 项到 ${nameOf(targetDir) || targetDir}` +
+      (renamedNames.length > 0 ? `（同名自动改名：${renamedNames.slice(0, 5).join('、')}${renamedNames.length > 5 ? ' 等' : ''}）` : '') +
+      (errors.length > 0 ? `；${errors.length} 项失败：${errors.slice(0, 3).join('；')}` : '');
+    this.messages.info(summary);
+    this.log(errors.length > 0 ? 'WARN' : 'OK', `[explorer] ${summary}`);
+    return { ok: true, message: summary };
+  };
 
-    protected openEditors(): EditorRef[] {
-        const result: EditorRef[] = [];
-        for (const widget of this.editorManager.all) {
-            const uri = widget.getResourceUri();
-            if (uri) {
-                result.push({ widget, path: uri.path.toString() });
-            }
-        }
-        return result;
+  protected onAfterAttach(msg: Message): void {
+    super.onAfterAttach(msg);
+    trace('widget.attach', { widgetId: this.id });
+  }
+
+  protected onBeforeDetach(msg: Message): void {
+    trace('widget.detach', { widgetId: this.id });
+    super.onBeforeDetach(msg);
+  }
+
+  protected render(): React.ReactNode {
+    if (!this.project) {
+      return (
+        <div className="df-placeholder">
+          <div className="df-placeholder__desc">尚未选择项目</div>
+        </div>
+      );
     }
-
-    protected editorsUnder(paths: string[]): EditorRef[] {
-        return this.openEditors().filter(editor =>
-            paths.some(path => isSameOrInside(editor.path, path))
-        );
+    // 树根固定为项目根；工作目录（cwd）由树中打开的目录驱动
+    const projectRoot = this.service.projectWorkspaceRoot ?? this.service.workspaceRoot;
+    if (!projectRoot) {
+      return (
+        <div className="df-placeholder">
+          <div className="df-placeholder__desc">正在准备项目目录…</div>
+        </div>
+      );
     }
-
-    /** 删除/移动前检查未保存修改：有脏编辑器时拒绝操作，避免磁盘与编辑器内容互相覆盖 */
-    protected dirtyUnder(paths: string[]): string[] {
-        return this.editorsUnder(paths)
-            .filter(editor => editor.widget.saveable.dirty)
-            .map(editor => editor.path);
-    }
-
-    protected closeEditors(editors: EditorRef[]): void {
-        for (const editor of editors) {
-            editor.widget.close();
-        }
-    }
-
-    protected async reopenEditors(editors: EditorRef[]): Promise<void> {
-        for (const editor of editors) {
-            try {
-                await this.editorManager.open(URI.fromFilePath(editor.path), { mode: 'activate' });
-            } catch {
-                // 原路径已不可打开时忽略：文件本身未发生移动
-            }
-        }
-    }
-
-    /** 移动/重命名后把已打开的编辑器标签跟随到新路径 */
-    protected async reopenMoved(editors: EditorRef[], moves: { from: string; to: string }[]): Promise<void> {
-        for (const editor of editors) {
-            const hit = moves.find(move => isSameOrInside(editor.path, move.from));
-            if (!hit) {
-                continue;
-            }
-            const suffix = stripSlash(editor.path).slice(stripSlash(hit.from).length);
-            const nextPath = `${stripSlash(hit.to)}${suffix}`;
-            try {
-                await this.editorManager.open(URI.fromFilePath(nextPath), { mode: 'activate' });
-            } catch (err) {
-                this.log('WARN', `[explorer] 重新打开 ${nextPath} 失败：${err instanceof Error ? err.message : String(err)}`);
-            }
-        }
-    }
-
-    /** 若当前工作目录被移动/删除，把它收敛回项目根或新路径，避免 cwd 指向不存在的目录 */
-    protected syncWorkspaceRootAfter(moves: { from: string; to: string }[]): void {
-        const cwd = this.service.workspaceRoot;
-        const root = this.root();
-        if (!cwd || !root) {
-            return;
-        }
-        for (const move of moves) {
-            if (isSameOrInside(cwd, move.from)) {
-                const suffix = stripSlash(cwd).slice(stripSlash(move.from).length);
-                this.service.setWorkspaceRoot(`${stripSlash(move.to)}${suffix}`);
-                return;
-            }
-        }
-    }
-
-    /** 把 Theia FileService 适配给纯逻辑层；文件操作/拖入都走这一份实现，便于单测覆盖 */
-    protected ops(): ReturnType<typeof createFileOpsAdapter> {
-        return createFileOpsAdapter(this.fileService, path => this.measureDir(path));
-    }
-
-    protected async createEntry(parentDir: string, name: string, kind: 'file' | 'folder'): Promise<FileOpResult> {
-        const result = await createEntryOp(this.ops(), { root: this.root(), parentDir, name, kind });
-        if (result.ok && result.path) {
-            this.log('INFO', `[explorer] 已创建${kind === 'file' ? '文件' : '文件夹'} ${result.path}`);
-            // 新建后在文件浏览器中定位（树里展开并选中），不抢占编辑器标签
-        }
-        return result;
-    }
-
-    /** 右键 → 新建 Java / Scala 包：按源码根 + 当前包前缀解析出目标目录 */
-    protected async createPackage(parentDir: string, language: SourceLanguage, packageName: string): Promise<FileOpResult> {
-        const result = await createPackageOp(this.ops(), {
-            rootPath: this.root() ?? '',
-            anchorDir: parentDir,
-            language,
-            input: packageName
-        });
-        if (result.ok) {
-            this.log('INFO', `[explorer] ${result.message ?? `已创建包 ${result.packageName}`}（${result.path}）`);
-        } else {
-            this.log('WARN', `[explorer] 新建包失败：${result.error ?? '未知原因'}`);
-        }
-        return result;
-    }
-
-    /** 右键 → 编译程序：与编辑器右键菜单走同一份编译动作 */
-    protected compileFile = (node: FsNode): void => {
-        void this.compileService.compile(node.path);
-    };
-
-    protected async renameEntry(path: string, newName: string): Promise<FileOpResult> {
-        const dirty = this.dirtyUnder([path]);
-        if (dirty.length > 0) {
-            return { ok: false, error: `以下文件有未保存修改，请先保存或关闭再重命名：${dirty.join('、')}` };
-        }
-        const editors = this.editorsUnder([path]);
-        this.closeEditors(editors);
-        const result = await renameEntryOp(this.ops(), { root: this.root(), path, newName });
-        if (!result.ok || !result.path) {
-            await this.reopenEditors(editors);
-            return result;
-        }
-        await this.reopenMoved(editors, [{ from: path, to: result.path }]);
-        this.syncWorkspaceRootAfter([{ from: path, to: result.path }]);
-        this.log('INFO', `[explorer] 已重命名 ${path} → ${result.path}`);
-        return result;
-    }
-
-    protected async deleteEntries(paths: string[]): Promise<FileOpResult> {
-        const dirty = this.dirtyUnder(paths);
-        if (dirty.length > 0) {
-            return { ok: false, error: `以下文件有未保存修改，请先保存或关闭再删除：${dirty.join('、')}` };
-        }
-        const editors = this.editorsUnder(paths);
-        this.closeEditors(editors);
-        const root = this.root();
-        const result = await deleteEntriesOp(this.ops(), { root, paths });
-        if (!result.ok) {
-            this.log('ERROR', `[explorer] 删除失败：${result.error ?? '未知原因'}`);
-        } else {
-            paths.forEach(path => this.log('INFO', `[explorer] 已删除 ${path}`));
-        }
-        this.syncWorkspaceRootAfter(paths.map(path => ({ from: path, to: root ?? path })));
-        return result;
-    }
-
-    protected async moveEntries(paths: string[], targetDir: string): Promise<FileOpResult> {
-        const dirty = this.dirtyUnder(paths);
-        if (dirty.length > 0) {
-            return { ok: false, error: `以下文件有未保存修改，请先保存或关闭再移动：${dirty.join('、')}` };
-        }
-        const editors = this.editorsUnder(paths);
-        this.closeEditors(editors);
-        const result = await moveEntriesOp(this.ops(), { root: this.root(), paths, targetDir });
-        const moves = result.moves ?? [];
-        if (!result.ok && moves.length === 0) {
-            // 预检失败（同名冲突 / 目标非法）时没有发生移动，把标签原样恢复
-            await this.reopenEditors(editors);
-            return result;
-        }
-        await this.reopenMoved(editors, moves);
-        this.syncWorkspaceRootAfter(moves);
-        if (result.ok) {
-            moves.forEach(move => this.log('INFO', `[explorer] 已移动 ${move.from} → ${move.to}`));
-        } else {
-            this.log('ERROR', `[explorer] 移动失败：${result.error ?? '未知原因'}`);
-        }
-        return result;
-    }
-
-    protected async copyEntries(paths: string[], targetDir: string): Promise<FileOpResult> {
-        const result = await copyEntriesOp(this.ops(), { root: this.root(), paths, targetDir });
-        if (result.ok) {
-            paths.forEach(path => this.log('INFO', `[explorer] 已复制 ${path} → ${targetDir}`));
-            if (result.message) {
-                this.log('WARN', `[explorer] ${result.message}`);
-            }
-        } else {
-            this.log('ERROR', `[explorer] 复制失败：${result.error ?? '未知原因'}`);
-        }
-        return result;
-    }
-
-    // ============================== 系统拖入 ==============================
-
-    protected electronCore(): ElectronCore | undefined {
-        return (window as unknown as { electronTheiaCore?: ElectronCore }).electronTheiaCore;
-    }
-
-    protected async measureDir(path: string): Promise<DuResult> {
-        const bridge = (window as unknown as { dataforge?: { fs?: (op: string, args: Record<string, unknown>) => Promise<unknown> } }).dataforge;
-        if (typeof bridge?.fs !== 'function') {
-            return { bytes: 0, files: 0, truncated: false };
-        }
-        try {
-            return await bridge.fs('du', { path, maxEntries: MAX_IMPORT_ENTRIES }) as DuResult;
-        } catch {
-            return { bytes: 0, files: 0, truncated: false };
-        }
-    }
-
-    /** 拖入的外部真实路径：目录判定、重名改名、大小/条目限制都在纯逻辑层完成 */
-    protected importFromPath(sourcePath: string, targetDir: string): Promise<FileOpResult> {
-        return importFromPathOp(this.ops(), { root: this.root(), sourcePath, targetDir });
-    }
-
-    protected entryFile(entry: FileSystemFileEntry): Promise<File> {
-        return new Promise((resolve, reject) => entry.file(resolve, reject));
-    }
-
-    protected readDirectoryEntries(entry: FileSystemDirectoryEntry): Promise<FileSystemEntry[]> {
-        return new Promise((resolve, reject) => {
-            const reader = entry.createReader();
-            const all: FileSystemEntry[] = [];
-            const readBatch = (): void => {
-                reader.readEntries(batch => {
-                    if (batch.length === 0) {
-                        resolve(all);
-                        return;
-                    }
-                    all.push(...batch);
-                    readBatch();
-                }, reject);
-            };
-            readBatch();
-        });
-    }
-
-    /** 浏览器端（无真实路径）：按 webkitGetAsEntry 的目录结构逐文件读取并落盘 */
-    protected async importBrowserEntry(
-        entry: FileSystemEntry,
-        targetDir: string,
-        limits: { bytes: number; files: number }
-    ): Promise<string[]> {
-        const name = entry.name || '未命名';
-        if (entry.isDirectory) {
-            const dirPath = await uniqueDest(this.ops(), targetDir, name, true);
-            await this.fileService.createFolder(URI.fromFilePath(dirPath));
-            const children = await this.readDirectoryEntries(entry as FileSystemDirectoryEntry);
-            const created: string[] = [];
-            for (const child of children) {
-                created.push(...await this.importBrowserEntry(child, dirPath, limits));
-            }
-            return created;
-        }
-        if (!entry.isFile) {
-            return [];
-        }
-        const file = await this.entryFile(entry as FileSystemFileEntry);
-        if (file.size > MAX_BROWSER_FILE_BYTES) {
-            throw new Error(`${file.name} 超过浏览器端 ${Math.round(MAX_BROWSER_FILE_BYTES / 1024 / 1024)} MB 单文件上限，请在桌面端拖入`);
-        }
-        limits.bytes += file.size;
-        limits.files += 1;
-        if (limits.bytes > MAX_IMPORT_TOTAL_BYTES || limits.files > MAX_IMPORT_ENTRIES) {
-            throw new Error(`本次导入超过 ${MAX_IMPORT_ENTRIES} 个文件或 ${Math.round(MAX_IMPORT_TOTAL_BYTES / 1024 / 1024 / 1024)} GB 上限`);
-        }
-        const dest = await uniqueDest(this.ops(), targetDir, name, false);
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        await this.fileService.writeFile(URI.fromFilePath(dest), BinaryBuffer.wrap(bytes));
-        return [nameOf(dest)];
-    }
-
-    protected importDropped = async (items: DroppedItem[], targetDir: string): Promise<FileOpResult> => {
-        const invalid = checkInsideRoot(this.root(), targetDir);
-        if (invalid) {
-            return { ok: false, error: invalid };
-        }
-        if (!(await this.fileService.exists(URI.fromFilePath(targetDir)))) {
-            return { ok: false, error: `目标目录不存在：${targetDir}` };
-        }
-        const core = this.electronCore();
-        const electron = typeof core?.getPathForFile === 'function';
-        const names: string[] = [];
-        const renamedNames: string[] = [];
-        const errors: string[] = [];
-        const limits = { bytes: 0, files: 0 };
-
-        for (const item of items) {
-            try {
-                if (electron) {
-                    const sourcePath = core!.getPathForFile!(item.file);
-                    if (!sourcePath) {
-                        errors.push(`${item.file.name}：无法从系统拖拽事件中获取真实路径`);
-                        continue;
-                    }
-                    const result = await this.importFromPath(sourcePath, targetDir);
-                    if (result.ok && result.path) {
-                        names.push(nameOf(result.path));
-                        if (result.renamedTo) {
-                            renamedNames.push(`${item.file.name} → ${result.renamedTo}`);
-                        }
-                    } else {
-                        errors.push(`${item.file.name}：${result.error ?? '导入失败'}`);
-                    }
-                } else if (item.dirEntry) {
-                    names.push(...await this.importBrowserEntry(item.dirEntry, targetDir, limits));
-                } else if (item.file.size > MAX_BROWSER_FILE_BYTES) {
-                    errors.push(`${item.file.name} 超过浏览器端 ${Math.round(MAX_BROWSER_FILE_BYTES / 1024 / 1024)} MB 单文件上限，请在桌面端拖入`);
-                } else {
-                    const dest = await uniqueDest(this.ops(), targetDir, item.file.name, false);
-                    const bytes = new Uint8Array(await item.file.arrayBuffer());
-                    await this.fileService.writeFile(URI.fromFilePath(dest), BinaryBuffer.wrap(bytes));
-                    names.push(nameOf(dest));
-                }
-            } catch (err) {
-                errors.push(`${item.file.name}：${err instanceof Error ? err.message : String(err)}`);
-            }
-        }
-
-        if (names.length === 0) {
-            const message = errors.length > 0 ? errors.join('；') : '没有可导入的文件';
-            this.messages.error(`导入失败：${message}`);
-            this.log('ERROR', `[explorer] 拖入 ${targetDir} 失败：${message}`);
-            return { ok: false, error: message };
-        }
-        const summary = `已导入 ${names.length} 项到 ${nameOf(targetDir) || targetDir}`
-            + (renamedNames.length > 0 ? `（同名自动改名：${renamedNames.slice(0, 5).join('、')}${renamedNames.length > 5 ? ' 等' : ''}）` : '')
-            + (errors.length > 0 ? `；${errors.length} 项失败：${errors.slice(0, 3).join('；')}` : '');
-        this.messages.info(summary);
-        this.log(errors.length > 0 ? 'WARN' : 'OK', `[explorer] ${summary}`);
-        return { ok: true, message: summary };
-    };
-
-    protected onAfterAttach(msg: Message): void {
-        super.onAfterAttach(msg);
-        trace('widget.attach', { widgetId: this.id });
-    }
-
-    protected onBeforeDetach(msg: Message): void {
-        trace('widget.detach', { widgetId: this.id });
-        super.onBeforeDetach(msg);
-    }
-
-    protected render(): React.ReactNode {
-        if (!this.project) {
-            return <div className='df-placeholder'><div className='df-placeholder__desc'>尚未选择项目</div></div>;
-        }
-        // 树根固定为项目根；工作目录（cwd）由树中打开的目录驱动
-        const projectRoot = this.service.projectWorkspaceRoot ?? this.service.workspaceRoot;
-        if (!projectRoot) {
-            return <div className='df-placeholder'><div className='df-placeholder__desc'>正在准备项目目录…</div></div>;
-        }
-        const currentDir = this.service.workspaceRoot ?? projectRoot;
-        return (
-            <FileBrowserView
-                key={`${this.project.id}::${projectRoot}`}
-                rootPath={projectRoot}
-                currentDir={currentDir}
-                reloadSeq={this.reloadSeq}
-                readDir={this.readDir}
-                onOpenFile={this.openFile}
-                onOpenDir={this.openDir}
-                onSubmitSchedule={this.submitSchedule}
-                onCompile={this.compileFile}
-                onCreateEntry={(parentDir, name, kind) => this.createEntry(parentDir, name, kind)}
-                onCreatePackage={(parentDir, language, name) => this.createPackage(parentDir, language, name)}
-                onRenameEntry={(path, newName) => this.renameEntry(path, newName)}
-                onDeleteEntries={paths => this.deleteEntries(paths)}
-                onMoveEntries={(paths, targetDir) => this.moveEntries(paths, targetDir)}
-                onCopyEntries={(paths, targetDir) => this.copyEntries(paths, targetDir)}
-                onImportDrop={this.importDropped}
-            />
-        );
-    }
+    const currentDir = this.service.workspaceRoot ?? projectRoot;
+    return (
+      <FileBrowserView
+        key={`${this.project.id}::${projectRoot}`}
+        rootPath={projectRoot}
+        currentDir={currentDir}
+        reloadSeq={this.reloadSeq}
+        readDir={this.readDir}
+        onOpenFile={this.openFile}
+        onOpenDir={this.openDir}
+        onSubmitSchedule={this.submitSchedule}
+        onCompile={this.compileFile}
+        onCreateEntry={(parentDir, name, kind) => this.createEntry(parentDir, name, kind)}
+        onCreatePackage={(parentDir, language, name) => this.createPackage(parentDir, language, name)}
+        onRenameEntry={(path, newName) => this.renameEntry(path, newName)}
+        onDeleteEntries={paths => this.deleteEntries(paths)}
+        onMoveEntries={(paths, targetDir) => this.moveEntries(paths, targetDir)}
+        onCopyEntries={(paths, targetDir) => this.copyEntries(paths, targetDir)}
+        onImportDrop={this.importDropped}
+      />
+    );
+  }
 }

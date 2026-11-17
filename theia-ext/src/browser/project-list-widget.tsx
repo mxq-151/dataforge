@@ -7,48 +7,47 @@ import { DataforgeService } from './dataforge-service';
 import { PROJECT_LIST_WIDGET_ID } from './widget-ids';
 import { ProjectListView } from './views/project-list-view';
 import { DataforgeModuleHost } from './dataforge-module-host';
-import { ProjectInfo } from './mock-data';
+import { ProjectInfo } from './dataforge/types/project';
 
 /** 项目列表：占满主区的 ReactWidget（Theia main area widget） */
 @injectable()
 export class ProjectListWidget extends ReactWidget {
+  static readonly ID = PROJECT_LIST_WIDGET_ID;
 
-    static readonly ID = PROJECT_LIST_WIDGET_ID;
+  @inject(DataforgeService)
+  protected readonly service: DataforgeService;
 
-    @inject(DataforgeService)
-    protected readonly service: DataforgeService;
+  constructor() {
+    super();
+    this.id = ProjectListWidget.ID;
+    this.title.label = '开发项目';
+    this.title.caption = '开发项目列表';
+    this.title.iconClass = codicon('project');
+    this.title.closable = false;
+    this.addClass('df-widget');
+    this.addClass('df-widget--projects');
+  }
 
-    constructor() {
-        super();
-        this.id = ProjectListWidget.ID;
-        this.title.label = '开发项目';
-        this.title.caption = '开发项目列表';
-        this.title.iconClass = codicon('project');
-        this.title.closable = false;
-        this.addClass('df-widget');
-        this.addClass('df-widget--projects');
-    }
+  protected onAfterAttach(msg: Message): void {
+    super.onAfterAttach(msg);
+    trace('widget.attach', { widgetId: this.id });
+  }
 
-    protected onAfterAttach(msg: Message): void {
-        super.onAfterAttach(msg);
-        trace('widget.attach', { widgetId: this.id });
-    }
+  protected onBeforeDetach(msg: Message): void {
+    trace('widget.detach', { widgetId: this.id });
+    super.onBeforeDetach(msg);
+  }
 
-    protected onBeforeDetach(msg: Message): void {
-        trace('widget.detach', { widgetId: this.id });
-        super.onBeforeDetach(msg);
-    }
+  protected render(): React.ReactNode {
+    return (
+      <DataforgeModuleHost>
+        <ProjectListView onSelect={(project: ProjectInfo) => this.service.openProject(project)} />
+      </DataforgeModuleHost>
+    );
+  }
 
-    protected render(): React.ReactNode {
-        return (
-            <DataforgeModuleHost>
-                <ProjectListView onSelect={(project: ProjectInfo) => this.service.openProject(project)} />
-            </DataforgeModuleHost>
-        );
-    }
-
-    @postConstruct()
-    protected init(): void {
-        this.update();
-    }
+  @postConstruct()
+  protected init(): void {
+    this.update();
+  }
 }

@@ -52,5 +52,5 @@ export function getTool(name: string): ToolComponent | undefined {
 /** ToolRegistry 对象（对齐桌面版 API） */
 export const ToolRegistry = {
   register: registerTool,
-  render: getTool,
+  render: getTool
 };

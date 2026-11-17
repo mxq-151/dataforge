@@ -1,8 +1,22 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
-import { Search, GitBranch, Database, Cog, FileText, RefreshCw, ChevronDown, X, Loader2, AlertCircle, Layers, Columns3 } from 'lucide-react';
+import {
+  Search,
+  GitBranch,
+  Database,
+  Cog,
+  FileText,
+  RefreshCw,
+  ChevronDown,
+  X,
+  Loader2,
+  AlertCircle,
+  Layers,
+  Columns3
+} from 'lucide-react';
 import type { Lineage, SearchResult, NodeType, DatasetData, JobData, ColumnLineageNodeData, DatasetField } from '../../types/marquez';
-import { createMarquezApi } from '../../api/marquez';
-import { fetchProjectList, type ProjectInfo } from '../../api/devProject';
+import type { ProjectInfo } from '../../api/devProject';
+import { lineageService } from '../../services/lineage-service';
+import { projectService } from '../../services/project-service';
 import { useToast } from '../../components/Toast';
 import LineageGraph from './LineageGraph';
 import { shouldHideNode } from './lineageFilter';
@@ -50,7 +64,7 @@ function parseNodeId(nodeId: string): { type: string; namespace: string; name: s
 }
 
 const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jumpTarget }) => {
-  const api = useMemo(() => createMarquezApi(marquezApiUrl), [marquezApiUrl]);
+  const api = useMemo(() => lineageService.createClient(marquezApiUrl), [marquezApiUrl]);
   const toast = useToast();
 
   const [lineageMode, setLineageMode] = useState<LineageMode>('dataset');
@@ -82,7 +96,8 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
   const [fallbackToDatasetLevel, setFallbackToDatasetLevel] = useState(false);
 
   useEffect(() => {
-    fetchProjectList({ size: 200 })
+    projectService
+      .list({ size: 200 })
       .then(res => setProjects(res.data.records || []))
       .catch(() => {});
   }, []);
@@ -109,31 +124,37 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
     }
   }, [api, searchQuery, selectedNamespace, toast]);
 
-  const handleSearchKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      handleSearch();
-    }
-  }, [handleSearch]);
-
-  const loadDatasetFields = useCallback(async (namespace: string, datasetName: string) => {
-    setIsLoadingFields(true);
-    try {
-      const dataset = await api.datasets.get(namespace, datasetName);
-      if (dataset.fields && dataset.fields.length > 0) {
-        setAvailableFields(dataset.fields);
-        setSelectedField(dataset.fields[0].name);
-        return true;
+  const handleSearchKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        handleSearch();
       }
-      setAvailableFields([]);
-      return false;
-    } catch (e: any) {
-      console.error('Failed to load dataset fields:', e);
-      setAvailableFields([]);
-      return false;
-    } finally {
-      setIsLoadingFields(false);
-    }
-  }, [api]);
+    },
+    [handleSearch]
+  );
+
+  const loadDatasetFields = useCallback(
+    async (namespace: string, datasetName: string) => {
+      setIsLoadingFields(true);
+      try {
+        const dataset = await api.datasets.get(namespace, datasetName);
+        if (dataset.fields && dataset.fields.length > 0) {
+          setAvailableFields(dataset.fields);
+          setSelectedField(dataset.fields[0].name);
+          return true;
+        }
+        setAvailableFields([]);
+        return false;
+      } catch (e: any) {
+        console.error('Failed to load dataset fields:', e);
+        setAvailableFields([]);
+        return false;
+      } finally {
+        setIsLoadingFields(false);
+      }
+    },
+    [api]
+  );
 
   const buildColumnNodeId = useCallback((nodeId: string, fieldName: string): string => {
     const parsed = parseNodeId(nodeId);
@@ -141,99 +162,100 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
     return `datasetField:${parsed.namespace}:${parsed.name}:${fieldName}`;
   }, []);
 
-  const fetchLineageWithFallback = useCallback(async (
-    nodeId: string,
-    mode: LineageMode,
-    currentDepth: number,
-    downstream: boolean
-  ): Promise<{ lineage: Lineage; usedFallback: boolean }> => {
-    if (mode === 'column') {
-      try {
-        const lin = await api.lineage.getColumnLineage(nodeId, currentDepth, downstream);
-        return { lineage: lin, usedFallback: false };
-      } catch (e: any) {
-        if (e.message?.includes('404')) {
-          console.warn('Column lineage not available, falling back to dataset level');
-          const parsed = parseNodeId(nodeId);
-          let fallbackId = nodeId;
-          if (parsed && parsed.type === 'datasetField') {
-            fallbackId = `dataset:${parsed.namespace}:${parsed.name}`;
-          }
-          const lin = await api.lineage.get(fallbackId, currentDepth);
-          return { lineage: lin, usedFallback: true };
-        }
-        throw e;
-      }
-    } else {
-      const lin = await api.lineage.get(nodeId, currentDepth);
-      return { lineage: lin, usedFallback: false };
-    }
-  }, [api]);
-
-  const handleSelectResult = useCallback(async (result: SearchResult) => {
-    setShowResults(false);
-    setSelectedNodeId(result.nodeId);
-    setLineageError(null);
-    setIsLoadingLineage(true);
-    setSelectedNodeDetail(null);
-    setFallbackToDatasetLevel(false);
-    setShowFieldSelector(false);
-
-    try {
-      if (lineageMode === 'column' && result.type === 'DATASET') {
-        const parsed = parseNodeId(result.nodeId);
-        if (parsed) {
-          const hasFields = await loadDatasetFields(parsed.namespace, parsed.name);
-          
-          if (hasFields) {
-            setShowFieldSelector(true);
-            const columnNodeId = buildColumnNodeId(result.nodeId, selectedField || availableFields[0]?.name || '');
-            const { lineage: lin, usedFallback } = await fetchLineageWithFallback(
-              columnNodeId,
-              lineageMode,
-              depth,
-              withDownstream
-            );
-            setLineage(lin);
-            if (usedFallback) {
-              setFallbackToDatasetLevel(true);
-              setLineageWarning('当前数据集缺少字段级元数据，已自动降级显示表级血缘');
+  const fetchLineageWithFallback = useCallback(
+    async (
+      nodeId: string,
+      mode: LineageMode,
+      currentDepth: number,
+      downstream: boolean
+    ): Promise<{ lineage: Lineage; usedFallback: boolean }> => {
+      if (mode === 'column') {
+        try {
+          const lin = await api.lineage.getColumnLineage(nodeId, currentDepth, downstream);
+          return { lineage: lin, usedFallback: false };
+        } catch (e: any) {
+          if (e.message?.includes('404')) {
+            console.warn('Column lineage not available, falling back to dataset level');
+            const parsed = parseNodeId(nodeId);
+            let fallbackId = nodeId;
+            if (parsed && parsed.type === 'datasetField') {
+              fallbackId = `dataset:${parsed.namespace}:${parsed.name}`;
             }
-          } else {
-            const { lineage: lin, usedFallback } = await fetchLineageWithFallback(
-              result.nodeId,
-              'dataset',
-              depth,
-              withDownstream
-            );
-            setLineage(lin);
-            if (usedFallback || true) {
-              setFallbackToDatasetLevel(true);
-              setLineageWarning('当前数据集无字段信息，已自动降级显示表级血缘');
-            }
+            const lin = await api.lineage.get(fallbackId, currentDepth);
+            return { lineage: lin, usedFallback: true };
           }
-        } else {
-          throw new Error('Invalid node ID format');
+          throw e;
         }
       } else {
-        const { lineage: lin, usedFallback } = await fetchLineageWithFallback(
-          result.nodeId,
-          lineageMode,
-          depth,
-          withDownstream
-        );
-        setLineage(lin);
-        if (usedFallback) {
-          setFallbackToDatasetLevel(true);
-        }
+        const lin = await api.lineage.get(nodeId, currentDepth);
+        return { lineage: lin, usedFallback: false };
       }
-    } catch (e: any) {
-      setLineageError(e.message || '获取血缘数据失败');
-      setLineage(null);
-    } finally {
-      setIsLoadingLineage(false);
-    }
-  }, [api, lineageMode, depth, withDownstream, loadDatasetFields, buildColumnNodeId, fetchLineageWithFallback, selectedField, availableFields]);
+    },
+    [api]
+  );
+
+  const handleSelectResult = useCallback(
+    async (result: SearchResult) => {
+      setShowResults(false);
+      setSelectedNodeId(result.nodeId);
+      setLineageError(null);
+      setIsLoadingLineage(true);
+      setSelectedNodeDetail(null);
+      setFallbackToDatasetLevel(false);
+      setShowFieldSelector(false);
+
+      try {
+        if (lineageMode === 'column' && result.type === 'DATASET') {
+          const parsed = parseNodeId(result.nodeId);
+          if (parsed) {
+            const hasFields = await loadDatasetFields(parsed.namespace, parsed.name);
+
+            if (hasFields) {
+              setShowFieldSelector(true);
+              const columnNodeId = buildColumnNodeId(result.nodeId, selectedField || availableFields[0]?.name || '');
+              const { lineage: lin, usedFallback } = await fetchLineageWithFallback(columnNodeId, lineageMode, depth, withDownstream);
+              setLineage(lin);
+              if (usedFallback) {
+                setFallbackToDatasetLevel(true);
+                setLineageWarning('当前数据集缺少字段级元数据，已自动降级显示表级血缘');
+              }
+            } else {
+              const { lineage: lin, usedFallback } = await fetchLineageWithFallback(result.nodeId, 'dataset', depth, withDownstream);
+              setLineage(lin);
+              if (usedFallback || true) {
+                setFallbackToDatasetLevel(true);
+                setLineageWarning('当前数据集无字段信息，已自动降级显示表级血缘');
+              }
+            }
+          } else {
+            throw new Error('Invalid node ID format');
+          }
+        } else {
+          const { lineage: lin, usedFallback } = await fetchLineageWithFallback(result.nodeId, lineageMode, depth, withDownstream);
+          setLineage(lin);
+          if (usedFallback) {
+            setFallbackToDatasetLevel(true);
+          }
+        }
+      } catch (e: any) {
+        setLineageError(e.message || '获取血缘数据失败');
+        setLineage(null);
+      } finally {
+        setIsLoadingLineage(false);
+      }
+    },
+    [
+      api,
+      lineageMode,
+      depth,
+      withDownstream,
+      loadDatasetFields,
+      buildColumnNodeId,
+      fetchLineageWithFallback,
+      selectedField,
+      availableFields
+    ]
+  );
 
   // 保持 handleSelectResult 最新引用，供 jumpTarget effect 调用
   const handleSelectResultRef = useRef(handleSelectResult);
@@ -284,10 +306,10 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
     setLineageError(null);
     setLineageWarning(null);
     setIsLoadingLineage(true);
-    
+
     try {
       let effectiveNodeId = selectedNodeId;
-      
+
       if (lineageMode === 'column' && showFieldSelector && selectedField) {
         const parsed = parseNodeId(selectedNodeId);
         if (parsed && parsed.type === 'dataset') {
@@ -295,12 +317,7 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
         }
       }
 
-      const { lineage: lin, usedFallback } = await fetchLineageWithFallback(
-        effectiveNodeId,
-        lineageMode,
-        depth,
-        withDownstream
-      );
+      const { lineage: lin, usedFallback } = await fetchLineageWithFallback(effectiveNodeId, lineageMode, depth, withDownstream);
       setLineage(lin);
       setFallbackToDatasetLevel(usedFallback);
       if (usedFallback) {
@@ -314,87 +331,86 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
     }
   }, [api, selectedNodeId, lineageMode, depth, withDownstream, showFieldSelector, selectedField, fetchLineageWithFallback]);
 
-  const handleFieldChange = useCallback(async (fieldName: string) => {
-    if (!selectedNodeId) return;
-    
-    setSelectedField(fieldName);
-    setLineageError(null);
-    setLineageWarning(null);
-    setIsLoadingLineage(true);
+  const handleFieldChange = useCallback(
+    async (fieldName: string) => {
+      if (!selectedNodeId) return;
 
-    try {
-      const parsed = parseNodeId(selectedNodeId);
-      if (parsed && parsed.type === 'dataset') {
-        const columnNodeId = `datasetField:${parsed.namespace}:${parsed.name}:${fieldName}`;
-        const { lineage: lin, usedFallback } = await fetchLineageWithFallback(
-          columnNodeId,
-          lineageMode,
-          depth,
-          withDownstream
-        );
+      setSelectedField(fieldName);
+      setLineageError(null);
+      setLineageWarning(null);
+      setIsLoadingLineage(true);
+
+      try {
+        const parsed = parseNodeId(selectedNodeId);
+        if (parsed && parsed.type === 'dataset') {
+          const columnNodeId = `datasetField:${parsed.namespace}:${parsed.name}:${fieldName}`;
+          const { lineage: lin, usedFallback } = await fetchLineageWithFallback(columnNodeId, lineageMode, depth, withDownstream);
+          setLineage(lin);
+          setFallbackToDatasetLevel(usedFallback);
+          if (usedFallback) {
+            setLineageWarning('当前数据集缺少字段级元数据，已自动降级显示表级血缘');
+          }
+        }
+      } catch (e: any) {
+        setLineageError(e.message || '获取字段血缘失败');
+        setLineage(null);
+      } finally {
+        setIsLoadingLineage(false);
+      }
+    },
+    [selectedNodeId, lineageMode, depth, withDownstream, fetchLineageWithFallback]
+  );
+
+  const handleNodeClick = useCallback(
+    (_nodeId: string, _nodeType: NodeType) => {
+      const rawNode = lineage?.graph?.find(n => {
+        const builtId = n.id.replace(/[:#]/g, '_');
+        return builtId === _nodeId;
+      });
+      if (rawNode) {
+        setSelectedNodeDetail({
+          id: rawNode.id,
+          type: rawNode.type,
+          data: rawNode.data as DatasetData | JobData | ColumnLineageNodeData
+        });
+      }
+    },
+    [lineage]
+  );
+
+  const handleDrillDown = useCallback(
+    async (nodeId: string) => {
+      setSelectedNodeId(nodeId);
+      setLineageError(null);
+      setLineageWarning(null);
+      setIsLoadingLineage(true);
+      setSelectedNodeDetail(null);
+
+      const parsed = parseNodeId(nodeId);
+      if (parsed && parsed.type === 'datasetField') {
+        setShowFieldSelector(true);
+        setSelectedField(parsed.field || '');
+        await loadDatasetFields(parsed.namespace, parsed.name);
+      } else {
+        setShowFieldSelector(false);
+      }
+
+      try {
+        const { lineage: lin, usedFallback } = await fetchLineageWithFallback(nodeId, lineageMode, depth, withDownstream);
         setLineage(lin);
         setFallbackToDatasetLevel(usedFallback);
         if (usedFallback) {
           setLineageWarning('当前数据集缺少字段级元数据，已自动降级显示表级血缘');
         }
+      } catch (e: any) {
+        setLineageError(e.message || '获取血缘数据失败');
+        setLineage(null);
+      } finally {
+        setIsLoadingLineage(false);
       }
-    } catch (e: any) {
-      setLineageError(e.message || '获取字段血缘失败');
-      setLineage(null);
-    } finally {
-      setIsLoadingLineage(false);
-    }
-  }, [selectedNodeId, lineageMode, depth, withDownstream, fetchLineageWithFallback]);
-
-  const handleNodeClick = useCallback((_nodeId: string, _nodeType: NodeType) => {
-    const rawNode = lineage?.graph?.find(n => {
-      const builtId = n.id.replace(/[:#]/g, '_');
-      return builtId === _nodeId;
-    });
-    if (rawNode) {
-      setSelectedNodeDetail({
-        id: rawNode.id,
-        type: rawNode.type,
-        data: rawNode.data as DatasetData | JobData | ColumnLineageNodeData,
-      });
-    }
-  }, [lineage]);
-
-  const handleDrillDown = useCallback(async (nodeId: string) => {
-    setSelectedNodeId(nodeId);
-    setLineageError(null);
-    setLineageWarning(null);
-    setIsLoadingLineage(true);
-    setSelectedNodeDetail(null);
-    
-    const parsed = parseNodeId(nodeId);
-    if (parsed && parsed.type === 'datasetField') {
-      setShowFieldSelector(true);
-      setSelectedField(parsed.field || '');
-      await loadDatasetFields(parsed.namespace, parsed.name);
-    } else {
-      setShowFieldSelector(false);
-    }
-
-    try {
-      const { lineage: lin, usedFallback } = await fetchLineageWithFallback(
-        nodeId,
-        lineageMode,
-        depth,
-        withDownstream
-      );
-      setLineage(lin);
-      setFallbackToDatasetLevel(usedFallback);
-      if (usedFallback) {
-        setLineageWarning('当前数据集缺少字段级元数据，已自动降级显示表级血缘');
-      }
-    } catch (e: any) {
-      setLineageError(e.message || '获取血缘数据失败');
-      setLineage(null);
-    } finally {
-      setIsLoadingLineage(false);
-    }
-  }, [api, lineageMode, depth, withDownstream, fetchLineageWithFallback, loadDatasetFields]);
+    },
+    [api, lineageMode, depth, withDownstream, fetchLineageWithFallback, loadDatasetFields]
+  );
 
   if (!marquezApiUrl) {
     return (
@@ -423,7 +439,14 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
               onKeyDown={handleSearchKeyDown}
             />
             {searchQuery && (
-              <button className="data-lineage-panel__search-clear" onClick={() => { setSearchQuery(''); setSearchResults([]); setShowResults(false); }}>
+              <button
+                className="data-lineage-panel__search-clear"
+                onClick={() => {
+                  setSearchQuery('');
+                  setSearchResults([]);
+                  setShowResults(false);
+                }}
+              >
                 <X size={12} />
               </button>
             )}
@@ -434,11 +457,7 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
           {showResults && searchResults.length > 0 && (
             <div className="data-lineage-panel__search-results">
               {searchResults.map((r, i) => (
-                <div
-                  key={i}
-                  className="data-lineage-panel__search-result-item"
-                  onClick={() => handleSelectResult(r)}
-                >
+                <div key={i} className="data-lineage-panel__search-result-item" onClick={() => handleSelectResult(r)}>
                   {r.type === 'DATASET' ? <Database size={12} /> : <Cog size={12} />}
                   <span className="data-lineage-panel__search-result-name">{r.name}</span>
                   <span className="data-lineage-panel__search-result-ns">{r.namespace}</span>
@@ -455,15 +474,15 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
 
         <div className="data-lineage-panel__toolbar-right">
           <div className="data-lineage-panel__namespace-filter">
-            <button
-              className="data-lineage-panel__namespace-btn"
-              onClick={() => setShowNamespaceDropdown(!showNamespaceDropdown)}
-            >
+            <button className="data-lineage-panel__namespace-btn" onClick={() => setShowNamespaceDropdown(!showNamespaceDropdown)}>
               <Layers size={12} />
-              <span>{selectedNamespace ? projects.find(p => p.projectCode === selectedNamespace)
-                ? `${selectedNamespace} - ${projects.find(p => p.projectCode === selectedNamespace)!.projectName}`
-                : selectedNamespace
-                : '请选择项目编码'}</span>
+              <span>
+                {selectedNamespace
+                  ? projects.find(p => p.projectCode === selectedNamespace)
+                    ? `${selectedNamespace} - ${projects.find(p => p.projectCode === selectedNamespace)!.projectName}`
+                    : selectedNamespace
+                  : '请选择项目编码'}
+              </span>
               <ChevronDown size={10} />
             </button>
             {showNamespaceDropdown && (
@@ -472,7 +491,10 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
                   <div
                     key={p.projectCode}
                     className={`data-lineage-panel__namespace-item ${selectedNamespace === p.projectCode ? 'data-lineage-panel__namespace-item--active' : ''}`}
-                    onClick={() => { setSelectedNamespace(p.projectCode); setShowNamespaceDropdown(false); }}
+                    onClick={() => {
+                      setSelectedNamespace(p.projectCode);
+                      setShowNamespaceDropdown(false);
+                    }}
                   >
                     {p.projectCode} - {p.projectName}
                   </div>
@@ -484,7 +506,10 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
           <div className="data-lineage-panel__mode-toggle">
             <button
               className={`data-lineage-panel__mode-btn ${lineageMode === 'dataset' ? 'data-lineage-panel__mode-btn--active' : ''}`}
-              onClick={() => { setLineageMode('dataset'); setShowFieldSelector(false); }}
+              onClick={() => {
+                setLineageMode('dataset');
+                setShowFieldSelector(false);
+              }}
               title="表级血缘"
             >
               <Database size={12} />
@@ -502,11 +527,7 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
 
           {lineageMode === 'column' && (
             <label className="data-lineage-panel__downstream-toggle">
-              <input
-                type="checkbox"
-                checked={withDownstream}
-                onChange={e => setWithDownstream(e.target.checked)}
-              />
+              <input type="checkbox" checked={withDownstream} onChange={e => setWithDownstream(e.target.checked)} />
               <span>含下游</span>
             </label>
           )}
@@ -560,12 +581,8 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
             <GitBranch size={12} />
             <span className="data-lineage-panel__breadcrumb-label">当前节点:</span>
             <span className="data-lineage-panel__breadcrumb-value">{selectedNodeId}</span>
-            {selectedField && showFieldSelector && (
-              <span className="data-lineage-panel__breadcrumb-field">字段: {selectedField}</span>
-            )}
-            <span className="data-lineage-panel__breadcrumb-stats">
-              {lineage?.graph ? `${lineage.graph.length} 个节点` : ''}
-            </span>
+            {selectedField && showFieldSelector && <span className="data-lineage-panel__breadcrumb-field">字段: {selectedField}</span>}
+            <span className="data-lineage-panel__breadcrumb-stats">{lineage?.graph ? `${lineage.graph.length} 个节点` : ''}</span>
             {fallbackToDatasetLevel && (
               <span className="data-lineage-panel__breadcrumb-fallback">
                 <AlertCircle size={12} />
@@ -598,18 +615,20 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
             </div>
           )}
 
-          {!isLoadingLineage && !lineageError && (
-            <LineageGraph lineage={lineage} onNodeClick={handleNodeClick} />
-          )}
+          {!isLoadingLineage && !lineageError && <LineageGraph lineage={lineage} onNodeClick={handleNodeClick} />}
         </div>
 
         {selectedNodeDetail && (
           <div className="data-lineage-panel__detail">
             <div className="data-lineage-panel__detail-header">
               <span className="data-lineage-panel__detail-title">
-                {selectedNodeDetail.type === 'DATASET' ? <Database size={14} /> :
-                  selectedNodeDetail.type === 'JOB' ? <Cog size={14} /> :
-                  <FileText size={14} />}
+                {selectedNodeDetail.type === 'DATASET' ? (
+                  <Database size={14} />
+                ) : selectedNodeDetail.type === 'JOB' ? (
+                  <Cog size={14} />
+                ) : (
+                  <FileText size={14} />
+                )}
                 节点详情
               </span>
               <button className="data-lineage-panel__detail-close" onClick={() => setSelectedNodeDetail(null)}>
@@ -716,10 +735,7 @@ const DataLineagePanel: React.FC<DataLineagePanelProps> = ({ marquezApiUrl, jump
                   )}
                 </>
               )}
-              <button
-                className="data-lineage-panel__detail-drill"
-                onClick={() => handleDrillDown(selectedNodeDetail.id)}
-              >
+              <button className="data-lineage-panel__detail-drill" onClick={() => handleDrillDown(selectedNodeDetail.id)}>
                 <GitBranch size={12} />
                 以此节点为中心查看血缘
               </button>

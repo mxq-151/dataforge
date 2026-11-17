@@ -1,4 +1,17 @@
-import { Table2, History, Trash2, CheckCircle, XCircle, Loader2, AlertCircle, ChevronRight, ChevronDown, GripVertical, Square, ChartPie } from 'lucide-react';
+import {
+  Table2,
+  History,
+  Trash2,
+  CheckCircle,
+  XCircle,
+  Loader2,
+  AlertCircle,
+  ChevronRight,
+  ChevronDown,
+  GripVertical,
+  Square,
+  ChartPie
+} from 'lucide-react';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import ChartAnalysisModal from './ChartAnalysisModal';
 import './ExecutionResultTabs.css';
@@ -77,7 +90,7 @@ export default function ExecutionResultTabs({
   historyItems,
   onClearHistory,
   onCancelExecution,
-  statusBarInfo,
+  statusBarInfo
 }: ExecutionResultTabsProps) {
   const [expandedErrorId, setExpandedErrorId] = useState<string | null>(null);
   // 多结果项折叠状态：仅当结果数 > 1 时启用，默认全部展开
@@ -104,7 +117,7 @@ export default function ExecutionResultTabs({
   const startHeight = useRef(0);
 
   const toggleErrorExpansion = useCallback((id: string) => {
-    setExpandedErrorId(prev => prev === id ? null : id);
+    setExpandedErrorId(prev => (prev === id ? null : id));
   }, []);
 
   const toggleResultCollapse = useCallback((id: string) => {
@@ -123,7 +136,8 @@ export default function ExecutionResultTabs({
   const toggleSelectResult = useCallback((id: string) => {
     setSelectedResultIds(prev => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   }, []);
@@ -189,22 +203,30 @@ export default function ExecutionResultTabs({
   const lspLabel = (status: string | undefined) => {
     switch (status) {
       case 'ready':
-      case 'running': return '就绪';
-      case 'starting': return '启动中...';
-      case 'initializing': return '初始化中...';
-      case 'error': return '错误';
-      default: return '未连接';
+      case 'running':
+        return '就绪';
+      case 'starting':
+        return '启动中...';
+      case 'initializing':
+        return '初始化中...';
+      case 'error':
+        return '错误';
+      default:
+        return '未连接';
     }
   };
 
-  const handleResizeMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    isResizing.current = true;
-    startY.current = e.clientY;
-    startHeight.current = panelHeight;
-    document.body.style.cursor = 'ns-resize';
-    document.body.style.userSelect = 'none';
-  }, [panelHeight]);
+  const handleResizeMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      isResizing.current = true;
+      startY.current = e.clientY;
+      startHeight.current = panelHeight;
+      document.body.style.cursor = 'ns-resize';
+      document.body.style.userSelect = 'none';
+    },
+    [panelHeight]
+  );
 
   // 全局鼠标事件（挂载在 document 上确保拖出面板区域仍有效）
   useEffect(() => {
@@ -232,11 +254,7 @@ export default function ExecutionResultTabs({
   return (
     <div className="exec-tabs__panel" style={{ height: panelHeight }}>
       {/* 拖拽调节高度的手柄 */}
-      <div
-        className="exec-tabs__resize-handle"
-        onMouseDown={handleResizeMouseDown}
-        title="拖拽调节面板高度"
-      >
+      <div className="exec-tabs__resize-handle" onMouseDown={handleResizeMouseDown} title="拖拽调节面板高度">
         <GripVertical size={14} />
       </div>
       {/* Tab 栏 */}
@@ -248,9 +266,7 @@ export default function ExecutionResultTabs({
           <Table2 size={13} />
           <span>执行结果</span>
           {busy && <Loader2 size={12} className="exec-tabs__spin" />}
-          {resultItems.length > 0 && (
-            <span className="exec-tabs__badge">{resultItems.length}</span>
-          )}
+          {resultItems.length > 0 && <span className="exec-tabs__badge">{resultItems.length}</span>}
         </button>
         <button
           className={`exec-tabs__tab ${activeTab === 'history' ? 'exec-tabs__tab--active' : ''}`}
@@ -258,9 +274,7 @@ export default function ExecutionResultTabs({
         >
           <History size={13} />
           <span>执行历史</span>
-          {historyItems.length > 0 && (
-            <span className="exec-tabs__badge">{historyItems.length}</span>
-          )}
+          {historyItems.length > 0 && <span className="exec-tabs__badge">{historyItems.length}</span>}
         </button>
         <div className="exec-tabs__actions">
           {activeTab === 'results' && resultItems.length > 0 && onClearResults && (
@@ -276,30 +290,36 @@ export default function ExecutionResultTabs({
         </div>
         {statusBarInfo && (
           <div className="exec-tabs__status-bar">
-            <span>Ln {statusBarInfo.line}, Col {statusBarInfo.column}</span>
+            <span>
+              Ln {statusBarInfo.line}, Col {statusBarInfo.column}
+            </span>
             <span>{statusBarInfo.language}</span>
             <span>{statusBarInfo.encoding}</span>
             <span>{statusBarInfo.eol}</span>
             {statusBarInfo.showJavaLsp && (
-              <span style={{
-                color: lspColor(statusBarInfo.lspStatus),
-                fontSize: '11px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-              }}>
+              <span
+                style={{
+                  color: lspColor(statusBarInfo.lspStatus),
+                  fontSize: '11px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+              >
                 {lspIcon(statusBarInfo.lspStatus)}
                 JDT.LS {lspLabel(statusBarInfo.lspStatus)}
               </span>
             )}
             {statusBarInfo.showScalaLsp && (
-              <span style={{
-                color: lspColor(statusBarInfo.scalaLspStatus),
-                fontSize: '11px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-              }}>
+              <span
+                style={{
+                  color: lspColor(statusBarInfo.scalaLspStatus),
+                  fontSize: '11px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px'
+                }}
+              >
                 {lspIcon(statusBarInfo.scalaLspStatus)}
                 Metals {lspLabel(statusBarInfo.scalaLspStatus)}
               </span>
@@ -320,13 +340,14 @@ export default function ExecutionResultTabs({
                 {/* 执行中已产生的结果 */}
                 {isExecuting && resultItems.length > 0 && (
                   <div className="exec-tabs__multi-results">
-                    <div className="exec-tabs__multi-header">
-                      已完成 {resultItems.length} 条
-                    </div>
-                    {resultItems.map((item) => {
+                    <div className="exec-tabs__multi-header">已完成 {resultItems.length} 条</div>
+                    {resultItems.map(item => {
                       const collapsed = isMultiResult && collapsedResultIds.has(item.id);
                       return (
-                        <div key={item.id} className={`exec-tabs__result-item ${!item.success ? 'exec-tabs__result-item--error' : ''} ${collapsed ? 'exec-tabs__result-item--collapsed' : ''}`}>
+                        <div
+                          key={item.id}
+                          className={`exec-tabs__result-item ${!item.success ? 'exec-tabs__result-item--error' : ''} ${collapsed ? 'exec-tabs__result-item--collapsed' : ''}`}
+                        >
                           {isMultiResult && (
                             <div
                               className="exec-tabs__result-toggle"
@@ -334,11 +355,7 @@ export default function ExecutionResultTabs({
                               title={collapsed ? '展开结果' : '折叠结果'}
                             >
                               {item.success && item.columns.length > 0 && (
-                                <label
-                                  className="exec-tabs__select-box"
-                                  title="勾选用于图表分析"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
+                                <label className="exec-tabs__select-box" title="勾选用于图表分析" onClick={e => e.stopPropagation()}>
                                   <input
                                     type="checkbox"
                                     checked={selectedResultIds.has(item.id)}
@@ -349,7 +366,7 @@ export default function ExecutionResultTabs({
                               {collapsed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}
                               {item.sqlSnippet && (
                                 <span className="exec-tabs__result-toggle-label" title={item.sqlSnippet}>
-                                  {(item.sqlSnippet).length > 50 ? (item.sqlSnippet).slice(0, 50) + '...' : item.sqlSnippet}
+                                  {item.sqlSnippet.length > 50 ? item.sqlSnippet.slice(0, 50) + '...' : item.sqlSnippet}
                                 </span>
                               )}
                             </div>
@@ -358,12 +375,10 @@ export default function ExecutionResultTabs({
                             <>
                               {!isMultiResult && item.sqlSnippet && (
                                 <div className="exec-tabs__result-label" title={item.sqlSnippet}>
-                                  {(item.sqlSnippet).length > 50 ? (item.sqlSnippet).slice(0, 50) + '...' : item.sqlSnippet}
+                                  {item.sqlSnippet.length > 50 ? item.sqlSnippet.slice(0, 50) + '...' : item.sqlSnippet}
                                 </div>
                               )}
-                              {item.errorMessage && (
-                                <pre className="exec-tabs__error-msg">{item.errorMessage}</pre>
-                              )}
+                              {item.errorMessage && <pre className="exec-tabs__error-msg">{item.errorMessage}</pre>}
                               {item.success && item.columns.length > 0 && (
                                 <div className="exec-tabs__table-wrapper">
                                   <table className="exec-tabs__table">
@@ -388,9 +403,7 @@ export default function ExecutionResultTabs({
                                   </table>
                                 </div>
                               )}
-                              {item.columns.length === 0 && item.outputLog && (
-                                <pre className="exec-tabs__output-log">{item.outputLog}</pre>
-                              )}
+                              {item.columns.length === 0 && item.outputLog && <pre className="exec-tabs__output-log">{item.outputLog}</pre>}
                             </>
                           )}
                         </div>
@@ -412,53 +425,43 @@ export default function ExecutionResultTabs({
             {/* 空闲 + 有结果 */}
             {!busy && resultItems.length > 0 && (
               <div className="exec-tabs__multi-results">
-                {resultItems.length > 1 && (
-                  <div className="exec-tabs__multi-header">
-                    共 {resultItems.length} 条执行结果
-                  </div>
-                )}
-                {resultItems.map((item) => {
+                {resultItems.length > 1 && <div className="exec-tabs__multi-header">共 {resultItems.length} 条执行结果</div>}
+                {resultItems.map(item => {
                   const collapsed = isMultiResult && collapsedResultIds.has(item.id);
                   return (
-                    <div key={item.id} className={`exec-tabs__result-item ${!item.success ? 'exec-tabs__result-item--error' : ''} ${collapsed ? 'exec-tabs__result-item--collapsed' : ''}`}>
+                    <div
+                      key={item.id}
+                      className={`exec-tabs__result-item ${!item.success ? 'exec-tabs__result-item--error' : ''} ${collapsed ? 'exec-tabs__result-item--collapsed' : ''}`}
+                    >
                       <div
                         className={`exec-tabs__result-header ${isMultiResult ? 'exec-tabs__result-header--clickable' : ''}`}
                         onClick={isMultiResult ? () => toggleResultCollapse(item.id) : undefined}
                         title={isMultiResult ? (collapsed ? '展开结果' : '折叠结果') : undefined}
                       >
                         {item.success && item.columns.length > 0 && (
-                          <label
-                            className="exec-tabs__select-box"
-                            title="勾选用于图表分析"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={selectedResultIds.has(item.id)}
-                              onChange={() => toggleSelectResult(item.id)}
-                            />
+                          <label className="exec-tabs__select-box" title="勾选用于图表分析" onClick={e => e.stopPropagation()}>
+                            <input type="checkbox" checked={selectedResultIds.has(item.id)} onChange={() => toggleSelectResult(item.id)} />
                           </label>
                         )}
-                        {isMultiResult && (
-                          collapsed
-                            ? <ChevronRight size={12} className="exec-tabs__result-chevron" />
-                            : <ChevronDown size={12} className="exec-tabs__result-chevron" />
-                        )}
+                        {isMultiResult &&
+                          (collapsed ? (
+                            <ChevronRight size={12} className="exec-tabs__result-chevron" />
+                          ) : (
+                            <ChevronDown size={12} className="exec-tabs__result-chevron" />
+                          ))}
                         <span className={item.success ? 'exec-tabs__status-ok' : 'exec-tabs__status-err'}>
                           {item.success ? <CheckCircle size={14} /> : <XCircle size={14} />}
                           {item.success ? 'SUCCESS' : 'FAILED'}
                         </span>
                         {item.sqlSnippet && (
                           <span className="exec-tabs__sql-snippet" title={item.sqlSnippet}>
-                            {(item.sqlSnippet).length > 50 ? (item.sqlSnippet).slice(0, 50) + '...' : item.sqlSnippet}
+                            {item.sqlSnippet.length > 50 ? item.sqlSnippet.slice(0, 50) + '...' : item.sqlSnippet}
                           </span>
                         )}
                       </div>
                       {!collapsed && (
                         <>
-                          {item.errorMessage && (
-                            <pre className="exec-tabs__error-msg">{item.errorMessage}</pre>
-                          )}
+                          {item.errorMessage && <pre className="exec-tabs__error-msg">{item.errorMessage}</pre>}
                           {item.success && item.columns.length > 0 && (
                             <div className="exec-tabs__table-wrapper">
                               <table className="exec-tabs__table">
@@ -483,9 +486,7 @@ export default function ExecutionResultTabs({
                               </table>
                             </div>
                           )}
-                          {item.columns.length === 0 && item.outputLog && (
-                            <pre className="exec-tabs__output-log">{item.outputLog}</pre>
-                          )}
+                          {item.columns.length === 0 && item.outputLog && <pre className="exec-tabs__output-log">{item.outputLog}</pre>}
                         </>
                       )}
                     </div>
@@ -506,11 +507,8 @@ export default function ExecutionResultTabs({
               </div>
             ) : (
               <div className="exec-tabs__history-list">
-                {historyItems.map((item) => (
-                  <div
-                    key={item.id}
-                    className={`exec-tabs__history-item ${!item.success ? 'exec-tabs__history-item--error' : ''}`}
-                  >
+                {historyItems.map(item => (
+                  <div key={item.id} className={`exec-tabs__history-item ${!item.success ? 'exec-tabs__history-item--error' : ''}`}>
                     <div className="exec-tabs__history-header">
                       <div className="exec-tabs__history-left">
                         {item.success ? (
@@ -520,22 +518,18 @@ export default function ExecutionResultTabs({
                         ) : (
                           <XCircle size={14} className="exec-tabs__icon-error" />
                         )}
-                        <span className="exec-tabs__history-exec-id">
-                          {item.executionId || `exec_${item.id.slice(-8)}`}
-                        </span>
+                        <span className="exec-tabs__history-exec-id">{item.executionId || `exec_${item.id.slice(-8)}`}</span>
                       </div>
                       <div className="exec-tabs__history-right">
                         <span className="exec-tabs__history-time">
                           {item.timestamp.toLocaleTimeString('zh-CN', {
-                            hour: '2-digit', minute: '2-digit', second: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                            second: '2-digit'
                           })}
                         </span>
                         {item.duration === 0 && !item.success && onCancelExecution && (
-                          <button
-                            className="exec-tabs__stop-btn"
-                            onClick={onCancelExecution}
-                            title="停止执行"
-                          >
+                          <button className="exec-tabs__stop-btn" onClick={onCancelExecution} title="停止执行">
                             <Square size={12} />
                             <span>停止</span>
                           </button>
@@ -558,10 +552,7 @@ export default function ExecutionResultTabs({
 
                       {!item.success && item.errorMessage && (
                         <div className="exec-tabs__history-error">
-                          <button
-                            className="exec-tabs__history-error-toggle"
-                            onClick={() => toggleErrorExpansion(item.id)}
-                          >
+                          <button className="exec-tabs__history-error-toggle" onClick={() => toggleErrorExpansion(item.id)}>
                             <AlertCircle size={12} />
                             <span>{expandedErrorId === item.id ? '收起' : '展开'}错误详情</span>
                             <ChevronRight
@@ -569,9 +560,7 @@ export default function ExecutionResultTabs({
                               className={`exec-tabs__history-chevron ${expandedErrorId === item.id ? 'exec-tabs__history-chevron--expanded' : ''}`}
                             />
                           </button>
-                          {expandedErrorId === item.id && (
-                            <div className="exec-tabs__history-error-content">{item.errorMessage}</div>
-                          )}
+                          {expandedErrorId === item.id && <div className="exec-tabs__history-error-content">{item.errorMessage}</div>}
                         </div>
                       )}
                     </div>
@@ -587,29 +576,28 @@ export default function ExecutionResultTabs({
       {resultContextMenu && chartableResults.length > 0 && (
         <div
           className="exec-tabs__context-menu"
-          onClick={(e) => e.stopPropagation()}
+          onClick={e => e.stopPropagation()}
           style={{
             position: 'fixed',
             left: resultContextMenu.x,
             top: resultContextMenu.y,
-            zIndex: 10000,
+            zIndex: 10000
           }}
         >
           <div
             className={`exec-tabs__context-item ${selectedResults.length === 0 ? 'exec-tabs__context-item--disabled' : ''}`}
-            onMouseDown={(e) => { e.preventDefault(); if (selectedResults.length > 0) openChartAnalysis(); }}
-            onMouseEnter={(e) => {
-              if (selectedResults.length > 0) ((e.currentTarget as HTMLDivElement).style.backgroundColor = 'rgba(255,255,255,0.04)');
+            onMouseDown={e => {
+              e.preventDefault();
+              if (selectedResults.length > 0) openChartAnalysis();
             }}
-            onMouseLeave={(e) => ((e.currentTarget as HTMLDivElement).style.backgroundColor = 'transparent')}
+            onMouseEnter={e => {
+              if (selectedResults.length > 0) (e.currentTarget as HTMLDivElement).style.backgroundColor = 'rgba(255,255,255,0.04)';
+            }}
+            onMouseLeave={e => ((e.currentTarget as HTMLDivElement).style.backgroundColor = 'transparent')}
             title={selectedResults.length === 0 ? '请先在执行结果中勾选数据结果' : undefined}
           >
             <ChartPie size={14} />
-            <span>
-              {selectedResults.length > 0
-                ? `图表分析（已选 ${selectedResults.length} 个结果）`
-                : '图表分析（请先勾选结果）'}
-            </span>
+            <span>{selectedResults.length > 0 ? `图表分析（已选 ${selectedResults.length} 个结果）` : '图表分析（请先勾选结果）'}</span>
           </div>
         </div>
       )}
@@ -617,7 +605,9 @@ export default function ExecutionResultTabs({
       {/* 图表分析模态框 */}
       <ChartAnalysisModal
         visible={chartVisible}
-        onClose={() => { setChartVisible(false); }}
+        onClose={() => {
+          setChartVisible(false);
+        }}
         results={selectedResults}
       />
     </div>

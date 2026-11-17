@@ -30,10 +30,13 @@ export function useAgentLog(): UseAgentLogReturn {
   const backend = useOpencodeBackend();
   const [logs, setLogs] = useState<LogEntry[]>([]);
 
-  const addLog = useCallback((entry: LogEntry) => {
-    setLogs(prev => [...prev, entry]);
-    backend.addLog(entry);
-  }, [backend.addLog]);
+  const addLog = useCallback(
+    (entry: LogEntry) => {
+      setLogs(prev => [...prev, entry]);
+      backend.addLog(entry);
+    },
+    [backend.addLog]
+  );
 
   const clearLogs = useCallback(() => {
     setLogs([]);
@@ -86,10 +89,21 @@ export interface OpencodeConnectionRuntime {
   setWorkingDirectory: (cwd: string | undefined | null) => Promise<void>;
 }
 
-export function useOpencodeConnectionRuntime(
-  options: UseOpencodeConnectionOptions,
-): OpencodeConnectionRuntime {
-  const { backend, moduleId, projectId, directory, addLog, resetState, clearBusy, clearCurrentSession, clearTasks, clientRef, unsubscribeRef, currentSessionIdRef } = options;
+export function useOpencodeConnectionRuntime(options: UseOpencodeConnectionOptions): OpencodeConnectionRuntime {
+  const {
+    backend,
+    moduleId,
+    projectId,
+    directory,
+    addLog,
+    resetState,
+    clearBusy,
+    clearCurrentSession,
+    clearTasks,
+    clientRef,
+    unsubscribeRef,
+    currentSessionIdRef
+  } = options;
 
   // ── 本客户端实例的独立状态 ──
   const [connected, setConnected] = useState(false);
@@ -153,82 +167,82 @@ export function useOpencodeConnectionRuntime(
       return;
     }
     try {
-      await Promise.race([
-        Promise.resolve(client.session.abort({ sessionID })),
-        new Promise(resolve => setTimeout(resolve, 2000)),
-      ]);
+      await Promise.race([Promise.resolve(client.session.abort({ sessionID })), new Promise(resolve => setTimeout(resolve, 2000))]);
       addLog({
         source: 'agent',
         text: `切换工作目录：已请求中止旧目录会话 ${sessionID}`,
         timestamp: new Date(),
-        level: 'warn',
+        level: 'warn'
       });
     } catch (error) {
       addLog({
         source: 'agent',
         text: `切换工作目录：中止旧会话失败 ${error instanceof Error ? error.message : String(error)}`,
         timestamp: new Date(),
-        level: 'warn',
+        level: 'warn'
       });
     }
   }, [addLog, currentSessionIdRef, clientRef]);
 
   /** 创建客户端并连接到指定目录 */
-  const connectWithDirectory = useCallback(async (dir: string | null) => {
-    try {
-      // 确保工作目录存在，不存在则自动创建（递归）
-      if (dir) {
-        try {
-          const fsModule = await import('../../../bridge/fs');
-          if (!(await fsModule.exists(dir))) {
-            await fsModule.mkdir(dir, { recursive: true });
+  const connectWithDirectory = useCallback(
+    async (dir: string | null) => {
+      try {
+        // 确保工作目录存在，不存在则自动创建（递归）
+        if (dir) {
+          try {
+            const fsModule = await import('../../../bridge/fs');
+            if (!(await fsModule.exists(dir))) {
+              await fsModule.mkdir(dir, { recursive: true });
+              addLog({
+                source: 'agent',
+                text: `工作目录不存在，已自动创建: ${dir}`,
+                timestamp: new Date(),
+                level: 'info'
+              });
+            }
+          } catch (e) {
             addLog({
               source: 'agent',
-              text: `工作目录不存在，已自动创建: ${dir}`,
+              text: `工作目录创建失败（可能已存在或无权限）: ${e instanceof Error ? e.message : String(e)}`,
               timestamp: new Date(),
-              level: 'info',
+              level: 'warn'
             });
           }
-        } catch (e) {
-          addLog({
-            source: 'agent',
-            text: `工作目录创建失败（可能已存在或无权限）: ${e instanceof Error ? e.message : String(e)}`,
-            timestamp: new Date(),
-            level: 'warn',
-          });
         }
-      }
 
-      const newClient = await backend.createClient(dir);
-      // 防护：覆盖 clientRef 前先清理上一个 client 的 SSE 订阅和 abort controller
-      // （正常路径下 effect cleanup 会做，但若 start() 被并发调用，前一个 client
-      //   会被静默覆盖导致 SSE listener 泄漏）
-      if (clientRef.current && clientRef.current !== newClient) {
-        abortRef.current?.abort();
-        unsubscribeRef.current?.();
-        unsubscribeRef.current = null;
-      }
-      clientRef.current = newClient;
-      setClient(newClient);
-      abortRef.current = new AbortController();
-      setCurrentDirectory(dir);
-      setConnected(true);
-      setError(null);
-      setReady(true);
-      console.log(`[OC][debug] connected working dir (module=${moduleId}, project=${projectId}):`, dir);
+        const newClient = await backend.createClient(dir);
+        // 防护：覆盖 clientRef 前先清理上一个 client 的 SSE 订阅和 abort controller
+        // （正常路径下 effect cleanup 会做，但若 start() 被并发调用，前一个 client
+        //   会被静默覆盖导致 SSE listener 泄漏）
+        if (clientRef.current && clientRef.current !== newClient) {
+          abortRef.current?.abort();
+          unsubscribeRef.current?.();
+          unsubscribeRef.current = null;
+        }
+        clientRef.current = newClient;
+        setClient(newClient);
+        abortRef.current = new AbortController();
+        setCurrentDirectory(dir);
+        setConnected(true);
+        setError(null);
+        setReady(true);
+        console.log(`[OC][debug] connected working dir (module=${moduleId}, project=${projectId}):`, dir);
 
-      addLog({
-        source: 'agent',
-        text: `客户端已连接${dir ? ` (工作目录: ${dir})` : ''}`,
-        timestamp: new Date(),
-        level: 'info',
-      });
-    } catch (err) {
-      const msg = `连接失败: ${err instanceof Error ? err.message : String(err)}`;
-      addLog({ source: 'stderr', text: msg, timestamp: new Date(), level: 'error' });
-      setError(msg);
-    }
-  }, [backend, addLog, moduleId, projectId]);
+        addLog({
+          source: 'agent',
+          text: `客户端已连接${dir ? ` (工作目录: ${dir})` : ''}`,
+          timestamp: new Date(),
+          level: 'info'
+        });
+      } catch (err) {
+        const msg = `连接失败: ${err instanceof Error ? err.message : String(err)}`;
+        addLog({ source: 'stderr', text: msg, timestamp: new Date(), level: 'error' });
+        setError(msg);
+      }
+    },
+    [backend, addLog, moduleId, projectId]
+  );
 
   // ── 监听 sidecar 进程崩溃事件 ──
   // 后端在 sidecar 运行中退出（崩溃/被杀）时通过主进程事件通知前端。
@@ -237,14 +251,14 @@ export function useOpencodeConnectionRuntime(
   useEffect(() => {
     let unlisten: (() => void) | undefined;
     let cancelled = false;
-    listen<string>('opencode-process-terminated', (event) => {
+    listen<string>('opencode-process-terminated', event => {
       if (cancelled) return;
       const detail = event.payload || 'Agent 进程已退出';
       addLog({
         source: 'stderr',
         text: `Agent 服务进程已退出：${detail}`,
         timestamp: new Date(),
-        level: 'error',
+        level: 'error'
       });
       // 标记连接断开：SSE 流会自动尝试重连，但 sidecar 已不在，重连会持续失败。
       // 设置 error 状态让 UI 显示明确错误，而非无限"正在重连"。
@@ -253,20 +267,22 @@ export function useOpencodeConnectionRuntime(
       setReady(false);
       // 清除 busy 状态，避免 UI 卡在"正在思考"
       clearBusy();
-    }).then((fn) => {
-      if (cancelled) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    }).catch(() => {
-      // 事件监听失败时忽略（不影响客户端连接）
-    });
+    })
+      .then(fn => {
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      })
+      .catch(() => {
+        // 事件监听失败时忽略（不影响客户端连接）
+      });
     return () => {
       cancelled = true;
       unlisten?.();
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // 监听 directory prop 变化，如果变化则重建客户端
@@ -290,12 +306,23 @@ export function useOpencodeConnectionRuntime(
           source: 'agent',
           text: `工作目录已切换：${currentDirectory ?? '(未设置)'} → ${nextDirectory ?? '(未设置)'}；旧会话已结束`,
           timestamp: new Date(),
-          level: 'info',
+          level: 'info'
         });
         await connectWithDirectory(nextDirectory);
       })();
     }
-  }, [directory, connected, currentDirectory, connectWithDirectory, resetState, clearCurrentSession, clearTasks, abortSessionForDirectoryChange, addLog, unsubscribeRef]);
+  }, [
+    directory,
+    connected,
+    currentDirectory,
+    connectWithDirectory,
+    resetState,
+    clearCurrentSession,
+    clearTasks,
+    abortSessionForDirectoryChange,
+    addLog,
+    unsubscribeRef
+  ]);
 
   // 断开时重置状态
   const disconnect = useCallback(() => {
@@ -305,122 +332,152 @@ export function useOpencodeConnectionRuntime(
     doDisconnect();
   }, [resetState, doDisconnect]);
 
-  const connect = useCallback(async (_serverUrl?: string) => {
-    // serverUrl 参数保留兼容但实际使用 backend 的 serverUrl
-    await connectWithDirectory(directory ?? currentDirectory);
-  }, [connectWithDirectory, directory, currentDirectory]);
+  const connect = useCallback(
+    async (_serverUrl?: string) => {
+      // serverUrl 参数保留兼容但实际使用 backend 的 serverUrl
+      await connectWithDirectory(directory ?? currentDirectory);
+    },
+    [connectWithDirectory, directory, currentDirectory]
+  );
 
-  const start = useCallback(async (cwd?: string) => {
-    const dir = cwd ?? directory ?? null;
+  const start = useCallback(
+    async (cwd?: string) => {
+      const dir = cwd ?? directory ?? null;
 
-    // ── 语义守卫：无 cwd 的 start() 只表示「确保已连接」，不得改写已确定的目录 ──
-    // App 层自动启动 effect 调用的正是无 cwd 的 start()（见 beginStartBusy 注释）。
-    // 若此时已有存活客户端，说明已经连上了某个目录 —— 直接返回。
-    // 否则会把数据探索刚切到的会话目录（individual/{ts}）覆盖回模块基础目录
-    // （individual/）。而该会话的 SSE 事件是发往会话目录的，前端按「事件目录 == 订阅
-    // 目录」过滤（useOpencodeEvents.ts；子代理会话共享父目录，故不能改按 sessionID 过滤）
-    // ⇒ 事件被整条丢弃：用户消息有本地回显、智能体回复永不上屏，切到别的会话再切回来
-    // （loadSession 直读服务端）才看得到。
-    // 实测（2026-10-12 00:35 渲染进程日志）：会话目录连接完成仅 13ms 后，基础目录的
-    // 客户端就把它覆盖掉了。
-    // 条件必须含 connected：sidecar 崩溃时 connected=false 但 clientRef 仍在，那种情况
-    // 需要走正常流程重连，不能被这里挡掉。
-    if (!cwd && clientRef.current && connected) {
-      console.log('[agent-client] start() 跳过：已连接且未指定目录，保持不变:', currentDirectory);
-      return;
-    }
-
-    // 幂等锁：必须在任何 await 之前设置，否则 StrictMode 双挂载的第二次 effect
-    // 会在第一次 await 期间通过检查并发调用 start()。
-    // 用 ref 而非 state：ref 赋值同步立即生效，state 异步批处理来不及更新。
-    if (startingRef.current) {
-      return;
-    }
-    const releaseStartBusy = beginStartBusy();
-
-    try {
-      // 先确保服务进程已启动（使用返回值避免闭包中的旧 serverReady 快照）
-      const { ready: backendReady, error: backendError } = await backend.start();
-      if (!backendReady) {
-        setError(backendError || '服务启动失败');
+      // ── 语义守卫：无 cwd 的 start() 只表示「确保已连接」，不得改写已确定的目录 ──
+      // App 层自动启动 effect 调用的正是无 cwd 的 start()（见 beginStartBusy 注释）。
+      // 若此时已有存活客户端，说明已经连上了某个目录 —— 直接返回。
+      // 否则会把数据探索刚切到的会话目录（individual/{ts}）覆盖回模块基础目录
+      // （individual/）。而该会话的 SSE 事件是发往会话目录的，前端按「事件目录 == 订阅
+      // 目录」过滤（useOpencodeEvents.ts；子代理会话共享父目录，故不能改按 sessionID 过滤）
+      // ⇒ 事件被整条丢弃：用户消息有本地回显、智能体回复永不上屏，切到别的会话再切回来
+      // （loadSession 直读服务端）才看得到。
+      // 实测（2026-10-12 00:35 渲染进程日志）：会话目录连接完成仅 13ms 后，基础目录的
+      // 客户端就把它覆盖掉了。
+      // 条件必须含 connected：sidecar 崩溃时 connected=false 但 clientRef 仍在，那种情况
+      // 需要走正常流程重连，不能被这里挡掉。
+      if (!cwd && clientRef.current && connected) {
+        console.log('[agent-client] start() 跳过：已连接且未指定目录，保持不变:', currentDirectory);
         return;
       }
 
-      // 如果已连接到同一目录，跳过
-      if (connected && clientRef.current && dir === currentDirectory) {
+      // 幂等锁：必须在任何 await 之前设置，否则 StrictMode 双挂载的第二次 effect
+      // 会在第一次 await 期间通过检查并发调用 start()。
+      // 用 ref 而非 state：ref 赋值同步立即生效，state 异步批处理来不及更新。
+      if (startingRef.current) {
         return;
       }
+      const releaseStartBusy = beginStartBusy();
 
-      // 断开旧连接（如果有）
-      unsubscribeRef.current?.();
-      unsubscribeRef.current = null;
-      doDisconnect();
-      resetState();
-      clearCurrentSession();
+      try {
+        // 先确保服务进程已启动（使用返回值避免闭包中的旧 serverReady 快照）
+        const { ready: backendReady, error: backendError } = await backend.start();
+        if (!backendReady) {
+          setError(backendError || '服务启动失败');
+          return;
+        }
 
-      // 创建新客户端
-      await connectWithDirectory(dir);
-    } catch (err) {
-      // 兜底捕获：connectWithDirectory 已有自己的 try/catch，但任何漏出的异常
-      // 不能让它成为 Unhandled Promise Rejection（effect 中 startRef.current() 没 catch）
-      const msg = `start 失败: ${err instanceof Error ? err.message : String(err)}`;
-      setError(msg);
-      addLog({ source: 'stderr', text: msg, timestamp: new Date(), level: 'error' });
-    } finally {
-      releaseStartBusy();
-    }
-  }, [backend, directory, connected, currentDirectory, doDisconnect, resetState, clearCurrentSession, connectWithDirectory, beginStartBusy, addLog]);
+        // 如果已连接到同一目录，跳过
+        if (connected && clientRef.current && dir === currentDirectory) {
+          return;
+        }
+
+        // 断开旧连接（如果有）
+        unsubscribeRef.current?.();
+        unsubscribeRef.current = null;
+        doDisconnect();
+        resetState();
+        clearCurrentSession();
+
+        // 创建新客户端
+        await connectWithDirectory(dir);
+      } catch (err) {
+        // 兜底捕获：connectWithDirectory 已有自己的 try/catch，但任何漏出的异常
+        // 不能让它成为 Unhandled Promise Rejection（effect 中 startRef.current() 没 catch）
+        const msg = `start 失败: ${err instanceof Error ? err.message : String(err)}`;
+        setError(msg);
+        addLog({ source: 'stderr', text: msg, timestamp: new Date(), level: 'error' });
+      } finally {
+        releaseStartBusy();
+      }
+    },
+    [
+      backend,
+      directory,
+      connected,
+      currentDirectory,
+      doDisconnect,
+      resetState,
+      clearCurrentSession,
+      connectWithDirectory,
+      beginStartBusy,
+      addLog
+    ]
+  );
 
   /**
    * 切换 OpenCode 工作目录（重建客户端连接）。
    */
-  const setWorkingDirectory = useCallback(async (cwd: string | undefined | null) => {
-    const newCwd = (cwd || '').trim();
-    if (!newCwd) {
-      addLog({
-        source: 'agent',
-        text: '切换工作目录失败: 路径为空（保持当前目录）',
-        timestamp: new Date(),
-        level: 'warn',
-      });
-      return;
-    }
-
-    if (newCwd === currentDirectory) {
-      return;
-    }
-
-    // ── 切换全程持有「连接建立中」闸门 ──
-    // 下面的 doDisconnect() 会把 connected 瞬时置为 false。若不同时把 starting 置为 true，
-    // App 层「进入 tab 自动启动连接」的 effect（if (!connected && !starting) start()）就会
-    // 在这个窗口抢跑：它调用的 start() 不带 cwd ⇒ 目标是模块基础目录 individual/，与本次
-    // 要切到的会话目录 individual/{ts} 互相覆盖，谁后完成谁生效。基础目录一旦胜出，该会话
-    // 的 SSE 事件被目录过滤全部丢弃 ⇒ 智能体回复不上屏（详见 start() 里的语义守卫注释）。
-    // 关键：必须在 doDisconnect 之前同步置位，使 connected=false 与 starting=true 落在
-    // 同一次提交里 —— 否则那个 effect 闭包里读到的 starting 仍是 false，照样抢跑。
-    const releaseStartBusy = beginStartBusy();
-    console.log('[agent-client] 切换工作目录开始:', currentDirectory, '→', newCwd);
-
-    try {
-      // 断开旧连接，重建客户端（先中止旧目录里仍在跑的会话）
-      await abortSessionForDirectoryChange();
-      unsubscribeRef.current?.();
-      unsubscribeRef.current = null;
-      resetState();
-      clearCurrentSession();
-      doDisconnect();
-
-      // 确保服务可用
-      if (!backend.serverReady) {
-        await backend.start();
+  const setWorkingDirectory = useCallback(
+    async (cwd: string | undefined | null) => {
+      const newCwd = (cwd || '').trim();
+      if (!newCwd) {
+        addLog({
+          source: 'agent',
+          text: '切换工作目录失败: 路径为空（保持当前目录）',
+          timestamp: new Date(),
+          level: 'warn'
+        });
+        return;
       }
 
-      await connectWithDirectory(newCwd);
-      console.log('[agent-client] 切换工作目录完成:', newCwd);
-    } finally {
-      releaseStartBusy();
-    }
-  }, [currentDirectory, addLog, resetState, clearCurrentSession, doDisconnect, backend, connectWithDirectory, beginStartBusy, abortSessionForDirectoryChange]);
+      if (newCwd === currentDirectory) {
+        return;
+      }
+
+      // ── 切换全程持有「连接建立中」闸门 ──
+      // 下面的 doDisconnect() 会把 connected 瞬时置为 false。若不同时把 starting 置为 true，
+      // App 层「进入 tab 自动启动连接」的 effect（if (!connected && !starting) start()）就会
+      // 在这个窗口抢跑：它调用的 start() 不带 cwd ⇒ 目标是模块基础目录 individual/，与本次
+      // 要切到的会话目录 individual/{ts} 互相覆盖，谁后完成谁生效。基础目录一旦胜出，该会话
+      // 的 SSE 事件被目录过滤全部丢弃 ⇒ 智能体回复不上屏（详见 start() 里的语义守卫注释）。
+      // 关键：必须在 doDisconnect 之前同步置位，使 connected=false 与 starting=true 落在
+      // 同一次提交里 —— 否则那个 effect 闭包里读到的 starting 仍是 false，照样抢跑。
+      const releaseStartBusy = beginStartBusy();
+      console.log('[agent-client] 切换工作目录开始:', currentDirectory, '→', newCwd);
+
+      try {
+        // 断开旧连接，重建客户端（先中止旧目录里仍在跑的会话）
+        await abortSessionForDirectoryChange();
+        unsubscribeRef.current?.();
+        unsubscribeRef.current = null;
+        resetState();
+        clearCurrentSession();
+        doDisconnect();
+
+        // 确保服务可用
+        if (!backend.serverReady) {
+          await backend.start();
+        }
+
+        await connectWithDirectory(newCwd);
+        console.log('[agent-client] 切换工作目录完成:', newCwd);
+      } finally {
+        releaseStartBusy();
+      }
+    },
+    [
+      currentDirectory,
+      addLog,
+      resetState,
+      clearCurrentSession,
+      doDisconnect,
+      backend,
+      connectWithDirectory,
+      beginStartBusy,
+      abortSessionForDirectoryChange
+    ]
+  );
 
   return {
     connected,
@@ -434,7 +491,7 @@ export function useOpencodeConnectionRuntime(
     start,
     connect,
     disconnect,
-    setWorkingDirectory,
+    setWorkingDirectory
   };
 }
 

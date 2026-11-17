@@ -19,54 +19,54 @@ import { getPlatformDefaultWorkspace } from './workspacePath';
 export const DEFAULT_REPO_DIR_NAME = 'warehouse';
 
 function safeSegment(value: string): string {
-    return value.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^_+|_+$/g, '');
+  return value.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^_+|_+$/g, '');
 }
 
 /** 把仓库地址规范化为单层目录名；无法解析时返回 warehouse */
 export function repoDirName(repoUrl?: string, configuredName?: string): string {
-    const explicit = safeSegment((configuredName ?? '').trim());
-    if (explicit) {
-        return explicit;
-    }
-    let raw = (repoUrl ?? '').trim();
-    if (!raw) {
-        return DEFAULT_REPO_DIR_NAME;
-    }
-    // 去 userinfo（git@、https://user:pass@）与协议前缀
-    raw = raw.replace(/^[^@/]+@/, '').replace(/^[a-z]+:\/\//i, '');
-    // scp 形式 host:path；URL 形式 host/path
-    const scp = /^([^/:]+):(.+)$/.exec(raw);
-    let pathPart: string;
-    if (scp) {
-        pathPart = scp[2];
-    } else {
-        const segments = raw.split('/').filter(Boolean);
-        // 首段含 '.' 视为域名（git.x.com/repo），去掉 host
-        const hasHost = segments.length > 1 && segments[0].includes('.');
-        pathPart = (hasHost ? segments.slice(1) : segments).join('/');
-    }
-    pathPart = pathPart.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
-    const segments = pathPart.split('/').map(safeSegment).filter(Boolean);
-    return segments.length > 0 ? segments.join('__') : DEFAULT_REPO_DIR_NAME;
+  const explicit = safeSegment((configuredName ?? '').trim());
+  if (explicit) {
+    return explicit;
+  }
+  let raw = (repoUrl ?? '').trim();
+  if (!raw) {
+    return DEFAULT_REPO_DIR_NAME;
+  }
+  // 去 userinfo（git@、https://user:pass@）与协议前缀
+  raw = raw.replace(/^[^@/]+@/, '').replace(/^[a-z]+:\/\//i, '');
+  // scp 形式 host:path；URL 形式 host/path
+  const scp = /^([^/:]+):(.+)$/.exec(raw);
+  let pathPart: string;
+  if (scp) {
+    pathPart = scp[2];
+  } else {
+    const segments = raw.split('/').filter(Boolean);
+    // 首段含 '.' 视为域名（git.x.com/repo），去掉 host
+    const hasHost = segments.length > 1 && segments[0].includes('.');
+    pathPart = (hasHost ? segments.slice(1) : segments).join('/');
+  }
+  pathPart = pathPart.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '');
+  const segments = pathPart.split('/').map(safeSegment).filter(Boolean);
+  return segments.length > 0 ? segments.join('__') : DEFAULT_REPO_DIR_NAME;
 }
 
 /** 组装项目根目录（绝对路径，`/` 分隔） */
 export async function buildProjectWorkspaceRoot(
-    projectCode: string,
-    repoUrl?: string,
-    configuredRepoName?: string,
-    backendHost?: string
+  projectCode: string,
+  repoUrl?: string,
+  configuredRepoName?: string,
+  backendHost?: string
 ): Promise<string> {
-    const base = await getPlatformDefaultWorkspace();
-    const host = hostToDirName(backendHost || getApiHost() || '');
-    const repo = repoDirName(repoUrl, configuredRepoName);
-    const code = safeSegment((projectCode ?? '').trim()) || 'default-project';
-    return joinPath(base, host, repo, code);
+  const base = await getPlatformDefaultWorkspace();
+  const host = hostToDirName(backendHost || getApiHost() || '');
+  const repo = repoDirName(repoUrl, configuredRepoName);
+  const code = safeSegment((projectCode ?? '').trim()) || 'default-project';
+  return joinPath(base, host, repo, code);
 }
 
 /** target 是否位于 ~/.dataforge 之下（含自身） */
 export function isUnderDataforgeRoot(target: string, base: string): boolean {
-    const t = normalizePath(target).replace(/\/+$/, '');
-    const b = normalizePath(base).replace(/\/+$/, '');
-    return !!t && !!b && (t === b || t.startsWith(`${b}/`));
+  const t = normalizePath(target).replace(/\/+$/, '');
+  const b = normalizePath(base).replace(/\/+$/, '');
+  return !!t && !!b && (t === b || t.startsWith(`${b}/`));
 }

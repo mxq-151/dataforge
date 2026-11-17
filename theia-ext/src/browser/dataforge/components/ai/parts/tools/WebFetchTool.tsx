@@ -27,7 +27,7 @@ const WebFetchTool: React.FC<ToolProps> = ({ input, status }) => {
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
+                onClick={e => e.stopPropagation()}
               >
                 {url}
               </a>

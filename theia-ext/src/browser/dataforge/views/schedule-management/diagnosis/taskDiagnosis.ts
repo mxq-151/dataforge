@@ -16,7 +16,7 @@ export type DiagnosisMode = 'performance' | 'error';
 /** 右键菜单里的两个分析方向（顺序即展示顺序）。 */
 export const DIAGNOSIS_MODE_LABEL: Record<DiagnosisMode, string> = {
   performance: '性能分析',
-  error: '错误分析',
+  error: '错误分析'
 };
 
 /** DS 日志与 appIds 里常见的 Spark applicationId 形态：application_{时间戳}_{序号}。 */
@@ -41,10 +41,7 @@ function matchUnique(text: string | null | undefined): string[] {
  * 解析 applicationId：优先看任务实例的 appIds 字段，其次从日志正文里找。
  * 两边都没有时返回 null，由调用方置灰菜单项。
  */
-export function extractApplicationId(
-  appIds: string | null | undefined,
-  log: string | null | undefined,
-): ApplicationIdMatch | null {
+export function extractApplicationId(appIds: string | null | undefined, log: string | null | undefined): ApplicationIdMatch | null {
   const fromAppIds = matchUnique(appIds);
   if (fromAppIds.length > 0) {
     return { applicationId: fromAppIds[0], all: fromAppIds, source: 'appIds' };
@@ -97,14 +94,14 @@ export function resolveLogMenuState(opts: {
   if (!match) {
     return {
       show: true,
-      note: '未找到 applicationId，将使用 DS 任务实例日志定位',
+      note: '未找到 applicationId，将使用 DS 任务实例日志定位'
     };
   }
 
   return {
     show: true,
     applicationId: match.applicationId,
-    applicationIdSource: match.source,
+    applicationIdSource: match.source
   };
 }
 
@@ -120,8 +117,7 @@ export interface DiagnosisPromptInput {
 const MODE_FOCUS: Record<DiagnosisMode, string> = {
   performance:
     '聚焦性能问题：耗时分布（排队与调度等待、启动、执行）、资源占用（CPU/内存/槽位/队列）、数据倾斜、反压与各类等待，判断变慢发生在哪一段。',
-  error:
-    '聚焦错误问题：异常与失败原因（异常栈、退出码、被 kill 原因）、错误日志关键行、重试与失败传播，判断失败的直接原因。',
+  error: '聚焦错误问题：异常与失败原因（异常栈、退出码、被 kill 原因）、错误日志关键行、重试与失败传播，判断失败的直接原因。'
 };
 
 /**
@@ -133,11 +129,7 @@ const MODE_FOCUS: Record<DiagnosisMode, string> = {
 export function buildDiagnosisPrompt(input: DiagnosisPromptInput): string {
   const { mode, task, applicationId, applicationIdSource, logLineCount } = input;
   const label = DIAGNOSIS_MODE_LABEL[mode];
-  const sourceText = applicationIdSource === 'appIds'
-    ? '任务实例 appIds 字段'
-    : applicationIdSource === 'log'
-      ? '日志正文'
-      : null;
+  const sourceText = applicationIdSource === 'appIds' ? '任务实例 appIds 字段' : applicationIdSource === 'log' ? '日志正文' : null;
   const applicationText = applicationId
     ? `${applicationId}${sourceText ? `（来源：${sourceText}）` : ''}`
     : '未提供（将使用 DS 任务实例日志作为调度侧证据）';
@@ -161,6 +153,6 @@ export function buildDiagnosisPrompt(input: DiagnosisPromptInput): string {
     `- 日志范围：界面当前展示的完整日志，共 ${logLineCount} 行`,
     '',
     `分析方向：${MODE_FOCUS[mode]}`,
-    '请按任务智能诊断流程定位根因；证据不足时明确列出缺口，不要臆测。',
+    '请按任务智能诊断流程定位根因；证据不足时明确列出缺口，不要臆测。'
   ].join('\n');
 }

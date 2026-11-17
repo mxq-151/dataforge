@@ -24,176 +24,177 @@ const now = (): string => new Date().toLocaleTimeString('zh-CN', { hour12: false
 
 @injectable()
 export class ScheduleSubmitService {
+  @inject(FileService)
+  protected readonly fileService: FileService;
 
-    @inject(FileService)
-    protected readonly fileService: FileService;
+  @inject(DataforgeService)
+  protected readonly dataforge: DataforgeService;
 
-    @inject(DataforgeService)
-    protected readonly dataforge: DataforgeService;
-
-    /** 文件/文件夹右键 → 提交调度弹窗（真实 DolphinScheduler） */
-    async open(mode: 'file' | 'folder', targetPath: string): Promise<void> {
-        const config = readAgentConfig();
-        const apiUrl = (config.dolphinSchedulerApiUrl || '').trim();
-        const token = (config.dolphinSchedulerToken || '').trim();
-        let api: DolphinSchedulerApi | null = null;
-        let configError: string | undefined;
-        if (!apiUrl) {
-            configError = '未配置 DolphinScheduler API 地址，请先在系统设置中填写（例如 http://127.0.0.1:12345/dolphinscheduler）。';
-        } else if (!token) {
-            configError = '未配置 DolphinScheduler Token，请先在系统设置中填写。';
-        } else {
-            api = createRealDolphinSchedulerApi(apiUrl, token);
-        }
-
-        const project = this.dataforge.selectedProject;
-        const projectRoot = this.dataforge.projectWorkspaceRoot ?? this.dataforge.workspaceRoot ?? '';
-        // 角色准入与原项目一致：灰度/测试需数据开发工程师及以上，生产仅运维/超管
-        const user = await readSessionUser();
-        const allowSchedule = canSubmitSchedule(user);
-        const allowProd = canSubmitProdSchedule(user);
-
-        let singleFile: ScheduleFile | undefined;
-        let folderFiles: ScheduleFile[] = [];
-        let folderTruncated = false;
-        if (mode === 'file') {
-            singleFile = await this.describeFile(targetPath, projectRoot);
-        } else {
-            const scanned = await this.scanFolder(targetPath, projectRoot);
-            folderFiles = scanned.files;
-            folderTruncated = scanned.truncated;
-        }
-
-        showOverlay(close => {
-            if (mode === 'file') {
-                return (
-                    <SingleScheduleDialog
-                        api={api}
-                        configError={configError}
-                        file={singleFile!}
-                        projectRoot={projectRoot}
-                        projectName={project?.name}
-                        projectCode={project?.code}
-                        readFile={path => this.readFile(path)}
-                        readJarBytes={path => this.readJarBytes(path)}
-                        openlineageTransportUrl={(config as { openlineageTransportUrl?: string }).openlineageTransportUrl}
-                        onLog={(level, text) => this.dataforge.appendLog({ time: now(), level, text })}
-                        close={close}
-                    />
-                );
-            }
-            return (
-                <FolderScheduleDialog
-                    api={api}
-                    configError={configError}
-                    folderPath={targetPath}
-                    projectRoot={projectRoot}
-                    files={folderFiles}
-                    truncated={folderTruncated}
-                    projectName={project?.name}
-                    projectCode={project?.code}
-                    canSubmitSchedule={allowSchedule}
-                    canSubmitProd={allowProd}
-                    readFile={path => this.readFile(path)}
-                    readJarBytes={path => this.readJarBytes(path)}
-                    openlineageTransportUrl={(config as { openlineageTransportUrl?: string }).openlineageTransportUrl}
-                    onLog={(level, text) => this.dataforge.appendLog({ time: now(), level, text })}
-                    close={close}
-                />
-            );
-        });
+  /** 文件/文件夹右键 → 提交调度弹窗（真实 DolphinScheduler） */
+  async open(mode: 'file' | 'folder', targetPath: string): Promise<void> {
+    const config = readAgentConfig();
+    const apiUrl = (config.dolphinSchedulerApiUrl || '').trim();
+    const token = (config.dolphinSchedulerToken || '').trim();
+    let api: DolphinSchedulerApi | null = null;
+    let configError: string | undefined;
+    if (!apiUrl) {
+      configError = '未配置 DolphinScheduler API 地址，请先在系统设置中填写（例如 http://127.0.0.1:12345/dolphinscheduler）。';
+    } else if (!token) {
+      configError = '未配置 DolphinScheduler Token，请先在系统设置中填写。';
+    } else {
+      api = createRealDolphinSchedulerApi(apiUrl, token);
     }
 
-    protected async describeFile(path: string, projectRoot: string): Promise<ScheduleFile> {
-        const stat = await this.fileService.resolve(new URI(`file://${path}`));
-        const name = path.split('/').pop() ?? path;
-        const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
-        return classifyScheduleFile({
-            path,
-            relativePath: this.relative(path, projectRoot),
-            name,
+    const project = this.dataforge.selectedProject;
+    const projectRoot = this.dataforge.projectWorkspaceRoot ?? this.dataforge.workspaceRoot ?? '';
+    // 角色准入与原项目一致：灰度/测试需数据开发工程师及以上，生产仅运维/超管
+    const user = await readSessionUser();
+    const allowSchedule = canSubmitSchedule(user);
+    const allowProd = canSubmitProdSchedule(user);
+
+    let singleFile: ScheduleFile | undefined;
+    let folderFiles: ScheduleFile[] = [];
+    let folderTruncated = false;
+    if (mode === 'file') {
+      singleFile = await this.describeFile(targetPath, projectRoot);
+    } else {
+      const scanned = await this.scanFolder(targetPath, projectRoot);
+      folderFiles = scanned.files;
+      folderTruncated = scanned.truncated;
+    }
+
+    showOverlay(close => {
+      if (mode === 'file') {
+        return (
+          <SingleScheduleDialog
+            api={api}
+            configError={configError}
+            file={singleFile!}
+            projectRoot={projectRoot}
+            projectName={project?.name}
+            projectCode={project?.code}
+            readFile={path => this.readFile(path)}
+            readJarBytes={path => this.readJarBytes(path)}
+            openlineageTransportUrl={(config as { openlineageTransportUrl?: string }).openlineageTransportUrl}
+            onLog={(level, text) => this.dataforge.appendLog({ time: now(), level, text })}
+            close={close}
+          />
+        );
+      }
+      return (
+        <FolderScheduleDialog
+          api={api}
+          configError={configError}
+          folderPath={targetPath}
+          projectRoot={projectRoot}
+          files={folderFiles}
+          truncated={folderTruncated}
+          projectName={project?.name}
+          projectCode={project?.code}
+          canSubmitSchedule={allowSchedule}
+          canSubmitProd={allowProd}
+          readFile={path => this.readFile(path)}
+          readJarBytes={path => this.readJarBytes(path)}
+          openlineageTransportUrl={(config as { openlineageTransportUrl?: string }).openlineageTransportUrl}
+          onLog={(level, text) => this.dataforge.appendLog({ time: now(), level, text })}
+          close={close}
+        />
+      );
+    });
+  }
+
+  protected async describeFile(path: string, projectRoot: string): Promise<ScheduleFile> {
+    const stat = await this.fileService.resolve(new URI(`file://${path}`));
+    const name = path.split('/').pop() ?? path;
+    const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+    return classifyScheduleFile({
+      path,
+      relativePath: this.relative(path, projectRoot),
+      name,
+      ext,
+      size: stat.size ?? 0,
+      code: await this.readSourceCode(path, ext)
+    });
+  }
+
+  /** Java/Scala 需要正文做包名校验；读取失败交给弹窗展示真实读取错误 */
+  protected async readSourceCode(path: string, ext: string): Promise<string | undefined> {
+    if (ext !== 'java' && ext !== 'scala') {
+      return undefined;
+    }
+    try {
+      return await this.readFile(path);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** 递归扫描文件夹：收集支持的文件；可提交与否由闸门逐项判定并给出原因 */
+  protected async scanFolder(dir: string, projectRoot: string): Promise<{ files: ScheduleFile[]; truncated: boolean }> {
+    const result: ScheduleFile[] = [];
+    let truncated = false;
+
+    const walk = async (current: string): Promise<void> => {
+      if (truncated) {
+        return;
+      }
+      const stat = await this.fileService.resolve(new URI(`file://${current}`));
+      const children = (stat.children ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
+      for (const child of children) {
+        if (truncated) {
+          return;
+        }
+        const childPath = child.resource.path.toString();
+        const relativePath = this.relative(childPath, projectRoot);
+        if (child.isDirectory) {
+          if (child.name.startsWith('.') || SKIP_DIRS.has(child.name) || shouldSkipDirectory(relativePath)) {
+            continue;
+          }
+          await walk(childPath);
+          continue;
+        }
+        const ext = child.name.includes('.') ? child.name.split('.').pop()!.toLowerCase() : '';
+        if (!(ext in SUBMITTABLE_EXT)) {
+          continue;
+        }
+        if (result.length >= MAX_SCAN) {
+          truncated = true;
+          return;
+        }
+        result.push(
+          classifyScheduleFile({
+            path: childPath,
+            relativePath,
+            name: child.name,
             ext,
-            size: stat.size ?? 0,
-            code: await this.readSourceCode(path, ext)
-        });
+            size: child.size ?? 0,
+            code: await this.readSourceCode(childPath, ext)
+          })
+        );
+      }
+    };
+
+    await walk(dir);
+    return { files: result, truncated };
+  }
+
+  protected relative(path: string, root: string): string {
+    const normalizedPath = path.replace(/\\/g, '/');
+    const normalizedRoot = (root ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+    if (normalizedRoot && normalizedPath.startsWith(`${normalizedRoot}/`)) {
+      return normalizedPath.slice(normalizedRoot.length + 1);
     }
+    return normalizedPath.split('/').pop() ?? normalizedPath;
+  }
 
-    /** Java/Scala 需要正文做包名校验；读取失败交给弹窗展示真实读取错误 */
-    protected async readSourceCode(path: string, ext: string): Promise<string | undefined> {
-        if (ext !== 'java' && ext !== 'scala') {
-            return undefined;
-        }
-        try {
-            return await this.readFile(path);
-        } catch {
-            return undefined;
-        }
-    }
+  protected async readFile(path: string): Promise<string> {
+    const file = await this.fileService.read(new URI(`file://${path}`));
+    return file.value;
+  }
 
-    /** 递归扫描文件夹：收集支持的文件；可提交与否由闸门逐项判定并给出原因 */
-    protected async scanFolder(dir: string, projectRoot: string): Promise<{ files: ScheduleFile[]; truncated: boolean }> {
-        const result: ScheduleFile[] = [];
-        let truncated = false;
-
-        const walk = async (current: string): Promise<void> => {
-            if (truncated) {
-                return;
-            }
-            const stat = await this.fileService.resolve(new URI(`file://${current}`));
-            const children = (stat.children ?? []).slice().sort((a, b) => a.name.localeCompare(b.name));
-            for (const child of children) {
-                if (truncated) {
-                    return;
-                }
-                const childPath = child.resource.path.toString();
-                const relativePath = this.relative(childPath, projectRoot);
-                if (child.isDirectory) {
-                    if (child.name.startsWith('.') || SKIP_DIRS.has(child.name) || shouldSkipDirectory(relativePath)) {
-                        continue;
-                    }
-                    await walk(childPath);
-                    continue;
-                }
-                const ext = child.name.includes('.') ? child.name.split('.').pop()!.toLowerCase() : '';
-                if (!(ext in SUBMITTABLE_EXT)) {
-                    continue;
-                }
-                if (result.length >= MAX_SCAN) {
-                    truncated = true;
-                    return;
-                }
-                result.push(classifyScheduleFile({
-                    path: childPath,
-                    relativePath,
-                    name: child.name,
-                    ext,
-                    size: child.size ?? 0,
-                    code: await this.readSourceCode(childPath, ext)
-                }));
-            }
-        };
-
-        await walk(dir);
-        return { files: result, truncated };
-    }
-
-    protected relative(path: string, root: string): string {
-        const normalizedPath = path.replace(/\\/g, '/');
-        const normalizedRoot = (root ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
-        if (normalizedRoot && normalizedPath.startsWith(`${normalizedRoot}/`)) {
-            return normalizedPath.slice(normalizedRoot.length + 1);
-        }
-        return normalizedPath.split('/').pop() ?? normalizedPath;
-    }
-
-    protected async readFile(path: string): Promise<string> {
-        const file = await this.fileService.read(new URI(`file://${path}`));
-        return file.value;
-    }
-
-    /** 编译产物 jar 的字节读取（编译服务写在系统临时目录，Theia 后端可直接访问） */
-    protected async readJarBytes(path: string): Promise<Uint8Array> {
-        const file = await this.fileService.readFile(new URI(`file://${path}`));
-        return new Uint8Array(file.value.buffer);
-    }
+  /** 编译产物 jar 的字节读取（编译服务写在系统临时目录，Theia 后端可直接访问） */
+  protected async readJarBytes(path: string): Promise<Uint8Array> {
+    const file = await this.fileService.readFile(new URI(`file://${path}`));
+    return new Uint8Array(file.value.buffer);
+  }
 }

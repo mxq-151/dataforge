@@ -113,7 +113,7 @@ export function assessRollbackSafety(params: {
       allowed: false,
       toDelete: [],
       toRestore: [],
-      message: '这条消息没有对应的文件快照，无法回滚文件。为避免误删，已中止操作。',
+      message: '这条消息没有对应的文件快照，无法回滚文件。为避免误删，已中止操作。'
     };
   }
 
@@ -129,8 +129,7 @@ export function assessRollbackSafety(params: {
       ...base,
       code: 'untrusted-snapshot',
       allowed: false,
-      message:
-        '这条消息的文件快照不完整（拍摄时工作区尚未加载完成），回滚会误删文件。为避免数据丢失，已中止操作。',
+      message: '这条消息的文件快照不完整（拍摄时工作区尚未加载完成），回滚会误删文件。为避免数据丢失，已中止操作。'
     };
   }
 
@@ -140,7 +139,7 @@ export function assessRollbackSafety(params: {
       ...base,
       code: 'root-mismatch',
       allowed: false,
-      message: '文件快照属于另一个工作区，与当前项目不匹配。为避免误删，已中止操作。',
+      message: '文件快照属于另一个工作区，与当前项目不匹配。为避免误删，已中止操作。'
     };
   }
 
@@ -155,7 +154,7 @@ export function assessRollbackSafety(params: {
         allowed: false,
         message:
           `本次回滚将删除 ${toDelete.length} 个文件，占当前工作区 ${currentPaths.length} 个文件的 ${pct}%。` +
-          `大比例删除通常意味着快照异常，请确认这是你期望的结果。`,
+          `大比例删除通常意味着快照异常，请确认这是你期望的结果。`
       };
     }
   }
@@ -164,7 +163,7 @@ export function assessRollbackSafety(params: {
     ...base,
     code: 'ok',
     allowed: true,
-    message: `将还原 ${snapshotPaths.length} 个文件、删除 ${toDelete.length} 个快照之后新增的文件。`,
+    message: `将还原 ${snapshotPaths.length} 个文件、删除 ${toDelete.length} 个快照之后新增的文件。`
   };
 }
 

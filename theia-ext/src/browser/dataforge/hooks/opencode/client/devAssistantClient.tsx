@@ -17,39 +17,24 @@ import { OpencodeClientContext } from './context';
 import { useOpencodeClientCore } from './useOpencodeClientCore';
 import { useOpencodeClientActions, useOpencodeClientValue } from './useOpencodeClientActions';
 import { createFixedDirectoryStrategy, type WorkspaceStrategy } from './workspace';
-import {
-  DEFAULT_TASK_TYPE_BY_MODULE,
-  DEV_ASSISTANT_MODULE_ID,
-  type OpencodeClientProviderProps,
-} from './types';
+import { DEFAULT_TASK_TYPE_BY_MODULE, DEV_ASSISTANT_MODULE_ID, type OpencodeClientProviderProps } from './types';
 
 /** 固定工作目录策略无内部状态，可作模块级常量复用 */
 const DEV_ASSISTANT_WORKSPACE: WorkspaceStrategy = createFixedDirectoryStrategy(DEV_ASSISTANT_MODULE_ID);
 
-export function DevAssistantClientProvider({
-  children,
-  config,
-  username,
-  moduleId,
-  projectId,
-  directory,
-}: OpencodeClientProviderProps) {
+export function DevAssistantClientProvider({ children, config, username, moduleId, projectId, directory }: OpencodeClientProviderProps) {
   const core = useOpencodeClientCore({
     config,
     username,
     moduleId,
     projectId,
     directory,
-    defaultTaskType: DEFAULT_TASK_TYPE_BY_MODULE[DEV_ASSISTANT_MODULE_ID],
+    defaultTaskType: DEFAULT_TASK_TYPE_BY_MODULE[DEV_ASSISTANT_MODULE_ID]
   });
 
   const workspace = DEV_ASSISTANT_WORKSPACE;
   const actions = useOpencodeClientActions(core, workspace);
   const value = useOpencodeClientValue(core, workspace, actions);
 
-  return (
-    <OpencodeClientContext.Provider value={value}>
-      {children}
-    </OpencodeClientContext.Provider>
-  );
+  return <OpencodeClientContext.Provider value={value}>{children}</OpencodeClientContext.Provider>;
 }

@@ -40,7 +40,7 @@ export type { IndicatorFieldDTO, IndicatorDTO };
 export const indicatorApi = {
   async getList(params: IndicatorListQuery = {}): Promise<ApiResponse<PageResult<IndicatorVO>>> {
     return request<ApiResponse<PageResult<IndicatorVO>>>('/api/metadata/indicators/list', {
-      params: buildIndicatorListQuery(params),
+      params: buildIndicatorListQuery(params)
     });
   },
 
@@ -54,28 +54,28 @@ export const indicatorApi = {
     if (params.topic) qs.topic = params.topic;
     if (params.keyword) qs.keyword = params.keyword;
     return request<ApiResponse<IndicatorVO[]>>('/api/metadata/indicators/filter', {
-      params: qs,
+      params: qs
     });
   },
 
   async batchSave(data: IndicatorDTO[]): Promise<ApiResponse<null>> {
     return request<ApiResponse<null>>('/api/metadata/indicators/batch', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
   async update(data: IndicatorDTO): Promise<ApiResponse<null>> {
     return request<ApiResponse<null>>('/api/metadata/indicators', {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
   async batchDelete(ids: number[]): Promise<ApiResponse<null>> {
     return request<ApiResponse<null>>('/api/metadata/indicators/batch', {
       method: 'DELETE',
-      body: JSON.stringify(ids),
+      body: JSON.stringify(ids)
     });
-  },
+  }
 };

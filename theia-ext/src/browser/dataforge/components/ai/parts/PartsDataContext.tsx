@@ -43,11 +43,11 @@ export const PartsDataProvider: React.FC<PartsDataProviderProps> = ({
   sessions,
   readPartText,
   subscribePartText,
-  children,
+  children
 }) => {
   const value = React.useMemo<PartsDataValue>(
     () => ({ loadSessionMessages, currentSessionID, sessions, readPartText, subscribePartText }),
-    [loadSessionMessages, currentSessionID, sessions, readPartText, subscribePartText],
+    [loadSessionMessages, currentSessionID, sessions, readPartText, subscribePartText]
   );
   return <PartsDataContext.Provider value={value}>{children}</PartsDataContext.Provider>;
 };

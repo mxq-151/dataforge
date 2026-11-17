@@ -14,7 +14,7 @@ import {
   loadSessionHistory,
   removeSessionHistoryEntry,
   saveSessionHistory,
-  upsertSessionHistory,
+  upsertSessionHistory
 } from '../sessionHistoryStore';
 import type { LogEntry } from '../../../types/opencode-backend';
 import type { TaskRecord } from './types';
@@ -65,7 +65,7 @@ export function useSessionHistory(options: UseSessionHistoryOptions): UseSession
   // buildSessionHistoryKey 内部从当前全局 apiHost 读取
   const sessionHistoryKey = useMemo(
     () => buildSessionHistoryKey({ username, modelId: moduleId, projectId, directory }),
-    [username, moduleId, projectId, directory],
+    [username, moduleId, projectId, directory]
   );
 
   // 已从服务端做过初始播种的存储 key：本地被清空（如删除全部会话）后不再从
@@ -74,12 +74,14 @@ export function useSessionHistory(options: UseSessionHistoryOptions): UseSession
 
   /** 从 SDK Session[] 映射为 TaskRecord[] */
   const mapSessionsToTasks = useCallback((sessions: any[]): TaskRecord[] => {
-    return sessions.map(s => ({
-      sessionId: s.id,
-      title: s.title || '新对话',
-      createdAt: s.time?.created ?? 0,
-      updatedAt: s.time?.updated ?? 0,
-    })).sort((a, b) => b.updatedAt - a.updatedAt); // 按更新时间降序
+    return sessions
+      .map(s => ({
+        sessionId: s.id,
+        title: s.title || '新对话',
+        createdAt: s.time?.created ?? 0,
+        updatedAt: s.time?.updated ?? 0
+      }))
+      .sort((a, b) => b.updatedAt - a.updatedAt); // 按更新时间降序
   }, []);
 
   /** 刷新任务列表：优先读取本地会话历史；仅当本地为空且该 key 尚未播种时才回退服务端 */
@@ -111,7 +113,12 @@ export function useSessionHistory(options: UseSessionHistoryOptions): UseSession
       saveSessionHistory(key, mapped);
       seededHistoryKeysRef.current.add(key);
     } catch (err) {
-      addLog({ source: 'agent', text: `刷新任务列表失败: ${err instanceof Error ? err.message : String(err)}`, timestamp: new Date(), level: 'warn' });
+      addLog({
+        source: 'agent',
+        text: `刷新任务列表失败: ${err instanceof Error ? err.message : String(err)}`,
+        timestamp: new Date(),
+        level: 'warn'
+      });
     }
   }, [sessionHistoryKey, directory, clientRef, listSessions, mapSessionsToTasks, addLog]);
 
@@ -122,33 +129,42 @@ export function useSessionHistory(options: UseSessionHistoryOptions): UseSession
 
   const clearTasks = useCallback(() => setTasks([]), []);
 
-  const upsertTask = useCallback((sessionId: string, title: string) => {
-    const now = Date.now();
-    setTasks(upsertSessionHistory(sessionHistoryKey, {
-      sessionId,
-      title,
-      createdAt: now,
-      updatedAt: now,
-    }));
-  }, [sessionHistoryKey]);
+  const upsertTask = useCallback(
+    (sessionId: string, title: string) => {
+      const now = Date.now();
+      setTasks(
+        upsertSessionHistory(sessionHistoryKey, {
+          sessionId,
+          title,
+          createdAt: now,
+          updatedAt: now
+        })
+      );
+    },
+    [sessionHistoryKey]
+  );
 
   /**
    * 删除指定会话的本地记录并立即生效（含墓碑）。
    * 任务列表的唯一事实来源是本地历史，所以这一步不做任何 await。
    */
-  const removeTask = useCallback((sessionId: string) => {
-    setTasks(removeSessionHistoryEntry(sessionHistoryKey, sessionId));
-  }, [sessionHistoryKey]);
+  const removeTask = useCallback(
+    (sessionId: string) => {
+      setTasks(removeSessionHistoryEntry(sessionHistoryKey, sessionId));
+    },
+    [sessionHistoryKey]
+  );
 
-  const updateTaskTitleLocal = useCallback((sessionId: string, title: string) => {
-    setTasks(prev => {
-      const next = prev.map(t =>
-        t.sessionId === sessionId ? { ...t, title, updatedAt: Date.now() } : t
-      );
-      saveSessionHistory(sessionHistoryKey, next);
-      return next;
-    });
-  }, [sessionHistoryKey]);
+  const updateTaskTitleLocal = useCallback(
+    (sessionId: string, title: string) => {
+      setTasks(prev => {
+        const next = prev.map(t => (t.sessionId === sessionId ? { ...t, title, updatedAt: Date.now() } : t));
+        saveSessionHistory(sessionHistoryKey, next);
+        return next;
+      });
+    },
+    [sessionHistoryKey]
+  );
 
   return {
     tasks,
@@ -158,6 +174,6 @@ export function useSessionHistory(options: UseSessionHistoryOptions): UseSession
     refreshTasks,
     upsertTask,
     removeTask,
-    updateTaskTitleLocal,
+    updateTaskTitleLocal
   };
 }

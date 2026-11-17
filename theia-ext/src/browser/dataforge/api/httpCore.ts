@@ -28,7 +28,7 @@ export const HTTP_STATUS_MESSAGES: Record<number, string> = {
   500: '服务器内部错误',
   502: '网关错误',
   503: '服务暂不可用',
-  504: '网关超时',
+  504: '网关超时'
 };
 
 /** 取 HTTP 状态码对应的通用消息，未覆盖的返回兜底文案 */
@@ -50,10 +50,7 @@ export function buildQuery(params?: Record<string, unknown>): string {
  * 生成 Bearer 鉴权头。token 为空时不设置 Authorization，由服务端决定匿名行为。
  * extra 中的自定义头会覆盖同名默认头。
  */
-export function bearerHeader(
-  token: string | null | undefined,
-  extra?: Record<string, string>,
-): Record<string, string> {
+export function bearerHeader(token: string | null | undefined, extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = { ...extra };
   if (token) {
     headers['Authorization'] = `Bearer ${token}`;

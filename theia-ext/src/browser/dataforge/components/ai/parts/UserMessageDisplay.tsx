@@ -94,7 +94,7 @@ const UserMessageDisplay: React.FC<UserMessageDisplayProps> = ({
   attachments,
   onRevert,
   revertDisabled,
-  variant = 'user',
+  variant = 'user'
 }) => {
   // 从 message 提取 meta 字段（兼容 SDK 字段名）
   const msg = message as any;
@@ -119,9 +119,7 @@ const UserMessageDisplay: React.FC<UserMessageDisplayProps> = ({
     <div className="ai-panel__user-message">
       {/* 用户标识 — 放在气泡上方 */}
       <div className="ai-panel__user-message-header">
-        <span
-          className={`ai-panel__type-badge ai-panel__type-badge--${isSubagentTask ? 'subagent-task' : 'user'}`}
-        >
+        <span className={`ai-panel__type-badge ai-panel__type-badge--${isSubagentTask ? 'subagent-task' : 'user'}`}>
           {isSubagentTask ? '子代理任务' : '用户'}
         </span>
         {meta && <span className="ai-panel__user-message-meta">{meta}</span>}
@@ -132,11 +130,7 @@ const UserMessageDisplay: React.FC<UserMessageDisplayProps> = ({
           {attachments!.map((att, idx) => (
             <div key={idx} className="ai-panel__user-message-attachment">
               {att.isImage && att.src ? (
-                <img
-                  className="ai-panel__user-message-attachment-image"
-                  src={att.src}
-                  alt={att.name}
-                />
+                <img className="ai-panel__user-message-attachment-image" src={att.src} alt={att.name} />
               ) : (
                 <>
                   <span className="ai-panel__user-message-attachment-icon" aria-hidden="true">
@@ -155,12 +149,7 @@ const UserMessageDisplay: React.FC<UserMessageDisplayProps> = ({
         <div className="ai-panel__user-message-body-row">
           {/* 回滚按钮 — 气泡左侧 */}
           {onRevert && (
-            <button
-              className="ai-panel__user-message-revert-btn"
-              onClick={onRevert}
-              disabled={revertDisabled}
-              title="回滚到此消息"
-            >
+            <button className="ai-panel__user-message-revert-btn" onClick={onRevert} disabled={revertDisabled} title="回滚到此消息">
               <Redo2 size={14} />
             </button>
           )}

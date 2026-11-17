@@ -35,18 +35,18 @@ export const systemRoleApi = {
   async createRole(data: Partial<RoleInfo>): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>('/api/system/role', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
   async updateRole(data: Partial<RoleInfo>): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>('/api/system/role', {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
   async deleteRole(id: number): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>(`/api/system/role/${id}`, { method: 'DELETE' });
-  },
+  }
 };

@@ -24,7 +24,7 @@ import type { AssetEnvCode } from '../../api/assetCatalog';
 export const ASSET_ENV_COLOR: Record<AssetEnvCode, string> = {
   prod: '#4FC3F7',
   gray: '#FFB74D',
-  test: '#81C784',
+  test: '#81C784'
 };
 
 /** 环境码 → 中文名（与 ASSET_ENV_OPTIONS 同源） */

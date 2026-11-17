@@ -2,13 +2,11 @@ import React, { createContext, useContext, useState, useCallback, useEffect, use
 import { systemUserApi, CurrentUserInfo, SysRoleVO, ProjectPermissionInfo } from '../api/systemUser';
 import { getAuthToken, setAuthToken, setApiHost } from '../api/index';
 import { FIRST_LEVEL_MENU_CODES } from '../types';
-import {
-  startOpencodeAfterLogin,
-  stopOpencode,
-} from '../services/opencodeLifecycle';
+import { readStoredBackendHost } from '../config';
+import { isSuperAdminRole } from '../utils/roleAccess';
+import { startOpencodeAfterLogin, stopOpencode } from '../services/opencodeLifecycle';
 
 const AUTH_CHECK_TIMEOUT = 10000;
-const CONFIG_STORAGE_KEY = 'dataforge_opencode_config';
 
 /**
  * 登录态变更事件。
@@ -53,32 +51,17 @@ function isTokenExpired(token: string): boolean {
   return nowMs >= expMs - TOKEN_EXPIRY_MARGIN;
 }
 
-/** 从 localStorage 读取 backendHost（Theia 版：原实现的 Electron bridge Store 分支已移除） */
+/** 读取上次使用的 backendHost（配置 store 统一解析） */
 async function restoreBackendHost(): Promise<string | null> {
   // 原实现先读 Electron secure-store 里的 backendHost；Theia 渲染进程没有 bridge，
-  // 后端地址改由 session.ts 的端口探测 + localStorage 管理，这里只保留 localStorage 兜底。
-  try {
-    const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
-    if (raw) {
-      const savedConfig = JSON.parse(raw);
-      if (savedConfig.backendHost) return savedConfig.backendHost;
-    }
-  } catch { /* ignore */ }
-  return null;
+  // 后端地址改由 session.ts 的端口探测 + localStorage 管理，这里只保留配置 store 兜底。
+  return readStoredBackendHost() ?? null;
 }
 
-const SUPER_ADMIN_ROLE_NAMES = ['ROLE_ADMIN', 'ADMIN', 'SUPER_ADMIN', '超级管理员'];
-
 // 安全说明：超级管理员身份仅由后端返回的角色信息决定，不以用户名作为判定依据。
-// 后端必须对每个 API 端点做独立的角色/权限校验，前端检查仅作 UX 优化，不能作为安全边界。
+// 角色名单收敛在 utils/roleAccess，避免与调度模块各写一份。
 function isSuperAdmin(info: CurrentUserInfo | null): boolean {
-  if (!info) return false;
-  if (!info.roles || info.roles.length === 0) return false;
-  return info.roles.some(role =>
-    SUPER_ADMIN_ROLE_NAMES.some(adminRole =>
-      role.roleCode === adminRole || role.roleCode?.toUpperCase() === adminRole.toUpperCase()
-    )
-  );
+  return isSuperAdminRole(info?.roles);
 }
 
 function getMenuTagsWithDefault(info: CurrentUserInfo | null): string[] {
@@ -125,7 +108,7 @@ function toAuthUser(info: CurrentUserInfo): AuthUser {
     tenantId: info.tenantId,
     tenantName: info.tenantName,
     isSuperAdmin: superAdmin,
-    currentRoleId: info.roles.length > 0 ? info.roles[0].id : null,
+    currentRoleId: info.roles.length > 0 ? info.roles[0].id : null
   };
 }
 
@@ -146,11 +129,7 @@ const AuthContext = createContext<AuthState | null>(null);
  * 供 AuthContext.login 与应用级登录覆盖层共用，避免登录逻辑写两份。
  * 返回登录后的用户信息；调用方负责写入各自的 React 状态。
  */
-export async function loginWithCredentials(
-  username: string,
-  password: string,
-  hostOverride?: string,
-): Promise<AuthUser> {
+export async function loginWithCredentials(username: string, password: string, hostOverride?: string): Promise<AuthUser> {
   // 登录前同步最新的后端服务地址。
   // 优先使用登录页当前输入/已保存的 host（hostOverride），
   // 否则回退到 Store 或 localStorage 中持久化的 backendHost。
@@ -216,9 +195,7 @@ export async function readSessionUser(): Promise<AuthUser | null> {
   try {
     const res = await Promise.race([
       systemUserApi.getCurrentUser(),
-      new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error('Auth check timeout')), AUTH_CHECK_TIMEOUT)
-      ),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Auth check timeout')), AUTH_CHECK_TIMEOUT))
     ]);
     if (res.code === 200 && res.data) {
       return toAuthUser(res.data);
@@ -259,9 +236,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const res = await Promise.race([
         systemUserApi.getCurrentUser(),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('Auth check timeout')), AUTH_CHECK_TIMEOUT)
-        ),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Auth check timeout')), AUTH_CHECK_TIMEOUT))
       ]);
       if (res.code === 200 && res.data) {
         setUser(toAuthUser(res.data));
@@ -283,7 +258,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // 登录覆盖层 / 退出登录广播后，各 widget 的 Provider 重新读取会话
   useEffect(() => {
-    const handler = (): void => { void loadSession(true); };
+    const handler = (): void => {
+      void loadSession(true);
+    };
     window.addEventListener(AUTH_CHANGED_EVENT, handler);
     return () => window.removeEventListener(AUTH_CHANGED_EVENT, handler);
   }, [loadSession]);
@@ -316,10 +293,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => clearInterval(interval);
   }, [user]);
 
-  const switchRole = useCallback(async (roleId: number) => {
-    if (!user) return;
-    setUser({ ...user, currentRoleId: roleId });
-  }, [user]);
+  const switchRole = useCallback(
+    async (roleId: number) => {
+      if (!user) return;
+      setUser({ ...user, currentRoleId: roleId });
+    },
+    [user]
+  );
 
   const value: AuthState = {
     user,
@@ -327,14 +307,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     loading,
     login,
     logout,
-    switchRole,
+    switchRole
   };
 
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth = (): AuthState => {

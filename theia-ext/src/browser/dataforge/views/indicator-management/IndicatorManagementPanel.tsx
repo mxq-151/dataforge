@@ -1,19 +1,18 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { trace } from '../../../dataforge-tab-trace';
 import { Search, RotateCcw, Eye, X, Trash2, GitBranch } from 'lucide-react';
-import { indicatorApi, type IndicatorVO, type IndicatorFieldVO } from '../../api/indicator';
-import { fetchProjectList, type ProjectInfo } from '../../api/devProject';
+import type { IndicatorVO, IndicatorFieldVO } from '../../api/indicator';
+import type { ProjectInfo } from '../../api/devProject';
+import { indicatorService } from '../../services/indicator-service';
+import { projectService } from '../../services/project-service';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../contexts/AuthContext';
 import { FIRST_LEVEL_MENU_CODES } from '../../types';
 import { extractTopics, formatRefreshText, normalizeIndicatorPage } from '../../utils/indicatorData';
+import { canDeleteIndicator } from '../../utils/roleAccess';
 import './IndicatorManagementPanel.css';
 
 const PAGE_SIZE = 15;
-
-// 角色编码与 sys_role 表 role_code 字段一致（无 ROLE_ 前缀）
-// 数据开发工程师(DATA_DEV_ENGINEER)无删除权限
-const DELETE_ALLOWED_ROLE_CODES = ['SUPER_ADMIN', 'OPS_ENGINEER', 'DATA_ARCHITECT'];
 
 interface IndicatorManagementPanelProps {
   /** 跳转到数据血缘：传入命名空间（项目编码）与数据集名（表名） */
@@ -23,13 +22,7 @@ interface IndicatorManagementPanelProps {
 const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onNavigateToLineage }) => {
   const toast = useToast();
   const { user } = useAuth();
-  const canDelete = useMemo(() => {
-    if (!user) return false;
-    if (user.isSuperAdmin) return true;
-    return user.roles.some(r =>
-      DELETE_ALLOWED_ROLE_CODES.includes(r.roleCode.toUpperCase())
-    );
-  }, [user]);
+  const canDelete = useMemo(() => canDeleteIndicator(user), [user]);
 
   // 是否有数据血缘访问权限（与 App.tsx 的 isTabVisible('dataLineage') 规则一致）
   const canAccessLineage = useMemo(() => {
@@ -80,7 +73,8 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
 
   // 加载项目列表（失败时展示真实错误，不用空数组冒充成功）
   useEffect(() => {
-    fetchProjectList({ size: 200 })
+    projectService
+      .list({ size: 200 })
       .then(res => {
         setProjects(res.data.records || []);
         setProjectsError(null);
@@ -94,12 +88,12 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
     setLoading(true);
     setListError(null);
     try {
-      const res = await indicatorApi.getList({
+      const res = await indicatorService.list({
         current: page,
         size: PAGE_SIZE,
         projectCode: filterProject || undefined,
         topic: filterTopic || undefined,
-        keyword: filterKeyword || undefined,
+        keyword: filterKeyword || undefined
       });
       const normalized = normalizeIndicatorPage(res.data);
       trace('data.apply.indicators', { count: normalized.records.length, page, project: filterProject, keyword: filterKeyword });
@@ -124,11 +118,14 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
 
   // 加载全部 topic（取大列表提取；失败时保留当前页已提取的 topic，不构造假主题域）
   useEffect(() => {
-    indicatorApi.getList({ size: 200 })
+    indicatorService
+      .list({ size: 200 })
       .then(res => {
         setTopics(extractTopics(normalizeIndicatorPage(res.data).records));
       })
-      .catch(() => { /* 主题域下拉是辅助信息，失败不阻塞列表；不填充示例值 */ });
+      .catch(() => {
+        /* 主题域下拉是辅助信息，失败不阻塞列表；不填充示例值 */
+      });
   }, []);
 
   const handleReset = () => {
@@ -143,7 +140,7 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
     setDetailError(null);
     setDetailId(id);
     try {
-      const res = await indicatorApi.getById(id);
+      const res = await indicatorService.getById(id);
       setDetailIndicator(res.data);
       setDetailFields(res.data.fields || []);
     } catch (e) {
@@ -159,7 +156,7 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await indicatorApi.batchDelete([deleteTarget.id]);
+      await indicatorService.remove([deleteTarget.id]);
       toast.info(`指标「${deleteTarget.name}」已删除`);
       setDeleteTarget(null);
       if (detailIndicator?.id === deleteTarget.id) {
@@ -198,7 +195,7 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
     if (ids.length === 0) return;
     setBatchDeleting(true);
     try {
-      await indicatorApi.batchDelete(ids);
+      await indicatorService.remove(ids);
       toast.info(`已删除 ${ids.length} 个指标`);
       setBatchDeleteVisible(false);
       setSelectedIds(new Set());
@@ -229,22 +226,32 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
           <select
             className="indicator-mgmt__select"
             value={filterProject}
-            onChange={e => { setFilterProject(e.target.value); setPage(1); }}
+            onChange={e => {
+              setFilterProject(e.target.value);
+              setPage(1);
+            }}
           >
             <option value="">项目编码</option>
             {projects.map(p => (
-              <option key={p.id} value={p.projectCode}>{p.projectCode} - {p.projectName}</option>
+              <option key={p.id} value={p.projectCode}>
+                {p.projectCode} - {p.projectName}
+              </option>
             ))}
           </select>
 
           <select
             className="indicator-mgmt__select"
             value={filterTopic}
-            onChange={e => { setFilterTopic(e.target.value); setPage(1); }}
+            onChange={e => {
+              setFilterTopic(e.target.value);
+              setPage(1);
+            }}
           >
             <option value="">主题域</option>
             {topics.map(t => (
-              <option key={t} value={t}>{t}</option>
+              <option key={t} value={t}>
+                {t}
+              </option>
             ))}
           </select>
 
@@ -255,7 +262,10 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
               className="indicator-mgmt__search-input"
               placeholder="搜索指标名称/别名/业务定义..."
               value={filterKeyword}
-              onChange={e => { setFilterKeyword(e.target.value); setPage(1); }}
+              onChange={e => {
+                setFilterKeyword(e.target.value);
+                setPage(1);
+              }}
             />
           </div>
 
@@ -276,9 +286,7 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
           </div>
         </div>
 
-        {projectsError && (
-          <div className="indicator-mgmt__filters-hint">项目列表加载失败：{projectsError}</div>
-        )}
+        {projectsError && <div className="indicator-mgmt__filters-hint">项目列表加载失败：{projectsError}</div>}
 
         {/* 指标列表 */}
         <div className="indicator-mgmt__list">
@@ -301,12 +309,7 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
                 <span className="indicator-mgmt__list-header-col">主题域</span>
                 {canDelete && (
                   <label className="indicator-mgmt__list-header-check" onClick={e => e.stopPropagation()}>
-                    <input
-                      type="checkbox"
-                      className="indicator-mgmt__checkbox"
-                      checked={allChecked}
-                      onChange={toggleAll}
-                    />
+                    <input type="checkbox" className="indicator-mgmt__checkbox" checked={allChecked} onChange={toggleAll} />
                   </label>
                 )}
               </div>
@@ -340,19 +343,13 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
         {/* 分页 */}
         {totalPages > 1 && (
           <div className="indicator-mgmt__pagination">
-            <button
-              className="indicator-mgmt__page-btn"
-              disabled={page <= 1}
-              onClick={() => setPage(p => p - 1)}
-            >
+            <button className="indicator-mgmt__page-btn" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>
               上一页
             </button>
-            <span className="indicator-mgmt__page-info">{page} / {totalPages}</span>
-            <button
-              className="indicator-mgmt__page-btn"
-              disabled={page >= totalPages}
-              onClick={() => setPage(p => p + 1)}
-            >
+            <span className="indicator-mgmt__page-info">
+              {page} / {totalPages}
+            </span>
+            <button className="indicator-mgmt__page-btn" disabled={page >= totalPages} onClick={() => setPage(p => p + 1)}>
               下一页
             </button>
           </div>
@@ -378,11 +375,7 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
               <h3 className="indicator-mgmt__detail-title">{detailIndicator.name}</h3>
               <div className="indicator-mgmt__detail-actions">
                 {canDelete && (
-                  <button
-                    className="indicator-mgmt__detail-delete"
-                    onClick={() => setDeleteTarget(detailIndicator)}
-                    title="删除指标"
-                  >
+                  <button className="indicator-mgmt__detail-delete" onClick={() => setDeleteTarget(detailIndicator)} title="删除指标">
                     <Trash2 size={14} />
                   </button>
                 )}
@@ -476,10 +469,12 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
                               <span
                                 className="indicator-mgmt__field-link"
                                 title={`查看 ${f.dbName ? f.dbName + '.' : ''}${f.tblName} 的数据血缘`}
-                                onClick={() => onNavigateToLineage({
-                                  namespace: detailIndicator.projectCode,
-                                  datasetName: f.tblName,
-                                })}
+                                onClick={() =>
+                                  onNavigateToLineage({
+                                    namespace: detailIndicator.projectCode,
+                                    datasetName: f.tblName
+                                  })
+                                }
                               >
                                 {f.tblName}
                                 <GitBranch size={11} className="indicator-mgmt__field-link-icon" />
@@ -488,8 +483,12 @@ const IndicatorManagementPanel: React.FC<IndicatorManagementPanelProps> = ({ onN
                               f.tblName
                             )}
                           </td>
-                          <td><code className="indicator-mgmt__code">{f.fieldName}</code></td>
-                          <td><span className="indicator-mgmt__tag indicator-mgmt__tag--info">{f.fieldType}</span></td>
+                          <td>
+                            <code className="indicator-mgmt__code">{f.fieldName}</code>
+                          </td>
+                          <td>
+                            <span className="indicator-mgmt__tag indicator-mgmt__tag--info">{f.fieldType}</span>
+                          </td>
                         </tr>
                       ))}
                     </tbody>

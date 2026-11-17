@@ -14,20 +14,14 @@ interface DagAutoLayoutModalProps {
   onClose: () => void;
 }
 
-const DagAutoLayoutModal: React.FC<DagAutoLayoutModalProps> = ({
-  visible,
-  formValue,
-  onChange,
-  onConfirm,
-  onClose,
-}) => {
+const DagAutoLayoutModal: React.FC<DagAutoLayoutModalProps> = ({ visible, formValue, onChange, onConfirm, onClose }) => {
   if (!visible) return null;
 
   const isGrid = formValue.type === LAYOUT_TYPE.GRID;
 
   return (
     <div className="sm-modal-overlay" onClick={onClose}>
-      <div className="sm-modal sm-modal--layout" onClick={(e) => e.stopPropagation()}>
+      <div className="sm-modal sm-modal--layout" onClick={e => e.stopPropagation()}>
         <div className="sm-modal__header">
           <LayoutGrid size={18} />
           <span>画布自动布局</span>
@@ -67,9 +61,7 @@ const DagAutoLayoutModal: React.FC<DagAutoLayoutModalProps> = ({
                     type="number"
                     min={0}
                     value={formValue.rows}
-                    onChange={(e) =>
-                      onChange({ ...formValue, rows: parseInt(e.target.value) || 0 })
-                    }
+                    onChange={e => onChange({ ...formValue, rows: parseInt(e.target.value) || 0 })}
                   />
                 </div>
                 <div className="sm-modal__field sm-modal__field--half">
@@ -78,9 +70,7 @@ const DagAutoLayoutModal: React.FC<DagAutoLayoutModalProps> = ({
                     type="number"
                     min={0}
                     value={formValue.cols}
-                    onChange={(e) =>
-                      onChange({ ...formValue, cols: parseInt(e.target.value) || 0 })
-                    }
+                    onChange={e => onChange({ ...formValue, cols: parseInt(e.target.value) || 0 })}
                   />
                 </div>
               </div>
@@ -90,9 +80,7 @@ const DagAutoLayoutModal: React.FC<DagAutoLayoutModalProps> = ({
                   type="number"
                   min={0}
                   value={formValue.padding}
-                  onChange={(e) =>
-                    onChange({ ...formValue, padding: parseInt(e.target.value) || 0 })
-                  }
+                  onChange={e => onChange({ ...formValue, padding: parseInt(e.target.value) || 0 })}
                 />
               </div>
             </>
@@ -104,9 +92,7 @@ const DagAutoLayoutModal: React.FC<DagAutoLayoutModalProps> = ({
                   type="number"
                   min={0}
                   value={formValue.ranksep}
-                  onChange={(e) =>
-                    onChange({ ...formValue, ranksep: parseInt(e.target.value) || 0 })
-                  }
+                  onChange={e => onChange({ ...formValue, ranksep: parseInt(e.target.value) || 0 })}
                 />
               </div>
               <div className="sm-modal__field sm-modal__field--half">
@@ -115,9 +101,7 @@ const DagAutoLayoutModal: React.FC<DagAutoLayoutModalProps> = ({
                   type="number"
                   min={0}
                   value={formValue.nodesep}
-                  onChange={(e) =>
-                    onChange({ ...formValue, nodesep: parseInt(e.target.value) || 0 })
-                  }
+                  onChange={e => onChange({ ...formValue, nodesep: parseInt(e.target.value) || 0 })}
                 />
               </div>
             </div>

@@ -23,7 +23,7 @@ export interface UseFileReviewReturn {
   approveFileChange: (partID: string) => void;
   rejectFileChange: (
     filePath: string,
-    change: { type: 'edit' | 'write' | 'apply_patch'; messageID?: string; partID?: string },
+    change: { type: 'edit' | 'write' | 'apply_patch'; messageID?: string; partID?: string }
   ) => void | Promise<void>;
   approveAllFileChanges: () => void;
 }
@@ -45,11 +45,7 @@ export function useFileReview(options: UseFileReviewOptions): UseFileReviewRetur
    * - 审批状态绑定 partID，新轮次的变更不会继承旧轮次的"已通过/已拒绝"状态
    * - changeMap 按 partID 去重（同一 part 被多次更新时只保留最新状态）
    */
-  const extractFileChangesFromMessages = useCallback((
-    msgs: MessageEntry[],
-    approved: Set<string>,
-    rejected: Set<string>,
-  ): FileChange[] => {
+  const extractFileChangesFromMessages = useCallback((msgs: MessageEntry[], approved: Set<string>, rejected: Set<string>): FileChange[] => {
     const changeMap = new Map<string, FileChange>();
     const FILE_TOOLS = new Set(['edit', 'write', 'apply_patch']);
 
@@ -61,9 +57,7 @@ export function useFileReview(options: UseFileReviewOptions): UseFileReviewRetur
         if (!FILE_TOOLS.has(toolPart.tool)) continue;
 
         const state = toolPart.state as any;
-        const filePath = state?.input?.filePath
-          || state?.metadata?.filediff?.file
-          || '';
+        const filePath = state?.input?.filePath || state?.metadata?.filediff?.file || '';
         if (!filePath) continue;
 
         // partID 是每个工具调用的全局唯一标识，用作变更唯一键
@@ -80,9 +74,7 @@ export function useFileReview(options: UseFileReviewOptions): UseFileReviewRetur
           }
         }
 
-        const status: FileChange['status'] = rejected.has(partID) ? 'rejected'
-          : approved.has(partID) ? 'approved'
-          : 'pending';
+        const status: FileChange['status'] = rejected.has(partID) ? 'rejected' : approved.has(partID) ? 'approved' : 'pending';
 
         changeMap.set(partID, {
           filePath,
@@ -92,7 +84,7 @@ export function useFileReview(options: UseFileReviewOptions): UseFileReviewRetur
           type: toolPart.tool,
           status,
           messageID: entry.info.id,
-          partID,
+          partID
         });
       }
     }
@@ -117,7 +109,7 @@ export function useFileReview(options: UseFileReviewOptions): UseFileReviewRetur
         const sid = currentSessionId!;
         const [approvedArr, rejectedArr] = await Promise.all([
           fileReviewStore.load(sid, 'approved'),
-          fileReviewStore.load(sid, 'rejected'),
+          fileReviewStore.load(sid, 'rejected')
         ]);
         if (cancelled) return;
 
@@ -137,7 +129,9 @@ export function useFileReview(options: UseFileReviewOptions): UseFileReviewRetur
     }
 
     loadAndRefresh();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [currentSessionId]);
 
   // 审批状态加载完成后，消息变化时重新提取文件变更
@@ -147,53 +141,59 @@ export function useFileReview(options: UseFileReviewOptions): UseFileReviewRetur
     setFileChanges(changes);
   }, [messages, fileChangesApproved, fileChangesRejected, reviewStateLoaded, extractFileChangesFromMessages]);
 
-  const approveFileChange = useCallback((partID: string) => {
-    const newApproved = new Set(fileChangesApproved);
-    newApproved.add(partID);
-    const newRejected = new Set(fileChangesRejected);
-    newRejected.delete(partID);
-    setFileChangesApproved(newApproved);
-    setFileChangesRejected(newRejected);
-    setFileChanges(extractFileChangesFromMessages(messages, newApproved, newRejected));
-    const sid = currentSessionId;
-    if (sid) {
-      fileReviewStore.save(sid, 'approved', Array.from(newApproved));
-      fileReviewStore.save(sid, 'rejected', Array.from(newRejected));
-    }
-  }, [fileChangesApproved, fileChangesRejected, messages, extractFileChangesFromMessages, currentSessionId]);
+  const approveFileChange = useCallback(
+    (partID: string) => {
+      const newApproved = new Set(fileChangesApproved);
+      newApproved.add(partID);
+      const newRejected = new Set(fileChangesRejected);
+      newRejected.delete(partID);
+      setFileChangesApproved(newApproved);
+      setFileChangesRejected(newRejected);
+      setFileChanges(extractFileChangesFromMessages(messages, newApproved, newRejected));
+      const sid = currentSessionId;
+      if (sid) {
+        fileReviewStore.save(sid, 'approved', Array.from(newApproved));
+        fileReviewStore.save(sid, 'rejected', Array.from(newRejected));
+      }
+    },
+    [fileChangesApproved, fileChangesRejected, messages, extractFileChangesFromMessages, currentSessionId]
+  );
 
-  const rejectFileChange = useCallback(async (filePath: string, change: { type: 'edit' | 'write' | 'apply_patch'; messageID?: string; partID?: string }) => {
-    // 审批状态按 partID 追踪（每个工具调用独立审批，不继承同文件旧轮次的状态）
-    const changeKey = change.partID || filePath;
-    const newRejected = new Set(fileChangesRejected);
-    newRejected.add(changeKey);
-    const newApproved = new Set(fileChangesApproved);
-    newApproved.delete(changeKey);
-    setFileChangesRejected(newRejected);
-    setFileChangesApproved(newApproved);
-    setFileChanges(extractFileChangesFromMessages(messages, newApproved, newRejected));
-    const sid = currentSessionId;
-    if (sid) {
-      fileReviewStore.save(sid, 'approved', Array.from(newApproved));
-      fileReviewStore.save(sid, 'rejected', Array.from(newRejected));
-    }
-    // 通过 SDK session.revert API 回退文件，让「拒绝」真正撤销该部分对应的文件变更。
-    // 这是通用实现（dev-assistant 在视图层另有覆盖，此处作为各智能体对话模块的兜底）。
-    if (!client || !sid || !change.messageID) {
-      // 无法通过 SDK 回退时（无 client / 无会话 / 无 messageID），仅更新审批状态，
-      // 由视图层决定降级处理（如新建文件直接删除）。
-      return;
-    }
-    try {
-      await client.session.revert({
-        sessionID: sid,
-        messageID: change.messageID,
-        partID: change.partID,
-      });
-    } catch (err) {
-      console.warn('[agent] 拒绝文件变更回退失败:', err);
-    }
-  }, [fileChangesApproved, fileChangesRejected, messages, extractFileChangesFromMessages, currentSessionId, client]);
+  const rejectFileChange = useCallback(
+    async (filePath: string, change: { type: 'edit' | 'write' | 'apply_patch'; messageID?: string; partID?: string }) => {
+      // 审批状态按 partID 追踪（每个工具调用独立审批，不继承同文件旧轮次的状态）
+      const changeKey = change.partID || filePath;
+      const newRejected = new Set(fileChangesRejected);
+      newRejected.add(changeKey);
+      const newApproved = new Set(fileChangesApproved);
+      newApproved.delete(changeKey);
+      setFileChangesRejected(newRejected);
+      setFileChangesApproved(newApproved);
+      setFileChanges(extractFileChangesFromMessages(messages, newApproved, newRejected));
+      const sid = currentSessionId;
+      if (sid) {
+        fileReviewStore.save(sid, 'approved', Array.from(newApproved));
+        fileReviewStore.save(sid, 'rejected', Array.from(newRejected));
+      }
+      // 通过 SDK session.revert API 回退文件，让「拒绝」真正撤销该部分对应的文件变更。
+      // 这是通用实现（dev-assistant 在视图层另有覆盖，此处作为各智能体对话模块的兜底）。
+      if (!client || !sid || !change.messageID) {
+        // 无法通过 SDK 回退时（无 client / 无会话 / 无 messageID），仅更新审批状态，
+        // 由视图层决定降级处理（如新建文件直接删除）。
+        return;
+      }
+      try {
+        await client.session.revert({
+          sessionID: sid,
+          messageID: change.messageID,
+          partID: change.partID
+        });
+      } catch (err) {
+        console.warn('[agent] 拒绝文件变更回退失败:', err);
+      }
+    },
+    [fileChangesApproved, fileChangesRejected, messages, extractFileChangesFromMessages, currentSessionId, client]
+  );
 
   const approveAllFileChanges = useCallback(() => {
     const newApproved = new Set(fileChangesApproved);

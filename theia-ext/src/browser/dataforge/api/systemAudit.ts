@@ -115,7 +115,7 @@ export const systemAuditApi = {
 
     try {
       const res = await fetch(fetchUrl, {
-        headers: bearerHeader(token),
+        headers: bearerHeader(token)
       });
       ensureOk(res);
       const blob = await res.blob();
@@ -141,5 +141,5 @@ export const systemAuditApi = {
     const qs: Record<string, string> = {};
     if (days !== undefined) qs.days = String(days);
     return request<ApiResponse<number>>('/api/system/audit-log/cleanup', { method: 'DELETE', params: qs });
-  },
+  }
 };

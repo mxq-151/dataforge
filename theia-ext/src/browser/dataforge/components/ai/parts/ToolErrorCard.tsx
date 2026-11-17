@@ -40,36 +40,30 @@ const TOOL_TITLES: Record<string, string> = {
   write: 'Write',
   apply_patch: 'Patch',
   question: 'Questions',
-  skill: 'Skill',
+  skill: 'Skill'
 };
 
 function getToolTitle(tool: string): string {
   return TOOL_TITLES[tool] || tool;
 }
 
-const ToolErrorCard: React.FC<ToolErrorCardProps> = ({
-  tool,
-  error,
-  title,
-  subtitle,
-  defaultOpen = false,
-}) => {
+const ToolErrorCard: React.FC<ToolErrorCardProps> = ({ tool, error, title, subtitle, defaultOpen = false }) => {
   const [open, setOpen] = useState(defaultOpen);
 
   const errorMessage = error || 'Unknown error';
   const toolTitle = title || getToolTitle(tool);
 
   // 清理错误消息
-  const cleanMessage = errorMessage
-    .replace(/^Error:\s*/i, '')
-    .replace(new RegExp(`^${tool}[:\\s]*`, 'i'), '');
+  const cleanMessage = errorMessage.replace(/^Error:\s*/i, '').replace(new RegExp(`^${tool}[:\\s]*`, 'i'), '');
 
   // 拆分为 subtitle 和 body
-  const effectiveSubtitle = subtitle || (() => {
-    const colonIdx = cleanMessage.indexOf(':');
-    if (colonIdx > 0) return cleanMessage.slice(0, colonIdx);
-    return 'Failed';
-  })();
+  const effectiveSubtitle =
+    subtitle ||
+    (() => {
+      const colonIdx = cleanMessage.indexOf(':');
+      if (colonIdx > 0) return cleanMessage.slice(0, colonIdx);
+      return 'Failed';
+    })();
 
   const body = (() => {
     if (subtitle) return cleanMessage;
@@ -87,7 +81,7 @@ const ToolErrorCard: React.FC<ToolErrorCardProps> = ({
     <div className="ai-panel__tool-card ai-panel__tool-card--error">
       <CollapsibleHeader
         open={open}
-        onToggle={() => hasBody && setOpen((prev) => !prev)}
+        onToggle={() => hasBody && setOpen(prev => !prev)}
         disabled={!hasBody}
         showArrow={hasBody}
         className="ai-panel__tool-card-header ai-panel__tool-card-header--error"
@@ -99,11 +93,7 @@ const ToolErrorCard: React.FC<ToolErrorCardProps> = ({
           </svg>
         </span>
         <span className="ai-panel__tool-card-name">{toolTitle}</span>
-        {effectiveSubtitle && (
-          <span className="ai-panel__tool-card-title ai-panel__tool-card-title--error">
-            {effectiveSubtitle}
-          </span>
-        )}
+        {effectiveSubtitle && <span className="ai-panel__tool-card-title ai-panel__tool-card-title--error">{effectiveSubtitle}</span>}
       </CollapsibleHeader>
       {open && hasBody && body && (
         <div className="ai-panel__tool-card-body ai-panel__tool-card-body--error">

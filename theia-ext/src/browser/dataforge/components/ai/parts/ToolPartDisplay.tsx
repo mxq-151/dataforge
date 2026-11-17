@@ -87,7 +87,10 @@ function unwrapEffectError(message: string): string {
   // 兼容 "An error occurred in Effect.tryPromise:" 与 "...Effect.tryPromise\n" 等变体
   const idx = message.indexOf(prefix);
   if (idx < 0) return message;
-  const rest = message.slice(idx + prefix.length).replace(/^[:\s]+/, '').trim();
+  const rest = message
+    .slice(idx + prefix.length)
+    .replace(/^[:\s]+/, '')
+    .trim();
   return rest || message;
 }
 
@@ -123,7 +126,7 @@ function extractStateFields(part: ToolPart): ToolStateFields {
     output: typeof state?.output === 'string' ? state.output : undefined,
     error: extractError(state?.error),
     hasEndTime: !!state?.time?.end,
-    hasTitle: typeof state?.title === 'string',
+    hasTitle: typeof state?.title === 'string'
   };
 }
 
@@ -140,10 +143,10 @@ function webSearchProviderLabel(provider: unknown): string | undefined {
 const ToolPartDisplay: React.FC<MessagePartProps> = ({ part, defaultOpen, toolOpen, onToolOpenChange }) => {
   const toolPart = part as ToolPart;
 
+  const fields = useMemo(() => extractStateFields(toolPart), [toolPart]);
+
   // 双保险：todowrite 不渲染
   if (toolPart.tool === 'todowrite') return null;
-
-  const fields = useMemo(() => extractStateFields(toolPart), [toolPart]);
 
   // "fake pending" 修正：持久化会话回显时 status 可能滞后
   let status = fields.status;
@@ -177,12 +180,8 @@ const ToolPartDisplay: React.FC<MessagePartProps> = ({ part, defaultOpen, toolOp
     // task error 带 subtitle（description 或 sessionId）
     let errorSubtitle: string | undefined;
     if (toolPart.tool === 'task') {
-      const description =
-        typeof fields.input.description === 'string' && fields.input.description
-          ? fields.input.description
-          : undefined;
-      const sessionId =
-        typeof fields.metadata.sessionId === 'string' ? fields.metadata.sessionId : undefined;
+      const description = typeof fields.input.description === 'string' && fields.input.description ? fields.input.description : undefined;
+      const sessionId = typeof fields.metadata.sessionId === 'string' ? fields.metadata.sessionId : undefined;
       errorSubtitle = description ?? sessionId;
     }
 
@@ -190,11 +189,7 @@ const ToolPartDisplay: React.FC<MessagePartProps> = ({ part, defaultOpen, toolOp
       <ToolErrorCard
         tool={toolPart.tool}
         error={errorText}
-        title={
-          toolPart.tool === 'websearch'
-            ? webSearchProviderLabel(fields.metadata.provider)
-            : undefined
-        }
+        title={toolPart.tool === 'websearch' ? webSearchProviderLabel(fields.metadata.provider) : undefined}
         subtitle={errorSubtitle}
         defaultOpen={defaultOpen}
       />
@@ -212,7 +207,7 @@ const ToolPartDisplay: React.FC<MessagePartProps> = ({ part, defaultOpen, toolOp
     status,
     defaultOpen,
     open: onToolOpenChange ? toolOpen : undefined,
-    onOpenChange: onToolOpenChange,
+    onOpenChange: onToolOpenChange
   };
 
   return (

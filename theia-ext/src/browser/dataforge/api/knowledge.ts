@@ -4,13 +4,13 @@ import type { ApiResponse, PageResult } from './types';
 export enum DocType {
   BUSINESS_KNOWLEDGE = 'business_knowledge',
   CLUSTER_OPS = 'cluster_ops',
-  DEV_STANDARD = 'dev_standard',
+  DEV_STANDARD = 'dev_standard'
 }
 
 export const DOC_TYPE_OPTIONS = [
   { value: DocType.BUSINESS_KNOWLEDGE, label: '业务知识' },
   { value: DocType.CLUSTER_OPS, label: '集群运维' },
-  { value: DocType.DEV_STANDARD, label: '开发规范' },
+  { value: DocType.DEV_STANDARD, label: '开发规范' }
 ];
 
 export interface KnowledgeDocument {
@@ -53,39 +53,39 @@ export const knowledgeApi = {
   ): Promise<ApiResponse<PageResult<KnowledgeDocument>>> {
     const queryParams: Record<string, string> = {
       current: String(current),
-      size: String(size),
+      size: String(size)
     };
     if (params?.keyword) queryParams.keyword = params.keyword;
     if (params?.docType) queryParams.docType = params.docType;
 
     return request<ApiResponse<PageResult<KnowledgeDocument>>>(`${API_BASE}/list`, {
-      params: queryParams,
+      params: queryParams
     });
   },
 
   async createDocument(dto: KnowledgeDocumentDTO): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>(`${API_BASE}`, {
       method: 'POST',
-      body: JSON.stringify(dto),
+      body: JSON.stringify(dto)
     });
   },
 
   async updateDocument(dto: KnowledgeDocumentDTO): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>(`${API_BASE}`, {
       method: 'PUT',
-      body: JSON.stringify(dto),
+      body: JSON.stringify(dto)
     });
   },
 
   async deleteDocument(id: number): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>(`${API_BASE}/${id}`, {
-      method: 'DELETE',
+      method: 'DELETE'
     });
   },
 
   async incrementViewCount(id: number): Promise<ApiResponse<void>> {
     return request<ApiResponse<void>>(`${API_BASE}/${id}/view`, {
-      method: 'POST',
+      method: 'POST'
     });
-  },
+  }
 };

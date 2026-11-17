@@ -47,7 +47,7 @@ export const DEFAULT_TRASH_RETENTION_POLICY: TrashRetentionPolicy = {
   retentionDays: 30,
   maxBatches: 50,
   maxTotalBytes: 2 * 1024 * 1024 * 1024,
-  minKeepBatches: 2,
+  minKeepBatches: 2
 };
 
 export interface TrashBatch {
@@ -121,7 +121,7 @@ export function selectTrashPurgeCandidates(
   if (known.length === 0) return [];
 
   // 新的在前。同一时刻（同秒）按名字倒序，保证顺序稳定、结果可复现
-  known.sort((a, b) => (b.at - a.at) || (b.name < a.name ? -1 : 1));
+  known.sort((a, b) => b.at - a.at || (b.name < a.name ? -1 : 1));
 
   const protectedNames = new Set(known.slice(0, keep).map(b => b.name));
   const reasons = new Map<string, TrashPurgeReason>();
@@ -158,5 +158,5 @@ export function selectTrashPurgeCandidates(
   return known
     .filter(b => reasons.has(b.name))
     .map(b => ({ ...b, reason: reasons.get(b.name)! }))
-    .sort((a, b) => (a.at - b.at) || (a.name < b.name ? -1 : 1));
+    .sort((a, b) => a.at - b.at || (a.name < b.name ? -1 : 1));
 }

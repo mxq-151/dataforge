@@ -1,12 +1,34 @@
 import React, { useState, useCallback } from 'react';
-import { Terminal, Database, Code2, Zap, Globe, GitBranch, GitMerge, Shuffle, Waves, Container, Coffee, ArrowRightLeft, Cloud, Brain, Radio, Server, Network, X, Eye } from 'lucide-react';
-import type {
-  DSWorkflowTaskNode, DSTaskType, DSWorkflowEdge,
-  DSWorkerGroup, DSEnvironment, DolphinSchedulerApi,
-} from '../../../../types/dolphinscheduler';
 import {
-  TASK_TYPE_LABELS, Priority, getDefaultTaskParams,
+  Terminal,
+  Database,
+  Code2,
+  Zap,
+  Globe,
+  GitBranch,
+  GitMerge,
+  Shuffle,
+  Waves,
+  Container,
+  Coffee,
+  ArrowRightLeft,
+  Cloud,
+  Brain,
+  Radio,
+  Server,
+  Network,
+  X,
+  Eye
+} from 'lucide-react';
+import type {
+  DSWorkflowTaskNode,
+  DSTaskType,
+  DSWorkflowEdge,
+  DSWorkerGroup,
+  DSEnvironment,
+  DolphinSchedulerApi
 } from '../../../../types/dolphinscheduler';
+import { TASK_TYPE_LABELS, Priority, getDefaultTaskParams } from '../../../../types/dolphinscheduler';
 import { TASK_FORM_MAP } from './task-forms';
 import { buildTaskAppName, taskTypeHasAppName } from '../../../../utils/appName';
 import './task-config.css';
@@ -47,7 +69,7 @@ const TASK_TYPE_ICONS: Record<DSTaskType, React.ReactNode> = {
   LINKIS: <Server size={16} />,
   DATA_FACTORY: <Network size={16} />,
   REMOTESHELL: <Terminal size={16} />,
-  ALIYUN_SERVERLESS_SPARK: <Cloud size={16} />,
+  ALIYUN_SERVERLESS_SPARK: <Cloud size={16} />
 };
 
 interface TaskConfigModalProps {
@@ -80,11 +102,22 @@ function parseTaskParams(taskType: DSTaskType, taskParamsStr: string): Record<st
   return getDefaultTaskParams(taskType);
 }
 
-export default function TaskConfigModal({ task, allNodes, edges, workflowDefinitions, workerGroups, environments, api, onSave, onClose, readonly, onViewLog, appNameContext }: TaskConfigModalProps) {
+export default function TaskConfigModal({
+  task,
+  allNodes,
+  edges,
+  workflowDefinitions,
+  workerGroups,
+  environments,
+  api,
+  onSave,
+  onClose,
+  readonly,
+  onViewLog,
+  appNameContext
+}: TaskConfigModalProps) {
   const [form, setForm] = useState<DSWorkflowTaskNode>({ ...task });
-  const [taskParamsObj, setTaskParamsObj] = useState<Record<string, unknown>>(() =>
-    parseTaskParams(form.taskType, form.taskParams)
-  );
+  const [taskParamsObj, setTaskParamsObj] = useState<Record<string, unknown>>(() => parseTaskParams(form.taskType, form.taskParams));
   const [selectedPreTasks, setSelectedPreTasks] = useState<number[]>([]);
 
   React.useEffect(() => {
@@ -114,9 +147,10 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
    * 传了 appNameContext 才生成：任务名用**表单里的任务名称**，改名时应用名称跟着变。
    * 该值只对带「应用名称」项的任务类型有意义（SPARK / FLINK / MR）。
    */
-  const autoAppName = appNameContext && taskTypeHasAppName(form.taskType)
-    ? buildTaskAppName({ project: appNameContext.project, workflow: appNameContext.workflow, task: form.name })
-    : undefined;
+  const autoAppName =
+    appNameContext && taskTypeHasAppName(form.taskType)
+      ? buildTaskAppName({ project: appNameContext.project, workflow: appNameContext.workflow, task: form.name })
+      : undefined;
 
   // 应用名称是派生值：参数对象里同步写一份，保证「不打开该字段直接保存」时提交的也是同一个值
   React.useEffect(() => {
@@ -127,7 +161,7 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
   const handleSave = () => {
     const updatedTask: DSWorkflowTaskNode = {
       ...form,
-      taskParams: JSON.stringify(autoAppName ? { ...taskParamsObj, appName: autoAppName } : taskParamsObj),
+      taskParams: JSON.stringify(autoAppName ? { ...taskParamsObj, appName: autoAppName } : taskParamsObj)
     };
 
     const newEdges = edges.filter(e => !(e.targetCode === form.code));
@@ -135,7 +169,7 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
       newEdges.push({
         id: `edge-${preTaskCode}-${form.code}-${Date.now()}`,
         sourceCode: preTaskCode,
-        targetCode: form.code,
+        targetCode: form.code
       });
     });
 
@@ -153,7 +187,9 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
       <div className={`sm-modal tc-modal ${readonly ? 'tc-modal--readonly' : ''}`} onClick={e => e.stopPropagation()}>
         <div className="sm-modal__header">
           {TASK_TYPE_ICONS[form.taskType]}
-          <span>{readonly ? '任务详情' : '任务配置'} - {TASK_TYPE_LABELS[form.taskType]}</span>
+          <span>
+            {readonly ? '任务详情' : '任务配置'} - {TASK_TYPE_LABELS[form.taskType]}
+          </span>
           {readonly && <span className="wf-toolbar__readonly-badge">只读</span>}
           {onViewLog && (
             <button type="button" className="sm-btn sm-btn--ghost sm-btn--xs tc-modal__log-btn" onClick={onViewLog}>
@@ -171,13 +207,10 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
             </div>
             <div className="tc-row">
               <div className="tc-field">
-                <label>任务名称<span className="sm-required">*</span></label>
-                <input
-                  type="text"
-                  value={form.name}
-                  onChange={e => setFormField('name', e.target.value)}
-                  placeholder="请输入任务名称"
-                />
+                <label>
+                  任务名称<span className="sm-required">*</span>
+                </label>
+                <input type="text" value={form.name} onChange={e => setFormField('name', e.target.value)} placeholder="请输入任务名称" />
               </div>
               <div className="tc-field">
                 <label>任务类型</label>
@@ -188,21 +221,11 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
               <label>运行标志</label>
               <div className="tc-radio-group">
                 <label className="tc-radio">
-                  <input
-                    type="radio"
-                    name="runFlag"
-                    checked={form.flag === 'YES'}
-                    onChange={() => setFormField('flag', 'YES')}
-                  />
+                  <input type="radio" name="runFlag" checked={form.flag === 'YES'} onChange={() => setFormField('flag', 'YES')} />
                   <span>正常执行</span>
                 </label>
                 <label className="tc-radio">
-                  <input
-                    type="radio"
-                    name="runFlag"
-                    checked={form.flag === 'NO'}
-                    onChange={() => setFormField('flag', 'NO')}
-                  />
+                  <input type="radio" name="runFlag" checked={form.flag === 'NO'} onChange={() => setFormField('flag', 'NO')} />
                   <span>禁止执行</span>
                 </label>
               </div>
@@ -227,10 +250,7 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
             <div className="tc-row">
               <div className="tc-field">
                 <label>任务优先级</label>
-                <select
-                  value={form.taskPriority}
-                  onChange={e => setFormField('taskPriority', e.target.value as Priority)}
-                >
+                <select value={form.taskPriority} onChange={e => setFormField('taskPriority', e.target.value as Priority)}>
                   <option value="HIGHEST">HIGHEST</option>
                   <option value="HIGH">HIGH</option>
                   <option value="MEDIUM">MEDIUM</option>
@@ -240,13 +260,12 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
               </div>
               <div className="tc-field">
                 <label>Worker组</label>
-                <select
-                  value={form.workerGroup}
-                  onChange={e => setFormField('workerGroup', e.target.value)}
-                >
+                <select value={form.workerGroup} onChange={e => setFormField('workerGroup', e.target.value)}>
                   {workerGroups && workerGroups.length > 0 ? (
                     workerGroups.map(wg => (
-                      <option key={wg.workerGroup} value={wg.workerGroup}>{wg.workerGroup}</option>
+                      <option key={wg.workerGroup} value={wg.workerGroup}>
+                        {wg.workerGroup}
+                      </option>
                     ))
                   ) : (
                     <option value="default">default</option>
@@ -261,17 +280,27 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
                 onChange={e => setFormField('environmentCode', e.target.value === '-1' ? -1 : Number(e.target.value))}
               >
                 <option value="-1">默认环境</option>
-                {environments && environments
-                  .filter(env => !form.workerGroup || !env.workerGroups || env.workerGroups.length === 0 || env.workerGroups.includes(form.workerGroup))
-                  .map(env => (
-                    <option key={env.code} value={String(env.code)}>{env.name}{env.description ? ` (${env.description})` : ''}</option>
-                  ))}
+                {environments &&
+                  environments
+                    .filter(
+                      env =>
+                        !form.workerGroup ||
+                        !env.workerGroups ||
+                        env.workerGroups.length === 0 ||
+                        env.workerGroups.includes(form.workerGroup)
+                    )
+                    .map(env => (
+                      <option key={env.code} value={String(env.code)}>
+                        {env.name}
+                        {env.description ? ` (${env.description})` : ''}
+                      </option>
+                    ))}
               </select>
-              {form.workerGroup && environments && environments.some(env => env.workerGroups && env.workerGroups.length > 0 && !env.workerGroups.includes(form.workerGroup)) && (
-                <div style={{ fontSize: 11, color: '#888', marginTop: 4 }}>
-                  仅显示「{form.workerGroup}」Worker组可用的环境
-                </div>
-              )}
+              {form.workerGroup &&
+                environments &&
+                environments.some(
+                  env => env.workerGroups && env.workerGroups.length > 0 && !env.workerGroups.includes(form.workerGroup)
+                ) && <div style={{ fontSize: 11, color: '#888', marginTop: 4 }}>仅显示「{form.workerGroup}」Worker组可用的环境</div>}
             </div>
             <div className="tc-row">
               <div className="tc-field">
@@ -298,10 +327,7 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
                 <div className="tc-row">
                   <div className="tc-field">
                     <label>超时告警</label>
-                    <select
-                      value={form.timeoutFlag}
-                      onChange={e => setFormField('timeoutFlag', e.target.value as 'OPEN' | 'CLOSE')}
-                    >
+                    <select value={form.timeoutFlag} onChange={e => setFormField('timeoutFlag', e.target.value as 'OPEN' | 'CLOSE')}>
                       <option value="CLOSE">关闭</option>
                       <option value="OPEN">开启</option>
                     </select>
@@ -356,84 +382,84 @@ export default function TaskConfigModal({ task, allNodes, edges, workflowDefinit
               <GitMerge size={14} />
               <span>上游任务</span>
             </div>
-                {!readonly && (
-                  <div className="tc-field">
-                    <label>添加前置任务</label>
-                    <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                      <select
-                        value=""
-                        onChange={(e) => {
-                          const code = Number(e.target.value);
-                          if (code && !selectedPreTasks.includes(code)) {
-                            setSelectedPreTasks(prev => [...prev, code]);
-                          }
-                        }}
-                        style={{ flex: 1, height: 32 }}
-                      >
-                        <option value="">选择要添加的前置任务</option>
-                        {otherNodes.map(n => (
-                          <option key={n.code} value={n.code}>{n.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="tc-help-text">选择其他任务作为当前任务的前置依赖</div>
-                  </div>
-                )}
-                {upstreamNodes.length > 0 && (
-                  <div className="tc-field">
-                    <label>已选前置任务</label>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {upstreamNodes.map(n => (
-                        <span
-                          key={n.code}
+            {!readonly && (
+              <div className="tc-field">
+                <label>添加前置任务</label>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <select
+                    value=""
+                    onChange={e => {
+                      const code = Number(e.target.value);
+                      if (code && !selectedPreTasks.includes(code)) {
+                        setSelectedPreTasks(prev => [...prev, code]);
+                      }
+                    }}
+                    style={{ flex: 1, height: 32 }}
+                  >
+                    <option value="">选择要添加的前置任务</option>
+                    {otherNodes.map(n => (
+                      <option key={n.code} value={n.code}>
+                        {n.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="tc-help-text">选择其他任务作为当前任务的前置依赖</div>
+              </div>
+            )}
+            {upstreamNodes.length > 0 && (
+              <div className="tc-field">
+                <label>已选前置任务</label>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {upstreamNodes.map(n => (
+                    <span
+                      key={n.code}
+                      style={{
+                        padding: '4px 10px',
+                        background: '#2d2d30',
+                        border: '1px solid #0078d4',
+                        borderRadius: 4,
+                        fontSize: 12,
+                        color: '#cccccc',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6
+                      }}
+                    >
+                      {n.name}
+                      {!readonly && (
+                        <button
+                          onClick={() => setSelectedPreTasks(prev => prev.filter(code => code !== n.code))}
                           style={{
-                            padding: '4px 10px',
-                            background: '#2d2d30',
-                            border: '1px solid #0078d4',
-                            borderRadius: 4,
-                            fontSize: 12,
-                            color: '#cccccc',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 6,
+                            background: 'none',
+                            border: 'none',
+                            color: '#ff6b6b',
+                            cursor: 'pointer',
+                            padding: 0,
+                            display: 'flex',
+                            alignItems: 'center'
                           }}
+                          title="移除此前置任务"
                         >
-                          {n.name}
-                          {!readonly && (
-                            <button
-                              onClick={() => setSelectedPreTasks(prev => prev.filter(code => code !== n.code))}
-                              style={{
-                                background: 'none',
-                                border: 'none',
-                                color: '#ff6b6b',
-                                cursor: 'pointer',
-                                padding: 0,
-                                display: 'flex',
-                                alignItems: 'center',
-                              }}
-                              title="移除此前置任务"
-                            >
-                              <X size={12} />
-                            </button>
-                          )}
-                        </span>
-                      ))}
-                    </div>
-                    {upstreamNodes.length === 0 && readonly && (
-                      <div style={{ fontSize: 12, color: '#888' }}>无前置任务</div>
-                    )}
-                  </div>
-                )}
-                {upstreamNodes.length === 0 && !readonly && (
-                  <div style={{ fontSize: 12, color: '#888', padding: '8px 0' }}>
-                    暂未配置前置任务，可以从上方下拉框添加
-                  </div>
-                )}
+                          <X size={12} />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+                {upstreamNodes.length === 0 && readonly && <div style={{ fontSize: 12, color: '#888' }}>无前置任务</div>}
+              </div>
+            )}
+            {upstreamNodes.length === 0 && !readonly && (
+              <div style={{ fontSize: 12, color: '#888', padding: '8px 0' }}>暂未配置前置任务，可以从上方下拉框添加</div>
+            )}
           </div>
         </div>
 
         <div className="sm-modal__footer">
-          <button className="sm-btn sm-btn--secondary" onClick={onClose}>{readonly ? '关闭' : '取消'}</button>
+          <button className="sm-btn sm-btn--secondary" onClick={onClose}>
+            {readonly ? '关闭' : '取消'}
+          </button>
           {!readonly && (
             <button className="sm-btn sm-btn--primary" onClick={handleSave} disabled={!form.name.trim()}>
               确认

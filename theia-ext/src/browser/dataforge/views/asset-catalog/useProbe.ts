@@ -25,10 +25,7 @@ export interface ProbeResult<T> {
  * 探测单个接口。loader 建议写成内联函数，靠 deps 驱动重探测
  * （loader 本人不进依赖数组，避免每次渲染都重新发请求）。
  */
-export function useProbe<T>(
-  loader: () => Promise<{ data: T[] | T }>,
-  deps: unknown[] = []
-): ProbeResult<T> {
+export function useProbe<T>(loader: () => Promise<{ data: T[] | T }>, deps: unknown[] = []): ProbeResult<T> {
   const [state, setState] = useState<ProbeResult<T>>({ status: 'loading', data: null });
   const depsKey = JSON.stringify(deps);
 

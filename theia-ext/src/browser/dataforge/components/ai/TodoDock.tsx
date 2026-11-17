@@ -39,7 +39,7 @@ function InProgressDot() {
         style={{
           animation: 'pulse-scale 1.2s ease-in-out infinite',
           transformOrigin: 'center',
-          transformBox: 'fill-box',
+          transformBox: 'fill-box'
         }}
       />
     </svg>
@@ -48,14 +48,14 @@ function InProgressDot() {
 
 const TodoDock: React.FC<TodoDockProps> = ({ todos, collapsed, onToggle, closing }) => {
   const total = todos.length;
-  const done = useMemo(() => todos.filter((t) => t.status === 'completed').length, [todos]);
+  const done = useMemo(() => todos.filter(t => t.status === 'completed').length, [todos]);
 
   // 当前活跃项预览（优先级对齐桌面版 active() memo）
   const active = useMemo(() => {
-    const completed = todos.filter((t) => t.status === 'completed');
+    const completed = todos.filter(t => t.status === 'completed');
     return (
-      todos.find((t) => t.status === 'in_progress') ??
-      todos.find((t) => t.status === 'pending') ??
+      todos.find(t => t.status === 'in_progress') ??
+      todos.find(t => t.status === 'pending') ??
       (completed.length > 0 ? completed[completed.length - 1] : undefined) ??
       todos[0]
     );
@@ -66,18 +66,14 @@ const TodoDock: React.FC<TodoDockProps> = ({ todos, collapsed, onToggle, closing
   return (
     <div className={`ai-panel__todo-dock ${closing ? 'ai-panel__todo-dock--closing' : ''}`}>
       <CollapsibleHeader open={!collapsed} onToggle={() => onToggle()} showArrow={false}>
-        <span className="ai-panel__todo-dock-chevron">
-          {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-        </span>
+        <span className="ai-panel__todo-dock-chevron">{collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}</span>
         <span className="ai-panel__todo-dock-progress">
           <CheckCircle2 size={12} className="ai-panel__todo-dock-progress-icon" />
           <span className="ai-panel__todo-dock-progress-text">
             {done}/{total}
           </span>
         </span>
-        {collapsed && active && (
-          <span className="ai-panel__todo-dock-preview">{active.content}</span>
-        )}
+        {collapsed && active && <span className="ai-panel__todo-dock-preview">{active.content}</span>}
       </CollapsibleHeader>
 
       {!collapsed && (

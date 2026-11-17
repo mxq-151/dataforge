@@ -55,9 +55,10 @@ import {
   Tag,
   Library,
   LayoutDashboard,
-  ScrollText,
+  ScrollText
 } from 'lucide-react';
-import { assetCatalogApi, DEFAULT_ASSET_ENV } from '../../api/assetCatalog';
+import { DEFAULT_ASSET_ENV } from '../../api/assetCatalog';
+import { assetCatalogService } from '../../services/asset-catalog-service';
 import type {
   AnnotationGapSummary,
   AssetEnvCode,
@@ -68,7 +69,7 @@ import type {
   AssetSearchType,
   AssetTableDetailVO,
   CatalogTreeNode,
-  CatalogViewMode,
+  CatalogViewMode
 } from '../../api/assetCatalog';
 import { useProbe } from './useProbe';
 import AssetEnvSwitch, { ASSET_ENV_COLOR, assetEnvLabel } from './AssetEnvSwitch';
@@ -89,7 +90,7 @@ type AssetTabId = 'overview' | 'catalog' | 'template';
 const MODULE_TABS: Array<{ id: AssetTabId; label: string; icon: React.ReactNode }> = [
   { id: 'overview', label: '资产概况', icon: <LayoutDashboard size={14} /> },
   { id: 'catalog', label: '资产目录', icon: <Library size={14} /> },
-  { id: 'template', label: '规则模板', icon: <ScrollText size={14} /> },
+  { id: 'template', label: '规则模板', icon: <ScrollText size={14} /> }
 ];
 
 /** 环境维度只作用于「资产概况 / 资产目录」，规则模板与环境无关 */
@@ -106,7 +107,7 @@ const HEALTH_ITEMS = [
   '未标注字段：字段缺少注释与业务描述（复用既有元数据标注缺口清单）',
   '无负责人表：business_owner 与 tech_owner 均为空',
   '无质量规则的核心表：有产出任务但未配置任何监控规则',
-  '长期未更新表：last_modify_time 超过生命周期阈值',
+  '长期未更新表：last_modify_time 超过生命周期阈值'
 ];
 
 type ProbeState<T> = { status: 'loading' | 'ok' | 'unavailable'; data: T | null };
@@ -154,7 +155,7 @@ function formatRate(rate: number | null | undefined): string {
 const HIT_TYPE_LABEL: Record<AssetSearchType, string> = {
   table: '表',
   column: '字段',
-  indicator: '指标',
+  indicator: '指标'
 };
 
 /** 把检索命中折叠成一个「表」节点，复用详情视图的选中语义 */
@@ -170,7 +171,7 @@ function hitToTableNode(hit: AssetSearchHit): CatalogTreeNode | null {
     nodeKind: 'table',
     tableMetadataId,
     databaseName,
-    tableName,
+    tableName
   };
 }
 
@@ -202,17 +203,13 @@ function regroupConventionTree(nodes: CatalogTreeNode[]): CatalogTreeNode[] {
     for (const domain of node.children ?? []) {
       if (domain.nodeKind === 'table') continue;
       const tables = (domain.children ?? []).filter(child => child.nodeKind === 'table');
-      const domainCode =
-        domain.domainCode ||
-        tables[0]?.domainCode ||
-        (domain.unclassified ? unclassifiedCode : domain.label);
+      const domainCode = domain.domainCode || tables[0]?.domainCode || (domain.unclassified ? unclassifiedCode : domain.label);
       let group = domains.get(domainCode);
       if (!group) {
         group = { label: domain.label, layers: new Map() };
         domains.set(domainCode, group);
       }
-      const layerCode =
-        node.layerCode || tables[0]?.layerCode || (node.unclassified ? unclassifiedCode : node.label);
+      const layerCode = node.layerCode || tables[0]?.layerCode || (node.unclassified ? unclassifiedCode : node.label);
       const bucket = group.layers.get(layerCode) ?? { label: node.label, layerCode, tables: [] };
       bucket.tables.push(...tables);
       group.layers.set(layerCode, bucket);
@@ -227,7 +224,7 @@ function regroupConventionTree(nodes: CatalogTreeNode[]): CatalogTreeNode[] {
       layerCode,
       domainCode,
       assetCount: bucket.tables.length,
-      children: bucket.tables,
+      children: bucket.tables
     }));
     return {
       key: `convention:${domainCode}`,
@@ -235,7 +232,7 @@ function regroupConventionTree(nodes: CatalogTreeNode[]): CatalogTreeNode[] {
       nodeKind: 'domain' as const,
       domainCode,
       assetCount: layerNodes.reduce((sum, layer) => sum + (layer.assetCount ?? 0), 0),
-      children: layerNodes,
+      children: layerNodes
     };
   });
 
@@ -248,9 +245,7 @@ const TreePlaceholder: React.FC<{ view: CatalogViewMode }> = ({ view }) => (
       <CircleAlert size={14} />
       <span>服务端 /api/asset/catalog/tree 尚未接入。</span>
     </div>
-    <p className="ac-placeholder__lead">
-      {view === 'engine' ? '引擎视角' : '规范视角'}目录树就绪后将提供：
-    </p>
+    <p className="ac-placeholder__lead">{view === 'engine' ? '引擎视角' : '规范视角'}目录树就绪后将提供：</p>
     <ul className="ac-placeholder__list">
       {view === 'engine' ? (
         <>
@@ -304,15 +299,11 @@ const TreeNodeItem: React.FC<{
           if (hasChildren) onToggle(node.key);
         }}
       >
-        <span className="ac-tree__chevron">
-          {hasChildren ? (isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />) : null}
-        </span>
+        <span className="ac-tree__chevron">{hasChildren ? isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} /> : null}</span>
         <span className="ac-tree__icon">{icon}</span>
         <span className="ac-tree__label">{node.label}</span>
         {node.unclassified && <span className="ac-tree__badge">未分类</span>}
-        {typeof node.assetCount === 'number' && node.nodeKind !== 'table' && (
-          <span className="ac-tree__count">{node.assetCount}</span>
-        )}
+        {typeof node.assetCount === 'number' && node.nodeKind !== 'table' && <span className="ac-tree__count">{node.assetCount}</span>}
       </div>
       {hasChildren && isOpen && (
         <div>
@@ -334,11 +325,7 @@ const TreeNodeItem: React.FC<{
 };
 
 /** 视图级不可用占位（与详情页签同一套视觉） */
-const PaneUnavailable: React.FC<{ title: string; apiPath: string; items: string[] }> = ({
-  title,
-  apiPath,
-  items,
-}) => (
+const PaneUnavailable: React.FC<{ title: string; apiPath: string; items: string[] }> = ({ title, apiPath, items }) => (
   <div className="ac-placeholder">
     <div className="ac-placeholder__head">
       <CircleAlert size={14} />
@@ -366,23 +353,13 @@ const Pager: React.FC<{
   if (total <= size) return null;
   return (
     <div className="ac-inlinebar ac-inlinebar--pager">
-      <button
-        className="ac-btn ac-btn--ghost"
-        type="button"
-        disabled={current <= 1}
-        onClick={() => onChange(current - 1)}
-      >
+      <button className="ac-btn ac-btn--ghost" type="button" disabled={current <= 1} onClick={() => onChange(current - 1)}>
         上一页
       </button>
       <span className="ac-muted">
         第 {current} / {pages} 页 · 共 {total} 条
       </span>
-      <button
-        className="ac-btn ac-btn--ghost"
-        type="button"
-        disabled={current >= pages}
-        onClick={() => onChange(current + 1)}
-      >
+      <button className="ac-btn ac-btn--ghost" type="button" disabled={current >= pages} onClick={() => onChange(current + 1)}>
         下一页
       </button>
     </div>
@@ -398,7 +375,7 @@ const SearchResultPane: React.FC<{
 }> = ({ keyword, env, onOpenTable }) => {
   const [page, setPage] = useState(1);
   const { status, data } = useProbe<AssetSearchResult>(
-    () => assetCatalogApi.search({ keyword, current: page, size: SEARCH_PAGE_SIZE, env }),
+    () => assetCatalogService.search({ keyword, current: page, size: SEARCH_PAGE_SIZE, env }),
     [keyword, page, env]
   );
 
@@ -460,9 +437,7 @@ const SearchResultPane: React.FC<{
 
   return (
     <>
-      <p className="ac-muted">
-        命中 {data.total} 条，以下按表 / 字段 / 指标分组。字段命中点击后跳到所属表；指标详情在指标管理模块维护。
-      </p>
+      <p className="ac-muted">命中 {data.total} 条，以下按表 / 字段 / 指标分组。字段命中点击后跳到所属表；指标详情在指标管理模块维护。</p>
       {renderHits('表', data.tables ?? [])}
       {renderHits('字段', data.columns ?? [])}
       {renderHits('指标', data.indicators ?? [])}
@@ -491,18 +466,9 @@ const GovernanceSection: React.FC<{
   }, [env, domainCode, layerCode]);
 
   // 盘点 / 治理项 / 标注缺口三块共用同一份收窄参数，选中树节点时一起重取，口径保持一致
-  const overview = useProbe<AssetInventoryVO>(
-    () => assetCatalogApi.getInventoryOverview(scope),
-    [scope]
-  );
-  const health = useProbe<AssetHealthIssueVO[]>(
-    () => assetCatalogApi.getInventoryHealth(scope),
-    [scope]
-  );
-  const gaps = useProbe<AnnotationGapSummary>(
-    () => assetCatalogApi.getAnnotationGaps({ ...scope, current: 1, size: 200 }),
-    [scope]
-  );
+  const overview = useProbe<AssetInventoryVO>(() => assetCatalogService.getInventoryOverview(scope), [scope]);
+  const health = useProbe<AssetHealthIssueVO[]>(() => assetCatalogService.getInventoryHealth(scope), [scope]);
+  const gaps = useProbe<AnnotationGapSummary>(() => assetCatalogService.getAnnotationGaps({ ...scope, current: 1, size: 200 }), [scope]);
 
   return (
     <>
@@ -514,9 +480,7 @@ const GovernanceSection: React.FC<{
           </span>
         </h4>
         {overview.status === 'loading' && <div className="ac-loading">加载中…</div>}
-        {overview.status === 'unavailable' && (
-          <p className="ac-muted">服务端 /api/asset/inventory/overview 尚未接入，资产盘点暂不可用。</p>
-        )}
+        {overview.status === 'unavailable' && <p className="ac-muted">服务端 /api/asset/inventory/overview 尚未接入，资产盘点暂不可用。</p>}
         {overview.status === 'ok' && overview.data && (
           <>
             <div className="ac-detailstats">
@@ -535,9 +499,7 @@ const GovernanceSection: React.FC<{
               <div className="ac-detailstat">
                 <span
                   className={`ac-detailstat__value ${
-                    overview.data.qualityCoverageRate != null && overview.data.qualityCoverageRate < 1
-                      ? 'ac-detailstat__value--warn'
-                      : ''
+                    overview.data.qualityCoverageRate != null && overview.data.qualityCoverageRate < 1 ? 'ac-detailstat__value--warn' : ''
                   }`}
                 >
                   {formatRate(overview.data.qualityCoverageRate)}
@@ -577,18 +539,14 @@ const GovernanceSection: React.FC<{
           <Tag size={13} />
           <span>治理项 · {assetEnvLabel(env)}</span>
         </h4>
-        <p className="ac-muted">
-          治理项只做可核查计数，不引入加权评分 —— 每个治理项都能追到具体对象。口径：
-        </p>
+        <p className="ac-muted">治理项只做可核查计数，不引入加权评分 —— 每个治理项都能追到具体对象。口径：</p>
         <ul className="ac-list">
           {HEALTH_ITEMS.map(item => (
             <li key={item}>{item}</li>
           ))}
         </ul>
         {health.status === 'loading' && <div className="ac-loading">加载中…</div>}
-        {health.status === 'unavailable' && (
-          <p className="ac-muted">服务端 /api/asset/inventory/health 尚未接入，治理项计数暂不可用。</p>
-        )}
+        {health.status === 'unavailable' && <p className="ac-muted">服务端 /api/asset/inventory/health 尚未接入，治理项计数暂不可用。</p>}
         {health.status === 'ok' &&
           ((health.data?.length ?? 0) === 0 ? (
             <p className="ac-muted">当前没有待治理项，或元数据尚未同步。</p>
@@ -707,7 +665,7 @@ const AssetCatalogPanel: React.FC = () => {
   /** 当前环境：模块级状态，两个页签共用（切换即两个页签的全部内容一起重取）；默认生产 */
   const [env, setEnv] = useState<AssetEnvCode>(DEFAULT_ASSET_ENV);
 
-  const selectedTableId = selected?.nodeKind === 'table' ? selected.tableMetadataId ?? null : null;
+  const selectedTableId = selected?.nodeKind === 'table' ? (selected.tableMetadataId ?? null) : null;
 
   /**
    * 盘点概况的收窄范围（分层 + 业务域）：
@@ -753,8 +711,8 @@ const AssetCatalogPanel: React.FC = () => {
           columnComment: c.columnComment || '',
           isPartition: !!c.isPartition,
           isPrimaryKey: !!c.isPrimaryKey,
-          nullable: !!c.nullable,
-        })),
+          nullable: !!c.nullable
+        }))
     };
   }, [detail]);
 
@@ -762,7 +720,7 @@ const AssetCatalogPanel: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     setTree({ status: 'loading', data: null });
-    assetCatalogApi
+    assetCatalogService
       .getCatalogTree({ view, env })
       .then(res => {
         if (cancelled) return;
@@ -805,7 +763,7 @@ const AssetCatalogPanel: React.FC = () => {
     if (!selectedTableId) return;
     let cancelled = false;
     setDetail({ status: 'loading', data: null });
-    assetCatalogApi
+    assetCatalogService
       .getTableDetail(selectedTableId)
       .then(res => {
         if (cancelled) return;
@@ -828,7 +786,7 @@ const AssetCatalogPanel: React.FC = () => {
     }
     let cancelled = false;
     const timer = setTimeout(() => {
-      assetCatalogApi
+      assetCatalogService
         .suggest(text, env)
         .then(res => {
           if (!cancelled) setSuggestions(res?.data ?? []);
@@ -880,11 +838,7 @@ const AssetCatalogPanel: React.FC = () => {
   /** 概览页签内容：基础信息（含生命周期编辑）+ 治理写操作，均由 AssetGovernanceEditor 提供 */
   const overviewContent =
     detail.data && tableDetail ? (
-      <AssetGovernanceEditor
-        detail={detail.data}
-        tableDetail={tableDetail}
-        onSaved={() => setDetailReload(n => n + 1)}
-      />
+      <AssetGovernanceEditor detail={detail.data} tableDetail={tableDetail} onSaved={() => setDetailReload(n => n + 1)} />
     ) : null;
 
   const mainBody = (() => {
@@ -911,9 +865,7 @@ const AssetCatalogPanel: React.FC = () => {
                 <CircleAlert size={14} />
                 <span>资产详情接口不可用，表详情暂无法读取。</span>
               </div>
-              <p className="ac-placeholder__lead">
-                请确认服务端 /api/asset/table/{'{id}'} 已部署；目录树与源表信息不受影响。
-              </p>
+              <p className="ac-placeholder__lead">请确认服务端 /api/asset/table/{'{id}'} 已部署；目录树与源表信息不受影响。</p>
               <button className="ac-btn ac-btn--ghost" type="button" onClick={() => setDetailReload(n => n + 1)}>
                 <RefreshCw size={13} />
                 <span>重新加载</span>
@@ -922,25 +874,18 @@ const AssetCatalogPanel: React.FC = () => {
           )}
 
           {detail.status === 'ok' && detail.data && (
-            <AssetDetailTabs
-              tableId={detail.data.id}
-              detail={detail.data}
-              overviewContent={overviewContent}
-            />
+            <AssetDetailTabs tableId={detail.data.id} detail={detail.data} overviewContent={overviewContent} />
           )}
         </>
       );
     }
     return (
       <>
-
         <GovernanceSection
           env={env}
           domainCode={inventoryScope.domainCode}
           layerCode={inventoryScope.layerCode}
-          scopeLabel={
-            inventoryScope.domainCode || inventoryScope.layerCode ? selected?.label : undefined
-          }
+          scopeLabel={inventoryScope.domainCode || inventoryScope.layerCode ? selected?.label : undefined}
         />
       </>
     );
@@ -965,12 +910,7 @@ const AssetCatalogPanel: React.FC = () => {
             </button>
           ))}
         </nav>
-        {ENV_SCOPED_TABS.includes(activeTab) && (
-          <AssetEnvSwitch
-            value={env}
-            onChange={changeEnv}
-          />
-        )}
+        {ENV_SCOPED_TABS.includes(activeTab) && <AssetEnvSwitch value={env} onChange={changeEnv} />}
       </div>
 
       {activeTab === 'overview' ? (
@@ -1050,8 +990,7 @@ const AssetCatalogPanel: React.FC = () => {
                     <span>「{assetEnvLabel(env)}」环境下当前视角没有可访问的资产。</span>
                   </div>
                   <p className="ac-placeholder__lead">
-                    若确认库中已有表，请检查元数据是否已同步、库名是否带上 _prod / _gray / _test 环境后缀，
-                    以及当前角色的库表权限。
+                    若确认库中已有表，请检查元数据是否已同步、库名是否带上 _prod / _gray / _test 环境后缀， 以及当前角色的库表权限。
                   </p>
                 </div>
               )}
@@ -1076,11 +1015,7 @@ const AssetCatalogPanel: React.FC = () => {
             <header className="ac-main__header">
               <div>
                 <h2 className="ac-main__title">
-                  {mainView === 'search'
-                    ? `检索「${searchKeyword}」`
-                    : selected
-                      ? selected.label
-                      : '资产详情'}
+                  {mainView === 'search' ? `检索「${searchKeyword}」` : selected ? selected.label : '资产详情'}
                 </h2>
                 <p className="ac-main__subtitle">
                   {mainView !== 'detail'

@@ -13,7 +13,7 @@ export { pathToUri, uriToPath, uriKey, isFileUri } from './uri';
 export const WatchChangeType = {
   Created: 1,
   Changed: 2,
-  Deleted: 3,
+  Deleted: 3
 } as const;
 
 export interface WatchedFileChange {

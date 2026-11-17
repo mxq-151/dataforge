@@ -28,8 +28,36 @@ export const PLATFORM_ADMIN_ROLE_NAMES = [
   // 运维人员
   'ROLE_OPS_ENGINEER',
   'OPS_ENGINEER',
-  '运维工程师',
+  '运维工程师'
 ];
+
+/**
+ * 超级管理员角色码（不含运维人员）。
+ *
+ * 登录上下文里的 `isSuperAdmin` 与平台管理类操作共用同一套写法口径，
+ * 名单只保留这一份，避免 AuthContext 与调度模块各写一份。
+ */
+export const SUPER_ADMIN_ROLE_NAMES = ['ROLE_ADMIN', 'ADMIN', 'SUPER_ADMIN', '超级管理员'];
+
+/** 判定一个用户是否为超级管理员（只看后端返回的角色码）。 */
+export function isSuperAdminRole(roles: { roleCode?: string | null }[] | null | undefined): boolean {
+  return matchesAnyRoleCode(roles, SUPER_ADMIN_ROLE_NAMES);
+}
+
+/** 指标删除允许的角色码（数据开发工程师无删除权限） */
+export const INDICATOR_DELETE_ROLE_NAMES = ['SUPER_ADMIN', 'OPS_ENGINEER', 'DATA_ARCHITECT'];
+
+/** 指标管理的删除准入：超级管理员、运维人员、数据架构师 */
+export function canDeleteIndicator(
+  user: { roles?: { roleCode?: string | null }[] | null; isSuperAdmin?: boolean } | null | undefined
+): boolean {
+  if (!user) return false;
+  if (user.isSuperAdmin) return true;
+  return (user.roles ?? []).some(role => {
+    const code = role?.roleCode;
+    return !!code && INDICATOR_DELETE_ROLE_NAMES.includes(code.toUpperCase());
+  });
+}
 
 /**
  * 数据开发工程师的角色码（同一角色同样有带/不带 `ROLE_` 前缀与中文名三种写法）。
@@ -37,17 +65,10 @@ export const PLATFORM_ADMIN_ROLE_NAMES = [
  * 这份名单原先内联在 `dev-assistant/DevAssistantView`（代码文件编辑权限），
  * 提交调度的灰度/测试准入复用同一份，避免两处漂移。
  */
-export const DATA_DEV_ENGINEER_ROLE_NAMES = [
-  'ROLE_DATA_DEV_ENGINEER',
-  'DATA_DEV_ENGINEER',
-  '数据开发工程师',
-];
+export const DATA_DEV_ENGINEER_ROLE_NAMES = ['ROLE_DATA_DEV_ENGINEER', 'DATA_DEV_ENGINEER', '数据开发工程师'];
 
 /** 角色码是否命中名单（英文角色码大小写无关；中文不受 toUpperCase 影响，比较结果不变） */
-function matchesAnyRoleCode(
-  roles: { roleCode?: string | null }[] | null | undefined,
-  allowed: readonly string[],
-): boolean {
+export function matchesAnyRoleCode(roles: { roleCode?: string | null }[] | null | undefined, allowed: readonly string[]): boolean {
   if (!roles || roles.length === 0) return false;
   return roles.some(role => {
     const code = role?.roleCode;
@@ -64,16 +85,12 @@ function matchesAnyRoleCode(
 }
 
 /** 判定一个用户是否拥有平台管理角色（超级管理员 或 运维人员）。 */
-export function hasPlatformAdminRole(
-  roles: { roleCode?: string | null }[] | null | undefined,
-): boolean {
+export function hasPlatformAdminRole(roles: { roleCode?: string | null }[] | null | undefined): boolean {
   return matchesAnyRoleCode(roles, PLATFORM_ADMIN_ROLE_NAMES);
 }
 
 /** 判定一个用户是否为数据开发工程师。 */
-export function hasDataDevEngineerRole(
-  roles: { roleCode?: string | null }[] | null | undefined,
-): boolean {
+export function hasDataDevEngineerRole(roles: { roleCode?: string | null }[] | null | undefined): boolean {
   return matchesAnyRoleCode(roles, DATA_DEV_ENGINEER_ROLE_NAMES);
 }
 
@@ -84,7 +101,7 @@ export function hasDataDevEngineerRole(
  * 这里统一走角色判定，避免两条路径给出不一致的结论。
  */
 export function canManageSchedule(
-  user: { roles?: { roleCode?: string | null }[] | null; isSuperAdmin?: boolean } | null | undefined,
+  user: { roles?: { roleCode?: string | null }[] | null; isSuperAdmin?: boolean } | null | undefined
 ): boolean {
   if (!user) return false;
   return !!user.isSuperAdmin || hasPlatformAdminRole(user.roles);
@@ -124,9 +141,7 @@ export function canSubmitProdSchedule(user: ScheduleRoleUser | null | undefined)
  * 放在判定同一出口（而非各弹窗各写一份），保证单文件 / 文件夹两个提交入口
  * 给出的说法一字不差，用户在不同入口看到的是同一套准入口径。
  */
-export const SCHEDULE_ROLE_DENIED_MESSAGE =
-  '当前角色无权提交调度：灰度/测试环境需「数据开发工程师」角色，如确需提交请联系管理员申请';
+export const SCHEDULE_ROLE_DENIED_MESSAGE = '当前角色无权提交调度：灰度/测试环境需「数据开发工程师」角色，如确需提交请联系管理员申请';
 
 /** 生产环境被角色拦截时的提示文案（超管与运维工程师放行） */
-export const PROD_SCHEDULE_ROLE_DENIED_MESSAGE =
-  '生产环境提交调度仅「运维工程师」可发起（超级管理员同样放行），请改为提交灰度或测试环境';
+export const PROD_SCHEDULE_ROLE_DENIED_MESSAGE = '生产环境提交调度仅「运维工程师」可发起（超级管理员同样放行），请改为提交灰度或测试环境';

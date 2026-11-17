@@ -235,7 +235,7 @@ const SQL_KEYWORDS = [
   { label: 'EXCHANGE TABLES', detail: 'ClickHouse交换表名' },
   { label: 'FREEZE', detail: 'ClickHouse冻结分区' },
   { label: 'FETCH', detail: 'ClickHouse拉取分区' },
-  { label: 'MOVE PARTITION', detail: 'ClickHouse移动分区' },
+  { label: 'MOVE PARTITION', detail: 'ClickHouse移动分区' }
 ];
 
 const SQL_FUNCTIONS = [
@@ -335,7 +335,11 @@ const SQL_FUNCTIONS = [
   { label: 'ARRAY_UNION', detail: 'Doris数组并集', insertText: 'ARRAY_UNION(${1:a1}, ${2:a2})' },
   { label: 'ARRAY_INTERSECT', detail: 'Doris数组交集', insertText: 'ARRAY_INTERSECT(${1:a1}, ${2:a2})' },
   { label: 'ARRAY_EXCEPT', detail: 'Doris数组差集', insertText: 'ARRAY_EXCEPT(${1:a1}, ${2:a2})' },
-  { label: 'WINDOW_FUNNEL', detail: 'Doris漏斗分析', insertText: 'WINDOW_FUNNEL(${1:window}, ${2:mode}, ${3:ts_col}, ${4:cond1}, ${5:cond2})' },
+  {
+    label: 'WINDOW_FUNNEL',
+    detail: 'Doris漏斗分析',
+    insertText: 'WINDOW_FUNNEL(${1:window}, ${2:mode}, ${3:ts_col}, ${4:cond1}, ${5:cond2})'
+  },
   { label: 'RETENTION', detail: 'Doris留存分析', insertText: 'RETENTION(${1:cond1}, ${2:cond2})' },
   { label: 'SEQUENCE_COUNT', detail: 'Doris序列计数', insertText: 'SEQUENCE_COUNT(${1:pattern}, ${2:ts_col}, ${3:cond1}, ${4:cond2})' },
   { label: 'SEQUENCE_MATCH', detail: 'Doris序列匹配', insertText: 'SEQUENCE_MATCH(${1:pattern}, ${2:ts_col}, ${3:cond1}, ${4:cond2})' },
@@ -412,15 +416,27 @@ const SQL_FUNCTIONS = [
   { label: 'URLHash', detail: 'ClickHouse URL哈希', insertText: 'URLHash(${1:url}, ${2:level})' },
   { label: 'halfMD5', detail: 'ClickHouse HalfMD5', insertText: 'halfMD5(${1:str})' },
   { label: 'MD5', detail: 'ClickHouse MD5', insertText: 'MD5(${1:str})' },
-  { label: 'SHA256', detail: 'ClickHouse SHA256', insertText: 'SHA256(${1:str})' },
+  { label: 'SHA256', detail: 'ClickHouse SHA256', insertText: 'SHA256(${1:str})' }
 ];
 
 // FROM / JOIN 等关键字，后面应补全表名
 const TABLE_TRIGGER_KEYWORDS = [
-  'FROM', 'JOIN', 'INNER JOIN', 'LEFT JOIN', 'LEFT OUTER JOIN',
-  'RIGHT JOIN', 'RIGHT OUTER JOIN', 'FULL JOIN', 'FULL OUTER JOIN',
-  'CROSS JOIN', 'INTO', 'UPDATE', 'TABLE', 'DELETE FROM',
-  'MERGE', 'REPLACE INTO',
+  'FROM',
+  'JOIN',
+  'INNER JOIN',
+  'LEFT JOIN',
+  'LEFT OUTER JOIN',
+  'RIGHT JOIN',
+  'RIGHT OUTER JOIN',
+  'FULL JOIN',
+  'FULL OUTER JOIN',
+  'CROSS JOIN',
+  'INTO',
+  'UPDATE',
+  'TABLE',
+  'DELETE FROM',
+  'MERGE',
+  'REPLACE INTO'
 ];
 
 // USE 后面应补全库名
@@ -430,19 +446,94 @@ const DATABASE_TRIGGER_KEYWORDS = ['USE'];
 const SQL_RESERVED_WORDS = new Set([
   ...SQL_KEYWORDS.map(k => k.label.toLowerCase()),
   ...SQL_FUNCTIONS.map(f => f.label.toLowerCase()),
-  'select', 'from', 'where', 'and', 'or', 'not', 'in', 'as', 'on',
-  'join', 'left', 'right', 'inner', 'outer', 'full', 'cross', 'group',
-  'order', 'by', 'having', 'limit', 'offset', 'union', 'all', 'set',
-  'insert', 'into', 'values', 'update', 'delete', 'create', 'alter',
-  'drop', 'truncate', 'use', 'show', 'describe', 'desc', 'distinct',
-  'case', 'when', 'then', 'else', 'end', 'cast', 'with', 'over',
-  'partition', 'between', 'like', 'is', 'null', 'exists', 'true', 'false',
-  'asc', 'desc', 'if', 'natural',
-  'explain', 'commit', 'rollback', 'begin', 'grant', 'revoke',
-  'any', 'some', 'recursive', 'qualify', 'merge', 'call', 'unnest',
-  'add', 'column', 'constraint', 'foreign', 'references', 'check',
-  'key', 'cascade', 'restrict', 'do', 'nothing', 'ilike', 'using',
-  'replace', 'start', 'transaction',
+  'select',
+  'from',
+  'where',
+  'and',
+  'or',
+  'not',
+  'in',
+  'as',
+  'on',
+  'join',
+  'left',
+  'right',
+  'inner',
+  'outer',
+  'full',
+  'cross',
+  'group',
+  'order',
+  'by',
+  'having',
+  'limit',
+  'offset',
+  'union',
+  'all',
+  'set',
+  'insert',
+  'into',
+  'values',
+  'update',
+  'delete',
+  'create',
+  'alter',
+  'drop',
+  'truncate',
+  'use',
+  'show',
+  'describe',
+  'desc',
+  'distinct',
+  'case',
+  'when',
+  'then',
+  'else',
+  'end',
+  'cast',
+  'with',
+  'over',
+  'partition',
+  'between',
+  'like',
+  'is',
+  'null',
+  'exists',
+  'true',
+  'false',
+  'asc',
+  'desc',
+  'if',
+  'natural',
+  'explain',
+  'commit',
+  'rollback',
+  'begin',
+  'grant',
+  'revoke',
+  'any',
+  'some',
+  'recursive',
+  'qualify',
+  'merge',
+  'call',
+  'unnest',
+  'add',
+  'column',
+  'constraint',
+  'foreign',
+  'references',
+  'check',
+  'key',
+  'cascade',
+  'restrict',
+  'do',
+  'nothing',
+  'ilike',
+  'using',
+  'replace',
+  'start',
+  'transaction'
 ]);
 
 // ========== SQL 上下文解析 ==========
@@ -469,12 +560,7 @@ interface SqlContext {
  *   <table>.<col>     → 字段补全
  *   <alias>.<col>     → 字段补全（通过别名解析）
  */
-function parseSqlContext(
-  textBeforeCursor: string,
-  currentWord: string,
-  dataSources?: DataSource[],
-  tables?: TableInfo[],
-): SqlContext {
+function parseSqlContext(textBeforeCursor: string, currentWord: string, dataSources?: DataSource[], tables?: TableInfo[]): SqlContext {
   // 保留尾部空格，否则 FROM 后的空格被 trimEnd() 去掉后无法匹配关键词正则
   const raw = textBeforeCursor;
   const upperRaw = raw.toUpperCase();
@@ -501,7 +587,13 @@ function parseSqlContext(
       }
 
       if (knownDbNames.has(identifierAfterDot.toLowerCase())) {
-        return { word: currentWord, textBeforeCursor: raw.trimEnd(), aliasMap: {}, triggerType: 'table', columnTableRef: identifierAfterDot };
+        return {
+          word: currentWord,
+          textBeforeCursor: raw.trimEnd(),
+          aliasMap: {},
+          triggerType: 'table',
+          columnTableRef: identifierAfterDot
+        };
       }
     }
 
@@ -531,11 +623,23 @@ function parseSqlContext(
 
   // 判断光标当前处于哪个 SQL 子句：找到最后一个子句起始关键词的位置
   const clauseKeywords = [
-    /\bSELECT\b/gi, /\bFROM\b/gi, /\bWHERE\b/gi, /\bGROUP\s+BY\b/gi,
-    /\bHAVING\b/gi, /\bORDER\s+BY\b/gi, /\bLIMIT\b/gi,
-    /\bJOIN\b/gi, /\bLEFT\s+JOIN\b/gi, /\bRIGHT\s+JOIN\b/gi,
-    /\bINNER\s+JOIN\b/gi, /\bCROSS\s+JOIN\b/gi, /\bFULL\s+JOIN\b/gi,
-    /\bON\b/gi, /\bSET\b/gi, /\bINTO\b/gi, /\bVALUES\b/gi,
+    /\bSELECT\b/gi,
+    /\bFROM\b/gi,
+    /\bWHERE\b/gi,
+    /\bGROUP\s+BY\b/gi,
+    /\bHAVING\b/gi,
+    /\bORDER\s+BY\b/gi,
+    /\bLIMIT\b/gi,
+    /\bJOIN\b/gi,
+    /\bLEFT\s+JOIN\b/gi,
+    /\bRIGHT\s+JOIN\b/gi,
+    /\bINNER\s+JOIN\b/gi,
+    /\bCROSS\s+JOIN\b/gi,
+    /\bFULL\s+JOIN\b/gi,
+    /\bON\b/gi,
+    /\bSET\b/gi,
+    /\bINTO\b/gi,
+    /\bVALUES\b/gi
   ];
   let lastClauseIndex = -1;
   let lastClauseKeyword = '';
@@ -564,7 +668,7 @@ function parseSqlContext(
     word: currentWord,
     textBeforeCursor: raw.trimEnd(),
     aliasMap,
-    triggerType: 'general',
+    triggerType: 'general'
   };
 }
 
@@ -578,7 +682,7 @@ function extractAliasMap(sqlText: string): Record<string, string> {
   // 匹配 FROM/JOIN + 表名 [+ AS] + 别名 的模式
   const patterns = [
     /(?:FROM|JOIN)\s+(\w+(?:\.\w+)?)\s+(?:AS\s+)?(\w+)\s*(?:,|WHERE|LEFT|RIGHT|INNER|OUTER|FULL|CROSS|GROUP|ORDER|HAVING|ON|$)/gi,
-    /(?:FROM|JOIN)\s+(\w+(?:\.\w+)?)\s+(?:AS\s+)?(\w+)\s*,/gi,
+    /(?:FROM|JOIN)\s+(\w+(?:\.\w+)?)\s+(?:AS\s+)?(\w+)\s*,/gi
   ];
 
   for (const pattern of patterns) {
@@ -600,18 +704,12 @@ function extractAliasMap(sqlText: string): Record<string, string> {
 /**
  * 根据别名或表名查找对应表的字段信息
  */
-function findColumnsByTableRef(
-  tableRef: string,
-  aliasMap: Record<string, string>,
-  tables: TableInfo[],
-): TableInfo['columns'] | null {
+function findColumnsByTableRef(tableRef: string, aliasMap: Record<string, string>, tables: TableInfo[]): TableInfo['columns'] | null {
   // 先尝试通过别名查找真实表名
   const realTableName = aliasMap[tableRef] || tableRef;
 
   // 不区分大小写匹配
-  const table = tables.find(
-    t => t.tableName.toLowerCase() === realTableName.toLowerCase()
-  );
+  const table = tables.find(t => t.tableName.toLowerCase() === realTableName.toLowerCase());
 
   if (table?.columns?.length) return table.columns;
 
@@ -641,21 +739,19 @@ export function useSqlCompletion(params?: UseSqlCompletionParams) {
 
     const onColumnsLoaded = paramsRef.current?.onColumnsLoaded;
 
-    fetchTableColumns(
-      table.storageEngine || '',
-      table.databaseName || '',
-      table.tableName,
-    ).then(res => {
-      if (res.code === 200 && Array.isArray(res.data)) {
-        const columns: ColumnInfo[] = res.data;
-        // 通过回调将字段信息回写到上下文
-        if (onColumnsLoaded && columns.length > 0) {
-          onColumnsLoaded(table.databaseName || '', table.tableName, columns);
+    fetchTableColumns(table.storageEngine || '', table.databaseName || '', table.tableName)
+      .then(res => {
+        if (res.code === 200 && Array.isArray(res.data)) {
+          const columns: ColumnInfo[] = res.data;
+          // 通过回调将字段信息回写到上下文
+          if (onColumnsLoaded && columns.length > 0) {
+            onColumnsLoaded(table.databaseName || '', table.tableName, columns);
+          }
         }
-      }
-    }).catch(() => {
-      // 加载失败，静默处理
-    });
+      })
+      .catch(() => {
+        // 加载失败，静默处理
+      });
   }, []);
 
   const setupSQLCompletion = useCallback((monacoInstance: any) => {
@@ -678,7 +774,7 @@ export function useSqlCompletion(params?: UseSqlCompletionParams) {
           startLineNumber: position.lineNumber,
           startColumn: word.startColumn,
           endLineNumber: position.lineNumber,
-          endColumn: word.endColumn,
+          endColumn: word.endColumn
         };
 
         const currentWord = word.word || '';
@@ -689,7 +785,7 @@ export function useSqlCompletion(params?: UseSqlCompletionParams) {
           startLineNumber: startLine,
           startColumn: 1,
           endLineNumber: position.lineNumber,
-          endColumn: word.startColumn,
+          endColumn: word.startColumn
         });
 
         const ctx = parseSqlContext(multiLineContext, currentWord, dataSources, tables);
@@ -704,9 +800,7 @@ export function useSqlCompletion(params?: UseSqlCompletionParams) {
           // 表名补全
           if (ctx.columnTableRef) {
             // 库名. 模式 → 只显示该库下的表，不显示库名列表
-            const filteredTables = tables.filter(t =>
-              t.databaseName?.toLowerCase() === ctx.columnTableRef!.toLowerCase()
-            );
+            const filteredTables = tables.filter(t => t.databaseName?.toLowerCase() === ctx.columnTableRef!.toLowerCase());
             pushTableSuggestions(suggestions, filteredTables, monacoInstance, range);
           } else {
             // FROM/JOIN 等关键词后 → 同时显示库名和表名
@@ -715,10 +809,7 @@ export function useSqlCompletion(params?: UseSqlCompletionParams) {
           }
         } else if (ctx.triggerType === 'column') {
           // 字段补全（按需加载字段信息）
-          pushColumnSuggestions(
-            suggestions, ctx.columnTableRef, ctx.aliasMap, tables,
-            monacoInstance, range, fetchColumnsIfNeeded
-          );
+          pushColumnSuggestions(suggestions, ctx.columnTableRef, ctx.aliasMap, tables, monacoInstance, range, fetchColumnsIfNeeded);
         }
 
         // ===== 2. 始终提供关键词和函数建议 =====
@@ -735,7 +826,7 @@ export function useSqlCompletion(params?: UseSqlCompletionParams) {
         });
 
         return { suggestions: deduped };
-      },
+      }
     });
   }, []);
 
@@ -751,44 +842,39 @@ export function useSqlCompletion(params?: UseSqlCompletionParams) {
 
 // ========== 各层级补全建议生成函数 ==========
 
-function pushDatabaseSuggestions(
-  suggestions: any[],
-  dataSources: DataSource[],
-  tables: TableInfo[],
-  monaco: any,
-  range: any,
-) {
+function pushDatabaseSuggestions(suggestions: any[], dataSources: DataSource[], tables: TableInfo[], monaco: any, range: any) {
   const dbNames = new Set<string>();
   // 从 dataSources 提取
   for (const ds of dataSources) {
     if (ds.databaseName) {
-      for (const name of ds.databaseName) { dbNames.add(name); }
+      for (const name of ds.databaseName) {
+        dbNames.add(name);
+      }
     }
   }
   // 从 tables 的 databaseName 字段补充提取
   for (const t of tables) {
-    if (t.databaseName) { dbNames.add(t.databaseName); }
+    if (t.databaseName) {
+      dbNames.add(t.databaseName);
+    }
   }
 
-  Array.from(dbNames).sort().forEach((name, i) => {
-    suggestions.push({
-      label: name,
-      kind: monaco.languages.CompletionItemKind.Module,
-      insertText: name,
-      detail: '数据库',
-      documentation: `数据库: ${name}`,
-      range,
-      sortText: 'a' + String(i).padStart(3, '0'),
+  Array.from(dbNames)
+    .sort()
+    .forEach((name, i) => {
+      suggestions.push({
+        label: name,
+        kind: monaco.languages.CompletionItemKind.Module,
+        insertText: name,
+        detail: '数据库',
+        documentation: `数据库: ${name}`,
+        range,
+        sortText: 'a' + String(i).padStart(3, '0')
+      });
     });
-  });
 }
 
-function pushTableSuggestions(
-  suggestions: any[],
-  tables: TableInfo[],
-  monaco: any,
-  range: any,
-) {
+function pushTableSuggestions(suggestions: any[], tables: TableInfo[], monaco: any, range: any) {
   const seen = new Set<string>();
   tables.forEach((table, i) => {
     const key = table.tableName.toLowerCase();
@@ -802,7 +888,7 @@ function pushTableSuggestions(
       detail: table.tableComment || (colCount > 0 ? `${colCount} 列` : '数据表'),
       documentation: formatTableDoc(table),
       range,
-      sortText: 'b' + String(i).padStart(3, '0'),
+      sortText: 'b' + String(i).padStart(3, '0')
     });
   });
 }
@@ -814,7 +900,7 @@ function pushColumnSuggestions(
   tables: TableInfo[],
   monaco: any,
   range: any,
-  fetchColumnsIfNeeded: (table: TableInfo) => void,
+  fetchColumnsIfNeeded: (table: TableInfo) => void
 ) {
   let columns: TableInfo['columns'] | null = null;
 
@@ -830,9 +916,7 @@ function pushColumnSuggestions(
     }
 
     if (columns) {
-      const sourceLabel = aliasMap[columnTableRef]
-        ? `${aliasMap[columnTableRef]} (alias: ${columnTableRef})`
-        : columnTableRef;
+      const sourceLabel = aliasMap[columnTableRef] ? `${aliasMap[columnTableRef]} (alias: ${columnTableRef})` : columnTableRef;
       const seen = new Set<string>();
       columns.forEach((col, i) => {
         const key = col.columnName.toLowerCase();
@@ -845,7 +929,7 @@ function pushColumnSuggestions(
           detail: `${col.columnType || ''}${col.columnComment ? ' — ' + col.columnComment : ''}`,
           documentation: formatColumnDoc(col, sourceLabel),
           range,
-          sortText: 'c' + String(i).padStart(3, '0'),
+          sortText: 'c' + String(i).padStart(3, '0')
         });
       });
     }
@@ -870,18 +954,14 @@ function pushColumnSuggestions(
           detail: `${col.columnType || ''}${col.columnComment ? ' — ' + col.columnComment : ''} (${table.tableName})`,
           documentation: formatColumnDoc(col, table.tableName),
           range,
-          sortText: 'c' + String(suggestions.filter(s => s.sortText?.startsWith('c')).length).padStart(3, '0'),
+          sortText: 'c' + String(suggestions.filter(s => s.sortText?.startsWith('c')).length).padStart(3, '0')
         });
       });
     });
   }
 }
 
-function pushKeywordSuggestions(
-  suggestions: any[],
-  monaco: any,
-  range: any,
-) {
+function pushKeywordSuggestions(suggestions: any[], monaco: any, range: any) {
   SQL_KEYWORDS.forEach((kw, i) => {
     suggestions.push({
       label: kw.label,
@@ -889,16 +969,12 @@ function pushKeywordSuggestions(
       insertText: kw.label,
       detail: kw.detail,
       range,
-      sortText: 'z1' + String(i).padStart(3, '0'),
+      sortText: 'z1' + String(i).padStart(3, '0')
     });
   });
 }
 
-function pushFunctionSuggestions(
-  suggestions: any[],
-  monaco: any,
-  range: any,
-) {
+function pushFunctionSuggestions(suggestions: any[], monaco: any, range: any) {
   SQL_FUNCTIONS.forEach((fn, i) => {
     suggestions.push({
       label: fn.label,
@@ -907,7 +983,7 @@ function pushFunctionSuggestions(
       insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
       detail: fn.detail,
       range,
-      sortText: 'z2' + String(i).padStart(3, '0'),
+      sortText: 'z2' + String(i).padStart(3, '0')
     });
   });
 }
@@ -929,7 +1005,10 @@ function formatTableDoc(table: TableInfo): string {
   return parts.join('\n');
 }
 
-function formatColumnDoc(col: { columnName: string; columnType?: string; columnComment?: string; isPrimaryKey?: number; isPartition?: number }, sourceTable: string): string {
+function formatColumnDoc(
+  col: { columnName: string; columnType?: string; columnComment?: string; isPrimaryKey?: number; isPartition?: number },
+  sourceTable: string
+): string {
   const parts: string[] = [`**${col.columnName}**`];
   parts.push(`来源: ${sourceTable}`);
   if (col.columnType) parts.push(`类型: ${col.columnType}`);

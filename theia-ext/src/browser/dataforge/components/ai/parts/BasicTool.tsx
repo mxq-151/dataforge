@@ -43,12 +43,7 @@ export interface TriggerTitle {
 
 /** 判断值是否为 TriggerTitle 结构 */
 function isTriggerTitle(val: unknown): val is TriggerTitle {
-  return (
-    typeof val === 'object' &&
-    val !== null &&
-    'title' in val &&
-    typeof (val as TriggerTitle).title === 'string'
-  );
+  return typeof val === 'object' && val !== null && 'title' in val && typeof (val as TriggerTitle).title === 'string';
 }
 
 // ── BasicToolProps ─────────────────────────────────────────────
@@ -106,7 +101,7 @@ const BasicTool: React.FC<BasicToolProps> = ({
   onTriggerClick,
   triggerHref,
   clickable = false,
-  className = '',
+  className = ''
 }) => {
   // 内部展开状态（非受控模式）
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
@@ -122,7 +117,7 @@ const BasicTool: React.FC<BasicToolProps> = ({
       if (controlledOpen === undefined) setInternalOpen(value);
       onOpenChange?.(value);
     },
-    [controlledOpen, onOpenChange],
+    [controlledOpen, onOpenChange]
   );
 
   // forceOpen 效果
@@ -162,7 +157,7 @@ const BasicTool: React.FC<BasicToolProps> = ({
                 {trigger.subtitle && (
                   <span
                     className={`ai-panel__basic-tool-subtitle ${trigger.subtitleClass ?? ''} ${onSubtitleClick ? 'ai-panel__basic-tool-subtitle--clickable' : ''}`.trim()}
-                    onClick={(e) => {
+                    onClick={e => {
                       if (onSubtitleClick) {
                         e.stopPropagation();
                         onSubtitleClick();
@@ -175,16 +170,16 @@ const BasicTool: React.FC<BasicToolProps> = ({
                 {trigger.args?.length ? (
                   <span className={`ai-panel__basic-tool-args ${trigger.argsClass ?? ''}`.trim()}>
                     {trigger.args.map((arg, i) => (
-                      <span key={i} className="ai-panel__basic-tool-arg">{arg}</span>
+                      <span key={i} className="ai-panel__basic-tool-arg">
+                        {arg}
+                      </span>
                     ))}
                   </span>
                 ) : null}
               </>
             )}
           </div>
-          {!pending && trigger.action && (
-            <span className="ai-panel__basic-tool-action">{trigger.action}</span>
-          )}
+          {!pending && trigger.action && <span className="ai-panel__basic-tool-action">{trigger.action}</span>}
         </div>
       );
     }
@@ -240,7 +235,7 @@ const BasicTool: React.FC<BasicToolProps> = ({
     >
       <CollapsibleHeader
         open={open}
-        onToggle={(e) => {
+        onToggle={e => {
           onTriggerClick?.(e);
           handleToggle();
         }}
@@ -251,11 +246,7 @@ const BasicTool: React.FC<BasicToolProps> = ({
       >
         {triggerContent}
       </CollapsibleHeader>
-      {showContent && open && (!defer || ready) && (
-        <div className="ai-panel__basic-tool-content">
-          {children}
-        </div>
-      )}
+      {showContent && open && (!defer || ready) && <div className="ai-panel__basic-tool-content">{children}</div>}
     </div>
   );
 };
@@ -336,14 +327,14 @@ export const GenericTool: React.FC<GenericToolProps> = ({ tool, status, hideDeta
       trigger={{
         title: `Called ${tool}`,
         subtitle,
-        args,
+        args
       }}
     >
       {allArgs.length > 0 && (
         <div className="ai-panel__tool-card-section">
           <div className="ai-panel__basic-tool-content-label">执行参数</div>
           <pre className="ai-panel__tool-card-output">
-            <code>{allArgs.map((a) => `${a.key}=${a.value}`).join('\n')}</code>
+            <code>{allArgs.map(a => `${a.key}=${a.value}`).join('\n')}</code>
           </pre>
         </div>
       )}

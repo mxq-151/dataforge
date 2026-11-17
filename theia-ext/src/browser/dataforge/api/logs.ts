@@ -101,7 +101,7 @@ const COMPONENT_BY_ROLE: Record<string, string> = {
   broker: 'kafka.broker',
   controller: 'kafka.controller',
   bookkeeper: 'pulsar.bookkeeper',
-  proxy: 'pulsar.proxy',
+  proxy: 'pulsar.proxy'
 };
 
 function componentIdOf(serviceType: string, componentRole?: string): string {
@@ -136,9 +136,7 @@ function refsOf(params: LogQueryParams, serviceType: string): Record<string, str
 function degradationMessage(response: TelemetryLogResponse): string {
   const code = response.error?.code ? `${response.error.code}: ` : '';
   const message = response.error?.message || '上游日志源不可用';
-  const requirements = (response.error?.requirements ?? [])
-    .map((item) => item.description || item.key || '')
-    .filter(Boolean);
+  const requirements = (response.error?.requirements ?? []).map(item => item.description || item.key || '').filter(Boolean);
   return `日志暂不可用: ${code}${message}${requirements.length > 0 ? `（${requirements.join('；')}）` : ''}`;
 }
 
@@ -155,7 +153,7 @@ export async function queryLogs(params: LogQueryParams): Promise<ApiResponse<Log
     target: {
       serviceType,
       componentId: componentIdOf(serviceType, componentRole),
-      hostId: 'cluster',
+      hostId: 'cluster'
     },
     ref: refsOf(params, serviceType),
     keywords: params.keyword ? [params.keyword] : undefined,
@@ -163,14 +161,14 @@ export async function queryLogs(params: LogQueryParams): Promise<ApiResponse<Log
     cursor: params.cursor,
     limit: params.limit,
     maxBytes: params.maxBytes,
-    includeBackendCandidates: true,
+    includeBackendCandidates: true
   };
 
   try {
     const envelope = await request<ApiResponse<TelemetryLogResponse>>('/api/telemetry/v1/logs/query', {
       method: 'POST',
       body: JSON.stringify(body),
-      suppressError: true,
+      suppressError: true
     });
     const response = envelope?.data;
     const base: LogQueryResultVO = {
@@ -187,7 +185,7 @@ export async function queryLogs(params: LogQueryParams): Promise<ApiResponse<Log
       hasMore: false,
       truncated: false,
       degraded: false,
-      elapsedMs: response?.meta?.elapsedMs ?? 0,
+      elapsedMs: response?.meta?.elapsedMs ?? 0
     };
 
     if (!response || response.outcome !== 'ok' || !response.data) {
@@ -203,15 +201,13 @@ export async function queryLogs(params: LogQueryParams): Promise<ApiResponse<Log
           degraded: true,
           degradationReason: response?.error?.message,
           errorCode: response?.error?.code,
-          message: response?.error?.message,
-        },
+          message: response?.error?.message
+        }
       };
     }
 
-    const lines = (response.data.entries ?? [])
-      .map((entry) => entry.message ?? '')
-      .filter((line) => line.length > 0);
-    const host = (response.data.entries ?? []).find((entry) => entry.hostId)?.hostId;
+    const lines = (response.data.entries ?? []).map(entry => entry.message ?? '').filter(line => line.length > 0);
+    const host = (response.data.entries ?? []).find(entry => entry.hostId)?.hostId;
     return {
       code: 200,
       message: 'success',
@@ -225,9 +221,13 @@ export async function queryLogs(params: LogQueryParams): Promise<ApiResponse<Log
         hasMore: Boolean(response.meta?.cursor),
         truncated: Boolean(response.meta?.truncated),
         degraded: Boolean(response.meta?.degraded),
-        degradationReason: response.meta?.warnings?.map((item) => item.message).filter(Boolean).join('; ') || undefined,
-        resolvedHost: host,
-      },
+        degradationReason:
+          response.meta?.warnings
+            ?.map(item => item.message)
+            .filter(Boolean)
+            .join('; ') || undefined,
+        resolvedHost: host
+      }
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -249,8 +249,8 @@ export async function queryLogs(params: LogQueryParams): Promise<ApiResponse<Log
         degraded: true,
         degradationReason: message,
         elapsedMs: 0,
-        message,
-      },
+        message
+      }
     };
   }
 }

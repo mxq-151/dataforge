@@ -19,16 +19,14 @@ interface MultiSelectProps<TValue extends string | number> {
   disabled?: boolean;
 }
 
-function MultiSelect<TValue extends string | number = number>(
-  {
-    options,
-    selectedValues,
-    onChange,
-    placeholder = '请选择',
-    enableSelectAll = false,
-    disabled = false,
-  }: MultiSelectProps<TValue>
-) {
+function MultiSelect<TValue extends string | number = number>({
+  options,
+  selectedValues,
+  onChange,
+  placeholder = '请选择',
+  enableSelectAll = false,
+  disabled = false
+}: MultiSelectProps<TValue>) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
@@ -90,7 +88,9 @@ function MultiSelect<TValue extends string | number = number>(
     <div className="sys-mgmt__multi-select" ref={containerRef}>
       <div
         className={`sys-mgmt__multi-select__control${disabled ? ' sys-mgmt__multi-select__control--disabled' : ''}`}
-        onClick={() => { if (expandable) setOpen(!open); }}
+        onClick={() => {
+          if (expandable) setOpen(!open);
+        }}
       >
         <div className="sys-mgmt__multi-select__tags">
           {selectedOptions.length === 0 ? (
@@ -149,7 +149,9 @@ function MultiSelect<TValue extends string | number = number>(
               >
                 清空
               </button>
-              <span className="sys-mgmt__multi-select__bulk-count">已选 {selectedValues.length} / {options.length}</span>
+              <span className="sys-mgmt__multi-select__bulk-count">
+                已选 {selectedValues.length} / {options.length}
+              </span>
             </div>
           )}
           <div className="sys-mgmt__multi-select__options">
@@ -157,14 +159,17 @@ function MultiSelect<TValue extends string | number = number>(
               <div className="sys-mgmt__multi-select__empty">无匹配项</div>
             ) : (
               filteredOptions.map(opt => (
-                <label key={opt.value} className={`sys-mgmt__multi-select__option ${selectedValues.includes(opt.value) ? 'sys-mgmt__multi-select__option--selected' : ''}`}>
-                  <input
-                    type="checkbox"
-                    checked={selectedValues.includes(opt.value)}
-                    onChange={() => handleToggle(opt.value)}
-                  />
+                <label
+                  key={opt.value}
+                  className={`sys-mgmt__multi-select__option ${selectedValues.includes(opt.value) ? 'sys-mgmt__multi-select__option--selected' : ''}`}
+                >
+                  <input type="checkbox" checked={selectedValues.includes(opt.value)} onChange={() => handleToggle(opt.value)} />
                   <span className="sys-mgmt__multi-select__option-label">{opt.label}</span>
-                  {opt.tag && <span className="sys-mgmt__tag" style={{ marginLeft: 'auto', fontSize: 10, color: opt.tagColor }}>{opt.tag}</span>}
+                  {opt.tag && (
+                    <span className="sys-mgmt__tag" style={{ marginLeft: 'auto', fontSize: 10, color: opt.tagColor }}>
+                      {opt.tag}
+                    </span>
+                  )}
                 </label>
               ))
             )}

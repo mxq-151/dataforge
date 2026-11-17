@@ -11,10 +11,10 @@ export const AGENTKIT_TASK_IDS = {
   REQ_DOC: 'AGENTKIT_REQ_DOC',
   DW_DEV: 'AGENTKIT_DW_DEV',
   DIAG: 'AGENTKIT_DIAG',
-  ANALYSIS: 'AGENTKIT_ANALYSIS',
+  ANALYSIS: 'AGENTKIT_ANALYSIS'
 } as const;
 
-export type AgentKitTaskId = typeof AGENTKIT_TASK_IDS[keyof typeof AGENTKIT_TASK_IDS];
+export type AgentKitTaskId = (typeof AGENTKIT_TASK_IDS)[keyof typeof AGENTKIT_TASK_IDS];
 
 export interface AgentKitTaskDef {
   id: AgentKitTaskId;
@@ -40,7 +40,7 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     command: 'write-req',
     agent: 'doc-orchestrator',
     inputHint: '输入业务名称，例如：订单域（将生成 docs/订单域_开发需求.md）',
-    artifactSuffix: '_开发需求.md',
+    artifactSuffix: '_开发需求.md'
   },
   [AGENTKIT_TASK_IDS.DW_DEV]: {
     id: AGENTKIT_TASK_IDS.DW_DEV,
@@ -48,22 +48,22 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     command: 'dw-dev',
     agent: 'dw-orchestrator',
     inputHint: '输入业务名称，例如：订单域（需已存在 docs/订单域_开发需求.md，将完成设计到代码）',
-    artifactSuffix: '_开发需求.md',
+    artifactSuffix: '_开发需求.md'
   },
   [AGENTKIT_TASK_IDS.DIAG]: {
     id: AGENTKIT_TASK_IDS.DIAG,
     label: '任务智能诊断',
     command: 'diag-task',
     agent: 'diag-orchestrator',
-    inputHint: '输入任务实例 ID / applicationId / jobId，或一段现象描述（例如：订单同步任务今天比平时慢 3 倍）',
+    inputHint: '输入任务实例 ID / applicationId / jobId，或一段现象描述（例如：订单同步任务今天比平时慢 3 倍）'
   },
   [AGENTKIT_TASK_IDS.ANALYSIS]: {
     id: AGENTKIT_TASK_IDS.ANALYSIS,
     label: '数据分析',
     command: 'ana-analyze',
     agent: 'ana-orchestrator',
-    inputHint: '输入分析问题与目标，例如：订单表最近 7 天分区是否完整（可带数据源、库表、时间窗）',
-  },
+    inputHint: '输入分析问题与目标，例如：订单表最近 7 天分区是否完整（可带数据源、库表、时间窗）'
+  }
 };
 
 /** 判断任务类型是否为 AgentKit 工作流；旧任务类型返回 undefined。 */
@@ -72,9 +72,7 @@ export function resolveAgentKitTask(taskType: string | null | undefined): AgentK
   return AGENTKIT_TASKS[taskType as AgentKitTaskId];
 }
 
-export type AgentKitPreflightResult =
-  | { ok: true; args: string }
-  | { ok: false; message: string };
+export type AgentKitPreflightResult = { ok: true; args: string } | { ok: false; message: string };
 
 interface DirEntry {
   name: string;
@@ -88,10 +86,11 @@ interface DirEntry {
  */
 async function listDocFiles(workspacePath: string): Promise<DirEntry[]> {
   try {
-    const bridge = (window as unknown as { dataforge?: { fs?: (op: string, args: Record<string, unknown>) => Promise<unknown> } }).dataforge;
+    const bridge = (window as unknown as { dataforge?: { fs?: (op: string, args: Record<string, unknown>) => Promise<unknown> } })
+      .dataforge;
     if (typeof bridge?.fs !== 'function') return [];
     const entries = await bridge.fs('readDir', {
-      path: `${workspacePath.replace(/[\\/]+$/, '')}/docs`,
+      path: `${workspacePath.replace(/[\\/]+$/, '')}/docs`
     });
     return Array.isArray(entries) ? (entries as DirEntry[]) : [];
   } catch {
@@ -128,7 +127,7 @@ function candidateHint(names: string[]): string {
 export async function validateAgentKitTaskInput(
   task: AgentKitTaskDef,
   rawArgs: string,
-  workspacePath: string | undefined,
+  workspacePath: string | undefined
 ): Promise<AgentKitPreflightResult> {
   // 任务智能诊断：输入是任务引用或现象描述，不依赖工作区里已有的产物文件。
   if (task.id === AGENTKIT_TASK_IDS.DIAG) {
@@ -169,16 +168,14 @@ export async function validateAgentKitTaskInput(
 
   const docs = await listDocFiles(workspacePath);
   const fileNames = docs.filter(d => d.isFile !== false).map(d => d.name);
-  const bases = fileNames
-    .filter(n => n.endsWith(suffix))
-    .map(n => n.slice(0, -suffix.length));
+  const bases = fileNames.filter(n => n.endsWith(suffix)).map(n => n.slice(0, -suffix.length));
 
   const requiredPath = `docs/${businessName}${suffix}`;
   if (!fileNames.includes(`${businessName}${suffix}`)) {
     const missingHint = candidateHint(bases);
     return {
       ok: false,
-      message: `未找到 ${requiredPath}。请先选择「需求编写」生成需求文档。${missingHint}`,
+      message: `未找到 ${requiredPath}。请先选择「需求编写」生成需求文档。${missingHint}`
     };
   }
 

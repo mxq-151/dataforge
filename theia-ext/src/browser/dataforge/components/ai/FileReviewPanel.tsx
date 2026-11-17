@@ -26,17 +26,10 @@ interface FileReviewPanelProps {
 const TYPE_LABELS: Record<string, string> = {
   edit: '编辑',
   write: '新建',
-  apply_patch: '补丁',
+  apply_patch: '补丁'
 };
 
-const FileReviewPanel: React.FC<FileReviewPanelProps> = ({
-  changes,
-  onApprove,
-  onReject,
-  onApproveAll,
-  onOpenFile,
-  onViewDiff,
-}) => {
+const FileReviewPanel: React.FC<FileReviewPanelProps> = ({ changes, onApprove, onReject, onApproveAll, onOpenFile, onViewDiff }) => {
   const [collapsed, setCollapsed] = useState(true);
   const pendingCount = useMemo(() => changes.filter(c => c.status === 'pending').length, [changes]);
 
@@ -45,13 +38,8 @@ const FileReviewPanel: React.FC<FileReviewPanelProps> = ({
   return (
     <div className="ai-panel__file-review">
       {/* 可点击折叠的头部 */}
-      <button
-        className="ai-panel__file-review-header"
-        onClick={() => setCollapsed(prev => !prev)}
-      >
-        <span className="ai-panel__file-review-chevron">
-          {collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
-        </span>
+      <button className="ai-panel__file-review-header" onClick={() => setCollapsed(prev => !prev)}>
+        <span className="ai-panel__file-review-chevron">{collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}</span>
         <div className="ai-panel__file-review-title">
           <FileCode size={14} />
           <span>文件变更</span>
@@ -59,23 +47,26 @@ const FileReviewPanel: React.FC<FileReviewPanelProps> = ({
         </div>
 
         {!collapsed && pendingCount > 0 && onApproveAll && (
-              <button
-                className="ai-panel__file-review-approve-all"
-                onClick={(e) => { e.stopPropagation(); onApproveAll(); }}
-              >
-                全部通过
-              </button>
-            )}
-            <span className="ai-panel__file-review-summary">
-              待审 {pendingCount}
-              {changes.length - pendingCount > 0 && ` / 已处理 ${changes.length - pendingCount}`}
-            </span>
+          <button
+            className="ai-panel__file-review-approve-all"
+            onClick={e => {
+              e.stopPropagation();
+              onApproveAll();
+            }}
+          >
+            全部通过
+          </button>
+        )}
+        <span className="ai-panel__file-review-summary">
+          待审 {pendingCount}
+          {changes.length - pendingCount > 0 && ` / 已处理 ${changes.length - pendingCount}`}
+        </span>
       </button>
 
       {/* 文件列表（可折叠） */}
       {!collapsed && (
         <div className="ai-panel__file-review-list">
-          {changes.map((change) => {
+          {changes.map(change => {
             const filename = change.filePath.split(/[/\\]/).pop() || change.filePath;
 
             return (
@@ -96,12 +87,14 @@ const FileReviewPanel: React.FC<FileReviewPanelProps> = ({
                     <span className="ai-panel__file-review-diff-stats">
                       {change.additions > 0 && (
                         <span className="ai-panel__file-review-diff-add">
-                          <Plus size={10} />{change.additions}
+                          <Plus size={10} />
+                          {change.additions}
                         </span>
                       )}
                       {change.deletions > 0 && (
                         <span className="ai-panel__file-review-diff-del">
-                          <Minus size={10} />{change.deletions}
+                          <Minus size={10} />
+                          {change.deletions}
                         </span>
                       )}
                     </span>
@@ -142,7 +135,9 @@ const FileReviewPanel: React.FC<FileReviewPanelProps> = ({
                         {onReject && (
                           <button
                             className="ai-panel__file-review-btn ai-panel__file-review-btn--reject"
-                            onClick={() => onReject(change.filePath, { type: change.type, messageID: change.messageID, partID: change.partID })}
+                            onClick={() =>
+                              onReject(change.filePath, { type: change.type, messageID: change.messageID, partID: change.partID })
+                            }
                           >
                             拒绝
                           </button>

@@ -47,10 +47,7 @@ const MESSAGE_PAGE_SIZE = 200;
  * 子代理内联展开（task 工具）也复用它读取子会话内容，
  * 因此不能带任何「设置当前会话」的副作用。
  */
-export async function fetchSessionMessages(
-  client: OpencodeClient,
-  sessionId: string,
-): Promise<MessageEntry[]> {
+export async function fetchSessionMessages(client: OpencodeClient, sessionId: string): Promise<MessageEntry[]> {
   const allEntries: MessageEntry[] = [];
   let cursor: string | undefined = undefined;
   let pageNum = 0;
@@ -59,7 +56,7 @@ export async function fetchSessionMessages(
   while (pageNum < maxPages) {
     const messagesParams: { sessionID: string; limit: number; before?: string } = {
       sessionID: sessionId,
-      limit: MESSAGE_PAGE_SIZE,
+      limit: MESSAGE_PAGE_SIZE
     };
     if (cursor) messagesParams.before = cursor;
     const result = await client.session.messages(messagesParams);
@@ -69,8 +66,7 @@ export async function fetchSessionMessages(
     allEntries.push(...page);
 
     // 检查下一页游标（参考 OpenCode app 的 directory-sync.ts:307）
-    const nextCursor: string | undefined =
-      result.response?.headers?.get("x-next-cursor") ?? undefined;
+    const nextCursor: string | undefined = result.response?.headers?.get('x-next-cursor') ?? undefined;
 
     if (!nextCursor) break; // 所有消息已加载完毕
 
@@ -89,7 +85,7 @@ export function useOpencodeSessions(): UseOpencodeSessionsReturn {
     if (!client) return null;
     try {
       const result = await client.session.create({
-        title: '',
+        title: ''
       });
       if (result.data) {
         setCurrentSessionId(result.data.id);
@@ -109,10 +105,7 @@ export function useOpencodeSessions(): UseOpencodeSessionsReturn {
    * 分页拉取逻辑见 fetchSessionMessages；这里额外读取会话元信息
    * （parentID 表示这是子代理会话，其首条 user 消息是主会话注入的任务 prompt）。
    */
-  const loadSession = useCallback(async (
-    client: OpencodeClient | null,
-    sessionId: string
-  ): Promise<MessageEntry[]> => {
+  const loadSession = useCallback(async (client: OpencodeClient | null, sessionId: string): Promise<MessageEntry[]> => {
     if (!client) return [];
     try {
       // 获取 session 元信息（同时取出 parentID：带 parentID 表示这是子代理会话，
@@ -142,27 +135,27 @@ export function useOpencodeSessions(): UseOpencodeSessionsReturn {
     }
   }, []);
 
-  const deleteSession = useCallback(async (client: OpencodeClient | null, sessionId: string) => {
-    if (!client) return;
-    try {
-      await client.session.delete({ sessionID: sessionId });
-      if (currentSessionId === sessionId) {
-        setCurrentSessionId(null);
-        setCurrentSessionParentID(null);
+  const deleteSession = useCallback(
+    async (client: OpencodeClient | null, sessionId: string) => {
+      if (!client) return;
+      try {
+        await client.session.delete({ sessionID: sessionId });
+        if (currentSessionId === sessionId) {
+          setCurrentSessionId(null);
+          setCurrentSessionParentID(null);
+        }
+      } catch (err) {
+        console.error('[agent-sessions] deleteSession error:', err);
       }
-    } catch (err) {
-      console.error('[agent-sessions] deleteSession error:', err);
-    }
-  }, [currentSessionId]);
+    },
+    [currentSessionId]
+  );
 
   /**
    * 获取子会话列表（用于 subagent 内联展开加载子 session）。
    * v2 SDK 的 session.children 返回从父 session fork 出的所有子 session。
    */
-  const getSessionChildren = useCallback(async (
-    client: OpencodeClient | null,
-    sessionId: string
-  ): Promise<Session[]> => {
+  const getSessionChildren = useCallback(async (client: OpencodeClient | null, sessionId: string): Promise<Session[]> => {
     if (!client) return [];
     try {
       const result = await client.session.children({ sessionID: sessionId });
@@ -185,6 +178,6 @@ export function useOpencodeSessions(): UseOpencodeSessionsReturn {
     loadSession,
     listSessions,
     deleteSession,
-    getSessionChildren,
+    getSessionChildren
   };
 }

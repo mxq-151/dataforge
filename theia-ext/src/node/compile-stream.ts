@@ -12,42 +12,42 @@ import { CompileRequest, CompileResult, compileJavaScala } from './compile-servi
 export type CompileRunner = (req: CompileRequest, onOutput?: (chunk: string) => void) => Promise<CompileResult>;
 
 const STREAM_HEADERS = {
-    'Content-Type': 'application/x-ndjson; charset=utf-8',
-    'Cache-Control': 'no-cache, no-transform',
-    'Connection': 'keep-alive',
-    'X-Accel-Buffering': 'no',
-    'Access-Control-Allow-Origin': '*'
+  'Content-Type': 'application/x-ndjson; charset=utf-8',
+  'Cache-Control': 'no-cache, no-transform',
+  Connection: 'keep-alive',
+  'X-Accel-Buffering': 'no'
 } as const;
 
 export async function streamCompile(
-    req: IncomingMessage,
-    res: ServerResponse,
-    body: CompileRequest,
-    run: CompileRunner = compileJavaScala
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: CompileRequest,
+  run: CompileRunner = compileJavaScala,
+  extraHeaders: Record<string, string> = {}
 ): Promise<void> {
-    res.writeHead(200, STREAM_HEADERS);
-    res.flushHeaders?.();
+  res.writeHead(200, { ...STREAM_HEADERS, ...extraHeaders });
+  res.flushHeaders?.();
 
-    // 浏览器关闭页面 / 取消请求后不再写，避免 ERR_STREAM_WRITE_AFTER_END
-    let clientGone = false;
-    req.on('close', () => {
-        clientGone = true;
-    });
-    const writeEvent = (payload: unknown): void => {
-        if (clientGone || res.writableEnded) {
-            return;
-        }
-        res.write(`${JSON.stringify(payload)}\n`);
-    };
-
-    try {
-        const result = await run(body, chunk => writeEvent({ type: 'log', text: chunk }));
-        writeEvent({ type: 'result', result });
-    } catch (error) {
-        writeEvent({ type: 'error', error: error instanceof Error ? error.message : String(error) });
-    } finally {
-        if (!res.writableEnded) {
-            res.end();
-        }
+  // 浏览器关闭页面 / 取消请求后不再写，避免 ERR_STREAM_WRITE_AFTER_END
+  let clientGone = false;
+  req.on('close', () => {
+    clientGone = true;
+  });
+  const writeEvent = (payload: unknown): void => {
+    if (clientGone || res.writableEnded) {
+      return;
     }
+    res.write(`${JSON.stringify(payload)}\n`);
+  };
+
+  try {
+    const result = await run(body, chunk => writeEvent({ type: 'log', text: chunk }));
+    writeEvent({ type: 'result', result });
+  } catch (error) {
+    writeEvent({ type: 'error', error: error instanceof Error ? error.message : String(error) });
+  } finally {
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
 }

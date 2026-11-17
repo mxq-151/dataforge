@@ -20,9 +20,7 @@ export type PartRef = {
   partID: string;
 };
 
-export type PartGroup =
-  | { key: string; type: 'part'; ref: PartRef }
-  | { key: string; type: 'context'; refs: PartRef[] };
+export type PartGroup = { key: string; type: 'part'; ref: PartRef } | { key: string; type: 'context'; refs: PartRef[] };
 
 // ── TimelineRow 判别联合 ──────────────────────────────────────
 
@@ -111,14 +109,23 @@ export const TimelineRow = {
   TurnGap: (userMessageID: string): TurnGapRow => ({ _tag: 'TurnGap', userMessageID }),
   CommentStrip: (userMessageID: string): CommentStripRow => ({ _tag: 'CommentStrip', userMessageID }),
   UserMessage: (userMessageID: string, anchor: boolean): UserMessageRow => ({ _tag: 'UserMessage', userMessageID, anchor }),
-  TurnDivider: (userMessageID: string, label: 'compaction' | 'interrupted'): TurnDividerRow => ({ _tag: 'TurnDivider', userMessageID, label }),
-  AssistantPart: (userMessageID: string, group: PartGroup, previousAssistantPart: boolean): AssistantPartRow => ({ _tag: 'AssistantPart', userMessageID, group, previousAssistantPart }),
+  TurnDivider: (userMessageID: string, label: 'compaction' | 'interrupted'): TurnDividerRow => ({
+    _tag: 'TurnDivider',
+    userMessageID,
+    label
+  }),
+  AssistantPart: (userMessageID: string, group: PartGroup, previousAssistantPart: boolean): AssistantPartRow => ({
+    _tag: 'AssistantPart',
+    userMessageID,
+    group,
+    previousAssistantPart
+  }),
   Thinking: (userMessageID: string, reasoningHeading?: string): ThinkingRow => ({ _tag: 'Thinking', userMessageID, reasoningHeading }),
   Retry: (userMessageID: string): RetryRow => ({ _tag: 'Retry', userMessageID }),
   DiffSummary: (userMessageID: string, diffs: SummaryDiff[]): DiffSummaryRow => ({ _tag: 'DiffSummary', userMessageID, diffs }),
   Error: (userMessageID: string, text: string): ErrorRow => ({ _tag: 'Error', userMessageID, text }),
   Todo: (userMessageID: string, todos: Todo[]): TodoRow => ({ _tag: 'Todo', userMessageID, todos }),
-  FileChange: (userMessageID: string, changes: FileChange[]): FileChangeRow => ({ _tag: 'FileChange', userMessageID, changes }),
+  FileChange: (userMessageID: string, changes: FileChange[]): FileChangeRow => ({ _tag: 'FileChange', userMessageID, changes })
 };
 
 // ── key() — 生成稳定字符串 key（用于 React key prop 和 virtualizer getItemKey） ──

@@ -15,7 +15,7 @@ const SystemManagementPanel: React.FC = () => {
     { id: 'config', label: '系统配置', icon: <Settings size={16} /> },
     { id: 'userRole', label: '用户管理', icon: <Users size={16} /> },
     { id: 'permission', label: '权限管理', icon: <Shield size={16} /> },
-    { id: 'audit', label: '操作审计', icon: <ScrollText size={16} /> },
+    { id: 'audit', label: '操作审计', icon: <ScrollText size={16} /> }
   ];
 
   return (

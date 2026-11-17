@@ -1,8 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import {
-  ArrowLeft, Eye, CheckCircle, Clock, User, HardDrive,
-  RefreshCw, FileText, Code2, GitBranch,
-} from 'lucide-react';
+import { ArrowLeft, Eye, CheckCircle, Clock, User, HardDrive, RefreshCw, FileText, Code2, GitBranch } from 'lucide-react';
 import type { DSTaskInstance, DolphinSchedulerApi } from '../../../types/dolphinscheduler';
 import { TaskExecutionStatus } from '../../../types/dolphinscheduler';
 import { LogDiagnosisMenu } from '../diagnosis/LogDiagnosisMenu';
@@ -21,13 +18,20 @@ const TASK_STATUS_CONFIG: Record<number, { label: string; color: string; bgColor
   [TaskExecutionStatus.KILL]: { label: '已Kill', color: '#999999', bgColor: '#3c3c3c' },
   [TaskExecutionStatus.WAITTING_THREAD]: { label: '等待线程', color: '#75beff', bgColor: '#1e3a5f' },
   [TaskExecutionStatus.WAITTING_DEPEND]: { label: '等待依赖', color: '#75beff', bgColor: '#1e3a5f' },
-  [TaskExecutionStatus.DELAY_EXECUTION]: { label: '延迟执行', color: '#d1a855', bgColor: '#4d3a1e' },
+  [TaskExecutionStatus.DELAY_EXECUTION]: { label: '延迟执行', color: '#d1a855', bgColor: '#4d3a1e' }
 };
 
 function formatDateTime(dt: string | null | undefined): string {
   if (!dt) return '-';
   try {
-    return new Date(dt).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return new Date(dt).toLocaleString('zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
   } catch {
     return dt;
   }
@@ -48,7 +52,7 @@ const TaskInstanceDetailView: React.FC<TaskInstanceDetailViewProps> = ({
   onBack,
   onViewLog,
   onForceSuccess,
-  onViewWorkflowInstance,
+  onViewWorkflowInstance
 }) => {
   const [logContent, setLogContent] = useState<string>('');
   const [logLoading, setLogLoading] = useState(false);
@@ -59,7 +63,8 @@ const TaskInstanceDetailView: React.FC<TaskInstanceDetailViewProps> = ({
       setLogLoading(true);
       setLogContent('');
       console.log('[TaskInstanceDetail] Fetching log for task:', task.id, 'projectCode:', task.projectCode);
-      api.taskInstance.log(task.projectCode, task.id)
+      api.taskInstance
+        .log(task.projectCode, task.id)
         .then(res => {
           console.log('[TaskInstanceDetail] Log response:', res);
           if (res.code === 0) {
@@ -87,7 +92,9 @@ const TaskInstanceDetailView: React.FC<TaskInstanceDetailViewProps> = ({
   let taskParams: Record<string, unknown> = {};
   try {
     taskParams = task.taskParams ? JSON.parse(task.taskParams) : {};
-  } catch { /* ignore */ }
+  } catch {
+    /* ignore */
+  }
 
   return (
     <div className="ti-detail">
@@ -109,7 +116,9 @@ const TaskInstanceDetailView: React.FC<TaskInstanceDetailViewProps> = ({
           <button className="sm-btn sm-btn--ghost sm-btn--xs" onClick={() => onViewLog(task)}>
             <Eye size={12} /> 查看日志
           </button>
-          {(task.state === TaskExecutionStatus.FAILURE || task.state === TaskExecutionStatus.KILL || task.state === TaskExecutionStatus.NEED_FAULT_TOLERANCE) && (
+          {(task.state === TaskExecutionStatus.FAILURE ||
+            task.state === TaskExecutionStatus.KILL ||
+            task.state === TaskExecutionStatus.NEED_FAULT_TOLERANCE) && (
             <button className="sm-btn sm-btn--warning sm-btn--xs" onClick={() => onForceSuccess(task)}>
               <CheckCircle size={12} /> 强制成功
             </button>
@@ -118,10 +127,7 @@ const TaskInstanceDetailView: React.FC<TaskInstanceDetailViewProps> = ({
       </div>
 
       <div className="ti-detail__tabs">
-        <button
-          className={`ti-detail__tab ${activeTab === 'info' ? 'ti-detail__tab--active' : ''}`}
-          onClick={() => setActiveTab('info')}
-        >
+        <button className={`ti-detail__tab ${activeTab === 'info' ? 'ti-detail__tab--active' : ''}`} onClick={() => setActiveTab('info')}>
           <FileText size={14} /> 执行信息
         </button>
         <button
@@ -130,10 +136,7 @@ const TaskInstanceDetailView: React.FC<TaskInstanceDetailViewProps> = ({
         >
           <Code2 size={14} /> 任务参数
         </button>
-        <button
-          className={`ti-detail__tab ${activeTab === 'log' ? 'ti-detail__tab--active' : ''}`}
-          onClick={() => setActiveTab('log')}
-        >
+        <button className={`ti-detail__tab ${activeTab === 'log' ? 'ti-detail__tab--active' : ''}`} onClick={() => setActiveTab('log')}>
           <FileText size={14} /> 运行日志
         </button>
       </div>
@@ -145,27 +148,39 @@ const TaskInstanceDetailView: React.FC<TaskInstanceDetailViewProps> = ({
               <h4 className="ti-info__title">基本信息</h4>
               <div className="ti-info__grid">
                 <div className="ti-info__item">
-                  <span className="ti-info__label"><User size={12} /> 执行人</span>
+                  <span className="ti-info__label">
+                    <User size={12} /> 执行人
+                  </span>
                   <span className="ti-info__value">{task.executorName || '-'}</span>
                 </div>
                 <div className="ti-info__item">
-                  <span className="ti-info__label"><Clock size={12} /> 开始时间</span>
+                  <span className="ti-info__label">
+                    <Clock size={12} /> 开始时间
+                  </span>
                   <span className="ti-info__value">{formatDateTime(task.startTime)}</span>
                 </div>
                 <div className="ti-info__item">
-                  <span className="ti-info__label"><Clock size={12} /> 结束时间</span>
+                  <span className="ti-info__label">
+                    <Clock size={12} /> 结束时间
+                  </span>
                   <span className="ti-info__value">{formatDateTime(task.endTime)}</span>
                 </div>
                 <div className="ti-info__item">
-                  <span className="ti-info__label"><Clock size={12} /> 耗时</span>
+                  <span className="ti-info__label">
+                    <Clock size={12} /> 耗时
+                  </span>
                   <span className="ti-info__value">{task.duration || '-'}</span>
                 </div>
                 <div className="ti-info__item">
-                  <span className="ti-info__label"><RefreshCw size={12} /> 重试次数</span>
+                  <span className="ti-info__label">
+                    <RefreshCw size={12} /> 重试次数
+                  </span>
                   <span className="ti-info__value">{task.retryTimes}</span>
                 </div>
                 <div className="ti-info__item">
-                  <span className="ti-info__label"><HardDrive size={12} /> Host</span>
+                  <span className="ti-info__label">
+                    <HardDrive size={12} /> Host
+                  </span>
                   <span className="ti-info__value">{task.host || '-'}</span>
                 </div>
                 <div className="ti-info__item">
@@ -187,7 +202,12 @@ const TaskInstanceDetailView: React.FC<TaskInstanceDetailViewProps> = ({
                   <span className="ti-info__value">
                     {task.processInstanceName || '-'}
                     {onViewWorkflowInstance && (
-                      <button className="sm-btn sm-btn--ghost sm-btn--xs" style={{ marginLeft: 4, padding: '1px 6px' }} onClick={() => onViewWorkflowInstance(task.processInstanceId)} title="查看工作流实例">
+                      <button
+                        className="sm-btn sm-btn--ghost sm-btn--xs"
+                        style={{ marginLeft: 4, padding: '1px 6px' }}
+                        onClick={() => onViewWorkflowInstance(task.processInstanceId)}
+                        title="查看工作流实例"
+                      >
                         <GitBranch size={10} />
                       </button>
                     )}
@@ -236,9 +256,7 @@ const TaskInstanceDetailView: React.FC<TaskInstanceDetailViewProps> = ({
           <div className="ti-params">
             <div className="ti-params__section">
               <h4 className="ti-params__title">任务参数</h4>
-              <pre className="ti-params__code">
-                {JSON.stringify(taskParams, null, 2)}
-              </pre>
+              <pre className="ti-params__code">{JSON.stringify(taskParams, null, 2)}</pre>
             </div>
           </div>
         )}

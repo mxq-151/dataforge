@@ -34,91 +34,78 @@ export interface UseModelContextLimitOptions {
 }
 
 export function useModelContextLimit(options: UseModelContextLimitOptions): void {
-  const {
-    ready,
-    clientRef,
-    currentDirectory,
-    config,
-    activeLLMModel,
-    setContextLimit,
-    addLog,
-  } = options;
+  const { ready, clientRef, currentDirectory, config, activeLLMModel, setContextLimit, addLog } = options;
 
-  const fetchModelContextLimit = useCallback(async (
-    c: OpencodeClient,
-    modelID: string,
-    providerID: string,
-    dir: string | null,
-    isCancelled: () => boolean,
-  ) => {
-    const hardcodedLimit = getHardcodedContextLimit(modelID);
+  const fetchModelContextLimit = useCallback(
+    async (c: OpencodeClient, modelID: string, providerID: string, dir: string | null, isCancelled: () => boolean) => {
+      const hardcodedLimit = getHardcodedContextLimit(modelID);
 
-    /** 查一次 API，返回 limit.context（查不到返回 null） */
-    const queryApiLimit = async (): Promise<{ limit: number | null; reason: string }> => {
-      try {
-        const result = await c.v2.model.list(
-          dir ? { location: { directory: dir } } : undefined
-        );
-        const models = (result.data as any)?.data ?? result.data;
-        if (!Array.isArray(models)) {
-          return { limit: null, reason: '返回体不是模型数组' };
+      /** 查一次 API，返回 limit.context（查不到返回 null） */
+      const queryApiLimit = async (): Promise<{ limit: number | null; reason: string }> => {
+        try {
+          const result = await c.v2.model.list(dir ? { location: { directory: dir } } : undefined);
+          const models = (result.data as any)?.data ?? result.data;
+          if (!Array.isArray(models)) {
+            return { limit: null, reason: '返回体不是模型数组' };
+          }
+          const matched =
+            models.find((m: any) => m.id === modelID && m.providerID === providerID) ?? models.find((m: any) => m.id === modelID);
+          const ctx = matched?.limit?.context;
+          if (typeof ctx === 'number' && ctx > 0) {
+            return { limit: ctx, reason: 'ok' };
+          }
+          return { limit: null, reason: `模型表中无 ${modelID}（共 ${models.length} 条）` };
+        } catch (err) {
+          return { limit: null, reason: err instanceof Error ? err.message : String(err) };
         }
-        const matched = models.find((m: any) => m.id === modelID && m.providerID === providerID)
-          ?? models.find((m: any) => m.id === modelID);
-        const ctx = matched?.limit?.context;
-        if (typeof ctx === 'number' && ctx > 0) {
-          return { limit: ctx, reason: 'ok' };
+      };
+
+      // 冷实例返回空列表是「会自愈」的，重试间隔按 0 / 800 / 1600 / 3200ms 递增
+      const RETRY_DELAYS_MS = [0, 800, 1600, 3200];
+      let lastReason = '';
+
+      for (let attempt = 0; attempt < RETRY_DELAYS_MS.length; attempt++) {
+        if (attempt > 0) {
+          await new Promise(r => setTimeout(r, RETRY_DELAYS_MS[attempt]));
         }
-        return { limit: null, reason: `模型表中无 ${modelID}（共 ${models.length} 条）` };
-      } catch (err) {
-        return { limit: null, reason: err instanceof Error ? err.message : String(err) };
-      }
-    };
+        if (isCancelled()) return;
 
-    // 冷实例返回空列表是「会自愈」的，重试间隔按 0 / 800 / 1600 / 3200ms 递增
-    const RETRY_DELAYS_MS = [0, 800, 1600, 3200];
-    let lastReason = '';
+        const { limit, reason } = await queryApiLimit();
+        if (isCancelled()) return;
 
-    for (let attempt = 0; attempt < RETRY_DELAYS_MS.length; attempt++) {
-      if (attempt > 0) {
-        await new Promise(r => setTimeout(r, RETRY_DELAYS_MS[attempt]));
-      }
-      if (isCancelled()) return;
+        if (limit != null) {
+          const finalLimit = resolveContextLimit(limit, modelID);
+          setContextLimit(finalLimit);
+          addLog({
+            source: 'agent',
+            text: `模型 ${providerID}/${modelID} contextLimit=${finalLimit}（API=${limit}, 硬编码=${hardcodedLimit}, 第 ${attempt + 1} 次查询）`,
+            timestamp: new Date(),
+            level: 'info'
+          });
+          return;
+        }
 
-      const { limit, reason } = await queryApiLimit();
-      if (isCancelled()) return;
-
-      if (limit != null) {
-        const finalLimit = resolveContextLimit(limit, modelID);
-        setContextLimit(finalLimit);
+        lastReason = reason;
         addLog({
           source: 'agent',
-          text: `模型 ${providerID}/${modelID} contextLimit=${finalLimit}（API=${limit}, 硬编码=${hardcodedLimit}, 第 ${attempt + 1} 次查询）`,
+          text: `第 ${attempt + 1}/${RETRY_DELAYS_MS.length} 次查询模型 ${providerID}/${modelID} 的 limit 未命中：${reason}`,
           timestamp: new Date(),
-          level: 'info',
+          level: 'warn'
         });
-        return;
       }
 
-      lastReason = reason;
+      // 重试耗尽 → 硬编码兜底（此处才是真正需要警惕的路径：说明 API 一直不可用）
+      if (isCancelled()) return;
+      setContextLimit(hardcodedLimit);
       addLog({
         source: 'agent',
-        text: `第 ${attempt + 1}/${RETRY_DELAYS_MS.length} 次查询模型 ${providerID}/${modelID} 的 limit 未命中：${reason}`,
+        text: `未从 API 获得模型 ${providerID}/${modelID} 的 limit（${lastReason}），使用硬编码 fallback (${hardcodedLimit})`,
         timestamp: new Date(),
-        level: 'warn',
+        level: 'warn'
       });
-    }
-
-    // 重试耗尽 → 硬编码兜底（此处才是真正需要警惕的路径：说明 API 一直不可用）
-    if (isCancelled()) return;
-    setContextLimit(hardcodedLimit);
-    addLog({
-      source: 'agent',
-      text: `未从 API 获得模型 ${providerID}/${modelID} 的 limit（${lastReason}），使用硬编码 fallback (${hardcodedLimit})`,
-      timestamp: new Date(),
-      level: 'warn',
-    });
-  }, [setContextLimit, addLog]);
+    },
+    [setContextLimit, addLog]
+  );
 
   // 当客户端连接、目录变化或模型切换时，获取真实的 contextLimit。
   // 用自增序号做「最后一次调用生效」的保护：模型/目录连续切换时，先发起的那次

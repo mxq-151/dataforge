@@ -43,16 +43,8 @@ function normalizeSegment(part: string | null | undefined): string {
  * @param parts.workflow 提交到调度系统的最终工作流名称（**含环境后缀**，如 `olist_code_ods_test`）
  * @param parts.task     任务节点名称
  */
-export function buildTaskAppName(parts: {
-  project?: string | null;
-  workflow?: string | null;
-  task?: string | null;
-}): string {
-  return [
-    normalizeSegment(parts.project),
-    normalizeSegment(parts.workflow),
-    normalizeSegment(parts.task),
-  ].filter(Boolean).join('.');
+export function buildTaskAppName(parts: { project?: string | null; workflow?: string | null; task?: string | null }): string {
+  return [normalizeSegment(parts.project), normalizeSegment(parts.workflow), normalizeSegment(parts.task)].filter(Boolean).join('.');
 }
 
 /**
@@ -63,7 +55,7 @@ export function buildTaskAppName(parts: {
  */
 export function applyAppNameToNode(
   node: DSWorkflowTaskNode,
-  parts: { project?: string | null; workflow?: string | null; task?: string | null },
+  parts: { project?: string | null; workflow?: string | null; task?: string | null }
 ): DSWorkflowTaskNode {
   if (!taskTypeHasAppName(node.taskType)) return node;
 
@@ -88,7 +80,7 @@ export function applyAppNameToNode(
  */
 export function applyAppNameToNodes(
   nodes: DSWorkflowTaskNode[],
-  parts: { project?: string | null; workflow?: string | null },
+  parts: { project?: string | null; workflow?: string | null }
 ): DSWorkflowTaskNode[] {
   let changed = false;
   const next = nodes.map(node => {

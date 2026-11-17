@@ -18,45 +18,44 @@ import { requestLineageJump } from './dataforge/lineage-jump';
  */
 @injectable()
 export class IndicatorManagementWidget extends ReactWidget {
+  static readonly ID = 'dataforge.widget.indicators.view';
 
-    static readonly ID = 'dataforge.widget.indicators.view';
+  constructor(@inject(DataforgeService) private readonly dataforge: DataforgeService) {
+    super();
+    this.id = IndicatorManagementWidget.ID;
+    this.title.label = '指标管理';
+    this.title.caption = '指标管理';
+    this.title.iconClass = codicon('graph');
+    this.title.closable = false;
+    this.addClass('df-widget');
+    this.addClass('df-widget--indicators');
+  }
 
-    constructor(@inject(DataforgeService) private readonly dataforge: DataforgeService) {
-        super();
-        this.id = IndicatorManagementWidget.ID;
-        this.title.label = '指标管理';
-        this.title.caption = '指标管理';
-        this.title.iconClass = codicon('graph');
-        this.title.closable = false;
-        this.addClass('df-widget');
-        this.addClass('df-widget--indicators');
-    }
+  @postConstruct()
+  protected init(): void {
+    this.update();
+  }
 
-    @postConstruct()
-    protected init(): void {
-        this.update();
-    }
+  protected onAfterAttach(msg: Message): void {
+    super.onAfterAttach(msg);
+    trace('widget.attach', { widgetId: this.id });
+  }
 
-    protected onAfterAttach(msg: Message): void {
-        super.onAfterAttach(msg);
-        trace('widget.attach', { widgetId: this.id });
-    }
+  protected onBeforeDetach(msg: Message): void {
+    trace('widget.detach', { widgetId: this.id });
+    super.onBeforeDetach(msg);
+  }
 
-    protected onBeforeDetach(msg: Message): void {
-        trace('widget.detach', { widgetId: this.id });
-        super.onBeforeDetach(msg);
-    }
-
-    protected render(): React.ReactNode {
-        return (
-            <DataforgeModuleHost>
-                <IndicatorManagementPanel
-                    onNavigateToLineage={target => {
-                        requestLineageJump({ namespace: target.namespace, datasetName: target.datasetName });
-                        void this.dataforge.openModuleInMain(DataLineageWidget.ID);
-                    }}
-                />
-            </DataforgeModuleHost>
-        );
-    }
+  protected render(): React.ReactNode {
+    return (
+      <DataforgeModuleHost>
+        <IndicatorManagementPanel
+          onNavigateToLineage={target => {
+            requestLineageJump({ namespace: target.namespace, datasetName: target.datasetName });
+            void this.dataforge.openModuleInMain(DataLineageWidget.ID);
+          }}
+        />
+      </DataforgeModuleHost>
+    );
+  }
 }

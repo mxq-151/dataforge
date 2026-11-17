@@ -13,13 +13,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { DSTaskInstance } from '../../../types/dolphinscheduler';
-import {
-  countLogLines,
-  DIAGNOSIS_MODE_LABEL,
-  resolveLogMenuState,
-  type ApplicationIdSource,
-  type DiagnosisMode,
-} from './taskDiagnosis';
+import { countLogLines, DIAGNOSIS_MODE_LABEL, resolveLogMenuState, type ApplicationIdSource, type DiagnosisMode } from './taskDiagnosis';
 import { useDiagnosisLauncher } from './DiagnosisProvider';
 import './diagnosis.css';
 
@@ -69,90 +63,92 @@ export function LogDiagnosisMenu({ task, log, loading, className, children }: Lo
     };
   }, [menu]);
 
-  const handleContextMenu = useCallback((e: React.MouseEvent) => {
-    // 没有 launcher（不在 DiagnosisProvider 内）时不接管右键
-    if (!launcher) return;
-    const state = resolveLogMenuState({
-      taskInstanceId: task?.id,
-      loading,
-      log,
-      appIds: task?.appIds,
-    });
-    if (!state.show) return;
+  const handleContextMenu = useCallback(
+    (e: React.MouseEvent) => {
+      // 没有 launcher（不在 DiagnosisProvider 内）时不接管右键
+      if (!launcher) return;
+      const state = resolveLogMenuState({
+        taskInstanceId: task?.id,
+        loading,
+        log,
+        appIds: task?.appIds
+      });
+      if (!state.show) return;
 
-    e.preventDefault();
-    e.stopPropagation();
+      e.preventDefault();
+      e.stopPropagation();
 
-    // 视口边缘收敛，避免菜单被裁掉
-    const x = Math.max(4, Math.min(e.clientX, window.innerWidth - MENU_WIDTH - 4));
-    const y = Math.max(4, Math.min(e.clientY, window.innerHeight - MENU_HEIGHT - 4));
+      // 视口边缘收敛，避免菜单被裁掉
+      const x = Math.max(4, Math.min(e.clientX, window.innerWidth - MENU_WIDTH - 4));
+      const y = Math.max(4, Math.min(e.clientY, window.innerHeight - MENU_HEIGHT - 4));
 
-    setMenu({
-      x,
-      y,
-      applicationId: state.applicationId,
-      applicationIdSource: state.applicationIdSource,
-      note: state.note,
-      disabledReason: launcher.available
-        ? state.disabledReason
-        : 'AI 服务配置未就绪，无法发起诊断',
-    });
-  }, [launcher, task, loading, log]);
+      setMenu({
+        x,
+        y,
+        applicationId: state.applicationId,
+        applicationIdSource: state.applicationIdSource,
+        note: state.note,
+        disabledReason: launcher.available ? state.disabledReason : 'AI 服务配置未就绪，无法发起诊断'
+      });
+    },
+    [launcher, task, loading, log]
+  );
 
-  const choose = useCallback((mode: DiagnosisMode) => {
-    if (!launcher || menu?.disabledReason) return;
-    if (!task) return;
-    launcher.open({
-      task,
-      mode,
-      applicationId: menu?.applicationId,
-      applicationIdSource: menu?.applicationIdSource,
-      logLineCount: countLogLines(log),
-    });
-    setMenu(null);
-  }, [launcher, menu, task, log]);
+  const choose = useCallback(
+    (mode: DiagnosisMode) => {
+      if (!launcher || menu?.disabledReason) return;
+      if (!task) return;
+      launcher.open({
+        task,
+        mode,
+        applicationId: menu?.applicationId,
+        applicationIdSource: menu?.applicationIdSource,
+        logLineCount: countLogLines(log)
+      });
+      setMenu(null);
+    },
+    [launcher, menu, task, log]
+  );
 
   return (
-    <div
-      className={`log-diagnosis-surface${className ? ` ${className}` : ''}`}
-      onContextMenu={handleContextMenu}
-    >
+    <div className={`log-diagnosis-surface${className ? ` ${className}` : ''}`} onContextMenu={handleContextMenu}>
       {children}
-      {menu && createPortal(
-        <div
-          ref={menuRef}
-          className="log-diagnosis-menu"
-          style={{ left: menu.x, top: menu.y }}
-          role="menu"
-          data-testid="log-diagnosis-menu"
-          onContextMenu={e => e.preventDefault()}
-        >
-          {(Object.keys(DIAGNOSIS_MODE_LABEL) as DiagnosisMode[]).map(mode => (
-            <button
-              key={mode}
-              type="button"
-              role="menuitem"
-              className="log-diagnosis-menu__item"
-              data-testid={`log-diagnosis-${mode}`}
-              disabled={Boolean(menu.disabledReason)}
-              title={menu.disabledReason}
-              onClick={() => choose(mode)}
-            >
-              {DIAGNOSIS_MODE_LABEL[mode]}
-            </button>
-          ))}
-          {menu.disabledReason ? (
-            <div className="log-diagnosis-menu__hint" role="note">
-              {menu.disabledReason}
-            </div>
-          ) : menu.note ? (
-            <div className="log-diagnosis-menu__hint" role="note">
-              {menu.note}
-            </div>
-          ) : null}
-        </div>,
-        document.body,
-      )}
+      {menu &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="log-diagnosis-menu"
+            style={{ left: menu.x, top: menu.y }}
+            role="menu"
+            data-testid="log-diagnosis-menu"
+            onContextMenu={e => e.preventDefault()}
+          >
+            {(Object.keys(DIAGNOSIS_MODE_LABEL) as DiagnosisMode[]).map(mode => (
+              <button
+                key={mode}
+                type="button"
+                role="menuitem"
+                className="log-diagnosis-menu__item"
+                data-testid={`log-diagnosis-${mode}`}
+                disabled={Boolean(menu.disabledReason)}
+                title={menu.disabledReason}
+                onClick={() => choose(mode)}
+              >
+                {DIAGNOSIS_MODE_LABEL[mode]}
+              </button>
+            ))}
+            {menu.disabledReason ? (
+              <div className="log-diagnosis-menu__hint" role="note">
+                {menu.disabledReason}
+              </div>
+            ) : menu.note ? (
+              <div className="log-diagnosis-menu__hint" role="note">
+                {menu.note}
+              </div>
+            ) : null}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

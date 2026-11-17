@@ -17,20 +17,13 @@ const ASSET_BASE_URL = './';
 
 /** 任务类型 → 图标文件名（不含扩展名）。FLINK_STREAM 与 SUB_PROCESS 有特殊映射。 */
 export function getTaskTypeIconName(taskType: DSTaskType): string {
-  const type =
-    taskType === 'FLINK_STREAM'
-      ? 'FLINK'
-      : taskType === 'SUB_PROCESS'
-        ? 'SUB_WORKFLOW'
-        : taskType;
+  const type = taskType === 'FLINK_STREAM' ? 'FLINK' : taskType === 'SUB_PROCESS' ? 'SUB_WORKFLOW' : taskType;
   return type.toLowerCase();
 }
 
 /** 生成任务类型图标的 URL（可指定 hover 态）。 */
 export function getTaskTypeIcon(taskType: DSTaskType, hover = false): string {
-  return `${ASSET_BASE_URL}images/task-icons/${getTaskTypeIconName(
-    taskType
-  )}${hover ? '_hover' : ''}.png`;
+  return `${ASSET_BASE_URL}images/task-icons/${getTaskTypeIconName(taskType)}${hover ? '_hover' : ''}.png`;
 }
 
 /** 超长文本截断（dolphinscheduler utils.truncateText 的简化实现）。 */
@@ -48,11 +41,7 @@ export interface Coordinate {
 /**
  * 构建边元数据
  */
-export function buildEdge(
-  sourceId: string,
-  targetId: string,
-  label = ''
-): Edge.Metadata {
+export function buildEdge(sourceId: string, targetId: string, label = ''): Edge.Metadata {
   return {
     shape: X6_EDGE_NAME,
     source: {
@@ -68,10 +57,7 @@ export function buildEdge(
 /**
  * 构建节点元数据。x6 node 的 data 中保存完整 task，便于保存时回写。
  */
-export function buildNode(
-  task: DSWorkflowTaskNode,
-  coordinate: Coordinate = { x: 100, y: 100 }
-): Node.Metadata {
+export function buildNode(task: DSWorkflowTaskNode, coordinate: Coordinate = { x: 100, y: 100 }): Node.Metadata {
   const id = String(task.code);
   const name = task.name || id;
   return {
@@ -101,12 +87,10 @@ export function buildNode(
  * 由 DS 节点/边数组构建 graph JSON（供 graph.fromJSON 使用）
  */
 export function buildGraph(nodes: DSWorkflowTaskNode[], edges: DSWorkflowEdge[]) {
-  const nodeMetas: Node.Metadata[] = nodes.map((node) =>
-    buildNode(node, { x: node.x, y: node.y })
-  );
+  const nodeMetas: Node.Metadata[] = nodes.map(node => buildNode(node, { x: node.x, y: node.y }));
   const edgeMetas: Edge.Metadata[] = edges
-    .filter((edge) => edge.sourceCode !== 0)
-    .map((edge) => buildEdge(String(edge.sourceCode), String(edge.targetCode)));
+    .filter(edge => edge.sourceCode !== 0)
+    .map(edge => buildEdge(String(edge.sourceCode), String(edge.targetCode)));
   return {
     nodes: nodeMetas,
     edges: edgeMetas
@@ -118,7 +102,7 @@ export function buildGraph(nodes: DSWorkflowTaskNode[], edges: DSWorkflowEdge[])
  * 节点的 x/y 使用 x6 中的当前位置。
  */
 export function extractNodes(nodes: Node[]): DSWorkflowTaskNode[] {
-  return nodes.map((node) => {
+  return nodes.map(node => {
     const data = node.getData() as { task: DSWorkflowTaskNode } | undefined;
     const task: DSWorkflowTaskNode = data?.task
       ? { ...data.task }
@@ -167,7 +151,7 @@ export function extractEdges(edges: Edge[]): DSWorkflowEdge[] {
 export function replaceGraphEdges(graph: Graph, edges: DSWorkflowEdge[]): void {
   // 只删边：显式取当前边集合（拷贝一份，避免边删除过程中遍历被改动的数组）
   graph.removeCells(graph.getEdges().slice());
-  edges.forEach((edge) => {
+  edges.forEach(edge => {
     graph.addEdge(buildEdge(String(edge.sourceCode), String(edge.targetCode)));
   });
 }

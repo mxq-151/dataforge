@@ -94,10 +94,20 @@ export interface WorkspaceStrategy {
 export function createFixedDirectoryStrategy(moduleId: string): WorkspaceStrategy {
   return {
     moduleId,
-    prepareNewSessionDirectory: async () => { /* 固定目录：无需处理 */ },
-    ensureSessionDirectory: async () => { /* 固定目录：无需处理 */ },
-    onNewSession: async () => { /* 固定目录：仅由运行时清空会话态 */ },
-    onSessionCreated: () => { /* 固定目录：无需关联 */ },
-    onSessionDeleted: () => { /* 固定目录：无目录可清理 */ },
+    prepareNewSessionDirectory: async () => {
+      /* 固定目录：无需处理 */
+    },
+    ensureSessionDirectory: async () => {
+      /* 固定目录：无需处理 */
+    },
+    onNewSession: async () => {
+      /* 固定目录：仅由运行时清空会话态 */
+    },
+    onSessionCreated: () => {
+      /* 固定目录：无需关联 */
+    },
+    onSessionDeleted: () => {
+      /* 固定目录：无目录可清理 */
+    }
   };
 }

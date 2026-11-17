@@ -19,38 +19,37 @@ import { conf as sqlConf, language as sqlLang } from 'monaco-editor/esm/vs/basic
 import { conf as pyConf, language as pyLang } from 'monaco-editor/esm/vs/basic-languages/python/python';
 
 interface BasicLanguage {
-    id: string;
-    extensions: string[];
-    aliases?: string[];
-    conf: unknown;
-    language: unknown;
+  id: string;
+  extensions: string[];
+  aliases?: string[];
+  conf: unknown;
+  language: unknown;
 }
 
 const BASIC_LANGUAGES: BasicLanguage[] = [
-    { id: 'xml', extensions: ['.xml', '.xsd', '.xsl', '.xslt', '.svg'], aliases: ['XML'], conf: xmlConf, language: xmlLang },
-    { id: 'javascript', extensions: ['.js', '.mjs', '.cjs'], aliases: ['JavaScript', 'js'], conf: jsConf, language: jsLang },
-    { id: 'html', extensions: ['.html', '.htm'], aliases: ['HTML'], conf: htmlConf, language: htmlLang },
-    { id: 'sql', extensions: ['.sql'], aliases: ['SQL'], conf: sqlConf, language: sqlLang },
-    { id: 'python', extensions: ['.py'], aliases: ['Python', 'py'], conf: pyConf, language: pyLang }
+  { id: 'xml', extensions: ['.xml', '.xsd', '.xsl', '.xslt', '.svg'], aliases: ['XML'], conf: xmlConf, language: xmlLang },
+  { id: 'javascript', extensions: ['.js', '.mjs', '.cjs'], aliases: ['JavaScript', 'js'], conf: jsConf, language: jsLang },
+  { id: 'html', extensions: ['.html', '.htm'], aliases: ['HTML'], conf: htmlConf, language: htmlLang },
+  { id: 'sql', extensions: ['.sql'], aliases: ['SQL'], conf: sqlConf, language: sqlLang },
+  { id: 'python', extensions: ['.py'], aliases: ['Python', 'py'], conf: pyConf, language: pyLang }
 ];
 
 @injectable()
 export class BasicLanguagesContribution implements FrontendApplicationContribution {
-
-    onStart(): void {
-        const registered = new Set(monaco.languages.getLanguages().map(language => language.id));
-        for (const entry of BASIC_LANGUAGES) {
-            if (registered.has(entry.id)) {
-                // 插件已提供该语言（含 tokenizer），不要覆盖
-                continue;
-            }
-            monaco.languages.register({
-                id: entry.id,
-                extensions: entry.extensions,
-                aliases: entry.aliases
-            });
-            monaco.languages.setLanguageConfiguration(entry.id, entry.conf as monaco.languages.LanguageConfiguration);
-            monaco.languages.setMonarchTokensProvider(entry.id, entry.language as monaco.languages.IMonarchLanguage);
-        }
+  onStart(): void {
+    const registered = new Set(monaco.languages.getLanguages().map(language => language.id));
+    for (const entry of BASIC_LANGUAGES) {
+      if (registered.has(entry.id)) {
+        // 插件已提供该语言（含 tokenizer），不要覆盖
+        continue;
+      }
+      monaco.languages.register({
+        id: entry.id,
+        extensions: entry.extensions,
+        aliases: entry.aliases
+      });
+      monaco.languages.setLanguageConfiguration(entry.id, entry.conf as monaco.languages.LanguageConfiguration);
+      monaco.languages.setMonarchTokensProvider(entry.id, entry.language as monaco.languages.IMonarchLanguage);
     }
+  }
 }

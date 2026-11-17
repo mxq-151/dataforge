@@ -43,32 +43,41 @@ const QuestionDock: React.FC<QuestionDockProps> = ({ modal, onSubmit, onReject }
   const isLast = tab >= total - 1;
 
   // 当一个 question 选中/取消选项
-  const toggleOption = useCallback((label: string) => {
-    setAnswers(prev => {
-      const next = [...prev];
-      const cur = next[tab] ?? [];
-      if (multi) {
-        next[tab] = cur.includes(label) ? cur.filter(l => l !== label) : [...cur, label];
-      } else {
-        next[tab] = cur.includes(label) ? [] : [label];
-      }
-      return next;
-    });
-  }, [tab, multi]);
+  const toggleOption = useCallback(
+    (label: string) => {
+      setAnswers(prev => {
+        const next = [...prev];
+        const cur = next[tab] ?? [];
+        if (multi) {
+          next[tab] = cur.includes(label) ? cur.filter(l => l !== label) : [...cur, label];
+        } else {
+          next[tab] = cur.includes(label) ? [] : [label];
+        }
+        return next;
+      });
+    },
+    [tab, multi]
+  );
 
   // 判断选项是否选中
-  const isPicked = useCallback((label: string) => {
-    return (answers[tab] ?? []).includes(label);
-  }, [answers, tab]);
+  const isPicked = useCallback(
+    (label: string) => {
+      return (answers[tab] ?? []).includes(label);
+    },
+    [answers, tab]
+  );
 
   // 自定义答案文本变化
-  const handleCustomChange = useCallback((value: string) => {
-    setCustomText(prev => {
-      const next = [...prev];
-      next[tab] = value;
-      return next;
-    });
-  }, [tab]);
+  const handleCustomChange = useCallback(
+    (value: string) => {
+      setCustomText(prev => {
+        const next = [...prev];
+        next[tab] = value;
+        return next;
+      });
+    },
+    [tab]
+  );
 
   // 收集最终答案：每个 question 的选中项 + "其他"自定义文本
   const collectAnswers = useCallback((): string[][] => {
@@ -114,19 +123,22 @@ const QuestionDock: React.FC<QuestionDockProps> = ({ modal, onSubmit, onReject }
   }, []);
 
   // 键盘快捷键
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      handleReject();
-      return;
-    }
-    const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
-    if (mod && e.key === 'Enter') {
-      if (e.repeat) return;
-      e.preventDefault();
-      handleNext();
-    }
-  }, [handleReject, handleNext]);
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleReject();
+        return;
+      }
+      const mod = (e.metaKey || e.ctrlKey) && !e.altKey;
+      if (mod && e.key === 'Enter') {
+        if (e.repeat) return;
+        e.preventDefault();
+        handleNext();
+      }
+    },
+    [handleReject, handleNext]
+  );
 
   // 当 modal 变化（新提问请求）时重置状态
   useEffect(() => {
@@ -166,14 +178,14 @@ const QuestionDock: React.FC<QuestionDockProps> = ({ modal, onSubmit, onReject }
               aria-checked={isPicked(opt.label)}
               onClick={() => toggleOption(opt.label)}
             >
-              <span className={`ai-panel__question-option-mark ${multi ? 'ai-panel__question-option-mark--checkbox' : 'ai-panel__question-option-mark--radio'}`}>
+              <span
+                className={`ai-panel__question-option-mark ${multi ? 'ai-panel__question-option-mark--checkbox' : 'ai-panel__question-option-mark--radio'}`}
+              >
                 {isPicked(opt.label) && (multi ? '✓' : '●')}
               </span>
               <span className="ai-panel__question-option-main">
                 <span className="ai-panel__question-option-label">{opt.label}</span>
-                {opt.description && (
-                  <span className="ai-panel__question-option-desc">{opt.description}</span>
-                )}
+                {opt.description && <span className="ai-panel__question-option-desc">{opt.description}</span>}
               </span>
             </button>
           ))}
@@ -186,7 +198,9 @@ const QuestionDock: React.FC<QuestionDockProps> = ({ modal, onSubmit, onReject }
             aria-checked={isPicked(OTHER_MARKER)}
             onClick={() => toggleOption(OTHER_MARKER)}
           >
-            <span className={`ai-panel__question-option-mark ${multi ? 'ai-panel__question-option-mark--checkbox' : 'ai-panel__question-option-mark--radio'}`}>
+            <span
+              className={`ai-panel__question-option-mark ${multi ? 'ai-panel__question-option-mark--checkbox' : 'ai-panel__question-option-mark--radio'}`}
+            >
               {isPicked(OTHER_MARKER) && (multi ? '✓' : '●')}
             </span>
             <span className="ai-panel__question-option-main">

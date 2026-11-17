@@ -15,11 +15,7 @@ import type { Todo } from '../../types/opencode-backend';
 export type TodoDockState = 'hide' | 'open' | 'done';
 
 /** 状态机纯函数 */
-export function todoState(input: {
-  count: number;
-  done: boolean;
-  live: boolean;
-}): TodoDockState {
+export function todoState(input: { count: number; done: boolean; live: boolean }): TodoDockState {
   if (input.count === 0) return 'hide';
   if (!input.done) return 'open';
   return 'done';
@@ -59,12 +55,7 @@ function loadCollapsedMap(): Record<string, boolean> {
   }
 }
 
-export function useTodoDockState({
-  todos,
-  live,
-  sessionID,
-  closeMs: _closeMs,
-}: UseTodoDockStateOptions): UseTodoDockStateResult {
+export function useTodoDockState({ todos, live, sessionID, closeMs: _closeMs }: UseTodoDockStateOptions): UseTodoDockStateResult {
   const [dock, setDock] = useState(false);
   const timerRef = useRef<number | undefined>(undefined);
   const prevSessionRef = useRef<string | undefined>(sessionID);
@@ -73,7 +64,7 @@ export function useTodoDockState({
   const [collapsedMap, setCollapsedMap] = useState<Record<string, boolean>>(loadCollapsedMap);
   const collapsed = collapsedMap[sessionID ?? ''] ?? true;
   const toggle = useCallback(() => {
-    setCollapsedMap((prev) => {
+    setCollapsedMap(prev => {
       const key = sessionID ?? '';
       const next = { ...prev, [key]: !prev[key] };
       try {
@@ -87,8 +78,7 @@ export function useTodoDockState({
 
   // 计算状态机输入
   const count = todos.length;
-  const done =
-    count > 0 && todos.every((t) => t.status === 'completed' || t.status === 'cancelled');
+  const done = count > 0 && todos.every(t => t.status === 'completed' || t.status === 'cancelled');
   const state = todoState({ count, done, live });
 
   useEffect(() => {

@@ -28,7 +28,7 @@ const PermissionDock: React.FC<PermissionDockProps> = ({ modal, onRespond }) => 
     bash: '请求执行 Shell 命令',
     apply_patch: '请求应用补丁',
     webfetch: '请求访问网页',
-    websearch: '请求搜索网页',
+    websearch: '请求搜索网页'
   };
   const description = toolDescriptions[modal.permission || ''] || modal.reason || '';
 
@@ -46,17 +46,15 @@ const PermissionDock: React.FC<PermissionDockProps> = ({ modal, onRespond }) => 
           <Wrench size={14} />
           <span>{toolName}</span>
         </div>
-        {description && (
-          <div className="ai-panel__dock-description">
-            {description}
-          </div>
-        )}
+        {description && <div className="ai-panel__dock-description">{description}</div>}
         {patterns.length > 0 && (
           <div className="ai-panel__dock-patterns">
             <div className="ai-panel__dock-patterns-label">涉及文件：</div>
             <div className="ai-panel__dock-patterns-list">
               {patterns.map((pattern, idx) => (
-                <code key={idx} className="ai-panel__dock-pattern">{pattern}</code>
+                <code key={idx} className="ai-panel__dock-pattern">
+                  {pattern}
+                </code>
               ))}
             </div>
           </div>
@@ -68,22 +66,13 @@ const PermissionDock: React.FC<PermissionDockProps> = ({ modal, onRespond }) => 
         )}
       </div>
       <div className="ai-panel__dock-footer ai-panel__dock-footer--permission">
-        <button
-          className="ai-panel__dock-btn ai-panel__dock-btn--deny"
-          onClick={() => onRespond(modal.request_id, 'reject')}
-        >
+        <button className="ai-panel__dock-btn ai-panel__dock-btn--deny" onClick={() => onRespond(modal.request_id, 'reject')}>
           拒绝
         </button>
-        <button
-          className="ai-panel__dock-btn ai-panel__dock-btn--always"
-          onClick={() => onRespond(modal.request_id, 'always')}
-        >
+        <button className="ai-panel__dock-btn ai-panel__dock-btn--always" onClick={() => onRespond(modal.request_id, 'always')}>
           始终允许
         </button>
-        <button
-          className="ai-panel__dock-btn ai-panel__dock-btn--allow"
-          onClick={() => onRespond(modal.request_id, 'once')}
-        >
+        <button className="ai-panel__dock-btn ai-panel__dock-btn--allow" onClick={() => onRespond(modal.request_id, 'once')}>
           仅本次允许
         </button>
       </div>

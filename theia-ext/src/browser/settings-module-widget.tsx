@@ -10,40 +10,39 @@ import { DataforgeModuleHost } from './dataforge-module-host';
 /** 设置模块在 Theia 中的宿主。 */
 @injectable()
 export class SettingsModuleWidget extends ReactWidget {
+  static readonly ID = 'dataforge.widget.settings.view';
 
-    static readonly ID = 'dataforge.widget.settings.view';
+  constructor() {
+    super();
+    this.id = SettingsModuleWidget.ID;
+    this.title.label = '设置';
+    this.title.caption = '设置';
+    this.title.iconClass = codicon('settings-gear');
+    this.title.closable = false;
+    this.addClass('df-widget');
+    this.addClass('df-widget--settings');
+  }
 
-    constructor() {
-        super();
-        this.id = SettingsModuleWidget.ID;
-        this.title.label = '设置';
-        this.title.caption = '设置';
-        this.title.iconClass = codicon('settings-gear');
-        this.title.closable = false;
-        this.addClass('df-widget');
-        this.addClass('df-widget--settings');
-    }
+  @postConstruct()
+  protected init(): void {
+    this.update();
+  }
 
-    @postConstruct()
-    protected init(): void {
-        this.update();
-    }
+  protected onAfterAttach(msg: Message): void {
+    super.onAfterAttach(msg);
+    trace('widget.attach', { widgetId: this.id });
+  }
 
-    protected onAfterAttach(msg: Message): void {
-        super.onAfterAttach(msg);
-        trace('widget.attach', { widgetId: this.id });
-    }
+  protected onBeforeDetach(msg: Message): void {
+    trace('widget.detach', { widgetId: this.id });
+    super.onBeforeDetach(msg);
+  }
 
-    protected onBeforeDetach(msg: Message): void {
-        trace('widget.detach', { widgetId: this.id });
-        super.onBeforeDetach(msg);
-    }
-
-    protected render(): React.ReactNode {
-        return (
-            <DataforgeModuleHost>
-                <SettingsViewHost />
-            </DataforgeModuleHost>
-        );
-    }
+  protected render(): React.ReactNode {
+    return (
+      <DataforgeModuleHost>
+        <SettingsViewHost />
+      </DataforgeModuleHost>
+    );
+  }
 }

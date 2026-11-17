@@ -10,12 +10,7 @@ import { Send, StopCircle } from 'lucide-react';
 import AutoCompleteDropdown from './AutoCompleteDropdown';
 import LLMSelector from './LLMSelector';
 import useAutoCompleteData, { AutoCompleteItem } from '../../hooks/opencode/useAutoCompleteData';
-import {
-  AGENTKIT_TASK_IDS,
-  AGENTKIT_TASKS,
-  resolveAgentKitTask,
-  validateAgentKitTaskInput,
-} from '../../hooks/opencode/agentKitTasks';
+import { AGENTKIT_TASK_IDS, AGENTKIT_TASKS, resolveAgentKitTask, validateAgentKitTaskInput } from '../../hooks/opencode/agentKitTasks';
 import type { FileNode } from '../../types';
 import type { LLMModelConfig } from '../../types/opencode-backend';
 
@@ -47,7 +42,22 @@ interface ChatInputProps {
   taskTypeLocked?: boolean;
 }
 
-const ChatInput: React.FC<ChatInputProps> = ({ busy, onSend, onInterrupt, fileTree, llmModels, selectedLLMId, onLLMChange, llmDisabled, taskType, onTaskTypeChange, moduleId, workspacePath, prefill, taskTypeLocked }) => {
+const ChatInput: React.FC<ChatInputProps> = ({
+  busy,
+  onSend,
+  onInterrupt,
+  fileTree,
+  llmModels,
+  selectedLLMId,
+  onLLMChange,
+  llmDisabled,
+  taskType,
+  onTaskTypeChange,
+  moduleId,
+  workspacePath,
+  prefill,
+  taskTypeLocked
+}) => {
   const [value, setValue] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -104,60 +114,70 @@ const ChatInput: React.FC<ChatInputProps> = ({ busy, onSend, onInterrupt, fileTr
   }, []);
 
   /** 根据关键词过滤候选项 */
-  const filterItems = useCallback((keyword: string): AutoCompleteItem[] => {
-    const lower = keyword.toLowerCase();
-    let matched = allItems.filter(item =>
-      item.label.toLowerCase().startsWith(lower) ||
-      item.insertText.toLowerCase().includes(lower) ||
-      (item.detail && item.detail.toLowerCase().includes(lower))
-    );
-    // 去重：表用 库名.表名 区分；文件用完整路径区分；其他按 kind+insertText
-    const seen = new Set<string>();
-    matched = matched.filter(item => {
-      const key = `${item.kind}:${item.insertText}`;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    // 限制最多 50 条
-    return matched.slice(0, 50);
-  }, [allItems]);
+  const filterItems = useCallback(
+    (keyword: string): AutoCompleteItem[] => {
+      const lower = keyword.toLowerCase();
+      let matched = allItems.filter(
+        item =>
+          item.label.toLowerCase().startsWith(lower) ||
+          item.insertText.toLowerCase().includes(lower) ||
+          (item.detail && item.detail.toLowerCase().includes(lower))
+      );
+      // 去重：表用 库名.表名 区分；文件用完整路径区分；其他按 kind+insertText
+      const seen = new Set<string>();
+      matched = matched.filter(item => {
+        const key = `${item.kind}:${item.insertText}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      // 限制最多 50 条
+      return matched.slice(0, 50);
+    },
+    [allItems]
+  );
 
   /** 处理输入变化，检测是否需要弹出自动补全 */
-  const handleChange = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    const newText = e.target.value;
-    const cursorPos = e.target.selectionStart ?? newText.length;
-    setValue(newText);
+  const handleChange = useCallback(
+    (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+      const newText = e.target.value;
+      const cursorPos = e.target.selectionStart ?? newText.length;
+      setValue(newText);
 
-    const keyword = detectTrigger(newText, cursorPos);
-    if (keyword !== null) {
-      const filtered = filterItems(keyword);
-      setAutocompleteItems(filtered);
-      setSelectedIndex(0);
-      setAutocompleteOpen(true);
-    } else {
-      setAutocompleteOpen(false);
-      triggerPosRef.current = -1;
-    }
-  }, [detectTrigger, filterItems]);
+      const keyword = detectTrigger(newText, cursorPos);
+      if (keyword !== null) {
+        const filtered = filterItems(keyword);
+        setAutocompleteItems(filtered);
+        setSelectedIndex(0);
+        setAutocompleteOpen(true);
+      } else {
+        setAutocompleteOpen(false);
+        triggerPosRef.current = -1;
+      }
+    },
+    [detectTrigger, filterItems]
+  );
 
   /** 选中某个补全项，替换文本中的 @关键词 为补全文本 */
-  const handleSelect = useCallback((item: AutoCompleteItem) => {
-    const el = textareaRef.current;
-    if (!el || triggerPosRef.current < 0) return;
-    const before = value.substring(0, triggerPosRef.current);
-    const after = value.substring(el.selectionStart ?? value.length);
-    const newValue = before + item.insertText + after;
-    setValue(newValue);
-    setAutocompleteOpen(false);
-    triggerPosRef.current = -1;
-    // 聚焦并设置光标到插入文本后
-    requestAnimationFrame(() => {
-      const pos = before.length + item.insertText.length;
-      el.focus();
-      el.setSelectionRange(pos, pos);
-    });
-  }, [value]);
+  const handleSelect = useCallback(
+    (item: AutoCompleteItem) => {
+      const el = textareaRef.current;
+      if (!el || triggerPosRef.current < 0) return;
+      const before = value.substring(0, triggerPosRef.current);
+      const after = value.substring(el.selectionStart ?? value.length);
+      const newValue = before + item.insertText + after;
+      setValue(newValue);
+      setAutocompleteOpen(false);
+      triggerPosRef.current = -1;
+      // 聚焦并设置光标到插入文本后
+      requestAnimationFrame(() => {
+        const pos = before.length + item.insertText.length;
+        el.focus();
+        el.setSelectionRange(pos, pos);
+      });
+    },
+    [value]
+  );
 
   const handleSend = useCallback(async () => {
     const trimmed = value.trim();
@@ -186,35 +206,38 @@ const ChatInput: React.FC<ChatInputProps> = ({ busy, onSend, onInterrupt, fileTr
     setAutocompleteOpen(false);
   }, [value, busy, checking, agentKitTask, workspacePath, onSend]);
 
-  const handleKeyDown = useCallback((e: React.KeyboardEvent) => {
-    // 自动补全打开时，拦截方向键和回车
-    if (autocompleteOpen && autocompleteItems.length > 0) {
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        setSelectedIndex(prev => (prev + 1) % autocompleteItems.length);
-        return;
-      }
-      if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        setSelectedIndex(prev => (prev - 1 + autocompleteItems.length) % autocompleteItems.length);
-        return;
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      // 自动补全打开时，拦截方向键和回车
+      if (autocompleteOpen && autocompleteItems.length > 0) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          setSelectedIndex(prev => (prev + 1) % autocompleteItems.length);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          setSelectedIndex(prev => (prev - 1 + autocompleteItems.length) % autocompleteItems.length);
+          return;
+        }
+        if (e.key === 'Enter' && !e.shiftKey) {
+          e.preventDefault();
+          handleSelect(autocompleteItems[selectedIndex]);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setAutocompleteOpen(false);
+          return;
+        }
       }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
-        handleSelect(autocompleteItems[selectedIndex]);
-        return;
+        handleSend();
       }
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setAutocompleteOpen(false);
-        return;
-      }
-    }
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  }, [autocompleteOpen, autocompleteItems, selectedIndex, handleSelect, handleSend]);
+    },
+    [autocompleteOpen, autocompleteItems, selectedIndex, handleSelect, handleSend]
+  );
 
   return (
     <div className="ai-panel__input-area">
@@ -223,7 +246,10 @@ const ChatInput: React.FC<ChatInputProps> = ({ busy, onSend, onInterrupt, fileTr
           ref={textareaRef}
           className="ai-panel__input"
           value={value}
-          onChange={e => { setLocalError(null); handleChange(e); }}
+          onChange={e => {
+            setLocalError(null);
+            handleChange(e);
+          }}
           onKeyDown={handleKeyDown}
           placeholder={agentKitTask ? agentKitTask.inputHint : '输入你的问题... (输入 @ 触发库表/文件补全)'}
           rows={1}
@@ -239,12 +265,7 @@ const ChatInput: React.FC<ChatInputProps> = ({ busy, onSend, onInterrupt, fileTr
         )}
       </div>
       <div className="ai-panel__input-toolbar">
-        <LLMSelector
-          models={llmModels}
-          selectedId={selectedLLMId}
-          onChange={onLLMChange}
-          disabled={llmDisabled}
-        />
+        <LLMSelector models={llmModels} selectedId={selectedLLMId} onChange={onLLMChange} disabled={llmDisabled} />
         <select
           className="ai-panel__task-type-select"
           value={taskType}
@@ -266,29 +287,16 @@ const ChatInput: React.FC<ChatInputProps> = ({ busy, onSend, onInterrupt, fileTr
           )}
         </select>
         {busy ? (
-          <button
-            className="ai-panel__btn ai-panel__btn--stop"
-            onClick={onInterrupt}
-            title="停止生成"
-          >
+          <button className="ai-panel__btn ai-panel__btn--stop" onClick={onInterrupt} title="停止生成">
             <StopCircle size={18} />
           </button>
         ) : (
-          <button
-            className="ai-panel__btn ai-panel__btn--send"
-            onClick={handleSend}
-            disabled={!value.trim() || checking}
-            title="发送"
-          >
+          <button className="ai-panel__btn ai-panel__btn--send" onClick={handleSend} disabled={!value.trim() || checking} title="发送">
             <Send size={18} />
           </button>
         )}
       </div>
-      {agentKitTask && localError && (
-        <div className="ai-panel__agentkit-hint ai-panel__agentkit-hint--error">
-          {localError}
-        </div>
-      )}
+      {agentKitTask && localError && <div className="ai-panel__agentkit-hint ai-panel__agentkit-hint--error">{localError}</div>}
     </div>
   );
 };

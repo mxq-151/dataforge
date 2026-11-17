@@ -11,12 +11,7 @@
 import { useMemo, useRef } from 'react';
 import type { Part, SessionStatus, UserMessage, AssistantMessage } from '@opencode-ai/sdk/v2/client';
 import type { MessageEntry, Todo, FileChange } from '../../../types/opencode-backend';
-import {
-  constructMessageRows,
-  reuseTimelineRows,
-  assistantMessagesByParent,
-  activeMessageID,
-} from './projection';
+import { constructMessageRows, reuseTimelineRows, assistantMessagesByParent, activeMessageID } from './projection';
 import { rowKey, type TimelineRow } from './rows';
 
 export interface UseTimelineProjectionResult {
@@ -40,7 +35,7 @@ export function useTimelineProjection(
   showReasoning: boolean,
   todos: Todo[] = [],
   fileChanges: FileChange[] = [],
-  revertMessageID?: string,
+  revertMessageID?: string
 ): UseTimelineProjectionResult {
   // 引用上一轮 rows，用于 reuseTimelineRows 引用复用
   const previousRowsRef = useRef<TimelineRow[] | undefined>(undefined);
@@ -51,18 +46,15 @@ export function useTimelineProjection(
     for (const entry of messages) {
       partsByMessageID.set(entry.info.id, entry.parts);
     }
-    const getMessageParts = (messageID: string): Part[] =>
-      partsByMessageID.get(messageID) ?? [];
+    const getMessageParts = (messageID: string): Part[] => partsByMessageID.get(messageID) ?? [];
 
     // 过滤 user messages（类型守卫将 Message 收窄为 UserMessage）
-    const userMessages = messages
-      .map((entry) => entry.info)
-      .filter((info): info is UserMessage => info.role === 'user');
+    const userMessages = messages.map(entry => entry.info).filter((info): info is UserMessage => info.role === 'user');
 
     // 按 revertMessageID 截断
     let visibleUserMessages = userMessages;
     if (revertMessageID) {
-      const revertIdx = userMessages.findIndex((m) => m.id === revertMessageID);
+      const revertIdx = userMessages.findIndex(m => m.id === revertMessageID);
       if (revertIdx >= 0) {
         visibleUserMessages = userMessages.slice(0, revertIdx + 1);
       }
@@ -78,17 +70,13 @@ export function useTimelineProjection(
     // 随对话流滚动展示，而不是每次都挤到最新一轮（底部）
     let firstTodoTurnID: string | undefined;
     let firstFileChangeTurnID: string | undefined;
-    const fileChangeMessageIDs = new Set(
-      fileChanges.map((fc) => fc.messageID).filter((id): id is string => !!id),
-    );
+    const fileChangeMessageIDs = new Set(fileChanges.map(fc => fc.messageID).filter((id): id is string => !!id));
     for (const entry of messages) {
       if (entry.info.role !== 'assistant') continue;
       const am = entry.info as AssistantMessage;
       const parentID = am.parentID;
       if (!parentID) continue;
-      const hasTodoWrite = entry.parts.some(
-        (p) => (p as any).type === 'tool' && (p as any).tool === 'todowrite',
-      );
+      const hasTodoWrite = entry.parts.some(p => (p as any).type === 'tool' && (p as any).tool === 'todowrite');
       if (hasTodoWrite && !firstTodoTurnID) firstTodoTurnID = parentID;
       if (fileChangeMessageIDs.has(entry.info.id) && !firstFileChangeTurnID) firstFileChangeTurnID = parentID;
     }
@@ -96,7 +84,7 @@ export function useTimelineProjection(
     // 兜底：锚点必须是当前可见的 user turn。若计划/变更来源 turn 被回滚截断，
     // 或上下文压缩后 todowrite / 文件变更 part 被摘要替换而找不到锚点，
     // 则锚到最后一条可见 user message
-    const visibleTurnIDs = new Set(visibleUserMessages.map((m) => m.id));
+    const visibleTurnIDs = new Set(visibleUserMessages.map(m => m.id));
     if (todos.length > 0 && (!firstTodoTurnID || !visibleTurnIDs.has(firstTodoTurnID))) {
       firstTodoTurnID = visibleUserMessages[visibleUserMessages.length - 1]?.id;
     }
@@ -112,19 +100,10 @@ export function useTimelineProjection(
     visibleUserMessages.forEach((userMessage, index) => {
       const assistantMessages = assistantMap.get(userMessage.id) ?? [];
       const isActive = active === userMessage.id;
-      const rowsForMessage = constructMessageRows(
-        userMessage,
-        getMessageParts,
-        assistantMessages,
-        index,
-        showReasoning,
-        status,
-        isActive,
-        {
-          todos: userMessage.id === firstTodoTurnID ? todos : undefined,
-          fileChanges: userMessage.id === firstFileChangeTurnID ? fileChanges : undefined,
-        },
-      );
+      const rowsForMessage = constructMessageRows(userMessage, getMessageParts, assistantMessages, index, showReasoning, status, isActive, {
+        todos: userMessage.id === firstTodoTurnID ? todos : undefined,
+        fileChanges: userMessage.id === firstFileChangeTurnID ? fileChanges : undefined
+      });
       newRows.push(...rowsForMessage);
     });
 
@@ -146,7 +125,7 @@ export function useTimelineProjection(
       rows: newRows,
       rowByKey,
       messageLastRowIndex,
-      activeMessageID: active,
+      activeMessageID: active
     };
   }, [messages, status, showReasoning, todos, fileChanges, revertMessageID]);
 

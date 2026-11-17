@@ -34,7 +34,7 @@ function getMaxLabelWidth(graph: Graph, nodeId: string, ranksep: number): number
   const edges = graph.getOutgoingEdges(nodeId);
   let max = 0;
   if (edges && edges.length > 0) {
-    edges.forEach((edge) => {
+    edges.forEach(edge => {
       const edgeView = graph.findViewByCell(edge);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const labelSelectors = (edgeView as any)?.labelSelectors;
@@ -67,7 +67,7 @@ export function formatGraph(graph: Graph, layoutConfig: LayoutConfig): void {
       type: LAYOUT_TYPE.DAGRE,
       rankdir: 'LR',
       align: 'UL',
-      ranksepFunc: (d) => getMaxLabelWidth(graph, d.id, layoutConfig.ranksep),
+      ranksepFunc: d => getMaxLabelWidth(graph, d.id, layoutConfig.ranksep),
       nodesep: layoutConfig.nodesep,
       controlPoints: true
     });
@@ -86,13 +86,13 @@ export function formatGraph(graph: Graph, layoutConfig: LayoutConfig): void {
 
   const json = graph.toJSON();
   const nodes = json.cells
-    .filter((cell) => cell.shape === X6_NODE_NAME)
-    .map((item) => ({
+    .filter(cell => cell.shape === X6_NODE_NAME)
+    .map(item => ({
       ...item,
       // 按 code 降序排序（越大越靠前）
       _index: -(item.id as string)
     }));
-  const edges = json.cells.filter((cell) => cell.shape === X6_EDGE_NAME);
+  const edges = json.cells.filter(cell => cell.shape === X6_EDGE_NAME);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const newModel: any = layoutFunc.layout({
     nodes,

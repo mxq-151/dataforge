@@ -29,7 +29,7 @@ export async function listen<T>(event: string, handler: (event: Event<T>) => voi
     console.warn(`[Bridge] 当前环境没有事件桥，跳过订阅: ${event}`);
     return () => {};
   }
-  const unlisten = bridge.listen(event, (payload) => {
+  const unlisten = bridge.listen(event, payload => {
     handler({ event, id: 0, payload: payload as T });
   });
   return unlisten;

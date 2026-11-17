@@ -25,7 +25,12 @@ const DataExploreView: React.FC<DataExploreViewProps> = ({ chatBackend, llmModel
 
   // 日志：监控 fileChange 状态传递
   useEffect(() => {
-    console.log('[DF::DataExploreView] chatBackend.lastFileChangeSeq=', chatBackend.lastFileChangeSeq, 'lastFileChangePaths=', chatBackend.lastFileChangePaths);
+    console.log(
+      '[DF::DataExploreView] chatBackend.lastFileChangeSeq=',
+      chatBackend.lastFileChangeSeq,
+      'lastFileChangePaths=',
+      chatBackend.lastFileChangePaths
+    );
   }, [chatBackend.lastFileChangeSeq, chatBackend.lastFileChangePaths]);
 
   // 打开数据探索模块时加载库表信息
@@ -67,7 +72,7 @@ const DataExploreView: React.FC<DataExploreViewProps> = ({ chatBackend, llmModel
         sessionDirs={chatBackend.dataExploreDirs}
         sessionDirsVersion={chatBackend.dataExploreDirsVersion}
         currentDirectory={chatBackend.currentDirectory}
-        onSwitchSessionDir={(dir) => {
+        onSwitchSessionDir={dir => {
           // 点击文件名标签：仅切换对应会话的对话历史，不触发客户端重连/resetState。
           // 与当前会话相同则跳过，避免清空正在进行的对话消息。
           const tf = (chatBackend.dataExploreTaskFiles || []).find(t => t.dir === dir);
@@ -75,13 +80,12 @@ const DataExploreView: React.FC<DataExploreViewProps> = ({ chatBackend, llmModel
           if (chatBackend.currentSessionId === tf.sessionId) return;
           chatBackend.loadSession(tf.sessionId);
         }}
-        onCloseFile={(dir) => { chatBackend.dataExploreCloseFile?.(dir); }}
+        onCloseFile={dir => {
+          chatBackend.dataExploreCloseFile?.(dir);
+        }}
         sessionTitles={sessionTitles}
       />
-      <DBTableBrowser
-        dataSourceId={selectedDataSourceId}
-        onTableDetail={handleTableDetail}
-      />
+      <DBTableBrowser dataSourceId={selectedDataSourceId} onTableDetail={handleTableDetail} />
       <TableDetail
         datasourceId={selectedDetailDatasourceId}
         storageEngine={selectedStorageEngine}

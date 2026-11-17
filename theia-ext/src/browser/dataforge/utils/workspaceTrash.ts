@@ -33,10 +33,14 @@ export const ensureTrashIgnored = async (workDir: string): Promise<void> => {
   handled.add(workDir);
 
   try {
-    const resolved = await Command.create(
-      'git',
-      ['-C', workDir, 'rev-parse', '--path-format=absolute', '--git-path', 'info/exclude']
-    ).execute();
+    const resolved = await Command.create('git', [
+      '-C',
+      workDir,
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'info/exclude'
+    ]).execute();
     if (resolved.code !== 0) return; // 不是 git 仓库：回收站天然不会被 git 看到
 
     const reported = resolved.stdout.trim();

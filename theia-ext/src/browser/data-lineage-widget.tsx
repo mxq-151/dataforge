@@ -13,42 +13,41 @@ import { LINEAGE_JUMP_EVENT, takePendingLineageJump } from './dataforge/lineage-
 /** 数据血缘模块在 Theia 中的宿主：Marquez 地址来自 dataforge 配置（设置模块维护）。 */
 @injectable()
 export class DataLineageWidget extends ReactWidget {
+  static readonly ID = 'dataforge.widget.lineage.view';
 
-    static readonly ID = 'dataforge.widget.lineage.view';
+  constructor() {
+    super();
+    this.id = DataLineageWidget.ID;
+    this.title.label = '数据血缘';
+    this.title.caption = '数据血缘';
+    this.title.iconClass = codicon('git-branch');
+    this.title.closable = false;
+    this.addClass('df-widget');
+    this.addClass('df-widget--lineage');
+  }
 
-    constructor() {
-        super();
-        this.id = DataLineageWidget.ID;
-        this.title.label = '数据血缘';
-        this.title.caption = '数据血缘';
-        this.title.iconClass = codicon('git-branch');
-        this.title.closable = false;
-        this.addClass('df-widget');
-        this.addClass('df-widget--lineage');
-    }
+  @postConstruct()
+  protected init(): void {
+    this.update();
+    window.addEventListener(CONFIG_CHANGED_EVENT, this.onConfigChanged);
+    window.addEventListener(LINEAGE_JUMP_EVENT, this.onConfigChanged);
+  }
 
-    @postConstruct()
-    protected init(): void {
-        this.update();
-        window.addEventListener(CONFIG_CHANGED_EVENT, this.onConfigChanged);
-        window.addEventListener(LINEAGE_JUMP_EVENT, this.onConfigChanged);
-    }
+  protected onConfigChanged = (): void => {
+    this.update();
+  };
 
-    protected onConfigChanged = (): void => {
-        this.update();
-    };
+  protected onBeforeDetach(msg: Message): void {
+    trace('widget.detach', { widgetId: this.id });
+    super.onBeforeDetach(msg);
+  }
 
-    protected onBeforeDetach(msg: Message): void {
-        trace('widget.detach', { widgetId: this.id });
-        super.onBeforeDetach(msg);
-    }
-
-    protected render(): React.ReactNode {
-        const config = readConfig();
-        return (
-            <DataforgeModuleHost>
-                <DataLineagePanel marquezApiUrl={config.marquezApiUrl} jumpTarget={takePendingLineageJump()} />
-            </DataforgeModuleHost>
-        );
-    }
+  protected render(): React.ReactNode {
+    const config = readConfig();
+    return (
+      <DataforgeModuleHost>
+        <DataLineagePanel marquezApiUrl={config.marquezApiUrl} jumpTarget={takePendingLineageJump()} />
+      </DataforgeModuleHost>
+    );
+  }
 }

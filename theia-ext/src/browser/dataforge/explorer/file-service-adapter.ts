@@ -13,31 +13,31 @@ import { DirUsage, FileOpsAdapter } from './file-operations';
 export type DirMeasurer = (path: string) => Promise<DirUsage>;
 
 export function createFileOpsAdapter(fileService: FileService, measureDir?: DirMeasurer): FileOpsAdapter {
-    return {
-        exists: path => fileService.exists(URI.fromFilePath(path)),
-        async stat(path) {
-            const stat = await fileService.resolve(URI.fromFilePath(path), { resolveMetadata: true });
-            return {
-                name: stat.name,
-                isDirectory: stat.isDirectory,
-                size: stat.size ?? 0
-            };
-        },
-        async writeFile(path, content) {
-            await fileService.writeFile(URI.fromFilePath(path), BinaryBuffer.wrap(content));
-        },
-        async createFolder(path) {
-            await fileService.createFolder(URI.fromFilePath(path));
-        },
-        async move(from, to, overwrite) {
-            await fileService.move(URI.fromFilePath(from), URI.fromFilePath(to), { overwrite });
-        },
-        async copy(from, to, overwrite) {
-            await fileService.copy(URI.fromFilePath(from), URI.fromFilePath(to), { overwrite });
-        },
-        async remove(path, recursive) {
-            await fileService.delete(URI.fromFilePath(path), { recursive });
-        },
-        measureDir
-    };
+  return {
+    exists: path => fileService.exists(URI.fromFilePath(path)),
+    async stat(path) {
+      const stat = await fileService.resolve(URI.fromFilePath(path), { resolveMetadata: true });
+      return {
+        name: stat.name,
+        isDirectory: stat.isDirectory,
+        size: stat.size ?? 0
+      };
+    },
+    async writeFile(path, content) {
+      await fileService.writeFile(URI.fromFilePath(path), BinaryBuffer.wrap(content));
+    },
+    async createFolder(path) {
+      await fileService.createFolder(URI.fromFilePath(path));
+    },
+    async move(from, to, overwrite) {
+      await fileService.move(URI.fromFilePath(from), URI.fromFilePath(to), { overwrite });
+    },
+    async copy(from, to, overwrite) {
+      await fileService.copy(URI.fromFilePath(from), URI.fromFilePath(to), { overwrite });
+    },
+    async remove(path, recursive) {
+      await fileService.delete(URI.fromFilePath(path), { recursive });
+    },
+    measureDir
+  };
 }

@@ -50,9 +50,7 @@ function computeTipPosition(el: HTMLElement | null): { right: number; top: numbe
   const viewportW = typeof window !== 'undefined' ? window.innerWidth : 1200;
   return {
     right: Math.max(8, viewportW - rect.right),
-    top: rect.bottom + TIP_HEIGHT + 8 > viewportH
-      ? Math.max(8, rect.top - TIP_HEIGHT - 6)
-      : rect.bottom + 6,
+    top: rect.bottom + TIP_HEIGHT + 8 > viewportH ? Math.max(8, rect.top - TIP_HEIGHT - 6) : rect.bottom + 6
   };
 }
 
@@ -92,9 +90,7 @@ const ContextUsageBar: React.FC<ContextUsageBarProps> = ({ usage }) => {
 
   // 颜色根据使用率变化
   const colorClass =
-    ratio < 0.5 ? 'ai-panel__context-bar--ok' :
-    ratio < 0.8 ? 'ai-panel__context-bar--warn' :
-    'ai-panel__context-bar--danger';
+    ratio < 0.5 ? 'ai-panel__context-bar--ok' : ratio < 0.8 ? 'ai-panel__context-bar--warn' : 'ai-panel__context-bar--danger';
 
   // 明细：当前上下文（含缓存命中）+ 缓存明细 + 累计开销
   const cacheRead = cache?.read || 0;
@@ -102,32 +98,19 @@ const ContextUsageBar: React.FC<ContextUsageBarProps> = ({ usage }) => {
   const hasCache = cacheRead > 0 || cacheWrite > 0;
 
   const summary =
-    `当前上下文: ${formatTokens(input)} / ${formatTokens(contextLimit)}（${(ratio * 100).toFixed(1)}%）`
-    + (hasCache ? `\n缓存命中: ${formatTokens(cacheRead)} 读 / ${formatTokens(cacheWrite)} 写` : '')
-    + `\n累计开销: ${formatTokens(total)} tokens`;
+    `当前上下文: ${formatTokens(input)} / ${formatTokens(contextLimit)}（${(ratio * 100).toFixed(1)}%）` +
+    (hasCache ? `\n缓存命中: ${formatTokens(cacheRead)} 读 / ${formatTokens(cacheWrite)} 写` : '') +
+    `\n累计开销: ${formatTokens(total)} tokens`;
 
   return (
-    <div
-      ref={barRef}
-      className={`ai-panel__context-bar ${colorClass}`}
-      aria-label={summary}
-      onMouseEnter={showTip}
-      onMouseLeave={hideTip}
-    >
+    <div ref={barRef} className={`ai-panel__context-bar ${colorClass}`} aria-label={summary} onMouseEnter={showTip} onMouseLeave={hideTip}>
       <Zap size={11} className="ai-panel__context-bar-icon" />
       <div className="ai-panel__context-bar-track">
-        <div
-          className="ai-panel__context-bar-fill"
-          style={{ width: `${percent}%` }}
-        />
+        <div className="ai-panel__context-bar-fill" style={{ width: `${percent}%` }} />
       </div>
 
       {tipPos && (
-        <div
-          className="ai-panel__context-tip"
-          role="tooltip"
-          style={{ right: tipPos.right, top: tipPos.top }}
-        >
+        <div className="ai-panel__context-tip" role="tooltip" style={{ right: tipPos.right, top: tipPos.top }}>
           <span className="ai-panel__context-tip-line">
             当前上下文: {formatTokens(input)} / {formatTokens(contextLimit)}（{(ratio * 100).toFixed(1)}%）
           </span>
@@ -136,9 +119,7 @@ const ContextUsageBar: React.FC<ContextUsageBarProps> = ({ usage }) => {
               缓存命中: {formatTokens(cacheRead)} 读 / {formatTokens(cacheWrite)} 写
             </span>
           )}
-          <span className="ai-panel__context-tip-line ai-panel__context-tip-line--dim">
-            累计开销: {formatTokens(total)} tokens
-          </span>
+          <span className="ai-panel__context-tip-line ai-panel__context-tip-line--dim">累计开销: {formatTokens(total)} tokens</span>
         </div>
       )}
     </div>

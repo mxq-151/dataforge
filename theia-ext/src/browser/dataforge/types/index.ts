@@ -18,7 +18,18 @@ export interface FileNode {
   path: string;
 }
 
-export type ActiveTab = 'devAssist' | 'dataExplore' | 'indicatorManagement' | 'dataIntegration' | 'knowledgeBase' | 'fileBrowser' | 'scheduleManagement' | 'dataLineage' | 'assetCatalog' | 'systemManagement' | 'settings';
+export type ActiveTab =
+  | 'devAssist'
+  | 'dataExplore'
+  | 'indicatorManagement'
+  | 'dataIntegration'
+  | 'knowledgeBase'
+  | 'fileBrowser'
+  | 'scheduleManagement'
+  | 'dataLineage'
+  | 'assetCatalog'
+  | 'systemManagement'
+  | 'settings';
 
 /**
  * 一级菜单 TabId → 后端权限码 的映射。
@@ -39,7 +50,7 @@ export const MENU_CODE_MAP: Record<string, string> = {
   dataLineage: 'data_lineage',
   assetCatalog: 'asset_catalog',
   systemManagement: 'system_management',
-  settings: 'settings',
+  settings: 'settings'
 };
 
 /** 全部一级菜单权限码（由 MENU_CODE_MAP 派生，避免两处各写一份字符串） */

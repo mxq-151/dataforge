@@ -19,13 +19,7 @@ interface DagContextMenuProps {
   onClose: () => void;
 }
 
-const DagContextMenu: React.FC<DagContextMenuProps> = ({
-  visible,
-  x,
-  y,
-  items,
-  onClose,
-}) => {
+const DagContextMenu: React.FC<DagContextMenuProps> = ({ visible, x, y, items, onClose }) => {
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -56,7 +50,7 @@ const DagContextMenu: React.FC<DagContextMenuProps> = ({
 
   return (
     <div ref={menuRef} className="dag-context-menu" style={style}>
-      {items.map((item) => (
+      {items.map(item => (
         <button
           key={item.key}
           className="dag-context-menu__item"

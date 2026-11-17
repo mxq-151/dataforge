@@ -21,21 +21,9 @@
 
 import { request } from './index';
 import type { ApiResponse, PageResult } from './types';
-import type {
-  QualityRuleTemplateVO,
-  QualityRuleVO,
-  QualityRuleRegisterVO,
-  QualityRuleResultVO,
-  QualityOverviewVO,
-} from '../types/quality';
+import type { QualityRuleTemplateVO, QualityRuleVO, QualityRuleRegisterVO, QualityRuleResultVO, QualityOverviewVO } from '../types/quality';
 
-export type {
-  QualityRuleTemplateVO,
-  QualityRuleVO,
-  QualityRuleRegisterVO,
-  QualityRuleResultVO,
-  QualityOverviewVO,
-};
+export type { QualityRuleTemplateVO, QualityRuleVO, QualityRuleRegisterVO, QualityRuleResultVO, QualityOverviewVO };
 
 /** 创建/更新入参：由面板收集，字段与 VO 对齐（id 仅更新时必填） */
 export type QualityRuleSaveDTO = Omit<QualityRuleVO, 'id' | 'createTime' | 'updateTime'> & { id?: number };
@@ -78,7 +66,7 @@ export const qualityApi = {
   async listTemplates(params: { current?: number; size?: number; ruleType?: string; keyword?: string } = {}) {
     return request<ApiResponse<PageResult<QualityRuleTemplateVO>>>(`${BASE}/template`, {
       params: toQuery(params),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -86,7 +74,7 @@ export const qualityApi = {
     return request<ApiResponse<null>>(`${BASE}/template`, {
       method: 'POST',
       body: JSON.stringify(data),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -94,7 +82,7 @@ export const qualityApi = {
     return request<ApiResponse<null>>(`${BASE}/template`, {
       method: 'PUT',
       body: JSON.stringify(data),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -103,11 +91,18 @@ export const qualityApi = {
   },
 
   /** 把模板参数渲染为方言 SQL 预览，供配置界面核对 */
-  async previewSql(payload: { templateId: number; datasourceId: number; databaseName: string; tableName: string; columnName?: string; params?: Record<string, string> }) {
+  async previewSql(payload: {
+    templateId: number;
+    datasourceId: number;
+    databaseName: string;
+    tableName: string;
+    columnName?: string;
+    params?: Record<string, string>;
+  }) {
     return request<ApiResponse<{ sql: string }>>(`${BASE}/template/preview-sql`, {
       method: 'POST',
       body: JSON.stringify(payload),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -116,7 +111,7 @@ export const qualityApi = {
   async listRules(params: QualityRuleListParams = {}) {
     return request<ApiResponse<PageResult<QualityRuleVO>>>(`${BASE}/rule`, {
       params: toQuery(params as Record<string, unknown>),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -124,7 +119,7 @@ export const qualityApi = {
     return request<ApiResponse<null>>(`${BASE}/rule`, {
       method: 'POST',
       body: JSON.stringify(data),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -132,7 +127,7 @@ export const qualityApi = {
     return request<ApiResponse<null>>(`${BASE}/rule`, {
       method: 'PUT',
       body: JSON.stringify(data),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -145,16 +140,20 @@ export const qualityApi = {
     return request<ApiResponse<QualityRuleResultVO>>(`${BASE}/rule/test-run`, {
       method: 'POST',
       body: JSON.stringify(payload),
-      suppressError: true,
+      suppressError: true
     });
   },
 
   /** 按模板批量建规则（对齐 DataWorks「按模板批量配置」） */
-  async batchCreateRulesByTemplate(payload: { templateId: number; targets: Array<{ datasourceId: number; databaseName: string; tableName: string; columnName?: string }>; defaults: Partial<QualityRuleSaveDTO> }) {
+  async batchCreateRulesByTemplate(payload: {
+    templateId: number;
+    targets: Array<{ datasourceId: number; databaseName: string; tableName: string; columnName?: string }>;
+    defaults: Partial<QualityRuleSaveDTO>;
+  }) {
     return request<ApiResponse<{ created: number; skipped: number }>>(`${BASE}/rule/batch-by-template`, {
       method: 'POST',
       body: JSON.stringify(payload),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -172,7 +171,7 @@ export const qualityApi = {
     return request<ApiResponse<QualityRuleRegisterVO>>(`${BASE}/rule/register`, {
       method: 'POST',
       body: JSON.stringify(data),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -210,7 +209,7 @@ export const qualityApi = {
     return request<ApiResponse<null>>(`${BASE}/run/report`, {
       method: 'POST',
       body: JSON.stringify(payload),
-      suppressError: true,
+      suppressError: true
     });
   },
 
@@ -219,9 +218,9 @@ export const qualityApi = {
   async getOverview(params: { startDate?: string; endDate?: string } = {}) {
     return request<ApiResponse<QualityOverviewVO>>(`${BASE}/overview`, {
       params: toQuery(params),
-      suppressError: true,
+      suppressError: true
     });
-  },
+  }
 };
 
 export default qualityApi;

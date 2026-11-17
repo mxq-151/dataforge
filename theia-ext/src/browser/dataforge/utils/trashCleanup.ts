@@ -19,7 +19,7 @@ import {
   selectTrashPurgeCandidates,
   type TrashBatch,
   type TrashPurgeReason,
-  type TrashRetentionPolicy,
+  type TrashRetentionPolicy
 } from './trashRetention';
 
 export interface TrashCleanupOptions {
@@ -50,10 +50,7 @@ const isDirectChild = (target: string, trashDir: string): boolean => {
  * 立即执行一次回收站清理。返回清理明细，供测试与调用方日志使用。
  * 任何 IO 失败都收进 `errors`，不抛出。
  */
-export async function enforceTrashRetention(
-  rootPath: string,
-  options: TrashCleanupOptions = {}
-): Promise<TrashCleanupResult> {
+export async function enforceTrashRetention(rootPath: string, options: TrashCleanupOptions = {}): Promise<TrashCleanupResult> {
   const result = emptyResult();
   if (!rootPath) return result;
 
@@ -131,10 +128,7 @@ export const TRASH_RETENTION_DEBOUNCE_MS = 5000;
  * 调用时机是「刚往回收站里放了东西之后」，因此不需要同步完成；
  * 同一工作区在窗口内的多次调用只执行一次，避免逐个文件统计整站体积。
  */
-export function scheduleTrashRetention(
-  rootPath: string,
-  delayMs: number = TRASH_RETENTION_DEBOUNCE_MS
-): void {
+export function scheduleTrashRetention(rootPath: string, delayMs: number = TRASH_RETENTION_DEBOUNCE_MS): void {
   if (!rootPath) return;
   const existing = pending.get(rootPath);
   if (existing) clearTimeout(existing);

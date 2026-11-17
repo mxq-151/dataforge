@@ -23,7 +23,7 @@ import {
   type TimelineRow as TimelineRowType,
   type SummaryDiff,
   type PartRef,
-  type PartGroup,
+  type PartGroup
 } from './rows';
 
 // PartRef / PartGroup 已迁至 rows.ts（消除两文件的循环依赖），此处 re-export 保持兼容
@@ -51,10 +51,10 @@ export function groupParts(parts: { messageID: string; part: Part }[]): PartGrou
     result.push({
       key: `context:${first.part.id}`,
       type: 'context',
-      refs: parts.slice(start, end + 1).map((item) => ({
+      refs: parts.slice(start, end + 1).map(item => ({
         messageID: item.messageID,
-        partID: item.part.id,
-      })),
+        partID: item.part.id
+      }))
     });
     start = -1;
   };
@@ -71,8 +71,8 @@ export function groupParts(parts: { messageID: string; part: Part }[]): PartGrou
       type: 'part',
       ref: {
         messageID: item.messageID,
-        partID: item.part.id,
-      },
+        partID: item.part.id
+      }
     });
   });
 
@@ -96,10 +96,10 @@ export function renderable(part: Part, showReasoningSummaries = true): boolean {
     return true;
   }
   if (part.type === 'text') {
-    return !!((part as { text: string }).text?.trim());
+    return !!(part as { text: string }).text?.trim();
   }
   if (part.type === 'reasoning') {
-    return showReasoningSummaries && !!((part as { text: string }).text?.trim());
+    return showReasoningSummaries && !!(part as { text: string }).text?.trim();
   }
   // 对齐桌面版：只 compaction 可渲染；step-finish/snapshot/subtask/patch/retry 等不渲染
   return part.type === 'compaction';
@@ -133,43 +133,39 @@ export function constructMessageRows(
   showReasoning: boolean,
   status: SessionStatus['type'],
   isActive: boolean,
-  inline?: TurnInlineOptions,
+  inline?: TurnInlineOptions
 ): TimelineRowType[] {
   const rows: TimelineRowType[] = [];
 
   const previousUserMessage = index > 0;
   const userParts = getMessageParts(userMessage.id);
-  const compaction = userParts.some((p) => p.type === 'compaction');
-  const interruptedMessageIndex = assistantMessages.findIndex(
-    (m) => m.error?.name === 'MessageAbortedError',
-  );
+  const compaction = userParts.some(p => p.type === 'compaction');
+  const interruptedMessageIndex = assistantMessages.findIndex(m => m.error?.name === 'MessageAbortedError');
   const interrupted = interruptedMessageIndex !== -1;
-  const error = assistantMessages.find(
-    (m) => m.error && m.error.name !== 'MessageAbortedError',
-  )?.error;
+  const error = assistantMessages.find(m => m.error && m.error.name !== 'MessageAbortedError')?.error;
 
   // 过滤可渲染的 assistant parts
   const assistantPartRefs = assistantMessages.flatMap((message, messageIndex) =>
     getMessageParts(message.id)
-      .filter((part) => renderable(part, showReasoning))
-      .map((part) => ({ messageID: message.id, messageIndex, part })),
+      .filter(part => renderable(part, showReasoning))
+      .map(part => ({ messageID: message.id, messageIndex, part }))
   );
 
   // 分组 assistant parts，interrupted 时在断点处插入 interrupted divider
   const assistantItems: Array<{ type: 'part'; group: PartGroup } | { type: 'interrupted' }> =
     interrupted && !compaction
       ? [
-          ...groupParts(assistantPartRefs.filter((ref) => ref.messageIndex <= interruptedMessageIndex)).map((group) => ({
+          ...groupParts(assistantPartRefs.filter(ref => ref.messageIndex <= interruptedMessageIndex)).map(group => ({
             type: 'part' as const,
-            group,
+            group
           })),
           { type: 'interrupted' as const },
-          ...groupParts(assistantPartRefs.filter((ref) => ref.messageIndex > interruptedMessageIndex)).map((group) => ({
+          ...groupParts(assistantPartRefs.filter(ref => ref.messageIndex > interruptedMessageIndex)).map(group => ({
             type: 'part' as const,
-            group,
-          })),
+            group
+          }))
         ]
-      : groupParts(assistantPartRefs).map((group) => ({ type: 'part' as const, group }));
+      : groupParts(assistantPartRefs).map(group => ({ type: 'part' as const, group }));
 
   // ── 按顺序构造行 ──
 
@@ -184,30 +180,22 @@ export function constructMessageRows(
   }
 
   let assistantGroupIndex = 0;
-  assistantItems.forEach((item) => {
+  assistantItems.forEach(item => {
     if (item.type === 'interrupted') {
       rows.push(TimelineRow.TurnDivider(userMessage.id, 'interrupted'));
       return;
     }
 
-    rows.push(
-      TimelineRow.AssistantPart(
-        userMessage.id,
-        item.group,
-        assistantGroupIndex > 0,
-      ),
-    );
+    rows.push(TimelineRow.AssistantPart(userMessage.id, item.group, assistantGroupIndex > 0));
     assistantGroupIndex += 1;
   });
 
   // Thinking 行：活跃 + busy + 无错误
   if (isActive && status === 'busy' && !error && (showReasoning ? assistantPartRefs.length === 0 : true)) {
     const heading = assistantMessages
-      .flatMap((message) => getMessageParts(message.id))
-      .map((part) =>
-        part.type === 'reasoning' && (part as { text: string }).text
-          ? reasoningHeading((part as { text: string }).text)
-          : undefined,
+      .flatMap(message => getMessageParts(message.id))
+      .map(part =>
+        part.type === 'reasoning' && (part as { text: string }).text ? reasoningHeading((part as { text: string }).text) : undefined
       )
       .find((value): value is string => !!value);
 
@@ -223,7 +211,7 @@ export function constructMessageRows(
   const diffs = (userMessage.summary?.diffs ?? [])
     .reduceRight<SummaryDiff[]>((result, diff) => {
       if (!isSummaryDiff(diff)) return result;
-      if (result.some((item) => item.file === diff.file)) return result;
+      if (result.some(item => item.file === diff.file)) return result;
       result.push(diff);
       return result;
     }, [])
@@ -246,10 +234,8 @@ export function constructMessageRows(
     rows.push(
       TimelineRow.Error(
         userMessage.id,
-        unwrapErrorMessage(
-          typeof data === 'string' ? data : data === undefined || data === null ? '' : String(data),
-        ),
-      ),
+        unwrapErrorMessage(typeof data === 'string' ? data : data === undefined || data === null ? '' : String(data))
+      )
     );
   }
 
@@ -359,13 +345,10 @@ function record(value: unknown): value is Record<string, unknown> {
 
 // ── reuseTimelineRows: 引用复用优化 ───────────────────────────
 
-export function reuseTimelineRows(
-  previous: TimelineRowType[] | undefined,
-  rows: TimelineRowType[],
-): TimelineRowType[] {
+export function reuseTimelineRows(previous: TimelineRowType[] | undefined, rows: TimelineRowType[]): TimelineRowType[] {
   if (!previous?.length) return rows;
-  const byKey = new Map(previous.map((row) => [rowKey(row), row] as const));
-  const next = rows.map((row) => {
+  const byKey = new Map(previous.map(row => [rowKey(row), row] as const));
+  const next = rows.map(row => {
     const existing = byKey.get(rowKey(row));
     if (!existing) return row;
     return rowEquals(existing, row) ? existing : row;
@@ -380,7 +363,7 @@ export function reuseTimelineRows(
 
 export function assistantMessagesByParent(messages: MessageEntry[]): Map<string, AssistantMessage[]> {
   const result = new Map<string, AssistantMessage[]>();
-  messages.forEach((entry) => {
+  messages.forEach(entry => {
     if (entry.info.role !== 'assistant') return;
     const assistantMsg = entry.info as AssistantMessage;
     const parentID = assistantMsg.parentID;
@@ -397,24 +380,19 @@ export function assistantMessagesByParent(messages: MessageEntry[]): Map<string,
 
 // ── activeMessageID: 找当前活跃 turn 的 user message ID ────────
 
-export function activeMessageID(
-  messages: MessageEntry[],
-  status: SessionStatus['type'],
-): string | undefined {
+export function activeMessageID(messages: MessageEntry[], status: SessionStatus['type']): string | undefined {
   // 找最后一个 time.completed 未定义的 assistant 消息
-  const lastActiveAssistant = [...messages]
-    .reverse()
-    .find((entry) => {
-      if (entry.info.role !== 'assistant') return false;
-      const assistantMsg = entry.info as AssistantMessage;
-      return typeof assistantMsg.time.completed !== 'number';
-    });
+  const lastActiveAssistant = [...messages].reverse().find(entry => {
+    if (entry.info.role !== 'assistant') return false;
+    const assistantMsg = entry.info as AssistantMessage;
+    return typeof assistantMsg.time.completed !== 'number';
+  });
 
   if (lastActiveAssistant) {
     const assistantMsg = lastActiveAssistant.info as AssistantMessage;
     const parentID = assistantMsg.parentID;
     if (parentID) {
-      const parentEntry = messages.find((entry) => entry.info.id === parentID);
+      const parentEntry = messages.find(entry => entry.info.id === parentID);
       if (parentEntry?.info.role === 'user') return parentEntry.info.id;
     }
   }
@@ -423,6 +401,6 @@ export function activeMessageID(
   if (status === 'idle') return undefined;
 
   // 回退到最后一个 user message
-  const lastUser = [...messages].reverse().find((entry) => entry.info.role === 'user');
+  const lastUser = [...messages].reverse().find(entry => entry.info.role === 'user');
   return lastUser?.info.id;
 }

@@ -24,7 +24,9 @@ import type { MessagePartProps } from './ToolPartDisplay';
 const REMARK_PLUGINS = [remarkGfm];
 
 // 无订阅能力时的占位退订函数（保持引用稳定）
-const NOOP_UNSUBSCRIBE = () => { /* noop */ };
+const NOOP_UNSUBSCRIBE = () => {
+  /* noop */
+};
 
 /** 从 reasoning 文本中提取首个标题作为预览 */
 function reasoningHeading(text: string): string | undefined {
@@ -79,11 +81,11 @@ const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message }) => 
   const streamID = reasoningPart.id;
   const subscribe = useCallback(
     (onChange: () => void) => subscribePartText?.(streamID, onChange) ?? NOOP_UNSUBSCRIBE,
-    [subscribePartText, streamID],
+    [subscribePartText, streamID]
   );
   const getText = useCallback(
     () => readPartText?.(streamID, reasoningPart) ?? (reasoningPart as any).text ?? '',
-    [readPartText, streamID, reasoningPart],
+    [readPartText, streamID, reasoningPart]
   );
   const text = useSyncExternalStore(subscribe, getText, getText);
 
@@ -93,7 +95,7 @@ const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message }) => 
   }, [text]);
 
   const handleToggle = useCallback(() => {
-    setExpanded((prev) => !prev);
+    setExpanded(prev => !prev);
   }, []);
 
   if (!text) return null;
@@ -107,7 +109,7 @@ const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message }) => 
         tabIndex={0}
         aria-expanded={expanded}
         onClick={handleToggle}
-        onKeyDown={(e) => {
+        onKeyDown={e => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             handleToggle();
@@ -131,9 +133,7 @@ const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message }) => 
         ) : (
           <span className="ai-panel__reasoning-label">思考内容</span>
         )}
-        {!expanded && heading && (
-          <span className="ai-panel__reasoning-preview">{heading}</span>
-        )}
+        {!expanded && heading && <span className="ai-panel__reasoning-preview">{heading}</span>}
       </div>
 
       {/* 展开内容 */}
@@ -143,7 +143,9 @@ const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message }) => 
             <PacedMarkdown text={text} cacheKey={reasoningPart.id} streaming={streaming} />
           ) : (
             <div className="ai-panel__markdown ai-panel__markdown--reasoning" key={reasoningPart.id}>
-              <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>{text}</ReactMarkdown>
+              <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={markdownComponents}>
+                {text}
+              </ReactMarkdown>
             </div>
           )}
         </div>

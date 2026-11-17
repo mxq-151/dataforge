@@ -98,19 +98,19 @@ function contextToolTrigger(part: ToolPart): ToolTriggerInfo {
       return {
         title: 'Read',
         subtitle: filePath ? getFilename(filePath) : '',
-        args: args.length > 0 ? args : undefined,
+        args: args.length > 0 ? args : undefined
       };
     }
     case 'list':
       return {
         title: 'List',
-        subtitle: getDirectory(path),
+        subtitle: getDirectory(path)
       };
     case 'glob':
       return {
         title: 'Glob',
         subtitle: getDirectory(path),
-        args: pattern ? [`pattern=${pattern}`] : undefined,
+        args: pattern ? [`pattern=${pattern}`] : undefined
       };
     case 'grep': {
       const args: string[] = [];
@@ -119,7 +119,7 @@ function contextToolTrigger(part: ToolPart): ToolTriggerInfo {
       return {
         title: 'Grep',
         subtitle: getDirectory(path),
-        args: args.length > 0 ? args : undefined,
+        args: args.length > 0 ? args : undefined
       };
     }
     default:
@@ -132,10 +132,7 @@ function contextToolTrigger(part: ToolPart): ToolTriggerInfo {
 const ContextToolGroup: React.FC<ContextToolGroupProps> = ({ parts, busy, onSizeChange }) => {
   const [open, setOpen] = useState(false);
 
-  const pending = useMemo(
-    () => !!busy || parts.some((p) => p.state.status === 'pending' || p.state.status === 'running'),
-    [busy, parts],
-  );
+  const pending = useMemo(() => !!busy || parts.some(p => p.state.status === 'pending' || p.state.status === 'running'), [busy, parts]);
 
   const summary = useMemo(() => contextToolSummary(parts), [parts]);
 
@@ -157,27 +154,20 @@ const ContextToolGroup: React.FC<ContextToolGroupProps> = ({ parts, busy, onSize
   const title = pending ? 'Gathering context' : 'Gathered context';
 
   const handleToggle = useCallback(() => {
-    setOpen((prev) => !prev);
+    setOpen(prev => !prev);
     onSizeChange?.();
   }, [onSizeChange]);
 
   return (
     <div
       className={`ai-panel__context-tool-group ${open ? 'ai-panel__context-tool-group--expanded' : ''}`}
-      data-timeline-part-ids={parts.map((p) => p.id).join(',')}
+      data-timeline-part-ids={parts.map(p => p.id).join(',')}
     >
-      <CollapsibleHeader
-        open={open}
-        onToggle={handleToggle}
-        className="ai-panel__context-tool-group-trigger"
-        showArrow={!pending}
-      >
+      <CollapsibleHeader open={open} onToggle={handleToggle} className="ai-panel__context-tool-group-trigger" showArrow={!pending}>
         <span className="ai-panel__context-tool-group-label">
           <TextShimmer text={title} active={pending} />
         </span>
-        {summaryText && !pending && (
-          <span className="ai-panel__context-tool-group-summary">{summaryText}</span>
-        )}
+        {summaryText && !pending && <span className="ai-panel__context-tool-group-summary">{summaryText}</span>}
       </CollapsibleHeader>
       {open && (
         <div className="ai-panel__context-tool-group-list">
@@ -191,13 +181,13 @@ const ContextToolGroup: React.FC<ContextToolGroupProps> = ({ parts, busy, onSize
                     <span className="ai-panel__basic-tool-title">
                       <TextShimmer text={trigger.title} active={isRunning} />
                     </span>
-                    {trigger.subtitle && !isRunning && (
-                      <span className="ai-panel__basic-tool-subtitle">{trigger.subtitle}</span>
-                    )}
+                    {trigger.subtitle && !isRunning && <span className="ai-panel__basic-tool-subtitle">{trigger.subtitle}</span>}
                     {trigger.args?.length && !isRunning ? (
                       <span className="ai-panel__basic-tool-args">
                         {trigger.args.map((arg, i) => (
-                          <span key={i} className="ai-panel__basic-tool-arg">{arg}</span>
+                          <span key={i} className="ai-panel__basic-tool-arg">
+                            {arg}
+                          </span>
                         ))}
                       </span>
                     ) : null}

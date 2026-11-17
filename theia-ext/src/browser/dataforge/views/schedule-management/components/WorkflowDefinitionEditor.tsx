@@ -1,18 +1,48 @@
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import type { Graph, Node } from '@antv/x6';
 import {
-  ArrowLeft, Save, Trash2, ZoomIn, ZoomOut, Maximize2, Maximize,
-  Move, Plus, X, Zap, Search, Download, LayoutGrid, AlertTriangle, ShieldCheck, Loader2,
+  ArrowLeft,
+  Save,
+  Trash2,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Maximize,
+  Move,
+  Plus,
+  X,
+  Zap,
+  Search,
+  Download,
+  LayoutGrid,
+  AlertTriangle,
+  ShieldCheck,
+  Loader2
 } from 'lucide-react';
 import type {
-  DSWorkflowTaskNode, DSWorkflowEdge, DSWorkflowGlobalParam,
-  DSTaskType, DSWorkflowSaveForm, DSWorkflowTriggerForm,
-  DSWorkerGroup, DSEnvironment, DSAlertGroup, DolphinSchedulerApi, DSTenant, DSStartParam,
+  DSWorkflowTaskNode,
+  DSWorkflowEdge,
+  DSWorkflowGlobalParam,
+  DSTaskType,
+  DSWorkflowSaveForm,
+  DSWorkflowTriggerForm,
+  DSWorkerGroup,
+  DSEnvironment,
+  DSAlertGroup,
+  DolphinSchedulerApi,
+  DSTenant,
+  DSStartParam
 } from '../../../types/dolphinscheduler';
 import {
-  TASK_TYPE_LABELS, ExecutionType, FailureStrategy,
-  WarningType, Priority, EXECUTION_TYPE_OPTIONS, GLOBAL_PARAM_TYPE_OPTIONS,
-  GLOBAL_PARAM_DIRECT_OPTIONS, getDefaultTaskParams,
+  TASK_TYPE_LABELS,
+  ExecutionType,
+  FailureStrategy,
+  WarningType,
+  Priority,
+  EXECUTION_TYPE_OPTIONS,
+  GLOBAL_PARAM_TYPE_OPTIONS,
+  GLOBAL_PARAM_DIRECT_OPTIONS,
+  getDefaultTaskParams
 } from '../../../types/dolphinscheduler';
 import TaskConfigModal from './task-configs/TaskConfigModal';
 import DagCanvas from '../dag/DagCanvas';
@@ -20,15 +50,17 @@ import DagSidebar from '../dag/DagSidebar';
 import DagContextMenu from '../dag/DagContextMenu';
 import DagAutoLayoutModal from '../dag/DagAutoLayoutModal';
 import {
-  buildNode, buildGraph, extractNodes, extractEdges,
-  replaceGraphEdges, truncateText, getTaskTypeIcon,
+  buildNode,
+  buildGraph,
+  extractNodes,
+  extractEdges,
+  replaceGraphEdges,
+  truncateText,
+  getTaskTypeIcon
 } from '../dag/useCustomCellBuilder';
 import { formatGraph, DEFAULT_LAYOUT_CONFIG } from '../dag/useGraphAutoLayout';
 import type { LayoutConfig } from '../dag/useGraphAutoLayout';
-import {
-  validateWorkflowNodes,
-  type WorkflowNodeValidationResult,
-} from '../../../utils/workflowNodeValidation';
+import { validateWorkflowNodes, type WorkflowNodeValidationResult } from '../../../utils/workflowNodeValidation';
 import { useToast } from '../../../components/Toast';
 import './WorkflowDefinitionEditor.css';
 
@@ -129,7 +161,7 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
   api,
   onSave,
   onTrigger,
-  onClose,
+  onClose
 }) => {
   // 节点/边状态由 graph 事件同步而来，供弹窗等消费
   const [nodes, setNodes] = useState<DSWorkflowTaskNode[]>(existingNodes || []);
@@ -173,7 +205,7 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
     timeoutFlag: (existingTimeout ?? 0) > 0,
     timeout: existingTimeout ?? 0,
     globalParams: existingGlobalParams || [],
-    release: false,
+    release: false
   });
 
   useEffect(() => {
@@ -184,7 +216,7 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
       executionType: existingExecutionType ?? prev.executionType,
       timeoutFlag: (existingTimeout ?? 0) > 0,
       timeout: existingTimeout ?? prev.timeout,
-      globalParams: existingGlobalParams && existingGlobalParams.length > 0 ? existingGlobalParams : prev.globalParams,
+      globalParams: existingGlobalParams && existingGlobalParams.length > 0 ? existingGlobalParams : prev.globalParams
     }));
   }, [initialName, initialDescription, existingExecutionType, existingTimeout, existingGlobalParams]);
 
@@ -198,7 +230,7 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
     tenantCode: null,
     dryRun: 0,
     complementRun: false,
-    startParams: [],
+    startParams: []
   });
 
   const editorRef = useRef<HTMLDivElement>(null);
@@ -227,7 +259,7 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
         task,
         taskType: task.taskType,
         taskName: task.name,
-        flag: task.flag,
+        flag: task.flag
       });
     });
     setNodes(extractNodes(graph.getNodes()));
@@ -298,49 +330,59 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
   }, [currentNodes, saveUnlocked, toast]);
 
   // ---------- graph 就绪后接线 ----------
-  const handleGraphReady = useCallback((graph: Graph) => {
-    graphRef.current = graph;
+  const handleGraphReady = useCallback(
+    (graph: Graph) => {
+      graphRef.current = graph;
 
-    // 画布结构变化（增删节点/边、移动）后同步 state，并让已通过的「校验」失效（要求重新校验）
-    const syncNodes = () => { setNodes(extractNodes(graph.getNodes())); bumpCanvasRev(); };
-    const syncEdges = () => { setEdges(extractEdges(graph.getEdges())); bumpCanvasRev(); };
+      // 画布结构变化（增删节点/边、移动）后同步 state，并让已通过的「校验」失效（要求重新校验）
+      const syncNodes = () => {
+        setNodes(extractNodes(graph.getNodes()));
+        bumpCanvasRev();
+      };
+      const syncEdges = () => {
+        setEdges(extractEdges(graph.getEdges()));
+        bumpCanvasRev();
+      };
 
-    graph.on('node:added', syncNodes);
-    graph.on('node:removed', syncNodes);
-    graph.on('node:move:end', syncNodes);
-    graph.on('edge:added', syncEdges);
-    graph.on('edge:removed', syncEdges);
-    graph.on('scale', ({ sx }) => setZoom(Math.round(sx * 100) / 100));
-    graph.on('selection:changed', ({ selected }) =>
-      setSelectedCellIds(selected.map((c) => c.id))
-    );
+      graph.on('node:added', syncNodes);
+      graph.on('node:removed', syncNodes);
+      graph.on('node:move:end', syncNodes);
+      graph.on('edge:added', syncEdges);
+      graph.on('edge:removed', syncEdges);
+      graph.on('scale', ({ sx }) => setZoom(Math.round(sx * 100) / 100));
+      graph.on('selection:changed', ({ selected }) => setSelectedCellIds(selected.map(c => c.id)));
 
-    // 双击节点 → 编辑
-    graph.on('node:dblclick', ({ node }) => {
-      const data = node.getData() as { task?: DSWorkflowTaskNode } | undefined;
-      if (data?.task) handleEditNode(data.task);
-    });
+      // 双击节点 → 编辑
+      graph.on('node:dblclick', ({ node }) => {
+        const data = node.getData() as { task?: DSWorkflowTaskNode } | undefined;
+        if (data?.task) handleEditNode(data.task);
+      });
 
-    // 右键节点 → 上下文菜单
-    graph.on('node:contextmenu', ({ node, x, y }) => {
-      const p = graph.localToPage(x, y);
-      graph.select(node);
-      graph.lockScroller();
-      setContextMenu({ x: p.x, y: p.y, cellId: node.id });
-    });
-    graph.on('blank:contextmenu', () => closeContextMenu());
+      // 右键节点 → 上下文菜单
+      graph.on('node:contextmenu', ({ node, x, y }) => {
+        const p = graph.localToPage(x, y);
+        graph.select(node);
+        graph.lockScroller();
+        setContextMenu({ x: p.x, y: p.y, cellId: node.id });
+      });
+      graph.on('blank:contextmenu', () => closeContextMenu());
 
-    // 回填已有节点/边（StrictMode 双挂载时每次 graph 就绪都执行，幂等）
-    if (existingNodes && existingNodes.length > 0) {
-      graph.fromJSON(buildGraph(existingNodes, existingEdges || []));
-    }
-  }, [existingNodes, existingEdges, bumpCanvasRev]);
+      // 回填已有节点/边（StrictMode 双挂载时每次 graph 就绪都执行，幂等）
+      if (existingNodes && existingNodes.length > 0) {
+        graph.fromJSON(buildGraph(existingNodes, existingEdges || []));
+      }
+    },
+    [existingNodes, existingEdges, bumpCanvasRev]
+  );
 
-  const handleEditNode = useCallback((node: DSWorkflowTaskNode) => {
-    if (readonly) return;
-    setEditingTask({ ...node });
-    setShowTaskModal(true);
-  }, [readonly]);
+  const handleEditNode = useCallback(
+    (node: DSWorkflowTaskNode) => {
+      if (readonly) return;
+      setEditingTask({ ...node });
+      setShowTaskModal(true);
+    },
+    [readonly]
+  );
 
   const closeContextMenu = useCallback(() => {
     setContextMenu(null);
@@ -348,83 +390,95 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
   }, []);
 
   // ---------- 节点操作 ----------
-  const makeDefaultNode = useCallback((taskType: DSTaskType, x: number, y: number, nameSuffix?: string): DSWorkflowTaskNode => {
-    const newCode = nextTaskCode();
-    const count = nodes.length;
-    return {
-      code: newCode,
-      name: nameSuffix || `${TASK_TYPE_LABELS[taskType]}_${count + 1}`,
-      taskType,
-      description: '',
-      taskParams: JSON.stringify(getDefaultTaskParams(taskType)),
-      flag: 'YES',
-      taskPriority: Priority.MEDIUM,
-      workerGroup: 'default',
-      environmentCode: -1,
-      failRetryTimes: 0,
-      failRetryInterval: 1,
-      timeoutFlag: 'CLOSE',
-      timeout: 0,
-      delayTime: 0,
-      x,
-      y,
-    };
-  }, [nextTaskCode, nodes.length]);
+  const makeDefaultNode = useCallback(
+    (taskType: DSTaskType, x: number, y: number, nameSuffix?: string): DSWorkflowTaskNode => {
+      const newCode = nextTaskCode();
+      const count = nodes.length;
+      return {
+        code: newCode,
+        name: nameSuffix || `${TASK_TYPE_LABELS[taskType]}_${count + 1}`,
+        taskType,
+        description: '',
+        taskParams: JSON.stringify(getDefaultTaskParams(taskType)),
+        flag: 'YES',
+        taskPriority: Priority.MEDIUM,
+        workerGroup: 'default',
+        environmentCode: -1,
+        failRetryTimes: 0,
+        failRetryInterval: 1,
+        timeoutFlag: 'CLOSE',
+        timeout: 0,
+        delayTime: 0,
+        x,
+        y
+      };
+    },
+    [nextTaskCode, nodes.length]
+  );
 
-  const handleAddNode = useCallback((taskType: DSTaskType) => {
-    if (readonly) return;
-    const graph = graphRef.current;
-    if (!graph) return;
-    const offset = nodes.length * 30;
-    const node = makeDefaultNode(taskType, 100 + offset, 100 + offset);
-    graph.addNode(buildNode(node, { x: node.x, y: node.y }));
-    setSelectedCellIds([String(node.code)]);
-  }, [readonly, nodes.length, makeDefaultNode]);
+  const handleAddNode = useCallback(
+    (taskType: DSTaskType) => {
+      if (readonly) return;
+      const graph = graphRef.current;
+      if (!graph) return;
+      const offset = nodes.length * 30;
+      const node = makeDefaultNode(taskType, 100 + offset, 100 + offset);
+      graph.addNode(buildNode(node, { x: node.x, y: node.y }));
+      setSelectedCellIds([String(node.code)]);
+    },
+    [readonly, nodes.length, makeDefaultNode]
+  );
 
   // 侧栏拖入画布
-  const handleCanvasDrop = useCallback((e: React.DragEvent) => {
-    const taskType = e.dataTransfer.getData('taskType') as DSTaskType;
-    if (!taskType || readonly) return;
-    e.preventDefault();
-    const graph = graphRef.current;
-    if (!graph) return;
-    const { x, y } = graph.clientToLocal(e.clientX, e.clientY);
-    const node = makeDefaultNode(taskType, Math.max(0, Math.round(x)), Math.max(0, Math.round(y)));
-    graph.addNode(buildNode(node, { x: node.x, y: node.y }));
-    setSelectedCellIds([String(node.code)]);
-  }, [readonly, makeDefaultNode]);
+  const handleCanvasDrop = useCallback(
+    (e: React.DragEvent) => {
+      const taskType = e.dataTransfer.getData('taskType') as DSTaskType;
+      if (!taskType || readonly) return;
+      e.preventDefault();
+      const graph = graphRef.current;
+      if (!graph) return;
+      const { x, y } = graph.clientToLocal(e.clientX, e.clientY);
+      const node = makeDefaultNode(taskType, Math.max(0, Math.round(x)), Math.max(0, Math.round(y)));
+      graph.addNode(buildNode(node, { x: node.x, y: node.y }));
+      setSelectedCellIds([String(node.code)]);
+    },
+    [readonly, makeDefaultNode]
+  );
 
   // ---------- 任务配置保存 ----------
-  const handleSaveTask = useCallback((task: DSWorkflowTaskNode, newEdges?: DSWorkflowEdge[]) => {
-    const graph = graphRef.current;
-    if (graph) {
-      const cell = graph.getCellById(String(task.code)) as Node | undefined;
-      if (cell) {
-        cell.setData({
-          ...cell.getData(),
-          task,
-          taskType: task.taskType,
-          taskName: task.name,
-          flag: task.flag,
-        });
-        cell.attr('title/text', truncateText(task.name));
-        cell.attr('image/href', getTaskTypeIcon(task.taskType));
+  const handleSaveTask = useCallback(
+    (task: DSWorkflowTaskNode, newEdges?: DSWorkflowEdge[]) => {
+      const graph = graphRef.current;
+      if (graph) {
+        const cell = graph.getCellById(String(task.code)) as Node | undefined;
+        if (cell) {
+          cell.setData({
+            ...cell.getData(),
+            task,
+            taskType: task.taskType,
+            taskName: task.name,
+            flag: task.flag
+          });
+          cell.attr('title/text', truncateText(task.name));
+          cell.attr('image/href', getTaskTypeIcon(task.taskType));
+        }
+        if (newEdges) {
+          // 重建全部边（modal 返回的是全量边列表）。
+          // 必须只删边——用 clearCells 会把节点一并清空（详见 replaceGraphEdges 注释）。
+          replaceGraphEdges(graph, newEdges);
+        }
+        // 任务参数是直接写进 cell 的（不触发 node:added 等图事件），这里手动同步一次 state：
+        // 否则编辑器里的节点搜索、上游任务下拉、以及保存前的参数校验都会读到改动前的旧参数。
+        setNodes(extractNodes(graph.getNodes()));
+        if (newEdges) setEdges(extractEdges(graph.getEdges()));
+        // 任务参数被改动（不触发图事件）→ 让已通过的「校验」失效
+        bumpCanvasRev();
       }
-      if (newEdges) {
-        // 重建全部边（modal 返回的是全量边列表）。
-        // 必须只删边——用 clearCells 会把节点一并清空（详见 replaceGraphEdges 注释）。
-        replaceGraphEdges(graph, newEdges);
-      }
-      // 任务参数是直接写进 cell 的（不触发 node:added 等图事件），这里手动同步一次 state：
-      // 否则编辑器里的节点搜索、上游任务下拉、以及保存前的参数校验都会读到改动前的旧参数。
-      setNodes(extractNodes(graph.getNodes()));
-      if (newEdges) setEdges(extractEdges(graph.getEdges()));
-      // 任务参数被改动（不触发图事件）→ 让已通过的「校验」失效
-      bumpCanvasRev();
-    }
-    setShowTaskModal(false);
-    setEditingTask(null);
-  }, [bumpCanvasRev]);
+      setShowTaskModal(false);
+      setEditingTask(null);
+    },
+    [bumpCanvasRev]
+  );
 
   // ---------- 删除 ----------
   const handleDeleteSelected = useCallback(() => {
@@ -443,24 +497,27 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
   }, []);
 
   // ---------- 复制 ----------
-  const copyNode = useCallback((cellId: string) => {
-    const graph = graphRef.current;
-    if (!graph) return;
-    const cell = graph.getCellById(cellId) as Node | undefined;
-    if (!cell) return;
-    const data = cell.getData() as { task?: DSWorkflowTaskNode } | undefined;
-    if (!data?.task) return;
-    const pos = cell.getPosition();
-    const copy = makeDefaultNode(data.task.taskType, pos.x + 100, pos.y + 100, `${data.task.name}_复制`);
-    const copiedTask: DSWorkflowTaskNode = {
-      ...data.task,
-      code: copy.code,
-      name: copy.name,
-      x: copy.x,
-      y: copy.y,
-    };
-    graph.addNode(buildNode(copiedTask, { x: copiedTask.x, y: copiedTask.y }));
-  }, [makeDefaultNode]);
+  const copyNode = useCallback(
+    (cellId: string) => {
+      const graph = graphRef.current;
+      if (!graph) return;
+      const cell = graph.getCellById(cellId) as Node | undefined;
+      if (!cell) return;
+      const data = cell.getData() as { task?: DSWorkflowTaskNode } | undefined;
+      if (!data?.task) return;
+      const pos = cell.getPosition();
+      const copy = makeDefaultNode(data.task.taskType, pos.x + 100, pos.y + 100, `${data.task.name}_复制`);
+      const copiedTask: DSWorkflowTaskNode = {
+        ...data.task,
+        code: copy.code,
+        name: copy.name,
+        x: copy.x,
+        y: copy.y
+      };
+      graph.addNode(buildNode(copiedTask, { x: copiedTask.x, y: copiedTask.y }));
+    },
+    [makeDefaultNode]
+  );
 
   // ---------- 视图 ----------
   const handleZoomIn = () => graphRef.current?.zoom(0.1);
@@ -475,12 +532,15 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
   const handleDownloadPng = () => {
     const graph = graphRef.current;
     if (!graph) return;
-    graph.toPNG((dataUri: string) => {
-      const link = document.createElement('a');
-      link.download = `${initialName || 'workflow'}.png`;
-      link.href = dataUri;
-      link.click();
-    }, { backgroundColor: '#1e1e1e' });
+    graph.toPNG(
+      (dataUri: string) => {
+        const link = document.createElement('a');
+        link.download = `${initialName || 'workflow'}.png`;
+        link.href = dataUri;
+        link.click();
+      },
+      { backgroundColor: '#1e1e1e' }
+    );
   };
 
   const handleFullscreen = () => {
@@ -525,13 +585,18 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
 
   // ---------- 上下文菜单项 ----------
   const contextMenuItems = [
-    { key: 'edit', label: '编辑', onClick: () => {
-      const cell = graphRef.current?.getCellById(contextMenu?.cellId || '');
-      const task = (cell as Node)?.getData()?.task as DSWorkflowTaskNode | undefined;
-      if (task) handleEditNode(task);
-    }, disabled: readonly },
+    {
+      key: 'edit',
+      label: '编辑',
+      onClick: () => {
+        const cell = graphRef.current?.getCellById(contextMenu?.cellId || '');
+        const task = (cell as Node)?.getData()?.task as DSWorkflowTaskNode | undefined;
+        if (task) handleEditNode(task);
+      },
+      disabled: readonly
+    },
     { key: 'copy', label: '复制', onClick: () => contextMenu && copyNode(contextMenu.cellId), disabled: readonly },
-    { key: 'delete', label: '删除', onClick: () => contextMenu && deleteNode(contextMenu.cellId), disabled: readonly },
+    { key: 'delete', label: '删除', onClick: () => contextMenu && deleteNode(contextMenu.cellId), disabled: readonly }
   ];
 
   return (
@@ -576,7 +641,12 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
               <LayoutGrid size={14} />
             </button>
           )}
-          <button className="sm-btn sm-btn--ghost sm-btn--xs" onClick={handleDeleteSelected} disabled={selectedCellIds.length === 0 || readonly} title="删除选中">
+          <button
+            className="sm-btn sm-btn--ghost sm-btn--xs"
+            onClick={handleDeleteSelected}
+            disabled={selectedCellIds.length === 0 || readonly}
+            title="删除选中"
+          >
             <Trash2 size={14} />
           </button>
           <button className="sm-btn sm-btn--ghost sm-btn--xs" title="移动画布：滚轮平移 / Ctrl+滚轮缩放 / 拖拽空白处框选">
@@ -586,12 +656,7 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
         <div className="wf-toolbar__right">
           {searchVisible && (
             <div className="wf-toolbar__search">
-              <input
-                value={searchValue}
-                onChange={e => setSearchValue(e.target.value)}
-                placeholder="搜索节点..."
-                autoFocus
-              />
+              <input value={searchValue} onChange={e => setSearchValue(e.target.value)} placeholder="搜索节点..." autoFocus />
               <div className="wf-toolbar__search-list">
                 {nodes
                   .filter(n => n.name.toLowerCase().includes(searchValue.toLowerCase()))
@@ -617,13 +682,15 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
                     : `存在 ${liveValidation.failedNodes.length} 个待完善的任务节点，点击查看`
               }
             >
-              {validating
-                ? <Loader2 size={13} className="sm-spin" />
-                : liveValidation.ok ? <ShieldCheck size={13} /> : <AlertTriangle size={13} />}
-              {validating ? '校验中…' : '校验'}
-              {!validating && !liveValidation.ok && (
-                <span className="wf-toolbar__validate-badge">{liveValidation.failedNodes.length}</span>
+              {validating ? (
+                <Loader2 size={13} className="sm-spin" />
+              ) : liveValidation.ok ? (
+                <ShieldCheck size={13} />
+              ) : (
+                <AlertTriangle size={13} />
               )}
+              {validating ? '校验中…' : '校验'}
+              {!validating && !liveValidation.ok && <span className="wf-toolbar__validate-badge">{liveValidation.failedNodes.length}</span>}
             </button>
           )}
           {!readonly && (
@@ -648,14 +715,8 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
       <div className="wf-editor__body">
         {!readonly && showTaskTypeSidebar && <DagSidebar onAddTask={handleAddNode} />}
 
-        <div
-          className="wf-editor__canvas-container"
-          onDrop={handleCanvasDrop}
-          onDragOver={e => e.preventDefault()}
-        >
-          <DagCanvas readonly={readonly} onGraphReady={handleGraphReady}>
-
-          </DagCanvas>
+        <div className="wf-editor__canvas-container" onDrop={handleCanvasDrop} onDragOver={e => e.preventDefault()}>
+          <DagCanvas readonly={readonly} onGraphReady={handleGraphReady}></DagCanvas>
         </div>
       </div>
 
@@ -692,7 +753,10 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
           environments={environments}
           api={api}
           onSave={handleSaveTask}
-          onClose={() => { setShowTaskModal(false); setEditingTask(null); }}
+          onClose={() => {
+            setShowTaskModal(false);
+            setEditingTask(null);
+          }}
         />
       )}
 
@@ -719,7 +783,7 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
               globalParams: saveForm.globalParams,
               nodes: saveNodes,
               edges: graph ? extractEdges(graph.getEdges()) : edges,
-              release: saveForm.release,
+              release: saveForm.release
             });
             setShowSaveModal(false);
           }}
@@ -730,7 +794,7 @@ const WorkflowDefinitionEditor: React.FC<WorkflowDefinitionEditorProps> = ({
       {validationReport && (
         <WorkflowValidationModal
           result={validationReport}
-          onLocate={(code) => {
+          onLocate={code => {
             setValidationReport(null);
             handleSearchNavigate(String(code));
           }}
@@ -769,14 +833,14 @@ function SaveWorkflowModal({ form, onChange, onConfirm, onClose }: SaveWorkflowM
   const addGlobalParam = () => {
     onChange({
       ...form,
-      globalParams: [...form.globalParams, { key: '', direct: 'IN', type: 'VARCHAR', value: '' }],
+      globalParams: [...form.globalParams, { key: '', direct: 'IN', type: 'VARCHAR', value: '' }]
     });
   };
 
   const removeGlobalParam = (index: number) => {
     onChange({
       ...form,
-      globalParams: form.globalParams.filter((_, i) => i !== index),
+      globalParams: form.globalParams.filter((_, i) => i !== index)
     });
   };
 
@@ -795,12 +859,10 @@ function SaveWorkflowModal({ form, onChange, onConfirm, onClose }: SaveWorkflowM
         </div>
         <div className="sm-modal__body sm-modal__body--scroll">
           <div className="sm-modal__field">
-            <label>工作流名称<span className="sm-required">*</span></label>
-            <input
-              value={form.name}
-              onChange={e => onChange({ ...form, name: e.target.value })}
-              placeholder="请输入工作流名称"
-            />
+            <label>
+              工作流名称<span className="sm-required">*</span>
+            </label>
+            <input value={form.name} onChange={e => onChange({ ...form, name: e.target.value })} placeholder="请输入工作流名称" />
           </div>
           <div className="sm-modal__field">
             <label>描述</label>
@@ -821,7 +883,9 @@ function SaveWorkflowModal({ form, onChange, onConfirm, onClose }: SaveWorkflowM
                 className="sm-select"
               >
                 {EXECUTION_TYPE_OPTIONS.map(opt => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
                 ))}
               </select>
             </div>
@@ -829,11 +893,7 @@ function SaveWorkflowModal({ form, onChange, onConfirm, onClose }: SaveWorkflowM
               <label>超时告警</label>
               <div className="sm-modal__toggle-row">
                 <label className="sm-modal__toggle">
-                  <input
-                    type="checkbox"
-                    checked={form.timeoutFlag}
-                    onChange={e => onChange({ ...form, timeoutFlag: e.target.checked })}
-                  />
+                  <input type="checkbox" checked={form.timeoutFlag} onChange={e => onChange({ ...form, timeoutFlag: e.target.checked })} />
                   <span>启用</span>
                 </label>
                 {form.timeoutFlag && (
@@ -874,7 +934,9 @@ function SaveWorkflowModal({ form, onChange, onConfirm, onClose }: SaveWorkflowM
                     className="sm-select wf-global-param__select"
                   >
                     {GLOBAL_PARAM_DIRECT_OPTIONS.map(opt => (
-                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
                     ))}
                   </select>
                   <select
@@ -883,7 +945,9 @@ function SaveWorkflowModal({ form, onChange, onConfirm, onClose }: SaveWorkflowM
                     className="sm-select wf-global-param__select"
                   >
                     {GLOBAL_PARAM_TYPE_OPTIONS.map(opt => (
-                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
                     ))}
                   </select>
                   <input
@@ -907,19 +971,19 @@ function SaveWorkflowModal({ form, onChange, onConfirm, onClose }: SaveWorkflowM
             <label>是否直接上线</label>
             <div className="sm-modal__toggle-row">
               <label className="sm-modal__toggle">
-                <input
-                  type="checkbox"
-                  checked={form.release}
-                  onChange={e => onChange({ ...form, release: e.target.checked })}
-                />
+                <input type="checkbox" checked={form.release} onChange={e => onChange({ ...form, release: e.target.checked })} />
                 <span>保存后自动上线</span>
               </label>
             </div>
           </div>
         </div>
         <div className="sm-modal__footer">
-          <button className="sm-btn sm-btn--secondary" onClick={onClose}>取消</button>
-          <button className="sm-btn sm-btn--primary" onClick={onConfirm} disabled={!form.name?.trim()}>确认保存</button>
+          <button className="sm-btn sm-btn--secondary" onClick={onClose}>
+            取消
+          </button>
+          <button className="sm-btn sm-btn--primary" onClick={onConfirm} disabled={!form.name?.trim()}>
+            确认保存
+          </button>
         </div>
       </div>
     </div>
@@ -956,12 +1020,11 @@ export function WorkflowValidationModal({ result, onLocate, onClose }: WorkflowV
             {result.failedNodes.map(node => (
               <div key={node.taskCode} className="wf-validate__item">
                 <div className="wf-validate__item-head">
-                  <span className="wf-validate__name" title={node.taskName}>{node.taskName}</span>
+                  <span className="wf-validate__name" title={node.taskName}>
+                    {node.taskName}
+                  </span>
                   <span className="wf-validate__type">{node.taskTypeLabel}</span>
-                  <button
-                    className="sm-btn sm-btn--ghost sm-btn--xs wf-validate__locate"
-                    onClick={() => onLocate(node.taskCode)}
-                  >
+                  <button className="sm-btn sm-btn--ghost sm-btn--xs wf-validate__locate" onClick={() => onLocate(node.taskCode)}>
                     <Search size={12} /> 定位
                   </button>
                 </div>
@@ -975,7 +1038,9 @@ export function WorkflowValidationModal({ result, onLocate, onClose }: WorkflowV
           </div>
         </div>
         <div className="sm-modal__footer">
-          <button className="sm-btn sm-btn--primary" onClick={onClose}>知道了</button>
+          <button className="sm-btn sm-btn--primary" onClick={onClose}>
+            知道了
+          </button>
         </div>
       </div>
     </div>
@@ -994,18 +1059,28 @@ export interface TriggerWorkflowModalProps {
   tenants?: DSTenant[];
 }
 
-export function TriggerWorkflowModal({ workflowName, form, onChange, onConfirm, onClose, workerGroups, environments, alertGroups, tenants }: TriggerWorkflowModalProps) {
+export function TriggerWorkflowModal({
+  workflowName,
+  form,
+  onChange,
+  onConfirm,
+  onClose,
+  workerGroups,
+  environments,
+  alertGroups,
+  tenants
+}: TriggerWorkflowModalProps) {
   const addStartParam = () => {
     onChange({
       ...form,
-      startParams: [...form.startParams, { key: '', value: '' } as DSStartParam],
+      startParams: [...form.startParams, { key: '', value: '' } as DSStartParam]
     });
   };
 
   const removeStartParam = (index: number) => {
     onChange({
       ...form,
-      startParams: form.startParams.filter((_, i) => i !== index),
+      startParams: form.startParams.filter((_, i) => i !== index)
     });
   };
 
@@ -1079,11 +1154,13 @@ export function TriggerWorkflowModal({ workflowName, form, onChange, onConfirm, 
                 className="sm-select"
               >
                 <option value="">请选择告警组</option>
-                {alertGroups && alertGroups.map(ag => (
-                  <option key={ag.id} value={ag.id}>
-                    {ag.groupName}{ag.description ? ` (${ag.description})` : ''}
-                  </option>
-                ))}
+                {alertGroups &&
+                  alertGroups.map(ag => (
+                    <option key={ag.id} value={ag.id}>
+                      {ag.groupName}
+                      {ag.description ? ` (${ag.description})` : ''}
+                    </option>
+                  ))}
               </select>
             </div>
           )}
@@ -1105,14 +1182,12 @@ export function TriggerWorkflowModal({ workflowName, form, onChange, onConfirm, 
 
           <div className="sm-modal__field">
             <label>Worker分组</label>
-            <select
-              value={form.workerGroup}
-              onChange={e => onChange({ ...form, workerGroup: e.target.value })}
-              className="sm-select"
-            >
+            <select value={form.workerGroup} onChange={e => onChange({ ...form, workerGroup: e.target.value })} className="sm-select">
               {workerGroups && workerGroups.length > 0 ? (
                 workerGroups.map(wg => (
-                  <option key={wg.workerGroup} value={wg.workerGroup}>{wg.workerGroup}</option>
+                  <option key={wg.workerGroup} value={wg.workerGroup}>
+                    {wg.workerGroup}
+                  </option>
                 ))
               ) : (
                 <option value="default">default</option>
@@ -1128,11 +1203,13 @@ export function TriggerWorkflowModal({ workflowName, form, onChange, onConfirm, 
               className="sm-select"
             >
               <option value="">请选择租户</option>
-              {tenants && tenants.map(t => (
-                <option key={t.tenantCode} value={t.tenantCode}>
-                  {t.tenantCode}{t.description ? ` (${t.description})` : ''}
-                </option>
-              ))}
+              {tenants &&
+                tenants.map(t => (
+                  <option key={t.tenantCode} value={t.tenantCode}>
+                    {t.tenantCode}
+                    {t.description ? ` (${t.description})` : ''}
+                  </option>
+                ))}
             </select>
           </div>
 
@@ -1144,11 +1221,17 @@ export function TriggerWorkflowModal({ workflowName, form, onChange, onConfirm, 
               className="sm-select"
             >
               <option value="">默认环境</option>
-              {environments && environments
-                .filter(env => !form.workerGroup || !env.workerGroups || env.workerGroups.length === 0 || env.workerGroups.includes(form.workerGroup))
-                .map(env => (
-                  <option key={env.code} value={env.code}>{env.name}</option>
-                ))}
+              {environments &&
+                environments
+                  .filter(
+                    env =>
+                      !form.workerGroup || !env.workerGroups || env.workerGroups.length === 0 || env.workerGroups.includes(form.workerGroup)
+                  )
+                  .map(env => (
+                    <option key={env.code} value={env.code}>
+                      {env.name}
+                    </option>
+                  ))}
             </select>
           </div>
 
@@ -1218,8 +1301,12 @@ export function TriggerWorkflowModal({ workflowName, form, onChange, onConfirm, 
           </div>
         </div>
         <div className="sm-modal__footer">
-          <button className="sm-btn sm-btn--secondary" onClick={onClose}>取消</button>
-          <button className="sm-btn sm-btn--primary" onClick={onConfirm}>确定</button>
+          <button className="sm-btn sm-btn--secondary" onClick={onClose}>
+            取消
+          </button>
+          <button className="sm-btn sm-btn--primary" onClick={onConfirm}>
+            确定
+          </button>
         </div>
       </div>
     </div>

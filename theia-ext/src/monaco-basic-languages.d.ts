@@ -3,6 +3,6 @@
  * 这里声明它们的形状：每个语言模块导出 conf（语言配置）与 language（Monarch tokenizer）。
  */
 declare module 'monaco-editor/esm/vs/basic-languages/*' {
-    export const conf: unknown;
-    export const language: unknown;
+  export const conf: unknown;
+  export const language: unknown;
 }

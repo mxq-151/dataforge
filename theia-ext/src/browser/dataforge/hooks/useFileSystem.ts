@@ -27,7 +27,6 @@ interface FileSystemAPI {
 let fsAPI: FileSystemAPI | null = null;
 
 export const initFileSystemAPI = async (): Promise<FileSystemAPI> => {
-
   if (fsAPI) {
     return fsAPI;
   }
@@ -49,7 +48,7 @@ export const initFileSystemAPI = async (): Promise<FileSystemAPI> => {
           return entries.map(entry => ({
             name: entry.name,
             isDirectory: entry.isDirectory,
-            isFile: entry.isFile,
+            isFile: entry.isFile
           }));
         } catch (error) {
           console.error(`❌ [FS] 读取目录失败 ${path}:`, error);
@@ -99,7 +98,7 @@ export const initFileSystemAPI = async (): Promise<FileSystemAPI> => {
 
       copy: async (src: string, dest: string) => {
         await fsModule.copy(src, dest);
-      },
+      }
     };
 
     return fsAPI;
@@ -138,18 +137,22 @@ function createWebFSAPI(): FileSystemAPI {
       const defaultFiles = [
         { path: `${DEFAULT_WORKSPACE}/src`, type: 'folder' as const },
         { path: `${DEFAULT_WORKSPACE}/src/components`, type: 'folder' as const },
-        { path: `${DEFAULT_WORKSPACE}/src/components/App.tsx`,
+        {
+          path: `${DEFAULT_WORKSPACE}/src/components/App.tsx`,
           type: 'file' as const,
-          content: `import React from 'react';\n\nconst App: React.FC = () => {\n  return (\n    <div className=\"app\">\n      <h1>Hello World</h1>\n    </div>\n  );\n};\n\nexport default App;\n` },
-        { path: `${DEFAULT_WORKSPACE}/src/index.tsx`,
+          content: `import React from 'react';\n\nconst App: React.FC = () => {\n  return (\n    <div className=\"app\">\n      <h1>Hello World</h1>\n    </div>\n  );\n};\n\nexport default App;\n`
+        },
+        {
+          path: `${DEFAULT_WORKSPACE}/src/index.tsx`,
           type: 'file' as const,
-          content: `import React from 'react';\nimport ReactDOM from 'react-dom/client';\nimport App from './components/App';\n\nReactDOM.createRoot(document.getElementById('root')!).render(\n  <React.StrictMode>\n    <App />\n  </React.StrictMode>\n);\n` },
-        { path: `${DEFAULT_WORKSPACE}/package.json`,
+          content: `import React from 'react';\nimport ReactDOM from 'react-dom/client';\nimport App from './components/App';\n\nReactDOM.createRoot(document.getElementById('root')!).render(\n  <React.StrictMode>\n    <App />\n  </React.StrictMode>\n);\n`
+        },
+        {
+          path: `${DEFAULT_WORKSPACE}/package.json`,
           type: 'file' as const,
-          content: `{\n  "name": "my-project",\n  "version": "1.0.0",\n  "scripts": {\n    "dev": "vite",\n    "build": "tsc && vite build"\n  }\n}\n` },
-        { path: `${DEFAULT_WORKSPACE}/README.md`,
-          type: 'file' as const,
-          content: `# My Project\n\nWelcome to my project!\n` },
+          content: `{\n  "name": "my-project",\n  "version": "1.0.0",\n  "scripts": {\n    "dev": "vite",\n    "build": "tsc && vite build"\n  }\n}\n`
+        },
+        { path: `${DEFAULT_WORKSPACE}/README.md`, type: 'file' as const, content: `# My Project\n\nWelcome to my project!\n` }
       ];
 
       defaultFiles.forEach(file => {
@@ -196,7 +199,7 @@ function createWebFSAPI(): FileSystemAPI {
         name: childPath.split(/[/\\]/).pop(),
         isDirectory: fileSystemData[childPath]?.type === 'folder',
         isFile: fileSystemData[childPath]?.type === 'file',
-        children: fileSystemData[childPath]?.children,
+        children: fileSystemData[childPath]?.children
       }));
     },
 
@@ -320,7 +323,7 @@ function createWebFSAPI(): FileSystemAPI {
       // 更新父目录的 children 引用
       const parentPath = oldPath.substring(0, oldPath.lastIndexOf(/[/\\]/.test(oldPath) ? oldPath.match(/[/\\]/)![0] : '/'));
       if (parentPath && fileSystemData[parentPath]) {
-        fileSystemData[parentPath].children = (fileSystemData[parentPath].children || []).map(c => c === oldPath ? newPath : c);
+        fileSystemData[parentPath].children = (fileSystemData[parentPath].children || []).map(c => (c === oldPath ? newPath : c));
       }
 
       saveToStorage();
@@ -357,7 +360,7 @@ function createWebFSAPI(): FileSystemAPI {
       }
 
       saveToStorage();
-    },
+    }
   };
 }
 const useFileSystem = (initialPath?: string) => {
@@ -413,7 +416,7 @@ const useFileSystem = (initialPath?: string) => {
             id: generateId().toString(),
             name: entry.name,
             type: entry.isDirectory ? 'folder' : 'file',
-            path: nodePath,
+            path: nodePath
           };
 
           if (entry.isDirectory) {
@@ -459,28 +462,31 @@ const useFileSystem = (initialPath?: string) => {
     }
   }, [buildFileTree]);
 
-  const openFolder = useCallback(async (customPath?: string) => {
-    console.log(`[FS][debug] openFolder called, customPath=`, customPath);
-    const seq = ++latestDirSeqRef.current;
-    try {
-      setIsLoading(true);
-      const api = await initFileSystemAPI();
-      const defaultPath = await getPlatformDefaultWorkspace();
-      const targetPath = customPath || defaultPath;
+  const openFolder = useCallback(
+    async (customPath?: string) => {
+      console.log(`[FS][debug] openFolder called, customPath=`, customPath);
+      const seq = ++latestDirSeqRef.current;
+      try {
+        setIsLoading(true);
+        const api = await initFileSystemAPI();
+        const defaultPath = await getPlatformDefaultWorkspace();
+        const targetPath = customPath || defaultPath;
 
-      setRootPath(targetPath);
-      const tree = await buildFileTree(targetPath, api);
-      // 仅最新一次请求可以写入文件树
-      if (seq === latestDirSeqRef.current) {
-        setFileTree(tree);
+        setRootPath(targetPath);
+        const tree = await buildFileTree(targetPath, api);
+        // 仅最新一次请求可以写入文件树
+        if (seq === latestDirSeqRef.current) {
+          setFileTree(tree);
+        }
+        console.log(`[FS][debug] openFolder done, targetPath=`, targetPath, 'fileCount=', tree.length);
+      } catch (error) {
+        console.error('打开文件夹失败:', error);
+      } finally {
+        setIsLoading(false);
       }
-      console.log(`[FS][debug] openFolder done, targetPath=`, targetPath, 'fileCount=', tree.length);
-    } catch (error) {
-      console.error('打开文件夹失败:', error);
-    } finally {
-      setIsLoading(false);
-    }
-  }, [buildFileTree]);
+    },
+    [buildFileTree]
+  );
 
   const readFileContent = useCallback(async (filePath: string): Promise<string> => {
     try {
@@ -516,86 +522,84 @@ const useFileSystem = (initialPath?: string) => {
     }
   }, [rootPath, buildFileTree]);
 
-  const createFile = useCallback(async (
-    parentPath: string,
-    fileName: string,
-    content?: string
-  ): Promise<FileNode | null> => {
-    if (!apiReady) {
-      return null;
-    }
+  const createFile = useCallback(
+    async (parentPath: string, fileName: string, content?: string): Promise<FileNode | null> => {
+      if (!apiReady) {
+        return null;
+      }
 
-    try {
-      const api = await initFileSystemAPI();
-      const newPath = `${parentPath}${parentPath.endsWith('/') || parentPath.endsWith('\\') ? '' : '/'}${fileName}`;
+      try {
+        const api = await initFileSystemAPI();
+        const newPath = `${parentPath}${parentPath.endsWith('/') || parentPath.endsWith('\\') ? '' : '/'}${fileName}`;
 
-      const encoder = new TextEncoder();
-      const defaultContent = content || generateFileHeader(newPath, rootPath || undefined) || `// ${fileName}\n// New file\n// Start coding here...\n`;
-      const contentData = encoder.encode(defaultContent);
+        const encoder = new TextEncoder();
+        const defaultContent =
+          content || generateFileHeader(newPath, rootPath || undefined) || `// ${fileName}\n// New file\n// Start coding here...\n`;
+        const contentData = encoder.encode(defaultContent);
 
-      await api.writeFile(newPath, contentData);
+        await api.writeFile(newPath, contentData);
 
-      // 通知 JDT.LS / Metals：新文件（含其父目录）已创建，及时收敛包/类结构，
-      // 清除因工程模型陈旧导致的 "declared package does not match expected package" 诊断
-      notifyWatchedFilesChanges([
-        { uri: pathToUri(newPath), type: WatchChangeType.Created },
-        { uri: pathToUri(parentPath), type: WatchChangeType.Created },
-      ]);
+        // 通知 JDT.LS / Metals：新文件（含其父目录）已创建，及时收敛包/类结构，
+        // 清除因工程模型陈旧导致的 "declared package does not match expected package" 诊断
+        notifyWatchedFilesChanges([
+          { uri: pathToUri(newPath), type: WatchChangeType.Created },
+          { uri: pathToUri(parentPath), type: WatchChangeType.Created }
+        ]);
 
-      const newNode: FileNode = {
-        id: generateId().toString(),
-        name: fileName,
-        type: 'file',
-        path: newPath,
-      };
+        const newNode: FileNode = {
+          id: generateId().toString(),
+          name: fileName,
+          type: 'file',
+          path: newPath
+        };
 
-      setFileTree(prev => addToTree(prev, parentPath, newNode));
-      await refreshTree();
+        setFileTree(prev => addToTree(prev, parentPath, newNode));
+        await refreshTree();
 
-      return newNode;
-    } catch (error) {
-      console.error('创建文件失败:', error);
-      return null;
-    }
-  }, [apiReady, rootPath, refreshTree]);
+        return newNode;
+      } catch (error) {
+        console.error('创建文件失败:', error);
+        return null;
+      }
+    },
+    [apiReady, rootPath, refreshTree]
+  );
 
-  const createFolder = useCallback(async (
-    parentPath: string,
-    folderName: string
-  ): Promise<FileNode | null> => {
-    if (!apiReady) {
-      console.warn('⚠️ [createFolder] API 未就绪，跳过执行');
-      return null;
-    }
+  const createFolder = useCallback(
+    async (parentPath: string, folderName: string): Promise<FileNode | null> => {
+      if (!apiReady) {
+        console.warn('⚠️ [createFolder] API 未就绪，跳过执行');
+        return null;
+      }
 
-    try {
-      const api = await initFileSystemAPI();
-      const newPath = `${parentPath}${parentPath.endsWith('/') || parentPath.endsWith('\\') ? '' : '/'}${folderName}`;
+      try {
+        const api = await initFileSystemAPI();
+        const newPath = `${parentPath}${parentPath.endsWith('/') || parentPath.endsWith('\\') ? '' : '/'}${folderName}`;
 
-      await api.createDir(newPath);
+        await api.createDir(newPath);
 
-      // 通知 JDT.LS / Metals：新目录已创建（新包目录会改变 Java/Scala 的包结构）
-      notifyWatchedFilesChanges([
-        { uri: pathToUri(newPath), type: WatchChangeType.Created },
-      ]);
+        // 通知 JDT.LS / Metals：新目录已创建（新包目录会改变 Java/Scala 的包结构）
+        notifyWatchedFilesChanges([{ uri: pathToUri(newPath), type: WatchChangeType.Created }]);
 
-      const newNode: FileNode = {
-        id: generateId().toString(),
-        name: folderName,
-        type: 'folder',
-        path: newPath,
-        children: [],
-      };
+        const newNode: FileNode = {
+          id: generateId().toString(),
+          name: folderName,
+          type: 'folder',
+          path: newPath,
+          children: []
+        };
 
-      setFileTree(prev => addToTree(prev, parentPath, newNode));
-      await refreshTree();
+        setFileTree(prev => addToTree(prev, parentPath, newNode));
+        await refreshTree();
 
-      return newNode;
-    } catch (error) {
-      console.error('❌ [createFolder] 创建文件夹失败:', error);
-      return null;
-    }
-  }, [apiReady, refreshTree]);
+        return newNode;
+      } catch (error) {
+        console.error('❌ [createFolder] 创建文件夹失败:', error);
+        return null;
+      }
+    },
+    [apiReady, refreshTree]
+  );
 
   const saveFile = useCallback(async (filePath: string, content: string): Promise<boolean> => {
     try {
@@ -609,29 +613,32 @@ const useFileSystem = (initialPath?: string) => {
     }
   }, []);
 
-  const deleteNode = useCallback(async (nodePath: string, nodeType: 'file' | 'folder'): Promise<boolean> => {
-    if (!apiReady) {
-      console.warn('⚠️ [deleteNode] API 未就绪，跳过执行');
-      return false;
-    }
-
-    try {
-      const api = await initFileSystemAPI();
-      if (nodeType === 'file') {
-        await api.removeFile(nodePath);
-      } else {
-        await api.removeDir(nodePath);
+  const deleteNode = useCallback(
+    async (nodePath: string, nodeType: 'file' | 'folder'): Promise<boolean> => {
+      if (!apiReady) {
+        console.warn('⚠️ [deleteNode] API 未就绪，跳过执行');
+        return false;
       }
-      setFileTree(prev => removeFromTree(prev, nodePath));
-      // 通知 JDT.LS / Metals：文件/目录已删除
-      notifyWatchedFilesChanges([{ uri: pathToUri(nodePath), type: WatchChangeType.Deleted }]);
-      await refreshTree();
-      return true;
-    } catch (error) {
-      console.error('删除失败:', error);
-      return false;
-    }
-  }, [apiReady, refreshTree]);
+
+      try {
+        const api = await initFileSystemAPI();
+        if (nodeType === 'file') {
+          await api.removeFile(nodePath);
+        } else {
+          await api.removeDir(nodePath);
+        }
+        setFileTree(prev => removeFromTree(prev, nodePath));
+        // 通知 JDT.LS / Metals：文件/目录已删除
+        notifyWatchedFilesChanges([{ uri: pathToUri(nodePath), type: WatchChangeType.Deleted }]);
+        await refreshTree();
+        return true;
+      } catch (error) {
+        console.error('删除失败:', error);
+        return false;
+      }
+    },
+    [apiReady, refreshTree]
+  );
 
   /**
    * 把文件/目录移入工作区回收站，而不是直接删除。
@@ -647,198 +654,190 @@ const useFileSystem = (initialPath?: string) => {
    * @param batch 批次目录名，同一批操作传入同一个值以便归拢；缺省按当前时间新建
    * @returns 移入回收站后的绝对路径；文件不存在或失败返回 null
    */
-  const trashNode = useCallback(async (
-    nodePath: string,
-    nodeType: 'file' | 'folder',
-    batch?: string
-  ): Promise<string | null> => {
-    if (!apiReady || !rootPath) {
-      console.warn('⚠️ [trashNode] API 或 rootPath 未就绪，跳过执行');
-      return null;
-    }
-
-    try {
-      const api = await initFileSystemAPI();
-      if (!(await api.exists(nodePath))) {
+  const trashNode = useCallback(
+    async (nodePath: string, nodeType: 'file' | 'folder', batch?: string): Promise<string | null> => {
+      if (!apiReady || !rootPath) {
+        console.warn('⚠️ [trashNode] API 或 rootPath 未就绪，跳过执行');
         return null;
       }
 
-      // 先让回收站对 git 隐身，再落盘（否则 untracked 条目会污染 git status、让自动同步跳过）
-      await ensureTrashIgnored(rootPath);
-      const batchDir = joinPath(rootPath, TRASH_DIR_NAME, batch || formatTrashStamp());
-      await api.createDir(batchDir);
+      try {
+        const api = await initFileSystemAPI();
+        if (!(await api.exists(nodePath))) {
+          return null;
+        }
 
-      // 保留原相对路径（含子目录），便于人工辨认；不在 rootPath 下时退化为文件名
-      const rel = isPathUnder(nodePath, rootPath)
-        ? toRelativePath(nodePath, rootPath)
-        : getBaseName(nodePath);
+        // 先让回收站对 git 隐身，再落盘（否则 untracked 条目会污染 git status、让自动同步跳过）
+        await ensureTrashIgnored(rootPath);
+        const batchDir = joinPath(rootPath, TRASH_DIR_NAME, batch || formatTrashStamp());
+        await api.createDir(batchDir);
 
-      const taken = new Set<string>();
-      let candidate = uniqueTrashName(rel, taken);
-      while (await api.exists(joinPath(batchDir, candidate))) {
-        taken.add(candidate);
-        candidate = uniqueTrashName(rel, taken);
+        // 保留原相对路径（含子目录），便于人工辨认；不在 rootPath 下时退化为文件名
+        const rel = isPathUnder(nodePath, rootPath) ? toRelativePath(nodePath, rootPath) : getBaseName(nodePath);
+
+        const taken = new Set<string>();
+        let candidate = uniqueTrashName(rel, taken);
+        while (await api.exists(joinPath(batchDir, candidate))) {
+          taken.add(candidate);
+          candidate = uniqueTrashName(rel, taken);
+        }
+
+        const target = joinPath(batchDir, candidate);
+        await api.createDir(getDirName(target));
+        await api.rename(nodePath, target);
+
+        setFileTree(prev => removeFromTree(prev, nodePath));
+        // 通知 JDT.LS / Metals：文件/目录已从原位置消失
+        notifyWatchedFilesChanges([{ uri: pathToUri(nodePath), type: WatchChangeType.Deleted }]);
+        console.log(`🗑️ [trash] ${nodeType} ${nodePath} → ${target}`);
+        // 回收站按保留期与容量上限自清理；同一批操作合并执行，失败不影响删除本身
+        scheduleTrashRetention(rootPath);
+        return target;
+      } catch (error) {
+        console.error('移入回收站失败:', error);
+        return null;
+      }
+    },
+    [apiReady, rootPath]
+  );
+
+  const renameNode = useCallback(
+    async (oldPath: string, newName: string, _nodeType: 'file' | 'folder'): Promise<boolean> => {
+      if (!apiReady) {
+        console.warn('⚠️ [renameNode] API 未就绪，跳过执行');
+        return false;
       }
 
-      const target = joinPath(batchDir, candidate);
-      await api.createDir(getDirName(target));
-      await api.rename(nodePath, target);
-
-      setFileTree(prev => removeFromTree(prev, nodePath));
-      // 通知 JDT.LS / Metals：文件/目录已从原位置消失
-      notifyWatchedFilesChanges([{ uri: pathToUri(nodePath), type: WatchChangeType.Deleted }]);
-      console.log(`🗑️ [trash] ${nodeType} ${nodePath} → ${target}`);
-      // 回收站按保留期与容量上限自清理；同一批操作合并执行，失败不影响删除本身
-      scheduleTrashRetention(rootPath);
-      return target;
-    } catch (error) {
-      console.error('移入回收站失败:', error);
-      return null;
-    }
-  }, [apiReady, rootPath]);
-
-  const renameNode = useCallback(async (
-    oldPath: string,
-    newName: string,
-    _nodeType: 'file' | 'folder'
-  ): Promise<boolean> => {
-    if (!apiReady) {
-      console.warn('⚠️ [renameNode] API 未就绪，跳过执行');
-      return false;
-    }
-
-    if (!newName.trim()) {
-      return false;
-    }
-
-    try {
-      const api = await initFileSystemAPI();
-      // 构建新路径：取旧路径的父目录 + 新名称
-      const separator = oldPath.includes('/') ? '/' : '\\';
-      const parentPath = oldPath.substring(0, oldPath.lastIndexOf(separator));
-      const newPath = `${parentPath}${separator}${newName.trim()}`;
-
-      await api.rename(oldPath, newPath);
-
-      // 通知 JDT.LS / Metals：原路径删除 + 新路径创建（包/类归属可能随重命名变化）
-      notifyWatchedFilesChanges([
-        { uri: pathToUri(oldPath), type: WatchChangeType.Deleted },
-        { uri: pathToUri(newPath), type: WatchChangeType.Created },
-      ]);
-
-      // 刷新文件树以反映重命名
-      await refreshTree();
-      return true;
-    } catch (error) {
-      console.error('重命名失败:', error);
-      return false;
-    }
-  }, [apiReady, refreshTree]);
-
-  const moveNode = useCallback(async (
-    srcPath: string,
-    targetDirPath: string,
-    nodeType: 'file' | 'folder'
-  ): Promise<boolean> => {
-    if (!apiReady) {
-      console.warn('⚠️ [moveNode] API 未就绪，跳过执行');
-      return false;
-    }
-
-    if (!srcPath.trim() || !targetDirPath.trim()) {
-      return false;
-    }
-
-    try {
-      const api = await initFileSystemAPI();
-      const srcName = srcPath.split(/[/\\]/).pop() || '';
-      if (!srcName) return false;
-
-      const separator = targetDirPath.includes('\\') ? '\\' : '/';
-      const targetBase = targetDirPath.replace(/[\\/]+$/, '');
-      const newPath = `${targetBase}${separator}${srcName}`;
-
-      // 防御：目标位置与原路径相同，无需移动
-      if (newPath === srcPath) return false;
-
-      // 防御：文件夹不能移动到自身或其子目录内（避免循环）
-      // 判定方向：目标路径位于源路径内部（newPath 以 srcPath + 分隔符开头）
-      if (nodeType === 'folder') {
-        const normSrc = srcPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
-        const normNew = newPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
-        if (normNew === normSrc || normNew.startsWith(normSrc + '/')) return false;
+      if (!newName.trim()) {
+        return false;
       }
 
-      await api.rename(srcPath, newPath);
+      try {
+        const api = await initFileSystemAPI();
+        // 构建新路径：取旧路径的父目录 + 新名称
+        const separator = oldPath.includes('/') ? '/' : '\\';
+        const parentPath = oldPath.substring(0, oldPath.lastIndexOf(separator));
+        const newPath = `${parentPath}${separator}${newName.trim()}`;
 
-      // 通知 JDT.LS / Metals：原路径删除 + 新路径创建（跨目录移动改变包归属）
-      notifyWatchedFilesChanges([
-        { uri: pathToUri(srcPath), type: WatchChangeType.Deleted },
-        { uri: pathToUri(newPath), type: WatchChangeType.Created },
-      ]);
+        await api.rename(oldPath, newPath);
 
-      // 刷新文件树以反映移动
-      await refreshTree();
-      return true;
-    } catch (error) {
-      console.error('移动失败:', error);
-      return false;
-    }
-  }, [apiReady, refreshTree]);
+        // 通知 JDT.LS / Metals：原路径删除 + 新路径创建（包/类归属可能随重命名变化）
+        notifyWatchedFilesChanges([
+          { uri: pathToUri(oldPath), type: WatchChangeType.Deleted },
+          { uri: pathToUri(newPath), type: WatchChangeType.Created }
+        ]);
 
-  const copyNode = useCallback(async (
-    srcPath: string,
-    targetDirPath: string,
-    nodeType: 'file' | 'folder'
-  ): Promise<boolean> => {
-    if (!apiReady) {
-      console.warn('⚠️ [copyNode] API 未就绪，跳过执行');
-      return false;
-    }
+        // 刷新文件树以反映重命名
+        await refreshTree();
+        return true;
+      } catch (error) {
+        console.error('重命名失败:', error);
+        return false;
+      }
+    },
+    [apiReady, refreshTree]
+  );
 
-    if (!srcPath.trim() || !targetDirPath.trim()) {
-      return false;
-    }
-
-    try {
-      const api = await initFileSystemAPI();
-      const srcName = srcPath.split(/[/\\]/).pop() || '';
-      if (!srcName) return false;
-
-      const separator = targetDirPath.includes('\\') ? '\\' : '/';
-      const targetBase = targetDirPath.replace(/[\\/]+$/, '');
-
-      // 防御：文件夹不能复制到自身或其子目录内（避免无限嵌套）
-      // 判定方向：目标目录位于源路径内部（targetBase 以 srcPath + 分隔符开头）
-      if (nodeType === 'folder') {
-        const normSrc = srcPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
-        const normTarget = targetBase.replace(/[\\/]+$/, '').replace(/\\/g, '/');
-        if (normTarget === normSrc || normTarget.startsWith(normSrc + '/')) return false;
+  const moveNode = useCallback(
+    async (srcPath: string, targetDirPath: string, nodeType: 'file' | 'folder'): Promise<boolean> => {
+      if (!apiReady) {
+        console.warn('⚠️ [moveNode] API 未就绪，跳过执行');
+        return false;
       }
 
-      // 目标已存在同名时自动追加"副本"后缀，避免覆盖
-      let destPath = `${targetBase}${separator}${srcName}`;
-      let counter = 1;
-      while (await api.exists(destPath)) {
-        destPath = `${targetBase}${separator}${makeCopyName(srcName, counter)}`;
-        counter++;
+      if (!srcPath.trim() || !targetDirPath.trim()) {
+        return false;
       }
 
-      await api.copy(srcPath, destPath);
+      try {
+        const api = await initFileSystemAPI();
+        const srcName = srcPath.split(/[/\\]/).pop() || '';
+        if (!srcName) return false;
 
-      // 通知 JDT.LS / Metals：复制产生了新文件/目录
-      notifyWatchedFilesChanges([
-        { uri: pathToUri(destPath), type: WatchChangeType.Created },
-      ]);
+        const separator = targetDirPath.includes('\\') ? '\\' : '/';
+        const targetBase = targetDirPath.replace(/[\\/]+$/, '');
+        const newPath = `${targetBase}${separator}${srcName}`;
 
-      // 刷新文件树以反映复制结果
-      await refreshTree();
-      return true;
-    } catch (error) {
-      console.error('复制失败:', error);
-      return false;
-    }
-  }, [apiReady, refreshTree]);
+        // 防御：目标位置与原路径相同，无需移动
+        if (newPath === srcPath) return false;
+
+        // 防御：文件夹不能移动到自身或其子目录内（避免循环）
+        // 判定方向：目标路径位于源路径内部（newPath 以 srcPath + 分隔符开头）
+        if (nodeType === 'folder') {
+          const normSrc = srcPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+          const normNew = newPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+          if (normNew === normSrc || normNew.startsWith(normSrc + '/')) return false;
+        }
+
+        await api.rename(srcPath, newPath);
+
+        // 通知 JDT.LS / Metals：原路径删除 + 新路径创建（跨目录移动改变包归属）
+        notifyWatchedFilesChanges([
+          { uri: pathToUri(srcPath), type: WatchChangeType.Deleted },
+          { uri: pathToUri(newPath), type: WatchChangeType.Created }
+        ]);
+
+        // 刷新文件树以反映移动
+        await refreshTree();
+        return true;
+      } catch (error) {
+        console.error('移动失败:', error);
+        return false;
+      }
+    },
+    [apiReady, refreshTree]
+  );
+
+  const copyNode = useCallback(
+    async (srcPath: string, targetDirPath: string, nodeType: 'file' | 'folder'): Promise<boolean> => {
+      if (!apiReady) {
+        console.warn('⚠️ [copyNode] API 未就绪，跳过执行');
+        return false;
+      }
+
+      if (!srcPath.trim() || !targetDirPath.trim()) {
+        return false;
+      }
+
+      try {
+        const api = await initFileSystemAPI();
+        const srcName = srcPath.split(/[/\\]/).pop() || '';
+        if (!srcName) return false;
+
+        const separator = targetDirPath.includes('\\') ? '\\' : '/';
+        const targetBase = targetDirPath.replace(/[\\/]+$/, '');
+
+        // 防御：文件夹不能复制到自身或其子目录内（避免无限嵌套）
+        // 判定方向：目标目录位于源路径内部（targetBase 以 srcPath + 分隔符开头）
+        if (nodeType === 'folder') {
+          const normSrc = srcPath.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+          const normTarget = targetBase.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+          if (normTarget === normSrc || normTarget.startsWith(normSrc + '/')) return false;
+        }
+
+        // 目标已存在同名时自动追加"副本"后缀，避免覆盖
+        let destPath = `${targetBase}${separator}${srcName}`;
+        let counter = 1;
+        while (await api.exists(destPath)) {
+          destPath = `${targetBase}${separator}${makeCopyName(srcName, counter)}`;
+          counter++;
+        }
+
+        await api.copy(srcPath, destPath);
+
+        // 通知 JDT.LS / Metals：复制产生了新文件/目录
+        notifyWatchedFilesChanges([{ uri: pathToUri(destPath), type: WatchChangeType.Created }]);
+
+        // 刷新文件树以反映复制结果
+        await refreshTree();
+        return true;
+      } catch (error) {
+        console.error('复制失败:', error);
+        return false;
+      }
+    },
+    [apiReady, refreshTree]
+  );
 
   return {
     rootPath,
@@ -856,15 +855,11 @@ const useFileSystem = (initialPath?: string) => {
     moveNode,
     copyNode,
     refreshTree,
-    setFileTree,
+    setFileTree
   };
 };
 
-function addToTree(
-  nodes: FileNode[],
-  targetParentPath: string,
-  newNode: FileNode
-): FileNode[] {
+function addToTree(nodes: FileNode[], targetParentPath: string, newNode: FileNode): FileNode[] {
   return nodes.map(node => {
     if (node.path === targetParentPath && node.type === 'folder') {
       return {
@@ -872,14 +867,14 @@ function addToTree(
         children: [...(node.children || []), newNode].sort((a, b) => {
           if (a.type !== b.type) return a.type === 'folder' ? -1 : 1;
           return a.name.localeCompare(b.name);
-        }),
+        })
       };
     }
 
     if (node.children) {
       return {
         ...node,
-        children: addToTree(node.children, targetParentPath, newNode),
+        children: addToTree(node.children, targetParentPath, newNode)
       };
     }
 
@@ -894,7 +889,7 @@ function removeFromTree(nodes: FileNode[], targetPath: string): FileNode[] {
       if (node.children) {
         return {
           ...node,
-          children: removeFromTree(node.children, targetPath),
+          children: removeFromTree(node.children, targetPath)
         };
       }
       return node;

@@ -12,9 +12,9 @@
 export const MAX_COMPACT_DEPTH = 16;
 
 export interface CompactNode {
-    name: string;
-    path: string;
-    type: 'file' | 'folder';
+  name: string;
+  path: string;
+  type: 'file' | 'folder';
 }
 
 /**
@@ -22,19 +22,19 @@ export interface CompactNode {
  * 只读调用方已缓存的目录内容：未探测过的层级按普通行展示（链到此为止）。
  */
 export function compactChainOf<T extends CompactNode>(node: T, childrenOf: Map<string, T[]>): T[] {
-    const chain: T[] = [node];
-    const seen = new Set<string>([node.path]);
-    while (chain.length < MAX_COMPACT_DEPTH) {
-        const children = childrenOf.get(chain[chain.length - 1].path);
-        if (!children || children.length !== 1) {
-            break;
-        }
-        const only = children[0];
-        if (only.type !== 'folder' || seen.has(only.path)) {
-            break;
-        }
-        chain.push(only);
-        seen.add(only.path);
+  const chain: T[] = [node];
+  const seen = new Set<string>([node.path]);
+  while (chain.length < MAX_COMPACT_DEPTH) {
+    const children = childrenOf.get(chain[chain.length - 1].path);
+    if (!children || children.length !== 1) {
+      break;
     }
-    return chain;
+    const only = children[0];
+    if (only.type !== 'folder' || seen.has(only.path)) {
+      break;
+    }
+    chain.push(only);
+    seen.add(only.path);
+  }
+  return chain;
 }

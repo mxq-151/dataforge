@@ -41,10 +41,7 @@ export interface DataExploreSessionService {
   removeDir: (dir: string) => Promise<void>;
 }
 
-export function createDeSessionService(
-  baseDir: string | null,
-  username: string,
-): DataExploreSessionService {
+export function createDeSessionService(baseDir: string | null, username: string): DataExploreSessionService {
   const fileName = `user_${username || 'user'}.sql`;
   return {
     baseDir,
@@ -87,6 +84,6 @@ export function createDeSessionService(
       } catch (err) {
         console.warn('[dataExploreSessionService] 删除会话目录失败:', err);
       }
-    },
+    }
   };
 }

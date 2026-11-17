@@ -19,12 +19,7 @@ interface DagCanvasProps {
   showHoverLabel?: boolean;
 }
 
-const DagCanvas: React.FC<DagCanvasProps> = ({
-  readonly = false,
-  onGraphReady,
-  children,
-  showHoverLabel = true,
-}) => {
+const DagCanvas: React.FC<DagCanvasProps> = ({ readonly = false, onGraphReady, children, showHoverLabel = true }) => {
   const paperRef = useRef<HTMLDivElement>(null);
   const minimapRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -104,12 +99,7 @@ const DagCanvas: React.FC<DagCanvasProps> = ({
         },
         validateConnection(data) {
           const { sourceCell, targetCell } = data;
-          if (
-            sourceCell &&
-            targetCell &&
-            sourceCell.isNode() &&
-            targetCell.isNode()
-          ) {
+          if (sourceCell && targetCell && sourceCell.isNode() && targetCell.isNode()) {
             const sourceData = sourceCell.getData();
             if (!sourceData) return true;
             // CONDITIONS 节点最多允许 2 条出边
@@ -117,7 +107,7 @@ const DagCanvas: React.FC<DagCanvasProps> = ({
             const edges = graph.getConnectedEdges(sourceCell);
             if (!edges || edges.length < 2) return true;
             let len = 0;
-            return !edges.some((edge) => {
+            return !edges.some(edge => {
               if (edge.getSourceCellId() === sourceCell.id) {
                 len++;
               }
@@ -131,11 +121,7 @@ const DagCanvas: React.FC<DagCanvasProps> = ({
           const targetData = edge.getTargetNode()?.getData();
           edge.setAttrs({
             line: {
-              strokeDasharray:
-                sourceData?.taskExecuteType === 'STREAM' ||
-                targetData?.taskExecuteType === 'STREAM'
-                  ? '5 5'
-                  : 'none'
+              strokeDasharray: sourceData?.taskExecuteType === 'STREAM' || targetData?.taskExecuteType === 'STREAM' ? '5 5' : 'none'
             }
           });
           return true;
@@ -178,7 +164,7 @@ const DagCanvas: React.FC<DagCanvasProps> = ({
       const data = node.getData() as { taskName?: string } | undefined;
       const nodeName = data?.taskName || node.id;
       const markup = node.getMarkup() as Markup.JSONMarkup[];
-      const fo = markup.find((m) => m.tagName === 'foreignObject');
+      const fo = markup.find(m => m.tagName === 'foreignObject');
       node.addTools({
         name: 'button',
         args: {

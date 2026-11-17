@@ -34,8 +34,7 @@ declare global {
 }
 
 /** 非 Electron 环境（纯浏览器调试）没有该桥，调用方据此隐藏入口 */
-export const canExportConfig = (): boolean =>
-  typeof window !== 'undefined' && typeof window.dataforge?.storeExport === 'function';
+export const canExportConfig = (): boolean => typeof window !== 'undefined' && typeof window.dataforge?.storeExport === 'function';
 
 const pad = (n: number): string => String(n).padStart(2, '0');
 
@@ -56,7 +55,7 @@ export async function exportDiagnosticConfig(): Promise<ConfigExportSummary> {
 
   const [stores, meta] = await Promise.all([
     bridge.storeExport(),
-    bridge.systemInfo().catch(() => ({ os_version: '', dataforge_version: '' })),
+    bridge.systemInfo().catch(() => ({ os_version: '', dataforge_version: '' }))
   ]);
 
   const filename = buildConfigExportFilename();
@@ -65,7 +64,7 @@ export async function exportDiagnosticConfig(): Promise<ConfigExportSummary> {
     dataforge_version: meta.dataforge_version || '',
     os_version: meta.os_version || '',
     note: '本文件由「设置 → 诊断配置导出」生成。凭据类字段（API Key、令牌、口令）已在导出前替换为 ***，可安全发送给他人排查问题。',
-    stores: stores ?? {},
+    stores: stores ?? {}
   };
 
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });

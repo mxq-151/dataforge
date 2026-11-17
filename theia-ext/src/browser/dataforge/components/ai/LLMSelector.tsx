@@ -18,26 +18,22 @@ interface LLMSelectorProps {
   disabled?: boolean;
 }
 
-const LLMSelector: React.FC<LLMSelectorProps> = ({
-  models,
-  selectedId,
-  onChange,
-  disabled,
-}) => {
-  const handleChange = useCallback((e: React.ChangeEvent<HTMLSelectElement>) => {
-    const id = e.target.value;
-    if (!id) {
-      onChange(null);
-      return;
-    }
-    const m = models.find(x => x.id === id) ?? null;
-    onChange(m);
-  }, [models, onChange]);
+const LLMSelector: React.FC<LLMSelectorProps> = ({ models, selectedId, onChange, disabled }) => {
+  const handleChange = useCallback(
+    (e: React.ChangeEvent<HTMLSelectElement>) => {
+      const id = e.target.value;
+      if (!id) {
+        onChange(null);
+        return;
+      }
+      const m = models.find(x => x.id === id) ?? null;
+      onChange(m);
+    },
+    [models, onChange]
+  );
 
   const selectedModel = models.find(m => m.id === selectedId) ?? null;
-  const displayText = selectedModel
-    ? selectedModel.name
-    : (models.length === 0 ? '默认模型' : '选择模型');
+  const displayText = selectedModel ? selectedModel.name : models.length === 0 ? '默认模型' : '选择模型';
 
   return (
     <select
@@ -45,9 +41,7 @@ const LLMSelector: React.FC<LLMSelectorProps> = ({
       value={selectedId ?? ''}
       onChange={handleChange}
       disabled={disabled || models.length === 0}
-      title={selectedModel
-        ? `${selectedModel.name} (${selectedModel.providerID}/${selectedModel.modelID})`
-        : '选择 LLM 模型'}
+      title={selectedModel ? `${selectedModel.name} (${selectedModel.providerID}/${selectedModel.modelID})` : '选择 LLM 模型'}
     >
       {models.length === 0 ? (
         <option value="">{displayText}</option>

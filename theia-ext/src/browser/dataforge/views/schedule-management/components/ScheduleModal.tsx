@@ -1,24 +1,34 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import {
-  Clock, RefreshCw, Save, Trash2, ArrowUpCircle, ArrowDownCircle, AlertTriangle, ShieldAlert,
-} from 'lucide-react';
+import { Clock, RefreshCw, Save, Trash2, ArrowUpCircle, ArrowDownCircle, AlertTriangle, ShieldAlert } from 'lucide-react';
 import type {
   DolphinSchedulerApi,
   DSWorkflowDefinition,
   DSSchedule,
   DSScheduleForm,
-  DSAlertGroup, DSWorkerGroup, DSEnvironment, DSTenant,
+  DSAlertGroup,
+  DSWorkerGroup,
+  DSEnvironment,
+  DSTenant
 } from '../../../types/dolphinscheduler';
 import {
-  ReleaseState, parseReleaseState,
-  FailureStrategy, WarningType, Priority,
-  DEFAULT_SCHEDULE_TIMEZONE, SCHEDULE_TIMEZONE_OPTIONS,
+  ReleaseState,
+  parseReleaseState,
+  FailureStrategy,
+  WarningType,
+  Priority,
+  DEFAULT_SCHEDULE_TIMEZONE,
+  SCHEDULE_TIMEZONE_OPTIONS
 } from '../../../types/dolphinscheduler';
 import { useAuth } from '../../../contexts/AuthContext';
 import { canManageSchedule } from '../../../utils/roleAccess';
 import {
-  CRON_PRESETS, validateCrontab, describeCrontab, nextFireTimes, isLocallyComputable,
-  defaultScheduleRange, validateScheduleRange,
+  CRON_PRESETS,
+  validateCrontab,
+  describeCrontab,
+  nextFireTimes,
+  isLocallyComputable,
+  defaultScheduleRange,
+  validateScheduleRange
 } from '../../../utils/crontab';
 import { ConfirmModal } from '../shared';
 import '../ScheduleManagementPanel.css';
@@ -55,9 +65,7 @@ export interface ScheduleModalProps {
   onChanged?: () => void;
 }
 
-const PRIORITY_ORDER: Priority[] = [
-  Priority.HIGHEST, Priority.HIGH, Priority.MEDIUM, Priority.LOW, Priority.LOWEST,
-];
+const PRIORITY_ORDER: Priority[] = [Priority.HIGHEST, Priority.HIGH, Priority.MEDIUM, Priority.LOW, Priority.LOWEST];
 
 /** 默认表单：每天 02:00、立即生效、长期有效 —— 数仓离线调度的最常见形态 */
 export function buildDefaultScheduleForm(): DSScheduleForm {
@@ -73,7 +81,7 @@ export function buildDefaultScheduleForm(): DSScheduleForm {
     workflowInstancePriority: Priority.MEDIUM,
     workerGroup: 'default',
     environmentCode: null,
-    tenantCode: null,
+    tenantCode: null
   };
 }
 
@@ -85,7 +93,7 @@ export function scheduleToForm(schedule: DSSchedule): DSScheduleForm {
     crontab: schedule.crontab || base.crontab,
     startTime: schedule.startTime || base.startTime,
     endTime: schedule.endTime || base.endTime,
-    timezoneId: schedule.timezoneId || base.timezoneId,
+    timezoneId: schedule.timezoneId || base.timezoneId
   };
 }
 
@@ -106,7 +114,7 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
   alertGroups,
   tenants,
   onClose,
-  onChanged,
+  onChanged
 }) => {
   const { user } = useAuth();
   const allowed = canManageSchedule(user);
@@ -136,7 +144,7 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
       const res = await api.schedule.list(projectCode, {
         pageNo: 1,
         pageSize: 50,
-        workflowDefinitionCode: workflow.code,
+        workflowDefinitionCode: workflow.code
       });
       if (res.code === 0) {
         const found = pickFirst(res.data);
@@ -152,24 +160,20 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
     }
   }, [api, projectCode, workflow.code]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
 
   const cronValidation = useMemo(() => validateCrontab(form.crontab), [form.crontab]);
-  const cronDescription = useMemo(
-    () => (cronValidation.valid ? describeCrontab(form.crontab) : ''),
-    [cronValidation.valid, form.crontab],
-  );
+  const cronDescription = useMemo(() => (cronValidation.valid ? describeCrontab(form.crontab) : ''), [cronValidation.valid, form.crontab]);
   const locallyComputable = useMemo(() => isLocallyComputable(form.crontab), [form.crontab]);
   /** 本地推导的下次触发时间：即时反馈用，不发请求（与模块内「输入不自动查询」一致） */
   const localPreview = useMemo(
     () => (cronValidation.valid ? nextFireTimes(form.crontab, 5, form.timezoneId) : []),
-    [cronValidation.valid, form.crontab, form.timezoneId],
+    [cronValidation.valid, form.crontab, form.timezoneId]
   );
 
-  const rangeError = useMemo(
-    () => validateScheduleRange(form.startTime, form.endTime),
-    [form.startTime, form.endTime],
-  );
+  const rangeError = useMemo(() => validateScheduleRange(form.startTime, form.endTime), [form.startTime, form.endTime]);
   const needAlertGroup = form.warningType !== WarningType.NONE && form.warningGroupId === null;
 
   const workflowOnline = parseReleaseState(workflow.releaseState) === ReleaseState.ONLINE;
@@ -185,7 +189,7 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
         startTime: form.startTime,
         endTime: form.endTime,
         crontab: form.crontab.trim(),
-        timezoneId: form.timezoneId,
+        timezoneId: form.timezoneId
       });
       if (res.code === 0) {
         const times = Array.isArray(res.data) ? res.data : [];
@@ -211,14 +215,17 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
   }, [allowed, cronValidation, rangeError, needAlertGroup]);
 
   const handleSave = async () => {
-    if (blockingError) { setError(blockingError); return; }
+    if (blockingError) {
+      setError(blockingError);
+      return;
+    }
     setSaving(true);
     setError(null);
     // 通知策略为「都不发」时清掉告警组，避免把无意义的 id 一起提交
     const payload: DSScheduleForm = {
       ...form,
       crontab: form.crontab.trim(),
-      warningGroupId: form.warningType === WarningType.NONE ? null : form.warningGroupId,
+      warningGroupId: form.warningType === WarningType.NONE ? null : form.warningGroupId
     };
     try {
       const res = existing
@@ -264,7 +271,7 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
         } catch (e: any) {
           setError(e.message || (goingOnline ? '启用定时失败' : '停用定时失败'));
         }
-      },
+      }
     });
   };
 
@@ -288,7 +295,7 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
         } catch (e: any) {
           setError(e.message || '删除定时失败');
         }
-      },
+      }
     });
   };
 
@@ -344,14 +351,19 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
 
               {/* ---- crontab ---- */}
               <div className="sm-modal__field">
-                <label>crontab 表达式<span className="sm-required">*</span></label>
+                <label>
+                  crontab 表达式<span className="sm-required">*</span>
+                </label>
                 <input
                   type="text"
                   data-testid="schedule-crontab"
                   value={form.crontab}
                   placeholder="如 0 0 2 * * ?"
                   disabled={!allowed}
-                  onChange={e => { patch({ crontab: e.target.value }); invalidateServerPreview(); }}
+                  onChange={e => {
+                    patch({ crontab: e.target.value });
+                    invalidateServerPreview();
+                  }}
                 />
                 <div className="sm-cron-presets">
                   {CRON_PRESETS.map(p => (
@@ -360,19 +372,22 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
                       type="button"
                       className={`sm-cron-preset ${form.crontab.trim() === p.value ? 'sm-cron-preset--active' : ''}`}
                       disabled={!allowed}
-                      onClick={() => { patch({ crontab: p.value }); invalidateServerPreview(); }}
+                      onClick={() => {
+                        patch({ crontab: p.value });
+                        invalidateServerPreview();
+                      }}
                     >
                       {p.label}
                     </button>
                   ))}
                 </div>
-                {!cronValidation.valid && form.crontab.trim() !== '' && (
-                  <div className="sm-field-error">{cronValidation.error}</div>
+                {!cronValidation.valid && form.crontab.trim() !== '' && <div className="sm-field-error">{cronValidation.error}</div>}
+                {cronDescription && (
+                  <div className="sm-field-hint" data-testid="cron-desc">
+                    {cronDescription}
+                  </div>
                 )}
-                {cronDescription && <div className="sm-field-hint" data-testid="cron-desc">{cronDescription}</div>}
-                <div className="sm-field-hint">
-                  格式为 Quartz（秒 分 时 日 月 周 [年]），「日」「周」必须有一个写 ?，周字段 1=周日。
-                </div>
+                <div className="sm-field-hint">格式为 Quartz（秒 分 时 日 月 周 [年]），「日」「周」必须有一个写 ?，周字段 1=周日。</div>
               </div>
 
               {/* ---- 下次触发时间 ---- */}
@@ -381,13 +396,13 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
                 <div className="sm-cron-preview" data-testid="cron-preview">
                   {previewList.length === 0 ? (
                     <div className="sm-cron-preview__empty">
-                      {locallyComputable
-                        ? '暂无法推算，请检查表达式与生效区间'
-                        : '该表达式含本地不支持的语法，请点右侧按钮由调度系统预览'}
+                      {locallyComputable ? '暂无法推算，请检查表达式与生效区间' : '该表达式含本地不支持的语法，请点右侧按钮由调度系统预览'}
                     </div>
                   ) : (
                     <ol className="sm-cron-preview__list">
-                      {previewList.map((t, i) => <li key={`${t}-${i}`}>{t}</li>)}
+                      {previewList.map((t, i) => (
+                        <li key={`${t}-${i}`}>{t}</li>
+                      ))}
                     </ol>
                   )}
                   <div className="sm-cron-preview__side">
@@ -409,23 +424,33 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
               {/* ---- 生效区间 ---- */}
               <div className="sm-schedule__row">
                 <div className="sm-modal__field">
-                  <label>生效开始时间<span className="sm-required">*</span></label>
+                  <label>
+                    生效开始时间<span className="sm-required">*</span>
+                  </label>
                   <input
                     type="text"
                     value={form.startTime}
                     placeholder="yyyy-MM-dd HH:mm:ss"
                     disabled={!allowed}
-                    onChange={e => { patch({ startTime: e.target.value }); invalidateServerPreview(); }}
+                    onChange={e => {
+                      patch({ startTime: e.target.value });
+                      invalidateServerPreview();
+                    }}
                   />
                 </div>
                 <div className="sm-modal__field">
-                  <label>生效结束时间<span className="sm-required">*</span></label>
+                  <label>
+                    生效结束时间<span className="sm-required">*</span>
+                  </label>
                   <input
                     type="text"
                     value={form.endTime}
                     placeholder="yyyy-MM-dd HH:mm:ss"
                     disabled={!allowed}
-                    onChange={e => { patch({ endTime: e.target.value }); invalidateServerPreview(); }}
+                    onChange={e => {
+                      patch({ endTime: e.target.value });
+                      invalidateServerPreview();
+                    }}
                   />
                 </div>
               </div>
@@ -437,10 +462,15 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
                   className="sm-select"
                   value={form.timezoneId}
                   disabled={!allowed}
-                  onChange={e => { patch({ timezoneId: e.target.value }); invalidateServerPreview(); }}
+                  onChange={e => {
+                    patch({ timezoneId: e.target.value });
+                    invalidateServerPreview();
+                  }}
                 >
                   {SCHEDULE_TIMEZONE_OPTIONS.map(tz => (
-                    <option key={tz.value} value={tz.value}>{tz.label}</option>
+                    <option key={tz.value} value={tz.value}>
+                      {tz.label}
+                    </option>
                   ))}
                   {/* 历史数据里的自定义时区不在预置列表内，保留为可选项避免被静默改掉 */}
                   {!SCHEDULE_TIMEZONE_OPTIONS.some(tz => tz.value === form.timezoneId) && (
@@ -483,10 +513,12 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
                   data-testid="schedule-warning-type"
                   value={form.warningType}
                   disabled={!allowed}
-                  onChange={e => patch({
-                    warningType: e.target.value as WarningType,
-                    warningGroupId: e.target.value === WarningType.NONE ? null : form.warningGroupId,
-                  })}
+                  onChange={e =>
+                    patch({
+                      warningType: e.target.value as WarningType,
+                      warningGroupId: e.target.value === WarningType.NONE ? null : form.warningGroupId
+                    })
+                  }
                 >
                   <option value={WarningType.NONE}>都不发</option>
                   <option value={WarningType.SUCCESS}>成功发</option>
@@ -497,7 +529,9 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
 
               {form.warningType !== WarningType.NONE && (
                 <div className="sm-modal__field">
-                  <label>告警组<span className="sm-required">*</span></label>
+                  <label>
+                    告警组<span className="sm-required">*</span>
+                  </label>
                   <select
                     className="sm-select"
                     data-testid="schedule-warning-group"
@@ -508,7 +542,8 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
                     <option value="">请选择告警组</option>
                     {(alertGroups ?? []).map(ag => (
                       <option key={ag.id} value={ag.id}>
-                        {ag.groupName}{ag.description ? ` (${ag.description})` : ''}
+                        {ag.groupName}
+                        {ag.description ? ` (${ag.description})` : ''}
                       </option>
                     ))}
                   </select>
@@ -524,7 +559,11 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
                   disabled={!allowed}
                   onChange={e => patch({ workflowInstancePriority: e.target.value as Priority })}
                 >
-                  {PRIORITY_ORDER.map(p => <option key={p} value={p}>{p}</option>)}
+                  {PRIORITY_ORDER.map(p => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -538,7 +577,9 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
                 >
                   {workerGroups && workerGroups.length > 0 ? (
                     workerGroups.map(wg => (
-                      <option key={wg.workerGroup} value={wg.workerGroup}>{wg.workerGroup}</option>
+                      <option key={wg.workerGroup} value={wg.workerGroup}>
+                        {wg.workerGroup}
+                      </option>
                     ))
                   ) : (
                     <option value="default">default</option>
@@ -556,9 +597,17 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
                 >
                   <option value="">默认环境</option>
                   {(environments ?? [])
-                    .filter(env => !form.workerGroup || !env.workerGroups || env.workerGroups.length === 0 || env.workerGroups.includes(form.workerGroup))
+                    .filter(
+                      env =>
+                        !form.workerGroup ||
+                        !env.workerGroups ||
+                        env.workerGroups.length === 0 ||
+                        env.workerGroups.includes(form.workerGroup)
+                    )
                     .map(env => (
-                      <option key={env.code} value={env.code}>{env.name}</option>
+                      <option key={env.code} value={env.code}>
+                        {env.name}
+                      </option>
                     ))}
                 </select>
               </div>
@@ -574,7 +623,8 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
                   <option value="">请选择租户</option>
                   {(tenants ?? []).map(t => (
                     <option key={t.tenantCode} value={t.tenantCode}>
-                      {t.tenantCode}{t.description ? ` (${t.description})` : ''}
+                      {t.tenantCode}
+                      {t.description ? ` (${t.description})` : ''}
                     </option>
                   ))}
                 </select>
@@ -607,7 +657,9 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
               <span className="sm-modal__footer-spacer" />
             </>
           )}
-          <button className="sm-btn sm-btn--secondary" onClick={onClose}>关闭</button>
+          <button className="sm-btn sm-btn--secondary" onClick={onClose}>
+            关闭
+          </button>
           <button
             className="sm-btn sm-btn--primary"
             onClick={handleSave}
@@ -620,13 +672,7 @@ const ScheduleModal: React.FC<ScheduleModalProps> = ({
         </div>
       </div>
 
-      {confirm && (
-        <ConfirmModal
-          message={confirm.message}
-          onConfirm={confirm.onConfirm}
-          onCancel={() => setConfirm(null)}
-        />
-      )}
+      {confirm && <ConfirmModal message={confirm.message} onConfirm={confirm.onConfirm} onCancel={() => setConfirm(null)} />}
     </div>
   );
 };

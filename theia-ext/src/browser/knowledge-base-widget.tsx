@@ -13,36 +13,35 @@ import KnowledgeBasePanel from './dataforge/views/knowledge-base/KnowledgeBasePa
  */
 @injectable()
 export class KnowledgeBaseWidget extends ReactWidget {
+  static readonly ID = 'dataforge.widget.knowledge.view';
 
-    static readonly ID = 'dataforge.widget.knowledge.view';
+  constructor() {
+    super();
+    this.id = KnowledgeBaseWidget.ID;
+    this.title.label = '知识库';
+    this.title.caption = '知识库';
+    this.title.iconClass = codicon('book');
+    this.title.closable = false;
+    this.addClass('df-widget');
+    this.addClass('df-widget--knowledge');
+  }
 
-    constructor() {
-        super();
-        this.id = KnowledgeBaseWidget.ID;
-        this.title.label = '知识库';
-        this.title.caption = '知识库';
-        this.title.iconClass = codicon('book');
-        this.title.closable = false;
-        this.addClass('df-widget');
-        this.addClass('df-widget--knowledge');
-    }
+  @postConstruct()
+  protected init(): void {
+    this.update();
+  }
 
-    @postConstruct()
-    protected init(): void {
-        this.update();
-    }
+  protected onAfterAttach(msg: Message): void {
+    super.onAfterAttach(msg);
+    trace('widget.attach', { widgetId: this.id });
+  }
 
-    protected onAfterAttach(msg: Message): void {
-        super.onAfterAttach(msg);
-        trace('widget.attach', { widgetId: this.id });
-    }
+  protected onBeforeDetach(msg: Message): void {
+    trace('widget.detach', { widgetId: this.id });
+    super.onBeforeDetach(msg);
+  }
 
-    protected onBeforeDetach(msg: Message): void {
-        trace('widget.detach', { widgetId: this.id });
-        super.onBeforeDetach(msg);
-    }
-
-    protected render(): React.ReactNode {
-        return <KnowledgeBasePanel />;
-    }
+  protected render(): React.ReactNode {
+    return <KnowledgeBasePanel />;
+  }
 }

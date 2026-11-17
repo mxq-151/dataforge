@@ -1,15 +1,31 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
-  ArrowLeft, ZoomIn, ZoomOut, Maximize2, Move,
-  GitBranch, RefreshCw, Play, Pause, StopCircle, RotateCcw,
-  Clock, User, HardDrive,
+  ArrowLeft,
+  ZoomIn,
+  ZoomOut,
+  Maximize2,
+  Move,
+  GitBranch,
+  RefreshCw,
+  Play,
+  Pause,
+  StopCircle,
+  RotateCcw,
+  Clock,
+  User,
+  HardDrive
 } from 'lucide-react';
 import { createRoot } from 'react-dom/client';
 import type { Root } from 'react-dom/client';
 import type { Graph, Node, Markup } from '@antv/x6';
 import type {
-  DSWorkflowInstance, DSTaskInstance, DSWorkflowTaskNode, DSWorkflowEdge,
-  DSEnvironment, DSWorkerGroup, DolphinSchedulerApi,
+  DSWorkflowInstance,
+  DSTaskInstance,
+  DSWorkflowTaskNode,
+  DSWorkflowEdge,
+  DSEnvironment,
+  DSWorkerGroup,
+  DolphinSchedulerApi
 } from '../../../types/dolphinscheduler';
 import { WorkflowExecutionStatus, TaskExecutionStatus } from '../../../types/dolphinscheduler';
 import TaskConfigModal from './task-configs/TaskConfigModal';
@@ -27,7 +43,7 @@ const WORKFLOW_STATUS_CONFIG: Record<number, { label: string; color: string; bgC
   [WorkflowExecutionStatus.READY_STOP]: { label: '准备停止', color: '#d18555', bgColor: '#4d2d1e' },
   [WorkflowExecutionStatus.STOP]: { label: '已停止', color: '#999999', bgColor: '#3c3c3c' },
   [WorkflowExecutionStatus.FAILURE]: { label: '失败', color: '#f48771', bgColor: '#5a1d1d' },
-  [WorkflowExecutionStatus.SUCCESS]: { label: '成功', color: '#89d185', bgColor: '#1e4d1e' },
+  [WorkflowExecutionStatus.SUCCESS]: { label: '成功', color: '#89d185', bgColor: '#1e4d1e' }
 };
 
 const TASK_STATUS_CONFIG: Record<number, { label: string; color: string; bgColor: string; isSpin?: boolean }> = {
@@ -43,7 +59,7 @@ const TASK_STATUS_CONFIG: Record<number, { label: string; color: string; bgColor
   [TaskExecutionStatus.KILL]: { label: '已Kill', color: '#999999', bgColor: '#3c3c3c' },
   [TaskExecutionStatus.WAITTING_THREAD]: { label: '等待线程', color: '#75beff', bgColor: '#1e3a5f' },
   [TaskExecutionStatus.WAITTING_DEPEND]: { label: '等待依赖', color: '#75beff', bgColor: '#1e3a5f' },
-  [TaskExecutionStatus.DELAY_EXECUTION]: { label: '延迟执行', color: '#d1a855', bgColor: '#4d3a1e' },
+  [TaskExecutionStatus.DELAY_EXECUTION]: { label: '延迟执行', color: '#d1a855', bgColor: '#4d3a1e' }
 };
 
 const NODE_STATUS_COLORS: Record<number, { border: string; bg: string; indicator: string }> = {
@@ -59,40 +75,47 @@ const NODE_STATUS_COLORS: Record<number, { border: string; bg: string; indicator
   [TaskExecutionStatus.KILL]: { border: '#666666', bg: '#2d2d30', indicator: '#666666' },
   [TaskExecutionStatus.WAITTING_THREAD]: { border: '#75beff', bg: '#1e3a5f', indicator: '#75beff' },
   [TaskExecutionStatus.WAITTING_DEPEND]: { border: '#75beff', bg: '#1e3a5f', indicator: '#75beff' },
-  [TaskExecutionStatus.DELAY_EXECUTION]: { border: '#d1a855', bg: '#4d3a1e', indicator: '#d1a855' },
+  [TaskExecutionStatus.DELAY_EXECUTION]: { border: '#d1a855', bg: '#4d3a1e', indicator: '#d1a855' }
 };
 
 const WORKFLOW_STATE_STRING_TO_ENUM: Record<string, WorkflowExecutionStatus> = {
-  'SUBMITTED_SUCCESS': WorkflowExecutionStatus.SUBMITTED_SUCCESS,
-  'RUNNING_EXECUTION': WorkflowExecutionStatus.RUNNING_EXECUTION,
-  'READY_PAUSE': WorkflowExecutionStatus.READY_PAUSE,
-  'PAUSE': WorkflowExecutionStatus.PAUSE,
-  'READY_STOP': WorkflowExecutionStatus.READY_STOP,
-  'STOP': WorkflowExecutionStatus.STOP,
-  'FAILURE': WorkflowExecutionStatus.FAILURE,
-  'SUCCESS': WorkflowExecutionStatus.SUCCESS,
+  SUBMITTED_SUCCESS: WorkflowExecutionStatus.SUBMITTED_SUCCESS,
+  RUNNING_EXECUTION: WorkflowExecutionStatus.RUNNING_EXECUTION,
+  READY_PAUSE: WorkflowExecutionStatus.READY_PAUSE,
+  PAUSE: WorkflowExecutionStatus.PAUSE,
+  READY_STOP: WorkflowExecutionStatus.READY_STOP,
+  STOP: WorkflowExecutionStatus.STOP,
+  FAILURE: WorkflowExecutionStatus.FAILURE,
+  SUCCESS: WorkflowExecutionStatus.SUCCESS
 };
 
 const TASK_STATE_STRING_TO_ENUM: Record<string, TaskExecutionStatus> = {
-  'SUBMITTED_SUCCESS': TaskExecutionStatus.SUBMITTED_SUCCESS,
-  'RUNNING_EXECUTION': TaskExecutionStatus.RUNNING_EXECUTION,
-  'READY_PAUSE': TaskExecutionStatus.READY_PAUSE,
-  'PAUSE': TaskExecutionStatus.PAUSE,
-  'READY_STOP': TaskExecutionStatus.READY_STOP,
-  'STOP': TaskExecutionStatus.STOP,
-  'FAILURE': TaskExecutionStatus.FAILURE,
-  'SUCCESS': TaskExecutionStatus.SUCCESS,
-  'NEED_FAULT_TOLERANCE': TaskExecutionStatus.NEED_FAULT_TOLERANCE,
-  'KILL': TaskExecutionStatus.KILL,
-  'WAITTING_THREAD': TaskExecutionStatus.WAITTING_THREAD,
-  'WAITTING_DEPEND': TaskExecutionStatus.WAITTING_DEPEND,
-  'DELAY_EXECUTION': TaskExecutionStatus.DELAY_EXECUTION,
+  SUBMITTED_SUCCESS: TaskExecutionStatus.SUBMITTED_SUCCESS,
+  RUNNING_EXECUTION: TaskExecutionStatus.RUNNING_EXECUTION,
+  READY_PAUSE: TaskExecutionStatus.READY_PAUSE,
+  PAUSE: TaskExecutionStatus.PAUSE,
+  READY_STOP: TaskExecutionStatus.READY_STOP,
+  STOP: TaskExecutionStatus.STOP,
+  FAILURE: TaskExecutionStatus.FAILURE,
+  SUCCESS: TaskExecutionStatus.SUCCESS,
+  NEED_FAULT_TOLERANCE: TaskExecutionStatus.NEED_FAULT_TOLERANCE,
+  KILL: TaskExecutionStatus.KILL,
+  WAITTING_THREAD: TaskExecutionStatus.WAITTING_THREAD,
+  WAITTING_DEPEND: TaskExecutionStatus.WAITTING_DEPEND,
+  DELAY_EXECUTION: TaskExecutionStatus.DELAY_EXECUTION
 };
 
 function formatDateTime(dt: string | null | undefined): string {
   if (!dt) return '-';
   try {
-    return new Date(dt).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    return new Date(dt).toLocaleString('zh-CN', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit'
+    });
   } catch {
     return dt;
   }
@@ -106,13 +129,7 @@ interface WorkflowInstanceDetailProps {
   onExecute: (instance: DSWorkflowInstance, executeType: string) => void;
 }
 
-const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
-  instance,
-  projectCode,
-  api,
-  onBack,
-  onExecute,
-}) => {
+const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({ instance, projectCode, api, onBack, onExecute }) => {
   const [taskInstances, setTaskInstances] = useState<DSTaskInstance[]>([]);
   const [nodes, setNodes] = useState<DSWorkflowTaskNode[]>([]);
   const [edges, setEdges] = useState<DSWorkflowEdge[]>([]);
@@ -136,11 +153,11 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
       try {
         const envRes = await api.environment.list({ pageNo: 1, pageSize: 100 });
         if (envRes.code === 0 && envRes.data) {
-          setEnvironments(Array.isArray(envRes.data) ? envRes.data : (envRes.data.totalList || []));
+          setEnvironments(Array.isArray(envRes.data) ? envRes.data : envRes.data.totalList || []);
         }
         const wgRes = await api.workerGroup.list(projectCode, { pageNo: 1, pageSize: 100 });
         if (wgRes.code === 0 && wgRes.data) {
-          setWorkerGroups(Array.isArray(wgRes.data) ? wgRes.data : (wgRes.data.totalList || []));
+          setWorkerGroups(Array.isArray(wgRes.data) ? wgRes.data : wgRes.data.totalList || []);
         }
       } catch (err) {
         console.warn('[WorkflowInstanceDetail] 加载环境/Worker组失败:', err);
@@ -159,7 +176,6 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
     if (detailLoadedKey.current === instance.id) return;
     detailLoadedKey.current = instance.id;
     const loadDetail = async () => {
-
       try {
         const detailRes = await api.workflowInstance.detail(instance.id, projectCode);
 
@@ -191,7 +207,7 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
                 timeout: task.timeout || 0,
                 delayTime: task.delayTime || 0,
                 x: location.x || 100,
-                y: location.y || 100,
+                y: location.y || 100
               };
             });
 
@@ -202,7 +218,7 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
                 sourceCode: r.preTaskCode,
                 targetCode: r.postTaskCode,
                 conditionType: r.conditionType || 'NONE',
-                conditionParams: r.conditionParams ? JSON.stringify(r.conditionParams) : undefined,
+                conditionParams: r.conditionParams ? JSON.stringify(r.conditionParams) : undefined
               }));
 
             console.log('[WorkflowInstanceDetail] 解析完成 - 节点数:', parsedNodes.length, '边数:', parsedEdges.length);
@@ -217,16 +233,12 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
 
         if (taskRes.code === 0 && taskRes.data) {
           const rawData = taskRes.data as any;
-          const rawTasks = Array.isArray(rawData?.taskList)
-            ? rawData.taskList
-            : Array.isArray(rawData)
-              ? rawData
-              : [];
+          const rawTasks = Array.isArray(rawData?.taskList) ? rawData.taskList : Array.isArray(rawData) ? rawData : [];
           console.log('[WorkflowInstanceDetail] rawTasks:', rawTasks);
 
           const tasks = rawTasks.map((task: any) => ({
             ...task,
-            state: TASK_STATE_STRING_TO_ENUM[task.state] ?? task.state,
+            state: TASK_STATE_STRING_TO_ENUM[task.state] ?? task.state
           }));
           console.log('[WorkflowInstanceDetail] taskInstances 数量:', tasks.length);
           setTaskInstances(tasks);
@@ -248,7 +260,7 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
       try {
         const [detailRes, taskRes] = await Promise.all([
           api.workflowInstance.detail(instance.id, projectCode),
-          api.workflowInstance.tasks(instance.id, projectCode),
+          api.workflowInstance.tasks(instance.id, projectCode)
         ]);
         if (detailRes.code === 0 && detailRes.data) {
           const fullInstance = detailRes.data as any;
@@ -256,15 +268,13 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
         }
         if (taskRes.code === 0 && taskRes.data) {
           const rawData = taskRes.data as any;
-          const rawTasks = Array.isArray(rawData?.taskList)
-            ? rawData.taskList
-            : Array.isArray(rawData)
-              ? rawData
-              : [];
-          setTaskInstances(rawTasks.map((task: any) => ({
-            ...task,
-            state: TASK_STATE_STRING_TO_ENUM[task.state] ?? task.state,
-          })));
+          const rawTasks = Array.isArray(rawData?.taskList) ? rawData.taskList : Array.isArray(rawData) ? rawData : [];
+          setTaskInstances(
+            rawTasks.map((task: any) => ({
+              ...task,
+              state: TASK_STATE_STRING_TO_ENUM[task.state] ?? task.state
+            }))
+          );
         }
       } catch (error) {
         console.warn('[WorkflowInstanceDetail] 定时刷新失败:', error);
@@ -279,7 +289,7 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
   const handleGraphReady = useCallback((graph: Graph) => {
     graphRef.current = graph;
     // graph 重建后旧的 React root 已失效（foreignObject DOM 被重建）
-    statusRootsRef.current.forEach((root) => root.unmount());
+    statusRootsRef.current.forEach(root => root.unmount());
     statusRootsRef.current.clear();
 
     graph.on('scale', ({ sx }) => setZoom(Math.round(sx * 100) / 100));
@@ -299,12 +309,12 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
       graph.fromJSON(buildGraph(nodes, edges));
     }
 
-    taskInstances.forEach((taskInst) => {
+    taskInstances.forEach(taskInst => {
       const node = graph.getCellById(String(taskInst.taskCode)) as Node | undefined;
       if (!node) return;
       // 首次为节点追加状态徽标 foreignObject markup
       const markup = node.getMarkup() as Markup.JSONMarkup[];
-      if (!markup.some((m) => m.selector === 'status-fo')) {
+      if (!markup.some(m => m.selector === 'status-fo')) {
         node.setMarkup([...NODE.markup, ...NODE_STATUS_MARKUP]);
       }
       const view = graph.findViewByCell(node);
@@ -319,39 +329,43 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
   // 组件卸载时清理状态徽标 React root
   useEffect(() => {
     return () => {
-      statusRootsRef.current.forEach((root) => root.unmount());
+      statusRootsRef.current.forEach(root => root.unmount());
       statusRootsRef.current.clear();
     };
   }, []);
 
   // 拉取任务日志；silent=true 时用于运行时定时静默刷新，不触发加载态、不清空旧内容
-  const fetchTaskLog = useCallback(async (taskId: number, projectCode: number, silent = false) => {
-    if (!silent) {
-      setLogLoading(true);
-      setLogContent('');
-    }
-    try {
-      const res = await api.taskInstance.log(projectCode, taskId);
-      if (res.code === 0) {
-        const logData = res.data as any;
-        const logMessage = typeof logData === 'string'
-          ? logData
-          : logData?.message || '';
-        setLogContent(logMessage || '暂无日志');
-      } else {
-        setLogContent(`错误: ${res.msg || `获取日志失败 (code: ${res.code})`}`);
+  const fetchTaskLog = useCallback(
+    async (taskId: number, projectCode: number, silent = false) => {
+      if (!silent) {
+        setLogLoading(true);
+        setLogContent('');
       }
-    } catch (e: any) {
-      setLogContent(`异常: ${e.message || e.toString() || '未知错误'}`);
-    } finally {
-      if (!silent) setLogLoading(false);
-    }
-  }, [api]);
+      try {
+        const res = await api.taskInstance.log(projectCode, taskId);
+        if (res.code === 0) {
+          const logData = res.data as any;
+          const logMessage = typeof logData === 'string' ? logData : logData?.message || '';
+          setLogContent(logMessage || '暂无日志');
+        } else {
+          setLogContent(`错误: ${res.msg || `获取日志失败 (code: ${res.code})`}`);
+        }
+      } catch (e: any) {
+        setLogContent(`异常: ${e.message || e.toString() || '未知错误'}`);
+      } finally {
+        if (!silent) setLogLoading(false);
+      }
+    },
+    [api]
+  );
 
-  const handleViewLog = useCallback((task: DSTaskInstance) => {
-    setLogTaskId(task.id);
-    fetchTaskLog(task.id, task.projectCode);
-  }, [fetchTaskLog]);
+  const handleViewLog = useCallback(
+    (task: DSTaskInstance) => {
+      setLogTaskId(task.id);
+      fetchTaskLog(task.id, task.projectCode);
+    },
+    [fetchTaskLog]
+  );
 
   const handleZoomIn = () => graphRef.current?.zoom(0.1);
   const handleZoomOut = () => graphRef.current?.zoom(-0.1);
@@ -415,7 +429,11 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
             </button>
           )}
           {curInstance.state === WorkflowExecutionStatus.FAILURE && (
-            <button className="sm-btn sm-btn--success sm-btn--xs" onClick={() => onExecute(curInstance, 'RESUME_WAITING_THREAD')} title="恢复">
+            <button
+              className="sm-btn sm-btn--success sm-btn--xs"
+              onClick={() => onExecute(curInstance, 'RESUME_WAITING_THREAD')}
+              title="恢复"
+            >
               <Play size={12} /> 恢复
             </button>
           )}
@@ -430,7 +448,11 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
             </>
           )}
           {curInstance.state === WorkflowExecutionStatus.PAUSE && (
-            <button className="sm-btn sm-btn--primary sm-btn--xs" onClick={() => onExecute(curInstance, 'RESUME_WAITING_THREAD')} title="恢复">
+            <button
+              className="sm-btn sm-btn--primary sm-btn--xs"
+              onClick={() => onExecute(curInstance, 'RESUME_WAITING_THREAD')}
+              title="恢复"
+            >
               <Play size={12} /> 恢复
             </button>
           )}
@@ -448,110 +470,131 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
             )}
 
             <div className="wi-canvas__legend">
-            <div className="wi-legend__item">
-              <span className="wi-legend__dot" style={{ backgroundColor: '#89d185' }}></span>
-              <span>成功</span>
+              <div className="wi-legend__item">
+                <span className="wi-legend__dot" style={{ backgroundColor: '#89d185' }}></span>
+                <span>成功</span>
+              </div>
+              <div className="wi-legend__item">
+                <span className="wi-legend__dot" style={{ backgroundColor: '#75beff' }}></span>
+                <span>运行中</span>
+              </div>
+              <div className="wi-legend__item">
+                <span className="wi-legend__dot" style={{ backgroundColor: '#f48771' }}></span>
+                <span>失败</span>
+              </div>
+              <div className="wi-legend__item">
+                <span className="wi-legend__dot" style={{ backgroundColor: '#d1a855' }}></span>
+                <span>暂停</span>
+              </div>
+              <div className="wi-legend__item">
+                <span className="wi-legend__dot" style={{ backgroundColor: '#666666' }}></span>
+                <span>停止/Kill</span>
+              </div>
             </div>
-            <div className="wi-legend__item">
-              <span className="wi-legend__dot" style={{ backgroundColor: '#75beff' }}></span>
-              <span>运行中</span>
-            </div>
-            <div className="wi-legend__item">
-              <span className="wi-legend__dot" style={{ backgroundColor: '#f48771' }}></span>
-              <span>失败</span>
-            </div>
-            <div className="wi-legend__item">
-              <span className="wi-legend__dot" style={{ backgroundColor: '#d1a855' }}></span>
-              <span>暂停</span>
-            </div>
-            <div className="wi-legend__item">
-              <span className="wi-legend__dot" style={{ backgroundColor: '#666666' }}></span>
-              <span>停止/Kill</span>
-            </div>
-          </div>
           </DagCanvas>
         </div>
 
         <div className="wi-detail__right-panel">
           <div className="wi-panel__content">
             <div className="wi-info">
-                <div className="wi-info__section">
-                  <h4 className="wi-info__title">基本信息</h4>
-                  <div className="wi-info__row">
-                    <span className="wi-info__label"><User size={12} /> 执行人</span>
-                    <span className="wi-info__value">{curInstance.executorName || '-'}</span>
-                  </div>
-                  <div className="wi-info__row">
-                    <span className="wi-info__label"><Clock size={12} /> 调度时间</span>
-                    <span className="wi-info__value">{formatDateTime(curInstance.scheduleTime)}</span>
-                  </div>
-                  <div className="wi-info__row">
-                    <span className="wi-info__label"><Clock size={12} /> 开始时间</span>
-                    <span className="wi-info__value">{formatDateTime(curInstance.startTime)}</span>
-                  </div>
-                  <div className="wi-info__row">
-                    <span className="wi-info__label"><Clock size={12} /> 结束时间</span>
-                    <span className="wi-info__value">{formatDateTime(curInstance.endTime)}</span>
-                  </div>
-                  <div className="wi-info__row">
-                    <span className="wi-info__label"><Clock size={12} /> 耗时</span>
-                    <span className="wi-info__value">{curInstance.duration || '-'}</span>
-                  </div>
-                  <div className="wi-info__row">
-                    <span className="wi-info__label"><RefreshCw size={12} /> 运行次数</span>
-                    <span className="wi-info__value">{curInstance.runTimes}</span>
-                  </div>
-                  <div className="wi-info__row">
-                    <span className="wi-info__label"><HardDrive size={12} /> Host</span>
-                    <span className="wi-info__value">{curInstance.host || '-'}</span>
-                  </div>
+              <div className="wi-info__section">
+                <h4 className="wi-info__title">基本信息</h4>
+                <div className="wi-info__row">
+                  <span className="wi-info__label">
+                    <User size={12} /> 执行人
+                  </span>
+                  <span className="wi-info__value">{curInstance.executorName || '-'}</span>
                 </div>
+                <div className="wi-info__row">
+                  <span className="wi-info__label">
+                    <Clock size={12} /> 调度时间
+                  </span>
+                  <span className="wi-info__value">{formatDateTime(curInstance.scheduleTime)}</span>
+                </div>
+                <div className="wi-info__row">
+                  <span className="wi-info__label">
+                    <Clock size={12} /> 开始时间
+                  </span>
+                  <span className="wi-info__value">{formatDateTime(curInstance.startTime)}</span>
+                </div>
+                <div className="wi-info__row">
+                  <span className="wi-info__label">
+                    <Clock size={12} /> 结束时间
+                  </span>
+                  <span className="wi-info__value">{formatDateTime(curInstance.endTime)}</span>
+                </div>
+                <div className="wi-info__row">
+                  <span className="wi-info__label">
+                    <Clock size={12} /> 耗时
+                  </span>
+                  <span className="wi-info__value">{curInstance.duration || '-'}</span>
+                </div>
+                <div className="wi-info__row">
+                  <span className="wi-info__label">
+                    <RefreshCw size={12} /> 运行次数
+                  </span>
+                  <span className="wi-info__value">{curInstance.runTimes}</span>
+                </div>
+                <div className="wi-info__row">
+                  <span className="wi-info__label">
+                    <HardDrive size={12} /> Host
+                  </span>
+                  <span className="wi-info__value">{curInstance.host || '-'}</span>
+                </div>
+              </div>
 
-                <div className="wi-info__section">
-                  <h4 className="wi-info__title">工作流定义</h4>
-                  <div className="wi-info__row">
-                    <span className="wi-info__label">名称</span>
-                    <span className="wi-info__value">{curInstance.processDefinitionName}</span>
-                  </div>
-                  <div className="wi-info__row">
-                    <span className="wi-info__label">优先级</span>
-                    <span className="wi-info__value">{curInstance.processInstancePriority}</span>
-                  </div>
-                  <div className="wi-info__row">
-                    <span className="wi-info__label">Worker组</span>
-                    <span className="wi-info__value">{curInstance.workerGroup || '-'}</span>
-                  </div>
+              <div className="wi-info__section">
+                <h4 className="wi-info__title">工作流定义</h4>
+                <div className="wi-info__row">
+                  <span className="wi-info__label">名称</span>
+                  <span className="wi-info__value">{curInstance.processDefinitionName}</span>
                 </div>
+                <div className="wi-info__row">
+                  <span className="wi-info__label">优先级</span>
+                  <span className="wi-info__value">{curInstance.processInstancePriority}</span>
+                </div>
+                <div className="wi-info__row">
+                  <span className="wi-info__label">Worker组</span>
+                  <span className="wi-info__value">{curInstance.workerGroup || '-'}</span>
+                </div>
+              </div>
 
-                <div className="wi-info__section">
-                  <h4 className="wi-info__title">运行统计</h4>
-                  <div className="wi-info__stats">
-                    <div className="wi-stat">
-                      <span className="wi-stat__count" style={{ color: '#89d185' }}>
-                        {taskInstances.filter(t => t.state === TaskExecutionStatus.SUCCESS).length}
-                      </span>
-                      <span className="wi-stat__label">成功</span>
-                    </div>
-                    <div className="wi-stat">
-                      <span className="wi-stat__count" style={{ color: '#75beff' }}>
-                        {taskInstances.filter(t => t.state === TaskExecutionStatus.RUNNING_EXECUTION).length}
-                      </span>
-                      <span className="wi-stat__label">运行中</span>
-                    </div>
-                    <div className="wi-stat">
-                      <span className="wi-stat__count" style={{ color: '#f48771' }}>
-                        {taskInstances.filter(t => t.state === TaskExecutionStatus.FAILURE).length}
-                      </span>
-                      <span className="wi-stat__label">失败</span>
-                    </div>
-                    <div className="wi-stat">
-                      <span className="wi-stat__count" style={{ color: '#999999' }}>
-                        {taskInstances.filter(t => t.state !== TaskExecutionStatus.SUCCESS && t.state !== TaskExecutionStatus.RUNNING_EXECUTION && t.state !== TaskExecutionStatus.FAILURE).length}
-                      </span>
-                      <span className="wi-stat__label">其他</span>
-                    </div>
+              <div className="wi-info__section">
+                <h4 className="wi-info__title">运行统计</h4>
+                <div className="wi-info__stats">
+                  <div className="wi-stat">
+                    <span className="wi-stat__count" style={{ color: '#89d185' }}>
+                      {taskInstances.filter(t => t.state === TaskExecutionStatus.SUCCESS).length}
+                    </span>
+                    <span className="wi-stat__label">成功</span>
+                  </div>
+                  <div className="wi-stat">
+                    <span className="wi-stat__count" style={{ color: '#75beff' }}>
+                      {taskInstances.filter(t => t.state === TaskExecutionStatus.RUNNING_EXECUTION).length}
+                    </span>
+                    <span className="wi-stat__label">运行中</span>
+                  </div>
+                  <div className="wi-stat">
+                    <span className="wi-stat__count" style={{ color: '#f48771' }}>
+                      {taskInstances.filter(t => t.state === TaskExecutionStatus.FAILURE).length}
+                    </span>
+                    <span className="wi-stat__label">失败</span>
+                  </div>
+                  <div className="wi-stat">
+                    <span className="wi-stat__count" style={{ color: '#999999' }}>
+                      {
+                        taskInstances.filter(
+                          t =>
+                            t.state !== TaskExecutionStatus.SUCCESS &&
+                            t.state !== TaskExecutionStatus.RUNNING_EXECUTION &&
+                            t.state !== TaskExecutionStatus.FAILURE
+                        ).length
+                      }
+                    </span>
+                    <span className="wi-stat__label">其他</span>
                   </div>
                 </div>
+              </div>
             </div>
           </div>
         </div>
@@ -574,9 +617,7 @@ const WorkflowInstanceDetail: React.FC<WorkflowInstanceDetailProps> = ({
       )}
 
       {/* 运行日志弹窗：置于任务详情弹窗之后，保证层级在其之上 */}
-      {logTaskId !== null && (
-        <LogModal log={logContent} loading={logLoading} task={logTask} onClose={() => setLogTaskId(null)} />
-      )}
+      {logTaskId !== null && <LogModal log={logContent} loading={logLoading} task={logTask} onClose={() => setLogTaskId(null)} />}
     </div>
   );
 };
@@ -592,7 +633,7 @@ function TaskStatusBadge({ status }: { status: number }) {
       style={{
         backgroundColor: colors.bg,
         border: `1px solid ${colors.border}`,
-        color: colors.indicator,
+        color: colors.indicator
       }}
     >
       <span className="dag-node-status__dot" />

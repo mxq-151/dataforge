@@ -25,11 +25,9 @@ const QuestionTool: React.FC<ToolProps> = ({ input, metadata, status, defaultOpe
   const trigger: TriggerTitle = useMemo(
     () => ({
       title: 'Questions',
-      subtitle: completed
-        ? `${questions.length} answered`
-        : `${questions.length} question${questions.length > 1 ? 's' : ''}`,
+      subtitle: completed ? `${questions.length} answered` : `${questions.length} question${questions.length > 1 ? 's' : ''}`
     }),
-    [completed, questions.length],
+    [completed, questions.length]
   );
 
   return (
@@ -46,16 +44,12 @@ const QuestionTool: React.FC<ToolProps> = ({ input, metadata, status, defaultOpe
                   {q.options.map((opt, optIdx) => (
                     <div key={optIdx} className="ai-panel__question-option">
                       <span className="ai-panel__question-option-label">{opt.label}</span>
-                      {opt.description && (
-                        <span className="ai-panel__question-option-desc">{opt.description}</span>
-                      )}
+                      {opt.description && <span className="ai-panel__question-option-desc">{opt.description}</span>}
                     </div>
                   ))}
                 </div>
               )}
-              <div className="ai-panel__question-answer">
-                {answer || '(no answer)'}
-              </div>
+              <div className="ai-panel__question-answer">{answer || '(no answer)'}</div>
             </div>
           );
         })}

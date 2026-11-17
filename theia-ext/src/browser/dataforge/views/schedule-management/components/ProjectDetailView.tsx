@@ -1,18 +1,50 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
-  Play, Plus, Trash2, RefreshCw, Eye, Copy, List, Edit3,
-  StopCircle, CheckCircle, Clock, ArrowUpCircle, ArrowDownCircle, TreePine, Info,
-  RotateCcw, Pause, PlayCircle, ArrowLeft, FolderKanban,
+  Play,
+  Plus,
+  Trash2,
+  RefreshCw,
+  Eye,
+  Copy,
+  List,
+  Edit3,
+  StopCircle,
+  CheckCircle,
+  Clock,
+  ArrowUpCircle,
+  ArrowDownCircle,
+  TreePine,
+  Info,
+  RotateCcw,
+  Pause,
+  PlayCircle,
+  ArrowLeft,
+  FolderKanban
 } from 'lucide-react';
 import type {
   DolphinSchedulerApi,
-  DSProject, DSWorkflowDefinition, DSWorkflowInstance, DSTaskInstance,
-  DSWorkflowTaskNode, DSWorkflowEdge, DSWorkflowGlobalParam, DSWorkflowTriggerForm,
-  DSWorkerGroup, DSEnvironment, DSAlertGroup, DSTenant,
+  DSProject,
+  DSWorkflowDefinition,
+  DSWorkflowInstance,
+  DSTaskInstance,
+  DSWorkflowTaskNode,
+  DSWorkflowEdge,
+  DSWorkflowGlobalParam,
+  DSWorkflowTriggerForm,
+  DSWorkerGroup,
+  DSEnvironment,
+  DSAlertGroup,
+  DSTenant
 } from '../../../types/dolphinscheduler';
 import {
-  ReleaseState, parseReleaseState, FailureStrategy, WarningType, Priority,
-  WorkflowExecutionStatus, TaskExecutionStatus, ExecutionType,
+  ReleaseState,
+  parseReleaseState,
+  FailureStrategy,
+  WarningType,
+  Priority,
+  WorkflowExecutionStatus,
+  TaskExecutionStatus,
+  ExecutionType
 } from '../../../types/dolphinscheduler';
 import WorkflowDefinitionEditor, { TriggerWorkflowModal } from './WorkflowDefinitionEditor';
 import WorkflowInstanceDetail from './WorkflowInstanceDetail';
@@ -23,12 +55,23 @@ import { canManageSchedule } from '../../../utils/roleAccess';
 import {
   PAGE_SIZE,
   PROJECT_SUB_TAB_META,
-  WORKFLOW_STATE_STRING_TO_ENUM, TASK_STATE_STRING_TO_ENUM,
-  WORKFLOW_STATUS_CONFIG, TASK_STATUS_CONFIG,
-  SearchBar, Pagination, ErrorBar, StatusBadge, ReleaseBadge, TaskTypeBadge,
-  ConfirmModal, InputModal, LogModal,
-  formatDateTime, formatDuration,
-  type InputModalProps, type ProjectSubTab,
+  WORKFLOW_STATE_STRING_TO_ENUM,
+  TASK_STATE_STRING_TO_ENUM,
+  WORKFLOW_STATUS_CONFIG,
+  TASK_STATUS_CONFIG,
+  SearchBar,
+  Pagination,
+  ErrorBar,
+  StatusBadge,
+  ReleaseBadge,
+  TaskTypeBadge,
+  ConfirmModal,
+  InputModal,
+  LogModal,
+  formatDateTime,
+  formatDuration,
+  type InputModalProps,
+  type ProjectSubTab
 } from '../shared';
 
 /**
@@ -50,14 +93,7 @@ export interface ProjectDetailViewProps {
   onBack: () => void;
 }
 
-const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
-  api,
-  project,
-  active,
-  environments,
-  alertGroups,
-  onBack,
-}) => {
+const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({ api, project, active, environments, alertGroups, onBack }) => {
   const { user } = useAuth();
   /** 定时调度只有超级管理员与运维人员可配置：入口按钮对其它角色禁用 */
   const canSchedule = canManageSchedule(user);
@@ -125,7 +161,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
     tenantCode: null,
     dryRun: 0,
     complementRun: false,
-    startParams: [],
+    startParams: []
   });
 
   // Worker 分组是按项目维度拉取的，跟着本组件的项目走
@@ -137,7 +173,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         if (cancelled) return;
         // 个别版本的 DS 返回 status=SUCCESS 而非 code=0，两种成功形态都认
         if (res.code === 0 || (res as any).status === 'SUCCESS') {
-          const list = Array.isArray(res.data) ? res.data : (res.data?.totalList || []);
+          const list = Array.isArray(res.data) ? res.data : res.data?.totalList || [];
           setWorkerGroups(list);
         } else {
           console.warn('[ScheduleManagement] Worker groups response:', res);
@@ -147,7 +183,9 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       }
     };
     fetchWorkerGroups();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [api, project.code]);
 
   // 租户是全局维度拉取的
@@ -158,7 +196,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         const res = await api.tenant.list({ pageNo: 1, pageSize: 100 });
         if (cancelled) return;
         if (res.code === 0 || (res as any).status === 'SUCCESS') {
-          const list = Array.isArray(res.data) ? res.data : (res.data?.totalList || []);
+          const list = Array.isArray(res.data) ? res.data : res.data?.totalList || [];
           setTenants(list);
         } else {
           console.warn('[ScheduleManagement] Tenants response:', res);
@@ -168,7 +206,9 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       }
     };
     fetchTenants();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [api]);
 
   const fetchWorkflowDefs = useCallback(async () => {
@@ -178,7 +218,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       const res = await api.workflowDefinition.list(project.code, {
         pageNo: workflowDefsPage,
         pageSize: PAGE_SIZE,
-        searchVal: appliedDefSearch || undefined,
+        searchVal: appliedDefSearch || undefined
       });
       if (res.code === 0 && res.data) {
         setWorkflowDefs(res.data.totalList || []);
@@ -193,65 +233,71 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
     }
   }, [api, project.code, workflowDefsPage, appliedDefSearch]);
 
-  const fetchWorkflowInstances = useCallback(async (silent = false) => {
-    if (!silent) {
-      setLoading(true);
-      setError(null);
-    }
-    try {
-      const res = await api.workflowInstance.list({
-        pageNo: workflowInstancesPage,
-        pageSize: PAGE_SIZE,
-        searchVal: appliedInstSearch || undefined,
-        projectCode: project.code?.toString() || undefined,
-        executionStatus: workflowInstanceStatusFilter || undefined,
-      });
-      if (res.code === 0 && res.data) {
-        const instances = (res.data.totalList || []).map((inst: any) => ({
-          ...inst,
-          state: WORKFLOW_STATE_STRING_TO_ENUM[inst.state] ?? inst.state,
-        }));
-        setWorkflowInstances(instances);
-        setWorkflowInstancesTotal(res.data.total || 0);
-      } else if (!silent) {
-        setError(res.msg || '获取工作流实例失败');
+  const fetchWorkflowInstances = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setError(null);
       }
-    } catch (e: any) {
-      if (!silent) setError(e.message || '请求失败');
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, [api, project.code, workflowInstancesPage, appliedInstSearch, workflowInstanceStatusFilter]);
+      try {
+        const res = await api.workflowInstance.list({
+          pageNo: workflowInstancesPage,
+          pageSize: PAGE_SIZE,
+          searchVal: appliedInstSearch || undefined,
+          projectCode: project.code?.toString() || undefined,
+          executionStatus: workflowInstanceStatusFilter || undefined
+        });
+        if (res.code === 0 && res.data) {
+          const instances = (res.data.totalList || []).map((inst: any) => ({
+            ...inst,
+            state: WORKFLOW_STATE_STRING_TO_ENUM[inst.state] ?? inst.state
+          }));
+          setWorkflowInstances(instances);
+          setWorkflowInstancesTotal(res.data.total || 0);
+        } else if (!silent) {
+          setError(res.msg || '获取工作流实例失败');
+        }
+      } catch (e: any) {
+        if (!silent) setError(e.message || '请求失败');
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [api, project.code, workflowInstancesPage, appliedInstSearch, workflowInstanceStatusFilter]
+  );
 
-  const fetchTaskInstances = useCallback(async (silent = false) => {
-    if (!silent) {
-      setLoading(true);
-      setError(null);
-    }
-    try {
-      const res = await api.taskInstance.list({
-        pageNo: taskInstancesPage,
-        pageSize: PAGE_SIZE,
-        searchVal: appliedTaskSearch || undefined,
-        projectCode: project.code?.toString() || undefined,
-        executionStatus: taskInstanceStatusFilter || undefined,
-      });
-      if (res.code === 0 && res.data) {
-        const tasks = (res.data.totalList || []).map((task: any) => ({
-          ...task,
-          state: TASK_STATE_STRING_TO_ENUM[task.state] ?? task.state,
-        }));
-        setTaskInstances(tasks);
-        setTaskInstancesTotal(res.data.total || 0);
-      } else if (!silent) {
-        setError(res.msg || '获取任务实例失败');
+  const fetchTaskInstances = useCallback(
+    async (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setError(null);
       }
-    } catch (e: any) {
-      if (!silent) setError(e.message || '请求失败');
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  }, [api, project.code, taskInstancesPage, appliedTaskSearch, taskInstanceStatusFilter]);
+      try {
+        const res = await api.taskInstance.list({
+          pageNo: taskInstancesPage,
+          pageSize: PAGE_SIZE,
+          searchVal: appliedTaskSearch || undefined,
+          projectCode: project.code?.toString() || undefined,
+          executionStatus: taskInstanceStatusFilter || undefined
+        });
+        if (res.code === 0 && res.data) {
+          const tasks = (res.data.totalList || []).map((task: any) => ({
+            ...task,
+            state: TASK_STATE_STRING_TO_ENUM[task.state] ?? task.state
+          }));
+          setTaskInstances(tasks);
+          setTaskInstancesTotal(res.data.total || 0);
+        } else if (!silent) {
+          setError(res.msg || '获取任务实例失败');
+        }
+      } catch (e: any) {
+        if (!silent) setError(e.message || '请求失败');
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [api, project.code, taskInstancesPage, appliedTaskSearch, taskInstanceStatusFilter]
+  );
 
   /** 回车触发搜索：回到第一页并让搜索词生效；搜索词未变时手动补一次请求 */
   const handleSearchDefs = () => {
@@ -289,14 +335,18 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   useEffect(() => {
     if (!active || projectSubTab !== 'workflowInstances') return;
     if (editingWorkflow || viewingWorkflowInstance || viewingTaskInstance) return;
-    const timer = setInterval(() => { fetchWorkflowInstances(true); }, INSTANCE_POLL_INTERVAL);
+    const timer = setInterval(() => {
+      fetchWorkflowInstances(true);
+    }, INSTANCE_POLL_INTERVAL);
     return () => clearInterval(timer);
   }, [active, projectSubTab, editingWorkflow, viewingWorkflowInstance, viewingTaskInstance, fetchWorkflowInstances]);
 
   useEffect(() => {
     if (!active || projectSubTab !== 'taskInstances') return;
     if (editingWorkflow || viewingWorkflowInstance || viewingTaskInstance) return;
-    const timer = setInterval(() => { fetchTaskInstances(true); }, INSTANCE_POLL_INTERVAL);
+    const timer = setInterval(() => {
+      fetchTaskInstances(true);
+    }, INSTANCE_POLL_INTERVAL);
     return () => clearInterval(timer);
   }, [active, projectSubTab, editingWorkflow, viewingWorkflowInstance, viewingTaskInstance, fetchTaskInstances]);
 
@@ -319,7 +369,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           nodes: res.data.taskNodes || [],
           edges: res.data.edges || [],
           globalParams: res.data.globalParams || [],
-          readonly: false,
+          readonly: false
         });
       } else {
         setError(res.msg || '获取工作流详情失败');
@@ -342,7 +392,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           nodes: res.data.taskNodes || [],
           edges: res.data.edges || [],
           globalParams: res.data.globalParams || [],
-          readonly: parseReleaseState(def.releaseState) === ReleaseState.ONLINE,
+          readonly: parseReleaseState(def.releaseState) === ReleaseState.ONLINE
         });
       } else {
         setError(res.msg || '获取工作流详情失败');
@@ -404,7 +454,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         tenantCode: form.tenantCode ?? undefined,
         dryRun: form.dryRun,
         complementRun: form.complementRun,
-        startParams: form.startParams,
+        startParams: form.startParams
       });
       if (res.code === 0) {
         setEditingWorkflow(null);
@@ -419,7 +469,8 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   };
 
   const handleToggleWorkflowRelease = (def: DSWorkflowDefinition) => {
-    const targetState: ReleaseState = parseReleaseState(def.releaseState) === ReleaseState.ONLINE ? ReleaseState.OFFLINE : ReleaseState.ONLINE;
+    const targetState: ReleaseState =
+      parseReleaseState(def.releaseState) === ReleaseState.ONLINE ? ReleaseState.OFFLINE : ReleaseState.ONLINE;
     const action = targetState === ReleaseState.ONLINE ? '上线' : '下线';
     setConfirmModal({
       message: `确定要${action}工作流「${def.name}」吗？`,
@@ -435,7 +486,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         } catch (e: any) {
           setError(e.message || `${action}失败`);
         }
-      },
+      }
     });
   };
 
@@ -458,7 +509,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         } catch (e: any) {
           setError(e.message || '删除失败');
         }
-      },
+      }
     });
   };
 
@@ -474,7 +525,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       tenantCode: null,
       dryRun: 0,
       complementRun: false,
-      startParams: [],
+      startParams: []
     });
     setTriggeringWorkflow(def);
   };
@@ -482,16 +533,14 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const handleCopyWorkflowDef = (def: DSWorkflowDefinition) => {
     setInputModal({
       title: '复制工作流',
-      fields: [
-        { key: 'name', label: '工作流名称', placeholder: '请输入新工作流名称', required: true, defaultValue: `${def.name}_copy` },
-      ],
-      onConfirm: async (values) => {
+      fields: [{ key: 'name', label: '工作流名称', placeholder: '请输入新工作流名称', required: true, defaultValue: `${def.name}_copy` }],
+      onConfirm: async values => {
         if (!values.name?.trim()) return;
         setInputModal(null);
         try {
           const res = await api.workflowDefinition.create(project.code, {
             name: values.name.trim(),
-            description: def.description || '',
+            description: def.description || ''
           });
           if (res.code === 0) {
             fetchWorkflowDefs();
@@ -502,7 +551,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           setError(e.message || '复制失败');
         }
       },
-      onCancel: () => setInputModal(null),
+      onCancel: () => setInputModal(null)
     });
   };
 
@@ -511,7 +560,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       STOP: '停止',
       REPEAT_RUNNING: '重跑',
       RESUME_WAITING_THREAD: '恢复',
-      PAUSE: '暂停',
+      PAUSE: '暂停'
     };
     setConfirmModal({
       message: `确定要${actionMap[executeType] || executeType}工作流实例「${instance.name}」吗？`,
@@ -526,7 +575,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
               if (detailRes.code === 0 && detailRes.data) {
                 setViewingWorkflowInstance({
                   ...detailRes.data,
-                  state: WORKFLOW_STATE_STRING_TO_ENUM[detailRes.data.state] ?? detailRes.data.state,
+                  state: WORKFLOW_STATE_STRING_TO_ENUM[detailRes.data.state] ?? detailRes.data.state
                 });
               }
             }
@@ -536,7 +585,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         } catch (e: any) {
           setError(e.message || '操作失败');
         }
-      },
+      }
     });
   };
 
@@ -571,7 +620,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         } catch (e: any) {
           setError(e.message || '操作失败');
         }
-      },
+      }
     });
   };
 
@@ -579,12 +628,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
     <div className="sm-section">
       <div className="sm-section__toolbar">
         <div className="sm-section__toolbar-actions">
-          <SearchBar
-            value={defSearchInput}
-            onChange={setDefSearchInput}
-            onSearch={handleSearchDefs}
-            placeholder="搜索工作流..."
-          />
+          <SearchBar value={defSearchInput} onChange={setDefSearchInput} onSearch={handleSearchDefs} placeholder="搜索工作流..." />
           <button className="sm-btn sm-btn--primary" onClick={handleCreateWorkflowDef}>
             <Plus size={14} /> 创建工作流
           </button>
@@ -614,33 +658,56 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           </thead>
           <tbody>
             {workflowDefs.length === 0 ? (
-              <tr><td colSpan={12} className="sm-table__empty">暂无工作流定义</td></tr>
+              <tr>
+                <td colSpan={12} className="sm-table__empty">
+                  暂无工作流定义
+                </td>
+              </tr>
             ) : (
               workflowDefs.map((d, idx) => (
                 <tr key={d.code}>
                   <td className="sm-table__index">{(workflowDefsPage - 1) * PAGE_SIZE + idx + 1}</td>
                   <td className="sm-table__name">
-                    <button className="sm-table__link" onClick={() => handleViewWorkflowDef(d)} title="查看定义">{d.name}</button>
+                    <button className="sm-table__link" onClick={() => handleViewWorkflowDef(d)} title="查看定义">
+                      {d.name}
+                    </button>
                   </td>
                   <td>
-                    <button className="sm-btn sm-btn--ghost sm-btn--icon" title="复制名称" onClick={() => navigator.clipboard?.writeText(d.name)}>
+                    <button
+                      className="sm-btn sm-btn--ghost sm-btn--icon"
+                      title="复制名称"
+                      onClick={() => navigator.clipboard?.writeText(d.name)}
+                    >
                       <Copy size={12} />
                     </button>
                   </td>
                   <td>
-                    <button className="sm-btn sm-btn--ghost sm-btn--icon" title="查看实例" onClick={() => setProjectSubTab('workflowInstances')}>
+                    <button
+                      className="sm-btn sm-btn--ghost sm-btn--icon"
+                      title="查看实例"
+                      onClick={() => setProjectSubTab('workflowInstances')}
+                    >
                       <List size={12} />
                     </button>
                   </td>
-                  <td><ReleaseBadge state={d.releaseState} /></td>
+                  <td>
+                    <ReleaseBadge state={d.releaseState} />
+                  </td>
                   <td className="sm-table__version">v{d.version}</td>
-                  <td className="sm-table__desc" title={d.description}>{d.description || '-'}</td>
+                  <td className="sm-table__desc" title={d.description}>
+                    {d.description || '-'}
+                  </td>
                   <td>{d.userName || '-'}</td>
                   <td>{d.userName || '-'}</td>
                   <td className="sm-table__time">{formatDateTime(d.createTime)}</td>
                   <td className="sm-table__time">{formatDateTime(d.updateTime)}</td>
                   <td className="sm-table__actions">
-                    <button className="sm-btn sm-btn--ghost sm-btn--xs" title="编辑" disabled={parseReleaseState(d.releaseState) === ReleaseState.ONLINE} onClick={() => handleEditWorkflowDef(d)}>
+                    <button
+                      className="sm-btn sm-btn--ghost sm-btn--xs"
+                      title="编辑"
+                      disabled={parseReleaseState(d.releaseState) === ReleaseState.ONLINE}
+                      onClick={() => handleEditWorkflowDef(d)}
+                    >
                       <Edit3 size={12} />
                     </button>
                     <button
@@ -656,7 +723,11 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       onClick={() => handleToggleWorkflowRelease(d)}
                       title={parseReleaseState(d.releaseState) === ReleaseState.ONLINE ? '下线' : '上线'}
                     >
-                      {parseReleaseState(d.releaseState) === ReleaseState.ONLINE ? <ArrowDownCircle size={12} /> : <ArrowUpCircle size={12} />}
+                      {parseReleaseState(d.releaseState) === ReleaseState.ONLINE ? (
+                        <ArrowDownCircle size={12} />
+                      ) : (
+                        <ArrowUpCircle size={12} />
+                      )}
                     </button>
                     <button
                       className="sm-btn sm-btn--ghost sm-btn--xs"
@@ -669,7 +740,12 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                     <button className="sm-btn sm-btn--ghost sm-btn--xs" title="复制" onClick={() => handleCopyWorkflowDef(d)}>
                       <Copy size={12} />
                     </button>
-                    <button className="sm-btn sm-btn--danger sm-btn--xs" onClick={() => handleDeleteWorkflowDef(d)} title="删除" disabled={parseReleaseState(d.releaseState) === ReleaseState.ONLINE}>
+                    <button
+                      className="sm-btn sm-btn--danger sm-btn--xs"
+                      onClick={() => handleDeleteWorkflowDef(d)}
+                      title="删除"
+                      disabled={parseReleaseState(d.releaseState) === ReleaseState.ONLINE}
+                    >
                       <Trash2 size={12} />
                     </button>
                     <button className="sm-btn sm-btn--ghost sm-btn--xs" title="树形图" onClick={() => setError('树形图功能开发中...')}>
@@ -702,7 +778,10 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           <select
             className="sm-select"
             value={workflowInstanceStatusFilter}
-            onChange={e => { setWorkflowInstanceStatusFilter(e.target.value); setWorkflowInstancesPage(1); }}
+            onChange={e => {
+              setWorkflowInstanceStatusFilter(e.target.value);
+              setWorkflowInstancesPage(1);
+            }}
           >
             <option value="">全部状态</option>
             <option value="1">运行中</option>
@@ -737,7 +816,11 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           </thead>
           <tbody>
             {workflowInstances.length === 0 ? (
-              <tr><td colSpan={12} className="sm-table__empty">暂无工作流实例</td></tr>
+              <tr>
+                <td colSpan={12} className="sm-table__empty">
+                  暂无工作流实例
+                </td>
+              </tr>
             ) : (
               workflowInstances.map((inst, idx) => (
                 <tr key={inst.id}>
@@ -747,7 +830,9 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       {inst.name}
                     </button>
                   </td>
-                  <td><StatusBadge status={inst.state} configMap={WORKFLOW_STATUS_CONFIG} /></td>
+                  <td>
+                    <StatusBadge status={inst.state} configMap={WORKFLOW_STATUS_CONFIG} />
+                  </td>
                   <td className="sm-table__type">START_PROCESS</td>
                   <td className="sm-table__time">{formatDateTime(inst.scheduleTime)}</td>
                   <td className="sm-table__time">{formatDateTime(inst.startTime)}</td>
@@ -758,27 +843,47 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   <td className="sm-table__host">{inst.host || '-'}</td>
                   <td className="sm-table__actions">
                     {(inst.state === WorkflowExecutionStatus.FAILURE || inst.state === WorkflowExecutionStatus.STOP) && (
-                      <button className="sm-btn sm-btn--primary sm-btn--xs" onClick={() => handleExecuteWorkflowInstance(inst, 'REPEAT_RUNNING')} title="重跑">
+                      <button
+                        className="sm-btn sm-btn--primary sm-btn--xs"
+                        onClick={() => handleExecuteWorkflowInstance(inst, 'REPEAT_RUNNING')}
+                        title="重跑"
+                      >
                         <RotateCcw size={12} />
                       </button>
                     )}
                     {inst.state === WorkflowExecutionStatus.FAILURE && (
-                      <button className="sm-btn sm-btn--success sm-btn--xs" onClick={() => handleExecuteWorkflowInstance(inst, 'RESUME_WAITING_THREAD')} title="恢复">
+                      <button
+                        className="sm-btn sm-btn--success sm-btn--xs"
+                        onClick={() => handleExecuteWorkflowInstance(inst, 'RESUME_WAITING_THREAD')}
+                        title="恢复"
+                      >
                         <Play size={12} />
                       </button>
                     )}
                     {inst.state === WorkflowExecutionStatus.RUNNING_EXECUTION && (
                       <>
-                        <button className="sm-btn sm-btn--warning sm-btn--xs" onClick={() => handleExecuteWorkflowInstance(inst, 'PAUSE')} title="暂停">
+                        <button
+                          className="sm-btn sm-btn--warning sm-btn--xs"
+                          onClick={() => handleExecuteWorkflowInstance(inst, 'PAUSE')}
+                          title="暂停"
+                        >
                           <Pause size={12} />
                         </button>
-                        <button className="sm-btn sm-btn--danger sm-btn--xs" onClick={() => handleExecuteWorkflowInstance(inst, 'STOP')} title="停止">
+                        <button
+                          className="sm-btn sm-btn--danger sm-btn--xs"
+                          onClick={() => handleExecuteWorkflowInstance(inst, 'STOP')}
+                          title="停止"
+                        >
                           <StopCircle size={12} />
                         </button>
                       </>
                     )}
                     {inst.state === WorkflowExecutionStatus.PAUSE && (
-                      <button className="sm-btn sm-btn--primary sm-btn--xs" onClick={() => handleExecuteWorkflowInstance(inst, 'RESUME_WAITING_THREAD')} title="恢复">
+                      <button
+                        className="sm-btn sm-btn--primary sm-btn--xs"
+                        onClick={() => handleExecuteWorkflowInstance(inst, 'RESUME_WAITING_THREAD')}
+                        title="恢复"
+                      >
                         <Play size={12} />
                       </button>
                     )}
@@ -797,16 +902,14 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
     <div className="sm-section">
       <div className="sm-section__toolbar">
         <div className="sm-section__toolbar-actions">
-          <SearchBar
-            value={taskSearchInput}
-            onChange={setTaskSearchInput}
-            onSearch={handleSearchTasks}
-            placeholder="搜索任务实例..."
-          />
+          <SearchBar value={taskSearchInput} onChange={setTaskSearchInput} onSearch={handleSearchTasks} placeholder="搜索任务实例..." />
           <select
             className="sm-select"
             value={taskInstanceStatusFilter}
-            onChange={e => { setTaskInstanceStatusFilter(e.target.value); setTaskInstancesPage(1); }}
+            onChange={e => {
+              setTaskInstanceStatusFilter(e.target.value);
+              setTaskInstancesPage(1);
+            }}
           >
             <option value="">全部状态</option>
             <option value="1">运行中</option>
@@ -841,7 +944,11 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           </thead>
           <tbody>
             {taskInstances.length === 0 ? (
-              <tr><td colSpan={12} className="sm-table__empty">暂无任务实例</td></tr>
+              <tr>
+                <td colSpan={12} className="sm-table__empty">
+                  暂无任务实例
+                </td>
+              </tr>
             ) : (
               taskInstances.map((t, idx) => (
                 <tr key={t.id}>
@@ -851,9 +958,15 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       {t.name}
                     </button>
                   </td>
-                  <td><TaskTypeBadge type={t.taskType} /></td>
-                  <td><StatusBadge status={t.state} configMap={TASK_STATUS_CONFIG} /></td>
-                  <td className="sm-table__desc" title={t.processInstanceName}>{t.processInstanceName || '-'}</td>
+                  <td>
+                    <TaskTypeBadge type={t.taskType} />
+                  </td>
+                  <td>
+                    <StatusBadge status={t.state} configMap={TASK_STATUS_CONFIG} />
+                  </td>
+                  <td className="sm-table__desc" title={t.processInstanceName}>
+                    {t.processInstanceName || '-'}
+                  </td>
                   <td>{t.executorName || '-'}</td>
                   <td className="sm-table__time">{formatDateTime(t.startTime)}</td>
                   <td className="sm-table__time">{formatDateTime(t.endTime)}</td>
@@ -864,7 +977,9 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                     <button className="sm-btn sm-btn--ghost sm-btn--xs" onClick={() => handleViewTaskLog(t)} title="查看日志">
                       <Eye size={12} />
                     </button>
-                    {(t.state === TaskExecutionStatus.FAILURE || t.state === TaskExecutionStatus.KILL || t.state === TaskExecutionStatus.NEED_FAULT_TOLERANCE) && (
+                    {(t.state === TaskExecutionStatus.FAILURE ||
+                      t.state === TaskExecutionStatus.KILL ||
+                      t.state === TaskExecutionStatus.NEED_FAULT_TOLERANCE) && (
                       <button className="sm-btn sm-btn--warning sm-btn--xs" onClick={() => handleForceSuccessTask(t)} title="强制成功">
                         <CheckCircle size={12} />
                       </button>
@@ -889,9 +1004,16 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       existingNodes={editingWorkflow.nodes}
       existingEdges={editingWorkflow.edges}
       existingGlobalParams={editingWorkflow.globalParams}
-      existingExecutionType={editingWorkflow.mode === 'edit' && editingWorkflow.definition ? editingWorkflow.definition.executionType : undefined}
+      existingExecutionType={
+        editingWorkflow.mode === 'edit' && editingWorkflow.definition ? editingWorkflow.definition.executionType : undefined
+      }
       existingTimeout={editingWorkflow.mode === 'edit' && editingWorkflow.definition ? editingWorkflow.definition.timeout : undefined}
-      readonly={editingWorkflow.readonly ?? (editingWorkflow.mode === 'edit' && editingWorkflow.definition ? parseReleaseState(editingWorkflow.definition.releaseState) === ReleaseState.ONLINE : false)}
+      readonly={
+        editingWorkflow.readonly ??
+        (editingWorkflow.mode === 'edit' && editingWorkflow.definition
+          ? parseReleaseState(editingWorkflow.definition.releaseState) === ReleaseState.ONLINE
+          : false)
+      }
       // 工作流定义不提供手动「校验」入口；保存前的参数校验闸门仍然生效
       hideToolbarValidate
       workflowDefinitions={workflowDefs.map(d => ({ code: d.code, name: d.name }))}
@@ -901,7 +1023,11 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       tenants={tenants}
       api={api}
       onSave={handleSaveWorkflow}
-      onTrigger={editingWorkflow.mode === 'edit' && editingWorkflow.definition ? (form) => handleTriggerWorkflowWithForm(editingWorkflow.definition!.code, form) : undefined}
+      onTrigger={
+        editingWorkflow.mode === 'edit' && editingWorkflow.definition
+          ? form => handleTriggerWorkflowWithForm(editingWorkflow.definition!.code, form)
+          : undefined
+      }
       onClose={() => setEditingWorkflow(null)}
     />
   ) : viewingWorkflowInstance ? (
@@ -919,7 +1045,7 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       onBack={() => setViewingTaskInstance(null)}
       onViewLog={handleViewTaskLog}
       onForceSuccess={handleForceSuccessTask}
-      onViewWorkflowInstance={(processInstanceId) => {
+      onViewWorkflowInstance={processInstanceId => {
         const inst = workflowInstances.find(i => i.id === processInstanceId);
         if (inst) {
           setViewingWorkflowInstance(inst);
@@ -957,7 +1083,11 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
               <button
                 key={tab.id}
                 className={`sm-project-detail__tab ${projectSubTab === tab.id ? 'sm-project-detail__tab--active' : ''}`}
-                onClick={() => { setProjectSubTab(tab.id); setViewingWorkflowInstance(null); setViewingTaskInstance(null); }}
+                onClick={() => {
+                  setProjectSubTab(tab.id);
+                  setViewingWorkflowInstance(null);
+                  setViewingTaskInstance(null);
+                }}
               >
                 {tab.icon}
                 <span>{tab.label}</span>
@@ -974,16 +1104,10 @@ const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       )}
 
       {confirmModal && (
-        <ConfirmModal
-          message={confirmModal.message}
-          onConfirm={confirmModal.onConfirm}
-          onCancel={() => setConfirmModal(null)}
-        />
+        <ConfirmModal message={confirmModal.message} onConfirm={confirmModal.onConfirm} onCancel={() => setConfirmModal(null)} />
       )}
       {inputModal && <InputModal {...inputModal} />}
-      {logModal && (
-        <LogModal log={logModal.log} loading={logModal.loading} task={logModal.task} onClose={() => setLogModal(null)} />
-      )}
+      {logModal && <LogModal log={logModal.log} loading={logModal.loading} task={logModal.task} onClose={() => setLogModal(null)} />}
       {triggeringWorkflow && (
         <TriggerWorkflowModal
           workflowName={triggeringWorkflow.name}

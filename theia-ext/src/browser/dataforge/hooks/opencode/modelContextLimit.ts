@@ -50,11 +50,7 @@ export function getHardcodedContextLimit(modelID: string): number {
   // V4 家族判定必须放在下面的泛化 `deepseek` 之前。
   // 关键点：`deepseek-flash` 是 DeepSeek **V4.1** Flash 的 modelID，
   // 名字里既没有 v3 也没有 v4 字样，只认 `deepseek-v4` 会漏判成 128k。
-  if (
-    model.includes('deepseek-v4') ||
-    model.includes('deepseek-flash') ||
-    model.includes('deepseek-v4.1')
-  ) {
+  if (model.includes('deepseek-v4') || model.includes('deepseek-flash') || model.includes('deepseek-v4.1')) {
     return DEEPSEEK_V4_CONTEXT_LIMIT;
   }
   // v3 / r1 / v2 / deepseek-chat / deepseek-reasoner 等老模型
@@ -81,10 +77,7 @@ export function getHardcodedContextLimit(modelID: string): number {
  * @param apiLimit API 返回的 limit.context；缺失时传 null/undefined
  * @param modelID 模型 ID，用于查硬编码表
  */
-export function resolveContextLimit(
-  apiLimit: number | null | undefined,
-  modelID: string
-): number {
+export function resolveContextLimit(apiLimit: number | null | undefined, modelID: string): number {
   const hardcoded = getHardcodedContextLimit(modelID);
   if (typeof apiLimit !== 'number' || !Number.isFinite(apiLimit) || apiLimit <= 0) {
     return hardcoded;

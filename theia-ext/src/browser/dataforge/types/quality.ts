@@ -48,7 +48,7 @@ export const QUALITY_RULE_TYPES: readonly QualityRuleTypeMeta[] = [
   { code: 'ROW_COUNT_FLUCTUATION', label: '行数波动', desc: '当日行数相对历史基线的涨跌幅', scope: 'TABLE' },
   { code: 'ROW_COUNT_MOM', label: '行数环比', desc: '当期行数与上期行数的对比', scope: 'TABLE' },
   { code: 'UPSTREAM_DOWNSTREAM_RECON', label: '上下游对账', desc: '上下游同口径记录数/金额一致性', scope: 'PAIR' },
-  { code: 'METRIC_CONSISTENCY', label: '口径一致性', desc: '同一指标在不同表、不同层之间的计算结果一致性', scope: 'PAIR' },
+  { code: 'METRIC_CONSISTENCY', label: '口径一致性', desc: '同一指标在不同表、不同层之间的计算结果一致性', scope: 'PAIR' }
 ] as const;
 
 /** 7 类规则类型的编码集合，供服务端枚举比对与测试断言 */
@@ -85,7 +85,7 @@ export type QualityDisposeMode = 'BLOCK' | 'ALERT';
 
 export const QUALITY_DISPOSE_MODES: readonly QualityDisposeModeMeta[] = [
   { code: 'BLOCK', label: '阻断下游' },
-  { code: 'ALERT', label: '告警' },
+  { code: 'ALERT', label: '告警' }
 ] as const;
 
 /** 比较方式，决定阈值与实际值如何比较 */

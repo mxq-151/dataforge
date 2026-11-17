@@ -43,8 +43,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as echarts from 'echarts';
 import { CircleAlert, Activity, HardDrive, Cpu, Timer, TrendingUp } from 'lucide-react';
-import { assetCatalogApi } from '../../api/assetCatalog';
-import { qualityApi } from '../../api/quality';
+import { assetCatalogService } from '../../services/asset-catalog-service';
+import { qualityService } from '../../services/quality-service';
 import type { QualityOverviewVO } from '../../types/quality';
 import type {
   AssetEnvCode,
@@ -53,7 +53,7 @@ import type {
   AssetTaskDelayVO,
   AssetTaskSortBy,
   AssetTopAssetVO,
-  AssetTopComputeTaskVO,
+  AssetTopComputeTaskVO
 } from '../../api/assetCatalog';
 import { useProbe } from './useProbe';
 import { ASSET_ENV_COLOR, assetEnvLabel } from './AssetEnvSwitch';
@@ -79,7 +79,7 @@ const TOOLTIP = {
   backgroundColor: '#2d2d30',
   borderColor: '#3c3c3c',
   borderWidth: 1,
-  textStyle: { color: TEXT, fontSize: 12 },
+  textStyle: { color: TEXT, fontSize: 12 }
 } as const;
 
 /** 卡片标题统一带环境后缀，避免「这一屏看的是哪个环境」需要回头找切换器 */
@@ -187,12 +187,12 @@ function rankBarOption(
       formatter: (params: any) => {
         const p = Array.isArray(params) ? params[0] : params;
         return `${p.name}<br/>${(tooltipFormat ?? format)(p.value)}`;
-      },
+      }
     },
     xAxis: {
       type: 'value',
       axisLabel: { color: AXIS_LABEL, formatter: (v: number) => format(v) },
-      splitLine: { lineStyle: { color: SPLIT_LINE } },
+      splitLine: { lineStyle: { color: SPLIT_LINE } }
     },
     yAxis: {
       type: 'category',
@@ -200,7 +200,7 @@ function rankBarOption(
       data: shown.map(i => i.name),
       axisLabel: { color: TEXT, width: 190, overflow: 'truncate' },
       axisLine: { lineStyle: { color: '#555' } },
-      axisTick: { show: false },
+      axisTick: { show: false }
     },
     series: [
       {
@@ -211,12 +211,12 @@ function rankBarOption(
           borderRadius: [0, 4, 4, 0],
           color: new echarts.graphic.LinearGradient(0, 0, 1, 0, [
             { offset: 0, color: `${color}55` },
-            { offset: 1, color },
-          ]),
+            { offset: 1, color }
+          ])
         },
-        label: { show: true, position: 'right', color: TEXT, fontSize: 11, formatter: (p: any) => format(p.value) },
-      },
-    ],
+        label: { show: true, position: 'right', color: TEXT, fontSize: 11, formatter: (p: any) => format(p.value) }
+      }
+    ]
   };
 }
 
@@ -234,9 +234,9 @@ function donutOption(parts: Array<{ name: string; value: number; color: string }
         itemStyle: { borderColor: CARD_BG, borderWidth: 2 },
         label: { show: false },
         labelLine: { show: false },
-        data: parts.map(p => ({ name: p.name, value: p.value, itemStyle: { color: p.color } })),
-      },
-    ],
+        data: parts.map(p => ({ name: p.name, value: p.value, itemStyle: { color: p.color } }))
+      }
+    ]
   };
 }
 
@@ -267,11 +267,11 @@ function delayGaugeOption(percent: number): echarts.EChartsOption {
           color: '#ffffff',
           fontSize: 30,
           fontWeight: 600,
-          formatter: (v: number) => `${v.toFixed(1)}%`,
+          formatter: (v: number) => `${v.toFixed(1)}%`
         },
-        data: [{ value: percent, name: '任务延迟率' }],
-      },
-    ],
+        data: [{ value: percent, name: '任务延迟率' }]
+      }
+    ]
   };
 }
 
@@ -279,7 +279,7 @@ function delayGaugeOption(percent: number): echarts.EChartsOption {
 const SortToggle = <T extends string>({
   value,
   onChange,
-  options,
+  options
 }: {
   value: T;
   onChange: (next: T) => void;
@@ -363,7 +363,9 @@ const StatGroup: React.FC<{ label: string; children: React.ReactNode }> = ({ lab
 /** 榜单明细表：卡片内限高滚动，表头吸附 */
 const ListTable: React.FC<{ head: React.ReactNode; children: React.ReactNode; total: number }> = ({ head, children, total }) => (
   <>
-    <p className="ac-ov-note">共 {total} 条，图表仅展示前 {Math.min(total, CHART_TOP_N)} 条，完整清单如下：</p>
+    <p className="ac-ov-note">
+      共 {total} 条，图表仅展示前 {Math.min(total, CHART_TOP_N)} 条，完整清单如下：
+    </p>
     <div className="ac-ov-scroll">
       <table className="ac-table">
         <thead>{head}</thead>
@@ -376,9 +378,9 @@ const ListTable: React.FC<{ head: React.ReactNode; children: React.ReactNode; to
 // ── ① 所选环境的资产规模 ─────────────────────────────────
 
 const EnvProjectSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
-  const { status, data } = useProbe<AssetEnvProjectStatVO[]>(() => assetCatalogApi.getInventoryByEnvProject());
+  const { status, data } = useProbe<AssetEnvProjectStatVO[]>(() => assetCatalogService.getInventoryByEnvProject());
   // 质量规则覆盖跨环境汇总、与 env 无关，由本卡片独立探测
-  const quality = useProbe<QualityOverviewVO>(() => qualityApi.getOverview(), []);
+  const quality = useProbe<QualityOverviewVO>(() => qualityService.getOverview(), []);
   const rows = (data ?? []) as AssetEnvProjectStatVO[];
 
   // 所选环境的明细；环境识别不出来（库名不合规范）的库不在任何环境里，不会出现在本页
@@ -415,7 +417,7 @@ const EnvProjectSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
     () =>
       donutOption([
         { name: `${assetEnvLabel(env)} 占用空间`, value: sizeBytes, color: ASSET_ENV_COLOR[env] },
-        { name: '其余环境', value: Math.max(0, totalSize - sizeBytes), color: '#555555' },
+        { name: '其余环境', value: Math.max(0, totalSize - sizeBytes), color: '#555555' }
       ]),
     [env, sizeBytes, totalSize]
   );
@@ -471,10 +473,7 @@ const EnvProjectSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
 // ── ② 占用空间 TOP 100 表 ────────────────────────────────
 
 const TopAssetsSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
-  const { status, data } = useProbe<AssetTopAssetVO[]>(
-    () => assetCatalogApi.getTopAssets({ limit: TOP_ASSET_LIMIT, env }),
-    [env]
-  );
+  const { status, data } = useProbe<AssetTopAssetVO[]>(() => assetCatalogService.getTopAssets({ limit: TOP_ASSET_LIMIT, env }), [env]);
   const rows = (data ?? []) as AssetTopAssetVO[];
 
   const option = useMemo(
@@ -542,7 +541,7 @@ const TopAssetsSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
 const TopComputeSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
   const [sortBy, setSortBy] = useState<AssetTaskSortBy>('resource');
   const { status, data } = useProbe<AssetTopComputeTaskVO[]>(
-    () => assetCatalogApi.getTopComputeTasks({ sortBy, limit: TOP_TASK_LIMIT, env }),
+    () => assetCatalogService.getTopComputeTasks({ sortBy, limit: TOP_TASK_LIMIT, env }),
     [sortBy, env]
   );
   const rows = (data ?? []) as AssetTopComputeTaskVO[];
@@ -570,7 +569,7 @@ const TopComputeSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
           onChange={setSortBy}
           options={[
             { value: 'resource', label: '按计算资源' },
-            { value: 'duration', label: '按运行时长' },
+            { value: 'duration', label: '按运行时长' }
           ]}
         />
       }
@@ -626,10 +625,7 @@ const TopComputeSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
 // ── ④ 任务延迟率（YARN）───────────────────────────────────
 
 const DelayRateSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
-  const { status, data } = useProbe<AssetTaskDelayVO>(
-    () => assetCatalogApi.getTaskDelayRate({ days: WINDOW_DAYS, env }),
-    [env]
-  );
+  const { status, data } = useProbe<AssetTaskDelayVO>(() => assetCatalogService.getTaskDelayRate({ days: WINDOW_DAYS, env }), [env]);
   const summary = data as AssetTaskDelayVO | null;
 
   const percent = summary ? (summary.delayRate ?? 0) * 100 : 0;
@@ -689,10 +685,10 @@ const DelayRateSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
 const SizeGrowthSection: React.FC<{ env: AssetEnvCode }> = ({ env }) => {
   const { status, data } = useProbe<AssetSizeGrowthVO[]>(
     () =>
-      assetCatalogApi.getSizeGrowthAnomalies({
+      assetCatalogService.getSizeGrowthAnomalies({
         growthPercent: GROWTH_PERCENT,
         minSizeBytes: GROWTH_MIN_BYTES,
-        env,
+        env
       }),
     [env]
   );

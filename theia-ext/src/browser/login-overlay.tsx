@@ -14,36 +14,36 @@ let container: HTMLDivElement | undefined;
 let root: Root | undefined;
 
 export function isLoginOverlayVisible(): boolean {
-    return !!container;
+  return !!container;
 }
 
 export function showLoginOverlay(onSuccess: () => void): void {
-    if (container) {
-        return;
-    }
-    container = document.createElement('div');
-    container.id = 'df-login-overlay';
-    container.className = 'df-login-overlay';
-    document.body.appendChild(container);
-    root = createRoot(container);
-    root.render(
-        <LoginView
-            onSuccess={() => {
-                hideLoginOverlay();
-                onSuccess();
-            }}
-        />
-    );
+  if (container) {
+    return;
+  }
+  container = document.createElement('div');
+  container.id = 'df-login-overlay';
+  container.className = 'df-login-overlay';
+  document.body.appendChild(container);
+  root = createRoot(container);
+  root.render(
+    <LoginView
+      onSuccess={() => {
+        hideLoginOverlay();
+        onSuccess();
+      }}
+    />
+  );
 }
 
 export function hideLoginOverlay(): void {
-    if (!container) {
-        return;
-    }
-    const currentRoot = root;
-    const currentContainer = container;
-    root = undefined;
-    container = undefined;
-    currentRoot?.unmount();
-    currentContainer.remove();
+  if (!container) {
+    return;
+  }
+  const currentRoot = root;
+  const currentContainer = container;
+  root = undefined;
+  container = undefined;
+  currentRoot?.unmount();
+  currentContainer.remove();
 }

@@ -11,40 +11,39 @@ import { DataforgeModuleHost } from './dataforge-module-host';
 /** 资产管理模块在 Theia 中的宿主。 */
 @injectable()
 export class AssetCatalogWidget extends ReactWidget {
+  static readonly ID = 'dataforge.widget.assets.view';
 
-    static readonly ID = 'dataforge.widget.assets.view';
+  constructor() {
+    super();
+    this.id = AssetCatalogWidget.ID;
+    this.title.label = '资产管理';
+    this.title.caption = '资产管理';
+    this.title.iconClass = codicon('library');
+    this.title.closable = false;
+    this.addClass('df-widget');
+    this.addClass('df-widget--assets');
+  }
 
-    constructor() {
-        super();
-        this.id = AssetCatalogWidget.ID;
-        this.title.label = '资产管理';
-        this.title.caption = '资产管理';
-        this.title.iconClass = codicon('library');
-        this.title.closable = false;
-        this.addClass('df-widget');
-        this.addClass('df-widget--assets');
-    }
+  @postConstruct()
+  protected init(): void {
+    this.update();
+  }
 
-    @postConstruct()
-    protected init(): void {
-        this.update();
-    }
+  protected onAfterAttach(msg: Message): void {
+    super.onAfterAttach(msg);
+    trace('widget.attach', { widgetId: this.id });
+  }
 
-    protected onAfterAttach(msg: Message): void {
-        super.onAfterAttach(msg);
-        trace('widget.attach', { widgetId: this.id });
-    }
+  protected onBeforeDetach(msg: Message): void {
+    trace('widget.detach', { widgetId: this.id });
+    super.onBeforeDetach(msg);
+  }
 
-    protected onBeforeDetach(msg: Message): void {
-        trace('widget.detach', { widgetId: this.id });
-        super.onBeforeDetach(msg);
-    }
-
-    protected render(): React.ReactNode {
-        return (
-            <DataforgeModuleHost>
-                <AssetCatalogPanel />
-            </DataforgeModuleHost>
-        );
-    }
+  protected render(): React.ReactNode {
+    return (
+      <DataforgeModuleHost>
+        <AssetCatalogPanel />
+      </DataforgeModuleHost>
+    );
+  }
 }

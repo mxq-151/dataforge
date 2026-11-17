@@ -27,17 +27,12 @@
 
 import React, { useEffect, useState } from 'react';
 import { Check, CircleAlert, Pencil, RefreshCw, X } from 'lucide-react';
-import { assetCatalogApi } from '../../api/assetCatalog';
-import { systemUserApi } from '../../api/systemUser';
+import { assetCatalogService } from '../../services/asset-catalog-service';
+import { systemUserService } from '../../services/system-user-service';
 import type { UserInfo } from '../../api/systemUser';
-import { tenantApi } from '../../api/systemTenant';
+import { systemTenantService } from '../../services/system-tenant-service';
 import type { TenantVO } from '../../api/systemTenant';
-import type {
-  AssetCategoryVO,
-  AssetLifecycleVO,
-  AssetTagVO,
-  AssetTableDetailVO,
-} from '../../api/assetCatalog';
+import type { AssetCategoryVO, AssetLifecycleVO, AssetTagVO, AssetTableDetailVO } from '../../api/assetCatalog';
 import TableDetailContent from '../data-explore/TableDetailContent';
 import type { TableDetailData } from '../data-explore/TableDetailContent';
 import { useProbe } from './useProbe';
@@ -47,7 +42,7 @@ import { useToast } from '../../components/Toast';
 const VISIBILITY_OPTIONS = [
   { value: 'public', label: 'public（公开）' },
   { value: 'internal', label: 'internal（内部）' },
-  { value: 'restricted', label: 'restricted（受限）' },
+  { value: 'restricted', label: 'restricted（受限）' }
 ];
 
 /** 资产等级取值与服务端校验一致（L1~L5） */
@@ -86,7 +81,7 @@ const EDIT_LABEL: Record<Exclude<EditableSection, ''>, string> = {
   lifecycle: '编辑生命周期',
   owner: '编辑负责人',
   category: '编辑分类属性',
-  tags: '编辑标签',
+  tags: '编辑标签'
 };
 
 interface AssetGovernanceEditorProps {
@@ -97,11 +92,7 @@ interface AssetGovernanceEditorProps {
   onSaved: () => void;
 }
 
-const SectionTitle: React.FC<{ title: string; hint?: string; action?: React.ReactNode }> = ({
-  title,
-  hint,
-  action,
-}) => (
+const SectionTitle: React.FC<{ title: string; hint?: string; action?: React.ReactNode }> = ({ title, hint, action }) => (
   <h4 className="ac-section__title">
     <span>{title}</span>
     {hint && <span className="ac-section__hint">{hint}</span>}
@@ -117,24 +108,20 @@ const ReadonlyItem: React.FC<{ label: string; value: React.ReactNode }> = ({ lab
   </div>
 );
 
-const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
-  detail,
-  tableDetail,
-  onSaved,
-}) => {
+const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({ detail, tableDetail, onSaved }) => {
   const toast = useToast();
   const tableId = detail.id;
 
-  const categories = useProbe<AssetCategoryVO[]>(() => assetCatalogApi.listCategories(), []);
-  const tags = useProbe<AssetTagVO[]>(() => assetCatalogApi.listTags(), []);
+  const categories = useProbe<AssetCategoryVO[]>(() => assetCatalogService.listCategories(), []);
+  const tags = useProbe<AssetTagVO[]>(() => assetCatalogService.listTags(), []);
   // 负责人只能从平台用户里选：拉取系统用户列表作为下拉选项
   const users = useProbe<UserInfo[]>(
-    () => systemUserApi.getUserList({ current: 1, size: 200 }).then(res => ({ data: res.data?.records ?? [] })),
+    () => systemUserService.list({ current: 1, size: 200 }).then(res => ({ data: res.data?.records ?? [] })),
     []
   );
   // 后端负责人存的是租户编码：再拉租户列表，用「租户 ↔ 绑定用户」关系把用户映射到租户编码
   const tenants = useProbe<TenantVO[]>(
-    () => tenantApi.getList({ current: 1, size: 200 }).then(res => ({ data: res.data?.records ?? [] })),
+    () => systemTenantService.list({ current: 1, size: 200 }).then(res => ({ data: res.data?.records ?? [] })),
     []
   );
 
@@ -150,7 +137,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
   const [lifecycleForm, setLifecycleForm] = useState<LifecycleForm>({
     hotDays: '',
     coldDays: '',
-    keepDays: '',
+    keepDays: ''
   });
   const [lifecycleError, setLifecycleError] = useState('');
   const [busy, setBusy] = useState<'' | 'lifecycle' | 'owner' | 'category' | 'tags' | 'refresh'>('');
@@ -176,7 +163,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
       setLifecycleForm({
         hotDays: detail.hotDays != null ? String(detail.hotDays) : '',
         coldDays: detail.coldDays != null ? String(detail.coldDays) : '',
-        keepDays: detail.keepDays != null ? String(detail.keepDays) : '',
+        keepDays: detail.keepDays != null ? String(detail.keepDays) : ''
       });
     }
     setEditing(section);
@@ -199,7 +186,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
     }
     setBusy('lifecycle');
     try {
-      await assetCatalogApi.updateLifecycle(tableId, checked.value);
+      await assetCatalogService.updateLifecycle(tableId, checked.value);
       toast.info('生命周期已更新');
       cancelEdit();
       onSaved();
@@ -213,7 +200,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
   const saveOwner = async () => {
     setBusy('owner');
     try {
-      await assetCatalogApi.updateOwner(tableId, { businessOwner, techOwner });
+      await assetCatalogService.updateOwner(tableId, { businessOwner, techOwner });
       toast.info('负责人已更新');
       cancelEdit();
       onSaved();
@@ -227,7 +214,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
   const saveCategory = async () => {
     setBusy('category');
     try {
-      await assetCatalogApi.updateCategory(tableId, { categoryCode, topic, visibility, assetLevel });
+      await assetCatalogService.updateCategory(tableId, { categoryCode, topic, visibility, assetLevel });
       toast.info('分类属性已更新');
       cancelEdit();
       onSaved();
@@ -241,7 +228,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
   const saveTags = async () => {
     setBusy('tags');
     try {
-      await assetCatalogApi.updateTags(tableId, tagCodes);
+      await assetCatalogService.updateTags(tableId, tagCodes);
       toast.info('标签已更新');
       cancelEdit();
       onSaved();
@@ -256,7 +243,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
     setBusy('refresh');
     setRefreshing(true);
     try {
-      await assetCatalogApi.refreshTableMetadata(tableId);
+      await assetCatalogService.refreshTableMetadata(tableId);
       toast.info('已触发元数据刷新');
       onSaved();
     } catch (e) {
@@ -293,7 +280,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
     .filter(u => tenantCodeByUserId.has(u.id))
     .map(u => ({
       code: tenantCodeByUserId.get(u.id) as string,
-      label: u.realName ? `${u.realName}（${u.username}）` : u.username,
+      label: u.realName ? `${u.realName}（${u.username}）` : u.username
     }));
 
   /** 租户编码 → 展示名（找不到对应用户时原样展示编码） */
@@ -316,20 +303,10 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
   );
 
   /** 标题右侧的编辑图标：未编辑态是「笔」，编辑态是「保存 / 取消」 */
-  const sectionAction = (
-    key: Exclude<EditableSection, ''>,
-    onSave: () => void,
-    saveDisabled = false
-  ) =>
+  const sectionAction = (key: Exclude<EditableSection, ''>, onSave: () => void, saveDisabled = false) =>
     editing === key ? (
       <>
-        <button
-          className="ac-section__iconbtn"
-          type="button"
-          aria-label="保存"
-          disabled={busy === key || saveDisabled}
-          onClick={onSave}
-        >
+        <button className="ac-section__iconbtn" type="button" aria-label="保存" disabled={busy === key || saveDisabled} onClick={onSave}>
           <Check size={14} />
         </button>
         <button className="ac-section__iconbtn" type="button" aria-label="取消" onClick={cancelEdit}>
@@ -403,11 +380,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
       </section>
 
       <section className="ac-section ac-section--tight ac-section--divided">
-        <SectionTitle
-          title="负责人"
-          hint="业务负责人对口径负责，技术负责人对产出任务负责"
-          action={sectionAction('owner', saveOwner)}
-        />
+        <SectionTitle title="负责人" hint="业务负责人对口径负责，技术负责人对产出任务负责" action={sectionAction('owner', saveOwner)} />
         {editing === 'owner' ? (
           <>
             <div className="ac-form-row">
@@ -431,12 +404,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
                 {ownerUnavailable ? (
                   <input id="ac-owner-tech" className="ac-input" value={ownerLabel(techOwner)} readOnly />
                 ) : (
-                  <select
-                    id="ac-owner-tech"
-                    className="ac-select"
-                    value={techOwner}
-                    onChange={e => setTechOwner(e.target.value)}
-                  >
+                  <select id="ac-owner-tech" className="ac-select" value={techOwner} onChange={e => setTechOwner(e.target.value)}>
                     {ownerOptionsNode(techOwner)}
                   </select>
                 )}
@@ -474,12 +442,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
                 {categoryUnavailable ? (
                   <input id="ac-category" className="ac-input" value={categoryCode} readOnly />
                 ) : (
-                  <select
-                    id="ac-category"
-                    className="ac-select"
-                    value={categoryCode}
-                    onChange={e => setCategoryCode(e.target.value)}
-                  >
+                  <select id="ac-category" className="ac-select" value={categoryCode} onChange={e => setCategoryCode(e.target.value)}>
                     <option value="">（按表名自动解析）</option>
                     {(categories.data ?? []).map(item => (
                       <option key={item.code} value={item.code}>
@@ -491,23 +454,13 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
               </div>
               <div className="ac-form-group">
                 <label htmlFor="ac-topic">主题域</label>
-                <input
-                  id="ac-topic"
-                  className="ac-input"
-                  value={topic}
-                  onChange={e => setTopic(e.target.value)}
-                />
+                <input id="ac-topic" className="ac-input" value={topic} onChange={e => setTopic(e.target.value)} />
               </div>
             </div>
             <div className="ac-form-row">
               <div className="ac-form-group">
                 <label htmlFor="ac-visibility">可见性</label>
-                <select
-                  id="ac-visibility"
-                  className="ac-select"
-                  value={visibility}
-                  onChange={e => setVisibility(e.target.value)}
-                >
+                <select id="ac-visibility" className="ac-select" value={visibility} onChange={e => setVisibility(e.target.value)}>
                   {VISIBILITY_OPTIONS.map(opt => (
                     <option key={opt.value} value={opt.value}>
                       {opt.label}
@@ -517,12 +470,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
               </div>
               <div className="ac-form-group">
                 <label htmlFor="ac-level">资产等级</label>
-                <select
-                  id="ac-level"
-                  className="ac-select"
-                  value={assetLevel}
-                  onChange={e => setAssetLevel(e.target.value)}
-                >
+                <select id="ac-level" className="ac-select" value={assetLevel} onChange={e => setAssetLevel(e.target.value)}>
                   <option value="">（未定级）</option>
                   {ASSET_LEVEL_OPTIONS.map(level => (
                     <option key={level} value={level}>
@@ -553,11 +501,7 @@ const AssetGovernanceEditor: React.FC<AssetGovernanceEditorProps> = ({
       </section>
 
       <section className="ac-section ac-section--tight ac-section--divided">
-        <SectionTitle
-          title="标签"
-          hint="整体替换：提交的是最终集合"
-          action={sectionAction('tags', saveTags, tagUnavailable)}
-        />
+        <SectionTitle title="标签" hint="整体替换：提交的是最终集合" action={sectionAction('tags', saveTags, tagUnavailable)} />
         {editing === 'tags' ? (
           tagUnavailable ? (
             <p className="ac-muted">

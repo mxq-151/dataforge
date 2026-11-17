@@ -132,7 +132,7 @@ const VirtualRow = React.memo<VirtualRowProps>(({ row, index, start, renderRow, 
       top: 0,
       left: 0,
       width: '100%',
-      transform: `translateY(${start}px)`,
+      transform: `translateY(${start}px)`
     }}
   >
     {renderRow(row)}
@@ -158,7 +158,7 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
   todoDock,
   fileChanges,
   fileReview,
-  subagentSession = false,
+  subagentSession = false
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const { rows } = useTimelineProjection(messages, status, showReasoning, todos, fileChanges);
@@ -175,21 +175,21 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
   // 由主会话的 task 工具写入，并非用户输入，展示时改标为「子代理任务」
   const subagentTaskMessageID = useMemo(() => {
     if (!subagentSession) return undefined;
-    return messages.find((entry) => entry.info.role === 'user')?.info.id;
+    return messages.find(entry => entry.info.role === 'user')?.info.id;
   }, [subagentSession, messages]);
 
   // getMsgPart：根据 messageID + partID 查找 part（O(1) 索引 + 该消息 parts 内线性查找）
   const getMsgPart = useCallback(
     (messageID: string, partID: string): Part | undefined => {
-      return entryByID.get(messageID)?.parts.find((p) => p.id === partID);
+      return entryByID.get(messageID)?.parts.find(p => p.id === partID);
     },
-    [entryByID],
+    [entryByID]
   );
 
   // toolOpen 状态管理（受控展开/折叠）
   const [toolOpen, setToolOpen] = useState<Map<string, boolean>>(new Map());
   const handleToolOpenChange = useCallback((partID: string, open: boolean) => {
-    setToolOpen((prev) => {
+    setToolOpen(prev => {
       const next = new Map(prev);
       next.set(partID, open);
       return next;
@@ -211,9 +211,7 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
     for (const [parentID, list] of byParent) {
       const last = list[list.length - 1];
       const parts = entryByID.get(last.id)?.parts ?? [];
-      const textPart = [...parts]
-        .reverse()
-        .find((p) => p.type === 'text' && ((p as any).text?.trim()));
+      const textPart = [...parts].reverse().find(p => p.type === 'text' && (p as any).text?.trim());
       map.set(parentID, textPart?.id);
     }
     return map;
@@ -243,7 +241,7 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
     // 导致滚动和流式更新时 CPU 飙升（SolidJS 桌面版用 50 因其渲染开销更低）。
     overscan: 8,
     paddingEnd: 64,
-    getItemKey: (index) => rowKey(rows[index]),
+    getItemKey: index => rowKey(rows[index])
   });
 
   // 追加行时若用户在底部则跟随滚动（滚到最底部，保持最新内容可见）
@@ -261,9 +259,7 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
     (row: AssistantPartRow) => {
       const group = row.group;
       if (group.type === 'context') {
-        const parts = group.refs
-          .map((ref) => getMsgPart(ref.messageID, ref.partID))
-          .filter((p): p is ToolPart => p?.type === 'tool');
+        const parts = group.refs.map(ref => getMsgPart(ref.messageID, ref.partID)).filter((p): p is ToolPart => p?.type === 'tool');
         return <ContextToolGroup parts={parts} />;
       }
       // part group
@@ -284,7 +280,7 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
         />
       );
     },
-    [getMsgPart, entryByID, assistantCopyPartID, partDefaultOpen, toolOpen, handleToolOpenChange],
+    [getMsgPart, entryByID, assistantCopyPartID, partDefaultOpen, toolOpen, handleToolOpenChange]
   );
 
   // 渲染单行（switch 分发）
@@ -301,8 +297,8 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
           if (!entry) return null;
           const message = entry.info as any;
           const text = entry.parts
-            .filter((p) => p.type === 'text')
-            .map((p) => (p as any).text ?? '')
+            .filter(p => p.type === 'text')
+            .map(p => (p as any).text ?? '')
             .join('\n');
           // 子代理会话的注入任务 prompt：改标「子代理任务」且不提供回滚
           const isSubagentTask = row.userMessageID === subagentTaskMessageID;
@@ -327,9 +323,7 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
         case 'AssistantPart':
           return (
             <TimelineRowFrame row={row}>
-              <div className="ai-panel__timeline-assistant-content">
-                {renderAssistantPartGroup(row)}
-              </div>
+              <div className="ai-panel__timeline-assistant-content">{renderAssistantPartGroup(row)}</div>
             </TimelineRowFrame>
           );
         case 'Thinking':
@@ -361,12 +355,7 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
           if (!todoDock?.visible) return null;
           return (
             <TimelineRowFrame row={row}>
-              <TodoDock
-                todos={row.todos}
-                collapsed={todoDock.collapsed}
-                onToggle={todoDock.onToggle}
-                closing={todoDock.closing}
-              />
+              <TodoDock todos={row.todos} collapsed={todoDock.collapsed} onToggle={todoDock.onToggle} closing={todoDock.closing} />
             </TimelineRowFrame>
           );
         case 'FileChange':
@@ -386,13 +375,13 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
           return null;
       }
     },
-    [entryByID, onRevert, revertDisabled, renderAssistantPartGroup, retry, todoDock, fileReview, subagentTaskMessageID],
+    [entryByID, onRevert, revertDisabled, renderAssistantPartGroup, retry, todoDock, fileReview, subagentTaskMessageID]
   );
 
   // PartsDataProvider 值（透传子会话读取和流式文本读取）
   const partsDataValue = useMemo(
     () => ({ loadSessionMessages, currentSessionID, sessions, readPartText, subscribePartText }),
-    [loadSessionMessages, currentSessionID, sessions, readPartText, subscribePartText],
+    [loadSessionMessages, currentSessionID, sessions, readPartText, subscribePartText]
   );
 
   // 空状态
@@ -412,20 +401,15 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
 
   return (
     <PartsDataProvider {...partsDataValue}>
-      <div
-        className="ai-panel__timeline"
-        ref={scrollRef}
-        onScroll={handleScroll}
-        style={{ overflowY: 'auto', contain: 'layout paint' }}
-      >
+      <div className="ai-panel__timeline" ref={scrollRef} onScroll={handleScroll} style={{ overflowY: 'auto', contain: 'layout paint' }}>
         <div
           style={{
             height: `${virtualizer.getTotalSize()}px`,
             width: '100%',
-            position: 'relative',
+            position: 'relative'
           }}
         >
-          {virtualizer.getVirtualItems().map((virtualItem) => {
+          {virtualizer.getVirtualItems().map(virtualItem => {
             const row = rows[virtualItem.index];
             if (!row) return null;
             return (

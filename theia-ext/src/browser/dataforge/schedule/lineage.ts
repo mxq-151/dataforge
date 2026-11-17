@@ -13,77 +13,79 @@ export const LINEAGE_TRANSPORT_URL_KEY = `${LINEAGE_PARAM_PREFIX}transportUrl`;
 export const LINEAGE_NAMESPACE_KEY = `${LINEAGE_PARAM_PREFIX}namespace`;
 
 export function shouldInjectLineage(env: LineageDeployEnv): boolean {
-    return env === 'prod';
+  return env === 'prod';
 }
 
 export function extractLineageParams(params?: { key: string; value: string }[] | null): Record<string, string> {
-    const cfg: Record<string, string> = {};
-    (params || []).forEach(item => {
-        if (item?.key && item.key.startsWith(LINEAGE_PARAM_PREFIX)) {
-            cfg[item.key] = item.value;
-        }
-    });
-    return cfg;
+  const cfg: Record<string, string> = {};
+  (params || []).forEach(item => {
+    if (item?.key && item.key.startsWith(LINEAGE_PARAM_PREFIX)) {
+      cfg[item.key] = item.value;
+    }
+  });
+  return cfg;
 }
 
 export interface BuildOpenLineageArgsOptions {
-    env: LineageDeployEnv;
-    projectCode?: string;
-    globalTransportUrl?: string;
-    fileLineage?: Record<string, string> | null;
-    taskTypeSupportsLineage?: boolean;
+  env: LineageDeployEnv;
+  projectCode?: string;
+  globalTransportUrl?: string;
+  fileLineage?: Record<string, string> | null;
+  taskTypeSupportsLineage?: boolean;
 }
 
 /** 返回空数组表示不注入；调用方此时不要改写 others */
 export function buildOpenLineageArgs(options: BuildOpenLineageArgsOptions): string[] {
-    if (!shouldInjectLineage(options.env)) {
-        return [];
-    }
-    if (options.taskTypeSupportsLineage === false) {
-        return [];
-    }
-    const fileLineage = options.fileLineage || {};
-    if (fileLineage[LINEAGE_ENABLED_KEY] === 'false') {
-        return [];
-    }
-    const args = [
-        '--conf spark.extraListeners=io.openlineage.spark.agent.OpenLineageSparkListener',
-        '--conf spark.openlineage.transport.type=http'
-    ];
-    const transportUrl = fileLineage[LINEAGE_TRANSPORT_URL_KEY] || options.globalTransportUrl;
-    if (transportUrl) {
-        args.push(`--conf spark.openlineage.transport.url=${transportUrl}`);
-    }
-    const namespace = fileLineage[LINEAGE_NAMESPACE_KEY] || options.projectCode;
-    if (namespace) {
-        args.push(`--conf spark.openlineage.namespace=${namespace}`);
-    }
-    return args;
+  if (!shouldInjectLineage(options.env)) {
+    return [];
+  }
+  if (options.taskTypeSupportsLineage === false) {
+    return [];
+  }
+  const fileLineage = options.fileLineage || {};
+  if (fileLineage[LINEAGE_ENABLED_KEY] === 'false') {
+    return [];
+  }
+  const args = [
+    '--conf spark.extraListeners=io.openlineage.spark.agent.OpenLineageSparkListener',
+    '--conf spark.openlineage.transport.type=http'
+  ];
+  const transportUrl = fileLineage[LINEAGE_TRANSPORT_URL_KEY] || options.globalTransportUrl;
+  if (transportUrl) {
+    args.push(`--conf spark.openlineage.transport.url=${transportUrl}`);
+  }
+  const namespace = fileLineage[LINEAGE_NAMESPACE_KEY] || options.projectCode;
+  if (namespace) {
+    args.push(`--conf spark.openlineage.namespace=${namespace}`);
+  }
+  return args;
 }
 
 /** 把血缘参数追加到「其他参数」末尾；空数组时不改动 */
 export function applyLineageToOthers(taskParams: unknown, args: string[]): string {
-    let params: Record<string, unknown>;
-    if (onlyRecord(taskParams)) {
-        params = { ...taskParams };
-    } else if (typeof taskParams === 'string') {
-        try {
-            const parsed = JSON.parse(taskParams);
-            params = onlyRecord(parsed) ? { ...parsed } : {};
-        } catch {
-            params = {};
-        }
-    } else {
-        params = {};
+  let params: Record<string, unknown>;
+  if (onlyRecord(taskParams)) {
+    params = { ...taskParams };
+  } else if (typeof taskParams === 'string') {
+    try {
+      const parsed = JSON.parse(taskParams);
+      params = onlyRecord(parsed) ? { ...parsed } : {};
+    } catch {
+      params = {};
     }
-    if (args.length === 0) {
-        return JSON.stringify(params);
-    }
-    const existing = String(params.others ?? '').replace(/\r?\n/g, ' ').trim();
-    params.others = existing ? `${existing} ${args.join(' ')}` : args.join(' ');
+  } else {
+    params = {};
+  }
+  if (args.length === 0) {
     return JSON.stringify(params);
+  }
+  const existing = String(params.others ?? '')
+    .replace(/\r?\n/g, ' ')
+    .trim();
+  params.others = existing ? `${existing} ${args.join(' ')}` : args.join(' ');
+  return JSON.stringify(params);
 }
 
 function onlyRecord(value: unknown): value is Record<string, unknown> {
-    return !!value && typeof value === 'object' && !Array.isArray(value);
+  return !!value && typeof value === 'object' && !Array.isArray(value);
 }

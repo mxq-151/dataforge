@@ -42,20 +42,54 @@ const SELECTED_LLM_KEY = 'selectedLLMIdByUser';
 /** 面板折叠（向左缩进）状态的 localStorage 键前缀，按 moduleId 隔离 */
 const COLLAPSED_KEY_PREFIX = 'ai-panel-collapsed';
 
-const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, onOpenFile, onViewDiff, fileTree, moduleId, pinnedTaskType, embedded }) => {
+const AIPanel: React.FC<AIPanelProps> = ({
+  chatBackend,
+  llmModels,
+  onRollback,
+  onOpenFile,
+  onViewDiff,
+  fileTree,
+  moduleId,
+  pinnedTaskType,
+  embedded
+}) => {
   const {
-    messages, busy, retry, connected, error, modals, currentSessionId, currentSessionIsSubagent,
-    contextUsage, tasks, todos, fileChanges,
-    sendMessage, sendInterrupt, sendRollback, sendPermissionResponse,
-    sendQuestionReply, sendQuestionReject,
-    compressSession, compressing,
-    approveFileChange, rejectFileChange, approveAllFileChanges,
-    newSession, loadSession, deleteSession, renameTask,
+    messages,
+    busy,
+    retry,
+    connected,
+    error,
+    modals,
+    currentSessionId,
+    currentSessionIsSubagent,
+    contextUsage,
+    tasks,
+    todos,
+    fileChanges,
+    sendMessage,
+    sendInterrupt,
+    sendRollback,
+    sendPermissionResponse,
+    sendQuestionReply,
+    sendQuestionReject,
+    compressSession,
+    compressing,
+    approveFileChange,
+    rejectFileChange,
+    approveAllFileChanges,
+    newSession,
+    loadSession,
+    deleteSession,
+    renameTask,
     loadSessionMessages,
     setActiveLLMModel,
-    taskType, setTaskType,
-    client, readPartText, subscribePartText, listSessions,
-    currentDirectory,
+    taskType,
+    setTaskType,
+    client,
+    readPartText,
+    subscribePartText,
+    listSessions,
+    currentDirectory
   } = chatBackend;
 
   // ── blocked 状态（对齐桌面版 session-composer-state: blocked = permissionRequest || questionRequest） ──
@@ -69,15 +103,13 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
   const todoDockState = useTodoDockState({
     todos: todos ?? [],
     live: todoLive,
-    sessionID: currentSessionId ?? undefined,
+    sessionID: currentSessionId ?? undefined
   });
 
   // ── LLM 模型选择 ──
   // 默认选中第一个模型；当 llmModels 变化时，若当前选中已不存在则回退到第一个
   const models = llmModels ?? [];
-  const [selectedLLMId, setSelectedLLMId] = useState<string | null>(
-    models.length > 0 ? models[0].id : null
-  );
+  const [selectedLLMId, setSelectedLLMId] = useState<string | null>(models.length > 0 ? models[0].id : null);
 
   // ── LLM 模型回忆（记住用户选用的模型，并按用户隔离）──
   // 不同用户所选模型持久化到 Store，重新进入面板/重启应用后自动恢复。
@@ -97,9 +129,13 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
         if (models.some(m => m.id === remembered)) {
           setSelectedLLMId(remembered);
         }
-      } catch { /* 记忆读取失败时静默回退到默认模型 */ }
+      } catch {
+        /* 记忆读取失败时静默回退到默认模型 */
+      }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [userId, models]);
 
   // 持久化：记录当前用户选用的模型
@@ -111,7 +147,9 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
         const map = (await store.get<Record<string, string>>(SELECTED_LLM_KEY)) ?? {};
         if (map[userId] === selectedLLMId) return;
         await store.set(SELECTED_LLM_KEY, { ...map, [userId]: selectedLLMId });
-      } catch { /* 持久化失败静默，不影响本次选择 */ }
+      } catch {
+        /* 持久化失败静默，不影响本次选择 */
+      }
     })();
   }, [userId, selectedLLMId]);
 
@@ -136,7 +174,7 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
     }
   }, [selectedLLMId, models, setActiveLLMModel]);
 
-  const handleLLMChange = useCallback((m: typeof models[number] | null) => {
+  const handleLLMChange = useCallback((m: (typeof models)[number] | null) => {
     setSelectedLLMId(m ? m.id : null);
   }, []);
 
@@ -144,18 +182,24 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
   // 不同 kit 的 command/agent 差异很大（提示词、工具与产物目录都不同），
   // 混在同一条历史里用户无法判断当前处于哪个流程，因此切换任务类型一律开新会话。
   // 数据探索同理：newSession() 还承担「新建时间戳工作目录」（会话=标签页）的语义。
-  const handleTaskTypeChange = useCallback((newType: string) => {
-    if (newType === taskType) return;
-    setTaskType(newType);
-    newSession();
-  }, [taskType, setTaskType, newSession]);
+  const handleTaskTypeChange = useCallback(
+    (newType: string) => {
+      if (newType === taskType) return;
+      setTaskType(newType);
+      newSession();
+    },
+    [taskType, setTaskType, newSession]
+  );
 
   // 固定任务类型（浮层诊断）：只影响展示与交互，路由仍由 chatBackend.taskType 决定
   const effectiveTaskType = pinnedTaskType ?? taskType;
-  const handleTaskTypeChangeLocked = useCallback((newType: string) => {
-    if (pinnedTaskType) return;
-    handleTaskTypeChange(newType);
-  }, [pinnedTaskType, handleTaskTypeChange]);
+  const handleTaskTypeChangeLocked = useCallback(
+    (newType: string) => {
+      if (pinnedTaskType) return;
+      handleTaskTypeChange(newType);
+    },
+    [pinnedTaskType, handleTaskTypeChange]
+  );
 
   const [panelWidth, setPanelWidth] = useState(() => {
     const saved = localStorage.getItem('ai-panel-width');
@@ -177,7 +221,7 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
   });
 
   const handleToggleCollapse = useCallback(() => {
-    setCollapsed((prev) => {
+    setCollapsed(prev => {
       const next = !prev;
       try {
         localStorage.setItem(collapsedKey, String(next));
@@ -196,28 +240,34 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
   const [prefill, setPrefill] = useState<{ text: string; nonce: number }>({ text: '', nonce: 0 });
 
   // 发送消息后清除 prefill，避免（因重挂载/effect 重跑）再次把回滚的旧文本回填到输入框
-  const handleSend = useCallback((text: string) => {
-    sendMessage(text);
-    setPrefill({ text: '', nonce: 0 });
-  }, [sendMessage]);
+  const handleSend = useCallback(
+    (text: string) => {
+      sendMessage(text);
+      setPrefill({ text: '', nonce: 0 });
+    },
+    [sendMessage]
+  );
 
   // 回滚处理
-  const handleRollback = useCallback(async (messageId: string) => {
-    // 先回显用户消息文本到输入框（仅当输入框为空时生效）
-    const entry = messages.find((e) => e.info.id === messageId);
-    if (entry) {
-      const text = entry.parts
-        .filter((p) => p.type === 'text')
-        .map((p) => (p as any).text ?? '')
-        .join('\n');
-      if (text) setPrefill({ text, nonce: Date.now() });
-    }
-    if (onRollback) {
-      await onRollback(messageId);
-    } else {
-      await sendRollback(messageId);
-    }
-  }, [messages, onRollback, sendRollback]);
+  const handleRollback = useCallback(
+    async (messageId: string) => {
+      // 先回显用户消息文本到输入框（仅当输入框为空时生效）
+      const entry = messages.find(e => e.info.id === messageId);
+      if (entry) {
+        const text = entry.parts
+          .filter(p => p.type === 'text')
+          .map(p => (p as any).text ?? '')
+          .join('\n');
+        if (text) setPrefill({ text, nonce: Date.now() });
+      }
+      if (onRollback) {
+        await onRollback(messageId);
+      } else {
+        await sendRollback(messageId);
+      }
+    },
+    [messages, onRollback, sendRollback]
+  );
 
   // ── sessions 列表（供 TaskTool 回退匹配子 session） ──
   // 当 client 可用、消息数变化或执行状态翻转时刷新
@@ -227,7 +277,7 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
     if (!client) return;
     let cancelled = false;
     listSessions()
-      .then((s) => {
+      .then(s => {
         if (!cancelled) setSessions(s);
       })
       .catch(() => {
@@ -248,35 +298,38 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
   }, [compressSession, compressing, currentSessionId]);
 
   // 拖拽调整宽度
-  const handleMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-    const startX = e.clientX;
-    const startWidth = panelWidth;
-    // 通过 ref 获取当前面板的父容器宽度作为分母。
-    // 不能用 document.querySelector('.ai-panel-wrapper')：数据探索与开发助手两个模块
-    // 都挂载了同名元素，querySelector 会命中另一个模块的元素，导致分母宽度错误、
-    // 位移换算比例失真（边框移动速度与鼠标不一致）。
-    const parentEl = wrapperRef.current?.parentElement;
-    const refWidth = parentEl ? parentEl.getBoundingClientRect().width : window.innerWidth;
+  const handleMouseDown = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      setIsDragging(true);
+      const startX = e.clientX;
+      const startWidth = panelWidth;
+      // 通过 ref 获取当前面板的父容器宽度作为分母。
+      // 不能用 document.querySelector('.ai-panel-wrapper')：数据探索与开发助手两个模块
+      // 都挂载了同名元素，querySelector 会命中另一个模块的元素，导致分母宽度错误、
+      // 位移换算比例失真（边框移动速度与鼠标不一致）。
+      const parentEl = wrapperRef.current?.parentElement;
+      const refWidth = parentEl ? parentEl.getBoundingClientRect().width : window.innerWidth;
 
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      const dx = moveEvent.clientX - startX;
-      const newWidth = startWidth + (dx / refWidth) * 100;
-      const clamped = Math.max(20, Math.min(50, newWidth));
-      setPanelWidth(clamped);
-    };
+      const handleMouseMove = (moveEvent: MouseEvent) => {
+        const dx = moveEvent.clientX - startX;
+        const newWidth = startWidth + (dx / refWidth) * 100;
+        const clamped = Math.max(20, Math.min(50, newWidth));
+        setPanelWidth(clamped);
+      };
 
-    const handleMouseUp = () => {
-      setIsDragging(false);
-      document.removeEventListener('mousemove', handleMouseMove);
-      document.removeEventListener('mouseup', handleMouseUp);
-      localStorage.setItem('ai-panel-width', String(Math.round(panelWidth)));
-    };
+      const handleMouseUp = () => {
+        setIsDragging(false);
+        document.removeEventListener('mousemove', handleMouseMove);
+        document.removeEventListener('mouseup', handleMouseUp);
+        localStorage.setItem('ai-panel-width', String(Math.round(panelWidth)));
+      };
 
-    document.addEventListener('mousemove', handleMouseMove);
-    document.addEventListener('mouseup', handleMouseUp);
-  }, [panelWidth]);
+      document.addEventListener('mousemove', handleMouseMove);
+      document.addEventListener('mouseup', handleMouseUp);
+    },
+    [panelWidth]
+  );
 
   const canCompress = !!currentSessionId && !compressing && !!connected;
 
@@ -287,9 +340,9 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
       visible: todoDockState.dock,
       collapsed: todoDockState.collapsed,
       closing: todoDockState.closing,
-      onToggle: todoDockState.toggle,
+      onToggle: todoDockState.toggle
     }),
-    [todoDockState.dock, todoDockState.collapsed, todoDockState.closing, todoDockState.toggle],
+    [todoDockState.dock, todoDockState.collapsed, todoDockState.closing, todoDockState.toggle]
   );
   const fileReviewProps = useMemo(
     () => ({
@@ -297,9 +350,9 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
       onReject: rejectFileChange,
       onApproveAll: approveAllFileChanges,
       onOpenFile,
-      onViewDiff,
+      onViewDiff
     }),
-    [approveFileChange, rejectFileChange, approveAllFileChanges, onOpenFile, onViewDiff],
+    [approveFileChange, rejectFileChange, approveAllFileChanges, onOpenFile, onViewDiff]
   );
 
   return (
@@ -329,13 +382,7 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
             className={`ai-panel__compress-btn ${compressing ? 'ai-panel__compress-btn--loading' : ''}`}
             onClick={handleCompress}
             disabled={!canCompress}
-            title={
-              !currentSessionId
-                ? '请先选择或新建会话'
-                : compressing
-                  ? '正在压缩...'
-                  : '压缩上下文'
-            }
+            title={!currentSessionId ? '请先选择或新建会话' : compressing ? '正在压缩...' : '压缩上下文'}
           >
             <Combine size={11} className={compressing ? 'ai-panel__compress-btn-icon--spin' : ''} />
             <span>压缩</span>
@@ -396,19 +443,8 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
 
         {/* 输入区域（含 inline dock 栈，对齐桌面版 session-composer-region） */}
         <div className="ai-panel__input-region">
-          {questionModal && (
-            <QuestionDock
-              modal={questionModal}
-              onSubmit={sendQuestionReply}
-              onReject={sendQuestionReject}
-            />
-          )}
-          {permissionModal && (
-            <PermissionDock
-              modal={permissionModal}
-              onRespond={sendPermissionResponse}
-            />
-          )}
+          {questionModal && <QuestionDock modal={questionModal} onSubmit={sendQuestionReply} onReject={sendQuestionReject} />}
+          {permissionModal && <PermissionDock modal={permissionModal} onRespond={sendPermissionResponse} />}
           {/* blocked 时隐藏 ChatInput（对齐桌面版 showComposer = !blocked） */}
           {!blocked && (
             <ChatInput
@@ -433,10 +469,7 @@ const AIPanel: React.FC<AIPanelProps> = ({ chatBackend, llmModels, onRollback, o
 
       {/* 拖拽手柄（折叠时隐藏：窄条只保留展开按钮，避免误拖改宽度；嵌入模式宽度由浮层决定） */}
       {!collapsed && !embedded && (
-        <div
-          className={`ai-panel__resize-handle ${isDragging ? 'ai-panel__resize-handle--active' : ''}`}
-          onMouseDown={handleMouseDown}
-        />
+        <div className={`ai-panel__resize-handle ${isDragging ? 'ai-panel__resize-handle--active' : ''}`} onMouseDown={handleMouseDown} />
       )}
     </div>
   );

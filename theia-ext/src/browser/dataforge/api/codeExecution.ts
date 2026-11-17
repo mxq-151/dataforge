@@ -51,7 +51,7 @@ const DATASOURCE_ENGINE_MAP: Record<string, string> = {
   dm: 'dm',
   kingbase: 'kingbase',
   opengauss: 'opengauss',
-  gaussdb: 'gaussdb',
+  gaussdb: 'gaussdb'
 };
 
 export const getEngineTypeByDatasourceType = (datasourceType?: string): string => {
@@ -78,14 +78,17 @@ export const getEngineTypeByDatasourceType = (datasourceType?: string): string =
   if (normalizedType.includes('oceanbase') || normalizedType.includes('ob')) return 'oceanbase';
   if (normalizedType.includes('tidb')) return 'tidb';
   if (normalizedType.includes('dameng') || normalizedType.includes('dm')) return 'dm';
-  if (normalizedType.includes('kingbase') || normalizedType.includes('kingbasees') || normalizedType.includes('gbasedbt')) return 'kingbase';
+  if (normalizedType.includes('kingbase') || normalizedType.includes('kingbasees') || normalizedType.includes('gbasedbt'))
+    return 'kingbase';
   if (normalizedType.includes('opengauss') || normalizedType.includes('gauss')) return 'opengauss';
 
   console.warn(`[codeExecution] 未知的 datasourceType: ${datasourceType}，使用默认引擎 mysql`);
   return 'mysql';
 };
 
-export const parseSQLResultData = (resultData: string | null): {
+export const parseSQLResultData = (
+  resultData: string | null
+): {
   columns: string[];
   rows: string[][];
   rowCount: number;
@@ -103,17 +106,13 @@ export const parseSQLResultData = (resultData: string | null): {
       const firstRow = parsed[0];
       if (typeof firstRow === 'object' && firstRow !== null && !Array.isArray(firstRow)) {
         const columns = Object.keys(firstRow);
-        const rows = parsed.map((row: Record<string, unknown>) =>
-          columns.map(col => String(row[col] ?? ''))
-        );
+        const rows = parsed.map((row: Record<string, unknown>) => columns.map(col => String(row[col] ?? '')));
         return { columns, rows, rowCount: rows.length };
       }
 
       if (Array.isArray(firstRow)) {
         const columns = firstRow.map((_: unknown, idx: number) => `column_${idx + 1}`);
-        const rows = parsed.map((row: unknown[]) =>
-          row.map(cell => String(cell ?? ''))
-        );
+        const rows = parsed.map((row: unknown[]) => row.map(cell => String(cell ?? '')));
         return { columns, rows, rowCount: rows.length };
       }
     }
@@ -122,7 +121,7 @@ export const parseSQLResultData = (resultData: string | null): {
       return {
         columns: parsed.columns,
         rows: parsed.rows.map((row: unknown[]) => row.map(cell => String(cell ?? ''))),
-        rowCount: parsed.rows.length,
+        rowCount: parsed.rows.length
       };
     }
 
@@ -134,7 +133,11 @@ export const parseSQLResultData = (resultData: string | null): {
   }
 };
 
-export const executeCode = async (body: CodeExecutionRequest, signal?: AbortSignal, extraHeaders?: Record<string, string>): Promise<ApiResponse<CodeExecutionResult>> => {
+export const executeCode = async (
+  body: CodeExecutionRequest,
+  signal?: AbortSignal,
+  extraHeaders?: Record<string, string>
+): Promise<ApiResponse<CodeExecutionResult>> => {
   const formData = new FormData();
 
   const requestBlob = new Blob([JSON.stringify(body)], { type: 'application/json' });
@@ -148,7 +151,7 @@ export const executeCode = async (body: CodeExecutionRequest, signal?: AbortSign
     method: 'POST',
     body: formData,
     headers,
-    signal,
+    signal
   });
 
   ensureOk(res);
@@ -162,14 +165,18 @@ export const cancelExecution = async (executionId: string): Promise<ApiResponse<
 
   const res = await fetch(url, {
     method: 'POST',
-    headers,
+    headers
   });
 
   ensureOk(res);
   return res.json();
 };
 
-export const submitCode = async (body: CodeExecutionRequest, signal?: AbortSignal, extraHeaders?: Record<string, string>): Promise<ApiResponse<CodeExecutionResult>> => {
+export const submitCode = async (
+  body: CodeExecutionRequest,
+  signal?: AbortSignal,
+  extraHeaders?: Record<string, string>
+): Promise<ApiResponse<CodeExecutionResult>> => {
   const formData = new FormData();
 
   const requestBlob = new Blob([JSON.stringify(body)], { type: 'application/json' });
@@ -183,7 +190,7 @@ export const submitCode = async (body: CodeExecutionRequest, signal?: AbortSigna
     method: 'POST',
     body: formData,
     headers,
-    signal,
+    signal
   });
 
   ensureOk(res);
@@ -212,14 +219,18 @@ export const submitCodeWithJar = async (
     method: 'POST',
     body: formData,
     headers,
-    signal,
+    signal
   });
 
   ensureOk(res);
   return res.json();
 };
 
-const getExecutionResult = async (executionId: string, signal?: AbortSignal, extraHeaders?: Record<string, string>): Promise<ApiResponse<CodeExecutionResult>> => {
+const getExecutionResult = async (
+  executionId: string,
+  signal?: AbortSignal,
+  extraHeaders?: Record<string, string>
+): Promise<ApiResponse<CodeExecutionResult>> => {
   const url = `${getApiHost()}/api/development/execution/result/${encodeURIComponent(executionId)}`;
 
   const headers = bearerHeader(await getAuthToken(), extraHeaders);
@@ -227,7 +238,7 @@ const getExecutionResult = async (executionId: string, signal?: AbortSignal, ext
   const res = await fetch(url, {
     method: 'GET',
     headers,
-    signal,
+    signal
   });
 
   ensureOk(res);
@@ -248,7 +259,7 @@ const getExecutionLogs = async (
   executionId: string,
   offset: number = 0,
   signal?: AbortSignal,
-  extraHeaders?: Record<string, string>,
+  extraHeaders?: Record<string, string>
 ): Promise<ApiResponse<ExecutionLogsResult>> => {
   const url = `${getApiHost()}/api/development/execution/logs/${encodeURIComponent(executionId)}?offset=${offset}`;
 
@@ -257,7 +268,7 @@ const getExecutionLogs = async (
   const res = await fetch(url, {
     method: 'GET',
     headers,
-    signal,
+    signal
   });
 
   ensureOk(res);
@@ -269,11 +280,20 @@ const getExecutionLogs = async (
 // 只会增加延迟，甚至出现「执行成功但结果不展示」。
 const SYNC_KEYWORDS = [
   // DDL
-  'CREATE', 'ALTER', 'DROP', 'TRUNCATE', 'GRANT', 'REVOKE', 'COMMENT',
+  'CREATE',
+  'ALTER',
+  'DROP',
+  'TRUNCATE',
+  'GRANT',
+  'REVOKE',
+  'COMMENT',
   // 元数据查询
-  'SHOW', 'DESC', 'DESCRIBE',
+  'SHOW',
+  'DESC',
+  'DESCRIBE',
   // 会话级语句
-  'USE', 'SET',
+  'USE',
+  'SET'
 ];
 
 /** 判断单条语句是否应同步执行（按首个关键字识别 DDL / 元数据查询 / 会话语句） */
@@ -322,7 +342,9 @@ export function parseSqlStatements(sql: string): string[] {
 
     if (inDoubleQuote) {
       current += ch;
-      if (ch === '"') { inDoubleQuote = false; }
+      if (ch === '"') {
+        inDoubleQuote = false;
+      }
       continue;
     }
 
@@ -339,8 +361,16 @@ export function parseSqlStatements(sql: string): string[] {
       continue;
     }
 
-    if (ch === "'") { inSingleQuote = true; current += ch; continue; }
-    if (ch === '"') { inDoubleQuote = true; current += ch; continue; }
+    if (ch === "'") {
+      inSingleQuote = true;
+      current += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inDoubleQuote = true;
+      current += ch;
+      continue;
+    }
 
     if (ch === ';') {
       current += ch;
@@ -396,7 +426,7 @@ export const pollUntilComplete = async (
   signal?: AbortSignal,
   pollIntervalMs: number = 1500,
   maxPolls: number = 600000,
-  extraHeaders?: Record<string, string>,
+  extraHeaders?: Record<string, string>
 ): Promise<AsyncPollResult> => {
   let logsOffset = 0;
   let accumulatedLogs = '';
@@ -409,7 +439,7 @@ export const pollUntilComplete = async (
     try {
       const [resultRes, logsRes] = await Promise.all([
         getExecutionResult(executionId, signal, extraHeaders),
-        getExecutionLogs(executionId, logsOffset, signal, extraHeaders),
+        getExecutionLogs(executionId, logsOffset, signal, extraHeaders)
       ]);
 
       if (resultRes.code !== 200 || !resultRes.data) {
@@ -440,10 +470,14 @@ export const pollUntilComplete = async (
 
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(resolve, pollIntervalMs);
-      signal?.addEventListener('abort', () => {
-        clearTimeout(timer);
-        reject(new DOMException('轮询已取消', 'AbortError'));
-      }, { once: true });
+      signal?.addEventListener(
+        'abort',
+        () => {
+          clearTimeout(timer);
+          reject(new DOMException('轮询已取消', 'AbortError'));
+        },
+        { once: true }
+      );
     });
   }
 

@@ -21,22 +21,12 @@
 
 import React, { useEffect, useState } from 'react';
 import { CircleAlert, RefreshCw, Save } from 'lucide-react';
-import { assetCatalogApi } from '../../api/assetCatalog';
-import type {
-  AssetIndicatorVO,
-  AssetQualitySummaryVO,
-  AssetTableDetailVO,
-} from '../../api/assetCatalog';
+import { assetCatalogService } from '../../services/asset-catalog-service';
+import type { AssetIndicatorVO, AssetQualitySummaryVO, AssetTableDetailVO } from '../../api/assetCatalog';
 import { useProbe } from './useProbe';
 import { useToast } from '../../components/Toast';
 
-export type AssetDetailTabId =
-  | 'overview'
-  | 'indicator'
-  | 'quality'
-  | 'preview'
-  | 'doc'
-  | 'permission';
+export type AssetDetailTabId = 'overview' | 'indicator' | 'quality' | 'preview' | 'doc' | 'permission';
 
 const TAB_LABELS: Array<{ id: AssetDetailTabId; label: string }> = [
   { id: 'overview', label: '概览' },
@@ -44,7 +34,7 @@ const TAB_LABELS: Array<{ id: AssetDetailTabId; label: string }> = [
   { id: 'quality', label: '数据质量' },
   { id: 'preview', label: '数据预览' },
   { id: 'doc', label: '使用说明' },
-  { id: 'permission', label: '权限' },
+  { id: 'permission', label: '权限' }
 ];
 
 interface AssetDetailTabsProps {
@@ -77,10 +67,7 @@ const EmptyText: React.FC<{ text: string }> = ({ text }) => <p className="ac-mut
 // ── 指标 ────────────────────────────────────────────────────
 
 const IndicatorTab: React.FC<{ tableId: number }> = ({ tableId }) => {
-  const { status, data } = useProbe<AssetIndicatorVO[]>(
-    () => assetCatalogApi.getTableIndicators(tableId),
-    [tableId]
-  );
+  const { status, data } = useProbe<AssetIndicatorVO[]>(() => assetCatalogService.getTableIndicators(tableId), [tableId]);
 
   if (status === 'loading') return <TabLoading />;
   if (status === 'unavailable')
@@ -121,10 +108,7 @@ const IndicatorTab: React.FC<{ tableId: number }> = ({ tableId }) => {
 // ── 数据质量（跨模块读质量模块）────────────────────────────
 
 const QualityTab: React.FC<{ tableId: number }> = ({ tableId }) => {
-  const { status, data } = useProbe<AssetQualitySummaryVO>(
-    () => assetCatalogApi.getTableQuality(tableId),
-    [tableId]
-  );
+  const { status, data } = useProbe<AssetQualitySummaryVO>(() => assetCatalogService.getTableQuality(tableId), [tableId]);
 
   if (status === 'loading') return <TabLoading />;
   if (status === 'unavailable')
@@ -166,9 +150,7 @@ const QualityTab: React.FC<{ tableId: number }> = ({ tableId }) => {
         最近一次校验：{data.lastRunTime || '-'}
         {data.lastRunStatus ? ` · ${data.lastRunStatus}` : ''}
       </p>
-      <p className="ac-muted">
-        规则的配置与校验明细在「数据质量」模块维护，此处只读汇总；阻断下游由质量校验任务作为调度节点实现。
-      </p>
+      <p className="ac-muted">规则的配置与校验明细在「数据质量」模块维护，此处只读汇总；阻断下游由质量校验任务作为调度节点实现。</p>
     </div>
   );
 };
@@ -181,7 +163,7 @@ const PreviewTab: React.FC<{ tableId: number }> = ({ tableId }) => {
   const [limit, setLimit] = useState(PREVIEW_LIMITS[0]);
   const [reload, setReload] = useState(0);
   const { status, data } = useProbe<{ columns: string[]; rows: Array<Array<string | null>> }>(
-    () => assetCatalogApi.previewTable(tableId, { limit }),
+    () => assetCatalogService.previewTable(tableId, { limit }),
     [tableId, limit, reload]
   );
 
@@ -191,12 +173,7 @@ const PreviewTab: React.FC<{ tableId: number }> = ({ tableId }) => {
         <label className="ac-inlinebar__label" htmlFor="ac-preview-limit">
           预览行数
         </label>
-        <select
-          id="ac-preview-limit"
-          className="ac-select ac-select--sm"
-          value={limit}
-          onChange={e => setLimit(Number(e.target.value))}
-        >
+        <select id="ac-preview-limit" className="ac-select ac-select--sm" value={limit} onChange={e => setLimit(Number(e.target.value))}>
           {PREVIEW_LIMITS.map(n => (
             <option key={n} value={n}>
               {n}
@@ -217,8 +194,8 @@ const PreviewTab: React.FC<{ tableId: number }> = ({ tableId }) => {
           items={['按行数上限采样预览表数据', '服务端强制过列权限与脱敏，越权字段不下发']}
         />
       )}
-      {status === 'ok' && (
-        !data || data.columns.length === 0 ? (
+      {status === 'ok' &&
+        (!data || data.columns.length === 0 ? (
           <EmptyText text="该表暂无可预览数据。" />
         ) : (
           <div className="ac-preview">
@@ -241,8 +218,7 @@ const PreviewTab: React.FC<{ tableId: number }> = ({ tableId }) => {
               </tbody>
             </table>
           </div>
-        )
-      )}
+        ))}
     </>
   );
 };
@@ -256,11 +232,11 @@ const DocTab: React.FC<{ tableId: number }> = ({ tableId }) => {
   const [saving, setSaving] = useState(false);
   const [reload, setReload] = useState(0);
   const doc = useProbe<{ content: string; updateTime: string; updateBy: string }>(
-    () => assetCatalogApi.getTableDoc(tableId),
+    () => assetCatalogService.getTableDoc(tableId),
     [tableId, reload]
   );
   const history = useProbe<Array<{ version: number; updateTime: string; updateBy: string }>>(
-    () => assetCatalogApi.listDocHistory(tableId),
+    () => assetCatalogService.listDocHistory(tableId),
     [tableId, reload]
   );
 
@@ -273,7 +249,7 @@ const DocTab: React.FC<{ tableId: number }> = ({ tableId }) => {
   const save = async () => {
     setSaving(true);
     try {
-      await assetCatalogApi.saveTableDoc(tableId, content);
+      await assetCatalogService.saveTableDoc(tableId, content);
       setDirty(false);
       setReload(n => n + 1);
       toast.info('使用说明已保存');
@@ -357,8 +333,8 @@ const DocTab: React.FC<{ tableId: number }> = ({ tableId }) => {
 const PermissionTab: React.FC<{ detail: AssetTableDetailVO }> = ({ detail }) => (
   <div className="ac-section ac-section--tight">
     <p className="ac-muted">
-      权限无独立端点：目录树、检索与详情由服务端按 <code>sys_table_permission</code>（含列级）
-      fail-close 过滤 —— 越权表名与字段名根本不会下发到客户端，因此这里展示的即「你有权看的部分」。
+      权限无独立端点：目录树、检索与详情由服务端按 <code>sys_table_permission</code>（含列级） fail-close 过滤 ——
+      越权表名与字段名根本不会下发到客户端，因此这里展示的即「你有权看的部分」。
     </p>
     <table className="ac-table">
       <thead>

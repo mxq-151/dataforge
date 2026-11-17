@@ -28,12 +28,12 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { CircleAlert, Eye, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
-import { qualityApi } from '../../api/quality';
 import type { QualityTemplateSaveDTO } from '../../api/quality';
+import { qualityService } from '../../services/quality-service';
 import type { QualityRuleTemplateVO } from '../../types/quality';
 import { QUALITY_RULE_TYPES, getQualityRuleType } from '../../types/quality';
-import { fetchAllDataSources, fetchTablesByDataSourceId } from '../../api/datasource';
 import type { DataSource, TableInfo } from '../../api/datasource';
+import { datasourceService } from '../../services/datasource-service';
 import { useToast } from '../../components/Toast';
 import './DataQualityPanel.css';
 
@@ -59,7 +59,7 @@ const emptyForm = (): TemplateFormState => ({
   sqlTemplate: '',
   paramSchema: '',
   remark: '',
-  enabled: true,
+  enabled: true
 });
 
 const toForm = (row: QualityRuleTemplateVO): TemplateFormState => ({
@@ -71,7 +71,7 @@ const toForm = (row: QualityRuleTemplateVO): TemplateFormState => ({
   sqlTemplate: row.sqlTemplate ?? '',
   paramSchema: row.paramSchema ?? '',
   remark: row.remark ?? '',
-  enabled: !!row.enabled,
+  enabled: !!row.enabled
 });
 
 /**
@@ -178,11 +178,7 @@ const TemplateFormModal: React.FC<{
               <label>
                 归属规则类型 <span className="dq-required">*</span>
               </label>
-              <select
-                className="dq-select"
-                value={form.ruleType}
-                onChange={e => setForm(f => ({ ...f, ruleType: e.target.value }))}
-              >
+              <select className="dq-select" value={form.ruleType} onChange={e => setForm(f => ({ ...f, ruleType: e.target.value }))}>
                 {QUALITY_RULE_TYPES.map(t => (
                   <option key={t.code} value={t.code}>
                     {t.label}
@@ -214,9 +210,7 @@ const TemplateFormModal: React.FC<{
               placeholder={'单条 SELECT / WITH 查询，占位符用 ${xxx}，如\nSELECT COUNT(1) FROM ${table} WHERE ${column} IS NULL'}
               onChange={e => setForm(f => ({ ...f, sqlTemplate: e.target.value }))}
             />
-            <p className="dq-hint">
-              服务端会校验：必须是单条 SELECT / WITH 查询，且不含语句分隔符 —— 校验动作只允许读取数据。
-            </p>
+            <p className="dq-hint">服务端会校验：必须是单条 SELECT / WITH 查询，且不含语句分隔符 —— 校验动作只允许读取数据。</p>
           </div>
 
           <div className="dq-form-row">
@@ -231,21 +225,13 @@ const TemplateFormModal: React.FC<{
             </div>
             <div className="dq-form-group">
               <label>备注</label>
-              <input
-                className="dq-input"
-                value={form.remark}
-                onChange={e => setForm(f => ({ ...f, remark: e.target.value }))}
-              />
+              <input className="dq-input" value={form.remark} onChange={e => setForm(f => ({ ...f, remark: e.target.value }))} />
             </div>
           </div>
 
           <div className="dq-form-group">
             <label className="dq-check">
-              <input
-                type="checkbox"
-                checked={form.enabled}
-                onChange={e => setForm(f => ({ ...f, enabled: e.target.checked }))}
-              />
+              <input type="checkbox" checked={form.enabled} onChange={e => setForm(f => ({ ...f, enabled: e.target.checked }))} />
               <span>启用该模板</span>
             </label>
           </div>
@@ -287,7 +273,8 @@ const PreviewSqlModal: React.FC<{
   // 打开弹窗才拉数据源：预览是低频动作，不必让页签挂载时就付出这次请求
   useEffect(() => {
     let cancelled = false;
-    fetchAllDataSources()
+    datasourceService
+      .listAll()
       .then(res => {
         if (!cancelled) setDataSources(res?.code === 200 && res.data ? res.data : []);
       })
@@ -305,7 +292,8 @@ const PreviewSqlModal: React.FC<{
       return;
     }
     let cancelled = false;
-    fetchTablesByDataSourceId(datasourceId)
+    datasourceService
+      .listTables(datasourceId)
       .then(res => {
         if (!cancelled) setTables(res?.code === 200 && res.data?.records ? res.data.records : []);
       })
@@ -317,9 +305,7 @@ const PreviewSqlModal: React.FC<{
     };
   }, [datasourceId]);
 
-  const databases = Array.from(
-    new Set(tables.map(t => t.databaseName).filter((name): name is string => Boolean(name)))
-  );
+  const databases = Array.from(new Set(tables.map(t => t.databaseName).filter((name): name is string => Boolean(name))));
 
   const columns = tables.find(t => t.tableName === tableName && t.databaseName === databaseName)?.columns ?? [];
 
@@ -345,13 +331,13 @@ const PreviewSqlModal: React.FC<{
     setError('');
     setLoading(true);
     try {
-      const res = await qualityApi.previewSql({
+      const res = await qualityService.previewSql({
         templateId: template.id,
         datasourceId: Number(datasourceId),
         databaseName,
         tableName,
         columnName: columnName || undefined,
-        params,
+        params
       });
       setSql(res?.data?.sql ?? '');
     } catch (e) {
@@ -372,7 +358,9 @@ const PreviewSqlModal: React.FC<{
           </button>
         </div>
         <div className="dq-modal-body">
-          <p className="dq-muted">模板：{template.templateCode}（{ruleTypeLabel(template.ruleType)}）</p>
+          <p className="dq-muted">
+            模板：{template.templateCode}（{ruleTypeLabel(template.ruleType)}）
+          </p>
           <pre className="dq-testresult__sql">{template.sqlTemplate}</pre>
 
           <div className="dq-form-row">
@@ -515,7 +503,7 @@ const TemplateTab: React.FC = () => {
   const loadBuiltin = useCallback(async () => {
     setBuiltinFailed(false);
     try {
-      const res = await qualityApi.listBuiltinTemplates();
+      const res = await qualityService.listBuiltinTemplates();
       setBuiltin(res?.data ?? []);
     } catch {
       setBuiltin([]);
@@ -527,7 +515,7 @@ const TemplateTab: React.FC = () => {
     setLoadingCustom(true);
     setCustomFailed(false);
     try {
-      const res = await qualityApi.listTemplates({ current: page, size: PAGE_SIZE, keyword: customKeyword || undefined });
+      const res = await qualityService.listTemplates({ current: page, size: PAGE_SIZE, keyword: customKeyword || undefined });
       setCustom(res?.data?.records ?? []);
       setCustomTotal(res?.data?.total ?? 0);
     } catch {
@@ -560,11 +548,11 @@ const TemplateTab: React.FC = () => {
       paramSchema: next.paramSchema.trim(),
       remark: next.remark.trim(),
       enabled: next.enabled,
-      ...(next.id ? { id: next.id } : {}),
+      ...(next.id ? { id: next.id } : {})
     };
     try {
-      if (next.id) await qualityApi.updateTemplate(payload);
-      else await qualityApi.createTemplate(payload);
+      if (next.id) await qualityService.updateTemplate(payload);
+      else await qualityService.createTemplate(payload);
       toast.info(next.id ? '模板已更新' : '模板已创建');
       setForm(null);
       await loadCustom();
@@ -577,12 +565,12 @@ const TemplateTab: React.FC = () => {
 
   const toggleEnabled = async (row: QualityRuleTemplateVO) => {
     try {
-      await qualityApi.updateTemplate({
+      await qualityService.updateTemplate({
         ...toForm(row),
         // 启停只可能作用在自定义模板上（内置模板界面不提供该入口），类型恒为 custom
         templateKind: 'custom',
         enabled: !row.enabled,
-        id: row.id,
+        id: row.id
       });
       toast.info(row.enabled ? '模板已停用' : '模板已启用');
       await loadCustom();
@@ -594,7 +582,7 @@ const TemplateTab: React.FC = () => {
   const confirmDelete = async () => {
     if (!pendingDelete) return;
     try {
-      await qualityApi.deleteTemplate(pendingDelete.id);
+      await qualityService.removeTemplate(pendingDelete.id);
       toast.info('模板已删除');
       setPendingDelete(null);
       await loadCustom();
@@ -607,8 +595,6 @@ const TemplateTab: React.FC = () => {
 
   return (
     <div className="dq-template">
-
-
       {/* ── 内置模板（只读）── */}
       <section className="dq-section">
         <h4 className="dq-section__title">内置模板（只读）</h4>
@@ -715,9 +701,7 @@ const TemplateTab: React.FC = () => {
               <CircleAlert size={14} />
               <span>服务端 /api/quality/template 尚未接入，自定义模板暂不可用。</span>
             </div>
-            <p className="dq-placeholder__lead">
-              接口就绪后此处可维护自定义模板：新建 / 修改 / 删除 / 启停，并渲染方言 SQL 预览。
-            </p>
+            <p className="dq-placeholder__lead">接口就绪后此处可维护自定义模板：新建 / 修改 / 删除 / 启停，并渲染方言 SQL 预览。</p>
           </div>
         )}
 
@@ -793,14 +777,7 @@ const TemplateTab: React.FC = () => {
         )}
       </section>
 
-      {form && (
-        <TemplateFormModal
-          initial={form}
-          saving={saving}
-          onClose={() => setForm(null)}
-          onSubmit={submitForm}
-        />
-      )}
+      {form && <TemplateFormModal initial={form} saving={saving} onClose={() => setForm(null)} onSubmit={submitForm} />}
 
       {previewTarget && <PreviewSqlModal template={previewTarget} onClose={() => setPreviewTarget(null)} />}
 

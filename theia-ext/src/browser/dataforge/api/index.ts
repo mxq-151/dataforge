@@ -9,16 +9,10 @@ import { trace } from '../../dataforge-tab-trace';
 export { getApiHost, setApiHost, getAuthToken, setAuthToken } from '../session';
 
 const API_CONFIG = {
-  timeout: 30000,
+  timeout: 30000
 };
 
-async function generateRequestSignature(
-  method: string,
-  path: string,
-  timestamp: number,
-  nonce: string,
-  body?: string
-): Promise<string> {
+async function generateRequestSignature(method: string, path: string, timestamp: number, nonce: string, body?: string): Promise<string> {
   const token = await getAuthToken();
   const payload = `${method.toUpperCase()}${path}${timestamp}${nonce}${body || ''}${token || ''}`;
   const encoder = new TextEncoder();
@@ -69,7 +63,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     'X-Request-Timestamp': String(timestamp),
     'X-Request-Nonce': nonce,
     'X-Request-Signature': signature,
-    ...(options.headers as Record<string, string>),
+    ...(options.headers as Record<string, string>)
   };
 
   const token = await getAuthToken();
@@ -96,7 +90,9 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
             errMsg = backendMsg;
           }
         }
-      } catch { /* ignore parse error */ }
+      } catch {
+        /* ignore parse error */
+      }
       if (!options.suppressError) apiErrorHandler?.(errMsg);
       throw new Error(errMsg);
     }

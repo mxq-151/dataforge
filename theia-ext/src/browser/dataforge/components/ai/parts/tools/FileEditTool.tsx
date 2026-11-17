@@ -18,9 +18,7 @@ function getFilename(path: string | undefined): string {
 }
 
 const FileEditTool: React.FC<ToolProps> = ({ tool, input, metadata, output, status }) => {
-  const filePath = String(
-    input.filePath ?? (metadata.filediff as any)?.file ?? '',
-  );
+  const filePath = String(input.filePath ?? (metadata.filediff as any)?.file ?? '');
   const filename = getFilename(filePath);
   const filediff = metadata.filediff as any;
   const hasPatch = !!filediff?.patch;
@@ -51,9 +49,9 @@ const FileEditTool: React.FC<ToolProps> = ({ tool, input, metadata, output, stat
           <span className="ai-panel__tool-card-diff-add">+{diffStats.additions}</span>
           <span className="ai-panel__tool-card-diff-del">-{diffStats.deletions}</span>
         </span>
-      ) : undefined,
+      ) : undefined
     }),
-    [title, filename, diffStats],
+    [title, filename, diffStats]
   );
 
   return (

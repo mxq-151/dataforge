@@ -77,41 +77,37 @@ export interface TableDetailColumn extends ColumnInfo {
   updateTime?: string;
 }
 
-export const fetchAllDataSources = () =>
-  request<ApiResponse<DataSource[]>>('/api/devops/datasource/all');
+export const fetchAllDataSources = () => request<ApiResponse<DataSource[]>>('/api/devops/datasource/all');
 
 export const fetchDatasourceList = (current = 1, size = 10) =>
   request<ApiResponse<PageResult<DataSource>>>('/api/devops/datasource/list', {
-    params: { current: String(current), size: String(size) },
+    params: { current: String(current), size: String(size) }
   });
 
 /** /types 现返回富结构对象数组（DatasourceTypeMetaVO），含 exec/store/language */
-export const fetchDatasourceTypes = () =>
-  request<ApiResponse<DatasourceTypeMeta[]>>('/api/devops/datasource/types');
+export const fetchDatasourceTypes = () => request<ApiResponse<DatasourceTypeMeta[]>>('/api/devops/datasource/types');
 
-export const fetchConnectionTypes = () =>
-  request<ApiResponse<string[]>>('/api/devops/datasource/connection-types');
+export const fetchConnectionTypes = () => request<ApiResponse<string[]>>('/api/devops/datasource/connection-types');
 
 export const createDatasource = (data: Partial<DataSource>) =>
   request<ApiResponse<void>>('/api/devops/datasource', {
     method: 'POST',
-    body: JSON.stringify(data),
+    body: JSON.stringify(data)
   });
 
 export const updateDatasource = (data: Partial<DataSource>) =>
   request<ApiResponse<void>>('/api/devops/datasource', {
     method: 'PUT',
-    body: JSON.stringify(data),
+    body: JSON.stringify(data)
   });
 
-export const deleteDatasource = (id: number) =>
-  request<ApiResponse<void>>(`/api/devops/datasource/${id}`, { method: 'DELETE' });
+export const deleteDatasource = (id: number) => request<ApiResponse<void>>(`/api/devops/datasource/${id}`, { method: 'DELETE' });
 
 export const testDatasourceConnectionByConfig = (data: Partial<DataSource>, id?: number) =>
   request<ApiResponse<{ success: boolean; message: string; costTime?: string }>>('/api/devops/datasource/test', {
     method: 'POST',
     body: JSON.stringify(data),
-    ...(id ? { params: { id: String(id) } } : {}),
+    ...(id ? { params: { id: String(id) } } : {})
   });
 
 export const syncDatasourceMetadata = (id: number) =>
@@ -119,21 +115,21 @@ export const syncDatasourceMetadata = (id: number) =>
 
 export const fetchTablesByDataSourceId = (datasourceId: number, current = 1, size = 10000) =>
   request<ApiResponse<PageResult<TableInfo>>>('/api/metadata/tables', {
-    params: { current: current.toString(), size: size.toString(), datasourceId: datasourceId.toString() },
+    params: { current: current.toString(), size: size.toString(), datasourceId: datasourceId.toString() }
   });
 
 export const fetchTableColumns = (storageEngine: string, databaseName: string, tableName: string) =>
   request<ApiResponse<TableDetailColumn[]>>('/api/metadata/table/columns', {
-    params: { storageEngine, databaseName, tableName },
+    params: { storageEngine, databaseName, tableName }
   });
 
 export const fetchTableMetadata = (datasourceId: number, databaseName: string, tableName: string) =>
   request<ApiResponse<PageResult<TableInfo>>>('/api/metadata/tables', {
-    params: { current: '1', size: '1', datasourceId: datasourceId.toString(), databaseName, tableName },
+    params: { current: '1', size: '1', datasourceId: datasourceId.toString(), databaseName, tableName }
   });
 
 export const fetchDatabasesByDatasourceConfig = (data: Partial<DataSource>) =>
   request<ApiResponse<string[]>>('/api/devops/datasource/databases', {
     method: 'POST',
-    body: JSON.stringify(data),
+    body: JSON.stringify(data)
   });

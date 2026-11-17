@@ -19,9 +19,7 @@ const TimelineThinkingRow: React.FC<TimelineThinkingRowProps> = ({ reasoningHead
       <span className="ai-panel__timeline-thinking-label">
         <TextShimmer text="Thinking…" active />
       </span>
-      {reasoningHeading && (
-        <span className="ai-panel__timeline-thinking-heading">{reasoningHeading}</span>
-      )}
+      {reasoningHeading && <span className="ai-panel__timeline-thinking-heading">{reasoningHeading}</span>}
     </div>
   );
 };

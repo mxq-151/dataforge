@@ -41,14 +41,14 @@ const CollapsibleHeader: React.FC<CollapsibleHeaderProps> = ({
   disabled = false,
   showArrow = true,
   ariaLabel,
-  href,
+  href
 }) => {
   const handleClick = useCallback(
     (e: React.MouseEvent<HTMLElement>) => {
       if (disabled) return;
       onToggle(e);
     },
-    [disabled, onToggle],
+    [disabled, onToggle]
   );
 
   const handleKeyDown = useCallback(
@@ -60,7 +60,7 @@ const CollapsibleHeader: React.FC<CollapsibleHeaderProps> = ({
         onToggle({ preventDefault: () => {}, stopPropagation: () => {} } as unknown as React.MouseEvent<HTMLElement>);
       }
     },
-    [disabled, onToggle],
+    [disabled, onToggle]
   );
 
   const commonProps = {
@@ -71,25 +71,16 @@ const CollapsibleHeader: React.FC<CollapsibleHeaderProps> = ({
     'aria-label': ariaLabel,
     className: `ai-panel__collapsible-header ${disabled ? 'ai-panel__collapsible-header--disabled' : ''} ${className}`.trim(),
     onClick: handleClick,
-    onKeyDown: handleKeyDown,
+    onKeyDown: handleKeyDown
   };
 
   const inner = (
     <>
       <div className="ai-panel__collapsible-header-content">{children}</div>
       {showArrow && !disabled && (
-        <span
-          className={`ai-panel__collapsible-arrow ${open ? 'ai-panel__collapsible-arrow--open' : ''}`}
-          aria-hidden="true"
-        >
+        <span className={`ai-panel__collapsible-arrow ${open ? 'ai-panel__collapsible-arrow--open' : ''}`} aria-hidden="true">
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
-            <path
-              d="M3 4.5L6 7.5L9 4.5"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
+            <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </span>
       )}

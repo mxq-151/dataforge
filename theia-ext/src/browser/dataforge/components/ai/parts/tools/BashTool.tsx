@@ -25,9 +25,9 @@ const BashTool: React.FC<ToolProps> = ({ input, metadata, output, status }) => {
   const trigger: TriggerTitle = useMemo(
     () => ({
       title: 'Shell',
-      subtitle: description || undefined,
+      subtitle: description || undefined
     }),
-    [description],
+    [description]
   );
 
   return (

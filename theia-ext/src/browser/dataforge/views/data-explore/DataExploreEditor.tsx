@@ -5,13 +5,20 @@ import ExecutionResultTabs from '../../features/execHistory';
 import type { ResultItem, HistoryItem, TabKey } from '../../features/execHistory';
 import TabBar from '../../components/editor/TabBar';
 import { useDataSourceCache } from '../../contexts/DataSourceContext';
-import { getEngineTypeByDatasourceType, parseSQLResultData } from '../../api/codeExecution';
+import { dataExploreService } from '../../services/data-explore-service';
 import type { CodeExecutionResult } from '../../api/codeExecution';
 import { useSqlCompletion } from '../../hooks/useSqlCompletion';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../components/Toast';
 import { initFileSystemAPI } from '../../hooks/useFileSystem';
-import { buildScopedStorageKey, ensureHistoryStore, readHistory, writeHistory, TaskExecutionService, parseSqlStatements } from '../../features/execHistory';
+import {
+  buildScopedStorageKey,
+  ensureHistoryStore,
+  readHistory,
+  writeHistory,
+  TaskExecutionService,
+  parseSqlStatements
+} from '../../features/execHistory';
 import type { TaskDefinition, TaskItem } from '../../features/execHistory';
 import { registerAllTextmateLanguages } from '../../services/textmate';
 import './DataExploreEditor.css';
@@ -54,7 +61,7 @@ interface DataExploreEditorProps {
   onCloseFile?: (dir: string) => void;
   /** 会话目录 → 会话标题 映射（标签页显示与任务下拉的会话名称一致） */
   sessionTitles?: Record<string, string>;
-} 
+}
 
 // ─── 工具函数 ────────────────────────────────────────────────
 
@@ -82,19 +89,19 @@ function deriveQueryResult(task: TaskItem): QueryResult | null {
       duration,
       rowCount: result.affectedRows ?? result.rows.length,
       outputLog: result.outputLog || undefined,
-      sqlSnippet,
+      sqlSnippet
     };
   }
 
   if (result.resultData) {
-    const parsedData = parseSQLResultData(result.resultData);
+    const parsedData = dataExploreService.parseResultData(result.resultData);
     if (parsedData) {
       return {
         columns: parsedData.columns,
         rows: parsedData.rows,
         duration,
         rowCount: parsedData.rowCount,
-        sqlSnippet,
+        sqlSnippet
       };
     }
   }
@@ -108,7 +115,7 @@ function computeRowCount(result: CodeExecutionResult): number | null {
     return result.affectedRows ?? result.rows.length;
   }
   if (result.resultData) {
-    const parsed = parseSQLResultData(result.resultData);
+    const parsed = dataExploreService.parseResultData(result.resultData);
     return parsed?.rowCount ?? null;
   }
   return result.affectedRows ?? null;
@@ -127,7 +134,7 @@ function mapTaskToHistoryItem(task: TaskItem): ExecutionHistoryItem {
     errorMessage: task.result?.errorMessage ?? null,
     sqlSnippet: snippet.length > 100 ? snippet.slice(0, 100) + '...' : snippet,
     affectedRows: task.result?.affectedRows ?? null,
-    rowCount: task.result ? computeRowCount(task.result) : null,
+    rowCount: task.result ? computeRowCount(task.result) : null
   };
 }
 
@@ -167,7 +174,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   currentDirectory,
   onSwitchSessionDir,
   onCloseFile,
-  sessionTitles,
+  sessionTitles
 }) => {
   const { user } = useAuth();
   const toast = useToast();
@@ -211,10 +218,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   toastRef.current = toast;
 
   // 执行历史按「后端host + 用户」隔离存储（数据探索为平台级模块，无项目维度）
-  const historyStorageKey = useMemo(
-    () => buildScopedStorageKey(HISTORY_STORAGE_KEY, user?.username || ''),
-    [user?.username],
-  );
+  const historyStorageKey = useMemo(() => buildScopedStorageKey(HISTORY_STORAGE_KEY, user?.username || ''), [user?.username]);
   const historyStorageKeyRef = useRef(historyStorageKey);
   historyStorageKeyRef.current = historyStorageKey;
 
@@ -235,7 +239,9 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       accumulatedHistoryRef.current = deduped;
       setExecutionHistory(deduped);
     });
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [historyStorageKey]);
 
   const { dataSources, getTablesByDataSourceId, updateTableColumns } = useDataSourceCache();
@@ -255,12 +261,16 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   }, [currentDirectory, sessionDirs, localActiveDir]);
 
   // TabBar 标签模型（标签名 = 会话名称，与会话重命名保持一致；无映射时回退时间戳目录名）
-  const tabs = useMemo(() => (sessionDirs || []).map(d => {
-    const name = sessionTitles?.[d.dir] || d.dir.split(/[\\/]/).pop() || d.filePath;
-    const content = sqlContents[d.dir];
-    const isModified = content !== undefined && content !== lastSavedRef.current[d.dir];
-    return { id: d.dir, name, path: d.filePath, isModified };
-  }), [sessionDirs, sqlContents, sessionTitles]);
+  const tabs = useMemo(
+    () =>
+      (sessionDirs || []).map(d => {
+        const name = sessionTitles?.[d.dir] || d.dir.split(/[\\/]/).pop() || d.filePath;
+        const content = sqlContents[d.dir];
+        const isModified = content !== undefined && content !== lastSavedRef.current[d.dir];
+        return { id: d.dir, name, path: d.filePath, isModified };
+      }),
+    [sessionDirs, sqlContents, sessionTitles]
+  );
 
   // 加载指定会话目录内容（尚未加载时），并注册文件路径
   const loadSqlContent = useCallback(async (dir: string, filePath: string) => {
@@ -304,7 +314,11 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       let changed = false;
       const next: Record<string, string> = {};
       for (const k of Object.keys(prev)) {
-        if (dirs.has(k)) { next[k] = prev[k]; } else { changed = true; }
+        if (dirs.has(k)) {
+          next[k] = prev[k];
+        } else {
+          changed = true;
+        }
       }
       return changed ? next : prev;
     });
@@ -375,11 +389,14 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     dataSources,
     tables,
     userId: user?.id ?? null,
-    onColumnsLoaded: useCallback((databaseName: string, tableName: string, columns: any[]) => {
-      if (selectedDataSourceId) {
-        updateTableColumns(selectedDataSourceId, databaseName, tableName, columns);
-      }
-    }, [selectedDataSourceId, updateTableColumns]),
+    onColumnsLoaded: useCallback(
+      (databaseName: string, tableName: string, columns: any[]) => {
+        if (selectedDataSourceId) {
+          updateTableColumns(selectedDataSourceId, databaseName, tableName, columns);
+        }
+      },
+      [selectedDataSourceId, updateTableColumns]
+    )
   });
 
   useEffect(() => {
@@ -405,21 +422,26 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   }, [tables, setupSQLCompletion, monaco]);
 
   useEffect(() => {
-    return () => { disposeCompletion(); };
+    return () => {
+      disposeCompletion();
+    };
   }, [disposeCompletion]);
 
-  const handleBeforeMount = useCallback((monacoInstance: any) => {
-    setupSQLCompletion(monacoInstance);
-    // 自定义主题的 colors 覆盖（inactiveSelectionBackground / wordHighlight /
-    // hoverHighlight）已统一在 bootstrapVscode.ts 通过 workbench.colorCustomizations
-    // 注入；扩展运行时下 monaco.editor.defineTheme 不可用，故此处不再调用。
-    // 与 EditorArea 一致（VS Code 方式）：fire-and-forget 触发 TextMate grammar 注册，
-    // 不阻塞编辑器挂载去等预热。语法高亮由 main.tsx 启动阶段后台注册+预热，这里仅作
-    // 兜底；grammar 就绪后 Monaco 对可见区增量补色。
-    registerAllTextmateLanguages(monacoInstance).catch((e) => {
-      console.warn('[DataExploreEditor] TextMate 语言注册失败:', e);
-    });
-  }, [setupSQLCompletion, tables]);
+  const handleBeforeMount = useCallback(
+    (monacoInstance: any) => {
+      setupSQLCompletion(monacoInstance);
+      // 自定义主题的 colors 覆盖（inactiveSelectionBackground / wordHighlight /
+      // hoverHighlight）已统一在 bootstrapVscode.ts 通过 workbench.colorCustomizations
+      // 注入；扩展运行时下 monaco.editor.defineTheme 不可用，故此处不再调用。
+      // 与 EditorArea 一致（VS Code 方式）：fire-and-forget 触发 TextMate grammar 注册，
+      // 不阻塞编辑器挂载去等预热。语法高亮由 main.tsx 启动阶段后台注册+预热，这里仅作
+      // 兜底；grammar 就绪后 Monaco 对可见区增量补色。
+      registerAllTextmateLanguages(monacoInstance).catch(e => {
+        console.warn('[DataExploreEditor] TextMate 语言注册失败:', e);
+      });
+    },
+    [setupSQLCompletion, tables]
+  );
 
   // ─── 任务执行服务初始化 ──────────────────────────────────────
 
@@ -427,15 +449,13 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     const service = new TaskExecutionService();
     serviceRef.current = service;
 
-    const unsubscribe = service.subscribe((taskSet) => {
+    const unsubscribe = service.subscribe(taskSet => {
       setIsExecuting(service.isActive());
       setRunningLogs(taskSet.logs);
       setCurrentStatementIndex(taskSet.currentTaskIndex);
 
       // 执行中只展示已开始的任务（PENDING 任务等开始执行后再展示，避免一次显示 N 条"执行中"）
-      const visibleTasks = service.isActive()
-        ? taskSet.tasks.filter(t => t.status !== 'PENDING')
-        : taskSet.tasks;
+      const visibleTasks = service.isActive() ? taskSet.tasks.filter(t => t.status !== 'PENDING') : taskSet.tasks;
       // 将当前任务集映射为历史条目
       const currentItems = visibleTasks.map(mapTaskToHistoryItem);
 
@@ -479,64 +499,71 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       }
     });
 
-    return () => { unsubscribe(); service.destroy(); serviceRef.current = null; };
+    return () => {
+      unsubscribe();
+      service.destroy();
+      serviceRef.current = null;
+    };
   }, []);
 
   // ─── SQL 校验 ───────────────────────────────────────────────
 
-  const validateSingleStatement = useCallback((sql: string): { valid: boolean; error?: string } => {
-    const cleanedSql = sql
-      .replace(/--.*$/gm, '')
-      .replace(/\/\*[\s\S]*?\*\//g, '')
-      .trim();
+  const validateSingleStatement = useCallback(
+    (sql: string): { valid: boolean; error?: string } => {
+      const cleanedSql = sql
+        .replace(/--.*$/gm, '')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .trim();
 
-    if (!cleanedSql) {
-      return { valid: false, error: 'SQL 语句为空' };
-    }
+      if (!cleanedSql) {
+        return { valid: false, error: 'SQL 语句为空' };
+      }
 
-    const statements = cleanedSql
-      .split(';')
-      .map(s => s.trim())
-      .filter(s => s.length > 0);
+      const statements = cleanedSql
+        .split(';')
+        .map(s => s.trim())
+        .filter(s => s.length > 0);
 
-    if (statements.length === 0) {
-      return { valid: false, error: '未检测到有效的 SQL 语句' };
-    }
+      if (statements.length === 0) {
+        return { valid: false, error: '未检测到有效的 SQL 语句' };
+      }
 
-    if (statements.length > 1) {
-      const statementTypes = statements.map(s => {
-        const firstWord = s.split(/\s+/)[0]?.toUpperCase() || '';
-        return firstWord;
-      });
+      if (statements.length > 1) {
+        const statementTypes = statements.map(s => {
+          const firstWord = s.split(/\s+/)[0]?.toUpperCase() || '';
+          return firstWord;
+        });
 
-      const selectCount = statementTypes.filter(t => t === 'SELECT').length;
+        const selectCount = statementTypes.filter(t => t === 'SELECT').length;
 
-      if (selectCount > 1) {
+        if (selectCount > 1) {
+          return {
+            valid: false,
+            error: `检测到 ${selectCount} 个 SELECT 语句，数据探索模式每次只允许执行单个 SELECT 查询。请拆分为多条单独的 SQL 语句后分别执行。`
+          };
+        }
+
+        const nonSelectTypes = statementTypes.filter(t => t !== 'SELECT');
+        if (!canExecuteNonSelectSql && nonSelectTypes.length > 0) {
+          return {
+            valid: false,
+            error: `检测到多个 SQL 语句（包含 ${nonSelectTypes.join(', ')} 等非 SELECT 语句），当前角色仅支持执行单个 SELECT 查询。如需执行其他操作，请联系管理员分配数据开发工程师或运维工程师角色。`
+          };
+        }
+      }
+
+      const firstKeyword = statements[0].split(/\s+/)[0]?.toUpperCase() || '';
+      if (!canExecuteNonSelectSql && firstKeyword !== 'SELECT') {
         return {
           valid: false,
-          error: `检测到 ${selectCount} 个 SELECT 语句，数据探索模式每次只允许执行单个 SELECT 查询。请拆分为多条单独的 SQL 语句后分别执行。`,
+          error: `当前角色仅支持执行 SELECT 查询语句，当前语句类型为 ${firstKeyword}。如需执行 ${firstKeyword} 操作，请联系管理员分配数据开发工程师或运维工程师角色。`
         };
       }
 
-      const nonSelectTypes = statementTypes.filter(t => t !== 'SELECT');
-      if (!canExecuteNonSelectSql && nonSelectTypes.length > 0) {
-        return {
-          valid: false,
-          error: `检测到多个 SQL 语句（包含 ${nonSelectTypes.join(', ')} 等非 SELECT 语句），当前角色仅支持执行单个 SELECT 查询。如需执行其他操作，请联系管理员分配数据开发工程师或运维工程师角色。`,
-        };
-      }
-    }
-
-    const firstKeyword = statements[0].split(/\s+/)[0]?.toUpperCase() || '';
-    if (!canExecuteNonSelectSql && firstKeyword !== 'SELECT') {
-      return {
-        valid: false,
-        error: `当前角色仅支持执行 SELECT 查询语句，当前语句类型为 ${firstKeyword}。如需执行 ${firstKeyword} 操作，请联系管理员分配数据开发工程师或运维工程师角色。`,
-      };
-    }
-
-    return { valid: true };
-  }, [canExecuteNonSelectSql]);
+      return { valid: true };
+    },
+    [canExecuteNonSelectSql]
+  );
 
   // ─── 执行 / 停止 ────────────────────────────────────────────
 
@@ -554,16 +581,22 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   }, [sqlContents, activeDir]);
 
   /** 关闭标签页 = 仅关闭该会话目录的文件标签（不删会话/目录，与任务下拉勾选取消等价） */
-  const handleTabClose = useCallback((id: string) => {
-    onCloseFile?.(id);
-  }, [onCloseFile]);
+  const handleTabClose = useCallback(
+    (id: string) => {
+      onCloseFile?.(id);
+    },
+    [onCloseFile]
+  );
 
   /** 关闭除指定会话目录外的所有标签页 */
-  const handleTabCloseOthers = useCallback((id: string) => {
-    (sessionDirs || []).forEach(d => {
-      if (d.dir !== id) onCloseFile?.(d.dir);
-    });
-  }, [sessionDirs, onCloseFile]);
+  const handleTabCloseOthers = useCallback(
+    (id: string) => {
+      (sessionDirs || []).forEach(d => {
+        if (d.dir !== id) onCloseFile?.(d.dir);
+      });
+    },
+    [sessionDirs, onCloseFile]
+  );
 
   /** 关闭全部标签页 */
   const handleTabCloseAll = useCallback(() => {
@@ -601,7 +634,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       return;
     }
 
-    const engineType = getEngineTypeByDatasourceType(selectedDataSource.datasourceType);
+    const engineType = dataExploreService.resolveEngineType(selectedDataSource.datasourceType);
     const remark = `数据探索 - ${selectedDataSource.datasourceName}`;
 
     // 构建任务定义列表
@@ -611,12 +644,12 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       engineType,
       datasources: [selectedDataSource.datasourceName],
       sqlSnippet: stmt.length > 100 ? stmt.slice(0, 100) + '...' : stmt,
-      remark,
+      remark
     }));
 
     // 清空旧查询结果，提交任务集
     setQueryResults([]);
-    service.submitTaskSet(tasks, (logs) => setRunningLogs(logs));
+    service.submitTaskSet(tasks, logs => setRunningLogs(logs));
   }, [getEditorSql, selectedDataSourceId, dataSources, validateSingleStatement, toast]);
 
   /** 停止执行 */
@@ -630,25 +663,25 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     handleExecuteRef.current = handleExecute;
   }, [handleExecute]);
 
-  const handleEditorMount = useCallback((editor: any) => {
-    editorRef.current = editor;
+  const handleEditorMount = useCallback(
+    (editor: any) => {
+      editorRef.current = editor;
 
-    // 监听光标位置变化
-    editor.onDidChangeCursorPosition((e: any) => {
-      setCursorPosition({ line: e.position.lineNumber, column: e.position.column });
-    });
+      // 监听光标位置变化
+      editor.onDidChangeCursorPosition((e: any) => {
+        setCursorPosition({ line: e.position.lineNumber, column: e.position.column });
+      });
 
-    if (monaco) {
-      try {
-        editor.addCommand(
-          monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter,
-          () => {
+      if (monaco) {
+        try {
+          editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
             handleExecuteRef.current();
-          }
-        );
-      } catch {}
-    }
-  }, [monaco]);
+          });
+        } catch {}
+      }
+    },
+    [monaco]
+  );
 
   // ─── 右键菜单 ─────────────────────────────────────────────────
 
@@ -702,56 +735,59 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     setExecutionHistory([]);
   }, []);
 
-  const editorOptions = useMemo(() => ({
-    fontSize: 14,
-    fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
-    minimap: { enabled: false },
-    scrollBeyondLastLine: false,
-    automaticLayout: true,
-    tabSize: 2,
-    wordWrap: 'on' as const,
-    lineNumbers: 'on' as const,
-    // 隐藏 glyph margin（断点/错误标记列）：本应用不需要调试断点，
-    // 默认启用会在行号旁多占一列宽度，使 gutter 过宽
-    glyphMargin: false,
-    // 缩小行号区最小字符宽度：默认 5 字符，多数文件行数<1000，
-    // 3 字符足够，可减少约 2 字符宽度的 gutter 占用
-    lineNumbersMinChars: 3,
-    // 行高亮仅在内容区渲染，不贯穿整个 gutter 列
-    renderLineHighlight: 'line' as const,
-    selectOnLineNumbers: true,
-    roundedSelection: false,
-    cursorBlinking: 'smooth' as const,
-    cursorSmoothCaretAnimation: 'on' as const,
-    smoothScrolling: true,
-    contextmenu: false, // 由 capture 阶段拦截 contextmenu 事件弹出自定义菜单
-    folding: true,
-    foldingStrategy: 'auto' as const,
-    // 折叠控件仅在悬停时显示，而非常驻显示，减少 gutter 占位
-    showFoldingControls: 'mouseover' as const,
-    bracketPairColorization: { enabled: true },
-    guides: {
-      bracketPairs: true,
-      indentation: true,
-    },
-    padding: { top: 12, bottom: 12 },
-    suggestOnTriggerCharacters: true,
-    quickSuggestions: true,
-    parameterHints: { enabled: true },
-    formatOnPaste: true,
-    formatOnType: true,
-    autoClosingBrackets: 'always' as const,
-    autoClosingQuotes: 'always' as const,
-    autoSurround: 'languageDefined' as const,
-    snippetSuggestions: 'inline' as const,
-    wordBasedSuggestions: 'off' as const,
-    occurrencesHighlight: 'off' as const,
-    // 与 EditorArea 一致：关闭“光标所在词”的全篇复现高亮（selectionHighlight /
-    // wordHighlight），否则多行选区内光标落到某个词时会把该词所有复现处染色，
-    // 造成选区不同行颜色不一、相邻未选中行开头被染色。
-    selectionHighlight: false,
-    wordHighlight: false,
-  }), []);
+  const editorOptions = useMemo(
+    () => ({
+      fontSize: 14,
+      fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
+      minimap: { enabled: false },
+      scrollBeyondLastLine: false,
+      automaticLayout: true,
+      tabSize: 2,
+      wordWrap: 'on' as const,
+      lineNumbers: 'on' as const,
+      // 隐藏 glyph margin（断点/错误标记列）：本应用不需要调试断点，
+      // 默认启用会在行号旁多占一列宽度，使 gutter 过宽
+      glyphMargin: false,
+      // 缩小行号区最小字符宽度：默认 5 字符，多数文件行数<1000，
+      // 3 字符足够，可减少约 2 字符宽度的 gutter 占用
+      lineNumbersMinChars: 3,
+      // 行高亮仅在内容区渲染，不贯穿整个 gutter 列
+      renderLineHighlight: 'line' as const,
+      selectOnLineNumbers: true,
+      roundedSelection: false,
+      cursorBlinking: 'smooth' as const,
+      cursorSmoothCaretAnimation: 'on' as const,
+      smoothScrolling: true,
+      contextmenu: false, // 由 capture 阶段拦截 contextmenu 事件弹出自定义菜单
+      folding: true,
+      foldingStrategy: 'auto' as const,
+      // 折叠控件仅在悬停时显示，而非常驻显示，减少 gutter 占位
+      showFoldingControls: 'mouseover' as const,
+      bracketPairColorization: { enabled: true },
+      guides: {
+        bracketPairs: true,
+        indentation: true
+      },
+      padding: { top: 12, bottom: 12 },
+      suggestOnTriggerCharacters: true,
+      quickSuggestions: true,
+      parameterHints: { enabled: true },
+      formatOnPaste: true,
+      formatOnType: true,
+      autoClosingBrackets: 'always' as const,
+      autoClosingQuotes: 'always' as const,
+      autoSurround: 'languageDefined' as const,
+      snippetSuggestions: 'inline' as const,
+      wordBasedSuggestions: 'off' as const,
+      occurrencesHighlight: 'off' as const,
+      // 与 EditorArea 一致：关闭“光标所在词”的全篇复现高亮（selectionHighlight /
+      // wordHighlight），否则多行选区内光标落到某个词时会把该词所有复现处染色，
+      // 造成选区不同行颜色不一、相邻未选中行开头被染色。
+      selectionHighlight: false,
+      wordHighlight: false
+    }),
+    []
+  );
 
   return (
     <main className="de-editor">
@@ -761,13 +797,11 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
             <select
               className="de-editor__datasource-select"
               value={selectedDataSourceId || ''}
-              onChange={(e) => onDataSourceChange(Number(e.target.value))}
+              onChange={e => onDataSourceChange(Number(e.target.value))}
               disabled={dataSources.length === 0}
             >
-              {dataSources.length === 0 && (
-                <option value="">加载中...</option>
-              )}
-              {dataSources.map((ds) => (
+              {dataSources.length === 0 && <option value="">加载中...</option>}
+              {dataSources.map(ds => (
                 <option key={ds.id} value={ds.id}>
                   {ds.datasourceName}
                 </option>
@@ -780,7 +814,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           {isExecuting ? (
             <button
               className="de-editor__stop-btn"
-              onMouseDown={(e) => {
+              onMouseDown={e => {
                 e.preventDefault();
                 handleCancelExecution();
               }}
@@ -792,7 +826,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           ) : (
             <button
               className="de-editor__run-btn"
-              onMouseDown={(e) => {
+              onMouseDown={e => {
                 e.preventDefault();
                 handleExecute();
               }}
@@ -808,14 +842,17 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       <TabBar
         tabs={tabs}
         activeTabId={activeDir}
-        onTabSelect={(id) => {
+        onTabSelect={id => {
           setLocalActiveDir(id);
           onSwitchSessionDir?.(id);
           // 【临时定位】切换文件名后 300ms 内逐帧采样编辑器区域的白色元素并输出到 console，
           // 用于定位"点击文件名闪白"。定位完成后请删除本段代码。
           const diagStart = performance.now();
           const diagTimer = window.setInterval(() => {
-            if (performance.now() - diagStart > 300) { window.clearInterval(diagTimer); return; }
+            if (performance.now() - diagStart > 300) {
+              window.clearInterval(diagTimer);
+              return;
+            }
             const area = editorAreaRef.current;
             if (!area) return;
             const rect = area.getBoundingClientRect();
@@ -826,10 +863,22 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
                 const cs = getComputedStyle(el);
                 const m = cs?.backgroundColor?.match(/\d+/g);
                 if (!m || m.length < 3) continue;
-                const r = +m[0], g = +m[1], b = +m[2];
+                const r = +m[0],
+                  g = +m[1],
+                  b = +m[2];
                 if (r > 235 && g > 235 && b > 235) {
                   const cls = typeof el.className === 'string' ? el.className.trim().replace(/\s+/g, '.') : '';
-                  const path = (() => { const a: string[] = []; let n: any = el; while (n && n !== document.body) { a.unshift(n.tagName + (typeof n.className === 'string' && n.className ? '.' + n.className.trim().split(/\s+/).join('.') : '')); n = n.parentElement; } return a.join(' -> '); })();
+                  const path = (() => {
+                    const a: string[] = [];
+                    let n: any = el;
+                    while (n && n !== document.body) {
+                      a.unshift(
+                        n.tagName + (typeof n.className === 'string' && n.className ? '.' + n.className.trim().split(/\s+/).join('.') : '')
+                      );
+                      n = n.parentElement;
+                    }
+                    return a.join(' -> ');
+                  })();
                   console.log('[白色闪元素] bg=', cs.backgroundColor, 'tag.class=', el.tagName + (cls ? '.' + cls : ''), 'path=', path);
                   window.clearInterval(diagTimer);
                   return;
@@ -853,7 +902,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           language="sql"
           theme="vs-dark"
           value={activeDir ? (sqlContents[activeDir] ?? DEFAULT_SQL) : DEFAULT_SQL}
-          onChange={(val) => {
+          onChange={val => {
             if (activeDir) {
               setSqlContents(prev => ({ ...prev, [activeDir]: val || '' }));
             }
@@ -876,7 +925,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           rowCount: r.rowCount,
           sqlSnippet: r.sqlSnippet,
           outputLog: r.outputLog,
-          success: true,
+          success: true
         }))}
         onClearResults={handleClearResults}
         historyItems={executionHistory.map((item): HistoryItem => ({
@@ -888,7 +937,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           errorMessage: item.errorMessage,
           sqlSnippet: item.sqlSnippet,
           affectedRows: item.affectedRows,
-          rowCount: item.rowCount,
+          rowCount: item.rowCount
         }))}
         onClearHistory={handleClearHistory}
         onCancelExecution={handleCancelExecution}
@@ -900,7 +949,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           spaces: 2,
           eol: 'LF',
           showJavaLsp: false,
-          showScalaLsp: false,
+          showScalaLsp: false
         }}
       />
 
@@ -909,7 +958,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         <div
           ref={contextMenuRef}
           className="de-editor__context-menu"
-          onClick={(e) => e.stopPropagation()}
+          onClick={e => e.stopPropagation()}
           style={{
             position: 'fixed',
             left: contextMenu.x,
@@ -922,7 +971,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
             minWidth: 160,
             boxShadow: '0 4px 16px rgba(0,0,0,0.5)',
             fontSize: 13,
-            color: '#cccccc',
+            color: '#cccccc'
           }}
         >
           {(() => {
@@ -933,15 +982,15 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
                 {hasSelection && (
                   <div
                     className="de-editor__context-item"
-                    onMouseDown={(e) => {
+                    onMouseDown={e => {
                       e.preventDefault();
                       // 有选区时 handleExecute 自动执行选中文本
                       handleExecuteRef.current();
                       setContextMenu(null);
                     }}
                     style={{ padding: '6px 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 }}
-                    onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = '#094771')}
-                    onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = 'transparent')}
+                    onMouseEnter={e => (e.currentTarget.style.backgroundColor = '#094771')}
+                    onMouseLeave={e => (e.currentTarget.style.backgroundColor = 'transparent')}
                   >
                     <Play size={14} />
                     <span>选中执行</span>

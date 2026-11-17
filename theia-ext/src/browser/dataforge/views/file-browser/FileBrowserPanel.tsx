@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Upload, FolderPlus, Folder, FileText, RefreshCw, AlertCircle, ArrowLeft, ChevronRight, X } from 'lucide-react';
-import { fileExplorerApi, StorageConfig, FileInfo } from '../../api/fileExplorer';
+import type { StorageConfig, FileInfo } from '../../api/fileExplorer';
+import { fileExplorerService } from '../../services/file-explorer-service';
 import { useToast } from '../../components/Toast';
 import { splitPath } from '../../utils/pathUtils';
 import './FileBrowserPanel.css';
@@ -8,7 +9,52 @@ import './FileBrowserPanel.css';
 const MAX_PREVIEW_SIZE = 5 * 1024 * 1024;
 
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'bmp', 'svg', 'webp', 'ico'];
-const TEXT_EXTENSIONS = ['txt', 'md', 'markdown', 'json', 'xml', 'html', 'htm', 'css', 'js', 'ts', 'jsx', 'tsx', 'py', 'java', 'c', 'cpp', 'h', 'hpp', 'sh', 'bat', 'sql', 'csv', 'log', 'yaml', 'yml', 'ini', 'conf', 'env', 'gitignore', 'dockerfile', 'makefile', 'properties', 'vue', 'svelte', 'rb', 'go', 'rs', 'php', 'swift', 'kt', 'scala', 'r', 'm', 'mm'];
+const TEXT_EXTENSIONS = [
+  'txt',
+  'md',
+  'markdown',
+  'json',
+  'xml',
+  'html',
+  'htm',
+  'css',
+  'js',
+  'ts',
+  'jsx',
+  'tsx',
+  'py',
+  'java',
+  'c',
+  'cpp',
+  'h',
+  'hpp',
+  'sh',
+  'bat',
+  'sql',
+  'csv',
+  'log',
+  'yaml',
+  'yml',
+  'ini',
+  'conf',
+  'env',
+  'gitignore',
+  'dockerfile',
+  'makefile',
+  'properties',
+  'vue',
+  'svelte',
+  'rb',
+  'go',
+  'rs',
+  'php',
+  'swift',
+  'kt',
+  'scala',
+  'r',
+  'm',
+  'mm'
+];
 const ARCHIVE_EXTENSIONS = ['gz', 'gzip', 'tar', 'zip', 'rar', '7z', 'bz2'];
 
 const getFileExtension = (filename: string): string => {
@@ -52,16 +98,16 @@ const PreviewModal: React.FC<PreviewModalProps> = ({ file, onClose }) => {
     try {
       setLoading(true);
       setError(null);
-      
+
       const configId = (window as any).__currentConfigId;
       const storageType = (window as any).__currentStorageType || 'local';
-      
+
       if (isPreviewableImage(file.name)) {
-        const blob = await fileExplorerApi.previewFile(storageType, file.path || '', configId);
+        const blob = await fileExplorerService.previewFile(storageType, file.path || '', configId);
         setBlobUrl(URL.createObjectURL(blob));
         setContent(null);
       } else {
-        const blob = await fileExplorerApi.previewFile(storageType, file.path || '', configId);
+        const blob = await fileExplorerService.previewFile(storageType, file.path || '', configId);
         setContent(await blob.text());
         setBlobUrl(null);
       }
@@ -74,7 +120,7 @@ const PreviewModal: React.FC<PreviewModalProps> = ({ file, onClose }) => {
 
   return (
     <div className="preview-modal" onClick={onClose}>
-      <div className="preview-modal__content" onClick={(e) => e.stopPropagation()}>
+      <div className="preview-modal__content" onClick={e => e.stopPropagation()}>
         <div className="preview-modal__header">
           <h3 className="preview-modal__title">{file.name}</h3>
           <button className="preview-modal__close" onClick={onClose}>
@@ -91,19 +137,27 @@ const PreviewModal: React.FC<PreviewModalProps> = ({ file, onClose }) => {
             </div>
           )}
           {!loading && !error && blobUrl && (
-            <img src={blobUrl} alt={file.name} className="preview-modal__image" 
-                 style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }} />
+            <img
+              src={blobUrl}
+              alt={file.name}
+              className="preview-modal__image"
+              style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain' }}
+            />
           )}
           {!loading && !error && content !== null && (
-            <pre className="preview-modal__text"><code>{content}</code></pre>
+            <pre className="preview-modal__text">
+              <code>{content}</code>
+            </pre>
           )}
           {!loading && !error && !blobUrl && content === null && isPreviewableArchive(file.name) && (
             <div className="preview-modal__info">
               <Folder size={48} />
               <p>这是一个压缩包文件</p>
               <p className="preview-modal__meta">
-                文件名：{file.name}<br/>
-                大小：{(file.size / 1024 / 1024).toFixed(2)} MB<br/>
+                文件名：{file.name}
+                <br />
+                大小：{(file.size / 1024 / 1024).toFixed(2)} MB
+                <br />
                 类型：{getFileExtension(file.name).toUpperCase()}
               </p>
               <p className="preview-modal__hint">请下载后使用解压工具查看内容</p>
@@ -124,14 +178,7 @@ interface InputModalProps {
   onCancel: () => void;
 }
 
-const InputModal: React.FC<InputModalProps> = ({ 
-  title, 
-  label, 
-  placeholder = '', 
-  defaultValue = '',
-  onConfirm, 
-  onCancel 
-}) => {
+const InputModal: React.FC<InputModalProps> = ({ title, label, placeholder = '', defaultValue = '', onConfirm, onCancel }) => {
   const [value, setValue] = useState(defaultValue);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -148,7 +195,7 @@ const InputModal: React.FC<InputModalProps> = ({
 
   return (
     <div className="input-modal" onClick={onCancel}>
-      <div className="input-modal__content" onClick={(e) => e.stopPropagation()}>
+      <div className="input-modal__content" onClick={e => e.stopPropagation()}>
         <div className="input-modal__header">
           <h3 className="input-modal__title">{title}</h3>
           <button className="input-modal__close" onClick={onCancel}>
@@ -163,7 +210,7 @@ const InputModal: React.FC<InputModalProps> = ({
               ref={inputRef}
               type="text"
               value={value}
-              onChange={(e) => setValue(e.target.value)}
+              onChange={e => setValue(e.target.value)}
               placeholder={placeholder}
               className="input-modal__input"
               autoFocus
@@ -174,11 +221,7 @@ const InputModal: React.FC<InputModalProps> = ({
             <button type="button" className="input-modal__btn input-modal__btn--cancel" onClick={onCancel}>
               取消
             </button>
-            <button 
-              type="submit" 
-              className="input-modal__btn input-modal__btn--confirm"
-              disabled={!value.trim()}
-            >
+            <button type="submit" className="input-modal__btn input-modal__btn--confirm" disabled={!value.trim()}>
               确定
             </button>
           </div>
@@ -198,18 +241,18 @@ interface ConfirmModalProps {
   onCancel: () => void;
 }
 
-const ConfirmModal: React.FC<ConfirmModalProps> = ({ 
-  title, 
-  message, 
+const ConfirmModal: React.FC<ConfirmModalProps> = ({
+  title,
+  message,
   confirmText = '确定',
   cancelText = '取消',
   type = 'danger',
-  onConfirm, 
-  onCancel 
+  onConfirm,
+  onCancel
 }) => {
   return (
     <div className={`confirm-modal confirm-modal--${type}`} onClick={onCancel}>
-      <div className="confirm-modal__content" onClick={(e) => e.stopPropagation()}>
+      <div className="confirm-modal__content" onClick={e => e.stopPropagation()}>
         <div className="confirm-modal__header">
           <h3 className="confirm-modal__title">{title}</h3>
           <button className="confirm-modal__close" onClick={onCancel}>
@@ -248,7 +291,12 @@ const FileBrowserPanel: React.FC = () => {
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [previewFile, setPreviewFile] = useState<FileInfo | null>(null);
   const [showInputModal, setShowInputModal] = useState(false);
-  const [inputModalConfig, setInputModalConfig] = useState<{ title: string; label: string; placeholder: string; onConfirm: (value: string) => void } | null>(null);
+  const [inputModalConfig, setInputModalConfig] = useState<{
+    title: string;
+    label: string;
+    placeholder: string;
+    onConfirm: (value: string) => void;
+  } | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [confirmModalConfig, setConfirmModalConfig] = useState<{ title: string; message: string; onConfirm: () => void } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -270,7 +318,7 @@ const FileBrowserPanel: React.FC = () => {
     try {
       setLoading(true);
       setError(null);
-      const res = await fileExplorerApi.getStorageConfigList(1, 100);
+      const res = await fileExplorerService.listStorageConfigs(1, 100);
       if (res.code === 200 && res.data) {
         setStorageConfigs(res.data.records || []);
         if (res.data.records?.length > 0) {
@@ -294,7 +342,7 @@ const FileBrowserPanel: React.FC = () => {
       setLoading(true);
       setError(null);
       const config = storageConfigs.find(c => c.id === selectedConfigId);
-      const res = await fileExplorerApi.listFiles(config?.storageType || 'local', currentPath, selectedConfigId);
+      const res = await fileExplorerService.listFiles(config?.storageType || 'local', currentPath, selectedConfigId);
       if (res.code === 200 && res.data) {
         setFiles(res.data);
         setFilePage(1);
@@ -331,10 +379,14 @@ const FileBrowserPanel: React.FC = () => {
     }
     return (
       <div className="sys-mgmt__pagination">
-        <button className="sys-mgmt__page-btn" disabled={filePage <= 1} onClick={() => setFilePage(filePage - 1)}>上一页</button>
+        <button className="sys-mgmt__page-btn" disabled={filePage <= 1} onClick={() => setFilePage(filePage - 1)}>
+          上一页
+        </button>
         {pages.map((p, idx) =>
           p === '...' ? (
-            <span key={`ellipsis-${idx}`} className="sys-mgmt__page-ellipsis">...</span>
+            <span key={`ellipsis-${idx}`} className="sys-mgmt__page-ellipsis">
+              ...
+            </span>
           ) : (
             <button
               key={p}
@@ -345,7 +397,9 @@ const FileBrowserPanel: React.FC = () => {
             </button>
           )
         )}
-        <button className="sys-mgmt__page-btn" disabled={filePage >= totalPages} onClick={() => setFilePage(filePage + 1)}>下一页</button>
+        <button className="sys-mgmt__page-btn" disabled={filePage >= totalPages} onClick={() => setFilePage(filePage + 1)}>
+          下一页
+        </button>
         <span className="sys-mgmt__page-info">(共{fileTotal}条)</span>
       </div>
     );
@@ -357,7 +411,6 @@ const FileBrowserPanel: React.FC = () => {
   };
 
   const handleNewFolderButtonClick = () => {
-    
     if (selectedConfigId === null) {
       toast.warning('请先选择存储配置');
       return;
@@ -367,7 +420,7 @@ const FileBrowserPanel: React.FC = () => {
       title: '新建文件夹',
       label: '文件夹名称',
       placeholder: '请输入文件夹名称',
-      onConfirm: (name) => {
+      onConfirm: name => {
         setShowInputModal(false);
         createFolder(name);
       }
@@ -380,7 +433,7 @@ const FileBrowserPanel: React.FC = () => {
       setCreatingFolder(true);
       setError(null);
       const config = storageConfigs.find(c => c.id === selectedConfigId);
-      await fileExplorerApi.createDirectory(config?.storageType || 'local', currentPath, name, selectedConfigId ?? undefined);
+      await fileExplorerService.createDirectory(config?.storageType || 'local', currentPath, name, selectedConfigId ?? undefined);
       toast.info('文件夹 "' + name + '" 创建成功');
       await loadFiles();
     } catch (err) {
@@ -396,7 +449,7 @@ const FileBrowserPanel: React.FC = () => {
   const handleDeleteButtonClick = (file: FileInfo, event: React.MouseEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    
+
     if (selectedConfigId === null) {
       toast.warning('请先选择存储配置');
       return;
@@ -427,8 +480,8 @@ const FileBrowserPanel: React.FC = () => {
 
       console.log('[API] 删除文件:', { storageType: config?.storageType, filePath, configId: selectedConfigId });
 
-      await fileExplorerApi.deleteFile(config?.storageType || 'local', filePath, selectedConfigId ?? undefined);
-      
+      await fileExplorerService.removeFile(config?.storageType || 'local', filePath, selectedConfigId ?? undefined);
+
       toast.info('文件 "' + file.name + '" 已删除');
       await loadFiles();
     } catch (err) {
@@ -451,7 +504,7 @@ const FileBrowserPanel: React.FC = () => {
       const config = storageConfigs.find(c => c.id === selectedConfigId);
 
       for (const file of Array.from(fileList)) {
-        await fileExplorerApi.uploadFile(config?.storageType || 'local', currentPath, file, selectedConfigId);
+        await fileExplorerService.uploadFile(config?.storageType || 'local', currentPath, file, selectedConfigId);
       }
 
       await loadFiles();
@@ -476,7 +529,7 @@ const FileBrowserPanel: React.FC = () => {
       setLoading(true);
       setError(null);
       const config = storageConfigs.find(c => c.id === selectedConfigId);
-      await fileExplorerApi.renameFile(config?.storageType || 'local', getFilePath(file), newName.trim(), selectedConfigId);
+      await fileExplorerService.renameFile(config?.storageType || 'local', getFilePath(file), newName.trim(), selectedConfigId);
       await loadFiles();
     } catch (err) {
       setError(err instanceof Error ? err.message : '重命名失败');
@@ -494,8 +547,8 @@ const FileBrowserPanel: React.FC = () => {
     try {
       setError(null);
       const config = storageConfigs.find(c => c.id === selectedConfigId);
-      const blob = await fileExplorerApi.downloadFile(config?.storageType || 'local', getFilePath(file), selectedConfigId);
-      
+      const blob = await fileExplorerService.downloadFile(config?.storageType || 'local', getFilePath(file), selectedConfigId);
+
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -527,7 +580,7 @@ const FileBrowserPanel: React.FC = () => {
     const parts = splitPath(currentPath);
     parts.pop();
     const config = storageConfigs.find(c => c.id === selectedConfigId);
-    setCurrentPath(parts.length === 0 ? (config?.rootPath || '/') : '/' + parts.join('/'));
+    setCurrentPath(parts.length === 0 ? config?.rootPath || '/' : '/' + parts.join('/'));
   };
 
   const handleNavigateToPath = (_part: string, index: number) => {
@@ -562,34 +615,45 @@ const FileBrowserPanel: React.FC = () => {
       <div className="file-browser-panel__header">
         <h2 className="file-browser-panel__title">文件浏览器</h2>
         <div className="file-browser-panel__toolbar">
-          <select value={selectedConfigId || ''} onChange={(e) => {
-            const id = parseInt(e.target.value);
-            setSelectedConfigId(id);
-            const config = storageConfigs.find(c => c.id === id);
-            setCurrentPath(config?.rootPath || '/');
-          }} className="file-browser-panel__path-select" disabled={loading}>
+          <select
+            value={selectedConfigId || ''}
+            onChange={e => {
+              const id = parseInt(e.target.value);
+              setSelectedConfigId(id);
+              const config = storageConfigs.find(c => c.id === id);
+              setCurrentPath(config?.rootPath || '/');
+            }}
+            className="file-browser-panel__path-select"
+            disabled={loading}
+          >
             {storageConfigs.map(config => (
               <option key={config.id} value={config.id}>
                 {config.storageName} ({config.storageType})
               </option>
             ))}
           </select>
-          
-          <button className="file-browser-panel__btn file-browser-panel__btn--primary"
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={uploading || loading || selectedConfigId === null}>
-            <Upload size={14} />{uploading ? '上传中...' : '上传'}
+
+          <button
+            className="file-browser-panel__btn file-browser-panel__btn--primary"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading || loading || selectedConfigId === null}
+          >
+            <Upload size={14} />
+            {uploading ? '上传中...' : '上传'}
           </button>
           <input ref={fileInputRef} type="file" multiple onChange={handleUpload} style={{ display: 'none' }} />
-          
-          <button className="file-browser-panel__btn"
-                  onMouseDown={() => console.log('[MOUSEDOWN] 新建文件夹按钮')}
-                  onClick={handleNewFolderButtonClick}
-                  disabled={creatingFolder || selectedConfigId === null}
-                  title={selectedConfigId === null ? '请先选择存储配置' : '新建文件夹'}>
-            <FolderPlus size={14} />{creatingFolder ? '创建中...' : '新建文件夹'}
+
+          <button
+            className="file-browser-panel__btn"
+            onMouseDown={() => console.log('[MOUSEDOWN] 新建文件夹按钮')}
+            onClick={handleNewFolderButtonClick}
+            disabled={creatingFolder || selectedConfigId === null}
+            title={selectedConfigId === null ? '请先选择存储配置' : '新建文件夹'}
+          >
+            <FolderPlus size={14} />
+            {creatingFolder ? '创建中...' : '新建文件夹'}
           </button>
-          
+
           <button className="file-browser-panel__btn" onClick={loadFiles} disabled={loading || selectedConfigId === null} title="刷新">
             <RefreshCw size={14} className={loading ? 'file-browser-panel__spin' : ''} />
           </button>
@@ -598,14 +662,19 @@ const FileBrowserPanel: React.FC = () => {
 
       {error && (
         <div className="file-browser-panel__error">
-          <AlertCircle size={16} /><span>{error}</span>
+          <AlertCircle size={16} />
+          <span>{error}</span>
         </div>
       )}
 
       <div className="file-browser-panel__content">
         <div className="file-browser-panel__breadcrumb">
-          <button className={`file-browser-panel__back-btn ${!canGoBack() ? 'file-browser-panel__back-btn--disabled' : ''}`}
-                  onClick={handleGoBack} disabled={!canGoBack()} title="返回上级目录">
+          <button
+            className={`file-browser-panel__back-btn ${!canGoBack() ? 'file-browser-panel__back-btn--disabled' : ''}`}
+            onClick={handleGoBack}
+            disabled={!canGoBack()}
+            title="返回上级目录"
+          >
             <ArrowLeft size={14} />
           </button>
           <span className="file-browser-panel__path-parts">
@@ -626,79 +695,99 @@ const FileBrowserPanel: React.FC = () => {
           <div className="file-browser-panel__empty">此目录为空</div>
         ) : (
           <>
-          <table className="file-browser-panel__table">
-            <thead>
-              <tr>
-                <th className="file-browser-panel__th file-browser-panel__th--name">名称</th>
-                <th className="file-browser-panel__th">大小</th>
-                <th className="file-browser-panel__th">修改时间</th>
-                <th className="file-browser-panel__th">权限</th>
-                <th className="file-browser-panel__th">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {pagedFiles.map((file, idx) => (
-                <tr key={`${file.name}-${idx}`} className="file-browser-panel__row">
-                  <td className="file-browser-panel__td file-browser-panel__td--name">
-                    <div className="file-browser-panel__file-info"
-                         onClick={() => { if (file.isDir) handleEnterDirectory(file); }}>
-                      {file.isDir ? (
-                        <>
-                          <Folder size={18} className="file-browser-panel__icon file-browser-panel__icon--folder" />
-                          <span className="file-browser-panel__filename file-browser-panel__filename--folder file-browser-panel__filename--clickable">{file.name}</span>
-                        </>
-                      ) : (
-                        <>
-                          <FileText size={18} className="file-browser-panel__icon file-browser-panel__icon--file" />
-                          <span className="file-browser-panel__filename">{file.name}</span>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                  <td className="file-browser-panel__td">{formatFileSize(file.size)}</td>
-                  <td className="file-browser-panel__td">{file.modifiedTime}</td>
-                  <td className="file-browser-panel__td file-browser-panel__td--permissions">{file.permissions}</td>
-                  <td className="file-browser-panel__td file-browser-panel__td--actions">
-                    <div className="file-browser-panel__action-group">
-                      {!file.isDir && (
-                        <button className={`file-browser-panel__action-btn ${!canPreviewFile(file) ? 'file-browser-panel__action-btn--disabled' : ''}`}
-                                onClick={(e) => handlePreview(file, e)}
-                                title={canPreviewFile(file) ? '预览文件' : '不支持预览'}
-                                disabled={loading || !canPreviewFile(file)}>
-                          预览
-                        </button>
-                      )}
-                      {!file.isDir && (
-                        <button className="file-browser-panel__action-btn"
-                                onClick={(e) => handleDownload(file, e)}
-                                title="下载" disabled={loading}>
-                          下载
-                        </button>
-                      )}
-                      <button className="file-browser-panel__action-btn file-browser-panel__action-btn--rename"
-                              onClick={(e) => handleRename(file, e)}
-                              title="重命名" disabled={loading}>
-                        重命名
-                      </button>
-                      <button className="file-browser-panel__action-btn file-browser-panel__action-btn--delete"
-                              onClick={(e) => handleDeleteButtonClick(file, e)}
-                              title="删除" disabled={loading}
-                              onMouseDown={(e) => { e.stopPropagation(); console.log('[DELETE-MOUSEDOWN]'); }}>
-                        删除
-                      </button>
-                    </div>
-                  </td>
+            <table className="file-browser-panel__table">
+              <thead>
+                <tr>
+                  <th className="file-browser-panel__th file-browser-panel__th--name">名称</th>
+                  <th className="file-browser-panel__th">大小</th>
+                  <th className="file-browser-panel__th">修改时间</th>
+                  <th className="file-browser-panel__th">权限</th>
+                  <th className="file-browser-panel__th">操作</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          {renderPagination()}
+              </thead>
+              <tbody>
+                {pagedFiles.map((file, idx) => (
+                  <tr key={`${file.name}-${idx}`} className="file-browser-panel__row">
+                    <td className="file-browser-panel__td file-browser-panel__td--name">
+                      <div
+                        className="file-browser-panel__file-info"
+                        onClick={() => {
+                          if (file.isDir) handleEnterDirectory(file);
+                        }}
+                      >
+                        {file.isDir ? (
+                          <>
+                            <Folder size={18} className="file-browser-panel__icon file-browser-panel__icon--folder" />
+                            <span className="file-browser-panel__filename file-browser-panel__filename--folder file-browser-panel__filename--clickable">
+                              {file.name}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <FileText size={18} className="file-browser-panel__icon file-browser-panel__icon--file" />
+                            <span className="file-browser-panel__filename">{file.name}</span>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                    <td className="file-browser-panel__td">{formatFileSize(file.size)}</td>
+                    <td className="file-browser-panel__td">{file.modifiedTime}</td>
+                    <td className="file-browser-panel__td file-browser-panel__td--permissions">{file.permissions}</td>
+                    <td className="file-browser-panel__td file-browser-panel__td--actions">
+                      <div className="file-browser-panel__action-group">
+                        {!file.isDir && (
+                          <button
+                            className={`file-browser-panel__action-btn ${!canPreviewFile(file) ? 'file-browser-panel__action-btn--disabled' : ''}`}
+                            onClick={e => handlePreview(file, e)}
+                            title={canPreviewFile(file) ? '预览文件' : '不支持预览'}
+                            disabled={loading || !canPreviewFile(file)}
+                          >
+                            预览
+                          </button>
+                        )}
+                        {!file.isDir && (
+                          <button
+                            className="file-browser-panel__action-btn"
+                            onClick={e => handleDownload(file, e)}
+                            title="下载"
+                            disabled={loading}
+                          >
+                            下载
+                          </button>
+                        )}
+                        <button
+                          className="file-browser-panel__action-btn file-browser-panel__action-btn--rename"
+                          onClick={e => handleRename(file, e)}
+                          title="重命名"
+                          disabled={loading}
+                        >
+                          重命名
+                        </button>
+                        <button
+                          className="file-browser-panel__action-btn file-browser-panel__action-btn--delete"
+                          onClick={e => handleDeleteButtonClick(file, e)}
+                          title="删除"
+                          disabled={loading}
+                          onMouseDown={e => {
+                            e.stopPropagation();
+                            console.log('[DELETE-MOUSEDOWN]');
+                          }}
+                        >
+                          删除
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {renderPagination()}
           </>
         )}
       </div>
 
       {previewFile && <PreviewModal file={previewFile} onClose={() => setPreviewFile(null)} />}
-      
+
       {showInputModal && inputModalConfig && (
         <InputModal
           title={inputModalConfig.title}

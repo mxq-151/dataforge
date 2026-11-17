@@ -25,7 +25,7 @@ export interface DeployEnvOption {
 export const DEPLOY_ENV_OPTIONS: readonly DeployEnvOption[] = [
   { value: 'prod', label: '生产' },
   { value: 'gray', label: '灰度' },
-  { value: 'test', label: '测试' },
+  { value: 'test', label: '测试' }
 ];
 
 /** 默认环境：测试（风险最低的一档，每次打开弹窗都回到它，不做记忆） */
@@ -50,7 +50,10 @@ export function deployEnvLabel(env: DeployEnv): string {
  * - 基础名为空（如路径推导失败）时退化为纯环境后缀，不产生前导下划线。
  */
 export function withDeployEnvSuffix(baseName: string, env: DeployEnv): string {
-  const base = (baseName || '').trim().replace(/[\\/]+$/, '').replace(/_+$/, '');
+  const base = (baseName || '')
+    .trim()
+    .replace(/[\\/]+$/, '')
+    .replace(/_+$/, '');
   return base ? `${base}_${env}` : env;
 }
 

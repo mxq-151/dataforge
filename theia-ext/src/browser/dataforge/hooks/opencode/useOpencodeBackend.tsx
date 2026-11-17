@@ -44,17 +44,10 @@ const OpencodeBackendContext = createContext<UseOpencodeBackendReturn | null>(nu
  *
  * 在 App.tsx 中包裹一次，所有子组件通过 useOpencodeBackend() 获取同一个实例。
  */
-export function OpencodeBackendProvider({ children, options }: {
-  children: ReactNode;
-  options: UseOpencodeBackendOptions;
-}) {
+export function OpencodeBackendProvider({ children, options }: { children: ReactNode; options: UseOpencodeBackendOptions }) {
   const backend = useOpencodeBackendImpl(options);
 
-  return (
-    <OpencodeBackendContext.Provider value={backend}>
-      {children}
-    </OpencodeBackendContext.Provider>
-  );
+  return <OpencodeBackendContext.Provider value={backend}>{children}</OpencodeBackendContext.Provider>;
 }
 
 /**
@@ -96,18 +89,21 @@ function useOpencodeBackendImpl(options: UseOpencodeBackendOptions): UseOpencode
   }, []);
 
   /** 为指定目录创建独立的 OpencodeClient */
-  const createClient = useCallback(async (directory: string | null): Promise<OpencodeClient> => {
-    const token = await getAuthToken();
-    const apiHost = getApiHost();
+  const createClient = useCallback(
+    async (directory: string | null): Promise<OpencodeClient> => {
+      const token = await getAuthToken();
+      const apiHost = getApiHost();
 
-    return createOpencodeClient({
-      baseUrl: serverUrl,
-      authToken: token,
-      permissionMode,
-      apiHost,
-      directory: directory || undefined,
-    } as any);
-  }, [serverUrl, permissionMode]);
+      return createOpencodeClient({
+        baseUrl: serverUrl,
+        authToken: token,
+        permissionMode,
+        apiHost,
+        directory: directory || undefined
+      } as any);
+    },
+    [serverUrl, permissionMode]
+  );
 
   /** 健康检查 */
   const healthCheck = useCallback(async (): Promise<boolean> => {
@@ -155,7 +151,7 @@ function useOpencodeBackendImpl(options: UseOpencodeBackendOptions): UseOpencode
         source: 'agent',
         text: '服务进程之前已就绪但健康检查失败，重新等待...',
         timestamp: new Date(),
-        level: 'warn',
+        level: 'warn'
       });
       globalServerDetected = false;
     }
@@ -164,7 +160,7 @@ function useOpencodeBackendImpl(options: UseOpencodeBackendOptions): UseOpencode
       source: 'agent',
       text: '正在等待 Agent 服务就绪（由 Rust 后端自动启动）...',
       timestamp: new Date(),
-      level: 'info',
+      level: 'info'
     });
 
     // 创建等待 Promise 并加锁
@@ -180,7 +176,7 @@ function useOpencodeBackendImpl(options: UseOpencodeBackendOptions): UseOpencode
             source: 'stdout',
             text: 'Agent 服务已就绪',
             timestamp: new Date(),
-            level: 'info',
+            level: 'info'
           });
           return;
         }
@@ -189,7 +185,7 @@ function useOpencodeBackendImpl(options: UseOpencodeBackendOptions): UseOpencode
             source: 'agent',
             text: `等待服务就绪 ${attempt}/${maxRetries}...`,
             timestamp: new Date(),
-            level: 'warn',
+            level: 'warn'
           });
         }
         await new Promise(r => setTimeout(r, 2000));
@@ -219,7 +215,7 @@ function useOpencodeBackendImpl(options: UseOpencodeBackendOptions): UseOpencode
       source: 'agent',
       text: 'Agent 服务已停止',
       timestamp: new Date(),
-      level: 'info',
+      level: 'info'
     });
   }, [addLog]);
 
@@ -230,16 +226,19 @@ function useOpencodeBackendImpl(options: UseOpencodeBackendOptions): UseOpencode
   // auto-start effect 依赖 backend.start，引用每次变就重跑 start()，
   // 而 starting 标志异步未及时生效，导致 start() 被并发调用多次，前几个
   // createClient 的 SSE 连接被新 client 覆盖前未 abort，造成 listener 泄漏。
-  return useMemo(() => ({
-    serverReady,
-    error,
-    logs,
-    clearLogs,
-    start,
-    stop,
-    createClient,
-    addLog,
-  }), [serverReady, error, logs, clearLogs, start, stop, createClient, addLog]);
+  return useMemo(
+    () => ({
+      serverReady,
+      error,
+      logs,
+      clearLogs,
+      start,
+      stop,
+      createClient,
+      addLog
+    }),
+    [serverReady, error, logs, clearLogs, start, stop, createClient, addLog]
+  );
 }
 
 export default useOpencodeBackend;

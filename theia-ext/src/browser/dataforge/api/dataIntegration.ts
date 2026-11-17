@@ -189,14 +189,14 @@ export const dataIntegrationApi = {
   create(data: IntegrationTaskDTO): Promise<ApiResponse<IntegrationTaskVO>> {
     return request<ApiResponse<IntegrationTaskVO>>('/api/integration/tasks', {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
   update(data: IntegrationTaskDTO): Promise<ApiResponse<IntegrationTaskVO>> {
     return request<ApiResponse<IntegrationTaskVO>>('/api/integration/tasks', {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
@@ -207,20 +207,20 @@ export const dataIntegrationApi = {
   updateParams(id: number, data: IntegrationParamsDTO): Promise<ApiResponse<IntegrationTaskVO>> {
     return request<ApiResponse<IntegrationTaskVO>>(`/api/integration/tasks/${id}/params`, {
       method: 'PUT',
-      body: JSON.stringify(data),
+      body: JSON.stringify(data)
     });
   },
 
   submit(id: number, overrides?: IntegrationParamsDTO): Promise<ApiResponse<IntegrationSubmitResultVO>> {
     return request<ApiResponse<IntegrationSubmitResultVO>>(`/api/integration/tasks/${id}/submit`, {
       method: 'POST',
-      body: overrides ? JSON.stringify(overrides) : undefined,
+      body: overrides ? JSON.stringify(overrides) : undefined
     });
   },
 
   offline(id: number): Promise<ApiResponse<IntegrationSubmitResultVO>> {
     return request<ApiResponse<IntegrationSubmitResultVO>>(`/api/integration/tasks/${id}/offline`, {
-      method: 'POST',
+      method: 'POST'
     });
   },
 
@@ -230,13 +230,13 @@ export const dataIntegrationApi = {
 
   logs(id: number, limit = 20): Promise<ApiResponse<IntegrationSubmitLogVO[]>> {
     return request<ApiResponse<IntegrationSubmitLogVO[]>>(`/api/integration/tasks/${id}/logs`, {
-      params: { limit: String(limit) },
+      params: { limit: String(limit) }
     });
   },
 
   logDetail(logId: number): Promise<ApiResponse<IntegrationSubmitLogVO>> {
     return request<ApiResponse<IntegrationSubmitLogVO>>(`/api/integration/logs/${logId}`);
-  },
+  }
 };
 
 export default dataIntegrationApi;
