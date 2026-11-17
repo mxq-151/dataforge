@@ -7,7 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT" || exit 1
 
 # 1. 优先使用本机 Node 22（Theia 1.77 构建链在 Node 26 上不稳定）
-NODE22_BIN="$HOME/.local/node22/bin"
+#    路径可用 DATAFORGE_NODE22_BIN 覆盖，避免绑定到某一台机器的目录
+NODE22_BIN="${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}"
 if [ -x "$NODE22_BIN/node" ]; then
   export PATH="$NODE22_BIN:$PATH"
 fi
@@ -61,4 +62,4 @@ export DATAFORGE_PORT="$PORT"
   done
 ) &
 
-exec npm run start:test-theia --prefix browser-app
+exec npm run start:local --prefix browser-app

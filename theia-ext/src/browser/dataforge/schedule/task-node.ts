@@ -16,8 +16,8 @@ export interface ScheduleFile {
     name: string;
     ext: string;
     size: number;
-    /** 可提交的调度任务类型；undefined 表示暂不支持（reason 说明原因） */
-    taskType?: 'SQL' | 'PYTHON' | 'SHELL' | 'SPARK';
+    /** 可提交的调度任务类型；undefined 表示不可提交（reason 说明原因） */
+    taskType?: 'SQL' | 'PYTHON' | 'SHELL' | 'SPARK' | 'FLINK';
     reason?: string;
 }
 
@@ -140,6 +140,10 @@ export function buildTaskNode(
         params.rawScript = body;
         params.programType = file.ext === 'java' ? 'JAVA' : 'SCALA';
         params.deployMode = 'client';
+    } else if (taskType === 'FLINK') {
+        // flink-app 独立工程；mainJar/mainClass/appName 同样由编译上传流水线补齐
+        params.rawScript = body;
+        params.programType = file.ext === 'java' ? 'JAVA' : 'SCALA';
     } else {
         params.rawScript = body;
     }

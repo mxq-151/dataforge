@@ -173,8 +173,8 @@ export function assessRollbackSafety(params: {
  *
  * 回滚删除「快照之后新增的文件夹」时，需要判断当前工作区的某个文件夹是否出现在
  * 快照的祖先目录中。2026-09-13 二次事故：组件内旧实现用 `splitPath(...).join('/')`
- * 生成的是**无前导斜杠**的路径（如 `Users/mxq/.../src/a`），而文件树节点 path 是
- * **带前导斜杠的绝对路径**（如 `/Users/mxq/.../src/a`），两种格式永远不相等 ——
+ * 生成的是**无前导斜杠**的路径（如 `Users/demo/.../src/a`），而文件树节点 path 是
+ * **带前导斜杠的绝对路径**（如 `/Users/demo/.../src/a`），两种格式永远不相等 ——
  * 全部文件夹被误判为「快照中不存在」，整棵目录树连文件一起被搬进回收站。
  *
  * 本函数输出与 `collectFolderPaths(tree).map(pathCompareKey)` 同键可直接求差集；

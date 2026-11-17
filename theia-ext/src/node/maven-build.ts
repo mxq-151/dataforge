@@ -14,13 +14,18 @@ import { spawn } from 'node:child_process';
 import { parsePackage } from './source-dependency-resolver.js';
 
 export const SPARK_VERSION = '3.5.9';
+export const FLINK_VERSION = '1.18.1';
 export const SCALA_VERSION = '2.12.18';
+
+/** spark-app / flink-app 用不同框架依赖（全部 provided） */
+export type BuildFramework = 'spark' | 'flink';
 
 export interface PomOptions {
     artifactId: string;
     mainClass: string;
     codeType: 'java' | 'scala';
-    usesSpark: boolean;
+    /** 不传表示纯 Java 工程，不声明大数据框架依赖 */
+    framework?: BuildFramework;
     javaRelease?: string;
 }
 
@@ -31,7 +36,7 @@ const xmlEscape = (value: string): string => value
 export function buildPomXml(options: PomOptions): string {
     const release = options.javaRelease ?? '17';
     const deps: string[] = [];
-    if (options.usesSpark) {
+    if (options.framework === 'spark') {
         deps.push(`        <dependency>
             <groupId>org.apache.spark</groupId>
             <artifactId>spark-core_2.12</artifactId>
@@ -42,6 +47,19 @@ export function buildPomXml(options: PomOptions): string {
             <groupId>org.apache.spark</groupId>
             <artifactId>spark-sql_2.12</artifactId>
             <version>${SPARK_VERSION}</version>
+            <scope>provided</scope>
+        </dependency>`);
+    } else if (options.framework === 'flink') {
+        deps.push(`        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-streaming-java_2.12</artifactId>
+            <version>${FLINK_VERSION}</version>
+            <scope>provided</scope>
+        </dependency>`);
+        deps.push(`        <dependency>
+            <groupId>org.apache.flink</groupId>
+            <artifactId>flink-clients_2.12</artifactId>
+            <version>${FLINK_VERSION}</version>
             <scope>provided</scope>
         </dependency>`);
     }
@@ -125,7 +143,7 @@ export interface PrepareProjectOptions {
     buildDir: string;
     artifactId: string;
     mainClass: string;
-    usesSpark: boolean;
+    framework?: BuildFramework;
 }
 
 /** 把解析出的源码/资源铺到临时 Maven 工程，返回 pom 路径 */
@@ -153,7 +171,7 @@ export async function prepareMavenProject(options: PrepareProjectOptions): Promi
         artifactId: options.artifactId,
         mainClass: options.mainClass,
         codeType: options.codeType,
-        usesSpark: options.usesSpark
+        framework: options.framework
     });
     const pomPath = path.join(options.buildDir, 'pom.xml');
     await fsp.writeFile(pomPath, pom, 'utf8');

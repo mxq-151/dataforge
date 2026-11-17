@@ -183,7 +183,7 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
             });
             const compileLogs: string[] = [];
             let finalNode = node;
-            if (node.taskType === 'SPARK') {
+            if (node.taskType === 'SPARK' || node.taskType === 'FLINK') {
                 const prepared = await prepareSparkNode({
                     api,
                     readJarBytes,
@@ -199,7 +199,7 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
                     throw new Error(prepared.errors.join('；'));
                 }
                 finalNode = prepared.node;
-                if (deployEnv === 'prod') {
+                if (node.taskType === 'SPARK' && deployEnv === 'prod') {
                     const args = buildOpenLineageArgs({
                         env: deployEnv,
                         projectCode,

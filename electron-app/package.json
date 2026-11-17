@@ -27,7 +27,7 @@
   "scripts": {
     "clean": "theia clean",
     "build": "theia build --mode development",
-    "start": "theia start --root-dir /Users/mxq/.dataforge/test_theia --plugins=local-dir:./plugins",
+    "start": "theia start --root-dir \"$HOME/.dataforge\" --plugins=local-dir:./plugins",
     "download:plugins": "theia download:plugins",
     "watch": "theia build --watch --mode development"
   },
@@ -45,6 +45,7 @@
             "minWidth": 1080,
             "minHeight": 700,
             "backgroundColor": "#1e1e1e",
+            "titleBarStyle": "hiddenInset",
             "darkTheme": true
           }
         },

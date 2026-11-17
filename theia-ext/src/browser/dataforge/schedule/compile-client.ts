@@ -12,7 +12,8 @@ export interface CompileRequestPayload {
     fileName?: string;
     projectCode?: string;
     mavenHome?: string;
-    usesSpark?: boolean;
+    /** spark-app / flink-app 决定 pom 中 provided 依赖；缺省由后端按路径/源码判断 */
+    framework?: 'spark' | 'flink';
 }
 
 export interface NodeCompileResult {

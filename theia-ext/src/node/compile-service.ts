@@ -35,8 +35,8 @@ export interface CompileRequest {
     mavenHome?: string;
     /** 临时编译目录根，默认系统临时目录/dataforge-compile */
     buildRoot?: string;
-    /** 强制启用 Spark provided 依赖；缺省按源码是否 import Spark 判断 */
-    usesSpark?: boolean;
+    /** 强制指定框架（spark-app / flink-app）；缺省按入口路径与源码 import 判断 */
+    framework?: 'spark' | 'flink';
 }
 
 export interface CompileResult {
@@ -100,21 +100,42 @@ const timestamp = (): string => {
     return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 };
 
-const detectSpark = async (files: string[], codeContent: string): Promise<boolean> => {
-    if (/org\.apache\.spark|SparkSession|SparkConf|spark-submit/.test(codeContent)) {
-        return true;
+/** 入口路径在 spark-app / flink-app 下时直接决定框架与依赖来源 */
+const frameworkOfPath = (entryPath?: string): 'spark' | 'flink' | undefined => {
+    if (!entryPath) {
+        return undefined;
     }
+    const normalized = entryPath.replace(/\\/g, '/');
+    if (/\/spark-app\//.test(normalized)) {
+        return 'spark';
+    }
+    if (/\/flink-app\//.test(normalized)) {
+        return 'flink';
+    }
+    return undefined;
+};
+
+const detectFramework = async (entryPath: string | undefined, files: string[], codeContent: string): Promise<'spark' | 'flink' | undefined> => {
+    const byPath = frameworkOfPath(entryPath);
+    if (byPath) {
+        return byPath;
+    }
+    const sample = [codeContent];
     for (const file of files) {
         try {
-            const code = await fsp.readFile(file, 'utf8');
-            if (/org\.apache\.spark|SparkSession|SparkConf/.test(code)) {
-                return true;
-            }
+            sample.push(await fsp.readFile(file, 'utf8'));
         } catch {
             // 单个文件读失败不影响整体判断
         }
     }
-    return false;
+    const text = sample.join('\n');
+    if (/org\.apache\.spark|SparkSession|SparkConf|spark-submit/.test(text)) {
+        return 'spark';
+    }
+    if (/org\.apache\.flink|StreamExecutionEnvironment|ExecutionEnvironment|flink run/.test(text)) {
+        return 'flink';
+    }
+    return undefined;
 };
 
 /**
@@ -160,7 +181,7 @@ export async function compileJavaScala(req: CompileRequest): Promise<CompileResu
         resolved = { files: [fallback], resources: [], missing: [], wildcardPackages: [] };
     }
 
-    const usesSpark = req.usesSpark ?? await detectSpark(resolved.files, req.codeContent);
+    const framework = req.framework ?? await detectFramework(req.entryPath, resolved.files, req.codeContent);
     const artifactId = (req.fileName || className).replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]/g, '_') || 'app';
     try {
         await prepareMavenProject({
@@ -171,7 +192,7 @@ export async function compileJavaScala(req: CompileRequest): Promise<CompileResu
             buildDir,
             artifactId,
             mainClass,
-            usesSpark
+            framework
         });
     } catch (err) {
         return empty(`准备 Maven 工程失败：${err instanceof Error ? err.message : String(err)}`, '', resolved.missing, resolved.files);

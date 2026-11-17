@@ -12,16 +12,8 @@ import { SingleScheduleDialog } from './single-schedule-dialog';
 import { FolderScheduleDialog } from './folder-schedule-dialog';
 import { readSessionUser } from '../contexts/AuthContext';
 import { canSubmitProdSchedule, canSubmitSchedule } from '../utils/roleAccess';
-
-const SUBMITTABLE_EXT: Record<string, 'SQL' | 'PYTHON' | 'SHELL' | 'SPARK'> = {
-    sql: 'SQL',
-    py: 'PYTHON',
-    sh: 'SHELL',
-    bash: 'SHELL',
-    // 原项目默认把未声明 @引擎 的 Java/Scala 映射为 SPARK；提交前会编译并上传 JAR
-    java: 'SPARK',
-    scala: 'SPARK'
-};
+import { classifyScheduleFile, SUBMITTABLE_EXT } from './gate';
+import { shouldSkipDirectory } from '../services/projectLayout';
 
 /** 递归扫描时跳过的目录 */
 const SKIP_DIRS = new Set(['node_modules', 'target', 'build', 'dist', '.git']);
@@ -116,21 +108,29 @@ export class ScheduleSubmitService {
         const stat = await this.fileService.resolve(new URI(`file://${path}`));
         const name = path.split('/').pop() ?? path;
         const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
-        const taskType = SUBMITTABLE_EXT[ext];
-        return {
+        return classifyScheduleFile({
             path,
             relativePath: this.relative(path, projectRoot),
             name,
             ext,
             size: stat.size ?? 0,
-            taskType,
-            reason: taskType
-                ? undefined
-                : '仅支持 .sql / .py / .sh / .bash / .java / .scala'
-        };
+            code: await this.readSourceCode(path, ext)
+        });
     }
 
-    /** 递归扫描文件夹：收集 .sql/.py（可提交）与 .java/.scala（不可提交，给出原因） */
+    /** Java/Scala 需要正文做包名校验；读取失败交给弹窗展示真实读取错误 */
+    protected async readSourceCode(path: string, ext: string): Promise<string | undefined> {
+        if (ext !== 'java' && ext !== 'scala') {
+            return undefined;
+        }
+        try {
+            return await this.readFile(path);
+        } catch {
+            return undefined;
+        }
+    }
+
+    /** 递归扫描文件夹：收集支持的文件；可提交与否由闸门逐项判定并给出原因 */
     protected async scanFolder(dir: string, projectRoot: string): Promise<{ files: ScheduleFile[]; truncated: boolean }> {
         const result: ScheduleFile[] = [];
         let truncated = false;
@@ -146,33 +146,30 @@ export class ScheduleSubmitService {
                     return;
                 }
                 const childPath = child.resource.path.toString();
+                const relativePath = this.relative(childPath, projectRoot);
                 if (child.isDirectory) {
-                    if (child.name.startsWith('.') || SKIP_DIRS.has(child.name)) {
+                    if (child.name.startsWith('.') || SKIP_DIRS.has(child.name) || shouldSkipDirectory(relativePath)) {
                         continue;
                     }
                     await walk(childPath);
                     continue;
                 }
                 const ext = child.name.includes('.') ? child.name.split('.').pop()!.toLowerCase() : '';
-                if (!(ext in SUBMITTABLE_EXT) && ext !== 'java' && ext !== 'scala') {
+                if (!(ext in SUBMITTABLE_EXT)) {
                     continue;
                 }
                 if (result.length >= MAX_SCAN) {
                     truncated = true;
                     return;
                 }
-                const taskType = SUBMITTABLE_EXT[ext];
-                result.push({
+                result.push(classifyScheduleFile({
                     path: childPath,
-                    relativePath: this.relative(childPath, projectRoot),
+                    relativePath,
                     name: child.name,
                     ext,
                     size: child.size ?? 0,
-                    taskType,
-                    reason: taskType
-                        ? undefined
-                        : '仅支持 .sql / .py / .sh / .bash / .java / .scala'
-                });
+                    code: await this.readSourceCode(childPath, ext)
+                }));
             }
         };
 
@@ -181,10 +178,12 @@ export class ScheduleSubmitService {
     }
 
     protected relative(path: string, root: string): string {
-        if (root && path.startsWith(`${root}/`)) {
-            return path.slice(root.length + 1);
+        const normalizedPath = path.replace(/\\/g, '/');
+        const normalizedRoot = (root ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+        if (normalizedRoot && normalizedPath.startsWith(`${normalizedRoot}/`)) {
+            return normalizedPath.slice(normalizedRoot.length + 1);
         }
-        return path.split('/').pop() ?? path;
+        return normalizedPath.split('/').pop() ?? normalizedPath;
     }
 
     protected async readFile(path: string): Promise<string> {

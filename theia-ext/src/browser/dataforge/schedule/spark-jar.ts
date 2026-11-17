@@ -23,7 +23,7 @@ export function isCompilableFile(fileName: string, taskType?: string): boolean {
     if (!taskType) {
         return false;
     }
-    if (taskType === 'SPARK') {
+    if (taskType === 'SPARK' || taskType === 'FLINK') {
         return ext === 'java' || ext === 'scala';
     }
     return taskType === 'JAVA' && ext === 'java';

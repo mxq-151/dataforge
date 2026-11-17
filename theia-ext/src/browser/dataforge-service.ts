@@ -19,8 +19,11 @@ import { CHAT_WIDGET_ID, FILE_BROWSER_WIDGET_ID, OUTPUT_WIDGET_ID, PROJECT_LIST_
 import { TAB_TRACE_ENABLED, shellSnapshot, trace } from './dataforge-tab-trace';
 import { readAgentConfig } from './dataforge/services/opencodeLifecycle';
 import { buildProjectWorkspaceRoot } from './dataforge/utils/projectWorkspace';
-import { ensureProjectLayout } from './dataforge/services/projectScaffold';
+import { ensureProjectLayout, ScaffoldFs } from './dataforge/services/projectScaffold';
 import { getApiHost } from './dataforge/api';
+import { FileService } from '@theia/filesystem/lib/browser/file-service';
+import { BinaryBuffer } from '@theia/core/lib/common/buffer';
+import { URI } from '@theia/core/lib/common/uri';
 
 /** 旧版本会把模块 screen 直接放进主区 dock；启动时清理这些遗留 widget */
 const LEGACY_MODULE_SCREEN_IDS = [
@@ -68,6 +71,9 @@ export class DataforgeService {
 
     @inject(EditorManager)
     protected readonly editorManager: EditorManager;
+
+    @inject(FileService)
+    protected readonly fileService: FileService;
 
     protected currentProject: ProjectInfo | undefined;
 
@@ -121,12 +127,17 @@ export class DataforgeService {
                 code: project.code,
                 name: project.name,
                 description: project.description
-            });
-            if (result.createdDirs.length > 0 || result.pomCreated) {
+            }, this.scaffoldFs());
+            if (result.createdDirs.length > 0 || result.pomsCreated.length > 0 || result.removedLegacyDirs.length > 0 || result.legacyPomKept) {
+                const details = [
+                    result.pomsCreated.length > 0 ? `生成 ${result.pomsCreated.map(item => item.slice(root.length + 1)).join('、')}` : '',
+                    result.removedLegacyDirs.length > 0 ? `清理旧结构空目录 ${result.removedLegacyDirs.map(item => item.slice(root.length + 1)).join('、')}` : '',
+                    result.legacyPomKept ? '保留已有根 pom.xml（需人工迁移到 spark-app/flink-app）' : ''
+                ].filter(Boolean);
                 this.appendLog({
                     time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
-                    level: 'INFO',
-                    text: `[workspace] 已补齐项目目录 ${root}${result.pomCreated ? '（生成 pom.xml）' : ''}`
+                    level: result.legacyPomKept ? 'WARN' : 'INFO',
+                    text: `[workspace] 已补齐项目目录 ${root}${details.length > 0 ? `（${details.join('；')}）` : ''}`
                 });
             }
         } catch (error) {
@@ -144,6 +155,21 @@ export class DataforgeService {
         this.projectWorkspaceRootValue = root;
         this.setWorkspaceRoot(root);
         return root;
+    }
+
+    /** 脚手架的文件系统适配：走 Theia FileService（渲染进程无 Electron fs 桥） */
+    protected scaffoldFs(): ScaffoldFs {
+        const uriOf = (path: string): URI => URI.fromFilePath(path);
+        return {
+            exists: path => this.fileService.exists(uriOf(path)),
+            mkdir: async path => { await this.fileService.createFolder(uriOf(path)); },
+            writeFile: async (path, data) => { await this.fileService.writeFile(uriOf(path), BinaryBuffer.wrap(data)); },
+            readDir: async path => {
+                const stat = await this.fileService.resolve(uriOf(path));
+                return (stat.children ?? []).map(child => ({ name: child.name, isDirectory: child.isDirectory }));
+            },
+            remove: async path => { await this.fileService.delete(uriOf(path)); }
+        };
     }
 
     reloadFileTree(): void {

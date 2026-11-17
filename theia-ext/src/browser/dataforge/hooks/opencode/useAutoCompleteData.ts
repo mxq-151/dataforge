@@ -21,8 +21,8 @@ export interface AutoCompleteItem {
 
 /**
  * 计算相对于工作空间的路径，用于自动补全显示。
- * 例：fullPath="/Users/mxq/.dataforge/warehouse/test_project/docs/readme.md"
- *    workspacePath="/Users/mxq/.dataforge/warehouse/test_project"
+ * 例：fullPath="/Users/demo/.dataforge/warehouse/test_project/docs/readme.md"
+ *    workspacePath="/Users/demo/.dataforge/warehouse/test_project"
  *    → "docs/readme.md"
  * 若无 workspacePath 或不匹配前缀，返回原 fullPath。
  */

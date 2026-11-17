@@ -7,6 +7,7 @@
 import { DolphinSchedulerApi, DSWorkflowTaskNode } from '../types/dolphinscheduler';
 import { ScheduleFile } from './task-node';
 import { compileJavaScala } from './compile-client';
+import { buildFrameworkOf } from '../services/projectLayout';
 import {
     applyCompiledJar,
     applySparkAppName,
@@ -100,7 +101,9 @@ export async function prepareSparkNode(options: {
         fileName: file.name,
         projectCode: options.projectCode,
         entryPath: file.path,
-        projectRoot: options.projectRoot
+        projectRoot: options.projectRoot,
+        // spark-app / flink-app 各自独立 Maven 工程，框架依赖随之切换（均 provided）
+        framework: buildFrameworkOf(file.relativePath)
     });
     const logs = [compile.command, compile.output].filter(Boolean);
     if (!compile.success) {

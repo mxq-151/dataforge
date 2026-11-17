@@ -89,10 +89,8 @@ const depKey = (name: string): string => sanitizeDsName(name);
  *
  * 未移植且不伪造的能力：
  * - 画布式工作流编辑器（原 `WorkflowDefinitionEditor`，基于 x6 的 DAG 画布）；
- * - Java/Scala 编译 + Jar 上传回填 mainJar（依赖 unifiedCompile 与 JAVA_HOME 编译链）；
- * - 生产环境 Spark 血缘参数注入（依赖编译后的 SPARK 任务节点与逐文件配置后端）；
  * - 画布上的任务节点参数编辑（本端以只读节点预览替代）。
- * 因此当前只提交 SQL / PYTHON / SHELL 节点，这三类不需要 mainJar。
+ * Java/Scala 节点会在提交前编译、上传 JAR 并回填 mainJar/mainClass/appName。
  */
 export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
     api,
@@ -426,7 +424,7 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
             const compileErrors: string[] = [];
             for (const node of graph.nodes) {
                 const file = fileByTaskName.get(node.name);
-                if (node.taskType !== 'SPARK' || !file) {
+                if ((node.taskType !== 'SPARK' && node.taskType !== 'FLINK') || !file) {
                     preparedNodes.push(node);
                     continue;
                 }
@@ -624,8 +622,9 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
                                     文件清单（共 {files.length} 个代码文件{truncated ? '，已截断' : ''}）
                                 </div>
                                 <p className='df-form__hint'>
-                                    递归扫描该文件夹及其子目录（跳过 . 开头目录与 node_modules/target/build）；
-                                    .sql / .py / .sh / .bash 生成任务节点，.java / .scala 需要编译产物 jar（本端暂无编译链），列在下方不可提交清单。
+                                    递归扫描该文件夹及其子目录（跳过 . 开头目录、node_modules/target/build 与 python 虚拟环境内部目录）。
+                                    只有 sqls/、python/、spark-app/、flink-app/ 下且路径包含 ods/dwd/dws/dim/ads 分层目录的文件才可提交；
+                                    其余文件列在下方不可提交清单并给出原因。Java/Scala 提交前会编译并上传 JAR（spark-app/flink-app 各自独立 Maven 工程）。
                                     节点间依赖取自各文件代码头的 @依赖：同文件夹内直接连边，跨项目依赖会在调度系统中查找对应任务并生成「前置依赖」节点。
                                 </p>
                                 <div className='df-sched__list'>
