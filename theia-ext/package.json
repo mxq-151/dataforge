@@ -12,18 +12,25 @@
     "src"
   ],
   "dependencies": {
+    "@antv/layout": "^0.1.31",
+    "@antv/x6": "^1.35.1",
+    "@monaco-editor/react": "^4.7.0",
+    "@opencode-ai/sdk": "^1.19.5",
+    "@tanstack/react-virtual": "^3.14.26",
     "@theia/core": "1.77.0",
     "@theia/editor": "1.77.0",
     "@theia/filesystem": "1.77.0",
+    "@xyflow/react": "^12.12.1",
     "crypto-js": "^4.2.0",
+    "echarts": "^6.1.0",
     "lucide-react": "^1.34.0",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@types/crypto-js": "^4.2.2",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "@types/crypto-js": "^4.2.2",
     "rimraf": "^5.0.10",
     "typescript": "~5.9.2"
   },
@@ -34,7 +41,8 @@
   },
   "theiaExtensions": [
     {
-      "frontend": "lib/browser/dev-assistant-frontend-module"
+      "frontend": "lib/browser/dev-assistant-frontend-module",
+      "backend": "lib/node/dataforge-backend-module"
     }
   ]
 }

@@ -2,11 +2,16 @@ import * as React from '@theia/core/shared/react';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { codicon, Message } from '@theia/core/lib/browser/widgets/widget';
+import { URI } from '@theia/core/lib/common/uri';
+import { EditorManager } from '@theia/editor/lib/browser/editor-manager';
+import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { DataforgeService } from './dataforge-service';
 import { CHAT_WIDGET_ID } from './widget-ids';
-import { ChatView } from './views/chat-view';
 import { ProjectInfo } from './mock-data';
 import { trace } from './dataforge-tab-trace';
+import { DataforgeModuleHost } from './dataforge-module-host';
+import { DataSourceProvider } from './dataforge/contexts/DataSourceContext';
+import { AgentChatHost } from './agent-chat-host';
 
 /** 智能体对话：左侧 side panel 里的 view widget（活动栏第一个图标） */
 @injectable()
@@ -16,6 +21,12 @@ export class ChatWidget extends ReactWidget {
 
     @inject(DataforgeService)
     protected readonly service: DataforgeService;
+
+    @inject(EditorManager)
+    protected readonly editorManager: EditorManager;
+
+    @inject(ApplicationShell)
+    protected readonly shell: ApplicationShell;
 
     protected project: ProjectInfo | undefined;
 
@@ -51,6 +62,21 @@ export class ChatWidget extends ReactWidget {
         trace('trigger.chatWidgetActivate');
     }
 
+    /** 打开 AI 提到的文件到主区编辑器（与文件浏览器的打开策略一致） */
+    protected openFile = (path: string): void => {
+        const uri = new URI(`file://${path}`);
+        const editors = this.editorManager.all;
+        const currentIsEditor = !!this.shell.currentWidget && editors.indexOf(this.shell.currentWidget as never) !== -1;
+        if (editors.length === 0) {
+            void this.editorManager.open(uri, { mode: 'activate', widgetOptions: { mode: 'split-right' } });
+        } else if (currentIsEditor) {
+            void this.editorManager.open(uri, { mode: 'activate' });
+        } else {
+            void this.shell.activateWidget(editors[0].id);
+            window.setTimeout(() => void this.editorManager.open(uri, { mode: 'activate' }), 150);
+        }
+    };
+
     protected render(): React.ReactNode {
         if (!this.project) {
             return (
@@ -63,11 +89,16 @@ export class ChatWidget extends ReactWidget {
             );
         }
         return (
-            <ChatView
-                key={this.project.id}
-                project={this.project}
-                onLog={entry => this.service.appendLog(entry)}
-            />
+            <DataforgeModuleHost>
+                <DataSourceProvider>
+                    <AgentChatHost
+                        key={this.project.id}
+                        project={this.project}
+                        onLog={entry => this.service.appendLog(entry)}
+                        onOpenFile={this.openFile}
+                    />
+                </DataSourceProvider>
+            </DataforgeModuleHost>
         );
     }
 }

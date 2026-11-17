@@ -5,7 +5,7 @@ import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { DataforgeService } from './dataforge-service';
 import { OUTPUT_WIDGET_ID } from './widget-ids';
 import { OutputView } from './views/output-view';
-import { initialLogs, LogEntry, ProjectInfo } from './mock-data';
+import { LogEntry, ProjectInfo } from './mock-data';
 
 /** 执行结果：Theia 原生 bottom panel 里的 widget */
 @injectable()
@@ -34,7 +34,7 @@ export class OutputWidget extends ReactWidget {
     protected init(): void {
         this.toDispose.push(this.service.onDidChangeProject(project => {
             this.project = project;
-            this.logs = project ? initialLogs(project) : [];
+            this.logs = [];
             this.update();
         }));
         this.toDispose.push(this.service.onDidAppendLog(entry => {
@@ -43,7 +43,7 @@ export class OutputWidget extends ReactWidget {
         }));
 
         this.project = this.service.selectedProject;
-        this.logs = this.project ? initialLogs(this.project) : [];
+        this.logs = [];
         this.update();
     }
 

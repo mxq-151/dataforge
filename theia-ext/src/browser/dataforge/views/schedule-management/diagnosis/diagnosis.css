@@ -1,0 +1,135 @@
+/* ================================================================
+ * 任务日志右键诊断：共享右键菜单 + 悬浮诊断浮层
+ * 配色沿用调度管理现有深色主题（sm-tab-menu / sm-modal）
+ * ================================================================ */
+
+/* ── 日志区域包装层 ───────────────────────────────────────────── */
+.log-diagnosis-surface {
+  min-height: 0;
+}
+
+/* ── 右键菜单 ─────────────────────────────────────────────────── */
+.log-diagnosis-menu {
+  position: fixed;
+  z-index: 1300;
+  width: 200px;
+  padding: 4px 0;
+  background-color: #252526;
+  border: 1px solid #454545;
+  border-radius: 4px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+.log-diagnosis-menu__item {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  border: none;
+  background: none;
+  color: #cccccc;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.log-diagnosis-menu__item:hover:not(:disabled) {
+  background-color: #094771;
+  color: #ffffff;
+}
+
+.log-diagnosis-menu__item:disabled {
+  color: #666666;
+  cursor: not-allowed;
+}
+
+.log-diagnosis-menu__hint {
+  padding: 6px 12px 4px;
+  border-top: 1px solid #3c3c3c;
+  margin-top: 4px;
+  color: #d1a855;
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+/* ── 悬浮诊断浮层 ─────────────────────────────────────────────── */
+.diag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(0, 0, 0, 0.45);
+}
+
+.diag-overlay__panel {
+  display: flex;
+  flex-direction: column;
+  width: min(920px, 92vw);
+  height: min(760px, 88vh);
+  background-color: #1e1e1e;
+  border: 1px solid #454545;
+  border-radius: 6px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+
+.diag-overlay__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  padding: 8px 10px;
+  background-color: #252526;
+  border-bottom: 1px solid #3c3c3c;
+}
+
+.diag-overlay__title {
+  color: #ebebeb;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.diag-overlay__subtitle {
+  flex: 1;
+  min-width: 0;
+  color: #999999;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.diag-overlay__close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #cccccc;
+  cursor: pointer;
+}
+
+.diag-overlay__close:hover {
+  background-color: #3c3c3c;
+  color: #ffffff;
+}
+
+.diag-overlay__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* 复用 AIPanel：占满浮层，去掉主面板用于左右分栏的边框 */
+.diag-overlay__body > .ai-panel-wrapper {
+  flex: 1 1 auto;
+  min-width: 0;
+  border-right: none;
+}

@@ -72,6 +72,11 @@ html body {
   box-shadow: 2px 0 0 var(--theia-activityBar-activeBorder) inset;
 }
 
+/* 当前会话无权限的一级入口：只隐藏图标栏入口，widget 与已打开页面保持不变 */
+.lm-TabBar.theia-app-left .lm-TabBar-tab.df-entry-hidden {
+  display: none !important;
+}
+
 /* ------------------------------ 页面标签条 / 页面宿主 ------------------------------ */
 #theia-main-content-panel {
   position: relative;
@@ -606,6 +611,199 @@ html body {
   align-items: center;
   gap: 5px;
 }
+
+/* 项目列表：加载 / 错误 / 操作反馈 / 弹窗（与原 ProjectList 的交互保持一致） */
+.df-projects__hint {
+  padding: 40px 0;
+  text-align: center;
+  color: var(--df-text-dim);
+  font-size: 13px;
+}
+
+.df-projects__error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 40px 0;
+  color: #f48771;
+  font-size: 13px;
+}
+
+.df-projects__banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 28px 0;
+  padding: 8px 12px;
+  border: 1px solid rgba(244, 135, 113, 0.35);
+  border-radius: 6px;
+  background: rgba(244, 135, 113, 0.1);
+  color: #f48771;
+  font-size: 12px;
+}
+
+.df-btn--danger {
+  background: #d83b01;
+  border-color: #d83b01;
+  color: #ffffff;
+}
+
+.df-btn--danger:hover:not(:disabled) {
+  background: #ea4a0f;
+  border-color: #ea4a0f;
+}
+
+.df-btn--ghost {
+  border-color: transparent;
+  background: transparent;
+  color: inherit;
+}
+
+.df-project-card__delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #777777;
+  cursor: pointer;
+  opacity: 0;
+  transition: all 0.15s;
+}
+
+.df-project-card:hover .df-project-card__delete {
+  opacity: 1;
+}
+
+.df-project-card__delete:hover {
+  background: rgba(244, 135, 113, 0.15);
+  color: #f48771;
+}
+
+.df-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.df-modal {
+  width: 440px;
+  max-width: calc(100vw - 48px);
+  background: #252526;
+  border: 1px solid #3c3c3c;
+  border-radius: 8px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+
+.df-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid #3c3c3c;
+}
+
+.df-modal__header h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--df-text-strong);
+}
+
+.df-modal__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #888888;
+  cursor: pointer;
+}
+
+.df-modal__close:hover {
+  background: #37373d;
+  color: #ffffff;
+}
+
+.df-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+}
+
+.df-modal__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid #3c3c3c;
+}
+
+.df-form__label {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #b0b0b0;
+}
+
+.df-form__required {
+  color: #f44;
+}
+
+.df-form__input,
+.df-form__textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  background: #1e1e1e;
+  color: #cccccc;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+
+.df-form__input:focus,
+.df-form__textarea:focus {
+  border-color: var(--df-accent);
+}
+
+.df-form__textarea {
+  resize: vertical;
+  min-height: 72px;
+}
+
+.df-form__error {
+  padding: 6px 10px;
+  border: 1px solid rgba(244, 135, 113, 0.3);
+  border-radius: 4px;
+  background: rgba(244, 135, 113, 0.1);
+  color: #f48771;
+  font-size: 12px;
+}
+
+.df-form__hint {
+  margin: 0;
+  color: #b0b0b0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
 
 /* ============================= 智能体对话 ============================= */
 .df-chat {
@@ -1233,4 +1431,62 @@ html body {
 #theia-main-content-panel .lm-DockPanel-widget {
   top: 0 !important;
   height: 100% !important;
+}
+
+/* ==================== 模块页（df-page-host）尺寸兜底 ==================== */
+/*
+ * 页面 widget 由 Lumino 以内联绝对几何挂载；若挂载时宿主尚不可见，
+ * 内联 width/height 会停留在旧值（表现为页面只占主区一部分、其余留黑）。
+ * 模块页同一时刻只展示一个页面，这里统一铺满宿主。
+ */
+.df-page-host > .lm-Widget {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.df-page-host > .df-page-panel > .lm-Widget {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* 数据探索：AIPanel + SQL 编辑器 + 库表浏览器三栏横排（对应原 App.css 的 app__workspace--data-explore） */
+.df-widget--data-explore {
+  display: flex;
+  flex-direction: row;
+  overflow: hidden;
+}
+
+.df-widget--data-explore .ai-panel-wrapper {
+  flex: 0 0 auto;
+  height: 100%;
+}
+
+.df-widget--data-explore .ai-panel {
+  height: 100%;
+}
+
+.df-widget--data-explore .ai-panel-wrapper {
+  min-width: 200px;
+}
+
+.df-widget--data-explore .de-editor {
+  flex: 5;
+  min-width: 0;
+}
+
+.df-widget--data-explore .db-table-browser {
+  flex: 0 0 200px;
+  max-width: 200px;
+  overflow: hidden;
+}
+
+.df-widget--data-explore .db-table-browser--collapsed {
+  flex: 0 0 36px;
+  max-width: 36px;
 }

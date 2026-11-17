@@ -6,6 +6,7 @@ import { trace } from './dataforge-tab-trace';
 import { DataforgeService } from './dataforge-service';
 import { PROJECT_LIST_WIDGET_ID } from './widget-ids';
 import { ProjectListView } from './views/project-list-view';
+import { DataforgeModuleHost } from './dataforge-module-host';
 import { ProjectInfo } from './mock-data';
 
 /** 项目列表：占满主区的 ReactWidget（Theia main area widget） */
@@ -39,7 +40,11 @@ export class ProjectListWidget extends ReactWidget {
     }
 
     protected render(): React.ReactNode {
-        return <ProjectListView onSelect={(project: ProjectInfo) => this.service.openProject(project)} />;
+        return (
+            <DataforgeModuleHost>
+                <ProjectListView onSelect={(project: ProjectInfo) => this.service.openProject(project)} />
+            </DataforgeModuleHost>
+        );
     }
 
     @postConstruct()

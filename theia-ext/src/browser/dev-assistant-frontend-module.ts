@@ -15,6 +15,14 @@ import { FileBrowserWidget } from './file-browser-widget';
 import { OutputWidget } from './output-widget';
 import { KnowledgeBaseWidget } from './knowledge-base-widget';
 import { IndicatorManagementWidget } from './indicator-management-widget';
+import { SystemManagementWidget } from './system-management-widget';
+import { DataIntegrationWidget } from './data-integration-widget';
+import { DataLineageWidget } from './data-lineage-widget';
+import { FileBrowserModuleWidget } from './file-browser-module-widget';
+import { AssetCatalogWidget } from './asset-catalog-widget';
+import { SettingsModuleWidget } from './settings-module-widget';
+import { ScheduleModuleWidget } from './schedule-module-widget';
+import { DataExploreWidget } from './data-explore-widget';
 import { ModuleLauncherWidget } from './module-launcher-widget';
 import { PlaceholderWidget } from './placeholder-widget';
 import { SIDE_ENTRIES } from './widget-ids';
@@ -62,6 +70,62 @@ export default new ContainerModule(bind => {
         createWidget: () => ctx.container.get(IndicatorManagementWidget)
     })).inSingletonScope();
 
+    // 系统管理：真实 dataforge 模块（views/system-management）挂到主区
+    bind(SystemManagementWidget).toSelf();
+    bind(WidgetFactory).toDynamicValue(ctx => ({
+        id: SystemManagementWidget.ID,
+        createWidget: () => ctx.container.get(SystemManagementWidget)
+    })).inSingletonScope();
+
+    // 数据集成：真实 dataforge 模块（views/data-integration）挂到主区
+    bind(DataIntegrationWidget).toSelf();
+    bind(WidgetFactory).toDynamicValue(ctx => ({
+        id: DataIntegrationWidget.ID,
+        createWidget: () => ctx.container.get(DataIntegrationWidget)
+    })).inSingletonScope();
+
+    // 数据血缘：真实 dataforge 模块（views/data-lineage）挂到主区
+    bind(DataLineageWidget).toSelf();
+    bind(WidgetFactory).toDynamicValue(ctx => ({
+        id: DataLineageWidget.ID,
+        createWidget: () => ctx.container.get(DataLineageWidget)
+    })).inSingletonScope();
+
+    // 文件浏览器：真实 dataforge 模块（views/file-browser）挂到主区
+    bind(FileBrowserModuleWidget).toSelf();
+    bind(WidgetFactory).toDynamicValue(ctx => ({
+        id: FileBrowserModuleWidget.ID,
+        createWidget: () => ctx.container.get(FileBrowserModuleWidget)
+    })).inSingletonScope();
+
+    // 资产管理：真实 dataforge 模块（views/asset-catalog）挂到主区
+    bind(AssetCatalogWidget).toSelf();
+    bind(WidgetFactory).toDynamicValue(ctx => ({
+        id: AssetCatalogWidget.ID,
+        createWidget: () => ctx.container.get(AssetCatalogWidget)
+    })).inSingletonScope();
+
+    // 设置：真实 dataforge 模块（views/settings）挂到主区
+    bind(SettingsModuleWidget).toSelf();
+    bind(WidgetFactory).toDynamicValue(ctx => ({
+        id: SettingsModuleWidget.ID,
+        createWidget: () => ctx.container.get(SettingsModuleWidget)
+    })).inSingletonScope();
+
+    // 调度管理：真实 dataforge 模块（views/schedule-management）挂到主区
+    bind(ScheduleModuleWidget).toSelf();
+    bind(WidgetFactory).toDynamicValue(ctx => ({
+        id: ScheduleModuleWidget.ID,
+        createWidget: () => ctx.container.get(ScheduleModuleWidget)
+    })).inSingletonScope();
+
+    // 数据探索：真实 dataforge 模块（views/data-explore + 真实 opencode 会话）挂到主区
+    bind(DataExploreWidget).toSelf();
+    bind(WidgetFactory).toDynamicValue(ctx => ({
+        id: DataExploreWidget.ID,
+        createWidget: () => ctx.container.get(DataExploreWidget)
+    })).inSingletonScope();
+
     // 其余一级入口：每一个都是一等模块单元。
     // - 左栏只放入口（ModuleLauncherWidget），点击后把对应模块挂到主区；
     // - 真实模块（知识库/指标管理）复用已有 widget；
@@ -72,7 +136,16 @@ export default new ContainerModule(bind => {
             createWidget: () => new ModuleLauncherWidget(ctx.container.get(DataforgeService), entry.id, entry.label, entry.icon)
         })).inSingletonScope();
 
-        if (entry.id === 'dataforge.widget.knowledge' || entry.id === 'dataforge.widget.indicators') {
+        if (entry.id === 'dataforge.widget.knowledge'
+            || entry.id === 'dataforge.widget.indicators'
+            || entry.id === 'dataforge.widget.system'
+            || entry.id === 'dataforge.widget.integration'
+            || entry.id === 'dataforge.widget.lineage'
+            || entry.id === 'dataforge.widget.files'
+            || entry.id === 'dataforge.widget.assets'
+            || entry.id === 'dataforge.widget.schedule'
+            || entry.id === 'dataforge.widget.data-explore'
+            || entry.id === 'dataforge.widget.settings') {
             continue;
         }
         const screenId = `${entry.id}.view`;

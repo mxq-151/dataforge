@@ -25,19 +25,6 @@ export interface MockFileNode {
     children?: MockFileNode[];
 }
 
-export interface ChatMessage {
-    id: string;
-    role: 'user' | 'assistant';
-    text: string;
-    time: string;
-    /** 模拟一次工具调用（读文件 / 跑校验），仅展示用 */
-    tool?: {
-        name: string;
-        target: string;
-        result: string;
-    };
-}
-
 export interface LogEntry {
     time: string;
     level: 'INFO' | 'WARN' | 'ERROR' | 'OK';
@@ -191,92 +178,5 @@ export function buildFileTree(project: ProjectInfo): MockFileNode[] {
             ]),
             file(`${project.code}/.gitignore`, 'properties', '0.2 KB')
         ])
-    ];
-}
-
-export function initialMessages(project: ProjectInfo): ChatMessage[] {
-    return [
-        {
-            id: 'm-1',
-            role: 'assistant',
-            text: `你好，我是 ${project.name}（${project.code}）的开发助手。\n我已经索引了 ${project.fileCount} 个文件，可以直接帮你改脚本、补口径、查血缘或提交调度。`,
-            time: '10:02'
-        },
-        {
-            id: 'm-2',
-            role: 'user',
-            text: '帮我看一下 DwdTradeDetail 里 GMV 的口径，是否包含退款？',
-            time: '10:03'
-        },
-        {
-            id: 'm-3',
-            role: 'assistant',
-            text: '已读取 DwdTradeDetail.scala 与 dwd_trade_detail.sql：当前 GMV 采用「下单支付成功」口径（order_status in (2,3)），未扣除退款。\n\n建议新增 refund_amount 并单独产出 net_gmv，避免与财务口径冲突。',
-            time: '10:03',
-            tool: {
-                name: 'read_file',
-                target: `${project.code}/src/main/scala/com/dataforge/${project.code}/dwd/DwdTradeDetail.scala`,
-                result: '142 行 · 命中 gmv / refund 相关逻辑 6 处'
-            }
-        }
-    ];
-}
-
-const REPLIES: { match: RegExp; text: (project: ProjectInfo) => string; tool?: ChatMessage['tool'] }[] = [
-    {
-        match: /退款|refund|口径/,
-        text: () =>
-            '核对结果：退款金额目前只在 DwdRefundDetail 中落表，DwdTradeDetail 未做关联。\n\n可以这样改：\n1. 在 DwdTradeDetail 左关联 DwdRefundDetail（按 order_id）；\n2. 新增 refund_amount / net_gmv 两个字段；\n3. 同步更新 docs/口径说明.md，避免下游看板口径漂移。\n需要我直接生成这段 diff 吗？',
-        tool: {
-            name: 'grep_files',
-            target: 'src/main/resources/sql/*.sql',
-            result: '匹配 3 个文件 · refund 出现 11 次'
-        }
-    },
-    {
-        match: /调度|上线|提交|任务/,
-        text: (project) =>
-            `已为 ${project.code} 生成调度草稿：\n\n· 任务名：${project.code}_dwd_trade_detail_daily\n· Cron：0 30 2 * * ?（每日 02:30）\n· 依赖：${project.code}_ods_order_sync\n· 环境：prod（需二次确认）\n\n草稿保存在项目调度配置中，确认后才会真正提交。`,
-        tool: { name: 'build_schedule_draft', target: 'scheduler/config.yaml', result: '生成 1 个任务草稿 · 未提交' }
-    },
-    {
-        match: /血缘|lineage|依赖/,
-        text: (project) =>
-            `已梳理 ${project.code} 的关键血缘（模拟）：\n\nods_order_sync → dwd_trade_detail → dws_trade_daily → ads_gmv_overview\n\n下游共 4 个看板、2 个指标引用 dws_trade_daily，改动字段时需要通知：经营分析、财务对账。`,
-        tool: { name: 'trace_lineage', target: 'dws_trade_daily', result: '上游 2 层 · 下游 4 个节点' }
-    },
-    {
-        match: /测试|校验|单测|test/,
-        text: () =>
-            '本地校验已完成（模拟）：\n\n· 编译：PASS（bloop 增量编译 12.4s）\n· 单测：18 passed / 0 failed\n· SQL 语法：PASS（3 个文件）\n\n执行结果面板里可以看到完整日志。',
-        tool: { name: 'run_tests', target: 'src/test/scala', result: '18 passed, 0 failed' }
-    }
-];
-
-export function fakeReply(input: string, project: ProjectInfo): ChatMessage {
-    const hit = REPLIES.find(r => r.match.test(input));
-    const time = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-    if (hit) {
-        return { id: `m-${Date.now()}`, role: 'assistant', text: hit.text(project), time, tool: hit.tool };
-    }
-    return {
-        id: `m-${Date.now()}`,
-        role: 'assistant',
-        text: `收到：「${input}」\n\n（模拟回复）我会先定位相关脚本与口径文档，再给出改动方案。当前项目 ${project.code} 处于 ${project.branch} 分支，工作区无未提交改动。`,
-        time,
-        tool: { name: 'search_workspace', target: project.code, result: `扫描 ${project.fileCount} 个文件 · 0.8s` }
-    };
-}
-
-export function initialLogs(project: ProjectInfo): LogEntry[] {
-    return [
-        { time: '10:04:02', level: 'INFO', text: `[agent] workspace ready: ~/.dataforge/${project.code}/src/${project.code}` },
-        { time: '10:04:02', level: 'INFO', text: `[agent] branch ${project.branch} · 工作区干净` },
-        { time: '10:04:05', level: 'INFO', text: '[bloop] incremental compile → target/scala-2.12/classes' },
-        { time: '10:04:17', level: 'OK', text: '[bloop] compile finished in 12.4s (0 errors, 2 warnings)' },
-        { time: '10:04:18', level: 'WARN', text: '[sql] dws_trade_daily.sql: SELECT * 未显式列出字段（建议收敛）' },
-        { time: '10:04:21', level: 'OK', text: '[test] 18 passed, 0 failed, 0 ignored' },
-        { time: '10:04:22', level: 'INFO', text: '[git] diff --stat → 0 files changed' },
-        { time: '10:04:23', level: 'INFO', text: '[agent] 就绪，等待指令…' }
     ];
 }

@@ -2,13 +2,22 @@ import { injectable, inject } from '@theia/core/shared/inversify';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { FrontendApplicationStateService } from '@theia/core/lib/browser/frontend-application-state';
 import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
+import { Widget } from '@theia/core/shared/@lumino/widgets';
 import { WidgetManager } from '@theia/core/lib/browser/widget-manager';
 import { CommandContribution, CommandRegistry } from '@theia/core/lib/common/command';
 import { MenuContribution, MenuModelRegistry, MenuPath } from '@theia/core/lib/common/menu';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { DataforgeService } from './dataforge-service';
-import { detectApiHost } from './dataforge/session';
+import { detectApiHost, setAuthToken } from './dataforge/session';
+import { readSessionUser, notifyAuthChanged, AuthUser } from './dataforge/contexts/AuthContext';
+import { stopOpencode } from './dataforge/services/opencodeLifecycle';
+import { installTheiaFsBridge } from './dataforge/bridge/theia-fs-bridge';
+import { FileService } from '@theia/filesystem/lib/browser/file-service';
+import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
+import { URI } from '@theia/core/lib/common/uri';
+import { hideLoginOverlay, showLoginOverlay } from './login-overlay';
+import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
 import { CHAT_WIDGET_ID, SIDE_ENTRIES } from './widget-ids';
 import { TAB_TRACE_ENABLED, shellSnapshot, trace } from './dataforge-tab-trace';
 
@@ -22,6 +31,30 @@ export namespace DataforgeCommands {
 
 /** 活动栏底部头像菜单 */
 const DATAFORGE_USER_MENU: MenuPath = ['dataforge/user'];
+
+/**
+ * Theia 自带的通用视图入口（资源管理器 / 搜索 / 源代码管理 / 调试 / 扩展 / 测试）。
+ *
+ * 这些 ViewContribution 由各自 Theia 包在 DI 容器里注册，应用侧没有“禁用某个内置视图”的配置项，
+ * 也无法在模块加载后从 multi-bind 中安全解绑（会影响 WidgetFactory 与 ViewContribution 的对应关系）。
+ * 因此按官方允许的方式：在 shell 层把这些视图 widget 从左侧活动栏布局中移除（widget 生命周期，
+ * 不是 CSS 遮盖），并在 onDidAddWidget 中拦截，防止命令或布局恢复时重新出现。
+ * 底部「设置齿轮」是 Theia 的 bottom menu（id: settings-menu），用 removeBottomMenu 移除。
+ *
+ * 依赖确认：DataForge 的文件浏览使用自研 FileBrowserWidget + Theia FileService/EditorManager，
+ * 未引用 NavigatorService、SearchInWorkspaceService、SCM、Debug、VSX、Test 的服务或 widget。
+ */
+const BUILTIN_ACTIVITY_VIEW_IDS = new Set([
+    'explorer-view-container',
+    'search-view-container',
+    'scm-view-container',
+    'debug',
+    'vsx-extensions-view-container',
+    'test-view-container',
+    // Theia 偏好设置（设置齿轮/命令面板可能拉起）
+    'settings_widget',
+    'preferences-view-container'
+]);
 
 const PLACEHOLDER_DESCRIPTIONS: Record<string, string> = {
     'dataforge.widget.data-explore': '基于自然语言的数据探索与取数（演示未接入）。',
@@ -54,8 +87,17 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
     @inject(MessageService)
     protected readonly messages: MessageService;
 
+    @inject(FileService)
+    protected readonly fileService: FileService;
+
+    @inject(EnvVariablesServer)
+    protected readonly envVariables: EnvVariablesServer;
+
     async onStart(): Promise<void> {
         await this.shell.initialized;
+        // 给 dataforge 模块的 fs 桥接真实磁盘（替代 localStorage 版 Web FS）
+        installTheiaFsBridge(this.fileService);
+        await this.installTheiaPathBridge();
         this.installActivityBarNavigation();
         this.installTabDiagnostics();
         // 活动栏：每个一级入口一个 side panel widget（图标栏由 SidePanelHandler 的原生 tab bar 渲染）
@@ -67,7 +109,7 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
         this.shell.leftPanelHandler.addBottomMenu({
             id: 'dataforge-user-avatar',
             iconClass: codicon('account'),
-            title: '张一鸣 · 数据开发工程师',
+            title: '未登录',
             menuPath: DATAFORGE_USER_MENU,
             order: -100
         });
@@ -79,10 +121,20 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
             }
         };
         this.shell.onDidAddWidget(widget => {
+            // 动态出现的内置视图（命令 / 布局恢复）也一并移出活动栏
+            if (BUILTIN_ACTIVITY_VIEW_IDS.has(widget.id)) {
+                window.setTimeout(() => this.hideBuiltinActivityView(widget), 0);
+                return;
+            }
             if (this.shell.getWidgets('right').indexOf(widget) !== -1) {
                 void widget.close();
             }
         });
+        this.hideBuiltinActivityViews();
+        // 底部「设置齿轮」：Theia bottom menu（settings-menu）。它不属于活动栏 tab，
+        // 需要在面板菜单层移除；构建 completion 后再兜底清一次，避免与通用前端贡献的注册顺序竞争。
+        this.removeTheiaSettingsMenu();
+        window.setTimeout(() => this.removeTheiaSettingsMenu(), 1000);
         closeRightWidgets();
 
         // 后端端口自适应：启动时探测 8082 / 8083，取第一个可用的写入 localStorage。
@@ -101,7 +153,134 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
         void Promise.race([
             this.stateService.reachedState('ready'),
             new Promise<void>(resolve => window.setTimeout(resolve, 1000))
-        ]).then(() => this.dataforge.initializeProjectList());
+        ]).then(() => this.bootstrap());
+    }
+
+    /**
+     * 启动门禁：与原 App.tsx 的 `if (!authenticated) return <LoginPage />` 等价。
+     * 有有效会话直接进入项目列表，否则先显示登录覆盖层，登录成功后再初始化。
+     */
+    protected async bootstrap(): Promise<void> {
+        const user = await readSessionUser();
+        this.applySessionUi(user);
+        if (user) {
+            await this.dataforge.initializeProjectList();
+            return;
+        }
+        hideLoginOverlay();
+        showLoginOverlay(() => {
+            void this.onLoggedIn();
+        });
+    }
+
+    /** 登录成功：先打开项目列表，再按新会话刷新活动栏入口与用户菜单标题 */
+    protected async onLoggedIn(): Promise<void> {
+        await this.dataforge.initializeProjectList();
+        this.applySessionUi(await readSessionUser());
+    }
+
+    // ============================== 会话驱动的全局 UI ==============================
+
+    /** 一级入口 widgetId → 后端菜单权限码（与 types 的 MENU_CODE_MAP 对应） */
+    protected static readonly SIDE_ENTRY_MENU_CODES: Record<string, string> = {
+        [CHAT_WIDGET_ID]: 'dev_assist',
+        'dataforge.widget.data-explore': 'data_explore',
+        'dataforge.widget.indicators': 'indicator_management',
+        'dataforge.widget.integration': 'data_integration',
+        'dataforge.widget.knowledge': 'knowledge_base',
+        'dataforge.widget.files': 'file_browser',
+        'dataforge.widget.schedule': 'schedule_management',
+        'dataforge.widget.lineage': 'data_lineage',
+        'dataforge.widget.assets': 'asset_catalog',
+        'dataforge.widget.system': 'system_management',
+        'dataforge.widget.settings': 'settings'
+    };
+
+    /**
+     * 计算当前会话可见的菜单权限码，规则与原 App.tsx / ActivityBar 一致：
+     * 未登录或超级管理员 → 全部；无 menuTags → 仅设置；否则按 menuTags 过滤且设置始终可见。
+     */
+    protected visibleMenuCodes(user: AuthUser | null): string[] {
+        const all = Object.values(DataforgeContribution.SIDE_ENTRY_MENU_CODES);
+        if (!user || user.isSuperAdmin) {
+            return all;
+        }
+        const tags = user.menuTags ?? [];
+        if (tags.length === 0) {
+            return ['settings'];
+        }
+        if (all.every(code => tags.includes(code))) {
+            return all;
+        }
+        const visible = all.filter(code => tags.includes(code));
+        if (visible.indexOf('settings') === -1) {
+            visible.push('settings');
+        }
+        return visible;
+    }
+
+    /**
+     * 把会话状态应用到活动栏：
+     * 1. 无权限的一级入口在图标栏隐藏（只隐藏入口，不销毁 widget，切回后状态不变）；
+     * 2. 头像菜单的悬浮标题显示当前登录人，未登录时不可点击出菜单内容。
+     */
+    protected applySessionUi(user: AuthUser | null): void {
+        const visible = this.visibleMenuCodes(user);
+        for (const entry of SIDE_ENTRIES) {
+            const code = DataforgeContribution.SIDE_ENTRY_MENU_CODES[entry.id];
+            const tab = document.getElementById(`shell-tab-${entry.id}`);
+            tab?.classList.toggle('df-entry-hidden', !!code && visible.indexOf(code) === -1);
+        }
+
+        const handler = this.shell.leftPanelHandler;
+        this.removeTheiaSettingsMenu();
+        handler.removeBottomMenu('dataforge-user-avatar');
+        handler.addBottomMenu({
+            id: 'dataforge-user-avatar',
+            iconClass: codicon('account'),
+            title: user ? `${user.realName || user.username} · ${user.roles[0]?.roleName ?? '未分配角色'}` : '未登录',
+            menuPath: DATAFORGE_USER_MENU,
+            order: -100
+        });
+        trace('session.ui.applied', {
+            user: user ? user.username : null,
+            superAdmin: user ? user.isSuperAdmin : false,
+            visibleMenuCodes: visible
+        });
+    }
+
+    /** 把 Theia 内置视图从左侧活动栏移除（启动后先做一次全量清理） */
+    protected hideBuiltinActivityViews(): void {
+        for (const widget of this.shell.getWidgets('left')) {
+            if (BUILTIN_ACTIVITY_VIEW_IDS.has(widget.id)) {
+                this.hideBuiltinActivityView(widget);
+            }
+        }
+    }
+
+    /** 移除 Theia 底部「设置齿轮」（bottom menu: settings-menu），保留 DataForge 自己的设置入口 */
+    protected removeTheiaSettingsMenu(): void {
+        this.shell.leftPanelHandler.removeBottomMenu('settings-menu');
+    }
+
+    /**
+     * 从左侧 DockPanel 布局中移除内置视图 widget。
+     * 走 Lumino 的布局移除（等价于用户关闭该视图），不修改 DOM 样式；
+     * 若不在左侧面板（理论上不会发生），退回到 widget.close()。
+     */
+    protected hideBuiltinActivityView(widget: Widget): void {
+        if (widget.isDisposed) {
+            return;
+        }
+        const handler = this.shell.leftPanelHandler as unknown as {
+            dockPanel?: { layout?: { removeWidget(widget: Widget): boolean } };
+        };
+        const layout = handler.dockPanel?.layout;
+        if (layout?.removeWidget(widget)) {
+            console.log(`[dataforge] 已从活动栏移除 Theia 内置视图: ${widget.id}`);
+            return;
+        }
+        void widget.close();
     }
 
     /**
@@ -114,6 +293,29 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
      * 发 collapseRequested；用一次手势内的标记区分，刚由这次点击切回开发助手时忽略随之而来的折叠。
      */
     protected chatSwitchedInGesture = false;
+
+    /**
+     * dataforge 的路径桥（window.dataforge.homeDir / tempDir）。
+     * 原桌面版由 Electron 主进程返回；Theia 里改由后端环境变量服务提供真实值，
+     * 避免上层 utils/workspacePath 退回到错误的 /Users/.dataforge 兜底路径。
+     */
+    protected async installTheiaPathBridge(): Promise<void> {
+        try {
+            const homeUri = await this.envVariables.getHomeDirUri();
+            const home = new URI(homeUri).path.toString();
+            const tempValue = await this.envVariables.getValue('TMPDIR');
+            const temp = tempValue?.value || '/tmp';
+            const target = window as unknown as { dataforge?: Record<string, unknown> };
+            target.dataforge = {
+                ...(target.dataforge ?? {}),
+                homeDir: async () => home,
+                tempDir: async () => temp,
+            };
+            console.log(`[dataforge] 路径桥已就绪：homeDir=${home} tempDir=${temp}`);
+        } catch (error) {
+            console.error('[dataforge] 安装路径桥失败（homeDir/tempDir 将不可用）:', error);
+        }
+    }
 
     protected installActivityBarNavigation(): void {
         // 新手势开始（pointerdown 早于 mousedown）时清空上一次手势的标记
@@ -245,15 +447,30 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
             execute: () => this.messages.info('演示环境：当前角色为「数据开发工程师」。')
         });
         commands.registerCommand(DataforgeCommands.USER_LOGOUT, {
-            execute: () => this.messages.warn('演示环境：不执行真实退出登录。')
+            execute: async () => {
+                // 与原 ActivityBar 一致：退出前弹确认框
+                const confirmed = await new ConfirmDialog({
+                    title: '确认退出',
+                    msg: '确定要退出登录吗？',
+                    ok: '退出登录',
+                    cancel: '取消'
+                }).open();
+                if (!confirmed) {
+                    return;
+                }
+                stopOpencode();
+                await setAuthToken(null);
+                notifyAuthChanged();
+                this.applySessionUi(null);
+                await this.dataforge.showProjectList();
+                showLoginOverlay(() => {
+                    void this.onLoggedIn();
+                });
+            }
         });
     }
 
     registerMenus(menus: MenuModelRegistry): void {
-        menus.registerMenuAction(DATAFORGE_USER_MENU, {
-            commandId: DataforgeCommands.USER_PROFILE.id,
-            order: '0'
-        });
         menus.registerMenuAction(DATAFORGE_USER_MENU, {
             commandId: DataforgeCommands.USER_ROLE.id,
             order: '1'

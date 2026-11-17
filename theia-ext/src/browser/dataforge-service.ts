@@ -21,7 +21,15 @@ import { TAB_TRACE_ENABLED, shellSnapshot, trace } from './dataforge-tab-trace';
 /** 旧版本会把模块 screen 直接放进主区 dock；启动时清理这些遗留 widget */
 const LEGACY_MODULE_SCREEN_IDS = [
     'dataforge.widget.knowledge.view',
-    'dataforge.widget.indicators.view'
+    'dataforge.widget.indicators.view',
+    'dataforge.widget.system.view',
+    'dataforge.widget.integration.view',
+    'dataforge.widget.lineage.view',
+    'dataforge.widget.files.view',
+    'dataforge.widget.assets.view',
+    'dataforge.widget.settings.view',
+    'dataforge.widget.schedule.view',
+    'dataforge.widget.data-explore.view'
 ];
 
 const PROJECT_LIST_PAGE_ID = 'dev.project-list';

@@ -10,6 +10,19 @@ import {
 const AUTH_CHECK_TIMEOUT = 10000;
 const CONFIG_STORAGE_KEY = 'dataforge_opencode_config';
 
+/**
+ * 登录态变更事件。
+ *
+ * Theia 里每个 widget 是独立的 React root，各自挂一份 AuthProvider，
+ * Context 无法跨 widget 共享。登录页在应用级覆盖层里完成登录后，
+ * 用这个窗口事件通知所有已挂载的 AuthProvider 重新读取会话。
+ */
+export const AUTH_CHANGED_EVENT = 'dataforge:auth-changed';
+
+export function notifyAuthChanged(): void {
+  window.dispatchEvent(new CustomEvent(AUTH_CHANGED_EVENT));
+}
+
 // M2 修复：JWT 过期检查间隔（每 5 分钟检查一次）
 const TOKEN_EXPIRY_CHECK_INTERVAL = 5 * 60 * 1000;
 // M2 修复：token 即将过期提前量（提前 5 分钟视为过期，触发重新登录）
@@ -127,96 +140,157 @@ interface AuthState {
 
 const AuthContext = createContext<AuthState | null>(null);
 
+/**
+ * 执行登录（不依赖 React Context）。
+ *
+ * 供 AuthContext.login 与应用级登录覆盖层共用，避免登录逻辑写两份。
+ * 返回登录后的用户信息；调用方负责写入各自的 React 状态。
+ */
+export async function loginWithCredentials(
+  username: string,
+  password: string,
+  hostOverride?: string,
+): Promise<AuthUser> {
+  // 登录前同步最新的后端服务地址。
+  // 优先使用登录页当前输入/已保存的 host（hostOverride），
+  // 否则回退到 Store 或 localStorage 中持久化的 backendHost。
+  const backendHost = hostOverride || (await restoreBackendHost());
+  if (backendHost) {
+    setApiHost(backendHost);
+  }
+
+  let loginRes;
+  try {
+    loginRes = await systemUserApi.login({ username, password });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('abort') || msg.includes('timeout')) {
+      throw new Error('无法连接到后端服务，请检查服务是否已启动');
+    }
+    if (msg.includes('HTTP 502') || msg.includes('HTTP 503') || msg.includes('HTTP 504')) {
+      throw new Error('后端服务暂时不可用，请稍后重试');
+    }
+    throw err;
+  }
+  if (loginRes.code !== 200 || !loginRes.data) {
+    throw new Error(loginRes.message || '用户名或密码错误');
+  }
+  await setAuthToken(loginRes.data.token);
+
+  // 登录成功后启动 opencode sidecar（Theia 版为空实现，保留调用语义）。
+  // 传入 username，供主进程注入沙箱将读写边界收紧到本用户实际工作目录。
+  await startOpencodeAfterLogin(backendHost || '', username);
+
+  let infoRes;
+  try {
+    infoRes = await systemUserApi.getCurrentUser();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
+      throw new Error('登录成功但无法获取用户信息，请检查网络连接');
+    }
+    throw err;
+  }
+  if (infoRes.code === 200 && infoRes.data) {
+    return toAuthUser(infoRes.data);
+  }
+  throw new Error(infoRes.message || '获取用户信息失败');
+}
+
+/**
+ * 读取当前会话用户（不依赖 React Context）。
+ *
+ * Theia 的 shell 层（活动栏菜单权限、用户菜单标题）不是 React 组件，
+ * 但需要和业务模块共享同一份登录态；这里复用 AuthProvider 相同的校验逻辑，
+ * 保证「会话是否有效」只有一份判定标准。
+ */
+export async function readSessionUser(): Promise<AuthUser | null> {
+  const token = await getAuthToken();
+  if (!token) {
+    return null;
+  }
+  if (isTokenExpired(token)) {
+    await setAuthToken(null);
+    return null;
+  }
+  try {
+    const res = await Promise.race([
+      systemUserApi.getCurrentUser(),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('Auth check timeout')), AUTH_CHECK_TIMEOUT)
+      ),
+    ]);
+    if (res.code === 200 && res.data) {
+      return toAuthUser(res.data);
+    }
+    await setAuthToken(null);
+    return null;
+  } catch {
+    // 与原 loadSession 一致：网络异常时保留 token，但当前视为未登录
+    return null;
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    const restoreSession = async () => {
-      // 恢复后端服务地址（Store 优先，localStorage 兜底）
-      const backendHost = await restoreBackendHost();
-      if (backendHost) {
-        setApiHost(backendHost);
-      }
-
-      const token = await getAuthToken();
-      if (!token) {
-        setLoading(false);
-        return;
-      }
-      // M2 修复：客户端 JWT 过期检查，过期则自动清除 token
-      if (isTokenExpired(token)) {
-        await setAuthToken(null);
-        setLoading(false);
-        return;
-      }
-      try {
-        const res = await Promise.race([
-          systemUserApi.getCurrentUser(),
-          new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Auth check timeout')), AUTH_CHECK_TIMEOUT)
-          ),
-        ]);
-        if (res.code === 200 && res.data) {
-          setUser(toAuthUser(res.data));
-        } else {
-          await setAuthToken(null);
-        }
-      } catch {
-        await setAuthToken(null);
-      } finally {
-        setLoading(false);
-      }
-    };
-    restoreSession();
-  }, []);
-
-  const login = useCallback(async (username: string, password: string, hostOverride?: string) => {
-    // 登录前同步最新的后端服务地址。
-    // 优先使用登录页当前输入/已保存的 host（hostOverride），
-    // 否则回退到 Store 或 localStorage 中持久化的 backendHost。
-    const backendHost = hostOverride || (await restoreBackendHost());
+  /** 读取当前会话。silent=true 用于登录/登出事件触发的刷新，不显示全局 loading */
+  const loadSession = useCallback(async (silent: boolean) => {
+    // 恢复后端服务地址（Store 优先，localStorage 兜底）
+    const backendHost = await restoreBackendHost();
     if (backendHost) {
       setApiHost(backendHost);
     }
 
-    let loginRes;
+    const token = await getAuthToken();
+    if (!token) {
+      setUser(null);
+      if (!silent) setLoading(false);
+      return;
+    }
+    // M2 修复：客户端 JWT 过期检查，过期则自动清除 token
+    if (isTokenExpired(token)) {
+      await setAuthToken(null);
+      setUser(null);
+      if (!silent) setLoading(false);
+      return;
+    }
     try {
-      loginRes = await systemUserApi.login({ username, password });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('Failed to fetch') || msg.includes('NetworkError') || msg.includes('abort') || msg.includes('timeout')) {
-        throw new Error('无法连接到后端服务，请检查服务是否已启动');
+      const res = await Promise.race([
+        systemUserApi.getCurrentUser(),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Auth check timeout')), AUTH_CHECK_TIMEOUT)
+        ),
+      ]);
+      if (res.code === 200 && res.data) {
+        setUser(toAuthUser(res.data));
+      } else {
+        await setAuthToken(null);
+        setUser(null);
       }
-      if (msg.includes('HTTP 502') || msg.includes('HTTP 503') || msg.includes('HTTP 504')) {
-        throw new Error('后端服务暂时不可用，请稍后重试');
-      }
-      throw err;
+    } catch {
+      // 网络异常时保留 token，但当前视图无用户；后续请求仍会再次校验
+      setUser(null);
+    } finally {
+      if (!silent) setLoading(false);
     }
-    if (loginRes.code !== 200 || !loginRes.data) {
-      throw new Error(loginRes.message || '用户名或密码错误');
-    }
-    await setAuthToken(loginRes.data.token);
+  }, []);
 
-    // 登录成功后启动 opencode sidecar（内部先同步工作区配置与 backendHost，再拉起进程）。
-    // 传入 username，供主进程注入沙箱将读写边界收紧到本用户实际工作目录。
-    await startOpencodeAfterLogin(backendHost || '', username);
+  useEffect(() => {
+    void loadSession(false);
+  }, [loadSession]);
 
-    let infoRes;
-    try {
-      infoRes = await systemUserApi.getCurrentUser();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
-        throw new Error('登录成功但无法获取用户信息，请检查网络连接');
-      }
-      throw err;
-    }
-    if (infoRes.code === 200 && infoRes.data) {
-      setUser(toAuthUser(infoRes.data));
-    } else {
-      throw new Error(infoRes.message || '获取用户信息失败');
-    }
+  // 登录覆盖层 / 退出登录广播后，各 widget 的 Provider 重新读取会话
+  useEffect(() => {
+    const handler = (): void => { void loadSession(true); };
+    window.addEventListener(AUTH_CHANGED_EVENT, handler);
+    return () => window.removeEventListener(AUTH_CHANGED_EVENT, handler);
+  }, [loadSession]);
+
+  const login = useCallback(async (username: string, password: string, hostOverride?: string) => {
+    const nextUser = await loginWithCredentials(username, password, hostOverride);
+    setUser(nextUser);
   }, []);
 
   const logout = useCallback(() => {
@@ -224,6 +298,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     stopOpencode();
     setAuthToken(null);
     setUser(null);
+    notifyAuthChanged();
   }, []);
 
   // M2 修复：定期检查 token 过期，过期自动登出
