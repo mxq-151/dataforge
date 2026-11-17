@@ -28,6 +28,7 @@ import {
   uniqueDest
 } from './dataforge/explorer/file-operations';
 import { createFileOpsAdapter } from './dataforge/explorer/file-service-adapter';
+import { isHiddenEntry } from './dataforge/explorer/tree-visibility';
 import { createPackage as createPackageOp, SourceLanguage } from './dataforge/explorer/package-creation';
 import { CompileActionsService } from './dataforge/compile/compile-actions-service';
 import { ProjectInfo } from './dataforge/types/project';
@@ -148,11 +149,12 @@ export class FileBrowserWidget extends ReactWidget {
     void this.scheduleService.open(node.type === 'folder' ? 'folder' : 'file', node.path);
   };
 
-  /** 通过 Theia FileService 读取真实目录 */
+  /** 通过 Theia FileService 读取真实目录（屏蔽 .metals / .bloop 等运行期产物目录） */
   protected readDir = async (path: string): Promise<FsNode[]> => {
     const stat = await this.fileService.resolve(URI.fromFilePath(path));
     const children = stat.children ?? [];
     return children
+      .filter(child => !isHiddenEntry(child.name, child.isDirectory))
       .map(
         child =>
           ({
