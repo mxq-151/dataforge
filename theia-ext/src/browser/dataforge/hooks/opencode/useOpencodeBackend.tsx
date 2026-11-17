@@ -6,8 +6,8 @@
  * 1. 检测服务是否就绪（健康检查轮询）
  * 2. 为客户端连接提供工厂方法（createClient）
  *
- * 配置变更由 useOpencodeConfig 写入 Store，下次应用启动时由
- * auto_start_opencode 自动加载并启动服务。
+ * 配置变更由 config.ts 写入 `dataforge_opencode_config`，服务进程由 Theia 后端
+ * （127.0.0.1:4097 控制接口，见 services/opencodeLifecycle）按登录态启动/重启。
  */
 
 import React, { useState, useCallback, useMemo, createContext, useContext, type ReactNode } from 'react';

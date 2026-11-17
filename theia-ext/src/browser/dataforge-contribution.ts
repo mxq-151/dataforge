@@ -10,6 +10,7 @@ import { MessageService } from '@theia/core/lib/common/message-service';
 import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { DataforgeService } from './dataforge-service';
 import { detectApiHost, setAuthToken } from './dataforge/session';
+import { migrateLegacyStorage } from './dataforge/config';
 import { readSessionUser, notifyAuthChanged, AuthUser } from './dataforge/contexts/AuthContext';
 import { stopOpencode } from './dataforge/services/opencodeLifecycle';
 import { installTheiaFsBridge } from './dataforge/bridge/theia-fs-bridge';
@@ -93,6 +94,10 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
   protected readonly envVariables: EnvVariablesServer;
 
   async onStart(): Promise<void> {
+    // 存储收口（一次、无条件、不依赖登录页挂载）：
+    // 1) 旧后端地址/血缘地址搬进单一真源并删除旧键；2) 清除旧版「记住密码」写入的明文密码。
+    // 必须在 detectApiHost() 之前跑，否则探测会按旧键缺失直接落到默认端口。
+    migrateLegacyStorage();
     await this.shell.initialized;
     // 给 dataforge 模块的 fs 桥接真实磁盘（替代 localStorage 版 Web FS）
     installTheiaFsBridge(this.fileService);

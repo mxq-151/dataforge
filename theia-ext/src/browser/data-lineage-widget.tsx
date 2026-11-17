@@ -7,7 +7,7 @@ import { trace } from './dataforge-tab-trace';
 // 原样使用 dataforge 的模块入口组件
 import DataLineagePanel from './dataforge/views/data-lineage/DataLineagePanel';
 import { DataforgeModuleHost } from './dataforge-module-host';
-import { CONFIG_CHANGED_EVENT, readConfig } from './dataforge/config';
+import { CONFIG_CHANGED_EVENT, readAgentSettings } from './dataforge/config';
 import { LINEAGE_JUMP_EVENT, takePendingLineageJump } from './dataforge/lineage-jump';
 
 /** 数据血缘模块在 Theia 中的宿主：Marquez 地址来自 dataforge 配置（设置模块维护）。 */
@@ -43,7 +43,7 @@ export class DataLineageWidget extends ReactWidget {
   }
 
   protected render(): React.ReactNode {
-    const config = readConfig();
+    const config = readAgentSettings();
     return (
       <DataforgeModuleHost>
         <DataLineagePanel marquezApiUrl={config.marquezApiUrl} jumpTarget={takePendingLineageJump()} />

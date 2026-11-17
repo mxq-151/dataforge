@@ -1,5 +1,5 @@
 /**
- * 会话配置（Theia 版）。
+ * 会话配置（Theia 版）：后端地址与鉴权凭据。
  *
  * 与 dataforge 的 src/session.ts 保持同样的导出签名（getApiHost / setApiHost / getAuthToken / setAuthToken）。
  * 两处差异：
@@ -7,6 +7,9 @@
  *    这里改用 localStorage（Electron 与浏览器都可用且可持久化）。
  * 2. 后端地址不再写死 8082：启动时探测 8082 / 8083（两者都是 dataforge-server 可能监听的端口），
  *    取第一个可用的写入 localStorage；都不可用时保留默认值，并记录探测证据供界面提示。
+ *
+ * `dataforge_api_host` 是后端地址的唯一真源：任何模块要读/写后端地址都必须走本模块，
+ * 不要另存一份（历史上的 `dataforge_opencode_config.backendHost` 已由 config.ts 的启动迁移删除）。
  */
 
 const API_HOST_DEFAULT = 'http://localhost:8082';
@@ -55,6 +58,14 @@ function persistHost(host: string): void {
 }
 
 let apiHost = readStoredHost() || API_HOST_DEFAULT;
+
+/**
+ * 已持久化的后端地址（没存过则返回 null）。
+ *
+ * 与 getApiHost() 的区别：后者总会给一个默认值，无法区分「用户配过」和「用默认」。
+ * 一次性迁移据此判断旧值该不该被采纳（已显式配置过的地址优先，不被旧配置覆盖）。
+ */
+export const getStoredApiHost = (): string | null => readStoredHost();
 
 /** 设置后端地址。非 localhost 地址必须是 HTTPS，否则凭证明文传输 */
 export const setApiHost = (host: string): void => {

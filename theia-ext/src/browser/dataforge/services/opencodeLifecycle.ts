@@ -6,15 +6,14 @@
  * 由后端完成 OPENCODE_CONFIG_CONTENT 注入与进程管理。
  *
  * 配置来源：设置页写入的 localStorage `dataforge_opencode_config`（应用内已有 LLM 配置），
- * 再补齐登录态（authToken / backendHost / username）。缺少必要字段或启动失败时，
- * 如实抛出后端返回的错误，不静默回退到任何模拟实现。
+ * 后端地址取自 session.ts 的单一真源，再补齐登录态（authToken / backendHost / username）。
+ * 这些只作为启动参数下发，不落库到配置里——避免和 `dataforge_api_host` 形成第二个真源。
+ * 缺少必要字段或启动失败时，如实抛出后端返回的错误，不静默回退到任何模拟实现。
  */
 import { getApiHost, getAuthToken } from '../api';
 import { type OpenCodeConfig } from '../types/opencode-backend';
-import { readAgentSettings, writeAgentSettings } from '../config';
+import { readAgentSettings } from '../config';
 import { controlFetch } from './control-client';
-
-export const OPENCODE_CONFIG_STORE = 'opencode-config.json';
 
 /** 后端控制接口（Theia 后端扩展监听在 127.0.0.1:4097） */
 const AGENT_CONTROL_URL = 'http://127.0.0.1:4097';
@@ -73,15 +72,9 @@ interface StartPayload extends Partial<OpenCodeConfig> {
 async function buildStartPayload(username?: string): Promise<StartPayload> {
   const config = readAgentConfig();
   const token = await getAuthToken();
-  let backendHost = '';
-  try {
-    backendHost = getApiHost();
-  } catch {
-    backendHost = config.backendHost;
-  }
   return {
     ...config,
-    backendHost: backendHost || config.backendHost,
+    backendHost: getApiHost(),
     authToken: token ?? undefined,
     username
   };
@@ -140,23 +133,13 @@ export async function ensureOpencodeStarted(force = false, username?: string): P
   }
 }
 
-/** 登录后启动（原实现语义：先停后启，确保新配置生效；失败不阻断登录，但错误对外可见） */
-export async function syncWorkspaceConfig(backendHost: string, username?: string): Promise<void> {
-  if (!backendHost && !username) {
-    return;
-  }
-  try {
-    const config = readAgentConfig();
-    writeAgentSettings({
-      backendHost: backendHost || config.backendHost
-    });
-  } catch (error) {
-    console.warn('[agent] 同步工作区配置失败:', error);
-  }
-}
-
-export async function startOpencodeAfterLogin(backendHost: string, username?: string): Promise<void> {
-  await syncWorkspaceConfig(backendHost, username);
+/**
+ * 登录后启动（原实现语义：先停后启，确保新配置生效；失败不阻断登录，但错误对外可见）。
+ *
+ * 不再把后端地址写进 `dataforge_opencode_config`：登录页/探测已经把它写进
+ * session.ts 的 `dataforge_api_host`（唯一真源），启动参数在 buildStartPayload 里现取。
+ */
+export async function startOpencodeAfterLogin(username?: string): Promise<void> {
   try {
     await ensureOpencodeStarted(true, username);
   } catch (error) {

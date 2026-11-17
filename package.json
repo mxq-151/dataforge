@@ -9,12 +9,26 @@
     "electron-app"
   ],
   "scripts": {
-    "build": "PATH=\"$HOME/.local/node22/bin:$PATH\" npm run build --prefix theia-ext && PATH=\"$HOME/.local/node22/bin:$PATH\" npm run build --prefix electron-app",
+    "build": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix electron-app",
     "start": "bash scripts/start-electron.sh",
-    "build:web": "PATH=\"$HOME/.local/node22/bin:$PATH\" npm run build --prefix theia-ext && PATH=\"$HOME/.local/node22/bin:$PATH\" npm run build --prefix browser-app",
-    "start:web": "bash scripts/start.sh"
+    "build:web": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix browser-app",
+    "start:web": "bash scripts/start.sh",
+    "lint": "eslint \"theia-ext/src/**/*.{ts,tsx}\"",
+    "lint:fix": "eslint \"theia-ext/src/**/*.{ts,tsx}\" --fix",
+    "format": "prettier --write \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
+    "format:check": "prettier --check \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
+    "test": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm test --prefix theia-ext",
+    "ci": "npm run lint && npm run build && npm run build --prefix browser-app && npm test"
   },
   "dependencies": {
     "monaco-editor": "0.54.0"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^5.2.0",
+    "prettier": "^3.10.1",
+    "pyright": "^1.1.414",
+    "typescript-eslint": "^8.73.0",
+    "vscode-languageclient": "^8.1.0"
   }
 }

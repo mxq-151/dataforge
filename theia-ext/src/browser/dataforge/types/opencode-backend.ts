@@ -112,8 +112,6 @@ export function isResponsesApiSupported(providerID: string, modelID: string): bo
 }
 
 export interface OpenCodeConfig {
-  /** 后端服务地址（业务 API） */
-  backendHost: string;
   /** 模型名称 */
   model: string;
   /** API 提供商 */
@@ -143,7 +141,7 @@ export interface OpenCodeConfig {
   dolphinSchedulerApiUrl: string;
   /** DolphinScheduler Token */
   dolphinSchedulerToken: string;
-  /** Marquez API 地址 */
+  /** Marquez API 地址（数据血缘的唯一来源；旧版 dataforge_config 键已废弃） */
   marquezApiUrl: string;
   /** OpenLineage Transport URL */
   openlineageTransportUrl: string;
@@ -259,7 +257,6 @@ export interface FileChange {
 // ─── 默认配置 ────────────────────────────────────────────────────
 
 export const DEFAULT_CONFIG: OpenCodeConfig = {
-  backendHost: '',
   model: '',
   modelProvider: 'deepseek',
   apiKey: '',

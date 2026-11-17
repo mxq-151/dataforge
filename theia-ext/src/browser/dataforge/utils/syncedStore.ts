@@ -1,17 +1,17 @@
 import { Store } from '../bridge/store';
 
 /**
- * 同步读写的持久化外观，基于 bridge/store（主进程 userData/df-stores/*.json）。
+ * 同步读写的持久化外观，基于 bridge/store（`localStorage` 的 `dataforge_store:<file>` 键）。
  *
- * 用途：替代 localStorage 存放**敏感或较大**的本地数据（如登录凭据、查询历史）。
- * localStorage 可被页面脚本直接读取，明文凭据落在这里存在 XSS 窃取风险——项目对
- * token 与 API Key 已采取「只写 Store」的立场（见 api/index.ts、useOpencodeConfig.ts），
- * 登录凭据却仍留在 localStorage，故引入本类统一收口。
+ * 用途：把一批同源数据（如执行历史）按文件聚到一把键下，一次预热进内存、同步读写，
+ * 写操作自动异步落盘（fire-and-forget），调用方无需逐个改成 await。
  *
- * 机制：init() 时把该文件的全部数据预热进内存；此后 get/set/delete 均同步操作内存，
- * 写操作自动异步落盘（fire-and-forget）。这样既拿到磁盘持久化的安全性，又保持
- * localStorage 式的同步调用体验，调用方无需逐个改成 await。
+ * **安全边界（别被名字误导）**：Theia 渲染进程没有 Electron 主进程的 store 桥，
+ * 这里的 `Store` 就是 localStorage 的封装——不加密、不做进程隔离。所以放在这里的
+ * 登录凭据、API Key 依然是**明文 localStorage**，任何页面脚本都能读到；
+ * 需要真正隔离时必须另走后端或系统钥匙串，不要指望本类提供安全性。
  *
+ * 机制：init() 时把该文件的全部数据预热进内存；此后 get/set/delete 均同步操作内存。
  * 注意：init() 完成前 get 一律返回 undefined，调用方应等 ready 后再读。
  */
 export class SyncedStore {

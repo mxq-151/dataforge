@@ -2,7 +2,6 @@ import React, { createContext, useContext, useState, useCallback, useEffect, use
 import { systemUserApi, CurrentUserInfo, SysRoleVO, ProjectPermissionInfo } from '../api/systemUser';
 import { getAuthToken, setAuthToken, setApiHost } from '../api/index';
 import { FIRST_LEVEL_MENU_CODES } from '../types';
-import { readStoredBackendHost } from '../config';
 import { isSuperAdminRole } from '../utils/roleAccess';
 import { startOpencodeAfterLogin, stopOpencode } from '../services/opencodeLifecycle';
 
@@ -49,13 +48,6 @@ function isTokenExpired(token: string): boolean {
   const nowMs = Date.now();
   const expMs = exp * 1000;
   return nowMs >= expMs - TOKEN_EXPIRY_MARGIN;
-}
-
-/** 读取上次使用的 backendHost（配置 store 统一解析） */
-async function restoreBackendHost(): Promise<string | null> {
-  // 原实现先读 Electron secure-store 里的 backendHost；Theia 渲染进程没有 bridge，
-  // 后端地址改由 session.ts 的端口探测 + localStorage 管理，这里只保留配置 store 兜底。
-  return readStoredBackendHost() ?? null;
 }
 
 // 安全说明：超级管理员身份仅由后端返回的角色信息决定，不以用户名作为判定依据。
@@ -131,11 +123,10 @@ const AuthContext = createContext<AuthState | null>(null);
  */
 export async function loginWithCredentials(username: string, password: string, hostOverride?: string): Promise<AuthUser> {
   // 登录前同步最新的后端服务地址。
-  // 优先使用登录页当前输入/已保存的 host（hostOverride），
-  // 否则回退到 Store 或 localStorage 中持久化的 backendHost。
-  const backendHost = hostOverride || (await restoreBackendHost());
-  if (backendHost) {
-    setApiHost(backendHost);
+  // 只用登录页当前输入/选择的 host（hostOverride）；未传时沿用 session 里已有的地址
+  // （它是唯一真源，启动探测与上次登录写入的就是它，无需再从别处回填）。
+  if (hostOverride) {
+    setApiHost(hostOverride);
   }
 
   let loginRes;
@@ -156,9 +147,9 @@ export async function loginWithCredentials(username: string, password: string, h
   }
   await setAuthToken(loginRes.data.token);
 
-  // 登录成功后启动 opencode sidecar（Theia 版为空实现，保留调用语义）。
+  // 登录成功后启动 opencode sidecar。
   // 传入 username，供主进程注入沙箱将读写边界收紧到本用户实际工作目录。
-  await startOpencodeAfterLogin(backendHost || '', username);
+  await startOpencodeAfterLogin(username);
 
   let infoRes;
   try {
@@ -214,12 +205,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   /** 读取当前会话。silent=true 用于登录/登出事件触发的刷新，不显示全局 loading */
   const loadSession = useCallback(async (silent: boolean) => {
-    // 恢复后端服务地址（Store 优先，localStorage 兜底）
-    const backendHost = await restoreBackendHost();
-    if (backendHost) {
-      setApiHost(backendHost);
-    }
-
+    // 不再在这里回填后端地址：session.ts 的启动探测已经把它定好，
+    // 从这里再写一次会让「登录页改了地址但没登录成功」的选择被旧配置覆盖。
     const token = await getAuthToken();
     if (!token) {
       setUser(null);

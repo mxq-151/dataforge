@@ -1,0 +1,10 @@
+node_modules
+lib
+.test-dist
+src-gen
+plugins
+screenshots
+package-lock.json
+yarn.lock
+*.md
+*.css

@@ -10,12 +10,12 @@ import './LoginPage.css';
  * 账号密码、记住用户名、后端服务地址切换/编辑、已登录主机与账号记忆。
  * 只持久化「主机 + 用户名」，不落盘密码：渲染进程没有 safeStorage 通道，
  * localStorage 是明文，存密码等同于明文凭据。
+ * 历史版本遗留的明文密码键不在这里处理——由应用启动时的 migrateLegacyStorage()
+ * 无条件清理一次（见 config.ts），已保持登录态、不经过登录页的用户也能清掉。
  */
 
 const REMEMBERED_ACCOUNTS_KEY = 'dataforge-remembered-accounts';
 const REMEMBERED_HOSTS_KEY = 'dataforge-remembered-hosts';
-/** 旧版本存过明文密码，读取时清掉 */
-const LEGACY_REMEMBERED_CREDENTIALS_KEY = 'dataforge-remembered-credentials';
 
 interface SavedAccount {
   host: string;
@@ -46,8 +46,6 @@ function persistRememberedHosts(list: string[]): void {
 
 function loadSavedAccounts(fallbackHost: string): SavedAccount[] {
   try {
-    // 清理历史版本写入的明文密码
-    localStorage.removeItem(LEGACY_REMEMBERED_CREDENTIALS_KEY);
     const parsed = JSON.parse(localStorage.getItem(REMEMBERED_ACCOUNTS_KEY) || '[]');
     if (!Array.isArray(parsed)) return [];
     return (parsed as Partial<SavedAccount>[])

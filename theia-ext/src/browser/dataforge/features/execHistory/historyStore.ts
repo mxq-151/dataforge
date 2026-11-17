@@ -6,7 +6,8 @@ import { getSyncedStore } from '../../utils/syncedStore';
  * 原先 DataExploreEditor 与 useProgramRunner 各自实现了一套几乎相同的
  * localStorage 读写（同样的 load/save 模式、同样的 scoped key、同样的 Date 反序列化），
  * 且历史条数上限 2000 意味着单条体积大时容易逼近 localStorage 的 5MB 配额。
- * 统一收口到 SyncedStore（主进程磁盘文件），两处共用同一套读写与迁移逻辑。
+ * 统一收口到 SyncedStore（Theia 版落到 localStorage 的 `dataforge_store:` 键，见 bridge/store），
+ * 两处共用同一套读写与迁移逻辑。
  */
 
 const HISTORY_STORE_FILE = 'execution-history.json';

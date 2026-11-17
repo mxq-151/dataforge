@@ -18,6 +18,15 @@ if [ "$NODE_MAJOR" != "22" ]; then
   echo "警告: 当前 node 为 $(node -v 2>/dev/null || echo 未安装)，建议使用 Node 22（$NODE22_BIN）。"
 fi
 
+# 1.5 语言服务运行时：JDT.LS/m2e 与本机 Maven 统一使用 JDK 17；
+#     pyright 的 langserver 路径显式下发，避免打包后的扩展依赖相对路径猜测。
+DATAFORGE_JDK17="${DATAFORGE_JDK17_HOME:-$(/usr/libexec/java_home -v 17 2>/dev/null || true)}"
+if [ -n "$DATAFORGE_JDK17" ] && [ -x "$DATAFORGE_JDK17/bin/java" ]; then
+  export JAVA_HOME="$DATAFORGE_JDK17"
+fi
+export DATAFORGE_REPO_ROOT="$ROOT"
+export DATAFORGE_PYRIGHT_SERVER="$ROOT/node_modules/pyright/langserver.index.js"
+
 # 2. Electron 二进制缺失时走镜像下载，避免 GitHub 直连超时
 export ELECTRON_MIRROR="${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/}"
 # 避免宿主 IDE 注入的 Electron 环境变量干扰独立桌面窗口
@@ -37,12 +46,33 @@ if [ ! -f "$ROOT/electron-app/lib/backend/electron-main.js" ]; then
 fi
 
 # 3.5 语言扩展（Java/Scala 语法高亮与 LSP）缺失时自动下载
-if [ ! -d "$ROOT/electron-app/plugins" ] || ! ls "$ROOT/electron-app/plugins"/*.vsix >/dev/null 2>&1; then
+if [ ! -d "$ROOT/electron-app/plugins/vscode-java" ] || [ ! -d "$ROOT/electron-app/plugins/vscode-scala-syntax" ]; then
   echo "下载语言插件（redhat.java / scala-lang.scala）..."
   (cd "$ROOT/electron-app" && npm run download:plugins) || {
     echo "错误: 语言插件下载失败，请检查网络（Open VSX）。"
     exit 1
   }
+fi
+
+# 3.6 一次性迁移 JDT.LS 工作区：新结构下根 pom 不再是 Maven 工程，
+#     旧的 test_project/test_project2 工程会占据 spark-app/flink-app 目录，
+#     导致 includeNested=false 的 Maven 导入器永远看不到两个 app 的 pom。
+#     这里只清理派生缓存（.metadata/jdt_ws），不动任何用户代码。
+DATAFORGE_HOME="${HOME}/.dataforge"
+MIGRATION_MARKER="$DATAFORGE_HOME/.lsp-migration/java-import-v1"
+if [ ! -f "$MIGRATION_MARKER" ]; then
+  WORKSPACE_URI="file://${DATAFORGE_HOME}"
+  if command -v md5 >/dev/null 2>&1; then
+    WORKSPACE_HASH="$(printf '%s' "$WORKSPACE_URI" | md5 -q)"
+  else
+    WORKSPACE_HASH="$(printf '%s' "$WORKSPACE_URI" | md5sum | cut -d' ' -f1)"
+  fi
+  if [ -n "$WORKSPACE_HASH" ] && [ -d "$HOME/.theia/workspace-storage/$WORKSPACE_HASH/redhat.java" ]; then
+    echo "迁移 JDT.LS 工作区缓存（${WORKSPACE_HASH}）..."
+    rm -rf "$HOME/.theia/workspace-storage/$WORKSPACE_HASH/redhat.java"
+  fi
+  mkdir -p "$(dirname "$MIGRATION_MARKER")"
+  : > "$MIGRATION_MARKER"
 fi
 
 # 4. 启动桌面窗口

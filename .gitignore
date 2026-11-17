@@ -6,6 +6,8 @@ node_modules/
 # theia-ext TypeScript 编译输出
 /theia-ext/lib/
 *.tsbuildinfo
+# theia-ext 单测的 esbuild 临时产物
+/theia-ext/.test-dist/
 # Theia 应用构建输出（theia build 生成，可重建）
 /browser-app/lib/
 /electron-app/lib/
@@ -22,6 +24,11 @@ node_modules/
 screenshots/
 /browser-app/plugins/
 /electron-app/plugins/
+
+# ===== 语言服务派生目录（Metals / Bloop / BSP）=====
+**/.bloop/
+**/.metals/
+**/.bsp/
 
 # ===== 日志与缓存 =====
 *.log

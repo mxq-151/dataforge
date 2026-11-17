@@ -8,7 +8,7 @@ import ScheduleManagementPanel from './dataforge/views/schedule-management/Sched
 import { DataforgeModuleHost } from './dataforge-module-host';
 import { DolphinSchedulerProvider } from './dataforge/contexts/DolphinSchedulerContext';
 import { type OpenCodeConfig } from './dataforge/types/opencode-backend';
-import { readAgentSettings } from './dataforge/config';
+import { CONFIG_CHANGED_EVENT, readAgentSettings } from './dataforge/config';
 import { readSessionUser } from './dataforge/contexts/AuthContext';
 
 /** 读取设置页保存的配置（统一走 dataforge/config 的配置 store）。 */
@@ -38,11 +38,18 @@ export class ScheduleModuleWidget extends ReactWidget {
   @postConstruct()
   protected init(): void {
     this.update();
+    // 设置页保存配置后立即重渲染：调度模块的 API 地址 / Token 来自配置，
+    // 不订阅的话要关掉页签重开才生效（DolphinSchedulerProvider 与面板都只读 render 时那一份）。
+    window.addEventListener(CONFIG_CHANGED_EVENT, this.onConfigChanged);
     void readSessionUser().then(user => {
       this.username = user?.username;
       this.update();
     });
   }
+
+  protected onConfigChanged = (): void => {
+    this.update();
+  };
 
   protected onAfterAttach(msg: Message): void {
     super.onAfterAttach(msg);
@@ -52,6 +59,11 @@ export class ScheduleModuleWidget extends ReactWidget {
   protected onBeforeDetach(msg: Message): void {
     trace('widget.detach', { widgetId: this.id });
     super.onBeforeDetach(msg);
+  }
+
+  override dispose(): void {
+    window.removeEventListener(CONFIG_CHANGED_EVENT, this.onConfigChanged);
+    super.dispose();
   }
 
   protected render(): React.ReactNode {
