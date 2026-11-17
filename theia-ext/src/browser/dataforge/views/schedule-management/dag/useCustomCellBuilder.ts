@@ -7,8 +7,13 @@ import { X6_NODE_NAME, X6_EDGE_NAME } from './dag-config';
 import { Priority } from '../../../types/dolphinscheduler';
 import type { DSWorkflowTaskNode, DSWorkflowEdge, DSTaskType } from '../../../types/dolphinscheduler';
 
-/** 静态资源基础路径：Theia 版没有 Vite 的 import.meta.env.BASE_URL，资源由根路径提供 */
-const ASSET_BASE_URL = '/';
+/**
+ * 静态资源基础路径：Theia 版没有 Vite 的 import.meta.env.BASE_URL。
+ * 必须用相对路径：Electron 端通过 file:// 加载 index.html，绝对路径 `/images/...`
+ * 会解析成 file:///images/...（磁盘根目录）导致图标 404；相对路径在 file:// 与
+ * http://（browser-app）下都会按 lib/frontend 目录解析。
+ */
+const ASSET_BASE_URL = './';
 
 /** 任务类型 → 图标文件名（不含扩展名）。FLINK_STREAM 与 SUB_PROCESS 有特殊映射。 */
 export function getTaskTypeIconName(taskType: DSTaskType): string {

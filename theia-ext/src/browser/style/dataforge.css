@@ -1835,6 +1835,14 @@ body.df-macos-titlebar #df-titlebar {
   height: 100% !important;
 }
 
+/* 侧栏外框被上面这条规则拉满（100%）后，Lumino 仍按旧的内联高度摆放
+   DockPanel 子 widget：ChatWidget 会比侧栏矮 35px，导致对话输入框悬空。
+   与主区规则一致，强制侧栏内的 DockPanel widget 填满外框。 */
+#theia-left-side-panel .lm-DockPanel-widget {
+  top: 0 !important;
+  height: 100% !important;
+}
+
 .lm-TabBar.theia-app-main {
   display: none !important;
 }

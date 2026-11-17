@@ -8,8 +8,8 @@ import { TASK_CATEGORIES, TASK_TYPE_LABELS } from '../../../types/dolphinschedul
 import type { DSTaskType } from '../../../types/dolphinscheduler';
 import { getTaskTypeIconName } from './useCustomCellBuilder';
 
-/** 静态资源基础路径：Theia 版没有 Vite 的 import.meta.env.BASE_URL，资源由根路径提供 */
-const ASSET_BASE_URL = '/';
+/** 静态资源基础路径：必须用相对路径，Electron 端 file:// 下绝对路径会指向磁盘根目录 */
+const ASSET_BASE_URL = './';
 
 interface DagSidebarProps {
   readonly?: boolean;

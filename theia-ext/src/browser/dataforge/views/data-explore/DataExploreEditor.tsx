@@ -845,10 +845,13 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       />
 
       <div className="de-editor__editor-area" ref={editorAreaRef}>
+        {/* 必须用 Monaco 内置主题 ID：Default Dark Modern 是 VS Code 主题，
+            独立 Monaco（@monaco-editor/react）未注册，会回退到浅色 vs，
+            导致深色背景上出现黑字/浅色选区。 */}
         <Editor
           height="100%"
           language="sql"
-          theme="Default Dark Modern"
+          theme="vs-dark"
           value={activeDir ? (sqlContents[activeDir] ?? DEFAULT_SQL) : DEFAULT_SQL}
           onChange={(val) => {
             if (activeDir) {

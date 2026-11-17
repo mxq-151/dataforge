@@ -265,11 +265,6 @@ const ChatInput: React.FC<ChatInputProps> = ({ busy, onSend, onInterrupt, fileTr
             </>
           )}
         </select>
-        {agentKitTask && (
-          <span className="ai-panel__agentkit-badge" title={`AgentKit 工作流：${agentKitTask.agent} / ${agentKitTask.command}`}>
-            {agentKitTask.agent} · /{agentKitTask.command}
-          </span>
-        )}
         {busy ? (
           <button
             className="ai-panel__btn ai-panel__btn--stop"
@@ -289,9 +284,9 @@ const ChatInput: React.FC<ChatInputProps> = ({ busy, onSend, onInterrupt, fileTr
           </button>
         )}
       </div>
-      {agentKitTask && (
-        <div className={`ai-panel__agentkit-hint${localError ? ' ai-panel__agentkit-hint--error' : ''}`}>
-          {localError ?? `当前任务：${agentKitTask.label} · 将调用 ${agentKitTask.agent}（/${agentKitTask.command}）`}
+      {agentKitTask && localError && (
+        <div className="ai-panel__agentkit-hint ai-panel__agentkit-hint--error">
+          {localError}
         </div>
       )}
     </div>
