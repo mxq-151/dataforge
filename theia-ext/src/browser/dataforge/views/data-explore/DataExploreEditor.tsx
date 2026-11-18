@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import Editor, { useMonaco } from '@monaco-editor/react';
-import { Play, ChevronDown, Square } from 'lucide-react';
+import { ClipboardCopy, ClipboardPaste, ClipboardX, Play, ChevronDown, Square } from 'lucide-react';
 import ExecutionResultTabs from '../../features/execHistory';
 import type { ResultItem, HistoryItem, TabKey } from '../../features/execHistory';
 import TabBar from '../../components/editor/TabBar';
@@ -699,11 +699,8 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       const editorArea = editorAreaRef.current;
       if (!editorArea || !editorArea.contains(target)) return;
 
-      const sel = editorRef.current?.getSelection();
-      const hasSelection = sel && !sel.isEmpty();
-      // 仅当有选中文本时才弹自定义菜单（选中执行）；否则不拦截默认右键菜单
-      if (!hasSelection) return;
-
+      // 自定义菜单包含 剪切/复制/粘贴（Electron 下没有原生右键菜单可依赖），
+      // 所以无论是否有选区都拦截并弹出
       e.preventDefault();
       e.stopPropagation();
       setContextMenu({ x: e.pageX, y: e.pageY });
@@ -725,6 +722,103 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       document.removeEventListener('keydown', onKeyDown);
     };
   }, []);
+
+  // ─── 剪贴板：粘贴 / 复制 / 剪切 ─────────────────────────────
+  //
+  // Theia 在 document capture 阶段把 Cmd/Ctrl+V/C/X 拦截为 core.paste/copy/cut
+  // （走 execCommand 路径），独立 Monaco 的 textarea 收不到原生剪贴板事件，
+  // 导致 SQL 编辑器无法粘贴。这里在 **window capture**（早于 Theia 的 document
+  // 监听）拦截：事件目标在 SQL 编辑器内时 preventDefault（Theia 的 keybinding
+  // 处理器会检查 event.defaultPrevented 并跳过），改走异步剪贴板 API + executeEdits。
+  const performPaste = useCallback(async (): Promise<void> => {
+    const editor = editorRef.current;
+    if (!editor) {
+      return;
+    }
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      // 剪贴板 API 不可用（权限/非安全上下文）：退回 execCommand（多数环境为 no-op）
+      document.execCommand('paste');
+      return;
+    }
+    if (!text) {
+      return;
+    }
+    const selection = editor.getSelection();
+    if (!selection) {
+      return;
+    }
+    editor.executeEdits('data-explore', [{ range: selection, text, forceMoveMarkers: true }]);
+    editor.focus();
+  }, []);
+
+  const performCopy = useCallback(async (): Promise<void> => {
+    const editor = editorRef.current;
+    const selection = editor?.getSelection();
+    if (!editor || !selection || selection.isEmpty()) {
+      return;
+    }
+    const text = editor.getModel()?.getValueInRange(selection) ?? '';
+    if (!text) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      document.execCommand('copy');
+    }
+  }, []);
+
+  const performCut = useCallback(async (): Promise<void> => {
+    const editor = editorRef.current;
+    const selection = editor?.getSelection();
+    if (!editor || !selection || selection.isEmpty()) {
+      return;
+    }
+    const text = editor.getModel()?.getValueInRange(selection) ?? '';
+    if (!text) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      document.execCommand('copy');
+    }
+    editor.executeEdits('data-explore', [{ range: selection, text: '' }]);
+    editor.focus();
+  }, []);
+
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey)) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      const area = editorAreaRef.current;
+      if (!area || !target || !area.contains(target)) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'v') {
+        e.preventDefault();
+        e.stopPropagation();
+        void performPaste();
+      } else if (key === 'c') {
+        e.preventDefault();
+        e.stopPropagation();
+        void performCopy();
+      } else if (key === 'x') {
+        e.preventDefault();
+        e.stopPropagation();
+        void performCut();
+      }
+    };
+    // window capture：先于 Theia 挂在 document capture 上的 keybinding 处理器
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [performPaste, performCopy, performCut]);
 
   const handleClearResults = useCallback(() => {
     setQueryResults([]);
@@ -976,9 +1070,54 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         >
           {(() => {
             const selection = editorRef.current?.getSelection();
-            const hasSelection = selection && !selection.isEmpty();
+            const hasSelection = !!(selection && !selection.isEmpty());
+            const menuItemStyle = { padding: '6px 16px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8 };
+            const menuItemHover = {
+              onMouseEnter: (e: React.MouseEvent<HTMLDivElement>) => (e.currentTarget.style.backgroundColor = '#094771'),
+              onMouseLeave: (e: React.MouseEvent<HTMLDivElement>) => (e.currentTarget.style.backgroundColor = 'transparent')
+            };
             return (
               <>
+                <div
+                  className="de-editor__context-item"
+                  onMouseDown={e => {
+                    e.preventDefault();
+                    void performPaste();
+                    setContextMenu(null);
+                  }}
+                  style={menuItemStyle}
+                  {...menuItemHover}
+                >
+                  <ClipboardPaste size={14} />
+                  <span>粘贴</span>
+                </div>
+                <div
+                  className="de-editor__context-item"
+                  onMouseDown={e => {
+                    e.preventDefault();
+                    void performCopy();
+                    setContextMenu(null);
+                  }}
+                  style={{ ...menuItemStyle, opacity: hasSelection ? 1 : 0.5 }}
+                  {...menuItemHover}
+                >
+                  <ClipboardCopy size={14} />
+                  <span>复制</span>
+                </div>
+                <div
+                  className="de-editor__context-item"
+                  onMouseDown={e => {
+                    e.preventDefault();
+                    void performCut();
+                    setContextMenu(null);
+                  }}
+                  style={{ ...menuItemStyle, opacity: hasSelection ? 1 : 0.5 }}
+                  {...menuItemHover}
+                >
+                  <ClipboardX size={14} />
+                  <span>剪切</span>
+                </div>
+                <div style={{ height: 1, backgroundColor: '#454545', margin: '4px 0' }} />
                 {hasSelection && (
                   <div
                     className="de-editor__context-item"

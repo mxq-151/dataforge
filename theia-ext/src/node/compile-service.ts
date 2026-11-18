@@ -607,6 +607,8 @@ const CLASS_NAME_STRING = /^[A-Za-z_$][\w$]*(?:\.[\w$]+)+$/;
  * - 字节码闭包：从入口 mainClass 沿 jdeps 依赖边可达的类才保留；
  * - 反射补回：扫描保留类的常量池字符串，形如类名且 jar 中存在的 → 加入闭包（迭代到不动点），
  *   kafka serializer/partitioner、Class.forName 这类运行期按类名加载的类不会被误删；
+ * - ServiceLoader：META-INF/services/* 里点名的实现类全部保留（文件按行加载，
+ *   缺任何一个都会抛 ServiceConfigurationError，如 spark 的 DataSourceRegister）；
  * - 未引用的本项目类与第三方类一律剔除；资源与 META-INF（含 multi-release）原样保留。
  * jdeps 不可用 / 分析失败时跳过裁剪，产物退回未裁剪版本，不阻塞编译。
  */
@@ -668,7 +670,7 @@ const pruneJarByEntryClosure = async (options: {
       }
     }
 
-    // 解包一次，供「删除裁剪类」与「常量池扫描」共用
+    // 解包一次，供「删除裁剪类」「常量池扫描」「services 解析」共用
     const extractDir = `${jarPath}.prune`;
     await fsp.rm(extractDir, { recursive: true, force: true });
     await fsp.mkdir(extractDir, { recursive: true });
@@ -677,10 +679,41 @@ const pruneJarByEntryClosure = async (options: {
       return skip('jar 解包失败');
     }
 
-    // 反射补回：扫描保留类的常量池类名字符串，命中 jar 内未保留的类 → 加入闭包，迭代到不动点
+    // ServiceLoader：META-INF/services/* 点名的实现类必须保留（按行加载，缺任何一个都会抛
+    // ServiceConfigurationError，如 spark 的 DataSourceRegister → KafkaSourceProvider）
+    const serviceNamedClasses = new Set<string>();
+    for (const entry of entries) {
+      if (!entry.startsWith('META-INF/services/') || entry.endsWith('/')) {
+        continue;
+      }
+      try {
+        const content = await fsp.readFile(path.join(extractDir, entry), 'utf8');
+        for (const line of content.split('\n')) {
+          const name = line.trim();
+          if (!name || name.startsWith('#')) {
+            continue;
+          }
+          if (jarClasses.has(name)) {
+            serviceNamedClasses.add(name);
+          }
+        }
+      } catch {
+        // 读不了的 services 文件跳过
+      }
+    }
+    // services 点名的类同样进入「待扩展队列」：它们引用的 KafkaSourceRDD/KafkaConsumer 等
+    // 必须沿依赖边一并保留，否则 ServiceLoader 加载成功、运行时照样 ClassNotFoundException
     const reflectAdded = new Set<string>();
+    for (const name of serviceNamedClasses) {
+      if (!keep.has(name)) {
+        keep.add(name);
+        reflectAdded.add(name);
+      }
+    }
+
+    // 反射补回：扫描保留类的常量池类名字符串，命中 jar 内未保留的类 → 加入闭包，迭代到不动点
     const scanned = new Set<string>();
-    let grew = true;
+    let grew = reflectAdded.size > 0;
     while (grew) {
       grew = false;
       const keepOwners = new Set([...keep].map(className => className.split('$')[0]));
@@ -738,6 +771,7 @@ const pruneJarByEntryClosure = async (options: {
     onOutput?.(
       `[compile] 类裁剪（jdeps 闭包 + 反射扫描）：入口 ${entryClasses.length} 个主类 → 保留 ${keptCount}/${jarClasses.size} 个 class，剔除 ${remove.length} 个` +
         (reflectAdded.size > 0 ? `（反射补回 ${reflectAdded.size} 个）` : '') +
+        (serviceNamedClasses.size > 0 ? `（ServiceLoader 实现 ${serviceNamedClasses.size} 个）` : '') +
         '\n'
     );
 

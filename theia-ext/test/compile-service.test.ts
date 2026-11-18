@@ -133,6 +133,31 @@ describe('Maven 模块整编', () => {
     assert.ok(!entries.some(e => e.startsWith('scala/')), 'Scala 运行时不应进入 jar');
   });
 
+  test('ServiceLoader：META-INF/services 点名的实现类即使未被入口引用也保留', async () => {
+    const { moduleRoot, entry } = await createModuleProject();
+    await write(
+      path.join(moduleRoot, 'src', 'main', 'java', 'demo', 'spi', 'ProviderImpl.java'),
+      ['package demo.spi;', '', 'public class ProviderImpl {', '    public String name() { return "impl"; }', '}'].join('\n')
+    );
+    await write(
+      path.join(moduleRoot, 'src', 'main', 'resources', 'META-INF', 'services', 'demo.spi.Provider'),
+      '# 注释行\n demo.spi.ProviderImpl\n'
+    );
+    const result = await compileJavaScala({
+      codeContent: await fs.readFile(entry, 'utf8'),
+      codeType: 'java',
+      fileName: 'Main.java',
+      entryPath: entry,
+      projectRoot: moduleRoot,
+      buildRoot: await tempRoot()
+    });
+    assert.equal(result.success, true, result.error);
+    const entries: string[] = execFileSync('jar', ['tf', result.jarPath], { encoding: 'utf8' }).split('\n');
+    assert.ok(entries.includes('demo/spi/ProviderImpl.class'), 'services 点名的实现类应保留');
+    assert.ok(entries.includes('META-INF/services/demo.spi.Provider'), 'services 文件本身应保留');
+    assert.ok(!entries.includes('demo/util/Unused.class'), '未被引用且不在 services 里的类仍被裁剪');
+  });
+
   test('模块里其它文件编译失败 → 整体失败（和手工 mvn package 一致）', async () => {
     const { moduleRoot, entry } = await createModuleProject();
     await write(
