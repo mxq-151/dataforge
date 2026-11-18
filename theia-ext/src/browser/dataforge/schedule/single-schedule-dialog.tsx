@@ -17,6 +17,7 @@ import { parseDependencyHeader } from './workflow-dependencies';
 import { parseFileHeader } from '../utils/fileHeader';
 import { packageOfSource } from '../services/projectLayout';
 import { JarReader, prepareJarNode } from './jar-pipeline';
+import type { JarPackageType } from './jar-pipeline';
 import { applyLineageToOthers, buildOpenLineageArgs, shouldInjectLineage } from './lineage';
 import { defaultTaskTypeParams, mergeCompiledJarParams, taskTypeParamsConfigOf } from './task-type-params';
 import { findNonProdDatabases, prodDatabaseViolationMessage } from '../utils/prodDatabaseGuard';
@@ -103,6 +104,8 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
 
   const [step, setStep] = React.useState<Step>('config');
   const [deployEnv, setDeployEnv] = React.useState<DeployEnv>(DEFAULT_DEPLOY_ENV);
+  /** 打包方式：默认 fat（与 app 的 pom 一致，把第三方依赖打进 jar）；取消勾选得到薄 jar */
+  const [packageType, setPackageType] = React.useState<JarPackageType>('fat');
   const [description, setDescription] = React.useState('');
   const [taskType, setTaskType] = React.useState<DSTaskType>(
     () => (file.taskType as DSTaskType) ?? TASK_TYPE_OPTIONS[0]?.value ?? 'SHELL'
@@ -129,6 +132,8 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
   const recommendedType = (file.taskType as DSTaskType | undefined) ?? undefined;
   const isRecommended = !recommendedType || taskType === recommendedType;
   const needsDatasource = taskType === 'SQL';
+  /** SPARK / FLINK 的 Java/Scala 才会编译成 jar，打包方式对它才有意义 */
+  const needsJar = (taskType === 'SPARK' || taskType === 'FLINK') && (file.ext === 'java' || file.ext === 'scala');
   const workerGroupOptions = workerGroups.length > 0 ? workerGroups : ['default'];
 
   // 切换任务类型：重置参数为该类型默认值，并让校验失效
@@ -237,7 +242,7 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
   React.useEffect(() => {
     setValidationPassed(false);
     setPreparedNode(null);
-  }, [paramsSignature, deployEnv, description, datasourceId, workerGroup, environmentCode, workflowName, taskName]);
+  }, [paramsSignature, deployEnv, packageType, description, datasourceId, workerGroup, environmentCode, workflowName, taskName]);
 
   /** 组装节点参数：正文永远取文件内容，其余以参数表单为准 */
   const buildParams = React.useCallback(
@@ -404,7 +409,8 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
         content: body,
         projectCode,
         projectRoot,
-        deployEnv
+        deployEnv,
+        packageType
       });
       prepared.logs.forEach(line => onLog('INFO', line));
       if (prepared.errors.length > 0) {
@@ -425,7 +431,7 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
     } finally {
       setIsCompiling(false);
     }
-  }, [step, isCompiling, content, readFile, collectErrors, api, readJarBytes, buildNode, file, projectCode, projectRoot, deployEnv, onLog]);
+  }, [step, isCompiling, content, readFile, collectErrors, api, readJarBytes, buildNode, file, projectCode, projectRoot, deployEnv, packageType, onLog]);
 
   // ---------- 提交 ----------
   const handleSubmit = React.useCallback(async (): Promise<void> => {
@@ -800,6 +806,26 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
                     hint={envHint}
                   />
                 </div>
+
+                {needsJar && (
+                  <div className="submit-scheduler__field">
+                    <div className="submit-scheduler__field-row">
+                      <label className="submit-scheduler__label">打包方式</label>
+                      <div className="submit-scheduler__name-check-hint submit-scheduler__name-check-hint--info">
+                        <Info size={12} />
+                        <span>默认 fat jar：把 app 目录 pom.xml 里的第三方依赖（非 provided）一起打进 jar；取消勾选只打项目自身 class</span>
+                      </div>
+                    </div>
+                    <label className="submit-scheduler__checkbox">
+                      <input
+                        type="checkbox"
+                        checked={packageType === 'fat'}
+                        onChange={event => setPackageType(event.target.checked ? 'fat' : 'thin')}
+                      />
+                      <span>打包 fat jar</span>
+                    </label>
+                  </div>
+                )}
 
                 <div className="submit-scheduler__field">
                   <div className="submit-scheduler__field-row">

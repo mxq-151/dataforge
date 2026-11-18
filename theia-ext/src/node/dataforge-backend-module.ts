@@ -61,6 +61,19 @@ function isJsonContentType(req: http.IncomingMessage): boolean {
   return !!value && /^application\/json\s*(;|$)/i.test(value.trim());
 }
 
+/** 编译请求合法性：单文件看 codeContent，批量看 entryPaths；codeType 给了就必须是 java/scala */
+function isCompileRequest(body: CompileRequest | undefined): boolean {
+  if (!body) {
+    return false;
+  }
+  const hasContent = typeof body.codeContent === 'string' && body.codeContent.trim().length > 0;
+  const hasEntries = Array.isArray(body.entryPaths) && body.entryPaths.length > 0;
+  if (!hasContent && !hasEntries) {
+    return false;
+  }
+  return body.codeType === undefined || body.codeType === 'java' || body.codeType === 'scala';
+}
+
 function corsHeaders(origin: string | undefined): Record<string, string> {
   return origin
     ? {
@@ -167,8 +180,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (method === 'POST' && url.startsWith('/compile/java-scala/stream')) {
     const body = (await readJsonBody(req, MAX_COMPILE_BODY_BYTES)) as unknown as CompileRequest;
-    if (!body || typeof body.codeContent !== 'string' || (body.codeType !== 'java' && body.codeType !== 'scala')) {
-      reply(400, { ok: false, error: '缺少 codeContent 或 codeType（java/scala）' });
+    if (!isCompileRequest(body)) {
+      reply(400, { ok: false, error: '缺少编译来源：codeContent（单文件）或 entryPaths（批量）' });
       return;
     }
     // 边编译边推送输出（NDJSON），界面据此实时展示编译过程
@@ -177,8 +190,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (method === 'POST' && url.startsWith('/compile/java-scala')) {
     const body = (await readJsonBody(req, MAX_COMPILE_BODY_BYTES)) as unknown as CompileRequest;
-    if (!body || typeof body.codeContent !== 'string' || (body.codeType !== 'java' && body.codeType !== 'scala')) {
-      reply(400, { ok: false, error: '缺少 codeContent 或 codeType（java/scala）' });
+    if (!isCompileRequest(body)) {
+      reply(400, { ok: false, error: '缺少编译来源：codeContent（单文件）或 entryPaths（批量）' });
       return;
     }
     try {

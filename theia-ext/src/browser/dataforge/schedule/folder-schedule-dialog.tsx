@@ -25,7 +25,8 @@ import {
 } from './schedule-shared';
 import { composeWorkflowBaseName, scheduleScopeOf } from './name-rules';
 import { ScheduleGraph, UnresolvedDependency, buildScheduleGraph } from './workflow-builder';
-import { JarReader, prepareJarNode } from './jar-pipeline';
+import { JarReader, prepareJarNodes } from './jar-pipeline';
+import type { JarPackageType } from './jar-pipeline';
 import { applyLineageToOthers, buildOpenLineageArgs, shouldInjectLineage } from './lineage';
 import { ResolvedDependency, findDependencyCycle, layoutByDependency } from './workflow-dependencies';
 import { applyAppNameToNodes } from '../utils/appName';
@@ -114,6 +115,8 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
   const { projects, matchedProject, datasources, datasourceId, setDatasourceId, loading, loadError } = catalog;
 
   const [deployEnv, setDeployEnv] = React.useState<DeployEnv>(DEFAULT_DEPLOY_ENV);
+  /** 打包方式：默认 fat（与 app 的 pom 一致，把第三方依赖打进 jar）；取消勾选得到薄 jar */
+  const [packageType, setPackageType] = React.useState<JarPackageType>('fat');
   const [phase, setPhase] = React.useState<Phase>('loading');
   const [error, setError] = React.useState<string | undefined>(undefined);
   const [graph, setGraph] = React.useState<ScheduleGraph | null>(null);
@@ -435,37 +438,45 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
       }
 
       const filled: DSWorkflowTaskNode[] = [];
-      const errors: string[] = [];
-      for (const node of nodes) {
-        const file = fileByTaskName.get(depKey(node.name));
-        const compilable =
-          !!file && (file.ext === 'java' || file.ext === 'scala') && COMPILABLE_TASK_TYPES.has(String(node.taskType));
-        if (!file || !compilable) {
-          filled.push(node);
-          continue;
-        }
-        const prepared = await prepareJarNode({
-          api,
-          readJarBytes,
-          node,
-          file,
-          content: contents.get(file.path) ?? '',
-          projectCode,
-          projectRoot,
-          deployEnv
-        });
-        prepared.logs.forEach(line => onLog('INFO', line));
-        if (prepared.errors.length > 0) {
-          errors.push(...prepared.errors);
-          filled.push(node);
-        } else {
-          filled.push(prepared.node);
-        }
+      const compilable = nodes
+        .map(node => ({ node, file: fileByTaskName.get(depKey(node.name)) }))
+        .filter(
+          (input): input is { node: DSWorkflowTaskNode; file: ScheduleFile } =>
+            !!input.file &&
+            (input.file.ext === 'java' || input.file.ext === 'scala') &&
+            COMPILABLE_TASK_TYPES.has(String(input.node.taskType))
+        );
+      if (compilable.length === 0) {
+        return { ok: true, nodes, message: `校验通过：${nodes.length} 个任务节点参数完整` };
       }
 
-      if (errors.length > 0) {
-        errors.slice(0, 5).forEach(message => onLog('ERROR', message));
-        return { ok: false, nodes: filled, message: errors[0] };
+      // 批量：同一框架的多个程序一次构建、一次上传（只产出一个 jar），再逐节点回填主类
+      const prepared = await prepareJarNodes({
+        api,
+        readJarBytes,
+        nodes: compilable.map(input => ({
+          node: input.node,
+          file: input.file,
+          content: contents.get(input.file.path) ?? ''
+        })),
+        projectCode,
+        projectRoot,
+        deployEnv,
+        packageType,
+        scopeHint: scheduleScopeOf({ dirPath: folderRelativeDir })
+      });
+      prepared.logs.forEach(line => onLog('INFO', line));
+      const preparedByNode = new Map<DSWorkflowTaskNode, DSWorkflowTaskNode>();
+      compilable.forEach((input, index) => {
+        preparedByNode.set(input.node, prepared.nodes[index] ?? input.node);
+      });
+      for (const node of nodes) {
+        filled.push(preparedByNode.get(node) ?? node);
+      }
+
+      if (prepared.errors.length > 0) {
+        prepared.errors.slice(0, 5).forEach(message => onLog('ERROR', message));
+        return { ok: false, nodes: filled, message: prepared.errors[0] };
       }
       const jarCount = filled.filter((node, index) => node.taskParams !== nodes[index]?.taskParams).length;
       return {
@@ -474,7 +485,7 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
         message: jarCount > 0 ? `校验通过：已编译并回填 ${jarCount} 个任务的主 Jar 包` : `校验通过：${nodes.length} 个任务节点参数完整`
       };
     },
-    [api, fileByTaskName, contents, projectCode, projectRoot, deployEnv, readJarBytes, onLog]
+    [api, fileByTaskName, contents, projectCode, projectRoot, deployEnv, packageType, folderRelativeDir, readJarBytes, onLog]
   );
 
   // ---------- 保存：创建或更新调度工作流 ----------
@@ -627,6 +638,17 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
                 onChange={setDeployEnv}
                 disabledValues={envLocked ? ['prod'] : []}
               />
+              <label
+                className={`df-sched__env-option ${packageType === 'fat' ? 'df-sched__env-option--active' : ''}`}
+                title="默认 fat jar：把 app 目录 pom.xml 里的第三方依赖（非 provided）一起打进 jar；取消勾选只打项目自身 class。切换后请重新点「校验」再保存"
+              >
+                <input
+                  type="checkbox"
+                  checked={packageType === 'fat'}
+                  onChange={event => setPackageType(event.target.checked ? 'fat' : 'thin')}
+                />
+                <span>fat jar</span>
+              </label>
               {needDatasource && datasources.length > 0 && (
                 <select
                   className="df-form__input df-sched__inline-select"
@@ -644,8 +666,14 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
               )}
             </div>
           </div>
-          <button className="df-modal__close" onClick={close} disabled={saving}>
-            ×
+          <button
+            className="df-modal__close df-sched__close"
+            onClick={close}
+            disabled={saving}
+            title={saving ? '正在提交，请稍候' : '关闭（不保存）'}
+          >
+            <X size={14} />
+            <span>关闭</span>
           </button>
         </div>
 

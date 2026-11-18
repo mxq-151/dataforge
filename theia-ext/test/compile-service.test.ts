@@ -12,7 +12,7 @@ import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { compileJavaScala, extractClassName, extractPackageName } from '../src/node/compile-service';
 import { resolveSourceClosure } from '../src/node/source-dependency-resolver';
-import { buildPomXml, resolveMavenBinary } from '../src/node/maven-build';
+import { buildPomXml, parsePomDependencies, resolveMavenBinary } from '../src/node/maven-build';
 
 const roots: string[] = [];
 
@@ -130,6 +130,55 @@ describe('pom 生成（薄 jar 语义）', () => {
     assert.match(pom, /<release>17<\/release>/);
   });
 
+  test('fat jar：引入 shade，把 app pom 的第三方依赖打进 jar，框架依赖仍 provided', () => {
+    const pom = buildPomXml({
+      artifactId: 'demo',
+      mainClass: 'demo.app.Main',
+      codeType: 'java',
+      frameworks: ['spark'],
+      packageType: 'fat',
+      extraDependencies: [{ groupId: 'com.acme', artifactId: 'acme-lib', version: '1.2.3', scope: 'compile' }]
+    });
+    assert.match(pom, /<artifactId>maven-shade-plugin<\/artifactId>/);
+    assert.match(pom, /<artifactId>acme-lib<\/artifactId>[\s\S]*?<version>1\.2\.3<\/version>/);
+    // Spark 本体不打进 fat jar
+    assert.match(pom, /<artifactId>spark-core_2\.12<\/artifactId>[\s\S]*?<scope>provided<\/scope>/);
+    assert.match(pom, /<transformer implementation="org\.apache\.maven\.plugins\.shade\.resource\.ManifestResourceTransformer">/);
+  });
+
+  test('app pom 解析：跳过 dependencyManagement / provided / test / 属性版本', () => {
+    const deps = parsePomDependencies(`<project>
+      <dependencyManagement><dependencies>
+        <dependency><groupId>managed</groupId><artifactId>only-version</artifactId><version>9</version></dependency>
+      </dependencies></dependencyManagement>
+      <dependencies>
+        <dependency><groupId>com.acme</groupId><artifactId>keep</artifactId><version>1.0</version></dependency>
+        <dependency><groupId>com.acme</groupId><artifactId>provided-lib</artifactId><version>1.0</version><scope>provided</scope></dependency>
+        <dependency><groupId>com.acme</groupId><artifactId>test-lib</artifactId><version>1.0</version><scope>test</scope></dependency>
+        <dependency><groupId>com.acme</groupId><artifactId>prop-lib</artifactId><version>\${acme.version}</version></dependency>
+      </dependencies>
+    </project>`);
+    assert.deepEqual(deps, [{ groupId: 'com.acme', artifactId: 'keep', version: '1.0', scope: 'compile' }]);
+  });
+
+  test('app pom 解析：${...} 属性展开（artifactId 与 version 都支持）', () => {
+    const deps = parsePomDependencies(`<project>
+      <properties>
+        <spark.version>3.5.9</spark.version>
+        <scala.binary.version>2.12</scala.binary.version>
+      </properties>
+      <dependencies>
+        <dependency><groupId>org.apache.spark</groupId><artifactId>spark-core_\${scala.binary.version}</artifactId><version>\${spark.version}</version><scope>provided</scope></dependency>
+        <dependency><groupId>org.apache.spark</groupId><artifactId>spark-sql-kafka-0-10_\${scala.binary.version}</artifactId><version>\${spark.version}</version></dependency>
+        <dependency><groupId>org.apache.kafka</groupId><artifactId>kafka-clients</artifactId><version>\${kafka.version}</version></dependency>
+      </dependencies>
+    </project>`);
+    // provided 的 spark-core 跳过；kafka-clients 的 ${kafka.version} 未定义 → 跳过
+    assert.deepEqual(deps, [
+      { groupId: 'org.apache.spark', artifactId: 'spark-sql-kafka-0-10_2.12', version: '3.5.9', scope: 'compile' }
+    ]);
+  });
+
   test('非 Spark 项目不声明 Spark 依赖', () => {
     const pom = buildPomXml({ artifactId: 'demo', mainClass: 'demo.Main', codeType: 'java' });
     assert.ok(!pom.includes('spark-core'), '不应无端引入 Spark 依赖');
@@ -203,5 +252,75 @@ describe('真实 Maven 编译与薄 jar', () => {
     const result = await compileJavaScala({ codeContent: '  ', codeType: 'java', buildRoot: await tempRoot() });
     assert.equal(result.success, false);
     assert.match(result.error, /源代码为空/);
+  });
+
+  test('批量入口：多个程序只编译一次、只产出一个 jar，entries 逐个给主类', async () => {
+    const root = path.join(await tempRoot(), 'src');
+    const entryA = path.join(root, 'demo', 'batch', 'JobA.java');
+    const entryB = path.join(root, 'demo', 'batch', 'JobB.java');
+    const contentA = 'package demo.batch;\npublic class JobA { public static void main(String[] a) { System.out.println("A"); } }\n';
+    const contentB = 'package demo.batch;\npublic class JobB { public static void main(String[] a) { System.out.println("B"); } }\n';
+    await write(entryA, contentA);
+    await write(entryB, contentB);
+
+    const result = await compileJavaScala({
+      codeContent: '',
+      entryPaths: [entryA, entryB],
+      projectCode: 'demo',
+      projectRoot: root,
+      buildRoot: await tempRoot()
+    });
+    assert.equal(result.success, true, result.error);
+    assert.deepEqual(
+      result.entries.map(entry => entry.mainClass),
+      ['demo.batch.JobA', 'demo.batch.JobB']
+    );
+
+    const entries: string[] = execFileSync('jar', ['tf', result.jarPath], { encoding: 'utf8' }).split('\n');
+    assert.ok(entries.includes('demo/batch/JobA.class'), '同一个 jar 应包含第一个程序');
+    assert.ok(entries.includes('demo/batch/JobB.class'), '同一个 jar 应包含第二个程序');
+  });
+
+  test('fat jar：app pom 的第三方依赖被打进 jar，thin 不打', async () => {
+    const root = path.join(await tempRoot(), 'src');
+    const entry = path.join(root, 'demo', 'Fat.java');
+    const code =
+      'package demo;\nimport org.apache.commons.lang3.StringUtils;\npublic class Fat { public static void main(String[] a) { System.out.println(StringUtils.capitalize("x")); } }\n';
+    await write(entry, code);
+    // 模拟 app 目录 pom.xml：版本用属性占位（真实项目就是这么写的）
+    const appPom = path.join(await tempRoot(), 'pom.xml');
+    await write(
+      appPom,
+      `<project><properties><commons.version>3.20.0</commons.version></properties><dependencies><dependency><groupId>org.apache.commons</groupId><artifactId>commons-lang3</artifactId><version>\${commons.version}</version></dependency></dependencies></project>`
+    );
+
+    const thin = await compileJavaScala({
+      codeContent: code,
+      codeType: 'java',
+      entryPath: entry,
+      projectRoot: root,
+      appPomPath: appPom,
+      buildRoot: await tempRoot()
+    });
+    assert.equal(thin.success, true, thin.error);
+    const thinEntries: string[] = execFileSync('jar', ['tf', thin.jarPath], { encoding: 'utf8' }).split('\n');
+    assert.ok(
+      !thinEntries.some(item => item.startsWith('org/apache/commons/lang3/')),
+      'thin jar 不应包含第三方依赖类'
+    );
+
+    const fat = await compileJavaScala({
+      codeContent: code,
+      codeType: 'java',
+      entryPath: entry,
+      projectRoot: root,
+      appPomPath: appPom,
+      packageType: 'fat',
+      buildRoot: await tempRoot()
+    });
+    assert.equal(fat.success, true, fat.error);
+    const fatEntries: string[] = execFileSync('jar', ['tf', fat.jarPath], { encoding: 'utf8' }).split('\n');
+    assert.ok(fatEntries.includes('org/apache/commons/lang3/StringUtils.class'), 'fat jar 应包含第三方依赖类');
+    assert.ok(fatEntries.includes('demo/Fat.class'), 'fat jar 也应包含项目 class');
   });
 });

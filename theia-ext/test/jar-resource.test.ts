@@ -16,14 +16,13 @@ import {
   buildResourceDir,
   buildResourceFullName,
   buildUploadFileName,
-  dirPathOf,
   dsProgramType,
   isJarTaskType,
   needsCompiledJar,
   parseTaskParams
 } from '../src/browser/dataforge/schedule/jar-resource';
 import { extractSourcePackage } from '../src/browser/dataforge/schedule/compile-client';
-import { jarCompilePlan, prepareJarNode } from '../src/browser/dataforge/schedule/jar-pipeline';
+import { jarCompilePlan, prepareJarNode, prepareJarNodes } from '../src/browser/dataforge/schedule/jar-pipeline';
 import {
   applyLineageToOthers,
   buildOpenLineageArgs,
@@ -74,23 +73,33 @@ describe('哪些任务需要编译上传 JAR', () => {
 });
 
 describe('资源中心目录 / 文件名 / mainJar 路径', () => {
-  test('目录层级与上传文件名与原项目一致', () => {
-    assert.equal(dirPathOf('/repo/test_project/olist/code/ods/SimulateTest.scala', '/repo'), 'test_project/olist/code/ods');
-    assert.equal(dirPathOf('/repo/A.java', '/repo'), '');
+  test('上传文件名为 {项目编码}_{中段}_{环境}_{时间}.jar', () => {
     const date = new Date(2026, 10, 17, 9, 8, 7);
-    assert.equal(buildUploadFileName('SimulateTest.scala', date), 'SimulateTest_20261117090807.jar');
-    assert.equal(buildUploadFileName('noext', date), 'noext_20261117090807.jar');
+    assert.equal(
+      buildUploadFileName({ projectCode: 'olist', scope: 'ods', env: 'test', date }),
+      'olist_ods_test_20261117090807.jar'
+    );
+    // 中段为空（根目录代码）时不留空段
+    assert.equal(buildUploadFileName({ projectCode: 'olist', scope: '', env: 'prod', date }), 'olist_prod_20261117090807.jar');
+    assert.equal(buildUploadFileName({ scope: 'ods_daily', env: 'gray', date }), 'ods_daily_gray_20261117090807.jar');
+    // 跨框架拆成多个 jar 时才加区分段
+    assert.equal(
+      buildUploadFileName({ projectCode: 'olist', scope: 'ods', env: 'test', date, suffix: 'spark' }),
+      'olist_ods_spark_test_20261117090807.jar'
+    );
   });
 
-  test('mainJar 回填为 {baseDir}/{项目}/{目录}/{文件}', () => {
+  test('mainJar 回填为 {baseDir}/{项目编码}/{中段}/{环境}/{文件}', () => {
     const base = '/tmp/dolphinscheduler/default/resources';
-    assert.equal(buildResourceDir('olist', 'test_project/olist/code/ods'), '/olist/test_project/olist/code/ods');
-    assert.equal(buildResourceDir(undefined, 'a/b'), '/a/b');
+    assert.equal(buildResourceDir('olist', 'ods', 'test'), '/olist/ods/test');
+    assert.equal(buildResourceDir(undefined, 'ods', 'prod'), '/ods/prod');
+    // 中段为空（根目录代码）时只保留项目编码与环境，不产生空目录段
+    assert.equal(buildResourceDir('olist', '', 'gray'), '/olist/gray');
     assert.equal(
-      buildResourceFullName(base, 'olist', 'test_project/olist/code/ods', 'SimulateTest_1.jar'),
-      '/tmp/dolphinscheduler/default/resources/olist/test_project/olist/code/ods/SimulateTest_1.jar'
+      buildResourceFullName(base, 'olist', 'ods', 'test', 'SimulateTest_1.jar'),
+      '/tmp/dolphinscheduler/default/resources/olist/ods/test/SimulateTest_1.jar'
     );
-    assert.equal(buildResourceFullName('/base/', undefined, '', 'a.jar'), '/base/a.jar');
+    assert.equal(buildResourceFullName('/base/', undefined, '', 'prod', 'a.jar'), '/base/prod/a.jar');
   });
 
   test('扩展名 → DS 程序类型', () => {
@@ -208,7 +217,25 @@ const testWindow = { location: { protocol: 'http:', origin: 'http://127.0.0.1:40
 (globalThis as unknown as { window: unknown }).window = testWindow;
 
 const realFetch = globalThis.fetch;
-const seenCompileRequests: Array<{ codeType?: string; framework?: string }> = [];
+const seenCompileRequests: Array<{ codeType?: string; framework?: string; entryPaths?: string[]; packageType?: string }> = [];
+
+/** 按请求里的入口返回 entries（与真实编译服务一致：每个入口一个 mainClass） */
+const compileEntriesOf = (body: { entryPaths?: string[]; entryPath?: string; codeType?: string }) => {
+  const paths = [...(body.entryPaths ?? []), ...(body.entryPath ? [body.entryPath] : [])];
+  const codeType = body.codeType === 'java' ? 'java' : 'scala';
+  return paths.map(entryPath => {
+    const fileName = entryPath.split('/').pop() ?? `App.${codeType}`;
+    const className = fileName.replace(/\.[^.]+$/, '');
+    return {
+      entryPath,
+      fileName,
+      codeType,
+      packageName: 'com.dataforge.ods',
+      className,
+      mainClass: `com.dataforge.ods.${className}`
+    };
+  });
+};
 
 const installCompileFetchStub = (): void => {
   globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
@@ -220,7 +247,8 @@ const installCompileFetchStub = (): void => {
       });
     }
     if (url.includes('/compile/java-scala')) {
-      seenCompileRequests.push(JSON.parse(String(init?.body ?? '{}')));
+      const body = JSON.parse(String(init?.body ?? '{}'));
+      seenCompileRequests.push(body);
       return new Response(
         JSON.stringify({
           ok: true,
@@ -235,7 +263,8 @@ const installCompileFetchStub = (): void => {
             buildDir: '/tmp/build',
             command: 'mvn package',
             sourceFiles: [],
-            missing: []
+            missing: [],
+            entries: compileEntriesOf(body)
           }
         }),
         { status: 200, headers: { 'content-type': 'application/json' } }
@@ -285,7 +314,8 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
       node: untouched as never,
       file: file('sqls/ods/job.sql', 'SQL', 'sql'),
       content: 'select 1',
-      projectRoot: '/repo'
+      projectRoot: '/repo',
+      deployEnv: 'test'
     });
     assert.equal(result.node, untouched);
     assert.deepEqual(result.logs, []);
@@ -302,7 +332,8 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
       node: untouched as never,
       file: file('spark-app/src/main/resources/job.sql', 'SPARK', 'sql'),
       content: 'select 1',
-      projectRoot: '/repo'
+      projectRoot: '/repo',
+      deployEnv: 'test'
     });
     assert.equal(result.node, untouched);
     assert.deepEqual(result.errors, []);
@@ -319,7 +350,8 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
       file: target,
       content: 'package com.dataforge.ods\nobject Job {}',
       projectCode: 'olist',
-      projectRoot: '/repo'
+      projectRoot: '/repo',
+      deployEnv: 'test'
     });
 
     assert.deepEqual(result.errors, []);
@@ -327,14 +359,15 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
     assert.equal(seenCompileRequests[0].codeType, 'scala');
     assert.equal(seenCompileRequests[0].framework, 'spark');
 
-    const dir = 'spark-app/src/main/scala/com/dataforge/ods';
-    assert.deepEqual(calls.dirs, [`/olist/${dir}`]);
+    // 资源目录 = {项目编码}/{包名去 groupId}/{环境}，逐级创建
+    const dir = 'olist/ods/test';
+    assert.deepEqual(calls.dirs, ['olist', 'ods', 'test']);
     assert.equal(calls.uploads.length, 1);
-    assert.match(calls.uploads[0].name, /^Job_\d{14}\.jar$/);
-    assert.equal(calls.uploads[0].currentDir, `/base/olist/${dir}`);
+    assert.match(calls.uploads[0].name, /^olist_ods_test_\d{14}\.jar$/);
+    assert.equal(calls.uploads[0].currentDir, `/base/${dir}`);
 
     const params = JSON.parse(result.node.taskParams);
-    assert.match(params.mainJar, new RegExp(`^/base/olist/${dir}/Job_\\d{14}\\.jar$`));
+    assert.match(params.mainJar, new RegExp(`^/base/${dir}/olist_ods_test_\\d{14}\\.jar$`));
     assert.equal(params.mainClass, 'com.dataforge.ods.Job');
     assert.equal(params.programType, 'SCALA');
     assert.equal(params.appName, 'olist_ods_test_Job');
@@ -352,7 +385,8 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
       file: target,
       content: 'package com.dataforge.dwd;\npublic class Job {}',
       projectCode: 'olist',
-      projectRoot: '/repo'
+      projectRoot: '/repo',
+      deployEnv: 'prod'
     });
 
     assert.deepEqual(result.errors, []);
@@ -361,7 +395,84 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
     const params = JSON.parse(result.node.taskParams);
     assert.equal(params.programType, 'JAVA');
     assert.equal(params.appName, 'olist_ods_test_Job');
-    assert.match(params.mainJar, /^\/base\/olist\/flink-app\/src\/main\/java\/com\/dataforge\/dwd\/Job_\d{14}\.jar$/);
+    // 包名 com.dataforge.dwd → 中段 dwd；环境 prod 进目录（逐级创建）
+    assert.deepEqual(calls.dirs, ['olist', 'dwd', 'prod']);
+    assert.equal(calls.uploads[0].currentDir, '/base/olist/dwd/prod');
+    assert.match(params.mainJar, /^\/base\/olist\/dwd\/prod\/olist_dwd_prod_\d{14}\.jar$/);
+  });
+
+  test('批量：多个程序只编译一次、只上传一次，各节点共用 mainJar 但主类各自不同', async () => {
+    installCompileFetchStub();
+    const calls = { dirs: [] as string[], uploads: [] as Array<{ name: string; currentDir: string }> };
+    const files = [
+      file('spark-app/src/main/scala/com/dataforge/ods/JobA.scala', 'SPARK', 'scala'),
+      file('spark-app/src/main/scala/com/dataforge/ods/JobB.scala', 'SPARK', 'scala'),
+      file('spark-app/src/main/scala/com/dataforge/ods/JobC.scala', 'SPARK', 'scala')
+    ];
+    const nodes = [
+      node('SPARK', 'olist_ods_test_JobA'),
+      node('SPARK', 'olist_ods_test_JobB'),
+      node('SPARK', 'olist_ods_test_JobC')
+    ];
+
+    const result = await prepareJarNodes({
+      api: dsApiStub(calls),
+      readJarBytes: async () => new Uint8Array([1, 2, 3]),
+      nodes: files.map((entry, index) => ({
+        node: nodes[index] as never,
+        file: entry,
+        content: `package com.dataforge.ods\nobject Job${String.fromCharCode(65 + index)} {}`
+      })),
+      projectCode: 'olist',
+      projectRoot: '/repo',
+      deployEnv: 'test'
+    });
+
+    assert.deepEqual(result.errors, []);
+    // 一次编译请求带全部入口；一次上传；文件名按 {项目编码}_{中段}_{环境}_{时间}
+    assert.equal(seenCompileRequests.length, 1);
+    assert.deepEqual(seenCompileRequests[0].entryPaths, files.map(entry => entry.path));
+    assert.equal(calls.uploads.length, 1);
+    assert.match(calls.uploads[0].name, /^olist_ods_test_\d{14}\.jar$/);
+    assert.equal(calls.uploads[0].currentDir, '/base/olist/ods/test');
+
+    const params = result.nodes.map(item => JSON.parse(item.taskParams));
+    assert.equal(params[0].mainJar, params[1].mainJar);
+    assert.equal(params[1].mainJar, params[2].mainJar);
+    assert.deepEqual(
+      params.map(item => item.mainClass),
+      ['com.dataforge.ods.JobA', 'com.dataforge.ods.JobB', 'com.dataforge.ods.JobC']
+    );
+    assert.deepEqual(
+      params.map(item => item.appName),
+      ['olist_ods_test_JobA', 'olist_ods_test_JobB', 'olist_ods_test_JobC']
+    );
+  });
+
+  test('批量里不需要 jar 的节点保持原样且不参与编译', async () => {
+    installCompileFetchStub();
+    const calls = { dirs: [] as string[], uploads: [] as Array<{ name: string; currentDir: string }> };
+    const sqlNode = node('SQL', 'olist_ods_test_Job');
+    const result = await prepareJarNodes({
+      api: dsApiStub(calls),
+      readJarBytes: async () => new Uint8Array([1]),
+      nodes: [
+        { node: sqlNode as never, file: file('sqls/ods/job.sql', 'SQL', 'sql'), content: 'select 1' },
+        {
+          node: node('SPARK', 'olist_ods_test_JobA') as never,
+          file: file('spark-app/src/main/scala/com/dataforge/ods/JobA.scala', 'SPARK', 'scala'),
+          content: 'package com.dataforge.ods\nobject JobA {}'
+        }
+      ],
+      projectCode: 'olist',
+      projectRoot: '/repo',
+      deployEnv: 'test'
+    });
+
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.nodes[0].taskParams, sqlNode.taskParams);
+    assert.equal(seenCompileRequests.length, 1);
+    assert.deepEqual(seenCompileRequests[0].entryPaths, ['/repo/spark-app/src/main/scala/com/dataforge/ods/JobA.scala']);
   });
 });
 

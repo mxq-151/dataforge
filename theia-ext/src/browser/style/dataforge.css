@@ -2200,11 +2200,42 @@ body.df-macos-titlebar #df-titlebar {
 }
 
 /* ——— 批量提交调度：嵌入工作流编辑器（画布） ——— */
+/* 比原 1440×900 的长宽各缩 20%，避免整屏遮挡编辑器；窗口较小时继续按视口 80% 收缩 */
 .df-sched-dialog--editor {
   display: flex;
   flex-direction: column;
-  width: min(1440px, calc(100vw - 48px));
-  height: min(900px, calc(100vh - 48px));
+  width: min(1150px, calc((100vw - 48px) * 0.8));
+  height: min(720px, calc((100vh - 48px) * 0.8));
+}
+
+/* 右上角关闭：带文字、固定在角落，不会被过长的名称/环境选择区挤出可视区域；
+   用告警红做强调色，和「校验/保存」的蓝色主按钮区分开 */
+.df-modal__close.df-sched__close {
+  flex: 0 0 auto;
+  gap: 5px;
+  width: auto;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid rgba(244, 135, 113, 0.6);
+  border-radius: 4px;
+  background: rgba(244, 135, 113, 0.14);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--df-red);
+}
+
+.df-modal__close.df-sched__close:hover:not(:disabled) {
+  border-color: var(--df-red);
+  background: var(--df-red);
+  color: #1e1e1e;
+}
+
+.df-modal__close.df-sched__close:disabled {
+  border-color: rgba(244, 135, 113, 0.25);
+  background: rgba(244, 135, 113, 0.08);
+  color: rgba(244, 135, 113, 0.55);
+  opacity: 1;
+  cursor: not-allowed;
 }
 
 .df-sched__editor {

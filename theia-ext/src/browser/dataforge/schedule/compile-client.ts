@@ -7,8 +7,13 @@ import { controlFetch } from '../services/control-client';
 
 export interface CompileRequestPayload {
   codeContent: string;
-  codeType: 'java' | 'scala';
+  /** 单文件语言；批量时按每个入口的扩展名判断，可不传 */
+  codeType?: 'java' | 'scala';
   entryPath?: string;
+  /** 批量入口：多个程序一次构建、只产出一个 jar */
+  entryPaths?: string[];
+  /** 批量入口源码（键=绝对路径）；不传则编译服务读磁盘 */
+  entryContents?: Record<string, string>;
   projectRoot?: string;
   sourceRoots?: string[];
   packageName?: string;
@@ -17,6 +22,20 @@ export interface CompileRequestPayload {
   mavenHome?: string;
   /** spark-app / flink-app 决定 pom 中 provided 依赖；缺省由后端按路径/源码判断 */
   framework?: 'spark' | 'flink';
+  /** thin（默认）/ fat：fat 会把 app pom 的第三方依赖一起打进 jar */
+  packageType?: 'thin' | 'fat';
+  /** app 的 pom.xml；缺省由后端按框架查找 */
+  appPomPath?: string;
+}
+
+/** 单个入口的编译元信息（批量时每个任务节点按 entryPath 取自己的 mainClass） */
+export interface CompileEntryResult {
+  entryPath: string;
+  fileName: string;
+  codeType: 'java' | 'scala';
+  packageName: string;
+  className: string;
+  mainClass: string;
 }
 
 export interface NodeCompileResult {
@@ -31,6 +50,8 @@ export interface NodeCompileResult {
   command: string;
   sourceFiles: string[];
   missing: string[];
+  /** 每个入口的 package / class / mainClass（单入口时长度为 1） */
+  entries?: CompileEntryResult[];
 }
 
 /** 从源码提取 package（与原项目 compileService 的正则一致） */
