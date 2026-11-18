@@ -15,19 +15,12 @@ import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { spawn } from 'node:child_process';
-import { parsePackage } from './source-dependency-resolver.js';
+import { packageOfSource } from '../common/package-name.js';
 
-export const SPARK_VERSION = '3.5.9';
-export const FLINK_VERSION = '1.18.1';
-export const SCALA_VERSION = '2.12.18';
-
-/** spark-app / flink-app 用不同框架依赖（全部 provided） */
-export type BuildFramework = 'spark' | 'flink';
-
-/** 打包方式：thin=薄 jar（只含项目 class），fat=把 app pom 的第三方依赖一起打进去 */
+/** 打包方式：thin=薄 jar（只含项目 class），fat=把模块 pom 的第三方依赖一起打进去 */
 export type PackageType = 'thin' | 'fat';
 
-/** pom 里的一条依赖（只保留独立工程能解析的字段） */
+/** pom 里的一条依赖（版本/scope 一律来自模块 pom，不写死任何框架版本） */
 export interface PomDependency {
   groupId: string;
   artifactId: string;
@@ -38,15 +31,15 @@ export interface PomDependency {
 export interface PomOptions {
   artifactId: string;
   mainClass: string;
-  codeType: 'java' | 'scala';
-  /** 可同时声明多个框架（批量提交里 spark-app + flink-app 混编时用） */
-  frameworks?: BuildFramework[];
-  /** @deprecated 单框架简写，等价于 frameworks: [framework] */
-  framework?: BuildFramework;
+  /** 工程里是否包含 scala 源码（决定是否启用 scala 插件） */
+  hasScala: boolean;
+  /** scala 版本：取自模块 pom 的 scala-library 声明；hasScala 时必填 */
+  scalaVersion?: string;
+  /** Java 编译版本：取自模块 pom 的 maven.compiler.{release,target,source}；缺省交给 Maven 默认 */
   javaRelease?: string;
   packageType?: PackageType;
-  /** fat 时一并打进 jar 的依赖（来自 app 的 pom.xml，已排除 provided/test） */
-  extraDependencies?: PomDependency[];
+  /** 模块 pom 里声明的依赖（含 provided，原样引用；test/system 由调用方过滤） */
+  dependencies: PomDependency[];
 }
 
 const xmlEscape = (value: string): string =>
@@ -61,13 +54,10 @@ const renderDependency = (dep: PomDependency): string => {
         </dependency>`;
 };
 
-/** 生成 pom.xml；框架依赖 provided，fat 时用 shade 把 extraDependencies 一起打进 jar */
+/** 生成 pom.xml；依赖与版本全部来自模块 pom，这里不注入任何框架/版本 */
 export function buildPomXml(options: PomOptions): string {
-  const release = options.javaRelease ?? '17';
+  const release = options.javaRelease;
   const packageType: PackageType = options.packageType === 'fat' ? 'fat' : 'thin';
-  const frameworks = [
-    ...new Set(options.frameworks ?? (options.framework ? [options.framework] : []))
-  ];
   const deps: string[] = [];
   const declared = new Set<string>();
   const addDependency = (dep: PomDependency): void => {
@@ -79,26 +69,23 @@ export function buildPomXml(options: PomOptions): string {
     deps.push(renderDependency(dep));
   };
 
-  for (const framework of frameworks) {
-    if (framework === 'spark') {
-      addDependency({ groupId: 'org.apache.spark', artifactId: 'spark-core_2.12', version: SPARK_VERSION, scope: 'provided' });
-      addDependency({ groupId: 'org.apache.spark', artifactId: 'spark-sql_2.12', version: SPARK_VERSION, scope: 'provided' });
-    } else if (framework === 'flink') {
-      addDependency({ groupId: 'org.apache.flink', artifactId: 'flink-streaming-java', version: FLINK_VERSION, scope: 'provided' });
-      addDependency({ groupId: 'org.apache.flink', artifactId: 'flink-clients', version: FLINK_VERSION, scope: 'provided' });
-    }
-  }
-  if (options.codeType === 'scala') {
-    addDependency({ groupId: 'org.scala-lang', artifactId: 'scala-library', version: SCALA_VERSION, scope: 'provided' });
-  }
-  // app 的 pom.xml 里声明的第三方依赖：始终参与编译；fat 时还会被 shade 打进 jar
-  for (const dep of options.extraDependencies ?? []) {
+  for (const dep of options.dependencies ?? []) {
     addDependency(dep);
   }
 
-  const scalaPlugin =
-    options.codeType === 'scala'
-      ? `
+  const scalaTargetArg = release ? `\n                    <args><arg>-target:jvm-${release}</arg></args>` : '';
+  // 编译插件：scala 工程用 scala 插件（含 java），并始终带上 maven-compiler-plugin 兜底 javac
+  const compilerPlugin = `
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.13.0</version>
+                <configuration>
+                    ${release ? `<release>${xmlEscape(release)}</release>` : ''}<encoding>UTF-8</encoding>
+                </configuration>
+            </plugin>`;
+  const scalaPlugin = options.hasScala
+    ? `
             <plugin>
                 <groupId>net.alchim31.maven</groupId>
                 <artifactId>scala-maven-plugin</artifactId>
@@ -109,20 +96,10 @@ export function buildPomXml(options: PomOptions): string {
                     </execution>
                 </executions>
                 <configuration>
-                    <scalaVersion>${SCALA_VERSION}</scalaVersion>
-                    <args><arg>-target:jvm-${release}</arg></args>
+                    <scalaVersion>${xmlEscape(options.scalaVersion ?? '')}</scalaVersion>${scalaTargetArg}
                 </configuration>
-            </plugin>`
-      : `
-            <plugin>
-                <groupId>org.apache.maven.plugins</groupId>
-                <artifactId>maven-compiler-plugin</artifactId>
-                <version>3.13.0</version>
-                <configuration>
-                    <release>${release}</release>
-                    <encoding>UTF-8</encoding>
-                </configuration>
-            </plugin>`;
+            </plugin>${compilerPlugin}`
+    : compilerPlugin;
 
   // fat：shade 把依赖与项目 class 合并成一个 jar（框架依赖仍 provided，不会打进来）
   const shadePlugin =
@@ -170,8 +147,7 @@ export function buildPomXml(options: PomOptions): string {
     <version>1.0.0</version>
     <packaging>jar</packaging>
     <properties>
-        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <maven.compiler.release>${release}</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>${release ? `\n        <maven.compiler.release>${xmlEscape(release)}</maven.compiler.release>` : ''}
     </properties>
     <dependencies>
 ${deps.join('\n')}
@@ -198,25 +174,35 @@ ${scalaPlugin}
 `;
 }
 
+/** 要带进 jar 的资源文件；entryName 是它在 jar 内的相对路径（缺省取文件名） */
+export interface ProjectResource {
+  path: string;
+  entryName?: string;
+}
+
 export interface PrepareProjectOptions {
   files: string[];
-  resources: string[];
+  resources: ProjectResource[];
   sourceRoot: string;
+  /** 散落单文件兜底时的语言（模块编译时按文件扩展名自动分目录） */
   codeType: 'java' | 'scala';
   buildDir: string;
   artifactId: string;
   mainClass: string;
-  /** 可同时包含多个框架（批量提交跨 app 混编） */
-  frameworks?: BuildFramework[];
-  framework?: BuildFramework;
   packageType?: PackageType;
-  /** app 的 pom.xml 里解析出的第三方依赖（fat 时打进 jar） */
-  extraDependencies?: PomDependency[];
+  /** 模块 pom 解析出的依赖（含 provided，原样引用；test/system 已由调用方剔除） */
+  dependencies: PomDependency[];
+  /** 工程里是否有 scala 源码（决定 scala 插件） */
+  hasScala: boolean;
+  /** scala 版本（取自模块 pom 的 scala-library）；hasScala 时必填 */
+  scalaVersion?: string;
+  /** Java 编译版本（取自模块 pom 属性）；缺省交给 Maven 默认 */
+  javaRelease?: string;
 }
 
 const SOURCE_DIR_BY_EXT: Record<string, 'java' | 'scala'> = { java: 'java', scala: 'scala' };
 
-/** 把解析出的源码/资源铺到临时 Maven 工程，返回 pom 路径 */
+/** 把源码/资源铺到临时 Maven 工程，返回 pom 路径 */
 export async function prepareMavenProject(options: PrepareProjectOptions): Promise<string> {
   const resourceDir = path.join(options.buildDir, 'src', 'main', 'resources');
   await fsp.mkdir(resourceDir, { recursive: true });
@@ -228,29 +214,33 @@ export async function prepareMavenProject(options: PrepareProjectOptions): Promi
     const sourceDir = path.join(options.buildDir, 'src', 'main', subDir);
     await fsp.mkdir(sourceDir, { recursive: true });
     const code = await fsp.readFile(file, 'utf8');
-    const pkg = parsePackage(code);
+    const pkg = packageOfSource(code);
     const dest = path.join(sourceDir, ...pkg.split('.').filter(Boolean), path.basename(file));
     await fsp.mkdir(path.dirname(dest), { recursive: true });
     await fsp.copyFile(file, dest);
   }
   for (const resource of options.resources) {
-    const rel = path.relative(options.sourceRoot, resource);
-    const dest = path.join(resourceDir, rel.startsWith('..') ? path.basename(resource) : rel);
+    const entryName =
+      resource.entryName ??
+      (() => {
+        const rel = path.relative(options.sourceRoot, resource.path);
+        return rel.startsWith('..') ? path.basename(resource.path) : rel;
+      })();
+    const dest = path.join(resourceDir, entryName);
     await fsp.mkdir(path.dirname(dest), { recursive: true });
-    await fsp.copyFile(resource, dest);
+    await fsp.copyFile(resource.path, dest);
   }
 
   // 只要工程里有 scala（含依赖文件），就必须启用 scala 插件；它同时会编译 java 源码
-  const codeType: 'java' | 'scala' = options.files.some(file => file.toLowerCase().endsWith('.scala'))
-    ? 'scala'
-    : options.codeType;
+  const hasScala = options.files.some(file => file.toLowerCase().endsWith('.scala')) || options.hasScala;
   const pom = buildPomXml({
     artifactId: options.artifactId,
     mainClass: options.mainClass,
-    codeType,
-    frameworks: options.frameworks ?? (options.framework ? [options.framework] : []),
+    hasScala,
+    scalaVersion: options.scalaVersion,
+    javaRelease: options.javaRelease,
     packageType: options.packageType,
-    extraDependencies: options.extraDependencies
+    dependencies: options.dependencies
   });
   const pomPath = path.join(options.buildDir, 'pom.xml');
   await fsp.writeFile(pomPath, pom, 'utf8');
@@ -307,13 +297,12 @@ export function resolvePomValue(value: string, props: Record<string, string>, de
 }
 
 /**
- * 解析 app 目录 pom.xml 里可独立解析的第三方依赖（给编译工程补齐 classpath，fat 时打进 jar）。
+ * 解析模块 pom.xml 里的依赖声明（**不过滤 scope**，调用方按需筛选）。
  *
  * - 跳过 dependencyManagement（它只管理版本，不是真实依赖）；
- * - 跳过 provided / test / system（provided 由平台按框架统一提供，test 与运行无关，
- *   system 依赖本地路径，生成工程里无法解析）；
  * - groupId / artifactId / version 里的 `${...}` 先用 pom 的 properties 展开
- *   （如 `spark-core_${scala.binary.version}` → `spark-core_2.12`），展开后仍有占位才丢弃。
+ *   （如 `spark-core_${scala.binary.version}` → `spark-core_2.12`），展开后仍有占位才丢弃；
+ * - scope 原样保留：provided 参与编译但不进 fat jar（Maven/shade 语义），test/system 由调用方剔除。
  */
 export function parsePomDependencies(pomXml: string): PomDependency[] {
   if (!pomXml) {
@@ -335,9 +324,6 @@ export function parsePomDependencies(pomXml: string): PomDependency[] {
     if ([groupId, artifactId, version, scope].some(item => item.includes('${'))) {
       continue;
     }
-    if (scope === 'provided' || scope === 'test' || scope === 'system') {
-      continue;
-    }
     const key = `${groupId}:${artifactId}`;
     if (seen.has(key)) {
       continue;
@@ -348,7 +334,7 @@ export function parsePomDependencies(pomXml: string): PomDependency[] {
   return result;
 }
 
-/** 读取 app 的 pom.xml 并解析依赖；文件不存在或读取失败按「无第三方依赖」处理 */
+/** 读取模块的 pom.xml 并解析依赖（含 provided）；文件不存在或读取失败按「无依赖」处理 */
 export async function readPomDependencies(pomPath: string | undefined): Promise<PomDependency[]> {
   if (!pomPath) {
     return [];
@@ -358,6 +344,18 @@ export async function readPomDependencies(pomPath: string | undefined): Promise<
   } catch {
     return [];
   }
+}
+
+/** Java 编译版本：取模块 pom 的 maven.compiler.{release,target,source}；`1.8` 归一为 `8`；缺省 undefined */
+export function pomJavaRelease(pomXml: string): string | undefined {
+  const props = parsePomProperties(pomXml ?? '');
+  const raw =
+    props['maven.compiler.release'] ?? props['maven.compiler.target'] ?? props['maven.compiler.source'] ?? undefined;
+  if (!raw) {
+    return undefined;
+  }
+  const normalized = raw.trim().replace(/^1\.(\d+)$/, '$1');
+  return /^\d+$/.test(normalized) ? normalized : undefined;
 }
 
 /** Maven 位置：显式配置 > MAVEN_HOME > ~/.dataforge/toolchain/apache-maven-* > PATH 中的 mvn */

@@ -12,7 +12,9 @@ import {
   detectLayer,
   isValidDataForgePackage,
   layerOfPackage,
+  firstPackageOf,
   normalizeRelativePath,
+  packageOfSource,
   shouldSkipDirectory
 } from '../src/browser/dataforge/services/projectLayout';
 import { classifyScheduleFile } from '../src/browser/dataforge/schedule/gate';
@@ -119,6 +121,20 @@ describe('包名规则（com.dataforge + 分层）', () => {
     assert.equal(layerOfPackage('com.dataforge.ods.job'), 'ods');
     assert.equal(layerOfPackage('com.dataforge.dim.report'), 'dim');
     assert.equal(layerOfPackage('com.dataforge.ads.report'), 'ads');
+  });
+
+  test('package 声明：Scala 连续 package 子句按嵌套拼接', () => {
+    const code = ['package com.dataforge.ods.send', '', 'package com.demo.producer', '', 'object Job {}'].join('\n');
+    assert.equal(packageOfSource(code), 'com.dataforge.ods.send.com.demo.producer');
+    assert.equal(packageOfSource('package com.dataforge.ods;\npublic class Job {}'), 'com.dataforge.ods');
+    assert.equal(packageOfSource('public class Job {}'), '');
+  });
+
+  test('firstPackageOf 只取第一条 package（命名中段口径，不被后续 package 撑爆）', () => {
+    const code = ['package com.dataforge.ods.send', '', 'package com.demo.producer', '', 'object Job {}'].join('\n');
+    assert.equal(firstPackageOf(code), 'com.dataforge.ods.send');
+    assert.equal(firstPackageOf('package com.dataforge.ods;\npublic class Job {}'), 'com.dataforge.ods');
+    assert.equal(firstPackageOf('public class Job {}'), '');
   });
 
   test('groupId 或分层不合法时拒绝', () => {

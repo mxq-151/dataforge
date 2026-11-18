@@ -4,6 +4,7 @@
  * 控制端口需要一次性 token，统一走 controlFetch。
  */
 import { controlFetch } from '../services/control-client';
+import { packageOfSource } from '../../../common/package-name';
 
 export interface CompileRequestPayload {
   codeContent: string;
@@ -15,16 +16,13 @@ export interface CompileRequestPayload {
   /** 批量入口源码（键=绝对路径）；不传则编译服务读磁盘 */
   entryContents?: Record<string, string>;
   projectRoot?: string;
-  sourceRoots?: string[];
   packageName?: string;
   fileName?: string;
   projectCode?: string;
   mavenHome?: string;
-  /** spark-app / flink-app 决定 pom 中 provided 依赖；缺省由后端按路径/源码判断 */
-  framework?: 'spark' | 'flink';
-  /** thin（默认）/ fat：fat 会把 app pom 的第三方依赖一起打进 jar */
+  /** thin（默认）/ fat：fat 会把模块 pom 里 compile/runtime 依赖一起打进 jar（版本取自模块 pom） */
   packageType?: 'thin' | 'fat';
-  /** app 的 pom.xml；缺省由后端按框架查找 */
+  /** 模块 pom.xml；缺省用入口所在 Maven 模块的 pom.xml */
   appPomPath?: string;
 }
 
@@ -54,10 +52,9 @@ export interface NodeCompileResult {
   entries?: CompileEntryResult[];
 }
 
-/** 从源码提取 package（与原项目 compileService 的正则一致） */
+/** 从源码提取 package（与 Node 侧同一实现：Scala 连续 package 子句按嵌套拼接） */
 export function extractSourcePackage(code: string): string {
-  const match = code.match(/^package\s+([\w.]+)\s*;?\s*$/m);
-  return match ? match[1] : '';
+  return packageOfSource(code);
 }
 
 export const COMPILE_ENDPOINT = 'http://127.0.0.1:4097/compile/java-scala';

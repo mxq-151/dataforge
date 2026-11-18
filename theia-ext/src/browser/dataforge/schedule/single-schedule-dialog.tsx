@@ -12,6 +12,7 @@ import {
 import { DeployEnv, DEFAULT_DEPLOY_ENV, ScheduleFile, useDsCatalog, withDeployEnvSuffix } from './schedule-shared';
 import DeployEnvRadio from './deploy-env-radio';
 import { composeTaskName, composeWorkflowBaseName, dirNameOf, leafNameOf, scheduleScopeOf } from './name-rules';
+import { firstPackageOf } from '../services/projectLayout';
 import { detectSqlType, sanitizeDsName, stripFileHeader } from './task-node';
 import { parseDependencyHeader } from './workflow-dependencies';
 import { parseFileHeader } from '../utils/fileHeader';
@@ -149,7 +150,7 @@ export const SingleScheduleDialog: React.FC<SingleScheduleDialogProps> = ({
     () =>
       scheduleScopeOf({
         dirPath: dirNameOf(file.relativePath),
-        packageName: file.ext === 'java' || file.ext === 'scala' ? packageOfSource(content) : undefined
+        packageName: file.ext === 'java' || file.ext === 'scala' ? firstPackageOf(content) : undefined
       }),
     [file.relativePath, file.ext, content]
   );

@@ -135,6 +135,15 @@ describe('编译参数：框架由所在 app 目录决定', () => {
     assert.equal(plan.framework, undefined);
     assert.equal(plan.codeType, 'scala');
   });
+
+  test('连续 package：主类用拼接包名，命名中段只用第一条', () => {
+    const plan = jarCompilePlan(
+      file('spark-app/src/main/scala/com/dataforge/ods/send/Order.scala', 'SPARK', 'scala'),
+      ['package com.dataforge.ods.send', '', 'package com.demo.producer', '', 'object Order {}'].join('\n')
+    );
+    assert.equal(plan.packageName, 'com.dataforge.ods.send.com.demo.producer');
+    assert.equal(plan.firstPackageName, 'com.dataforge.ods.send');
+  });
 });
 
 describe('节点参数回填', () => {
@@ -357,7 +366,6 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
     assert.deepEqual(result.errors, []);
     assert.equal(seenCompileRequests.length, 1);
     assert.equal(seenCompileRequests[0].codeType, 'scala');
-    assert.equal(seenCompileRequests[0].framework, 'spark');
 
     // 资源目录 = {项目编码}/{包名去 groupId}/{环境}，逐级创建
     const dir = 'olist/ods/test';
@@ -391,7 +399,6 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
 
     assert.deepEqual(result.errors, []);
     assert.equal(seenCompileRequests[0].codeType, 'java');
-    assert.equal(seenCompileRequests[0].framework, 'flink');
     const params = JSON.parse(result.node.taskParams);
     assert.equal(params.programType, 'JAVA');
     assert.equal(params.appName, 'olist_ods_test_Job');
@@ -447,6 +454,27 @@ describe('prepareJarNode：框架分支与路径拼装', () => {
       params.map(item => item.appName),
       ['olist_ods_test_JobA', 'olist_ods_test_JobB', 'olist_ods_test_JobC']
     );
+  });
+
+  test('误留两条 package 时：命名中段取第一条（ods_send），不受第二条影响', async () => {
+    installCompileFetchStub();
+    const calls = { dirs: [] as string[], uploads: [] as Array<{ name: string; currentDir: string }> };
+    const result = await prepareJarNode({
+      api: dsApiStub(calls),
+      readJarBytes: async () => new Uint8Array([1]),
+      node: node('SPARK', 'olist_ods_send_test_Order') as never,
+      file: file('spark-app/src/main/scala/com/dataforge/ods/send/Order.scala', 'SPARK', 'scala'),
+      content: ['package com.dataforge.ods.send', '', 'package com.demo.producer', '', 'object Order {}'].join('\n'),
+      projectCode: 'olist',
+      projectRoot: '/repo',
+      deployEnv: 'test'
+    });
+
+    assert.deepEqual(result.errors, []);
+    // 资源目录 = {项目编码}/{第一条 package 去 groupId}/{环境}
+    assert.deepEqual(calls.dirs, ['olist', 'ods_send', 'test']);
+    assert.match(calls.uploads[0].name, /^olist_ods_send_test_\d{14}\.jar$/);
+    assert.equal(calls.uploads[0].currentDir, '/base/olist/ods_send/test');
   });
 
   test('批量里不需要 jar 的节点保持原样且不参与编译', async () => {

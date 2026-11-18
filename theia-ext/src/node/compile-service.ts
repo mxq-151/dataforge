@@ -2,10 +2,14 @@
  * Java / Scala 编译服务（Node 侧，Maven 实现）。
  *
  * 流程：
- * 1. 从入口文件出发解析项目内依赖（source-dependency-resolver），拷贝真正需要的源码/资源
- * 2. 生成最小 pom（外部依赖 provided，不 shade），执行 `mvn package`
- * 3. 产出 jar（target/app.jar）：默认薄 jar，只含项目自身 class 与资源；
- *    packageType=fat 时用 shade 把 app 的 pom.xml 里第三方依赖一起打进 jar
+ * 1. 入口文件在带 pom.xml 的 Maven 模块里（spark-app / flink-app / 任意子模块）时，
+ *    **整个模块**的 src/main/{java,scala} 与 src/main/resources 一起交给 Maven 编译——
+ *    依赖解析、哪些类要进 jar 全部交给 Maven，不再用正则/前缀表挑选源码
+ * 2. 生成最小 pom（框架依赖 provided，第三方依赖取自模块 pom），执行 `mvn package`
+ * 3. 产出 jar（target/app.jar）：thin 只含项目 class；packageType=fat 时用 shade
+ *    把模块 pom 里的第三方依赖一起打进 jar
+ *
+ * 不在模块里的散落文件退化为「只编译该文件」。
  *
  * 批量入口（entryPaths）：多个程序铺到同一个工程里，只跑一次 Maven、只产出一个 jar，
  * entries 返回每个入口的 package/class/mainClass，供各调度任务分别回填主类。
@@ -16,15 +20,17 @@
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { ResolvedSources, deriveSourceRoot, resolveSourceClosure } from './source-dependency-resolver.js';
+import { spawn } from 'node:child_process';
+import { packageOfSource } from '../common/package-name.js';
 import {
-  BuildFramework,
   PackageType,
   PomDependency,
+  ProjectResource,
+  pomJavaRelease,
   prepareMavenProject,
-  readPomDependencies,
   runMavenPackage
 } from './maven-build.js';
+import { parsePomDependencies } from './maven-build.js';
 
 export interface CompileRequest {
   codeContent: string;
@@ -36,9 +42,8 @@ export interface CompileRequest {
   entryPaths?: string[];
   /** 批量入口对应源码（键=绝对路径）；缺省读磁盘，界面有未保存修改时可传 */
   entryContents?: Record<string, string>;
-  /** 项目源码根目录 */
+  /** 项目源码根目录（仅作 pom 兜底查找与模块查找的起点提示；源码集合由 Maven 模块决定） */
   projectRoot?: string;
-  sourceRoots?: string[];
   packageName?: string;
   fileName?: string;
   projectCode?: string;
@@ -46,11 +51,9 @@ export interface CompileRequest {
   mavenHome?: string;
   /** 临时编译目录根，默认系统临时目录/dataforge-compile */
   buildRoot?: string;
-  /** 强制指定框架（spark-app / flink-app）；缺省按入口路径与源码 import 判断 */
-  framework?: 'spark' | 'flink';
-  /** thin（默认）/ fat：fat 会把 app pom 的第三方依赖打进 jar */
+  /** thin（默认）/ fat：fat 会把模块 pom 里 compile/runtime 依赖打进 jar */
   packageType?: PackageType;
-  /** app 的 pom.xml（读取第三方依赖）；缺省按框架在项目根下查找 {spark-app|flink-app}/pom.xml */
+  /** 模块 pom.xml（读取依赖与版本）；缺省用入口所在 Maven 模块的 pom.xml */
   appPomPath?: string;
 }
 
@@ -85,8 +88,8 @@ export interface CompileResult {
 
 /** 从源码里取 package 声明 */
 export function extractPackageName(code: string): string {
-  const match = code.match(/^package\s+([\w.]+)\s*;?\s*$/m);
-  return match ? match[1] : '';
+  // 连续 package 子句按嵌套语义拼接（Scala 的 `package a` + `package b` = a.b）
+  return packageOfSource(code);
 }
 
 /** 取第一个 class/object 名（与原项目 compile.ts 一致） */
@@ -128,48 +131,6 @@ const timestamp = (): string => {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 };
 
-/** 入口路径在 spark-app / flink-app 下时直接决定框架与依赖来源 */
-const frameworkOfPath = (entryPath?: string): 'spark' | 'flink' | undefined => {
-  if (!entryPath) {
-    return undefined;
-  }
-  const normalized = entryPath.replace(/\\/g, '/');
-  if (/\/spark-app\//.test(normalized)) {
-    return 'spark';
-  }
-  if (/\/flink-app\//.test(normalized)) {
-    return 'flink';
-  }
-  return undefined;
-};
-
-const detectFramework = async (
-  entryPath: string | undefined,
-  files: string[],
-  codeContent: string
-): Promise<'spark' | 'flink' | undefined> => {
-  const byPath = frameworkOfPath(entryPath);
-  if (byPath) {
-    return byPath;
-  }
-  const sample = [codeContent];
-  for (const file of files) {
-    try {
-      sample.push(await fsp.readFile(file, 'utf8'));
-    } catch {
-      // 单个文件读失败不影响整体判断
-    }
-  }
-  const text = sample.join('\n');
-  if (/org\.apache\.spark|SparkSession|SparkConf|spark-submit/.test(text)) {
-    return 'spark';
-  }
-  if (/org\.apache\.flink|StreamExecutionEnvironment|ExecutionEnvironment|flink run/.test(text)) {
-    return 'flink';
-  }
-  return undefined;
-};
-
 /** 同一秒内多次构建（如批量里 spark/flink 两个分组）时目录不冲突 */
 let buildSequence = 0;
 
@@ -206,14 +167,85 @@ const entryOf = (input: { path: string; content: string; codeType: 'java' | 'sca
   };
 };
 
-/** 项目根：入口路径里 /spark-app/ 或 /flink-app/ 之前的部分（未显式传 projectRoot 时用） */
-const guessProjectRoot = (entryPath?: string): string => {
-  if (!entryPath) {
-    return '';
+/** 收集到的源码/资源（交给 Maven 编译，missing 保留字段兼容旧返回结构，恒为空） */
+interface CollectedSources {
+  files: string[];
+  resources: ProjectResource[];
+  missing: string[];
+}
+
+const pathExists = async (target: string): Promise<boolean> => {
+  try {
+    await fsp.access(target);
+    return true;
+  } catch {
+    return false;
   }
-  const normalized = entryPath.replace(/\\/g, '/');
-  const hit = /\/(spark-app|flink-app)\//.exec(normalized);
-  return hit ? normalized.slice(0, hit.index) : '';
+};
+
+/**
+ * 入口文件所属的 Maven 模块根：从入口目录向上找最近的「pom.xml + src/main」组合。
+ * 找到即以它为单位编译——依赖、源码集合都交给 Maven，不再人工挑选。
+ * 注意不按 projectRoot 截断：调用方可能传的是 src/main/xxx 这类源码根，
+ * 模块（spark-app 等）在其上层，所以一路向上直到文件系统根（最多 12 层）。
+ */
+const findModuleRoot = async (entryPath: string): Promise<string | undefined> => {
+  let dir = path.dirname(path.resolve(entryPath));
+  for (let depth = 0; depth < 12 && path.dirname(dir) !== dir; depth += 1) {
+    if ((await pathExists(path.join(dir, 'pom.xml'))) && (await pathExists(path.join(dir, 'src', 'main')))) {
+      return dir;
+    }
+    dir = path.dirname(dir);
+  }
+  return undefined;
+};
+
+const listFilesRecursively = async (dir: string, filter?: (file: string) => boolean): Promise<string[]> => {
+  const result: string[] = [];
+  const walk = async (current: string): Promise<void> => {
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = await fsp.readdir(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const target = path.join(current, entry.name);
+      if (entry.isDirectory()) {
+        await walk(target);
+      } else if (entry.isFile() && (!filter || filter(target))) {
+        result.push(target);
+      }
+    }
+  };
+  await walk(dir);
+  return result;
+};
+
+const MODULE_LANGUAGE_DIRS = ['java', 'scala'] as const;
+const SOURCE_FILE_SUFFIX = new Set(['.java', '.scala']);
+
+/**
+ * 收集模块的**全部**源码与资源：
+ * - src/main/java 与 src/main/scala 下所有 .java/.scala（标准 Maven 布局，Maven 自己决定哪些参与编译）
+ * - src/main/resources 下所有文件，entryName 保持相对路径（资源在 jar 里照常出现在根路径）
+ */
+const collectModuleSources = async (
+  moduleRoot: string
+): Promise<{ files: string[]; resources: ProjectResource[] }> => {
+  const files: string[] = [];
+  for (const language of MODULE_LANGUAGE_DIRS) {
+    const found = await listFilesRecursively(path.join(moduleRoot, 'src', 'main', language), file =>
+      SOURCE_FILE_SUFFIX.has(path.extname(file).toLowerCase())
+    );
+    files.push(...found);
+  }
+  const resourcesRoot = path.join(moduleRoot, 'src', 'main', 'resources');
+  const resources = (await listFilesRecursively(resourcesRoot)).map(file => ({
+    path: file,
+    entryName: path.relative(resourcesRoot, file).replace(/\\/g, '/')
+  }));
+  return { files, resources };
 };
 
 /**
@@ -271,7 +303,7 @@ export async function compileJavaScala(req: CompileRequest, onOutput?: (chunk: s
   const packageName = (req.packageName ?? primary.packageName).trim();
   const className = primary.className;
   const mainClass = packageName ? `${packageName}.${className}` : className;
-  const sourceRoot = req.projectRoot || (primary.path ? deriveSourceRoot(primary.path, packageName) : '');
+  const sourceRoot = req.projectRoot || (primary.path ? path.dirname(primary.path) : '');
   const entries: CompileEntryInfo[] = entryInputs.map(entry => ({
     entryPath: entry.path,
     fileName: entry.fileName,
@@ -309,44 +341,23 @@ export async function compileJavaScala(req: CompileRequest, onOutput?: (chunk: s
   onOutput?.(`[compile] 包名：${packageName || '(默认包)'} · 主类：${mainClass}\n`);
   onOutput?.(`[compile] 打包方式：${packageType === 'fat' ? 'fat jar（含 app pom 的第三方依赖）' : 'thin jar（只含项目 class）'}\n`);
 
-  let resolved: ResolvedSources;
-  if (entryInputs.every(entry => !!entry.path) && sourceRoot) {
-    onOutput?.('[compile] 解析项目内源码依赖…\n');
-    const files = new Set<string>();
-    const resources = new Set<string>();
-    const missing: string[] = [];
-    const wildcards = new Set<string>();
-    try {
-      for (const entry of entryInputs) {
-        const one = await resolveSourceClosure({
-          entryPath: entry.path,
-          projectRoot: sourceRoot,
-          sourceRoots: req.sourceRoots
-        });
-        one.files.forEach(file => files.add(file));
-        one.resources.forEach(file => resources.add(file));
-        one.missing.forEach(item => {
-          if (!missing.includes(item)) {
-            missing.push(item);
-          }
-        });
-        one.wildcardPackages.forEach(item => wildcards.add(item));
+  // 交给 Maven：入口在 Maven 模块里时收集**整个模块**的源码/资源（不再按 import 挑文件），
+  // 依赖解析与「哪些类进 jar」全部由 Maven 决定
+  let resolved: CollectedSources;
+  const moduleRoot = entryInputs.every(entry => !!entry.path) ? await findModuleRoot(primary.path) : undefined;
+  if (moduleRoot) {
+    onOutput?.(`[compile] 按 Maven 模块编译：${moduleRoot}\n`);
+    const collected = await collectModuleSources(moduleRoot);
+    const files = [...collected.files];
+    for (const entry of entryInputs) {
+      if (entry.path && !files.includes(entry.path)) {
+        files.push(entry.path);
       }
-    } catch (err) {
-      return empty(`依赖解析失败：${err instanceof Error ? err.message : String(err)}`);
     }
-    resolved = {
-      files: [...files],
-      resources: [...resources],
-      missing,
-      wildcardPackages: [...wildcards]
-    };
-    if (resolved.files.length === 0) {
-      resolved.files = entryInputs.map(entry => entry.path);
-    }
-    onOutput?.(`[compile] 已收集 ${resolved.files.length} 个源文件，缺失 ${resolved.missing.length} 项\n`);
+    resolved = { files, resources: collected.resources, missing: [] };
+    onOutput?.(`[compile] 收集模块源码 ${files.length} 个、资源 ${resolved.resources.length} 个\n`);
   } else {
-    // 兜底：没有入口路径时只编译传入的源码（调用方仍会收到 missing=[]）
+    // 兜底：入口不在 Maven 模块里时只编译传入的源码（调用方仍会收到 missing=[]）
     // 先落到 buildDir/.sources，再由 prepareMavenProject 按 package 铺到 src/main 下，
     // 避免同一文件既在源码根又在包目录里被编译两次
     const fallbackFiles: string[] = [];
@@ -356,42 +367,53 @@ export async function compileJavaScala(req: CompileRequest, onOutput?: (chunk: s
       await fsp.writeFile(fallback, entry.content, 'utf8');
       fallbackFiles.push(fallback);
     }
-    resolved = { files: fallbackFiles, resources: [], missing: [], wildcardPackages: [] };
-    onOutput?.('[compile] 未提供入口路径，按单文件编译\n');
+    resolved = { files: fallbackFiles, resources: [], missing: [] };
+    onOutput?.('[compile] 未找到 Maven 模块，按单文件编译\n');
   }
 
-  // 框架取所有入口的并集：批量里 spark-app / flink-app 同时存在时都按 provided 引入
-  const frameworks: BuildFramework[] = [];
-  const addFramework = (framework: 'spark' | 'flink' | undefined): void => {
-    if (framework && !frameworks.includes(framework)) {
-      frameworks.push(framework);
-    }
-  };
-  addFramework(req.framework);
-  entryInputs.forEach(entry => addFramework(frameworkOfPath(entry.path)));
-  if (frameworks.length === 0) {
-    addFramework(await detectFramework(primary.path || undefined, resolved.files, primary.content));
-  }
-
-  // app 的 pom.xml 里声明的第三方依赖：始终参与编译，fat 时打进 jar
-  const projectRoot = req.projectRoot || guessProjectRoot(primary.path) || sourceRoot;
-  const pomPaths = req.appPomPath
-    ? [req.appPomPath]
-    : frameworks.map(framework => path.join(projectRoot, `${framework}-app`, 'pom.xml'));
-  const extraDependencies: PomDependency[] = [];
+  // 依赖与版本全部来自模块 pom（不再写死任何框架/版本）：
+  // - provided 依赖参与编译、不进 jar（thin/fat 同语义，由 Maven 保证）
+  // - compile/runtime 依赖参与编译，fat 时由 shade 打进 jar
+  // - scala 版本取模块 pom 的 scala-library 声明；Java 编译版本取 maven.compiler.{release,target,source}
+  const pomPaths = req.appPomPath ? [req.appPomPath] : moduleRoot ? [path.join(moduleRoot, 'pom.xml')] : [];
+  const dependencies: PomDependency[] = [];
   const seenDependency = new Set<string>();
+  let modulePomXml = '';
   for (const pomPath of [...new Set(pomPaths)]) {
-    for (const dep of await readPomDependencies(pomPath)) {
+    let pomXml = '';
+    try {
+      pomXml = await fsp.readFile(pomPath, 'utf8');
+    } catch {
+      pomXml = '';
+    }
+    if (pomXml && !modulePomXml) {
+      modulePomXml = pomXml;
+    }
+    for (const dep of parsePomDependencies(pomXml)) {
+      // test/system 依赖与编译、运行无关；provided 保留（编译需要，shade 不会打进 jar）
+      if (dep.scope === 'test' || dep.scope === 'system') {
+        continue;
+      }
       const key = `${dep.groupId}:${dep.artifactId}`;
       if (!seenDependency.has(key)) {
         seenDependency.add(key);
-        extraDependencies.push(dep);
+        dependencies.push(dep);
       }
     }
   }
 
-  const artifactBase =
-    req.fileName || (entryInputs.length > 1 ? req.projectCode || 'batch-app' : className);
+  const hasScalaSources = resolved.files.some(file => file.toLowerCase().endsWith('.scala'));
+  const scalaVersion = dependencies.find(
+    dep => dep.groupId === 'org.scala-lang' && dep.artifactId === 'scala-library'
+  )?.version;
+  if (hasScalaSources && !scalaVersion) {
+    return empty(
+      '工程包含 Scala 源码，但模块 pom.xml 未声明 scala-library，无法确定 Scala 版本；请在模块 pom 的 <dependencies> 里声明 org.scala-lang:scala-library（版本与集群一致）'
+    );
+  }
+  const javaRelease = pomJavaRelease(modulePomXml);
+
+  const artifactBase = req.fileName || (entryInputs.length > 1 ? req.projectCode || 'batch-app' : className);
   const artifactId = artifactBase.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_-]/g, '_') || 'app';
   try {
     await prepareMavenProject({
@@ -402,13 +424,20 @@ export async function compileJavaScala(req: CompileRequest, onOutput?: (chunk: s
       buildDir,
       artifactId,
       mainClass,
-      frameworks,
       packageType,
-      extraDependencies
+      dependencies,
+      hasScala: hasScalaSources,
+      scalaVersion,
+      javaRelease
     });
-    const frameworkNote = frameworks.length > 0 ? `${frameworks.join('+')} 依赖按 provided 引入` : '无框架依赖';
-    const dependencyNote = extraDependencies.length > 0 ? `，第三方依赖 ${extraDependencies.length} 条` : '';
-    onOutput?.(`[compile] 已生成 Maven 工程（${frameworkNote}${dependencyNote}）\n\n`);
+    // 依赖为 0 时把查找过的 pom 打出来，便于区分「真没有第三方依赖」和「pom 路径没找到」
+    const dependencyNote =
+      dependencies.length > 0
+        ? `依赖 ${dependencies.length} 条（取自 ${[...new Set(pomPaths)].join('、') || '未指定'}）`
+        : `未发现依赖（查找过：${[...new Set(pomPaths)].join('、') || '未指定'}）`;
+    onOutput?.(
+      `[compile] 已生成 Maven 工程（${hasScalaSources ? `scala ${scalaVersion ?? '?'} + ` : ''}java${javaRelease ? ` ${javaRelease}` : ''}，${dependencyNote}）\n\n`
+    );
   } catch (err) {
     return empty(`准备 Maven 工程失败：${err instanceof Error ? err.message : String(err)}`, '', resolved.missing, resolved.files);
   }
@@ -425,10 +454,19 @@ export async function compileJavaScala(req: CompileRequest, onOutput?: (chunk: s
   }
   onOutput?.(`\n[compile] 编译成功，产物：${maven.jarPath}\n`);
 
+  // 类级闭包裁剪（JDK jdeps）：入口没引用到的本项目类与第三方类都不进 jar。
+  // 反射加载（如 kafka 的 key.serializer 按类名字符串 Class.forName）字节码看不见，
+  // 由扫描 class 常量池中的类名字符串补回——见 pruneJarByEntryClosure。
+  const pruned = await pruneJarByEntryClosure({
+    jarPath: maven.jarPath,
+    entryClasses: entries.map(entry => entry.mainClass),
+    onOutput
+  });
+
   return {
     success: true,
     jarPath: maven.jarPath,
-    output: maven.output + (missingNote ? `\n${missingNote}` : ''),
+    output: maven.output + (missingNote ? `\n${missingNote}` : '') + (pruned ? '\n[compile] 已按入口引用裁剪未使用的类\n' : ''),
     error: '',
     packageName,
     className,
@@ -440,3 +478,296 @@ export async function compileJavaScala(req: CompileRequest, onOutput?: (chunk: s
     entries
   };
 }
+/** JDK 工具（jdeps / jar）：优先 JAVA_HOME，缺省用 PATH */
+const jdkTool = (name: 'jdeps' | 'jar'): string => {
+  const home = process.env.JAVA_HOME;
+  return home ? path.join(home, 'bin', name) : name;
+};
+
+interface CommandResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+}
+
+const runCommand = (command: string, args: string[], cwd?: string): Promise<CommandResult> =>
+  new Promise(resolve => {
+    const child = spawn(command, args, { cwd, env: { ...process.env } });
+    let stdout = '';
+    let stderr = '';
+    child.stdout?.on('data', chunk => {
+      stdout += String(chunk);
+    });
+    child.stderr?.on('data', chunk => {
+      stderr += String(chunk);
+    });
+    child.on('error', err => {
+      resolve({ ok: false, stdout, stderr: `${stderr}${err.message}` });
+    });
+    child.on('close', code => {
+      resolve({ ok: code === 0, stdout, stderr });
+    });
+  });
+
+/** class 文件在 jar 里的 entry → 全限定类名；`META-INF/versions/<n>/` 前缀剥掉并归并 */
+const fqcnOfEntry = (entry: string): string | undefined => {
+  if (!entry.endsWith('.class') || entry.endsWith('/')) {
+    return undefined;
+  }
+  const normalized = entry.replace(/^META\/INF\/versions\/\d+\//, '');
+  if (normalized.endsWith('/')) {
+    return undefined;
+  }
+  return normalized.slice(0, -'.class'.length).replace(/\//g, '.');
+};
+
+/** 从 jdeps `-verbose:class -filter:none` 输出解析「类 -> 类」依赖边（只保留 jar 内两端的边） */
+const jdepsEdgesOf = (output: string, jarClasses: Set<string>): Map<string, Set<string>> => {
+  const edges = new Map<string, Set<string>>();
+  for (const rawLine of output.split('\n')) {
+    const match = /^\s*([\w.$]+)\s+->\s+([\w.$]+)/.exec(rawLine);
+    if (!match) {
+      continue;
+    }
+    if (!jarClasses.has(match[1]) || !jarClasses.has(match[2])) {
+      continue;
+    }
+    const set = edges.get(match[1]) ?? new Set<string>();
+    set.add(match[2]);
+    edges.set(match[1], set);
+  }
+  return edges;
+};
+
+/**
+ * 解析 .class 文件的常量池，取出所有 UTF8 字符串常量。
+ * 用于发现「按类名字符串反射加载」的类（如 kafka 的 key.serializer），jdeps 的字节码边看不到它们。
+ */
+const stringConstantsOf = (classFile: Buffer): string[] => {
+  if (classFile.length < 10 || classFile.readUInt32BE(0) !== 0xcafebabe) {
+    return [];
+  }
+  const count = classFile.readUInt16BE(8);
+  let offset = 10;
+  const strings: string[] = [];
+  for (let index = 1; index < count && offset + 2 <= classFile.length; index += 1) {
+    const tag = classFile[offset];
+    offset += 1;
+    switch (tag) {
+      case 1: {
+        // Utf8
+        const length = classFile.readUInt16BE(offset);
+        offset += 2;
+        strings.push(classFile.subarray(offset, offset + length).toString('utf8'));
+        offset += length;
+        break;
+      }
+      case 5:
+      case 6:
+        // long / double 占两个常量池槽位
+        offset += 8;
+        index += 1;
+        break;
+      case 15:
+        // MethodHandle：tag(u1) + reference_kind(u1) + reference_index(u2)
+        offset += 3;
+        break;
+      case 3:
+      case 4:
+        offset += 4;
+        break;
+      case 9:
+      case 10:
+      case 11:
+      case 12:
+      case 17:
+      case 18:
+        offset += 4;
+        break;
+      case 7:
+      case 8:
+      case 16:
+      case 19:
+      case 20:
+        offset += 2;
+        break;
+      default:
+        // 未知 tag：放弃该文件剩余部分
+        return strings;
+    }
+  }
+  return strings;
+};
+
+/** 形如 `a.b.C` 的类名字符串（至少两段，允许内部类 `$`） */
+const CLASS_NAME_STRING = /^[A-Za-z_$][\w$]*(?:\.[\w$]+)+$/;
+
+/**
+ * 类级闭包裁剪（JDK jdeps + 常量池反射扫描）：
+ * - 字节码闭包：从入口 mainClass 沿 jdeps 依赖边可达的类才保留；
+ * - 反射补回：扫描保留类的常量池字符串，形如类名且 jar 中存在的 → 加入闭包（迭代到不动点），
+ *   kafka serializer/partitioner、Class.forName 这类运行期按类名加载的类不会被误删；
+ * - 未引用的本项目类与第三方类一律剔除；资源与 META-INF（含 multi-release）原样保留。
+ * jdeps 不可用 / 分析失败时跳过裁剪，产物退回未裁剪版本，不阻塞编译。
+ */
+const pruneJarByEntryClosure = async (options: {
+  jarPath: string;
+  entryClasses: string[];
+  onOutput?: (chunk: string) => void;
+}): Promise<boolean> => {
+  const { jarPath, entryClasses, onOutput } = options;
+  const jdepsBin = jdkTool('jdeps');
+  const jarBin = jdkTool('jar');
+  const skip = (reason: string): boolean => {
+    onOutput?.(`[compile] 跳过类裁剪：${reason}\n`);
+    return false;
+  };
+
+  try {
+    const listing = await runCommand(jarBin, ['tf', jarPath]);
+    if (!listing.ok) {
+      return skip('无法读取 jar 内容');
+    }
+    const entries = listing.stdout.split('\n').map(line => line.trim()).filter(Boolean);
+    const classEntries: Array<{ entry: string; fqcn: string }> = [];
+    for (const entry of entries) {
+      const fqcn = fqcnOfEntry(entry);
+      if (fqcn) {
+        classEntries.push({ entry, fqcn });
+      }
+    }
+    const jarClasses = new Set(classEntries.map(item => item.fqcn));
+
+    // -filter:none：jdeps 默认过滤同包依赖，会导致闭包漏掉同包引用的类
+    let jdeps = await runCommand(jdepsBin, ['--multi-release', '17', '-verbose:class', '-filter:none', jarPath]);
+    if (!jdeps.ok) {
+      // 旧版 JDK 的 jdeps 不认识 --multi-release，去掉重试一次
+      jdeps = await runCommand(jdepsBin, ['-verbose:class', '-filter:none', jarPath]);
+    }
+    if (!jdeps.ok) {
+      return skip('jdeps 分析失败');
+    }
+    const edges = jdepsEdgesOf(jdeps.stdout, jarClasses);
+
+    // 入口字节码闭包（BFS）
+    const keep = new Set<string>();
+    const queue = [...new Set(entryClasses)].filter(className => jarClasses.has(className));
+    if (queue.length === 0) {
+      return skip('入口主类不在 jar 中');
+    }
+    while (queue.length > 0) {
+      const className = queue.pop()!;
+      if (keep.has(className)) {
+        continue;
+      }
+      keep.add(className);
+      for (const target of edges.get(className) ?? []) {
+        if (!keep.has(target)) {
+          queue.push(target);
+        }
+      }
+    }
+
+    // 解包一次，供「删除裁剪类」与「常量池扫描」共用
+    const extractDir = `${jarPath}.prune`;
+    await fsp.rm(extractDir, { recursive: true, force: true });
+    await fsp.mkdir(extractDir, { recursive: true });
+    const unzip = await runCommand(jarBin, ['xf', path.resolve(jarPath)], extractDir);
+    if (!unzip.ok) {
+      return skip('jar 解包失败');
+    }
+
+    // 反射补回：扫描保留类的常量池类名字符串，命中 jar 内未保留的类 → 加入闭包，迭代到不动点
+    const reflectAdded = new Set<string>();
+    const scanned = new Set<string>();
+    let grew = true;
+    while (grew) {
+      grew = false;
+      const keepOwners = new Set([...keep].map(className => className.split('$')[0]));
+      for (const { entry, fqcn } of classEntries) {
+        if (scanned.has(entry) || !keepOwners.has(fqcn.split('$')[0])) {
+          continue;
+        }
+        scanned.add(entry);
+        let buffer: Buffer;
+        try {
+          buffer = await fsp.readFile(path.join(extractDir, entry));
+        } catch {
+          continue;
+        }
+        for (const text of stringConstantsOf(buffer)) {
+          if (!CLASS_NAME_STRING.test(text) || !jarClasses.has(text) || keep.has(text)) {
+            continue;
+          }
+          keep.add(text);
+          reflectAdded.add(text);
+          grew = true;
+        }
+      }
+      if (grew) {
+        // 新加入的类沿字节码依赖边继续扩展
+        const pending = [...reflectAdded];
+        while (pending.length > 0) {
+          const className = pending.pop()!;
+          for (const target of edges.get(className) ?? []) {
+            if (!keep.has(target)) {
+              keep.add(target);
+              pending.push(target);
+            }
+          }
+        }
+      }
+    }
+
+    // 最终保留集：顶层类名（`$` 之前）一致的 class 文件整体跟随（内部类 / Scala 伴生对象 / 匿名函数）
+    const keepOwners = new Set([...keep].map(className => className.split('$')[0]));
+    const remove: string[] = [];
+    let keptCount = 0;
+    for (const { entry, fqcn } of classEntries) {
+      if (keepOwners.has(fqcn.split('$')[0])) {
+        keptCount += 1;
+      } else {
+        remove.push(entry);
+      }
+    }
+    if (remove.length === 0) {
+      onOutput?.('[compile] 类裁剪：所有 class 都被入口引用，无需裁剪\n');
+      await fsp.rm(extractDir, { recursive: true, force: true });
+      return true;
+    }
+    onOutput?.(
+      `[compile] 类裁剪（jdeps 闭包 + 反射扫描）：入口 ${entryClasses.length} 个主类 → 保留 ${keptCount}/${jarClasses.size} 个 class，剔除 ${remove.length} 个` +
+        (reflectAdded.size > 0 ? `（反射补回 ${reflectAdded.size} 个）` : '') +
+        '\n'
+    );
+
+    for (const entry of remove) {
+      await fsp.rm(path.join(extractDir, entry), { force: true });
+    }
+    // 类删掉后父目录会变成空目录，jar 会把它们当目录项存下来；自底向上清理
+    const removeEmptyDirs = async (dir: string): Promise<void> => {
+      for (const child of await fsp.readdir(dir, { withFileTypes: true })) {
+        if (!child.isDirectory()) {
+          continue;
+        }
+        const sub = path.join(dir, child.name);
+        await removeEmptyDirs(sub);
+        if ((await fsp.readdir(sub)).length === 0) {
+          await fsp.rmdir(sub);
+        }
+      }
+    };
+    await removeEmptyDirs(extractDir);
+    const tmpJar = `${jarPath}.tmp`;
+    const repack = await runCommand(jarBin, ['cfM', tmpJar, '-C', extractDir, '.']);
+    if (!repack.ok) {
+      await fsp.rm(tmpJar, { force: true });
+      return skip('jar 重打包失败');
+    }
+    await fsp.rename(tmpJar, jarPath);
+    await fsp.rm(extractDir, { recursive: true, force: true });
+    return true;
+  } catch (err) {
+    return skip(err instanceof Error ? err.message : String(err));
+  }
+};

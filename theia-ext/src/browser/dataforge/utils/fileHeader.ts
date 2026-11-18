@@ -11,8 +11,9 @@
  * 解析器不再识别。
  */
 
-type SupportedLang = 'sql' | 'java' | 'scala' | 'python';
+import { packageOfSource } from '../../../common/package-name';
 
+type SupportedLang = 'sql' | 'java' | 'scala' | 'python';
 const getSupportedLang = (filename: string): SupportedLang | null => {
   const ext = filename.split('.').pop()?.toLowerCase();
   const extMap: Record<string, SupportedLang> = {
@@ -183,8 +184,9 @@ export interface HeaderValidationResult {
 }
 
 function extractPackageName(code: string): string | null {
-  const match = code.match(/^\s*package\s+([\w.]+)\s*;?\s*$/m);
-  return match ? match[1] : null;
+  // 连续 package 子句按嵌套拼接（与编译/调度侧同一口径）
+  const packageName = packageOfSource(code);
+  return packageName || null;
 }
 
 function extractClassName(code: string, ext: string): string | null {

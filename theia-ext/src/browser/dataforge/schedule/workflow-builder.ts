@@ -8,7 +8,7 @@
 import { DSDataSource, DSWorkflowEdge, DSWorkflowGlobalParam, DSWorkflowTaskNode, ExecutionType } from '../types/dolphinscheduler';
 import { ScheduleFile, buildTaskNode, deriveSingleTaskName, sanitizeDsName, stripFileHeader } from './task-node';
 import { composeTaskName, dirNameOf, scheduleScopeOf } from './name-rules';
-import { packageOfSource } from '../services/projectLayout';
+import { firstPackageOf } from '../services/projectLayout';
 import type { DeployEnv } from '../utils/deployEnv';
 import {
   ResolvedDependency,
@@ -98,7 +98,7 @@ export async function buildScheduleGraph(options: BuildGraphOptions): Promise<Sc
   const scopeOf = (file: ScheduleFile, text: string): string =>
     scheduleScopeOf({
       dirPath: dirNameOf(file.relativePath),
-      packageName: file.ext === 'java' || file.ext === 'scala' ? packageOfSource(text) : undefined
+      packageName: file.ext === 'java' || file.ext === 'scala' ? firstPackageOf(text) : undefined
     });
 
   selectedFiles.forEach((file, index) => {

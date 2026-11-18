@@ -9,6 +9,7 @@
  * - python/<env>/ 下不在 ods|dwd|dws|dim|ads 内的内容（venv 内部文件），以及 site-packages/__pycache__ 等
  * 其他目录（docs/、ddls/、项目根散落文件）都不是数据开发代码，不允许提交调度。
  */
+import { firstPackageOf as firstPackageOfCode, packageOfSource as packageOfSourceCode } from '../../../common/package-name';
 
 /** 数仓分层（最短合法包名的第三段，也是提交闸门要求出现的目录名） */
 export const WAREHOUSE_LAYERS = ['ods', 'dwd', 'dws', 'dim', 'ads'] as const;
@@ -189,10 +190,21 @@ export function layerOfPackage(packageName: string): WarehouseLayer | undefined 
   return match ? (match[1].toLowerCase() as WarehouseLayer) : undefined;
 }
 
-/** Java/Scala 源码的 package 声明（无声明返回空串） */
+/** Java/Scala 源码的 package 声明（无声明返回空串；连续 package 子句按嵌套拼接） */
 export function packageOfSource(code: string): string {
-  const match = code.match(/^\s*package\s+([\w.]+)\s*;?\s*$/m);
-  return match ? match[1] : '';
+  return packageOfSourceCode(code);
+}
+
+/**
+ * 第一条 package 子句（命名中段口径）。
+ *
+ * 工作流名 / 任务名 / 资源中心目录的中段沿用历史行为：只看第一条 package 声明
+ * （`com.dataforge.ods.send` → `ods_send`）。运行主类才用拼接后的完整包名
+ * （见 common/package-name.ts），两者不能混用——否则误留的第二条 package 会把
+ * 名称撑成 `ods_send_com_demo_producer` 这类长串。
+ */
+export function firstPackageOf(code: string): string {
+  return firstPackageOfCode(code);
 }
 
 export const PACKAGE_RULE_HINT = '包名必须形如 com.dataforge.ods[.子包]（第三段为 ods/dwd/dws/dim/ads）';

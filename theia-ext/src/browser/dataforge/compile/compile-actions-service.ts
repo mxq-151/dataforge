@@ -13,8 +13,7 @@ import { EditorManager } from '@theia/editor/lib/browser/editor-manager';
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { DataforgeService } from '../../dataforge-service';
 import { compileJavaScalaStream, extractSourcePackage } from '../schedule/compile-client';
-import { buildFrameworkOf, normalizeRelativePath } from '../services/projectLayout';
-import { sourceRootOf, switchSourceLanguage } from '../explorer/package-creation';
+import { normalizeRelativePath } from '../services/projectLayout';
 
 /** 只有 Java / Scala 源码可编译 */
 export function compileLanguageOf(path: string): 'java' | 'scala' | undefined {
@@ -99,22 +98,17 @@ export class CompileActionsService {
     const startedAt = Date.now();
 
     try {
-      // 源码根取 <app>/src/main/<java|scala>：项目内 import 按包名相对源码根解析，
-      // 同时把同级另一种语言的源码根作为附加根，跨语言引用也能找到
-      const sourceRoot = sourceRootOf(path);
-      const siblingRoot = sourceRoot ? switchSourceLanguage(sourceRoot.path, sourceRoot.language === 'java' ? 'scala' : 'java') : undefined;
+      // 源码集合交给 Maven：入口在 spark-app / flink-app 模块里时整模块编译，
+      // 依赖解析不再由前端挑选（module 检测在后端按「pom.xml + src/main」向上找）
       const result = await compileJavaScalaStream(
         {
           codeContent: content,
           codeType: language,
           entryPath: path,
-          projectRoot: sourceRoot?.path ?? root,
-          sourceRoots: siblingRoot ? [siblingRoot] : undefined,
+          projectRoot: root,
           fileName,
           packageName: extractSourcePackage(content),
-          projectCode: this.dataforge.selectedProject?.code,
-          // spark-app / flink-app 各自独立 Maven 工程，框架依赖随之切换（均 provided）
-          framework: buildFrameworkOf(normalizeRelativePath(this.relative(path, root)))
+          projectCode: this.dataforge.selectedProject?.code
         },
         {
           onLog: chunk => this.dataforge.appendOutputTask(chunk)

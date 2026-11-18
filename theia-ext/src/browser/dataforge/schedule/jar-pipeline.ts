@@ -16,6 +16,7 @@
 import { DolphinSchedulerApi, DSWorkflowTaskNode } from '../types/dolphinscheduler';
 import { ScheduleFile } from './task-node';
 import { compileJavaScala, extractSourcePackage } from './compile-client';
+import { firstPackageOf } from '../../../common/package-name';
 import type { CompileEntryResult } from './compile-client';
 import { buildFrameworkOf } from '../services/projectLayout';
 import {
@@ -46,13 +47,17 @@ export interface PreparedNodes {
 export type JarReader = (jarPath: string) => Promise<Uint8Array>;
 
 export interface JarCompilePlan {
+  /** 语言：扩展名决定 */
   codeType: 'java' | 'scala';
+  /** 完整包名（连续 package 子句按嵌套拼接）：编译兜底推 mainClass 用 */
   packageName: string;
-  /** spark-app / flink-app 各自独立 Maven 工程，框架依赖随之切换（均 provided） */
+  /** 第一条 package 子句：命名中段用（不能被误留的后续 package 撑爆） */
+  firstPackageName: string;
+  /** 入口所在的 app 目录（spark-app / flink-app）：批量分组用——每个模块单独编译成一个 jar */
   framework?: 'spark' | 'flink';
 }
 
-/** 打包方式：默认薄 jar；fat 会把 app pom.xml 里的第三方依赖一起打进 jar */
+/** 打包方式：默认薄 jar；fat 会把模块 pom.xml 里 compile/runtime 依赖一起打进 jar（版本取自模块 pom） */
 export type JarPackageType = 'thin' | 'fat';
 
 /** 编译参数：语言由扩展名决定，框架由所在 app 目录决定 */
@@ -60,6 +65,7 @@ export function jarCompilePlan(file: ScheduleFile, content: string): JarCompileP
   return {
     codeType: file.ext === 'scala' ? 'scala' : 'java',
     packageName: extractSourcePackage(content),
+    firstPackageName: firstPackageOf(content),
     framework: buildFrameworkOf(file.relativePath)
   };
 }
@@ -152,7 +158,8 @@ function commonScopeOf(items: CompilableNode[], hint?: string): string {
         .map(item =>
           scheduleScopeOf({
             dirPath: dirNameOf(item.file.relativePath),
-            packageName: item.plan.packageName || undefined
+            // 命名中段用第一条 package（历史口径）；拼接后的完整包名只用于运行主类
+            packageName: item.plan.firstPackageName || undefined
           })
         )
         .filter(Boolean)
@@ -240,14 +247,13 @@ export async function prepareJarNodes(options: JarNodesOptions): Promise<Prepare
     }
 
     const compile = await compileJavaScala({
-      // 批量走 entryPaths：源码由编译服务按入口读取（或 entryContents 传入），这里不需要正文
+      // 批量走 entryPaths：源码集合与依赖都由后端按 Maven 模块决定，这里不需要正文
       codeContent: '',
       codeType,
       entryPaths: items.map(item => item.file.path),
       entryContents,
       projectCode: options.projectCode,
       projectRoot: options.projectRoot,
-      framework,
       packageType: options.packageType ?? 'fat'
     });
     if (compile.command) {
