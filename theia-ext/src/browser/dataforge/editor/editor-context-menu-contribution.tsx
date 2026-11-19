@@ -5,6 +5,7 @@ import { EditorManager } from '@theia/editor/lib/browser/editor-manager';
 import { EditorWidget } from '@theia/editor/lib/browser/editor-widget';
 import { showOverlay } from '../components/overlay';
 import { EditorActionsService, languageOfPath } from './editor-actions-service';
+import { EditorTabRenameService } from './editor-tab-menu-contribution';
 import { CompileActionsService, isCompilableSource } from '../compile/compile-actions-service';
 
 interface MenuEntry {
@@ -72,6 +73,9 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
   @inject(CompileActionsService)
   protected readonly compile: CompileActionsService;
 
+  @inject(EditorTabRenameService)
+  protected readonly tabRename: EditorTabRenameService;
+
   onStart(): void {
     document.addEventListener('contextmenu', this.onContextMenu, true);
   }
@@ -130,6 +134,14 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
       entries.push({ label: '配置参数', run: () => void this.actions.openConfigParams() });
       entries.push({ label: '提交调度', run: () => void this.actions.submitSchedule() });
     }
+    // 重命名文件：与 IDEA 一样在标签上原地改名（Shift+F6）
+    entries.push({ separator: true });
+    entries.push({
+      label: '重命名文件',
+      shortcut: '⇧F6',
+      disabled: !widget.getResourceUri(),
+      run: () => this.tabRename.begin(widget)
+    });
     return entries;
   }
 

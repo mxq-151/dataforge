@@ -1109,6 +1109,11 @@ body.df-macos-titlebar #df-titlebar {
   padding: 4px 0 8px;
 }
 
+/* 树容器可编程聚焦（F2 / ⇧F6 只在树内生效），不要显示焦点描边 */
+.df-explorer__tree-scroll:focus {
+  outline: none;
+}
+
 .df-tree__row {
   display: flex;
   align-items: center;
@@ -1135,21 +1140,9 @@ body.df-macos-titlebar #df-titlebar {
   color: #bcd7ee;
 }
 
-/* 当前工作目录行：仅在树中标记状态，不显示路径 */
+/* 当前工作目录行：只用左侧色条标记状态，不加文字提示 */
 .df-tree__row--cwd {
   box-shadow: inset 2px 0 0 var(--df-accent);
-}
-
-.df-tree__cwd-tag {
-  margin-left: 6px;
-  padding: 0 6px;
-  height: 16px;
-  line-height: 16px;
-  border-radius: 8px;
-  background: rgba(0, 120, 212, 0.18);
-  color: var(--df-accent);
-  font-size: 10px;
-  flex-shrink: 0;
 }
 
 /* 文件树右键菜单 */
@@ -1567,6 +1560,87 @@ body.df-macos-titlebar #df-titlebar {
   color: #bcd7ee;
 }
 
+/* Java / Scala 包段：点号拼接后是一整段文字（IDEA 的包展示），不额外换行 */
+.df-tree__label-package {
+  white-space: nowrap;
+}
+
+/* 行内重命名（IDEA 手感）：紧贴名字的边框输入框，失败原因就地提示 */
+.df-tree__row--renaming {
+  /* 让错误提示盖住后续行 */
+  position: relative;
+  z-index: 5;
+}
+
+/* 重命名时不要裁掉下方的错误提示（label 默认 overflow: hidden） */
+.df-tree__label--renaming {
+  overflow: visible;
+}
+
+.df-tree__rename {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.df-tree__rename-input {
+  height: 18px;
+  padding: 0 4px;
+  border: 1px solid var(--df-accent);
+  border-radius: 2px;
+  background: #1e1e1e;
+  color: #ffffff;
+  font: inherit;
+  font-size: 12px;
+  line-height: 16px;
+  outline: none;
+}
+
+.df-tree__rename-input--error {
+  border-color: var(--df-red);
+}
+
+.df-tree__rename-error {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 60;
+  max-width: 360px;
+  padding: 3px 8px;
+  border: 1px solid var(--df-red);
+  border-radius: 3px;
+  background: #2b1b1b;
+  color: #f48771;
+  font-size: 11px;
+  line-height: 16px;
+  white-space: normal;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+/* 带快捷键提示的菜单项（重命名 ⇧F6） */
+.df-tree-menu__item--shortcut {
+  display: flex;
+  align-items: center;
+}
+
+/* 编辑器标签的原地重命名：把标签文字换成一个同高的输入框，不改变标签条布局 */
+.df-tab-rename-input {
+  max-width: 260px;
+  height: 18px;
+  padding: 0 3px;
+  border: 1px solid var(--df-accent);
+  border-radius: 2px;
+  background: #1e1e1e;
+  color: #ffffff;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.df-tab-rename-input--error {
+  border-color: var(--df-red);
+}
+
 .df-tree__size {
   margin-left: auto;
   padding-left: 8px;
@@ -1693,6 +1767,14 @@ body.df-macos-titlebar #df-titlebar {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 拖拽进行中的底栏提示：说明松开后是移动还是复制 */
+.df-explorer__hint {
+  flex: 1;
+  text-align: right;
+  padding-right: 8px;
+  color: #9cdcfe;
 }
 
 /* ============================= 执行结果（底部面板） ============================= */

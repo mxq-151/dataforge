@@ -3,6 +3,17 @@ import { IconChevron, IconFolder, IconFile, IconFolderOpen } from '../icons';
 import { ConfirmDialog, FileOpResult, FolderPickerDialog, PromptDialog } from './explorer-dialogs';
 import { SourceLanguage, parsePackageInput, planPackage, validatePackageSegments } from '../dataforge/explorer/package-creation';
 import { MAX_COMPACT_DEPTH, compactChainOf } from '../dataforge/explorer/tree-compact';
+import { chainLabelSegments, isPackageDir } from '../dataforge/explorer/package-label';
+import type { ChainLabelSegment } from '../dataforge/explorer/package-label';
+import { renameFieldError, renameSelectionOf, renameValueOf } from '../dataforge/explorer/inline-rename';
+import { packageRenameFieldError } from '../dataforge/explorer/package-rename';
+import {
+  TREE_DRAG_MIME,
+  decodeTreeDragPayload,
+  encodeTreeDragPayload,
+  isTreeDragDataTransfer,
+  planTreeDrop
+} from '../dataforge/explorer/tree-drag';
 
 export interface FsNode {
   name: string;
@@ -135,6 +146,128 @@ function collectDroppedItems(dataTransfer: DataTransfer): DroppedItem[] {
   return items;
 }
 
+/** 原地重命名的目标：行内编辑，不弹窗 */
+interface RenameTarget {
+  path: string;
+  initialName: string;
+  isFolder: boolean;
+}
+
+interface RenameFieldProps {
+  initialName: string;
+  isFolder: boolean;
+  /** 自定义校验（包目录按包名规则校验，其它按文件/目录名规则） */
+  validate?: (value: string) => string | undefined;
+  onCommit: (newName: string) => Promise<FileOpResult>;
+  onCancel: () => void;
+}
+
+/**
+ * 行内重命名输入框（IDEA 手感）：
+ * - 进入即聚焦，只选中主文件名（扩展名保持不动，避免误改后缀）；
+ * - 回车提交、Esc 放弃、点到别处也提交（与 IDEA / 资源管理器一致）；
+ * - 名称没变或为空视为放弃，不产生任何磁盘操作；
+ * - 失败原因就地显示在输入框下方，方便直接改名重试。
+ */
+const RenameField: React.FC<RenameFieldProps> = ({ initialName, isFolder, validate, onCommit, onCancel }) => {
+  const [value, setValue] = React.useState(initialName);
+  const [error, setError] = React.useState<string | undefined>(undefined);
+  const [busy, setBusy] = React.useState(false);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  // 卸载/提交只能发生一次：blur 与 Enter 可能先后触发（disabled 也会补一次 blur）
+  const finishedRef = React.useRef(false);
+  const busyRef = React.useRef(false);
+
+  React.useEffect(() => {
+    const input = inputRef.current;
+    if (!input) {
+      return;
+    }
+    input.focus();
+    const range = renameSelectionOf(initialName, isFolder);
+    input.setSelectionRange(range.start, range.end);
+  }, [initialName, isFolder]);
+
+  const finish = (): void => {
+    if (finishedRef.current) {
+      return;
+    }
+    finishedRef.current = true;
+    onCancel();
+  };
+
+  const submit = async (): Promise<void> => {
+    if (finishedRef.current || busyRef.current) {
+      return;
+    }
+    const next = renameValueOf(value, initialName);
+    if (next === undefined) {
+      finish();
+      return;
+    }
+    const invalid = validate ? validate(value) : renameFieldError(value, initialName);
+    if (invalid) {
+      setError(invalid);
+      inputRef.current?.focus();
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    setError(undefined);
+    try {
+      const result = await onCommit(next);
+      if (result.ok) {
+        finish();
+        return;
+      }
+      setError(result.error ?? '重命名失败');
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  };
+
+  return (
+    <span className="df-tree__rename">
+      <input
+        ref={inputRef}
+        className={`df-tree__rename-input ${error ? 'df-tree__rename-input--error' : ''}`}
+        value={value}
+        spellCheck={false}
+        autoComplete="off"
+        disabled={busy}
+        style={{ width: `${Math.max(6, Math.min(64, value.length + 1))}ch` }}
+        onChange={event => {
+          setValue(event.target.value);
+          setError(undefined);
+        }}
+        onMouseDown={event => event.stopPropagation()}
+        onClick={event => event.stopPropagation()}
+        onDoubleClick={event => event.stopPropagation()}
+        onBlur={() => {
+          void submit();
+        }}
+        onKeyDown={event => {
+          // 输入期间不让 F2 / 全局快捷键抢走按键
+          event.stopPropagation();
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            void submit();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            finish();
+          }
+        }}
+      />
+      {error && <span className="df-tree__rename-error">{error}</span>}
+    </span>
+  );
+};
+
 interface RowProps {
   node: FsNode;
   depth: number;
@@ -145,11 +278,19 @@ interface RowProps {
   selected: string | undefined;
   dropTargetPath: string | undefined;
   busy: boolean;
+  rename: RenameTarget | undefined;
+  /** 正在被拖动的条目（用于把源行压暗） */
+  draggingPaths: string[];
   onToggle: (node: FsNode) => void;
   onOpen: (node: FsNode) => void;
+  onSelect: (node: FsNode) => void;
   onContextMenu: (node: FsNode, event: React.MouseEvent) => void;
+  onDragStartNode: (node: FsNode, event: React.DragEvent) => void;
+  onDragEndNode: () => void;
   onDragOverNode: (node: FsNode, event: React.DragEvent) => void;
   onDropOnNode: (node: FsNode, event: React.DragEvent) => void;
+  onRenameCommit: (target: RenameTarget, newName: string) => Promise<FileOpResult>;
+  onRenameCancel: () => void;
 }
 
 function TreeNode({
@@ -162,11 +303,18 @@ function TreeNode({
   selected,
   dropTargetPath,
   busy,
+  rename,
+  draggingPaths,
   onToggle,
   onOpen,
+  onSelect,
   onContextMenu,
+  onDragStartNode,
+  onDragEndNode,
   onDragOverNode,
-  onDropOnNode
+  onDropOnNode,
+  onRenameCommit,
+  onRenameCancel
 }: RowProps): React.ReactElement {
   const isFolder = node.type === 'folder';
   // 单子目录链合并成一行：src / main / java；整行就代表链尾目录
@@ -174,17 +322,38 @@ function TreeNode({
   const tail = chain[chain.length - 1];
   const chainPaths = chain.map(item => item.path);
   const isOpen = expanded.has(node.path);
+  // Java / Scala 源码根之下的包段用点号拼接（IDEA 的包展示），其余仍用 /
+  const segments: ChainLabelSegment[] = isFolder ? chainLabelSegments(chain) : [{ text: node.name, package: false }];
   const isCwd = isFolder && chainPaths.some(path => stripTrailingSlash(path) === stripTrailingSlash(currentDir));
   const isDropTarget =
     isFolder && dropTargetPath !== undefined && chainPaths.some(path => stripTrailingSlash(path) === stripTrailingSlash(dropTargetPath));
   const isSelected = chainPaths.some(path => path === selected);
+  // 重命名作用在「这一行真正展示的目录」上：压缩链取链尾
+  const targetPath = isFolder ? tail.path : node.path;
+  const isRenaming = rename !== undefined && stripTrailingSlash(rename.path) === stripTrailingSlash(targetPath);
+  const isDragging = draggingPaths.some(path => stripTrailingSlash(path) === stripTrailingSlash(targetPath));
   const children = isFolder ? childrenOf.get(tail.path) : undefined;
+  const prefix = isRenaming ? segments.slice(0, -1) : [];
   return (
     <>
       <div
-        className={`df-tree__row ${isSelected ? 'df-tree__row--selected' : ''} ${isCwd ? 'df-tree__row--cwd' : ''} ${isDropTarget ? 'df-tree__row--drop' : ''}`}
-        style={{ paddingLeft: 8 + depth * 14, opacity: busy ? 0.7 : 1 }}
-        onClick={() => (isFolder ? onToggle(node) : onOpen(node))}
+        className={`df-tree__row ${isSelected ? 'df-tree__row--selected' : ''} ${isCwd ? 'df-tree__row--cwd' : ''} ${isDropTarget ? 'df-tree__row--drop' : ''} ${isRenaming ? 'df-tree__row--renaming' : ''}`}
+        style={{ paddingLeft: 8 + depth * 14, opacity: busy ? 0.7 : isDragging ? 0.45 : 1 }}
+        // 行内重命名时不允许拖动：输入框里拖选文字是正常操作
+        draggable={!isRenaming && !busy}
+        onDragStart={event => onDragStartNode(isFolder ? tail : node, event)}
+        onDragEnd={onDragEndNode}
+        onClick={() => {
+          if (isRenaming) {
+            return;
+          }
+          if (isFolder) {
+            onSelect(node);
+            onToggle(node);
+          } else {
+            onOpen(node);
+          }
+        }}
         // 右键 / 拖放都落到链尾目录：这才是这一行真正展示内容的目录
         onContextMenu={event => onContextMenu(tail, event)}
         onDragOver={event => onDragOverNode(isFolder ? tail : node, event)}
@@ -197,17 +366,27 @@ function TreeNode({
         <span className="df-tree__icon" style={{ color: isFolder ? '#dcb67a' : colorOf(node.name) }}>
           {isFolder ? isOpen ? <IconFolderOpen size={14} /> : <IconFolder size={14} /> : <IconFile size={14} />}
         </span>
-        <span className="df-tree__label">
-          {chain.length > 1
-            ? chain.map((item, index) => (
-                <React.Fragment key={item.path}>
-                  {index > 0 && <span className="df-tree__label-sep"> / </span>}
-                  <span className="df-tree__label-part">{item.name}</span>
-                </React.Fragment>
-              ))
-            : node.name}
+        <span className={`df-tree__label ${isRenaming ? 'df-tree__label--renaming' : ''}`}>
+          {/* 重命名时保留链前缀，只把链尾换成输入框：上下文不丢，改的也只是这一级 */}
+          {(isRenaming ? prefix : segments).map((segment, index) => (
+            <React.Fragment key={`${segment.text}-${index}`}>
+              {index > 0 && <span className="df-tree__label-sep"> / </span>}
+              <span className={segment.package ? 'df-tree__label-package' : 'df-tree__label-part'}>{segment.text}</span>
+            </React.Fragment>
+          ))}
+          {isRenaming && (
+            <>
+              {prefix.length > 0 && <span className="df-tree__label-sep"> / </span>}
+              <RenameField
+                initialName={rename.initialName}
+                isFolder={rename.isFolder}
+                validate={isFolder && isPackageDir(targetPath) ? value => packageRenameFieldError(value, rename.initialName) : undefined}
+                onCommit={newName => onRenameCommit(rename, newName)}
+                onCancel={onRenameCancel}
+              />
+            </>
+          )}
         </span>
-        {isCwd && <span className="df-tree__cwd-tag">工作目录</span>}
         {loading.has(node.path) && <span className="df-tree__size">…</span>}
       </div>
       {isFolder &&
@@ -225,11 +404,18 @@ function TreeNode({
             selected={selected}
             dropTargetPath={dropTargetPath}
             busy={busy}
+            rename={rename}
+            draggingPaths={draggingPaths}
             onToggle={onToggle}
             onOpen={onOpen}
+            onSelect={onSelect}
             onContextMenu={onContextMenu}
+            onDragStartNode={onDragStartNode}
+            onDragEndNode={onDragEndNode}
             onDragOverNode={onDragOverNode}
             onDropOnNode={onDropOnNode}
+            onRenameCommit={onRenameCommit}
+            onRenameCancel={onRenameCancel}
           />
         ))}
     </>
@@ -239,7 +425,6 @@ function TreeNode({
 type DialogState =
   | { kind: 'new-file' | 'new-folder'; parentDir: string }
   | { kind: 'new-package'; parentDir: string; language: SourceLanguage }
-  | { kind: 'rename'; node: FsNode }
   | { kind: 'delete'; node: FsNode }
   | { kind: 'move' | 'copy-to'; node: FsNode; targetDir: string };
 
@@ -277,6 +462,10 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
   const [notice, setNotice] = React.useState<Notice | undefined>(undefined);
   const [busy, setBusy] = React.useState(false);
   const [dropDir, setDropDir] = React.useState<string | undefined>(undefined);
+  /** 正在进行行内重命名的节点（同一时刻只允许一个） */
+  const [renaming, setRenaming] = React.useState<RenameTarget | undefined>(undefined);
+  // 树容器：F2 / ⇧F6 只在树内（或焦点不在任何编辑器上）时生效
+  const treeRef = React.useRef<HTMLDivElement>(null);
 
   // 展开集合的镜像：异步读取完成后要同步判断「这一行是否还被展开」，不能等 React effect
   const expandedRef = React.useRef(expanded);
@@ -590,6 +779,159 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
     }
   };
 
+  // ---------- 行内重命名 ----------
+
+  /** 从当前缓存里找节点：F2 只拿到选中路径，还需要 name / type 才能进编辑态 */
+  const findNode = React.useCallback(
+    (path: string): FsNode | undefined => {
+      const target = stripTrailingSlash(path);
+      const pool = [...roots, ...Array.from(childrenOf.values()).flat()];
+      return pool.find(node => stripTrailingSlash(node.path) === target);
+    },
+    [roots, childrenOf]
+  );
+
+  const startRename = React.useCallback(
+    (node: FsNode): void => {
+      if (!onRenameEntry) {
+        return;
+      }
+      setSelected(node.path);
+      setRenaming({ path: node.path, initialName: node.name, isFolder: node.type === 'folder' });
+    },
+    [onRenameEntry]
+  );
+
+  const cancelRename = React.useCallback((): void => setRenaming(undefined), []);
+
+  /** 提交改名：成功后在树里定位到新名字，失败原因交给输入框就地显示 */
+  const commitRename = React.useCallback(
+    async (target: RenameTarget, newName: string): Promise<FileOpResult> => {
+      setBusy(true);
+      try {
+        const result = await (onRenameEntry?.(target.path, newName) ?? Promise.resolve({ ok: false, error: '当前环境不支持重命名' }));
+        if (!result.ok) {
+          return result;
+        }
+        setRenaming(undefined);
+        if (result.path) {
+          setSelected(result.path);
+        }
+        showNotice('ok', result.message || `已重命名为 ${newName}`);
+        await reloadAll([parentOf(target.path, rootPath), result.path ? parentOf(result.path, rootPath) : '']);
+        return result;
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      } finally {
+        setBusy(false);
+      }
+    },
+    [onRenameEntry, reloadAll, rootPath, showNotice]
+  );
+
+  // F2（IDE 通用）与 ⇧F6（IDEA）都对选中项进入重命名；焦点在编辑器/输入框时不抢
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (renaming || busy) {
+        return;
+      }
+      if (!(event.key === 'F2' || (event.shiftKey && event.key === 'F6'))) {
+        return;
+      }
+      const active = document.activeElement as HTMLElement | null;
+      if (active && (active.closest('input, textarea, [contenteditable="true"]') || active.closest('.monaco-editor'))) {
+        return;
+      }
+      if (active && active !== document.body && !treeRef.current?.contains(active)) {
+        return;
+      }
+      const node = selected ? findNode(selected) : undefined;
+      if (!node) {
+        return;
+      }
+      event.preventDefault();
+      startRename(node);
+    };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [renaming, busy, selected, findNode, startRename]);
+
+  // ---------- 树内拖拽（移动 / 按住 Alt·Ctrl 复制） ----------
+  /** 正在拖动的条目路径镜像：dragover 期间读不到 dataTransfer.getData，只能靠它 */
+  const treeDragRef = React.useRef<string[]>([]);
+  const [draggingPaths, setDraggingPaths] = React.useState<string[]>([]);
+  /** 当前拖拽是否处于复制模式（Alt / Ctrl），用于底栏提示 */
+  const [dragCopy, setDragCopy] = React.useState(false);
+
+  /** Alt（macOS 习惯）或 Ctrl 表示复制而不是移动 */
+  const isCopyDrag = (event: React.DragEvent): boolean => event.altKey || event.ctrlKey;
+
+  const handleNodeDragStart = (node: FsNode, event: React.DragEvent): void => {
+    if (busy) {
+      event.preventDefault();
+      return;
+    }
+    // 行内重命名时在输入框里拖选文字是正常操作，不要当成拖动条目
+    const origin = event.target as HTMLElement | null;
+    if (origin && origin.closest('input, textarea')) {
+      return;
+    }
+    treeDragRef.current = [node.path];
+    setDraggingPaths([node.path]);
+    setDragCopy(false);
+    setSelected(node.path);
+    setMenu(undefined);
+    event.dataTransfer.effectAllowed = 'copyMove';
+    event.dataTransfer.setData(TREE_DRAG_MIME, encodeTreeDragPayload([node.path]));
+    // 兼容只认 text/plain 的落点（终端、外部编辑器），拖出去就是一段路径文本
+    event.dataTransfer.setData('text/plain', node.path);
+  };
+
+  const handleDragEnd = (): void => {
+    treeDragRef.current = [];
+    setDraggingPaths([]);
+    setDragCopy(false);
+    setDropDir(undefined);
+  };
+
+  /** 松开鼠标：按落点计划移动或复制，并刷新源目录与目标目录 */
+  const dropFromTree = async (paths: string[], targetDir: string, copy: boolean): Promise<void> => {
+    const plan = planTreeDrop({ dragPaths: paths, targetDir, copy });
+    if (plan.action === 'none') {
+      setDropDir(undefined);
+      return;
+    }
+    const copyMode = plan.action === 'copy';
+    const result = await runOperation(
+      () =>
+        (copyMode ? onCopyEntries?.(paths, targetDir) : onMoveEntries?.(paths, targetDir)) ??
+        Promise.resolve({ ok: false, error: `当前环境不支持${copyMode ? '复制' : '移动'}` }),
+      `已${copyMode ? '复制' : '移动'} ${paths.length} 项到 ${targetDir}`
+    );
+    setDropDir(undefined);
+    if (result.ok) {
+      // 移动后选中项跟随到新位置；复制保持原选中
+      if (!copyMode && result.path) {
+        setSelected(result.path);
+      }
+      await reloadAll([targetDir, ...paths.map(path => parentOf(path, rootPath))]);
+    }
+    handleDragEnd();
+  };
+
+  /** 内部拖拽的落点预览：合法才高亮，非法给「禁止」光标 */
+  const previewTreeDrop = (targetDir: string, event: React.DragEvent): void => {
+    const copy = isCopyDrag(event);
+    // 宿主没提供对应动作时也要拒绝，避免松开后才发现做不了
+    const supported = copy ? !!onCopyEntries : !!onMoveEntries;
+    const plan = planTreeDrop({ dragPaths: treeDragRef.current, targetDir, copy });
+    const action = supported ? plan.action : 'none';
+    event.preventDefault();
+    event.dataTransfer.dropEffect = action === 'none' ? 'none' : action;
+    setDragCopy(copy && supported);
+    setDropDir(action === 'none' ? undefined : targetDir);
+  };
+
   // ---------- 系统拖入 ----------
   const importTo = async (targetDir: string, items: DroppedItem[]): Promise<void> => {
     if (!onImportDrop || items.length === 0) {
@@ -602,43 +944,83 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
     }
   };
 
+  /** 拖放落点目录：目录行取自身，文件行取父目录 */
+  const dropDirOfNode = (node: FsNode): string => (node.type === 'folder' ? node.path : parentOf(node.path, rootPath));
+
   const handleNodeDragOver = (node: FsNode, event: React.DragEvent): void => {
-    if (!onImportDrop || busy) {
+    if (busy) {
+      return;
+    }
+    if (isTreeDragDataTransfer(event.dataTransfer.types)) {
+      event.stopPropagation();
+      previewTreeDrop(dropDirOfNode(node), event);
+      return;
+    }
+    if (!onImportDrop) {
       return;
     }
     event.preventDefault();
     event.stopPropagation();
     event.dataTransfer.dropEffect = 'copy';
-    // 文件行按「其父目录」作为落点，目录行按自身
-    setDropDir(node.type === 'folder' ? node.path : parentOf(node.path, rootPath));
+    setDropDir(dropDirOfNode(node));
   };
 
   const handleNodeDrop = (node: FsNode, event: React.DragEvent): void => {
-    if (!onImportDrop || busy) {
+    if (busy) {
+      return;
+    }
+    const targetDir = dropDirOfNode(node);
+    if (isTreeDragDataTransfer(event.dataTransfer.types)) {
+      event.preventDefault();
+      event.stopPropagation();
+      const paths = decodeTreeDragPayload(event.dataTransfer.getData(TREE_DRAG_MIME));
+      void dropFromTree(paths.length > 0 ? paths : treeDragRef.current, targetDir, isCopyDrag(event));
+      return;
+    }
+    if (!onImportDrop) {
       return;
     }
     event.preventDefault();
     event.stopPropagation();
     const items = collectDroppedItems(event.dataTransfer);
-    void importTo(node.type === 'folder' ? node.path : parentOf(node.path, rootPath), items);
+    void importTo(targetDir, items);
   };
 
   const handleContainerDragOver = (event: React.DragEvent): void => {
-    if (!onImportDrop || busy) {
+    if (busy) {
+      return;
+    }
+    // 空白处落点 = 当前工作目录
+    const targetDir = currentDir || rootPath;
+    if (isTreeDragDataTransfer(event.dataTransfer.types)) {
+      previewTreeDrop(targetDir, event);
+      return;
+    }
+    if (!onImportDrop) {
       return;
     }
     event.preventDefault();
     event.dataTransfer.dropEffect = 'copy';
-    setDropDir(currentDir || rootPath);
+    setDropDir(targetDir);
   };
 
   const handleContainerDrop = (event: React.DragEvent): void => {
-    if (!onImportDrop || busy) {
+    if (busy) {
+      return;
+    }
+    const targetDir = currentDir || rootPath;
+    if (isTreeDragDataTransfer(event.dataTransfer.types)) {
+      event.preventDefault();
+      const paths = decodeTreeDragPayload(event.dataTransfer.getData(TREE_DRAG_MIME));
+      void dropFromTree(paths.length > 0 ? paths : treeDragRef.current, targetDir, isCopyDrag(event));
+      return;
+    }
+    if (!onImportDrop) {
       return;
     }
     event.preventDefault();
     const items = collectDroppedItems(event.dataTransfer);
-    void importTo(currentDir || rootPath, items);
+    void importTo(targetDir, items);
   };
 
   const closePicker = (): void => setDialog(undefined);
@@ -663,6 +1045,9 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
           {notice && <div className={`df-explorer__notice df-explorer__notice--${notice.kind}`}>{notice.text}</div>}
           <div
             className="df-explorer__tree-scroll"
+            ref={treeRef}
+            tabIndex={-1}
+            onMouseDown={() => treeRef.current?.focus()}
             onContextMenu={event => {
               if (event.target === event.currentTarget) {
                 openMenu(null, event);
@@ -682,11 +1067,18 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
                 selected={selected}
                 dropTargetPath={dropDir}
                 busy={busy}
+                rename={renaming}
+                draggingPaths={draggingPaths}
                 onToggle={toggle}
                 onOpen={open}
+                onSelect={node => setSelected(node.path)}
                 onContextMenu={(target, event) => openMenu(target, event)}
+                onDragStartNode={handleNodeDragStart}
+                onDragEndNode={handleDragEnd}
                 onDragOverNode={handleNodeDragOver}
                 onDropOnNode={handleNodeDrop}
+                onRenameCommit={commitRename}
+                onRenameCancel={cancelRename}
               />
             ))}
           </div>
@@ -695,6 +1087,9 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
 
       <div className="df-explorer__footer">
         <span>{roots.length} 项</span>
+        {draggingPaths.length > 0 && (
+          <span className="df-explorer__hint">{dragCopy ? '松开：复制到落点目录' : '松开：移动到落点目录 · 按住 Alt / Ctrl 复制'}</span>
+        )}
         {clipboard.length > 0 && <span>剪贴板 {clipboard.length} 项</span>}
       </div>
 
@@ -746,17 +1141,19 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
           </button>
           <div className="df-tree-menu__separator" />
           <button
-            className="df-tree-menu__item"
+            className="df-tree-menu__item df-tree-menu__item--shortcut"
             disabled={busy || !menuTarget || !onRenameEntry}
             onClick={() => {
               if (!menuTarget) {
                 return;
               }
+              const target = menuTarget;
               setMenu(undefined);
-              setDialog({ kind: 'rename', node: menuTarget });
+              startRename(target);
             }}
           >
-            重命名
+            <span>重命名</span>
+            <span className="df-tree-menu__shortcut">⇧F6</span>
           </button>
           <button
             className="df-tree-menu__item"
@@ -938,30 +1335,6 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
                 setSelected(result.path);
               }
               await reloadAll(result.path ? dirChainOf(result.path, rootPath) : []);
-            }
-            return result;
-          }}
-        />
-      )}
-
-      {dialog?.kind === 'rename' && (
-        <PromptDialog
-          title="重命名"
-          label={dialog.node.type === 'folder' ? '文件夹名称' : '文件名'}
-          initialValue={dialog.node.name}
-          confirmText="重命名"
-          onCancel={closePicker}
-          onConfirm={async value => {
-            const result = await runOperation(
-              () => onRenameEntry?.(dialog.node.path, value) ?? Promise.resolve({ ok: false, error: '当前环境不支持重命名' }),
-              `已重命名为 ${value}`
-            );
-            if (result.ok) {
-              setDialog(undefined);
-              if (result.path) {
-                setSelected(result.path);
-              }
-              await reloadAll([parentOf(dialog.node.path, rootPath), result.path ? parentOf(result.path, rootPath) : '']);
             }
             return result;
           }}

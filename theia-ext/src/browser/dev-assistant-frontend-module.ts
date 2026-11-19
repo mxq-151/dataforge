@@ -30,6 +30,8 @@ import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-serv
 import { EditorActionsService } from './dataforge/editor/editor-actions-service';
 import { CompileActionsService } from './dataforge/compile/compile-actions-service';
 import { EditorContextMenuContribution } from './dataforge/editor/editor-context-menu-contribution';
+import { EditorTabMenuContribution, EditorTabRenameService } from './dataforge/editor/editor-tab-menu-contribution';
+import { FileRenameService } from './dataforge/explorer/file-rename-service';
 import { LanguageSupportContribution } from './dataforge/services/language-support';
 
 import './style/dataforge.css';
@@ -39,10 +41,17 @@ export default new ContainerModule(bind => {
   bind(ScheduleSubmitService).toSelf().inSingletonScope();
   bind(EditorActionsService).toSelf().inSingletonScope();
   bind(CompileActionsService).toSelf().inSingletonScope();
+  // 重命名：文件树与编辑器标签共用（脏编辑器拦截 / 标签跟随 / cwd 收敛）
+  bind(FileRenameService).toSelf().inSingletonScope();
+  bind(EditorTabRenameService).toSelf().inSingletonScope();
 
   // 编辑器右键菜单：自绘中文菜单 + 运行程序 / 编译程序 / 配置参数 / 提交调度
   bind(EditorContextMenuContribution).toSelf().inSingletonScope();
   bind(FrontendApplicationContribution).toService(EditorContextMenuContribution);
+
+  // 编辑器标签右键菜单：重命名（原地编辑）/ 关闭（Theia 原生菜单在本运行时不出 DOM）
+  bind(EditorTabMenuContribution).toSelf().inSingletonScope();
+  bind(FrontendApplicationContribution).toService(EditorTabMenuContribution);
 
   bind(ProjectListWidget).toSelf();
   bind(WidgetFactory)

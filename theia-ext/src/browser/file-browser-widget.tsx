@@ -23,11 +23,11 @@ import {
   isSameOrInside,
   moveEntries as moveEntriesOp,
   nameOf,
-  renameEntry as renameEntryOp,
   stripPath,
   uniqueDest
 } from './dataforge/explorer/file-operations';
 import { createFileOpsAdapter } from './dataforge/explorer/file-service-adapter';
+import { FileRenameService } from './dataforge/explorer/file-rename-service';
 import { isHiddenEntry } from './dataforge/explorer/tree-visibility';
 import { createPackage as createPackageOp, SourceLanguage } from './dataforge/explorer/package-creation';
 import { CompileActionsService } from './dataforge/compile/compile-actions-service';
@@ -83,6 +83,9 @@ export class FileBrowserWidget extends ReactWidget {
 
   @inject(CompileActionsService)
   protected readonly compileService: CompileActionsService;
+
+  @inject(FileRenameService)
+  protected readonly renameService: FileRenameService;
 
   @inject(MessageService)
   protected readonly messages: MessageService;
@@ -306,22 +309,10 @@ export class FileBrowserWidget extends ReactWidget {
     void this.compileService.compile(node.path);
   };
 
+  /** 重命名：跨组件的完整流程（脏编辑器拦截 / 标签跟随 / cwd 收敛）都在 FileRenameService 里 */
   protected async renameEntry(path: string, newName: string): Promise<FileOpResult> {
-    const dirty = this.dirtyUnder([path]);
-    if (dirty.length > 0) {
-      return { ok: false, error: `以下文件有未保存修改，请先保存或关闭再重命名：${dirty.join('、')}` };
-    }
-    const editors = this.editorsUnder([path]);
-    this.closeEditors(editors);
-    const result = await renameEntryOp(this.ops(), { root: this.root(), path, newName });
-    if (!result.ok || !result.path) {
-      await this.reopenEditors(editors);
-      return result;
-    }
-    await this.reopenMoved(editors, [{ from: path, to: result.path }]);
-    this.syncWorkspaceRootAfter([{ from: path, to: result.path }]);
-    this.log('INFO', `[explorer] 已重命名 ${path} → ${result.path}`);
-    return result;
+    // 文件树自己会重读父目录并定位新名字，不需要再广播一次全量刷新
+    return this.renameService.rename(path, newName, { notifyTree: false });
   }
 
   protected async deleteEntries(paths: string[]): Promise<FileOpResult> {
@@ -356,12 +347,27 @@ export class FileBrowserWidget extends ReactWidget {
       await this.reopenEditors(editors);
       return result;
     }
+    // 包目录被挪到别的包下面时，包名会跟着变：先把 package / import 同步掉再打开标签
+    const refactorNotes: string[] = [];
+    for (const move of moves) {
+      try {
+        const note = await this.renameService.refactorAfterMove(move.from, move.to);
+        if (note) {
+          refactorNotes.push(note);
+        }
+      } catch (err) {
+        this.log('ERROR', `[explorer] 包移动联动失败：${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     await this.reopenMoved(editors, moves);
     this.syncWorkspaceRootAfter(moves);
     if (result.ok) {
       moves.forEach(move => this.log('INFO', `[explorer] 已移动 ${move.from} → ${move.to}`));
     } else {
       this.log('ERROR', `[explorer] 移动失败：${result.error ?? '未知原因'}`);
+    }
+    if (refactorNotes.length > 0) {
+      result.message = [`已移动 ${moves.length} 项`, ...refactorNotes].join('；');
     }
     return result;
   }
