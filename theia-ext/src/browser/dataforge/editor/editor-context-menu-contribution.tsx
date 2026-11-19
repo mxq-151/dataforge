@@ -131,7 +131,6 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
         disabled: !isCompilableSource(path),
         run: () => void this.compile.compile(path)
       });
-      entries.push({ label: '配置参数', run: () => void this.actions.openConfigParams() });
       entries.push({ label: '提交调度', run: () => void this.actions.submitSchedule() });
     }
     // 重命名文件：与 IDEA 一样在标签上原地改名（Shift+F6）

@@ -1207,7 +1207,7 @@ body.df-macos-titlebar #df-titlebar {
   z-index: 10000;
 }
 
-/* 提交调度 / 配置参数弹窗（复用 df-modal 外壳，这里只补充宽度与长内容滚动） */
+/* 提交调度弹窗（复用 df-modal 外壳，这里只补充宽度与长内容滚动） */
 .df-modal--wide {
   width: 720px;
 }

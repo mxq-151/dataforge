@@ -45,7 +45,7 @@ export default new ContainerModule(bind => {
   bind(FileRenameService).toSelf().inSingletonScope();
   bind(EditorTabRenameService).toSelf().inSingletonScope();
 
-  // 编辑器右键菜单：自绘中文菜单 + 运行程序 / 编译程序 / 配置参数 / 提交调度
+  // 编辑器右键菜单：自绘中文菜单 + 运行程序 / 编译程序 / 提交调度
   bind(EditorContextMenuContribution).toSelf().inSingletonScope();
   bind(FrontendApplicationContribution).toService(EditorContextMenuContribution);
 

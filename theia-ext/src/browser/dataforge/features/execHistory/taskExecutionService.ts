@@ -8,7 +8,6 @@ import {
   shouldUseAsyncExecution
 } from '../../api/codeExecution';
 import type { CodeExecutionResult, CodeExecutionRequest } from '../../api/codeExecution';
-import type { DevJarDependency } from '../../api/devProject';
 
 // 语句拆分实现已下沉到 api/codeExecution（异步/同步判定也需要），此处保留导出以兼容既有消费方
 export { parseSqlStatements } from '../../api/codeExecution';
@@ -24,8 +23,6 @@ export interface TaskDefinition {
   codeType: string;
   engineType: string;
   datasources?: string[];
-  /** 后端为 DevJarDependency 对象数组，非坐标字符串列表 */
-  jarDependencyCatalogs?: DevJarDependency[];
   runParams?: Record<string, unknown>;
   computeResources?: Record<string, unknown>;
   remark?: string;
@@ -262,7 +259,6 @@ export class TaskExecutionService {
           mainClass: def.mainClass || '',
           fileName: def.fileName || '',
           uploadedJarPath: def.uploadedJarPath || '',
-          jarDependencyCatalogs: def.jarDependencyCatalogs,
           runParams: def.runParams,
           computeResources: def.computeResources,
           remark: def.remark || ''
@@ -294,7 +290,6 @@ export class TaskExecutionService {
       codeType: def.codeType,
       engineType: def.engineType,
       datasources: def.datasources,
-      jarDependencyCatalogs: def.jarDependencyCatalogs,
       runParams: def.runParams,
       computeResources: def.computeResources,
       remark: def.remark || ''
