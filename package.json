@@ -10,6 +10,9 @@
   ],
   "scripts": {
     "build": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix electron-app",
+    "prebuild": "npm run build:agentkits",
+    "build:agentkits": "node scripts/build-agentkits.mjs",
+    "materialize:agentkits": "node scripts/materialize-agentkits.mjs",
     "start": "bash scripts/start-electron.sh",
     "build:web": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix browser-app",
     "start:web": "bash scripts/start.sh",
@@ -18,17 +21,22 @@
     "format": "prettier --write \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
     "test": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm test --prefix theia-ext",
-    "ci": "npm run lint && npm run build && npm run build --prefix browser-app && npm test"
+    "test:agentkit": "vitest run --config vitest.agentkit.config.mts",
+    "ci": "npm run lint && npm run build && npm run build --prefix browser-app && npm test && npm run test:agentkit"
   },
   "dependencies": {
     "monaco-editor": "0.54.0"
   },
   "devDependencies": {
+    "@opencode-ai/plugin": "^1.19.5",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^5.2.0",
     "prettier": "^3.10.1",
     "pyright": "^1.1.414",
     "typescript-eslint": "^8.73.0",
-    "vscode-languageclient": "^8.1.0"
+    "vitest": "^4.1.11",
+    "vscode-languageclient": "^8.1.0",
+    "zod": "^4.6.7"
   }
 }
