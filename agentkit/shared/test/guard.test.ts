@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest"
+import { isReadForbidden, isWriteAllowed, writeViolation } from "../plugin/guard"
+
+const ROOT = "/work/run"
+
+describe("写闸：需求文档（R17）", () => {
+  it("拒绝直接写 *_开发需求.md", () => {
+    expect(isWriteAllowed(ROOT, "docs/订单域_开发需求.md")).toBe(false)
+    expect(writeViolation(ROOT, "docs/订单域_开发需求.md")).toBe("doc")
+    expect(writeViolation(ROOT, "/work/run/docs/a_开发需求.md")).toBe("doc")
+  })
+
+  it("放行需求文档之外的文件", () => {
+    expect(isWriteAllowed(ROOT, "docs/readme.md")).toBe(true)
+    expect(isWriteAllowed(ROOT, "ddl/ods_order.sql")).toBe(true)
+  })
+})
+
+describe("写闸：证据包与状态目录", () => {
+  it("拒绝写 .diag/runs/*/evidence/**", () => {
+    expect(writeViolation(ROOT, ".diag/runs/r1/evidence/pack.json")).toBe("evidence")
+    expect(writeViolation(ROOT, ".diag/runs/r1/evidence-notes.json")).toBeNull()
+  })
+
+  it("拒绝写四套状态目录", () => {
+    for (const dir of [".docagent", ".dwagent", ".diagagent", ".analysisagent"]) {
+      expect(writeViolation(ROOT, `${dir}/state.json`)).toBe("state")
+    }
+  })
+
+  it("拒绝写 .git / node_modules / 工作区外", () => {
+    expect(writeViolation(ROOT, ".git/config")).toBe("blocked")
+    expect(writeViolation(ROOT, "node_modules/x/index.js")).toBe("blocked")
+    expect(writeViolation(ROOT, "../escape.md")).toBe("escape")
+  })
+})
+
+describe("写闸：各套件正常产物域", () => {
+  it("放行诊断 / 分析 / 代码 / 报告路径", () => {
+    for (const file of [
+      "spark/data_check/report.md",
+      ".diag/runs/r1/findings.json",
+      "diagnosis/note.md",
+      "analysis/trend.md",
+      "src/main/java/App.java",
+      "ddl/ods_order.sql",
+    ]) {
+      expect(isWriteAllowed(ROOT, file)).toBe(true)
+    }
+  })
+
+  it("状态目录即使带后缀也拒绝（只能由工具写）", () => {
+    expect(isWriteAllowed(ROOT, ".analysisagent/state.json.tmp")).toBe(false)
+  })
+})
+
+describe("读闸：日志原文与证据包正文", () => {
+  it("拦截证据包与日志扩展名", () => {
+    expect(isReadForbidden(ROOT, ".diag/runs/r1/evidence/s2-logs.json")).toBe(true)
+    expect(isReadForbidden(ROOT, "logs/ds-worker.log")).toBe(true)
+    expect(isReadForbidden(ROOT, "spark/stdout.out")).toBe(true)
+    expect(isReadForbidden(ROOT, "spark/stderr.err")).toBe(true)
+  })
+
+  it("放行结论文件与源码", () => {
+    for (const file of [
+      ".diag/runs/r1/scope.json",
+      ".diag/runs/r1/findings.json",
+      ".diag/runs/r1/scheduler-findings.json",
+      ".diag/runs/r1/handoff/hudi.json",
+      "spark/data_check/report.md",
+      "src/app.ts",
+    ]) {
+      expect(isReadForbidden(ROOT, file)).toBe(false)
+    }
+  })
+})

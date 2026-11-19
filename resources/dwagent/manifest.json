@@ -2,7 +2,7 @@
   "kit": "dw-dev",
   "kitVersion": "1.0.0",
   "stateDir": ".dwagent",
-  "builtAt": "2026-11-19T04:36:53.826Z",
+  "builtAt": "2026-11-19T04:52:31.885Z",
   "files": [
     {
       "path": "agent/dw-code-reviewer.md",
@@ -43,6 +43,11 @@
       "path": "command/dw-dev.md",
       "sha256": "ea4397828397708fd51e955689bd3046a1965842e2c59b7d3baa053588d219bd",
       "size": 4689
+    },
+    {
+      "path": "plugin/guard.js",
+      "sha256": "059fd1064f7fe2d1b50984e3f40a8d923de07a16c0c38d3bfd731003a82f4097",
+      "size": 3008
     },
     {
       "path": "tool/chunks/chunk-LPEPRDUE.js",

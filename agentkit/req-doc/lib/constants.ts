@@ -1,7 +1,7 @@
 /**
  * 常量与路径：章节清单、指标列、外部引用、规则表 R01–R18、目录路径。
  *
- * 本文件被 .opencode/tool/* 与 .opencode/plugin/guard.ts 以相对路径导入。
+ * 本文件被 .opencode/tool/* 以相对路径导入；写盘闸已迁至 agentkit/shared/plugin/guard.ts。
  * .opencode/lib/** 不会被 opencode 自动注册为 tool（注册扫描只匹配
  * .opencode/{tool,tools}/*.{ts,js}），因此这里的导出不会污染工具列表。
  */

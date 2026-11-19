@@ -8,12 +8,15 @@
  *
  * 与桌面版的差异（如实保留，不做静默兜底）：
  * - 不移植 sandbox-exec 沙箱包装，以非沙箱方式启动（对应原实现 DATAFORGE_DISABLE_SANDBOX=1 的逃生阀）。
- * - AgentKit（dw-dev 等）不再物化，依赖用户级 ~/.opencode 已有内容（opencode 自身会加载）。
+ * - AgentKit（req-doc / dw-dev / task-diag / data-analysis）在 spawn 前物化到用户级
+ *   `~/.dataforge/agents`（幂等；失败只告警、不阻塞启动），不再要求用户手工准备 ~/.opencode。
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { AGENT_KITS, materializeUserKit } from './agent-kit.js';
 
 export const SERVER_PORT = 4096;
 export const SERVER_URL = `http://127.0.0.1:${SERVER_PORT}`;
@@ -127,6 +130,73 @@ export function resolveOpencodeBin(): string | null {
   }
   const onPath = findOnPath(process.platform === 'win32' ? 'opencode.exe' : 'opencode');
   return onPath;
+}
+
+/**
+ * 解析随包分发的 agentkit 套件目录：环境变量 → 仓库 resources/ → 打包后的 Resources/。
+ * 目录内必须有 manifest.json 才算有效产物，避免把半成品写进用户级目录。
+ */
+export function resolveAgentKitDir(dirName: string): string | null {
+  // 本模块是 ESM（theia-ext 为 type: module），用 import.meta.url 定位而不是 __dirname。
+  // 编译产物位于 theia-ext/lib/node：向上三级是仓库根（node → lib → theia-ext → 根）。
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const repoRoot = path.resolve(here, '../../..');
+  const roots = [
+    process.env.DATAFORGE_RESOURCES_DIR,
+    path.join(repoRoot, 'resources'),
+    process.resourcesPath ?? ''
+  ].filter((dir): dir is string => !!dir);
+  for (const root of roots) {
+    const candidate = path.join(root, dirName);
+    if (fs.existsSync(path.join(candidate, 'manifest.json'))) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+let agentKitsEnsured = false;
+
+/**
+ * 启动前把四套 agentkit 物化到 ~/.dataforge/agents（幂等：未变化时 0 写入）。
+ * 任何失败只告警、不阻塞启动——套件不可用时其余功能正常。
+ */
+export function ensureAgentKits(options: { force?: boolean } = {}): void {
+  if (agentKitsEnsured && !options.force) {
+    return;
+  }
+  const appVersion = process.env.DATAFORGE_APP_VERSION ?? '0.1.0';
+  for (const kit of AGENT_KITS) {
+    const sourceDir = resolveAgentKitDir(kit.dirName);
+    if (!sourceDir) {
+      console.warn(`[agentkit] ${kit.kit}: 未找到 resources/${kit.dirName}，跳过物化`);
+      continue;
+    }
+    try {
+      const { materialized, link } = materializeUserKit(sourceDir, os.homedir(), {
+        appVersion,
+        stateDir: kit.stateDir
+      });
+      if (!materialized.ok) {
+        console.warn(`[agentkit] ${kit.kit}: 物化失败(${materialized.reason}) ${materialized.message ?? ''}`);
+        continue;
+      }
+      const changed = materialized.updated.length + materialized.repaired.length + materialized.removed.length;
+      console.log(
+        `[agentkit] ${kit.kit}@${materialized.kitVersion}: ${
+          changed > 0
+            ? `写入 ${materialized.updated.length} / 修复 ${materialized.repaired.length} / 清理 ${materialized.removed.length}`
+            : '已是最新'
+        } (link=${link.method})`
+      );
+      for (const warning of materialized.warnings) {
+        console.warn(`[agentkit] ${kit.kit}: ${warning}`);
+      }
+    } catch (error) {
+      console.warn(`[agentkit] ${kit.kit}: 物化异常（已忽略，不阻塞启动）`, error);
+    }
+  }
+  agentKitsEnsured = true;
 }
 
 function resolveModel(config: AgentConfig): string | undefined {
@@ -311,6 +381,8 @@ function killSpawned(child: ChildProcess): void {
 
 /** 启动 opencode；已健康则复用。失败时抛出包含真实 stderr 的错误。 */
 export async function startOpencode(config: AgentConfig): Promise<AgentStatus> {
+  // 先物化随包 agentkit（幂等、失败降级）：保证本次 spawn 的 sidecar 至少能看到最新套件。
+  ensureAgentKits();
   if (await healthCheck()) {
     const pid = state.process?.pid;
     state.lastError = undefined;

@@ -36,11 +36,16 @@
 | 上游事实 | `diag_upstream_evidence`（主路径）/ `diag-upstream`（歧义兜底，≤4 次） | `upstream.json`（不进 verdict） |
 | 跨域融合 | 编排器只排序并列，不写 rootCause；冲突并列标注 | — |
 
-## 读写闸（`plugin/guard.ts`）
+## 读写闸（`agentkit/shared/plugin/guard.ts`，四套共用）
 
-- **写**：只允许 `{服务类型}/`、`.diag/`、`diagnosis/`，其余抛 `D08_WRITE_FORBIDDEN`；
-- **读**：拒绝 `read` / `grep` 访问 `.diag/runs/<runId>/evidence/**` 与 `*.log|*.out|*.err`，
-  抛 `D15_READ_FORBIDDEN`；结论/元数据文件（scope/capabilities/findings/upstream/gate/audit/
+构建时四套的 `fs/plugin/guard.js` 都由 `shared/plugin` 编译，**字节一致**，物化顺序不再决定谁的规则生效。
+
+- **写**：需求文档 `*_开发需求.md` 拒绝直接写（`E17_WRITE_FORBIDDEN`，必须走 finalize-doc）；
+  证据包 `.diag/runs/<runId>/evidence/**`、四套状态目录（`.docagent` / `.dwagent` /
+  `.diagagent` / `.analysisagent`）、`.git`、`node_modules` 与越界路径拒绝（`D08_WRITE_FORBIDDEN`）；
+  其余路径（诊断产物、代码、DDL、`analysis/` 等）放行——各套件靠工具层与 prompt 约束自己的产物域。
+- **读**：拒绝 `read` / `grep` 访问 `.diag/runs/<runId>/evidence/**` 与 `*.log|*.out|*.err`
+  （`D15_READ_FORBIDDEN`）；结论/元数据文件（scope/capabilities/findings/upstream/gate/audit/
   scheduler-findings）、handoff 与项目源码放行。
 
 读闸只拦「日志原文/证据包正文」这一类，不是结论文件白名单——白名单由

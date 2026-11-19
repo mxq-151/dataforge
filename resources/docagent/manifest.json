@@ -2,7 +2,7 @@
   "kit": "req-doc",
   "kitVersion": "1.0.0",
   "stateDir": ".docagent",
-  "builtAt": "2026-11-19T04:36:53.937Z",
+  "builtAt": "2026-11-19T04:52:32.002Z",
   "files": [
     {
       "path": "agent/chapter-writer.md",
@@ -36,8 +36,8 @@
     },
     {
       "path": "plugin/guard.js",
-      "sha256": "4376c7b1c34c2df82625bd6a65d5d08c873553c52ed01d8794e08c450eb11172",
-      "size": 15534
+      "sha256": "059fd1064f7fe2d1b50984e3f40a8d923de07a16c0c38d3bfd731003a82f4097",
+      "size": 3008
     },
     {
       "path": "tool/check-logic-graph.js",

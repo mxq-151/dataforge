@@ -887,7 +887,7 @@ export const CODES = {
   BACKEND_MISSING: "D13_BACKEND_MISSING",
   /** 结论证据不足：复核器要求重做，不能落报告。 */
   EVIDENCE_INSUFFICIENT: "D14_EVIDENCE_INSUFFICIENT",
-  /** 读闸：禁止读日志原文/证据包正文（plugin/guard.ts 抛出）。 */
+  /** 读闸：禁止读日志原文/证据包正文（agentkit/shared/plugin/guard.ts 抛出）。 */
   READ_FORBIDDEN: "D15_READ_FORBIDDEN",
 } as const
 

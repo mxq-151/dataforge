@@ -12,7 +12,7 @@
 | `command/` | 自然语言入口，全部落到 `ana-orchestrator` |
 | `tool/` | 自有工具，zod 严格校验，统一经 `lib/http.ts` 访问后端 |
 | `lib/` | 确定性逻辑：四态、scope、`channelKey`、证据包、预算、语句白名单、渲染 |
-| `plugin/` | 写盘闸 |
+| `plugin/` | 已迁至 `shared/plugin`（统一读写闸，四套共用；`analysis/` 与 `.analysisagent/` 的写入由工具层约束） |
 
 ## 产物与状态
 

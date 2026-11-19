@@ -40,6 +40,8 @@ function listFiles(dir, ext) {
   return fs
     .readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith(ext))
+    // 测试文件不是入口：误打包会把 vitest 与断言库带进运行时产物。
+    .filter((entry) => !/\.(test|spec)\.[cm]?[jt]s$/.test(entry.name))
     .map((entry) => path.join(dir, entry.name))
     .sort();
 }
@@ -109,7 +111,9 @@ async function buildKit({ srcDir, kit, outDir }) {
   fs.mkdirSync(fsDir, { recursive: true });
 
   await bundle(path.join(srcDir, 'tool'), path.join(fsDir, 'tool'));
-  await bundle(path.join(srcDir, 'plugin'), path.join(fsDir, 'plugin'));
+  // 四套共用同一个读写闸：各 kit 的 fs/plugin/guard.js 都由 shared/plugin 编译，
+  // 字节一致 → 物化顺序不再决定「谁的 guard 生效」。
+  await bundle(path.join(kitRoot, 'shared', 'plugin'), path.join(fsDir, 'plugin'));
   copyMd(path.join(srcDir, 'agent'), path.join(fsDir, 'agent'));
   copyMd(path.join(srcDir, 'command'), path.join(fsDir, 'command'));
 
