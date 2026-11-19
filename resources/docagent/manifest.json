@@ -2,7 +2,7 @@
   "kit": "req-doc",
   "kitVersion": "1.0.0",
   "stateDir": ".docagent",
-  "builtAt": "2026-11-19T06:13:57.994Z",
+  "builtAt": "2026-11-19T15:23:46.357Z",
   "files": [
     {
       "path": "agent/chapter-writer.md",

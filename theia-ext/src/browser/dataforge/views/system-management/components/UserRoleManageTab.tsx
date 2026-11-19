@@ -7,6 +7,7 @@ import { systemUserService } from '../../../services/system-user-service';
 import { systemRoleService } from '../../../services/system-role-service';
 import { systemTenantService } from '../../../services/system-tenant-service';
 import MultiSelect from './MultiSelect';
+import RangerRoleMappingTab from './RangerRoleMappingTab';
 import { useToast } from '../../../components/Toast';
 import { validateName, validateCode } from '../../../utils/validation';
 
@@ -510,7 +511,7 @@ const UserRoleManageTab: React.FC = () => {
 
   const subTabs: { id: UserRoleSubTab; label: string; icon: React.ReactNode }[] = [
     { id: 'user', label: '用户管理', icon: <UserCheck size={14} /> },
-    { id: 'role', label: '角色管理', icon: <Shield size={14} /> },
+    { id: 'role', label: '租户与角色', icon: <Shield size={14} /> },
     { id: 'tenant', label: '租户管理', icon: <Building2 size={14} /> }
   ];
 
@@ -635,8 +636,15 @@ const UserRoleManageTab: React.FC = () => {
 
       {activeSubTab === 'role' && (
         <div className="sys-mgmt__section">
+          <RangerRoleMappingTab embedded />
+          <div style={{ height: 1, background: '#2d2d2d', margin: '20px 0' }} />
           <div className="sys-mgmt__toolbar">
-            <h3 className="sys-mgmt__section-title">角色管理</h3>
+            <div>
+              <h3 className="sys-mgmt__section-title">角色定义</h3>
+              <div className="sys-mgmt__ranger-subtitle">
+                平台角色库。角色需要在上方绑定到租户后才会生效；未绑定租户的角色不会产生任何授权。
+              </div>
+            </div>
             <button className="sys-mgmt__btn sys-mgmt__btn--primary" onClick={handleAddRole}>
               <Plus size={14} /> 新增角色
             </button>

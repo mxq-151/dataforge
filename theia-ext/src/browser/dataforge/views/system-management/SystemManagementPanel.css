@@ -1256,3 +1256,362 @@
   border-radius: 4px;
   font-size: 12px;
 }
+
+/* ── Ranger 权限管理 ─────────────────────────────────────── */
+
+.sys-mgmt__ranger-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  flex-shrink: 0;
+}
+
+.sys-mgmt__ranger-subtitle {
+  font-size: 12px;
+  color: #8a8a8a;
+  margin-top: 4px;
+}
+
+.sys-mgmt__ranger-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: 4px;
+  background-color: #3a1d1d;
+  border: 1px solid #6b2b2b;
+  color: #f48771;
+  font-size: 12px;
+  line-height: 1.6;
+  flex-shrink: 0;
+}
+
+.sys-mgmt__ranger-banner > svg {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.sys-mgmt__ranger-banner-title {
+  font-weight: 600;
+}
+
+.sys-mgmt__ranger-banner-detail {
+  margin-top: 2px;
+  word-break: break-word;
+}
+
+.sys-mgmt__ranger-banner-hint {
+  margin-top: 2px;
+  opacity: 0.85;
+}
+
+.sys-mgmt__ranger-scroll {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+}
+
+.sys-mgmt__ranger-card {
+  background-color: #252526;
+  border: 1px solid #3c3c3c;
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.sys-mgmt__ranger-card .sys-mgmt__section-title {
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+
+.sys-mgmt__ranger-item {
+  border: 1px dashed #3c3c3c;
+  border-radius: 4px;
+  padding: 10px;
+  margin-bottom: 10px;
+  background-color: #1e1e1e;
+}
+
+.sys-mgmt__ranger-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sys-mgmt__ranger-form-hint {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #8a8a8a;
+}
+
+/* 资源元数据状态：失败时显式说明「元数据不可用」并提供重试 */
+.sys-mgmt__ranger-meta-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid #6a4b4b;
+  border-radius: 4px;
+  background-color: #2a1f1f;
+  font-size: 11px;
+  line-height: 1.6;
+  color: #d7b7b7;
+}
+
+.sys-mgmt__ranger-meta-banner-title {
+  margin-bottom: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f48771;
+}
+
+.sys-mgmt__ranger-inline-note {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 400;
+  color: #808080;
+}
+
+.sys-mgmt__ranger-custom-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.sys-mgmt__ranger-custom-add .sys-mgmt__input {
+  flex: 1;
+  min-width: 0;
+}
+
+.sys-mgmt__ranger-role-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 168px;
+  overflow: auto;
+  padding: 8px;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  background-color: #1e1e1e;
+}
+
+.sys-mgmt__ranger-role-picker .sys-mgmt__checkbox-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sys-mgmt__ranger-group-name {
+  margin-left: 6px;
+  font-family: monospace;
+  font-size: 11px;
+  color: #8a8a8a;
+}
+
+/* 资源回显：按「表 → 字段」分组 */
+.sys-mgmt__ranger-res-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sys-mgmt__ranger-res-group {
+  padding: 4px 8px;
+  border-left: 2px solid #3c6e9e;
+  background-color: #1f2327;
+  border-radius: 3px;
+}
+
+.sys-mgmt__ranger-res-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sys-mgmt__ranger-res-table {
+  font-size: 12px;
+  font-weight: 600;
+  color: #d7d7d7;
+}
+
+.sys-mgmt__ranger-res-note {
+  font-size: 11px;
+  color: #9bbfe0;
+}
+
+.sys-mgmt__ranger-res-columns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+/* 编辑弹窗：按表分组的字段选择器 */
+.sys-mgmt__ranger-table-fields {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed #3c3c3c;
+}
+
+.sys-mgmt__ranger-table-field {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  background-color: #1e1e1e;
+}
+
+.sys-mgmt__ranger-table-field-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sys-mgmt__ranger-table-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #d7d7d7;
+}
+
+.sys-mgmt__ranger-field-modes {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 6px 0;
+}
+
+.sys-mgmt__ranger-field-modes .sys-mgmt__checkbox-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.sys-mgmt__ranger-column-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  max-height: 140px;
+  overflow: auto;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  background-color: #1a1a1a;
+}
+
+.sys-mgmt__ranger-column-picker .sys-mgmt__checkbox-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  min-width: 120px;
+}
+
+.sys-mgmt__ranger-converge-message {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #cccccc;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background-color: #2a1c1c;
+  border: 1px solid #6b2b2b;
+}
+
+.sys-mgmt__ranger-bootstrap-list {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 200px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.sys-mgmt__ranger-bootstrap-item {
+  padding: 4px 8px;
+  border-radius: 3px;
+  background-color: #1e1e1e;
+  border: 1px solid #3c3c3c;
+  color: #cccccc;
+}
+
+.sys-mgmt__ranger-item-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sys-mgmt__ranger-result {
+  margin-top: 12px;
+  border-radius: 6px;
+  border: 1px solid #3c3c3c;
+  padding: 12px;
+  background-color: #1e1e1e;
+}
+
+.sys-mgmt__ranger-result--allow {
+  border-color: #2e5b34;
+  background-color: #1c2a1e;
+}
+
+.sys-mgmt__ranger-result--deny {
+  border-color: #6b2b2b;
+  background-color: #2a1c1c;
+}
+
+.sys-mgmt__ranger-result-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.sys-mgmt__ranger-result--allow .sys-mgmt__ranger-result-title {
+  color: #89d185;
+}
+
+.sys-mgmt__ranger-result--deny .sys-mgmt__ranger-result-title {
+  color: #f48771;
+}
+
+.sys-mgmt__ranger-result-rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 24px;
+  font-size: 12px;
+}
+
+.sys-mgmt__ranger-result-rows > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sys-mgmt__ranger-result-rows span {
+  color: #888888;
+  font-size: 11px;
+}
+
+.sys-mgmt__ranger-result-rows strong {
+  color: #cccccc;
+  font-weight: 500;
+  word-break: break-all;
+}
+
+.sys-mgmt__btn-link:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}

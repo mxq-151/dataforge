@@ -13,14 +13,18 @@ import {
   fetchDatabasesByDatasourceConfig,
   fetchDatasourceList,
   fetchDatasourceTypes,
+  fetchKafkaTopics,
+  fetchLiveDatabases,
+  fetchLiveTables,
   fetchTableColumns,
+  fetchTableColumnsByName,
   fetchTableMetadata,
   fetchTablesByDataSourceId,
   syncDatasourceMetadata,
   testDatasourceConnectionByConfig,
   updateDatasource
 } from '../api/datasource';
-import type { DataSource, DatasourceTypeMeta, TableDetailColumn, TableInfo } from '../api/datasource';
+import type { DataSource, DatasourceTestResult, DatasourceTypeMeta, KafkaTopicInfo, TableDetailColumn, TableInfo } from '../api/datasource';
 import type { ApiResponse, PageResult } from '../api/types';
 
 export const datasourceService = {
@@ -54,7 +58,7 @@ export const datasourceService = {
     return deleteDatasource(id);
   },
 
-  testConnection(data: Partial<DataSource>, id?: number): Promise<ApiResponse<{ success: boolean; message: string; costTime?: string }>> {
+  testConnection(data: Partial<DataSource>, id?: number): Promise<ApiResponse<DatasourceTestResult>> {
     return testDatasourceConnectionByConfig(data, id);
   },
 
@@ -71,8 +75,28 @@ export const datasourceService = {
     return fetchTablesByDataSourceId(datasourceId, current, size);
   },
 
+  /** Kafka topic 实时元数据（分区数/内部 topic）。 */
+  listKafkaTopics(datasourceId: number): Promise<ApiResponse<KafkaTopicInfo[]>> {
+    return fetchKafkaTopics(datasourceId);
+  },
+
+  /** 实时读取库/namespace 列表（Kafka / HBase）。 */
+  listLiveDatabases(datasourceId: number): Promise<ApiResponse<string[]>> {
+    return fetchLiveDatabases(datasourceId);
+  },
+
+  /** 实时读取某库/namespace 下的表（HBase 的 tableName 为裸表名）。 */
+  listLiveTables(datasourceId: number, databaseName?: string): Promise<ApiResponse<TableInfo[]>> {
+    return fetchLiveTables(datasourceId, databaseName);
+  },
+
   listColumns(storageEngine: string, databaseName: string, tableName: string): Promise<ApiResponse<TableDetailColumn[]>> {
     return fetchTableColumns(storageEngine, databaseName, tableName);
+  },
+
+  /** 仅按库 + 表读取字段（不限定 storageEngine，供数据权限页使用） */
+  listColumnsByName(databaseName: string, tableName: string): Promise<ApiResponse<TableDetailColumn[]>> {
+    return fetchTableColumnsByName(databaseName, tableName);
   },
 
   getTableMetadata(datasourceId: number, databaseName: string, tableName: string): Promise<ApiResponse<PageResult<TableInfo>>> {

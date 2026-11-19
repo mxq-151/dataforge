@@ -28,6 +28,22 @@ function generateNonce(): string {
   return Array.from(array, b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/**
+ * 接口错误：保留后端业务码，便于调用方按 403/409/410/503 等分支处理
+ * （例如 Ranger 策略重复创建返回 409 时需改用 PUT）。
+ */
+export class ApiError extends Error {
+  readonly code: number;
+  readonly data?: unknown;
+
+  constructor(message: string, code: number, data?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code;
+    this.data = data;
+  }
+}
+
 let apiErrorHandler: ((message: string) => void) | null = null;
 
 export const setApiErrorHandler = (handler: ((message: string) => void) | null) => {
@@ -74,7 +90,20 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   const { signal, dispose } = createTimeout(API_CONFIG.timeout);
 
   try {
-    const res = await fetch(url, { ...init, headers, signal });
+    let res: Response;
+    try {
+      res = await fetch(url, { ...init, headers, signal });
+    } catch (error) {
+      // 传输层失败（端口未监听、地址错误、DNS 解析失败、超时）统一成 code=0，
+      // 让调用方能把「连不上后端」与「后端返回的 404/503」区分开。
+      const err = error as Error;
+      const timedOut = err?.name === 'AbortError';
+      throw new ApiError(
+        timedOut ? `请求超时（${API_CONFIG.timeout / 1000}s）：${url}` : `无法连接后端服务：${getApiHost()}`,
+        0,
+        { url, reason: err?.message }
+      );
+    }
     if (!res.ok) {
       // L13 修复：不直接暴露 statusText（可能含服务器版本信息），映射为通用消息
       let errMsg = statusMessage(res.status);
@@ -94,15 +123,16 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
         /* ignore parse error */
       }
       if (!options.suppressError) apiErrorHandler?.(errMsg);
-      throw new Error(errMsg);
+      throw new ApiError(errMsg, res.status);
     }
     const data = (await res.json()) as T;
     if (data && typeof data === 'object' && 'code' in data && (data as Record<string, unknown>).code !== 200) {
+      const code = (data as Record<string, unknown>).code as number;
       const msg = (data as Record<string, unknown>).message as string | undefined;
       if (msg && !options.suppressError) apiErrorHandler?.(msg);
       // 业务错误：HTTP 虽为 200，但后端返回非成功码。必须抛异常，
       // 否则调用方会把失败当成成功继续执行（例如指标保存仍提示"提交成功"）。
-      throw new Error(msg || `业务处理失败 (code: ${(data as Record<string, unknown>).code})`);
+      throw new ApiError(msg || `业务处理失败 (code: ${code})`, code, data);
     }
     trace('http.end', {
       requestId,

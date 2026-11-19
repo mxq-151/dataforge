@@ -30,6 +30,40 @@ const DATASOURCE_TYPE_MAP: Record<string, string> = {
 // 存储引擎已合并为统一的 DatasourceType，由 /types 返回的 exec/store 描述「计算 / 存储」能力，
 // 不再有独立的 storageEngine 字段（见 frontend-integration-changes.md）。
 
+/**
+ * 数据源保存告警：后端持久化成功后若连接池刷新异常，会返回 200 +
+ * 「数据已保存，但连接池刷新失败：…」。这类消息必须按「已保存 + 告警」提示。
+ */
+function extractDatasourceSaveWarning(message?: string): string {
+  const text = (message || '').trim();
+  if (!text) return '';
+  return /数据已保存|已保存[，,].*失败|刷新失败/.test(text) ? text : '';
+}
+
+/** 数据源连接测试状态：HBase 不走 JDBC 池，按后端类型化状态分别给文案，不统一显示「连接失败」。 */
+function describeDatasourceTestResult(data?: {
+  success?: boolean;
+  message?: string;
+  status?: string;
+  costTime?: string;
+}): { ok: boolean; text: string } {
+  const status = (data?.status || '').toUpperCase();
+  const message = (data?.message || '').trim();
+  if (status === 'ZOOKEEPER_UNREACHABLE') {
+    return { ok: false, text: `ZooKeeper 不可达${message ? `：${message}` : '：请检查 ZK 地址、端口与网络连通性'}` };
+  }
+  if (status === 'HBASE_NOT_READY') {
+    return {
+      ok: false,
+      text: `HBase 未就绪${message ? `：${message}` : '：ZooKeeper 可达，但 HBase Master/RegionServer 未就绪'}`
+    };
+  }
+  if (status === 'OK' || data?.success) {
+    return { ok: true, text: message || `连接成功${data?.costTime ? `（${data.costTime}）` : ''}` };
+  }
+  return { ok: false, text: message || '连接测试失败' };
+}
+
 type ConfigSubTab = 'datasource' | 'storage';
 
 interface ConfirmModalState {
@@ -168,11 +202,12 @@ const SystemConfigTab: React.FC = () => {
     setLoadingDatabases(true);
     try {
       const res = await datasourceService.testConnection(row, row.id);
-      if (!res.data?.success) {
-        toast.error(res.data?.message || '连接测试失败');
+      const test = describeDatasourceTestResult(res.data);
+      if (!test.ok) {
+        toast.error(test.text);
         return;
       }
-      toast.info(`连接成功 (${res.data.costTime || ''})`);
+      toast.info(test.text);
       await loadAvailableDatabases(row);
       toast.info('已加载可用数据库列表');
     } catch (e: any) {
@@ -191,8 +226,13 @@ const SystemConfigTab: React.FC = () => {
     if (!row) return;
     setDbAccessSaving(true);
     try {
-      await datasourceService.update({ ...row, databaseName: dbAccessSelected });
-      toast.info('可访问数据库已更新');
+      const res = await datasourceService.update({ ...row, databaseName: dbAccessSelected });
+      const warning = extractDatasourceSaveWarning(res.message);
+      if (warning) {
+        toast.warning(warning);
+      } else {
+        toast.info('可访问数据库已更新');
+      }
       setDbAccessModal({ visible: false, row: null });
       loadDsList();
     } catch (e: any) {
@@ -275,14 +315,15 @@ const SystemConfigTab: React.FC = () => {
     setDsTestMessage('');
     try {
       const res = await datasourceService.testConnection(dsForm, dsForm.id);
-      if (res.data?.success) {
+      const test = describeDatasourceTestResult(res.data);
+      if (test.ok) {
         setDsTestStatus('success');
-        setDsTestMessage(res.data?.message || `连接成功 ${res.data.costTime ? `(${res.data.costTime})` : ''}`);
-        toast.info('连接测试成功');
+        setDsTestMessage(test.text);
+        toast.info(test.text);
       } else {
         setDsTestStatus('failed');
-        setDsTestMessage(res.data?.message || '连接测试失败');
-        toast.error(res.data?.message || '连接测试失败');
+        setDsTestMessage(test.text);
+        toast.error(test.text);
       }
     } catch (e: any) {
       setDsTestStatus('failed');
@@ -344,10 +385,16 @@ const SystemConfigTab: React.FC = () => {
     }
     setSubmitLoading(true);
     try {
-      if (dsForm.id) await datasourceService.update(dsForm);
-      else await datasourceService.create(dsForm);
+      const res = dsForm.id ? await datasourceService.update(dsForm) : await datasourceService.create(dsForm);
       setDsDialogOpen(false);
       loadDsList();
+      // 持久化成功但连接池刷新失败时，后端返回 200 + 告警消息：按「已保存 + 告警」提示。
+      const warning = extractDatasourceSaveWarning(res.message);
+      if (warning) {
+        toast.warning(warning);
+      } else {
+        toast.info(dsForm.id ? '数据源已更新' : '数据源已创建');
+      }
     } catch (e) {
       console.error(e);
     } finally {
