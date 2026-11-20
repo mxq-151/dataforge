@@ -3197,6 +3197,63 @@
   text-align: right;
 }
 
+/* 命令模板折叠后的摘要（诊断请求）：一行摘要 + 原文折叠 */
+.ai-panel__user-message-body--compact {
+  padding: 6px 10px;
+}
+
+.ai-panel__injected-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.ai-panel__injected-summary-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: #ebebeb;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ai-panel__injected-summary-detail {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.6);
+  overflow-wrap: anywhere;
+}
+
+.ai-panel__injected-toggle {
+  margin-top: 4px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  color: rgba(125, 211, 252, 0.85);
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.ai-panel__injected-toggle:hover {
+  color: #7dd3fc;
+  text-decoration: underline;
+}
+
+.ai-panel__injected-raw {
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  max-height: 220px;
+  overflow: auto;
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 4px;
+  font-family: 'Cascadia Code', 'Fira Code', monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.75);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .ai-panel__user-message-revert-btn {
   display: inline-flex;
   align-items: center;
@@ -3516,6 +3573,12 @@
 .ai-panel__type-badge--subagent-task {
   background-color: rgba(240, 136, 62, 0.18);
   color: #ffa657;
+}
+
+/* 命令模板展开的诊断请求（按钮构造 + 模板外壳）：用青色与「用户」手输区分 */
+.ai-panel__type-badge--task-injected {
+  background-color: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
 }
 
 .ai-panel__type-badge--system {

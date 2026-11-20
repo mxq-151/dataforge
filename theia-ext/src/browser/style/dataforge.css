@@ -89,6 +89,26 @@ body.df-macos-titlebar #df-titlebar {
   box-shadow: 2px 0 0 var(--theia-activityBar-activeBorder) inset;
 }
 
+/* 活动栏顶部品牌 logo（应用图标）：topMenu 的一项，只作标识不响应点击/悬浮 */
+.lm-Widget.theia-sidebar-menu .theia-sidebar-menu-item:has(> i.df-activity-logo) {
+  pointer-events: none;
+  cursor: default;
+}
+
+.lm-Widget.theia-sidebar-menu i.df-activity-logo {
+  width: 26px;
+  height: 26px;
+  margin: 8px auto 4px;
+  padding: 0;
+  font-size: 0;
+  border-radius: 7px;
+  background-color: transparent;
+  background-image: url('./dataforge-logo.png');
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 26px 26px;
+}
+
 /* 模块态：左栏折叠后 currentTitle 会被 Theia 清空，用独立 class 保持当前页面所属入口高亮 */
 .lm-TabBar.theia-app-left .lm-TabBar-tab.df-activity-active {
   background: var(--theia-activityBar-activeBackground);

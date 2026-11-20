@@ -16,7 +16,25 @@
 import { ContainerModule } from '@theia/core/shared/inversify';
 import { TheiaRendererAPI } from '@theia/core/lib/electron-main/electron-api-main';
 import { app, webContents as allWebContents, type WebContents } from 'electron';
+import { join } from 'node:path';
+import { existsSync } from 'node:fs';
 import { guardWebContentsSend, isUsableTarget } from './web-contents-guard.js';
+
+/**
+ * 打包态的语言插件目录。
+ *
+ * 开发态由 `npm start` 的 `--plugins=local-dir:./plugins` 指定；安装包没有启动参数，
+ * Theia 的插件部署器就找不到随包的 vscode-java / scala 插件。这里在 electron 主进程
+ * 尽早写入 THEIA_DEFAULT_PLUGINS（后端子进程继承环境变量），格式与 Theia 的
+ * PluginRemoteCopyContribution 一致：逗号分隔的 `local-dir:<绝对路径>`。
+ * 开发态不设置，保持原有启动参数行为。
+ */
+if (app.isPackaged && !process.env.THEIA_DEFAULT_PLUGINS) {
+  const packagedPlugins = join(app.getAppPath(), 'plugins');
+  if (existsSync(packagedPlugins)) {
+    process.env.THEIA_DEFAULT_PLUGINS = `local-dir:${packagedPlugins}`;
+  }
+}
 
 /** 渲染帧仍在且可访问；关闭期 mainFrame 访问会抛出 disposed 错误。 */
 function isUsable(contents: WebContents | undefined | null): contents is WebContents {

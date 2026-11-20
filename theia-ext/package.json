@@ -36,7 +36,7 @@
   },
   "scripts": {
     "clean": "rimraf lib",
-    "build": "tsc -b && mkdir -p lib/browser/style && cp src/browser/style/*.css lib/browser/style/ && rsync -a --include='*/' --include='*.css' --exclude='*' src/browser/dataforge/ lib/browser/dataforge/",
+    "build": "tsc -b && mkdir -p lib/browser/style && cp src/browser/style/*.css src/browser/style/*.png lib/browser/style/ && rsync -a --include='*/' --include='*.css' --exclude='*' src/browser/dataforge/ lib/browser/dataforge/",
     "watch": "tsc -b -w",
     "test": "rm -rf .test-dist && esbuild test/*.test.ts --bundle --platform=node --format=cjs --target=node22 --outdir=.test-dist --out-extension:.js=.cjs --log-level=warning && node --test \".test-dist/*.test.cjs\""
   },

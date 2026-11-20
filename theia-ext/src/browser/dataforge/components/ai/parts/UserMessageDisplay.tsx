@@ -13,11 +13,16 @@
  * 简化项（相对桌面版）：
  * - HighlightedText 简化为纯文本渲染（保留 file/agent 引用的基础高亮）
  * - 附件图片预览用原生 <img>（桌面版用 ImagePreview dialog）
+ *
+ * 命令模板：AgentKit 走 session.command，服务端展开模板后整段会存成 user message
+ * 的 text。展示层用 injectedCommand 还原 $ARGUMENTS：结构化诊断上下文折成一行
+ * 摘要卡片（徽标「诊断任务」），纯自然语言追问只显示那句话（徽标仍是「用户」）。
  */
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Redo2 } from 'lucide-react';
 import type { UserMessage } from '../../../types/opencode-backend';
+import { describeDiagnosis, parseInjectedCommandText } from '../injectedCommand';
 
 // ── 附件类型 ───────────────────────────────────────────────────
 
@@ -115,13 +120,21 @@ const UserMessageDisplay: React.FC<UserMessageDisplayProps> = ({
   // 子代理任务 prompt：由主会话注入（非用户输入），徽标与样式差异化，且不提供回滚
   const isSubagentTask = variant === 'subagent-task';
 
+  // 命令模板展开后的 user message：还原 $ARGUMENTS，只有结构化诊断上下文才折成卡片
+  const injected = useMemo(() => parseInjectedCommandText(text), [text]);
+  const injectedDiagnosis = injected?.diagnosis;
+  const injectedSummary = useMemo(() => (injectedDiagnosis ? describeDiagnosis(injectedDiagnosis) : undefined), [injectedDiagnosis]);
+  const [rawOpen, setRawOpen] = useState(false);
+
+  const bodyText = injected ? injected.argument : text;
+  const badgeClass = isSubagentTask ? 'subagent-task' : injectedDiagnosis ? 'task-injected' : 'user';
+  const badgeLabel = isSubagentTask ? '子代理任务' : injectedDiagnosis ? '诊断任务' : '用户';
+
   return (
     <div className="ai-panel__user-message">
       {/* 用户标识 — 放在气泡上方 */}
       <div className="ai-panel__user-message-header">
-        <span className={`ai-panel__type-badge ai-panel__type-badge--${isSubagentTask ? 'subagent-task' : 'user'}`}>
-          {isSubagentTask ? '子代理任务' : '用户'}
-        </span>
+        <span className={`ai-panel__type-badge ai-panel__type-badge--${badgeClass}`}>{badgeLabel}</span>
         {meta && <span className="ai-panel__user-message-meta">{meta}</span>}
       </div>
 
@@ -153,9 +166,27 @@ const UserMessageDisplay: React.FC<UserMessageDisplayProps> = ({
               <Redo2 size={14} />
             </button>
           )}
-          <div className="ai-panel__user-message-body">
+          <div className={`ai-panel__user-message-body${injectedDiagnosis ? ' ai-panel__user-message-body--compact' : ''}`}>
             <div className="ai-panel__user-message-text">
-              <div className="ai-panel__markdown">{text}</div>
+              {injectedDiagnosis ? (
+                <>
+                  <div className="ai-panel__injected-summary">
+                    <span className="ai-panel__injected-summary-title">{injectedSummary?.title}</span>
+                    {injectedSummary?.detail && <span className="ai-panel__injected-summary-detail">{injectedSummary.detail}</span>}
+                  </div>
+                  <button
+                    type="button"
+                    className="ai-panel__injected-toggle"
+                    onClick={() => setRawOpen(open => !open)}
+                    aria-expanded={rawOpen}
+                  >
+                    {rawOpen ? '收起完整提示词' : '查看完整提示词'}
+                  </button>
+                  {rawOpen && <pre className="ai-panel__injected-raw">{injected.raw}</pre>}
+                </>
+              ) : (
+                <div className="ai-panel__markdown">{bodyText}</div>
+              )}
             </div>
           </div>
         </div>

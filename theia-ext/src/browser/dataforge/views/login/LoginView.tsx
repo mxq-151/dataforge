@@ -331,9 +331,10 @@ export const LoginView: React.FC<LoginViewProps> = ({ onSuccess }) => {
     <div className="login-page">
       <div className="login-card">
         <div className="login-card__header">
-          <div className="login-card__logo">DF</div>
+          {/* 品牌图标：与打包后的应用图标同源（build/icon.png → style/dataforge-logo.png），
+              标题已写明产品名，这里只是装饰，对读屏隐藏 */}
+          <div className="login-card__logo" aria-hidden="true" />
           <h1 className="login-card__title">DataForge</h1>
-          <p className="login-card__subtitle">数据开发平台</p>
         </div>
         <form className="login-card__form" onSubmit={handleSubmit} autoComplete="off">
           {error && (

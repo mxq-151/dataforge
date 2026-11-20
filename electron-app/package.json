@@ -4,6 +4,11 @@
   "productName": "DataForge",
   "version": "0.1.0",
   "description": "DataForge 开发助手 - Theia Electron 桌面端",
+  "author": {
+    "name": "DataForge",
+    "email": "dev@dataforge.local"
+  },
+  "homepage": "https://dataforge.local",
   "main": "lib/backend/electron-main.js",
   "dependencies": {
     "@dataforge/dev-assistant": "0.1.0",
@@ -22,11 +27,16 @@
   },
   "devDependencies": {
     "@theia/cli": "1.77.0",
-    "electron": "44.9.1"
+    "electron": "44.9.1",
+    "electron-builder": "^26.18.0"
   },
   "scripts": {
     "clean": "theia clean",
-    "build": "node language-plugins/build.mjs && theia build --mode development",
+    "build": "theia build --mode development",
+    "build:prod": "theia build --mode production",
+    "package:mac": "electron-builder --mac",
+    "package:win": "electron-builder --win",
+    "package:linux": "electron-builder --linux",
     "start": "theia start --root-dir \"$HOME/.dataforge\" --plugins=local-dir:./plugins",
     "download:plugins": "theia download:plugins",
     "watch": "theia build --watch --mode development"
@@ -80,6 +90,7 @@
   "theiaPluginsDir": "plugins",
   "theiaPlugins": {
     "vscode-java": "https://open-vsx.org/api/redhat/java/1.36.0/file/redhat.java-1.36.0.vsix",
-    "vscode-scala-syntax": "https://open-vsx.org/api/scala-lang/scala/0.5.10/file/scala-lang.scala-0.5.10.vsix"
+    "pyright": "https://open-vsx.org/api/ms-pyright/pyright/1.1.402/file/ms-pyright.pyright-1.1.402.vsix",
+    "metals": "https://open-vsx.org/api/scalameta/metals/1.72.0/file/scalameta.metals-1.72.0.vsix"
   }
 }

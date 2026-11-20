@@ -2,7 +2,7 @@
   "kit": "task-diag",
   "kitVersion": "1.0.0",
   "stateDir": ".diagagent",
-  "builtAt": "2026-11-20T04:43:03.359Z",
+  "builtAt": "2026-11-20T09:06:21.897Z",
   "files": [
     {
       "path": "agent/diag-clickhouse.md",
@@ -31,8 +31,8 @@
     },
     {
       "path": "agent/diag-orchestrator.md",
-      "sha256": "65a055d96fa3a5fe326d47873162cdf36bc79f95b3da2df8164650196e28c7f1",
-      "size": 26608
+      "sha256": "cab535880b3c121316963b839ab1e0be88e5e1587d6e1174f7866608088d7070",
+      "size": 27243
     },
     {
       "path": "agent/diag-review.md",
@@ -61,8 +61,8 @@
     },
     {
       "path": "command/diag-task.md",
-      "sha256": "8246c9f168fb939293aa2996975064890907a1be3a677e9c46fe707d8ce9ec1e",
-      "size": 2931
+      "sha256": "107ec9aefccaa81c8e869db45688a6f31cad0d13c9abdddbd8b7c568eaed354b",
+      "size": 395
     },
     {
       "path": "plugin/guard.js",

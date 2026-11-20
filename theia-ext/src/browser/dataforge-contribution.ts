@@ -34,6 +34,15 @@ export namespace DataforgeCommands {
 const DATAFORGE_USER_MENU: MenuPath = ['dataforge/user'];
 
 /**
+ * 活动栏顶部品牌 logo 的菜单路径。
+ *
+ * Theia 的活动栏（side panel）只给顶部留了 topMenu 区（图标按钮区），没有「插入一张图」的 API，
+ * 因此复用 addTopMenu：一项 = 一个 <i class={iconClass}>，图标由 CSS 的 .df-activity-logo 画成
+ * PNG 背景（pointer-events: none，只作品牌标识，不响应点击/悬浮）。菜单路径本身不需要注册任何项。
+ */
+const DATAFORGE_LOGO_MENU: MenuPath = ['dataforge/logo'];
+
+/**
  * Theia 自带的通用视图入口（资源管理器 / 搜索 / 源代码管理 / 调试 / 扩展 / 测试）。
  *
  * 这些 ViewContribution 由各自 Theia 包在 DI 容器里注册，应用侧没有“禁用某个内置视图”的配置项，
@@ -118,6 +127,7 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
       menuPath: DATAFORGE_USER_MENU,
       order: -100
     });
+    this.installActivityBarLogo();
 
     // 右栏只有 monaco 自动挂载的 Outline，本演示用不到；关闭它以免右上角多出一条图标栏
     const closeRightWidgets = (): void => {
@@ -265,6 +275,25 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
   /** 移除 Theia 底部「设置齿轮」（bottom menu: settings-menu），保留 DataForge 自己的设置入口 */
   protected removeTheiaSettingsMenu(): void {
     this.shell.leftPanelHandler.removeBottomMenu('settings-menu');
+  }
+
+  /**
+   * 活动栏顶部品牌 logo（应用图标，与安装包图标同源）。
+   *
+   * 顶部菜单容器是 `flex-direction: column-reverse`（Theia 为底栏向上生长统一写的方向），
+   * 因此 order 越大视觉位置越靠上；给一个足够大的 order 保证 logo 永远压在所有顶部菜单之上。
+   * 只加一次：先 remove 再 add，避免 HMR / 重复 onStart 造成多次插入。
+   */
+  protected installActivityBarLogo(): void {
+    const handler = this.shell.leftPanelHandler;
+    handler.removeTopMenu('dataforge-logo');
+    handler.addTopMenu({
+      id: 'dataforge-logo',
+      iconClass: 'df-activity-logo',
+      title: 'DataForge',
+      menuPath: DATAFORGE_LOGO_MENU,
+      order: 1000
+    });
   }
 
   /**
