@@ -13,6 +13,10 @@ node_modules/
 /electron-app/lib/
 .workbuddy/
 
+# ===== 打包产物（electron-builder）=====
+/electron-app/dist*/
+/electron-app/release/
+
 # ===== Theia 生成源码 =====
 # 由 `theia build` 自动生成，可随时重建
 /browser-app/src-gen/

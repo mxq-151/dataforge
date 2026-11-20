@@ -20,6 +20,7 @@ import { URI } from '@theia/core/lib/common/uri';
 import { hideLoginOverlay, showLoginOverlay } from './login-overlay';
 import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
 import { CHAT_WIDGET_ID, SIDE_ENTRIES } from './widget-ids';
+import { shouldHideActivityView } from './dataforge/shell/activity-views';
 import { TAB_TRACE_ENABLED, shellSnapshot, trace } from './dataforge-tab-trace';
 
 export namespace DataforgeCommands {
@@ -43,28 +44,13 @@ const DATAFORGE_USER_MENU: MenuPath = ['dataforge/user'];
 const DATAFORGE_LOGO_MENU: MenuPath = ['dataforge/logo'];
 
 /**
- * Theia 自带的通用视图入口（资源管理器 / 搜索 / 源代码管理 / 调试 / 扩展 / 测试）。
- *
- * 这些 ViewContribution 由各自 Theia 包在 DI 容器里注册，应用侧没有“禁用某个内置视图”的配置项，
- * 也无法在模块加载后从 multi-bind 中安全解绑（会影响 WidgetFactory 与 ViewContribution 的对应关系）。
- * 因此按官方允许的方式：在 shell 层把这些视图 widget 从左侧活动栏布局中移除（widget 生命周期，
- * 不是 CSS 遮盖），并在 onDidAddWidget 中拦截，防止命令或布局恢复时重新出现。
- * 底部「设置齿轮」是 Theia 的 bottom menu（id: settings-menu），用 removeBottomMenu 移除。
+ * 活动栏入口过滤见 `dataforge/shell/activity-views.ts`：
+ * Theia 内置视图（资源管理器 / 搜索 / 源代码管理 / 调试 / 扩展 / 测试 / 偏好设置）
+ * 与插件贡献的 Metals 视图容器都在那里按 id 排除。
  *
  * 依赖确认：DataForge 的文件浏览使用自研 FileBrowserWidget + Theia FileService/EditorManager，
  * 未引用 NavigatorService、SearchInWorkspaceService、SCM、Debug、VSX、Test 的服务或 widget。
  */
-const BUILTIN_ACTIVITY_VIEW_IDS = new Set([
-  'explorer-view-container',
-  'search-view-container',
-  'scm-view-container',
-  'debug',
-  'vsx-extensions-view-container',
-  'test-view-container',
-  // Theia 偏好设置（设置齿轮/命令面板可能拉起）
-  'settings_widget',
-  'preferences-view-container'
-]);
 
 const PLACEHOLDER_DESCRIPTIONS: Record<string, string> = {
   'dataforge.widget.data-explore': '基于自然语言的数据探索与取数（演示未接入）。',
@@ -136,8 +122,8 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
       }
     };
     this.shell.onDidAddWidget(widget => {
-      // 动态出现的内置视图（命令 / 布局恢复）也一并移出活动栏
-      if (BUILTIN_ACTIVITY_VIEW_IDS.has(widget.id)) {
+      // 动态出现的内置视图 / 插件视图容器（命令、插件激活、布局恢复）也一并移出活动栏
+      if (shouldHideActivityView(widget.id)) {
         window.setTimeout(() => this.hideBuiltinActivityView(widget), 0);
         return;
       }
@@ -266,7 +252,7 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
   /** 把 Theia 内置视图从左侧活动栏移除（启动后先做一次全量清理） */
   protected hideBuiltinActivityViews(): void {
     for (const widget of this.shell.getWidgets('left')) {
-      if (BUILTIN_ACTIVITY_VIEW_IDS.has(widget.id)) {
+      if (shouldHideActivityView(widget.id)) {
         this.hideBuiltinActivityView(widget);
       }
     }

@@ -49,6 +49,7 @@
   "theiaPluginsDir": "plugins",
   "theiaPlugins": {
     "vscode-java": "https://open-vsx.org/api/redhat/java/1.36.0/file/redhat.java-1.36.0.vsix",
-    "vscode-scala-syntax": "https://open-vsx.org/api/scala-lang/scala/0.5.10/file/scala-lang.scala-0.5.10.vsix"
+    "pyright": "https://open-vsx.org/api/ms-pyright/pyright/1.1.402/file/ms-pyright.pyright-1.1.402.vsix",
+    "metals": "https://open-vsx.org/api/scalameta/metals/1.72.0/file/scalameta.metals-1.72.0.vsix"
   }
 }

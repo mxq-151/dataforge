@@ -18,14 +18,12 @@ if [ "$NODE_MAJOR" != "22" ]; then
   echo "警告: 当前 node 为 $(node -v 2>/dev/null || echo 未安装)，建议使用 Node 22（$NODE22_BIN）。"
 fi
 
-# 1.5 语言服务运行时：JDT.LS/m2e 与本机 Maven 统一使用 JDK 17；
-#     pyright 的 langserver 路径显式下发，避免打包后的扩展依赖相对路径猜测。
+# 1.5 语言服务运行时：JDT.LS/m2e 与本机 Maven 统一使用 JDK 17。
+#     Python/Scala 的自研 LSP 扩展（pyright / Metals）已移除，不再下发 DATAFORGE_PYRIGHT_SERVER。
 DATAFORGE_JDK17="${DATAFORGE_JDK17_HOME:-$(/usr/libexec/java_home -v 17 2>/dev/null || true)}"
 if [ -n "$DATAFORGE_JDK17" ] && [ -x "$DATAFORGE_JDK17/bin/java" ]; then
   export JAVA_HOME="$DATAFORGE_JDK17"
 fi
-export DATAFORGE_REPO_ROOT="$ROOT"
-export DATAFORGE_PYRIGHT_SERVER="$ROOT/node_modules/pyright/langserver.index.js"
 
 # 2. Electron 二进制缺失时走镜像下载，避免 GitHub 直连超时
 export ELECTRON_MIRROR="${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/}"
