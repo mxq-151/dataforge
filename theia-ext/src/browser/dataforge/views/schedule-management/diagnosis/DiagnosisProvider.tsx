@@ -17,6 +17,7 @@ import type { OpenCodeConfig } from '../../../types/opencode-backend';
 import type { DSTaskInstance } from '../../../types/dolphinscheduler';
 import { OpencodeClientProvider, useOpencodeClient } from '../../../hooks/opencode/useOpencodeClient';
 import { AGENTKIT_TASK_IDS } from '../../../hooks/opencode/agentKitTasks';
+import { ensureOpencodeStarted } from '../../../services/opencodeLifecycle';
 import AIPanel from '../../../components/ai/AIPanel';
 import { buildDiagnosisPrompt, DIAGNOSIS_MODE_LABEL, type ApplicationIdSource, type DiagnosisMode } from './taskDiagnosis';
 import './diagnosis.css';
@@ -107,22 +108,99 @@ export function DiagnosisProvider({ config, username, workspaceDir, children }: 
                 </button>
               </div>
               <div className="diag-overlay__body">
-                <OpencodeClientProvider
+                <DiagnosisBootstrap
                   key={request.seq}
                   config={config}
                   username={username}
-                  moduleId={SCHEDULE_DIAGNOSIS_MODULE_ID}
-                  projectId={`schedule-diag-${request.data.task.id}`}
-                  directory={workspaceDir}
-                >
-                  <DiagnosisSession request={request.data} llmModels={config.llmModels} />
-                </OpencodeClientProvider>
+                  workspaceDir={workspaceDir}
+                  request={request.data}
+                />
               </div>
             </div>
           </div>,
           document.body
         )}
     </DiagnosisLauncherContext.Provider>
+  );
+}
+
+type DiagnosisBootPhase = { kind: 'starting' } | { kind: 'ready' } | { kind: 'error'; message: string };
+
+/**
+ * 诊断浮层的 opencode 启动引导。
+ *
+ * 开发助手 / 数据探索进入模块时都会先调用 ensureOpencodeStarted() 拉起 sidecar；
+ * 诊断浮层是从调度管理日志右键直接打开的，若用户此前没进过那两个模块，sidecar
+ * 可能尚未运行。此时直接建客户端只会一直等健康检查（最终提示未连接），因此这里
+ * 与那两个模块保持一致：先确保服务启动，成功后再挂客户端 Provider。
+ */
+function DiagnosisBootstrap({
+  config,
+  username,
+  workspaceDir,
+  request
+}: {
+  config: OpenCodeConfig;
+  username?: string;
+  workspaceDir?: string;
+  request: DiagnosisRequest;
+}) {
+  const [phase, setPhase] = useState<DiagnosisBootPhase>({ kind: 'starting' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setPhase({ kind: 'starting' });
+    ensureOpencodeStarted(false, username)
+      .then(() => {
+        if (alive) setPhase({ kind: 'ready' });
+      })
+      .catch(err => {
+        if (!alive) return;
+        setPhase({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [attempt, username]);
+
+  if (phase.kind === 'starting') {
+    return (
+      <div className="diag-boot">
+        <div className="df-placeholder">
+          <div className="df-placeholder__title">正在启动任务智能诊断服务</div>
+          <div className="df-placeholder__desc">读取应用内 LLM 配置并启动 opencode 服务…</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase.kind === 'error') {
+    return (
+      <div className="diag-boot">
+        <div className="df-placeholder">
+          <div className="df-placeholder__title">opencode 启动失败</div>
+          <div className="df-placeholder__desc" style={{ whiteSpace: 'pre-wrap', textAlign: 'left' }}>
+            {phase.message}
+          </div>
+          <button className="df-btn df-btn--primary" onClick={() => setAttempt(value => value + 1)}>
+            重试
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <OpencodeClientProvider
+      config={config}
+      username={username}
+      moduleId={SCHEDULE_DIAGNOSIS_MODULE_ID}
+      projectId={`schedule-diag-${request.task.id}`}
+      directory={workspaceDir}
+    >
+      <DiagnosisSession request={request} llmModels={config.llmModels} />
+    </OpencodeClientProvider>
   );
 }
 

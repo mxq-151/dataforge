@@ -127,6 +127,13 @@
   display: flex;
 }
 
+/* 启动 opencode 侧车阶段的占位（启动中 / 启动失败） */
+.diag-boot {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+}
+
 /* 复用 AIPanel：占满浮层，去掉主面板用于左右分栏的边框 */
 .diag-overlay__body > .ai-panel-wrapper {
   flex: 1 1 auto;
