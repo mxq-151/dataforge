@@ -21,8 +21,9 @@ subtask: false
 1. **S0**：`diag_resolve_target`，带 `engine="starrocks"` 收窄候选。
 2. **S1**：`diag_capabilities({ engine:"starrocks", mode:"SLOW", target })` → 拿 `runId`。
 3. **S1.5**：`diag_upstream_context({ runId })`，只调一次。
-4. **S1.8**：派发 `diag-starrocks`（runId 必传）。
-5. **S6**：`diag_save_report({ runId })`。
+4. **S1.8**：`diag_get_baseline`（待实现；不可用时 `baselinePath=none` 并按 `BASELINE_MISSING` 降级）。
+5. **S2**：派发 `diag-starrocks`（runId 必传；带 `baselinePath` / `slowTypeHint`）。
+6. **S6**：`diag_save_report({ runId })`。
 
 # 硬性要求
 

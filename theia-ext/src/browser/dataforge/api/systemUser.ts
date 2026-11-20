@@ -1,6 +1,6 @@
 import { request } from './index';
 import type { ApiResponse, PageResult } from './types';
-import { aesEncryptWithTimestamp } from '../utils/aes';
+import { submitWithPasswordEnvelope } from './loginCrypto';
 
 export interface UserInfo {
   id: number;
@@ -76,13 +76,13 @@ export interface ChangePasswordDTO {
 
 export const systemUserApi = {
   async login(params: LoginParams): Promise<ApiResponse<LoginResult>> {
-    return request<ApiResponse<LoginResult>>('/api/system/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({
-        username: params.username,
-        password: aesEncryptWithTimestamp(params.password)
-      })
-    });
+    return submitWithPasswordEnvelope<ApiResponse<LoginResult>>(
+      '/api/system/auth/login',
+      'POST',
+      { password: params.password },
+      'login',
+      { username: params.username }
+    );
   },
 
   async getCurrentUser(): Promise<ApiResponse<CurrentUserInfo>> {
@@ -117,13 +117,15 @@ export const systemUserApi = {
   },
 
   async changePassword(data: ChangePasswordDTO): Promise<ApiResponse<void>> {
-    return request<ApiResponse<void>>('/api/system/user/password', {
-      method: 'PUT',
-      body: JSON.stringify({
-        oldPassword: aesEncryptWithTimestamp(data.oldPassword),
-        newPassword: aesEncryptWithTimestamp(data.newPassword),
-        confirmPassword: aesEncryptWithTimestamp(data.confirmPassword)
-      })
-    });
+    return submitWithPasswordEnvelope<ApiResponse<void>>(
+      '/api/system/user/password',
+      'PUT',
+      {
+        oldPassword: data.oldPassword,
+        newPassword: data.newPassword,
+        confirmPassword: data.confirmPassword
+      },
+      'password'
+    );
   }
 };

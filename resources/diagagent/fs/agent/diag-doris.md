@@ -100,6 +100,10 @@ tools:
 
 ### mode=SLOW
 
+**baseline 先行（SLOW 必做）**：派发块 `baselinePath` 非 `none` 时先读 `baseline.json`
+（只读，不重取），结论必须引用「比 P50/P99 慢 N 倍」，不得只给绝对值；`baselinePath=none`
+时先在 `gaps` 写 `BASELINE_MISSING`、`confidence<=0.6`，并说明「一直慢 / 回归慢」。
+
 1. 先声明限制：Doris 侧没有耗时/排队指标，无法区分"FE 排队"与"BE 扫描慢"
 2. `doris-audit` available → 按时间窗/关键词取慢查询审计
 3. 否则看 FE/BE 日志里是否有 compaction/磁盘/长时间查询的 WARN

@@ -93,6 +93,10 @@ tools:
 
 ### mode=SLOW
 
+**baseline 先行（SLOW 必做）**：派发块 `baselinePath` 非 `none` 时先读 `baseline.json`
+（只读，不重取），结论必须引用「比 P50/P99 慢 N 倍」，不得只给绝对值；`baselinePath=none`
+时先在 `gaps` 写 `BASELINE_MISSING`、`confidence<=0.6`，并说明「一直慢 / 回归慢」。
+
 1. 声明限制：无 Region/RS 指标
 2. 日志里找 compaction / flush 堆积、`RegionTooBusy`、GC 停顿文本
 3. 结论 L3，`unknowns` 写"缺少 Region 状态与运行态指标"

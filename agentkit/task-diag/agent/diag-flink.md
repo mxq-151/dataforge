@@ -107,6 +107,10 @@ tools:
 
 ### mode=SLOW
 
+**baseline 先行（SLOW 必做）**：派发块 `baselinePath` 非 `none` 时先读 `baseline.json`
+（只读，不重取），结论必须引用「比 P50/P99 慢 N 倍」，不得只给绝对值；`baselinePath=none`
+时先在 `gaps` 写 `BASELINE_MISSING`、`confidence<=0.6`，并说明「一直慢 / 回归慢」。
+
 1. `diag_compare({ runId, metric })` —— 只对 counter；gauge 会自动降级为原值并给出 `rateFallback`
 2. `diag_collect_runtime({ runId, families:["backpressure","checkpoint","jvm_gc"] })`
 3. 只有在 checkpoint/背压指向具体 vertex 后，才定向取 TM 日志

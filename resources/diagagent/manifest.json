@@ -2,52 +2,52 @@
   "kit": "task-diag",
   "kitVersion": "1.0.0",
   "stateDir": ".diagagent",
-  "builtAt": "2026-11-19T15:23:46.415Z",
+  "builtAt": "2026-11-20T01:05:30.492Z",
   "files": [
     {
       "path": "agent/diag-clickhouse.md",
-      "sha256": "f3523a1b4bfd3a22c43bdbf30cb28d64e6418075039809d3ed9eab17232dff1d",
-      "size": 5606
+      "sha256": "c0f2877e595e0371cc0792e8289d98e146e985b59fb3c31157508e39ed4e5f9c",
+      "size": 5929
     },
     {
       "path": "agent/diag-doris.md",
-      "sha256": "39983ebad2307cdcb27c83128b66e65f87859266a74ff7a4c2ba9a1114129e8f",
-      "size": 7074
+      "sha256": "2a13526efe5f7e09c94d30ec476264864f498f893da5c941a85571911a0f8abb",
+      "size": 7397
     },
     {
       "path": "agent/diag-flink.md",
-      "sha256": "54640e34a57eafcea61b00e9bfdaa3601c06cd1ccad1652f33adb9822b5d7c85",
-      "size": 8027
+      "sha256": "d165d878f7f524f6ecfa68923d1057ffe359b30c55baafe744d4d0b897222892",
+      "size": 8350
     },
     {
       "path": "agent/diag-hbase.md",
-      "sha256": "11b7a38a21076648b92dbec16cb4df1c7c867782ee77a57e7c3aa9ed8a13e4f9",
-      "size": 5342
+      "sha256": "419259fa4ff318610b3d342b6675c13e71d333016f6811599afb6c6ed389c7d4",
+      "size": 5665
     },
     {
       "path": "agent/diag-hudi.md",
-      "sha256": "8be90e58e9489bfc35e044869a5c7835776f0572362212c3aa795467a3b86140",
-      "size": 6896
+      "sha256": "ede65ccf0bef0ea6afa73459dee70e2a85197558eeee118979ddfb51cdff5d1d",
+      "size": 7219
     },
     {
       "path": "agent/diag-kafka.md",
-      "sha256": "571653c8b2b25ae13326d3fac4dc3ddd5263ca10740f22af845ed41af59314f1",
-      "size": 6038
+      "sha256": "5a72dca550c3803957ad705460f4792885686e31fdfa41f93728ea8f9e682000",
+      "size": 6361
     },
     {
       "path": "agent/diag-orchestrator.md",
-      "sha256": "0f0f9853dee53b3bd97747dc9fda9081617ea71438e848968fd30939f8e7efba",
-      "size": 17361
+      "sha256": "0d08739fe0f1cf06f1c1a4ecb9c9e49e67d105b6a64e5bcbb5e303e100b4fb07",
+      "size": 24749
     },
     {
       "path": "agent/diag-pulsar.md",
-      "sha256": "169a4cf3f48d50e18e84f44b9fe02f99babfdaa9b0b413912f547695d7fc3100",
-      "size": 5815
+      "sha256": "e9a16878979cf2a6894861b4ce3b115eca9b1a13dde1dffd8c14e2ee978df42d",
+      "size": 6138
     },
     {
       "path": "agent/diag-review.md",
-      "sha256": "3a274d7f0f411299f3ec228695cf975e888324e855330ac13b36bcb8fcb280a2",
-      "size": 3096
+      "sha256": "cfa586b41bcec499fe6edfa653f77d4acec4dda04320d9f4c201c6d7ec915c37",
+      "size": 3509
     },
     {
       "path": "agent/diag-scheduler.md",
@@ -56,13 +56,13 @@
     },
     {
       "path": "agent/diag-spark.md",
-      "sha256": "d8a3e8ed28f3506149b548c31cd073ef2343a661a28c89c12b1e14ecbd15bb53",
-      "size": 22597
+      "sha256": "65091eaf05dfcfc685e24fa5a3af2f2a73e4dceab66bc41765123fe13383e4ed",
+      "size": 22920
     },
     {
       "path": "agent/diag-starrocks.md",
-      "sha256": "5484a15eb25ae73b78363a020cbeba5a4ed13bccd42c9d35192d7f6710c8b86f",
-      "size": 5967
+      "sha256": "45e7c4dd617178877bc8891c7e3a92fb7c4c35e715b84b6f76229c5cda0a7486",
+      "size": 6114
     },
     {
       "path": "agent/diag-upstream.md",
@@ -71,98 +71,98 @@
     },
     {
       "path": "command/diag-clickhouse-failed.md",
-      "sha256": "6e83393c5aad2e9abd23bdfe614e513130cc7adfbf3e666ceff117720fdd9afe",
-      "size": 1346
+      "sha256": "7f8ab80599ee3f4bf521074df81f3e390ec9f04455338bc4eb7dd2b544ccc292",
+      "size": 1344
     },
     {
       "path": "command/diag-clickhouse-slow.md",
-      "sha256": "ee4f4ee91b68bea6cfaa8fb869eba05675a41485cc20d90642ecc4926070e75c",
-      "size": 1394
+      "sha256": "a7b2322e874d260078e673231fab3b66757aa57f40d03d11a132af82a00d1314",
+      "size": 1550
     },
     {
       "path": "command/diag-doris-failed.md",
-      "sha256": "6477e3a4288078b11a57cbb6196b503b7e87018de060f1dd3c536fb7a5cfd891",
-      "size": 1311
+      "sha256": "c63ac0115f821be7a00b1959f78e04abf6c4f18de207188f3ad6d5a4e363d3f7",
+      "size": 1309
     },
     {
       "path": "command/diag-doris-slow.md",
-      "sha256": "aaa59f7286c105c2b11515d7aece45889f8b1f23a87eedd3f50c948e79dc0710",
-      "size": 1359
+      "sha256": "1ce3aeb7a8dce0ade65741c94905d273ea8551aa47f3962a888fcdbfad6126dd",
+      "size": 1515
     },
     {
       "path": "command/diag-flink-failed.md",
-      "sha256": "36639bbc4a3f856b0d64389d288900449009d9e9ac7b86796bb8ec54e1f646f3",
-      "size": 1441
+      "sha256": "e9b96fac2a155e0b5486bd08486b93a09b1ae7a5552c6eb13b8b1d721a37ff32",
+      "size": 1439
     },
     {
       "path": "command/diag-flink-slow.md",
-      "sha256": "d03bace4becca014de3b87c838c3294ce4e260be490a94ccd681ddd441174bb7",
-      "size": 1359
+      "sha256": "cc00f9901ccd20696b6b1b014a7b8ccd3d2a21a9aac26131cb3841c8002dd29d",
+      "size": 1515
     },
     {
       "path": "command/diag-hbase-failed.md",
-      "sha256": "b427f09ab00de554aaefd8a9f03512299fb8abb0b47aeb04bef834afabc5e335",
-      "size": 1311
+      "sha256": "7cf12e68dc767b8c692c50ecdc4b1c62fbd4c7c2efd85152eb2b1e17ac69494b",
+      "size": 1309
     },
     {
       "path": "command/diag-hbase-slow.md",
-      "sha256": "ba0a7ebefc3f0732216ee7ac3480563f7398eef76adf4d2674fa8482a0e0df61",
-      "size": 1359
+      "sha256": "e11577ad8418a72c94181447c07fd83995d831571613ed776c57e95ba854613a",
+      "size": 1515
     },
     {
       "path": "command/diag-hudi-failed.md",
-      "sha256": "617a4e6a20df557f0bc877cd5a6e0bbfca356fb3c769462e210e72012bf33867",
-      "size": 1304
+      "sha256": "ac0bf852096318504b62a895df46b83dd4bd587decbd837aa3485c4744b82fe2",
+      "size": 1302
     },
     {
       "path": "command/diag-hudi-slow.md",
-      "sha256": "95ae19f5eb8759feba906b12ab8fc25a72ad2a0600ac791a3bb02933632a2b48",
-      "size": 1352
+      "sha256": "c68892c4cce74187f144513ebcb08a87e725ef7a9e49261c16a707dec8f7f4ff",
+      "size": 1508
     },
     {
       "path": "command/diag-kafka-failed.md",
-      "sha256": "548c7b8c0761dc77dc7d051fe8e2590ac28f42958768ed0b448776281009a5f1",
-      "size": 1311
+      "sha256": "cbeabaed04172d0bd272f54fe7fa3429505b56df65c4501f667e68868f352868",
+      "size": 1309
     },
     {
       "path": "command/diag-kafka-slow.md",
-      "sha256": "2c655aa77e9d39f9da2160fa6f0424acd7fa86f9ee68572b155cd90bb9d00dc0",
-      "size": 1359
+      "sha256": "be2545937ae6a136a6fb87db52d74b55e4df64a1f2a160debe839eae553f0c67",
+      "size": 1515
     },
     {
       "path": "command/diag-pulsar-failed.md",
-      "sha256": "2b1e0dd4698bcb3bd985cdca4d1cffeaa0f10c8281f860e1885b80ac23c138fe",
-      "size": 1318
+      "sha256": "e7c84c1ee062693749bcc60335bae071853e4e99839489afcb493929c9a6e961",
+      "size": 1316
     },
     {
       "path": "command/diag-pulsar-slow.md",
-      "sha256": "e57f0da59988fac660c5a51b90a3f6005e38e22c072206a3376600bdd2ff934b",
-      "size": 1366
+      "sha256": "3870cfb6171b254d5902cff4a2d5d236e0b7f8f102b5481be787c6120678b262",
+      "size": 1522
     },
     {
       "path": "command/diag-spark-failed.md",
-      "sha256": "54ed6745babf81d7c2cc6e24ae94a34a42e9a5de1f2e64564f97bb4272958b89",
-      "size": 2361
+      "sha256": "e25c887c3c4315aa0019f03a53e465b4b6ca59f08a3e9f857ffe20a7ce0ad76e",
+      "size": 2359
     },
     {
       "path": "command/diag-spark-slow.md",
-      "sha256": "a14a5f60986580bf28c842307dc7a106b84f240a2e5e33a29f085912b332424e",
-      "size": 1359
+      "sha256": "a6d9636379b56794387be635d5a23ff2cf5283923ae0a821735d5cb3ececff1d",
+      "size": 1515
     },
     {
       "path": "command/diag-starrocks-failed.md",
-      "sha256": "059d949bcc65f65666111004f8f7c992ebbc2ace8718765dcbedab83c5b22b76",
-      "size": 1339
+      "sha256": "8a1501f493da81cbd68571e603203d1538fdeb3627841d30c7601ed65b18ad58",
+      "size": 1337
     },
     {
       "path": "command/diag-starrocks-slow.md",
-      "sha256": "09411d9b56655ee1de5d9e789f08125350202e47bac7c2d38a6d5405dd9ac2e8",
-      "size": 1387
+      "sha256": "ce240fead9ab0acb1a455e372c0cbf90b8de9b0504777aaee55b418f5b8fcc99",
+      "size": 1543
     },
     {
       "path": "command/diag-task.md",
-      "sha256": "3aa1ab26c83ba4a2c61e0c810b429e5a30a6a0ee7417c3236b53ecf0d22656ad",
-      "size": 2210
+      "sha256": "67b37332f35cfa61a588e13110faf49c4d1389f088f58f6beb6265ab8ca26bb1",
+      "size": 2362
     },
     {
       "path": "plugin/guard.js",
@@ -266,8 +266,8 @@
     },
     {
       "path": "tool/diag-collect-runtime.js",
-      "sha256": "feb7523deb3901d06bdca99ff8b7e89135dc8f168018c7cdf906bb25b8e5a357",
-      "size": 6392
+      "sha256": "b470e4cdcffd73fb64feb69294685f8f5cf9b38626b2e89d016e72f3e6c954cf",
+      "size": 6459
     },
     {
       "path": "tool/diag-collect-task-definition.js",

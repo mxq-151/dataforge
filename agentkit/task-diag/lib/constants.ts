@@ -847,8 +847,13 @@ export const RUNTIME_FAMILIES: Record<string, string[]> = Object.fromEntries(
  */
 export const BUDGET = {
   totalCalls: 20,
-  /** 全轮编排上限：S1.5(1) + upstream-evidence 主路径(≤7) + diag-upstream 歧义(≤4) + diag-scheduler(≤6) + 引擎(≤10) + 复核(1)。 */
+  /**
+   * 全轮编排上限 26，按路径分配（见 diag-orchestrator「预算纪律」分配表）：
+   * S0+S1+S1.5=3；S1.7 ≤7（仅门禁）；S1.8=1（仅 SLOW）；S1.75/S2.5 ≤6；S5.5+S6=2；
+   * 引擎额度取剩余：非门禁 ≤18、门禁无调度 ≤14、门禁+调度 ≤8、SLOW ≤16、SLOW+调度 ≤10。
+   */
   roundCalls: 26,
+  /** 引擎默认额度；实际以派发块按路径分配的 8~18 为准（见 diag-orchestrator）。 */
   engineCalls: 10,
   collectLogCalls: 6,
   supplementCalls: 4,

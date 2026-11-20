@@ -21,7 +21,7 @@ subtask: false
 1. **S0**：`diag_resolve_target`，带 `engine="doris"` 收窄候选。
 2. **S1**：`diag_capabilities({ engine:"doris", mode:"FAILED", target })` → 拿 `runId`。
 3. **S1.5**：`diag_upstream_context({ runId })`，只调一次。
-4. **S1.8**：派发 `diag-doris`（runId 必传）。
+4. **S2**：派发 `diag-doris`（runId 必传）。
 5. **S6**：`diag_save_report({ runId })`。
 
 # 硬性要求

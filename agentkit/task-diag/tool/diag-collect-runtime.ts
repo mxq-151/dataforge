@@ -137,7 +137,7 @@ export default tool({
           signal: "metrics.autoSelect",
           reason: `自动选指标按 failures/shuffle 优先只取 ${metricNames.length} 个，另有 ${omittedMetrics} 个未查（需为日志与补取保留预算）`,
           code: "METRICS_TRUNCATED",
-          requirements: ["需要更多指标时显式传 metrics，并注意 10 次调用的引擎预算"],
+          requirements: ["需要更多指标时显式传 metrics，并注意派发块给定的引擎预算（8~18 次，按路径分配）"],
         })
       }
       if (excludedProcessMetrics > 0) {

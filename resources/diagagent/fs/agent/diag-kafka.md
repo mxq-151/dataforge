@@ -102,6 +102,10 @@ tools:
 
 ### mode=SLOW
 
+**baseline 先行（SLOW 必做）**：派发块 `baselinePath` 非 `none` 时先读 `baseline.json`
+（只读，不重取），结论必须引用「比 P50/P99 慢 N 倍」，不得只给绝对值；`baselinePath=none`
+时先在 `gaps` 写 `BASELINE_MISSING`、`confidence<=0.6`，并说明「一直慢 / 回归慢」。
+
 1. **先明确说**：Kafka 的"变慢"通常是积压，而积压需要 lag 数据，当前取不到
 2. 只能查 broker 侧的 GC / 网络 / 副本追赶日志
 3. 结论 L3，`unknowns` 必须写"缺少 consumer lag 与 ISR 通道"

@@ -93,6 +93,9 @@ tools:
 | 单条通道能否取到 | 部署后调一次 `diag_collect_logs({ runId, channelId:"sr-fe-log" })` | `ok=true` 且 `scan.lines>0` |
 | 审计 / 慢查询通道 | 看 `channels[]` 中 `sr-audit` 的状态 | `available` |
 
+`mode=SLOW` 时同样是 L4：`baselinePath` 只可能是 `none`，须在 `gaps` 写
+`BASELINE_MISSING`，不得用日志猜「为什么慢」。
+
 ## 缺口 → neededInterface
 
 | 信号 | neededInterface |

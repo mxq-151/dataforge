@@ -19,8 +19,9 @@ subtask: false
    - 有多个候选 → 列出候选让用户选，**结束本轮**。
 2. **S1**：`diag_capabilities` → 拿 `runId` 与能力结论。
 3. **S1.5**：`diag_upstream_context`（只调一次）。
-4. **S1.8**：按引擎路由到对应 `diag-*` agent；未登记类型走 `diag_unsupported_report`。
-5. **S6**：`diag_save_report`。
+4. **S1.8**：`mode=SLOW` 时 `diag_get_baseline`（待实现；不可用时 `baselinePath=none` 并按 `BASELINE_MISSING` 降级）；`FAILED` 跳过。
+5. **S2**：按引擎路由到对应 `diag-*` agent；未登记类型走 `diag_unsupported_report`。
+6. **S6**：`diag_save_report`。
 
 # 判断诊断类型的规则
 

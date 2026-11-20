@@ -1,5 +1,5 @@
 /**
- * S1 能力画像 + S1.8 建立运行作用域（写 scope 票据）。
+ * S1 能力画像 + 建立运行作用域（写 scope 票据；S1.8 已改为 SLOW baseline，不再建 scope）。
  *
  * 唯一事实源改为 telemetry v1：
  * - `POST /api/telemetry/v1/metrics/query`（mode=catalog）给出「数据类型 × 支持的后端」；

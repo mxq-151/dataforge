@@ -405,6 +405,7 @@ describe("subagents", () => {
     expect(schedulerAgent).toContain('kind: "scheduler"')
     expect(schedulerAgent).toContain("diag_list_instances")
     expect(reviewAgent).toContain("diag_check_evidence")
+    expect(reviewAgent).toContain("BASELINE_MISSING")
     expect(orchestrator).toContain("diag-upstream")
     expect(orchestrator).toContain("diag-review")
     expect(orchestrator).toContain("diag-scheduler")
@@ -440,12 +441,84 @@ describe("subagents", () => {
     expect(orchestrator).toContain("scheduler-findings.json")
   })
 
-  it("验收 8：状态机 S0–S6 无编号空洞，S1.75 有触发条件与跳过分支", () => {
+  it("验收 8：状态机 S0–S6 无编号空洞，S1.75/S2.5 双入口", () => {
     const orchestrator = read("agent/diag-orchestrator.md")
-    for (const node of ["S0", "S1.5", "S1.6", "S1.7", "S1.75", "S2", "S3", "S4", "S5", "S5.5", "S6"]) {
-      expect(orchestrator).toContain(`### ${node} `)
+    for (const node of [
+      "S0 ", "S1.mode 分叉", "S1.5 ", "S1.6 ", "S1.7 ", "S1.75 ", "S1.8 ",
+      "S2 ", "S2.5 ", "S3 ", "S4 ", "S5 ", "S5.5 ", "S6 ",
+    ]) {
+      expect(orchestrator).toContain(`### ${node}`)
     }
     expect(orchestrator).toContain("schedulerStatus=none")
+    expect(orchestrator).toContain("S1.75 与 S2.5 合计最多派 1 次")
+  })
+
+  it("验收 9（P0-1 静态）：SLOW 分叉含 S1.8 baseline、跳过 S1.6/S1.7、派发块带 SLOW 字段", () => {
+    const orchestrator = read("agent/diag-orchestrator.md")
+    expect(orchestrator).toContain("跳过 S1.6 / S1.7")
+    expect(orchestrator).toContain("### S1.8 SLOW baseline（仅 mode=SLOW）")
+    expect(orchestrator).toContain("diag_get_baseline")
+    expect(orchestrator).toContain("baselinePath")
+    expect(orchestrator).toContain("slowTypeHint")
+    expect(orchestrator).toContain("BASELINE_MISSING")
+    expect(orchestrator).toContain("baseline.json")
+  })
+
+  it("验收 9（预设同步）：SLOW 命令含 S1.8 与 S2，FAILED 命令不再把派发写成 S1.8", () => {
+    const engines = ["spark", "doris", "flink", "hudi", "kafka", "clickhouse", "pulsar", "hbase", "starrocks"]
+    for (const engine of engines) {
+      const slow = read(`command/diag-${engine}-slow.md`)
+      expect(slow).toContain("**S1.8**：`diag_get_baseline`")
+      expect(slow).toContain("**S2**：派发")
+      const failed = read(`command/diag-${engine}-failed.md`)
+      expect(failed).not.toContain("S1.8")
+      expect(failed).toContain("**S2**：派发")
+    }
+  })
+
+  it("验收 10（P0-1 静态）：预算按 mode 分叉，SLOW 指标优先", () => {
+    const orchestrator = read("agent/diag-orchestrator.md")
+    expect(orchestrator).toContain("FAILED——日志优先")
+    expect(orchestrator).toContain("SLOW——指标优先")
+    expect(orchestrator).not.toContain("日志优先于指标")
+  })
+
+  it("验收 11（P0-5）：预算分配表按路径算拢，最坏情况 ≤26", () => {
+    const orchestrator = read("agent/diag-orchestrator.md")
+    const rows = orchestrator.split("\n").filter((line) => /^\| (FAILED|SLOW)/.test(line))
+    expect(rows.length).toBe(6)
+    for (const row of rows) {
+      const cells = row.split("|").map((cell) => cell.trim()).filter(Boolean)
+      expect(cells.length).toBe(8)
+      const nums = cells.slice(1, 7).map((cell) => {
+        const parts = cell.replace("≤", "").split("~").map(Number)
+        expect(parts.every(Number.isFinite)).toBe(true)
+        return Math.max(...parts)
+      })
+      const cap = Number(cells[7].replace("≤", ""))
+      expect(nums.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(cap)
+      expect(cap).toBeLessThanOrEqual(26)
+    }
+  })
+
+  it("验收 12（P0-3/P0-4）：S1.7 有依赖条件，S1.75/S2.5 拆成双入口且 S5 不再补派", () => {
+    const orchestrator = read("agent/diag-orchestrator.md")
+    expect(orchestrator).toContain("### S1.7 上游取证（仅 validatorGate=true）")
+    expect(orchestrator).toContain("仅当 S1.7 已执行时评估")
+    expect(orchestrator).toContain("### S1.75 调度侧路由 · 前置入口（S2 之前）")
+    expect(orchestrator).toContain("### S2.5 调度侧后置入口（S2 之后、S5 之前）")
+    expect(orchestrator).not.toContain("回头补派")
+    expect(orchestrator).toContain("回退到 **S2.5**")
+  })
+
+  it("验收（P0-2）：diagnosable=none 时已登记引擎仍派发，不再走兜底短句", () => {
+    const orchestrator = read("agent/diag-orchestrator.md")
+    const constraint = orchestrator.slice(
+      orchestrator.indexOf("4. **能力优先于尝试**"),
+      orchestrator.indexOf("5. "),
+    )
+    expect(constraint).toContain("仍然派发")
+    expect(constraint).not.toContain("直接走兜底")
   })
 
   it("验收 7：文档开头有单任务单引擎范围声明", () => {

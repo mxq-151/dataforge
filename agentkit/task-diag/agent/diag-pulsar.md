@@ -93,6 +93,10 @@ tools:
 
 ### mode=SLOW
 
+**baseline 先行（SLOW 必做）**：派发块 `baselinePath` 非 `none` 时先读 `baseline.json`
+（只读，不重取），结论必须引用「比 P50/P99 慢 N 倍」，不得只给绝对值；`baselinePath=none`
+时先在 `gaps` 写 `BASELINE_MISSING`、`confidence<=0.6`，并说明「一直慢 / 回归慢」。
+
 1. **先明确说**：Pulsar 的积压需要 subscription backlog，当前取不到
 2. 只能查 broker/BookKeeper 侧的写入与元数据异常
 3. 结论 L3，`unknowns` 必须写"服务端对 Pulsar 无任何接口"

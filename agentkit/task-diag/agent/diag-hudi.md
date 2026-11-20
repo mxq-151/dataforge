@@ -93,6 +93,10 @@ tools:
 
 ### mode=SLOW
 
+**baseline 先行（SLOW 必做）**：派发块 `baselinePath` 非 `none` 时先读 `baseline.json`
+（只读，不重取），结论必须引用「比 P50/P99 慢 N 倍」，不得只给绝对值；`baselinePath=none`
+时先在 `gaps` 写 `BASELINE_MISSING`、`confidence<=0.6`，并说明「一直慢 / 回归慢」。
+
 1. 同上；重点看交接包里的写入阶段耗时与 shuffle 指标
 2. Hudi 侧原因（compaction 积压、小文件）**只能**写进 `gaps` 与 `unknowns`，不能写成结论
 

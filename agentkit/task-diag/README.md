@@ -19,6 +19,7 @@
 | `diag_collect_kafka_offsets` | `POST /api/telemetry/v1/metrics/query`（`range`，gauge） | topic / consumer group 位点，返回**窗口增量与逐分区增量**；绝对值是 topic 生命周期累计 |
 | `diag_trace_upstream` | `POST /api/telemetry/v1/lineage/query` | 原子血缘反查（主路径内嵌在 `diag_upstream_evidence`，不单独给编排器编排）；代理 Marquez：按 Hive 表分区 / Kafka topic / jfs 路径反查 producer job 与最近运行（`state`/`errorClass`/`errorMessage`/`startedAt`/`endedAt`）；`resolved` / `unresolved` / `backend_missing` 三态，缺口返回 D13 + `requirements[]` |
 | `diag_upstream_evidence` | （复合工作流：gate → lineage → instances → definition → producer log） | S1.7 确定性主路径，1 次编排动作产出 `upstream.json` + `ambiguities[]`；ambiguities 为空不派 `diag-upstream` 子 agent |
+| `diag_get_baseline` | （待实现，端点未定） | S1.8 SLOW baseline（仅 `mode=SLOW`）：同任务历史耗时 P50/P99 与同环比、同时段资源水位与下游延迟基线，产出 `baseline.json`。**当前无实现**：不可用时按 `BASELINE_MISSING` 降级、`baselinePath=none`，不得用日志/指标临时拼基线 |
 | `diag_list_instances` | `POST /api/telemetry/v1/schedule/instances/query` | 按工作流名/任务名/状态/时间窗检索 DS 实例；给 `matchProducerEndedAt` 时按 `endTime` 最近且排除校验任务确定性选实例；接口不可用返回 D13 |
 | `diag_check_evidence` | 无（读 `findings.json` / `gate.json` / `upstream.json`） | 证据充分性复核：UPSTREAM 必须指到生产任务实例、分区缺失不得归 CODE、单快照不得判停止 |
 | `diag_collect_exceptions` | `POST /api/telemetry/v1/exceptions/query` | Flink `exception_summary`；按 `ref.jobId` 取结构化异常，不拍平成日志行 |
@@ -78,6 +79,7 @@ serviceType → componentId → hostId → dataTypeId (+ stream)
   - `typeKnown=false` → 可查但 `rate=true` 会被拒绝；
   - 目录没有定义时标 `unverified`，不能当成 0；
 - 结构化证据（Flink `exception_summary`）按 `engineEvidence[]` 的 `supportedBackends[].status` 判定；
+- `diagnosable` 按 mode 读：SLOW 只认指标通道，仅有日志通道时最多 `partial`（缺 baseline 支撑，报告级别受限）；
 - DS 共享通道只在有 `taskInstanceId` 时探测；`jobName` 不全局唯一，不在能力阶段按名字扫描；
 - 不可用信号必须带 `code` + `requirements[]`，不允许只写「缺少能力」。
 
