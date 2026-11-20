@@ -43,7 +43,8 @@
   "theiaExtensions": [
     {
       "frontend": "lib/browser/dev-assistant-frontend-module",
-      "backend": "lib/node/dataforge-backend-module"
+      "backend": "lib/node/dataforge-backend-module",
+      "electronMain": "lib/electron-main/dataforge-electron-main"
     }
   ]
 }

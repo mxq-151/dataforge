@@ -57,14 +57,23 @@ interface CreateForm {
 
 const emptyCreateForm = (): CreateForm => ({ tenantId: '', roleId: '', rangerRole: '', description: '' });
 
+interface RangerRoleMappingTabProps {
+  embedded?: boolean;
+  /** 角色视角：固定角色，仅管理该角色的租户绑定（用于角色定义表格的「绑定租户」弹窗） */
+  fixedRole?: RoleInfo;
+}
+
 /**
  * 租户与角色绑定。
  *
  * 角色属于租户、不能跨租户共享；用户是租户的登录身份。这里为租户绑定角色，
  * 平台会在 Ranger 侧登记同名角色实体，策略主体直接写该角色，因此角色加人/减人
  * 不会改动策略。改名与解绑会先收敛引用该角色的策略，执行前统一 dry-run 预览。
+ *
+ * 传入 fixedRole 时切换为「角色视角」：列表只展示该角色的租户绑定，绑定弹窗中
+ * 角色固定，只需选择租户。
  */
-const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
+const RangerRoleMappingTab: React.FC<RangerRoleMappingTabProps> = ({ embedded = false, fixedRole }) => {
   const toast = useToast();
 
   const [health, setHealth] = useState<RangerHealth | null>(null);
@@ -128,7 +137,12 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
   const loadMappings = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await rangerService.listRoleMappings({ keyword, current: page, size: PAGE_SIZE });
+      const res = await rangerService.listRoleMappings({
+        keyword: fixedRole ? undefined : keyword,
+        roleId: fixedRole?.id,
+        current: page,
+        size: PAGE_SIZE
+      });
       setMappings(res.data?.records || []);
       setTotal(res.data?.total || 0);
     } catch (e) {
@@ -138,7 +152,7 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
     } finally {
       setLoading(false);
     }
-  }, [keyword, page, toast]);
+  }, [keyword, page, fixedRole, toast]);
 
   const loadOptions = useCallback(async () => {
     const [tenantRes, roleRes] = await Promise.allSettled([
@@ -183,23 +197,37 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
 
   const handleTenantChange = (value: string) => {
     const tenantId = value ? Number(value) : '';
-    setCreateForm(form => ({ ...form, tenantId, roleId: '' }));
+    setCreateForm(form => ({ ...form, tenantId, roleId: fixedRole ? fixedRole.id : '' }));
     void loadTenantRoles(tenantId);
   };
 
   const selectedTenant = tenants.find(t => t.id === createForm.tenantId);
-  const selectedRole = roles.find(r => r.id === createForm.roleId);
+  const selectedRole = fixedRole ?? roles.find(r => r.id === createForm.roleId);
   const generatedRoleId = previewRoleIdentifier(selectedTenant?.tenantCode, selectedRole?.roleCode);
   const boundRoleIds = new Set(tenantRoles.map(item => item.roleId));
-  const availableRoles = roles.filter(role => !boundRoleIds.has(role.id));
+  const fixedRoleAlreadyBound = fixedRole ? boundRoleIds.has(fixedRole.id) : false;
+  const availableRoles = fixedRole
+    ? fixedRoleAlreadyBound
+      ? []
+      : [fixedRole]
+    : roles.filter(role => !boundRoleIds.has(role.id));
 
   const handleCreate = async () => {
     if (!createForm.tenantId) {
       toast.warning('请选择租户');
       return;
     }
-    if (!createForm.roleId) {
+    const roleId = fixedRole ? fixedRole.id : createForm.roleId;
+    if (!roleId) {
       toast.warning('请选择角色');
+      return;
+    }
+    if (fixedRole && fixedRoleAlreadyBound) {
+      toast.warning('该租户已绑定该角色，无需重复绑定');
+      return;
+    }
+    if (fixedRole && tenantRolesError) {
+      toast.warning('无法确认该租户的绑定状态，请重试读取后再绑定');
       return;
     }
     const custom = createForm.rangerRole.trim();
@@ -214,7 +242,7 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
     try {
       const res = await rangerService.createRoleMapping({
         tenantId: Number(createForm.tenantId),
-        roleId: Number(createForm.roleId),
+        roleId: Number(roleId),
         rangerRole: custom || undefined,
         description: createForm.description.trim() || undefined
       });
@@ -373,27 +401,29 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
 
   return (
     <div className={embedded ? undefined : 'sys-mgmt__section'}>
-      <div className="sys-mgmt__ranger-header">
-        <div>
-          <div className="sys-mgmt__section-title">
-            <Link2 size={14} /> 租户与角色
+      {!fixedRole && (
+        <div className="sys-mgmt__ranger-header">
+          <div>
+            <div className="sys-mgmt__section-title">
+              <Link2 size={14} /> 租户与角色
+            </div>
+            <div className="sys-mgmt__ranger-subtitle">
+              角色属于租户，不能跨租户共享；用户是租户的登录身份。为租户绑定角色即授予该租户全部用户相应权限，
+              角色加人/减人无需改动策略。修改角色标识或解绑会先收敛相关策略。
+            </div>
           </div>
-          <div className="sys-mgmt__ranger-subtitle">
-            角色属于租户，不能跨租户共享；用户是租户的登录身份。为租户绑定角色即授予该租户全部用户相应权限，
-            角色加人/减人无需改动策略。修改角色标识或解绑会先收敛相关策略。
-          </div>
+          <button
+            className="sys-mgmt__btn"
+            onClick={() => {
+              void loadHealth();
+              void loadMappings();
+              void loadOptions();
+            }}
+          >
+            <RefreshCw size={14} /> 刷新
+          </button>
         </div>
-        <button
-          className="sys-mgmt__btn"
-          onClick={() => {
-            void loadHealth();
-            void loadMappings();
-            void loadOptions();
-          }}
-        >
-          <RefreshCw size={14} /> 刷新
-        </button>
-      </div>
+      )}
 
       {banner && (
         <div className="sys-mgmt__ranger-banner">
@@ -410,37 +440,45 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
       )}
 
       <div className="sys-mgmt__toolbar">
-        <div className="sys-mgmt__search">
-          <Search size={14} />
-          <input
-            placeholder="搜索租户 / 角色"
-            value={keyword}
-            onChange={e => {
-              setKeyword(e.target.value);
-              setPage(1);
-            }}
-          />
-        </div>
+        {fixedRole ? (
+          <div className="sys-mgmt__section-title">
+            <Link2 size={14} /> 已绑定租户
+          </div>
+        ) : (
+          <div className="sys-mgmt__search">
+            <Search size={14} />
+            <input
+              placeholder="搜索租户 / 角色"
+              value={keyword}
+              onChange={e => {
+                setKeyword(e.target.value);
+                setPage(1);
+              }}
+            />
+          </div>
+        )}
         <div className="sys-mgmt__toolbar-actions">
-          <button
-            className="sys-mgmt__btn"
-            disabled={unavailable || bootstrapLoading}
-            onClick={() => void handleBootstrap()}
-            title="为已分配给租户但尚未登记的角色补建绑定"
-          >
-            <Wand2 size={14} /> {bootstrapLoading ? '补建中...' : '补建未登记角色'}
-          </button>
+          {!fixedRole && (
+            <button
+              className="sys-mgmt__btn"
+              disabled={unavailable || bootstrapLoading}
+              onClick={() => void handleBootstrap()}
+              title="为已分配给租户但尚未登记的角色补建绑定"
+            >
+              <Wand2 size={14} /> {bootstrapLoading ? '补建中...' : '补建未登记角色'}
+            </button>
+          )}
           <button
             className="sys-mgmt__btn sys-mgmt__btn--primary"
             disabled={unavailable}
             onClick={() => {
-              setCreateForm(emptyCreateForm());
+              setCreateForm(fixedRole ? { ...emptyCreateForm(), roleId: fixedRole.id } : emptyCreateForm());
               setTenantRoles([]);
               setTenantRolesError(null);
               setCreateOpen(true);
             }}
           >
-            <Link2 size={14} /> 绑定角色
+            <Link2 size={14} /> {fixedRole ? '绑定租户' : '绑定角色'}
           </button>
         </div>
       </div>
@@ -468,7 +506,9 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
             ) : mappings.length === 0 ? (
               <tr>
                 <td colSpan={7} className="sys-mgmt__table-empty">
-                  暂无租户角色绑定。点击「绑定角色」为租户分配角色后，该租户用户即获得对应数据权限。
+                  {fixedRole
+                    ? '该角色尚未绑定任何租户。点击「绑定租户」为该角色分配租户。'
+                    : '暂无租户角色绑定。点击「绑定角色」为租户分配角色后，该租户用户即获得对应数据权限。'}
                 </td>
               </tr>
             ) : (
@@ -514,7 +554,7 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
         <div className="sys-mgmt__modal-overlay">
           <div className="sys-mgmt__modal" style={{ maxWidth: 560 }}>
             <div className="sys-mgmt__modal-header">
-              <span>绑定角色</span>
+              <span>{fixedRole ? '绑定租户' : '绑定角色'}</span>
               <button className="sys-mgmt__modal-close" onClick={() => setCreateOpen(false)}>
                 ✕
               </button>
@@ -541,29 +581,35 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
 
               <div className="sys-mgmt__form-item">
                 <label className="sys-mgmt__form-label">
-                  角色 <span className="sys-mgmt__required">*</span>
+                  角色 {!fixedRole && <span className="sys-mgmt__required">*</span>}
                 </label>
-                <select
-                  className="sys-mgmt__select"
-                  value={createForm.roleId}
-                  disabled={!createForm.tenantId || tenantRolesLoading || !!tenantRolesError}
-                  onChange={e => setCreateForm(form => ({ ...form, roleId: e.target.value ? Number(e.target.value) : '' }))}
-                >
-                  <option value="">
-                    {!createForm.tenantId
-                      ? '请先选择租户'
-                      : tenantRolesLoading
-                        ? '加载该租户角色...'
-                        : availableRoles.length === 0
-                          ? '该租户已绑定全部角色'
-                          : '请选择角色'}
-                  </option>
-                  {availableRoles.map(role => (
-                    <option key={role.id} value={role.id}>
-                      {role.roleName}（{role.roleCode}）
+                {fixedRole ? (
+                  <div className="sys-mgmt__form-static">
+                    {fixedRole.roleName}（{fixedRole.roleCode}）
+                  </div>
+                ) : (
+                  <select
+                    className="sys-mgmt__select"
+                    value={createForm.roleId}
+                    disabled={!createForm.tenantId || tenantRolesLoading || !!tenantRolesError}
+                    onChange={e => setCreateForm(form => ({ ...form, roleId: e.target.value ? Number(e.target.value) : '' }))}
+                  >
+                    <option value="">
+                      {!createForm.tenantId
+                        ? '请先选择租户'
+                        : tenantRolesLoading
+                          ? '加载该租户角色...'
+                          : availableRoles.length === 0
+                            ? '该租户已绑定全部角色'
+                            : '请选择角色'}
                     </option>
-                  ))}
-                </select>
+                    {availableRoles.map(role => (
+                      <option key={role.id} value={role.id}>
+                        {role.roleName}（{role.roleCode}）
+                      </option>
+                    ))}
+                  </select>
+                )}
                 {tenantRolesError && (
                   <div className="sys-mgmt__form-hint sys-mgmt__form-hint--error">
                     无法读取该租户已绑定角色：{tenantRolesError}
@@ -573,7 +619,9 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
                   </div>
                 )}
                 {!tenantRolesError && createForm.tenantId && availableRoles.length === 0 && !tenantRolesLoading && (
-                  <div className="sys-mgmt__form-hint">该租户已绑定全部角色，无需重复绑定。</div>
+                  <div className="sys-mgmt__form-hint">
+                    {fixedRole ? '该租户已绑定该角色，无需重复绑定。' : '该租户已绑定全部角色，无需重复绑定。'}
+                  </div>
                 )}
               </div>
 
@@ -611,7 +659,7 @@ const RangerRoleMappingTab: React.FC<{ embedded?: boolean }> = ({ embedded = fal
               </button>
               <button
                 className="sys-mgmt__btn sys-mgmt__btn--primary"
-                disabled={submitLoading || unavailable}
+                disabled={submitLoading || unavailable || (!!fixedRole && !!createForm.tenantId && tenantRolesLoading)}
                 onClick={() => void handleCreate()}
               >
                 {submitLoading ? '提交中...' : '确认绑定'}

@@ -8,6 +8,8 @@
  * 访问控制：
  * - 每次进程启动生成一次性 token，经同源接口 /dataforge/control-token 下发给前端；
  *   /agent/*、/compile/* 必须带 X-DataForge-Token，缺失或不匹配返回 401。
+ * - 控制端口优先使用 4097；若已被其它 DataForge 实例占用，则改用系统分配的空闲端口，
+ *   并把实际端口与 token 一起下发，避免多个实例的请求串到别人的控制端口（token 不匹配）。
  * - Origin 只放行应用自身（Electron file:// 渲染进程为 `null`，浏览器模式为本机 origin）。
  * - POST 强制 application/json，避免表单/文本跨站请求。
  * 说明：token 防的是浏览器跨站请求；本机进程本就能读取该接口，不在防护范围内。
@@ -21,9 +23,14 @@ import { AgentConfig, currentStatus, healthCheck, startOpencode, stopOpencode, S
 import { CompileRequest, compileJavaScala } from './compile-service';
 import { streamCompile } from './compile-stream';
 
+/** 首选控制端口；被其它实例占用时退回系统分配端口 */
 export const AGENT_CONTROL_PORT = 4097;
 
-/** 每次启动生成的一次性控制 token（同一后端进程内共享） */
+/** 本次进程实际绑定的控制端口（未绑定完成时为 undefined） */
+let controlPort: number | undefined;
+let controlPortReady: Promise<number> | undefined;
+
+/** 每次启动生成的一次性控制 token（同一后端进程内共享，随实际端口下发） */
 const CONTROL_TOKEN = randomBytes(32).toString('hex');
 
 const CONTROL_TOKEN_HEADER = 'x-dataforge-token';
@@ -207,7 +214,62 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
 }
 
 /**
- * 把控制 token 下发给前端：同源接口，只允许应用自身页面读取。
+ * 监听控制端口，返回实际端口（port=0 时为系统分配端口）。
+ * 使用 once 监听器而不是常驻 error 处理器，便于 EADDRINUSE 后改绑临时端口。
+ */
+function listenControl(server: http.Server, port: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const onListening = () => {
+      server.off('error', onError);
+      const address = server.address() as AddressInfo | null;
+      resolve(address?.port ?? port);
+    };
+    const onError = (error: NodeJS.ErrnoException) => {
+      server.off('listening', onListening);
+      reject(error);
+    };
+    server.once('listening', onListening);
+    server.once('error', onError);
+    server.listen(port, '127.0.0.1');
+  });
+}
+
+/** 优先绑定 4097；被其它 DataForge 实例占用时退回系统分配的空闲端口 */
+async function bindControlPort(server: http.Server): Promise<number> {
+  try {
+    return await listenControl(server, AGENT_CONTROL_PORT);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EADDRINUSE') {
+      throw error;
+    }
+    console.log(
+      `[dataforge-agent] 控制端口 ${AGENT_CONTROL_PORT} 已被占用（可能已有其它 DataForge 实例在运行），改用系统分配端口`
+    );
+    return listenControl(server, 0);
+  }
+}
+
+/**
+ * 等待实际控制端口确定后返回。
+ * 令牌接口与 listen 存在时序差，这里等待绑定完成，避免下发默认端口；
+ * 绑定彻底失败时回退默认端口，由前端连接失败后如实报错。
+ */
+export async function resolveControlPort(): Promise<number> {
+  if (controlPort) {
+    return controlPort;
+  }
+  if (!controlPortReady) {
+    return AGENT_CONTROL_PORT;
+  }
+  try {
+    return await controlPortReady;
+  } catch {
+    return AGENT_CONTROL_PORT;
+  }
+}
+
+/**
+ * 把控制 token 与实际控制端口下发给前端：同源接口，只允许应用自身页面读取。
  * Electron 渲染进程是 file://，Origin 为 `null`；浏览器模式与后端同源。
  */
 export class ControlTokenServer implements BackendApplicationContribution {
@@ -227,7 +289,7 @@ export class ControlTokenServer implements BackendApplicationContribution {
         res.setHeader('Access-Control-Allow-Credentials', 'true');
         res.setHeader('Vary', 'Origin');
       }
-      res.json({ token: CONTROL_TOKEN });
+      void resolveControlPort().then(port => res.json({ token: CONTROL_TOKEN, port }));
     });
   }
 }
@@ -244,14 +306,21 @@ export class AgentControlServer implements BackendApplicationContribution {
         }
       });
     });
-    server.on('error', error => {
-      console.error(`[dataforge-agent] 控制端口 ${AGENT_CONTROL_PORT} 监听失败:`, error);
-    });
-    server.listen(AGENT_CONTROL_PORT, '127.0.0.1', () => {
-      const address = server.address() as AddressInfo | null;
-      console.log(`[dataforge-agent] 控制接口已监听 http://127.0.0.1:${address?.port ?? AGENT_CONTROL_PORT}`);
-    });
     this.server = server;
+    controlPort = undefined;
+    controlPortReady = bindControlPort(server)
+      .then(port => {
+        controlPort = port;
+        server.on('error', error => console.error('[dataforge-agent] 控制接口异常:', error));
+        console.log(`[dataforge-agent] 控制接口已监听 http://127.0.0.1:${port}`);
+        return port;
+      })
+      .catch(error => {
+        console.error('[dataforge-agent] 控制端口监听失败:', error);
+        throw error;
+      });
+    // 避免未处理的 rejection：令牌接口会回退默认端口，连接失败由前端如实提示
+    void controlPortReady.catch(() => undefined);
   }
 
   async onStop(): Promise<void> {
@@ -261,6 +330,8 @@ export class AgentControlServer implements BackendApplicationContribution {
       // 关闭失败不阻塞退出
     }
     this.server = undefined;
+    controlPort = undefined;
+    controlPortReady = undefined;
     await stopOpencode();
   }
 }

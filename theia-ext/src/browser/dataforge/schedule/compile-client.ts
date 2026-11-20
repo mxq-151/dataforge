@@ -1,7 +1,7 @@
 /**
- * 浏览器侧调用 Node 编译服务（127.0.0.1:4097 的 /compile/java-scala）。
+ * 浏览器侧调用 Node 编译服务（Theia 后端本地控制接口的 /compile/java-scala）。
  * 渲染进程不能 spawn，编译必须走 Theia 后端；返回的 stdout/stderr 原样透传。
- * 控制端口需要一次性 token，统一走 controlFetch。
+ * 控制端口需要按实例下发的 token，统一走 controlFetch。
  */
 import { controlFetch } from '../services/control-client';
 import { packageOfSource } from '../../../common/package-name';
@@ -57,9 +57,9 @@ export function extractSourcePackage(code: string): string {
   return packageOfSource(code);
 }
 
-export const COMPILE_ENDPOINT = 'http://127.0.0.1:4097/compile/java-scala';
+export const COMPILE_ENDPOINT = '/compile/java-scala';
 /** 流式编译：与 COMPILE_ENDPOINT 同一份实现，边编译边推送输出（NDJSON） */
-export const COMPILE_STREAM_ENDPOINT = 'http://127.0.0.1:4097/compile/java-scala/stream';
+export const COMPILE_STREAM_ENDPOINT = '/compile/java-scala/stream';
 
 export async function compileJavaScala(req: CompileRequestPayload): Promise<NodeCompileResult> {
   const res = await controlFetch(COMPILE_ENDPOINT, {

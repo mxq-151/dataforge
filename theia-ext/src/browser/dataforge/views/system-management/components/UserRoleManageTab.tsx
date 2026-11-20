@@ -75,6 +75,8 @@ const UserRoleManageTab: React.FC = () => {
   const [assignDialogOpen, setAssignDialogOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserInfo | null>(null);
   const [selectedRoleIds, setSelectedRoleIds] = useState<number[]>([]);
+  /** 角色定义表格「租户绑定」弹窗当前操作的角色 */
+  const [roleBindingTarget, setRoleBindingTarget] = useState<RoleInfo | null>(null);
 
   const [submitLoading, setSubmitLoading] = useState(false);
   const [confirmModal, setConfirmModal] = useState<ConfirmModalState>({ visible: false, title: '', message: '', onConfirm: () => {} });
@@ -636,13 +638,11 @@ const UserRoleManageTab: React.FC = () => {
 
       {activeSubTab === 'role' && (
         <div className="sys-mgmt__section">
-          <RangerRoleMappingTab embedded />
-          <div style={{ height: 1, background: '#2d2d2d', margin: '20px 0' }} />
           <div className="sys-mgmt__toolbar">
             <div>
               <h3 className="sys-mgmt__section-title">角色定义</h3>
               <div className="sys-mgmt__ranger-subtitle">
-                平台角色库。角色需要在上方绑定到租户后才会生效；未绑定租户的角色不会产生任何授权。
+                平台角色库。角色需要绑定到租户后才会生效；未绑定租户的角色不会产生任何授权。可在「租户绑定」列中绑定或解绑租户。
               </div>
             </div>
             <button className="sys-mgmt__btn sys-mgmt__btn--primary" onClick={handleAddRole}>
@@ -659,19 +659,20 @@ const UserRoleManageTab: React.FC = () => {
                   <th>描述</th>
                   <th>状态</th>
                   <th>创建时间</th>
+                  <th>租户绑定</th>
                   <th className="sys-mgmt__th-actions">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {roleLoading ? (
                   <tr>
-                    <td colSpan={9} className="sys-mgmt__table-empty">
+                    <td colSpan={8} className="sys-mgmt__table-empty">
                       加载中...
                     </td>
                   </tr>
                 ) : roleList.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="sys-mgmt__table-empty">
+                    <td colSpan={8} className="sys-mgmt__table-empty">
                       暂无数据
                     </td>
                   </tr>
@@ -696,6 +697,11 @@ const UserRoleManageTab: React.FC = () => {
                         </span>
                       </td>
                       <td>{row.createTime || '-'}</td>
+                      <td>
+                        <button className="sys-mgmt__btn-link" onClick={() => setRoleBindingTarget(row)}>
+                          <Link2 size={12} /> 绑定租户
+                        </button>
+                      </td>
                       <td className="sys-mgmt__td-actions">
                         <button className="sys-mgmt__btn-link" onClick={() => handleEditRole(row)}>
                           <Edit3 size={12} /> 编辑
@@ -1006,6 +1012,24 @@ const UserRoleManageTab: React.FC = () => {
               <button className="sys-mgmt__btn sys-mgmt__btn--primary" disabled={submitLoading} onClick={handleSubmitRole}>
                 {submitLoading ? '提交中...' : '确定'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {roleBindingTarget && (
+        <div className="sys-mgmt__modal-overlay">
+          <div className="sys-mgmt__modal sys-mgmt__modal--role-binding">
+            <div className="sys-mgmt__modal-header">
+              <h3>
+                租户绑定 · {roleBindingTarget.roleName}（{roleBindingTarget.roleCode}）
+              </h3>
+              <button className="sys-mgmt__modal-close" onClick={() => setRoleBindingTarget(null)}>
+                ×
+              </button>
+            </div>
+            <div className="sys-mgmt__modal-body">
+              <RangerRoleMappingTab fixedRole={roleBindingTarget} embedded />
             </div>
           </div>
         </div>

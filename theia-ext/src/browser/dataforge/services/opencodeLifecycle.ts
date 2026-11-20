@@ -2,7 +2,7 @@
  * opencode 生命周期（Theia 版，真实实现）。
  *
  * 桌面版由 Electron 主进程直接 spawn sidecar；Theia 渲染进程没有 Node 能力，
- * 因此这里改为调用 Theia 后端扩展提供的本地控制接口（127.0.0.1:4097），
+ * 因此这里改为调用 Theia 后端扩展提供的本地控制接口（端口由后端随 token 下发），
  * 由后端完成 OPENCODE_CONFIG_CONTENT 注入与进程管理。
  *
  * 配置来源：设置页写入的 localStorage `dataforge_opencode_config`（应用内已有 LLM 配置），
@@ -14,9 +14,6 @@ import { getApiHost, getAuthToken } from '../api';
 import { type OpenCodeConfig } from '../types/opencode-backend';
 import { readAgentSettings } from '../config';
 import { controlFetch } from './control-client';
-
-/** 后端控制接口（Theia 后端扩展监听在 127.0.0.1:4097） */
-const AGENT_CONTROL_URL = 'http://127.0.0.1:4097';
 
 /** 前端可订阅的 agent 状态变化事件 */
 export const AGENT_STATUS_EVENT = 'dataforge:agent-status-changed';
@@ -115,7 +112,7 @@ export async function ensureOpencodeStarted(force = false, username?: string): P
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.warn('[agent] 控制接口不可用:', message);
-      throw new Error(`无法连接本地 agent 控制接口（${AGENT_CONTROL_URL}）：${message}`);
+      throw new Error(`无法连接本地 agent 控制接口：${message}`);
     }
   }
   const payload = await buildStartPayload(username);

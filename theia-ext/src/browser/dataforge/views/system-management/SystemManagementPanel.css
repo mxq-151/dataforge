@@ -546,6 +546,11 @@
   min-height: 360px;
 }
 
+/* 角色定义「绑定租户」弹窗：内嵌租户绑定列表，需要比普通表单弹窗更宽 */
+.sys-mgmt__modal--role-binding {
+  width: min(900px, 92vw);
+}
+
 .sys-mgmt__modal-header {
   display: flex;
   align-items: center;

@@ -7,7 +7,7 @@
  * 2. 为客户端连接提供工厂方法（createClient）
  *
  * 配置变更由 config.ts 写入 `dataforge_opencode_config`，服务进程由 Theia 后端
- * （127.0.0.1:4097 控制接口，见 services/opencodeLifecycle）按登录态启动/重启。
+ * （本地控制接口，见 services/opencodeLifecycle）按登录态启动/重启。
  */
 
 import React, { useState, useCallback, useMemo, createContext, useContext, type ReactNode } from 'react';
