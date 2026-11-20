@@ -28,6 +28,7 @@ export interface ScaffoldFs {
   exists(path: string): Promise<boolean>;
   mkdir(path: string, options?: { recursive?: boolean }): Promise<void>;
   writeFile(path: string, data: Uint8Array): Promise<void>;
+  readFile(path: string): Promise<Uint8Array>;
   readDir(path: string): Promise<{ name: string; isDirectory: boolean }[]>;
   remove(path: string, options?: { recursive?: boolean }): Promise<void>;
 }
@@ -35,6 +36,8 @@ export interface ScaffoldFs {
 export interface ScaffoldResult {
   createdDirs: string[];
   pomsCreated: string[];
+  /** 旧脚手架生成的非法 Flink 坐标已就地修复 */
+  pomsRepaired: string[];
   /** 被清掉的旧结构空目录 */
   removedLegacyDirs: string[];
   /** 根 pom.xml 已存在且未删除（可能是用户配置，需要人工迁移） */
@@ -157,9 +160,31 @@ ${JAR_PLUGIN}
 `;
 }
 
+/**
+ * 修复旧脚手架生成的非法 Flink 依赖坐标。
+ *
+ * Flink 1.12+ 的 Java API 不再带 Scala 后缀，`flink-streaming-java_2.12`、
+ * `flink-clients_2.12` 在 Maven Central 不存在，会导致 Metals/JDT.LS 导入失败。
+ * 只处理“我们生成过的 1.18.1 依赖块”，用户自定义的其它 Flink 版本不受影响。
+ */
+export function repairLegacyFlinkPom(content: string): string | undefined {
+  let changed = false;
+  const next = content.replace(/<dependency>[\s\S]*?<\/dependency>/g, block => {
+    if (!/<version>1\.18\.1<\/version>/.test(block)) {
+      return block;
+    }
+    const fixed = block.replace(/<artifactId>(flink-streaming-java|flink-clients)_2\.12<\/artifactId>/g, '<artifactId>$1</artifactId>');
+    if (fixed !== block) {
+      changed = true;
+    }
+    return fixed;
+  });
+  return changed ? next : undefined;
+}
+
 /** 补齐项目目录结构；root 不存在时递归创建 */
 export async function ensureProjectLayout(root: string, project: ProjectLike, fsImpl: ScaffoldFs): Promise<ScaffoldResult> {
-  const result: ScaffoldResult = { createdDirs: [], pomsCreated: [], removedLegacyDirs: [], legacyPomKept: false };
+  const result: ScaffoldResult = { createdDirs: [], pomsCreated: [], pomsRepaired: [], removedLegacyDirs: [], legacyPomKept: false };
 
   if (!(await fsImpl.exists(root))) {
     await fsImpl.mkdir(root, { recursive: true });
@@ -181,6 +206,17 @@ export async function ensureProjectLayout(root: string, project: ProjectLike, fs
     if (!(await fsImpl.exists(pomPath))) {
       await fsImpl.writeFile(pomPath, new TextEncoder().encode(buildAppPom(project, framework)));
       result.pomsCreated.push(pomPath);
+    } else if (framework === 'flink') {
+      try {
+        const content = new TextDecoder().decode(await fsImpl.readFile(pomPath));
+        const repaired = repairLegacyFlinkPom(content);
+        if (repaired !== undefined) {
+          await fsImpl.writeFile(pomPath, new TextEncoder().encode(repaired));
+          result.pomsRepaired.push(pomPath);
+        }
+      } catch {
+        // 读取/修复失败不阻断项目打开，保留原 pom 由用户处理
+      }
     }
   }
 

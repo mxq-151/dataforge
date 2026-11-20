@@ -78,9 +78,12 @@ export class WorkspaceService {
         },
         this.scaffoldFs()
       );
-      if (result.createdDirs.length > 0 || result.pomsCreated.length > 0 || result.removedLegacyDirs.length > 0 || result.legacyPomKept) {
+      if (result.createdDirs.length > 0 || result.pomsCreated.length > 0 || result.pomsRepaired.length > 0 || result.removedLegacyDirs.length > 0 || result.legacyPomKept) {
         const details = [
           result.pomsCreated.length > 0 ? `生成 ${result.pomsCreated.map(item => item.slice(root.length + 1)).join('、')}` : '',
+          result.pomsRepaired.length > 0
+            ? `修复旧版 Flink 依赖坐标 ${result.pomsRepaired.map(item => item.slice(root.length + 1)).join('、')}`
+            : '',
           result.removedLegacyDirs.length > 0
             ? `清理旧结构空目录 ${result.removedLegacyDirs.map(item => item.slice(root.length + 1)).join('、')}`
             : '',
@@ -119,6 +122,10 @@ export class WorkspaceService {
       },
       writeFile: async (path, data) => {
         await this.fileService.writeFile(uriOf(path), BinaryBuffer.wrap(data));
+      },
+      readFile: async path => {
+        const { value } = await this.fileService.readFile(uriOf(path));
+        return value.buffer;
       },
       readDir: async path => {
         const stat = await this.fileService.resolve(uriOf(path));

@@ -18,7 +18,7 @@ import {
   shouldSkipDirectory
 } from '../src/browser/dataforge/services/projectLayout';
 import { classifyScheduleFile } from '../src/browser/dataforge/schedule/gate';
-import { buildAppPom, ensureProjectLayout, ScaffoldFs } from '../src/browser/dataforge/services/projectScaffold';
+import { buildAppPom, ensureProjectLayout, repairLegacyFlinkPom, ScaffoldFs } from '../src/browser/dataforge/services/projectScaffold';
 
 describe('目录结构与分层识别', () => {
   test('新结构目录清单包含各代码区与环境区，且不再有旧的 src/main', () => {
@@ -331,6 +331,9 @@ describe('脚手架（内存文件系统）', () => {
     async writeFile(path: string, data: Uint8Array): Promise<void> {
       this.files.set(path, new TextDecoder().decode(data));
     }
+    async readFile(path: string): Promise<Uint8Array> {
+      return new TextEncoder().encode(this.files.get(path) ?? '');
+    }
     async readDir(path: string): Promise<{ name: string; isDirectory: boolean }[]> {
       const prefix = `${path}/`;
       const names = new Map<string, boolean>();
@@ -398,5 +401,33 @@ describe('脚手架（内存文件系统）', () => {
     const flink = buildAppPom({ code: 'olist' }, 'flink');
     assert.match(flink, /<artifactId>flink-streaming-java<\/artifactId>[\s\S]*?<scope>provided<\/scope>/);
     assert.ok(!/shade|assembly/i.test(flink));
+  });
+
+  test('旧版 Flink pom 的非法 Scala 后缀坐标被修复', async () => {
+    const fsImpl = new MemFs();
+    fsImpl.dirs.add('/proj');
+    fsImpl.files.set(
+      '/proj/flink-app/pom.xml',
+      buildAppPom({ code: 'olist' }, 'flink')
+        .replace(/<artifactId>flink-streaming-java<\/artifactId>/g, '<artifactId>flink-streaming-java_2.12</artifactId>')
+        .replace(/<artifactId>flink-clients<\/artifactId>/g, '<artifactId>flink-clients_2.12</artifactId>')
+    );
+
+    const result = await ensureProjectLayout('/proj', { code: 'olist' }, fsImpl);
+
+    const repaired = fsImpl.files.get('/proj/flink-app/pom.xml') ?? '';
+    assert.match(repaired, /<artifactId>flink-streaming-java<\/artifactId>/);
+    assert.match(repaired, /<artifactId>flink-clients<\/artifactId>/);
+    assert.ok(!/_2\.12/.test(repaired), '不应残留 flink Java API 的 _2.12 坐标');
+    assert.deepEqual(result.pomsRepaired, ['/proj/flink-app/pom.xml']);
+    assert.deepEqual(result.pomsCreated, ['/proj/spark-app/pom.xml']);
+  });
+
+  test('非脚手架版本的用户 Flink 依赖不被改写', () => {
+    const custom = `<project><dependencies>
+  <dependency><groupId>org.apache.flink</groupId><artifactId>flink-streaming-java_2.11</artifactId><version>1.9.0</version></dependency>
+  <dependency><groupId>org.apache.flink</groupId><artifactId>flink-streaming-java_2.12</artifactId><version>1.11.0</version></dependency>
+</dependencies></project>`;
+    assert.equal(repairLegacyFlinkPom(custom), undefined);
   });
 });
