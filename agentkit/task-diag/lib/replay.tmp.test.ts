@@ -59,19 +59,19 @@ runE2E("全自动复跑：校验任务 → 实例检索 → 血缘 → 生产任
 
   // 1) 校验器 133：生成 gate.json
   const gateLog = parse(await collectLogs.execute({ runId, channelId: "ds-task-stdout" } as never, ctx))
-  log("1. diag_collect_logs(133)", gateLog)
+  log("1. diag-collect-logs(133)", gateLog)
   expect(gateLog.ok).toBe(true)
   const gate = readFileSync(join(runDir, "gate.json"), "utf8")
   log("1b. gate.json", JSON.parse(gate))
 
   // 2) 写入任务 132：确认它成功且没有新数据
   const writerLog = parse(await collectLogs.execute({ runId, channelId: "ds-task-stdout", ref: { taskInstanceId: "132", workflowInstanceId: "94" } } as never, ctx))
-  log("2. diag_collect_logs(132)", writerLog)
+  log("2. diag-collect-logs(132)", writerLog)
 
   // 3) S1.7 确定性主路径：一次编排动作完成 血缘→实例对齐→任务定义→生产日志
-  //    验收 #2：正常场景仅 1 次 diag_upstream_evidence 调用，不派 diag-upstream 子 Agent。
+  //    验收 #2：正常场景仅 1 次 diag-upstream-evidence 调用，不派 diag-upstream 子 Agent。
   const evidence = parse(await upstreamEvidence.execute({ runId } as never, ctx))
-  log("3. diag_upstream_evidence", evidence)
+  log("3. diag-upstream-evidence", evidence)
   expect(evidence.ok).toBe(true)
   expect(evidence.status).toBe("resolved")
   expect(evidence.ambiguities).toEqual([])
@@ -102,7 +102,7 @@ runE2E("全自动复跑：校验任务 → 实例检索 → 血缘 → 生产任
   expect(upstreamJson.evidence.join("\n")).toContain("definition taskInstanceId=123")
 
   // 7) 记录上游结果（resolved）——模拟 diag-upstream/引擎 agent 依赖的定稿动作；
-  //    主路径已由 diag_upstream_evidence 落盘，这里验证 record-evidence 的合并语义仍然成立。
+  //    主路径已由 diag-upstream-evidence 落盘，这里验证 record-evidence 的合并语义仍然成立。
   const upstreamProducer = (upstreamJson.producers as {
     jobName: string; state: string; errorClass: string; errorMessage: string
     startedAt: string; endedAt: string; taskInstanceId?: string; workflowInstanceId?: string; workflowName?: string
@@ -136,7 +136,7 @@ runE2E("全自动复跑：校验任务 → 实例检索 → 血缘 → 生产任
       gaps: [],
     },
   } as never, ctx))
-  log("7. diag_record_evidence(upstream)", upstreamRecord)
+  log("7. diag-record-evidence(upstream)", upstreamRecord)
 
   // 8) 写 findings
   const finding = {
@@ -174,17 +174,17 @@ runE2E("全自动复跑：校验任务 → 实例检索 → 血缘 → 生产任
     ],
   }
   const findingRecord = parse(await recordEvidence.execute({ runId, kind: "findings", finding } as never, ctx))
-  log("8. diag_record_evidence(findings)", findingRecord)
+  log("8. diag-record-evidence(findings)", findingRecord)
   expect(findingRecord.ok).toBe(true)
 
   // 9) 证据复核
   const audit = parse(await checkEvidence.execute({ runId, strict: true } as never, ctx))
-  log("9. diag_check_evidence", audit)
+  log("9. diag-check-evidence", audit)
   expect(audit.ok).toBe(true)
 
   // 10) 落报告
   const report = parse(await saveReport.execute({ runId } as never, ctx))
-  log("10. diag_save_report", report)
+  log("10. diag-save-report", report)
   expect(report.ok).toBe(true)
 
   const reportPath = (report as never as { reportPath: string }).reportPath

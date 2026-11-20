@@ -3,7 +3,7 @@
  *
  * 背景：通道定义里的 `caveat` / `requires` 是写给运维的（local-disk、ES、YARN 聚合、
  * NM 目录、telemetry.backends.*）。它们不应进入 agent 的推理上下文：agent 只需要知道
- * 某条逻辑通道是否可用、覆盖什么证据；配置补齐由 diag_save_report 在报告层确定性合并。
+ * 某条逻辑通道是否可用、覆盖什么证据；配置补齐由 diag-save-report 在报告层确定性合并。
  */
 import { BUDGET, type ChannelSpec, type EngineGap, type EngineProfile } from "./constants"
 import type {
@@ -38,8 +38,6 @@ const COVERAGE: Record<string, string> = {
   "hbase-rs-log": "HBase RegionServer 文本日志",
   "kafka-broker-log": "Kafka broker 文本日志",
   "kafka-controller-log": "Kafka controller 文本日志",
-  "pulsar-broker-log": "Pulsar broker 文本日志",
-  "pulsar-bk-log": "BookKeeper 文本日志",
 }
 
 export function coverageOf(channelId: string): string {
@@ -67,7 +65,6 @@ export function sanitizeAgentText(text: string): string {
     .replace(/__internal_schema\.audit_log|fe\.audit\.log|audit_log/gi, "审计 / 慢查询数据源")
     .replace(/system\.(query_log|parts|errors)/gi, "查询级证据接口")
     .replace(/kafka\s+adminclient/gi, "Kafka 管理接口")
-    .replace(/pulsar\s+admin\s+http\s+客户端/gi, "Pulsar 管理接口")
     .replace(/hbase\s+admin\s+通道/gi, "HBase 管理接口")
     .replace(/jmx/gi, "运行态指标")
     .replace(/flink-rest|spark-shs-rest|vm-local/gi, "指标通道")

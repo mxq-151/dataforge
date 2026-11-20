@@ -1,5 +1,5 @@
 /**
- * task-diag 套件的常量、九引擎画像、预算与错误码。
+ * task-diag 套件的常量、七引擎画像、预算与错误码。
  * 与其他两套 agentkit 的约定保持一致：
  * - tool / agent / command 前缀统一 `diag-`，错误码用 D 前缀（req-doc 用 E、dw-dev 用 W）；
  * - 运行态放 `.diag/`（req-doc 用 `.work/`、dw-dev 用 `.dw/`），用户级状态由构建清单写到 `.diagagent/`；
@@ -33,9 +33,7 @@ export const ALL_ENGINES = [
   "starrocks",
   "clickhouse",
   "hbase",
-  "hudi",
   "kafka",
-  "pulsar",
 ] as const
 
 export type Engine = (typeof ALL_ENGINES)[number]
@@ -181,7 +179,7 @@ export type EngineProfile = {
   degradeChain: string[]
   /** 该引擎的结构性缺口；能力表与 UNRESOLVED 的 neededInterface 都取自这里 */
   gaps: EngineGap[]
-  /** 复用其它引擎的证据交接（Hudi 复用 Spark） */
+  /** 复用其它引擎的证据交接（通用能力；当前没有引擎声明） */
   handoffFrom?: Engine
   /** 环境未部署，仅保留配置层验证路径（StarRocks） */
   configOnly?: boolean
@@ -585,31 +583,6 @@ export const ENGINE_PROFILES: Record<Engine, EngineProfile> = {
     ],
   },
 
-  hudi: {
-    engine: "hudi",
-    label: "Hudi",
-    agent: "diag-hudi",
-    channels: [],
-    families: [],
-    ceiling: "L3",
-    ceilingReason: "Hudi 表域证据（timeline/commit/compaction）无接口；只能借上游 Spark 作业的交接结论，且不得把作业侧结论直接当成 Hudi 侧结论",
-    evidenceTier: "none",
-    degradeChain: ["handoff:spark"],
-    handoffFrom: "spark",
-    gaps: [
-      {
-        signal: "Hudi timeline / commit 元数据",
-        reason: "服务端无 Hudi 元数据读取接口",
-        neededInterface: "POST /api/diagnosis/probe {probeId:'hudi.timeline'}（方案 D4）",
-      },
-      {
-        signal: "小文件与 compaction 状态",
-        reason: "同上",
-        neededInterface: "POST /api/diagnosis/probe {probeId:'hudi.compaction_state'}（方案 D4）",
-      },
-    ],
-  },
-
   kafka: {
     engine: "kafka",
     label: "Kafka",
@@ -651,46 +624,6 @@ export const ENGINE_PROFILES: Record<Engine, EngineProfile> = {
     ],
   },
 
-  pulsar: {
-    engine: "pulsar",
-    label: "Pulsar",
-    agent: "diag-pulsar",
-    channels: [
-      serviceChannel({
-        id: "pulsar-broker-log",
-        serviceType: "pulsar",
-        componentId: "pulsar.broker",
-        stream: "stdout",
-        label: "Pulsar broker 服务日志",
-        caveat: "需挂载/采集 broker 日志；v1 未提供 Pulsar 管理接口",
-      }),
-      serviceChannel({
-        id: "pulsar-bk-log",
-        serviceType: "pulsar",
-        componentId: "pulsar.bookkeeper",
-        stream: "stdout",
-        label: "BookKeeper 服务日志",
-        caveat: "需挂载/采集 BK 日志",
-      }),
-    ],
-    families: [],
-    ceiling: "L3",
-    ceilingReason: "只有进程日志；订阅 backlog、topic stats 全缺，仓库内对 Pulsar 无任何可复用资产",
-    evidenceTier: "process-log",
-    degradeChain: ["pulsar-broker-log", "pulsar-bk-log", "ds-task-stdout"],
-    gaps: [
-      {
-        signal: "订阅 backlog",
-        reason: "服务端无 Pulsar Admin 客户端（grep 全仓库零命中）",
-        neededInterface: "POST /api/diagnosis/stream/probe {probeId:'pulsar.subscription_backlog'}（方案 D5）",
-      },
-      {
-        signal: "topic 统计",
-        reason: "同上",
-        neededInterface: "POST /api/diagnosis/stream/probe {probeId:'pulsar.topic_stats'}（方案 D5）",
-      },
-    ],
-  },
 }
 
 /**
@@ -946,17 +879,17 @@ export function gatePath(root: string, runId: string): string {
   return runPath(root, runId, "gate.json")
 }
 
-/** 上游追溯结果（生产任务实例/状态/血缘，由 diag_trace_upstream / diag_upstream_evidence 落盘）。 */
+/** 上游追溯结果（生产任务实例/状态/血缘，由 diag-trace-upstream / diag-upstream-evidence 落盘）。 */
 export function upstreamResultPath(root: string, runId: string): string {
   return runPath(root, runId, "upstream.json")
 }
 
-/** DS 调度侧归因（唯一合法来源：diag-scheduler 经 diag_record_evidence(kind:scheduler) 落盘）。 */
+/** DS 调度侧归因（唯一合法来源：diag-scheduler 经 diag-record-evidence(kind:scheduler) 落盘）。 */
 export function schedulerFindingsPath(root: string, runId: string): string {
   return runPath(root, runId, "scheduler-findings.json")
 }
 
-/** Hudi 等复用型引擎的交接包目录（由上游引擎 agent 产出）。 */
+/** 复用型引擎的交接包目录（由上游引擎 agent 产出；当前没有引擎使用）。 */
 export function handoffDir(root: string, runId: string): string {
   return runPath(root, runId, "handoff")
 }

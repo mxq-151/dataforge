@@ -274,7 +274,7 @@ export default tool({
       // 它们不是运行期日志，必须先剔除，否则源码注释里的异常类名会被当成真实异常。
       const logLines = spec.serviceType === "ds" ? dropTaskDefinitionEcho(lines) : lines
       // 校验/门禁类失败：把校验器日志里的分区 / offset 快照确定性落盘，
-      // 供 diag_trace_upstream 与 diag_check_evidence 使用，避免模型只转述其中一条。
+      // 供 diag-trace-upstream 与 diag-check-evidence 使用，避免模型只转述其中一条。
       let gateSummary: Record<string, unknown> | null = null
       if (spec.serviceType === "ds") {
         const parsed = extractGateContext(logLines)

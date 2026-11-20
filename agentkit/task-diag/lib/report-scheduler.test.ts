@@ -93,7 +93,7 @@ function setupRun(): { root: string; runDir: string } {
   return { root, runDir }
 }
 
-describe("diag_save_report 分列 DS 侧结论", () => {
+describe("diag-save-report 分列 DS 侧结论", () => {
   it("报告正文含『来源：diag-scheduler』段落，JSON 带 scheduler 段与冲突标注", async () => {
     const { root } = setupRun()
     const raw = await saveReport.execute({ runId: RUN_ID } as never, { directory: root } as never)

@@ -91,7 +91,7 @@ export default tool({
         return toolFail(CODES.TARGET_UNRESOLVED, "缺少数据集标识：无法反查上游生产任务。", {
           requirements: [
             "提供 datasetName（Hive 表名或 Kafka topic）",
-            "或先由 diag_collect_logs 取校验器日志，生成 gate.json",
+            "或先由 diag-collect-logs 取校验器日志，生成 gate.json",
           ],
         })
       }
@@ -208,7 +208,7 @@ export default tool({
                   code: "NO_PRODUCER_IN_LINEAGE",
                   requirements: [
                     "确认 Marquez 已接收该链路的 OpenLineage 事件（Kafka source / Hive sink）",
-                    "或提供生产者任务名/实例 ID，用 diag_list_instances 检索",
+                    "或提供生产者任务名/实例 ID，用 diag-list-instances 检索",
                   ],
                   neededInterface: "上游生产任务血缘",
                 },

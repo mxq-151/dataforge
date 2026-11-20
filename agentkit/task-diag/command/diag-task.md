@@ -14,14 +14,19 @@ subtask: false
 
 按 `diag-orchestrator` 的完整状态机执行，不要跳步：
 
-1. **S0**：`diag_resolve_target`。从描述与对话里提取 `taskInstanceId` / `applicationId` / `jobId` / 任务名 / 时间窗。
+1. **S0**：`diag-resolve-target`。从描述与对话里提取 `taskInstanceId` / `applicationId` / `jobId` / 任务名 / 时间窗。
    - 解析不到唯一目标 → 反问用户，列出缺什么，**结束本轮**。
    - 有多个候选 → 列出候选让用户选，**结束本轮**。
-2. **S1**：`diag_capabilities` → 拿 `runId` 与能力结论。
-3. **S1.5**：`diag_upstream_context`（只调一次）。
-4. **S1.8**：`mode=SLOW` 时 `diag_get_baseline`（待实现；不可用时 `baselinePath=none` 并按 `BASELINE_MISSING` 降级）；`FAILED` 跳过。
-5. **S2**：按引擎路由到对应 `diag-*` agent；未登记类型走 `diag_unsupported_report`。
-6. **S6**：`diag_save_report`。
+2. **S1**：`diag-capabilities` → 拿 `runId` 与能力结论。
+3. **S1.5**：`diag-upstream-context`（只调一次）。
+4. **S1.6**：`mode=FAILED` 时评估 `validatorGate` 并记 `gateBasis`；`mode=SLOW` 跳过 S1.6 / S1.7。
+5. **S1.7**：**仅** `validatorGate=true` 时调一次 `diag-upstream-evidence`。
+6. **S1.75**：按条件评估是否派**前置** `diag-scheduler`（≤6 次）。
+7. **S1.8**：`mode=SLOW` 时 `diag-get-baseline`（待实现；不可用时 `baselinePath=none` 并按 `BASELINE_MISSING` 降级）；`FAILED` 跳过。
+8. **S2**：按引擎路由到对应 `diag-*` agent（带 `targetConfidence`）；未登记类型走 `diag-unsupported-report`。
+9. **S2.5**：仅当引擎回传 `schedulerSideSuspected=true` 且 S1.75 未派过时，**后置**派一次 `diag-scheduler`；两者合计最多 1 次。
+10. **S5.5**：复核（`diag-review` / `diag-check-evidence`）；`severity=fail` 时回退重做一次。
+11. **S6**：`diag-save-report`。
 
 # 判断诊断类型的规则
 

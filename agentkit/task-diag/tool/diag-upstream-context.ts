@@ -1,7 +1,7 @@
 /**
  * S1.5 上游取证（编排器独占，全轮只调一次）。
  *
- * runtime/discovery 已下线；任务名解析统一走 S0 的 diag_resolve_target
+ * runtime/discovery 已下线；任务名解析统一走 S0 的 diag-resolve-target
  * （metadata/query scope=targets）。这里只落目标与缺口，不再调用已删除端点。
  */
 import fs from "node:fs"
@@ -53,7 +53,7 @@ export default tool({
             : "S0 尚未解析出 applicationId / jobId",
           code: "TARGET_UNRESOLVED",
           requirements: [
-            "先调用 diag_resolve_target(taskName, engine, taskType)，走 metadata/query scope=targets",
+            "先调用 diag-resolve-target(taskName, engine, taskType)，走 metadata/query scope=targets",
             "仍解析不到时，请用户提供 applicationId（Spark）或 jobId（Flink）",
             taskInstanceId
               ? "DS taskInstanceId 已可用：引擎 agent 可通过共享通道 ds-task-* 取调度侧日志"

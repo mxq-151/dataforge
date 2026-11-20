@@ -67,7 +67,7 @@ export default tool({
   description:
     "S1：生成引擎能力画像并建立本次运行的作用域票据（scope.json）。一次调用完成：读目录 → 判断每条逻辑通道可用性 → 落 capabilities.json（agent 逻辑视图）/ capabilities.full.json（运维细节）/ target.json / scope.json / budget.json → 返回 runId。编排器必须先把 runId 交给对应引擎 agent。",
   args: {
-    engine: z.string().min(1).describe("引擎类型：spark / flink / doris / starrocks / clickhouse / hbase / hudi / kafka / pulsar"),
+    engine: z.string().min(1).describe("引擎类型：spark / flink / doris / starrocks / clickhouse / hbase / kafka"),
     mode: z.enum(["FAILED", "SLOW"]).describe("诊断类型"),
     cluster: z.string().optional().describe("集群名，默认 default"),
     runId: z.string().optional().describe("已存在的 runId；不传则新建"),
@@ -90,7 +90,7 @@ export default tool({
       const cluster = args.cluster || "default"
       const profile = profileOf(args.engine)
       if (!profile) {
-        return toolFail(CODES.ENGINE_UNSUPPORTED, `未登记的引擎类型：${args.engine}。请走兜底报告（diag_unsupported_report）。`)
+        return toolFail(CODES.ENGINE_UNSUPPORTED, `未登记的引擎类型：${args.engine}。请走兜底报告（diag-unsupported-report）。`)
       }
 
       const refs: Record<string, string> = {

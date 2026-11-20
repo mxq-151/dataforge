@@ -153,7 +153,7 @@ export function extractGateContext(lines: string[]): GateContext {
  * 合并两次校验器日志的解析结果。
  *
  * 真实案例中两个 offset 快照来自**不同 DS 实例**（131 在 00:09:44，133 在 00:10:36），
- * 单次 diag_collect_logs 只能拿到一个；必须按 observedAt 去重合并，否则永远只有一个快照。
+ * 单次 diag-collect-logs 只能拿到一个；必须按 observedAt 去重合并，否则永远只有一个快照。
  */
 export function mergeGateContext(previous: GateContext | null, next: GateContext): GateContext {
   if (!previous) return next

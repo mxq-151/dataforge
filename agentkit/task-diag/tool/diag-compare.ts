@@ -93,7 +93,7 @@ export default tool({
             backendCode: "QUERY_MODE_UNSUPPORTED",
             requirements: [
               "改用 counter 的 JVM / VM 指标做趋势（Spark 的 spark_stage_* 只支持 instant）",
-              "或改用 diag_collect_runtime 取 instant 快照",
+              "或改用 diag-collect-runtime 取 instant 快照",
             ],
           },
         )

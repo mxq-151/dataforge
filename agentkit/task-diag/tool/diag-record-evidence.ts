@@ -5,7 +5,7 @@
  * - 证据包按 channelKey 幂等，防止同一通道被取两次；
  * - 结论只能落成 findings.json，编排器再从磁盘读取渲染报告，
  *   从而在结构上杜绝「模型在渲染阶段复述并抬高置信度」；
- * - Hudi 复用 Spark 时的交接包也走这里，避免另开一条隐式通道。
+ * - 复用型引擎的交接包也走这里，避免另开一条隐式通道（当前没有引擎使用）。
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -20,7 +20,7 @@ import { nowIso, readJson, writeJsonAtomic } from "../lib/constants"
 
 export default tool({
   description:
-    "把结构化产出落盘。kind=evidence 写证据包（按 channelKey 幂等）；kind=findings 写 findings.json（引擎 agent 专用，schema 校验）；kind=scheduler 写 scheduler-findings.json（diag-scheduler 专用，DS 侧归因唯一合法出口）；kind=upstream 写上游追溯结果；kind=handoff 写引擎交接包（如 spark → hudi）。",
+    "把结构化产出落盘。kind=evidence 写证据包（按 channelKey 幂等）；kind=findings 写 findings.json（引擎 agent 专用，schema 校验）；kind=scheduler 写 scheduler-findings.json（diag-scheduler 专用，DS 侧归因唯一合法出口）；kind=upstream 写上游追溯结果；kind=handoff 写引擎交接包（通用能力；当前编排器不会产生交接包）。",
   args: {
     runId: z.string().min(1).describe("运行 ID"),
     kind: z.enum(["evidence", "findings", "scheduler", "upstream", "handoff"]).describe("产出类型"),
@@ -63,7 +63,7 @@ export default tool({
           kind: "findings",
           path: path.relative(root, file),
           level: finding.verdict.level,
-          note: "结论已落盘。编排器会用 diag_save_report 读取并渲染，不得再改写 verdict。",
+          note: "结论已落盘。编排器会用 diag-save-report 读取并渲染，不得再改写 verdict。",
         })
       }
 
@@ -133,7 +133,7 @@ export default tool({
           path: path.relative(root, file),
           status,
           producerCount: producers.length,
-          note: "上游追溯结果已落盘；diag_check_evidence 会据此校验 UPSTREAM 结论。",
+          note: "上游追溯结果已落盘；diag-check-evidence 会据此校验 UPSTREAM 结论。",
         })
       }
 

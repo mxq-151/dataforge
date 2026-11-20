@@ -74,29 +74,34 @@ function sparkScope(available: string[]) {
 }
 
 describe('引擎画像', () => {
-  it('九个引擎全部登记，且与 ALL_ENGINES 一一对应', () => {
+  it('七个引擎全部登记，且与 ALL_ENGINES 一一对应', () => {
     expect(Object.keys(ENGINE_PROFILES).sort()).toEqual([...ALL_ENGINES].sort());
-    expect(Object.keys(ENGINE_AGENT)).toHaveLength(9);
+    expect(Object.keys(ENGINE_AGENT)).toHaveLength(7);
   });
 
-  it('每个引擎都有 agent 文件与两个 command 预设', () => {
+  it('每个引擎都有 agent 文件', () => {
     for (const engine of ALL_ENGINES) {
       const profile = ENGINE_PROFILES[engine];
       expect(fs.existsSync(path.join(KIT_ROOT, 'agent', `${profile.agent}.md`))).toBe(true);
-      for (const mode of ['failed', 'slow']) {
-        const file = path.join(KIT_ROOT, 'command', `diag-${engine}-${mode}.md`);
-        expect(fs.existsSync(file), `缺少 ${file}`).toBe(true);
-      }
     }
   });
 
-  it('每个 command 都落到编排器，不能直连引擎 subagent', () => {
-    const files = fs.readdirSync(path.join(KIT_ROOT, 'command'));
-    expect(files).toHaveLength(19);
-    for (const file of files) {
-      const text = readFile(path.join('command', file));
-      expect(text, file).toMatch(/^agent:\s*diag-orchestrator$/m);
-    }
+  it('hudi / pulsar 已删除，不再有专属 agent', () => {
+    expect(Object.keys(ENGINE_PROFILES)).not.toContain('hudi');
+    expect(Object.keys(ENGINE_PROFILES)).not.toContain('pulsar');
+    expect(fs.existsSync(path.join(KIT_ROOT, 'agent', 'diag-hudi.md'))).toBe(false);
+    expect(fs.existsSync(path.join(KIT_ROOT, 'agent', 'diag-pulsar.md'))).toBe(false);
+    const text = readFile('agent/diag-orchestrator.md');
+    expect(text).not.toContain('diag-hudi');
+    expect(text).not.toContain('diag-pulsar');
+  });
+
+  it('命令目录只保留通用入口 diag-task，且落到编排器', () => {
+    const files = fs.readdirSync(path.join(KIT_ROOT, 'command'))
+      .filter((file) => file.endsWith('.md'));
+    expect(files).toEqual(['diag-task.md']);
+    const text = readFile(path.join('command', 'diag-task.md'));
+    expect(text).toMatch(/^agent:\s*diag-orchestrator$/m);
   });
 
   it('降级链只能引用本引擎通道、共享通道或已知的 metrics/handoff 步骤', () => {
@@ -131,13 +136,6 @@ describe('引擎画像', () => {
     }
     expect(ENGINE_PROFILES.doris.evidenceTier).toBe('process-log');
     expect(ENGINE_PROFILES.kafka.evidenceTier).toBe('process-log');
-    expect(ENGINE_PROFILES.pulsar.evidenceTier).toBe('process-log');
-  });
-
-  it('Hudi 无自有通道，只靠 spark 交接', () => {
-    expect(ENGINE_PROFILES.hudi.channels).toHaveLength(0);
-    expect(ENGINE_PROFILES.hudi.handoffFrom).toBe('spark');
-    expect(ENGINE_PROFILES.hudi.degradeChain).toContain('handoff:spark');
   });
 
   it('StarRocks 只保留配置层路径，上限 L4', () => {
@@ -152,7 +150,16 @@ describe('引擎画像', () => {
     expect(channelsOf('trino')).toEqual([]);
   });
 
-  it('编排器路由表覆盖全部九个引擎', () => {
+  it('hudi / pulsar 走未登记引擎路径', () => {
+    expect(hasEngineAgent('hudi')).toBe(false);
+    expect(hasEngineAgent('pulsar')).toBe(false);
+    expect(profileOf('hudi')).toBeNull();
+    expect(profileOf('pulsar')).toBeNull();
+    expect(channelsOf('hudi')).toEqual([]);
+    expect(channelsOf('pulsar')).toEqual([]);
+  });
+
+  it('编排器路由表覆盖全部七个引擎', () => {
     const text = readFile('agent/diag-orchestrator.md');
     for (const engine of ALL_ENGINES) {
       expect(text).toContain(`diag-${engine}`);
@@ -546,21 +553,6 @@ describe('command 预设的取证顺序', () => {
     expect(result.signatures[0].samples.map((item) => item.text).join('\n')).toContain('exitStatusCode:0');
   });
 
-  it('失败类命令要求日志优先', () => {
-    for (const engine of ALL_ENGINES) {
-      const text = readFile(path.join('command', `diag-${engine}-failed.md`));
-      expect(text).toContain('日志优先');
-      expect(text).toContain(`mode:"FAILED"`);
-    }
-  });
-
-  it('变慢类命令要求指标优先', () => {
-    for (const engine of ALL_ENGINES) {
-      const text = readFile(path.join('command', `diag-${engine}-slow.md`));
-      expect(text).toContain('指标优先');
-      expect(text).toContain(`mode:"SLOW"`);
-    }
-  });
 });
 
 describe('能力视图分层', () => {
@@ -711,7 +703,7 @@ describe('能力视图分层', () => {
     const files = fs.readdirSync(path.join(KIT_ROOT, 'agent'))
       .filter((file) => engineAgents.has(file));
 
-    expect(files.length).toBeGreaterThanOrEqual(8);
+    expect(files.length).toBe(ALL_ENGINES.length);
     for (const file of files) {
       const text = readFile(path.join('agent', file));
       expect(text, `${file} 缺少归因方法`).toContain('## 归因方法');

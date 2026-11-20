@@ -1,7 +1,7 @@
 /**
  * 兜底分支：未登记引擎类型的「不可诊断」报告。
  *
- * 只用于**未登记**的类型（连 ENGINE_PROFILES 都没有）。已登记的九个引擎一律走各自 agent：
+ * 只用于**未登记**的类型（连 ENGINE_PROFILES 都没有）。已登记的七个引擎一律走各自 agent：
  * 即使它们当前没有可用通道，也要由引擎 agent 输出 UNRESOLVED + 缺口，而不是走这里——
  * 因为「哪些信号缺、缺哪个接口」是引擎画像的知识，不是通用模板能编出来的。
  *
@@ -28,9 +28,9 @@ import { nowIso, writeJsonAtomic, writeTextAtomic } from "../lib/constants"
 
 export default tool({
   description:
-    "兜底分支：为**未登记**的引擎类型生成「该类型不可诊断」报告（UNRESOLVED + 缺口清单）。已登记的九引擎不得调用本工具，应使用对应引擎 agent。",
+    "兜底分支：为**未登记**的引擎类型生成「该类型不可诊断」报告（UNRESOLVED + 缺口清单）。已登记的七引擎不得调用本工具，应使用对应引擎 agent。",
   args: {
-    engine: z.string().min(1).describe("未登记的引擎类型，例如 presto / trino / impala"),
+    engine: z.string().min(1).describe("未登记的引擎类型，例如 hudi / pulsar / presto / trino"),
     mode: z.enum(["FAILED", "SLOW"]).describe("诊断类型"),
     runId: z.string().optional().describe("已有 runId；不传则新建"),
     cluster: z.string().optional().describe("集群名，默认 default"),

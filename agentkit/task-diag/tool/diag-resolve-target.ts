@@ -8,7 +8,7 @@
  */
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
-import { BUDGET, CODES, channelsOf, isKnownEngine, profileOf } from "../lib/constants"
+import { BUDGET, CODES, channelsOf, profileOf } from "../lib/constants"
 import { toolError, toolFail, toolOk } from "../lib/http"
 import { failureOf, telemetryQuery, type TargetsData } from "../lib/telemetry"
 import { discoveredStatus, normalizeDiscoveredTargets } from "../lib/targets"
@@ -132,8 +132,9 @@ export default tool({
           ? String(args.taskInstanceId)
           : undefined
       const derivedEngine = args.engine || engineOfTaskType(args.taskType)
-      const canResolveByTaskInstance =
-        Boolean(taskInstanceId) && Boolean(derivedEngine) && isKnownEngine(derivedEngine ?? "")
+      // 未登记引擎也要能解析出 target：S1 capabilities 会返回 D03，再走 unsupported 兜底报告。
+      // 这里只判断“是否已确定引擎”，不判断“是否已登记”；否则 hudi / pulsar 会卡在 S0。
+      const canResolveByTaskInstance = Boolean(taskInstanceId) && Boolean(derivedEngine)
 
       if (candidates.length === 0 && args.taskName && !canResolveByTaskInstance) {
         const body: Record<string, unknown> = {
@@ -209,7 +210,7 @@ export default tool({
 
       // 只有 taskInstanceId 时，若任务类型能唯一映射到引擎，仍可继续：
       // 引擎级证据需要 applicationId / jobId，但 DS 调度侧任务日志是共享通道，可直接取证。
-      if (taskInstanceId && candidates.length === 0 && derivedEngine && isKnownEngine(derivedEngine)) {
+      if (taskInstanceId && candidates.length === 0 && derivedEngine) {
         candidates.push({
           engine: derivedEngine,
           cluster,

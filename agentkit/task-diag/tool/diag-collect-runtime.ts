@@ -4,7 +4,7 @@
  * runtime/snapshot 已下线，改为复用 `POST /api/telemetry/v1/metrics/query`：
  * - mode=instant，按语义指标名逐条取数；
  * - 未显式给 metrics 时，用 mode=catalog 列出该引擎的指标并按 families 过滤；
- * - Spark SHS 完成态快照只支持 instant；需要趋势用 diag_compare 的 range + rate。
+ * - Spark SHS 完成态快照只支持 instant；需要趋势用 diag-compare 的 range + rate。
  */
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"

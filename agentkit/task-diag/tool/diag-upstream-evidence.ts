@@ -162,7 +162,7 @@ export default tool({
               code: "DATASET_CONTEXT_MISSING",
               requirements: [
                 "提供 datasetName（Hive 表名或 Kafka topic）",
-                "或先由 diag_collect_logs 取校验器日志生成 gate.json",
+                "或先由 diag-collect-logs 取校验器日志生成 gate.json",
               ],
               neededInterface: "校验器日志抽取 / 数据集标识",
             },
@@ -283,8 +283,8 @@ export default tool({
           } else {
             gaps.push({
               signal: "上游生产任务",
-              reason: `血缘未命中，且按提示任务名 ${args.upstreamWriterHint} 未检索到失败实例。`,
-              code: "NO_PRODUCER_INSTANCE",
+              reason: `血缘未命中，且按提示任务名 ${args.upstreamWriterHint} 未检索到失败实例（只说明血缘/实例检索缺失，不等于调度未触发）。`,
+              code: "LINEAGE_MISS",
               requirements: ["向用户索要生产任务实例 ID", "或确认写入任务名/时间窗"],
               neededInterface: "上游生产任务实例",
             })
@@ -337,24 +337,43 @@ export default tool({
                 const [only] = byName.items as InstanceItem[]
                 matched = { ...only, deltaMs: null }
               } else {
-                ambiguities.push({
-                  type: "producer_instance_unmatched",
-                  detail:
-                    `血缘 producer ${primary.jobName}（endedAt=${primary.endedAt ?? primary.lastRunAt ?? "?"}）`
-                    + "在失败窗口与按名检索中都没有唯一对齐的 DS 实例；Spark 应用名与 DS 任务名可能不同。",
-                  candidates: (byWindow?.items ?? byName?.items ?? []).slice(0, 5).map((item) => ({
-                    taskInstanceId: item.taskInstanceId ?? undefined,
-                    taskName: item.taskName ?? undefined,
-                    state: item.state ?? undefined,
-                    endTime: item.endTime ?? undefined,
-                  })),
-                })
+                const windowItems = byWindow?.items ?? []
+                const nameItems = byName?.items ?? []
+                const pool = windowItems.length > 0 ? windowItems : nameItems
+                const candidates = pool.slice(0, 5).map((item) => ({
+                  taskInstanceId: item.taskInstanceId ?? undefined,
+                  taskName: item.taskName ?? undefined,
+                  state: item.state ?? undefined,
+                  endTime: item.endTime ?? undefined,
+                }))
+                if (candidates.length === 0) {
+                  // 没有候选实例时不存在「歧义可裁决」，派 diag-upstream 也没有输入；
+                  // 直接落 PRODUCER_NOT_INSTANTIATED 缺口，交由调度侧判断是否未触发。
+                  gaps.push({
+                    signal: "上游生产任务实例",
+                    reason:
+                      `血缘 producer ${primary.jobName} 在失败窗口与按名检索中都没有 DS 实例`
+                      + "（生产任务未实例化或被调度跳过）。",
+                    code: "PRODUCER_NOT_INSTANTIATED",
+                    requirements: ["向用户确认生产任务是否被调度触发", "或提供生产任务实例 ID"],
+                    neededInterface: "上游生产任务实例",
+                  })
+                } else {
+                  ambiguities.push({
+                    type: "producer_instance_unmatched",
+                    detail:
+                      `血缘 producer ${primary.jobName}（endedAt=${primary.endedAt ?? primary.lastRunAt ?? "?"}）`
+                      + "在失败窗口与按名检索中都没有唯一对齐的 DS 实例；Spark 应用名与 DS 任务名可能不同。",
+                    candidates,
+                  })
+                }
               }
             }
           } else {
             ambiguities.push({
               type: "producer_instance_unmatched",
               detail: `血缘 producer ${primary.jobName} 缺少可解析的起止时间，无法做实例时间对齐。`,
+              candidates: [],
             })
           }
         }

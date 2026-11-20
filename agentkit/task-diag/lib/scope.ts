@@ -43,7 +43,7 @@ export function loadScope(root: string, runId: string): Scope {
   ensureRunId(runId)
   const raw = readJson<unknown>(scopePath(root, runId))
   if (!raw) {
-    throw diagError(CODES.SCOPE_DENIED, `未找到作用域票据：runId=${runId}。请先由编排器建立运行（diag_capabilities）。`)
+    throw diagError(CODES.SCOPE_DENIED, `未找到作用域票据：runId=${runId}。请先由编排器建立运行（diag-capabilities）。`)
   }
   const parsed = ScopeSchema.safeParse(raw)
   if (!parsed.success) {
@@ -219,10 +219,11 @@ export function saveEvidencePack(
   return { path: relative, reused: false, bytes: Buffer.byteLength(JSON.stringify(parsed.data)) }
 }
 
-// ── 交接包（Hudi 复用 Spark）────────────────────────────────────────────
+// ── 交接包（复用型引擎）────────────────────────────────────────────────
 /**
  * 切缝：作业侧证据（YARN/Spark 日志、Spark 指标）归 spark agent，且只取一次；
- * hudi agent 不调用任何日志/指标工具，只读 spark 写下的交接包，补充 Hudi 侧缺口。
+ * 复用型引擎的 agent 不调用任何日志/指标工具，只读上游写下的交接包，补充自身侧缺口。
+ * 当前没有引擎声明 handoffFrom，本设施保留为通用能力。
  */
 export function saveHandoff(root: string, runId: string, fromEngine: string, payload: unknown): string {
   const file = handoffPath(root, runId, fromEngine)

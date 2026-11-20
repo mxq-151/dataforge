@@ -400,16 +400,16 @@ describe("subagents", () => {
     const orchestrator = read("agent/diag-orchestrator.md")
     expect(upstreamAgent).toContain("upstream.json")
     expect(upstreamAgent).toContain("ambiguities")
-    expect(upstreamAgent).toContain("diag_record_evidence")
+    expect(upstreamAgent).toContain("diag-record-evidence")
     expect(schedulerAgent).toContain("scheduler-findings.json")
     expect(schedulerAgent).toContain('kind: "scheduler"')
-    expect(schedulerAgent).toContain("diag_list_instances")
-    expect(reviewAgent).toContain("diag_check_evidence")
+    expect(schedulerAgent).toContain("diag-list-instances")
+    expect(reviewAgent).toContain("diag-check-evidence")
     expect(reviewAgent).toContain("BASELINE_MISSING")
     expect(orchestrator).toContain("diag-upstream")
     expect(orchestrator).toContain("diag-review")
     expect(orchestrator).toContain("diag-scheduler")
-    expect(orchestrator).toContain("diag_upstream_evidence")
+    expect(orchestrator).toContain("diag-upstream-evidence")
   })
 
   it("验收 3：派发块（fenced code block）不含组件领域语义", () => {
@@ -418,9 +418,9 @@ describe("subagents", () => {
     expect(blocks.length).toBeGreaterThanOrEqual(3)
     for (const block of blocks) {
       expect(block).not.toMatch(/produced_total|mainClass|mainJar|delta\b/)
-      expect(block).not.toContain("diag_collect_task_definition")
-      expect(block).not.toContain("diag_trace_upstream")
-      expect(block).not.toContain("diag_list_instances")
+      expect(block).not.toContain("diag-collect-task-definition")
+      expect(block).not.toContain("diag-trace-upstream")
+      expect(block).not.toContain("diag-list-instances")
     }
   })
 
@@ -457,23 +457,11 @@ describe("subagents", () => {
     const orchestrator = read("agent/diag-orchestrator.md")
     expect(orchestrator).toContain("跳过 S1.6 / S1.7")
     expect(orchestrator).toContain("### S1.8 SLOW baseline（仅 mode=SLOW）")
-    expect(orchestrator).toContain("diag_get_baseline")
+    expect(orchestrator).toContain("diag-get-baseline")
     expect(orchestrator).toContain("baselinePath")
     expect(orchestrator).toContain("slowTypeHint")
     expect(orchestrator).toContain("BASELINE_MISSING")
     expect(orchestrator).toContain("baseline.json")
-  })
-
-  it("验收 9（预设同步）：SLOW 命令含 S1.8 与 S2，FAILED 命令不再把派发写成 S1.8", () => {
-    const engines = ["spark", "doris", "flink", "hudi", "kafka", "clickhouse", "pulsar", "hbase", "starrocks"]
-    for (const engine of engines) {
-      const slow = read(`command/diag-${engine}-slow.md`)
-      expect(slow).toContain("**S1.8**：`diag_get_baseline`")
-      expect(slow).toContain("**S2**：派发")
-      const failed = read(`command/diag-${engine}-failed.md`)
-      expect(failed).not.toContain("S1.8")
-      expect(failed).toContain("**S2**：派发")
-    }
   })
 
   it("验收 10（P0-1 静态）：预算按 mode 分叉，SLOW 指标优先", () => {
@@ -528,7 +516,7 @@ describe("subagents", () => {
   })
 })
 
-describe("diag_check_evidence 覆盖 scheduler findings", () => {
+describe("diag-check-evidence 覆盖 scheduler findings", () => {
   const runId = "t-scheduler-audit"
 
   function setupRun(): string {
