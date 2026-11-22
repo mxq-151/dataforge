@@ -10,6 +10,8 @@ subtask: false
 
 业务名称：`$ARGUMENTS`
 
+如果 `$ARGUMENTS` 不是业务名称（是提问、寒暄或一条指令），不要启动审查：按 `doc-orchestrator` 的「对话分诊」直接回答用户；只是缺业务名称时问一句即可。
+
 这条命令**只审查、不改需求文档**：不调用 `submit-chapter` / `submit-metrics-batch` / `finalize-doc`。
 
 # 执行流程

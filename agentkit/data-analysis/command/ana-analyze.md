@@ -10,6 +10,8 @@ subtask: false
 
 问题描述：`$ARGUMENTS`
 
+如果这段内容不是在提分析诉求（是提问、寒暄或一条无关指令），不要启动状态机：按 `ana-orchestrator` 的「对话分诊」直接回答用户；只是缺目标时问一句即可。
+
 # 执行
 
 按 `ana-orchestrator` 的状态机执行，不要跳步：

@@ -8,6 +8,7 @@ import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
 import {
   CHAPTERS,
+  deliveryPath,
   docPath,
   loadSections,
   nowIso,
@@ -15,9 +16,12 @@ import {
   ruleOf,
   updateJson,
   workPath,
+  writeJsonAtomic,
   writeTextAtomic,
   type ChapterId,
 } from "../lib/constants"
+import { checkBusinessName } from "../lib/business-name"
+import { buildDeliveryMap } from "../lib/delivery"
 import { compactIssues, hasError, validateMarkdown } from "../lib/md-validator"
 import { mergeDocs, renderDocument } from "../lib/render"
 
@@ -29,12 +33,35 @@ export default tool({
     "S3 收口（R16）：把 .work/sec1~sec9 渲染为需求文档，跑 Markdown 校验 R01–R07/R10/R15，检查 A/B 与 C 类结论，增量合并后原子写盘。任一门禁不过则不写盘并返回阻断原因。",
   args: {
     businessName: z.string().min(1),
+    confirmed: z
+      .boolean()
+      .optional()
+      .describe("仅在用户明确坚持「就用这个名字」时传 true，跳过业务名称校验；不要自行传 true"),
     dryRun: z.boolean().optional().describe("仅渲染与校验，不写盘"),
   },
   async execute(args, context) {
     const root = context.directory
     const rule = ruleOf("R16")
     const blocking: { code: string; message: string }[] = []
+
+    const target = docPath(root, args.businessName)
+    const existing = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : ""
+
+    // 兜底闸：即使 S0 被绕过，也不允许用一句对话当业务名新建文档（否则落盘的就是垃圾文件）。
+    if (!existing) {
+      const verdict = checkBusinessName(args.businessName, { confirmed: args.confirmed })
+      if (!verdict.ok) {
+        return JSON.stringify({
+          ok: false,
+          rule: rule.id,
+          code: verdict.code,
+          blocking: [{ code: verdict.code, message: verdict.reason }],
+          hint: verdict.hint,
+          wrote: false,
+          message: "未写盘：传入的不是业务名称，按 hint 处理，不要重试。",
+        })
+      }
+    }
 
     const sections = loadSections(root)
     const missing = CHAPTERS.filter((chapter) => sections[chapter.id] === undefined).map((chapter) => chapter.id)
@@ -49,6 +76,18 @@ export default tool({
     }
 
     const markdown = renderDocument(args.businessName, sections)
+
+    // R19：正文可以写，但交付映射不完整时不允许落盘——否则下游 G1/G3 无法机械消费。
+    const delivery = buildDeliveryMap(args.businessName, sections, nowIso())
+    if (delivery.issues.length) {
+      blocking.push({
+        code: ruleOf("R19").code,
+        message: `交付映射不完整（${delivery.issues.length} 项）：${delivery.issues
+          .slice(0, 8)
+          .map((item) => `第${item.chapter}章 ${item.message}`)
+          .join(" / ")}`,
+      })
+    }
 
     const mdIssues = validateMarkdown(markdown)
     if (hasError(mdIssues)) {
@@ -85,8 +124,6 @@ export default tool({
       }
     }
 
-    const target = docPath(root, args.businessName)
-    const existing = fs.existsSync(target) ? fs.readFileSync(target, "utf8") : ""
     const merged = mergeDocs(existing, markdown)
     if (merged.conflicts.length) {
       blocking.push({
@@ -133,6 +170,10 @@ export default tool({
       return JSON.stringify({ ok: false, rule: rule.id, code: rule.code, blocking, wrote: true, target })
     }
 
+    // 交付映射与正文同批落盘：下游 dw-dev 用同名 _交付映射.json 机械消费。
+    const deliveryFile = deliveryPath(root, args.businessName)
+    if (delivery.map) writeJsonAtomic(deliveryFile, delivery.map)
+
     const contextFile = workPath(root, "context.json")
     updateJson<any>(contextFile, (current) => ({
       ...(current ?? {}),
@@ -140,12 +181,14 @@ export default tool({
       finalizedAt: nowIso(),
       docBytes: Buffer.byteLength(merged.content, "utf8"),
       metricCount: Array.isArray(sections[3 as ChapterId]) ? (sections[3 as ChapterId] as any[]).length : 0,
+      deliveryFile: delivery.map ? `docs/${args.businessName}_交付映射.json` : null,
     }))
 
     return JSON.stringify({
       ok: true,
       mode: merged.mode,
       target: `${"docs"}/${args.businessName}_开发需求.md`,
+      delivery: delivery.map ? `docs/${args.businessName}_交付映射.json` : null,
       bytes: Buffer.byteLength(merged.content, "utf8"),
       wrote: true,
       message: merged.mode === "created" ? "文档已创建。" : "文档已增量合并，已有内容未被覆盖。",

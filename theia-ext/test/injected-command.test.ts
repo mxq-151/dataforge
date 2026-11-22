@@ -2,6 +2,7 @@
  * 命令模板折叠（injectedCommand）的单测。
  *
  * 覆盖：
+ * - write-req / dw-build / dw-verify / ana-analyze：按标签还原 $ARGUMENTS，模板正文不进入气泡；
  * - 老模板（47 行、$ARGUMENTS 被单反引号包裹）与新模板（$ARGUMENTS 独立成段）都能解析；
  * - 结构化诊断上下文 → 抽出 任务名 / 实例 ID / applicationId / 日志行数；
  * - 纯自然语言追问 → 只还原那句话，diagnosis 为 undefined；
@@ -77,6 +78,63 @@ function newTemplate(args: string): string {
 }
 
 describe('parseInjectedCommandText：模板识别与参数还原', () => {
+  test('write-req：只还原用户输入的业务名称，模板正文不进入气泡', () => {
+    const business = '根据 test_db 中的 25 张表编写数据开发需求文档';
+    const text = [
+      '# 任务',
+      '',
+      '为用户提交的业务编写一份开发需求文档，严格遵循《需求文档内容规范》，输出到 `docs/{业务名称}_开发需求.md`。',
+      '',
+      `业务名称：\`${business}\``,
+      '',
+      `如果 \`${business}\` 为空，先向用户确认业务名称，不要自己猜。`,
+      '',
+      '# 执行流程',
+      '',
+      '按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步：',
+      '',
+      '1. **S0**：`extract-context({ businessName })`。'
+    ].join('\n');
+
+    const match = parseInjectedCommandText(text);
+    assert.ok(match);
+    assert.equal(match.command, 'write-req');
+    assert.equal(match.argument, business);
+    assert.equal(match.diagnosis, undefined);
+    assert.ok(match.raw.startsWith('# 任务'));
+  });
+
+  test('dw-build / dw-verify / ana-analyze：按各自标签还原参数', () => {
+    const cases = [
+      {
+        command: 'dw-build',
+        label: '用户输入：',
+        signature: '严格按 `dw-orchestrator` 状态机，不跳 Gate',
+        arg: '--req docs/订单域_开发需求.md'
+      },
+      {
+        command: 'dw-verify',
+        label: '用户输入：',
+        signature: '只做校验，不生成任何产物',
+        arg: '--run-id 20260101_001'
+      },
+      {
+        command: 'ana-analyze',
+        label: '问题描述：',
+        signature: '按 `ana-orchestrator` 的状态机执行，不要跳步',
+        arg: '订单表最近 7 天分区是否完整'
+      }
+    ] as const;
+
+    for (const item of cases) {
+      const text = ['# 任务', '', `${item.label}\`${item.arg}\``, '', '# 执行', '', item.signature].join('\n');
+      const match = parseInjectedCommandText(text);
+      assert.ok(match, `${item.command} 应被识别`);
+      assert.equal(match.command, item.command);
+      assert.equal(match.argument, item.arg);
+    }
+  });
+
   test('老模板：还原结构化诊断上下文并抽出关键字段', () => {
     const match = parseInjectedCommandText(oldTemplate(DIAGNOSIS_PROMPT));
     assert.ok(match);
@@ -112,6 +170,11 @@ describe('parseInjectedCommandText：模板识别与参数还原', () => {
 
   test('普通用户文本不被误折叠：含「# 任务」但无模板指纹', () => {
     const text = '# 任务\n\n帮我看下这个 DAG 为什么没跑。\n\n现象描述：手工粘贴一段';
+    assert.equal(parseInjectedCommandText(text), null);
+  });
+
+  test('普通用户文本不被误折叠：形似 write-req 但缺模板指纹', () => {
+    const text = '# 任务\n\n业务名称：`订单域`\n\n请帮我写一份需求文档。';
     assert.equal(parseInjectedCommandText(text), null);
   });
 

@@ -27,6 +27,12 @@ export interface AgentKitTaskDef {
   /** 输入框占位提示 */
   inputHint: string;
   /**
+   * 输入的性质：决定「这句话要不要发成命令模板」。
+   * - businessName：输入是业务专名（需求编写 / 数仓开发），一句话/一个提问都不是它；
+   * - freeform：输入本来就是自然语言（现象、分析问题），只有寒暄和元问题才改走对话。
+   */
+  inputKind: 'businessName' | 'freeform';
+  /**
    * 产物文件后缀（用于发送前校验与候选文档提示）。
    * 诊断不依赖工作区里已有的产物文件，因此该字段可选。
    */
@@ -39,15 +45,17 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     label: '需求编写',
     command: 'write-req',
     agent: 'doc-orchestrator',
-    inputHint: '输入业务名称，例如：订单域（将生成 docs/订单域_开发需求.md）',
+    inputHint: '输入业务名称，例如：订单域（将生成 docs/订单域_开发需求.md）；也可以直接问我问题',
+    inputKind: 'businessName',
     artifactSuffix: '_开发需求.md'
   },
   [AGENTKIT_TASK_IDS.DW_DEV]: {
     id: AGENTKIT_TASK_IDS.DW_DEV,
     label: '数仓开发',
-    command: 'dw-dev',
+    command: 'dw-build',
     agent: 'dw-orchestrator',
-    inputHint: '输入业务名称，例如：订单域（需已存在 docs/订单域_开发需求.md，将完成设计到代码）',
+    inputHint: '输入业务名称，例如：订单域（需已存在 docs/订单域_开发需求.md；有 docs/订单域_交付映射.json 时自动消费）',
+    inputKind: 'businessName',
     artifactSuffix: '_开发需求.md'
   },
   [AGENTKIT_TASK_IDS.DIAG]: {
@@ -55,14 +63,16 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     label: '任务智能诊断',
     command: 'diag-task',
     agent: 'diag-orchestrator',
-    inputHint: '输入任务实例 ID / applicationId / jobId，或一段现象描述（例如：订单同步任务今天比平时慢 3 倍）'
+    inputHint: '输入任务实例 ID / applicationId / jobId，或一段现象描述（例如：订单同步任务今天比平时慢 3 倍）',
+    inputKind: 'freeform'
   },
   [AGENTKIT_TASK_IDS.ANALYSIS]: {
     id: AGENTKIT_TASK_IDS.ANALYSIS,
     label: '数据分析',
     command: 'ana-analyze',
     agent: 'ana-orchestrator',
-    inputHint: '输入分析问题与目标，例如：订单表最近 7 天分区是否完整（可带数据源、库表、时间窗）'
+    inputHint: '输入分析问题与目标，例如：订单表最近 7 天分区是否完整（可带数据源、库表、时间窗）',
+    inputKind: 'freeform'
   }
 };
 
@@ -179,5 +189,9 @@ export async function validateAgentKitTaskInput(
     };
   }
 
+  if (task.id === AGENTKIT_TASK_IDS.DW_DEV) {
+    // 套件命令约定 `--req <需求文档路径>`；这里直接带上，避免命令把业务名当成路径。
+    return { ok: true, args: `--req ${requiredPath}` };
+  }
   return { ok: true, args: businessName };
 }

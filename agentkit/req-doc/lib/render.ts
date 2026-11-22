@@ -12,6 +12,8 @@ import {
   CHAPTERS,
   METRIC_COLUMNS,
   chapterDef,
+  qualityRuleTypeOf,
+  refreshFrequencyFromPayload,
   type ChapterId,
 } from "./constants"
 
@@ -61,6 +63,9 @@ function renderBody(id: ChapterId, payload: Dict): string {
   switch (id) {
     case 1:
       return [
+        `**需求编号**：${payload.requirementId}`,
+        `**数据负责人**：${payload.dataOwner}`,
+        "",
         `**业务目标**：${payload.businessGoal}`,
         "",
         "**使用对象**：",
@@ -96,19 +101,24 @@ function renderBody(id: ChapterId, payload: Dict): string {
         "**加工逻辑**：",
         (payload.processingSteps ?? []).map((step: string, index: number) => `${index + 1}. ${step}`).join("\n"),
       ].join("\n")
-    case 5:
+    case 5: {
+      const frequency = refreshFrequencyFromPayload(payload)
       return [
-        `**更新频率**：${payload.updateFrequency}`,
+        `**更新频率**：${frequency?.label ?? payload.updateFrequency}`,
         `**最晚可用时间**：${payload.latestAvailableTime}`,
         `**历史回溯范围**：${payload.historyBackfill}`,
       ].join("\n")
+    }
     case 6:
       return (payload.outputs ?? [])
         .map((output: Dict) => `- 输出方式：${output.type}；使用方：${output.consumer}；访问方式：${output.access}`)
         .join("\n")
     case 7:
       return (payload.rules ?? [])
-        .map((rule: Dict) => `- 规则类型：${rule.ruleType}；说明：${rule.description}；可接受偏差：${rule.tolerance}`)
+        .map((rule: Dict) => {
+          const label = qualityRuleTypeOf(rule.ruleType)?.label ?? rule.ruleType
+          return `- 规则类型：${label}；说明：${rule.description}；可接受偏差：${rule.tolerance}`
+        })
         .join("\n")
     case 8:
       return [`**优先级**：${payload.priority}`, "", "**验收标准**：", bullets(payload.criteria ?? [])].join("\n")

@@ -11,6 +11,7 @@ import AutoCompleteDropdown from './AutoCompleteDropdown';
 import LLMSelector from './LLMSelector';
 import useAutoCompleteData, { AutoCompleteItem } from '../../hooks/opencode/useAutoCompleteData';
 import { AGENTKIT_TASK_IDS, AGENTKIT_TASKS, resolveAgentKitTask, validateAgentKitTaskInput } from '../../hooks/opencode/agentKitTasks';
+import { routeTaskInput } from '../../hooks/opencode/taskInputRouting';
 import type { FileNode } from '../../types';
 import type { LLMModelConfig } from '../../types/opencode-backend';
 
@@ -184,18 +185,25 @@ const ChatInput: React.FC<ChatInputProps> = ({
     if (!trimmed || busy || checking) return;
 
     if (agentKitTask) {
-      setChecking(true);
-      try {
-        const check = await validateAgentKitTaskInput(agentKitTask, trimmed, workspacePath);
-        if (!check.ok) {
-          // 校验不通过时保留输入框内容，让用户按提示修正后直接重发
-          setLocalError(check.message);
-          return;
-        }
+      // 明显是提问/寒暄：不套命令模板、也不做产物校验，按普通对话发出去，
+      // 由编排器自己的「对话分诊」回答（否则「你是谁」会被当成业务名称去查文档）。
+      if (!routeTaskInput(agentKitTask, trimmed).command) {
         setLocalError(null);
-        onSend(check.args);
-      } finally {
-        setChecking(false);
+        onSend(trimmed);
+      } else {
+        setChecking(true);
+        try {
+          const check = await validateAgentKitTaskInput(agentKitTask, trimmed, workspacePath);
+          if (!check.ok) {
+            // 校验不通过时保留输入框内容，让用户按提示修正后直接重发
+            setLocalError(check.message);
+            return;
+          }
+          setLocalError(null);
+          onSend(check.args);
+        } finally {
+          setChecking(false);
+        }
       }
     } else {
       setLocalError(null);

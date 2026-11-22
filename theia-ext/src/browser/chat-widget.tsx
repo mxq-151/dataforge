@@ -30,6 +30,14 @@ export class ChatWidget extends ReactWidget {
 
   protected project: ProjectInfo | undefined;
 
+  /**
+   * 上一次渲染使用的对话目录（= 项目根；项目未解析完成时为 undefined）。
+   *
+   * 用于区分「项目根就绪/变化」和「文件浏览器进了子目录」：
+   * 前者需要重渲染（否则会一直停在“正在准备项目目录”），后者与对话无关，必须忽略。
+   */
+  protected lastChatRoot: string | undefined;
+
   constructor() {
     super();
     this.id = ChatWidget.ID;
@@ -41,6 +49,11 @@ export class ChatWidget extends ReactWidget {
     this.addClass('df-widget--chat');
   }
 
+  /** 对话固定工作目录：项目根解析完成才可用（workspaceRoot 仅作就绪信号）。 */
+  protected chatWorkingDirectory(): string | undefined {
+    return this.service.workspaceRoot ? this.service.projectWorkspaceRoot : undefined;
+  }
+
   @postConstruct()
   protected init(): void {
     this.toDispose.push(
@@ -49,9 +62,19 @@ export class ChatWidget extends ReactWidget {
         this.update();
       })
     );
-    // 文件浏览器切换工作目录后，对话的 cwd 要同步跟随
-    this.toDispose.push(this.service.onDidChangeWorkspaceRoot(() => this.update()));
+    // 文件浏览器进入/收起子目录会触发 workspaceRoot 变化，但对话目录（项目根）没变，
+    // 这里只在「对话目录真正变化」时重渲染，浏览操作不会打断对话。
+    this.toDispose.push(
+      this.service.onDidChangeWorkspaceRoot(() => {
+        const root = this.chatWorkingDirectory();
+        if (root !== this.lastChatRoot) {
+          this.lastChatRoot = root;
+          this.update();
+        }
+      })
+    );
     this.project = this.service.selectedProject;
+    this.lastChatRoot = this.chatWorkingDirectory();
     this.update();
   }
 
@@ -97,8 +120,12 @@ export class ChatWidget extends ReactWidget {
         </div>
       );
     }
-    const workspaceRoot = this.service.workspaceRoot;
-    if (!workspaceRoot) {
+    // 对话固定使用项目工作区根目录：与文件浏览器当前浏览到哪个子目录无关。
+    // 这样点击/展开目录既不会重建 opencode client，也不会让正在进行的对话消失。
+    const workingDirectory = this.chatWorkingDirectory();
+    // 记录本次渲染使用的目录：workspaceRoot 事件据此判断是否需要重渲染
+    this.lastChatRoot = workingDirectory;
+    if (!workingDirectory) {
       return (
         <div className="df-chat df-chat--idle">
           <div className="df-placeholder">
@@ -114,7 +141,7 @@ export class ChatWidget extends ReactWidget {
           <AgentChatHost
             key={this.project.id}
             project={this.project}
-            workspaceRoot={workspaceRoot}
+            workingDirectory={workingDirectory}
             onLog={this.appendLog}
             onOpenFile={this.openFile}
           />

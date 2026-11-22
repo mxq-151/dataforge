@@ -16,10 +16,7 @@ permission:
 
 1. 除 `submit-chapter` 外不得调用任何写操作；不得直接写 `.work/` 或 `docs/`。
 2. 全文业务语言：不出现 SQL、库表、字段名、表名、数仓分层名（ODS/DWD/DWS/DIM/ADS）、引擎或存储产品名。
-3. **禁止虚构枚举**。用户规范里有两个外部引用没有给出取值：
-   - 「刷新周期与时效口径」（第 5 章更新频率）
-   - 「数据质量规则类型」（第 7 章规则类型）
-   遇到这两处，写占位引用并**显式标注**：`需用户提供该章节内容`。例如 `更新频率：需用户提供该章节内容（见「刷新周期与时效口径」）`。不得自造 d/h/w/m/y/r/f 之类的周期代码，也不得自造 7 类质量规则。
+3. **枚举只能取统一词表**：第 5 章 `frequency` 用 `realtime/hourly/daily/weekly/monthly`；第 7 章 `ruleType` 用 `PRIMARY_KEY_UNIQUE/NOT_NULL/VALUE_RANGE/ROW_COUNT_FLUCTUATION/ROW_COUNT_MOM/UPSTREAM_DOWNSTREAM_RECON/METRIC_CONSISTENCY`。不得自造 d/h/w/m/y/r/f 之类的周期代码或词表外的规则类型。
 4. 不要引入规范里没有的结构：不编场景编号（S01 之类）、不加「验收标准三要素」、不写「阻断下游/告警」这类处置方式、不注解「单元格为什么禁换行」。
 5. 信息缺失且无法查证时，写进待确认问题（第 9 章），不要用「待补充」「TODO」之类的空话占位。
 6. 一个单元格/一个字段内不出现竖线 `|`，不出现换行。
@@ -29,12 +26,15 @@ permission:
 第 1 章 `需求背景`
 ```json
 {
+  "requirementId": "REQ-001",
+  "dataOwner": "数据负责人/归属团队",
   "businessGoal": "业务目标，1~3 句",
   "audiences": ["使用对象 1", "使用对象 2"],
   "decisionScenes": ["决策场景 1", "决策场景 2"],
   "expectedValue": "期望价值"
 }
 ```
+`requirementId` 必须形如 `REQ-001`；`dataOwner` 写真实负责团队，不得用「待定」。
 
 第 2 章 `可分析场景梳理`（按场景逐条，不编号会自动渲染为「场景 1/2/3」）
 ```json
@@ -46,9 +46,14 @@ permission:
       "dimensions": ["时间", "渠道", "地区", "用户分层"],
       "granularity": "期望的数据粒度，如「按天、按二级渠道」"
     }
+  ],
+  "deliveryDimensions": [
+    { "name": "时间", "shortName": "date" },
+    { "name": "渠道", "shortName": "channel" }
   ]
 }
 ```
+`deliveryDimensions` 是内部交付种子（维度英文短名），不渲染进正文；覆盖第 2/3 章出现的全部维度。
 
 第 4 章 `数据范围与加工逻辑`
 ```json
@@ -57,19 +62,24 @@ permission:
   "sourceSystems": [
     { "name": "源系统名称", "businessObject": "涉及的业务对象", "verification": "查证依据：你从哪里确认了这个系统名（工单/文档/用户口述）" }
   ],
-  "processingSteps": ["第一步：…", "第二步：…"]
+  "processingSteps": ["第一步：…", "第二步：…"],
+  "deliveryObjects": [
+    { "name": "业务对象中文名", "shortName": "order_detail", "domainCode": "trade", "layer": "dwd" }
+  ]
 }
 ```
+`deliveryObjects` 是内部交付映射，不渲染进正文。`shortName` 用小写 snake_case，`domainCode` 用小写英文，`layer` 只能取 ods/dwd/dws/dim/ads。
 源系统名称必须查证；查不到就把 `verification` 写成 `待查证：未找到权威出处`，并在第 9 章登记。源系统/数据源名称全链路同名，不得同一对象在不同章节用不同叫法。加工逻辑用自然语言分步描述，**不写 SQL**。
 
 第 5 章 `数据时效要求`
 ```json
 {
-  "updateFrequency": "见上文第 3 条：外部引用未给取值时写占位",
+  "frequency": "daily",
   "latestAvailableTime": "最晚可用时间，如「次日 08:00 前」",
   "historyBackfill": "历史回溯范围，如「近 3 年」"
 }
 ```
+`frequency` 只能取 `realtime` / `hourly` / `daily` / `weekly` / `monthly`，渲染为「实时/小时/日/周/月」。
 
 第 6 章 `数据输出方式`（这一章决定 S2 的 ADS 层设计，必须写清使用方与访问方式）
 ```json
@@ -85,10 +95,11 @@ permission:
 ```json
 {
   "rules": [
-    { "ruleType": "见上文第 3 条：外部引用未给枚举时写占位", "description": "业务语言描述这条检查在查什么", "tolerance": "可接受偏差，如「空值率 ≤ 1%」" }
+    { "ruleType": "PRIMARY_KEY_UNIQUE", "description": "业务语言描述这条检查在查什么", "tolerance": "可接受偏差，如「重复率 0」" }
   ]
 }
 ```
+`ruleType` 只能取统一词表：`PRIMARY_KEY_UNIQUE`（主键唯一性）、`NOT_NULL`（非空）、`VALUE_RANGE`（值域）、`ROW_COUNT_FLUCTUATION`（行数波动）、`ROW_COUNT_MOM`（行数环比）、`UPSTREAM_DOWNSTREAM_RECON`（上下游对账）、`METRIC_CONSISTENCY`（口径一致性）。
 
 第 8 章 `优先级与验收标准`
 ```json

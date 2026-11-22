@@ -10,8 +10,14 @@ import type { ProjectInfo } from './dataforge/types/project';
 
 export interface AgentChatHostProps {
   project: ProjectInfo;
-  /** 文件浏览器当前工作目录（开发助手 cwd 跟随它变化） */
-  workspaceRoot: string;
+  /**
+   * 对话固定工作目录（项目工作区根目录）。
+   *
+   * 与文件浏览器的「当前浏览位置」无关：在左侧文件浏览器里点开/收起目录、进入子目录，
+   * 都不会改变对话的 cwd，也不会中断正在进行的会话。opencode 的会话是目录作用域的，
+   * 一旦切目录就会 abort 会话并清空消息，因此这里必须用稳定的项目根目录。
+   */
+  workingDirectory: string;
   onLog: (entry: LogEntry) => void;
   onOpenFile?: (path: string) => void;
 }
@@ -28,25 +34,10 @@ function nowTime(): string {
  * 先用应用内 LLM 配置确保 sidecar 就绪（失败时显示后端返回的真实原因，不回落模拟数据），
  * 再挂上 opencode 的 Provider 栈渲染原项目的 AIPanel（会话/流式/工具/权限均走真实后端）。
  */
-export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workspaceRoot, onLog, onOpenFile }) => {
+export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workingDirectory, onLog, onOpenFile }) => {
   const [phase, setPhase] = React.useState<Phase>({ kind: 'starting' });
   const [attempt, setAttempt] = React.useState(0);
   const { user } = useAuth();
-
-  // 目录切换时给出明确说明：旧会话已在旧目录结束，新消息在新目录建会话
-  const previousRoot = React.useRef(workspaceRoot);
-  React.useEffect(() => {
-    if (previousRoot.current === workspaceRoot) {
-      return;
-    }
-    const from = previousRoot.current;
-    previousRoot.current = workspaceRoot;
-    onLog({
-      time: nowTime(),
-      level: 'WARN',
-      text: `[agent] 工作目录已切换：${from} → ${workspaceRoot}；旧目录会话已结束，新消息将在新目录创建会话`
-    });
-  }, [workspaceRoot, onLog]);
 
   React.useEffect(() => {
     let alive = true;
@@ -62,7 +53,7 @@ export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workspace
         onLog({
           time: nowTime(),
           level: 'OK',
-          text: `[agent] opencode 就绪：${status.url} · model=${status.model ?? '(服务端默认)'} · cwd=${workspaceRoot}`
+          text: `[agent] opencode 就绪：${status.url} · model=${status.model ?? '(服务端默认)'} · cwd=${workingDirectory}`
         });
       })
       .catch(error => {
@@ -76,6 +67,9 @@ export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workspace
     return () => {
       alive = false;
     };
+    // workingDirectory 只在项目切换时变化（AgentChatHost 以 project.id 为 key 重建），
+    // 不随文件浏览器目录变化，因此不需要加入依赖重启服务。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt, project.id, onLog]);
 
   if (phase.kind === 'starting') {
@@ -118,7 +112,7 @@ export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workspace
         username={user?.username}
         moduleId="dev-assistant"
         projectId={project.code}
-        directory={workspaceRoot}
+        directory={workingDirectory}
       >
         <AgentPanelBridge config={phase.config} project={project} onLog={onLog} onOpenFile={onOpenFile} />
       </OpencodeClientProvider>

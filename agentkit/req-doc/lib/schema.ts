@@ -5,10 +5,18 @@
 import { z } from "zod"
 import {
   CALIBER_PARTS,
+  DELIVERY_LAYERS,
+  DOMAIN_CODE_RE,
   METRIC_FIELDS,
   METRIC_KEYS,
   OUTPUT_TYPES,
   PRIORITIES,
+  QUALITY_RULE_LABELS,
+  REFRESH_CODES,
+  REQUIREMENT_ID_RE,
+  SHORT_NAME_MAX,
+  SHORT_NAME_RE,
+  qualityRuleTypeOf,
   type ChapterId,
 } from "./constants"
 
@@ -32,6 +40,39 @@ const optionalCell = (label: string) =>
     .refine((v) => !v.includes("|"), { message: `${label} 禁止出现竖线 "|"` })
     .refine((v) => !/[\r\n]/.test(v), { message: `${label} 禁止换行` })
 
+// ── 交付映射种子（内部字段，不渲染进正文） ──────────────────────────────
+const seedText = (label: string) =>
+  z
+    .string()
+    .min(1, `${label}不能为空`)
+    .refine((v) => !v.includes("|"), { message: `${label}禁止出现竖线 "|"` })
+    .refine((v) => !/[\r\n]/.test(v), { message: `${label}禁止换行` })
+
+export const DeliverySeedSchema = z
+  .object({
+    shortName: z
+      .string()
+      .min(1)
+      .max(SHORT_NAME_MAX)
+      .regex(SHORT_NAME_RE, "短名必须是小写字母开头的 snake_case"),
+    domainCode: z.string().min(1).regex(DOMAIN_CODE_RE, "域码必须是小写英文字母/数字"),
+    layer: z.enum(DELIVERY_LAYERS),
+    /** 以下为 B5 口径要素：由需求侧一次写死，G2 只按值消费，不再临时推导。 */
+    formula: seedText("公式").refine((v) => !/\bdw\.[a-z]/.test(v), {
+      message: "公式只能使用业务短名，不得出现 FQN",
+    }),
+    unit: seedText("单位"),
+    precision: z.number().int().min(0).max(6),
+    nullHandling: z.enum(["zero", "exclude", "keep_null"]),
+    dedupRule: seedText("去重规则"),
+    timeField: seedText("时间字段"),
+    sla: seedText("SLA"),
+    owner: seedText("负责人"),
+  })
+  .strict()
+
+export type DeliverySeed = z.infer<typeof DeliverySeedSchema>
+
 // ── 指标 ────────────────────────────────────────────────────────────────
 export const CaliberSchema = z
   .object({
@@ -52,31 +93,34 @@ export const MetricSchema = z
     filter: optionalCell(METRIC_LABEL.filter),
     dimensions: cell(METRIC_LABEL.dimensions),
     scenario: cell(METRIC_LABEL.scenario),
+    /** 内部交付种子：不渲染进正文；缺失时 finalize-doc 按 R19 阻断。 */
+    delivery: DeliverySeedSchema.optional(),
   })
   .strict()
 
 export type MetricPayload = z.infer<typeof MetricSchema>
 
-/** R18：字段数量/集合/顺序的快速检查（在 zod 之前跑，报错更精确）。 */
+/** R18：业务字段数量/集合/顺序的快速检查（在 zod 之前跑，报错更精确）。 */
 export function checkMetricShape(raw: unknown): { ok: boolean; issues: string[] } {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return { ok: false, issues: ["指标必须是对象"] }
   }
   const keys = Object.keys(raw as Record<string, unknown>)
   const issues: string[] = []
-  if (keys.length !== METRIC_KEYS.length) {
-    issues.push(`字段数应为 ${METRIC_KEYS.length}，实际 ${keys.length}`)
+  const businessKeys = keys.filter((key) => key !== "delivery")
+  if (businessKeys.length !== METRIC_KEYS.length) {
+    issues.push(`业务字段数应为 ${METRIC_KEYS.length}，实际 ${businessKeys.length}`)
   }
   for (const key of METRIC_KEYS) {
     if (!keys.includes(key)) issues.push(`缺少字段 ${key}（${METRIC_LABEL[key]}）`)
   }
   for (const key of keys) {
-    if (!METRIC_KEYS.includes(key)) issues.push(`多余字段 ${key}`)
+    if (key !== "delivery" && !METRIC_KEYS.includes(key)) issues.push(`多余字段 ${key}`)
   }
-  const seen = keys.filter((k) => METRIC_KEYS.includes(k))
+  const seen = businessKeys.filter((k) => METRIC_KEYS.includes(k))
   const expected = METRIC_KEYS.filter((k) => keys.includes(k))
   if (seen.join(",") !== expected.join(",")) {
-    issues.push(`字段顺序应为 ${METRIC_KEYS.join(" -> ")}`)
+    issues.push(`业务字段顺序应为 ${METRIC_KEYS.join(" -> ")}`)
   }
   return { ok: issues.length === 0, issues }
 }
@@ -84,6 +128,10 @@ export function checkMetricShape(raw: unknown): { ok: boolean; issues: string[] 
 // ── 第 1 章 需求背景 ────────────────────────────────────────────────────
 export const Chapter1Schema = z
   .object({
+    requirementId: z
+      .string()
+      .regex(REQUIREMENT_ID_RE, "需求编号格式应为 REQ-<编号>，例如 REQ-001"),
+    dataOwner: cell("数据负责人"),
     businessGoal: cell("业务目标"),
     audiences: z.array(cell("使用对象")).min(1),
     decisionScenes: z.array(cell("决策场景")).min(1),
@@ -101,7 +149,25 @@ export const SceneSchema = z
   })
   .strict()
 
-export const Chapter2Schema = z.object({ scenes: z.array(SceneSchema).min(1) }).strict()
+export const DeliveryDimensionSchema = z
+  .object({
+    /** 维度中文名（与第 2/3 章的维度叫法一致） */
+    name: cell("维度"),
+    shortName: z
+      .string()
+      .min(1)
+      .max(SHORT_NAME_MAX)
+      .regex(SHORT_NAME_RE, "短名必须是小写字母开头的 snake_case"),
+  })
+  .strict()
+
+export const Chapter2Schema = z
+  .object({
+    scenes: z.array(SceneSchema).min(1),
+    /** 内部交付种子：维度英文短名，不渲染进正文。 */
+    deliveryDimensions: z.array(DeliveryDimensionSchema).min(1),
+  })
+  .strict()
 
 // ── 第 4 章 数据范围与加工逻辑 ──────────────────────────────────────────
 export const SourceSystemSchema = z
@@ -112,22 +178,44 @@ export const SourceSystemSchema = z
   })
   .strict()
 
+export const DeliveryObjectSchema = z
+  .object({
+    /** 业务对象中文名（与第 4 章源系统里的业务对象同名） */
+    name: cell("业务对象"),
+    shortName: z
+      .string()
+      .min(1)
+      .max(SHORT_NAME_MAX)
+      .regex(SHORT_NAME_RE, "短名必须是小写字母开头的 snake_case"),
+    domainCode: z.string().min(1).regex(DOMAIN_CODE_RE, "域码必须是小写英文字母/数字"),
+    layer: z.enum(DELIVERY_LAYERS),
+  })
+  .strict()
+
 export const Chapter4Schema = z
   .object({
     timeRange: cell("数据时间范围"),
     sourceSystems: z.array(SourceSystemSchema).min(1),
     processingSteps: z.array(cell("加工步骤")).min(1),
+    /** 内部交付种子：表短名/域码/分层，不渲染进正文。 */
+    deliveryObjects: z.array(DeliveryObjectSchema).min(1),
   })
   .strict()
 
 // ── 第 5 章 数据时效要求 ────────────────────────────────────────────────
 export const Chapter5Schema = z
   .object({
-    updateFrequency: cell("更新频率"),
+    /** 归一化刷新周期；旧 payload 可只给 updateFrequency 自由文本（由 finalize 推断） */
+    frequency: z.enum(REFRESH_CODES).optional(),
+    updateFrequency: cell("更新频率").optional(),
     latestAvailableTime: cell("最晚可用时间"),
     historyBackfill: cell("历史回溯范围"),
   })
   .strict()
+  .refine((value) => Boolean(value.frequency || value.updateFrequency?.trim()), {
+    message: `刷新周期必须从归一化枚举中选择：${REFRESH_CODES.join(" / ")}`,
+    path: ["frequency"],
+  })
 
 // ── 第 6 章 数据输出方式 ────────────────────────────────────────────────
 export const OutputSchema = z
@@ -143,8 +231,13 @@ export const Chapter6Schema = z.object({ outputs: z.array(OutputSchema).min(1) }
 // ── 第 7 章 质量检查要求 ────────────────────────────────────────────────
 export const QualityRuleSchema = z
   .object({
-    /** 规则类型取自外部引用「数据质量规则类型」；用户未提供枚举时写占位文本 */
-    ruleType: cell("规则类型"),
+    /** 规则类型取自 QUALITY_RULE_TYPES（编码或中文标签），渲染时统一为标签 */
+    ruleType: z
+      .string()
+      .min(1)
+      .refine((value) => qualityRuleTypeOf(value) !== null, {
+        message: `规则类型必须是：${QUALITY_RULE_LABELS.join(" / ")}`,
+      }),
     description: cell("规则说明"),
     tolerance: cell("可接受偏差"),
   })

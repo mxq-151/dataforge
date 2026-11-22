@@ -1,334 +1,441 @@
 /**
- * 确定性 DDL 生成：逻辑类型 → 方言类型，表结构 → 建表语句。
+ * DDL 方言解析与契约逐列比对（设计文档 3.1D / 3.4C / 5.1）。
  *
- * 边界（显式声明，不猜）：
- * - 支持方言：hive / spark / doris / starrocks / clickhouse / mysql / postgresql；
- * - kyuubi 按 hive 方言生成，但代码头 @引擎 仍写 kyuubi；
- * - 其他 @引擎（flink/presto/trino/...）不生成 DDL，直接报 W12；
- * - 不支持的逻辑类型、同一文件混用引擎、starrocks 版本过低等，一律失败而非降级。
+ * 解析只覆盖本套件生成的建表语法（Hive / Doris / StarRocks / ClickHouse / Flink），
+ * 不追求通用 SQL 解析器能力；解析失败按 Blocker 返回，不猜测。
  */
-import { DIALECTS, ENGINE_DIALECT, ddlEngineOf, type Dialect, type TableDesign, tableDb } from "./constants"
+import fs from "node:fs"
+import path from "node:path"
+import { CODES, DDL_DIR } from "./constants"
+import {
+  columnNames,
+  normalizeType,
+  tableByFqn,
+  tableShortName,
+  isHourly,
+  type Contract,
+} from "./contract"
+import type { ContractTable, Finding } from "./schema"
 
-export type DdlResult = { ok: boolean; sql?: string; issues: string[] }
+export type ParsedColumn = { name: string; type: string; comment?: string }
 
-type LogicalType = { base: string; args: number[] }
-
-export function parseLogicalType(input: string): LogicalType | null {
-  const text = input.trim().toLowerCase()
-  const m = /^([a-z]+)\s*(?:\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?$/.exec(text)
-  if (!m) return null
-  const base = m[1]
-  const args = [m[2], m[3]].filter((item): item is string => Boolean(item)).map(Number)
-  const allowed = ["string", "varchar", "char", "int", "bigint", "decimal", "double", "boolean", "date", "timestamp", "datetime"]
-  if (!allowed.includes(base)) return null
-  if ((base === "varchar" || base === "char") && args.length !== 1) return null
-  if (base === "decimal" && args.length !== 2) return null
-  if (!["varchar", "char", "decimal"].includes(base) && args.length > 0) return null
-  return { base, args }
+export type ParsedDdl = {
+  table: string | null
+  columns: ParsedColumn[]
+  partitionColumns: string[]
+  partitionBy: string[]
+  distributedColumns: string[]
+  buckets: number | null
+  orderBy: string[]
+  findings: Finding[]
 }
 
-/** 逻辑类型 → 方言物理类型；返回 null 表示该方言不支持，调用方必须报错。 */
-export function mapType(dialect: Dialect, logical: string): string | null {
-  const parsed = parseLogicalType(logical)
-  if (!parsed) return null
-  const { base, args } = parsed
-
-  if (dialect === "hive" || dialect === "spark") {
-    const map: Record<string, string> = {
-      string: "STRING",
-      varchar: `VARCHAR(${args[0]})`,
-      char: `CHAR(${args[0]})`,
-      int: "INT",
-      bigint: "BIGINT",
-      decimal: `DECIMAL(${args[0]},${args[1]})`,
-      double: "DOUBLE",
-      boolean: "BOOLEAN",
-      date: "DATE",
-      timestamp: "TIMESTAMP",
-      datetime: "TIMESTAMP",
-    }
-    return map[base] ?? null
-  }
-
-  if (dialect === "doris" || dialect === "starrocks") {
-    const map: Record<string, string> = {
-      string: "VARCHAR(255)",
-      varchar: `VARCHAR(${args[0]})`,
-      char: `CHAR(${args[0]})`,
-      int: "INT",
-      bigint: "BIGINT",
-      decimal: `DECIMAL(${args[0]},${args[1]})`,
-      double: "DOUBLE",
-      boolean: "BOOLEAN",
-      date: "DATE",
-      timestamp: "DATETIME",
-      datetime: "DATETIME",
-    }
-    return map[base] ?? null
-  }
-
-  if (dialect === "clickhouse") {
-    const map: Record<string, string> = {
-      string: "String",
-      varchar: "String",
-      char: `FixedString(${args[0]})`,
-      int: "Int32",
-      bigint: "Int64",
-      decimal: `Decimal(${args[0]},${args[1]})`,
-      double: "Float64",
-      boolean: "UInt8",
-      date: "Date",
-      timestamp: "DateTime",
-      datetime: "DateTime",
-    }
-    return map[base] ?? null
-  }
-
-  if (dialect === "mysql") {
-    const map: Record<string, string> = {
-      string: "VARCHAR(255)",
-      varchar: `VARCHAR(${args[0]})`,
-      char: `CHAR(${args[0]})`,
-      int: "INT",
-      bigint: "BIGINT",
-      decimal: `DECIMAL(${args[0]},${args[1]})`,
-      double: "DOUBLE",
-      boolean: "TINYINT(1)",
-      date: "DATE",
-      timestamp: "DATETIME",
-      datetime: "DATETIME",
-    }
-    return map[base] ?? null
-  }
-
-  if (dialect === "postgresql") {
-    const map: Record<string, string> = {
-      string: "VARCHAR(255)",
-      varchar: `VARCHAR(${args[0]})`,
-      char: `CHAR(${args[0]})`,
-      int: "INTEGER",
-      bigint: "BIGINT",
-      decimal: `NUMERIC(${args[0]},${args[1]})`,
-      double: "DOUBLE PRECISION",
-      boolean: "BOOLEAN",
-      date: "DATE",
-      timestamp: "TIMESTAMP",
-      datetime: "TIMESTAMP",
-    }
-    return map[base] ?? null
-  }
-
-  return null
+function stripSqlComments(text: string): string {
+  return text
+    .replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\n]/g, " "))
+    .replace(/--[^\n]*/g, "")
 }
 
-function quote(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`
+function unquote(name: string): string {
+  return name.replace(/[`"[\]]/g, "").trim()
 }
 
-/** 敏感字段（个人信息或非一般数据）在字段注释尾部追加 cla: 标记。 */
-function fieldComment(table: TableDesign, field: TableDesign["fields"][number]): string {
-  const sensitive = field.personalInfo !== "否" || field.level.tier !== "一般数据"
-  return sensitive ? `${field.cnName}；cla:${table.classification.industry}-${field.level.tier}` : field.cnName
-}
-
-function columnLines(table: TableDesign, dialect: Dialect): { lines: string[]; issues: string[] } {
-  const lines: string[] = []
-  const issues: string[] = []
-  for (const field of table.fields) {
-    const type = mapType(dialect, field.logicalType)
-    if (!type) {
-      issues.push(`${field.name} 的类型 ${field.logicalType} 在 ${dialect} 方言下无确定映射（W12）`)
+function splitTopLevel(text: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let current = ""
+  let quote: string | null = null
+  for (const char of text) {
+    if (quote) {
+      current += char
+      if (char === quote) quote = null
       continue
     }
-    let line = `  \`${field.name}\` ${type}`
-    if (!field.nullable) line += " NOT NULL"
-    if (field.defaultValue && field.defaultValue.trim()) line += ` DEFAULT ${quote(field.defaultValue)}`
-    if (dialect === "postgresql") line += ""
-    else line += ` COMMENT ${quote(fieldComment(table, field))}`
-    lines.push(line)
+    if (char === "'" || char === '"' || char === "`") {
+      quote = char
+      current += char
+      continue
+    }
+    if (char === "(") depth += 1
+    if (char === ")") depth -= 1
+    if (char === "," && depth === 0) {
+      parts.push(current)
+      current = ""
+      continue
+    }
+    current += char
   }
-  return { lines, issues }
+  if (current.trim() !== "") parts.push(current)
+  return parts.map((part) => part.trim()).filter(Boolean)
 }
 
-export function dialectOf(engine: string): Dialect | null {
-  return ENGINE_DIALECT[engine] ?? null
+function matchParen(text: string, start: number): number {
+  let depth = 0
+  let quote: string | null = null
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]
+    if (quote) {
+      if (char === quote) quote = null
+      continue
+    }
+    if (char === "'" || char === '"' || char === "`") {
+      quote = char
+      continue
+    }
+    if (char === "(") depth += 1
+    if (char === ")") {
+      depth -= 1
+      if (depth === 0) return index
+    }
+  }
+  return -1
 }
 
-export function renderTableDdl(table: TableDesign): DdlResult {
-  const issues: string[] = []
-  const dialect = dialectOf(table.engine)
-  if (!dialect) {
+const NON_COLUMN_PREFIX = /^(?:PRIMARY|UNIQUE|KEY|INDEX|CONSTRAINT|DISTRIBUTED|PARTITION|ORDER|CLUSTER|PROPERTIES|WITH|COMMENT|ENGINE)\b/i
+
+function parseColumn(line: string): ParsedColumn | null {
+  const trimmed = line.trim()
+  if (!trimmed || NON_COLUMN_PREFIX.test(trimmed)) return null
+  const nameMatch = /^(`?[A-Za-z_][A-Za-z0-9_]*`?)\s+([\s\S]+)$/.exec(trimmed)
+  if (!nameMatch) return null
+  let rest = nameMatch[2].trim()
+  let comment: string | undefined
+  const commentMatch = /\bCOMMENT\s+('([^']*)'|"([^"]*)"|`([^`]*)`)/i.exec(rest)
+  if (commentMatch) {
+    comment = commentMatch[2] ?? commentMatch[3] ?? commentMatch[4]
+    rest = rest.slice(0, commentMatch.index).trim()
+  }
+  rest = rest
+    .replace(/\bNOT\s+NULL\b/gi, "")
+    .replace(/\bNULL\b/gi, "")
+    .replace(/\bDEFAULT\s+[^,\s]+/gi, "")
+    .replace(/\bAUTO_INCREMENT\b/gi, "")
+    .trim()
+  if (!rest) return null
+  return { name: unquote(nameMatch[1]), type: normalizeType(rest), comment }
+}
+
+/** 提取 `PARTITIONED BY (...)` / `PARTITION BY RANGE(...)` / `PARTITION BY toYYYYMM(dt)`。 */
+function extractPartition(text: string): { columns: string[]; expressions: string[] } {
+  const partitioned = /PARTITIONED\s+BY\s*\(([\s\S]*?)\)/i.exec(text)
+  if (partitioned) {
+    const columns = splitTopLevel(partitioned[1]).map((item) => unquote(item.split(/\s+/)[0]))
+    return { columns, expressions: columns }
+  }
+  const range = /PARTITION\s+BY\s+RANGE\s*(?:\(([\s\S]*?)\)|([A-Za-z_][A-Za-z0-9_]*))/i.exec(text)
+  if (range) {
+    const body = range[1] ?? range[2] ?? ""
+    const expressions = splitTopLevel(body)
+    const columns = expressions.map((item) => unquote(item.replace(/^[^A-Za-z]*/, "").split(/\s+/)[0]))
+    return { columns, expressions }
+  }
+  const expr = /PARTITION\s+BY\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)/i.exec(text)
+  if (expr) {
+    return { columns: [unquote(expr[2])], expressions: [expr[2]] }
+  }
+  return { columns: [], expressions: [] }
+}
+
+export function parseDdl(text: string): ParsedDdl {
+  const findings: Finding[] = []
+  const clean = stripSqlComments(text)
+  const create = /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([`"\w.]+)\s*\(/i.exec(clean)
+  if (!create) {
     return {
-      ok: false,
-      issues: [`表 ${table.enName} 的引擎 ${table.engine} 不支持 DDL 生成（仅支持 ${DIALECTS.join("/")}），W12`],
+      table: null,
+      columns: [],
+      partitionColumns: [],
+      partitionBy: [],
+      distributedColumns: [],
+      buckets: null,
+      orderBy: [],
+      findings: [{ level: "blocker", code: CODES.DDL_PARSE, rule: "CREATE TABLE", msg: "未找到 CREATE TABLE ... (" }],
+    }
+  }
+  const table = create[1].replace(/[`"]/g, "")
+  const openIndex = clean.indexOf("(", create.index)
+  const closeIndex = matchParen(clean, openIndex)
+  if (closeIndex < 0) {
+    findings.push({ level: "blocker", code: CODES.DDL_PARSE, rule: "括号", msg: "CREATE TABLE 列定义括号未闭合" })
+  }
+  const body = closeIndex > 0 ? clean.slice(openIndex + 1, closeIndex) : ""
+  const columns = splitTopLevel(body)
+    .map(parseColumn)
+    .filter((item): item is ParsedColumn => Boolean(item))
+
+  if (columns.length === 0) {
+    findings.push({ level: "blocker", code: CODES.DDL_PARSE, rule: "列定义", msg: "CREATE TABLE 内没有解析出任何列" })
+  }
+
+  const tail = closeIndex > 0 ? clean.slice(closeIndex) : ""
+  const partition = extractPartition(tail)
+  const distributed = /DISTRIBUTED\s+BY\s+HASH\s*\(([\s\S]*?)\)/i.exec(tail)
+  const distributedColumns = distributed ? splitTopLevel(distributed[1]).map(unquote) : []
+  const buckets = /BUCKETS\s+(\d+)/i.exec(tail)
+  const orderBy = /ORDER\s+BY\s*\(([\s\S]*?)\)/i.exec(tail)
+  const orderColumns = orderBy ? splitTopLevel(orderBy[1]).map((item) => unquote(item.split(/\s+/)[0])) : []
+
+  return {
+    table,
+    columns,
+    partitionColumns: partition.columns,
+    partitionBy: partition.expressions,
+    distributedColumns,
+    buckets: buckets ? Number(buckets[1]) : null,
+    orderBy: orderColumns,
+    findings,
+  }
+}
+
+function typeCompatible(logical: string, physical: string, engine: string): boolean {
+  const left = normalizeType(logical)
+  const right = normalizeType(physical)
+  if (left === right) return true
+  if (["doris", "starrocks", "clickhouse"].includes(engine)) {
+    if (left === "string" && /^(?:string|varchar|text|longtext|nullable\(string\))$/.test(right)) return true
+    if (left === "bigint" && /^(?:bigint|int64|largeint)$/.test(right)) return true
+    if (left === "int" && /^(?:int|integer|int32|smallint|tinyint)$/.test(right)) return true
+    if (left === "double" && /^(?:double|float|float64)$/.test(right)) return true
+    if (left === "datetime" && /^(?:datetime|timestamp)$/.test(right)) return true
+    if (left.startsWith("decimal") && right.startsWith("decimal")) {
+      return left.replace(/\s/g, "") === right.replace(/\s/g, "")
+    }
+  }
+  if (engine === "hive") {
+    if (left === "string" && right === "varchar") return true
+    if (left === "int" && right === "integer") return true
+  }
+  if (engine === "flink") {
+    if (left === "string" && right === "string") return true
+    if (left === "datetime" && /^(?:timestamp|timestamp\(3\)|timestamp_ltz)$/.test(right)) return true
+  }
+  return false
+}
+
+/** DDL 与契约逐列/分区/引擎结构比对。 */
+export function checkDdl(
+  parsed: ParsedDdl,
+  table: ContractTable,
+  engine: string,
+  file: string,
+): Finding[] {
+  const findings: Finding[] = [...parsed.findings]
+  const expectedName = `${table.layer}.${tableShortName(table)}`
+  if (parsed.table !== expectedName && parsed.table !== table.fqn) {
+    findings.push({
+      level: "blocker",
+      code: CODES.DDL_TABLE,
+      rule: "DDL 表名",
+      msg: `${file} 的 CREATE TABLE ${parsed.table ?? "(空)"} 与契约 ${table.fqn} 不一致`,
+    })
+  }
+
+  const contractColumns = table.columns.map((column) => ({
+    name: column.fqn.split(".").pop() as string,
+    type: column.type,
+    comment: column.comment ?? column.cn_name,
+    partition: Boolean(column.partition),
+  }))
+  const partitionNames = contractColumns.filter((column) => column.partition).map((column) => column.name)
+
+  let expectedInBody = contractColumns
+  if (engine === "hive") {
+    expectedInBody = contractColumns.filter((column) => !column.partition)
+    const left = [...partitionNames].sort().join(",")
+    const right = [...parsed.partitionColumns].sort().join(",")
+    if (left !== right) {
+      findings.push({
+        level: "blocker",
+        code: CODES.DDL_PARTITION,
+        rule: "Hive 分区列",
+        msg: `${table.fqn} 契约分区列 ${left || "(空)"} 与 DDL PARTITIONED BY ${right || "(空)"} 不一致`,
+      })
+    }
+  } else if (engine === "doris" || engine === "starrocks") {
+    const partitionRefs = new Set(parsed.partitionBy.map((item) => unquote(item.replace(/^[^A-Za-z]*/, "").split(/\s+/)[0])))
+    for (const name of partitionNames) {
+      if (!parsed.partitionBy.some((item) => item.includes(name))) {
+        findings.push({
+          level: "blocker",
+          code: CODES.DDL_PARTITION,
+          rule: "RANGE 分区",
+          msg: `${table.fqn} 的 DDL 缺少 PARTITION BY RANGE(${name})`,
+        })
+      }
+      partitionRefs.delete(name)
+    }
+    if (parsed.distributedColumns.length === 0) {
+      findings.push({
+        level: "blocker",
+        code: CODES.DDL_PARTITION,
+        rule: "DISTRIBUTED BY",
+        msg: `${table.fqn} 的 DDL 缺少 DISTRIBUTED BY HASH(grain 主键)`,
+      })
+    } else {
+      for (const name of parsed.distributedColumns) {
+        if (!table.grain.includes(name)) {
+          findings.push({
+            level: "blocker",
+            code: CODES.DDL_PARTITION,
+            rule: "DISTRIBUTED 列",
+            msg: `${table.fqn} 的 DISTRIBUTED BY 列 ${name} 不在 grain ${table.grain.join(",")} 中`,
+          })
+        }
+      }
+      if (!parsed.buckets) {
+        findings.push({
+          level: "blocker",
+          code: CODES.DDL_PARTITION,
+          rule: "BUCKETS",
+          msg: `${table.fqn} 的 DDL 缺少 BUCKETS`,
+        })
+      }
+    }
+  } else if (engine === "clickhouse") {
+    if (parsed.orderBy.length === 0) {
+      findings.push({
+        level: "blocker",
+        code: CODES.DDL_PARTITION,
+        rule: "ORDER BY",
+        msg: `${table.fqn} 的 DDL 缺少 ORDER BY (grain 主键)`,
+      })
+    } else {
+      for (const name of table.grain) {
+        if (!parsed.orderBy.includes(name)) {
+          findings.push({
+            level: "blocker",
+            code: CODES.DDL_PARTITION,
+            rule: "ORDER BY 列",
+            msg: `${table.fqn} 的 ORDER BY 缺少 grain 列 ${name}`,
+          })
+        }
+      }
     }
   }
 
-  const partitionField = table.fields.find((field) => field.name === table.partition.field)
-  if (!partitionField) issues.push(`分区字段 ${table.partition.field} 不在字段清单中（W09）`)
-  const businessFields = table.fields.filter((field) => field.name !== table.partition.field)
-  const cols = columnLines({ ...table, fields: businessFields }, dialect)
-  issues.push(...cols.issues)
+  const bodyNames = new Set(parsed.columns.map((column) => column.name))
+  for (const column of expectedInBody) {
+    const actual = parsed.columns.find((item) => item.name === column.name)
+    if (!actual) {
+      findings.push({
+        level: "blocker",
+        code: CODES.DDL_COLUMN,
+        rule: "缺列",
+        msg: `${file} 缺少契约列 ${table.fqn}.${column.name}`,
+      })
+      continue
+    }
+    if (!typeCompatible(column.type, actual.type, engine)) {
+      findings.push({
+        level: "blocker",
+        code: CODES.DDL_TYPE,
+        rule: "类型一致",
+        msg: `${table.fqn}.${column.name} 类型契约=${column.type} DDL=${actual.type}`,
+      })
+    }
+    if (column.comment) {
+      if (!actual.comment) {
+        findings.push({
+          level: "blocker",
+          code: CODES.DDL_COMMENT,
+          rule: "注释一致",
+          msg: `${table.fqn}.${column.name} 缺少 COMMENT（契约：${column.comment}）`,
+        })
+      } else if (actual.comment.trim() !== column.comment.trim()) {
+        findings.push({
+          level: "blocker",
+          code: CODES.DDL_COMMENT,
+          rule: "注释一致",
+          msg: `${table.fqn}.${column.name} 注释 DDL=${actual.comment} 契约=${column.comment}`,
+        })
+      }
+    }
+  }
+  const expectedNames = new Set(expectedInBody.map((column) => column.name))
+  for (const column of parsed.columns) {
+    if (!expectedNames.has(column.name)) {
+      findings.push({
+        level: "blocker",
+        code: CODES.DDL_COLUMN,
+        rule: "多列",
+        msg: `${file} 出现契约未登记列 ${column.name}`,
+      })
+    }
+  }
+  void bodyNames
 
-  const primary = table.primaryKey
-  const tableComment = `${table.cnName}；粒度：${table.grain}；更新：${table.updateMode}；cla:${table.classification.industry}-${table.level.tier}；分类路径：${table.classification.categoryPath}`
-  const header = [
-    "/*",
-    ` * @数据源: ${table.datasource}`,
-    ` * @引擎: ${table.engine}`,
-    " */",
-  ].join("\n")
-
-  const db = tableDb(table)
-  const name = `${db}.${table.enName}`
-
-  if (dialect === "hive" || dialect === "spark") {
-    const partitionLine = partitionField
-      ? `PARTITIONED BY (\`${partitionField.name}\` ${mapType(dialect, partitionField.logicalType) ?? "STRING"} COMMENT ${quote(fieldComment(table, partitionField))})`
-      : ""
-    const bucketLine =
-      table.partition.buckets && primary.length
-        ? `CLUSTERED BY (${primary.map((key) => `\`${key}\``).join(", ")}) INTO ${table.partition.buckets} BUCKETS`
-        : ""
-    const rowFormat = table.storage.format === "text" ? "ROW FORMAT DELIMITED FIELDS TERMINATED BY ','" : ""
-    const storage = `STORED AS ${table.storage.format === "text" ? "TEXTFILE" : table.storage.format.toUpperCase()}`
-    const props = [
-      `'compression'='${table.storage.compression}'`,
-      `'lifecycle.days'='${table.lifecycleDays}'`,
-      `'dw.classification'='${table.classification.industry}'`,
-      `'dw.level'='${table.level.tier}'`,
-    ].join(",")
-    const sql = [
-      header,
-      `-- ${name} ${table.cnName}`,
-      `CREATE TABLE IF NOT EXISTS ${name} (`,
-      cols.lines.join(",\n"),
-      ")",
-      `COMMENT ${quote(tableComment)}`,
-      partitionLine,
-      bucketLine,
-      rowFormat,
-      storage,
-      `TBLPROPERTIES (${props})`,
-      ";",
-    ]
-      .filter((line) => line !== "")
-      .join("\n")
-    return { ok: issues.length === 0, sql, issues }
+  // 分区列本身必须在契约里声明为 partition
+  if (engine !== "hive") {
+    for (const name of parsed.partitionColumns) {
+      if (!partitionNames.includes(name)) {
+        findings.push({
+          level: "blocker",
+          code: CODES.DDL_PARTITION,
+          rule: "分区列登记",
+          msg: `${file} 的分区列 ${name} 未在契约 partition_spec 中`,
+        })
+      }
+    }
   }
 
-  if (dialect === "clickhouse") {
-    const orderBy = primary.length ? primary.map((key) => `\`${key}\``).join(", ") : "tuple()"
-    const partitionExpr = table.partition.format === "yyyyMMdd" ? `toYYYYMMDD(\`${table.partition.field}\`)` : `toYYYYMM(\`${table.partition.field}\`)`
-    const sql = [
-      header,
-      `-- ${name} ${table.cnName}`,
-      `CREATE TABLE IF NOT EXISTS ${name} (`,
-      [...cols.lines, ...(partitionField ? [`  \`${partitionField.name}\` ${mapType(dialect, partitionField.logicalType) ?? "String"} COMMENT ${quote(fieldComment(table, partitionField))}`] : [])].join(",\n"),
-      ")",
-      "ENGINE = MergeTree",
-      `PARTITION BY ${partitionExpr}`,
-      `ORDER BY (${orderBy})`,
-      `TTL \`${table.partition.field}\` + INTERVAL ${table.lifecycleDays} DAY`,
-      `COMMENT ${quote(tableComment)}`,
-      ";",
-    ].join("\n")
-    return { ok: issues.length === 0, sql, issues }
-  }
-
-  // 行式引擎：分区字段作为普通列参与建表
-  const allCols = columnLines(table, dialect)
-  issues.push(...allCols.issues)
-  const keyKind = table.updateMode === "incremental" || table.updateMode === "scd2" ? "UNIQUE" : "DUPLICATE"
-  const keyCols = primary.length ? primary : [table.fields[0]?.name].filter(Boolean)
-
-  if (dialect === "doris" || dialect === "starrocks") {
-    const keyClause = `${keyKind} KEY(${keyCols.map((key) => `\`${key}\``).join(", ")})`
-    const partitionClause =
-      dialect === "doris"
-        ? `PARTITION BY RANGE (\`${table.partition.field}\`)\n()`
-        : `PARTITION BY date_trunc('day', \`${table.partition.field}\`)`
-    const properties =
-      dialect === "doris"
-        ? [
-            '"replication_num" = "1"',
-            '"dynamic_partition.enable" = "true"',
-            '"dynamic_partition.time_unit" = "DAY"',
-            `"dynamic_partition.start" = "-${table.lifecycleDays}"`,
-            '"dynamic_partition.end" = "1"',
-            '"dynamic_partition.prefix" = "p"',
-            '"dynamic_partition.buckets" = "1"',
-          ]
-        : ['"replication_num" = "1"', `"dynamic_partition.enable" = "false"`]
-    const sql = [
-      header,
-      dialect === "starrocks" ? "-- 注：StarRocks 表达式分区需 3.x 及以上；低版本请改为显式分区值" : "",
-      `-- ${name} ${table.cnName}`,
-      `CREATE TABLE IF NOT EXISTS ${name} (`,
-      allCols.lines.join(",\n"),
-      ")",
-      keyClause,
-      partitionClause,
-      `DISTRIBUTED BY HASH(${keyCols.map((key) => `\`${key}\``).join(", ")}) BUCKETS ${table.partition.buckets ?? 1}`,
-      `PROPERTIES (\n  ${properties.join(",\n  ")}\n)`,
-      ";",
-    ]
-      .filter((line) => line !== "")
-      .join("\n")
-    return { ok: issues.length === 0, sql, issues }
-  }
-
-  const inlineKey = primary.length ? `,\n  PRIMARY KEY (${primary.map((key) => `\`${key}\``).join(", ")})` : ""
-  if (dialect === "mysql") {
-    const sql = [
-      header,
-      `-- ${name} ${table.cnName}（分区：${table.partition.field}，${table.partition.format}，${table.partition.strategy}）`,
-      `CREATE TABLE IF NOT EXISTS ${name} (`,
-      `${allCols.lines.join(",\n")}${inlineKey}`,
-      ")",
-      `ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT=${quote(tableComment)}`,
-      ";",
-    ].join("\n")
-    return { ok: issues.length === 0, sql, issues }
-  }
-
-  const comments = [
-    `COMMENT ON TABLE ${name} IS ${quote(tableComment)};`,
-    ...table.fields.map((field) => `COMMENT ON COLUMN ${name}.\`${field.name}\` IS ${quote(field.cnName)};`),
-  ]
-  const pgSql = [
-    header,
-    `-- ${name} ${table.cnName}（分区：${table.partition.field}，${table.partition.format}，${table.partition.strategy}）`,
-    `CREATE TABLE IF NOT EXISTS ${name} (`,
-    `${allCols.lines.join(",\n")}${inlineKey}`,
-    ");",
-    ...comments,
-  ].join("\n")
-  return { ok: issues.length === 0, sql: pgSql, issues }
+  return findings
 }
 
-export function renderDdlFile(layer: string, tables: TableDesign[]): DdlResult {
-  const issues: string[] = []
-  const engines = new Set(tables.map((table) => table.engine))
-  const ddlDirs = new Set(tables.map((table) => ddlEngineOf(table.engine)))
-  if (ddlDirs.size > 1) {
-    issues.push(`ddls/${layer} 混用 DDL 引擎目录 ${[...ddlDirs].join(",")}：一个 DDL 文件只能落一个引擎目录`)
+export type DdlPathInfo = { engine: string; dir: string; database: string; table: string }
+
+export function parseDdlPath(relative: string): DdlPathInfo | null {
+  const match = new RegExp(`^${DDL_DIR}\\/([a-z]+)\\/([a-z]+)\\/([a-z][a-z0-9]*)\\.([a-z][a-z0-9_]*)\\.sql$`).exec(relative)
+  if (!match) return null
+  return { engine: match[1], dir: match[2], database: match[3], table: match[4] }
+}
+
+export function lintDdlFile(root: string, file: string, contract: Contract): Finding[] {
+  const absolute = path.isAbsolute(file) ? file : path.join(root, file)
+  const relative = path.isAbsolute(file) ? path.relative(root, file).split(path.sep).join("/") : file.replace(/\\/g, "/")
+  const info = parseDdlPath(relative)
+  if (!info) {
+    return [{ level: "blocker", code: CODES.DDL_FILENAME, rule: "DDL 路径", msg: `DDL 路径不合规：${relative}` }]
   }
-  const datasources = new Set(tables.map((table) => table.datasource))
-  const blocks: string[] = []
-  for (const table of tables) {
-    const result = renderTableDdl(table)
-    issues.push(...result.issues)
-    if (result.sql) blocks.push(result.sql)
+  const fqn = `dw.${info.database}.${info.table}`
+  const table = tableByFqn(contract, fqn)
+  if (!table) {
+    return [{ level: "blocker", code: CODES.DDL_TABLE, rule: "契约登记", msg: `DDL 表 ${fqn} 未在契约中登记` }]
   }
-  if (blocks.length === 0) return { ok: false, issues: [...issues, `${layer} 层没有可生成的表`] }
-  const body = blocks.join("\n\n")
-  // 每个表块已带代码头；文件级代码头由首个表提供，其余表头作为分段注释保留
-  const fileHeader = [
-    "/*",
-    ` * @数据源: ${[...datasources].join(",")}`,
-    ` * @引擎: ${[...engines][0] ?? ""}`,
-    " */",
-  ].join("\n")
-  return { ok: issues.length === 0, sql: `${fileHeader}\n\n${body}\n`, issues }
+  if (!fs.existsSync(absolute)) {
+    return [{ level: "blocker", code: CODES.DDL_PARSE, rule: "文件", msg: `DDL 不存在：${relative}` }]
+  }
+  const parsed = parseDdl(fs.readFileSync(absolute, "utf8"))
+  const findings = checkDdl(parsed, table, info.engine, relative)
+  if (table.partition_spec.columns.length > 0) {
+    const hourly = isHourly(table.period)
+    if (hourly && !table.partition_spec.columns.includes("hour")) {
+      findings.push({
+        level: "blocker",
+        code: CODES.DDL_PARTITION,
+        rule: "小时表分区",
+        msg: `${table.fqn} 是小时表但 partition_spec 缺少 hour`,
+      })
+    }
+  }
+  return findings
+}
+
+/** 递归列出 ddl/ 下所有 sql 文件（相对路径）。 */
+export function listDdlFiles(root: string): string[] {
+  const base = path.join(root, DDL_DIR)
+  if (!fs.existsSync(base)) return []
+  const output: string[] = []
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith(".sql")) output.push(path.relative(root, full).split(path.sep).join("/"))
+    }
+  }
+  walk(base)
+  return output.sort()
+}
+
+export function columnNamesOf(table: ContractTable): string[] {
+  return columnNames(table)
 }

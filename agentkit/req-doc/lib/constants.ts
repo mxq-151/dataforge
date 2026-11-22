@@ -69,6 +69,84 @@ export const METRIC_FIELDS = [
 export const METRIC_COLUMNS: string[] = METRIC_FIELDS.map((f) => f.label)
 export const METRIC_KEYS: string[] = METRIC_FIELDS.map((f) => f.key)
 
+// ── 交付映射（内部产物，不渲染进需求文档正文） ──────────────────────────
+export const DELIVERY_SUFFIX = "_交付映射.json"
+export const DELIVERY_LAYERS = ["ods", "dwd", "dws", "dim", "ads"] as const
+export type DeliveryLayer = (typeof DELIVERY_LAYERS)[number]
+export const SHORT_NAME_RE = /^[a-z][a-z0-9_]*$/
+export const DOMAIN_CODE_RE = /^[a-z][a-z0-9]*$/
+export const REQUIREMENT_ID_RE = /^REQ-[A-Za-z0-9][A-Za-z0-9_-]*$/
+export const SHORT_NAME_MAX = 32
+
+// ── 第 5 章：归一化刷新周期（与 dw-dev 的 period 后缀明确映射） ─────────
+export type RefreshFrequency = {
+  code: "realtime" | "hourly" | "daily" | "weekly" | "monthly"
+  label: string
+  /** dw-dev 同步表后缀（ods/dwd/dim） */
+  sync: string
+  /** dw-dev 窗口表后缀（dws/ads） */
+  window: string
+}
+
+export const REFRESH_FREQUENCIES: RefreshFrequency[] = [
+  { code: "realtime", label: "实时", sync: "hi", window: "1h" },
+  { code: "hourly", label: "小时", sync: "hf", window: "1h" },
+  { code: "daily", label: "日", sync: "df", window: "1d" },
+  { code: "weekly", label: "周", sync: "df", window: "1w" },
+  { code: "monthly", label: "月", sync: "df", window: "1m" },
+]
+
+export const REFRESH_CODES = ["realtime", "hourly", "daily", "weekly", "monthly"] as const
+
+export function refreshFrequencyOf(code: string | undefined | null): RefreshFrequency | null {
+  if (!code) return null
+  return REFRESH_FREQUENCIES.find((item) => item.code === code) ?? null
+}
+
+/** 旧文档/旧 payload 只有自由文本时，按关键词推断归一化枚举；推断不出返回 null。 */
+export function inferRefreshFrequency(text: string | undefined | null): RefreshFrequency | null {
+  if (!text) return null
+  if (/实时|准实时/.test(text)) return refreshFrequencyOf("realtime")
+  if (/小时|hour/i.test(text)) return refreshFrequencyOf("hourly")
+  if (/周|week/i.test(text)) return refreshFrequencyOf("weekly")
+  if (/月|month/i.test(text)) return refreshFrequencyOf("monthly")
+  if (/日|天|daily|T\+1|次日/i.test(text)) return refreshFrequencyOf("daily")
+  return null
+}
+
+/** 统一取第 5 章的刷新周期：优先枚举，其次按旧自由文本推断。 */
+export function refreshFrequencyFromPayload(payload: any): RefreshFrequency | null {
+  return refreshFrequencyOf(payload?.frequency) ?? inferRefreshFrequency(payload?.updateFrequency)
+}
+
+// ── 第 7 章：质量规则词表（与平台 7 类唯一事实源对齐，并映射到 dw-dev） ──
+export type QualityRuleType = {
+  code: string
+  label: string
+  /** dw-dev quality_rules.rule_type；无一对一枚举时为 null（需在契约中人工确认） */
+  dwRuleType: string | null
+  /** true 表示 7 类到 5 类有损，契约必须写 business_rule_type 保留原语义 */
+  lossy: boolean
+}
+
+export const QUALITY_RULE_TYPES: QualityRuleType[] = [
+  { code: "PRIMARY_KEY_UNIQUE", label: "主键唯一性", dwRuleType: "pk_unique", lossy: false },
+  { code: "NOT_NULL", label: "非空", dwRuleType: "null_rate", lossy: false },
+  { code: "VALUE_RANGE", label: "值域", dwRuleType: "value_range", lossy: false },
+  { code: "ROW_COUNT_FLUCTUATION", label: "行数波动", dwRuleType: "row_count_fluctuation", lossy: false },
+  { code: "ROW_COUNT_MOM", label: "行数环比", dwRuleType: "row_count_fluctuation", lossy: true },
+  { code: "UPSTREAM_DOWNSTREAM_RECON", label: "上下游对账", dwRuleType: "reconcile", lossy: false },
+  { code: "METRIC_CONSISTENCY", label: "口径一致性", dwRuleType: "reconcile", lossy: true },
+]
+
+export const QUALITY_RULE_LABELS = QUALITY_RULE_TYPES.map((item) => item.label)
+
+export function qualityRuleTypeOf(value: string | undefined | null): QualityRuleType | null {
+  if (!value) return null
+  const text = value.trim()
+  return QUALITY_RULE_TYPES.find((item) => item.code === text || item.label === text) ?? null
+}
+
 /** 每批提交的指标上限（跨批由 .work/sec3.json 累积去重）。 */
 export const METRIC_BATCH_LIMIT = 5
 
@@ -99,15 +177,15 @@ export const EXTERNAL_REFERENCES: ExternalReference[] = [
     key: "refreshCycle",
     label: "刷新周期与时效口径",
     chapter: 5,
-    resolved: false,
-    hint: "用户规范未给出可选取值；不得自造 d/h/w/m/y/r/f 之类周期枚举。缺失处写占位引用并标注「需用户提供该章节内容」。",
+    resolved: true,
+    hint: "已在 REFRESH_FREQUENCIES 归一化为 realtime/hourly/daily/weekly/monthly，并映射到 dw-dev 的 period 后缀。",
   },
   {
     key: "qualityRuleType",
     label: "数据质量规则类型",
     chapter: 7,
-    resolved: false,
-    hint: "用户规范未给出规则类型枚举；不得自造 7 类质量规则。缺失处写占位引用并标注「需用户提供该章节内容」。",
+    resolved: true,
+    hint: "已在 QUALITY_RULE_TYPES 与平台 7 类词表对齐，并给出到 dw-dev quality_rules.rule_type 的显式映射。",
   },
   {
     key: "caliberFive",
@@ -234,7 +312,7 @@ export const RULES: RuleDef[] = [
     severity: "error",
     code: "E10_EXTERNAL_REF_FABRICATED",
     detail:
-      "引用「刷新周期与时效口径」「数据质量规则类型」而用户未提供取值时，必须同时出现「需用户提供该章节内容」；且不得把刷新周期写成 d/h/w/m/y/r/f 单字母枚举。",
+      "刷新周期必须归一化为 realtime/hourly/daily/weekly/monthly，质量规则必须取自平台统一 7 类词表；禁止 d/h/w/m/y/r/f 单字母周期或词表外规则类型。",
   },
   {
     id: "R11",
@@ -299,7 +377,16 @@ export const RULES: RuleDef[] = [
     severity: "error",
     code: "E18_METRIC_SHAPE",
     detail:
-      "每条指标必须恰好 7 个字段、缺一或多一均拒收、顺序与 METRIC_KEYS 一致；必填字段为空或含竖线/换行同样拒收。",
+      "每条指标必须恰好 7 个业务字段（METRIC_KEYS）、缺一或多一均拒收、顺序一致；可选内部字段 delivery（shortName/domainCode/layer）不渲染进正文。",
+  },
+  {
+    id: "R19",
+    title: "交付映射完整性",
+    owner: "finalize-doc",
+    severity: "error",
+    code: "E19_DELIVERY_INCOMPLETE",
+    detail:
+      "最终写盘前必须能生成完整交付映射：第 5 章刷新周期可归一化、每条指标带 delivery 短名/域码/分层、第 2 章维度短名与第 4 章交付对象非空且短名唯一。",
   },
 ]
 
@@ -320,6 +407,10 @@ export function secPath(root: string, id: ChapterId): string {
 
 export function docPath(root: string, businessName: string): string {
   return path.join(root, DOCS_DIR, `${businessName}${DOC_SUFFIX}`)
+}
+
+export function deliveryPath(root: string, businessName: string): string {
+  return path.join(root, DOCS_DIR, `${businessName}${DELIVERY_SUFFIX}`)
 }
 
 export function reviewReportPath(root: string, businessName: string): string {

@@ -17,8 +17,9 @@ permission:
 3. 每个单元格一行文本，**不出现竖线 `|`，不出现换行**。
 4. 全部业务语言：不写 SQL、不写库表字段名。
 5. 不引入规范外的东西：不要给场景编号（S01 之类），应用场景直接写业务场景名。
+6. 编排器若给了**已有指标候选**（来自 `lookup-catalog`：名称/业务定义/负责人/刷新周期），必须复用其名称与业务定义，并按候选填 `delivery.owner`；候选与用户要求冲突时保留用户口径，在交付字段里注明差异来源，**不要另造同义指标**。
 
-# 指标对象（恰好 7 个字段，顺序固定）
+# 指标对象（7 个业务字段 + 内部 delivery，业务字段顺序固定）
 
 ```json
 {
@@ -34,9 +35,29 @@ permission:
   },
   "filter": "过滤条件，可为空字符串",
   "dimensions": "下钻维度",
-  "scenario": "应用场景"
+  "scenario": "应用场景",
+  "delivery": {
+    "shortName": "pay_amt",
+    "domainCode": "trade",
+    "layer": "dws",
+    "formula": "支付成功订单金额 / 支付成功订单数",
+    "unit": "元",
+    "precision": 2,
+    "nullHandling": "exclude",
+    "dedupRule": "按订单号去重",
+    "timeField": "支付时间",
+    "sla": "T+1 08:00 前",
+    "owner": "交易数据组"
+  }
 }
 ```
+
+`delivery` 是内部交付映射，**不渲染进正文**，但每条指标必填：
+- `shortName` 小写 snake_case（列名短名，<=32）；`domainCode` 小写英文；`layer` 取 ods/dwd/dws/dim/ads；
+- `formula` 用业务短名写清计算式，不得出现 FQN/SQL；`unit` 计量单位；`precision` 0~6 的整数；
+- `nullHandling` 只能取 `zero`（空值按 0）/`exclude`（剔除）/`keep_null`（保留空值）；
+- `dedupRule` 去重规则；`timeField` 业务时间字段；`sla` 产出时限；`owner` 指标负责人。
+这些值由需求侧一次写死，G2 只按值消费，不得重新推导。
 
 字段要求：
 

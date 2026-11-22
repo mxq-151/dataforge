@@ -9,6 +9,7 @@ import {
   PLACEHOLDER_NEED_INPUT,
   loadSections,
   nowIso,
+  refreshFrequencyFromPayload,
   ruleOf,
   workPath,
   writeJsonAtomic,
@@ -127,7 +128,8 @@ export default tool({
     }
 
     // ── B3：时效与加工频率矛盾 ──────────────────────────────────────────
-    const frequency = String(sections[5]?.updateFrequency ?? "")
+    const frequency =
+      refreshFrequencyFromPayload(sections[5])?.label ?? String(sections[5]?.updateFrequency ?? "")
     const steps = Array.isArray(sections[4]?.processingSteps) ? sections[4].processingSteps.join(" ") : ""
     if (/实时|准实时/.test(frequency) && /每日|按天|日批|T\+1|次日/.test(steps)) {
       add("E14B_FREQUENCY_CONFLICT", "warning", "B", 5, "更新频率声明为实时/准实时，但加工逻辑包含日批/次日口径")

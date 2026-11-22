@@ -23,6 +23,13 @@ node_modules/
 /electron-app/src-gen/
 .browser_modules/
 
+# ===== AgentKit 构建分片 =====
+# `npm run build:agentkits` 用 esbuild 打包时生成的 chunks，可随时重建
+/resources/docagent/fs/tool/chunks/
+/resources/dwagent/fs/tool/chunks/
+/resources/diagagent/fs/tool/chunks/
+/resources/analysisagent/fs/tool/chunks/
+
 # ===== 下载的 VS Code 插件 =====
 # 通过 `theia download:plugins` 重新下载（URL 见各 app package.json 的 theiaPlugins 字段）
 screenshots/

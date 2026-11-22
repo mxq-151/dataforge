@@ -3,24 +3,63 @@
  *
  * 背景：AgentKit 工作流走 session.command，服务端把 $ARGUMENTS 替换进 command
  * 模板后，**整段模板**会成为 user message 的 text。于是界面上每条消息都是几十行
- * 状态机说明，真正属于用户输入的只有模板里 `现象描述：` 后面那一段。诊断浮层还会
- * 自动构造一份结构化上下文，外壳更长。
+ * 状态机说明，真正属于用户输入的只有模板里承载 $ARGUMENTS 的那一段。
  *
  * 这里只做纯文本解析，不依赖 React、不发请求：
- * 1. 用双签名（`# 任务` 开头 + 含 diag-orchestrator 状态机说明）确认是模板，避免
- *    把用户手写的同形文本误折叠；
- * 2. 从 `现象描述：` 截到下一个一级标题，剥掉包裹的反引号，得到 $ARGUMENTS 原文；
- * 3. 若该原文是 taskDiagnosis 生成的结构化上下文，解析出任务名 / 实例 ID /
- *    applicationId / 日志行数，供展示层渲染成一行摘要。
+ * 1. 用「`# 任务` 开头 + 命令模板指纹」双签名确认是模板，避免把用户手写的同形
+ *    文本误折叠；
+ * 2. 按命令模板里承载 $ARGUMENTS 的标签（业务名称/用户输入/问题描述/现象描述）
+ *    截出原文，剥掉包裹的反引号；
+ * 3. 诊断命令的结构化上下文额外解析出任务名 / 实例 ID / applicationId / 日志行数，
+ *    供展示层渲染成一行摘要。
  *
- * 兼容两代模板：老模板 47 行、`$ARGUMENTS` 被单反引号包裹；新模板只保留
- * `# 任务` / `现象描述：` / `# 执行` 三段，$ARGUMENTS 独立成段。
+ * 新增 AgentKit command 时，只需在 COMMAND_TEMPLATES 里补一条指纹 + 标签。
  */
 
-/** 只在诊断命令模板里出现的句子，作为模板指纹。 */
-const DIAG_COMMAND_SIGNATURE = '按 `diag-orchestrator` 的完整状态机执行';
+/** AgentKit 目前会经 session.command 发送的命令 */
+export type AgentKitCommandName = 'write-req' | 'dw-build' | 'dw-verify' | 'ana-analyze' | 'diag-task';
 
-/** 模板里承载用户输入的段落标题。 */
+/**
+ * 命令模板指纹与参数位置。
+ *
+ * signature 必须只在对应模板里出现，用来区分「模板展开」与「用户手写」；
+ * label 是模板中包住 $ARGUMENTS 的标签，参数被反引号包裹时取到下一个反引号。
+ * diag-task 的 $ARGUMENTS 是独立段落，走 extractArgument 单独处理。
+ */
+interface CommandTemplate {
+  command: AgentKitCommandName;
+  signature: string;
+  label?: string;
+}
+
+const COMMAND_TEMPLATES: CommandTemplate[] = [
+  {
+    command: 'write-req',
+    signature: '按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步',
+    label: '业务名称：'
+  },
+  {
+    command: 'dw-build',
+    signature: '严格按 `dw-orchestrator` 状态机，不跳 Gate',
+    label: '用户输入：'
+  },
+  {
+    command: 'dw-verify',
+    signature: '只做校验，不生成任何产物',
+    label: '用户输入：'
+  },
+  {
+    command: 'ana-analyze',
+    signature: '按 `ana-orchestrator` 的状态机执行，不要跳步',
+    label: '问题描述：'
+  },
+  {
+    command: 'diag-task',
+    signature: '按 `diag-orchestrator` 的完整状态机执行'
+  }
+];
+
+/** 模板里承载用户输入的段落标题（诊断命令专用）。 */
 const ARGUMENT_HEADING = '现象描述：';
 
 export interface DiagnosisPromptSummary {
@@ -33,8 +72,8 @@ export interface DiagnosisPromptSummary {
 }
 
 export interface InjectedCommandMatch {
-  /** 目前只识别 diag-task；后续其它 command 需要单独加指纹 */
-  command: 'diag-task';
+  /** 命中的命令名 */
+  command: AgentKitCommandName;
   /** 服务端展开后的完整文本，展开「查看完整提示词」时原样给出 */
   raw: string;
   /** $ARGUMENTS 的原文（即用户真正输入 / 按钮构造的那段） */
@@ -69,6 +108,27 @@ function extractArgument(raw: string): string | null {
   if (nextSection >= 0) rest = rest.slice(0, nextSection);
 
   const value = stripWrapping(rest);
+  return value || null;
+}
+
+/**
+ * 截取「标签：`$ARGUMENTS`」里的参数。
+ *
+ * 只接受反引号包裹的形态（write-req / dw-build / dw-verify / ana-analyze 都是这种）；
+ * 找不到标签或没有闭合反引号时返回 null，宁可不折叠也不猜。
+ */
+function extractLabeledArgument(raw: string, label: string): string | null {
+  const start = raw.indexOf(label);
+  if (start < 0) return null;
+
+  let rest = raw.slice(start + label.length).trimStart();
+  if (!rest.startsWith('`')) return null;
+  rest = rest.slice(1);
+
+  const end = rest.indexOf('`');
+  if (end < 0) return null;
+
+  const value = rest.slice(0, end).trim();
   return value || null;
 }
 
@@ -109,16 +169,23 @@ export function parseInjectedCommandText(text: string | null | undefined): Injec
 
   const raw = text.trim();
   if (!raw.startsWith('# 任务')) return null;
-  if (!raw.includes(DIAG_COMMAND_SIGNATURE)) return null;
 
-  const argument = extractArgument(raw);
+  const template = COMMAND_TEMPLATES.find(item => raw.includes(item.signature));
+  if (!template) return null;
+
+  const argument =
+    template.command === 'diag-task'
+      ? extractArgument(raw)
+      : template.label
+        ? extractLabeledArgument(raw, template.label)
+        : null;
   if (!argument) return null;
 
   return {
-    command: 'diag-task',
+    command: template.command,
     raw,
     argument,
-    diagnosis: parseDiagnosisArgument(argument)
+    diagnosis: template.command === 'diag-task' ? parseDiagnosisArgument(argument) : undefined
   };
 }
 

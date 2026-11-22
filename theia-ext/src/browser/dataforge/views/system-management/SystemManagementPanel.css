@@ -1620,3 +1620,255 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
+
+/* ==================================================================
+   集群配置（系统管理 > 集群配置）
+   与系统配置共用 sys-mgmt__input/select/btn/table/modal，
+   这里只补充状态条、角色行编辑器与诊断弹窗。
+   ================================================================== */
+
+.sys-cluster {
+  gap: 12px;
+}
+
+.sys-cluster__hero {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.sys-cluster__subtitle {
+  margin: 6px 0 0;
+  max-width: 780px;
+  color: #8c8c8c;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.sys-cluster__hero-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sys-cluster__check {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.sys-cluster__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 112px;
+  padding: 8px 14px;
+  background-color: #252526;
+  border: 1px solid #3c3c3c;
+  border-radius: 6px;
+}
+
+.sys-cluster__stat-label {
+  font-size: 11px;
+  color: #8c8c8c;
+}
+
+.sys-cluster__stat-value {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.sys-cluster__stat-value em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 400;
+  color: #8c8c8c;
+}
+
+.sys-cluster__stat-value.is-warn {
+  color: #f0b849;
+}
+
+.sys-cluster__stat--hint {
+  justify-content: center;
+  color: #f0b849;
+  font-size: 12px;
+}
+
+.sys-cluster__issues {
+  flex-shrink: 0;
+  padding: 8px 12px;
+  border: 1px solid #6b4b1f;
+  border-radius: 6px;
+  background-color: #2d2519;
+  color: #e5c07b;
+  font-size: 12px;
+}
+
+.sys-cluster__issues-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-weight: 600;
+}
+
+.sys-cluster__issues ul {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.6;
+}
+
+.sys-cluster__issues--inline {
+  padding: 0;
+  border: none;
+  background: none;
+  margin-bottom: 8px;
+}
+
+.sys-cluster__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.sys-cluster__search {
+  width: 240px;
+}
+
+.sys-cluster__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #cccccc;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sys-cluster__count {
+  margin-left: auto;
+  color: #8c8c8c;
+  font-size: 12px;
+}
+
+.sys-cluster__name {
+  color: #ffffff;
+  font-weight: 500;
+}
+
+.sys-cluster__name-sub {
+  margin-top: 2px;
+  color: #8c8c8c;
+  font-size: 11px;
+  font-family: Menlo, Monaco, 'Courier New', monospace;
+}
+
+.sys-cluster__muted {
+  color: #8c8c8c;
+}
+
+.sys-cluster__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  color: #8c8c8c;
+}
+
+.sys-cluster__form-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid #6b2b2b;
+  border-radius: 4px;
+  background-color: #3a1f1f;
+  color: #f48771;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sys-cluster__components {
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid #3c3c3c;
+}
+
+.sys-cluster__components-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.sys-cluster__components-title {
+  display: block;
+  margin-bottom: 4px;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.sys-cluster__comp {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #3c3c3c;
+  border-radius: 6px;
+  background-color: #232323;
+}
+
+.sys-cluster__comp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: #8c8c8c;
+  font-size: 12px;
+}
+
+.sys-cluster__comp-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sys-cluster__comp-span-3 {
+  grid-column: span 3;
+}
+
+.sys-cluster__comp-span-4 {
+  grid-column: span 4;
+}
+
+.sys-cluster__comp-empty {
+  padding: 16px;
+  border: 1px dashed #4c4c4c;
+  border-radius: 6px;
+  text-align: center;
+  color: #8c8c8c;
+  font-size: 12px;
+}
+
+.sys-cluster__diag-modal {
+  width: min(920px, 94vw);
+}
+
+.sys-cluster__diag-table {
+  margin-top: 8px;
+}
+
+.sys-cluster__gap-list {
+  margin: 0;
+  padding-left: 16px;
+  line-height: 1.6;
+}

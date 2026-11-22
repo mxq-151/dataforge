@@ -21,7 +21,8 @@ const WORKSPACE = "/Users/mxq/Documents/Trae-CN/temp_20261119_02"
 const runE2E = process.env.DIAG_E2E === "1" ? it : it.skip
 
 runE2E("全自动复跑：校验任务 → 实例检索 → 血缘 → 生产任务", async () => {
-  process.env.DATAFORGE_API_HOST = "http://127.0.0.1:8083"
+  // 容器环境是 8082，直接运行是 8083：优先用 DATAFORGE_API_HOST 注入，不再写死端口
+  process.env.DATAFORGE_API_HOST = process.env.DATAFORGE_API_HOST || "http://127.0.0.1:8083"
   process.env.DATAFORGE_AUTH_TOKEN = readFileSync("/tmp/df_token", "utf8").trim()
 
   const runId = `20261119T103000-spark-replay`

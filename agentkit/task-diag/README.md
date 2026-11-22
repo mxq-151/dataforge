@@ -146,3 +146,23 @@ DIAG_E2E=1 npx vitest run agentkit/task-diag/lib/replay.tmp.test.ts
 ```
 
 真实链路验证需要 dataforge-server 已启动，并注入 `DATAFORGE_API_HOST` / `DATAFORGE_AUTH_TOKEN`。
+
+## 对接验证（2026-11-21，容器后端）
+
+无需演练数据的只读冒烟（默认跳过；覆盖 catalog / targets / DS 实例 / 血缘 / 三个工具级调用）：
+
+```bash
+DIAG_SMOKE=1 npx vitest run agentkit/task-diag/lib/live-smoke.tmp.test.ts
+```
+
+- `DATAFORGE_API_HOST` 缺省 `http://127.0.0.1:8082`（All-in-One 容器端口；直接运行后端是 8083，显式注入即可）；
+  `DATAFORGE_AUTH_TOKEN` 缺省读 `/tmp/df_token`。
+- 期望全部通过：目录可读、未命中任务名返回 typed 结果（不 500）、DS 通道可达、
+  `diag-capabilities` 落 scope 票据、`diag-list-instances` 走 scope 检索、
+  `diag-resolve-target` 未命中给明确缺口。
+- 血缘断言分两阶段（验证「集群注册表动态装配」对诊断链路的作用）：
+  - 未注册 marquez 集群：`lineage/query` 返回 typed 缺口（requirements 指到
+    `telemetry.lineage.marquez.base-url`），`backend.selected=null`；
+  - 注册后（`POST /api/cluster`：`clusterType=marquez`、角色 `api`、`connectInfo=http://127.0.0.1:5000`）
+    加 `DIAG_EXPECT_LINEAGE_OK=1` 重跑：`backend.attempts[0].backendId=marquez`，数据集不存在时
+    返回 typed `NOT_FOUND`——代理链路已通，只差 Marquez 里有该链路的 OpenLineage 事件。

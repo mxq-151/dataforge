@@ -2,7 +2,7 @@
   "kit": "data-analysis",
   "kitVersion": "0.1.0",
   "stateDir": ".analysisagent",
-  "builtAt": "2026-11-20T12:05:24.022Z",
+  "builtAt": "2026-11-22T08:43:30.536Z",
   "files": [
     {
       "path": "agent/ana-attribution.md",
@@ -21,8 +21,8 @@
     },
     {
       "path": "agent/ana-orchestrator.md",
-      "sha256": "d8929542fcdce8307ba1690d89812147ff6caed7914a4255ebcc4a8e25e537d1",
-      "size": 5078
+      "sha256": "97ecf2409e93c137bf04da6c0f41202c7d87e92161c557b1537f73e624bd8787",
+      "size": 6518
     },
     {
       "path": "agent/ana-profile.md",
@@ -41,8 +41,8 @@
     },
     {
       "path": "command/ana-analyze.md",
-      "sha256": "59aaec7eb948a21f55856e3c2fb28d46384ff653efe2e3c69afd878ca6550169",
-      "size": 2220
+      "sha256": "77bc7dee5333a90526c5e881bed6f242fab72436900e106f467cbb13f1140463",
+      "size": 2437
     },
     {
       "path": "command/ana-reconcile.md",
@@ -51,8 +51,8 @@
     },
     {
       "path": "plugin/guard.js",
-      "sha256": "059fd1064f7fe2d1b50984e3f40a8d923de07a16c0c38d3bfd731003a82f4097",
-      "size": 3008
+      "sha256": "6069301a801605e5971fbfd7411d8553c7eb11412be56613c0217553956dedab",
+      "size": 5142
     },
     {
       "path": "tool/ana-budget.js",

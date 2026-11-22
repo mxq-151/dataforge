@@ -3,8 +3,10 @@
  * 只回传摘要（标题树、已有指标名、缺失章节），不回传正文，避免把旧文档塞进上下文。
  */
 import fs from "node:fs"
+import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
+import { checkBusinessName } from "../lib/business-name"
 import {
   CHAPTERS,
   DOCS_DIR,
@@ -45,11 +47,33 @@ export default tool({
     "S0 上下文抽取：读取目标需求文档（若存在），输出标题树、已有指标名、已存在章节到 .work/context.json。返回摘要而非正文。",
   args: {
     businessName: z.string().min(1).describe("业务名称，用于拼 docs/{业务名称}_开发需求.md"),
+    confirmed: z
+      .boolean()
+      .optional()
+      .describe("仅在用户明确坚持「就用这个名字」时传 true，跳过业务名称校验；不要自行传 true"),
   },
   async execute(args, context) {
     const root = context.directory
-    const target = docPath(root, args.businessName)
+    const verdict = checkBusinessName(args.businessName, { confirmed: args.confirmed })
+    const businessName = verdict.ok ? verdict.name : args.businessName.trim()
+    const target = docPath(root, businessName)
     const exists = fs.existsSync(target)
+
+    // 已有文档放行：历史文档名可能很怪（含问号、长句），续写/审查不该被拦；
+    // 但含路径分隔符的名字永远不放行——那是越界写。
+    const resumable = exists && path.basename(businessName) === businessName && !businessName.includes("..")
+    if (!verdict.ok && !resumable) {
+      // 不写 .work/context.json：后续工具都以它为事实源，一旦落盘就会带着错误业务名继续跑。
+      return JSON.stringify({
+        ok: false,
+        code: verdict.code,
+        businessName: args.businessName,
+        reason: verdict.reason,
+        hint: verdict.hint,
+        wroteContext: false,
+      })
+    }
+
     const markdown = exists ? fs.readFileSync(target, "utf8") : ""
 
     const titles = markdown
@@ -64,8 +88,8 @@ export default tool({
     const names = existingMetricNames(markdown)
 
     const payload = {
-      businessName: args.businessName,
-      targetFile: `${DOCS_DIR}/${args.businessName}_开发需求.md`,
+      businessName,
+      targetFile: `${DOCS_DIR}/${businessName}_开发需求.md`,
       exists,
       extractedAt: nowIso(),
       titleTree: titles,
