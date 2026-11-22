@@ -19,6 +19,7 @@ import {
 } from "../lib/delivery"
 import { assertMetricActive } from "../lib/registry"
 import { getRun } from "../lib/state"
+import { snapshotBeforeWrite } from "../lib/revisions"
 import { parseYaml, stringifyYaml } from "../lib/yaml"
 import { fail, findingSummary, ok, requireArg, resolveRoot, verdictOf } from "../lib/toolkit"
 import type { Finding } from "../lib/schema"
@@ -26,7 +27,7 @@ import type { Finding } from "../lib/schema"
 export default tool({
   description:
     "提交 G1 需求规格（req_spec.yaml）或 G2 指标口径（metrics.yaml）：结构、必填、TODO/待定、G1/G2 禁止 FQN、" +
-    "指标编码格式与注册状态。content 为 YAML 文本，write=true 落盘到 runs/{runId}/。",
+    "指标编码格式与注册状态。content 为 YAML 文本，write=true 落盘到 `<runRoot>/dw-dev/`。",
   args: {
     action: z.enum(["req_spec", "metrics"]),
     runId: z.string(),
@@ -158,12 +159,14 @@ export default tool({
 
       const passed = findings.every((finding) => finding.level !== "blocker")
       let path: string | null = null
+      let revision: { kind: string; version: string; file: string } | null = null
       if (passed && args.write !== false) {
         path = args.action === "req_spec" ? reqSpecPath(root, runId) : metricsPath(root, runId)
+        revision = snapshotBeforeWrite(root, runId, args.action, path)
         fs.mkdirSync(path.slice(0, path.lastIndexOf("/")), { recursive: true })
         writeTextAtomic(path, contentToWrite)
       }
-      return ok({ action: args.action, stage, passed, verdict: verdictOf(findings), path, findings: findingSummary(findings, 30) })
+      return ok({ action: args.action, stage, passed, verdict: verdictOf(findings), path, revision, findings: findingSummary(findings, 30) })
     } catch (error) {
       return fail(error)
     }

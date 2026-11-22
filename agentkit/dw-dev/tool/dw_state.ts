@@ -1,10 +1,13 @@
 /**
  * dw_state：状态机唯一读写入口（设计文档 4.5.9）。
- * orchestrator 只调用本工具，不直接写 .dwagent/state.json。
+ * orchestrator 只调用本工具，不直接写 procs 下的 dw-dev/state.json。
  */
+import fs from "node:fs"
+import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
-import { GATES, newDwRunId } from "../lib/constants"
+import { GATES, REPORTS_DIR, newDwRunId, runDir } from "../lib/constants"
+import { recordChildResult } from "../lib/child-results"
 import { expectedArtifacts, loadContract } from "../lib/contract"
 import { renderRunViews } from "../lib/render"
 import {
@@ -50,12 +53,13 @@ const ACTIONS = [
   "budget",
   "record_usage",
   "render",
+  "child_result",
 ] as const
 
 export default tool({
   description:
-    "数仓开发 run 状态机：init/start/finish/bump/register/validate/reject/expected/reopen/review/resume/log/usage/budget/record_usage/render/status。" +
-    "所有跨 agent、跨 Gate、跨 session 的状态只能经本工具落盘。",
+    "数仓开发 run 状态机：init/start/finish/bump/register/validate/reject/expected/reopen/review/resume/log/usage/budget/record_usage/render/child_result/status。" +
+    "所有跨 agent、跨 Gate、跨 session 的状态只能经本工具落盘；child_result 按 agent 覆盖写最新回传。",
   args: {
     action: z.enum(ACTIONS),
     runId: z.string().optional(),
@@ -90,6 +94,19 @@ export default tool({
     operator: z.string().optional(),
     tables: z.number().int().nonnegative().optional(),
     out: z.string().optional(),
+    childResult: z
+      .object({
+        status: z.enum(["ok", "partial", "failed", "blocked"]),
+        summary: z.string(),
+        evidenceRefs: z.array(z.string()).optional(),
+        artifacts: z.array(z.string()).optional(),
+        gaps: z.array(z.string()).optional(),
+        budgetSpent: z.record(z.string(), z.number()).optional(),
+        needs: z.array(z.string()).optional(),
+        sessionId: z.string().optional(),
+      })
+      .optional()
+      .describe("子代理回传的 ChildResult；按 agent 覆盖写入 child-results/<agent>.json"),
   },
   async execute(args, context) {
     const root = resolveRoot(context)
@@ -117,16 +134,27 @@ export default tool({
           return ok({ action: "start", run: statusSummary(root, run.runId) })
         }
         case "finish": {
+          const stage = requireArg(args.stage, "stage")
           const result = finishStage(root, {
             runId,
-            stageId: requireArg(args.stage, "stage"),
+            stageId: stage,
             verdict: requireArg(args.verdict, "verdict"),
             reasons: args.reasons ?? (args.reason ? [args.reason] : []),
             decidedBy: args.agent ?? "tool",
             idempotencyKey: args.idempotencyKey,
             autoShip: args.autoShip,
           })
+          if (args.childResult) {
+            recordChildResult(root, runId, args.agent ?? "unknown", {
+              stage,
+              ...args.childResult,
+              evidenceRefs: args.childResult.evidenceRefs ?? [],
+              artifacts: args.childResult.artifacts ?? [],
+              gaps: args.childResult.gaps ?? [],
+            })
+          }
           const views = renderRunViews(root, runId)
+          const report = stage === "G7" ? path.join(runDir(root, runId), REPORTS_DIR, "docs_report.json") : null
           return ok({
             action: "finish",
             duplicate: result.duplicate,
@@ -135,6 +163,7 @@ export default tool({
             currentStage: result.currentStage,
             status: result.run.status,
             views,
+            docsReport: report && fs.existsSync(report) ? report : null,
           })
         }
         case "bump": {
@@ -228,6 +257,17 @@ export default tool({
         case "render": {
           const views = renderRunViews(root, runId)
           return ok({ action: "render", views, out: args.out })
+        }
+        case "child_result": {
+          if (!args.childResult) throw new Error("child_result 需要 childResult")
+          const record = recordChildResult(root, runId, requireArg(args.agent, "agent"), {
+            stage: args.stage ?? null,
+            ...args.childResult,
+            evidenceRefs: args.childResult.evidenceRefs ?? [],
+            artifacts: args.childResult.artifacts ?? [],
+            gaps: args.childResult.gaps ?? [],
+          })
+          return ok({ action: "child_result", record })
         }
         case "status":
         default: {

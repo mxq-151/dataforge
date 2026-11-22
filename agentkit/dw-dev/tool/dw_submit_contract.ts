@@ -18,6 +18,7 @@ import {
 import { readDelivery, validateDeliveryInContract } from "../lib/delivery"
 import { ContractSchema } from "../lib/schema"
 import { getRun, isContractFrozen, registerArtifact } from "../lib/state"
+import { snapshotBeforeWrite } from "../lib/revisions"
 import { stringifyYaml } from "../lib/yaml"
 import { fail, findingSummary, ok, requireArg, resolveRoot, verdictOf } from "../lib/toolkit"
 
@@ -84,8 +85,11 @@ export default tool({
       let path: string | null = null
       let artifact = null
       const backfilled: string[] = []
+      const revisions: Array<{ kind: string; version: string; file: string }> = []
       if (passed && args.write !== false) {
         path = contractPath(root, runId)
+        const contractRevision = snapshotBeforeWrite(root, runId, "contract", path)
+        if (contractRevision) revisions.push(contractRevision)
         writeTextAtomic(path, `${JSON.stringify(contract, null, 2)}\n`)
         artifact = registerArtifact(root, {
           runId,
@@ -95,7 +99,10 @@ export default tool({
         })
         if (args.backfill) {
           if (preBackfill) {
-            writeTextAtomic(metricsPath(root, runId), stringifyYaml(preBackfill.metrics))
+            const metricsFile = metricsPath(root, runId)
+            const metricsRevision = snapshotBeforeWrite(root, runId, "metrics", metricsFile)
+            if (metricsRevision) revisions.push(metricsRevision)
+            writeTextAtomic(metricsFile, stringifyYaml(preBackfill.metrics))
             backfilled.push(metricsPath(root, runId).replace(`${root}/`, ""))
           }
           const reqFile = reqSpecPath(root, runId)
@@ -103,6 +110,8 @@ export default tool({
             const reqRead = readReqSpec(reqFile)
             if (reqRead.reqSpec) {
               const result = backfillReqSpec(reqRead.reqSpec, contract)
+              const reqRevision = snapshotBeforeWrite(root, runId, "req_spec", reqFile)
+              if (reqRevision) revisions.push(reqRevision)
               writeTextAtomic(reqFile, stringifyYaml(result.spec))
               backfilled.push(reqFile.replace(`${root}/`, ""))
               findings.push(...result.findings)
@@ -117,6 +126,7 @@ export default tool({
         path,
         artifact,
         backfilled,
+        revisions,
         summary: contractSummary(contract),
         findings: findingSummary(findings, 50),
       })
