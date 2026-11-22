@@ -31,6 +31,7 @@ tools:
 1. 用户原话不是目标。`ana_resolve_target` 解析不到（A01）或多结果（A02）时按 B 处理，说清缺什么或列候选，不要凭猜选定一张表。
 2. 工具返回参数非法时，先判断是不是「用户根本没在提任务」；是就直接回答用户，不要把参数错误包装成分析失败播报。
 3. 流程中用户插问无关问题：先回答该问题，再问是否继续本次分析；已取到的证据不重取。
+4. 工具返回统一按 `ok / code / message / requirements` 读取；`truncated=true` 表示返回体已收窄，不能按全量解读。
 
 # 数据分析编排器
 
@@ -63,6 +64,7 @@ tools:
 `ana_capabilities({ analysisType, target, timeRange?, indicators?, maxQueries?, maxRows? })`
 
 - 记下 `runId`、`scopePath`、`capabilitiesPath`、`usableChannels`、`blockedChannels`。
+- `ana_capabilities` 支持外部传入 `runId`：上游已给运行标识时原样传入；不得假设 `runId` 等于业务名称。
 - **不得**尝试 `blockedChannels` 里的通道；也不得因「也许能查到」而跳过能力表。
 
 ### S2 派发
@@ -76,7 +78,28 @@ tools:
 | `attribution` | `ana-attribution` | 配置/版本/运行态归因 |
 | `reconcile` | `ana-indicator` | 指标口径查询与定义层对账 |
 
-派发时把 `runId`、`scopePath`、`capabilitiesPath`、`target`、`timeRange`、`indicators` 一并交给子代理，并明确要求它用 `ana_record_evidence({ kind:"findings" })` 写结论。
+派发块按 `ContextPacket` 传，子代理只认这些路径：
+
+```
+runId / objective / scopePath / capabilitiesPath / evidencePaths / target / timeRange
+constraints / budget / returnContract
+```
+
+缺字段时回退旧行为（只给 runId 与 target），不认识的字段忽略；不要要求子代理反查 `.diag` 或 task-diag 实现。
+明确要求它用 `ana_record_evidence({ kind:"findings" })` 写结论，并按 `ChildResult` 回传摘要。
+
+T5 → T6 handoff 是**单向线索，不是证据**：只经 `ana_handoff_read({ runId, sourceRunId, fromEngine })` 读取，
+返回的 `verdict/engine/gaps` 不得写入 `claims[]`；子代理必须用自己的遥测/受控查询重新取证。
+handoff 有 `schemaVersion`、方向白名单（task-diag 引擎 → data-analysis）与 64KB 上限；超限或方向不符按 A15 处理。
+
+### S2.5 解析子代理回传（ChildResult）
+
+- 优先解析回传末尾的 `ChildResult` JSON；缺失时按旧 ≤15 行摘要处理，不报错、不因格式重派。
+- `status=ok|partial` 可用；`partial` 的 `gaps` 必须进入报告；`failed|blocked` 视为无有效结论，
+  按 S3 兜底或退回重做，不得当作证据。
+- `evidenceRefs` / `artifacts` 只用于定位全文；编排器不读正文，也不把它们直接当证据。
+- `needs` 非空时先补齐上下文，再决定是否重派；同一 agent 最多重派一次。
+- `budgetSpent` 只记账，不改变 A05 的硬失败语义。
 
 ### S3 兜底（确定性分支，不新增 agent）
 

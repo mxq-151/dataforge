@@ -82,17 +82,19 @@ function failed(action: string, result: CatalogResult<unknown>, extra: Record<st
     auth: ["当前账号没有元数据读取权限", "请与数据平台管理员申请后重试"],
     unavailable: ["确认 dataforge-server 可访问", "确认 DATAFORGE_API_HOST 已注入"],
     bad_request: ["检查查询参数（业务词、库名、表名）"],
+    conflict: ["对象状态冲突：刷新后重试，或确认表是否正在变更"],
     not_found: ["确认库表/指标是否存在"],
   }
   return JSON.stringify({
     ok: false,
     action,
     status: result.status,
+    message: result.error,
     error: result.error,
     ...extra,
     requirements: requirements[result.status] ?? [],
     hint:
-      result.status === "auth" || result.status === "unavailable" || result.status === "bad_request"
+      result.status === "auth" || result.status === "unavailable" || result.status === "bad_request" || result.status === "conflict"
         ? "目录服务不可用：不要因此中断写作，按用户口述继续，并在第 9 章把「未能核实的源系统/已有指标」登记为待确认。"
         : "未查到：不要编造，登记第 9 章待确认，或换一个业务词再查一次（最多两次）。",
   })
@@ -123,6 +125,7 @@ export default tool({
             ok: false,
             action: args.action,
             status: "bad_request",
+            message: "至少给一个 keyword / topic / projectCode",
             error: "至少给一个 keyword / topic / projectCode",
             hint: "用指标名的一部分当 keyword 再查一次；没有关键词就别查，直接问用户。",
           })
@@ -152,6 +155,7 @@ export default tool({
             ok: false,
             action: args.action,
             status: "bad_request",
+            message: "缺少 indicatorId",
             error: "缺少 indicatorId",
             hint: "先用 search_indicators 拿到 id，再取详情。",
           })
@@ -177,6 +181,7 @@ export default tool({
             ok: false,
             action: args.action,
             status: "bad_request",
+            message: "缺少 keywords",
             error: "缺少 keywords",
             hint: "用业务词（订单/退款/履约）检索，不要用猜的物理表名。",
           })
@@ -206,6 +211,7 @@ export default tool({
             ok: false,
             action: args.action,
             status: "bad_request",
+            message: "缺少 databaseName / tableName",
             error: "缺少 databaseName / tableName",
             hint: "库表名来自 search_tables 的结果，不要自己拼。",
           })
@@ -226,7 +232,12 @@ export default tool({
       }
 
       default:
-        return JSON.stringify({ ok: false, status: "bad_request", error: `未知 action：${String(args.action)}` })
+        return JSON.stringify({
+          ok: false,
+          status: "bad_request",
+          message: `未知 action：${String(args.action)}`,
+          error: `未知 action：${String(args.action)}`,
+        })
     }
   },
 })

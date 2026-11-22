@@ -102,7 +102,9 @@ permission:
 
 # 工作方式
 
-1. 先列出候选指标清单（名称 + 分层 + 主题域），去重后再逐批提交。
+- `.work` 现在是 run 级布局：`.work/sec3.json` 是逻辑名，实际在 `.work/runs/<runId>/chapters/sec3.json`；读取以 ContextPacket `evidencePaths` 与工具返回为准。
+
+1. 先列出候选指标清单（名称 + 分层 + 主题域），去重后再逐批提交。派发块按 `ContextPacket` 读取：`evidencePaths` 里的 `data-inventory.json/goal-selection.json/context.json` 与 `extras` 的候选指标是唯一入口；缺失字段回退 `.work` 旧路径。
 2. 每批 **最多 5 条**，`submit-metrics-batch({ metrics: [...], note: "第 N 批：…" })`。
 3. 整批原子：批内任一条不合格，**整批都不写入**，返回 `rejected[]`。按 `index` 定位、按 `code` 修正后，把这批**全部重提**（已通过的也要一起带上，因为未落盘）。
 4. 常见返回码：
@@ -116,3 +118,5 @@ permission:
 # 返回格式
 
 只返回：`第 3 章已提交 N 条（累计 M 条）`，或 `第 3 章提交失败：<错误码 + 涉及指标名>`。不要回传 payload 全文。
+
+末尾附 `ChildResult` JSON：`status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs`；`artifacts` 用 `submit-metrics-batch` 返回的路径，`gaps` 写当前未解决的指标口径/重复项。

@@ -3,12 +3,15 @@
  * 第 3 章必须走 submit-metrics-batch。
  */
 import { tool } from "@opencode-ai/plugin"
+import path from "node:path"
 import { z } from "zod"
+import { recordChildResult } from "../lib/child-results"
 import {
   CHAPTER_IDS,
   nowIso,
   ruleOf,
   secPath,
+  snapshotSection,
   updateJson,
   type ChapterId,
   type SectionState,
@@ -58,21 +61,32 @@ export default tool({
 
     const file = secPath(root, chapter as ChapterId)
     let revision = 0
+    let next: SectionState | null = null
     updateJson<SectionState>(file, (previous) => {
       revision = (previous?.revision ?? 0) + 1
-      return {
+      next = {
         chapter: chapter as ChapterId,
         payload: parsed.data,
         submittedAt: nowIso(),
         revision,
         writerSessionId: context.sessionID,
       }
+      return next
+    })
+    if (next) snapshotSection(root, next)
+    recordChildResult(root, context.agent || "chapter-writer", {
+      status: "ok",
+      summary: `第 ${chapter} 章已提交 revision=${revision}`,
+      evidenceRefs: [],
+      artifacts: [path.relative(root, file)],
+      gaps: [],
+      sessionId: context.sessionID,
     })
 
     return JSON.stringify({
       ok: true,
       chapter,
-      file: `.work/sec${chapter}.json`,
+      file: path.relative(root, file),
       revision,
       sessionId: context.sessionID,
       message: `第 ${chapter} 章已写入中间态。`,

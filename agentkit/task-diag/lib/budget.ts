@@ -7,6 +7,7 @@
  * - 超限不是告警而是**硬失败**（D05_BUDGET_EXHAUSTED），迫使流程收敛为"证据不足"；
  * - 读改写走 shared/lib/io 的写锁事务，避免并发覆盖。
  */
+import { budgetSpend, budgetSummary as sharedSummary, type BudgetState as SharedBudgetState } from "../../shared/lib/budget"
 import { readJson, updateJson, nowIso } from "../../shared/lib/io"
 import { BUDGET, CODES, budgetPath } from "./constants"
 import { diagError } from "./http"
@@ -19,6 +20,36 @@ export type BudgetState = {
   used: { calls: number; bytes: number }
   updatedAt: string
   trail: { at: string; label: string; calls: number; bytes: number }[]
+}
+
+function toShared(state: BudgetState): SharedBudgetState {
+  return {
+    limits: { calls: state.limit.calls, bytes: state.limit.bytes },
+    usage: { calls: state.used.calls, bytes: state.used.bytes },
+    updatedAt: state.updatedAt,
+    trail: state.trail.map((entry) => ({ at: entry.at, label: entry.label, cost: { calls: entry.calls, bytes: entry.bytes } })),
+  }
+}
+
+function fromShared(base: BudgetState, shared: SharedBudgetState): BudgetState {
+  return {
+    ...base,
+    limit: {
+      calls: shared.limits.calls ?? base.limit.calls,
+      bytes: shared.limits.bytes ?? base.limit.bytes,
+    },
+    used: {
+      calls: shared.usage.calls ?? 0,
+      bytes: shared.usage.bytes ?? 0,
+    },
+    updatedAt: shared.updatedAt,
+    trail: shared.trail.map((entry) => ({
+      at: entry.at,
+      label: entry.label,
+      calls: entry.cost.calls ?? 0,
+      bytes: entry.cost.bytes ?? 0,
+    })),
+  }
 }
 
 function stateOf(runId: string): BudgetState {
@@ -72,19 +103,19 @@ export function spend(
 
   const result = updateJson<BudgetState>(budgetPath(root, runId), (current) => {
     const base = current ?? stateOf(runId)
-    const nextCalls = base.used.calls + calls
-    const nextBytes = base.used.bytes + bytes
-    if (nextCalls > base.limit.calls || nextBytes > base.limit.bytes) {
-      exhausted = { calls: nextCalls, bytes: nextBytes, limit: base.limit }
+    const spent = budgetSpend(toShared(base), { calls, bytes }, label)
+    if (!spent.ok) {
+      exhausted = {
+        calls: base.used.calls + calls,
+        bytes: base.used.bytes + bytes,
+        limit: {
+          calls: spent.state.limits.calls ?? base.limit.calls,
+          bytes: spent.state.limits.bytes ?? base.limit.bytes,
+        },
+      }
       return undefined
     }
-    const trail = [...base.trail, { at: nowIso(), label, calls, bytes }].slice(-40)
-    return {
-      ...base,
-      used: { calls: nextCalls, bytes: nextBytes },
-      updatedAt: nowIso(),
-      trail,
-    }
+    return fromShared(base, spent.state)
   })
 
   if (exhausted) {
@@ -114,15 +145,16 @@ export function budgetSummary(state: BudgetState): {
   bytesLeft: number
   exhausted: boolean
 } {
-  const callsLeft = Math.max(0, state.limit.calls - state.used.calls)
-  const bytesLeft = Math.max(0, state.limit.bytes - state.used.bytes)
+  const summary = sharedSummary(toShared(state))
+  const calls = summary.dimensions.find((item) => item.dimension === "calls")
+  const bytes = summary.dimensions.find((item) => item.dimension === "bytes")
   return {
-    callsUsed: state.used.calls,
-    callsLimit: state.limit.calls,
-    bytesUsed: state.used.bytes,
-    bytesLimit: state.limit.bytes,
-    callsLeft,
-    bytesLeft,
-    exhausted: callsLeft === 0 || bytesLeft === 0,
+    callsUsed: calls?.used ?? 0,
+    callsLimit: calls?.limit ?? 0,
+    bytesUsed: bytes?.used ?? 0,
+    bytesLimit: bytes?.limit ?? 0,
+    callsLeft: calls?.remaining ?? 0,
+    bytesLeft: bytes?.remaining ?? 0,
+    exhausted: (calls?.remaining ?? 0) === 0 || (bytes?.remaining ?? 0) === 0,
   }
 }

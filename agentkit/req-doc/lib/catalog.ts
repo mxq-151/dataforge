@@ -6,13 +6,13 @@
  * （`DATAFORGE_API_HOST` / `DATAFORGE_AUTH_TOKEN`，由宿主在启动 sidecar 时注入）。
  *
  * 边界：
- * - **只读**：只走下面四个显式路径，没有别的出口；
+ * - **只读**：只走下面显式路径，没有别的出口；
  * - 不可达/无权限返回 status，**不抛错、不阻断写作**——需求文档该产出还是要产出；
  * - 返回体收窄（业务字段 + 截断），避免把技术细节灌进上下文，正文仍遵守 R15。
  */
-import { DiagError, hasApiAccess, requestJson } from "../../task-diag/lib/http"
+import { HttpError, hasApiAccess, requestJson } from "../../shared/lib/http"
 
-export type CatalogStatus = "ok" | "auth" | "not_found" | "bad_request" | "unavailable"
+export type CatalogStatus = "ok" | "auth" | "not_found" | "bad_request" | "conflict" | "unavailable"
 
 export type CatalogResult<T> = { status: CatalogStatus; data?: T; error?: string }
 
@@ -59,12 +59,9 @@ export type TableDetail = {
 }
 
 function statusOf(error: unknown): CatalogStatus {
-  if (!(error instanceof DiagError)) return "unavailable"
-  const detail = error.detail as { status?: number; businessCode?: number } | undefined
-  if (detail?.status === 401 || detail?.status === 403) return "auth"
-  if (detail?.status === 404 || detail?.businessCode === 404) return "not_found"
-  if (detail?.status === 400 || detail?.businessCode === 400) return "bad_request"
-  return "unavailable"
+  // 共享层已经按 auth/not_found/conflict/bad_request/unavailable 分类，
+  // 这里不再重复解析 status/businessCode。
+  return error instanceof HttpError ? error.kind : "unavailable"
 }
 
 async function call<T>(
@@ -122,5 +119,130 @@ export async function searchTables(params: {
 
 /** 表详情：表注释 + 字段注释。表级 owner 元数据里没有，别指望这里能拿到。 */
 export function tableDetail(databaseName: string, tableName: string): Promise<CatalogResult<TableDetail>> {
-  return call<TableDetail>("/api/metadata/agent/table-detail", { query: { databaseName, tableName } })
+  return call<TableDetail>("/api/agent/retrieval/table-detail", { query: { databaseName, tableName } })
+}
+
+// ── 资产目录（资产详情页同源只读接口）────────────────────────────────────
+/** 统一检索命中：table 的 id 可直接用于 table/{id}；column 必须取 tableMetadataId。 */
+export type AssetSearchHit = {
+  assetType?: "table" | "column" | "indicator" | string
+  id?: number
+  tableMetadataId?: number
+  title?: string
+  subtitle?: string
+  matchedText?: string
+  ownerName?: string
+  layerCode?: string
+  domainCode?: string
+}
+
+export type AssetSearchResult = {
+  tables?: AssetSearchHit[]
+  columns?: AssetSearchHit[]
+  indicators?: AssetSearchHit[]
+  total?: number
+}
+
+export type AssetColumn = {
+  id?: number
+  columnName?: string
+  columnType?: string
+  columnComment?: string
+  businessDesc?: string
+  isPartition?: boolean
+  isPrimaryKey?: boolean
+  nullable?: boolean
+  securityLevel?: string
+}
+
+export type AssetTableDetail = {
+  id?: number
+  datasourceId?: number | null
+  datasourceName?: string
+  storageEngine?: string
+  databaseName?: string
+  tableName?: string
+  tableType?: string
+  tableComment?: string
+  description?: string
+  businessOwner?: string
+  techOwner?: string
+  topic?: string
+  visibility?: string
+  layerCode?: string
+  domainCode?: string
+  rowCount?: number | null
+  sizeBytes?: number | null
+  partitionColumns?: string[]
+  lastModifyTime?: string
+  syncTime?: string
+  columns?: AssetColumn[]
+}
+
+export type AssetIndicator = {
+  id?: number
+  code?: string
+  name?: string
+  topic?: string
+  businessOwner?: string
+  fieldName?: string
+}
+
+export type AssetQualitySummary = {
+  ruleCount?: number
+  enabledRuleCount?: number
+  lastRunStatus?: string
+  lastRunTime?: string
+  errorCount?: number
+  failCount?: number
+  problemRuleCount?: number
+}
+
+export type AssetPreview = {
+  columns?: string[]
+  rows?: Array<Array<string | number | boolean | null>>
+}
+
+/** 资产统一检索：服务端已按权限过滤。env 只对表/字段生效，且按库名后缀解析。 */
+export function assetSearch(params: {
+  keyword: string
+  types?: ("table" | "column" | "indicator")[]
+  size?: number
+  env?: string
+  layerCode?: string
+  domainCode?: string
+}): Promise<CatalogResult<AssetSearchResult>> {
+  return call<AssetSearchResult>("/api/asset/search", {
+    query: {
+      keyword: params.keyword,
+      types: params.types?.length ? params.types.join(",") : "table,indicator",
+      current: 1,
+      size: params.size ?? 10,
+      env: params.env,
+      layerCode: params.layerCode,
+      domainCode: params.domainCode,
+    },
+  })
+}
+
+/** 表详情聚合：基础信息 + 字段 + 分区 + 负责人。 */
+export function assetTableDetail(id: number): Promise<CatalogResult<AssetTableDetail>> {
+  return call<AssetTableDetail>(`/api/asset/table/${id}`)
+}
+
+/** 表关联指标：当前指标表可能为 0 行，空数组属正常。 */
+export function assetTableIndicators(id: number): Promise<CatalogResult<AssetIndicator[]>> {
+  return call<AssetIndicator[]>(`/api/asset/table/${id}/indicators`)
+}
+
+/** 表质量摘要：当前质检规则表可能为 0 行，空摘要属正常。 */
+export function assetTableQuality(id: number): Promise<CatalogResult<AssetQualitySummary>> {
+  return call<AssetQualitySummary>(`/api/asset/table/${id}/quality`)
+}
+
+/** 数据预览：服务端过列权限与脱敏；依赖 Kyuubi 实际执行，失败会返回业务错误。 */
+export function assetTablePreview(id: number, params: { limit?: number; partition?: string } = {}): Promise<CatalogResult<AssetPreview>> {
+  return call<AssetPreview>(`/api/asset/table/${id}/preview`, {
+    query: { limit: params.limit ?? 20, partition: params.partition },
+  })
 }

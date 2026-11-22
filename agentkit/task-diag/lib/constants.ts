@@ -898,6 +898,9 @@ export function handoffPath(root: string, runId: string, fromEngine: string): st
   return path.join(handoffDir(root, runId), `${fromEngine}.json`)
 }
 
+/** handoff 方向白名单：当前只允许引擎 → 数据分析（T5 → T6 单向线索）。 */
+export const HANDOFF_DIRECTIONS = ALL_ENGINES.map((engine) => ({ from: engine, to: "data-analysis" }))
+
 /** 报告文件名：`{yyyy-MM-dd}_{taskName}_{engine}_{mode}`。 */
 export function reportBaseName(target: { taskName?: string; engine: string; mode: string }): string {
   const day = new Date().toISOString().slice(0, 10)

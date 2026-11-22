@@ -3,7 +3,9 @@
  * 整批原子：任一条不通过则整批不落盘，返回逐条原因。
  */
 import { tool } from "@opencode-ai/plugin"
+import path from "node:path"
 import { z } from "zod"
+import { recordChildResult } from "../lib/child-results"
 import {
   CALIBER_PARTS,
   DELIVERY_LAYERS,
@@ -14,6 +16,7 @@ import {
   readJson,
   ruleOf,
   secPath,
+  snapshotSection,
   updateJson,
   workPath,
   type SectionState,
@@ -177,6 +180,15 @@ export default tool({
         revision: (state?.revision ?? 0) + 1,
         writerSessionId: context.sessionID,
       }
+      snapshotSection(root, nextState)
+      recordChildResult(root, context.agent || "metrics-writer", {
+        status: "ok",
+        summary: `第 3 章本批 ${accepted.length} 条已合并，revision=${nextState.revision}`,
+        evidenceRefs: [],
+        artifacts: [path.relative(root, secPath(root, 3))],
+        gaps: [],
+        sessionId: context.sessionID,
+      })
       response = JSON.stringify({
         ok: true,
         batchSize: batch.length,

@@ -20,6 +20,7 @@ import {
   writeTextAtomic,
   type ChapterId,
 } from "../lib/constants"
+import { planRetention } from "../lib/retention"
 import { checkBusinessName } from "../lib/business-name"
 import { buildDeliveryMap } from "../lib/delivery"
 import { compactIssues, hasError, validateMarkdown } from "../lib/md-validator"
@@ -184,6 +185,20 @@ export default tool({
       deliveryFile: delivery.map ? `docs/${args.businessName}_交付映射.json` : null,
     }))
 
+    let retention: Record<string, unknown> | null = null
+    try {
+      const plan = planRetention(root)
+      retention = {
+        dryRun: true,
+        deleteCount: plan.deletes.length,
+        willDelete: plan.deletes.slice(0, 50),
+        keptCount: plan.kept.length,
+        note: "定稿后自动生成保留计划，未删除任何文件；确认后调 req-retention({ dryRun:false })。",
+      }
+    } catch (error) {
+      retention = { dryRun: true, error: String((error as Error)?.message ?? error) }
+    }
+
     return JSON.stringify({
       ok: true,
       mode: merged.mode,
@@ -191,6 +206,7 @@ export default tool({
       delivery: delivery.map ? `docs/${args.businessName}_交付映射.json` : null,
       bytes: Buffer.byteLength(merged.content, "utf8"),
       wrote: true,
+      retention,
       message: merged.mode === "created" ? "文档已创建。" : "文档已增量合并，已有内容未被覆盖。",
     })
   },

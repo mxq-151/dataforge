@@ -1,0 +1,219 @@
+/**
+ * 跨 kit 的唯一 HTTP 出口（L0 基础原语）。
+ *
+ * 约束：
+ * - 只允许访问 `/api/**`；不直连任何集群；
+ * - 凭据只从进程环境读取，永不写日志、永不回显；
+ * - 统一超时；超时不重试（幂等 GET 是否重试由调用方决定）；
+ * - 服务端成功信封固定为 `{ code: 200, message|msg, data }`；
+ * - 失败抛出 HttpError，并用 `kind` 给出与领域无关的分类：
+ *   auth / not_found / conflict / bad_request / unavailable。
+ *   各 kit 再把 kind 映射成自己的错误码，不在此处硬编码 D/A/E/W 段。
+ */
+export const SUCCESS_CODE = 200
+
+export type HttpFailureKind = "auth" | "not_found" | "conflict" | "bad_request" | "unavailable"
+
+export type HttpErrorDetail = {
+  status?: number
+  businessCode?: number
+  [key: string]: unknown
+}
+
+export class HttpError extends Error {
+  readonly kind: HttpFailureKind
+  readonly status?: number
+  readonly businessCode?: number
+  readonly detail?: unknown
+
+  constructor(kind: HttpFailureKind, message: string, detail?: HttpErrorDetail) {
+    super(message)
+    this.name = "HttpError"
+    this.kind = kind
+    this.status = detail?.status
+    this.businessCode = detail?.businessCode
+    this.detail = detail
+  }
+}
+
+/** 业务 code 优先于 HTTP status；服务端业务错误可能仍是 HTTP 200。 */
+export function classifyHttpFailure(status?: number, businessCode?: number): HttpFailureKind {
+  if (status === 401 || status === 403 || businessCode === 401 || businessCode === 403) return "auth"
+  if (status === 404 || businessCode === 404) return "not_found"
+  if (status === 409 || businessCode === 409) return "conflict"
+  if (status === 400 || businessCode === 400) return "bad_request"
+  return "unavailable"
+}
+
+export function httpError(kind: HttpFailureKind, message: string, detail?: HttpErrorDetail): HttpError {
+  return new HttpError(kind, message, detail)
+}
+
+/** 服务端地址；未注入时直接失败，不做任何默认端口猜测。 */
+export function apiHost(): string {
+  const raw = (process.env.DATAFORGE_API_HOST ?? "").trim()
+  if (!raw) throw httpError("unavailable", "未注入 DATAFORGE_API_HOST，无法访问 dataforge-server")
+  return raw.replace(/\/+$/, "")
+}
+
+export function authToken(): string | null {
+  const raw = (process.env.DATAFORGE_AUTH_TOKEN ?? "").trim()
+  return raw ? raw : null
+}
+
+export function hasApiAccess(): boolean {
+  return Boolean((process.env.DATAFORGE_API_HOST ?? "").trim())
+}
+
+export type QueryValue = string | number | boolean | undefined | null
+
+export function buildQuery(params?: Record<string, QueryValue | QueryValue[]>): string {
+  if (!params) return ""
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item === undefined || item === null || item === "") continue
+        search.append(key, String(item))
+      }
+    } else {
+      search.append(key, String(value))
+    }
+  }
+  const text = search.toString()
+  return text ? `?${text}` : ""
+}
+
+export type RequestOptions = {
+  method?: "GET" | "POST"
+  query?: Record<string, QueryValue | QueryValue[]>
+  body?: unknown
+  timeoutMs?: number
+}
+
+type Envelope<T> = { code?: number; message?: string; msg?: string; data?: T }
+
+/**
+ * 发起请求并解包 `data`。失败一律抛 HttpError。
+ * 签名固定为 `(path, options)`，避免「只传 {} 就静默打到错误地址」。
+ */
+export async function requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { method = "GET", query, body, timeoutMs = 8_000 } = options
+  if (typeof path !== "string" || !path.startsWith("/api/")) {
+    throw httpError("bad_request", `拒绝访问非 /api 路径：${String(path)}`)
+  }
+
+  const url = `${apiHost()}${path}${buildQuery(query)}`
+  const headers: Record<string, string> = { Accept: "application/json" }
+  const token = authToken()
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (body !== undefined) headers["Content-Type"] = "application/json"
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+    })
+  } catch (error) {
+    const reason = controller.signal.aborted ? `请求超时（${timeoutMs}ms）` : "请求失败"
+    throw httpError("unavailable", `${reason}：${method} ${path}`, { cause: String(error) })
+  } finally {
+    clearTimeout(timer)
+  }
+
+  const text = await response.text().catch(() => "")
+  let parsed: Envelope<T> | null = null
+  try {
+    parsed = text ? (JSON.parse(text) as Envelope<T>) : null
+  } catch {
+    parsed = null
+  }
+
+  if (!response.ok) {
+    const message = parsed?.message || parsed?.msg || `HTTP ${response.status}`
+    const kind = classifyHttpFailure(response.status, parsed?.code)
+    throw httpError(kind, `${method} ${path} 失败：${message}`, {
+      status: response.status,
+      businessCode: parsed?.code,
+    })
+  }
+
+  if (!parsed || typeof parsed !== "object") {
+    throw httpError("unavailable", `${method} ${path} 响应不是 JSON 信封`, { status: response.status })
+  }
+
+  if (parsed.code !== undefined && parsed.code !== SUCCESS_CODE) {
+    const kind = classifyHttpFailure(response.status, parsed.code)
+    throw httpError(kind, `${method} ${path} 业务失败：${parsed.message || parsed.msg || parsed.code}`, {
+      status: response.status,
+      businessCode: parsed.code,
+    })
+  }
+
+  return parsed.data as T
+}
+
+// ── 工具返回信封（所有工具共用）────────────────────────────────────────
+export const TOOL_RETURN_BYTES = 8 * 1024
+
+export type ToolResultOptions = {
+  /** 按工具覆盖收窄上限；默认 8KB。 */
+  maxBytes?: number
+}
+
+function shrinkStrings(value: unknown): unknown {
+  if (typeof value === "string") return value.length > 200 ? `${value.slice(0, 200)}…` : value
+  if (Array.isArray(value)) return value.slice(0, 5).map(shrinkStrings)
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = shrinkStrings(item)
+    return out
+  }
+  return value
+}
+
+function serialize(payload: unknown, options: ToolResultOptions = {}): string {
+  const maxBytes = Math.max(1024, Math.trunc(options.maxBytes ?? TOOL_RETURN_BYTES))
+  const text = JSON.stringify(payload)
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text
+  const shrunk = JSON.stringify({ ...(shrinkStrings(payload) as Record<string, unknown>), truncated: true })
+  if (Buffer.byteLength(shrunk, "utf8") <= maxBytes) return shrunk
+  return JSON.stringify({
+    ok: (payload as Record<string, unknown>)?.ok ?? false,
+    truncated: true,
+    note: `返回体超过 ${maxBytes} 字节，已收窄；请缩小参数范围或读取落盘文件。`,
+  })
+}
+
+/** 允许调用方自带 `ok`（例如 partial 仍算成功但需要标记），只做收窄。 */
+export function toolResult(payload: Record<string, unknown>, options?: ToolResultOptions): string {
+  return serialize(payload, options)
+}
+
+/** 统一成功信封：`{ok:true, ...data}`。可选 `requirements` 放在 data 中。 */
+export function toolOk(data: Record<string, unknown>, options?: ToolResultOptions): string {
+  return serialize({ ok: true, ...data }, options)
+}
+
+/** 统一失败信封：`{ok:false, code, message, ...extra}`；`expected`/`requirements` 走 extra。 */
+export function toolFail(
+  code: string,
+  message: string,
+  extra?: Record<string, unknown>,
+  options?: ToolResultOptions,
+): string {
+  return serialize({ ok: false, code, message, ...(extra ?? {}) }, options)
+}
+
+export function toolError(error: unknown, options?: ToolResultOptions): string {
+  if (error instanceof HttpError) {
+    return toolFail(error.kind.toUpperCase(), error.message, { detail: error.detail }, options)
+  }
+  return toolFail("API_UNAVAILABLE", error instanceof Error ? error.message : String(error), undefined, options)
+}

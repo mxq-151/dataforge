@@ -1,0 +1,432 @@
+{
+  "schemaVersion": 1,
+  "kit": {
+    "kitVersion": "1.7.0",
+    "tools": [
+      {
+        "name": "check-goal-grounding",
+        "description": "R20 目标有数据依据：goalSource=derived 且 goalEvidence 为空报 E20_GOAL_UNGROUNDED；derived 未确认且第 9 章无对应确认问题时告警；data-inventory 不可用或旧文档没有 goalSource 时整条 skip 并返回原因；goalSource=user 只给第 2 章场景与目标的一致性强提示。结果写 .work/goal-grounding.json。",
+        "args": [],
+        "returns": [
+          "blocking",
+          "file",
+          "inventoryStatus",
+          "issues",
+          "message",
+          "ok",
+          "rule",
+          "skipped",
+          "skippedReason",
+          "total"
+        ]
+      },
+      {
+        "name": "check-logic-graph",
+        "description": "R14 逻辑图校验：A 类跨章节引用一致性（章节引用存在性、场景覆盖、占位闭环、输出使用方）与 B 类结构化矛盾（指标引用闭环、优先级与阻断问题、时效与加工频率），全部代码判定，结果写 .work/logic-errors.json。",
+        "args": [],
+        "returns": [
+          "blocking",
+          "file",
+          "issues",
+          "issuesTruncated",
+          "message",
+          "ok",
+          "rule",
+          "total"
+        ]
+      },
+      {
+        "name": "data-inventory",
+        "description": "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；结果写入 .work/data-inventory.json。有界（检索≤3、表≤8、HTTP≤14、单次8s），预览默认关闭、质量摘要默认开启；auth/unavailable/业务错误只降级不中断写作，禁止编造。",
+        "args": [
+          "businessName",
+          "requestText",
+          "keywords",
+          "maxTables",
+          "includeQuality",
+          "includePreview",
+          "env"
+        ],
+        "returns": [
+          "budget",
+          "code",
+          "env",
+          "error",
+          "errors",
+          "evidence",
+          "file",
+          "gaps",
+          "indicators",
+          "keywords",
+          "message",
+          "note",
+          "ok",
+          "previews",
+          "quality",
+          "requirements",
+          "source",
+          "stats",
+          "status",
+          "tables"
+        ]
+      },
+      {
+        "name": "doc-sessions",
+        "description": "返回每章 writer 子会话 id 与 reviewer 子会话 id。修订/复审时把它们作为 task 工具的 task_id 传入，复用同一子会话（不新建、不重读）。",
+        "args": [],
+        "returns": [
+          "businessName",
+          "chapters",
+          "contextPacket",
+          "missingSessionChapters",
+          "note",
+          "ok",
+          "protocol",
+          "reviewer",
+          "runId"
+        ]
+      },
+      {
+        "name": "extract-context",
+        "description": "S0 上下文抽取：读取目标需求文档（若存在），输出标题树、已有指标名、已存在章节、需求描述到 .work/context.json；同时清理上一轮的推断产物。返回摘要而非正文。",
+        "args": [
+          "businessName",
+          "requestText",
+          "confirmed",
+          "runId"
+        ],
+        "returns": [
+          "budget",
+          "businessName",
+          "chaptersPresent",
+          "code",
+          "existingMetricCount",
+          "existingMetricNames",
+          "exists",
+          "hasRequestText",
+          "hint",
+          "message",
+          "note",
+          "ok",
+          "parentSessionId",
+          "parentSessionIdSource",
+          "previousBusinessNames",
+          "reason",
+          "requestTextTruncated",
+          "runId",
+          "runIdSource",
+          "targetFile",
+          "titleTree",
+          "wroteContext"
+        ]
+      },
+      {
+        "name": "finalize-doc",
+        "description": "S3 收口（R16）：把 .work/sec1~sec9 渲染为需求文档，跑 Markdown 校验 R01–R07/R10/R15，检查 A/B 与 C 类结论，增量合并后原子写盘。任一门禁不过则不写盘并返回阻断原因。",
+        "args": [
+          "businessName",
+          "confirmed",
+          "dryRun"
+        ],
+        "returns": [
+          "blocking",
+          "bytes",
+          "code",
+          "conflicts",
+          "delivery",
+          "dryRun",
+          "hint",
+          "mdIssues",
+          "message",
+          "mode",
+          "ok",
+          "retention",
+          "rule",
+          "target",
+          "wrote"
+        ]
+      },
+      {
+        "name": "goal-candidates",
+        "description": "候选业务目标工具。action=submit：提交 2~5 个候选，evidence 必须命中 .work/data-inventory.json 的真实条目，置信度由工具按证据类型计算（不接受模型自评）；action=select：按候选 id 或用户自定义目标落定到 .work/goal-selection.json，记录 source=user/derived/derived-confirmed。",
+        "args": [
+          "action",
+          "candidates",
+          "id",
+          "customGoal",
+          "audiences",
+          "decisionScenes",
+          "confirmedByUser"
+        ],
+        "returns": [
+          "...",
+          "action",
+          "candidateId",
+          "candidates",
+          "code",
+          "confidence",
+          "error",
+          "file",
+          "goal",
+          "message",
+          "note",
+          "ok",
+          "source"
+        ]
+      },
+      {
+        "name": "lookup-catalog",
+        "description": "只读目录查询：search_indicators 按名称/编码模糊查已有指标（返回业务口径、负责人、刷新周期）、indicator_detail 按 ID 取详情、search_tables 用业务词检索库表、table_detail 看表注释与字段。仅用于写需求前对齐已有口径与源系统；不可达返回 unverified，不阻断写作；查不到必须登记第 9 章，禁止编造。",
+        "args": [
+          "action",
+          "keyword",
+          "topic",
+          "projectCode",
+          "indicatorId",
+          "keywords",
+          "datasource",
+          "databaseName",
+          "tableName",
+          "limit"
+        ],
+        "returns": [
+          "...",
+          "action",
+          "count",
+          "error",
+          "hint",
+          "indicator",
+          "items",
+          "message",
+          "note",
+          "ok",
+          "requirements",
+          "status",
+          "table"
+        ]
+      },
+      {
+        "name": "patch-chapter",
+        "description": "对已提交章节做字段级修订：ops 里写 path + value，只改已存在的标量字段，改完按该章 schema 复验；失败不写入。语义变更请交回 writer。",
+        "args": [
+          "chapter",
+          "ops"
+        ],
+        "returns": [
+          "changed",
+          "chapter",
+          "code",
+          "expected",
+          "issues",
+          "message",
+          "ok",
+          "path",
+          "revision",
+          "rule",
+          "wrote"
+        ]
+      },
+      {
+        "name": "req-budget",
+        "description": "req-doc 建议性预算：init/peek/spend/pause/approve。维度 calls/tokens，超限只提示不阻断；不要用它替代 S0.5 数据摸底，也不要在 over=true 时停止写作。",
+        "args": [
+          "action",
+          "calls",
+          "tokens",
+          "reason"
+        ],
+        "returns": [
+          "action",
+          "budget",
+          "file",
+          "note",
+          "ok",
+          "over",
+          "paused"
+        ]
+      },
+      {
+        "name": "req-retention",
+        "description": "计算并执行 req-doc 中间产物保留：默认只输出将删清单（dry-run）；apply 时清理未引用的旧 revision、预算逐次流水，并生成 data-inventory 摘要。",
+        "args": [
+          "dryRun",
+          "windowDays"
+        ],
+        "returns": [
+          "deleted",
+          "dryRun",
+          "keptCount",
+          "note",
+          "ok",
+          "refs",
+          "runId",
+          "summaries",
+          "willDelete",
+          "windowDays"
+        ]
+      },
+      {
+        "name": "review-context",
+        "description": "审查上下文：首轮返回 9 章结构化内容与统计；复审只返回 open 条目涉及的章节、open 结论原字段与 fixed id 清单。用它替代逐个 read .work/sec*.json。",
+        "args": [
+          "mode",
+          "chapters"
+        ],
+        "returns": [
+          "...",
+          "businessName",
+          "chapters",
+          "goalSelection",
+          "mode",
+          "note",
+          "ok",
+          "open",
+          "stats"
+        ]
+      },
+      {
+        "name": "review-status",
+        "description": "审查状态摘要：返回 blocker/major/minor 计数、open 条目的 id 与一句话、fixed 数量、是否可收口。编排器判断下一步时用它，不要读 .work/review.json 全文。",
+        "args": [
+          "limit"
+        ],
+        "returns": [
+          "businessName",
+          "counts",
+          "empty",
+          "message",
+          "ok",
+          "open",
+          "readyForFinalize",
+          "truncated",
+          "updatedAt"
+        ]
+      },
+      {
+        "name": "s2-gate",
+        "description": "S2 复核门禁（复合）：一次执行 R13 JSON 完整性、R14 逻辑图校验与 R20 目标依据，返回合并后的 blocking 列表与统计。门禁前用这个，不要分别调三个工具。",
+        "args": [],
+        "returns": [
+          "blocking",
+          "files",
+          "json",
+          "logic",
+          "message",
+          "ok"
+        ]
+      },
+      {
+        "name": "submit-chapter",
+        "description": "提交单章结构化 JSON（仅 1/2/4~9 章）。按 schema.ts 校验该章字段，通过后写入 .work/sec{N}.json；失败不落盘并返回错误码。第 3 章请用 submit-metrics-batch。",
+        "args": [
+          "chapter",
+          "payload"
+        ],
+        "returns": [
+          "chapter",
+          "code",
+          "expected",
+          "file",
+          "issues",
+          "message",
+          "ok",
+          "revision",
+          "rule",
+          "sessionId"
+        ]
+      },
+      {
+        "name": "submit-metrics-batch",
+        "description": "分批提交第 3 章指标（每批最多 ${METRIC_BATCH_LIMIT} 条）。内置 R18 字段形状、R09 口径五项、R11 维度格式、R08 全局唯一性校验；整批通过才合并进 .work/sec3.json。",
+        "args": [
+          "metrics",
+          "note"
+        ],
+        "returns": [
+          "code",
+          "message",
+          "ok"
+        ]
+      },
+      {
+        "name": "submit-review-findings",
+        "description": "提交 C 类逻辑审查结论（自洽/可度量/可落数/分摊合理），必须带原文证据。结果累积到 .work/review.json；复审可用 updates 只提交状态变化；finalize=true 时额外生成 docs/{业务}_审查报告.md。",
+        "args": [
+          "findings",
+          "updates",
+          "finalize"
+        ],
+        "returns": [
+          "accepted",
+          "code",
+          "file",
+          "message",
+          "ok",
+          "rejected",
+          "reportFile",
+          "rule",
+          "sessionId",
+          "stats",
+          "unknown",
+          "updated"
+        ]
+      },
+      {
+        "name": "validate-json",
+        "description": "S2 JSON 完整性校验（R13）：检查 sec1~sec9 是否齐全、chapter 字段是否与文件编号一致、第 3 章指标是否非空，结果写入 .work/errors.json。",
+        "args": [
+          "chapters"
+        ],
+        "returns": [
+          "errorCount",
+          "errors",
+          "errorsTruncated",
+          "file",
+          "message",
+          "ok",
+          "rule",
+          "stats"
+        ]
+      }
+    ],
+    "statePaths": [
+      ".work/budget.json",
+      ".work/child-results",
+      ".work/context.json",
+      ".work/data-inventory.json",
+      ".work/errors.json",
+      ".work/goal-grounding.json",
+      ".work/goal-selection.json",
+      ".work/goals.json",
+      ".work/logic-errors.json",
+      ".work/review.json",
+      ".work/sec${id}.json",
+      "_交付映射.json",
+      "_审查报告.md",
+      "_开发需求.md",
+      "budget.json",
+      "budget/budget.json",
+      "context.json",
+      "data-inventory.json",
+      "data-inventory.summary.json",
+      "decisions/goal-selection.json",
+      "decisions/goals.json",
+      "docs/{业务名称}_开发需求.md",
+      "docs/你是谁_开发需求.md",
+      "errors.json",
+      "evidence/data-inventory.json",
+      "goal-grounding.json",
+      "goal-selection.json",
+      "goals.json",
+      "inputs/context.json",
+      "logic-errors.json",
+      "review.json",
+      "reviews/errors.json",
+      "reviews/goal-grounding.json",
+      "reviews/logic-errors.json",
+      "reviews/review.json",
+      "run.json",
+      "runs.index.json"
+    ]
+  }
+}

@@ -50,3 +50,7 @@ dw_jvm_check { moduleDir:"code/spark-jvm/{layer}/{domain}" }
 ## 禁止
 
 改契约、跳过 pom 模板、把 unverified 写成 pass。
+
+## 回报（≤10 行）
+
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。

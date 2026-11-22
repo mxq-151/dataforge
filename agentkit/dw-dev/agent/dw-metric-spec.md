@@ -55,4 +55,6 @@ dw_contract { action:"metrics", runId, metricsPath:"runs/{runId}/metrics.yaml" }
 
 ## 回报（≤15 行）
 
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+
 指标数、注册成功/失败编码、落盘路径、`passed`、口径仍需确认的点。

@@ -12,6 +12,8 @@
  * - standards 由 lib/standards.ts 固化并随工具分发，不依赖工作区文件。
  */
 
+import crypto from "node:crypto"
+
 export const KIT = "dw-dev"
 export const STATE_DIR = ".dwagent"
 export const STATE_FILE = ".dwagent/state.json"
@@ -22,6 +24,15 @@ export const CODE_DIR = "code"
 export const DDL_DIR = "ddl"
 export const SCHEDULING_DIR = "scheduling"
 export const RUNS_DIR = "runs"
+
+/**
+ * 真实运行标识：`yyyyMMddTHHmmss-{4hex}`。
+ * 与业务名/需求名无关，续跑只能靠它找回原状态。
+ */
+export function newDwRunId(): string {
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+$/, "")
+  return `${stamp}-${crypto.randomBytes(2).toString("hex")}`
+}
 export const DESIGN_DOC_FILES = [
   "00_需求追溯矩阵.md",
   "01_数仓设计说明书.md",
@@ -264,6 +275,8 @@ export const CODES = {
   METADATA_UNAVAILABLE: "M01_METADATA_UNAVAILABLE",
   METADATA_NOT_FOUND: "M02_METADATA_NOT_FOUND",
   METADATA_AUTH: "M03_METADATA_AUTH",
+  METADATA_CONFLICT: "M04_METADATA_CONFLICT",
+  METADATA_BAD_REQUEST: "M05_METADATA_BAD_REQUEST",
 
   RUNTIME_UNAVAILABLE: "R01_RUNTIME_UNAVAILABLE",
   RUNTIME_FAILED: "R02_RUNTIME_FAILED",

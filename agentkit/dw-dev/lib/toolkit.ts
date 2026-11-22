@@ -2,6 +2,7 @@
  * 工具层公共助手：工作区根、统一返回体、错误收窄。
  * 工具只做参数编排，判定逻辑全部在 lib/。
  */
+import { toolFail, toolOk, type ToolResultOptions } from "../../shared/lib/http"
 import type { Finding } from "./schema"
 
 export type ToolContext = { directory?: string; worktree?: string }
@@ -10,21 +11,19 @@ export function resolveRoot(context: ToolContext): string {
   return context.directory || context.worktree || process.cwd()
 }
 
-export function ok(value: Record<string, unknown>): string {
-  return JSON.stringify({ ok: true, ...value }, null, 2)
+/** 统一成功信封，与其它 kit 一致。 */
+export function ok(value: Record<string, unknown>, options?: ToolResultOptions): string {
+  return toolOk(value, options)
 }
 
-export function fail(error: unknown): string {
+/**
+ * 统一失败信封：`message` 为规范字段，`error` 保留为兼容字段，
+ * 避免现有提示词/脚本按 `error` 解析时失效。
+ */
+export function fail(error: unknown, options?: ToolResultOptions): string {
   const record = error as { code?: string; message?: string }
-  return JSON.stringify(
-    {
-      ok: false,
-      code: record?.code ?? "W00_TOOL_ERROR",
-      error: record?.message ?? String(error),
-    },
-    null,
-    2,
-  )
+  const message = record?.message ?? String(error)
+  return toolFail(record?.code ?? "W00_TOOL_ERROR", message, { error: message }, options)
 }
 
 export function blockers(findings: Finding[]): Finding[] {

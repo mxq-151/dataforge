@@ -22,6 +22,8 @@
     "format:check": "prettier --check \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
     "test": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm test --prefix theia-ext",
     "test:agentkit": "vitest run --config vitest.agentkit.config.mts",
+    "snapshot:agentkit-contracts": "node scripts/snapshot-agentkit-contracts.mjs",
+    "check:agentkit-contracts": "node scripts/snapshot-agentkit-contracts.mjs --check",
     "ci": "npm run lint && npm run build && npm run build --prefix browser-app && npm test && npm run test:agentkit"
   },
   "dependencies": {

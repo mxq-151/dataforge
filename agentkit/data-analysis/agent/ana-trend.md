@@ -67,3 +67,5 @@ tools:
 - `claims` 必须引用证据路径，并写明时间窗、粒度、样本点数；
 - `stats` 里写清 `slope` / `delta` / `baseline` 的口径；
 - 回传 ≤15 行：方向、幅度、是否偏离基线、级别。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径。
+- 回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）；全文已在 findings.json，只回摘要。

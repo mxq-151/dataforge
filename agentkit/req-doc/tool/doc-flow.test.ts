@@ -6,7 +6,9 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { seedRun, testWorkPath } from "../test-helpers"
 import docSessions from "./doc-sessions"
+import extractContext from "./extract-context"
 import patchChapter from "./patch-chapter"
 import reviewContext from "./review-context"
 import reviewStatus from "./review-status"
@@ -21,11 +23,11 @@ const run = async (tool: any, args: Record<string, unknown> = {}, sessionID?: st
   JSON.parse(String(await tool.execute(args as never, ctx(sessionID))))
 
 function writeWork(name: string, value: unknown) {
-  fs.writeFileSync(path.join(root, ".work", name), JSON.stringify(value, null, 2))
+  fs.writeFileSync(testWorkPath(root, name), JSON.stringify(value, null, 2))
 }
 
 function readWork(name: string) {
-  return JSON.parse(fs.readFileSync(path.join(root, ".work", name), "utf8"))
+  return JSON.parse(fs.readFileSync(testWorkPath(root, name), "utf8"))
 }
 
 function sec6(access = "每日 08:30 后") {
@@ -55,6 +57,7 @@ function finding(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "reqdoc-flow-"))
+  seedRun(root)
   fs.mkdirSync(path.join(root, ".work"), { recursive: true })
   writeWork("context.json", { businessName: "零售销售域" })
   writeWork("sec6.json", sec6())
@@ -164,6 +167,66 @@ describe("patch-chapter：字段级修订", () => {
     const result = await run(patchChapter, { chapter: 3, ops: [{ path: "x", value: 1 }] })
     expect(result.ok).toBe(false)
     expect(result.code).toBe("E_ARG_CHAPTER3")
+  })
+})
+
+describe("S0 runId：身份与业务名解耦", () => {
+  it("同一业务复用 runId，并记录 parentSessionId", async () => {
+    const first = await run(extractContext, { businessName: "订单域" }, "ses_parent_1")
+    const second = await run(extractContext, { businessName: "订单域" }, "ses_parent_1")
+    expect(second.ok).toBe(true)
+    expect(second.runId).toMatch(/^[0-9A-Za-z_-]{6,64}$/)
+    expect(second.runId).toBe(first.runId)
+    expect(second.runIdSource).toBe("resumed")
+    expect(readWork("run.json").parentSessionId).toBe("ses_parent_1")
+    expect(readWork("context.json").runId).toBe(first.runId)
+  })
+
+  it("业务改名时显式带 runId 仍是同一 run", async () => {
+    const first = await run(extractContext, { businessName: "订单域" }, "ses_parent_1")
+    const renamed = await run(
+      extractContext,
+      { businessName: "订单中心", runId: first.runId },
+      "ses_parent_1",
+    )
+    expect(renamed.runId).toBe(first.runId)
+    expect(renamed.runIdSource).toBe("requested")
+    expect(renamed.previousBusinessNames).toContain("订单域")
+    expect(readWork("run.json").businessName).toBe("订单中心")
+  })
+
+  it("同一会话切换业务且不带 runId 时生成新 run", async () => {
+    const first = await run(extractContext, { businessName: "订单域" }, "ses_parent_1")
+    const second = await run(extractContext, { businessName: "会员域" }, "ses_parent_1")
+    expect(second.runId).not.toBe(first.runId)
+    expect(second.runIdSource).toBe("generated")
+  })
+
+  it("非法 runId 直接拒绝，不覆盖现有 run.json", async () => {
+    const first = await run(extractContext, { businessName: "订单域" }, "ses_parent_1")
+    const bad = await run(
+      extractContext,
+      { businessName: "订单域", runId: "../escape" },
+      "ses_parent_1",
+    )
+    expect(bad.ok).toBe(false)
+    expect(bad.code).toBe("E00_BUSINESS_NAME_INVALID")
+    expect(readWork("run.json").runId).toBe(first.runId)
+  })
+
+  it("旧 context 没有 runId 时 doc-sessions 回退到 run.json", async () => {
+    writeWork("context.json", { businessName: "零售销售域" })
+    writeWork("run.json", {
+      runId: "legacy-run-01",
+      businessName: "零售销售域",
+      parentSessionId: null,
+      parentSessionIdSource: "unavailable",
+      createdAt: "2026-11-01T00:00:00.000Z",
+      updatedAt: "2026-11-01T00:00:00.000Z",
+    })
+    const result = await run(docSessions)
+    expect(result.runId).toBe("legacy-run-01")
+    expect(result.contextPacket.runId).toBe("legacy-run-01")
   })
 })
 

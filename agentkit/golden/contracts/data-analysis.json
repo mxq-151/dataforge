@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 1,
+  "kit": {
+    "kitVersion": "0.1.0",
+    "tools": [
+      {
+        "name": "ana-budget",
+        "description": "查看或扣减本次分析的预算（查询次数 / 返回行数）。预算耗尽时必须停止取数并输出证据不足，不得继续尝试。",
+        "args": [
+          "runId",
+          "action",
+          "queries",
+          "rows",
+          "label"
+        ],
+        "returns": [
+          "action",
+          "budget",
+          "limit",
+          "ok",
+          "remaining",
+          "trail",
+          "used"
+        ]
+      },
+      {
+        "name": "ana-capabilities",
+        "description": "建立一次数据分析运行：创建 runId、作用域票据与预算，返回通道能力表。任何取数工具调用前必须先执行本工具。",
+        "args": [
+          "analysisType",
+          "target",
+          "timeRange",
+          "indicators",
+          "maxQueries",
+          "maxRows",
+          "runId"
+        ],
+        "returns": [
+          "agent",
+          "analysisType",
+          "apiAvailable",
+          "blockedChannels",
+          "budget",
+          "capabilitiesPath",
+          "evidenceDir",
+          "missing",
+          "next",
+          "ok",
+          "requiredChannels",
+          "runId",
+          "scopePath",
+          "usableChannels"
+        ]
+      },
+      {
+        "name": "ana-finalize-report",
+        "description": "渲染分析报告并钳制结论级别（纯函数，模型不参与）：读取 findings.json 与证据包，写 analysis/AN-<runId>/report.md。级别只能被下调。",
+        "args": [
+          "runId",
+          "title",
+          "unknowns",
+          "extraGaps",
+          "fallback",
+          "reason"
+        ],
+        "returns": [
+          "ceiling",
+          "ceilingReason",
+          "clampNotes",
+          "confidence",
+          "evidenceCount",
+          "gapCount",
+          "level",
+          "note",
+          "ok",
+          "reportJsonPath",
+          "reportPath"
+        ]
+      },
+      {
+        "name": "ana-handoff-read",
+        "description": "只读诊断 handoff（T5 → T6 的单向线索）。返回摘要，不返回原始日志；handoff 不是证据，引用前必须用本类型通道重新取证。",
+        "args": [
+          "runId",
+          "sourceRunId",
+          "fromEngine"
+        ],
+        "returns": [
+          "bytes",
+          "code",
+          "message",
+          "ok",
+          "requirements",
+          "schemaVersion",
+          "source",
+          "summary",
+          "usage",
+          "warning"
+        ]
+      },
+      {
+        "name": "ana-indicator",
+        "description": "查询指标口径（metadata 侧，Q4 决策）。只返回定义，不返回业务数据；同名/多候选必须让调用方确认，不得任选。",
+        "args": [],
+        "returns": [
+          "candidates",
+          "code",
+          "contract",
+          "evidencePath",
+          "gaps",
+          "indicator",
+          "indicatorRef",
+          "message",
+          "note",
+          "ok",
+          "outcome",
+          "reason",
+          "requirements",
+          "reused"
+        ]
+      },
+      {
+        "name": "ana-metadata-detail",
+        "description": "查询表结构与列级权限（metadata 侧只读）。未授权列不会返回；rowCount 为元数据同步的 T+1 值，不能当实时数据量。",
+        "args": [
+          "runId",
+          "database",
+          "table",
+          "datasource",
+          "owner"
+        ],
+        "returns": [
+          "code",
+          "columnCounts",
+          "columns",
+          "columnsTruncated",
+          "contract",
+          "evidencePath",
+          "gaps",
+          "message",
+          "note",
+          "ok",
+          "outcome",
+          "requirements",
+          "reused",
+          "table"
+        ]
+      },
+      {
+        "name": "ana-query",
+        "description": "数据内容类分析入口（当前不可用）。任何需要读取表数据的问题都必须先经过它；它会返回 not_implemented + 所需接口，禁止改用开发执行端点或自拼 SQL。",
+        "args": [
+          "runId",
+          "purpose",
+          "target",
+          "timeRange",
+          "expectedEvidence"
+        ],
+        "returns": [
+          "channelId",
+          "code",
+          "expectedEvidence",
+          "fallback",
+          "message",
+          "neededInterface",
+          "ok",
+          "outcome",
+          "purpose",
+          "requirements"
+        ]
+      },
+      {
+        "name": "ana-record-evidence",
+        "description": "落盘结构化结果。kind=evidence 写证据包（统计量/事实/缺口，同内容只写一次）；kind=findings 写本类型结论 findings.json（仅限该分析类型的路由 agent）。",
+        "args": [
+          "runId",
+          "kind",
+          "step",
+          "channelId",
+          "owner",
+          "stats",
+          "facts",
+          "samples",
+          "gaps",
+          "indicatorRefs",
+          "query",
+          "scan",
+          "finding"
+        ],
+        "returns": [
+          "analysisType",
+          "evidencePath",
+          "findingsPath",
+          "level",
+          "note",
+          "ok",
+          "reused"
+        ]
+      },
+      {
+        "name": "ana-resolve-target",
+        "description": "解析分析对象：按库名/表名或自然语言关键词检索库表，返回唯一目标或候选清单。解析不到唯一目标时不得猜，必须反问用户。",
+        "args": [
+          "keywords",
+          "target",
+          "datasource",
+          "limit"
+        ],
+        "returns": [
+          "ambiguous",
+          "candidates",
+          "code",
+          "confidence",
+          "contract",
+          "message",
+          "note",
+          "ok",
+          "outcome",
+          "requirements",
+          "resolved",
+          "searchedKeywords",
+          "target"
+        ]
+      },
+      {
+        "name": "ana-telemetry",
+        "description": "查询 telemetry v1（metrics / logs / metadata 服务版本、配置与 scope=targets 作业清单）。日志返回采样摘要、指标返回降采样摘要（preview），完整数据落盘到 rawPath；metadata 原样返回。只允许这 3 个通道；非 ok 结果原样返回 typed code 与 requirements，不做默认值填充。",
+        "args": [],
+        "returns": [
+          "backend",
+          "channelId",
+          "channelKey",
+          "code",
+          "data",
+          "evidencePath",
+          "facts",
+          "gaps",
+          "message",
+          "meta",
+          "note",
+          "ok",
+          "outcome",
+          "preview",
+          "rawBytes",
+          "rawPath",
+          "requirements",
+          "retryable",
+          "reused",
+          "samples",
+          "stats"
+        ]
+      }
+    ],
+    "statePaths": [
+      ".diag/runs/<sourceRunId>/handoff/<fromEngine>.json",
+      "capabilities.json",
+      "findings.json",
+      "report.json"
+    ]
+  }
+}

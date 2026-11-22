@@ -167,7 +167,9 @@ tools:
 ## 预算与回传
 
 - FAILED / SLOW：≤4 次（能力确认 1 次 + 可选共享日志 1 次 + 记录 1 次）。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径，不认识的字段忽略。
 - 最终回传 ≤40 行，末尾带 `schedulerSideSuspected`。
+- 回传末尾附 `ChildResult` JSON：`{"schemaVersion":1,"status":"ok|partial|failed|blocked","summary":"...","evidenceRefs":[],"artifacts":[],"gaps":[],"budgetSpent":{},"needs":[]}`；全文已在 findings.json，只回摘要。
 
 ## 硬约束
 

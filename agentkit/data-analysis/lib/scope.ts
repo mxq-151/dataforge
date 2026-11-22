@@ -45,6 +45,8 @@ export type BuildScopeInput = {
   indicators?: IndicatorRef[]
   maxQueries?: number
   maxRows?: number
+  /** 外部传入的运行标识；不传则新建。不得假设它等于业务名。 */
+  runId?: string
 }
 
 function newRunId(): string {
@@ -64,7 +66,10 @@ function allowedChannelsFor(analysisType: AnalysisType): string[] {
 }
 
 export function buildScope(root: string, input: BuildScopeInput): { scope: Scope; scopePath: string } {
-  const runId = newRunId()
+  const runId = input.runId?.trim() || newRunId()
+  if (!/^[0-9A-Za-z_-]{6,64}$/.test(runId)) {
+    throw aError(CODES.SCHEMA_INVALID, `runId 非法（只允许字母、数字、下划线、连字符，6-64 位）：${runId}`)
+  }
   const scope = ScopeSchema.parse({
     runId,
     analysisType: input.analysisType,

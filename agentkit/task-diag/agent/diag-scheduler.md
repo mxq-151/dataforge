@@ -169,7 +169,9 @@ tools:
 ## 预算与回传
 
 - 总调用 ≤6 次；读已有 JSON 不计入。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径。
 - 最终回传 ≤40 行：DS 侧结论、实例证据、缺口、建议。
+- 回传末尾附 `ChildResult` JSON（`artifacts` 指向 scheduler-findings.json）；全文已落盘，只回摘要。
 - 回传必须说明 `schedulerStatus` 已按派发结果更新，便于编排器避免二次派发。
 
 ## 硬约束

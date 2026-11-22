@@ -1,9 +1,9 @@
-import{c as T}from"./chunks/chunk-RHOG27L7.js";import{c as w,l as E,m as U,n as _,o as L,q as j}from"./chunks/chunk-2H4KO2ZK.js";import{A as I,B as D,C as A,G as N,a as m,b as o,g as r,h as f,x as O,y as b,
-z as s}from"./chunks/chunk-OZGMTK5H.js";var V=o.object({runId:o.string().min(1),id:o.number().int().positive().optional().describe("\u6307\u6807 ID\uFF08\u5DF2\u77E5\u65F6\u4F18\u5148\uFF09"),indicatorCode:o.string().min(1).optional().describe(
+import{c as T}from"./chunks/chunk-DJTI2NPV.js";import{e as N,h as w,q as E,r as U,s as _,t as L,v as j}from"./chunks/chunk-4IFE5KF4.js";import{B as D,a as m,b as o,g as r,h as f,t as O,u as s,v as I,w as b,
+x as A}from"./chunks/chunk-DR2NZRGN.js";var V=o.object({runId:o.string().min(1),id:o.number().int().positive().optional().describe("\u6307\u6807 ID\uFF08\u5DF2\u77E5\u65F6\u4F18\u5148\uFF09"),indicatorCode:o.string().min(1).optional().describe(
 "\u6307\u6807\u7F16\u7801"),projectCode:o.string().min(1).optional(),topic:o.string().min(1).optional(),version:o.string().min(1).optional().describe("\u671F\u671B\u7248\u672C\uFF1B\u5F53\u524D\u6307\u6807\u63A5\u53E3\u65E0\u7248\u672C\u5B57\u6BB5\uFF0C\u4F1A\u8BB0\u4E3A\u7F3A\u53E3"),
 owner:o.string().min(1).default("ana-indicator")}).strict();function g(t){if(!(t instanceof I))return!1;let c=t.detail;return c?.status===404||c?.businessCode===404}m(g,"isNotFound");var H={description:"\
 \u67E5\u8BE2\u6307\u6807\u53E3\u5F84\uFF08metadata \u4FA7\uFF0CQ4 \u51B3\u7B56\uFF09\u3002\u53EA\u8FD4\u56DE\u5B9A\u4E49\uFF0C\u4E0D\u8FD4\u56DE\u4E1A\u52A1\u6570\u636E\uFF1B\u540C\u540D/\u591A\u5019\u9009\u5FC5\u987B\u8BA9\u8C03\u7528\u65B9\u786E\u8BA4\uFF0C\u4E0D\u5F97\u4EFB\u9009\u3002",
-args:V.shape,async execute(t,c){try{let l=c.directory||c.worktree||process.cwd(),d=E(l,t.runId);if(!t.id&&!t.indicatorCode)throw D(r.INDICATOR_UNAVAILABLE,"\u9700\u8981\u6307\u6807 ID \u6216\u6307\u6807\u7F16\u7801");
+args:V.shape,async execute(t,c){try{let l=c.directory||c.worktree||process.cwd(),d=E(l,t.runId);if(!t.id&&!t.indicatorCode)throw b(r.INDICATOR_UNAVAILABLE,"\u9700\u8981\u6307\u6807 ID \u6216\u6307\u6807\u7F16\u7801");
 let R=U(d,"metadata.indicator");_(R,t.owner);let C=m(i=>i instanceof I?i.code===r.AUTH_DENIED?s(r.AUTH_DENIED,"\u6307\u6807\u63A5\u53E3\u53EF\u8FBE\uFF0C\u4F46\u5F53\u524D\u8D26\u53F7\u65E0\u6307\u6807\u67E5\u770B\u6743\u9650\u3002",
 {outcome:"unavailable",contract:"metadata-readonly",requirements:["\u7533\u8BF7\u6307\u6807\u7BA1\u7406/\u67E5\u770B\u6743\u9650"]}):i.code===r.API_UNAVAILABLE?s(r.API_UNAVAILABLE,"\u6307\u6807\u63A5\u53E3\u4E0D\u53EF\u8FBE\u3002",
 {outcome:"unavailable",contract:"metadata-readonly",requirements:["\u786E\u8BA4 dataforge-server \u53EF\u8BBF\u95EE","\u786E\u8BA4 DATAFORGE_API_HOST \u5DF2\u6CE8\u5165"]}):null:null,"metadataUnavaila\
@@ -19,8 +19,8 @@ projectCode,topic:n.topic,name:n.name})),requirements:["\u8BF7\u6307\u5B9A proje
 dicator",dataTypeId:"indicator",stream:"v1",ref:{code:u.indicatorCode,version:u.version??"unspecified"}}),y=j(l,d.runId,"indicator",{runId:d.runId,analysisType:d.analysisType,owner:t.owner,step:"indic\
 ator",channel:{id:"metadata.indicator",dataTypeId:"indicator",stream:"v1"},channelKey:v,scopeTicketId:d.runId,scan:{bytes:null,bytesUnavailable:!0,durationMs:0},indicatorRefs:[u],stats:[],samples:[],facts:[
 {key:"indicator.id",value:e.id??null,source:"metadata.indicators"},{key:"indicator.code",value:e.code??null,source:"metadata.indicators"},{key:"indicator.hasDefinition",value:!!e.businessDefinition,source:"\
-metadata.indicators"},{key:"indicator.hasCalcExpr",value:!!e.calcExpr,source:"metadata.indicators"},{key:"indicator.fieldCount",value:e.fields?.length??0,source:"metadata.indicators"}],gaps:p,createdAt:O()},
-v);return T(l,d.runId,{queries:1,rows:0},"ana_indicator"),b({outcome:"ok",indicator:{id:e.id,code:e.code,name:e.name,projectCode:e.projectCode,topic:e.topic,businessDefinition:e.businessDefinition,calcExpr:e.
+metadata.indicators"},{key:"indicator.hasCalcExpr",value:!!e.calcExpr,source:"metadata.indicators"},{key:"indicator.fieldCount",value:e.fields?.length??0,source:"metadata.indicators"}],gaps:p,createdAt:N()},
+v);return T(l,d.runId,{queries:1,rows:0},"ana_indicator"),O({outcome:"ok",indicator:{id:e.id,code:e.code,name:e.name,projectCode:e.projectCode,topic:e.topic,businessDefinition:e.businessDefinition,calcExpr:e.
 calcExpr,defaultFilter:e.defaultFilter,owners:[e.businessOwner,e.techOwner].filter(Boolean),refresh:[e.refreshInterval,e.refreshUnit,e.refreshDesc].filter(Boolean).join(" "),visibility:e.visibility,updatedAt:e.
 updatedAt,fields:(e.fields??[]).slice(0,100).map(i=>({name:i.fieldName,type:i.fieldType,comment:i.fieldComment}))},indicatorRef:u,gaps:p,evidencePath:y.path,reused:y.reused,note:"\u53E3\u5F84\u53EA\u7528\u4E8E\u89E3\u91CA\u4E0E\u5BF9\u8D26\uFF1B\u4E0D\u5F97\u636E\u6B64\u63A8\u65AD\u4E1A\u52A1\u6570\u636E"})}catch(l){
-return N(l)}}};export{H as default};
+return D(l)}}};export{H as default};

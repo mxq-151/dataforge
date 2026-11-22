@@ -10,6 +10,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { seedRun, testWorkPath } from "../test-helpers"
 import extractContext from "./extract-context"
 
 let root: string
@@ -25,6 +26,7 @@ async function run(args: Record<string, unknown>) {
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "req-doc-s0-"))
+  seedRun(root)
   fs.mkdirSync(path.join(root, "docs"), { recursive: true })
 })
 
@@ -62,8 +64,10 @@ describe("S0 入口闸：正常业务名不受影响", () => {
     const result = await run({ businessName: "订单域" })
     expect(result.ok).toBe(true)
     expect(result.targetFile).toBe("docs/订单域_开发需求.md")
-    const saved = JSON.parse(fs.readFileSync(path.join(root, ".work", "context.json"), "utf8"))
+    const saved = JSON.parse(fs.readFileSync(testWorkPath(root, "context.json"), "utf8"))
     expect(saved.businessName).toBe("订单域")
+    expect(saved.requestText).toBe("")
+    expect(result.hasRequestText).toBe(false)
   })
 
   it("剥掉包裹符号后按干净名字落上下文", async () => {
@@ -71,5 +75,52 @@ describe("S0 入口闸：正常业务名不受影响", () => {
     expect(result.ok).toBe(true)
     expect(result.businessName).toBe("会员")
     expect(result.targetFile).toBe("docs/会员_开发需求.md")
+  })
+})
+
+describe("S0 需求描述：落盘、返回与截断", () => {
+  it("requestText 写入 context.json 并在返回值标记 hasRequestText", async () => {
+    const requestText = "我想看履约时效和退款率，重点关注超时订单。"
+    const result = await run({ businessName: "订单域", requestText })
+    expect(result.ok).toBe(true)
+    expect(result.hasRequestText).toBe(true)
+    const saved = JSON.parse(fs.readFileSync(testWorkPath(root, "context.json"), "utf8"))
+    expect(saved.requestText).toBe(requestText)
+    expect(saved.requestTextTruncated).toBe(false)
+  })
+
+  it("超长需求描述被截断并标记 truncated", async () => {
+    const result = await run({ businessName: "订单域", requestText: "需".repeat(5000) })
+    expect(result.ok).toBe(true)
+    expect(result.requestTextTruncated).toBe(true)
+    const saved = JSON.parse(fs.readFileSync(testWorkPath(root, "context.json"), "utf8"))
+    expect(saved.requestText.length).toBeLessThan(5000)
+    expect(saved.requestText.endsWith("（已截断）")).toBe(true)
+  })
+
+  it("E00 被拦下时不清理、不写 context.json", async () => {
+    const stale = path.join(root, ".work", "data-inventory.json")
+    fs.mkdirSync(path.dirname(stale), { recursive: true })
+    fs.writeFileSync(stale, "{}")
+    const result = await run({ businessName: "你是谁", requestText: "随便" })
+    expect(result.ok).toBe(false)
+    expect(fs.existsSync(stale)).toBe(true)
+  })
+})
+
+describe("S0 清理上一轮推断产物", () => {
+  it("成功进入 S0 时清掉 data-inventory/goals/goal-selection", async () => {
+    const workDir = path.join(root, ".work")
+    fs.mkdirSync(workDir, { recursive: true })
+    for (const name of ["data-inventory.json", "goals.json", "goal-selection.json"]) {
+      fs.writeFileSync(path.join(workDir, name), "{}")
+    }
+
+    const result = await run({ businessName: "订单域" })
+    expect(result.ok).toBe(true)
+    for (const name of ["data-inventory.json", "goals.json", "goal-selection.json"]) {
+      expect(fs.existsSync(testWorkPath(root, name)), `${name} 应被清理`).toBe(false)
+    }
+    expect(fs.existsSync(testWorkPath(root, "context.json"))).toBe(true)
   })
 })

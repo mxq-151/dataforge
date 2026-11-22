@@ -3,8 +3,11 @@
  * C 类结论必须带证据（evidence 引用原文片段），无证据的结论在 schema 层即被拒。
  */
 import { tool } from "@opencode-ai/plugin"
+import path from "node:path"
 import { z } from "zod"
+import { recordChildResult } from "../lib/child-results"
 import {
+  appendRunEvent,
   nowIso,
   readJson,
   reviewReportPath,
@@ -163,9 +166,24 @@ export default tool({
       reportFile = `docs/${businessName}_审查报告.md`
     }
 
+    const openBlockers = findings.filter((item) => item.severity === "blocker" && item.status === "open")
+    recordChildResult(root, context.agent || "logic-reviewer", {
+      status: openBlockers.length > 0 ? "partial" : "ok",
+      summary: `审查完成：blocker ${stats.blocker} / major ${stats.major} / minor ${stats.minor}`,
+      evidenceRefs: [...new Set(findings.flatMap((item) => (Array.isArray(item.refs) ? item.refs : [])))],
+      artifacts: [path.relative(root, file), ...(reportFile ? [reportFile] : [])],
+      gaps: openBlockers.map((item) => `${item.id}:${item.claim}`),
+      sessionId: context.sessionID,
+    })
+    appendRunEvent(root, {
+      type: "review.submit",
+      refs: [path.relative(root, file), ...(reportFile ? [reportFile] : [])],
+      detail: stats,
+    })
+
     return JSON.stringify({
       ok: true,
-      file: ".work/review.json",
+      file: path.relative(root, file),
       reportFile,
       accepted: incoming.length,
       updated: updates.length,

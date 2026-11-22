@@ -5,6 +5,7 @@
  * （那套绑定 `.diag` 路径、D05 码与扫描字节）。这里的硬失败是 A05，
  * 读写仍走 `shared/lib/io` 的写锁事务。
  */
+import { budgetSpend, budgetSummary as sharedSummary, type BudgetState as SharedBudgetState } from "../../shared/lib/budget"
 import { nowIso, readJson, updateJson } from "../../shared/lib/io"
 import { CODES, LIMITS, budgetPath } from "./constants"
 import { aError } from "./client"
@@ -17,6 +18,40 @@ export type BudgetState = {
   used: { queries: number; rows: number }
   updatedAt: string
   trail: { at: string; label: string; queries: number; rows: number }[]
+}
+
+function toShared(state: BudgetState): SharedBudgetState {
+  return {
+    limits: { calls: state.limit.queries, rows: state.limit.rows },
+    usage: { calls: state.used.queries, rows: state.used.rows },
+    updatedAt: state.updatedAt,
+    trail: state.trail.map((entry) => ({
+      at: entry.at,
+      label: entry.label,
+      cost: { calls: entry.queries, rows: entry.rows },
+    })),
+  }
+}
+
+function fromShared(base: BudgetState, shared: SharedBudgetState): BudgetState {
+  return {
+    ...base,
+    limit: {
+      queries: shared.limits.calls ?? base.limit.queries,
+      rows: shared.limits.rows ?? base.limit.rows,
+    },
+    used: {
+      queries: shared.usage.calls ?? 0,
+      rows: shared.usage.rows ?? 0,
+    },
+    updatedAt: shared.updatedAt,
+    trail: shared.trail.map((entry) => ({
+      at: entry.at,
+      label: entry.label,
+      queries: entry.cost.calls ?? 0,
+      rows: entry.cost.rows ?? 0,
+    })),
+  }
 }
 
 function stateOf(runId: string): BudgetState {
@@ -65,19 +100,19 @@ export function spend(root: string, runId: string, cost: BudgetCost, label: stri
 
   const result = updateJson<BudgetState>(budgetPath(root, runId), (current) => {
     const base = current ?? stateOf(runId)
-    const nextQueries = base.used.queries + queries
-    const nextRows = base.used.rows + rows
-    if (nextQueries > base.limit.queries || nextRows > base.limit.rows) {
-      exhausted = { queries: nextQueries, rows: nextRows, limit: base.limit }
+    const spent = budgetSpend(toShared(base), { calls: queries, rows }, label)
+    if (!spent.ok) {
+      exhausted = {
+        queries: base.used.queries + queries,
+        rows: base.used.rows + rows,
+        limit: {
+          queries: spent.state.limits.calls ?? base.limit.queries,
+          rows: spent.state.limits.rows ?? base.limit.rows,
+        },
+      }
       return undefined
     }
-    const trail = [...base.trail, { at: nowIso(), label, queries, rows }].slice(-40)
-    return {
-      ...base,
-      used: { queries: nextQueries, rows: nextRows },
-      updatedAt: nowIso(),
-      trail,
-    }
+    return fromShared(base, spent.state)
   })
 
   if (exhausted) {
@@ -107,15 +142,16 @@ export function budgetSummary(state: BudgetState): {
   rowsLeft: number
   exhausted: boolean
 } {
-  const queriesLeft = Math.max(0, state.limit.queries - state.used.queries)
-  const rowsLeft = Math.max(0, state.limit.rows - state.used.rows)
+  const summary = sharedSummary(toShared(state))
+  const queries = summary.dimensions.find((item) => item.dimension === "calls")
+  const rows = summary.dimensions.find((item) => item.dimension === "rows")
   return {
-    queriesUsed: state.used.queries,
-    queriesLimit: state.limit.queries,
-    rowsUsed: state.used.rows,
-    rowsLimit: state.limit.rows,
-    queriesLeft,
-    rowsLeft,
-    exhausted: queriesLeft === 0 || rowsLeft === 0,
+    queriesUsed: queries?.used ?? 0,
+    queriesLimit: queries?.limit ?? 0,
+    rowsUsed: rows?.used ?? 0,
+    rowsLimit: rows?.limit ?? 0,
+    queriesLeft: queries?.remaining ?? 0,
+    rowsLeft: rows?.remaining ?? 0,
+    exhausted: (queries?.remaining ?? 0) === 0 || (rows?.remaining ?? 0) === 0,
   }
 }

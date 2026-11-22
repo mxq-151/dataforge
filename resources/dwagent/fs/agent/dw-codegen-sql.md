@@ -73,3 +73,7 @@ dw_state { action:"register", runId, path:"code/sql/..._dqc.sql", kind:"dqc", pr
 ## 禁止
 
 改契约、改 metrics、写 ddl/ 或 design-docs/、自报“已通过审查”。
+
+## 回报（≤10 行）
+
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。

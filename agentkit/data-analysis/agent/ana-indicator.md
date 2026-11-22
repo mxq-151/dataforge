@@ -70,3 +70,5 @@ tools:
 - `indicatorRefs` 必须回填；
 - `unknowns` 写清「版本未确认」「数值未对账」等；
 - 回传 ≤15 行：口径是否齐全、差异点、级别、缺口。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径。
+- 回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）；全文已在 findings.json，只回摘要。

@@ -192,7 +192,9 @@ tools:
 
 - FAILED：无调度侧 ≤18 次；含调度侧 ≤15 次；gate 命中时 ≤14 / ≤8。
 - SLOW：≤16 次；含调度侧 ≤10 次。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径，不认识的字段忽略。
 - 最终回传 ≤40 行，末尾带 `schedulerSideSuspected`。
+- 回传末尾附 `ChildResult` JSON：`{"schemaVersion":1,"status":"ok|partial|failed|blocked","summary":"...","evidenceRefs":[],"artifacts":[],"gaps":[],"budgetSpent":{},"needs":[]}`；全文已在 findings.json，只回摘要。
 
 ## 硬约束
 

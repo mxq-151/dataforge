@@ -5,6 +5,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { seedRun } from "../test-helpers"
 import finalizeDoc from "../tool/finalize-doc"
 
 const metric = (delivery: unknown) => ({
@@ -53,7 +54,7 @@ const sections = (delivery: unknown) => ({
 
 function workspace(payload: ReturnType<typeof sections>): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "req-finalize-"))
-  fs.mkdirSync(path.join(root, ".work"), { recursive: true })
+  seedRun(root)
   for (const [id, value] of Object.entries(payload)) {
     fs.writeFileSync(
       path.join(root, `.work/sec${id}.json`),

@@ -66,3 +66,7 @@ dw_state { action:"register", runId, path:"code/pyspark/...", kind:"code", produ
 ## 禁止
 
 改契约/metrics、写 SQL 业务任务以外的目录、自报通过。
+
+## 回报（≤10 行）
+
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。

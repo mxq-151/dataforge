@@ -139,7 +139,16 @@ export default tool({
 
       if (args.kind === "handoff") {
         const saved = saveHandoff(root, args.runId, scope.engine, args.payload ?? {})
-        return toolOk({ runId: args.runId, kind: "handoff", fromEngine: scope.engine, path: saved })
+        return toolOk({
+          runId: args.runId,
+          kind: "handoff",
+          fromEngine: scope.engine,
+          to: saved.direction.to,
+          path: saved.path,
+          bytes: saved.bytes,
+          usage: "lead-only",
+          note: "handoff 只是线索不是证据；接收方必须用自己的通道重新取证。",
+        })
       }
 
       if (!args.payload) return toolFail(CODES.SCHEMA, "kind=evidence 时必须提供 payload")

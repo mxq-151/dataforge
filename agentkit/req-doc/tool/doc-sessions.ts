@@ -6,10 +6,13 @@
  * 压成一份映射，编排器修订/复审时按它取 id，不必翻 sec 文件或凭记忆。
  */
 import { tool } from "@opencode-ai/plugin"
+import { REQ_BUDGET_DEFAULTS } from "../lib/budget"
+import { contextPacket } from "../../shared/lib/protocol"
 import {
   CHAPTERS,
   CHAPTER_IDS,
   readJson,
+  readRunState,
   secPath,
   workPath,
   type SectionState,
@@ -22,6 +25,8 @@ type Entry = {
   taskId: string | null
   revision: number
   updatedAt: string
+  /** 续跑策略：有 taskId 就复用原会话，否则只能新建。 */
+  resume: "resume" | "new"
 }
 
 type ReviewFile = { reviewerSessionId?: string; updatedAt?: string }
@@ -43,19 +48,77 @@ export default tool({
         taskId: state.writerSessionId ?? null,
         revision: state.revision,
         updatedAt: state.submittedAt,
+        resume: state.writerSessionId ? "resume" : "new",
       })
     }
     const review = readJson<ReviewFile>(workPath(root, "review.json"))
     const missing = entries.filter((entry) => !entry.taskId).map((entry) => entry.chapter)
 
+    const contextFile = readJson<any>(workPath(root, "context.json"))
+    const inventory = readJson<any>(workPath(root, "data-inventory.json"))
+    const goal = readJson<any>(workPath(root, "goal-selection.json"))
+    const budget = readJson<{ limits?: Record<string, number>; usage?: Record<string, number> }>(
+      workPath(root, "budget.json"),
+    )
+    const businessName = contextFile?.businessName ?? null
+    const runState = readRunState(root)
+    const runId =
+      runState?.runId ??
+      (typeof contextFile?.runId === "string" ? contextFile.runId : null) ??
+      businessName
+    const packet = contextPacket({
+      ...(runId ? { runId } : {}),
+      ...(typeof goal?.goal === "string" ? { objective: goal.goal } : {}),
+      target: businessName
+        ? { businessName, targetFile: contextFile?.targetFile ?? null }
+        : null,
+      evidencePaths: [
+        ".work/context.json",
+        ".work/data-inventory.json",
+        ".work/goal-selection.json",
+        ".work/budget.json",
+      ],
+      constraints: [
+        "只读证据文件，不改 .work 下的输入",
+        "正文不得出现表名/字段名（R15）",
+        "不得读工具实现或 node_modules",
+      ],
+      budget: budget?.limits ?? { ...REQ_BUDGET_DEFAULTS },
+      returnContract: {
+        format: "child-result-json",
+        summaryMaxLines: 12,
+        requiredFields: ["status", "summary", "evidenceRefs", "artifacts", "gaps", "budgetSpent", "needs"],
+      },
+      extras: {
+        businessName,
+        goalSelectionPath: ".work/goal-selection.json",
+        dataInventoryPath: ".work/data-inventory.json",
+        dataInventoryStatus: inventory?.status ?? null,
+        existingMetricCount: Array.isArray(contextFile?.existingMetricNames)
+          ? contextFile.existingMetricNames.length
+          : 0,
+        budgetUsage: budget?.usage ?? null,
+        parentSessionId: runState?.parentSessionId ?? contextFile?.parentSessionId ?? null,
+      },
+    })
+
     return JSON.stringify({
       ok: true,
-      businessName: readJson<{ businessName?: string }>(workPath(root, "context.json"))?.businessName ?? null,
+      runId: runId ?? null,
+      businessName,
+      contextPacket: packet,
       chapters: entries,
       reviewer: review?.reviewerSessionId
-        ? { taskId: review.reviewerSessionId, updatedAt: review.updatedAt ?? null }
+        ? { taskId: review.reviewerSessionId, resume: "resume", updatedAt: review.updatedAt ?? null }
         : null,
       missingSessionChapters: missing,
+      protocol: {
+        resume: "task_id",
+        summary: "latest-delta",
+        artifacts: "latest-revision",
+        gaps: "carry-open",
+        note: "续跑同一 task_id 时，summary 只写本次变更；artifacts 以最新 revision 为准；未声明 fixed 的旧 gaps 继续传递。",
+      },
       note:
         missing.length > 0
           ? `第 ${missing.join("、")} 章没有记录 writerSessionId（旧版本提交），这些章节只能新建会话修订。`

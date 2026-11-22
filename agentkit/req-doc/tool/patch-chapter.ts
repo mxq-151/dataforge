@@ -12,6 +12,7 @@ import {
   readJson,
   ruleOf,
   secPath,
+  snapshotSection,
   updateJson,
   type ChapterId,
   type SectionState,
@@ -87,9 +88,10 @@ export default tool({
     }
 
     let revision = 0
+    let next: SectionState | null = null
     updateJson<SectionState>(file, (previous) => {
       revision = (previous?.revision ?? 0) + 1
-      return {
+      next = {
         chapter,
         payload: parsed.data,
         submittedAt: nowIso(),
@@ -97,7 +99,9 @@ export default tool({
         writerSessionId: previous?.writerSessionId,
         patchedAt: nowIso(),
       }
+      return next
     })
+    if (next) snapshotSection(root, next)
 
     return JSON.stringify({
       ok: true,

@@ -40,6 +40,29 @@ describe('routeTaskInput：业务名任务（需求编写 / 数仓开发）', ()
     }
   });
 
+  test('首行业务名 + 多行需求描述不再被判为闲聊', () => {
+    const inputs = [
+      '订单域\n我想看履约时效和退款率，重点关注超时订单。',
+      '`订单域`\n需求：提升复购率？顺便看下退款。',
+      '业务名称：订单域\n需求描述：\n关注超时订单与退款率',
+      '业务名：会员\n按季度看复购变化'
+    ];
+    for (const text of inputs) {
+      assert.equal(routeTaskInput(REQ_DOC, text).command, true, `应发命令：${text}`);
+    }
+  });
+
+  test('没有合法业务名时仍改走对话', () => {
+    for (const text of [
+      '我想看履约时效和退款率',
+      '订单域：我想看履约时效',
+      '你好\n订单域',
+      '你是谁？\n订单域'
+    ]) {
+      assert.equal(routeTaskInput(REQ_DOC, text).command, false, `应改走对话：${text}`);
+    }
+  });
+
   test('结构化参数与需求文档路径不下沉为对话', () => {
     assert.equal(routeTaskInput(DW_DEV, '--req docs/订单域_开发需求.md').command, true);
     assert.equal(routeTaskInput(DW_DEV, 'docs/订单域_开发需求.md').command, true);

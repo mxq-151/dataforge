@@ -55,4 +55,6 @@ tools:
 
 ## 回报（≤20 行）
 
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+
 verdict、Blocker 数、按文件前 3 条、是否收敛。

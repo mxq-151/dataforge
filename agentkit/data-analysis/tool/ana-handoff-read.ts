@@ -1,10 +1,9 @@
 import { tool } from "@opencode-ai/plugin"
-import fs from "node:fs"
-import path from "node:path"
 import { z } from "zod"
-import { CODES, LIMITS } from "../lib/constants"
+import { CODES, HANDOFF_DIRECTIONS, LIMITS } from "../lib/constants"
 import { aError, toolError, toolOk, toolFail } from "../lib/client"
 import { loadScope } from "../lib/scope"
+import { ProtocolError, readHandoffFile } from "../../shared/lib/protocol"
 
 /**
  * 只读读取 T5（任务诊断）产出的 handoff。
@@ -31,38 +30,44 @@ export default tool({
         throw aError(CODES.SCHEMA_INVALID, "sourceRunId / fromEngine 含非法字符")
       }
 
-      const handoffRoot = path.resolve(root, ".diag", "runs", args.sourceRunId, "handoff")
-      const file = path.resolve(handoffRoot, `${args.fromEngine}.json`)
-      if (!file.startsWith(`${handoffRoot}${path.sep}`) && file !== handoffRoot) {
-        throw aError(CODES.WRITE_FORBIDDEN, "handoff 路径越界")
-      }
-
-      if (!fs.existsSync(file)) {
-        return toolFail(CODES.HANDOFF_UNAVAILABLE, `未找到 handoff：.diag/runs/${args.sourceRunId}/handoff/${args.fromEngine}.json`, {
-          requirements: [
-            "确认诊断 runId 是否正确",
-            "T5 当前未实现 handoff 产出：需要先由诊断类型生成只读 handoff",
-          ],
-        })
-      }
-
-      const size = fs.statSync(file).size
-      if (size > LIMITS.handoffBytes) {
-        return toolFail(CODES.HANDOFF_UNAVAILABLE, `handoff 文件过大（${size} 字节），拒绝加载`, {
-          requirements: [`handoff 需裁剪到 ${LIMITS.handoffBytes} 字节以内`],
-        })
-      }
-
-      let parsed: unknown
+      let content: ReturnType<typeof readHandoffFile>
       try {
-        parsed = JSON.parse(fs.readFileSync(file, "utf8"))
-      } catch {
-        throw aError(CODES.SCHEMA_INVALID, "handoff 不是合法 JSON")
+        content = readHandoffFile({
+          root,
+          stateDir: ".diag",
+          runId: args.sourceRunId,
+          from: args.fromEngine,
+          to: "data-analysis",
+          allowed: HANDOFF_DIRECTIONS,
+          maxBytes: LIMITS.handoffBytes,
+        })
+      } catch (error) {
+        if (error instanceof ProtocolError && error.code === "HANDOFF_MISSING") {
+          return toolFail(CODES.HANDOFF_UNAVAILABLE, `未找到 handoff：.diag/runs/${args.sourceRunId}/handoff/${args.fromEngine}.json`, {
+            requirements: [
+              "确认诊断 runId 是否正确",
+              "确认 task-diag 已按共享协议写出 handoff",
+            ],
+          })
+        }
+        if (error instanceof ProtocolError && error.code === "HANDOFF_TOO_LARGE") {
+          return toolFail(CODES.HANDOFF_UNAVAILABLE, `handoff 文件过大，拒绝加载：${error.message}`, {
+            requirements: [`handoff 需裁剪到 ${LIMITS.handoffBytes} 字节以内`],
+          })
+        }
+        if (error instanceof ProtocolError && (error.code === "HANDOFF_DIRECTION" || error.code === "HANDOFF_INVALID")) {
+          return toolFail(CODES.HANDOFF_UNAVAILABLE, error.message, {
+            requirements: ["只接受 task-diag → data-analysis 的单向 handoff"],
+          })
+        }
+        throw error
       }
 
-      const data = (parsed ?? {}) as Record<string, unknown>
+      const data = content.data
       return toolOk({
-        source: file.replace(`${root}/`, ""),
+        source: content.path,
+        bytes: content.bytes,
+        schemaVersion: typeof data.schemaVersion === "number" ? data.schemaVersion : 0,
         usage: "lead-only",
         summary: {
           engine: data.engine ?? args.fromEngine,

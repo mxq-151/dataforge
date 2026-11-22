@@ -1,15 +1,15 @@
 /**
  * 统一后端出口（data-analysis）。
  *
- * 传输层直接复用 `task-diag/lib/http.ts` 与 `task-diag/lib/telemetry.ts`：
+ * 传输层直接复用 `shared/lib/http.ts` 与 `task-diag/lib/telemetry.ts`：
  * 超时、`{code,message,data}` 信封解包、`/api` 路径限制、工具返回体收窄都只有一份实现。
  * 本文件只做两件事：
- * 1. 把 task-diag 的 D 段错误重映射到 A 段（分析类型不产生 D 码）；
+ * 1. 把共享层与领域无关的失败分类（auth/not_found/conflict/bad_request/unavailable）重映射到 A 段；
  * 2. 提供工具侧统一的 `toolOk/toolFail/toolError`，其中 `toolError` 只认 A 段。
  *
  * 工具不得绕过本文件自行拼 URL 或直接 fetch。
  */
-import { DiagError, requestJson, toolFail, toolOk, type QueryValue } from "../../task-diag/lib/http"
+import { HttpError, requestJson, toolFail, toolOk, type QueryValue } from "../../shared/lib/http"
 import type { TelemetryResponse } from "../../task-diag/lib/telemetry"
 import { CODES } from "./constants"
 
@@ -30,22 +30,27 @@ export function aError(code: string, message: string, detail?: unknown): Analysi
 }
 
 /**
- * 把传输层的 D 段错误重映射到 A 段：
- * - 401/403 → A13（接口可达但无权限，不能与「不可达」混为一谈）；
- * - 业务 code=400 / HTTP 400 → A06（请求参数不合法，属于调用方问题，不是接口不可达）；
- * - 其它 → A08（不可达/后端异常）。原始 detail 保留，便于工具区分 404。
+ * 把共享层的失败分类重映射到 A 段：
+ * - auth → A13（接口可达但无权限，不能与「不可达」混为一谈）；
+ * - not_found → A16；
+ * - conflict → A17；
+ * - bad_request / 业务 code=400 → A06；
+ * - 其它 → A08（不可达/后端异常）。
  */
 function remap(error: unknown): AnalysisError {
   if (error instanceof AnalysisError) return error
-  if (error instanceof DiagError) {
-    const detail = error.detail as { status?: number; businessCode?: number } | undefined
-    if (detail?.status === 401 || detail?.status === 403) {
-      return new AnalysisError(CODES.AUTH_DENIED, error.message, error.detail)
-    }
-    if (detail?.businessCode === 400 || detail?.status === 400) {
-      return new AnalysisError(CODES.SCHEMA_INVALID, error.message, error.detail)
-    }
-    return new AnalysisError(CODES.API_UNAVAILABLE, error.message, error.detail)
+  if (error instanceof HttpError) {
+    const code =
+      error.kind === "auth"
+        ? CODES.AUTH_DENIED
+        : error.kind === "not_found"
+          ? CODES.NOT_FOUND
+          : error.kind === "conflict"
+            ? CODES.CONFLICT
+            : error.kind === "bad_request"
+              ? CODES.SCHEMA_INVALID
+              : CODES.API_UNAVAILABLE
+    return new AnalysisError(code, error.message, error.detail)
   }
   return new AnalysisError(CODES.API_UNAVAILABLE, error instanceof Error ? error.message : String(error))
 }
@@ -56,7 +61,11 @@ export function metadataGet<T>(
   query?: Record<string, QueryValue | QueryValue[]>,
   timeoutMs?: number,
 ): Promise<T> {
-  if (!path.startsWith("/api/metadata/") && path !== "/api/agent/retrieval/tables") {
+  if (
+    !path.startsWith("/api/metadata/") &&
+    path !== "/api/agent/retrieval/tables" &&
+    path !== "/api/agent/retrieval/table-detail"
+  ) {
     return Promise.reject(aError(CODES.CHANNEL_FORBIDDEN, `metadata 通道不允许访问：${path}`))
   }
   return apiGet<T>(path, query, timeoutMs)

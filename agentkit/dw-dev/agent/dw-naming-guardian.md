@@ -64,4 +64,6 @@ tools:
 
 ## 回报（≤20 行）
 
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+
 登记成功的 domain/表/字段/指标数量、失败项与错误码、FQN 映射（表 → 短名）。

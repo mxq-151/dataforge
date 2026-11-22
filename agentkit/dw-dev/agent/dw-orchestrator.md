@@ -38,6 +38,8 @@ tools:
 
 ## 可用工具
 
+工具返回统一按 `ok / code / message` 读取；`error` 是兼容字段；`truncated=true` 表示返回体已收窄，不得按全量解读。
+
 | 工具 | 用途 |
 |---|---|
 | `dw_state` | run/stage/gate/artifact/expected/attempt/reopen/review/resume/budget/usage/render |
@@ -55,10 +57,36 @@ tools:
 
 ### S0 初始化 / 续跑
 
-- 新 run：`dw_state init { runId, reqPath, deliveryPath?, operator, tables }`；同一工作区只允许一个 active run。
+- 新 run：`dw_state init { reqPath, deliveryPath?, operator, tables }`；`runId` 可省略，工具会生成真实运行标识 `yyyyMMddTHHmmss-{4hex}` 并在返回的 `run.runId` 给出。同一工作区只允许一个 active run。
+- **runId 是唯一运行身份**：不得用业务名/需求名充当；拿到后原样传给所有子代理，续跑只用 `runId` 找回原状态，不能按名字重算。
 - `deliveryPath` 缺省由 `reqPath` 同名推导：`docs/{业务}_开发需求.md` → `docs/{业务}_交付映射.json`。`status` 会返回 `deliveryPath` 与 `deliveryPresent`。
 - 续跑：`dw_state resume { runId, force }`；blocked/budget_paused 必须人工 `--force`。
-- 每次派发前 `dw_state status` 看预算；`budget.level=soft` 时非核心 agent 降级 small_model、该 Gate 重试上限 1；`exhausted` 立即停派并交人工。
+- 每次派发前 `dw_state status` 看预算；`budget.level=soft` 时非核心 agent 降级 small_model、该 Gate 重试上限 1；`exhausted` 立即停派并交人工。80% 软限暂停、人工批准追加预算的策略不变。
+
+### 子代理派发：统一 ContextPacket
+
+所有 `task` 派发载荷统一为：
+
+```
+runId / objective / evidencePaths / target / timeRange / constraints / budget / returnContract / extras
+```
+
+- `runId`：`dw_state init` 返回的真实运行标识。
+- `evidencePaths`：`reqPath`、`deliveryPath`、`runs/{runId}/req_spec.json`、`metrics_spec.json`、`contract.json`、`review_report.json` 等本 Gate 实际需要的文件。
+- `constraints`：只读输入；不改 `.dwagent/state.json`；结论只经 `dw_submit_*` / `dw_state` 落盘；不得读其他 agent 的推理过程。
+- `budget`：取 `dw_state status` 的预算视图；`soft/exhausted` 的处理仍按上面的暂停策略。
+- `returnContract`：`child-result-json`（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）。
+- `scopePath/capabilitiesPath`：dw-dev 没有对应票据时省略；缺字段回退旧派发文字，不认识的字段放 extras。
+- `extras`：Gate 编号、期望产物清单、命名/契约约束等本 Gate 私有信息。
+
+### 子代理回传解析（ChildResult）
+
+优先解析回传末尾的 `ChildResult` JSON；缺失时按旧摘要文本处理，不报错、不因格式重派。
+
+- `status=ok|partial` 可用；`partial` 的 `gaps` 必须进 Gate 报告；`failed|blocked` 视为该次派发无有效产出，按原重试/blocked 规则处理。
+- `artifacts` 只用于定位全文（`runs/{runId}/**`）；W 系列错误码与门禁判定仍由确定性工具给出，编排器不改写。
+- `needs` 非空时先补齐上下文再决定是否重派；同一 Gate 的 3 次上限不变。
+- `budgetSpent` 只记账；不得据此把软限暂停改成硬失败。
 
 ### G1 需求解析
 

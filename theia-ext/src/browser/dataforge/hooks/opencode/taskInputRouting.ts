@@ -14,6 +14,7 @@
  * 这里只做纯文本判断，不依赖 React、不发请求，便于单测。
  */
 import type { AgentKitTaskDef } from './agentKitTasks';
+import { parseRequirementInput } from './requirementInput';
 
 export interface TaskInputRoute {
   /** true = 发 session.command（命令模板）；false = 发 session.prompt（普通对话） */
@@ -55,8 +56,10 @@ const NAME_REJECT: { reason: string; pattern: RegExp }[] = [
     reason: '是求助口吻',
     pattern: /^(请问|请帮|帮我|帮忙|麻烦|我想问|想请教|请教|问一下|咨询|解释一下|说明一下|告诉我|查一下|看一下|看看)/
   },
+  { reason: '是需求描述，缺少业务名称', pattern: /^(我想|我要|我需要|想看|希望|想要|准备|打算)/ },
   { reason: '以疑问词开头', pattern: /^(如何|怎么|为什么|为何|什么是|是什么|是否|能否|可不可以|可以帮)/ },
   { reason: '是写作指令', pattern: /(编写|撰写|写[一]?[份个篇]?|生成|整理|输出|产出|做[一]?[份个篇]?).{0,24}(需求文档|开发需求|需求|文档)$/ },
+  { reason: '含冒号，需求描述请另起一行', pattern: /[：:]/ },
   { reason: '句末是语气词', pattern: /[吗呢]$/ },
   { reason: '含路径分隔符', pattern: /[\\/]|\.\./ }
 ];
@@ -64,30 +67,17 @@ const NAME_REJECT: { reason: string; pattern: RegExp }[] = [
 /** 业务名称上限：再长基本是一句话，做文件名也不合适。 */
 const MAX_NAME_LENGTH = 30;
 
-/** 去掉包裹符号（反引号/引号/书名号）。 */
-function unwrap(text: string): string {
-  const pairs: [string, string][] = [
-    ['`', '`'],
-    ['"', '"'],
-    ["'", "'"],
-    ['「', '」'],
-    ['“', '”'],
-    ['《', '》']
-  ];
-  for (const [open, close] of pairs) {
-    if (text.length > open.length + close.length && text.startsWith(open) && text.endsWith(close)) {
-      return text.slice(open.length, -close.length).trim();
-    }
-  }
-  return text;
-}
-
 /** 整句是否只是寒暄/在问助手本身。 */
 export function isMetaChat(text: string): boolean {
   const trimmed = text.trim().replace(TAIL_PUNCT, '');
   if (!trimmed) return false;
   const candidates = [trimmed, trimmed.replace(TAIL_PARTICLE, '')];
   return META_EXACT.some(pattern => candidates.some(candidate => candidate.length > 0 && pattern.test(candidate)));
+}
+
+/** 业务名本身是否像一句对话（寒暄/元问题），避免「你好\n订单域」被开跑。 */
+function isConversationalName(name: string): boolean {
+  return isMetaChat(name);
 }
 
 /**
@@ -103,8 +93,12 @@ export function routeTaskInput(task: AgentKitTaskDef, raw: string): TaskInputRou
   // 发送前校验生成的结构化参数与需求文档路径，按任务输入处理
   if (/^--/.test(text) || /^docs\/.+_开发需求\.md$/.test(text)) return { command: true };
 
-  const name = unwrap(text);
-  if (name.length > MAX_NAME_LENGTH) return { command: false, reason: '过长，像一段描述' };
+  // 需求编写：首行业务名 + 其余需求描述。只校验业务名这一段，
+  // 需求描述里的标点、问句、多行不再把整条输入判成闲聊。
+  const { businessName: name } = parseRequirementInput(text);
+  if (!name) return { command: false, reason: '缺少业务名称' };
+  if (name.length > MAX_NAME_LENGTH) return { command: false, reason: '业务名称过长，像一段描述' };
+  if (isConversationalName(name)) return { command: false, reason: '业务名称是寒暄或元问题' };
   for (const { reason, pattern } of NAME_REJECT) {
     if (pattern.test(name)) return { command: false, reason };
   }

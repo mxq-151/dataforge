@@ -38,4 +38,6 @@ tools:
 
 ## 回报（≤20 行）
 
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+
 每项状态（DDL/SQL/Python/JVM/DQC/DAG/EXPLAIN）、失败摘要（≤3 条/项）、test_report 路径、是否全部 pass。

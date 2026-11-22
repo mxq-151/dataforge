@@ -37,6 +37,8 @@ permission:
 ```
 `requirementId` 必须形如 `REQ-001`；`dataOwner` 写真实负责团队，不得用「待定」。
 
+`goalSource` / `goalConfidence` / `goalEvidence` 是**内部字段（可选）**：编排器从 ContextPacket 的 goal-selection 内容给出时原样复制，未给出就整组省略。不得自行编造 evidence，也不得把推断目标标成 `goalSource=user`。`businessGoal` 必须与 goal-selection 的 `goal` 一致，不要另起一个目标。若 `audiences` / `decisionScenes` 为空（用户只给了目标），按 `requestText` 与业务目标补齐，至少各 1 条。
+
 第 2 章 `可分析场景梳理`（按场景逐条，不编号会自动渲染为「场景 1/2/3」）
 ```json
 {
@@ -121,6 +123,14 @@ permission:
 ```
 确实没有待确认问题时提交空数组 `{"questions": []}`。
 
+如果第 1 章 `goalSource=derived`（不是 `derived-confirmed`），必须追加一条**非阻断**确认问题，例如：
+
+```json
+{ "question": "业务目标「…」是根据现有数据推断的，请确认是否符合预期", "impact": "不确认会影响指标选择与场景范围" }
+```
+
+这条问题的 `impact` 不要出现「阻断」「阻塞」「无法落数」「无法取数」「不可用」等词；`goalSource=user` 或 `derived-confirmed` 时，不要为目标本身追加问题。
+
 # 提交前自检（审查最常驳回的六类）
 
 逐条对一遍再提交，命中就地改，不要等审查环节打回：
@@ -134,7 +144,9 @@ permission:
 
 # 工作方式
 
-1. **一次读完再动手**：先读 `.work/context.json` 与已提交的 `sec*.json`（编排器已给摘要时只读缺失部分），把本批 1~3 章的信息一次取全，不要为每章重复探索目录。若编排器说明这是**修订**，你就在原会话里续跑，该章内容已在上下文中：直接按清单改，不要重读全文。
+- `.work` 现在是 run 级布局：文件在 `.work/runs/<runId>/chapters|inputs|evidence|decisions|reviews/` 下；正文里的 `.work/sec{N}.json` 是逻辑名，实际路径以 `submit-chapter` 返回和 ContextPacket `evidencePaths` 为准。
+
+1. **一次读完再动手**：先读 ContextPacket `evidencePaths` 给出的 `context.json` 与已提交的 `chapters/sec*.json`（编排器已给摘要时只读缺失部分），把本批 1~3 章的信息一次取全，不要为每章重复探索目录。若编排器说明这是**修订**，你就在原会话里续跑，该章内容已在上下文中：直接按清单改，不要重读全文。`evidencePaths` 与 `extras` 的 `goalSelectionPath/dataInventoryPath` 是唯一入口；没有的字段就当作缺失，不要按旧扁平路径猜。
 2. 判断本批每章需要哪些信息；能从编排器给的上下文里拿到的直接用；拿不到的写进第 9 章（若本轮不写第 9 章，在返回值里说明「需登记到第 9 章：…」）。查证最多三轮，仍未命中就登记待确认，禁止用常识补源系统或指标。
 3. 按自检清单逐条核对：字段齐全且逐字对齐、业务语言、无竖线/换行、枚举合法。
 4. 逐章调 `submit-chapter`（`{ chapter, payload }`），一章一次；本批有几章就提交几次，全部提交完再返回。
@@ -144,3 +156,5 @@ permission:
 # 返回格式
 
 只返回一段简报：每章一行 `第 N 章已提交（revision=x）`，失败章写 `第 N 章失败：<错误码列表>`，需登记第 9 章的写 `待登记：…`。不要回传 payload 全文，也不要把多章内容拼成一段。
+
+末尾附 `ChildResult` JSON：`status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs`。续跑同一会话时，`summary` 只写本次修订 delta，`artifacts` 用 `submit-chapter` 返回的 `file`，`gaps` 写该章当前未解决项。

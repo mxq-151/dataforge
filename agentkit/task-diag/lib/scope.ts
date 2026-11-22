@@ -18,11 +18,11 @@ import { diagError } from "./http"
 import {
   CODES,
   DIAG_DIR,
+  HANDOFF_DIRECTIONS,
   SHARED_CHANNELS,
   channelIdentityOf,
   channelsOf,
   evidenceDir,
-  handoffPath,
   isSafeRunId,
   ownerEngineOfChannel,
   scopePath,
@@ -30,6 +30,12 @@ import {
 } from "./constants"
 import { EvidencePackSchema, ScopeSchema, type EvidencePack, type Scope, type Target } from "./schema"
 import { readJson, writeJsonAtomic, nowIso } from "../../shared/lib/io"
+import {
+  ProtocolError,
+  readHandoffFile,
+  writeHandoff,
+  type HandoffFile,
+} from "../../shared/lib/protocol"
 
 
 export function ensureRunId(runId: string): string {
@@ -220,20 +226,56 @@ export function saveEvidencePack(
 }
 
 // ── 交接包（复用型引擎）────────────────────────────────────────────────
+/** 把共享协议错误映射到既有 D 码，不新增错误码。 */
+function handoffFailure(error: unknown): never {
+  if (error instanceof ProtocolError) {
+    if (error.code === "HANDOFF_TOO_LARGE") throw diagError(CODES.WRITE_FORBIDDEN, error.message)
+    if (error.code === "HANDOFF_DIRECTION" || error.code === "HANDOFF_INVALID") {
+      throw diagError(CODES.SCOPE_DENIED, error.message)
+    }
+    throw diagError(CODES.SCHEMA, error.message)
+  }
+  throw error
+}
+
 /**
  * 切缝：作业侧证据（YARN/Spark 日志、Spark 指标）归 spark agent，且只取一次；
- * 复用型引擎的 agent 不调用任何日志/指标工具，只读上游写下的交接包，补充自身侧缺口。
- * 当前没有引擎声明 handoffFrom，本设施保留为通用能力。
+ * 复用型引擎只读上游写下的交接包，补充自身侧缺口。
+ *
+ * 写交接包：固定 `<runId>/handoff/<engine>.json`，方向白名单 engine → data-analysis，
+ * 默认上限 64KB；超限或越界直接失败，不静默截断。
  */
-export function saveHandoff(root: string, runId: string, fromEngine: string, payload: unknown): string {
-  const file = handoffPath(root, runId, fromEngine)
-  fs.mkdirSync(path.dirname(file), { recursive: true })
-  writeJsonAtomic(file, { runId, fromEngine, createdAt: nowIso(), ...(payload as Record<string, unknown>) })
-  return path.relative(root, file)
+export function saveHandoff(root: string, runId: string, fromEngine: string, payload: unknown): HandoffFile {
+  try {
+    return writeHandoff({
+      root,
+      stateDir: DIAG_DIR,
+      runId,
+      from: fromEngine,
+      to: "data-analysis",
+      payload,
+      allowed: HANDOFF_DIRECTIONS,
+    })
+  } catch (error) {
+    return handoffFailure(error)
+  }
 }
 
 export function readHandoff<T = Record<string, unknown>>(root: string, runId: string, fromEngine: string): T | null {
-  return readJson<T>(handoffPath(root, runId, fromEngine))
+  try {
+    const content = readHandoffFile({
+      root,
+      stateDir: DIAG_DIR,
+      runId,
+      from: fromEngine,
+      to: "data-analysis",
+      allowed: HANDOFF_DIRECTIONS,
+    })
+    return content.data as T
+  } catch (error) {
+    if (error instanceof ProtocolError && error.code === "HANDOFF_MISSING") return null
+    return handoffFailure(error)
+  }
 }
 
 /** 确认工作区根目录存在，避免工具在错误的 cwd 下落盘。 */

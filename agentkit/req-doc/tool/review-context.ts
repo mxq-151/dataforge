@@ -14,6 +14,7 @@ import {
   workPath,
   type SectionState,
 } from "../lib/constants"
+import { toolOk } from "../lib/result"
 
 type Finding = {
   id: string
@@ -24,9 +25,53 @@ type Finding = {
   claim: string
   evidence: string
   suggestion: string
+  refs?: string[]
 }
 
 type ReviewFile = { businessName?: string; findings?: Finding[]; updatedAt?: string }
+
+/** 只读摘要：给 C5 用，避免 reviewer 重新查目录或读整份 inventory。 */
+function summarizeInventory(inventory: any) {
+  if (!inventory) return null
+  const pick = (items: any[], mapper: (item: any) => unknown, limit = 10) =>
+    (Array.isArray(items) ? items : []).slice(0, limit).map(mapper)
+  return {
+    status: inventory.status ?? null,
+    source: inventory.source ?? null,
+    queriedAt: inventory.queriedAt ?? null,
+    stats: inventory.stats ?? null,
+    tables: pick(inventory.tables, (table) => ({
+      id: table.id,
+      ref: table.ref,
+      name: table.name,
+      comment: table.comment ?? null,
+      topic: table.topic ?? null,
+      owner: table.owner ?? null,
+      detailStatus: table.detailStatus ?? null,
+    })),
+    indicators: pick(inventory.indicators, (indicator) => ({
+      id: indicator.id ?? null,
+      name: indicator.name,
+      code: indicator.code ?? null,
+      tableRef: indicator.tableRef ?? null,
+      source: indicator.source ?? null,
+    })),
+    quality: pick(inventory.quality, (item) => ({
+      tableRef: item.tableRef,
+      status: item.status,
+      ruleCount: item.ruleCount ?? 0,
+      problemRuleCount: item.problemRuleCount ?? 0,
+      errorCount: item.errorCount ?? 0,
+    })),
+    evidence: pick(inventory.evidence, (item) => ({
+      kind: item.kind,
+      ref: item.ref,
+      name: item.name,
+      reason: item.reason ?? null,
+    }), 12),
+    gaps: (Array.isArray(inventory.gaps) ? inventory.gaps : []).slice(0, 5),
+  }
+}
 
 export default tool({
   description:
@@ -41,6 +86,8 @@ export default tool({
     const review = readJson<ReviewFile>(workPath(root, "review.json"))
     const findings = review?.findings ?? []
     const open = findings.filter((item) => item.status === "open")
+    const goalSelection = readJson<any>(workPath(root, "goal-selection.json"))
+    const dataInventory = readJson<any>(workPath(root, "data-inventory.json"))
 
     const sections = new Map<number, any>()
     for (const id of CHAPTER_IDS) {
@@ -66,7 +113,7 @@ export default tool({
     const missing = CHAPTER_IDS.filter((id) => !sections.has(id))
     const metrics = Array.isArray(sections.get(3)) ? (sections.get(3) as any[]).length : 0
 
-    return JSON.stringify({
+    return toolOk({
       ok: true,
       businessName: review?.businessName ?? null,
       mode,
@@ -92,12 +139,15 @@ export default tool({
         claim: item.claim,
         evidence: item.evidence,
         suggestion: item.suggestion,
+        refs: Array.isArray(item.refs) ? item.refs : [],
       })),
+      goalSelection: goalSelection ?? null,
+      ...(mode === "first" ? { dataInventorySummary: summarizeInventory(dataInventory) } : {}),
       chapters,
       note:
         mode === "recheck"
           ? "复审只覆盖 open 条目涉及的章节；不要重读其它章节，也不要新开同类问题。"
-          : "全量审查：9 章内容已在 chapters 中，不要再次 read .work/sec*.json。",
+          : "全量审查：9 章内容与 goalSelection/dataInventorySummary 已在返回中，不要再次 read .work/sec*.json 或重查资产目录。",
     })
   },
 })

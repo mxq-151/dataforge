@@ -74,3 +74,5 @@ tools:
 - `claims` 为空是允许的（L4 兜底结论）；
 - `gaps` 必须包含 B-01 的四项要求；
 - 回传 ≤15 行：表是否可读、缺哪些能力、级别、下一步建议。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径。
+- 回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）；全文已在 findings.json，只回摘要。

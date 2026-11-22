@@ -118,7 +118,9 @@ tools:
 ## 预算与回传
 
 - 总调用 ≤4 次；读已有 JSON 不计入。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径。
 - 最终回传 ≤30 行：定稿状态、生产者候选与对齐依据、仍存缺口。
+- 回传末尾附 `ChildResult` JSON（`status` 用 `ok|partial|failed|blocked` 表示定稿程度）；全文已在 upstream.json，只回摘要。
 - 不回传 verdict，不写 findings，不写 scheduler-findings。
 
 ## 硬约束

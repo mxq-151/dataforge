@@ -90,5 +90,7 @@ ana_record_evidence({
 
 - 每条 `claim` 至少一个 `evidenceRefs`；指不到证据的结论不要写。
 - 最后回传 ≤15 行：`findingsPath`、可用/缺失通道、headline（是否按时、是否异常、级别）。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径。
+- 回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）；全文已在 findings.json，只回摘要。
 
 不要写报告文件，不要调用 `ana_finalize_report`（那是编排器的职责）。

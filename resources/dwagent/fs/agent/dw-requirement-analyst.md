@@ -70,4 +70,6 @@ dw_submit_spec { action:"req_spec", runId, stage:"G1", content:"<YAML>", write:t
 
 ## 回报（≤15 行）
 
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+
 需求条数、业务对象/指标/维度数量、落盘路径、`passed`、仍需人工确认的点。

@@ -7,13 +7,20 @@ import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
 import { checkBusinessName } from "../lib/business-name"
+import { budgetNote, initBudget } from "../lib/budget"
+import { toolFail, toolOk } from "../lib/result"
 import {
   CHAPTERS,
   DOCS_DIR,
+  appendRunEvent,
   docPath,
+  isSafeReqRunId,
+  newReqRunId,
   nowIso,
+  readRunState,
   workPath,
   writeJsonAtomic,
+  writeRunState,
 } from "../lib/constants"
 import { headingText } from "../lib/md-validator"
 
@@ -42,15 +49,42 @@ function existingMetricNames(markdown: string): string[] {
   return names
 }
 
+/** 需求描述上限：避免用户粘贴整篇文档把后续 prompt 撑爆。 */
+const REQUEST_TEXT_MAX = 4000
+
+/** 上一轮推断产物：新一轮 S0 必须清掉，防止旧证据给新业务背书。 */
+const STALE_WORK_FILES = ["data-inventory.json", "goals.json", "goal-selection.json"]
+
+function normalizeRequestText(raw?: string): { text: string; truncated: boolean } {
+  const text = (raw ?? "").replace(/\r\n?/g, "\n").trim()
+  if (!text) return { text: "", truncated: false }
+  if (text.length <= REQUEST_TEXT_MAX) return { text, truncated: false }
+  return { text: `${text.slice(0, REQUEST_TEXT_MAX)}\n…（已截断）`, truncated: true }
+}
+
+function clearStaleWorkFiles(root: string): void {
+  for (const name of STALE_WORK_FILES) {
+    fs.rmSync(workPath(root, name), { force: true })
+  }
+}
+
 export default tool({
   description:
-    "S0 上下文抽取：读取目标需求文档（若存在），输出标题树、已有指标名、已存在章节到 .work/context.json。返回摘要而非正文。",
+    "S0 上下文抽取：读取目标需求文档（若存在），输出标题树、已有指标名、已存在章节、需求描述到 .work/context.json；同时清理上一轮的推断产物。返回摘要而非正文。",
   args: {
     businessName: z.string().min(1).describe("业务名称，用于拼 docs/{业务名称}_开发需求.md"),
+    requestText: z
+      .string()
+      .optional()
+      .describe("用户的需求描述原文（业务名之后的全部内容），可为空；写入 context.json 供 S1 引用"),
     confirmed: z
       .boolean()
       .optional()
       .describe("仅在用户明确坚持「就用这个名字」时传 true，跳过业务名称校验；不要自行传 true"),
+    runId: z
+      .string()
+      .optional()
+      .describe("续跑或业务改名时显式传入 .work/run.json 里的 runId；不传则按业务名匹配旧 run 或新建"),
   },
   async execute(args, context) {
     const root = context.directory
@@ -64,15 +98,56 @@ export default tool({
     const resumable = exists && path.basename(businessName) === businessName && !businessName.includes("..")
     if (!verdict.ok && !resumable) {
       // 不写 .work/context.json：后续工具都以它为事实源，一旦落盘就会带着错误业务名继续跑。
-      return JSON.stringify({
-        ok: false,
-        code: verdict.code,
+      return toolFail(verdict.code, verdict.reason, {
         businessName: args.businessName,
         reason: verdict.reason,
         hint: verdict.hint,
         wroteContext: false,
       })
     }
+
+    const requestedRunId = args.runId?.trim()
+    if (requestedRunId && !isSafeReqRunId(requestedRunId)) {
+      return toolFail("E00_BUSINESS_NAME_INVALID", `runId 非法：${requestedRunId}`, {
+        runId: requestedRunId,
+        reason: "runId 只能由字母、数字、下划线、连字符组成，长度 6-64",
+        wroteContext: false,
+      })
+    }
+
+    const existingRun = readRunState(root)
+    const sameBusiness = existingRun?.businessName === businessName
+    const runId =
+      requestedRunId ?? (existingRun && sameBusiness ? existingRun.runId : newReqRunId())
+    const runIdSource = requestedRunId
+      ? "requested"
+      : existingRun && sameBusiness
+        ? "resumed"
+        : "generated"
+    const sameRun = Boolean(existingRun && existingRun.runId === runId)
+    const previousBusinessNames =
+      sameRun && existingRun && existingRun.businessName !== businessName
+        ? [...new Set([...(existingRun.previousBusinessNames ?? []), existingRun.businessName])]
+        : sameRun && existingRun
+          ? existingRun.previousBusinessNames ?? []
+          : []
+    const parentSessionId =
+      typeof context.sessionID === "string" && context.sessionID.trim() ? context.sessionID.trim() : null
+    const runState = {
+      runId,
+      businessName,
+      parentSessionId,
+      parentSessionIdSource: parentSessionId ? ("tool-context" as const) : ("unavailable" as const),
+      createdAt: sameRun && existingRun ? existingRun.createdAt : nowIso(),
+      updatedAt: nowIso(),
+      previousBusinessNames,
+    }
+    writeRunState(root, runState)
+    appendRunEvent(root, {
+      type: "run.start",
+      refs: ["run.json", "inputs/context.json"],
+      detail: { runIdSource, businessName, parentSessionId },
+    })
 
     const markdown = exists ? fs.readFileSync(target, "utf8") : ""
 
@@ -86,28 +161,47 @@ export default tool({
       (chapter) => chapter.id,
     )
     const names = existingMetricNames(markdown)
+    const request = normalizeRequestText(args.requestText)
+
+    // 新一轮 S0：先清掉上一轮的推断产物，再落本次上下文。
+    clearStaleWorkFiles(root)
 
     const payload = {
+      runId,
+      runIdSource,
+      parentSessionId,
+      parentSessionIdSource: runState.parentSessionIdSource,
+      previousBusinessNames,
       businessName,
       targetFile: `${DOCS_DIR}/${businessName}_开发需求.md`,
       exists,
       extractedAt: nowIso(),
+      requestText: request.text,
+      requestTextTruncated: request.truncated,
       titleTree: titles,
       chaptersPresent: present,
       existingMetricNames: names,
       sizeBytes: Buffer.byteLength(markdown, "utf8"),
     }
     writeJsonAtomic(workPath(root, "context.json"), payload)
+    initBudget(root)
 
-    return JSON.stringify({
-      ok: true,
+    return toolOk({
+      runId: payload.runId,
+      runIdSource,
+      parentSessionId,
+      parentSessionIdSource: payload.parentSessionIdSource,
+      previousBusinessNames,
       businessName: payload.businessName,
       targetFile: payload.targetFile,
       exists,
       chaptersPresent: present,
       existingMetricCount: names.length,
       existingMetricNames: names.slice(0, 50),
+      hasRequestText: Boolean(request.text),
+      requestTextTruncated: request.truncated,
       titleTree: titles.slice(0, 40),
+      budget: budgetNote(root),
       note: exists
         ? "目标文档已存在：S3 将按章节增量合并，同名指标不覆盖，冲突会在 finalize-doc 报出。"
         : "目标文档不存在：S3 将新建文档。",

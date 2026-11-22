@@ -4,7 +4,7 @@
  */
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
-import { GATES } from "../lib/constants"
+import { GATES, newDwRunId } from "../lib/constants"
 import { expectedArtifacts, loadContract } from "../lib/contract"
 import { renderRunViews } from "../lib/render"
 import {
@@ -76,6 +76,7 @@ export default tool({
     agent: z.string().optional(),
     target: z.string().optional(),
     detail: z.record(z.string(), z.unknown()).optional(),
+    refs: z.array(z.string()).max(20).optional().describe("结构化引用路径，供保留清理判断"),
     approver: z.string().optional(),
     approve: z.boolean().optional(),
     model: z.string().optional(),
@@ -93,7 +94,7 @@ export default tool({
   async execute(args, context) {
     const root = resolveRoot(context)
     try {
-      const runId = args.runId ?? ""
+      const runId = args.runId ?? (args.action === "init" ? newDwRunId() : "")
       switch (args.action) {
         case "init": {
           const reqPath = requireArg(args.reqPath, "reqPath")
@@ -187,6 +188,7 @@ export default tool({
             stageId: args.stage,
             target: args.target,
             detail: args.detail,
+            refs: args.refs,
           })
           return ok({ action: "log" })
         }

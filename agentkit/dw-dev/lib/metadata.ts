@@ -3,20 +3,23 @@
  *
  * 复用 DataForge 后端已有的只读接口：
  * - GET /api/metadata/table/columns?databaseName=&tableName=
- * - GET /api/metadata/agent/table-detail?databaseName=&tableName=
+ * - GET /api/agent/retrieval/table-detail?databaseName=&tableName=
  * - GET /api/metadata/tables
  * 认证经 DATAFORGE_AUTH_TOKEN 注入；宿主经 DATAFORGE_API_HOST 注入。
  * 不可达/无权限不是“通过”，而是 unverified（M01/M03），由 Gate 决定是否 --force。
  */
+import { HttpError, requestJson } from "../../shared/lib/http"
 import { CATALOG_LAYER_ENGINE, CODES, LIMITS, splitFqn } from "./constants"
 import type { Contract, Finding } from "./schema"
 
-export type MetaStatus = "ok" | "auth" | "not_found" | "bad_request" | "unavailable"
+export type MetaStatus = "ok" | "auth" | "not_found" | "conflict" | "bad_request" | "unavailable"
 
 export type MetaResult<T> = {
   status: MetaStatus
   data?: T
   error?: string
+  /** 失败时的 M 段错误码，便于 Gate/报告直接使用。 */
+  code?: string
   url?: string
 }
 
@@ -40,33 +43,41 @@ export function metadataAvailable(): boolean {
 }
 
 async function request<T>(path: string, params: Record<string, string>): Promise<MetaResult<T>> {
-  const base = baseUrl()
-  if (!base) {
+  if (!baseUrl()) {
     return { status: "unavailable", error: "DATAFORGE_API_HOST 未设置" }
   }
-  const url = new URL(`${base}${path}`)
-  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), LIMITS.apiTimeoutMs)
   try {
-    const headers: Record<string, string> = { Accept: "application/json" }
-    if (process.env.DATAFORGE_AUTH_TOKEN) headers.Authorization = `Bearer ${process.env.DATAFORGE_AUTH_TOKEN}`
-    const response = await fetch(url, { headers, signal: controller.signal })
-    if (response.status === 401 || response.status === 403) {
-      return { status: "auth", error: `HTTP ${response.status}`, url: url.toString() }
-    }
-    if (response.status === 404) return { status: "not_found", error: "HTTP 404", url: url.toString() }
-    if (response.status === 400) return { status: "bad_request", error: "HTTP 400", url: url.toString() }
-    if (!response.ok) return { status: "unavailable", error: `HTTP ${response.status}`, url: url.toString() }
-    const payload = (await response.json()) as { code?: number; msg?: string; data?: T }
-    if (payload && typeof payload.code === "number" && payload.code !== 200) {
-      return { status: "unavailable", error: payload.msg ?? `code=${payload.code}`, url: url.toString(), data: payload.data }
-    }
-    return { status: "ok", data: payload?.data, url: url.toString() }
+    const data = await requestJson<T>(path, {
+      method: "GET",
+      query: params,
+      timeoutMs: LIMITS.apiTimeoutMs,
+    })
+    return { status: "ok", data, url: `${baseUrl()}${path}` }
   } catch (error) {
-    return { status: "unavailable", error: (error as Error).message, url: url.toString() }
-  } finally {
-    clearTimeout(timer)
+    return mapFailure(error, `${baseUrl()}${path}`)
+  }
+}
+
+/** 共享层的分类原样保留，M 段只做错误码映射，不再把 401/404 混成 unavailable。 */
+export function mapFailure(error: unknown, url?: string): MetaResult<never> {
+  if (error instanceof HttpError) {
+    const code =
+      error.kind === "auth"
+        ? CODES.METADATA_AUTH
+        : error.kind === "not_found"
+          ? CODES.METADATA_NOT_FOUND
+          : error.kind === "conflict"
+            ? CODES.METADATA_CONFLICT
+            : error.kind === "bad_request"
+              ? CODES.METADATA_BAD_REQUEST
+              : CODES.METADATA_UNAVAILABLE
+    return { status: error.kind, error: error.message, code, url }
+  }
+  return {
+    status: "unavailable",
+    error: error instanceof Error ? error.message : String(error),
+    code: CODES.METADATA_UNAVAILABLE,
+    url,
   }
 }
 
@@ -75,7 +86,7 @@ export function fetchTableColumns(databaseName: string, tableName: string): Prom
 }
 
 export function fetchTableDetail(databaseName: string, tableName: string): Promise<MetaResult<Record<string, unknown>>> {
-  return request<Record<string, unknown>>("/api/metadata/agent/table-detail", { databaseName, tableName })
+  return request<Record<string, unknown>>("/api/agent/retrieval/table-detail", { databaseName, tableName })
 }
 
 export function fetchTables(params: { datasourceId?: string; databaseName?: string; tableName?: string }): Promise<MetaResult<unknown>> {
@@ -123,11 +134,19 @@ export async function verifyContractSources(contract: Contract): Promise<{ findi
     if (!parts) continue
     result.checked += 1
     const response = await fetchTableColumns(parts.database, parts.table)
-    if (response.status === "unavailable" || response.status === "auth") {
+    if (["unavailable", "auth", "conflict", "bad_request"].includes(response.status)) {
       result.unverified.push(source)
       findings.push({
         level: "warning",
-        code: response.status === "auth" ? CODES.METADATA_AUTH : CODES.METADATA_UNAVAILABLE,
+        code:
+          response.code ??
+          (response.status === "auth"
+            ? CODES.METADATA_AUTH
+            : response.status === "conflict"
+              ? CODES.METADATA_CONFLICT
+              : response.status === "bad_request"
+                ? CODES.METADATA_BAD_REQUEST
+                : CODES.METADATA_UNAVAILABLE),
         rule: "metadata 不可用",
         msg: `无法校验 source ${source}：${response.error ?? response.status}`,
       })

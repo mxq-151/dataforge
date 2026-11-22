@@ -30,13 +30,19 @@ interface CommandTemplate {
   command: AgentKitCommandName;
   signature: string;
   label?: string;
+  /**
+   * 多行载荷用的段落标记。命中后取其后的围栏代码块，
+   * 用于 write-req 的「业务名 + 需求描述」两段式输入。
+   */
+  fencedMarker?: string;
 }
 
 const COMMAND_TEMPLATES: CommandTemplate[] = [
   {
     command: 'write-req',
     signature: '按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步',
-    label: '业务名称：'
+    label: '业务名称：',
+    fencedMarker: '业务名称与需求描述：'
   },
   {
     command: 'dw-build',
@@ -132,6 +138,39 @@ function extractLabeledArgument(raw: string, label: string): string | null {
   return value || null;
 }
 
+/**
+ * 截取「标记：」之后第一个围栏代码块的内容。
+ *
+ * 用于多行载荷（业务名 + 需求描述）：用户文本可以含反引号、换行与标点，
+ * 只要模板用 ``` 包裹，就不会被单反引号截断。
+ * 找不到标记、找不到起始围栏或没有闭合围栏时返回 null，宁可不折叠也不猜。
+ */
+function extractFencedArgument(raw: string, marker: string): string | null {
+  const markerIndex = raw.indexOf(marker);
+  if (markerIndex < 0) return null;
+
+  const lines = raw
+    .slice(markerIndex + marker.length)
+    .replace(/\r\n?/g, '\n')
+    .split('\n');
+
+  let index = 0;
+  while (index < lines.length && !lines[index].trim().startsWith('```')) index += 1;
+  if (index >= lines.length) return null;
+
+  // 跳过起始围栏整行（含 ```text 这类语言标记）
+  index += 1;
+  const body: string[] = [];
+  for (; index < lines.length; index += 1) {
+    if (lines[index].trim().startsWith('```')) break;
+    body.push(lines[index]);
+  }
+  if (index >= lines.length) return null;
+
+  const value = body.join('\n').trim();
+  return value || null;
+}
+
 /** 读 `- 标签：值` 形式的字段。 */
 function readField(text: string, label: string): string | undefined {
   const match = text.match(new RegExp(`^-\\s*${label}：(.+)$`, 'm'));
@@ -176,9 +215,12 @@ export function parseInjectedCommandText(text: string | null | undefined): Injec
   const argument =
     template.command === 'diag-task'
       ? extractArgument(raw)
-      : template.label
-        ? extractLabeledArgument(raw, template.label)
-        : null;
+      : template.fencedMarker
+        ? extractFencedArgument(raw, template.fencedMarker) ??
+          (template.label ? extractLabeledArgument(raw, template.label) : null)
+        : template.label
+          ? extractLabeledArgument(raw, template.label)
+          : null;
   if (!argument) return null;
 
   return {

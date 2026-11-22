@@ -122,7 +122,7 @@ describe("lookup-catalog：库表检索", () => {
   })
 
   it("表详情回字段，但明确禁止写进正文", async () => {
-    stubFetch(200, {
+    const calls = stubFetch(200, {
       databaseName: "dw",
       tableName: "dwd_trade_order_df",
       tableComment: "订单明细",
@@ -136,6 +136,7 @@ describe("lookup-catalog：库表检索", () => {
 
     expect(result.ok).toBe(true)
     expect(result.table.columnCount).toBe(2)
+    expect(calls[0].url).toContain("/api/agent/retrieval/table-detail")
     expect(result.note).toContain("不得写进需求文档正文")
     expect(result.note).toContain("表级负责人")
   })

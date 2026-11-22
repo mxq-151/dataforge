@@ -71,3 +71,5 @@ tools:
 - `rejected` 写已排除的候选及排除依据；
 - `unknowns` 写无法验证的维度；
 - 回传 ≤15 行：主因（或无法归因）、贡献量级、级别、未验证项。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径。
+- 回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）；全文已在 findings.json，只回摘要。

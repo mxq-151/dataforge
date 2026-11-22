@@ -6,7 +6,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { GATES, runDir, type GateId } from "./constants"
+import { GATES, contractPath, metricsPath, reqSpecPath, runDir, type GateId } from "./constants"
 import { budgetStatus, getRun, usageSummary, type RunRecord } from "./state"
 
 function fmtUsd(value: number): string {
@@ -93,6 +93,98 @@ export function renderRunViews(root: string, runId: string): string[] {
   if (run.status === "blocked" || run.status === "budget_paused") {
     written.push(writeRunView(root, runId, "blocked_report.md", blockedReportMarkdown(root, runId)))
   }
+  written.push(...writeRunRefsAndSummaries(root, runId))
+  return written
+}
+
+function rel(root: string, file: string): string {
+  return path.isAbsolute(file) ? path.relative(root, file).split(path.sep).join("/") : file
+}
+
+function writeRunJson(root: string, runId: string, name: string, value: unknown): string {
+  const file = path.join(runDir(root, runId), name)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, "utf8")
+  return rel(root, file)
+}
+
+/** refs.json：本 run 的引用索引，供保留清理判断；summaries/ 只放汇总，不复制报告正文。 */
+function writeRunRefsAndSummaries(root: string, runId: string): string[] {
+  const run = getRun(root, runId)
+  if (!run) return []
+  const written: string[] = []
+  const refs: Array<Record<string, unknown>> = []
+  const add = (file: string, kind: string, extra: Record<string, unknown> = {}) => {
+    const relative = rel(root, file)
+    if (!relative || !fs.existsSync(path.join(root, relative))) return
+    refs.push({ path: relative, kind, ...extra })
+  }
+  add(reqSpecPath(root, runId), "spec")
+  add(metricsPath(root, runId), "metrics")
+  add(contractPath(root, runId), "contract")
+  for (const name of ["review_report.json", "lint_report.json", "ddl_report.json", "quality_report.json"]) {
+    add(path.join(runDir(root, runId), name), name.replace(".json", ""))
+  }
+  add(path.join(runDir(root, runId), "gate_log.md"), "view")
+  add(path.join(runDir(root, runId), "blocked_report.md"), "view")
+  for (const artifact of Object.values(run.artifacts)) {
+    refs.push({
+      path: rel(root, artifact.path),
+      kind: `artifact:${artifact.kind}`,
+      sha256: artifact.sha256,
+      stage: artifact.producedBy,
+      attempt: artifact.attempt,
+      status: artifact.status,
+    })
+  }
+  const eventRefs = [...new Set(run.events.flatMap((event) => event.refs ?? []))]
+  const refsFile = writeRunJson(root, runId, "refs.json", {
+    schemaVersion: 1,
+    runId,
+    generatedAt: new Date().toISOString(),
+    refs,
+    eventRefs,
+  })
+  written.push(refsFile)
+
+  const usage = usageSummary(root, runId)
+  written.push(
+    writeRunJson(root, runId, "summaries/usage.json", {
+      schemaVersion: 1,
+      runId,
+      generatedAt: new Date().toISOString(),
+      total: usage.total,
+      byAgent: usage.byAgent,
+      byStage: usage.byStage,
+    }),
+  )
+  const reports: Record<string, unknown> = {}
+  for (const name of ["review_report.json", "lint_report.json", "ddl_report.json", "quality_report.json"]) {
+    const file = path.join(runDir(root, runId), name)
+    if (!fs.existsSync(file)) {
+      reports[name] = { exists: false }
+      continue
+    }
+    try {
+      const data = JSON.parse(fs.readFileSync(file, "utf8"))
+      reports[name] = {
+        exists: true,
+        status: data.status ?? data.passed ?? null,
+        issueCount: Array.isArray(data.issues) ? data.issues.length : null,
+        keys: Object.keys(data).slice(0, 12),
+      }
+    } catch {
+      reports[name] = { exists: true, parseError: true }
+    }
+  }
+  written.push(
+    writeRunJson(root, runId, "summaries/reports.json", {
+      schemaVersion: 1,
+      runId,
+      generatedAt: new Date().toISOString(),
+      reports,
+    }),
+  )
   return written
 }
 

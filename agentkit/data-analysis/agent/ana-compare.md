@@ -69,3 +69,5 @@ tools:
 - `stats` 写清 `left` / `right` / `delta` / `ratio`，并注明单位与时间窗；
 - 禁止写「显著」除非有统计检验证据；
 - 回传 ≤15 行：两组差异、可比性、级别。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径。
+- 回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）；全文已在 findings.json，只回摘要。

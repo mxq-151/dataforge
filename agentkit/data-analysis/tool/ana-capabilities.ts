@@ -16,6 +16,11 @@ export default tool({
     indicators: z.array(IndicatorRefSchema).optional().describe("需要引用的指标口径"),
     maxQueries: z.number().int().positive().max(200).optional().describe("查询次数预算，默认 12"),
     maxRows: z.number().int().positive().max(100_000).optional().describe("返回行数预算，默认 2000"),
+    runId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe("外部传入的运行标识；不传则新建。不得假设它等于业务名"),
   },
   async execute(args, context) {
     try {
@@ -28,6 +33,7 @@ export default tool({
         indicators: args.indicators,
         maxQueries: args.maxQueries,
         maxRows: args.maxRows,
+        runId: args.runId,
       })
       initBudget(root, scope.runId, { queries: scope.budget.maxQueries, rows: scope.budget.maxRows })
 

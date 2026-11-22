@@ -126,6 +126,18 @@ export function checkMetricShape(raw: unknown): { ok: boolean; issues: string[] 
 }
 
 // ── 第 1 章 需求背景 ────────────────────────────────────────────────────
+/**
+ * 目标依据：内部字段，不渲染进正文。
+ * 由编排器从 .work/goal-selection.json 原样带入，writer 不得自行编造。
+ */
+export const GoalEvidenceSchema = z
+  .object({
+    kind: z.enum(["table", "indicator", "quality", "preview", "requestText"]),
+    ref: z.string().min(1).max(300),
+    note: z.string().max(200).optional(),
+  })
+  .strict()
+
 export const Chapter1Schema = z
   .object({
     requirementId: z
@@ -136,6 +148,10 @@ export const Chapter1Schema = z
     audiences: z.array(cell("使用对象")).min(1),
     decisionScenes: z.array(cell("决策场景")).min(1),
     expectedValue: cell("期望价值"),
+    /** 以下三个字段可选：旧 .work/sec1.json 没有它们也必须能通过。 */
+    goalSource: z.enum(["user", "derived", "derived-confirmed"]).optional(),
+    goalConfidence: z.enum(["high", "medium", "low"]).optional(),
+    goalEvidence: z.array(GoalEvidenceSchema).max(12).optional(),
   })
   .strict()
 
@@ -284,6 +300,8 @@ export const ReviewFindingSchema = z
     evidence: cell("证据"),
     suggestion: cell("修改建议"),
     status: z.enum(["open", "fixed", "accepted"]).default("open"),
+    /** 结构化引用：章节 revision、证据文件或交付映射，供引用可达性清理使用。 */
+    refs: z.array(z.string()).max(20).optional(),
   })
   .strict()
 
@@ -314,7 +332,21 @@ export const CHAPTER_FIELD_SPEC: Partial<
   Record<ChapterId, { fields: string[]; enums?: Record<string, readonly string[]> }>
 > = {
   1: {
-    fields: ["requirementId", "dataOwner", "businessGoal", "audiences", "decisionScenes", "expectedValue"],
+    fields: [
+      "requirementId",
+      "dataOwner",
+      "businessGoal",
+      "audiences",
+      "decisionScenes",
+      "expectedValue",
+      "goalSource?",
+      "goalConfidence?",
+      "goalEvidence?",
+    ],
+    enums: {
+      goalSource: ["user", "derived", "derived-confirmed"],
+      goalConfidence: ["high", "medium", "low"],
+    },
   },
   2: {
     fields: [

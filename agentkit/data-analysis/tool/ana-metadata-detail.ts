@@ -57,7 +57,7 @@ export default tool({
       let detail: TableDetailVO | null = null
       try {
         detail = await metadataGet<TableDetailVO>(
-          "/api/metadata/agent/table-detail",
+          "/api/agent/retrieval/table-detail",
           { databaseName: args.database, tableName: args.table },
           LIMITS.apiTimeoutMs,
         )

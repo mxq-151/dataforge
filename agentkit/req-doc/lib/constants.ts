@@ -1,17 +1,22 @@
 /**
- * 常量与路径：章节清单、指标列、外部引用、规则表 R01–R18、目录路径。
+ * 常量与路径：章节清单、指标列、外部引用、规则表 R01–R20、目录路径。
  *
  * 本文件被 .opencode/tool/* 以相对路径导入；写盘闸已迁至 agentkit/shared/plugin/guard.ts。
  * .opencode/lib/** 不会被 opencode 自动注册为 tool（注册扫描只匹配
  * .opencode/{tool,tools}/*.{ts,js}），因此这里的导出不会污染工具列表。
  */
+import crypto from "node:crypto"
+import fs from "node:fs"
 import path from "node:path"
-import { readJson } from "../../shared/lib/io"
+import { nowIso, readJson, writeJsonAtomic } from "../../shared/lib/io"
 
 export { nowIso, readJson, updateJson, writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
 
 // ── 路径 ────────────────────────────────────────────────────────────────
 export const WORK_DIR = ".work"
+export const RUNS_DIR = "runs"
+export const RUN_INDEX_FILE = "runs.index.json"
+export const RUN_FILE = "run.json"
 export const DOCS_DIR = "docs"
 export const DOC_SUFFIX = "_开发需求.md"
 export const REVIEW_SUFFIX = "_审查报告.md"
@@ -208,7 +213,7 @@ export const TECH_TERMS: { term: string; pattern: RegExp }[] = [
   { term: "引擎/存储名", pattern: /\b(Hive|Spark|Flink|Kafka|Doris|ClickHouse|MySQL|PostgreSQL)\b/i },
 ]
 
-// ── 规则表 R01–R18 ──────────────────────────────────────────────────────
+// ── 规则表 R01–R20 ──────────────────────────────────────────────────────
 export type Severity = "error" | "warning" | "info"
 export type RuleOwner =
   | "md-validator"
@@ -388,6 +393,15 @@ export const RULES: RuleDef[] = [
     detail:
       "最终写盘前必须能生成完整交付映射：第 5 章刷新周期可归一化、每条指标带 delivery 短名/域码/分层、第 2 章维度短名与第 4 章交付对象非空且短名唯一。",
   },
+  {
+    id: "R20",
+    title: "目标有数据依据",
+    owner: "check-goal-grounding",
+    severity: "error",
+    code: "E20_GOAL_UNGROUNDED",
+    detail:
+      "第 1 章 goalSource=derived 时必须带 goalEvidence；data-inventory 不可用时整条规则 skip，不误判；derived 未确认且第 9 章没有对应确认问题时给 warning；goalSource=user 只做第 2 章场景与目标的一致性提示。",
+  },
 ]
 
 export function ruleOf(id: string): RuleDef {
@@ -397,8 +411,139 @@ export function ruleOf(id: string): RuleDef {
 }
 
 // ── 状态目录与路径 ──────────────────────────────────────────────────────
+export type RunIndexEntry = {
+  runId: string
+  businessName: string
+  status: "active" | "archived"
+  createdAt: string
+  updatedAt: string
+}
+
+export type RunIndex = {
+  version: 1
+  activeRunId: string | null
+  runs: RunIndexEntry[]
+}
+
+/** 运行标识：与业务名解耦，只作目录/状态键；业务名只负责显示与文件名。 */
+export type ReqRunState = {
+  runId: string
+  businessName: string
+  /** 主 agent 会话 id，仅作溯源，不承担身份。 */
+  parentSessionId: string | null
+  parentSessionIdSource: "tool-context" | "unavailable"
+  createdAt: string
+  updatedAt: string
+  previousBusinessNames?: string[]
+}
+
+export function isSafeReqRunId(runId: string): boolean {
+  return /^[0-9A-Za-z_-]{6,64}$/.test(runId)
+}
+
+/** `yyyyMMddTHHmmss-{6位随机}`，文件系统安全、可按时间排序。 */
+export function newReqRunId(): string {
+  const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..+$/, "")
+  return `${stamp}-${crypto.randomBytes(3).toString("hex")}`
+}
+
+export function indexPath(root: string): string {
+  return path.join(root, WORK_DIR, RUN_INDEX_FILE)
+}
+
+export function runDir(root: string, runId: string): string {
+  return path.join(root, WORK_DIR, RUNS_DIR, runId)
+}
+
+export function readRunIndex(root: string): RunIndex | null {
+  const index = readJson<RunIndex>(indexPath(root))
+  if (!index || index.version !== 1 || !Array.isArray(index.runs)) return null
+  return index
+}
+
+export function activeRunId(root: string): string | null {
+  return readRunIndex(root)?.activeRunId ?? null
+}
+
+/** 旧扁平文件名 → 新 run 目录内的位置；调用方不需要感知目录拆分。 */
+const WORK_FILE_MAP: Record<string, string> = {
+  "context.json": "inputs/context.json",
+  "data-inventory.json": "evidence/data-inventory.json",
+  "goals.json": "decisions/goals.json",
+  "goal-selection.json": "decisions/goal-selection.json",
+  "review.json": "reviews/review.json",
+  "goal-grounding.json": "reviews/goal-grounding.json",
+  "logic-errors.json": "reviews/logic-errors.json",
+  "errors.json": "reviews/errors.json",
+  "budget.json": "budget/budget.json",
+  "run.json": "run.json",
+}
+
+function mapWorkParts(parts: string[]): string[] {
+  if (parts.length !== 1) return parts
+  const name = parts[0]
+  if (/^sec[1-9]\.json$/.test(name)) return ["chapters", name]
+  const mapped = WORK_FILE_MAP[name]
+  return mapped ? mapped.split("/") : parts
+}
+
 export function workPath(root: string, ...parts: string[]): string {
-  return path.join(root, WORK_DIR, ...parts)
+  const runId = activeRunId(root)
+  if (!runId) throw new Error("没有 active runId；请先执行 extract-context（S0）")
+  return path.join(runDir(root, runId), ...mapWorkParts(parts))
+}
+
+export function revisionPath(root: string, chapter: number, revision: number): string {
+  const runId = activeRunId(root)
+  if (!runId) throw new Error("没有 active runId；请先执行 extract-context（S0）")
+  return path.join(runDir(root, runId), "revisions", `sec${chapter}`, `${String(revision).padStart(4, "0")}.json`)
+}
+
+export function readRunState(root: string): ReqRunState | null {
+  const runId = activeRunId(root)
+  if (!runId) return null
+  const state = readJson<ReqRunState>(path.join(runDir(root, runId), RUN_FILE))
+  if (!state || typeof state.runId !== "string" || !isSafeReqRunId(state.runId)) return null
+  return state
+}
+
+export function writeRunState(root: string, state: ReqRunState): void {
+  writeJsonAtomic(path.join(runDir(root, state.runId), RUN_FILE), state)
+  const index = readRunIndex(root) ?? { version: 1 as const, activeRunId: null, runs: [] }
+  const entry: RunIndexEntry = {
+    runId: state.runId,
+    businessName: state.businessName,
+    status: "active",
+    createdAt: state.createdAt,
+    updatedAt: state.updatedAt,
+  }
+  const existing = index.runs.findIndex((run) => run.runId === state.runId)
+  if (existing >= 0) index.runs[existing] = entry
+  else index.runs.push(entry)
+  for (const run of index.runs) {
+    if (run.runId !== state.runId && run.status === "active") run.status = "archived"
+  }
+  index.activeRunId = state.runId
+  writeJsonAtomic(indexPath(root), index)
+}
+
+export type RunEvent = {
+  ts: string
+  runId: string
+  type: string
+  refs?: string[]
+  detail?: unknown
+}
+
+/** 追加写 run 级事件（清理、决策、迁移），供审计与引用可达性使用。 */
+export function appendRunEvent(
+  root: string,
+  event: Omit<RunEvent, "ts" | "runId"> & { runId?: string },
+): void {
+  const runId = event.runId ?? activeRunId(root)
+  if (!runId) return
+  const record: RunEvent = { ts: nowIso(), runId, ...event }
+  fs.appendFileSync(path.join(runDir(root, runId), "events.ndjson"), `${JSON.stringify(record)}\n`, "utf8")
 }
 
 export function secPath(root: string, id: ChapterId): string {
@@ -429,6 +574,11 @@ export type SectionState = {
   writerSessionId?: string
   /** 最近一次由 patch-chapter 字段级修订的时间（无则为空）。 */
   patchedAt?: string
+}
+
+/** 每次提交/修订写一份 revision 快照，供评审对比上一版。 */
+export function snapshotSection(root: string, state: SectionState): void {
+  writeJsonAtomic(revisionPath(root, state.chapter, state.revision), state)
 }
 
 /** 读取已提交的全部章节中间态；缺失的章节返回 undefined。 */

@@ -1,0 +1,300 @@
+/**
+ * data-inventory 单测：有界、只读、可降级、预览只落聚合。
+ *
+ * 不起真服务：stub 全局 fetch，按 URL 路由返回信封。
+ * 重点验证：
+ * - table 命中用 id、column 命中用 tableMetadataId、indicator 命中不用于表接口；
+ * - 质量摘要默认开启、预览默认关闭；
+ * - 预览失败是 failed，不是「表为空」；预览原始值不落盘；
+ * - 调用上限与 auth/业务错误的降级语义。
+ */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { seedRun } from "../test-helpers"
+import dataInventory from "./data-inventory"
+
+let root: string
+
+function context() {
+  return { directory: root } as any
+}
+
+function reply(data: unknown, code = 200, httpStatus = 200) {
+  return {
+    ok: httpStatus >= 200 && httpStatus < 300,
+    status: httpStatus,
+    text: async () => JSON.stringify({ code, message: code === 200 ? "ok" : "fail", data }),
+  } as unknown as Response
+}
+
+type Handler = (url: URL) => Response | null
+
+function stubFetch(handler: Handler) {
+  const calls: string[] = []
+  const fn = vi.fn(async (input: unknown) => {
+    const url = new URL(String(input))
+    calls.push(`${url.pathname}${url.search}`)
+    const response = handler(url)
+    if (response) return response
+    return reply(null, 404)
+  })
+  vi.stubGlobal("fetch", fn)
+  return calls
+}
+
+async function run(args: Record<string, unknown>) {
+  const raw = await dataInventory.execute(args as any, context())
+  return JSON.parse(String(raw)) as Record<string, any>
+}
+
+function readFile() {
+  return JSON.parse(fs.readFileSync(path.join(root, ".work", "data-inventory.json"), "utf8"))
+}
+
+const SEARCH_RESULT = {
+  tables: [
+    {
+      assetType: "table",
+      id: 101,
+      title: "订单明细",
+      subtitle: "test_db.order_detail",
+      ownerName: "交易数据组",
+      layerCode: "DWD",
+      domainCode: "trade",
+    },
+  ],
+  columns: [
+    {
+      assetType: "column",
+      id: 9001,
+      tableMetadataId: 102,
+      title: "refund_amt",
+      subtitle: "test_db.order_refund.refund_amt",
+      ownerName: "交易数据组",
+    },
+  ],
+  indicators: [
+    { assetType: "indicator", id: 7, title: "订单履约超时率", ownerName: "履约组" },
+  ],
+}
+
+const DETAIL: Record<number, unknown> = {
+  101: {
+    id: 101,
+    databaseName: "test_db",
+    tableName: "order_detail",
+    tableComment: "订单明细表",
+    businessOwner: "交易数据组",
+    topic: "交易",
+    layerCode: "DWD",
+    domainCode: "trade",
+    rowCount: 123456,
+    partitionColumns: ["dt"],
+    columns: [
+      { columnName: "order_id", columnType: "bigint", columnComment: "订单号", isPrimaryKey: true },
+      { columnName: "timeout_flag", columnType: "int", columnComment: "是否超时", isPartition: true },
+      { columnName: "status", columnType: "string", columnComment: "订单状态" },
+    ],
+  },
+  102: {
+    id: 102,
+    databaseName: "test_db",
+    tableName: "order_refund",
+    tableComment: "订单退款表",
+    businessOwner: "交易数据组",
+    columns: [{ columnName: "refund_amt", columnType: "decimal", columnComment: "退款金额" }],
+  },
+}
+
+/** 常规成功路由：检索/详情/指标/质量/预览。 */
+function happyHandler(url: URL): Response | null {
+  if (url.pathname === "/api/asset/search") return reply(SEARCH_RESULT)
+  const preview = url.pathname.match(/^\/api\/asset\/table\/(\d+)\/preview$/)
+  if (preview) {
+    return reply({
+      columns: ["order_id", "status"],
+      rows: [
+        [1001, "PAID"],
+        [1002, null],
+        [1003, "PAID"],
+      ],
+    })
+  }
+  const indicators = url.pathname.match(/^\/api\/asset\/table\/(\d+)\/indicators$/)
+  if (indicators) {
+    return reply([{ id: 11, code: "order_timeout_rate", name: "订单超时率", topic: "交易", businessOwner: "履约组" }])
+  }
+  const quality = url.pathname.match(/^\/api\/asset\/table\/(\d+)\/quality$/)
+  if (quality) return reply({ ruleCount: 0, enabledRuleCount: 0 })
+  const detail = url.pathname.match(/^\/api\/asset\/table\/(\d+)$/)
+  if (detail) return reply(DETAIL[Number(detail[1])] ?? null)
+  return null
+}
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "req-doc-inventory-"))
+  seedRun(root)
+  process.env.DATAFORGE_API_HOST = "http://api.test"
+  process.env.DATAFORGE_AUTH_TOKEN = "token-xxx"
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  delete process.env.DATAFORGE_API_HOST
+  delete process.env.DATAFORGE_AUTH_TOKEN
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+describe("data-inventory：检索与证据", () => {
+  it("table 用 id、column 用 tableMetadataId，indicator 不拿去查表接口", async () => {
+    const calls = stubFetch(happyHandler)
+    const result = await run({ businessName: "订单域", requestText: "关注履约与退款" })
+
+    expect(result.ok).toBe(true)
+    expect(result.status).toBe("ok")
+    expect(result.source).toBe("asset-catalog")
+    expect(result.tables.map((item: any) => item.id)).toEqual([101, 102])
+    expect(result.tables.find((item: any) => item.id === 102).via).toBe("column")
+    expect(result.indicators).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 7, source: "search" }),
+        expect.objectContaining({ id: 11, source: "table", tableRef: "test_db.order_detail" }),
+      ]),
+    )
+    expect(calls.some((item) => item.startsWith("/api/asset/search"))).toBe(true)
+    expect(calls.some((item) => item === "/api/asset/table/7")).toBe(false)
+    expect(readFile().tables).toHaveLength(2)
+    expect(result.evidence).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "table", id: 101 }),
+        expect.objectContaining({ kind: "indicator", name: "订单履约超时率" }),
+      ]),
+    )
+  })
+
+  it("默认不传 env，避免无后缀库被整体筛掉", async () => {
+    const calls = stubFetch(happyHandler)
+    await run({ businessName: "订单域" })
+    const search = calls.find((item) => item.startsWith("/api/asset/search"))
+    expect(search).toBeTruthy()
+    expect(search).not.toContain("env=")
+  })
+
+  it("显式 env 且无命中时提示后缀过滤，不判定为无数据", async () => {
+    stubFetch((url) => (url.pathname === "/api/asset/search" ? reply({ tables: [], columns: [], indicators: [] }) : null))
+    const result = await run({ businessName: "订单域", env: "prod" })
+    expect(result.status).toBe("ok")
+    expect(result.gaps.join("\n")).toContain("后缀")
+    expect(result.tables).toHaveLength(0)
+  })
+})
+
+describe("data-inventory：质量摘要与预览默认值", () => {
+  it("质量摘要默认开启，预览默认关闭", async () => {
+    const calls = stubFetch(happyHandler)
+    const result = await run({ businessName: "订单域" })
+    expect(calls.some((item) => item.includes("/quality"))).toBe(true)
+    expect(calls.some((item) => item.includes("/preview"))).toBe(false)
+    expect(result.stats.qualityCount).toBe(2)
+    expect(result.stats.previewCount).toBe(0)
+  })
+
+  it("预览只在显式开启时读取，且只落聚合不落原始值", async () => {
+    const calls = stubFetch(happyHandler)
+    const result = await run({ businessName: "订单域", includePreview: true })
+
+    expect(calls.some((item) => item.includes("/preview?limit=20"))).toBe(true)
+    expect(result.previews[0]).toMatchObject({ status: "ok", rowCount: 3, columnCount: 2 })
+    expect(result.previews[0].columnStats).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "status", nullCount: 1, distinctCount: 1 }),
+      ]),
+    )
+    const raw = fs.readFileSync(path.join(root, ".work", "data-inventory.json"), "utf8")
+    expect(raw).not.toContain("PAID")
+    expect(raw).not.toContain("1001")
+  })
+})
+
+describe("data-inventory：降级语义", () => {
+  it("预览业务失败记为 failed，不当作表为空", async () => {
+    stubFetch((url) => {
+      if (url.pathname === "/api/asset/search") return reply(SEARCH_RESULT)
+      if (url.pathname.endsWith("/preview")) return reply(null, 409)
+      return happyHandler(url)
+    })
+    const result = await run({ businessName: "订单域", includePreview: true })
+
+    expect(result.status).toBe("partial")
+    expect(result.previews[0].status).toBe("failed")
+    expect(result.previews[0].error).toMatch(/业务失败|fail/)
+    expect(result.note).toContain("第 9 章")
+  })
+
+  it("检索业务 401 时整体 auth，不继续查详情", async () => {
+    const calls = stubFetch((url) => (url.pathname === "/api/asset/search" ? reply(null, 401) : null))
+    const result = await run({ businessName: "订单域" })
+
+    expect(result.ok).toBe(false)
+    expect(result.status).toBe("auth")
+    expect(result.requirements.join("\n")).toContain("权限")
+    expect(calls.some((item) => item.includes("/api/asset/table/"))).toBe(false)
+    expect(readFile().status).toBe("auth")
+  })
+
+  it("指标/质量返回空是正常，不算接口失败", async () => {
+    stubFetch((url) => {
+      if (url.pathname === "/api/asset/search") return reply(SEARCH_RESULT)
+      if (url.pathname.endsWith("/indicators")) return reply(null)
+      if (url.pathname.endsWith("/quality")) return reply(null)
+      return happyHandler(url)
+    })
+    const result = await run({ businessName: "订单域" })
+
+    expect(result.status).toBe("ok")
+    expect(result.quality[0]).toMatchObject({ ruleCount: 0, status: "ok" })
+    expect(result.errors).toHaveLength(0)
+  })
+
+  it("单表详情 404 时保留表条目并标记 partial", async () => {
+    stubFetch((url) => {
+      if (url.pathname === "/api/asset/search") return reply(SEARCH_RESULT)
+      if (url.pathname === "/api/asset/table/102") return reply(null, 404)
+      return happyHandler(url)
+    })
+    const result = await run({ businessName: "订单域" })
+
+    expect(result.status).toBe("partial")
+    expect(result.tables.find((item: any) => item.id === 102).detailStatus).toBe("not_found")
+    expect(result.errors.length).toBeGreaterThan(0)
+  })
+})
+
+describe("data-inventory：调用上限", () => {
+  it("HTTP 调用总数不超过 14，预算耗尽写入 gaps", async () => {
+    const tables = Array.from({ length: 10 }, (_, index) => ({
+      assetType: "table",
+      id: 200 + index,
+      title: `表${index}`,
+      subtitle: `test_db.t${index}`,
+    }))
+    const calls = stubFetch((url) => {
+      if (url.pathname === "/api/asset/search") {
+        return reply({ tables, columns: [], indicators: [] })
+      }
+      const detail = url.pathname.match(/^\/api\/asset\/table\/(\d+)$/)
+      if (detail) return reply(DETAIL[101])
+      if (url.pathname.endsWith("/indicators")) return reply([])
+      if (url.pathname.endsWith("/quality")) return reply({ ruleCount: 0 })
+      return null
+    })
+
+    const result = await run({ businessName: "订单域", maxTables: 8 })
+    expect(calls.length).toBeLessThanOrEqual(14)
+    expect(result.stats.httpCalls).toBeLessThanOrEqual(14)
+    expect(result.stats.budgetExhausted).toBe(true)
+    expect(result.gaps.join("\n")).toContain("上限")
+  })
+})

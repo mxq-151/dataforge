@@ -8,21 +8,31 @@ subtask: false
 
 为用户提交的业务编写一份开发需求文档，严格遵循《需求文档内容规范》，输出到 `docs/{业务名称}_开发需求.md`。
 
-业务名称：`$ARGUMENTS`
+## 用户输入
 
-如果 `$ARGUMENTS` 为空，先向用户确认业务名称，不要自己猜。
+业务名称与需求描述：
 
-如果 `$ARGUMENTS` 不是业务名称（是提问、寒暄或一条指令），不要启动流程：按 `doc-orchestrator` 的「对话分诊」直接回答用户；只是缺业务名称时问一句即可。
+```text
+$ARGUMENTS
+```
+
+- 首行（或「业务名称：」前缀）是业务名称，其余是需求描述；需求描述可以为空。
+- 如果业务名称为空，先向用户确认业务名称，不要自己猜。
+- 如果首行不是业务名称（是提问、寒暄或一条指令），不要启动流程：按 `doc-orchestrator` 的「对话分诊」直接回答用户；只是缺业务名称时问一句即可。
 
 # 执行流程
 
 按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步：
 
-1. **S0**：`extract-context({ businessName })`。
-2. **可选取证**：用户提到已有指标/源系统时，用 `lookup-catalog` 查一次（整轮 ≤3 次）；查不到就登记第 9 章，不要中断写作、不要编造。
-3. **S1**：按批次派发，共 4 次：`chapter-writer` 写第 1、2 章 → `metrics-writer` 写第 3 章（每批 ≤ 5 条）→ `chapter-writer` 写第 4、5、6 章 → `chapter-writer` 写第 7、8、9 章。
-4. **S2**：先调 `s2-gate`（R13+R14 合并裁决），再派 `logic-reviewer`（首轮用 `review-context`，复审用 `doc-sessions` 的 `taskId` 续跑同一会话）；返工优先 `patch-chapter`，其余按章聚合并用 `task_id` 续跑原 writer，**一轮只派一次**。
-5. **S3**：`finalize-doc`（先 `dryRun=true` 预检，通过后立即正式写盘）。
+1. **S0**：从上方用户输入中解析 `businessName` 与 `requestText`，调用 `extract-context({ businessName, requestText })`。
+2. **S0.5**：调用 `data-inventory({ businessName, requestText, keywords })`，默认 `includeQuality=true`、`includePreview=false`，不传 `env`。检索 ≤3 次、表 ≤8、HTTP ≤14；结果由工具写入当前 run 的 `evidence/data-inventory.json`，路径以返回为准。`auth`/`unavailable`/业务错误只降级不中断写作，未核实项登记第 9 章。
+3. **S0.6**：按 `doc-orchestrator` 的「候选业务目标」处理：用户已给明确目标就直接 `goal-candidates({ action:"select", customGoal })`（source=user）；否则基于 S0.5 返回的表/指标/质量摘要生成 2~5 个候选并 `submit`，让用户选择/改写/「你定」，再 `select`。选定结果由工具写入当前 run 的 `decisions/goal-selection.json`，S1 用返回内容。
+4. **补充取证**：S0.5 之后仍有精确问题（用户提到已有指标/源系统）时，用 `lookup-catalog` 补查（整轮 ≤3 次）；查不到就登记第 9 章，不要中断写作、不要编造。
+5. **S1**：按批次派发，共 4 次：`chapter-writer` 写第 1、2 章 → `metrics-writer` 写第 3 章（每批 ≤ 5 条）→ `chapter-writer` 写第 4、5、6 章 → `chapter-writer` 写第 7、8、9 章。
+6. **S2**：先调 `s2-gate`（R13+R14+R20 合并裁决），再派 `logic-reviewer`（首轮用 `review-context`，复审用 `doc-sessions` 的 `taskId` 续跑同一会话）；返工优先 `patch-chapter`，其余按章聚合并用 `task_id` 续跑原 writer，**一轮只派一次**。
+7. **S3**：`finalize-doc`（先 `dryRun=true` 预检，通过后立即正式写盘）。
+
+预算纪律：S0 会初始化当前 run 的 `budget/budget.json`（calls=60、tokens=200000），`data-inventory` 等工具自动记 calls；需要手动估算 token 时用 `req-budget({ action:"spend", tokens })`。预算是**建议性**的：`budget.over=true` 时收敛查询与派发，但不得因此中断写作或把文档判死；不要为省预算跳过必跑的 S0.5。
 
 # 必须遵守的规范要点
 

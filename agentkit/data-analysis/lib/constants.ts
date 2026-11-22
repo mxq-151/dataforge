@@ -114,7 +114,7 @@ export const CHANNELS: ChannelSpec[] = [
   {
     id: "metadata.table",
     label: "表详情（列权限/脱敏）",
-    endpoint: "/api/metadata/agent/table-detail",
+    endpoint: "/api/agent/retrieval/table-detail",
     method: "GET",
     transport: "metadata",
     contract: "metadata-readonly",
@@ -183,6 +183,8 @@ export const CODES = {
   AUTH_DENIED: "A13_AUTH_DENIED",
   INDICATOR_UNAVAILABLE: "A14_INDICATOR_UNAVAILABLE",
   HANDOFF_UNAVAILABLE: "A15_HANDOFF_UNAVAILABLE",
+  NOT_FOUND: "A16_NOT_FOUND",
+  CONFLICT: "A17_CONFLICT",
 } as const
 
 export const LIMITS = {
@@ -201,6 +203,23 @@ export const LIMITS = {
   /** handoff 文件大小上限。 */
   handoffBytes: 64 * 1024,
 } as const
+
+/**
+ * 允许接收的 handoff 来源（task-diag 的引擎名）。
+ * 这里显式列协议级来源，不 import task-diag 的任何实现。
+ */
+export const HANDOFF_SOURCES = [
+  "spark",
+  "flink",
+  "doris",
+  "starrocks",
+  "clickhouse",
+  "hbase",
+  "kafka",
+] as const
+
+/** 单向交接方向：只允许 task-diag 引擎 → data-analysis。 */
+export const HANDOFF_DIRECTIONS = HANDOFF_SOURCES.map((from) => ({ from, to: "data-analysis" }))
 
 export const LEVELS = ["L1", "L2", "L3", "L4"] as const
 export type Level = (typeof LEVELS)[number]

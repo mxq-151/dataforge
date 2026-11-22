@@ -6,6 +6,8 @@
  * 请求里会显式带上 command 与 agent，确保落到 agentkit 的 primary agent。
  */
 
+import { parseRequirementInput, serializeRequirementInput } from './requirementInput';
+
 /** 任务下拉里的 AgentKit 工作流（经典内存子代理已下线）。 */
 export const AGENTKIT_TASK_IDS = {
   REQ_DOC: 'AGENTKIT_REQ_DOC',
@@ -45,7 +47,7 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     label: '需求编写',
     command: 'write-req',
     agent: 'doc-orchestrator',
-    inputHint: '输入业务名称，例如：订单域（将生成 docs/订单域_开发需求.md）；也可以直接问我问题',
+    inputHint: '首行输入业务名称，Shift+Enter 换行后可补充需求描述（如「关注履约时效与退款率」），将生成 docs/订单域_开发需求.md',
     inputKind: 'businessName',
     artifactSuffix: '_开发需求.md'
   },
@@ -157,14 +159,22 @@ export async function validateAgentKitTaskInput(
     return { ok: true, args: value };
   }
 
+  const parsed = parseRequirementInput(rawArgs);
+
+  // 需求文档编写：首行业务名 + 其余需求描述；产物由命令自己生成。
+  if (task.id === AGENTKIT_TASK_IDS.REQ_DOC) {
+    const businessName = normalizeBusinessName(parsed.businessName, task.artifactSuffix);
+    const nameError = invalidName(businessName);
+    if (nameError) return { ok: false, message: nameError };
+    return {
+      ok: true,
+      args: serializeRequirementInput({ businessName, requestText: parsed.requestText })
+    };
+  }
+
   const businessName = normalizeBusinessName(rawArgs, task.artifactSuffix);
   const nameError = invalidName(businessName);
   if (nameError) return { ok: false, message: nameError };
-
-  // 需求文档编写只要求业务名，产物由命令自己生成。
-  if (task.id === AGENTKIT_TASK_IDS.REQ_DOC) {
-    return { ok: true, args: businessName };
-  }
 
   if (!workspacePath) {
     return { ok: false, message: '尚未打开工作区，无法校验产物文件。请先在开发助手中打开项目。' };

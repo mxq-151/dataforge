@@ -192,7 +192,9 @@ FAILED 从日志开始；SLOW 从 baseline 与指标开始。每一步都要在 
 
 - FAILED：无调度侧 ≤18 次；含调度侧 ≤15 次；gate 命中时 ≤14 / ≤8。
 - SLOW：≤16 次（baseline 只读不计工具调用）；含调度侧 ≤10 次。
+- 派发块按 `ContextPacket` 读取：`runId/scopePath/capabilitiesPath/evidencePaths/constraints/budget`；缺失字段回退旧路径，不认识的字段忽略。
 - 最终回传消息 ≤40 行：结论、证据、缺口、建议、`schedulerSideSuspected`，不要粘贴整段日志。
+- 回传末尾附 `ChildResult` JSON：`{"schemaVersion":1,"status":"ok|partial|failed|blocked","summary":"...","evidenceRefs":[],"artifacts":[],"gaps":[],"budgetSpent":{},"needs":[]}`；全文已在 findings.json，只回摘要。
 
 ## 硬约束
 

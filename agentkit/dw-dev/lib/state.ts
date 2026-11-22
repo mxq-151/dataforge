@@ -14,6 +14,7 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { BudgetStore } from "../../shared/lib/budget"
 import { nowIso, readJson, updateJson } from "../../shared/lib/io"
 import {
   ACTIVE_RUN_STATUS,
@@ -75,6 +76,8 @@ export interface EventRecord {
   action: string
   target?: string
   detail?: unknown
+  /** 结构化引用：被该事件引用的产物/报告路径，供保留清理判断。 */
+  refs?: string[]
   ts: string
 }
 
@@ -602,7 +605,7 @@ export function resumeRun(root: string, runId: string, force = false): ResumeRes
 export function logEvent(
   root: string,
   runId: string,
-  event: { agent: string; action: string; stageId?: string; target?: string; detail?: unknown },
+  event: { agent: string; action: string; stageId?: string; target?: string; detail?: unknown; refs?: string[] },
 ): void {
   mutate(root, (state) => {
     const run = requireRun(state, runId)
@@ -674,7 +677,14 @@ export function budgetStatus(root: string, runId: string): BudgetStatus {
   if (!run) throw new StateError(CODES.RUN_NOT_FOUND, `run 不存在：${runId}`)
   const spentUsd = run.usage.reduce((sum, item) => sum + (item.costUsd || 0), 0)
   const maxUsd = run.budgetMaxUsd
-  const remainingUsd = maxUsd - spentUsd
+  // 只借用共享账本的 remaining/summary；软限阈值与暂停策略仍属于 dw-dev。
+  const ledger = new BudgetStore({
+    limits: { usd: maxUsd },
+    usage: { usd: spentUsd },
+    updatedAt: run.updatedAt,
+    trail: [],
+  })
+  const remainingUsd = ledger.summary().dimensions.find((item) => item.dimension === "usd")?.remaining ?? 0
   const softLimitUsd = maxUsd * 0.8
   // maxUsd=0 表示未启用预算（不再默认视为耗尽）。
   const level: BudgetStatus["level"] =

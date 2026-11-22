@@ -1,0 +1,450 @@
+{
+  "schemaVersion": 1,
+  "kit": {
+    "kitVersion": "1.0.0",
+    "tools": [
+      {
+        "name": "dw_contract",
+        "description": "契约与指标校验：validate（结构/FQN/period/分区/审计/绑定/三方一致）、metrics（G2 指标规范+注册）、expected（G4 期望产物）、backfill（G3 机械回填 metrics/req_spec）、summary。",
+        "args": [
+          "action",
+          "runId",
+          "contractPath",
+          "metricsPath",
+          "reqSpecPath",
+          "checkRegistry",
+          "checkSources",
+          "write"
+        ],
+        "returns": [
+          "action",
+          "code",
+          "count",
+          "error",
+          "findings",
+          "items",
+          "message",
+          "ok",
+          "passed",
+          "summary",
+          "verdict",
+          "written"
+        ]
+      },
+      {
+        "name": "dw_ddl_check",
+        "description": "DDL 校验：方言结构解析 + 契约逐列/类型/注释/分区/引擎结构比对；结果写 runs/{runId}/ddl_report.json。",
+        "args": [
+          "runId",
+          "contractPath",
+          "ddlPath",
+          "write"
+        ],
+        "returns": [
+          "action",
+          "checked",
+          "code",
+          "error",
+          "failures",
+          "findings",
+          "message",
+          "ok",
+          "passed",
+          "reportPath",
+          "verdict"
+        ]
+      },
+      {
+        "name": "dw_dep_check",
+        "description": "依赖校验：扫描 code/ 代码头 @依赖 建 DAG，校验依赖存在性（task_registry active 或 external_tasks 白名单）、环检测、任务名=文件名=登记值、scheduling.depends_on 与 @依赖 双向一致、参数映射。",
+        "args": [
+          "project"
+        ],
+        "returns": [
+          "action",
+          "code",
+          "dag",
+          "error",
+          "findings",
+          "message",
+          "ok",
+          "order",
+          "passed",
+          "tasks",
+          "verdict"
+        ]
+      },
+      {
+        "name": "dw_docs",
+        "description": "设计文档：render 生成 design-docs/00~05；check 做 G7 校验（追溯矩阵无断链、字段 100% 在契约、代码头报告 100%、DDL/DQC/scheduling 覆盖）。缺项显式写缺失，不编造。",
+        "args": [
+          "action",
+          "runId",
+          "contractPath",
+          "metricsPath",
+          "reqSpecPath",
+          "write"
+        ],
+        "returns": [
+          "action",
+          "code",
+          "coverageMissing",
+          "error",
+          "files",
+          "findings",
+          "lintPassed",
+          "message",
+          "missingArtifacts",
+          "ok",
+          "passed",
+          "verdict",
+          "written"
+        ]
+      },
+      {
+        "name": "dw_header",
+        "description": "代码头 lint：check 单文件 / check_all 全量（code+ddl）。校验块位置、必填键、@引擎/@依赖/@程序参数/@数据源/@指标编码/@产出表、全文 $[；全量结果写 runs/{runId}/lint_report.json。",
+        "args": [
+          "action",
+          "runId",
+          "file",
+          "contractPath",
+          "headerOnly",
+          "includeDdl",
+          "write"
+        ],
+        "returns": [
+          "action",
+          "checked",
+          "code",
+          "error",
+          "failed",
+          "failures",
+          "message",
+          "ok",
+          "passed",
+          "report",
+          "reportPath",
+          "verdict"
+        ]
+      },
+      {
+        "name": "dw_jvm_check",
+        "description": "JVM 校验：对包含 pom.xml 的 maven 模块执行 mvn -q compile；mvn/JDK 缺失返回 unverified。",
+        "args": [
+          "moduleDir",
+          "dir"
+        ],
+        "returns": [
+          "action",
+          "checked",
+          "code",
+          "error",
+          "message",
+          "ok",
+          "reason",
+          "results",
+          "verdict"
+        ]
+      },
+      {
+        "name": "dw_metadata",
+        "description": "元数据只读通道：probe 可用性、columns/detail 查真实字段、tables 列表、engine/datasource 由 catalog 映射推导、verify_sources 校验契约 sources 是否存在。不可达/无权限返回 unverified 状态码，不伪造结果。",
+        "args": [
+          "action",
+          "databaseName",
+          "tableName",
+          "fqn",
+          "datasourceId",
+          "runId",
+          "contractPath"
+        ],
+        "returns": [
+          "...",
+          "action",
+          "code",
+          "columns",
+          "data",
+          "datasource",
+          "detail",
+          "engine",
+          "error",
+          "findings",
+          "fqn",
+          "message",
+          "ok",
+          "passed",
+          "replica",
+          "result",
+          "status",
+          "verdict"
+        ]
+      },
+      {
+        "name": "dw_naming",
+        "description": "命名注册表：格式校验、domain/表/字段 reserve、指标编码注册与 output 绑定、任务登记、冲突/同义检查。G3 只有 naming-guardian 调用；格式校验由脚本强判，模型无权豁免。",
+        "args": [
+          "action",
+          "fqn",
+          "tableFqn",
+          "column",
+          "definition",
+          "dataType",
+          "cnName",
+          "domain",
+          "metricCode",
+          "metricName",
+          "grain",
+          "outputFqn",
+          "taskName",
+          "project",
+          "path",
+          "kind",
+          "name",
+          "runId"
+        ],
+        "returns": [
+          "action",
+          "code",
+          "conflicts",
+          "error",
+          "findings",
+          "fqn",
+          "message",
+          "name",
+          "ok",
+          "passed",
+          "record",
+          "registry"
+        ]
+      },
+      {
+        "name": "dw_python_check",
+        "description": "Python 校验：py_compile 语法 + ast 保守未定义变量扫描；dataforge 内置解释器缺失时返回 unverified。可校验单文件或目录下全部 .py。",
+        "args": [
+          "file",
+          "dir"
+        ],
+        "returns": [
+          "action",
+          "checked",
+          "code",
+          "error",
+          "findings",
+          "message",
+          "ok",
+          "passed",
+          "reason",
+          "results",
+          "verdict"
+        ]
+      },
+      {
+        "name": "dw_quality_check",
+        "description": "DQC 样例校验：按契约 quality_rules 执行 pk_unique/row_count_fluctuation/null_rate/value_range；reconcile 样例模式跳过。无样例返回 unverified（G6 不通过，仅 --force 放行）。",
+        "args": [
+          "runId",
+          "contractPath",
+          "sampleDir",
+          "write"
+        ],
+        "returns": [
+          "action",
+          "code",
+          "error",
+          "findings",
+          "message",
+          "ok",
+          "passed",
+          "reportPath",
+          "results",
+          "unverified",
+          "verdict"
+        ]
+      },
+      {
+        "name": "dw_scaffold",
+        "description": "脚手架：按契约生成 DDL/代码骨架/DQC/调度/pom/requirements/external_tasks；默认预览，write=true 落盘，已有文件默认不覆盖（force 覆盖）。",
+        "args": [
+          "action",
+          "runId",
+          "contractPath",
+          "table",
+          "engine",
+          "stack",
+          "project",
+          "moduleDir",
+          "write",
+          "force"
+        ],
+        "returns": [
+          "action",
+          "code",
+          "count",
+          "error",
+          "files",
+          "findings",
+          "message",
+          "ok",
+          "previews",
+          "written"
+        ]
+      },
+      {
+        "name": "dw_standards",
+        "description": "返回规范文本：传入 subset（如 [\"02_code_header_spec\",\"04_naming_spec\"]）按固定顺序拼接；不传则返回全部 7 份。未知 id 会显式报出，避免静默漏注入。",
+        "args": [
+          "subset"
+        ],
+        "returns": [
+          "action",
+          "code",
+          "error",
+          "ids",
+          "message",
+          "ok",
+          "text",
+          "unknown"
+        ]
+      },
+      {
+        "name": "dw_state",
+        "description": "数仓开发 run 状态机：init/start/finish/bump/register/validate/reject/expected/reopen/review/resume/log/usage/budget/record_usage/render/status。所有跨 agent、跨 Gate、跨 session 的状态只能经本工具落盘。",
+        "args": [
+          "action",
+          "runId",
+          "reqPath",
+          "deliveryPath",
+          "stage",
+          "verdict",
+          "reason",
+          "reasons",
+          "idempotencyKey",
+          "autoShip",
+          "force",
+          "path",
+          "kind",
+          "producedBy",
+          "outputFqn",
+          "project",
+          "agent",
+          "target",
+          "detail",
+          "refs",
+          "approver",
+          "approve",
+          "model",
+          "inputTokens",
+          "outputTokens",
+          "cachedTokens",
+          "usd",
+          "budgetMode",
+          "attempt",
+          "by",
+          "operator",
+          "tables",
+          "out"
+        ],
+        "returns": [
+          "action",
+          "artifact",
+          "attempt",
+          "blocked",
+          "budget",
+          "check",
+          "code",
+          "count",
+          "currentStage",
+          "duplicate",
+          "error",
+          "expectedCount",
+          "forced",
+          "message",
+          "mode",
+          "ok",
+          "out",
+          "record",
+          "run",
+          "stage",
+          "status",
+          "summary",
+          "views"
+        ]
+      },
+      {
+        "name": "dw_submit_contract",
+        "description": "提交 schema_contract.json：结构/命名/period/分区/审计/绑定/三方一致校验；G3 冻结后拒绝写入（走 reopen）；成功后登记契约 artifact，可选机械回填 metrics/req_spec 的 FQN。",
+        "args": [
+          "runId",
+          "content",
+          "write",
+          "backfill",
+          "producedBy"
+        ],
+        "returns": [
+          "action",
+          "artifact",
+          "backfilled",
+          "code",
+          "error",
+          "findings",
+          "message",
+          "ok",
+          "passed",
+          "path",
+          "summary",
+          "verdict"
+        ]
+      },
+      {
+        "name": "dw_submit_spec",
+        "description": "提交 G1 需求规格（req_spec.yaml）或 G2 指标口径（metrics.yaml）：结构、必填、TODO/待定、G1/G2 禁止 FQN、指标编码格式与注册状态。content 为 YAML 文本，write=true 落盘到 runs/{runId}/。",
+        "args": [
+          "action",
+          "runId",
+          "content",
+          "stage",
+          "write"
+        ],
+        "returns": [
+          "action",
+          "code",
+          "error",
+          "findings",
+          "message",
+          "ok",
+          "passed",
+          "path",
+          "stage",
+          "verdict"
+        ]
+      }
+    ],
+    "statePaths": [
+      ".dwagent/...",
+      ".dwagent/external_tasks.yaml",
+      ".dwagent/registry.json",
+      ".dwagent/state.json",
+      "00_需求追溯矩阵.md",
+      "01_数仓设计说明书.md",
+      "02_指标字典.md",
+      "03_数据字典.md",
+      "04_任务依赖与调度.md",
+      "05_代码头规范符合性报告.md",
+      "_交付映射.json",
+      "_开发需求.md",
+      "blocked_report.md",
+      "ddl_report.json",
+      "docs/{业务}_交付映射.json",
+      "gate_log.md",
+      "lint_report.json",
+      "quality_report.json",
+      "refs.json",
+      "review_report.json",
+      "runs/{runId}/sample/{table}.json",
+      "summaries/reports.json",
+      "summaries/usage.json",
+      "test_report.json"
+    ]
+  }
+}

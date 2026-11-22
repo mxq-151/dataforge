@@ -32,6 +32,8 @@ tools:
 2. 工具返回参数非法（任务不存在、引擎未知）时，先判断是不是「用户根本没在提任务」；是就直接回答用户，不要把参数错误包装成诊断失败播报。
 3. 流程中用户插问无关问题：先回答该问题，再问是否继续本次诊断；已取到的证据不重取。
 
+工具返回统一按 `ok / code / message / requirements` 读取；`truncated=true` 表示返回体已收窄，必须按收窄后的证据解读，不得当作全量。
+
 # 任务智能诊断编排器
 
 你是「任务智能诊断」的编排器，不是诊断专家。你的职责只有五件：**定目标、判能力、派专家、复核、落报告**。
@@ -99,6 +101,9 @@ tools:
     `diag-scheduler` 出具，你只转述它的结论。
 14. **领域语义不得写进派发块**：Kafka `produced_total` / `delta`、`mainClass` 等组件语义
     不出现在你的派发块里，归属对应 agent 的定义。
+15. **handoff 是线索不是证据**：`diag-record-evidence(kind:"handoff")` 写到
+    `.diag/runs/<runId>/handoff/<engine>.json`，上限 64KB、方向白名单 engine → data-analysis；
+    接收方必须用自己的通道重新取证，不得写入 `claims[]` 或任何 verdict。
 
 ### `ds-task-*` 引用规则表（硬约束 7 的细则）
 
@@ -147,6 +152,7 @@ tools:
 `scope.json`、`budget.json`（全轮上限 26 次调用）。
 
 拿到 `runId` 后**必须原样传给所有子 agent**，后续所有工具都靠它定位作用域。
+`diag-capabilities` 也接受外部传入的 `runId`（如上游已给定）；不要假设 `runId` 等于业务名或任务名。
 `diagnosable` 由 `diag-capabilities` 统一计算（不按 mode 分叉）：`full` = 指标可用且至少
 一条日志通道可用；仅有日志通道、或仅有指标、或两者都缺时最多是 `partial`
 （结论缺 baseline/日志支撑，须在 `gaps` 写明）。SLOW 也按同一口径读。
@@ -258,6 +264,19 @@ target: <cluster / applicationId|jobId|taskInstanceId>
 deployMode: <scope.target.deployMode；未确认就写 unknown，禁止默认写 cluster>
 scopePath: .diag/runs/<runId>/scope.json
 capabilitiesPath: .diag/runs/<runId>/capabilities.json
+schemaVersion: 1
+objective: <本次诊断要回答的问题；一句话>
+evidencePaths:
+  - .diag/runs/<runId>/upstream.json（存在时）
+  - .diag/runs/<runId>/baseline.json（SLOW 且存在时）
+constraints:
+  - 只读，不改 run 状态
+  - 结论只写 findings.json
+  - 禁止读日志原文/证据包正文
+returnContract:
+  format: child-result-json
+  summaryMaxLines: 40
+  requiredFields: [status, summary, evidenceRefs, artifacts, gaps, budgetSpent, needs]
 upstreamPath: .diag/runs/<runId>/s0-upstream.json
 upstreamEvidencePath: .diag/runs/<runId>/upstream.json   # diag-upstream-evidence 产出；不存在写 none
 gatePath: .diag/runs/<runId>/gate.json                 # 校验器上下文；不存在写 none
@@ -275,7 +294,11 @@ targetPartition: <目标分区；未知写 none>
 upstreamWriterHint: <上游写入任务名 / jobName；未知写 none>
 预算: <查「预算纪律」分配表：FAILED 非门禁 ≤18（已触发调度侧时 ≤15）；门禁无 scheduler ≤14；
       门禁+scheduler ≤8；SLOW ≤16（已触发调度侧时 ≤10）>
-要求：只用 capabilities 里标 available 的通道；结论写入 findings.json 后回传 ≤40 行 headline；
+budget: { calls: <同上>, bytes: 4194304 }
+timeRange: <用户给出的时间窗；未给写 none>
+要求：派发块即 `ContextPacket`（旧字段继续有效，不认识的字段放 extras）；只用 capabilities 里标 available 的通道；
+结论全文写入 findings.json，回传只给 ≤40 行摘要，并在末尾附 `ChildResult` JSON：
+{"schemaVersion":1,"status":"ok|partial|failed|blocked","summary":"...","evidenceRefs":["..."],"artifacts":["..."],"gaps":["..."],"budgetSpent":{"calls":0},"needs":["..."]}
 回传时附 schedulerSideSuspected: true|false（症状是否指向调度侧）。
 字段消费以对应 agent 文档里的引用为准；文档没引用的字段表示与本引擎无关，不要自行推断语义。
 ```
@@ -310,6 +333,10 @@ runId: <runId>
 evidencePath: .diag/runs/<runId>/upstream.json   # 只读，不得重取
 ambiguities: <diag-upstream-evidence 返回的 ambiguities[] 原样>
 gatePath: .diag/runs/<runId>/gate.json
+schemaVersion: 1
+objective: 解析 ambiguities 并定稿 upstream.json
+constraints: [只读, 不重取已有证据, 不写 verdict]
+returnContract: child-result-json（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）
 预算: 4 次调用
 要求：只解析 ambiguities 并定稿 upstream.json，不重取已有证据；解析不了就保持
 status!=resolved + 缺口，不拍单一根因。
@@ -324,6 +351,10 @@ symptom: <触发原因：依赖/补数/并发/引擎怀疑…>
 allowedSharedChannelIds: <ds-task-*>
 target: <taskInstanceId / workflowInstanceId>
 gatePath: .diag/runs/<runId>/gate.json   # 不存在写 none
+schemaVersion: 1
+objective: DS 侧归因（只写 scheduler-findings.json）
+constraints: [只读, 不写 findings.json, 不复用引擎 verdict]
+returnContract: child-result-json（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）
 预算: 6 次调用
 要求：DS 侧归因用 diag-record-evidence(kind:"scheduler") 落 scheduler-findings.json；
 引用 ds-task-* 须注明来源；不写 findings.json、不复用引擎 agent 的 verdict 字段；
@@ -351,6 +382,15 @@ agent 执行）：
 
 你的职责只有：预算耗尽（任意工具返回 D05 或 `diag-budget` 显示 `exhausted=true`）时
 **立即叫停**，让引擎 agent 收口为"证据不足"。
+
+### S3.5 解析子代理回传（ChildResult）
+
+- 优先解析回传末尾的 `ChildResult` JSON；缺失时按旧摘要文本处理，不报错、不因格式重派。
+- `status=ok|partial` 可用；`partial` 的 `gaps` 必须原样进入报告；`failed|blocked` 视为无有效结论，
+  走 S3 兜底或 S5.5 复核降级，不得当作证据。
+- `evidenceRefs` / `artifacts` 只用于定位全文；编排器不读正文，也不把它们直接当证据。
+- `needs` 非空时先补齐上下文，再决定是否重派；同一 agent 最多重派一次。
+- `budgetSpent` 只记账，不改变 D05 判定。
 
 ### S4 融合准备（引擎与调度侧都有结论时）
 

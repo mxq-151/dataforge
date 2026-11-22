@@ -39,4 +39,6 @@ tools:
 
 ## 回报（≤20 行）
 
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+
 `checked/passed/failed`、报告路径、按文件列出的前 3 条错误与错误码。

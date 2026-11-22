@@ -77,6 +77,29 @@ function newTemplate(args: string): string {
   ].join('\n');
 }
 
+/** 新 write-req 模板：业务名与需求描述用围栏代码块承载多行载荷 */
+function fencedWriteReqTemplate(args: string): string {
+  return [
+    '# 任务',
+    '',
+    '为用户提交的业务编写一份开发需求文档。',
+    '',
+    '## 用户输入',
+    '',
+    '业务名称与需求描述：',
+    '',
+    '```text',
+    args,
+    '```',
+    '',
+    '# 执行流程',
+    '',
+    '按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步：',
+    '',
+    '1. **S0**：`extract-context({ businessName, requestText })`。'
+  ].join('\n');
+}
+
 describe('parseInjectedCommandText：模板识别与参数还原', () => {
   test('write-req：只还原用户输入的业务名称，模板正文不进入气泡', () => {
     const business = '根据 test_db 中的 25 张表编写数据开发需求文档';
@@ -102,6 +125,22 @@ describe('parseInjectedCommandText：模板识别与参数还原', () => {
     assert.equal(match.argument, business);
     assert.equal(match.diagnosis, undefined);
     assert.ok(match.raw.startsWith('# 任务'));
+  });
+
+  test('write-req：围栏代码块完整还原多行「业务名 + 需求描述」', () => {
+    const args = '业务名称：订单域\n需求描述：\n我想看履约时效和退款率。\n关注 `超时` 订单。';
+    const match = parseInjectedCommandText(fencedWriteReqTemplate(args));
+    assert.ok(match);
+    assert.equal(match.command, 'write-req');
+    assert.equal(match.argument, args);
+    assert.equal(match.diagnosis, undefined);
+  });
+
+  test('write-req：围栏里的反引号不会被单反引号截断', () => {
+    const args = '业务名称：订单域\n需求描述：\n字段 `timeout` 的含义';
+    const match = parseInjectedCommandText(fencedWriteReqTemplate(args));
+    assert.ok(match);
+    assert.equal(match.argument, args);
   });
 
   test('dw-build / dw-verify / ana-analyze：按各自标签还原参数', () => {
