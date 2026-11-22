@@ -13,6 +13,9 @@ import {
   codePathOf,
   ddlPathOf,
   dqcPathOf,
+  loadContract,
+  readMetricsFile,
+  readReqSpec,
   schedulePathOf,
   tableShortName,
   targetEngines,
@@ -22,6 +25,12 @@ import type { ContractTable, Finding, LintReport, MetricsFile, ReqSpec } from ".
 import { checkDependencies } from "./deps"
 import { getRun } from "./state"
 import { readSchedule } from "./deps"
+import {
+  buildChapterIndex,
+  readChapterIndex,
+  writeChapterIndex,
+  type ChapterIndex,
+} from "./docs-review"
 
 function esc(value: string): string {
   return value.replace(/\|/g, "\\|").replace(/\n/g, " ")
@@ -468,4 +477,51 @@ export function matrixGaps(text: string): string[] {
 export function docsCoverage(input: DocsInput): { files: Record<string, string>; missingInContracts: string[] } {
   const files = buildDocs(input).files
   return { files, missingInContracts: contractColumnCoverage(input.contract, Object.values(files).join("\n")).missing }
+}
+
+export type DocsRenderResult = {
+  files: Record<string, string>
+  written: string[]
+  findings: Finding[]
+  manifest: DocsRenderManifest | null
+  chapters: ChapterIndex | null
+}
+
+/**
+ * 组装输入 -> 渲染 -> 写盘 -> 写渲染清单 -> 更新章节索引。
+ * G3 契约提交后立即调用一次（设计评审版），G7 再调用一次（最终版）。
+ * 章节批准记录按锚定哈希保留：契约结构性变化只会让覆盖该部分的章变 stale。
+ */
+export function renderDocsForRun(root: string, runId: string, options: { write?: boolean } = {}): DocsRenderResult {
+  const { contract, findings: contractFindings } = loadContract(root, runId)
+  if (!contract) {
+    return { files: {}, written: [], findings: contractFindings, manifest: null, chapters: null }
+  }
+  const metricsRead = readMetricsFile(metricsPath(root, runId))
+  const reqRead = readReqSpec(reqSpecPath(root, runId))
+  const input: DocsInput = {
+    root,
+    runId,
+    contract,
+    metrics: metricsRead.metrics,
+    reqSpec: reqRead.reqSpec,
+    lintReports: readLintReports(root, runId),
+    testReport: readJsonReport<Record<string, unknown>>(root, runId, "test_report.json"),
+    ddlReports:
+      readJsonReport<{ reports?: Array<{ file: string; passed: boolean; issues?: unknown[] }> }>(root, runId, "ddl_report.json")
+        ?.reports ?? [],
+  }
+  const { files, findings } = buildDocs(input)
+  const write = options.write !== false
+  const written = write ? writeDocs(root, files) : []
+  const manifest = written.length > 0 ? writeRenderManifest(root, buildRenderManifest(root, runId, files)) : null
+  const chapters = buildChapterIndex(runId, contract, files, readChapterIndex(root, runId), sha256File(contractPath(root, runId)))
+  if (write) writeChapterIndex(root, chapters)
+  return {
+    files,
+    written,
+    findings: [...contractFindings, ...metricsRead.findings, ...reqRead.findings, ...findings],
+    manifest,
+    chapters,
+  }
 }

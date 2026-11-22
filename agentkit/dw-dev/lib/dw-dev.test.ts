@@ -410,6 +410,17 @@ describe("state", () => {
     finishStage(root, { runId: "r1", stageId: "G3", verdict: "pass" })
     expect(isContractFrozen(root, "r1")).toBe(true)
 
+    // 本用例只验证状态机顺序；设计评审内容由 docs-review 专项用例覆盖，这里用人工 waiver 越过。
+    startStage(root, "r1", "G3.5")
+    finishStage(root, {
+      runId: "r1",
+      stageId: "G3.5",
+      verdict: "pass",
+      waiver: true,
+      decidedBy: "alice",
+      reasons: ["状态机用例放行"],
+    })
+
     startStage(root, "r1", "G4")
     finishStage(root, { runId: "r1", stageId: "G4", verdict: "fail", reasons: ["x"] })
     startStage(root, "r1", "G4")
@@ -423,6 +434,15 @@ describe("state", () => {
     expect(getRun(root, "r1")?.stages.G3.status).toBe("pending")
 
     finishStage(root, { runId: "r1", stageId: "G3", verdict: "pass" })
+    startStage(root, "r1", "G3.5")
+    finishStage(root, {
+      runId: "r1",
+      stageId: "G3.5",
+      verdict: "pass",
+      waiver: true,
+      decidedBy: "alice",
+      reasons: ["状态机用例放行"],
+    })
     startStage(root, "r1", "G4")
     finishStage(root, { runId: "r1", stageId: "G4", verdict: "pass" })
     startStage(root, "r1", "G5")
@@ -471,10 +491,21 @@ describe("state", () => {
   it("G5/G6 错误指纹不收敛时提前 blocked", () => {
     const root = tempRoot()
     initRun(root, { runId: "r1", reqPath: "doc/req.md" })
-    for (const gate of ["G1", "G2", "G3", "G4"] as const) {
+    for (const gate of ["G1", "G2", "G3"] as const) {
       startStage(root, "r1", gate)
       finishStage(root, { runId: "r1", stageId: gate, verdict: "pass" })
     }
+    startStage(root, "r1", "G3.5")
+    finishStage(root, {
+      runId: "r1",
+      stageId: "G3.5",
+      verdict: "pass",
+      waiver: true,
+      decidedBy: "alice",
+      reasons: ["状态机用例放行"],
+    })
+    startStage(root, "r1", "G4")
+    finishStage(root, { runId: "r1", stageId: "G4", verdict: "pass" })
     startStage(root, "r1", "G5")
     finishStage(root, { runId: "r1", stageId: "G5", verdict: "fail", reasons: ["grain mismatch in code/sql/a.sql:12"] })
     startStage(root, "r1", "G5")

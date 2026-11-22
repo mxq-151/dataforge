@@ -49,12 +49,17 @@ export const LAYERS = ["ods", "dwd", "dws", "ads", "dim"] as const
 export type Layer = (typeof LAYERS)[number]
 export const LAYER_SET = new Set<string>(LAYERS)
 
-export const GATES = ["G1", "G2", "G3", "G4", "G5", "G6", "G7"] as const
+/**
+ * G3.5 是契约冻结后的设计评审 Gate：文档在 G3 渲染一版，人逐章确认后才允许
+ * 进入 G4 生成代码与 DDL。G4~G7 编号保持不变，G7 仍做最终一致性检查。
+ */
+export const GATES = ["G1", "G2", "G3", "G3.5", "G4", "G5", "G6", "G7"] as const
 export type GateId = (typeof GATES)[number]
 export const GATE_TITLES: Record<GateId, string> = {
   G1: "需求解析",
   G2: "指标规范",
   G3: "建模 + 命名",
+  "G3.5": "设计评审",
   G4: "代码 + DDL 生成",
   G5: "审查",
   G6: "运行时校验",
@@ -66,6 +71,7 @@ export const GATE_MAX_ATTEMPT: Record<GateId, number> = {
   G1: 3,
   G2: 3,
   G3: 3,
+  "G3.5": 3,
   G4: 3,
   G5: 3,
   G6: 3,
@@ -273,6 +279,9 @@ export const CODES = {
   GATE_EXPECTED: "G01_GATE_EXPECTED",
   GATE_CONVERGENCE: "G02_GATE_CONVERGENCE",
   GATE_UNVERIFIED: "G03_GATE_UNVERIFIED",
+  DESIGN_REVIEW_INDEX: "G04_DESIGN_REVIEW_INDEX",
+  DESIGN_REVIEW_CHAPTER: "G05_DESIGN_REVIEW_CHAPTER",
+  DESIGN_REVIEW_FINDING: "G06_DESIGN_REVIEW_FINDING",
 
   METADATA_UNAVAILABLE: "M01_METADATA_UNAVAILABLE",
   METADATA_NOT_FOUND: "M02_METADATA_NOT_FOUND",

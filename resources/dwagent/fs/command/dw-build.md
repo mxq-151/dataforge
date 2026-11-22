@@ -26,12 +26,13 @@ subtask: false
 1. **S0**：新 run `dw_state init { reqPath, deliveryPath }`；`deliveryPath` 缺省由 `reqPath` 推导，存在时 G1/G3 自动消费；续跑 `dw_state resume`（blocked 无 `--force` 直接停）。
 2. **G1** → `dw-requirement-analyst` → `dw_submit_spec req_spec`（自动补齐映射字段并做文档/映射/req_spec 三方对账）→ `dw_state finish G1`。无交付映射时仍可通过，但必须把 `W14_DELIVERY_MISSING` 如实告知用户。
 3. **G2** → `dw-metric-spec` → `dw_naming metric` → `dw_submit_spec metrics` → `dw_contract metrics` → `finish G2`。
-4. **G3** → `dw-modeler` 提案 → `dw-naming-guardian` reserve → `dw-modeler` `dw_submit_contract{backfill:true}` → `dw_contract validate{checkRegistry:true}` → `finish G3`（冻结）。
-5. **G4** → `dw_state expected G4` → 4 个 codegen + `dw-ddl-generator` → 登记 artifact → `dw_header check_all` / `dw_ddl_check` / `dw_dep_check` → `finish G4`。
-6. **G5** → `dw-code-reviewer` → 无 Blocker 才 pass。
-7. **G6** → `dw-runtime-validator` → 全部 pass 才 pass；unverified 视为不通过。
-8. **G7** → `dw-doc-writer` → `dw_docs render/check` → `finish G7 {autoShip}`。
-9. `dw_state render` 输出 gate_log.md；blocked 时输出 blocked_report.md。
+4. **G3** → `dw-modeler` 提案 → `dw-naming-guardian` reserve → `dw-modeler` `dw_submit_contract{backfill:true}`（成功后自动渲染设计文档与章节索引）→ `dw_contract validate{checkRegistry:true}` → `finish G3`（冻结）。
+5. **G3.5 设计评审（无人值守）** → `start G3.5` → `dw-design-reviewer` 用 `dw_docs_review submit` 提交语义问题 → `dw_docs_review auto` 跑确定性检查并自动批准；失败回到上游修正/重渲染后再 auto；超限或契约自相矛盾才停下等人。`finish G3.5` 只在无 open blocker/major、全部参与章 approved、无 stale、无升级章时通过，gate_log 记录自动/人工放行方式。人工 waiver 只在明确要求时使用。
+6. **G4** → `dw_state expected G4` → 4 个 codegen + `dw-ddl-generator` → 登记 artifact → `dw_header check_all` / `dw_ddl_check` / `dw_dep_check` → `finish G4`。
+7. **G5** → `dw-code-reviewer` → 无 Blocker 才 pass。
+8. **G6** → `dw-runtime-validator` → 全部 pass 才 pass；unverified 视为不通过。
+9. **G7** → `dw-doc-writer` → `dw_docs render/check`（最终一致性）→ `finish G7 {autoShip}`。
+10. `dw_state render` 输出 gate_log.md；blocked 时输出 blocked_report.md。
 
 ## 失败处理
 

@@ -8,7 +8,6 @@ import { contractPath, metricsPath, reqSpecPath } from "../lib/constants"
 import { loadContract, readMetricsFile, readReqSpec } from "../lib/contract"
 import {
   buildDocs,
-  buildRenderManifest,
   contractColumnCoverage,
   currentSourceShas,
   freshnessFindings,
@@ -16,9 +15,8 @@ import {
   readJsonReport,
   readLintReports,
   readRenderManifest,
-  writeDocs,
+  renderDocsForRun,
   writeDocsReport,
-  writeRenderManifest,
 } from "../lib/docs"
 import { expectedCoverage } from "../lib/artifacts"
 import { checkDependencies } from "../lib/deps"
@@ -27,8 +25,8 @@ import { fail, findingSummary, ok, resolveRoot, verdictOf } from "../lib/toolkit
 
 export default tool({
   description:
-    "设计文档：render 生成 design-docs/00~05；check 做 G7 校验（追溯矩阵无断链、字段 100% 在契约、" +
-    "代码头报告 100%、DDL/DQC/scheduling 覆盖）。缺项显式写缺失，不编造。",
+    "设计文档：render 生成 design-docs/00~05 并同步章节索引 docs_chapters.json（G3 后立即渲染一版供 G3.5 评审）；" +
+    "check 做 G7 校验（追溯矩阵无断链、字段 100% 在契约、代码头报告 100%、DDL/DQC/scheduling 覆盖）。缺项显式写缺失，不编造。",
   args: {
     action: z.enum(["render", "check"]),
     runId: z.string(),
@@ -41,6 +39,32 @@ export default tool({
     const root = resolveRoot(context)
     try {
       const runId = args.runId
+
+      if (args.action === "render") {
+        const rendered = renderDocsForRun(root, runId, { write: args.write !== false })
+        if (!rendered.chapters && rendered.findings.length > 0) {
+          return ok({ action: "render", passed: false, findings: findingSummary(rendered.findings) })
+        }
+        return ok({
+          action: "render",
+          written: rendered.written,
+          files: Object.keys(rendered.files),
+          findings: findingSummary(rendered.findings),
+          manifest: rendered.manifest,
+          chapters: rendered.chapters?.chapters.map((chapter) => ({
+            key: chapter.key,
+            status: chapter.status,
+            approvalSource: chapter.approvalSource,
+            autoAttempts: chapter.autoReview?.attempts ?? 0,
+            escalated: Boolean(chapter.autoReview?.escalatedAt),
+            anchor: chapter.anchor,
+            contentSha: chapter.contentSha,
+            approvedAt: chapter.approvedAt,
+            stale: chapter.stale?.summary ?? [],
+          })),
+        })
+      }
+
       const { contract, findings: contractFindings } = loadContract(root, runId)
       if (!contract) return ok({ action: args.action, passed: false, findings: findingSummary(contractFindings) })
       const metricsRead = readMetricsFile(args.metricsPath ?? metricsPath(root, runId))
@@ -59,20 +83,7 @@ export default tool({
         ddlReports: ddlReport?.reports ?? [],
       }
       const { files, findings } = buildDocs(input)
-      const written = args.action === "render" && args.write !== false ? writeDocs(root, files) : []
       void contractPath
-
-      if (args.action === "render") {
-        const manifest =
-          written.length > 0 ? writeRenderManifest(root, buildRenderManifest(root, runId, files)) : null
-        return ok({
-          action: "render",
-          written,
-          files: Object.keys(files),
-          findings: findingSummary(findings),
-          manifest,
-        })
-      }
 
       // G7 检查
       const coverage = contractColumnCoverage(contract, Object.values(files).join("\n"))

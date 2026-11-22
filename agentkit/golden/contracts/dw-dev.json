@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "1.0.0",
+    "kitVersion": "1.2.0",
     "tools": [
       {
         "name": "dw_contract",
@@ -76,7 +76,7 @@
       },
       {
         "name": "dw_docs",
-        "description": "设计文档：render 生成 design-docs/00~05；check 做 G7 校验（追溯矩阵无断链、字段 100% 在契约、代码头报告 100%、DDL/DQC/scheduling 覆盖）。缺项显式写缺失，不编造。",
+        "description": "设计文档：render 生成 design-docs/00~05 并同步章节索引 docs_chapters.json（G3 后立即渲染一版供 G3.5 评审）；check 做 G7 校验（追溯矩阵无断链、字段 100% 在契约、代码头报告 100%、DDL/DQC/scheduling 覆盖）。缺项显式写缺失，不编造。",
         "args": [
           "action",
           "runId",
@@ -87,6 +87,7 @@
         ],
         "returns": [
           "action",
+          "chapters",
           "code",
           "coverageMissing",
           "error",
@@ -101,6 +102,41 @@
           "report",
           "verdict",
           "written"
+        ]
+      },
+      {
+        "name": "dw_docs_review",
+        "description": "设计评审（G3.5）：auto 运行确定性自动审查并通过即自动批准（无需人工确认）；submit 按章提交评审意见；close 人工记录解决方式并确认/推翻章节结论。不写文档、不改契约。",
+        "args": [
+          "action",
+          "runId",
+          "reviewer",
+          "findings",
+          "findingIds",
+          "chapters",
+          "resolution",
+          "note",
+          "confirmedBy",
+          "maxAttempts"
+        ],
+        "returns": [
+          "...",
+          "action",
+          "approved",
+          "chapters",
+          "code",
+          "durationMs",
+          "error",
+          "escalated",
+          "failed",
+          "globalChecks",
+          "maxAttempts",
+          "message",
+          "ok",
+          "startedAt",
+          "stopReason",
+          "stoppedForHuman",
+          "supersededFindings"
         ]
       },
       {
@@ -323,6 +359,7 @@
           "reasons",
           "idempotencyKey",
           "autoShip",
+          "waiver",
           "force",
           "path",
           "kind",
@@ -390,6 +427,7 @@
           "artifact",
           "backfilled",
           "code",
+          "docsRender",
           "error",
           "findings",
           "message",
@@ -444,8 +482,10 @@
       "runs/<runId>/dw-dev/refs.json",
       "runs/<runId>/dw-dev/reports/blocked_report.md",
       "runs/<runId>/dw-dev/reports/ddl_report.json",
+      "runs/<runId>/dw-dev/reports/docs_chapters.json",
       "runs/<runId>/dw-dev/reports/docs_render.json",
       "runs/<runId>/dw-dev/reports/docs_report.json",
+      "runs/<runId>/dw-dev/reports/docs_review.json",
       "runs/<runId>/dw-dev/reports/gate_log.md",
       "runs/<runId>/dw-dev/reports/lint_report.json",
       "runs/<runId>/dw-dev/reports/quality_report.json",

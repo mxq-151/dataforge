@@ -17,6 +17,7 @@ import {
 } from "../lib/contract"
 import { readDelivery, validateDeliveryInContract } from "../lib/delivery"
 import { ContractSchema } from "../lib/schema"
+import { renderDocsForRun } from "../lib/docs"
 import { getRun, isContractFrozen, registerArtifact } from "../lib/state"
 import { snapshotBeforeWrite } from "../lib/revisions"
 import { stringifyYaml } from "../lib/yaml"
@@ -86,6 +87,10 @@ export default tool({
       let artifact = null
       const backfilled: string[] = []
       const revisions: Array<{ kind: string; version: string; file: string }> = []
+      let docsRender: {
+        written: string[]
+        chapters: Array<{ key: string; status: string; approvedAt: string | null }>
+      } | null = null
       if (passed && args.write !== false) {
         path = contractPath(root, runId)
         const contractRevision = snapshotBeforeWrite(root, runId, "contract", path)
@@ -119,6 +124,28 @@ export default tool({
           }
         }
       }
+      // 契约提交后立即渲染设计文档，让 G3.5 设计评审拿到与契约同步的 01/03 与章节索引。
+      if (passed && args.write !== false) {
+        try {
+          const rendered = renderDocsForRun(root, runId)
+          docsRender = {
+            written: rendered.written,
+            chapters: (rendered.chapters?.chapters ?? []).map((chapter) => ({
+              key: chapter.key,
+              status: chapter.status,
+              approvedAt: chapter.approvedAt,
+            })),
+          }
+        } catch (error) {
+          // 渲染失败不阻断契约提交；G3.5 会因缺少章节索引/未批准而 fail-close。
+          findings.push({
+            level: "warning",
+            code: CODES.DESIGN_REVIEW_INDEX,
+            rule: "设计文档渲染",
+            msg: `G3 契约提交后渲染失败：${(error as Error).message}`,
+          })
+        }
+      }
       return ok({
         action: "submit_contract",
         passed: findings.every((finding) => finding.level !== "blocker"),
@@ -127,6 +154,7 @@ export default tool({
         artifact,
         backfilled,
         revisions,
+        docsRender,
         summary: contractSummary(contract),
         findings: findingSummary(findings, 50),
       })

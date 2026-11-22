@@ -71,6 +71,7 @@ export default tool({
     reasons: z.array(z.string()).optional(),
     idempotencyKey: z.string().optional(),
     autoShip: z.boolean().optional(),
+    waiver: z.boolean().optional().describe("仅 G3.5：人工放行设计评审，需同时给 approver 与 reason"),
     force: z.boolean().optional(),
     path: z.string().optional(),
     kind: z.string().optional(),
@@ -140,9 +141,10 @@ export default tool({
             stageId: stage,
             verdict: requireArg(args.verdict, "verdict"),
             reasons: args.reasons ?? (args.reason ? [args.reason] : []),
-            decidedBy: args.agent ?? "tool",
+            decidedBy: args.waiver ? args.approver ?? args.agent ?? "human" : args.agent ?? "tool",
             idempotencyKey: args.idempotencyKey,
             autoShip: args.autoShip,
+            waiver: args.waiver,
           })
           if (args.childResult) {
             recordChildResult(root, runId, args.agent ?? "unknown", {

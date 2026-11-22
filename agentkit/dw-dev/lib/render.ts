@@ -28,6 +28,17 @@ export function gateLogMarkdown(root: string, runId: string): string {
   if (run.force) lines.push(`- 人工放行：${run.force.by} ${run.force.at} ${run.force.reason}`)
   if (run.reopen) lines.push(`- reopen：${run.reopen.approver} ${run.reopen.at} ${run.reopen.reason}（pending=${run.reopen.pending}）`)
   if (run.review) lines.push(`- 评审：${run.review.status}${run.review.reason ? `（${run.review.reason}）` : ""}`)
+  for (const gate of run.gates.filter((item) => item.waiver)) {
+    lines.push(`- 设计评审放行：${gate.stageId} by ${gate.waiver!.by}（${gate.createdAt}）：${gate.waiver!.reason}`)
+  }
+  for (const gate of run.gates.filter((item) => item.designReview)) {
+    const review = gate.designReview!
+    const mode =
+      review.mode === "auto" ? "自动通过（确定性检查）" : review.mode === "manual" ? "人工确认通过" : "人工 waiver 放行"
+    lines.push(
+      `- G3.5 设计评审：${mode}；章 ${review.approved}（auto=${review.autoApproved}, manual=${review.manualApproved}），检查项 ${review.checks}，升级待决策 ${review.escalated}`,
+    )
+  }
   lines.push("", "## 阶段", "", "| 阶段 | 状态 | attempt | 开始 | 结束 |", "| --- | --- | --- | --- | --- |")
   for (const gate of GATES) {
     const stage = run.stages[gate]
@@ -35,7 +46,10 @@ export function gateLogMarkdown(root: string, runId: string): string {
   }
   lines.push("", "## 最近裁决", "", "| 阶段 | attempt | 裁决 | 判定者 | 原因 |", "| --- | --- | --- | --- | --- |")
   for (const gate of run.gates.slice(-20)) {
-    lines.push(`| ${gate.stageId} | ${gate.attempt} | ${gate.verdict} | ${gate.decidedBy} | ${gate.reasons.join("; ").replace(/\|/g, "\\|")} |`)
+    const reasons = gate.waiver
+      ? `[waiver by ${gate.waiver.by}] ${gate.reasons.join("; ")}`
+      : gate.reasons.join("; ")
+    lines.push(`| ${gate.stageId} | ${gate.attempt} | ${gate.verdict} | ${gate.decidedBy} | ${reasons.replace(/\|/g, "\\|")} |`)
   }
   lines.push("", "## 产物", "", "| 路径 | kind | 状态 | 产出者 | attempt | sha256 |", "| --- | --- | --- | --- | --- | --- |")
   for (const artifact of Object.values(run.artifacts)) {

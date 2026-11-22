@@ -27,6 +27,7 @@ import {
 } from "./constants"
 import { registerTask } from "./registry"
 import { resolveDeliveryPath } from "./delivery"
+import { evaluateDesignGate, readChapterIndex, readReviewFile } from "./docs-review"
 
 export type RunStatus = "running" | "blocked" | "budget_paused" | "pending_review" | "passed" | "aborted"
 export type StageStatus = "pending" | "running" | "passed" | "failed" | "skipped"
@@ -49,6 +50,17 @@ export interface GateRecord {
   idempotencyKey: string
   /** R20 收敛检测：失败原因归一化指纹。 */
   fingerprint?: string
+  /** G3.5 人工 waiver：谁放行了设计评审、理由是什么；必须留痕。 */
+  waiver?: { by: string; reason: string }
+  /** G3.5 放行方式：auto=自动审查通过；manual=人工确认；waiver=人工放行。 */
+  designReview?: {
+    mode: "auto" | "manual" | "waiver"
+    approved: number
+    autoApproved: number
+    manualApproved: number
+    escalated: number
+    checks: number
+  }
   createdAt: string
 }
 
@@ -148,9 +160,17 @@ export function emptyState(): DwState {
   return { version: 1, activeRunId: null, runs: {} }
 }
 
+function ensureStages(run: RunRecord): void {
+  for (const gate of GATES) {
+    if (!run.stages[gate]) run.stages[gate] = { status: "pending", attempt: 0 }
+  }
+}
+
 export function loadState(root: string): DwState {
   const state = readJson<DwState>(statePath(root))
   if (!state || state.version !== 1 || typeof state.runs !== "object") return emptyState()
+  // 旧状态没有 G3.5；读入时补齐，避免新增 Gate 后旧 run 在 start/finish 时读到 undefined。
+  for (const run of Object.values(state.runs)) ensureStages(run)
   return state
 }
 
@@ -173,6 +193,7 @@ function mutate<T>(root: string, fn: (state: DwState) => { value: T; write?: boo
 function requireRun(state: DwState, runId: string): RunRecord {
   const run = state.runs[runId]
   if (!run) throw new StateError(CODES.RUN_NOT_FOUND, `run 不存在：${runId}`)
+  ensureStages(run)
   return run
 }
 
@@ -294,6 +315,8 @@ export type FinishOptions = {
   decidedBy?: string
   idempotencyKey?: string
   autoShip?: boolean
+  /** 仅 G3.5：人工 waiver 跳过设计评审；必须同时给出 decidedBy 与 reason 并写入 gate_log。 */
+  waiver?: boolean
 }
 
 function artifactSetHash(run: RunRecord): string {
@@ -347,6 +370,44 @@ export function finishStage(root: string, options: FinishOptions): FinishResult 
       }
     }
 
+    // G3.5 必须由确定性工具判定：没有 open 的 blocker/major、参与评审的章全部 approved、无 stale。
+    // 人工 waiver 可以放行，但必须带放行人 + 理由，并写入 gate 记录供 gate_log 留痕。
+    let waiver: GateRecord["waiver"]
+    let designReview: GateRecord["designReview"]
+    if (options.stageId === "G3.5" && options.verdict === "pass") {
+      const gate = evaluateDesignGate(root, options.runId)
+      if (!gate.passed) {
+        if (!options.waiver) {
+          throw new StateError(
+            CODES.STAGE_INVALID,
+            `G3.5 设计评审未通过：${gate.findings.map((finding) => finding.msg).join("；")}`,
+          )
+        }
+        const by = options.decidedBy ?? "human"
+        const reason = (options.reasons ?? []).join("；").trim()
+        if (by === "tool" || reason === "") {
+          throw new StateError(CODES.STATE_INVALID, "G3.5 waiver 必须由人放行并说明理由（decidedBy + reasons）")
+        }
+        waiver = { by, reason }
+      }
+    } else if (options.waiver) {
+      throw new StateError(CODES.STATE_INVALID, "只有 G3.5 设计评审支持 waiver")
+    }
+    if (options.stageId === "G3.5" && options.verdict === "pass") {
+      const index = readChapterIndex(root, options.runId)
+      const approvedChapters = index?.chapters.filter((chapter) => chapter.status === "approved") ?? []
+      const autoApproved = approvedChapters.filter((chapter) => chapter.approvalSource === "auto").length
+      const manualApproved = approvedChapters.filter((chapter) => chapter.approvalSource === "manual").length
+      designReview = {
+        mode: waiver ? "waiver" : manualApproved > 0 ? "manual" : "auto",
+        approved: approvedChapters.length,
+        autoApproved,
+        manualApproved,
+        escalated: index?.chapters.filter((chapter) => chapter.autoReview?.escalatedAt).length ?? 0,
+        checks: approvedChapters.reduce((sum, chapter) => sum + (chapter.approvalChecks?.length ?? 0), 0),
+      }
+    }
+
     const reasons = options.reasons ?? []
     const fingerprint =
       options.verdict !== "pass" && reasons.length > 0
@@ -369,6 +430,8 @@ export function finishStage(root: string, options: FinishOptions): FinishResult 
       decidedBy: options.decidedBy ?? "tool",
       idempotencyKey: key,
       fingerprint,
+      waiver,
+      designReview,
       createdAt: nowIso(),
     })
 
@@ -557,7 +620,7 @@ export function reopenContract(root: string, runId: string, approver: string, re
     g3.status = "pending"
     g3.attempt += 1
     g3.finishedAt = undefined
-    for (const gate of ["G4", "G5", "G6", "G7"] as GateId[]) {
+    for (const gate of ["G3.5", "G4", "G5", "G6", "G7"] as GateId[]) {
       run.stages[gate] = { status: "pending", attempt: run.stages[gate].attempt }
     }
     for (const artifact of Object.values(run.artifacts)) {
@@ -785,6 +848,8 @@ export function statusSummary(root: string, runId: string) {
     deliveryPath && fs.existsSync(path.isAbsolute(deliveryPath) ? deliveryPath : path.join(root, deliveryPath)),
   )
   const layout = procsLayout(root)
+  const chapters = readChapterIndex(root, runId)
+  const review = readReviewFile(root, runId)
   return {
     runId: run.runId,
     projectRoot: path.resolve(root),
@@ -807,6 +872,20 @@ export function statusSummary(root: string, runId: string) {
     gates: run.gates.slice(-10),
     reopen: run.reopen,
     review: run.review,
+    designReview: chapters
+      ? {
+          chapters: chapters.chapters.map((chapter) => ({
+            key: chapter.key,
+            status: chapter.status,
+            approvalSource: chapter.approvalSource,
+            approvedAt: chapter.approvedAt,
+            stale: chapter.stale?.summary ?? [],
+            autoAttempts: chapter.autoReview?.attempts ?? 0,
+            escalated: Boolean(chapter.autoReview?.escalatedAt),
+          })),
+          openFindings: review.findings.filter((finding) => finding.status === "open").length,
+        }
+      : null,
     budget: budgetStatus(root, runId),
     statePath: path.join(procsLayout(root).procsRoot, "dw-dev", "state.json"),
   }

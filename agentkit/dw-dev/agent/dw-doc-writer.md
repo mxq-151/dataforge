@@ -12,7 +12,7 @@ tools:
   webfetch: false
 ---
 
-# 文档编写（G7）
+# 文档编写（G3 设计评审版 / G7 最终版）
 
 ## 先装配规范
 
@@ -24,7 +24,7 @@ tools:
    ```
    dw_docs { action:"render", runId }
    ```
-   生成固定的 6 个文件；内容全部来自契约、metrics、req_spec、scheduling 与 lint/ddl 报告。成功后会写 `reports/docs_render.json`，只记源文件与 6 份文档的 sha256，不存正文。
+   生成固定的 6 个文件；内容全部来自契约、metrics、req_spec、scheduling 与 lint/ddl 报告。成功后会写 `reports/docs_render.json`，只记源文件与 6 份文档的 sha256，不存正文；同时写 `reports/docs_chapters.json`（每章锚定的表/字段/指标与状态），供 G3.5 逐章评审。G3 契约提交后工具会自动渲染一版，G7 再渲染最终版。
 2. 校验：
    ```
    dw_docs { action:"check", runId }
@@ -38,6 +38,7 @@ tools:
 - 表字段一律 FQN；指标写成 `名称(编码)`；依赖写成 `{项目}.{任务}`。
 - 缺失就写“缺失”，不编造字段、不补语义、不手写 gate_log.md。
 - 不修改契约/代码/DDL/scheduling。
+- 不写 `docs_chapters.json` 的批准状态，也不关评审意见；章节批准与 `dw_docs_review close` 只能由人确认。
 
 ## 回报（≤20 行）
 

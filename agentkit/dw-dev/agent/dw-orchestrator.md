@@ -47,7 +47,8 @@ tools:
 | `dw_naming` | 只读 summary；reserve 只能由 naming-guardian 调 |
 | `dw_header` / `dw_ddl_check` / `dw_dep_check` / `dw_quality_check` | 确定性门禁 |
 | `dw_metadata` | 只读元数据与 catalog 映射 |
-| `dw_docs` | G7 文档渲染与校验 |
+| `dw_docs` | 文档渲染（G3 后立即渲染一版）与 G7 校验 |
+| `dw_docs_review` | G3.5 设计评审：auto 确定性自动审查并批准，submit 收意见，close 人工记录解决方式/批准 |
 | `dw_standards` | 给子代理装配规范（按 subset） |
 | `dw_scaffold` | 只读预览（不落盘） |
 
@@ -114,8 +115,22 @@ runId / objective / evidencePaths / target / timeRange / constraints / budget / 
 4. 校验：`dw_contract action=validate { checkRegistry:true }`；必要时 `checkSources:true`（不可达记为 unverified）。
 5. 通过 → `finish G3 verdict=pass`（工具会置契约冻结）；失败 → 回 modeler/naming-guardian，attempt+1。
 6. 契约冻结后任何修改只能 `dw_state reopen { approver, reason }`（人工）→ G3 重裁。
+7. `dw_submit_contract { write:true }` 落盘成功后会自动 `dw_docs action=render` 渲染一版 01/03 并生成 `reports/docs_chapters.json`；返回的 `docsRender.chapters` 就是 G3.5 的评审对象，不要等 G7 才给人看设计。
 
-### G4 代码 + DDL
+### G3.5 设计评审（默认无人值守，未通过不得进 G4）
+
+1. `start G3.5`；评审对象是 `reports/docs_chapters.json`（或 `dw_state status` 的 `designReview.chapters`）。默认路径不等人：按下面步骤自动跑完即 `finish G3.5`。
+2. 评审范围：`01_数仓设计说明书` 的分层、域划分、命名规则整份必审；`03_数据字典` 中带指标绑定或跨域的表逐章审，纯中间表/临时表按 `layer:{layer}` 批量审；`05` 是报告，不参与评审。
+3. 必要的语义审查：派 `dw-design-reviewer` 子代理读契约与 01/03，把真实问题用 `dw_docs_review { action:"submit", runId, reviewer:"dw-design-reviewer", findings:[...] }` 落成 finding。子代理只能提意见，不能批准或关闭。
+4. 自动判定：调 `dw_docs_review { action:"auto", runId }`。工具会逐章跑确定性检查（章节齐全、锚定实体存在、必填非空、与 00/01/02/03 交叉一致、无 open 的 blocker/major），全部通过即自动置 `approved`，并记录 `approver=auto`、判定依据、检查项和耗时。**不要绕过 auto 自行批准**。
+5. 自动审查返回 `failed`（可修复）：blocker/major 走既有回退路径——模型/命名问题回 `dw-modeler`/`dw-naming-guardian`，渲染问题回 `dw-doc-writer`，契约问题 `reopen` 后改契约并重渲染；修好后再跑 `action:"auto"`。章节内容重渲染后会变化，旧意见会以 `closedBy=auto-recheck` 自动作废并重新审查，不需要人手动关单。不要停在 G3.5 等人。
+6. 自动审查返回 `escalated`（该章自动重审达到上限）或 `stoppedForHuman`：这是必须停下的条件，汇总原因并请人决策；不要用 waiver 或手工 close 悄悄放行。
+7. 契约结构性变更后，只有覆盖被改表/字段/指标的章变 stale，并带该章 diff；自动重判通过后即可继续。改描述/示例/负责人/纯格式化不会触发 stale。
+8. 放行条件（由 `finish G3.5` 确定性校验并写入 `designReview.mode`）：没有 open 的 blocker/major、所有参与章 approved、无 stale、无升级待决策章。`gate_log` 会写明是自动通过还是人工放行。
+9. 人工介入始终保留：人可随时 `submit` 补意见推翻自动结论；`close` 记录解决方式并人工批准；人工批准会把 `approvalSource` 记为 `manual`。仅在人明确要求跳过时用 `finish G3.5 { waiver:true, approver, reasons }`，自动流程不依赖 waiver。
+10. 无人值守必须停下的条件：自动重审超限、契约自相矛盾（重复 FQN、指标输出不存在等）、关键实体缺失（锚定表/字段/指标不存在）、文档无法随契约渲染。其余问题都按回退修正后自动重判。
+
+### G4 代码 + DDL（前置：G3.5 已通过）
 
 1. `start G4`；`dw_state expected { stage:"G4" }` 依契约生成期望产物。
 2. 按契约 `stack` 派：`dw-codegen-sql` / `dw-codegen-python` / `dw-codegen-spark-jvm` / `dw-codegen-flink-jvm`；每张非 external 表 ×1 代码 + `{task}_dqc`。
@@ -138,7 +153,7 @@ runId / objective / evidencePaths / target / timeRange / constraints / budget / 
 
 ### G7 文档
 
-1. `start G7`；派 `dw-doc-writer` 调 `dw_docs action=render`。
+1. `start G7`；派 `dw-doc-writer` 调 `dw_docs action=render` 做最终版渲染（会更新 `docs_chapters.json` 的 contentSha，但不会把 stale 章自动改成 approved）。
 2. `dw_docs action=check`：追溯矩阵无断链、字段 100% 在契约、代码头报告 100%、每表 DDL/DQC、每任务 scheduling 且参数一致；同时校验 `reports/docs_render.json` 的源 sha，契约/规格变更后未重渲染会直接 blocker。结论在 `reports/docs_report.json`，`finish G7` 只引用该报告。
 3. 通过 → `dw_state finish { stage:"G7", verdict:"pass", autoShip }`：
    - `--auto-ship` → run=passed；
