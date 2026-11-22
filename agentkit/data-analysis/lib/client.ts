@@ -4,12 +4,12 @@
  * 传输层直接复用 `shared/lib/http.ts` 与 `task-diag/lib/telemetry.ts`：
  * 超时、`{code,message,data}` 信封解包、`/api` 路径限制、工具返回体收窄都只有一份实现。
  * 本文件只做两件事：
- * 1. 把共享层与领域无关的失败分类（auth/not_found/conflict/bad_request/unavailable）重映射到 A 段；
+ * 1. 把共享层与领域无关的失败分类（unauthenticated/forbidden/not_found/conflict/bad_request/unavailable）重映射到 A 段；
  * 2. 提供工具侧统一的 `toolOk/toolFail/toolError`，其中 `toolError` 只认 A 段。
  *
  * 工具不得绕过本文件自行拼 URL 或直接 fetch。
  */
-import { HttpError, requestJson, toolFail, toolOk, type QueryValue } from "../../shared/lib/http"
+import { HttpError, isAuthFailure, requestJson, toolFail, toolOk, type QueryValue } from "../../shared/lib/http"
 import type { TelemetryResponse } from "../../task-diag/lib/telemetry"
 import { CODES } from "./constants"
 
@@ -31,7 +31,7 @@ export function aError(code: string, message: string, detail?: unknown): Analysi
 
 /**
  * 把共享层的失败分类重映射到 A 段：
- * - auth → A13（接口可达但无权限，不能与「不可达」混为一谈）；
+ * - unauthenticated / forbidden（含兼容值 auth）→ A13（接口可达但认证/权限失败，不能与「不可达」混为一谈）；
  * - not_found → A16；
  * - conflict → A17；
  * - bad_request / 业务 code=400 → A06；
@@ -41,7 +41,7 @@ function remap(error: unknown): AnalysisError {
   if (error instanceof AnalysisError) return error
   if (error instanceof HttpError) {
     const code =
-      error.kind === "auth"
+      isAuthFailure(error.kind)
         ? CODES.AUTH_DENIED
         : error.kind === "not_found"
           ? CODES.NOT_FOUND

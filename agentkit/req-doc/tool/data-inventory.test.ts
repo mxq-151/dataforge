@@ -233,15 +233,28 @@ describe("data-inventory：降级语义", () => {
     expect(result.note).toContain("第 9 章")
   })
 
-  it("检索业务 401 时整体 auth，不继续查详情", async () => {
+  it("检索业务 401 时整体 unauthenticated，不继续查详情", async () => {
     const calls = stubFetch((url) => (url.pathname === "/api/asset/search" ? reply(null, 401) : null))
     const result = await run({ businessName: "订单域" })
 
     expect(result.ok).toBe(false)
-    expect(result.status).toBe("auth")
-    expect(result.requirements.join("\n")).toContain("权限")
+    expect(result.status).toBe("unauthenticated")
+    expect(result.requirements.join("\n")).toContain("重新登录")
+    expect(result.requirements.join("\n")).not.toContain("当前账号没有资产目录读取权限")
     expect(calls.some((item) => item.includes("/api/asset/table/"))).toBe(false)
-    expect(readFile().status).toBe("auth")
+    expect(readFile().status).toBe("unauthenticated")
+  })
+
+  it("检索业务 403 时整体 forbidden，提示申请授权", async () => {
+    const calls = stubFetch((url) => (url.pathname === "/api/asset/search" ? reply(null, 403) : null))
+    const result = await run({ businessName: "订单域" })
+
+    expect(result.ok).toBe(false)
+    expect(result.status).toBe("forbidden")
+    expect(result.requirements.join("\n")).toContain("资产目录读取权限")
+    expect(result.requirements.join("\n")).toContain("申请")
+    expect(calls.some((item) => item.includes("/api/asset/table/"))).toBe(false)
+    expect(readFile().status).toBe("forbidden")
   })
 
   it("指标/质量返回空是正常，不算接口失败", async () => {

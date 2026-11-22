@@ -117,7 +117,19 @@ type InventoryPreview = {
 }
 
 const STATUS_REQUIREMENTS: Record<string, string[]> = {
-  auth: ["当前账号没有资产目录读取权限", "请与数据平台管理员申请后重试"],
+  unauthenticated: [
+    "未登录或访问凭证已失效（缺少 token、token 无效或已过期）",
+    "重新登录后重启 agent：token 只在进程启动时注入，运行中的进程不会自动刷新",
+  ],
+  forbidden: [
+    "当前账号没有资产目录读取权限",
+    "请与数据平台管理员申请资产目录读取授权后重试",
+  ],
+  // 兼容值：历史落盘数据未区分 401/403，给中性说明与两条排查路径。
+  auth: [
+    "认证或授权失败（历史记录未区分 401/403）",
+    "重新登录并重启 agent；若仍失败，再申请资产目录读取授权",
+  ],
   unavailable: ["确认 dataforge-server 可访问", "确认 DATAFORGE_API_HOST 已注入"],
   bad_request: ["检查关键词与检索参数"],
   conflict: ["刷新后重试，或确认表是否正在变更"],
@@ -125,7 +137,7 @@ const STATUS_REQUIREMENTS: Record<string, string[]> = {
 }
 
 function isFatal(status: CatalogStatus): boolean {
-  return status === "auth" || status === "unavailable"
+  return status === "unauthenticated" || status === "forbidden" || status === "auth" || status === "unavailable"
 }
 
 function trim(value: string | undefined | null, limit = 200): string | undefined {

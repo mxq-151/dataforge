@@ -12,7 +12,16 @@
  */
 import { HttpError, hasApiAccess, requestJson } from "../../shared/lib/http"
 
-export type CatalogStatus = "ok" | "auth" | "not_found" | "bad_request" | "conflict" | "unavailable"
+export type CatalogStatus =
+  | "ok"
+  | "unauthenticated"
+  | "forbidden"
+  /** 兼容值：历史落盘数据里未区分 401/403 的认证类失败。 */
+  | "auth"
+  | "not_found"
+  | "bad_request"
+  | "conflict"
+  | "unavailable"
 
 export type CatalogResult<T> = { status: CatalogStatus; data?: T; error?: string }
 
@@ -59,7 +68,7 @@ export type TableDetail = {
 }
 
 function statusOf(error: unknown): CatalogStatus {
-  // 共享层已经按 auth/not_found/conflict/bad_request/unavailable 分类，
+  // 共享层已经按 unauthenticated/forbidden/not_found/conflict/bad_request/unavailable 分类，
   // 这里不再重复解析 status/businessCode。
   return error instanceof HttpError ? error.kind : "unavailable"
 }

@@ -2,7 +2,7 @@
   "kit": "req-doc",
   "kitVersion": "1.7.0",
   "stateDir": ".docagent",
-  "builtAt": "2026-11-22T17:50:34.613Z",
+  "builtAt": "2026-11-22T18:16:10.396Z",
   "files": [
     {
       "path": "agent/chapter-writer.md",
@@ -50,6 +50,16 @@
       "size": 169
     },
     {
+      "path": "tool/chunks/chunk-2LBRKFG4.js",
+      "sha256": "a21adf9db584dc3a32125542ae65f0c87a03caba1aafe49be44ae9b3e0bdbcab",
+      "size": 1891
+    },
+    {
+      "path": "tool/chunks/chunk-2UIXWYAE.js",
+      "sha256": "a399a3e873151480cfdb73d221c7e0329fdbd0331fe0f764724d5bebdf6a7618",
+      "size": 265
+    },
+    {
       "path": "tool/chunks/chunk-2Y5TGUQE.js",
       "sha256": "33e9af8869f3dd5abeced198658cf49efb070e3cf6c5a9c7976501daf652abf5",
       "size": 9353
@@ -60,19 +70,9 @@
       "size": 2244
     },
     {
-      "path": "tool/chunks/chunk-BM7ZFNR6.js",
-      "sha256": "c0e408e719c55bb60f184ea6df3de6e0a698c4eb5fed5cbbe9663d6685e4a8ff",
-      "size": 265
-    },
-    {
       "path": "tool/chunks/chunk-BVMFKYOK.js",
       "sha256": "f8ca34b6117866452b54a1bd7b3584ac04c914197ee4ec0ceeef8025cc236ff8",
       "size": 5095
-    },
-    {
-      "path": "tool/chunks/chunk-FLGMDLFR.js",
-      "sha256": "e96bf1bbb153da04209f674528e64ce2f2c177089123746db3e5b5fd8c8acef5",
-      "size": 3435
     },
     {
       "path": "tool/chunks/chunk-GEAEPGB3.js",
@@ -90,9 +90,9 @@
       "size": 4988
     },
     {
-      "path": "tool/chunks/chunk-JFJ762WE.js",
-      "sha256": "91ad1568336930ed5df5f9198a02d495b4c0c671cb96c70f0f2d887962b18272",
-      "size": 1891
+      "path": "tool/chunks/chunk-J2XL2BCB.js",
+      "sha256": "125d162380b9a56f53e74a3ffcbb8a0997db50a8faf2eeb7e213fd5ab7323877",
+      "size": 3456
     },
     {
       "path": "tool/chunks/chunk-JZWMSKOO.js",
@@ -126,8 +126,8 @@
     },
     {
       "path": "tool/data-inventory.js",
-      "sha256": "be4fd472f8ff2794b92da6cc06e0c6080395df90a24dcc94fc632d0a95568b92",
-      "size": 12254
+      "sha256": "80bca72d4c74ad74810f6c67e9d3824cb7eec2e95eab406f8172e6d83108ff97",
+      "size": 12976
     },
     {
       "path": "tool/doc-sessions.js",
@@ -136,7 +136,7 @@
     },
     {
       "path": "tool/extract-context.js",
-      "sha256": "ff3912fa5db298f66c6b5b669d6a28dccd78168cc00d467c994493cba47898d0",
+      "sha256": "a02fd458513dddc64c459ca431a8a2567bae9b09a50b65b408941f89e830f7f9",
       "size": 5565
     },
     {
@@ -151,8 +151,8 @@
     },
     {
       "path": "tool/lookup-catalog.js",
-      "sha256": "5b8ae361b6b70f3c3e3d5d6ec30a775b18b799648ba73d789ea68e0af2995566",
-      "size": 8723
+      "sha256": "605c2f9cde48188c42c6d6f98892d180ec930954c773c58ff4a0d5d9df85ac67",
+      "size": 9399
     },
     {
       "path": "tool/patch-chapter.js",
@@ -161,17 +161,17 @@
     },
     {
       "path": "tool/req-budget.js",
-      "sha256": "800f22f744144acb0b8f89f914cf3944fe519d395d258bc2f87062c7daf8d628",
+      "sha256": "39d203c2bb191490ab499691b5897ec53a45f99de7da0f44644241bdd379d5be",
       "size": 1774
     },
     {
       "path": "tool/req-retention.js",
-      "sha256": "4a29bfdcd1b9133aa6c55dc776f3a593212c690000c05fa7a46bc2f3465abe3f",
+      "sha256": "e6522ce0e96b0467f9b5b78b1fd3b02277d92aaf1ce72ee4827b95163c76e221",
       "size": 1526
     },
     {
       "path": "tool/review-context.js",
-      "sha256": "6cd6beacd7908fb45063ab717a3bd36896d68137cde79711719c109c1dc0d6e8",
+      "sha256": "c304e45d55337263e195dc0512da84aec9e2821673c71ba11698d7db71a25b47",
       "size": 3459
     },
     {

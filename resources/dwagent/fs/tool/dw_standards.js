@@ -1,4 +1,4 @@
-import{a as _,b as s,f as n,g as o}from"./chunks/chunk-R672HJ65.js";var r=["01_metrics_spec","02_code_header_spec","03_directory_spec","04_naming_spec","05_layering_spec","06_data_quality_spec","07_schedule_spec"],d={"01_metrics_spec":`# \u6307\u6807\u8F93\u51FA\u89C4\u8303
+import{a as _,b as s,g as n,h as o}from"./chunks/chunk-UCQQHVGC.js";var r=["01_metrics_spec","02_code_header_spec","03_directory_spec","04_naming_spec","05_layering_spec","06_data_quality_spec","07_schedule_spec"],d={"01_metrics_spec":`# \u6307\u6807\u8F93\u51FA\u89C4\u8303
 \u6BCF\u4E2A\u6307\u6807\u5FC5\u987B\u5305\u542B\uFF1Ametric_code\u3001metric_name\u3001domain\u3001business_process\u3001caliber\u3001formula\u3001
 grain\u3001dimensions\u3001unit\u3001precision\u3001null_handling\u3001dedup_rule\u3001time_field\u3001output_table\u3001
 output_columns\u3001sla\u3001owner\u3001source_tables\u3002

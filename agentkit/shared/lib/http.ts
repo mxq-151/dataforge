@@ -7,12 +7,22 @@
  * - 统一超时；超时不重试（幂等 GET 是否重试由调用方决定）；
  * - 服务端成功信封固定为 `{ code: 200, message|msg, data }`；
  * - 失败抛出 HttpError，并用 `kind` 给出与领域无关的分类：
- *   auth / not_found / conflict / bad_request / unavailable。
+ *   unauthenticated（401）/ forbidden（403）/ not_found / conflict / bad_request / unavailable。
+ *   `auth` 保留为「认证类失败」的兼容聚合值，不再由分类函数产出；
+ *   各 kit 判断 auth 语义时应使用 `isAuthFailure`，而不是与 `"auth"` 做等值比较。
  *   各 kit 再把 kind 映射成自己的错误码，不在此处硬编码 D/A/E/W 段。
  */
 export const SUCCESS_CODE = 200
 
-export type HttpFailureKind = "auth" | "not_found" | "conflict" | "bad_request" | "unavailable"
+export type HttpFailureKind =
+  | "unauthenticated"
+  | "forbidden"
+  /** 兼容值：仅用于历史落盘数据或外部调用方，表示「未区分 401/403 的认证类失败」。 */
+  | "auth"
+  | "not_found"
+  | "conflict"
+  | "bad_request"
+  | "unavailable"
 
 export type HttpErrorDetail = {
   status?: number
@@ -38,11 +48,20 @@ export class HttpError extends Error {
 
 /** 业务 code 优先于 HTTP status；服务端业务错误可能仍是 HTTP 200。 */
 export function classifyHttpFailure(status?: number, businessCode?: number): HttpFailureKind {
-  if (status === 401 || status === 403 || businessCode === 401 || businessCode === 403) return "auth"
+  if (status === 401 || businessCode === 401) return "unauthenticated"
+  if (status === 403 || businessCode === 403) return "forbidden"
   if (status === 404 || businessCode === 404) return "not_found"
   if (status === 409 || businessCode === 409) return "conflict"
   if (status === 400 || businessCode === 400) return "bad_request"
   return "unavailable"
+}
+
+/**
+ * auth 语义的兼容判断：401（unauthenticated）、403（forbidden）与历史值 auth 都算认证类失败。
+ * 既有按 `kind === "auth"` 分支的调用方应改用本函数，才能同时覆盖新分类。
+ */
+export function isAuthFailure(kind: HttpFailureKind): boolean {
+  return kind === "auth" || kind === "unauthenticated" || kind === "forbidden"
 }
 
 export function httpError(kind: HttpFailureKind, message: string, detail?: HttpErrorDetail): HttpError {

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import {
   HttpError,
   classifyHttpFailure,
+  isAuthFailure,
   requestJson,
   toolOk,
 } from "../lib/http"
@@ -30,8 +31,8 @@ afterEach(() => {
 
 describe("classifyHttpFailure", () => {
   it("业务 code 优先于 HTTP status", () => {
-    expect(classifyHttpFailure(200, 401)).toBe("auth")
-    expect(classifyHttpFailure(200, 403)).toBe("auth")
+    expect(classifyHttpFailure(200, 401)).toBe("unauthenticated")
+    expect(classifyHttpFailure(200, 403)).toBe("forbidden")
     expect(classifyHttpFailure(200, 404)).toBe("not_found")
     expect(classifyHttpFailure(200, 409)).toBe("conflict")
     expect(classifyHttpFailure(200, 400)).toBe("bad_request")
@@ -39,11 +40,20 @@ describe("classifyHttpFailure", () => {
   })
 
   it("无业务 code 时按 HTTP status 分类", () => {
-    expect(classifyHttpFailure(401)).toBe("auth")
+    expect(classifyHttpFailure(401)).toBe("unauthenticated")
+    expect(classifyHttpFailure(403)).toBe("forbidden")
     expect(classifyHttpFailure(404)).toBe("not_found")
     expect(classifyHttpFailure(409)).toBe("conflict")
     expect(classifyHttpFailure(400)).toBe("bad_request")
     expect(classifyHttpFailure(502)).toBe("unavailable")
+  })
+
+  it("auth 兼容判断同时覆盖新旧状态", () => {
+    expect(isAuthFailure("auth")).toBe(true)
+    expect(isAuthFailure("unauthenticated")).toBe(true)
+    expect(isAuthFailure("forbidden")).toBe(true)
+    expect(isAuthFailure("not_found")).toBe(false)
+    expect(isAuthFailure("unavailable")).toBe(false)
   })
 })
 
@@ -53,13 +63,22 @@ describe("requestJson", () => {
     await expect(requestJson("/api/test")).resolves.toEqual({ value: 1 })
   })
 
-  it("HTTP 200 + 业务 401 仍判 auth", async () => {
+  it("HTTP 200 + 业务 401 判 unauthenticated", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply({ code: 401, message: "未登录" })))
     await expect(requestJson("/api/test")).rejects.toMatchObject({
       name: "HttpError",
-      kind: "auth",
+      kind: "unauthenticated",
       status: 200,
       businessCode: 401,
+    })
+  })
+
+  it("HTTP 403 无业务 code 判 forbidden", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply("", 403)))
+    await expect(requestJson("/api/test")).rejects.toMatchObject({
+      name: "HttpError",
+      kind: "forbidden",
+      status: 403,
     })
   })
 

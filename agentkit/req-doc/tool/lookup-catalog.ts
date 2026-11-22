@@ -79,7 +79,13 @@ function detail(item: TableDetail) {
 /** 统一的失败返回：说明「不是流程失败」，并给出该记到第 9 章还是该问用户。 */
 function failed(action: string, result: CatalogResult<unknown>, extra: Record<string, unknown> = {}) {
   const requirements: Record<string, string[]> = {
-    auth: ["当前账号没有元数据读取权限", "请与数据平台管理员申请后重试"],
+    unauthenticated: [
+      "未登录或访问凭证已失效（缺少 token、token 无效或已过期）",
+      "重新登录后重启 agent：token 只在进程启动时注入，运行中的进程不会自动刷新",
+    ],
+    forbidden: ["当前账号没有元数据读取权限", "请与数据平台管理员申请元数据读取授权后重试"],
+    // 兼容值：历史落盘数据未区分 401/403。
+    auth: ["认证或授权失败（历史记录未区分 401/403）", "重新登录并重启 agent；若仍失败，再申请元数据读取授权"],
     unavailable: ["确认 dataforge-server 可访问", "确认 DATAFORGE_API_HOST 已注入"],
     bad_request: ["检查查询参数（业务词、库名、表名）"],
     conflict: ["对象状态冲突：刷新后重试，或确认表是否正在变更"],
@@ -94,7 +100,7 @@ function failed(action: string, result: CatalogResult<unknown>, extra: Record<st
     ...extra,
     requirements: requirements[result.status] ?? [],
     hint:
-      result.status === "auth" || result.status === "unavailable" || result.status === "bad_request" || result.status === "conflict"
+      ["unauthenticated", "forbidden", "auth", "unavailable", "bad_request", "conflict"].includes(result.status)
         ? "目录服务不可用：不要因此中断写作，按用户口述继续，并在第 9 章把「未能核实的源系统/已有指标」登记为待确认。"
         : "未查到：不要编造，登记第 9 章待确认，或换一个业务词再查一次（最多两次）。",
   })

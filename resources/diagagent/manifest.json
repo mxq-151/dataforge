@@ -2,7 +2,7 @@
   "kit": "task-diag",
   "kitVersion": "1.0.0",
   "stateDir": ".diagagent",
-  "builtAt": "2026-11-22T17:50:34.667Z",
+  "builtAt": "2026-11-22T18:16:10.445Z",
   "files": [
     {
       "path": "agent/diag-clickhouse.md",
@@ -70,153 +70,153 @@
       "size": 7181
     },
     {
-      "path": "tool/chunks/chunk-43NCRMEP.js",
-      "sha256": "dec62cb2fedb992bb0541cd390cd37df53481da3b5632a24c7f6a926fd9063c5",
+      "path": "tool/chunks/chunk-5OWDXDRF.js",
+      "sha256": "611fbfd12266b7ff527a8447d0cd206257d47a85fd8ae6776bab3ae9080692fb",
+      "size": 782449
+    },
+    {
+      "path": "tool/chunks/chunk-7BJZKR5P.js",
+      "sha256": "ee32d55ebf84efac6a7d0cd0a814b1246a893f03adba0982f44e87c8b3d4688a",
       "size": 7243
     },
     {
-      "path": "tool/chunks/chunk-FJUXBUHI.js",
-      "sha256": "34693f49a6aad9f45707d82c336c8f568062670cd31ab3cdfdc4669a671b1b9e",
-      "size": 11958
-    },
-    {
-      "path": "tool/chunks/chunk-HFMESGWN.js",
-      "sha256": "4e43d775f65828764a5df7866b393c2a9994e93ba2416566bf11b1b73afe8017",
-      "size": 782428
-    },
-    {
-      "path": "tool/chunks/chunk-L5ZMSWTD.js",
-      "sha256": "1d37c7c921822db574294b22c015e7e3c732c9b26d6fc61c8fce14db9395bdbf",
-      "size": 6084
-    },
-    {
-      "path": "tool/chunks/chunk-QC4KQNCE.js",
-      "sha256": "8fe4ac28a2972b24be07786c6b1b1a99a9ee3d97a9e98801c19967b6628ed302",
-      "size": 4247
-    },
-    {
-      "path": "tool/chunks/chunk-RN6MLLP7.js",
-      "sha256": "47e74ba84a412ae46dab33f4f891dc4be439a50b7fac007f1c6a2023bc345bed",
-      "size": 2585
-    },
-    {
-      "path": "tool/chunks/chunk-TJLYV7P3.js",
-      "sha256": "65d44bd96760b7e8c0780154ba8c8e095b03df15f041a299faa7210b44144f86",
-      "size": 4276
-    },
-    {
-      "path": "tool/chunks/chunk-U3BM6HWB.js",
-      "sha256": "1119367efb3f08c54e700520c28c031025f63b663d5649e7cac4667b38fd7c44",
-      "size": 19269
-    },
-    {
-      "path": "tool/chunks/chunk-WOKNHV2T.js",
-      "sha256": "52af3b42679e4c47c323f54e4b9c43a2074cd46d6e377897b022732b9d034590",
-      "size": 6955
-    },
-    {
-      "path": "tool/chunks/chunk-WU5DHIKQ.js",
-      "sha256": "c7ef636f2ae11b03799224f9317978a05f5e64aed6d7af60bbd5b4da90f65d76",
+      "path": "tool/chunks/chunk-EZ6DVD7T.js",
+      "sha256": "29ea69c689529179222538521ee87cf19a930d280c9ebf4a68895b851360fa3c",
       "size": 952
     },
     {
-      "path": "tool/chunks/chunk-X3BP5VCF.js",
-      "sha256": "06e4437463cf22cea3d61d6aa4d51d3b3795d83f94315b1bd62c9f24bf351bdf",
-      "size": 3436
+      "path": "tool/chunks/chunk-GRKIED7C.js",
+      "sha256": "0aee2ac61bcf5022a74cbf9debeb51dfb942a7bc710e50366b74f00107b34985",
+      "size": 6084
     },
     {
-      "path": "tool/chunks/chunk-X4LDGDMP.js",
-      "sha256": "25ff1a1340f2b2e645186a2a07c1bc1e0b693980bab0da7565358ddead511036",
+      "path": "tool/chunks/chunk-HNHAXRA3.js",
+      "sha256": "548e264028ca90d6f4e5cb3487231bb79aa565eaa0e081278773b1ecf4ceb6ea",
+      "size": 6955
+    },
+    {
+      "path": "tool/chunks/chunk-KCDYGEVU.js",
+      "sha256": "ccbadf1911b3a5d2c0a636eae0744a3936bc1ad9038eae124ecdcd1324729543",
       "size": 6547
     },
     {
+      "path": "tool/chunks/chunk-MAZTRTPO.js",
+      "sha256": "288c4e059dde5f24b1c0649f9e24caef32cbc5d9ccf55b9a6af8e88ef87fd11c",
+      "size": 11958
+    },
+    {
+      "path": "tool/chunks/chunk-QI4Z62OH.js",
+      "sha256": "df311420498a04d2cdd6710bfb20d04ae661b7a9b4d1df5ae328b5010e2db9ac",
+      "size": 4276
+    },
+    {
+      "path": "tool/chunks/chunk-QOIMTAGM.js",
+      "sha256": "ce35fec7c056e5e0a4ee9eb5d16e456db328bd3558f2698c30f5854ec0a8fc89",
+      "size": 4247
+    },
+    {
+      "path": "tool/chunks/chunk-UGELL2VY.js",
+      "sha256": "8e8837218e3b86ce0de1f084254896c97baa0e84bd56728d41116e2cf127c8f6",
+      "size": 2585
+    },
+    {
+      "path": "tool/chunks/chunk-YJA34WV7.js",
+      "sha256": "4f0d15820f4213e816d93170588214137e32917f46824f96e7b81080032b15bb",
+      "size": 19269
+    },
+    {
+      "path": "tool/chunks/chunk-YRVFANSZ.js",
+      "sha256": "21b8dbcdf68e253dc9e2df22256cac9e6cf6dc7c47d7e37572536fb47507310b",
+      "size": 3436
+    },
+    {
       "path": "tool/diag-budget.js",
-      "sha256": "4f0ce25fec25144668ee9087f5f8444bdcd2757939a6682657381ab30588cd32",
+      "sha256": "406327e0300792cf633a7236b28a503c2e873cdfa7b9d7067093f94870827a15",
       "size": 1230
     },
     {
       "path": "tool/diag-capabilities.js",
-      "sha256": "44f7d7e10bb8cd50fc85efe96f61de15b8ac66f6d3723317639157e1d4cc7379",
+      "sha256": "d9d980665701e5b076cd125cacbcab18240cd9a951048bc8445112165eb6c680",
       "size": 13095
     },
     {
       "path": "tool/diag-check-evidence.js",
-      "sha256": "c92df8741b92d09cf48f0808d15ed31d23b2e6c40a8fb23cc207df2d8208d77e",
+      "sha256": "d8b6958390463032d1ca45beec8bdf218e18a58ed159948f9a0cbced5baac2fa",
       "size": 7145
     },
     {
       "path": "tool/diag-collect-config.js",
-      "sha256": "653cb3b514f2801a4b2d974d935e54a4dc01b2534220f17c50f500acd1337043",
+      "sha256": "5d137a0b1ec970b895e9c8403a7bce4de6ef374bae7d75b6a082f21f0f30456d",
       "size": 4694
     },
     {
       "path": "tool/diag-collect-exceptions.js",
-      "sha256": "7f901b54aafc1f115db38a11eafb4abcc10f0f03a321fe1933af11fc405cb8df",
+      "sha256": "2f7d0b55818874a9921c30d3e50552753718e6a6da65acbf055a70cbd63bf00d",
       "size": 6322
     },
     {
       "path": "tool/diag-collect-kafka-offsets.js",
-      "sha256": "94adf7817ec1a4d442d599f11c1c42a26883ec45070ea0a1c792157288710ad8",
+      "sha256": "6bf7b9d38e32a0847544d244b1260dd306f829fe419b98a2c80a395a901c7956",
       "size": 6287
     },
     {
       "path": "tool/diag-collect-logs.js",
-      "sha256": "9434af52637fe6bcf6ce9262e4edc44bbe55ef5f1cf8ef5fc9f5a244ec1de6f9",
+      "sha256": "1a7fdbc235fbf8ff0f0f6fd5b3acf4806c35d23bf9655fd9fc6088f804c872ca",
       "size": 310
     },
     {
       "path": "tool/diag-collect-runtime.js",
-      "sha256": "081774d04d0ca3545d10dc145fd9759ec0cf0f100a60725ef2f2a84de8617c8d",
+      "sha256": "012983d6c51c8863ff5333959eb04989a335609a3babf50b3ce7a133bd6ab4e5",
       "size": 6491
     },
     {
       "path": "tool/diag-collect-task-definition.js",
-      "sha256": "48dd83997ebe6e29643724fb5590226545114333eb383e89e79c97ec2178c0a7",
+      "sha256": "f8570ed515136e0124ba8b5d9dda6fb69a9c9715ca7e68f85d341a9a74cc1c45",
       "size": 204
     },
     {
       "path": "tool/diag-compare.js",
-      "sha256": "45beadd447801ef2b5d248ef576e38dd42c5e3ce90a4fae2a4407c53050c2c3c",
+      "sha256": "ae228c1d61d04fcdee9481bcdff39584b3124728133bbf4572f3a047bef4391f",
       "size": 7329
     },
     {
       "path": "tool/diag-list-instances.js",
-      "sha256": "944817bf599cd80333f2d33e7e96cf4c2dfc86785d308094cfc8736d7727f411",
+      "sha256": "4eb6935a583699e647aa9b6f532176071db7f0d5e5eec6d00e5405e3cb08dfd2",
       "size": 204
     },
     {
       "path": "tool/diag-record-evidence.js",
-      "sha256": "3b2ff45710009f1255ae9d51ac176a14cbb5fdae1a10c80cdce7ff28ed695ef8",
+      "sha256": "725ca2c52483ee60e10edb79ad3461ebdbf2b9bf58e5565d7c2ef246c2c20f06",
       "size": 5012
     },
     {
       "path": "tool/diag-resolve-target.js",
-      "sha256": "5f21a298dd8b8576c7013d7ea8c9dd7c0cc9c7eab3c7db271d7730058e5cc040",
+      "sha256": "4e8abcea46880c140eb5412dc7f76faee92c59f7089c1bd81118bba5f81d3f0b",
       "size": 7968
     },
     {
       "path": "tool/diag-save-report.js",
-      "sha256": "37a320601d9061076e5e5a230266a93f2965e9e27dcc32fe2496381efe2d011a",
+      "sha256": "a35ae6373aac828e785007a6167a8eaa419a7326297fa9c7102308ed3c01a41d",
       "size": 5192
     },
     {
       "path": "tool/diag-trace-upstream.js",
-      "sha256": "a5792448cbd6ffbe864b371e94fb18c91863b0a6045bd06266780cbbc4a32d66",
+      "sha256": "971f0155626ac034a1cfd0d08584d7cd8843d1f8a2374ce2010716c938190923",
       "size": 204
     },
     {
       "path": "tool/diag-unsupported-report.js",
-      "sha256": "52fd7d9cebba9355c16d8d703b53ece33fe6eb17db36852911292a1cdad5d20f",
+      "sha256": "b0d30d9ef5cd44b6c3451c3994f37454551b571c14805bee00fa723958a0ce8f",
       "size": 4234
     },
     {
       "path": "tool/diag-upstream-context.js",
-      "sha256": "051fd503e8077a1e118e92f33c0c90d901584b1d1537f90feb556f171d78726a",
+      "sha256": "1b8e11de33529deadd8001d3334dc2ada5babddaf96dc70320bb82d4328f08e4",
       "size": 2522
     },
     {
       "path": "tool/diag-upstream-evidence.js",
-      "sha256": "11a9f93a1da483c98345352931eba60a044fe21ecdc7b77b54ddae715cfe66ca",
+      "sha256": "8da73a9f37278f28d909131ea309b4b36d053a8c56f96965da1664dbdae3df59",
       "size": 12775
     }
   ]

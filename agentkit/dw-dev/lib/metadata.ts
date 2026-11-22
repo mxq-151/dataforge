@@ -8,11 +8,20 @@
  * 认证经 DATAFORGE_AUTH_TOKEN 注入；宿主经 DATAFORGE_API_HOST 注入。
  * 不可达/无权限不是“通过”，而是 unverified（M01/M03），由 Gate 决定是否 --force。
  */
-import { HttpError, requestJson } from "../../shared/lib/http"
+import { HttpError, isAuthFailure, requestJson } from "../../shared/lib/http"
 import { CATALOG_LAYER_ENGINE, CODES, LIMITS, splitFqn } from "./constants"
 import type { Contract, Finding } from "./schema"
 
-export type MetaStatus = "ok" | "auth" | "not_found" | "conflict" | "bad_request" | "unavailable"
+export type MetaStatus =
+  | "ok"
+  | "unauthenticated"
+  | "forbidden"
+  /** 兼容值：历史落盘数据里未区分 401/403 的认证类失败。 */
+  | "auth"
+  | "not_found"
+  | "conflict"
+  | "bad_request"
+  | "unavailable"
 
 export type MetaResult<T> = {
   status: MetaStatus
@@ -62,7 +71,7 @@ async function request<T>(path: string, params: Record<string, string>): Promise
 export function mapFailure(error: unknown, url?: string): MetaResult<never> {
   if (error instanceof HttpError) {
     const code =
-      error.kind === "auth"
+      isAuthFailure(error.kind)
         ? CODES.METADATA_AUTH
         : error.kind === "not_found"
           ? CODES.METADATA_NOT_FOUND
@@ -134,13 +143,14 @@ export async function verifyContractSources(contract: Contract): Promise<{ findi
     if (!parts) continue
     result.checked += 1
     const response = await fetchTableColumns(parts.database, parts.table)
-    if (["unavailable", "auth", "conflict", "bad_request"].includes(response.status)) {
+    const authish = response.status === "auth" || response.status === "unauthenticated" || response.status === "forbidden"
+    if (["unavailable", "auth", "unauthenticated", "forbidden", "conflict", "bad_request"].includes(response.status)) {
       result.unverified.push(source)
       findings.push({
         level: "warning",
         code:
           response.code ??
-          (response.status === "auth"
+          (authish
             ? CODES.METADATA_AUTH
             : response.status === "conflict"
               ? CODES.METADATA_CONFLICT

@@ -1,5 +1,5 @@
-import{f as q,k as R,n as d,o as A,p as S,q as j,r as v,s as w,t as x}from"./chunks/chunk-EVPKT6ML.js";import"./chunks/chunk-UEOLZHUC.js";import{A as g,g as I,z as y}from"./chunks/chunk-U2IEMN7Q.js";import{
-a as p,b as f,e as M,f as k,g as P}from"./chunks/chunk-R672HJ65.js";import C from"node:fs";import h from"node:path";function $(n){return n?n.replace(/'/g,"''"):""}p($,"quoteComment");function _(n){return["/*",...n.map(t=>` * ${t}`)," */"].join(`
+import{f as q,k as R,n as d,o as A,p as S,q as j,r as v,s as w,t as x}from"./chunks/chunk-OMKXTIL4.js";import"./chunks/chunk-YRSDVEW2.js";import{A as g,g as I,z as y}from"./chunks/chunk-UW4NDQRR.js";import{
+a as p,b as f,f as M,g as k,h as P}from"./chunks/chunk-UCQQHVGC.js";import C from"node:fs";import h from"node:path";function $(n){return n?n.replace(/'/g,"''"):""}p($,"quoteComment");function _(n){return["/*",...n.map(t=>` * ${t}`)," */"].join(`
 `)}p(_,"header");function l(n){return n.fqn.split(".").pop()}p(l,"columnName");function W(n,t){return n.columns.filter(o=>t||!o.partition)}p(W,"auditAndNormalColumns");function D(n,t){let o=g[t]??y[n.
 layer]?.datasource??"dw_hive",s=_([`@\u5907\u6CE8: \u5EFA\u8868 DDL\uFF0C\u5BF9\u5E94\u903B\u8F91\u8868 ${n.fqn}`,`@\u5F15\u64CE: ${t}`,"@\u4F9D\u8D56: \u65E0",`@\u6570\u636E\u6E90: ${o}`,`@\u4EA7\u51FA\u8868: ${n.
 fqn}`]),r=`${n.layer}.${d(n)}`,u=n.partition_spec.columns;if(t==="hive"){let i=W(n,!1).map(c=>`  ${l(c)} ${c.type} COMMENT '${$(c.comment??c.cn_name)}'`).join(`,

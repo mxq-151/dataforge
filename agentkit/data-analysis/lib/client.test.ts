@@ -30,6 +30,11 @@ describe("data-analysis 传输分类", () => {
     await expect(metadataGet("/api/metadata/table/columns")).rejects.toMatchObject({ code: CODES.AUTH_DENIED })
   })
 
+  it("403 → A13（认证类失败仍聚合到 A13）", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply({ code: 403, message: "无权限" })))
+    await expect(metadataGet("/api/metadata/table/columns")).rejects.toMatchObject({ code: CODES.AUTH_DENIED })
+  })
+
   it("404 → A16", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply({ code: 404, message: "不存在" })))
     await expect(metadataGet("/api/metadata/table/columns")).rejects.toMatchObject({ code: CODES.NOT_FOUND })

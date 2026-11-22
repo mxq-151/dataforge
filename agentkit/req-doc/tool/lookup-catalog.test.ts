@@ -162,12 +162,22 @@ describe("lookup-catalog：不可达 / 无权限不阻断写作", () => {
     expect(result.hint).toContain("第 9 章")
   })
 
-  it("401 归为无权限，与不可达区分", async () => {
+  it("401 归为未认证，提示重新登录而非权限不足", async () => {
     stubFetch(401, null)
     const result = await run({ action: "search_indicators", keyword: "支付" })
 
-    expect(result.status).toBe("auth")
+    expect(result.status).toBe("unauthenticated")
+    expect(result.requirements.join()).toContain("重新登录")
+    expect(result.requirements.join()).not.toContain("没有元数据读取权限")
+  })
+
+  it("403 归为无权限，提示申请授权", async () => {
+    stubFetch(403, null)
+    const result = await run({ action: "search_indicators", keyword: "支付" })
+
+    expect(result.status).toBe("forbidden")
     expect(result.requirements.join()).toContain("没有元数据读取权限")
+    expect(result.requirements.join()).toContain("申请")
   })
 
   it("404 归为未查到", async () => {

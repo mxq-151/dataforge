@@ -1,5 +1,5 @@
-import{a as S,d as O}from"./chunks/chunk-WU5DHIKQ.js";import{c as j}from"./chunks/chunk-X3BP5VCF.js";import{g as T,i as D,m as F}from"./chunks/chunk-U3BM6HWB.js";import{Q as x,R as a,U as q,a as A,b as i,
-i as h,q as v,w as L,y as N,z as n}from"./chunks/chunk-HFMESGWN.js";var w="/api/telemetry/v1/metadata/query",B={spark:["spark.executor.memory","spark.executor.memoryOverhead","spark.executor.cores","spark.executor.instances","spark.driver.memory","spark.driver.maxResu\
+import{a as S,d as O}from"./chunks/chunk-EZ6DVD7T.js";import{c as j}from"./chunks/chunk-YRVFANSZ.js";import{g as T,i as D,m as F}from"./chunks/chunk-YJA34WV7.js";import{Q as x,R as a,U as q,a as A,b as i,
+i as h,q as v,w as L,y as N,z as n}from"./chunks/chunk-5OWDXDRF.js";var w="/api/telemetry/v1/metadata/query",B={spark:["spark.executor.memory","spark.executor.memoryOverhead","spark.executor.cores","spark.executor.instances","spark.driver.memory","spark.driver.maxResu\
 ltSize","spark.memory.fraction","spark.memory.storageFraction","spark.memory.offHeap.enabled","spark.memory.offHeap.size","spark.serializer","spark.sql.shuffle.partitions","spark.sql.adaptive.enabled",
 "spark.sql.adaptive.skewJoin.enabled","spark.sql.autoBroadcastJoinThreshold","spark.sql.files.maxPartitionBytes","spark.default.parallelism"],flink:["jobmanager.memory.process.size","taskmanager.memor\
 y.process.size","taskmanager.memory.managed.size","taskmanager.memory.network.min","taskmanager.memory.network.max","taskmanager.numberOfTaskSlots","parallelism.default","execution.checkpointing.inter\

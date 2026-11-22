@@ -2,7 +2,8 @@
  * Phase 1：dw-dev 元数据访问复用共享传输层，并保留 auth/not_found/conflict/bad_request 分类。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { fetchTableColumns, fetchTableDetail } from "./metadata"
+import { fetchTableColumns, fetchTableDetail, mapFailure } from "./metadata"
+import { HttpError } from "../../shared/lib/http"
 import { CODES } from "./constants"
 
 function reply(body: unknown, status = 200) {
@@ -26,7 +27,8 @@ afterEach(() => {
 
 describe("dw-dev 元数据分类", () => {
   it.each([
-    [401, "auth", CODES.METADATA_AUTH],
+    [401, "unauthenticated", CODES.METADATA_AUTH],
+    [403, "forbidden", CODES.METADATA_AUTH],
     [404, "not_found", CODES.METADATA_NOT_FOUND],
     [409, "conflict", CODES.METADATA_CONFLICT],
     [400, "bad_request", CODES.METADATA_BAD_REQUEST],
@@ -38,9 +40,15 @@ describe("dw-dev 元数据分类", () => {
     expect(result.code).toBe(expectedCode)
   })
 
-  it("HTTP 403 即使没有业务 code 也判 auth", async () => {
+  it("HTTP 403 即使没有业务 code 也判 forbidden", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply("", 403)))
     const result = await fetchTableColumns("dw", "t")
+    expect(result.status).toBe("forbidden")
+    expect(result.code).toBe(CODES.METADATA_AUTH)
+  })
+
+  it("历史 auth 状态仍映射 METADATA_AUTH", () => {
+    const result = mapFailure(new HttpError("auth", "legacy"))
     expect(result.status).toBe("auth")
     expect(result.code).toBe(CODES.METADATA_AUTH)
   })
