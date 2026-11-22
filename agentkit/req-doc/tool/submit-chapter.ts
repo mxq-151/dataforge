@@ -13,7 +13,7 @@ import {
   type ChapterId,
   type SectionState,
 } from "../lib/constants"
-import { CHAPTER_PAYLOAD_SCHEMAS, flattenIssues } from "../lib/schema"
+import { CHAPTER_PAYLOAD_SCHEMAS, chapterFieldSpec, flattenIssues } from "../lib/schema"
 
 export default tool({
   description:
@@ -51,7 +51,8 @@ export default tool({
         code: rule.code,
         chapter,
         issues: flattenIssues(parsed.error),
-        message: `第 ${chapter} 章提交被拒绝，按 issues 修正后重新调用 submit-chapter。`,
+        expected: chapterFieldSpec(chapter as ChapterId),
+        message: `第 ${chapter} 章提交被拒绝，按 issues 与 expected 修正后重新调用 submit-chapter。`,
       })
     }
 
@@ -64,6 +65,7 @@ export default tool({
         payload: parsed.data,
         submittedAt: nowIso(),
         revision,
+        writerSessionId: context.sessionID,
       }
     })
 
@@ -72,6 +74,7 @@ export default tool({
       chapter,
       file: `.work/sec${chapter}.json`,
       revision,
+      sessionId: context.sessionID,
       message: `第 ${chapter} 章已写入中间态。`,
     })
   },

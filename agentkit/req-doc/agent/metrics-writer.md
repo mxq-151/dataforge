@@ -18,8 +18,11 @@ permission:
 4. 全部业务语言：不写 SQL、不写库表字段名。
 5. 不引入规范外的东西：不要给场景编号（S01 之类），应用场景直接写业务场景名。
 6. 编排器若给了**已有指标候选**（来自 `lookup-catalog`：名称/业务定义/负责人/刷新周期），必须复用其名称与业务定义，并按候选填 `delivery.owner`；候选与用户要求冲突时保留用户口径，在交付字段里注明差异来源，**不要另造同义指标**。
+7. **不得读取工具实现**：禁止 `read` / `grep` / `bash` 访问 `~/.dataforge/agents/`（含 `tool/`、`tool/chunks/`、`plugin/`）或 `node_modules`。字段、顺序、枚举以本文档为准；被拒时按返回的 `issues` 与 `expected` 修正。
 
 # 指标对象（7 个业务字段 + 内部 delivery，业务字段顺序固定）
+
+**字段顺序必须逐字如下**，`checkMetricShape` 会拒绝乱序：`name → domain → definition → caliber → filter → dimensions → scenario`，`delivery` 固定放最后。
 
 ```json
 {
@@ -85,6 +88,17 @@ permission:
 - 复合指标：多指标运算，如「支付转化率」
 
 同一业务含义只定义一次。多写一个同义指标就会被 `E08` 拒绝，正确做法是把它写进已有指标的 `dimensions` 或 `scenario`。
+
+# 提交前自检（C 类审查最常驳回的六类）
+
+逐条过一遍再提交，命中就地改：
+
+1. **分子分母**：复合指标（率、占比、均值）必须同时写清分子与分母，缺一个会被判 blocker。
+2. **去重键**：写「去重计数」必须说明按什么键去重（如「按客户 ID 去重」），不能只写「去重」。
+3. **时间边界**：写清自然日/滚动 N 日/累计、时区（Asia/Shanghai）、周期边界（00:00–24:00）。
+4. **归属兜底**：一个对象可归入多个维度值时，`caliber.attribution` 必须给分摊规则与无法分摊时的兜底（按主类目/计入未分摊）。
+5. **维度写法**：多个维度用「、」，层级用「→」，不混用逗号/分号，不写字段名；无需下钻填「无」。
+6. **delivery 齐全**：`shortName`（小写 snake_case ≤32）、`domainCode`（小写英文）、`layer`（ods/dwd/dws/dim/ads）、`formula`（业务短名，无 FQN）、`unit`、`precision`（0~6）、`nullHandling`（zero/exclude/keep_null）、`dedupRule`、`timeField`、`sla`、`owner` 一个都不能少。
 
 # 工作方式
 

@@ -20,13 +20,13 @@ subtask: false
 
 1. **S0**：`extract-context({ businessName })`。
 2. **可选取证**：用户提到已有指标/源系统时，用 `lookup-catalog` 查一次（整轮 ≤3 次）；查不到就登记第 9 章，不要中断写作、不要编造。
-3. **S1**：派发 `chapter-writer` 依次完成第 1、2、4、5、6、7、8、9 章；派发 `metrics-writer` 完成第 3 章（每批 ≤ 5 条）。
-4. **S2**：`validate-json` → `check-logic-graph` → `logic-reviewer`；有 error/blocker 回退到对应章节。
-5. **S3**：`finalize-doc`（先 `dryRun=true` 预检，再正式写盘）。
+3. **S1**：按批次派发，共 4 次：`chapter-writer` 写第 1、2 章 → `metrics-writer` 写第 3 章（每批 ≤ 5 条）→ `chapter-writer` 写第 4、5、6 章 → `chapter-writer` 写第 7、8、9 章。
+4. **S2**：先调 `s2-gate`（R13+R14 合并裁决），再派 `logic-reviewer`（首轮用 `review-context`，复审用 `doc-sessions` 的 `taskId` 续跑同一会话）；返工优先 `patch-chapter`，其余按章聚合并用 `task_id` 续跑原 writer，**一轮只派一次**。
+5. **S3**：`finalize-doc`（先 `dryRun=true` 预检，通过后立即正式写盘）。
 
 # 必须遵守的规范要点
 
-- 文档共 **9 章**，第 7 章是「质量检查要求」，没有「敏感数据说明」章节。
+- 文档共 **9 章**，章节标题以 `doc-orchestrator` 的「章节契约」为准：第 6 章是「数据输出方式」、第 7 章是「质量检查要求」、第 8 章是「优先级与验收标准」，没有「敏感数据说明」章节。
 - 只有第 3 章标题强制带编号，写作 `## 3. 数据指标`；其余章节渲染时也带编号，但解析按标题文字匹配。
 - 第 3 章表格必须且仅有 7 列：指标名称、主题域、业务定义、计算口径、过滤条件、下钻维度、应用场景。
 - 第 1 章必须给出 `requirementId`（REQ-001 形式）与 `dataOwner`（数据负责人/归属团队）。
@@ -42,7 +42,6 @@ subtask: false
 - 指标条数
 - 未解决的 major/minor 审查结论数
 - 待用户确认的问题数（第 9 章）
-- **落位建议**：按 `产物 → 分层 → 目录 → 包名/文件名` 逐条给出，目录只能取 `code/{sql|pyspark|spark-jvm|flink-jvm}/{ods,dwd,dws,dim,ads}/{domain}/`、`ddl/{hive|doris|starrocks|clickhouse|flink}/{分层|realtime|batch}/`、`scheduling/`；后缀只能取 `df/di/hf/hi/snap/zip` 或 `1d/1h/7d/1w/1m/nd/td`
 - 若未完成：卡在哪一步、最后一批错误码原文
 
-需求文档正文仍保持业务语言（R15）；分层、目录、包名只写在「落位建议」里，不写进 `docs/` 正文。
+需求文档正文保持业务语言（R15），不写分层、目录、包名；落位由 dw-dev 套件按交付映射产出，本命令不输出落位路径。

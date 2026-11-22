@@ -417,7 +417,19 @@ export function reviewReportPath(root: string, businessName: string): string {
   return path.join(root, DOCS_DIR, `${businessName}${REVIEW_SUFFIX}`)
 }
 
-export type SectionState = { chapter: ChapterId; payload: any; submittedAt: string; revision: number }
+export type SectionState = {
+  chapter: ChapterId
+  payload: any
+  submittedAt: string
+  revision: number
+  /**
+   * 写入该章的 writer 子会话 id（工具自动记录，不渲染）。
+   * 修订时编排器把它作为 task 的 task_id，复用同一子会话，避免冷启动与重读。
+   */
+  writerSessionId?: string
+  /** 最近一次由 patch-chapter 字段级修订的时间（无则为空）。 */
+  patchedAt?: string
+}
 
 /** 读取已提交的全部章节中间态；缺失的章节返回 undefined。 */
 export function loadSections(root: string): Partial<Record<ChapterId, any>> {

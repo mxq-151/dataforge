@@ -1,0 +1,65 @@
+/**
+ * 子会话索引（只读）。
+ *
+ * opencode 的 task 工具支持 `task_id`：传上次的 id 会在**同一子会话**里续跑，
+ * 不再新建、不再重付系统提示与重读章节。这个工具把「哪章是谁写的、reviewer 是谁」
+ * 压成一份映射，编排器修订/复审时按它取 id，不必翻 sec 文件或凭记忆。
+ */
+import { tool } from "@opencode-ai/plugin"
+import {
+  CHAPTERS,
+  CHAPTER_IDS,
+  readJson,
+  secPath,
+  workPath,
+  type SectionState,
+} from "../lib/constants"
+
+type Entry = {
+  chapter: number
+  title: string
+  agent: "chapter-writer" | "metrics-writer"
+  taskId: string | null
+  revision: number
+  updatedAt: string
+}
+
+type ReviewFile = { reviewerSessionId?: string; updatedAt?: string }
+
+export default tool({
+  description:
+    "返回每章 writer 子会话 id 与 reviewer 子会话 id。修订/复审时把它们作为 task 工具的 task_id 传入，复用同一子会话（不新建、不重读）。",
+  args: {},
+  async execute(_args, context) {
+    const root = context.directory
+    const entries: Entry[] = []
+    for (const id of CHAPTER_IDS) {
+      const state = readJson<SectionState>(secPath(root, id))
+      if (!state) continue
+      entries.push({
+        chapter: id,
+        title: CHAPTERS.find((chapter) => chapter.id === id)?.title ?? "",
+        agent: id === 3 ? "metrics-writer" : "chapter-writer",
+        taskId: state.writerSessionId ?? null,
+        revision: state.revision,
+        updatedAt: state.submittedAt,
+      })
+    }
+    const review = readJson<ReviewFile>(workPath(root, "review.json"))
+    const missing = entries.filter((entry) => !entry.taskId).map((entry) => entry.chapter)
+
+    return JSON.stringify({
+      ok: true,
+      businessName: readJson<{ businessName?: string }>(workPath(root, "context.json"))?.businessName ?? null,
+      chapters: entries,
+      reviewer: review?.reviewerSessionId
+        ? { taskId: review.reviewerSessionId, updatedAt: review.updatedAt ?? null }
+        : null,
+      missingSessionChapters: missing,
+      note:
+        missing.length > 0
+          ? `第 ${missing.join("、")} 章没有记录 writerSessionId（旧版本提交），这些章节只能新建会话修订。`
+          : "所有已提交章节都可按 taskId 复用原 writer 会话。",
+    })
+  },
+})

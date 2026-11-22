@@ -1,4 +1,4 @@
-import{a as _,b as s,d as n,e as o}from"./chunks/chunk-QED3JVQL.js";var r=["01_metrics_spec","02_code_header_spec","03_directory_spec","04_naming_spec","05_layering_spec","06_data_quality_spec","07_schedule_spec"],d={"01_metrics_spec":`# \u6307\u6807\u8F93\u51FA\u89C4\u8303
+import{a as _,b as s,d as n,e as o}from"./chunks/chunk-NXIYRTFD.js";var r=["01_metrics_spec","02_code_header_spec","03_directory_spec","04_naming_spec","05_layering_spec","06_data_quality_spec","07_schedule_spec"],d={"01_metrics_spec":`# \u6307\u6807\u8F93\u51FA\u89C4\u8303
 \u6BCF\u4E2A\u6307\u6807\u5FC5\u987B\u5305\u542B\uFF1Ametric_code\u3001metric_name\u3001domain\u3001business_process\u3001caliber\u3001formula\u3001
 grain\u3001dimensions\u3001unit\u3001precision\u3001null_handling\u3001dedup_rule\u3001time_field\u3001output_table\u3001
 output_columns\u3001sla\u3001owner\u3001source_tables\u3002
@@ -45,20 +45,23 @@ LINE := \\s*\\*\\s*@(key)\\s*[:\uFF1A]\\s*(value)
 - \u5206\u533A\uFF1A\u65E5\u8868 dt(string,yyyy-MM-dd)\uFF1B\u5C0F\u65F6\u8868 dt + hour(int,0-23)\uFF1B\u7981\u6B62 date/day/pt/p_hour\u3002
 - \u4E34\u65F6\u8868 tmp_{domain}_{\u7528\u9014}_{yyyymmdd}\uFF0C\u4E0D\u5165\u6CE8\u518C\u8868/\u5951\u7EA6\uFF0C\u7981\u6B62\u88AB\u4F9D\u8D56\u3002
 - \u6307\u6807\u7F16\u7801\uFF1AM_{domain}_{\u4E1A\u52A1\u5BF9\u8C61}_{\u5EA6\u91CF}_{\u7C92\u5EA6}\u3002
-- \u51B2\u7A81\u5F52\u4E00\u5316\uFF1A\u5C0F\u5199\u5316\u3001\u53BB\u4E0B\u5212\u7EBF\u3001\u53BB\u5355\u590D\u6570 s/_list/_info\u3001\u53BB\u91CF\u8BCD\u540E\u7F00\u540E\u6BD4\u8F83\u3002`,"05_layering_spec":`# \u5206\u5C42\u5EFA\u6A21\u89C4\u8303
+- \u51B2\u7A81\u5F52\u4E00\u5316\uFF1A\u5C0F\u5199\u5316\u3001\u53BB\u4E0B\u5212\u7EBF\u3001\u53BB\u5355\u590D\u6570 s/_list/_info\u3001\u53BB\u91CF\u8BCD\u540E\u7F00\u540E\u6BD4\u8F83\u3002`,"05_laye\
+ring_spec":`# \u5206\u5C42\u5EFA\u6A21\u89C4\u8303
 - ODS\uFF1A\u6E90\u7CFB\u7EDF\u955C\u50CF\uFF0Cexternal=true\uFF0C\u4E0D\u505A\u6E05\u6D17\u8F6C\u6362\u3002
 - DWD\uFF1A\u540C\u4E00\u4E1A\u52A1\u8FC7\u7A0B\u4E00\u5F20\u660E\u7EC6\u5BBD\u8868\uFF1B\u7EF4\u5EA6\u9000\u5316\u5B57\u6BB5\u5728\u6CE8\u518C\u8868\u767B\u8BB0\u540C\u4E49\u540C\u540D\uFF1B\u540C\u6B65\u7B56\u7565\u6309\u4E0A\u6E38\u5237\u65B0\u9891\u7387\u9009 di/df/hi/hf\u3002
 - DWS\uFF1A\u4EE5 grain \u4E3A\u5355\u4F4D\u7684\u8F7B\u5EA6\u6C47\u603B\uFF0Cwindow \u540E\u7F00\u4E0E\u8C03\u5EA6\u5468\u671F\u4E00\u81F4\uFF1B\u7981\u6B62\u8DE8\u57DF join \u4EA7\u51FA\u3002
 - ADS\uFF1A\u9762\u5411\u5E94\u7528\u7684\u7ED3\u679C\u8868\uFF0C\u4E3B\u5F15\u64CE Doris\uFF1B\u4E00\u4E2A\u5E94\u7528\u4E3B\u9898\u4E00\u5F20\u8868\uFF0C\u7981\u6B62\u8F93\u51FA\u88F8\u660E\u7EC6\u3002
 - DIM\uFF1A\u4E00\u81F4\u6027\u7EF4\u5EA6\uFF1B\u5C0F\u7EF4\u8868 snap\uFF0C\u5927\u7EF4\u8868 df/zip\uFF1B\u62C9\u94FE\u8868\u5FC5\u987B\u542B start_dt/end_dt\uFF0Cend_dt \u91CC\u7A0B\u7891 '9999-12-31'\u3002
-- \u6240\u6709\u975E external \u8868\u5FC5\u987B\u53EF\u5E42\u7B49\u56DE\u5237\uFF08INSERT OVERWRITE \u6216\u53EF\u91CD\u7B97 checkpoint\uFF09\uFF1B\u7981\u6B62 SELECT *\u3002`,"06_data_quality_spec":`# \u6570\u636E\u8D28\u91CF\u89C4\u8303
+- \u6240\u6709\u975E external \u8868\u5FC5\u987B\u53EF\u5E42\u7B49\u56DE\u5237\uFF08INSERT OVERWRITE \u6216\u53EF\u91CD\u7B97 checkpoint\uFF09\uFF1B\u7981\u6B62 SELECT *\u3002`,"06_data_quality_spec":`\
+# \u6570\u636E\u8D28\u91CF\u89C4\u8303
 \u5951\u7EA6\u6BCF\u5F20\u975E external \u8868\u5FC5\u987B\u643A\u5E26 quality_rules\uFF0C\u6700\u5C11\u542B pk_unique \u4E0E row_count_fluctuation \u5404\u4E00\u6761\uFF1A
 - pk_unique\uFF1Agrain \u5217\u7EC4\u5408\u552F\u4E00\uFF0C\u91CD\u590D\u7387 = 0\u3002
 - row_count_fluctuation\uFF1A\u4E0E\u524D 7 \u5929\u5747\u503C\u504F\u5DEE <= 50%\u3002
 - null_rate\uFF1A\u6838\u5FC3\u5EA6\u91CF\u5217\u7A7A\u503C\u7387 <= 1%\u3002
 - value_range\uFF1A\u679A\u4E3E\u5217\u53D6\u503C \u2286 \u5951\u7EA6\u767B\u8BB0\u679A\u4E3E\u3002
 - reconcile\uFF1A\u4E0A\u6E38\u660E\u7EC6\u805A\u5408\u503C\u4E0E\u4EA7\u51FA\u8868\u504F\u5DEE <= 0.5%\uFF08T+1 \u5168\u91CF\uFF1B\u6837\u4F8B\u6A21\u5F0F\u8DF3\u8FC7\uFF09\u3002
-- \u9700\u6C42\u4FA7 7 \u7C7B\u6620\u5C04\uFF1APRIMARY_KEY_UNIQUE\u2192pk_unique\u3001NOT_NULL\u2192null_rate\u3001VALUE_RANGE\u2192value_range\u3001ROW_COUNT_FLUCTUATION\u2192row_count_fluctuation\u3001UPSTREAM_DOWNSTREAM_RECON\u2192reconcile\uFF1BROW_COUNT_MOM\u2192row_count_fluctuation \u4E0E METRIC_CONSISTENCY\u2192reconcile \u662F\u6709\u635F\u6620\u5C04\uFF0C\u5951\u7EA6\u5FC5\u987B\u5199 business_rule_type \u4FDD\u7559\u539F\u8BED\u4E49\u3002
+- \u9700\u6C42\u4FA7 7 \u7C7B\u6620\u5C04\uFF1APRIMARY_KEY_UNIQUE\u2192pk_unique\u3001NOT_NULL\u2192null_rate\u3001VALUE_RANGE\u2192value_range\u3001ROW_COUNT_FLUCTUATION\u2192row_count_fluctuation\u3001UPSTREAM_DOWNSTREAM_RECON\u2192reconcile\uFF1BROW_COUNT_MOM\u2192row_count_fluctuation \
+\u4E0E METRIC_CONSISTENCY\u2192reconcile \u662F\u6709\u635F\u6620\u5C04\uFF0C\u5951\u7EA6\u5FC5\u987B\u5199 business_rule_type \u4FDD\u7559\u539F\u8BED\u4E49\u3002
 \u843D\u5730\uFF1A\u6BCF\u5F20\u975E external \u4EA7\u51FA\u8868\u9644\u5E26 {task_name}_dqc \u4EFB\u52A1\uFF0C@\u4F9D\u8D56 \u6307\u5411\u4EA7\u51FA\u4EFB\u52A1\uFF0C\u968F\u4EE3\u7801\u8FC7 G4~G6\u3002
 \u5931\u8D25\uFF1ADQC \u5931\u8D25\u963B\u65AD\u4E0B\u6E38\u4F9D\u8D56\uFF0C\u544A\u8B66\u5206\u7EA7 P0/P1\u3002`,"07_schedule_spec":`# \u8C03\u5EA6\u914D\u7F6E\u89C4\u8303\uFF08DolphinScheduler\uFF09
 scheduling/{task_name}.yaml \u5FC5\u586B\uFF1Atask_name\u3001project\u3001schedule_type(cron)\u3001cron\u3001timeout_min\u3001
@@ -82,4 +85,6 @@ depends_on: [dw_project.dwd_trade_order_detail_df]`};function c(e){let t=e.filte
 
 `),unknown:t}}_(c,"standardsText");function l(){return r.map(e=>d[e]).join(`
 
-`)}_(l,"allStandardsText");var f={description:'\u8FD4\u56DE\u89C4\u8303\u6587\u672C\uFF1A\u4F20\u5165 subset\uFF08\u5982 ["02_code_header_spec","04_naming_spec"]\uFF09\u6309\u56FA\u5B9A\u987A\u5E8F\u62FC\u63A5\uFF1B\u4E0D\u4F20\u5219\u8FD4\u56DE\u5168\u90E8 7 \u4EFD\u3002\u672A\u77E5 id \u4F1A\u663E\u5F0F\u62A5\u51FA\uFF0C\u907F\u514D\u9759\u9ED8\u6F0F\u6CE8\u5165\u3002',args:{subset:s.array(s.string()).optional()},async execute(e){try{if(!e.subset||e.subset.length===0)return n({action:"standards",ids:r,text:l()});let{text:t,unknown:i}=c(e.subset);return n({action:"standards",ids:e.subset,unknown:i,text:t})}catch(t){return o(t)}}};export{f as default};
+`)}_(l,"allStandardsText");var f={description:'\u8FD4\u56DE\u89C4\u8303\u6587\u672C\uFF1A\u4F20\u5165 subset\uFF08\u5982 ["02_code_header_spec","04_naming_spec"]\uFF09\u6309\u56FA\u5B9A\u987A\u5E8F\u62FC\u63A5\uFF1B\u4E0D\u4F20\u5219\u8FD4\u56DE\u5168\u90E8 7 \u4EFD\u3002\u672A\u77E5 id \u4F1A\u663E\u5F0F\u62A5\u51FA\uFF0C\u907F\u514D\u9759\u9ED8\u6F0F\u6CE8\u5165\u3002',
+args:{subset:s.array(s.string()).optional()},async execute(e){try{if(!e.subset||e.subset.length===0)return n({action:"standards",ids:r,text:l()});let{text:t,unknown:i}=c(e.subset);return n({action:"st\
+andards",ids:e.subset,unknown:i,text:t})}catch(t){return o(t)}}};export{f as default};

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { isReadForbidden, isWriteAllowed, writeViolation } from "../plugin/guard"
+import guard, { isKitSourceForbidden, isReadForbidden, isWriteAllowed, writeViolation } from "../plugin/guard"
 
 const ROOT = "/work/run"
 
@@ -51,6 +51,34 @@ describe("写闸：各套件正常产物域", () => {
 
   it("状态目录即使带后缀也拒绝（只能由工具写）", () => {
     expect(isWriteAllowed(ROOT, ".analysisagent/state.json.tmp")).toBe(false)
+  })
+})
+
+describe("读闸：套件实现", () => {
+  it("拦截 agents 目录与 .opencode 工具实现", () => {
+    expect(isKitSourceForbidden("~/.dataforge/agents/tool/submit-chapter.js")).toBe(true)
+    expect(isKitSourceForbidden("/Users/x/.dataforge/agents/tool/chunks/a.js")).toBe(true)
+    expect(isKitSourceForbidden(".opencode/tool/x.js")).toBe(true)
+    expect(isKitSourceForbidden("grep -rn E12 ~/.dataforge/agents/tool/chunks/x.js")).toBe(true)
+    expect(isKitSourceForbidden("cd ~/.dataforge/agents && cat tool/x.js")).toBe(true)
+  })
+
+  it("放行工作区普通文件与同名前缀", () => {
+    expect(isKitSourceForbidden("src/app.ts")).toBe(false)
+    expect(isKitSourceForbidden("docs/.opencode-notes.md")).toBe(false)
+    expect(isKitSourceForbidden("/work/.dataforge/agents.md")).toBe(false)
+  })
+
+  it("hook 对 grep / glob / bash 都拒绝", async () => {
+    const hooks = await guard.server({ directory: ROOT } as never)
+    const before = hooks["tool.execute.before"]!
+    const call = (tool: string, args: Record<string, unknown>) =>
+      before({ tool } as never, { args } as never)
+
+    await expect(call("grep", { path: "~/.dataforge/agents/tool/chunks/a.js" })).rejects.toThrow("D16_KIT_SOURCE_FORBIDDEN")
+    await expect(call("glob", { pattern: "**/*.js", path: "/Users/x/.dataforge/agents/tool" })).rejects.toThrow("D16_KIT_SOURCE_FORBIDDEN")
+    await expect(call("bash", { command: "grep -rn E12 ~/.dataforge/agents/tool/chunks/x.js" })).rejects.toThrow("D16_KIT_SOURCE_FORBIDDEN")
+    await expect(call("bash", { command: "ls src" })).resolves.toBeUndefined()
   })
 })
 

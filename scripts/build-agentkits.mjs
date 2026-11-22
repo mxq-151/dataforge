@@ -84,6 +84,9 @@ async function bundle(entryDir, toDir) {
     keepNames: true,
     legalComments: 'none',
     sourcemap: false,
+    // 单行压缩包会让 `grep` 一次回显整个 chunk（实测一次 13KB 全量打印）。
+    // 加行宽上限后，误查源码的代价从「整包」降到「几行」；不影响体积与执行。
+    lineLimit: 200,
     logLevel: 'warning',
   });
 }

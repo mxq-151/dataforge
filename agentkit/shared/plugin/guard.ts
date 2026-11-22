@@ -10,6 +10,8 @@
  * - 需求文档（*_开发需求.md）：拒绝 write/edit/patch/shell 重定向直接写，必须走 finalize-doc（R17）；
  * - 证据包（`.diag/runs/<runId>/evidence/**`）：拒绝写（只能由 diag_* 工具落盘）与读（防绕过摘要）；
  * - 日志原文（*.log / *.out / *.err）：拒绝 read/grep；
+ * - 套件实现（`~/.dataforge/agents/**`、`.opencode/{tool,plugin,chunks}/**`）：拒绝 read/grep/glob 与 shell 访问
+ *   （模型会去反编译压缩 bundle 确认契约，实测一次 23 轮 / 179 秒；契约应走工具返回的 expected）；
  * - 状态目录（.docagent/.dwagent/.diagagent/.analysisagent）：拒绝直接写；
  * - 契约冻结（contracts/**.json 且 .dwagent/state.json 显示 G3 passed 且无 pending reopen）：拒绝写；
  * - 代码/DDL（code|ddl/**.{sql,py,scala,java}）：拒绝含 `$[`；整文件写入时缺代码头必填键直接拦截；
@@ -27,6 +29,7 @@ import path from "node:path"
 
 const WRITE_TOOLS = new Set(["write", "edit", "patch", "apply_patch", "multiedit"])
 const READ_TOOLS = new Set(["read", "grep"])
+const BROWSE_TOOLS = new Set(["read", "grep", "glob", "list"])
 const SHELL_TOOLS = new Set(["bash", "shell"])
 
 const DOC_RE = /_开发需求\.md$/
@@ -85,6 +88,22 @@ export function isReadForbidden(root: string, target: string): boolean {
   if (!relative) return false
   if (EVIDENCE_DIR_RE.test(relative)) return true
   return RAW_LOG_RE.test(relative)
+}
+
+/**
+ * 套件实现不是契约来源：模型读 `tool/chunks/*.js` 反编译字段与枚举，
+ * 既烧 token（实测 23 轮 / 179 秒）又会得到与提示词不一致的第二套契约。
+ * 这里只挡读，写由 writeViolation 单独判；路径可能是 ~、绝对路径或工作区相对的 .opencode。
+ */
+const KIT_SOURCE_RES = [
+  /(?:^|\/)\.dataforge\/agents(?![\w.-])/,
+  /(?:^|\/)\.opencode\/(?:tool|plugin|chunks)(?![\w.-])/,
+]
+
+export function isKitSourceForbidden(value: string): boolean {
+  if (!value) return false
+  const normalized = value.replace(/\\/g, "/")
+  return KIT_SOURCE_RES.some((re) => re.test(normalized))
 }
 
 /** G3 冻结判定：读 .dwagent/state.json 的 active run；状态缺失/损坏按未冻结处理（工具层会再判一次）。 */
@@ -148,6 +167,13 @@ function writeError(reason: "doc" | "evidence" | "state" | "blocked" | "escape",
   return new Error(`[D08_WRITE_FORBIDDEN] 拒绝写入：${target}。${hints[reason]}`)
 }
 
+function kitSourceError(target: string): Error {
+  return new Error(
+    `[D16_KIT_SOURCE_FORBIDDEN] 禁止读取套件实现：${target}\n`
+    + "工具契约只来自 agent 提示词与工具返回的 expected / issues。被拒时按 expected 修正；仍不清楚就把错误码转给编排器，不要反编译 bundle。",
+  )
+}
+
 export default {
   id: "dataforge-guard",
   server: async ({ directory }): Promise<Hooks> => {
@@ -189,13 +215,17 @@ export default {
 
         if (SHELL_TOOLS.has(input.tool)) {
           const command = String(args.command ?? "")
+          if (isKitSourceForbidden(command)) throw kitSourceError(command)
           if (DOC_RE.test(command) && SHELL_WRITE.test(command)) throw writeError("doc", "shell 重定向")
           return
         }
 
-        if (READ_TOOLS.has(input.tool)) {
+        if (BROWSE_TOOLS.has(input.tool)) {
           const target = normalize(args)
-          if (isReadForbidden(directory, target)) {
+          if (isKitSourceForbidden(target) || isKitSourceForbidden(JSON.stringify(args))) {
+            throw kitSourceError(target || String(args.pattern ?? args.query ?? ""))
+          }
+          if (READ_TOOLS.has(input.tool) && isReadForbidden(directory, target)) {
             throw new Error(
               `[D15_READ_FORBIDDEN] 不允许读日志原文/证据包正文（应使用 diag_* 工具拿摘要）：${target}`,
             )

@@ -5,8 +5,11 @@
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
 import {
+  CALIBER_PARTS,
+  DELIVERY_LAYERS,
   DIMENSION_NONE,
   METRIC_BATCH_LIMIT,
+  METRIC_KEYS,
   nowIso,
   readJson,
   ruleOf,
@@ -18,6 +21,21 @@ import {
 import { MetricSchema, checkMetricShape } from "../lib/schema"
 
 type Rejected = { index: number; name: string | null; rule: string; code: string; issues: string[] }
+
+/** 被拒时随错误回传的契约，避免模型去翻工具源码确认顺序/枚举。 */
+const EXPECTED_METRIC_CONTRACT = {
+  fieldOrder: METRIC_KEYS,
+  caliberFields: CALIBER_PARTS.map((part) => part.key),
+  enums: {
+    layer: DELIVERY_LAYERS,
+    nullHandling: ["zero", "exclude", "keep_null"],
+  },
+  rules: {
+    shortName: "小写字母开头的 snake_case，<= 32 字符",
+    domainCode: "小写英文字母/数字",
+    dimensions: "多个维度用「、」，层级用「→」，不混用逗号/分号",
+  },
+}
 
 /** R11：维度写法（分隔符、层级箭头、「无」的独占性）。 */
 function checkDimensionText(value: string): string[] {
@@ -145,7 +163,8 @@ export default tool({
           batchSize: batch.length,
           acceptedCount: 0,
           rejected,
-          message: "整批未写入（批内原子）。按 rejected 逐条修正后重提，已通过的条目需一并重提。",
+          expected: EXPECTED_METRIC_CONTRACT,
+          message: "整批未写入（批内原子）。按 rejected 与 expected 逐条修正后重提，已通过的条目需一并重提。",
         })
         return undefined
       }
@@ -156,6 +175,7 @@ export default tool({
         payload: merged,
         submittedAt: nowIso(),
         revision: (state?.revision ?? 0) + 1,
+        writerSessionId: context.sessionID,
       }
       response = JSON.stringify({
         ok: true,
@@ -164,6 +184,7 @@ export default tool({
         acceptedNames: accepted.map((metric) => metric.name),
         totalMetrics: merged.length,
         revision: nextState.revision,
+        sessionId: context.sessionID,
         note: args.note ?? null,
         message: `本批 ${accepted.length} 条已合并，第 3 章当前共 ${merged.length} 条指标。`,
       })

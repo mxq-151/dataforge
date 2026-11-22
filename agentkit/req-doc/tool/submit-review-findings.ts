@@ -19,6 +19,8 @@ type ReviewFile = {
   businessName: string
   findings: any[]
   updatedAt: string
+  /** 提交结论的 reviewer 子会话 id，复审时用它作为 task_id 续跑同一会话。 */
+  reviewerSessionId?: string
 }
 
 const CATEGORY_LABEL: Record<string, string> = {
@@ -34,9 +36,19 @@ function cellSafe(value: unknown): string {
 
 export default tool({
   description:
-    "提交 C 类逻辑审查结论（自洽/可度量/可落数/分摊合理），必须带原文证据。结果累积到 .work/review.json；finalize=true 时额外生成 docs/{业务}_审查报告.md。",
+    "提交 C 类逻辑审查结论（自洽/可度量/可落数/分摊合理），必须带原文证据。结果累积到 .work/review.json；复审可用 updates 只提交状态变化；finalize=true 时额外生成 docs/{业务}_审查报告.md。",
   args: {
-    findings: z.array(z.unknown()).min(1).describe("审查结论数组，字段见 ReviewFindingSchema"),
+    findings: z.array(z.unknown()).optional().describe("新增或整条覆盖的审查结论，字段见 ReviewFindingSchema"),
+    updates: z
+      .array(
+        z.object({
+          id: z.string().min(1).describe("沿用首轮已有条目的 id"),
+          status: z.enum(["open", "fixed", "accepted"]).describe("复检后的状态"),
+          evidence: z.string().optional().describe("复检证据（原文片段）；不填则保留原证据"),
+        }),
+      )
+      .optional()
+      .describe("增量更新已有结论的状态，不重发 claim/suggestion；复审优先用它"),
     finalize: z.boolean().optional().describe("true 则渲染审查报告文件"),
   },
   async execute(args, context) {
@@ -51,9 +63,19 @@ export default tool({
       })
     }
 
+    const rawFindings = args.findings ?? []
+    const updates = args.updates ?? []
+    if (rawFindings.length === 0 && updates.length === 0) {
+      return JSON.stringify({
+        ok: false,
+        code: "E_ARG_EMPTY",
+        message: "findings 与 updates 至少给一个：首轮传 findings，复审可用 updates 只提交状态变化。",
+      })
+    }
+
     const rejected: { index: number; issues: string[] }[] = []
     const incoming: any[] = []
-    args.findings.forEach((raw, index) => {
+    rawFindings.forEach((raw, index) => {
       const parsed = ReviewFindingSchema.safeParse(raw)
       if (!parsed.success) rejected.push({ index, issues: flattenIssues(parsed.error) })
       else incoming.push(parsed.data)
@@ -70,12 +92,35 @@ export default tool({
     }
 
     const file = workPath(root, "review.json")
+    if (updates.length) {
+      const previous = readJson<ReviewFile>(file)
+      const known = new Set((previous?.findings ?? []).map((finding) => String(finding.id)))
+      const unknown = updates.map((update) => update.id).filter((id) => !known.has(id))
+      if (unknown.length) {
+        return JSON.stringify({
+          ok: false,
+          code: "E_REVIEW_UPDATE_UNKNOWN",
+          unknown,
+          message: "updates 里的 id 不在现有结论中。首轮请用 findings 提交完整条目；复审只能更新已有 id。",
+        })
+      }
+    }
+
     const result = updateJson<ReviewFile>(file, (previous) => {
       const byId = new Map<string, any>()
       for (const finding of previous?.findings ?? []) byId.set(finding.id, finding)
       for (const finding of incoming) byId.set(finding.id, finding)
+      for (const update of updates) {
+        const current = byId.get(update.id)
+        if (!current) continue
+        byId.set(update.id, {
+          ...current,
+          status: update.status,
+          ...(update.evidence ? { evidence: update.evidence } : {}),
+        })
+      }
       const findings = [...byId.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)))
-      return { businessName, findings, updatedAt: nowIso() }
+      return { businessName, findings, updatedAt: nowIso(), reviewerSessionId: context.sessionID }
     })
     const report = result.value as ReviewFile
     const findings = report.findings
@@ -123,6 +168,8 @@ export default tool({
       file: ".work/review.json",
       reportFile,
       accepted: incoming.length,
+      updated: updates.length,
+      sessionId: context.sessionID,
       stats,
       message: reportFile ? "审查结论已累积，审查报告已生成。" : "审查结论已累积。",
     })

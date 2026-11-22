@@ -309,6 +309,62 @@ export const CHAPTER_PAYLOAD_SCHEMAS: Partial<Record<ChapterId, z.ZodTypeAny>> =
   9: Chapter9Schema,
 }
 
+/** 章节字段契约：工具拒绝时随错误一起回传，模型不必再翻工具源码或盲试字段。 */
+export const CHAPTER_FIELD_SPEC: Partial<
+  Record<ChapterId, { fields: string[]; enums?: Record<string, readonly string[]> }>
+> = {
+  1: {
+    fields: ["requirementId", "dataOwner", "businessGoal", "audiences", "decisionScenes", "expectedValue"],
+  },
+  2: {
+    fields: [
+      "scenes[].name",
+      "scenes[].purpose",
+      "scenes[].dimensions",
+      "scenes[].granularity",
+      "deliveryDimensions[].name",
+      "deliveryDimensions[].shortName",
+    ],
+  },
+  4: {
+    fields: [
+      "timeRange",
+      "sourceSystems[].name",
+      "sourceSystems[].businessObject",
+      "sourceSystems[].verification",
+      "processingSteps",
+      "deliveryObjects[].name",
+      "deliveryObjects[].shortName",
+      "deliveryObjects[].domainCode",
+      "deliveryObjects[].layer",
+    ],
+    enums: { layer: DELIVERY_LAYERS },
+  },
+  5: {
+    fields: ["frequency", "latestAvailableTime", "historyBackfill"],
+    enums: { frequency: REFRESH_CODES },
+  },
+  6: {
+    fields: ["outputs[].type", "outputs[].consumer", "outputs[].access"],
+    enums: { type: OUTPUT_TYPES },
+  },
+  7: {
+    fields: ["rules[].ruleType", "rules[].description", "rules[].tolerance"],
+    enums: { ruleType: QUALITY_RULE_LABELS },
+  },
+  8: {
+    fields: ["priority", "criteria"],
+    enums: { priority: PRIORITIES },
+  },
+  9: {
+    fields: ["questions[].question", "questions[].impact"],
+  },
+}
+
+export function chapterFieldSpec(chapter: ChapterId) {
+  return CHAPTER_FIELD_SPEC[chapter] ?? null
+}
+
 /** 把 zod 错误折叠成紧凑的 "path: message" 数组，便于低成本回传模型。 */
 export function flattenIssues(error: z.ZodError): string[] {
   return error.issues.map((issue) => {
