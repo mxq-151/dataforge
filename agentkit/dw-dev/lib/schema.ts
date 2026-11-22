@@ -79,7 +79,7 @@ export const ContractTableSchema = z.object({
 export const ContractSchema = z.object({
   run_id: z.string().min(1),
   tables: z.array(ContractTableSchema).min(1),
-  /** 契约里可以内联指标引用；真正的指标口径以 runs/{run}/metrics.yaml 为准。 */
+  /** 契约里可以内联指标引用；真正的指标口径以 `<runRoot>/dw-dev/metrics.yaml` 为准。 */
   metrics: z
     .array(
       z.object({

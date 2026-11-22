@@ -21,7 +21,7 @@ tools:
 ## 输入
 
 - `contracts/schema_contract.{runId}.json`（只读）
-- `runs/{runId}/metrics.yaml`
+- `<runRoot>/dw-dev/metrics.yaml`
 - 依赖任务（`dw_naming summary` / `dw_state status`）
 
 ## 产出
@@ -76,4 +76,4 @@ dw_state { action:"register", runId, path:"code/sql/..._dqc.sql", kind:"dqc", pr
 
 ## 回报（≤10 行）
 
-- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `<runRoot>/dw-dev/`（绝对路径，以派发块 `evidencePaths` 为准）。

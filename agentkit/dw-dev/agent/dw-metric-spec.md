@@ -20,7 +20,7 @@ tools:
 
 ## 输入
 
-- `runs/{runId}/req_spec.yaml`
+- `<runRoot>/dw-dev/req_spec.yaml`
 - 需求文档
 - `docs/{业务}_交付映射.json`（若存在，口径要素以它为准）
 - `runId`
@@ -32,7 +32,7 @@ tools:
    dw_naming { action:"metric", metricCode:"M_TRADE_ORDER_GMV_D", metricName:"交易订单成交金额（日）", domain:"trade", definition:"支付成功且未全额退款的订单金额之和", grain:"day" }
    ```
    编码格式 `M_{domain}_{业务对象}_{度量}_{粒度}`，大写至少 4 段；同码不同义会被拒绝。
-2. `runs/{runId}/metrics.yaml`，字段按规范：metric_code/metric_name/cn_name/domain/business_process/caliber/formula/grain/dimensions/unit/precision/null_handling/dedup_rule/time_field/sla/owner/filter/scenario/source_tables。
+2. `<runRoot>/dw-dev/metrics.yaml`，字段按规范：metric_code/metric_name/cn_name/domain/business_process/caliber/formula/grain/dimensions/unit/precision/null_handling/dedup_rule/time_field/sla/owner/filter/scenario/source_tables。
 3. 落盘：
    ```
    dw_submit_spec { action:"metrics", runId, stage:"G2", content:"<YAML>", write:true }
@@ -50,11 +50,11 @@ tools:
 ## 自检
 
 ```
-dw_contract { action:"metrics", runId, metricsPath:"runs/{runId}/metrics.yaml" }
+dw_contract { action:"metrics", runId, metricsPath:"<runRoot>/dw-dev/metrics.yaml" }
 ```
 
 ## 回报（≤15 行）
 
-- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `<runRoot>/dw-dev/`（绝对路径，以派发块 `evidencePaths` 为准）。
 
 指标数、注册成功/失败编码、落盘路径、`passed`、口径仍需确认的点。

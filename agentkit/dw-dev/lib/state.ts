@@ -2,7 +2,7 @@
  * 权威状态机（设计文档 4.5）。
  *
  * 文档要求 state/store 是确定性代码、agent 不直接写库。这里用
- * `.dwagent/state.json` + shared/lib/io 的写锁与原子替换实现同样的语义：
+ * 机器级 procs 的 `dw-dev/state.json` + shared/lib/io 的写锁与原子替换实现同样的语义：
  * - 单一写者：只有本模块写 state.json；
  * - 幂等：gate.idempotency_key 命中直接返回历史结果；
  * - 跨 session：attempt 落盘，续跑不重置；
@@ -15,13 +15,13 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { BudgetStore } from "../../shared/lib/budget"
+import { procsLayout, upsertIndexRun, upsertRunMeta } from "../../shared/lib/procs"
 import { nowIso, readJson, updateJson } from "../../shared/lib/io"
 import {
   ACTIVE_RUN_STATUS,
   CODES,
   GATE_MAX_ATTEMPT,
   GATES,
-  STATE_DIR,
   statePath,
   type GateId,
 } from "./constants"
@@ -251,6 +251,13 @@ export function initRun(root: string, options: InitOptions): RunRecord {
     }
     state.runs[options.runId] = run
     state.activeRunId = options.runId
+    upsertRunMeta(root, run.runId, "dw-dev", {
+      reqPath: run.reqPath,
+      deliveryPath: run.deliveryPath ?? "",
+      status: run.status,
+      currentStage: run.currentStage,
+    })
+    upsertIndexRun(root, run.runId, "dw-dev")
     return { value: run }
   })
 }
@@ -777,8 +784,13 @@ export function statusSummary(root: string, runId: string) {
   const deliveryPresent = Boolean(
     deliveryPath && fs.existsSync(path.isAbsolute(deliveryPath) ? deliveryPath : path.join(root, deliveryPath)),
   )
+  const layout = procsLayout(root)
   return {
     runId: run.runId,
+    projectRoot: path.resolve(root),
+    host: layout.host,
+    procsRoot: layout.procsRoot,
+    runRoot: path.join(layout.procsRoot, "runs", runId),
     status: run.status,
     currentStage: run.currentStage,
     reqPath: run.reqPath,
@@ -796,6 +808,6 @@ export function statusSummary(root: string, runId: string) {
     reopen: run.reopen,
     review: run.review,
     budget: budgetStatus(root, runId),
-    statePath: `${STATE_DIR}/state.json`,
+    statePath: path.join(procsLayout(root).procsRoot, "dw-dev", "state.json"),
   }
 }

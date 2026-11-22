@@ -20,8 +20,8 @@ tools:
 
 ## 输入
 
-- `runs/{runId}/req_spec.yaml`
-- `runs/{runId}/metrics.yaml`
+- `<runRoot>/dw-dev/req_spec.yaml`
+- `<runRoot>/dw-dev/metrics.yaml`
 - `docs/{业务}_交付映射.json`（若存在）：域码、表/列短名、分层以它为准，不得另起名
 - 注册表（仅读）：`dw_naming { action:"summary" }`
 - `dw_metadata { action:"engine", fqn:"<候选 FQN>" }` 查 catalog 映射
@@ -62,6 +62,6 @@ tools:
 
 ## 回报（≤20 行）
 
-- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `<runRoot>/dw-dev/`（绝对路径，以派发块 `evidencePaths` 为准）。
 
 表数（分层分布）、指标绑定数、external 表、契约路径、`passed`、未解决项（含错误码）。

@@ -5,7 +5,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { CODE_DIR, CONTRACT_DIR, DDL_DIR, DOCS_DIR, SCHEDULING_DIR, runDir } from "./constants"
+import { CODE_DIR, CONTRACT_DIR, DDL_DIR, DOCS_DIR, REPORTS_DIR, SCHEDULING_DIR, runDir } from "./constants"
 import { expectedArtifacts, type Contract, type ExpectedArtifact } from "./contract"
 import type { LintReport } from "./schema"
 
@@ -71,19 +71,19 @@ export function expectedCoverage(root: string, contract: Contract): Coverage {
 }
 
 export function writeLintReport(root: string, runId: string, reports: LintReport[]): string {
-  const dir = path.join(runDir(root, runId))
+  const dir = path.join(runDir(root, runId), REPORTS_DIR)
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, "lint_report.json")
   fs.writeFileSync(file, `${JSON.stringify({ generatedAt: new Date().toISOString(), reports }, null, 2)}\n`, "utf8")
-  return path.relative(root, file).split(path.sep).join("/")
+  return file
 }
 
 export function writeJsonReport(root: string, runId: string, name: string, value: unknown): string {
-  const dir = path.join(runDir(root, runId))
+  const dir = path.join(runDir(root, runId), REPORTS_DIR)
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, name)
   fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, "utf8")
-  return path.relative(root, file).split(path.sep).join("/")
+  return file
 }
 
 /** 失败回传裁剪（R19）：每文件 <=20 条、按 rule 去重。 */

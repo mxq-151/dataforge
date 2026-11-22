@@ -62,7 +62,7 @@ LINE := \\s*\\*\\s*@(key)\\s*[:：]\\s*(value)
   文件名 = FQN 后两段，禁止用 catalog 段；每张表 ×（physical_engine + replicas）恰好一个 DDL。
 - contracts/schema_contract.{run_id}.json：dw-modeler 唯一写入，G3 冻结后只读（reopen 除外）。
 - scheduling/{task_name}.yaml：与代码 task_name 一一对应；\$[yyyyMMdd-1] 只允许出现在这里。
-- runs/{run_id}/：派生报告，不参与判定；gate_log.md 由 state 渲染，禁止手写。`,
+- runs/{run_id}/：派生报告（机器级 procs 下），不参与判定；gate_log.md 由 state 渲染，禁止手写。`,
 
   "04_naming_spec": `# 命名规范
 - 表 FQN：{catalog}.{database}.{table}；字段 FQN 再加 .{column}；catalog=dw；database=layer。

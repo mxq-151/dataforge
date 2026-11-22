@@ -52,4 +52,4 @@ dw_jvm_check { moduleDir:"code/flink-jvm/{realtime|batch}/{domain}" }
 
 ## 回报（≤10 行）
 
-- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `<runRoot>/dw-dev/`（绝对路径，以派发块 `evidencePaths` 为准）。

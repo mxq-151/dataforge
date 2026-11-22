@@ -59,11 +59,11 @@ tools:
 ## 禁止
 
 - 修改需求/指标语义。
-- 跳过 `dw_naming` 直接写 `.dwagent/registry.json`。
+- 跳过 `dw_naming` 直接写 procs 下的 `dw-dev/registry.json`。
 - 给临时表 `tmp_*` 分配 FQN（临时表不入注册表）。
 
 ## 回报（≤20 行）
 
-- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `<runRoot>/dw-dev/`（绝对路径，以派发块 `evidencePaths` 为准）。
 
 登记成功的 domain/表/字段/指标数量、失败项与错误码、FQN 映射（表 → 短名）。

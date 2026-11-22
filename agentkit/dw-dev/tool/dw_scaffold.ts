@@ -8,6 +8,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
+import { procsRoot } from "../../shared/lib/procs"
 import { contractPath } from "../lib/constants"
 import { loadContract, codePathOf, ddlPathOf, dqcPathOf, schedulePathOf, tableShortName, targetEngines } from "../lib/contract"
 import {
@@ -25,12 +26,12 @@ import { fail, ok, resolveRoot } from "../lib/toolkit"
 
 const ACTIONS = ["ddl", "code", "dqc", "schedule", "dqc_schedule", "pom", "requirements", "external_tasks", "all"] as const
 
-function writeFile(root: string, relative: string, content: string, force: boolean): { path: string; written: boolean } {
-  const absolute = path.join(root, relative)
-  if (fs.existsSync(absolute) && !force) return { path: relative, written: false }
+function writeFile(root: string, target: string, content: string, force: boolean): { path: string; written: boolean } {
+  const absolute = path.isAbsolute(target) ? target : path.join(root, target)
+  if (fs.existsSync(absolute) && !force) return { path: target, written: false }
   fs.mkdirSync(path.dirname(absolute), { recursive: true })
   fs.writeFileSync(absolute, content, "utf8")
-  return { path: relative, written: true }
+  return { path: target, written: true }
 }
 
 export default tool({
@@ -90,7 +91,7 @@ export default tool({
       if (args.action === "requirements") {
         outputs.push({ path: "code/pyspark/requirements.txt", content: REQUIREMENTS_TEMPLATE })
       } else if (args.action === "external_tasks") {
-        outputs.push({ path: ".dwagent/external_tasks.yaml", content: EXTERNAL_TASKS_TEMPLATE })
+        outputs.push({ path: path.join(procsRoot(root), "dw-dev", "external_tasks.yaml"), content: EXTERNAL_TASKS_TEMPLATE })
       } else {
         for (const table of selected) addTable(table)
       }

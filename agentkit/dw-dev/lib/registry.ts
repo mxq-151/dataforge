@@ -2,7 +2,7 @@
  * 全局命名注册表（设计文档 3.1E / 3.1F）。
  *
  * 文档要求 names.db 由 naming-guardian 经 name_registry 工具独占写入；本实现用
- * `.dwagent/registry.json` + shared/lib/io 的写锁与原子替换提供同样的单一写者语义。
+ * 机器级 procs 的 `dw-dev/registry.json` + shared/lib/io 的写锁与原子替换提供同样的单一写者语义。
  * 与文档偏差：不用 bun:sqlite（构建只外置 node:*，单测跑 Node），表结构落成 JSON 集合。
  *
  * 覆盖的判定：
@@ -12,7 +12,9 @@
  * - 同名（归一化后）不同义：N03；
  * - 指标编码格式与同码不同义：N04/N05。
  */
+import path from "node:path"
 import { nowIso, readJson, readText, updateJson } from "../../shared/lib/io"
+import { procsRoot } from "../../shared/lib/procs"
 import {
   CATALOG,
   CODES,
@@ -506,7 +508,7 @@ export function listActiveTasks(root: string): TaskRecord[] {
 export type ExternalTask = { taskName: string; project: string; outputFqn?: string; schedule?: string }
 
 export function loadExternalTasks(root: string): ExternalTask[] {
-  for (const file of [`${root}/.dwagent/external_tasks.yaml`, `${root}/standards/templates/external_tasks.yaml`]) {
+  for (const file of [path.join(procsRoot(root), "dw-dev", "external_tasks.yaml"), `${root}/standards/templates/external_tasks.yaml`]) {
     const text = readText(file)
     if (!text) continue
     try {

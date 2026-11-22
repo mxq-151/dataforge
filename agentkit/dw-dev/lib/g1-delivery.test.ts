@@ -7,6 +7,7 @@ import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import submitSpec from "../tool/dw_submit_spec"
 import { initRun } from "./state"
+import { reqSpecPath } from "./constants"
 import { readReqSpec } from "./contract"
 
 const DOC = `# 交易域 开发需求
@@ -70,7 +71,7 @@ describe("G1 consumes delivery map", () => {
     )
     expect(output.passed, JSON.stringify(output)).toBe(true)
 
-    const written = readReqSpec(path.join(root, "runs/r1/req_spec.yaml"))
+    const written = readReqSpec(reqSpecPath(root, "r1"))
     const requirement = written.reqSpec!.requirements[0]
     expect(requirement.id).toBe("REQ-001")
     expect(requirement.owner).toBe("交易数据组")

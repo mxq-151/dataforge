@@ -6,7 +6,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { GATES, contractPath, metricsPath, reqSpecPath, runDir, type GateId } from "./constants"
+import { GATES, REPORTS_DIR, contractPath, metricsPath, reqSpecPath, runDir, type GateId } from "./constants"
 import { budgetStatus, getRun, usageSummary, type RunRecord } from "./state"
 
 function fmtUsd(value: number): string {
@@ -81,10 +81,10 @@ export function blockedReportMarkdown(root: string, runId: string): string {
 
 export function writeRunView(root: string, runId: string, name: string, content: string): string {
   const dir = runDir(root, runId)
-  fs.mkdirSync(dir, { recursive: true })
-  const file = path.join(dir, name)
+  const file = path.join(dir, REPORTS_DIR, name)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, content, "utf8")
-  return path.relative(root, file).split(path.sep).join("/")
+  return file
 }
 
 export function renderRunViews(root: string, runId: string): string[] {
@@ -97,15 +97,15 @@ export function renderRunViews(root: string, runId: string): string[] {
   return written
 }
 
-function rel(root: string, file: string): string {
-  return path.isAbsolute(file) ? path.relative(root, file).split(path.sep).join("/") : file
+function absOf(root: string, file: string): string {
+  return path.isAbsolute(file) ? file : path.join(root, file)
 }
 
 function writeRunJson(root: string, runId: string, name: string, value: unknown): string {
   const file = path.join(runDir(root, runId), name)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`, "utf8")
-  return rel(root, file)
+  return file
 }
 
 /** refs.json：本 run 的引用索引，供保留清理判断；summaries/ 只放汇总，不复制报告正文。 */
@@ -115,21 +115,21 @@ function writeRunRefsAndSummaries(root: string, runId: string): string[] {
   const written: string[] = []
   const refs: Array<Record<string, unknown>> = []
   const add = (file: string, kind: string, extra: Record<string, unknown> = {}) => {
-    const relative = rel(root, file)
-    if (!relative || !fs.existsSync(path.join(root, relative))) return
-    refs.push({ path: relative, kind, ...extra })
+    const absolute = absOf(root, file)
+    if (!fs.existsSync(absolute)) return
+    refs.push({ path: absolute, kind, ...extra })
   }
   add(reqSpecPath(root, runId), "spec")
   add(metricsPath(root, runId), "metrics")
   add(contractPath(root, runId), "contract")
   for (const name of ["review_report.json", "lint_report.json", "ddl_report.json", "quality_report.json"]) {
-    add(path.join(runDir(root, runId), name), name.replace(".json", ""))
+    add(path.join(runDir(root, runId), "reports", name), name.replace(".json", ""))
   }
-  add(path.join(runDir(root, runId), "gate_log.md"), "view")
-  add(path.join(runDir(root, runId), "blocked_report.md"), "view")
+  add(path.join(runDir(root, runId), "reports", "gate_log.md"), "view")
+  add(path.join(runDir(root, runId), "reports", "blocked_report.md"), "view")
   for (const artifact of Object.values(run.artifacts)) {
     refs.push({
-      path: rel(root, artifact.path),
+      path: absOf(root, artifact.path),
       kind: `artifact:${artifact.kind}`,
       sha256: artifact.sha256,
       stage: artifact.producedBy,
@@ -160,7 +160,7 @@ function writeRunRefsAndSummaries(root: string, runId: string): string[] {
   )
   const reports: Record<string, unknown> = {}
   for (const name of ["review_report.json", "lint_report.json", "ddl_report.json", "quality_report.json"]) {
-    const file = path.join(runDir(root, runId), name)
+    const file = path.join(runDir(root, runId), "reports", name)
     if (!fs.existsSync(file)) {
       reports[name] = { exists: false }
       continue

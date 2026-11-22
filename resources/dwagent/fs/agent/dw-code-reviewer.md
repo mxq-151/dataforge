@@ -37,7 +37,7 @@ tools:
 
 ## 产出
 
-`runs/{runId}/review_report.json`：
+`<runRoot>/dw-dev/reports/review_report.json`：
 
 ```json
 {
@@ -55,6 +55,6 @@ tools:
 
 ## 回报（≤20 行）
 
-- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `<runRoot>/dw-dev/`（绝对路径，以派发块 `evidencePaths` 为准）。
 
 verdict、Blocker 数、按文件前 3 条、是否收敛。

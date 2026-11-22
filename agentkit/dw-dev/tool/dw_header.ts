@@ -1,6 +1,6 @@
 /**
  * dw_header：代码头强校验（设计文档 3.2 / 第 6 章）。
- * 单文件 check 与全量 check_all（写 runs/{run}/lint_report.json）。
+ * 单文件 check 与全量 check_all（写 `<runRoot>/dw-dev/reports/lint_report.json`）。
  */
 import fs from "node:fs"
 import { tool } from "@opencode-ai/plugin"
@@ -17,7 +17,7 @@ import { fail, ok, requireArg, resolveRoot } from "../lib/toolkit"
 export default tool({
   description:
     "代码头 lint：check 单文件 / check_all 全量（code+ddl）。校验块位置、必填键、@引擎/@依赖/@程序参数/" +
-    "@数据源/@指标编码/@产出表、全文 $[；全量结果写 runs/{runId}/lint_report.json。",
+    "@数据源/@指标编码/@产出表、全文 $[；全量结果写 `<runRoot>/dw-dev/reports/lint_report.json`。",
   args: {
     action: z.enum(["check", "check_all"]),
     runId: z.string().optional(),

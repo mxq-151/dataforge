@@ -6,6 +6,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { statePath } from "./constants"
 import { parseDdl, checkDdl, parseDdlPath } from "./ddl"
 import { buildDdl, buildScheduling } from "./templates"
 import { lintFile, parseHeader } from "./header"
@@ -581,14 +582,15 @@ describe("templates", () => {
 describe("guard", () => {
   it("G3 冻结后 contracts 写入被判定为冻结；reopen pending 放行", () => {
     const root = tempRoot()
-    fs.mkdirSync(path.join(root, ".dwagent"), { recursive: true })
+    const stateFile = statePath(root)
+    fs.mkdirSync(path.dirname(stateFile), { recursive: true })
     fs.writeFileSync(
-      path.join(root, ".dwagent/state.json"),
+      stateFile,
       JSON.stringify({ activeRunId: "r1", runs: { r1: { stages: { G3: { status: "passed" } }, reopen: null } } }),
     )
     expect(isDwdContractFrozen(root)).toBe(true)
     fs.writeFileSync(
-      path.join(root, ".dwagent/state.json"),
+      stateFile,
       JSON.stringify({ activeRunId: "r1", runs: { r1: { stages: { G3: { status: "passed" } }, reopen: { pending: true } } } }),
     )
     expect(isDwdContractFrozen(root)).toBe(false)

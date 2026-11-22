@@ -28,7 +28,7 @@ tools:
 
 ## 产出
 
-`runs/{runId}/req_spec.yaml`，结构：
+`<runRoot>/dw-dev/req_spec.yaml`，结构：
 
 ```yaml
 run_id: r1
@@ -70,6 +70,6 @@ dw_submit_spec { action:"req_spec", runId, stage:"G1", content:"<YAML>", write:t
 
 ## 回报（≤15 行）
 
-- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `<runRoot>/dw-dev/`（绝对路径，以派发块 `evidencePaths` 为准）。
 
 需求条数、业务对象/指标/维度数量、落盘路径、`passed`、仍需人工确认的点。

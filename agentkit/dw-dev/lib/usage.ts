@@ -3,12 +3,14 @@
  *
  * 文档要求 usage_collector 确定性采集、禁止模型自报。opencode 会话的 usage 数据
  * 不在工具层可直接拿到，因此这里提供：
- * - 价目表加载（.dwagent/model_prices.yaml，人工维护）；
+ * - 价目表加载（procs 下 `dw-dev/model_prices.yaml`，人工维护）；
  * - 由 state.recordUsage 写入的账本聚合（见 state.usageSummary）；
  * - init 阶段的预算预估（tables × 单表均耗 + 固定开销）。
  * 偏差：自动采集未接通时，record-usage 只能由宿主/人工注入，不能由模型自报。
  */
+import path from "node:path"
 import { readText } from "../../shared/lib/io"
+import { procsRoot } from "../../shared/lib/procs"
 import { parseYaml } from "./yaml"
 
 export type ModelPrice = {
@@ -44,7 +46,7 @@ export const DEFAULT_PRICES: Record<string, ModelPrice> = {
 }
 
 export function loadPrices(root: string): Record<string, ModelPrice> {
-  const text = readText(`${root}/.dwagent/model_prices.yaml`)
+  const text = readText(path.join(procsRoot(root), "dw-dev", "model_prices.yaml"))
   if (!text) return DEFAULT_PRICES
   try {
     const parsed = parseYaml(text) as { models?: Record<string, Record<string, unknown>> } | null

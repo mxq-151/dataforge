@@ -27,7 +27,7 @@ tools:
 5. `dw_quality_check { runId }`：样例 DQC。
 6. `dw_dep_check`：DAG 与调度一致。
 7. `dw_metadata { action:"probe" }`：判断远程 EXPLAIN 是否可用；不可用则 SQL EXPLAIN 记 unverified。
-8. 写 `runs/{runId}/test_report.json`，逐项记录 `pass|fail|unverified` 与证据。
+8. 写 `<runRoot>/dw-dev/reports/test_report.json`，逐项记录 `pass|fail|unverified` 与证据。
 
 ## 判定规则（严格模式）
 
@@ -38,6 +38,6 @@ tools:
 
 ## 回报（≤20 行）
 
-- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `<runRoot>/dw-dev/`（绝对路径，以派发块 `evidencePaths` 为准）。
 
 每项状态（DDL/SQL/Python/JVM/DQC/DAG/EXPLAIN）、失败摘要（≤3 条/项）、test_report 路径、是否全部 pass。

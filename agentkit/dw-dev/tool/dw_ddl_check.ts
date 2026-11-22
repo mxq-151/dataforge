@@ -12,7 +12,7 @@ import { fail, findingSummary, ok, resolveRoot, verdictOf } from "../lib/toolkit
 
 export default tool({
   description:
-    "DDL 校验：方言结构解析 + 契约逐列/类型/注释/分区/引擎结构比对；结果写 runs/{runId}/ddl_report.json。",
+    "DDL 校验：方言结构解析 + 契约逐列/类型/注释/分区/引擎结构比对；结果写 `<runRoot>/dw-dev/reports/ddl_report.json`。",
   args: {
     runId: z.string().optional(),
     contractPath: z.string().optional(),

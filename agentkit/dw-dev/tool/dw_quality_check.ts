@@ -3,6 +3,7 @@
  */
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
+import { procsRoot } from "../../shared/lib/procs"
 import { contractPath } from "../lib/constants"
 import { loadContract } from "../lib/contract"
 import { checkQuality, defaultSampleDir } from "../lib/quality"
@@ -27,7 +28,7 @@ export default tool({
       const { contract, findings: readFindings } = loadContract(root, runId)
       if (!contract) return ok({ action: "quality_check", passed: false, findings: findingSummary(readFindings) })
       void contractFile
-      const sampleDir = args.sampleDir ?? (runId ? defaultSampleDir(root, runId) : `${root}/runs/sample`)
+      const sampleDir = args.sampleDir ?? (runId ? defaultSampleDir(root, runId) : `${procsRoot(root)}/runs/sample`)
       const { results, findings } = checkQuality(contract, sampleDir)
       const reportPath = args.write !== false && runId
         ? writeJsonReport(root, runId, "quality_report.json", { generatedAt: new Date().toISOString(), results })

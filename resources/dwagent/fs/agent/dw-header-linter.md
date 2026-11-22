@@ -24,7 +24,7 @@ tools:
    ```
    dw_header { action:"check_all", runId, write:true }
    ```
-   工具会检查 code/ 与 ddl/：代码头块位置、必填键、@引擎/@依赖/@程序参数/@数据源/@指标编码/@产出表、全文 `$[`，并写 `runs/{runId}/lint_report.json`。
+   工具会检查 code/ 与 ddl/：代码头块位置、必填键、@引擎/@依赖/@程序参数/@数据源/@指标编码/@产出表、全文 `$[`，并写 `<runRoot>/dw-dev/reports/lint_report.json`。
 2. 单文件复核（可选）：
    ```
    dw_header { action:"check", runId, file:"code/sql/dws/trade/xxx.sql" }
@@ -39,6 +39,6 @@ tools:
 
 ## 回报（≤20 行）
 
-- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `runs/{runId}/`。
+- 派发块按 `ContextPacket` 读取 `runId/evidencePaths/constraints/budget`；回传末尾附 `ChildResult` JSON（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs），全文留在 `<runRoot>/dw-dev/`（绝对路径，以派发块 `evidencePaths` 为准）。
 
 `checked/passed/failed`、报告路径、按文件列出的前 3 条错误与错误码。

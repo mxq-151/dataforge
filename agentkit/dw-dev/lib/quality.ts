@@ -1,7 +1,7 @@
 /**
  * DQC 样例规则执行（设计文档 3.6 / 5.3 quality_check）。
  *
- * 样例约定：`runs/{runId}/sample/{table}.json`，内容为行数组，或
+ * 样例约定：`<runRoot>/dw-dev/sample/{table}.json`，内容为行数组，或
  * `{ "rows": [...], "history": [{"dt":"...","row_count":N}, ...] }`。
  * 无样例不是“通过”，而是 unverified——G6 未通过，需要 --force 放行。
  * reconcile 在样例模式按文档跳过。

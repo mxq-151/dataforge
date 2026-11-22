@@ -8,22 +8,24 @@
  * - 4 门禁与 4.5 状态模型
  *
  * 与文档的偏差（已在设计校验中说明）：
- * - 状态/注册表落在 `.dwagent` 的 JSON 文档，不使用 bun:sqlite；
+ * - 状态/注册表落在机器级 procs 的 `dw-dev/` JSON 文档，不使用 bun:sqlite；
  * - standards 由 lib/standards.ts 固化并随工具分发，不依赖工作区文件。
  */
 
 import crypto from "node:crypto"
+import path from "node:path"
+import { procsRoot } from "../../shared/lib/procs"
 
 export const KIT = "dw-dev"
-export const STATE_DIR = ".dwagent"
-export const STATE_FILE = ".dwagent/state.json"
-export const REGISTRY_FILE = ".dwagent/registry.json"
 export const CONTRACT_DIR = "contracts"
 export const DOCS_DIR = "design-docs"
 export const CODE_DIR = "code"
 export const DDL_DIR = "ddl"
 export const SCHEDULING_DIR = "scheduling"
 export const RUNS_DIR = "runs"
+export const REPORTS_DIR = "reports"
+export const CHILD_RESULTS_DIR = "child-results"
+export const REVISIONS_DIR = "revisions"
 
 /**
  * 真实运行标识：`yyyyMMddTHHmmss-{4hex}`。
@@ -299,17 +301,17 @@ export function isGate(value: string): value is GateId {
   return (GATES as readonly string[]).includes(value)
 }
 
-/** 工作区相对路径：`.dwagent/...`。 */
+/** 机器级 procs 下的 dw-dev 状态路径。 */
 export function statePath(root: string): string {
-  return `${root}/${STATE_FILE}`
+  return path.join(procsRoot(root), "dw-dev", "state.json")
 }
 
 export function registryPath(root: string): string {
-  return `${root}/${REGISTRY_FILE}`
+  return path.join(procsRoot(root), "dw-dev", "registry.json")
 }
 
 export function runDir(root: string, runId: string): string {
-  return `${root}/${RUNS_DIR}/${runId}`
+  return path.join(procsRoot(root), "runs", runId, "dw-dev")
 }
 
 export function contractFileName(runId: string): string {
