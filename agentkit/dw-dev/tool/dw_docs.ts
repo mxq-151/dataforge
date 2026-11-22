@@ -3,9 +3,23 @@
  */
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
+import { nowIso } from "../../shared/lib/io"
 import { contractPath, metricsPath, reqSpecPath } from "../lib/constants"
 import { loadContract, readMetricsFile, readReqSpec } from "../lib/contract"
-import { buildDocs, readJsonReport, readLintReports, writeDocs, contractColumnCoverage, matrixGaps } from "../lib/docs"
+import {
+  buildDocs,
+  buildRenderManifest,
+  contractColumnCoverage,
+  currentSourceShas,
+  freshnessFindings,
+  matrixGaps,
+  readJsonReport,
+  readLintReports,
+  readRenderManifest,
+  writeDocs,
+  writeDocsReport,
+  writeRenderManifest,
+} from "../lib/docs"
 import { expectedCoverage } from "../lib/artifacts"
 import { checkDependencies } from "../lib/deps"
 import type { LintReport } from "../lib/schema"
@@ -49,7 +63,15 @@ export default tool({
       void contractPath
 
       if (args.action === "render") {
-        return ok({ action: "render", written, files: Object.keys(files), findings: findingSummary(findings) })
+        const manifest =
+          written.length > 0 ? writeRenderManifest(root, buildRenderManifest(root, runId, files)) : null
+        return ok({
+          action: "render",
+          written,
+          files: Object.keys(files),
+          findings: findingSummary(findings),
+          manifest,
+        })
       }
 
       // G7 检查
@@ -58,7 +80,7 @@ export default tool({
       const matrix = files["00_需求追溯矩阵.md"] ?? ""
       const brokenRows = matrixGaps(matrix)
       const lintPassed = lintReports.length > 0 && lintReports.every((report: LintReport) => report.passed)
-      const findingsAll = [...findings]
+      const findingsAll = [...findings, ...freshnessFindings(root, runId, readRenderManifest(root, runId))]
       if (coverage.missing.length > 0) {
         findingsAll.push({
           level: "blocker",
@@ -101,14 +123,24 @@ export default tool({
           msg: `每任务 scheduling 与 @依赖 未对齐：${dagBlockers.length} 项（如 ${dagBlockers[0].msg}）`,
         })
       }
+      const passed = findingsAll.every((finding) => finding.level !== "blocker")
+      const report = writeDocsReport(root, runId, {
+        passed,
+        findings: findingsAll,
+        coverageMissing: coverage.missing,
+        missingArtifacts: artifacts.missing,
+        sourceShas: currentSourceShas(root, runId),
+        checkedAt: nowIso(),
+      })
       return ok({
         action: "check",
-        passed: findingsAll.every((finding) => finding.level !== "blocker"),
+        passed,
         verdict: verdictOf(findingsAll),
         coverageMissing: coverage.missing.length,
         missingArtifacts: artifacts.missing,
         lintPassed,
         findings: findingSummary(findingsAll, 40),
+        report,
       })
     } catch (error) {
       return fail(error)

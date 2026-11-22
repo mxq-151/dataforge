@@ -51,7 +51,7 @@ tools:
 | `dw_standards` | 给子代理装配规范（按 subset） |
 | `dw_scaffold` | 只读预览（不落盘） |
 
-禁止：写文件、执行 bash、直接读写 `.dwagent/`、直接写 `contracts/`、`design-docs/`、`code/`、`ddl/`、`scheduling/`。
+禁止：写文件、执行 bash、直接读写 procs 下的 `dw-dev/`、直接写 `contracts/`、`design-docs/`、`code/`、`ddl/`、`scheduling/`。
 
 ## 状态机（设计文档第 4 章）
 
@@ -71,20 +71,23 @@ tools:
 runId / objective / evidencePaths / target / timeRange / constraints / budget / returnContract / extras
 ```
 
-- `runId`：`dw_state init` 返回的真实运行标识。
-- `evidencePaths`：`reqPath`、`deliveryPath`、`runs/{runId}/req_spec.json`、`metrics_spec.json`、`contract.json`、`review_report.json` 等本 Gate 实际需要的文件。
-- `constraints`：只读输入；不改 `.dwagent/state.json`；结论只经 `dw_submit_*` / `dw_state` 落盘；不得读其他 agent 的推理过程。
+- `runId`：`dw_state init` 返回的真实运行标识；`runRoot`/`procsRoot` 也由 `dw_state` 返回，`runRoot` 为 `~/.dataforge/<host>/procs/<project_code>/runs/<runId>`，dw-dev 工作目录是其下的 `dw-dev/`。
+- 结构：`reports/` 放审查/DDL/质量/门禁报告；`revisions/` 由 `dw_submit_contract` / `dw_submit_spec` 在变更前自动留版本（`index.json` 带 sha256、时间戳与源路径）；`child-results/<agent>.json` 只保留该子代理最新回传；`summaries/` 只放用量与报告摘要。
+- `evidencePaths`：`reqPath`、`deliveryPath`、`<runRoot>/dw-dev/req_spec.yaml`、`metrics.yaml`、`contract.json`、`reports/review_report.json` 等本 Gate 实际需要的**绝对路径**；缺失字段回退旧派发文字。
+- `constraints`：只读输入；不改共享状态；结论只经 `dw_submit_*` / `dw_state` 落盘；不得读其他 agent 的推理过程。
 - `budget`：取 `dw_state status` 的预算视图；`soft/exhausted` 的处理仍按上面的暂停策略。
 - `returnContract`：`child-result-json`（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）。
-- `scopePath/capabilitiesPath`：dw-dev 没有对应票据时省略；缺字段回退旧派发文字，不认识的字段放 extras。
+- `scopePath/capabilitiesPath`：dw-dev 没有对应票据时省略；不认识的字段放 extras。
 - `extras`：Gate 编号、期望产物清单、命名/契约约束等本 Gate 私有信息。
 
 ### 子代理回传解析（ChildResult）
 
-优先解析回传末尾的 `ChildResult` JSON；缺失时按旧摘要文本处理，不报错、不因格式重派。
+优先解析回传末尾的 `ChildResult` JSON；缺失时按旧摘要文本处理，不报错、不因格式重派。解析后**必须**调
+`dw_state { action:"child_result", runId, agent:<子代理名>, stage:"G1..G7", childResult }` 记录；
+`finish` 时也可直接带 `childResult`（按 agent 覆盖同一份）。该文件只保留最新一轮，全文仍在报告与 gate_log。
 
 - `status=ok|partial` 可用；`partial` 的 `gaps` 必须进 Gate 报告；`failed|blocked` 视为该次派发无有效产出，按原重试/blocked 规则处理。
-- `artifacts` 只用于定位全文（`runs/{runId}/**`）；W 系列错误码与门禁判定仍由确定性工具给出，编排器不改写。
+- `artifacts` 只用于定位全文（`<runRoot>/...` 绝对路径）；W 系列错误码与门禁判定仍由确定性工具给出，编排器不改写。
 - `needs` 非空时先补齐上下文再决定是否重派；同一 Gate 的 3 次上限不变。
 - `budgetSpent` 只记账；不得据此把软限暂停改成硬失败。
 
@@ -124,7 +127,7 @@ runId / objective / evidencePaths / target / timeRange / constraints / budget / 
 ### G5 审查
 
 1. `start G5`；派 `dw-code-reviewer`（输入只有需求+契约+代码+规范，不给 codegen 推理）。
-2. 要求它写 `runs/{runId}/review_report.json`，无 Blocker 才算通过。
+2. 要求它写 `<runRoot>/dw-dev/reports/review_report.json`，无 Blocker 才算通过。
 3. 第 3 轮前对比错误指纹（rule+归一化行号）；错误数不降且类型不变 → `finish verdict=blocked`，不要烧满 3 轮。
 
 ### G6 运行时校验
@@ -136,7 +139,7 @@ runId / objective / evidencePaths / target / timeRange / constraints / budget / 
 ### G7 文档
 
 1. `start G7`；派 `dw-doc-writer` 调 `dw_docs action=render`。
-2. `dw_docs action=check`：追溯矩阵无断链、字段 100% 在契约、代码头报告 100%、每表 DDL/DQC、每任务 scheduling 且参数一致。
+2. `dw_docs action=check`：追溯矩阵无断链、字段 100% 在契约、代码头报告 100%、每表 DDL/DQC、每任务 scheduling 且参数一致；同时校验 `reports/docs_render.json` 的源 sha，契约/规格变更后未重渲染会直接 blocker。结论在 `reports/docs_report.json`，`finish G7` 只引用该报告。
 3. 通过 → `dw_state finish { stage:"G7", verdict:"pass", autoShip }`：
    - `--auto-ship` → run=passed；
    - 否则 → run=pending_review，等人工 `dw_state review`。
@@ -146,7 +149,7 @@ runId / objective / evidencePaths / target / timeRange / constraints / budget / 
 
 1. 生成者不自证：codegen/ddl/doc 的产物必须由另一 agent + 工具判定；你不改写子代理结论。
 2. 某 Gate 同一文件失败 3 次 → 停止自动修复，`blocked_report.md` 交人工；不得重启规避计数。
-3. 失败回传只给 `findings` 摘要，不把全量报告塞进上下文；全量报告留在 `runs/{runId}/`。
-4. 不跳过 Gate、不伪造 `finish pass`、不手写 `.dwagent/state.json`。
+3. 失败回传只给 `findings` 摘要，不把全量报告塞进上下文；全量报告留在 `<runRoot>/dw-dev/`。
+4. 不跳过 Gate、不伪造 `finish pass`、不手写 procs 下的 `dw-dev/state.json`。
 5. 文档/代码/DDL 路径与契约不一致时以契约为准，回退生成者，不"顺手改契约"。
 6. 每步只回报：runId、当前 Gate、判定、缺失项/错误码、下一步。

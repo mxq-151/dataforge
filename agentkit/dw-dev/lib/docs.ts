@@ -4,9 +4,11 @@
  * doc-writer 只做“填充 + 追溯”，不自由发挥：所有表/字段一律 FQN，缺失项显式写
  * “缺失”，不编造。文档由契约、metrics.yaml、req_spec.yaml、调度与 lint 报告渲染。
  */
+import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { DESIGN_DOC_FILES, DOCS_DIR, runDir } from "./constants"
+import { nowIso } from "../../shared/lib/io"
+import { DESIGN_DOC_FILES, DOCS_DIR, REPORTS_DIR, contractPath, metricsPath, reqSpecPath, runDir } from "./constants"
 import {
   codePathOf,
   ddlPathOf,
@@ -262,6 +264,119 @@ function doc05(input: DocsInput): string {
   return `${lines.join("\n")}\n`
 }
 
+export const DOCS_RENDER_FILE = "docs_render.json"
+export const DOCS_REPORT_FILE = "docs_report.json"
+
+export type DocsSourceShas = {
+  contract: string | null
+  metrics: string | null
+  req_spec: string | null
+}
+
+/** 渲染清单：只做版本锚点，不存正文。 */
+export type DocsRenderManifest = {
+  schemaVersion: 1
+  runId: string
+  renderedAt: string
+  contractSha256: string | null
+  metricsSha256: string | null
+  reqSpecSha256: string | null
+  files: Record<string, string>
+}
+
+function sha256File(file: string): string | null {
+  if (!fs.existsSync(file)) return null
+  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")
+}
+
+function sha256Text(text: string): string {
+  return crypto.createHash("sha256").update(text).digest("hex")
+}
+
+function docsReportsDir(root: string, runId: string): string {
+  return path.join(runDir(root, runId), REPORTS_DIR)
+}
+
+export function docsRenderPath(root: string, runId: string): string {
+  return path.join(docsReportsDir(root, runId), DOCS_RENDER_FILE)
+}
+
+export function docsReportPath(root: string, runId: string): string {
+  return path.join(docsReportsDir(root, runId), DOCS_REPORT_FILE)
+}
+
+export function currentSourceShas(root: string, runId: string): DocsSourceShas {
+  return {
+    contract: sha256File(contractPath(root, runId)),
+    metrics: sha256File(metricsPath(root, runId)),
+    req_spec: sha256File(reqSpecPath(root, runId)),
+  }
+}
+
+export function buildRenderManifest(
+  root: string,
+  runId: string,
+  files: Record<string, string>,
+): DocsRenderManifest {
+  const sources = currentSourceShas(root, runId)
+  return {
+    schemaVersion: 1,
+    runId,
+    renderedAt: nowIso(),
+    contractSha256: sources.contract,
+    metricsSha256: sources.metrics,
+    reqSpecSha256: sources.req_spec,
+    files: Object.fromEntries(Object.entries(files).map(([name, content]) => [name, sha256Text(content)])),
+  }
+}
+
+export function writeRenderManifest(root: string, manifest: DocsRenderManifest): string {
+  const file = docsRenderPath(root, manifest.runId)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`, "utf8")
+  return file
+}
+
+export function readRenderManifest(root: string, runId: string): DocsRenderManifest | null {
+  return readJsonReport<DocsRenderManifest>(root, runId, DOCS_RENDER_FILE)
+}
+
+/** 陈旧度：清单缺失或任一源文件 sha 与当前不一致 => blocker。 */
+export function freshnessFindings(root: string, runId: string, manifest: DocsRenderManifest | null): Finding[] {
+  if (!manifest) {
+    return [
+      {
+        level: "blocker",
+        code: "G01_GATE_EXPECTED",
+        rule: "文档陈旧度",
+        msg: "缺少文档渲染清单 docs_render.json，无法确认文档由当前契约/规格渲染",
+      },
+    ]
+  }
+  const sources = currentSourceShas(root, runId)
+  const stale: string[] = []
+  if (manifest.contractSha256 !== sources.contract) stale.push("contract")
+  if (manifest.metricsSha256 !== sources.metrics) stale.push("metrics")
+  if (manifest.reqSpecSha256 !== sources.req_spec) stale.push("req_spec")
+  if (manifest.runId !== runId) stale.push("runId")
+  if (stale.length === 0) return []
+  return [
+    {
+      level: "blocker",
+      code: "G01_GATE_EXPECTED",
+      rule: "文档陈旧度",
+      msg: `文档落后于契约/规格，需重渲染（差异：${stale.join(",")}）`,
+    },
+  ]
+}
+
+export function writeDocsReport(root: string, runId: string, report: Record<string, unknown>): string {
+  const file = docsReportPath(root, runId)
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, `${JSON.stringify(report, null, 2)}\n`, "utf8")
+  return file
+}
+
 export function buildDocs(input: DocsInput): { files: Record<string, string>; findings: Finding[] } {
   const files: Record<string, string> = {
     [DESIGN_DOC_FILES[0]]: doc00(input),
@@ -293,7 +408,7 @@ export function writeDocs(root: string, files: Record<string, string>): string[]
 }
 
 export function readLintReports(root: string, runId: string): LintReport[] {
-  const file = path.join(runDir(root, runId), "lint_report.json")
+  const file = path.join(docsReportsDir(root, runId), "lint_report.json")
   if (!fs.existsSync(file)) return []
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as unknown
@@ -308,7 +423,7 @@ export function readLintReports(root: string, runId: string): LintReport[] {
 }
 
 export function readJsonReport<T>(root: string, runId: string, name: string): T | null {
-  const file = path.join(runDir(root, runId), name)
+  const file = path.join(docsReportsDir(root, runId), name)
   if (!fs.existsSync(file)) return null
   try {
     return JSON.parse(fs.readFileSync(file, "utf8")) as T

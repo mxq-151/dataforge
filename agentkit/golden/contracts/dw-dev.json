@@ -33,7 +33,7 @@
       },
       {
         "name": "dw_ddl_check",
-        "description": "DDL 校验：方言结构解析 + 契约逐列/类型/注释/分区/引擎结构比对；结果写 runs/{runId}/ddl_report.json。",
+        "description": "DDL 校验：方言结构解析 + 契约逐列/类型/注释/分区/引擎结构比对；结果写 `<runRoot>/dw-dev/reports/ddl_report.json`。",
         "args": [
           "runId",
           "contractPath",
@@ -93,17 +93,19 @@
           "files",
           "findings",
           "lintPassed",
+          "manifest",
           "message",
           "missingArtifacts",
           "ok",
           "passed",
+          "report",
           "verdict",
           "written"
         ]
       },
       {
         "name": "dw_header",
-        "description": "代码头 lint：check 单文件 / check_all 全量（code+ddl）。校验块位置、必填键、@引擎/@依赖/@程序参数/@数据源/@指标编码/@产出表、全文 $[；全量结果写 runs/{runId}/lint_report.json。",
+        "description": "代码头 lint：check 单文件 / check_all 全量（code+ddl）。校验块位置、必填键、@引擎/@依赖/@程序参数/@数据源/@指标编码/@产出表、全文 $[；全量结果写 `<runRoot>/dw-dev/reports/lint_report.json`。",
         "args": [
           "action",
           "runId",
@@ -309,7 +311,7 @@
       },
       {
         "name": "dw_state",
-        "description": "数仓开发 run 状态机：init/start/finish/bump/register/validate/reject/expected/reopen/review/resume/log/usage/budget/record_usage/render/status。所有跨 agent、跨 Gate、跨 session 的状态只能经本工具落盘。",
+        "description": "数仓开发 run 状态机：init/start/finish/bump/register/validate/reject/expected/reopen/review/resume/log/usage/budget/record_usage/render/child_result/status。所有跨 agent、跨 Gate、跨 session 的状态只能经本工具落盘；child_result 按 agent 覆盖写最新回传。",
         "args": [
           "action",
           "runId",
@@ -343,7 +345,8 @@
           "by",
           "operator",
           "tables",
-          "out"
+          "out",
+          "childResult"
         ],
         "returns": [
           "action",
@@ -355,6 +358,7 @@
           "code",
           "count",
           "currentStage",
+          "docsReport",
           "duplicate",
           "error",
           "expectedCount",
@@ -392,13 +396,14 @@
           "ok",
           "passed",
           "path",
+          "revisions",
           "summary",
           "verdict"
         ]
       },
       {
         "name": "dw_submit_spec",
-        "description": "提交 G1 需求规格（req_spec.yaml）或 G2 指标口径（metrics.yaml）：结构、必填、TODO/待定、G1/G2 禁止 FQN、指标编码格式与注册状态。content 为 YAML 文本，write=true 落盘到 runs/{runId}/。",
+        "description": "提交 G1 需求规格（req_spec.yaml）或 G2 指标口径（metrics.yaml）：结构、必填、TODO/待定、G1/G2 禁止 FQN、指标编码格式与注册状态。content 为 YAML 文本，write=true 落盘到 `<runRoot>/dw-dev/`。",
         "args": [
           "action",
           "runId",
@@ -415,36 +420,44 @@
           "ok",
           "passed",
           "path",
+          "revision",
           "stage",
           "verdict"
         ]
       }
     ],
     "statePaths": [
-      ".dwagent/...",
-      ".dwagent/external_tasks.yaml",
-      ".dwagent/registry.json",
-      ".dwagent/state.json",
-      "00_需求追溯矩阵.md",
-      "01_数仓设计说明书.md",
-      "02_指标字典.md",
-      "03_数据字典.md",
-      "04_任务依赖与调度.md",
-      "05_代码头规范符合性报告.md",
-      "_交付映射.json",
-      "_开发需求.md",
-      "blocked_report.md",
-      "ddl_report.json",
-      "docs/{业务}_交付映射.json",
-      "gate_log.md",
-      "lint_report.json",
-      "quality_report.json",
-      "refs.json",
-      "review_report.json",
-      "runs/{runId}/sample/{table}.json",
-      "summaries/reports.json",
-      "summaries/usage.json",
-      "test_report.json"
+      "contracts/schema_contract.{runId}.json",
+      "design-docs/00_需求追溯矩阵.md",
+      "design-docs/01_数仓设计说明书.md",
+      "design-docs/02_指标字典.md",
+      "design-docs/03_数据字典.md",
+      "design-docs/04_任务依赖与调度.md",
+      "design-docs/05_代码头规范符合性报告.md",
+      "dw-dev/external_tasks.yaml",
+      "dw-dev/model_prices.yaml",
+      "dw-dev/registry.json",
+      "dw-dev/state.json",
+      "index.json",
+      "runs/<runId>/dw-dev/child-results/<agent>.json",
+      "runs/<runId>/dw-dev/metrics.yaml",
+      "runs/<runId>/dw-dev/refs.json",
+      "runs/<runId>/dw-dev/reports/blocked_report.md",
+      "runs/<runId>/dw-dev/reports/ddl_report.json",
+      "runs/<runId>/dw-dev/reports/docs_render.json",
+      "runs/<runId>/dw-dev/reports/docs_report.json",
+      "runs/<runId>/dw-dev/reports/gate_log.md",
+      "runs/<runId>/dw-dev/reports/lint_report.json",
+      "runs/<runId>/dw-dev/reports/quality_report.json",
+      "runs/<runId>/dw-dev/reports/review_report.json",
+      "runs/<runId>/dw-dev/reports/test_report.json",
+      "runs/<runId>/dw-dev/req_spec.yaml",
+      "runs/<runId>/dw-dev/revisions/index.json",
+      "runs/<runId>/dw-dev/revisions/{kind}/{version}{ext}",
+      "runs/<runId>/dw-dev/sample/{table}.json",
+      "runs/<runId>/dw-dev/summaries/reports.json",
+      "runs/<runId>/dw-dev/summaries/usage.json",
+      "runs/<runId>/run.json"
     ]
   }
 }
