@@ -13,7 +13,7 @@
  * - 套件实现（`~/.dataforge/agents/**`、`.opencode/{tool,plugin,chunks}/**`）：拒绝 read/grep/glob 与 shell 访问
  *   （模型会去反编译压缩 bundle 确认契约，实测一次 23 轮 / 179 秒；契约应走工具返回的 expected）；
  * - 状态目录（.docagent/.dwagent/.diagagent/.analysisagent）：拒绝直接写；
- * - 契约冻结（contracts/**.json 且 .dwagent/state.json 显示 G3 passed 且无 pending reopen）：拒绝写；
+ * - 契约冻结（contracts/**.json 且 `~/.dataforge/<host>/procs/<project>/dw-dev/state.json` 显示 G3 passed 且无 pending reopen）：拒绝写；
  * - 代码/DDL（code|ddl/**.{sql,py,scala,java}）：拒绝含 `$[`；整文件写入时缺代码头必填键直接拦截；
  * - .git / node_modules / 越界路径：拒绝写；
  * - 其余路径（代码、DDL、诊断产物、analysis/ 等）：放行——各套件用工具层与 prompt 约束自己的产物域。
@@ -26,6 +26,7 @@
 import type { Hooks, PluginModule } from "@opencode-ai/plugin"
 import fs from "node:fs"
 import path from "node:path"
+import { procsRoot } from "../lib/procs"
 
 const WRITE_TOOLS = new Set(["write", "edit", "patch", "apply_patch", "multiedit"])
 const READ_TOOLS = new Set(["read", "grep"])
@@ -106,10 +107,10 @@ export function isKitSourceForbidden(value: string): boolean {
   return KIT_SOURCE_RES.some((re) => re.test(normalized))
 }
 
-/** G3 冻结判定：读 .dwagent/state.json 的 active run；状态缺失/损坏按未冻结处理（工具层会再判一次）。 */
+/** G3 冻结判定：读机器级 procs 下 dw-dev/state.json 的 active run；状态缺失/损坏按未冻结处理（工具层会再判一次）。 */
 export function isDwdContractFrozen(root: string): boolean {
   try {
-    const state = JSON.parse(fs.readFileSync(path.join(root, ".dwagent/state.json"), "utf8")) as {
+    const state = JSON.parse(fs.readFileSync(path.join(procsRoot(root), "dw-dev", "state.json"), "utf8")) as {
       activeRunId?: string | null
       runs?: Record<string, { stages?: Record<string, { status?: string }>; reopen?: { pending?: boolean } | null }>
     }

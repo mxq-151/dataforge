@@ -53,6 +53,12 @@ yarn-error.log*
 .yarn/cache/
 .yarn/install-state.gz
 
+# ===== AgentKit 中间产物 =====
+# 已迁到机器级 ~/.dataforge/<host>/procs/<project_code>/；以下仅防旧版本残留误提交
+/.work/
+/.dwagent/
+/runs/
+
 # ===== 环境变量文件 =====
 .env
 .env.*

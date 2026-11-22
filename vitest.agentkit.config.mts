@@ -9,6 +9,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
+    setupFiles: ['agentkit/shared/test/setup.ts'],
     include: ['agentkit/**/*.{test,spec}.ts'],
     exclude: ['node_modules/**', 'resources/**', 'theia-ext/lib/**'],
   },

@@ -117,7 +117,71 @@ function snapshotTool(file) {
   return result
 }
 
-function snapshotStatePaths(kitDir) {
+/**
+ * req-doc 与 dw-dev 的中间产物已迁到机器级 procs：
+ * ~/.dataforge/<host>/procs/<project_code>/（两 kit 共用 index.json 与 runs/<runId>/run.json）。
+ * 这里显式列出契约快照的 statePaths，不再从源码里的路径字面量猜测。
+ */
+const PROC_STATE_PATHS = {
+  "req-doc": [
+    "index.json",
+    "runs/<runId>/run.json",
+    "runs/<runId>/req-doc/budget/budget.json",
+    "runs/<runId>/req-doc/chapters/sec{N}.json",
+    "runs/<runId>/req-doc/child-results/",
+    "runs/<runId>/req-doc/decisions/goal-selection.json",
+    "runs/<runId>/req-doc/decisions/goals.json",
+    "runs/<runId>/req-doc/events.ndjson",
+    "runs/<runId>/req-doc/evidence/data-inventory.json",
+    "runs/<runId>/req-doc/evidence/data-inventory.summary.json",
+    "runs/<runId>/req-doc/inputs/context.json",
+    "runs/<runId>/req-doc/reviews/errors.json",
+    "runs/<runId>/req-doc/reviews/goal-grounding.json",
+    "runs/<runId>/req-doc/reviews/logic-errors.json",
+    "runs/<runId>/req-doc/reviews/review.json",
+    "runs/<runId>/req-doc/revisions/sec{N}/{revision}.json",
+    "runs/<runId>/req-doc/state.json",
+    "docs/{业务名称}_交付映射.json",
+    "docs/{业务名称}_开发需求.md",
+    "docs/{业务名称}_审查报告.md",
+  ],
+  "dw-dev": [
+    "index.json",
+    "runs/<runId>/run.json",
+    "dw-dev/external_tasks.yaml",
+    "dw-dev/model_prices.yaml",
+    "dw-dev/registry.json",
+    "dw-dev/state.json",
+    "runs/<runId>/dw-dev/child-results/<agent>.json",
+    "runs/<runId>/dw-dev/metrics.yaml",
+    "runs/<runId>/dw-dev/refs.json",
+    "runs/<runId>/dw-dev/reports/blocked_report.md",
+    "runs/<runId>/dw-dev/reports/ddl_report.json",
+    "runs/<runId>/dw-dev/reports/docs_render.json",
+    "runs/<runId>/dw-dev/reports/docs_report.json",
+    "runs/<runId>/dw-dev/reports/gate_log.md",
+    "runs/<runId>/dw-dev/reports/lint_report.json",
+    "runs/<runId>/dw-dev/reports/quality_report.json",
+    "runs/<runId>/dw-dev/reports/review_report.json",
+    "runs/<runId>/dw-dev/reports/test_report.json",
+    "runs/<runId>/dw-dev/req_spec.yaml",
+    "runs/<runId>/dw-dev/revisions/index.json",
+    "runs/<runId>/dw-dev/revisions/{kind}/{version}{ext}",
+    "runs/<runId>/dw-dev/sample/{table}.json",
+    "runs/<runId>/dw-dev/summaries/reports.json",
+    "runs/<runId>/dw-dev/summaries/usage.json",
+    "contracts/schema_contract.{runId}.json",
+    "design-docs/00_需求追溯矩阵.md",
+    "design-docs/01_数仓设计说明书.md",
+    "design-docs/02_指标字典.md",
+    "design-docs/03_数据字典.md",
+    "design-docs/04_任务依赖与调度.md",
+    "design-docs/05_代码头规范符合性报告.md",
+  ],
+}
+
+function snapshotStatePaths(kit, kitDir) {
+  if (PROC_STATE_PATHS[kit]) return [...PROC_STATE_PATHS[kit]].sort()
   const paths = new Set()
   const files = walk(kitDir, (file) => file.endsWith(".ts") && !file.endsWith(".test.ts") && !file.endsWith("test-helpers.ts"))
   for (const file of files) {
@@ -131,10 +195,7 @@ function snapshotStatePaths(kitDir) {
       if (/[\s，。；：]/.test(value)) continue
       paths.add(value)
     }
-    for (const match of text.matchAll(/workPath\(root,\s*["'`]([^"'`]+)["'`]/g)) {
-      paths.add(`.work/${match[1]}`)
-    }
-    for (const match of text.matchAll(/["'`](\.(?:work|diag|analysisagent|dwagent)\/[^"'`\s]+)["'`]/g)) {
+    for (const match of text.matchAll(/["'`](\.(?:diag|analysisagent|dwagent)\/[^"'`\s]+)["'`]/g)) {
       paths.add(match[1])
     }
   }
@@ -150,7 +211,7 @@ function build() {
     kits[kit] = {
       kitVersion: kitJson.kitVersion,
       tools: toolFiles.map(snapshotTool).sort((a, b) => a.name.localeCompare(b.name)),
-      statePaths: snapshotStatePaths(kitDir),
+      statePaths: snapshotStatePaths(kit, kitDir),
     }
   }
   return { schemaVersion: 1, kits }

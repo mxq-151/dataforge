@@ -2,7 +2,7 @@
  * task-diag 套件的常量、七引擎画像、预算与错误码。
  * 与其他两套 agentkit 的约定保持一致：
  * - tool / agent / command 前缀统一 `diag-`，错误码用 D 前缀（req-doc 用 E、dw-dev 用 W）；
- * - 运行态放 `.diag/`（req-doc 用 `.work/`、dw-dev 用 `.dw/`），用户级状态由构建清单写到 `.diagagent/`；
+ * - 运行态放 `.diag/`（req-doc / dw-dev 用机器级 procs），用户级状态由构建清单写到 `.diagagent/`；
  * - 本目录不会被 opencode 注册成工具（扫描只匹配 `{tool,tools}/*.{ts,js}`，非递归）。
  *
  * 事实基线（不得凭印象改）：
