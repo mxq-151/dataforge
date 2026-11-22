@@ -8,6 +8,7 @@ import { MessageLoop } from '@theia/core/shared/@lumino/messaging';
 import { BoxPanel, Widget } from '@theia/core/shared/@lumino/widgets';
 import type { ProjectInfo } from '../types/project';
 import { CHAT_WIDGET_ID, FILE_BROWSER_WIDGET_ID, OUTPUT_WIDGET_ID } from '../../widget-ids';
+import { isMarkdownDocumentWidgetId } from '../editor/markdown-document-ids';
 import { trace } from '../../dataforge-tab-trace';
 
 interface WorkspaceViewState {
@@ -158,7 +159,12 @@ export class ShellChrome {
     this.installEditorTabBarSync();
   }
 
-  /** 只让编辑器分组的原生 tab 条可见；文件浏览器/模块等非编辑器分组保持隐藏 */
+  /**
+   * 只让「编辑器 / Markdown 文档」分组的原生 tab 条可见；文件浏览器等整页 screen 分组保持隐藏。
+   *
+   * Markdown 文档视图也要算作文档标签：它和编辑器同组共存，若按 screen 处理，
+   * 打开 md 会把所在分组的 tab 条一起藏掉，文件浏览器的标签就再也点不回去。
+   */
   protected installEditorTabBarSync(): void {
     if (this.editorTabSyncInstalled) {
       return;
@@ -170,24 +176,39 @@ export class ShellChrome {
   }
 
   refreshEditorTabBars(): void {
-    for (const widget of this.shell.getWidgets('main')) {
-      const isEditor = widget.id.startsWith('code-editor-opener:');
+    const widgets = this.shell.getWidgets('main');
+    const barOf = new Map<string, HTMLElement>();
+    const documentBars = new Set<HTMLElement>();
+    for (const widget of widgets) {
       const tab = document.getElementById(`shell-tab-${widget.id}`);
       const bar = tab ? (tab.closest('.lm-TabBar') as HTMLElement | null) : null;
-      if (isEditor) {
-        bar?.classList.add('df-editor-tabs');
+      if (!bar) {
+        continue;
+      }
+      barOf.set(widget.id, bar);
+      if (widget.id.startsWith('code-editor-opener:') || isMarkdownDocumentWidgetId(widget.id)) {
+        documentBars.add(bar);
+      }
+    }
+
+    // 按「分组」而不是按 widget 决定显隐：同一分组里只要有一个文档标签，
+    // 整条 tab 条就要可见（否则同组的 screen 也会把 tab 条一起藏掉）
+    for (const bar of new Set(barOf.values())) {
+      bar.classList.toggle('df-editor-tabs', documentBars.has(bar));
+    }
+
+    for (const widget of widgets) {
+      const bar = barOf.get(widget.id);
+      if (bar && documentBars.has(bar)) {
         widget.node.classList.add('df-editor-with-tabs');
-        if (bar) {
-          // 用可见 tab 的高度而不是整条 TabBar 的包围盒：
-          // TabBar 可能包含不可见的附加行，直接用整条高度会把编辑器内容再往下推一截。
-          const tabNode = bar.querySelector('.lm-TabBar-tab') as HTMLElement | null;
-          const height = tabNode ? Math.round(tabNode.getBoundingClientRect().height) : Math.round(bar.getBoundingClientRect().height);
-          if (height > 0) {
-            widget.node.style.setProperty('--df-editor-tabbar-height', `${height}px`);
-          }
+        // 用可见 tab 的高度而不是整条 TabBar 的包围盒：
+        // TabBar 可能包含不可见的附加行，直接用整条高度会把内容再往下推一截。
+        const tabNode = bar.querySelector('.lm-TabBar-tab') as HTMLElement | null;
+        const height = tabNode ? Math.round(tabNode.getBoundingClientRect().height) : Math.round(bar.getBoundingClientRect().height);
+        if (height > 0) {
+          widget.node.style.setProperty('--df-editor-tabbar-height', `${height}px`);
         }
       } else {
-        bar?.classList.remove('df-editor-tabs');
         widget.node.classList.remove('df-editor-with-tabs');
         widget.node.style.removeProperty('--df-editor-tabbar-height');
       }

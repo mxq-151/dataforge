@@ -6,6 +6,8 @@ import { EditorWidget } from '@theia/editor/lib/browser/editor-widget';
 import { showOverlay } from '../components/overlay';
 import { EditorActionsService, languageOfPath } from './editor-actions-service';
 import { EditorTabRenameService } from './editor-tab-menu-contribution';
+import { MarkdownDocumentService } from './markdown-document-service';
+import { isMarkdownDocument } from './markdown-path';
 import { CompileActionsService, isCompilableSource } from '../compile/compile-actions-service';
 
 interface MenuEntry {
@@ -76,6 +78,9 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
   @inject(EditorTabRenameService)
   protected readonly tabRename: EditorTabRenameService;
 
+  @inject(MarkdownDocumentService)
+  protected readonly markdown: MarkdownDocumentService;
+
   onStart(): void {
     document.addEventListener('contextmenu', this.onContextMenu, true);
   }
@@ -135,6 +140,14 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
     }
     // 重命名文件：与 IDEA 一样在标签上原地改名（Shift+F6）
     entries.push({ separator: true });
+    if (isMarkdownDocument(path)) {
+      // Markdown 源文件：切到渲染视图（一份文档一个标签，预览/编辑在视图内切换）
+      entries.push({
+        label: 'Markdown 效果预览',
+        disabled: !widget.getResourceUri(),
+        run: () => void this.markdown.open(path, 'preview')
+      });
+    }
     entries.push({
       label: '重命名文件',
       shortcut: '⇧F6',

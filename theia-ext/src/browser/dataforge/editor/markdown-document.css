@@ -1,0 +1,440 @@
+/* =========================================================================
+ * Markdown 文档视图（预览 / 编辑切换）
+ * 配色沿用 dataforge 的 --df-* 变量，与文件浏览器、编辑器标签保持同一套暗色语言。
+ * ========================================================================= */
+
+.df-md-doc {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.df-md-doc__root {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  background: var(--df-bg);
+  color: var(--df-text);
+}
+
+/* ------------------------------ 顶部工具条 ------------------------------ */
+.df-md-doc__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--df-border);
+  background: var(--df-bg-panel);
+}
+
+.df-md-doc__identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.df-md-doc__file-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--df-text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.df-md-doc__dirty {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 0 6px;
+  color: var(--df-orange);
+  border: 1px solid rgba(226, 160, 63, 0.55);
+  border-radius: 9px;
+}
+
+.df-md-doc__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+/* 分段切换控件：效果预览 / 编辑 */
+.df-md-doc__switch {
+  display: inline-flex;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--df-border);
+  border-radius: 6px;
+  background: var(--df-bg);
+}
+
+.df-md-doc__switch-btn {
+  border: 0;
+  background: transparent;
+  color: var(--df-text-dim);
+  font-size: 12px;
+  line-height: 18px;
+  padding: 2px 12px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.df-md-doc__switch-btn:hover {
+  color: var(--df-text-strong);
+  background: var(--df-bg-active);
+}
+
+.df-md-doc__switch-btn--active,
+.df-md-doc__switch-btn--active:hover {
+  background: var(--df-accent);
+  color: #ffffff;
+}
+
+.df-md-doc__btn {
+  border: 1px solid var(--df-border);
+  background: var(--df-bg-panel-2);
+  color: var(--df-text);
+  font-size: 12px;
+  line-height: 18px;
+  padding: 3px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.df-md-doc__btn:hover:not(:disabled) {
+  border-color: var(--df-accent);
+  color: var(--df-text-strong);
+}
+
+.df-md-doc__btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.df-md-doc__btn--primary:not(:disabled) {
+  background: var(--df-accent);
+  border-color: var(--df-accent);
+  color: #ffffff;
+}
+
+/* ------------------------------ 内容区 ------------------------------ */
+.df-md-doc__body {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.df-md-doc__pane {
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.df-md-doc__pane--preview {
+  overflow: auto;
+}
+
+.df-md-doc__pane--edit {
+  position: relative;
+  overflow: hidden;
+}
+
+.df-md-doc__hint {
+  padding: 24px;
+  font-size: 13px;
+  color: var(--df-text-dim);
+}
+
+.df-md-doc__error {
+  flex: 0 0 auto;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--df-red);
+  background: rgba(244, 135, 113, 0.1);
+  border-bottom: 1px solid rgba(244, 135, 113, 0.35);
+}
+
+/* ------------------------------ 底部状态条 ------------------------------ */
+.df-md-doc__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding: 3px 12px;
+  border-top: 1px solid var(--df-border-soft);
+  background: var(--df-bg-panel);
+  font-size: 11px;
+  color: var(--df-text-dim);
+}
+
+.df-md-doc__footer-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.df-md-doc__footer-hint {
+  flex: 0 0 auto;
+}
+
+/* ------------------------------ Markdown 正文 ------------------------------ */
+.df-md-doc__markdown {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 24px 32px 72px;
+  box-sizing: border-box;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--df-text);
+  word-wrap: break-word;
+}
+
+.df-md-doc__markdown > *:first-child {
+  margin-top: 0;
+}
+
+.df-md-doc__markdown h1,
+.df-md-doc__markdown h2,
+.df-md-doc__markdown h3,
+.df-md-doc__markdown h4,
+.df-md-doc__markdown h5,
+.df-md-doc__markdown h6 {
+  color: var(--df-text-strong);
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 24px 0 12px;
+}
+
+.df-md-doc__markdown h1 {
+  font-size: 26px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--df-border);
+}
+
+.df-md-doc__markdown h2 {
+  font-size: 21px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--df-border-soft);
+}
+
+.df-md-doc__markdown h3 {
+  font-size: 17px;
+}
+
+.df-md-doc__markdown h4 {
+  font-size: 15px;
+}
+
+.df-md-doc__markdown h5,
+.df-md-doc__markdown h6 {
+  font-size: 14px;
+  color: var(--df-text);
+}
+
+.df-md-doc__markdown p {
+  margin: 0 0 14px;
+}
+
+.df-md-doc__markdown ul,
+.df-md-doc__markdown ol {
+  margin: 0 0 14px;
+  padding-left: 26px;
+}
+
+.df-md-doc__markdown li {
+  margin: 3px 0;
+}
+
+.df-md-doc__markdown li > ul,
+.df-md-doc__markdown li > ol {
+  margin: 4px 0 0;
+}
+
+.df-md-doc__markdown li::marker {
+  color: var(--df-text-dim);
+}
+
+.df-md-doc__markdown blockquote {
+  margin: 0 0 14px;
+  padding: 8px 16px;
+  border-left: 3px solid var(--df-accent);
+  background: var(--df-bg-panel-2);
+  color: var(--df-text);
+}
+
+.df-md-doc__markdown blockquote > *:last-child {
+  margin-bottom: 0;
+}
+
+.df-md-doc__markdown hr {
+  height: 1px;
+  margin: 24px 0;
+  border: 0;
+  background: var(--df-border);
+}
+
+.df-md-doc__markdown strong {
+  color: var(--df-text-strong);
+  font-weight: 600;
+}
+
+.df-md-doc__link {
+  color: #4daafc;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.df-md-doc__link:hover {
+  text-decoration: underline;
+}
+
+.df-md-doc__image {
+  max-width: 100%;
+  border-radius: 4px;
+  background: var(--df-bg-panel-2);
+}
+
+.df-md-doc__markdown :not(pre) > code.df-md-doc__inline-code {
+  padding: 1px 5px;
+  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+  font-size: 12.5px;
+  color: #ce9178;
+  background: var(--df-bg-panel-2);
+  border: 1px solid var(--df-border-soft);
+  border-radius: 3px;
+}
+
+/* 代码块：语言标签 + 复制 */
+.df-md-doc__code {
+  margin: 0 0 16px;
+  border: 1px solid var(--df-border);
+  border-radius: 5px;
+  background: #1b1b1b;
+  overflow: hidden;
+}
+
+.df-md-doc__code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--df-border-soft);
+  background: var(--df-bg-panel-2);
+  font-size: 11px;
+  color: var(--df-text-dim);
+}
+
+.df-md-doc__code-lang {
+  text-transform: lowercase;
+  letter-spacing: 0.02em;
+}
+
+.df-md-doc__code-copy {
+  border: 0;
+  background: transparent;
+  color: var(--df-text-dim);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.df-md-doc__code-copy:hover {
+  color: var(--df-text-strong);
+  background: var(--df-bg-active);
+}
+
+.df-md-doc__code pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+}
+
+.df-md-doc__code code {
+  font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #d4d4d4;
+  white-space: pre;
+}
+
+/* 表格：窄面板下横向滚动，不撑破布局 */
+.df-md-doc__table-wrap {
+  margin: 0 0 16px;
+  overflow-x: auto;
+}
+
+.df-md-doc__markdown table {
+  border-collapse: collapse;
+  min-width: 100%;
+  font-size: 13px;
+}
+
+.df-md-doc__markdown th,
+.df-md-doc__markdown td {
+  padding: 6px 12px;
+  border: 1px solid var(--df-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.df-md-doc__markdown th {
+  background: var(--df-bg-panel-2);
+  color: var(--df-text-strong);
+  font-weight: 600;
+}
+
+.df-md-doc__markdown tbody tr:nth-child(even) {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+/* GFM 任务列表：去掉项目符号，只留自绘复选框 */
+.df-md-doc__markdown li:has(> .df-md-doc__task),
+.df-md-doc__markdown li:has(> p > .df-md-doc__task) {
+  list-style: none;
+  margin-left: -18px;
+}
+
+.df-md-doc__task {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 13px;
+  height: 13px;
+  margin: 0 7px 0 0;
+  vertical-align: -1px;
+  border: 1px solid var(--df-border);
+  border-radius: 3px;
+  background: var(--df-bg-panel-2);
+  cursor: default;
+}
+
+.df-md-doc__task:checked {
+  background: var(--df-accent);
+  border-color: var(--df-accent);
+}
+
+.df-md-doc__task:checked::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 3px;
+  height: 6px;
+  border: solid #ffffff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+
+.df-md-doc__markdown del {
+  color: var(--df-text-dim);
+}

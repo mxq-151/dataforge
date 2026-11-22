@@ -31,6 +31,7 @@ import { EditorActionsService } from './dataforge/editor/editor-actions-service'
 import { CompileActionsService } from './dataforge/compile/compile-actions-service';
 import { EditorContextMenuContribution } from './dataforge/editor/editor-context-menu-contribution';
 import { EditorTabMenuContribution, EditorTabRenameService } from './dataforge/editor/editor-tab-menu-contribution';
+import { MarkdownDocumentService } from './dataforge/editor/markdown-document-service';
 import { FileRenameService } from './dataforge/explorer/file-rename-service';
 import { LanguageSupportContribution } from './dataforge/services/language-support';
 
@@ -44,6 +45,8 @@ export default new ContainerModule(bind => {
   // 重命名：文件树与编辑器标签共用（脏编辑器拦截 / 标签跟随 / cwd 收敛）
   bind(FileRenameService).toSelf().inSingletonScope();
   bind(EditorTabRenameService).toSelf().inSingletonScope();
+  // Markdown 文档视图：文件浏览器打开 .md 时走它（效果预览 / 编辑 同一标签内切换）
+  bind(MarkdownDocumentService).toSelf().inSingletonScope();
 
   // 编辑器右键菜单：自绘中文菜单 + 运行程序 / 编译程序 / 提交调度
   bind(EditorContextMenuContribution).toSelf().inSingletonScope();
@@ -215,7 +218,7 @@ export default new ContainerModule(bind => {
   bind(CommandContribution).toService(DataforgeContribution);
   bind(MenuContribution).toService(DataforgeContribution);
 
-  // 补齐 Monaco basic-languages（xml/js/html/sql/python）的语法着色
+  // 补齐 Monaco basic-languages（xml/js/html/sql/python/markdown）的语法着色
   bind(BasicLanguagesContribution).toSelf().inSingletonScope();
   bind(FrontendApplicationContribution).toService(BasicLanguagesContribution);
 

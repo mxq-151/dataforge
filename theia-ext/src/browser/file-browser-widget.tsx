@@ -33,6 +33,9 @@ import { createPackage as createPackageOp, SourceLanguage } from './dataforge/ex
 import { CompileActionsService } from './dataforge/compile/compile-actions-service';
 import { ProjectInfo } from './dataforge/types/project';
 import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-service';
+import { isMarkdownDocument } from './dataforge/editor/markdown-path';
+import { isMarkdownDocumentWidgetId } from './dataforge/editor/markdown-document-ids';
+import { MarkdownDocumentService } from './dataforge/editor/markdown-document-service';
 
 /** 兼容文件内既有命名 */
 const stripSlash = stripPath;
@@ -86,6 +89,9 @@ export class FileBrowserWidget extends ReactWidget {
 
   @inject(FileRenameService)
   protected readonly renameService: FileRenameService;
+
+  @inject(MarkdownDocumentService)
+  protected readonly markdownService: MarkdownDocumentService;
 
   @inject(MessageService)
   protected readonly messages: MessageService;
@@ -174,17 +180,30 @@ export class FileBrowserWidget extends ReactWidget {
       });
   };
 
-  /** 点击文件：用 Theia 原生编辑器（Monaco）打开，LSP 能力随语言服务生效 */
+  /**
+   * 点击文件：Markdown 走专用的文档视图（默认效果预览，可在同一标签内切到编辑），
+   * 其余文件用 Theia 原生编辑器（Monaco）打开，LSP 能力随语言服务生效。
+   */
   protected openFile = (path: string): void => {
+    if (isMarkdownDocument(path)) {
+      void this.markdownService.open(path, 'preview').catch(err => {
+        this.log('ERROR', `[explorer] 打开 Markdown 文档失败：${err instanceof Error ? err.message : String(err)}`);
+        this.messages.error('打开 Markdown 文档失败，详见「执行结果」面板');
+      });
+      return;
+    }
     const uri = URI.fromFilePath(path);
     const editors = this.editorManager.all;
-    const currentIsEditor = !!this.shell.currentWidget && editors.indexOf(this.shell.currentWidget as never) !== -1;
+    const current = this.shell.currentWidget;
+    // Markdown 文档和编辑器同组共存：从文档标签里点开源码时，作为同组标签打开而不是再分一栏
+    const currentIsDocument = !!current && isMarkdownDocumentWidgetId(current.id);
+    const currentIsEditor = !!current && (editors.indexOf(current as never) !== -1 || currentIsDocument);
 
-    if (editors.length === 0) {
+    if (editors.length === 0 && !currentIsDocument) {
       // 主区当前只有文件浏览器：分栏到右侧打开，目录树保持可见
       void this.editorManager.open(uri, { mode: 'activate', widgetOptions: { mode: 'split-right' } });
     } else if (currentIsEditor) {
-      // 已经在编辑器分组里：直接开新标签，不再产生新的分栏
+      // 已经在编辑器/文档分组里：直接开新标签，不再产生新的分栏
       void this.editorManager.open(uri, { mode: 'activate' });
     } else {
       // 当前焦点在目录树上：先切到已有编辑器分组，再打开，避免覆盖目录树
@@ -218,11 +237,17 @@ export class FileBrowserWidget extends ReactWidget {
     return this.openEditors().filter(editor => paths.some(path => isSameOrInside(editor.path, path)));
   }
 
-  /** 删除/移动前检查未保存修改：有脏编辑器时拒绝操作，避免磁盘与编辑器内容互相覆盖 */
+  /** 删除/移动前检查未保存修改：脏编辑器与脏 Markdown 文档都拒绝操作，避免磁盘与编辑器内容互相覆盖 */
   protected dirtyUnder(paths: string[]): string[] {
-    return this.editorsUnder(paths)
+    const dirty = this.editorsUnder(paths)
       .filter(editor => editor.widget.saveable.dirty)
       .map(editor => editor.path);
+    for (const path of this.markdownService.dirtyPaths()) {
+      if (!dirty.includes(path) && paths.some(target => isSameOrInside(path, target))) {
+        dirty.push(path);
+      }
+    }
+    return dirty;
   }
 
   protected closeEditors(editors: EditorRef[]): void {
@@ -322,6 +347,8 @@ export class FileBrowserWidget extends ReactWidget {
     }
     const editors = this.editorsUnder(paths);
     this.closeEditors(editors);
+    // Markdown 文档视图同样按路径关闭：留着会让标签指向已删除的文件
+    this.markdownService.closeUnder(paths);
     const root = this.root();
     const result = await deleteEntriesOp(this.ops(), { root, paths });
     if (!result.ok) {
@@ -360,6 +387,7 @@ export class FileBrowserWidget extends ReactWidget {
       }
     }
     await this.reopenMoved(editors, moves);
+    await this.markdownService.followMoves(moves);
     this.syncWorkspaceRootAfter(moves);
     if (result.ok) {
       moves.forEach(move => this.log('INFO', `[explorer] 已移动 ${move.from} → ${move.to}`));

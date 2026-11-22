@@ -15,6 +15,7 @@ import { EditorWidget } from '@theia/editor/lib/browser/editor-widget';
 import { URI } from '@theia/core/lib/common/uri';
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
 import { DataforgeService } from '../../dataforge-service';
+import { MarkdownDocumentService } from '../editor/markdown-document-service';
 import { createFileOpsAdapter } from './file-service-adapter';
 import { FileOpResult, MovePair, isSameOrInside, renameEntry as renameEntryOp, stripPath } from './file-operations';
 import {
@@ -71,6 +72,9 @@ export class FileRenameService {
 
   @inject(DataforgeService)
   protected readonly dataforge: DataforgeService;
+
+  @inject(MarkdownDocumentService)
+  protected readonly markdownService: MarkdownDocumentService;
 
   protected root(): string | undefined {
     return this.dataforge.projectWorkspaceRoot ?? this.dataforge.workspaceRoot;
@@ -131,11 +135,17 @@ export class FileRenameService {
     // 包改名时，同模块其它源码根里的同名包（java ⇄ scala、main ⇄ test）也要一起改名，
     // 否则会出现「目录还叫 ods、包里却写着 dwd」的错位。
     const siblingPairs: PackageDirPair[] = packagePlan.kind === 'ok' ? siblingPackageDirs(packagePlan.plan) : [];
+    const scopePaths = [path, ...siblingPairs.map(pair => pair.from)];
     const editors = this.uniqueEditors([
       ...this.editorsUnder([path]),
       ...(siblingPairs.length > 0 ? this.editorsUnder(siblingPairs.map(pair => pair.from)) : [])
     ]);
     const dirty = editors.filter(editor => editor.widget.saveable.dirty).map(editor => editor.path);
+    for (const docPath of this.markdownService.dirtyPaths()) {
+      if (!dirty.includes(docPath) && scopePaths.some(target => isSameOrInside(docPath, target))) {
+        dirty.push(docPath);
+      }
+    }
     if (dirty.length > 0) {
       return { ok: false, error: `以下文件有未保存修改，请先保存或关闭再重命名：${dirty.join('、')}` };
     }
@@ -150,11 +160,17 @@ export class FileRenameService {
     for (const editor of editors) {
       editor.widget.close();
     }
+    // Markdown 文档视图与编辑器同样处理：先关标签，改名成功后再跟随到新路径
+    const markdownDocs = this.markdownService.openedUnder(scopePaths);
+    this.markdownService.closeUnder(scopePaths);
 
     const result = await renameEntryOp(createFileOpsAdapter(this.fileService), { root: this.root(), path, newName });
     if (!result.ok || !result.path) {
       // 预检失败（同名 / 非法名称）时磁盘没有变化，把标签原样恢复
       await this.reopen(editors);
+      for (const doc of markdownDocs) {
+        await this.markdownService.open(doc.path, doc.mode);
+      }
       this.log('WARN', `[explorer] 重命名失败：${result.error ?? '未知原因'}`);
       return result;
     }
@@ -175,6 +191,7 @@ export class FileRenameService {
     }
 
     await this.reopenMovedEditors(editors, moves);
+    await this.markdownService.followMoves(moves);
     for (const move of moves) {
       this.syncWorkspaceRootAfter(move.from, move.to);
     }
