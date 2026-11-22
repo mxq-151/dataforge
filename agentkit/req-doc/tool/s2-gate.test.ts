@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { seedRun } from "../test-helpers"
+import { workPath } from "../lib/constants"
 import s2Gate from "./s2-gate"
 
 let root: string
@@ -56,7 +57,7 @@ describe("s2-gate：R20 合并", () => {
     )
     expect(result.logic.goalGrounding.skipped).toBe(false)
     expect(result.logic.goalGrounding.blocking).toBeGreaterThan(0)
-    expect(result.files.goalGrounding).toBe(".work/goal-grounding.json")
+    expect(result.files.goalGrounding).toBe(workPath(root, "goal-grounding.json"))
   })
 
   it("目录不可用时 R20 skip，不把 E20 放进 blocking", async () => {

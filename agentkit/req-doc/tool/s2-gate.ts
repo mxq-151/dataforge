@@ -6,6 +6,7 @@
  * 仍保留 validate-json / check-logic-graph 两个单品工具，用于针对性重跑。
  */
 import { tool } from "@opencode-ai/plugin"
+import { refreshRunState } from "../lib/run-state"
 import checkGoalGrounding from "./check-goal-grounding"
 import checkLogicGraph from "./check-logic-graph"
 import validateJson from "./validate-json"
@@ -17,6 +18,7 @@ export default tool({
     "S2 复核门禁（复合）：一次执行 R13 JSON 完整性、R14 逻辑图校验与 R20 目标依据，返回合并后的 blocking 列表与统计。门禁前用这个，不要分别调三个工具。",
   args: {},
   async execute(_args, context) {
+    const root = context.directory
     const json = JSON.parse(String(await validateJson.execute({}, context)))
     const logic = JSON.parse(String(await checkLogicGraph.execute({}, context)))
     const grounding = JSON.parse(String(await checkGoalGrounding.execute({}, context)))
@@ -36,6 +38,7 @@ export default tool({
     ]
 
     const ok = json.ok === true && logic.blocking === 0 && grounding.blocking === 0
+    refreshRunState(root)
 
     return JSON.stringify({
       ok,
@@ -64,9 +67,9 @@ export default tool({
         },
       },
       files: {
-        errors: ".work/errors.json",
-        logic: ".work/logic-errors.json",
-        goalGrounding: ".work/goal-grounding.json",
+        errors: json.file,
+        logic: logic.file,
+        goalGrounding: grounding.file,
       },
       message: ok
         ? "S2 代码门禁通过，可进入 C 类审查。"

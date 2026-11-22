@@ -18,6 +18,7 @@ import {
   type SectionState,
 } from "../lib/constants"
 import { applyPatchOps, type PatchOp } from "../lib/patch"
+import { refreshRunState } from "../lib/run-state"
 import { CHAPTER_PAYLOAD_SCHEMAS, chapterFieldSpec, flattenIssues } from "../lib/schema"
 
 export default tool({
@@ -102,6 +103,14 @@ export default tool({
       return next
     })
     if (next) snapshotSection(root, next)
+    refreshRunState(root, {
+      decision: {
+        by: "orchestrator",
+        type: "chapter.patch",
+        summary: `第 ${args.chapter} 章字段修订 revision=${(next as SectionState | null)?.revision ?? 0}`,
+        refs: [secPath(root, args.chapter as ChapterId)],
+      },
+    })
 
     return JSON.stringify({
       ok: true,

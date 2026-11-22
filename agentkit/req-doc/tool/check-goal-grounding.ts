@@ -9,6 +9,7 @@
  */
 import { tool } from "@opencode-ai/plugin"
 import { loadSections, nowIso, readJson, ruleOf, workPath, writeJsonAtomic } from "../lib/constants"
+import { refreshRunState } from "../lib/run-state"
 
 type InventoryTable = { id?: number; ref?: string; name?: string }
 type InventoryIndicator = { id?: number; code?: string; name?: string }
@@ -97,7 +98,7 @@ function hasGoalConfirmQuestion(questions: any[], goalText: string): boolean {
 export default tool({
   description:
     "R20 目标有数据依据：goalSource=derived 且 goalEvidence 为空报 E20_GOAL_UNGROUNDED；derived 未确认且第 9 章无对应确认问题时告警；"
-    + "data-inventory 不可用或旧文档没有 goalSource 时整条 skip 并返回原因；goalSource=user 只给第 2 章场景与目标的一致性强提示。结果写 .work/goal-grounding.json。",
+    + "data-inventory 不可用或旧文档没有 goalSource 时整条 skip 并返回原因；goalSource=user 只给第 2 章场景与目标的一致性强提示。结果写 run 目录下的 goal-grounding.json。",
   args: {},
   async execute(_args, context) {
     const root = context.directory
@@ -130,7 +131,7 @@ export default tool({
       skippedReason = `goalSource_unrecognized：${goalSource}`
     } else if (!inventory) {
       skipped = true
-      skippedReason = "inventory_missing：缺少 .work/data-inventory.json，跳过目标依据检查"
+      skippedReason = "inventory_missing：缺少 run 目录下的 data-inventory.json，跳过目标依据检查"
     } else if (!["ok", "partial"].includes(inventoryStatus)) {
       skipped = true
       skippedReason = `inventory_${inventoryStatus}：资产目录不可用，跳过目标依据检查，不据此判定文档不合格`
@@ -197,6 +198,7 @@ export default tool({
       issues,
     }
     writeJsonAtomic(workPath(root, "goal-grounding.json"), report)
+    refreshRunState(root)
 
     return JSON.stringify({
       ok: blocking === 0,
@@ -207,7 +209,7 @@ export default tool({
       skipped,
       skippedReason: skippedReason ?? null,
       inventoryStatus,
-      file: ".work/goal-grounding.json",
+      file: workPath(root, "goal-grounding.json"),
       message: skipped
         ? `R20 已跳过：${skippedReason}`
         : blocking > 0

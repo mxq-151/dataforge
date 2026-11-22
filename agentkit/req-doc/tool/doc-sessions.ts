@@ -1,5 +1,5 @@
 /**
- * 子会话索引（只读）。
+ * 子会话索引（只读证据；仅刷新派生的 state.json）。
  *
  * opencode 的 task 工具支持 `task_id`：传上次的 id 会在**同一子会话**里续跑，
  * 不再新建、不再重付系统提示与重读章节。这个工具把「哪章是谁写的、reviewer 是谁」
@@ -8,6 +8,7 @@
 import { tool } from "@opencode-ai/plugin"
 import { REQ_BUDGET_DEFAULTS } from "../lib/budget"
 import { contextPacket } from "../../shared/lib/protocol"
+import { refreshRunState } from "../lib/run-state"
 import {
   CHAPTERS,
   CHAPTER_IDS,
@@ -55,6 +56,7 @@ export default tool({
     const missing = entries.filter((entry) => !entry.taskId).map((entry) => entry.chapter)
 
     const contextFile = readJson<any>(workPath(root, "context.json"))
+    const state = refreshRunState(root)
     const inventory = readJson<any>(workPath(root, "data-inventory.json"))
     const goal = readJson<any>(workPath(root, "goal-selection.json"))
     const budget = readJson<{ limits?: Record<string, number>; usage?: Record<string, number> }>(
@@ -73,13 +75,13 @@ export default tool({
         ? { businessName, targetFile: contextFile?.targetFile ?? null }
         : null,
       evidencePaths: [
-        ".work/context.json",
-        ".work/data-inventory.json",
-        ".work/goal-selection.json",
-        ".work/budget.json",
+        workPath(root, "context.json"),
+        workPath(root, "data-inventory.json"),
+        workPath(root, "goal-selection.json"),
+        workPath(root, "budget.json"),
       ],
       constraints: [
-        "只读证据文件，不改 .work 下的输入",
+        "只读证据文件，不改 procs 下的输入",
         "正文不得出现表名/字段名（R15）",
         "不得读工具实现或 node_modules",
       ],
@@ -91,9 +93,11 @@ export default tool({
       },
       extras: {
         businessName,
-        goalSelectionPath: ".work/goal-selection.json",
-        dataInventoryPath: ".work/data-inventory.json",
+        goalSelectionPath: workPath(root, "goal-selection.json"),
+        dataInventoryPath: workPath(root, "data-inventory.json"),
         dataInventoryStatus: inventory?.status ?? null,
+        statePath: workPath(root, "state.json"),
+        stage: state?.stage.current ?? null,
         existingMetricCount: Array.isArray(contextFile?.existingMetricNames)
           ? contextFile.existingMetricNames.length
           : 0,
@@ -107,6 +111,13 @@ export default tool({
       runId: runId ?? null,
       businessName,
       contextPacket: packet,
+      state: state
+        ? {
+            stage: state.stage.current,
+            updatedAt: state.updatedAt,
+            path: workPath(root, "state.json"),
+          }
+        : null,
       chapters: entries,
       reviewer: review?.reviewerSessionId
         ? { taskId: review.reviewerSessionId, resume: "resume", updatedAt: review.updatedAt ?? null }

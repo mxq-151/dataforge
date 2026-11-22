@@ -21,6 +21,7 @@ import {
   type ChapterId,
 } from "../lib/constants"
 import { planRetention } from "../lib/retention"
+import { refreshRunState } from "../lib/run-state"
 import { checkBusinessName } from "../lib/business-name"
 import { buildDeliveryMap } from "../lib/delivery"
 import { compactIssues, hasError, validateMarkdown } from "../lib/md-validator"
@@ -31,7 +32,7 @@ type ReviewReport = { findings: { id: string; severity: string; status: string; 
 
 export default tool({
   description:
-    "S3 收口（R16）：把 .work/sec1~sec9 渲染为需求文档，跑 Markdown 校验 R01–R07/R10/R15，检查 A/B 与 C 类结论，增量合并后原子写盘。任一门禁不过则不写盘并返回阻断原因。",
+    "S3 收口（R16）：把 run 目录下的 sec1~sec9 渲染为需求文档，跑 Markdown 校验 R01–R07/R10/R15，检查 A/B 与 C 类结论，增量合并后原子写盘。任一门禁不过则不写盘并返回阻断原因。",
   args: {
     businessName: z.string().min(1),
     confirmed: z
@@ -97,7 +98,7 @@ export default tool({
 
     const logic = readJson<LogicReport>(workPath(root, "logic-errors.json"))
     if (!logic) {
-      blocking.push({ code: "E16_LOGIC_MISSING", message: "缺少 .work/logic-errors.json，请先跑 check-logic-graph" })
+      blocking.push({ code: "E16_LOGIC_MISSING", message: "缺少 run 目录下的 logic-errors.json，请先跑 check-logic-graph" })
     } else {
       const errors = logic.issues.filter((issue) => issue.severity === "error")
       if (errors.length) {
@@ -184,6 +185,15 @@ export default tool({
       metricCount: Array.isArray(sections[3 as ChapterId]) ? (sections[3 as ChapterId] as any[]).length : 0,
       deliveryFile: delivery.map ? `docs/${args.businessName}_交付映射.json` : null,
     }))
+    refreshRunState(root, {
+      finalize: { ok: true, blocking: 0, file: target },
+      decision: {
+        by: "orchestrator",
+        type: "doc.finalize",
+        summary: `定稿 ${args.businessName}（${merged.mode}）`,
+        refs: [target, ...(delivery.map ? [deliveryFile] : [])],
+      },
+    })
 
     let retention: Record<string, unknown> | null = null
     try {

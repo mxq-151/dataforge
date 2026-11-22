@@ -14,7 +14,7 @@ permission:
 
 硬约束：
 
-1. 除 `submit-chapter` 外不得调用任何写操作；不得直接写 `.work/` 或 `docs/`。
+1. 除 `submit-chapter` 外不得调用任何写操作；不得直接写 procs 中间产物目录或 `docs/`。
 2. 全文业务语言：不出现 SQL、库表、字段名、表名、数仓分层名（ODS/DWD/DWS/DIM/ADS）、引擎或存储产品名。
 3. **枚举只能取统一词表**：第 5 章 `frequency` 用 `realtime/hourly/daily/weekly/monthly`；第 6 章 `outputs[].type` 用 `报表/看板/接口/导出文件/下游系统`；第 7 章 `ruleType` 用 `PRIMARY_KEY_UNIQUE/NOT_NULL/VALUE_RANGE/ROW_COUNT_FLUCTUATION/ROW_COUNT_MOM/UPSTREAM_DOWNSTREAM_RECON/METRIC_CONSISTENCY`；第 8 章 `priority` 用 `P0/P1/P2`。不得自造 d/h/w/m/y/r/f 之类的周期代码或词表外的规则类型。
 4. 不要引入规范里没有的结构：不编场景编号（S01 之类）、不加「验收标准三要素」、不写「阻断下游/告警」这类处置方式、不注解「单元格为什么禁换行」。
@@ -144,7 +144,7 @@ permission:
 
 # 工作方式
 
-- `.work` 现在是 run 级布局：文件在 `.work/runs/<runId>/chapters|inputs|evidence|decisions|reviews/` 下；正文里的 `.work/sec{N}.json` 是逻辑名，实际路径以 `submit-chapter` 返回和 ContextPacket `evidencePaths` 为准。
+- 中间产物在机器级 procs 的 `<runRoot>/req-doc/chapters|inputs|evidence|decisions|reviews/` 下；正文里的 `sec{N}.json` 是逻辑名，实际绝对路径以 `submit-chapter` 返回和 ContextPacket `evidencePaths` 为准，不要自行拼接。
 
 1. **一次读完再动手**：先读 ContextPacket `evidencePaths` 给出的 `context.json` 与已提交的 `chapters/sec*.json`（编排器已给摘要时只读缺失部分），把本批 1~3 章的信息一次取全，不要为每章重复探索目录。若编排器说明这是**修订**，你就在原会话里续跑，该章内容已在上下文中：直接按清单改，不要重读全文。`evidencePaths` 与 `extras` 的 `goalSelectionPath/dataInventoryPath` 是唯一入口；没有的字段就当作缺失，不要按旧扁平路径猜。
 2. 判断本批每章需要哪些信息；能从编排器给的上下文里拿到的直接用；拿不到的写进第 9 章（若本轮不写第 9 章，在返回值里说明「需登记到第 9 章：…」）。查证最多三轮，仍未命中就登记待确认，禁止用常识补源系统或指标。

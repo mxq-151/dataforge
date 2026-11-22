@@ -75,7 +75,7 @@ function summarizeInventory(inventory: any) {
 
 export default tool({
   description:
-    "审查上下文：首轮返回 9 章结构化内容与统计；复审只返回 open 条目涉及的章节、open 结论原字段与 fixed id 清单。用它替代逐个 read .work/sec*.json。",
+    "审查上下文：首轮返回 9 章结构化内容与统计；复审只返回 open 条目涉及的章节、open 结论原字段与 fixed id 清单。用它替代逐个 read run 目录下的 sec*.json。",
   args: {
     mode: z.enum(["first", "recheck"]).optional().describe("first=全量（默认）；recheck=只给 open 涉及的章节"),
     chapters: z.array(z.number().int().min(1).max(9)).optional().describe("只取指定章节，优先级高于 mode"),
@@ -147,7 +147,7 @@ export default tool({
       note:
         mode === "recheck"
           ? "复审只覆盖 open 条目涉及的章节；不要重读其它章节，也不要新开同类问题。"
-          : "全量审查：9 章内容与 goalSelection/dataInventorySummary 已在返回中，不要再次 read .work/sec*.json 或重查资产目录。",
+          : "全量审查：9 章内容与 goalSelection/dataInventorySummary 已在返回中，不要再次 read run 目录下的 sec*.json 或重查资产目录。",
     })
   },
 })

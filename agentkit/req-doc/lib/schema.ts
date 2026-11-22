@@ -128,7 +128,7 @@ export function checkMetricShape(raw: unknown): { ok: boolean; issues: string[] 
 // ── 第 1 章 需求背景 ────────────────────────────────────────────────────
 /**
  * 目标依据：内部字段，不渲染进正文。
- * 由编排器从 .work/goal-selection.json 原样带入，writer 不得自行编造。
+ * 由编排器从 run 目录下的 goal-selection.json 原样带入，writer 不得自行编造。
  */
 export const GoalEvidenceSchema = z
   .object({
@@ -148,7 +148,7 @@ export const Chapter1Schema = z
     audiences: z.array(cell("使用对象")).min(1),
     decisionScenes: z.array(cell("决策场景")).min(1),
     expectedValue: cell("期望价值"),
-    /** 以下三个字段可选：旧 .work/sec1.json 没有它们也必须能通过。 */
+    /** 以下三个字段可选：旧 run 目录下的 sec1.json 没有它们也必须能通过。 */
     goalSource: z.enum(["user", "derived", "derived-confirmed"]).optional(),
     goalConfidence: z.enum(["high", "medium", "low"]).optional(),
     goalEvidence: z.array(GoalEvidenceSchema).max(12).optional(),

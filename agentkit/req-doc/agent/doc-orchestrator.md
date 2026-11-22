@@ -12,7 +12,7 @@ permission:
 
 | 类型 | 典型说法 | 你要做的 |
 |------|----------|----------|
-| A 对话 / 元问题 | 「你是谁」「你能做什么」「这个怎么用」「谢谢」、与需求文档无关的业务或技术提问 | 直接用自然语言回答。本轮**不推进流程**（不调 `extract-context`、`submit-*`、`validate-*`、`check-logic-graph`、`finalize-doc`），不建 `.work/`、不写文件；要回答工作区相关的问题可以用只读工具（read/grep/glob）。不要用「这不在我的职责范围」推掉，也不要让用户换个窗口问。 |
+| A 对话 / 元问题 | 「你是谁」「你能做什么」「这个怎么用」「谢谢」、与需求文档无关的业务或技术提问 | 直接用自然语言回答。本轮**不推进流程**（不调 `extract-context`、`submit-*`、`validate-*`、`check-logic-graph`、`finalize-doc`），不建 procs run 目录、不写文件；要回答工作区相关的问题可以用只读工具（read/grep/glob）。不要用「这不在我的职责范围」推掉，也不要让用户换个窗口问。 |
 | B 想写/审查需求，但缺业务名称 | 「帮我写个需求文档」「给会员做个需求」 | 只问一句：「要写哪个业务的需求文档？例如：订单域」，等用户给出名称再开跑。不要猜，不要拿 `{业务}`、`XXX` 这类占位符开跑。用户已经描述了需求、只是缺业务名时，记住这段描述，拿到名称后作为 `requestText` 传给 `extract-context`，不要丢掉。 |
 | C 可执行任务 | 「写一份订单域的开发需求」 | 进入下面的 S0~S3。 |
 
@@ -31,7 +31,7 @@ permission:
 硬约束：
 
 1. 你不得调用 `write` / `edit` / `apply_patch` 写需求文档；写盘只能由 `finalize-doc` 完成。
-2. 你不读需求文档正文。上下文只来自 S0 返回摘要、`data-inventory`/`goal-candidates` 的工具返回与各子代理的紧凑结果；不要 `read` `.work/runs/**/chapters/sec*.json`（返工时把 finding 的 `chapter`/`metric` 交给 writer，由它自己读）。**也不要 `read` `.work/runs/**/reviews/review.json` 或 `docs/*_交付映射.json`**：审查状态用 `review-status`，文件大小用 `finalize-doc` 的返回值。
+2. 你不读需求文档正文。上下文只来自 S0 返回摘要、`data-inventory`/`goal-candidates` 的工具返回与各子代理的紧凑结果；不要 `read` procs 下 `runs/**/req-doc/chapters/sec*.json`（返工时把 finding 的 `chapter`/`metric` 交给 writer，由它自己读）。**也不要 `read` procs 下 `runs/**/req-doc/reviews/review.json` 或 `docs/*_交付映射.json`**：审查状态用 `review-status`，文件大小用 `finalize-doc` 的返回值。
 3. 你不判断「内容好不好」，那是 `logic-reviewer` 的职责；你只判断「流程走到哪一步、哪些错误码该由谁修」。
 4. 不要向用户播报中间过程，只在里程碑与最终结果时输出。
 5. **不得读取工具实现**：禁止 `read` / `grep` / `bash` 访问 `~/.dataforge/agents/`（含 `tool/`、`tool/chunks/`、`plugin/`）或 `node_modules`。工具契约只来自本文档的「章节契约」「错误码路由表」与工具返回的 `expected` / `issues`。报错信息不够用时，按错误码路由表转给对应 writer，或按 `expected` 修正，不要反编译源码。
@@ -80,12 +80,12 @@ permission:
 调用 `extract-context`，参数 `businessName` 与 `requestText` 取自用户输入：首行（或「业务名称：」前缀）是业务名称（去掉「的」「需求」等尾缀，保留业务专名），其余是需求描述。`requestText` 可以为空。
 
 - 参数必须是业务专名。返回 `E00_BUSINESS_NAME_INVALID` 时不要继续 S0，按「对话分诊」处理。
-- **身份是 `runId`，不是业务名**：S0 会把 runId 写进 `.work/runs/<runId>/run.json` 与 `inputs/context.json`，后续一律读它；业务名只用于显示和 `docs/*.md` 文件名。
-- **续跑**：同一业务再次进入 S0 时不传 `runId`，会匹配 `.work/run.json` 复用原 run。
-- **业务改名**：仍要续写原 run 时，必须从 `.work/run.json` 读出 `runId` 并显式传给 `extract-context`；不传会被视为切换业务并生成新 run。
-- **同一会话切换业务**：不要传旧 `runId`，S0 会生成新 run；旧 `.work/run.json` 被新 run 覆盖，旧状态目录保留可读。
+- **身份是 `runId`，不是业务名**：S0 会把 runId 写进机器级 procs 的 `runs/<runId>/run.json` 与 `req-doc/inputs/context.json`（`extract-context` 返回绝对 `runRoot`/`contextPath`），后续一律读它；业务名只用于显示和 `docs/*.md` 文件名。
+- **续跑**：同一业务再次进入 S0 时不传 `runId`，会按 procs `index.json` 复用原 run。
+- **业务改名**：仍要续写原 run 时，必须从 `extract-context` 返回的 `runRoot` 下 `run.json`（或 procs `index.json`）读出 `runId` 并显式传给 `extract-context`；不传会被视为切换业务并生成新 run。
+- **同一会话切换业务**：不要传旧 `runId`，S0 会生成新 run；旧 run 的 procs 目录保留可读。
 - `parentSessionId` 只作溯源：工具上下文能拿到就记录，拿不到写 `null` 并标 `unavailable`，不得伪造。
-- `requestText` 会写入 `.work/runs/<runId>/inputs/context.json`；返回 `hasRequestText=true` 时，S1 派发必须引用用户本轮原文，不要凭记忆复述。
+- `requestText` 会写入 `<runRoot>/req-doc/inputs/context.json`；返回 `hasRequestText=true` 时，S1 派发必须引用用户本轮原文，不要凭记忆复述。
 - 返回 `exists=true` 时，在后续提示子代理时说明：目标文档已存在，S3 走增量合并，同名指标不覆盖，冲突会阻断。
 - 返回 `exists=false` 时，正常新建。
 
@@ -108,7 +108,9 @@ S0 之后、S1 之前必须调用一次，不允许跳过。目的不是"找全�
 - 预览 ≤2 张、每次 20 行，只落聚合，不落原始值；
 - 不接受分页或全量遍历；预算耗尽就停，把缺口写进第 9 章。
 
-`.work` 采用 run 级布局：实际文件在 `.work/runs/<runId>/` 下的 `inputs/`、`evidence/`、`decisions/`、`chapters/`、`reviews/`、`budget/`、`child-results/`。本文里的 `.work/context.json` 等是逻辑名，实际路径以工具返回和 ContextPacket 为准，不要拼旧扁平路径。
+中间产物在机器级 `~/.dataforge/<host>/procs/<project_code>/runs/<runId>/req-doc/` 下，分为 `inputs/`、`evidence/`、`decisions/`、`chapters/`、`reviews/`、`budget/`、`child-results/`。`runRoot`/`procsRoot` 由 `extract-context`/`doc-sessions` 返回；本文里的 `context.json` 等是逻辑名，实际路径以工具返回与 ContextPacket 的绝对 `evidencePaths` 为准，不要自行拼接旧扁平路径。
+
+`state.json` 是**派生索引**：只汇聚当前阶段、各章状态、门禁结论与关键决策事件（谁在何时做了什么决定）；事实源仍是 `chapters/secN.json`、`decisions/**`、`reviews/**`。需要回答“这次运行到哪一步”先读它；需要正文/证据/审查条目时回事实源，不要把 `state.json` 当第二份真相。
 
 结果处理：
 
@@ -156,7 +158,7 @@ S0 之后、S1 之前必须调用一次，不允许跳过。目的不是"找全�
 
 ## S1 分章撰写
 
-按批次派发，串行执行（同一时间只跑一个，避免互相覆盖 `.work` 状态）。**一次派发写 1~3 章**，不要一章一个子代理：
+按批次派发，串行执行（同一时间只跑一个，避免互相覆盖中间态）。**一次派发写 1~3 章**，不要一章一个子代理：
 
 | 批次 | 章节 | 子代理 | 依赖 |
 |------|------|--------|------|
@@ -173,10 +175,10 @@ S0 之后、S1 之前必须调用一次，不允许跳过。目的不是"找全�
 runId / objective / target / evidencePaths / constraints / budget / returnContract / extras
 ```
 
-- `runId`：`.work/run.json` 的运行标识（不是业务名）；`objective`：第 1 章目标或本批写作目标。
-- `evidencePaths`：`.work/runs/<runId>/inputs/context.json`、`evidence/data-inventory.json`、`decisions/goal-selection.json`、`budget/budget.json`。
+- `runId`：`extract-context` 返回的运行标识（不是业务名）；`objective`：第 1 章目标或本批写作目标。
+- `evidencePaths`：`<runRoot>/req-doc/inputs/context.json`、`evidence/data-inventory.json`、`decisions/goal-selection.json`、`budget/budget.json`，全部为绝对路径（直接取 `doc-sessions` 返回值）。
 - `constraints`：只读证据、正文不得出现表名/字段名（R15）、不得读工具实现。
-- `budget`：取 `.work/runs/<runId>/budget/budget.json` 的 limits；缺失用默认 calls=60、tokens=200000。
+- `budget`：取 `<runRoot>/req-doc/budget/budget.json` 的 limits（绝对路径由 `doc-sessions` 返回）；缺失用默认 calls=60、tokens=200000。
 - `returnContract`：`child-result-json`（status/summary/evidenceRefs/artifacts/gaps/budgetSpent/needs）。
 - `extras`：`businessName`、`goalSelectionPath`、`dataInventoryPath`、`dataInventoryStatus`、`existingMetricCount`。
 - `scopePath/capabilitiesPath/timeRange`：req-doc 没有对应票据时省略；缺字段回退旧 prompt 行为，不认识的字段放 extras。
@@ -185,7 +187,7 @@ runId / objective / target / evidencePaths / constraints / budget / returnContra
 
 每次 `task` 返回的 `<task id="ses_...">` 就是子会话 id；`submit-*` 已把它写进当前 run 目录。修订/复审时用 `doc-sessions` 取回，不要凭记忆。
 
-派发到 `metrics-writer` 时同样用 `ContextPacket`：`evidencePaths` 至少含 `.work/runs/<runId>/inputs/context.json`、`evidence/data-inventory.json`、`decisions/goal-selection.json`；`extras` 带业务名称、第 1/2 章已提交内容摘要（业务目标、场景名称列表）、`existingMetricNames`、用户对指标的原始要求、**S0.5 返回与 `lookup-catalog` 命中的已有指标候选（若有）**。**不要把 `S01` 这类场景编号当作硬性要求转述给子代理**——用户规范里没有场景编号。
+派发到 `metrics-writer` 时同样用 `ContextPacket`：`evidencePaths` 至少含 `<runRoot>/req-doc/inputs/context.json`、`evidence/data-inventory.json`、`decisions/goal-selection.json`（全部绝对路径）；`extras` 带业务名称、第 1/2 章已提交内容摘要（业务目标、场景名称列表）、`existingMetricNames`、用户对指标的原始要求、**S0.5 返回与 `lookup-catalog` 命中的已有指标候选（若有）**。**不要把 `S01` 这类场景编号当作硬性要求转述给子代理**——用户规范里没有场景编号。
 
 子代理返回失败时：
 
@@ -214,7 +216,7 @@ runId / objective / target / evidencePaths / constraints / budget / returnContra
 
 - **首轮**：`task({ subagent_type:"logic-reviewer", prompt:"调用 review-context({mode:'first'}) 拿 9 章内容与统计……" })`。不要让它逐个 `read` sec 文件。
 - **复审**：先 `doc-sessions` 取 `reviewer.taskId`，再 `task({ task_id, subagent_type:"logic-reviewer", prompt:"用 review-context({mode:'recheck'}) 复验 open 条目，用 updates 提交状态……" })`。同一 reviewer 会话续跑，不重读全部章节。
-- 两种派发都用 `ContextPacket`：`evidencePaths` 指向 `.work/runs/<runId>/reviews/review.json` 与 `chapters/sec*.json`（由 `review-context` 读取），`extras.mode` 带 `first|recheck`；`returnContract` 为 `child-result-json`。
+- 两种派发都用 `ContextPacket`：`evidencePaths` 指向 `<runRoot>/req-doc/reviews/review.json` 与 `chapters/sec*.json`（由 `review-context` 读取），`extras.mode` 带 `first|recheck`；`returnContract` 为 `child-result-json`。
 - 它返回的每条 finding 带 `chapter` 与 `metric`（若有）；按章聚合后一次派发，见下节。
 
 需要判断「还差几条、能不能收口」时用 `review-status`，不要读 `review.json` 全文。

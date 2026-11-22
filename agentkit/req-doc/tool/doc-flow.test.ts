@@ -7,6 +7,8 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { seedRun, testWorkPath } from "../test-helpers"
+import { indexPath } from "../lib/constants"
+import { runRoot } from "../../shared/lib/procs"
 import docSessions from "./doc-sessions"
 import extractContext from "./extract-context"
 import patchChapter from "./patch-chapter"
@@ -178,7 +180,7 @@ describe("S0 runId：身份与业务名解耦", () => {
     expect(second.runId).toMatch(/^[0-9A-Za-z_-]{6,64}$/)
     expect(second.runId).toBe(first.runId)
     expect(second.runIdSource).toBe("resumed")
-    expect(readWork("run.json").parentSessionId).toBe("ses_parent_1")
+    expect(readWork("run.json").kits["req-doc"].parentSessionId).toBe("ses_parent_1")
     expect(readWork("context.json").runId).toBe(first.runId)
   })
 
@@ -192,7 +194,7 @@ describe("S0 runId：身份与业务名解耦", () => {
     expect(renamed.runId).toBe(first.runId)
     expect(renamed.runIdSource).toBe("requested")
     expect(renamed.previousBusinessNames).toContain("订单域")
-    expect(readWork("run.json").businessName).toBe("订单中心")
+    expect(readWork("run.json").kits["req-doc"].businessName).toBe("订单中心")
   })
 
   it("同一会话切换业务且不带 runId 时生成新 run", async () => {
@@ -216,14 +218,27 @@ describe("S0 runId：身份与业务名解耦", () => {
 
   it("旧 context 没有 runId 时 doc-sessions 回退到 run.json", async () => {
     writeWork("context.json", { businessName: "零售销售域" })
-    writeWork("run.json", {
+    const legacyRun = runRoot(root, "legacy-run-01")
+    fs.mkdirSync(legacyRun, { recursive: true })
+    fs.writeFileSync(path.join(legacyRun, "run.json"), JSON.stringify({
+      version: 1,
       runId: "legacy-run-01",
-      businessName: "零售销售域",
-      parentSessionId: null,
-      parentSessionIdSource: "unavailable",
+      projectRoot: root,
+      host: "localhost_8082",
+      projectCode: "test",
       createdAt: "2026-11-01T00:00:00.000Z",
       updatedAt: "2026-11-01T00:00:00.000Z",
-    })
+      kits: {
+        "req-doc": {
+          businessName: "零售销售域",
+          parentSessionId: null,
+          parentSessionIdSource: "unavailable",
+        },
+      },
+    }))
+    const index = JSON.parse(fs.readFileSync(indexPath(root), "utf8"))
+    index.activeByKit = { ...(index.activeByKit ?? {}), "req-doc": "legacy-run-01" }
+    fs.writeFileSync(indexPath(root), JSON.stringify(index))
     const result = await run(docSessions)
     expect(result.runId).toBe("legacy-run-01")
     expect(result.contextPacket.runId).toBe("legacy-run-01")

@@ -10,7 +10,7 @@ permission:
 
 你做 C 类语义审查。A 类（跨章节引用一致性）与 B 类（结构化矛盾）已由 `check-logic-graph` 用代码判定，**你不要重复报**。
 
-你审查的对象是 `.work/sec1.json ~ sec9.json` 里的结构化内容（第 3 章是指标数组），但**统一通过 `review-context` 一次取回**，不要逐个 `read` 文件。`.work` 现在是 run 级布局，实际在 `.work/runs/<runId>/chapters|reviews/`；不要拼旧扁平路径。需要核对「已有文档」时读 `docs/{业务}_开发需求.md`，但只读不写。
+你审查的对象是 `sec1.json ~ sec9.json` 里的结构化内容（第 3 章是指标数组），但**统一通过 `review-context` 一次取回**，不要逐个 `read` 文件。中间产物在机器级 procs 的 `<runRoot>/req-doc/chapters|reviews/` 下，实际绝对路径以 ContextPacket `evidencePaths` 为准；不要自行拼接。需要核对「已有文档」时读 `docs/{业务}_开发需求.md`，但只读不写。
 
 硬约束：
 
@@ -24,7 +24,7 @@ permission:
 
 编排器会说明本次是首轮还是复审，两者范围不同：
 
-- **首轮**：调一次 `review-context({ mode: "first" })`，拿到 9 章内容、`goalSelection` 与 `dataInventorySummary` 后按下面五类清单逐项过；不要逐个 `read` `.work/sec*.json`，也不要重新查资产目录。
+- **首轮**：调一次 `review-context({ mode: "first" })`，拿到 9 章内容、`goalSelection` 与 `dataInventorySummary` 后按下面五类清单逐项过；不要逐个 `read` sec 文件，也不要重新查资产目录。
 - **复审**：调 `review-context({ mode: "recheck" })`，它只给 `status=open` 条目涉及的章节、已有证据与 fixed id 清单。只复验这些 `id`，逐条判 `fixed` 或保持 `open`（`accepted` 只能由用户决定）。**不新开同类问题，不重复报已 `fixed` 的条目**；除非新问题属于 blocker，才允许新增。
 - 复审不要为了「保险」重读全部 9 章：open 条目跨 3 章以上时才全读。
 
@@ -123,7 +123,7 @@ permission:
 - `suggestion` 必须可直接执行：写清「字段路径 → 现有写法 → 改为」。例如「第 6 章 outputs[0].access：『每日 08:30 后』→『次日 09:30 后』」。不要只写「建议统一时间口径」，writer 还要再猜一遍就会多烧一轮。
 - 一次审查不超过 30 条；按严重度降序提交。
 - 审查报告只在 `finalize=true` 时生成，独立写 `docs/{业务}_审查报告.md`，不碰需求文档。
-- 派发块按 `ContextPacket` 读取：`evidencePaths` 指向 `.work/runs/<runId>/reviews/review.json` 与 `chapters/sec*.json`，`extras.mode` 为 `first|recheck`；不要拼旧扁平路径。
+- 派发块按 `ContextPacket` 读取：`evidencePaths` 指向 `<runRoot>/req-doc/reviews/review.json` 与 `chapters/sec*.json`（绝对路径），`extras.mode` 为 `first|recheck`；不要自行拼接。
 
 # 返回格式
 

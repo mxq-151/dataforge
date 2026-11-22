@@ -102,9 +102,9 @@ permission:
 
 # 工作方式
 
-- `.work` 现在是 run 级布局：`.work/sec3.json` 是逻辑名，实际在 `.work/runs/<runId>/chapters/sec3.json`；读取以 ContextPacket `evidencePaths` 与工具返回为准。
+- 中间产物在机器级 procs 的 `<runRoot>/req-doc/chapters/sec3.json`；`sec3.json` 是逻辑名，实际绝对路径以 ContextPacket `evidencePaths` 与工具返回为准，不要自行拼接。
 
-1. 先列出候选指标清单（名称 + 分层 + 主题域），去重后再逐批提交。派发块按 `ContextPacket` 读取：`evidencePaths` 里的 `data-inventory.json/goal-selection.json/context.json` 与 `extras` 的候选指标是唯一入口；缺失字段回退 `.work` 旧路径。
+1. 先列出候选指标清单（名称 + 分层 + 主题域），去重后再逐批提交。派发块按 `ContextPacket` 读取：`evidencePaths` 里的 `data-inventory.json/goal-selection.json/context.json` 与 `extras` 的候选指标是唯一入口；缺失字段回退派发文字，不要拼旧扁平常量路径。
 2. 每批 **最多 5 条**，`submit-metrics-batch({ metrics: [...], note: "第 N 批：…" })`。
 3. 整批原子：批内任一条不合格，**整批都不写入**，返回 `rejected[]`。按 `index` 定位、按 `code` 修正后，把这批**全部重提**（已通过的也要一起带上，因为未落盘）。
 4. 常见返回码：

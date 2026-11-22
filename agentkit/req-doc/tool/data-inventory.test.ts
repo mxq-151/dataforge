@@ -135,9 +135,9 @@ function happyHandler(url: URL): Response | null {
 
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "req-doc-inventory-"))
-  seedRun(root)
   process.env.DATAFORGE_API_HOST = "http://api.test"
   process.env.DATAFORGE_AUTH_TOKEN = "token-xxx"
+  seedRun(root)
 })
 
 afterEach(() => {

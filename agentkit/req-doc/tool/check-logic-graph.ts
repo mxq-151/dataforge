@@ -4,6 +4,7 @@
  * C 类（自洽/可度量/可落数/分摊合理）不在此处，由 logic-reviewer 带证据判定。
  */
 import { tool } from "@opencode-ai/plugin"
+import { refreshRunState } from "../lib/run-state"
 import {
   CHAPTER_IDS,
   PLACEHOLDER_NEED_INPUT,
@@ -31,7 +32,7 @@ function textOf(payload: unknown): string {
 
 export default tool({
   description:
-    "R14 逻辑图校验：A 类跨章节引用一致性（章节引用存在性、场景覆盖、占位闭环、输出使用方）与 B 类结构化矛盾（指标引用闭环、优先级与阻断问题、时效与加工频率），全部代码判定，结果写 .work/logic-errors.json。",
+    "R14 逻辑图校验：A 类跨章节引用一致性（章节引用存在性、场景覆盖、占位闭环、输出使用方）与 B 类结构化矛盾（指标引用闭环、优先级与阻断问题、时效与加工频率），全部代码判定，结果写 run 目录下的 logic-errors.json。",
   args: {},
   async execute(_args, context) {
     const root = context.directory
@@ -141,8 +142,9 @@ export default tool({
     const blockingCount = issues.filter((issue) => issue.severity === "error").length
     const report = { generatedAt: nowIso(), rule: rule.id, issues, blocking: blockingCount }
     writeJsonAtomic(workPath(root, "logic-errors.json"), report)
+    refreshRunState(root)
 
-    // 返回给模型的只有前 20 条；完整清单在 .work/logic-errors.json，避免上下文被大量 warning 占满。
+    // 返回给模型的只有前 20 条；完整清单在 run 目录下的 logic-errors.json，避免上下文被大量 warning 占满。
     const MAX_ISSUES_RETURNED = 20
     return JSON.stringify({
       ok: blockingCount === 0,
@@ -151,7 +153,7 @@ export default tool({
       total: issues.length,
       issues: issues.slice(0, MAX_ISSUES_RETURNED),
       issuesTruncated: issues.length > MAX_ISSUES_RETURNED,
-      file: ".work/logic-errors.json",
+      file: workPath(root, "logic-errors.json"),
       message:
         blockingCount === 0
           ? "A/B 类无阻断问题，可进入 C 类审查。"

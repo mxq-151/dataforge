@@ -32,8 +32,8 @@ export type RetentionPlan = {
   summaries: string[]
 }
 
-function rel(root: string, file: string): string {
-  return path.relative(root, file).split(path.sep).join("/")
+function canonical(file: string): string {
+  return path.resolve(file)
 }
 
 function walk(dir: string): string[] {
@@ -48,6 +48,8 @@ function walk(dir: string): string[] {
 }
 
 function collectRefs(root: string): string[] {
+  const runId = activeRunId(root)
+  if (!runId) return []
   const refs = new Set<string>()
   const review = readJson<any>(workPath(root, "review.json"))
   for (const finding of review?.findings ?? []) {
@@ -55,7 +57,7 @@ function collectRefs(root: string): string[] {
       if (typeof ref === "string" && ref.trim()) refs.add(ref.trim())
     }
   }
-  const eventsFile = path.join(runDir(root, activeRunId(root) ?? ""), "events.ndjson")
+  const eventsFile = path.join(runDir(root, runId), "events.ndjson")
   if (fs.existsSync(eventsFile)) {
     for (const line of fs.readFileSync(eventsFile, "utf8").split("\n")) {
       if (!line.trim()) continue
@@ -69,21 +71,21 @@ function collectRefs(root: string): string[] {
       }
     }
   }
-  refs.add("run.json")
-  refs.add(rel(root, workPath(root, "context.json")))
-  refs.add(rel(root, workPath(root, "data-inventory.json")))
-  refs.add(rel(root, workPath(root, "goal-selection.json")))
-  refs.add(rel(root, workPath(root, "review.json")))
-  refs.add(rel(root, workPath(root, "budget.json")))
+  refs.add(path.resolve(runDir(root, runId), "..", "run.json"))
+  refs.add(workPath(root, "context.json"))
+  refs.add(workPath(root, "data-inventory.json"))
+  refs.add(workPath(root, "goal-selection.json"))
+  refs.add(workPath(root, "review.json"))
+  refs.add(workPath(root, "budget.json"))
   return [...refs]
 }
 
-function isReferenced(file: string, root: string, refs: string[]): boolean {
-  const relative = rel(root, file)
+function isReferenced(file: string, refs: string[]): boolean {
+  const absolute = canonical(file)
   const base = path.basename(file)
   return refs.some((ref) => {
     const normalized = ref.replace(/^\.\//, "")
-    return normalized === relative || normalized === base || relative.endsWith(`/${normalized}`)
+    return normalized === absolute || normalized === base || absolute.endsWith(`/${normalized}`)
   })
 }
 
@@ -136,7 +138,7 @@ function summarizeInventory(root: string, plan: RetentionPlan): void {
   }
   const target = path.join(runDir(root, plan.runId), "evidence", "data-inventory.summary.json")
   writeJsonAtomic(target, summary)
-  plan.summaries.push(rel(root, target))
+  plan.summaries.push(target)
 }
 
 export function planRetention(
@@ -159,21 +161,21 @@ export function planRetention(
   for (const [chapter, files] of byChapter) {
     files.sort((a, b) => path.basename(b).localeCompare(path.basename(a)))
     files.forEach((file, index) => {
-      const keep = index < KEEP_REVISIONS_PER_CHAPTER || isReferenced(file, root, refs) || !oldEnough(file, windowDays)
-      if (keep) plan.kept.push(rel(root, file))
-      else plan.deletes.push(rel(root, file))
+      const keep = index < KEEP_REVISIONS_PER_CHAPTER || isReferenced(file, refs) || !oldEnough(file, windowDays)
+      if (keep) plan.kept.push(file)
+      else plan.deletes.push(file)
     })
   }
 
   for (const file of walk(path.join(dir, "budget"))) {
-    if (path.basename(file) === "budget.json") plan.kept.push(rel(root, file))
+    if (path.basename(file) === "budget.json") plan.kept.push(file)
   }
   for (const file of walk(path.join(dir, "child-results"))) {
-    plan.kept.push(rel(root, file))
+    plan.kept.push(file)
   }
   for (const id of [1, 2, 3, 4, 5, 6, 7, 8, 9] as ChapterId[]) {
     const current = secPath(root, id)
-    if (fs.existsSync(current)) plan.kept.push(rel(root, current))
+    if (fs.existsSync(current)) plan.kept.push(current)
   }
   return plan
 }
@@ -191,7 +193,12 @@ function trimBudgetTrail(root: string, windowDays: number): void {
 }
 
 export function applyRetention(root: string, plan: RetentionPlan): RetentionPlan {
-  for (const file of plan.deletes) fs.rmSync(path.join(root, file), { force: true })
+  const scope = path.resolve(runDir(root, plan.runId))
+  for (const file of plan.deletes) {
+    const absolute = canonical(file)
+    if (!absolute.startsWith(`${scope}${path.sep}`)) continue
+    fs.rmSync(absolute, { force: true })
+  }
   summarizeInventory(root, plan)
   trimBudgetTrail(root, plan.windowDays)
   appendRunEvent(root, {

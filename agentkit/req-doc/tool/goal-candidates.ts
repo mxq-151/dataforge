@@ -2,7 +2,7 @@
  * 候选业务目标的产出与选定。
  *
  * 设计约束：
- * - `submit` 的每条 evidence 必须能在 `.work/data-inventory.json` 里找到真实条目，
+ * - `submit` 的每条 evidence 必须能在 `run 目录下的 data-inventory.json` 里找到真实条目，
  *   找不到整批拒绝——不允许「先写目标、再补依据」；
  * - 置信度由本工具按证据类型计分，**不接受模型传入的 confidence/score**；
  * - `select` 只负责落定目标，来源固定为 user / derived / derived-confirmed；
@@ -11,6 +11,7 @@
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
 import { nowIso, readJson, workPath, writeJsonAtomic } from "../lib/constants"
+import { refreshRunState } from "../lib/run-state"
 
 type InventoryTable = {
   id: number
@@ -246,8 +247,8 @@ function fail(code: string, message: string, extra: Record<string, unknown> = {}
 
 export default tool({
   description:
-    "候选业务目标工具。action=submit：提交 2~5 个候选，evidence 必须命中 .work/data-inventory.json 的真实条目，"
-    + "置信度由工具按证据类型计算（不接受模型自评）；action=select：按候选 id 或用户自定义目标落定到 .work/goal-selection.json，"
+    "候选业务目标工具。action=submit：提交 2~5 个候选，evidence 必须命中 run 目录下的 data-inventory.json 的真实条目，"
+    + "置信度由工具按证据类型计算（不接受模型自评）；action=select：按候选 id 或用户自定义目标落定到 run 目录下的 goal-selection.json，"
     + "记录 source=user/derived/derived-confirmed。",
   args: {
     action: z.enum(["submit", "select"]),
@@ -261,11 +262,11 @@ export default tool({
   async execute(args, context) {
     const root = context.directory
     const { businessName } = contextOf(root)
-    if (!businessName) return fail("E_GOAL_NO_CONTEXT", "缺少 .work/context.json 中的 businessName，请先跑 S0。")
+    if (!businessName) return fail("E_GOAL_NO_CONTEXT", "缺少 run 目录下的 context.json 中的 businessName，请先跑 S0。")
 
     const inventory = readJson<InventoryFile>(workPath(root, "data-inventory.json"))
     if (!inventory) {
-      return fail("E_INVENTORY_MISSING", "缺少 .work/data-inventory.json，请先跑 S0.5 数据摸底。")
+      return fail("E_INVENTORY_MISSING", "缺少 run 目录下的 data-inventory.json，请先跑 S0.5 数据摸底。")
     }
 
     if (args.action === "submit") {
@@ -299,7 +300,7 @@ export default tool({
       if (issues.length > 0) {
         return fail(
           "E_GOAL_EVIDENCE_UNKNOWN",
-          "候选目标的 evidence 有未在 .work/data-inventory.json 中命中的条目，整批拒绝；请只引用真实存在的表/指标/质量/预览。",
+          "候选目标的 evidence 有未在 run 目录下的 data-inventory.json 中命中的条目，整批拒绝；请只引用真实存在的表/指标/质量/预览。",
           {
             issues,
             available: {
@@ -328,7 +329,7 @@ export default tool({
       return JSON.stringify({
         ok: true,
         action: "submit",
-        file: ".work/goals.json",
+        file: workPath(root, "goals.json"),
         candidates: computed.map((candidate) => ({
           id: candidate.id,
           goal: candidate.goal,
@@ -360,10 +361,18 @@ export default tool({
         confirmedByUser: true,
       }
       writeJsonAtomic(workPath(root, "goal-selection.json"), file)
+      refreshRunState(root, {
+        decision: {
+          by: "orchestrator",
+          type: "goal.select",
+          summary: "业务目标已落定（source=user，自定义目标）",
+          refs: [workPath(root, "goal-selection.json")],
+        },
+      })
       return JSON.stringify({
         ok: true,
         action: "select",
-        file: ".work/goal-selection.json",
+        file: workPath(root, "goal-selection.json"),
         source: file.source,
         confidence: file.confidence,
         goal: file.goal,
@@ -394,11 +403,19 @@ export default tool({
       score: candidate.score,
     }
     writeJsonAtomic(workPath(root, "goal-selection.json"), file)
+    refreshRunState(root, {
+      decision: {
+        by: "orchestrator",
+        type: "goal.select",
+        summary: `业务目标已落定（source=${source}，candidate=${candidate.id}）`,
+        refs: [workPath(root, "goal-selection.json")],
+      },
+    })
 
     return JSON.stringify({
       ok: true,
       action: "select",
-      file: ".work/goal-selection.json",
+      file: workPath(root, "goal-selection.json"),
       candidateId: candidate.id,
       source,
       confidence: candidate.confidence,

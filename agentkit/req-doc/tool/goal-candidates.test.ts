@@ -10,6 +10,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { seedRun, testWorkPath } from "../test-helpers"
+import { workPath } from "../lib/constants"
 import goalCandidates from "./goal-candidates"
 
 let root: string
@@ -96,7 +97,7 @@ describe("goal-candidates：submit 证据校验", () => {
     const result = await run({ action: "submit", candidates: [CANDIDATE_HIGH, CANDIDATE_MEDIUM] })
 
     expect(result.ok).toBe(true)
-    expect(result.file).toBe(".work/goals.json")
+    expect(result.file).toBe(workPath(root, "goals.json"))
     expect(result.candidates.find((item: any) => item.id === "G1").confidence).toBe("high")
     expect(result.candidates.find((item: any) => item.id === "G2").confidence).toBe("medium")
     const saved = readWork("goals.json")

@@ -38,8 +38,8 @@ describe("req-doc retention：引用可达性 + 窗口", () => {
       JSON.stringify({ businessName: "订单域", findings: [{ id: "C1", refs: ["revisions/sec1/0001.json"] }] }),
     )
     const plan = planRetention(root, { windowDays: 30 })
-    expect(plan.deletes).toContain(path.relative(root, stale).split(path.sep).join("/"))
-    expect(plan.deletes).not.toContain(path.relative(root, referenced).split(path.sep).join("/"))
+    expect(plan.deletes).toContain(stale)
+    expect(plan.deletes).not.toContain(referenced)
   })
 
   it("apply 生成 inventory 摘要并写 retention.cleanup 审计事件", () => {

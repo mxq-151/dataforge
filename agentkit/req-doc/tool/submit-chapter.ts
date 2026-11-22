@@ -1,11 +1,11 @@
 /**
- * 单章结构化提交（第 1/2/4–9 章）：R12 校验通过才写 .work/sec{N}.json。
+ * 单章结构化提交（第 1/2/4–9 章）：R12 校验通过才写 run 目录下的 sec{N}.json。
  * 第 3 章必须走 submit-metrics-batch。
  */
 import { tool } from "@opencode-ai/plugin"
-import path from "node:path"
 import { z } from "zod"
 import { recordChildResult } from "../lib/child-results"
+import { refreshRunState } from "../lib/run-state"
 import {
   CHAPTER_IDS,
   nowIso,
@@ -20,7 +20,7 @@ import { CHAPTER_PAYLOAD_SCHEMAS, chapterFieldSpec, flattenIssues } from "../lib
 
 export default tool({
   description:
-    "提交单章结构化 JSON（仅 1/2/4~9 章）。按 schema.ts 校验该章字段，通过后写入 .work/sec{N}.json；失败不落盘并返回错误码。第 3 章请用 submit-metrics-batch。",
+    "提交单章结构化 JSON（仅 1/2/4~9 章）。按 schema.ts 校验该章字段，通过后写入 run 目录下的 sec{N}.json；失败不落盘并返回错误码。第 3 章请用 submit-metrics-batch。",
   args: {
     chapter: z.number().int().min(1).max(9).describe("章节编号 1~9，不能是 3"),
     payload: z.unknown().describe("该章节的结构化对象，字段见 schema.ts 对应 Chapter{n}Schema"),
@@ -78,15 +78,23 @@ export default tool({
       status: "ok",
       summary: `第 ${chapter} 章已提交 revision=${revision}`,
       evidenceRefs: [],
-      artifacts: [path.relative(root, file)],
+      artifacts: [file],
       gaps: [],
       sessionId: context.sessionID,
+    })
+    refreshRunState(root, {
+      decision: {
+        by: "chapter-writer",
+        type: "chapter.submit",
+        summary: `第 ${chapter} 章提交 revision=${revision}`,
+        refs: [file],
+      },
     })
 
     return JSON.stringify({
       ok: true,
       chapter,
-      file: path.relative(root, file),
+      file,
       revision,
       sessionId: context.sessionID,
       message: `第 ${chapter} 章已写入中间态。`,

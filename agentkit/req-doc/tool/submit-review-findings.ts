@@ -1,11 +1,11 @@
 /**
- * 收集 C 类审查结论 → .work/review.json；可选把累积结论渲染为 docs/{业务}_审查报告.md。
+ * 收集 C 类审查结论 → run 目录下的 review.json；可选把累积结论渲染为 docs/{业务}_审查报告.md。
  * C 类结论必须带证据（evidence 引用原文片段），无证据的结论在 schema 层即被拒。
  */
 import { tool } from "@opencode-ai/plugin"
-import path from "node:path"
 import { z } from "zod"
 import { recordChildResult } from "../lib/child-results"
+import { refreshRunState } from "../lib/run-state"
 import {
   appendRunEvent,
   nowIso,
@@ -39,7 +39,7 @@ function cellSafe(value: unknown): string {
 
 export default tool({
   description:
-    "提交 C 类逻辑审查结论（自洽/可度量/可落数/分摊合理），必须带原文证据。结果累积到 .work/review.json；复审可用 updates 只提交状态变化；finalize=true 时额外生成 docs/{业务}_审查报告.md。",
+    "提交 C 类逻辑审查结论（自洽/可度量/可落数/分摊合理），必须带原文证据。结果累积到 run 目录下的 review.json；复审可用 updates 只提交状态变化；finalize=true 时额外生成 docs/{业务}_审查报告.md。",
   args: {
     findings: z.array(z.unknown()).optional().describe("新增或整条覆盖的审查结论，字段见 ReviewFindingSchema"),
     updates: z
@@ -62,7 +62,7 @@ export default tool({
       return JSON.stringify({
         ok: false,
         code: "E_ARG_CONTEXT",
-        message: "缺少 .work/context.json 或其中没有 businessName，请先调用 extract-context。",
+        message: "缺少 run 目录下的 context.json 或其中没有 businessName，请先调用 extract-context。",
       })
     }
 
@@ -163,7 +163,7 @@ export default tool({
         ),
       ]
       writeTextAtomic(reviewReportPath(root, businessName), `${lines.join("\n")}\n`)
-      reportFile = `docs/${businessName}_审查报告.md`
+      reportFile = reviewReportPath(root, businessName)
     }
 
     const openBlockers = findings.filter((item) => item.severity === "blocker" && item.status === "open")
@@ -171,19 +171,27 @@ export default tool({
       status: openBlockers.length > 0 ? "partial" : "ok",
       summary: `审查完成：blocker ${stats.blocker} / major ${stats.major} / minor ${stats.minor}`,
       evidenceRefs: [...new Set(findings.flatMap((item) => (Array.isArray(item.refs) ? item.refs : [])))],
-      artifacts: [path.relative(root, file), ...(reportFile ? [reportFile] : [])],
+      artifacts: [file, ...(reportFile ? [reportFile] : [])],
       gaps: openBlockers.map((item) => `${item.id}:${item.claim}`),
       sessionId: context.sessionID,
     })
     appendRunEvent(root, {
       type: "review.submit",
-      refs: [path.relative(root, file), ...(reportFile ? [reportFile] : [])],
+      refs: [file, ...(reportFile ? [reportFile] : [])],
       detail: stats,
+    })
+    refreshRunState(root, {
+      decision: {
+        by: "logic-reviewer",
+        type: "review.submit",
+        summary: `审查更新：新增 ${incoming.length} / 更新 ${updates.length}，blocker ${stats.blocker}`,
+        refs: [file, ...(reportFile ? [reportFile] : [])],
+      },
     })
 
     return JSON.stringify({
       ok: true,
-      file: path.relative(root, file),
+      file,
       reportFile,
       accepted: incoming.length,
       updated: updates.length,

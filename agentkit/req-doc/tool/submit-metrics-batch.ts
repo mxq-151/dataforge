@@ -3,9 +3,9 @@
  * 整批原子：任一条不通过则整批不落盘，返回逐条原因。
  */
 import { tool } from "@opencode-ai/plugin"
-import path from "node:path"
 import { z } from "zod"
 import { recordChildResult } from "../lib/child-results"
+import { refreshRunState } from "../lib/run-state"
 import {
   CALIBER_PARTS,
   DELIVERY_LAYERS,
@@ -56,7 +56,7 @@ function checkDimensionText(value: string): string[] {
 }
 
 export default tool({
-  description: `分批提交第 3 章指标（每批最多 ${METRIC_BATCH_LIMIT} 条）。内置 R18 字段形状、R09 口径五项、R11 维度格式、R08 全局唯一性校验；整批通过才合并进 .work/sec3.json。`,
+  description: `分批提交第 3 章指标（每批最多 ${METRIC_BATCH_LIMIT} 条）。内置 R18 字段形状、R09 口径五项、R11 维度格式、R08 全局唯一性校验；整批通过才合并进 run 目录下的 sec3.json。`,
   args: {
     metrics: z.array(z.unknown()).min(1).describe(`指标数组，长度 <= ${METRIC_BATCH_LIMIT}`),
     note: z.string().optional().describe("本批次的说明，例如「第一批：交易域核心指标」"),
@@ -185,9 +185,17 @@ export default tool({
         status: "ok",
         summary: `第 3 章本批 ${accepted.length} 条已合并，revision=${nextState.revision}`,
         evidenceRefs: [],
-        artifacts: [path.relative(root, secPath(root, 3))],
+        artifacts: [secPath(root, 3)],
         gaps: [],
         sessionId: context.sessionID,
+      })
+      refreshRunState(root, {
+        decision: {
+          by: "metrics-writer",
+          type: "metrics.batch",
+          summary: `第 3 章合并 ${accepted.length} 条指标 revision=${nextState.revision}`,
+          refs: [secPath(root, 3)],
+        },
       })
       response = JSON.stringify({
         ok: true,

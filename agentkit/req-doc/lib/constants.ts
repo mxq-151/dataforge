@@ -9,13 +9,17 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { nowIso, readJson, writeJsonAtomic } from "../../shared/lib/io"
+import {
+  kitRoot as sharedKitRoot,
+  procsIndexPath,
+  readRunMeta,
+  upsertIndexRun,
+  upsertRunMeta,
+} from "../../shared/lib/procs"
 
 export { nowIso, readJson, updateJson, writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
 
 // ── 路径 ────────────────────────────────────────────────────────────────
-export const WORK_DIR = ".work"
-export const RUNS_DIR = "runs"
-export const RUN_INDEX_FILE = "runs.index.json"
 export const RUN_FILE = "run.json"
 export const DOCS_DIR = "docs"
 export const DOC_SUFFIX = "_开发需求.md"
@@ -152,7 +156,7 @@ export function qualityRuleTypeOf(value: string | undefined | null): QualityRule
   return QUALITY_RULE_TYPES.find((item) => item.code === text || item.label === text) ?? null
 }
 
-/** 每批提交的指标上限（跨批由 .work/sec3.json 累积去重）。 */
+/** 每批提交的指标上限（跨批由 run 目录下的 sec3.json 累积去重）。 */
 export const METRIC_BATCH_LIMIT = 5
 
 /** 计算口径五项要素（用户规范已展开，属「已解析」的外部引用）。 */
@@ -421,7 +425,7 @@ export type RunIndexEntry = {
 
 export type RunIndex = {
   version: 1
-  activeRunId: string | null
+  activeByKit: Record<string, string | null>
   runs: RunIndexEntry[]
 }
 
@@ -448,21 +452,20 @@ export function newReqRunId(): string {
 }
 
 export function indexPath(root: string): string {
-  return path.join(root, WORK_DIR, RUN_INDEX_FILE)
+  return procsIndexPath(root)
 }
 
+/** 当前项目在机器级 procs 下的 req-doc run 目录。 */
 export function runDir(root: string, runId: string): string {
-  return path.join(root, WORK_DIR, RUNS_DIR, runId)
+  return sharedKitRoot(root, runId, "req-doc")
 }
 
-export function readRunIndex(root: string): RunIndex | null {
-  const index = readJson<RunIndex>(indexPath(root))
-  if (!index || index.version !== 1 || !Array.isArray(index.runs)) return null
-  return index
+export function readRunIndex(root: string): any | null {
+  return readJson<any>(indexPath(root))
 }
 
 export function activeRunId(root: string): string | null {
-  return readRunIndex(root)?.activeRunId ?? null
+  return readRunIndex(root)?.activeByKit?.["req-doc"] ?? null
 }
 
 /** 旧扁平文件名 → 新 run 目录内的位置；调用方不需要感知目录拆分。 */
@@ -502,29 +505,28 @@ export function revisionPath(root: string, chapter: number, revision: number): s
 export function readRunState(root: string): ReqRunState | null {
   const runId = activeRunId(root)
   if (!runId) return null
-  const state = readJson<ReqRunState>(path.join(runDir(root, runId), RUN_FILE))
-  if (!state || typeof state.runId !== "string" || !isSafeReqRunId(state.runId)) return null
-  return state
+  const meta = readRunMeta(root, runId)
+  const kit = meta?.kits?.["req-doc"] as Partial<ReqRunState> | undefined
+  if (!kit || typeof kit.businessName !== "string") return null
+  return {
+    runId,
+    businessName: kit.businessName,
+    parentSessionId: kit.parentSessionId ?? null,
+    parentSessionIdSource: kit.parentSessionIdSource ?? "unavailable",
+    createdAt: meta?.createdAt ?? nowIso(),
+    updatedAt: meta?.updatedAt ?? nowIso(),
+    previousBusinessNames: kit.previousBusinessNames ?? [],
+  }
 }
 
 export function writeRunState(root: string, state: ReqRunState): void {
-  writeJsonAtomic(path.join(runDir(root, state.runId), RUN_FILE), state)
-  const index = readRunIndex(root) ?? { version: 1 as const, activeRunId: null, runs: [] }
-  const entry: RunIndexEntry = {
-    runId: state.runId,
+  upsertRunMeta(root, state.runId, "req-doc", {
     businessName: state.businessName,
-    status: "active",
-    createdAt: state.createdAt,
-    updatedAt: state.updatedAt,
-  }
-  const existing = index.runs.findIndex((run) => run.runId === state.runId)
-  if (existing >= 0) index.runs[existing] = entry
-  else index.runs.push(entry)
-  for (const run of index.runs) {
-    if (run.runId !== state.runId && run.status === "active") run.status = "archived"
-  }
-  index.activeRunId = state.runId
-  writeJsonAtomic(indexPath(root), index)
+    parentSessionId: state.parentSessionId,
+    parentSessionIdSource: state.parentSessionIdSource,
+    previousBusinessNames: state.previousBusinessNames ?? [],
+  })
+  upsertIndexRun(root, state.runId, "req-doc", undefined, { active: true })
 }
 
 export type RunEvent = {
@@ -543,7 +545,9 @@ export function appendRunEvent(
   const runId = event.runId ?? activeRunId(root)
   if (!runId) return
   const record: RunEvent = { ts: nowIso(), runId, ...event }
-  fs.appendFileSync(path.join(runDir(root, runId), "events.ndjson"), `${JSON.stringify(record)}\n`, "utf8")
+  const file = path.join(runDir(root, runId), "events.ndjson")
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.appendFileSync(file, `${JSON.stringify(record)}\n`, "utf8")
 }
 
 export function secPath(root: string, id: ChapterId): string {

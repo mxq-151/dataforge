@@ -1,5 +1,5 @@
 /**
- * S0：抽取目标文档上下文 → .work/context.json
+ * S0：抽取目标文档上下文 → run 目录下的 context.json
  * 只回传摘要（标题树、已有指标名、缺失章节），不回传正文，避免把旧文档塞进上下文。
  */
 import fs from "node:fs"
@@ -7,7 +7,9 @@ import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
 import { checkBusinessName } from "../lib/business-name"
+import { refreshRunState } from "../lib/run-state"
 import { budgetNote, initBudget } from "../lib/budget"
+import { normalizeHost, procsRoot, runRoot } from "../../shared/lib/procs"
 import { toolFail, toolOk } from "../lib/result"
 import {
   CHAPTERS,
@@ -70,7 +72,7 @@ function clearStaleWorkFiles(root: string): void {
 
 export default tool({
   description:
-    "S0 上下文抽取：读取目标需求文档（若存在），输出标题树、已有指标名、已存在章节、需求描述到 .work/context.json；同时清理上一轮的推断产物。返回摘要而非正文。",
+    "S0 上下文抽取：读取目标需求文档（若存在），输出标题树、已有指标名、已存在章节、需求描述到 run 目录下的 context.json；同时清理上一轮的推断产物。返回摘要而非正文。",
   args: {
     businessName: z.string().min(1).describe("业务名称，用于拼 docs/{业务名称}_开发需求.md"),
     requestText: z
@@ -84,7 +86,7 @@ export default tool({
     runId: z
       .string()
       .optional()
-      .describe("续跑或业务改名时显式传入 .work/run.json 里的 runId；不传则按业务名匹配旧 run 或新建"),
+      .describe("续跑或业务改名时显式传入 run 目录下的 run.json 里的 runId；不传则按业务名匹配旧 run 或新建"),
   },
   async execute(args, context) {
     const root = context.directory
@@ -97,7 +99,7 @@ export default tool({
     // 但含路径分隔符的名字永远不放行——那是越界写。
     const resumable = exists && path.basename(businessName) === businessName && !businessName.includes("..")
     if (!verdict.ok && !resumable) {
-      // 不写 .work/context.json：后续工具都以它为事实源，一旦落盘就会带着错误业务名继续跑。
+      // 不写 run 目录下的 context.json：后续工具都以它为事实源，一旦落盘就会带着错误业务名继续跑。
       return toolFail(verdict.code, verdict.reason, {
         businessName: args.businessName,
         reason: verdict.reason,
@@ -169,6 +171,10 @@ export default tool({
     const payload = {
       runId,
       runIdSource,
+      projectRoot: root,
+      host: normalizeHost(),
+      procsRoot: procsRoot(root),
+      runRoot: runRoot(root, runId),
       parentSessionId,
       parentSessionIdSource: runState.parentSessionIdSource,
       previousBusinessNames,
@@ -185,10 +191,20 @@ export default tool({
     }
     writeJsonAtomic(workPath(root, "context.json"), payload)
     initBudget(root)
+    refreshRunState(root, { resetFinalize: true })
 
     return toolOk({
       runId: payload.runId,
       runIdSource,
+      projectRoot: payload.projectRoot,
+      host: payload.host,
+      procsRoot: payload.procsRoot,
+      runRoot: payload.runRoot,
+      contextPath: workPath(root, "context.json"),
+      inventoryPath: workPath(root, "data-inventory.json"),
+      goalSelectionPath: workPath(root, "goal-selection.json"),
+      budgetPath: workPath(root, "budget.json"),
+      statePath: workPath(root, "state.json"),
       parentSessionId,
       parentSessionIdSource: payload.parentSessionIdSource,
       previousBusinessNames,

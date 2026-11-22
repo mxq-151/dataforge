@@ -3,7 +3,7 @@
  *
  * 目标：在写需求之前，把「这个业务在平台上真实有什么」摊开——
  * 相关表、表结构/负责人/主题域、已有指标、质量摘要，以及可选的样例预览聚合。
- * 结果写入 `.work/data-inventory.json`，供后续候选目标与审查复用。
+ * 结果写入 `run 目录下的 data-inventory.json`，供后续候选目标与审查复用。
  *
  * 边界（写死在代码里，不指望模型记住远处的小字）：
  * - 只读：只走 `/api/asset/**` 与 `/api/metadata/indicators/**`，不写任何平台数据；
@@ -15,6 +15,7 @@
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
 import { nowIso, workPath, writeJsonAtomic } from "../lib/constants"
+import { refreshRunState } from "../lib/run-state"
 import {
   assetSearch,
   assetTableDetail,
@@ -191,7 +192,7 @@ function aggregatePreview(tableId: number, tableRef: string, preview: { columns?
 export default tool({
   description:
     "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；"
-    + "结果写入 .work/data-inventory.json。有界（检索≤3、表≤8、HTTP≤14、单次8s），预览默认关闭、质量摘要默认开启；"
+    + "结果写入 run 目录下的 data-inventory.json。有界（检索≤3、表≤8、HTTP≤14、单次8s），预览默认关闭、质量摘要默认开启；"
     + "auth/unavailable/业务错误只降级不中断写作，禁止编造。",
   args: {
     businessName: z.string().min(1).describe("业务名称，作为首选检索词"),
@@ -518,6 +519,7 @@ export default tool({
       gaps,
     }
     writeJsonAtomic(workPath(root, "data-inventory.json"), full)
+    refreshRunState(root)
 
     const requirements = STATUS_REQUIREMENTS[status] ?? []
 
@@ -527,7 +529,7 @@ export default tool({
       source: "asset-catalog",
       env: args.env ?? null,
       keywords,
-      file: ".work/data-inventory.json",
+      file: workPath(root, "data-inventory.json"),
       stats,
       budget: budgetNote(root),
       tables: tables.slice(0, MAX_TABLES_LIMIT).map((table) => ({
@@ -576,9 +578,9 @@ export default tool({
       requirements,
       note:
         status === "ok"
-          ? "已写入 .work/data-inventory.json；表名/字段名仅供理解与落数判断，禁止写进需求正文（R15）。"
+          ? "已写入 run 目录下的 data-inventory.json；表名/字段名仅供理解与落数判断，禁止写进需求正文（R15）。"
           : status === "partial"
-            ? "已写入 .work/data-inventory.json；部分数据未取全（接口失败或预算耗尽），未核实项需登记第 9 章，表名/字段名不得写进正文（R15）。"
+            ? "已写入 run 目录下的 data-inventory.json；部分数据未取全（接口失败或预算耗尽），未核实项需登记第 9 章，表名/字段名不得写进正文（R15）。"
             : "数据摸底不可用：不要中断写作，按用户口述继续，并把未能核实的源系统/指标登记第 9 章。",
     })
   },

@@ -31,7 +31,7 @@ const clip = (value: unknown, max = 40): string => {
 
 export default tool({
   description:
-    "审查状态摘要：返回 blocker/major/minor 计数、open 条目的 id 与一句话、fixed 数量、是否可收口。编排器判断下一步时用它，不要读 .work/review.json 全文。",
+    "审查状态摘要：返回 blocker/major/minor 计数、open 条目的 id 与一句话、fixed 数量、是否可收口。编排器判断下一步时用它，不要读 run 目录下的 review.json 全文。",
   args: {
     limit: z.number().int().min(1).max(20).optional().describe("最多返回多少条 open 明细，默认 8"),
   },
