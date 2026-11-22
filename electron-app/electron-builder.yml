@@ -52,6 +52,10 @@ asar: false
 npmRebuild: false
 buildDependenciesFromSource: false
 
+# 无证书打包时给 macOS 产物做 ad-hoc 签名（密封 bundle 资源），
+# 否则拷到别的 Mac 会被 Gatekeeper 判为「已损坏」；见 afterPack.js 头部说明
+afterPack: ./afterPack.js
+
 mac:
   category: public.app-category.developer-tools
   icon: ../build/icon.icns
