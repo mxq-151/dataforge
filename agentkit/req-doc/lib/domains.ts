@@ -31,6 +31,8 @@ export type DomainTable = {
   basis: DomainBasis
   /** 一句话说明归属依据（命中字段 + 关键词），供返回值与 domains.json 展示。 */
   reason: string
+  /** 若该表是从小域并入「其他数据」，保留原主题域名，便于追溯。 */
+  sourceDomain?: string
 }
 
 export type DomainGroup = {
@@ -41,8 +43,15 @@ export type DomainGroup = {
   /** 内容归属匹配用关键词（域语义词），用于把指标/交付对象分到域。 */
   keywords: string[]
   tables: DomainTable[]
+  /** 合并后的域表数低于下限：结构上仍出完整 9 章，但归属依据是 weak 的。 */
+  weak?: boolean
+  weakReason?: string
+  /** 由哪些小域合并而来（含「其他数据」自身）。 */
+  mergedFrom?: string[]
 }
 
+/** 主题域下限：少于该表数的域不单独成目录，并入「其他数据」。 */
+export const MIN_DOMAIN_TABLES = 3
 
 type ThemeRule = { name: string; keywords: string[] }
 
@@ -145,8 +154,17 @@ function keywordsOf(name: string): string[] {
 
 type Bucket = { name: string; basis: DomainBasis; keywords: string[]; tables: DomainTable[] }
 
-/** 把库表聚成主题域；返回顺序按表数从多到少、同数按名称排序。 */
-export function groupInventoryDomains(input: DomainTableInput[] | undefined | null): DomainGroup[] {
+type MergeableBucket = Bucket & { weak?: boolean; weakReason?: string; mergedFrom?: string[] }
+
+/**
+ * 把库表聚成主题域；返回顺序按表数从多到少、同数按名称排序。
+ * 少于 `minTableCount`（默认 MIN_DOMAIN_TABLES）的域并入「其他数据」；
+ * 若合并后仍不足下限，只保留一个合并域并标 weak，不生成空壳文档。
+ */
+export function groupInventoryDomains(
+  input: DomainTableInput[] | undefined | null,
+  options: { minTableCount?: number } = {},
+): DomainGroup[] {
   const tables = (input ?? []).filter((item) => Boolean(tableRefOf(item)))
   if (tables.length === 0) {
     return [{ name: NO_CLUE_DOMAIN, code: "pending", keywords: [NO_CLUE_DOMAIN], tables: [] }]
@@ -193,7 +211,51 @@ export function groupInventoryDomains(input: DomainTableInput[] | undefined | nu
     byTheme.set(theme, bucket)
   }
 
-  const buckets = [...byTopic.values(), ...byCode.values(), ...byTheme.values()]
+  const minTableCount = Math.max(1, Math.floor(options.minTableCount ?? MIN_DOMAIN_TABLES))
+  const initial: MergeableBucket[] = [...byTopic.values(), ...byCode.values(), ...byTheme.values()]
+  initial.sort((a, b) => b.tables.length - a.tables.length || a.name.localeCompare(b.name, "zh-CN"))
+
+  const small = initial.filter((bucket) => bucket.tables.length < minTableCount)
+  let buckets: MergeableBucket[] = initial.filter((bucket) => bucket.tables.length >= minTableCount)
+
+  if (small.length) {
+    const mergedTables = small.flatMap((bucket) =>
+      bucket.tables.map((table) => ({
+        ...table,
+        sourceDomain: bucket.name,
+        reason: `原主题域「${bucket.name}」；${table.reason}`,
+      })),
+    )
+    const mergedFrom = small.map((bucket) => bucket.name)
+    const otherIndex = buckets.findIndex((bucket) => bucket.name === FALLBACK_DOMAIN)
+    if (otherIndex >= 0) {
+      const other = buckets[otherIndex]
+      buckets[otherIndex] = {
+        ...other,
+        tables: [...other.tables, ...mergedTables],
+        mergedFrom: [...new Set([...(other.mergedFrom ?? []), ...mergedFrom])],
+      }
+    } else {
+      buckets.push({
+        name: FALLBACK_DOMAIN,
+        basis: "fallback",
+        keywords: keywordsOf(FALLBACK_DOMAIN),
+        tables: mergedTables,
+        mergedFrom,
+      })
+    }
+  }
+
+  // 合并后仍不足下限：明确标 weak，说明表数少与归属依据弱。
+  buckets = buckets.map((bucket) => {
+    if (bucket.tables.length >= minTableCount) return bucket
+    return {
+      ...bucket,
+      weak: true,
+      weakReason: `合并后仅 ${bucket.tables.length} 张表，仍少于下限 ${minTableCount} 张；归属依据 weak`,
+    }
+  })
+
   buckets.sort((a, b) => b.tables.length - a.tables.length || a.name.localeCompare(b.name, "zh-CN"))
 
   const used = new Set<string>()
@@ -204,6 +266,8 @@ export function groupInventoryDomains(input: DomainTableInput[] | undefined | nu
       code: uniqueCode(base, used, index + 1),
       keywords: bucket.keywords,
       tables: bucket.tables,
+      ...(bucket.weak ? { weak: true, weakReason: bucket.weakReason } : {}),
+      ...(bucket.mergedFrom?.length ? { mergedFrom: bucket.mergedFrom } : {}),
     }
   })
 }

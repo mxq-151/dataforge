@@ -203,7 +203,10 @@ export type CollectInventoryResult = {
       name: string
       code: string
       tableCount: number
-      tables: Array<{ ref: string; basis: string; reason: string }>
+      weak?: boolean
+      weakReason?: string
+      mergedFrom?: string[]
+      tables: Array<{ ref: string; basis: string; reason: string; sourceDomain?: string }>
     }>
     indicators: Array<Record<string, unknown>>
     quality: Array<Record<string, unknown>>
@@ -348,7 +351,14 @@ export function inventoryPayload(full: InventoryFile): CollectInventoryResult["p
       name: domain.name,
       code: domain.code,
       tableCount: domain.tables.length,
-      tables: domain.tables.slice(0, 6).map((table) => ({ ref: table.ref, basis: table.basis, reason: table.reason })),
+      ...(domain.weak ? { weak: true, weakReason: domain.weakReason } : {}),
+      ...(domain.mergedFrom?.length ? { mergedFrom: domain.mergedFrom } : {}),
+      tables: domain.tables.slice(0, 6).map((table) => ({
+        ref: table.ref,
+        basis: table.basis,
+        reason: table.reason,
+        ...(table.sourceDomain ? { sourceDomain: table.sourceDomain } : {}),
+      })),
     })),
     indicators: full.indicators.slice(0, 8).map((item) => ({
       id: item.id,

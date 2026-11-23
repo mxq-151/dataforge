@@ -1,5 +1,5 @@
-import{b as H,c as J}from"./chunks/chunk-QKWRUK6F.js";import{a as O,c as U}from"./chunks/chunk-2UIXWYAE.js";import{e as C,g as K}from"./chunks/chunk-SK575KNV.js";import{a as W,e as A,f as X}from"./chunks/chunk-VGTSNHBE.js";
-import"./chunks/chunk-Z4UC6PUK.js";import{a as L}from"./chunks/chunk-MFA4K27N.js";import{I as _,J as E,M as c,N as $,O as M,P as Z,b as B,e as h,f as F,g as k,h as z}from"./chunks/chunk-SXFJNJWA.js";import"./chunks/chunk-2LBRKFG4.js";
+import{b as H,c as J}from"./chunks/chunk-Q6T3RMGX.js";import{a as O,c as U}from"./chunks/chunk-2UIXWYAE.js";import{e as C,g as K}from"./chunks/chunk-SK575KNV.js";import{a as W,e as A,f as X}from"./chunks/chunk-VGTSNHBE.js";
+import"./chunks/chunk-GNXIFJ6X.js";import{a as L}from"./chunks/chunk-MFA4K27N.js";import{I as _,J as E,M as c,N as $,O as M,P as Z,b as B,e as h,f as F,g as k,h as z}from"./chunks/chunk-SXFJNJWA.js";import"./chunks/chunk-2LBRKFG4.js";
 import"./chunks/chunk-J2XL2BCB.js";import{a as x}from"./chunks/chunk-RQNZHQE3.js";import{a as R}from"./chunks/chunk-X6B6YRKW.js";import te from"node:fs";var Q=4e3,ne=["data-inventory.json","goals.json","goal-selection.json"];function oe(o){let n=(o??"").replace(/\r\n?/g,`
 `).trim();return n?n.length<=Q?{text:n,truncated:!1}:{text:`${n.slice(0,Q)}
 \u2026\uFF08\u5DF2\u622A\u65AD\uFF09`,truncated:!0}:{text:"",truncated:!1}}R(oe,"normalizeRequestText");function se(o){for(let n of ne)te.rmSync(c(o,n),{force:!0})}R(se,"clearStaleWorkFiles");function V(o,n){

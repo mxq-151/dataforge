@@ -297,7 +297,14 @@ export default tool({
       code: item.domain.code,
       dir: `requirement-docs/${item.domain.name}/`,
       tableCount: item.domain.tables.length,
-      tables: item.domain.tables.map((table) => ({ ref: table.ref, basis: table.basis, reason: table.reason })),
+      ...(item.domain.weak ? { weak: true, weakReason: item.domain.weakReason } : {}),
+      ...(item.domain.mergedFrom?.length ? { mergedFrom: item.domain.mergedFrom } : {}),
+      tables: item.domain.tables.map((table) => ({
+        ref: table.ref,
+        basis: table.basis,
+        reason: table.reason,
+        ...(table.sourceDomain ? { sourceDomain: table.sourceDomain } : {}),
+      })),
       chapters: CHAPTERS.filter((chapter) => item.bodies[chapter.id] !== undefined).map((chapter) => ({
         id: chapter.id,
         title: chapter.title,
@@ -364,6 +371,8 @@ export default tool({
         deliveryPath: item.delivery.map ? file : null,
         reviewPath: reviewReportRunPath(root),
         tableCount: item.domain.tables.length,
+        ...(item.domain.weak ? { weak: true, weakReason: item.domain.weakReason } : {}),
+        ...(item.domain.mergedFrom?.length ? { mergedFrom: item.domain.mergedFrom } : {}),
         tables: item.domain.tables,
       }
     })
@@ -395,6 +404,8 @@ export default tool({
         deliveryPath: item.deliveryPath,
         reviewPath: item.reviewPath,
         tableCount: item.tableCount,
+        ...(item.weak ? { weak: true, weakReason: item.weakReason } : {}),
+        ...(item.mergedFrom?.length ? { mergedFrom: item.mergedFrom } : {}),
       })),
       finalizedAt: nowIso(),
     })
@@ -415,6 +426,7 @@ export default tool({
         dir: item.dir,
         tableCount: item.tableCount,
         metrics: item.metrics,
+        ...(item.weak ? { weak: true } : {}),
       })),
       domainCount: domains.length,
       docBytes: totalBytes,

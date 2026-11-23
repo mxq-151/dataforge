@@ -3,7 +3,7 @@
  * 验证「按数据划分、每张表都有归属依据、无 topic/domainCode 时按注释聚类」。
  */
 import { describe, expect, it } from "vitest"
-import { bestDomainFor, groupInventoryDomains } from "./domains"
+import { MIN_DOMAIN_TABLES, bestDomainFor, groupInventoryDomains } from "./domains"
 
 const TEST_DB_TABLES = [
   ["test_db.call_center", "呼叫中心维度表"],
@@ -38,41 +38,74 @@ const tables = TEST_DB_TABLES.map(([ref, comment], index) => ({ id: index + 1, r
 describe("groupInventoryDomains：按真实表注释划分主题域", () => {
   const domains = groupInventoryDomains(tables)
 
-  it("25 张表切成多个语义主题域，表数守恒", () => {
-    expect(domains.length).toBeGreaterThan(1)
+  it("默认下限 3：25 张表切成 4 个域，表数守恒", () => {
+    expect(MIN_DOMAIN_TABLES).toBe(3)
+    expect(domains.map((domain) => [domain.name, domain.tables.length])).toEqual([
+      ["销售渠道", 11],
+      ["客户与会员", 5],
+      ["商品与库存", 5],
+      ["其他数据", 4],
+    ])
     expect(domains.reduce((sum, domain) => sum + domain.tables.length, 0)).toBe(25)
   })
 
-  it("域名称是业务语义，不是库名拼接", () => {
+  it("少于下限的域不单独成目录，并入「其他数据」并保留来源域", () => {
     const names = domains.map((domain) => domain.name)
-    expect(names).toContain("销售渠道")
-    expect(names).toContain("客户与会员")
-    expect(names).toContain("商品与库存")
-    expect(names).toContain("时间与日历")
-    for (const name of names) expect(name).not.toContain("test_db")
+    expect(names).not.toContain("时间与日历")
+    expect(names).not.toContain("客户服务")
+    const other = domains.find((domain) => domain.name === "其他数据")!
+    expect(other.mergedFrom).toEqual(expect.arrayContaining(["时间与日历", "客户服务", "其他数据"]))
+    const callCenter = other.tables.find((table) => table.ref === "test_db.call_center")
+    expect(callCenter).toMatchObject({ sourceDomain: "客户服务", basis: "comment" })
+    expect(callCenter?.reason).toContain("原主题域「客户服务」")
+    expect(other.tables.find((table) => table.ref === "test_db.dbgen_version")).toMatchObject({
+      sourceDomain: "其他数据",
+    })
   })
 
-  it("每张表都带归属依据", () => {
+  it("每张表都带归属依据，表数少时标 weak 而不是丢表", () => {
     const all = domains.flatMap((domain) => domain.tables)
     expect(all).toHaveLength(25)
     for (const table of all) {
       expect(table.ref).toMatch(/^test_db\./)
       expect(table.reason.length).toBeGreaterThan(0)
     }
-    const callCenter = all.find((table) => table.ref === "test_db.call_center")
-    expect(callCenter).toMatchObject({ basis: "comment" })
-    expect(callCenter?.reason).toContain("呼叫")
-    expect(domains.find((domain) => domain.name === "其他数据")?.tables.map((table) => table.ref)).toContain(
-      "test_db.dbgen_version",
-    )
+    expect(domains.find((domain) => domain.name === "销售渠道")?.weak).toBeUndefined()
+    expect(domains.find((domain) => domain.name === "其他数据")?.weak).toBeUndefined()
+  })
+
+  it("下限可配置：调高阈值会继续合并，调低则不合并", () => {
+    const strict = groupInventoryDomains(tables, { minTableCount: 6 })
+    expect(strict.map((domain) => [domain.name, domain.tables.length])).toEqual([
+      ["其他数据", 14],
+      ["销售渠道", 11],
+    ])
+    const loose = groupInventoryDomains(tables, { minTableCount: 1 })
+    expect(loose.map((domain) => domain.name)).toContain("时间与日历")
+    expect(loose.map((domain) => domain.name)).toContain("客户服务")
+  })
+
+  it("合并后总数仍不足下限：只保留一个合并域并标 weak", () => {
+    const tiny = groupInventoryDomains([
+      { ref: "db.a", comment: "客户维度表" },
+      { ref: "db.b", comment: "商品维度表" },
+    ])
+    expect(tiny).toHaveLength(1)
+    expect(tiny[0]).toMatchObject({ name: "其他数据", weak: true })
+    expect(tiny[0].weakReason).toContain("少于下限 3 张")
+    expect(tiny[0].tables).toHaveLength(2)
+    expect(tiny[0].tables.map((table) => table.sourceDomain)).toEqual(["客户与会员", "商品与库存"])
   })
 
   it("topic / domainCode 优先于关键词聚类", () => {
-    const withTopic = groupInventoryDomains([
-      { ref: "db.a", comment: "客户维度表", topic: "会员主题" },
-      { ref: "db.b", comment: "商品维度表", topic: "会员主题" },
-      { ref: "db.c", comment: "客户维度表", domainCode: "crm" },
-    ])
+    const withTopic = groupInventoryDomains(
+      [
+        { ref: "db.a", comment: "客户维度表", topic: "会员主题" },
+        { ref: "db.b", comment: "商品维度表", topic: "会员主题" },
+        { ref: "db.c", comment: "客户维度表", domainCode: "crm" },
+      ],
+      { minTableCount: 1 },
+    )
     expect(withTopic.find((domain) => domain.name === "会员主题")?.tables).toHaveLength(2)
     expect(withTopic.find((domain) => domain.name === "crm")?.tables).toHaveLength(1)
   })

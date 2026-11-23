@@ -337,4 +337,53 @@ describe("finalize-doc 按域写正文与交付映射", () => {
     expect(handoff.domains.every((item: any) => Boolean(item.deliveryPath))).toBe(true)
   })
 
+
+  it("小域并入「其他数据」：保留来源域、标 weak，仍每域 9 章", async () => {
+    const root = workspace(
+      sections({
+        shortName: "pay_amt",
+        domainCode: "trade",
+        layer: "dws",
+        formula: "A/B",
+        unit: "元",
+        precision: 2,
+        nullHandling: "exclude",
+        dedupRule: "按订单号去重",
+        timeField: "支付时间",
+        sla: "T+1 08:00 前",
+        owner: "交易数据组",
+      }),
+    )
+    tempDirs.push(root)
+    fs.writeFileSync(
+      testWorkPath(root, "data-inventory.json"),
+      JSON.stringify({
+        status: "ok",
+        tables: [
+          { id: 1, ref: "test_db.store_sales", comment: "门店渠道销售事实表" },
+          { id: 2, ref: "test_db.customer", comment: "客户维度表" },
+        ],
+        candidates: [],
+      }),
+    )
+
+    const output = JSON.parse(String(await finalizeDoc.execute({ businessName: "零售业务" }, { directory: root } as never)))
+    expect(output.ok, JSON.stringify(output)).toBe(true)
+    expect(output.domainCount).toBe(1)
+    const domain = output.domains[0]
+    expect(domain).toMatchObject({ name: "其他数据", tableCount: 2, weak: true })
+    expect(domain.weakReason).toContain("少于下限 3 张")
+    expect(domain.mergedFrom).toEqual(expect.arrayContaining(["销售渠道", "客户与会员"]))
+    expect(domain.tables.map((table: any) => table.sourceDomain)).toEqual(["客户与会员", "销售渠道"])
+    expect(domain.chapters).toHaveLength(9)
+
+    const dir = path.join(root, "requirement-docs/其他数据")
+    expect(fs.readdirSync(dir).filter((name) => /^\d{2}_.+\.md$/.test(name))).toHaveLength(9)
+    expect(fs.readFileSync(path.join(dir, "01_需求背景.md"), "utf8")).toContain("# 其他数据 开发需求")
+
+    const handoff = JSON.parse(fs.readFileSync(output.handoff, "utf8"))
+    expect(handoff.domains).toHaveLength(1)
+    expect(handoff.domains[0]).toMatchObject({ name: "其他数据", weak: true })
+    expect(handoff.deliveryPath).toBe(output.delivery)
+  })
 });

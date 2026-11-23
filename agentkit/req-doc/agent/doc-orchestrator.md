@@ -119,7 +119,7 @@ S0 之后、S1 之前必须调用一次，不允许跳过。目的不是"找全�
 结果处理：
 
 1. 先读 `data-inventory` 返回值的 `status` 与表/指标/质量摘要；需要逐表明细时用 `review-context`，不要读旧扁平路径。
-2. `ok` / `partial`：把表、指标、质量摘要作为第 1/2/3/4 章的事实依据；`domains` 是本次主题域划分，S1 派发时把「本域相关的表与归属依据」一并给 writer，要求指标/交付对象写清 `domain` 或 `delivery.domainCode`；`partial` 时把失败的 scope 写进第 9 章。
+2. `ok` / `partial`：把表、指标、质量摘要作为第 1/2/3/4 章的事实依据；`domains` 是本次主题域划分（少于下限的小域已并入「其他数据」，表带 `sourceDomain`），S1 派发时把「本域相关的表与归属依据」一并给 writer，要求指标/交付对象写清 `domain` 或 `delivery.domainCode`；`partial` 时把失败的 scope 写进第 9 章。
 3. `auth` / `unavailable` / `bad_request` / `conflict`：**不中断写作**，明确告诉用户"当前无法读取资产目录，只能按你口述的目标继续"，并把未核实项登记第 9 章；不得把失败解释成"没有数据"。
 4. 未检索到相关表时，不要断言"平台没有数据"，只登记"未检索到"，并允许用户补充业务词。
 5. 预览 `status=failed` 只代表 Kyuubi 执行失败，**不代表表为空**；`status=ok` 且 `rowCount=0` 才是窗口内无数据。

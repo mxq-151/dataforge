@@ -2,7 +2,7 @@
   "kit": "dw-dev",
   "kitVersion": "1.3.0",
   "stateDir": ".dwagent",
-  "builtAt": "2026-11-23T05:38:21.526Z",
+  "builtAt": "2026-11-23T05:38:51.711Z",
   "files": [
     {
       "path": "agent/dw-code-reviewer.md",
