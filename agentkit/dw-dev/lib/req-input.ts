@@ -1,10 +1,11 @@
 /**
- * G1 需求输入：兼容「旧单文件 _开发需求.md」与「requirement-docs/ 章节目录」。
+ * G1 需求输入：兼容「旧单文件 _开发需求.md」与「requirement-docs/ 按域章节目录」。
  *
  * 目录布局约定（req-doc 唯一真源）：
- * - `requirement-docs/01_需求背景.md` … `09_待确认问题.md`；
- * - 业务名从首章 H1 读取；
- * - 交付映射不在最终目录，由 `<procsRoot>/req-doc/handoff.json` 指向。
+ * - `requirement-docs/{domain}/01_需求背景.md` … `09_待确认问题.md`；
+ * - `reqPath` 可以是域目录（推荐）或 `requirement-docs` 根目录（仅单域可直接解析）；
+ * - 业务名从章节的「> 业务名称：」元数据行读取，旧文档回退 H1；
+ * - 交付映射不在最终目录，由 `<procsRoot>/req-doc/handoff.json` 按域指向。
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -12,6 +13,7 @@ import { blocker, warning, type Finding } from "./schema"
 import { resolveDeliveryPath, resolveHandoffDelivery } from "./delivery"
 
 const CHAPTER_FILE_RE = /^(\d{2})_(.+)\.md$/
+const BUSINESS_META_RE = /^>\s*业务名称\s*[：:]\s*(.*)$/
 const REQUIRED_CHAPTERS = [1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 export type ReqChapter = { id: number; file: string; markdown: string }
@@ -32,7 +34,15 @@ function normalize(reqPath: string): string {
 }
 
 function businessNameOf(markdown: string): string | null {
-  for (const line of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n")
+  for (const line of lines) {
+    const meta = BUSINESS_META_RE.exec(line.trim())
+    if (meta) {
+      const name = meta[1].replace(/\s*开发需求\s*$/, "").trim()
+      if (name) return name
+    }
+  }
+  for (const line of lines) {
     const match = /^#(?!#)\s+(.+?)\s*$/.exec(line)
     if (!match) continue
     return match[1].replace(/\s*开发需求\s*$/, "").trim() || null
@@ -40,12 +50,17 @@ function businessNameOf(markdown: string): string | null {
   return null
 }
 
-function isRequirementDocsDir(root: string, reqPath: string): boolean {
+/** 需求目录：`requirement-docs` 根或它下面的一层域目录。 */
+function isRequirementDocsTarget(root: string, reqPath: string): boolean {
   const normalized = normalize(reqPath)
-  if (normalized.endsWith("requirement-docs")) return true
+  const segments = normalized.split("/")
+  const base = segments[segments.length - 1] ?? ""
+  const parent = segments[segments.length - 2] ?? ""
+  if (base === "requirement-docs") return true
+  if (parent !== "requirement-docs" || !base) return false
   try {
     const absolute = path.isAbsolute(normalized) ? normalized : path.join(root, normalized)
-    return fs.statSync(absolute).isDirectory() && path.basename(absolute) === "requirement-docs"
+    return fs.statSync(absolute).isDirectory()
   } catch {
     return false
   }
@@ -64,7 +79,7 @@ export function readReqInput(root: string, reqPath: string | undefined | null): 
   }
   if (!reqPath) return none
 
-  if (isRequirementDocsDir(root, reqPath)) {
+  if (isRequirementDocsTarget(root, reqPath)) {
     const absolute = path.isAbsolute(reqPath) ? reqPath : path.join(root, normalize(reqPath))
     const findings: Finding[] = []
     const files = fs.existsSync(absolute)
@@ -74,24 +89,25 @@ export function readReqInput(root: string, reqPath: string | undefined | null): 
       findings.push(
         blocker(
           "C01_REQ_CHAPTER_MISSING",
-          "requirement-docs/",
-          "需求目录下没有章节文件；请先跑 req-doc 的 finalize-doc 生成 01~09 章",
+          reqPath,
+          "需求目录下没有章节文件；请先跑 req-doc 的 finalize-doc 按域生成 01~09 章",
         ),
       )
       return { ...none, path: reqPath, exists: fs.existsSync(absolute), isDirectory: true, findings }
     }
 
+    const labelDir = normalize(reqPath)
     const chapters: ReqChapter[] = []
     for (const file of files) {
       const id = Number(CHAPTER_FILE_RE.exec(file)?.[1])
       const markdown = fs.readFileSync(path.join(absolute, file), "utf8")
-      chapters.push({ id, file: `requirement-docs/${file}`, markdown })
+      chapters.push({ id, file: `${labelDir}/${file}`, markdown })
     }
     const present = new Set(chapters.map((chapter) => chapter.id))
     for (const id of REQUIRED_CHAPTERS) {
       if (!present.has(id)) {
         findings.push(
-          blocker("C01_REQ_CHAPTER_MISSING", `第 ${id} 章`, `requirement-docs/ 缺少第 ${id} 章文件，G1 不能按残缺输入开跑`),
+          blocker("C01_REQ_CHAPTER_MISSING", `第 ${id} 章`, `${labelDir}/ 缺少第 ${id} 章文件，G1 不能按残缺输入开跑`),
         )
       }
     }
@@ -104,7 +120,7 @@ export function readReqInput(root: string, reqPath: string | undefined | null): 
         warning(
           "C11_DELIVERY_COVERAGE",
           "交付映射",
-          "未找到 req-doc handoff 指针或其中没有 deliveryPath：G1 只能按文档自由抽取，短名/域码可能不足",
+          "未找到该主题域的 req-doc handoff 交付映射（多域时请把 reqPath 指到 requirement-docs/{domain}）：G1 只能按文档自由抽取，短名/域码可能不足",
         ),
       )
     }

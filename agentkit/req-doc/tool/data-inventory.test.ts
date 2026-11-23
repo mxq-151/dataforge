@@ -326,6 +326,65 @@ describe("data-inventory：枚举上限与截断标记", () => {
     expect(calls.some((item) => item.includes("size=50"))).toBe(true)
   })
 
+  it("按库枚举走 retrieval 接口，databaseName=test_db 可列出 25 张表", async () => {
+    const items = Array.from({ length: 25 }, (_, index) => ({
+      kind: "table",
+      id: index + 1,
+      database: "test_db",
+      table: `t_${index + 1}`,
+      name: `t_${index + 1}`,
+      comment: `表${index + 1}`,
+    }))
+    const calls = stubFetch((url) => {
+      if (url.pathname === "/api/agent/retrieval/tables") return reply({ items, total: items.length })
+      const detail = url.pathname.match(/^\/api\/asset\/table\/(\d+)$/)
+      if (detail) return reply(DETAIL[101])
+      if (url.pathname.endsWith("/indicators")) return reply([])
+      if (url.pathname.endsWith("/quality")) return reply({ ruleCount: 0 })
+      return null
+    })
+
+    const result = await run({ businessName: "test_db", databaseName: "test_db", maxTables: 25 })
+
+    expect(result.tables).toHaveLength(25)
+    expect(result.candidates).toHaveLength(25)
+    expect(result.truncation).toMatchObject({
+      databaseName: "test_db",
+      databaseVia: "retrieval",
+      databaseDetailAvailable: true,
+      databaseItemsWithoutId: 0,
+      candidateCount: 25,
+      returnedTableCount: 25,
+    })
+    expect(calls.some((item) => item.startsWith("/api/agent/retrieval/tables"))).toBe(true)
+    expect(calls.some((item) => item.startsWith("/api/asset/search"))).toBe(false)
+  })
+
+  it("按库检索返回缺 id 时只列名并明确标记，不静默降级", async () => {
+    const items = Array.from({ length: 3 }, (_, index) => ({
+      kind: "table",
+      database: "test_db",
+      table: `t_${index + 1}`,
+      comment: `表${index + 1}`,
+    }))
+    stubFetch((url) => {
+      if (url.pathname === "/api/agent/retrieval/tables") return reply({ items })
+      return null
+    })
+
+    const result = await run({ businessName: "test_db", databaseName: "test_db" })
+
+    expect(result.tables).toHaveLength(0)
+    expect(result.truncation).toMatchObject({
+      databaseName: "test_db",
+      databaseVia: "retrieval",
+      databaseDetailAvailable: false,
+      databaseItemsWithoutId: 3,
+    })
+    expect(result.gaps.join("\n")).toContain("缺少 asset id")
+    expect(result.gaps.join("\n")).toContain("不要用关键词猜表名")
+  })
+
   it("HTTP 调用总数不超过 32，预算耗尽写入 gaps", async () => {
     const calls = stubFetch((url) => {
       if (url.pathname === "/api/asset/search") {

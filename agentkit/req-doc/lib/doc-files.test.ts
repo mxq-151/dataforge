@@ -27,11 +27,12 @@ const bodies = {
   9: "- 暂无",
 }
 
-describe("requirement-docs 按章文件", () => {
-  it("写入 9 个章节文件，不写索引/交付映射", () => {
-    const result = writeDocFiles(root, "订单域", bodies, writeTextAtomic)
+describe("requirement-docs 按域按章文件", () => {
+  it("写入域目录下的 9 个章节文件，业务名只写元数据行", () => {
+    const result = writeDocFiles(root, "交易域", "订单域", bodies, writeTextAtomic)
     expect(result.files).toHaveLength(9)
-    const files = fs.readdirSync(path.join(root, "requirement-docs")).sort()
+    const dir = path.join(root, "requirement-docs/交易域")
+    const files = fs.readdirSync(dir).sort()
     expect(files).toEqual([
       "01_需求背景.md",
       "02_可分析场景梳理.md",
@@ -43,8 +44,12 @@ describe("requirement-docs 按章文件", () => {
       "08_优先级与验收标准.md",
       "09_待确认问题.md",
     ])
-    const doc = readExistingDoc(root, "订单域")
+    const chapter1 = fs.readFileSync(path.join(dir, "01_需求背景.md"), "utf8")
+    expect(chapter1).toContain("# 交易域 开发需求")
+    expect(chapter1).toContain("> 业务名称：订单域")
+    const doc = readExistingDoc(root, "订单域", "交易域")
     expect(doc.source).toBe("chapters")
+    expect(doc.domain).toBe("交易域")
     expect(doc.businessNameFromDoc).toBe("订单域")
     expect(doc.chaptersPresent).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
     expect(doc.metricNames).toEqual(["支付金额"])

@@ -567,13 +567,31 @@ export function requirementDocsDir(root: string): string {
   return path.join(root, REQUIREMENT_DOCS_DIR)
 }
 
+/** 主题域目录名：中文保留语义，只去掉路径分隔符与控制字符；无名字时用「待定」。 */
+export function safeDomainDirName(name: string | undefined | null): string {
+  const cleaned = String(name ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[\\/:*?"<>|]/g, "-")
+    .replace(/\s+/g, " ")
+    .replace(/-+/g, "-")
+    .replace(/^[.\s-]+|[.\s-]+$/g, "")
+    .trim()
+  return (cleaned || "待定").slice(0, 40)
+}
+
+/** 单个主题域目录：`requirement-docs/{domain}/`。 */
+export function domainDocDir(root: string, domain: string): string {
+  return path.join(requirementDocsDir(root), safeDomainDirName(domain))
+}
+
 /** 章节文件名：`01_需求背景.md`，打开目录即可按序阅读。 */
 export function chapterFileName(id: ChapterId): string {
   return `${String(id).padStart(2, "0")}_${chapterDef(id).title}.md`
 }
 
-export function chapterFilePath(root: string, id: ChapterId): string {
-  return path.join(requirementDocsDir(root), chapterFileName(id))
+export function chapterFilePath(root: string, id: ChapterId, domain?: string): string {
+  const dir = domain ? domainDocDir(root, domain) : requirementDocsDir(root)
+  return path.join(dir, chapterFileName(id))
 }
 
 /** 交付映射是机器交接产物，放在 run 的 outputs，不进入最终业务文档目录。 */
@@ -581,6 +599,20 @@ export function deliveryOutputPath(root: string): string {
   const runId = activeRunId(root)
   if (!runId) throw new Error("没有 active runId；请先执行 extract-context（S0）")
   return path.join(runDir(root, runId), "outputs", "delivery-map.json")
+}
+
+/** 按域的交付映射：`outputs/domains/{domain}/delivery-map.json`，域之间互不覆盖。 */
+export function domainDeliveryOutputPath(root: string, domain: string): string {
+  const runId = activeRunId(root)
+  if (!runId) throw new Error("没有 active runId；请先执行 extract-context（S0）")
+  return path.join(runDir(root, runId), "outputs", "domains", safeDomainDirName(domain), "delivery-map.json")
+}
+
+/** 本轮域划分的机器可读清单（含每张表的归属依据），供下游按域定位。 */
+export function domainMapRunPath(root: string): string {
+  const runId = activeRunId(root)
+  if (!runId) throw new Error("没有 active runId；请先执行 extract-context（S0）")
+  return path.join(runDir(root, runId), "outputs", "domains.json")
 }
 
 export function reviewReportRunPath(root: string): string {

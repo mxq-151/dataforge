@@ -116,7 +116,7 @@ describe("S0 入口：探索请求先 probe，再按占位名开跑", () => {
     expect(result.businessName).toBe("test_db数据需求")
     expect(result.businessNameSource).toBe("probe")
     expect(result.probeId).toMatch(/^probe-/)
-    expect(result.probe.status).toBe("ok")
+    expect(result.probe.status).toBe("partial")
     expect(result.probe.stats.tableCount).toBeGreaterThan(0)
     expect(fs.existsSync(testWorkPath(root, "context.json"))).toBe(true)
     expect(result.runId).toBe(TEST_RUN_ID)
@@ -168,12 +168,12 @@ describe("S0 入口：探索请求先 probe，再按占位名开跑", () => {
   })
 })
 
-describe("S0 改名：只改标题，复用同一 run 与章节文件", () => {
-  it("已有文档改名时重写 H1、不新增第二套文件", async () => {
-    const dir = path.join(root, "requirement-docs")
+describe("S0 改名：只改元数据，复用同一 run 与域目录", () => {
+  it("已有文档改名时重写业务名行、不动域与 H1", async () => {
+    const dir = path.join(root, "requirement-docs/交易")
     fs.mkdirSync(dir, { recursive: true })
-    fs.writeFileSync(path.join(dir, "01_需求背景.md"), "# 旧业务 开发需求\n\n## 1. 需求背景\n\n正文\n")
-    fs.writeFileSync(path.join(dir, "02_可分析场景梳理.md"), "# 旧业务 开发需求\n\n## 2. 可分析场景梳理\n\n正文\n")
+    fs.writeFileSync(path.join(dir, "01_需求背景.md"), "# 交易 开发需求\n\n> 业务名称：旧业务\n\n## 1. 需求背景\n\n正文\n")
+    fs.writeFileSync(path.join(dir, "02_可分析场景梳理.md"), "# 交易 开发需求\n\n> 业务名称：旧业务\n\n## 2. 可分析场景梳理\n\n正文\n")
 
     const result = await run({ businessName: "新业务域" })
 
@@ -182,10 +182,85 @@ describe("S0 改名：只改标题，复用同一 run 与章节文件", () => {
     expect(result.renamedFrom).toBe("旧业务")
     expect(result.businessNameSource).toBe("user")
     expect(result.runId).toBe(TEST_RUN_ID)
-    expect(fs.readdirSync(dir)).toHaveLength(2)
+    expect(fs.readdirSync(path.join(root, "requirement-docs"))).toEqual(["交易"])
     for (const file of fs.readdirSync(dir)) {
-      expect(fs.readFileSync(path.join(dir, file), "utf8").startsWith("# 新业务域 开发需求")).toBe(true)
+      const markdown = fs.readFileSync(path.join(dir, file), "utf8")
+      expect(markdown.startsWith("# 交易 开发需求")).toBe(true)
+      expect(markdown).toContain("> 业务名称：新业务域")
+      expect(markdown).not.toContain("旧业务")
     }
     expect(result.previousBusinessNames).toContain("旧业务")
+  })
+})
+
+describe("S0 入口：正常业务名不受影响", () => {
+  it("抽取标题树并写 context.json", async () => {
+    const result = await run({ businessName: "订单域" })
+    expect(result.ok).toBe(true)
+    expect(result.targetFile).toBe("requirement-docs/")
+    const saved = JSON.parse(fs.readFileSync(testWorkPath(root, "context.json"), "utf8"))
+    expect(saved.businessName).toBe("订单域")
+    expect(saved.requestText).toBe("")
+    expect(result.hasRequestText).toBe(false)
+  })
+
+  it("剥掉包裹符号后按干净名字落上下文", async () => {
+    const result = await run({ businessName: "`会员`" })
+    expect(result.ok).toBe(true)
+    expect(result.businessName).toBe("会员")
+    expect(result.targetFile).toBe("requirement-docs/")
+  })
+})
+
+describe("S0 需求描述：落盘、返回与截断", () => {
+  it("requestText 写入 context.json 并在返回值标记 hasRequestText", async () => {
+    const requestText = "我想看履约时效和退款率，重点关注超时订单。"
+    const result = await run({ businessName: "订单域", requestText })
+    expect(result.ok).toBe(true)
+    expect(result.hasRequestText).toBe(true)
+    const saved = JSON.parse(fs.readFileSync(testWorkPath(root, "context.json"), "utf8"))
+    expect(saved.requestText).toBe(requestText)
+    expect(saved.requestTextTruncated).toBe(false)
+  })
+
+  it("超长需求描述被截断并标记 truncated", async () => {
+    const result = await run({ businessName: "订单域", requestText: "需".repeat(5000) })
+    expect(result.ok).toBe(true)
+    expect(result.requestTextTruncated).toBe(true)
+    const saved = JSON.parse(fs.readFileSync(testWorkPath(root, "context.json"), "utf8"))
+    expect(saved.requestText.length).toBeLessThan(5000)
+    expect(saved.requestText.endsWith("（已截断）")).toBe(true)
+  })
+
+  it("对话输入不再中断：按待定开跑并清理旧推断产物", async () => {
+    const stale = path.join(root, ".work", "data-inventory.json")
+    fs.mkdirSync(path.dirname(stale), { recursive: true })
+    fs.writeFileSync(stale, "{}")
+    stubFetch((url) => {
+      if (url.pathname === "/api/asset/search") return reply({ tables: [], columns: [], indicators: [] })
+      return null
+    })
+    const result = await run({ businessName: "你是谁", requestText: "随便" })
+    expect(result.ok).toBe(true)
+    expect(result.businessName).toBe("待定")
+    expect(fs.existsSync(stale)).toBe(false)
+    expect(fs.existsSync(testWorkPath(root, "context.json"))).toBe(true)
+  })
+})
+
+describe("S0 清理上一轮推断产物", () => {
+  it("成功进入 S0 时清掉 data-inventory/goals/goal-selection", async () => {
+    const workDir = path.join(root, ".work")
+    fs.mkdirSync(workDir, { recursive: true })
+    for (const name of ["data-inventory.json", "goals.json", "goal-selection.json"]) {
+      fs.writeFileSync(path.join(workDir, name), "{}")
+    }
+
+    const result = await run({ businessName: "订单域" })
+    expect(result.ok).toBe(true)
+    for (const name of ["data-inventory.json", "goals.json", "goal-selection.json"]) {
+      expect(fs.existsSync(testWorkPath(root, name)), `${name} 应被清理`).toBe(false)
+    }
+    expect(fs.existsSync(testWorkPath(root, "context.json"))).toBe(true)
   })
 })

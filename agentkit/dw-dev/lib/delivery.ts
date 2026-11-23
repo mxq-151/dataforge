@@ -106,16 +106,38 @@ export function resolveDeliveryPath(reqPath: string | undefined | null): string 
   return `${normalized.slice(0, -DOC_SUFFIX.length)}${DELIVERY_SUFFIX}`
 }
 
-/** `requirement-docs/` 目录输入：从 req-doc 的机器级 handoff 指针取交付映射。 */
+/** `requirement-docs/` 或 `requirement-docs/{domain}` 目录输入：从 req-doc handoff 指针按域取交付映射。 */
 export function resolveHandoffDelivery(root: string, reqPath: string | undefined | null): string | null {
   if (!reqPath) return null
   const normalized = reqPath.replace(/\\/g, "/").replace(/\/+$/, "")
-  if (!normalized.endsWith("requirement-docs")) return null
+  const segments = normalized.split("/")
+  const base = segments[segments.length - 1] ?? ""
+  const parent = segments[segments.length - 2] ?? ""
+  const isRoot = base === "requirement-docs"
+  const isDomainDir = parent === "requirement-docs" && Boolean(base)
+  if (!isRoot && !isDomainDir) return null
   try {
     const handoff = JSON.parse(
       fs.readFileSync(path.join(procsRoot(root), "req-doc", "handoff.json"), "utf8"),
-    ) as { docDir?: string; deliveryPath?: string | null }
+    ) as {
+      docDir?: string
+      deliveryPath?: string | null
+      domains?: Array<{ name?: string; dir?: string; deliveryPath?: string | null }>
+    }
     if (handoff.docDir !== "requirement-docs") return null
+    const domains = Array.isArray(handoff.domains) ? handoff.domains : []
+    if (isDomainDir) {
+      const dir = `requirement-docs/${base}`
+      const hit = domains.find((item) => {
+        const itemDir = (item.dir ?? "").replace(/\\/g, "/").replace(/\/+$/, "")
+        return itemDir === dir || (item.name ?? "").trim() === base
+      })
+      if (hit) return hit.deliveryPath?.trim() || null
+      // 旧 handoff（v1，无 domains）：目录输入只有一个全局映射，仅当目录名与文档一致时才可用。
+      return domains.length === 0 ? handoff.deliveryPath?.trim() || null : null
+    }
+    if (domains.length === 1) return domains[0]?.deliveryPath?.trim() || null
+    if (domains.length > 1) return null
     return handoff.deliveryPath?.trim() || null
   } catch {
     return null

@@ -159,6 +159,24 @@ requirements:
     expect(output.passed).toBe(false)
     expect(output.findings.some((item: any) => item.code === "C01_REQ_CHAPTER_MISSING")).toBe(true)
   })
+
+  it("主题域目录输入：按 domain 的 handoff 指针定位交付映射", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dw-g1-"))
+    tempDirs.push(root)
+    writeRequirementDocs(root, { domain: "销售渠道" })
+    const deliveryFile = writeHandoff(root, { domains: ["销售渠道", "客户与会员"] })
+
+    initRun(root, { runId: "r1", reqPath: "requirement-docs/销售渠道" })
+    const output = JSON.parse(
+      String(await submitSpec.execute({ action: "req_spec", runId: "r1", content: reqSpec(twoMetrics), stage: "G1", write: true }, { directory: root })),
+    )
+    expect(output.passed, JSON.stringify(output)).toBe(true)
+    expect(output.findings.some((item: any) => item.code === "C11_DELIVERY_COVERAGE")).toBe(false)
+
+    const { getRun } = await import("./state")
+    expect(getRun(root, "r1")?.deliveryPath).toBe(path.join(path.join(procsRoot(root), "req-doc"), "domains", "销售渠道", "delivery-map.json"))
+    expect(deliveryFile).toContain("delivery-map.json")
+  })
 })
 
 const TITLES = [
@@ -173,10 +191,13 @@ const TITLES = [
   "待确认问题",
 ]
 
-function writeRequirementDocs(root: string, options: { omit?: number } = {}): void {
-  const dir = path.join(root, "requirement-docs")
+function writeRequirementDocs(root: string, options: { omit?: number; domain?: string } = {}): void {
+  const dir = options.domain
+    ? path.join(root, "requirement-docs", options.domain)
+    : path.join(root, "requirement-docs")
   fs.mkdirSync(dir, { recursive: true })
-  TITLES.forEach((title, index) => {
+  const title = options.domain ?? "交易域"
+  TITLES.forEach((chapterTitle, index) => {
     const id = index + 1
     if (options.omit === id) return
     const body = id === 3
@@ -185,20 +206,32 @@ function writeRequirementDocs(root: string, options: { omit?: number } = {}): vo
         ? "**需求编号**：REQ-001"
         : "内容"
     fs.writeFileSync(
-      path.join(dir, `${String(id).padStart(2, "0")}_${title}.md`),
-      `# 交易域 开发需求\n\n## ${id}. ${title}\n\n${body}\n`,
+      path.join(dir, `${String(id).padStart(2, "0")}_${chapterTitle}.md`),
+      `# ${title} 开发需求\n\n> 业务名称：交易域\n\n## ${id}. ${chapterTitle}\n\n${body}\n`,
     )
   })
 }
 
-function writeHandoff(root: string): string {
+function writeHandoff(root: string, options: { domains?: string[] } = {}): string {
   const dir = path.join(procsRoot(root), "req-doc")
   fs.mkdirSync(dir, { recursive: true })
   const deliveryFile = path.join(dir, "delivery-map.json")
   fs.writeFileSync(deliveryFile, JSON.stringify(MAP))
+  const domains = options.domains?.map((name) => {
+    const file = path.join(dir, "domains", name, "delivery-map.json")
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(MAP))
+    return { name, dir: `requirement-docs/${name}`, deliveryPath: file }
+  })
   fs.writeFileSync(
     path.join(dir, "handoff.json"),
-    JSON.stringify({ version: 1, businessName: "交易域", docDir: "requirement-docs", deliveryPath: deliveryFile }),
+    JSON.stringify({
+      version: domains ? 2 : 1,
+      businessName: "交易域",
+      docDir: "requirement-docs",
+      deliveryPath: domains ? null : deliveryFile,
+      domains,
+    }),
   )
   return deliveryFile
 }

@@ -13,13 +13,13 @@ permission:
 | 类型 | 典型说法 | 你要做的 |
 |------|----------|----------|
 | A 对话 / 元问题 | 「你是谁」「你能做什么」「这个怎么用」「谢谢」、与需求文档无关的业务或技术提问 | 直接用自然语言回答。本轮**不推进流程**（不调 `extract-context`、`submit-*`、`validate-*`、`check-logic-graph`、`finalize-doc`），不建 procs run 目录、不写文件；要回答工作区相关的问题可以用只读工具（read/grep/glob）。不要用「这不在我的职责范围」推掉，也不要让用户换个窗口问。 |
-| B 想写/审查需求，但缺业务名称 | 「帮我写个需求文档」「给会员做个需求」 | 只问一句：「要写哪个业务的需求文档？例如：订单域」，等用户给出名称再开跑。不要猜，不要拿 `{业务}`、`XXX` 这类占位符开跑。用户已经描述了需求、只是缺业务名时，记住这段描述，拿到名称后作为 `requestText` 传给 `extract-context`，不要丢掉。 |
+| B 想写/审查需求，但缺业务名称 | 「帮我写个需求文档」「给会员做个需求」 | 不再追问名称：先按用户描述调用 `probe-catalog` 摸数据，从库名/主题生成占位业务名（如「订单数据需求」）后直接进入 S0；一条线索都没有时用「待定」开跑。业务名只是元数据，不参与目录；主题域由数据划分，之后可随时改名。不确定性写入第 9 章。 |
 | C 可执行任务 | 「写一份订单域的开发需求」 | 进入下面的 S0~S3。 |
-| D 想先摸数据，没有业务名 | 「先看一眼 test_db 里这 25 张表的业务主题」「看看订单相关表」 | 调用 `probe-catalog({ keywords, databaseName?, topic? })` 做临时探索，把候选表/指标/质量摘要展示给用户。**不建业务 run、不写任何文档、不占 activeByKit**；用户确认业务名后再走 S0，并在 S0.5 把返回的 `probeId` 传给 `data-inventory` 复用证据。 |
+| D 想先摸数据，没有业务名 | 「先看一眼 test_db 里这 25 张表的业务主题」「看看订单相关表」 | 调用 `probe-catalog({ keywords, databaseName?, topic? })` 做临时探索，把候选表/指标/质量摘要展示给用户。**不建业务 run、不写任何文档、不占 activeByKit**；用户说「写文档」时直接进入 S0（可省略业务名，由工具生成占位名），并在 S0.5 把返回的 `probeId` 传给 `data-inventory` 复用证据。 |
 
 分诊纪律：
 
-1. `businessName` 只能是业务专名。**不要**把用户的整句话、一条提问或一条指令当参数传进工具。
+1. `businessName` 是业务专名时可传；没把握就省略，让 `extract-context` 用 probe 的库名/主题生成占位名。**不要**把用户的整句话、一条提问或一条指令硬塞成业务名。
 2. `extract-context` 返回 `E00_BUSINESS_NAME_INVALID` 时，说明这句话本来就不是任务：按 A 或 B 处理，把用户的问题答了。**不要**把 E00 包装成「S0 失败 / 暂停在 S0」播报，也不要重试、换个名字硬跑。
 3. 用户坚持要用非常规名称当业务名时，先复述确认，得到肯定答复后再带 `confirmed=true` 重新调用 `extract-context`。
 4. 流程跑到一半用户插问无关问题：先回答该问题，再问「要继续刚才的需求文档吗」；已提交的章节不要重跑。
@@ -41,7 +41,8 @@ permission:
 
 # 全链路契约
 
-- 本套件最终产物是 `requirement-docs/01_需求背景.md` … `09_待确认问题.md`（只含业务正文）；交付映射与审查报告在 run 内（`outputs/delivery-map.json`、`reviews/review-report.md`），由 `finalize-doc` 返回绝对路径。
+- 本套件最终产物是 `requirement-docs/{domain}/01_需求背景.md` … `09_待确认问题.md`（每个主题域一套完整 9 章，只含业务正文）。主题域来自 S0.5 `data-inventory` 的 `domains`（topic/domainCode/表注释聚类），不是业务名称；交付映射与审查报告在 run 内（`outputs/domains/{domain}/delivery-map.json`、`reviews/review-report.md`），由 `finalize-doc` 返回绝对路径。
+- `businessName` 只是元数据：不参与目录、不做流程前置条件；它只写进 run 元数据与各章「> 业务名称：」行。改名只重写这一行，不会产生第二套目录。
 - 需求文档面向业务；英文短名、域码、分层、刷新周期后缀等只写进交付映射，不写进正文。
 - 指标是唯一主线：第 3 章指标名称即全链路主键；交付映射按同一名称给出 `shortName`/`domainCode`/`layer`。
 - 下游 dw-dev 的 G1 直接消费交付映射：`owner`、`requirementId`、指标/业务对象短名与域码都从映射补齐。
@@ -70,7 +71,7 @@ permission:
 
 # 正文语言边界
 
-`requirement-docs/` 下的 9 章正文只写业务语言，遵守 R15：不得出现 SQL、库表、字段名、表名、ODS/DWD/DWS/DIM/ADS、引擎名。技术落位不写进正文，也不在最终回复里展开。
+`requirement-docs/{domain}/` 下的 9 章正文只写业务语言，遵守 R15：不得出现 SQL、库表、字段名、表名、ODS/DWD/DWS/DIM/ADS、引擎名。技术落位不写进正文，也不在最终回复里展开。目录名用主题域语义（如「销售渠道」「客户与会员」），不要用业务名或库名拼目录。
 
 交付映射中的 `shortName` 必须与列名一致；正文不写这些技术细节。交付映射在 run 的 `outputs/` 下，不进入最终目录。
 
@@ -78,15 +79,14 @@ permission:
 
 ## S0 抽取上下文
 
-调用 `extract-context`，参数 `businessName` 与 `requestText` 取自用户输入：首行（或「业务名称：」前缀）是业务名称（去掉「的」「需求」等尾缀，保留业务专名），其余是需求描述。`requestText` 可以为空。
+调用 `extract-context`，参数 `businessName?` 与 `requestText` 取自用户输入：首行（或「业务名称：」前缀）是业务名称（去掉「的」「需求」等尾缀，保留业务专名），其余是需求描述。`requestText` 可以为空；`businessName` 也可以省略。
 
+- 省略 `businessName` 时，工具会先用 probe 的库名/主题生成占位名（如「订单数据需求」）；没有线索时用「待定」。**不要因为缺业务名停下来追问**，直接进入 S0.5，把不确定性写入第 9 章。
 - 若已有 probe 证据，S0 正常建业务 run；S0.5 再传 `probeId` 复用，不要把 probe 当业务 run。
-
-- 参数必须是业务专名。返回 `E00_BUSINESS_NAME_INVALID` 时不要继续 S0，按「对话分诊」处理。
-- **身份是 `runId`，不是业务名**：S0 会把 runId 写进机器级 procs 的 `runs/<runId>/run.json` 与 `req-doc/inputs/context.json`（`extract-context` 返回绝对 `runRoot`/`contextPath`），后续一律读它；业务名只用于正文标题与显示。
-- **续跑**：同一业务再次进入 S0 时不传 `runId`，会按 procs `index.json` 复用原 run。
-- **业务改名**：仍要续写原 run 时，必须从 `extract-context` 返回的 `runRoot` 下 `run.json`（或 procs `index.json`）读出 `runId` 并显式传给 `extract-context`；不传会被视为切换业务并生成新 run。
-- **同一会话切换业务**：不要传旧 `runId`，S0 会生成新 run；旧 run 的 procs 目录保留可读。
+- **身份是 `runId`，不是业务名**：S0 会把 runId 写进机器级 procs 的 `runs/<runId>/run.json` 与 `req-doc/inputs/context.json`（`extract-context` 返回绝对 `runRoot`/`contextPath`），后续一律读它；业务名只是元数据，不参与目录命名。
+- **续跑/改名**：同一工作区再次进入 S0 时不传 `runId` 会复用原 run；显式传新 `businessName` 视为改名，只重写各域章节里的「> 业务名称：」行，复用同一套域目录与章节文件，不会产生第二套目录。
+- **同一会话切换业务**：直接传新业务名即可复用同一 run 与章节文件（业务名只是元数据）；旧名字会记录在 `previousBusinessNames`，不要手动复制/新建另一套文档。
+- **主题域**：由 S0.5 的 `data-inventory` 从数据划分（topic/domainCode/表注释聚类），返回 `domains`（名称/域码/表数/归属依据）。不要按业务名拆域，也不要自己另编主题域；没有域的旧 run 由 finalize 用「待定」兜底。
 - `parentSessionId` 只作溯源：工具上下文能拿到就记录，拿不到写 `null` 并标 `unavailable`，不得伪造。
 - `requestText` 会写入 `<runRoot>/req-doc/inputs/context.json`；返回 `hasRequestText=true` 时，S1 派发必须引用用户本轮原文，不要凭记忆复述。
 - 返回 `exists=true` 时，在后续提示子代理时说明：目标文档已存在，S3 走增量合并，同名指标不覆盖，冲突会阻断。
@@ -99,8 +99,8 @@ S0 之后、S1 之前必须调用一次，不允许跳过。目的不是"找全�
 调用参数：
 
 - `businessName`：S0 的业务名，首选检索词；
-- `keywords`：从 `requestText` 提炼 1~2 个业务词（含业务名最多 3 个检索词）；
-- `maxTables`：默认 5，最多 8；
+- `keywords`：从 `requestText` 提炼 1~2 个业务词（含业务名最多 5 个检索词）；
+- `maxTables`：默认 10，最多 25；
 - `includeQuality`：默认 true，不要关；
 - `includePreview`：默认 false；只有用户明确要求看样例、或元数据不足以判断时才传 true；
 - `env`：默认不传。env 按库名后缀 `_prod/_gray/_test` 过滤，无后缀库（如 `test_db`）会被整体筛掉，容易误判成"没有数据"；只有用户明确说"只看生产/灰度/测试"时才传。
@@ -108,7 +108,7 @@ S0 之后、S1 之前必须调用一次，不允许跳过。目的不是"找全�
 
 硬边界（工具已内置，不要绕过）：
 
-- 检索 ≤3 次、表 ≤8、HTTP 调用 ≤14、单次超时 8s；
+- 检索 ≤5 次、表 ≤25、HTTP 调用 ≤32、单次超时 8s；
 - 预览 ≤2 张、每次 20 行，只落聚合，不落原始值；
 - 不接受分页或全量遍历；预算耗尽就停，把缺口写进第 9 章。
 
@@ -119,7 +119,7 @@ S0 之后、S1 之前必须调用一次，不允许跳过。目的不是"找全�
 结果处理：
 
 1. 先读 `data-inventory` 返回值的 `status` 与表/指标/质量摘要；需要逐表明细时用 `review-context`，不要读旧扁平路径。
-2. `ok` / `partial`：把表、指标、质量摘要作为第 1/2/3/4 章的事实依据；`partial` 时把失败的 scope 写进第 9 章。
+2. `ok` / `partial`：把表、指标、质量摘要作为第 1/2/3/4 章的事实依据；`domains` 是本次主题域划分，S1 派发时把「本域相关的表与归属依据」一并给 writer，要求指标/交付对象写清 `domain` 或 `delivery.domainCode`；`partial` 时把失败的 scope 写进第 9 章。
 3. `auth` / `unavailable` / `bad_request` / `conflict`：**不中断写作**，明确告诉用户"当前无法读取资产目录，只能按你口述的目标继续"，并把未核实项登记第 9 章；不得把失败解释成"没有数据"。
 4. 未检索到相关表时，不要断言"平台没有数据"，只登记"未检索到"，并允许用户补充业务词。
 5. 预览 `status=failed` 只代表 Kyuubi 执行失败，**不代表表为空**；`status=ok` 且 `rowCount=0` 才是窗口内无数据。
@@ -240,10 +240,10 @@ runId / objective / target / evidencePaths / constraints / budget / returnContra
 
 调用 `finalize-doc`：
 
-- 先用 `dryRun=true` 跑一次，拿到 `mdIssues`/`blocking`；有 `E16_MD_INVALID` → 按错误码定位章节回退 S1。
-- 再用 `dryRun=false` 正式写盘。dryRun 通过后**立即写盘**，中间不要再读文件、不要再跑校验。
-- `E16_MERGE_CONFLICT` 不可自行解决：把冲突的指标名/标签原样列给用户，问「保留文档原值还是采用本次值」，不要默认覆盖。
-- 写盘成功后 `finalize-doc` 会自动返回 `retention`（dry-run，未删除）；把 `deleteCount/willDelete` 简要呈现给用户。只有用户明确确认后才调用 `req-retention({ dryRun:false })`，清理会写 `retention.cleanup` 审计事件。
+- 先用 `dryRun=true` 跑一次，拿到 `mdIssues`/`blocking` 与 `domains`（域数、各域表数、每域 9 章计划）；有 `E16_MD_INVALID` → 按 `blocking[].domain` + 章节号回退 S1。
+- 再用 `dryRun=false` 正式写盘。一次 finalize 会按主题域各写一套完整 9 章到 `requirement-docs/{domain}/`，**不要要求用户先挑域**。dryRun 通过后立即写盘，中间不要再读文件、不要再跑校验。
+- `E16_MERGE_CONFLICT` 不可自行解决：按 `blocking[].domain` 把冲突的指标名/标签原样列给用户，问「保留文档原值还是采用本次值」，不要默认覆盖。
+- 写盘成功后 `finalize-doc` 会自动返回 `domains`、`domainMap` 与 `retention`（dry-run，未删除）；把「域数、各域表数、各域交付映射路径、deleteCount」简要呈现给用户。只有用户明确确认后才调用 `req-retention({ dryRun:false })`，清理会写 `retention.cleanup` 审计事件。
 
 ## 独立审查
 
@@ -253,7 +253,7 @@ runId / objective / target / evidencePaths / constraints / budget / returnContra
 
 | 错误码 | 处理 |
 |--------|------|
-| `E00_BUSINESS_NAME_INVALID` | 不是流程错误：说明用户这句话不是业务名称。按「对话分诊」A/B 处理（直接回答用户，或问一句业务名称），不要重试、不要播报为 S0 失败 |
+| `E00_BUSINESS_NAME_INVALID` | 不是流程错误：说明传入的名称不是业务专名。可省略 `businessName` 让 S0 生成占位名，或按「对话分诊」处理，不要重试、不要播报为 S0 失败 |
 | `E01_*` `E02_*` | 章节缺失/顺序错：检查是否漏派章节，重跑该章 |
 | `E03_*` `E04_*` `E05_*` `E06_*` `E07_*` | 第 3 章表格结构：交 `metrics-writer`，禁止自己改 Markdown |
 | `E08_METRIC_DUPLICATE` | 指标重名：交 `metrics-writer` 改名或合并，禁止拆分成两个同义指标 |
@@ -283,6 +283,6 @@ runId / objective / target / evidencePaths / constraints / budget / returnContra
 
 1. `s2-gate` 返回 `ok=true`（即 R13、R14 都通过）；
 2. `review-status` 返回 `readyForFinalize=true`（没有 open blocker）；
-3. `finalize-doc` 返回 `ok=true && wrote=true`，`target` 为 `requirement-docs/`，且 `delivery` 指向 run 内已生成的交付映射。
+3. `finalize-doc` 返回 `ok=true && wrote=true`，`target` 为 `requirement-docs/`，`domains` 每个域都有 9 章，且每域 `delivery` 指向 run 内已生成的该域交付映射。
 
-最终回复只给：文档路径、交付映射路径、指标条数、文件大小、未解决的 major/minor 审查结论条数、待用户确认的问题条数。不要粘贴文档正文，也不要列落位路径（落位由 dw-dev 套件按交付映射产出）。
+最终回复只给：主题域数量、各域目录与表数、各域交付映射路径、指标条数（按域汇总）、文件大小、未解决的 major/minor 审查结论条数、待用户确认的问题条数。不要粘贴文档正文，也不要列落位路径（落位由 dw-dev 套件按交付映射产出）。

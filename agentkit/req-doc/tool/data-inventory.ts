@@ -8,7 +8,7 @@
  *
  * 边界（写死在代码里，不指望模型记住远处的小字）：
  * - 只读：只走 `/api/asset/**` 与 `/api/metadata/indicators/**`，不写任何平台数据；
- * - 有界：检索 ≤3 次、表 ≤8 张、HTTP 调用总数 ≤14、单次 8s，预览 ≤2 张且默认关闭；
+ * - 有界：检索 ≤5 次、表 ≤25 张、HTTP 调用总数 ≤32、单次 8s，预览 ≤2 张且默认关闭；
  * - 失败可降级：auth/unavailable/业务错误都落 status 与 gaps，不中断写作，也不编造；
  * - 预览只落聚合（行数/列名/空值数/去重数），**不落原始值**；
  * - 不默认传 env：env 按库名后缀过滤，无后缀库会被整体筛掉，容易误判成「没有数据」。
@@ -32,6 +32,7 @@ export default tool({
   description:
     "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；"
     + "结果写入 run 目录下的 data-inventory.json。有界（检索≤5、单次最多 50 条候选、表≤25、HTTP≤32、单次8s），预览默认关闭、质量摘要默认开启；"
+    + "按库枚举传 databaseName 走 retrieval 接口（可稳定列出库内表），其余关键词走资产检索；"
     + "超出限制会返回 candidates/truncation 标记；auth/unavailable/业务错误只降级不中断写作，禁止编造。可选 probeId 复用临时探索证据。",
   args: {
     businessName: z.string().min(1).describe("业务名称，作为首选检索词"),
@@ -41,6 +42,10 @@ export default tool({
       .max(5)
       .optional()
       .describe("补充检索词（业务名之外，最多 2 个更稳），由编排器从需求描述提炼"),
+    databaseName: z
+      .string()
+      .optional()
+      .describe("按库枚举的库名（如 test_db）；走 /api/agent/retrieval/tables，能稳定列出库内表"),
     maxTables: z
       .number()
       .int()
@@ -87,6 +92,7 @@ export default tool({
 
     const collected = await collectInventory({
       keywords,
+      databaseName: args.databaseName,
       businessName: args.businessName,
       requestText: args.requestText,
       env: args.env,
@@ -127,6 +133,7 @@ export default tool({
       candidates: payload.candidates,
       truncation: payload.truncation,
       tables: payload.tables,
+      domains: payload.domains,
       indicators: payload.indicators,
       quality: payload.quality,
       previews: payload.previews,

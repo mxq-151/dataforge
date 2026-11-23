@@ -8,8 +8,10 @@
  * 边界不变：只读、有界、失败可降级、预览只落聚合、禁止编造。
  */
 import { nowIso } from "./constants"
+import { groupInventoryDomains, type DomainGroup } from "./domains"
 import {
   assetSearch,
+  searchTables,
   assetTableDetail,
   assetTableIndicators,
   assetTablePreview,
@@ -19,6 +21,7 @@ import {
   type AssetSearchHit,
   type CatalogResult,
   type CatalogStatus,
+  type TableCandidate,
 } from "./catalog"
 
 export const MAX_SEARCHES = 5
@@ -128,6 +131,14 @@ export type InventoryTruncation = {
   tablesTruncated: boolean
   searchHitLimitReached: boolean
   httpCallLimit: number
+  /** 按库枚举的库名；仅当 databaseName 参与检索时有值。 */
+  databaseName: string | null
+  /** 按库枚举走的接口；retrieval 表示 /api/agent/retrieval/tables。 */
+  databaseVia: "retrieval" | null
+  /** 按库检索返回的表是否带 asset id（带 id 才能继续读详情）。 */
+  databaseDetailAvailable: boolean
+  /** 按库检索返回但缺少 id、只能列名不能读详情的条目数。 */
+  databaseItemsWithoutId: number
 }
 
 export type InventoryFile = {
@@ -145,6 +156,7 @@ export type InventoryFile = {
     qualityCount: number
     previewCount: number
     evidenceCount: number
+    domainCount: number
     httpCalls: number
     httpCallLimit: number
     budgetExhausted: boolean
@@ -152,6 +164,8 @@ export type InventoryFile = {
   candidates: InventoryTableCandidate[]
   truncation: InventoryTruncation
   tables: InventoryTable[]
+  /** 主题域划分：按 topic/domainCode/表注释聚类，每张表带归属依据。 */
+  domains: DomainGroup[]
   indicators: InventoryIndicator[]
   quality: InventoryQuality[]
   previews: InventoryPreview[]
@@ -162,6 +176,8 @@ export type InventoryFile = {
 
 export type CollectInventoryOptions = {
   keywords: string[]
+  /** 按库枚举的库名；走 /api/agent/retrieval/tables，而不是 assetSearch 关键词。 */
+  databaseName?: string
   businessName?: string
   requestText?: string
   env?: string
@@ -183,6 +199,12 @@ export type CollectInventoryResult = {
     candidates: Array<Record<string, unknown>>
     truncation: InventoryTruncation
     tables: Array<Record<string, unknown>>
+    domains: Array<{
+      name: string
+      code: string
+      tableCount: number
+      tables: Array<{ ref: string; basis: string; reason: string }>
+    }>
     indicators: Array<Record<string, unknown>>
     quality: Array<Record<string, unknown>>
     previews: Array<Record<string, unknown>>
@@ -245,6 +267,23 @@ function candidateFromHit(hit: AssetSearchHit, via: "table" | "column"): Invento
   }
 }
 
+/** 按库检索（retrieval）命中的表：id 与 asset 表详情同源，可直接继续读详情。 */
+function candidateFromRetrieval(item: TableCandidate): InventoryTableCandidate | null {
+  if (typeof item.id !== "number") return null
+  const database = trim(item.database, 120)
+  const table = trim(item.table ?? item.name, 160)
+  const ref = database && table ? `${database}.${table}` : table ?? `table#${item.id}`
+  return {
+    id: item.id,
+    ref,
+    name: table ?? ref,
+    comment: trim(item.comment, 200),
+    layerCode: trim(item.layerCode, 40),
+    domainCode: trim(item.domainCode, 40),
+    via: "table",
+  }
+}
+
 /** 预览只做聚合：不把任何原始值写入证据文件或返回值。 */
 function aggregatePreview(tableId: number, tableRef: string, preview: { columns?: string[]; rows?: Array<Array<unknown>> }) {
   const columns = (preview.columns ?? []).map((name) => String(name))
@@ -304,6 +343,12 @@ export function inventoryPayload(full: InventoryFile): CollectInventoryResult["p
       keyColumns: table.keyColumns?.slice(0, 5),
       detailStatus: table.detailStatus,
       via: table.via,
+    })),
+    domains: full.domains.slice(0, 12).map((domain) => ({
+      name: domain.name,
+      code: domain.code,
+      tableCount: domain.tables.length,
+      tables: domain.tables.slice(0, 6).map((table) => ({ ref: table.ref, basis: table.basis, reason: table.reason })),
     })),
     indicators: full.indicators.slice(0, 8).map((item) => ({
       id: item.id,
@@ -382,7 +427,37 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
   let searchHitLimitReached = false
   let fatalStatus: CatalogStatus | null = null
 
+  const databaseName = trim(options.databaseName, 120)
+  let databaseSearchUsed = false
+  let databaseSearchSucceeded = false
+  let databaseItemsWithoutId = 0
+
+  // 按库枚举必须走 retrieval：assetSearch 的 keyword 不匹配库名，传 test_db 会 0 命中。
+  if (databaseName && takeCall(`按库检索「${databaseName}」`)) {
+    const result = await searchTables({ keywords: [databaseName], limit: MAX_CANDIDATES })
+    databaseSearchUsed = true
+    if (result.status === "ok" && result.data) {
+      searchSucceeded = true
+      databaseSearchSucceeded = true
+      for (const item of result.data) {
+        const itemDatabase = trim(item.database, 120)
+        if (itemDatabase && itemDatabase.toLowerCase() !== databaseName.toLowerCase()) continue
+        const candidate = candidateFromRetrieval(item)
+        if (!candidate) {
+          databaseItemsWithoutId += 1
+          continue
+        }
+        if (!tableCandidates.has(candidate.id)) tableCandidates.set(candidate.id, candidate)
+      }
+    } else {
+      recordFailure(`按库检索「${databaseName}」`, result)
+      if (isFatal(result.status)) fatalStatus = result.status
+    }
+  }
+
   for (const keyword of keywords) {
+    // 按库检索成功时，库名不再当普通关键词重复打 assetSearch；失败则回退关键词检索。
+    if (databaseSearchSucceeded && keyword.toLowerCase() === databaseName!.toLowerCase()) continue
     if (!takeCall(`检索「${keyword}」`)) break
     if (fatalStatus) break
     const result = await assetSearch({ keyword, types: ["table", "column", "indicator"], size: SEARCH_SIZE, env })
@@ -440,6 +515,18 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
     gaps.push(
       `单次检索达到上限 ${SEARCH_SIZE} 条，结果可能被截断；建议加库名或更具体的主题词，`
       + `不要据此断言「只有这些表」。`,
+    )
+  }
+  if (databaseName && databaseSearchSucceeded && tableCandidates.size === 0) {
+    gaps.push(
+      `按库检索「${databaseName}」没有返回表：已改用 retrieval 接口仍为空，`
+      + `不要据此断言库为空；把库名与检索结果登记到第 9 章。`,
+    )
+  }
+  if (databaseItemsWithoutId > 0) {
+    gaps.push(
+      `按库检索返回 ${databaseItemsWithoutId} 条表缺少 asset id，已保留表名但无法读取详情；`
+      + `不要用关键词猜表名代替，把缺少 id 的条目登记到第 9 章。`,
     )
   }
 
@@ -618,7 +705,10 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
       })),
   ]
 
-  // ── 7. 汇总状态 ─────────────────────────────────────────────────────
+  // ── 7. 主题域划分：按 topic/domainCode/表注释聚类，结果供 finalize 按域扇出 ──
+  const domains = groupInventoryDomains(tables.length ? tables : allCandidates)
+
+  // ── 8. 汇总状态 ─────────────────────────────────────────────────────
   let status: InventoryStatus
   if (!searchSucceeded) {
     status = fatalStatus ?? errors[0]?.status ?? "unavailable"
@@ -640,6 +730,10 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
     tablesTruncated: allCandidates.length > tables.length,
     searchHitLimitReached,
     httpCallLimit: MAX_HTTP_CALLS,
+    databaseName: databaseName ?? null,
+    databaseVia: databaseSearchSucceeded ? "retrieval" : null,
+    databaseDetailAvailable: databaseItemsWithoutId === 0,
+    databaseItemsWithoutId,
   }
 
   const stats = {
@@ -649,6 +743,7 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
     qualityCount: quality.length,
     previewCount: previews.filter((item) => item.status === "ok").length,
     evidenceCount: evidence.length,
+    domainCount: domains.length,
     httpCalls: usedCalls,
     httpCallLimit: MAX_HTTP_CALLS,
     budgetExhausted,
@@ -670,6 +765,7 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
     candidates,
     truncation,
     tables,
+    domains,
     indicators,
     quality,
     previews,

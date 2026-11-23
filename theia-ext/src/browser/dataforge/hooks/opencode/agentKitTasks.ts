@@ -47,7 +47,7 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     label: '需求编写',
     command: 'write-req',
     agent: 'doc-orchestrator',
-    inputHint: '首行输入业务名称，Shift+Enter 换行后可补充需求描述（如「关注履约时效与退款率」），将生成 docs/订单域_开发需求.md',
+    inputHint: '输入业务名称或需求描述（业务名只作元数据）。默认先 probe 数据，按数据划分主题域，生成 requirement-docs/{域}/ 下的 9 章',
     inputKind: 'businessName',
     artifactSuffix: '_开发需求.md'
   },
@@ -56,7 +56,7 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     label: '数仓开发',
     command: 'dw-build',
     agent: 'dw-orchestrator',
-    inputHint: '输入业务名称，例如：订单域（需已存在 docs/订单域_开发需求.md；有 docs/订单域_交付映射.json 时自动消费）',
+    inputHint: '输入主题域目录，例如：requirement-docs/销售渠道（需已由「需求编写」生成该域的 9 章）',
     inputKind: 'businessName',
     artifactSuffix: '_开发需求.md'
   },
@@ -126,12 +126,6 @@ function invalidName(name: string): string | null {
   return null;
 }
 
-function candidateHint(names: string[]): string {
-  if (names.length === 0) return '';
-  const shown = names.slice(0, 5).join('、');
-  return `可用的业务名称：${shown}${names.length > 5 ? ' 等' : ''}。`;
-}
-
 /**
  * 发送前校验：保证用户点下去时已经具备该工作流的输入/产物，避免只看到一句失败。
  * 返回 ok 时 args 为最终传给 command 的 arguments（可能是去掉后缀后的业务名）。
@@ -187,36 +181,63 @@ export async function validateAgentKitTaskInput(
     };
   }
 
-  const businessName = normalizeBusinessName(rawArgs, task.artifactSuffix);
-  const nameError = invalidName(businessName);
-  if (nameError) return { ok: false, message: nameError };
+  // 数仓开发：reqPath 现在是主题域目录 `requirement-docs/{domain}`，不是业务名称。
+  const rawPath = rawArgs.trim().replace(/[\\/]+$/, '')
+  if (!rawPath) return { ok: false, message: '请输入主题域目录（如 requirement-docs/销售渠道）' };
+  const normalizedPath = rawPath.includes('requirement-docs')
+    ? rawPath.replace(/\\/g, '/').replace(/^\.\//, '')
+    : `requirement-docs/${rawPath}`;
+  if (!/^requirement-docs\/[^/]+$/.test(normalizedPath)) {
+    return { ok: false, message: '请输入单个主题域目录：requirement-docs/{domain}' };
+  }
+  const domainName = normalizedPath.slice('requirement-docs/'.length);
+  if (invalidName(domainName)) return { ok: false, message: '主题域目录名不能包含路径分隔符或 ".."' };
 
   if (!workspacePath) {
-    return { ok: false, message: '尚未打开工作区，无法校验产物文件。请先在开发助手中打开项目。' };
+    return { ok: false, message: '尚未打开工作区，无法校验需求目录。请先在开发助手中打开项目。' };
   }
 
-  // 走到这里的工作流都依赖 docs/ 下的产物，必须有后缀。
-  const suffix = task.artifactSuffix;
-  if (!suffix) {
-    return { ok: false, message: '该工作流未配置产物后缀，无法校验输入。' };
+  const domains = await listRequirementDomains(workspacePath);
+  if (domains.includes(domainName)) {
+    return { ok: true, args: `--req ${normalizedPath}` };
   }
 
+  // 旧扁平文档仍可作为迁移输入；新结构下优先提示可用的域目录。
+  const legacyFile = `${domainName}_开发需求.md`;
   const docs = await listDocFiles(workspacePath);
-  const fileNames = docs.filter(d => d.isFile !== false).map(d => d.name);
-  const bases = fileNames.filter(n => n.endsWith(suffix)).map(n => n.slice(0, -suffix.length));
-
-  const requiredPath = `docs/${businessName}${suffix}`;
-  if (!fileNames.includes(`${businessName}${suffix}`)) {
-    const missingHint = candidateHint(bases);
-    return {
-      ok: false,
-      message: `未找到 ${requiredPath}。请先选择「需求编写」生成需求文档。${missingHint}`
-    };
+  if (docs.some(d => d.isFile !== false && d.name === legacyFile)) {
+    return { ok: true, args: `--req docs/${legacyFile}` };
   }
 
-  if (task.id === AGENTKIT_TASK_IDS.DW_DEV) {
-    // 套件命令约定 `--req <需求文档路径>`；这里直接带上，避免命令把业务名当成路径。
-    return { ok: true, args: `--req ${requiredPath}` };
+  const hint = domains.length
+    ? `可用主题域：${domains.slice(0, 5).join('、')}${domains.length > 5 ? ' 等' : ''}。`
+    : '还没有生成任何主题域目录，请先选择「需求编写」。';
+  return {
+    ok: false,
+    message: `未找到 ${normalizedPath}/01_需求背景.md。${hint}`
+  };
+}
+
+/** 列出 requirement-docs 下已生成的域目录（含章节文件）。 */
+async function listRequirementDomains(workspacePath: string): Promise<string[]> {
+  try {
+    const bridge = (window as unknown as { dataforge?: { fs?: (op: string, args: Record<string, unknown>) => Promise<unknown> } })
+      .dataforge;
+    if (typeof bridge?.fs !== 'function') return [];
+    const root = `${workspacePath.replace(/[\\/]+$/, '')}/requirement-docs`;
+    const entries = await bridge.fs('readDir', { path: root });
+    const names = Array.isArray(entries)
+      ? (entries as DirEntry[]).filter(entry => entry.isDirectory !== false).map(entry => entry.name)
+      : [];
+    const domains: string[] = [];
+    for (const name of names) {
+      const children = await bridge.fs('readDir', { path: `${root}/${name}` });
+      if (Array.isArray(children) && (children as DirEntry[]).some(entry => entry.name === '01_需求背景.md')) {
+        domains.push(name);
+      }
+    }
+    return domains;
+  } catch {
+    return [];
   }
-  return { ok: true, args: businessName };
 }

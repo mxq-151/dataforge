@@ -72,6 +72,7 @@ export default tool({
       candidates: payload.candidates,
       truncation: payload.truncation,
       tables: payload.tables,
+      domains: payload.domains,
       indicators: payload.indicators,
       quality: payload.quality,
       previews: payload.previews,
