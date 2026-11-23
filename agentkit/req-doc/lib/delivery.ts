@@ -127,6 +127,7 @@ export function buildDeliveryMap(
   businessName: string,
   sections: Partial<Record<ChapterId, any>>,
   generatedAt: string,
+  options: { allowEmptyMetrics?: boolean } = {},
 ): { map: DeliveryMap | null; issues: DeliveryIssue[] } {
   const issues: DeliveryIssue[] = []
   const ch1 = sections[1] ?? {}
@@ -164,7 +165,7 @@ export function buildDeliveryMap(
   }
   issues.push(...duplicateIssues("维度", dimensions, 2))
 
-  if (metrics.length === 0) issues.push(issue(3, "第 3 章指标为空，无法生成交付映射"))
+  if (metrics.length === 0 && !options.allowEmptyMetrics) issues.push(issue(3, "第 3 章指标为空，无法生成交付映射"))
   const deliveryMetrics: DeliveryMetric[] = []
   for (const metric of metrics) {
     const name = String(metric?.name ?? "").trim()

@@ -11,8 +11,8 @@ export function handleInteractionEvent(type: string, props: any, ctx: EventConte
     // v2 将 permission.updated 拆分为 permission.asked（请求）+ permission.replied（响应）
     case 'permission.asked': {
       // v2 EventPermissionAsked.properties = { id, sessionID, permission, patterns, metadata, always, tool? }
-      // external_directory 已在服务端配置为 "deny"：工作目录之外的外部路径直接拒绝，
-      // 不再产生 permission.asked 事件；此处仅处理其余（bash 等）权限弹窗。
+      // external_directory 默认 deny，仅应用数据根 ~/.dataforge（procs 证据）放行：
+      // 其余工作目录之外的外部路径直接拒绝，不产生 permission.asked；此处仅处理 bash 等权限弹窗。
       if (props.id) {
         const newModal: ModalRequest = {
           kind: 'permission',

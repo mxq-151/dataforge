@@ -1,21 +1,24 @@
 /**
- * 需求文档按章文件：渲染、读取、合并、写盘。
+ * 需求文档：渲染、读取、合并、写盘。
  *
- * 最终产物按主题域分目录：`requirement-docs/{domain}/01_需求背景.md` … `09_待确认问题.md`：
+ * 最终产物按主题域分目录：`requirement-docs/{domain}/{domain}_开发需求.md`：
  * - 目录名来自数据划分（topic/domainCode/表注释聚类），不是业务名称；
- * - 每个域一套完整 9 章；域之间互不污染，重复定稿按章合并；
- * - 业务名只是元数据，写在各章 H1 下的「> 业务名称：」行，改名不动目录；
+ * - 每个域一份合成文档，01~09 章以 `## N. 标题` 内嵌其中，不再是独立文件；
+ * - 旧版按章文件仅保留读取/迁移兼容，由 finalize 移入 run 的 outputs/legacy-chapters；
+ * - 业务名只是元数据，写在 H1 下的「> 业务名称：」行，改名不动目录；
  * - 不生成 index.json / 交付映射 / 审查报告。
  */
 import fs from "node:fs"
 import path from "node:path"
 import {
   CHAPTERS,
+  DOC_SUFFIX,
   REQUIREMENT_DOCS_DIR,
   chapterDef,
   chapterFileName,
-  chapterFilePath,
   domainDocDir,
+  domainDocFileName,
+  domainDocPath,
   legacyDocPath,
   requirementDocsDir,
   safeDomainDirName,
@@ -32,7 +35,7 @@ export type DocIssue = { code: string; message: string }
 
 export type ExistingDoc = {
   exists: boolean
-  source: "chapters" | "legacy" | "none"
+  source: "single" | "chapters" | "legacy" | "none"
   /** 读取所用的域目录；未指定域时为实际命中的目录。 */
   domain: string | null
   /** 从「> 业务名称：」元数据行或旧文档 H1 读出的业务名。 */
@@ -126,7 +129,7 @@ export function combineChapters(
   return `${parts.join("\n")}\n`
 }
 
-/** requirement-docs/ 下已存在的域目录（含章节文件的子目录）。 */
+/** requirement-docs/ 下已存在的域目录（含合成文档或旧版章节文件的子目录）。 */
 export function listDomainDirs(root: string): string[] {
   const dir = requirementDocsDir(root)
   if (!fs.existsSync(dir)) return []
@@ -136,7 +139,9 @@ export function listDomainDirs(root: string): string[] {
       const full = path.join(dir, name)
       try {
         if (!fs.statSync(full).isDirectory()) return false
-        return fs.readdirSync(full).some((file) => CHAPTER_FILE_RE.test(file))
+        return fs
+          .readdirSync(full)
+          .some((file) => file.endsWith("_开发需求.md") || CHAPTER_FILE_RE.test(file))
       } catch {
         return false
       }
@@ -182,10 +187,34 @@ function readChapterDir(dir: string): {
   return { bodies, titles, businessNameFromDoc, issues }
 }
 
+/** 解析合成文档：按 `## N. 标题` 拆回 9 章正文；旧版单文件与新版域文档共用。 */
+function parseCombined(
+  markdown: string,
+  codePrefix: "E16_DOC" | "E16_LEGACY",
+): { bodies: Partial<Record<ChapterId, string>>; titles: string[]; issues: DocIssue[] } {
+  const parsed = splitSections(markdown)
+  const bodies: Partial<Record<ChapterId, string>> = {}
+  const titles: string[] = []
+  const issues: DocIssue[] = []
+  for (const section of parsed.sections) {
+    if (section.id === null) {
+      issues.push({ code: `${codePrefix}_EXTRA_SECTION`, message: `合成文档含非标准章节：${section.heading}` })
+      continue
+    }
+    if (bodies[section.id] !== undefined) {
+      issues.push({ code: `${codePrefix}_DUPLICATED_SECTION`, message: `合成文档章节重复：${section.heading}` })
+      continue
+    }
+    bodies[section.id] = section.lines.join("\n").replace(/^\n+/, "").replace(/\s+$/, "")
+    titles.push(`${section.id}. ${chapterDef(section.id).title}`)
+  }
+  return { bodies, titles, issues }
+}
+
 /**
- * 读取现有章节文件。
- * - 传 domain：只读该域目录；
- * - 不传 domain：优先第一个域目录（兼容旧调用），没有域目录时读旧的扁平 9 章；
+ * 读取现有文档。
+ * - 传 domain：优先读该域合成文档，其次读旧版章节文件；
+ * - 不传 domain：优先第一个域目录，没有域目录时读旧的扁平 9 章；
  * - 都没有时回退旧单文件 `docs/<业务名>_开发需求.md`（只读迁移入口）。
  */
 export function readExistingDoc(root: string, businessName: string, domain?: string): ExistingDoc {
@@ -195,6 +224,27 @@ export function readExistingDoc(root: string, businessName: string, domain?: str
     ? safeDomainDirName(domain)
     : domainDirs[0] ?? null
   const dir = resolvedDomain ? domainDocDir(root, resolvedDomain) : requirementDocsDir(root)
+
+  const singleFile = resolvedDomain ? domainDocPath(root, resolvedDomain) : null
+  if (singleFile && fs.existsSync(singleFile)) {
+    const markdown = normalize(fs.readFileSync(singleFile, "utf8"))
+    const parsed = parseCombined(markdown, "E16_DOC")
+    issues.push(...parsed.issues)
+    const present = CHAPTERS.filter((chapter) => parsed.bodies[chapter.id] !== undefined).map((chapter) => chapter.id)
+    return {
+      exists: true,
+      source: "single",
+      domain: resolvedDomain,
+      businessNameFromDoc: businessNameOf(markdown) ?? businessName,
+      bodies: parsed.bodies,
+      chaptersPresent: present,
+      titles: parsed.titles,
+      metricNames: metricNamesFromBody(parsed.bodies[3] ?? ""),
+      combinedMarkdown: markdown,
+      sizeBytes: Buffer.byteLength(markdown, "utf8"),
+      issues,
+    }
+  }
 
   const chapterFiles = fs.existsSync(dir)
     ? fs.readdirSync(dir).filter((file) => CHAPTER_FILE_RE.test(file))
@@ -223,31 +273,18 @@ export function readExistingDoc(root: string, businessName: string, domain?: str
   const legacy = legacyDocPath(root, businessName)
   if (fs.existsSync(legacy)) {
     const markdown = normalize(fs.readFileSync(legacy, "utf8"))
-    const parsed = splitSections(markdown)
-    const bodies: Partial<Record<ChapterId, string>> = {}
-    const titles: string[] = []
-    for (const section of parsed.sections) {
-      if (section.id === null) {
-        issues.push({ code: "E16_LEGACY_EXTRA_SECTION", message: `旧文档含非标准章节，已留在原文件：${section.heading}` })
-        continue
-      }
-      if (bodies[section.id] !== undefined) {
-        issues.push({ code: "E16_LEGACY_DUPLICATED_SECTION", message: `旧文档章节重复：${section.heading}` })
-        continue
-      }
-      bodies[section.id] = section.lines.join("\n").replace(/^\n+/, "").replace(/\s+$/, "")
-      titles.push(`${section.id}. ${chapterDef(section.id).title}`)
-    }
-    const present = CHAPTERS.filter((chapter) => bodies[chapter.id] !== undefined).map((chapter) => chapter.id)
+    const parsed = parseCombined(markdown, "E16_LEGACY")
+    issues.push(...parsed.issues)
+    const present = CHAPTERS.filter((chapter) => parsed.bodies[chapter.id] !== undefined).map((chapter) => chapter.id)
     return {
       exists: true,
       source: "legacy",
       domain: null,
       businessNameFromDoc: businessNameOf(markdown) ?? businessName,
-      bodies,
+      bodies: parsed.bodies,
       chaptersPresent: present,
-      titles,
-      metricNames: metricNamesFromBody(bodies[3] ?? ""),
+      titles: parsed.titles,
+      metricNames: metricNamesFromBody(parsed.bodies[3] ?? ""),
       combinedMarkdown: markdown,
       sizeBytes: Buffer.byteLength(markdown, "utf8"),
       issues,
@@ -269,21 +306,22 @@ export function readExistingDoc(root: string, businessName: string, domain?: str
   }
 }
 
-export function renderChapterFile(domain: string, businessName: string, id: ChapterId, body: string): string {
-  return `# ${domain} 开发需求\n\n> 业务名称：${businessName.trim() || domain}\n\n## ${id}. ${chapterDef(id).title}\n\n${body.trim()}\n`
-}
-
 /**
- * 业务改名：各域章节路径与文件名固定，只改「> 业务名称：」元数据行；不会生成第二套目录。
- * 旧单文件（docs/<旧名>_开发需求.md）不移动，等 finalize 迁移时按新名字重写。
+ * 业务改名：各域目录与文件名固定，只改「> 业务名称：」元数据行；不会生成第二套目录。
+ * 兼容旧版章节文件与新版合成文档；旧单文件（docs/<旧名>_开发需求.md）等到 finalize 迁移时重写。
  */
 export function renameDocBusinessName(root: string, businessName: string): { files: string[] } {
   const files: string[] = []
   const dirs = listDomainDirs(root).map((name) => path.join(requirementDocsDir(root), name))
   const flat = requirementDocsDir(root)
-  if (fs.existsSync(flat) && fs.readdirSync(flat).some((name) => CHAPTER_FILE_RE.test(name))) dirs.push(flat)
+  if (
+    fs.existsSync(flat) &&
+    fs.readdirSync(flat).some((name) => CHAPTER_FILE_RE.test(name) || name.endsWith(DOC_SUFFIX))
+  ) {
+    dirs.push(flat)
+  }
   for (const dir of dirs) {
-    for (const file of fs.readdirSync(dir).filter((name) => CHAPTER_FILE_RE.test(name))) {
+    for (const file of fs.readdirSync(dir).filter((name) => CHAPTER_FILE_RE.test(name) || name.endsWith(DOC_SUFFIX))) {
       const full = path.join(dir, file)
       const markdown = normalize(fs.readFileSync(full, "utf8"))
       const next = BUSINESS_META_RE.test(markdown)
@@ -297,7 +335,7 @@ export function renameDocBusinessName(root: string, businessName: string): { fil
   return { files }
 }
 
-/** 逐章写盘；返回写入的文件与总字节数。 */
+/** 每个主题域写一份合成文档；返回写入的文件与总字节数。 */
 export function writeDocFiles(
   root: string,
   domain: string,
@@ -306,18 +344,10 @@ export function writeDocFiles(
   writeText: (file: string, text: string) => void,
 ): { files: string[]; bytes: number } {
   fs.mkdirSync(domainDocDir(root, domain), { recursive: true })
-  let bytes = 0
-  const files: string[] = []
-  for (const chapter of CHAPTERS) {
-    const body = bodies[chapter.id]
-    if (body === undefined) continue
-    const file = chapterFilePath(root, chapter.id, domain)
-    const content = renderChapterFile(domain, businessName, chapter.id, body)
-    writeText(file, content)
-    files.push(file)
-    bytes += Buffer.byteLength(content, "utf8")
-  }
-  return { files, bytes }
+  const content = combineChapters(domain, businessName, bodies)
+  const file = domainDocPath(root, domain)
+  writeText(file, content)
+  return { files: [file], bytes: Buffer.byteLength(content, "utf8") }
 }
 
 /** 逐章合并；冲突带上章节号，便于 finalize 阻断。 */

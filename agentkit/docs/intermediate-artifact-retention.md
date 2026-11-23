@@ -62,19 +62,20 @@
 dw-dev 运行时的报表、契约、代码等全部落在 `runs/<runId>/dw-dev/` 下
 （`lib/constants.ts` 的 `kitRoot(root, runId, "dw-dev")`），与 req-doc 同一 run 目录并列不同 kit 子目录。
 
-### 1.2 最终需求文档：按域铺开
+### 1.2 最终需求文档：按域合成
 
-`procs` 之外，最终产物只写项目工作区的 `requirement-docs/{主题域}/`，一个域一套 9 章 Markdown：
+`procs` 之外，最终产物只写项目工作区的 `requirement-docs/{主题域}/`，一个域一份完整合成文档，01~09 章以 `## N. 标题` 内嵌：
 
 ```text
 test_project/requirement-docs/
-├── 销售渠道/     01_需求背景.md … 09_待确认问题.md
-├── 客户与会员/   01_需求背景.md … 09_待确认问题.md
-├── 商品与库存/   01_需求背景.md … 09_待确认问题.md
-└── 其他数据/     01_需求背景.md … 09_待确认问题.md
+├── 销售渠道/     销售渠道_开发需求.md
+├── 客户与会员/   客户与会员_开发需求.md
+├── 商品与库存/   商品与库存_开发需求.md
+└── 其他数据/     其他数据_开发需求.md
 ```
 
-该目录**只放 9 个章节 md**：不放业务名索引、不放审查报告、不放交付映射。
+该目录**只放合成文档**：不放业务名索引、不放审查报告、不放交付映射。
+旧版按章文件（`01_需求背景.md` …）在 finalize 时移入 run 的 `outputs/legacy-chapters/{domain}/`，只保留可追溯，不与新文档并存。
 按域合并（`mergedFrom`）与弱域（`weak`）信息写在 `handoff.json` 里，不落到目录结构上。
 
 ## 2. 谁写、谁读
@@ -130,6 +131,7 @@ test_project/requirement-docs/
       "name": "销售渠道",
       "code": "domain1",
       "dir": "requirement-docs/销售渠道",
+      "docPath": "requirement-docs/销售渠道/销售渠道_开发需求.md",
       "deliveryPath": ".../runs/<runId>/req-doc/outputs/domains/销售渠道/delivery-map.json",
       "reviewPath": ".../runs/<runId>/req-doc/reviews/review-report.md",
       "tableCount": 11
@@ -141,7 +143,7 @@ test_project/requirement-docs/
 
 规则：
 
-- 每个域一条记录，`dir` 是工作区内的 9 章目录，`deliveryPath` 是 procs 内的交付映射绝对路径。
+- 每个域一条记录，`dir` 是工作区内的域目录，`docPath` 是该域合成文档，`deliveryPath` 是 procs 内的交付映射绝对路径。
 - `deliveryPath` 可以为 `null`（该域没有可交付指标）；消费方必须按域判空，不能回退去猜路径。
 - 顶层 `deliveryPath` 只在单域时给出，兼容旧消费方；多域时固定为 `null`。
 - 合并域带 `mergedFrom`，弱域带 `weak/weakReason`，都只出现在 handoff，不改变目录名。
@@ -187,9 +189,9 @@ test_project/requirement-docs/
 
 ## 6. 边界
 
-- 交付物不搬进 procs：`requirement-docs/` 的 9 章 md 留在工作区；
+- 交付物不搬进 procs：`requirement-docs/` 的合成文档留在工作区；
   `dw-dev` 的 `code/`、`ddl/`、`scheduling/`、`design-docs/` 留在 run 目录。
-- `requirement-docs/` 只由 req-doc 的 finalize 写，且只写 9 章 md；
+- `requirement-docs/` 只由 req-doc 的 finalize 写，且每域只写一份合成文档；
   交付映射、域清单、审查报告都在 procs 内。
 - `registry.json` 只保留当前注册表，不做历史版本库。
 - 失败证据保留到对应 Gate 关闭前，retention 不按业务名删除任何文件。

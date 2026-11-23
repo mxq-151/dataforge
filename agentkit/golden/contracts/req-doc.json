@@ -37,7 +37,7 @@
       },
       {
         "name": "data-inventory",
-        "description": "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；结果写入 run 目录下的 data-inventory.json。有界（检索≤5、单次最多 50 条候选、表≤25、HTTP≤32、单次8s），预览默认关闭、质量摘要默认开启；按库枚举传 databaseName 走 retrieval 接口（可稳定列出库内表），其余关键词走资产检索；超出限制会返回 candidates/truncation 标记；auth/unavailable/业务错误只降级不中断写作，禁止编造。可选 probeId 复用临时探索证据。",
+        "description": "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；结果写入 run 目录下的 data-inventory.json。有界（检索≤5、单次最多 50 条候选、表≤25、HTTP≤32、单次8s），预览默认关闭、质量摘要默认开启；按库枚举传 databaseName 走 retrieval 接口（可稳定列出库内表），成功后不再重复关键词检索；超出限制会返回 candidates/truncation 标记；auth/unavailable/业务错误只降级不中断写作，禁止编造。可选 probeId 复用临时探索证据。",
         "args": [
           "businessName",
           "requestText",
@@ -146,7 +146,7 @@
       },
       {
         "name": "finalize-doc",
-        "description": "S3 收口（R16）：按 data-inventory 划分的主题域，把 sec1~sec9 分别渲染到 requirement-docs/{domain}/ 下的 9 个章节文件；每个域一套完整 9 章，域之间互不覆盖。跑 Markdown 校验 R01–R07/R10/R15，检查 A/B 与 C 类结论，按域按章增量合并后原子写盘。业务名只写入元数据与「> 业务名称：」行，不参与目录；任一门禁不过则不写盘并返回阻断原因。",
+        "description": "S3 收口（R16）：按 data-inventory 划分的主题域，把 sec1~sec9 合成为 `requirement-docs/{domain}/{domain}_开发需求.md` 一份完整文档；每个域一份，域之间互不覆盖。跑 Markdown 校验 R01–R07/R10/R15，检查 A/B 与 C 类结论，按域增量合并后原子写盘。旧版按章文件会移入 run 的 outputs/legacy-chapters，不与新文档并存。业务名只写入元数据与「> 业务名称：」行，不参与目录；任一门禁不过则不写盘并返回阻断原因。",
         "args": [
           "businessName",
           "confirmed",
@@ -160,12 +160,14 @@
           "code",
           "deliveries",
           "delivery",
+          "docs",
           "domainCount",
           "domainMap",
           "domains",
           "dryRun",
           "handoff",
           "hint",
+          "legacyChaptersMoved",
           "legacyFlatMoved",
           "message",
           "migratedFrom",
@@ -399,7 +401,8 @@
         "description": "提交单章结构化 JSON（仅 1/2/4~9 章）。按 schema.ts 校验该章字段，通过后写入 run 目录下的 sec{N}.json；失败不落盘并返回错误码。第 3 章请用 submit-metrics-batch。",
         "args": [
           "chapter",
-          "payload"
+          "payload",
+          "evidenceRefs"
         ],
         "returns": [
           "chapter",
@@ -408,23 +411,30 @@
           "file",
           "issues",
           "message",
+          "missing",
           "ok",
           "revision",
           "rule",
-          "sessionId"
+          "sessionId",
+          "wrote"
         ]
       },
       {
         "name": "submit-metrics-batch",
-        "description": "分批提交第 3 章指标（每批最多 ${METRIC_BATCH_LIMIT} 条）。内置 R18 字段形状、R09 口径五项、R11 维度格式、R08 全局唯一性校验；整批通过才合并进 run 目录下的 sec3.json。",
+        "description": "分批提交第 3 章指标（每批最多 ${METRIC_BATCH_LIMIT} 条）。内置 R18 字段形状、R09 口径五项、R11 维度格式、R08 全局唯一性校验；整批通过才合并进 run 目录下的 sec3.json。修订本次会话或目标文档已有指标用 mode=\"upsert\"（同名替换），默认 append 拒绝重名。",
         "args": [
           "metrics",
-          "note"
+          "mode",
+          "note",
+          "evidenceRefs"
         ],
         "returns": [
+          "batchSize",
           "code",
           "message",
-          "ok"
+          "missing",
+          "ok",
+          "wrote"
         ]
       },
       {

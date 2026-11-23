@@ -6,7 +6,7 @@ subtask: false
 
 # 任务
 
-为用户提交的业务编写开发需求文档，严格遵循《需求文档内容规范》，最终按数据划分的主题域输出到 `requirement-docs/{domain}/01_需求背景.md` … `09_待确认问题.md`（每个域一套完整 9 章）。
+为用户提交的业务编写开发需求文档，严格遵循《需求文档内容规范》，最终按数据划分的主题域输出到 `requirement-docs/{domain}/{domain}_开发需求.md`（每个域一份完整文档，9 章内嵌其中）。
 
 ## 用户输入
 
@@ -30,7 +30,7 @@ $ARGUMENTS
 4. **补充取证**：S0.5 之后仍有精确问题（用户提到已有指标/源系统）时，用 `lookup-catalog` 补查（整轮 ≤3 次）；查不到就登记第 9 章，不要中断写作、不要编造。
 5. **S1**：按批次派发，共 4 次：`chapter-writer` 写第 1、2 章 → `metrics-writer` 写第 3 章（每批 ≤ 5 条）→ `chapter-writer` 写第 4、5、6 章 → `chapter-writer` 写第 7、8、9 章。
 6. **S2**：先调 `s2-gate`（R13+R14+R20 合并裁决），再派 `logic-reviewer`（首轮用 `review-context`，复审用 `doc-sessions` 的 `taskId` 续跑同一会话）；返工优先 `patch-chapter`，其余按章聚合并用 `task_id` 续跑原 writer，**一轮只派一次**。
-7. **S3**：`finalize-doc`（先 `dryRun=true` 预检，通过后立即正式写盘）。一次 finalize 会按 `data-inventory` 划分的主题域各写一套完整 9 章到 `requirement-docs/{domain}/`，并把每个域的交付映射写到 run 的 `outputs/domains/{domain}/delivery-map.json`；多域时不要要求用户先挑域。
+7. **S3**：`finalize-doc`（先 `dryRun=true` 预检，通过后立即正式写盘）。一次 finalize 会按 `data-inventory` 划分的主题域各写一份合成文档到 `requirement-docs/{domain}/{domain}_开发需求.md`，并把每个域的交付映射写到 run 的 `outputs/domains/{domain}/delivery-map.json`；多域时不要要求用户先挑域。
 
 预算纪律：S0 会初始化当前 run 的 `budget/budget.json`（calls=60、tokens=200000），`data-inventory` 等工具自动记 calls；需要手动估算 token 时用 `req-budget({ action:"spend", tokens })`。预算是**建议性**的：`budget.over=true` 时收敛查询与派发，但不得因此中断写作或把文档判死；不要为省预算跳过必跑的 S0.5。
 

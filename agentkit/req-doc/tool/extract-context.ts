@@ -122,7 +122,7 @@ export default tool({
       }
     }
 
-    // 显式给了新业务名：允许改名，只改章节首行标题，复用同一个 run 和同一套章节文件。
+    // 显式给了新业务名：允许改名，只改合成文档的元数据行，复用同一个 run 和同一套域目录。
     let renamedFrom: string | null = null
     if (explicitName && existingName && explicitName !== existingName) {
       businessName = explicitName
@@ -262,12 +262,12 @@ export default tool({
         probe && ["unavailable", "unauthenticated", "forbidden", "auth"].includes(probe.payload.status)
           ? "probe 不可用：已按现有库名/主题线索生成占位名开跑；未核实项请登记第 9 章，之后可随时改名。"
           : exists
-            ? "目标章节文件已存在：S3 将按章增量合并，同名指标不覆盖，冲突会在 finalize-doc 报出。"
+            ? "目标域文档已存在：S3 将按章增量合并，同名指标不覆盖，冲突会在 finalize-doc 报出。"
             : businessNameSource === "probe"
               ? "业务名由 probe 的库名/主题推导，仅用于章节标题；可直接续写，之后随时改名，不会产生第二套文档。"
               : businessNameSource === "fallback"
                 ? "probe 不可用：已按现有库名/主题线索生成占位名（没有线索则为「待定」）开跑；不确定性请登记第 9 章，之后可随时改名。"
-                : "目标章节文件不存在：S3 将新建 requirement-docs/ 下的 9 个章节文件。",
+                : "目标域文档不存在：S3 将新建 requirement-docs/{domain}/ 下的合成文档。",
     })
   },
 })

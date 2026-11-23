@@ -45,7 +45,8 @@ export default tool({
       return JSON.stringify({
         ok: false,
         code: "E_ARG_CHAPTER3",
-        message: "第 3 章指标有跨批去重与口径约束，字段级补丁不适用；请交回 metrics-writer。",
+        message:
+          "第 3 章指标有跨批去重与口径约束，字段级补丁不适用；请交回 metrics-writer，修订已提交指标用 submit-metrics-batch({ mode: \"upsert\" })。",
       })
     }
     if (!CHAPTER_IDS.includes(chapter)) {

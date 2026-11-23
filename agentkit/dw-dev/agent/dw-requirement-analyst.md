@@ -20,7 +20,7 @@ tools:
 
 ## 输入
 
-- 需求输入路径（orchestrator 提供）：一个主题域目录 `requirement-docs/{domain}`，读该域全部 `01_需求背景.md` … `09_待确认问题.md`；`requirement-docs` 根仅在单域时可自动解析；旧单文件 `docs/{业务}_开发需求.md` 仍兼容
+- 需求输入路径（orchestrator 提供）：一个主题域目录 `requirement-docs/{domain}`（读该域合成文档 `{domain}_开发需求.md`，9 章以 `## N. 标题` 内嵌）或其合成文档本身；`requirement-docs` 根仅在单域时可自动解析；旧单文件 `docs/{业务}_开发需求.md` 仍兼容
 - 交付映射路径（orchestrator 提供；req-doc handoff 指针缺省解析）
 - `runId`
 

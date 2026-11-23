@@ -32,7 +32,7 @@ export default tool({
   description:
     "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；"
     + "结果写入 run 目录下的 data-inventory.json。有界（检索≤5、单次最多 50 条候选、表≤25、HTTP≤32、单次8s），预览默认关闭、质量摘要默认开启；"
-    + "按库枚举传 databaseName 走 retrieval 接口（可稳定列出库内表），其余关键词走资产检索；"
+    + "按库枚举传 databaseName 走 retrieval 接口（可稳定列出库内表），成功后不再重复关键词检索；"
     + "超出限制会返回 candidates/truncation 标记；auth/unavailable/业务错误只降级不中断写作，禁止编造。可选 probeId 复用临时探索证据。",
   args: {
     businessName: z.string().min(1).describe("业务名称，作为首选检索词"),

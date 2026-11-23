@@ -1,12 +1,12 @@
 /**
- * S3：按主题域渲染 + 按章写盘 + MD 校验（R16）。
+ * S3：按主题域渲染 + 合成单文档写盘 + MD 校验（R16）。
  *
- * 最终产物是 `requirement-docs/{domain}/01_需求背景.md` … `09_待确认问题.md`：
+ * 最终产物是 `requirement-docs/{domain}/{domain}_开发需求.md`：
  * - 域来自 S0.5 的 data-inventory（topic/domainCode/表注释聚类），不是业务名称；
- * - 一次 finalize 为每个域各写一套完整 9 章，域之间互不污染；
- * - 业务名只在元数据与章节「> 业务名称：」行，改名不动目录；
+ * - 一次 finalize 为每个域各写一份完整 9 章合成文档，域之间互不污染；
+ * - 业务名只在元数据与「> 业务名称：」行，改名不动目录；
  * - 交付映射按域写到 run 的 outputs，handoff 指针按域定位；
- * - 增量合并按域目录进行，冲突阻断且不覆盖已有内容。
+ * - 增量合并按域读取合成文档（兼容旧版章节文件），冲突阻断且不覆盖已有内容。
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -15,9 +15,11 @@ import { z } from "zod"
 import {
   CHAPTERS,
   DOCS_DIR,
+  REQUIREMENT_DOCS_DIR,
   activeRunId,
-  chapterFileName,
   domainDeliveryOutputPath,
+  domainDocFileName,
+  domainDocPath,
   domainMapRunPath,
   loadSections,
   nowIso,
@@ -27,6 +29,7 @@ import {
   reviewReportRunPath,
   ruleOf,
   runDir,
+  safeDomainDirName,
   updateJson,
   workPath,
   writeJsonAtomic,
@@ -63,20 +66,32 @@ function domainGroupsOf(root: string): DomainGroup[] {
   return groupInventoryDomains(tables)
 }
 
-/** 把指标/交付对象分到域：命中关键词的归本域，跨域共享的进每个域。 */
+/** 把指标/交付对象分到域：本域自有 + 跨域共享；空域不再回退成全量指标。 */
 function scopeSections(
   sections: Partial<Record<ChapterId, any>>,
   domain: DomainGroup,
   domains: DomainGroup[],
-): { sections: Partial<Record<ChapterId, any>>; metricsSource: "own" | "shared"; objectsSource: "own" | "shared" } {
+): { sections: Partial<Record<ChapterId, any>>; metricsSource: "own" | "shared" | "none"; objectsSource: "own" | "shared" } {
   const allMetrics: any[] = Array.isArray(sections[3]) ? (sections[3] as any[]) : []
   const metricText = (metric: any) =>
     [metric?.domain, metric?.delivery?.domainCode, metric?.name, metric?.scenario, metric?.definition]
       .filter(Boolean)
       .join(" ")
-  const ownMetrics = allMetrics.filter((metric) => bestDomainFor(metricText(metric), domains)?.code === domain.code)
-  const sharedMetrics = allMetrics.filter((metric) => bestDomainFor(metricText(metric), domains) === null)
-  const metrics = ownMetrics.length ? [...ownMetrics, ...sharedMetrics] : allMetrics
+  const exactOwner = new Map<any, string>()
+  for (const metric of allMetrics) {
+    const name = String(metric?.domain ?? "").trim()
+    const code = String(metric?.delivery?.domainCode ?? "").trim()
+    const owner = domains.find((item) => name === item.name || (code !== "" && code === item.code))
+    if (owner) exactOwner.set(metric, owner.code)
+  }
+  const ownMetrics = allMetrics.filter((metric) => {
+    const exact = exactOwner.get(metric)
+    return exact ? exact === domain.code : bestDomainFor(metricText(metric), domains)?.code === domain.code
+  })
+  const sharedMetrics = allMetrics.filter(
+    (metric) => !exactOwner.has(metric) && bestDomainFor(metricText(metric), domains) === null,
+  )
+  const metrics = ownMetrics.length ? [...ownMetrics, ...sharedMetrics] : sharedMetrics
 
   const chapter4 = sections[4] ?? {}
   const allObjects: any[] = Array.isArray(chapter4.deliveryObjects) ? chapter4.deliveryObjects : []
@@ -91,7 +106,7 @@ function scopeSections(
       3: metrics,
       4: { ...chapter4, deliveryObjects: objects },
     },
-    metricsSource: ownMetrics.length ? "own" : "shared",
+    metricsSource: ownMetrics.length ? "own" : sharedMetrics.length ? "shared" : "none",
     objectsSource: ownObjects.length ? "own" : "shared",
   }
 }
@@ -114,10 +129,35 @@ function moveFlatLayout(root: string): string[] {
   return moved
 }
 
+/** 合成文档相对路径：handoff / context 统一使用正斜杠。 */
+function docRelPath(domain: string): string {
+  return `${REQUIREMENT_DOCS_DIR}/${safeDomainDirName(domain)}/${domainDocFileName(domain)}`
+}
+
+/**
+ * 旧版按章文件（01~09）：写合成文档前移到 run 的 outputs/legacy-chapters/{domain}/。
+ * 理由与旧扁平布局一致：内容保留可追溯，但最终目录只允许一种交付形态，避免新旧并存产生歧义。
+ */
+function moveLegacyChapterFiles(root: string, domain: string): string[] {
+  const dir = path.join(requirementDocsDir(root), safeDomainDirName(domain))
+  if (!fs.existsSync(dir)) return []
+  const runId = activeRunId(root)
+  if (!runId) return []
+  const files = fs.readdirSync(dir).filter((name) => /^\d{2}_.+\.md$/.test(name))
+  if (files.length === 0) return []
+  const target = path.join(runDir(root, runId), "outputs", "legacy-chapters", safeDomainDirName(domain))
+  fs.mkdirSync(target, { recursive: true })
+  for (const file of files) {
+    fs.renameSync(path.join(dir, file), path.join(target, file))
+  }
+  return files
+}
+
 export default tool({
   description:
-    "S3 收口（R16）：按 data-inventory 划分的主题域，把 sec1~sec9 分别渲染到 requirement-docs/{domain}/ 下的 9 个章节文件；"
-    + "每个域一套完整 9 章，域之间互不覆盖。跑 Markdown 校验 R01–R07/R10/R15，检查 A/B 与 C 类结论，按域按章增量合并后原子写盘。"
+    "S3 收口（R16）：按 data-inventory 划分的主题域，把 sec1~sec9 合成为 `requirement-docs/{domain}/{domain}_开发需求.md` 一份完整文档；"
+    + "每个域一份，域之间互不覆盖。跑 Markdown 校验 R01–R07/R10/R15，检查 A/B 与 C 类结论，按域增量合并后原子写盘。"
+    + "旧版按章文件会移入 run 的 outputs/legacy-chapters，不与新文档并存。"
     + "业务名只写入元数据与「> 业务名称：」行，不参与目录；任一门禁不过则不写盘并返回阻断原因。",
   args: {
     businessName: z.string().min(1).describe("业务名称（仅元数据与章节标注，不参与目录命名）"),
@@ -204,6 +244,7 @@ export default tool({
     }
 
     const domains = domainGroupsOf(root)
+    const totalMetricCount = Array.isArray(sections[3]) ? (sections[3] as any[]).length : 0
     const planned: Array<{
       domain: DomainGroup
       bodies: Partial<Record<ChapterId, string>>
@@ -212,7 +253,7 @@ export default tool({
       mode: "created" | "merged"
       conflicts: unknown[]
       delivery: ReturnType<typeof buildDeliveryMap>
-      metricsSource: "own" | "shared"
+      metricsSource: "own" | "shared" | "none"
       objectsSource: "own" | "shared"
       metricCount: number
     }> = []
@@ -227,12 +268,15 @@ export default tool({
       const merged = mergeChapters(incoming, existing.bodies)
       const markdown = combineChapters(domain.name, args.businessName, merged.bodies)
 
-      const delivery = buildDeliveryMap(args.businessName, scoped.sections, nowIso())
+      const delivery = buildDeliveryMap(args.businessName, scoped.sections, nowIso(), {
+        // 空域是合法结果（指标归属其他域）；只有全局一条指标都没有时才按 R19 阻断。
+        allowEmptyMetrics: scoped.metricsSource === "none" && totalMetricCount > 0,
+      })
       if (delivery.map) {
         const map = delivery.map as unknown as Record<string, unknown>
         map.domainName = domain.name
         map.domainCode = domain.code
-        map.sourceDoc = `requirement-docs/${domain.name}/`
+        map.sourceDoc = docRelPath(domain.name)
       }
       if (delivery.issues.length) {
         blocking.push({
@@ -296,6 +340,7 @@ export default tool({
       name: item.domain.name,
       code: item.domain.code,
       dir: `requirement-docs/${item.domain.name}/`,
+      doc: docRelPath(item.domain.name),
       tableCount: item.domain.tables.length,
       ...(item.domain.weak ? { weak: true, weakReason: item.domain.weakReason } : {}),
       ...(item.domain.mergedFrom?.length ? { mergedFrom: item.domain.mergedFrom } : {}),
@@ -308,7 +353,7 @@ export default tool({
       chapters: CHAPTERS.filter((chapter) => item.bodies[chapter.id] !== undefined).map((chapter) => ({
         id: chapter.id,
         title: chapter.title,
-        file: `requirement-docs/${item.domain.name}/${chapterFileName(chapter.id)}`,
+        file: docRelPath(item.domain.name),
       })),
       delivery: item.delivery.map ? `outputs/domains/${item.domain.name}/delivery-map.json` : null,
       metrics: item.metricCount,
@@ -332,7 +377,10 @@ export default tool({
 
     // 先全部算完再写盘：任一域失败都不会留下半套目录。
     const written: string[] = []
+    const legacyChaptersMoved: Array<{ domain: string; files: string[] }> = []
     for (const item of planned) {
+      const moved = moveLegacyChapterFiles(root, item.domain.name)
+      if (moved.length) legacyChaptersMoved.push({ domain: item.domain.name, files: moved })
       const result = writeDocFiles(root, item.domain.name, args.businessName, item.bodies, writeTextAtomic)
       written.push(...result.files)
     }
@@ -368,6 +416,7 @@ export default tool({
         name: item.domain.name,
         code: item.domain.code,
         dir: `requirement-docs/${item.domain.name}`,
+        docPath: docRelPath(item.domain.name),
         deliveryPath: item.delivery.map ? file : null,
         reviewPath: reviewReportRunPath(root),
         tableCount: item.domain.tables.length,
@@ -401,6 +450,7 @@ export default tool({
         name: item.name,
         code: item.code,
         dir: item.dir,
+        docPath: item.docPath,
         deliveryPath: item.deliveryPath,
         reviewPath: item.reviewPath,
         tableCount: item.tableCount,
@@ -424,6 +474,7 @@ export default tool({
         name: item.name,
         code: item.code,
         dir: item.dir,
+        docPath: item.doc,
         tableCount: item.tableCount,
         metrics: item.metrics,
         ...(item.weak ? { weak: true } : {}),
@@ -463,6 +514,7 @@ export default tool({
       domainCount: domains.length,
       domains: summary,
       target: "requirement-docs/",
+      docs: summary.map((item) => item.doc),
       chapters: firstDomain?.chapters ?? [],
       delivery: summary.length === 1 ? domainMaps[0]?.deliveryPath ?? null : null,
       deliveries: domainMaps.map((item) => item.deliveryPath),
@@ -471,12 +523,16 @@ export default tool({
       handoff: handoffFile,
       migratedFrom: existingDoc.source === "legacy" ? path.join(DOCS_DIR, `${args.businessName}_开发需求.md`) : null,
       legacyFlatMoved,
+      legacyChaptersMoved,
       bytes: totalBytes,
       wrote: true,
       retention,
       message:
-        `已按 ${domains.length} 个主题域分别写入 requirement-docs/{domain}/，每域 9 章；业务名仅写入元数据与章节标注。`
-        + (legacyFlatMoved.length ? ` 旧的扁平章节已移到 run 的 outputs/legacy-flat（${legacyFlatMoved.length} 个文件）。` : ""),
+        `已按 ${domains.length} 个主题域各写入一份合成文档（requirement-docs/{domain}/{domain}_开发需求.md），每域 9 章内嵌；业务名仅写入元数据。`
+        + (legacyFlatMoved.length ? ` 旧的扁平章节已移到 run 的 outputs/legacy-flat（${legacyFlatMoved.length} 个文件）。` : "")
+        + (legacyChaptersMoved.length
+          ? ` 旧的按域章节已移到 run 的 outputs/legacy-chapters（${legacyChaptersMoved.reduce((sum, item) => sum + item.files.length, 0)} 个文件）。`
+          : ""),
     })
   },
 })

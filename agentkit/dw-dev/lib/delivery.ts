@@ -106,11 +106,18 @@ export function resolveDeliveryPath(reqPath: string | undefined | null): string 
   return `${normalized.slice(0, -DOC_SUFFIX.length)}${DELIVERY_SUFFIX}`
 }
 
-/** `requirement-docs/` 或 `requirement-docs/{domain}` 目录输入：从 req-doc handoff 指针按域取交付映射。 */
+/** `requirement-docs/`、`requirement-docs/{domain}` 或域内合成文档：从 req-doc handoff 指针按域取交付映射。 */
 export function resolveHandoffDelivery(root: string, reqPath: string | undefined | null): string | null {
   if (!reqPath) return null
   const normalized = reqPath.replace(/\\/g, "/").replace(/\/+$/, "")
-  const segments = normalized.split("/")
+  const inputSegments = normalized.split("/")
+  // 直接给域内合成文档时，按它的父目录（域目录）解析。
+  const isDomainDoc =
+    normalized.endsWith(DOC_SUFFIX) &&
+    inputSegments[inputSegments.length - 3] === "requirement-docs" &&
+    Boolean(inputSegments[inputSegments.length - 2])
+  const target = isDomainDoc ? inputSegments.slice(0, -1).join("/") : normalized
+  const segments = target.split("/")
   const base = segments[segments.length - 1] ?? ""
   const parent = segments[segments.length - 2] ?? ""
   const isRoot = base === "requirement-docs"
@@ -149,7 +156,11 @@ function absoluteOf(root: string, target: string): string {
 }
 
 export function readDelivery(root: string, reqPath: string | undefined | null, explicit?: string | null): DeliveryRead {
-  const resolved = explicit?.trim() || resolveDeliveryPath(reqPath) || resolveHandoffDelivery(root, reqPath)
+  const explicitPath = explicit?.trim()
+  // 旧 run 可能存了同目录 `_交付映射.json` 的过期指针；它不存在时回退 handoff，避免遮蔽真实映射。
+  const explicitExists = explicitPath ? fs.existsSync(absoluteOf(root, explicitPath)) : false
+  const resolved =
+    (explicitExists ? explicitPath : null) || resolveHandoffDelivery(root, reqPath) || resolveDeliveryPath(reqPath)
   if (!resolved) return { delivery: null, path: null, present: false, findings: [] }
   const file = absoluteOf(root, resolved)
   if (!fs.existsSync(file)) return { delivery: null, path: resolved, present: false, findings: [] }

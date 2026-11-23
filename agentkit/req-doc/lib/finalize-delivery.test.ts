@@ -99,35 +99,26 @@ describe("finalize-doc 按域写正文与交付映射", () => {
     expect(output.handoff).toContain("/req-doc/handoff.json")
 
     const dir = path.join(root, "requirement-docs/待定")
-    const chapter1 = fs.readFileSync(path.join(dir, "01_需求背景.md"), "utf8")
-    expect(chapter1).toContain("# 待定 开发需求")
-    expect(chapter1).toContain("> 业务名称：交易域")
-    expect(chapter1).toContain("**需求编号**：REQ-001")
-    const chapter5 = fs.readFileSync(path.join(dir, "05_数据时效要求.md"), "utf8")
-    expect(chapter5).toContain("**更新频率**：日")
-    const chapter7 = fs.readFileSync(path.join(dir, "07_质量检查要求.md"), "utf8")
-    expect(chapter7).toContain("规则类型：主键唯一性")
+    const docFile = path.join(dir, "待定_开发需求.md")
+    const doc = fs.readFileSync(docFile, "utf8")
+    expect(doc).toContain("# 待定 开发需求")
+    expect(doc).toContain("> 业务名称：交易域")
+    expect(doc).toContain("## 1. 需求背景")
+    expect(doc).toContain("**需求编号**：REQ-001")
+    expect(doc).toContain("## 5. 数据时效要求")
+    expect(doc).toContain("**更新频率**：日")
+    expect(doc).toContain("## 7. 质量检查要求")
+    expect(doc).toContain("规则类型：主键唯一性")
 
-    // 域目录只允许 9 个章节 md，不放索引/交付映射/审查报告。
-    const names = fs.readdirSync(dir).sort()
-    expect(names).toEqual([
-      "01_需求背景.md",
-      "02_可分析场景梳理.md",
-      "03_数据指标.md",
-      "04_数据范围与加工逻辑.md",
-      "05_数据时效要求.md",
-      "06_数据输出方式.md",
-      "07_质量检查要求.md",
-      "08_优先级与验收标准.md",
-      "09_待确认问题.md",
-    ])
+    // 域目录只允许一份合成文档，不放索引/交付映射/审查报告。
+    expect(fs.readdirSync(dir).sort()).toEqual(["待定_开发需求.md"])
 
     const map = JSON.parse(fs.readFileSync(output.delivery, "utf8"))
     expect(map).toMatchObject({
       requirementId: "REQ-001",
       owner: "交易数据组",
       domainName: "待定",
-      sourceDoc: "requirement-docs/待定/",
+      sourceDoc: "requirement-docs/待定/待定_开发需求.md",
       refresh: { frequency: "daily", sync: "df", window: "1d" },
     })
     expect(map.metrics[0]).toMatchObject({
@@ -151,7 +142,12 @@ describe("finalize-doc 按域写正文与交付映射", () => {
 
     const handoff = JSON.parse(fs.readFileSync(output.handoff, "utf8"))
     expect(handoff).toMatchObject({ version: 2, businessName: "交易域", docDir: "requirement-docs" })
-    expect(handoff.domains[0]).toMatchObject({ name: "待定", dir: "requirement-docs/待定", deliveryPath: output.delivery })
+    expect(handoff.domains[0]).toMatchObject({
+      name: "待定",
+      dir: "requirement-docs/待定",
+      docPath: "requirement-docs/待定/待定_开发需求.md",
+      deliveryPath: output.delivery,
+    })
   })
 
   it("同一域重复定稿按章合并保留已有内容", async () => {
@@ -179,11 +175,41 @@ describe("finalize-doc 按域写正文与交付映射", () => {
     expect(second.domains[0].mode).toBe("merged")
 
     const dir = path.join(root, "requirement-docs/待定")
-    const chapter1 = fs.readFileSync(path.join(dir, "01_需求背景.md"), "utf8")
-    expect(chapter1.match(/^## 1\. 需求背景/gm)).toHaveLength(1)
-    expect(chapter1.match(/\*\*需求编号\*\*：REQ-001/g)).toHaveLength(1)
-    const chapter3 = fs.readFileSync(path.join(dir, "03_数据指标.md"), "utf8")
-    expect(chapter3.match(/支付金额/g)).toHaveLength(1)
+    const doc = fs.readFileSync(path.join(dir, "待定_开发需求.md"), "utf8")
+    expect(doc.match(/^## 1\. 需求背景/gm)).toHaveLength(1)
+    expect(doc.match(/\*\*需求编号\*\*：REQ-001/g)).toHaveLength(1)
+    expect(doc.match(/\| 支付金额 \|/g)).toHaveLength(1)
+  })
+
+  it("旧版按章文件在 finalize 时移入 legacy-chapters，不与合成文档并存", async () => {
+    const root = workspace(
+      sections({
+        shortName: "pay_amt",
+        domainCode: "trade",
+        layer: "dws",
+        formula: "A/B",
+        unit: "元",
+        precision: 2,
+        nullHandling: "exclude",
+        dedupRule: "按订单号去重",
+        timeField: "支付时间",
+        sla: "T+1 08:00 前",
+        owner: "交易数据组",
+      }),
+    )
+    tempDirs.push(root)
+    const dir = path.join(root, "requirement-docs/待定")
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(
+      path.join(dir, "01_需求背景.md"),
+      "# 待定 开发需求\n\n> 业务名称：交易域\n\n## 1. 需求背景\n\n旧正文\n",
+    )
+
+    const output = JSON.parse(String(await finalizeDoc.execute({ businessName: "交易域" }, { directory: root } as never)))
+    expect(output.ok, JSON.stringify(output)).toBe(true)
+    expect(output.legacyChaptersMoved).toEqual([{ domain: "待定", files: ["01_需求背景.md"] }])
+    expect(fs.existsSync(path.join(dir, "01_需求背景.md"))).toBe(false)
+    expect(fs.readdirSync(dir)).toEqual(["待定_开发需求.md"])
   })
 
   it("业务改名只重写元数据行，不覆盖正文也不产生第二套目录", async () => {
@@ -211,7 +237,7 @@ describe("finalize-doc 按域写正文与交付映射", () => {
 
     const docsDir = path.join(root, "requirement-docs")
     expect(fs.readdirSync(docsDir)).toEqual(["待定"])
-    const chapter1 = fs.readFileSync(path.join(docsDir, "待定/01_需求背景.md"), "utf8")
+    const chapter1 = fs.readFileSync(path.join(docsDir, "待定/待定_开发需求.md"), "utf8")
     expect(chapter1).toContain("# 待定 开发需求")
     expect(chapter1).toContain("> 业务名称：会员域")
     expect(chapter1).not.toContain("> 业务名称：交易域")
@@ -226,11 +252,11 @@ describe("finalize-doc 按域写正文与交付映射", () => {
     expect(output.ok).toBe(false)
     expect(output.wrote).toBe(false)
     expect(output.blocking.some((item: any) => item.code === "E19_DELIVERY_INCOMPLETE")).toBe(true)
-    expect(fs.existsSync(path.join(root, "requirement-docs/待定/01_需求背景.md"))).toBe(false)
+    expect(fs.existsSync(path.join(root, "requirement-docs/待定/待定_开发需求.md"))).toBe(false)
     expect(fs.existsSync(path.join(root, "requirement-docs"))).toBe(false)
   })
 
-  it("一次 finalize 按多个主题域各写一套完整 9 章，指标与交付对象按域归属", async () => {
+  it("一次 finalize 按多个主题域各写一份合成文档，指标与交付对象按域归属", async () => {
     const seed = (domainCode: string, shortName: string) => ({
       shortName,
       domainCode,
@@ -317,16 +343,17 @@ describe("finalize-doc 按域写正文与交付映射", () => {
 
     for (const domain of output.domains) {
       const dir = path.join(root, "requirement-docs", domain.name)
-      expect(fs.readdirSync(dir).filter((name) => /^\d{2}_.+\.md$/.test(name))).toHaveLength(9)
-      const chapter1 = fs.readFileSync(path.join(dir, "01_需求背景.md"), "utf8")
-      expect(chapter1).toContain(`# ${domain.name} 开发需求`)
-      expect(chapter1).toContain("> 业务名称：零售业务")
+      expect(fs.readdirSync(dir).sort()).toEqual([`${domain.name}_开发需求.md`])
+      const doc = fs.readFileSync(path.join(dir, `${domain.name}_开发需求.md`), "utf8")
+      expect(doc).toContain(`# ${domain.name} 开发需求`)
+      expect(doc).toContain("> 业务名称：零售业务")
+      expect(doc.match(/^## \d+\. /gm)).toHaveLength(9)
     }
 
-    const salesDoc = fs.readFileSync(path.join(root, "requirement-docs/销售渠道/03_数据指标.md"), "utf8")
+    const salesDoc = fs.readFileSync(path.join(root, "requirement-docs/销售渠道/销售渠道_开发需求.md"), "utf8")
     expect(salesDoc).toContain("门店销售额")
     expect(salesDoc).not.toContain("客户数")
-    const customerDoc = fs.readFileSync(path.join(root, "requirement-docs/客户与会员/03_数据指标.md"), "utf8")
+    const customerDoc = fs.readFileSync(path.join(root, "requirement-docs/客户与会员/客户与会员_开发需求.md"), "utf8")
     expect(customerDoc).toContain("客户数")
     expect(customerDoc).not.toContain("门店销售额")
 
@@ -338,7 +365,96 @@ describe("finalize-doc 按域写正文与交付映射", () => {
   })
 
 
-  it("小域并入「其他数据」：保留来源域、标 weak，仍每域 9 章", async () => {
+  it("没有自有指标的域不再复用全量指标", async () => {
+    const seed = {
+      shortName: "store_amt",
+      domainCode: "sales",
+      layer: "dws",
+      formula: "A/B",
+      unit: "元",
+      precision: 2,
+      nullHandling: "exclude",
+      dedupRule: "按主键去重",
+      timeField: "业务时间",
+      sla: "T+1 08:00 前",
+      owner: "数据组",
+    }
+    const root = workspace({
+      1: {
+        requirementId: "REQ-001",
+        dataOwner: "数据组",
+        businessGoal: "看清经营",
+        audiences: ["运营"],
+        decisionScenes: ["日报"],
+        expectedValue: "提效",
+      },
+      2: {
+        scenes: [{ name: "经营分析", purpose: "看趋势", dimensions: ["时间"], granularity: "按天" }],
+        deliveryDimensions: [{ name: "时间", shortName: "date" }],
+      },
+      3: [
+        {
+          name: "门店销售额",
+          domain: "销售渠道",
+          definition: "门店渠道的销售金额",
+          caliber: {
+            objectScope: "按门店聚合",
+            counting: "按订单去重后求和",
+            timeBasis: "自然日",
+            validity: "有效销售",
+            attribution: "按门店归属",
+          },
+          filter: "",
+          dimensions: "时间（日）",
+          scenario: "经营分析",
+          delivery: seed,
+        },
+      ],
+      4: {
+        timeRange: "近 3 年",
+        sourceSystems: [{ name: "业务中心", businessObject: "交易与客户", verification: "工单" }],
+        processingSteps: ["取明细", "按域汇总"],
+        deliveryObjects: [
+          { name: "门店销售明细", shortName: "store_sales_detail", domainCode: "trade", layer: "dwd" },
+          { name: "客户明细", shortName: "customer_detail", domainCode: "crm", layer: "dim" },
+        ],
+      },
+      5: { frequency: "daily", latestAvailableTime: "次日 08:00 前", historyBackfill: "近 3 年" },
+      6: { outputs: [{ type: "看板", consumer: "运营", access: "看板" }] },
+      7: { rules: [{ ruleType: "PRIMARY_KEY_UNIQUE", description: "主键唯一", tolerance: "重复率 0" }] },
+      8: { priority: "P0", criteria: ["指标可复算"] },
+      9: { questions: [] },
+    })
+    tempDirs.push(root)
+    fs.writeFileSync(
+      testWorkPath(root, "data-inventory.json"),
+      JSON.stringify({
+        status: "ok",
+        tables: [
+          { id: 1, ref: "test_db.store_sales", comment: "门店渠道销售事实表" },
+          { id: 2, ref: "test_db.store_returns", comment: "门店渠道退货事实表" },
+          { id: 3, ref: "test_db.store", comment: "门店维度表" },
+          { id: 4, ref: "test_db.customer", comment: "客户维度表" },
+          { id: 5, ref: "test_db.customer_address", comment: "客户地址维度表" },
+          { id: 6, ref: "test_db.customer_demographics", comment: "客户人口统计维度表" },
+        ],
+        candidates: [],
+      }),
+    )
+
+    const output = JSON.parse(String(await finalizeDoc.execute({ businessName: "零售业务" }, { directory: root } as never)))
+    expect(output.ok, JSON.stringify(output)).toBe(true)
+    const sales = output.domains.find((item: any) => item.name === "销售渠道")
+    const customer = output.domains.find((item: any) => item.name === "客户与会员")
+    expect(sales.metricsSource).toBe("own")
+    expect(customer.metricsSource).toBe("none")
+    expect(customer.metrics).toBe(0)
+
+    const customerDoc = fs.readFileSync(path.join(root, "requirement-docs/客户与会员/客户与会员_开发需求.md"), "utf8")
+    expect(customerDoc).not.toContain("门店销售额")
+  })
+
+  it("小域并入「其他数据」：保留来源域、标 weak，仍每域一份 9 章合成文档", async () => {
     const root = workspace(
       sections({
         shortName: "pay_amt",
@@ -378,8 +494,8 @@ describe("finalize-doc 按域写正文与交付映射", () => {
     expect(domain.chapters).toHaveLength(9)
 
     const dir = path.join(root, "requirement-docs/其他数据")
-    expect(fs.readdirSync(dir).filter((name) => /^\d{2}_.+\.md$/.test(name))).toHaveLength(9)
-    expect(fs.readFileSync(path.join(dir, "01_需求背景.md"), "utf8")).toContain("# 其他数据 开发需求")
+    expect(fs.readdirSync(dir).sort()).toEqual(["其他数据_开发需求.md"])
+    expect(fs.readFileSync(path.join(dir, "其他数据_开发需求.md"), "utf8")).toContain("# 其他数据 开发需求")
 
     const handoff = JSON.parse(fs.readFileSync(output.handoff, "utf8"))
     expect(handoff.domains).toHaveLength(1)

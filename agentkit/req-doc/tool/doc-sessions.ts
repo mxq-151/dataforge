@@ -5,6 +5,7 @@
  * 不再新建、不再重付系统提示与重读章节。这个工具把「哪章是谁写的、reviewer 是谁」
  * 压成一份映射，编排器修订/复审时按它取 id，不必翻 sec 文件或凭记忆。
  */
+import fs from "node:fs"
 import { tool } from "@opencode-ai/plugin"
 import { REQ_BUDGET_DEFAULTS } from "../lib/budget"
 import { contextPacket } from "../../shared/lib/protocol"
@@ -68,18 +69,25 @@ export default tool({
       runState?.runId ??
       (typeof contextFile?.runId === "string" ? contextFile.runId : null) ??
       businessName
+    // 派发前只给真实存在的证据：goal-selection 会被 S0 清理，旧路径清单不得再传给子代理。
+    const evidenceCandidates = [
+      workPath(root, "context.json"),
+      workPath(root, "data-inventory.json"),
+      workPath(root, "goal-selection.json"),
+      workPath(root, "budget.json"),
+    ]
+    const evidencePaths = evidenceCandidates.filter((file) => fs.existsSync(file))
+    const missingEvidence = evidenceCandidates.filter((file) => !fs.existsSync(file))
+    const goalSelectionPath = fs.existsSync(workPath(root, "goal-selection.json"))
+      ? workPath(root, "goal-selection.json")
+      : null
     const packet = contextPacket({
       ...(runId ? { runId } : {}),
       ...(typeof goal?.goal === "string" ? { objective: goal.goal } : {}),
       target: businessName
         ? { businessName, targetFile: contextFile?.targetFile ?? null }
         : null,
-      evidencePaths: [
-        workPath(root, "context.json"),
-        workPath(root, "data-inventory.json"),
-        workPath(root, "goal-selection.json"),
-        workPath(root, "budget.json"),
-      ],
+      evidencePaths,
       constraints: [
         "只读证据文件，不改 procs 下的输入",
         "正文不得出现表名/字段名（R15）",
@@ -93,7 +101,8 @@ export default tool({
       },
       extras: {
         businessName,
-        goalSelectionPath: workPath(root, "goal-selection.json"),
+        goalSelectionPath,
+        missingEvidence,
         dataInventoryPath: workPath(root, "data-inventory.json"),
         dataInventoryStatus: inventory?.status ?? null,
         statePath: workPath(root, "state.json"),

@@ -360,6 +360,80 @@ describe("data-inventory：枚举上限与截断标记", () => {
     expect(calls.some((item) => item.startsWith("/api/asset/search"))).toBe(false)
   })
 
+  it("按库枚举成功后不再重复关键词检索（业务名不同也不多打）", async () => {
+    const items = Array.from({ length: 25 }, (_, index) => ({
+      kind: "table",
+      id: index + 1,
+      database: "test_db",
+      table: `t_${index + 1}`,
+      name: `t_${index + 1}`,
+      comment: `表${index + 1}`,
+    }))
+    const calls = stubFetch((url) => {
+      if (url.pathname === "/api/agent/retrieval/tables") return reply({ items, total: items.length })
+      if (/^\/api\/asset\/table\/\d+$/.test(url.pathname)) return reply(DETAIL[101])
+      if (url.pathname.endsWith("/indicators")) return reply([])
+      if (url.pathname.endsWith("/quality")) return reply({ ruleCount: 0 })
+      return null
+    })
+
+    const result = await run({
+      businessName: "零售业务",
+      databaseName: "test_db",
+      keywords: ["销售"],
+      maxTables: 25,
+    })
+
+    expect(calls.some((item) => item.startsWith("/api/asset/search"))).toBe(false)
+    expect(result.stats.httpCalls).toBe(32)
+    expect(result.stats.budgetExhausted).toBe(false)
+  })
+
+  it("指标与质量抽样优先事实表，避免落到维度表", async () => {
+    const items = [
+      { kind: "table", id: 1, database: "test_db", table: "dim_store", comment: "门店维度表" },
+      { kind: "table", id: 2, database: "test_db", table: "dim_customer", comment: "客户维度表" },
+      { kind: "table", id: 3, database: "test_db", table: "dim_date", comment: "日期维度表" },
+      { kind: "table", id: 4, database: "test_db", table: "store_sales", comment: "门店销售事实表" },
+      { kind: "table", id: 5, database: "test_db", table: "store_returns", comment: "门店退货事实表" },
+      { kind: "table", id: 6, database: "test_db", table: "inventory", comment: "库存快照事实表" },
+    ]
+    const calls = stubFetch((url) => {
+      if (url.pathname === "/api/agent/retrieval/tables") return reply({ items })
+      const detail = url.pathname.match(/^\/api\/asset\/table\/(\d+)$/)
+      if (detail) {
+        const id = Number(detail[1])
+        const item = items.find((entry) => entry.id === id)!
+        return reply({
+          id,
+          databaseName: "test_db",
+          tableName: item.table,
+          tableComment: item.comment,
+          columns: Array.from({ length: id >= 4 ? 12 : 3 }, (_, index) => ({
+            columnName: `c${index}`,
+            columnType: "string",
+          })),
+        })
+      }
+      if (url.pathname.endsWith("/indicators")) return reply([])
+      if (url.pathname.endsWith("/quality")) return reply({ ruleCount: 0 })
+      return null
+    })
+
+    await run({ businessName: "零售业务", databaseName: "test_db" })
+
+    expect(calls.filter((item) => item.endsWith("/indicators"))).toEqual([
+      "/api/asset/table/4/indicators",
+      "/api/asset/table/5/indicators",
+      "/api/asset/table/6/indicators",
+    ])
+    expect(calls.filter((item) => item.endsWith("/quality"))).toEqual([
+      "/api/asset/table/4/quality",
+      "/api/asset/table/5/quality",
+      "/api/asset/table/6/quality",
+    ])
+  })
+
   it("按库检索返回缺 id 时只列名并明确标记，不静默降级", async () => {
     const items = Array.from({ length: 3 }, (_, index) => ({
       kind: "table",

@@ -4,7 +4,7 @@
  */
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
-import { recordChildResult } from "../lib/child-results"
+import { recordChildResult, validateEvidenceRefs } from "../lib/child-results"
 import { refreshRunState } from "../lib/run-state"
 import {
   CHAPTER_IDS,
@@ -24,6 +24,9 @@ export default tool({
   args: {
     chapter: z.number().int().min(1).max(9).describe("章节编号 1~9，不能是 3"),
     payload: z.unknown().describe("该章节的结构化对象，字段见 schema.ts 对应 Chapter{n}Schema"),
+    evidenceRefs: z
+      .array(z.string().min(1))
+      .describe("本次写作实际读取的证据文件路径（取 ContextPacket evidencePaths 中真实存在的绝对路径），不能为空"),
   },
   async execute(args, context) {
     const root = context.directory
@@ -59,6 +62,18 @@ export default tool({
       })
     }
 
+    const evidence = validateEvidenceRefs(root, args.evidenceRefs)
+    if (!evidence.ok) {
+      return JSON.stringify({
+        ok: false,
+        chapter,
+        code: evidence.code,
+        missing: evidence.missing,
+        wrote: false,
+        message: evidence.message,
+      })
+    }
+
     const file = secPath(root, chapter as ChapterId)
     let revision = 0
     let next: SectionState | null = null
@@ -77,7 +92,7 @@ export default tool({
     recordChildResult(root, context.agent || "chapter-writer", {
       status: "ok",
       summary: `第 ${chapter} 章已提交 revision=${revision}`,
-      evidenceRefs: [],
+      evidenceRefs: evidence.paths,
       artifacts: [file],
       gaps: [],
       sessionId: context.sessionID,

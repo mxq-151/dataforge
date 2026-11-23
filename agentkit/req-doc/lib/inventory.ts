@@ -32,7 +32,8 @@ export const MAX_TABLES_LIMIT = 25
 const MAX_INDICATOR_TABLES = 3
 const MAX_QUALITY_TABLES = 3
 const MAX_PREVIEWS = 2
-export const MAX_HTTP_CALLS = 32
+/** 按库路径：1 次检索 + 25 次详情 + 3 次指标 + 3 次质量；关键词路径的检索次数从同一预算扣减。 */
+export const MAX_HTTP_CALLS = 1 + MAX_TABLES_LIMIT + MAX_INDICATOR_TABLES + MAX_QUALITY_TABLES
 const PREVIEW_LIMIT = 20
 const MAX_KEY_COLUMNS = 8
 export const MAX_REQUEST_TEXT = 2_000
@@ -398,6 +399,29 @@ export function inventoryPayload(full: InventoryFile): CollectInventoryResult["p
   }
 }
 
+/**
+ * 指标/质量抽样优先事实表：维度表通常没有关联指标与质量规则，先选会得到 0 结果。
+ * 纯评分排序，同分保持原顺序（稳定）。
+ */
+function analysisPriority(table: InventoryTable): number {
+  const text = `${table.name} ${table.comment ?? ""} ${table.topic ?? ""}`
+  let score = 0
+  if (/事实|快照/.test(text)) score += 10
+  if (/(_sales|_returns|inventory)/i.test(`${table.ref} ${table.table ?? ""} ${table.name}`)) score += 8
+  if ((table.columnCount ?? 0) >= 10) score += 2
+  if (text.includes("维度")) score -= 10
+  return score
+}
+
+function pickAnalysisTables(tables: InventoryTable[], limit: number): InventoryTable[] {
+  return tables
+    .filter((table) => table.detailStatus === "ok")
+    .map((table, index) => ({ table, index, score: analysisPriority(table) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, limit)
+    .map((item) => item.table)
+}
+
 export async function collectInventory(options: CollectInventoryOptions): Promise<CollectInventoryResult> {
   const maxTables = Math.min(options.maxTables ?? MAX_TABLES_DEFAULT, MAX_TABLES_LIMIT)
   const includeQuality = options.includeQuality !== false
@@ -466,8 +490,8 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
   }
 
   for (const keyword of keywords) {
-    // 按库检索成功时，库名不再当普通关键词重复打 assetSearch；失败则回退关键词检索。
-    if (databaseSearchSucceeded && keyword.toLowerCase() === databaseName!.toLowerCase()) continue
+    // 按库枚举成功时已拿到库内表清单，关键词检索只会重复烧预算（含业务名与库名不同的情况）。
+    if (databaseSearchSucceeded) break
     if (!takeCall(`检索「${keyword}」`)) break
     if (fatalStatus) break
     const result = await assetSearch({ keyword, types: ["table", "column", "indicator"], size: SEARCH_SIZE, env })
@@ -607,7 +631,7 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
   const indicators: InventoryIndicator[] = []
   for (const indicator of searchIndicators) indicators.push(indicator)
 
-  for (const table of tables.filter((item) => item.detailStatus === "ok").slice(0, MAX_INDICATOR_TABLES)) {
+  for (const table of pickAnalysisTables(tables, MAX_INDICATOR_TABLES)) {
     if (!takeCall(`表指标 ${table.ref}`)) break
     const result = await assetTableIndicators(table.id)
     if (result.status !== "ok") {
@@ -635,7 +659,7 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
   // ── 4. 质量摘要（默认开启）──────────────────────────────────────────
   const quality: InventoryQuality[] = []
   if (includeQuality) {
-    for (const table of tables.filter((item) => item.detailStatus === "ok").slice(0, MAX_QUALITY_TABLES)) {
+    for (const table of pickAnalysisTables(tables, MAX_QUALITY_TABLES)) {
       if (!takeCall(`质量摘要 ${table.ref}`)) break
       const result = await assetTableQuality(table.id)
       if (result.status !== "ok") {

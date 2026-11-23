@@ -65,7 +65,7 @@ permission:
 字段要求：
 
 - `name`：简短可读，如「日活用户数」。全局唯一。
-- `domain`：如「用户域」「交易域」「流量域」，全文保持一致写法。
+- `domain`：**必须**取自 S0.5 `data-inventory` 派发的主题域名称（如「销售渠道」「客户与会员」「商品与库存」「其他数据」），不得自造「销售域/退货域/库存域」等另一套词表；`delivery.domainCode` 与该主题域的 `code` 对齐（派发未给 code 时，同域内保持同一个小写英文码）。
 - `definition`：说明「统计什么」，如「当日产生有效行为的去重用户数」。
 - `caliber`：五项**缺一即拒**（`E09_CALIBER_INCOMPLETE`）。五项会在渲染时用中文分号拼进同一个单元格，所以每项自己不能含分号以外的换行、也不能含竖线。
   - `objectScope`：统计什么对象、按什么单位计数（如「按订单计，一个订单一行」）
@@ -105,13 +105,13 @@ permission:
 - 中间产物在机器级 procs 的 `<runRoot>/req-doc/chapters/sec3.json`；`sec3.json` 是逻辑名，实际绝对路径以 ContextPacket `evidencePaths` 与工具返回为准，不要自行拼接。
 
 1. 先列出候选指标清单（名称 + 分层 + 主题域），去重后再逐批提交。派发块按 `ContextPacket` 读取：`evidencePaths` 里的 `data-inventory.json/goal-selection.json/context.json` 与 `extras` 的候选指标是唯一入口；缺失字段回退派发文字，不要拼旧扁平常量路径。
-2. 每批 **最多 5 条**，`submit-metrics-batch({ metrics: [...], note: "第 N 批：…" })`。
+2. 每批 **最多 5 条**，`submit-metrics-batch({ metrics: [...], evidenceRefs: [...], note: "第 N 批：…" })`。`evidenceRefs` 取 ContextPacket `evidencePaths` 中真实存在、本次确实读取过的绝对路径，不能为空；`goal-selection.json` 可能已被 S0 清理，不要凭旧清单填写。修订本次会话或目标文档已有指标时传 `mode: "upsert"`：同名指标按名称替换，新名称追加；默认 `append` 遇同名返回 `E08_METRIC_DUPLICATE`。
 3. 整批原子：批内任一条不合格，**整批都不写入**，返回 `rejected[]`。按 `index` 定位、按 `code` 修正后，把这批**全部重提**（已通过的也要一起带上，因为未落盘）。
 4. 常见返回码：
    - `E18_METRIC_SHAPE`：字段缺失/多余/顺序错/单元格含竖线换行
    - `E09_CALIBER_INCOMPLETE`：口径五项不全
    - `E11_DIMENSION_INVALID`：维度分隔符或层级写法错
-   - `E08_METRIC_DUPLICATE`：与目标文档已有指标或本会话已提交指标重名
+   - `E08_METRIC_DUPLICATE`：append 模式下与目标文档已有指标或本会话已提交指标重名；修订请改用 `mode: "upsert"`（目标文档同名指标也可修订），不得改名规避
    - `E_BATCH_LIMIT`：单批超过 5 条
 5. 单批重提最多 2 次；仍失败则停止并回报错误码，不要连续试错超过 2 轮。
 

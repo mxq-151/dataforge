@@ -253,8 +253,9 @@ export function initRun(root: string, options: InitOptions): RunRecord {
       reqPath: options.reqPath,
       deliveryPath:
         options.deliveryPath?.trim() ||
-        resolveDeliveryPath(options.reqPath) ||
+        // 新布局的交付映射在 procs 内，由 handoff 按域指向；旧版同目录映射才走 resolveDeliveryPath。
         resolveHandoffDelivery(root, options.reqPath) ||
+        resolveDeliveryPath(options.reqPath) ||
         "",
       status: "running",
       currentStage: "G1",

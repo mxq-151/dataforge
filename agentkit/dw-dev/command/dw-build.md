@@ -12,8 +12,8 @@ subtask: false
 
 ## 参数
 
-- `--req <path>`：需求输入路径（新 run 必填）。首选主题域目录 `requirement-docs/{domain}`；也接受 `requirement-docs` 根（仅单域可自动解析）。
-- 若只给主题域名（如 `销售渠道`），解析为 `requirement-docs/销售渠道`（该域 9 个章节文件）；找不到再回退旧 `docs/{业务}_开发需求.md`。该域交付映射由 `<procsRoot>/req-doc/handoff.json` 的 `domains[]` 定位，不再与文档同目录，也不再只有一个全局指针。
+- `--req <path>`：需求输入路径（新 run 必填）。首选主题域目录 `requirement-docs/{domain}`，也接受该域合成文档 `requirement-docs/{domain}/{domain}_开发需求.md` 或 `requirement-docs` 根（仅单域可自动解析）。
+- 若只给主题域名（如 `销售渠道`），解析为 `requirement-docs/销售渠道`（该域一份合成文档）；找不到再回退旧 `docs/{业务}_开发需求.md`。该域交付映射由 `<procsRoot>/req-doc/handoff.json` 的 `domains[]` 定位，不再与文档同目录，也不再只有一个全局指针。
 - `--run-id <id>`：run 标识（缺省用日期+序号，如 `20260101_001`）
 - `--resume`：续跑最小未通过 Gate
 - `--force`：人工放行 blocked/budget_paused（写 event 审计）

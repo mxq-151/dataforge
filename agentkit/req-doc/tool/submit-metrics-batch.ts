@@ -4,7 +4,7 @@
  */
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
-import { recordChildResult } from "../lib/child-results"
+import { recordChildResult, validateEvidenceRefs } from "../lib/child-results"
 import { refreshRunState } from "../lib/run-state"
 import {
   CALIBER_PARTS,
@@ -56,14 +56,22 @@ function checkDimensionText(value: string): string[] {
 }
 
 export default tool({
-  description: `分批提交第 3 章指标（每批最多 ${METRIC_BATCH_LIMIT} 条）。内置 R18 字段形状、R09 口径五项、R11 维度格式、R08 全局唯一性校验；整批通过才合并进 run 目录下的 sec3.json。`,
+  description: `分批提交第 3 章指标（每批最多 ${METRIC_BATCH_LIMIT} 条）。内置 R18 字段形状、R09 口径五项、R11 维度格式、R08 全局唯一性校验；整批通过才合并进 run 目录下的 sec3.json。修订本次会话或目标文档已有指标用 mode="upsert"（同名替换），默认 append 拒绝重名。`,
   args: {
     metrics: z.array(z.unknown()).min(1).describe(`指标数组，长度 <= ${METRIC_BATCH_LIMIT}`),
+    mode: z
+      .enum(["append", "upsert"])
+      .optional()
+      .describe('写入模式：append（默认，同名拒绝）或 upsert（本次会话已提交的同名指标原位替换）'),
     note: z.string().optional().describe("本批次的说明，例如「第一批：交易域核心指标」"),
+    evidenceRefs: z
+      .array(z.string().min(1))
+      .describe("本次写作实际读取的证据文件路径（取 ContextPacket evidencePaths 中真实存在的绝对路径），不能为空"),
   },
   async execute(args, context) {
     const root = context.directory
     const batch = args.metrics
+    const mode = args.mode ?? "append"
     const ruleR08 = ruleOf("R08")
     const ruleR09 = ruleOf("R09")
     const ruleR11 = ruleOf("R11")
@@ -78,16 +86,28 @@ export default tool({
     }
 
     const contextInfo = readJson<{ existingMetricNames?: string[] }>(workPath(root, "context.json"))
+    const evidence = validateEvidenceRefs(root, args.evidenceRefs)
+    if (!evidence.ok) {
+      return JSON.stringify({
+        ok: false,
+        code: evidence.code,
+        missing: evidence.missing,
+        batchSize: batch.length,
+        wrote: false,
+        message: evidence.message,
+      })
+    }
     const sec3File = secPath(root, 3)
     let response = ""
     updateJson<SectionState>(sec3File, (state) => {
       const accumulated: any[] = Array.isArray(state?.payload) ? (state!.payload as any[]) : []
 
-      const taken = new Map<string, string>()
-      for (const name of contextInfo?.existingMetricNames ?? []) taken.set(name, "目标文档已有指标")
-      for (const metric of accumulated) {
-        if (metric?.name) taken.set(metric.name, "本次会话已提交指标")
-      }
+      const docNames = new Set(contextInfo?.existingMetricNames ?? [])
+      const sessionIndex = new Map<string, number>()
+      accumulated.forEach((metric, index) => {
+        if (metric?.name) sessionIndex.set(metric.name, index)
+      })
+      const batchNames = new Set<string>()
 
       const rejected: Rejected[] = []
       const accepted: any[] = []
@@ -151,12 +171,29 @@ export default tool({
         }
 
         const metricName = parsed.data.name.trim()
-        const owner = taken.get(metricName)
-        if (owner) {
-          pushReject(ruleR08.id, ruleR08.code, [`指标名称「${metricName}」与${owner}重复，名称即全链路主键，不可重复定义`], metricName)
+        if (docNames.has(metricName) && mode === "append") {
+          pushReject(
+            ruleR08.id,
+            ruleR08.code,
+            [`指标名称「${metricName}」与目标文档已有指标重复；修订请用 mode="upsert"`],
+            metricName,
+          )
           return
         }
-        taken.set(metricName, "本批已提交指标")
+        if (batchNames.has(metricName)) {
+          pushReject(ruleR08.id, ruleR08.code, [`指标名称「${metricName}」在本批内重复`], metricName)
+          return
+        }
+        if (mode === "append" && sessionIndex.has(metricName)) {
+          pushReject(
+            ruleR08.id,
+            ruleR08.code,
+            [`指标名称「${metricName}」与本次会话已提交指标重复；修订已提交指标请用 mode="upsert"`],
+            metricName,
+          )
+          return
+        }
+        batchNames.add(metricName)
         accepted.push(parsed.data)
       })
 
@@ -172,7 +209,22 @@ export default tool({
         return undefined
       }
 
-      const merged = [...accumulated, ...accepted]
+      const merged = [...accumulated]
+      let addedCount = 0
+      let updatedCount = 0
+      for (const metric of accepted) {
+        const existing = sessionIndex.get(metric.name)
+        if (mode === "upsert" && existing !== undefined) {
+          merged[existing] = metric
+          updatedCount += 1
+        } else {
+          sessionIndex.set(metric.name, merged.length)
+          merged.push(metric)
+          // 目标是覆盖已有域文档里的同名指标：finalize 合并时会按名称替换，不新增行。
+          if (mode === "upsert" && docNames.has(metric.name)) updatedCount += 1
+          else addedCount += 1
+        }
+      }
       const nextState: SectionState = {
         chapter: 3,
         payload: merged,
@@ -183,8 +235,8 @@ export default tool({
       snapshotSection(root, nextState)
       recordChildResult(root, context.agent || "metrics-writer", {
         status: "ok",
-        summary: `第 3 章本批 ${accepted.length} 条已合并，revision=${nextState.revision}`,
-        evidenceRefs: [],
+        summary: `第 3 章本批 ${accepted.length} 条已合并（${mode}：更新 ${updatedCount} / 新增 ${addedCount}），revision=${nextState.revision}`,
+        evidenceRefs: evidence.paths,
         artifacts: [secPath(root, 3)],
         gaps: [],
         sessionId: context.sessionID,
@@ -193,20 +245,26 @@ export default tool({
         decision: {
           by: "metrics-writer",
           type: "metrics.batch",
-          summary: `第 3 章合并 ${accepted.length} 条指标 revision=${nextState.revision}`,
+          summary: `第 3 章${mode === "upsert" ? "更新" : "合并"} ${accepted.length} 条指标（更新 ${updatedCount} / 新增 ${addedCount}）revision=${nextState.revision}`,
           refs: [secPath(root, 3)],
         },
       })
       response = JSON.stringify({
         ok: true,
+        mode,
         batchSize: batch.length,
         acceptedCount: accepted.length,
+        addedCount,
+        updatedCount,
         acceptedNames: accepted.map((metric) => metric.name),
         totalMetrics: merged.length,
         revision: nextState.revision,
         sessionId: context.sessionID,
         note: args.note ?? null,
-        message: `本批 ${accepted.length} 条已合并，第 3 章当前共 ${merged.length} 条指标。`,
+        message:
+          mode === "upsert"
+            ? `本批 ${accepted.length} 条已合并（更新 ${updatedCount} / 新增 ${addedCount}），第 3 章当前共 ${merged.length} 条指标。`
+            : `本批 ${accepted.length} 条已合并，第 3 章当前共 ${merged.length} 条指标。`,
       })
       return nextState
     })

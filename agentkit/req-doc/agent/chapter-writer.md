@@ -149,7 +149,7 @@ permission:
 1. **一次读完再动手**：先读 ContextPacket `evidencePaths` 给出的 `context.json` 与已提交的 `chapters/sec*.json`（编排器已给摘要时只读缺失部分），把本批 1~3 章的信息一次取全，不要为每章重复探索目录。若编排器说明这是**修订**，你就在原会话里续跑，该章内容已在上下文中：直接按清单改，不要重读全文。`evidencePaths` 与 `extras` 的 `goalSelectionPath/dataInventoryPath` 是唯一入口；没有的字段就当作缺失，不要按旧扁平路径猜。
 2. 判断本批每章需要哪些信息；能从编排器给的上下文里拿到的直接用；拿不到的写进第 9 章（若本轮不写第 9 章，在返回值里说明「需登记到第 9 章：…」）。查证最多三轮，仍未命中就登记待确认，禁止用常识补源系统或指标。
 3. 按自检清单逐条核对：字段齐全且逐字对齐、业务语言、无竖线/换行、枚举合法。
-4. 逐章调 `submit-chapter`（`{ chapter, payload }`），一章一次；本批有几章就提交几次，全部提交完再返回。
+4. 逐章调 `submit-chapter`（`{ chapter, payload, evidenceRefs }`），一章一次；本批有几章就提交几次，全部提交完再返回。`evidenceRefs` 取 ContextPacket `evidencePaths` 中真实存在、本次确实读取过的绝对路径，不能为空；`goal-selection.json` 可能已被 S0 清理，不要凭旧清单填写。
 5. 返回 `ok=false` 时，按 `issues` 的 `path: message` 与 `expected` 就地修正，重提同一章。同一章最多重提 2 次。
 6. 两次仍失败，停止该章，返回最后一批错误码原文，不要尝试绕过校验，也不要转去读工具源码。
 

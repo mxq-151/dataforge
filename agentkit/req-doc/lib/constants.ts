@@ -24,7 +24,7 @@ export { nowIso, readJson, updateJson, writeJsonAtomic, writeTextAtomic } from "
 export const RUN_FILE = "run.json"
 /** 旧单文件产物目录：仅用于读取旧文档并迁移，不再写入。 */
 export const DOCS_DIR = "docs"
-/** 最终需求文档目录：只放按章拆分的 9 个 Markdown，不含业务名/索引/交付映射。 */
+/** 最终需求文档目录：每个主题域一个目录，目录内是一份合成文档，不含业务名/索引/交付映射。 */
 export const REQUIREMENT_DOCS_DIR = "requirement-docs"
 export const DOC_SUFFIX = "_开发需求.md"
 export const REVIEW_SUFFIX = "_审查报告.md"
@@ -584,7 +584,17 @@ export function domainDocDir(root: string, domain: string): string {
   return path.join(requirementDocsDir(root), safeDomainDirName(domain))
 }
 
-/** 章节文件名：`01_需求背景.md`，打开目录即可按序阅读。 */
+/** 合成文档文件名：`{domain}_开发需求.md`，与旧扁平单文件命名一致。 */
+export function domainDocFileName(domain: string): string {
+  return `${safeDomainDirName(domain)}${DOC_SUFFIX}`
+}
+
+/** 单个主题域的最终合成文档：`requirement-docs/{domain}/{domain}_开发需求.md`。 */
+export function domainDocPath(root: string, domain: string): string {
+  return path.join(domainDocDir(root, domain), domainDocFileName(domain))
+}
+
+/** 旧版章节文件名：`01_需求背景.md`，仅用于识别与迁移历史产物。 */
 export function chapterFileName(id: ChapterId): string {
   return `${String(id).padStart(2, "0")}_${chapterDef(id).title}.md`
 }

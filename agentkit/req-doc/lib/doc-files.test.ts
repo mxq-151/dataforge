@@ -27,28 +27,19 @@ const bodies = {
   9: "- 暂无",
 }
 
-describe("requirement-docs 按域按章文件", () => {
-  it("写入域目录下的 9 个章节文件，业务名只写元数据行", () => {
+describe("requirement-docs 按域合成文档", () => {
+  it("每个域写一份合成文档，业务名只写元数据行", () => {
     const result = writeDocFiles(root, "交易域", "订单域", bodies, writeTextAtomic)
-    expect(result.files).toHaveLength(9)
+    expect(result.files).toHaveLength(1)
     const dir = path.join(root, "requirement-docs/交易域")
-    const files = fs.readdirSync(dir).sort()
-    expect(files).toEqual([
-      "01_需求背景.md",
-      "02_可分析场景梳理.md",
-      "03_数据指标.md",
-      "04_数据范围与加工逻辑.md",
-      "05_数据时效要求.md",
-      "06_数据输出方式.md",
-      "07_质量检查要求.md",
-      "08_优先级与验收标准.md",
-      "09_待确认问题.md",
-    ])
-    const chapter1 = fs.readFileSync(path.join(dir, "01_需求背景.md"), "utf8")
-    expect(chapter1).toContain("# 交易域 开发需求")
-    expect(chapter1).toContain("> 业务名称：订单域")
+    expect(fs.readdirSync(dir).sort()).toEqual(["交易域_开发需求.md"])
+    const markdown = fs.readFileSync(path.join(dir, "交易域_开发需求.md"), "utf8")
+    expect(markdown).toContain("# 交易域 开发需求")
+    expect(markdown).toContain("> 业务名称：订单域")
+    expect(markdown.match(/^## \d+\. /gm)).toHaveLength(9)
+    expect(markdown).toContain("## 3. 数据指标")
     const doc = readExistingDoc(root, "订单域", "交易域")
-    expect(doc.source).toBe("chapters")
+    expect(doc.source).toBe("single")
     expect(doc.domain).toBe("交易域")
     expect(doc.businessNameFromDoc).toBe("订单域")
     expect(doc.chaptersPresent).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])

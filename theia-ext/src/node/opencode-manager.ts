@@ -217,8 +217,16 @@ function resolveModel(config: AgentConfig): string | undefined {
  * - llmModels[].apiKey / baseUrl → provider.<id>.options.apiKey / provider.<id>.options.baseURL
  *   （桌面版只注入了 apiKey 环境变量、忽略 baseUrl；这里补上 baseURL，兼容自定义网关）
  * - llmModels[].useResponsesApi / reasoningEffort → models.<id>.options.apiType=responses / reasoningEffort
- * - permission 规则沿用桌面版（external_directory deny + bash/git 危险命令 deny）
+ * - permission 规则沿用桌面版（bash/git 危险命令 deny）；external_directory 默认 deny，
+ *   但放开应用自有数据根 ~/.dataforge（机器级 procs 证据所在），否则子代理读不到派发证据。
  */
+function dataforgeEvidencePattern(): string {
+  const home = (process.env.DATAFORGE_HOME?.trim() || path.join(os.homedir(), '.dataforge'))
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '');
+  return `${home}/*`;
+}
+
 export function buildConfigContent(config: AgentConfig): Record<string, unknown> {
   const sdk: Record<string, unknown> = {};
   const model = resolveModel(config);
@@ -226,7 +234,11 @@ export function buildConfigContent(config: AgentConfig): Record<string, unknown>
     sdk.model = model;
   }
   sdk.permission = {
-    external_directory: 'deny',
+    external_directory: {
+      // opencode 按声明顺序取最后一条命中的规则；* 可跨目录匹配，故 allow 放在 deny 之后。
+      '*': 'deny',
+      [dataforgeEvidencePattern()]: 'allow'
+    },
     edit: {
       'docs/*_开发需求.md': 'deny'
     },

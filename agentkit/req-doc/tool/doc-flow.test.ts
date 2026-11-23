@@ -16,6 +16,8 @@ import reviewContext from "./review-context"
 import reviewStatus from "./review-status"
 import s2Gate from "./s2-gate"
 import submitReviewFindings from "./submit-review-findings"
+import submitMetricsBatch from "./submit-metrics-batch"
+import submitChapter from "./submit-chapter"
 
 let root: string
 
@@ -84,6 +86,11 @@ describe("doc-sessions：子会话索引", () => {
     ])
     expect(result.reviewer).toEqual(expect.objectContaining({ taskId: "ses_reviewer" }))
     expect(result.missingSessionChapters).toEqual([])
+
+    const packet = result.contextPacket
+    expect(packet.evidencePaths.some((file: string) => file.endsWith("goal-selection.json"))).toBe(false)
+    expect(packet.extras.missingEvidence.some((file: string) => file.endsWith("goal-selection.json"))).toBe(true)
+    expect(packet.extras.goalSelectionPath).toBeNull()
   })
 })
 
@@ -169,6 +176,131 @@ describe("patch-chapter：字段级修订", () => {
     const result = await run(patchChapter, { chapter: 3, ops: [{ path: "x", value: 1 }] })
     expect(result.ok).toBe(false)
     expect(result.code).toBe("E_ARG_CHAPTER3")
+  })
+})
+
+describe("submit-metrics-batch：追加与修订", () => {
+  const evidence = () => [testWorkPath(root, "context.json")]
+
+  function metric(name: string, definition = "业务定义") {
+    return {
+      name,
+      domain: "销售渠道",
+      definition,
+      caliber: {
+        objectScope: "按订单计，一个订单一行",
+        counting: "按订单号去重计数",
+        timeBasis: "按支付时间，Asia/Shanghai，自然日 00:00–24:00",
+        validity: "有效支付=支付成功且未全额退款",
+        attribution: "无法分摊时计入未分摊",
+      },
+      filter: "",
+      dimensions: "无",
+      scenario: "日常运营日报",
+      delivery: {
+        shortName: "pay_amt",
+        domainCode: "trade",
+        layer: "dws",
+        formula: "支付金额 / 订单数",
+        unit: "元",
+        precision: 2,
+        nullHandling: "exclude",
+        dedupRule: "按订单号去重",
+        timeField: "支付时间",
+        sla: "T+1 08:00 前",
+        owner: "交易数据组",
+      },
+    }
+  }
+
+  it("append 模式下同名指标被拒绝，首次提交正常落盘", async () => {
+    const first = await run(submitMetricsBatch, { metrics: [metric("支付金额")], evidenceRefs: evidence() })
+    expect(first.ok, JSON.stringify(first)).toBe(true)
+    expect(first.totalMetrics).toBe(1)
+
+    const duplicate = await run(submitMetricsBatch, {
+      metrics: [metric("支付金额", "改了定义")],
+      evidenceRefs: evidence(),
+    })
+    expect(duplicate.ok).toBe(false)
+    expect(duplicate.rejected[0].code).toBe("E08_METRIC_DUPLICATE")
+    expect(readWork("sec3.json").payload).toHaveLength(1)
+    expect(readWork("sec3.json").payload[0].definition).toBe("业务定义")
+  })
+
+  it("upsert 原位替换同名指标，并追加新指标", async () => {
+    await run(submitMetricsBatch, { metrics: [metric("支付金额")], evidenceRefs: evidence() })
+
+    const updated = await run(submitMetricsBatch, {
+      metrics: [metric("支付金额", "修订后的定义")],
+      mode: "upsert",
+      evidenceRefs: evidence(),
+    })
+    expect(updated.ok, JSON.stringify(updated)).toBe(true)
+    expect(updated.updatedCount).toBe(1)
+    expect(updated.addedCount).toBe(0)
+    expect(updated.totalMetrics).toBe(1)
+    expect(readWork("sec3.json").payload[0].definition).toBe("修订后的定义")
+
+    const added = await run(submitMetricsBatch, {
+      metrics: [metric("退款金额")],
+      mode: "upsert",
+      evidenceRefs: evidence(),
+    })
+    expect(added.ok, JSON.stringify(added)).toBe(true)
+    expect(added.updatedCount).toBe(0)
+    expect(added.addedCount).toBe(1)
+    expect(added.totalMetrics).toBe(2)
+  })
+
+  it("upsert 可修订目标文档已有指标", async () => {
+    writeWork("context.json", { businessName: "零售销售域", existingMetricNames: ["存量指标"] })
+    const result = await run(submitMetricsBatch, {
+      metrics: [metric("存量指标", "修订后的目标文档口径")],
+      mode: "upsert",
+      evidenceRefs: evidence(),
+    })
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    expect(result.updatedCount).toBe(1)
+    expect(result.addedCount).toBe(0)
+    expect(readWork("sec3.json").payload[0].definition).toBe("修订后的目标文档口径")
+  })
+
+  it("append 仍拒绝目标文档已有指标", async () => {
+    writeWork("context.json", { businessName: "零售销售域", existingMetricNames: ["存量指标"] })
+    const result = await run(submitMetricsBatch, {
+      metrics: [metric("存量指标")],
+      evidenceRefs: evidence(),
+    })
+    expect(result.ok).toBe(false)
+    expect(result.rejected[0].code).toBe("E08_METRIC_DUPLICATE")
+  })
+})
+
+describe("submit-chapter：证据校验", () => {
+  it("evidenceRefs 为空时拒绝且不落盘", async () => {
+    const result = await run(submitChapter, { chapter: 6, payload: sec6().payload, evidenceRefs: [] })
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe("E_ARG_EVIDENCE_MISSING")
+    expect(readWork("sec6.json").revision).toBe(1)
+  })
+
+  it("evidenceRefs 指向不存在文件时拒绝并回传缺失路径", async () => {
+    const missing = path.join(root, "not-exists.json")
+    const result = await run(submitChapter, { chapter: 6, payload: sec6().payload, evidenceRefs: [missing] })
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe("E_ARG_EVIDENCE_NOT_FOUND")
+    expect(result.missing).toContain(missing)
+    expect(readWork("sec6.json").revision).toBe(1)
+  })
+
+  it("证据存在时写入并把路径记入 child-result", async () => {
+    const evidence = testWorkPath(root, "context.json")
+    const result = await run(submitChapter, { chapter: 6, payload: sec6().payload, evidenceRefs: [evidence] })
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    expect(readWork("sec6.json").revision).toBe(2)
+    const child = readWork("child-results/chapter-writer.json")
+    expect(child.evidenceRefs).toEqual([evidence])
   })
 })
 

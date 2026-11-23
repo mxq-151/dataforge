@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest"
 import submitSpec from "../tool/dw_submit_spec"
 import { initRun } from "./state"
 import { reqSpecPath } from "./constants"
+import { readReqInput } from "./req-input"
 import { readReqSpec } from "./contract"
 import { procsRoot } from "../../shared/lib/procs"
 
@@ -146,6 +147,31 @@ requirements:
     expect(getRun(root, "r1")?.deliveryPath).toBe(deliveryFile)
   })
 
+  it("合成文档文件输入：按 docPath 父目录定位 handoff 并完整解析 9 章", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dw-g1-"))
+    tempDirs.push(root)
+    writeRequirementDocs(root, { domain: "销售渠道" })
+    writeHandoff(root, { domains: ["销售渠道", "客户与会员"] })
+    const docPath = "requirement-docs/销售渠道/销售渠道_开发需求.md"
+    const handoff = JSON.parse(fs.readFileSync(path.join(procsRoot(root), "req-doc", "handoff.json"), "utf8"))
+    const deliveryFile = handoff.domains.find((item: any) => item.name === "销售渠道").deliveryPath
+
+    initRun(root, { runId: "r1", reqPath: docPath })
+    const { getRun } = await import("./state")
+    expect(getRun(root, "r1")?.deliveryPath).toBe(deliveryFile)
+
+    const input = readReqInput(root, docPath)
+    expect(input.businessName).toBe("交易域")
+    expect(input.chapters).toHaveLength(9)
+    expect(input.findings.filter((item) => item.code === "C01_REQ_CHAPTER_MISSING")).toHaveLength(0)
+    expect(input.deliveryPath).toBe(deliveryFile)
+
+    const output = JSON.parse(
+      String(await submitSpec.execute({ action: "req_spec", runId: "r1", content: reqSpec(twoMetrics), stage: "G1", write: false }, { directory: root })),
+    )
+    expect(output.findings.filter((item: any) => item.code === "C01_REQ_CHAPTER_MISSING")).toHaveLength(0)
+  })
+
   it("requirement-docs 缺章时 G1 以 C01 阻断", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "dw-g1-"))
     tempDirs.push(root)
@@ -192,11 +218,10 @@ const TITLES = [
 ]
 
 function writeRequirementDocs(root: string, options: { omit?: number; domain?: string } = {}): void {
-  const dir = options.domain
-    ? path.join(root, "requirement-docs", options.domain)
-    : path.join(root, "requirement-docs")
-  fs.mkdirSync(dir, { recursive: true })
   const title = options.domain ?? "交易域"
+  const dir = path.join(root, "requirement-docs", title)
+  fs.mkdirSync(dir, { recursive: true })
+  const parts = [`# ${title} 开发需求`, "", "> 业务名称：交易域", ""]
   TITLES.forEach((chapterTitle, index) => {
     const id = index + 1
     if (options.omit === id) return
@@ -205,11 +230,9 @@ function writeRequirementDocs(root: string, options: { omit?: number; domain?: s
       : id === 1
         ? "**需求编号**：REQ-001"
         : "内容"
-    fs.writeFileSync(
-      path.join(dir, `${String(id).padStart(2, "0")}_${chapterTitle}.md`),
-      `# ${title} 开发需求\n\n> 业务名称：交易域\n\n## ${id}. ${chapterTitle}\n\n${body}\n`,
-    )
+    parts.push(`## ${id}. ${chapterTitle}`, "", body, "")
   })
+  fs.writeFileSync(path.join(dir, `${title}_开发需求.md`), parts.join("\n"))
 }
 
 function writeHandoff(root: string, options: { domains?: string[] } = {}): string {

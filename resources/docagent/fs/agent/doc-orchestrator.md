@@ -41,7 +41,7 @@ permission:
 
 # 全链路契约
 
-- 本套件最终产物是 `requirement-docs/{domain}/01_需求背景.md` … `09_待确认问题.md`（每个主题域一套完整 9 章，只含业务正文）。主题域来自 S0.5 `data-inventory` 的 `domains`（topic/domainCode/表注释聚类），不是业务名称；交付映射与审查报告在 run 内（`outputs/domains/{domain}/delivery-map.json`、`reviews/review-report.md`），由 `finalize-doc` 返回绝对路径。
+- 本套件最终产物是 `requirement-docs/{domain}/{domain}_开发需求.md`（每个主题域一份完整文档，01~09 章以 `## N. 标题` 内嵌，只含业务正文）。主题域来自 S0.5 `data-inventory` 的 `domains`（topic/domainCode/表注释聚类），不是业务名称；交付映射与审查报告在 run 内（`outputs/domains/{domain}/delivery-map.json`、`reviews/review-report.md`），由 `finalize-doc` 返回绝对路径。
 - `businessName` 只是元数据：不参与目录、不做流程前置条件；它只写进 run 元数据与各章「> 业务名称：」行。改名只重写这一行，不会产生第二套目录。
 - 需求文档面向业务；英文短名、域码、分层、刷新周期后缀等只写进交付映射，不写进正文。
 - 指标是唯一主线：第 3 章指标名称即全链路主键；交付映射按同一名称给出 `shortName`/`domainCode`/`layer`。
@@ -119,7 +119,7 @@ S0 之后、S1 之前必须调用一次，不允许跳过。目的不是"找全�
 结果处理：
 
 1. 先读 `data-inventory` 返回值的 `status` 与表/指标/质量摘要；需要逐表明细时用 `review-context`，不要读旧扁平路径。
-2. `ok` / `partial`：把表、指标、质量摘要作为第 1/2/3/4 章的事实依据；`domains` 是本次主题域划分（少于下限的小域已并入「其他数据」，表带 `sourceDomain`），S1 派发时把「本域相关的表与归属依据」一并给 writer，要求指标/交付对象写清 `domain` 或 `delivery.domainCode`；`partial` 时把失败的 scope 写进第 9 章。
+2. `ok` / `partial`：把表、指标、质量摘要作为第 1/2/3/4 章的事实依据；`domains` 是本次主题域划分（少于下限的小域已并入「其他数据」，表带 `sourceDomain`），S1 派发时把 `domains`（名称 + code）与「本域相关的表与归属依据」一并给 writer。第 3 章指标的 `domain` 必须逐字等于其中一个主题域名称，`delivery.domainCode` 与该域 `code` 对齐；不要把指标归到派发域列表之外的名称，否则 finalize 会把该域判为空域。`partial` 时把失败的 scope 写进第 9 章。
 3. `auth` / `unavailable` / `bad_request` / `conflict`：**不中断写作**，明确告诉用户"当前无法读取资产目录，只能按你口述的目标继续"，并把未核实项登记第 9 章；不得把失败解释成"没有数据"。
 4. 未检索到相关表时，不要断言"平台没有数据"，只登记"未检索到"，并允许用户补充业务词。
 5. 预览 `status=failed` 只代表 Kyuubi 执行失败，**不代表表为空**；`status=ok` 且 `rowCount=0` 才是窗口内无数据。
@@ -202,6 +202,7 @@ runId / objective / target / evidencePaths / constraints / budget / returnContra
 
 优先解析回传末尾的 `ChildResult` JSON；缺失时按旧简报文本处理，不报错、不因格式重派。E 系列错误码与 S2 门禁语义不变。
 
+- **证据校验（硬门槛）**：`evidenceRefs` 必须非空，且每一项都是真实存在的文件路径；为空或不存在的，视为该子代理没有按派发清单取证，**不得接受其结果**，按原任务重派并附上 `missingEvidence`/正确 `evidencePaths`。`submit-chapter` / `submit-metrics-batch` 也会在写入前强制校验并返回 `E_ARG_EVIDENCE_MISSING` / `E_ARG_EVIDENCE_NOT_FOUND`。
 - `status=ok|partial` 可用；`partial` 的 `gaps` 必须进入后续说明；`failed|blocked` 视为该批无有效产出，按上面的重派规则处理，不得当作已提交。
 - **首轮**：`summary` 为本批每章一句结果；`artifacts` 用 `submit-chapter` 返回的 `file`；`gaps` 为本章当前未解决项。
 - **续跑（同一 `task_id`）**：`summary` 只写本次修订的 delta，不重复未改章节；主 agent 用同章最新 summary 覆盖旧值。`artifacts` 仍用 submit 返回的同一路径，以最新 `revision` 为准，不累计历史 revision。
@@ -229,7 +230,7 @@ runId / objective / target / evidencePaths / constraints / budget / returnContra
 
 按 finding 的性质分流，不要一律 spawn：
 
-1. **只改已有字段的标量值**（suggestion 是「字段路径 → 改为」，不新增条目）→ `patch-chapter({chapter, ops:[{path,value}]})`，每章 ≤5 条。工具会按 schema 复验，不合法会拒绝并回传 `issues`/`expected`。
+1. **只改已有字段的标量值**（suggestion 是「字段路径 → 改为」，不新增条目）→ `patch-chapter({chapter, ops:[{path,value}]})`，每章 ≤5 条。工具会按 schema 复验，不合法会拒绝并回传 `issues`/`expected`。**第 3 章不走补丁**：`patch-chapter` 会返回 `E_ARG_CHAPTER3`，修订已提交指标改用 `submit-metrics-batch({ mode: "upsert" })`（交回 metrics-writer 续跑）。
 2. **新增/重写内容，或补丁被拒** → `task` 派发，并用 `doc-sessions` 取该章 `taskId` 作为 `task_id` **续跑原 writer 会话**；只有 id 缺失（旧版本提交）才新建会话。
 3. 一轮里的多个 finding 仍按章聚合，一次派发最多 3 章；超过 3 章拆成 2 次。
 
