@@ -1797,6 +1797,147 @@ body.df-macos-titlebar #df-titlebar {
   color: #9cdcfe;
 }
 
+/* 底栏的交付映射入口：只读查看，不写 requirement-docs */
+.df-explorer__footer-btn {
+  border: 1px solid var(--df-border);
+  background: transparent;
+  color: var(--df-text-dim);
+  font-size: 10px;
+  padding: 1px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.df-explorer__footer-btn:hover {
+  color: var(--df-text);
+  border-color: var(--df-accent, #4a9eff);
+}
+
+/* ============================= 交付映射弹层 ============================= */
+.df-delivery-map__mask {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.df-delivery-map {
+  width: min(920px, 86vw);
+  max-height: 78vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--df-bg-panel);
+  border: 1px solid var(--df-border);
+  border-radius: 6px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+.df-delivery-map__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--df-border);
+}
+
+.df-delivery-map__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--df-text);
+}
+
+.df-delivery-map__subtitle {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--df-text-dim);
+}
+
+.df-delivery-map__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.df-delivery-map__notice {
+  margin: 12px 16px;
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--df-text-dim);
+  border: 1px solid var(--df-border);
+  border-radius: 4px;
+}
+
+.df-delivery-map__notice--warn {
+  color: #d7ba7d;
+  border-color: rgba(215, 186, 125, 0.5);
+}
+
+.df-delivery-map__notice--error {
+  color: #f48771;
+  border-color: rgba(244, 135, 113, 0.5);
+}
+
+.df-delivery-map__domains {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--df-border);
+}
+
+.df-delivery-map__domain {
+  border: 1px solid var(--df-border);
+  background: transparent;
+  color: var(--df-text-dim);
+  padding: 3px 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.df-delivery-map__domain.is-active {
+  color: var(--df-text);
+  border-color: var(--df-accent, #4a9eff);
+  background: rgba(74, 158, 255, 0.12);
+}
+
+.df-delivery-map__table-wrap {
+  overflow: auto;
+  padding: 0 16px 16px;
+}
+
+.df-delivery-map__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.df-delivery-map__table th,
+.df-delivery-map__table td {
+  text-align: left;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--df-border);
+  vertical-align: top;
+}
+
+.df-delivery-map__table th {
+  position: sticky;
+  top: 0;
+  background: var(--df-bg-panel);
+  color: var(--df-text-dim);
+  font-weight: 600;
+}
+
+.df-delivery-map__table td:nth-child(3) {
+  max-width: 380px;
+  white-space: pre-wrap;
+}
+
 /* ============================= 执行结果（底部面板） ============================= */
 .df-output {
   display: flex;

@@ -42,6 +42,8 @@ export interface FileBrowserViewProps {
   onSubmitSchedule?: (node: FsNode) => void;
   /** 右键节点：编译 Java / Scala 源程序 */
   onCompile?: (node: FsNode) => void;
+  /** 只读查看 req-doc 的交付映射（按 handoff.json v2 的域指针） */
+  onOpenDeliveryMap?: () => void;
   /** 新建文件 / 文件夹 / 包（parentDir 为父目录绝对路径） */
   onCreateEntry?: (parentDir: string, name: string, kind: 'file' | 'folder') => Promise<FileOpResult>;
   /** 新建 Java / Scala 包（包名支持 com.foo.bar 与 com/foo/bar） */
@@ -442,6 +444,7 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
   onOpenDir,
   onSubmitSchedule,
   onCompile,
+  onOpenDeliveryMap,
   onCreateEntry,
   onCreatePackage,
   onRenameEntry,
@@ -1091,6 +1094,11 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
           <span className="df-explorer__hint">{dragCopy ? '松开：复制到落点目录' : '松开：移动到落点目录 · 按住 Alt / Ctrl 复制'}</span>
         )}
         {clipboard.length > 0 && <span>剪贴板 {clipboard.length} 项</span>}
+        {onOpenDeliveryMap && (
+          <button className="df-explorer__footer-btn" onClick={onOpenDeliveryMap} title="只读查看各主题域的指标口径与交付映射">
+            查看交付映射
+          </button>
+        )}
       </div>
 
       {menu && (

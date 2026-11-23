@@ -36,6 +36,8 @@ import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-serv
 import { isMarkdownDocument } from './dataforge/editor/markdown-path';
 import { isMarkdownDocumentWidgetId } from './dataforge/editor/markdown-document-ids';
 import { MarkdownDocumentService } from './dataforge/editor/markdown-document-service';
+import { loadDeliveryMapView, type DeliveryMapIo, type DeliveryMapView } from './dataforge/services/delivery-map';
+import { DeliveryMapDialog } from './views/delivery-map-dialog';
 
 /** 兼容文件内既有命名 */
 const stripSlash = stripPath;
@@ -97,6 +99,11 @@ export class FileBrowserWidget extends ReactWidget {
   protected readonly messages: MessageService;
 
   protected project: ProjectInfo | undefined;
+
+  /** 交付映射弹层状态：只读，数据来自 req-doc/handoff.json v2 */
+  protected deliveryMap:
+    | { open: false }
+    | { open: true; loading: boolean; view?: DeliveryMapView; error?: string } = { open: false };
 
   /** 工作页 header 刷新按钮触发的重新加载序号 */
   protected reloadSeq = 0;
@@ -217,6 +224,63 @@ export class FileBrowserWidget extends ReactWidget {
   protected root(): string | undefined {
     return this.service.projectWorkspaceRoot ?? this.service.workspaceRoot;
   }
+
+  /** 交付映射只读：用 Theia FileService 读取 procs 下的 handoff 与各域映射 */
+  protected deliveryIo(): DeliveryMapIo {
+    return {
+      listDir: async dir => {
+        try {
+          const stat = await this.fileService.resolve(URI.fromFilePath(dir));
+          return (stat.children ?? []).map(child => ({ name: child.name, isDirectory: child.isDirectory }));
+        } catch {
+          return [];
+        }
+      },
+      readText: async file => {
+        try {
+          const { value } = await this.fileService.readFile(URI.fromFilePath(file));
+          return value.toString();
+        } catch {
+          return null;
+        }
+      }
+    };
+  }
+
+  protected openDeliveryMap = (): void => {
+    this.deliveryMap = { open: true, loading: true };
+    this.update();
+    void this.loadDeliveryMap();
+  };
+
+  protected loadDeliveryMap = async (): Promise<void> => {
+    const projectRoot = this.root();
+    if (!projectRoot) {
+      this.deliveryMap = { open: true, loading: false, error: '尚未解析出项目工作区，无法定位交付映射。' };
+      this.update();
+      return;
+    }
+    try {
+      const view = await loadDeliveryMapView({
+        projectRoot,
+        projectCode: this.project?.code,
+        io: this.deliveryIo()
+      });
+      this.deliveryMap = { open: true, loading: false, view };
+    } catch (error) {
+      this.deliveryMap = {
+        open: true,
+        loading: false,
+        error: `读取交付映射失败：${error instanceof Error ? error.message : String(error)}`
+      };
+    }
+    this.update();
+  };
+
+  protected closeDeliveryMap = (): void => {
+    this.deliveryMap = { open: false };
+    this.update();
+  };
 
   protected log(level: 'INFO' | 'WARN' | 'ERROR' | 'OK', text: string): void {
     this.service.appendLog({ time: now(), level, text });
@@ -584,25 +648,38 @@ export class FileBrowserWidget extends ReactWidget {
       );
     }
     const currentDir = this.service.workspaceRoot ?? projectRoot;
+    const deliveryMap = this.deliveryMap;
     return (
-      <FileBrowserView
-        key={`${this.project.id}::${projectRoot}`}
-        rootPath={projectRoot}
-        currentDir={currentDir}
-        reloadSeq={this.reloadSeq}
-        readDir={this.readDir}
-        onOpenFile={this.openFile}
-        onOpenDir={this.openDir}
-        onSubmitSchedule={this.submitSchedule}
-        onCompile={this.compileFile}
-        onCreateEntry={(parentDir, name, kind) => this.createEntry(parentDir, name, kind)}
-        onCreatePackage={(parentDir, language, name) => this.createPackage(parentDir, language, name)}
-        onRenameEntry={(path, newName) => this.renameEntry(path, newName)}
-        onDeleteEntries={paths => this.deleteEntries(paths)}
-        onMoveEntries={(paths, targetDir) => this.moveEntries(paths, targetDir)}
-        onCopyEntries={(paths, targetDir) => this.copyEntries(paths, targetDir)}
-        onImportDrop={this.importDropped}
-      />
+      <>
+        <FileBrowserView
+          key={`${this.project.id}::${projectRoot}`}
+          rootPath={projectRoot}
+          currentDir={currentDir}
+          reloadSeq={this.reloadSeq}
+          readDir={this.readDir}
+          onOpenFile={this.openFile}
+          onOpenDir={this.openDir}
+          onSubmitSchedule={this.submitSchedule}
+          onCompile={this.compileFile}
+          onOpenDeliveryMap={this.openDeliveryMap}
+          onCreateEntry={(parentDir, name, kind) => this.createEntry(parentDir, name, kind)}
+          onCreatePackage={(parentDir, language, name) => this.createPackage(parentDir, language, name)}
+          onRenameEntry={(path, newName) => this.renameEntry(path, newName)}
+          onDeleteEntries={paths => this.deleteEntries(paths)}
+          onMoveEntries={(paths, targetDir) => this.moveEntries(paths, targetDir)}
+          onCopyEntries={(paths, targetDir) => this.copyEntries(paths, targetDir)}
+          onImportDrop={this.importDropped}
+        />
+        {deliveryMap.open && (
+          <DeliveryMapDialog
+            view={deliveryMap.view}
+            loading={deliveryMap.loading}
+            error={deliveryMap.error}
+            onClose={this.closeDeliveryMap}
+            onReload={() => void this.loadDeliveryMap()}
+          />
+        )}
+      </>
     );
   }
 }

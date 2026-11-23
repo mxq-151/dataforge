@@ -1,0 +1,245 @@
+/**
+ * 交付映射查看器：只读解析 req-doc 的 handoff.json v2 与各域 delivery-map.json。
+ *
+ * 数据来源固定为机器级 procs 的 req-doc/handoff.json，按域读取 handoff 里的
+ * deliveryPath；不扫描 requirement-docs/，也不猜任何路径。
+ */
+export interface DeliveryMapDirEntry {
+  name: string;
+  isDirectory: boolean;
+}
+
+/** 查看器需要的文件系统能力；由宿主用 Theia FileService 提供，测试用内存实现。 */
+export interface DeliveryMapIo {
+  listDir(dir: string): Promise<DeliveryMapDirEntry[]>;
+  /** 文件不存在或不可读时返回 null，不要抛错。 */
+  readText(file: string): Promise<string | null>;
+}
+
+export interface DeliveryMetricRow {
+  /** 指标短名，缺失时回退到指标名称 */
+  shortName: string;
+  name: string;
+  domainCode: string;
+  formula: string;
+  unit: string;
+  timeField: string;
+}
+
+export type DeliveryDomainStatus = 'ok' | 'missing' | 'empty';
+
+export interface DeliveryDomainView {
+  name: string;
+  code: string;
+  dir: string;
+  tableCount?: number;
+  status: DeliveryDomainStatus;
+  /** status 非 ok 时的明确提示 */
+  message?: string;
+  metrics: DeliveryMetricRow[];
+}
+
+export interface DeliveryMapView {
+  /** 至少有一个域成功读出指标 */
+  ok: boolean;
+  /** 整体不可用时的原因（没有 handoff、没有域等） */
+  message?: string;
+  runId?: string;
+  businessName?: string;
+  domains: DeliveryDomainView[];
+}
+
+interface HandoffDomain {
+  name?: unknown;
+  code?: unknown;
+  dir?: unknown;
+  deliveryPath?: unknown;
+  tableCount?: unknown;
+}
+
+interface HandoffFile {
+  version?: unknown;
+  runId?: unknown;
+  businessName?: unknown;
+  domains?: unknown;
+}
+
+function trimSlash(value: string): string {
+  return value.replace(/[\\/]+$/, '');
+}
+
+function joinPath(...parts: string[]): string {
+  return parts
+    .map(part => trimSlash(part).replace(/\\/g, '/'))
+    .filter(Boolean)
+    .join('/');
+}
+
+function parentDir(value: string): string {
+  const normalized = trimSlash(value).replace(/\\/g, '/');
+  const index = normalized.lastIndexOf('/');
+  return index > 0 ? normalized.slice(0, index) : normalized;
+}
+
+function baseName(value: string): string {
+  const normalized = trimSlash(value).replace(/\\/g, '/');
+  return normalized.slice(normalized.lastIndexOf('/') + 1);
+}
+
+function sanitizeProjectCode(value: string): string {
+  return value.replace(/[^0-9A-Za-z._-]/g, '-').replace(/^-+|-+$/g, '') || 'project';
+}
+
+async function readJson(io: DeliveryMapIo, file: string): Promise<Record<string, unknown> | null> {
+  const text = await io.readText(file);
+  if (text === null) return null;
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/**
+ * 定位项目的 procs 目录。
+ *
+ * 项目根形如 `~/.dataforge/{host}/{repo}/{projectCode}`，向上两级即 `{host}`，
+ * 因此 `procs` 与仓库目录同级。以 index.json 的 projectRoot 为准；
+ * 名字相同但 projectRoot 不同的项目会因哈希后缀而分目录，所以必须逐个比对。
+ */
+export async function resolveProcsDir(
+  projectRoot: string,
+  projectCode: string,
+  io: DeliveryMapIo
+): Promise<string | null> {
+  const hostDir = parentDir(parentDir(projectRoot));
+  if (!hostDir) return null;
+  const procsRoot = joinPath(hostDir, 'procs');
+  const dirName = sanitizeProjectCode(projectCode || baseName(projectRoot));
+  const direct = joinPath(procsRoot, dirName);
+
+  const directIndex = await readJson(io, joinPath(direct, 'index.json'));
+  if (directIndex && textOf(directIndex.projectRoot) === trimSlash(projectRoot).replace(/\\/g, '/')) {
+    return direct;
+  }
+
+  const entries = await io.listDir(procsRoot);
+  for (const entry of entries) {
+    if (!entry.isDirectory || entry.name === dirName) continue;
+    const index = await readJson(io, joinPath(procsRoot, entry.name, 'index.json'));
+    if (index && textOf(index.projectRoot) === trimSlash(projectRoot).replace(/\\/g, '/')) {
+      return joinPath(procsRoot, entry.name);
+    }
+  }
+
+  // 还没有 index.json 的项目：按默认目录名返回，让上层给出「尚未生成需求文档」的明确提示。
+  if (directIndex || entries.some(entry => entry.name === dirName)) return direct;
+  return null;
+}
+
+function metricRows(map: Record<string, unknown>): DeliveryMetricRow[] {
+  const metrics = Array.isArray(map.metrics) ? map.metrics : [];
+  return metrics
+    .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
+    .map(item => ({
+      shortName: textOf(item.shortName) || textOf(item.name),
+      name: textOf(item.name),
+      domainCode: textOf(item.domainCode),
+      formula: textOf(item.formula) || textOf(item.caliber),
+      unit: textOf(item.unit),
+      timeField: textOf(item.timeField)
+    }));
+}
+
+function domainView(
+  raw: HandoffDomain,
+  metrics: DeliveryMetricRow[],
+  status: DeliveryDomainStatus,
+  message?: string
+): DeliveryDomainView {
+  return {
+    name: textOf(raw.name),
+    code: textOf(raw.code),
+    dir: textOf(raw.dir),
+    tableCount: typeof raw.tableCount === 'number' ? raw.tableCount : undefined,
+    status,
+    ...(message ? { message } : {}),
+    metrics
+  };
+}
+
+export async function loadDeliveryMapView(input: {
+  projectRoot: string;
+  projectCode?: string;
+  io: DeliveryMapIo;
+}): Promise<DeliveryMapView> {
+  const { projectRoot, projectCode, io } = input;
+  const procsDir = await resolveProcsDir(projectRoot, projectCode ?? '', io);
+  if (!procsDir) {
+    return {
+      ok: false,
+      message: `未找到该项目的中间产物目录：${projectRoot} 还没有生成过需求文档。`,
+      domains: []
+    };
+  }
+
+  const handoffFile = joinPath(procsDir, 'req-doc', 'handoff.json');
+  const handoff = await readJson(io, handoffFile);
+  if (!handoff) {
+    return {
+      ok: false,
+      message: '尚未生成需求文档：未找到 req-doc/handoff.json。请先完成一次「需求编写」。',
+      domains: []
+    };
+  }
+  if (Number(handoff.version) < 2 || !Array.isArray(handoff.domains)) {
+    return {
+      ok: false,
+      message: '交付指针版本过旧：当前查看器只支持 handoff.json v2（按主题域指针）。',
+      domains: []
+    };
+  }
+
+  const rawDomains = handoff.domains as HandoffDomain[];
+  if (rawDomains.length === 0) {
+    return {
+      ok: false,
+      runId: textOf(handoff.runId),
+      businessName: textOf(handoff.businessName),
+      message: 'handoff.json 未登记任何主题域，暂无交付映射可查看。',
+      domains: []
+    };
+  }
+
+  const domains: DeliveryDomainView[] = [];
+  for (const raw of rawDomains) {
+    const deliveryPath = textOf(raw.deliveryPath);
+    if (!deliveryPath) {
+      domains.push(domainView(raw, [], 'missing', '该主题域没有生成交付映射（handoff 中 deliveryPath 为空）。'));
+      continue;
+    }
+    const map = await readJson(io, deliveryPath);
+    if (!map) {
+      domains.push(domainView(raw, [], 'missing', `交付映射文件缺失或无法解析：${deliveryPath}`));
+      continue;
+    }
+    const metrics = metricRows(map);
+    if (metrics.length === 0) {
+      domains.push(domainView(raw, [], 'empty', '该主题域的交付映射中没有指标口径。'));
+      continue;
+    }
+    domains.push(domainView(raw, metrics, 'ok'));
+  }
+
+  return {
+    ok: domains.some(domain => domain.status === 'ok'),
+    runId: textOf(handoff.runId),
+    businessName: textOf(handoff.businessName),
+    domains
+  };
+}
