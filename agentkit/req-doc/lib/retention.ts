@@ -19,6 +19,7 @@ import {
   writeJsonAtomic,
   type ChapterId,
 } from "./constants"
+import { planProbeCleanup, probesRoot } from "./probes"
 
 const DEFAULT_WINDOW_DAYS = 30
 const KEEP_REVISIONS_PER_CHAPTER = 3
@@ -30,6 +31,9 @@ export type RetentionPlan = {
   deletes: string[]
   kept: string[]
   summaries: string[]
+  /** 临时探索目录的待删清单；即使没有 active run 也会计算。 */
+  probeDeletes: string[]
+  probeKept: string[]
 }
 
 function canonical(file: string): string {
@@ -146,10 +150,34 @@ export function planRetention(
   options: { windowDays?: number } = {},
 ): RetentionPlan {
   const runId = activeRunId(root)
-  if (!runId) throw new Error("没有 active runId；请先执行 extract-context（S0）")
   const windowDays = options.windowDays ?? DEFAULT_WINDOW_DAYS
+  const probePlan = planProbeCleanup(root)
+
+  // 没有业务 run 时仍允许清理探针目录，避免 TTL/孤儿只能靠下一次创建 probe 触发。
+  if (!runId) {
+    return {
+      runId: "",
+      windowDays,
+      refs: [],
+      deletes: [],
+      kept: [],
+      summaries: [],
+      probeDeletes: probePlan.deletes,
+      probeKept: probePlan.kept,
+    }
+  }
+
   const refs = collectRefs(root)
-  const plan: RetentionPlan = { runId, windowDays, refs, deletes: [], kept: [], summaries: [] }
+  const plan: RetentionPlan = {
+    runId,
+    windowDays,
+    refs,
+    deletes: [],
+    kept: [],
+    summaries: [],
+    probeDeletes: probePlan.deletes,
+    probeKept: probePlan.kept,
+  }
   const dir = runDir(root, runId)
 
   const revisions = walk(path.join(dir, "revisions"))
@@ -193,24 +221,38 @@ function trimBudgetTrail(root: string, windowDays: number): void {
 }
 
 export function applyRetention(root: string, plan: RetentionPlan): RetentionPlan {
-  const scope = path.resolve(runDir(root, plan.runId))
-  for (const file of plan.deletes) {
-    const absolute = canonical(file)
-    if (!absolute.startsWith(`${scope}${path.sep}`)) continue
-    fs.rmSync(absolute, { force: true })
+  if (plan.runId) {
+    const scope = path.resolve(runDir(root, plan.runId))
+    for (const file of plan.deletes) {
+      const absolute = canonical(file)
+      if (!absolute.startsWith(`${scope}${path.sep}`)) continue
+      fs.rmSync(absolute, { force: true })
+    }
   }
-  summarizeInventory(root, plan)
-  trimBudgetTrail(root, plan.windowDays)
-  appendRunEvent(root, {
-    type: "retention.cleanup",
-    refs: [...plan.refs, ...plan.deletes],
-    detail: {
-      dryRun: false,
-      windowDays: plan.windowDays,
-      deleted: plan.deletes,
-      summaries: plan.summaries,
-    },
-  })
+
+  // 探针目录不在 run 下，单独按 probes/ 作用域删除。
+  const probeScope = path.resolve(probesRoot(root))
+  for (const target of plan.probeDeletes) {
+    const absolute = canonical(target)
+    if (!absolute.startsWith(`${probeScope}${path.sep}`)) continue
+    fs.rmSync(absolute, { recursive: true, force: true })
+  }
+
+  if (plan.runId) {
+    summarizeInventory(root, plan)
+    trimBudgetTrail(root, plan.windowDays)
+    appendRunEvent(root, {
+      type: "retention.cleanup",
+      refs: [...plan.refs, ...plan.deletes, ...plan.probeDeletes],
+      detail: {
+        dryRun: false,
+        windowDays: plan.windowDays,
+        deleted: plan.deletes,
+        probeDeleted: plan.probeDeletes,
+        summaries: plan.summaries,
+      },
+    })
+  }
   return plan
 }
 

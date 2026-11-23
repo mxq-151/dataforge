@@ -23,6 +23,7 @@ import {
   writeRunState,
 } from "../lib/constants"
 import { readExistingDoc } from "../lib/doc-files"
+import { probeKeywordsFromInput, runProbe } from "../lib/probe-run"
 
 /** 需求描述上限：避免用户粘贴整篇文档把后续 prompt 撑爆。 */
 const REQUEST_TEXT_MAX = 4000
@@ -47,7 +48,7 @@ export default tool({
   description:
     "S0 上下文抽取：读取目标需求文档（若存在），输出标题树、已有指标名、已存在章节、需求描述到 run 目录下的 context.json；同时清理上一轮的推断产物。返回摘要而非正文。",
   args: {
-    businessName: z.string().min(1).describe("业务名称，用于拼 docs/{业务名称}_开发需求.md"),
+    businessName: z.string().min(1).describe("业务名称；若被判为探索指令，会转成临时 probe，不创建业务 run"),
     requestText: z
       .string()
       .optional()
@@ -55,7 +56,7 @@ export default tool({
     confirmed: z
       .boolean()
       .optional()
-      .describe("仅在用户明确坚持「就用这个名字」时传 true，跳过业务名称校验；不要自行传 true"),
+      .describe("仅在用户明确坚持「就用这个名字」时传 true；只跳过语义判定，探索指令/路径/问句仍会被拦"),
     runId: z
       .string()
       .optional()
@@ -87,6 +88,66 @@ export default tool({
     // 但含路径分隔符的名字永远不放行——那是越界写。
     const resumable =
       exists && path.basename(businessName) === businessName && !businessName.includes("..")
+
+    // 工具层强制路由：被判为探索的输入不能建业务 run，直接生成临时 probe 证据。
+    if (!verdict.ok && verdict.kind === "exploration" && !resumable) {
+      const keywords = probeKeywordsFromInput(args.businessName)
+      try {
+        const probe = await runProbe(root, {
+          keywords,
+          note: [args.businessName, args.requestText].filter(Boolean).join("\n").slice(0, 300),
+        })
+        return toolFail(
+          "E_PROBE_REQUIRED",
+          "这是数据探索请求：已生成临时 probe 证据，未创建业务 run",
+          {
+            businessName: args.businessName,
+            reason: verdict.reason,
+            probeRequired: true,
+            nextAction: "probe-catalog",
+            probeId: probe.probeId,
+            probeRoot: probe.probeRoot,
+            evidencePath: probe.evidencePath,
+            status: probe.payload.status,
+            source: probe.payload.source,
+            keywords: probe.payload.keywords,
+            stats: probe.payload.stats,
+            candidates: probe.payload.candidates,
+            truncation: probe.payload.truncation,
+            tables: probe.payload.tables,
+            indicators: probe.payload.indicators,
+            quality: probe.payload.quality,
+            previews: probe.payload.previews,
+            evidence: probe.payload.evidence,
+            gaps: probe.payload.gaps,
+            requirements: probe.payload.requirements,
+            note: probe.payload.note,
+            cleanup: probe.cleanup,
+            createdBusinessRun: false,
+            generatedDocs: false,
+            wroteContext: false,
+            hint:
+              "未创建任何业务 run/文件。把候选表/指标/质量摘要展示给用户；"
+              + "确认业务名后重新调用 extract-context，并在 S0.5 把 probeId 传给 data-inventory 复用证据。",
+          },
+          { maxBytes: 64 * 1024 },
+        )
+      } catch (error) {
+        return toolFail("E_PROBE_REQUIRED", "这是数据探索请求，不能创建业务 run；probe 启动失败", {
+          businessName: args.businessName,
+          reason: verdict.reason,
+          probeRequired: true,
+          nextAction: "probe-catalog",
+          keywords,
+          probeError: error instanceof Error ? error.message : String(error),
+          createdBusinessRun: false,
+          generatedDocs: false,
+          wroteContext: false,
+          hint: "未创建业务 run。稍后重试 probe-catalog，或先向用户确认业务名后再走 S0。",
+        })
+      }
+    }
+
     if (!verdict.ok && !resumable) {
       // 不写 run 目录下的 context.json：后续工具都以它为事实源，一旦落盘就会带着错误业务名继续跑。
       return toolFail(verdict.code, verdict.reason, {

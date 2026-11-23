@@ -9,34 +9,19 @@
  */
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
-import {
-  MAX_TABLES_DEFAULT,
-  MAX_TABLES_LIMIT,
-  collectInventory,
-  inventoryPayload,
-  normalizeKeywords,
-} from "../lib/inventory"
-import {
-  MAX_PROBES,
-  PROBE_TTL_DAYS,
-  newProbeId,
-  probeDir,
-  probeEvidencePath,
-  pruneProbes,
-  writeProbe,
-} from "../lib/probes"
+import { MAX_TABLES_DEFAULT, MAX_TABLES_LIMIT } from "../lib/inventory"
+import { probeKeywords, runProbe } from "../lib/probe-run"
 import { toolResult } from "../lib/result"
-import { writeJsonAtomic } from "../lib/constants"
 
 export default tool({
   description:
-    "临时数据探索（probe 模式）：只按库名/主题词/关键词检索资产目录，证据写入 procs 的 probes/<probeId>/；"
+    "临时数据探索（probe 模式）：按库名/主题词/关键词检索资产目录，证据写入 procs 的 probes/<probeId>/；"
     + "不建业务 run、不写 docs、不生成交付映射，也不占用 activeByKit。用户确认业务名后把 probeId 传给 data-inventory 复用。"
-    + "只读且同样有界（检索≤3、表≤8、HTTP≤14），失败显式降级，禁止编造。",
+    + "有界：检索≤5 次、单次最多 50 条候选、最多读取 25 张表详情、HTTP≤32；超出会返回 truncation 标记，失败显式降级，禁止编造。",
   args: {
     keywords: z.array(z.string().min(1)).min(1).max(5).describe("探索关键词，如库名、业务主题、表名的一部分"),
     databaseName: z.string().optional().describe("库名；会作为首选检索词，并记入 probe 清单"),
-    topic: z.string().optional().describe("主题域（可选），用于缩小范围与留痕"),
+    topic: z.string().optional().describe("主题域（可选）；会参与检索并记入 probe 清单"),
     maxTables: z
       .number()
       .int()
@@ -51,58 +36,41 @@ export default tool({
   },
   async execute(args, context) {
     const root = context.directory
-    const keywords = normalizeKeywords([args.databaseName, ...(args.keywords ?? [])])
-    if (keywords.length === 0) {
+    if (probeKeywords({ keywords: args.keywords, databaseName: args.databaseName, topic: args.topic }).length === 0) {
       return JSON.stringify({
         ok: false,
         code: "E_PROBE_BAD_REQUEST",
         status: "bad_request",
-        message: "至少给一个 keyword 或 databaseName",
+        message: "至少给一个非空 keyword、databaseName 或 topic",
         hint: "用库名/主题词/业务词再试；不要用空关键词建 probe。",
       })
     }
 
-    // 先清理，再建新 probe：最多保留 20 个、超过 7 天的删除。
-    const cleanup = pruneProbes(root)
-    const probeId = newProbeId()
-    const evidencePath = probeEvidencePath(root, probeId)
-
-    const collected = await collectInventory({
-      keywords,
-      businessName: "",
-      requestText: args.note ?? "",
+    const probe = await runProbe(root, {
+      keywords: args.keywords,
+      databaseName: args.databaseName,
+      topic: args.topic,
       env: args.env,
+      note: args.note,
       maxTables: args.maxTables,
       includeQuality: args.includeQuality,
       includePreview: args.includePreview,
     })
-    const full = collected.full
-    writeJsonAtomic(evidencePath, full)
-    writeProbe(root, {
-      probeId,
-      keywords,
-      databaseName: args.databaseName ?? null,
-      topic: args.topic ?? null,
-      env: args.env ?? null,
-      note: args.note ?? null,
-      status: full.status,
-      evidencePath,
-      tableCount: full.stats.tableCount,
-      indicatorCount: full.stats.indicatorCount,
-    })
+    const payload = probe.payload
 
-    const payload = inventoryPayload(full)
     return toolResult({
       ok: payload.status === "ok" || payload.status === "partial",
-      probeId,
-      probeRoot: probeDir(root, probeId),
-      evidencePath,
-      file: evidencePath,
+      probeId: probe.probeId,
+      probeRoot: probe.probeRoot,
+      evidencePath: probe.evidencePath,
+      file: probe.evidencePath,
       status: payload.status,
       source: payload.source,
       env: payload.env,
       keywords: payload.keywords,
       stats: payload.stats,
+      candidates: payload.candidates,
+      truncation: payload.truncation,
       tables: payload.tables,
       indicators: payload.indicators,
       quality: payload.quality,
@@ -111,12 +79,12 @@ export default tool({
       errors: payload.errors,
       gaps: payload.gaps,
       requirements: payload.requirements,
-      cleanup: { deleted: cleanup.deleted, kept: cleanup.kept.length, ttlDays: PROBE_TTL_DAYS, maxProbes: MAX_PROBES },
+      cleanup: probe.cleanup,
       createdBusinessRun: false,
       generatedDocs: false,
       note:
         "这是临时探索，未创建业务 run、未生成任何交付文档。"
         + "把候选表/指标/质量摘要展示给用户；确认业务名后再走 extract-context，并在 S0.5 把 probeId 传给 data-inventory 复用证据。",
-    })
+    }, { maxBytes: 64 * 1024 })
   },
 })

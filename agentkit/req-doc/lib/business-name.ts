@@ -43,7 +43,7 @@ const WRAPPERS: [string, string][] = [
 ]
 
 /** 与助手对话的固定说法：命中即判定为「不是业务名称」。 */
-const CONVERSATION_PATTERNS: { reason: string; pattern: RegExp }[] = [
+const CONVERSATION_PATTERNS: { reason: string; pattern: RegExp; kind?: "exploration" | "writing" }[] = [
   {
     reason: "是问候或寒暄",
     pattern:
@@ -78,18 +78,27 @@ const CONVERSATION_PATTERNS: { reason: string; pattern: RegExp }[] = [
   {
     // 「根据 test_db 中的 25 张表编写数据开发需求文档」这类整句：是任务描述，不是名字
     reason: "是一句写作指令，不是业务名称",
+    kind: "writing",
     pattern: /(编写|撰写|写[一]?[份个篇]?|生成|整理|输出|产出|做[一]?[份个篇]?).{0,24}(需求文档|开发需求|需求|文档)$/,
   },
   {
     // 「先看一眼 test_db 里这 25 张表的业务主题」：是让我们先摸数据，不是业务名
     reason: "是一句数据探索指令，不是业务名称",
+    kind: "exploration",
     pattern:
-      /^(先|请|帮我|麻烦|我想|我想要|想要)?\s*(看一眼|看看|看一下|查一下|查查|摸一下|摸一摸|盘点|梳理|扫一遍|过一遍|列一下|列出|找出)/,
+      /^(先|请|帮我|麻烦|我想|我想要|想要)?\s*(看一眼|看看|看一下|看下|查一下|查下|查查|摸一下|摸一摸|盘点|梳理|扫一遍|过一遍|列一下|列出|找出)/,
   },
   {
     // 含「几张表/表结构/数据摸底」等特征：是摸底描述；不含这些词的真实业务名（如「跨境订单履约时效分析」）不受影响
     reason: "是一句数据探索指令，不是业务名称",
+    kind: "exploration",
     pattern: /(\d+\s*张表|\d+\s*个表|表结构|数据摸底|数据盘点|数据探查)/,
+  },
+  {
+    // 「test_db 里有哪些表」「test_db 表主题」：按库/表枚举的描述
+    reason: "是一句数据探索指令，不是业务名称",
+    kind: "exploration",
+    pattern: /((里|中|内).{0,10}(有哪些|有多少|几个|几张).{0,6}(表|库|指标)|(表|库|数据库)\s*主题)/,
   },
 ]
 
@@ -98,9 +107,11 @@ export interface BusinessNameOptions {
   confirmed?: boolean
 }
 
+export type BusinessNameRejectKind = "invalid" | "conversation" | "exploration"
+
 export type BusinessNameCheck =
   | { ok: true; name: string }
-  | { ok: false; code: string; received: string; reason: string; hint: string }
+  | { ok: false; code: string; received: string; reason: string; hint: string; kind: BusinessNameRejectKind }
 
 function clean(raw: string): string {
   let name = raw.trim()
@@ -130,8 +141,8 @@ function hintFor(received: string): string {
   ].join("\n")
 }
 
-function reject(received: string, reason: string): BusinessNameCheck {
-  return { ok: false, code: BUSINESS_NAME_CODE, received, reason, hint: hintFor(received) }
+function reject(received: string, reason: string, kind: BusinessNameRejectKind = "conversation"): BusinessNameCheck {
+  return { ok: false, code: BUSINESS_NAME_CODE, received, reason, hint: hintFor(received), kind }
 }
 
 /**
@@ -140,16 +151,30 @@ function reject(received: string, reason: string): BusinessNameCheck {
  */
 export function checkBusinessName(raw: string, options: BusinessNameOptions = {}): BusinessNameCheck {
   const name = clean(raw ?? "")
-  if (options.confirmed) return { ok: true, name }
-  if (!name) return reject(raw ?? "", "业务名称为空")
-  if (!HAS_TEXT.test(name)) return reject(name, "只有标点符号，没有文字")
-  if (CONTROL_CHARS.test(name)) return reject(name, "含换行或控制字符，看起来是一段话而不是名称")
-  if (PATH_CHARS.test(name)) return reject(name, "含路径分隔符或 ..，不能用作文件名")
-  for (const { reason, pattern } of CONVERSATION_PATTERNS) {
-    if (pattern.test(name)) return reject(name, reason)
+  if (!name) return reject(raw ?? "", "业务名称为空", "invalid")
+  if (!HAS_TEXT.test(name)) return reject(name, "只有标点符号，没有文字", "invalid")
+  if (CONTROL_CHARS.test(name)) return reject(name, "含换行或控制字符，看起来是一段话而不是名称", "invalid")
+  if (PATH_CHARS.test(name)) return reject(name, "含路径分隔符或 ..，不能用作文件名", "invalid")
+  // 写作指令优先：整句「根据 N 张表编写需求文档」虽然含「N 张表」，但去向是写作而不是 probe。
+  for (const { reason, pattern, kind } of CONVERSATION_PATTERNS) {
+    if (kind !== "writing") continue
+    if (options.confirmed) continue
+    if (pattern.test(name)) return reject(name, reason, "conversation")
   }
-  if (SENTENCE_PUNCT.test(name)) return reject(name, "含句号/感叹号/分号，是一句话而不是名称")
-  if (QUESTION.test(name) || INTERROGATIVE_TAIL.test(name)) return reject(name, "是一个问句")
-  if (name.length > MAX_LENGTH) return reject(name, `超过 ${MAX_LENGTH} 字，像是一段描述`)
+  // 数据探索优先判定：像「查一下订单相关表结构」也会命中求助口吻，
+  // 但它的正确去向是 probe，而不是普通对话。confirmed 也不能绕过。
+  for (const { reason, pattern, kind } of CONVERSATION_PATTERNS) {
+    if (kind !== "exploration") continue
+    if (pattern.test(name)) return reject(name, reason, "exploration")
+  }
+  for (const { reason, pattern, kind } of CONVERSATION_PATTERNS) {
+    if (kind) continue
+    // confirmed 只允许用户坚持非常规业务名，不能绕过数据探索规则。
+    if (options.confirmed) continue
+    if (pattern.test(name)) return reject(name, reason, "conversation")
+  }
+  if (SENTENCE_PUNCT.test(name)) return reject(name, "含句号/感叹号/分号，是一句话而不是名称", "invalid")
+  if (QUESTION.test(name) || INTERROGATIVE_TAIL.test(name)) return reject(name, "是一个问句", "invalid")
+  if (name.length > MAX_LENGTH) return reject(name, `超过 ${MAX_LENGTH} 字，像是一段描述`, "invalid")
   return { ok: true, name }
 }

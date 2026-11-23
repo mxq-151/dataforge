@@ -11,7 +11,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { procsRoot } from "../../shared/lib/procs"
 import { nowIso, readJson, writeJsonAtomic } from "./constants"
-import type { InventoryFile } from "./inventory"
+import { MAX_CANDIDATES, MAX_TABLES_LIMIT, type InventoryFile } from "./inventory"
 
 export const PROBE_TTL_DAYS = 7
 export const MAX_PROBES = 20
@@ -76,35 +76,88 @@ export function listProbes(root: string): ProbeEntry[] {
   return out.sort((a, b) => String(b.manifest.createdAt).localeCompare(String(a.manifest.createdAt)))
 }
 
+export type ProbeCleanupPlan = {
+  /** 待删除的绝对目录（只会在 probes/ 下）。 */
+  deletes: string[]
+  /** 保留的目录名。 */
+  kept: string[]
+  reasons: Record<string, "ttl" | "max" | "orphan-ttl">
+}
+
 /**
- * 清理：仅保留最新且未超 TTL 的 probe。
- * 删除范围严格限制在 `probes/<probeId>/`，不会碰到 runs/ 或交付目录。
+ * 计算 probe 清理计划（不删文件，供 req-retention dry-run 复用）。
+ *
+ * 规则：
+ * - 超过 TTL 的目录删除；缺 probe.json 的孤儿目录按目录 mtime 计算年龄；
+ * - 剩余目录（含孤儿）按时间倒序，最多保留 maxProbes 个；
+ * - 只扫 `probes/probe-*` 目录，不会碰 runs/ 或交付目录。
  */
-export function pruneProbes(
+export function planProbeCleanup(
   root: string,
   options: { ttlDays?: number; maxProbes?: number; now?: number } = {},
-): { deleted: string[]; kept: string[] } {
+): ProbeCleanupPlan {
   const ttlDays = options.ttlDays ?? PROBE_TTL_DAYS
   const maxProbes = options.maxProbes ?? MAX_PROBES
   const now = options.now ?? Date.now()
   const cutoff = now - ttlDays * 24 * 60 * 60 * 1000
-  const entries = listProbes(root)
-  const deleted: string[] = []
-  const kept: string[] = []
+  const dir = probesRoot(root)
+  if (!fs.existsSync(dir)) return { deletes: [], kept: [], reasons: {} }
 
-  entries.forEach((entry, index) => {
-    const createdAt = Date.parse(entry.manifest.createdAt ?? "")
-    const tooOld = Number.isFinite(createdAt) && createdAt < cutoff
-    const overLimit = index >= maxProbes
-    if (tooOld || overLimit) {
-      fs.rmSync(entry.dir, { recursive: true, force: true })
-      deleted.push(entry.probeId)
-      return
+  const candidates: Array<{ name: string; dir: string; createdAt: number; orphan: boolean }> = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith("probe-")) continue
+    const full = path.join(dir, entry.name)
+    const manifest = readJson<ProbeManifest>(path.join(full, "probe.json"))
+    let mtime = now
+    try {
+      mtime = fs.statSync(full).mtimeMs
+    } catch {
+      continue
     }
-    kept.push(entry.probeId)
-  })
+    const parsed = Date.parse(String(manifest?.createdAt ?? ""))
+    candidates.push({
+      name: entry.name,
+      dir: full,
+      createdAt: Number.isFinite(parsed) ? parsed : mtime,
+      orphan: !manifest?.probeId,
+    })
+  }
 
-  return { deleted, kept }
+  candidates.sort((a, b) => b.createdAt - a.createdAt)
+  const deletes: string[] = []
+  const reasons: Record<string, "ttl" | "max" | "orphan-ttl"> = {}
+  const fresh: typeof candidates = []
+
+  for (const item of candidates) {
+    if (item.createdAt < cutoff) {
+      deletes.push(item.dir)
+      reasons[item.dir] = item.orphan ? "orphan-ttl" : "ttl"
+      continue
+    }
+    fresh.push(item)
+  }
+
+  for (const item of fresh.slice(maxProbes)) {
+    deletes.push(item.dir)
+    reasons[item.dir] = "max"
+  }
+
+  return { deletes, kept: fresh.slice(0, maxProbes).map((item) => item.name), reasons }
+}
+
+/** 执行清理；删除范围严格限制在 `probes/<probeId>/`。 */
+export function pruneProbes(
+  root: string,
+  options: { ttlDays?: number; maxProbes?: number; now?: number } = {},
+): { deleted: string[]; kept: string[] } {
+  const plan = planProbeCleanup(root, options)
+  for (const target of plan.deletes) {
+    fs.rmSync(target, { recursive: true, force: true })
+  }
+  return {
+    deleted: plan.deletes.map((target) => path.basename(target)),
+    kept: plan.kept,
+  }
 }
 
 export function writeProbe(
@@ -132,15 +185,28 @@ export function mergeProbeInventory(
   probeId: string,
   file: string,
 ): { imported: { tables: number; indicators: number; quality: number; previews: number } } {
-  const imported = { tables: 0, indicators: 0, quality: 0, previews: 0 }
+  const imported = { tables: 0, indicators: 0, quality: 0, previews: 0, candidates: 0 }
+  // 兼容旧版落盘的 inventory：没有 candidates/truncation 字段时按空数组处理。
+  const freshCandidates = full.candidates ?? []
+  const freshCandidateCount = full.stats.candidateCount ?? full.truncation?.candidateCount ?? freshCandidates.length
 
   const tableIds = new Set(full.tables.map((item) => item.id))
   for (const table of probe.tables ?? []) {
+    if (full.tables.length >= MAX_TABLES_LIMIT) break
     if (typeof table.id !== "number" || tableIds.has(table.id)) continue
     full.tables.push(table)
     tableIds.add(table.id)
     imported.tables += 1
   }
+
+  const candidateIds = new Set(freshCandidates.map((item) => item.id))
+  for (const item of probe.candidates ?? []) {
+    if (typeof item.id !== "number" || candidateIds.has(item.id)) continue
+    candidateIds.add(item.id)
+    imported.candidates += 1
+    if (freshCandidates.length < MAX_CANDIDATES) freshCandidates.push(item)
+  }
+  full.candidates = freshCandidates
 
   const indicatorKeys = new Set(
     full.indicators.map((item) => `${item.id ?? ""}:${item.code ?? ""}:${item.name}:${item.tableId ?? ""}`),
@@ -178,10 +244,21 @@ export function mergeProbeInventory(
   }
 
   full.stats.tableCount = full.tables.length
+  full.stats.candidateCount = freshCandidateCount + imported.candidates
   full.stats.indicatorCount = full.indicators.length
   full.stats.qualityCount = full.quality.length
   full.stats.previewCount = full.previews.filter((item) => item.status === "ok").length
   full.stats.evidenceCount = full.evidence.length
+  if (full.truncation) {
+    full.truncation = {
+      ...full.truncation,
+      candidateCount: full.stats.candidateCount,
+      returnedTableCount: full.tables.length,
+      candidatesReturned: full.candidates.length,
+      candidatesTruncated: full.stats.candidateCount > full.candidates.length,
+      tablesTruncated: full.stats.candidateCount > full.tables.length,
+    }
+  }
 
   const usable = full.tables.some((item) => item.detailStatus === "ok") || full.indicators.length > 0
   if (usable && (full.status === "unauthenticated" || full.status === "forbidden" || full.status === "auth" || full.status === "unavailable")) {

@@ -285,17 +285,20 @@ describe("data-inventory：降级语义", () => {
   })
 })
 
-describe("data-inventory：调用上限", () => {
-  it("HTTP 调用总数不超过 14，预算耗尽写入 gaps", async () => {
-    const tables = Array.from({ length: 10 }, (_, index) => ({
+describe("data-inventory：枚举上限与截断标记", () => {
+  function manyTables(count: number) {
+    return Array.from({ length: count }, (_, index) => ({
       assetType: "table",
       id: 200 + index,
       title: `表${index}`,
       subtitle: `test_db.t${index}`,
     }))
+  }
+
+  it("按库枚举可读到 25 张表，并明确标记候选截断", async () => {
     const calls = stubFetch((url) => {
       if (url.pathname === "/api/asset/search") {
-        return reply({ tables, columns: [], indicators: [] })
+        return reply({ tables: manyTables(30), columns: [], indicators: [] })
       }
       const detail = url.pathname.match(/^\/api\/asset\/table\/(\d+)$/)
       if (detail) return reply(DETAIL[101])
@@ -304,10 +307,45 @@ describe("data-inventory：调用上限", () => {
       return null
     })
 
-    const result = await run({ businessName: "订单域", maxTables: 8 })
-    expect(calls.length).toBeLessThanOrEqual(14)
-    expect(result.stats.httpCalls).toBeLessThanOrEqual(14)
+    const result = await run({ businessName: "test_db", maxTables: 25 })
+
+    expect(result.tables).toHaveLength(25)
+    expect(result.truncation).toMatchObject({
+      searchSize: 50,
+      maxSearches: 5,
+      maxTables: 25,
+      candidateCount: 30,
+      returnedTableCount: 25,
+      candidatesReturned: 30,
+      candidatesTruncated: false,
+      tablesTruncated: true,
+      httpCallLimit: 32,
+    })
+    expect(result.gaps.join("\n")).toContain("候选表")
+    expect(result.gaps.join("\n")).toContain("maxTables=25")
+    expect(calls.some((item) => item.includes("size=50"))).toBe(true)
+  })
+
+  it("HTTP 调用总数不超过 32，预算耗尽写入 gaps", async () => {
+    const calls = stubFetch((url) => {
+      if (url.pathname === "/api/asset/search") {
+        return reply({ tables: manyTables(30), columns: [], indicators: [] })
+      }
+      const detail = url.pathname.match(/^\/api\/asset\/table\/(\d+)$/)
+      if (detail) return reply(DETAIL[101])
+      if (url.pathname.endsWith("/indicators")) return reply([])
+      if (url.pathname.endsWith("/quality")) return reply({ ruleCount: 0 })
+      if (url.pathname.endsWith("/preview")) return reply({ columns: ["a"], rows: [[1]] })
+      return null
+    })
+
+    // 1 次检索 + 25 次详情 + 3 次指标 + 3 次质量 = 32，预览触发上限。
+    const result = await run({ businessName: "test_db", maxTables: 25, includePreview: true })
+    expect(calls.length).toBeLessThanOrEqual(32)
+    expect(result.stats.httpCalls).toBe(32)
     expect(result.stats.budgetExhausted).toBe(true)
     expect(result.gaps.join("\n")).toContain("上限")
+
+    expect(result.previews.every((item: any) => item.status === "skipped")).toBe(true)
   })
 })

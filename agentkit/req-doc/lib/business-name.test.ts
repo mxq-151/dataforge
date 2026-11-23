@@ -67,18 +67,36 @@ describe("业务名称闸：对话与元问题拦截", () => {
   it("数据探索指令被拦下，且不误伤真实业务名", () => {
     for (const text of [
       "先看一眼 test_db 里这 25 张表的业务主题",
+      "看下 test_db 的表",
+      "test_db 里有哪些表",
+      "test_db 表主题",
       "看看这几张表",
       "查一下订单相关表结构",
       "盘点一下 test_db 的数据",
     ]) {
-      expect(checkBusinessName(text).ok).toBe(false)
+      const verdict = checkBusinessName(text)
+      expect(verdict.ok, text).toBe(false)
+      if (!verdict.ok) expect(verdict.kind, text).toBe("exploration")
     }
     const verdict = checkBusinessName("先看一眼 test_db 里这 25 张表的业务主题")
     expect(verdict.ok).toBe(false)
     if (!verdict.ok) expect(verdict.reason).toContain("数据探索指令")
     for (const name of ["跨境订单履约时效分析", "订单域", "复购提升", "供应链-采购", "会员运营"]) {
-      expect(checkBusinessName(name).ok).toBe(true)
+      expect(checkBusinessName(name).ok, name).toBe(true)
     }
+  })
+
+  it("confirmed 不能绕过探索规则，但仍允许坚持非常规业务名", () => {
+    const exploration = checkBusinessName("先看一眼 test_db 里这 25 张表的业务主题", { confirmed: true })
+    expect(exploration.ok).toBe(false)
+    if (!exploration.ok) expect(exploration.kind).toBe("exploration")
+
+    // 结构性风险始终拦截：路径、问句、超长。
+    expect(checkBusinessName("../订单域", { confirmed: true }).ok).toBe(false)
+    expect(checkBusinessName("订单域？", { confirmed: true }).ok).toBe(false)
+    expect(checkBusinessName("订单域".repeat(20), { confirmed: true }).ok).toBe(false)
+
+    expect(checkBusinessName("你是谁", { confirmed: true }).ok).toBe(true)
   })
 
   it("整段描述、路径、纯标点被拦下", () => {

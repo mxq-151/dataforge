@@ -21,13 +21,15 @@ import {
   type CatalogStatus,
 } from "./catalog"
 
-export const MAX_SEARCHES = 3
-export const MAX_TABLES_DEFAULT = 5
-export const MAX_TABLES_LIMIT = 8
+export const MAX_SEARCHES = 5
+export const SEARCH_SIZE = 50
+export const MAX_CANDIDATES = 50
+export const MAX_TABLES_DEFAULT = 10
+export const MAX_TABLES_LIMIT = 25
 const MAX_INDICATOR_TABLES = 3
 const MAX_QUALITY_TABLES = 3
 const MAX_PREVIEWS = 2
-export const MAX_HTTP_CALLS = 14
+export const MAX_HTTP_CALLS = 32
 const PREVIEW_LIMIT = 20
 const MAX_KEY_COLUMNS = 8
 export const MAX_REQUEST_TEXT = 2_000
@@ -114,6 +116,20 @@ export type InventoryEvidence = {
   reason: string
 }
 
+export type InventoryTruncation = {
+  /** 单关键词单次检索请求上限；达到即标记可能被截断。 */
+  searchSize: number
+  maxSearches: number
+  maxTables: number
+  candidateCount: number
+  returnedTableCount: number
+  candidatesReturned: number
+  candidatesTruncated: boolean
+  tablesTruncated: boolean
+  searchHitLimitReached: boolean
+  httpCallLimit: number
+}
+
 export type InventoryFile = {
   businessName: string
   requestText: string
@@ -124,6 +140,7 @@ export type InventoryFile = {
   keywords: string[]
   stats: {
     tableCount: number
+    candidateCount: number
     indicatorCount: number
     qualityCount: number
     previewCount: number
@@ -132,6 +149,8 @@ export type InventoryFile = {
     httpCallLimit: number
     budgetExhausted: boolean
   }
+  candidates: InventoryTableCandidate[]
+  truncation: InventoryTruncation
   tables: InventoryTable[]
   indicators: InventoryIndicator[]
   quality: InventoryQuality[]
@@ -161,6 +180,8 @@ export type CollectInventoryResult = {
     env: string | null
     keywords: string[]
     stats: InventoryFile["stats"]
+    candidates: Array<Record<string, unknown>>
+    truncation: InventoryTruncation
     tables: Array<Record<string, unknown>>
     indicators: Array<Record<string, unknown>>
     quality: Array<Record<string, unknown>>
@@ -259,6 +280,16 @@ export function inventoryPayload(full: InventoryFile): CollectInventoryResult["p
     env: full.env,
     keywords: full.keywords,
     stats: full.stats,
+    candidates: full.candidates.slice(0, MAX_CANDIDATES).map((item) => ({
+      id: item.id,
+      ref: item.ref,
+      name: item.name,
+      owner: item.owner,
+      layerCode: item.layerCode,
+      domainCode: item.domainCode,
+      via: item.via,
+    })),
+    truncation: full.truncation,
     tables: full.tables.slice(0, MAX_TABLES_LIMIT).map((table) => ({
       id: table.id,
       ref: table.ref,
@@ -348,18 +379,26 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
   const tableCandidates = new Map<number, InventoryTableCandidate>()
   const searchIndicators: InventoryIndicator[] = []
   let searchSucceeded = false
+  let searchHitLimitReached = false
   let fatalStatus: CatalogStatus | null = null
 
   for (const keyword of keywords) {
     if (!takeCall(`检索「${keyword}」`)) break
     if (fatalStatus) break
-    const result = await assetSearch({ keyword, types: ["table", "column", "indicator"], size: 10, env })
+    const result = await assetSearch({ keyword, types: ["table", "column", "indicator"], size: SEARCH_SIZE, env })
     if (result.status !== "ok" || !result.data) {
       recordFailure(`检索「${keyword}」`, result)
       if (isFatal(result.status)) fatalStatus = result.status
       continue
     }
     searchSucceeded = true
+    if (
+      (result.data.tables?.length ?? 0) >= SEARCH_SIZE ||
+      (result.data.columns?.length ?? 0) >= SEARCH_SIZE ||
+      (result.data.indicators?.length ?? 0) >= SEARCH_SIZE
+    ) {
+      searchHitLimitReached = true
+    }
 
     for (const hit of result.data.tables ?? []) {
       const candidate = candidateFromHit(hit, "table")
@@ -382,12 +421,25 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
     }
   }
 
-  const selected = [...tableCandidates.values()].slice(0, maxTables)
+  const allCandidates = [...tableCandidates.values()]
+  const selected = allCandidates.slice(0, maxTables)
   if (selected.length === 0 && searchSucceeded) {
     gaps.push(
       env
         ? `按 env=${env} 检索无命中：env 按库名后缀过滤，无后缀库会被整体筛掉，请确认是否应去掉 env 再查`
         : "未检索到相关表或指标：不要据此断言「没有数据」，把检索词与缺口登记到第 9 章",
+    )
+  }
+  if (allCandidates.length > maxTables) {
+    gaps.push(
+      `检索到 ${allCandidates.length} 张候选表，本次按 maxTables=${maxTables} 只读取前 ${maxTables} 张详情；`
+      + `如需更多，调大 maxTables（上限 ${MAX_TABLES_LIMIT}）或缩小检索词。`,
+    )
+  }
+  if (searchHitLimitReached) {
+    gaps.push(
+      `单次检索达到上限 ${SEARCH_SIZE} 条，结果可能被截断；建议加库名或更具体的主题词，`
+      + `不要据此断言「只有这些表」。`,
     )
   }
 
@@ -576,8 +628,23 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
     status = "ok"
   }
 
+  const candidates = allCandidates.slice(0, MAX_CANDIDATES)
+  const truncation: InventoryTruncation = {
+    searchSize: SEARCH_SIZE,
+    maxSearches: MAX_SEARCHES,
+    maxTables,
+    candidateCount: allCandidates.length,
+    returnedTableCount: tables.length,
+    candidatesReturned: candidates.length,
+    candidatesTruncated: allCandidates.length > candidates.length,
+    tablesTruncated: allCandidates.length > tables.length,
+    searchHitLimitReached,
+    httpCallLimit: MAX_HTTP_CALLS,
+  }
+
   const stats = {
     tableCount: tables.length,
+    candidateCount: allCandidates.length,
     indicatorCount: indicators.length,
     qualityCount: quality.length,
     previewCount: previews.filter((item) => item.status === "ok").length,
@@ -600,6 +667,8 @@ export async function collectInventory(options: CollectInventoryOptions): Promis
     env: env ?? null,
     keywords,
     stats,
+    candidates,
+    truncation,
     tables,
     indicators,
     quality,

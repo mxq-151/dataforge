@@ -37,7 +37,7 @@
       },
       {
         "name": "data-inventory",
-        "description": "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；结果写入 run 目录下的 data-inventory.json。有界（检索≤3、表≤8、HTTP≤14、单次8s），预览默认关闭、质量摘要默认开启；auth/unavailable/业务错误只降级不中断写作，禁止编造。可选 probeId 复用临时探索证据。",
+        "description": "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；结果写入 run 目录下的 data-inventory.json。有界（检索≤5、单次最多 50 条候选、表≤25、HTTP≤32、单次8s），预览默认关闭、质量摘要默认开启；超出限制会返回 candidates/truncation 标记；auth/unavailable/业务错误只降级不中断写作，禁止编造。可选 probeId 复用临时探索证据。",
         "args": [
           "businessName",
           "requestText",
@@ -50,6 +50,7 @@
         ],
         "returns": [
           "budget",
+          "candidates",
           "code",
           "env",
           "error",
@@ -72,7 +73,8 @@
           "source",
           "stats",
           "status",
-          "tables"
+          "tables",
+          "truncation"
         ]
       },
       {
@@ -105,36 +107,57 @@
           "budget",
           "budgetPath",
           "businessName",
+          "candidates",
           "chaptersPresent",
+          "cleanup",
           "code",
           "contextPath",
+          "createdBusinessRun",
           "docDir",
+          "evidence",
+          "evidencePath",
           "existingBusinessName",
           "existingMetricCount",
           "existingMetricNames",
           "exists",
+          "gaps",
+          "generatedDocs",
           "goalSelectionPath",
           "hasRequestText",
           "hint",
           "host",
+          "indicators",
           "inventoryPath",
+          "keywords",
           "message",
+          "nextAction",
           "note",
           "ok",
           "parentSessionId",
           "parentSessionIdSource",
+          "previews",
           "previousBusinessNames",
+          "probeError",
+          "probeId",
+          "probeRequired",
+          "probeRoot",
           "procsRoot",
           "projectRoot",
+          "quality",
           "reason",
           "requestTextTruncated",
+          "requirements",
           "runId",
           "runIdSource",
           "runRoot",
           "source",
           "statePath",
+          "stats",
+          "status",
+          "tables",
           "targetFile",
           "titleTree",
+          "truncation",
           "wroteContext"
         ]
       },
@@ -251,7 +274,7 @@
       },
       {
         "name": "probe-catalog",
-        "description": "临时数据探索（probe 模式）：只按库名/主题词/关键词检索资产目录，证据写入 procs 的 probes/<probeId>/；不建业务 run、不写 docs、不生成交付映射，也不占用 activeByKit。用户确认业务名后把 probeId 传给 data-inventory 复用。只读且同样有界（检索≤3、表≤8、HTTP≤14），失败显式降级，禁止编造。",
+        "description": "临时数据探索（probe 模式）：按库名/主题词/关键词检索资产目录，证据写入 procs 的 probes/<probeId>/；不建业务 run、不写 docs、不生成交付映射，也不占用 activeByKit。用户确认业务名后把 probeId 传给 data-inventory 复用。有界：检索≤5 次、单次最多 50 条候选、最多读取 25 张表详情、HTTP≤32；超出会返回 truncation 标记，失败显式降级，禁止编造。",
         "args": [
           "keywords",
           "databaseName",
@@ -263,6 +286,7 @@
           "note"
         ],
         "returns": [
+          "candidates",
           "cleanup",
           "code",
           "createdBusinessRun",
@@ -287,7 +311,8 @@
           "source",
           "stats",
           "status",
-          "tables"
+          "tables",
+          "truncation"
         ]
       },
       {
@@ -311,7 +336,7 @@
       },
       {
         "name": "req-retention",
-        "description": "计算并执行 req-doc 中间产物保留：默认只输出将删清单（dry-run）；apply 时清理未引用的旧 revision、预算逐次流水，并生成 data-inventory 摘要。",
+        "description": "计算并执行 req-doc 中间产物保留：默认只输出将删清单（dry-run）；apply 时清理未引用的旧 revision、预算逐次流水，并生成 data-inventory 摘要。同时覆盖临时探索目录 probes/：超过 7 天、缺失 probe.json 的孤儿目录、超出 20 个的部分都会清理；没有业务 run 时也能单独执行。",
         "args": [
           "dryRun",
           "windowDays"
@@ -322,6 +347,9 @@
           "keptCount",
           "note",
           "ok",
+          "probeDeleted",
+          "probeKeptCount",
+          "probeWillDelete",
           "refs",
           "runId",
           "summaries",

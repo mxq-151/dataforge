@@ -9,8 +9,10 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { seedRun, testWorkPath } from "../test-helpers"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { procsRoot } from "../../shared/lib/procs"
+import { activeRunId } from "../lib/constants"
+import { seedRun, testWorkPath, TEST_RUN_ID } from "../test-helpers"
 import extractContext from "./extract-context"
 
 let root: string
@@ -24,6 +26,46 @@ async function run(args: Record<string, unknown>) {
   return JSON.parse(String(raw)) as Record<string, any>
 }
 
+function reply(data: unknown, code = 200, httpStatus = 200) {
+  return {
+    ok: httpStatus >= 200 && httpStatus < 300,
+    status: httpStatus,
+    text: async () => JSON.stringify({ code, message: code === 200 ? "ok" : "fail", data }),
+  } as unknown as Response
+}
+
+function stubFetch(handler: (url: URL) => Response | null) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: unknown) => {
+      const url = new URL(String(input))
+      return handler(url) ?? reply(null, 404)
+    }),
+  )
+}
+
+const SEARCH = {
+  tables: [{ assetType: "table", id: 101, title: "订单明细", subtitle: "test_db.order_detail" }],
+  columns: [],
+  indicators: [],
+}
+
+function happyHandler(url: URL): Response | null {
+  if (url.pathname === "/api/asset/search") return reply(SEARCH)
+  if (url.pathname === "/api/asset/table/101") {
+    return reply({
+      id: 101,
+      databaseName: "test_db",
+      tableName: "order_detail",
+      tableComment: "订单明细表",
+      columns: [{ columnName: "order_id", columnType: "bigint" }],
+    })
+  }
+  if (url.pathname.endsWith("/indicators")) return reply([])
+  if (url.pathname.endsWith("/quality")) return reply({ ruleCount: 0 })
+  return null
+}
+
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "req-doc-s0-"))
   seedRun(root)
@@ -31,6 +73,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   fs.rmSync(root, { recursive: true, force: true })
 })
 
@@ -56,6 +99,55 @@ describe("S0 入口闸：对话不能被当业务名称", () => {
     const result = await run({ businessName: "你是谁" })
     expect(result.ok).toBe(true)
     expect(result.exists).toBe(true)
+  })
+})
+
+describe("S0 入口闸：探索请求强制走 probe", () => {
+  it("「看下 test_db 的表」不建业务 run，直接生成 probe 证据", async () => {
+    stubFetch(happyHandler)
+    const before = activeRunId(root)
+    const result = await run({ businessName: "看下 test_db 的表" })
+
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe("E_PROBE_REQUIRED")
+    expect(result.probeRequired).toBe(true)
+    expect(result.nextAction).toBe("probe-catalog")
+    expect(result.probeId).toMatch(/^probe-/)
+    expect(fs.existsSync(result.evidencePath)).toBe(true)
+    expect(result.tables[0]).toMatchObject({ ref: "test_db.order_detail" })
+    expect(result.createdBusinessRun).toBe(false)
+    expect(result.generatedDocs).toBe(false)
+    expect(result.wroteContext).toBe(false)
+    expect(fs.existsSync(testWorkPath(root, "context.json"))).toBe(false)
+    expect(activeRunId(root)).toBe(before)
+    expect(before).toBe(TEST_RUN_ID)
+    expect(fs.existsSync(path.join(root, "docs", "看下 test_db 的表_开发需求.md"))).toBe(false)
+    expect(fs.existsSync(path.join(procsRoot(root), "probes", result.probeId))).toBe(true)
+  })
+
+  it("confirmed=true 不能绕过探索路由", async () => {
+    stubFetch(happyHandler)
+    const result = await run({ businessName: "test_db 里有哪些表", confirmed: true })
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe("E_PROBE_REQUIRED")
+    expect(fs.existsSync(testWorkPath(root, "context.json"))).toBe(false)
+  })
+
+  it("probe 接口不可达时降级返回，仍不建业务 run", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("network down")
+      }),
+    )
+    const result = await run({ businessName: "test_db 表主题" })
+    expect(result.ok).toBe(false)
+    expect(result.code).toBe("E_PROBE_REQUIRED")
+    expect(result.status).toBe("unavailable")
+    expect(result.createdBusinessRun).toBe(false)
+    expect(result.wroteContext).toBe(false)
+    expect(fs.existsSync(testWorkPath(root, "context.json"))).toBe(false)
+    expect(result.note).toContain("第 9 章")
   })
 })
 

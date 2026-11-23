@@ -89,31 +89,67 @@ describe("probe-catalog：临时探索", () => {
 })
 
 describe("probes：清理规则", () => {
+  function writeProbeAt(id: string, createdAt: string) {
+    fs.mkdirSync(probeDir(root, id), { recursive: true })
+    writeProbe(root, {
+      probeId: id,
+      keywords: ["x"],
+      databaseName: null,
+      topic: null,
+      env: null,
+      note: null,
+      status: "ok",
+      evidencePath: probeEvidencePath(root, id),
+      tableCount: 0,
+      indicatorCount: 0,
+    })
+    const file = path.join(probeDir(root, id), "probe.json")
+    const manifest = JSON.parse(fs.readFileSync(file, "utf8"))
+    manifest.createdAt = createdAt
+    fs.writeFileSync(file, JSON.stringify(manifest))
+    return file
+  }
+
+  function probeDirs(): string[] {
+    const dir = path.join(procsRoot(root), "probes")
+    if (!fs.existsSync(dir)) return []
+    return fs.readdirSync(dir).filter((name) => name.startsWith("probe-"))
+  }
+
   it("超过 maxProbes 时删除最旧条目", () => {
     const ids = [newProbeId(), newProbeId(), newProbeId()]
-    ids.forEach((id, index) => {
-      fs.mkdirSync(probeDir(root, id), { recursive: true })
-      writeProbe(root, {
-        probeId: id,
-        keywords: ["x"],
-        databaseName: null,
-        topic: null,
-        env: null,
-        note: null,
-        status: "ok",
-        evidencePath: probeEvidencePath(root, id),
-        tableCount: 0,
-        indicatorCount: 0,
-      })
-      const manifest = JSON.parse(fs.readFileSync(path.join(probeDir(root, id), "probe.json"), "utf8"))
-      manifest.createdAt = `2026-01-0${index + 1}T00:00:00.000Z`
-      fs.writeFileSync(path.join(probeDir(root, id), "probe.json"), JSON.stringify(manifest))
-    })
+    ids.forEach((id, index) => writeProbeAt(id, `2026-01-0${index + 1}T00:00:00.000Z`))
 
     const cleanup = pruneProbes(root, { maxProbes: 1, ttlDays: 3650 })
     expect(cleanup.kept).toHaveLength(1)
     expect(cleanup.deleted).toHaveLength(2)
     expect(fs.existsSync(probeDir(root, cleanup.deleted[0]))).toBe(false)
+  })
+
+  it("没有 probe.json 的孤儿目录按目录年龄回收", () => {
+    const orphan = `probe-orphan-${Date.now()}`
+    const dir = probeDir(root, orphan)
+    fs.mkdirSync(dir, { recursive: true })
+    const old = new Date("2020-01-01T00:00:00.000Z")
+    fs.utimesSync(dir, old, old)
+
+    const cleanup = pruneProbes(root)
+    expect(cleanup.deleted).toContain(orphan)
+    expect(fs.existsSync(dir)).toBe(false)
+  })
+
+  it("新建前先清理，总数不会超过 20（不再出现 21）", async () => {
+    const base = Date.now()
+    for (let index = 0; index < 20; index += 1) {
+      writeProbeAt(newProbeId(), new Date(base - (index + 1) * 60_000).toISOString())
+    }
+    stubFetch(happyHandler)
+    const result = JSON.parse(String(await probeCatalog.execute({ keywords: ["test_db"] }, context())))
+
+    expect(result.ok).toBe(true)
+    expect(result.cleanup.deleted).toHaveLength(1)
+    expect(probeDirs()).toHaveLength(20)
+    expect(fs.existsSync(probeDir(root, result.probeId))).toBe(true)
   })
 })
 
@@ -133,14 +169,16 @@ describe("data-inventory：复用 probe 证据", () => {
       keywords: ["test_db"],
       stats: {
         tableCount: 1,
+        candidateCount: 1,
         indicatorCount: 0,
         qualityCount: 0,
         previewCount: 0,
         evidenceCount: 1,
         httpCalls: 1,
-        httpCallLimit: 14,
+        httpCallLimit: 32,
         budgetExhausted: false,
       },
+      candidates: [{ id: 501, ref: "test_db.order_detail", name: "订单明细", via: "table" }],
       tables: [
         { id: 501, ref: "test_db.order_detail", name: "订单明细", detailStatus: "ok", via: "table" },
       ],
@@ -185,7 +223,7 @@ describe("mergeProbeInventory：去重", () => {
       quality: [],
       previews: [],
       evidence: [],
-      stats: { tableCount: 1, indicatorCount: 0, qualityCount: 0, previewCount: 0, evidenceCount: 0, httpCalls: 1, httpCallLimit: 14, budgetExhausted: false },
+      stats: { tableCount: 1, candidateCount: 1, indicatorCount: 0, qualityCount: 0, previewCount: 0, evidenceCount: 0, httpCalls: 1, httpCallLimit: 32, budgetExhausted: false },
       status: "ok",
       gaps: [],
     }
