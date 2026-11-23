@@ -12,6 +12,10 @@ const API_CONFIG = {
   timeout: 30000
 };
 
+/** 传输层失败的 code：0 = 后端不可达/超时；-1 = 调用方主动取消（不是后端错误）。 */
+const TRANSPORT_ERROR_CODE = 0;
+const CLIENT_CANCELED_CODE = -1;
+
 async function generateRequestSignature(method: string, path: string, timestamp: number, nonce: string, body?: string): Promise<string> {
   const token = await getAuthToken();
   const payload = `${method.toUpperCase()}${path}${timestamp}${nonce}${body || ''}${token || ''}`;
@@ -54,12 +58,14 @@ interface RequestOptions extends RequestInit {
   params?: Record<string, string>;
   /** 为 true 时即使请求失败也不触发全局错误提示（用于「后端接口尚未部署」时可安全降级的请求） */
   suppressError?: boolean;
+  /** 调用方取消信号；与内部超时组合，任一触发都会中止请求。 */
+  signal?: AbortSignal;
 }
 
 let requestSeq = 0;
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { params, ...init } = options;
+  const { params, suppressError, signal: callerSignal, ...init } = options;
   const requestId = ++requestSeq;
   const startedAt = performance.now();
   trace('http.begin', { requestId, path, method: init.method || 'GET' });
@@ -87,22 +93,46 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const { signal, dispose } = createTimeout(API_CONFIG.timeout);
+  const { signal: timeoutSignal, dispose } = createTimeout(API_CONFIG.timeout);
+  // 调用方取消与内部超时并存：任一触发都中止请求，并记录先触发的是哪一个，
+  // 避免两者几乎同时发生时把「用户取消」误报成「请求超时」。
+  const signal = callerSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : timeoutSignal;
+  let abortSource: 'timeout' | 'caller' | null = null;
+  const markCallerAbort = () => {
+    if (!abortSource) abortSource = 'caller';
+  };
+  const markTimeoutAbort = () => {
+    if (!abortSource) abortSource = 'timeout';
+  };
+  callerSignal?.addEventListener('abort', markCallerAbort, { once: true });
+  timeoutSignal.addEventListener('abort', markTimeoutAbort, { once: true });
 
   try {
     let res: Response;
     try {
       res = await fetch(url, { ...init, headers, signal });
     } catch (error) {
-      // 传输层失败（端口未监听、地址错误、DNS 解析失败、超时）统一成 code=0，
-      // 让调用方能把「连不上后端」与「后端返回的 404/503」区分开。
+      // 传输层失败（端口未监听、地址错误、DNS 解析失败、超时、调用方取消）统一包装成 ApiError：
+      // code=0 表示后端不可达/超时，code=-1 表示调用方主动取消。
       const err = error as Error;
-      const timedOut = err?.name === 'AbortError';
-      throw new ApiError(
-        timedOut ? `请求超时（${API_CONFIG.timeout / 1000}s）：${url}` : `无法连接后端服务：${getApiHost()}`,
-        0,
-        { url, reason: err?.message }
-      );
+      const aborted = err?.name === 'AbortError' || signal.aborted;
+      // 先触发者优先；监听器没来得及挂上时（例如调用前 signal 已 aborted）按 aborted 状态兜底。
+      const source = abortSource ?? (callerSignal?.aborted ? 'caller' : 'timeout');
+      const detail = { url, cause: err?.message };
+      if (aborted && source === 'caller') {
+        throw new ApiError(`请求已取消：${url}`, CLIENT_CANCELED_CODE, { ...detail, reason: 'canceled' });
+      }
+      if (aborted) {
+        throw new ApiError(
+          `请求超时（${API_CONFIG.timeout / 1000}s）：${url}`,
+          TRANSPORT_ERROR_CODE,
+          { ...detail, reason: 'timeout' }
+        );
+      }
+      throw new ApiError(`无法连接后端服务：${getApiHost()}`, TRANSPORT_ERROR_CODE, {
+        ...detail,
+        reason: 'network'
+      });
     }
     if (!res.ok) {
       // L13 修复：不直接暴露 statusText（可能含服务器版本信息），映射为通用消息
@@ -122,14 +152,14 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       } catch {
         /* ignore parse error */
       }
-      if (!options.suppressError) apiErrorHandler?.(errMsg);
+      if (!suppressError) apiErrorHandler?.(errMsg);
       throw new ApiError(errMsg, res.status);
     }
     const data = (await res.json()) as T;
     if (data && typeof data === 'object' && 'code' in data && (data as Record<string, unknown>).code !== 200) {
       const code = (data as Record<string, unknown>).code as number;
       const msg = (data as Record<string, unknown>).message as string | undefined;
-      if (msg && !options.suppressError) apiErrorHandler?.(msg);
+      if (msg && !suppressError) apiErrorHandler?.(msg);
       // 业务错误：HTTP 虽为 200，但后端返回非成功码。必须抛异常，
       // 否则调用方会把失败当成成功继续执行（例如指标保存仍提示"提交成功"）。
       throw new ApiError(msg || `业务处理失败 (code: ${code})`, code, data);
@@ -151,6 +181,8 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     });
     throw error;
   } finally {
+    callerSignal?.removeEventListener('abort', markCallerAbort);
+    timeoutSignal.removeEventListener('abort', markTimeoutAbort);
     dispose();
   }
 }
