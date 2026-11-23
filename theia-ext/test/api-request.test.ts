@@ -3,7 +3,7 @@
  *
  * 覆盖：URL 拼装（host + path + query）、请求头（Content-Type / Bearer / 自定义头合并 / 签名头）、
  * 成功解析 {code,data,message}、业务 code !== 200、HTTP 状态码错误映射与后端 message 透传、
- * 敏感 message 过滤、suppressError 不触发全局提示，以及 abort 错误原样抛出。
+ * 敏感 message 过滤、suppressError 不触发全局提示，以及传输层失败统一包装为 ApiError。
  *
  * 说明：后端端口探测（session.ensureApiHostDetected）也走 fetch，桩里把探测路径固定返回 401，
  * 从而让探测判定为「可达」并使用预置的 host。
@@ -24,6 +24,32 @@ let responder: (url: string, init: RequestInit) => Promise<Response>;
 
 let request: (path: string, options?: Record<string, unknown>) => Promise<unknown>;
 let setApiErrorHandler: (handler: ((message: string) => void) | null) => void;
+
+/** request() 的统一错误类型：业务码/HTTP 状态码放在 code，传输层失败固定 0。 */
+type ApiErrorInstance = Error & { code: number; data?: unknown };
+let ApiError: new (message: string, code: number, data?: unknown) => ApiErrorInstance;
+
+/**
+ * 断言抛出的是 ApiError，并核对类型、name、code、message 与 data。
+ * 不用 `Error:` 字符串匹配，避免实现把异常换成别的类型后测试仍然误绿。
+ */
+async function rejectsWithApiError(
+  action: () => Promise<unknown>,
+  expected: { code: number; message: string | RegExp; data?: unknown }
+): Promise<void> {
+  await assert.rejects(action, (error: unknown) => {
+    assert.ok(error instanceof ApiError, `应抛 ApiError，实际为 ${(error as Error)?.name ?? typeof error}`);
+    assert.equal(error.name, 'ApiError');
+    assert.equal(error.code, expected.code);
+    if (expected.message instanceof RegExp) {
+      assert.match(error.message, expected.message);
+    } else {
+      assert.equal(error.message, expected.message);
+    }
+    if ('data' in expected) assert.deepEqual(error.data, expected.data);
+    return true;
+  });
+}
 
 const storage = new Map<string, string>();
 const localStorageStub = {
@@ -76,6 +102,7 @@ describe('request()', () => {
     const api = await import('../src/browser/dataforge/api/index');
     request = api.request as typeof request;
     setApiErrorHandler = api.setApiErrorHandler;
+    ApiError = api.ApiError;
   });
 
   after(() => {
@@ -122,17 +149,27 @@ describe('request()', () => {
   });
 
   test('code !== 200 抛后端 message，并触发全局错误提示', async () => {
-    responder = async () => json({ code: 5001, data: null, message: '指标编码已存在' });
+    const body = { code: 5001, data: null, message: '指标编码已存在' };
+    responder = async () => json(body);
     const seen: string[] = [];
     setApiErrorHandler(message => seen.push(message));
 
-    await assert.rejects(() => request('/api/demo'), /^Error: 指标编码已存在$/);
+    await rejectsWithApiError(() => request('/api/demo'), {
+      code: 5001,
+      message: '指标编码已存在',
+      data: body
+    });
     assert.deepEqual(seen, ['指标编码已存在']);
   });
 
   test('code !== 200 且无 message 时使用兜底文案', async () => {
-    responder = async () => json({ code: 5001, data: null });
-    await assert.rejects(() => request('/api/demo'), /^Error: 业务处理失败 \(code: 5001\)$/);
+    const body = { code: 5001, data: null };
+    responder = async () => json(body);
+    await rejectsWithApiError(() => request('/api/demo'), {
+      code: 5001,
+      message: '业务处理失败 (code: 5001)',
+      data: body
+    });
   });
 
   test('suppressError 仍抛错，但不触发全局提示', async () => {
@@ -140,35 +177,38 @@ describe('request()', () => {
     const seen: string[] = [];
     setApiErrorHandler(message => seen.push(message));
 
-    await assert.rejects(() => request('/api/demo', { suppressError: true }), /^Error: not deployed$/);
+    await rejectsWithApiError(() => request('/api/demo', { suppressError: true }), {
+      code: 404,
+      message: 'not deployed'
+    });
     assert.deepEqual(seen, []);
   });
 
   test('HTTP 401/403/500 映射为状态码通用文案（响应体非 JSON）', async () => {
     responder = async () => nonJson(401, 'Unauthorized');
-    await assert.rejects(() => request('/api/demo'), /^Error: 认证失败，请重新登录$/);
+    await rejectsWithApiError(() => request('/api/demo'), { code: 401, message: '认证失败，请重新登录' });
 
     responder = async () => nonJson(403, 'Forbidden');
-    await assert.rejects(() => request('/api/demo'), /^Error: 无权限执行此操作$/);
+    await rejectsWithApiError(() => request('/api/demo'), { code: 403, message: '无权限执行此操作' });
 
     responder = async () => nonJson(500, 'Internal Server Error');
-    await assert.rejects(() => request('/api/demo'), /^Error: 服务器内部错误$/);
+    await rejectsWithApiError(() => request('/api/demo'), { code: 500, message: '服务器内部错误' });
   });
 
   test('HTTP 错误时后端安全 message 优先于通用文案', async () => {
     responder = async () => json({ message: '令牌已过期' }, 403, 'Forbidden');
-    await assert.rejects(() => request('/api/demo'), /^Error: 令牌已过期$/);
+    await rejectsWithApiError(() => request('/api/demo'), { code: 403, message: '令牌已过期' });
   });
 
   test('HTTP 错误时含堆栈/框架信息的 message 被过滤为通用文案', async () => {
     responder = async () =>
       json({ message: 'java.lang.NullPointerException at com.dataforge.X.y(X.java:1)' }, 500, 'Internal Server Error');
-    await assert.rejects(() => request('/api/demo'), /^Error: 服务器内部错误$/);
+    await rejectsWithApiError(() => request('/api/demo'), { code: 500, message: '服务器内部错误' });
   });
 
   test('HTTP 错误时超过 200 字符的 message 被过滤为通用文案', async () => {
     responder = async () => json({ message: 'x'.repeat(201) }, 500, 'Internal Server Error');
-    await assert.rejects(() => request('/api/demo'), /^Error: 服务器内部错误$/);
+    await rejectsWithApiError(() => request('/api/demo'), { code: 500, message: '服务器内部错误' });
   });
 
   test('HTTP 错误会触发全局提示，suppressError 时不触发', async () => {
@@ -176,34 +216,38 @@ describe('request()', () => {
     setApiErrorHandler(message => seen.push(message));
 
     responder = async () => nonJson(500, 'Internal Server Error');
-    await assert.rejects(() => request('/api/demo'), /服务器内部错误/);
+    await rejectsWithApiError(() => request('/api/demo'), { code: 500, message: '服务器内部错误' });
     assert.deepEqual(seen, ['服务器内部错误']);
 
     responder = async () => nonJson(500, 'Internal Server Error');
-    await assert.rejects(() => request('/api/demo', { suppressError: true }), /服务器内部错误/);
+    await rejectsWithApiError(() => request('/api/demo', { suppressError: true }), {
+      code: 500,
+      message: '服务器内部错误'
+    });
     assert.deepEqual(seen, ['服务器内部错误']);
   });
 
-  test('abort 错误原样抛出，且请求携带未中止的 signal', async () => {
+  test('超时/中止统一包装为 ApiError(code=0)，原始错误放进 data.reason', async () => {
     responder = async (_url, init) => {
       assert.ok(init.signal instanceof AbortSignal);
       assert.equal(init.signal!.aborted, false);
       throw new DOMException('This operation was aborted', 'AbortError');
     };
-    await assert.rejects(
-      () => request('/api/demo'),
-      (error: Error) => {
-        assert.equal(error.name, 'AbortError');
-        assert.match(error.message, /aborted/);
-        return true;
-      }
-    );
+    await rejectsWithApiError(() => request('/api/demo'), {
+      code: 0,
+      message: `请求超时（30s）：${PROBE_HOST}/api/demo`,
+      data: { url: `${PROBE_HOST}/api/demo`, reason: 'This operation was aborted' }
+    });
   });
 
-  test('网络错误原样抛出', async () => {
+  test('网络错误统一包装为 ApiError(code=0)，原始错误放进 data.reason', async () => {
     responder = async () => {
       throw new TypeError('fetch failed');
     };
-    await assert.rejects(() => request('/api/demo'), /^TypeError: fetch failed$/);
+    await rejectsWithApiError(() => request('/api/demo'), {
+      code: 0,
+      message: `无法连接后端服务：${PROBE_HOST}`,
+      data: { url: `${PROBE_HOST}/api/demo`, reason: 'fetch failed' }
+    });
   });
 });
