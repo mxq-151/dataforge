@@ -19,13 +19,14 @@ $ARGUMENTS
 - 首行（或「业务名称：」前缀）是业务名称，其余是需求描述；需求描述可以为空。
 - 如果业务名称为空，先向用户确认业务名称，不要自己猜。
 - 如果首行不是业务名称（是提问、寒暄或一条指令），不要启动流程：按 `doc-orchestrator` 的「对话分诊」直接回答用户；只是缺业务名称时问一句即可。
+- 如果用户只是想先看数据（只给库名、主题词或「看看这几张表」），不要要业务名、不要建业务 run：调用 `probe-catalog({ keywords, databaseName?, topic? })` 展示候选，确认业务名后再走 S0，并在 S0.5 传 `probeId` 复用证据。
 
 # 执行流程
 
 按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步：
 
 1. **S0**：从上方用户输入中解析 `businessName` 与 `requestText`，调用 `extract-context({ businessName, requestText })`。
-2. **S0.5**：调用 `data-inventory({ businessName, requestText, keywords })`，默认 `includeQuality=true`、`includePreview=false`，不传 `env`。检索 ≤3 次、表 ≤8、HTTP ≤14；结果由工具写入当前 run 的 `evidence/data-inventory.json`，路径以返回为准。`auth`/`unavailable`/业务错误只降级不中断写作，未核实项登记第 9 章。
+2. **S0.5**：调用 `data-inventory({ businessName, requestText, keywords, probeId? })`，默认 `includeQuality=true`、`includePreview=false`，不传 `env`。检索 ≤3 次、表 ≤8、HTTP ≤14；结果由工具写入当前 run 的 `evidence/data-inventory.json`，路径以返回为准。`auth`/`unavailable`/业务错误只降级不中断写作，未核实项登记第 9 章。之前做过 probe 时传 `probeId` 复用证据。
 3. **S0.6**：按 `doc-orchestrator` 的「候选业务目标」处理：用户已给明确目标就直接 `goal-candidates({ action:"select", customGoal })`（source=user）；否则基于 S0.5 返回的表/指标/质量摘要生成 2~5 个候选并 `submit`，让用户选择/改写/「你定」，再 `select`。选定结果由工具写入当前 run 的 `decisions/goal-selection.json`，S1 用返回内容。
 4. **补充取证**：S0.5 之后仍有精确问题（用户提到已有指标/源系统）时，用 `lookup-catalog` 补查（整轮 ≤3 次）；查不到就登记第 9 章，不要中断写作、不要编造。
 5. **S1**：按批次派发，共 4 次：`chapter-writer` 写第 1、2 章 → `metrics-writer` 写第 3 章（每批 ≤ 5 条）→ `chapter-writer` 写第 4、5、6 章 → `chapter-writer` 写第 7、8、9 章。

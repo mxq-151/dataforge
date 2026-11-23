@@ -1,4 +1,4 @@
-import{a as ie}from"./chunks/chunk-VC7GHQFE.js";import{a as re,c as w,d as se,e as R,f as L,g as I,h as H}from"./chunks/chunk-2Y5TGUQE.js";import{a as te}from"./chunks/chunk-HOCKQ5EZ.js";import{B as X,H as B,
+import{a as ie}from"./chunks/chunk-VC7GHQFE.js";import{a as re,c as w,d as se,e as R,f as L,g as I,h as H}from"./chunks/chunk-37DTI5CL.js";import{a as te}from"./chunks/chunk-HOCKQ5EZ.js";import{B as X,H as B,
 M as E,R as Z,S as ee,V as ne,a as M,b as Q,c as V,d as Y,e as A,l as j,m as U,o as x,q as T,r as q,s as K,u as F,v as W,x as C,z as k}from"./chunks/chunk-GEAEPGB3.js";import{a as O}from"./chunks/chunk-RQNZHQE3.js";
 import{a as p}from"./chunks/chunk-X6B6YRKW.js";import J from"node:fs";var ge="E19_DELIVERY_INCOMPLETE";function f(r,e){return{code:ge,chapter:r,message:e}}p(f,"issue");function oe(r,e,t){let n=[],s=e.name||e.shortName||"(\u672A\u547D\u540D)";return e.name?.trim()||n.push(
 f(t,`${r}\u300C${s}\u300D\u7F3A\u5C11\u4E2D\u6587\u540D`)),e.shortName?.trim()?(q.test(e.shortName)||n.push(f(t,`${r}\u300C${s}\u300D\u77ED\u540D ${e.shortName} \u5FC5\u987B\u662F\u5C0F\u5199\u5B57\u6BCD\u5F00\u5934\u7684 snake_case`)),

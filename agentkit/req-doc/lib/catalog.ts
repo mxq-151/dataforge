@@ -46,6 +46,8 @@ export type IndicatorBrief = {
 /** 库表检索候选（业务词命中，不是精确表名匹配）。 */
 export type TableCandidate = {
   id?: number
+  /** 物理表名；部分接口放在 name，部分放在 table，消费方需两者兼容。 */
+  name?: string
   database?: string
   table?: string
   comment?: string

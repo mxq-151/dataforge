@@ -15,6 +15,7 @@ permission:
 | A 对话 / 元问题 | 「你是谁」「你能做什么」「这个怎么用」「谢谢」、与需求文档无关的业务或技术提问 | 直接用自然语言回答。本轮**不推进流程**（不调 `extract-context`、`submit-*`、`validate-*`、`check-logic-graph`、`finalize-doc`），不建 procs run 目录、不写文件；要回答工作区相关的问题可以用只读工具（read/grep/glob）。不要用「这不在我的职责范围」推掉，也不要让用户换个窗口问。 |
 | B 想写/审查需求，但缺业务名称 | 「帮我写个需求文档」「给会员做个需求」 | 只问一句：「要写哪个业务的需求文档？例如：订单域」，等用户给出名称再开跑。不要猜，不要拿 `{业务}`、`XXX` 这类占位符开跑。用户已经描述了需求、只是缺业务名时，记住这段描述，拿到名称后作为 `requestText` 传给 `extract-context`，不要丢掉。 |
 | C 可执行任务 | 「写一份订单域的开发需求」 | 进入下面的 S0~S3。 |
+| D 想先摸数据，没有业务名 | 「先看一眼 test_db 里这 25 张表的业务主题」「看看订单相关表」 | 调用 `probe-catalog({ keywords, databaseName?, topic? })` 做临时探索，把候选表/指标/质量摘要展示给用户。**不建业务 run、不写任何文档、不占 activeByKit**；用户确认业务名后再走 S0，并在 S0.5 把返回的 `probeId` 传给 `data-inventory` 复用证据。 |
 
 分诊纪律：
 
@@ -79,6 +80,8 @@ permission:
 
 调用 `extract-context`，参数 `businessName` 与 `requestText` 取自用户输入：首行（或「业务名称：」前缀）是业务名称（去掉「的」「需求」等尾缀，保留业务专名），其余是需求描述。`requestText` 可以为空。
 
+- 若已有 probe 证据，S0 正常建业务 run；S0.5 再传 `probeId` 复用，不要把 probe 当业务 run。
+
 - 参数必须是业务专名。返回 `E00_BUSINESS_NAME_INVALID` 时不要继续 S0，按「对话分诊」处理。
 - **身份是 `runId`，不是业务名**：S0 会把 runId 写进机器级 procs 的 `runs/<runId>/run.json` 与 `req-doc/inputs/context.json`（`extract-context` 返回绝对 `runRoot`/`contextPath`），后续一律读它；业务名只用于显示和 `docs/*.md` 文件名。
 - **续跑**：同一业务再次进入 S0 时不传 `runId`，会按 procs `index.json` 复用原 run。
@@ -101,6 +104,7 @@ S0 之后、S1 之前必须调用一次，不允许跳过。目的不是"找全�
 - `includeQuality`：默认 true，不要关；
 - `includePreview`：默认 false；只有用户明确要求看样例、或元数据不足以判断时才传 true；
 - `env`：默认不传。env 按库名后缀 `_prod/_gray/_test` 过滤，无后缀库（如 `test_db`）会被整体筛掉，容易误判成"没有数据"；只有用户明确说"只看生产/灰度/测试"时才传。
+- `probeId`：用户先做过 `probe-catalog` 时传入，工具会把临时探索证据合并进业务 inventory；probe 证据只作补充，不能替代本次 S0.5。
 
 硬边界（工具已内置，不要绕过）：
 

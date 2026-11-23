@@ -144,6 +144,8 @@ const PROC_STATE_PATHS = {
     "docs/{业务名称}_交付映射.json",
     "docs/{业务名称}_开发需求.md",
     "docs/{业务名称}_审查报告.md",
+    "probes/<probeId>/probe.json",
+    "probes/<probeId>/evidence/data-inventory.json",
   ],
   "dw-dev": [
     "index.json",

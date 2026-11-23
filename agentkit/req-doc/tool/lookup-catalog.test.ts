@@ -105,20 +105,37 @@ describe("lookup-catalog：库表检索", () => {
   it("只用业务词检索，回业务候选而不是全字段", async () => {
     const calls = stubFetch(200, {
       items: [
-        { kind: "table", database: "dw", table: "dwd_trade_order_df", comment: "订单明细", layerCode: "DWD", score: 0.9 },
+        { kind: "table", database: "dw", name: "dwd_trade_order_df", comment: "订单明细", layerCode: "DWD", score: 0.9 },
         { kind: "field", database: "dw", table: "ignored", comment: "字段命中" },
       ],
     })
     const result = await run({ action: "search_tables", keywords: ["订单"] })
 
     expect(result.items).toHaveLength(1)
-    expect(result.items[0]).toMatchObject({ table: "dwd_trade_order_df", comment: "订单明细" })
+    expect(result.items[0]).toMatchObject({ name: "dwd_trade_order_df", comment: "订单明细" })
+    expect(result.items[0].table).toBeUndefined()
     expect(result.note).toContain("R15")
     expect(calls[0].url).toContain("/api/agent/retrieval/tables")
 
     const body = JSON.parse(String(calls[0].init?.body))
     expect(body.keywords).toEqual(["订单"])
     expect(body.types).toEqual(["table"])
+  })
+
+  it("search_tables 尊重 limit，默认仍是 10", async () => {
+    const items = Array.from({ length: 14 }, (_, index) => ({
+      kind: "table",
+      database: "dw",
+      table: `t${index}`,
+      comment: `表${index}`,
+    }))
+    stubFetch(200, { items })
+    const limited = await run({ action: "search_tables", keywords: ["订单"], limit: 20 })
+
+    expect(limited.count).toBe(14)
+    expect(limited.returned).toBe(14)
+    expect(limited.items).toHaveLength(14)
+    expect(limited.items[0].name).toBe("t0")
   })
 
   it("表详情回字段，但明确禁止写进正文", async () => {

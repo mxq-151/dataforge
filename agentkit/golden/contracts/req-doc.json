@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "1.7.0",
+    "kitVersion": "1.8.0",
     "tools": [
       {
         "name": "check-goal-grounding",
@@ -37,7 +37,7 @@
       },
       {
         "name": "data-inventory",
-        "description": "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；结果写入 run 目录下的 data-inventory.json。有界（检索≤3、表≤8、HTTP≤14、单次8s），预览默认关闭、质量摘要默认开启；auth/unavailable/业务错误只降级不中断写作，禁止编造。",
+        "description": "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；结果写入 run 目录下的 data-inventory.json。有界（检索≤3、表≤8、HTTP≤14、单次8s），预览默认关闭、质量摘要默认开启；auth/unavailable/业务错误只降级不中断写作，禁止编造。可选 probeId 复用临时探索证据。",
         "args": [
           "businessName",
           "requestText",
@@ -45,7 +45,8 @@
           "maxTables",
           "includeQuality",
           "includePreview",
-          "env"
+          "env",
+          "probeId"
         ],
         "returns": [
           "budget",
@@ -56,12 +57,16 @@
           "evidence",
           "file",
           "gaps",
+          "hint",
           "indicators",
           "keywords",
           "message",
           "note",
           "ok",
+          "path",
           "previews",
+          "probe",
+          "probeId",
           "quality",
           "requirements",
           "source",
@@ -211,6 +216,7 @@
           "note",
           "ok",
           "requirements",
+          "returned",
           "status",
           "table"
         ]
@@ -234,6 +240,47 @@
           "revision",
           "rule",
           "wrote"
+        ]
+      },
+      {
+        "name": "probe-catalog",
+        "description": "临时数据探索（probe 模式）：只按库名/主题词/关键词检索资产目录，证据写入 procs 的 probes/<probeId>/；不建业务 run、不写 docs、不生成交付映射，也不占用 activeByKit。用户确认业务名后把 probeId 传给 data-inventory 复用。只读且同样有界（检索≤3、表≤8、HTTP≤14），失败显式降级，禁止编造。",
+        "args": [
+          "keywords",
+          "databaseName",
+          "topic",
+          "maxTables",
+          "includeQuality",
+          "includePreview",
+          "env",
+          "note"
+        ],
+        "returns": [
+          "cleanup",
+          "code",
+          "createdBusinessRun",
+          "env",
+          "errors",
+          "evidence",
+          "evidencePath",
+          "file",
+          "gaps",
+          "generatedDocs",
+          "hint",
+          "indicators",
+          "keywords",
+          "message",
+          "note",
+          "ok",
+          "previews",
+          "probeId",
+          "probeRoot",
+          "quality",
+          "requirements",
+          "source",
+          "stats",
+          "status",
+          "tables"
         ]
       },
       {
@@ -404,6 +451,8 @@
       "docs/{业务名称}_审查报告.md",
       "docs/{业务名称}_开发需求.md",
       "index.json",
+      "probes/<probeId>/evidence/data-inventory.json",
+      "probes/<probeId>/probe.json",
       "runs/<runId>/req-doc/budget/budget.json",
       "runs/<runId>/req-doc/chapters/sec{N}.json",
       "runs/<runId>/req-doc/child-results/",

@@ -49,6 +49,7 @@ function brief(item: IndicatorBrief) {
 
 function candidate(item: TableCandidate) {
   return {
+    name: item.name ?? item.table,
     database: item.database,
     table: item.table,
     comment: cut(item.comment, 120),
@@ -142,12 +143,14 @@ export default tool({
           projectCode: args.projectCode,
         })
         if (result.status !== "ok") return failed(args.action, result)
-        const items = (result.data ?? []).slice(0, 10).map(brief)
+        const limit = Math.min(args.limit ?? 10, 20)
+        const items = (result.data ?? []).slice(0, limit).map(brief)
         return JSON.stringify({
           ok: true,
           action: args.action,
           status: result.status,
           count: result.data?.length ?? 0,
+          returned: items.length,
           items,
           note: items.length
             ? "命中已有指标：第 3 章必须复用其名称与业务口径，不要另造同义指标；负责人可填第 1 章 dataOwner。"
@@ -198,12 +201,14 @@ export default tool({
           limit: args.limit ?? 10,
         })
         if (result.status !== "ok") return failed(args.action, result)
-        const items = (result.data ?? []).slice(0, 10).map(candidate)
+        const limit = Math.min(args.limit ?? 10, 20)
+        const items = (result.data ?? []).slice(0, limit).map(candidate)
         return JSON.stringify({
           ok: true,
           action: args.action,
           status: result.status,
           count: result.data?.length ?? 0,
+          returned: items.length,
           items,
           note: items.length
             ? "这些是技术对象：只能用来确认「源系统是否存在、是否可读」，正文里写业务系统名，不要出现库名/表名（R15）。"

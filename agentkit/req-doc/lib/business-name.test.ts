@@ -64,6 +64,23 @@ describe("业务名称闸：对话与元问题拦截", () => {
     }
   })
 
+  it("数据探索指令被拦下，且不误伤真实业务名", () => {
+    for (const text of [
+      "先看一眼 test_db 里这 25 张表的业务主题",
+      "看看这几张表",
+      "查一下订单相关表结构",
+      "盘点一下 test_db 的数据",
+    ]) {
+      expect(checkBusinessName(text).ok).toBe(false)
+    }
+    const verdict = checkBusinessName("先看一眼 test_db 里这 25 张表的业务主题")
+    expect(verdict.ok).toBe(false)
+    if (!verdict.ok) expect(verdict.reason).toContain("数据探索指令")
+    for (const name of ["跨境订单履约时效分析", "订单域", "复购提升", "供应链-采购", "会员运营"]) {
+      expect(checkBusinessName(name).ok).toBe(true)
+    }
+  })
+
   it("整段描述、路径、纯标点被拦下", () => {
     expect(checkBusinessName("订单域和会员域的指标口径统一一下").ok).toBe(true) // 26 字，仍是短语
     expect(checkBusinessName("请把订单域和会员域两个业务的指标口径统一起来并对齐已有口径说明").ok).toBe(false)
