@@ -13,14 +13,22 @@
  *
  * 这里只做纯文本判断，不依赖 React、不发请求，便于单测。
  */
-import type { AgentKitTaskDef } from './agentKitTasks';
-import { parseRequirementInput } from './requirementInput';
+import { AGENTKIT_TASK_IDS, type AgentKitTaskDef } from './agentKitTasks';
+import { parseDevelopTarget, parseRequirementInput } from './requirementInput';
 
 export interface TaskInputRoute {
   /** true = 发 session.command（命令模板）；false = 发 session.prompt（普通对话） */
   command: boolean;
   /** 改走对话时的短原因，用于日志排查 */
   reason?: string;
+}
+
+export interface TaskInputRouteOptions {
+  /**
+   * requirement-docs 下已生成的域目录名（不含 `requirement-docs/` 前缀）。
+   * 由调用方按真实目录读取，路由本身不再靠后缀正则猜名字。
+   */
+  requirementDomains?: string[];
 }
 
 /** 句末标点：用于把「你是谁？」「你好。」还原成可全串匹配的短句。 */
@@ -119,6 +127,33 @@ function isConversationalName(name: string): boolean {
   return isMetaChat(name);
 }
 
+/** 明确的开发意图：没有给路径/域名时，也说明用户想进开发流程，交给发送前校验补目标。 */
+const DW_BUILD_INTENT = /(开发|建设|搭建|落地|实现|建模|建.{0,3}数仓|数仓建设|出数|跑数|写\s*sql)/i;
+
+/** 问句（尤其「数仓开发流程是什么」）不按开发意图处理，避免把提问当任务参数。 */
+function isQuestionLike(text: string): boolean {
+  return /[?？]\s*$/.test(text) || /^(什么是|是什么|如何|怎么|为什么|为何|是否|能否)/.test(text.trim());
+}
+
+/**
+ * 数仓开发专用路由：目标是主题域目录/旧需求文档，而不是业务名。
+ * 裸域名必须与真实存在的 `requirement-docs/{domain}` 对得上才认。
+ */
+function routeDwInput(text: string, requirementDomains: string[]): TaskInputRoute {
+  const parsed = parseRequirementInput(text);
+  // 显式「业务名称：xxx」是用户明确给出的目标，进流程后由发送前校验列出可用域。
+  if (parsed.explicitPrefix) return { command: true };
+
+  const target = parseDevelopTarget(text);
+  if (target.startsWith('requirement-docs/') || target.startsWith('docs/')) {
+    return { command: true };
+  }
+  if (target && requirementDomains.includes(target)) return { command: true };
+
+  if (DW_BUILD_INTENT.test(text) && !isQuestionLike(text)) return { command: true };
+  return { command: false, reason: '未识别为主题域目录或开发指令，按对话处理' };
+}
+
 /**
  * 决定这条输入怎么发：命令模板 or 普通对话。
  * 空输入仍走命令（发送前校验会给出提示，保持原有行为）。
@@ -126,7 +161,11 @@ function isConversationalName(name: string): boolean {
  * 需求编写改为「默认先 probe」：只有显式「业务名称：」前缀，或正向识别为业务专名时才发命令；
  * 其余（含裸库名、探索句、长句）一律发 prompt，由编排器先摸数据。
  */
-export function routeTaskInput(task: AgentKitTaskDef, raw: string): TaskInputRoute {
+export function routeTaskInput(
+  task: AgentKitTaskDef,
+  raw: string,
+  options: TaskInputRouteOptions = {}
+): TaskInputRoute {
   const text = (raw ?? '').trim();
   if (!text) return { command: true };
   if (isMetaChat(text)) return { command: false, reason: '是寒暄或元问题' };
@@ -134,6 +173,10 @@ export function routeTaskInput(task: AgentKitTaskDef, raw: string): TaskInputRou
   if (task.inputKind === 'freeform') return { command: true };
   // 发送前校验生成的结构化参数与需求文档路径，按任务输入处理
   if (/^--/.test(text) || /^docs\/.+_开发需求\.md$/.test(text)) return { command: true };
+  // 数仓开发的输入语义已从业务名变成主题域目录，单独判定，不复用业务名规则
+  if (task.id === AGENTKIT_TASK_IDS.DW_DEV) {
+    return routeDwInput(text, options.requirementDomains ?? []);
+  }
 
   const parsed = parseRequirementInput(text);
 

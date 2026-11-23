@@ -10,7 +10,13 @@ import { Send, StopCircle } from 'lucide-react';
 import AutoCompleteDropdown from './AutoCompleteDropdown';
 import LLMSelector from './LLMSelector';
 import useAutoCompleteData, { AutoCompleteItem } from '../../hooks/opencode/useAutoCompleteData';
-import { AGENTKIT_TASK_IDS, AGENTKIT_TASKS, resolveAgentKitTask, validateAgentKitTaskInput } from '../../hooks/opencode/agentKitTasks';
+import {
+  AGENTKIT_TASK_IDS,
+  AGENTKIT_TASKS,
+  listRequirementDomains,
+  resolveAgentKitTask,
+  validateAgentKitTaskInput
+} from '../../hooks/opencode/agentKitTasks';
 import { routeTaskInput } from '../../hooks/opencode/taskInputRouting';
 import type { FileNode } from '../../types';
 import type { LLMModelConfig } from '../../types/opencode-backend';
@@ -187,7 +193,15 @@ const ChatInput: React.FC<ChatInputProps> = ({
     if (agentKitTask) {
       // 明显是提问/寒暄：不套命令模板、也不做产物校验，按普通对话发出去，
       // 由编排器自己的「对话分诊」回答（否则「你是谁」会被当成业务名称去查文档）。
-      if (!routeTaskInput(agentKitTask, trimmed).command) {
+      let route = routeTaskInput(agentKitTask, trimmed);
+      // 数仓开发的裸域名要按 requirement-docs 下真实存在的目录判定；
+      // 路径 / --req / 开发意图在无目录信息时已经能判成命令，只有裸域名需要再查一次。
+      if (!route.command && agentKitTask.id === AGENTKIT_TASK_IDS.DW_DEV) {
+        route = routeTaskInput(agentKitTask, trimmed, {
+          requirementDomains: await listRequirementDomains(workspacePath)
+        });
+      }
+      if (!route.command) {
         setLocalError(null);
         onSend(trimmed);
       } else {

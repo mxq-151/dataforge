@@ -93,11 +93,49 @@ describe('routeTaskInput：业务名任务（需求编写 / 数仓开发）', ()
   test('结构化参数与需求文档路径不下沉为对话', () => {
     assert.equal(routeTaskInput(DW_DEV, '--req docs/订单域_开发需求.md').command, true);
     assert.equal(routeTaskInput(DW_DEV, 'docs/订单域_开发需求.md').command, true);
-    assert.equal(routeTaskInput(DW_DEV, '订单域').command, true);
+    assert.equal(routeTaskInput(DW_DEV, '订单域', { requirementDomains: ['订单域'] }).command, true);
   });
 
   test('空输入维持原有行为（交给命令模板自己提示）', () => {
     assert.equal(routeTaskInput(REQ_DOC, '   ').command, true);
+  });
+});
+
+describe('routeTaskInput：数仓开发按真实域目录判定', () => {
+  const DOMAINS = ['销售渠道', '订单域'];
+
+  test('显式路径、结构化参数与显式前缀直接发命令', () => {
+    for (const text of [
+      'requirement-docs/销售渠道',
+      './requirement-docs/销售渠道',
+      '按 requirement-docs/销售渠道 开发',
+      '--req requirement-docs/销售渠道',
+      '业务名称：销售渠道'
+    ]) {
+      assert.equal(
+        routeTaskInput(DW_DEV, text, { requirementDomains: DOMAINS }).command,
+        true,
+        `应发命令：${text}`
+      );
+    }
+  });
+
+  test('裸域名只有真实存在于 requirement-docs 下才认', () => {
+    assert.equal(routeTaskInput(DW_DEV, '销售渠道', { requirementDomains: DOMAINS }).command, true);
+    assert.equal(routeTaskInput(DW_DEV, '销售渠道', { requirementDomains: [] }).command, false);
+    assert.equal(routeTaskInput(DW_DEV, '不存在的域', { requirementDomains: DOMAINS }).command, false);
+  });
+
+  test('明确的开发意图进流程，问句仍走对话', () => {
+    assert.equal(routeTaskInput(DW_DEV, '帮我建个数仓').command, true);
+    assert.equal(routeTaskInput(DW_DEV, '数仓开发流程是什么？').command, false);
+    assert.equal(routeTaskInput(DW_DEV, '帮我看看订单表').command, false);
+  });
+
+  test('改走对话时不再复用需求编写的 probe 文案', () => {
+    const route = routeTaskInput(DW_DEV, '随便聊聊');
+    assert.equal(route.command, false);
+    assert.ok(route.reason && !route.reason.includes('probe'), route.reason);
   });
 });
 

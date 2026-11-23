@@ -68,6 +68,29 @@ export function parseRequirementInput(raw: string): RequirementInput {
   return { businessName: unwrapQuotes(first), requestText: rest, explicitPrefix: false }
 }
 
+/**
+ * 数仓开发的输入目标：显式「业务名称：」前缀 / requirement-docs 路径 / 旧 docs 文档 / 裸域名。
+ *
+ * 只做「用户把目标写出来了」的抽取，不判断目录是否存在；是否存在由调用方按真实
+ * 目录（requirement-docs/{domain}）核对。返回空串表示这段输入里没有可用目标。
+ */
+export function parseDevelopTarget(raw: string): string {
+  const text = (raw ?? '').replace(/\r\n?/g, '\n').trim().replace(/^--req\b\s*/i, '')
+  if (!text) return ''
+  const parsed = parseRequirementInput(text)
+  // 显式前缀是用户明确写的目标，交给发送前校验去核对是否存在。
+  if (parsed.explicitPrefix) return parsed.businessName.trim()
+  // 「按 requirement-docs/销售渠道 开发」这类句子：取句中显式路径。
+  const dir = text.match(/requirement-docs\/[^\s，。！？；、]+/)?.[0]
+  if (dir) return dir.replace(/\/+$/, '')
+  const legacy = text.match(/(?:^|\s)docs\/[^\s，。！？；、]+_开发需求\.md/)?.[0]
+  if (legacy) return legacy.trim()
+  // 裸域名：只有一个词（没有空白与句读）才当作目标。
+  const first = parsed.businessName.trim()
+  if (first && !/[\s，。！？；、]/.test(first)) return first
+  return ''
+}
+
 /** 还原成命令模板里的规范载荷。 */
 export function serializeRequirementInput(input: Pick<RequirementInput, 'businessName' | 'requestText'>): string {
   const name = input.businessName.trim()

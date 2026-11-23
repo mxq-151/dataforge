@@ -122,6 +122,13 @@ export default tool({
       switch (args.action) {
         case "init": {
           const reqPath = requireArg(args.reqPath, "reqPath")
+          // 先确认需求输入真实存在，避免建出到 G1 才报「文档缺失」的空 run。
+          const reqAbsolute = path.isAbsolute(reqPath) ? reqPath : path.join(root, reqPath)
+          if (!fs.existsSync(reqAbsolute)) {
+            throw new Error(
+              `需求输入不存在：${reqPath}；请先运行「需求编写」生成 requirement-docs/{domain}，或确认路径`,
+            )
+          }
           const estimate =
             args.usd ??
             (args.tables !== undefined

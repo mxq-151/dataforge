@@ -2,7 +2,7 @@
   "kit": "data-analysis",
   "kitVersion": "0.1.0",
   "stateDir": ".analysisagent",
-  "builtAt": "2026-11-23T05:38:51.520Z",
+  "builtAt": "2026-11-23T06:56:02.646Z",
   "files": [
     {
       "path": "agent/ana-attribution.md",

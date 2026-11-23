@@ -6,7 +6,7 @@
  * 请求里会显式带上 command 与 agent，确保落到 agentkit 的 primary agent。
  */
 
-import { parseRequirementInput, serializeRequirementInput } from './requirementInput';
+import { parseDevelopTarget, parseRequirementInput, serializeRequirementInput } from './requirementInput';
 
 /** 任务下拉里的 AgentKit 工作流（经典内存子代理已下线）。 */
 export const AGENTKIT_TASK_IDS = {
@@ -182,29 +182,52 @@ export async function validateAgentKitTaskInput(
   }
 
   // 数仓开发：reqPath 现在是主题域目录 `requirement-docs/{domain}`，不是业务名称。
-  const rawPath = rawArgs.trim().replace(/[\\/]+$/, '')
-  if (!rawPath) return { ok: false, message: '请输入主题域目录（如 requirement-docs/销售渠道）' };
-  const normalizedPath = rawPath.includes('requirement-docs')
-    ? rawPath.replace(/\\/g, '/').replace(/^\.\//, '')
-    : `requirement-docs/${rawPath}`;
-  if (!/^requirement-docs\/[^/]+$/.test(normalizedPath)) {
-    return { ok: false, message: '请输入单个主题域目录：requirement-docs/{domain}' };
-  }
-  const domainName = normalizedPath.slice('requirement-docs/'.length);
-  if (invalidName(domainName)) return { ok: false, message: '主题域目录名不能包含路径分隔符或 ".."' };
+  // 目标抽取与路由共用 parseDevelopTarget，避免把「业务名称：销售渠道」整串拼进路径。
+  const target = parseDevelopTarget(rawArgs)
+  if (!target) return { ok: false, message: '请输入主题域目录（如 requirement-docs/销售渠道）或开发指令' }
+  const normalizedPath = target
+    .replace(/\\/g, '/')
+    .replace(/\/+$/, '')
+    .replace(/^\.\//, '')
+  if (!normalizedPath) return { ok: false, message: '请输入主题域目录（如 requirement-docs/销售渠道）' };
 
   if (!workspacePath) {
     return { ok: false, message: '尚未打开工作区，无法校验需求目录。请先在开发助手中打开项目。' };
   }
 
-  const domains = await listRequirementDomains(workspacePath);
-  if (domains.includes(domainName)) {
-    return { ok: true, args: `--req ${normalizedPath}` };
+  const docs = await listDocFiles(workspacePath);
+
+  // 旧扁平文档仍可作为迁移输入：docs/{业务}_开发需求.md
+  if (normalizedPath.startsWith('docs/')) {
+    if (!/_开发需求\.md$/.test(normalizedPath)) {
+      return { ok: false, message: '旧格式需求文档需为 docs/{业务}_开发需求.md' };
+    }
+    const fileName = normalizedPath.slice('docs/'.length);
+    if (docs.some(d => d.isFile !== false && d.name === fileName)) {
+      return { ok: true, args: `--req ${normalizedPath}` };
+    }
+    return { ok: false, message: `未找到 ${normalizedPath}` };
   }
 
-  // 旧扁平文档仍可作为迁移输入；新结构下优先提示可用的域目录。
-  const legacyFile = `${domainName}_开发需求.md`;
-  const docs = await listDocFiles(workspacePath);
+  // 域名可带 requirement-docs/ 前缀，也可只给域名；两者都只允许单层。
+  const rawDomain = normalizedPath.startsWith('requirement-docs/')
+    ? normalizedPath.slice('requirement-docs/'.length)
+    : normalizedPath;
+  if (rawDomain.includes('/')) {
+    return { ok: false, message: '请输入单个主题域目录：requirement-docs/{domain}' };
+  }
+  const domainName = rawDomain.endsWith(task.artifactSuffix ?? '')
+    ? rawDomain.slice(0, -(task.artifactSuffix ?? '').length)
+    : rawDomain;
+  if (invalidName(domainName)) return { ok: false, message: '主题域目录名不能包含路径分隔符或 ".."' };
+
+  const domains = await listRequirementDomains(workspacePath);
+  if (domains.includes(domainName)) {
+    return { ok: true, args: `--req requirement-docs/${domainName}` };
+  }
+
+  // 旧扁平文档兜底；新结构下优先提示可用的域目录。
+  const legacyFile = `${domainName}${task.artifactSuffix ?? '_开发需求.md'}`;
   if (docs.some(d => d.isFile !== false && d.name === legacyFile)) {
     return { ok: true, args: `--req docs/${legacyFile}` };
   }
@@ -214,12 +237,13 @@ export async function validateAgentKitTaskInput(
     : '还没有生成任何主题域目录，请先选择「需求编写」。';
   return {
     ok: false,
-    message: `未找到 ${normalizedPath}/01_需求背景.md。${hint}`
+    message: `未找到 requirement-docs/${domainName}/01_需求背景.md。${hint}`
   };
 }
 
 /** 列出 requirement-docs 下已生成的域目录（含章节文件）。 */
-async function listRequirementDomains(workspacePath: string): Promise<string[]> {
+export async function listRequirementDomains(workspacePath: string | undefined): Promise<string[]> {
+  if (!workspacePath) return [];
   try {
     const bridge = (window as unknown as { dataforge?: { fs?: (op: string, args: Record<string, unknown>) => Promise<unknown> } })
       .dataforge;

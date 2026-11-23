@@ -2,7 +2,7 @@
   "kit": "task-diag",
   "kitVersion": "1.0.0",
   "stateDir": ".diagagent",
-  "builtAt": "2026-11-23T05:38:52.009Z",
+  "builtAt": "2026-11-23T06:56:02.831Z",
   "files": [
     {
       "path": "agent/diag-clickhouse.md",
