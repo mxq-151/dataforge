@@ -24,8 +24,6 @@ describe('routeTaskInput：业务名任务（需求编写 / 数仓开发）', ()
       '你好',
       '谢谢',
       '怎么用',
-      '帮我写个需求文档',
-      '根据 test_db 中的 25 张表编写数据开发需求文档',
       '如何提升复购率'
     ]) {
       const route = routeTaskInput(REQ_DOC, text);
@@ -34,8 +32,37 @@ describe('routeTaskInput：业务名任务（需求编写 / 数仓开发）', ()
     }
   });
 
-  test('业务名照旧发命令模板', () => {
-    for (const text of ['订单域', '会员', '`订单域`', '「会员运营」', '供应链-采购']) {
+  test('明确写作意图即使缺业务名也直接进入 S0', () => {
+    for (const text of [
+      '帮我写个需求文档',
+      '根据 test_db 中的 25 张表编写数据开发需求文档',
+      '生成一份会员运营需求'
+    ]) {
+      assert.equal(routeTaskInput(REQ_DOC, text).command, true, `应发命令：${text}`);
+    }
+  });
+
+  test('明确的业务专名照旧发命令模板', () => {
+    for (const text of ['订单域', '`订单域`', '「会员运营」', '供应链-采购']) {
+      assert.equal(routeTaskInput(REQ_DOC, text).command, true, `应发命令：${text}`);
+    }
+    // 「会员」没有业务后缀，按新规则默认先 probe，不猜。
+    assert.equal(routeTaskInput(REQ_DOC, '会员').command, false);
+  });
+
+  test('裸库名与探索句改走对话，真实业务名仍发命令', () => {
+    for (const text of [
+      'test_db',
+      'test_db 里有哪些表',
+      '看下 test_db 里有哪些表',
+      '先看一眼 test_db 里这 25 张表的业务主题',
+      '查一下订单相关表结构'
+    ]) {
+      const route = routeTaskInput(REQ_DOC, text);
+      assert.equal(route.command, false, `应改走对话：${text}`);
+      assert.ok(route.reason, `应给出原因：${text}`);
+    }
+    for (const text of ['跨境订单履约时效分析', '订单域', '会员运营', '供应链-采购']) {
       assert.equal(routeTaskInput(REQ_DOC, text).command, true, `应发命令：${text}`);
     }
   });

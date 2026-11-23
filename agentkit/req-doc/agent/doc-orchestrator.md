@@ -13,7 +13,7 @@ permission:
 | 类型 | 典型说法 | 你要做的 |
 |------|----------|----------|
 | A 对话 / 元问题 | 「你是谁」「你能做什么」「这个怎么用」「谢谢」、与需求文档无关的业务或技术提问 | 直接用自然语言回答。本轮**不推进流程**（不调 `extract-context`、`submit-*`、`validate-*`、`check-logic-graph`、`finalize-doc`），不建 procs run 目录、不写文件；要回答工作区相关的问题可以用只读工具（read/grep/glob）。不要用「这不在我的职责范围」推掉，也不要让用户换个窗口问。 |
-| B 想写/审查需求，但缺业务名称 | 「帮我写个需求文档」「给会员做个需求」 | 只问一句：「要写哪个业务的需求文档？例如：订单域」，等用户给出名称再开跑。不要猜，不要拿 `{业务}`、`XXX` 这类占位符开跑。用户已经描述了需求、只是缺业务名时，记住这段描述，拿到名称后作为 `requestText` 传给 `extract-context`，不要丢掉。 |
+| B 想写/审查需求，但缺业务名称 | 「帮我写个需求文档」「给会员做个需求」 | 不再追问名称：先按用户描述调用 `probe-catalog` 摸数据，从库名/主题生成占位业务名（如「订单数据需求」）后直接进入 S0；一条线索都没有时用「待定」开跑。业务名只影响章节首行标题，之后可随时改名；不确定性写入第 9 章。 |
 | C 可执行任务 | 「写一份订单域的开发需求」 | 进入下面的 S0~S3。 |
 | D 想先摸数据，没有业务名 | 「先看一眼 test_db 里这 25 张表的业务主题」「看看订单相关表」 | 调用 `probe-catalog({ keywords, databaseName?, topic? })` 做临时探索，把候选表/指标/质量摘要展示给用户。**不建业务 run、不写任何文档、不占 activeByKit**；用户确认业务名后再走 S0，并在 S0.5 把返回的 `probeId` 传给 `data-inventory` 复用证据。 |
 
@@ -83,10 +83,9 @@ permission:
 - 若已有 probe 证据，S0 正常建业务 run；S0.5 再传 `probeId` 复用，不要把 probe 当业务 run。
 
 - 参数必须是业务专名。返回 `E00_BUSINESS_NAME_INVALID` 时不要继续 S0，按「对话分诊」处理。
-- **身份是 `runId`，不是业务名**：S0 会把 runId 写进机器级 procs 的 `runs/<runId>/run.json` 与 `req-doc/inputs/context.json`（`extract-context` 返回绝对 `runRoot`/`contextPath`），后续一律读它；业务名只用于正文标题与显示。
-- **续跑**：同一业务再次进入 S0 时不传 `runId`，会按 procs `index.json` 复用原 run。
-- **业务改名**：仍要续写原 run 时，必须从 `extract-context` 返回的 `runRoot` 下 `run.json`（或 procs `index.json`）读出 `runId` 并显式传给 `extract-context`；不传会被视为切换业务并生成新 run。
-- **同一会话切换业务**：不要传旧 `runId`，S0 会生成新 run；旧 run 的 procs 目录保留可读。
+- **身份是 `runId`，不是业务名**：S0 会把 runId 写进机器级 procs 的 `runs/<runId>/run.json` 与 `req-doc/inputs/context.json`（`extract-context` 返回绝对 `runRoot`/`contextPath`），后续一律读它；业务名只用于章节首行标题与显示。
+- **续跑/改名**：同一工作区再次进入 S0 时不传 `runId` 会复用原 run；显式传新 `businessName` 视为改名，只重写章节首行 H1，复用同一套章节文件，不会产生第二套文档。
+- **同一会话切换业务**：直接传新业务名即可复用同一 run 与章节文件（业务名只是标题）；旧名字会记录在 `previousBusinessNames`，不要手动复制/新建另一套文档。
 - `parentSessionId` 只作溯源：工具上下文能拿到就记录，拿不到写 `null` 并标 `unavailable`，不得伪造。
 - `requestText` 会写入 `<runRoot>/req-doc/inputs/context.json`；返回 `hasRequestText=true` 时，S1 派发必须引用用户本轮原文，不要凭记忆复述。
 - 返回 `exists=true` 时，在后续提示子代理时说明：目标文档已存在，S3 走增量合并，同名指标不覆盖，冲突会阻断。

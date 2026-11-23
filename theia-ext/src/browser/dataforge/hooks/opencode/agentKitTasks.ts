@@ -161,14 +161,29 @@ export async function validateAgentKitTaskInput(
 
   const parsed = parseRequirementInput(rawArgs);
 
-  // 需求文档编写：首行业务名 + 其余需求描述；产物由命令自己生成。
+  // 需求文档编写：首行业务名 + 其余需求描述；业务名可省略，由 extract-context 生成占位名。
   if (task.id === AGENTKIT_TASK_IDS.REQ_DOC) {
-    const businessName = normalizeBusinessName(parsed.businessName, task.artifactSuffix);
-    const nameError = invalidName(businessName);
-    if (nameError) return { ok: false, message: nameError };
+    const rawFirst = normalizeBusinessName(parsed.businessName, task.artifactSuffix);
+    // 首行是整句指令/含标点/明显写作意图时，不作为业务名，整段进 requestText。
+    const looksLikeName =
+      rawFirst.length > 0
+      && rawFirst.length <= 30
+      && !/[?？。！!；;，,\s]/.test(rawFirst)
+      && !/(编写|撰写|写[一]?[份个篇]?|生成|整理|输出|产出|需求文档|开发需求)/.test(rawFirst);
+    const businessName = looksLikeName ? rawFirst : '';
+    if (businessName) {
+      const nameError = invalidName(businessName);
+      if (nameError) return { ok: false, message: nameError };
+    }
+    const requestText = businessName
+      ? parsed.requestText
+      : [parsed.businessName, parsed.requestText].filter(Boolean).join('\n').trim();
+    if (!businessName && !requestText) {
+      return { ok: false, message: '请输入业务名称或需求描述' };
+    }
     return {
       ok: true,
-      args: serializeRequirementInput({ businessName, requestText: parsed.requestText })
+      args: serializeRequirementInput({ businessName, requestText })
     };
   }
 

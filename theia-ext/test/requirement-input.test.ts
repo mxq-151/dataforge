@@ -83,9 +83,23 @@ describe('validateAgentKitTaskInput：需求编写接受多行载荷', () => {
     }
   });
 
-  test('业务名为空时返回可读提示', async () => {
+  test('业务名为空但仍有需求描述时允许进入 S0，由工具生成占位名', async () => {
     const result = await validateAgentKitTaskInput(REQ_DOC, '业务名称：\n关注退款', undefined);
-    assert.equal(result.ok, false);
-    if (!result.ok) assert.ok(result.message.includes('业务名称'));
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.args, '业务名称：\n需求描述：\n关注退款');
+    }
+  });
+
+  test('整句写作指令没有业务名时按需求描述下发', async () => {
+    const result = await validateAgentKitTaskInput(
+      REQ_DOC,
+      '根据 test_db 中的 25 张表编写数据开发需求文档',
+      undefined
+    );
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.ok(result.args.startsWith('业务名称：\n需求描述：\n根据 test_db'));
+    }
   });
 });

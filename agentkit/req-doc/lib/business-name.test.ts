@@ -86,10 +86,28 @@ describe("业务名称闸：对话与元问题拦截", () => {
     }
   })
 
+  it("只给数据库名的输入被判为探索，不当作业务名称", () => {
+    for (const text of ["test_db", "prod_db", "dw_test_db"]) {
+      const verdict = checkBusinessName(text)
+      expect(verdict.ok, text).toBe(false)
+      if (!verdict.ok) {
+        expect(verdict.kind, text).toBe("exploration")
+        expect(verdict.reason, text).toContain("数据库名")
+      }
+    }
+    // 真实业务名即使带下划线也不受影响。
+    expect(checkBusinessName("跨境订单履约时效分析").ok).toBe(true)
+    expect(checkBusinessName("订单_db_分析").ok).toBe(true)
+  })
+
   it("confirmed 不能绕过探索规则，但仍允许坚持非常规业务名", () => {
     const exploration = checkBusinessName("先看一眼 test_db 里这 25 张表的业务主题", { confirmed: true })
     expect(exploration.ok).toBe(false)
     if (!exploration.ok) expect(exploration.kind).toBe("exploration")
+
+    const database = checkBusinessName("test_db", { confirmed: true })
+    expect(database.ok).toBe(false)
+    if (!database.ok) expect(database.kind).toBe("exploration")
 
     // 结构性风险始终拦截：路径、问句、超长。
     expect(checkBusinessName("../订单域", { confirmed: true }).ok).toBe(false)

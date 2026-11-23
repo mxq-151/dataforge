@@ -179,7 +179,7 @@ describe("finalize-doc writes delivery map", () => {
     expect(chapter3.match(/支付金额/g)).toHaveLength(1)
   })
 
-  it("另一业务定稿时阻断，不覆盖现有章节", async () => {
+  it("另一业务定稿视为改名：只重写标题，不覆盖正文也不产生第二套文档", async () => {
     const root = workspace(
       sections({
         shortName: "pay_amt",
@@ -198,10 +198,15 @@ describe("finalize-doc writes delivery map", () => {
     tempDirs.push(root)
 
     expect(JSON.parse(String(await finalizeDoc.execute({ businessName: "交易域" }, { directory: root } as never))).ok).toBe(true)
-    const conflict = JSON.parse(String(await finalizeDoc.execute({ businessName: "会员域" }, { directory: root } as never)))
-    expect(conflict.ok).toBe(false)
-    expect(conflict.code).toBe("E16_DOC_BUSINESS_CONFLICT")
-    expect(fs.readFileSync(path.join(root, "requirement-docs/01_需求背景.md"), "utf8")).toContain("# 交易域 开发需求")
+    const renamed = JSON.parse(String(await finalizeDoc.execute({ businessName: "会员域" }, { directory: root } as never)))
+    expect(renamed.ok, JSON.stringify(renamed)).toBe(true)
+    expect(renamed.mode).toBe("merged")
+
+    const dir = path.join(root, "requirement-docs")
+    const files = fs.readdirSync(dir).filter((file) => /^\d{2}_.+\.md$/.test(file))
+    expect(files).toHaveLength(9)
+    expect(files.some((file) => file.includes("会员域"))).toBe(false)
+    expect(fs.readFileSync(path.join(dir, "01_需求背景.md"), "utf8")).toContain("# 会员域 开发需求")
   })
 
   it("指标缺 delivery 时 R19 阻断且不落盘", async () => {

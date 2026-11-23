@@ -16,6 +16,7 @@ import {
   chapterFilePath,
   legacyDocPath,
   requirementDocsDir,
+  writeTextAtomic,
   type ChapterId,
 } from "./constants"
 import { mergeChapterBody, splitSections, type MergeConflict } from "./render"
@@ -207,6 +208,23 @@ export function readExistingDoc(root: string, businessName: string): ExistingDoc
 
 export function renderChapterFile(businessName: string, id: ChapterId, body: string): string {
   return `# ${businessName} 开发需求\n\n## ${id}. ${chapterDef(id).title}\n\n${body.trim()}\n`
+}
+
+
+/** 业务改名：章节路径与文件名固定，只改每个文件首行 H1；不会产生第二套文档。 */
+export function renameDocBusinessName(root: string, businessName: string): { files: string[] } {
+  const dir = requirementDocsDir(root)
+  if (!fs.existsSync(dir)) return { files: [] }
+  const files: string[] = []
+  for (const file of fs.readdirSync(dir).filter((name) => CHAPTER_FILE_RE.test(name))) {
+    const full = path.join(dir, file)
+    const markdown = normalize(fs.readFileSync(full, "utf8"))
+    const next = markdown.replace(/^#(?!#)\s+.*$/m, `# ${businessName} 开发需求`)
+    if (next === markdown) continue
+    writeTextAtomic(full, next)
+    files.push(full)
+  }
+  return { files }
 }
 
 /** 逐章写盘；返回写入的文件与总字节数。 */

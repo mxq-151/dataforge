@@ -58,6 +58,7 @@ export async function runProbe(root: string, options: ProbeRunOptions): Promise<
   const maxTables = Math.min(options.maxTables ?? MAX_TABLES_DEFAULT, MAX_TABLES_LIMIT)
   const collected = await collectInventory({
     keywords,
+    databaseName: options.databaseName,
     businessName: "",
     requestText: options.note ?? "",
     env: options.env,

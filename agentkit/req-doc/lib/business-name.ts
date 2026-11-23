@@ -95,6 +95,13 @@ const CONVERSATION_PATTERNS: { reason: string; pattern: RegExp; kind?: "explorat
     pattern: /(\d+\s*张表|\d+\s*个表|表结构|数据摸底|数据盘点|数据探查)/,
   },
   {
+    // 「test_db」这类只给库名的输入：是探索的数据源，不是业务名称。
+    // 只认 *_db 后缀，避免误伤「跨境订单履约时效分析」这类真实业务名。
+    reason: "只给了数据库名（*_db），不是业务名称",
+    kind: "exploration",
+    pattern: /^[A-Za-z][A-Za-z0-9_-]*_db$/i,
+  },
+  {
     // 「test_db 里有哪些表」「test_db 表主题」：按库/表枚举的描述
     reason: "是一句数据探索指令，不是业务名称",
     kind: "exploration",

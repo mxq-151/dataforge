@@ -78,22 +78,6 @@ export default tool({
       })
     }
 
-    // 同一工作区只保留一份需求文档：不允许静默覆盖另一个业务。
-    if (existingDoc.exists && !sameBusinessName(existingDoc.businessNameFromDoc, args.businessName)) {
-      return JSON.stringify({
-        ok: false,
-        rule: rule.id,
-        code: "E16_DOC_BUSINESS_CONFLICT",
-        blocking: [
-          {
-            code: "E16_DOC_BUSINESS_CONFLICT",
-            message: `requirement-docs/ 已属于「${existingDoc.businessNameFromDoc}」，与本次「${args.businessName}」不同；请确认是否替换（不会自动覆盖）。`,
-          },
-        ],
-        wrote: false,
-      })
-    }
-
     // 兜底闸：即使 S0 被绕过，也不允许用一句对话当业务名新建文档。
     if (!existingDoc.exists) {
       const verdict = checkBusinessName(args.businessName, { confirmed: args.confirmed })

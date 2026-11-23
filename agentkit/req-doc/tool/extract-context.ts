@@ -3,7 +3,6 @@
  * 只回传摘要（标题树、已有指标名、缺失章节），不回传正文，避免把旧文档塞进上下文。
  */
 import fs from "node:fs"
-import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
 import { checkBusinessName } from "../lib/business-name"
@@ -12,7 +11,6 @@ import { budgetNote, initBudget } from "../lib/budget"
 import { normalizeHost, procsRoot, runRoot } from "../../shared/lib/procs"
 import { toolFail, toolOk } from "../lib/result"
 import {
-  CHAPTERS,
   appendRunEvent,
   isSafeReqRunId,
   newReqRunId,
@@ -22,7 +20,7 @@ import {
   writeJsonAtomic,
   writeRunState,
 } from "../lib/constants"
-import { readExistingDoc } from "../lib/doc-files"
+import { readExistingDoc, renameDocBusinessName } from "../lib/doc-files"
 import { probeKeywordsFromInput, runProbe } from "../lib/probe-run"
 
 /** 需求描述上限：避免用户粘贴整篇文档把后续 prompt 撑爆。 */
@@ -44,11 +42,35 @@ function clearStaleWorkFiles(root: string): void {
   }
 }
 
+/** 从 probe 结果推导占位业务名：主题优先，其次库名；都没有时用「待定」。 */
+function placeholderBusinessName(
+  payload: { truncation?: { databaseName?: string | null }; tables?: { ref?: string }[] },
+  keywords: string[],
+): string {
+  const database =
+    payload.truncation?.databaseName
+    ?? keywords.find((item) => /^[A-Za-z][A-Za-z0-9_-]*_db$/i.test(item))
+    ?? payload.tables?.[0]?.ref?.split(".")[0]
+    ?? ""
+  const topic = keywords.find(
+    (item) =>
+      /[\u4e00-\u9fa5]/.test(item)
+      && item.length >= 2
+      && !/^(你是谁|你好|您好|随便|帮我|帮忙|看看|看下|看一下|查一下|查下|我想|我要|需求|文档|表|库|主题|数据|开发需求|数据开发需求文档)$/.test(item),
+  ) ?? ""
+  const base = (topic || database).replace(/[\\/:*?"<>|\s]/g, "").slice(0, 20)
+  return base ? `${base}数据需求` : "待定"
+}
+
 export default tool({
   description:
-    "S0 上下文抽取：读取目标需求文档（若存在），输出标题树、已有指标名、已存在章节、需求描述到 run 目录下的 context.json；同时清理上一轮的推断产物。返回摘要而非正文。",
+    "S0 上下文抽取：读取目标需求文档（若存在），输出标题树、已有指标名、已存在章节、需求描述到 run 目录下的 context.json；同时清理上一轮的推断产物。"
+    + "businessName 可省略：会用 probe 的库名/主题生成占位名，没有线索则用「待定」，不因缺业务名中断；改名只重写章节首行标题，复用同一 run 与章节文件。",
   args: {
-    businessName: z.string().min(1).describe("业务名称；若被判为探索指令，会转成临时 probe，不创建业务 run"),
+    businessName: z
+      .string()
+      .optional()
+      .describe("业务名称，可省略；省略或无法识别时先用 probe 结果里的库名/主题生成占位名，没有线索则用「待定」"),
     requestText: z
       .string()
       .optional()
@@ -56,7 +78,7 @@ export default tool({
     confirmed: z
       .boolean()
       .optional()
-      .describe("仅在用户明确坚持「就用这个名字」时传 true；只跳过语义判定，探索指令/路径/问句仍会被拦"),
+      .describe("仅在用户明确坚持「就用这个名字」时传 true；只跳过语义判定，路径/问句仍会被拦"),
     runId: z
       .string()
       .optional()
@@ -64,99 +86,53 @@ export default tool({
   },
   async execute(args, context) {
     const root = context.directory
-    const verdict = checkBusinessName(args.businessName, { confirmed: args.confirmed })
-    const businessName = verdict.ok ? verdict.name : args.businessName.trim()
-    const existingDoc = readExistingDoc(root, businessName)
-    const exists = existingDoc.exists
+    const rawName = (args.businessName ?? "").trim()
+    const verdict = rawName ? checkBusinessName(rawName, { confirmed: args.confirmed }) : null
+    const explicitName = verdict?.ok ? verdict.name : ""
 
-    // 同一工作区只保留一份需求文档：已有章节属于另一个业务时，不能悄悄建新 run 覆盖。
-    if (existingDoc.businessNameFromDoc && existingDoc.businessNameFromDoc !== businessName) {
-      return toolFail(
-        "E16_DOC_BUSINESS_CONFLICT",
-        `requirement-docs/ 已属于「${existingDoc.businessNameFromDoc}」，与本次「${businessName}」不同`,
-        {
-          businessName,
-          existingBusinessName: existingDoc.businessNameFromDoc,
-          docDir: "requirement-docs/",
-          hint: "确认是否替换：先备份或移除 requirement-docs/ 下的章节文件，再重新执行。",
-          wroteContext: false,
-        },
-      )
+    const existingDocForName = readExistingDoc(root, explicitName || rawName || "待定")
+    const existingName = existingDocForName.businessNameFromDoc
+
+    let probe: Awaited<ReturnType<typeof runProbe>> | null = null
+    let businessNameSource: "user" | "existing" | "probe" | "fallback" = "fallback"
+    let businessName = explicitName
+
+    // 已有文档时以文档里的名字为准：输入缺名/是探索句时不能把已有文档改名成占位名。
+    if (existingName) {
+      businessName = existingName
+      businessNameSource = "existing"
     }
 
-    // 已有文档放行：历史文档名可能很怪（含问号、长句），续写/审查不该被拦；
-    // 但含路径分隔符的名字永远不放行——那是越界写。
-    const resumable =
-      exists && path.basename(businessName) === businessName && !businessName.includes("..")
-
-    // 工具层强制路由：被判为探索的输入不能建业务 run，直接生成临时 probe 证据。
-    if (!verdict.ok && verdict.kind === "exploration" && !resumable) {
-      const keywords = probeKeywordsFromInput(args.businessName)
+    // 没有业务名：先 probe，用库名/主题生成占位名；一条线索都没有时用「待定」，不中断流程。
+    if (!businessName) {
+      const clue = rawName || args.requestText || ""
+      const keywords = probeKeywordsFromInput(clue)
+      const databaseName = keywords.find((item) => /^[A-Za-z][A-Za-z0-9_-]*_db$/i.test(item))
       try {
-        const probe = await runProbe(root, {
+        probe = await runProbe(root, {
           keywords,
-          note: [args.businessName, args.requestText].filter(Boolean).join("\n").slice(0, 300),
+          databaseName,
+          note: [rawName, args.requestText].filter(Boolean).join("\n").slice(0, 300),
         })
-        return toolFail(
-          "E_PROBE_REQUIRED",
-          "这是数据探索请求：已生成临时 probe 证据，未创建业务 run",
-          {
-            businessName: args.businessName,
-            reason: verdict.reason,
-            probeRequired: true,
-            nextAction: "probe-catalog",
-            probeId: probe.probeId,
-            probeRoot: probe.probeRoot,
-            evidencePath: probe.evidencePath,
-            status: probe.payload.status,
-            source: probe.payload.source,
-            keywords: probe.payload.keywords,
-            stats: probe.payload.stats,
-            candidates: probe.payload.candidates,
-            truncation: probe.payload.truncation,
-            tables: probe.payload.tables,
-            indicators: probe.payload.indicators,
-            quality: probe.payload.quality,
-            previews: probe.payload.previews,
-            evidence: probe.payload.evidence,
-            gaps: probe.payload.gaps,
-            requirements: probe.payload.requirements,
-            note: probe.payload.note,
-            cleanup: probe.cleanup,
-            createdBusinessRun: false,
-            generatedDocs: false,
-            wroteContext: false,
-            hint:
-              "未创建任何业务 run/文件。把候选表/指标/质量摘要展示给用户；"
-              + "确认业务名后重新调用 extract-context，并在 S0.5 把 probeId 传给 data-inventory 复用证据。",
-          },
-          { maxBytes: 64 * 1024 },
-        )
-      } catch (error) {
-        return toolFail("E_PROBE_REQUIRED", "这是数据探索请求，不能创建业务 run；probe 启动失败", {
-          businessName: args.businessName,
-          reason: verdict.reason,
-          probeRequired: true,
-          nextAction: "probe-catalog",
-          keywords,
-          probeError: error instanceof Error ? error.message : String(error),
-          createdBusinessRun: false,
-          generatedDocs: false,
-          wroteContext: false,
-          hint: "未创建业务 run。稍后重试 probe-catalog，或先向用户确认业务名后再走 S0。",
-        })
+        businessName = placeholderBusinessName(probe.payload, keywords)
+        businessNameSource = "probe"
+      } catch {
+        businessName = placeholderBusinessName({}, keywords)
+        businessNameSource = "fallback"
       }
     }
 
-    if (!verdict.ok && !resumable) {
-      // 不写 run 目录下的 context.json：后续工具都以它为事实源，一旦落盘就会带着错误业务名继续跑。
-      return toolFail(verdict.code, verdict.reason, {
-        businessName: args.businessName,
-        reason: verdict.reason,
-        hint: verdict.hint,
-        wroteContext: false,
-      })
+    // 显式给了新业务名：允许改名，只改章节首行标题，复用同一个 run 和同一套章节文件。
+    let renamedFrom: string | null = null
+    if (explicitName && existingName && explicitName !== existingName) {
+      businessName = explicitName
+      businessNameSource = "user"
+      renamedFrom = existingName
+      renameDocBusinessName(root, businessName)
     }
+
+    const existingDoc = readExistingDoc(root, businessName)
+    const exists = existingDoc.exists
 
     const requestedRunId = args.runId?.trim()
     if (requestedRunId && !isSafeReqRunId(requestedRunId)) {
@@ -168,21 +144,22 @@ export default tool({
     }
 
     const existingRun = readRunState(root)
-    const sameBusiness = existingRun?.businessName === businessName
-    const runId =
-      requestedRunId ?? (existingRun && sameBusiness ? existingRun.runId : newReqRunId())
+    // 身份是 runId：同一工作区已有 run 时续用，业务改名也只改标题，不生成第二套 run/文档。
+    const runId = requestedRunId ?? (existingRun ? existingRun.runId : newReqRunId())
     const runIdSource = requestedRunId
       ? "requested"
-      : existingRun && sameBusiness
+      : existingRun
         ? "resumed"
         : "generated"
     const sameRun = Boolean(existingRun && existingRun.runId === runId)
     const previousBusinessNames =
-      sameRun && existingRun && existingRun.businessName !== businessName
-        ? [...new Set([...(existingRun.previousBusinessNames ?? []), existingRun.businessName])]
-        : sameRun && existingRun
-          ? existingRun.previousBusinessNames ?? []
-          : []
+      sameRun && existingRun
+        ? [...new Set([
+            ...(existingRun.previousBusinessNames ?? []),
+            ...(renamedFrom ? [renamedFrom] : []),
+            ...(existingRun.businessName !== businessName ? [existingRun.businessName] : []),
+          ])]
+        : []
     const parentSessionId =
       typeof context.sessionID === "string" && context.sessionID.trim() ? context.sessionID.trim() : null
     const runState = {
@@ -198,7 +175,7 @@ export default tool({
     appendRunEvent(root, {
       type: "run.start",
       refs: ["run.json", "inputs/context.json"],
-      detail: { runIdSource, businessName, parentSessionId },
+      detail: { runIdSource, businessName, businessNameSource, renamedFrom, parentSessionId },
     })
 
     const titles = existingDoc.titles
@@ -220,6 +197,9 @@ export default tool({
       parentSessionIdSource: runState.parentSessionIdSource,
       previousBusinessNames,
       businessName,
+      businessNameSource,
+      renamedFrom,
+      probeId: probe?.probeId ?? null,
       docDir: "requirement-docs/",
       targetFile: "requirement-docs/",
       exists,
@@ -252,6 +232,21 @@ export default tool({
       parentSessionIdSource: payload.parentSessionIdSource,
       previousBusinessNames,
       businessName: payload.businessName,
+      businessNameSource,
+      renamedFrom,
+      probeId: probe?.probeId ?? null,
+      probe: probe
+        ? {
+            probeId: probe.probeId,
+            evidencePath: probe.evidencePath,
+            status: probe.payload.status,
+            keywords: probe.payload.keywords,
+            stats: probe.payload.stats,
+            truncation: probe.payload.truncation,
+            candidates: probe.payload.candidates.length,
+            cleanup: probe.cleanup,
+          }
+        : null,
       docDir: payload.docDir,
       targetFile: payload.targetFile,
       exists,
@@ -263,9 +258,16 @@ export default tool({
       requestTextTruncated: request.truncated,
       titleTree: titles.slice(0, 40),
       budget: budgetNote(root),
-      note: exists
-        ? "目标章节文件已存在：S3 将按章增量合并，同名指标不覆盖，冲突会在 finalize-doc 报出。"
-        : "目标章节文件不存在：S3 将新建 requirement-docs/ 下的 9 个章节文件。",
+      note:
+        probe && ["unavailable", "unauthenticated", "forbidden", "auth"].includes(probe.payload.status)
+          ? "probe 不可用：已按现有库名/主题线索生成占位名开跑；未核实项请登记第 9 章，之后可随时改名。"
+          : exists
+            ? "目标章节文件已存在：S3 将按章增量合并，同名指标不覆盖，冲突会在 finalize-doc 报出。"
+            : businessNameSource === "probe"
+              ? "业务名由 probe 的库名/主题推导，仅用于章节标题；可直接续写，之后随时改名，不会产生第二套文档。"
+              : businessNameSource === "fallback"
+                ? "probe 不可用：已按现有库名/主题线索生成占位名（没有线索则为「待定」）开跑；不确定性请登记第 9 章，之后可随时改名。"
+                : "目标章节文件不存在：S3 将新建 requirement-docs/ 下的 9 个章节文件。",
     })
   },
 })

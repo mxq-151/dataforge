@@ -197,11 +197,13 @@ describe("S0 runId：身份与业务名解耦", () => {
     expect(readWork("run.json").kits["req-doc"].businessName).toBe("订单中心")
   })
 
-  it("同一会话切换业务且不带 runId 时生成新 run", async () => {
+  it("同一会话切换业务且不带 runId 时复用同一 run，只改标题", async () => {
     const first = await run(extractContext, { businessName: "订单域" }, "ses_parent_1")
     const second = await run(extractContext, { businessName: "会员域" }, "ses_parent_1")
-    expect(second.runId).not.toBe(first.runId)
-    expect(second.runIdSource).toBe("generated")
+    expect(second.runId).toBe(first.runId)
+    expect(second.runIdSource).toBe("resumed")
+    expect(second.businessName).toBe("会员域")
+    expect(second.previousBusinessNames).toContain("订单域")
   })
 
   it("非法 runId 直接拒绝，不覆盖现有 run.json", async () => {

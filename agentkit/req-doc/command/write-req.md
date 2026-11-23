@@ -17,15 +17,15 @@ $ARGUMENTS
 ```
 
 - 首行（或「业务名称：」前缀）是业务名称，其余是需求描述；需求描述可以为空。
-- 如果业务名称为空，先向用户确认业务名称，不要自己猜。
-- 如果首行不是业务名称（是提问、寒暄或一条指令），不要启动流程：按 `doc-orchestrator` 的「对话分诊」直接回答用户；只是缺业务名称时问一句即可。
+- **业务名称可以为空**：缺名时不要再问，直接调用 `extract-context`，由工具用 probe 的库名/主题生成占位名；没有线索则用「待定」开跑，把不确定性写入第 9 章。
+- 如果用户只是想先看数据（只给库名、主题词或「看看这几张表」），不要建业务 run：先调用 `probe-catalog({ keywords, databaseName?, topic? })` 展示候选；用户说「写文档」时直接进入 S0（业务名可省略），并在 S0.5 传 `probeId` 复用证据。
 - 如果用户只是想先看数据（只给库名、主题词或「看看这几张表」），不要要业务名、不要建业务 run：调用 `probe-catalog({ keywords, databaseName?, topic? })` 展示候选，确认业务名后再走 S0，并在 S0.5 传 `probeId` 复用证据。
 
 # 执行流程
 
 按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步：
 
-1. **S0**：从上方用户输入中解析 `businessName` 与 `requestText`，调用 `extract-context({ businessName, requestText })`。
+1. **S0**：从上方用户输入中解析 `businessName` 与 `requestText`，调用 `extract-context({ businessName?, requestText })`。`businessName` 可省略：工具会先用 probe 的库名/主题生成占位名；没有线索时用「待定」，不会因为缺业务名中断。业务名只影响章节首行标题，后续可随时改名，不会产生第二套文档。
 2. **S0.5**：调用 `data-inventory({ businessName, requestText, keywords, probeId? })`，默认 `includeQuality=true`、`includePreview=false`，不传 `env`。检索 ≤3 次、表 ≤8、HTTP ≤14；结果由工具写入当前 run 的 `evidence/data-inventory.json`，路径以返回为准。`auth`/`unavailable`/业务错误只降级不中断写作，未核实项登记第 9 章。之前做过 probe 时传 `probeId` 复用证据。
 3. **S0.6**：按 `doc-orchestrator` 的「候选业务目标」处理：用户已给明确目标就直接 `goal-candidates({ action:"select", customGoal })`（source=user）；否则基于 S0.5 返回的表/指标/质量摘要生成 2~5 个候选并 `submit`，让用户选择/改写/「你定」，再 `select`。选定结果由工具写入当前 run 的 `decisions/goal-selection.json`，S1 用返回内容。
 4. **补充取证**：S0.5 之后仍有精确问题（用户提到已有指标/源系统）时，用 `lookup-catalog` 补查（整轮 ≤3 次）；查不到就登记第 9 章，不要中断写作、不要编造。
