@@ -18,7 +18,6 @@ import { Emitter, Event } from '@theia/core/lib/common/event';
 import { LogEntry } from './mock-data';
 import { ProjectInfo } from './dataforge/types/project';
 import { TAB_TRACE_ENABLED, shellSnapshot, trace } from './dataforge-tab-trace';
-import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { OutputTaskService, OutputTaskState } from './dataforge/services/output-task-service';
 import { WorkspaceService } from './dataforge/services/workspace-service';
 import { PageNavigator } from './dataforge/services/page-navigator';
@@ -44,12 +43,9 @@ export class DataforgeService {
   constructor(
     @inject(ApplicationShell) protected readonly shell: ApplicationShell,
     @inject(WidgetManager) protected readonly widgetManager: WidgetManager,
-    @inject(EditorManager) protected readonly editorManager: EditorManager,
-    @inject(FileService) protected readonly fileService: FileService
+    @inject(EditorManager) protected readonly editorManager: EditorManager
   ) {
-    this.workspace = new WorkspaceService(this.fileService, {
-      appendLog: entry => this.appendLog(entry)
-    });
+    this.workspace = new WorkspaceService();
     this.outputTasks = new OutputTaskService(this.shell, this.widgetManager);
     this.chrome = new ShellChrome(this.shell, this.widgetManager, {
       getProject: () => this.currentProject,

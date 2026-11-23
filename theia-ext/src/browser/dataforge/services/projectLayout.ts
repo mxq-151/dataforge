@@ -24,31 +24,6 @@ export const APP_AREAS = ['spark-app', 'flink-app'] as const;
 export type AppArea = (typeof APP_AREAS)[number];
 export type BuildFramework = 'spark' | 'flink';
 
-/** 新项目脚手架：只建缺失项，不覆盖用户文件 */
-export const PROJECT_LAYOUT_DIRS = [
-  'docs',
-  'ddls/hive',
-  'ddls/doris',
-  'spark-app/src/main/java',
-  'spark-app/src/main/scala',
-  'flink-app/src/main/java',
-  'flink-app/src/main/scala',
-  'sqls/ods',
-  'sqls/dwd',
-  'sqls/dws',
-  'sqls/dim',
-  'sqls/ads',
-  'python/olist/ods',
-  'python/olist/dwd',
-  'python/olist/dws',
-  'python/olist/dim',
-  'python/olist/ads',
-  'python/test'
-] as const;
-
-/** 旧结构遗留目录（仅当为空时清理，避免留下与新结构冲突的空壳） */
-export const LEGACY_DIRS = ['src/main/java', 'src/main/scala', 'src/main/resources', 'src/main', 'src'] as const;
-
 /** venv 内部特征目录：出现在 python 下时一律视为环境区 */
 const VENV_MARKERS = new Set(['site-packages', '__pycache__', '.venv', 'venv', 'scripts', 'lib', 'include']);
 
