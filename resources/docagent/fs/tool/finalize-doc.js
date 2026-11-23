@@ -1,94 +1,74 @@
-import{a as ie}from"./chunks/chunk-VC7GHQFE.js";import{a as re,c as w,d as se,e as R,f as L,g as I,h as H}from"./chunks/chunk-37DTI5CL.js";import{a as te}from"./chunks/chunk-HOCKQ5EZ.js";import{B as X,H as B,
-M as E,R as Z,S as ee,V as ne,a as M,b as Q,c as V,d as Y,e as A,l as j,m as U,o as x,q as T,r as q,s as K,u as F,v as W,x as C,z as k}from"./chunks/chunk-GEAEPGB3.js";import{a as O}from"./chunks/chunk-RQNZHQE3.js";
-import{a as p}from"./chunks/chunk-X6B6YRKW.js";import J from"node:fs";var ge="E19_DELIVERY_INCOMPLETE";function f(r,e){return{code:ge,chapter:r,message:e}}p(f,"issue");function oe(r,e,t){let n=[],s=e.name||e.shortName||"(\u672A\u547D\u540D)";return e.name?.trim()||n.push(
-f(t,`${r}\u300C${s}\u300D\u7F3A\u5C11\u4E2D\u6587\u540D`)),e.shortName?.trim()?(q.test(e.shortName)||n.push(f(t,`${r}\u300C${s}\u300D\u77ED\u540D ${e.shortName} \u5FC5\u987B\u662F\u5C0F\u5199\u5B57\u6BCD\u5F00\u5934\u7684 snake_case`)),
-e.shortName.length>F&&n.push(f(t,`${r}\u300C${s}\u300D\u77ED\u540D\u8D85\u8FC7 ${F} \u5B57\u7B26`))):n.push(f(t,`${r}\u300C${s}\u300D\u7F3A\u5C11\u82F1\u6587\u77ED\u540D shortName`)),e.domainCode?.trim()?
-K.test(e.domainCode)||n.push(f(t,`${r}\u300C${s}\u300D\u57DF\u7801 ${e.domainCode} \u5FC5\u987B\u662F\u5C0F\u5199\u82F1\u6587\u5B57\u6BCD/\u6570\u5B57`)):n.push(f(t,`${r}\u300C${s}\u300D\u7F3A\u5C11\u57DF\u7801 domainCode`)),
-(!e.layer||!T.includes(e.layer))&&n.push(f(t,`${r}\u300C${s}\u300D\u5206\u5C42\u5FC5\u987B\u662F ${T.join("/")}`)),n}p(oe,"checkName");function P(r,e,t){let n=[],s=new Set;for(let l of e){let o=l.shortName?.
-trim();o&&(s.has(o)&&n.push(f(t,`${r}\u77ED\u540D\u91CD\u590D\uFF1A${o}`)),s.add(o))}return n}p(P,"duplicateIssues");function ce(r,e,t){let n=[],s=e[1]??{},l=e[2]??{},o=e[4]??{},u=e[5]??{},c=e[7]??{},
-h=Array.isArray(e[3])?e[3]:[];s.requirementId?.trim()||n.push(f(1,"\u7F3A\u5C11\u9700\u6C42\u7F16\u53F7 requirementId")),s.dataOwner?.trim()||n.push(f(1,"\u7F3A\u5C11\u6570\u636E\u8D1F\u8D23\u4EBA dataOwner"));
-let a=C(u);a||n.push(f(5,`\u5237\u65B0\u5468\u671F\u65E0\u6CD5\u5F52\u4E00\u5316\uFF1B\u5FC5\u987B\u4ECE ${W.map(d=>d.label).join("/")} \u4E2D\u9009\u62E9`));let b=Array.isArray(o.deliveryObjects)?o.deliveryObjects:
-[];b.length===0&&n.push(f(4,"\u7F3A\u5C11\u4EA4\u4ED8\u5BF9\u8C61 deliveryObjects\uFF08\u8868\u77ED\u540D/\u57DF\u7801/\u5206\u5C42\uFF09"));for(let d of b)n.push(...oe("\u4EA4\u4ED8\u5BF9\u8C61",d,4));
-n.push(...P("\u4EA4\u4ED8\u5BF9\u8C61",b,4));let S=Array.isArray(l.deliveryDimensions)?l.deliveryDimensions:[];S.length===0&&n.push(f(2,"\u7F3A\u5C11\u7EF4\u5EA6\u4EA4\u4ED8\u79CD\u5B50 deliveryDimensions\uFF08\u7EF4\u5EA6\u82F1\u6587\u77ED\u540D\uFF09"));
-for(let d of S){let y=String(d?.name??d?.shortName??"(\u672A\u547D\u540D)").trim();String(d?.name??"").trim()||n.push(f(2,`\u7EF4\u5EA6\u300C${y}\u300D\u7F3A\u5C11\u4E2D\u6587\u540D`)),String(d?.shortName??
-"").trim()?q.test(d.shortName)||n.push(f(2,`\u7EF4\u5EA6\u300C${y}\u300D\u77ED\u540D ${d.shortName} \u5FC5\u987B\u662F\u5C0F\u5199\u5B57\u6BCD\u5F00\u5934\u7684 snake_case`)):n.push(f(2,`\u7EF4\u5EA6\u300C${y}\
-\u300D\u7F3A\u5C11\u82F1\u6587\u77ED\u540D shortName`))}n.push(...P("\u7EF4\u5EA6",S,2)),h.length===0&&n.push(f(3,"\u7B2C 3 \u7AE0\u6307\u6807\u4E3A\u7A7A\uFF0C\u65E0\u6CD5\u751F\u6210\u4EA4\u4ED8\u6620\u5C04"));
-let m=[];for(let d of h){let y=String(d?.name??"").trim(),i=d?.delivery;if(!i){n.push(f(3,`\u6307\u6807\u300C${y||"(\u672A\u547D\u540D)"}\u300D\u7F3A\u5C11 delivery\uFF08shortName/domainCode/layer \u53CA\u516C\u5F0F/\u5355\u4F4D/\u7CBE\u5EA6/\u7A7A\u503C/\u53BB\u91CD/\u65F6\u95F4\u5B57\u6BB5/SL\
-A/\u8D1F\u8D23\u4EBA\uFF09`));continue}let $={name:y,shortName:String(i.shortName??"").trim(),domainCode:String(i.domainCode??"").trim(),layer:String(i.layer??"").trim(),formula:String(i.formula??"").
-trim(),unit:String(i.unit??"").trim(),precision:Number(i.precision),nullHandling:String(i.nullHandling??"").trim(),dedupRule:String(i.dedupRule??"").trim(),timeField:String(i.timeField??"").trim(),sla:String(
-i.sla??"").trim(),owner:String(i.owner??"").trim(),filter:String(d?.filter??"").trim(),scenario:String(d?.scenario??"").trim()};n.push(...oe("\u6307\u6807",$,3));for(let[G,fe]of[["formula","\u516C\u5F0F"],
-["unit","\u5355\u4F4D"],["dedupRule","\u53BB\u91CD\u89C4\u5219"],["timeField","\u65F6\u95F4\u5B57\u6BB5"],["sla","SLA"],["owner","\u8D1F\u8D23\u4EBA"],["scenario","\u5E94\u7528\u573A\u666F"]])$[G]||n.
-push(f(3,`\u6307\u6807\u300C${y||"(\u672A\u547D\u540D)"}\u300D\u7F3A\u5C11 ${fe}\uFF08${G}\uFF09`));(!Number.isInteger($.precision)||$.precision<0||$.precision>6)&&n.push(f(3,`\u6307\u6807\u300C${y||"\
-(\u672A\u547D\u540D)"}\u300Dprecision \u5FC5\u987B\u662F 0~6 \u7684\u6574\u6570`)),["zero","exclude","keep_null"].includes($.nullHandling)||n.push(f(3,`\u6307\u6807\u300C${y||"(\u672A\u547D\u540D)"}\u300Dn\
-ullHandling \u5FC5\u987B\u662F zero/exclude/keep_null`)),/\bdw\.[a-z]/.test($.formula)&&n.push(f(3,`\u6307\u6807\u300C${y||"(\u672A\u547D\u540D)"}\u300D\u516C\u5F0F\u4E0D\u5F97\u51FA\u73B0 FQN`)),m.push(
-$)}n.push(...P("\u6307\u6807",m,3));let g=[],D=Array.isArray(c.rules)?c.rules:[];for(let d of D){let y=k(d?.ruleType);if(!y){n.push(f(7,`\u8D28\u91CF\u89C4\u5219\u7C7B\u578B\u300C${d?.ruleType??"(\u7A7A)"}\
-\u300D\u4E0D\u5728\u7EDF\u4E00\u8BCD\u8868\u5185`));continue}g.push({type:y.code,label:y.label,dwRuleType:y.dwRuleType,lossy:y.lossy})}return n.length>0||!a?{map:null,issues:n}:{map:{version:1,businessName:r,
-requirementId:String(s.requirementId).trim(),owner:String(s.dataOwner).trim(),sourceDoc:`docs/${r}_\u5F00\u53D1\u9700\u6C42.md`,generatedAt:t,refresh:{frequency:a.code,label:a.label,sync:a.sync,window:a.
-window,latestAvailableTime:String(u.latestAvailableTime??"").trim(),historyBackfill:String(u.historyBackfill??"").trim()},qualityRules:g,businessObjects:b,metrics:m,dimensions:S.map(d=>({name:String(d.
-name).trim(),shortName:String(d.shortName).trim()}))},issues:[]}}p(ce,"buildDeliveryMap");var N=class extends Error{static{p(this,"RenderError")}constructor(e){super(e),this.name="RenderError"}},pe=/\||[\r\n]/;function v(r,e){let t=r==null?"":String(r);if(pe.test(t))throw new N(`${e} \u542B\u7AD6\u7EBF\u6216\u6362\
-\u884C\uFF0C\u62D2\u7EDD\u6E32\u67D3\uFF08\u8BF7\u4FEE\u6B63\u7ED3\u6784\u5316\u8F93\u5165\u540E\u518D\u63D0\u4EA4\uFF09`);return t}p(v,"assertCellSafe");function he(r){return`## ${r}. ${U(r).title}`}p(he,"chapterHeading");function z(r){return r.map(e=>`- ${e}`).join(`
-`)}p(z,"bullets");function ye(r){let e=`| ${x.join(" | ")} |`,t=`|${x.map(()=>"----------").join("|")}|`,n=r.map((s,l)=>{let o=`\u7B2C ${l+1} \u6761\u6307\u6807`;return`| ${[v(s.name,`${o}\u300C\u6307\u6807\u540D\u79F0\u300D`),
-v(s.domain,`${o}\u300C\u4E3B\u9898\u57DF\u300D`),v(s.definition,`${o}\u300C\u4E1A\u52A1\u5B9A\u4E49\u300D`),v(X.map(c=>s.caliber?.[c.key]).join("\uFF1B"),`${o}\u300C\u8BA1\u7B97\u53E3\u5F84\u300D`),v(
-s.filter??"",`${o}\u300C\u8FC7\u6EE4\u6761\u4EF6\u300D`),v(s.dimensions,`${o}\u300C\u4E0B\u94BB\u7EF4\u5EA6\u300D`),v(s.scenario,`${o}\u300C\u5E94\u7528\u573A\u666F\u300D`)].join(" | ")} |`});return[e,
-t,...n].join(`
-`)}p(ye,"renderMetrics");function $e(r,e){switch(r){case 1:return[`**\u9700\u6C42\u7F16\u53F7**\uFF1A${e.requirementId}`,`**\u6570\u636E\u8D1F\u8D23\u4EBA**\uFF1A${e.dataOwner}`,"",`**\u4E1A\u52A1\u76EE\u6807**\uFF1A${e.
-businessGoal}`,"","**\u4F7F\u7528\u5BF9\u8C61**\uFF1A",z(e.audiences??[]),"","**\u51B3\u7B56\u573A\u666F**\uFF1A",z(e.decisionScenes??[]),"",`**\u671F\u671B\u4EF7\u503C**\uFF1A${e.expectedValue}`].join(
-`
-`);case 2:return(e.scenes??[]).map((t,n)=>[`### \u573A\u666F ${n+1}\uFF1A${t.name}`,`- \u5206\u6790\u76EE\u7684\uFF1A${t.purpose}`,`- \u5206\u6790\u7EF4\u5EA6\uFF1A${(t.dimensions??[]).join("\u3001")}`,
-`- \u671F\u671B\u7C92\u5EA6\uFF1A${t.granularity}`].join(`
-`)).join(`
-
-`);case 3:return ye(e);case 4:return[`**\u6570\u636E\u65F6\u95F4\u8303\u56F4**\uFF1A${e.timeRange}`,"","**\u6E90\u7CFB\u7EDF\u4E0E\u4E1A\u52A1\u5BF9\u8C61**\uFF1A",(e.sourceSystems??[]).map(t=>`- \u6E90\u7CFB\u7EDF\uFF1A${t.
-name}\uFF1B\u4E1A\u52A1\u5BF9\u8C61\uFF1A${t.businessObject}\uFF1B\u67E5\u8BC1\u4F9D\u636E\uFF1A${t.verification}`).join(`
-`),"","**\u52A0\u5DE5\u903B\u8F91**\uFF1A",(e.processingSteps??[]).map((t,n)=>`${n+1}. ${t}`).join(`
-`)].join(`
-`);case 5:return[`**\u66F4\u65B0\u9891\u7387**\uFF1A${C(e)?.label??e.updateFrequency}`,`**\u6700\u665A\u53EF\u7528\u65F6\u95F4**\uFF1A${e.latestAvailableTime}`,`**\u5386\u53F2\u56DE\u6EAF\u8303\u56F4**\uFF1A${e.
-historyBackfill}`].join(`
-`);case 6:return(e.outputs??[]).map(t=>`- \u8F93\u51FA\u65B9\u5F0F\uFF1A${t.type}\uFF1B\u4F7F\u7528\u65B9\uFF1A${t.consumer}\uFF1B\u8BBF\u95EE\u65B9\u5F0F\uFF1A${t.access}`).join(`
-`);case 7:return(e.rules??[]).map(t=>`- \u89C4\u5219\u7C7B\u578B\uFF1A${k(t.ruleType)?.label??t.ruleType}\uFF1B\u8BF4\u660E\uFF1A${t.description}\uFF1B\u53EF\u63A5\u53D7\u504F\u5DEE\uFF1A${t.tolerance}`).
-join(`
-`);case 8:return[`**\u4F18\u5148\u7EA7**\uFF1A${e.priority}`,"","**\u9A8C\u6536\u6807\u51C6**\uFF1A",z(e.criteria??[])].join(`
-`);case 9:{let t=e.questions??[];return t.length?t.map(n=>`- \u95EE\u9898\uFF1A${n.question}\uFF1B\u5F71\u54CD\uFF1A${n.impact}`).join(`
-`):"- \u6682\u65E0"}default:throw new N(`\u672A\u77E5\u7AE0\u8282\uFF1A${r}`)}}p($e,"renderBody");function be(r,e){return`${he(r)}
-
-${$e(r,e)}
-`}p(be,"renderChapter");function me(r,e){let t=j.map(n=>{let s=e[n.id];if(s===void 0)throw new N(`\u7B2C ${n.id} \u7AE0\u7F3A\u5C11\u7ED3\u6784\u5316\u6570\u636E\uFF0C\u65E0\u6CD5\u6E32\u67D3`);return be(
-n.id,s)});return[`# ${r} \u5F00\u53D1\u9700\u6C42`,"",...t].join(`
-`)}p(me,"renderDocument");function le(r){let e=r.replace(/\r\n?/g,`
+import{a as pe}from"./chunks/chunk-LH25ZFCX.js";import{a as ae,b as ce,c as ue,d as de,e as P,f as me,g as fe}from"./chunks/chunk-Y62DN75F.js";import{a as le}from"./chunks/chunk-RI5KUJTZ.js";import{F as Z,
+G as ee,H as w,L as re,M as k,T as te,V as ie,W as se,X as ne,Z as oe,a as L,b as T,c as Q,d as V,e as O,i as G,j,l as S,o as D,q,r as F,s as Y,u as H,v as W,x as K,z as X}from"./chunks/chunk-2LNNKF4N.js";
+import{a as x}from"./chunks/chunk-RQNZHQE3.js";import{a as b}from"./chunks/chunk-X6B6YRKW.js";import be from"node:fs";import U from"node:path";var Re="E19_DELIVERY_INCOMPLETE";function m(t,n){return{code:Re,chapter:t,message:n}}b(m,"issue");function ge(t,n,s){let e=[],a=n.name||n.shortName||"(\u672A\u547D\u540D)";return n.name?.trim()||e.push(
+m(s,`${t}\u300C${a}\u300D\u7F3A\u5C11\u4E2D\u6587\u540D`)),n.shortName?.trim()?(F.test(n.shortName)||e.push(m(s,`${t}\u300C${a}\u300D\u77ED\u540D ${n.shortName} \u5FC5\u987B\u662F\u5C0F\u5199\u5B57\u6BCD\u5F00\u5934\u7684 snake_case`)),
+n.shortName.length>H&&e.push(m(s,`${t}\u300C${a}\u300D\u77ED\u540D\u8D85\u8FC7 ${H} \u5B57\u7B26`))):e.push(m(s,`${t}\u300C${a}\u300D\u7F3A\u5C11\u82F1\u6587\u77ED\u540D shortName`)),n.domainCode?.trim()?
+Y.test(n.domainCode)||e.push(m(s,`${t}\u300C${a}\u300D\u57DF\u7801 ${n.domainCode} \u5FC5\u987B\u662F\u5C0F\u5199\u82F1\u6587\u5B57\u6BCD/\u6570\u5B57`)):e.push(m(s,`${t}\u300C${a}\u300D\u7F3A\u5C11\u57DF\u7801 domainCode`)),
+(!n.layer||!q.includes(n.layer))&&e.push(m(s,`${t}\u300C${a}\u300D\u5206\u5C42\u5FC5\u987B\u662F ${q.join("/")}`)),e}b(ge,"checkName");function B(t,n,s){let e=[],a=new Set;for(let h of n){let p=h.shortName?.
+trim();p&&(a.has(p)&&e.push(m(s,`${t}\u77ED\u540D\u91CD\u590D\uFF1A${p}`)),a.add(p))}return e}b(B,"duplicateIssues");function he(t,n,s){let e=[],a=n[1]??{},h=n[2]??{},p=n[4]??{},$=n[5]??{},N=n[7]??{},
+E=Array.isArray(n[3])?n[3]:[];a.requirementId?.trim()||e.push(m(1,"\u7F3A\u5C11\u9700\u6C42\u7F16\u53F7 requirementId")),a.dataOwner?.trim()||e.push(m(1,"\u7F3A\u5C11\u6570\u636E\u8D1F\u8D23\u4EBA dataOwner"));
+let r=K($);r||e.push(m(5,`\u5237\u65B0\u5468\u671F\u65E0\u6CD5\u5F52\u4E00\u5316\uFF1B\u5FC5\u987B\u4ECE ${W.map(o=>o.label).join("/")} \u4E2D\u9009\u62E9`));let u=Array.isArray(p.deliveryObjects)?p.deliveryObjects:
+[];u.length===0&&e.push(m(4,"\u7F3A\u5C11\u4EA4\u4ED8\u5BF9\u8C61 deliveryObjects\uFF08\u8868\u77ED\u540D/\u57DF\u7801/\u5206\u5C42\uFF09"));for(let o of u)e.push(...ge("\u4EA4\u4ED8\u5BF9\u8C61",o,4));
+e.push(...B("\u4EA4\u4ED8\u5BF9\u8C61",u,4));let l=Array.isArray(h.deliveryDimensions)?h.deliveryDimensions:[];l.length===0&&e.push(m(2,"\u7F3A\u5C11\u7EF4\u5EA6\u4EA4\u4ED8\u79CD\u5B50 deliveryDimensions\uFF08\u7EF4\u5EA6\u82F1\u6587\u77ED\u540D\uFF09"));
+for(let o of l){let f=String(o?.name??o?.shortName??"(\u672A\u547D\u540D)").trim();String(o?.name??"").trim()||e.push(m(2,`\u7EF4\u5EA6\u300C${f}\u300D\u7F3A\u5C11\u4E2D\u6587\u540D`)),String(o?.shortName??
+"").trim()?F.test(o.shortName)||e.push(m(2,`\u7EF4\u5EA6\u300C${f}\u300D\u77ED\u540D ${o.shortName} \u5FC5\u987B\u662F\u5C0F\u5199\u5B57\u6BCD\u5F00\u5934\u7684 snake_case`)):e.push(m(2,`\u7EF4\u5EA6\u300C${f}\
+\u300D\u7F3A\u5C11\u82F1\u6587\u77ED\u540D shortName`))}e.push(...B("\u7EF4\u5EA6",l,2)),E.length===0&&e.push(m(3,"\u7B2C 3 \u7AE0\u6307\u6807\u4E3A\u7A7A\uFF0C\u65E0\u6CD5\u751F\u6210\u4EA4\u4ED8\u6620\u5C04"));
+let g=[];for(let o of E){let f=String(o?.name??"").trim(),c=o?.delivery;if(!c){e.push(m(3,`\u6307\u6807\u300C${f||"(\u672A\u547D\u540D)"}\u300D\u7F3A\u5C11 delivery\uFF08shortName/domainCode/layer \u53CA\u516C\u5F0F/\u5355\u4F4D/\u7CBE\u5EA6/\u7A7A\u503C/\u53BB\u91CD/\u65F6\u95F4\u5B57\u6BB5/SL\
+A/\u8D1F\u8D23\u4EBA\uFF09`));continue}let R={name:f,shortName:String(c.shortName??"").trim(),domainCode:String(c.domainCode??"").trim(),layer:String(c.layer??"").trim(),formula:String(c.formula??"").
+trim(),unit:String(c.unit??"").trim(),precision:Number(c.precision),nullHandling:String(c.nullHandling??"").trim(),dedupRule:String(c.dedupRule??"").trim(),timeField:String(c.timeField??"").trim(),sla:String(
+c.sla??"").trim(),owner:String(c.owner??"").trim(),filter:String(o?.filter??"").trim(),scenario:String(o?.scenario??"").trim()};e.push(...ge("\u6307\u6807",R,3));for(let[C,A]of[["formula","\u516C\u5F0F"],
+["unit","\u5355\u4F4D"],["dedupRule","\u53BB\u91CD\u89C4\u5219"],["timeField","\u65F6\u95F4\u5B57\u6BB5"],["sla","SLA"],["owner","\u8D1F\u8D23\u4EBA"],["scenario","\u5E94\u7528\u573A\u666F"]])R[C]||e.
+push(m(3,`\u6307\u6807\u300C${f||"(\u672A\u547D\u540D)"}\u300D\u7F3A\u5C11 ${A}\uFF08${C}\uFF09`));(!Number.isInteger(R.precision)||R.precision<0||R.precision>6)&&e.push(m(3,`\u6307\u6807\u300C${f||"(\
+\u672A\u547D\u540D)"}\u300Dprecision \u5FC5\u987B\u662F 0~6 \u7684\u6574\u6570`)),["zero","exclude","keep_null"].includes(R.nullHandling)||e.push(m(3,`\u6307\u6807\u300C${f||"(\u672A\u547D\u540D)"}\u300Dnu\
+llHandling \u5FC5\u987B\u662F zero/exclude/keep_null`)),/\bdw\.[a-z]/.test(R.formula)&&e.push(m(3,`\u6307\u6807\u300C${f||"(\u672A\u547D\u540D)"}\u300D\u516C\u5F0F\u4E0D\u5F97\u51FA\u73B0 FQN`)),g.push(
+R)}e.push(...B("\u6307\u6807",g,3));let y=[],d=Array.isArray(N.rules)?N.rules:[];for(let o of d){let f=X(o?.ruleType);if(!f){e.push(m(7,`\u8D28\u91CF\u89C4\u5219\u7C7B\u578B\u300C${o?.ruleType??"(\u7A7A)"}\
+\u300D\u4E0D\u5728\u7EDF\u4E00\u8BCD\u8868\u5185`));continue}y.push({type:f.code,label:f.label,dwRuleType:f.dwRuleType,lossy:f.lossy})}return e.length>0||!r?{map:null,issues:e}:{map:{version:1,businessName:t,
+requirementId:String(a.requirementId).trim(),owner:String(a.dataOwner).trim(),sourceDoc:"requirement-docs/",generatedAt:s,refresh:{frequency:r.code,label:r.label,sync:r.sync,window:r.window,latestAvailableTime:String(
+$.latestAvailableTime??"").trim(),historyBackfill:String($.historyBackfill??"").trim()},qualityRules:y,businessObjects:u,metrics:g,dimensions:l.map(o=>({name:String(o.name).trim(),shortName:String(o.shortName).
+trim()}))},issues:[]}}b(he,"buildDeliveryMap");function $e(t){for(let n of S)if(t.includes(n.match))return n.id;return null}b($e,"resolveChapter");function ve(t){return/^\s*\|/.test(t)}b(ve,"isTableLine");function ye(t){return t.trim().replace(/^\|/,
+"").replace(/\|$/,"").split("|").map(s=>s.trim())}b(ye,"splitRow");function J(t){let n=[],s=t.replace(/\r\n?/g,`
 `).split(`
-`),t=[],n=[],s=null;for(let l of e){let o=/^##(?!#)\s+(.*\S)\s*$/.exec(l);if(o){let u=o[1].replace(/^\d+\s*[.、)．]\s*/,"").trim(),c=j.find(h=>u.includes(h.match));s={id:c?c.id:null,heading:l,lines:[]},
-n.push(s);continue}s?s.lines.push(l):t.push(l)}return{preamble:t,sections:n}}p(le,"splitSections");function Se(r){return se(r)}p(Se,"splitRowText");function Re(r,e){let t=[],n=r.map((m,g)=>/^\s*\|/.test(
-m)?g:-1).filter(m=>m>=0);if(n.length<3)return{lines:e,conflicts:t};let s=n[0],l=n[n.length-1],o=r.slice(0,s),u=r.slice(l+1),c=r.slice(s,s+2),h=ue(r.slice(s+2,l+1)),a=new Map;for(let m of h)m[0]&&a.set(
-m[0],m);let b=ue(e.filter(m=>/^\s*\|/.test(m)).slice(2));for(let m of b){let g=m[0];if(!g)continue;let D=a.get(g);if(!D){h.push(m),a.set(g,m);continue}w(D.join("|"))!==w(m.join("|"))&&t.push({chapter:3,
-kind:"metric",key:g,existing:D.join(" | "),incoming:m.join(" | ")})}let S=[...c,...h.map(m=>`| ${m.join(" | ")} |`)];return{lines:[...o,...S,...u],conflicts:t}}p(Re,"mergeMetricTable");function ue(r){
-return r.filter(e=>e.trim().length>0).map(Se)}p(ue,"objectRows");function we(r,e,t){let n=[];if(r===2){let o=[...e],u=new Map;for(let c of ae(e))u.set(w(c[0]??""),c);for(let c of ae(t)){let h=w(c[0]??
-"");if(!h)continue;let a=u.get(h);if(a){w(a.join(" "))!==w(c.join(" "))&&n.push({chapter:r,kind:"scene",key:c[0],existing:a[0],incoming:c[0]});continue}u.set(h,c),o.push("",...c)}return{lines:R(o),conflicts:n}}
-let s=new Set(e.map(w).filter(Boolean)),l=[...e];for(let o of t){let u=w(o);if(!u||s.has(u))continue;let c=/^\*\*([^*]+)\*\*：(.+)$/.exec(u);if(c){let h=e.find(a=>w(a).startsWith(`**${c[1]}**\uFF1A`));
-if(h){n.push({chapter:r,kind:"scalar",key:c[1],existing:h,incoming:o.trim()});continue}}s.add(u),l.push(o)}return{lines:R(l),conflicts:n}}p(we,"mergeByLines");function ae(r){let e=[],t=null;for(let n of r){
-if(/^###\s+/.test(n)){t&&e.push(t),t=[n];continue}t&&t.push(n)}return t&&e.push(t),e.map(n=>R(n))}p(ae,"blockSplit");function de(r,e){if(!r.trim())return{content:e,mode:"created",conflicts:[]};let t=le(
-r),n=le(e),s=[],l=[...R(t.preamble)];for(let o of j){let u=t.sections.find(S=>S.id===o.id),c=n.sections.find(S=>S.id===o.id);if(!u&&!c)continue;if(!u&&c){l.push("",c.heading,...R(c.lines));continue}if(u&&
-!c){l.push("",u.heading,...R(u.lines));continue}let h=R(u.lines),a=R(c.lines),b=o.id===3?Re(h,a):we(o.id,h,a);s.push(...b.conflicts),l.push("",u.heading,...R(b.lines))}for(let o of t.sections)o.id===null&&
-l.push("",o.heading,...R(o.lines));return{content:`${R(l).join(`
-`)}
-`,mode:"merged",conflicts:s}}p(de,"mergeDocs");var Ge={description:"S3 \u6536\u53E3\uFF08R16\uFF09\uFF1A\u628A run \u76EE\u5F55\u4E0B\u7684 sec1~sec9 \u6E32\u67D3\u4E3A\u9700\u6C42\u6587\u6863\uFF0C\u8DD1 Markdown \u6821\u9A8C R01\u2013R07/R10/R15\uFF0C\u68C0\u67E5 A/B \u4E0E C \u7C7B\u7ED3\u8BBA\uFF0C\u589E\u91CF\u5408\u5E76\u540E\u539F\u5B50\u5199\u76D8\u3002\u4EFB\u4E00\u95E8\u7981\u4E0D\u8FC7\u5219\u4E0D\u5199\u76D8\u5E76\u8FD4\u56DE\u963B\u65AD\u539F\u56E0\u3002",
-args:{businessName:O.string().min(1),confirmed:O.boolean().optional().describe("\u4EC5\u5728\u7528\u6237\u660E\u786E\u575A\u6301\u300C\u5C31\u7528\u8FD9\u4E2A\u540D\u5B57\u300D\u65F6\u4F20 true\uFF0C\u8DF3\u8FC7\u4E1A\u52A1\u540D\u79F0\u6821\u9A8C\uFF1B\u4E0D\u8981\u81EA\u884C\u4F20 true"),
-dryRun:O.boolean().optional().describe("\u4EC5\u6E32\u67D3\u4E0E\u6821\u9A8C\uFF0C\u4E0D\u5199\u76D8")},async execute(r,e){let t=e.directory,n=B("R16"),s=[],l=Z(t,r.businessName),o=J.existsSync(l)?J.readFileSync(
-l,"utf8"):"";if(!o){let i=re(r.businessName,{confirmed:r.confirmed});if(!i.ok)return JSON.stringify({ok:!1,rule:n.id,code:i.code,blocking:[{code:i.code,message:i.reason}],hint:i.hint,wrote:!1,message:"\
-\u672A\u5199\u76D8\uFF1A\u4F20\u5165\u7684\u4E0D\u662F\u4E1A\u52A1\u540D\u79F0\uFF0C\u6309 hint \u5904\u7406\uFF0C\u4E0D\u8981\u91CD\u8BD5\u3002"})}let u=ne(t),c=j.filter(i=>u[i.id]===void 0).map(i=>i.
-id);if(c.length)return JSON.stringify({ok:!1,rule:n.id,code:n.code,blocking:[{code:"E16_SECTION_MISSING",message:`\u7F3A\u5C11\u7AE0\u8282\u7ED3\u6784\u5316\u6570\u636E\uFF1A${c.join(",")}`}],wrote:!1});
-let h=me(r.businessName,u),a=ce(r.businessName,u,A());a.issues.length&&s.push({code:B("R19").code,message:`\u4EA4\u4ED8\u6620\u5C04\u4E0D\u5B8C\u6574\uFF08${a.issues.length} \u9879\uFF09\uFF1A${a.issues.
-slice(0,8).map(i=>`\u7B2C${i.chapter}\u7AE0 ${i.message}`).join(" / ")}`});let b=L(h);H(b)&&s.push({code:"E16_MD_INVALID",message:`Markdown \u6821\u9A8C\u672A\u901A\u8FC7\uFF1A${I(b).join(" / ")}`});let S=M(
-E(t,"logic-errors.json"));if(!S)s.push({code:"E16_LOGIC_MISSING",message:"\u7F3A\u5C11 run \u76EE\u5F55\u4E0B\u7684 logic-errors.json\uFF0C\u8BF7\u5148\u8DD1 check-logic-graph"});else{let i=S.issues.filter(
-$=>$.severity==="error");i.length&&s.push({code:"E16_LOGIC_BLOCKED",message:`\u5B58\u5728 ${i.length} \u6761 error \u7EA7\u903B\u8F91\u95EE\u9898\uFF1A${i.slice(0,5).map($=>`${$.code}@\u7B2C${$.chapter}\
-\u7AE0`).join(",")}`})}let m=M(E(t,"review.json"));if(m){let i=m.findings.filter($=>$.status==="open"&&$.severity==="blocker");i.length&&s.push({code:"E16_REVIEW_BLOCKED",message:`\u5B58\u5728 ${i.length}\
- \u6761\u672A\u5904\u7406\u7684 blocker \u7EA7\u5BA1\u67E5\u7ED3\u8BBA\uFF1A${i.slice(0,5).map($=>$.id).join(",")}`})}let g=de(o,h);if(g.conflicts.length&&s.push({code:"E16_MERGE_CONFLICT",message:`\u4E0E\u76EE\
-\u6807\u6587\u6863\u51B2\u7A81 ${g.conflicts.length} \u5904\uFF08\u4E0D\u8986\u76D6\u5DF2\u6709\u5185\u5BB9\uFF09\uFF1A${g.conflicts.slice(0,5).map(i=>`\u7B2C${i.chapter}\u7AE0/${i.key}`).join(",")}`}),
-s.length)return JSON.stringify({ok:!1,rule:n.id,code:n.code,blocking:s,conflicts:g.conflicts,mdIssues:I(b),wrote:!1,message:"\u672A\u5199\u76D8\u3002\u6309 blocking \u9010\u6761\u4FEE\u6B63\u540E\u91CD\u65B0\u8C03\u7528 finalize-doc\u3002"});
-if(r.dryRun)return JSON.stringify({ok:!0,dryRun:!0,mode:g.mode,bytes:Buffer.byteLength(g.content,"utf8"),mdIssues:I(b),wrote:!1});V(l,g.content);let D=L(J.readFileSync(l,"utf8"));if(H(D))return s.push(
-{code:"E16_POSTCHECK_FAILED",message:`\u843D\u76D8\u540E\u56DE\u8BFB\u6821\u9A8C\u5931\u8D25\uFF1A${I(D).join(" / ")}`}),JSON.stringify({ok:!1,rule:n.id,code:n.code,blocking:s,wrote:!0,target:l});let _=ee(
-t,r.businessName);a.map&&Q(_,a.map);let d=E(t,"context.json");Y(d,i=>({...i??{},businessName:r.businessName,finalizedAt:A(),docBytes:Buffer.byteLength(g.content,"utf8"),metricCount:Array.isArray(u[3])?
-u[3].length:0,deliveryFile:a.map?`docs/${r.businessName}_\u4EA4\u4ED8\u6620\u5C04.json`:null})),te(t,{finalize:{ok:!0,blocking:0,file:l},decision:{by:"orchestrator",type:"doc.finalize",summary:`\u5B9A\u7A3F ${r.
-businessName}\uFF08${g.mode}\uFF09`,refs:[l,...a.map?[_]:[]]}});let y=null;try{let i=ie(t);y={dryRun:!0,deleteCount:i.deletes.length,willDelete:i.deletes.slice(0,50),keptCount:i.kept.length,note:"\u5B9A\u7A3F\u540E\u81EA\
-\u52A8\u751F\u6210\u4FDD\u7559\u8BA1\u5212\uFF0C\u672A\u5220\u9664\u4EFB\u4F55\u6587\u4EF6\uFF1B\u786E\u8BA4\u540E\u8C03 req-retention({ dryRun:false })\u3002"}}catch(i){y={dryRun:!0,error:String(i?.message??
-i)}}return JSON.stringify({ok:!0,mode:g.mode,target:`docs/${r.businessName}_\u5F00\u53D1\u9700\u6C42.md`,delivery:a.map?`docs/${r.businessName}_\u4EA4\u4ED8\u6620\u5C04.json`:null,bytes:Buffer.byteLength(
-g.content,"utf8"),wrote:!0,retention:y,message:g.mode==="created"?"\u6587\u6863\u5DF2\u521B\u5EFA\u3002":"\u6587\u6863\u5DF2\u589E\u91CF\u5408\u5E76\uFF0C\u5DF2\u6709\u5185\u5BB9\u672A\u88AB\u8986\u76D6\u3002"})}};export{Ge as default};
+`),e=b((r,u,l,g)=>{let y=w(r);n.push({rule:y.id,code:y.code,severity:y.severity,chapter:g,line:l,message:u})},"push"),a=[];s.forEach((r,u)=>{let l=ce(r);l!==null&&a.push({line:u,text:l,chapter:$e(l)})});
+let h=new Map;for(let r of a){if(!r.chapter)continue;let u=h.get(r.chapter)??[];u.push(r),h.set(r.chapter,u)}for(let r of S){let u=h.get(r.id)??[];if(u.length===0){e("R01",`\u7F3A\u5C11\u7AE0\u8282\u300C${r.
+title}\u300D\uFF08\u5339\u914D\u8BCD\uFF1A${r.match}\uFF09`);continue}u.length>1&&e("R02",`\u7AE0\u8282\u300C${r.title}\u300D\u91CD\u590D\u51FA\u73B0 ${u.length} \u6B21`,u[1].line,r.id)}let p=a.filter(
+r=>r.chapter!==null);for(let r=1;r<p.length;r++)p[r].chapter<=p[r-1].chapter&&e("R02",`\u7AE0\u8282\u987A\u5E8F\u9519\u8BEF\uFF1A\u300C${p[r].text}\u300D\u51FA\u73B0\u5728\u300C${p[r-1].text}\u300D\u4E4B\u540E`,
+p[r].line,p[r].chapter);let $=h.get(3)?.[0];if($){let r=a.find(d=>d.line>$.line),u=r?r.line:s.length,l=[];for(let d=$.line+1;d<u;d++)l.push({line:d,text:s[d]});let g=[],y=-1;for(let d=0;d<l.length;d++){
+if(ve(l[d].text)){y===-1&&(y=d);continue}y!==-1&&(g.push({start:y,end:d-1}),y=-1)}if(y!==-1&&g.push({start:y,end:l.length-1}),g.length!==1&&e("R03",`\u7B2C 3 \u7AE0\u5185\u8868\u683C\u6570\u91CF\u5E94\u4E3A 1\uFF0C\u5B9E\u9645 ${g.
+length}`,void 0,3),g.length>=1){let d=g[0],I=ye(l[d.start].text);I.join("|")!==D.join("|")&&e("R04",`\u6307\u6807\u8868\u8868\u5934\u5E94\u4E3A\u300C${D.join(" | ")}\u300D\uFF0C\u5B9E\u9645\u300C${I.join(
+" | ")}\u300D`,l[d.start].line,3);for(let o=d.start;o<=d.end;o++){let f=l[o].text,c=f.trim();if(!c.startsWith("|")||!c.endsWith("|")){e("R05","\u8868\u683C\u884C\u5FC5\u987B\u4EE5 | \u5F00\u5934\u5E76\u4EE5 | \u7ED3\u5C3E",
+l[o].line,3);continue}if(c.includes("\\|")||/<br\s*\/?>/i.test(c)||c.includes("&nbsp;")){e("R06","\u5355\u5143\u683C\u51FA\u73B0\u6362\u884C/\u7AD6\u7EBF\u53D8\u901A\u5199\u6CD5\uFF08\\|\u3001<br>\u3001&nbsp;\uFF09",
+l[o].line,3);continue}let R=ye(f);R.length!==D.length&&e("R05",`\u8868\u683C\u884C\u5217\u6570\u5E94\u4E3A ${D.length}\uFF0C\u5B9E\u9645 ${R.length}`,l[o].line,3)}for(let o=0;o<d.start;o++)if(l[o].text.
+trim()!==""){e("R07","\u6307\u6807\u8868\u4E0A\u65B9\u53EA\u5141\u8BB8\u7A7A\u884C\uFF0C\u8BF4\u660E\u6027\u6587\u5B57\u987B\u5199\u5728\u7AE0\u8282\u6807\u9898\u4E4B\u524D",l[o].line,3);break}for(let o=d.
+end+1;o<l.length;o++)if(l[o].text.trim()!==""){e("R07","\u6307\u6807\u8868\u4E0B\u65B9\u53EA\u5141\u8BB8\u7A7A\u884C\uFF0C\u8BF4\u660E\u6027\u6587\u5B57\u987B\u5199\u5728\u7AE0\u8282\u6807\u9898\u4E4B\u524D",
+l[o].line,3);break}}}let N=t.includes(j);for(let r of Z)t.includes(r.label)&&!N&&e("R10",`\u5168\u6587\u5F15\u7528\u4E86\u300C${r.label}\u300D\u4F46\u7F3A\u5C11\u5360\u4F4D\u6807\u6CE8\u300C${j}\u300D`,
+void 0,r.chapter);return/更新频率\*{0,2}\s*[：:]\s*(?:d|h|w|m|y|r|f)(?=$|[\s｜|])/im.test(t)&&e("R10","\u66F4\u65B0\u9891\u7387\u51FA\u73B0\u5355\u5B57\u6BCD\u5468\u671F\u679A\u4E3E\uFF08\u5982 d/h/w\uFF09\uFF0C\u8BE5\u679A\u4E3E\u7528\u6237\u89C4\u8303\u672A\u63D0\u4F9B\uFF0C\u5C5E\u865A\u6784\u53D6\u503C",
+void 0,5),s.forEach((r,u)=>{for(let l of ee)if(l.pattern.test(r)){let g=Ne(a,u);e("R15",`\u51FA\u73B0\u6280\u672F\u672F\u8BED\u300C${l.term}\u300D\uFF1A${r.trim().slice(0,60)}`,u,g)}}),n}b(J,"validate\
+Markdown");function Ne(t,n){let s;for(let e of t){if(e.line>n)break;e.chapter&&(s=e.chapter)}return s}b(Ne,"resolveChapterByLine");function _(t,n="error"){return t.filter(s=>s.severity===n).map(s=>`${s.
+code}${s.line!==void 0?`@L${s.line+1}`:""}: ${s.message}`)}b(_,"compactIssues");function z(t){return t.some(n=>n.severity==="error")}b(z,"hasError");function Ie(t,n){return t?t.trim()===n.trim():!0}b(Ie,"sameBusinessName");var Ue={description:"S3 \u6536\u53E3\uFF08R16\uFF09\uFF1A\u628A run \u76EE\u5F55\u4E0B\u7684 sec1~sec9 \u6E32\u67D3\u4E3A requirement-docs/ \u4E0B\u7684 9 \u4E2A\u7AE0\u8282\u6587\u4EF6\uFF0C\u8DD1 Markdown \u6821\u9A8C R01\u2013R07/R10/R15\uFF0C\u68C0\u67E5 A/B \u4E0E C\
+ \u7C7B\u7ED3\u8BBA\uFF0C\u6309\u7AE0\u589E\u91CF\u5408\u5E76\u540E\u539F\u5B50\u5199\u76D8\u3002\u4EFB\u4E00\u95E8\u7981\u4E0D\u8FC7\u5219\u4E0D\u5199\u76D8\u5E76\u8FD4\u56DE\u963B\u65AD\u539F\u56E0\u3002",
+args:{businessName:x.string().min(1),confirmed:x.boolean().optional().describe("\u4EC5\u5728\u7528\u6237\u660E\u786E\u575A\u6301\u300C\u5C31\u7528\u8FD9\u4E2A\u540D\u5B57\u300D\u65F6\u4F20 true\uFF0C\u8DF3\u8FC7\u4E1A\u52A1\u540D\u79F0\u6821\u9A8C\uFF1B\u4E0D\u8981\u81EA\u884C\u4F20 true"),
+dryRun:x.boolean().optional().describe("\u4EC5\u6E32\u67D3\u4E0E\u6821\u9A8C\uFF0C\u4E0D\u5199\u76D8")},async execute(t,n){let s=n.directory,e=w("R16"),a=[],h=P(s,t.businessName),p=h.issues.filter(i=>i.
+code.startsWith("E16_CHAPTER_FILE_"));if(p.length)return JSON.stringify({ok:!1,rule:e.id,code:p[0].code,blocking:p.slice(0,5),wrote:!1,message:"requirement-docs/ \u73B0\u6709\u7AE0\u8282\u6587\u4EF6\u4E0D\u7B26\u5408\u547D\u540D\u7EA6\u5B9A\uFF1A\u5148\u4FEE\u6B63\u6216\u79FB\u9664\u51B2\u7A81\u6587\u4EF6\uFF0C\u518D\u91CD\u65B0\u8C03\u7528 finaliz\
+e-doc\u3002"});if(h.exists&&!Ie(h.businessNameFromDoc,t.businessName))return JSON.stringify({ok:!1,rule:e.id,code:"E16_DOC_BUSINESS_CONFLICT",blocking:[{code:"E16_DOC_BUSINESS_CONFLICT",message:`requi\
+rement-docs/ \u5DF2\u5C5E\u4E8E\u300C${h.businessNameFromDoc}\u300D\uFF0C\u4E0E\u672C\u6B21\u300C${t.businessName}\u300D\u4E0D\u540C\uFF1B\u8BF7\u786E\u8BA4\u662F\u5426\u66FF\u6362\uFF08\u4E0D\u4F1A\u81EA\u52A8\u8986\u76D6\uFF09\u3002`}],
+wrote:!1});if(!h.exists){let i=ae(t.businessName,{confirmed:t.confirmed});if(!i.ok)return JSON.stringify({ok:!1,rule:e.id,code:i.code,blocking:[{code:i.code,message:i.reason}],hint:i.hint,wrote:!1,message:"\
+\u672A\u5199\u76D8\uFF1A\u4F20\u5165\u7684\u4E0D\u662F\u4E1A\u52A1\u540D\u79F0\uFF0C\u6309 hint \u5904\u7406\uFF0C\u4E0D\u8981\u91CD\u8BD5\u3002"})}let $=oe(s),N=S.filter(i=>$[i.id]===void 0).map(i=>i.
+id);if(N.length)return JSON.stringify({ok:!1,rule:e.id,code:e.code,blocking:[{code:"E16_SECTION_MISSING",message:`\u7F3A\u5C11\u7AE0\u8282\u7ED3\u6784\u5316\u6570\u636E\uFF1A${N.join(",")}`}],wrote:!1});
+let E={};for(let i of S)E[i.id]=ue(i.id,$[i.id]);let r=fe(E,h.bodies),u=de(t.businessName,r.bodies),l=he(t.businessName,$,O());l.issues.length&&a.push({code:w("R19").code,message:`\u4EA4\u4ED8\u6620\u5C04\u4E0D\u5B8C\u6574\uFF08${l.
+issues.length} \u9879\uFF09\uFF1A${l.issues.slice(0,8).map(i=>`\u7B2C${i.chapter}\u7AE0 ${i.message}`).join(" / ")}`});let g=J(u);z(g)&&a.push({code:"E16_MD_INVALID",message:`Markdown \u6821\u9A8C\u672A\u901A\u8FC7\uFF1A${_(
+g).join(" / ")}`});let y=L(k(s,"logic-errors.json"));if(!y)a.push({code:"E16_LOGIC_MISSING",message:"\u7F3A\u5C11 run \u76EE\u5F55\u4E0B\u7684 logic-errors.json\uFF0C\u8BF7\u5148\u8DD1 check-logic-graph"});else{
+let i=y.issues.filter(v=>v.severity==="error");i.length&&a.push({code:"E16_LOGIC_BLOCKED",message:`\u5B58\u5728 ${i.length} \u6761 error \u7EA7\u903B\u8F91\u95EE\u9898\uFF1A${i.slice(0,5).map(v=>`${v.
+code}@\u7B2C${v.chapter}\u7AE0`).join(",")}`})}let d=L(k(s,"review.json"));if(d){let i=d.findings.filter(v=>v.status==="open"&&v.severity==="blocker");i.length&&a.push({code:"E16_REVIEW_BLOCKED",message:`\
+\u5B58\u5728 ${i.length} \u6761\u672A\u5904\u7406\u7684 blocker \u7EA7\u5BA1\u67E5\u7ED3\u8BBA\uFF1A${i.slice(0,5).map(v=>v.id).join(",")}`})}r.conflicts.length&&a.push({code:"E16_MERGE_CONFLICT",message:`\
+\u4E0E\u73B0\u6709\u7AE0\u8282\u6587\u4EF6\u51B2\u7A81 ${r.conflicts.length} \u5904\uFF08\u4E0D\u8986\u76D6\u5DF2\u6709\u5185\u5BB9\uFF09\uFF1A${r.conflicts.slice(0,5).map(i=>`\u7B2C${i.chapter}\u7AE0/${i.
+key}`).join(",")}`});let I=Buffer.byteLength(u,"utf8");if(a.length)return JSON.stringify({ok:!1,rule:e.id,code:e.code,blocking:a,conflicts:r.conflicts,mdIssues:_(g),wrote:!1,message:"\u672A\u5199\u76D8\u3002\u6309 blocking \u9010\u6761\
+\u4FEE\u6B63\u540E\u91CD\u65B0\u8C03\u7528 finalize-doc\u3002"});if(t.dryRun)return JSON.stringify({ok:!0,dryRun:!0,mode:r.mode,bytes:I,mdIssues:_(g),wrote:!1});me(s,t.businessName,r.bodies,Q);let o=P(
+s,t.businessName),f=J(o.combinedMarkdown);if(z(f))return a.push({code:"E16_POSTCHECK_FAILED",message:`\u843D\u76D8\u540E\u56DE\u8BFB\u6821\u9A8C\u5931\u8D25\uFF1A${_(f).join(" / ")}`}),JSON.stringify(
+{ok:!1,rule:e.id,code:e.code,blocking:a,wrote:!0,target:"requirement-docs/"});let c=ie(s);l.map&&(be.mkdirSync(U.dirname(c),{recursive:!0}),T(c,l.map));let R=se(s),C=ne(s);be.mkdirSync(U.dirname(C),{recursive:!0}),
+T(C,{version:1,runId:re(s),businessName:t.businessName,docDir:"requirement-docs",deliveryPath:l.map?c:null,reviewPath:R,finalizedAt:O()});let A=k(s,"context.json");V(A,i=>({...i??{},businessName:t.businessName,
+finalizedAt:O(),docDir:"requirement-docs",targetFile:"requirement-docs/",docBytes:I,metricCount:Array.isArray($[3])?$[3].length:0,deliveryFile:l.map?c:null})),le(s,{finalize:{ok:!0,blocking:0,file:"re\
+quirement-docs/"},decision:{by:"orchestrator",type:"doc.finalize",summary:`\u5B9A\u7A3F ${t.businessName}\uFF08${r.mode}\uFF09`,refs:["requirement-docs/",...l.map?[c]:[]]}});let M=null;try{let i=pe(s);
+M={dryRun:!0,deleteCount:i.deletes.length,willDelete:i.deletes.slice(0,50),keptCount:i.kept.length,note:"\u5B9A\u7A3F\u540E\u81EA\u52A8\u751F\u6210\u4FDD\u7559\u8BA1\u5212\uFF0C\u672A\u5220\u9664\u4EFB\u4F55\u6587\u4EF6\uFF1B\u786E\u8BA4\u540E\u8C03 req-retention({ dryRun:false })\u3002"}}catch(i){
+M={dryRun:!0,error:String(i?.message??i)}}return JSON.stringify({ok:!0,mode:r.mode,target:"requirement-docs/",chapters:S.filter(i=>r.bodies[i.id]!==void 0).map(i=>({id:i.id,title:i.title,file:`require\
+ment-docs/${te(i.id)}`})),delivery:l.map?c:null,reviewReport:R,handoff:C,migratedFrom:h.source==="legacy"?U.join(G,`${t.businessName}_\u5F00\u53D1\u9700\u6C42.md`):null,bytes:I,wrote:!0,retention:M,message:r.
+mode==="created"?"\u9700\u6C42\u6587\u6863\u5DF2\u6309\u7AE0\u521B\u5EFA\u3002":"\u9700\u6C42\u6587\u6863\u5DF2\u6309\u7AE0\u589E\u91CF\u5408\u5E76\uFF0C\u5DF2\u6709\u5185\u5BB9\u672A\u88AB\u8986\u76D6\u3002"})}};export{Ue as default};

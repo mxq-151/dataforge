@@ -3,7 +3,6 @@
  * G1/G2 只允许业务短名+语义；出现 FQN 或 TODO 直接拒绝。
  */
 import fs from "node:fs"
-import nodePath from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
 import { writeTextAtomic } from "../../shared/lib/io"
@@ -17,6 +16,7 @@ import {
   reconcileDelivery,
   validateDeliveryMetricSpec,
 } from "../lib/delivery"
+import { readReqInput } from "../lib/req-input"
 import { assertMetricActive } from "../lib/registry"
 import { getRun } from "../lib/state"
 import { snapshotBeforeWrite } from "../lib/revisions"
@@ -53,7 +53,9 @@ export default tool({
       if (args.action === "req_spec") {
         // 交付映射优先：先补齐 owner/requirementId/短名/域码，再做结构校验与三方对账。
         const run = getRun(root, runId)
-        const loaded = readDelivery(root, run?.reqPath, run?.deliveryPath)
+        const input = readReqInput(root, run?.reqPath)
+        findings.push(...input.findings)
+        const loaded = readDelivery(root, run?.reqPath, run?.deliveryPath || input.deliveryPath)
         findings.push(...loaded.findings)
 
         let working = parsed
@@ -66,7 +68,7 @@ export default tool({
             warning(
               CODES.DELIVERY_MISSING,
               "交付映射",
-              `未找到 ${loaded.path ?? "同名 _交付映射.json"}：G1 只能按文档自由抽取，owner/短名/域码可能不足；建议先跑需求编写生成交付映射`,
+              `未找到 ${loaded.path ?? "req-doc handoff 指向的交付映射"}：G1 只能按文档自由抽取，owner/短名/域码可能不足；建议先跑需求编写生成交付映射`,
             ),
           )
         }
@@ -103,12 +105,7 @@ export default tool({
 
           // 三方覆盖对账：文档第 3 章 ↔ 交付映射 ↔ req_spec，漏项不得静默通过。
           if (loaded.delivery) {
-            let docText = ""
-            if (run?.reqPath) {
-              const docFile = nodePath.isAbsolute(run.reqPath) ? run.reqPath : nodePath.join(root, run.reqPath)
-              if (fs.existsSync(docFile)) docText = fs.readFileSync(docFile, "utf8")
-            }
-            findings.push(...reconcileDelivery(loaded.delivery, parseDocMetricNames(docText), result.data))
+            findings.push(...reconcileDelivery(loaded.delivery, parseDocMetricNames(input.markdown), result.data))
           }
         }
         if (/TODO|待定|TBD/i.test(content)) {
@@ -135,7 +132,9 @@ export default tool({
           findings.push(...validateMetricsSpec(result.data))
           // B5/B6：有交付映射时，metrics.yaml 的口径要素与过滤/场景必须逐项等于映射。
           const run = getRun(root, runId)
-          const loaded = readDelivery(root, run?.reqPath, run?.deliveryPath)
+          const input = readReqInput(root, run?.reqPath)
+          findings.push(...input.findings)
+          const loaded = readDelivery(root, run?.reqPath, run?.deliveryPath || input.deliveryPath)
           findings.push(...loaded.findings)
           if (loaded.delivery) {
             findings.push(...validateDeliveryMetricSpec(result.data.metrics, loaded.delivery))

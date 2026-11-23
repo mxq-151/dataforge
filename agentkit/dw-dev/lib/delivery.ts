@@ -11,6 +11,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { z } from "zod"
+import { procsRoot } from "../../shared/lib/procs"
 import { headingText, normalize } from "../../shared/lib/md"
 import { blocker, warning, type Contract, type Finding, type MetricSpec, type ReqSpec } from "./schema"
 
@@ -97,7 +98,7 @@ export type DeliveryRead = {
   findings: Finding[]
 }
 
-/** 由需求文档路径推导同名交付映射路径；路径不含 `_开发需求.md` 时返回 null。 */
+/** 由旧单文件需求文档路径推导同名交付映射路径；目录输入由 handoff 指针解析。 */
 export function resolveDeliveryPath(reqPath: string | undefined | null): string | null {
   if (!reqPath) return null
   const normalized = reqPath.replace(/\\/g, "/")
@@ -105,12 +106,28 @@ export function resolveDeliveryPath(reqPath: string | undefined | null): string 
   return `${normalized.slice(0, -DOC_SUFFIX.length)}${DELIVERY_SUFFIX}`
 }
 
+/** `requirement-docs/` 目录输入：从 req-doc 的机器级 handoff 指针取交付映射。 */
+export function resolveHandoffDelivery(root: string, reqPath: string | undefined | null): string | null {
+  if (!reqPath) return null
+  const normalized = reqPath.replace(/\\/g, "/").replace(/\/+$/, "")
+  if (!normalized.endsWith("requirement-docs")) return null
+  try {
+    const handoff = JSON.parse(
+      fs.readFileSync(path.join(procsRoot(root), "req-doc", "handoff.json"), "utf8"),
+    ) as { docDir?: string; deliveryPath?: string | null }
+    if (handoff.docDir !== "requirement-docs") return null
+    return handoff.deliveryPath?.trim() || null
+  } catch {
+    return null
+  }
+}
+
 function absoluteOf(root: string, target: string): string {
   return path.isAbsolute(target) ? target : path.join(root, target)
 }
 
 export function readDelivery(root: string, reqPath: string | undefined | null, explicit?: string | null): DeliveryRead {
-  const resolved = explicit?.trim() || resolveDeliveryPath(reqPath)
+  const resolved = explicit?.trim() || resolveDeliveryPath(reqPath) || resolveHandoffDelivery(root, reqPath)
   if (!resolved) return { delivery: null, path: null, present: false, findings: [] }
   const file = absoluteOf(root, resolved)
   if (!fs.existsSync(file)) return { delivery: null, path: resolved, present: false, findings: [] }

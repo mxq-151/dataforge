@@ -48,7 +48,7 @@ describe("S0 入口闸：对话不能被当业务名称", () => {
   it("confirmed=true 时按用户坚持的名字继续", async () => {
     const result = await run({ businessName: "你是谁", confirmed: true })
     expect(result.ok).toBe(true)
-    expect(result.targetFile).toBe("docs/你是谁_开发需求.md")
+    expect(result.targetFile).toBe("requirement-docs/")
   })
 
   it("已有奇怪名字的文档时放行（续写/审查场景）", async () => {
@@ -63,7 +63,7 @@ describe("S0 入口闸：正常业务名不受影响", () => {
   it("抽取标题树并写 context.json", async () => {
     const result = await run({ businessName: "订单域" })
     expect(result.ok).toBe(true)
-    expect(result.targetFile).toBe("docs/订单域_开发需求.md")
+    expect(result.targetFile).toBe("requirement-docs/")
     const saved = JSON.parse(fs.readFileSync(testWorkPath(root, "context.json"), "utf8"))
     expect(saved.businessName).toBe("订单域")
     expect(saved.requestText).toBe("")
@@ -74,7 +74,7 @@ describe("S0 入口闸：正常业务名不受影响", () => {
     const result = await run({ businessName: "`会员`" })
     expect(result.ok).toBe(true)
     expect(result.businessName).toBe("会员")
-    expect(result.targetFile).toBe("docs/会员_开发需求.md")
+    expect(result.targetFile).toBe("requirement-docs/")
   })
 })
 

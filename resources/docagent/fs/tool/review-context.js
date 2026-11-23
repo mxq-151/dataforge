@@ -1,4 +1,4 @@
-import{a as h}from"./chunks/chunk-2UIXWYAE.js";import{M as u,Q as y,a as l,k as f,l as g}from"./chunks/chunk-GEAEPGB3.js";import"./chunks/chunk-J2XL2BCB.js";import{a as d}from"./chunks/chunk-RQNZHQE3.js";
+import{a as h}from"./chunks/chunk-2UIXWYAE.js";import{M as u,Q as y,a as l,k as f,l as g}from"./chunks/chunk-2LNNKF4N.js";import"./chunks/chunk-J2XL2BCB.js";import{a as d}from"./chunks/chunk-RQNZHQE3.js";
 import{a as m}from"./chunks/chunk-X6B6YRKW.js";function v(n){if(!n)return null;let s=m((t,a,c=10)=>(Array.isArray(t)?t:[]).slice(0,c).map(a),"pick");return{status:n.status??null,source:n.source??null,queriedAt:n.queriedAt??null,stats:n.stats??null,
 tables:s(n.tables,t=>({id:t.id,ref:t.ref,name:t.name,comment:t.comment??null,topic:t.topic??null,owner:t.owner??null,detailStatus:t.detailStatus??null})),indicators:s(n.indicators,t=>({id:t.id??null,name:t.
 name,code:t.code??null,tableRef:t.tableRef??null,source:t.source??null})),quality:s(n.quality,t=>({tableRef:t.tableRef,status:t.status,ruleCount:t.ruleCount??0,problemRuleCount:t.problemRuleCount??0,errorCount:t.

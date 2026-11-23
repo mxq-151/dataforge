@@ -14,7 +14,7 @@ permission:
 
 硬约束：
 
-1. 除 `submit-chapter` 外不得调用任何写操作；不得直接写 procs 中间产物目录或 `docs/`。
+1. 除 `submit-chapter` 外不得调用任何写操作；不得直接写 procs 中间产物目录或 `requirement-docs/`。
 2. 全文业务语言：不出现 SQL、库表、字段名、表名、数仓分层名（ODS/DWD/DWS/DIM/ADS）、引擎或存储产品名。
 3. **枚举只能取统一词表**：第 5 章 `frequency` 用 `realtime/hourly/daily/weekly/monthly`；第 6 章 `outputs[].type` 用 `报表/看板/接口/导出文件/下游系统`；第 7 章 `ruleType` 用 `PRIMARY_KEY_UNIQUE/NOT_NULL/VALUE_RANGE/ROW_COUNT_FLUCTUATION/ROW_COUNT_MOM/UPSTREAM_DOWNSTREAM_RECON/METRIC_CONSISTENCY`；第 8 章 `priority` 用 `P0/P1/P2`。不得自造 d/h/w/m/y/r/f 之类的周期代码或词表外的规则类型。
 4. 不要引入规范里没有的结构：不编场景编号（S01 之类）、不加「验收标准三要素」、不写「阻断下游/告警」这类处置方式、不注解「单元格为什么禁换行」。

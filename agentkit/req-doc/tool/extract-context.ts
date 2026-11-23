@@ -13,9 +13,7 @@ import { normalizeHost, procsRoot, runRoot } from "../../shared/lib/procs"
 import { toolFail, toolOk } from "../lib/result"
 import {
   CHAPTERS,
-  DOCS_DIR,
   appendRunEvent,
-  docPath,
   isSafeReqRunId,
   newReqRunId,
   nowIso,
@@ -24,32 +22,7 @@ import {
   writeJsonAtomic,
   writeRunState,
 } from "../lib/constants"
-import { headingText } from "../lib/md-validator"
-
-function columnCells(line: string): string[] {
-  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim())
-}
-
-/** 从已有文档中解析第 3 章指标名称（表头后跳过 1 行分隔行）。 */
-function existingMetricNames(markdown: string): string[] {
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n")
-  const start = lines.findIndex((line) => {
-    const text = headingText(line)
-    return text !== null && text.includes("数据指标")
-  })
-  if (start === -1) return []
-  const names: string[] = []
-  let tableRows = 0
-  for (let i = start + 1; i < lines.length; i++) {
-    if (headingText(lines[i]) !== null) break
-    if (!/^\s*\|/.test(lines[i])) continue
-    tableRows += 1
-    if (tableRows <= 2) continue
-    const cells = columnCells(lines[i])
-    if (cells[0]) names.push(cells[0])
-  }
-  return names
-}
+import { readExistingDoc } from "../lib/doc-files"
 
 /** 需求描述上限：避免用户粘贴整篇文档把后续 prompt 撑爆。 */
 const REQUEST_TEXT_MAX = 4000
@@ -92,12 +65,28 @@ export default tool({
     const root = context.directory
     const verdict = checkBusinessName(args.businessName, { confirmed: args.confirmed })
     const businessName = verdict.ok ? verdict.name : args.businessName.trim()
-    const target = docPath(root, businessName)
-    const exists = fs.existsSync(target)
+    const existingDoc = readExistingDoc(root, businessName)
+    const exists = existingDoc.exists
+
+    // 同一工作区只保留一份需求文档：已有章节属于另一个业务时，不能悄悄建新 run 覆盖。
+    if (existingDoc.businessNameFromDoc && existingDoc.businessNameFromDoc !== businessName) {
+      return toolFail(
+        "E16_DOC_BUSINESS_CONFLICT",
+        `requirement-docs/ 已属于「${existingDoc.businessNameFromDoc}」，与本次「${businessName}」不同`,
+        {
+          businessName,
+          existingBusinessName: existingDoc.businessNameFromDoc,
+          docDir: "requirement-docs/",
+          hint: "确认是否替换：先备份或移除 requirement-docs/ 下的章节文件，再重新执行。",
+          wroteContext: false,
+        },
+      )
+    }
 
     // 已有文档放行：历史文档名可能很怪（含问号、长句），续写/审查不该被拦；
     // 但含路径分隔符的名字永远不放行——那是越界写。
-    const resumable = exists && path.basename(businessName) === businessName && !businessName.includes("..")
+    const resumable =
+      exists && path.basename(businessName) === businessName && !businessName.includes("..")
     if (!verdict.ok && !resumable) {
       // 不写 run 目录下的 context.json：后续工具都以它为事实源，一旦落盘就会带着错误业务名继续跑。
       return toolFail(verdict.code, verdict.reason, {
@@ -151,18 +140,9 @@ export default tool({
       detail: { runIdSource, businessName, parentSessionId },
     })
 
-    const markdown = exists ? fs.readFileSync(target, "utf8") : ""
-
-    const titles = markdown
-      .replace(/\r\n?/g, "\n")
-      .split("\n")
-      .map((line) => headingText(line))
-      .filter((text): text is string => text !== null)
-
-    const present = CHAPTERS.filter((chapter) => titles.some((title) => title.includes(chapter.match))).map(
-      (chapter) => chapter.id,
-    )
-    const names = existingMetricNames(markdown)
+    const titles = existingDoc.titles
+    const present = existingDoc.chaptersPresent
+    const names = existingDoc.metricNames
     const request = normalizeRequestText(args.requestText)
 
     // 新一轮 S0：先清掉上一轮的推断产物，再落本次上下文。
@@ -179,15 +159,17 @@ export default tool({
       parentSessionIdSource: runState.parentSessionIdSource,
       previousBusinessNames,
       businessName,
-      targetFile: `${DOCS_DIR}/${businessName}_开发需求.md`,
+      docDir: "requirement-docs/",
+      targetFile: "requirement-docs/",
       exists,
+      source: existingDoc.source,
       extractedAt: nowIso(),
       requestText: request.text,
       requestTextTruncated: request.truncated,
       titleTree: titles,
       chaptersPresent: present,
       existingMetricNames: names,
-      sizeBytes: Buffer.byteLength(markdown, "utf8"),
+      sizeBytes: existingDoc.sizeBytes,
     }
     writeJsonAtomic(workPath(root, "context.json"), payload)
     initBudget(root)
@@ -209,8 +191,10 @@ export default tool({
       parentSessionIdSource: payload.parentSessionIdSource,
       previousBusinessNames,
       businessName: payload.businessName,
+      docDir: payload.docDir,
       targetFile: payload.targetFile,
       exists,
+      source: existingDoc.source,
       chaptersPresent: present,
       existingMetricCount: names.length,
       existingMetricNames: names.slice(0, 50),
@@ -219,8 +203,8 @@ export default tool({
       titleTree: titles.slice(0, 40),
       budget: budgetNote(root),
       note: exists
-        ? "目标文档已存在：S3 将按章节增量合并，同名指标不覆盖，冲突会在 finalize-doc 报出。"
-        : "目标文档不存在：S3 将新建文档。",
+        ? "目标章节文件已存在：S3 将按章增量合并，同名指标不覆盖，冲突会在 finalize-doc 报出。"
+        : "目标章节文件不存在：S3 将新建 requirement-docs/ 下的 9 个章节文件。",
     })
   },
 })

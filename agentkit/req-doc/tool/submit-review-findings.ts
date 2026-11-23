@@ -2,6 +2,8 @@
  * 收集 C 类审查结论 → run 目录下的 review.json；可选把累积结论渲染为 docs/{业务}_审查报告.md。
  * C 类结论必须带证据（evidence 引用原文片段），无证据的结论在 schema 层即被拒。
  */
+import fs from "node:fs"
+import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
 import { recordChildResult } from "../lib/child-results"
@@ -10,7 +12,7 @@ import {
   appendRunEvent,
   nowIso,
   readJson,
-  reviewReportPath,
+  reviewReportRunPath,
   ruleOf,
   updateJson,
   workPath,
@@ -39,7 +41,7 @@ function cellSafe(value: unknown): string {
 
 export default tool({
   description:
-    "提交 C 类逻辑审查结论（自洽/可度量/可落数/分摊合理），必须带原文证据。结果累积到 run 目录下的 review.json；复审可用 updates 只提交状态变化；finalize=true 时额外生成 docs/{业务}_审查报告.md。",
+    "提交 C 类逻辑审查结论（自洽/可度量/可落数/分摊合理），必须带原文证据。结果累积到 run 目录下的 review.json；复审可用 updates 只提交状态变化；finalize=true 时额外在 run 的 reviews/ 下生成 review-report.md（不进入 requirement-docs/）。",
   args: {
     findings: z.array(z.unknown()).optional().describe("新增或整条覆盖的审查结论，字段见 ReviewFindingSchema"),
     updates: z
@@ -162,8 +164,10 @@ export default tool({
             `| ${cellSafe(item.id)} | ${cellSafe(CATEGORY_LABEL[item.category] ?? item.category)} | ${cellSafe(item.severity)} | ${cellSafe(item.chapter)} | ${cellSafe(item.metric ?? "-")} | ${cellSafe(item.claim)} | ${cellSafe(item.evidence)} | ${cellSafe(item.suggestion)} | ${cellSafe(item.status)} |`,
         ),
       ]
-      writeTextAtomic(reviewReportPath(root, businessName), `${lines.join("\n")}\n`)
-      reportFile = reviewReportPath(root, businessName)
+      const reportPath = reviewReportRunPath(root)
+      fs.mkdirSync(path.dirname(reportPath), { recursive: true })
+      writeTextAtomic(reportPath, `${lines.join("\n")}\n`)
+      reportFile = reportPath
     }
 
     const openBlockers = findings.filter((item) => item.severity === "blocker" && item.status === "open")

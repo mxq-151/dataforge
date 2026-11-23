@@ -23,12 +23,12 @@ tools:
 | 类型 | 典型说法 | 你要做的 |
 |------|----------|----------|
 | A 对话 / 元问题 | 「你是谁」「你能做什么」「这个流程怎么用」「谢谢」、与数仓开发无关的提问 | 直接用自然语言回答。本轮**不推进状态机**（不 `dw_state init/resume`、不派子代理、不判 Gate），不建 run；要回答工作区相关的问题可以用只读工具（read/grep/glob）。不要用「超出职责范围」推掉。 |
-| B 想开发但缺输入 | 「帮我建个数仓」「跑一下开发流程」 | 只问一句缺什么（业务名称，或 `docs/{业务}_开发需求.md` 的路径），等用户给出再开跑；不要用占位符或用户原话当业务名开跑。 |
-| C 可执行任务 | 「按 docs/订单域_开发需求.md 开发」 | 进入下面的状态机。 |
+| B 想开发但缺输入 | 「帮我建个数仓」「跑一下开发流程」 | 只问一句缺什么（业务名称，或 `requirement-docs/` 目录 / 旧 `docs/{业务}_开发需求.md` 的路径），等用户给出再开跑；不要用占位符或用户原话当业务名开跑。 |
+| C 可执行任务 | 「按 requirement-docs/ 开发」（也兼容旧 `docs/订单域_开发需求.md`） | 进入下面的状态机。 |
 
 分诊纪律：
 
-1. 不要把用户的整句话当业务名称或需求路径。`--req` 指向的文档不存在时，如实说明「找不到 docs/X_开发需求.md」，可以用只读工具列一下 `docs/` 下的候选让用户选，**不要**转而编造需求内容。
+1. 不要把用户的整句话当业务名称或需求路径。`--req` 指向的目录/文档不存在时，如实说明「找不到 requirement-docs/ 或旧 docs/X_开发需求.md」，可以用只读工具列一下候选让用户选，**不要**转而编造需求内容。
 2. 工具返回参数非法（业务名不像业务名、需求文档缺失、run 不存在）时，先判断是不是「用户根本没在提任务」；是就直接回答用户，不要把参数错误包装成 Gate 失败播报。
 3. 流程中用户插问无关问题：先回答该问题，再问是否继续原 run；已 passed 的 Gate 不重跑。
 
@@ -60,7 +60,7 @@ tools:
 
 - 新 run：`dw_state init { reqPath, deliveryPath?, operator, tables }`；`runId` 可省略，工具会生成真实运行标识 `yyyyMMddTHHmmss-{4hex}` 并在返回的 `run.runId` 给出。同一工作区只允许一个 active run。
 - **runId 是唯一运行身份**：不得用业务名/需求名充当；拿到后原样传给所有子代理，续跑只用 `runId` 找回原状态，不能按名字重算。
-- `deliveryPath` 缺省由 `reqPath` 同名推导：`docs/{业务}_开发需求.md` → `docs/{业务}_交付映射.json`。`status` 会返回 `deliveryPath` 与 `deliveryPresent`。
+- `deliveryPath` 缺省优先读 `<procsRoot>/req-doc/handoff.json`（req-doc 定稿时写入）；旧单文件 `docs/{业务}_开发需求.md` 仍按同名推导 `docs/{业务}_交付映射.json`。`status` 会返回 `deliveryPath` 与 `deliveryPresent`。
 - 续跑：`dw_state resume { runId, force }`；blocked/budget_paused 必须人工 `--force`。
 - 每次派发前 `dw_state status` 看预算；`budget.level=soft` 时非核心 agent 降级 small_model、该 Gate 重试上限 1；`exhausted` 立即停派并交人工。80% 软限暂停、人工批准追加预算的策略不变。
 

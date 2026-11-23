@@ -137,6 +137,11 @@ export function renderChapter(id: ChapterId, payload: Dict): string {
   return `${chapterHeading(id)}\n\n${renderBody(id, payload)}\n`
 }
 
+/** 只渲染章节正文（不含标题），供按章文件写入使用。 */
+export function renderChapterBody(id: ChapterId, payload: Dict): string {
+  return renderBody(id, payload)
+}
+
 export function renderDocument(businessName: string, payloads: Partial<Record<ChapterId, Dict>>): string {
   const blocks = CHAPTERS.map((chapter) => {
     const payload = payloads[chapter.id]
@@ -148,9 +153,9 @@ export function renderDocument(businessName: string, payloads: Partial<Record<Ch
 
 // ── 增量合并 ────────────────────────────────────────────────────────────
 
-type Section = { id: ChapterId | null; heading: string; lines: string[] }
+export type Section = { id: ChapterId | null; heading: string; lines: string[] }
 
-function splitSections(markdown: string): { preamble: string[]; sections: Section[] } {
+export function splitSections(markdown: string): { preamble: string[]; sections: Section[] } {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n")
   const preamble: string[] = []
   const sections: Section[] = []
@@ -284,6 +289,26 @@ function blockSplit(lines: string[]): string[][] {
   }
   if (current) blocks.push(current)
   return blocks.map((block) => trimTrailingBlank(block))
+}
+
+/**
+ * 按章文件合并：章节身份由文件路径决定，不再扫描整篇 `##` 标题。
+ * - 第 3 章：按指标名称合并，同名指标不覆盖，内容不同记冲突。
+ * - 第 2 章：按 `### 场景` 块合并。
+ * - 其他章节：行级并集，同名 `**标签**：值` 冲突时不覆盖并上报。
+ */
+export function mergeChapterBody(
+  id: ChapterId,
+  existingBody: string,
+  incomingBody: string,
+): { body: string; mode: "created" | "merged"; conflicts: MergeConflict[] } {
+  if (!existingBody.trim()) {
+    return { body: trimTrailingBlank(incomingBody.replace(/\r\n?/g, "\n").split("\n")).join("\n"), mode: "created", conflicts: [] }
+  }
+  const oldLines = trimTrailingBlank(existingBody.replace(/\r\n?/g, "\n").split("\n"))
+  const newLines = trimTrailingBlank(incomingBody.replace(/\r\n?/g, "\n").split("\n"))
+  const merged = id === 3 ? mergeMetricTable(oldLines, newLines) : mergeByLines(id, oldLines, newLines)
+  return { body: trimTrailingBlank(merged.lines).join("\n"), mode: "merged", conflicts: merged.conflicts }
 }
 
 /**

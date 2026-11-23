@@ -14,6 +14,13 @@ describe("写闸：需求文档（R17）", () => {
     expect(isWriteAllowed(ROOT, "docs/readme.md")).toBe(true)
     expect(isWriteAllowed(ROOT, "ddl/ods_order.sql")).toBe(true)
   })
+
+  it("拒绝直接写 requirement-docs/ 章节文件", () => {
+    expect(isWriteAllowed(ROOT, "requirement-docs/01_需求背景.md")).toBe(false)
+    expect(writeViolation(ROOT, "requirement-docs/03_数据指标.md")).toBe("doc")
+    expect(writeViolation(ROOT, "/work/run/requirement-docs/09_待确认问题.md")).toBe("doc")
+    expect(isWriteAllowed(ROOT, "requirement-docs-backup/01_需求背景.md")).toBe(true)
+  })
 })
 
 describe("写闸：证据包与状态目录", () => {

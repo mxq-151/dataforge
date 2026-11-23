@@ -26,7 +26,7 @@ import {
   type GateId,
 } from "./constants"
 import { registerTask } from "./registry"
-import { resolveDeliveryPath } from "./delivery"
+import { resolveDeliveryPath, resolveHandoffDelivery } from "./delivery"
 import { evaluateDesignGate, readChapterIndex, readReviewFile } from "./docs-review"
 
 export type RunStatus = "running" | "blocked" | "budget_paused" | "pending_review" | "passed" | "aborted"
@@ -251,7 +251,11 @@ export function initRun(root: string, options: InitOptions): RunRecord {
     const run: RunRecord = {
       runId: options.runId,
       reqPath: options.reqPath,
-      deliveryPath: options.deliveryPath?.trim() || resolveDeliveryPath(options.reqPath) || "",
+      deliveryPath:
+        options.deliveryPath?.trim() ||
+        resolveDeliveryPath(options.reqPath) ||
+        resolveHandoffDelivery(root, options.reqPath) ||
+        "",
       status: "running",
       currentStage: "G1",
       budgetEstUsd: est,
@@ -843,7 +847,8 @@ export function statusSummary(root: string, runId: string) {
   const run = getRun(root, runId)
   if (!run) throw new StateError(CODES.RUN_NOT_FOUND, `run 不存在：${runId}`)
   const artifacts = Object.values(run.artifacts)
-  const deliveryPath = run.deliveryPath || resolveDeliveryPath(run.reqPath) || null
+  const deliveryPath =
+    run.deliveryPath || resolveDeliveryPath(run.reqPath) || resolveHandoffDelivery(root, run.reqPath) || null
   const deliveryPresent = Boolean(
     deliveryPath && fs.existsSync(path.isAbsolute(deliveryPath) ? deliveryPath : path.join(root, deliveryPath)),
   )

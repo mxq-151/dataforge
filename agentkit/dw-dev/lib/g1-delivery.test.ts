@@ -9,6 +9,7 @@ import submitSpec from "../tool/dw_submit_spec"
 import { initRun } from "./state"
 import { reqSpecPath } from "./constants"
 import { readReqSpec } from "./contract"
+import { procsRoot } from "../../shared/lib/procs"
 
 const DOC = `# 交易域 开发需求
 
@@ -125,4 +126,79 @@ requirements:
     expect(output.passed).toBe(true)
     expect(output.findings.some((item: any) => item.code === "W14_DELIVERY_MISSING")).toBe(true)
   })
+
+  it("requirement-docs 目录输入：读取全部章节与 handoff 交付映射", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dw-g1-"))
+    tempDirs.push(root)
+    writeRequirementDocs(root)
+    const deliveryFile = writeHandoff(root)
+
+    initRun(root, { runId: "r1", reqPath: "requirement-docs" })
+    const output = JSON.parse(
+      String(await submitSpec.execute({ action: "req_spec", runId: "r1", content: reqSpec(twoMetrics), stage: "G1", write: true }, { directory: root })),
+    )
+    expect(output.passed, JSON.stringify(output)).toBe(true)
+    const written = readReqSpec(reqSpecPath(root, "r1"))
+    expect(written.reqSpec!.requirements[0].id).toBe("REQ-001")
+    expect(written.reqSpec!.requirements[0].metrics.map((item) => item.short_name)).toEqual(["pay_amt", "refund_amt"])
+
+    const { getRun } = await import("./state")
+    expect(getRun(root, "r1")?.deliveryPath).toBe(deliveryFile)
+  })
+
+  it("requirement-docs 缺章时 G1 以 C01 阻断", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "dw-g1-"))
+    tempDirs.push(root)
+    writeRequirementDocs(root, { omit: 9 })
+    writeHandoff(root)
+    initRun(root, { runId: "r1", reqPath: "requirement-docs" })
+
+    const output = JSON.parse(
+      String(await submitSpec.execute({ action: "req_spec", runId: "r1", content: reqSpec(twoMetrics), stage: "G1", write: false }, { directory: root })),
+    )
+    expect(output.passed).toBe(false)
+    expect(output.findings.some((item: any) => item.code === "C01_REQ_CHAPTER_MISSING")).toBe(true)
+  })
 })
+
+const TITLES = [
+  "需求背景",
+  "可分析场景梳理",
+  "数据指标",
+  "数据范围与加工逻辑",
+  "数据时效要求",
+  "数据输出方式",
+  "质量检查要求",
+  "优先级与验收标准",
+  "待确认问题",
+]
+
+function writeRequirementDocs(root: string, options: { omit?: number } = {}): void {
+  const dir = path.join(root, "requirement-docs")
+  fs.mkdirSync(dir, { recursive: true })
+  TITLES.forEach((title, index) => {
+    const id = index + 1
+    if (options.omit === id) return
+    const body = id === 3
+      ? "| 指标名称 | 主题域 | 业务定义 | 计算口径 | 过滤条件 | 下钻维度 | 应用场景 |\n| --- | --- | --- | --- | --- | --- | --- |\n| 支付金额 | 交易域 | 支付成功金额 | 口径 | 空 | 时间 | 日报 |\n| 退款金额 | 交易域 | 退款金额 | 口径 | 空 | 时间 | 日报 |"
+      : id === 1
+        ? "**需求编号**：REQ-001"
+        : "内容"
+    fs.writeFileSync(
+      path.join(dir, `${String(id).padStart(2, "0")}_${title}.md`),
+      `# 交易域 开发需求\n\n## ${id}. ${title}\n\n${body}\n`,
+    )
+  })
+}
+
+function writeHandoff(root: string): string {
+  const dir = path.join(procsRoot(root), "req-doc")
+  fs.mkdirSync(dir, { recursive: true })
+  const deliveryFile = path.join(dir, "delivery-map.json")
+  fs.writeFileSync(deliveryFile, JSON.stringify(MAP))
+  fs.writeFileSync(
+    path.join(dir, "handoff.json"),
+    JSON.stringify({ version: 1, businessName: "交易域", docDir: "requirement-docs", deliveryPath: deliveryFile }),
+  )
+  return deliveryFile
+}

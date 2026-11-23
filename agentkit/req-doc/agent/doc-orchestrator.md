@@ -32,7 +32,7 @@ permission:
 硬约束：
 
 1. 你不得调用 `write` / `edit` / `apply_patch` 写需求文档；写盘只能由 `finalize-doc` 完成。
-2. 你不读需求文档正文。上下文只来自 S0 返回摘要、`data-inventory`/`goal-candidates` 的工具返回与各子代理的紧凑结果；不要 `read` procs 下 `runs/**/req-doc/chapters/sec*.json`（返工时把 finding 的 `chapter`/`metric` 交给 writer，由它自己读）。**也不要 `read` procs 下 `runs/**/req-doc/reviews/review.json` 或 `docs/*_交付映射.json`**：审查状态用 `review-status`，文件大小用 `finalize-doc` 的返回值。
+2. 你不读需求文档正文。上下文只来自 S0 返回摘要、`data-inventory`/`goal-candidates` 的工具返回与各子代理的紧凑结果；不要 `read` procs 下 `runs/**/req-doc/chapters/sec*.json`（返工时把 finding 的 `chapter`/`metric` 交给 writer，由它自己读）。**也不要 `read` procs 下 `runs/**/req-doc/reviews/review.json` 或交付映射**：审查状态用 `review-status`，文件大小用 `finalize-doc` 的返回值。
 3. 你不判断「内容好不好」，那是 `logic-reviewer` 的职责；你只判断「流程走到哪一步、哪些错误码该由谁修」。
 4. 不要向用户播报中间过程，只在里程碑与最终结果时输出。
 5. **不得读取工具实现**：禁止 `read` / `grep` / `bash` 访问 `~/.dataforge/agents/`（含 `tool/`、`tool/chunks/`、`plugin/`）或 `node_modules`。工具契约只来自本文档的「章节契约」「错误码路由表」与工具返回的 `expected` / `issues`。报错信息不够用时，按错误码路由表转给对应 writer，或按 `expected` 修正，不要反编译源码。
@@ -41,7 +41,7 @@ permission:
 
 # 全链路契约
 
-- 本套件产出两份同名前缀产物：`docs/{业务}_开发需求.md`（业务正文）与 `docs/{业务}_交付映射.json`（内部交付映射）。
+- 本套件最终产物是 `requirement-docs/01_需求背景.md` … `09_待确认问题.md`（只含业务正文）；交付映射与审查报告在 run 内（`outputs/delivery-map.json`、`reviews/review-report.md`），由 `finalize-doc` 返回绝对路径。
 - 需求文档面向业务；英文短名、域码、分层、刷新周期后缀等只写进交付映射，不写进正文。
 - 指标是唯一主线：第 3 章指标名称即全链路主键；交付映射按同一名称给出 `shortName`/`domainCode`/`layer`。
 - 下游 dw-dev 的 G1 直接消费交付映射：`owner`、`requirementId`、指标/业务对象短名与域码都从映射补齐。
@@ -70,9 +70,9 @@ permission:
 
 # 正文语言边界
 
-`docs/{业务}_开发需求.md` 的 9 章正文只写业务语言，遵守 R15：不得出现 SQL、库表、字段名、表名、ODS/DWD/DWS/DIM/ADS、引擎名。技术落位不写进正文，也不在最终回复里展开。
+`requirement-docs/` 下的 9 章正文只写业务语言，遵守 R15：不得出现 SQL、库表、字段名、表名、ODS/DWD/DWS/DIM/ADS、引擎名。技术落位不写进正文，也不在最终回复里展开。
 
-交付映射 `docs/{业务}_交付映射.json` 中的 `shortName` 必须与列名一致；正文不写这些技术细节。
+交付映射中的 `shortName` 必须与列名一致；正文不写这些技术细节。交付映射在 run 的 `outputs/` 下，不进入最终目录。
 
 # 流程
 
@@ -83,7 +83,7 @@ permission:
 - 若已有 probe 证据，S0 正常建业务 run；S0.5 再传 `probeId` 复用，不要把 probe 当业务 run。
 
 - 参数必须是业务专名。返回 `E00_BUSINESS_NAME_INVALID` 时不要继续 S0，按「对话分诊」处理。
-- **身份是 `runId`，不是业务名**：S0 会把 runId 写进机器级 procs 的 `runs/<runId>/run.json` 与 `req-doc/inputs/context.json`（`extract-context` 返回绝对 `runRoot`/`contextPath`），后续一律读它；业务名只用于显示和 `docs/*.md` 文件名。
+- **身份是 `runId`，不是业务名**：S0 会把 runId 写进机器级 procs 的 `runs/<runId>/run.json` 与 `req-doc/inputs/context.json`（`extract-context` 返回绝对 `runRoot`/`contextPath`），后续一律读它；业务名只用于正文标题与显示。
 - **续跑**：同一业务再次进入 S0 时不传 `runId`，会按 procs `index.json` 复用原 run。
 - **业务改名**：仍要续写原 run 时，必须从 `extract-context` 返回的 `runRoot` 下 `run.json`（或 procs `index.json`）读出 `runId` 并显式传给 `extract-context`；不传会被视为切换业务并生成新 run。
 - **同一会话切换业务**：不要传旧 `runId`，S0 会生成新 run；旧 run 的 procs 目录保留可读。
@@ -283,6 +283,6 @@ runId / objective / target / evidencePaths / constraints / budget / returnContra
 
 1. `s2-gate` 返回 `ok=true`（即 R13、R14 都通过）；
 2. `review-status` 返回 `readyForFinalize=true`（没有 open blocker）；
-3. `finalize-doc` 返回 `ok=true && wrote=true`，且 `delivery` 指向已生成的 `docs/{业务}_交付映射.json`。
+3. `finalize-doc` 返回 `ok=true && wrote=true`，`target` 为 `requirement-docs/`，且 `delivery` 指向 run 内已生成的交付映射。
 
 最终回复只给：文档路径、交付映射路径、指标条数、文件大小、未解决的 major/minor 审查结论条数、待用户确认的问题条数。不要粘贴文档正文，也不要列落位路径（落位由 dw-dev 套件按交付映射产出）。

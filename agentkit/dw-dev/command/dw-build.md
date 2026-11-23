@@ -13,7 +13,7 @@ subtask: false
 ## 参数
 
 - `--req <path>`：需求文档路径（新 run 必填）
-- 若只给业务名（如 `订单域`），自动解析为 `docs/订单域_开发需求.md`，并尝试同名 `docs/订单域_交付映射.json`
+- 若只给业务名（如 `订单域`），优先解析为 `requirement-docs/`（9 个章节文件）；找不到再回退旧 `docs/订单域_开发需求.md`。交付映射由 `<procsRoot>/req-doc/handoff.json` 指向，不再与文档同目录。
 - `--run-id <id>`：run 标识（缺省用日期+序号，如 `20260101_001`）
 - `--resume`：续跑最小未通过 Gate
 - `--force`：人工放行 blocked/budget_paused（写 event 审计）
@@ -23,7 +23,7 @@ subtask: false
 
 严格按 `dw-orchestrator` 状态机，不跳 Gate：
 
-1. **S0**：新 run `dw_state init { reqPath, deliveryPath }`；`deliveryPath` 缺省由 `reqPath` 推导，存在时 G1/G3 自动消费；续跑 `dw_state resume`（blocked 无 `--force` 直接停）。
+1. **S0**：新 run `dw_state init { reqPath, deliveryPath }`；`reqPath` 可以是 `requirement-docs/` 目录，`deliveryPath` 缺省时由 req-doc handoff 指针解析；存在时 G1/G3 自动消费；续跑 `dw_state resume`（blocked 无 `--force` 直接停）。
 2. **G1** → `dw-requirement-analyst` → `dw_submit_spec req_spec`（自动补齐映射字段并做文档/映射/req_spec 三方对账）→ `dw_state finish G1`。无交付映射时仍可通过，但必须把 `W14_DELIVERY_MISSING` 如实告知用户。
 3. **G2** → `dw-metric-spec` → `dw_naming metric` → `dw_submit_spec metrics` → `dw_contract metrics` → `finish G2`。
 4. **G3** → `dw-modeler` 提案 → `dw-naming-guardian` reserve → `dw-modeler` `dw_submit_contract{backfill:true}`（成功后自动渲染设计文档与章节索引）→ `dw_contract validate{checkRegistry:true}` → `finish G3`（冻结）。

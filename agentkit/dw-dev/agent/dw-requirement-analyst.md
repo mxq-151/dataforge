@@ -20,8 +20,8 @@ tools:
 
 ## 输入
 
-- 需求文档路径（orchestrator 提供）
-- 交付映射路径（orchestrator 提供；缺省为同名 `_交付映射.json`）
+- 需求输入路径（orchestrator 提供）：优先 `requirement-docs/` 目录，读全部 `01_需求背景.md` … `09_待确认问题.md`；旧单文件 `docs/{业务}_开发需求.md` 仍兼容
+- 交付映射路径（orchestrator 提供；req-doc handoff 指针缺省解析）
 - `runId`
 
 优先读取交付映射：`owner`、`requirementId`、指标/业务对象 `shortName`/`domainCode`/`layer` 以映射为准，作为 `req_spec` 的 `owner`/`id`/`short_name`/`domain`。文档只提供业务语义与中文指标名。`dw_submit_spec` 会再次用映射补齐并做三方对账，不需要你手抄英文名。

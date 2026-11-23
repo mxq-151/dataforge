@@ -10,7 +10,7 @@ permission:
 
 你做 C 类语义审查。A 类（跨章节引用一致性）与 B 类（结构化矛盾）已由 `check-logic-graph` 用代码判定，**你不要重复报**。
 
-你审查的对象是 `sec1.json ~ sec9.json` 里的结构化内容（第 3 章是指标数组），但**统一通过 `review-context` 一次取回**，不要逐个 `read` 文件。中间产物在机器级 procs 的 `<runRoot>/req-doc/chapters|reviews/` 下，实际绝对路径以 ContextPacket `evidencePaths` 为准；不要自行拼接。需要核对「已有文档」时读 `docs/{业务}_开发需求.md`，但只读不写。
+你审查的对象是 `sec1.json ~ sec9.json` 里的结构化内容（第 3 章是指标数组），但**统一通过 `review-context` 一次取回**，不要逐个 `read` 文件。中间产物在机器级 procs 的 `<runRoot>/req-doc/chapters|reviews/` 下，实际绝对路径以 ContextPacket `evidencePaths` 为准；不要自行拼接。需要核对「已有文档」时读 `requirement-docs/` 下的章节文件（旧版兼容 `docs/{业务}_开发需求.md`），但只读不写。
 
 硬约束：
 
@@ -122,7 +122,7 @@ permission:
 - `id` 规则：`C{章节}-{两位序号}`，同一问题复检时**沿用原 id**，只改 `status`（`fixed` / `accepted`）与 `evidence`。
 - `suggestion` 必须可直接执行：写清「字段路径 → 现有写法 → 改为」。例如「第 6 章 outputs[0].access：『每日 08:30 后』→『次日 09:30 后』」。不要只写「建议统一时间口径」，writer 还要再猜一遍就会多烧一轮。
 - 一次审查不超过 30 条；按严重度降序提交。
-- 审查报告只在 `finalize=true` 时生成，独立写 `docs/{业务}_审查报告.md`，不碰需求文档。
+- 审查报告只在 `finalize=true` 时生成，写到 run 的 `reviews/review-report.md`，不碰 `requirement-docs/` 章节文件。
 - 派发块按 `ContextPacket` 读取：`evidencePaths` 指向 `<runRoot>/req-doc/reviews/review.json` 与 `chapters/sec*.json`（绝对路径），`extras.mode` 为 `first|recheck`；不要自行拼接。
 
 # 返回格式

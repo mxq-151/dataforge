@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "1.2.0",
+    "kitVersion": "1.3.0",
     "tools": [
       {
         "name": "dw_contract",

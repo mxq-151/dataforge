@@ -63,8 +63,14 @@ export default tool({
   args: {
     action: z.enum(ACTIONS),
     runId: z.string().optional(),
-    reqPath: z.string().optional(),
-    deliveryPath: z.string().optional(),
+    reqPath: z
+      .string()
+      .optional()
+      .describe("需求输入：requirement-docs/ 目录，或旧 docs/{业务}_开发需求.md"),
+    deliveryPath: z
+      .string()
+      .optional()
+      .describe("交付映射路径；缺省时按旧同名规则或 req-doc handoff 指针解析"),
     stage: z.enum(GATES).optional(),
     verdict: z.enum(["pass", "fail", "blocked"]).optional(),
     reason: z.string().optional(),

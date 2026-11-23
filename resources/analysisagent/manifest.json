@@ -2,7 +2,7 @@
   "kit": "data-analysis",
   "kitVersion": "0.1.0",
   "stateDir": ".analysisagent",
-  "builtAt": "2026-11-22T18:16:10.240Z",
+  "builtAt": "2026-11-23T00:09:25.503Z",
   "files": [
     {
       "path": "agent/ana-attribution.md",
@@ -51,8 +51,8 @@
     },
     {
       "path": "plugin/guard.js",
-      "sha256": "7d6ea2083594fb85e42397829ea77b96062a2864ad023a5a98a2ecc189a1e6a6",
-      "size": 7181
+      "sha256": "208ebb1937e04c4429df6621a33c497ee92205c5c31ab8f47df328e7e56b56e3",
+      "size": 7235
     },
     {
       "path": "tool/ana-budget.js",

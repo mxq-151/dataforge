@@ -239,7 +239,7 @@ export function buildDeliveryMap(
     businessName,
     requirementId: String(ch1.requirementId).trim(),
     owner: String(ch1.dataOwner).trim(),
-    sourceDoc: `docs/${businessName}_开发需求.md`,
+    sourceDoc: "requirement-docs/",
     generatedAt,
     refresh: {
       frequency: refresh.code,

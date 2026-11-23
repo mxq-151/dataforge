@@ -1,8 +1,8 @@
 {
   "kit": "dw-dev",
-  "kitVersion": "1.2.0",
+  "kitVersion": "1.3.0",
   "stateDir": ".dwagent",
-  "builtAt": "2026-11-22T23:34:28.241Z",
+  "builtAt": "2026-11-23T00:09:25.557Z",
   "files": [
     {
       "path": "agent/dw-code-reviewer.md",
@@ -51,13 +51,13 @@
     },
     {
       "path": "agent/dw-metric-spec.md",
-      "sha256": "0341b1992d5805fce1ca4790eebdb3ad0cb9825a20eb182d7b6cf32c601b06a4",
-      "size": 2495
+      "sha256": "3b041fe106171f9cd659c481ee45d824a217c0e7d96c6bf59297e1122e6939d1",
+      "size": 2509
     },
     {
       "path": "agent/dw-modeler.md",
-      "sha256": "44ea57854cba1b9b86c283558448facc7b8dbd3d4e3b473292ede0b2f736b635",
-      "size": 3647
+      "sha256": "a6370c6adf864a64ca1bf1acc3849b20a78cbc46c8e01e346fea02019991dbd3",
+      "size": 3661
     },
     {
       "path": "agent/dw-naming-guardian.md",
@@ -66,13 +66,13 @@
     },
     {
       "path": "agent/dw-orchestrator.md",
-      "sha256": "029c6dd403cf11eca43bca90484d2bffff7ac2964e037801771e0b2ea17960ca",
-      "size": 14776
+      "sha256": "568ae99fd006a56e63fc07d94b05438738c1df5fee99878692f259919f3ed7b6",
+      "size": 14939
     },
     {
       "path": "agent/dw-requirement-analyst.md",
-      "sha256": "23edf60934f503ff6f16d5ad87ec36dd4b8217c5ecdc5df53f1b551670147e98",
-      "size": 3079
+      "sha256": "6c0109090e29aa70d21dd1147fadc3a2b9d3cadc8dedd9c267b23484dfadd40e",
+      "size": 3231
     },
     {
       "path": "agent/dw-runtime-validator.md",
@@ -81,8 +81,8 @@
     },
     {
       "path": "command/dw-build.md",
-      "sha256": "fb8f9c304a6171a61b0ea4a4020d5dc2669a87e597e01e6268636139c2279663",
-      "size": 3622
+      "sha256": "db955233dc09bdb034d25c6f0d813077b52ab00a38ee631131768868afc4aef8",
+      "size": 3790
     },
     {
       "path": "command/dw-verify.md",
@@ -91,8 +91,8 @@
     },
     {
       "path": "plugin/guard.js",
-      "sha256": "7d6ea2083594fb85e42397829ea77b96062a2864ad023a5a98a2ecc189a1e6a6",
-      "size": 7181
+      "sha256": "208ebb1937e04c4429df6621a33c497ee92205c5c31ab8f47df328e7e56b56e3",
+      "size": 7235
     },
     {
       "path": "tool/chunks/chunk-BDC7QJLJ.js",
@@ -110,19 +110,9 @@
       "size": 4343
     },
     {
-      "path": "tool/chunks/chunk-FMAGL65Z.js",
-      "sha256": "b73ca7f61d4a7b5d95249bf9ae0f37edb2cb4d27c21d3437d5378d066104d5df",
-      "size": 10803
-    },
-    {
       "path": "tool/chunks/chunk-IZ7K42ZR.js",
       "sha256": "a3663f491c16e3311f61435aacf565b3671a8f71380fb4661d11e01a25cd3250",
       "size": 11253
-    },
-    {
-      "path": "tool/chunks/chunk-K3FVFNJA.js",
-      "sha256": "7be9207a99ec857b541335dbb1214100cd99c31e84f0d7c95129ab688515fa39",
-      "size": 27864
     },
     {
       "path": "tool/chunks/chunk-KA4WKTFR.js",
@@ -135,9 +125,19 @@
       "size": 15154
     },
     {
+      "path": "tool/chunks/chunk-NC5O2CVB.js",
+      "sha256": "67c0c618f65a575e7c8b743d1d634c2dcdbb2761949f7ae8cb5c0b47b95c1aad",
+      "size": 28239
+    },
+    {
       "path": "tool/chunks/chunk-PU3OH5GQ.js",
       "sha256": "0e6c42cf1aa3704e4966159756eabb8f95eea265301e85e5cddb12043ce590f5",
       "size": 3256
+    },
+    {
+      "path": "tool/chunks/chunk-SAW6KD6U.js",
+      "sha256": "522873ad9550f1a2737f9eae6cf448f6393f1130b07dff7fd86a726083056781",
+      "size": 10803
     },
     {
       "path": "tool/chunks/chunk-UCQQHVGC.js",
@@ -161,7 +161,7 @@
     },
     {
       "path": "tool/dw_contract.js",
-      "sha256": "25ade41170de7cf5e792ae4c23c7bf540667993b4efa58cacdc22f0089368ad2",
+      "sha256": "3f89971d9c62c2dfaa3b4b158c47739c03789f8060c309bdb90df1735ac31961",
       "size": 3177
     },
     {
@@ -181,7 +181,7 @@
     },
     {
       "path": "tool/dw_docs.js",
-      "sha256": "520f7af22349e6b3a1a79a8e94b2106875efa7dc262dc70d775b88884267d8c1",
+      "sha256": "81d5a4220667b1846275f3a0dd0f82e35e101adb7ea85cae2f027795760fa167",
       "size": 3844
     },
     {
@@ -226,18 +226,18 @@
     },
     {
       "path": "tool/dw_state.js",
-      "sha256": "8c2f72fb987b954e9a724ef3d694d3992c7b6b53b16917a273c4afeea91fc371",
-      "size": 15381
+      "sha256": "3d3a1420ea65bd9eeca3b75c39324f541c3110d3b99e501f5eb6c30afb858615",
+      "size": 15686
     },
     {
       "path": "tool/dw_submit_contract.js",
-      "sha256": "3aa7419c674d55d94def4e414170e8643b7c9dc5f47e5ce14fbfa54329e3c713",
+      "sha256": "908cb786a42d59b83c94587473e6c49f1cae68738e05c724c0a585443b4f7911",
       "size": 3342
     },
     {
       "path": "tool/dw_submit_spec.js",
-      "sha256": "b1317e085bb1d58c36aa69f673cdbbee786dc8012b6dd3568cbf3f13fd509ffb",
-      "size": 4356
+      "sha256": "e5c009f341e8cd1942ec8c0bb2f68d079ca98e6a824a3884c5cbf7259583e531",
+      "size": 6612
     }
   ]
 }

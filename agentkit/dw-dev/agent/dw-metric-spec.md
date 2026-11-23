@@ -22,7 +22,7 @@ tools:
 
 - `<runRoot>/dw-dev/req_spec.yaml`
 - 需求文档
-- `docs/{业务}_交付映射.json`（若存在，口径要素以它为准）
+- req-doc 交付映射（若存在，口径要素以它为准；由 handoff 指针定位）
 - `runId`
 
 ## 产出

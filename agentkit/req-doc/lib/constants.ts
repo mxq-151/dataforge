@@ -12,6 +12,7 @@ import { nowIso, readJson, writeJsonAtomic } from "../../shared/lib/io"
 import {
   kitRoot as sharedKitRoot,
   procsIndexPath,
+  procsRoot,
   readRunMeta,
   upsertIndexRun,
   upsertRunMeta,
@@ -21,7 +22,10 @@ export { nowIso, readJson, updateJson, writeJsonAtomic, writeTextAtomic } from "
 
 // ── 路径 ────────────────────────────────────────────────────────────────
 export const RUN_FILE = "run.json"
+/** 旧单文件产物目录：仅用于读取旧文档并迁移，不再写入。 */
 export const DOCS_DIR = "docs"
+/** 最终需求文档目录：只放按章拆分的 9 个 Markdown，不含业务名/索引/交付映射。 */
+export const REQUIREMENT_DOCS_DIR = "requirement-docs"
 export const DOC_SUFFIX = "_开发需求.md"
 export const REVIEW_SUFFIX = "_审查报告.md"
 
@@ -554,16 +558,40 @@ export function secPath(root: string, id: ChapterId): string {
   return workPath(root, `sec${id}.json`)
 }
 
-export function docPath(root: string, businessName: string): string {
+/** 旧单文件路径：只读迁移入口。 */
+export function legacyDocPath(root: string, businessName: string): string {
   return path.join(root, DOCS_DIR, `${businessName}${DOC_SUFFIX}`)
 }
 
-export function deliveryPath(root: string, businessName: string): string {
-  return path.join(root, DOCS_DIR, `${businessName}${DELIVERY_SUFFIX}`)
+export function requirementDocsDir(root: string): string {
+  return path.join(root, REQUIREMENT_DOCS_DIR)
 }
 
-export function reviewReportPath(root: string, businessName: string): string {
-  return path.join(root, DOCS_DIR, `${businessName}${REVIEW_SUFFIX}`)
+/** 章节文件名：`01_需求背景.md`，打开目录即可按序阅读。 */
+export function chapterFileName(id: ChapterId): string {
+  return `${String(id).padStart(2, "0")}_${chapterDef(id).title}.md`
+}
+
+export function chapterFilePath(root: string, id: ChapterId): string {
+  return path.join(requirementDocsDir(root), chapterFileName(id))
+}
+
+/** 交付映射是机器交接产物，放在 run 的 outputs，不进入最终业务文档目录。 */
+export function deliveryOutputPath(root: string): string {
+  const runId = activeRunId(root)
+  if (!runId) throw new Error("没有 active runId；请先执行 extract-context（S0）")
+  return path.join(runDir(root, runId), "outputs", "delivery-map.json")
+}
+
+export function reviewReportRunPath(root: string): string {
+  const runId = activeRunId(root)
+  if (!runId) throw new Error("没有 active runId；请先执行 extract-context（S0）")
+  return path.join(runDir(root, runId), "reviews", "review-report.md")
+}
+
+/** req-doc → dw-dev 的机器级交接指针（不放在最终业务目录）。 */
+export function reqHandoffPath(root: string): string {
+  return path.join(procsRoot(root), "req-doc", "handoff.json")
 }
 
 export type SectionState = {

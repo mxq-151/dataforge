@@ -34,6 +34,7 @@ const BROWSE_TOOLS = new Set(["read", "grep", "glob", "list"])
 const SHELL_TOOLS = new Set(["bash", "shell"])
 
 const DOC_RE = /_开发需求\.md$/
+const REQ_DOCS_RE = /^requirement-docs(?:\/|$)/
 const EVIDENCE_DIR_RE = /^\.diag\/runs\/[^/]+\/evidence(?:\/|$)/
 const RAW_LOG_RE = /\.(?:log|out|err)$/i
 const STATE_DIRS = [".docagent", ".dwagent", ".diagagent", ".analysisagent"]
@@ -73,6 +74,7 @@ export function writeViolation(root: string, target: string): "doc" | "evidence"
   if (relative === null) return "escape"
   if (relative === "..") return "escape"
   if (DOC_RE.test(relative)) return "doc"
+  if (REQ_DOCS_RE.test(relative)) return "doc"
   if (EVIDENCE_DIR_RE.test(relative)) return "evidence"
   if (STATE_DIRS.includes(relative.split("/")[0])) return "state"
   if (BLOCKED_DIRS.includes(relative.split("/")[0])) return "blocked"
@@ -217,7 +219,9 @@ export default {
         if (SHELL_TOOLS.has(input.tool)) {
           const command = String(args.command ?? "")
           if (isKitSourceForbidden(command)) throw kitSourceError(command)
-          if (DOC_RE.test(command) && SHELL_WRITE.test(command)) throw writeError("doc", "shell 重定向")
+          if ((DOC_RE.test(command) || REQ_DOCS_RE.test(command)) && SHELL_WRITE.test(command)) {
+            throw writeError("doc", "shell 重定向")
+          }
           return
         }
 

@@ -22,7 +22,7 @@ tools:
 
 - `<runRoot>/dw-dev/req_spec.yaml`
 - `<runRoot>/dw-dev/metrics.yaml`
-- `docs/{业务}_交付映射.json`（若存在）：域码、表/列短名、分层以它为准，不得另起名
+- req-doc 交付映射（若存在，由 handoff 指针定位）：域码、表/列短名、分层以它为准，不得另起名
 - 注册表（仅读）：`dw_naming { action:"summary" }`
 - `dw_metadata { action:"engine", fqn:"<候选 FQN>" }` 查 catalog 映射
 
