@@ -12,7 +12,8 @@ import {
   Save,
   X,
   Eye,
-  Edit3
+  Edit3,
+  Network
 } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -22,9 +23,12 @@ import { knowledgeService } from '../../services/knowledge-service';
 import AddDocumentModal from './AddDocumentModal';
 import EditDocumentModal from './EditDocumentModal';
 import { appendTermTemplate, hasTermTable, TERM_TABLE_HINT } from './termTableTemplate';
+import OntologyPanel from './OntologyPanel';
 import './KnowledgeBasePanel.css';
 import './termTableHint.css';
 import { trace } from '../../../dataforge-tab-trace';
+
+type KnowledgeTab = 'documents' | 'ontology';
 
 const KnowledgeBasePanel: React.FC = () => {
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
@@ -42,6 +46,7 @@ const KnowledgeBasePanel: React.FC = () => {
   const [expandedNodes, setExpandedNodes] = useState<Set<string>>(new Set(DOC_TYPE_OPTIONS.map(opt => opt.value)));
   const [deleteConfirm, setDeleteConfirm] = useState<{ show: boolean; docId: number; docTitle: string } | null>(null);
   const [isPreviewMode, setIsPreviewMode] = useState(true);
+  const [activeTab, setActiveTab] = useState<KnowledgeTab>('documents');
 
   const fetchDocuments = useCallback(async () => {
     setLoading(true);
@@ -216,11 +221,33 @@ const KnowledgeBasePanel: React.FC = () => {
     <div className="knowledge-base-panel">
       <div className="knowledge-base-panel__header">
         <h2 className="knowledge-base-panel__title">知识库</h2>
-        <button className="knowledge-base-panel__add-btn" onClick={() => setShowAddModal(true)} title="新增文档">
-          <Plus size={16} />
-        </button>
+        <div className="knowledge-base-panel__tabs">
+          <button
+            className={`knowledge-base-panel__tab ${activeTab === 'documents' ? 'knowledge-base-panel__tab--active' : ''}`}
+            onClick={() => setActiveTab('documents')}
+          >
+            <FileText size={14} />
+            <span>文档</span>
+          </button>
+          <button
+            className={`knowledge-base-panel__tab ${activeTab === 'ontology' ? 'knowledge-base-panel__tab--active' : ''}`}
+            onClick={() => setActiveTab('ontology')}
+          >
+            <Network size={14} />
+            <span>本体信息</span>
+          </button>
+        </div>
+        {activeTab === 'documents' && (
+          <button className="knowledge-base-panel__add-btn" onClick={() => setShowAddModal(true)} title="新增文档">
+            <Plus size={16} />
+          </button>
+        )}
       </div>
 
+      {activeTab === 'ontology' && <OntologyPanel />}
+
+      {activeTab === 'documents' && (
+      <>
       <div className="knowledge-base-panel__search">
         <Search size={14} className="knowledge-base-panel__search-icon" />
         <input
@@ -468,6 +495,8 @@ const KnowledgeBasePanel: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

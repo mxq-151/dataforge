@@ -690,3 +690,43 @@
 .knowledge-base-panel__confirm-btn--danger:hover {
   background-color: #d32f2f;
 }
+
+/* ---------- 顶栏 Tab 切换（文档 / 本体信息） ---------- */
+
+.knowledge-base-panel__tabs {
+  display: flex;
+  gap: 4px;
+  margin-left: auto;
+  margin-right: 10px;
+}
+
+.knowledge-base-panel__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: none;
+  background: transparent;
+  color: #9d9d9d;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 12px;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.knowledge-base-panel__tab:hover {
+  background-color: #3c3c3c;
+  color: #ffffff;
+}
+
+.knowledge-base-panel__tab--active {
+  background-color: #0e639c;
+  color: #ffffff;
+}
+
+/* 本体面板占满 header 之下的剩余空间 */
+.knowledge-base-panel > .ontology-panel {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
