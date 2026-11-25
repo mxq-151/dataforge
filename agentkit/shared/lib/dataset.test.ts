@@ -183,6 +183,48 @@ describe("数据集完整性断言", () => {
     })
     const result = await loadDataset("proj")
     expect(result).toMatchObject({ status: "not_found", code: "E_DATASET_NOT_FOUND" })
+    if (result.status !== "not_found") return
+    // 未 stub /snapshots → 目录请求 404：错误信息应保留两路检查结果与可行动建议
+    expect(result.message).toContain("快照目录不可用")
+    expect(result.message).toContain("发布快照")
+  })
+
+  it("没有 generation 记录但面板发布过快照：兜底取最新快照，来源标 manual", async () => {
+    stubRoutes({
+      "/ingest/generations?projectKey=proj": { code: 200, data: [] },
+      "/snapshots?projectKey=proj": {
+        code: 200,
+        data: {
+          outcome: "ok",
+          retryable: false,
+          data: [
+            { snapshotId: "snap-1", projectKey: "proj", purpose: "manual", entityCount: 3, createdAt: "2026-11-25T11:15:00Z" },
+            { snapshotId: "snap-0", projectKey: "proj", purpose: "manual", entityCount: 1, createdAt: "2026-11-24T09:00:00Z" },
+          ],
+          meta: { instanceVersion: 5 },
+        },
+      },
+      "/snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
+    })
+    const result = await loadDataset("proj")
+    expect(result.status).toBe("ok")
+    if (result.status !== "ok") return
+    expect(result.data.resolvedBy).toBe("manual")
+    expect(result.data.snapshotId).toBe("snap-1")
+    expect(result.data.generationId).toBeUndefined()
+    expect(result.data.usable).toBe(true)
+    expect(result.data.issues.map((issue) => issue.code)).toContain("E_MANIFEST_MISSING")
+    expect(datasetSummary(result.data).manifestGate).toBeNull()
+  })
+
+  it("兜底时快照目录不可用：错误信息保留两路检查结果", async () => {
+    stubRoutes({
+      "/ingest/generations?projectKey=proj": { code: 200, data: [] },
+    })
+    const result = await loadDataset("proj")
+    expect(result).toMatchObject({ status: "not_found", code: "E_DATASET_NOT_FOUND" })
+    if (result.status !== "not_found") return
+    expect(result.message).toContain("快照目录不可用")
   })
 
   it("快照 projectKey 与请求不一致直接拒绝", async () => {

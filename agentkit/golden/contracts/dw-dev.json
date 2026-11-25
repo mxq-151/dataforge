@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "2.0.0",
+    "kitVersion": "2.2.0",
     "tools": [
       {
         "name": "dw-check",
@@ -113,6 +113,39 @@
           "missing",
           "ok",
           "runId"
+        ]
+      },
+      {
+        "name": "dw-metric-context",
+        "description": "G2 前置：按 metric entityId（或 db+code）取指标口径与引用清洗版本（specDigest；v1.5 另含 phaseMode/targetEngines），并列出 materializes 该指标的交付对象。生成 DDL/ETL 前必须调用；answerability/gaps 原样转述，禁止用需求文档二次推断口径。",
+        "args": [
+          "runId",
+          "projectKey",
+          "entityId",
+          "db",
+          "code"
+        ],
+        "returns": [
+          "answerability",
+          "available",
+          "caliberNote",
+          "cleaningVersions",
+          "code",
+          "deliveries",
+          "deliveriesNote",
+          "entityId",
+          "entityType",
+          "expected",
+          "gaps",
+          "message",
+          "metric",
+          "next",
+          "note",
+          "ok",
+          "projectKey",
+          "retryable",
+          "sourceTableEntityId",
+          "treatAs"
         ]
       },
       {

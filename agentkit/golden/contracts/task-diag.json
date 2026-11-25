@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "1.0.0",
+    "kitVersion": "1.1.0",
     "tools": [
       {
         "name": "diag-budget",
@@ -364,6 +364,47 @@
           "resultState",
           "runId",
           "warnings"
+        ]
+      },
+      {
+        "name": "diag-ontology-impact",
+        "description": "本体影响面：按表 entityId 给出读写任务/依赖任务/质量结论，或按任务 jobName 给出读/写表与上下游任务。血缘未采集或不完整时必须在结论中标注，空列表不得当「无依赖」。",
+        "args": [
+          "projectKey",
+          "tableEntityId",
+          "jobName"
+        ],
+        "returns": [
+          "ambiguous",
+          "at",
+          "available",
+          "candidates",
+          "code",
+          "coverage",
+          "coverageNote",
+          "domains",
+          "downstreamTasks",
+          "expected",
+          "fields",
+          "jobName",
+          "message",
+          "mode",
+          "next",
+          "note",
+          "ok",
+          "projectKey",
+          "qualityConclusions",
+          "readTasks",
+          "readsTables",
+          "resolved",
+          "retryable",
+          "table",
+          "tableEntityId",
+          "task",
+          "treatAs",
+          "upstreamTasks",
+          "writeTasks",
+          "writesTables"
         ]
       },
       {

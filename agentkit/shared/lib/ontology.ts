@@ -119,6 +119,17 @@ export type GenerationDetailVO = GenerationVO & {
   gate?: JsonObject | null
 }
 
+/** 快照目录头（GET /snapshots 列表项；entities 恒空，完整实体走 getSnapshot 的 SnapshotVO）。 */
+export type SnapshotHeaderVO = {
+  snapshotId: string
+  projectKey: string
+  purpose?: string | null
+  label?: string | null
+  instanceVersion?: number | null
+  entityCount?: number | null
+  createdAt?: string | null
+}
+
 export type ReleaseDetailVO = {
   releaseVersion: string
   checksumSha256?: string | null
@@ -541,6 +552,18 @@ export function getGeneration(generationId: string): Promise<OntologyResult<Gene
   return plainRequest<GenerationDetailVO>(`${PREFIX}/ingest/generations/${encodeURIComponent(generationId)}`)
 }
 
+/**
+ * 快照目录（按创建时间倒序，只回头信息）。
+ *
+ * 生成管线会自己建快照，但「面板手工发布 / POST /snapshots」只固化快照、
+ * 不写 generation 记录——这里是没有 generation 线索时发现可用数据集的唯一入口。
+ */
+export function listSnapshots(projectKey: string, limit = 5): Promise<OntologyResult<SnapshotHeaderVO[]>> {
+  return ontologyRequest<SnapshotVO[]>(`${PREFIX}/snapshots`, {
+    query: { projectKey, limit },
+  })
+}
+
 // ── 词汇与约束 ──────────────────────────────────────────────────────
 
 export function latestRelease(): Promise<OntologyResult<ReleaseDetailVO>> {
@@ -785,6 +808,23 @@ export function listApprovals(params: { kind?: string; decision?: string; limit?
   if (params.decision) query.decision = params.decision
   query.limit = params.limit ?? 50
   return plainRequest<ApprovalRecordVO[]>(`${PREFIX}/ingest/approvals`, { query })
+}
+
+/** 手工提案：把 agent 侧推断的实体数组直接落成 pending approval（不经过服务端 LLM）。 */
+export function createProposalApproval(params: {
+  projectKey: string
+  subjectKey: string
+  payloadJson: string
+}): Promise<OntologyResult<ApprovalRecordVO>> {
+  return plainRequest<ApprovalRecordVO>(`${PREFIX}/ingest/approvals`, {
+    method: "POST",
+    body: {
+      kind: "proposal",
+      subjectKey: params.subjectKey,
+      projectKey: params.projectKey,
+      payloadJson: params.payloadJson,
+    },
+  })
 }
 
 export const APPROVAL_DECISIONS = ["accept", "reject", "override"] as const

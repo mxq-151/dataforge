@@ -43,7 +43,7 @@ function strOf(payload: Record<string, unknown>, keys: readonly string[]): strin
 
 const def = tool({
   description:
-    "G2 前置：按 metric entityId（或 db+code）取指标口径与引用清洗版本（specDigest），并列出 materializes 该指标的交付对象。生成 DDL/ETL 前必须调用；answerability/gaps 原样转述，禁止用需求文档二次推断口径。",
+    "G2 前置：按 metric entityId（或 db+code）取指标口径与引用清洗版本（specDigest；v1.5 另含 phaseMode/targetEngines），并列出 materializes 该指标的交付对象。生成 DDL/ETL 前必须调用；answerability/gaps 原样转述，禁止用需求文档二次推断口径。",
   args: {
     runId: z.string().optional().describe("dw-dataset 返回的 runId（用它的 projectKey）"),
     projectKey: z.string().optional().describe("项目 key；给了 runId 时可省略"),
@@ -120,6 +120,9 @@ const def = tool({
               "effectiveFrom",
               "effectiveTo",
               "version",
+              // v1.5：相位编排与引擎绑定（targetEngines 是 bindsEngine 的 payload 镜像，冲突以关系为准）
+              "phaseMode",
+              "targetEngines",
             ]),
           })),
           deliveries,

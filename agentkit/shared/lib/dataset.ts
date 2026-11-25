@@ -5,17 +5,20 @@
  * - 快照自身不携带 quarantined / notCovered / unverifiedScope，必须与 manifest 成对判断；
  * - §5.2 硬要求：`entityCount == 实际返回数`、`meta.instanceVersion == snapshot.instanceVersion`，
  *   任一不一致整份读面按 `unknown` 处理，不得降级成「部分可用」；
- * - 数据集发现优先显式 `snapshotId`；未显式给出时取最新 `succeeded` generation 的 manifest.snapshotId，
- *   并明确标注来源，避免把「最新」当成「本次 run 钉住的版本」。
+ * - 数据集发现优先显式 `snapshotId`；未显式给出时先取最新 `succeeded` generation 的
+ *   manifest.snapshotId，没有 generation 记录时兜底取「最近发布的快照」（面板手工发布，
+ *   来源标 manual），并明确标注来源，避免把「最新」当成「本次 run 钉住的版本」。
  */
 import {
   getGeneration,
   getSnapshot,
   listGenerations,
+  listSnapshots,
   type GenerationVO,
   type JsonObject,
   type OntologyEntityVO,
   type OntologyResult,
+  type SnapshotHeaderVO,
   type SnapshotVO,
 } from "./ontology"
 
@@ -53,7 +56,7 @@ export type DatasetManifest = {
   unverifiedScope: string[]
 }
 
-export type DatasetSource = "explicit" | "generation"
+export type DatasetSource = "explicit" | "generation" | "manual"
 
 export type DatasetStatus = "ok" | "partial" | "unknown"
 
@@ -407,6 +410,18 @@ async function pickGeneration(
   return { status: "ok", data: { generation: succeeded[0], all }, raw: listed.raw }
 }
 
+/** 无 generation 可用时兜底查快照目录，并把两路检查结果合成一条可行动的错误。 */
+function datasetNotFoundMessage(
+  picked: { message: string },
+  manual: OntologyResult<SnapshotHeaderVO[]>,
+): string {
+  const snapshotNote = manual.status === "ok"
+    ? `快照目录里也没有已发布快照（${asArray<SnapshotHeaderVO>(manual.data).length} 条）。`
+    : `快照目录不可用（${manual.code}）。`
+  return `${picked.message}${snapshotNote}` +
+    "可在平台触发生成并等 status=succeeded，或在知识库本体面板点「发布快照」后重试。"
+}
+
 /**
  * 解析并装载数据集。
  *
@@ -427,22 +442,43 @@ export async function loadDataset(
   }
 
   let snapshotId = options.snapshotId?.trim() || undefined
-  const resolvedBy: DatasetSource = snapshotId ? "explicit" : "generation"
+  let resolvedBy: DatasetSource = snapshotId ? "explicit" : "generation"
   let generation: GenerationVO | undefined
   let generationList: GenerationVO[] = []
 
   if (!snapshotId) {
     const picked = await pickGeneration(projectKey, options.limitGenerations ?? 20)
-    if (picked.status !== "ok") return picked
-    generation = picked.data.generation
-    generationList = picked.data.all
-    snapshotId = str(generation.snapshotId)
-    if (!snapshotId) {
-      return {
-        status: "not_found",
-        code: "E_DATASET_NOT_FOUND",
-        message: `generation ${generation.generationId} 标记 succeeded 但没有 snapshotId`,
-        retryable: false,
+    if (picked.status !== "ok") {
+      // 生成记录缺失 ≠ 没有数据：面板「发布快照」/ 手工 POST /snapshots 只固化快照、
+      // 不写 generation。兜底取最近发布的快照（来源标 manual），不要逼用户抄 snapshotId。
+      const manual = await listSnapshots(projectKey, 5)
+      const published = manual.status === "ok"
+        ? asArray<SnapshotHeaderVO>(manual.data)
+            .filter((item) => str(item.snapshotId))
+            .sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))
+        : []
+      const latest = published[0]
+      if (!latest) {
+        return {
+          status: "not_found",
+          code: "E_DATASET_NOT_FOUND",
+          message: datasetNotFoundMessage(picked, manual),
+          retryable: false,
+        }
+      }
+      snapshotId = str(latest.snapshotId)
+      resolvedBy = "manual"
+    } else {
+      generation = picked.data.generation
+      generationList = picked.data.all
+      snapshotId = str(generation.snapshotId)
+      if (!snapshotId) {
+        return {
+          status: "not_found",
+          code: "E_DATASET_NOT_FOUND",
+          message: `generation ${generation.generationId} 标记 succeeded 但没有 snapshotId`,
+          retryable: false,
+        }
       }
     }
   }

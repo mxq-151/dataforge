@@ -32,19 +32,37 @@ permission:
    - `rejected>0` → 把 `items` 里的拒绝原因逐条原样列出（含具体 R-* 违规）；
    - `written>0` → 列出已写提案（approval 编号 + 实体），等待人工签核。
 
-## D：查状态 / 签核 / 生效
+## 清洗域（v1.5）：需求先写全，再提
 
-1. `bld-approval({ action: "list", kind: "proposal", state: "pending" })` 列待签核记录（id / subjectKey / confidence）。
-2. 用户明确说"接受/拒绝/改判 #id" → `bld-approval({ action: "decide", approvalId, decision, note })`；`decision` 逐字映射用户的话。
-3. 用户明确说"生效" → `bld-approval({ action: "apply", approvalId })`；`applied=true` 汇报生效实体；`applied=false` 逐条转述 `violations`。
-4. 用户只问状态或语焉不详 → 只 list，不动 decide/apply。
+服务端清洗模型已升到 v1.5（原子规则 + 组合规则 + 表达式 IR + 多表关联）。清洗域需求至少覆盖：
+
+1. **源表与列**：版本级 sourceTable；规则涉及的字段写「表/列」全名，不要只给中文业务名。
+2. **动作与参数**：filter-rows 的 `keep` 只能是 `matching` / `non-matching`；derive-field / derive-aggregate / derive-window 给赋值字段与表达式意图（聚合键、窗口分区）；fill-missing 说明 strategy 与回填来源；不要给 SQL 字符串。
+3. **多表关联**：每张关联表给 table、kind（left/inner）、左右键、扇出证据（有 uniqueKeys 证据才说 verified，否则按 declared 提，等人工确认），最多 2 个 join；跨表字段必须走 tableJoins 或 subquery。
+4. **关联表清洗状态**：关联表已清洗就给 cleaningRef（清洗版本 id）；给不出就明说，该版本会被标 `cleaningUnverified`。
+5. **目标层级**：字段级（fields）还是行级（keyFields 只列主表键，关联表字段不算）；物化默认 logical，只有用户明确要输出表才提 materialized（需 outputTable + jobRef）。
+6. **组合规则**（顺序/条件/迭代）：说明子规则是否同相位——fixed-phases 下必须同相位，跨相位编排只能 stage-graph。
+
+缺项就问一句补齐，不要让用户"先提一版让校验器去拒"。
 
 ## 提案被拒的常见路径（转述时可附一句去哪补）
 
 - 引用了输入包之外的表/列 → 先在平台同步元数据，或调整需求范围；
 - `domainCode 不在域目录` → 先完成主题域登记（域登记不经过本套件）；
 - `usesDimension/materializes 引用的实体未确认` → 先走对应域（Dimension / Metric）提案并签核生效，再重提消费域；
-- `R-CL5` 清洗参数缺失 → 需求里补齐参数面，不要让用户"先提了再说"。
+- `R-CL5` 清洗参数缺失 → 需求里补齐参数面，不要让用户"先提了再说"；
+- `R-CL21` 表达式/谓词结构不合法（字段闭包、in 形态、聚合/窗口落点） → 让用户补全字段与表达式意图，不要把 SQL 或自由形态塞进 params；
+- `R-CL22` 组合规则相位冲突 → fixed-phases 下子规则改同相位，跨相位整体改 stage-graph；
+- `R-CL33` 多表关联被拒（表未登记、键不匹配或不在链上、重复 join、inner+non-matching） → 按提示改 join 声明；`fanoutEvidence=verified` 需关联表 uniqueKeys 覆盖右键，否则按 declared 转人工；
+- `R-CL34` / `CLEANING_JOIN_UNDECLARED` 跨表字段未声明关联 → 补 tableJoins 或改 subquery，不得直接引用别的表字段；
+- `cleaningUnverified`（warn）关联表未给 cleaningRef → 明确告知该过滤结果按未验证清洗态处理。
+
+## D：查状态 / 签核 / 生效
+
+1. `bld-approval({ action: "list", kind: "proposal", state: "pending" })` 列待签核记录（id / subjectKey / confidence）。
+2. 用户明确说"接受/拒绝/改判 #id" → `bld-approval({ action: "decide", approvalId, decision, note })`；`decision` 逐字映射用户的话。
+3. 用户明确说"生效" → `bld-approval({ action: "apply", approvalId })`；`applied=true` 汇报生效实体；`applied=false` 逐条转述 `violations`。
+4. 用户只问状态或语焉不详 → 只 list，不动 decide/apply。
 
 # 汇报纪律
 

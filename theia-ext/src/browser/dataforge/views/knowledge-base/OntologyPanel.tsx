@@ -12,10 +12,14 @@ import {
   Link2,
   Boxes,
   ShieldCheck,
-  Flag
+  Flag,
+  Activity,
+  Camera
 } from 'lucide-react';
 import { ontologyApi } from '../../api/ontology';
-import type { OntologyEntity, ReleaseDetailVO, ReleaseConstraints, ReleaseVocabulary } from '../../api/ontology';
+import type { OntologyEntity, ReleaseDetailVO, ReleaseConstraints, ReleaseVocabulary, SnapshotVO } from '../../api/ontology';
+import { ApiError } from '../../api';
+import { splitEntityClasses, formatRelationDomains } from './vocabulary-view';
 import './OntologyPanel.css';
 
 const DEFAULT_PROJECT_KEY = 'tpcds';
@@ -64,6 +68,38 @@ const OntologyPanel: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expandedDomains, setExpandedDomains] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
+  const [snapshots, setSnapshots] = useState<SnapshotVO[]>([]);
+  /** 旧后端没有 GET /snapshots：降级成"只显示本次会话发布出来的快照"。 */
+  const [snapshotListSupported, setSnapshotListSupported] = useState(true);
+  const [publishing, setPublishing] = useState(false);
+  const [publishNotice, setPublishNotice] = useState<string | null>(null);
+
+  /**
+   * 快照目录。这是「智能体能不能读」的唯一判据：
+   * 生成管线会自己建快照，直连播种（seed）不会，所以播种后必须显式发布一次。
+   */
+  const loadSnapshots = useCallback(async (key: string) => {
+    try {
+      const res = await ontologyApi.listSnapshots({ projectKey: key, limit: 5 });
+      const envelope = res.data;
+      if (res.code === 200 && envelope && envelope.outcome === 'ok') {
+        setSnapshots(envelope.data ?? []);
+        setSnapshotListSupported(true);
+        return;
+      }
+      setSnapshots([]);
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : 0;
+      // 404/405 = 后端还没部署列表接口（不影响发布按钮本身）。
+      // 这种降级下不清空快照列表：保留本次会话「发布」返回的那条，避免刚发布就消失。
+      if (code === 404 || code === 405) {
+        setSnapshotListSupported(false);
+        return;
+      }
+      setSnapshotListSupported(true);
+      setSnapshots([]);
+    }
+  }, []);
 
   const loadOntology = useCallback(async (key: string) => {
     setLoading(true);
@@ -90,7 +126,8 @@ const OntologyPanel: React.FC = () => {
 
   useEffect(() => {
     loadOntology(projectKey);
-  }, [loadOntology, projectKey]);
+    loadSnapshots(projectKey);
+  }, [loadOntology, loadSnapshots, projectKey]);
 
   /** projectKey 筛选：草稿回车 / 失焦 / 点加载按钮才提交，避免逐键请求。 */
   const applyProject = () => {
@@ -108,8 +145,9 @@ const OntologyPanel: React.FC = () => {
     setErrorMessage(null);
     try {
       const res = await ontologyApi.seedTpcds({ projectKey });
-      if (res.code === 200 && res.data && res.data.outcome === 'ok' && res.data.data) {
-        const r = res.data.data;
+      // seed 返回外层 Result，data 直接就是 SeedResultVO（无内层 outcome 信封）
+      if (res.code === 200 && res.data) {
+        const r = res.data;
         const parts = [
           `表 ${r.tablesParsed}`,
           `字段 ${r.columnsParsed}`,
@@ -120,17 +158,58 @@ const OntologyPanel: React.FC = () => {
         if (r.rejected > 0) {
           parts.push(`拒绝 ${r.rejected}`);
         }
-        setSeedResult(`导入完成：${parts.join(' · ')}（${r.ddlPath}）`);
+        setSeedResult(`导入完成：${parts.join(' · ')}（${r.ddlPath}）· 当前态已更新，需「发布快照」后智能体才可读`);
         await loadOntology(projectKey);
       } else {
-        const detail = res.data?.error ? `${res.data.error.code} ${res.data.error.message}` : `HTTP ${res.code}`;
-        setErrorMessage(`导入失败: ${detail}`);
+        setErrorMessage(`导入失败: ${res.message || `HTTP ${res.code}`}`);
       }
     } catch (error) {
       console.error('导入失败:', error);
       setErrorMessage('导入失败：后端不可达或未授权');
     } finally {
       setSeeding(false);
+    }
+  };
+
+  /**
+   * 发布快照：把当前态固化成不可变快照（purpose=manual）。
+   *
+   * 直连播种绕过生成管线，不会留下 generation 记录；req-dataset 只认
+   * 「succeeded generation + snapshotId」或显式 snapshotId，所以这里是
+   * 「面板看得到 → 智能体读得到」之间的那一步。
+   */
+  const handlePublish = async () => {
+    setPublishing(true);
+    setPublishNotice(null);
+    setErrorMessage(null);
+    try {
+      const res = await ontologyApi.publishSnapshot({ projectKey });
+      const envelope = res.data;
+      if (res.code === 200 && envelope && envelope.outcome === 'ok' && envelope.data) {
+        const vo = envelope.data;
+        setPublishNotice(
+          `已发布快照 ${vo.snapshotId}（${vo.entityCount ?? 0} 个实体，实例版本 v${vo.instanceVersion ?? '-'}）`
+        );
+        setSnapshots(prev => [vo, ...prev.filter(item => item.snapshotId !== vo.snapshotId)].slice(0, 5));
+        await loadSnapshots(projectKey);
+      } else {
+        const detail = envelope?.error ? `${envelope.error.code} ${envelope.error.message}` : `HTTP ${res.code}`;
+        setErrorMessage(`发布失败: ${detail}`);
+      }
+    } catch (error) {
+      console.error('发布失败:', error);
+      setErrorMessage(`发布失败：${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const copySnapshotId = async (snapshotId: string) => {
+    try {
+      await navigator.clipboard.writeText(snapshotId);
+      setPublishNotice(`已复制 snapshotId：${snapshotId}`);
+    } catch {
+      setPublishNotice(`snapshotId：${snapshotId}`);
     }
   };
 
@@ -239,6 +318,19 @@ const OntologyPanel: React.FC = () => {
   const fieldCount = entities.filter(e => e.entityType === 'SourceField').length;
   const requirementCount = entities.length - tableCount - fieldCount - domains.length;
 
+  const latestSnapshot = snapshots[0] ?? null;
+  const formatSnapshotTime = (value: string | null | undefined): string => {
+    if (!value) {
+      return '';
+    }
+    const at = new Date(value);
+    if (Number.isNaN(at.getTime())) {
+      return value;
+    }
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+  };
+
   return (
     <div className="ontology-panel">
       <div className="ontology-panel__header">
@@ -284,13 +376,60 @@ const OntologyPanel: React.FC = () => {
           </button>
           <button
             className="ontology-panel__btn"
-            onClick={() => loadOntology(projectKey)}
+            onClick={() => {
+              loadOntology(projectKey);
+              loadSnapshots(projectKey);
+            }}
             disabled={loading}
-            title="刷新"
+            title="刷新当前态与快照"
           >
             <RefreshCw size={13} className={loading ? 'ontology-panel__spin' : ''} />
           </button>
         </div>
+      </div>
+
+      <div className="ontology-panel__release">
+        <span className="ontology-panel__release-item" title="当前态：知识库/本体模型读的是可变实例图，seed 直接写这里">
+          <Activity size={12} />
+          当前态 {instanceVersion !== null ? `v${instanceVersion}` : '—'} · {entities.length} 个实体
+        </span>
+        {latestSnapshot ? (
+          <button
+            className="ontology-panel__release-item ontology-panel__release-item--snapshot"
+            onClick={() => copySnapshotId(latestSnapshot.snapshotId)}
+            title={`点击复制 snapshotId（智能体侧用 --snapshot ${latestSnapshot.snapshotId}）`}
+          >
+            <Camera size={12} />
+            最近快照 {latestSnapshot.snapshotId.slice(0, 13)}… · {latestSnapshot.entityCount ?? 0} 实体
+            {formatSnapshotTime(latestSnapshot.createdAt) && ` · ${formatSnapshotTime(latestSnapshot.createdAt)}`}
+          </button>
+        ) : (
+          <span
+            className="ontology-panel__release-item ontology-panel__release-item--missing"
+            title={
+              snapshotListSupported
+                ? '该命名空间没有发布过快照：智能体只能读快照，点右侧「发布快照」固化当前态'
+                : '后端未提供快照列表接口（需升级 dataforge-server），此状态下仍可直接发布'
+            }
+          >
+            <Camera size={12} />
+            无发布快照，智能体读不到（需先发布）
+          </span>
+        )}
+        <span className="ontology-panel__release-spacer" />
+        <button
+          className="ontology-panel__btn ontology-panel__btn--primary"
+          onClick={handlePublish}
+          disabled={publishing || entities.length === 0}
+          title={
+            entities.length === 0
+              ? '当前态没有实体，先导入或触发生成'
+              : '把当前态固化成不可变快照，供 req-dataset 只读（不改动实体）'
+          }
+        >
+          <Camera size={13} />
+          {publishing ? '发布中...' : '发布快照'}
+        </button>
       </div>
 
       <div className="ontology-panel__stats">
@@ -298,11 +437,15 @@ const OntologyPanel: React.FC = () => {
         <span className="ontology-panel__stat"><Table2 size={12} /> 表 {tableCount}</span>
         <span className="ontology-panel__stat"><Hash size={12} /> 字段 {fieldCount}</span>
         <span className="ontology-panel__stat"><Flag size={12} /> 需求实体 {requirementCount}</span>
-        {instanceVersion !== null && (
-          <span className="ontology-panel__stat">实例版本 v{instanceVersion}</span>
-        )}
         {truncated && <span className="ontology-panel__stat ontology-panel__stat--warn">结果已截断</span>}
       </div>
+
+      {publishNotice && (
+        <div className="ontology-panel__notice ontology-panel__notice--ok">
+          <Camera size={13} />
+          <span>{publishNotice}</span>
+        </div>
+      )}
 
       {seedResult && (
         <div className="ontology-panel__notice ontology-panel__notice--ok">
@@ -728,6 +871,7 @@ export const VocabularyPanel: React.FC = () => {
   }, [loadRelease]);
 
   const vocab: ReleaseVocabulary | null = release?.vocabulary || null;
+  const classSplit = vocab ? splitEntityClasses(vocab.entityClasses) : { concrete: [], abstract: [] };
   const enumEntries = vocab
     ? Object.entries(vocab.vocabularies || {}).filter(([, value]) => Array.isArray(value))
     : [];
@@ -780,7 +924,7 @@ export const VocabularyPanel: React.FC = () => {
           )}
           {vocab.description && <p className="ontology-panel__description">{vocab.description}</p>}
 
-      <div className="ontology-panel__section-title">实体类（OWL Class，{vocab.entityClasses.length}）</div>
+      <div className="ontology-panel__section-title">实体类（OWL Class，{classSplit.concrete.length}）</div>
       <table className="ontology-panel__columns">
         <thead>
           <tr>
@@ -790,7 +934,7 @@ export const VocabularyPanel: React.FC = () => {
           </tr>
         </thead>
         <tbody>
-          {vocab.entityClasses.map(cls => (
+          {classSplit.concrete.map(cls => (
             <tr key={cls.name}>
               <td className="ontology-panel__td-type">{cls.name}</td>
               <td>{cls.label || '—'}</td>
@@ -810,6 +954,22 @@ export const VocabularyPanel: React.FC = () => {
         </tbody>
       </table>
 
+      {classSplit.abstract.length > 0 && (
+        <>
+          <div className="ontology-panel__section-title">
+            抽象父类（类层次，不计实体数，{classSplit.abstract.length}）
+          </div>
+          <div className="ontology-panel__chips">
+            {classSplit.abstract.map(cls => (
+              <span key={cls.name} className="ontology-panel__badge" title={cls.label || cls.name}>
+                {cls.name}
+                {cls.label ? ` · ${cls.label}` : ''}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+
       <div className="ontology-panel__section-title">关系（OWL Property，{vocab.relations.length}）</div>
       <table className="ontology-panel__columns">
         <thead>
@@ -824,7 +984,7 @@ export const VocabularyPanel: React.FC = () => {
           {vocab.relations.map(rel => (
             <tr key={rel.name}>
               <td className="ontology-panel__td-type">{rel.name}</td>
-              <td>{rel.domain || '—'}</td>
+              <td>{formatRelationDomains(rel) || '—'}</td>
               <td>{rel.range || '—'}</td>
               <td>{rel.multiValued ? '✓' : '—'}</td>
             </tr>

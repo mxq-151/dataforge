@@ -46,6 +46,7 @@ permission:
 
 1. 对需求文档涉及的每个指标，调 `dw-metric-context({ runId, entityId | db+code })`：
    - 拿到 `metric.caliber / timeBinding / caliberVersion / caliberEffectiveFrom` 与 `cleaningVersions[].specDigest`；
+   - 清洗版本若带 `phaseMode` / `targetEngines`（v1.5），生成 ETL 时按声明的相位编排与引擎方言；`targetEngines` 只是 `bindsEngine` 的镜像，与关系冲突时先向用户确认；
    - `available=false`（本体没有该指标）→ 当缺口转述并停止，不要按需求文档猜口径；
    - `gaps` 非空 → 把缺口原样列入汇报；`caliberNote` 提示口径版本时先向用户确认再生成。
 2. 生成 DDL/ETL/设计文档时引用 `specDigest` 与口径版本，不从需求文档二次推断口径。

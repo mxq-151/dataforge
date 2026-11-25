@@ -2,7 +2,7 @@
   "kit": "task-diag",
   "kitVersion": "1.1.0",
   "stateDir": ".diagagent",
-  "builtAt": "2026-11-25T07:42:45.440Z",
+  "builtAt": "2026-11-25T12:19:50.873Z",
   "files": [
     {
       "path": "agent/diag-clickhouse.md",
@@ -186,7 +186,7 @@
     },
     {
       "path": "tool/diag-ontology-impact.js",
-      "sha256": "8d07b10b949cd5c76844eeac27b52ee890dd58e11e83a3c4d810c1a4da0b0141",
+      "sha256": "32f98d15d1178d1df61f780fa17a5f998c578c15197f996915ec05c8746cbce3",
       "size": 11543
     },
     {

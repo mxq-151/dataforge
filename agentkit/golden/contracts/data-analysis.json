@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "2.0.0",
+    "kitVersion": "2.1.0",
     "tools": [
       {
         "name": "ana-compose-sql",
@@ -30,6 +30,36 @@
           "perMetric",
           "runId",
           "sql"
+        ]
+      },
+      {
+        "name": "ana-context",
+        "description": "S1.5：取单个指标的读方上下文（口径、时间语义、维度层级/值映射、清洗版本、读写任务、每类分析的可回答性 answerability 与缺口 gaps）。趋势/同比/归因/下钻/值过滤/异常类问题在给结论前必须调用；answerable=false 时拒绝给结论并转述 reason。",
+        "args": [
+          "runId",
+          "projectKey",
+          "entityId"
+        ],
+        "returns": [
+          "answerability",
+          "available",
+          "cleaningVersions",
+          "code",
+          "dimensions",
+          "entityId",
+          "entityType",
+          "gaps",
+          "message",
+          "metric",
+          "next",
+          "note",
+          "ok",
+          "projectKey",
+          "retryable",
+          "sourceTableEntityId",
+          "tasks",
+          "treatAs",
+          "unanswerable"
         ]
       },
       {
@@ -150,6 +180,27 @@
           "runId",
           "total",
           "truncated"
+        ]
+      },
+      {
+        "name": "ana-term",
+        "description": "把用户的说法（如「华东」「净销售额」）解析成 L1 业务术语。status=TERM_AMBIGUOUS 时返回候选列表（必须让用户选，禁止自行挑一个）；TERM_UNRESOLVED 表示未命中（转述并建议补术语，禁止模糊匹配硬用）。检索/回答前先用它落键。",
+        "args": [
+          "query",
+          "domainCode",
+          "locale"
+        ],
+        "returns": [
+          "candidates",
+          "code",
+          "matchedBy",
+          "message",
+          "next",
+          "ok",
+          "query",
+          "retryable",
+          "status",
+          "term"
         ]
       }
     ],
