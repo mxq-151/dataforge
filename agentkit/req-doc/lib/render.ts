@@ -1,359 +1,433 @@
-/**
- * JSON → Markdown 渲染、单元格安全断言、增量合并 mergeDocs。
- *
- * 转义策略：不做字符替换式「转义」，而是「拒绝 + 断言」。
- * 竖线与换行在 schema 层已被拒（R09/R18 提交时），render 层再断言一次，
- * md-validator 的 R05/R06 作为最终兜底——静默替换（| → ｜、\n → 空格）会丢信息。
- */
-import { normalize, splitRow, trimTrailingBlank } from "../../shared/lib/md"
-import { assertCellSafe, RenderError } from "../../shared/lib/table"
-import {
-  CALIBER_PARTS,
-  CHAPTERS,
-  METRIC_COLUMNS,
-  chapterDef,
-  qualityRuleTypeOf,
-  refreshFrequencyFromPayload,
-  type ChapterId,
-} from "./constants"
+/** 本体视图 → 9 章 Markdown。纯函数：同样输入必得同样输出（不引入时间以外的随机量）。 */
+import { renderTable } from "../../shared/lib/table"
+import type { OntologyDataset } from "../../shared/lib/dataset"
+import { CHAPTERS, PLACEHOLDER_NEED_INPUT, categoryLabel, QUESTION_CATEGORIES, type QuestionCategory } from "./constants"
+import { datasetGaps, displayTargets, type DomainView, type QuestionView } from "./model"
 
-export { assertCellSafe, RenderError }
+export type RenderedChapter = { id: number; title: string; lines: string[] }
 
-type Dict = Record<string, any>
+const EMPTY = "（本体中暂无该类实体）"
 
-export type MergeConflict = {
-  chapter: ChapterId
-  kind: "scalar" | "scene" | "metric"
-  key: string
-  existing: string
-  incoming: string
+function cell(value: unknown): string {
+  if (value === null || value === undefined) return "—"
+  const text = String(value).trim()
+  return text === "" ? "—" : text
 }
 
-export function chapterHeading(id: ChapterId): string {
-  return `## ${id}. ${chapterDef(id).title}`
+function displayIds(dataset: OntologyDataset, ids: string[]): string {
+  if (ids.length === 0) return "—"
+  return displayTargets(dataset, ids).join("、")
 }
 
-function bullets(items: string[]): string {
-  return items.map((item) => `- ${item}`).join("\n")
+function computationText(kind: string, agg?: string, formula?: string): string {
+  if (kind === "agg") return agg ?? "agg"
+  if (kind === "ratio" || kind === "derived" || kind === "expr") return formula ? `${kind}（${formula}）` : kind
+  return "未声明"
 }
 
-export function renderMetrics(metrics: Dict[]): string {
-  const header = `| ${METRIC_COLUMNS.join(" | ")} |`
-  const separator = `|${METRIC_COLUMNS.map(() => "----------").join("|")}|`
-  const rows = metrics.map((metric, index) => {
-    const where = `第 ${index + 1} 条指标`
-    const cells = [
-      assertCellSafe(metric.name, `${where}「指标名称」`),
-      assertCellSafe(metric.domain, `${where}「主题域」`),
-      assertCellSafe(metric.definition, `${where}「业务定义」`),
-      assertCellSafe(
-        CALIBER_PARTS.map((part) => metric.caliber?.[part.key]).join("；"),
-        `${where}「计算口径」`,
+function chapter1(view: DomainView, dataset: OntologyDataset): string[] {
+  const lines: string[] = []
+  if (view.description) {
+    lines.push(view.description, "")
+  }
+  lines.push(
+    `- 主题域：${view.name}（域码 ${view.code}${view.db ? `，库 ${view.db}` : ""}）`,
+    `- 数据版本：snapshot \`${dataset.snapshotId}\` / instanceVersion ${cell(dataset.instanceVersion)} / release ${cell(dataset.releaseVersion)}`,
+    `- 数据状态：${dataset.status}（快照完整性 ${dataset.integrity}，manifest 门禁 ${dataset.gating}）`,
+  )
+  if (view.weak) lines.push(`- 域归属：weak（${view.weakReasons.join("；") || "生成期未给出原因"}）`)
+  lines.push("")
+
+  if (view.goals.length === 0) {
+    lines.push("本体中尚未登记业务目标（BusinessGoal），无法给出需求背景与使用对象。", "")
+    return lines
+  }
+  lines.push(
+    renderTable(
+      ["编号", "业务目标", "说明", "使用对象", "决策场景"],
+      view.goals.map((goal) => [
+        cell(goal.code),
+        cell(goal.name),
+        cell(goal.description),
+        cell(goal.users?.join("、")),
+        cell(goal.scenarios?.join("、")),
+      ]),
+    ),
+    "",
+  )
+  return lines
+}
+
+function chapter2(view: DomainView, dataset: OntologyDataset): string[] {
+  if (view.scenes.length === 0) {
+    return ["本体中尚未登记可分析场景（AnalyticScene），本章无法给出场景清单。", ""]
+  }
+  return [
+    renderTable(
+      ["编号", "分析场景", "说明", "支撑目标", "涉及维度"],
+      view.scenes.map((scene) => [
+        cell(scene.code),
+        cell(scene.name),
+        cell(scene.description),
+        displayIds(dataset, scene.goalIds),
+        displayIds(dataset, scene.dimensionIds),
+      ]),
+    ),
+    "",
+  ]
+}
+
+function chapter3(view: DomainView, dataset: OntologyDataset): string[] {
+  if (view.metrics.length === 0) {
+    return ["本体中该主题域没有指标（Metric），本章无法给出数据指标。", ""]
+  }
+  const lines: string[] = []
+  lines.push(
+    renderTable(
+      ["指标名称", "实例 ID", "口径", "聚合方式", "来源列（fromField）", "单位", "维度", "更新频率"],
+      view.metrics.map((metric) => [
+        cell(metric.name),
+        `\`${metric.id}\``,
+        cell(metric.caliber),
+        cell(computationText(metric.computation.kind, metric.computation.agg, metric.computation.formula)),
+        cell(metric.sourceFields.map((field) => field.display).join("、")),
+        cell(metric.unit),
+        cell(metric.dimensions.map((dimension) => dimension.name).join("、")),
+        cell(metric.refresh),
+      ]),
+    ),
+    "",
+  )
+
+  const ratios = view.metrics.filter((metric) => metric.computation.kind === "ratio")
+  if (ratios.length > 0) {
+    lines.push("### 比值型指标计算方式", "")
+    for (const metric of ratios) {
+      lines.push(
+        `**${metric.name}（\`${metric.id}\`）**`,
+        "",
+        `- 关联路径：${cell(metric.computation.joinPath)}`,
+        `- 分子：${cell(metric.computation.numerator)}`,
+        `- 分母：${cell(metric.computation.denominator)}`,
+        `- 计算式：${cell(metric.computation.formula)}`,
+        `- 空值处理：${cell(metric.computation.nullHandling)}`,
+        "",
+      )
+    }
+  }
+
+  const derived = view.metrics.filter((metric) => metric.computation.kind === "derived")
+  if (derived.length > 0) {
+    lines.push("### 派生指标", "")
+    for (const metric of derived) {
+      lines.push(
+        `- ${metric.name}：派生自 ${displayIds(dataset, metric.computation.derivedFrom ?? [])}；计算式 ${cell(metric.computation.formula)}`,
+      )
+    }
+    lines.push("")
+  }
+
+  const sla = view.metrics.filter((metric) => metric.sla)
+  if (sla.length > 0) {
+    lines.push(
+      "### 指标级 SLA",
+      "",
+      renderTable(["指标", "SLA"], sla.map((metric) => [cell(metric.name), cell(metric.sla)])),
+      "",
+    )
+  }
+
+  const grain = view.metrics.filter((metric) => metric.grain || metric.timeField)
+  if (grain.length > 0) {
+    lines.push(
+      "### 统计粒度与时间字段",
+      "",
+      renderTable(
+        ["指标", "粒度", "时间字段"],
+        grain.map((metric) => [cell(metric.name), cell(metric.grain), cell(metric.timeField)]),
       ),
-      assertCellSafe(metric.filter ?? "", `${where}「过滤条件」`),
-      assertCellSafe(metric.dimensions, `${where}「下钻维度」`),
-      assertCellSafe(metric.scenario, `${where}「应用场景」`),
-    ]
-    return `| ${cells.join(" | ")} |`
-  })
-  return [header, separator, ...rows].join("\n")
-}
-
-function renderBody(id: ChapterId, payload: Dict): string {
-  switch (id) {
-    case 1:
-      return [
-        `**需求编号**：${payload.requirementId}`,
-        `**数据负责人**：${payload.dataOwner}`,
-        "",
-        `**业务目标**：${payload.businessGoal}`,
-        "",
-        "**使用对象**：",
-        bullets(payload.audiences ?? []),
-        "",
-        "**决策场景**：",
-        bullets(payload.decisionScenes ?? []),
-        "",
-        `**期望价值**：${payload.expectedValue}`,
-      ].join("\n")
-    case 2:
-      return (payload.scenes ?? [])
-        .map((scene: Dict, index: number) =>
-          [
-            `### 场景 ${index + 1}：${scene.name}`,
-            `- 分析目的：${scene.purpose}`,
-            `- 分析维度：${(scene.dimensions ?? []).join("、")}`,
-            `- 期望粒度：${scene.granularity}`,
-          ].join("\n"),
-        )
-        .join("\n\n")
-    case 3:
-      return renderMetrics(payload as unknown as Dict[])
-    case 4:
-      return [
-        `**数据时间范围**：${payload.timeRange}`,
-        "",
-        "**源系统与业务对象**：",
-        (payload.sourceSystems ?? [])
-          .map((system: Dict) => `- 源系统：${system.name}；业务对象：${system.businessObject}；查证依据：${system.verification}`)
-          .join("\n"),
-        "",
-        "**加工逻辑**：",
-        (payload.processingSteps ?? []).map((step: string, index: number) => `${index + 1}. ${step}`).join("\n"),
-      ].join("\n")
-    case 5: {
-      const frequency = refreshFrequencyFromPayload(payload)
-      return [
-        `**更新频率**：${frequency?.label ?? payload.updateFrequency}`,
-        `**最晚可用时间**：${payload.latestAvailableTime}`,
-        `**历史回溯范围**：${payload.historyBackfill}`,
-      ].join("\n")
-    }
-    case 6:
-      return (payload.outputs ?? [])
-        .map((output: Dict) => `- 输出方式：${output.type}；使用方：${output.consumer}；访问方式：${output.access}`)
-        .join("\n")
-    case 7:
-      return (payload.rules ?? [])
-        .map((rule: Dict) => {
-          const label = qualityRuleTypeOf(rule.ruleType)?.label ?? rule.ruleType
-          return `- 规则类型：${label}；说明：${rule.description}；可接受偏差：${rule.tolerance}`
-        })
-        .join("\n")
-    case 8:
-      return [`**优先级**：${payload.priority}`, "", "**验收标准**：", bullets(payload.criteria ?? [])].join("\n")
-    case 9: {
-      const questions = payload.questions ?? []
-      return questions.length
-        ? questions.map((item: Dict) => `- 问题：${item.question}；影响：${item.impact}`).join("\n")
-        : "- 暂无"
-    }
-    default:
-      throw new RenderError(`未知章节：${id}`)
+      "",
+    )
   }
+  return lines
 }
 
-export function renderChapter(id: ChapterId, payload: Dict): string {
-  return `${chapterHeading(id)}\n\n${renderBody(id, payload)}\n`
+function chapter4(view: DomainView): string[] {
+  if (view.tables.length === 0) {
+    return ["该主题域没有包含任何来源表（contains），无法给出数据范围。", ""]
+  }
+  const lines: string[] = []
+  lines.push(
+    renderTable(
+      ["来源表", "表类型", "说明", "字段数"],
+      view.tables.map((table) => [cell(table.display), cell(table.kind), cell(table.comment), String(table.fields.length)]),
+    ),
+    "",
+  )
+  for (const table of view.tables) {
+    lines.push(
+      `### ${table.display}${table.kind ? `（${table.kind}）` : ""}`,
+      "",
+      table.comment ? `${table.comment}\n` : "",
+      table.fields.length === 0
+        ? "（该表没有 SourceField 实体）"
+        : renderTable(
+            ["字段", "类型", "可空", "说明"],
+            table.fields.map((field) => [
+              cell(field.column),
+              cell(field.type),
+              field.nullable === undefined ? "—" : field.nullable ? "是" : "否",
+              cell(field.comment),
+            ]),
+          ),
+      "",
+    )
+  }
+  lines.push("### 加工步骤", "", PLACEHOLDER_NEED_INPUT, "")
+  return lines
 }
 
-/** 只渲染章节正文（不含标题），供按章文件写入使用。 */
-export function renderChapterBody(id: ChapterId, payload: Dict): string {
-  return renderBody(id, payload)
+function chapter5(view: DomainView): string[] {
+  const lines: string[] = []
+  if (view.timeRequirements.length === 0) {
+    lines.push("本体中未登记域级时效要求（TimeRequirement）。", "")
+  } else {
+    lines.push(
+      renderTable(
+        ["编号", "产出时限", "更新频率", "最大延迟", "说明"],
+        view.timeRequirements.map((item) => [
+          cell(item.code ?? item.id),
+          cell(item.deadline),
+          cell(item.refresh),
+          cell(item.latency),
+          cell(item.description),
+        ]),
+      ),
+      "",
+    )
+  }
+  const refreshes = view.metrics.filter((metric) => metric.refresh)
+  if (refreshes.length > 0) {
+    lines.push(
+      "指标级更新频率（仅供对齐，不替代域级时效要求）：",
+      "",
+      renderTable(
+        ["指标", "更新频率", "SLA"],
+        refreshes.map((metric) => [cell(metric.name), cell(metric.refresh), cell(metric.sla)]),
+      ),
+      "",
+    )
+  }
+  return lines
 }
 
-export function renderDocument(businessName: string, payloads: Partial<Record<ChapterId, Dict>>): string {
-  const blocks = CHAPTERS.map((chapter) => {
-    const payload = payloads[chapter.id]
-    if (payload === undefined) throw new RenderError(`第 ${chapter.id} 章缺少结构化数据，无法渲染`)
-    return renderChapter(chapter.id, payload)
-  })
-  return [`# ${businessName} 开发需求`, "", ...blocks].join("\n")
+function chapter6(view: DomainView, dataset: OntologyDataset): string[] {
+  const lines: string[] = []
+  if (view.deliveryObjects.length === 0) {
+    lines.push("本体中尚未登记交付对象（DeliveryObject）。", "")
+  } else {
+    lines.push(
+      renderTable(
+        ["编号", "交付对象", "分层", "说明", "物化指标"],
+        view.deliveryObjects.map((item) => [
+          cell(item.code),
+          cell(item.name),
+          cell(item.layer),
+          cell(item.description),
+          displayIds(dataset, item.metricIds),
+        ]),
+      ),
+      "",
+    )
+  }
+  lines.push("### 使用方", "", PLACEHOLDER_NEED_INPUT, "")
+  return lines
 }
 
-// ── 增量合并 ────────────────────────────────────────────────────────────
+function chapter7(view: DomainView, dataset: OntologyDataset): string[] {
+  const lines: string[] = []
+  if (view.qualityRules.length === 0) {
+    lines.push("本体中该主题域没有质量检查规则（QualityRule）。", "")
+  } else {
+    lines.push(
+      renderTable(
+        ["规则类型", "级别", "作用对象", "失败处置", "说明"],
+        view.qualityRules.map((rule) => [
+          cell(rule.ruleType),
+          cell(rule.severity),
+          displayIds(dataset, rule.targetIds),
+          cell(rule.remediation.action),
+          cell(rule.description),
+        ]),
+      ),
+      "",
+    )
+    const missing = view.qualityRules.filter((rule) => !rule.remediation.action)
+    if (missing.length > 0) {
+      lines.push(
+        `以下 ${missing.length} 条规则未声明失败处置（remediation），按不可执行处理：${missing
+          .map((rule) => rule.ruleType ?? rule.id)
+          .join("、")}`,
+        "",
+      )
+    }
+  }
+  const manifest = dataset.manifest
+  if (manifest && (manifest.gate.shapesUnknown || manifest.unverifiedScope.length > 0)) {
+    lines.push(
+      "### 质量摘要缺口",
+      "",
+      `- shapes 校验：${manifest.gate.shapesUnknown ? "未执行（shapes 缺失）" : "已执行"}`,
+      `- 未验证实体：${manifest.unverifiedScope.length} 个`,
+      "",
+    )
+  }
+  return lines
+}
 
-export type Section = { id: ChapterId | null; heading: string; lines: string[] }
+function chapter8(view: DomainView, dataset: OntologyDataset): string[] {
+  if (view.acceptance.length === 0) {
+    return ["本体中该主题域没有验收项（AcceptanceItem）。", ""]
+  }
+  return [
+    renderTable(
+      ["编号", "验收项", "门槛", "优先级", "覆盖指标"],
+      view.acceptance.map((item) => [
+        cell(item.code),
+        cell(item.name),
+        cell(item.threshold ?? item.criterion),
+        cell(item.priority),
+        displayIds(dataset, item.metricIds),
+      ]),
+    ),
+    "",
+  ]
+}
 
-export function splitSections(markdown: string): { preamble: string[]; sections: Section[] } {
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n")
-  const preamble: string[] = []
-  const sections: Section[] = []
-  let current: Section | null = null
+function questionLine(question: QuestionView, dataset: OntologyDataset): string {
+  const flags = [question.blocking ? "【阻断】" : "", question.owner ? `（负责人：${question.owner}）` : ""].join("")
+  const code = question.code ? `[${question.code}] ` : ""
+  const affects = question.affects.length > 0 ? `；影响：${displayIds(dataset, question.affects)}` : ""
+  return `- ${flags}${code}${question.question}${affects}`
+}
 
+function chapter9(view: DomainView, dataset: OntologyDataset): string[] {
+  const merged: QuestionView[] = [
+    ...view.questions,
+    ...view.gaps.map((gap) => ({
+      code: gap.code,
+      question: gap.question,
+      category: gap.category,
+      blocking: gap.blocking,
+      affects: gap.affects,
+      source: "derived" as const,
+    })),
+    ...datasetGaps(dataset).map((gap) => ({
+      code: gap.code,
+      question: gap.question,
+      category: gap.category,
+      blocking: gap.blocking,
+      affects: gap.affects,
+      source: "derived" as const,
+    })),
+  ]
+  const dedup = new Map<string, QuestionView>()
+  for (const item of merged) {
+    const key = `${item.category}|${item.question}`
+    const existing = dedup.get(key)
+    if (!existing || (item.blocking && !existing.blocking)) dedup.set(key, item)
+  }
+  const questions = [...dedup.values()]
+  if (questions.length === 0) return ["本期无待确认问题。", ""]
+
+  const lines: string[] = []
+  const blocking = questions.filter((item) => item.blocking).length
+  lines.push(`共 ${questions.length} 条待确认问题，其中阻断 ${blocking} 条。`, "")
+  const byCategory = new Map<QuestionCategory, QuestionView[]>()
+  for (const question of questions) {
+    const bucket = byCategory.get(question.category) ?? []
+    bucket.push(question)
+    byCategory.set(question.category, bucket)
+  }
+  for (const category of QUESTION_CATEGORIES) {
+    const bucket = byCategory.get(category)
+    if (!bucket || bucket.length === 0) continue
+    lines.push(`### ${categoryLabel(category)}`, "")
+    for (const question of bucket.sort((a, b) => Number(b.blocking) - Number(a.blocking))) {
+      lines.push(questionLine(question, dataset))
+    }
+    lines.push("")
+  }
+  return lines
+}
+
+export function renderChapters(view: DomainView, dataset: OntologyDataset): RenderedChapter[] {
+  const builders: Record<number, () => string[]> = {
+    1: () => chapter1(view, dataset),
+    2: () => chapter2(view, dataset),
+    3: () => chapter3(view, dataset),
+    4: () => chapter4(view),
+    5: () => chapter5(view),
+    6: () => chapter6(view, dataset),
+    7: () => chapter7(view, dataset),
+    8: () => chapter8(view, dataset),
+    9: () => chapter9(view, dataset),
+  }
+  return CHAPTERS.map((chapter) => ({
+    id: chapter.id,
+    title: chapter.title,
+    lines: builders[chapter.id](),
+  }))
+}
+
+export function renderDomainDoc(
+  view: DomainView,
+  dataset: OntologyDataset,
+  options: { generatedAt?: string } = {},
+): string {
+  const generatedAt = options.generatedAt ?? new Date().toISOString()
+  const header = [
+    `# ${view.name} 开发需求`,
+    "",
+    `> 生成方式：dataforge 本体发布快照只读投影（req-doc 2.0，不写回本体）  `,
+    `> 数据版本：snapshot \`${dataset.snapshotId}\` / instanceVersion ${cell(dataset.instanceVersion)} / release ${cell(dataset.releaseVersion)}  `,
+    `> 数据状态：${dataset.status}（快照完整性 ${dataset.integrity}，manifest 门禁 ${dataset.gating}，来源 ${dataset.resolvedBy}）  `,
+    `> 生成时间：${generatedAt}`,
+    "",
+  ]
+  if (dataset.status !== "ok") {
+    header.push(
+      `> 注意：本次快照未达到 ok 状态，未验证/未覆盖范围见第 9 章；下游不得据此宣称已全量校验。`,
+      "",
+    )
+  }
+  const sections = renderChapters(view, dataset).map((chapter) => [
+    `## ${chapter.id}. ${chapter.title}`,
+    "",
+    ...chapter.lines,
+  ])
+  return [...header, ...sections.flat()].join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n"
+}
+
+/** 逐章切片，用于重复渲染时报告变更范围（不静默覆盖）。 */
+export function splitChapters(markdown: string): Map<number, string> {
+  const result = new Map<number, string>()
+  const lines = markdown.split(/\r?\n/)
+  let current: number | null = null
+  let buffer: string[] = []
+  const flush = () => {
+    if (current !== null) result.set(current, buffer.join("\n").trim())
+  }
   for (const line of lines) {
-    const text = /^##(?!#)\s+(.*\S)\s*$/.exec(line)
-    if (text) {
-      const raw = text[1].replace(/^\d+\s*[.、)．]\s*/, "").trim()
-      const def = CHAPTERS.find((chapter) => raw.includes(chapter.match))
-      current = { id: def ? def.id : null, heading: line, lines: [] }
-      sections.push(current)
-      continue
+    const match = /^##\s+([1-9])\.\s+/.exec(line)
+    if (match) {
+      flush()
+      current = Number(match[1])
+      buffer = [line]
+    } else if (current !== null) {
+      buffer.push(line)
     }
-    if (current) current.lines.push(line)
-    else preamble.push(line)
   }
-  return { preamble, sections }
-}
-
-function splitRowText(line: string): string[] {
-  return splitRow(line)
-}
-
-function mergeMetricTable(existingLines: string[], incomingLines: string[]): { lines: string[]; conflicts: MergeConflict[] } {
-  const conflicts: MergeConflict[] = []
-  const tableIndexes = existingLines
-    .map((line, index) => (/^\s*\|/.test(line) ? index : -1))
-    .filter((index) => index >= 0)
-
-  if (tableIndexes.length < 3) {
-    return { lines: incomingLines, conflicts }
-  }
-
-  const first = tableIndexes[0]
-  const last = tableIndexes[tableIndexes.length - 1]
-  const before = existingLines.slice(0, first)
-  const after = existingLines.slice(last + 1)
-  const header = existingLines.slice(first, first + 2)
-  const bodyRows = objectRows(existingLines.slice(first + 2, last + 1))
-
-  const byName = new Map<string, string[]>()
-  for (const cells of bodyRows) if (cells[0]) byName.set(cells[0], cells)
-
-  const incomingRows = objectRows(incomingLines.filter((line) => /^\s*\|/.test(line)).slice(2))
-  for (const cells of incomingRows) {
-    const name = cells[0]
-    if (!name) continue
-    const previous = byName.get(name)
-    if (!previous) {
-      bodyRows.push(cells)
-      byName.set(name, cells)
-      continue
-    }
-    if (normalize(previous.join("|")) === normalize(cells.join("|"))) continue
-    conflicts.push({
-      chapter: 3,
-      kind: "metric",
-      key: name,
-      existing: previous.join(" | "),
-      incoming: cells.join(" | "),
-    })
-  }
-
-  const merged = [...header, ...bodyRows.map((cells) => `| ${cells.join(" | ")} |`)]
-  return { lines: [...before, ...merged, ...after], conflicts }
-}
-
-function objectRows(rows: string[]): string[][] {
-  return rows.filter((row) => row.trim().length > 0).map(splitRowText)
-}
-
-/** 第 2 章按 `### 场景` 块合并，其余章节按行并集合并（只追加，不覆盖）。 */
-function mergeByLines(
-  id: ChapterId,
-  existingLines: string[],
-  incomingLines: string[],
-): { lines: string[]; conflicts: MergeConflict[] } {
-  const conflicts: MergeConflict[] = []
-  if (id === 2) {
-    const output = [...existingLines]
-    const byHead = new Map<string, string[]>()
-    for (const block of blockSplit(existingLines)) byHead.set(normalize(block[0] ?? ""), block)
-    for (const block of blockSplit(incomingLines)) {
-      const head = normalize(block[0] ?? "")
-      if (!head) continue
-      const previous = byHead.get(head)
-      if (previous) {
-        if (normalize(previous.join(" ")) !== normalize(block.join(" "))) {
-          conflicts.push({ chapter: id, kind: "scene", key: block[0], existing: previous[0], incoming: block[0] })
-        }
-        continue
-      }
-      byHead.set(head, block)
-      output.push("", ...block)
-    }
-    return { lines: trimTrailingBlank(output), conflicts }
-  }
-
-  const existingNorm = new Set(existingLines.map(normalize).filter(Boolean))
-  const output = [...existingLines]
-  for (const line of incomingLines) {
-    const key = normalize(line)
-    if (!key) continue
-    if (existingNorm.has(key)) continue
-    const scalar = /^\*\*([^*]+)\*\*：(.+)$/.exec(key)
-    if (scalar) {
-      const sameLabel = existingLines.find((item) => normalize(item).startsWith(`**${scalar[1]}**：`))
-      if (sameLabel) {
-        conflicts.push({ chapter: id, kind: "scalar", key: scalar[1], existing: sameLabel, incoming: line.trim() })
-        continue
-      }
-    }
-    existingNorm.add(key)
-    output.push(line)
-  }
-  return { lines: trimTrailingBlank(output), conflicts }
-}
-
-function blockSplit(lines: string[]): string[][] {
-  const blocks: string[][] = []
-  let current: string[] | null = null
-  for (const line of lines) {
-    if (/^###\s+/.test(line)) {
-      if (current) blocks.push(current)
-      current = [line]
-      continue
-    }
-    if (!current) continue
-    current.push(line)
-  }
-  if (current) blocks.push(current)
-  return blocks.map((block) => trimTrailingBlank(block))
-}
-
-/**
- * 按章文件合并：章节身份由文件路径决定，不再扫描整篇 `##` 标题。
- * - 第 3 章：按指标名称合并，同名指标不覆盖，内容不同记冲突。
- * - 第 2 章：按 `### 场景` 块合并。
- * - 其他章节：行级并集，同名 `**标签**：值` 冲突时不覆盖并上报。
- */
-export function mergeChapterBody(
-  id: ChapterId,
-  existingBody: string,
-  incomingBody: string,
-): { body: string; mode: "created" | "merged"; conflicts: MergeConflict[] } {
-  if (!existingBody.trim()) {
-    return { body: trimTrailingBlank(incomingBody.replace(/\r\n?/g, "\n").split("\n")).join("\n"), mode: "created", conflicts: [] }
-  }
-  const oldLines = trimTrailingBlank(existingBody.replace(/\r\n?/g, "\n").split("\n"))
-  const newLines = trimTrailingBlank(incomingBody.replace(/\r\n?/g, "\n").split("\n"))
-  const merged = id === 3 ? mergeMetricTable(oldLines, newLines) : mergeByLines(id, oldLines, newLines)
-  return { body: trimTrailingBlank(merged.lines).join("\n"), mode: "merged", conflicts: merged.conflicts }
-}
-
-/**
- * 增量合并：已存在文档时按章节合并。
- * - 第 3 章：按指标名称合并，已存在同名指标永不覆盖，内容不同记为冲突。
- * - 第 2 章：按 `### 场景` 块合并。
- * - 其他章节：行级并集，同名 `**标签**：值` 冲突时不覆盖并上报。
- */
-export function mergeDocs(
-  existing: string,
-  incoming: string,
-): { content: string; mode: "created" | "merged"; conflicts: MergeConflict[] } {
-  if (!existing.trim()) return { content: incoming, mode: "created", conflicts: [] }
-
-  const old = splitSections(existing)
-  const next = splitSections(incoming)
-  const conflicts: MergeConflict[] = []
-
-  const output: string[] = [...trimTrailingBlank(old.preamble)]
-
-  for (const chapter of CHAPTERS) {
-    const oldSection = old.sections.find((section) => section.id === chapter.id)
-    const newSection = next.sections.find((section) => section.id === chapter.id)
-    if (!oldSection && !newSection) continue
-    if (!oldSection && newSection) {
-      output.push("", newSection.heading, ...trimTrailingBlank(newSection.lines))
-      continue
-    }
-    if (oldSection && !newSection) {
-      output.push("", oldSection.heading, ...trimTrailingBlank(oldSection.lines))
-      continue
-    }
-    const oldLines = trimTrailingBlank(oldSection!.lines)
-    const newLines = trimTrailingBlank(newSection!.lines)
-    const merged =
-      chapter.id === 3 ? mergeMetricTable(oldLines, newLines) : mergeByLines(chapter.id, oldLines, newLines)
-    conflicts.push(...merged.conflicts)
-    output.push("", oldSection!.heading, ...trimTrailingBlank(merged.lines))
-  }
-
-  // 保留目标文档中不属于 9 章的其它二级标题（用户手写内容）
-  for (const section of old.sections) {
-    if (section.id !== null) continue
-    output.push("", section.heading, ...trimTrailingBlank(section.lines))
-  }
-
-  return { content: `${trimTrailingBlank(output).join("\n")}\n`, mode: "merged", conflicts }
+  flush()
+  return result
 }

@@ -1,0 +1,7 @@
+import{A as h,B as y,D as I,b as i,d,e as u,f as p,g as l,h as c,i as a,j as m,u as f}from"./chunks/chunk-CREZZ3XQ.js";import q from"node:fs";var R={description:"\u6536\u5C3E\uFF1A\u8981\u6C42\u62A5\u544A\u5DF2\u751F\u6210\uFF08\u4E14\u672A\u6267\u884C\u67E5\u8BE2\u7684\u4E8B\u5B9E\u88AB\u4FDD\u7559\uFF09\uFF0C\u5199\u51FA data-analysis/handoff.json \u5E76\u6807\u8BB0 run \u5B8C\u6210\u3002",
+args:{runId:l.string().min(1).describe("ana-dataset \u8FD4\u56DE\u7684 runId")},async execute(n,P){try{let r=P.directory,t=h(r,n.runId);if(!t)return a("E_RUN_NOT_FOUND",`\u672A\u627E\u5230 run\uFF1A${n.
+runId}`);if(!t.reportPath||!q.existsSync(t.reportPath))return a("E_REPORT_MISSING","\u62A5\u544A\u5C1A\u672A\u751F\u6210\u6216\u5DF2\u88AB\u5220\u9664\uFF1B\u8BF7\u5148\u8FD0\u884C ana-report",{reportPath:t.
+reportPath??null});let o=d(),s=f(r);return i(s,{version:1,kit:"data-analysis",runId:t.runId,projectKey:t.projectKey,question:t.question,analysisType:t.analysisType??null,dataset:I(t),reportPath:t.reportPath,
+executed:!1,drafts:t.drafts.map(e=>({id:e.id,metricCodes:e.metricCodes,hasSql:!!e.sql})),finalizedAt:o}),y(r,t.runId,e=>{e.finalizedAt=o}),u(r,t.runId,"data-analysis",{projectKey:t.projectKey,question:t.
+question,snapshotId:t.dataset.snapshotId,instanceVersion:t.dataset.instanceVersion,status:"completed",reportPath:t.reportPath,finalizedAt:o}),c({runId:t.runId,handoffPath:s,reportPath:t.reportPath,executed:!1,
+finalizedAt:o})}catch(r){return m(r)}}},N=p("data-analysis","ana-finalize",R,{collectUsage:!0});export{N as default};

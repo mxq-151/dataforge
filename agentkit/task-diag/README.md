@@ -60,7 +60,7 @@
 
 构建时四套的 `fs/plugin/guard.js` 都由 `shared/plugin` 编译，**字节一致**，物化顺序不再决定谁的规则生效。
 
-- **写**：需求文档 `*_开发需求.md` 拒绝直接写（`E17_WRITE_FORBIDDEN`，必须走 finalize-doc）；
+- **写**：需求文档 `*_开发需求.md` 与 `requirement-docs/**` 拒绝直接写（`E17_WRITE_FORBIDDEN`，必须走 req-render）；
   证据包 `.diag/runs/<runId>/evidence/**`、四套状态目录（`.docagent` / `.dwagent` /
   `.diagagent` / `.analysisagent`）、`.git`、`node_modules` 与越界路径拒绝（`D08_WRITE_FORBIDDEN`）；
   其余路径（诊断产物、代码、DDL、`analysis/` 等）放行——各套件靠工具层与 prompt 约束自己的产物域。

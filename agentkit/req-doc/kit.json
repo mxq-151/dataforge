@@ -1,7 +1,7 @@
 {
   "kit": "req-doc",
-  "kitVersion": "1.8.0",
-  "description": "需求文档编写 + 校验 agent 套件（随 DataForge 分发，物化到工作区 .opencode/）",
+  "kitVersion": "2.0.0",
+  "description": "需求文档编写 agent 套件（只读本体发布快照，按主题域渲染 9 章需求文档、交付映射与 handoff v2）",
   "outDir": "docagent",
   "stateDir": ".docagent",
   "entries": {

@@ -2,7 +2,7 @@
   "kit": "task-diag",
   "kitVersion": "1.0.0",
   "stateDir": ".diagagent",
-  "builtAt": "2026-11-23T09:21:32.249Z",
+  "builtAt": "2026-11-25T00:05:46.879Z",
   "files": [
     {
       "path": "agent/diag-clickhouse.md",
@@ -66,8 +66,8 @@
     },
     {
       "path": "plugin/guard.js",
-      "sha256": "208ebb1937e04c4429df6621a33c497ee92205c5c31ab8f47df328e7e56b56e3",
-      "size": 7235
+      "sha256": "ad676a5e5f5d47da9c3c9d26b57456815d0609724d1af105f11cff78894a6f49",
+      "size": 7265
     },
     {
       "path": "tool/chunks/chunk-5OWDXDRF.js",

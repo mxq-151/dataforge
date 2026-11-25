@@ -1,506 +1,167 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "1.8.0",
+    "kitVersion": "2.0.0",
     "tools": [
       {
-        "name": "check-goal-grounding",
-        "description": "R20 目标有数据依据：goalSource=derived 且 goalEvidence 为空报 E20_GOAL_UNGROUNDED；derived 未确认且第 9 章无对应确认问题时告警；data-inventory 不可用或旧文档没有 goalSource 时整条 skip 并返回原因；goalSource=user 只给第 2 章场景与目标的一致性强提示。结果写 run 目录下的 goal-grounding.json。",
-        "args": [],
-        "returns": [
-          "blocking",
-          "file",
-          "inventoryStatus",
-          "issues",
-          "message",
-          "ok",
-          "rule",
-          "skipped",
-          "skippedReason",
-          "total"
-        ]
-      },
-      {
-        "name": "check-logic-graph",
-        "description": "R14 逻辑图校验：A 类跨章节引用一致性（章节引用存在性、场景覆盖、占位闭环、输出使用方）与 B 类结构化矛盾（指标引用闭环、优先级与阻断问题、时效与加工频率），全部代码判定，结果写 run 目录下的 logic-errors.json。",
-        "args": [],
-        "returns": [
-          "blocking",
-          "file",
-          "issues",
-          "issuesTruncated",
-          "message",
-          "ok",
-          "rule",
-          "total"
-        ]
-      },
-      {
-        "name": "data-inventory",
-        "description": "S0.5 只读数据摸底：按业务词检索资产目录，读取相关表结构与负责人、已有指标、质量摘要，可选读取样例预览的聚合统计；结果写入 run 目录下的 data-inventory.json。有界（检索≤5、单次最多 50 条候选、表≤25、HTTP≤32、单次8s），预览默认关闭、质量摘要默认开启；按库枚举传 databaseName 走 retrieval 接口（可稳定列出库内表），成功后不再重复关键词检索；超出限制会返回 candidates/truncation 标记；auth/unavailable/业务错误只降级不中断写作，禁止编造。可选 probeId 复用临时探索证据。",
+        "name": "req-dataset",
+        "description": "S0：按 projectKey 装载本体发布快照（显式 snapshotId 优先，否则取最新 succeeded generation），做快照完整性/manifest 门禁断言并创建 req-doc run。只读，不写回本体。",
         "args": [
-          "businessName",
-          "requestText",
-          "keywords",
-          "databaseName",
-          "maxTables",
-          "includeQuality",
-          "includePreview",
-          "env",
-          "probeId"
+          "projectKey",
+          "snapshotId",
+          "generationId",
+          "businessName"
         ],
         "returns": [
-          "budget",
-          "candidates",
+          "blockers",
+          "businessName",
           "code",
+          "dataset",
           "domains",
-          "env",
-          "error",
-          "errors",
-          "evidence",
-          "file",
-          "gaps",
-          "hint",
-          "indicators",
-          "keywords",
-          "message",
-          "note",
-          "ok",
-          "path",
-          "previews",
-          "probe",
-          "probeId",
-          "quality",
-          "requirements",
-          "source",
-          "stats",
-          "status",
-          "tables",
-          "truncation"
-        ]
-      },
-      {
-        "name": "doc-sessions",
-        "description": "返回每章 writer 子会话 id 与 reviewer 子会话 id。修订/复审时把它们作为 task 工具的 task_id 传入，复用同一子会话（不新建、不重读）。",
-        "args": [],
-        "returns": [
-          "businessName",
-          "chapters",
-          "contextPacket",
-          "missingSessionChapters",
-          "note",
-          "ok",
-          "protocol",
-          "reviewer",
-          "runId",
-          "state"
-        ]
-      },
-      {
-        "name": "extract-context",
-        "description": "S0 上下文抽取：读取目标需求文档（若存在），输出标题树、已有指标名、已存在章节、需求描述到 run 目录下的 context.json；同时清理上一轮的推断产物。businessName 可省略：会用 probe 的库名/主题生成占位名，没有线索则用「待定」，不因缺业务名中断；改名只重写章节首行标题，复用同一 run 与章节文件。",
-        "args": [
-          "businessName",
-          "requestText",
-          "confirmed",
-          "runId"
-        ],
-        "returns": [
-          "budget",
-          "budgetPath",
-          "businessName",
-          "businessNameSource",
-          "chaptersPresent",
-          "code",
-          "contextPath",
-          "docDir",
-          "existingMetricCount",
-          "existingMetricNames",
-          "exists",
-          "goalSelectionPath",
-          "hasRequestText",
-          "host",
-          "inventoryPath",
-          "message",
-          "note",
-          "ok",
-          "parentSessionId",
-          "parentSessionIdSource",
-          "previousBusinessNames",
-          "probe",
-          "probeId",
-          "procsRoot",
-          "projectRoot",
-          "reason",
-          "renamedFrom",
-          "requestTextTruncated",
-          "runId",
-          "runIdSource",
-          "runRoot",
-          "source",
-          "statePath",
-          "targetFile",
-          "titleTree",
-          "wroteContext"
-        ]
-      },
-      {
-        "name": "finalize-doc",
-        "description": "S3 收口（R16）：按 data-inventory 划分的主题域，把 sec1~sec9 合成为 `requirement-docs/{domain}/{domain}_开发需求.md` 一份完整文档；每个域一份，域之间互不覆盖。跑 Markdown 校验 R01–R07/R10/R15，检查 A/B 与 C 类结论，按域增量合并后原子写盘。旧版按章文件会移入 run 的 outputs/legacy-chapters，不与新文档并存。业务名只写入元数据与「> 业务名称：」行，不参与目录；任一门禁不过则不写盘并返回阻断原因。",
-        "args": [
-          "businessName",
-          "confirmed",
-          "dryRun"
-        ],
-        "returns": [
-          "blocking",
-          "businessName",
-          "bytes",
-          "chapters",
-          "code",
-          "deliveries",
-          "delivery",
-          "docs",
-          "domainCount",
-          "domainMap",
-          "domains",
-          "dryRun",
-          "handoff",
-          "hint",
-          "legacyChaptersMoved",
-          "legacyFlatMoved",
-          "message",
-          "migratedFrom",
-          "ok",
-          "retention",
-          "reviewReport",
-          "rule",
-          "target",
-          "wrote"
-        ]
-      },
-      {
-        "name": "goal-candidates",
-        "description": "候选业务目标工具。action=submit：提交 2~5 个候选，evidence 必须命中 run 目录下的 data-inventory.json 的真实条目，置信度由工具按证据类型计算（不接受模型自评）；action=select：按候选 id 或用户自定义目标落定到 run 目录下的 goal-selection.json，记录 source=user/derived/derived-confirmed。",
-        "args": [
-          "action",
-          "candidates",
-          "id",
-          "customGoal",
-          "audiences",
-          "decisionScenes",
-          "confirmedByUser"
-        ],
-        "returns": [
-          "...",
-          "action",
-          "candidateId",
-          "candidates",
-          "code",
-          "confidence",
-          "error",
-          "file",
-          "goal",
-          "message",
-          "note",
-          "ok",
-          "source"
-        ]
-      },
-      {
-        "name": "lookup-catalog",
-        "description": "只读目录查询：search_indicators 按名称/编码模糊查已有指标（返回业务口径、负责人、刷新周期）、indicator_detail 按 ID 取详情、search_tables 用业务词检索库表、table_detail 看表注释与字段。仅用于写需求前对齐已有口径与源系统；不可达返回 unverified，不阻断写作；查不到必须登记第 9 章，禁止编造。",
-        "args": [
-          "action",
-          "keyword",
-          "topic",
-          "projectCode",
-          "indicatorId",
-          "keywords",
-          "datasource",
-          "databaseName",
-          "tableName",
-          "limit"
-        ],
-        "returns": [
-          "...",
-          "action",
-          "count",
-          "error",
-          "hint",
-          "indicator",
-          "items",
-          "message",
-          "note",
-          "ok",
-          "requirements",
-          "returned",
-          "status",
-          "table"
-        ]
-      },
-      {
-        "name": "patch-chapter",
-        "description": "对已提交章节做字段级修订：ops 里写 path + value，只改已存在的标量字段，改完按该章 schema 复验；失败不写入。语义变更请交回 writer。",
-        "args": [
-          "chapter",
-          "ops"
-        ],
-        "returns": [
-          "changed",
-          "chapter",
-          "code",
-          "expected",
-          "issues",
-          "message",
-          "ok",
-          "path",
-          "revision",
-          "rule",
-          "wrote"
-        ]
-      },
-      {
-        "name": "probe-catalog",
-        "description": "临时数据探索（probe 模式）：按库名/主题词/关键词检索资产目录，证据写入 procs 的 probes/<probeId>/；不建业务 run、不写 docs、不生成交付映射，也不占用 activeByKit。用户确认业务名后把 probeId 传给 data-inventory 复用。有界：检索≤5 次、单次最多 50 条候选、最多读取 25 张表详情、HTTP≤32；超出会返回 truncation 标记，失败显式降级，禁止编造。",
-        "args": [
-          "keywords",
-          "databaseName",
-          "topic",
-          "maxTables",
-          "includeQuality",
-          "includePreview",
-          "env",
-          "note"
-        ],
-        "returns": [
-          "candidates",
-          "cleanup",
-          "code",
-          "createdBusinessRun",
-          "domains",
-          "env",
-          "errors",
-          "evidence",
           "evidencePath",
-          "file",
-          "gaps",
-          "generatedDocs",
-          "hint",
-          "indicators",
-          "keywords",
+          "gating",
+          "integrity",
           "message",
-          "note",
+          "next",
           "ok",
-          "previews",
-          "probeId",
-          "probeRoot",
-          "quality",
-          "requirements",
-          "source",
-          "stats",
-          "status",
-          "tables",
-          "truncation"
-        ]
-      },
-      {
-        "name": "req-budget",
-        "description": "req-doc 建议性预算：init/peek/spend/pause/approve。维度 calls/tokens，超限只提示不阻断；不要用它替代 S0.5 数据摸底，也不要在 over=true 时停止写作。",
-        "args": [
-          "action",
-          "calls",
-          "tokens",
-          "reason"
-        ],
-        "returns": [
-          "action",
-          "budget",
-          "file",
-          "note",
-          "ok",
-          "over",
-          "paused"
-        ]
-      },
-      {
-        "name": "req-retention",
-        "description": "计算并执行 req-doc 中间产物保留：默认只输出将删清单（dry-run）；apply 时清理未引用的旧 revision、预算逐次流水，并生成 data-inventory 摘要。同时覆盖临时探索目录 probes/：超过 7 天、缺失 probe.json 的孤儿目录、超出 20 个的部分都会清理；没有业务 run 时也能单独执行。",
-        "args": [
-          "dryRun",
-          "windowDays"
-        ],
-        "returns": [
-          "deleted",
-          "dryRun",
-          "keptCount",
-          "note",
-          "ok",
-          "probeDeleted",
-          "probeKeptCount",
-          "probeWillDelete",
-          "refs",
           "runId",
-          "summaries",
-          "willDelete",
-          "windowDays"
+          "warnings"
         ]
       },
       {
-        "name": "review-context",
-        "description": "审查上下文：首轮返回 9 章结构化内容与统计；复审只返回 open 条目涉及的章节、open 结论原字段与 fixed id 清单。用它替代逐个 read run 目录下的 sec*.json。",
+        "name": "req-domain",
+        "description": "S1：读取某个主题域的本体上下文（来源表与字段、指标与计算契约、维度、交付对象、质量规则、验收项、待确认问题与派生缺口）。只读，不生成文档。",
         "args": [
-          "mode",
-          "chapters"
+          "runId",
+          "domainCode"
         ],
         "returns": [
-          "...",
-          "businessName",
-          "chapters",
-          "goalSelection",
-          "mode",
-          "note",
+          "blockers",
+          "code",
+          "counts",
+          "dataset",
+          "domain",
+          "domains",
+          "evidencePath",
+          "message",
           "ok",
-          "open",
-          "stats"
+          "runId",
+          "warnings"
         ]
       },
       {
-        "name": "review-status",
-        "description": "审查状态摘要：返回 blocker/major/minor 计数、open 条目的 id 与一句话、fixed 数量、是否可收口。编排器判断下一步时用它，不要读 run 目录下的 review.json 全文。",
+        "name": "req-finalize",
+        "description": "S5：把所有已渲染主题域汇总为 handoff.json v2（绝对 docPath/deliveryPath），供前端交付映射查看器与 dw-dev 读取。存在性校验失败会阻断。",
         "args": [
+          "runId",
+          "allowPartial"
+        ],
+        "returns": [
+          "broken",
+          "code",
+          "dataset",
+          "domainCount",
+          "domains",
+          "handoffPath",
+          "message",
+          "missing",
+          "ok",
+          "runId",
+          "warnings"
+        ]
+      },
+      {
+        "name": "req-query",
+        "description": "只读 SPARQL 查询（仅 SELECT / ASK），用于核对指标-字段-维度-交付对象的引用闭合。不可用时如实报错，不做本地伪查询。",
+        "args": [
+          "query",
+          "runId",
+          "projectKey",
           "limit"
         ],
         "returns": [
-          "businessName",
-          "counts",
-          "empty",
+          "booleanValue",
+          "code",
+          "columns",
+          "kind",
           "message",
+          "meta",
           "ok",
-          "open",
-          "readyForFinalize",
-          "truncated",
-          "updatedAt"
+          "retryable",
+          "rows",
+          "status",
+          "truncated"
         ]
       },
       {
-        "name": "s2-gate",
-        "description": "S2 复核门禁（复合）：一次执行 R13 JSON 完整性、R14 逻辑图校验与 R20 目标依据，返回合并后的 blocking 列表与统计。门禁前用这个，不要分别调三个工具。",
-        "args": [],
-        "returns": [
-          "blocking",
-          "files",
-          "json",
-          "logic",
-          "message",
-          "ok"
-        ]
-      },
-      {
-        "name": "submit-chapter",
-        "description": "提交单章结构化 JSON（仅 1/2/4~9 章）。按 schema.ts 校验该章字段，通过后写入 run 目录下的 sec{N}.json；失败不落盘并返回错误码。第 3 章请用 submit-metrics-batch。",
+        "name": "req-render",
+        "description": "S2：按本体快照渲染某个主题域的 9 章需求文档与交付映射（delivery-map.json）。弱域/未门禁快照需显式放行；重复渲染会报告逐章变更并保留历史归档。",
         "args": [
-          "chapter",
-          "payload",
-          "evidenceRefs"
+          "runId",
+          "domainCode",
+          "dryRun",
+          "allowWeak",
+          "allowUngated"
         ],
         "returns": [
-          "chapter",
+          "archivedPath",
+          "blockers",
+          "blockingGaps",
+          "bytes",
+          "changedChapters",
+          "chapters",
           "code",
-          "expected",
-          "file",
+          "dataset",
+          "deliveryPath",
+          "dirName",
+          "docPath",
+          "domain",
+          "dryRun",
+          "gaps",
           "issues",
           "message",
-          "missing",
           "ok",
           "revision",
-          "rule",
-          "sessionId",
-          "wrote"
+          "runId",
+          "unchanged",
+          "warnings"
         ]
       },
       {
-        "name": "submit-metrics-batch",
-        "description": "分批提交第 3 章指标（每批最多 ${METRIC_BATCH_LIMIT} 条）。内置 R18 字段形状、R09 口径五项、R11 维度格式、R08 全局唯一性校验；整批通过才合并进 run 目录下的 sec3.json。修订本次会话或目标文档已有指标用 mode=\"upsert\"（同名替换），默认 append 拒绝重名。",
+        "name": "req-validate",
+        "description": "S4：结构审查（重算本体视图，检查文档/交付映射缺失、指标计算契约、域缺口、阻断问题），可选调用只读图校验补充建议性违规。写出 review-report.md 与 review.json。",
         "args": [
-          "metrics",
-          "mode",
-          "note",
-          "evidenceRefs"
+          "runId",
+          "domainCode",
+          "checkGraph"
         ],
         "returns": [
-          "batchSize",
+          "blockers",
+          "blocking",
           "code",
-          "message",
-          "missing",
-          "ok",
-          "wrote"
-        ]
-      },
-      {
-        "name": "submit-review-findings",
-        "description": "提交 C 类逻辑审查结论（自洽/可度量/可落数/分摊合理），必须带原文证据。结果累积到 run 目录下的 review.json；复审可用 updates 只提交状态变化；finalize=true 时额外在 run 的 reviews/ 下生成 review-report.md（不进入 requirement-docs/）。",
-        "args": [
           "findings",
-          "updates",
-          "finalize"
-        ],
-        "returns": [
-          "accepted",
-          "code",
-          "file",
+          "graph",
           "message",
           "ok",
-          "rejected",
-          "reportFile",
-          "rule",
-          "sessionId",
-          "stats",
-          "unknown",
-          "updated"
-        ]
-      },
-      {
-        "name": "validate-json",
-        "description": "S2 JSON 完整性校验（R13）：检查 sec1~sec9 是否齐全、chapter 字段是否与文件编号一致、第 3 章指标是否非空，结果写入 run 目录下的 errors.json。",
-        "args": [
-          "chapters"
-        ],
-        "returns": [
-          "errorCount",
-          "errors",
-          "errorsTruncated",
-          "file",
-          "message",
-          "ok",
-          "rule",
-          "stats"
+          "pass",
+          "reportPath",
+          "reviewJsonPath",
+          "runId",
+          "truncated",
+          "warnings"
         ]
       }
     ],
     "statePaths": [
       "index.json",
-      "probes/<probeId>/evidence/data-inventory.json",
-      "probes/<probeId>/probe.json",
       "req-doc/handoff.json",
-      "requirement-docs/{NN}_{章节}.md",
-      "runs/<runId>/req-doc/budget/budget.json",
-      "runs/<runId>/req-doc/chapters/sec{N}.json",
-      "runs/<runId>/req-doc/child-results/",
-      "runs/<runId>/req-doc/decisions/goal-selection.json",
-      "runs/<runId>/req-doc/decisions/goals.json",
-      "runs/<runId>/req-doc/events.ndjson",
-      "runs/<runId>/req-doc/evidence/data-inventory.json",
-      "runs/<runId>/req-doc/evidence/data-inventory.summary.json",
-      "runs/<runId>/req-doc/inputs/context.json",
+      "requirement-docs/{domain}/{domain}_开发需求.md",
+      "runs/<runId>/req-doc/evidence/dataset.json",
+      "runs/<runId>/req-doc/evidence/domain-{domain}.json",
       "runs/<runId>/req-doc/outputs/delivery-map.json",
-      "runs/<runId>/req-doc/reviews/errors.json",
-      "runs/<runId>/req-doc/reviews/goal-grounding.json",
-      "runs/<runId>/req-doc/reviews/logic-errors.json",
+      "runs/<runId>/req-doc/outputs/history/{domain}/{timestamp}.md",
       "runs/<runId>/req-doc/reviews/review-report.md",
       "runs/<runId>/req-doc/reviews/review.json",
-      "runs/<runId>/req-doc/revisions/sec{N}/{revision}.json",
-      "runs/<runId>/req-doc/state.json",
       "runs/<runId>/run.json"
     ]
   }

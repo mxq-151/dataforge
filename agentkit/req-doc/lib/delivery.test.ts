@@ -1,126 +1,72 @@
-/**
- * req-doc 交付映射单测：正文之外的结构化交接产物必须完整、可被 dw-dev 机械消费。
- */
 import { describe, expect, it } from "vitest"
-import { buildDeliveryMap } from "./delivery"
-import { Chapter1Schema, Chapter2Schema, Chapter4Schema, Chapter5Schema, Chapter7Schema, MetricSchema } from "./schema"
+import { buildDeliveryMap, buildHandoff, uniqueHandoffDomains } from "./delivery"
+import { buildDomainView } from "./model"
+import { salesDataset } from "./testdata"
 
-const deliverySeed = {
-  shortName: "pay_amt",
-  domainCode: "trade",
-  layer: "dws",
-  formula: "支付成功订单金额 / 支付成功订单数",
-  unit: "元",
-  precision: 2,
-  nullHandling: "exclude",
-  dedupRule: "按订单号去重",
-  timeField: "支付时间",
-  sla: "T+1 08:00 前",
-  owner: "交易数据组",
-}
+describe("交付映射与 handoff v2", () => {
+  it("交付映射指标行带前端固定消费键", () => {
+    const dataset = salesDataset()
+    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    const map = buildDeliveryMap(view, dataset) as {
+      metrics: Array<Record<string, unknown>>
+      tables: Array<{ fields: unknown[] }>
+      dataset: Record<string, unknown>
+    }
+    expect(map.metrics).toHaveLength(2)
+    for (const metric of map.metrics) {
+      expect(metric).toHaveProperty("shortName")
+      expect(metric).toHaveProperty("name")
+      expect(metric).toHaveProperty("domainCode")
+      expect(metric).toHaveProperty("formula")
+      expect(metric).toHaveProperty("unit")
+      expect(metric).toHaveProperty("timeField")
+    }
+    expect(map.metrics[1]).toMatchObject({ code: "PAY_RATE", domainCode: "sales", unit: "%", timeField: "dw.orders.dt" })
+    expect(map.tables[1].fields).toHaveLength(3)
+    expect(map.dataset).toMatchObject({ snapshotId: "snap-1", instanceVersion: 5, status: "ok" })
+  })
 
-function metric(name = "支付金额", delivery: unknown = deliverySeed) {
-  return {
-    name,
-    domain: "交易域",
-    definition: "支付成功且未全额退款的订单金额之和",
-    caliber: {
-      objectScope: "按订单计，一个订单一行",
-      counting: "按订单号去重后求和",
-      timeBasis: "按支付时间，Asia/Shanghai，自然日",
-      validity: "支付成功且未全额退款",
-      attribution: "按订单主类目归属",
-    },
-    filter: "",
-    dimensions: "时间（日→周）",
-    scenario: "日常经营日报",
-    delivery,
-  }
-}
-
-function sections(overrides: Record<string, unknown> = {}) {
-  return {
-    1: { requirementId: "REQ-001", dataOwner: "交易数据组", businessGoal: "看清交易", audiences: ["运营"], decisionScenes: ["日报"], expectedValue: "提效" },
-    2: {
-      scenes: [{ name: "日常经营", purpose: "看趋势", dimensions: ["时间"], granularity: "按天" }],
-      deliveryDimensions: [{ name: "时间", shortName: "date" }],
-    },
-    3: [metric()],
-    4: {
-      timeRange: "近 3 年",
-      sourceSystems: [{ name: "订单中心", businessObject: "订单明细", verification: "工单" }],
-      processingSteps: ["取订单明细", "汇总支付金额"],
-      deliveryObjects: [{ name: "订单明细", shortName: "order_detail", domainCode: "trade", layer: "dwd" }],
-    },
-    5: { frequency: "daily", latestAvailableTime: "次日 08:00 前", historyBackfill: "近 3 年" },
-    6: { outputs: [{ type: "看板", consumer: "运营", access: "看板" }] },
-    7: {
-      rules: [
-        { ruleType: "PRIMARY_KEY_UNIQUE", description: "主键唯一", tolerance: "重复率 0" },
-        { ruleType: "ROW_COUNT_MOM", description: "行数环比", tolerance: "±20%" },
+  it("handoff 为 v2，指针保留绝对路径与域统计", () => {
+    const dataset = salesDataset()
+    const handoff = buildHandoff({
+      runId: "req-1",
+      projectKey: "proj",
+      businessName: "销售",
+      domains: [
+        {
+          name: "销售",
+          code: "sales",
+          dir: "requirement-docs/销售",
+          docPath: "/tmp/proj/requirement-docs/销售/销售_开发需求.md",
+          deliveryPath: "/tmp/procs/runs/req-1/req-doc/outputs/domains/销售/delivery-map.json",
+          tableCount: 2,
+          metricCount: 2,
+          weak: false,
+        },
       ],
-    },
-    8: { priority: "P0", criteria: ["支付金额可复算"] },
-    9: { questions: [] },
-    ...overrides,
-  }
-}
+      dataset,
+      finalizedAt: "2026-11-25T00:00:00.000Z",
+    }) as Record<string, unknown> & { domains: Array<Record<string, unknown>> }
 
-describe("req-doc delivery map", () => {
-  it("完整结构可生成映射，周期与质量规则都有明确映射", () => {
-    const { map, issues } = buildDeliveryMap("交易域", sections() as never, "2026-01-01T00:00:00.000Z")
-    expect(issues).toEqual([])
-    expect(map?.requirementId).toBe("REQ-001")
-    expect(map?.owner).toBe("交易数据组")
-    expect(map?.refresh).toMatchObject({ frequency: "daily", sync: "df", window: "1d" })
-    expect(map?.metrics[0]).toMatchObject({
-      name: "支付金额",
-      shortName: "pay_amt",
-      domainCode: "trade",
-      layer: "dws",
-      formula: deliverySeed.formula,
-      unit: "元",
-      precision: 2,
-      nullHandling: "exclude",
-      dedupRule: "按订单号去重",
-      timeField: "支付时间",
-      sla: "T+1 08:00 前",
-      owner: "交易数据组",
-      filter: "",
-      scenario: "日常经营日报",
-    })
-    expect(map?.businessObjects[0]).toMatchObject({ shortName: "order_detail", layer: "dwd" })
-    expect(map?.dimensions[0]).toMatchObject({ name: "时间", shortName: "date" })
-    expect(map?.qualityRules[0]).toMatchObject({ type: "PRIMARY_KEY_UNIQUE", dwRuleType: "pk_unique", lossy: false })
-    expect(map?.qualityRules[1]).toMatchObject({ type: "ROW_COUNT_MOM", dwRuleType: "row_count_fluctuation", lossy: true })
+    expect(handoff).toMatchObject({ version: 2, kit: "req-doc", runId: "req-1", docDir: "requirement-docs" })
+    expect(handoff.domains[0]).toMatchObject({ code: "sales", tableCount: 2, metricCount: 2 })
+    expect(String(handoff.domains[0].deliveryPath).startsWith("/")).toBe(true)
+    expect((handoff.dataset as Record<string, unknown>).snapshotId).toBe("snap-1")
   })
 
-  it("指标缺 delivery 或短名非法时按 R19 阻断", () => {
-    const noDelivery = sections({ 3: [metric("支付金额", null)] })
-    const first = buildDeliveryMap("交易域", noDelivery as never, "t")
-    expect(first.map).toBeNull()
-    expect(first.issues.some((item) => /缺少 delivery/.test(item.message))).toBe(true)
-
-    const badName = sections({ 3: [metric("支付金额", { ...deliverySeed, shortName: "Pay-Amt" })] })
-    const second = buildDeliveryMap("交易域", badName as never, "t")
-    expect(second.issues.some((item) => /snake_case/.test(item.message))).toBe(true)
-  })
-
-  it("旧自由文本周期可推断；无法推断时阻断", () => {
-    const legacy = sections({ 5: { updateFrequency: "每日 T+1", latestAvailableTime: "08:00", historyBackfill: "3 年" } })
-    expect(buildDeliveryMap("交易域", legacy as never, "t").map?.refresh.frequency).toBe("daily")
-
-    const unknown = sections({ 5: { updateFrequency: "按需", latestAvailableTime: "08:00", historyBackfill: "3 年" } })
-    expect(buildDeliveryMap("交易域", unknown as never, "t").issues.some((item) => item.chapter === 5)).toBe(true)
-  })
-
-  it("章节 schema 接受新字段并拒绝词表外规则", () => {
-    expect(Chapter1Schema.safeParse(sections()[1]).success).toBe(true)
-    expect(Chapter2Schema.safeParse(sections()[2]).success).toBe(true)
-    expect(Chapter4Schema.safeParse(sections()[4]).success).toBe(true)
-    expect(Chapter5Schema.safeParse(sections()[5]).success).toBe(true)
-    expect(Chapter7Schema.safeParse(sections()[7]).success).toBe(true)
-    expect(Chapter7Schema.safeParse({ rules: [{ ruleType: "自定义规则", description: "x", tolerance: "0" }] }).success).toBe(false)
-    expect(MetricSchema.safeParse(metric()).success).toBe(true)
+  it("同名域目录去重时追加域码", () => {
+    const base = {
+      name: "销售",
+      docPath: "/a",
+      deliveryPath: "/b",
+      tableCount: 1,
+      metricCount: 1,
+      weak: false,
+    }
+    const result = uniqueHandoffDomains([
+      { ...base, code: "sales", dir: "requirement-docs/销售" },
+      { ...base, code: "sales_eu", dir: "requirement-docs/销售" },
+    ])
+    expect(result.map((item) => item.dir)).toEqual(["requirement-docs/销售", "requirement-docs/销售-sales_eu"])
   })
 })

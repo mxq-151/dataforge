@@ -47,7 +47,7 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     label: '需求编写',
     command: 'write-req',
     agent: 'doc-orchestrator',
-    inputHint: '输入业务名称或需求描述（业务名只作元数据）。默认先 probe 数据，按数据划分主题域，生成 requirement-docs/{域}/ 下的 9 章',
+    inputHint: '输入业务名称或需求描述（业务名只作元数据）。默认先 probe 数据，按数据划分主题域，生成 requirement-docs/{域}/{域}_开发需求.md（9 章）',
     inputKind: 'businessName',
     artifactSuffix: '_开发需求.md'
   },
@@ -56,7 +56,7 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     label: '数仓开发',
     command: 'dw-build',
     agent: 'dw-orchestrator',
-    inputHint: '输入主题域目录，例如：requirement-docs/销售渠道（需已由「需求编写」生成该域的 9 章）',
+    inputHint: '输入主题域目录，例如：requirement-docs/销售渠道（需已由「需求编写」生成该域的 {域}_开发需求.md）',
     inputKind: 'businessName',
     artifactSuffix: '_开发需求.md'
   },
@@ -155,7 +155,7 @@ export async function validateAgentKitTaskInput(
 
   const parsed = parseRequirementInput(rawArgs);
 
-  // 需求文档编写：首行业务名 + 其余需求描述；业务名可省略，由 extract-context 生成占位名。
+  // 需求文档编写：首行业务名 + 其余需求描述；业务名可省略，由 req-dataset 生成占位名。
   if (task.id === AGENTKIT_TASK_IDS.REQ_DOC) {
     const rawFirst = normalizeBusinessName(parsed.businessName, task.artifactSuffix);
     // 首行是整句指令/含标点/明显写作意图时，不作为业务名，整段进 requestText。
@@ -237,11 +237,14 @@ export async function validateAgentKitTaskInput(
     : '还没有生成任何主题域目录，请先选择「需求编写」。';
   return {
     ok: false,
-    message: `未找到 requirement-docs/${domainName}/01_需求背景.md。${hint}`
+    message: `未找到 requirement-docs/${domainName}/${domainName}_开发需求.md。${hint}`
   };
 }
 
-/** 列出 requirement-docs 下已生成的域目录（含章节文件）。 */
+/**
+ * 列出 requirement-docs 下已生成的域目录。
+ * 新版每域只产出一个 `{域}_开发需求.md`（9 章合并）；目录里只要存在该后缀文件即视为可用。
+ */
 export async function listRequirementDomains(workspacePath: string | undefined): Promise<string[]> {
   if (!workspacePath) return [];
   try {
@@ -256,9 +259,11 @@ export async function listRequirementDomains(workspacePath: string | undefined):
     const domains: string[] = [];
     for (const name of names) {
       const children = await bridge.fs('readDir', { path: `${root}/${name}` });
-      if (Array.isArray(children) && (children as DirEntry[]).some(entry => entry.name === '01_需求背景.md')) {
-        domains.push(name);
-      }
+      const files = Array.isArray(children) ? (children as DirEntry[]) : [];
+      const hasRequirementDoc = files.some(
+        entry => entry.isFile !== false && /_开发需求\.md$/.test(entry.name)
+      );
+      if (hasRequirementDoc) domains.push(name);
     }
     return domains;
   } catch {

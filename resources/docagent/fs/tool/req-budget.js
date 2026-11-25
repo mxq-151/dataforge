@@ -1,8 +1,0 @@
-import{a as p}from"./chunks/chunk-2UIXWYAE.js";import{a as s,b as d,d as a,e as u,f as c,g as r}from"./chunks/chunk-VAODDZ3W.js";import{d as i}from"./chunks/chunk-4YPSTV27.js";import"./chunks/chunk-J2XL2BCB.js";
-import{a as n}from"./chunks/chunk-RQNZHQE3.js";import"./chunks/chunk-X6B6YRKW.js";var A={description:"req-doc \u5EFA\u8BAE\u6027\u9884\u7B97\uFF1Ainit/peek/spend/pause/approve\u3002\u7EF4\u5EA6 calls/tokens\uFF0C\u8D85\u9650\u53EA\u63D0\u793A\u4E0D\u963B\u65AD\uFF1B\u4E0D\u8981\u7528\u5B83\u66FF\u4EE3 S0.5 \u6570\u636E\u6478\u5E95\uFF0C\u4E5F\u4E0D\u8981\u5728 over=true \u65F6\u505C\u6B62\u5199\u4F5C\u3002",
-args:{action:n.enum(["peek","spend","pause","approve"]),calls:n.number().int().min(0).optional().describe("\u672C\u6B21\u6D88\u8017\u7684\u8C03\u7528\u6B21\u6570"),tokens:n.number().int().min(0).optional().
-describe("\u672C\u6B21\u4F30\u7B97\u6D88\u8017\u7684 token \u6570"),reason:n.string().max(200).optional().describe("pause \u7684\u539F\u56E0")},async execute(t,l){let e=l.directory;if(u(e),t.action===
-"peek")return p({action:"peek",budget:r(e),file:a(e)});if(t.action==="spend"){let o=c(e,{calls:t.calls,tokens:t.tokens},"req-budget");return p({action:"spend",over:o.over,budget:r(e),note:o.over?"\u5DF2\u8D85\u8FC7\u5EFA\
-\u8BAE\u6027\u4E0A\u9650\uFF1A\u6536\u655B\u540E\u7EED\u67E5\u8BE2\u4E0E\u6D3E\u53D1\uFF0C\u4F46\u4E0D\u8981\u505C\u6B62\u5199\u4F5C\uFF0C\u4E5F\u4E0D\u8981\u628A\u6587\u6863\u5224\u6B7B\u3002":"\u672A\u8D85\u8FC7\u5EFA\u8BAE\
-\u6027\u4E0A\u9650\u3002"})}if(t.action==="pause"){let o=i(a(e),b=>s(b??u(e),t.reason??"manual pause"));return p({action:"pause",budget:r(e),paused:o.value?.paused===!0})}let m=i(a(e),o=>d(o??u(e)));return p(
-{action:"approve",budget:r(e),paused:m.value?.paused===!0})}};export{A as default};

@@ -1,31 +1,28 @@
 ---
-description: 只跑确定性校验（代码头/DDL/DAG/DQC/Python/JVM/文档），不生成、不改契约
+description: 只做数仓交付校验（G3 dw-check），不生成或重建任何产物
 agent: dw-orchestrator
 subtask: false
 ---
 
 # 任务
 
-只做校验，不生成任何产物。用户输入：`$ARGUMENTS`（可含 `--run-id <id>`；缺省取 active run）。
+对已有 run 执行 G3 门禁复核，只做校验，不生成任何产物：不调用 `dw-dataset` / `dw-contract` / `dw-ddl` / `dw-spec`，不写 `contracts/`、`ddl/`、`code/`、`design-docs/`。
 
-## 执行顺序
+## 用户输入
 
-1. `dw_state status` 确认 run 与契约是否存在；不存在直接报缺失，不启动生成。
-2. `dw_contract { action:"validate", runId, checkRegistry:true }`（可按需 `checkSources:true`）。
-3. `dw_header { action:"check_all", runId, write:true }`。
-4. `dw_ddl_check { runId, ddlPath:"ddl" }`。
-5. `dw_dep_check`。
-6. `dw_python_check { dir:"code" }`。
-7. `dw_jvm_check { dir:"code" }`。
-8. `dw_quality_check { runId }`。
-9. `dw_docs { action:"check", runId }`（只校验，不渲染）。
+用户输入：`$ARGUMENTS`
 
-## 判定
+- 给了 `runId`：直接用它。
+- 给了 `--req requirement-docs/{domain}`：从 `dw-dev/state.json` 的 `activeRunId` 定位该域的最近 run（读状态文件即可，不新建 run）；找不到时请用户先执行 `dw-build`。
 
-- 每项输出 `pass|fail|unverified`；任一项 fail 或 unverified 都算校验未通过。
-- 不调用任何生成类工具（`dw_scaffold write`、`dw_state register`、`dw_submit_*`）。
-- 不修改代码/契约/文档；只把失败原因回传，由用户决定是否 `/dw-build --resume`。
+## 执行
 
-## 回报（≤20 行）
+1. `dw-check({ runId, checkGraph: true })`。
+2. 把 `pass`、`checks`、`blockers`、`warnings` 原样汇报，并给出 `reviewPath` / `reportPath`。
+3. `pass=true` 说明契约已冻结；`pass=false` 只列阻塞原因与修复方向，不要自动修复。
 
-逐项状态表 + 失败摘要（≤3 条/项）+ 报告路径（lint/ddl/quality）+ 结论。
+## 汇报
+
+- 结论（通过/阻断）与数据版本。
+- 阻断项逐条列出；提示项分类列出。
+- 明确说明本次未重建任何产物。

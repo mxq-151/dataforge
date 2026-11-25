@@ -7,7 +7,7 @@
  * **单一守卫 + 按目标路径分派**：四套产出的 guard.js 字节一致，顺序无关。
  *
  * 规则（保留三套原有关键约束）：
- * - 需求文档（*_开发需求.md）：拒绝 write/edit/patch/shell 重定向直接写，必须走 finalize-doc（R17）；
+ * - 需求文档（*_开发需求.md）与 requirement-docs/**：拒绝 write/edit/patch/shell 重定向直接写，必须走 req-render（R17）；
  * - 证据包（`.diag/runs/<runId>/evidence/**`）：拒绝写（只能由 diag_* 工具落盘）与读（防绕过摘要）；
  * - 日志原文（*.log / *.out / *.err）：拒绝 read/grep；
  * - 套件实现（`~/.dataforge/agents/**`、`.opencode/{tool,plugin,chunks}/**`）：拒绝 read/grep/glob 与 shell 访问
@@ -157,8 +157,8 @@ function writeError(reason: "doc" | "evidence" | "state" | "blocked" | "escape",
   if (reason === "doc") {
     return new Error(
       `[E17_WRITE_FORBIDDEN] 禁止直接写入需求文档：${target}\n`
-      + "唯一合法写盘路径是 finalize-doc（渲染 → R01–R07/R10/R15 校验 → A/B 与 C 类门禁 → 增量合并 → 原子写盘）。\n"
-      + "如需修改内容：第 1/2/4~9 章用 submit-chapter，第 3 章用 submit-metrics-batch，然后重新调用 finalize-doc。",
+      + "唯一合法写盘路径是 req-render（工具）：它负责从本体快照渲染章节、合并缺口并归档旧版本。\n"
+      + "如需更新内容：请让编排器重跑 req-render → req-validate → req-finalize，不要用 write/edit/shell 重定向直接改文档。",
     )
   }
   const hints: Record<typeof reason, string> = {
@@ -194,7 +194,7 @@ export default {
           if (relative && CONTRACT_RE.test(relative) && isDwdContractFrozen(directory)) {
             throw new Error(
               `[CONTRACT-FROZEN] 契约已冻结（G3 passed），禁止写入：${target}\n`
-              + "唯一合法通道：dw_state reopen --approver <name> --reason \"...\"（人工审批）后重新裁决 G3。",
+              + "唯一合法通道：dw-reopen --approver <name> --reason \"...\"（人工审批）后重新裁决 G3。",
             )
           }
           if (relative && CODE_RE.test(relative)) {

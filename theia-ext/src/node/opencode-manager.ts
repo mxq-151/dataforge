@@ -441,7 +441,8 @@ export async function startOpencode(config: AgentConfig): Promise<AgentStatus> {
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
     OPENCODE_CONFIG_CONTENT: JSON.stringify(buildConfigContent(config)),
-    OPENCODE_CONFIG_DIR: cwd
+    OPENCODE_CONFIG_DIR: cwd,
+    DATAFORGE_OPENCODE_URL: SERVER_URL
   };
   const providerName = model.split('/')[0];
   if (config.apiKey && providerName) {

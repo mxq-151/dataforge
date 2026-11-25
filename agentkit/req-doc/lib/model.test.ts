@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest"
+import { buildDomainView } from "./model"
+import { salesDataset } from "./testdata"
+
+describe("本体实体 → 域视图", () => {
+  it("按关系投影表/字段、指标、维度、交付对象与时效", () => {
+    const dataset = salesDataset()
+    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+
+    expect(view.tables.map((table) => table.display)).toEqual(["dw.customers", "dw.orders"])
+    const orders = view.tables.find((table) => table.name === "orders")!
+    expect(orders.fields.map((field) => field.column)).toEqual(["order_id", "amount", "dt"])
+    expect(orders.kind).toBe("fact")
+
+    expect(view.metrics.map((metric) => metric.code)).toEqual(["GMV", "PAY_RATE"])
+    const gmv = view.metrics[0]
+    expect(gmv.sourceFields[0].display).toBe("dw.orders.amount")
+    expect(gmv.timeField).toBe("dw.orders.dt")
+    expect(gmv.dimensions.map((dimension) => dimension.name)).toEqual(["渠道"])
+    expect(gmv.computation).toMatchObject({ kind: "agg", agg: "sum" })
+
+    const rate = view.metrics[1]
+    expect(rate.computation.kind).toBe("ratio")
+    expect(rate.computation.nullHandling).toBe("分母为 0 时置空")
+
+    expect(view.deliveryObjects[0].metricIds).toEqual(["m:gmv", "m:rate"])
+    expect(view.qualityRules[0].remediation.action).toBe("阻断并告警")
+    expect(view.acceptance[0].metricIds).toEqual(["m:gmv"])
+    expect(view.timeRequirements[0].deadline).toBe("每日 09:00")
+    expect(view.questions[0]).toMatchObject({ blocking: true, category: "caliber" })
+    expect(view.goals[0].name).toBe("提升成交转化")
+    expect(view.scenes[0].goalIds).toEqual(["goal:1"])
+  })
+
+  it("语义实体齐全时不产生阻断缺口", () => {
+    const dataset = salesDataset()
+    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    expect(view.gaps.filter((gap) => gap.blocking)).toEqual([])
+  })
+
+  it("没有指标时给出阻断缺口，不伪造指标", () => {
+    const dataset = salesDataset()
+    dataset.entities = dataset.entities.filter((entity) => entity.entityType !== "Metric")
+    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    expect(view.metrics).toHaveLength(0)
+    expect(view.gaps.find((gap) => gap.code === "E_NO_METRIC")).toMatchObject({ blocking: true, category: "caliber" })
+  })
+
+  it("比值指标缺少空值处理即阻断", () => {
+    const dataset = salesDataset()
+    const metric = dataset.entities.find((entity) => entity.entityId === "m:rate")!
+    metric.payload = { ...(metric.payload ?? {}), computation: { kind: "ratio", joinPath: "a join b", numerator: "x", denominator: "y", formula: "x/y" } }
+    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    const gap = view.gaps.find((item) => item.code === "E_RATIO_INCOMPLETE")
+    expect(gap?.blocking).toBe(true)
+    expect(gap?.question).toContain("nullHandling")
+  })
+
+  it("weak 域进入缺口但不阻断（未验证范围由快照级问题统一呈现）", () => {
+    const dataset = salesDataset()
+    dataset.domains[0] = { ...dataset.domains[0], weak: true, weakReasons: ["共享维表未登记"] }
+    dataset.issues = [
+      { code: "E_UNVERIFIED_SCOPE", severity: "warning", message: "1 个实体失效暂缓", entityIds: ["m:gmv"] },
+    ]
+    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    expect(view.gaps.find((gap) => gap.code === "E_WEAK_DOMAIN")).toMatchObject({ blocking: false, category: "source-attribution" })
+  })
+
+  it("字段缺类型/注释会被识别为数据质量缺口", () => {
+    const dataset = salesDataset()
+    delete dataset.entities.find((entity) => entity.entityId === "f:dt")!.payload
+    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    expect(view.gaps.find((gap) => gap.code === "E_FIELD_INCOMPLETE")).toMatchObject({ category: "data-quality" })
+  })
+})

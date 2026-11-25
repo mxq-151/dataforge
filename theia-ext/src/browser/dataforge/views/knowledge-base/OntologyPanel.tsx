@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  Database,
   Layers,
   Table2,
   Hash,
@@ -16,18 +15,10 @@ import {
   Flag
 } from 'lucide-react';
 import { ontologyApi } from '../../api/ontology';
-import type { OntologyEntity, ReleaseDetailVO, ReleaseVocabulary, ReleaseConstraints } from '../../api/ontology';
+import type { OntologyEntity, ReleaseDetailVO, ReleaseConstraints, ReleaseVocabulary } from '../../api/ontology';
 import './OntologyPanel.css';
 
 const DEFAULT_PROJECT_KEY = 'tpcds';
-
-type OntologyViewMode = 'domains' | 'vocab' | 'shapes';
-
-const VIEW_MODES: Array<{ key: OntologyViewMode; label: string; icon: React.ReactNode }> = [
-  { key: 'domains', label: '域视图', icon: <Layers size={12} /> },
-  { key: 'vocab', label: '词汇 (OWL)', icon: <Boxes size={12} /> },
-  { key: 'shapes', label: '形状 (SHACL)', icon: <ShieldCheck size={12} /> }
-];
 
 const REQ_TYPE_LABEL: Record<string, string> = {
   BusinessGoal: '业务目标',
@@ -73,31 +64,6 @@ const OntologyPanel: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expandedDomains, setExpandedDomains] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
-  const [viewMode, setViewMode] = useState<OntologyViewMode>('domains');
-  const [release, setRelease] = useState<ReleaseDetailVO | null>(null);
-  const [releaseError, setReleaseError] = useState<string | null>(null);
-
-  const loadRelease = useCallback(async () => {
-    setReleaseError(null);
-    try {
-      const res = await ontologyApi.latestRelease();
-      if (res.code === 200 && res.data && res.data.outcome === 'ok' && res.data.data) {
-        setRelease(res.data.data);
-      } else {
-        const detail = res.data?.error ? `${res.data.error.code} ${res.data.error.message}` : `HTTP ${res.code}`;
-        setReleaseError(`词汇/形状读取失败: ${detail}`);
-        setRelease(null);
-      }
-    } catch (error) {
-      console.error('词汇/形状读取失败:', error);
-      setReleaseError('词汇/形状读取失败：后端不可达或未授权');
-      setRelease(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    loadRelease();
-  }, [loadRelease]);
 
   const loadOntology = useCallback(async (key: string) => {
     setLoading(true);
@@ -276,10 +242,6 @@ const OntologyPanel: React.FC = () => {
   return (
     <div className="ontology-panel">
       <div className="ontology-panel__header">
-        <h2 className="ontology-panel__title">
-          <Database size={15} className="ontology-panel__title-icon" />
-          本体信息
-        </h2>
         <div className="ontology-panel__header-actions">
           <div className="ontology-panel__project-box">
             <input
@@ -342,25 +304,6 @@ const OntologyPanel: React.FC = () => {
         {truncated && <span className="ontology-panel__stat ontology-panel__stat--warn">结果已截断</span>}
       </div>
 
-      <div className="ontology-panel__views">
-        {VIEW_MODES.map(mode => (
-          <button
-            key={mode.key}
-            className={`ontology-panel__view-tab ${viewMode === mode.key ? 'ontology-panel__view-tab--active' : ''}`}
-            onClick={() => setViewMode(mode.key)}
-          >
-            {mode.icon}
-            <span>{mode.label}</span>
-          </button>
-        ))}
-        <span className="ontology-panel__views-spacer" />
-        {release && (
-          <span className="ontology-panel__stat">
-            约束包 {release.releaseVersion} · {release.status}
-          </span>
-        )}
-      </div>
-
       {seedResult && (
         <div className="ontology-panel__notice ontology-panel__notice--ok">
           <CheckCircle2 size={13} />
@@ -374,7 +317,6 @@ const OntologyPanel: React.FC = () => {
         </div>
       )}
 
-      {viewMode === 'domains' && (
       <div className="ontology-panel__content">
         <div className="ontology-panel__tree">
           <div className="ontology-panel__search">
@@ -750,63 +692,93 @@ const OntologyPanel: React.FC = () => {
           )}
         </div>
       </div>
-      )}
-
-      {viewMode === 'vocab' && <VocabularyView release={release} error={releaseError} onRetry={loadRelease} />}
-
-      {viewMode === 'shapes' && <ShapesView release={release} error={releaseError} onRetry={loadRelease} />}
     </div>
   );
 };
 
-/** 词汇视图：OWL 实体类 / 关系 / 枚举词表（来自最新发布约束包 g:vocab/{v}）。 */
-const VocabularyView: React.FC<{ release: ReleaseDetailVO | null; error: string | null; onRetry: () => void }> = ({
-  release,
-  error,
-  onRetry
-}) => {
-  if (error) {
-    return (
-      <div className="ontology-panel__detail ontology-panel__detail--full">
+/** 规范词表面板：最新发布约束包 g:vocab/{v} 里的 OWL 实体类 / 关系 / 枚举词表。 */
+export const VocabularyPanel: React.FC = () => {
+  const [release, setRelease] = useState<ReleaseDetailVO | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadRelease = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await ontologyApi.latestRelease();
+      if (res.code === 200 && res.data && res.data.outcome === 'ok' && res.data.data) {
+        setRelease(res.data.data);
+      } else {
+        const detail = res.data?.error ? `${res.data.error.code} ${res.data.error.message}` : `HTTP ${res.code}`;
+        setError(`规范词表读取失败: ${detail}`);
+        setRelease(null);
+      }
+    } catch (err) {
+      console.error('规范词表读取失败:', err);
+      setError('规范词表读取失败：后端不可达或未授权');
+      setRelease(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadRelease();
+  }, [loadRelease]);
+
+  const vocab: ReleaseVocabulary | null = release?.vocabulary || null;
+  const enumEntries = vocab
+    ? Object.entries(vocab.vocabularies || {}).filter(([, value]) => Array.isArray(value))
+    : [];
+
+  return (
+    <div className="ontology-panel">
+      <div className="ontology-panel__header">
+        <div className="ontology-panel__header-actions">
+          {release && (
+            <>
+              <span className="ontology-panel__stat">约束包 {release.releaseVersion} · {release.status}</span>
+              <span className="ontology-panel__stat">实体类 {release.entityClassCount}</span>
+              <span className="ontology-panel__stat">关系 {release.relationCount}</span>
+            </>
+          )}
+        </div>
+        <button className="ontology-panel__btn" onClick={loadRelease} disabled={loading} title="刷新">
+          <RefreshCw size={13} className={loading ? 'ontology-panel__spin' : ''} />
+        </button>
+      </div>
+
+      {error && (
         <div className="ontology-panel__notice ontology-panel__notice--error">
           <AlertCircle size={13} />
           <span>{error}</span>
-          <button className="ontology-panel__btn" onClick={onRetry}>
+          <button className="ontology-panel__btn" onClick={loadRelease}>
             <RefreshCw size={12} />
             重试
           </button>
         </div>
-      </div>
-    );
-  }
-  if (!release || !release.vocabulary) {
-    return (
-      <div className="ontology-panel__detail ontology-panel__detail--full">
-        <div className="ontology-panel__detail-empty">暂无已发布的本体词表</div>
-      </div>
-    );
-  }
-  const vocab: ReleaseVocabulary = release.vocabulary;
-  const enumEntries = Object.entries(vocab.vocabularies || {}).filter(([, value]) => Array.isArray(value));
-  return (
-    <div className="ontology-panel__detail ontology-panel__detail--full">
-      <div className="ontology-panel__release-head">
-        <h3 className="ontology-panel__detail-title">
-          <Boxes size={15} className="ontology-panel__title-icon" />
-          本体词汇（OWL）
-        </h3>
-        <span className="ontology-panel__badge ontology-panel__badge--type">{release.releaseVersion}</span>
-        <span className="ontology-panel__badge">{release.status}</span>
-        <span className="ontology-panel__badge">类 {release.entityClassCount}</span>
-        <span className="ontology-panel__badge">关系 {release.relationCount}</span>
-        <span className="ontology-panel__badge" title={release.checksumSha256}>
-          checksum {(release.checksumSha256 || '').slice(0, 12)}…
-        </span>
-        {release.publishedAt && (
-          <span className="ontology-panel__badge">发布于 {new Date(release.publishedAt).toLocaleString()}</span>
-        )}
-      </div>
-      {vocab.description && <p className="ontology-panel__description">{vocab.description}</p>}
+      )}
+
+      {!error && !vocab && (
+        <div className="ontology-panel__detail">
+          <div className="ontology-panel__detail-empty">{loading ? '读取中...' : '暂无已发布的规范词表'}</div>
+        </div>
+      )}
+
+      {vocab && (
+        <div className="ontology-panel__detail">
+          {release!.publishedAt && (
+            <div className="ontology-panel__release-head">
+              <span className="ontology-panel__badge ontology-panel__badge--type">{release!.releaseVersion}</span>
+              <span className="ontology-panel__badge">{release!.status}</span>
+              <span className="ontology-panel__badge" title={release!.checksumSha256}>
+                checksum {(release!.checksumSha256 || '').slice(0, 12)}…
+              </span>
+              <span className="ontology-panel__badge">发布于 {new Date(release!.publishedAt).toLocaleString()}</span>
+            </div>
+          )}
+          {vocab.description && <p className="ontology-panel__description">{vocab.description}</p>}
 
       <div className="ontology-panel__section-title">实体类（OWL Class，{vocab.entityClasses.length}）</div>
       <table className="ontology-panel__columns">
@@ -873,84 +845,127 @@ const VocabularyView: React.FC<{ release: ReleaseDetailVO | null; error: string 
           </div>
         ))}
       </div>
+        </div>
+      )}
     </div>
   );
 };
 
-/** 形状视图：SHACL 约束（g:shapes/{v}），附 payload/关系校验的边界说明。 */
-const ShapesView: React.FC<{ release: ReleaseDetailVO | null; error: string | null; onRetry: () => void }> = ({
-  release,
-  error,
-  onRetry
-}) => {
-  if (error) {
-    return (
-      <div className="ontology-panel__detail ontology-panel__detail--full">
+/** 形状约束面板：最新发布约束包 g:shapes/{v} 里的 SHACL 形状。 */
+export const ShapesPanel: React.FC = () => {
+  const [release, setRelease] = useState<ReleaseDetailVO | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadRelease = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await ontologyApi.latestRelease();
+      if (res.code === 200 && res.data && res.data.outcome === 'ok' && res.data.data) {
+        setRelease(res.data.data);
+      } else {
+        const detail = res.data?.error ? `${res.data.error.code} ${res.data.error.message}` : `HTTP ${res.code}`;
+        setError(`形状约束读取失败: ${detail}`);
+        setRelease(null);
+      }
+    } catch (err) {
+      console.error('形状约束读取失败:', err);
+      setError('形状约束读取失败：后端不可达或未授权');
+      setRelease(null);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadRelease();
+  }, [loadRelease]);
+
+  const constraints: ReleaseConstraints | null = release?.constraints || null;
+
+  return (
+    <div className="ontology-panel">
+      <div className="ontology-panel__header">
+        <div className="ontology-panel__header-actions">
+          {constraints && (
+            <>
+              <span className="ontology-panel__stat">约束包 {release!.releaseVersion} · {release!.status}</span>
+              <span className="ontology-panel__stat">形状 {constraints.shapes.length}</span>
+            </>
+          )}
+        </div>
+        <button className="ontology-panel__btn" onClick={loadRelease} disabled={loading} title="刷新">
+          <RefreshCw size={13} className={loading ? 'ontology-panel__spin' : ''} />
+        </button>
+      </div>
+
+      {error && (
         <div className="ontology-panel__notice ontology-panel__notice--error">
           <AlertCircle size={13} />
           <span>{error}</span>
-          <button className="ontology-panel__btn" onClick={onRetry}>
+          <button className="ontology-panel__btn" onClick={loadRelease}>
             <RefreshCw size={12} />
             重试
           </button>
         </div>
-      </div>
-    );
-  }
-  if (!release || !release.constraints) {
-    return (
-      <div className="ontology-panel__detail ontology-panel__detail--full">
-        <div className="ontology-panel__detail-empty">暂无已发布的 SHACL 形状</div>
-      </div>
-    );
-  }
-  const constraints: ReleaseConstraints = release.constraints;
-  return (
-    <div className="ontology-panel__detail ontology-panel__detail--full">
-      <div className="ontology-panel__release-head">
-        <h3 className="ontology-panel__detail-title">
-          <ShieldCheck size={15} className="ontology-panel__title-icon" />
-          SHACL 形状
-        </h3>
-        <span className="ontology-panel__badge ontology-panel__badge--type">{release.releaseVersion}</span>
-        <span className="ontology-panel__badge">{constraints.shapes.length} 个形状</span>
-        <span className="ontology-panel__badge">{release.status}</span>
-      </div>
-      {constraints.description && (
-        <div className="ontology-panel__shape-scope">
-          <p className="ontology-panel__description">{constraints.description}</p>
+      )}
+
+      {!error && !constraints && (
+        <div className="ontology-panel__detail">
+          <div className="ontology-panel__detail-empty">{loading ? '读取中...' : '暂无已发布的形状约束'}</div>
         </div>
       )}
-      <div className="ontology-panel__shape-grid">
-        {constraints.shapes.map(shape => (
-          <div key={shape.targetClass} className="ontology-panel__shape-card">
-            <div className="ontology-panel__shape-title">
-              <ShieldCheck size={13} className="ontology-panel__icon--domain" />
-              sh:targetClass {shape.targetClass}
-            </div>
-            <div className="ontology-panel__shape-props">
-              {shape.properties.map(prop => (
-                <div key={prop.path} className="ontology-panel__shape-prop">
-                  <code className="ontology-panel__shape-path">sh:path {prop.path}</code>
-                  {prop.required && <span className="ontology-panel__badge ontology-panel__badge--pk">必填</span>}
-                  {prop.minCount !== undefined && (
-                    <span className="ontology-panel__badge">minCount {prop.minCount}</span>
-                  )}
-                  {prop.enum && prop.enum.length > 0 && (
-                    <div className="ontology-panel__chips">
-                      {prop.enum.map(value => (
-                        <span key={value} className="ontology-panel__badge ontology-panel__badge--type">
-                          {value}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
+
+      {constraints && (
+        <div className="ontology-panel__detail">
+          <div className="ontology-panel__release-head">
+            <span className="ontology-panel__badge ontology-panel__badge--type">{release!.releaseVersion}</span>
+            <span className="ontology-panel__badge">{release!.status}</span>
+            <span className="ontology-panel__badge" title={release!.checksumSha256}>
+              checksum {(release!.checksumSha256 || '').slice(0, 12)}…
+            </span>
+            {release!.publishedAt && (
+              <span className="ontology-panel__badge">发布于 {new Date(release!.publishedAt).toLocaleString()}</span>
+            )}
           </div>
-        ))}
-      </div>
+          {constraints.description && (
+            <div className="ontology-panel__shape-scope">
+              <p className="ontology-panel__description">{constraints.description}</p>
+            </div>
+          )}
+          <div className="ontology-panel__shape-grid">
+            {constraints.shapes.map(shape => (
+              <div key={shape.targetClass} className="ontology-panel__shape-card">
+                <div className="ontology-panel__shape-title">
+                  <ShieldCheck size={13} className="ontology-panel__icon--domain" />
+                  sh:targetClass {shape.targetClass}
+                </div>
+                <div className="ontology-panel__shape-props">
+                  {shape.properties.map(prop => (
+                    <div key={prop.path} className="ontology-panel__shape-prop">
+                      <code className="ontology-panel__shape-path">sh:path {prop.path}</code>
+                      {prop.required && <span className="ontology-panel__badge ontology-panel__badge--pk">必填</span>}
+                      {prop.minCount !== undefined && (
+                        <span className="ontology-panel__badge">minCount {prop.minCount}</span>
+                      )}
+                      {prop.enum && prop.enum.length > 0 && (
+                        <div className="ontology-panel__chips">
+                          {prop.enum.map(value => (
+                            <span key={value} className="ontology-panel__badge ontology-panel__badge--type">
+                              {value}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

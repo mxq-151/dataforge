@@ -23,8 +23,8 @@ let workspace = '';
 before(() => {
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'dataforge-dw-'));
   fs.mkdirSync(path.join(workspace, 'requirement-docs/销售渠道'), { recursive: true });
-  fs.writeFileSync(path.join(workspace, 'requirement-docs/销售渠道/01_需求背景.md'), '# 销售渠道\n');
-  // 没有 01_需求背景.md 的目录不算已生成的域
+  fs.writeFileSync(path.join(workspace, 'requirement-docs/销售渠道/销售渠道_开发需求.md'), '# 销售渠道\n');
+  // 没有 *_开发需求.md 的目录不算已生成的域
   fs.mkdirSync(path.join(workspace, 'requirement-docs/草稿目录'), { recursive: true });
 
   (globalThis as unknown as { window: unknown }).window = {
@@ -73,11 +73,11 @@ describe('数仓开发发送前校验：主题域目标', () => {
     const result = await validateAgentKitTaskInput(DW_DEV, 'requirement-docs/不存在', workspace);
     assert.equal(result.ok, false);
     const message = result.ok ? '' : result.message;
-    assert.match(message, /未找到 requirement-docs\/不存在\/01_需求背景\.md/);
+    assert.match(message, /未找到 requirement-docs\/不存在\/不存在_开发需求\.md/);
     assert.match(message, /可用主题域：销售渠道/);
   });
 
-  test('目录存在但没有 01 章不算已生成域', async () => {
+  test('目录存在但没有需求文档不算已生成域', async () => {
     const result = await validateAgentKitTaskInput(DW_DEV, '草稿目录', workspace);
     assert.equal(result.ok, false);
   });

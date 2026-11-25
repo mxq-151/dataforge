@@ -1,502 +1,176 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "1.3.0",
+    "kitVersion": "2.0.0",
     "tools": [
       {
-        "name": "dw_contract",
-        "description": "契约与指标校验：validate（结构/FQN/period/分区/审计/绑定/三方一致）、metrics（G2 指标规范+注册）、expected（G4 期望产物）、backfill（G3 机械回填 metrics/req_spec）、summary。",
-        "args": [
-          "action",
-          "runId",
-          "contractPath",
-          "metricsPath",
-          "reqSpecPath",
-          "checkRegistry",
-          "checkSources",
-          "write"
-        ],
-        "returns": [
-          "action",
-          "code",
-          "count",
-          "error",
-          "findings",
-          "items",
-          "message",
-          "ok",
-          "passed",
-          "summary",
-          "verdict",
-          "written"
-        ]
-      },
-      {
-        "name": "dw_ddl_check",
-        "description": "DDL 校验：方言结构解析 + 契约逐列/类型/注释/分区/引擎结构比对；结果写 `<runRoot>/dw-dev/reports/ddl_report.json`。",
+        "name": "dw-check",
+        "description": "G3：校验契约 / DDL / ETL / 设计文档 / 数据集门禁并给出阻断项与提示。pass=true 时冻结契约（stages.G3=passed）。",
         "args": [
           "runId",
-          "contractPath",
-          "ddlPath",
-          "write"
+          "checkGraph"
         ],
         "returns": [
-          "action",
-          "checked",
+          "blockers",
+          "checks",
           "code",
-          "error",
-          "failures",
-          "findings",
+          "contractFrozen",
           "message",
+          "next",
           "ok",
-          "passed",
+          "pass",
           "reportPath",
-          "verdict"
+          "reviewPath",
+          "runId",
+          "warnings"
         ]
       },
       {
-        "name": "dw_dep_check",
-        "description": "依赖校验：扫描 code/ 代码头 @依赖 建 DAG，校验依赖存在性（task_registry active 或 external_tasks 白名单）、环检测、任务名=文件名=登记值、scheduling.depends_on 与 @依赖 双向一致、参数映射。",
+        "name": "dw-contract",
+        "description": "G2：把主题域本体投影成交付契约（表/字段、指标计算契约、交付对象、质量、验收、待确认问题与缺口），写入 contracts/{domain}/contract.json。",
         "args": [
-          "project"
+          "runId",
+          "dryRun"
         ],
         "returns": [
-          "action",
+          "blockingGaps",
+          "blockingQuestions",
           "code",
-          "dag",
-          "error",
-          "findings",
-          "message",
-          "ok",
-          "order",
-          "passed",
-          "tasks",
-          "verdict"
-        ]
-      },
-      {
-        "name": "dw_docs",
-        "description": "设计文档：render 生成 design-docs/00~05 并同步章节索引 docs_chapters.json（G3 后立即渲染一版供 G3.5 评审）；check 做 G7 校验（追溯矩阵无断链、字段 100% 在契约、代码头报告 100%、DDL/DQC/scheduling 覆盖）。缺项显式写缺失，不编造。",
-        "args": [
-          "action",
-          "runId",
+          "contract",
           "contractPath",
-          "metricsPath",
-          "reqSpecPath",
-          "write"
-        ],
-        "returns": [
-          "action",
-          "chapters",
-          "code",
-          "coverageMissing",
-          "error",
-          "files",
-          "findings",
-          "lintPassed",
-          "manifest",
+          "counts",
+          "datasetBlockers",
+          "dryRun",
           "message",
-          "missingArtifacts",
+          "next",
           "ok",
-          "passed",
-          "report",
-          "verdict",
-          "written"
-        ]
-      },
-      {
-        "name": "dw_docs_review",
-        "description": "设计评审（G3.5）：auto 运行确定性自动审查并通过即自动批准（无需人工确认）；submit 按章提交评审意见；close 人工记录解决方式并确认/推翻章节结论。不写文档、不改契约。",
-        "args": [
-          "action",
           "runId",
-          "reviewer",
-          "findings",
-          "findingIds",
-          "chapters",
-          "resolution",
-          "note",
-          "confirmedBy",
-          "maxAttempts"
-        ],
-        "returns": [
-          "...",
-          "action",
-          "approved",
-          "chapters",
-          "code",
-          "durationMs",
-          "error",
-          "escalated",
-          "failed",
-          "globalChecks",
-          "maxAttempts",
-          "message",
-          "ok",
-          "startedAt",
-          "stopReason",
-          "stoppedForHuman",
-          "supersededFindings"
+          "warnings"
         ]
       },
       {
-        "name": "dw_header",
-        "description": "代码头 lint：check 单文件 / check_all 全量（code+ddl）。校验块位置、必填键、@引擎/@依赖/@程序参数/@数据源/@指标编码/@产出表、全文 $[；全量结果写 `<runRoot>/dw-dev/reports/lint_report.json`。",
+        "name": "dw-dataset",
+        "description": "G1：装载本体发布快照并创建数仓开发 run。优先用 --req requirement-docs/{domain}（读 req-doc handoff v2），也可给 projectKey + domainCode。只读，不写本体。",
         "args": [
-          "action",
-          "runId",
-          "file",
-          "contractPath",
-          "headerOnly",
-          "includeDdl",
-          "write"
+          "projectKey",
+          "req",
+          "domainCode",
+          "snapshotId",
+          "generationId"
         ],
         "returns": [
-          "action",
-          "checked",
+          "blockers",
           "code",
-          "error",
-          "failed",
-          "failures",
-          "message",
-          "ok",
-          "passed",
-          "report",
-          "reportPath",
-          "verdict"
-        ]
-      },
-      {
-        "name": "dw_jvm_check",
-        "description": "JVM 校验：对包含 pom.xml 的 maven 模块执行 mvn -q compile；mvn/JDK 缺失返回 unverified。",
-        "args": [
-          "moduleDir",
-          "dir"
-        ],
-        "returns": [
-          "action",
-          "checked",
-          "code",
-          "error",
-          "message",
-          "ok",
-          "reason",
-          "results",
-          "verdict"
-        ]
-      },
-      {
-        "name": "dw_metadata",
-        "description": "元数据只读通道：probe 可用性、columns/detail 查真实字段、tables 列表、engine/datasource 由 catalog 映射推导、verify_sources 校验契约 sources 是否存在。不可达/无权限返回 unverified 状态码，不伪造结果。",
-        "args": [
-          "action",
-          "databaseName",
-          "tableName",
-          "fqn",
-          "datasourceId",
-          "runId",
-          "contractPath"
-        ],
-        "returns": [
-          "...",
-          "action",
-          "code",
-          "columns",
-          "data",
-          "datasource",
-          "detail",
-          "engine",
-          "error",
-          "findings",
-          "fqn",
-          "message",
-          "ok",
-          "passed",
-          "replica",
-          "result",
-          "status",
-          "verdict"
-        ]
-      },
-      {
-        "name": "dw_naming",
-        "description": "命名注册表：格式校验、domain/表/字段 reserve、指标编码注册与 output 绑定、任务登记、冲突/同义检查。G3 只有 naming-guardian 调用；格式校验由脚本强判，模型无权豁免。",
-        "args": [
-          "action",
-          "fqn",
-          "tableFqn",
-          "column",
-          "definition",
-          "dataType",
-          "cnName",
+          "counts",
+          "dataset",
           "domain",
-          "metricCode",
-          "metricName",
-          "grain",
-          "outputFqn",
-          "taskName",
-          "project",
-          "path",
-          "kind",
-          "name",
+          "domains",
+          "evidencePath",
+          "message",
+          "next",
+          "ok",
+          "projectKey",
+          "runId",
+          "source",
+          "warnings"
+        ]
+      },
+      {
+        "name": "dw-ddl",
+        "description": "G3/DDL：按已落盘的交付契约生成 ODS 来源表镜像与 DM 交付表建表语句，写入 ddl/{domain}/。不改契约。",
+        "args": [
+          "runId",
+          "dryRun"
+        ],
+        "returns": [
+          "code",
+          "ddl",
+          "ddlPaths",
+          "dryRun",
+          "files",
+          "message",
+          "next",
+          "ok",
+          "runId",
+          "tables",
+          "warnings"
+        ]
+      },
+      {
+        "name": "dw-finalize",
+        "description": "收尾：要求 G3 已通过（契约冻结）且产物齐全，写出 dw-dev/handoff.json 并标记 run 完成。",
+        "args": [
           "runId"
         ],
         "returns": [
-          "action",
+          "artifacts",
           "code",
-          "conflicts",
-          "error",
+          "contractFrozen",
+          "finalizedAt",
           "findings",
-          "fqn",
+          "handoffPath",
           "message",
-          "name",
+          "missing",
           "ok",
-          "passed",
-          "record",
-          "registry"
+          "runId"
         ]
       },
       {
-        "name": "dw_python_check",
-        "description": "Python 校验：py_compile 语法 + ast 保守未定义变量扫描；dataforge 内置解释器缺失时返回 unverified。可校验单文件或目录下全部 .py。",
-        "args": [
-          "file",
-          "dir"
-        ],
-        "returns": [
-          "action",
-          "checked",
-          "code",
-          "error",
-          "findings",
-          "message",
-          "ok",
-          "passed",
-          "reason",
-          "results",
-          "verdict"
-        ]
-      },
-      {
-        "name": "dw_quality_check",
-        "description": "DQC 样例校验：按契约 quality_rules 执行 pk_unique/row_count_fluctuation/null_rate/value_range；reconcile 样例模式跳过。无样例返回 unverified（G6 不通过，仅 --force 放行）。",
+        "name": "dw-reopen",
+        "description": "人工重开已冻结的契约（必须提供审批人与原因）。重开后 G3 回到 pending，需重新 dw-check。",
         "args": [
           "runId",
-          "contractPath",
-          "sampleDir",
-          "write"
-        ],
-        "returns": [
-          "action",
-          "code",
-          "error",
-          "findings",
-          "message",
-          "ok",
-          "passed",
-          "reportPath",
-          "results",
-          "unverified",
-          "verdict"
-        ]
-      },
-      {
-        "name": "dw_scaffold",
-        "description": "脚手架：按契约生成 DDL/代码骨架/DQC/调度/pom/requirements/external_tasks；默认预览，write=true 落盘，已有文件默认不覆盖（force 覆盖）。",
-        "args": [
-          "action",
-          "runId",
-          "contractPath",
-          "table",
-          "engine",
-          "stack",
-          "project",
-          "moduleDir",
-          "write",
-          "force"
-        ],
-        "returns": [
-          "action",
-          "code",
-          "count",
-          "error",
-          "files",
-          "findings",
-          "message",
-          "ok",
-          "previews",
-          "written"
-        ]
-      },
-      {
-        "name": "dw_standards",
-        "description": "返回规范文本：传入 subset（如 [\"02_code_header_spec\",\"04_naming_spec\"]）按固定顺序拼接；不传则返回全部 7 份。未知 id 会显式报出，避免静默漏注入。",
-        "args": [
-          "subset"
-        ],
-        "returns": [
-          "action",
-          "code",
-          "error",
-          "ids",
-          "message",
-          "ok",
-          "text",
-          "unknown"
-        ]
-      },
-      {
-        "name": "dw_state",
-        "description": "数仓开发 run 状态机：init/start/finish/bump/register/validate/reject/expected/reopen/review/resume/log/usage/budget/record_usage/render/child_result/status。所有跨 agent、跨 Gate、跨 session 的状态只能经本工具落盘；child_result 按 agent 覆盖写最新回传。",
-        "args": [
-          "action",
-          "runId",
-          "reqPath",
-          "deliveryPath",
-          "stage",
-          "verdict",
-          "reason",
-          "reasons",
-          "idempotencyKey",
-          "autoShip",
-          "waiver",
-          "force",
-          "path",
-          "kind",
-          "producedBy",
-          "outputFqn",
-          "project",
-          "agent",
-          "target",
-          "detail",
-          "refs",
           "approver",
-          "approve",
-          "model",
-          "inputTokens",
-          "outputTokens",
-          "cachedTokens",
-          "usd",
-          "budgetMode",
-          "attempt",
-          "by",
-          "operator",
-          "tables",
-          "out",
-          "childResult"
+          "reason"
         ],
         "returns": [
-          "action",
-          "artifact",
-          "attempt",
-          "blocked",
-          "budget",
-          "check",
+          "approver",
           "code",
-          "count",
-          "currentStage",
-          "docsReport",
-          "duplicate",
-          "error",
-          "expectedCount",
-          "forced",
           "message",
-          "mode",
+          "next",
           "ok",
-          "out",
-          "record",
-          "run",
-          "stage",
-          "status",
-          "summary",
-          "views"
+          "reason",
+          "reopen",
+          "runId",
+          "stages"
         ]
       },
       {
-        "name": "dw_submit_contract",
-        "description": "提交 schema_contract.json：结构/命名/period/分区/审计/绑定/三方一致校验；G3 冻结后拒绝写入（走 reopen）；成功后登记契约 artifact，可选机械回填 metrics/req_spec 的 FQN。",
+        "name": "dw-spec",
+        "description": "G3/ETL：生成指标查询草案（code/{domain}/etl.sql）与 6 章数仓设计说明书（design-docs/{domain}/），保持与契约一致。",
         "args": [
           "runId",
-          "content",
-          "write",
-          "backfill",
-          "producedBy"
+          "dryRun"
         ],
         "returns": [
-          "action",
-          "artifact",
-          "backfilled",
           "code",
-          "docsRender",
-          "error",
-          "findings",
+          "counts",
+          "designDocPath",
+          "dryRun",
+          "etlPath",
           "message",
+          "next",
           "ok",
-          "passed",
-          "path",
-          "revisions",
-          "summary",
-          "verdict"
-        ]
-      },
-      {
-        "name": "dw_submit_spec",
-        "description": "提交 G1 需求规格（req_spec.yaml）或 G2 指标口径（metrics.yaml）：结构、必填、TODO/待定、G1/G2 禁止 FQN、指标编码格式与注册状态。content 为 YAML 文本，write=true 落盘到 `<runRoot>/dw-dev/`。",
-        "args": [
-          "action",
           "runId",
-          "content",
-          "stage",
-          "write"
-        ],
-        "returns": [
-          "action",
-          "code",
-          "error",
-          "findings",
-          "message",
-          "ok",
-          "passed",
-          "path",
-          "revision",
-          "stage",
-          "verdict"
+          "specs",
+          "warnings"
         ]
       }
     ],
     "statePaths": [
-      "contracts/schema_contract.{runId}.json",
-      "design-docs/00_需求追溯矩阵.md",
-      "design-docs/01_数仓设计说明书.md",
-      "design-docs/02_指标字典.md",
-      "design-docs/03_数据字典.md",
-      "design-docs/04_任务依赖与调度.md",
-      "design-docs/05_代码头规范符合性报告.md",
-      "dw-dev/external_tasks.yaml",
-      "dw-dev/model_prices.yaml",
-      "dw-dev/registry.json",
+      "code/{domain}/etl.sql",
+      "contracts/{domain}/contract.json",
+      "ddl/{domain}/{name}.sql",
+      "design-docs/{domain}/{domain}_数仓设计.md",
+      "dw-dev/handoff.json",
       "dw-dev/state.json",
       "index.json",
-      "runs/<runId>/dw-dev/child-results/<agent>.json",
-      "runs/<runId>/dw-dev/metrics.yaml",
-      "runs/<runId>/dw-dev/refs.json",
-      "runs/<runId>/dw-dev/reports/blocked_report.md",
-      "runs/<runId>/dw-dev/reports/ddl_report.json",
-      "runs/<runId>/dw-dev/reports/docs_chapters.json",
-      "runs/<runId>/dw-dev/reports/docs_render.json",
-      "runs/<runId>/dw-dev/reports/docs_report.json",
-      "runs/<runId>/dw-dev/reports/docs_review.json",
-      "runs/<runId>/dw-dev/reports/gate_log.md",
-      "runs/<runId>/dw-dev/reports/lint_report.json",
-      "runs/<runId>/dw-dev/reports/quality_report.json",
-      "runs/<runId>/dw-dev/reports/review_report.json",
-      "runs/<runId>/dw-dev/reports/test_report.json",
-      "runs/<runId>/dw-dev/req_spec.yaml",
-      "runs/<runId>/dw-dev/revisions/index.json",
-      "runs/<runId>/dw-dev/revisions/{kind}/{version}{ext}",
-      "runs/<runId>/dw-dev/sample/{table}.json",
-      "runs/<runId>/dw-dev/summaries/reports.json",
-      "runs/<runId>/dw-dev/summaries/usage.json",
+      "runs/<runId>/dw-dev/evidence/contract.json",
+      "runs/<runId>/dw-dev/evidence/dataset.json",
+      "runs/<runId>/dw-dev/evidence/ddl.json",
+      "runs/<runId>/dw-dev/evidence/spec.json",
+      "runs/<runId>/dw-dev/reviews/review-report.md",
+      "runs/<runId>/dw-dev/reviews/review.json",
       "runs/<runId>/run.json"
     ]
   }

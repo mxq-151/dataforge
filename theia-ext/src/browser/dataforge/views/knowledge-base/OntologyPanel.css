@@ -1,4 +1,4 @@
-/* 本体信息面板：与 KnowledgeBasePanel 同一套暗色工作台配色。 */
+/* 本体模型 / 规范词表面板：与 KnowledgeBasePanel 同一套暗色工作台配色。 */
 
 .ontology-panel {
   width: 100%;
@@ -37,6 +37,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
 }
 
 .ontology-panel__project-input {

@@ -1,0 +1,10 @@
+import{M as w,N,Q as y,a as c,c as u,e as f,f as m,g as p,h as l,i as I,j as s,k as h,q as g}from"./chunks/chunk-GL3ICMG4.js";import z from"node:fs";import A from"node:path";var D={description:"\u6536\u5C3E\uFF1A\u8981\u6C42 G3 \u5DF2\u901A\u8FC7\uFF08\u5951\u7EA6\u51BB\u7ED3\uFF09\u4E14\u4EA7\u7269\u9F50\u5168\uFF0C\u5199\u51FA dw-dev/handoff.json \u5E76\u6807\u8BB0 run \u5B8C\u6210\u3002",
+args:{runId:l.string().min(1).describe("dw-dataset \u8FD4\u56DE\u7684 runId")},async execute(d,_){try{let o=_.directory,r=w(o,d.runId);if(!r)return s("E_RUN_NOT_FOUND",`\u672A\u627E\u5230 run\uFF1A${d.
+runId}`);if(!y(r))return s("E_GATE_NOT_PASSED",`run ${r.runId} \u7684 G3 \u672A\u901A\u8FC7\uFF08status=${r.stages.G3.status}${r.reopen?.pending?"\uFF0C\u6709\u5F85\u5904\u7406\u7684\u91CD\u5F00\u7533\u8BF7":
+""}\uFF09\uFF0C\u4E0D\u80FD\u6536\u5C3E`,{findings:r.stages.G3.findings??[]});let i=[],n=c((t,j)=>{(!t||!z.existsSync(t))&&i.push(`${j}: ${t??"(\u672A\u751F\u6210)"}`)},"require");n(r.artifacts.contractPath,
+"\u5951\u7EA6"),n(r.artifacts.etlPath,"ETL \u8349\u6848"),n(r.artifacts.designDocPath,"\u8BBE\u8BA1\u6587\u6863");for(let t of r.artifacts.ddlPaths??[])n(t,"DDL");if(i.length>0)return s("E_ARTIFACT_MI\
+SSING","\u5DF2\u767B\u8BB0\u4EA7\u7269\u4E0D\u5B58\u5728\uFF0C\u5148\u91CD\u8DD1 dw-ddl / dw-spec / dw-check",{missing:i});let e=f(),a=A.join(g(o),"handoff.json");return u(a,{version:1,kit:"dw-dev",runId:r.
+runId,projectKey:r.projectKey,domainCode:r.domainCode,domainName:r.domainName,dirName:r.dirName,snapshotId:r.source.snapshotId,generationId:r.source.generationId??null,instanceVersion:r.source.instanceVersion,
+releaseVersion:r.source.releaseVersion??null,artifacts:r.artifacts,contractFrozen:!0,finalizedAt:e}),N(o,r.runId,t=>{t.finalizedAt=e}),m(o,r.runId,"dw-dev",{projectKey:r.projectKey,domainCode:r.domainCode,
+dirName:r.dirName,snapshotId:r.source.snapshotId,instanceVersion:r.source.instanceVersion,status:"completed",handoffPath:a,finalizedAt:e}),I({runId:r.runId,handoffPath:a,finalizedAt:e,contractFrozen:!0,
+artifacts:r.artifacts})}catch(o){return h(o)}}},K=p("dw-dev","dw-finalize",D,{collectUsage:!0});export{K as default};

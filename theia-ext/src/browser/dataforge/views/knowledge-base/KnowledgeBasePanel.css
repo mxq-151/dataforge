@@ -9,10 +9,10 @@
 }
 
 .knowledge-base-panel__header {
-  padding: 12px 16px;
+  padding: 10px 16px;
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  gap: 24px;
   border-bottom: 1px solid #3c3c3c;
 }
 
@@ -691,13 +691,13 @@
   background-color: #d32f2f;
 }
 
-/* ---------- 顶栏 Tab 切换（文档 / 本体信息） ---------- */
+/* ---------- 顶栏 Tab 切换（本体模型 / 规范词表，横向排列） ---------- */
 
 .knowledge-base-panel__tabs {
   display: flex;
+  flex-direction: row;
+  align-items: center;
   gap: 4px;
-  margin-left: auto;
-  margin-right: 10px;
 }
 
 .knowledge-base-panel__tab {

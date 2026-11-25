@@ -1,7 +1,0 @@
-import{a as v,b as y,c as F}from"./chunks/chunk-KA4WKTFR.js";import{c as _}from"./chunks/chunk-X7JN7W6T.js";import{f as u}from"./chunks/chunk-EDTOKTUF.js";import"./chunks/chunk-NAEECMQI.js";import{W as g,
-n as m}from"./chunks/chunk-IZ7K42ZR.js";import{b as i,f as h,g as c,h as D,i as d,j as P}from"./chunks/chunk-UCQQHVGC.js";import k from"node:fs";var q={description:"DDL \u6821\u9A8C\uFF1A\u65B9\u8A00\u7ED3\u6784\u89E3\u6790 + \u5951\u7EA6\u9010\u5217/\u7C7B\u578B/\u6CE8\u91CA/\u5206\u533A/\u5F15\u64CE\u7ED3\u6784\u6BD4\u5BF9\uFF1B\u7ED3\u679C\u5199 `<runRoot>/dw-dev/reports/ddl_report.json`\u3002",
-args:{runId:i.string().optional(),contractPath:i.string().optional(),ddlPath:i.string().optional(),write:i.boolean().optional()},async execute(s,w){let r=h(w);try{let o=s.runId??"",x=s.contractPath??(o?
-g(r,o):""),{contract:p,findings:I}=u(r,o);if(!p)return c({action:"ddl_check",passed:!1,findings:d(I)});let e=s.ddlPath??m,f=e.startsWith(r)?e:`${r}/${e.replace(/^\//,"")}`,n=(k.existsSync(f)&&k.statSync(
-f).isFile()?[e.replace(`${r}/`,"")]:F(r).filter(t=>t.startsWith(e))).map(t=>{let a=v(t),l=y(r,t,p);return{file:t,engine:a?.engine??null,passed:l.every(b=>b.level!=="blocker"),issues:d(l,20),findings:l}}),
-S=n.flatMap(t=>t.findings),R=s.write!==!1&&o?_(r,o,"ddl_report.json",{generatedAt:new Date().toISOString(),reports:n.map(({findings:t,...a})=>a)}):null;return c({action:"ddl_check",checked:n.length,passed:n.
-filter(t=>t.passed).length,verdict:P(S),reportPath:R,failures:n.filter(t=>!t.passed)})}catch(o){return D(o)}}};export{q as default};
