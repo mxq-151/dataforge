@@ -2,7 +2,9 @@
  * 指标计算契约 → 只读查询草案。
  *
  * 硬约束：本函数只拼 SELECT，不执行、不落库；所有无法确定的部分（维度物理列、
- * 比率空值处理、派生指标展开）都进 caveats，绝不用模型常识补全。
+ * 派生指标展开、expr 操作数到物理列的映射）都进 caveats，绝不用模型常识补全。
+ * v0.4 起 computationKinds = [agg, derived, expr]；ratio 旧形态不再自动拼 SQL，
+ * 读作 unknown 并提示改写为 expr。
  */
 import { type OntologyDataset } from "../../shared/lib/dataset"
 import { resolveMetric, type MetricDetail } from "./index"
@@ -37,10 +39,6 @@ export type ComposeOutput = {
 const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?$/
 
 function fromOf(metric: MetricDetail): { from?: string; caveat?: string } {
-  if (metric.computation.kind === "ratio") {
-    if (!metric.computation.joinPath) return { caveat: "E_COMPOSE_RATIO_SOURCE: 比率指标缺少关联路径" }
-    return { from: metric.computation.joinPath }
-  }
   const field = metric.sourceFields[0]
   if (!field?.table) return { caveat: "E_COMPOSE_NO_SOURCE: 指标缺少来源表" }
   return { from: field.db ? `${field.db}.${field.table}` : field.table }
@@ -56,16 +54,6 @@ function expressionOf(metric: MetricDetail, caveats: string[]): string | undefin
     }
     return `${computation.agg}(${field.column}) AS ${safeIdent(metric.code)}`
   }
-  if (computation.kind === "ratio") {
-    const { numerator, denominator, nullHandling } = computation
-    if (!numerator || !denominator) {
-      caveats.push(`E_COMPOSE_RATIO_INCOMPLETE: ${metric.code} 缺少分子/分母`)
-      return undefined
-    }
-    if (!nullHandling) caveats.push(`E_COMPOSE_RATIO_NULL: ${metric.code} 未声明空值处理，草案未包 NULLIF`)
-    const divisor = nullHandling ? `NULLIF(${denominator}, 0)` : denominator
-    return `(${numerator}) * 1.0 / ${divisor} AS ${safeIdent(metric.code)}`
-  }
   if (computation.kind === "derived") {
     caveats.push(
       `E_COMPOSE_DERIVED_MANUAL: ${metric.code} 是派生指标（${computation.derivedFromCodes.join("、") || "来源未知"}），需先落地上游指标`,
@@ -74,6 +62,14 @@ function expressionOf(metric: MetricDetail, caveats: string[]): string | undefin
   }
   if (computation.kind === "expr") {
     caveats.push(`E_COMPOSE_EXPR_MANUAL: ${metric.code} 的表达式/操作数需人工映射到物理列`)
+    return undefined
+  }
+  // v0.4 已移除 ratio：旧形态快照读作 unknown，这里把改写路径讲清楚，不静默。
+  if (computation.kind === "unknown" && (computation.numerator || computation.denominator)) {
+    caveats.push(
+      `E_COMPOSE_LEGACY_RATIO: ${metric.code} 是 metric-contract v0.4 已移除的 ratio 旧形态，`
+      + "请改写为 expr{formula, operands, joinPath, nullHandling} 后重新生成快照",
+    )
     return undefined
   }
   caveats.push(`E_COMPOSE_NO_COMPUTATION: ${metric.code} 缺少可用的计算契约`)

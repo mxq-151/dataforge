@@ -1,0 +1,58 @@
+{
+  "kit": "builder",
+  "kitVersion": "1.0.0",
+  "stateDir": ".builderagent",
+  "builtAt": "2026-11-25T07:42:44.926Z",
+  "files": [
+    {
+      "path": "agent/builder.md",
+      "sha256": "b68dbbe7fbfa2688836d35931ba59ca364e97078a815569b880910e4b6cdd670",
+      "size": 3671
+    },
+    {
+      "path": "plugin/guard.js",
+      "sha256": "ad676a5e5f5d47da9c3c9d26b57456815d0609724d1af105f11cff78894a6f49",
+      "size": 7265
+    },
+    {
+      "path": "tool/bld-approval.js",
+      "sha256": "8b54be07c5747c7b44afe06fda57d018395f73bc003f4b14d79576c5120ca007",
+      "size": 3607
+    },
+    {
+      "path": "tool/bld-propose-cleaning.js",
+      "sha256": "44271c7a91639ef3b6f9b91d4b6c685a14c6e8ddad99b8402b613412d729bc29",
+      "size": 350
+    },
+    {
+      "path": "tool/bld-propose-consumption.js",
+      "sha256": "31590608112a7dd760735bfebe647d2e6960ed429ba235fd4ca775f30b255195",
+      "size": 404
+    },
+    {
+      "path": "tool/bld-propose-dimension.js",
+      "sha256": "5c620c934ba0e1ca5d8d29078a9c5beef50409eb6fc0f4e6e94f04ff52a4c8aa",
+      "size": 301
+    },
+    {
+      "path": "tool/bld-propose-governance.js",
+      "sha256": "e5164187fa92ef56ca1a3de2385c918661a5254172daaa69c19fdf0599bc40f1",
+      "size": 393
+    },
+    {
+      "path": "tool/bld-propose-metric.js",
+      "sha256": "71f49d624d0fc5270ca90a3e9c3f02392acfc43f71185739c7b4fe94f15bc24e",
+      "size": 325
+    },
+    {
+      "path": "tool/chunks/chunk-DF3JY7EH.js",
+      "sha256": "27f01a81ad27852c9df9551930841702ea1e4f1aaf7f7a420f75b30c312a6e7d",
+      "size": 2019
+    },
+    {
+      "path": "tool/chunks/chunk-NHWABJAA.js",
+      "sha256": "5f457ddd6a4a3202b96d79483529609a93f76e306fcade1d7655559ab35509e6",
+      "size": 761690
+    }
+  ]
+}

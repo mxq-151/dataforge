@@ -17,7 +17,7 @@ describe("analysis index", () => {
 
   it("filters search by type and domain", () => {
     const metrics = search(dataset, { types: ["Metric"], domainCode: "sales" })
-    expect(metrics.entries.map((entry) => entry.code)).toEqual(["GMV", "NET_GMV", "PAY_RATE"])
+    expect(metrics.entries.map((entry) => entry.code)).toEqual(["GMV", "NET_GMV", "PAY_RATE", "REFUND_AMT"])
     expect(search(dataset, { domainCode: "other" }).entries).toEqual([])
   })
 

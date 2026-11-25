@@ -20,7 +20,7 @@ describe("本体实体 → 域视图", () => {
     expect(gmv.computation).toMatchObject({ kind: "agg", agg: "sum" })
 
     const rate = view.metrics[1]
-    expect(rate.computation.kind).toBe("ratio")
+    expect(rate.computation.kind).toBe("expr")
     expect(rate.computation.nullHandling).toBe("分母为 0 时置空")
 
     expect(view.deliveryObjects[0].metricIds).toEqual(["m:gmv", "m:rate"])
@@ -46,12 +46,15 @@ describe("本体实体 → 域视图", () => {
     expect(view.gaps.find((gap) => gap.code === "E_NO_METRIC")).toMatchObject({ blocking: true, category: "caliber" })
   })
 
-  it("比值指标缺少空值处理即阻断", () => {
+  it("表达式含除法但缺 nullHandling 即阻断", () => {
     const dataset = salesDataset()
     const metric = dataset.entities.find((entity) => entity.entityId === "m:rate")!
-    metric.payload = { ...(metric.payload ?? {}), computation: { kind: "ratio", joinPath: "a join b", numerator: "x", denominator: "y", formula: "x/y" } }
+    metric.payload = {
+      ...(metric.payload ?? {}),
+      computation: { kind: "expr", formula: "x / y", operands: { x: {}, y: {} } },
+    }
     const view = buildDomainView(dataset, dataset.domains[0], "销售")
-    const gap = view.gaps.find((item) => item.code === "E_RATIO_INCOMPLETE")
+    const gap = view.gaps.find((item) => item.code === "E_EXPR_DIVISION_NULL")
     expect(gap?.blocking).toBe(true)
     expect(gap?.question).toContain("nullHandling")
   })

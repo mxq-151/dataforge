@@ -1,14 +1,17 @@
 /**
- * `/api/ontology/v1` 只读客户端（四套 agentkit 共用）。
+ * `/api/ontology/v1` 本体客户端（四套 agentkit + builder 共用）。
  *
  * 后端已把「本体生成管线」定为唯一写入口（docs/ontology-data-generation-plan.md §5.0）：
- * 读方禁止调用 `commit` / `invalidate` / 建快照 / 发布 / 审批。因此这里**只导出读接口**，
- * 任何写入口都不得在本文件出现，避免各套件再各自造一套写通道。
+ * 读方禁止调用 `commit` / `invalidate` / 建快照 / 发布。因此这里**只导出读接口**，
+ * 唯一例外是文末的「builder 提案通道」（agent 对接计划 §2.2 写侧）：提案 → 人工签核 → apply，
+ * agent 永远只是提案者与人工指令的中继，不得自审自批。
+ * 其他任何写入口都不得在本文件出现，避免各套件再各自造一套写通道。
  *
  * 信封约定（两层，必须都解）：
  * - 外层 `Result`：`{ code, message, data }`，成功 code=200；
  * - 内层 `OntologyResponse`：`{ outcome, retryable, data, error, meta }`。
- * 例外：`/ingest/generations*` 直接返回 `Result<List<Map>>`，没有内层信封。
+ * 例外：`/ingest/generations*`、`/answer-context/*`、`/business-terms/resolve`、
+ * `/ingest/proposals*`、`/ingest/approvals*` 直接返回外层 `Result`，没有内层信封。
  */
 import { apiHost, authToken, buildQuery, hasApiAccess, type QueryValue } from "./http"
 
@@ -187,6 +190,86 @@ export type BaselineVO = {
   label?: string | null
   instanceVersion?: number | null
   createdAt?: string | null
+}
+
+export type RelationEdgeVO = { from: string; relation: string; to: string }
+
+// ── 读方上下文 / 术语解析 / 实例加载（agent 对接计划 §3.1，2026-11-25）──
+
+export type AnswerabilityItemVO = {
+  analysis: string
+  answerable: boolean
+  reason: string
+}
+
+/** answer-context 里「实体引用 + 载荷」的通用形态。 */
+export type AnswerContextRefVO = {
+  entityId: string
+  payload?: JsonObject | null
+}
+
+export type MetricAnswerContextVO = {
+  entityId: string
+  entityType: string
+  payload: JsonObject
+  /** 维度（sliceableBy ∪ hasDimension），层级与值映射挂在各维度下。 */
+  dimensions: Array<
+    AnswerContextRefVO & {
+      sliceable?: boolean
+      levels?: AnswerContextRefVO[]
+      valueMappings?: AnswerContextRefVO[]
+    }
+  >
+  /** 引用的清洗版本（usesCleaning），缺口在 gaps 里显式出现。 */
+  cleaningVersions: AnswerContextRefVO[]
+  /** 读写 sourceTable 的 DataTask。 */
+  tasks: AnswerContextRefVO[]
+  sourceTableEntityId?: string | null
+  /** 每类分析（trend/period-comparison/attribution/drill-down/value-filter/anomaly）可答与否。 */
+  answerability: AnswerabilityItemVO[]
+  /** 缺口清单，调用方必须原样转述，禁止用模型常识填空。 */
+  gaps: string[]
+}
+
+export type TableAnswerContextVO = {
+  entityId: string
+  entityType: string
+  payload: JsonObject
+  fields: AnswerContextRefVO[]
+  domains: AnswerContextRefVO[]
+  qualityConclusions: AnswerContextRefVO[]
+  tasks: Array<AnswerContextRefVO & { reads?: boolean; writes?: boolean }>
+}
+
+export type AnswerContextVO = MetricAnswerContextVO | TableAnswerContextVO
+
+export type TermSummaryVO = {
+  id?: number | null
+  termCode?: string | null
+  canonicalName?: string | null
+  locale?: string | null
+  domainCode?: string | null
+  status?: string | null
+  owner?: string | null
+  ambiguityFlag?: boolean | null
+}
+
+/** status ∈ RESOLVED | TERM_AMBIGUOUS | TERM_UNRESOLVED；歧义/未命中时 candidates 非空或为空数组。 */
+export type TermResolveVO = {
+  query?: string | null
+  locale?: string | null
+  domainCode?: string | null
+  status: "RESOLVED" | "TERM_AMBIGUOUS" | "TERM_UNRESOLVED" | string
+  matchedBy?: string | null
+  term?: TermSummaryVO | null
+  candidates: TermSummaryVO[]
+}
+
+export type InstanceLoadVO = {
+  instanceVersion?: number | null
+  entities: OntologyEntityVO[]
+  relations: RelationEdgeVO[]
+  truncated: boolean
 }
 
 // ── 传输 ────────────────────────────────────────────────────────────
@@ -534,4 +617,213 @@ export function latestSemanticView(params: {
 
 export function latestBaseline(): Promise<OntologyResult<BaselineVO>> {
   return ontologyRequest<BaselineVO>(`${PREFIX}/baselines/latest`)
+}
+
+// ── 读方上下文（实时通道：判断"现在能不能答"）───────────────────────
+
+/**
+ * 读方上下文：一次拿到「回答一个问题需要的一切」。
+ * - kind=metric：口径/时间语义/维度层级/值映射/清洗版本/任务/可回答性；
+ * - kind=table：字段/域/质量结论/读写任务。
+ * 缺口在 `gaps`/`answerability` 里显式返回，调用方必须转述（agent 对接计划 §2.3 红线）。
+ * 实体不存在或未 confirmed → status=not_found：按 §2.4 视为缺口，不是错误。
+ */
+export function answerContext(
+  kind: "metric" | "table",
+  params: { projectKey: string; entityId: string },
+): Promise<OntologyResult<AnswerContextVO>> {
+  return plainRequest<AnswerContextVO>(`${PREFIX}/answer-context/${kind}`, {
+    query: { projectKey: params.projectKey, entityId: params.entityId },
+  })
+}
+
+// ── L1 术语解析（实时通道）──────────────────────────────────────────
+
+/**
+ * 用户说法 → L1 术语。后端约定：命中 200；歧义 409 + data（含 candidates）；
+ * 未命中 404 + data。歧义与未命中是**领域答案**不是传输失败——这里把它们
+ * 还原成 `status=ok` 的 TermResolveVO，让调用方按 §2.3 转述，而不是当错误吞掉。
+ */
+export async function resolveTerm(params: {
+  q: string
+  locale?: string
+  domainCode?: string
+}): Promise<OntologyResult<TermResolveVO>> {
+  const path = `${PREFIX}/business-terms/resolve`
+  const sent = await transport(path, {
+    query: { q: params.q, locale: params.locale, domainCode: params.domainCode },
+  })
+  if (!sent.ok) return sent.result
+  const outer = sent.body as { code?: number; message?: string; msg?: string; data?: unknown } | null
+  if (!outer || typeof outer !== "object") {
+    return { status: "unavailable", code: "E_UNAVAILABLE", message: `GET ${path} 响应不是 JSON 信封`, retryable: true }
+  }
+  const data = outer.data
+  if (outer.code === undefined || outer.code === 200) {
+    if (isTermResolveVO(data)) return { status: "ok", data, raw: outer }
+    return { status: "unavailable", code: "E_UNAVAILABLE", message: `GET ${path} 缺少术语解析数据`, retryable: true }
+  }
+  // 409 TERM_AMBIGUOUS / 404 TERM_UNRESOLVED：data 里有完整 VO，视为成功语义。
+  if ((outer.code === 409 || outer.code === 404) && isTermResolveVO(data)) {
+    return { status: "ok", data, raw: outer }
+  }
+  const status = statusOfHttp(outer.code)
+  return {
+    status,
+    code: `E_BUSINESS_${outer.code}`,
+    message: `GET ${path} 业务失败：${outer.message || outer.msg || outer.code}`,
+    retryable: status === "unavailable" || outer.code >= 500,
+    raw: outer,
+  }
+}
+
+function isTermResolveVO(value: unknown): value is TermResolveVO {
+  return Boolean(value && typeof value === "object" && typeof (value as TermResolveVO).status === "string")
+}
+
+// ── confirmed 实例分页加载（影响面/清单类问题）──────────────────────
+
+const INSTANCE_LOAD_DEFAULT_LIMIT = 200
+const INSTANCE_LOAD_MAX_LIMIT = 500
+
+/**
+ * 按 projectKey/entityTypes/domainCode 分页取 confirmed 实体与关系边。
+ * `limit` 默认 200、上限 500（后端还会按自身配置再截断）；禁止一次拉全量图（§2.5）。
+ */
+export function loadInstances(params: {
+  projectKey: string
+  entityIds?: string[]
+  entityTypes?: string[]
+  domainCode?: string
+  includeShared?: boolean
+  status?: string
+  limit?: number
+  offset?: number
+}): Promise<OntologyResult<InstanceLoadVO>> {
+  if (!params.projectKey?.trim()) {
+    return Promise.resolve({
+      status: "bad_request",
+      code: "E_INVALID_REQUEST",
+      message: "loadInstances 需要 projectKey",
+      retryable: false,
+    })
+  }
+  const body: JsonObject = { projectKey: params.projectKey.trim() }
+  if (params.entityIds?.length) body.entityIds = params.entityIds
+  if (params.entityTypes?.length) body.entityTypes = params.entityTypes
+  if (params.domainCode) body.domainCode = params.domainCode
+  if (params.includeShared !== undefined) body.includeShared = params.includeShared
+  if (params.status) body.status = params.status
+  const limit = params.limit ?? INSTANCE_LOAD_DEFAULT_LIMIT
+  body.limit = Math.max(1, Math.min(Math.trunc(limit), INSTANCE_LOAD_MAX_LIMIT))
+  if (params.offset !== undefined) body.offset = Math.max(0, Math.trunc(params.offset))
+  return ontologyRequest<InstanceLoadVO>(`${PREFIX}/instances/load`, { method: "POST", body })
+}
+
+// ── builder 提案通道（唯一写面，agent 对接计划 §2.2 / P2，2026-11-25）──
+//
+// 写侧铁律：agent 只能「生成提案」（POST /proposals/*，服务端校验后写 approval 待签核）
+// 与「中继人工指令」（decision / apply 必须显式传参，调用方工具不得自带 accept 默认值）。
+// agent 不得对自己的提案做 decision；不得调用 /instances/commit（apply 是唯一写图通道）。
+
+export type ProposalOutcomeVO = {
+  projectKey: string
+  skipped: boolean
+  skipReason?: string | null
+  written: number
+  rejected: number
+  /** 每条提案的落点或拒绝原因（含具体 R-* 违规），调用方必须原样转述。 */
+  items: string[]
+}
+
+export const PROPOSAL_DOMAINS = ["metrics", "dimensions", "consumptions", "governance", "cleaning"] as const
+
+export type ProposalDomain = (typeof PROPOSAL_DOMAINS)[number]
+
+/** 需求文本 → LLM 结构化提案 → 域校验器 → approval（pending）。skipped=true 时必须转述 skipReason。 */
+export function propose(domain: ProposalDomain, params: { projectKey: string; requirement: string }): Promise<OntologyResult<ProposalOutcomeVO>> {
+  if (!PROPOSAL_DOMAINS.includes(domain)) {
+    return Promise.resolve({
+      status: "bad_request",
+      code: "E_INVALID_REQUEST",
+      message: `提案域必须是 ${PROPOSAL_DOMAINS.join("/")}：${domain}`,
+      retryable: false,
+    })
+  }
+  if (!params.requirement?.trim()) {
+    return Promise.resolve({
+      status: "bad_request",
+      code: "E_INVALID_REQUEST",
+      message: "requirement 必填（业务需求/口径描述）",
+      retryable: false,
+    })
+  }
+  return plainRequest<ProposalOutcomeVO>(`${PREFIX}/ingest/proposals/${domain}`, {
+    method: "POST",
+    body: { projectKey: params.projectKey, requirement: params.requirement },
+  })
+}
+
+export type ApprovalRecordVO = {
+  id: number
+  kind?: string | null
+  subjectKey?: string | null
+  projectKey?: string | null
+  decision?: string | null
+  confidence?: number | null
+  modelVersion?: string | null
+  promptVersion?: string | null
+  payloadJson?: string | null
+  createdAt?: string | null
+  note?: string | null
+}
+
+/** 签核记录列表（kind=proposal 的 pending 是待签核提案）。 */
+export function listApprovals(params: { kind?: string; decision?: string; limit?: number } = {}): Promise<OntologyResult<ApprovalRecordVO[]>> {
+  const query: Record<string, QueryValue> = {}
+  if (params.kind) query.kind = params.kind
+  if (params.decision) query.decision = params.decision
+  query.limit = params.limit ?? 50
+  return plainRequest<ApprovalRecordVO[]>(`${PREFIX}/ingest/approvals`, { query })
+}
+
+export const APPROVAL_DECISIONS = ["accept", "reject", "override"] as const
+
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number]
+
+/** 记录签核/拒绝/改判。decision 必须显式传入（无默认值）——agent 只中继人工决定，不得自审自批。 */
+export function decideApproval(
+  id: number,
+  decision: ApprovalDecision,
+  params: { note?: string } = {},
+): Promise<OntologyResult<ApprovalRecordVO>> {
+  if (!APPROVAL_DECISIONS.includes(decision)) {
+    return Promise.resolve({
+      status: "bad_request",
+      code: "E_INVALID_REQUEST",
+      message: `decision 必须显式指定为 ${APPROVAL_DECISIONS.join("/")}（不得带默认值）`,
+      retryable: false,
+    })
+  }
+  return plainRequest<ApprovalRecordVO>(`${PREFIX}/ingest/approvals/${encodeURIComponent(String(id))}/decision`, {
+    method: "POST",
+    body: { decision, ...(params.note ? { note: params.note } : {}) },
+  })
+}
+
+export type AppliedEntityVO = { entityId: string; entityType: string; outcome: string; revision?: number | null }
+
+export type ApplyOutcomeVO = {
+  approvalId: number
+  decision: string
+  applied: boolean
+  entities: AppliedEntityVO[]
+  violations: string[]
+}
+
+/** 把 accept 的提案提交进图（唯一写图通道；幂等：已 applied 不重复提交）。 */
+export function applyApproval(id: number): Promise<OntologyResult<ApplyOutcomeVO>> {
+  return plainRequest<ApplyOutcomeVO>(`${PREFIX}/ingest/approvals/${encodeURIComponent(String(id))}/apply`, {
+    method: "POST",
+  })
 }

@@ -21,7 +21,8 @@ function displayIds(dataset: OntologyDataset, ids: string[]): string {
 
 function computationText(kind: string, agg?: string, formula?: string): string {
   if (kind === "agg") return agg ?? "agg"
-  if (kind === "ratio" || kind === "derived" || kind === "expr") return formula ? `${kind}（${formula}）` : kind
+  if (kind === "derived" || kind === "expr") return formula ? `${kind}（${formula}）` : kind
+  if (kind === "unknown" && formula) return `formula（${formula}）`
   return "未声明"
 }
 
@@ -99,17 +100,18 @@ function chapter3(view: DomainView, dataset: OntologyDataset): string[] {
     "",
   )
 
-  const ratios = view.metrics.filter((metric) => metric.computation.kind === "ratio")
-  if (ratios.length > 0) {
-    lines.push("### 比值型指标计算方式", "")
-    for (const metric of ratios) {
+  // v0.4：ratio 已移除，跨表除法由 expr 承载——列出含除法的表达式指标的除零语义。
+  const divisions = view.metrics.filter(
+    (metric) => metric.computation.kind === "expr" && (metric.computation.formula ?? "").includes("/"),
+  )
+  if (divisions.length > 0) {
+    lines.push("### 含除法的表达式指标（除零语义）", "")
+    for (const metric of divisions) {
       lines.push(
         `**${metric.name}（\`${metric.id}\`）**`,
         "",
-        `- 关联路径：${cell(metric.computation.joinPath)}`,
-        `- 分子：${cell(metric.computation.numerator)}`,
-        `- 分母：${cell(metric.computation.denominator)}`,
         `- 计算式：${cell(metric.computation.formula)}`,
+        `- 操作数：${cell(Object.keys(metric.computation.operands ?? {}).join("、"))}`,
         `- 空值处理：${cell(metric.computation.nullHandling)}`,
         "",
       )

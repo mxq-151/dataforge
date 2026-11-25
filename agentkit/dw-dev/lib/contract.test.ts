@@ -29,10 +29,9 @@ describe("dw-dev contract", () => {
     expect(gmv?.sourceFields[0]).toMatchObject({ table: "orders", column: "amount", db: "dw" })
     const rate = contract.metrics.find((metric) => metric.code === "PAY_RATE")
     expect(rate?.computation).toMatchObject({
-      kind: "ratio",
+      kind: "expr",
       joinPath: "orders o join payment p on o.order_id = p.order_id",
-      numerator: "count(distinct p.order_id)",
-      denominator: "count(distinct o.order_id)",
+      formula: "A / B",
       nullHandling: "分母为 0 时置空",
     })
   })
@@ -41,6 +40,7 @@ describe("dw-dev contract", () => {
     const broken = salesDataset()
     broken.entities = broken.entities.map((entity) => {
       if (entity.entityId === "m:rate") {
+        // v0.4 已移除 ratio：旧形态读作 unknown → 缺可执行计算契约（阻断）。
         return { ...entity, payload: { ...entity.payload, computation: { kind: "ratio", numerator: "a" } } }
       }
       if (entity.entityId === "m:net") {
@@ -50,9 +50,9 @@ describe("dw-dev contract", () => {
     })
     const contract = buildContract(broken, domain, "销售")
     const codes = contract.gaps.map((gap) => gap.code)
-    expect(codes).toContain("E_RATIO_INCOMPLETE")
+    expect(codes).toContain("E_METRIC_NO_COMPUTATION")
     expect(codes).toContain("E_METRIC_NO_SOURCE_FIELD")
-    expect(contract.gaps.find((gap) => gap.code === "E_RATIO_INCOMPLETE")?.blocking).toBe(true)
+    expect(contract.gaps.find((gap) => gap.code === "E_METRIC_NO_COMPUTATION")?.blocking).toBe(true)
   })
 
   it("surfaces domain-level gaps instead of inventing entities", () => {

@@ -16,14 +16,33 @@ describe("analysis compose", () => {
     expect(result.caveats).toEqual([])
   })
 
-  it("composes a ratio SELECT with NULLIF and the declared join path", () => {
+  it("keeps expr metrics manual (v0.4: ratio 已移除，操作数映射转人工)", () => {
     const result = composeSql(dataset, { metricCodes: ["PAY_RATE"] })
-    expect(result.sql).toContain("NULLIF(count(distinct o.order_id), 0)")
-    expect(result.sql).toContain("FROM orders o join payment p on o.order_id = p.order_id")
+    expect(result.sql).toBeUndefined()
+    expect(result.caveats.some((item) => item.startsWith("E_COMPOSE_EXPR_MANUAL"))).toBe(true)
+  })
+
+  it("legacy ratio 旧形态提示改写为 expr，不静默拼 SQL", () => {
+    const legacy = structuredClone(dataset)
+    const rate = legacy.entities.find((entity) => entity.entityId === "m:rate")!
+    rate.payload = {
+      ...(rate.payload ?? {}),
+      computation: {
+        kind: "ratio",
+        joinPath: "orders o join payment p on o.order_id = p.order_id",
+        numerator: "count(distinct p.order_id)",
+        denominator: "count(distinct o.order_id)",
+        nullHandling: "分母为 0 时置空",
+        formula: "numerator / denominator",
+      },
+    }
+    const result = composeSql(legacy, { metricCodes: ["PAY_RATE"] })
+    expect(result.sql).toBeUndefined()
+    expect(result.caveats.some((item) => item.startsWith("E_COMPOSE_LEGACY_RATIO"))).toBe(true)
   })
 
   it("refuses to merge metrics from different sources and emits per-metric SQL", () => {
-    const result = composeSql(dataset, { metricCodes: ["GMV", "PAY_RATE"] })
+    const result = composeSql(dataset, { metricCodes: ["GMV", "REFUND_AMT"] })
     expect(result.sql).toBeUndefined()
     expect(result.caveats.some((item) => item.startsWith("E_COMPOSE_MULTI_SOURCE"))).toBe(true)
     expect(result.perMetric.every((item) => item.sql)).toBe(true)

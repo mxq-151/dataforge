@@ -39,7 +39,8 @@ export type DwTable = {
 }
 
 export type DwComputation = {
-  kind: "agg" | "ratio" | "derived" | "expr" | "unknown"
+  /** v0.4 起 computationKinds = [agg, derived, expr]；ratio 已移除（旧形态读作 unknown）。 */
+  kind: "agg" | "derived" | "expr" | "unknown"
   agg?: string
   formula?: string
   joinPath?: string
@@ -183,8 +184,9 @@ function computationOf(entity: OntologyEntityVO): DwComputation {
   const raw = asObject(payload.computation ?? payload.calculation)
   const derivedFrom = relationTargets(entity, "derivedFrom")
   const kindRaw = str(raw.kind) ?? str(payload.agg)
+  // v0.4：ratio 不再是合法 kind——旧形态读作 unknown（E_METRIC_NO_COMPUTATION 会拦住）。
   const kind: DwComputation["kind"] =
-    kindRaw === "agg" || kindRaw === "ratio" || kindRaw === "derived" || kindRaw === "expr"
+    kindRaw === "agg" || kindRaw === "derived" || kindRaw === "expr"
       ? kindRaw
       : payload.agg
         ? "agg"
@@ -410,13 +412,14 @@ export function buildContract(
         if (metric.sourceFields.length === 0) {
           push({ code: "E_METRIC_NO_SOURCE_FIELD", category: "data-availability", blocking: true, question: `指标 ${metric.name} 没有来源列。`, affects: [metric.entityId] })
         }
-        if (metric.computation.kind === "ratio") {
-          const missing = ["joinPath", "numerator", "denominator", "formula", "nullHandling"].filter(
-            (key) => !str(metric.computation[key as keyof DwComputation]),
-          )
-          if (missing.length > 0) {
-            push({ code: "E_RATIO_INCOMPLETE", category: "caliber", blocking: true, question: `比值指标 ${metric.name} 缺 ${missing.join("、")}。`, affects: [metric.entityId] })
-          }
+        if (metric.computation.kind === "unknown" && (metric.computation.numerator || metric.computation.denominator)) {
+          push({
+            code: "E_METRIC_LEGACY_RATIO",
+            category: "caliber",
+            blocking: true,
+            question: `指标 ${metric.name} 是 metric-contract v0.4 已移除的 ratio 旧形态，请改写为 expr{formula, operands, joinPath, nullHandling} 后重新生成快照。`,
+            affects: [metric.entityId],
+          })
         }
         if (metric.deliveryObjectCodes.length === 0) {
           push({ code: "E_METRIC_NOT_MATERIALIZED", category: "scope", blocking: false, question: `指标 ${metric.name} 未被任何交付对象物化。`, affects: [metric.entityId] })

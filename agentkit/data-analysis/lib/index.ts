@@ -108,7 +108,13 @@ export function search(dataset: OntologyDataset, input: SearchInput = {}): Searc
     .map((entity) => entryOf(entity))
     .map((entry) => ({ entry, score: scoreOf(entry, tokens) }))
     .filter((item) => tokens.length === 0 || item.score > 0)
-    .sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name))
+    // 并列时按 entityId 排序：localeCompare 的中文序依赖 ICU（有/无 full-icu 结果不同），不可移植。
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        a.entry.entityId.localeCompare(b.entry.entityId) ||
+        a.entry.name.localeCompare(b.entry.name),
+    )
   const entries = scored.slice(0, limit).map((item) => item.entry)
   return { entries, total: scored.length, truncated: scored.length > entries.length }
 }
@@ -142,15 +148,18 @@ function fieldRef(dataset: OntologyDataset, fieldId: string): FieldRef | null {
 }
 
 export type MetricComputation = {
-  kind: "agg" | "ratio" | "derived" | "expr" | "unknown"
+  /** v0.4 起 computationKinds = [agg, derived, expr]；ratio 已移除（旧形态读作 unknown）。 */
+  kind: "agg" | "derived" | "expr" | "unknown"
   agg?: string
   formula?: string
   joinPath?: string
+  /** v0.4 旧形态残留（ratio 已移除）：仅用于把「需要改写为 expr」的缺口讲清楚。 */
   numerator?: string
   denominator?: string
   nullHandling?: string
   derivedFromIds: string[]
   derivedFromCodes: string[]
+  /** expr 操作数标识符（v0.4 operands 为对象，这里取键名）。 */
   operands: string[]
 }
 
@@ -161,20 +170,22 @@ export function computationOf(dataset: OntologyDataset, entity: OntologyEntityVO
   const aggBlock = asObject(raw.agg)
   const ratioBlock = asObject(raw.ratio)
   const derivedBlock = asObject(raw.derived)
-  const exprBlock = asObject(raw.expr)
+  const operandsBlock = asObject(raw.operands)
   const agg = str(raw.agg) ?? str(aggBlock.fn) ?? str(aggBlock.function)
   const derivedFromIds = [
     ...relationTargets(entity, "derivedFrom"),
     ...asArray<string>(derivedBlock.derivedFrom).filter((item): item is string => typeof item === "string"),
   ]
-  const known = ["agg", "ratio", "derived", "expr"].includes(kindRaw)
-  const formula = str(raw.formula) ?? str(ratioBlock.formula) ?? str(derivedBlock.formula) ?? str(exprBlock.formula)
-  const kind: MetricComputation["kind"] = known
-    ? (kindRaw as MetricComputation["kind"])
-    : agg
-      ? "agg"
-      : str(ratioBlock.numerator)
-        ? "ratio"
+  // v0.4：ratio 不再是合法 kind——旧形态一律读作 unknown（哪怕带 formula 也不猜成 expr），
+  // 由调用方（compose）提示改写为 expr。
+  const known = ["agg", "derived", "expr"].includes(kindRaw)
+  const formula = str(raw.formula) ?? str(ratioBlock.formula) ?? str(derivedBlock.formula)
+  const kind: MetricComputation["kind"] = kindRaw === "ratio"
+    ? "unknown"
+    : known
+      ? (kindRaw as MetricComputation["kind"])
+      : agg
+        ? "agg"
         : derivedFromIds.length > 0
           ? "derived"
           : formula
@@ -193,7 +204,9 @@ export function computationOf(dataset: OntologyDataset, entity: OntologyEntityVO
       .map((id) => entityById(dataset, id))
       .map((target) => (target ? entityCode(target) ?? entityName(target) : id))
       .filter(Boolean),
-    operands: asArray<string>(exprBlock.operands).filter((item): item is string => typeof item === "string"),
+    operands: operandsBlock
+      ? Object.keys(operandsBlock)
+      : asArray<string>(raw.operands).filter((item): item is string => typeof item === "string"),
   }
 }
 
@@ -316,10 +329,13 @@ export function metricDetailByEntity(dataset: OntologyDataset, metric: OntologyE
   if (!timeFieldId) caveats.push("E_METRIC_NO_TIME_FIELD: 未登记时间字段")
   if (relationTargets(metric, "fromField").length === 0) caveats.push("E_METRIC_NO_SOURCE_FIELD: 未登记来源字段")
   if (computation.kind === "unknown") caveats.push("E_METRIC_NO_COMPUTATION: 无可用的计算契约")
-  if (computation.kind === "ratio") {
-    if (!computation.joinPath || !computation.numerator || !computation.denominator || !computation.nullHandling) {
-      caveats.push("E_RATIO_INCOMPLETE: 比率指标缺少关联路径/分子/分母/空值处理")
-    }
+  if (computation.kind === "unknown" && (computation.numerator || computation.denominator)) {
+    caveats.push(
+      "E_METRIC_LEGACY_RATIO: metric-contract v0.4 已移除 ratio 旧形态，请改写为 expr{formula, operands, joinPath, nullHandling} 后重新生成快照",
+    )
+  }
+  if (computation.kind === "expr" && (computation.formula ?? "").includes("/") && !computation.nullHandling) {
+    caveats.push("E_METRIC_EXPR_NULL_HANDLING: 公式含除法（/）但未声明 nullHandling（除零语义）")
   }
   if (computation.kind === "derived" && computation.derivedFromIds.length === 0) {
     caveats.push("E_DERIVED_NO_SOURCE: 派生指标未登记 derivedFrom")

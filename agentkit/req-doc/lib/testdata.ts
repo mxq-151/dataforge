@@ -73,11 +73,13 @@ export function salesDataset(): OntologyDataset {
         refresh: "T+1",
         grain: "日",
         computation: {
-          kind: "ratio",
+          kind: "expr",
+          formula: "A / B",
+          operands: {
+            A: { kind: "agg", fn: "count_distinct", fields: ["order_id"] },
+            B: { kind: "agg", fn: "count_distinct", fields: ["order_id"] },
+          },
           joinPath: "orders o join payment p on o.order_id = p.order_id",
-          numerator: "count(distinct p.order_id)",
-          denominator: "count(distinct o.order_id)",
-          formula: "numerator / denominator",
           nullHandling: "分母为 0 时置空",
         },
       },

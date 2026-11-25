@@ -42,7 +42,15 @@ permission:
 
 ### G2 交付契约
 
-调用 `dw-contract({ runId, dryRun? })`。
+调用 `dw-contract({ runId, dryRun? })` 之前，先按需求里的指标取本体口径上下文：
+
+1. 对需求文档涉及的每个指标，调 `dw-metric-context({ runId, entityId | db+code })`：
+   - 拿到 `metric.caliber / timeBinding / caliberVersion / caliberEffectiveFrom` 与 `cleaningVersions[].specDigest`；
+   - `available=false`（本体没有该指标）→ 当缺口转述并停止，不要按需求文档猜口径；
+   - `gaps` 非空 → 把缺口原样列入汇报；`caliberNote` 提示口径版本时先向用户确认再生成。
+2. 生成 DDL/ETL/设计文档时引用 `specDigest` 与口径版本，不从需求文档二次推断口径。
+
+然后调用 `dw-contract({ runId, dryRun? })`。
 
 - 先 `dryRun=true` 展示 `counts`、`blockingGaps`、`blockingQuestions`。
 - 有阻断缺口时**停止**，把缺口按 `code: 问题` 原样列出，等用户决定补齐本体或调整范围；不要 `allow` 绕过（本套件没有该开关）。

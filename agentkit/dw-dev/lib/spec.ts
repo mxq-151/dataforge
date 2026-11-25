@@ -77,27 +77,6 @@ function aggSql(metric: DwMetric, caveats: string[]): string | undefined {
   return `${lines.join("\n")};`
 }
 
-function ratioSql(metric: DwMetric, caveats: string[]): string | undefined {
-  const { numerator, denominator, joinPath, nullHandling } = metric.computation
-  if (!numerator || !denominator || !joinPath) {
-    caveats.push(`E_SPEC_RATIO_INCOMPLETE: 指标 ${metric.code} 缺少关联路径/分子/分母`)
-    return undefined
-  }
-  if (!nullHandling) {
-    caveats.push(`E_SPEC_RATIO_NULL: 指标 ${metric.code} 未声明空值处理，草案未包 NULLIF`)
-  }
-  const guarded = nullHandling ? `NULLIF(${denominator}, 0)` : denominator
-  const head = metric.timeField ? [`  ${metric.timeField},`] : []
-  const lines = [
-    ...head,
-    `  (${numerator}) * 1.0 / ${guarded} AS ${metricColumn(metric)}`,
-    `FROM ${joinPath}`,
-    ...whereClause(metric),
-    ...groupBy(metric.timeField),
-  ]
-  return `${lines.join("\n")};`
-}
-
 function buildOne(contract: DeliveryContract, metric: DwMetric): MetricSpec {
   const caveats: string[] = []
   const object = objectOf(contract, metric)
@@ -106,9 +85,6 @@ function buildOne(contract: DeliveryContract, metric: DwMetric): MetricSpec {
   switch (metric.computation.kind) {
     case "agg":
       sql = aggSql(metric, caveats)
-      break
-    case "ratio":
-      sql = ratioSql(metric, caveats)
       break
     case "derived":
       caveats.push(

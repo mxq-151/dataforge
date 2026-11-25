@@ -1,0 +1,13 @@
+{
+  "kit": "builder",
+  "kitVersion": "1.0.0",
+  "description": "本体构建 agent 套件（P2 五域提案：需求文本 → 服务端 LLM 提案 → 域校验 → approval 待签核；agent 只是提案者与人工指令的中继，不得自审自批）",
+  "outDir": "builderagent",
+  "stateDir": ".builderagent",
+  "entries": {
+    "tool": "tool",
+    "plugin": "plugin",
+    "agent": "agent",
+    "command": "command"
+  }
+}

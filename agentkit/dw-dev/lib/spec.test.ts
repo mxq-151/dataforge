@@ -19,11 +19,10 @@ describe("dw-dev spec", () => {
     expect(gmv?.target).toBe("dw.dm_sales_daily")
   })
 
-  it("generates a ratio SELECT with NULLIF only when null handling is declared", () => {
+  it("keeps expr metrics manual (v0.4: ratio 已移除，操作数映射转人工)", () => {
     const rate = specs.specs.find((spec) => spec.code === "PAY_RATE")
-    expect(rate?.sql).toContain("NULLIF(count(distinct o.order_id), 0)")
-    expect(rate?.sql).toContain("FROM orders o join payment p on o.order_id = p.order_id")
-    expect(rate?.caveats).toEqual([])
+    expect(rate?.sql).toBeUndefined()
+    expect(rate?.caveats.some((item) => item.startsWith("E_SPEC_EXPR_MANUAL"))).toBe(true)
   })
 
   it("does not fabricate SQL for derived metrics", () => {

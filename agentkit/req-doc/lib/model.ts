@@ -50,7 +50,8 @@ export type FieldRef = {
 }
 
 export type ComputationView = {
-  kind: "agg" | "ratio" | "derived" | "expr" | "unknown"
+  /** v0.4 起 computationKinds = [agg, derived, expr]；ratio 已移除（旧形态读作 unknown）。 */
+  kind: "agg" | "derived" | "expr" | "unknown"
   agg?: string
   formula?: string
   joinPath?: string
@@ -287,8 +288,9 @@ function computationOf(entity: OntologyEntityVO): ComputationView {
   if (!kindRaw && Object.keys(raw).length === 0 && derived.length === 0) {
     return { kind: "unknown", derivedFrom: derived }
   }
+  // v0.4：ratio 不再是合法 kind——旧形态读作 unknown（缺口提示改写为 expr）。
   const kind: ComputationView["kind"] =
-    kindRaw === "agg" || kindRaw === "ratio" || kindRaw === "derived" || kindRaw === "expr"
+    kindRaw === "agg" || kindRaw === "derived" || kindRaw === "expr"
       ? kindRaw
       : payload.agg
         ? "agg"
@@ -388,7 +390,7 @@ function questionViews(dataset: OntologyDataset, entities: OntologyEntityVO[]): 
     .sort((a, b) => Number(b.blocking) - Number(a.blocking) || a.question.localeCompare(b.question))
 }
 
-const COMPUTATION_KINDS = new Set(["agg", "ratio", "derived", "expr"])
+const COMPUTATION_KINDS = new Set(["agg", "derived", "expr"])
 
 function gapsOf(view: Omit<DomainView, "gaps">): DomainGap[] {
   const gaps: DomainGap[] = []
@@ -451,19 +453,15 @@ function gapsOf(view: Omit<DomainView, "gaps">): DomainGap[] {
         affects: [metric.id],
       })
     }
-    if (metric.computation.kind === "ratio") {
-      const missing = ["joinPath", "numerator", "denominator", "formula", "nullHandling"].filter(
-        (key) => !str(metric.computation[key as keyof ComputationView]),
-      )
-      if (missing.length > 0) {
-        push({
-          code: "E_RATIO_INCOMPLETE",
-          category: "caliber",
-          blocking: true,
-          question: `比值型指标「${metric.name}」缺计算要素：${missing.join("、")}；分母口径必须显式声明覆盖范围。`,
-          affects: [metric.id],
-        })
-      }
+    if (metric.computation.kind === "expr" && (metric.computation.formula ?? "").includes("/")
+        && !metric.computation.nullHandling) {
+      push({
+        code: "E_EXPR_DIVISION_NULL",
+        category: "caliber",
+        blocking: true,
+        question: `表达式指标「${metric.name}」公式含除法（/），必须显式声明 nullHandling（除零语义）。`,
+        affects: [metric.id],
+      })
     }
     if (!metric.unit) {
       push({

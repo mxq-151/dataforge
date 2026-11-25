@@ -33,7 +33,7 @@ describe("9 章渲染", () => {
     const { doc } = render()
     expect(doc).toContain("| 指标名称 | 实例 ID | 口径 | 聚合方式 | 来源列（fromField） | 单位 | 维度 | 更新频率 |")
     expect(doc).toContain("| 成交总额 | `m:gmv` | 支付成功订单金额之和 | sum | dw.orders.amount | 元 | 渠道 | T+1 |")
-    expect(doc).toContain("### 比值型指标计算方式")
+    expect(doc).toContain("### 含除法的表达式指标（除零语义）")
     expect(doc).toContain("空值处理：分母为 0 时置空")
   })
 

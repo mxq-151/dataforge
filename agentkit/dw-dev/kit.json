@@ -1,6 +1,6 @@
 {
   "kit": "dw-dev",
-  "kitVersion": "2.0.0",
+  "kitVersion": "2.1.0",
   "description": "数仓开发 agent 套件（只读本体发布快照，产出交付契约、DDL、指标 ETL 草案与 G3 门禁）",
   "outDir": "dwagent",
   "stateDir": ".dwagent",
