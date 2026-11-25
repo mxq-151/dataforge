@@ -3,11 +3,11 @@ import guard, { isKitSourceForbidden, isReadForbidden, isWriteAllowed, writeViol
 
 const ROOT = "/work/run"
 
-describe("写闸：需求文档（R17）", () => {
-  it("拒绝直接写 *_开发需求.md", () => {
-    expect(isWriteAllowed(ROOT, "docs/订单域_开发需求.md")).toBe(false)
-    expect(writeViolation(ROOT, "docs/订单域_开发需求.md")).toBe("doc")
-    expect(writeViolation(ROOT, "/work/run/docs/a_开发需求.md")).toBe("doc")
+describe("写闸：需求文档（req-doc 3.0.0 起放行）", () => {
+  it("放行 *_开发需求.md 与 requirement-docs/**（doc-writer 写审循环直接编辑）", () => {
+    expect(isWriteAllowed(ROOT, "docs/订单域_开发需求.md")).toBe(true)
+    expect(writeViolation(ROOT, "docs/订单域_开发需求.md")).toBeNull()
+    expect(writeViolation(ROOT, "/work/run/docs/a_开发需求.md")).toBeNull()
   })
 
   it("放行需求文档之外的文件", () => {
@@ -15,10 +15,10 @@ describe("写闸：需求文档（R17）", () => {
     expect(isWriteAllowed(ROOT, "ddl/ods_order.sql")).toBe(true)
   })
 
-  it("拒绝直接写 requirement-docs/ 章节文件", () => {
-    expect(isWriteAllowed(ROOT, "requirement-docs/01_需求背景.md")).toBe(false)
-    expect(writeViolation(ROOT, "requirement-docs/03_数据指标.md")).toBe("doc")
-    expect(writeViolation(ROOT, "/work/run/requirement-docs/09_待确认问题.md")).toBe("doc")
+  it("放行 requirement-docs/ 文档与章节文件", () => {
+    expect(isWriteAllowed(ROOT, "requirement-docs/客户/客户_开发需求.md")).toBe(true)
+    expect(writeViolation(ROOT, "requirement-docs/01_需求背景.md")).toBeNull()
+    expect(writeViolation(ROOT, "/work/run/requirement-docs/09_待确认问题.md")).toBeNull()
     expect(isWriteAllowed(ROOT, "requirement-docs-backup/01_需求背景.md")).toBe(true)
   })
 })

@@ -19,7 +19,7 @@ $ARGUMENTS
 ## 执行
 
 1. `req-validate({ runId, domainCode?, checkGraph: true })`。
-2. 需要逐域细看时派发 `doc-reviewer` 与 `metrics-reviewer`，只传 `runId`、`domainCode` 与摘要。
+2. 需要逐域细看时派发 `doc-reviewer`（指标契约检查已并入其清单），只传 `runId`、`domainCode` 与摘要。
 3. 汇总：阻断项、提示项、未验证范围、报告路径（`review-report.md`）。
 
 ## 纪律

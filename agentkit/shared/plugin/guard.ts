@@ -7,7 +7,8 @@
  * **单一守卫 + 按目标路径分派**：四套产出的 guard.js 字节一致，顺序无关。
  *
  * 规则（保留三套原有关键约束）：
- * - 需求文档（*_开发需求.md）与 requirement-docs/**：拒绝 write/edit/patch/shell 重定向直接写，必须走 req-render（R17）；
+ * - 需求文档（*_开发需求.md）与 requirement-docs/**：**不再拦截**——req-doc 3.0.0 起由 doc-writer
+ *   在写审循环中直接编辑文档，文档一致性由审查员与 req-render 归档机制保障；
  * - 证据包（`.diag/runs/<runId>/evidence/**`）：拒绝写（只能由 diag_* 工具落盘）与读（防绕过摘要）；
  * - 日志原文（*.log / *.out / *.err）：拒绝 read/grep；
  * - 套件实现（`~/.dataforge/agents/**`、`.opencode/{tool,plugin,chunks}/**`）：拒绝 read/grep/glob 与 shell 访问
@@ -33,13 +34,10 @@ const READ_TOOLS = new Set(["read", "grep"])
 const BROWSE_TOOLS = new Set(["read", "grep", "glob", "list"])
 const SHELL_TOOLS = new Set(["bash", "shell"])
 
-const DOC_RE = /_开发需求\.md$/
-const REQ_DOCS_RE = /^requirement-docs(?:\/|$)/
 const EVIDENCE_DIR_RE = /^\.diag\/runs\/[^/]+\/evidence(?:\/|$)/
 const RAW_LOG_RE = /\.(?:log|out|err)$/i
 const STATE_DIRS = [".docagent", ".dwagent", ".diagagent", ".analysisagent"]
 const BLOCKED_DIRS = [".git", "node_modules"]
-const SHELL_WRITE = /(^|\s)(>|>>|tee|mv|cp|sed\s+-i|truncate)\s*/
 const CONTRACT_RE = /^contracts\/.*\.json$/
 const CODE_RE = /^(?:code|ddl)\/.*\.(?:sql|py|scala|java)$/
 const REQUIRED_HEADER_KEYS = ["@备注", "@引擎", "@依赖", "@数据源", "@产出表"]
@@ -64,17 +62,11 @@ function relativeOf(root: string, target: string): string | null {
   return relative.split(path.sep).join("/")
 }
 
-export function isDocTarget(target: string): boolean {
-  return DOC_RE.test(target)
-}
-
 /** 拒绝写的路径；返回拒绝原因分类，放行返回 null。 */
-export function writeViolation(root: string, target: string): "doc" | "evidence" | "state" | "blocked" | "escape" | null {
+export function writeViolation(root: string, target: string): "evidence" | "state" | "blocked" | "escape" | null {
   const relative = relativeOf(root, target)
   if (relative === null) return "escape"
   if (relative === "..") return "escape"
-  if (DOC_RE.test(relative)) return "doc"
-  if (REQ_DOCS_RE.test(relative)) return "doc"
   if (EVIDENCE_DIR_RE.test(relative)) return "evidence"
   if (STATE_DIRS.includes(relative.split("/")[0])) return "state"
   if (BLOCKED_DIRS.includes(relative.split("/")[0])) return "blocked"
@@ -153,14 +145,7 @@ export function codeWriteViolation(target: string, content: string, fullFile: bo
   return missing.length > 0 ? "header" : null
 }
 
-function writeError(reason: "doc" | "evidence" | "state" | "blocked" | "escape", target: string): Error {
-  if (reason === "doc") {
-    return new Error(
-      `[E17_WRITE_FORBIDDEN] 禁止直接写入需求文档：${target}\n`
-      + "唯一合法写盘路径是 req-render（工具）：它负责从本体快照渲染章节、合并缺口并归档旧版本。\n"
-      + "如需更新内容：请让编排器重跑 req-render → req-validate → req-finalize，不要用 write/edit/shell 重定向直接改文档。",
-    )
-  }
+function writeError(reason: "evidence" | "state" | "blocked" | "escape", target: string): Error {
   const hints: Record<typeof reason, string> = {
     evidence: "证据包只能由 diag_* 工具落盘，禁止直接改写。",
     state: "套件状态目录只能由物化/工具维护，禁止直接写。",
@@ -219,9 +204,6 @@ export default {
         if (SHELL_TOOLS.has(input.tool)) {
           const command = String(args.command ?? "")
           if (isKitSourceForbidden(command)) throw kitSourceError(command)
-          if ((DOC_RE.test(command) || REQ_DOCS_RE.test(command)) && SHELL_WRITE.test(command)) {
-            throw writeError("doc", "shell 重定向")
-          }
           return
         }
 

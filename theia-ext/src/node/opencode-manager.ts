@@ -217,8 +217,10 @@ function resolveModel(config: AgentConfig): string | undefined {
  * - llmModels[].apiKey / baseUrl → provider.<id>.options.apiKey / provider.<id>.options.baseURL
  *   （桌面版只注入了 apiKey 环境变量、忽略 baseUrl；这里补上 baseURL，兼容自定义网关）
  * - llmModels[].useResponsesApi / reasoningEffort → models.<id>.options.apiType=responses / reasoningEffort
- * - permission 规则沿用桌面版（bash/git 危险命令 deny）；external_directory 默认 deny，
- *   但放开应用自有数据根 ~/.dataforge（机器级 procs 证据所在），否则子代理读不到派发证据。
+ * - permission 规则沿用桌面版（bash/git 危险命令 deny）；edit 放开为 allow（req-doc 3.0.0 的
+ *   doc-writer 需要直接编辑需求文档，guard 插件也不再拦截；只读 agent 由 agent 级 edit:deny 约束）；
+ *   external_directory 默认 deny，但放开应用自有数据根 ~/.dataforge（机器级 procs 证据所在），
+ *   否则子代理读不到派发证据。
  */
 function dataforgeEvidencePattern(): string {
   const home = (process.env.DATAFORGE_HOME?.trim() || path.join(os.homedir(), '.dataforge'))
@@ -240,7 +242,10 @@ export function buildConfigContent(config: AgentConfig): Record<string, unknown>
       [dataforgeEvidencePattern()]: 'allow'
     },
     edit: {
-      'docs/*_开发需求.md': 'deny'
+      // req-doc 3.0.0：doc-writer 子代理需要在 requirement-docs/** 直接编辑文档，
+      // guard 插件也不再拦截需求文档写入；这里放开工作区编辑权限。
+      // 编排器/审查员等只读 agent 由 agent 级 permission.edit=deny 各自约束。
+      '*': 'allow'
     },
     bash: {
       '*': 'allow',

@@ -1,5 +1,5 @@
 ---
-description: 触发完整需求文档写作流程（S0 装载本体快照 → S1 取域上下文 → S2 渲染 → S3 审查 → S4 汇总；可选 S5 推断提案与回写签核）
+description: 触发完整需求文档写作流程（派发 doc-writer 写作 → doc-reviewer 审查 → 修复循环最多两轮 → req-finalize；可选 S5 提案回写签核）
 agent: doc-orchestrator
 subtask: false
 ---
@@ -21,22 +21,21 @@ $ARGUMENTS
 解析规则：
 
 - 形如 `--project <projectKey>` / `--snapshot <snapshotId>` / `--generation <generationId>` / `--domain <domainCode>` / `--biz <businessName>` 的参数按同名传入工具。
-- 其余自由文本是业务诉求描述，不当作业务名硬传；业务名缺省时由工具用域名词或「待定」。
-- 只要用户提到「看看有哪些域/指标」，先只跑 S0 展示摘要，等确认再继续。
+- 其余自由文本是业务诉求描述：**原样作为用户需求原文传给 doc-writer**，不当作业务名硬传；业务名缺省时由工具用域名词或「待定」。
+- 只要用户提到「看看有哪些域/指标」，先只跑 `req-dataset` 展示摘要，等确认再继续。
 
 ## 执行
 
-按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步：
+按 `doc-orchestrator` 的写审循环执行，不要跳步：
 
-1. **S0**：`req-dataset`。若返回 `E_DATASET_NOT_FOUND`，说明既没有 succeeded generation、也没有已发布快照（工具已自动兜底「最近发布的快照」）；给出两条建议：「在平台触发本体生成并确认 status=succeeded」或「在知识库本体面板点发布快照」，不要伪造数据集。
-2. **S1**：对 `domains[]` 逐个 `req-domain`，把 `counts` 与 `gaps` 汇总；有 `blockingGaps` 的域先告知用户。
-3. **S2**：`req-render`。先 `dryRun=true`，再正式渲染。`weak` 域需用户确认后 `allowWeak=true`；快照非 ok 需用户确认后 `allowUngated=true`。
-4. **S3**：`req-validate({ checkGraph: true })`；`pass=false` 时报告阻断项，必要时派发 `doc-reviewer`/`metrics-reviewer`。
-5. **S4**：`req-finalize({ runId, allowPartial? })`。
-6. **S5（用户要求生成指标/目标/场景并回写本体时）**：按 doc-orchestrator 的 S5 执行——推断→展示→用户确认→`req-propose` 落签核→用户确认→`req-approval` decide(accept)+apply→提示发布新快照→重渲。
+1. 对每个要写的域派发 `doc-writer`（`mode: draft`，带用户需求原文与可选授权；子代理内部完成 req-dataset → req-domain → req-render 骨架 → 分批补全）。
+2. 初稿完成后派发 `doc-reviewer`（`round: 1`）；`fail` 时把 issues 按章聚合，以 `mode: repair` 重新派发 `doc-writer`，再审查（`round: 2`）。
+3. **最多审查 2 轮**：第 2 轮后仍有 error 级问题就停止，如实汇报遗留问题与文档路径，不 finalize。
+4. 审查通过后 `req-finalize({ runId, allowPartial? })`。
+5. S5（用户要求生成指标/目标/场景并回写本体时）：推断→展示→用户确认→`req-propose` 落签核→`req-approval` decide(accept)+apply→提示发布新快照→带新 snapshotId 重新走写审循环。
 
 ## 汇报
 
-- 结论 + 域清单 + 绝对路径（docPath、deliveryPath、handoffPath）。
-- 数据版本（snapshotId/instanceVersion/releaseVersion/status）与未验证范围。
+- 结论 + 域清单 + 审查轮次 + 绝对路径（docPath、deliveryPath、handoffPath）。
+- 数据版本（snapshotId/instanceVersion/releaseVersion/status）与未验证范围、遗留 warning。
 - 绝不宣称超出 `dataset.status` 与审查结论的校验范围。

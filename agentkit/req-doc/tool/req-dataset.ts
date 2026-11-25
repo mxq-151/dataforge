@@ -66,7 +66,7 @@ const def = tool({
           hasDomainEntity: domain.hasDomainEntity,
         })),
         warnings: datasetWarnings(dataset),
-        next: "对每个域调用 req-domain 取上下文，再调用 req-render 渲染；最后 req-validate + req-finalize。",
+        next: "派发 doc-writer 完成各域文档写作（内部会 req-domain 取上下文、req-render 出底稿），doc-reviewer 审查通过后 req-finalize。",
       })
     } catch (error) {
       return toolError(error)

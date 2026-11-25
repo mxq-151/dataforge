@@ -743,6 +743,90 @@ export function displayTargets(dataset: OntologyDataset, ids: string[]): string[
   return targetsDisplay(dataset, ids)
 }
 
+/** req-domain 默认返回的精简实体名单（不带字段/口径明细）。 */
+export type DomainSummaryEntity = { id: string; code?: string; name: string }
+
+export type DomainSummaryView = {
+  code: string
+  name: string
+  db?: string
+  weak: boolean
+  weakReasons: string[]
+  dirName: string
+  description?: string
+  tables: Array<{ id: string; display: string; kind?: string; fields: number }>
+  tablesTotal: number
+  metrics: Array<{ id: string; code: string; name: string; computation: string; sourceFields: number }>
+  metricsTotal: number
+  dimensions: DomainSummaryEntity[]
+  deliveryObjects: DomainSummaryEntity[]
+  goals: DomainSummaryEntity[]
+  scenes: DomainSummaryEntity[]
+  qualityRules: Array<{ id: string; ruleType?: string; severity?: string; targets: number }>
+  acceptance: DomainSummaryEntity[]
+  questions: number
+  timeRequirements: DomainSummaryEntity[]
+  gaps: DomainGap[]
+}
+
+/** 精简视图里大数组的主动上限：避免精简体自身撞 8KB 收窄线后被框架把数组砍到 5 条。 */
+const SUMMARY_LIST_CAP = 30
+
+function cappedList<T>(items: T[]): { items: T[]; total: number } {
+  return { items: items.slice(0, SUMMARY_LIST_CAP), total: items.length }
+}
+
+/**
+ * 精简视图：实体名单 + 计数性信息 + 完整 gaps；不含字段明细、口径、关系展开。
+ * 目的是把 req-domain 返回体控制在 8KB 收窄线以内（大域整份视图会被替换成截断提示）。
+ */
+export function summarizeDomainView(view: DomainView): DomainSummaryView {
+  const tables = cappedList(
+    view.tables.map((table) => ({
+      id: table.id,
+      display: table.display,
+      kind: table.kind,
+      fields: table.fields.length,
+    })),
+  )
+  const metrics = cappedList(
+    view.metrics.map((metric) => ({
+      id: metric.id,
+      code: metric.code,
+      name: metric.name,
+      computation: metric.computation.kind,
+      sourceFields: metric.sourceFields.length,
+    })),
+  )
+  return {
+    code: view.code,
+    name: view.name,
+    db: view.db,
+    weak: view.weak,
+    weakReasons: view.weakReasons,
+    dirName: view.dirName,
+    description: view.description,
+    tables: tables.items,
+    tablesTotal: tables.total,
+    metrics: metrics.items,
+    metricsTotal: metrics.total,
+    dimensions: view.dimensions.map((item) => ({ id: item.id, code: item.code, name: item.name })),
+    deliveryObjects: view.deliveryObjects.map((item) => ({ id: item.id, code: item.code, name: item.name })),
+    goals: view.goals.map((item) => ({ id: item.id, code: item.code, name: item.name })),
+    scenes: view.scenes.map((item) => ({ id: item.id, code: item.code, name: item.name })),
+    qualityRules: view.qualityRules.map((item) => ({
+      id: item.id,
+      ruleType: item.ruleType,
+      severity: item.severity,
+      targets: item.targetIds.length,
+    })),
+    acceptance: view.acceptance.map((item) => ({ id: item.id, code: item.code, name: item.name })),
+    questions: view.questions.length,
+    timeRequirements: view.timeRequirements.map((item) => ({ id: item.id, code: item.code, name: item.code ?? item.id })),
+    gaps: view.gaps,
+  }
+}
+
 /** 快照级缺口：不归属单域，但必须出现在每个域的待确认问题与审查报告中。 */
 export function datasetGaps(dataset: OntologyDataset): DomainGap[] {
   const gaps: DomainGap[] = []

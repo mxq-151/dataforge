@@ -13,12 +13,23 @@ import { datasetBlockers, datasetWarnings, domainDirs, domainOf, loadFromRun } f
 import { buildDomainView } from "../lib/model"
 import { evidenceDir, readRun } from "../lib/run"
 
+import { datasetSummary } from "../../shared/lib/dataset"
+import { writeJsonAtomic } from "../../shared/lib/io"
+import { createRun, evidenceDir } from "../lib/run"
+import { datasetBlockers, datasetWarnings, loadForTool } from "../lib/access"
+import { domainDirs } from "../lib/access"
+import { summarizeDomainView } from "../lib/model"
+
 const def = tool({
   description:
-    "S1：读取某个主题域的本体上下文（来源表与字段、指标与计算契约、维度、交付对象、质量规则、验收项、待确认问题与派生缺口）。只读，不生成文档。",
+    "S1：读取某个主题域的本体上下文。默认返回精简清单（实体名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（大域超过 8KB 会被收窄成截断提示，此时读 evidencePath）。只读，不生成文档。",
   args: {
     runId: z.string().min(1).describe("req-dataset 返回的 runId"),
     domainCode: z.string().min(1).describe("主题域码（来自 req-dataset 的 domains[].code）"),
+    detail: z
+      .enum(["summary", "full"])
+      .optional()
+      .describe("summary=精简清单（默认）；full=整份视图（含表字段/指标口径，大域可能被收窄）"),
   },
   async execute(args, context) {
     try {
@@ -48,33 +59,41 @@ const def = tool({
         domain: view,
       })
 
-      return toolOk({
-        runId: state.runId,
-        evidencePath,
-        dataset: {
-          snapshotId: dataset.snapshotId,
-          instanceVersion: dataset.instanceVersion,
-          releaseVersion: dataset.releaseVersion ?? null,
-          status: dataset.status,
-          integrity: dataset.integrity,
-          gating: dataset.gating,
-          resolvedBy: dataset.resolvedBy,
+      const full = args.detail === "full"
+      return toolOk(
+        {
+          runId: state.runId,
+          evidencePath,
+          detail: full ? "full" : "summary",
+          note: full
+            ? undefined
+            : "精简返回：表字段/指标口径/关系明细不在内；表与指标清单最多列 30 条（tablesTotal/metricsTotal 为总数）。明细来源：骨架底稿（req-render 产物已含全部表格）、evidencePath（完整 JSON）、req-query 抽查；确需整份视图传 detail:'full'。",
+          dataset: {
+            snapshotId: dataset.snapshotId,
+            instanceVersion: dataset.instanceVersion,
+            releaseVersion: dataset.releaseVersion ?? null,
+            status: dataset.status,
+            integrity: dataset.integrity,
+            gating: dataset.gating,
+            resolvedBy: dataset.resolvedBy,
+          },
+          domain: full ? view : summarizeDomainView(view),
+          counts: {
+            tables: view.tables.length,
+            fields: view.tables.reduce((sum, table) => sum + table.fields.length, 0),
+            metrics: view.metrics.length,
+            dimensions: view.dimensions.length,
+            deliveryObjects: view.deliveryObjects.length,
+            qualityRules: view.qualityRules.length,
+            acceptance: view.acceptance.length,
+            openQuestions: view.questions.length,
+            derivedGaps: view.gaps.length,
+            blockingGaps: view.gaps.filter((gap) => gap.blocking).length,
+          },
+          warnings: datasetWarnings(dataset),
         },
-        domain: view,
-        counts: {
-          tables: view.tables.length,
-          fields: view.tables.reduce((sum, table) => sum + table.fields.length, 0),
-          metrics: view.metrics.length,
-          dimensions: view.dimensions.length,
-          deliveryObjects: view.deliveryObjects.length,
-          qualityRules: view.qualityRules.length,
-          acceptance: view.acceptance.length,
-          openQuestions: view.questions.length,
-          derivedGaps: view.gaps.length,
-          blockingGaps: view.gaps.filter((gap) => gap.blocking).length,
-        },
-        warnings: datasetWarnings(dataset),
-      })
+        full ? { maxBytes: 24 * 1024 } : undefined,
+      )
     } catch (error) {
       return toolError(error)
     }

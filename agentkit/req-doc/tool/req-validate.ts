@@ -16,18 +16,11 @@ import { datasetBlockers, domainDirs, loadFromRun } from "../lib/access"
 import { buildDomainView } from "../lib/model"
 import { domainDocPath } from "../lib/constants"
 import { deliveryMapPath, readRun, reviewsDir } from "../lib/run"
-
-type Finding = {
-  code: string
-  severity: "error" | "warning"
-  domain: string
-  message: string
-  affects?: string[]
-}
+import { summarizeFindings, type Finding } from "../lib/findings"
 
 const def = tool({
   description:
-    "S4：结构审查（重算本体视图，检查文档/交付映射缺失、指标计算契约、域缺口、阻断问题），可选调用只读图校验补充建议性违规。写出 review-report.md 与 review.json。",
+    "S4：结构审查（重算本体视图，检查文档/交付映射缺失、指标计算契约、域缺口、阻断问题），可选调用只读图校验补充建议性违规。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
   args: {
     runId: z.string().min(1).describe("req-dataset 返回的 runId"),
     domainCode: z.string().optional().describe("只审查单个主题域；缺省审查全部域"),
@@ -156,6 +149,7 @@ const def = tool({
 
       const blocking = findings.filter((item) => item.severity === "error")
       const warnings = findings.filter((item) => item.severity === "warning")
+      const summary = summarizeFindings(findings)
       const reportDir = reviewsDir(root, state.runId)
       const reportPath = path.join(reportDir, "review-report.md")
       const reviewJsonPath = path.join(reportDir, "review.json")
@@ -175,8 +169,10 @@ const def = tool({
         pass: blocking.length === 0,
         blocking: blocking.length,
         warnings: warnings.length,
-        findings: findings.slice(0, 80),
-        truncated: findings.length > 80,
+        errors: summary.errors,
+        errorTotal: summary.errorTotal,
+        warningGroups: summary.warningGroups,
+        warningsTotal: summary.warningsTotal,
         reportPath,
         reviewJsonPath,
         graph,

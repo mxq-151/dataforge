@@ -1,7 +1,7 @@
 {
   "kit": "req-doc",
-  "kitVersion": "2.1.0",
-  "description": "需求文档编写 agent 套件（只读本体发布快照，按主题域渲染 9 章需求文档、交付映射与 handoff v2）",
+  "kitVersion": "3.0.0",
+  "description": "需求文档编写 agent 套件（doc-orchestrator 编排 doc-writer 写作与 doc-reviewer 写审循环、最多两轮审查；只读本体发布快照，产出 9 章需求文档、交付映射与 handoff v2）",
   "outDir": "docagent",
   "stateDir": ".docagent",
   "entries": {

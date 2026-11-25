@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { buildDomainView } from "./model"
+import { buildDomainView, summarizeDomainView } from "./model"
 import { salesDataset } from "./testdata"
 
 describe("本体实体 → 域视图", () => {
@@ -74,5 +74,59 @@ describe("本体实体 → 域视图", () => {
     delete dataset.entities.find((entity) => entity.entityId === "f:dt")!.payload
     const view = buildDomainView(dataset, dataset.domains[0], "销售")
     expect(view.gaps.find((gap) => gap.code === "E_FIELD_INCOMPLETE")).toMatchObject({ category: "data-quality" })
+  })
+})
+
+describe("summarizeDomainView：req-domain 精简返回层", () => {
+  it("只带实体名单与计数，不带字段/口径明细，gaps 完整保留", () => {
+    const dataset = salesDataset()
+    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    const summary = summarizeDomainView(view)
+
+    expect(summary.tables).toEqual([
+      { id: "t:customers", display: "dw.customers", kind: "dim", fields: 1 },
+      { id: "t:orders", display: "dw.orders", kind: "fact", fields: 3 },
+    ])
+    expect(summary.metrics).toEqual([
+      { id: "m:gmv", code: "GMV", name: "成交总额", computation: "agg", sourceFields: 1 },
+      { id: "m:rate", code: "PAY_RATE", name: "支付成功率", computation: "expr", sourceFields: 1 },
+    ])
+    expect(summary.dimensions[0]).toEqual({ id: "dim:channel", code: "channel", name: "渠道" })
+    expect(summary.acceptance[0]).toEqual({ id: "acc:1", code: "A1", name: "GMV 对账一致" })
+    expect(summary.questions).toBe(1)
+    expect(JSON.stringify(summary)).not.toContain('"comment"')
+    expect(JSON.stringify(summary)).not.toContain('"fields":[')
+  })
+
+  it("精简体明显小于整份视图", () => {
+    const dataset = salesDataset()
+    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    const full = JSON.stringify(view)
+    const brief = JSON.stringify(summarizeDomainView(view))
+    expect(brief.length).toBeLessThan(full.length / 2)
+  })
+
+  it("超大域的表/指标清单主动截断到 30 并保留总数", () => {
+    const dataset = salesDataset()
+    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    const bigView = {
+      ...view,
+      tables: Array.from({ length: 45 }, (_, index) => ({
+        id: `t:${index}`,
+        display: `dw.t${index}`,
+        kind: "fact",
+        fields: [view.tables[0].fields[0]],
+      })),
+      metrics: Array.from({ length: 50 }, (_, index) => ({
+        ...view.metrics[0],
+        id: `m:${index}`,
+        code: `M${index}`,
+      })),
+    }
+    const summary = summarizeDomainView(bigView)
+    expect(summary.tables).toHaveLength(30)
+    expect(summary.tablesTotal).toBe(45)
+    expect(summary.metrics).toHaveLength(30)
+    expect(summary.metricsTotal).toBe(50)
   })
 })

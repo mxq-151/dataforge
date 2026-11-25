@@ -1,9 +1,10 @@
 /**
- * S2：把主题域渲染为 `requirement-docs/{domain}/{domain}_开发需求.md`，并产出交付映射。
+ * S2：把主题域渲染为 `requirement-docs/{domain}/{domain}_开发需求.md` 底稿，并产出交付映射。
  *
- * - 弱域默认拒绝（E_WEAK_DOMAIN），必须显式 allowWeak；
- * - 快照门禁非 ok 时默认拒绝（E_DATASET_UNGATED），必须显式 allowUngated，且文档头会保留提示；
- * - 重复渲染不静默覆盖：有旧文件时先归档到 outputs/history，再逐章报告变更。
+ * 本工具只出「骨架底稿」（9 章结构 + 与快照零漂移的表格），业务叙事由 doc-writer 在底稿上补全；
+ * 弱域默认拒绝（E_WEAK_DOMAIN），必须显式 allowWeak；
+ * 快照门禁非 ok 时默认拒绝（E_DATASET_UNGATED），必须显式 allowUngated，且文档头会保留提示；
+ * 重复渲染不静默覆盖：有旧文件时先归档到 outputs/history，再逐章报告变更。
  */
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
@@ -22,7 +23,7 @@ import { deliveryMapPath, outputsDir, readRun, updateRun } from "../lib/run"
 
 const def = tool({
   description:
-    "S2：按本体快照渲染某个主题域的 9 章需求文档与交付映射（delivery-map.json）。弱域/未门禁快照需显式放行；重复渲染会报告逐章变更并保留历史归档。",
+    "S2：按本体快照渲染某个主题域的 9 章需求文档底稿与交付映射（delivery-map.json），供 doc-writer 在底稿上补全业务内容。弱域/未门禁快照需显式放行；重复渲染会报告逐章变更并保留历史归档。",
   args: {
     runId: z.string().min(1).describe("req-dataset 返回的 runId"),
     domainCode: z.string().min(1).describe("主题域码"),

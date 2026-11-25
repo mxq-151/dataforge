@@ -2,7 +2,7 @@
   "kit": "builder",
   "kitVersion": "1.1.0",
   "stateDir": ".builderagent",
-  "builtAt": "2026-11-25T12:19:50.587Z",
+  "builtAt": "2026-11-25T14:53:23.519Z",
   "files": [
     {
       "path": "agent/builder.md",
@@ -11,8 +11,8 @@
     },
     {
       "path": "plugin/guard.js",
-      "sha256": "ad676a5e5f5d47da9c3c9d26b57456815d0609724d1af105f11cff78894a6f49",
-      "size": 7265
+      "sha256": "1eeba23b42224b04f806ae2043033c71760a31176597e9848da99da98c860120",
+      "size": 6387
     },
     {
       "path": "tool/bld-approval.js",
