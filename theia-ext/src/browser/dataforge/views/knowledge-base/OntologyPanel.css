@@ -491,6 +491,38 @@
   vertical-align: -1px;
 }
 
+/* ---------- 外键（字段级 join 键映射，播种器由列注释推断） ---------- */
+
+.ontology-panel__badge--fk {
+  background-color: rgba(78, 201, 176, 0.14);
+  color: #4ec9b0;
+}
+
+.ontology-panel__td-fk {
+  white-space: nowrap;
+}
+
+.ontology-panel__fk-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font-family: Menlo, Monaco, 'Courier New', monospace;
+  font-size: 11px;
+  color: #4ec9b0;
+  cursor: pointer;
+}
+
+.ontology-panel__fk-link:hover {
+  text-decoration: underline;
+}
+
+.ontology-panel__td-none {
+  color: #555555;
+}
+
 /* ---------- 子视图切换（域视图 / 词汇 / 形状） ---------- */
 
 .ontology-panel__views {

@@ -310,6 +310,43 @@ const OntologyPanel: React.FC = () => {
     return value === undefined || value === null ? '' : String(value);
   };
 
+  /** 字段级外键映射（payload.referencedTable / referencedColumn，播种器由列注释推断）。 */
+  const fkOf = (field: OntologyEntity): { table: string; column: string } | null => {
+    const table = asText(field.payload, 'referencedTable');
+    if (!table) {
+      return null;
+    }
+    return { table, column: asText(field.payload, 'referencedColumn') };
+  };
+
+  /** 表级主键列（payload.pkColumns，来自 DSGen 建表脚本的 primary key 约束）。 */
+  const pkColumnsOf = (entity: OntologyEntity): string[] => {
+    const value = entity.payload?.pkColumns;
+    return Array.isArray(value) ? value.map(String) : [];
+  };
+
+  /** 按表名（payload.table 或实体名，忽略大小写）解析表实体。 */
+  const findTableEntity = useCallback(
+    (tableName: string): OntologyEntity | null =>
+      entities.find(e =>
+        e.entityType === 'SourceEntity' &&
+        (asText(e.payload, 'table').toLowerCase() === tableName.toLowerCase() ||
+          String(e.name).toLowerCase() === tableName.toLowerCase())) || null,
+    [entities]
+  );
+
+  /** 跳转到被引用表（外键链接点击），并在树上展开该表分支。 */
+  const jumpToTable = useCallback(
+    (tableName: string) => {
+      const target = findTableEntity(tableName);
+      if (target) {
+        setSelectedId(target.entityId);
+        setExpandedDomains(prev => new Set(prev).add(target.entityId));
+      }
+    },
+    [findTableEntity]
+  );
+
   const selectedTableFields = selected && selected.entityType === 'SourceEntity'
     ? fieldsByTable.get(selected.entityId) || []
     : [];
@@ -556,8 +593,17 @@ const OntologyPanel: React.FC = () => {
                               <div
                                 className={`ontology-panel__node ontology-panel__node--table ${selectedId === table.entityId ? 'ontology-panel__node--active' : ''}`}
                                 onClick={() => {
+                                  // 选中表 + toggle 展开/折叠（与域节点一致；此前只 add 不 delete，导致展开后无法折叠）
                                   setSelectedId(table.entityId);
-                                  setExpandedDomains(prev => new Set(prev).add(table.entityId));
+                                  setExpandedDomains(prev => {
+                                    const next = new Set(prev);
+                                    if (next.has(table.entityId)) {
+                                      next.delete(table.entityId);
+                                    } else {
+                                      next.add(table.entityId);
+                                    }
+                                    return next;
+                                  });
                                 }}
                               >
                                 <Table2 size={12} className="ontology-panel__icon" />
@@ -652,14 +698,18 @@ const OntologyPanel: React.FC = () => {
               <div className="ontology-panel__section-title">包含表（{(tablesByDomain.get(selected.domainCode || '') || []).length}）</div>
               <div className="ontology-panel__chips">
                 {(tablesByDomain.get(selected.domainCode || '') || []).map(table => (
-                  <button
-                    key={table.entityId}
-                    className="ontology-panel__chip"
-                    onClick={() => setSelectedId(table.entityId)}
-                  >
-                    <Table2 size={11} />
-                    {table.name}
-                  </button>
+                <button
+                  key={table.entityId}
+                  className="ontology-panel__chip"
+                  onClick={() => {
+                    // 选中并在树上展开该表分支（表节点本身是 toggle，chip 是「展开并选中」）
+                    setSelectedId(table.entityId);
+                    setExpandedDomains(prev => new Set(prev).add(table.entityId));
+                  }}
+                >
+                  <Table2 size={11} />
+                  {table.name}
+                </button>
                 ))}
               </div>
             </div>
@@ -677,6 +727,15 @@ const OntologyPanel: React.FC = () => {
                 <span className="ontology-panel__badge">域 {selected.domainCode}</span>
                 <span className="ontology-panel__badge">{asText(selected.payload, 'db')}</span>
                 <span className="ontology-panel__badge">修订 r{selected.revision}</span>
+                {pkColumnsOf(selected).length > 0 && (
+                  <span
+                    className="ontology-panel__badge ontology-panel__badge--pk"
+                    title="来自 DSGen 建表脚本（tpcds.sql）的 primary key 约束"
+                  >
+                    <KeyRound size={10} />
+                    主键 {pkColumnsOf(selected).join(', ')}
+                  </span>
+                )}
               </div>
               {asText(selected.payload, 'comment') && (
                 <p className="ontology-panel__description">{asText(selected.payload, 'comment')}</p>
@@ -689,10 +748,21 @@ const OntologyPanel: React.FC = () => {
                   <div className="ontology-panel__chips">
                     {relList(selected, 'refersTo').map(targetId => {
                       const target = entities.find(e => e.entityId === targetId);
+                      const targetName = target ? String(target.name) : targetId;
+                      // 该表指向目标表的外键列（字段 payload.referencedTable 推断），hover 展示 join 键映射
+                      const fkMaps = selectedTableFields
+                        .map(f => ({ name: String(f.name), fk: fkOf(f) }))
+                        .filter(item => item.fk && item.fk.table === String(target?.name || '').toLowerCase())
+                        .map(item => `${item.name} → ${item.fk!.column || '?'}`);
                       return (
-                        <button key={targetId} className="ontology-panel__chip" onClick={() => setSelectedId(targetId)}>
+                        <button
+                          key={targetId}
+                          className="ontology-panel__chip"
+                          onClick={() => setSelectedId(targetId)}
+                          title={fkMaps.length > 0 ? `外键：${fkMaps.join(', ')}` : targetId}
+                        >
                           <Table2 size={11} />
-                          {target?.name || targetId}
+                          {targetName}
                         </button>
                       );
                     })}
@@ -706,23 +776,48 @@ const OntologyPanel: React.FC = () => {
                     <th>#</th>
                     <th>字段</th>
                     <th>类型</th>
+                    <th>外键</th>
                     <th>说明</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {selectedTableFields.map(field => (
-                    <tr key={field.entityId} onClick={() => setSelectedId(field.entityId)}>
-                      <td className="ontology-panel__td-ordinal">{asText(field.payload, 'ordinal')}</td>
-                      <td>
-                        {asText(field.payload, 'isPrimaryKey') === 'true' && (
-                          <KeyRound size={10} className="ontology-panel__pk" />
-                        )}
-                        {field.name}
-                      </td>
-                      <td className="ontology-panel__td-type">{asText(field.payload, 'type')}</td>
-                      <td className="ontology-panel__td-comment">{asText(field.payload, 'comment')}</td>
-                    </tr>
-                  ))}
+                  {selectedTableFields.map(field => {
+                    const fk = fkOf(field);
+                    const fkTarget = fk ? findTableEntity(fk.table) : null;
+                    const fkLabel = fk ? (fkTarget?.name || fk.table) : '';
+                    return (
+                      <tr key={field.entityId} onClick={() => setSelectedId(field.entityId)}>
+                        <td className="ontology-panel__td-ordinal">{asText(field.payload, 'ordinal')}</td>
+                        <td>
+                          {asText(field.payload, 'isPrimaryKey') === 'true' && (
+                            <KeyRound size={10} className="ontology-panel__pk" />
+                          )}
+                          {field.name}
+                        </td>
+                        <td className="ontology-panel__td-type">{asText(field.payload, 'type')}</td>
+                        <td className="ontology-panel__td-fk">
+                          {fk ? (
+                            <button
+                              className="ontology-panel__fk-link"
+                              onClick={e => {
+                                e.stopPropagation();
+                                jumpToTable(fk.table);
+                              }}
+                              title={fk.column
+                                ? `外键 → ${fkLabel}.${fk.column}，点击跳转`
+                                : `外键 → ${fkLabel}（目标列未知），点击跳转`}
+                            >
+                              <Link2 size={10} />
+                              {fkLabel}{fk.column ? `.${fk.column}` : ''}
+                            </button>
+                          ) : (
+                            <span className="ontology-panel__td-none">—</span>
+                          )}
+                        </td>
+                        <td className="ontology-panel__td-comment">{asText(field.payload, 'comment')}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -738,11 +833,43 @@ const OntologyPanel: React.FC = () => {
                 {asText(selected.payload, 'isPrimaryKey') === 'true' && (
                   <span className="ontology-panel__badge ontology-panel__badge--pk">主键</span>
                 )}
+                {fkOf(selected) && (
+                  <span className="ontology-panel__badge ontology-panel__badge--fk">
+                    <Link2 size={10} />
+                    外键
+                  </span>
+                )}
                 <span className="ontology-panel__badge">序号 {asText(selected.payload, 'ordinal')}</span>
                 <span className="ontology-panel__badge">域 {selected.domainCode}</span>
               </div>
               {asText(selected.payload, 'comment') && (
                 <p className="ontology-panel__description">{asText(selected.payload, 'comment')}</p>
+              )}
+              {fkOf(selected) && (
+                <>
+                  <div className="ontology-panel__section-title">
+                    <Link2 size={11} /> 外键引用（join 键映射）
+                  </div>
+                  <div className="ontology-panel__chips">
+                    {(() => {
+                      const fk = fkOf(selected)!;
+                      const target = findTableEntity(fk.table);
+                      return (
+                        <button
+                          className="ontology-panel__chip"
+                          onClick={() => jumpToTable(fk.table)}
+                          title={fk.column
+                            ? `${fk.table}.${fk.column}，点击跳转到被引用表`
+                            : `${fk.table}，点击跳转到被引用表`}
+                        >
+                          <Table2 size={11} />
+                          {target?.name || fk.table}
+                          {fk.column ? `.${fk.column}` : ''}
+                        </button>
+                      );
+                    })()}
+                  </div>
+                </>
               )}
               <div className="ontology-panel__section-title">所属表</div>
               <div className="ontology-panel__chips">
