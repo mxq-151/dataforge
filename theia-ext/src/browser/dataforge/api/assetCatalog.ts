@@ -119,16 +119,6 @@ export interface AssetTableDetailVO {
   tags: AssetTagVO[];
 }
 
-/**
- * 生命周期三档（单位：天）。语义约束：热数据天数 ≤ 冷数据天数 ≤ 保留天数。
- * 与 table_metadata 既有的 hot_days / cold_days / keep_days 对齐，不另起字段名。
- */
-export interface AssetLifecycleVO {
-  hotDays: number;
-  coldDays: number;
-  keepDays: number;
-}
-
 export interface AssetColumnVO {
   id: number;
   columnName: string;
@@ -149,17 +139,6 @@ export interface AssetTagVO {
   tagCode: string;
   tagName: string;
   color: string;
-}
-
-/**
- * 分类字典项（分层 / 业务域）。
- * 与「分类不人工维护」的定位一致：这里只是可选覆盖项，主口径仍由表名规范解析。
- */
-export interface AssetCategoryVO {
-  code: string;
-  name: string;
-  parentCode: string;
-  categoryKind: 'layer' | 'domain';
 }
 
 /**
@@ -205,62 +184,6 @@ export interface AssetProducerVO {
   scheduleCycle: string;
   lastRunState: string;
   lastRunTime: string;
-}
-
-/** 该表关联的指标（基于 indicators_fields 反查） */
-export interface AssetIndicatorVO {
-  id: number;
-  code: string;
-  name: string;
-  topic: string;
-  businessOwner: string;
-  fieldName: string;
-}
-
-/** 已启用的质检规则（「数据质量」页签列表展示用的精简字段） */
-export interface AssetQualityRuleVO {
-  id: number;
-  ruleName: string;
-  /** 规则类型编码（7 类之一），用 getQualityRuleType 映射中文名 */
-  ruleType: string;
-  /** 字段级规则的字段名；表级/跨表规则为空 */
-  columnName: string;
-  /** 处置方式 BLOCK / ALERT */
-  disposeMode: string;
-  /** 规则负责人 */
-  ownerName: string;
-}
-
-/** 未通过质检记录的样例（「数据质量」页签列表展示用） */
-export interface AssetQualityFailedSampleVO {
-  id: number;
-  /** 质检时间（结果留痕的创建时间） */
-  checkTime: string;
-  /** 质检规则名 */
-  ruleName: string;
-  /** 规则类型编码（7 类之一），用 getQualityRuleType 映射中文名 */
-  ruleType: string;
-  /** 校验状态 ERROR=红色异常 FAILED=校验失败 */
-  status: string;
-  /** 完整的数据样例：未通过明细，原样展示不截断 */
-  sample: string;
-}
-
-/** 该表的质量规则摘要（跨模块读 quality） */
-export interface AssetQualitySummaryVO {
-  ruleCount: number;
-  enabledRuleCount: number;
-  /** 最近一次运行结果摘要 */
-  lastRunStatus: string;
-  lastRunTime: string;
-  errorCount: number;
-  failCount: number;
-  /** 未通过规则条数，用于在资产详情上提示质量问题 */
-  problemRuleCount: number;
-  /** 已启用的质检规则清单；旧版本后端可能不下发，故可选 */
-  enabledRules?: AssetQualityRuleVO[];
-  /** 最近一次校验中未通过的记录样例；旧版本后端可能不下发，故可选 */
-  failedSamples?: AssetQualityFailedSampleVO[];
 }
 
 /** 治理项：每项都可追到具体对象，不做加权分数 */
@@ -450,96 +373,6 @@ export const assetCatalogApi = {
   /** 产出任务：服务端代理查询 DolphinScheduler，不在服务端落副本 */
   async getTableProducers(id: number) {
     return request<ApiResponse<AssetProducerVO[]>>(`${BASE}/table/${id}/producers`, { suppressError: true });
-  },
-
-  async getTableIndicators(id: number) {
-    return request<ApiResponse<AssetIndicatorVO[]>>(`${BASE}/table/${id}/indicators`, { suppressError: true });
-  },
-
-  async getTableQuality(id: number) {
-    return request<ApiResponse<AssetQualitySummaryVO>>(`${BASE}/table/${id}/quality`, { suppressError: true });
-  },
-
-  /** 预览：服务端必须过列权限与脱敏 */
-  async previewTable(id: number, params: { limit?: number; partition?: string } = {}) {
-    return request<ApiResponse<{ columns: string[]; rows: Array<Array<string | null>> }>>(`${BASE}/table/${id}/preview`, {
-      params: toQuery({ limit: params.limit ?? 20, partition: params.partition }),
-      suppressError: true
-    });
-  },
-
-  // ── 资产治理（写操作）────────────────────────────────────
-
-  async updateOwner(id: number, payload: { businessOwner?: string; techOwner?: string }) {
-    return request<ApiResponse<null>>(`${BASE}/table/${id}/owner`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-      suppressError: true
-    });
-  },
-
-  async updateCategory(id: number, payload: { categoryCode?: string; topic?: string; visibility?: string; assetLevel?: string }) {
-    return request<ApiResponse<null>>(`${BASE}/table/${id}/category`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-      suppressError: true
-    });
-  },
-
-  async updateTags(id: number, tagCodes: string[]) {
-    return request<ApiResponse<null>>(`${BASE}/table/${id}/tags`, {
-      method: 'PUT',
-      body: JSON.stringify({ tagCodes }),
-      suppressError: true
-    });
-  },
-
-  /**
-   * 修改生命周期（热 / 冷 / 保留天数）。
-   * 服务端须在同一事务内校验 hotDays ≤ coldDays ≤ keepDays，并做库表权限校验与操作留痕；
-   * 已确认的历史事实（table_metadata 既有列）直接覆盖写，不产生新副本。
-   */
-  async updateLifecycle(id: number, payload: AssetLifecycleVO) {
-    return request<ApiResponse<null>>(`${BASE}/table/${id}/lifecycle`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-      suppressError: true
-    });
-  },
-
-  async getTableDoc(id: number) {
-    return request<ApiResponse<{ content: string; updateTime: string; updateBy: string }>>(`${BASE}/table/${id}/doc`, {
-      suppressError: true
-    });
-  },
-
-  async saveTableDoc(id: number, content: string) {
-    return request<ApiResponse<null>>(`${BASE}/table/${id}/doc`, {
-      method: 'PUT',
-      body: JSON.stringify({ content }),
-      suppressError: true
-    });
-  },
-
-  async listDocHistory(id: number) {
-    return request<ApiResponse<Array<{ version: number; updateTime: string; updateBy: string }>>>(`${BASE}/table/${id}/doc/history`, {
-      suppressError: true
-    });
-  },
-
-  /** 刷新单表元数据（复用既有同步能力，此处仅做入口收口） */
-  async refreshTableMetadata(id: number) {
-    return request<ApiResponse<null>>(`${BASE}/table/${id}/refresh`, { method: 'POST', suppressError: true });
-  },
-
-  // ── 标签 ──────────────────────────────────────────────────
-
-  async listTags() {
-    return request<ApiResponse<AssetTagVO[]>>(`${BASE}/tag`, { suppressError: true });
-  },
-
-  async listCategories() {
-    return request<ApiResponse<AssetCategoryVO[]>>(`${BASE}/category`, { suppressError: true });
   },
 
   // ── 盘点 ──────────────────────────────────────────────────
