@@ -1,21 +1,20 @@
 import React, { useState } from 'react';
-import { Network, Boxes, ShieldCheck, Building2 } from 'lucide-react';
-import OntologyPanel, { ShapesPanel, VocabularyPanel } from './OntologyPanel';
+import { Boxes, ShieldCheck, Building2 } from 'lucide-react';
+import { ShapesPanel, VocabularyPanel } from './ConstraintPanels';
 import BusinessModelPanel from './BusinessModelPanel';
 import './KnowledgeBasePanel.css';
 
-type KnowledgeTab = 'model' | 'business' | 'terms' | 'shapes';
+/** 知识库页签：业务建模 / 规范词表 / 形状约束，横向排列在标题右侧。 */
+type KnowledgeTab = 'business' | 'terms' | 'shapes';
 
-/** 知识库页签：本体模型 / 业务建模 / 规范词表 / 形状约束，横向排列在标题右侧。 */
 const TABS: Array<{ key: KnowledgeTab; label: string; icon: React.ReactNode }> = [
-  { key: 'model', label: '本体模型', icon: <Network size={14} /> },
   { key: 'business', label: '业务建模', icon: <Building2 size={14} /> },
   { key: 'terms', label: '规范词表', icon: <Boxes size={14} /> },
   { key: 'shapes', label: '形状约束', icon: <ShieldCheck size={14} /> }
 ];
 
 const KnowledgeBasePanel: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<KnowledgeTab>('model');
+  const [activeTab, setActiveTab] = useState<KnowledgeTab>('business');
 
   return (
     <div className="knowledge-base-panel">
@@ -37,7 +36,6 @@ const KnowledgeBasePanel: React.FC = () => {
         </div>
       </div>
 
-      {activeTab === 'model' && <OntologyPanel />}
       {activeTab === 'business' && <BusinessModelPanel />}
       {activeTab === 'terms' && <VocabularyPanel />}
       {activeTab === 'shapes' && <ShapesPanel />}
