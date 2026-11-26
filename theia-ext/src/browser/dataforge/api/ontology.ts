@@ -1,5 +1,5 @@
 /**
- * 本体（ontology）API：实例读取与 TPC-DS 直连播种。
+ * 本体（ontology）API：实例读取与快照发布。
  *
  * 后端契约：POST /ontology/v1/instances/load（Result<OntologyResponse<InstanceLoadVO>>，camelCase）。
  * 2026-11-25 起本体为全局单图：无 projectKey/domainCode/scope 概念，
@@ -52,18 +52,6 @@ export interface InstanceLoadVO {
   entities: OntologyEntity[];
   relations: OntologyRelationEdge[];
   truncated: boolean;
-}
-
-export interface SeedResultVO {
-  ddlPath: string;
-  tablesParsed: number;
-  columnsParsed: number;
-  applied: number;
-  idempotent: number;
-  skipped: number;
-  rejected: number;
-  instanceVersion: number;
-  messages: string[];
 }
 
 /**
@@ -135,17 +123,6 @@ export const ontologyApi = {
     });
   },
 
-  /**
-   * 直连播种 TPC-DS 本体。后端返回外层 Result（无内层信封）：data 就是 SeedResultVO，
-   * 不能按 outcome 判断成败——历史上按信封判断导致「导入失败： HTTP 200」的假阴性。
-   */
-  async seedTpcds(payload?: { ddlPath?: string }): Promise<PlainResult<SeedResultVO>> {
-    return request<PlainResult<SeedResultVO>>(`${API_BASE}/seed/tpcds`, {
-      method: 'POST',
-      body: JSON.stringify(payload || {})
-    });
-  },
-
   /** 最新已发布的本体约束包（OWL 词汇 + SHACL 形状，g:vocab/{v} 与 g:shapes/{v} 的目录原文）。 */
   async latestRelease(): Promise<ApiResponseOf<ReleaseDetailVO>> {
     return request<ApiResponseOf<ReleaseDetailVO>>(`${API_BASE}/releases/latest`, {
@@ -190,12 +167,5 @@ type ApiResponseOf<T> = {
   message: string;
   data: OntologyEnvelope<T> | null;
 };
-
-/** 外层 Result 信封（无内层 OntologyResponse，如 POST /seed/tpcds）。 */
-export interface PlainResult<T> {
-  code: number;
-  message: string;
-  data: T | null;
-}
 
 export default ontologyApi;

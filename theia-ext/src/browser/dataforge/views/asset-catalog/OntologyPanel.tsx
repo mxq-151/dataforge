@@ -14,11 +14,9 @@ import {
   Database,
   Hash,
   RefreshCw,
-  Download,
   Search,
   KeyRound,
   AlertCircle,
-  CheckCircle2,
   Link2,
   Flag,
   Activity,
@@ -68,9 +66,7 @@ const asText = (payload: Record<string, unknown> | null | undefined, key: string
 const OntologyPanel: React.FC = () => {
   const [assetFilter, setAssetFilter] = useState<AssetFilter>('all');
   const [loading, setLoading] = useState(false);
-  const [seeding, setSeeding] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [seedResult, setSeedResult] = useState<string | null>(null);
   const [entities, setEntities] = useState<OntologyEntity[]>([]);
   const [instanceVersion, setInstanceVersion] = useState<number | null>(null);
   const [truncated, setTruncated] = useState(false);
@@ -85,7 +81,7 @@ const OntologyPanel: React.FC = () => {
 
   /**
    * 快照目录。这是「智能体能不能读」的唯一判据：
-   * 生成管线会自己建快照，直连播种（seed）不会，所以播种后必须显式发布一次。
+   * 生成管线会自己建快照，但当前态变化后仍需显式发布一次，智能体才读得到。
    */
   const loadSnapshots = useCallback(async () => {
     try {
@@ -138,37 +134,6 @@ const OntologyPanel: React.FC = () => {
     loadOntology();
     loadSnapshots();
   }, [loadOntology, loadSnapshots]);
-
-  const handleSeed = async () => {
-    setSeeding(true);
-    setSeedResult(null);
-    setErrorMessage(null);
-    try {
-      const res = await ontologyApi.seedTpcds({});
-      // seed 返回外层 Result，data 直接就是 SeedResultVO（无内层 outcome 信封）
-      if (res.code === 200 && res.data) {
-        const r = res.data;
-        const parts = [
-          `表 ${r.tablesParsed}`,
-          `字段 ${r.columnsParsed}`,
-          `写入 ${r.applied}`,
-          `跳过 ${r.skipped}`
-        ];
-        if (r.rejected > 0) {
-          parts.push(`拒绝 ${r.rejected}`);
-        }
-        setSeedResult(`导入完成：${parts.join(' · ')}（${r.ddlPath}）· 当前态已更新，需「发布快照」后智能体才可读`);
-        await loadOntology();
-      } else {
-        setErrorMessage(`导入失败: ${res.message || `HTTP ${res.code}`}`);
-      }
-    } catch (error) {
-      console.error('导入失败:', error);
-      setErrorMessage('导入失败：后端不可达或未授权');
-    } finally {
-      setSeeding(false);
-    }
-  };
 
   /**
    * 发布快照：把当前态固化成不可变快照（purpose=manual）。
@@ -376,33 +341,8 @@ const OntologyPanel: React.FC = () => {
 
   return (
     <div className="ontology-panel">
-      <div className="ontology-panel__header">
-        <div className="ontology-panel__header-actions">
-          <button
-            className="ontology-panel__btn ontology-panel__btn--primary"
-            onClick={handleSeed}
-            disabled={seeding}
-            title="解析 build/sql/tpcds-ddl.sql 并直接写入本体存储（幂等）"
-          >
-            <Download size={13} />
-            {seeding ? '导入中...' : '导入 TPC-DS 本体'}
-          </button>
-          <button
-            className="ontology-panel__btn"
-            onClick={() => {
-              loadOntology();
-              loadSnapshots();
-            }}
-            disabled={loading}
-            title="刷新当前态与快照"
-          >
-            <RefreshCw size={13} className={loading ? 'ontology-panel__spin' : ''} />
-          </button>
-        </div>
-      </div>
-
       <div className="ontology-panel__release">
-        <span className="ontology-panel__release-item" title="当前态：知识库/本体模型读的是可变实例图，seed 直接写这里">
+        <span className="ontology-panel__release-item" title="当前态：本体模型读的是可变实例图">
           <Activity size={12} />
           当前态 {instanceVersion !== null ? `v${instanceVersion}` : '—'} · {entities.length} 个实体
         </span>
@@ -430,6 +370,17 @@ const OntologyPanel: React.FC = () => {
           </span>
         )}
         <span className="ontology-panel__release-spacer" />
+        <button
+          className="ontology-panel__btn"
+          onClick={() => {
+            loadOntology();
+            loadSnapshots();
+          }}
+          disabled={loading}
+          title="刷新当前态与快照"
+        >
+          <RefreshCw size={13} className={loading ? 'ontology-panel__spin' : ''} />
+        </button>
         <button
           className="ontology-panel__btn ontology-panel__btn--primary"
           onClick={handlePublish}
@@ -459,12 +410,6 @@ const OntologyPanel: React.FC = () => {
         </div>
       )}
 
-      {seedResult && (
-        <div className="ontology-panel__notice ontology-panel__notice--ok">
-          <CheckCircle2 size={13} />
-          <span>{seedResult}</span>
-        </div>
-      )}
       {errorMessage && (
         <div className="ontology-panel__notice ontology-panel__notice--error">
           <AlertCircle size={13} />
@@ -498,13 +443,7 @@ const OntologyPanel: React.FC = () => {
           <div className="ontology-panel__tree-body">
             {loading && <div className="ontology-panel__empty">加载中...</div>}
             {!loading && entities.length === 0 && (
-              <div className="ontology-panel__empty">
-                暂无本体数据
-                <button className="ontology-panel__btn ontology-panel__btn--primary ontology-panel__btn--mt" onClick={handleSeed} disabled={seeding}>
-                  <Download size={13} />
-                  {seeding ? '导入中...' : '导入 TPC-DS 本体'}
-                </button>
-              </div>
+              <div className="ontology-panel__empty">暂无本体数据</div>
             )}
             {!loading && assetFilter !== 'requirements' && visibleTables.length > 0 && (
               <div className="ontology-panel__asset-group">
