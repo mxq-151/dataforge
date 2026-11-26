@@ -2,7 +2,9 @@
  * 本体模型面板（资产管理 → 本体模型）
  *
  * 展示后端本体实例图（当前态 + 快照）：
- * - 当前态：GET /api/ontology/instances 读 confirmed 实体，按「库表 / 需求」分组；
+ * - 当前态：POST /api/ontology/v1/instances/load 读 published 实体，按「库表 / 需求」分组；
+ *   2026-11-26 后端把 status 从「实体确认态 confirmed」改成「资产生命周期态 published/deleted」，
+ *   本面板统一读 published，并把 truncated / stale / partial / warnings 等降级信号显式提示出来。
  * - 快照：智能体只读快照，seed 直连写入后必须显式「发布快照」才能在智能体侧读到。
  *
  * 样式与知识库「规范词表 / 形状约束」共用 OntologyPanel.css（同一套 .ontology-panel 视觉）。
@@ -20,10 +22,12 @@ import {
   Link2,
   Flag,
   Activity,
-  Camera
+  Camera,
+  ChevronDown,
+  ChevronRight
 } from 'lucide-react';
 import { ontologyApi } from '../../api/ontology';
-import type { OntologyEntity, SnapshotVO } from '../../api/ontology';
+import type { OntologyEntity, OntologyMeta, SnapshotVO } from '../../api/ontology';
 import { ApiError } from '../../api';
 import './OntologyPanel.css';
 
@@ -40,11 +44,38 @@ const REQ_TYPE_LABEL: Record<string, string> = {
   DeliveryObject: '交付对象',
   EvidenceArtifact: '证据条目',
   ReviewFinding: '审查发现',
-  ArchiveArtifact: '历史归档'
+  ArchiveArtifact: '历史归档',
+  // v1.7 起的 L1 业务建模实体（业务域 / 术语 / 过程），实例图里出现时按中文名展示
+  BusinessDomain: '业务域',
+  BusinessTerm: '业务术语',
+  TermAlias: '术语别名',
+  BusinessProcess: '业务过程',
+  // 其余词表实体（治理/质量/数据任务侧），避免回落到英文类名
+  SensitivityLabel: '敏感等级',
+  QualityConclusion: '质量结论',
+  CleaningVersion: '清洗版本',
+  CleaningRule: '清洗规则',
+  DataTask: '数据任务',
+  DimensionLevel: '维度层级',
+  DimensionValueMap: '维度值映射',
+  CompositeRule: '组合规则',
+  RuleTemplate: '规则模板',
+  RuleSet: '规则集',
+  CustomAction: '自定义动作',
+  OperatorRegistry: '算子注册表',
+  EngineCapability: '引擎能力',
+  ExternalRuleArtifact: '外部规则工件'
 };
 
 /** 需求实体在树里的分组展示顺序（词汇 v1.0 需求侧类）。 */
 const REQ_ORDER = ['BusinessGoal', 'AnalyticScene', 'Metric', 'Dimension', 'QualityRule', 'AcceptanceItem', 'OpenQuestion'];
+
+/** 资产生命周期态（后端 EntityVO.status）：published=在册、deleted=已删除、draft=草稿。 */
+const STATUS_LABEL: Record<string, string> = {
+  published: '已发布',
+  deleted: '已删除',
+  draft: '草稿'
+};
 
 type AssetFilter = 'all' | 'tables' | 'requirements';
 
@@ -63,12 +94,38 @@ const asText = (payload: Record<string, unknown> | null | undefined, key: string
   return value === undefined || value === null ? '' : String(value);
 };
 
+/**
+ * 把后端 meta 的降级信号翻成一句人话。
+ * 后端在 stale/partial/degraded 时仍然返回 200 + outcome=ok，只看 outcome 会把
+ * 「不完整/过期」的数据当成最新态展示，所以这里必须显式提示。
+ */
+const buildMetaWarnings = (meta: OntologyMeta | null | undefined, truncated: boolean): string[] => {
+  const messages: string[] = [];
+  if (truncated || meta?.partial) {
+    messages.push('实例图结果被截断（超过单次拉取上限），树可能不完整');
+  }
+  if (meta?.stale) {
+    messages.push('实例图落后于最新模型版本，展示的可能是旧态');
+  }
+  if (meta?.degraded) {
+    messages.push('后端图存储/推理处于降级状态，结果可能不完整');
+  }
+  (meta?.warnings ?? []).forEach(warning => {
+    if (warning && !messages.includes(warning)) {
+      messages.push(warning);
+    }
+  });
+  return messages;
+};
+
 const OntologyPanel: React.FC = () => {
   const [assetFilter, setAssetFilter] = useState<AssetFilter>('all');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [entities, setEntities] = useState<OntologyEntity[]>([]);
   const [instanceVersion, setInstanceVersion] = useState<number | null>(null);
+  /** 后端 meta 的降级信号（truncated / stale / partial / degraded / warnings）。 */
+  const [metaWarnings, setMetaWarnings] = useState<string[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
@@ -105,24 +162,28 @@ const OntologyPanel: React.FC = () => {
     }
   }, []);
 
-  /** 本体为全局单图：无 projectKey，读 confirmed 实体即可。 */
+  /** 本体为全局单图：无 projectKey，读 published（生命周期态）实体即可。 */
   const loadOntology = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
     try {
-      const res = await ontologyApi.loadInstances({ status: 'confirmed' });
-      if (res.code === 200 && res.data && res.data.outcome === 'ok' && res.data.data) {
-        setEntities(res.data.data.entities);
-        setInstanceVersion(res.data.data.instanceVersion);
+      const res = await ontologyApi.loadInstances({ status: 'published' });
+      const envelope = res.data;
+      if (res.code === 200 && envelope && envelope.outcome === 'ok' && envelope.data) {
+        setEntities(envelope.data.entities);
+        setInstanceVersion(envelope.data.instanceVersion);
+        setMetaWarnings(buildMetaWarnings(envelope.meta, envelope.data.truncated));
       } else {
-        const detail = res.data?.error ? `${res.data.error.code} ${res.data.error.message}` : `HTTP ${res.code}`;
+        const detail = envelope?.error ? `${envelope.error.code} ${envelope.error.message}` : `HTTP ${res.code}`;
         setErrorMessage(`本体读取失败: ${detail}`);
         setEntities([]);
+        setMetaWarnings([]);
       }
     } catch (error) {
       console.error('本体读取失败:', error);
       setErrorMessage('本体读取失败：后端不可达或未授权');
       setEntities([]);
+      setMetaWarnings([]);
     } finally {
       setLoading(false);
     }
@@ -240,6 +301,18 @@ const OntologyPanel: React.FC = () => {
     return [...ordered, ...extra];
   }, [requirementsByType]);
 
+  /**
+   * 2026-11-26 起实例图只返回库表资产（需求侧实体改走各自模块接口），
+   * 没有需求实体时不再展示「需求」筛选与分组，避免点进去一片空白。
+   */
+  const hasRequirements = requirementTypes.length > 0;
+
+  useEffect(() => {
+    if (!hasRequirements) {
+      setAssetFilter(prev => (prev === 'requirements' ? 'all' : prev));
+    }
+  }, [hasRequirements]);
+
   const keyword = search.trim().toLowerCase();
   const matches = useCallback(
     (entity: OntologyEntity) => {
@@ -336,7 +409,7 @@ const OntologyPanel: React.FC = () => {
   return (
     <div className="ontology-panel">
       <div className="ontology-panel__release">
-        <span className="ontology-panel__release-item" title="当前态：本体模型读的是可变实例图">
+        <span className="ontology-panel__release-item" title="当前态：读 published（在册）实例，表可见性由数据权限决定">
           <Activity size={12} />
           当前态 {instanceVersion !== null ? `v${instanceVersion}` : '—'} · {entities.length} 个实体
         </span>
@@ -404,6 +477,13 @@ const OntologyPanel: React.FC = () => {
         </div>
       )}
 
+      {metaWarnings.length > 0 && (
+        <div className="ontology-panel__notice ontology-panel__notice--warn">
+          <AlertCircle size={13} />
+          <span>{metaWarnings.join('；')}</span>
+        </div>
+      )}
+
       <div className="ontology-panel__content">
         <div className="ontology-panel__tree">
           <div className="ontology-panel__search">
@@ -417,7 +497,7 @@ const OntologyPanel: React.FC = () => {
             />
           </div>
           <div className="ontology-panel__filters">
-            {ASSET_FILTERS.map(filter => (
+            {ASSET_FILTERS.filter(filter => filter.key !== 'requirements' || hasRequirements).map(filter => (
               <button
                 key={filter.key}
                 className={`ontology-panel__filter-chip ${assetFilter === filter.key ? 'ontology-panel__filter-chip--active' : ''}`}
@@ -458,22 +538,36 @@ const OntologyPanel: React.FC = () => {
                       {!dbCollapsed &&
                         dbTables.map(table => {
                           const fieldCountOfTable = (fieldsByTable.get(table.entityId) || []).length;
-                          const tableExpanded = expandedIds.has(table.entityId) || (!!keyword && !!selectedId && selectedId === table.entityId);
                           const visibleFields = keyword
                             ? (fieldsByTable.get(table.entityId) || []).filter(matches)
                             : fieldsByTable.get(table.entityId) || [];
+                          /**
+                           * 选中表只负责「看详情」，不再顺带展开字段：
+                           * 展开/折叠只由左侧 caret 或搜索（命中字段时自动展开）驱动。
+                           */
+                          const tableExpanded = keyword ? visibleFields.length > 0 : expandedIds.has(table.entityId);
                           const tableDb = asText(table.payload, 'db');
                           return (
                             <div key={table.entityId} className="ontology-panel__table-branch">
                               <div
                                 className={`ontology-panel__node ontology-panel__node--table ${selectedId === table.entityId ? 'ontology-panel__node--active' : ''}`}
-                                onClick={() => {
-                                  // 选中表 + toggle 展开/折叠
-                                  setSelectedId(table.entityId);
-                                  toggleExpanded(table.entityId);
-                                }}
+                                onClick={() => setSelectedId(table.entityId)}
                                 title={tableDb ? `${tableDb}.${table.name}` : table.entityId}
                               >
+                                <button
+                                  type="button"
+                                  className="ontology-panel__caret"
+                                  aria-label={tableExpanded ? '折叠字段' : '展开字段'}
+                                  aria-expanded={tableExpanded}
+                                  disabled={!!keyword}
+                                  title={keyword ? '搜索时按命中字段自动展开' : `${tableExpanded ? '折叠' : '展开'} ${table.name} 的字段`}
+                                  onClick={event => {
+                                    event.stopPropagation();
+                                    toggleExpanded(table.entityId);
+                                  }}
+                                >
+                                  {tableExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+                                </button>
                                 <Table2 size={12} className="ontology-panel__icon" />
                                 <span className="ontology-panel__node-label">{table.name}</span>
                                 <span className="ontology-panel__count">{fieldCountOfTable}</span>
@@ -542,6 +636,9 @@ const OntologyPanel: React.FC = () => {
                 {selected.name}
               </h3>
               <div className="ontology-panel__badges">
+                <span className={`ontology-panel__badge ontology-panel__badge--status-${selected.status}`}>
+                  {STATUS_LABEL[selected.status] || selected.status}
+                </span>
                 <span className={`ontology-panel__badge ${asText(selected.payload, 'tableKind') === 'fact' ? 'ontology-panel__badge--fact' : 'ontology-panel__badge--dim'}`}>
                   {asText(selected.payload, 'tableKind') === 'fact' ? '事实表' : '维度表'}
                 </span>
@@ -649,6 +746,9 @@ const OntologyPanel: React.FC = () => {
                 {selected.name}
               </h3>
               <div className="ontology-panel__badges">
+                <span className={`ontology-panel__badge ontology-panel__badge--status-${selected.status}`}>
+                  {STATUS_LABEL[selected.status] || selected.status}
+                </span>
                 <span className="ontology-panel__badge ontology-panel__badge--type">{asText(selected.payload, 'type')}</span>
                 {asText(selected.payload, 'isPrimaryKey') === 'true' && (
                   <span className="ontology-panel__badge ontology-panel__badge--pk">主键</span>
@@ -712,6 +812,9 @@ const OntologyPanel: React.FC = () => {
                 {selected.name}
               </h3>
               <div className="ontology-panel__badges">
+                <span className={`ontology-panel__badge ontology-panel__badge--status-${selected.status}`}>
+                  {STATUS_LABEL[selected.status] || selected.status}
+                </span>
                 <span className="ontology-panel__badge ontology-panel__badge--domain">
                   {REQ_TYPE_LABEL[selected.entityType] || selected.entityType}
                 </span>

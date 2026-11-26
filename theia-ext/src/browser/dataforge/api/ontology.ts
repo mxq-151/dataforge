@@ -4,6 +4,13 @@
  * 后端契约：POST /ontology/v1/instances/load（Result<OntologyResponse<InstanceLoadVO>>，camelCase）。
  * 2026-11-25 起本体为全局单图：无 projectKey/domainCode/scope 概念，
  * 表可见性由数据权限决定，本模块不做权限过滤。
+ *
+ * 2026-11-26 后端改版（v1.8 之后）：
+ * - `status` 由「实体确认态 confirmed」改为「资产生命周期态」，只接受 published / deleted，
+ *   传 confirmed 会返回 `E_INVALID_REQUEST: load 的 status 只支持 published/deleted`；
+ * - 关系边起点字段由 `entityId` 改名为 `from`；
+ * - meta 增加 stale / partial / degraded / warnings / baselineVersion 等降级信号，
+ *   实例图可能被 `limit` 截断（`truncated=true`），调用方必须显式提示。
  */
 
 import { request } from './index';
@@ -15,7 +22,19 @@ export interface OntologyError {
 
 export interface OntologyMeta {
   instanceVersion?: number;
-  closureEvaluated?: boolean;
+  baselineVersion?: number | null;
+  releaseVersion?: string | null;
+  shapesGraph?: string | null;
+  enforced?: boolean | null;
+  closureEvaluated?: boolean | null;
+  /** 实例图落后于最新模型版本（读到的不是最新态）。 */
+  stale?: boolean;
+  /** 依赖的图存储/推理降级（结果仍返回，但可能不完整）。 */
+  degraded?: boolean;
+  /** 本次返回被分页/上限截断。 */
+  partial?: boolean;
+  warnings?: string[];
+  elapsedMs?: number;
 }
 
 /** 本体接口四态外壳：ok | unavailable | not_implemented | failed。 */
@@ -32,7 +51,8 @@ export interface OntologyEntity {
   entityType: 'SourceEntity' | 'SourceField' | string;
   name: string;
   shortName: string | null;
-  status: string;
+  /** 资产生命周期态：draft / published / deleted。 */
+  status: 'draft' | 'published' | 'deleted' | string;
   revision: number;
   instanceVersion: number;
   updatedAt: string;
@@ -42,7 +62,8 @@ export interface OntologyEntity {
 }
 
 export interface OntologyRelationEdge {
-  entityId: string;
+  /** 起点 entityId（旧后端字段名为 entityId，2026-11-26 起改为 from）。 */
+  from: string;
   relation: string;
   to: string;
 }
@@ -105,19 +126,31 @@ export interface ReleaseDetailVO {
 }
 
 export interface InstanceLoadParams {
-  status?: string;
+  /** 生命周期态：只允许 published / deleted（后端不再接受 confirmed）。 */
+  status?: 'published' | 'deleted';
+  /** 按实体类过滤（如 ['SourceEntity']），不传=全部。 */
+  entityTypes?: string[];
+  /** 按 entityId 精确取，命中即返回。 */
+  entityIds?: string[];
   limit?: number;
   offset?: number;
 }
 
 const API_BASE = '/api/ontology/v1';
 
+/**
+ * 单次拉取的实体上限。本体是全局单图，面板需要完整树，所以取一个足够大的值；
+ * 超过这个量说明该换服务端分页/检索，后端会以 truncated=true 告知，由面板提示。
+ */
+export const ONTOLOGY_LOAD_LIMIT = 2000;
+
 export const ontologyApi = {
   async loadInstances(params: InstanceLoadParams = {}): Promise<ApiResponseOf<InstanceLoadVO>> {
     return request<ApiResponseOf<InstanceLoadVO>>(`${API_BASE}/instances/load`, {
       method: 'POST',
       body: JSON.stringify({
-        status: 'confirmed',
+        status: 'published',
+        limit: ONTOLOGY_LOAD_LIMIT,
         ...params
       })
     });

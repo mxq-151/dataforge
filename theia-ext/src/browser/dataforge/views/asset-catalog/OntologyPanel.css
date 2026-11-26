@@ -168,6 +168,12 @@
   color: #f48771;
 }
 
+/* 后端 meta 的降级信号（truncated / stale / partial / degraded / warnings） */
+.ontology-panel__notice--warn {
+  background-color: rgba(220, 160, 70, 0.12);
+  color: #dca046;
+}
+
 .ontology-panel__content {
   flex: 1;
   display: flex;
@@ -250,6 +256,35 @@
   background-color: #2a2d2e;
 }
 
+/*
+ * 表节点的展开箭头：选中表（点行）只切换右侧详情，
+ * 展开/折叠字段只由这个 caret 控制，避免「点一下就摊开一串字段」。
+ */
+.ontology-panel__caret {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #8a8a8a;
+  cursor: pointer;
+  border-radius: 2px;
+}
+
+.ontology-panel__caret:hover:not(:disabled) {
+  color: #e0e0e0;
+  background-color: #3a3d3e;
+}
+
+.ontology-panel__caret:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
 .ontology-panel__node--active {
   background-color: #094771;
   color: #ffffff;
@@ -261,11 +296,13 @@
 }
 
 .ontology-panel__node--table {
-  padding-left: 22px;
+  /* 左侧留出 caret（10px 起）：库 8 → caret 10 → 表图标 28 → 表名 46 */
+  padding-left: 10px;
 }
 
 .ontology-panel__node--field {
-  padding-left: 38px;
+  /* 字段图标对齐表名（46），字段名再右移，保持 库 → 表 → 字段 的层级 */
+  padding-left: 46px;
   color: #b8b8b8;
 }
 
@@ -377,6 +414,22 @@
   background-color: rgba(78, 156, 255, 0.14);
   color: #6ea3d8;
   font-family: Menlo, Monaco, 'Courier New', monospace;
+}
+
+/* 生命周态徽章：published 用中性绿、deleted 用红、draft 用灰 */
+.ontology-panel__badge--status-published {
+  background-color: rgba(78, 201, 176, 0.14);
+  color: #4ec9b0;
+}
+
+.ontology-panel__badge--status-deleted {
+  background-color: rgba(244, 135, 113, 0.16);
+  color: #f48771;
+}
+
+.ontology-panel__badge--status-draft {
+  background-color: rgba(160, 160, 160, 0.16);
+  color: #b8b8b8;
 }
 
 .ontology-panel__description {
@@ -737,7 +790,7 @@
 .ontology-panel__group-subtitle {
   font-size: 11px;
   color: #b8b8b8;
-  /* 与组标题同级缩进（8px），比表节点（22px）更靠左，形成 库→表→字段 的层级 */
+  /* 与组标题同级缩进（8px），比表节点（caret 10px、表名 46px）更靠左，形成 库→表→字段 的层级 */
   padding: 4px 8px 1px;
 }
 
