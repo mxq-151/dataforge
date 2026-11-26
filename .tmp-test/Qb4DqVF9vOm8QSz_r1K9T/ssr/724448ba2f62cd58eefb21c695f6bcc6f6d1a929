@@ -1,0 +1,13 @@
+const __vite_ssr_import_0__ = await __vite_ssr_import__("node:fs", {"importedNames":["default"]});
+const __vite_ssr_import_1__ = await __vite_ssr_import__("node:os", {"importedNames":["default"]});
+const __vite_ssr_import_2__ = await __vite_ssr_import__("node:path", {"importedNames":["default"]});
+
+
+
+const home = __vite_ssr_import_0__.default.mkdtempSync(__vite_ssr_import_2__.default.join(__vite_ssr_import_1__.default.tmpdir(), "dataforge-home-"));
+process.env.DATAFORGE_HOME = home;
+process.env.DATAFORGE_API_HOST = "http://localhost:8082";
+//# sourceMappingSource=vite-generated
+//# sourceMappingURL=data:application/json;base64,eyJ2ZXJzaW9uIjozLCJtYXBwaW5ncyI6IkFBQUE7QUFDQTtBQUNBOzs7O0FBRUEsTUFBTSxPQUFPLDhCQUFHLFlBQVksOEJBQUssS0FBSyw4QkFBRyxPQUFPLEdBQUcsaUJBQWlCLENBQUM7QUFDckUsUUFBUSxJQUFJLGlCQUFpQjtBQUM3QixRQUFRLElBQUkscUJBQXFCIiwibmFtZXMiOltdLCJpZ25vcmVMaXN0IjpbXSwic291cmNlcyI6WyJzZXR1cC50cyJdLCJzb3VyY2VzQ29udGVudCI6WyJpbXBvcnQgZnMgZnJvbSBcIm5vZGU6ZnNcIlxuaW1wb3J0IG9zIGZyb20gXCJub2RlOm9zXCJcbmltcG9ydCBwYXRoIGZyb20gXCJub2RlOnBhdGhcIlxuXG5jb25zdCBob21lID0gZnMubWtkdGVtcFN5bmMocGF0aC5qb2luKG9zLnRtcGRpcigpLCBcImRhdGFmb3JnZS1ob21lLVwiKSlcbnByb2Nlc3MuZW52LkRBVEFGT1JHRV9IT01FID0gaG9tZVxucHJvY2Vzcy5lbnYuREFUQUZPUkdFX0FQSV9IT1NUID0gXCJodHRwOi8vbG9jYWxob3N0OjgwODJcIlxuIl0sImZpbGUiOiIvYWdlbnRraXQvc2hhcmVkL3Rlc3Qvc2V0dXAudHMifQ==
+
+//# vitestCache=W3siZmlsZSI6IjEiLCJpZCI6IjEiLCJ1cmwiOiIyIiwiaW1wb3J0ZWRVcmxzIjoiMyIsIm1hcHBpbmdzIjpmYWxzZX0sIi9Vc2Vycy9teHEvRGVza3RvcC9kYXRhZm9yZ2UtbmV3L2FnZW50a2l0L3NoYXJlZC90ZXN0L3NldHVwLnRzIiwiL2FnZW50a2l0L3NoYXJlZC90ZXN0L3NldHVwLnRzIixbXV0=

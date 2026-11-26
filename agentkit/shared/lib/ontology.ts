@@ -1,17 +1,21 @@
 /**
  * `/api/ontology/v1` 本体客户端（四套 agentkit + builder 共用）。
  *
- * 后端已把「本体生成管线」定为唯一写入口（docs/ontology-data-generation-plan.md §5.0）：
- * 读方禁止调用 `commit` / `invalidate` / 建快照 / 发布。因此这里**只导出读接口**，
- * 唯一例外是文末的「builder 提案通道」（agent 对接计划 §2.2 写侧）：提案 → 人工签核 → apply，
- * agent 永远只是提案者与人工指令的中继，不得自审自批。
- * 其他任何写入口都不得在本文件出现，避免各套件再各自造一套写通道。
+ * 2026-11-26 模型改版后读面分两代并存：
+ * - 新读面（G1/G2/G3/G5/G6 + G4 需求，见文末）：生命周期清单口径，`/model/current` 钉
+ *   modelVersion，`/assets`、`/tables`、`/business-*` 读发布版；G4 需求收整份文档后由
+ *   后端 LLM 生成 proposal（approval 待签核）。
+ * - 旧快照读面（snapshots/generations）：生成管线已下线，存量接口暂留（其他套件迁移
+ *   前仍引用）；读方禁止调用 `commit` / `invalidate` / 建快照 / 发布。
+ * 写侧铁律不变：agent 只做提案者与人工指令的中继（requirements 推送、decision / apply
+ * 必须显式传参），不得自审自批。其他任何写入口都不得在本文件出现。
  *
  * 信封约定（两层，必须都解）：
  * - 外层 `Result`：`{ code, message, data }`，成功 code=200；
  * - 内层 `OntologyResponse`：`{ outcome, retryable, data, error, meta }`。
  * 例外：`/ingest/generations*`、`/answer-context/*`、`/business-terms/resolve`、
- * `/ingest/proposals*`、`/ingest/approvals*` 直接返回外层 `Result`，没有内层信封。
+ * `/ingest/proposals*`、`/ingest/approvals*`、G1~G6 新端点直接返回外层 `Result`，
+ * 没有内层信封。
  */
 import { apiHost, authToken, buildQuery, hasApiAccess, type QueryValue } from "./http"
 
@@ -866,4 +870,353 @@ export function applyApproval(id: number): Promise<OntologyResult<ApplyOutcomeVO
   return plainRequest<ApplyOutcomeVO>(`${PREFIX}/ingest/approvals/${encodeURIComponent(String(id))}/apply`, {
     method: "POST",
   })
+}
+
+// ── 2026-11-26 模型改版读面（G1/G2/G3/G5/G6）与 G4 需求写面 ──────────
+//
+// 生成管线（snapshots/generations）已下线：读面改为「生命周期清单」口径——
+// G1 /model/current 钉 modelVersion，G3 /assets 按类型读发布版，G5 /tables 读库表
+// （详情含字段/PK/FK），G2 业务域/业务过程/术语走关系表糖接口。这些端点全部直接
+// 返回外层 Result<T>（没有内层 OntologyResponse 壳），统一走 plainRequest。
+// G4 需求是本文件第二个写面：POST /requirements 收整份需求文档 → POST /{id}/generate
+// 由后端 LLM 生成指标/清洗/质检 proposal（approval 待签核）→ 人工签核 apply-batch。
+// agent 只做「推送文档」的中继，generate/签核/apply 都需要用户明确确认。
+
+export type PageVO<T> = {
+  records: T[]
+  total: number
+  current?: number
+  size?: number
+  pages?: number
+}
+
+export type ModelVersionVO = {
+  modelVersion: number
+  parent?: number | null
+  txId?: string | null
+  triggerAsset?: string | null
+  triggerVersion?: number | null
+  manifestHash?: string | null
+  entryCount?: number
+  createdAt?: string | null
+  createdBy?: number | null
+  publishedAt?: string | null
+  publishedBy?: number | null
+  externalPins?: JsonObject | null
+  reproducible?: boolean
+}
+
+/** G1：当前模型版本摘要（读面钉版本的入口）。 */
+export function getModelCurrent(): Promise<OntologyResult<ModelVersionVO>> {
+  return plainRequest<ModelVersionVO>(`${PREFIX}/model/current`)
+}
+
+export type AssetSummaryVO = {
+  assetId: string
+  entityType: string
+  versionNo: number
+  /** draft | published | deleted */
+  state: string
+  contentHash?: string | null
+  deletedAt?: string | null
+  reason?: string | null
+  lastPublishedVersion?: number | null
+}
+
+export type AssetDetailVO = {
+  assetId: string
+  entityType: string
+  versionNo: number
+  state: string
+  contentHash?: string | null
+  modelVersion?: number | null
+  deprecated?: boolean
+  replacedBy?: unknown
+  deprecationNote?: string | null
+  payload?: JsonObject | null
+  relations?: EntityRelations | null
+}
+
+export type ListAssetsParams = {
+  entityType: string
+  /** latest=每资产 editHead（含草稿标注）；published=清单口径（缺省 latest）。 */
+  scope?: "latest" | "published"
+  /** published 口径可指定历史清单；缺省最新。 */
+  modelVersion?: number
+  includeDeleted?: boolean
+  current?: number
+  /** 后端单页上限 500。 */
+  size?: number
+}
+
+/** G3：按资源类型分页读资产摘要（详情走 getAsset）。 */
+export function listAssets(params: ListAssetsParams): Promise<OntologyResult<PageVO<AssetSummaryVO>>> {
+  return plainRequest<PageVO<AssetSummaryVO>>(`${PREFIX}/assets`, {
+    query: {
+      entityType: params.entityType,
+      scope: params.scope,
+      modelVersion: params.modelVersion,
+      includeDeleted: params.includeDeleted,
+      current: params.current,
+      size: params.size,
+    },
+  })
+}
+
+/** G3：单资产详情（payload + relations）。deleted → 410；不在清单 → 404。 */
+export function getAsset(assetId: string, modelVersion?: number): Promise<OntologyResult<AssetDetailVO>> {
+  return plainRequest<AssetDetailVO>(`${PREFIX}/assets`, {
+    query: { assetId, modelVersion },
+  })
+}
+
+export type ListTablesParams = {
+  current?: number
+  size?: number
+  keyword?: string
+  cluster?: string
+  database?: string
+  includeDeleted?: boolean
+}
+
+/** G5：库表分页列表（SourceEntity 登记，keyword/cluster/database 过滤）。 */
+export function listTables(params: ListTablesParams = {}): Promise<OntologyResult<PageVO<AssetSummaryVO>>> {
+  return plainRequest<PageVO<AssetSummaryVO>>(`${PREFIX}/tables`, {
+    query: {
+      current: params.current,
+      size: params.size,
+      keyword: params.keyword,
+      cluster: params.cluster,
+      databaseName: params.database,
+      includeDeleted: params.includeDeleted,
+    },
+  })
+}
+
+export type TableFieldRow = {
+  assetId: string
+  payload?: JsonObject | null
+  versionNo: number
+  state: string
+}
+
+export type TableDetailVO = {
+  assetId: string
+  versionNo: number
+  state: string
+  contentHash?: string | null
+  modelVersion?: number | null
+  payload?: JsonObject | null
+  /** hasField 展开为字段 payload（含 PK/FK：isPrimaryKey/referencedTable/referencedColumn）。 */
+  fields: TableFieldRow[]
+}
+
+/** G5：表详情（payload + 字段清单按 ordinal 排序）。 */
+export function getTableDetail(assetId: string): Promise<OntologyResult<TableDetailVO>> {
+  return plainRequest<TableDetailVO>(`${PREFIX}/tables`, { query: { assetId } })
+}
+
+// ── G2 业务建模糖接口（关系表存储；只读分页够用，写面走平台页面）────────
+
+export type BusinessDomainVO = {
+  id?: string
+  domainCode?: string
+  name?: string
+  locale?: string | null
+  description?: string | null
+  status?: string | null
+  owner?: string | null
+  termCount?: number
+  processCount?: number
+  state?: string
+  versionNo?: number
+  contentHash?: string | null
+  modelVersion?: number | null
+  warnings?: string[]
+}
+
+export type BusinessProcessVO = {
+  id?: string
+  processCode?: string
+  name?: string
+  locale?: string | null
+  description?: string | null
+  participantRoles?: string[]
+  domainCodes?: string[]
+  status?: string | null
+  owner?: string | null
+  termAnchors?: string[]
+  producesMetrics?: string[]
+  state?: string
+  versionNo?: number
+  contentHash?: string | null
+  modelVersion?: number | null
+  warnings?: string[]
+}
+
+export type BusinessTermSummaryVO = {
+  id?: number | string
+  termCode?: string
+  canonicalName?: string
+  locale?: string | null
+  domainCode?: string | null
+  status?: string | null
+  owner?: string | null
+  ambiguityFlag?: boolean
+  state?: string
+  versionNo?: number
+  contentHash?: string | null
+  modelVersion?: number | null
+}
+
+export type ListBusinessParams = {
+  current?: number
+  size?: number
+  keyword?: string
+  status?: string
+  domainCode?: string
+  locale?: string
+}
+
+export function listBusinessDomains(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessDomainVO>>> {
+  return plainRequest<PageVO<BusinessDomainVO>>(`${PREFIX}/business-domains`, {
+    query: {
+      current: params.current,
+      size: params.size,
+      keyword: params.keyword,
+      status: params.status,
+      domainCode: params.domainCode,
+      locale: params.locale,
+    },
+  })
+}
+
+export function listBusinessProcesses(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessProcessVO>>> {
+  return plainRequest<PageVO<BusinessProcessVO>>(`${PREFIX}/business-processes`, {
+    query: {
+      current: params.current,
+      size: params.size,
+      keyword: params.keyword,
+      status: params.status,
+      domainCode: params.domainCode,
+      locale: params.locale,
+    },
+  })
+}
+
+export function listBusinessTerms(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessTermSummaryVO>>> {
+  return plainRequest<PageVO<BusinessTermSummaryVO>>(`${PREFIX}/business-terms`, {
+    query: {
+      current: params.current,
+      size: params.size,
+      keyword: params.keyword,
+      status: params.status,
+      domainCode: params.domainCode,
+      locale: params.locale,
+    },
+  })
+}
+
+// ── G4 需求（流程域工作项；本文件的第二个写面，agent 只做用户指令的中继）──
+
+export type RequirementVO = {
+  id: number
+  title?: string | null
+  document?: string | null
+  attachments?: string[] | null
+  /** draft → generating → generated → applied，另有 closed（流程状态，非资产状态）。 */
+  status?: string | null
+  acceptanceCriteria?: JsonObject | null
+  artifactApprovals?: number[] | null
+  /** 文档编辑后产物脱钩（true = 需重新 generate）。 */
+  artifactStale?: boolean | null
+  generateNote?: string | null
+  errorMessage?: string | null
+  createdBy?: number | null
+  createTime?: string | null
+  updateTime?: string | null
+}
+
+export type RequirementArtifactVO = {
+  approvalId?: number
+  kind?: string | null
+  subjectKey?: string | null
+  decision?: string | null
+  promptVersion?: string | null
+}
+
+export type CreateRequirementInput = {
+  title: string
+  /** markdown 原文；后端 generate 会把整份文档喂给 LLM 生成提案。 */
+  document: string
+  attachments?: string[]
+  /** 验收标准（结构化 JSON，随需求存，不进本体）。 */
+  acceptanceCriteria?: JsonObject
+}
+
+/** 创建需求（收需求文档）。返回 id/status=draft。 */
+export function createRequirement(input: CreateRequirementInput): Promise<OntologyResult<RequirementVO>> {
+  if (!input.title?.trim() || !input.document?.trim()) {
+    return Promise.resolve({
+      status: "bad_request",
+      code: "E_INVALID_REQUEST",
+      message: "title 与 document 必填（document 为需求文档 markdown 原文）",
+      retryable: false,
+    })
+  }
+  return plainRequest<RequirementVO>(`${PREFIX}/requirements`, {
+    method: "POST",
+    body: {
+      title: input.title,
+      document: input.document,
+      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+      ...(input.acceptanceCriteria ? { acceptanceCriteria: input.acceptanceCriteria } : {}),
+    },
+  })
+}
+
+/** 更新需求文档（generated/applied 后编辑会把产物标记 stale，需重新 generate）。 */
+export function updateRequirement(id: number, input: CreateRequirementInput): Promise<OntologyResult<RequirementVO>> {
+  return plainRequest<RequirementVO>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}`, {
+    method: "PUT",
+    body: { title: input.title, document: input.document },
+  })
+}
+
+export function getRequirement(id: number): Promise<OntologyResult<RequirementVO>> {
+  return plainRequest<RequirementVO>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}`)
+}
+
+export type ListRequirementsParams = {
+  current?: number
+  size?: number
+  status?: string
+  keyword?: string
+}
+
+export function listRequirements(params: ListRequirementsParams = {}): Promise<OntologyResult<PageVO<RequirementVO>>> {
+  return plainRequest<PageVO<RequirementVO>>(`${PREFIX}/requirements`, {
+    query: {
+      current: params.current,
+      size: params.size,
+      status: params.status,
+      keyword: params.keyword,
+    },
+  })
+}
+
+/**
+ * 触发生成（异步）：需求文档 → 后端 LLM → 指标定义/清洗规则/质检规则 proposal
+ * （approval pending）+ 验收标准 JSON。受理后用 getRequirement 轮询 status，
+ * 用 listRequirementArtifacts 看产物；失败回 draft 并记 errorMessage。
+ */
+export function generateRequirement(id: number): Promise<OntologyResult<RequirementVO>> {
+  return plainRequest<RequirementVO>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}/generate`, {
+    method: "POST",
+  })
+}
+
+/** 生成产物清单（三类 proposal approval 的定位信息，可在平台签核页追踪）。 */
+export function listRequirementArtifacts(id: number): Promise<OntologyResult<RequirementArtifactVO[]>> {
+  return plainRequest<RequirementArtifactVO[]>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}/artifacts`)
 }

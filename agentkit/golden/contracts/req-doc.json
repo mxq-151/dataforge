@@ -1,60 +1,57 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "3.0.0",
+    "kitVersion": "3.4.0",
     "tools": [
       {
-        "name": "req-dataset",
-        "description": "S0：按 projectKey 装载本体发布快照（显式 snapshotId 优先，否则取最新 succeeded generation），做快照完整性/manifest 门禁断言并创建 req-doc run。只读，不写回本体。",
+        "name": "req-artifact",
+        "description": "辅助（只读）：读取本次 run 的过程产物（中间产物）。kind 决定读什么：index=产物清单（默认）；run=run.json 状态（含 doc.docPath 指针）；model=装载摘要证据；context=完整 DocView 证据（字段级核对）；review=审查全量明细 review.json；delivery=交付映射；handoff=handoff v2。读中间产物一律用本工具，不要用 read 拼路径。",
         "args": [
-          "projectKey",
-          "snapshotId",
-          "generationId",
-          "businessName"
+          "runId",
+          "kind"
         ],
         "returns": [
-          "blockers",
-          "businessName",
+          "artifacts",
+          "bytes",
           "code",
-          "dataset",
-          "domains",
-          "evidencePath",
-          "gating",
-          "integrity",
+          "content",
+          "exists",
+          "history",
+          "kind",
           "message",
-          "next",
+          "note",
           "ok",
+          "path",
           "runId",
-          "warnings"
+          "truncated"
         ]
       },
       {
-        "name": "req-domain",
-        "description": "S1：读取某个主题域的本体上下文。默认返回精简清单（实体名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（大域超过 8KB 会被收窄成截断提示，此时读 evidencePath）。只读，不生成文档。",
+        "name": "req-context",
+        "description": "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）与 model.modelVersion——需要 docPath 或模型版本时从这里取，不必读 run.json。只读，不生成文档。",
         "args": [
           "runId",
-          "domainCode",
           "detail"
         ],
         "returns": [
           "blockers",
           "code",
           "counts",
-          "dataset",
           "detail",
-          "domain",
-          "domains",
+          "doc",
           "evidencePath",
           "message",
+          "model",
           "note",
           "ok",
           "runId",
+          "view",
           "warnings"
         ]
       },
       {
         "name": "req-finalize",
-        "description": "S5：把所有已渲染主题域汇总为 handoff.json v2（绝对 docPath/deliveryPath），供前端交付映射查看器与 dw-dev 读取。存在性校验失败会阻断。",
+        "description": "S5：把已渲染的需求文档汇总为 handoff.json v2（绝对 docPath/deliveryPath），供前端交付映射查看器与 dw-dev 读取。存在性校验失败会阻断。",
         "args": [
           "runId",
           "allowPartial"
@@ -62,46 +59,51 @@
         "returns": [
           "broken",
           "code",
-          "dataset",
-          "domainCount",
-          "domains",
+          "deliveryPath",
+          "docCount",
+          "docPath",
           "handoffPath",
           "message",
           "missing",
+          "model",
+          "next",
           "ok",
           "runId",
           "warnings"
         ]
       },
       {
-        "name": "req-propose",
-        "description": "S5：把推断出的需求侧实体（Metric/BusinessGoal/AnalyticScene 等）写入签核队列（pending approval，每域一条）。只落签核、不改图；用户确认后在平台签核并生效。实体结构：{entityType, domainCode, name, payload, relations}；Metric 的 payload 至少含 code/name/caliber/sourceTable/computation(v0.4, agg 优先)。关键：①一次性提交全部实体，不要按类型拆批——跨批引用无法解析；②主题域归属只用 domainCode 字段，不要传 inDomain 关系（BusinessGoal/AnalyticScene 的关系词表无 inDomain）；③合法关系：BusinessGoal=无，AnalyticScene=supports(单值,指向本批 goal)/usesDimension，Metric=fromField/inDomain/serves/hasDimension/timeField/derivedFrom；④关系目标必须是快照已有实体或本批实体的 entityId，支持前向引用。",
+        "name": "req-model",
+        "description": "S0：装载本体生命周期清单（modelVersion 钉定，库表/指标/业务域/业务过程/术语）并创建 req-doc run。只读，不写回本体。表/指标量大时可用 keyword/cluster/database 过滤缩小范围；被截断的部分会以 issues 显式提示。",
         "args": [
-          "runId",
-          "entities"
+          "businessName",
+          "modelVersion",
+          "keyword",
+          "cluster",
+          "database"
         ],
         "returns": [
-          "approvals",
+          "blockers",
+          "businessName",
           "code",
-          "errors",
-          "expected",
-          "failures",
+          "databases",
+          "dirName",
+          "domainCodes",
+          "evidencePath",
+          "issues",
           "message",
+          "model",
           "next",
           "ok",
           "runId",
-          "snapshotId",
-          "totals",
           "warnings"
         ]
       },
       {
         "name": "req-query",
-        "description": "只读 SPARQL 查询（仅 SELECT / ASK），用于核对指标-字段-维度-交付对象的引用闭合。不可用时如实报错，不做本地伪查询。",
+        "description": "只读 SPARQL 查询（仅 SELECT / ASK），用于核对指标-字段-表等引用闭合。不可用时如实报错，不做本地伪查询。",
         "args": [
           "query",
-          "runId",
-          "projectKey",
           "limit"
         ],
         "returns": [
@@ -120,13 +122,10 @@
       },
       {
         "name": "req-render",
-        "description": "S2：按本体快照渲染某个主题域的 9 章需求文档底稿与交付映射（delivery-map.json），供 doc-writer 在底稿上补全业务内容。弱域/未门禁快照需显式放行；重复渲染会报告逐章变更并保留历史归档。",
+        "description": "S2：按本体模型渲染本次 run 的 9 章需求文档底稿（单文档）与交付映射（delivery-map.json），供 doc-writer 在底稿上补全业务内容。装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更，覆盖前把旧版归档到 outputs/history 并加头注（来源 run/归档原因）。",
         "args": [
           "runId",
-          "domainCode",
-          "dryRun",
-          "allowWeak",
-          "allowUngated"
+          "dryRun"
         ],
         "returns": [
           "archivedPath",
@@ -136,15 +135,13 @@
           "changedChapters",
           "chapters",
           "code",
-          "dataset",
           "deliveryPath",
           "dirName",
           "docPath",
-          "domain",
           "dryRun",
           "gaps",
-          "issues",
           "message",
+          "model",
           "ok",
           "revision",
           "runId",
@@ -153,11 +150,38 @@
         ]
       },
       {
+        "name": "req-requirement",
+        "description": "查询后端需求工作项（只读）：GET /ontology/v1/requirements/{id}（status/document/artifactStale/errorMessage）+ /{id}/artifacts（proposal approval 清单）。需求文档由用户手动推送创建；用户给出需求 id 后可用本工具轮询 draft→generating→generated→applied 的状态与产物。agent 不推送、不签核、不生效。",
+        "args": [
+          "requirementId",
+          "includeDocument"
+        ],
+        "returns": [
+          "acceptanceCriteria",
+          "artifactApprovals",
+          "artifactStale",
+          "artifacts",
+          "artifactsError",
+          "code",
+          "createTime",
+          "document",
+          "errorMessage",
+          "generateNote",
+          "hint",
+          "message",
+          "ok",
+          "requirementId",
+          "retryable",
+          "status",
+          "title",
+          "updateTime"
+        ]
+      },
+      {
         "name": "req-validate",
-        "description": "S4：结构审查（重算本体视图，检查文档/交付映射缺失、指标计算契约、域缺口、阻断问题），可选调用只读图校验补充建议性违规。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
+        "description": "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章计数/编号复用/产出双声明/可落地指标交付归属/除零语义覆盖），可选只读图校验。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
         "args": [
           "runId",
-          "domainCode",
           "checkGraph"
         ],
         "returns": [

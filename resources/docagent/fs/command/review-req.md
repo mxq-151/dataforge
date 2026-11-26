@@ -1,12 +1,12 @@
 ---
-description: 只审查已有需求文档与本体快照的一致性（不重新渲染、不改文件）
+description: 只审查已有需求文档与本体模型清单的一致性（不重新渲染、不改文件）
 agent: doc-orchestrator
 subtask: false
 ---
 
 # 任务
 
-对已渲染的主题域做审查，不重新生成文档。
+对已渲染的需求文档做审查，不重新生成文档。
 
 ## 输入
 
@@ -14,15 +14,15 @@ subtask: false
 $ARGUMENTS
 ```
 
-支持 `--run <runId>` / `--domain <domainCode>` / `--project <projectKey>`。没有 runId 时先 `req-dataset` 建一个只读 run（不渲染）再审查。
+支持 `--run <runId>`。没有 runId 时先 `req-model` 建一个只读 run（不渲染）再审查。
 
 ## 执行
 
-1. `req-validate({ runId, domainCode?, checkGraph: true })`。
-2. 需要逐域细看时派发 `doc-reviewer`（指标契约检查已并入其清单），只传 `runId`、`domainCode` 与摘要。
-3. 汇总：阻断项、提示项、未验证范围、报告路径（`review-report.md`）。
+1. `req-validate({ runId, checkGraph: true })`。
+2. 需要细看时派发 `doc-reviewer`（指标契约检查已并入其清单），只传 `runId` 与摘要。
+3. 汇总：阻断项、提示项、截断/未完整范围、报告路径（`review-report.md`）。
 
 ## 纪律
 
 - 不调用 `req-render`，不修改 `requirement-docs/`。
-- 不能把「未验证」说成「已通过」；`dataset.status !== "ok"` 时必须在结论里重复提示。
+- 不能把「未完整/截断」说成「已全量校验」；装载 issues 有 warning 时必须在结论里重复提示。

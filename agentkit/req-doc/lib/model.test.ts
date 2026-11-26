@@ -1,132 +1,170 @@
 import { describe, expect, it } from "vitest"
-import { buildDomainView, summarizeDomainView } from "./model"
-import { salesDataset } from "./testdata"
+import { buildDocView, summarizeDocView } from "./model"
+import { salesModel, salesTableCustomers, salesTableOrders } from "./testdata"
 
-describe("本体实体 → 域视图", () => {
-  it("按关系投影表/字段、指标、维度、交付对象与时效", () => {
-    const dataset = salesDataset()
-    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+describe("本体清单 → 单文档视图", () => {
+  it("投影表/字段（含 PK/FK）、指标、业务域、业务过程与术语", () => {
+    const model = salesModel()
+    const view = buildDocView(model, "销售")
 
     expect(view.tables.map((table) => table.display)).toEqual(["dw.customers", "dw.orders"])
     const orders = view.tables.find((table) => table.name === "orders")!
     expect(orders.fields.map((field) => field.column)).toEqual(["order_id", "amount", "dt"])
+    expect(orders.fields[0].isPrimaryKey).toBe(true)
+    expect(orders.fields[2].isPartition).toBe(true)
     expect(orders.kind).toBe("fact")
 
     expect(view.metrics.map((metric) => metric.code)).toEqual(["GMV", "PAY_RATE"])
     const gmv = view.metrics[0]
-    expect(gmv.sourceFields[0].display).toBe("dw.orders.amount")
-    expect(gmv.timeField).toBe("dw.orders.dt")
-    expect(gmv.dimensions.map((dimension) => dimension.name)).toEqual(["渠道"])
+    expect(gmv.sourceFields).toEqual(["amount"])
     expect(gmv.computation).toMatchObject({ kind: "agg", agg: "sum" })
 
     const rate = view.metrics[1]
     expect(rate.computation.kind).toBe("expr")
     expect(rate.computation.nullHandling).toBe("分母为 0 时置空")
 
-    expect(view.deliveryObjects[0].metricIds).toEqual(["m:gmv", "m:rate"])
-    expect(view.qualityRules[0].remediation.action).toBe("阻断并告警")
-    expect(view.acceptance[0].metricIds).toEqual(["m:gmv"])
-    expect(view.timeRequirements[0].deadline).toBe("每日 09:00")
-    expect(view.questions[0]).toMatchObject({ blocking: true, category: "caliber" })
-    expect(view.goals[0].name).toBe("提升成交转化")
-    expect(view.scenes[0].goalIds).toEqual(["goal:1"])
+    expect(view.domains[0]).toMatchObject({ code: "sales", name: "销售" })
+    expect(view.processes[0]).toMatchObject({ code: "order-pay", producesMetrics: ["GMV"] })
+    expect(view.terms[0]).toMatchObject({ code: "gmv", name: "成交总额" })
+    expect(view.tasks[0].reads).toEqual(["table:c1/dw/orders"])
+    expect(view.cleaningRules[0].id).toBe("cleaningrule:dw/order-cleanup")
   })
 
-  it("语义实体齐全时不产生阻断缺口", () => {
-    const dataset = salesDataset()
-    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+  it("信息齐全时不产生阻断缺口", () => {
+    const model = salesModel()
+    const view = buildDocView(model, "销售")
     expect(view.gaps.filter((gap) => gap.blocking)).toEqual([])
   })
 
   it("没有指标时给出阻断缺口，不伪造指标", () => {
-    const dataset = salesDataset()
-    dataset.entities = dataset.entities.filter((entity) => entity.entityType !== "Metric")
-    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    const model = salesModel({ metrics: [], metricTotal: 0 })
+    const view = buildDocView(model, "销售")
     expect(view.metrics).toHaveLength(0)
     expect(view.gaps.find((gap) => gap.code === "E_NO_METRIC")).toMatchObject({ blocking: true, category: "caliber" })
   })
 
-  it("表达式含除法但缺 nullHandling 即阻断", () => {
-    const dataset = salesDataset()
-    const metric = dataset.entities.find((entity) => entity.entityId === "m:rate")!
-    metric.payload = {
-      ...(metric.payload ?? {}),
-      computation: { kind: "expr", formula: "x / y", operands: { x: {}, y: {} } },
-    }
-    const view = buildDomainView(dataset, dataset.domains[0], "销售")
-    const gap = view.gaps.find((item) => item.code === "E_EXPR_DIVISION_NULL")
-    expect(gap?.blocking).toBe(true)
-    expect(gap?.question).toContain("nullHandling")
+  it("多表无字段时派生 gap 聚合为一条（2026-11-27：24 条逐表罗列曾是第 9 章噪音）", () => {
+    const model = salesModel({
+      tables: [{ ...salesTableCustomers(), fields: [] }, { ...salesTableOrders(), fields: [] }],
+    })
+    const view = buildDocView(model, "销售")
+    const noField = view.gaps.filter((gap) => gap.code === "E_TABLE_NO_FIELD")
+    expect(noField).toHaveLength(1)
+    expect(noField[0].question).toContain("2 张表没有字段信息")
+    expect(noField[0].affects).toHaveLength(2)
+    // 单表无字段仍保持逐条语义（含表名）
+    const single = buildDocView(salesModel({ tables: [{ ...salesTableCustomers(), fields: [] }] }), "销售")
+    const singleGap = single.gaps.find((gap) => gap.code === "E_TABLE_NO_FIELD")!
+    expect(singleGap.question).toContain("dw.customers")
+    expect(singleGap.affects).toHaveLength(1)
   })
 
-  it("weak 域进入缺口但不阻断（未验证范围由快照级问题统一呈现）", () => {
-    const dataset = salesDataset()
-    dataset.domains[0] = { ...dataset.domains[0], weak: true, weakReasons: ["共享维表未登记"] }
-    dataset.issues = [
-      { code: "E_UNVERIFIED_SCOPE", severity: "warning", message: "1 个实体失效暂缓", entityIds: ["m:gmv"] },
-    ]
-    const view = buildDomainView(dataset, dataset.domains[0], "销售")
-    expect(view.gaps.find((gap) => gap.code === "E_WEAK_DOMAIN")).toMatchObject({ blocking: false, category: "source-attribution" })
+  it("表达式含除法但缺 nullHandling 即阻断", () => {
+    const model = salesModel()
+    const metric = model.metrics.find((item) => item.assetId === "metric:dw/pay_rate")!
+    metric.computation = { kind: "expr", formula: "x / y", operands: { x: {}, y: {} } }
+    const view = buildDocView(model, "销售")
+    const gap = view.gaps.find((item) => item.code === "E_EXPR_DIVISION_NULL")
+    expect(gap?.blocking).toBe(true)
+    expect(gap?.question).toContain("除零语义")
+  })
+
+  it("没有业务域/业务过程/清洗规则时给非阻断缺口", () => {
+    const model = salesModel({ domains: [], processes: [], cleaningRules: [] })
+    const view = buildDocView(model, "销售")
+    expect(view.gaps.find((gap) => gap.code === "E_NO_BUSINESS_DOMAIN")?.blocking).toBe(false)
+    expect(view.gaps.find((gap) => gap.code === "E_NO_PROCESS")?.blocking).toBe(false)
+    expect(view.gaps.find((gap) => gap.code === "E_NO_CLEANING_RULE")?.blocking).toBe(false)
+  })
+
+  it("指标 sourceTable 不在表清单中时给数据可得性提示", () => {
+    const model = salesModel()
+    model.metrics[0].sourceTable = "ghost_table"
+    const view = buildDocView(model, "销售")
+    const gap = view.gaps.find((item) => item.code === "E_METRIC_SOURCE_TABLE_UNKNOWN")
+    expect(gap?.blocking).toBe(false)
+    expect(gap?.question).toContain("ghost_table")
   })
 
   it("字段缺类型/注释会被识别为数据质量缺口", () => {
-    const dataset = salesDataset()
-    delete dataset.entities.find((entity) => entity.entityId === "f:dt")!.payload
-    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    const model = salesModel()
+    const dt = model.tables[1].fields.find((field) => field.column === "dt")!
+    delete dt.type
+    delete dt.comment
+    const view = buildDocView(model, "销售")
     expect(view.gaps.find((gap) => gap.code === "E_FIELD_INCOMPLETE")).toMatchObject({ category: "data-quality" })
+  })
+
+  it("表没有字段信息给缺口提示（可在平台手动补录）", () => {
+    const model = salesModel()
+    model.tables[1].fields = []
+    const view = buildDocView(model, "销售")
+    expect(view.gaps.find((gap) => gap.code === "E_TABLE_NO_FIELD")).toMatchObject({ category: "data-availability" })
+  })
+
+  it("装载截断/历史钉定 issues 进入 gaps（第 9 章素材）", () => {
+    const model = salesModel({
+      issues: [{ code: "E_TABLES_TRUNCATED", severity: "warning", message: "库表清单共 500 张，本次只装载 200 张" }],
+    })
+    const view = buildDocView(model, "销售")
+    expect(view.gaps.find((gap) => gap.code === "E_TABLES_TRUNCATED")).toMatchObject({ blocking: false })
   })
 })
 
-describe("summarizeDomainView：req-domain 精简返回层", () => {
-  it("只带实体名单与计数，不带字段/口径明细，gaps 完整保留", () => {
-    const dataset = salesDataset()
-    const view = buildDomainView(dataset, dataset.domains[0], "销售")
-    const summary = summarizeDomainView(view)
+describe("summarizeDocView：req-context 精简返回层", () => {
+  it("只带名单与计数，不带字段/口径明细，gaps 完整保留", () => {
+    const model = salesModel()
+    const view = buildDocView(model, "销售")
+    const summary = summarizeDocView(view) as {
+      tables: Array<{ id: string; display: string; fields: number }>
+      metrics: Array<{ id: string; code: string; computation: string; sourceFields: number }>
+      questions: number
+      gaps: unknown[]
+    }
 
     expect(summary.tables).toEqual([
-      { id: "t:customers", display: "dw.customers", kind: "dim", fields: 1 },
-      { id: "t:orders", display: "dw.orders", kind: "fact", fields: 3 },
+      { id: "table:c1/dw/customers", display: "dw.customers", kind: "dim", db: "dw", fields: 1 },
+      { id: "table:c1/dw/orders", display: "dw.orders", kind: "fact", db: "dw", fields: 3 },
     ])
     expect(summary.metrics).toEqual([
-      { id: "m:gmv", code: "GMV", name: "成交总额", computation: "agg", sourceFields: 1 },
-      { id: "m:rate", code: "PAY_RATE", name: "支付成功率", computation: "expr", sourceFields: 1 },
+      { id: "metric:dw/gmv", code: "GMV", name: "成交总额", computation: "agg", sourceFields: 1 },
+      { id: "metric:dw/pay_rate", code: "PAY_RATE", name: "支付成功率", computation: "expr", sourceFields: 1 },
     ])
-    expect(summary.dimensions[0]).toEqual({ id: "dim:channel", code: "channel", name: "渠道" })
-    expect(summary.acceptance[0]).toEqual({ id: "acc:1", code: "A1", name: "GMV 对账一致" })
-    expect(summary.questions).toBe(1)
-    expect(JSON.stringify(summary)).not.toContain('"comment"')
+    expect(JSON.stringify(summary)).not.toContain('"isPrimaryKey"')
     expect(JSON.stringify(summary)).not.toContain('"fields":[')
   })
 
   it("精简体明显小于整份视图", () => {
-    const dataset = salesDataset()
-    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+    const model = salesModel()
+    const view = buildDocView(model, "销售")
     const full = JSON.stringify(view)
-    const brief = JSON.stringify(summarizeDomainView(view))
+    const brief = JSON.stringify(summarizeDocView(view))
     expect(brief.length).toBeLessThan(full.length / 2)
   })
 
-  it("超大域的表/指标清单主动截断到 30 并保留总数", () => {
-    const dataset = salesDataset()
-    const view = buildDomainView(dataset, dataset.domains[0], "销售")
+  it("超大清单的表/指标/过程主动截断到 30 并保留总数", () => {
+    const model = salesModel()
+    const view = buildDocView(model, "销售")
     const bigView = {
       ...view,
       tables: Array.from({ length: 45 }, (_, index) => ({
+        ...view.tables[0],
         id: `t:${index}`,
         display: `dw.t${index}`,
-        kind: "fact",
-        fields: [view.tables[0].fields[0]],
       })),
       metrics: Array.from({ length: 50 }, (_, index) => ({
         ...view.metrics[0],
         id: `m:${index}`,
         code: `M${index}`,
       })),
+      processes: Array.from({ length: 40 }, (_, index) => ({ ...view.processes[0], code: `P${index}` })),
     }
-    const summary = summarizeDomainView(bigView)
+    const summary = summarizeDocView(bigView) as Record<string, unknown[]>
     expect(summary.tables).toHaveLength(30)
     expect(summary.tablesTotal).toBe(45)
     expect(summary.metrics).toHaveLength(30)
     expect(summary.metricsTotal).toBe(50)
+    expect(summary.processes).toHaveLength(30)
+    expect(summary.processesTotal).toBe(40)
   })
 })

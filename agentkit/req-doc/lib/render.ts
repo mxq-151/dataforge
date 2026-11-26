@@ -1,22 +1,17 @@
-/** 本体视图 → 9 章 Markdown。纯函数：同样输入必得同样输出（不引入时间以外的随机量）。 */
+/** 本体模型视图 → 9 章 Markdown。纯函数：同样输入必得同样输出（不引入时间以外的随机量）。 */
 import { renderTable } from "../../shared/lib/table"
-import type { OntologyDataset } from "../../shared/lib/dataset"
-import { CHAPTERS, PLACEHOLDER_NEED_INPUT, categoryLabel, QUESTION_CATEGORIES, type QuestionCategory } from "./constants"
-import { datasetGaps, displayTargets, type DomainView, type QuestionView } from "./model"
+import { CHAPTERS, KIT_VERSION, PLACEHOLDER_NEED_INPUT, categoryLabel, QUESTION_CATEGORIES, type QuestionCategory } from "./constants"
+import type { DocView, QuestionView } from "./model"
+import type { OntologyModel } from "./model-load"
 
 export type RenderedChapter = { id: number; title: string; lines: string[] }
 
-const EMPTY = "（本体中暂无该类实体）"
+const EMPTY = "（本体清单中暂无该类信息）"
 
 function cell(value: unknown): string {
   if (value === null || value === undefined) return "—"
   const text = String(value).trim()
   return text === "" ? "—" : text
-}
-
-function displayIds(dataset: OntologyDataset, ids: string[]): string {
-  if (ids.length === 0) return "—"
-  return displayTargets(dataset, ids).join("、")
 }
 
 function computationText(kind: string, agg?: string, formula?: string): string {
@@ -26,81 +21,77 @@ function computationText(kind: string, agg?: string, formula?: string): string {
   return "未声明"
 }
 
-function chapter1(view: DomainView, dataset: OntologyDataset): string[] {
-  const lines: string[] = []
-  if (view.description) {
-    lines.push(view.description, "")
-  }
-  lines.push(
-    `- 主题域：${view.name}（域码 ${view.code}${view.db ? `，库 ${view.db}` : ""}）`,
-    `- 数据版本：snapshot \`${dataset.snapshotId}\` / instanceVersion ${cell(dataset.instanceVersion)} / release ${cell(dataset.releaseVersion)}`,
-    `- 数据状态：${dataset.status}（快照完整性 ${dataset.integrity}，manifest 门禁 ${dataset.gating}）`,
-  )
-  if (view.weak) lines.push(`- 域归属：weak（${view.weakReasons.join("；") || "生成期未给出原因"}）`)
-  lines.push("")
+function fieldCell(field: DocView["tables"][number]["fields"][number]): string[] {
+  const flags: string[] = []
+  if (field.isPrimaryKey) flags.push("PK")
+  if (field.isPartition) flags.push("分区")
+  if (field.referencedTable) flags.push(`FK→${field.referencedTable}${field.referencedColumn ? `.${field.referencedColumn}` : ""}`)
+  return [
+    cell(field.column),
+    cell(field.type),
+    field.nullable === undefined ? "—" : field.nullable ? "是" : "否",
+    [flags.join("，"), cell(field.comment)].filter((item) => item !== "—").join("；") || "—",
+  ]
+}
 
-  if (view.goals.length === 0) {
-    lines.push("本体中尚未登记业务目标（BusinessGoal），无法给出需求背景与使用对象。", "")
-    return lines
+function chapter1(view: DocView): string[] {
+  const lines: string[] = []
+  if (view.domains.length === 0) {
+    lines.push("本体平台尚未登记业务域，业务归属需在对话中确认后补写。", "")
+  } else {
+    lines.push(
+      renderTable(
+        ["域码", "业务域", "说明"],
+        view.domains.map((domain) => [cell(domain.code), cell(domain.name), cell(domain.description)]),
+      ),
+      "",
+    )
   }
-  lines.push(
-    renderTable(
-      ["编号", "业务目标", "说明", "使用对象", "决策场景"],
-      view.goals.map((goal) => [
-        cell(goal.code),
-        cell(goal.name),
-        cell(goal.description),
-        cell(goal.users?.join("、")),
-        cell(goal.scenarios?.join("、")),
-      ]),
-    ),
-    "",
-  )
+  lines.push("业务目标与使用对象：", PLACEHOLDER_NEED_INPUT, "")
   return lines
 }
 
-function chapter2(view: DomainView, dataset: OntologyDataset): string[] {
-  if (view.scenes.length === 0) {
-    return ["本体中尚未登记可分析场景（AnalyticScene），本章无法给出场景清单。", ""]
+function chapter2(view: DocView): string[] {
+  if (view.processes.length === 0) {
+    return ["本体平台尚未登记业务过程，本章按用户需求拟写分析场景并标注待确认。", ""]
   }
   return [
     renderTable(
-      ["编号", "分析场景", "说明", "支撑目标", "涉及维度"],
-      view.scenes.map((scene) => [
-        cell(scene.code),
-        cell(scene.name),
-        cell(scene.description),
-        displayIds(dataset, scene.goalIds),
-        displayIds(dataset, scene.dimensionIds),
+      ["过程码", "业务过程", "说明", "所属业务域", "产出指标"],
+      view.processes.map((process) => [
+        cell(process.code),
+        cell(process.name),
+        cell(process.description),
+        cell(process.domainCodes.join("、")),
+        cell(process.producesMetrics.join("、")),
       ]),
     ),
     "",
   ]
 }
 
-function chapter3(view: DomainView, dataset: OntologyDataset): string[] {
+function chapter3(view: DocView): string[] {
   if (view.metrics.length === 0) {
-    return ["本体中该主题域没有指标（Metric），本章无法给出数据指标。", ""]
+    return ["本体清单中没有已发布指标（Metric）。推送需求文档后，后端会按需求生成指标定义提案（approval 待签核）。", ""]
   }
   const lines: string[] = []
   lines.push(
     renderTable(
-      ["指标名称", "实例 ID", "口径", "聚合方式", "来源列（fromField）", "单位", "维度", "更新频率"],
+      ["指标名称", "资产 ID", "口径", "计算方式", "来源表", "来源列", "单位", "更新频率"],
       view.metrics.map((metric) => [
         cell(metric.name),
         `\`${metric.id}\``,
         cell(metric.caliber),
         cell(computationText(metric.computation.kind, metric.computation.agg, metric.computation.formula)),
-        cell(metric.sourceFields.map((field) => field.display).join("、")),
+        cell(metric.sourceTable),
+        cell(metric.sourceFields.join("、")),
         cell(metric.unit),
-        cell(metric.dimensions.map((dimension) => dimension.name).join("、")),
         cell(metric.refresh),
       ]),
     ),
     "",
   )
 
-  // v0.4：ratio 已移除，跨表除法由 expr 承载——列出含除法的表达式指标的除零语义。
   const divisions = view.metrics.filter(
     (metric) => metric.computation.kind === "expr" && (metric.computation.formula ?? "").includes("/"),
   )
@@ -118,35 +109,14 @@ function chapter3(view: DomainView, dataset: OntologyDataset): string[] {
     }
   }
 
-  const derived = view.metrics.filter((metric) => metric.computation.kind === "derived")
-  if (derived.length > 0) {
-    lines.push("### 派生指标", "")
-    for (const metric of derived) {
-      lines.push(
-        `- ${metric.name}：派生自 ${displayIds(dataset, metric.computation.derivedFrom ?? [])}；计算式 ${cell(metric.computation.formula)}`,
-      )
-    }
-    lines.push("")
-  }
-
-  const sla = view.metrics.filter((metric) => metric.sla)
-  if (sla.length > 0) {
-    lines.push(
-      "### 指标级 SLA",
-      "",
-      renderTable(["指标", "SLA"], sla.map((metric) => [cell(metric.name), cell(metric.sla)])),
-      "",
-    )
-  }
-
   const grain = view.metrics.filter((metric) => metric.grain || metric.timeField)
   if (grain.length > 0) {
     lines.push(
       "### 统计粒度与时间字段",
       "",
       renderTable(
-        ["指标", "粒度", "时间字段"],
-        grain.map((metric) => [cell(metric.name), cell(metric.grain), cell(metric.timeField)]),
+        ["指标", "粒度", "时间字段", "可加性"],
+        grain.map((metric) => [cell(metric.name), cell(metric.grain), cell(metric.timeField), cell(metric.additivity)]),
       ),
       "",
     )
@@ -154,34 +124,52 @@ function chapter3(view: DomainView, dataset: OntologyDataset): string[] {
   return lines
 }
 
-function chapter4(view: DomainView): string[] {
+function chapter4(view: DocView): string[] {
   if (view.tables.length === 0) {
-    return ["该主题域没有包含任何来源表（contains），无法给出数据范围。", ""]
+    return ["本次装载没有库表（SourceEntity），无法给出数据范围。", ""]
   }
   const lines: string[] = []
-  lines.push(
-    renderTable(
-      ["来源表", "表类型", "说明", "字段数"],
-      view.tables.map((table) => [cell(table.display), cell(table.kind), cell(table.comment), String(table.fields.length)]),
-    ),
-    "",
-  )
+  const byDb = new Map<string, DocView["tables"]>()
   for (const table of view.tables) {
+    const key = table.db ?? "（未分组）"
+    const bucket = byDb.get(key) ?? []
+    bucket.push(table)
+    byDb.set(key, bucket)
+  }
+  for (const [db, tables] of byDb) {
+    lines.push(`### 库 ${db}`, "")
     lines.push(
-      `### ${table.display}${table.kind ? `（${table.kind}）` : ""}`,
+      renderTable(
+        ["来源表", "表类型", "说明", "字段数"],
+        tables.map((table) => [cell(table.display), cell(table.kind), cell(table.comment), String(table.fields.length)]),
+      ),
       "",
-      table.comment ? `${table.comment}\n` : "",
-      table.fields.length === 0
-        ? "（该表没有 SourceField 实体）"
-        : renderTable(
-            ["字段", "类型", "可空", "说明"],
-            table.fields.map((field) => [
-              cell(field.column),
-              cell(field.type),
-              field.nullable === undefined ? "—" : field.nullable ? "是" : "否",
-              cell(field.comment),
-            ]),
-          ),
+    )
+    for (const table of tables) {
+      lines.push(
+        `#### ${table.display}${table.kind ? `（${table.kind}）` : ""}`,
+        "",
+        table.comment ? `${table.comment}\n` : "",
+        table.fields.length === 0
+          ? "（该表没有字段信息，可在平台「库表信息」手动补录）"
+          : renderTable(["字段", "类型", "可空", "说明（含主键/外键标注）"], table.fields.map(fieldCell)),
+        "",
+      )
+    }
+  }
+
+  if (view.tasks.length > 0) {
+    lines.push("### 现有加工任务拓扑（DataTask）", "")
+    lines.push(
+      renderTable(
+        ["任务", "读取表", "写出表", "依赖任务"],
+        view.tasks.map((task) => [
+          cell(task.jobId ? `${task.jobId.namespace ?? ""}/${task.jobId.jobName ?? ""}` : task.id),
+          cell(task.reads.join("、")),
+          cell(task.writes.join("、")),
+          cell(task.dependsOn.join("、")),
+        ]),
+      ),
       "",
     )
   }
@@ -189,29 +177,14 @@ function chapter4(view: DomainView): string[] {
   return lines
 }
 
-function chapter5(view: DomainView): string[] {
+function chapter5(view: DocView): string[] {
   const lines: string[] = []
-  if (view.timeRequirements.length === 0) {
-    lines.push("本体中未登记域级时效要求（TimeRequirement）。", "")
+  const refreshes = view.metrics.filter((metric) => metric.refresh)
+  if (refreshes.length === 0) {
+    lines.push("本体指标未声明更新频率（refresh）；时效要求需按用户需求补写。", "")
   } else {
     lines.push(
-      renderTable(
-        ["编号", "产出时限", "更新频率", "最大延迟", "说明"],
-        view.timeRequirements.map((item) => [
-          cell(item.code ?? item.id),
-          cell(item.deadline),
-          cell(item.refresh),
-          cell(item.latency),
-          cell(item.description),
-        ]),
-      ),
-      "",
-    )
-  }
-  const refreshes = view.metrics.filter((metric) => metric.refresh)
-  if (refreshes.length > 0) {
-    lines.push(
-      "指标级更新频率（仅供对齐，不替代域级时效要求）：",
+      "指标级更新频率（汇总为调度建议）：",
       "",
       renderTable(
         ["指标", "更新频率", "SLA"],
@@ -220,111 +193,74 @@ function chapter5(view: DomainView): string[] {
       "",
     )
   }
-  return lines
-}
-
-function chapter6(view: DomainView, dataset: OntologyDataset): string[] {
-  const lines: string[] = []
-  if (view.deliveryObjects.length === 0) {
-    lines.push("本体中尚未登记交付对象（DeliveryObject）。", "")
-  } else {
+  const scheduled = view.tasks.filter((task) => task.reads.length > 0 || task.writes.length > 0)
+  if (scheduled.length > 0) {
+    lines.push("现有任务调度（来源 DataTask 拓扑，仅作时效对齐参考）：", "")
     lines.push(
       renderTable(
-        ["编号", "交付对象", "分层", "说明", "物化指标"],
-        view.deliveryObjects.map((item) => [
-          cell(item.code),
-          cell(item.name),
-          cell(item.layer),
-          cell(item.description),
-          displayIds(dataset, item.metricIds),
+        ["任务", "读取表", "写出表"],
+        scheduled.map((task) => [
+          cell(task.jobId ? String(task.jobId.jobName ?? task.id) : task.id),
+          cell(task.reads.join("、")),
+          cell(task.writes.join("、")),
         ]),
       ),
       "",
     )
   }
-  lines.push("### 使用方", "", PLACEHOLDER_NEED_INPUT, "")
+  lines.push("产出时限与最大延迟：", PLACEHOLDER_NEED_INPUT, "")
   return lines
 }
 
-function chapter7(view: DomainView, dataset: OntologyDataset): string[] {
+function chapter6(): string[] {
+  return ["交付对象与使用方需按用户需求补写（本体不再登记 DeliveryObject）。", "", "### 使用方", "", PLACEHOLDER_NEED_INPUT, ""]
+}
+
+function chapter7(view: DocView): string[] {
   const lines: string[] = []
-  if (view.qualityRules.length === 0) {
-    lines.push("本体中该主题域没有质量检查规则（QualityRule）。", "")
+  if (view.cleaningRules.length === 0) {
+    lines.push("本体清单中没有清洗规则（CleaningRule）；推送需求文档后，后端会按需求生成清洗规则提案（approval 待签核）。", "")
   } else {
     lines.push(
       renderTable(
-        ["规则类型", "级别", "作用对象", "失败处置", "说明"],
-        view.qualityRules.map((rule) => [
-          cell(rule.ruleType),
-          cell(rule.severity),
-          displayIds(dataset, rule.targetIds),
-          cell(rule.remediation.action),
-          cell(rule.description),
+        ["规则资产", "要点"],
+        view.cleaningRules.map((rule) => [
+          `\`${rule.id}\``,
+          cell(summarizePayload(rule.payload)),
         ]),
       ),
       "",
     )
-    const missing = view.qualityRules.filter((rule) => !rule.remediation.action)
-    if (missing.length > 0) {
-      lines.push(
-        `以下 ${missing.length} 条规则未声明失败处置（remediation），按不可执行处理：${missing
-          .map((rule) => rule.ruleType ?? rule.id)
-          .join("、")}`,
-        "",
-      )
-    }
   }
-  const manifest = dataset.manifest
-  if (manifest && (manifest.gate.shapesUnknown || manifest.unverifiedScope.length > 0)) {
-    lines.push(
-      "### 质量摘要缺口",
-      "",
-      `- shapes 校验：${manifest.gate.shapesUnknown ? "未执行（shapes 缺失）" : "已执行"}`,
-      `- 未验证实体：${manifest.unverifiedScope.length} 个`,
-      "",
-    )
-  }
+  lines.push("质量检查要求（触发条件 / 兜底动作 / 升级路径）：", PLACEHOLDER_NEED_INPUT, "")
   return lines
 }
 
-function chapter8(view: DomainView, dataset: OntologyDataset): string[] {
-  if (view.acceptance.length === 0) {
-    return ["本体中该主题域没有验收项（AcceptanceItem）。", ""]
+function summarizePayload(payload: Record<string, unknown>): string {
+  const parts: string[] = []
+  for (const [key, value] of Object.entries(payload)) {
+    if (value === null || value === undefined || value === "") continue
+    const text = typeof value === "object" ? JSON.stringify(value) : String(value)
+    parts.push(`${key}=${text.slice(0, 80)}`)
   }
-  return [
-    renderTable(
-      ["编号", "验收项", "门槛", "优先级", "覆盖指标"],
-      view.acceptance.map((item) => [
-        cell(item.code),
-        cell(item.name),
-        cell(item.threshold ?? item.criterion),
-        cell(item.priority),
-        displayIds(dataset, item.metricIds),
-      ]),
-    ),
-    "",
-  ]
+  return parts.join("；").slice(0, 200) || EMPTY
 }
 
-function questionLine(question: QuestionView, dataset: OntologyDataset): string {
-  const flags = [question.blocking ? "【阻断】" : "", question.owner ? `（负责人：${question.owner}）` : ""].join("")
+function chapter8(): string[] {
+  return ["优先级与验收标准需按用户需求补写（验收标准会随需求存后端，不进本体）。", "", PLACEHOLDER_NEED_INPUT, ""]
+}
+
+function questionLine(question: QuestionView): string {
+  const flags = [question.blocking ? "【阻断】" : ""].join("")
   const code = question.code ? `[${question.code}] ` : ""
-  const affects = question.affects.length > 0 ? `；影响：${displayIds(dataset, question.affects)}` : ""
+  const affects = question.affects.length > 0 ? `；影响：${question.affects.join("、")}` : ""
   return `- ${flags}${code}${question.question}${affects}`
 }
 
-function chapter9(view: DomainView, dataset: OntologyDataset): string[] {
+function chapter9(view: DocView): string[] {
   const merged: QuestionView[] = [
     ...view.questions,
     ...view.gaps.map((gap) => ({
-      code: gap.code,
-      question: gap.question,
-      category: gap.category,
-      blocking: gap.blocking,
-      affects: gap.affects,
-      source: "derived" as const,
-    })),
-    ...datasetGaps(dataset).map((gap) => ({
       code: gap.code,
       question: gap.question,
       category: gap.category,
@@ -356,24 +292,24 @@ function chapter9(view: DomainView, dataset: OntologyDataset): string[] {
     if (!bucket || bucket.length === 0) continue
     lines.push(`### ${categoryLabel(category)}`, "")
     for (const question of bucket.sort((a, b) => Number(b.blocking) - Number(a.blocking))) {
-      lines.push(questionLine(question, dataset))
+      lines.push(questionLine(question))
     }
     lines.push("")
   }
   return lines
 }
 
-export function renderChapters(view: DomainView, dataset: OntologyDataset): RenderedChapter[] {
+export function renderChapters(view: DocView): RenderedChapter[] {
   const builders: Record<number, () => string[]> = {
-    1: () => chapter1(view, dataset),
-    2: () => chapter2(view, dataset),
-    3: () => chapter3(view, dataset),
+    1: () => chapter1(view),
+    2: () => chapter2(view),
+    3: () => chapter3(view),
     4: () => chapter4(view),
     5: () => chapter5(view),
-    6: () => chapter6(view, dataset),
-    7: () => chapter7(view, dataset),
-    8: () => chapter8(view, dataset),
-    9: () => chapter9(view, dataset),
+    6: () => chapter6(),
+    7: () => chapter7(view),
+    8: () => chapter8(),
+    9: () => chapter9(view),
   }
   return CHAPTERS.map((chapter) => ({
     id: chapter.id,
@@ -382,28 +318,34 @@ export function renderChapters(view: DomainView, dataset: OntologyDataset): Rend
   }))
 }
 
-export function renderDomainDoc(
-  view: DomainView,
-  dataset: OntologyDataset,
+export function renderDocDoc(
+  view: DocView,
+  model: OntologyModel,
   options: { generatedAt?: string } = {},
 ): string {
   const generatedAt = options.generatedAt ?? new Date().toISOString()
+  const filterParts = [
+    model.filters?.keyword ? `keyword=${model.filters.keyword}` : null,
+    model.filters?.database ? `database=${model.filters.database}` : null,
+    model.filters?.cluster ? `cluster=${model.filters.cluster}` : null,
+  ].filter(Boolean)
   const header = [
-    `# ${view.name} 开发需求`,
+    `# ${view.dirName} 开发需求`,
     "",
-    `> 生成方式：dataforge 本体发布快照只读投影（req-doc 2.0，不写回本体）  `,
-    `> 数据版本：snapshot \`${dataset.snapshotId}\` / instanceVersion ${cell(dataset.instanceVersion)} / release ${cell(dataset.releaseVersion)}  `,
-    `> 数据状态：${dataset.status}（快照完整性 ${dataset.integrity}，manifest 门禁 ${dataset.gating}，来源 ${dataset.resolvedBy}）  `,
+    `> 生成方式：dataforge 本体生命周期清单只读投影（req-doc ${KIT_VERSION}，推送需求文档后由后端生成提案）  `,
+    `> 模型版本：modelVersion \`${model.modelVersion}\` / manifestHash \`${cell(model.manifestHash)}\`  `,
+    `> 清单发布时间：${cell(model.publishedAt)} / 清单条目 ${cell(model.entryCount)}  `,
+    `> 装载范围：表 ${model.tables.length}/${model.tableTotal}${filterParts.length > 0 ? `（过滤：${filterParts.join("，")}）` : ""}，指标 ${model.metrics.length}/${model.metricTotal}，业务域 ${view.domains.length}，业务过程 ${view.processes.length}  `,
     `> 生成时间：${generatedAt}`,
     "",
   ]
-  if (dataset.status !== "ok") {
+  if (model.truncated || model.issues.some((issue) => issue.severity === "warning")) {
     header.push(
-      `> 注意：本次快照未达到 ok 状态，未验证/未覆盖范围见第 9 章；下游不得据此宣称已全量校验。`,
+      `> 注意：本次装载存在截断或未完整读取的范围（见第 9 章），下游不得据此宣称已全量校验。`,
       "",
     )
   }
-  const sections = renderChapters(view, dataset).map((chapter) => [
+  const sections = renderChapters(view).map((chapter) => [
     `## ${chapter.id}. ${chapter.title}`,
     "",
     ...chapter.lines,

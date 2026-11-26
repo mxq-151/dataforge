@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest"
-import { buildDomainView } from "./model"
-import { renderDomainDoc, splitChapters } from "./render"
-import { salesDataset } from "./testdata"
+import { buildDocView } from "./model"
+import { renderDocDoc, splitChapters } from "./render"
+import { salesModel } from "./testdata"
 
 function render() {
-  const dataset = salesDataset()
-  const view = buildDomainView(dataset, dataset.domains[0], "销售")
-  return { dataset, view, doc: renderDomainDoc(view, dataset, { generatedAt: "2026-11-25T00:00:00.000Z" }) }
+  const model = salesModel()
+  const view = buildDocView(model, "销售")
+  return { model, view, doc: renderDocDoc(view, model, { generatedAt: "2026-11-26T00:00:00.000Z" }) }
 }
 
 describe("9 章渲染", () => {
-  it("输出固定 9 章标题与数据版本头", () => {
+  it("输出固定 9 章标题与模型版本头", () => {
     const { doc } = render()
     for (const [index, title] of [
       "需求背景",
@@ -25,44 +25,59 @@ describe("9 章渲染", () => {
     ].entries()) {
       expect(doc).toContain(`## ${index + 1}. ${title}`)
     }
-    expect(doc).toContain("snapshot `snap-1`")
-    expect(doc).toContain("manifest 门禁 ok")
+    expect(doc).toContain("modelVersion `7`")
+    expect(doc).toContain("manifestHash `sha256:abc`")
   })
 
-  it("第 3 章使用契约规定的列顺序并带实例 ID", () => {
+  it("第 3 章使用契约规定的列顺序并带资产 ID", () => {
     const { doc } = render()
-    expect(doc).toContain("| 指标名称 | 实例 ID | 口径 | 聚合方式 | 来源列（fromField） | 单位 | 维度 | 更新频率 |")
-    expect(doc).toContain("| 成交总额 | `m:gmv` | 支付成功订单金额之和 | sum | dw.orders.amount | 元 | 渠道 | T+1 |")
+    expect(doc).toContain("| 指标名称 | 资产 ID | 口径 | 计算方式 | 来源表 | 来源列 | 单位 | 更新频率 |")
+    expect(doc).toContain("| 成交总额 | `metric:dw/gmv` | 支付成功订单金额之和 | sum | orders | amount | 元 | T+1 |")
     expect(doc).toContain("### 含除法的表达式指标（除零语义）")
     expect(doc).toContain("空值处理：分母为 0 时置空")
   })
 
-  it("第 4 章按表给出字段清单，加工步骤留待用户输入", () => {
+  it("第 4 章按库分组给出字段清单（含主键标注），加工步骤留待用户输入", () => {
     const { doc } = render()
-    expect(doc).toContain("### dw.orders（fact）")
-    expect(doc).toContain("| order_id | bigint | 否 | 订单ID |")
+    expect(doc).toContain("### 库 dw")
+    expect(doc).toContain("#### dw.orders（fact）")
+    expect(doc).toContain("| order_id | bigint | 否 | PK；订单ID |")
+    expect(doc).toContain("| dt | date | 否 | 分区；日期分区 |")
+    expect(doc).toContain("### 现有加工任务拓扑（DataTask）")
     expect(doc).toContain("### 加工步骤")
     expect(doc).toContain("需用户提供该章节内容")
+  })
+
+  it("第 1/2/7 章使用业务域/业务过程/清洗规则素材", () => {
+    const { doc } = render()
+    expect(doc).toContain("| sales | 销售 | 成交与支付 |")
+    expect(doc).toContain("| order-pay | 订单支付过程 | 从下单到支付完成 | sales、payment | GMV |")
+    expect(doc).toContain("cleaningrule:dw/order-cleanup")
   })
 
   it("第 9 章按固定分类顺序渲染并标注阻断", () => {
     const { doc } = render()
     const section = splitChapters(doc).get(9)!
-    expect(section.indexOf("### 口径定义")).toBeGreaterThan(0)
-    expect(section).toContain("【阻断】")
-    expect(section).toContain("渠道口径是否包含自然流量？")
-    expect(section).toContain("影响：渠道")
+    expect(section).toContain("本期无待确认问题")
+
+    const broken = salesModel({
+      issues: [{ code: "E_MODEL_EMPTY_SCOPE", severity: "blocking", message: "装载结果没有任何库表与指标" }],
+    })
+    const brokenDoc = renderDocDoc(buildDocView(broken, "销售"), broken, { generatedAt: "2026-11-26T00:00:00.000Z" })
+    const brokenSection = splitChapters(brokenDoc).get(9)!
+    expect(brokenSection).toContain("【阻断】")
+    expect(brokenSection).toContain("E_MODEL_EMPTY_SCOPE")
   })
 
-  it("非 ok 快照在文档头保留未验证提示", () => {
-    const dataset = salesDataset()
-    dataset.status = "partial"
-    dataset.gating = "partial"
-    dataset.issues = [{ code: "E_UNVERIFIED_SCOPE", severity: "warning", message: "1 个实体失效暂缓", entityIds: ["t:orders"] }]
-    const view = buildDomainView(dataset, dataset.domains[0], "销售")
-    const doc = renderDomainDoc(view, dataset, { generatedAt: "2026-11-25T00:00:00.000Z" })
-    expect(doc).toContain("未达到 ok 状态")
-    expect(doc).toContain("E_UNVERIFIED_SCOPE")
+  it("装载有告警/截断时文档头保留未完整提示，issue 进入第 9 章", () => {
+    const model = salesModel({
+      truncated: true,
+      issues: [{ code: "E_TABLES_TRUNCATED", severity: "warning", message: "库表清单共 500 张，本次只装载 200 张" }],
+    })
+    const view = buildDocView(model, "销售")
+    const doc = renderDocDoc(view, model, { generatedAt: "2026-11-26T00:00:00.000Z" })
+    expect(doc).toContain("截断或未完整读取的范围")
+    expect(doc).toContain("E_TABLES_TRUNCATED")
   })
 
   it("重复渲染同样输入得到逐章一致的内容", () => {

@@ -14,6 +14,9 @@
  *    供展示层渲染成一行摘要。
  *
  * 新增 AgentKit command 时，只需在 COMMAND_TEMPLATES 里补一条指纹 + 标签。
+ * **改版 command 模板时必须同步对应指纹**（2026-11-26 write-req 3.1.0 改版把
+ * 「S0→S1→S2→S3 执行」改成「写审循环执行」，指纹未同步导致整段模板原文渲染，
+ * 用户输入被淹没——指纹选取应避开容易随流程演进的编号/步骤名，选稳定概念词）。
  */
 
 /** AgentKit 目前会经 session.command 发送的命令 */
@@ -40,7 +43,9 @@ interface CommandTemplate {
 const COMMAND_TEMPLATES: CommandTemplate[] = [
   {
     command: 'write-req',
-    signature: '按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步',
+    // 3.1.0 起执行段为「写审循环」（旧指纹「S0→S1→S2→S3 执行」随改版失配已更新）；
+    // 「写审循环」是 req-doc 的核心机制名，比步骤编号稳定。
+    signature: '按 `doc-orchestrator` 的写审循环执行，不要跳步',
     label: '业务名称：',
     fencedMarker: '业务名称与需求描述：'
   },
@@ -200,6 +205,21 @@ export function parseDiagnosisArgument(argument: string): DiagnosisPromptSummary
 }
 
 /**
+ * 清理 fenced 载荷里模板自带的空标签占位行。
+ *
+ * write-req 的模板载荷是「业务名称：\\n需求描述：\\n<用户输入>」：用户没填业务名
+ * 时前两行是空占位，原样展示会让用户以为输出了多余内容。只剔除「标签行且冒号后
+ * 无内容」的行；有值（如「业务名称：门店零售」）或剔除后变空的，保持原样。
+ */
+function stripEmptyLabelLines(argument: string): string {
+  const lines = argument.replace(/\r\n?/g, '\n').split('\n');
+  const filtered = lines.filter(line => !/^\s*[^：]{1,16}：\s*$/.test(line));
+  const cleaned = filtered.join('\n').trim();
+  // 过滤后没有剩余内容（全是空标签）时宁可不清理，也不给空串
+  return cleaned || argument.trim();
+}
+
+/**
  * 判断一条 user message 是否是命令模板展开的产物，并解析出可展示的部分。
  * 返回 null 表示「正常用户输入」，调用方按原样渲染。
  */
@@ -212,7 +232,7 @@ export function parseInjectedCommandText(text: string | null | undefined): Injec
   const template = COMMAND_TEMPLATES.find(item => raw.includes(item.signature));
   if (!template) return null;
 
-  const argument =
+  const extracted =
     template.command === 'diag-task'
       ? extractArgument(raw)
       : template.fencedMarker
@@ -221,6 +241,9 @@ export function parseInjectedCommandText(text: string | null | undefined): Injec
         : template.label
           ? extractLabeledArgument(raw, template.label)
           : null;
+  if (!extracted) return null;
+  // fenced 载荷（write-req 两段式输入）剔除模板自带的空标签占位行，只展示用户输入
+  const argument = template.fencedMarker ? stripEmptyLabelLines(extracted) : extracted;
   if (!argument) return null;
 
   return {

@@ -1,14 +1,13 @@
 /** 交付映射（前端查看器契约）与 handoff.json v2（下游统一指针）构建。 */
-import type { JsonObject, OntologyDataset } from "../../shared/lib/dataset"
-import { datasetSummary } from "../../shared/lib/dataset"
+import type { JsonObject } from "../../shared/lib/ontology"
 import { REQUIREMENT_DOCS_DIR } from "./constants"
-import type { DomainView } from "./model"
+import type { DocView } from "./model"
 
-export function buildDeliveryMap(view: DomainView, dataset: OntologyDataset): JsonObject {
+export function buildDeliveryMap(view: DocView, modelSummary: JsonObject): JsonObject {
   return {
-    version: 1,
-    domain: { code: view.code, name: view.name, dirName: view.dirName, weak: view.weak },
-    dataset: datasetSummary(dataset),
+    version: 2,
+    doc: { dirName: view.dirName, modelVersion: view.modelVersion },
+    model: modelSummary,
     tables: view.tables.map((table) => ({
       entityId: table.id,
       db: table.db ?? null,
@@ -21,6 +20,10 @@ export function buildDeliveryMap(view: DomainView, dataset: OntologyDataset): Js
         column: field.column,
         type: field.type ?? null,
         nullable: field.nullable ?? null,
+        isPrimaryKey: field.isPrimaryKey ?? false,
+        isPartition: field.isPartition ?? false,
+        referencedTable: field.referencedTable ?? null,
+        referencedColumn: field.referencedColumn ?? null,
         comment: field.comment ?? null,
         ordinal: field.ordinal ?? null,
       })),
@@ -29,64 +32,60 @@ export function buildDeliveryMap(view: DomainView, dataset: OntologyDataset): Js
     metrics: view.metrics.map((metric) => ({
       entityId: metric.id,
       code: metric.code,
-      shortName: metric.shortName,
+      shortName: metric.code,
       name: metric.name,
-      domainCode: metric.domainCode ?? view.code,
+      domainCode: null,
       caliber: metric.caliber ?? null,
-      formula: metric.caliber ?? metric.computation.formula ?? null,
+      formula: metric.computation.formula ?? metric.caliber ?? null,
       unit: metric.unit ?? null,
       timeField: metric.timeField ?? null,
       refresh: metric.refresh ?? null,
       grain: metric.grain ?? null,
       sla: metric.sla ?? null,
       sourceTable: metric.sourceTable ?? null,
-      sourceFields: metric.sourceFields.map((field) => ({
-        entityId: field.id,
-        table: field.tableName,
-        column: field.column,
-        display: field.display,
-      })),
-      dimensions: metric.dimensions.map((dimension) => ({
-        entityId: dimension.id,
-        code: dimension.code,
-        name: dimension.name,
-        dimType: dimension.dimType ?? null,
+      sourceFields: metric.sourceFields.map((column) => ({
+        entityId: null,
+        table: metric.sourceTable ?? null,
+        column,
+        display: metric.sourceTable ? `${metric.sourceTable}.${column}` : column,
       })),
       computation: {
         kind: metric.computation.kind,
         agg: metric.computation.agg ?? null,
         formula: metric.computation.formula ?? null,
-        joinPath: metric.computation.joinPath ?? null,
-        numerator: metric.computation.numerator ?? null,
-        denominator: metric.computation.denominator ?? null,
         nullHandling: metric.computation.nullHandling ?? null,
-        derivedFrom: metric.computation.derivedFrom ?? [],
+        operands: metric.computation.operands ?? null,
+        derivedFrom: [],
       },
     })),
-    deliveryObjects: view.deliveryObjects.map((item) => ({
-      entityId: item.id,
-      code: item.code,
-      name: item.name,
-      layer: item.layer ?? null,
-      description: item.description ?? null,
-      metricIds: item.metricIds,
+    domains: view.domains.map((domain) => ({
+      code: domain.code,
+      name: domain.name,
+      description: domain.description ?? null,
     })),
-    qualityRules: view.qualityRules.map((rule) => ({
+    processes: view.processes.map((process) => ({
+      code: process.code,
+      name: process.name,
+      description: process.description ?? null,
+      domainCodes: process.domainCodes,
+      producesMetrics: process.producesMetrics,
+    })),
+    terms: view.terms.map((term) => ({
+      code: term.code,
+      name: term.name,
+      domainCode: term.domainCode ?? null,
+      ambiguous: term.ambiguous ?? false,
+    })),
+    cleaningRules: view.cleaningRules.map((rule) => ({
       entityId: rule.id,
-      ruleType: rule.ruleType ?? null,
-      severity: rule.severity ?? null,
-      description: rule.description ?? null,
-      targetIds: rule.targetIds,
-      remediation: rule.remediation,
+      payload: rule.payload,
     })),
-    acceptance: view.acceptance.map((item) => ({
-      entityId: item.id,
-      code: item.code,
-      name: item.name,
-      criterion: item.criterion ?? null,
-      threshold: item.threshold ?? null,
-      priority: item.priority ?? null,
-      metricIds: item.metricIds,
+    tasks: view.tasks.map((task) => ({
+      entityId: task.id,
+      jobId: task.jobId ?? null,
+      reads: task.reads,
+      writes: task.writes,
+      dependsOn: task.dependsOn,
     })),
     openQuestions: [...view.questions, ...view.gaps].map((item) => ({
       code: "code" in item ? item.code ?? null : null,
@@ -110,33 +109,22 @@ export type HandoffDomainInput = {
   weak: boolean
 }
 
+/** handoff v2 契约（前端 delivery-map 服务读取）：domains 数组兼容保留，单文档即单条目。 */
 export function buildHandoff(input: {
   runId: string
-  projectKey: string
   businessName: string
-  domains: HandoffDomainInput[]
-  dataset: OntologyDataset
+  doc: HandoffDomainInput
+  model: JsonObject
   finalizedAt: string
 }): JsonObject {
   return {
     version: 2,
     kit: "req-doc",
     runId: input.runId,
-    projectKey: input.projectKey,
     businessName: input.businessName,
     docDir: REQUIREMENT_DOCS_DIR,
-    dataset: datasetSummary(input.dataset),
-    domains: input.domains,
+    model: input.model,
+    domains: [input.doc],
     finalizedAt: input.finalizedAt,
   }
-}
-
-/** handoff 域名去重（同名域以域码区分，避免下游按 dir 读取时撞车）。 */
-export function uniqueHandoffDomains(domains: HandoffDomainInput[]): HandoffDomainInput[] {
-  const seen = new Map<string, number>()
-  return domains.map((domain) => {
-    const count = seen.get(domain.dir) ?? 0
-    seen.set(domain.dir, count + 1)
-    return count === 0 ? domain : { ...domain, dir: `${domain.dir}-${domain.code}` }
-  })
 }

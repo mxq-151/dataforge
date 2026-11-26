@@ -1,7 +1,7 @@
 /**
- * S4：结构审查 + 只读图校验。输出 review-report.md / review.json，给出阻断与提示清单。
+ * S4：结构审查 + 可选只读图校验。输出 review-report.md / review.json，给出阻断与提示清单。
  *
- * 结构检查完全基于快照重算（不信任已落盘文档），因此改快照后重跑即可发现漂移。
+ * 结构检查完全基于清单重算（不信任已落盘文档），因此清单更新后重跑即可发现漂移。
  */
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
@@ -11,19 +11,19 @@ import fs from "node:fs"
 import { writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { validateGraph } from "../../shared/lib/ontology"
-import { datasetSummary } from "../../shared/lib/dataset"
-import { datasetBlockers, domainDirs, loadFromRun } from "../lib/access"
-import { buildDomainView } from "../lib/model"
+import { modelSummary } from "../lib/model-load"
+import { loadFromRun, modelBlockerList } from "../lib/access"
+import { buildDocView } from "../lib/model"
 import { domainDocPath } from "../lib/constants"
 import { deliveryMapPath, readRun, reviewsDir } from "../lib/run"
+import { lintDocBody } from "../lib/doc-lint"
 import { summarizeFindings, type Finding } from "../lib/findings"
 
 const def = tool({
   description:
-    "S4：结构审查（重算本体视图，检查文档/交付映射缺失、指标计算契约、域缺口、阻断问题），可选调用只读图校验补充建议性违规。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
+    "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章计数/编号复用/产出双声明/可落地指标交付归属/除零语义覆盖），可选只读图校验。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
   args: {
-    runId: z.string().min(1).describe("req-dataset 返回的 runId"),
-    domainCode: z.string().optional().describe("只审查单个主题域；缺省审查全部域"),
+    runId: z.string().min(1).describe("req-model 返回的 runId"),
     checkGraph: z.boolean().optional().describe("额外调用 /ontology/v1/graph/validate 做建议性校验（不阻断）"),
   },
   async execute(args, context) {
@@ -33,92 +33,91 @@ const def = tool({
       if (!state) return toolFail("E_RUN_NOT_FOUND", `未找到 run：${args.runId}`)
       const loaded = await loadFromRun(root, state)
       if (!loaded.ok) return loaded.failure
-      const dataset = loaded.dataset
-      if (!dataset.usable) {
-        return toolFail("E_DATASET_UNUSABLE", `快照 ${dataset.snapshotId} 未通过完整性断言`, {
-          blockers: datasetBlockers(dataset),
+      const model = loaded.model
+      const blockers = modelBlockerList(model)
+      if (blockers.length > 0) {
+        return toolFail("E_MODEL_UNUSABLE", `模型清单 modelVersion=${model.modelVersion} 未通过装载断言`, {
+          blockers,
         })
       }
 
       const findings: Finding[] = []
-      for (const issue of dataset.issues) {
+      for (const issue of model.issues) {
         findings.push({
           code: issue.code,
           severity: issue.severity === "blocking" ? "error" : "warning",
           domain: "*",
           message: issue.message,
-          affects: issue.entityIds,
+          affects: issue.assetIds,
         })
       }
 
-      const dirs = domainDirs(dataset)
-      const targets = args.domainCode
-        ? dataset.domains.filter((domain) => domain.code === args.domainCode)
-        : dataset.domains
-      if (args.domainCode && targets.length === 0) {
-        return toolFail("E_DOMAIN_NOT_FOUND", `主题域 ${args.domainCode} 不在快照 ${dataset.snapshotId} 中`)
+      const view = buildDocView(model, state.doc?.dir ?? "待定")
+      for (const gap of view.gaps) {
+        findings.push({
+          code: gap.code,
+          severity: gap.blocking ? "error" : "warning",
+          domain: "*",
+          message: gap.question,
+          affects: gap.affects,
+        })
       }
-
-      for (const domain of targets) {
-        const dirName = dirs.get(domain.code) ?? domain.code
-        const view = buildDomainView(dataset, domain, dirName)
-        for (const gap of view.gaps) {
-          findings.push({
-            code: gap.code,
-            severity: gap.blocking ? "error" : "warning",
-            domain: domain.code,
-            message: gap.question,
-            affects: gap.affects,
-          })
-        }
-        for (const question of view.questions.filter((item) => item.blocking)) {
-          findings.push({
-            code: "E_BLOCKING_QUESTION",
-            severity: "error",
-            domain: domain.code,
-            message: question.question,
-            affects: question.affects,
-          })
-        }
-        const rendered = state.domains[dirName]
-        if (!rendered) {
-          findings.push({
-            code: "E_DOMAIN_NOT_RENDERED",
-            severity: "error",
-            domain: domain.code,
-            message: `主题域 ${domain.name} 还没有渲染产物，finalize 会被拒绝`,
-          })
-          continue
-        }
-        if (!fs.existsSync(domainDocPath(root, dirName))) {
+      const docState = state.doc
+      if (!docState) {
+        findings.push({
+          code: "E_DOC_NOT_RENDERED",
+          severity: "error",
+          domain: "*",
+          message: "本次 run 还没有渲染产物，finalize 会被拒绝",
+        })
+      } else {
+        if (!fs.existsSync(docState.docPath)) {
           findings.push({
             code: "E_DOC_MISSING",
             severity: "error",
-            domain: domain.code,
-            message: `文档不存在：${domainDocPath(root, dirName)}`,
+            domain: "*",
+            message: `文档不存在：${docState.docPath}`,
           })
+        } else {
+          // 文档级确定性 lint（2026-11-27）：本体清单只约束素材接地，叙事自洽
+          // （编号/交叉引用/计数/产出归属）此前零工具校验，全部压在 reviewer 的
+          // LLM 阅读上。这里用纯规则机械捕获高频硬伤，findings 与装载侧合并输出。
+          try {
+            const docBody = fs.readFileSync(docState.docPath, "utf-8")
+            for (const lint of lintDocBody(docBody)) {
+              findings.push({
+                code: lint.code,
+                severity: lint.severity,
+                domain: "doc",
+                message: lint.message,
+                affects: lint.anchors,
+              })
+            }
+          } catch (lintError) {
+            findings.push({
+              code: "E_DOC_LINT_FAILED",
+              severity: "warning",
+              domain: "doc",
+              message: `文档级 lint 执行失败（不阻断）：${lintError instanceof Error ? lintError.message : String(lintError)}`,
+            })
+          }
         }
-        if (!fs.existsSync(deliveryMapPath(root, state.runId, dirName))) {
+        if (!fs.existsSync(deliveryMapPath(root, state.runId, docState.dir))) {
           findings.push({
             code: "E_DELIVERY_MAP_MISSING",
             severity: "error",
-            domain: domain.code,
-            message: `交付映射不存在：${deliveryMapPath(root, state.runId, dirName)}`,
+            domain: "*",
+            message: `交付映射不存在：${docState.deliveryPath}`,
           })
         }
       }
 
       let graph: Record<string, unknown> = { checked: false }
       if (args.checkGraph) {
-        // 后端 stored 模式要求 entityIds / entityTypes / domainCode 至少一个选择器：
-        // 指定域时用 domainCode；审查全部域时改用快照里的实体类型去重集，避免 E_INVALID_REQUEST。
-        const entityTypes = args.domainCode
-          ? undefined
-          : [...new Set(dataset.entities.map((entity) => entity.entityType))].filter(Boolean)
+        // stored 模式要求 entityIds / entityTypes / domainCode 至少一个选择器：用清单实体类型去重集。
+        const entityTypes = [...new Set(["SourceEntity", "SourceField", "Metric"])]
         const graphResult = await validateGraph({
-          projectKey: state.projectKey,
-          domainCode: args.domainCode,
-          entityTypes: entityTypes?.length ? entityTypes : undefined,
+          entityTypes,
           includeShared: true,
         })
         if (graphResult.status === "ok") {
@@ -131,13 +130,13 @@ const def = tool({
             findings.push({
               code: "E_GRAPH_VIOLATION",
               severity: "warning",
-              domain: args.domainCode ?? "*",
+              domain: "*",
               message: String(violation.message ?? violation.description ?? JSON.stringify(violation)),
             })
           }
           graph = {
             checked: true,
-            selector: args.domainCode ? { domainCode: args.domainCode } : { entityTypes },
+            selector: { entityTypes },
             resultState: payload.resultState ?? "unknown",
             violations: violations.length,
             requirements: payload.requirements ?? [],
@@ -162,14 +161,14 @@ const def = tool({
       const reviewJsonPath = path.join(reportDir, "review.json")
       writeJsonAtomic(reviewJsonPath, {
         at: new Date().toISOString(),
-        dataset: datasetSummary(dataset),
+        model: modelSummary(model),
         pass: blocking.length === 0,
         blocking: blocking.length,
         warnings: warnings.length,
         findings,
         graph,
       })
-      writeTextAtomic(reportPath, renderReview(state.runId, dataset.snapshotId, blocking, warnings, graph))
+      writeTextAtomic(reportPath, renderReview(state.runId, model.modelVersion, blocking, warnings, graph))
 
       return toolOk({
         runId: state.runId,
@@ -194,7 +193,7 @@ export default instrumentTool("req-doc", "req-validate", def)
 
 function renderReview(
   runId: string,
-  snapshotId: string,
+  modelVersion: number,
   blocking: Finding[],
   warnings: Finding[],
   graph: Record<string, unknown>,
@@ -203,7 +202,7 @@ function renderReview(
     "# 需求文档审查报告",
     "",
     `- run：${runId}`,
-    `- 快照：${snapshotId}`,
+    `- 模型版本：${modelVersion}`,
     `- 结论：${blocking.length === 0 ? "通过（仍有提示项时请阅读下方）" : "不通过"}`,
     `- 阻断 ${blocking.length} 项，提示 ${warnings.length} 项`,
     "",

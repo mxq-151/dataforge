@@ -1,12 +1,12 @@
-/** req-doc run 状态（procs 目录）。事实源是本体快照 + 渲染产物，这里只存指针。 */
+/** req-doc run 状态（procs 目录）。事实源是本体模型清单 + 渲染产物，这里只存指针。 */
 import path from "node:path"
 import fs from "node:fs"
 import { nowIso, readJson, writeJsonAtomic } from "../../shared/lib/io"
 import { kitRoot, upsertIndexRun, upsertRunMeta } from "../../shared/lib/procs"
 import { makeRunId, procsReqDocRoot } from "./constants"
-import { datasetSummary, type OntologyDataset } from "../../shared/lib/dataset"
+import type { JsonObject } from "../../shared/lib/ontology"
 
-export type DomainRunState = {
+export type DocRunState = {
   name: string
   dir: string
   docPath: string
@@ -17,15 +17,20 @@ export type DomainRunState = {
 }
 
 export type ReqRunState = {
-  version: 1
+  version: 2
   kit: "req-doc"
   runId: string
-  projectKey: string
   businessName: string
   createdAt: string
   updatedAt: string
-  dataset: Record<string, unknown>
-  domains: Record<string, DomainRunState>
+  /** 装载钉定：modelVersion + 过滤条件，重载时原样回放保证不漂移。 */
+  model: {
+    modelVersion?: number
+    filters: { keyword?: string; cluster?: string; database?: string }
+    summary: JsonObject
+  }
+  /** 单文档：一次 run 一份 9 章文档（2026-11-26 起，域目录结构已废）。 */
+  doc?: DocRunState
   finalizedAt?: string
   handoffPath?: string
 }
@@ -52,29 +57,28 @@ export function deliveryMapPath(root: string, runId: string, dirName: string): s
 
 export function createRun(
   root: string,
-  input: { projectKey: string; businessName: string; dataset: OntologyDataset },
+  input: {
+    businessName: string
+    model: { modelVersion?: number; filters: ReqRunState["model"]["filters"]; summary: JsonObject }
+  },
 ): ReqRunState {
   const runId = makeRunId()
   const state: ReqRunState = {
-    version: 1,
+    version: 2,
     kit: "req-doc",
     runId,
-    projectKey: input.projectKey,
     businessName: input.businessName,
     createdAt: nowIso(),
     updatedAt: nowIso(),
-    dataset: datasetSummary(input.dataset),
-    domains: {},
+    model: input.model,
   }
   for (const dir of [evidenceDir(root, runId), outputsDir(root, runId), reviewsDir(root, runId)]) {
     fs.mkdirSync(dir, { recursive: true })
   }
   writeJsonAtomic(runStatePath(root, runId), state)
   upsertRunMeta(root, runId, "req-doc", {
-    projectKey: input.projectKey,
     businessName: input.businessName,
-    snapshotId: input.dataset.snapshotId,
-    instanceVersion: input.dataset.instanceVersion,
+    modelVersion: input.model.modelVersion ?? null,
     status: "running",
   })
   upsertIndexRun(root, runId, "req-doc", undefined, { active: true })

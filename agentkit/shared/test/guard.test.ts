@@ -112,18 +112,18 @@ describe("读闸：日志原文与证据包正文", () => {
 })
 
 describe("业务工具参数闸：拦截 schema 外字段", () => {
-  it("req-dataset 收到 question 时报告多余字段与 expected（历史真实踩坑）", () => {
-    const violation = toolArgsViolation("req-dataset", { projectKey: "test_project", question: "客户画像需求" })
+  it("req-model 收到 question 时报告多余字段与 expected（历史真实踩坑）", () => {
+    const violation = toolArgsViolation("req-model", { businessName: "客户画像", question: "客户画像需求" })
     expect(violation).not.toBeNull()
     expect(violation!.unknown).toEqual(["question"])
-    expect(violation!.expected).toEqual(["projectKey", "snapshotId", "generationId", "businessName"])
+    expect(violation!.expected).toEqual(["businessName", "modelVersion", "keyword", "cluster", "database"])
   })
 
   it("合法参数与未知工具放行", () => {
-    expect(toolArgsViolation("req-dataset", { projectKey: "p", snapshotId: "s" })).toBeNull()
+    expect(toolArgsViolation("req-model", { businessName: "销售" })).toBeNull()
     expect(toolArgsViolation("req-validate", { runId: "r", checkGraph: true })).toBeNull()
     expect(toolArgsViolation("some-unknown-tool", { anything: 1 })).toBeNull()
-    expect(toolArgsViolation("req-dataset", null)).toBeNull()
+    expect(toolArgsViolation("req-model", null)).toBeNull()
   })
 
   it("builder 提案工具只能传 projectKey/requirement", () => {
@@ -137,9 +137,9 @@ describe("业务工具参数闸：拦截 schema 外字段", () => {
     const call = (tool: string, args: Record<string, unknown>) =>
       before({ tool } as never, { args } as never)
 
-    await expect(call("req-dataset", { projectKey: "p", question: "q" })).rejects.toThrow("E_ARG_UNKNOWN")
-    await expect(call("req-dataset", { projectKey: "p", question: "q" })).rejects.toThrow("snapshotId")
-    await expect(call("req-dataset", { projectKey: "p" })).resolves.toBeUndefined()
+    await expect(call("req-model", { businessName: "b", question: "q" })).rejects.toThrow("E_ARG_UNKNOWN")
+    await expect(call("req-model", { businessName: "b", question: "q" })).rejects.toThrow("modelVersion")
+    await expect(call("req-model", { businessName: "b" })).resolves.toBeUndefined()
     await expect(call("task", { description: "d", prompt: "p" })).resolves.toBeUndefined()
   })
 })

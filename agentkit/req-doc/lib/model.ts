@@ -1,25 +1,14 @@
 /**
- * 本体实体 → 单主题域渲染视图。
+ * 本体模型 → 单文档渲染视图。
  *
- * 这里只做「投影」：实体、关系、payload 字段到文档章节需要的结构，所有取值都来自快照；
- * 任何缺失都用 gap 显式暴露，不编造表、列、指标或口径（design §7）。
+ * 2026-11-26 模型改版后不再有 SubjectDomain/contains/inDomain 与需求侧实体
+ * （BusinessGoal/AnalyticScene/Dimension/DeliveryObject/QualityRule/AcceptanceItem/
+ * OpenQuestion/TimeRequirement 均未注册）。这里只做「投影」：库表/字段（含 PK/FK）、
+ * 指标（口径/计算契约）、清洗规则、数据任务拓扑、G2 业务域/业务过程/术语到 9 章结构，
+ * 所有取值都来自 loadModel 装载的清单；任何缺失用 gap 显式暴露，不编造。
  */
-import {
-  asArray,
-  asObject,
-  bool,
-  domainCodeOf,
-  entityById,
-  num,
-  payloadOf,
-  relationTargets,
-  str,
-  tableEntitiesOfDomain,
-  type DatasetIssue,
-  type DomainInfo,
-  type OntologyDataset,
-  type OntologyEntityVO,
-} from "../../shared/lib/dataset"
+import { asObject, bool, num, str } from "../../shared/lib/dataset"
+import type { OntologyModel, TableModel } from "./model-load"
 import { normalizeCategory, type QuestionCategory } from "./constants"
 
 export type FieldView = {
@@ -27,8 +16,12 @@ export type FieldView = {
   column: string
   type?: string
   nullable?: boolean
+  isPrimaryKey?: boolean
+  isPartition?: boolean
   comment?: string
   ordinal?: number
+  referencedTable?: string
+  referencedColumn?: string
 }
 
 export type TableView = {
@@ -41,107 +34,63 @@ export type TableView = {
   fields: FieldView[]
 }
 
-export type FieldRef = {
-  id: string
-  tableId: string
-  tableName: string
-  column: string
-  display: string
-}
-
 export type ComputationView = {
-  /** v0.4 起 computationKinds = [agg, derived, expr]；ratio 已移除（旧形态读作 unknown）。 */
   kind: "agg" | "derived" | "expr" | "unknown"
   agg?: string
   formula?: string
-  joinPath?: string
-  numerator?: string
-  denominator?: string
   nullHandling?: string
-  derivedFrom?: string[]
   operands?: Record<string, unknown>
-  raw?: Record<string, unknown>
 }
 
 export type MetricView = {
   id: string
   code: string
   name: string
-  shortName: string
-  domainCode?: string
   caliber?: string
   unit?: string
   refresh?: string
-  sourceTable?: string
   grain?: string
   timeField?: string
   sla?: string
+  additivity?: string
+  sourceTable?: string
+  sourceFields: string[]
   computation: ComputationView
-  sourceFields: FieldRef[]
-  dimensions: DimensionView[]
-  scenes: string[]
 }
 
-export type DimensionView = {
-  id: string
-  code: string
-  name: string
-  dimType?: string
-  description?: string
-  resolvesTo: string[]
-}
-
-export type DeliveryObjectView = {
-  id: string
-  code: string
-  name: string
-  layer?: string
-  description?: string
-  metricIds: string[]
-}
-
-export type QualityRuleView = {
-  id: string
-  ruleType?: string
-  severity?: string
-  description?: string
-  targetIds: string[]
-  remediation: {
-    action?: string
-    scope?: string
-    trigger?: string
-    fallback?: string
-    escalation?: string
-    defaultValue?: string
-  }
-}
-
-export type AcceptanceView = {
-  id: string
-  code: string
-  name: string
-  criterion?: string
-  threshold?: string
-  priority?: string
-  metricIds: string[]
-}
-
-export type GoalView = {
-  id: string
+export type DomainMetaView = {
   code: string
   name: string
   description?: string
-  users?: string[]
-  scenarios?: string[]
 }
 
-export type SceneView = {
-  id: string
+export type ProcessView = {
   code: string
   name: string
   description?: string
-  goalIds: string[]
-  dimensionIds: string[]
+  domainCodes: string[]
+  producesMetrics: string[]
+  termAnchors: string[]
+}
+
+export type TermView = {
+  code: string
+  name: string
+  domainCode?: string
+  ambiguous?: boolean
+}
+
+export type CleaningRuleView = {
+  id: string
+  payload: Record<string, unknown>
+}
+
+export type TaskView = {
+  id: string
+  jobId?: Record<string, unknown>
+  reads: string[]
+  writes: string[]
+  dependsOn: string[]
 }
 
 export type QuestionView = {
@@ -150,22 +99,11 @@ export type QuestionView = {
   question: string
   category: QuestionCategory
   blocking: boolean
-  owner?: string
-  escalation?: string
   affects: string[]
   source: "ontology" | "derived"
 }
 
-export type TimeRequirementView = {
-  id: string
-  code?: string
-  deadline?: string
-  refresh?: string
-  latency?: string
-  description?: string
-}
-
-export type DomainGap = {
+export type DocGap = {
   code: string
   category: QuestionCategory
   blocking: boolean
@@ -173,256 +111,125 @@ export type DomainGap = {
   affects: string[]
 }
 
-export type DomainView = {
-  code: string
-  name: string
-  description?: string
-  db?: string
-  weak: boolean
-  weakReasons: string[]
+export type DocView = {
   dirName: string
+  modelVersion: number
   tables: TableView[]
   metrics: MetricView[]
-  dimensions: DimensionView[]
-  deliveryObjects: DeliveryObjectView[]
-  goals: GoalView[]
-  scenes: SceneView[]
-  qualityRules: QualityRuleView[]
-  acceptance: AcceptanceView[]
+  cleaningRules: CleaningRuleView[]
+  tasks: TaskView[]
+  domains: DomainMetaView[]
+  processes: ProcessView[]
+  terms: TermView[]
   questions: QuestionView[]
-  timeRequirements: TimeRequirementView[]
-  gaps: DomainGap[]
+  gaps: DocGap[]
 }
 
-function fieldEntityMap(dataset: OntologyDataset): Map<string, { field: OntologyEntityVO; table: OntologyEntityVO }> {
-  const map = new Map<string, { field: OntologyEntityVO; table: OntologyEntityVO }>()
-  for (const entity of dataset.entities) {
-    if (entity.entityType !== "SourceEntity") continue
-    for (const fieldId of relationTargets(entity, "hasField")) {
-      const field = entityById(dataset, fieldId)
-      if (field) map.set(fieldId, { field, table: entity })
-    }
-  }
-  return map
-}
-
-function tableName(entity: OntologyEntityVO): string {
-  const payload = payloadOf(entity)
-  return str(payload.table) ?? str(payload.physicalTable) ?? entity.shortName ?? entity.name ?? entity.entityId
-}
-
-function fieldView(entity: OntologyEntityVO): FieldView {
-  const payload = payloadOf(entity)
+export function tableViewOf(table: TableModel): TableView {
   return {
-    id: entity.entityId,
-    column: str(payload.column) ?? str(payload.name) ?? entity.shortName ?? entity.name ?? entity.entityId,
-    type: str(payload.type) ?? str(payload.dataType),
-    nullable: bool(payload.nullable),
-    comment: str(payload.comment) ?? str(payload.description),
-    ordinal: num(payload.ordinal),
+    id: table.assetId,
+    db: table.db,
+    name: table.name,
+    display: table.display,
+    comment: table.comment,
+    kind: table.kind,
+    fields: table.fields
+      .map((field) => ({ ...field }))
+      .sort(
+        (a, b) =>
+          (a.ordinal ?? Number.MAX_SAFE_INTEGER) - (b.ordinal ?? Number.MAX_SAFE_INTEGER) ||
+          a.column.localeCompare(b.column),
+      ),
   }
 }
 
-function buildTables(dataset: OntologyDataset, domain: DomainInfo): TableView[] {
-  const fieldMap = fieldEntityMap(dataset)
-  const tables = tableEntitiesOfDomain(dataset, domain.code)
-  const byTable = new Map(tables.map((table) => [table.entityId, table]))
-  const ordered: OntologyEntityVO[] = []
-  for (const id of domain.tableIds) {
-    const table = byTable.get(id)
-    if (table) {
-      ordered.push(table)
-      byTable.delete(id)
-    }
-  }
-  ordered.push(...byTable.values())
-
-  return ordered
-    .map((table) => {
-      const payload = payloadOf(table)
-      const fields = relationTargets(table, "hasField")
-        .map((id) => fieldMap.get(id)?.field)
-        .filter((field): field is OntologyEntityVO => Boolean(field))
-        .map(fieldView)
-        .sort((a, b) => (a.ordinal ?? Number.MAX_SAFE_INTEGER) - (b.ordinal ?? Number.MAX_SAFE_INTEGER) || a.column.localeCompare(b.column))
-      const name = tableName(table)
-      const db = str(payload.db) ?? str(payload.database)
-      return {
-        id: table.entityId,
-        db,
-        name,
-        display: db ? `${db}.${name}` : name,
-        comment: str(payload.comment) ?? str(payload.description),
-        kind: str(payload.tableKind) ?? str(payload.kind),
-        fields,
-      } satisfies TableView
-    })
-    .sort((a, b) => a.display.localeCompare(b.display))
-}
-
-function fieldRefs(dataset: OntologyDataset, entity: OntologyEntityVO, relation: string): FieldRef[] {
-  const fieldMap = fieldEntityMap(dataset)
-  return relationTargets(entity, relation)
-    .map((id) => {
-      const hit = fieldMap.get(id)
-      if (!hit) return null
-      const column = str(payloadOf(hit.field).column) ?? hit.field.shortName ?? hit.field.name ?? id
-      const table = tableName(hit.table)
-      const db = str(payloadOf(hit.table).db)
-      return {
-        id,
-        tableId: hit.table.entityId,
-        tableName: table,
-        column,
-        display: db ? `${db}.${table}.${column}` : `${table}.${column}`,
-      } satisfies FieldRef
-    })
-    .filter((item): item is FieldRef => item !== null)
-}
-
-function computationOf(entity: OntologyEntityVO): ComputationView {
-  const payload = payloadOf(entity)
-  const raw = asObject(payload.computation ?? payload.calculation)
-  const kindRaw = str(raw.kind) ?? str(payload.agg)
-  const derived = relationTargets(entity, "derivedFrom")
-  if (!kindRaw && Object.keys(raw).length === 0 && derived.length === 0) {
-    return { kind: "unknown", derivedFrom: derived }
-  }
-  // v0.4：ratio 不再是合法 kind——旧形态读作 unknown（缺口提示改写为 expr）。
-  const kind: ComputationView["kind"] =
-    kindRaw === "agg" || kindRaw === "derived" || kindRaw === "expr"
-      ? kindRaw
-      : payload.agg
-        ? "agg"
-        : derived.length > 0
-          ? "derived"
-          : "unknown"
+export function metricViewOf(metric: {
+  assetId: string
+  code: string
+  name: string
+  caliber?: string
+  unit?: string
+  refresh?: string
+  grain?: string
+  timeField?: string
+  sla?: string
+  additivity?: string
+  sourceTable?: string
+  sourceFields: string[]
+  computation: { kind: "agg" | "derived" | "expr" | "unknown"; agg?: string; formula?: string; nullHandling?: string; operands?: Record<string, unknown> }
+}): MetricView {
   return {
-    kind,
-    agg: str(raw.fn) ?? str(payload.agg),
-    formula: str(raw.formula) ?? str(payload.formula),
-    joinPath: str(raw.joinPath),
-    numerator: str(raw.numerator),
-    denominator: str(raw.denominator),
-    nullHandling: str(raw.nullHandling),
-    derivedFrom: derived.length > 0 ? derived : asArray<string>(raw.derivedFrom),
-    operands: asObject(raw.operands),
-    raw,
+    id: metric.assetId,
+    code: metric.code,
+    name: metric.name,
+    caliber: metric.caliber,
+    unit: metric.unit,
+    refresh: metric.refresh,
+    grain: metric.grain,
+    timeField: metric.timeField,
+    sla: metric.sla,
+    additivity: metric.additivity,
+    sourceTable: metric.sourceTable,
+    sourceFields: metric.sourceFields,
+    computation: metric.computation,
   }
-}
-
-function dimensionOf(dataset: OntologyDataset, entity: OntologyEntityVO): DimensionView {
-  const payload = payloadOf(entity)
-  return {
-    id: entity.entityId,
-    code: str(payload.code) ?? entity.shortName ?? entity.entityId,
-    name: str(payload.name) ?? entity.name ?? str(payload.code) ?? entity.entityId,
-    dimType: str(payload.dimType) ?? str(payload.type),
-    description: str(payload.description),
-    resolvesTo: relationTargets(entity, "resolvesTo")
-      .map((id) => entityById(dataset, id))
-      .filter((item): item is OntologyEntityVO => Boolean(item))
-      .map((item) => tableName(item)),
-  }
-}
-
-function metricOf(dataset: OntologyDataset, entity: OntologyEntityVO): MetricView {
-  const payload = payloadOf(entity)
-  const sourceFields = fieldRefs(dataset, entity, "fromField")
-  const timeFields = fieldRefs(dataset, entity, "timeField")
-  const dimensions = relationTargets(entity, "hasDimension")
-    .map((id) => entityById(dataset, id))
-    .filter((item): item is OntologyEntityVO => Boolean(item))
-    .map((item) => dimensionOf(dataset, item))
-    .sort((a, b) => a.code.localeCompare(b.code))
-  const code = str(payload.code) ?? entity.shortName ?? entity.entityId
-  return {
-    id: entity.entityId,
-    code,
-    name: str(payload.name) ?? entity.name ?? code,
-    shortName: entity.shortName ?? str(payload.shortName) ?? str(payload.name) ?? code,
-    domainCode: domainCodeOf(entity),
-    caliber: str(payload.caliber) ?? str(payload.definition),
-    unit: str(payload.unit),
-    refresh: str(payload.refresh),
-    sourceTable: str(payload.sourceTable) ?? sourceFields[0]?.tableName,
-    grain: str(payload.grain) ?? str(payload.granularity),
-    timeField: timeFields[0]?.display ?? str(payload.timeField),
-    sla: str(payload.sla),
-    computation: computationOf(entity),
-    sourceFields,
-    dimensions,
-    scenes: relationTargets(entity, "serves"),
-  }
-}
-
-function targetsDisplay(dataset: OntologyDataset, ids: string[]): string[] {
-  return ids.map((id) => {
-    const entity = entityById(dataset, id)
-    if (!entity) return id
-    return str(payloadOf(entity).name) ?? entity.name ?? entity.shortName ?? id
-  })
-}
-
-function inDomain(entity: OntologyEntityVO, domain: DomainInfo, domainEntityId?: string): boolean {
-  if (domainCodeOf(entity) === domain.code) return true
-  if (domainEntityId && relationTargets(entity, "inDomain").includes(domainEntityId)) return true
-  return false
-}
-
-function questionViews(dataset: OntologyDataset, entities: OntologyEntityVO[]): QuestionView[] {
-  return entities
-    .map((entity) => {
-      const payload = payloadOf(entity)
-      const affects = [...relationTargets(entity, "affects"), ...relationTargets(entity, "affectsAttribute")]
-      return {
-        id: entity.entityId,
-        code: str(payload.code) ?? entity.shortName,
-        question: str(payload.question) ?? str(payload.description) ?? str(payload.text) ?? "(本体未填写问题描述)",
-        category: normalizeCategory(payload.category),
-        blocking: bool(payload.blocking) === true,
-        owner: str(payload.owner),
-        escalation: str(payload.escalation),
-        affects,
-        source: "ontology" as const,
-      }
-    })
-    .sort((a, b) => Number(b.blocking) - Number(a.blocking) || a.question.localeCompare(b.question))
 }
 
 const COMPUTATION_KINDS = new Set(["agg", "derived", "expr"])
 
-function gapsOf(view: Omit<DomainView, "gaps">): DomainGap[] {
-  const gaps: DomainGap[] = []
-  const push = (gap: DomainGap) => {
+/** 模型级缺口：装载 issues 里影响文档可信度的部分（第 9 章与审查报告共用）。 */
+export function modelGaps(model: OntologyModel): DocGap[] {
+  const gaps: DocGap[] = []
+  for (const issue of model.issues) {
+    if (
+      issue.code === "E_TABLES_TRUNCATED" ||
+      issue.code === "E_METRICS_TRUNCATED" ||
+      issue.code === "E_PINNED_HISTORY" ||
+      issue.code === "E_METRIC_DETAILS_PARTIAL"
+    ) {
+      gaps.push({
+        code: issue.code,
+        category: "data-availability",
+        blocking: false,
+        question: issue.message,
+        affects: issue.assetIds ?? [],
+      })
+    }
+    if (issue.code === "E_MODEL_EMPTY_SCOPE") {
+      gaps.push({
+        code: issue.code,
+        category: "data-availability",
+        blocking: true,
+        question: issue.message,
+        affects: [],
+      })
+    }
+  }
+  return gaps
+}
+
+function gapsOf(view: Omit<DocView, "gaps">): DocGap[] {
+  const gaps: DocGap[] = []
+  const push = (gap: DocGap) => {
     if (!gaps.some((item) => item.code === gap.code && item.question === gap.question)) gaps.push(gap)
   }
 
-  if (view.weak) {
+  if (view.domains.length === 0) {
     push({
-      code: "E_WEAK_DOMAIN",
+      code: "E_NO_BUSINESS_DOMAIN",
       category: "source-attribution",
       blocking: false,
-      question: `主题域「${view.name}」在生成期标记为 weak：${view.weakReasons.join("；") || "未给出原因"}。需确认域归属是否成立。`,
-      affects: [view.code],
+      question: "本体平台尚未登记业务域（G2 business-domains），第 1 章需求背景缺业务归属依据，需在对话中确认归属。",
+      affects: [],
     })
   }
-  if (view.goals.length === 0) {
+  if (view.processes.length === 0) {
     push({
-      code: "E_NO_GOAL",
+      code: "E_NO_PROCESS",
       category: "scope",
       blocking: false,
-      question: "本体中该主题域尚未登记业务目标（BusinessGoal），第 1 章需求背景缺少依据，需补目标与使用对象。",
-      affects: [view.code],
-    })
-  }
-  if (view.scenes.length === 0) {
-    push({
-      code: "E_NO_SCENE",
-      category: "scope",
-      blocking: false,
-      question: "本体中尚未登记可分析场景（AnalyticScene），第 2 章无法给出场景清单。",
-      affects: [view.code],
+      question: "本体平台尚未登记业务过程（G2 business-processes），第 2 章场景清单只能依据用户需求拟写并标注待确认。",
+      affects: [],
     })
   }
   if (view.metrics.length === 0) {
@@ -430,8 +237,8 @@ function gapsOf(view: Omit<DomainView, "gaps">): DomainGap[] {
       code: "E_NO_METRIC",
       category: "caliber",
       blocking: true,
-      question: "本体中该主题域没有任何指标（Metric），数据指标章节无法落地；需先定义指标口径与计算契约。",
-      affects: [view.code],
+      question: "本体清单中没有任何已发布指标（Metric），数据指标章节无法落地；推送后由后端按需求文档生成指标定义提案。",
+      affects: [],
     })
   }
   for (const metric of view.metrics) {
@@ -449,17 +256,16 @@ function gapsOf(view: Omit<DomainView, "gaps">): DomainGap[] {
         code: "E_METRIC_NO_SOURCE_FIELD",
         category: "data-availability",
         blocking: true,
-        question: `指标「${metric.name}」没有 fromField 来源列，无法定位取数位置。`,
+        question: `指标「${metric.name}」没有来源列（payload.fields），无法定位取数位置。`,
         affects: [metric.id],
       })
     }
-    if (metric.computation.kind === "expr" && (metric.computation.formula ?? "").includes("/")
-        && !metric.computation.nullHandling) {
+    if (metric.computation.kind === "expr" && (metric.computation.formula ?? "").includes("/") && !metric.computation.nullHandling) {
       push({
         code: "E_EXPR_DIVISION_NULL",
         category: "caliber",
         blocking: true,
-        question: `表达式指标「${metric.name}」公式含除法（/），必须显式声明 nullHandling（除零语义）。`,
+        question: `表达式指标「${metric.name}」公式含除法（/），必须显式声明空值处理（除零语义）。`,
         affects: [metric.id],
       })
     }
@@ -481,292 +287,153 @@ function gapsOf(view: Omit<DomainView, "gaps">): DomainGap[] {
         affects: [metric.id],
       })
     }
-  }
-  if (view.deliveryObjects.length === 0) {
-    push({
-      code: "E_NO_DELIVERY_OBJECT",
-      category: "scope",
-      blocking: false,
-      question: "本体中尚未登记交付对象（DeliveryObject），第 6 章输出方式为空。",
-      affects: [view.code],
-    })
-  }
-  const materialized = new Set(view.deliveryObjects.flatMap((item) => item.metricIds))
-  const uncovered = view.metrics.filter((metric) => !materialized.has(metric.id))
-  if (view.deliveryObjects.length > 0 && uncovered.length > 0) {
-    push({
-      code: "E_METRIC_NOT_MATERIALIZED",
-      category: "scope",
-      blocking: false,
-      question: `以下指标没有物化到任何交付对象：${uncovered.map((item) => item.name).join("、")}。`,
-      affects: uncovered.map((item) => item.id),
-    })
-  }
-  if (view.timeRequirements.length === 0) {
-    push({
-      code: "E_NO_TIME_REQUIREMENT",
-      category: "sla",
-      blocking: false,
-      question: "该主题域没有时效要求（TimeRequirement），第 5 章只能展示指标级 SLA，需补充域级产出时限。",
-      affects: [view.code],
-    })
-  }
-  if (view.qualityRules.length === 0) {
-    push({
-      code: "E_NO_QUALITY_RULE",
-      category: "data-quality",
-      blocking: false,
-      question: "该主题域没有质量检查规则（QualityRule），第 7 章为空；质量要求需与交付物同时确认。",
-      affects: [view.code],
-    })
-  }
-  if (view.acceptance.length === 0) {
-    push({
-      code: "E_NO_ACCEPTANCE",
-      category: "scope",
-      blocking: false,
-      question: "该主题域没有验收项（AcceptanceItem），第 8 章无法给出验收门槛。",
-      affects: [view.code],
-    })
-  }
-  for (const table of view.tables) {
-    if (table.fields.length === 0) {
+    const sourceTable = metric.sourceTable
+    if (sourceTable && !view.tables.some((table) => table.name === sourceTable || table.display === sourceTable)) {
       push({
-        code: "E_TABLE_NO_FIELD",
+        code: "E_METRIC_SOURCE_TABLE_UNKNOWN",
         category: "data-availability",
         blocking: false,
-        question: `表 ${table.display} 没有 SourceField，字段清单无法生成。`,
-        affects: [table.id],
+        question: `指标「${metric.name}」的 sourceTable=${sourceTable} 不在本次装载的表清单中（可能被过滤或尚未补录）。`,
+        affects: [metric.id],
       })
     }
-    const incomplete = table.fields.filter((field) => !field.type || !field.comment)
-    if (incomplete.length > 0) {
-      push({
-        code: "E_FIELD_INCOMPLETE",
-        category: "data-quality",
-        blocking: false,
-        question: `表 ${table.display} 有 ${incomplete.length} 个字段缺类型或注释，需补齐元数据后重跑生成。`,
-        affects: [table.id],
-      })
-    }
+  }
+  // 逐表派生 gap 按 code 聚合（2026-11-27）：24 张无字段表逐条罗列曾占据第 9 章
+  // 约 5% 篇幅且全是重复句式，run.json/review.json/第 9 章渲染都以 gaps 为单一
+  // 数据源，聚合在此处一次生效三处。
+  const noFieldTables = view.tables.filter((table) => table.fields.length === 0)
+  if (noFieldTables.length === 1) {
+    push({
+      code: "E_TABLE_NO_FIELD",
+      category: "data-availability",
+      blocking: false,
+      question: `表 ${noFieldTables[0].display} 没有字段信息，字段清单无法生成；可在平台「库表信息」手动补录（POST /tables）。`,
+      affects: [noFieldTables[0].id],
+    })
+  } else if (noFieldTables.length > 1) {
+    const sample = noFieldTables.slice(0, 8).map((table) => table.display).join("、")
+    push({
+      code: "E_TABLE_NO_FIELD",
+      category: "data-availability",
+      blocking: false,
+      question: `${noFieldTables.length} 张表没有字段信息（${sample}${noFieldTables.length > 8 ? ` 等 ${noFieldTables.length} 张` : ""}），字段清单无法生成；可在平台「库表信息」手动补录（POST /tables）。`,
+      affects: noFieldTables.map((table) => table.id),
+    })
+  }
+  const incompleteByTable = view.tables
+    .map((table) => ({ table, count: table.fields.filter((field) => !field.type || !field.comment).length }))
+    .filter((item) => item.count > 0)
+  if (incompleteByTable.length === 1) {
+    push({
+      code: "E_FIELD_INCOMPLETE",
+      category: "data-quality",
+      blocking: false,
+      question: `表 ${incompleteByTable[0].table.display} 有 ${incompleteByTable[0].count} 个字段缺类型或注释，需补齐元数据后重跑。`,
+      affects: [incompleteByTable[0].table.id],
+    })
+  } else if (incompleteByTable.length > 1) {
+    const total = incompleteByTable.reduce((sum, item) => sum + item.count, 0)
+    const sample = incompleteByTable.slice(0, 8).map((item) => item.table.display).join("、")
+    push({
+      code: "E_FIELD_INCOMPLETE",
+      category: "data-quality",
+      blocking: false,
+      question: `${incompleteByTable.length} 张表共 ${total} 个字段缺类型或注释（${sample}${incompleteByTable.length > 8 ? ` 等 ${incompleteByTable.length} 张` : ""}），需补齐元数据后重跑。`,
+      affects: incompleteByTable.map((item) => item.table.id),
+    })
   }
   if (view.tables.length === 0) {
     push({
-      code: "E_EMPTY_DOMAIN",
+      code: "E_NO_TABLE",
       category: "data-availability",
       blocking: true,
-      question: "该主题域没有包含任何来源表（contains），无法产出需求文档。",
-      affects: [view.code],
+      question: "本次装载没有库表（SourceEntity），数据范围章节无法产出；请调整过滤条件或先补录库表。",
+      affects: [],
     })
   }
-
+  if (view.cleaningRules.length === 0) {
+    push({
+      code: "E_NO_CLEANING_RULE",
+      category: "data-quality",
+      blocking: false,
+      question: "本体清单中没有清洗规则（CleaningRule），第 7 章质量要求需按用户需求拟写，推送后由后端生成清洗提案。",
+      affects: [],
+    })
+  }
   return gaps
 }
 
-export function buildDomainView(
-  dataset: OntologyDataset,
-  domain: DomainInfo,
-  dirName: string,
-): DomainView {
-  const domainEntity = dataset.entities.find(
-    (entity) => entity.entityType === "SubjectDomain" && domainCodeOf(entity) === domain.code,
-  )
-  const entities = dataset.entities
-  const metrics = entities
-    .filter((entity) => entity.entityType === "Metric" && inDomain(entity, domain, domainEntity?.entityId))
-    .map((entity) => metricOf(dataset, entity))
-    .sort((a, b) => a.code.localeCompare(b.code))
-  const metricIds = new Set(metrics.map((metric) => metric.id))
+/** 单文档视图：一次 run 一份文档，dirName 由业务名派生。 */
+export function buildDocView(model: OntologyModel, dirName: string): DocView {
+  const tables = model.tables.map(tableViewOf)
+  const metrics = model.metrics.map(metricViewOf)
+  const domains: DomainMetaView[] = model.domains.map((domain) => ({
+    code: str(domain.domainCode) ?? str(domain.id) ?? "",
+    name: str(domain.name) ?? str(domain.domainCode) ?? "",
+    description: str(domain.description),
+  }))
+  const processes: ProcessView[] = model.processes.map((process) => ({
+    code: str(process.processCode) ?? str(process.id) ?? "",
+    name: str(process.name) ?? str(process.processCode) ?? "",
+    description: str(process.description),
+    domainCodes: Array.isArray(process.domainCodes) ? process.domainCodes : [],
+    producesMetrics: Array.isArray(process.producesMetrics) ? process.producesMetrics : [],
+    termAnchors: Array.isArray(process.termAnchors) ? process.termAnchors : [],
+  }))
+  const terms: TermView[] = model.terms.map((term) => ({
+    code: str(term.termCode) ?? String(term.id ?? ""),
+    name: str(term.canonicalName) ?? str(term.termCode) ?? "",
+    domainCode: str(term.domainCode),
+    ambiguous: bool(term.ambiguityFlag),
+  }))
+  const cleaningRules: CleaningRuleView[] = model.cleaningRules.map((rule) => ({
+    id: rule.assetId,
+    payload: asObject(rule.payload) as Record<string, unknown>,
+  }))
+  const tasks: TaskView[] = model.tasks.map((task) => ({
+    id: task.assetId,
+    jobId: task.jobId as Record<string, unknown> | undefined,
+    reads: task.reads,
+    writes: task.writes,
+    dependsOn: task.dependsOn,
+  }))
+  const questions: QuestionView[] = model.issues
+    .filter((issue) => issue.severity === "blocking")
+    .map((issue) => ({
+      code: issue.code,
+      question: issue.message,
+      category: normalizeCategory("other"),
+      blocking: true,
+      affects: issue.assetIds ?? [],
+      source: "ontology" as const,
+    }))
 
-  const dimensions = entities
-    .filter((entity) => entity.entityType === "Dimension" && domainCodeOf(entity) === domain.code)
-    .map((entity) => dimensionOf(dataset, entity))
-    .sort((a, b) => a.code.localeCompare(b.code))
-
-  const goals = entities
-    .filter((entity) => entity.entityType === "BusinessGoal" && domainCodeOf(entity) === domain.code)
-    .map((entity) => {
-      const payload = payloadOf(entity)
-      return {
-        id: entity.entityId,
-        code: str(payload.code) ?? entity.shortName ?? entity.entityId,
-        name: str(payload.name) ?? entity.name ?? str(payload.code) ?? entity.entityId,
-        description: str(payload.description),
-        users: asArray<unknown>(payload.users).map(String),
-        scenarios: asArray<unknown>(payload.scenarios ?? payload.decisionScenarios).map(String),
-      } satisfies GoalView
-    })
-    .sort((a, b) => a.code.localeCompare(b.code))
-
-  const sceneEntities = entities.filter(
-    (entity) => entity.entityType === "AnalyticScene" && domainCodeOf(entity) === domain.code,
-  )
-  const scenes = sceneEntities
-    .map((entity) => {
-      const payload = payloadOf(entity)
-      return {
-        id: entity.entityId,
-        code: str(payload.code) ?? entity.shortName ?? entity.entityId,
-        name: str(payload.name) ?? entity.name ?? str(payload.code) ?? entity.entityId,
-        description: str(payload.description),
-        goalIds: relationTargets(entity, "supports"),
-        dimensionIds: relationTargets(entity, "usesDimension"),
-      } satisfies SceneView
-    })
-    .sort((a, b) => a.code.localeCompare(b.code))
-
-  const deliveryObjects = entities
-    .filter((entity) => entity.entityType === "DeliveryObject" && domainCodeOf(entity) === domain.code)
-    .map((entity) => {
-      const payload = payloadOf(entity)
-      return {
-        id: entity.entityId,
-        code: str(payload.code) ?? entity.shortName ?? entity.entityId,
-        name: str(payload.name) ?? entity.name ?? str(payload.code) ?? entity.entityId,
-        layer: str(payload.layer),
-        description: str(payload.description),
-        metricIds: relationTargets(entity, "materializes"),
-      } satisfies DeliveryObjectView
-    })
-    .sort((a, b) => a.code.localeCompare(b.code))
-
-  const tables = buildTables(dataset, domain)
-  const tableIds = new Set(tables.map((table) => table.id))
-
-  const qualityRules = entities
-    .filter((entity) => {
-      if (entity.entityType !== "QualityRule") return false
-      if (domainCodeOf(entity) === domain.code) return true
-      const on = relationTargets(entity, "on")
-      return on.some((id) => tableIds.has(id) || metricIds.has(id))
-    })
-    .map((entity) => {
-      const payload = payloadOf(entity)
-      const remediation = asObject(payload.remediation)
-      return {
-        id: entity.entityId,
-        ruleType: str(payload.ruleType) ?? str(payload.type) ?? str(payload.ruleName),
-        severity: str(payload.severity) ?? str(payload.level),
-        description: str(payload.description) ?? str(payload.rule) ?? str(payload.expression),
-        targetIds: relationTargets(entity, "on"),
-        remediation: {
-          action: str(remediation.action),
-          scope: str(remediation.scope),
-          trigger: str(remediation.trigger),
-          fallback: str(remediation.fallback),
-          escalation: str(remediation.escalation),
-          defaultValue: str(remediation.defaultValue),
-        },
-      } satisfies QualityRuleView
-    })
-    .sort((a, b) => (a.ruleType ?? "").localeCompare(b.ruleType ?? "") || a.id.localeCompare(b.id))
-
-  const acceptance = entities
-    .filter((entity) => {
-      if (entity.entityType !== "AcceptanceItem") return false
-      if (domainCodeOf(entity) === domain.code) return true
-      return relationTargets(entity, "covers").some((id) => metricIds.has(id))
-    })
-    .map((entity) => {
-      const payload = payloadOf(entity)
-      return {
-        id: entity.entityId,
-        code: str(payload.code) ?? entity.shortName ?? entity.entityId,
-        name: str(payload.name) ?? entity.name ?? str(payload.code) ?? entity.entityId,
-        criterion: str(payload.criterion) ?? str(payload.description),
-        threshold: str(payload.threshold) ?? str(payload.target),
-        priority: str(payload.priority),
-        metricIds: relationTargets(entity, "covers"),
-      } satisfies AcceptanceView
-    })
-    .sort((a, b) => a.code.localeCompare(b.code))
-
-  const domainQuestionIds = new Set(
-    entities
-      .filter(
-        (entity) =>
-          entity.entityType === "OpenQuestion"
-          && (domainCodeOf(entity) === domain.code
-            || relationTargets(entity, "affects").some((id) => tableIds.has(id) || metricIds.has(id))),
-      )
-      .map((entity) => entity.entityId),
-  )
-  const questions = questionViews(
-    dataset,
-    entities.filter((entity) => entity.entityId && domainQuestionIds.has(entity.entityId)),
-  )
-
-  const timeRequirementIds = new Set<string>([
-    ...(domainEntity ? relationTargets(domainEntity, "hasTimeRequirement") : []),
-    ...entities
-      .filter((entity) => entity.entityType === "TimeRequirement" && domainCodeOf(entity) === domain.code)
-      .map((entity) => entity.entityId),
-  ])
-  const timeRequirements = entities
-    .filter((entity) => timeRequirementIds.has(entity.entityId))
-    .map((entity) => {
-      const payload = payloadOf(entity)
-      return {
-        id: entity.entityId,
-        code: str(payload.code) ?? entity.shortName,
-        deadline: str(payload.deadline),
-        refresh: str(payload.refresh),
-        latency: str(payload.latency) ?? str(payload.maxLatency),
-        description: str(payload.description),
-      } satisfies TimeRequirementView
-    })
-
-  const view: Omit<DomainView, "gaps"> = {
-    code: domain.code,
-    name: domain.name,
-    description: domain.description,
-    db: domain.db,
-    weak: domain.weak,
-    weakReasons: domain.weakReasons,
+  const base: Omit<DocView, "gaps"> = {
     dirName,
+    modelVersion: model.modelVersion,
     tables,
     metrics,
-    dimensions,
-    deliveryObjects,
-    goals,
-    scenes,
-    qualityRules,
-    acceptance,
+    cleaningRules,
+    tasks,
+    domains,
+    processes,
+    terms,
     questions,
-    timeRequirements,
   }
-  return { ...view, gaps: gapsOf(view) }
+  return { ...base, gaps: [...gapsOf(base), ...modelGaps(model)] }
 }
 
-/** 域级展示名解析（质量规则/验收项的作用对象）。 */
-export function displayTargets(dataset: OntologyDataset, ids: string[]): string[] {
-  return targetsDisplay(dataset, ids)
+/** 兼容旧导出名：审查/渲染层用到的展示名解析（新模型只剩表名/指标名可解析）。 */
+export function displayTargets(model: OntologyModel, ids: string[]): string[] {
+  const byId = new Map<string, string>()
+  for (const table of model.tables) byId.set(table.assetId, table.display)
+  for (const metric of model.metrics) byId.set(metric.assetId, metric.name)
+  return ids.map((id) => byId.get(id) ?? id)
 }
 
-/** req-domain 默认返回的精简实体名单（不带字段/口径明细）。 */
-export type DomainSummaryEntity = { id: string; code?: string; name: string }
-
-export type DomainSummaryView = {
-  code: string
-  name: string
-  db?: string
-  weak: boolean
-  weakReasons: string[]
-  dirName: string
-  description?: string
-  tables: Array<{ id: string; display: string; kind?: string; fields: number }>
-  tablesTotal: number
-  metrics: Array<{ id: string; code: string; name: string; computation: string; sourceFields: number }>
-  metricsTotal: number
-  dimensions: DomainSummaryEntity[]
-  deliveryObjects: DomainSummaryEntity[]
-  goals: DomainSummaryEntity[]
-  scenes: DomainSummaryEntity[]
-  qualityRules: Array<{ id: string; ruleType?: string; severity?: string; targets: number }>
-  acceptance: DomainSummaryEntity[]
-  questions: number
-  timeRequirements: DomainSummaryEntity[]
-  gaps: DomainGap[]
+/** 旧测试/工具兼容：字段序号读取。 */
+export function fieldOrdinal(value: unknown): number | undefined {
+  return num(value)
 }
 
 /** 精简视图里大数组的主动上限：避免精简体自身撞 8KB 收窄线后被框架把数组砍到 5 条。 */
@@ -777,15 +444,16 @@ function cappedList<T>(items: T[]): { items: T[]; total: number } {
 }
 
 /**
- * 精简视图：实体名单 + 计数性信息 + 完整 gaps；不含字段明细、口径、关系展开。
- * 目的是把 req-domain 返回体控制在 8KB 收窄线以内（大域整份视图会被替换成截断提示）。
+ * 精简视图：名单 + 计数性信息 + 完整 gaps；不含字段明细、口径、任务拓扑。
+ * 目的是把 req-context 返回体控制在 8KB 收窄线以内（大清单整份视图会被替换成截断提示）。
  */
-export function summarizeDomainView(view: DomainView): DomainSummaryView {
+export function summarizeDocView(view: DocView): Record<string, unknown> {
   const tables = cappedList(
     view.tables.map((table) => ({
       id: table.id,
       display: table.display,
       kind: table.kind,
+      db: table.db,
       fields: table.fields.length,
     })),
   )
@@ -798,66 +466,28 @@ export function summarizeDomainView(view: DomainView): DomainSummaryView {
       sourceFields: metric.sourceFields.length,
     })),
   )
+  const processes = cappedList(
+    view.processes.map((process) => ({
+      code: process.code,
+      name: process.name,
+      domainCodes: process.domainCodes,
+      producesMetrics: process.producesMetrics.length,
+    })),
+  )
   return {
-    code: view.code,
-    name: view.name,
-    db: view.db,
-    weak: view.weak,
-    weakReasons: view.weakReasons,
     dirName: view.dirName,
-    description: view.description,
+    modelVersion: view.modelVersion,
+    domains: view.domains,
+    processes: processes.items,
+    processesTotal: processes.total,
+    terms: view.terms.slice(0, SUMMARY_LIST_CAP),
     tables: tables.items,
     tablesTotal: tables.total,
     metrics: metrics.items,
     metricsTotal: metrics.total,
-    dimensions: view.dimensions.map((item) => ({ id: item.id, code: item.code, name: item.name })),
-    deliveryObjects: view.deliveryObjects.map((item) => ({ id: item.id, code: item.code, name: item.name })),
-    goals: view.goals.map((item) => ({ id: item.id, code: item.code, name: item.name })),
-    scenes: view.scenes.map((item) => ({ id: item.id, code: item.code, name: item.name })),
-    qualityRules: view.qualityRules.map((item) => ({
-      id: item.id,
-      ruleType: item.ruleType,
-      severity: item.severity,
-      targets: item.targetIds.length,
-    })),
-    acceptance: view.acceptance.map((item) => ({ id: item.id, code: item.code, name: item.name })),
+    cleaningRules: view.cleaningRules.map((rule) => rule.id),
+    tasks: view.tasks.map((task) => task.id),
     questions: view.questions.length,
-    timeRequirements: view.timeRequirements.map((item) => ({ id: item.id, code: item.code, name: item.code ?? item.id })),
     gaps: view.gaps,
   }
-}
-
-/** 快照级缺口：不归属单域，但必须出现在每个域的待确认问题与审查报告中。 */
-export function datasetGaps(dataset: OntologyDataset): DomainGap[] {
-  const gaps: DomainGap[] = []
-  for (const issue of dataset.issues as DatasetIssue[]) {
-    if (issue.code === "E_UNVERIFIED_SCOPE" || issue.code === "E_QUARANTINED" || issue.code === "E_NOT_COVERED") {
-      gaps.push({
-        code: issue.code,
-        category: "data-quality",
-        blocking: false,
-        question: `${issue.message}；受影响实体：${(issue.entityIds ?? []).slice(0, 12).join("、") || "见快照 manifest"}`,
-        affects: issue.entityIds ?? [],
-      })
-    }
-    if (issue.code === "E_MANIFEST_MISSING") {
-      gaps.push({
-        code: issue.code,
-        category: "data-quality",
-        blocking: false,
-        question: "本次快照没有随附 manifest，quarantined/notCovered/未验证范围未知，文档不得宣称已全量校验。",
-        affects: [dataset.snapshotId],
-      })
-    }
-    if (issue.code === "E_DOMAIN_ENTITY_MISSING") {
-      gaps.push({
-        code: issue.code,
-        category: "source-attribution",
-        blocking: false,
-        question: issue.message,
-        affects: issue.entityIds ?? [],
-      })
-    }
-  }
-  return gaps
 }

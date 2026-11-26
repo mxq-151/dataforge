@@ -46,12 +46,13 @@ const SHELL_TOOLS = new Set(["bash", "shell"])
  * 在 execute.before 拦下来，把 expected 回给模型，一次改对。
  */
 const TOOL_ARGS: Record<string, readonly string[]> = {
-  "req-dataset": ["projectKey", "snapshotId", "generationId", "businessName"],
-  "req-domain": ["runId", "domainCode", "detail"],
-  "req-render": ["runId", "domainCode", "dryRun", "allowWeak", "allowUngated"],
-  "req-validate": ["runId", "domainCode", "checkGraph"],
-  "req-query": ["query", "runId", "projectKey", "limit"],
-  "req-propose": ["runId", "entities"],
+  "req-model": ["businessName", "modelVersion", "keyword", "cluster", "database"],
+  "req-context": ["runId", "detail"],
+  "req-render": ["runId", "dryRun"],
+  "req-validate": ["runId", "checkGraph"],
+  "req-artifact": ["runId", "kind"],
+  "req-query": ["query", "limit"],
+  "req-requirement": ["requirementId", "includeDocument"],
   "req-finalize": ["runId", "allowPartial"],
   "dw-dataset": ["projectKey", "req", "domainCode", "snapshotId", "generationId"],
   "dw-check": ["runId", "checkGraph"],

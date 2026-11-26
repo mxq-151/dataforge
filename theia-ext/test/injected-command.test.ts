@@ -77,12 +77,12 @@ function newTemplate(args: string): string {
   ].join('\n');
 }
 
-/** 新 write-req 模板：业务名与需求描述用围栏代码块承载多行载荷 */
+/** 现行 write-req 模板（3.1.0+）：业务名与需求描述用围栏代码块承载多行载荷，执行段为「写审循环」。 */
 function fencedWriteReqTemplate(args: string): string {
   return [
     '# 任务',
     '',
-    '为用户提交的业务编写一份开发需求文档。',
+    '基于 dataforge 本体模型清单（`/model/current` 钉定 modelVersion），结合用户需求编写一份 9 章开发需求文档。',
     '',
     '## 用户输入',
     '',
@@ -92,55 +92,57 @@ function fencedWriteReqTemplate(args: string): string {
     args,
     '```',
     '',
-    '# 执行流程',
+    '解析规则：',
     '',
-    '按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步：',
+    '- 形如 `--biz <businessName>` 的参数按同名传入 `req-model`。',
     '',
-    '1. **S0**：`extract-context({ businessName, requestText })`。'
+    '## 执行',
+    '',
+    '按 `doc-orchestrator` 的写审循环执行，不要跳步：',
+    '',
+    '1. `req-model` 建 run（装载清单、钉 modelVersion）。'
   ].join('\n');
 }
 
 describe('parseInjectedCommandText：模板识别与参数还原', () => {
-  test('write-req：只还原用户输入的业务名称，模板正文不进入气泡', () => {
-    const business = '根据 test_db 中的 25 张表编写数据开发需求文档';
-    const text = [
-      '# 任务',
-      '',
-      '为用户提交的业务编写一份开发需求文档，严格遵循《需求文档内容规范》，输出到 `docs/{业务名称}_开发需求.md`。',
-      '',
-      `业务名称：\`${business}\``,
-      '',
-      `如果 \`${business}\` 为空，先向用户确认业务名称，不要自己猜。`,
-      '',
-      '# 执行流程',
-      '',
-      '按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步：',
-      '',
-      '1. **S0**：`extract-context({ businessName })`。'
-    ].join('\n');
-
-    const match = parseInjectedCommandText(text);
-    assert.ok(match);
+  test('write-req 现行模板：提取用户输入并清理空标签占位行（2026-11-27 修复指纹失配）', () => {
+    const match = parseInjectedCommandText(
+      fencedWriteReqTemplate('业务名称：\n需求描述：\n帮我编写客户行为分析和客户画像需求文档')
+    );
+    assert.ok(match, '现行模板应命中指纹（3.1.0 改版后曾因指纹未同步失配、整段原文渲染）');
     assert.equal(match.command, 'write-req');
-    assert.equal(match.argument, business);
+    assert.equal(match.argument, '帮我编写客户行为分析和客户画像需求文档');
     assert.equal(match.diagnosis, undefined);
     assert.ok(match.raw.startsWith('# 任务'));
   });
 
-  test('write-req：围栏代码块完整还原多行「业务名 + 需求描述」', () => {
-    const args = '业务名称：订单域\n需求描述：\n我想看履约时效和退款率。\n关注 `超时` 订单。';
-    const match = parseInjectedCommandText(fencedWriteReqTemplate(args));
+  test('write-req 用户填了业务名：有值标签行保留、空标签行清理', () => {
+    const match = parseInjectedCommandText(
+      fencedWriteReqTemplate('业务名称：门店零售\n需求描述：\n我想看履约时效和退款率。\n关注 `超时` 订单。')
+    );
     assert.ok(match);
-    assert.equal(match.command, 'write-req');
-    assert.equal(match.argument, args);
-    assert.equal(match.diagnosis, undefined);
+    assert.equal(match.argument, '业务名称：门店零售\n我想看履约时效和退款率。\n关注 `超时` 订单。');
   });
 
   test('write-req：围栏里的反引号不会被单反引号截断', () => {
-    const args = '业务名称：订单域\n需求描述：\n字段 `timeout` 的含义';
-    const match = parseInjectedCommandText(fencedWriteReqTemplate(args));
+    const match = parseInjectedCommandText(fencedWriteReqTemplate('业务名称：订单域\n需求描述：\n字段 `timeout` 的含义'));
     assert.ok(match);
-    assert.equal(match.argument, args);
+    assert.equal(match.argument, '业务名称：订单域\n字段 `timeout` 的含义');
+  });
+
+  test('write-req 旧形态（业务名单反引号 + S0→S1→S2→S3 指纹）：随 3.1.0 改版不再命中', () => {
+    const legacy = [
+      '# 任务',
+      '',
+      '为用户提交的业务编写一份开发需求文档。',
+      '',
+      '业务名称：`根据 test_db 中的 25 张表编写数据开发需求文档`',
+      '',
+      '# 执行流程',
+      '',
+      '按 `doc-orchestrator` 的 S0→S1→S2→S3 执行，不要跳步：'
+    ].join('\n');
+    assert.equal(parseInjectedCommandText(legacy), null);
   });
 
   test('dw-build / dw-verify / ana-analyze：按各自标签还原参数', () => {
