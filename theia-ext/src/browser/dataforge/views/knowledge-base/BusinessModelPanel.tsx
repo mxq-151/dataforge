@@ -1,11 +1,29 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { RefreshCw, Search, Plus, Pencil, CheckCircle2, AlertCircle, Flag, Archive, Workflow, Tag, X } from 'lucide-react';
+import {
+  RefreshCw,
+  Search,
+  Plus,
+  Pencil,
+  CheckCircle2,
+  AlertCircle,
+  Flag,
+  Archive,
+  Workflow,
+  Tag,
+  Building2,
+  X
+} from 'lucide-react';
 import { businessModelApi } from '../../api/businessModel';
+import { tenantApi } from '../../api/systemTenant';
+import type { TenantVO } from '../../api/systemTenant';
 import type {
   BusinessModelMeta,
   BusinessTermSummaryVO,
   BusinessTermVO,
   BusinessProcessVO,
+  BusinessDomainSummaryVO,
+  BusinessDomainVO,
+  BusinessDomainSavePayload,
   TermAliasVO,
   TermAliasSavePayload,
   BusinessTermSavePayload,
@@ -83,13 +101,84 @@ const Field: React.FC<FieldProps> = ({ label, required, hint, children }) => (
   </div>
 );
 
+/**
+ * 负责人候选：系统里「绑定了租户」的用户。
+ * 交互上选的是用户，但本体 owner 落库的是该用户所属租户的 tenantCode（同一租户只保留一条）。
+ */
+interface OwnerOption {
+  userId: number;
+  username: string;
+  realName: string;
+  tenantCode: string;
+  tenantName: string;
+}
+
+const toOwnerOptions = (tenants: TenantVO[]): OwnerOption[] => {
+  const seen = new Set<string>();
+  const options: OwnerOption[] = [];
+  tenants.forEach(tenant => {
+    const tenantCode = (tenant.tenantCode || '').trim();
+    if (tenant.userId == null || !tenantCode || seen.has(tenantCode)) {
+      return;
+    }
+    seen.add(tenantCode);
+    const username = tenant.username || '';
+    options.push({
+      userId: tenant.userId,
+      username,
+      realName: tenant.userRealName || username || `用户#${tenant.userId}`,
+      tenantCode,
+      tenantName: tenant.tenantName || tenantCode
+    });
+  });
+  return options;
+};
+
+const ownerOptionLabel = (option: OwnerOption): string =>
+  `${option.realName}（${option.tenantName} / ${option.tenantCode}）`;
+
+const ownerFieldHint = (options: OwnerOption[], error?: string | null): string => {
+  if (options.length === 0) {
+    return error
+      ? `用户列表读取失败：${error}`
+      : '系统里还没有绑定租户的用户，请先在「系统管理 → 用户/租户」创建';
+  }
+  return '选系统用户，本体里落库的是该用户所属租户编码（tenantCode）';
+};
+
+interface OwnerSelectProps {
+  value: string;
+  options: OwnerOption[];
+  disabled?: boolean;
+  onChange: (next: string) => void;
+}
+
+/** 业务负责人下拉：术语 / 业务过程 / 业务域共用，value 即 tenantCode。 */
+const OwnerSelect: React.FC<OwnerSelectProps> = ({ value, options, disabled, onChange }) => (
+  <select
+    className="biz-model__select"
+    value={value}
+    disabled={disabled || options.length === 0}
+    onChange={e => onChange(e.target.value)}
+  >
+    <option value="">{options.length === 0 ? '暂无可选负责人' : '请选择负责人'}</option>
+    {/* 存量值不在候选中（租户停用/改名）时保留，避免编辑一次就被清空 */}
+    {value && !options.some(option => option.tenantCode === value) && (
+      <option value={value}>（当前值）{value}</option>
+    )}
+    {options.map(option => (
+      <option key={option.tenantCode} value={option.tenantCode}>
+        {ownerOptionLabel(option)}
+      </option>
+    ))}
+  </select>
+);
+
 interface EditorModalProps {
   title: string;
   onClose: () => void;
   children: React.ReactNode;
-}
-
-const EditorModal: React.FC<EditorModalProps> = ({ title, onClose, children }) => (
+}const EditorModal: React.FC<EditorModalProps> = ({ title, onClose, children }) => (
   <div
     className="biz-model-modal__backdrop"
     onMouseDown={e => {
@@ -422,12 +511,14 @@ const fromTermDetail = (detail: BusinessTermVO): TermFormState => ({
 interface TermEditorProps {
   termId?: number;
   meta: BusinessModelMeta;
+  ownerOptions: OwnerOption[];
+  ownerOptionsError?: string | null;
   notify: (type: 'ok' | 'error', text: string) => void;
   onClose: () => void;
   onChanged: () => void;
 }
 
-const TermEditor: React.FC<TermEditorProps> = ({ termId, meta, notify, onClose, onChanged }) => {
+const TermEditor: React.FC<TermEditorProps> = ({ termId, meta, ownerOptions, ownerOptionsError, notify, onClose, onChanged }) => {
   const [editingId, setEditingId] = useState<number | undefined>(termId);
   const [detail, setDetail] = useState<BusinessTermVO | null>(null);
   const [form, setForm] = useState<TermFormState>(() => emptyTermForm(meta));
@@ -633,13 +724,12 @@ const TermEditor: React.FC<TermEditorProps> = ({ termId, meta, notify, onClose, 
                 spellCheck={false}
               />
             </Field>
-            <Field label="业务负责人" required>
-              <input
-                className="biz-model__input"
+            <Field label="业务负责人" required hint={ownerFieldHint(ownerOptions, ownerOptionsError)}>
+              <OwnerSelect
                 value={form.owner}
+                options={ownerOptions}
                 disabled={locked}
-                onChange={e => setForm({ ...form, owner: e.target.value })}
-                placeholder="张数"
+                onChange={next => setForm({ ...form, owner: next })}
               />
             </Field>
             <Field label="状态" hint="签核会把状态置为生效；退役请用列表中的退役按钮">
@@ -997,12 +1087,23 @@ interface ProcessEditorProps {
   processId?: number;
   meta: BusinessModelMeta;
   terms: BusinessTermSummaryVO[];
+  ownerOptions: OwnerOption[];
+  ownerOptionsError?: string | null;
   notify: (type: 'ok' | 'error', text: string) => void;
   onClose: () => void;
   onChanged: () => void;
 }
 
-const ProcessEditor: React.FC<ProcessEditorProps> = ({ processId, meta, terms, notify, onClose, onChanged }) => {
+const ProcessEditor: React.FC<ProcessEditorProps> = ({
+  processId,
+  meta,
+  terms,
+  ownerOptions,
+  ownerOptionsError,
+  notify,
+  onClose,
+  onChanged
+}) => {
   const [editingId, setEditingId] = useState<number | undefined>(processId);
   const [detail, setDetail] = useState<BusinessProcessVO | null>(null);
   const [form, setForm] = useState<ProcessFormState>(() => emptyProcessForm(meta));
@@ -1181,13 +1282,12 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({ processId, meta, terms, n
                 spellCheck={false}
               />
             </Field>
-            <Field label="业务负责人" required>
-              <input
-                className="biz-model__input"
+            <Field label="业务负责人" required hint={ownerFieldHint(ownerOptions, ownerOptionsError)}>
+              <OwnerSelect
                 value={form.owner}
+                options={ownerOptions}
                 disabled={locked}
-                onChange={e => setForm({ ...form, owner: e.target.value })}
-                placeholder="李风控"
+                onChange={next => setForm({ ...form, owner: next })}
               />
             </Field>
             <Field label="状态">
@@ -1297,18 +1397,282 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({ processId, meta, terms, n
 };
 
 // ---------------------------------------------------------------------------
+// 业务域编辑器
+// ---------------------------------------------------------------------------
+
+interface DomainFormState {
+  domainCode: string;
+  name: string;
+  locale: string;
+  description: string;
+  owner: string;
+  status: string;
+}
+
+const domainStatusOptions = (meta?: BusinessModelMeta | null): string[] => meta?.domainStatuses || meta?.statuses || [];
+
+const emptyDomainForm = (meta: BusinessModelMeta): DomainFormState => ({
+  domainCode: '',
+  name: '',
+  locale: meta.defaultLocale || '',
+  description: '',
+  owner: '',
+  status: domainStatusOptions(meta).find(status => status === 'draft') || domainStatusOptions(meta)[0] || 'draft'
+});
+
+const fromDomainDetail = (detail: BusinessDomainVO): DomainFormState => ({
+  domainCode: detail.domainCode || '',
+  name: detail.name || '',
+  locale: detail.locale || '',
+  description: detail.description || '',
+  owner: detail.owner || '',
+  status: detail.status || 'draft'
+});
+
+interface DomainEditorProps {
+  /** 资产登记键，等于 domainCode */
+  domainId?: string;
+  meta: BusinessModelMeta;
+  /** 负责人候选：系统里绑定了租户的用户 */
+  ownerOptions: OwnerOption[];
+  ownerOptionsError?: string | null;
+  notify: (type: 'ok' | 'error', text: string) => void;
+  onClose: () => void;
+  onChanged: () => void;
+}
+
+const DomainEditor: React.FC<DomainEditorProps> = ({
+  domainId,
+  meta,
+  ownerOptions,
+  ownerOptionsError,
+  notify,
+  onClose,
+  onChanged
+}) => {
+  const [editingId, setEditingId] = useState<string | undefined>(domainId);
+  const [detail, setDetail] = useState<BusinessDomainVO | null>(null);
+  const [form, setForm] = useState<DomainFormState>(() => emptyDomainForm(meta));
+  const [loading, setLoading] = useState(!!domainId);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (domainId == null) {
+      return;
+    }
+    let cancelled = false;
+    setLoading(true);
+    setLoadError(null);
+    businessModelApi
+      .domainDetail(domainId)
+      .then(res => {
+        if (cancelled) {
+          return;
+        }
+        setDetail(res.data);
+        setForm(fromDomainDetail(res.data));
+      })
+      .catch(error => {
+        if (!cancelled) {
+          setLoadError(errorMessage(error));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [domainId]);
+
+  const locked = detail != null && isRetired(detail.status);
+
+  /** retired 只能通过「退役」进入，保存表单里不提供；当前已退役时保留展示但禁用。 */
+  const statusOptions = useMemo(() => {
+    const list = domainStatusOptions(meta).filter(status => status !== 'retired');
+    if (form.status === 'retired' && !list.includes('retired')) {
+      list.push('retired');
+    }
+    return list;
+  }, [meta, form.status]);
+
+  const canSave =
+    !locked &&
+    form.domainCode.trim().length > 0 &&
+    form.name.trim().length > 0 &&
+    form.owner.trim().length > 0;
+
+  const handleSave = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!canSave) {
+      return;
+    }
+    setSaveError(null);
+    const payload: BusinessDomainSavePayload = {
+      domainCode: form.domainCode.trim(),
+      name: form.name.trim(),
+      locale: form.locale.trim() || undefined,
+      description: form.description.trim() || undefined,
+      owner: form.owner.trim(),
+      status: form.status
+    };
+    setSaving(true);
+    try {
+      if (editingId != null) {
+        const res = await businessModelApi.updateDomain(editingId, payload);
+        setDetail(res.data);
+        setForm(fromDomainDetail(res.data));
+        notify('ok', `业务域「${res.data.name}」已保存`);
+      } else {
+        const res = await businessModelApi.createDomain(payload);
+        setEditingId(res.data.id);
+        setDetail(res.data);
+        setForm(fromDomainDetail(res.data));
+        notify('ok', `业务域「${res.data.name}」已创建`);
+      }
+      onChanged();
+    } catch (error) {
+      setSaveError(errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <EditorModal title={editingId != null ? '编辑业务域' : '新建业务域'} onClose={onClose}>
+      {loading && <div className="biz-model__placeholder">读取中...</div>}
+      {!loading && loadError && (
+        <div className="biz-model__notice biz-model__notice--error">
+          <AlertCircle size={13} />
+          <span>{loadError}</span>
+        </div>
+      )}
+      {!loading && !loadError && (
+        <form className="biz-model__form" onSubmit={handleSave}>
+          {locked && (
+            <div className="biz-model__notice biz-model__notice--warn">
+              <AlertCircle size={13} />
+              <span>已退役业务域不可编辑，请新建。</span>
+            </div>
+          )}
+          {detail && detail.warnings.length > 0 && (
+            <div className="biz-model__notice biz-model__notice--warn">
+              <AlertCircle size={13} />
+              <span>{detail.warnings.join('；')}</span>
+            </div>
+          )}
+
+          <div className="biz-model__grid">
+            <Field label="域编码" required hint="创建后不可修改；字母开头，仅含字母/数字/._-，最长 100">
+              <input
+                className="biz-model__input"
+                value={form.domainCode}
+                disabled={editingId != null || locked}
+                onChange={e => setForm({ ...form, domainCode: e.target.value })}
+                placeholder="customer"
+                spellCheck={false}
+              />
+            </Field>
+            <Field label="名称" required>
+              <input
+                className="biz-model__input"
+                value={form.name}
+                disabled={locked}
+                onChange={e => setForm({ ...form, name: e.target.value })}
+                placeholder="客户域"
+              />
+            </Field>
+            <Field label="语言" hint={`BCP-47，默认 ${meta.defaultLocale || 'zh-CN'}`}>
+              <input
+                className="biz-model__input"
+                value={form.locale}
+                disabled={locked}
+                onChange={e => setForm({ ...form, locale: e.target.value })}
+                placeholder={meta.defaultLocale || 'zh-CN'}
+                spellCheck={false}
+              />
+            </Field>
+            <Field label="负责人" required hint={ownerFieldHint(ownerOptions, ownerOptionsError)}>
+              <OwnerSelect
+                value={form.owner}
+                options={ownerOptions}
+                disabled={locked}
+                onChange={next => setForm({ ...form, owner: next })}
+              />
+            </Field>
+            <Field label="状态" hint="draft / active / deprecated；退役请用列表里的“退役”操作">
+              <select
+                className="biz-model__select"
+                value={form.status}
+                disabled={locked}
+                onChange={e => setForm({ ...form, status: e.target.value })}
+              >
+                {statusOptions.map(status => (
+                  <option key={status} value={status}>
+                    {statusLabel(status)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="描述">
+              <input
+                className="biz-model__input"
+                value={form.description}
+                disabled={locked}
+                onChange={e => setForm({ ...form, description: e.target.value })}
+                placeholder="这一域负责哪些业务对象与口径"
+              />
+            </Field>
+          </div>
+
+          {detail && (
+            <div className="biz-model__chips">
+              <span className="biz-model__badge">{statusLabel(detail.status)}</span>
+              <span className="biz-model__badge">术语 {detail.termCount ?? 0}</span>
+              <span className="biz-model__badge">过程 {detail.processCount ?? 0}</span>
+              {detail.approvedAt && <span className="biz-model__badge">签核于 {formatTime(detail.approvedAt)}</span>}
+              {detail.payloadDigest && (
+                <span className="biz-model__badge" title={detail.payloadDigest}>
+                  digest {detail.payloadDigest.slice(0, 10)}…
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="biz-model__form-actions">
+            {saveError && <span className="biz-model__inline-error">{saveError}</span>}
+            <button type="button" className="biz-model__btn" onClick={onClose}>
+              关闭
+            </button>
+            <button type="submit" className="biz-model__btn biz-model__btn--primary" disabled={!canSave || saving}>
+              {saving ? '保存中...' : editingId != null ? '保存' : '创建'}
+            </button>
+          </div>
+        </form>
+      )}
+    </EditorModal>
+  );
+};
+
+// ---------------------------------------------------------------------------
 // 业务建模主面板
 // ---------------------------------------------------------------------------
 
-type ModelKind = 'term' | 'process';
+type ModelKind = 'term' | 'process' | 'domain';
 
 interface EditorState {
-  id?: number;
+  /** 术语/过程是数值主键，业务域是 domainCode 字符串。 */
+  id?: number | string;
 }
 
 interface RetireState {
-  id: number;
+  id: number | string;
   label: string;
+  kind: ModelKind;
 }
 
 interface TermAmbiguityState {
@@ -1323,6 +1687,9 @@ const BusinessModelPanel: React.FC = () => {
   const [meta, setMeta] = useState<BusinessModelMeta | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
   const [terms, setTerms] = useState<BusinessTermSummaryVO[]>([]);
+  /** 业务域负责人候选（系统用户 → 其所属租户），列与编辑弹窗共用。 */
+  const [ownerOptions, setOwnerOptions] = useState<OwnerOption[]>([]);
+  const [ownerOptionsError, setOwnerOptionsError] = useState<string | null>(null);
 
   const [keywordDraft, setKeywordDraft] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -1335,6 +1702,7 @@ const BusinessModelPanel: React.FC = () => {
   const [total, setTotal] = useState(0);
   const [termRows, setTermRows] = useState<BusinessTermSummaryVO[]>([]);
   const [processRows, setProcessRows] = useState<BusinessProcessVO[]>([]);
+  const [domainRows, setDomainRows] = useState<BusinessDomainSummaryVO[]>([]);
   const [loading, setLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
 
@@ -1346,7 +1714,7 @@ const BusinessModelPanel: React.FC = () => {
   const [retiring, setRetiring] = useState(false);
   const [ambiguityTarget, setAmbiguityTarget] = useState<TermAmbiguityState | null>(null);
   const [ambiguitySaving, setAmbiguitySaving] = useState(false);
-  const [rowBusyId, setRowBusyId] = useState<number | null>(null);
+  const [rowBusyId, setRowBusyId] = useState<number | string | null>(null);
 
   const notify = useCallback((type: 'ok' | 'error', text: string) => {
     setNotice({ type, text });
@@ -1384,6 +1752,30 @@ const BusinessModelPanel: React.FC = () => {
       .catch(() => setTerms([]));
   }, []);
 
+  /**
+   * 业务域负责人候选：只列「已绑定用户」的启用租户。
+   * 选人是为了少输错，真正落库的是 tenantCode（本体侧按租户归属统计）。
+   */
+  useEffect(() => {
+    tenantApi
+      .getList({ current: 1, size: 200, status: 1 })
+      .then(res => {
+        setOwnerOptions(toOwnerOptions(res.data.records || []));
+        setOwnerOptionsError(null);
+      })
+      .catch(error => {
+        setOwnerOptions([]);
+        setOwnerOptionsError(errorMessage(error));
+      });
+  }, []);
+
+  /** owner(tenantCode) → 租户名称，用于列表展示。 */
+  const tenantNameByCode = useMemo(() => {
+    const map = new Map<string, string>();
+    ownerOptions.forEach(option => map.set(option.tenantCode, option.tenantName));
+    return map;
+  }, [ownerOptions]);
+
   const loadList = useCallback(async () => {
     setLoading(true);
     setListError(null);
@@ -1399,7 +1791,7 @@ const BusinessModelPanel: React.FC = () => {
         });
         setTermRows(res.data.records || []);
         setTotal(res.data.total || 0);
-      } else {
+      } else if (kind === 'process') {
         const res = await businessModelApi.pageProcesses({
           current: page,
           size: PAGE_SIZE,
@@ -1409,10 +1801,20 @@ const BusinessModelPanel: React.FC = () => {
         });
         setProcessRows(res.data.records || []);
         setTotal(res.data.total || 0);
+      } else {
+        const res = await businessModelApi.pageDomains({
+          current: page,
+          size: PAGE_SIZE,
+          keyword: keyword || undefined,
+          status: statusFilter || undefined
+        });
+        setDomainRows(res.data.records || []);
+        setTotal(res.data.total || 0);
       }
     } catch (error) {
       setTermRows([]);
       setProcessRows([]);
+      setDomainRows([]);
       setTotal(0);
       setListError(errorMessage(error));
     } finally {
@@ -1445,13 +1847,15 @@ const BusinessModelPanel: React.FC = () => {
     setDomainFilter(domainDraft.trim());
   };
 
-  const handleApprove = async (id: number, label: string) => {
+  const handleApprove = async (id: number | string, label: string) => {
     setRowBusyId(id);
     try {
       if (kind === 'term') {
-        await businessModelApi.approveTerm(id);
+        await businessModelApi.approveTerm(Number(id));
+      } else if (kind === 'process') {
+        await businessModelApi.approveProcess(Number(id));
       } else {
-        await businessModelApi.approveProcess(id);
+        await businessModelApi.approveDomain(String(id));
       }
       notify('ok', `「${label}」已签核并置为生效`);
       await loadList();
@@ -1468,10 +1872,12 @@ const BusinessModelPanel: React.FC = () => {
     }
     setRetiring(true);
     try {
-      if (kind === 'term') {
-        await businessModelApi.retireTerm(retireTarget.id);
+      if (retireTarget.kind === 'term') {
+        await businessModelApi.retireTerm(Number(retireTarget.id));
+      } else if (retireTarget.kind === 'process') {
+        await businessModelApi.retireProcess(Number(retireTarget.id));
       } else {
-        await businessModelApi.retireProcess(retireTarget.id);
+        await businessModelApi.retireDomain(String(retireTarget.id));
       }
       notify('ok', `「${retireTarget.label}」已退役`);
       setRetireTarget(null);
@@ -1505,6 +1911,13 @@ const BusinessModelPanel: React.FC = () => {
 
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
+  /** 表格列数随对象类型变化（空态行的 colSpan 用）。 */
+  const columnCount =
+    5 + // 编码 / 名称 / 状态 / 负责人 / 操作
+    (kind !== 'domain' ? 1 : 0) + // 主题域
+    (kind === 'term' ? 1 : 0) + // 歧义
+    (kind === 'process' ? 1 : 0); // 更新时间
+
   return (
     <div className="biz-model">
       <div className="biz-model__toolbar">
@@ -1527,6 +1940,15 @@ const BusinessModelPanel: React.FC = () => {
           >
             <Workflow size={12} /> 业务过程
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={kind === 'domain'}
+            className={`biz-model__subtab ${kind === 'domain' ? 'biz-model__subtab--active' : ''}`}
+            onClick={() => switchKind('domain')}
+          >
+            <Building2 size={12} /> 业务域
+          </button>
         </div>
 
         <div className="biz-model__search">
@@ -1534,7 +1956,9 @@ const BusinessModelPanel: React.FC = () => {
           <input
             className="biz-model__input biz-model__input--search"
             value={keywordDraft}
-            placeholder={kind === 'term' ? '搜索编码 / 名称 / 定义 / 别名' : '搜索编码 / 名称 / 描述'}
+            placeholder={
+              kind === 'term' ? '搜索编码 / 名称 / 定义 / 别名' : kind === 'process' ? '搜索编码 / 名称 / 描述' : '搜索编码 / 名称'
+            }
             onChange={e => setKeywordDraft(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Enter') {
@@ -1557,26 +1981,28 @@ const BusinessModelPanel: React.FC = () => {
           aria-label="状态筛选"
         >
           <option value="">全部状态</option>
-          {(meta?.statuses || []).map(status => (
+          {(kind === 'domain' ? domainStatusOptions(meta) : meta?.statuses || []).map(status => (
             <option key={status} value={status}>
               {statusLabel(status)}
             </option>
           ))}
         </select>
 
-        <input
-          className="biz-model__input biz-model__input--filter"
-          value={domainDraft}
-          placeholder="主题域编码（回车筛选）"
-          onChange={e => setDomainDraft(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter') {
-              applyFilters();
-            }
-          }}
-          aria-label="主题域筛选"
-          spellCheck={false}
-        />
+        {kind !== 'domain' && (
+          <input
+            className="biz-model__input biz-model__input--filter"
+            value={domainDraft}
+            placeholder="主题域编码（回车筛选）"
+            onChange={e => setDomainDraft(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter') {
+                applyFilters();
+              }
+            }}
+            aria-label="主题域筛选"
+            spellCheck={false}
+          />
+        )}
 
         {kind === 'term' && (
           <select
@@ -1603,7 +2029,7 @@ const BusinessModelPanel: React.FC = () => {
             title={meta ? undefined : '枚举未就绪，暂不可新建'}
           >
             <Plus size={13} />
-            新建{kind === 'term' ? '术语' : '业务过程'}
+            新建{kind === 'term' ? '术语' : kind === 'process' ? '业务过程' : '业务域'}
           </button>
           <button type="button" className="biz-model__btn" onClick={loadList} disabled={loading} title="刷新">
             <RefreshCw size={13} className={loading ? 'biz-model__spin' : ''} />
@@ -1653,7 +2079,7 @@ const BusinessModelPanel: React.FC = () => {
               <tr>
                 <th>编码</th>
                 <th>名称</th>
-                <th>主题域</th>
+                {kind !== 'domain' && <th>主题域</th>}
                 <th>状态</th>
                 {kind === 'term' && <th>歧义</th>}
                 <th>负责人</th>
@@ -1664,22 +2090,29 @@ const BusinessModelPanel: React.FC = () => {
             <tbody>
               {loading && (
                 <tr>
-                  <td colSpan={7} className="biz-model__td-empty">
+                  <td colSpan={columnCount} className="biz-model__td-empty">
                     加载中...
                   </td>
                 </tr>
               )}
               {!loading && kind === 'term' && termRows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="biz-model__td-empty">
+                  <td colSpan={columnCount} className="biz-model__td-empty">
                     暂无业务术语
                   </td>
                 </tr>
               )}
               {!loading && kind === 'process' && processRows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="biz-model__td-empty">
+                  <td colSpan={columnCount} className="biz-model__td-empty">
                     暂无业务过程
+                  </td>
+                </tr>
+              )}
+              {!loading && kind === 'domain' && domainRows.length === 0 && (
+                <tr>
+                  <td colSpan={columnCount} className="biz-model__td-empty">
+                    暂无业务域：先新建业务域，术语 / 业务过程才能按域归类
                   </td>
                 </tr>
               )}
@@ -1703,7 +2136,9 @@ const BusinessModelPanel: React.FC = () => {
                         <span className="biz-model__muted">—</span>
                       )}
                     </td>
-                    <td>{row.owner || '—'}</td>
+                    <td title={row.owner && tenantNameByCode.has(row.owner) ? `租户编码：${row.owner}` : undefined}>
+                      {row.owner ? tenantNameByCode.get(row.owner) || row.owner : '—'}
+                    </td>
                     <td>
                       <div className="biz-model__row-actions">
                         <button type="button" className="biz-model__link" onClick={() => setEditor({ id: row.id })} disabled={!meta}>
@@ -1735,7 +2170,7 @@ const BusinessModelPanel: React.FC = () => {
                           type="button"
                           className="biz-model__link biz-model__link--danger"
                           disabled={row.status === 'retired' || rowBusyId === row.id}
-                          onClick={() => setRetireTarget({ id: row.id, label: row.canonicalName })}
+                          onClick={() => setRetireTarget({ id: row.id, label: row.canonicalName, kind: 'term' })}
                         >
                           <Archive size={11} /> 退役
                         </button>
@@ -1756,7 +2191,9 @@ const BusinessModelPanel: React.FC = () => {
                         {statusLabel(row.status)}
                       </span>
                     </td>
-                    <td>{row.owner || '—'}</td>
+                    <td title={row.owner && tenantNameByCode.has(row.owner) ? `租户编码：${row.owner}` : undefined}>
+                      {row.owner ? tenantNameByCode.get(row.owner) || row.owner : '—'}
+                    </td>
                     <td className="biz-model__td-time">{formatTime(row.updateTime)}</td>
                     <td>
                       <div className="biz-model__row-actions">
@@ -1775,7 +2212,52 @@ const BusinessModelPanel: React.FC = () => {
                           type="button"
                           className="biz-model__link biz-model__link--danger"
                           disabled={row.status === 'retired' || rowBusyId === row.id}
-                          onClick={() => setRetireTarget({ id: row.id, label: row.name })}
+                          onClick={() => setRetireTarget({ id: row.id, label: row.name, kind: 'process' })}
+                        >
+                          <Archive size={11} /> 退役
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+
+              {!loading &&
+                kind === 'domain' &&
+                domainRows.map(row => (
+                  <tr key={row.id}>
+                    <td className="biz-model__td-code">{row.domainCode}</td>
+                    <td>{row.name}</td>
+                    <td>
+                      <span className={`biz-model__badge ${row.status === 'active' ? 'biz-model__badge--ok' : ''}`}>
+                        {statusLabel(row.status)}
+                      </span>
+                    </td>
+                    <td title={row.owner && tenantNameByCode.has(row.owner) ? `租户编码：${row.owner}` : undefined}>
+                      {row.owner ? tenantNameByCode.get(row.owner) || row.owner : '—'}
+                    </td>
+                    <td>
+                      <div className="biz-model__row-actions">
+                        <button
+                          type="button"
+                          className="biz-model__link"
+                          onClick={() => setEditor({ id: row.id })}
+                          disabled={!meta}
+                        >
+                          <Pencil size={11} /> 编辑
+                        </button>
+                        <button
+                          type="button"
+                          className="biz-model__link"
+                          disabled={row.status === 'retired' || rowBusyId === row.id}
+                          onClick={() => handleApprove(row.id, row.name)}
+                        >
+                          <CheckCircle2 size={11} /> 签核
+                        </button>
+                        <button
+                          type="button"
+                          className="biz-model__link biz-model__link--danger"
+                          disabled={row.status === 'retired' || rowBusyId === row.id}
+                          onClick={() => setRetireTarget({ id: row.id, label: row.name, kind: 'domain' })}
                         >
                           <Archive size={11} /> 退役
                         </button>
@@ -1811,14 +2293,36 @@ const BusinessModelPanel: React.FC = () => {
       </div>
 
       {editor && meta && kind === 'term' && (
-        <TermEditor termId={editor.id} meta={meta} notify={notify} onClose={() => setEditor(null)} onChanged={loadList} />
+        <TermEditor
+          termId={typeof editor.id === 'number' ? editor.id : undefined}
+          meta={meta}
+          ownerOptions={ownerOptions}
+          ownerOptionsError={ownerOptionsError}
+          notify={notify}
+          onClose={() => setEditor(null)}
+          onChanged={loadList}
+        />
       )}
 
       {editor && meta && kind === 'process' && (
         <ProcessEditor
-          processId={editor.id}
+          processId={typeof editor.id === 'number' ? editor.id : undefined}
           meta={meta}
           terms={terms}
+          ownerOptions={ownerOptions}
+          ownerOptionsError={ownerOptionsError}
+          notify={notify}
+          onClose={() => setEditor(null)}
+          onChanged={loadList}
+        />
+      )}
+
+      {editor && meta && kind === 'domain' && (
+        <DomainEditor
+          domainId={typeof editor.id === 'string' ? editor.id : undefined}
+          meta={meta}
+          ownerOptions={ownerOptions}
+          ownerOptionsError={ownerOptionsError}
           notify={notify}
           onClose={() => setEditor(null)}
           onChanged={loadList}
@@ -1827,11 +2331,15 @@ const BusinessModelPanel: React.FC = () => {
 
       {retireTarget && (
         <ConfirmDialog
-          title={kind === 'term' ? '退役业务术语' : '退役业务过程'}
+          title={
+            retireTarget.kind === 'term' ? '退役业务术语' : retireTarget.kind === 'process' ? '退役业务过程' : '退役业务域'
+          }
           message={
-            kind === 'term'
+            retireTarget.kind === 'term'
               ? `退役「${retireTarget.label}」后不再参与解析，别名同步退役，历史引用保留；不提供物理删除。`
-              : `退役「${retireTarget.label}」后关联关系保留供追溯，不提供物理删除。`
+              : retireTarget.kind === 'process'
+                ? `退役「${retireTarget.label}」后关联关系保留供追溯，不提供物理删除。`
+                : `退役「${retireTarget.label}」后不再接受新的术语/过程挂靠，已挂靠的保留供追溯；不提供物理删除。`
           }
           confirmText="确认退役"
           busy={retiring}

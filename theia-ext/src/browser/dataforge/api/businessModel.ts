@@ -1,9 +1,12 @@
 /**
- * 业务建模（L1）API：业务术语、术语别名（同义词）、业务过程，以及维护页辅助接口。
+ * 业务建模（L1）API：业务术语、术语别名（同义词）、业务过程、业务域，以及维护页辅助接口。
  *
  * 后端契约：dataforge-server `docs/ontology-business-term-contract.md` §8。
  * 2026-11-25 对 8082 新版本实测：响应的 JSON 字段与请求体均为 camelCase
  * （例：termCode / canonicalName / ambiguityFlag / reason），列表 query 参数同样为 camelCase。
+ * 2026-11-26 增补业务域（v1.7 词表新增 BusinessDomain）：`id` 是资产登记键，等于 domainCode 本身
+ * （本体实例图里的 entityId 才是 `bdomain:{domainCode}`）；domainCode 创建后不可修改，
+ * 退役只能走 DELETE，不能通过保存接口写 retired。
  */
 
 import { request } from './index';
@@ -19,6 +22,10 @@ export interface BusinessModelMeta {
   denotationTargetTypes: string[];
   processRelations: string[];
   processTargetTypes: string[];
+  /** 业务域可选状态（与术语共用 draft/active/deprecated/retired，但后端单独下发）。 */
+  domainStatuses?: string[];
+  /** 资产生命周期态：draft / published / deleted。 */
+  lifecycleStatuses?: string[];
   rules: string[];
 }
 
@@ -111,6 +118,46 @@ export interface BusinessProcessVO {
   warnings: string[];
 }
 
+export interface BusinessDomainSummaryVO {
+  /** 资产登记键，等于 domainCode（详情/更新/退役接口的路径参数就是它）。 */
+  id: string;
+  domainCode: string;
+  name: string;
+  locale: string;
+  status: string;
+  owner: string;
+  state?: string;
+  versionNo?: number;
+  contentHash?: string;
+  modelVersion?: number;
+}
+
+export interface BusinessDomainVO extends BusinessDomainSummaryVO {
+  description?: string | null;
+  approvedBy?: number | null;
+  approvedAt?: string | null;
+  retiredAt?: string | null;
+  createTime?: string | null;
+  updateTime?: string | null;
+  /** 归属本域的术语数（后端按 inBusinessDomain 关系统计）。 */
+  termCount?: number;
+  /** 参与本域的业务过程数（participatesInBusinessDomain）。 */
+  processCount?: number;
+  canonicalPayload?: unknown;
+  payloadDigest?: string | null;
+  warnings: string[];
+}
+
+export interface BusinessDomainSavePayload {
+  /** 创建后不可修改；后端规则：字母开头，仅字母/数字/._-，最长 100。 */
+  domainCode: string;
+  name: string;
+  locale?: string;
+  description?: string;
+  status?: string;
+  owner: string;
+}
+
 export interface TermAliasSavePayload {
   alias: string;
   locale?: string;
@@ -183,6 +230,15 @@ export interface ProcessPageParams {
   domainCode?: string;
   status?: string;
   locale?: string;
+}
+
+export interface DomainPageParams {
+  current?: number;
+  size?: number;
+  keyword?: string;
+  status?: string;
+  locale?: string;
+  includeDeleted?: boolean;
 }
 
 type ApiResponseOf<T> = {
@@ -339,6 +395,50 @@ export const businessModelApi = {
 
   async approveProcess(id: number, payload?: BusinessApprovePayload): Promise<ApiResponseOf<BusinessProcessVO>> {
     return request<ApiResponseOf<BusinessProcessVO>>(`${API_BASE}/business-processes/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(clean(payload ?? {}))
+    });
+  },
+
+  // ---------- 业务域 ----------
+  async pageDomains(params: DomainPageParams): Promise<ApiResponseOf<PageResult<BusinessDomainSummaryVO>>> {
+    return request<ApiResponseOf<PageResult<BusinessDomainSummaryVO>>>(`${API_BASE}/business-domains`, {
+      method: 'GET',
+      params: params as unknown as Record<string, string>,
+      cache: 'no-store'
+    });
+  },
+
+  async domainDetail(id: string): Promise<ApiResponseOf<BusinessDomainVO>> {
+    return request<ApiResponseOf<BusinessDomainVO>>(`${API_BASE}/business-domains/${encodeURIComponent(id)}`, {
+      method: 'GET',
+      cache: 'no-store'
+    });
+  },
+
+  async createDomain(payload: BusinessDomainSavePayload): Promise<ApiResponseOf<BusinessDomainVO>> {
+    return request<ApiResponseOf<BusinessDomainVO>>(`${API_BASE}/business-domains`, {
+      method: 'POST',
+      body: JSON.stringify(clean(payload))
+    });
+  },
+
+  async updateDomain(id: string, payload: BusinessDomainSavePayload): Promise<ApiResponseOf<BusinessDomainVO>> {
+    return request<ApiResponseOf<BusinessDomainVO>>(`${API_BASE}/business-domains/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(clean(payload))
+    });
+  },
+
+  /** 退役只改状态，不物理删除。 */
+  async retireDomain(id: string): Promise<ApiResponseOf<BusinessDomainVO>> {
+    return request<ApiResponseOf<BusinessDomainVO>>(`${API_BASE}/business-domains/${encodeURIComponent(id)}`, {
+      method: 'DELETE'
+    });
+  },
+
+  async approveDomain(id: string, payload?: BusinessApprovePayload): Promise<ApiResponseOf<BusinessDomainVO>> {
+    return request<ApiResponseOf<BusinessDomainVO>>(`${API_BASE}/business-domains/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
       body: JSON.stringify(clean(payload ?? {}))
     });
