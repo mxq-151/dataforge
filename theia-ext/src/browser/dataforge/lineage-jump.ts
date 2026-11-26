@@ -1,8 +1,8 @@
 /**
- * 指标管理 → 数据血线的跳转参数。
+ * 数据血缘跳转参数。
  *
  * 两个模块是独立的 Theia widget（独立 React root），不能用 props 直接串起来：
- * 指标模块写入待跳转目标并广播事件，血缘 widget 在挂载/收到事件时取用。
+ * 各模块写入待跳转目标并广播事件，血缘 widget 在挂载/收到事件时取用。
  */
 export interface LineageJumpTarget {
   namespace: string;

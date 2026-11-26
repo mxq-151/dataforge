@@ -45,19 +45,6 @@ export function isSuperAdminRole(roles: { roleCode?: string | null }[] | null | 
 }
 
 /** 指标删除允许的角色码（数据开发工程师无删除权限） */
-export const INDICATOR_DELETE_ROLE_NAMES = ['SUPER_ADMIN', 'OPS_ENGINEER', 'DATA_ARCHITECT'];
-
-/** 指标管理的删除准入：超级管理员、运维人员、数据架构师 */
-export function canDeleteIndicator(
-  user: { roles?: { roleCode?: string | null }[] | null; isSuperAdmin?: boolean } | null | undefined
-): boolean {
-  if (!user) return false;
-  if (user.isSuperAdmin) return true;
-  return (user.roles ?? []).some(role => {
-    const code = role?.roleCode;
-    return !!code && INDICATOR_DELETE_ROLE_NAMES.includes(code.toUpperCase());
-  });
-}
 
 /**
  * 数据开发工程师的角色码（同一角色同样有带/不带 `ROLE_` 前缀与中文名三种写法）。

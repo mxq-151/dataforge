@@ -14,7 +14,6 @@ import { ChatWidget } from './chat-widget';
 import { FileBrowserWidget } from './file-browser-widget';
 import { OutputWidget } from './output-widget';
 import { KnowledgeBaseWidget } from './knowledge-base-widget';
-import { IndicatorManagementWidget } from './indicator-management-widget';
 import { SystemManagementWidget } from './system-management-widget';
 import { DataIntegrationWidget } from './data-integration-widget';
 import { DataLineageWidget } from './data-lineage-widget';
@@ -97,14 +96,6 @@ export default new ContainerModule(bind => {
     }))
     .inSingletonScope();
 
-  // 指标管理：真实 dataforge 模块（views/indicator-management）挂到主区
-  bind(IndicatorManagementWidget).toSelf();
-  bind(WidgetFactory)
-    .toDynamicValue(ctx => ({
-      id: IndicatorManagementWidget.ID,
-      createWidget: () => ctx.container.get(IndicatorManagementWidget)
-    }))
-    .inSingletonScope();
 
   // 系统管理：真实 dataforge 模块（views/system-management）挂到主区
   bind(SystemManagementWidget).toSelf();
@@ -192,7 +183,6 @@ export default new ContainerModule(bind => {
 
     if (
       entry.id === 'dataforge.widget.knowledge' ||
-      entry.id === 'dataforge.widget.indicators' ||
       entry.id === 'dataforge.widget.system' ||
       entry.id === 'dataforge.widget.integration' ||
       entry.id === 'dataforge.widget.lineage' ||
