@@ -174,6 +174,49 @@ const OwnerSelect: React.FC<OwnerSelectProps> = ({ value, options, disabled, onC
   </select>
 );
 
+/** 业务域候选：来自 /business-domains（不含 retired），value 即 domainCode。 */
+interface DomainOption {
+  domainCode: string;
+  name: string;
+  status: string;
+}
+
+const domainOptionLabel = (option: DomainOption): string =>
+  option.name ? `${option.name}（${option.domainCode}）` : option.domainCode;
+
+const domainFieldHint = (options: DomainOption[]): string =>
+  options.length === 0
+    ? '系统里还没有业务域，请先在「业务域」子页签新建'
+    : '从已维护的业务域中选择，落库为域编码（domainCode）';
+
+interface DomainSelectProps {
+  value: string;
+  options: DomainOption[];
+  disabled?: boolean;
+  onChange: (next: string) => void;
+}
+
+/** 业务域下拉：术语主责域 / 业务过程主责域共用，value 即 domainCode。 */
+const DomainSelect: React.FC<DomainSelectProps> = ({ value, options, disabled, onChange }) => (
+  <select
+    className="biz-model__select"
+    value={value}
+    disabled={disabled || options.length === 0}
+    onChange={e => onChange(e.target.value)}
+  >
+    <option value="">{options.length === 0 ? '暂无可选业务域' : '请选择业务域'}</option>
+    {/* 存量值不在候选中（域已退役/被改名）时保留，避免编辑一次就被清空 */}
+    {value && !options.some(option => option.domainCode === value) && (
+      <option value={value}>（当前值）{value}</option>
+    )}
+    {options.map(option => (
+      <option key={option.domainCode} value={option.domainCode}>
+        {domainOptionLabel(option)}
+      </option>
+    ))}
+  </select>
+);
+
 interface EditorModalProps {
   title: string;
   onClose: () => void;
@@ -513,13 +556,24 @@ interface TermEditorProps {
   meta: BusinessModelMeta;
   ownerOptions: OwnerOption[];
   ownerOptionsError?: string | null;
+  /** 业务域候选（主责域下拉用） */
+  domainOptions: DomainOption[];
   notify: (type: 'ok' | 'error', text: string) => void;
   onClose: () => void;
   onChanged: () => void;
 }
 
-const TermEditor: React.FC<TermEditorProps> = ({ termId, meta, ownerOptions, ownerOptionsError, notify, onClose, onChanged }) => {
-  const [editingId, setEditingId] = useState<number | undefined>(termId);
+const TermEditor: React.FC<TermEditorProps> = ({
+  termId,
+  meta,
+  ownerOptions,
+  ownerOptionsError,
+  domainOptions,
+  notify,
+  onClose,
+  onChanged
+}) => {
+  const [editingId] = useState<number | undefined>(termId);
   const [detail, setDetail] = useState<BusinessTermVO | null>(null);
   const [form, setForm] = useState<TermFormState>(() => emptyTermForm(meta));
   const [loading, setLoading] = useState(!!termId);
@@ -600,17 +654,13 @@ const TermEditor: React.FC<TermEditorProps> = ({ termId, meta, ownerOptions, own
     try {
       if (editingId != null) {
         const res = await businessModelApi.updateTerm(editingId, payload);
-        setDetail(res.data);
-        setForm(fromTermDetail(res.data));
         notify('ok', `术语「${res.data.canonicalName}」已保存`);
       } else {
         const res = await businessModelApi.createTerm(payload);
-        setEditingId(res.data.id);
-        setDetail(res.data);
-        setForm(fromTermDetail(res.data));
-        notify('ok', `术语「${res.data.canonicalName}」已创建，可继续维护别名`);
+        notify('ok', `术语「${res.data.canonicalName}」已创建`);
       }
       onChanged();
+      onClose();
     } catch (error) {
       setSaveError(errorMessage(error));
     } finally {
@@ -714,14 +764,12 @@ const TermEditor: React.FC<TermEditorProps> = ({ termId, meta, ownerOptions, own
                 spellCheck={false}
               />
             </Field>
-            <Field label="主题域" required hint="填域编码（domainCode），与域实体解耦；域后续再建不影响术语">
-              <input
-                className="biz-model__input"
+            <Field label="业务域" required hint={domainFieldHint(domainOptions)}>
+              <DomainSelect
                 value={form.domainCode}
+                options={domainOptions}
                 disabled={locked}
-                onChange={e => setForm({ ...form, domainCode: e.target.value })}
-                placeholder="customer"
-                spellCheck={false}
+                onChange={next => setForm({ ...form, domainCode: next })}
               />
             </Field>
             <Field label="业务负责人" required hint={ownerFieldHint(ownerOptions, ownerOptionsError)}>
@@ -796,7 +844,7 @@ const TermEditor: React.FC<TermEditorProps> = ({ termId, meta, ownerOptions, own
             </button>
           </div>
 
-          {editingId == null && <div className="biz-model__hint">创建后可在本弹窗内继续维护别名（同义词）。</div>}
+          {editingId == null && <div className="biz-model__hint">创建成功后回到列表，点「编辑」可继续维护别名（同义词）。</div>}
 
           {editingId != null && (
             <div className="biz-model__section">
@@ -1089,6 +1137,8 @@ interface ProcessEditorProps {
   terms: BusinessTermSummaryVO[];
   ownerOptions: OwnerOption[];
   ownerOptionsError?: string | null;
+  /** 业务域候选（主责域下拉用） */
+  domainOptions: DomainOption[];
   notify: (type: 'ok' | 'error', text: string) => void;
   onClose: () => void;
   onChanged: () => void;
@@ -1100,11 +1150,12 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
   terms,
   ownerOptions,
   ownerOptionsError,
+  domainOptions,
   notify,
   onClose,
   onChanged
 }) => {
-  const [editingId, setEditingId] = useState<number | undefined>(processId);
+  const [editingId] = useState<number | undefined>(processId);
   const [detail, setDetail] = useState<BusinessProcessVO | null>(null);
   const [form, setForm] = useState<ProcessFormState>(() => emptyProcessForm(meta));
   const [loading, setLoading] = useState(!!processId);
@@ -1200,17 +1251,13 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
     try {
       if (editingId != null) {
         const res = await businessModelApi.updateProcess(editingId, payload);
-        setDetail(res.data);
-        setForm(fromProcessDetail(res.data));
         notify('ok', `业务过程「${res.data.name}」已保存`);
       } else {
         const res = await businessModelApi.createProcess(payload);
-        setEditingId(res.data.id);
-        setDetail(res.data);
-        setForm(fromProcessDetail(res.data));
         notify('ok', `业务过程「${res.data.name}」已创建`);
       }
       onChanged();
+      onClose();
     } catch (error) {
       setSaveError(errorMessage(error));
     } finally {
@@ -1272,14 +1319,12 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
                 spellCheck={false}
               />
             </Field>
-            <Field label="主责域" required hint="填域编码（domainCode）">
-              <input
-                className="biz-model__input"
+            <Field label="业务域" required hint={domainFieldHint(domainOptions)}>
+              <DomainSelect
                 value={form.domainCode}
+                options={domainOptions}
                 disabled={locked}
-                onChange={e => setForm({ ...form, domainCode: e.target.value })}
-                placeholder="customer"
-                spellCheck={false}
+                onChange={next => setForm({ ...form, domainCode: next })}
               />
             </Field>
             <Field label="业务负责人" required hint={ownerFieldHint(ownerOptions, ownerOptionsError)}>
@@ -1450,7 +1495,7 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
   onClose,
   onChanged
 }) => {
-  const [editingId, setEditingId] = useState<string | undefined>(domainId);
+  const [editingId] = useState<string | undefined>(domainId);
   const [detail, setDetail] = useState<BusinessDomainVO | null>(null);
   const [form, setForm] = useState<DomainFormState>(() => emptyDomainForm(meta));
   const [loading, setLoading] = useState(!!domainId);
@@ -1524,17 +1569,13 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
     try {
       if (editingId != null) {
         const res = await businessModelApi.updateDomain(editingId, payload);
-        setDetail(res.data);
-        setForm(fromDomainDetail(res.data));
         notify('ok', `业务域「${res.data.name}」已保存`);
       } else {
         const res = await businessModelApi.createDomain(payload);
-        setEditingId(res.data.id);
-        setDetail(res.data);
-        setForm(fromDomainDetail(res.data));
         notify('ok', `业务域「${res.data.name}」已创建`);
       }
       onChanged();
+      onClose();
     } catch (error) {
       setSaveError(errorMessage(error));
     } finally {
@@ -1690,6 +1731,8 @@ const BusinessModelPanel: React.FC = () => {
   /** 业务域负责人候选（系统用户 → 其所属租户），列与编辑弹窗共用。 */
   const [ownerOptions, setOwnerOptions] = useState<OwnerOption[]>([]);
   const [ownerOptionsError, setOwnerOptionsError] = useState<string | null>(null);
+  /** 业务域候选（术语 / 过程的主责域下拉），不含 retired。 */
+  const [domainOptions, setDomainOptions] = useState<DomainOption[]>([]);
 
   const [keywordDraft, setKeywordDraft] = useState('');
   const [keyword, setKeyword] = useState('');
@@ -1776,6 +1819,24 @@ const BusinessModelPanel: React.FC = () => {
     return map;
   }, [ownerOptions]);
 
+  /** 业务域候选（供术语 / 过程的主责域下拉）；retired 不进候选。 */
+  const loadDomainOptions = useCallback(async () => {
+    try {
+      const res = await businessModelApi.pageDomains({ size: 200 });
+      setDomainOptions(
+        (res.data.records || [])
+          .filter(row => row.status !== 'retired')
+          .map(row => ({ domainCode: row.domainCode, name: row.name, status: row.status }))
+      );
+    } catch {
+      setDomainOptions([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDomainOptions();
+  }, [loadDomainOptions]);
+
   const loadList = useCallback(async () => {
     setLoading(true);
     setListError(null);
@@ -1810,6 +1871,8 @@ const BusinessModelPanel: React.FC = () => {
         });
         setDomainRows(res.data.records || []);
         setTotal(res.data.total || 0);
+        // 域增删改后同步刷新术语/过程弹窗里的业务域下拉
+        await loadDomainOptions();
       }
     } catch (error) {
       setTermRows([]);
@@ -1820,7 +1883,7 @@ const BusinessModelPanel: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [kind, page, keyword, domainFilter, statusFilter, ambiguityFilter]);
+  }, [kind, page, keyword, domainFilter, statusFilter, ambiguityFilter, loadDomainOptions]);
 
   useEffect(() => {
     loadList();
@@ -2298,6 +2361,7 @@ const BusinessModelPanel: React.FC = () => {
           meta={meta}
           ownerOptions={ownerOptions}
           ownerOptionsError={ownerOptionsError}
+          domainOptions={domainOptions}
           notify={notify}
           onClose={() => setEditor(null)}
           onChanged={loadList}
@@ -2311,6 +2375,7 @@ const BusinessModelPanel: React.FC = () => {
           terms={terms}
           ownerOptions={ownerOptions}
           ownerOptionsError={ownerOptionsError}
+          domainOptions={domainOptions}
           notify={notify}
           onClose={() => setEditor(null)}
           onChanged={loadList}
