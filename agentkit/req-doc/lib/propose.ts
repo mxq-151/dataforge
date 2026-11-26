@@ -98,7 +98,28 @@ export function prepareProposals(dataset: OntologyDataset, entities: ProposeEnti
   const taken = new Set<string>()
   const built: Array<{ spec: ProposalSpec; domainCode: string }> = []
 
-  for (const entity of entities) {
+  // 第一遍：先解析本批所有实体的身份，建立「本批可用目标集」。
+  // 关系校验必须基于完整集合，否则后出现的目标会被误判为不存在（前向引用）。
+  // 解析失败的实体记为 unresolved，关系校验时给出「目标身份无效」而非含糊的「目标不存在」。
+  const resolved = new Map<number, string>()
+  const unresolved = new Map<number, string>()
+  for (const [index, entity] of entities.entries()) {
+    if (!(PROPOSAL_ENTITY_TYPES as readonly string[]).includes(entity.entityType)) continue
+    const domain = domainsByCode.get(entity.domainCode)
+    if (!domain?.db) continue
+    const rawId = entity.entityId?.trim() ? entity.entityId.trim() : buildEntityId(entity, domain.db)
+    if (typeof rawId !== "string") {
+      unresolved.set(index, rawId.error)
+      continue
+    }
+    resolved.set(index, rawId)
+    if (taken.has(rawId) || knownEntityIds.has(rawId)) {
+      errors.push(`entityId 重复：${rawId}（本批或快照中已存在）`)
+    }
+    taken.add(rawId)
+  }
+
+  for (const [index, entity] of entities.entries()) {
     if (!(PROPOSAL_ENTITY_TYPES as readonly string[]).includes(entity.entityType)) {
       errors.push(`entityType「${entity.entityType}」不在需求侧词表内（${PROPOSAL_ENTITY_TYPES.join("/")}）`)
       continue
@@ -112,35 +133,39 @@ export function prepareProposals(dataset: OntologyDataset, entities: ProposeEnti
       errors.push(`域 ${entity.domainCode} 缺少 db 元数据（SubjectDomain.payload.db 为空），无法生成实体身份`)
       continue
     }
-    const id = buildEntityId(entity, domain.db)
-    if (typeof id !== "string") {
-      errors.push(id.error)
+    const id = resolved.get(index)
+    if (!id) {
+      errors.push(unresolved.get(index) ?? `实体「${entity.name}」身份无法解析`)
       continue
     }
-    if (taken.has(id) || knownEntityIds.has(id)) {
-      errors.push(`entityId 重复：${id}（本批或快照中已存在）`)
-      continue
-    }
-    taken.add(id)
 
     const allowed = RELATIONS_BY_TYPE[entity.entityType] ?? {}
+    const allowedList = Object.keys(allowed)
     const relations: Record<string, string[]> = {}
     for (const [name, raw] of Object.entries(entity.relations ?? {})) {
       const arity = allowed[name]
       if (!arity) {
+        // 域归属请用 domainCode 字段表达，不是关系；把这点显式写进错误，避免整批反复被拒。
+        const hint = name === "inDomain" ? "；主题域归属请用实体的 domainCode 字段表达，不要作为 relations" : ""
         errors.push(
-          `${id} 的关系「${name}」不在词表 ${entity.entityType} 的允许列表（${Object.keys(allowed).join("/") || "无"}）`,
+          `${id} 的关系「${name}」不在词表 ${entity.entityType} 的允许列表（${allowedList.join("/") || "该类实体无任何关系"}）${hint}`,
         )
         continue
       }
       const targets = (Array.isArray(raw) ? raw : [raw]).map((item) => String(item).trim()).filter(Boolean)
+      if (targets.length === 0) {
+        errors.push(`${id} 的关系「${name}」目标为空：请至少给一个实体 ID`)
+        continue
+      }
       if (arity === "single" && targets.length > 1) {
         errors.push(`${id} 的关系「${name}」是单值关系，传了 ${targets.length} 个目标`)
         continue
       }
       for (const target of targets) {
         if (!knownEntityIds.has(target) && !taken.has(target)) {
-          errors.push(`${id} 的关系「${name}」目标不存在：${target}（须为快照实体或本批实体）`)
+          const candidates = [...taken].filter((item) => !knownEntityIds.has(item)).slice(0, 3)
+          const hint = candidates.length ? `；本批可用的目标如 ${candidates.join("、")}` : ""
+          errors.push(`${id} 的关系「${name}」目标不存在：${target}（须为快照实体或本批实体${hint}）`)
         }
       }
       relations[name] = targets

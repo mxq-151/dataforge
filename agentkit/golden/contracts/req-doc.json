@@ -1,8 +1,34 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "2.0.0",
+    "kitVersion": "3.0.0",
     "tools": [
+      {
+        "name": "req-approval",
+        "description": "S5：管理需求提案的签核与回写。action=list 查 pending 提案；action=decide 需显式传 decision（accept/reject/override，必须来自用户确认）；action=apply 把 accept 的提案提交进本体图，成功后用户需发布新快照才能被读面看到。",
+        "args": [
+          "action",
+          "approvalId",
+          "decision",
+          "note"
+        ],
+        "returns": [
+          "action",
+          "approvalId",
+          "code",
+          "decision",
+          "entities",
+          "expected",
+          "message",
+          "next",
+          "ok",
+          "pending",
+          "pendingCount",
+          "status",
+          "subjectKey",
+          "violations"
+        ]
+      },
       {
         "name": "req-dataset",
         "description": "S0：按 projectKey 装载本体发布快照（显式 snapshotId 优先，否则取最新 succeeded generation），做快照完整性/manifest 门禁断言并创建 req-doc run。只读，不写回本体。",
@@ -30,20 +56,23 @@
       },
       {
         "name": "req-domain",
-        "description": "S1：读取某个主题域的本体上下文（来源表与字段、指标与计算契约、维度、交付对象、质量规则、验收项、待确认问题与派生缺口）。只读，不生成文档。",
+        "description": "S1：读取某个主题域的本体上下文。默认返回精简清单（实体名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（大域超过 8KB 会被收窄成截断提示，此时读 evidencePath）。只读，不生成文档。",
         "args": [
           "runId",
-          "domainCode"
+          "domainCode",
+          "detail"
         ],
         "returns": [
           "blockers",
           "code",
           "counts",
           "dataset",
+          "detail",
           "domain",
           "domains",
           "evidencePath",
           "message",
+          "note",
           "ok",
           "runId",
           "warnings"
@@ -67,6 +96,28 @@
           "missing",
           "ok",
           "runId",
+          "warnings"
+        ]
+      },
+      {
+        "name": "req-propose",
+        "description": "S5：把推断出的需求侧实体（Metric/BusinessGoal/AnalyticScene 等）写入签核队列（pending approval，每域一条）。只落签核、不改图；用户确认后用 req-approval decide(accept)+apply 回写本体。实体结构：{entityType, domainCode, name, payload, relations}；Metric 的 payload 至少含 code/name/caliber/sourceTable/computation(v0.4, agg 优先)。关键：①一次性提交全部实体，不要按类型拆批——跨批引用无法解析；②主题域归属只用 domainCode 字段，不要传 inDomain 关系（BusinessGoal/AnalyticScene 的关系词表无 inDomain）；③合法关系：BusinessGoal=无，AnalyticScene=supports(单值,指向本批 goal)/usesDimension，Metric=fromField/inDomain/serves/hasDimension/timeField/derivedFrom；④关系目标必须是快照已有实体或本批实体的 entityId，支持前向引用。",
+        "args": [
+          "runId",
+          "entities"
+        ],
+        "returns": [
+          "approvals",
+          "code",
+          "errors",
+          "expected",
+          "failures",
+          "message",
+          "next",
+          "ok",
+          "runId",
+          "snapshotId",
+          "totals",
           "warnings"
         ]
       },
@@ -95,7 +146,7 @@
       },
       {
         "name": "req-render",
-        "description": "S2：按本体快照渲染某个主题域的 9 章需求文档与交付映射（delivery-map.json）。弱域/未门禁快照需显式放行；重复渲染会报告逐章变更并保留历史归档。",
+        "description": "S2：按本体快照渲染某个主题域的 9 章需求文档底稿与交付映射（delivery-map.json），供 doc-writer 在底稿上补全业务内容。弱域/未门禁快照需显式放行；重复渲染会报告逐章变更并保留历史归档。",
         "args": [
           "runId",
           "domainCode",
@@ -129,7 +180,7 @@
       },
       {
         "name": "req-validate",
-        "description": "S4：结构审查（重算本体视图，检查文档/交付映射缺失、指标计算契约、域缺口、阻断问题），可选调用只读图校验补充建议性违规。写出 review-report.md 与 review.json。",
+        "description": "S4：结构审查（重算本体视图，检查文档/交付映射缺失、指标计算契约、域缺口、阻断问题），可选调用只读图校验补充建议性违规。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
         "args": [
           "runId",
           "domainCode",
@@ -139,7 +190,8 @@
           "blockers",
           "blocking",
           "code",
-          "findings",
+          "errorTotal",
+          "errors",
           "graph",
           "message",
           "ok",
@@ -147,8 +199,9 @@
           "reportPath",
           "reviewJsonPath",
           "runId",
-          "truncated",
-          "warnings"
+          "warningGroups",
+          "warnings",
+          "warningsTotal"
         ]
       }
     ],

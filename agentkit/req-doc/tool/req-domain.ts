@@ -10,15 +10,8 @@ import { writeJsonAtomic } from "../../shared/lib/io"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { datasetSummary } from "../../shared/lib/dataset"
 import { datasetBlockers, datasetWarnings, domainDirs, domainOf, loadFromRun } from "../lib/access"
-import { buildDomainView } from "../lib/model"
+import { buildDomainView, summarizeDomainView } from "../lib/model"
 import { evidenceDir, readRun } from "../lib/run"
-
-import { datasetSummary } from "../../shared/lib/dataset"
-import { writeJsonAtomic } from "../../shared/lib/io"
-import { createRun, evidenceDir } from "../lib/run"
-import { datasetBlockers, datasetWarnings, loadForTool } from "../lib/access"
-import { domainDirs } from "../lib/access"
-import { summarizeDomainView } from "../lib/model"
 
 const def = tool({
   description:

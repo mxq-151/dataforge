@@ -18,6 +18,9 @@
  * - 代码/DDL（code|ddl/**.{sql,py,scala,java}）：拒绝含 `$[`；整文件写入时缺代码头必填键直接拦截；
  * - .git / node_modules / 越界路径：拒绝写；
  * - 其余路径（代码、DDL、诊断产物、analysis/ 等）：放行——各套件用工具层与 prompt 约束自己的产物域。
+ * - 业务工具参数（req-* / dw-* / ana-* / diag-* / bld-*）：拦截 schema 外的多余字段——
+ *   opencode 把模型原始实参直接透传给 execute（zod schema 只生成工具描述，不做运行时 strip），
+ *   多余字段会被静默忽略导致模型反复空转；这里在 execute.before 显式拒绝并回传 expected。
  *
  * 导出形态必须与运行时一致：opencode 的 PluginModule 要求 default export 是
  * `{ id?, server(input) => Hooks }` 对象，而不是裸函数。裸函数会被判定为无效插件并
@@ -33,6 +36,75 @@ const WRITE_TOOLS = new Set(["write", "edit", "patch", "apply_patch", "multiedit
 const READ_TOOLS = new Set(["read", "grep"])
 const BROWSE_TOOLS = new Set(["read", "grep", "glob", "list"])
 const SHELL_TOOLS = new Set(["bash", "shell"])
+
+/**
+ * 业务工具参数白名单（唯一事实源：agentkit/golden/contracts/*.json 的 args 清单 +
+ * builder/lib/propose.ts 的 projectKey/requirement）。
+ *
+ * opencode 不按 zod schema 剥离参数，而是把模型原始实参原样交给 execute；
+ * 因此 schema 外字段（实测 req-dataset 收到过 question）会被静默忽略、模型反复空转。
+ * 在 execute.before 拦下来，把 expected 回给模型，一次改对。
+ */
+const TOOL_ARGS: Record<string, readonly string[]> = {
+  "req-dataset": ["projectKey", "snapshotId", "generationId", "businessName"],
+  "req-domain": ["runId", "domainCode", "detail"],
+  "req-render": ["runId", "domainCode", "dryRun", "allowWeak", "allowUngated"],
+  "req-validate": ["runId", "domainCode", "checkGraph"],
+  "req-query": ["query", "runId", "projectKey", "limit"],
+  "req-propose": ["runId", "entities"],
+  "req-approval": ["action", "approvalId", "decision", "note"],
+  "req-finalize": ["runId", "allowPartial"],
+  "dw-dataset": ["projectKey", "req", "domainCode", "snapshotId", "generationId"],
+  "dw-check": ["runId", "checkGraph"],
+  "dw-contract": ["runId", "dryRun"],
+  "dw-ddl": ["runId", "dryRun"],
+  "dw-spec": ["runId", "dryRun"],
+  "dw-finalize": ["runId"],
+  "dw-reopen": ["runId", "approver", "reason"],
+  "dw-metric-context": ["runId", "projectKey", "entityId", "db", "code"],
+  "ana-dataset": ["projectKey", "question", "snapshotId", "generationId", "analysisType"],
+  "ana-term": ["query", "domainCode", "locale"],
+  "ana-search": ["runId", "query", "types", "domainCode", "limit"],
+  "ana-metric": ["runId", "ref"],
+  "ana-context": ["runId", "projectKey", "entityId"],
+  "ana-query": ["query", "projectKey", "runId", "limit"],
+  "ana-compose-sql": ["runId", "metricCodes", "dimensions", "timeField", "timeWindowStart", "timeWindowEnd", "filter", "limit"],
+  "ana-report": ["runId", "analysisType", "conclusions", "caveats"],
+  "ana-finalize": ["runId"],
+  "diag-ontology-impact": ["projectKey", "tableEntityId", "jobName"],
+  "diag-budget": ["runId", "action", "calls", "bytes", "label"],
+  "diag-capabilities": ["engine", "mode", "cluster", "runId", "target"],
+  "diag-check-evidence": ["runId", "strict"],
+  "diag-collect-config": ["runId", "keys", "sections"],
+  "diag-collect-exceptions": ["runId", "componentId", "maxExceptions", "maxConcurrentExceptions", "includeStackTraces"],
+  "diag-collect-kafka-offsets": ["runId", "topic", "group", "timeRange", "step"],
+  "diag-collect-logs": ["runId", "channelId", "ref", "hostId", "keyword", "keywords", "excludeKeywords", "matchMode", "regex", "caseSensitive", "timeRange", "focusLevels", "maxBytes", "limit"],
+  "diag-collect-runtime": ["runId", "metrics", "families", "time"],
+  "diag-collect-task-definition": ["runId", "taskInstanceId", "taskCode", "taskName", "projectCode", "workflowInstanceId", "workflowDefinitionCode"],
+  "diag-compare": ["runId", "metric", "timeRange", "step", "labelMatchers", "rate"],
+  "diag-list-instances": ["runId", "mode", "taskName", "workflowName", "projectCode", "state", "timeRange", "matchProducerEndedAt", "excludeTaskNamePattern", "limit"],
+  "diag-record-evidence": ["runId", "kind", "step", "dedupeKey", "payload", "finding"],
+  "diag-resolve-target": ["taskInstanceId", "integrationTaskId", "applicationId", "jobId", "engine", "taskType", "deployMode", "cluster", "taskName", "timeRange"],
+  "diag-save-report": ["runId", "extraUnknowns", "nextSteps"],
+  "diag-trace-upstream": ["runId", "datasetType", "datasetName", "partition", "maxHops"],
+  "diag-unsupported-report": ["engine", "mode", "runId", "cluster", "taskName", "taskRef", "reason"],
+  "diag-upstream-context": ["runId"],
+  "diag-upstream-evidence": ["runId", "datasetType", "datasetName", "partition", "upstreamWriterHint", "upstreamTaskInstanceId", "skipProducerLog"],
+  "bld-approval": ["action", "approvalId", "decision", "note"],
+  "bld-propose-metric": ["projectKey", "requirement"],
+  "bld-propose-dimension": ["projectKey", "requirement"],
+  "bld-propose-consumption": ["projectKey", "requirement"],
+  "bld-propose-governance": ["projectKey", "requirement"],
+  "bld-propose-cleaning": ["projectKey", "requirement"],
+}
+
+/** 返回参数违规信息：多余字段列表 + expected 清单；合法工具且参数干净返回 null。 */
+export function toolArgsViolation(tool: string, args: unknown): { unknown: string[]; expected: string[] } | null {
+  const allowed = TOOL_ARGS[tool]
+  if (!allowed || !args || typeof args !== "object" || Array.isArray(args)) return null
+  const unknown = Object.keys(args as Record<string, unknown>).filter((key) => !allowed.includes(key))
+  return unknown.length ? { unknown, expected: [...allowed] } : null
+}
 
 const EVIDENCE_DIR_RE = /^\.diag\/runs\/[^/]+\/evidence(?:\/|$)/
 const RAW_LOG_RE = /\.(?:log|out|err)$/i
@@ -169,6 +241,16 @@ export default {
       "tool.execute.before": async (input, output) => {
         // opencode 把工具实参放在 output.args；input.args 仅作旧版兜底
         const args = ((output?.args ?? (input as { args?: unknown }).args ?? {}) as Record<string, unknown>)
+
+        // 业务工具参数闸：拦截 schema 外字段，避免静默忽略导致模型反复空转。
+        const violation = toolArgsViolation(input.tool, args)
+        if (violation) {
+          throw new Error(
+            `[E_ARG_UNKNOWN] 工具 ${input.tool} 收到不支持的参数：${violation.unknown.join("、")}。\n`
+            + `expected: ${violation.expected.join(" / ")}\n`
+            + "这些字段不会被工具使用，请按 expected 修正后重试；不要读套件源码确认契约。",
+          )
+        }
 
         if (WRITE_TOOLS.has(input.tool)) {
           const target = normalize(args)

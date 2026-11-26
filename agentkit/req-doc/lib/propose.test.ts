@@ -99,6 +99,19 @@ describe("prepareProposals", () => {
     expect(prepared.errors.join("\n")).toContain("table:customer/not_there")
   })
 
+  it("批内前向引用可解析：被引用的实体排在引用方之后", () => {
+    // scene 引用 goal，但 goal 在数组后位——旧实现只认已遍历实体，误报「目标不存在」
+    const prepared = prepareProposals(dataset(), [scene, goal])
+    expect(prepared.errors).toEqual([])
+    expect(prepared.groups).toHaveLength(1)
+    expect(prepared.groups[0].specs[0].relations.supports).toEqual(["goal:test_db/customer-structure"])
+  })
+
+  it("inDomain 关系错误提示用 domainCode 字段表达", () => {
+    const bad = prepareProposals(dataset(), [{ ...goal, relations: { inDomain: "domain:test_db/customer" } }])
+    expect(bad.errors.join("\n")).toContain("domainCode 字段表达")
+  })
+
   it("不在词表里的关系与未知域报错", () => {
     const bad = prepareProposals(dataset(), [{ ...goal, relations: { supports: "goal:test_db/customer-structure" } }])
     expect(bad.errors.join("\n")).toContain("不在词表 BusinessGoal 的允许列表")

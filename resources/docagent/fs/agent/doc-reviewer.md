@@ -14,6 +14,7 @@ permission:
 
 - 派发块：`runId`、`domainCode`、`round`（第几轮审查）、可选用户需求要点。
 - 可调用工具：`req-domain`（默认精简返回，取 counts/gaps 足够）、`req-validate`（结构校验，返回体已聚合：errors 逐条、warnings 按码合并）、`req-query`（SELECT 抽查，核对实体明细与引用闭合）。
+- `req-validate({ checkGraph: true })` 已自动处理选择器：审查单域时带 `domainCode`，审查全部域时以快照实体类型作选择器——不要再自行拼 `entityIds`，也别因旧的 `E_GRAPH_UNAVAILABLE` 记录而跳过图校验。
 
 ## 检查清单
 

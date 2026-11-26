@@ -26,7 +26,7 @@ const entitySpec = z.object({
 
 const def = tool({
   description:
-    "S5：把推断出的需求侧实体（Metric/BusinessGoal/AnalyticScene 等）写入签核队列（pending approval，每域一条）。只落签核、不改图；用户确认后用 req-approval decide(accept)+apply 回写本体。实体结构：{entityType, domainCode, name, payload, relations}；Metric 的 payload 至少含 code/name/caliber/sourceTable/computation(v0.4, agg 优先)；关系目标必须是快照里已有的实体或本批实体。",
+    "S5：把推断出的需求侧实体（Metric/BusinessGoal/AnalyticScene 等）写入签核队列（pending approval，每域一条）。只落签核、不改图；用户确认后用 req-approval decide(accept)+apply 回写本体。实体结构：{entityType, domainCode, name, payload, relations}；Metric 的 payload 至少含 code/name/caliber/sourceTable/computation(v0.4, agg 优先)。关键：①一次性提交全部实体，不要按类型拆批——跨批引用无法解析；②主题域归属只用 domainCode 字段，不要传 inDomain 关系（BusinessGoal/AnalyticScene 的关系词表无 inDomain）；③合法关系：BusinessGoal=无，AnalyticScene=supports(单值,指向本批 goal)/usesDimension，Metric=fromField/inDomain/serves/hasDimension/timeField/derivedFrom；④关系目标必须是快照已有实体或本批实体的 entityId，支持前向引用。",
   args: {
     runId: z.string().min(1).describe("req-dataset 返回的 runId"),
     entities: z.array(entitySpec).min(1).describe("推断出的实体清单（对话中已向用户展示并确认的内容）"),

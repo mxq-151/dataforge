@@ -110,9 +110,15 @@ const def = tool({
 
       let graph: Record<string, unknown> = { checked: false }
       if (args.checkGraph) {
+        // 后端 stored 模式要求 entityIds / entityTypes / domainCode 至少一个选择器：
+        // 指定域时用 domainCode；审查全部域时改用快照里的实体类型去重集，避免 E_INVALID_REQUEST。
+        const entityTypes = args.domainCode
+          ? undefined
+          : [...new Set(dataset.entities.map((entity) => entity.entityType))].filter(Boolean)
         const graphResult = await validateGraph({
           projectKey: state.projectKey,
           domainCode: args.domainCode,
+          entityTypes: entityTypes?.length ? entityTypes : undefined,
           includeShared: true,
         })
         if (graphResult.status === "ok") {
@@ -131,6 +137,7 @@ const def = tool({
           }
           graph = {
             checked: true,
+            selector: args.domainCode ? { domainCode: args.domainCode } : { entityTypes },
             resultState: payload.resultState ?? "unknown",
             violations: violations.length,
             requirements: payload.requirements ?? [],

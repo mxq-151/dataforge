@@ -78,6 +78,12 @@ permission:
 用户说「帮我生成指标/目标/场景」「确认后回写本体」时进入本阶段。铁律：**你是提案者与中继，不得自审自批**——`decision` 必须来自用户对本清单的明确确认。
 
 1. **推断**（先 `req-dataset` / `req-domain` 取域上下文；推断指标需要表字段与注释，`req-domain` 传 `detail: "full"`，大域被收窄时改读返回的 `evidencePath`）：为每个域推断 `BusinessGoal` / `AnalyticScene` / `Metric`（payload 必含 `code/name/caliber/sourceTable`；computation 用 v0.4，`agg` 最稳：`{"kind":"agg","fn":"sum|count|avg|max|min"}`；关系目标必须是快照已有实体或本批实体，实体 ID 自动生成：`metric:{db}/{payload.code}` 等）。只推断数据能支撑的口径（来源列真实存在）；推断不了的原样记为缺口，不编造。
+
+   **req-propose 一次调对（历史反复踩坑）**：
+   - **一次性提交全部实体**，不要按类型拆成多批——跨批引用无法解析，拆批会让 `scene.supports → goal`、`metric.serves → scene` 全部报「目标不存在」。被拒时按 errors 在同一批内修正后重提，绝不拆批。
+   - **主题域归属只用 `domainCode` 字段**，不要传 `inDomain` 关系——`BusinessGoal` / `AnalyticScene` 的关系词表里没有 `inDomain`，传了必被整批拒绝。
+   - 各类型的合法关系：BusinessGoal = 无；AnalyticScene = `supports`(单值,指向本批 goal) / `usesDimension`；Metric = `fromField` / `inDomain` / `serves` / `hasDimension` / `timeField` / `derivedFrom`。`inDomain` 只对 Metric/Dimension/QualityRule 合法，值是 `domain:{db}/{domainCode}`。
+   - 关系目标优先用本批实体的 `entityId`（显式给出或按身份规则自动生成的），确保引用与被引用的双方在同一批里。
 2. **展示与确认**：把清单（编号、类型、名称、口径、来源列、关系）完整展示给用户，明确「确认后才会写入签核队列，签核 accept 并 apply 后才进本体」。用户未确认不得调用 req-propose。
 3. **落签核**：`req-propose({ runId, entities })`（每域一条 pending approval）。预检失败（`E_PROPOSAL_INVALID`）时按 errors 修正后重新展示、重新确认。
 4. **签核**：用户确认后 `req-approval({ action:'decide', approvalId, decision:'accept', note })`——decision 必须逐字来自用户意图；用户说"只要指标不要场景"就只 accept 对应 approval、其余 reject。

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import guard, { isKitSourceForbidden, isReadForbidden, isWriteAllowed, writeViolation } from "../plugin/guard"
+import guard, { isKitSourceForbidden, isReadForbidden, isWriteAllowed, toolArgsViolation, writeViolation } from "../plugin/guard"
 
 const ROOT = "/work/run"
 
@@ -108,5 +108,38 @@ describe("读闸：日志原文与证据包正文", () => {
     ]) {
       expect(isReadForbidden(ROOT, file)).toBe(false)
     }
+  })
+})
+
+describe("业务工具参数闸：拦截 schema 外字段", () => {
+  it("req-dataset 收到 question 时报告多余字段与 expected（历史真实踩坑）", () => {
+    const violation = toolArgsViolation("req-dataset", { projectKey: "test_project", question: "客户画像需求" })
+    expect(violation).not.toBeNull()
+    expect(violation!.unknown).toEqual(["question"])
+    expect(violation!.expected).toEqual(["projectKey", "snapshotId", "generationId", "businessName"])
+  })
+
+  it("合法参数与未知工具放行", () => {
+    expect(toolArgsViolation("req-dataset", { projectKey: "p", snapshotId: "s" })).toBeNull()
+    expect(toolArgsViolation("req-validate", { runId: "r", checkGraph: true })).toBeNull()
+    expect(toolArgsViolation("some-unknown-tool", { anything: 1 })).toBeNull()
+    expect(toolArgsViolation("req-dataset", null)).toBeNull()
+  })
+
+  it("builder 提案工具只能传 projectKey/requirement", () => {
+    const violation = toolArgsViolation("bld-propose-metric", { projectKey: "p", requirement: "r", domainCode: "customer" })
+    expect(violation!.unknown).toEqual(["domainCode"])
+  })
+
+  it("hook 对多余参数抛 E_ARG_UNKNOWN，合法参数放行", async () => {
+    const hooks = await guard.server({ directory: ROOT } as never)
+    const before = hooks["tool.execute.before"]!
+    const call = (tool: string, args: Record<string, unknown>) =>
+      before({ tool } as never, { args } as never)
+
+    await expect(call("req-dataset", { projectKey: "p", question: "q" })).rejects.toThrow("E_ARG_UNKNOWN")
+    await expect(call("req-dataset", { projectKey: "p", question: "q" })).rejects.toThrow("snapshotId")
+    await expect(call("req-dataset", { projectKey: "p" })).resolves.toBeUndefined()
+    await expect(call("task", { description: "d", prompt: "p" })).resolves.toBeUndefined()
   })
 })
