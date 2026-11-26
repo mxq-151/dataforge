@@ -4,32 +4,6 @@
     "kitVersion": "3.0.0",
     "tools": [
       {
-        "name": "req-approval",
-        "description": "S5：管理需求提案的签核与回写。action=list 查 pending 提案；action=decide 需显式传 decision（accept/reject/override，必须来自用户确认）；action=apply 把 accept 的提案提交进本体图，成功后用户需发布新快照才能被读面看到。",
-        "args": [
-          "action",
-          "approvalId",
-          "decision",
-          "note"
-        ],
-        "returns": [
-          "action",
-          "approvalId",
-          "code",
-          "decision",
-          "entities",
-          "expected",
-          "message",
-          "next",
-          "ok",
-          "pending",
-          "pendingCount",
-          "status",
-          "subjectKey",
-          "violations"
-        ]
-      },
-      {
         "name": "req-dataset",
         "description": "S0：按 projectKey 装载本体发布快照（显式 snapshotId 优先，否则取最新 succeeded generation），做快照完整性/manifest 门禁断言并创建 req-doc run。只读，不写回本体。",
         "args": [
@@ -101,7 +75,7 @@
       },
       {
         "name": "req-propose",
-        "description": "S5：把推断出的需求侧实体（Metric/BusinessGoal/AnalyticScene 等）写入签核队列（pending approval，每域一条）。只落签核、不改图；用户确认后用 req-approval decide(accept)+apply 回写本体。实体结构：{entityType, domainCode, name, payload, relations}；Metric 的 payload 至少含 code/name/caliber/sourceTable/computation(v0.4, agg 优先)。关键：①一次性提交全部实体，不要按类型拆批——跨批引用无法解析；②主题域归属只用 domainCode 字段，不要传 inDomain 关系（BusinessGoal/AnalyticScene 的关系词表无 inDomain）；③合法关系：BusinessGoal=无，AnalyticScene=supports(单值,指向本批 goal)/usesDimension，Metric=fromField/inDomain/serves/hasDimension/timeField/derivedFrom；④关系目标必须是快照已有实体或本批实体的 entityId，支持前向引用。",
+        "description": "S5：把推断出的需求侧实体（Metric/BusinessGoal/AnalyticScene 等）写入签核队列（pending approval，每域一条）。只落签核、不改图；用户确认后在平台签核并生效。实体结构：{entityType, domainCode, name, payload, relations}；Metric 的 payload 至少含 code/name/caliber/sourceTable/computation(v0.4, agg 优先)。关键：①一次性提交全部实体，不要按类型拆批——跨批引用无法解析；②主题域归属只用 domainCode 字段，不要传 inDomain 关系（BusinessGoal/AnalyticScene 的关系词表无 inDomain）；③合法关系：BusinessGoal=无，AnalyticScene=supports(单值,指向本批 goal)/usesDimension，Metric=fromField/inDomain/serves/hasDimension/timeField/derivedFrom；④关系目标必须是快照已有实体或本批实体的 entityId，支持前向引用。",
         "args": [
           "runId",
           "entities"

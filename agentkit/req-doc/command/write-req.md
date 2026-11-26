@@ -8,7 +8,7 @@ subtask: false
 
 基于 dataforge 本体发布快照，为指定项目/主题域编写开发需求文档，输出到 `requirement-docs/{domain}/{domain}_开发需求.md`，并在 procs 目录产出 `handoff.json` v2 与各域 `delivery-map.json`。
 
-**只读边界**：本体图的唯一写面是 S5 提案签核通道（req-propose / req-approval），且 `decision` 必须来自用户确认；除此之外不写本体、不建快照、不发布。
+**只读边界**：本体图的唯一写面是 S5 提案通道（req-propose，只写 pending 队列）；签核与生效由人工在平台完成，agent 不参与。除此之外不写本体、不建快照、不发布。
 
 ## 用户输入
 
@@ -32,7 +32,7 @@ $ARGUMENTS
 2. 初稿完成后派发 `doc-reviewer`（`round: 1`）；`fail` 时把 issues 按章聚合，以 `mode: repair` 重新派发 `doc-writer`，再审查（`round: 2`）。
 3. **最多审查 2 轮**：第 2 轮后仍有 error 级问题就停止，如实汇报遗留问题与文档路径，不 finalize。
 4. 审查通过后 `req-finalize({ runId, allowPartial? })`。
-5. S5（用户要求生成指标/目标/场景并回写本体时）：推断→展示→用户确认→`req-propose` 落签核→`req-approval` decide(accept)+apply→提示发布新快照→带新 snapshotId 重新走写审循环。
+5. S5（用户要求生成指标/目标/场景并回写本体时）：推断→展示→用户确认→`req-propose` 落签核→提示用户到平台签核并生效→提示发布新快照→带新 snapshotId 重新走写审循环。
 
 ## 汇报
 

@@ -52,7 +52,6 @@ const TOOL_ARGS: Record<string, readonly string[]> = {
   "req-validate": ["runId", "domainCode", "checkGraph"],
   "req-query": ["query", "runId", "projectKey", "limit"],
   "req-propose": ["runId", "entities"],
-  "req-approval": ["action", "approvalId", "decision", "note"],
   "req-finalize": ["runId", "allowPartial"],
   "dw-dataset": ["projectKey", "req", "domainCode", "snapshotId", "generationId"],
   "dw-check": ["runId", "checkGraph"],

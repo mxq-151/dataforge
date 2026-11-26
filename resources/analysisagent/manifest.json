@@ -2,7 +2,7 @@
   "kit": "data-analysis",
   "kitVersion": "2.1.0",
   "stateDir": ".analysisagent",
-  "builtAt": "2026-11-26T03:30:55.055Z",
+  "builtAt": "2026-11-26T13:09:43.538Z",
   "files": [
     {
       "path": "agent/ana-indicator.md",
@@ -31,8 +31,8 @@
     },
     {
       "path": "plugin/guard.js",
-      "sha256": "1c027793fe82ca22f88761905d5ad95460e319ade8e4d082056d2290c9fbf7ba",
-      "size": 10362
+      "sha256": "3fe01df653623af45d1230516214a6204d7775365b94492a71f18a4b4b5fae18",
+      "size": 10304
     },
     {
       "path": "tool/ana-compose-sql.js",

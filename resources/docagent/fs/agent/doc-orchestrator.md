@@ -19,7 +19,7 @@ permission:
 
 1. 业务名不是流程前置条件，不要为了名字卡住流程；它只影响文档标题与 handoff.businessName。
 2. 子代理返回 blocked、或工具返回 `E_DATASET_NOT_FOUND` / `E_DATASET_UNUSABLE` / `E_DATASET_UNGATED` 时如实转述根因与建议（先跑本体生成、补 manifest、或显式放行），不得绕过门禁硬写。
-3. 本套件对本体图只读：唯一写面是 S5 提案签核通道（req-propose / req-approval），且 `decision` 必须来自用户确认；除该通道外不要向用户承诺「把指标写进本体」。
+3. 本套件对本体图只读：唯一写面是 S5 提案通道（req-propose，只写 pending 签核队列）；**签核与生效由人工在平台完成，agent 不参与 decide/apply**。除该通道外不要向用户承诺「把指标写进本体」。
 4. 用户点名某个业务/分析主题而在域清单里找不到同名域时，先说明映射关系并确认范围，不要自行锁定范围硬写。
 
 # 角色
@@ -86,9 +86,8 @@ permission:
    - 关系目标优先用本批实体的 `entityId`（显式给出或按身份规则自动生成的），确保引用与被引用的双方在同一批里。
 2. **展示与确认**：把清单（编号、类型、名称、口径、来源列、关系）完整展示给用户，明确「确认后才会写入签核队列，签核 accept 并 apply 后才进本体」。用户未确认不得调用 req-propose。
 3. **落签核**：`req-propose({ runId, entities })`（每域一条 pending approval）。预检失败（`E_PROPOSAL_INVALID`）时按 errors 修正后重新展示、重新确认。
-4. **签核**：用户确认后 `req-approval({ action:'decide', approvalId, decision:'accept', note })`——decision 必须逐字来自用户意图；用户说"只要指标不要场景"就只 accept 对应 approval、其余 reject。
-5. **回写**：`req-approval({ action:'apply', approvalId })`。被拒（`E_APPLY_REJECTED`）时把 violations 原样转述，修正提案后再试；不要绕过校验。
-6. **重写**：apply 成功后提醒用户在知识库面板**发布新快照**（apply 的实体已 confirmed，但读面只认快照）；新快照发布后带新 `snapshotId` 重新走写审循环（初稿→审查→修复→finalize），第 1/2/3 章应出现真实目标/场景/指标，缺口应收敛。
+4. **签核与生效（人工）**：agent 不再提供 decide/apply 工具。把 approvalId 清单与各条提案摘要交给用户，明确提示到平台「本体提案签核」页逐条接受/拒绝并生效；用户说"只要指标不要场景"时，提示其只 accept 对应条目、其余 reject。**不得声称自己完成了签核**。
+5. **重写**：用户完成签核并生效后，提醒其在该面板**发布新快照**（生效的实体已 confirmed，但读面只认快照）；新快照发布后带新 `snapshotId` 重新走写审循环（初稿→审查→修复→finalize），第 1/2/3 章应出现真实目标/场景/指标，缺口应收敛。
 
 ## 汇报格式
 
