@@ -69,7 +69,6 @@ const OntologyPanel: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [entities, setEntities] = useState<OntologyEntity[]>([]);
   const [instanceVersion, setInstanceVersion] = useState<number | null>(null);
-  const [truncated, setTruncated] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
@@ -115,7 +114,6 @@ const OntologyPanel: React.FC = () => {
       if (res.code === 200 && res.data && res.data.outcome === 'ok' && res.data.data) {
         setEntities(res.data.data.entities);
         setInstanceVersion(res.data.data.instanceVersion);
-        setTruncated(res.data.data.truncated);
       } else {
         const detail = res.data?.error ? `${res.data.error.code} ${res.data.error.message}` : `HTTP ${res.code}`;
         setErrorMessage(`本体读取失败: ${detail}`);
@@ -318,10 +316,6 @@ const OntologyPanel: React.FC = () => {
     ? fieldsByTable.get(selected.entityId) || []
     : [];
 
-  const tableCount = entities.filter(e => e.entityType === 'SourceEntity').length;
-  const fieldCount = entities.filter(e => e.entityType === 'SourceField').length;
-  const requirementCount = entities.length - tableCount - fieldCount;
-
   const visibleTables = keyword ? tables.filter(matches) : tables;
   const allRequirements = requirementTypes.flatMap(type => requirementsByType.get(type) || []);
   const visibleRequirements = keyword ? allRequirements.filter(matches) : allRequirements;
@@ -394,13 +388,6 @@ const OntologyPanel: React.FC = () => {
           <Camera size={13} />
           {publishing ? '发布中...' : '发布快照'}
         </button>
-      </div>
-
-      <div className="ontology-panel__stats">
-        <span className="ontology-panel__stat"><Table2 size={12} /> 表 {tableCount}</span>
-        <span className="ontology-panel__stat"><Hash size={12} /> 字段 {fieldCount}</span>
-        <span className="ontology-panel__stat"><Flag size={12} /> 需求实体 {requirementCount}</span>
-        {truncated && <span className="ontology-panel__stat ontology-panel__stat--warn">结果已截断</span>}
       </div>
 
       {publishNotice && (
