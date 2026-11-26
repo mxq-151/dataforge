@@ -2,6 +2,8 @@
  * 本体（ontology）API：实例读取与 TPC-DS 直连播种。
  *
  * 后端契约：POST /ontology/v1/instances/load（Result<OntologyResponse<InstanceLoadVO>>，camelCase）。
+ * 2026-11-25 起本体为全局单图：无 projectKey/domainCode/scope 概念，
+ * 表可见性由数据权限决定，本模块不做权限过滤。
  */
 
 import { request } from './index';
@@ -27,9 +29,7 @@ export interface OntologyEnvelope<T> {
 
 export interface OntologyEntity {
   entityId: string;
-  entityType: 'SourceEntity' | 'SourceField' | 'SubjectDomain' | string;
-  scope: string;
-  domainCode: string | null;
+  entityType: 'SourceEntity' | 'SourceField' | string;
   name: string;
   shortName: string | null;
   status: string;
@@ -55,11 +55,9 @@ export interface InstanceLoadVO {
 }
 
 export interface SeedResultVO {
-  projectKey: string;
   ddlPath: string;
   tablesParsed: number;
   columnsParsed: number;
-  domainCount: number;
   applied: number;
   idempotent: number;
   skipped: number;
@@ -74,7 +72,6 @@ export interface SeedResultVO {
  */
 export interface SnapshotVO {
   snapshotId: string;
-  projectKey: string;
   purpose: string | null;
   label: string | null;
   instanceVersion: number | null;
@@ -120,8 +117,6 @@ export interface ReleaseDetailVO {
 }
 
 export interface InstanceLoadParams {
-  projectKey: string;
-  includeShared?: boolean;
   status?: string;
   limit?: number;
   offset?: number;
@@ -130,11 +125,10 @@ export interface InstanceLoadParams {
 const API_BASE = '/api/ontology/v1';
 
 export const ontologyApi = {
-  async loadInstances(params: InstanceLoadParams): Promise<ApiResponseOf<InstanceLoadVO>> {
+  async loadInstances(params: InstanceLoadParams = {}): Promise<ApiResponseOf<InstanceLoadVO>> {
     return request<ApiResponseOf<InstanceLoadVO>>(`${API_BASE}/instances/load`, {
       method: 'POST',
       body: JSON.stringify({
-        includeShared: false,
         status: 'confirmed',
         ...params
       })
@@ -145,7 +139,7 @@ export const ontologyApi = {
    * 直连播种 TPC-DS 本体。后端返回外层 Result（无内层信封）：data 就是 SeedResultVO，
    * 不能按 outcome 判断成败——历史上按信封判断导致「导入失败： HTTP 200」的假阴性。
    */
-  async seedTpcds(payload?: { projectKey?: string; ddlPath?: string }): Promise<PlainResult<SeedResultVO>> {
+  async seedTpcds(payload?: { ddlPath?: string }): Promise<PlainResult<SeedResultVO>> {
     return request<PlainResult<SeedResultVO>>(`${API_BASE}/seed/tpcds`, {
       method: 'POST',
       body: JSON.stringify(payload || {})
@@ -164,12 +158,12 @@ export const ontologyApi = {
    * 快照目录（按创建时间倒序，只回头信息）。
    * 旧后端没有该 GET 接口时抛 ApiError(404/405)，调用方按「不支持」降级。
    */
-  async listSnapshots(params: { projectKey: string; limit?: number }): Promise<ApiResponseOf<SnapshotVO[]>> {
+  async listSnapshots(params: { limit?: number } = {}): Promise<ApiResponseOf<SnapshotVO[]>> {
     return request<ApiResponseOf<SnapshotVO[]>>(`${API_BASE}/snapshots`, {
       method: 'GET',
       cache: 'no-store',
       suppressError: true,
-      params: { projectKey: params.projectKey, limit: String(params.limit ?? 5) }
+      params: { limit: String(params.limit ?? 5) }
     });
   },
 
@@ -179,7 +173,7 @@ export const ontologyApi = {
    * 这是「读方可用」的分界线——生成管线会自己建快照，直连播种（seed）不会，
    * 所以播种后要显式发布一次，req-dataset 才能按 snapshotId 读。
    */
-  async publishSnapshot(payload: { projectKey: string; purpose?: string; label?: string }): Promise<ApiResponseOf<SnapshotVO>> {
+  async publishSnapshot(payload: { purpose?: string; label?: string } = {}): Promise<ApiResponseOf<SnapshotVO>> {
     return request<ApiResponseOf<SnapshotVO>>(`${API_BASE}/snapshots`, {
       method: 'POST',
       body: JSON.stringify({

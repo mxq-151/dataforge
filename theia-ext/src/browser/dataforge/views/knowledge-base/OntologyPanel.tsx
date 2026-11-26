@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-  Layers,
   Table2,
+  Database,
   Hash,
   RefreshCw,
   Download,
@@ -21,8 +21,6 @@ import type { OntologyEntity, ReleaseDetailVO, ReleaseConstraints, ReleaseVocabu
 import { ApiError } from '../../api';
 import { splitEntityClasses, formatRelationDomains } from './vocabulary-view';
 import './OntologyPanel.css';
-
-const DEFAULT_PROJECT_KEY = 'tpcds';
 
 const REQ_TYPE_LABEL: Record<string, string> = {
   BusinessGoal: '业务目标',
@@ -51,12 +49,16 @@ const ASSET_FILTERS: Array<{ key: AssetFilter; label: string }> = [
   { key: 'requirements', label: '需求' }
 ];
 
-/** 常用项目命名空间候选（projectKey 筛选下拉）。 */
-const PROJECT_OPTIONS = ['tpcds', 'dataforge'];
+/** 无库信息的表在树里归入的分组名。 */
+const DB_UNFILED = '__unfiled__';
+
+/** 读 payload 文本字段：null/undefined 归一为空串。 */
+const asText = (payload: Record<string, unknown> | null | undefined, key: string): string => {
+  const value = payload?.[key];
+  return value === undefined || value === null ? '' : String(value);
+};
 
 const OntologyPanel: React.FC = () => {
-  const [projectKey, setProjectKey] = useState(DEFAULT_PROJECT_KEY);
-  const [projectDraft, setProjectDraft] = useState(DEFAULT_PROJECT_KEY);
   const [assetFilter, setAssetFilter] = useState<AssetFilter>('all');
   const [loading, setLoading] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -66,7 +68,7 @@ const OntologyPanel: React.FC = () => {
   const [instanceVersion, setInstanceVersion] = useState<number | null>(null);
   const [truncated, setTruncated] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [expandedDomains, setExpandedDomains] = useState<Set<string>>(new Set());
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
   const [snapshots, setSnapshots] = useState<SnapshotVO[]>([]);
   /** 旧后端没有 GET /snapshots：降级成"只显示本次会话发布出来的快照"。 */
@@ -78,9 +80,9 @@ const OntologyPanel: React.FC = () => {
    * 快照目录。这是「智能体能不能读」的唯一判据：
    * 生成管线会自己建快照，直连播种（seed）不会，所以播种后必须显式发布一次。
    */
-  const loadSnapshots = useCallback(async (key: string) => {
+  const loadSnapshots = useCallback(async () => {
     try {
-      const res = await ontologyApi.listSnapshots({ projectKey: key, limit: 5 });
+      const res = await ontologyApi.listSnapshots({ limit: 5 });
       const envelope = res.data;
       if (res.code === 200 && envelope && envelope.outcome === 'ok') {
         setSnapshots(envelope.data ?? []);
@@ -101,11 +103,12 @@ const OntologyPanel: React.FC = () => {
     }
   }, []);
 
-  const loadOntology = useCallback(async (key: string) => {
+  /** 本体为全局单图：无 projectKey，读 confirmed 实体即可。 */
+  const loadOntology = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
     try {
-      const res = await ontologyApi.loadInstances({ projectKey: key, includeShared: false, status: 'confirmed' });
+      const res = await ontologyApi.loadInstances({ status: 'confirmed' });
       if (res.code === 200 && res.data && res.data.outcome === 'ok' && res.data.data) {
         setEntities(res.data.data.entities);
         setInstanceVersion(res.data.data.instanceVersion);
@@ -125,33 +128,22 @@ const OntologyPanel: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    loadOntology(projectKey);
-    loadSnapshots(projectKey);
-  }, [loadOntology, loadSnapshots, projectKey]);
-
-  /** projectKey 筛选：草稿回车 / 失焦 / 点加载按钮才提交，避免逐键请求。 */
-  const applyProject = () => {
-    const key = projectDraft.trim();
-    if (key && key !== projectKey) {
-      setProjectKey(key);
-    } else if (!key) {
-      setProjectDraft(projectKey);
-    }
-  };
+    loadOntology();
+    loadSnapshots();
+  }, [loadOntology, loadSnapshots]);
 
   const handleSeed = async () => {
     setSeeding(true);
     setSeedResult(null);
     setErrorMessage(null);
     try {
-      const res = await ontologyApi.seedTpcds({ projectKey });
+      const res = await ontologyApi.seedTpcds({});
       // seed 返回外层 Result，data 直接就是 SeedResultVO（无内层 outcome 信封）
       if (res.code === 200 && res.data) {
         const r = res.data;
         const parts = [
           `表 ${r.tablesParsed}`,
           `字段 ${r.columnsParsed}`,
-          `域 ${r.domainCount}`,
           `写入 ${r.applied}`,
           `跳过 ${r.skipped}`
         ];
@@ -159,7 +151,7 @@ const OntologyPanel: React.FC = () => {
           parts.push(`拒绝 ${r.rejected}`);
         }
         setSeedResult(`导入完成：${parts.join(' · ')}（${r.ddlPath}）· 当前态已更新，需「发布快照」后智能体才可读`);
-        await loadOntology(projectKey);
+        await loadOntology();
       } else {
         setErrorMessage(`导入失败: ${res.message || `HTTP ${res.code}`}`);
       }
@@ -183,7 +175,7 @@ const OntologyPanel: React.FC = () => {
     setPublishNotice(null);
     setErrorMessage(null);
     try {
-      const res = await ontologyApi.publishSnapshot({ projectKey });
+      const res = await ontologyApi.publishSnapshot({});
       const envelope = res.data;
       if (res.code === 200 && envelope && envelope.outcome === 'ok' && envelope.data) {
         const vo = envelope.data;
@@ -191,7 +183,7 @@ const OntologyPanel: React.FC = () => {
           `已发布快照 ${vo.snapshotId}（${vo.entityCount ?? 0} 个实体，实例版本 v${vo.instanceVersion ?? '-'}）`
         );
         setSnapshots(prev => [vo, ...prev.filter(item => item.snapshotId !== vo.snapshotId)].slice(0, 5));
-        await loadSnapshots(projectKey);
+        await loadSnapshots();
       } else {
         const detail = envelope?.error ? `${envelope.error.code} ${envelope.error.message}` : `HTTP ${res.code}`;
         setErrorMessage(`发布失败: ${detail}`);
@@ -214,35 +206,41 @@ const OntologyPanel: React.FC = () => {
   };
 
   // ---------- 派生结构 ----------
-  const { domains, tablesByDomain, fieldsByTable, requirementsByDomain } = useMemo(() => {
-    const domainList = entities
-      .filter(e => e.entityType === 'SubjectDomain')
-      .sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh-Hans-CN'));
-    const tables = entities.filter(e => e.entityType === 'SourceEntity');
+  // 2026-11-25 起库表不按域划分：树分「库表 / 需求」两组，库表按库（payload.db）分层，
+  // 表可见性由数据权限决定。
+  const { tables, tablesByDb, fieldsByTable, requirementsByType } = useMemo(() => {
+    const tableList = entities
+      .filter(e => e.entityType === 'SourceEntity')
+      .sort((a, b) => {
+        const dbA = asText(a.payload, 'db');
+        const dbB = asText(b.payload, 'db');
+        return dbA === dbB
+          ? a.name.localeCompare(b.name)
+          : dbA.localeCompare(dbB);
+      });
     const fields = entities.filter(e => e.entityType === 'SourceField');
-    // 需求侧实体：词汇里除库表三类型之外的所有实体（目标/场景/指标/维度/质量规则/验收项/问题…）
+    // 需求侧实体：词汇里除库表两类型之外的所有实体（目标/场景/指标/维度/质量规则/验收项/问题…）
     const requirement = entities.filter(e =>
-      e.entityType !== 'SourceEntity' && e.entityType !== 'SourceField' && e.entityType !== 'SubjectDomain');
+      e.entityType !== 'SourceEntity' && e.entityType !== 'SourceField');
 
-    const byDomain = new Map<string, OntologyEntity[]>();
-    tables.forEach(t => {
-      const code = t.domainCode || '__other__';
-      if (!byDomain.has(code)) {
-        byDomain.set(code, []);
-      }
-      byDomain.get(code)!.push(t);
-    });
-    byDomain.forEach(list => list.sort((a, b) => a.name.localeCompare(b.name)));
-
-    const reqByDomain = new Map<string, OntologyEntity[]>();
+    const byType = new Map<string, OntologyEntity[]>();
     requirement.forEach(r => {
-      const code = r.domainCode || '__other__';
-      if (!reqByDomain.has(code)) {
-        reqByDomain.set(code, []);
+      const type = r.entityType;
+      if (!byType.has(type)) {
+        byType.set(type, []);
       }
-      reqByDomain.get(code)!.push(r);
+      byType.get(type)!.push(r);
     });
-    reqByDomain.forEach(list => list.sort((a, b) => a.entityType.localeCompare(b.entityType)));
+    byType.forEach(list => list.sort((a, b) => a.name.localeCompare(b.name)));
+
+    const byDb = new Map<string, OntologyEntity[]>();
+    tableList.forEach(t => {
+      const db = asText(t.payload, 'db') || DB_UNFILED;
+      if (!byDb.has(db)) {
+        byDb.set(db, []);
+      }
+      byDb.get(db)!.push(t);
+    });
 
     const byTable = new Map<string, OntologyEntity[]>();
     fields.forEach(f => {
@@ -255,20 +253,22 @@ const OntologyPanel: React.FC = () => {
     byTable.forEach(list => list.sort((a, b) => Number(a.payload?.ordinal ?? 0) - Number(b.payload?.ordinal ?? 0)));
 
     return {
-      domains: domainList,
-      tablesByDomain: byDomain,
+      tables: tableList,
+      tablesByDb: byDb,
       fieldsByTable: byTable,
-      requirementsByDomain: reqByDomain
+      requirementsByType: byType
     };
   }, [entities]);
 
   const selected = useMemo(() => entities.find(e => e.entityId === selectedId) || null, [entities, selectedId]);
 
-  // 防御：后端域实体缺失的域码（理论不该发生）也能在树上展示。
-  const unmappedCodes = useMemo(
-    () => [...tablesByDomain.keys()].filter(code => !domains.some(d => (d.domainCode || '') === code)),
-    [domains, tablesByDomain]
-  );
+  const dbNames = useMemo(() => [...tablesByDb.keys()], [tablesByDb]);
+
+  const requirementTypes = useMemo(() => {
+    const ordered = REQ_ORDER.filter(type => requirementsByType.has(type));
+    const extra = [...requirementsByType.keys()].filter(type => !REQ_ORDER.includes(type)).sort();
+    return [...ordered, ...extra];
+  }, [requirementsByType]);
 
   const keyword = search.trim().toLowerCase();
   const matches = useCallback(
@@ -282,13 +282,13 @@ const OntologyPanel: React.FC = () => {
     [keyword]
   );
 
-  const toggleDomain = (code: string) => {
-    setExpandedDomains(prev => {
+  const toggleExpanded = (id: string) => {
+    setExpandedIds(prev => {
       const next = new Set(prev);
-      if (next.has(code)) {
-        next.delete(code);
+      if (next.has(id)) {
+        next.delete(id);
       } else {
-        next.add(code);
+        next.add(id);
       }
       return next;
     });
@@ -303,11 +303,6 @@ const OntologyPanel: React.FC = () => {
       return value;
     }
     return value ? [String(value)] : [];
-  };
-
-  const asText = (payload: Record<string, unknown> | null | undefined, key: string): string => {
-    const value = payload?.[key];
-    return value === undefined || value === null ? '' : String(value);
   };
 
   /** 字段级外键映射（payload.referencedTable / referencedColumn，播种器由列注释推断）。 */
@@ -341,7 +336,7 @@ const OntologyPanel: React.FC = () => {
       const target = findTableEntity(tableName);
       if (target) {
         setSelectedId(target.entityId);
-        setExpandedDomains(prev => new Set(prev).add(target.entityId));
+        setExpandedIds(prev => new Set(prev).add(target.entityId));
       }
     },
     [findTableEntity]
@@ -353,7 +348,11 @@ const OntologyPanel: React.FC = () => {
 
   const tableCount = entities.filter(e => e.entityType === 'SourceEntity').length;
   const fieldCount = entities.filter(e => e.entityType === 'SourceField').length;
-  const requirementCount = entities.length - tableCount - fieldCount - domains.length;
+  const requirementCount = entities.length - tableCount - fieldCount;
+
+  const visibleTables = keyword ? tables.filter(matches) : tables;
+  const allRequirements = requirementTypes.flatMap(type => requirementsByType.get(type) || []);
+  const visibleRequirements = keyword ? allRequirements.filter(matches) : allRequirements;
 
   const latestSnapshot = snapshots[0] ?? null;
   const formatSnapshotTime = (value: string | null | undefined): string => {
@@ -372,36 +371,6 @@ const OntologyPanel: React.FC = () => {
     <div className="ontology-panel">
       <div className="ontology-panel__header">
         <div className="ontology-panel__header-actions">
-          <div className="ontology-panel__project-box">
-            <input
-              className="ontology-panel__project-input"
-              list="ontology-project-options"
-              value={projectDraft}
-              onChange={e => setProjectDraft(e.target.value)}
-              onKeyDown={e => {
-                if (e.key === 'Enter') {
-                  applyProject();
-                }
-              }}
-              onBlur={applyProject}
-              placeholder="项目 projectKey"
-              title="项目命名空间（projectKey）：输入后回车加载；常用项见下拉"
-              spellCheck={false}
-            />
-            <datalist id="ontology-project-options">
-              {PROJECT_OPTIONS.map(option => (
-                <option key={option} value={option} />
-              ))}
-            </datalist>
-            <button
-              className="ontology-panel__btn"
-              onClick={applyProject}
-              disabled={loading}
-              title="按当前 projectKey 加载本体"
-            >
-              加载
-            </button>
-          </div>
           <button
             className="ontology-panel__btn ontology-panel__btn--primary"
             onClick={handleSeed}
@@ -414,8 +383,8 @@ const OntologyPanel: React.FC = () => {
           <button
             className="ontology-panel__btn"
             onClick={() => {
-              loadOntology(projectKey);
-              loadSnapshots(projectKey);
+              loadOntology();
+              loadSnapshots();
             }}
             disabled={loading}
             title="刷新当前态与快照"
@@ -445,7 +414,7 @@ const OntologyPanel: React.FC = () => {
             className="ontology-panel__release-item ontology-panel__release-item--missing"
             title={
               snapshotListSupported
-                ? '该命名空间没有发布过快照：智能体只能读快照，点右侧「发布快照」固化当前态'
+                ? '还没有发布过快照：智能体只能读快照，点右侧「发布快照」固化当前态'
                 : '后端未提供快照列表接口（需升级 dataforge-server），此状态下仍可直接发布'
             }
           >
@@ -470,7 +439,6 @@ const OntologyPanel: React.FC = () => {
       </div>
 
       <div className="ontology-panel__stats">
-        <span className="ontology-panel__stat"><Layers size={12} /> 域 {domains.length}</span>
         <span className="ontology-panel__stat"><Table2 size={12} /> 表 {tableCount}</span>
         <span className="ontology-panel__stat"><Hash size={12} /> 字段 {fieldCount}</span>
         <span className="ontology-panel__stat"><Flag size={12} /> 需求实体 {requirementCount}</span>
@@ -524,87 +492,54 @@ const OntologyPanel: React.FC = () => {
             {loading && <div className="ontology-panel__empty">加载中...</div>}
             {!loading && entities.length === 0 && (
               <div className="ontology-panel__empty">
-                项目「{projectKey}」暂无本体数据
+                暂无本体数据
                 <button className="ontology-panel__btn ontology-panel__btn--primary ontology-panel__btn--mt" onClick={handleSeed} disabled={seeding}>
                   <Download size={13} />
                   {seeding ? '导入中...' : '导入 TPC-DS 本体'}
                 </button>
               </div>
             )}
-            {!loading &&
-              unmappedCodes.map(code => {
-                const pseudoId = `pseudo:${code}`;
-                const tables = tablesByDomain.get(code) || [];
-                return (
-                  <div key={pseudoId} className="ontology-panel__domain">
-                    <div
-                      className={`ontology-panel__node ontology-panel__node--domain ${selectedId === pseudoId ? 'ontology-panel__node--active' : ''}`}
-                      onClick={() => setSelectedId(pseudoId)}
-                    >
-                      <Layers size={13} className="ontology-panel__icon ontology-panel__icon--domain" />
-                      <span className="ontology-panel__node-label">{code}（未分组）</span>
-                      <span className="ontology-panel__count">{tables.length}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            {!loading &&
-              domains.map(domain => {
-                const code = domain.domainCode || domain.entityId;
-                const allTables = tablesByDomain.get(code) || [];
-                const tables = allTables.filter(matches);
-                const domainMatched = matches(domain);
-                const expanded = expandedDomains.has(code) || !!keyword;
-                const visibleTables = keyword && !domainMatched ? tables : allTables;
-                const allRequirements = requirementsByDomain.get(code) || [];
-                const visibleRequirements = keyword ? allRequirements.filter(matches) : allRequirements;
-                if (keyword && !domainMatched && tables.length === 0 && visibleRequirements.length === 0) {
-                  return null;
-                }
-                const shownCount = assetFilter === 'tables'
-                  ? visibleTables.length
-                  : assetFilter === 'requirements'
-                    ? visibleRequirements.length
-                    : visibleTables.length + visibleRequirements.length;
-                return (
-                  <div key={domain.entityId} className="ontology-panel__domain">
-                    <div
-                      className={`ontology-panel__node ontology-panel__node--domain ${selectedId === domain.entityId ? 'ontology-panel__node--active' : ''}`}
-                      onClick={() => {
-                        setSelectedId(domain.entityId);
-                        toggleDomain(code);
-                      }}
-                    >
-                      <Layers size={13} className="ontology-panel__icon ontology-panel__icon--domain" />
-                      <span className="ontology-panel__node-label">{String(domain.name || code)}</span>
-                      <span className="ontology-panel__count">{shownCount}</span>
-                    </div>
-                    {expanded && assetFilter !== 'requirements' && visibleTables.length > 0 && (
-                      <div className="ontology-panel__asset-group">
-                        <div className="ontology-panel__group-title">库表 · {visibleTables.length}</div>
-                        {visibleTables.map(table => {
+            {!loading && assetFilter !== 'requirements' && visibleTables.length > 0 && (
+              <div className="ontology-panel__asset-group">
+                <div className="ontology-panel__group-title">库表 · {visibleTables.length}</div>
+                {dbNames.map(db => {
+                  const dbTables = keyword
+                    ? (tablesByDb.get(db) || []).filter(matches)
+                    : tablesByDb.get(db) || [];
+                  if (dbTables.length === 0) {
+                    return null;
+                  }
+                  const dbLabel = db === DB_UNFILED ? '未分库' : db;
+                  const dbCollapsed = expandedIds.has(`db:${db}`) && !keyword;
+                  return (
+                    <div key={db} className="ontology-panel__req-group">
+                      <div
+                        className="ontology-panel__group-subtitle"
+                        onClick={() => toggleExpanded(`db:${db}`)}
+                        title={`点击${dbCollapsed ? '展开' : '折叠'}数据库 ${dbLabel}`}
+                      >
+                        <Database size={11} className="ontology-panel__icon ontology-panel__icon--muted" />
+                        <span className="ontology-panel__node-label">{dbLabel}</span>
+                        <span className="ontology-panel__count">{dbTables.length}</span>
+                      </div>
+                      {!dbCollapsed &&
+                        dbTables.map(table => {
                           const fieldCountOfTable = (fieldsByTable.get(table.entityId) || []).length;
-                          const tableExpanded = expandedDomains.has(table.entityId) || (!!keyword && !!selectedId && selectedId === table.entityId);
+                          const tableExpanded = expandedIds.has(table.entityId) || (!!keyword && !!selectedId && selectedId === table.entityId);
                           const visibleFields = keyword
                             ? (fieldsByTable.get(table.entityId) || []).filter(matches)
                             : fieldsByTable.get(table.entityId) || [];
+                          const tableDb = asText(table.payload, 'db');
                           return (
                             <div key={table.entityId} className="ontology-panel__table-branch">
                               <div
                                 className={`ontology-panel__node ontology-panel__node--table ${selectedId === table.entityId ? 'ontology-panel__node--active' : ''}`}
                                 onClick={() => {
-                                  // 选中表 + toggle 展开/折叠（与域节点一致；此前只 add 不 delete，导致展开后无法折叠）
+                                  // 选中表 + toggle 展开/折叠
                                   setSelectedId(table.entityId);
-                                  setExpandedDomains(prev => {
-                                    const next = new Set(prev);
-                                    if (next.has(table.entityId)) {
-                                      next.delete(table.entityId);
-                                    } else {
-                                      next.add(table.entityId);
-                                    }
-                                    return next;
-                                  });
+                                  toggleExpanded(table.entityId);
                                 }}
+                                title={tableDb ? `${tableDb}.${table.name}` : table.entityId}
                               >
                                 <Table2 size={12} className="ontology-panel__icon" />
                                 <span className="ontology-panel__node-label">{table.name}</span>
@@ -625,94 +560,47 @@ const OntologyPanel: React.FC = () => {
                             </div>
                           );
                         })}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {!loading && assetFilter !== 'tables' && visibleRequirements.length > 0 && (
+              <div className="ontology-panel__asset-group">
+                <div className="ontology-panel__group-title">需求 · {visibleRequirements.length}</div>
+                {requirementTypes.map(type => {
+                  const list = (requirementsByType.get(type) || []).filter(matches);
+                  if (list.length === 0) {
+                    return null;
+                  }
+                  return (
+                    <div key={type} className="ontology-panel__req-group">
+                      <div className="ontology-panel__group-subtitle">
+                        {REQ_TYPE_LABEL[type] || type} · {list.length}
                       </div>
-                    )}
-                    {expanded && assetFilter !== 'tables' && visibleRequirements.length > 0 && (
-                      <div className="ontology-panel__asset-group">
-                        <div className="ontology-panel__group-title">需求 · {visibleRequirements.length}</div>
-                        {REQ_ORDER.map(type => {
-                          const list = visibleRequirements.filter(req => req.entityType === type);
-                          if (list.length === 0) {
-                            return null;
-                          }
-                          return (
-                            <div key={type} className="ontology-panel__req-group">
-                              <div className="ontology-panel__group-subtitle">
-                                {REQ_TYPE_LABEL[type] || type} · {list.length}
-                              </div>
-                              {list.map(req => (
-                                <div
-                                  key={req.entityId}
-                                  className={`ontology-panel__node ontology-panel__node--requirement ${selectedId === req.entityId ? 'ontology-panel__node--active' : ''}`}
-                                  onClick={() => setSelectedId(req.entityId)}
-                                  title={req.entityId}
-                                >
-                                  <Flag size={11} className="ontology-panel__icon ontology-panel__icon--requirement" />
-                                  <span className="ontology-panel__node-label">{req.name}</span>
-                                  <span className="ontology-panel__type">{asText(req.payload, 'code')}</span>
-                                </div>
-                              ))}
-                            </div>
-                          );
-                        })}
-                        {visibleRequirements
-                          .filter(req => !REQ_ORDER.includes(req.entityType))
-                          .map(req => (
-                            <div
-                              key={req.entityId}
-                              className={`ontology-panel__node ontology-panel__node--requirement ${selectedId === req.entityId ? 'ontology-panel__node--active' : ''}`}
-                              onClick={() => setSelectedId(req.entityId)}
-                              title={req.entityId}
-                            >
-                              <Flag size={11} className="ontology-panel__icon ontology-panel__icon--requirement" />
-                              <span className="ontology-panel__node-label">{req.name}</span>
-                              <span className="ontology-panel__type">{REQ_TYPE_LABEL[req.entityType] || req.entityType}</span>
-                            </div>
-                          ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                      {list.map(req => (
+                        <div
+                          key={req.entityId}
+                          className={`ontology-panel__node ontology-panel__node--requirement ${selectedId === req.entityId ? 'ontology-panel__node--active' : ''}`}
+                          onClick={() => setSelectedId(req.entityId)}
+                          title={req.entityId}
+                        >
+                          <Flag size={11} className="ontology-panel__icon ontology-panel__icon--requirement" />
+                          <span className="ontology-panel__node-label">{req.name}</span>
+                          <span className="ontology-panel__type">{asText(req.payload, 'code')}</span>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
         <div className="ontology-panel__detail">
           {!selected && (
-            <div className="ontology-panel__detail-empty">从左侧选择域 / 表 / 字段查看本体详情</div>
-          )}
-          {selected?.entityType === 'SubjectDomain' && (
-            <div className="ontology-panel__detail-body">
-              <h3 className="ontology-panel__detail-title">
-                <Layers size={15} className="ontology-panel__icon--domain" />
-                {String(selected.name || selected.domainCode)}
-              </h3>
-              <div className="ontology-panel__badges">
-                <span className="ontology-panel__badge ontology-panel__badge--domain">域 {selected.domainCode}</span>
-                <span className="ontology-panel__badge">{asText(selected.payload, 'db')}</span>
-                <span className="ontology-panel__badge">{asText(selected.payload, 'basis')}</span>
-              </div>
-              {asText(selected.payload, 'description') && (
-                <p className="ontology-panel__description">{asText(selected.payload, 'description')}</p>
-              )}
-              <div className="ontology-panel__section-title">包含表（{(tablesByDomain.get(selected.domainCode || '') || []).length}）</div>
-              <div className="ontology-panel__chips">
-                {(tablesByDomain.get(selected.domainCode || '') || []).map(table => (
-                <button
-                  key={table.entityId}
-                  className="ontology-panel__chip"
-                  onClick={() => {
-                    // 选中并在树上展开该表分支（表节点本身是 toggle，chip 是「展开并选中」）
-                    setSelectedId(table.entityId);
-                    setExpandedDomains(prev => new Set(prev).add(table.entityId));
-                  }}
-                >
-                  <Table2 size={11} />
-                  {table.name}
-                </button>
-                ))}
-              </div>
-            </div>
+            <div className="ontology-panel__detail-empty">从左侧选择表 / 字段 / 需求实体查看本体详情</div>
           )}
           {selected?.entityType === 'SourceEntity' && (
             <div className="ontology-panel__detail-body">
@@ -724,7 +612,6 @@ const OntologyPanel: React.FC = () => {
                 <span className={`ontology-panel__badge ${asText(selected.payload, 'tableKind') === 'fact' ? 'ontology-panel__badge--fact' : 'ontology-panel__badge--dim'}`}>
                   {asText(selected.payload, 'tableKind') === 'fact' ? '事实表' : '维度表'}
                 </span>
-                <span className="ontology-panel__badge">域 {selected.domainCode}</span>
                 <span className="ontology-panel__badge">{asText(selected.payload, 'db')}</span>
                 <span className="ontology-panel__badge">修订 r{selected.revision}</span>
                 {pkColumnsOf(selected).length > 0 && (
@@ -840,7 +727,6 @@ const OntologyPanel: React.FC = () => {
                   </span>
                 )}
                 <span className="ontology-panel__badge">序号 {asText(selected.payload, 'ordinal')}</span>
-                <span className="ontology-panel__badge">域 {selected.domainCode}</span>
               </div>
               {asText(selected.payload, 'comment') && (
                 <p className="ontology-panel__description">{asText(selected.payload, 'comment')}</p>
@@ -886,7 +772,7 @@ const OntologyPanel: React.FC = () => {
               </div>
             </div>
           )}
-          {selected && !['SubjectDomain', 'SourceEntity', 'SourceField'].includes(selected.entityType) && (
+          {selected && !['SourceEntity', 'SourceField'].includes(selected.entityType) && (
             <div className="ontology-panel__detail-body">
               <h3 className="ontology-panel__detail-title">
                 <Flag size={15} className="ontology-panel__icon--requirement" />
@@ -896,7 +782,6 @@ const OntologyPanel: React.FC = () => {
                 <span className="ontology-panel__badge ontology-panel__badge--domain">
                   {REQ_TYPE_LABEL[selected.entityType] || selected.entityType}
                 </span>
-                <span className="ontology-panel__badge">域 {selected.domainCode}</span>
                 <span className="ontology-panel__badge">修订 r{selected.revision}</span>
                 {asText(selected.payload, 'ruleType') && (
                   <span className="ontology-panel__badge ontology-panel__badge--type">

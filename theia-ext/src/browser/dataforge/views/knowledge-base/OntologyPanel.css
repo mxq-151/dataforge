@@ -756,7 +756,29 @@
 .ontology-panel__group-subtitle {
   font-size: 11px;
   color: #b8b8b8;
-  padding: 3px 8px 1px 20px;
+  /* 与组标题同级缩进（8px），比表节点（22px）更靠左，形成 库→表→字段 的层级 */
+  padding: 4px 8px 1px;
+}
+
+/* 库分组标题可点击折叠/展开 */
+.ontology-panel__req-group > .ontology-panel__group-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.ontology-panel__req-group > .ontology-panel__group-subtitle .ontology-panel__node-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ontology-panel__req-group > .ontology-panel__group-subtitle:hover {
+  color: #e8e8e8;
 }
 
 .ontology-panel__node--requirement {
