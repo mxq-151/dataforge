@@ -2,7 +2,7 @@
   "kit": "data-analysis",
   "kitVersion": "2.1.1",
   "stateDir": ".analysisagent",
-  "builtAt": "2026-11-27T15:02:07.757Z",
+  "builtAt": "2026-11-27T21:20:49.023Z",
   "files": [
     {
       "path": "agent/ana-indicator.md",

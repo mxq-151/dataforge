@@ -568,6 +568,15 @@ export type AssetSummaryVO = {
   lastPublishedVersion?: number | null
 }
 
+export type AssetFieldVO = {
+  assetId: string
+  entityType?: string | null
+  versionNo?: number | null
+  state?: string | null
+  contentHash?: string | null
+  payload?: JsonObject | null
+}
+
 export type AssetDetailVO = {
   assetId: string
   entityType: string
@@ -580,6 +589,8 @@ export type AssetDetailVO = {
   deprecationNote?: string | null
   payload?: JsonObject | null
   relations?: EntityRelations | null
+  /** 表详情内联字段；后端一次返回，避免调用方逐字段点查。 */
+  fields?: AssetFieldVO[] | null
 }
 
 export type ListAssetsParams = {

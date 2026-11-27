@@ -454,27 +454,37 @@ async function fetchTableDetails(
     }
     if (!result.data) return Promise.reject(new Error(`表 ${assetId} 详情为空`))
     const detail = result.data
-    const hasField = obj(detail.relations).hasField
-    const fieldIds = (Array.isArray(hasField) ? hasField : []).filter(
-      (value): value is string => typeof value === "string" && value.length > 0,
-    )
-    const fieldRows = await mapWithConcurrency(fieldIds, 4, async (fieldId) => {
-      const field = await getAsset(fieldId, modelVersion)
-      if (field.status !== "ok") {
-        return Promise.reject(new Error(`${field.code}: ${field.message}`))
-      }
-      if (!field.data) return Promise.reject(new Error(`字段 ${fieldId} 详情为空`))
-      return { assetId: fieldId, payload: field.data.payload ?? null }
-    })
-    const fields: Array<{ assetId: string; payload?: JsonObject | null }> = []
+    const inlineFields = Array.isArray(detail.fields) ? detail.fields : null
+    let fieldRows: Array<{ assetId: string; payload?: JsonObject | null }> = []
     let failedFields = 0
-    for (const row of fieldRows) {
-      if ("error" in row) {
-        failedFields += 1
-        continue
+    if (inlineFields) {
+      // 新后端：表详情已内联 fields，一次请求完成表 + 字段读取。
+      fieldRows = inlineFields
+        .filter((field) => typeof field?.assetId === "string" && field.assetId.length > 0)
+        .map((field) => ({ assetId: field.assetId, payload: field.payload ?? null }))
+    } else {
+      // 兼容旧后端：回退到 relations.hasField 逐字段点查。
+      const hasField = obj(detail.relations).hasField
+      const fieldIds = (Array.isArray(hasField) ? hasField : []).filter(
+        (value): value is string => typeof value === "string" && value.length > 0,
+      )
+      const fieldRowsResult = await mapWithConcurrency(fieldIds, 4, async (fieldId) => {
+        const field = await getAsset(fieldId, modelVersion)
+        if (field.status !== "ok") {
+          return Promise.reject(new Error(`${field.code}: ${field.message}`))
+        }
+        if (!field.data) return Promise.reject(new Error(`字段 ${fieldId} 详情为空`))
+        return { assetId: fieldId, payload: field.data.payload ?? null }
+      })
+      for (const row of fieldRowsResult) {
+        if ("error" in row) {
+          failedFields += 1
+          continue
+        }
+        fieldRows.push(row.value)
       }
-      fields.push(row.value)
     }
+    const fields: Array<{ assetId: string; payload?: JsonObject | null }> = fieldRows
     return {
       assetId,
       versionNo: detail.versionNo,

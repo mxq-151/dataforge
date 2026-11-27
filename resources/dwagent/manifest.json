@@ -2,7 +2,7 @@
   "kit": "dw-dev",
   "kitVersion": "2.2.1",
   "stateDir": ".dwagent",
-  "builtAt": "2026-11-27T15:02:07.809Z",
+  "builtAt": "2026-11-27T21:20:49.109Z",
   "files": [
     {
       "path": "agent/dw-codegen-sql.md",

@@ -56,6 +56,14 @@ type TestAsset = {
   state: string
   payload?: Record<string, unknown> | null
   relations: Record<string, unknown>
+  fields?: Array<{
+    assetId: string
+    entityType?: string
+    versionNo: number
+    state: string
+    contentHash?: string | null
+    payload?: Record<string, unknown> | null
+  }>
 }
 
 const TABLE_DETAILS: Record<string, TableFixture> = {
@@ -144,6 +152,14 @@ function installGetAsset(options: {
       state: detail.state,
       payload: detail.payload ?? null,
       relations: { hasField: (detail.fields ?? []).map((field) => field.assetId) },
+      fields: (detail.fields ?? []).map((field) => ({
+        assetId: field.assetId,
+        entityType: "SourceField",
+        versionNo: field.versionNo,
+        state: field.state,
+        contentHash: null,
+        payload: field.payload ?? null,
+      })),
     })
   }
   const failed = new Set(options.failIds ?? [])
@@ -194,8 +210,30 @@ describe("model-load 装载（item/value 消费回归）", () => {
     expect(orders!.fields.map((field) => field.column)).toEqual(["amount"])
   })
 
-  it("端到端：字段装载成功后不再派生 E_TABLE_NO_FIELD 缺口", async () => {
+  it("表详情内联 fields：每张表只发一次 getAsset，不再逐字段点查", async () => {
     installBaseMocks()
+    const calls: string[] = []
+    const base = ontologyMocks.getAsset.getMockImplementation()!
+    ontologyMocks.getAsset.mockImplementation(async (assetId: string, modelVersion?: number) => {
+      calls.push(assetId)
+      return base(assetId, modelVersion)
+    })
+
+    const result = await loadModel({ keyword: "customer" })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    expect(calls.filter((assetId) => assetId.startsWith("table:"))).toEqual([
+      "table:c1/_unset/dw/customer",
+    ])
+    expect(calls.some((assetId) => assetId.endsWith("/customer_id"))).toBe(false)
+    expect(result.model.tables[0].fields.map((field) => field.column)).toEqual([
+      "customer_id",
+      "gender",
+    ])
+  })
+
+  it("端到端：字段装载成功后不再派生 E_TABLE_NO_FIELD 缺口", async () => {    installBaseMocks()
     const result = await loadModel()
     expect(result.ok).toBe(true)
     if (!result.ok) return
