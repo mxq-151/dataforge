@@ -20,9 +20,9 @@ $ARGUMENTS
 
 解析规则：
 
-- 形如 `--model-version <modelVersion>` / `--keyword <kw>` / `--cluster <c>` / `--database <db>` / `--biz <businessName>` 的参数按同名传入 `req-model`。
-- 用户未显式给 `--keyword` 时，你**必须**从需求原文提取英文表名词根作为 keyword 传给 `req-model`（1—3 个词、空格分隔，如「客户行为分析和客户画像」→ `customer household income`、「销售分析」→ `sales order`）。匹配规则是表名子串、大小写不敏感、多词 OR——**中文词命中不了表名**；生产环境全库上千张表，无关键词全量装载会拖垮装载且让文档失焦。
-- 提取不出有把握的词根时，先跑不带 keyword 的 `req-model`：返回 `E_SCOPE_WIDE`（全库表数超阈值）就**停下向用户确认范围**（展示 databases 与业务域清单、给出你建议的关键词），确认后再带 `--keyword` 重装；不要硬着头皮全量写作。
+- 形如 `--model-version <modelVersion>` / `--keyword <kw>` / `--cluster <c>` / `--database <db>` / `--biz <businessName>` 的参数按同名传入 `req-model`；`--keyword` 只在用户显式给出时传。
+- 用户点名的业务对象/指标名（如「复购率」「支付订单」）收进 `keywords`（最多 8 个）传给 `req-model`；没点名就不要自己翻译英文表名——`req-model` 会用需求原文做本体统一检索（术语归一 + 文本召回 + 一跳关系），比手猜词根更准。
+- 需求原文原样作为 `requirement` 传给 `req-model`（逐字，不压缩改写）。检索返回 `status=NOT_FOUND` 且 blockers 拦截时，把 `retrieval.next` 给用户看，请其补充业务词或确认「尚未建模」；不要改用旧 keyword 硬凑范围。
 - 其余自由文本是业务诉求描述：**原样作为用户需求原文传给 doc-writer**，不当作业务名硬传。
 - 只要用户提到「看看有哪些库表/指标/业务过程」，先只跑 `req-model` 展示摘要（或 `req-context`），等确认再继续。
 
@@ -30,7 +30,7 @@ $ARGUMENTS
 
 按 `doc-orchestrator` 的写审循环执行，不要跳步：
 
-1. `req-model` 建 run（装载清单、钉 modelVersion）。
+1. `req-model` 按需求检索资源并建 run（钉 modelVersion + 资产 id；检索不可用时回退全量清单）。
 2. 派发 `doc-writer`（`mode: draft`，带用户需求原文与可选授权；子代理内部完成 req-context 取上下文 → req-render 骨架 → 分批补全）。
 3. 初稿完成后派发 `doc-reviewer`（`round: 1`）；`fail` 时把 issues 按章聚合，以 `mode: repair` 重新派发 `doc-writer`，再审查（`round: 2`）。
 4. **最多审查 2 轮**：第 2 轮后仍有 error 级问题就停止，如实汇报遗留问题与文档路径，不 finalize。

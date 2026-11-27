@@ -1016,6 +1016,105 @@ export function getTableDetail(assetId: string): Promise<OntologyResult<TableDet
   return plainRequest<TableDetailVO>(`${PREFIX}/tables`, { query: { assetId } })
 }
 
+// ── 统一检索（2026-11-27 检索 P0；方案 §6.1）────────────────────────
+//
+// 「召回 + 证据」专用：只回摘要/打分/缺口，读全仍走 /tables?assetId 与 /assets。
+// 检索层做权限 fail-close、硬过滤与五态判定；调用方必须按 status 处理：
+// RESOLVED / AMBIGUOUS（不得自选）/ PARTIAL（转述 gaps）/ UNMAPPED / NOT_FOUND。
+
+export type RetrievalKind = "table" | "field" | "metric" | "term" | "scene" | "cleaning" | "task" | string
+
+export type RetrievalItemVO = {
+  kind: RetrievalKind
+  assetId: string
+  /** 人类可读名；后端约定不得回 assetId 充数，缺失时按 assetId 末段降级。 */
+  displayName?: string | null
+  score: number
+  /** name / alias / code / definition / comment / rule / relation / id */
+  matchedBy?: string | null
+  state?: string | null
+  deprecated?: boolean
+  source?: string | null
+  gaps?: string[] | null
+  evidence?: {
+    field?: string | null
+    snippet?: string | null
+    path?: string[] | null
+  } | null
+}
+
+export type RetrievalTriedVO = { layer: string; hits: number; reason?: string | null }
+
+export type RetrievalAppliedFiltersVO = {
+  env?: string | null
+  layers?: string[] | null
+  domains?: string[] | null
+  datasources?: string[] | null
+  state?: string[] | null
+}
+
+export type RetrievalSearchVO = {
+  /** RESOLVED | AMBIGUOUS | PARTIAL | UNMAPPED | NOT_FOUND */
+  status: string
+  items: RetrievalItemVO[]
+  candidates?: RetrievalItemVO[] | null
+  relaxed?: string[] | null
+  tried?: RetrievalTriedVO[] | null
+  gaps?: string[] | null
+  next?: string[] | null
+  truncated: boolean
+  scanCapped: boolean
+  modelVersion?: number | null
+  indexVersion?: number | null
+  /** 索引落后于当前模型版本（结果可能不是最新发布版）。 */
+  stale: boolean
+  permissionFiltered?: boolean
+  backend?: string | null
+  mode?: string | null
+  appliedFilters?: RetrievalAppliedFiltersVO | null
+}
+
+export type RetrievalSearchParams = {
+  /** 自然语言/业务短语；与 keywords 同时给时 keywords 优先。 */
+  query?: string
+  keywords?: string[]
+  /** 缺省 [table, metric]。 */
+  kinds?: RetrievalKind[]
+  filters?: {
+    env?: string
+    layers?: string[]
+    domains?: string[]
+    datasources?: string[]
+    /** 只能等于当前模型版本（P0 不为历史版本建索引）。 */
+    modelVersion?: number
+    /** 缺省 [published]。 */
+    state?: string[]
+  }
+  /** fast=L0–L2（缺省），deep=加 L3 关系一跳。 */
+  mode?: "fast" | "deep"
+  limit?: number
+  explain?: boolean
+  /** eventual（缺省）/ strict：strict 等待索引追平，追不上 503 INDEX_LAGGING。 */
+  consistency?: "eventual" | "strict"
+}
+
+/** 统一检索：只回候选与证据，不读全。 */
+export function searchResources(params: RetrievalSearchParams = {}): Promise<OntologyResult<RetrievalSearchVO>> {
+  return plainRequest<RetrievalSearchVO>(`${PREFIX}/retrieval/search`, {
+    method: "POST",
+    body: {
+      ...(params.query ? { query: params.query } : {}),
+      ...(params.keywords?.length ? { keywords: params.keywords } : {}),
+      ...(params.kinds?.length ? { kinds: params.kinds } : {}),
+      ...(params.filters ? { filters: params.filters } : {}),
+      ...(params.mode ? { mode: params.mode } : {}),
+      ...(params.limit ? { limit: params.limit } : {}),
+      ...(params.explain !== undefined ? { explain: params.explain } : {}),
+      ...(params.consistency ? { consistency: params.consistency } : {}),
+    },
+  })
+}
+
 // ── G2 业务建模糖接口（关系表存储；只读分页够用，写面走平台页面）────────
 
 export type BusinessDomainVO = {

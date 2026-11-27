@@ -116,7 +116,15 @@ describe("业务工具参数闸：拦截 schema 外字段", () => {
     const violation = toolArgsViolation("req-model", { businessName: "客户画像", question: "客户画像需求" })
     expect(violation).not.toBeNull()
     expect(violation!.unknown).toEqual(["question"])
-    expect(violation!.expected).toEqual(["businessName", "modelVersion", "keyword", "cluster", "database"])
+    expect(violation!.expected).toEqual([
+      "businessName",
+      "requirement",
+      "keywords",
+      "modelVersion",
+      "keyword",
+      "cluster",
+      "database",
+    ])
   })
 
   it("合法参数与未知工具放行", () => {

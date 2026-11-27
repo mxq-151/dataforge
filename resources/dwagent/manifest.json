@@ -2,7 +2,7 @@
   "kit": "dw-dev",
   "kitVersion": "2.2.0",
   "stateDir": ".dwagent",
-  "builtAt": "2026-11-27T04:42:45.045Z",
+  "builtAt": "2026-11-27T12:09:23.059Z",
   "files": [
     {
       "path": "agent/dw-codegen-sql.md",
@@ -41,8 +41,8 @@
     },
     {
       "path": "plugin/guard.js",
-      "sha256": "cb0a08fb2af590f43426cad06f9d20eacd1e0582045c16d602f029f6e47dcf00",
-      "size": 10278
+      "sha256": "d58fab7746fbdc8c751db52e0ad89fb6eba3ca9a511c77177b6ebb2a36600b60",
+      "size": 10299
     },
     {
       "path": "tool/chunks/chunk-MLCCD5AA.js",

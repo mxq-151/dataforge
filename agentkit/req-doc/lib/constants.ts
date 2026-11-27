@@ -10,7 +10,7 @@ export const PLACEHOLDER_NEED_INPUT = "需用户提供该章节内容"
  * 套件版本（文档头「生成方式」引用；kit.json kitVersion 必须与此一致，
  * kit-version.test.ts 做漂移守卫——改版本时两处一起改）。
  */
-export const KIT_VERSION = "3.4.0"
+export const KIT_VERSION = "3.5.0"
 
 export type ChapterId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 

@@ -1,25 +1,50 @@
 /**
- * S0：装载本体生命周期清单（modelVersion 钉定）并创建（或复用）需求文档 run。
+ * S0：按用户需求检索本体资源（表/指标/清洗规则）并创建（或复用）需求文档 run。
  *
- * 2026-11-26 改版：数据来源从「发布快照 + manifest 门禁」换成本体新读面——
- * /model/current 钉版本、/tables 读库表（逐表详情含字段/PK/FK）、/assets 读指标等
- * 资产、G2 读业务域/业务过程/术语。只读，不写回本体；任何截断/缺失都进 issues 显式返回。
+ * 2026-11-27 检索优先：`POST /ontology/v1/retrieval/search` 按需求召回（L1 术语 +
+ * L2 文本 + deep 一跳关系），再按 assetId 读详情；检索不可用时回退到
+ * `/model/current + /tables + /assets` 全量清单。只读，不写回本体；任何截断/缺失
+ * 都进 issues 显式返回，检索五态（AMBIGUOUS/PARTIAL/NOT_FOUND…）必须如实转述。
  */
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import path from "node:path"
 import { toolFail, toolOk, toolError } from "../../shared/lib/http"
-import { modelSummary } from "../lib/model-load"
+import { modelSummary, type RetrievalRunSummary } from "../lib/model-load"
 import { writeJsonAtomic } from "../../shared/lib/io"
 import { insertArtifact } from "../../shared/lib/runstore"
 import { createRun, evidenceDir } from "../lib/run"
 import { safeDomainDirName } from "../lib/constants"
 import { loadForTool, modelBlockerList, modelWarningList } from "../lib/access"
 
+/** 工具返回用的检索摘要：证据保留、条数收窄，避免撞 8KB 返回上限。 */
+function retrievalBrief(retrieval: RetrievalRunSummary | undefined): Record<string, unknown> | null {
+  if (!retrieval) return null
+  return {
+    status: retrieval.status,
+    mode: retrieval.mode,
+    terms: retrieval.terms,
+    counts: retrieval.counts,
+    matched: retrieval.items.slice(0, 10).map((item) => ({
+      kind: item.kind,
+      assetId: item.assetId,
+      name: item.name,
+      score: item.score,
+      matchedBy: item.matchedBy ?? null,
+      snippet: item.snippet ?? null,
+    })),
+    gaps: retrieval.gaps,
+    next: retrieval.next,
+    relaxed: retrieval.relaxed,
+    stale: retrieval.stale,
+    truncated: retrieval.truncated,
+  }
+}
+
 const def = tool({
   description:
-    "S0：装载本体生命周期清单（modelVersion 钉定，库表/指标/业务域/业务过程/术语）并创建 req-doc run。只读，不写回本体。表/指标量大时可用 keyword/cluster/database 过滤缩小范围；被截断的部分会以 issues 显式提示。",
+    "S0：按用户需求检索本体资源（库表/指标/清洗规则/业务域/业务过程/术语）并创建 req-doc run。优先用统一检索按需求召回相关资源（可传 requirement 原文；keywords 可显式给业务词/英文词根），检索不可用时自动回退全量清单；只读，不写回本体。检索五态与截断会在 retrieval/warnings 中显式返回。",
   args: {
     businessName: z
       .string()
@@ -27,29 +52,47 @@ const def = tool({
       .describe(
         "业务名称，仅作为元数据与文档标题/目录名；缺省时若本次清单只有一个业务域则取其名称（如「客户域」），否则用「待定」",
       ),
-    modelVersion: z.number().int().positive().optional().describe("显式钉定历史模型版本；缺省取 /model/current"),
+    requirement: z
+      .string()
+      .optional()
+      .describe(
+        "用户需求原文（推荐必带）：用于本体统一检索，召回与需求相关的表/指标/清洗规则。不要压缩改写；不需要先翻译成英文表名。调用方已做意图分析时必须同时传 keywords",
+      ),
+    keywords: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "意图分析产出的检索词（最多 8 个）：中文业务实词、同义扩展词、指标名均可；给定时优先于从 requirement 抽取。禁止英文表名词根猜测",
+      ),
+    modelVersion: z.number().int().positive().optional().describe("显式钉定历史模型版本；缺省取 /model/current（历史版本无检索索引，会回退全量清单）"),
     keyword: z
       .string()
       .optional()
       .describe(
-        "表关键词过滤（本地匹配：表名子串、大小写不敏感、空格/逗号分隔多词 OR，如 customer household income）；清单摘要全量拉取，字段详情只拉命中表",
+        "旧路径表关键词过滤（本地匹配：表名子串、大小写不敏感、空格/逗号分隔多词 OR）；仅在未传 requirement/keywords 时生效",
       ),
-    cluster: z.string().optional().describe("集群过滤（缩小装载范围）"),
-    database: z.string().optional().describe("数据库过滤（缩小装载范围）"),
+    cluster: z.string().optional().describe("集群过滤（旧路径生效；检索模式下不参与召回）"),
+    database: z.string().optional().describe("数据库过滤（旧路径生效；检索模式下不参与召回）"),
   },
   async execute(args, context) {
     try {
       const root = context.directory
       const filters = { keyword: args.keyword, cluster: args.cluster, database: args.database }
-      const loaded = await loadForTool({ modelVersion: args.modelVersion, ...filters })
+      const loaded = await loadForTool({
+        modelVersion: args.modelVersion,
+        query: args.requirement,
+        keywords: args.keywords,
+        ...filters,
+      })
       if (!loaded.ok) return loaded.failure
       const model = loaded.model
 
       const blockers = modelBlockerList(model)
       if (blockers.length > 0) {
-        return toolFail("E_MODEL_UNUSABLE", "本体清单未通过装载断言，不能用于生成需求文档。", {
+        return toolFail("E_MODEL_UNUSABLE", "本体资源范围未通过装载断言，不能用于生成需求文档。", {
           blockers,
           issues: model.issues,
+          retrieval: retrievalBrief(model.retrieval),
         })
       }
 
@@ -64,12 +107,17 @@ const def = tool({
       const soleDomainName = pickText(soleDomain?.name) || pickText(soleDomain?.domainCode)
       const businessName = explicitName || soleDomainName || "待定"
       const dirName = safeDomainDirName(businessName)
+      // S0 的非阻断告警与检索摘要随 run 持久化：后续 req-context/req-render/req-finalize
+      // 按 assetIds 重载时不会丢「为什么选这些资源 / 哪些缺口必须转述」。
+      const scopeIssues = model.issues.filter((issue) => issue.severity === "warning")
       const state = createRun(root, {
         businessName,
         model: {
           modelVersion: model.modelVersion,
-          filters,
+          filters: model.filters,
           summary: modelSummary(model),
+          scopeIssues,
+          retrieval: model.retrieval,
         },
       })
       const evidencePath = path.join(evidenceDir(root, state.runId), "model.json")
@@ -95,6 +143,11 @@ const def = tool({
         businessName,
         dirName,
         evidencePath,
+        scope: model.filters.scope ?? "catalog",
+        // 已装载的全部表（2026-11-27）：retrieval.items 只是前 50 条证据摘要，字段传导/关系
+        // 扩展带出的表（行为事实表）常被 field 条目挤出摘要——转述范围以这份名单为准，
+        // 不要因 items 里没有某张表就断言「没找到」。
+        loadedTables: model.tables.map((table) => table.display),
         model: {
           modelVersion: model.modelVersion,
           manifestHash: model.manifestHash ?? null,
@@ -112,6 +165,7 @@ const def = tool({
           terms: model.terms.length,
           truncated: model.truncated,
         },
+        retrieval: retrievalBrief(model.retrieval),
         databases: [...new Set(model.tables.map((table) => table.db).filter(Boolean))],
         domainCodes: model.domains.map((domain) => domain.domainCode ?? domain.id ?? "").filter(Boolean),
         warnings: modelWarningList(model),

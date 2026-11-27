@@ -2,7 +2,7 @@
   "kit": "task-diag",
   "kitVersion": "1.1.0",
   "stateDir": ".diagagent",
-  "builtAt": "2026-11-27T04:42:45.142Z",
+  "builtAt": "2026-11-27T12:09:23.175Z",
   "files": [
     {
       "path": "agent/diag-clickhouse.md",
@@ -66,8 +66,8 @@
     },
     {
       "path": "plugin/guard.js",
-      "sha256": "cb0a08fb2af590f43426cad06f9d20eacd1e0582045c16d602f029f6e47dcf00",
-      "size": 10278
+      "sha256": "d58fab7746fbdc8c751db52e0ad89fb6eba3ca9a511c77177b6ebb2a36600b60",
+      "size": 10299
     },
     {
       "path": "tool/chunks/chunk-4FGABWZP.js",
@@ -186,7 +186,7 @@
     },
     {
       "path": "tool/diag-ontology-impact.js",
-      "sha256": "add2396b3c973ba858d4e100067ebcdfbb117329c7bccebfce8fb84d5231214f",
+      "sha256": "2af4d94e23d976c9c3319f5a5a98c2a814d18c2880d6a66efdf2e6ae6e732acb",
       "size": 11543
     },
     {

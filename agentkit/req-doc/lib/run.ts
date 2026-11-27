@@ -6,6 +6,7 @@ import { kitRoot, upsertIndexRun, upsertRunMeta } from "../../shared/lib/procs"
 import { insertRunEvent, upsertRun, upsertRunState } from "../../shared/lib/runstore"
 import { makeRunId, procsReqDocRoot } from "./constants"
 import type { JsonObject } from "../../shared/lib/ontology"
+import type { ModelIssue, ModelScopeFilters, RetrievalRunSummary } from "./model-load"
 
 export type DocRunState = {
   name: string
@@ -24,11 +25,15 @@ export type ReqRunState = {
   businessName: string
   createdAt: string
   updatedAt: string
-  /** 装载钉定：modelVersion + 过滤条件，重载时原样回放保证不漂移。 */
+  /** 装载钉定：modelVersion + 检索范围/过滤条件，重载时原样回放保证不漂移。 */
   model: {
     modelVersion?: number
-    filters: { keyword?: string; cluster?: string; database?: string }
+    filters: ModelScopeFilters
     summary: JsonObject
+    /** S0 的非阻断告警（检索证据/降级/截断）；重载时并回 issues，避免 warning 丢失。 */
+    scopeIssues?: ModelIssue[]
+    /** S0 的检索摘要（命中/证据/缺口）；重载时挂回模型，供 req-context 复述。 */
+    retrieval?: RetrievalRunSummary
   }
   /** 单文档：一次 run 一份 9 章文档（2026-11-26 起，域目录结构已废）。 */
   doc?: DocRunState
@@ -60,7 +65,13 @@ export function createRun(
   root: string,
   input: {
     businessName: string
-    model: { modelVersion?: number; filters: ReqRunState["model"]["filters"]; summary: JsonObject }
+    model: {
+      modelVersion?: number
+      filters: ModelScopeFilters
+      summary: JsonObject
+      scopeIssues?: ModelIssue[]
+      retrieval?: RetrievalRunSummary
+    }
   },
 ): ReqRunState {
   const runId = makeRunId()

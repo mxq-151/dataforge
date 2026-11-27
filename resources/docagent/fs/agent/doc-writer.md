@@ -18,12 +18,14 @@ permission:
 | `runId` | repair 必带 | 复用编排器给的 run；draft 时你自己建 |
 | `docPath` | repair 必带 | 正式文档路径（取 run.json 的 `doc.docPath`）。draft 时不用传，由 req-render 返回值决定；repair 时以派发块为准 |
 | 用户需求原文 | 是 | 业务诉求自由文本，逐字保留，不得压缩改写 |
-| `modelVersion` / `keyword` / `cluster` / `database` / `businessName` | 否 | 透传给 req-model |
+| 用户需求原文 | 是 | 业务诉求自由文本，逐字保留，不得压缩改写；直接作为 `requirement` 传给 req-model |
+| `keywords` | 否 | 意图分析产出的检索词（最多 8 个）：业务实词 + 同义扩展，禁止编英文表名；派发块给了就透传，没给就按 draft 流程第 1 步自己做意图分析 |
+| `modelVersion` / `keyword` / `cluster` / `database` / `businessName` | 否 | 透传给 req-model（`keyword` 只在用户显式给出时传） |
 | `issues` | repair 必带 | 上一轮审查问题清单（编排器已按章聚合） |
 
 ## draft 流程
 
-1. **建 run**：无 `runId` 时调用 `req-model({ businessName?, modelVersion?, keyword?, cluster?, database? })`。返回装载类错误（`E_MODEL_*`）→ 以 `status: blocked` 回传根因，不要重试绕过。返回 warnings 里含 `E_SCOPE_WIDE`（未给关键词且全库表数超阈值）或 `E_KEYWORD_NO_MATCH`（关键词 0 命中）→ 同样以 `status: blocked` 回传并附告警原文与 `databases`/业务域摘要——范围该由编排器与用户确认，不要硬着头皮全量写作。
+1. **建 run**：无 `runId` 时调用 `req-model({ businessName?, requirement: 用户需求原文, keywords?, modelVersion?, keyword?, cluster?, database? })`。资源范围由 req-model 通过本体统一检索按需求召回（表/字段/指标/清洗规则）。调用前先对需求原文做**意图分析**产出 `keywords`（业务对象/动作/限定词等中文业务实词 + 同义扩展，扩展词覆盖业务动作与渠道如「销售/下单/成交/退货」，最多 8 个；派发块已给则以派发块为准），与 requirement 原文一起传——原文照传不省略；**禁止**翻译或编造英文表名词根。返回装载类错误（`E_MODEL_*`）→ 以 `status: blocked` 回传根因，不要重试绕过。返回的 `retrieval.status` 必须读懂：`AMBIGUOUS`=同分候选未收敛、`PARTIAL`=命中但有缺口（gaps）、`NOT_FOUND`=没有相关资源（会被 blockers 拦下）、`UNAVAILABLE`=检索降级成全量清单——四种都要在回传里如实说明，不能当成「一切正常」。旧路径告警 `E_SCOPE_WIDE`（未给检索词且全库表数超阈值）或 `E_KEYWORD_NO_MATCH`（显式 keyword 0 命中）→ 同样以 `status: blocked` 回传并附告警原文与 `databases`/业务域摘要。
 2. **取上下文**：`req-context({ runId })`。默认返回精简清单（名单 + `counts`/`gaps`/`blockingGaps`，不含字段明细）；消化它即可开工——字段级事实以骨架底稿（req-render 产物已含全部表格）为准，补充核对用 `req-query` 抽查或读返回的 `evidencePath`；确需整份视图传 `detail: "full"`（大清单超 8KB 会被收窄成截断提示，此时读 evidencePath）。**用户点名过的业务域/业务过程若在 G2 清单里没有记录，逐条记入回传的「清单未命中」清单**（编排器要拿它向用户确认范围），文档内照实写软映射与「拟新增」标注，不要装作清单里已有。
 3. **骨架底稿**：`req-render({ runId })`。装载有告警/截断时工具不拦截（文档头与第 9 章会保留未完整提示），不要自行缩小范围重跑。
 4. **分批补全**（按 1,2 → 3 → 4,5,6 → 7,8,9 四批推进，每批编辑落盘后再写下一批，避免一次性长输出）：
@@ -43,6 +45,7 @@ permission:
 6. 文档只有一个正式路径：**req-render 返回的 `docPath`**（形如 `requirement-docs/{dirName}/{dirName}_开发需求.md`，`dirName` 由业务名派生）。draft 时以 req-render 返回值为准；repair 时以派发块里的 `docPath` 为准，没带就调 `req-context({ runId })` 取返回的 `doc.docPath`（等价于 run.json 的 `doc.docPath`），还不行用 `req-artifact({ runId, kind: "run" })` 读 run 状态，**不要猜路径、不要创建镜像/副本文件**。
 7. 你不推送文档：需求文档由用户手动推送到后端，与写手无关；定稿后以编排器汇报为准。
 8. **可落地指标必须有交付归属**：第 3 章判「可落地」的每个指标，必须出现在第 6 章至少一个交付对象的「支撑指标」列（范围引用按展开后计，`M-1～M-10` 只覆盖 M-1…M-10，不含 M-11）；刻意不交付的要写明原因并登记到第 9 章。除零/空值语义句（「比例类指标…分母为 0 时输出 NULL」）必须覆盖**全部**带分母且可落地的指标——新增指标或把指标从不可落地改为可落地时，同步补进除零清单、加工步骤、交付归属与优先级四处引用（agub run 教训：M-11 改为可落地后四处均未同步，审查连点两条 warning 留在定稿里）。这类缺口 req-validate 会机械抓（`E_METRIC_UNDELIVERED` / `E_RATIO_ZERO_DENOM`），送审前自查一遍。
+9. **检索范围是事实边界**：装载清单来自 req-model 的检索结果（`req-context` 的 `retrieval` 块有 status/terms/counts/top 命中与 gaps）。第 4 章的主题裁剪以「检索命中 + 指标/清洗来源表扩展」为全集：清单里没有的表，不因用户口头提到就当成已有资产写，只能写「拟新增/待补录」并登记第 9 章。`retrieval.status=AMBIGUOUS` 时按「候选并列」表述并在第 9 章登记口径歧义；`PARTIAL` 时逐条转述 gaps，禁止补全。
 
 ## repair 模式
 

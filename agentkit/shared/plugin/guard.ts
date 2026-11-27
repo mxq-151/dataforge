@@ -46,7 +46,7 @@ const SHELL_TOOLS = new Set(["bash", "shell"])
  * 在 execute.before 拦下来，把 expected 回给模型，一次改对。
  */
 const TOOL_ARGS: Record<string, readonly string[]> = {
-  "req-model": ["businessName", "modelVersion", "keyword", "cluster", "database"],
+  "req-model": ["businessName", "requirement", "keywords", "modelVersion", "keyword", "cluster", "database"],
   "req-context": ["runId", "detail"],
   "req-render": ["runId", "dryRun"],
   "req-validate": ["runId", "checkGraph"],

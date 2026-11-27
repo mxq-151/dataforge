@@ -71,8 +71,32 @@ const def = tool({
             modelVersion: model.modelVersion,
             manifestHash: model.manifestHash ?? null,
             publishedAt: model.publishedAt ?? null,
+            scope: model.filters.scope ?? "catalog",
             truncated: model.truncated,
           },
+          // 检索口径（S0 落盘、重载回挂）：写手需要知道「这些资源为什么被选中」，
+          // 审查员需要按五态判断是否要转述缺口。完整证据在 evidencePath。
+          retrieval: model.retrieval
+            ? {
+                status: model.retrieval.status,
+                mode: model.retrieval.mode,
+                terms: model.retrieval.terms,
+                counts: model.retrieval.counts,
+                gaps: model.retrieval.gaps,
+                next: model.retrieval.next,
+                relaxed: model.retrieval.relaxed,
+                stale: model.retrieval.stale,
+                truncated: model.retrieval.truncated,
+                // 只给 5 条：摘要档要留在 8KB 收窄线内，完整证据在 evidencePath。
+                top: model.retrieval.items.slice(0, 5).map((item) => ({
+                  kind: item.kind,
+                  assetId: item.assetId,
+                  name: item.name,
+                  score: item.score,
+                  matchedBy: item.matchedBy ?? null,
+                })),
+              }
+            : null,
           doc: state.doc
             ? {
                 dir: state.doc.dir,

@@ -329,6 +329,12 @@ export function renderDocDoc(
     model.filters?.database ? `database=${model.filters.database}` : null,
     model.filters?.cluster ? `cluster=${model.filters.cluster}` : null,
   ].filter(Boolean)
+  // 检索口径进文档头：读者需要知道「这些表/指标是怎么被选中的」，而不是以为清单是全量。
+  const retrieval = model.retrieval
+  const retrievalLine =
+    retrieval && retrieval.status !== "PINNED"
+      ? `> 资源检索：${retrieval.terms.slice(0, 6).join("、") || "—"}（${retrieval.status}${retrieval.stale ? "，索引滞后" : ""}${retrieval.relaxed.length > 0 ? `，放宽 ${retrieval.relaxed.join("/")}` : ""}）  `
+      : null
   const header = [
     `# ${view.dirName} 开发需求`,
     "",
@@ -336,6 +342,7 @@ export function renderDocDoc(
     `> 模型版本：modelVersion \`${model.modelVersion}\` / manifestHash \`${cell(model.manifestHash)}\`  `,
     `> 清单发布时间：${cell(model.publishedAt)} / 清单条目 ${cell(model.entryCount)}  `,
     `> 装载范围：表 ${model.tables.length}/${model.tableTotal}${filterParts.length > 0 ? `（过滤：${filterParts.join("，")}）` : ""}，指标 ${model.metrics.length}/${model.metricTotal}，业务域 ${view.domains.length}，业务过程 ${view.processes.length}  `,
+    ...(retrievalLine ? [retrievalLine] : []),
     `> 生成时间：${generatedAt}`,
     "",
   ]

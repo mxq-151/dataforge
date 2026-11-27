@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "3.4.0",
+    "kitVersion": "3.5.0",
     "tools": [
       {
         "name": "req-artifact",
@@ -11,19 +11,14 @@
           "kind"
         ],
         "returns": [
-          "artifacts",
-          "bytes",
+          "...",
           "code",
-          "content",
           "exists",
-          "history",
           "kind",
           "message",
           "note",
           "ok",
-          "path",
-          "runId",
-          "truncated"
+          "runId"
         ]
       },
       {
@@ -44,6 +39,7 @@
           "model",
           "note",
           "ok",
+          "retrieval",
           "runId",
           "view",
           "warnings"
@@ -51,10 +47,11 @@
       },
       {
         "name": "req-finalize",
-        "description": "S5：把已渲染的需求文档汇总为 handoff.json v2（绝对 docPath/deliveryPath），供前端交付映射查看器与 dw-dev 读取。存在性校验失败会阻断。",
+        "description": "S5：把已渲染的需求文档汇总为 handoff.json v2（绝对 docPath/deliveryPath），供前端交付映射查看器与 dw-dev 读取。存在性校验失败会阻断；文档级 lint 存在 error 级 finding（计数不符/小节引用落空）时默认拒绝 finalize，可显式 force=true 放行并在 warnings 标注。",
         "args": [
           "runId",
-          "allowPartial"
+          "allowPartial",
+          "force"
         ],
         "returns": [
           "broken",
@@ -63,6 +60,8 @@
           "docCount",
           "docPath",
           "handoffPath",
+          "lintErrors",
+          "lintWarnings",
           "message",
           "missing",
           "model",
@@ -74,9 +73,11 @@
       },
       {
         "name": "req-model",
-        "description": "S0：装载本体生命周期清单（modelVersion 钉定，库表/指标/业务域/业务过程/术语）并创建 req-doc run。只读，不写回本体。表/指标量大时可用 keyword/cluster/database 过滤缩小范围；被截断的部分会以 issues 显式提示。",
+        "description": "S0：按用户需求检索本体资源（库表/指标/清洗规则/业务域/业务过程/术语）并创建 req-doc run。优先用统一检索按需求召回相关资源（可传 requirement 原文；keywords 可显式给业务词/英文词根），检索不可用时自动回退全量清单；只读，不写回本体。检索五态与截断会在 retrieval/warnings 中显式返回。",
         "args": [
           "businessName",
+          "requirement",
+          "keywords",
           "modelVersion",
           "keyword",
           "cluster",
@@ -95,7 +96,9 @@
           "model",
           "next",
           "ok",
+          "retrieval",
           "runId",
+          "scope",
           "warnings"
         ]
       },
@@ -122,7 +125,7 @@
       },
       {
         "name": "req-render",
-        "description": "S2：按本体模型渲染本次 run 的 9 章需求文档底稿（单文档）与交付映射（delivery-map.json），供 doc-writer 在底稿上补全业务内容。装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更，覆盖前把旧版归档到 outputs/history 并加头注（来源 run/归档原因）。",
+        "description": "S2：按本体模型渲染本次 run 的 9 章需求文档底稿（单文档）与交付映射（delivery-map.json），供 doc-writer 在底稿上补全业务内容。装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更并保留历史归档。",
         "args": [
           "runId",
           "dryRun"

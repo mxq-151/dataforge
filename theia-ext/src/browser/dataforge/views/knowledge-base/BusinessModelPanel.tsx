@@ -18,6 +18,7 @@ import { tenantApi } from '../../api/systemTenant';
 import type { TenantVO } from '../../api/systemTenant';
 import type {
   BusinessModelMeta,
+  BusinessModelTarget,
   BusinessTermSummaryVO,
   BusinessTermVO,
   BusinessProcessVO,
@@ -320,80 +321,42 @@ interface TokenOption {
   label: string;
 }
 
-interface TokenPickerProps {
+/** 下拉多选中尚可选的候选：排除已选值。 */
+export const availableDropdownOptions = (options: TokenOption[], selected: string[]): TokenOption[] =>
+  options.filter(option => !selected.includes(option.value));
+
+/** 已选值的展示标签：候选里能匹配上就用候选标签，否则回退原始码（存量值可能已退役/被改名）。 */
+export const dropdownChipLabel = (options: TokenOption[], value: string): string =>
+  options.find(option => option.value === value)?.label || value;
+
+/** 下拉多选：候选来自后端列表，选中后以标签展示、可移除；供业务过程的术语锚点 / 参与域使用。 */
+interface DropdownMultiSelectProps {
+  /** 有候选时下拉的占位文案 */
   placeholder: string;
+  /** 无候选时下拉的禁用文案 */
+  emptyText: string;
   selected: string[];
+  options: TokenOption[];
   onChange: (next: string[]) => void;
-  /** 必须用 useCallback 固定引用，否则会因依赖变化反复请求。 */
-  loadOptions: (keyword: string) => Promise<TokenOption[]>;
   disabled?: boolean;
-  allowCustom?: boolean;
-  /** 拉取失败时的场景前缀，便于区分是目标列表还是其它候选拉取失败。 */
-  errorPrefix?: string;
 }
 
-/** 多选选择器：候选项来自后端接口，也允许手工填 id（草稿期目标可能尚未确认）。 */
-const TokenPicker: React.FC<TokenPickerProps> = ({ placeholder, selected, onChange, loadOptions, disabled, allowCustom, errorPrefix }) => {
-  const [keyword, setKeyword] = useState('');
-  const [options, setOptions] = useState<TokenOption[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const labelCache = useRef<Map<string, string>>(new Map());
-
-  useEffect(() => {
-    options.forEach(option => labelCache.current.set(option.value, option.label));
-  }, [options]);
-
-  useEffect(() => {
-    if (disabled) {
-      return;
-    }
-    let alive = true;
-    const timer = setTimeout(() => {
-      setLoading(true);
-      loadOptions(keyword)
-        .then(list => {
-          if (alive) {
-            setOptions(list);
-            setError(null);
-          }
-        })
-        .catch((err: unknown) => {
-          if (alive) {
-            setOptions([]);
-            setError(errorMessage(err));
-          }
-        })
-        .finally(() => {
-          if (alive) {
-            setLoading(false);
-          }
-        });
-    }, 250);
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-    };
-  }, [keyword, loadOptions, disabled]);
-
-  const add = (value: string) => {
-    const trimmed = value.trim();
-    if (trimmed && !selected.includes(trimmed)) {
-      onChange([...selected, trimmed]);
-    }
-    setKeyword('');
-  };
-
-  const visibleOptions = options.filter(option => !selected.includes(option.value)).slice(0, 10);
-  const custom = keyword.trim();
-
+const DropdownMultiSelect: React.FC<DropdownMultiSelectProps> = ({
+  placeholder,
+  emptyText,
+  selected,
+  options,
+  onChange,
+  disabled
+}) => {
+  const available = useMemo(() => availableDropdownOptions(options, selected), [options, selected]);
   return (
     <div className="biz-model__picker">
       <div className="biz-model__chips">
         {selected.length === 0 && <span className="biz-model__chips-empty">未选择</span>}
         {selected.map(value => (
           <span key={value} className="biz-model__token" title={value}>
-            <span className="biz-model__token-text">{labelCache.current.get(value) || value}</span>
+            <span className="biz-model__token-text">{dropdownChipLabel(options, value)}</span>
             {!disabled && (
               <button type="button" onClick={() => onChange(selected.filter(item => item !== value))} aria-label="移除">
                 <X size={10} />
@@ -403,115 +366,23 @@ const TokenPicker: React.FC<TokenPickerProps> = ({ placeholder, selected, onChan
         ))}
       </div>
       {!disabled && (
-        <>
-          <input
-            className="biz-model__input"
-            value={keyword}
-            placeholder={placeholder}
-            spellCheck={false}
-            onChange={e => setKeyword(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                if (allowCustom && custom) {
-                  add(custom);
-                } else if (visibleOptions.length > 0) {
-                  add(visibleOptions[0].value);
-                }
-              }
-            }}
-          />
-          <div className="biz-model__options">
-            {loading && <div className="biz-model__picker-hint">搜索中...</div>}
-            {!loading && error && (
-              <div className="biz-model__picker-hint biz-model__picker-hint--error">
-                {errorPrefix ? `${errorPrefix}：${error}` : error}
-                {allowCustom ? '，可手工填写 id 后继续' : ''}
-              </div>
-            )}
-            {!loading &&
-              !error &&
-              visibleOptions.map(option => (
-                <button
-                  type="button"
-                  key={option.value}
-                  className="biz-model__option"
-                  title={option.value}
-                  onClick={() => add(option.value)}
-                >
-                  <span className="biz-model__option-label">{option.label}</span>
-                  <span className="biz-model__option-hint">{option.value}</span>
-                </button>
-              ))}
-            {!loading && !error && visibleOptions.length === 0 && !(allowCustom && custom) && (
-              <div className="biz-model__picker-hint">无匹配候选</div>
-            )}
-            {allowCustom && custom && !selected.includes(custom) && (
-              <button type="button" className="biz-model__option" onClick={() => add(custom)}>
-                <span className="biz-model__option-label">手动添加「{custom}」</span>
-              </button>
-            )}
-          </div>
-        </>
-      )}
-    </div>
-  );
-};
-
-/** 受控编码多选：候选仅来自用户输入，用于 domainCode 这类「不是实体选择器」的字段。 */
-interface CodeListEditorProps {
-  placeholder: string;
-  selected: string[];
-  onChange: (next: string[]) => void;
-  disabled?: boolean;
-}
-
-const CodeListEditor: React.FC<CodeListEditorProps> = ({ placeholder, selected, onChange, disabled }) => {
-  const [draft, setDraft] = useState('');
-
-  const add = () => {
-    const value = draft.trim();
-    if (value && !selected.includes(value)) {
-      onChange([...selected, value]);
-    }
-    setDraft('');
-  };
-
-  return (
-    <div className="biz-model__picker">
-      <div className="biz-model__chips">
-        {selected.length === 0 && <span className="biz-model__chips-empty">未选择</span>}
-        {selected.map(value => (
-          <span key={value} className="biz-model__token" title={value}>
-            <span className="biz-model__token-text">{value}</span>
-            {!disabled && (
-              <button type="button" onClick={() => onChange(selected.filter(item => item !== value))} aria-label="移除">
-                <X size={10} />
-              </button>
-            )}
-          </span>
-        ))}
-      </div>
-      {!disabled && (
-        <div className="biz-model__alias-add">
-          <input
-            className="biz-model__input biz-model__input--sm"
-            value={draft}
-            placeholder={placeholder}
-            spellCheck={false}
-            onChange={e => setDraft(e.target.value)}
-            onKeyDown={e => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                add();
-              }
-            }}
-          />
-          <button type="button" className="biz-model__btn" onClick={add} disabled={!draft.trim()}>
-            <Plus size={12} />
-            添加
-          </button>
-        </div>
+        <select
+          className="biz-model__select"
+          value=""
+          disabled={available.length === 0}
+          onChange={e => {
+            if (e.target.value) {
+              onChange([...selected, e.target.value]);
+            }
+          }}
+        >
+          <option value="">{available.length === 0 ? emptyText : placeholder}</option>
+          {available.map(option => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
       )}
     </div>
   );
@@ -1131,6 +1002,23 @@ const fromProcessDetail = (detail: BusinessProcessVO): ProcessFormState => ({
   producesMetrics: detail.producesMetrics || []
 });
 
+/** 术语锚点候选：来自已维护的业务术语（retired 不进候选），value 即 termCode。 */
+export const toAnchorOptions = (terms: BusinessTermSummaryVO[]): TokenOption[] =>
+  terms
+    .filter(term => term.status !== 'retired')
+    .map(term => ({ value: term.termCode, label: `${term.canonicalName}（${term.termCode}）` }));
+
+/** 参与域候选：来自已维护的业务域（候选本身已不含 retired），value 即 domainCode。 */
+export const toParticipatesDomainOptions = (domains: DomainOption[]): TokenOption[] =>
+  domains.map(option => ({ value: option.domainCode, label: domainOptionLabel(option) }));
+
+/** 产出指标候选：来自本体已登记的 Metric 目标，value 即 entityId。 */
+export const toMetricOptions = (targets: BusinessModelTarget[]): TokenOption[] =>
+  targets.map(target => ({
+    value: target.entityId,
+    label: target.tableName ? `${target.displayName || target.entityId} · ${target.tableName}` : target.displayName || target.entityId
+  }));
+
 interface ProcessEditorProps {
   processId?: number;
   meta: BusinessModelMeta;
@@ -1193,23 +1081,43 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
     return list;
   }, [meta.statuses, form.status]);
 
-  const loadAnchorOptions = useCallback(
-    async (keyword: string): Promise<TokenOption[]> => {
-      const needle = keyword.trim().toLowerCase();
-      return terms
-        .filter(term => !needle || term.termCode.toLowerCase().includes(needle) || term.canonicalName.toLowerCase().includes(needle))
-        .slice(0, 20)
-        .map(term => ({ value: term.termCode, label: `${term.canonicalName}（${term.termCode}）` }));
-    },
-    [terms]
-  );
+  /** 术语锚点候选：已维护的业务术语 */
+  const anchorOptions = useMemo(() => toAnchorOptions(terms), [terms]);
+  /** 参与域候选：已维护的业务域 */
+  const participatesDomainOptions = useMemo(() => toParticipatesDomainOptions(domainOptions), [domainOptions]);
 
-  const loadMetricOptions = useCallback(async (keyword: string): Promise<TokenOption[]> => {
-    const res = await businessModelApi.targets('Metric', keyword.trim() || undefined, 20);
-    return (res.data || []).map(target => ({
-      value: target.entityId,
-      label: target.tableName ? `${target.displayName || target.entityId} · ${target.tableName}` : target.displayName || target.entityId
-    }));
+  /** 产出指标候选：弹窗打开时一次性拉取（原为 TokenPicker 边搜边拉，改造后改为下拉候选） */
+  const [metricOptions, setMetricOptions] = useState<TokenOption[]>([]);
+  const [metricOptionsError, setMetricOptionsError] = useState<string | null>(null);
+  const [metricOptionsLoading, setMetricOptionsLoading] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    setMetricOptionsLoading(true);
+    businessModelApi
+      .targets('Metric', undefined, 200)
+      .then(res => {
+        if (alive) {
+          setMetricOptions(toMetricOptions(res.data || []));
+          setMetricOptionsError(null);
+        }
+      })
+      .catch((err: unknown) => {
+        if (alive) {
+          setMetricOptions([]);
+          setMetricOptionsError(errorMessage(err));
+        }
+      })
+      .finally(() => {
+        if (alive) {
+          setMetricOptionsLoading(false);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+    // 候选只需在弹窗打开时拉一次，detail 加载成败不影响候选
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const toggleRole = (role: string) => {
@@ -1382,36 +1290,42 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
             </div>
           </Field>
 
-          <Field label="术语锚点" hint="选择已维护的业务术语（termCode）">
-            <TokenPicker
-              placeholder="搜索术语编码或名称"
-              selected={form.termAnchors}
-              onChange={next => setForm({ ...form, termAnchors: next })}
-              loadOptions={loadAnchorOptions}
-              disabled={locked}
-              allowCustom
-            />
-          </Field>
+          <div className="biz-model__grid">
+            <Field label="术语锚点" hint="从已维护的业务术语中选择（termCode），可多选">
+              <DropdownMultiSelect
+                placeholder="选择术语锚点"
+                emptyText="暂无可选术语，请先在「业务术语」子页签新建"
+                selected={form.termAnchors}
+                options={anchorOptions}
+                onChange={next => setForm({ ...form, termAnchors: next })}
+                disabled={locked}
+              />
+            </Field>
+            <Field label="参与域" hint="从已维护的业务域中选择（domainCode），可多选">
+              <DropdownMultiSelect
+                placeholder="选择参与域"
+                emptyText="暂无可选业务域，请先在「业务域」子页签新建"
+                selected={form.participatesInDomains}
+                options={participatesDomainOptions}
+                onChange={next => setForm({ ...form, participatesInDomains: next })}
+                disabled={locked}
+              />
+            </Field>
+          </div>
 
-          <Field label="参与域" hint="填主题域编码（domainCode），可填多个">
-            <CodeListEditor
-              placeholder="输入域编码后回车"
-              selected={form.participatesInDomains}
-              onChange={next => setForm({ ...form, participatesInDomains: next })}
-              disabled={locked}
-            />
-          </Field>
-
-          <Field label="产出指标" hint="来自已确认指标；草稿期可先填 id，签核时才硬校验">
-            <TokenPicker
-              placeholder="搜索已确认指标"
+          <Field label="产出指标" hint="从已登记的指标中选择，可多选；签核时才做硬校验">
+            <DropdownMultiSelect
+              placeholder="选择产出指标"
+              emptyText="暂无可选指标"
               selected={form.producesMetrics}
+              options={metricOptions}
               onChange={next => setForm({ ...form, producesMetrics: next })}
-              loadOptions={loadMetricOptions}
               disabled={locked}
-              allowCustom
-              errorPrefix="目标列表拉取失败"
             />
+            {metricOptionsLoading && !locked && <div className="biz-model__picker-hint">指标候选加载中...</div>}
+            {!metricOptionsLoading && metricOptionsError && !locked && (
+              <div className="biz-model__picker-hint biz-model__picker-hint--error">目标列表拉取失败：{metricOptionsError}</div>
+            )}
           </Field>
 
           {detail && (

@@ -6,7 +6,7 @@
  * （E_TABLE_NO_FIELD ×N）、指标详情 payload 全丢。这里用 mock HTTP 验证：
  * 详情数据必须真正进入 TableModel/MetricModel。
  */
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const ontologyMocks = vi.hoisted(() => ({
   getModelCurrent: vi.fn(),
@@ -17,12 +17,17 @@ const ontologyMocks = vi.hoisted(() => ({
   listBusinessDomains: vi.fn(),
   listBusinessProcesses: vi.fn(),
   listBusinessTerms: vi.fn(),
+  searchResources: vi.fn(),
 }))
 
 vi.mock("../../shared/lib/ontology", () => ontologyMocks)
 
 import { loadModel } from "./model-load"
 import { buildDocView } from "./model"
+
+beforeEach(() => {
+  vi.clearAllMocks()
+})
 
 function ok<T>(data: T) {
   return { status: "ok", data, raw: {} }
@@ -285,5 +290,298 @@ describe("model-load 关键词装载（两阶段：摘要全量、详情按需�
     expect(result.ok).toBe(true)
     if (!result.ok) return
     expect(result.model.issues.some((issue) => issue.code === "E_TABLE_FIELDS_ALL_EMPTY")).toBe(false)
+  })
+})
+
+describe("model-load 检索装载（2026-11-27 统一检索）", () => {
+  const ORDERS = "table:c1/_unset/dw/orders"
+  const CUSTOMER = "table:c1/_unset/dw/customer"
+  const PRODUCT = "table:c1/_unset/dw/product"
+  const GMV = "metric:c1/_unset/dw/gmv"
+  const CLEANING = "cleaning:c1/_unset/dw/orders/ruleset/v1/amount_not_null"
+
+  function item(kind: string, assetId: string, name: string, score = 0.9) {
+    return {
+      kind,
+      assetId,
+      displayName: name,
+      score,
+      matchedBy: "name",
+      state: "published",
+      deprecated: false,
+      source: "ontology",
+      gaps: [],
+      evidence: { field: "name", snippet: name, path: [assetId] },
+    }
+  }
+
+  function retrievalResponse(items: ReturnType<typeof item>[], status = "RESOLVED", extra: Record<string, unknown> = {}) {
+    return {
+      status: "ok",
+      data: {
+        status,
+        items,
+        candidates: null,
+        relaxed: null,
+        tried: [{ layer: "L2", hits: items.length, reason: "文本召回命中" }],
+        gaps: null,
+        next: null,
+        truncated: false,
+        scanCapped: false,
+        modelVersion: 1,
+        indexVersion: 1,
+        stale: false,
+        permissionFiltered: true,
+        backend: "memory",
+        mode: "deep",
+        appliedFilters: null,
+        ...extra,
+      },
+      raw: {},
+    }
+  }
+
+  function installRetrievalDetails() {
+    ontologyMocks.getTableDetail.mockImplementation(async (assetId: string) => {
+      const details: Record<string, unknown> = {
+        [ORDERS]: {
+          assetId: ORDERS,
+          versionNo: 1,
+          state: "published",
+          payload: { database: "dw", table: "orders", comment: "订单事实表", tableKind: "fact" },
+          fields: [
+            {
+              assetId: `${ORDERS}/amount`,
+              payload: { column: "amount", type: "decimal(18,2)", comment: "金额", ordinal: 1 },
+              versionNo: 1,
+              state: "published",
+            },
+          ],
+        },
+        [CUSTOMER]: {
+          assetId: CUSTOMER,
+          versionNo: 1,
+          state: "published",
+          payload: { database: "dw", table: "customer", comment: "客户维度表", tableKind: "dim" },
+          fields: [
+            {
+              assetId: `${CUSTOMER}/customer_id`,
+              payload: { column: "customer_id", type: "bigint", comment: "客户ID", ordinal: 1, isPrimaryKey: true },
+              versionNo: 1,
+              state: "published",
+            },
+          ],
+        },
+        [PRODUCT]: {
+          assetId: PRODUCT,
+          versionNo: 1,
+          state: "published",
+          payload: { database: "dw", table: "product", comment: "商品维度表", tableKind: "dim" },
+          fields: [
+            {
+              assetId: `${PRODUCT}/price`,
+              payload: { column: "price", type: "decimal(18,2)", comment: "价格", ordinal: 2 },
+              versionNo: 1,
+              state: "published",
+            },
+          ],
+        },
+      }
+      const detail = details[assetId]
+      return detail ? ok(detail) : { status: "error", code: "E404", message: "not found", retryable: false }
+    })
+    ontologyMocks.getAsset.mockImplementation(async (assetId: string) => {
+      if (assetId === GMV) {
+        return ok({
+          assetId: GMV,
+          entityType: "Metric",
+          versionNo: 1,
+          state: "published",
+          payload: METRIC_PAYLOAD,
+          relations: { fromField: [`${ORDERS}/amount`] },
+        })
+      }
+      if (assetId === CLEANING) {
+        return ok({
+          assetId: CLEANING,
+          entityType: "CleaningRule",
+          versionNo: 1,
+          state: "published",
+          payload: { ruleCode: "amount_not_null", action: "非空校验" },
+          relations: { appliesToField: [`${PRODUCT}/price`] },
+        })
+      }
+      return { status: "error", code: "E404", message: "not found", retryable: false }
+    })
+  }
+
+  it("按需求检索后只读命中资产详情，并从指标/清洗关系补齐来源表", async () => {
+    installBaseMocks()
+    installRetrievalDetails()
+    const listTablesCalls: unknown[] = []
+    ontologyMocks.listTables.mockImplementation(async (params: unknown) => {
+      listTablesCalls.push(params)
+      return ok(page(TABLE_SUMMARIES))
+    })
+    ontologyMocks.searchResources.mockResolvedValue(
+      retrievalResponse([item("table", ORDERS, "订单事实表"), item("table", CUSTOMER, "客户维度表", 0.86), item("metric", GMV, "成交总额"), item("cleaning", CLEANING, "amount_not_null")]),
+    )
+
+    const result = await loadModel({ query: "按客户维度统计成交总额", keywords: ["客户", "成交总额"] })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+
+    // 不再拉全量清单；详情仍按 assetId 读
+    expect(listTablesCalls).toHaveLength(0)
+    expect(result.model.tables.map((table) => table.name)).toEqual(["customer", "orders", "product"])
+    const orders = result.model.tables.find((table) => table.name === "orders")!
+    expect(orders.fields.map((field) => field.column)).toEqual(["amount"])
+    expect(result.model.metrics[0].code).toBe("GMV")
+    expect(result.model.cleaningRules[0].entityType).toBe("CleaningRule")
+    expect(result.model.filters.scope).toBe("retrieval")
+    expect(result.model.filters.assetIds).toEqual([CUSTOMER, ORDERS, PRODUCT, GMV, CLEANING])
+    expect(result.model.retrieval?.status).toBe("RESOLVED")
+    expect(result.model.retrieval?.counts).toEqual({ table: 2, metric: 1, cleaning: 1 })
+  })
+
+  it("AMBIGUOUS 记 warning 但不阻断（候选交给用户/写手确认）", async () => {
+    installBaseMocks()
+    installRetrievalDetails()
+    ontologyMocks.searchResources.mockResolvedValue(
+      retrievalResponse([item("table", ORDERS, "订单事实表"), item("table", CUSTOMER, "客户维度表")], "AMBIGUOUS", {
+        candidates: [item("table", ORDERS, "订单事实表"), item("table", CUSTOMER, "客户维度表")],
+      }),
+    )
+
+    const result = await loadModel({ query: "订单客户分析" })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.model.issues.some((issue) => issue.code === "E_RETRIEVAL_AMBIGUOUS" && issue.severity === "warning")).toBe(true)
+    expect(result.model.issues.some((issue) => issue.severity === "blocking")).toBe(false)
+  })
+
+  it("NOT_FOUND 记 blocking，不产生任何装载范围", async () => {
+    installBaseMocks()
+    ontologyMocks.searchResources.mockResolvedValue(
+      retrievalResponse([], "NOT_FOUND", { next: ["改用指标口径或编码中的业务词重试"] }),
+    )
+
+    const result = await loadModel({ query: "支付订单核对" })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.model.tables).toHaveLength(0)
+    expect(result.model.metrics).toHaveLength(0)
+    const notFound = result.model.issues.find((issue) => issue.code === "E_RETRIEVAL_NOT_FOUND")
+    expect(notFound?.severity).toBe("blocking")
+    expect(notFound?.message).toContain("支付订单核对")
+    expect(result.model.retrieval?.status).toBe("NOT_FOUND")
+    expect(result.model.retrieval?.next.length).toBeGreaterThan(0)
+  })
+
+  it("检索不可用时回退全量清单，记 warning 而非整体失败", async () => {
+    installBaseMocks()
+    ontologyMocks.searchResources.mockResolvedValue({
+      status: "unavailable",
+      code: "E_UNAVAILABLE",
+      message: "索引尚未建立",
+      retryable: true,
+    })
+
+    const result = await loadModel({ query: "客户分析" })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(result.model.tables.map((table) => table.name)).toEqual(["customer", "orders"])
+    expect(result.model.retrieval?.status).toBe("UNAVAILABLE")
+    expect(result.model.filters.scope).toBe("catalog")
+    const warning = result.model.issues.find((issue) => issue.code === "E_RETRIEVAL_UNAVAILABLE")
+    expect(warning?.severity).toBe("warning")
+  })
+
+  it("assetIds 钉定重载：只按 id 读详情，不重新检索、不拉清单", async () => {
+    installBaseMocks()
+    installRetrievalDetails()
+    ontologyMocks.listTables.mockImplementation(async () => {
+      throw new Error("pinned 模式不应拉清单")
+    })
+    const result = await loadModel({ assetIds: [CUSTOMER, GMV, CLEANING] })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    expect(ontologyMocks.searchResources).not.toHaveBeenCalled()
+    expect(result.model.tables.map((table) => table.name)).toEqual(["customer"])
+    expect(result.model.metrics).toHaveLength(1)
+    expect(result.model.cleaningRules).toHaveLength(1)
+    expect(result.model.retrieval?.status).toBe("PINNED")
+  })
+})
+
+describe("loadFromRun 检索范围回放", () => {
+  it("按 run 里的 assetIds 重载，回挂 S0 检索摘要与告警，不重新检索", async () => {
+    installBaseMocks()
+    ontologyMocks.getTableDetail.mockResolvedValue(
+      ok({
+        assetId: "table:c1/_unset/dw/customer",
+        versionNo: 1,
+        state: "published",
+        payload: { database: "dw", table: "customer", comment: "客户维度表" },
+        fields: [{ assetId: "table:c1/_unset/dw/customer/id", payload: { column: "id", type: "bigint" }, versionNo: 1, state: "published" }],
+      }),
+    )
+    ontologyMocks.getAsset.mockResolvedValue(
+      ok({
+        assetId: "metric:c1/_unset/dw/gmv",
+        entityType: "Metric",
+        versionNo: 1,
+        state: "published",
+        payload: { code: "GMV", name: "成交总额" },
+        relations: {},
+      }),
+    )
+    const { loadFromRun } = await import("./access")
+    const state = {
+      version: 2,
+      kit: "req-doc",
+      runId: "req-test",
+      businessName: "客户域",
+      createdAt: "2026-11-27T00:00:00.000Z",
+      updatedAt: "2026-11-27T00:00:00.000Z",
+      model: {
+        modelVersion: 1,
+        filters: {
+          query: "客户成交分析",
+          keywords: ["客户", "成交"],
+          assetIds: ["table:c1/_unset/dw/customer", "metric:c1/_unset/dw/gmv"],
+          scope: "retrieval" as const,
+        },
+        summary: {},
+        scopeIssues: [
+          { code: "E_RETRIEVAL_AMBIGUOUS", severity: "warning" as const, message: "检索命中多个同分候选" },
+        ],
+        retrieval: {
+          status: "RESOLVED",
+          mode: "deep" as const,
+          terms: ["客户", "成交"],
+          stale: false,
+          truncated: false,
+          scanCapped: false,
+          relaxed: [],
+          tried: [],
+          gaps: [],
+          next: [],
+          counts: { table: 1, metric: 1 },
+          items: [],
+        },
+      },
+    }
+    const loaded = await loadFromRun("/tmp/req-doc-test", state)
+    expect(loaded.ok).toBe(true)
+    if (!loaded.ok) return
+
+    expect(ontologyMocks.searchResources).not.toHaveBeenCalled()
+    expect(ontologyMocks.listTables).not.toHaveBeenCalled()
+    expect(loaded.model.tables.map((table) => table.name)).toEqual(["customer"])
+    expect(loaded.model.metrics.map((metric) => metric.code)).toEqual(["GMV"])
+    expect(loaded.model.retrieval?.status).toBe("RESOLVED")
+    expect(loaded.model.retrieval?.terms).toEqual(["客户", "成交"])
+    expect(loaded.model.issues.some((issue) => issue.code === "E_RETRIEVAL_AMBIGUOUS")).toBe(true)
   })
 })

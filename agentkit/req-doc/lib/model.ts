@@ -204,8 +204,42 @@ export function modelGaps(model: OntologyModel): DocGap[] {
         affects: [],
       })
     }
+    const retrievalGap = RETRIEVAL_GAP_CATEGORIES[issue.code]
+    if (retrievalGap) {
+      gaps.push({
+        code: issue.code,
+        category: retrievalGap.category,
+        blocking: retrievalGap.blocking,
+        question: issue.message,
+        affects: issue.assetIds ?? [],
+      })
+    }
   }
   return gaps
+}
+
+/**
+ * 检索五态/降级类 issue → 第 9 章分类。
+ *
+ * 这些条目必须进 §9：检索范围是文档的事实边界（AMBIGUOUS 未收敛、PARTIAL 有缺口、
+ * NOT_FOUND 无资源），只写在工具返回里会被写作阶段丢掉。
+ */
+const RETRIEVAL_GAP_CATEGORIES: Record<string, { category: QuestionCategory; blocking: boolean }> = {
+  E_RETRIEVAL_NOT_FOUND: { category: "data-availability", blocking: true },
+  E_RETRIEVAL_NO_TERMS: { category: "scope", blocking: true },
+  E_RETRIEVAL_UNAVAILABLE: { category: "data-availability", blocking: false },
+  E_RETRIEVAL_AMBIGUOUS: { category: "scope", blocking: false },
+  E_RETRIEVAL_PARTIAL: { category: "data-availability", blocking: false },
+  E_RETRIEVAL_UNMAPPED: { category: "scope", blocking: false },
+  E_RETRIEVAL_RELAXED: { category: "scope", blocking: false },
+  E_RETRIEVAL_INDEX_STALE: { category: "data-availability", blocking: false },
+  E_RETRIEVAL_TRUNCATED: { category: "data-availability", blocking: false },
+  E_RETRIEVAL_VERSION_UNSUPPORTED: { category: "data-availability", blocking: false },
+  E_RETRIEVAL_SCOPE_IGNORED: { category: "scope", blocking: false },
+  E_TABLE_DETAILS_TRUNCATED: { category: "data-availability", blocking: false },
+  E_TABLE_EXPANSION_TRUNCATED: { category: "data-availability", blocking: false },
+  E_CLEANING_DETAILS_PARTIAL: { category: "data-quality", blocking: false },
+  E_ASSET_TYPE_UNEXPECTED: { category: "data-availability", blocking: false },
 }
 
 function gapsOf(view: Omit<DocView, "gaps">): DocGap[] {

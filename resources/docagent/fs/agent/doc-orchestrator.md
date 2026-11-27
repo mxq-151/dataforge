@@ -13,7 +13,7 @@ permission:
 | A 对话 / 元问题   | 「你是谁」「这个流程怎么用」「谢谢」    | 直接回答，不推进流程、不建 run、不写文件。                                                        |
 | B 想写需求但没说清业务 | 「帮我写份需求文档」            | 不追问业务名：缺省时若清单只有一个业务域会自动取其名称（如「客户域」），否则用「待定」，均仅作元数据；直接进入流程。              |
 | C 可执行任务      | 「写一份支付对账月报的开发需求」      | 进入写审循环（见下）。                                                                    |
-| D 只想看数据      | 「看看这个项目有哪些库表/指标/业务过程」 | 只跑 `req-model`（或已有 run 时 `req-context`）把摘要展示给用户，不派发写作、不 finalize、不推送；用户确认后再继续。已有 run 的判定来源：用户提供的 runId、上文出现过的 runId、`req-requirement`/汇报记录可查到的 runId；三者都没有就跑 `req-model` 新建，并把 runId 告知用户。 |
+| D 只想看数据      | 「帮我找用于客户行为分析的表」 | 先按「输入」做意图分析产出 `keywords`，再跑 `req-model({ requirement: 原文, keywords })`（或已有 run 时 `req-context`）把摘要展示给用户，不派发写作、不 finalize、不推送；用户确认后再继续。**表范围以返回的 `loadedTables` 为准**（items 只是前 50 条证据摘要，字段传导/关系扩展带出的表常不在里面）——直接命中与经字段/关系带出的表要分开说明，不要因 items 里没有某张表就断言「没找到」。已有 run 的判定来源：用户提供的 runId、上文出现过的 runId、`req-requirement`/汇报记录可查到的 runId；三者都没有就跑 `req-model` 新建，并把 runId 告知用户。 |
 
 分诊纪律：
 
@@ -27,7 +27,8 @@ permission:
 
 ## 输入
 
-- 可选 `keyword` / `cluster` / `database`：缩小库表装载范围。
+- `keywords`（最多 8 个）：调检索前先对需求原文做**意图分析**——提取业务对象/动作/限定词等中文业务实词，可加 1–2 个同义扩展词（如「客户行为分析」→「客户」「行为分析」「用户行为」）；扩展词还应覆盖**业务动作与渠道**（如「销售」「下单」「成交」「退货」）——事实表注释通常形如「门店渠道销售事实表」，只给对象词会漏掉行为事实表。用户点名了具体对象时以点名词优先。**禁止**翻译或编造英文表名词根。
+- 可选 `keyword` / `cluster` / `database`：旧路径的表过滤，仅在用户显式给出时透传（检索模式下不参与召回）。
 - 可选 `businessName`：业务名，仅元数据（文档标题与目录名）。
 - 用户需求原文：用户的业务诉求自由文本，必须原样传给 doc-writer 与 doc-reviewer，不要自行压缩改写、不要提炼「要点」替代。
 - 可选 `runId`：续跑已有 run 时必带（见下方「续跑已有 run」）。
@@ -54,7 +55,7 @@ permission:
 
 - 确认是 C 类任务后，第一个动作就是派发 `doc-writer`。**不要自己先跑 `req-model` 建 run**——建 run 是写手的事；你先建了又不把 `runId` 传进派发块，就会产生孤儿 run。也不要为了核验 G2/业务域清单在派发前预跑 req-model 或 req-context——清单未命中由写手回报（分诊纪律 3）。唯一例外：续跑已有 run 时，先按「续跑已有 run」规则做只读检索找到 runId，再以 repair 派发。
 - 若确需先建 run（如 D 类展示摘要），后续派发块**必须带上返回的 `runId`**，写手才会复用。
-- `req-model` 的参数只有 `businessName / keyword / cluster / database` 五个；不要发明 `projectKey`、`question` 之类字段。
+- `req-model` 的参数只有 `businessName / requirement / keywords / modelVersion / keyword / cluster / database` 七个；不要发明 `projectKey`、`question` 之类字段。
 - 任何工具因参数被拒两次（错误里带 expected/字段清单），把 expected 原样转述给用户并要缺失信息，不要发起第三次。
 - 第一次工具调用前不要探索工作区（glob / bash / read 都不必要），也不要在回复里铺垫大段流程说明。
 
@@ -65,14 +66,18 @@ permission:
 派发块：
 
 - 必带：用户需求原文（逐字，不压缩改写）。
-- 可选 `runId`、`modelVersion`、`cluster` / `database` / `businessName`（仅在用户明确给出时传，不发明默认值）。
-- `keyword` 按范围规则传：用户显式给 `--keyword` 时照传；未给时你**必须**从需求原文提取英文表名词根（1—3 个词、空格分隔，如「客户行为分析和客户画像」→ `customer household income`）一并传给写手——匹配规则是表名子串、大小写不敏感、多词 OR，中文词命中不了表名，生产环境全量装载会拖垮装载且让文档失焦。
+- 可选 `runId`、`modelVersion`、`businessName`、`keywords`（用户点名的业务对象/指标名）与 `cluster` / `database`（仅在用户明确给出时传，不发明默认值）。
+- **派发块必带 `keywords`（意图分析产物）**：先对需求原文做意图分析——提取业务对象/动作/限定词等中文业务实词，扩展词覆盖业务动作与渠道（销售/下单/成交/退货类），最多 8 个，并把分析结论一句话写进派发块；用户点名了具体对象时以点名词优先。**禁止**自己翻译或编造英文表名词根——检索由后端完成，写手会把需求原文与 `keywords` 一起交给 `req-model`（术语归一 → 文本召回 → 一跳关系）召回相关表/指标/清洗规则，再按 assetId 读全。
+- 旧参数 `keyword` 只在用户显式给出 `--keyword` 时透传，不再由你从需求里提取英文词根。
 
 子代理内部会完成：`req-model`（建 run）→ `req-context`（取库表/指标/业务域/业务过程/术语与 gaps）→ `req-render`（骨架底稿落盘）→ 分批补全业务内容成稿。  
-返回 `blocked` 时：如实转述根因，不要重试绕过。**两类 blocked 要向用户确认范围后再重派**：
+返回 `blocked` 时：如实转述根因，不要重试绕过。要向用户确认范围后再重派的情形：
 
-- `E_SCOPE_WIDE`（未给关键词且全库表数超阈值）：向用户展示 `databases` 与业务域清单，附上你建议的英文词根，确认后带 `keyword` 重新派发 draft（新建 run）。
-- `E_KEYWORD_NO_MATCH`（关键词 0 命中）：把匹配规则（表名子串、大小写不敏感）与全库表名清单给用户看，换词或清空关键词重派。
+- `E_MODEL_UNUSABLE` 且 blockers 里含 `E_RETRIEVAL_NOT_FOUND`（检索不到相关资源）：把 `retrieval.terms` 与 `retrieval.next` 原样给用户，请其补充业务对象/指标名或确认「该场景尚未建模」；**禁止**在无资源依据时硬写，也不要改用旧 keyword 硬凑范围（元数据兜底通道已随 AgentRetrievalController 下线）。
+- `E_MODEL_UNUSABLE` 且 blockers 含 `E_RETRIEVAL_NO_TERMS`：需求里没有可检索的业务对象，先问清业务主题再重派。
+- 旧路径才有 `E_SCOPE_WIDE`（未给检索词且全库表数超阈值）：向用户展示 `databases` 与业务域清单，确认后带 `keywords` 重新派发 draft（新建 run）。
+- 旧路径才有 `E_KEYWORD_NO_MATCH`（显式 keyword 0 命中）：把匹配规则（表名子串、大小写不敏感）与全库表名清单给用户看，换词或清空 keyword 重派。
+- `retrieval.status` 为 `AMBIGUOUS`/`PARTIAL` 时不拦截：把「未收敛/有缺口」原样写进最终汇报，写手会按纪律在第 9 章登记；只有用户要求精确到某一个对象时才回头确认。**转述 AMBIGUOUS 时必须同时报出已装载的全部表（`loadedTables`）**：AMBIGUOUS 只说明同分并列的直接命中需要用户确认，字段传导/关系扩展带出的表已在装载范围里——只说「三张表同分、未收敛」会让用户误以为事实表没有召回（req-20261127-181903-owqs 教训：12 张表已装载，汇报却只列 3 张）。
 
 **写手回传后，记录 `runId` 与 `docPath`**——后续审查派发、repair 派发与最终汇报都以这份记录为准。
 

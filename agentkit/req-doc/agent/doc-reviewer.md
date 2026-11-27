@@ -26,7 +26,7 @@ permission:
 1. **结构完整**：9 章齐全且 `## N.` 标题未被改，基准标题为——1 需求背景 / 2 可分析场景 / 3 数据指标 / 4 数据范围与加工逻辑 / 5 数据时效要求 / 6 数据输出方式 / 7 质量检查要求 / 8 优先级与验收标准 / 9 待确认问题（与 req-render 骨架、req-validate 重算结果一致）；无「需用户提供该章节内容」占位符残留。
 2. **事实接地**：文档中出现的表名、列名、指标名、单位、来源列、业务域/业务过程名必须能在 `req-context` 视图中找到；发现无出处的表述直接报 `E_UNGROUNDED_CLAIM`（error）。
 3. **指标契约**：每个指标 `caliber/unit/refresh/computation` 是否齐全；`agg` 与来源列是否匹配；`expr` 公式符号是否都能在 `operands` 找到、含除法是否声明 `nullHandling`（除零语义）；来源列是否存在于其 `sourceTable` 的字段清单；`grain` 与 `refresh` 是否冲突（如日粒度却小时刷新）。指标为空时，文档是否如实写明「推送后由后端生成指标提案」而不是编造指标。
-4. **缺口保真**：装载 issues（`E_TABLES_TRUNCATED` / `E_METRICS_TRUNCATED` / `E_METRIC_DETAILS_PARTIAL` / `E_PINNED_HISTORY` / 缺详情/缺字段类 warning）与派生 gaps 是否如实进入第 9 章；写手是否把「不确定/未登记」写成了「确定/已有」；拟新增表述是否带明确标注。
+4. **缺口保真**：装载 issues（`E_TABLES_TRUNCATED` / `E_METRICS_TRUNCATED` / `E_METRIC_DETAILS_PARTIAL` / `E_PINNED_HISTORY` / 缺详情/缺字段类 warning，以及检索类 `E_RETRIEVAL_PARTIAL`/`E_RETRIEVAL_AMBIGUOUS` 等）与派生 gaps 是否如实进入第 9 章；写手是否把「不确定/未登记」写成了「确定/已有」；拟新增表述是否带明确标注。`req-context` 的 `retrieval.status` 为 `PARTIAL` 时逐条核对 gaps，为 `UNAVAILABLE` 时核对「范围可能不够聚焦」是否转述。
 5. **版本一致**：文档头 modelVersion/manifestHash 与 run 装载一致；有截断/告警时未完整提示是否保留。
 6. **软映射保真**：业务域/业务过程只是 G2 清单软素材，文档若声称「某表属于某域」必须有对话或名称依据，否则列为待确认。
 7. **用户需求覆盖**：派发块带用户需求原文时，以原文逐条核对是否体现（关键条目回到原文逐字比对，不只看转述）；第 9 章每条问题是否有 category 与 blocking 语义，阻断问题是否真的阻断交付。
