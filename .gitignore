@@ -68,3 +68,9 @@ yarn-error.log*
 .DS_Store
 Thumbs.db
 .idea/
+
+# ===== 本地测试临时库（runstore 测试的 DATAFORGE_HOME，安全策略不允许清理系统临时目录） =====
+/agentkit/.tmp/
+
+# ===== electron-app 构建产物（172MB 二进制，禁止入库；GitHub 上限 100MB） =====
+electron-app/resources/binaries/

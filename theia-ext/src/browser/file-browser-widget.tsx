@@ -31,6 +31,7 @@ import { FileRenameService } from './dataforge/explorer/file-rename-service';
 import { isHiddenEntry } from './dataforge/explorer/tree-visibility';
 import { createPackage as createPackageOp, SourceLanguage } from './dataforge/explorer/package-creation';
 import { CompileActionsService } from './dataforge/compile/compile-actions-service';
+import { RequirementProposalService } from './dataforge/requirement/requirement-proposal-service';
 import { ProjectInfo } from './dataforge/types/project';
 import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-service';
 import { isMarkdownDocument } from './dataforge/editor/markdown-path';
@@ -88,6 +89,9 @@ export class FileBrowserWidget extends ReactWidget {
 
   @inject(CompileActionsService)
   protected readonly compileService: CompileActionsService;
+
+  @inject(RequirementProposalService)
+  protected readonly requirementService: RequirementProposalService;
 
   @inject(FileRenameService)
   protected readonly renameService: FileRenameService;
@@ -661,6 +665,8 @@ export class FileBrowserWidget extends ReactWidget {
           onOpenDir={this.openDir}
           onSubmitSchedule={this.submitSchedule}
           onCompile={this.compileFile}
+          onDraftRequirement={node => this.requirementService.draftTitle(node.path)}
+          onSubmitRequirement={(node, title) => this.requirementService.submit(node.path, title)}
           onOpenDeliveryMap={this.openDeliveryMap}
           onCreateEntry={(parentDir, name, kind) => this.createEntry(parentDir, name, kind)}
           onCreatePackage={(parentDir, language, name) => this.createPackage(parentDir, language, name)}
