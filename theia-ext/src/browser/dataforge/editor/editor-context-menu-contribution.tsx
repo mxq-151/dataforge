@@ -3,12 +3,18 @@ import { injectable, inject } from '@theia/core/shared/inversify';
 import { FrontendApplicationContribution } from '@theia/core/lib/browser/frontend-application-contribution';
 import { EditorManager } from '@theia/editor/lib/browser/editor-manager';
 import { EditorWidget } from '@theia/editor/lib/browser/editor-widget';
+import { MessageService } from '@theia/core/lib/common/message-service';
+import { DataforgeService } from '../../dataforge-service';
 import { showOverlay } from '../components/overlay';
 import { EditorActionsService, languageOfPath } from './editor-actions-service';
 import { EditorTabRenameService } from './editor-tab-menu-contribution';
 import { MarkdownDocumentService } from './markdown-document-service';
+import type { MarkdownDocumentWidget } from './markdown-document-widget';
 import { isMarkdownDocument } from './markdown-path';
 import { CompileActionsService, isCompilableSource } from '../compile/compile-actions-service';
+import { RequirementProposalService } from '../requirement/requirement-proposal-service';
+import { isRequirementDocPath } from '../requirement/requirement-doc';
+import { RequirementSubmitDialog } from '../requirement/requirement-submit-dialog';
 
 interface MenuEntry {
   label?: string;
@@ -81,13 +87,35 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
   @inject(MarkdownDocumentService)
   protected readonly markdown: MarkdownDocumentService;
 
+  @inject(RequirementProposalService)
+  protected readonly requirementProposal: RequirementProposalService;
+
+  @inject(DataforgeService)
+  protected readonly dataforge: DataforgeService;
+
+  @inject(MessageService)
+  protected readonly messages: MessageService;
+
   onStart(): void {
     document.addEventListener('contextmenu', this.onContextMenu, true);
   }
 
   protected onContextMenu = (event: MouseEvent): void => {
     const target = event.target as HTMLElement | undefined;
-    if (!target || !target.closest('.monaco-editor')) {
+    if (!target) {
+      return;
+    }
+    // Markdown 文档视图（预览 / 编辑）不在 EditorManager 里：先按 DOM 反查宿主 widget
+    const docWidget = this.markdown.widgetFor(target);
+    if (docWidget && target.closest('.df-md-doc__pane')) {
+      event.preventDefault();
+      event.stopPropagation();
+      showOverlay(close => (
+        <EditorMenu x={event.clientX} y={event.clientY} entries={this.documentEntries(docWidget)} close={close} />
+      ));
+      return;
+    }
+    if (!target.closest('.monaco-editor')) {
       return;
     }
     const widget = this.editorManager.all.find(candidate => candidate.node.contains(target));
@@ -148,6 +176,12 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
         run: () => void this.markdown.open(path, 'preview')
       });
     }
+    if (isRequirementDocPath(path)) {
+      entries.push({
+        label: '需求提案',
+        run: () => this.openRequirementDialog(path)
+      });
+    }
     entries.push({
       label: '重命名文件',
       shortcut: '⇧F6',
@@ -155,6 +189,74 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
       run: () => this.tabRename.begin(widget)
     });
     return entries;
+  }
+
+  /**
+   * Markdown 文档视图的右键菜单。
+   *
+   * 文档视图是自建 widget（预览是渲染后的 HTML，编辑态是 createInline 的 Monaco），
+   * 所以菜单项直接驱动 widget 自身：编辑动作转发给内嵌 Monaco，模式切换 / 保存走 widget API。
+   */
+  protected documentEntries(widget: MarkdownDocumentWidget): MenuEntry[] {
+    const path = widget.path;
+    const editing = widget.currentMode === 'edit';
+    const entries: MenuEntry[] = [];
+    if (editing) {
+      const action = (actionId: string) => () => widget.triggerEditorAction(actionId);
+      entries.push(
+        { label: '撤销', shortcut: '⌘Z', run: action('undo') },
+        { label: '重做', shortcut: '⇧⌘Z', run: action('redo') },
+        { separator: true },
+        { label: '剪切', shortcut: '⌘X', run: action('editor.action.clipboardCutAction') },
+        { label: '复制', shortcut: '⌘C', run: action('editor.action.clipboardCopyAction') },
+        { label: '粘贴', shortcut: '⌘V', run: action('editor.action.clipboardPasteAction') },
+        { label: '全选', shortcut: '⌘A', run: action('editor.action.selectAll') },
+        { label: '查找', shortcut: '⌘F', run: action('actions.find') },
+        { separator: true }
+      );
+    }
+    if (isRequirementDocPath(path)) {
+      entries.push({ label: '需求提案', run: () => this.openRequirementDialog(path) }, { separator: true });
+    }
+    entries.push({
+      label: editing ? '切换到效果预览' : '切换到编辑',
+      run: () => void widget.open(editing ? 'preview' : 'edit')
+    });
+    entries.push({
+      label: '保存',
+      shortcut: '⌘S',
+      disabled: !widget.isDirty(),
+      run: () => void widget.save()
+    });
+    return entries;
+  }
+
+  /** 需求提案：取默认标题 → 确认弹窗 → 提交（弹窗挂独立 React root，编辑器/文档视图都能用） */
+  protected openRequirementDialog(path: string): void {
+    void (async () => {
+      const draft = await this.requirementProposal.draftTitle(path);
+      if (!draft.ok) {
+        await this.messages.warn(draft.error);
+        return;
+      }
+      const rootPath = this.dataforge.projectWorkspaceRoot ?? this.dataforge.workspaceRoot ?? '';
+      showOverlay(close => (
+        <RequirementSubmitDialog
+          docPath={path}
+          rootPath={rootPath}
+          initialTitle={draft.title}
+          onCancel={close}
+          onConfirm={async title => {
+            const result = await this.requirementProposal.submit(path, title);
+            if (result.ok) {
+              close();
+              await this.messages.info(result.message ?? '需求提案已提交');
+            }
+            return result;
+          }}
+        />
+      ));
+    })();
   }
 
   /** 通过 Monaco 控件执行真实编辑器动作 */

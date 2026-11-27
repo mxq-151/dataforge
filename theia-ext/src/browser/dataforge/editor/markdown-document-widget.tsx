@@ -376,6 +376,14 @@ export class MarkdownDocumentWidget extends ReactWidget {
     return this.editor?.document.dirty ?? false;
   }
 
+  /** 自定义右键菜单用：把 Monaco 动作转发给内嵌编辑器（编辑模式才有效） */
+  triggerEditorAction(actionId: string): void {
+    const control = (
+      this.editor as unknown as { getControl?: () => { trigger: (source: string, id: string, args: unknown) => void } } | undefined
+    )?.getControl?.();
+    control?.trigger('dataforge.contextMenu', actionId, null);
+  }
+
   /** 服务层打开/切换时调用：等首屏内容就位，再切到目标模式 */
   async open(mode: MarkdownDocumentMode): Promise<void> {
     await this.initialLoad;

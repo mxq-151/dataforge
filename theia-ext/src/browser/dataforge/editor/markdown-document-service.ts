@@ -125,6 +125,21 @@ export class MarkdownDocumentService {
       .map(([path]) => path);
   }
 
+  /**
+   * 按 DOM 节点反查文档 widget。
+   *
+   * 文档视图不在 EditorManager 里（它是自建 ReactWidget + createInline 的内嵌 Monaco），
+   * 全局 contextmenu 捕获时只能从事件目标向上找宿主节点。
+   */
+  widgetFor(node: Node): MarkdownDocumentWidget | undefined {
+    for (const widget of this.widgets.values()) {
+      if (!widget.isDisposed && widget.isAttached && widget.node.contains(node)) {
+        return widget;
+      }
+    }
+    return undefined;
+  }
+
   /** 已打开的文档（路径 + 当前模式）：重命名失败时用它恢复标签 */
   openedUnder(paths: string[]): { path: string; mode: MarkdownDocumentMode }[] {
     return [...this.widgets.entries()]

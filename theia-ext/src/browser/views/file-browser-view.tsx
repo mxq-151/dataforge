@@ -1,9 +1,10 @@
 import * as React from '@theia/core/shared/react';
 import { IconChevron, IconFolder, IconFile, IconFolderOpen } from '../icons';
-import { ConfirmDialog, FileOpResult, FolderPickerDialog, PromptDialog, RequirementSubmitDialog } from './explorer-dialogs';
+import { ConfirmDialog, FileOpResult, FolderPickerDialog, PromptDialog } from './explorer-dialogs';
 import { SourceLanguage, parsePackageInput, planPackage, validatePackageSegments } from '../dataforge/explorer/package-creation';
 import { isMarkdownDocument } from '../dataforge/editor/markdown-path';
 import { isRequirementDocPath } from '../dataforge/requirement/requirement-doc';
+import { RequirementSubmitDialog } from '../dataforge/requirement/requirement-submit-dialog';
 import { MAX_COMPACT_DEPTH, compactChainOf } from '../dataforge/explorer/tree-compact';
 import { chainLabelSegments, isPackageDir } from '../dataforge/explorer/package-label';
 import type { ChainLabelSegment } from '../dataforge/explorer/package-label';
