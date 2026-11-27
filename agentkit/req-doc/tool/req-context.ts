@@ -7,6 +7,7 @@ import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import path from "node:path"
 import { writeJsonAtomic } from "../../shared/lib/io"
+import { insertArtifact } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { modelSummary } from "../lib/model-load"
 import { modelBlockerList, modelWarningList, loadFromRun } from "../lib/access"
@@ -39,11 +40,23 @@ const def = tool({
       }
       const view: DocView = buildDocView(model, state.doc?.dir ?? safeDirName(state.businessName))
       const evidencePath = path.join(evidenceDir(root, state.runId), "context.json")
-      writeJsonAtomic(evidencePath, {
+      const evidencePayload = {
         at: new Date().toISOString(),
         model: modelSummary(model),
         view,
-      })
+      }
+      writeJsonAtomic(evidencePath, evidencePayload)
+      try {
+        insertArtifact(root, {
+          runId: state.runId,
+          producer: "req-context",
+          kind: "context-view",
+          name: "context.json",
+          content: JSON.stringify(evidencePayload, null, 2),
+        })
+      } catch (error) {
+        console.warn(`[req-doc] context-view 产物入库失败：${error instanceof Error ? error.message : String(error)}`)
+      }
 
       const full = args.detail === "full"
       return toolOk(

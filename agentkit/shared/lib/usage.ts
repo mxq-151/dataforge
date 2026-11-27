@@ -22,6 +22,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { nowIso, readJson, writeJsonAtomic } from "./io"
 import { readRunMeta, runRoot, upsertRunMeta } from "./procs"
+import { insertArtifact, insertRunEvent, runstoreEnabled, upsertUsageMessages, type UsageMessageRecord } from "./runstore"
 
 export type UsageTokens = {
   input: number
@@ -276,6 +277,54 @@ async function fetchMessages(
   return { ok: false, messages: [] }
 }
 
+/**
+ * usage 的 DB 面（v2 runstore）：assistant 消息级账本 UPSERT + 采集元数据留档。
+ * 失败只告警不阻断——usage.json 文件仍照常落盘。
+ */
+function persistUsageToStore(input: CollectUsageInput, report: UsageReport): void {
+  if (!runstoreEnabled(input.kit)) return
+  try {
+    if (report.available && report.byMessage && report.byMessage.length > 0) {
+      const messages: UsageMessageRecord[] = report.byMessage.map((message) => ({
+        runId: input.runId,
+        sessionId: message.sessionId,
+        messageId: message.messageId,
+        agent: message.agent,
+        modelId: message.modelID,
+        providerId: message.providerID,
+        inRunWindow: message.inRunWindow,
+        tokens: message.tokens,
+        cost: message.cost,
+        finish: message.finish,
+        createdAt: message.createdAt,
+        completedAt: message.completedAt,
+      }))
+      upsertUsageMessages(input.root, input.kit, messages)
+    }
+    insertArtifact(input.root, {
+      runId: input.runId,
+      producer: "usage-collector",
+      kind: "usage-report",
+      name: report.collectedAt,
+      content: JSON.stringify(report, null, 2),
+    })
+    insertRunEvent(input.root, {
+      runId: input.runId,
+      kit: input.kit,
+      type: "usage.collected",
+      actor: "usage-collector",
+      detail: {
+        available: report.available,
+        messages: report.byMessage?.length ?? 0,
+        reason: report.reason ?? null,
+        warnings: report.warnings,
+      },
+    })
+  } catch (error) {
+    console.warn(`[agentkit] usage runstore 写入失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 function unavailableReport(
   input: CollectUsageInput,
   collectedAt: string,
@@ -343,6 +392,7 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
     const report = unavailableReport(input, collectedAt, runStartedAt, reason, attempts, warnings)
     const file = path.join(runRoot(input.root, input.runId), "usage.json")
     writeJsonAtomic(file, report)
+    persistUsageToStore(input, report)
     upsertRunMeta(input.root, input.runId, input.kit, {
       usagePath: file,
       usage: { available: false, reason, granularity: "assistant-message", collectedAt },
@@ -423,6 +473,7 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
 
   const file = path.join(runRoot(input.root, input.runId), "usage.json")
   writeJsonAtomic(file, report)
+  persistUsageToStore(input, report)
   upsertRunMeta(input.root, input.runId, input.kit, {
     usagePath: file,
     usage: {

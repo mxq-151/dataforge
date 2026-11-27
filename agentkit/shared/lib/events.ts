@@ -18,6 +18,7 @@ import type { z } from "zod"
 import { nowIso, updateText } from "./io"
 import { procsRoot, runRoot } from "./procs"
 import { collectRunUsage } from "./usage"
+import { recordToolCall, runstoreEnabled } from "./runstore"
 
 export type KitName = "req-doc" | "dw-dev" | "data-analysis"
 
@@ -139,11 +140,12 @@ function runIdFromOutput(text: string): string | null {
   return null
 }
 
-function appendEvent(root: string, event: Omit<ToolEvent, "attempt">): void {
+function appendEvent(root: string, event: Omit<ToolEvent, "attempt">): number {
   const file = eventsPath(root, event.runId)
+  let attempt = 1
   updateText(file, (current) => {
     const existing = current ? current.split("\n").filter((line) => line.trim() !== "") : []
-    const attempt =
+    attempt =
       1 +
       existing.filter((line) => {
         try {
@@ -156,6 +158,7 @@ function appendEvent(root: string, event: Omit<ToolEvent, "attempt">): void {
     const prefix = current && !current.endsWith("\n") ? `${current}\n` : (current ?? "")
     return `${prefix}${JSON.stringify({ ...event, attempt })}\n`
   })
+  return attempt
 }
 
 export type ToolLike<Args extends z.ZodRawShape> = {
@@ -196,28 +199,56 @@ export function instrumentTool<Args extends z.ZodRawShape>(
       } finally {
         const endedMs = Date.now()
         const runId = runIdFromArgs(args) ?? runIdFromOutput(info.text)
+        const event = {
+          schemaVersion: 1 as const,
+          at: nowIso(),
+          kit,
+          tool: toolName,
+          runId,
+          sessionId: context.sessionID ?? null,
+          messageId: context.messageID ?? null,
+          agent: context.agent ?? null,
+          attempt: 1,
+          argsHash: hashArgs(args),
+          argBytes: Buffer.byteLength(JSON.stringify(args ?? {}), "utf8"),
+          args: digestArgs(args),
+          resultCode: info.resultCode,
+          ok: info.ok,
+          resultBytes: Buffer.byteLength(info.text, "utf8"),
+          startedAt,
+          endedAt: new Date(endedMs).toISOString(),
+          durationMs: endedMs - startedMs,
+        }
         try {
-          appendEvent(context.directory, {
-            schemaVersion: 1,
-            at: nowIso(),
-            kit,
-            tool: toolName,
-            runId,
-            sessionId: context.sessionID ?? null,
-            messageId: context.messageID ?? null,
-            agent: context.agent ?? null,
-            argsHash: hashArgs(args),
-            argBytes: Buffer.byteLength(JSON.stringify(args ?? {}), "utf8"),
-            args: digestArgs(args),
-            resultCode: info.resultCode,
-            ok: info.ok,
-            resultBytes: Buffer.byteLength(info.text, "utf8"),
-            startedAt,
-            endedAt: new Date(endedMs).toISOString(),
-            durationMs: endedMs - startedMs,
-          })
+          // jsonl 计数仍是 attempt 的权威来源（语义不变），DB 复用同一值
+          event.attempt = appendEvent(context.directory, event)
         } catch (error) {
           console.warn(`[agentkit] events.jsonl 写入失败（${toolName}）：${error instanceof Error ? error.message : String(error)}`)
+        }
+        if (runstoreEnabled(kit)) {
+          try {
+            recordToolCall(context.directory, {
+              runId: event.runId,
+              kit: event.kit,
+              tool: event.tool,
+              agent: event.agent,
+              sessionId: event.sessionId,
+              messageId: event.messageId,
+              attempt: event.attempt,
+              argsHash: event.argsHash,
+              argBytes: event.argBytes,
+              args: event.args,
+              resultCode: event.resultCode,
+              ok: event.ok,
+              resultBytes: event.resultBytes,
+              error: event.resultCode === "THROWN" ? info.text.slice(0, 500) : null,
+              startedAt: event.startedAt,
+              endedAt: event.endedAt,
+              durationMs: event.durationMs,
+            })
+          } catch (error) {
+            console.warn(`[agentkit] tool_calls 写入失败（${toolName}）：${error instanceof Error ? error.message : String(error)}`)
+          }
         }
         if (options.collectUsage && runId) {
           try {

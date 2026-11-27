@@ -12,6 +12,7 @@ import path from "node:path"
 import { toolFail, toolOk, toolError } from "../../shared/lib/http"
 import { modelSummary } from "../lib/model-load"
 import { writeJsonAtomic } from "../../shared/lib/io"
+import { insertArtifact } from "../../shared/lib/runstore"
 import { createRun, evidenceDir } from "../lib/run"
 import { safeDomainDirName } from "../lib/constants"
 import { loadForTool, modelBlockerList, modelWarningList } from "../lib/access"
@@ -72,10 +73,22 @@ const def = tool({
         },
       })
       const evidencePath = path.join(evidenceDir(root, state.runId), "model.json")
-      writeJsonAtomic(evidencePath, {
+      const evidencePayload = {
         at: new Date().toISOString(),
         model: modelSummary(model),
-      })
+      }
+      writeJsonAtomic(evidencePath, evidencePayload)
+      try {
+        insertArtifact(root, {
+          runId: state.runId,
+          producer: "req-model",
+          kind: "model-evidence",
+          name: "model.json",
+          content: JSON.stringify(evidencePayload, null, 2),
+        })
+      } catch (error) {
+        console.warn(`[req-doc] model-evidence 产物入库失败：${error instanceof Error ? error.message : String(error)}`)
+      }
 
       return toolOk({
         runId: state.runId,

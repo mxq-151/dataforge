@@ -1,8 +1,9 @@
-/** req-doc run 状态（procs 目录）。事实源是本体模型清单 + 渲染产物，这里只存指针。 */
+/** req-doc run 状态（procs 目录 + runstore DB 双写）。事实源是本体模型清单 + 渲染产物，这里只存指针。 */
 import path from "node:path"
 import fs from "node:fs"
 import { nowIso, readJson, writeJsonAtomic } from "../../shared/lib/io"
 import { kitRoot, upsertIndexRun, upsertRunMeta } from "../../shared/lib/procs"
+import { insertRunEvent, upsertRun, upsertRunState } from "../../shared/lib/runstore"
 import { makeRunId, procsReqDocRoot } from "./constants"
 import type { JsonObject } from "../../shared/lib/ontology"
 
@@ -82,6 +83,20 @@ export function createRun(
     status: "running",
   })
   upsertIndexRun(root, runId, "req-doc", undefined, { active: true })
+  // runstore v2：run 登记 + kit 活状态 + 里程碑（失败只告警，不阻断建 run）
+  try {
+    upsertRun(root, { runId, kit: "req-doc", businessName: input.businessName, modelVersion: input.model.modelVersion ?? null, status: "running" })
+    upsertRunState(root, { runId, kit: "req-doc", state, businessName: input.businessName })
+    insertRunEvent(root, {
+      runId,
+      kit: "req-doc",
+      type: "run.created",
+      actor: "req-model",
+      detail: { businessName: input.businessName, modelVersion: input.model.modelVersion ?? null },
+    })
+  } catch (error) {
+    console.warn(`[req-doc] runstore 建库写入失败：${error instanceof Error ? error.message : String(error)}`)
+  }
   return state
 }
 
@@ -95,6 +110,19 @@ export function updateRun(root: string, runId: string, mutate: (state: ReqRunSta
   mutate(state)
   state.updatedAt = nowIso()
   writeJsonAtomic(runStatePath(root, runId), state)
+  // runstore v2：活状态同步（可变当前态 UPSERT；失败只告警）
+  try {
+    upsertRunState(root, {
+      runId,
+      kit: "req-doc",
+      state,
+      businessName: state.businessName,
+      docPath: state.doc?.docPath ?? null,
+      finalizedAt: state.finalizedAt ?? null,
+    })
+  } catch (error) {
+    console.warn(`[req-doc] runstore 状态同步失败：${error instanceof Error ? error.message : String(error)}`)
+  }
   return state
 }
 

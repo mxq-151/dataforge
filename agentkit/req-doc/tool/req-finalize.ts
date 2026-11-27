@@ -10,6 +10,7 @@ import fs from "node:fs"
 import { nowIso, writeJsonAtomic } from "../../shared/lib/io"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { upsertRunMeta } from "../../shared/lib/procs"
+import { insertExchange, insertRunEvent, registerDeliverable, upsertRun } from "../../shared/lib/runstore"
 import { modelSummary } from "../lib/model-load"
 import { buildHandoff, type HandoffDomainInput } from "../lib/delivery"
 import { handoffPath } from "../lib/constants"
@@ -106,6 +107,42 @@ const def = tool({
       })
       const target = handoffPath(root)
       writeJsonAtomic(target, handoff)
+      // runstore v2：handoff 交接包入账（exchanges，追加式保留全部 finalize 历史）+ 交付登记
+      try {
+        insertExchange(root, {
+          runId: state.runId,
+          kind: "handoff",
+          fromAgent: "doc-orchestrator",
+          toAgent: "dw-dev",
+          summary: `${state.businessName}：${doc.name}（modelVersion=${model.modelVersion}，tables=${model.tables.length}，metrics=${model.metrics.length}）`,
+          payload: handoff,
+          refs: [doc.docPath, doc.deliveryPath],
+        })
+        const deliverable = registerDeliverable(root, {
+          runId: state.runId,
+          kit: "req-doc",
+          fsPath: doc.docPath,
+          kind: "requirement-doc",
+          title: doc.name,
+          dirName: doc.dir,
+        })
+        insertRunEvent(root, {
+          runId: state.runId,
+          kit: "req-doc",
+          type: "run.finalized",
+          actor: "req-finalize",
+          detail: {
+            handoffPath: target,
+            docPath: doc.docPath,
+            deliverableHash: deliverable?.contentHash ?? null,
+            forced,
+            lintErrors: lintErrors.length,
+          },
+        })
+        upsertRun(root, { runId: state.runId, kit: "req-doc", businessName: state.businessName, modelVersion: model.modelVersion, status: "completed", statusReason: forced ? "finalize-forced" : "finalize" })
+      } catch (error) {
+        console.warn(`[req-doc] runstore finalize 写入失败：${error instanceof Error ? error.message : String(error)}`)
+      }
       updateRun(root, state.runId, (next) => {
         next.finalizedAt = finalizedAt
         next.handoffPath = target

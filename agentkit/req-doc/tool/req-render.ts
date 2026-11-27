@@ -12,6 +12,7 @@ import { z } from "zod"
 import path from "node:path"
 import fs from "node:fs"
 import { nowIso, readText, writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
+import { insertArtifact } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { modelSummary } from "../lib/model-load"
 import { loadFromRun, modelBlockerList, modelWarningList } from "../lib/access"
@@ -64,6 +65,20 @@ const def = tool({
 
       const docPath = domainDocPath(root, dirName)
       const deliveryPath = deliveryMapPath(root, state.runId, dirName)
+      /** runstore v2：交付映射产物登记（失败只告警；不变更工具返回） */
+      const recordDeliveryMap = (): void => {
+        try {
+          insertArtifact(root, {
+            runId: state.runId,
+            producer: "req-render",
+            kind: "delivery-map",
+            name: deliveryPath,
+            content: JSON.stringify(delivery, null, 2),
+          })
+        } catch (error) {
+          console.warn(`[req-doc] delivery-map 产物入库失败：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
       const existing = readText(docPath)
       let changedChapters: number[] = [...chapters.keys()]
       let archivedPath: string | null = null
@@ -73,6 +88,7 @@ const def = tool({
         if (changedChapters.length === 0) {
           // 内容一致：只补交付映射与 run 状态，不重写文档。
           writeJsonAtomic(deliveryPath, delivery)
+          recordDeliveryMap()
           updateRun(root, state.runId, (next) => {
             next.doc = mergeDocState(next.doc, { dirName, docPath, deliveryPath, view, generatedAt })
           })
@@ -89,12 +105,26 @@ const def = tool({
         const historyDir = path.join(outputsDir(root, state.runId), "history", dirName)
         fs.mkdirSync(historyDir, { recursive: true })
         archivedPath = path.join(historyDir, `${generatedAt.replace(/[:.]/g, "-")}.md`)
-        writeTextAtomic(archivedPath, archivedBody(existing, { archivedAt: generatedAt, runId: state.runId }))
+        const archivedBodyText = archivedBody(existing, { archivedAt: generatedAt, runId: state.runId })
+        writeTextAtomic(archivedPath, archivedBodyText)
+        // runstore v2：历史归档版本链（按 docPath 全局计版本，头注信息进结构化列不再依赖正文）
+        try {
+          insertArtifact(root, {
+            runId: state.runId,
+            producer: "req-render",
+            kind: "doc-version",
+            name: docPath,
+            content: archivedBodyText,
+          })
+        } catch (error) {
+          console.warn(`[req-doc] doc-version 归档入库失败：${error instanceof Error ? error.message : String(error)}`)
+        }
       }
 
       fs.mkdirSync(path.dirname(docPath), { recursive: true })
       writeTextAtomic(docPath, doc)
       writeJsonAtomic(deliveryPath, delivery)
+      recordDeliveryMap()
 
       const revision = updateRun(root, state.runId, (next) => {
         const previous = next.doc

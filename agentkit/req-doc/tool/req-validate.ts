@@ -9,6 +9,7 @@ import { z } from "zod"
 import path from "node:path"
 import fs from "node:fs"
 import { writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
+import { insertArtifact, insertRunEvent } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { validateGraph } from "../../shared/lib/ontology"
 import { modelSummary } from "../lib/model-load"
@@ -159,7 +160,7 @@ const def = tool({
       const reportDir = reviewsDir(root, state.runId)
       const reportPath = path.join(reportDir, "review-report.md")
       const reviewJsonPath = path.join(reportDir, "review.json")
-      writeJsonAtomic(reviewJsonPath, {
+      const reviewPayload = {
         at: new Date().toISOString(),
         model: modelSummary(model),
         pass: blocking.length === 0,
@@ -167,8 +168,34 @@ const def = tool({
         warnings: warnings.length,
         findings,
         graph,
-      })
+      }
+      writeJsonAtomic(reviewJsonPath, reviewPayload)
       writeTextAtomic(reportPath, renderReview(state.runId, model.modelVersion, blocking, warnings, graph))
+      // runstore v2：审查明细按轮追加（版本自动递增，根治 round1 被 round2 冲掉）+ verdict 里程碑
+      try {
+        const reviewArtifact = insertArtifact(root, {
+          runId: state.runId,
+          producer: "doc-reviewer",
+          kind: "review",
+          name: "review.json",
+          content: JSON.stringify(reviewPayload, null, 2),
+        })
+        insertRunEvent(root, {
+          runId: state.runId,
+          kit: "req-doc",
+          type: "review.verdict",
+          actor: "doc-reviewer",
+          level: blocking.length === 0 ? "info" : "warn",
+          detail: {
+            round: reviewArtifact?.version ?? null,
+            pass: blocking.length === 0,
+            blocking: blocking.length,
+            warnings: warnings.length,
+          },
+        })
+      } catch (error) {
+        console.warn(`[req-doc] review 产物入库失败：${error instanceof Error ? error.message : String(error)}`)
+      }
 
       return toolOk({
         runId: state.runId,

@@ -21,6 +21,13 @@ import path from "node:path"
 import fs from "node:fs"
 import { readJson, readText } from "../../shared/lib/io"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
+import {
+  getLatestArtifact,
+  getLatestExchange,
+  getRunState,
+  listArtifactVersions,
+  readArtifactContent,
+} from "../../shared/lib/runstore"
 import { handoffPath } from "../lib/constants"
 import {
   deliveryMapPath,
@@ -69,7 +76,10 @@ const def = tool({
           note: "本次 run 尚未渲染文档，delivery 产物还不存在；先由 doc-writer 跑 req-render。",
         })
       }
-      return toolOk({ runId: args.runId, kind, ...readArtifact(target, kind) }, { maxBytes: RETURN_MAX_BYTES })
+      return toolOk(
+        { runId: args.runId, kind, ...readArtifact(root, args.runId, state.doc?.dir, target, kind) },
+        { maxBytes: RETURN_MAX_BYTES },
+      )
     } catch (error) {
       return toolError(error)
     }
@@ -96,8 +106,76 @@ function resolveArtifactPath(root: string, runId: string, state: NonNullable<Ret
   }
 }
 
-function readArtifact(target: string, kind: Kind): Record<string, unknown> {
+type StoreContent = { content: unknown; bytes: number; versions?: number }
+
+/** runstore DB 优先读取；DB 无记录（旧 run / 降级模式）返回 null。 */
+function readFromStore(root: string, runId: string, docDir: string | undefined, kind: Kind): StoreContent | null {
+  try {
+    if (kind === "run") {
+      const row = getRunState(root, runId, "req-doc")
+      if (!row) return null
+      const text = JSON.stringify(row.state, null, 2)
+      return { content: row.state, bytes: Buffer.byteLength(text, "utf8") }
+    }
+    if (kind === "handoff") {
+      const row = getLatestExchange(root, runId, "handoff")
+      if (!row || row.payload === null) return null
+      return { content: row.payload, bytes: row.payloadBytes }
+    }
+    const spec: Record<string, { kind: string; name: string }> = {
+      model: { kind: "model-evidence", name: "model.json" },
+      context: { kind: "context-view", name: "context.json" },
+      review: { kind: "review", name: "review.json" },
+      delivery: { kind: "delivery-map", name: docDir ? deliveryMapPath(root, runId, docDir) : "" },
+    }
+    const hit = spec[kind]
+    if (!hit || !hit.name) return null
+    const artifact = getLatestArtifact(root, runId, hit.kind, hit.name)
+    if (!artifact) return null
+    const text = readArtifactContent(root, artifact)
+    if (text === null) return null
+    let content: unknown = text
+    if (hit.name.endsWith(".json")) {
+      try {
+        content = JSON.parse(text)
+      } catch {
+        content = text
+      }
+    }
+    const versions = kind === "review" ? listArtifactVersions(root, runId, hit.kind, hit.name).length : undefined
+    return { content, bytes: artifact.bytes, versions }
+  } catch {
+    return null
+  }
+}
+
+function readArtifact(root: string, runId: string, docDir: string | undefined, target: string, kind: Kind): Record<string, unknown> {
   const base = { path: target }
+  // ① runstore DB 优先（双写的新 run 内容与文件一致；review 附版本数可回放多轮）
+  const fromStore = readFromStore(root, runId, docDir, kind)
+  if (fromStore) {
+    if (fromStore.bytes > INLINE_LIMIT_BYTES) {
+      return {
+        ...base,
+        exists: true,
+        bytes: fromStore.bytes,
+        truncated: true,
+        ...(fromStore.versions !== undefined ? { versions: fromStore.versions } : {}),
+        note:
+          kind === "context"
+            ? "context 证据超过内联上限；改用 req-context({ detail: 'full' }) 取整份视图，或按上面 path 用 read 分段读。"
+            : "文件超过内联上限，未内联内容；按上面 path 用 read 读取。",
+      }
+    }
+    return {
+      ...base,
+      exists: true,
+      bytes: fromStore.bytes,
+      content: fromStore.content,
+      ...(fromStore.versions !== undefined ? { versions: fromStore.versions } : {}),
+    }
+  }
+  // ② 文件回退（旧 run 或 runstore 降级时的兼容路径）
   let stat: fs.Stats
   try {
     stat = fs.statSync(target)

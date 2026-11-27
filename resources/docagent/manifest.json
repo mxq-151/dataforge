@@ -2,7 +2,7 @@
   "kit": "req-doc",
   "kitVersion": "3.4.0",
   "stateDir": ".docagent",
-  "builtAt": "2026-11-26T22:32:18.795Z",
+  "builtAt": "2026-11-27T00:49:05.482Z",
   "files": [
     {
       "path": "agent/doc-orchestrator.md",
