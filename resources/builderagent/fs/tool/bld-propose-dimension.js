@@ -1,1 +1,0 @@
-import{a as o}from"./chunks/chunk-HBQL5QCB.js";import"./chunks/chunk-POVSDGED.js";var i=o("dimensions","Dimension \u57DF\u63D0\u6848\uFF1A\u628A\u4E1A\u52A1\u9700\u6C42\u8F6C\u5199\u6210\u7EF4\u5EA6\u63D0\u6848\uFF08dimType/resolvesTo \u7EF4\u8868\uFF0CR-D1 \u6821\u9A8C\uFF09");export{i as default};

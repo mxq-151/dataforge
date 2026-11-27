@@ -1,6 +1,6 @@
 {
   "kit": "data-analysis",
-  "kitVersion": "2.1.0",
+  "kitVersion": "2.1.1",
   "description": "数据分析 agent 套件（只读本体发布快照解析指标口径并编排查询草案；本套件不执行 SQL，产物落 analysis/，运行态落 .analysisagent/）",
   "outDir": "analysisagent",
   "stateDir": ".analysisagent",

@@ -43,7 +43,7 @@ const def = tool({
           requirement.status === "generating"
             ? "生成进行中：稍后再次调用本工具轮询。"
             : requirement.status === "generated"
-              ? "产物已生成（三类 proposal approval 待签核）。请用户到平台「本体提案签核」页逐条 accept/reject，accept 后 apply-batch 生效；生效后需求变 applied。agent 不代为签核。"
+              ? "产物已生成（三类 proposal approval 待签核）。签核与生效由用户在平台完成；agent 不代为签核。"
               : requirement.status === "applied"
                 ? "提案已全部生效进本体。"
                 : requirement.status === "closed"

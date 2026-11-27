@@ -29,27 +29,20 @@ permission:
 ## 输入
 
 - 主题域：`--req requirement-docs/{domain}`（首选），或 `--project <projectKey> --domain <domainCode>`。
-- 可选 `--snapshot <snapshotId>` / `--generation <generationId>`：钉住数据版本时透传。
+- 可选 `--snapshot <snapshotId>`：钉住数据版本时透传。
 
 ## 流程
 
 ### G1 装载数据集
 
-调用 `dw-dataset({ req?, projectKey?, domainCode?, snapshotId?, generationId? })`。
+调用 `dw-dataset({ req?, projectKey?, domainCode?, snapshotId? })`。
 
 - 成功：记下 `runId`、`dataset.status`、`domain`、`counts`、`warnings`。
 - `dataset.status=partial`：把未验证范围展示给用户，产物会带未验证标注；`unknown` 直接停止。
 
 ### G2 交付契约
 
-调用 `dw-contract({ runId, dryRun? })` 之前，先按需求里的指标取本体口径上下文：
-
-1. 对需求文档涉及的每个指标，调 `dw-metric-context({ runId, entityId | db+code })`：
-   - 拿到 `metric.caliber / timeBinding / caliberVersion / caliberEffectiveFrom` 与 `cleaningVersions[].specDigest`；
-   - 清洗版本若带 `phaseMode` / `targetEngines`（v1.5），生成 ETL 时按声明的相位编排与引擎方言；`targetEngines` 只是 `bindsEngine` 的镜像，与关系冲突时先向用户确认；
-   - `available=false`（本体没有该指标）→ 当缺口转述并停止，不要按需求文档猜口径；
-   - `gaps` 非空 → 把缺口原样列入汇报；`caliberNote` 提示口径版本时先向用户确认再生成。
-2. 生成 DDL/ETL/设计文档时引用 `specDigest` 与口径版本，不从需求文档二次推断口径。
+调用 `dw-contract({ runId, dryRun? })` 之前，从 `dw-dataset` 装载的快照实体确认需求涉及的指标口径与清洗版本；口径缺失或存在歧义时按缺口转述并停止，不得按需求文档猜口径。生成 DDL/ETL/设计文档时只标注推导值，不从需求文档二次推断口径。
 
 然后调用 `dw-contract({ runId, dryRun? })`。
 

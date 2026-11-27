@@ -171,19 +171,6 @@ tools:
 `diag-upstream-context({ runId })`：落目标与上游缺口。它是**元数据快照，不含证据**。
 只调一次；引擎 agent 只读这个文件，不得重取。
 
-### S1.5b 本体影响面（可选：评估波及面时才调）
-
-需要回答「这个任务/这张表影响哪些下游」时，调用 `diag-ontology-impact({ projectKey, tableEntityId | jobName })`
-（`projectKey` 来自项目上下文或用户；缺了就先问，不要猜）：
-
-- 表入口：返回 `readTasks` / `writeTasks` / `upstreamTasks` / `downstreamTasks` / `qualityConclusions`。
-- 任务入口：返回该任务 `readsTables` / `writesTables` / 上下游任务；表级影响面再用 tableEntityId 查。
-- **覆盖判定是硬规则**：`coverage=uncovered`（本体未采集任务血缘）或 `partial`（超过加载上限）
-  或 `unmapped`（该表无读写任务记录）时，结论必须写「血缘不完整」；空列表**不得**当「无依赖」。
-- 本体不可用（`E_TIMEOUT`/`E_UNAVAILABLE`）→ 重试 1 次，仍失败则在报告 `gaps` 标注「本体影响面不可用」，
-  不要静默跳过也不要用 Marquez 单侧推断补本体结论。
-- 本工具是补充证据源，不替代物理取证；本体结论与引擎取证冲突时以引擎取证为准，并把冲突写进 gaps。
-
 ### S1.6 判定是否门禁类失败（仅 mode=FAILED）
 
 `mode=SLOW` 直接跳过本节：`validatorGate=false`、`gateBasis=none`，不要用失败语义去套

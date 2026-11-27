@@ -21,8 +21,7 @@ const def = tool({
     projectKey: z.string().optional().describe("项目 key；给了 req 时可省略（以 handoff 为准）"),
     req: z.string().optional().describe("主题域目录，例如 requirement-docs/销售渠道"),
     domainCode: z.string().optional().describe("不传 req 时必填：主题域码"),
-    snapshotId: z.string().optional().describe("显式快照；默认取最新 succeeded generation"),
-    generationId: z.string().optional().describe("显式 generation（用于取 manifest 门禁）"),
+    snapshotId: z.string().optional().describe("显式快照；默认取最新已发布快照"),
   },
   async execute(args, context) {
     try {
@@ -32,7 +31,6 @@ const def = tool({
       let dirName: string | undefined
       let source: Record<string, string | undefined> = {}
       let snapshotId = args.snapshotId?.trim() || undefined
-      let generationId = args.generationId?.trim() || undefined
 
       if (args.req) {
         const resolved = resolveReq(root, args.req)
@@ -43,7 +41,6 @@ const def = tool({
         domainCode = resolved.domainCode
         dirName = resolved.dirName
         snapshotId = snapshotId ?? resolved.snapshotId
-        generationId = generationId ?? resolved.generationId
         source = {
           reqDir: resolved.reqDir,
           handoffPath: resolved.handoffPath,
@@ -59,7 +56,7 @@ const def = tool({
       if (!projectKey) return toolFail("E_INVALID_REQUEST", "缺少 projectKey（或改用 --req requirement-docs/{domain}）")
       if (!domainCode) return toolFail("E_INVALID_REQUEST", "缺少 domainCode（或改用 --req requirement-docs/{domain}）")
 
-      const loaded = await loadForTool(projectKey, { snapshotId, generationId })
+      const loaded = await loadForTool(projectKey, { snapshotId })
       if (!loaded.ok) return loaded.failure
       const dataset = loaded.dataset
 

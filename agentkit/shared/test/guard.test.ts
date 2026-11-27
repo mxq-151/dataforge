@@ -134,11 +134,6 @@ describe("业务工具参数闸：拦截 schema 外字段", () => {
     expect(toolArgsViolation("req-model", null)).toBeNull()
   })
 
-  it("builder 提案工具只能传 projectKey/requirement", () => {
-    const violation = toolArgsViolation("bld-propose-metric", { projectKey: "p", requirement: "r", domainCode: "customer" })
-    expect(violation!.unknown).toEqual(["domainCode"])
-  })
-
   it("hook 对多余参数抛 E_ARG_UNKNOWN，合法参数放行", async () => {
     const hooks = await guard.server({ directory: ROOT } as never)
     const before = hooks["tool.execute.before"]!

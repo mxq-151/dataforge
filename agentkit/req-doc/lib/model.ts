@@ -341,7 +341,7 @@ function gapsOf(view: Omit<DocView, "gaps">): DocGap[] {
       code: "E_TABLE_NO_FIELD",
       category: "data-availability",
       blocking: false,
-      question: `表 ${noFieldTables[0].display} 没有字段信息，字段清单无法生成；可在平台「库表信息」手动补录（POST /tables）。`,
+      question: `表 ${noFieldTables[0].display} 没有字段信息，字段清单无法生成；需先在平台补齐该表的字段资产。`,
       affects: [noFieldTables[0].id],
     })
   } else if (noFieldTables.length > 1) {
@@ -350,7 +350,7 @@ function gapsOf(view: Omit<DocView, "gaps">): DocGap[] {
       code: "E_TABLE_NO_FIELD",
       category: "data-availability",
       blocking: false,
-      question: `${noFieldTables.length} 张表没有字段信息（${sample}${noFieldTables.length > 8 ? ` 等 ${noFieldTables.length} 张` : ""}），字段清单无法生成；可在平台「库表信息」手动补录（POST /tables）。`,
+      question: `${noFieldTables.length} 张表没有字段信息（${sample}${noFieldTables.length > 8 ? ` 等 ${noFieldTables.length} 张` : ""}），字段清单无法生成；需先在平台补齐这些表的字段资产。`,
       affects: noFieldTables.map((table) => table.id),
     })
   }

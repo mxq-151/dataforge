@@ -18,7 +18,7 @@ subtask: false
 
 - `--req requirement-docs/{domain}`：主题域目录（前端标准输入）。
 - `--project <projectKey>` / `--domain <domainCode>`：没有 handoff 时的显式输入。
-- `--snapshot <snapshotId>` / `--generation <generationId>`：钉住数据版本。
+- `--snapshot <snapshotId>`：钉住数据版本。
 - 其余自由文本视为补充说明，不当作域码。
 
 ## 执行

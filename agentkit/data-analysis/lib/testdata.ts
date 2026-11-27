@@ -169,7 +169,6 @@ export function analysisDataset(): OntologyDataset {
     resolvedBy: "explicit",
     generationId: "gen-7",
     releaseVersion: "v1.2",
-    generationStatus: "succeeded",
     entities,
     manifest: null,
     issues: [],

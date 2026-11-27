@@ -1,21 +1,17 @@
 /**
- * `/api/ontology/v1` 本体客户端（四套 agentkit + builder 共用）。
+ * `/api/ontology/v1` 本体客户端（四套 agentkit 共用）。
  *
  * 2026-11-26 模型改版后读面分两代并存：
  * - 新读面（G1/G2/G3/G5/G6 + G4 需求，见文末）：生命周期清单口径，`/model/current` 钉
- *   modelVersion，`/assets`、`/tables`、`/business-*` 读发布版；G4 需求收整份文档后由
- *   后端 LLM 生成 proposal（approval 待签核）。
- * - 旧快照读面（snapshots/generations）：生成管线已下线，存量接口暂留（其他套件迁移
- *   前仍引用）；读方禁止调用 `commit` / `invalidate` / 建快照 / 发布。
- * 写侧铁律不变：agent 只做提案者与人工指令的中继（requirements 推送、decision / apply
- * 必须显式传参），不得自审自批。其他任何写入口都不得在本文件出现。
+ *   modelVersion，`/assets`、`/business-*` 读发布版。
+ * - 旧快照读面（snapshots）：读方按 snapshotId 钉版本；生成历史接口已随 ingest 下线。
+ * 写侧：本文件只保留 G4 需求的创建（人工指令中继），不得出现提案、签核与 apply
+ * 写入口。
  *
  * 信封约定（两层，必须都解）：
  * - 外层 `Result`：`{ code, message, data }`，成功 code=200；
  * - 内层 `OntologyResponse`：`{ outcome, retryable, data, error, meta }`。
- * 例外：`/ingest/generations*`、`/answer-context/*`、`/business-terms/resolve`、
- * `/ingest/proposals*`、`/ingest/approvals*`、G1~G6 新端点直接返回外层 `Result`，
- * 没有内层信封。
+ * 例外：`/business-terms/resolve`、G1~G6 新端点直接返回外层 `Result`，没有内层信封。
  */
 import { apiHost, authToken, buildQuery, hasApiAccess, type QueryValue } from "./http"
 
@@ -105,24 +101,6 @@ export type SnapshotVO = {
   entities: OntologyEntityVO[]
 }
 
-export type GenerationVO = {
-  generationId: string
-  projectKey: string
-  status: "running" | "succeeded" | "failed" | string
-  releaseVersion?: string | null
-  instanceVersion?: number | null
-  snapshotId?: string | null
-  triggerType?: string | null
-  startedAt?: string | null
-  finishedAt?: string | null
-  errorMessage?: string | null
-}
-
-export type GenerationDetailVO = GenerationVO & {
-  manifest?: JsonObject | null
-  gate?: JsonObject | null
-}
-
 /** 快照目录头（GET /snapshots 列表项；entities 恒空，完整实体走 getSnapshot 的 SnapshotVO）。 */
 export type SnapshotHeaderVO = {
   snapshotId: string
@@ -132,19 +110,6 @@ export type SnapshotHeaderVO = {
   instanceVersion?: number | null
   entityCount?: number | null
   createdAt?: string | null
-}
-
-export type ReleaseDetailVO = {
-  releaseVersion: string
-  checksumSha256?: string | null
-  entityClassCount?: number | null
-  relationCount?: number | null
-  status?: string | null
-  signature?: string | null
-  signatureAlg?: string | null
-  publishedAt?: string | null
-  vocabulary?: JsonObject | null
-  constraints?: JsonObject | null
 }
 
 export type SparqlResultVO = {
@@ -164,99 +129,7 @@ export type GraphValidationVO = {
   notCovered?: string[]
 }
 
-export type ViewColumnVO = {
-  name: string
-  type?: string | null
-  comment?: string | null
-  partition?: boolean
-  primaryKey?: boolean
-  ordinal?: number | null
-}
-
-export type SemanticViewTableVO = {
-  datasourceId?: number | null
-  datasourceName?: string | null
-  clusterName?: string | null
-  catalogName?: string | null
-  databaseName?: string | null
-  tableName?: string | null
-  tableComment?: string | null
-  tableKind?: string | null
-  tableKindSource?: string | null
-  columnCount?: number | null
-  authStatus?: string | null
-  displayColumns?: ViewColumnVO[]
-  fullColumnIndex?: ViewColumnVO[]
-}
-
-export type SemanticViewVO = {
-  viewVersion?: number | null
-  configVersion?: string | null
-  fingerprint?: string | null
-  builtAt?: string | null
-  sourceProviderId?: string | null
-  tables: SemanticViewTableVO[]
-  truncated?: boolean
-}
-
-export type BaselineVO = {
-  baselineVersion?: number | null
-  snapshotId?: string | null
-  label?: string | null
-  instanceVersion?: number | null
-  createdAt?: string | null
-}
-
-export type RelationEdgeVO = { from: string; relation: string; to: string }
-
-// ── 读方上下文 / 术语解析 / 实例加载（agent 对接计划 §3.1，2026-11-25）──
-
-export type AnswerabilityItemVO = {
-  analysis: string
-  answerable: boolean
-  reason: string
-}
-
-/** answer-context 里「实体引用 + 载荷」的通用形态。 */
-export type AnswerContextRefVO = {
-  entityId: string
-  payload?: JsonObject | null
-}
-
-export type MetricAnswerContextVO = {
-  entityId: string
-  entityType: string
-  payload: JsonObject
-  /** 维度（sliceableBy ∪ hasDimension），层级与值映射挂在各维度下。 */
-  dimensions: Array<
-    AnswerContextRefVO & {
-      sliceable?: boolean
-      levels?: AnswerContextRefVO[]
-      valueMappings?: AnswerContextRefVO[]
-    }
-  >
-  /** 引用的清洗版本（usesCleaning），缺口在 gaps 里显式出现。 */
-  cleaningVersions: AnswerContextRefVO[]
-  /** 读写 sourceTable 的 DataTask。 */
-  tasks: AnswerContextRefVO[]
-  sourceTableEntityId?: string | null
-  /** 每类分析（trend/period-comparison/attribution/drill-down/value-filter/anomaly）可答与否。 */
-  answerability: AnswerabilityItemVO[]
-  /** 缺口清单，调用方必须原样转述，禁止用模型常识填空。 */
-  gaps: string[]
-}
-
-export type TableAnswerContextVO = {
-  entityId: string
-  entityType: string
-  payload: JsonObject
-  fields: AnswerContextRefVO[]
-  domains: AnswerContextRefVO[]
-  qualityConclusions: AnswerContextRefVO[]
-  tasks: Array<AnswerContextRefVO & { reads?: boolean; writes?: boolean }>
-}
-
-export type AnswerContextVO = MetricAnswerContextVO | TableAnswerContextVO
+// ── 读方上下文 / 术语解析（agent 对接计划 §3.1，2026-11-25）──
 
 export type TermSummaryVO = {
   id?: number | null
@@ -278,13 +151,6 @@ export type TermResolveVO = {
   matchedBy?: string | null
   term?: TermSummaryVO | null
   candidates: TermSummaryVO[]
-}
-
-export type InstanceLoadVO = {
-  instanceVersion?: number | null
-  entities: OntologyEntityVO[]
-  relations: RelationEdgeVO[]
-  truncated: boolean
 }
 
 // ── 传输 ────────────────────────────────────────────────────────────
@@ -509,7 +375,7 @@ async function ontologyRequest<T>(path: string, options: RequestOptions = {}): P
   }
 }
 
-/** 解外层 `Result` 信封（`/ingest/generations*` 这类没有内层壳的接口）。 */
+/** 解外层 `Result` 信封（G1~G6、requirements 这类没有内层壳的接口）。 */
 async function plainRequest<T>(path: string, options: RequestOptions = {}): Promise<OntologyResult<T>> {
   const sent = await transport(path, options)
   if (!sent.ok) return sent.result
@@ -541,41 +407,17 @@ export function getSnapshot(snapshotId: string): Promise<OntologyResult<Snapshot
   return ontologyRequest<SnapshotVO>(`${PREFIX}/snapshots/${encodeURIComponent(snapshotId)}`)
 }
 
-// ── 生成历史（只读发现 snapshotId + manifest）────────────────────────
-
-export function listGenerations(
-  projectKey: string,
-  limit = 20,
-): Promise<OntologyResult<GenerationVO[]>> {
-  return plainRequest<GenerationVO[]>(`${PREFIX}/ingest/generations`, {
-    query: { projectKey, limit },
-  })
-}
-
-export function getGeneration(generationId: string): Promise<OntologyResult<GenerationDetailVO>> {
-  return plainRequest<GenerationDetailVO>(`${PREFIX}/ingest/generations/${encodeURIComponent(generationId)}`)
-}
+// ── 快照目录（读方发现可用数据集）────────────────────────────────────
 
 /**
  * 快照目录（按创建时间倒序，只回头信息）。
  *
- * 生成管线会自己建快照，但「面板手工发布 / POST /snapshots」只固化快照、
- * 不写 generation 记录——这里是没有 generation 线索时发现可用数据集的唯一入口。
+ * 未显式给 snapshotId 时，这是发现可用数据集的唯一入口（面板发布 / POST /snapshots）。
  */
 export function listSnapshots(projectKey: string, limit = 5): Promise<OntologyResult<SnapshotHeaderVO[]>> {
   return ontologyRequest<SnapshotVO[]>(`${PREFIX}/snapshots`, {
     query: { projectKey, limit },
   })
-}
-
-// ── 词汇与约束 ──────────────────────────────────────────────────────
-
-export function latestRelease(): Promise<OntologyResult<ReleaseDetailVO>> {
-  return ontologyRequest<ReleaseDetailVO>(`${PREFIX}/releases/latest`)
-}
-
-export function getRelease(version: string): Promise<OntologyResult<ReleaseDetailVO>> {
-  return ontologyRequest<ReleaseDetailVO>(`${PREFIX}/releases/${encodeURIComponent(version)}`)
 }
 
 // ── 只读图查询 ──────────────────────────────────────────────────────
@@ -629,41 +471,6 @@ export function validateGraph(request: {
   return ontologyRequest<GraphValidationVO>(`${PREFIX}/graph/validate`, { method: "POST", body })
 }
 
-// ── 语义视图（仅展示/一致性提示，不作权威）─────────────────────────
-
-export function latestSemanticView(params: {
-  database?: string
-  table?: string
-  includeFields?: boolean
-  maxTables?: number
-} = {}): Promise<OntologyResult<SemanticViewVO>> {
-  return ontologyRequest<SemanticViewVO>(`${PREFIX}/semantic-views/latest`, { query: params })
-}
-
-// ── 基线（历史对照）─────────────────────────────────────────────────
-
-export function latestBaseline(): Promise<OntologyResult<BaselineVO>> {
-  return ontologyRequest<BaselineVO>(`${PREFIX}/baselines/latest`)
-}
-
-// ── 读方上下文（实时通道：判断"现在能不能答"）───────────────────────
-
-/**
- * 读方上下文：一次拿到「回答一个问题需要的一切」。
- * - kind=metric：口径/时间语义/维度层级/值映射/清洗版本/任务/可回答性；
- * - kind=table：字段/域/质量结论/读写任务。
- * 缺口在 `gaps`/`answerability` 里显式返回，调用方必须转述（agent 对接计划 §2.3 红线）。
- * 实体不存在或未 confirmed → status=not_found：按 §2.4 视为缺口，不是错误。
- */
-export function answerContext(
-  kind: "metric" | "table",
-  params: { projectKey: string; entityId: string },
-): Promise<OntologyResult<AnswerContextVO>> {
-  return plainRequest<AnswerContextVO>(`${PREFIX}/answer-context/${kind}`, {
-    query: { projectKey: params.projectKey, entityId: params.entityId },
-  })
-}
-
 // ── L1 术语解析（实时通道）──────────────────────────────────────────
 
 /**
@@ -710,177 +517,15 @@ function isTermResolveVO(value: unknown): value is TermResolveVO {
 
 // ── confirmed 实例分页加载（影响面/清单类问题）──────────────────────
 
-const INSTANCE_LOAD_DEFAULT_LIMIT = 200
-const INSTANCE_LOAD_MAX_LIMIT = 500
-
-/**
- * 按 projectKey/entityTypes/domainCode 分页取 confirmed 实体与关系边。
- * `limit` 默认 200、上限 500（后端还会按自身配置再截断）；禁止一次拉全量图（§2.5）。
- */
-export function loadInstances(params: {
-  projectKey: string
-  entityIds?: string[]
-  entityTypes?: string[]
-  domainCode?: string
-  includeShared?: boolean
-  status?: string
-  limit?: number
-  offset?: number
-}): Promise<OntologyResult<InstanceLoadVO>> {
-  if (!params.projectKey?.trim()) {
-    return Promise.resolve({
-      status: "bad_request",
-      code: "E_INVALID_REQUEST",
-      message: "loadInstances 需要 projectKey",
-      retryable: false,
-    })
-  }
-  const body: JsonObject = { projectKey: params.projectKey.trim() }
-  if (params.entityIds?.length) body.entityIds = params.entityIds
-  if (params.entityTypes?.length) body.entityTypes = params.entityTypes
-  if (params.domainCode) body.domainCode = params.domainCode
-  if (params.includeShared !== undefined) body.includeShared = params.includeShared
-  if (params.status) body.status = params.status
-  const limit = params.limit ?? INSTANCE_LOAD_DEFAULT_LIMIT
-  body.limit = Math.max(1, Math.min(Math.trunc(limit), INSTANCE_LOAD_MAX_LIMIT))
-  if (params.offset !== undefined) body.offset = Math.max(0, Math.trunc(params.offset))
-  return ontologyRequest<InstanceLoadVO>(`${PREFIX}/instances/load`, { method: "POST", body })
-}
-
-// ── builder 提案通道（唯一写面，agent 对接计划 §2.2 / P2，2026-11-25）──
-//
-// 写侧铁律：agent 只能「生成提案」（POST /proposals/*，服务端校验后写 approval 待签核）
-// 与「中继人工指令」（decision / apply 必须显式传参，调用方工具不得自带 accept 默认值）。
-// agent 不得对自己的提案做 decision；不得调用 /instances/commit（apply 是唯一写图通道）。
-
-export type ProposalOutcomeVO = {
-  projectKey: string
-  skipped: boolean
-  skipReason?: string | null
-  written: number
-  rejected: number
-  /** 每条提案的落点或拒绝原因（含具体 R-* 违规），调用方必须原样转述。 */
-  items: string[]
-}
-
-export const PROPOSAL_DOMAINS = ["metrics", "dimensions", "consumptions", "governance", "cleaning"] as const
-
-export type ProposalDomain = (typeof PROPOSAL_DOMAINS)[number]
-
-/** 需求文本 → LLM 结构化提案 → 域校验器 → approval（pending）。skipped=true 时必须转述 skipReason。 */
-export function propose(domain: ProposalDomain, params: { projectKey: string; requirement: string }): Promise<OntologyResult<ProposalOutcomeVO>> {
-  if (!PROPOSAL_DOMAINS.includes(domain)) {
-    return Promise.resolve({
-      status: "bad_request",
-      code: "E_INVALID_REQUEST",
-      message: `提案域必须是 ${PROPOSAL_DOMAINS.join("/")}：${domain}`,
-      retryable: false,
-    })
-  }
-  if (!params.requirement?.trim()) {
-    return Promise.resolve({
-      status: "bad_request",
-      code: "E_INVALID_REQUEST",
-      message: "requirement 必填（业务需求/口径描述）",
-      retryable: false,
-    })
-  }
-  return plainRequest<ProposalOutcomeVO>(`${PREFIX}/ingest/proposals/${domain}`, {
-    method: "POST",
-    body: { projectKey: params.projectKey, requirement: params.requirement },
-  })
-}
-
-export type ApprovalRecordVO = {
-  id: number
-  kind?: string | null
-  subjectKey?: string | null
-  projectKey?: string | null
-  decision?: string | null
-  confidence?: number | null
-  modelVersion?: string | null
-  promptVersion?: string | null
-  payloadJson?: string | null
-  createdAt?: string | null
-  note?: string | null
-}
-
-/** 签核记录列表（kind=proposal 的 pending 是待签核提案）。 */
-export function listApprovals(params: { kind?: string; decision?: string; limit?: number } = {}): Promise<OntologyResult<ApprovalRecordVO[]>> {
-  const query: Record<string, QueryValue> = {}
-  if (params.kind) query.kind = params.kind
-  if (params.decision) query.decision = params.decision
-  query.limit = params.limit ?? 50
-  return plainRequest<ApprovalRecordVO[]>(`${PREFIX}/ingest/approvals`, { query })
-}
-
-/** 手工提案：把 agent 侧推断的实体数组直接落成 pending approval（不经过服务端 LLM）。 */
-export function createProposalApproval(params: {
-  projectKey: string
-  subjectKey: string
-  payloadJson: string
-}): Promise<OntologyResult<ApprovalRecordVO>> {
-  return plainRequest<ApprovalRecordVO>(`${PREFIX}/ingest/approvals`, {
-    method: "POST",
-    body: {
-      kind: "proposal",
-      subjectKey: params.subjectKey,
-      projectKey: params.projectKey,
-      payloadJson: params.payloadJson,
-    },
-  })
-}
-
-export const APPROVAL_DECISIONS = ["accept", "reject", "override"] as const
-
-export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number]
-
-/** 记录签核/拒绝/改判。decision 必须显式传入（无默认值）——agent 只中继人工决定，不得自审自批。 */
-export function decideApproval(
-  id: number,
-  decision: ApprovalDecision,
-  params: { note?: string } = {},
-): Promise<OntologyResult<ApprovalRecordVO>> {
-  if (!APPROVAL_DECISIONS.includes(decision)) {
-    return Promise.resolve({
-      status: "bad_request",
-      code: "E_INVALID_REQUEST",
-      message: `decision 必须显式指定为 ${APPROVAL_DECISIONS.join("/")}（不得带默认值）`,
-      retryable: false,
-    })
-  }
-  return plainRequest<ApprovalRecordVO>(`${PREFIX}/ingest/approvals/${encodeURIComponent(String(id))}/decision`, {
-    method: "POST",
-    body: { decision, ...(params.note ? { note: params.note } : {}) },
-  })
-}
-
-export type AppliedEntityVO = { entityId: string; entityType: string; outcome: string; revision?: number | null }
-
-export type ApplyOutcomeVO = {
-  approvalId: number
-  decision: string
-  applied: boolean
-  entities: AppliedEntityVO[]
-  violations: string[]
-}
-
-/** 把 accept 的提案提交进图（唯一写图通道；幂等：已 applied 不重复提交）。 */
-export function applyApproval(id: number): Promise<OntologyResult<ApplyOutcomeVO>> {
-  return plainRequest<ApplyOutcomeVO>(`${PREFIX}/ingest/approvals/${encodeURIComponent(String(id))}/apply`, {
-    method: "POST",
-  })
-}
-
 // ── 2026-11-26 模型改版读面（G1/G2/G3/G5/G6）与 G4 需求写面 ──────────
 //
 // 生成管线（snapshots/generations）已下线：读面改为「生命周期清单」口径——
-// G1 /model/current 钉 modelVersion，G3 /assets 按类型读发布版，G5 /tables 读库表
-// （详情含字段/PK/FK），G2 业务域/业务过程/术语走关系表糖接口。这些端点全部直接
+// G1 /model/current 钉 modelVersion，G3 /assets 按类型读发布版（库表也走 SourceEntity，
+// 字段通过 relations.hasField 逐资产读），G2 业务域/业务过程/术语走关系表糖接口。这些端点全部直接
 // 返回外层 Result<T>（没有内层 OntologyResponse 壳），统一走 plainRequest。
-// G4 需求是本文件第二个写面：POST /requirements 收整份需求文档 → POST /{id}/generate
-// 由后端 LLM 生成指标/清洗/质检 proposal（approval 待签核）→ 人工签核 apply-batch。
-// agent 只做「推送文档」的中继，generate/签核/apply 都需要用户明确确认。
+// G4 需求是本文件第二个写面：POST /requirements 收整份需求文档，后端异步生成
+// 指标/清洗/质检 proposal（approval 待签核）；agent 只做「推送文档」的中继，
+// 签核与生效由用户在平台完成，agent 不代为签核。
 
 export type PageVO<T> = {
   records: T[]
@@ -970,55 +615,9 @@ export function getAsset(assetId: string, modelVersion?: number): Promise<Ontolo
   })
 }
 
-export type ListTablesParams = {
-  current?: number
-  size?: number
-  keyword?: string
-  cluster?: string
-  database?: string
-  includeDeleted?: boolean
-}
-
-/** G5：库表分页列表（SourceEntity 登记，keyword/cluster/database 过滤）。 */
-export function listTables(params: ListTablesParams = {}): Promise<OntologyResult<PageVO<AssetSummaryVO>>> {
-  return plainRequest<PageVO<AssetSummaryVO>>(`${PREFIX}/tables`, {
-    query: {
-      current: params.current,
-      size: params.size,
-      keyword: params.keyword,
-      cluster: params.cluster,
-      databaseName: params.database,
-      includeDeleted: params.includeDeleted,
-    },
-  })
-}
-
-export type TableFieldRow = {
-  assetId: string
-  payload?: JsonObject | null
-  versionNo: number
-  state: string
-}
-
-export type TableDetailVO = {
-  assetId: string
-  versionNo: number
-  state: string
-  contentHash?: string | null
-  modelVersion?: number | null
-  payload?: JsonObject | null
-  /** hasField 展开为字段 payload（含 PK/FK：isPrimaryKey/referencedTable/referencedColumn）。 */
-  fields: TableFieldRow[]
-}
-
-/** G5：表详情（payload + 字段清单按 ordinal 排序）。 */
-export function getTableDetail(assetId: string): Promise<OntologyResult<TableDetailVO>> {
-  return plainRequest<TableDetailVO>(`${PREFIX}/tables`, { query: { assetId } })
-}
-
 // ── 统一检索（2026-11-27 检索 P0；方案 §6.1）────────────────────────
 //
-// 「召回 + 证据」专用：只回摘要/打分/缺口，读全仍走 /tables?assetId 与 /assets。
+// 「召回 + 证据」专用：只回摘要/打分/缺口，读全仍走 /assets?assetId。
 // 检索层做权限 fail-close、硬过滤与五态判定；调用方必须按 status 处理：
 // RESOLVED / AMBIGUOUS（不得自选）/ PARTIAL（转述 gaps）/ UNMAPPED / NOT_FOUND。
 
@@ -1274,45 +873,8 @@ export function createRequirement(input: CreateRequirementInput): Promise<Ontolo
   })
 }
 
-/** 更新需求文档（generated/applied 后编辑会把产物标记 stale，需重新 generate）。 */
-export function updateRequirement(id: number, input: CreateRequirementInput): Promise<OntologyResult<RequirementVO>> {
-  return plainRequest<RequirementVO>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}`, {
-    method: "PUT",
-    body: { title: input.title, document: input.document },
-  })
-}
-
 export function getRequirement(id: number): Promise<OntologyResult<RequirementVO>> {
   return plainRequest<RequirementVO>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}`)
-}
-
-export type ListRequirementsParams = {
-  current?: number
-  size?: number
-  status?: string
-  keyword?: string
-}
-
-export function listRequirements(params: ListRequirementsParams = {}): Promise<OntologyResult<PageVO<RequirementVO>>> {
-  return plainRequest<PageVO<RequirementVO>>(`${PREFIX}/requirements`, {
-    query: {
-      current: params.current,
-      size: params.size,
-      status: params.status,
-      keyword: params.keyword,
-    },
-  })
-}
-
-/**
- * 触发生成（异步）：需求文档 → 后端 LLM → 指标定义/清洗规则/质检规则 proposal
- * （approval pending）+ 验收标准 JSON。受理后用 getRequirement 轮询 status，
- * 用 listRequirementArtifacts 看产物；失败回 draft 并记 errorMessage。
- */
-export function generateRequirement(id: number): Promise<OntologyResult<RequirementVO>> {
-  return plainRequest<RequirementVO>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}/generate`, {
-    method: "POST",
-  })
 }
 
 /** 生成产物清单（三类 proposal approval 的定位信息，可在平台签核页追踪）。 */

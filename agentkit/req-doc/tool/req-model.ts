@@ -3,7 +3,7 @@
  *
  * 2026-11-27 检索优先：`POST /ontology/v1/retrieval/search` 按需求召回（L1 术语 +
  * L2 文本 + deep 一跳关系），再按 assetId 读详情；检索不可用时回退到
- * `/model/current + /tables + /assets` 全量清单。只读，不写回本体；任何截断/缺失
+ * `/model/current + /assets` 全量清单。只读，不写回本体；任何截断/缺失
  * 都进 issues 显式返回，检索五态（AMBIGUOUS/PARTIAL/NOT_FOUND…）必须如实转述。
  */
 import { tool } from "@opencode-ai/plugin"

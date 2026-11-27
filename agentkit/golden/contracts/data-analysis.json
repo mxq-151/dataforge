@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "2.1.0",
+    "kitVersion": "2.1.1",
     "tools": [
       {
         "name": "ana-compose-sql",
@@ -33,43 +33,12 @@
         ]
       },
       {
-        "name": "ana-context",
-        "description": "S1.5：取单个指标的读方上下文（口径、时间语义、维度层级/值映射、清洗版本、读写任务、每类分析的可回答性 answerability 与缺口 gaps）。趋势/同比/归因/下钻/值过滤/异常类问题在给结论前必须调用；answerable=false 时拒绝给结论并转述 reason。",
-        "args": [
-          "runId",
-          "projectKey",
-          "entityId"
-        ],
-        "returns": [
-          "answerability",
-          "available",
-          "cleaningVersions",
-          "code",
-          "dimensions",
-          "entityId",
-          "entityType",
-          "gaps",
-          "message",
-          "metric",
-          "next",
-          "note",
-          "ok",
-          "projectKey",
-          "retryable",
-          "sourceTableEntityId",
-          "tasks",
-          "treatAs",
-          "unanswerable"
-        ]
-      },
-      {
         "name": "ana-dataset",
         "description": "S0：装载本体发布快照并创建数据分析 run（只读）。返回主题域、指标数量与数据版本；不执行任何查询。",
         "args": [
           "projectKey",
           "question",
           "snapshotId",
-          "generationId",
           "analysisType"
         ],
         "returns": [

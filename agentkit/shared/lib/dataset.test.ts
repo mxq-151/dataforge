@@ -96,14 +96,14 @@ describe("数据集完整性断言", () => {
   it("显式快照 + manifest：完整数据集可读，域表关系以 contains 为准", async () => {
     stubRoutes({
       "/snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
-      "/ingest/generations/gen-1": { code: 200, data: { generationId: "gen-1", status: "succeeded", snapshotId: "snap-1", manifest: manifest() } },
     })
-    const result = await loadDataset("proj", { snapshotId: "snap-1", generationId: "gen-1" })
+    const result = await loadDataset("proj", { snapshotId: "snap-1", manifest: manifest() })
     expect(result.status).toBe("ok")
     if (result.status !== "ok") return
     expect(result.data.status).toBe("ok")
     expect(result.data.usable).toBe(true)
     expect(result.data.resolvedBy).toBe("explicit")
+    expect(result.data.generationId).toBe("gen-1")
     expect(result.data.domains).toHaveLength(1)
     expect(result.data.domains[0]).toMatchObject({ code: "sales", name: "销售", tableIds: ["table:orders", "table:customers"] })
   })
@@ -130,12 +130,11 @@ describe("数据集完整性断言", () => {
   it("manifest 的 unverifiedScope 不吞掉：partial 并带实体清单", async () => {
     stubRoutes({
       "/snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
-      "/ingest/generations/gen-1": {
-        code: 200,
-        data: { generationId: "gen-1", status: "succeeded", snapshotId: "snap-1", manifest: manifest({ unverifiedScope: ["table:orders（失效暂缓）"], gate: { blocking: 0, warnings: 1, unverified: 1, quarantined: 0, committed: 3, skipped: 0, shapesUnknown: false } }) },
-      },
     })
-    const result = await loadDataset("proj", { snapshotId: "snap-1", generationId: "gen-1" })
+    const result = await loadDataset("proj", {
+      snapshotId: "snap-1",
+      manifest: manifest({ unverifiedScope: ["table:orders（失效暂缓）"], gate: { blocking: 0, warnings: 1, unverified: 1, quarantined: 0, committed: 3, skipped: 0, shapesUnknown: false } }),
+    })
     if (result.status !== "ok") throw new Error("unexpected")
     expect(result.data.gating).toBe("partial")
     expect(result.data.status).toBe("partial")
@@ -154,52 +153,16 @@ describe("数据集完整性断言", () => {
     expect(datasetSummary(result.data).manifestGate).toBeNull()
   })
 
-  it("未显式指定时取最新 succeeded generation 并标注来源", async () => {
+  it("未显式指定时取最新已发布快照并标注来源 manual", async () => {
     stubRoutes({
-      "/ingest/generations?projectKey=proj": {
-        code: 200,
-        data: [
-          { generationId: "gen-old", projectKey: "proj", status: "succeeded", snapshotId: "snap-old", finishedAt: "2026-11-20T00:00:00Z" },
-          { generationId: "gen-1", projectKey: "proj", status: "succeeded", snapshotId: "snap-1", finishedAt: "2026-11-25T00:00:00Z" },
-          { generationId: "gen-run", projectKey: "proj", status: "running" },
-        ],
-      },
-      "/ingest/generations/gen-1": { code: 200, data: { generationId: "gen-1", status: "succeeded", snapshotId: "snap-1", manifest: manifest() } },
-      "/snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
-    })
-    const result = await loadDataset("proj")
-    if (result.status !== "ok") throw new Error("unexpected")
-    expect(result.data.resolvedBy).toBe("generation")
-    expect(result.data.snapshotId).toBe("snap-1")
-    expect(result.data.generationId).toBe("gen-1")
-  })
-
-  it("没有成功数据集时明确报 E_DATASET_NOT_FOUND，不返回空集", async () => {
-    stubRoutes({
-      "/ingest/generations?projectKey=proj": {
-        code: 200,
-        data: [{ generationId: "gen-1", projectKey: "proj", status: "failed", errorMessage: "boom" }],
-      },
-    })
-    const result = await loadDataset("proj")
-    expect(result).toMatchObject({ status: "not_found", code: "E_DATASET_NOT_FOUND" })
-    if (result.status !== "not_found") return
-    // 未 stub /snapshots → 目录请求 404：错误信息应保留两路检查结果与可行动建议
-    expect(result.message).toContain("快照目录不可用")
-    expect(result.message).toContain("发布快照")
-  })
-
-  it("没有 generation 记录但面板发布过快照：兜底取最新快照，来源标 manual", async () => {
-    stubRoutes({
-      "/ingest/generations?projectKey=proj": { code: 200, data: [] },
       "/snapshots?projectKey=proj": {
         code: 200,
         data: {
           outcome: "ok",
           retryable: false,
           data: [
-            { snapshotId: "snap-1", projectKey: "proj", purpose: "manual", entityCount: 3, createdAt: "2026-11-25T11:15:00Z" },
-            { snapshotId: "snap-0", projectKey: "proj", purpose: "manual", entityCount: 1, createdAt: "2026-11-24T09:00:00Z" },
+            { snapshotId: "snap-old", projectKey: "proj", purpose: "manual", entityCount: 1, createdAt: "2026-11-20T00:00:00Z" },
+            { snapshotId: "snap-1", projectKey: "proj", purpose: "manual", entityCount: 3, createdAt: "2026-11-25T00:00:00Z" },
           ],
           meta: { instanceVersion: 5 },
         },
@@ -207,24 +170,33 @@ describe("数据集完整性断言", () => {
       "/snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
     })
     const result = await loadDataset("proj")
-    expect(result.status).toBe("ok")
-    if (result.status !== "ok") return
+    if (result.status !== "ok") throw new Error("unexpected")
     expect(result.data.resolvedBy).toBe("manual")
     expect(result.data.snapshotId).toBe("snap-1")
     expect(result.data.generationId).toBeUndefined()
-    expect(result.data.usable).toBe(true)
-    expect(result.data.issues.map((issue) => issue.code)).toContain("E_MANIFEST_MISSING")
-    expect(datasetSummary(result.data).manifestGate).toBeNull()
   })
 
-  it("兜底时快照目录不可用：错误信息保留两路检查结果", async () => {
-    stubRoutes({
-      "/ingest/generations?projectKey=proj": { code: 200, data: [] },
-    })
+  it("快照目录不可用时明确报 E_DATASET_NOT_FOUND，不返回空集", async () => {
+    stubRoutes({})
     const result = await loadDataset("proj")
     expect(result).toMatchObject({ status: "not_found", code: "E_DATASET_NOT_FOUND" })
     if (result.status !== "not_found") return
     expect(result.message).toContain("快照目录不可用")
+    expect(result.message).toContain("发布快照")
+  })
+
+  it("快照目录为空：明确报 E_DATASET_NOT_FOUND 并提示发布快照", async () => {
+    stubRoutes({
+      "/snapshots?projectKey=proj": {
+        code: 200,
+        data: { outcome: "ok", retryable: false, data: [], meta: { instanceVersion: 5 } },
+      },
+    })
+    const result = await loadDataset("proj")
+    expect(result).toMatchObject({ status: "not_found", code: "E_DATASET_NOT_FOUND" })
+    if (result.status !== "not_found") return
+    expect(result.message).toContain("没有可用的已发布快照")
+    expect(result.message).toContain("发布快照")
   })
 
   it("快照 projectKey 与请求不一致直接拒绝", async () => {
@@ -246,9 +218,8 @@ describe("数据集完整性断言", () => {
     const orphan = [entity({ entityId: "table:orphan", entityType: "SourceEntity", domainCode: "ops", payload: { db: "dw", table: "orphan" } })]
     stubRoutes({
       "/snapshots/snap-1": ontologyOk(snapshot(orphan)),
-      "/ingest/generations/gen-1": { code: 200, data: { generationId: "gen-1", status: "succeeded", snapshotId: "snap-1", manifest: manifest() } },
     })
-    const result = await loadDataset("proj", { snapshotId: "snap-1", generationId: "gen-1" })
+    const result = await loadDataset("proj", { snapshotId: "snap-1", manifest: manifest() })
     if (result.status !== "ok") throw new Error("unexpected")
     expect(result.data.domains[0]).toMatchObject({ code: "ops", hasDomainEntity: false })
     expect(result.data.issues.find((issue) => issue.code === "E_DOMAIN_ENTITY_MISSING")?.severity).toBe("warning")

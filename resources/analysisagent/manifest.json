@@ -1,8 +1,8 @@
 {
   "kit": "data-analysis",
-  "kitVersion": "2.1.0",
+  "kitVersion": "2.1.1",
   "stateDir": ".analysisagent",
-  "builtAt": "2026-11-27T12:09:23.006Z",
+  "builtAt": "2026-11-27T15:02:07.757Z",
   "files": [
     {
       "path": "agent/ana-indicator.md",
@@ -11,8 +11,8 @@
     },
     {
       "path": "agent/ana-orchestrator.md",
-      "sha256": "2f801ba3ad6d666cba1cd69313c1e7e75f7b208a16779e799137de8c336a8f7e",
-      "size": 5908
+      "sha256": "ccb56ee4bc6379fd50122a695d8fadab04eb8927b9cafc4e24000ad88d2b6eb0",
+      "size": 4713
     },
     {
       "path": "agent/ana-reviewer.md",
@@ -31,73 +31,68 @@
     },
     {
       "path": "plugin/guard.js",
-      "sha256": "d58fab7746fbdc8c751db52e0ad89fb6eba3ca9a511c77177b6ebb2a36600b60",
-      "size": 10299
+      "sha256": "fc9b6c43d8333a91b7476bd501658f01e4ad692fda544ef32b5d81c31c6522f2",
+      "size": 9761
     },
     {
       "path": "tool/ana-compose-sql.js",
-      "sha256": "2ad3dba139c4e4713bc588937b0f41454780087031912102ea14b965ad5f3faa",
+      "sha256": "b475cdfce01c7b94348055002879987287fbcedb6756dea06dfd381ef105aae9",
       "size": 8699
     },
     {
-      "path": "tool/ana-context.js",
-      "sha256": "1ce077163a158451142a8d64b1aac06cf25f8c2ef258bb550d3b6a2563782e55",
-      "size": 2994
-    },
-    {
       "path": "tool/ana-dataset.js",
-      "sha256": "b46886ed8439bd93616b0cee61a15e120a068c78a977d35255aff22fd6fd3799",
-      "size": 2314
+      "sha256": "cb629c437b15dfaf417fed51180f5aa668a6d55857f4c636f19e0ca085b972f6",
+      "size": 2170
     },
     {
       "path": "tool/ana-finalize.js",
-      "sha256": "d4a497cc4b78bc740d109e6924e9b4d01a9cb95ca3919cc605f865770e035933",
+      "sha256": "cf3d269edc40a3e592eb1e7440b097d17a73561bfe77f1eccd08858138b9de64",
       "size": 1587
     },
     {
       "path": "tool/ana-metric.js",
-      "sha256": "afc9b0b0ce8820b5f2803e08746bc85d7adb5f5155ab8aae91489b04e2bb8212",
+      "sha256": "a2d023876166f797852bf6f2b99150fd1494eb9d224dd4650753f891065748a5",
       "size": 1173
     },
     {
       "path": "tool/ana-query.js",
-      "sha256": "6c0007575fa0a8035d69fe6a4855ace4df79073c2c67245f3a0b8edac465a616",
+      "sha256": "4301ef4521a3c92c4c8d2ceb242312502fc09ea9246553e14b7daef103785fdf",
       "size": 1191
     },
     {
       "path": "tool/ana-report.js",
-      "sha256": "e503477a1ad905ada60408d1ee55815e771d74b4015fcc2b27e9760183d515eb",
+      "sha256": "ca747abba7dc8585572b0d00b52f05de58ca945a0d5882aafb741dc138495e94",
       "size": 6073
     },
     {
       "path": "tool/ana-search.js",
-      "sha256": "6183f9a2d7251c3c76e79c7a0cdf2aeaebe3fcbc56cfc65f3893784bb214e076",
+      "sha256": "4bb22e30a3a961b9a47f4c4799c1eaac4631245a31e6aa1450579177e1dae107",
       "size": 1536
     },
     {
       "path": "tool/ana-term.js",
-      "sha256": "f3aea7a24a52b348f26d43ee1fe0e5e8b419cf6b8488a594137676ff4bb3c123",
+      "sha256": "d536036e5ba597cc7d032e0de490ba9c4bd44d350f4437ed407d7a50f3e4fcd8",
       "size": 1843
     },
     {
-      "path": "tool/chunks/chunk-3NNPVHD2.js",
-      "sha256": "233f9c13025ef0387f1347d5d5eeb65fd07223562b6974926e8eb3a74737a81c",
-      "size": 13999
+      "path": "tool/chunks/chunk-35O3SDYJ.js",
+      "sha256": "893ca4eb478cd6099bbeb98947dbf2610a7d1913f1fdd4d229daf51230a7a0d0",
+      "size": 12616
     },
     {
-      "path": "tool/chunks/chunk-66HMZCLS.js",
-      "sha256": "0e18a0c4d80764d253bc7229596bc6ec99351ee0b784818a804044fa4715842d",
+      "path": "tool/chunks/chunk-5UXXR2ZQ.js",
+      "sha256": "f97bc6edc1758e71a94d216f9ad18d940df8890e27a5f8f8af1fd34276a16f11",
+      "size": 795694
+    },
+    {
+      "path": "tool/chunks/chunk-AHHH6A4W.js",
+      "sha256": "6604d21d8effd54855f25b88a70b0c8e0cd3baed8c4f564f9d1824ce9d9047aa",
       "size": 6727
     },
     {
-      "path": "tool/chunks/chunk-BSEYQZZ5.js",
-      "sha256": "7080cca557aa08db99c7038616f4652fac6db476186349579b982c800f32aa02",
-      "size": 796615
-    },
-    {
-      "path": "tool/chunks/chunk-NERHZHCP.js",
-      "sha256": "bbe0194fea02ad70802976171b23b4b4df643db2e533c48b1bf810c0c5076dc7",
-      "size": 739
+      "path": "tool/chunks/chunk-FWFZDJDN.js",
+      "sha256": "a8551a9c3e8b41462ca56d63a951a1ac7c145ded087e224a7d9fdfe0bfb55eb6",
+      "size": 700
     }
   ]
 }

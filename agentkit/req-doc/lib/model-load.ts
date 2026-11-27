@@ -6,7 +6,8 @@
  * 2. `query` / `keywords`（新需求）：`POST /ontology/v1/retrieval/search` 按需求召回
  *    表/指标/清洗规则（L1 术语 + L2 文本 + deep 一跳关系），再按 assetId 读全，
  *    并从指标的 fromField、清洗规则的 appliesToField 扩展来源表；
- * 3. 旧路径（keyword / 全量）：`/tables` 分页清单 + 本地关键词过滤 + `/assets` 按类型读。
+ * 3. 旧路径（keyword / 全量）：`/assets` 的 SourceEntity 分页清单 + 本地
+ *    cluster/db/keyword 过滤 + 逐表 `/assets?assetId` 读详情（字段按 hasField 逐资产读）。
  *
  * 任何缺失/截断都进 `issues` 显式暴露，不编造表、列、指标或口径。检索不可用时
  * 回退到旧路径并记 warning（不能因为检索层故障让写文档整体失败）。
@@ -14,12 +15,10 @@
 import {
   getAsset,
   getModelCurrent,
-  getTableDetail,
   listAssets,
   listBusinessDomains,
   listBusinessProcesses,
   listBusinessTerms,
-  listTables,
   searchResources,
   type AssetDetailVO,
   type AssetSummaryVO,
@@ -31,7 +30,6 @@ import {
   type OntologyResult,
   type PageVO,
   type RetrievalSearchVO,
-  type TableDetailVO,
 } from "../../shared/lib/ontology"
 import {
   assetIdsOf,
@@ -263,8 +261,14 @@ function parseTableAssetId(assetId: string): { cluster?: string; db?: string; na
   }
 }
 
+function tableScopeMatches(assetId: string, cluster?: string, database?: string): boolean {
+  const parsed = parseTableAssetId(assetId)
+  if (cluster && parsed.cluster !== cluster) return false
+  if (database && parsed.db !== database) return false
+  return true
+}
+
 /**
- * 字段 id = 表 id + `/{column}`；只接受至少 5 段的字段 id，
  * 避免把表 id 自己（4 段）误截成不存在的父表。
  */
 function parentTableAssetId(ref: string): string | undefined {
@@ -355,7 +359,15 @@ function computationOf(payload: JsonObject): ComputationModel {
   }
 }
 
-function tableModelOf(detail: TableDetailVO): TableModel {
+type TableDetailLike = {
+  assetId: string
+  versionNo: number
+  state: string
+  payload?: JsonObject | null
+  fields: Array<{ assetId: string; payload?: JsonObject | null }>
+}
+
+function tableModelOf(detail: TableDetailLike): TableModel {
   const parsed = parseTableAssetId(detail.assetId)
   const payload = obj(detail.payload)
   return {
@@ -427,20 +439,50 @@ function taskModel(detail: AssetDetailVO): TaskModel {
   }
 }
 
-/** 按 assetId 读表详情（逐表最贵，调用方负责裁剪上限）。 */
+/** 按 assetId 读表详情（/assets?assetId + relations.hasField 逐字段读；调用方负责裁剪上限）。 */
 async function fetchTableDetails(
   assetIds: string[],
   issues: ModelIssue[],
   failureCode = "E_TABLE_DETAIL_UNAVAILABLE",
+  modelVersion?: number,
 ): Promise<TableModel[]> {
   if (assetIds.length === 0) return []
   const details = await mapWithConcurrency(assetIds, 6, async (assetId) => {
-    const result = await getTableDetail(assetId)
+    const result = await getAsset(assetId, modelVersion)
     if (result.status !== "ok") {
       return Promise.reject(new Error(`${result.code}: ${result.message}`))
     }
     if (!result.data) return Promise.reject(new Error(`表 ${assetId} 详情为空`))
-    return result.data
+    const detail = result.data
+    const hasField = obj(detail.relations).hasField
+    const fieldIds = (Array.isArray(hasField) ? hasField : []).filter(
+      (value): value is string => typeof value === "string" && value.length > 0,
+    )
+    const fieldRows = await mapWithConcurrency(fieldIds, 4, async (fieldId) => {
+      const field = await getAsset(fieldId, modelVersion)
+      if (field.status !== "ok") {
+        return Promise.reject(new Error(`${field.code}: ${field.message}`))
+      }
+      if (!field.data) return Promise.reject(new Error(`字段 ${fieldId} 详情为空`))
+      return { assetId: fieldId, payload: field.data.payload ?? null }
+    })
+    const fields: Array<{ assetId: string; payload?: JsonObject | null }> = []
+    let failedFields = 0
+    for (const row of fieldRows) {
+      if ("error" in row) {
+        failedFields += 1
+        continue
+      }
+      fields.push(row.value)
+    }
+    return {
+      assetId,
+      versionNo: detail.versionNo,
+      state: detail.state,
+      payload: detail.payload ?? null,
+      fields,
+      failedFields,
+    }
   })
   const tables: TableModel[] = []
   for (const entry of details) {
@@ -452,6 +494,14 @@ async function fetchTableDetails(
         assetIds: [entry.item],
       })
       continue
+    }
+    if (entry.value.failedFields > 0) {
+      issues.push({
+        code: "E_TABLE_FIELDS_PARTIAL",
+        severity: "warning",
+        message: `表 ${entry.value.assetId} 有 ${entry.value.failedFields} 个字段资产读取失败，字段清单可能不完整`,
+        assetIds: [entry.value.assetId],
+      })
     }
     tables.push(tableModelOf(entry.value))
   }
@@ -593,11 +643,17 @@ async function loadCatalogScope(
   const maxTableDetails = options.maxTableDetails ?? DEFAULT_MAX_TABLE_DETAILS
   const keywords = parseKeywords(options.keyword)
 
-  // 阶段 1：清单摘要全量拉取（cluster/database 走服务端等值过滤；keyword 不传服务端）。
-  // 阶段 2：详情只拉 keyword 本地命中的表——逐表详情是最贵的操作。
+  // 阶段 1：发布版 SourceEntity 摘要分页（/assets 无 cluster/db 过滤，统一本地过滤）。
+  // 阶段 2：详情只拉 keyword 本地命中的表——逐表 /assets?assetId + 逐字段读是最贵的操作。
   const tablesPaged = await pageAll<AssetSummaryVO>(
     (current_, size) =>
-      listTables({ current: current_, size, cluster: options.cluster, database: options.database }),
+      listAssets({
+        entityType: "SourceEntity",
+        scope: "published",
+        modelVersion,
+        current: current_,
+        size,
+      }),
     maxSummaries,
   )
   if ("error" in tablesPaged) {
@@ -606,8 +662,12 @@ async function loadCatalogScope(
       retryable: tablesPaged.error.retryable,
     })
   }
-  const tableTotalAll = tablesPaged.total
-  const matchedSummaries = tablesPaged.items.filter((summary) => keywordMatches(summary.assetId, keywords))
+  const scannedTotal = tablesPaged.total
+  const scopedSummaries = tablesPaged.items.filter((summary) =>
+    tableScopeMatches(summary.assetId, options.cluster, options.database),
+  )
+  const tableTotalAll = scopedSummaries.length
+  const matchedSummaries = scopedSummaries.filter((summary) => keywordMatches(summary.assetId, keywords))
   if (keywords.length > 0 && matchedSummaries.length === 0) {
     issues.push({
       code: "E_KEYWORD_NO_MATCH",
@@ -628,11 +688,11 @@ async function loadCatalogScope(
       message: `未指定检索词且全库共 ${tableTotalAll} 张表，超出建议写作范围（>${SCOPE_WIDE_THRESHOLD}）。应把用户需求原文交给 req-model 做检索装载，或与用户确认范围后再写作。`,
     })
   }
-  if (tableTotalAll > tablesPaged.items.length) {
+  if (scannedTotal > tablesPaged.items.length) {
     issues.push({
       code: "E_TABLES_TRUNCATED",
       severity: "warning",
-      message: `库表清单共 ${tableTotalAll} 张，摘要只拉取 ${tablesPaged.items.length} 张（上限 ${maxSummaries}）`,
+      message: `库表清单一共 ${scannedTotal} 张，摘要只扫描 ${tablesPaged.items.length} 张（上限 ${maxSummaries}）`,
     })
   }
   const detailTargets = matchedSummaries.slice(0, maxTableDetails)
@@ -646,6 +706,8 @@ async function loadCatalogScope(
   const tables = await fetchTableDetails(
     detailTargets.map((summary) => summary.assetId),
     issues,
+    "E_TABLE_DETAIL_UNAVAILABLE",
+    modelVersion,
   )
   tables.sort((a, b) => a.display.localeCompare(b.display))
 
@@ -776,7 +838,7 @@ async function loadRetrievalScope(
       message: `检索命中 ${recallTableIds.length} 张表（含字段命中归并 ${fieldTableIds.length} 张），表详情只装载前 ${tableTargets.length} 张（上限 ${maxTableDetails}）。`,
     })
   }
-  const tables = await fetchTableDetails(tableTargets, issues)
+  const tables = await fetchTableDetails(tableTargets, issues, "E_TABLE_DETAIL_UNAVAILABLE", modelVersion)
 
   // ── 指标 / 清洗规则详情 ────────────────────────────────────────
   const metricTargets = metricIds.slice(0, maxMetrics)
@@ -830,7 +892,12 @@ async function loadRetrievalScope(
     })
   }
   if (expandedTargets.length > 0) {
-    const expandedTables = await fetchTableDetails(expandedTargets, issues, "E_TABLE_DETAIL_UNAVAILABLE")
+    const expandedTables = await fetchTableDetails(
+      expandedTargets,
+      issues,
+      "E_TABLE_DETAIL_UNAVAILABLE",
+      modelVersion,
+    )
     tables.push(...expandedTables)
   }
   tables.sort((a, b) => a.display.localeCompare(b.display))
@@ -862,7 +929,7 @@ async function loadPinnedScope(
   const metricIds = assetIds.filter((id) => id.startsWith("metric:"))
   const otherIds = assetIds.filter((id) => !id.startsWith("table:") && !id.startsWith("metric:"))
 
-  const tables = await fetchTableDetails(tableIds, issues)
+  const tables = await fetchTableDetails(tableIds, issues, "E_TABLE_DETAIL_UNAVAILABLE", options.modelVersion)
   tables.sort((a, b) => a.display.localeCompare(b.display))
   const metricDetails = await fetchAssetDetails(metricIds, issues, "E_METRIC_DETAIL_UNAVAILABLE", options.modelVersion)
   const metrics = metricIds
@@ -992,7 +1059,7 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     return {
       ok: false,
       code: currentResult.code || "E_MODEL_UNAVAILABLE",
-      message: `读取当前模型版本失败：${currentResult.message}。请确认后端可用且已发布过模型（POST /model/publish）。`,
+      message: `读取当前模型版本失败：${currentResult.message}。请确认后端可用且已在平台发布过模型版本。`,
       retryable: currentResult.retryable,
     }
   }
@@ -1000,7 +1067,7 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     return {
       ok: false,
       code: "E_MODEL_EMPTY",
-      message: "读取当前模型版本返回空数据：请先补录库表/指标并 POST /ontology/v1/model/publish 固化清单。",
+      message: "读取当前模型版本返回空数据：请先补录库表/指标并在平台发布模型版本以固化清单。",
       retryable: true,
     }
   }
@@ -1010,7 +1077,7 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     return {
       ok: false,
       code: "E_MODEL_EMPTY",
-      message: "后端还没有任何模型版本：请先补录库表/指标并 POST /ontology/v1/model/publish 固化清单。",
+      message: "后端还没有任何模型版本：请先补录库表/指标并在平台发布模型版本以固化清单。",
       retryable: false,
     }
   }
@@ -1112,7 +1179,7 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     issues.push({
       code: "E_MODEL_EMPTY_SCOPE",
       severity: "blocking",
-      message: "装载结果没有任何库表与指标：无法产出需求文档。请确认过滤条件或先补录数据（POST /tables）。",
+      message: "装载结果没有任何库表与指标：无法产出需求文档。请确认过滤条件，或先在平台补齐本体资产（SourceEntity/字段）。",
     })
   }
 

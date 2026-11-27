@@ -160,7 +160,6 @@ export function salesDataset(): OntologyDataset {
     resolvedBy: "explicit",
     generationId: "gen-1",
     releaseVersion: "v1.1",
-    generationStatus: "succeeded",
     entities,
     manifest: {
       generationId: "gen-1",

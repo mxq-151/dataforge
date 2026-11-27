@@ -10,8 +10,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const ontologyMocks = vi.hoisted(() => ({
   getModelCurrent: vi.fn(),
-  listTables: vi.fn(),
-  getTableDetail: vi.fn(),
   listAssets: vi.fn(),
   getAsset: vi.fn(),
   listBusinessDomains: vi.fn(),
@@ -38,7 +36,29 @@ const TABLE_SUMMARIES = [
   { assetId: "table:c1/_unset/dw/orders", entityType: "SourceEntity", versionNo: 1, state: "published" },
 ]
 
-const TABLE_DETAILS: Record<string, unknown> = {
+type TableFixture = {
+  assetId: string
+  versionNo: number
+  state: string
+  payload?: Record<string, unknown> | null
+  fields?: Array<{
+    assetId: string
+    payload?: Record<string, unknown> | null
+    versionNo: number
+    state: string
+  }>
+}
+
+type TestAsset = {
+  assetId: string
+  entityType: string
+  versionNo: number
+  state: string
+  payload?: Record<string, unknown> | null
+  relations: Record<string, unknown>
+}
+
+const TABLE_DETAILS: Record<string, TableFixture> = {
   "table:c1/_unset/dw/customer": {
     assetId: "table:c1/_unset/dw/customer",
     versionNo: 1,
@@ -90,31 +110,64 @@ function page<T>(records: T[], total = records.length) {
   return { records, total, current: 1, size: records.length, pages: 1 }
 }
 
+const METRIC_ASSET: TestAsset = {
+  assetId: "metric:dw/gmv",
+  entityType: "Metric",
+  versionNo: 1,
+  state: "published",
+  payload: METRIC_PAYLOAD,
+  relations: {},
+}
+
+/** 用 /assets 语义安装详情：表资产 relations.hasField 指向字段资产。 */
+function installGetAsset(options: {
+  tables?: Record<string, TableFixture>
+  extras?: Record<string, TestAsset>
+  failIds?: string[]
+}) {
+  const assets = new Map<string, TestAsset>(Object.entries(options.extras ?? {}))
+  for (const detail of Object.values(options.tables ?? {})) {
+    for (const field of detail.fields ?? []) {
+      assets.set(field.assetId, {
+        assetId: field.assetId,
+        entityType: "SourceField",
+        versionNo: field.versionNo,
+        state: field.state,
+        payload: field.payload ?? null,
+        relations: {},
+      })
+    }
+    assets.set(detail.assetId, {
+      assetId: detail.assetId,
+      entityType: "SourceEntity",
+      versionNo: detail.versionNo,
+      state: detail.state,
+      payload: detail.payload ?? null,
+      relations: { hasField: (detail.fields ?? []).map((field) => field.assetId) },
+    })
+  }
+  const failed = new Set(options.failIds ?? [])
+  ontologyMocks.getAsset.mockImplementation(async (assetId: string) => {
+    if (failed.has(assetId)) {
+      return { status: "error", code: "E500", message: "detail unavailable", retryable: false }
+    }
+    const asset = assets.get(assetId)
+    return asset ? ok(asset) : { status: "error", code: "E404", message: "not found", retryable: false }
+  })
+}
+
 function installBaseMocks() {
   ontologyMocks.getModelCurrent.mockResolvedValue(
     ok({ modelVersion: 1, manifestHash: "sha256:abc", entryCount: 10, publishedAt: null }),
   )
-  ontologyMocks.listTables.mockResolvedValue(ok(page(TABLE_SUMMARIES)))
-  ontologyMocks.getTableDetail.mockImplementation(async (assetId: string) => {
-    const detail = TABLE_DETAILS[assetId]
-    return detail ? ok(detail) : { status: "error", code: "E500", message: "boom", retryable: false }
-  })
   ontologyMocks.listAssets.mockImplementation(async (params: { entityType?: string }) => {
+    if (params.entityType === "SourceEntity") return ok(page(TABLE_SUMMARIES))
     if (params.entityType === "Metric") {
       return ok(page([{ assetId: "metric:dw/gmv", entityType: "Metric", versionNo: 1, state: "published" }]))
     }
     return ok(page([]))
   })
-  ontologyMocks.getAsset.mockResolvedValue(
-    ok({
-      assetId: "metric:dw/gmv",
-      entityType: "Metric",
-      versionNo: 1,
-      state: "published",
-      payload: METRIC_PAYLOAD,
-      relations: {},
-    }),
-  )
+  installGetAsset({ tables: TABLE_DETAILS, extras: { "metric:dw/gmv": METRIC_ASSET } })
   ontologyMocks.listBusinessDomains.mockResolvedValue(
     ok(page([{ domainCode: "customer", name: "客户域", description: "客户主体与行为" }])),
   )
@@ -168,11 +221,10 @@ describe("model-load 装载（item/value 消费回归）", () => {
 
   it("详情读取失败的表记 E_TABLE_DETAIL_UNAVAILABLE，不阻断其他表", async () => {
     installBaseMocks()
-    ontologyMocks.getTableDetail.mockImplementation(async (assetId: string) => {
-      if (assetId === "table:c1/_unset/dw/orders") {
-        return { status: "error", code: "E500", message: "detail unavailable", retryable: false }
-      }
-      return ok(TABLE_DETAILS[assetId])
+    installGetAsset({
+      tables: TABLE_DETAILS,
+      extras: { "metric:dw/gmv": METRIC_ASSET },
+      failIds: ["table:c1/_unset/dw/orders"],
     })
     const result = await loadModel()
     expect(result.ok).toBe(true)
@@ -190,9 +242,10 @@ describe("model-load 关键词装载（两阶段：摘要全量、详情按需�
   it("keyword 大小写不敏感单表命中：详情只拉命中表，tableTotal 保留全库总数", async () => {
     installBaseMocks()
     const detailCalls: string[] = []
-    ontologyMocks.getTableDetail.mockImplementation(async (assetId: string) => {
-      detailCalls.push(assetId)
-      return ok(TABLE_DETAILS[assetId])
+    const baseGetAsset = ontologyMocks.getAsset.getMockImplementation()!
+    ontologyMocks.getAsset.mockImplementation(async (assetId: string, modelVersion?: number) => {
+      if (assetId in TABLE_DETAILS) detailCalls.push(assetId)
+      return baseGetAsset(assetId, modelVersion)
     })
 
     const result = await loadModel({ keyword: "CUSTOMER" })
@@ -240,15 +293,23 @@ describe("model-load 关键词装载（两阶段：摘要全量、详情按需�
       versionNo: 1,
       state: "published",
     }))
-    ontologyMocks.listTables.mockResolvedValue(ok(page(bulk, 70)))
-    ontologyMocks.getTableDetail.mockImplementation(async (assetId: string) =>
-      ok({
-        assetId,
-        versionNo: 1,
-        state: "published",
-        payload: { database: "dw", table: assetId.split("/").pop(), comment: "bulk" },
-        fields: [],
-      }),
+    const baseList = ontologyMocks.listAssets.getMockImplementation()!
+    ontologyMocks.listAssets.mockImplementation(async (params: { entityType?: string }) => {
+      if (params.entityType === "SourceEntity") return ok(page(bulk, 70))
+      return baseList(params)
+    })
+    const baseGetAsset = ontologyMocks.getAsset.getMockImplementation()!
+    ontologyMocks.getAsset.mockImplementation(async (assetId: string, modelVersion?: number) =>
+      assetId.startsWith("table:")
+        ? ok({
+            assetId,
+            entityType: "SourceEntity",
+            versionNo: 1,
+            state: "published",
+            payload: { database: "dw", table: assetId.split("/").pop(), comment: "bulk" },
+            relations: { hasField: [] },
+          })
+        : baseGetAsset(assetId, modelVersion),
     )
 
     const result = await loadModel()
@@ -263,14 +324,18 @@ describe("model-load 关键词装载（两阶段：摘要全量、详情按需�
 
   it("命中表 100% 无字段时记 E_TABLE_FIELDS_ALL_EMPTY（sanity 自检，防装载缺陷被误读为数据缺失）", async () => {
     installBaseMocks()
-    ontologyMocks.getTableDetail.mockImplementation(async (assetId: string) =>
-      ok({
-        assetId,
-        versionNo: 1,
-        state: "published",
-        payload: { database: "dw", table: assetId.split("/").pop(), comment: "no fields" },
-        fields: [],
-      }),
+    const baseGetAsset = ontologyMocks.getAsset.getMockImplementation()!
+    ontologyMocks.getAsset.mockImplementation(async (assetId: string, modelVersion?: number) =>
+      assetId.startsWith("table:")
+        ? ok({
+            assetId,
+            entityType: "SourceEntity",
+            versionNo: 1,
+            state: "published",
+            payload: { database: "dw", table: assetId.split("/").pop(), comment: "no fields" },
+            relations: { hasField: [] },
+          })
+        : baseGetAsset(assetId, modelVersion),
     )
 
     const result = await loadModel({ keyword: "customer" })
@@ -342,8 +407,8 @@ describe("model-load 检索装载（2026-11-27 统一检索）", () => {
   }
 
   function installRetrievalDetails() {
-    ontologyMocks.getTableDetail.mockImplementation(async (assetId: string) => {
-      const details: Record<string, unknown> = {
+    installGetAsset({
+      tables: {
         [ORDERS]: {
           assetId: ORDERS,
           versionNo: 1,
@@ -386,42 +451,36 @@ describe("model-load 检索装载（2026-11-27 统一检索）", () => {
             },
           ],
         },
-      }
-      const detail = details[assetId]
-      return detail ? ok(detail) : { status: "error", code: "E404", message: "not found", retryable: false }
-    })
-    ontologyMocks.getAsset.mockImplementation(async (assetId: string) => {
-      if (assetId === GMV) {
-        return ok({
+      },
+      extras: {
+        [GMV]: {
           assetId: GMV,
           entityType: "Metric",
           versionNo: 1,
           state: "published",
           payload: METRIC_PAYLOAD,
           relations: { fromField: [`${ORDERS}/amount`] },
-        })
-      }
-      if (assetId === CLEANING) {
-        return ok({
+        },
+        [CLEANING]: {
           assetId: CLEANING,
           entityType: "CleaningRule",
           versionNo: 1,
           state: "published",
           payload: { ruleCode: "amount_not_null", action: "非空校验" },
           relations: { appliesToField: [`${PRODUCT}/price`] },
-        })
-      }
-      return { status: "error", code: "E404", message: "not found", retryable: false }
+        },
+      },
     })
   }
 
   it("按需求检索后只读命中资产详情，并从指标/清洗关系补齐来源表", async () => {
     installBaseMocks()
     installRetrievalDetails()
-    const listTablesCalls: unknown[] = []
-    ontologyMocks.listTables.mockImplementation(async (params: unknown) => {
-      listTablesCalls.push(params)
-      return ok(page(TABLE_SUMMARIES))
+    const sourceListCalls: unknown[] = []
+    const baseList = ontologyMocks.listAssets.getMockImplementation()!
+    ontologyMocks.listAssets.mockImplementation(async (params: { entityType?: string }) => {
+      if (params.entityType === "SourceEntity") sourceListCalls.push(params)
+      return baseList(params)
     })
     ontologyMocks.searchResources.mockResolvedValue(
       retrievalResponse([item("table", ORDERS, "订单事实表"), item("table", CUSTOMER, "客户维度表", 0.86), item("metric", GMV, "成交总额"), item("cleaning", CLEANING, "amount_not_null")]),
@@ -432,7 +491,7 @@ describe("model-load 检索装载（2026-11-27 统一检索）", () => {
     if (!result.ok) return
 
     // 不再拉全量清单；详情仍按 assetId 读
-    expect(listTablesCalls).toHaveLength(0)
+    expect(sourceListCalls).toHaveLength(0)
     expect(result.model.tables.map((table) => table.name)).toEqual(["customer", "orders", "product"])
     const orders = result.model.tables.find((table) => table.name === "orders")!
     expect(orders.fields.map((field) => field.column)).toEqual(["amount"])
@@ -500,8 +559,10 @@ describe("model-load 检索装载（2026-11-27 统一检索）", () => {
   it("assetIds 钉定重载：只按 id 读详情，不重新检索、不拉清单", async () => {
     installBaseMocks()
     installRetrievalDetails()
-    ontologyMocks.listTables.mockImplementation(async () => {
-      throw new Error("pinned 模式不应拉清单")
+    const baseList = ontologyMocks.listAssets.getMockImplementation()!
+    ontologyMocks.listAssets.mockImplementation(async (params: { entityType?: string }) => {
+      if (params.entityType === "SourceEntity") throw new Error("pinned 模式不应拉清单")
+      return baseList(params)
     })
     const result = await loadModel({ assetIds: [CUSTOMER, GMV, CLEANING] })
     expect(result.ok).toBe(true)
@@ -517,25 +578,40 @@ describe("model-load 检索装载（2026-11-27 统一检索）", () => {
 describe("loadFromRun 检索范围回放", () => {
   it("按 run 里的 assetIds 重载，回挂 S0 检索摘要与告警，不重新检索", async () => {
     installBaseMocks()
-    ontologyMocks.getTableDetail.mockResolvedValue(
-      ok({
-        assetId: "table:c1/_unset/dw/customer",
-        versionNo: 1,
-        state: "published",
-        payload: { database: "dw", table: "customer", comment: "客户维度表" },
-        fields: [{ assetId: "table:c1/_unset/dw/customer/id", payload: { column: "id", type: "bigint" }, versionNo: 1, state: "published" }],
-      }),
-    )
-    ontologyMocks.getAsset.mockResolvedValue(
-      ok({
-        assetId: "metric:c1/_unset/dw/gmv",
-        entityType: "Metric",
-        versionNo: 1,
-        state: "published",
-        payload: { code: "GMV", name: "成交总额" },
-        relations: {},
-      }),
-    )
+    installGetAsset({
+      tables: {
+        "table:c1/_unset/dw/customer": {
+          assetId: "table:c1/_unset/dw/customer",
+          versionNo: 1,
+          state: "published",
+          payload: { database: "dw", table: "customer", comment: "客户维度表" },
+          fields: [
+            {
+              assetId: "table:c1/_unset/dw/customer/id",
+              payload: { column: "id", type: "bigint" },
+              versionNo: 1,
+              state: "published",
+            },
+          ],
+        },
+      },
+      extras: {
+        "metric:c1/_unset/dw/gmv": {
+          assetId: "metric:c1/_unset/dw/gmv",
+          entityType: "Metric",
+          versionNo: 1,
+          state: "published",
+          payload: { code: "GMV", name: "成交总额" },
+          relations: {},
+        },
+      },
+    })
+    const sourceListCalls: unknown[] = []
+    const baseList = ontologyMocks.listAssets.getMockImplementation()!
+    ontologyMocks.listAssets.mockImplementation(async (params: { entityType?: string }) => {
+      if (params.entityType === "SourceEntity") sourceListCalls.push(params)
+      return baseList(params)
+    })
     const { loadFromRun } = await import("./access")
     const state = {
       version: 2,
@@ -577,7 +653,7 @@ describe("loadFromRun 检索范围回放", () => {
     if (!loaded.ok) return
 
     expect(ontologyMocks.searchResources).not.toHaveBeenCalled()
-    expect(ontologyMocks.listTables).not.toHaveBeenCalled()
+    expect(sourceListCalls).toHaveLength(0)
     expect(loaded.model.tables.map((table) => table.name)).toEqual(["customer"])
     expect(loaded.model.metrics.map((metric) => metric.code)).toEqual(["GMV"])
     expect(loaded.model.retrieval?.status).toBe("RESOLVED")

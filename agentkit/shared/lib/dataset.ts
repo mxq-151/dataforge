@@ -5,16 +5,13 @@
  * - 快照自身不携带 quarantined / notCovered / unverifiedScope，必须与 manifest 成对判断；
  * - §5.2 硬要求：`entityCount == 实际返回数`、`meta.instanceVersion == snapshot.instanceVersion`，
  *   任一不一致整份读面按 `unknown` 处理，不得降级成「部分可用」；
- * - 数据集发现优先显式 `snapshotId`；未显式给出时先取最新 `succeeded` generation 的
- *   manifest.snapshotId，没有 generation 记录时兜底取「最近发布的快照」（面板手工发布，
- *   来源标 manual），并明确标注来源，避免把「最新」当成「本次 run 钉住的版本」。
+ * - 数据集发现优先显式 `snapshotId`；未显式给出时取「最近发布的快照」（面板发布，来源标
+ *   manual），并明确标注来源，避免把「最新」当成「本次 run 钉住的版本」。生成历史接口已随
+ *   ingest 下线，manifest 只能由调用方显式传入或快照自身携带。
  */
 import {
-  getGeneration,
   getSnapshot,
-  listGenerations,
   listSnapshots,
-  type GenerationVO,
   type JsonObject,
   type OntologyEntityVO,
   type OntologyResult,
@@ -56,7 +53,7 @@ export type DatasetManifest = {
   unverifiedScope: string[]
 }
 
-export type DatasetSource = "explicit" | "generation" | "manual"
+export type DatasetSource = "explicit" | "manual"
 
 export type DatasetStatus = "ok" | "partial" | "unknown"
 
@@ -80,7 +77,6 @@ export type OntologyDataset = {
   resolvedBy: DatasetSource
   generationId?: string
   releaseVersion?: string
-  generationStatus?: string
   entities: OntologyEntityVO[]
   manifest: DatasetManifest | null
   issues: DatasetIssue[]
@@ -97,11 +93,8 @@ export type OntologyDataset = {
 export type LoadDatasetOptions = {
   /** 显式数据版本；优先级最高，来源标记为 explicit。 */
   snapshotId?: string
-  /** 显式 generation；只在没有 snapshotId 时用于取 manifest。 */
-  generationId?: string
   /** 直接指定 manifest（随 run 上下文下发时使用）。 */
   manifest?: JsonObject | null
-  limitGenerations?: number
 }
 
 const KNOWN_TABLE_TYPES = new Set(["SourceEntity", "SourceTable"])
@@ -386,42 +379,6 @@ function buildDomains(
   return [...domains.values()].sort((a, b) => a.code.localeCompare(b.code))
 }
 
-async function pickGeneration(
-  projectKey: string,
-  limit: number,
-): Promise<OntologyResult<{ generation: GenerationVO; all: GenerationVO[] }>> {
-  const listed = await listGenerations(projectKey, limit)
-  if (listed.status !== "ok") return listed
-  const all = asArray<GenerationVO>(listed.data)
-  const succeeded = all
-    .filter((item) => item.status === "succeeded" && str(item.snapshotId))
-    .sort((a, b) => String(b.finishedAt ?? b.startedAt ?? "").localeCompare(String(a.finishedAt ?? a.startedAt ?? "")))
-  if (succeeded.length === 0) {
-    const failed = all.filter((item) => item.status === "failed").length
-    return {
-      status: "not_found",
-      code: "E_DATASET_NOT_FOUND",
-      message:
-        `projectKey=${projectKey} 没有成功发布的数据集（最近 ${all.length} 次生成中 ${failed} 次失败）。`
-        + "请先在平台触发本体生成并确认 status=succeeded，或显式传入 snapshotId。",
-      retryable: false,
-    }
-  }
-  return { status: "ok", data: { generation: succeeded[0], all }, raw: listed.raw }
-}
-
-/** 无 generation 可用时兜底查快照目录，并把两路检查结果合成一条可行动的错误。 */
-function datasetNotFoundMessage(
-  picked: { message: string },
-  manual: OntologyResult<SnapshotHeaderVO[]>,
-): string {
-  const snapshotNote = manual.status === "ok"
-    ? `快照目录里也没有已发布快照（${asArray<SnapshotHeaderVO>(manual.data).length} 条）。`
-    : `快照目录不可用（${manual.code}）。`
-  return `${picked.message}${snapshotNote}` +
-    "可在平台触发生成并等 status=succeeded，或在知识库本体面板点「发布快照」后重试。"
-}
-
 /**
  * 解析并装载数据集。
  *
@@ -442,45 +399,35 @@ export async function loadDataset(
   }
 
   let snapshotId = options.snapshotId?.trim() || undefined
-  let resolvedBy: DatasetSource = snapshotId ? "explicit" : "generation"
-  let generation: GenerationVO | undefined
-  let generationList: GenerationVO[] = []
+  let resolvedBy: DatasetSource = snapshotId ? "explicit" : "manual"
 
   if (!snapshotId) {
-    const picked = await pickGeneration(projectKey, options.limitGenerations ?? 20)
-    if (picked.status !== "ok") {
-      // 生成记录缺失 ≠ 没有数据：面板「发布快照」/ 手工 POST /snapshots 只固化快照、
-      // 不写 generation。兜底取最近发布的快照（来源标 manual），不要逼用户抄 snapshotId。
-      const manual = await listSnapshots(projectKey, 5)
-      const published = manual.status === "ok"
-        ? asArray<SnapshotHeaderVO>(manual.data)
-            .filter((item) => str(item.snapshotId))
-            .sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))
-        : []
-      const latest = published[0]
-      if (!latest) {
-        return {
-          status: "not_found",
-          code: "E_DATASET_NOT_FOUND",
-          message: datasetNotFoundMessage(picked, manual),
-          retryable: false,
-        }
-      }
-      snapshotId = str(latest.snapshotId)
-      resolvedBy = "manual"
-    } else {
-      generation = picked.data.generation
-      generationList = picked.data.all
-      snapshotId = str(generation.snapshotId)
-      if (!snapshotId) {
-        return {
-          status: "not_found",
-          code: "E_DATASET_NOT_FOUND",
-          message: `generation ${generation.generationId} 标记 succeeded 但没有 snapshotId`,
-          retryable: false,
-        }
+    const listed = await listSnapshots(projectKey, 5)
+    if (listed.status !== "ok") {
+      return {
+        status: "not_found",
+        code: "E_DATASET_NOT_FOUND",
+        message:
+          `projectKey=${projectKey} 没有可用的已发布快照，快照目录不可用（${listed.code}）。`
+          + "请先在知识库本体面板点「发布快照」后重试，或显式传入 snapshotId。",
+        retryable: false,
       }
     }
+    const published = asArray<SnapshotHeaderVO>(listed.data)
+      .filter((item) => str(item.snapshotId))
+      .sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))
+    const latest = published[0]
+    if (!latest) {
+      return {
+        status: "not_found",
+        code: "E_DATASET_NOT_FOUND",
+        message:
+          `projectKey=${projectKey} 没有可用的已发布快照（快照目录 ${published.length} 条）。`
+          + "请先在知识库本体面板点「发布快照」后重试，或显式传入 snapshotId。",
+        retryable: false,
+      }
+    }
+    snapshotId = str(latest.snapshotId)
   }
 
   const snapshotResult = await getSnapshot(snapshotId)
@@ -503,34 +450,8 @@ export async function loadDataset(
     }
   }
 
-  // manifest 与快照成对：显式快照也要找到对应 generation 才拿得到门禁信息。
-  let manifestRaw: JsonObject | null = options.manifest ? asObject(options.manifest) : null
-  if (!manifestRaw) {
-    const targetGenerationId =
-      options.generationId
-      ?? generation?.generationId
-      ?? generationList.find((item) => item.snapshotId === snapshot.snapshotId)?.generationId
-    if (targetGenerationId) {
-      const detail = await getGeneration(targetGenerationId)
-      if (detail.status === "ok" && detail.data) {
-        generation = generation ?? detail.data
-        manifestRaw = asObject(detail.data.manifest)
-      }
-    } else if (!generation) {
-      // 显式快照但没有 generation 线索：查一次最近列表，命中则取详情。
-      const listed = await listGenerations(projectKey, options.limitGenerations ?? 20)
-      if (listed.status === "ok") {
-        const match = asArray<GenerationVO>(listed.data).find((item) => item.snapshotId === snapshot.snapshotId)
-        if (match) {
-          const detail = await getGeneration(match.generationId)
-          if (detail.status === "ok" && detail.data) {
-            generation = detail.data
-            manifestRaw = asObject(detail.data.manifest)
-          }
-        }
-      }
-    }
-  }
+  // manifest 与快照成对：只有调用方显式传入时才做门禁判断。
+  const manifestRaw: JsonObject | null = options.manifest ? asObject(options.manifest) : null
 
   const manifest = parseManifest(manifestRaw)
   const entities = asArray<OntologyEntityVO>(snapshot.entities)
@@ -567,9 +488,8 @@ export async function loadDataset(
     instanceVersion: num(snapshot.instanceVersion) ?? null,
     entityCount: num(snapshot.entityCount) ?? null,
     resolvedBy,
-    generationId: manifest?.generationId ?? generation?.generationId,
-    releaseVersion: manifest?.releaseVersion ?? str(generation?.releaseVersion) ?? snapshotResult.meta?.releaseVersion,
-    generationStatus: generation?.status,
+    generationId: manifest?.generationId,
+    releaseVersion: manifest?.releaseVersion ?? snapshotResult.meta?.releaseVersion,
     entities,
     manifest,
     issues,

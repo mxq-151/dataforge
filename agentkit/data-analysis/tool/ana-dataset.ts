@@ -19,8 +19,7 @@ const def = tool({
   args: {
     projectKey: z.string().min(1).describe("项目 key"),
     question: z.string().min(1).describe("分析问题原文"),
-    snapshotId: z.string().optional().describe("显式快照；默认最新 succeeded generation"),
-    generationId: z.string().optional().describe("显式 generation（用于取 manifest 门禁）"),
+    snapshotId: z.string().optional().describe("显式快照；默认取最新已发布快照"),
     analysisType: z
       .enum(["trend", "compare", "attribution", "integrity", "reconcile", "profile"])
       .optional()
@@ -31,7 +30,6 @@ const def = tool({
       const root = context.directory
       const loaded = await loadForTool(args.projectKey, {
         snapshotId: args.snapshotId,
-        generationId: args.generationId,
       })
       if (!loaded.ok) return loaded.failure
       const dataset = loaded.dataset

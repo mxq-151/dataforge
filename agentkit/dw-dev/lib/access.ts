@@ -149,7 +149,6 @@ export async function loadForTool(projectKey: string, options: LoadDatasetOption
 export function loadFromRun(root: string, run: DwRun): Promise<LoadedDataset> {
   return loadForTool(run.projectKey, {
     snapshotId: run.source.snapshotId,
-    generationId: run.source.generationId,
   })
 }
 

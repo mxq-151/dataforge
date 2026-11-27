@@ -92,6 +92,7 @@
           "domainCodes",
           "evidencePath",
           "issues",
+          "loadedTables",
           "message",
           "model",
           "next",
