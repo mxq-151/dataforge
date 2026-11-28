@@ -567,7 +567,7 @@ export type AssetDetailVO = {
 
 export type ListAssetsParams = {
   entityType: string
-  /** latest=每资产 editHead（含草稿标注）；published=清单口径（缺省 latest）。 */
+  /** published=清单口径（缺省）；latest=每资产 editHead（含草稿标注）。 */
   scope?: "latest" | "published"
   /** published 口径可指定历史清单；缺省最新。 */
   modelVersion?: number

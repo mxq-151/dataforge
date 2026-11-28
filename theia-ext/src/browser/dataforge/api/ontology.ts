@@ -129,7 +129,7 @@ export interface SchemaReleaseVO {
 export interface ListAssetsParams {
   /** 资源类型（SourceEntity / SourceField / Metric / BusinessTerm…）。 */
   entityType: string;
-  /** latest=每资产 editHead；published=模型清单口径（默认 latest，页面用 published）。 */
+  /** published=清单口径（默认）；latest=每资产 editHead（含草稿标注）。 */
   scope?: 'latest' | 'published';
   /** published 口径可钉历史状态修订；缺省最新。 */
   modelVersion?: number;
