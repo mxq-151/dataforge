@@ -44,30 +44,22 @@ describe("buildRetrievalTerms", () => {
 })
 
 describe("toRetrievalSummary", () => {
-  it("按 kind 计数、保留证据并裁剪条数", () => {
-    const items = Array.from({ length: 35 }, (_, index) => ({
-      kind: index % 2 === 0 ? "table" : "metric",
+  it("按 entityType 归一 kind、计数并裁剪条数", () => {
+    const hits = Array.from({ length: 35 }, (_, index) => ({
       assetId: `table:c1/db/t${index}`,
-      displayName: `表${index}`,
+      assetVersion: 2,
+      entityType: index % 2 === 0 ? "SourceEntity" : "Metric",
+      name: `表${index}`,
       score: 0.9,
-      matchedBy: "name",
-      state: "published",
-      gaps: [],
-      evidence: { field: "name", snippet: `命中片段${index}`, path: [] },
     }))
     const summary = toRetrievalSummary(
       {
-        status: "RESOLVED",
-        items,
-        relaxed: ["env"],
-        tried: [{ layer: "L2", hits: 35, reason: "文本召回命中" }],
-        gaps: [],
-        next: ["用更具体的业务词"],
-        truncated: true,
-        scanCapped: false,
-        stale: false,
-        modelVersion: 3,
-        indexVersion: 3,
+        publishVersion: 3,
+        query: "客户",
+        hits,
+        relaxed: true,
+        tokenizerVersion: 1,
+        rankingVersion: 1,
       },
       ["客户"],
       "deep",
@@ -75,26 +67,39 @@ describe("toRetrievalSummary", () => {
     expect(summary.status).toBe("RESOLVED")
     expect(summary.counts).toEqual({ table: 18, metric: 17 })
     expect(summary.items).toHaveLength(30)
-    expect(summary.items[0].snippet).toBe("命中片段0")
-    expect(summary.relaxed).toEqual(["env"])
+    expect(summary.items[0].name).toBe("表0")
+    expect(summary.items[0].assetVersion).toBe(2)
+    expect(summary.relaxed).toBe(true)
     expect(summary.truncated).toBe(true)
+    expect(summary.publishVersion).toBe(3)
     expect(summary.terms).toEqual(["客户"])
   })
 
-  it("displayName 缺失时按 assetId 末段降级，不返回空名", () => {
+  it("name 缺失时按 assetId 末段降级，不返回空名", () => {
     const summary = toRetrievalSummary(
       {
-        status: "PARTIAL",
-        items: [{ kind: "table", assetId: "table:c1/db/orders", score: 0.8, gaps: ["displayNameUnresolved"] }],
-        truncated: false,
-        scanCapped: false,
-        stale: false,
+        publishVersion: 1,
+        query: "订单",
+        hits: [{ assetId: "table:c1/db/orders", assetVersion: 1, entityType: "SourceEntity", name: null, score: 0.8 }],
+        relaxed: false,
+        tokenizerVersion: 1,
+        rankingVersion: 1,
       },
       [],
       "fast",
     )
     expect(summary.items[0].name).toBe("orders")
-    expect(summary.items[0].gaps).toEqual(["displayNameUnresolved"])
+  })
+
+  it("无命中即 NOT_FOUND，并给出可操作的 next", () => {
+    const summary = toRetrievalSummary(
+      { publishVersion: 1, query: "不存在", hits: [], relaxed: false, tokenizerVersion: 1, rankingVersion: 1 },
+      ["不存在"],
+      "fast",
+    )
+    expect(summary.status).toBe("NOT_FOUND")
+    expect(summary.gaps.length).toBeGreaterThan(0)
+    expect(summary.next.length).toBeGreaterThan(0)
   })
 })
 
@@ -102,38 +107,40 @@ describe("assetIdsOf / fieldParentTables / pinnedRetrievalSummary", () => {
   it("按 kind 提取 assetId 并去重保序", () => {
     const ids = assetIdsOf(
       {
-        status: "RESOLVED",
-        items: [
-          { kind: "table", assetId: "table:a", score: 1 },
-          { kind: "metric", assetId: "metric:x", score: 1 },
-          { kind: "table", assetId: "table:a", score: 1 },
-          { kind: "cleaning", assetId: "cleaning:z", score: 1 },
+        publishVersion: 1,
+        query: "",
+        hits: [
+          { assetId: "table:a", assetVersion: 1, entityType: "SourceEntity", score: 1 },
+          { assetId: "metric:x", assetVersion: 1, entityType: "Metric", score: 1 },
+          { assetId: "table:a", assetVersion: 1, entityType: "SourceEntity", score: 1 },
+          { assetId: "cleaning:z", assetVersion: 1, entityType: "CleaningRule", score: 1 },
         ],
-        truncated: false,
-        scanCapped: false,
-        stale: false,
+        relaxed: false,
+        tokenizerVersion: 1,
+        rankingVersion: 1,
       },
       ["table", "metric"],
     )
     expect(ids).toEqual(["table:a", "metric:x"])
   })
 
-  it("字段命中归并到父表：行为事实表靠外键字段注释召回（req-20261127-153955-ugx3 教训）", () => {
+  it("字段命中归并到父表：行为事实表靠外键字段注释召回", () => {
     const parents = fieldParentTables({
-      status: "RESOLVED",
-      items: [
+      publishVersion: 1,
+      query: "",
+      hits: [
         // 字段 assetId 沿用父表 `table:` 前缀（SourceField entityId = 父表 id + /{column}），
-        // 不是 `field:` 前缀——req-20261127-160417-6duj 实测按 field: 处理会拼出 table:table: 双前缀。
-        { kind: "table", assetId: "table:c1/cat/db/customer", score: 0.7 },
-        { kind: "field", assetId: "table:c1/cat/db/store_sales/ss_customer_sk", score: 0.542 },
-        { kind: "field", assetId: "table:c1/cat/db/store_sales/ss_sold_date_sk", score: 0.4 },
-        { kind: "field", assetId: "table:c1/cat/db/web_sales/ws_bill_customer_sk", score: 0.542 },
-        { kind: "field", assetId: "table:c1/cat/db/bad", score: 0.9 }, // 段数不足：不归并
-        { kind: "field", assetId: "", score: 0.9 }, // 空 id：跳过
+        // 不是 `field:` 前缀——按 field: 处理会拼出 table:table: 双前缀。
+        { assetId: "table:c1/cat/db/customer", assetVersion: 1, entityType: "SourceEntity", score: 0.7 },
+        { assetId: "table:c1/cat/db/store_sales/ss_customer_sk", assetVersion: 1, entityType: "SourceField", score: 0.542 },
+        { assetId: "table:c1/cat/db/store_sales/ss_sold_date_sk", assetVersion: 1, entityType: "SourceField", score: 0.4 },
+        { assetId: "table:c1/cat/db/web_sales/ws_bill_customer_sk", assetVersion: 1, entityType: "SourceField", score: 0.542 },
+        { assetId: "table:c1/cat/db/bad", assetVersion: 1, entityType: "SourceField", score: 0.9 }, // 段数不足：不归并
+        { assetId: "", assetVersion: 1, entityType: "SourceField", score: 0.9 }, // 空 id：跳过
       ],
-      truncated: false,
-      scanCapped: false,
-      stale: false,
+      relaxed: false,
+      tokenizerVersion: 1,
+      rankingVersion: 1,
     })
     expect(parents).toEqual(["table:c1/cat/db/store_sales", "table:c1/cat/db/web_sales"])
   })

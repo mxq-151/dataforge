@@ -1,7 +1,7 @@
 /**
  * S0：锁定数据版本并创建分析 run。
  *
- * 只读快照；门禁 unknown 直接拒绝，partial 允许但把未验证范围带进报告。
+ * 只读发布版；门禁 unknown 直接拒绝，partial 允许但把未验证范围带进报告。
  */
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
@@ -15,11 +15,11 @@ import { createRun, datasetSummaryOf, evidenceDir, runDir } from "../lib/state"
 
 const def = tool({
   description:
-    "S0：装载本体发布快照并创建数据分析 run（只读）。返回主题域、指标数量与数据版本；不执行任何查询。",
+    "S0：装载本体发布版并创建数据分析 run（只读）。返回主题域、指标数量与数据版本；不执行任何查询。",
   args: {
     projectKey: z.string().min(1).describe("项目 key"),
     question: z.string().min(1).describe("分析问题原文"),
-    snapshotId: z.string().optional().describe("显式快照；默认取最新已发布快照"),
+    publishVersion: z.number().int().positive().optional().describe("显式钉定发布版；默认取 /state/current 的当前发布版"),
     analysisType: z
       .enum(["trend", "compare", "attribution", "integrity", "reconcile", "profile"])
       .optional()
@@ -29,17 +29,17 @@ const def = tool({
     try {
       const root = context.directory
       const loaded = await loadForTool(args.projectKey, {
-        snapshotId: args.snapshotId,
+        publishVersion: args.publishVersion,
       })
       if (!loaded.ok) return loaded.failure
       const dataset = loaded.dataset
       if (dataset.integrity !== "ok") {
-        return toolFail("E_DATASET_UNUSABLE", `快照 ${dataset.snapshotId} 未通过完整性断言`, {
+        return toolFail("E_DATASET_UNUSABLE", `发布版 v${dataset.publishVersion} 未通过完整性断言`, {
           blockers: datasetBlockers(dataset),
         })
       }
       if (dataset.status === "unknown") {
-        return toolFail("E_DATASET_UNGATED", `快照 ${dataset.snapshotId} 门禁状态 unknown，结论不可采信`, {
+        return toolFail("E_DATASET_UNGATED", `发布版 v${dataset.publishVersion} 门禁状态 unknown，结论不可采信`, {
           blockers: datasetBlockers(dataset),
           warnings: datasetWarnings(dataset),
         })

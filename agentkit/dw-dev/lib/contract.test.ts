@@ -9,7 +9,7 @@ describe("dw-dev contract", () => {
   it("projects tables, metrics, delivery objects from the ontology snapshot", () => {
     const contract = buildContract(dataset, domain, "销售")
     expect(contract.projectKey).toBe("proj")
-    expect(contract.snapshotId).toBe("snap-1")
+    expect(contract.publishVersion).toBe(7)
     expect(contract.domain).toMatchObject({ code: "sales", dirName: "销售", db: "dw" })
     expect(contract.tables.map((table) => table.display)).toEqual(["dw.customers", "dw.orders"])
     expect(contract.tables.find((table) => table.table === "orders")?.fields.map((field) => field.column)).toEqual([

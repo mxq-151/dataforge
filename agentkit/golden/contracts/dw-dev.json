@@ -50,12 +50,12 @@
       },
       {
         "name": "dw-dataset",
-        "description": "G1：装载本体发布快照并创建数仓开发 run。优先用 --req requirement-docs/{domain}（读 req-doc handoff v2），也可给 projectKey + domainCode。只读，不写本体。",
+        "description": "G1：装载本体发布版并创建数仓开发 run。优先用 --req requirement-docs/{domain}（读 req-doc handoff v2），也可给 projectKey + domainCode。只读，不写本体。",
         "args": [
           "projectKey",
           "req",
           "domainCode",
-          "snapshotId"
+          "publishVersion"
         ],
         "returns": [
           "blockers",

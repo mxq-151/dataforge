@@ -29,9 +29,9 @@ export type ReopenState = {
 } | null
 
 export type DwSource = {
-  snapshotId: string
+  publishVersion: number
   generationId?: string
-  instanceVersion: number | null
+  contentHash: string | null
   releaseVersion?: string
   datasetStatus: string
   integrity: string
@@ -136,9 +136,9 @@ export function createRun(
     createdAt: now,
     updatedAt: now,
     source: {
-      snapshotId: input.dataset.snapshotId,
+      publishVersion: input.dataset.publishVersion,
       generationId: input.dataset.generationId,
-      instanceVersion: input.dataset.instanceVersion,
+      contentHash: input.dataset.contentHash,
       releaseVersion: input.dataset.releaseVersion,
       datasetStatus: input.dataset.status,
       integrity: input.dataset.integrity,
@@ -161,8 +161,8 @@ export function createRun(
     projectKey: input.projectKey,
     domainCode: input.domainCode,
     dirName: input.dirName,
-    snapshotId: input.dataset.snapshotId,
-    instanceVersion: input.dataset.instanceVersion,
+    publishVersion: input.dataset.publishVersion,
+    contentHash: input.dataset.contentHash,
     status: "running",
   })
   upsertIndexRun(root, runId, "dw-dev", undefined, { active: true })
@@ -217,9 +217,9 @@ export function isFrozen(run: DwRun | null): boolean {
 export function datasetSummaryOf(run: DwRun): Record<string, unknown> {
   return {
     projectKey: run.projectKey,
-    snapshotId: run.source.snapshotId,
+    publishVersion: run.source.publishVersion,
     generationId: run.source.generationId ?? null,
-    instanceVersion: run.source.instanceVersion,
+    contentHash: run.source.contentHash,
     releaseVersion: run.source.releaseVersion ?? null,
     status: run.source.datasetStatus,
     integrity: run.source.integrity,
@@ -230,9 +230,9 @@ export function datasetSummaryOf(run: DwRun): Record<string, unknown> {
 
 export function sourceOfDataset(dataset: OntologyDataset, extra: Partial<DwSource> = {}): DwSource {
   return {
-    snapshotId: dataset.snapshotId,
+    publishVersion: dataset.publishVersion,
     generationId: dataset.generationId,
-    instanceVersion: dataset.instanceVersion,
+    contentHash: dataset.contentHash,
     releaseVersion: dataset.releaseVersion,
     datasetStatus: dataset.status,
     integrity: dataset.integrity,

@@ -1,4 +1,4 @@
-/** S1：在本体快照内做关键词检索（离线，不访问后端）。 */
+/** S1：在本体发布版内做关键词检索（离线，不访问后端）。 */
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
@@ -9,7 +9,7 @@ import { getRun } from "../lib/state"
 
 const def = tool({
   description:
-    "S1：按关键词/类型/域检索本体实体（指标、维度、来源表、交付对象、分析场景、目标等）。离线检索快照，不访问后端。",
+    "S1：按关键词/类型/域检索本体实体（指标、维度、来源表、交付对象、分析场景、目标等）。离线检索发布版实体，不访问后端。",
   args: {
     runId: z.string().min(1).describe("ana-dataset 返回的 runId"),
     query: z.string().optional().describe("关键词（空格分词）；不传则列出核心实体"),

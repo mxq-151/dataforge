@@ -34,11 +34,11 @@
       },
       {
         "name": "ana-dataset",
-        "description": "S0：装载本体发布快照并创建数据分析 run（只读）。返回主题域、指标数量与数据版本；不执行任何查询。",
+        "description": "S0：装载本体发布版并创建数据分析 run（只读）。返回主题域、指标数量与数据版本；不执行任何查询。",
         "args": [
           "projectKey",
           "question",
-          "snapshotId",
+          "publishVersion",
           "analysisType"
         ],
         "returns": [
@@ -133,7 +133,7 @@
       },
       {
         "name": "ana-search",
-        "description": "S1：按关键词/类型/域检索本体实体（指标、维度、来源表、交付对象、分析场景、目标等）。离线检索快照，不访问后端。",
+        "description": "S1：按关键词/类型/域检索本体实体（指标、维度、来源表、交付对象、分析场景、目标等）。离线检索发布版实体，不访问后端。",
         "args": [
           "runId",
           "query",

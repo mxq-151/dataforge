@@ -1,13 +1,13 @@
 /**
- * 资源装载（assets-load，2026-11-27 检索优先读面）。
+ * 资源装载（assets-load，2026-11-28 v2 检索优先读面）。
  *
  * 数据来源优先级：
  * 1. `assetIds`（run 重载）：S0 已钉定资源，只按 id 读详情，保证同一 run 内不漂移；
- * 2. `query` / `keywords`（新需求）：`POST /ontology/v1/retrieval/search` 按需求召回
- *    表/指标/清洗规则（L1 术语 + L2 文本 + deep 一跳关系），再按 assetId 读全，
+ * 2. `query` / `keywords`（新需求）：`POST /ontology/v2/retrieval/search` 按需求召回
+ *    已发布资产（hits 含 entityType/assetVersion），再按 assetId 读全，
  *    并从指标的 fromField、清洗规则的 appliesToField 扩展来源表；
- * 3. 旧路径（keyword / 全量）：`/assets` 的 SourceEntity 分页清单 + 本地
- *    cluster/db/keyword 过滤 + 逐表 `/assets?assetId` 读详情（字段按 hasField 逐资产读）。
+ * 3. 旧路径（keyword / 全量）：`/v2/assets` 的 SourceEntity 分页清单 + 本地
+ *    cluster/db/keyword 过滤 + 逐表 `/v2/assets?assetId` 读详情（字段按 hasField 逐资产读）。
  *
  * 任何缺失/截断都进 `issues` 显式暴露，不编造表、列、指标或口径。检索不可用时
  * 回退到旧路径并记 warning（不能因为检索层故障让写文档整体失败）。
@@ -26,10 +26,10 @@ import {
   type BusinessProcessVO,
   type BusinessTermSummaryVO,
   type JsonObject,
-  type StateRevisionVO,
+  type PublishStateVO,
   type OntologyResult,
   type PageVO,
-  type RetrievalSearchVO,
+  type SearchResultVO,
 } from "../../shared/lib/ontology"
 import {
   assetIdsOf,
@@ -72,7 +72,7 @@ export type TableModel = {
   comment?: string
   kind?: string
   state: string
-  versionNo: number
+  assetVersion: number
   fields: FieldModel[]
 }
 
@@ -100,7 +100,7 @@ export type MetricModel = {
   sourceFields: string[]
   computation: ComputationModel
   state: string
-  versionNo: number
+  assetVersion: number
   payload: JsonObject
   relations: Record<string, string[]>
 }
@@ -110,14 +110,14 @@ export type CleaningRuleModel = {
   /** CleaningRule / CleaningVersion：检索只回 kind=cleaning，靠详情区分。 */
   entityType?: string
   state: string
-  versionNo: number
+  assetVersion: number
   payload: JsonObject
 }
 
 export type TaskModel = {
   assetId: string
   state: string
-  versionNo: number
+  assetVersion: number
   jobId?: JsonObject
   reads: string[]
   writes: string[]
@@ -142,9 +142,9 @@ export type ModelScopeFilters = {
 
 export type OntologyModel = {
   modelVersion: number
-  manifestHash?: string | null
+  contentHash?: string | null
   publishedAt?: string | null
-  entryCount?: number | null
+  assetCount?: number | null
   /** 本次装载的过滤/检索条件（文档头与 handoff 展示用）。 */
   filters: ModelScopeFilters
   tables: TableModel[]
@@ -361,7 +361,7 @@ function computationOf(payload: JsonObject): ComputationModel {
 
 type TableDetailLike = {
   assetId: string
-  versionNo: number
+  assetVersion: number
   state: string
   payload?: JsonObject | null
   fields: Array<{ assetId: string; payload?: JsonObject | null }>
@@ -379,7 +379,7 @@ function tableModelOf(detail: TableDetailLike): TableModel {
     comment: str(payload.comment) ?? str(payload.name),
     kind: str(payload.tableKind) ?? str(payload.kind),
     state: detail.state,
-    versionNo: detail.versionNo,
+    assetVersion: detail.assetVersion,
     fields: (detail.fields ?? []).map(fieldModel),
   }
 }
@@ -409,7 +409,7 @@ function metricModel(detail: AssetDetailVO): MetricModel {
     sourceFields: arr(payload.fields),
     computation: computationOf(payload),
     state: detail.state,
-    versionNo: detail.versionNo,
+    assetVersion: detail.assetVersion,
     payload,
     relations,
   }
@@ -420,7 +420,7 @@ function cleaningModelOf(detail: AssetDetailVO): CleaningRuleModel {
     assetId: detail.assetId,
     entityType: detail.entityType,
     state: detail.state,
-    versionNo: detail.versionNo,
+    assetVersion: detail.assetVersion,
     payload: obj(detail.payload),
   }
 }
@@ -431,7 +431,7 @@ function taskModel(detail: AssetDetailVO): TaskModel {
   return {
     assetId: detail.assetId,
     state: detail.state,
-    versionNo: detail.versionNo,
+    assetVersion: detail.assetVersion,
     jobId: Object.keys(jobId).length > 0 ? jobId : undefined,
     reads: arr(payload.reads),
     writes: arr(payload.writes),
@@ -487,7 +487,7 @@ async function fetchTableDetails(
     const fields: Array<{ assetId: string; payload?: JsonObject | null }> = fieldRows
     return {
       assetId,
-      versionNo: detail.versionNo,
+      assetVersion: detail.assetVersion,
       state: detail.state,
       payload: detail.payload ?? null,
       fields,
@@ -579,7 +579,7 @@ async function loadTypedAssets(
 ): Promise<{ summaries: AssetSummaryVO[]; total: number; details: Map<string, AssetDetailVO> }> {
   const paged = await pageAll<AssetSummaryVO>(
     (current, size) =>
-      listAssets({ entityType, scope: "published", modelVersion, current, size }),
+      listAssets({ entityType, scope: "published", publishVersion: modelVersion, current, size }),
     max,
   )
   if ("error" in paged) {
@@ -660,7 +660,7 @@ async function loadCatalogScope(
       listAssets({
         entityType: "SourceEntity",
         scope: "published",
-        modelVersion,
+        publishVersion: modelVersion,
         current: current_,
         size,
       }),
@@ -750,7 +750,7 @@ async function loadCatalogScope(
     assetId: summary.assetId,
     entityType: "CleaningRule",
     state: summary.state,
-    versionNo: summary.versionNo,
+    assetVersion: summary.assetVersion,
     payload: obj(cleaning.details.get(summary.assetId)?.payload),
   }))
 
@@ -769,7 +769,6 @@ async function loadCatalogScope(
 /** 需求检索路径：召回表/指标/清洗规则 → 按 id 读全 → 扩展指标与清洗的来源表。 */
 async function loadRetrievalScope(
   options: LoadModelOptions,
-  current: StateRevisionVO,
   modelVersion: number,
   issues: ModelIssue[],
 ): Promise<ScopeData> {
@@ -787,15 +786,12 @@ async function loadRetrievalScope(
     return emptyScope()
   }
 
+  // v2 检索只接受单条 query：把归一后的业务词用空格拼起来（后端自行 AND→OR 降级）。
+  // 不限定 entityType，让表/字段/指标/清洗规则一起参与召回；字段命中由 fieldParentTables 归并回父表。
   const result = await searchResources({
-    keywords: terms,
-    // field 参与召回：表注释常不含业务对象词（「门店渠道销售事实表」无「客户」），
-    // 外键字段注释才有（「账单客户代理键（customer）」）；命中字段由 fieldParentTables 归并回父表。
-    kinds: ["table", "metric", "cleaning", "field"],
-    mode,
+    query: terms.join(" "),
+    publishVersion: modelVersion,
     limit: Math.max(1, Math.min(options.retrievalLimit ?? DEFAULT_RETRIEVAL_LIMIT, 50)),
-    explain: true,
-    ...(modelVersion === current.stateRevision ? { filters: { modelVersion } } : {}),
   })
 
   if (result.status !== "ok") {
@@ -814,7 +810,7 @@ async function loadRetrievalScope(
     return fallback
   }
 
-  const vo: RetrievalSearchVO = result.data
+  const vo: SearchResultVO = result.data
   const summary = toRetrievalSummary(vo, terms, mode)
 
   if (options.keyword?.trim() || options.cluster?.trim() || options.database?.trim()) {
@@ -933,22 +929,23 @@ async function loadRetrievalScope(
 async function loadPinnedScope(
   assetIds: string[],
   options: LoadModelOptions,
+  modelVersion: number,
   issues: ModelIssue[],
 ): Promise<ScopeData> {
   const tableIds = assetIds.filter((id) => id.startsWith("table:"))
   const metricIds = assetIds.filter((id) => id.startsWith("metric:"))
   const otherIds = assetIds.filter((id) => !id.startsWith("table:") && !id.startsWith("metric:"))
 
-  const tables = await fetchTableDetails(tableIds, issues, "E_TABLE_DETAIL_UNAVAILABLE", options.modelVersion)
+  const tables = await fetchTableDetails(tableIds, issues, "E_TABLE_DETAIL_UNAVAILABLE", modelVersion)
   tables.sort((a, b) => a.display.localeCompare(b.display))
-  const metricDetails = await fetchAssetDetails(metricIds, issues, "E_METRIC_DETAIL_UNAVAILABLE", options.modelVersion)
+  const metricDetails = await fetchAssetDetails(metricIds, issues, "E_METRIC_DETAIL_UNAVAILABLE", modelVersion)
   const metrics = metricIds
     .map((id) => metricDetails.get(id))
     .filter((detail): detail is AssetDetailVO => Boolean(detail))
     .map(metricModel)
     .sort((a, b) => a.code.localeCompare(b.code))
 
-  const otherDetails = await fetchAssetDetails(otherIds, issues, "E_ASSET_DETAIL_UNAVAILABLE", options.modelVersion)
+  const otherDetails = await fetchAssetDetails(otherIds, issues, "E_ASSET_DETAIL_UNAVAILABLE", modelVersion)
   const cleaningRules: CleaningRuleModel[] = []
   for (const id of otherIds) {
     const detail = otherDetails.get(id)
@@ -991,39 +988,13 @@ function countsOf(scope: ScopeData): Record<string, number> {
   }
 }
 
-/** 五态 → issues：状态必须显式暴露，不能把 AMBIGUOUS/NOT_FOUND 当成功静默处理。 */
+/** 命中/未命中 → issues：状态必须显式暴露，不能把 NOT_FOUND 当成功静默处理。 */
 function applyRetrievalStatusIssues(
-  vo: RetrievalSearchVO,
+  vo: SearchResultVO,
   summary: RetrievalRunSummary,
   issues: ModelIssue[],
 ): void {
-  if (vo.status === "AMBIGUOUS") {
-    const names = (vo.candidates ?? [])
-      .slice(0, 5)
-      .map((item) => item.displayName || item.assetId)
-      .join("、")
-    issues.push({
-      code: "E_RETRIEVAL_AMBIGUOUS",
-      severity: "warning",
-      message: `检索命中多个同分候选，范围未收敛：${names || "见 retrieval.candidates"}。写文档前应向用户确认目标对象（或在第 9 章登记口径歧义）。`,
-    })
-  }
-  if (vo.status === "PARTIAL") {
-    const gaps = summary.gaps.length > 0 ? summary.gaps.join("、") : "命中项存在缺口"
-    issues.push({
-      code: "E_RETRIEVAL_PARTIAL",
-      severity: "warning",
-      message: `检索结果不完整（${gaps}）；相关章节必须按缺口转述，不得补全。`,
-    })
-  }
-  if (vo.status === "UNMAPPED") {
-    issues.push({
-      code: "E_RETRIEVAL_UNMAPPED",
-      severity: "warning",
-      message: "本体未建模该业务对象（UNMAPPED）；只能按用户需求写「拟新增」，不得写成已有资产。",
-    })
-  }
-  if (vo.status === "NOT_FOUND") {
+  if (summary.status === "NOT_FOUND") {
     const tried = summary.terms.length > 0 ? summary.terms.join("、") : "无"
     const next = summary.next.length > 0 ? summary.next.join("；") : "请补充业务词后重试"
     issues.push({
@@ -1033,25 +1004,18 @@ function applyRetrievalStatusIssues(
     })
     return
   }
-  if (vo.relaxed && vo.relaxed.length > 0) {
+  if (vo.relaxed) {
     issues.push({
       code: "E_RETRIEVAL_RELAXED",
       severity: "warning",
-      message: `检索放宽了结构过滤（${vo.relaxed.join("、")}）才命中；范围可能包含其他环境/分层/业务域的资产，需在文档中说明。`,
+      message: "AND 检索无结果，已降级为 OR 召回才命中；范围可能包含弱相关资产，需在文档中说明。",
     })
   }
-  if (vo.stale) {
-    issues.push({
-      code: "E_RETRIEVAL_INDEX_STALE",
-      severity: "warning",
-      message: "检索索引落后于当前状态修订（stale=true），命中可能不是最新发布清单；关键资产请用 req-context/req-query 复核。",
-    })
-  }
-  if (vo.truncated || vo.scanCapped) {
+  if (summary.truncated) {
     issues.push({
       code: "E_RETRIEVAL_TRUNCATED",
       severity: "warning",
-      message: `检索结果被截断（truncated=${Boolean(vo.truncated)}，scanCapped=${Boolean(vo.scanCapped)}）；请收窄业务词或提高 retrievalLimit 后重试。`,
+      message: `检索命中 ${vo.hits.length} 条，摘要只保留前 ${summary.items.length} 条；请收窄业务词或提高 retrievalLimit 后重试。`,
     })
   }
 }
@@ -1069,7 +1033,7 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     return {
       ok: false,
       code: currentResult.code || "E_MODEL_UNAVAILABLE",
-      message: `读取当前状态修订失败：${currentResult.message}。请确认后端可用且已在平台发布过状态修订。`,
+      message: `读取当前发布版本失败：${currentResult.message}。请确认后端可用且已在平台发布过本体。`,
       retryable: currentResult.retryable,
     }
   }
@@ -1077,45 +1041,37 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     return {
       ok: false,
       code: "E_MODEL_EMPTY",
-      message: "读取当前状态修订返回空数据：请先补录库表/指标并在平台发布状态修订以固化清单。",
+      message: "读取当前发布版本返回空数据：请先补录库表/指标并在平台发布本体以固化清单。",
       retryable: true,
     }
   }
-  const current: StateRevisionVO = currentResult.data
-  const modelVersion = options.modelVersion ?? current.stateRevision
+  const current: PublishStateVO = currentResult.data
+  const modelVersion = options.modelVersion ?? current.publishVersion
   if (!modelVersion || modelVersion <= 0) {
     return {
       ok: false,
       code: "E_MODEL_EMPTY",
-      message: "后端还没有任何状态修订：请先补录库表/指标并在平台发布状态修订以固化清单。",
+      message: "后端还没有任何成功发布版本：请先补录库表/指标并在平台发布本体以固化清单。",
       retryable: false,
     }
   }
-  if (options.modelVersion && options.modelVersion !== current.stateRevision) {
+  if (options.modelVersion && options.modelVersion !== current.publishVersion) {
     issues.push({
       code: "E_PINNED_HISTORY",
       severity: "warning",
-      message: `钉定历史清单 modelVersion=${options.modelVersion}（当前 ${current.stateRevision}）；库表详情不支持历史版本，字段按 readHead 返回。`,
+      message: `钉定历史发布版 publishVersion=${options.modelVersion}（当前 ${current.publishVersion}）；资产详情按该发布版读取，不会漂移到最新。`,
     })
   }
 
   const assetIds = (options.assetIds ?? []).map((id) => id.trim()).filter(Boolean)
   const wantsRetrieval = Boolean(options.query?.trim() || options.keywords?.length)
-  const historyPin = Boolean(options.modelVersion && options.modelVersion !== current.stateRevision)
 
   let scope: ScopeData
   try {
     if (assetIds.length > 0) {
-      scope = await loadPinnedScope(assetIds, options, issues)
-    } else if (wantsRetrieval && historyPin) {
-      issues.push({
-        code: "E_RETRIEVAL_VERSION_UNSUPPORTED",
-        severity: "warning",
-        message: `历史状态修订 ${options.modelVersion} 没有检索索引（P0 只索引当前版本 ${current.stateRevision}）；本次按全量清单装载。`,
-      })
-      scope = await loadCatalogScope(options, modelVersion, issues)
+      scope = await loadPinnedScope(assetIds, options, modelVersion, issues)
     } else if (wantsRetrieval) {
-      scope = await loadRetrievalScope(options, current, modelVersion, issues)
+      scope = await loadRetrievalScope(options, modelVersion, issues)
     } else {
       scope = await loadCatalogScope(options, modelVersion, issues)
     }
@@ -1200,9 +1156,9 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     ok: true,
     model: {
       modelVersion,
-      manifestHash: current.manifestHash,
-      publishedAt: null,
-      entryCount: current.entryCount,
+      contentHash: current.contentHash,
+      publishedAt: current.publishedAt ?? null,
+      assetCount: current.assetCount,
       filters: {
         keyword: options.keyword?.trim() || undefined,
         cluster: options.cluster?.trim() || undefined,
@@ -1238,9 +1194,9 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
 export function modelSummary(model: OntologyModel): JsonObject {
   return {
     modelVersion: model.modelVersion,
-    manifestHash: model.manifestHash ?? null,
+    contentHash: model.contentHash ?? null,
     publishedAt: model.publishedAt ?? null,
-    entryCount: model.entryCount ?? null,
+    assetCount: model.assetCount ?? null,
     filters: model.filters ?? {},
     scope: model.filters?.scope ?? "catalog",
     tableTotal: model.tableTotal,

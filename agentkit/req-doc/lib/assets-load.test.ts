@@ -32,19 +32,19 @@ function ok<T>(data: T) {
 }
 
 const TABLE_SUMMARIES = [
-  { assetId: "table:c1/_unset/dw/customer", entityType: "SourceEntity", versionNo: 1, state: "published" },
-  { assetId: "table:c1/_unset/dw/orders", entityType: "SourceEntity", versionNo: 1, state: "published" },
+  { assetId: "table:c1/_unset/dw/customer", entityType: "SourceEntity", assetVersion: 1, state: "published" },
+  { assetId: "table:c1/_unset/dw/orders", entityType: "SourceEntity", assetVersion: 1, state: "published" },
 ]
 
 type TableFixture = {
   assetId: string
-  versionNo: number
+  assetVersion: number
   state: string
   payload?: Record<string, unknown> | null
   fields?: Array<{
     assetId: string
     payload?: Record<string, unknown> | null
-    versionNo: number
+    assetVersion: number
     state: string
   }>
 }
@@ -52,14 +52,14 @@ type TableFixture = {
 type TestAsset = {
   assetId: string
   entityType: string
-  versionNo: number
+  assetVersion: number
   state: string
   payload?: Record<string, unknown> | null
   relations: Record<string, unknown>
   fields?: Array<{
     assetId: string
     entityType?: string
-    versionNo: number
+    assetVersion: number
     state: string
     contentHash?: string | null
     payload?: Record<string, unknown> | null
@@ -69,34 +69,34 @@ type TestAsset = {
 const TABLE_DETAILS: Record<string, TableFixture> = {
   "table:c1/_unset/dw/customer": {
     assetId: "table:c1/_unset/dw/customer",
-    versionNo: 1,
+    assetVersion: 1,
     state: "published",
     payload: { database: "dw", table: "customer", comment: "客户维度表", tableKind: "dim" },
     fields: [
       {
         assetId: "table:c1/_unset/dw/customer/customer_id",
         payload: { column: "customer_id", type: "bigint", comment: "客户ID", isPrimaryKey: true, ordinal: 1, nullable: false },
-        versionNo: 1,
+        assetVersion: 1,
         state: "published",
       },
       {
         assetId: "table:c1/_unset/dw/customer/gender",
         payload: { column: "gender", type: "string", comment: "性别", ordinal: 2, nullable: true },
-        versionNo: 1,
+        assetVersion: 1,
         state: "published",
       },
     ],
   },
   "table:c1/_unset/dw/orders": {
     assetId: "table:c1/_unset/dw/orders",
-    versionNo: 1,
+    assetVersion: 1,
     state: "published",
     payload: { database: "dw", table: "orders", comment: "订单事实表", tableKind: "fact" },
     fields: [
       {
         assetId: "table:c1/_unset/dw/orders/amount",
         payload: { column: "amount", type: "decimal(18,2)", comment: "金额", ordinal: 1, nullable: true },
-        versionNo: 1,
+        assetVersion: 1,
         state: "published",
       },
     ],
@@ -121,7 +121,7 @@ function page<T>(records: T[], total = records.length) {
 const METRIC_ASSET: TestAsset = {
   assetId: "metric:dw/gmv",
   entityType: "Metric",
-  versionNo: 1,
+  assetVersion: 1,
   state: "published",
   payload: METRIC_PAYLOAD,
   relations: {},
@@ -139,7 +139,7 @@ function installGetAsset(options: {
       assets.set(field.assetId, {
         assetId: field.assetId,
         entityType: "SourceField",
-        versionNo: field.versionNo,
+        assetVersion: field.assetVersion,
         state: field.state,
         payload: field.payload ?? null,
         relations: {},
@@ -148,14 +148,14 @@ function installGetAsset(options: {
     assets.set(detail.assetId, {
       assetId: detail.assetId,
       entityType: "SourceEntity",
-      versionNo: detail.versionNo,
+      assetVersion: detail.assetVersion,
       state: detail.state,
       payload: detail.payload ?? null,
       relations: { hasField: (detail.fields ?? []).map((field) => field.assetId) },
       fields: (detail.fields ?? []).map((field) => ({
         assetId: field.assetId,
         entityType: "SourceField",
-        versionNo: field.versionNo,
+        assetVersion: field.assetVersion,
         state: field.state,
         contentHash: null,
         payload: field.payload ?? null,
@@ -174,12 +174,12 @@ function installGetAsset(options: {
 
 function installBaseMocks() {
   ontologyMocks.getStateCurrent.mockResolvedValue(
-    ok({ stateRevision: 1, manifestHash: "sha256:abc", entryCount: 10 }),
+    ok({ stateRevision: 1, publishVersion: 1, assetCount: 10, contentHash: "sha256:abc" }),
   )
   ontologyMocks.listAssets.mockImplementation(async (params: { entityType?: string }) => {
     if (params.entityType === "SourceEntity") return ok(page(TABLE_SUMMARIES))
     if (params.entityType === "Metric") {
-      return ok(page([{ assetId: "metric:dw/gmv", entityType: "Metric", versionNo: 1, state: "published" }]))
+      return ok(page([{ assetId: "metric:dw/gmv", entityType: "Metric", assetVersion: 1, state: "published" }]))
     }
     return ok(page([]))
   })
@@ -328,7 +328,7 @@ describe("assets-load 关键词装载（两阶段：摘要全量、详情按需�
     const bulk = Array.from({ length: 70 }, (_, index) => ({
       assetId: `table:c1/_unset/dw/t${String(index).padStart(3, "0")}`,
       entityType: "SourceEntity",
-      versionNo: 1,
+      assetVersion: 1,
       state: "published",
     }))
     const baseList = ontologyMocks.listAssets.getMockImplementation()!
@@ -342,7 +342,7 @@ describe("assets-load 关键词装载（两阶段：摘要全量、详情按需�
         ? ok({
             assetId,
             entityType: "SourceEntity",
-            versionNo: 1,
+            assetVersion: 1,
             state: "published",
             payload: { database: "dw", table: assetId.split("/").pop(), comment: "bulk" },
             relations: { hasField: [] },
@@ -368,7 +368,7 @@ describe("assets-load 关键词装载（两阶段：摘要全量、详情按需�
         ? ok({
             assetId,
             entityType: "SourceEntity",
-            versionNo: 1,
+            assetVersion: 1,
             state: "published",
             payload: { database: "dw", table: assetId.split("/").pop(), comment: "no fields" },
             relations: { hasField: [] },
@@ -403,41 +403,33 @@ describe("assets-load 检索装载（2026-11-27 统一检索）", () => {
   const GMV = "metric:c1/_unset/dw/gmv"
   const CLEANING = "cleaning:c1/_unset/dw/orders/ruleset/v1/amount_not_null"
 
+  const ENTITY_TYPE: Record<string, string> = {
+    table: "SourceEntity",
+    field: "SourceField",
+    metric: "Metric",
+    cleaning: "CleaningRule",
+  }
+
   function item(kind: string, assetId: string, name: string, score = 0.9) {
     return {
-      kind,
       assetId,
-      displayName: name,
+      assetVersion: 1,
+      entityType: ENTITY_TYPE[kind] ?? kind,
+      name,
       score,
-      matchedBy: "name",
-      state: "published",
-      deprecated: false,
-      source: "ontology",
-      gaps: [],
-      evidence: { field: "name", snippet: name, path: [assetId] },
     }
   }
 
-  function retrievalResponse(items: ReturnType<typeof item>[], status = "RESOLVED", extra: Record<string, unknown> = {}) {
+  function retrievalResponse(hits: ReturnType<typeof item>[], extra: Record<string, unknown> = {}) {
     return {
       status: "ok",
       data: {
-        status,
-        items,
-        candidates: null,
-        relaxed: null,
-        tried: [{ layer: "L2", hits: items.length, reason: "文本召回命中" }],
-        gaps: null,
-        next: null,
-        truncated: false,
-        scanCapped: false,
-        modelVersion: 1,
-        indexVersion: 1,
-        stale: false,
-        permissionFiltered: true,
-        backend: "memory",
-        mode: "deep",
-        appliedFilters: null,
+        publishVersion: 1,
+        query: "需求",
+        hits,
+        relaxed: false,
+        tokenizerVersion: 1,
+        rankingVersion: 1,
         ...extra,
       },
       raw: {},
@@ -449,42 +441,42 @@ describe("assets-load 检索装载（2026-11-27 统一检索）", () => {
       tables: {
         [ORDERS]: {
           assetId: ORDERS,
-          versionNo: 1,
+          assetVersion: 1,
           state: "published",
           payload: { database: "dw", table: "orders", comment: "订单事实表", tableKind: "fact" },
           fields: [
             {
               assetId: `${ORDERS}/amount`,
               payload: { column: "amount", type: "decimal(18,2)", comment: "金额", ordinal: 1 },
-              versionNo: 1,
+              assetVersion: 1,
               state: "published",
             },
           ],
         },
         [CUSTOMER]: {
           assetId: CUSTOMER,
-          versionNo: 1,
+          assetVersion: 1,
           state: "published",
           payload: { database: "dw", table: "customer", comment: "客户维度表", tableKind: "dim" },
           fields: [
             {
               assetId: `${CUSTOMER}/customer_id`,
               payload: { column: "customer_id", type: "bigint", comment: "客户ID", ordinal: 1, isPrimaryKey: true },
-              versionNo: 1,
+              assetVersion: 1,
               state: "published",
             },
           ],
         },
         [PRODUCT]: {
           assetId: PRODUCT,
-          versionNo: 1,
+          assetVersion: 1,
           state: "published",
           payload: { database: "dw", table: "product", comment: "商品维度表", tableKind: "dim" },
           fields: [
             {
               assetId: `${PRODUCT}/price`,
               payload: { column: "price", type: "decimal(18,2)", comment: "价格", ordinal: 2 },
-              versionNo: 1,
+              assetVersion: 1,
               state: "published",
             },
           ],
@@ -494,7 +486,7 @@ describe("assets-load 检索装载（2026-11-27 统一检索）", () => {
         [GMV]: {
           assetId: GMV,
           entityType: "Metric",
-          versionNo: 1,
+          assetVersion: 1,
           state: "published",
           payload: METRIC_PAYLOAD,
           relations: { fromField: [`${ORDERS}/amount`] },
@@ -502,7 +494,7 @@ describe("assets-load 检索装载（2026-11-27 统一检索）", () => {
         [CLEANING]: {
           assetId: CLEANING,
           entityType: "CleaningRule",
-          versionNo: 1,
+          assetVersion: 1,
           state: "published",
           payload: { ruleCode: "amount_not_null", action: "非空校验" },
           relations: { appliesToField: [`${PRODUCT}/price`] },
@@ -541,27 +533,25 @@ describe("assets-load 检索装载（2026-11-27 统一检索）", () => {
     expect(result.model.retrieval?.counts).toEqual({ table: 2, metric: 1, cleaning: 1 })
   })
 
-  it("AMBIGUOUS 记 warning 但不阻断（候选交给用户/写手确认）", async () => {
+  it("relaxed 命中记 warning 但不阻断（AND 降级为 OR）", async () => {
     installBaseMocks()
     installRetrievalDetails()
     ontologyMocks.searchResources.mockResolvedValue(
-      retrievalResponse([item("table", ORDERS, "订单事实表"), item("table", CUSTOMER, "客户维度表")], "AMBIGUOUS", {
-        candidates: [item("table", ORDERS, "订单事实表"), item("table", CUSTOMER, "客户维度表")],
-      }),
+      retrievalResponse([item("table", ORDERS, "订单事实表"), item("table", CUSTOMER, "客户维度表")], { relaxed: true }),
     )
 
     const result = await loadModel({ query: "订单客户分析" })
     expect(result.ok).toBe(true)
     if (!result.ok) return
-    expect(result.model.issues.some((issue) => issue.code === "E_RETRIEVAL_AMBIGUOUS" && issue.severity === "warning")).toBe(true)
+    expect(result.model.retrieval?.status).toBe("RESOLVED")
+    expect(result.model.retrieval?.relaxed).toBe(true)
+    expect(result.model.issues.some((issue) => issue.code === "E_RETRIEVAL_RELAXED" && issue.severity === "warning")).toBe(true)
     expect(result.model.issues.some((issue) => issue.severity === "blocking")).toBe(false)
   })
 
   it("NOT_FOUND 记 blocking，不产生任何装载范围", async () => {
     installBaseMocks()
-    ontologyMocks.searchResources.mockResolvedValue(
-      retrievalResponse([], "NOT_FOUND", { next: ["改用指标口径或编码中的业务词重试"] }),
-    )
+    ontologyMocks.searchResources.mockResolvedValue(retrievalResponse([]))
 
     const result = await loadModel({ query: "支付订单核对" })
     expect(result.ok).toBe(true)
@@ -620,14 +610,14 @@ describe("loadFromRun 检索范围回放", () => {
       tables: {
         "table:c1/_unset/dw/customer": {
           assetId: "table:c1/_unset/dw/customer",
-          versionNo: 1,
+          assetVersion: 1,
           state: "published",
           payload: { database: "dw", table: "customer", comment: "客户维度表" },
           fields: [
             {
               assetId: "table:c1/_unset/dw/customer/id",
               payload: { column: "id", type: "bigint" },
-              versionNo: 1,
+              assetVersion: 1,
               state: "published",
             },
           ],
@@ -637,7 +627,7 @@ describe("loadFromRun 检索范围回放", () => {
         "metric:c1/_unset/dw/gmv": {
           assetId: "metric:c1/_unset/dw/gmv",
           entityType: "Metric",
-          versionNo: 1,
+          assetVersion: 1,
           state: "published",
           payload: { code: "GMV", name: "成交总额" },
           relations: {},
@@ -677,7 +667,7 @@ describe("loadFromRun 检索范围回放", () => {
           stale: false,
           truncated: false,
           scanCapped: false,
-          relaxed: [],
+          relaxed: false,
           tried: [],
           gaps: [],
           next: [],

@@ -25,8 +25,8 @@ describe("9 章渲染", () => {
     ].entries()) {
       expect(doc).toContain(`## ${index + 1}. ${title}`)
     }
-    expect(doc).toContain("modelVersion `7`")
-    expect(doc).toContain("manifestHash `sha256:abc`")
+    expect(doc).toContain("publishVersion `7`")
+    expect(doc).toContain("contentHash `sha256:abc`")
   })
 
   it("第 3 章使用契约规定的列顺序并带资产 ID", () => {

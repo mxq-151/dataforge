@@ -1,7 +1,7 @@
 /**
- * 本体快照的只读索引：关键词检索与指标口径解析。
+ * 本体发布版的只读索引：关键词检索与指标口径解析。
  *
- * 所有字段都来自快照实体本身；解析不到的部分进 caveats，不从模型常识补口径。
+ * 所有字段都来自发布版实体本身；解析不到的部分进 caveats，不从模型常识补口径。
  */
 import {
   asArray,
@@ -331,7 +331,7 @@ export function metricDetailByEntity(dataset: OntologyDataset, metric: OntologyE
   if (computation.kind === "unknown") caveats.push("E_METRIC_NO_COMPUTATION: 无可用的计算契约")
   if (computation.kind === "unknown" && (computation.numerator || computation.denominator)) {
     caveats.push(
-      "E_METRIC_LEGACY_RATIO: metric-contract v0.4 已移除 ratio 旧形态，请改写为 expr{formula, operands, joinPath, nullHandling} 后重新生成快照",
+      "E_METRIC_LEGACY_RATIO: metric-contract v0.4 已移除 ratio 旧形态，请改写为 expr{formula, operands, joinPath, nullHandling} 后重新发布本体",
     )
   }
   if (computation.kind === "expr" && (computation.formula ?? "").includes("/") && !computation.nullHandling) {

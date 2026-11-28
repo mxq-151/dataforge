@@ -154,9 +154,9 @@ export function salesDataset(): OntologyDataset {
 
   return {
     projectKey: "proj",
-    snapshotId: "snap-1",
-    instanceVersion: 5,
-    entityCount: entities.length,
+    publishVersion: 7,
+    contentHash: "sha256:abc",
+    assetCount: entities.length,
     resolvedBy: "explicit",
     generationId: "gen-1",
     releaseVersion: "v1.1",

@@ -219,10 +219,10 @@ export function modelGaps(model: OntologyModel): DocGap[] {
 }
 
 /**
- * 检索五态/降级类 issue → 第 9 章分类。
+ * 检索命中/降级类 issue → 第 9 章分类。
  *
- * 这些条目必须进 §9：检索范围是文档的事实边界（AMBIGUOUS 未收敛、PARTIAL 有缺口、
- * NOT_FOUND 无资源），只写在工具返回里会被写作阶段丢掉。
+ * 这些条目必须进 §9：检索范围是文档的事实边界（NOT_FOUND 无资源、relaxed 降级、
+ * 截断），只写在工具返回里会被写作阶段丢掉。
  */
 const RETRIEVAL_GAP_CATEGORIES: Record<string, { category: QuestionCategory; blocking: boolean }> = {
   E_RETRIEVAL_NOT_FOUND: { category: "data-availability", blocking: true },

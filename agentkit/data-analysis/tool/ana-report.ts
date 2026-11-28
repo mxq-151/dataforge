@@ -52,8 +52,8 @@ const def = tool({
         analysisType: args.analysisType ?? run.analysisType,
         createdAt: nowIso(),
         dataset: {
-          snapshotId: dataset.snapshotId,
-          instanceVersion: dataset.instanceVersion,
+          publishVersion: dataset.publishVersion,
+          contentHash: dataset.contentHash,
           releaseVersion: dataset.releaseVersion,
           status: dataset.status,
           integrity: dataset.integrity,

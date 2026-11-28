@@ -163,9 +163,9 @@ export function analysisDataset(): OntologyDataset {
   ]
   return {
     projectKey: "proj",
-    snapshotId: "snap-7",
-    instanceVersion: 7,
-    entityCount: entities.length,
+    publishVersion: 7,
+    contentHash: "sha256:abc",
+    assetCount: entities.length,
     resolvedBy: "explicit",
     generationId: "gen-7",
     releaseVersion: "v1.2",
@@ -173,7 +173,7 @@ export function analysisDataset(): OntologyDataset {
     manifest: null,
     issues: [],
     integrity: "ok",
-    gating: "unknown",
+    gating: "ok",
     status: "ok",
     usable: true,
     domains,

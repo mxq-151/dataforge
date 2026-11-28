@@ -154,7 +154,7 @@ export function renderEtlFile(contract: DeliveryContract, specs: MetricSpec[]): 
   const targets = [...new Set(specs.map((spec) => spec.target).filter((target) => target !== "（未物化）"))]
   const header = sqlHeader({
     note: `${contract.domain.name}（${contract.domain.code}）指标查询草案；`
-      + `本体快照 ${contract.snapshotId} / instanceVersion ${contract.instanceVersion ?? "未知"}；只含 SELECT，不含调度与落库`,
+      + `本体发布版 v${contract.publishVersion} / contentHash ${contract.contentHash ?? "未知"}；只含 SELECT，不含调度与落库`,
     engine: DEFAULT_ENGINE,
     datasource: DEFAULT_DATASOURCE,
     dependencies: contract.tables.map((table) => (table.db ? `${table.db}.${table.table}` : table.table)),
@@ -176,7 +176,7 @@ function overview(contract: DeliveryContract): string[] {
     "",
     `- 项目：${contract.projectKey}`,
     `- 主题域：${contract.domain.name}（域码 ${contract.domain.code}${contract.domain.db ? `，库 ${contract.domain.db}` : ""}）`,
-    `- 数据版本：snapshot \`${contract.snapshotId}\` / instanceVersion ${cell(contract.instanceVersion)} / release ${cell(contract.releaseVersion)}`,
+    `- 数据版本：publishVersion v${contract.publishVersion} / contentHash ${cell(contract.contentHash)} / release ${cell(contract.releaseVersion)}`,
     `- 数据状态：${contract.datasetStatus}（完整性 ${contract.integrity}，门禁 ${contract.gating}，来源 ${contract.resolvedBy}）`,
     `- 生成时间：${contract.generatedAt}`,
     "",

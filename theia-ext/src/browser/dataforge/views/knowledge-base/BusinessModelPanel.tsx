@@ -423,7 +423,7 @@ const fromTermDetail = (detail: BusinessTermVO): TermFormState => ({
 });
 
 interface TermEditorProps {
-  termId?: number;
+  termCode?: string;
   meta: BusinessModelMeta;
   ownerOptions: OwnerOption[];
   ownerOptionsError?: string | null;
@@ -435,7 +435,7 @@ interface TermEditorProps {
 }
 
 const TermEditor: React.FC<TermEditorProps> = ({
-  termId,
+  termCode,
   meta,
   ownerOptions,
   ownerOptionsError,
@@ -444,28 +444,28 @@ const TermEditor: React.FC<TermEditorProps> = ({
   onClose,
   onChanged
 }) => {
-  const [editingId] = useState<number | undefined>(termId);
+  const [editingCode] = useState<string | undefined>(termCode);
   const [detail, setDetail] = useState<BusinessTermVO | null>(null);
   const [form, setForm] = useState<TermFormState>(() => emptyTermForm(meta));
-  const [loading, setLoading] = useState(!!termId);
+  const [loading, setLoading] = useState(!!termCode);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // 别名行内维护
   const [aliasDraft, setAliasDraft] = useState({ alias: '', locale: '', source: 'manual' });
-  const [aliasEdit, setAliasEdit] = useState<{ id: number; alias: string; locale: string; source: string } | null>(null);
-  const [aliasBusy, setAliasBusy] = useState<number | null>(null);
+  const [aliasEdit, setAliasEdit] = useState<{ id: string; alias: string; locale: string; source: string } | null>(null);
+  const [aliasBusy, setAliasBusy] = useState<string | null>(null);
   const [aliasError, setAliasError] = useState<string | null>(null);
   const [retireAliasTarget, setRetireAliasTarget] = useState<TermAliasVO | null>(null);
   const [ambiguityAliasTarget, setAmbiguityAliasTarget] = useState<TermAliasVO | null>(null);
   const [aliasDialogBusy, setAliasDialogBusy] = useState(false);
 
-  const loadDetail = useCallback(async (id: number) => {
+  const loadDetail = useCallback(async (code: string) => {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await businessModelApi.termDetail(id);
+      const res = await businessModelApi.termDetail(code);
       setDetail(res.data);
       setForm(fromTermDetail(res.data));
     } catch (error) {
@@ -476,18 +476,18 @@ const TermEditor: React.FC<TermEditorProps> = ({
   }, []);
 
   useEffect(() => {
-    if (editingId != null) {
-      loadDetail(editingId);
+    if (editingCode != null) {
+      loadDetail(editingCode);
     }
-  }, [editingId, loadDetail]);
+  }, [editingCode, loadDetail]);
 
   const refreshDetail = useCallback(async () => {
-    if (editingId == null) {
+    if (editingCode == null) {
       return;
     }
-    const res = await businessModelApi.termDetail(editingId);
+    const res = await businessModelApi.termDetail(editingCode);
     setDetail(res.data);
-  }, [editingId]);
+  }, [editingCode]);
 
   const locked = detail != null && isRetired(detail.status);
 
@@ -523,12 +523,12 @@ const TermEditor: React.FC<TermEditorProps> = ({
     };
     setSaving(true);
     try {
-      if (editingId != null) {
-        const res = await businessModelApi.updateTerm(editingId, payload);
-        notify('ok', `术语「${res.data.canonicalName}」已保存`);
+      if (editingCode != null) {
+        await businessModelApi.updateTerm(payload.termCode, payload);
+        notify('ok', `术语「${payload.canonicalName}」已保存`);
       } else {
-        const res = await businessModelApi.createTerm(payload);
-        notify('ok', `术语「${res.data.canonicalName}」已创建`);
+        await businessModelApi.createTerm(payload);
+        notify('ok', `术语「${payload.canonicalName}」已创建`);
       }
       onChanged();
       onClose();
@@ -552,22 +552,22 @@ const TermEditor: React.FC<TermEditorProps> = ({
   };
 
   const handleAddAlias = async () => {
-    if (editingId == null || !aliasDraft.alias.trim()) {
+    if (editingCode == null || !aliasDraft.alias.trim()) {
       return;
     }
-    setAliasBusy(-1);
+    setAliasBusy('__add__');
     const payload: TermAliasSavePayload = {
       alias: aliasDraft.alias.trim(),
       locale: aliasDraft.locale.trim() || undefined,
       source: aliasDraft.source || undefined
     };
-    await runAliasAction(() => businessModelApi.addAlias(editingId, payload), '别名已添加');
+    await runAliasAction(() => businessModelApi.addAlias(editingCode, payload), '别名已添加');
     setAliasDraft({ alias: '', locale: aliasDraft.locale, source: aliasDraft.source });
     setAliasBusy(null);
   };
 
   const handleSaveAliasEdit = async () => {
-    if (editingId == null || !aliasEdit) {
+    if (editingCode == null || !aliasEdit) {
       return;
     }
     setAliasBusy(aliasEdit.id);
@@ -576,13 +576,13 @@ const TermEditor: React.FC<TermEditorProps> = ({
       locale: aliasEdit.locale.trim() || undefined,
       source: aliasEdit.source || undefined
     };
-    await runAliasAction(() => businessModelApi.updateAlias(editingId, aliasEdit.id, payload), '别名已更新');
+    await runAliasAction(() => businessModelApi.updateAlias(editingCode, aliasEdit.id, payload), '别名已更新');
     setAliasEdit(null);
     setAliasBusy(null);
   };
 
   return (
-    <EditorModal title={editingId != null ? '编辑业务术语' : '新建业务术语'} onClose={onClose}>
+    <EditorModal title={editingCode != null ? '编辑业务术语' : '新建业务术语'} onClose={onClose}>
       {loading && <div className="biz-model__placeholder">读取中...</div>}
       {!loading && loadError && (
         <div className="biz-model__notice biz-model__notice--error">
@@ -610,7 +610,7 @@ const TermEditor: React.FC<TermEditorProps> = ({
               <input
                 className="biz-model__input"
                 value={form.termCode}
-                disabled={editingId != null || locked}
+                disabled={editingCode != null || locked}
                 onChange={e => setForm({ ...form, termCode: e.target.value })}
                 placeholder="high_credit_customer"
                 spellCheck={false}
@@ -711,13 +711,13 @@ const TermEditor: React.FC<TermEditorProps> = ({
               关闭
             </button>
             <button type="submit" className="biz-model__btn biz-model__btn--primary" disabled={!canSave || saving}>
-              {saving ? '保存中...' : editingId != null ? '保存' : '创建'}
+              {saving ? '保存中...' : editingCode != null ? '保存' : '创建'}
             </button>
           </div>
 
-          {editingId == null && <div className="biz-model__hint">创建成功后回到列表，点「编辑」可继续维护别名（同义词）。</div>}
+          {editingCode == null && <div className="biz-model__hint">创建成功后回到列表，点「编辑」可继续维护别名（同义词）。</div>}
 
-          {editingId != null && (
+          {editingCode != null && (
             <div className="biz-model__section">
               <div className="biz-model__section-title">
                 <Tag size={12} /> 别名 / 同义词 · {detail?.aliases.length ?? 0}
@@ -825,7 +825,7 @@ const TermEditor: React.FC<TermEditorProps> = ({
                                 <button
                                   type="button"
                                   className="biz-model__link"
-                                  onClick={() => runAliasAction(() => businessModelApi.approveAlias(editingId, alias.id), '别名已签核')}
+                                  onClick={() => runAliasAction(() => businessModelApi.approveAlias(editingCode, alias.id), '别名已签核')}
                                   disabled={alias.status === 'approved' || alias.status === 'retired' || busy}
                                 >
                                   签核
@@ -911,7 +911,7 @@ const TermEditor: React.FC<TermEditorProps> = ({
         </form>
       )}
 
-      {retireAliasTarget && editingId != null && (
+      {retireAliasTarget && editingCode != null && (
         <ConfirmDialog
           title="退役别名"
           message={`退役别名「${retireAliasTarget.alias}」后不再参与解析，历史引用保留。`}
@@ -923,14 +923,14 @@ const TermEditor: React.FC<TermEditorProps> = ({
               return;
             }
             setAliasDialogBusy(true);
-            await runAliasAction(() => businessModelApi.retireAlias(editingId, retireAliasTarget.id), '别名已退役');
+            await runAliasAction(() => businessModelApi.retireAlias(editingCode, retireAliasTarget.id), '别名已退役');
             setAliasDialogBusy(false);
             setRetireAliasTarget(null);
           }}
         />
       )}
 
-      {ambiguityAliasTarget && editingId != null && (
+      {ambiguityAliasTarget && editingCode != null && (
         <AmbiguityDialog
           title={`别名歧义标记 · ${ambiguityAliasTarget.alias}`}
           initialFlag={!!ambiguityAliasTarget.ambiguityFlag}
@@ -941,7 +941,7 @@ const TermEditor: React.FC<TermEditorProps> = ({
             setAliasDialogBusy(true);
             await runAliasAction(
               () =>
-                businessModelApi.markAliasAmbiguity(editingId, ambiguityAliasTarget.id, {
+                businessModelApi.markAliasAmbiguity(editingCode, ambiguityAliasTarget.id, {
                   ambiguityFlag: flag,
                   reason: reason || undefined
                 }),
@@ -1020,7 +1020,7 @@ export const toMetricOptions = (targets: BusinessModelTarget[]): TokenOption[] =
   }));
 
 interface ProcessEditorProps {
-  processId?: number;
+  processCode?: string;
   meta: BusinessModelMeta;
   terms: BusinessTermSummaryVO[];
   ownerOptions: OwnerOption[];
@@ -1033,7 +1033,7 @@ interface ProcessEditorProps {
 }
 
 const ProcessEditor: React.FC<ProcessEditorProps> = ({
-  processId,
+  processCode,
   meta,
   terms,
   ownerOptions,
@@ -1043,19 +1043,19 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
   onClose,
   onChanged
 }) => {
-  const [editingId] = useState<number | undefined>(processId);
+  const [editingCode] = useState<string | undefined>(processCode);
   const [detail, setDetail] = useState<BusinessProcessVO | null>(null);
   const [form, setForm] = useState<ProcessFormState>(() => emptyProcessForm(meta));
-  const [loading, setLoading] = useState(!!processId);
+  const [loading, setLoading] = useState(!!processCode);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const loadDetail = useCallback(async (id: number) => {
+  const loadDetail = useCallback(async (code: string) => {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await businessModelApi.processDetail(id);
+      const res = await businessModelApi.processDetail(code);
       setDetail(res.data);
       setForm(fromProcessDetail(res.data));
     } catch (error) {
@@ -1066,10 +1066,10 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
   }, []);
 
   useEffect(() => {
-    if (editingId != null) {
-      loadDetail(editingId);
+    if (editingCode != null) {
+      loadDetail(editingCode);
     }
-  }, [editingId, loadDetail]);
+  }, [editingCode, loadDetail]);
 
   const locked = detail != null && isRetired(detail.status);
 
@@ -1157,12 +1157,12 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
     };
     setSaving(true);
     try {
-      if (editingId != null) {
-        const res = await businessModelApi.updateProcess(editingId, payload);
-        notify('ok', `业务过程「${res.data.name}」已保存`);
+      if (editingCode != null) {
+        await businessModelApi.updateProcess(payload.processCode, payload);
+        notify('ok', `业务过程「${payload.name}」已保存`);
       } else {
-        const res = await businessModelApi.createProcess(payload);
-        notify('ok', `业务过程「${res.data.name}」已创建`);
+        await businessModelApi.createProcess(payload);
+        notify('ok', `业务过程「${payload.name}」已创建`);
       }
       onChanged();
       onClose();
@@ -1174,7 +1174,7 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
   };
 
   return (
-    <EditorModal title={editingId != null ? '编辑业务过程' : '新建业务过程'} onClose={onClose}>
+    <EditorModal title={editingCode != null ? '编辑业务过程' : '新建业务过程'} onClose={onClose}>
       {loading && <div className="biz-model__placeholder">读取中...</div>}
       {!loading && loadError && (
         <div className="biz-model__notice biz-model__notice--error">
@@ -1202,7 +1202,7 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
               <input
                 className="biz-model__input"
                 value={form.processCode}
-                disabled={editingId != null || locked}
+                disabled={editingCode != null || locked}
                 onChange={e => setForm({ ...form, processCode: e.target.value })}
                 placeholder="customer_credit_review"
                 spellCheck={false}
@@ -1346,7 +1346,7 @@ const ProcessEditor: React.FC<ProcessEditorProps> = ({
               关闭
             </button>
             <button type="submit" className="biz-model__btn biz-model__btn--primary" disabled={!canSave || saving}>
-              {saving ? '保存中...' : editingId != null ? '保存' : '创建'}
+              {saving ? '保存中...' : editingCode != null ? '保存' : '创建'}
             </button>
           </div>
         </form>
@@ -1409,7 +1409,7 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
   onClose,
   onChanged
 }) => {
-  const [editingId] = useState<string | undefined>(domainId);
+  const [editingCode] = useState<string | undefined>(domainId);
   const [detail, setDetail] = useState<BusinessDomainVO | null>(null);
   const [form, setForm] = useState<DomainFormState>(() => emptyDomainForm(meta));
   const [loading, setLoading] = useState(!!domainId);
@@ -1481,12 +1481,12 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
     };
     setSaving(true);
     try {
-      if (editingId != null) {
-        const res = await businessModelApi.updateDomain(editingId, payload);
-        notify('ok', `业务域「${res.data.name}」已保存`);
+      if (editingCode != null) {
+        await businessModelApi.updateDomain(editingCode, payload);
+        notify('ok', `业务域「${payload.name}」已保存`);
       } else {
-        const res = await businessModelApi.createDomain(payload);
-        notify('ok', `业务域「${res.data.name}」已创建`);
+        await businessModelApi.createDomain(payload);
+        notify('ok', `业务域「${payload.name}」已创建`);
       }
       onChanged();
       onClose();
@@ -1498,7 +1498,7 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
   };
 
   return (
-    <EditorModal title={editingId != null ? '编辑业务域' : '新建业务域'} onClose={onClose}>
+    <EditorModal title={editingCode != null ? '编辑业务域' : '新建业务域'} onClose={onClose}>
       {loading && <div className="biz-model__placeholder">读取中...</div>}
       {!loading && loadError && (
         <div className="biz-model__notice biz-model__notice--error">
@@ -1526,7 +1526,7 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
               <input
                 className="biz-model__input"
                 value={form.domainCode}
-                disabled={editingId != null || locked}
+                disabled={editingCode != null || locked}
                 onChange={e => setForm({ ...form, domainCode: e.target.value })}
                 placeholder="customer"
                 spellCheck={false}
@@ -1587,8 +1587,10 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
           {detail && (
             <div className="biz-model__chips">
               <span className="biz-model__badge">{statusLabel(detail.status)}</span>
-              <span className="biz-model__badge">术语 {detail.termCount ?? 0}</span>
-              <span className="biz-model__badge">过程 {detail.processCount ?? 0}</span>
+              {detail.termCount !== undefined && <span className="biz-model__badge">术语 {detail.termCount}</span>}
+              {detail.processCount !== undefined && (
+                <span className="biz-model__badge">过程 {detail.processCount}</span>
+              )}
               {detail.approvedAt && <span className="biz-model__badge">签核于 {formatTime(detail.approvedAt)}</span>}
               {detail.payloadDigest && (
                 <span className="biz-model__badge" title={detail.payloadDigest}>
@@ -1604,7 +1606,7 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
               关闭
             </button>
             <button type="submit" className="biz-model__btn biz-model__btn--primary" disabled={!canSave || saving}>
-              {saving ? '保存中...' : editingId != null ? '保存' : '创建'}
+              {saving ? '保存中...' : editingCode != null ? '保存' : '创建'}
             </button>
           </div>
         </form>
@@ -1625,13 +1627,14 @@ interface EditorState {
 }
 
 interface RetireState {
-  id: number | string;
+  /** 业务 code（termCode / processCode / domainCode），v2 退役路径参数。 */
+  code: string;
   label: string;
   kind: ModelKind;
 }
 
 interface TermAmbiguityState {
-  termId: number;
+  termCode: string;
   label: string;
   flag: boolean;
   reason?: string | null;
@@ -1824,15 +1827,15 @@ const BusinessModelPanel: React.FC = () => {
     setDomainFilter(domainDraft.trim());
   };
 
-  const handleApprove = async (id: number | string, label: string) => {
-    setRowBusyId(id);
+  const handleApprove = async (rowId: number | string, code: string, label: string) => {
+    setRowBusyId(rowId);
     try {
       if (kind === 'term') {
-        await businessModelApi.approveTerm(Number(id));
+        await businessModelApi.approveTerm(code);
       } else if (kind === 'process') {
-        await businessModelApi.approveProcess(Number(id));
+        await businessModelApi.approveProcess(code);
       } else {
-        await businessModelApi.approveDomain(String(id));
+        await businessModelApi.approveDomain(code);
       }
       notify('ok', `「${label}」已签核并置为生效`);
       await loadList();
@@ -1850,11 +1853,11 @@ const BusinessModelPanel: React.FC = () => {
     setRetiring(true);
     try {
       if (retireTarget.kind === 'term') {
-        await businessModelApi.retireTerm(Number(retireTarget.id));
+        await businessModelApi.retireTerm(retireTarget.code);
       } else if (retireTarget.kind === 'process') {
-        await businessModelApi.retireProcess(Number(retireTarget.id));
+        await businessModelApi.retireProcess(retireTarget.code);
       } else {
-        await businessModelApi.retireDomain(String(retireTarget.id));
+        await businessModelApi.retireDomain(retireTarget.code);
       }
       notify('ok', `「${retireTarget.label}」已退役`);
       setRetireTarget(null);
@@ -1872,7 +1875,7 @@ const BusinessModelPanel: React.FC = () => {
     }
     setAmbiguitySaving(true);
     try {
-      await businessModelApi.markTermAmbiguity(ambiguityTarget.termId, {
+      await businessModelApi.markTermAmbiguity(ambiguityTarget.termCode, {
         ambiguityFlag: flag,
         reason: reason || undefined
       });
@@ -2118,14 +2121,14 @@ const BusinessModelPanel: React.FC = () => {
                     </td>
                     <td>
                       <div className="biz-model__row-actions">
-                        <button type="button" className="biz-model__link" onClick={() => setEditor({ id: row.id })} disabled={!meta}>
+                        <button type="button" className="biz-model__link" onClick={() => setEditor({ id: row.termCode })} disabled={!meta}>
                           <Pencil size={11} /> 编辑
                         </button>
                         <button
                           type="button"
                           className="biz-model__link"
                           disabled={row.status === 'retired' || rowBusyId === row.id}
-                          onClick={() => handleApprove(row.id, row.canonicalName)}
+                          onClick={() => handleApprove(row.id, row.termCode, row.canonicalName)}
                         >
                           <CheckCircle2 size={11} /> 签核
                         </button>
@@ -2135,7 +2138,7 @@ const BusinessModelPanel: React.FC = () => {
                           disabled={row.status === 'retired' || rowBusyId === row.id}
                           onClick={() =>
                             setAmbiguityTarget({
-                              termId: row.id,
+                              termCode: row.termCode,
                               label: row.canonicalName,
                               flag: !!row.ambiguityFlag
                             })
@@ -2147,7 +2150,7 @@ const BusinessModelPanel: React.FC = () => {
                           type="button"
                           className="biz-model__link biz-model__link--danger"
                           disabled={row.status === 'retired' || rowBusyId === row.id}
-                          onClick={() => setRetireTarget({ id: row.id, label: row.canonicalName, kind: 'term' })}
+                          onClick={() => setRetireTarget({ code: row.termCode, label: row.canonicalName, kind: 'term' })}
                         >
                           <Archive size={11} /> 退役
                         </button>
@@ -2174,14 +2177,14 @@ const BusinessModelPanel: React.FC = () => {
                     <td className="biz-model__td-time">{formatTime(row.updateTime)}</td>
                     <td>
                       <div className="biz-model__row-actions">
-                        <button type="button" className="biz-model__link" onClick={() => setEditor({ id: row.id })} disabled={!meta}>
+                        <button type="button" className="biz-model__link" onClick={() => setEditor({ id: row.processCode })} disabled={!meta}>
                           <Pencil size={11} /> 编辑
                         </button>
                         <button
                           type="button"
                           className="biz-model__link"
                           disabled={row.status === 'retired' || rowBusyId === row.id}
-                          onClick={() => handleApprove(row.id, row.name)}
+                          onClick={() => handleApprove(row.id, row.processCode, row.name)}
                         >
                           <CheckCircle2 size={11} /> 签核
                         </button>
@@ -2189,7 +2192,7 @@ const BusinessModelPanel: React.FC = () => {
                           type="button"
                           className="biz-model__link biz-model__link--danger"
                           disabled={row.status === 'retired' || rowBusyId === row.id}
-                          onClick={() => setRetireTarget({ id: row.id, label: row.name, kind: 'process' })}
+                          onClick={() => setRetireTarget({ code: row.processCode, label: row.name, kind: 'process' })}
                         >
                           <Archive size={11} /> 退役
                         </button>
@@ -2217,7 +2220,7 @@ const BusinessModelPanel: React.FC = () => {
                         <button
                           type="button"
                           className="biz-model__link"
-                          onClick={() => setEditor({ id: row.id })}
+                          onClick={() => setEditor({ id: row.domainCode })}
                           disabled={!meta}
                         >
                           <Pencil size={11} /> 编辑
@@ -2226,7 +2229,7 @@ const BusinessModelPanel: React.FC = () => {
                           type="button"
                           className="biz-model__link"
                           disabled={row.status === 'retired' || rowBusyId === row.id}
-                          onClick={() => handleApprove(row.id, row.name)}
+                          onClick={() => handleApprove(row.id, row.domainCode, row.name)}
                         >
                           <CheckCircle2 size={11} /> 签核
                         </button>
@@ -2234,7 +2237,7 @@ const BusinessModelPanel: React.FC = () => {
                           type="button"
                           className="biz-model__link biz-model__link--danger"
                           disabled={row.status === 'retired' || rowBusyId === row.id}
-                          onClick={() => setRetireTarget({ id: row.id, label: row.name, kind: 'domain' })}
+                          onClick={() => setRetireTarget({ code: row.domainCode, label: row.name, kind: 'domain' })}
                         >
                           <Archive size={11} /> 退役
                         </button>
@@ -2271,7 +2274,7 @@ const BusinessModelPanel: React.FC = () => {
 
       {editor && meta && kind === 'term' && (
         <TermEditor
-          termId={typeof editor.id === 'number' ? editor.id : undefined}
+          termCode={typeof editor.id === 'string' ? editor.id : undefined}
           meta={meta}
           ownerOptions={ownerOptions}
           ownerOptionsError={ownerOptionsError}
@@ -2284,7 +2287,7 @@ const BusinessModelPanel: React.FC = () => {
 
       {editor && meta && kind === 'process' && (
         <ProcessEditor
-          processId={typeof editor.id === 'number' ? editor.id : undefined}
+          processCode={typeof editor.id === 'string' ? editor.id : undefined}
           meta={meta}
           terms={terms}
           ownerOptions={ownerOptions}

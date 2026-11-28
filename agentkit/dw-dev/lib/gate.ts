@@ -38,7 +38,7 @@ const DESIGN_SECTIONS = 6
 
 function checkDataset(dataset: OntologyDataset, blockers: string[], warnings: string[]): void {
   if (!dataset.usable || dataset.integrity !== "ok") {
-    blockers.push(`E_DATASET_UNUSABLE: 快照 ${dataset.snapshotId} 完整性断言未通过`)
+    blockers.push(`E_DATASET_UNUSABLE: 发布版 v${dataset.publishVersion} 完整性断言未通过`)
   }
   if (dataset.status === "unknown") {
     blockers.push(`E_DATASET_UNGATED: 数据集状态 unknown（manifest 缺失或门禁阻断），不能冻结契约`)
@@ -53,11 +53,11 @@ function checkDataset(dataset: OntologyDataset, blockers: string[], warnings: st
 }
 
 function checkContract(contract: DeliveryContract, dataset: OntologyDataset, blockers: string[], warnings: string[]): void {
-  if (contract.snapshotId !== dataset.snapshotId) {
-    blockers.push(`E_CONTRACT_STALE: 契约快照 ${contract.snapshotId} 与当前数据集 ${dataset.snapshotId} 不一致`)
+  if (contract.publishVersion !== dataset.publishVersion) {
+    blockers.push(`E_CONTRACT_STALE: 契约发布版 v${contract.publishVersion} 与当前数据集 v${dataset.publishVersion} 不一致`)
   }
-  if (contract.instanceVersion !== dataset.instanceVersion) {
-    blockers.push(`E_CONTRACT_STALE: 契约 instanceVersion ${contract.instanceVersion} 与数据集 ${dataset.instanceVersion} 不一致`)
+  if (contract.contentHash !== dataset.contentHash) {
+    blockers.push(`E_CONTRACT_STALE: 契约 contentHash ${contract.contentHash} 与数据集 ${dataset.contentHash} 不一致`)
   }
   for (const gap of contract.gaps) {
     if (gap.blocking) blockers.push(`${gap.code}: ${gap.question}`)

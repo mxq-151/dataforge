@@ -1,5 +1,5 @@
 /**
- * 本体快照 → 数仓交付契约。
+ * 本体发布版 → 数仓交付契约。
  *
  * 交付契约只投影本领域实体（表/指标/交付对象/质量/验收/时效），不做命名猜测；
  * 任何缺失都进 issues，由 dw-check 做 G3 裁决。
@@ -108,8 +108,8 @@ export type DwQuestion = {
 export type DeliveryContract = {
   version: 1
   projectKey: string
-  snapshotId: string
-  instanceVersion: number | null
+  publishVersion: number
+  contentHash: string | null
   releaseVersion?: string
   datasetStatus: string
   integrity: string
@@ -366,8 +366,8 @@ export function buildContract(
   return {
     version: 1,
     projectKey: dataset.projectKey,
-    snapshotId: dataset.snapshotId,
-    instanceVersion: dataset.instanceVersion,
+    publishVersion: dataset.publishVersion,
+    contentHash: dataset.contentHash,
     releaseVersion: dataset.releaseVersion,
     datasetStatus: dataset.status,
     integrity: dataset.integrity,
@@ -417,7 +417,7 @@ export function buildContract(
             code: "E_METRIC_LEGACY_RATIO",
             category: "caliber",
             blocking: true,
-            question: `指标 ${metric.name} 是 metric-contract v0.4 已移除的 ratio 旧形态，请改写为 expr{formula, operands, joinPath, nullHandling} 后重新生成快照。`,
+            question: `指标 ${metric.name} 是 metric-contract v0.4 已移除的 ratio 旧形态，请改写为 expr{formula, operands, joinPath, nullHandling} 后重新发布本体。`,
             affects: [metric.entityId],
           })
         }

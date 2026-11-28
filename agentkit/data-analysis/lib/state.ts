@@ -16,9 +16,9 @@ export type AnalysisDraft = {
 }
 
 export type AnalysisDatasetRef = {
-  snapshotId: string
+  publishVersion: number
   generationId?: string
-  instanceVersion: number | null
+  contentHash: string | null
   releaseVersion?: string
   status: string
   integrity: string
@@ -88,9 +88,9 @@ export function createRun(
     createdAt: now,
     updatedAt: now,
     dataset: {
-      snapshotId: input.dataset.snapshotId,
+      publishVersion: input.dataset.publishVersion,
       generationId: input.dataset.generationId,
-      instanceVersion: input.dataset.instanceVersion,
+      contentHash: input.dataset.contentHash,
       releaseVersion: input.dataset.releaseVersion,
       status: input.dataset.status,
       integrity: input.dataset.integrity,
@@ -107,8 +107,8 @@ export function createRun(
   upsertRunMeta(root, runId, "data-analysis", {
     projectKey: input.projectKey,
     question: input.question,
-    snapshotId: input.dataset.snapshotId,
-    instanceVersion: input.dataset.instanceVersion,
+    publishVersion: input.dataset.publishVersion,
+    contentHash: input.dataset.contentHash,
     status: "running",
   })
   upsertIndexRun(root, runId, "data-analysis", undefined, { active: true })
@@ -140,9 +140,9 @@ export function addDraft(root: string, runId: string, draft: AnalysisDraft): Ana
 export function datasetSummaryOf(run: AnalysisRun): Record<string, unknown> {
   return {
     projectKey: run.projectKey,
-    snapshotId: run.dataset.snapshotId,
+    publishVersion: run.dataset.publishVersion,
     generationId: run.dataset.generationId ?? null,
-    instanceVersion: run.dataset.instanceVersion,
+    contentHash: run.dataset.contentHash,
     releaseVersion: run.dataset.releaseVersion ?? null,
     status: run.dataset.status,
     integrity: run.dataset.integrity,

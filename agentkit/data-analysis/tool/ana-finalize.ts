@@ -45,8 +45,8 @@ const def = tool({
       upsertRunMeta(root, run.runId, "data-analysis", {
         projectKey: run.projectKey,
         question: run.question,
-        snapshotId: run.dataset.snapshotId,
-        instanceVersion: run.dataset.instanceVersion,
+        publishVersion: run.dataset.publishVersion,
+        contentHash: run.dataset.contentHash,
         status: "completed",
         reportPath: run.reportPath,
         finalizedAt,

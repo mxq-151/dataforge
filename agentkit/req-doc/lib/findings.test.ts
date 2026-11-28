@@ -12,7 +12,7 @@ describe("summarizeFindings：req-validate 返回体聚合", () => {
       finding({ code: "E_GRAPH_VIOLATION", severity: "warning", message: "指标未声明 usesCleaning（A）" }),
       finding({ code: "E_GRAPH_VIOLATION", severity: "warning", message: "指标未声明 usesCleaning（B）" }),
       finding({ code: "E_GRAPH_VIOLATION", severity: "warning", message: "未声明 timeBinding" }),
-      finding({ code: "E_MANIFEST_MISSING", severity: "warning", message: "快照无 manifest" }),
+      finding({ code: "E_MANIFEST_MISSING", severity: "warning", message: "发布版无 manifest" }),
     ]
     const summary = summarizeFindings(findings)
     expect(summary.errorTotal).toBe(1)
@@ -20,7 +20,7 @@ describe("summarizeFindings：req-validate 返回体聚合", () => {
     expect(summary.warningsTotal).toBe(4)
     expect(summary.warningGroups).toEqual([
       { code: "E_GRAPH_VIOLATION", count: 3, sample: ["指标未声明 usesCleaning（A）", "指标未声明 usesCleaning（B）", "未声明 timeBinding"] },
-      { code: "E_MANIFEST_MISSING", count: 1, sample: ["快照无 manifest"] },
+      { code: "E_MANIFEST_MISSING", count: 1, sample: ["发布版无 manifest"] },
     ])
   })
 

@@ -15,8 +15,8 @@ function baseInput(overrides: Partial<ReportInput> = {}): ReportInput {
     analysisType: "trend",
     createdAt: "2026-01-01T00:00:00.000Z",
     dataset: {
-      snapshotId: dataset.snapshotId,
-      instanceVersion: dataset.instanceVersion,
+      publishVersion: dataset.publishVersion,
+      contentHash: dataset.contentHash,
       releaseVersion: dataset.releaseVersion,
       status: dataset.status,
       integrity: dataset.integrity,
@@ -37,7 +37,8 @@ describe("analysis report", () => {
     for (let index = 1; index <= 6; index += 1) {
       expect(text).toMatch(new RegExp(`^## ${index}\\.`, "m"))
     }
-    expect(text).toContain("snap-7")
+    expect(text).toContain("v7")
+    expect(text).toContain("sha256:abc")
     expect(text).toContain("成交总额")
     expect(text).toContain("```sql")
     expect(text).toContain("sum(amount) AS gmv")

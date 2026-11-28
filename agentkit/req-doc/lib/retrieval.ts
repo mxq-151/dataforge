@@ -1,44 +1,45 @@
 /**
- * 需求 → 本体资源检索（2026-11-27）。
+ * 需求 → 本体资源检索（v2，2026-11-28 迁移）。
  *
- * 后端 `POST /ontology/v1/retrieval/search` 是「召回 + 证据」入口（方案 §6.1）：
- * L1 术语归一、L2 文本召回（中文 bigram + 英文 token）、deep 模式再加一跳关系扩展，
- * 返回 status/score/matchedBy/evidence/gaps。req-doc 不再让模型猜英文表名词根，
- * 也不再把全库清单整包拉进上下文——先检索出「与需求相关的表/指标/清洗规则」，
- * 再按 assetId 读详情。
+ * 后端 `POST /ontology/v2/retrieval/search` 是「召回」入口：对已发布资产做全文召回
+ * （AND→OR 降级），返回 `hits[{assetId,assetVersion,entityType,name,score}]`、
+ * `relaxed`、`tokenizerVersion`、`rankingVersion`。v1 的五态
+ * （RESOLVED/AMBIGUOUS/PARTIAL/UNMAPPED/NOT_FOUND）与 kinds/filters/mode 已不存在，
+ * 这里按「有命中即 RESOLVED、无命中即 NOT_FOUND」如实收敛，不再自造歧义状态。
  *
  * 本模块只做两件事：
  * 1. 把用户需求原文归一成检索词（显式 keywords 优先；缺失时才本地抽取）；
- * 2. 把后端五态响应收成 `RetrievalRunSummary`（证据/缺口/尝试记录，供文档与 run 状态引用）。
+ * 2. 把 v2 命中响应收成 `RetrievalRunSummary`（命中/评分/缺口，供文档与 run 状态引用）。
  *
- * 注意：物理元数据侧的 `/agent/retrieval/*` 已随 AgentRetrievalController 下线（2026-11-27），
- * 本体未建模时只能如实报 NOT_FOUND，不做元数据兜底冒充（方案 §2 L4 属 P1）。
+ * 注意：物理元数据侧的 `/agent/retrieval/*` 已下线，本体未建模时只能如实报 NOT_FOUND，
+ * 不做元数据兜底冒充。
  */
-import type { RetrievalItemVO, RetrievalSearchVO } from "../../shared/lib/ontology"
+import type { SearchHitVO, SearchResultVO } from "../../shared/lib/ontology"
 
 /** 单条命中（摘要级，不含 payload）。 */
 export type RetrievalHit = {
+  /** table / field / metric / cleaning / task / 其它实体类型。 */
   kind: string
+  entityType: string
   assetId: string
+  assetVersion: number
   name: string
   score: number
-  matchedBy?: string
-  /** 命中原文片段（证据）；可直接进文档的「检索依据」。 */
-  snippet?: string
   gaps: string[]
 }
 
 export type RetrievalRunSummary = {
-  /** RESOLVED / AMBIGUOUS / PARTIAL / UNMAPPED / NOT_FOUND / UNAVAILABLE / PINNED */
+  /** RESOLVED / NOT_FOUND / UNAVAILABLE / PINNED */
   status: string
   mode: "fast" | "deep"
   terms: string[]
-  modelVersion?: number | null
-  indexVersion?: number | null
+  /** 本次检索钉定的发布版本。 */
+  publishVersion?: number | null
   stale: boolean
   truncated: boolean
   scanCapped: boolean
-  relaxed: string[]
+  /** v2 只暴露「是否发生 AND→OR 降级」。 */
+  relaxed: boolean
   tried: Array<{ layer: string; hits: number; reason?: string }>
   gaps: string[]
   next: string[]
@@ -193,48 +194,64 @@ export function buildRetrievalTerms(requirement?: string, keywords?: string[]): 
   return out
 }
 
-function displayNameOf(item: RetrievalItemVO): string {
-  const name = typeof item.displayName === "string" ? item.displayName.trim() : ""
+const KIND_BY_ENTITY: Record<string, string> = {
+  SourceEntity: "table",
+  SourceField: "field",
+  Metric: "metric",
+  CleaningRule: "cleaning",
+  CleaningVersion: "cleaning",
+  Task: "task",
+}
+
+/** v2 hits 只回 entityType；这里归一成 req-doc 的 kind（table/field/metric/cleaning/task）。 */
+export function kindOfEntity(entityType: string): string {
+  return KIND_BY_ENTITY[entityType] ?? (entityType ? entityType.toLowerCase() : "unknown")
+}
+
+function nameOf(hit: SearchHitVO): string {
+  const name = typeof hit.name === "string" ? hit.name.trim() : ""
   if (name) return name
-  const assetId = item.assetId ?? ""
+  const assetId = hit.assetId ?? ""
   const tail = assetId.includes("/") ? assetId.slice(assetId.lastIndexOf("/") + 1) : assetId
   return tail || assetId || "未命名"
 }
 
-/** 后端五态响应 → run 内可持久化的检索摘要（证据保留，payload 不保留）。 */
-export function toRetrievalSummary(vo: RetrievalSearchVO, terms: string[], mode: "fast" | "deep"): RetrievalRunSummary {
-  const items = Array.isArray(vo.items) ? vo.items : []
+/** v2 命中响应 → run 内可持久化的检索摘要（命中即 RESOLVED，空即 NOT_FOUND）。 */
+export function toRetrievalSummary(vo: SearchResultVO, terms: string[], mode: "fast" | "deep"): RetrievalRunSummary {
+  const hits = Array.isArray(vo.hits) ? vo.hits : []
   const counts: Record<string, number> = {}
-  for (const item of items) {
-    const kind = item.kind || "unknown"
+  for (const hit of hits) {
+    const kind = kindOfEntity(hit.entityType)
     counts[kind] = (counts[kind] ?? 0) + 1
   }
+  const resolved = hits.length > 0
   return {
-    status: vo.status || "UNKNOWN",
+    status: resolved ? "RESOLVED" : "NOT_FOUND",
     mode,
     terms,
-    modelVersion: vo.modelVersion ?? null,
-    indexVersion: vo.indexVersion ?? null,
-    stale: Boolean(vo.stale),
-    truncated: Boolean(vo.truncated),
-    scanCapped: Boolean(vo.scanCapped),
-    relaxed: Array.isArray(vo.relaxed) ? vo.relaxed.filter(Boolean) : [],
-    tried: (Array.isArray(vo.tried) ? vo.tried : []).map((entry) => ({
-      layer: String(entry.layer ?? ""),
-      hits: Number(entry.hits ?? 0),
-      reason: entry.reason ?? undefined,
-    })),
-    gaps: Array.isArray(vo.gaps) ? vo.gaps.filter(Boolean) : [],
-    next: Array.isArray(vo.next) ? vo.next.filter(Boolean) : [],
+    publishVersion: vo.publishVersion ?? null,
+    stale: false,
+    truncated: hits.length > MAX_SUMMARY_HITS,
+    scanCapped: false,
+    relaxed: Boolean(vo.relaxed),
+    tried: [],
+    gaps: resolved
+      ? vo.relaxed
+        ? ["AND 检索无结果，已降级为 OR 召回；结果可能包含弱相关资产"]
+        : []
+      : ["未命中任何已发布资产"],
+    next: resolved
+      ? []
+      : ["请补充业务对象/指标名（如「支付订单」「复购率」）后重试，或确认该场景尚未建模"],
     counts,
-    items: items.slice(0, MAX_SUMMARY_HITS).map((item) => ({
-      kind: item.kind || "unknown",
-      assetId: item.assetId,
-      name: displayNameOf(item),
-      score: typeof item.score === "number" ? item.score : 0,
-      matchedBy: item.matchedBy ?? undefined,
-      snippet: item.evidence?.snippet ?? undefined,
-      gaps: Array.isArray(item.gaps) ? item.gaps.filter(Boolean) : [],
+    items: hits.slice(0, MAX_SUMMARY_HITS).map((hit) => ({
+      kind: kindOfEntity(hit.entityType),
+      entityType: hit.entityType,
+      assetId: hit.assetId,
+      assetVersion: typeof hit.assetVersion === "number" ? hit.assetVersion : 0,
+      name: nameOf(hit),
+      score: typeof hit.score === "number" ? hit.score : 0,
+      gaps: [],
     })),
   }
 }
@@ -248,7 +265,7 @@ export function pinnedRetrievalSummary(terms: string[], counts: Record<string, n
     stale: false,
     truncated: false,
     scanCapped: false,
-    relaxed: [],
+    relaxed: false,
     tried: [],
     gaps: [],
     next: [],
@@ -258,38 +275,36 @@ export function pinnedRetrievalSummary(terms: string[], counts: Record<string, n
 }
 
 /** 检索结果按 kind 取 assetId（保持后端排序，去重）。 */
-export function assetIdsOf(vo: RetrievalSearchVO, kinds: string[]): string[] {
+export function assetIdsOf(vo: SearchResultVO, kinds: string[]): string[] {
   const wanted = new Set(kinds)
   const ids: string[] = []
   const seen = new Set<string>()
-  for (const item of vo.items ?? []) {
-    if (!wanted.has(item.kind)) continue
-    if (!item.assetId || seen.has(item.assetId)) continue
-    seen.add(item.assetId)
-    ids.push(item.assetId)
+  for (const hit of vo.hits ?? []) {
+    if (!wanted.has(kindOfEntity(hit.entityType))) continue
+    if (!hit.assetId || seen.has(hit.assetId)) continue
+    seen.add(hit.assetId)
+    ids.push(hit.assetId)
   }
   return ids
 }
 
 /**
- * 字段命中 → 父表 id（2026-11-27 补行为事实表召回）。
+ * 字段命中 → 父表 id（补行为事实表召回）。
  *
  * 表注释常不含业务对象词（「门店渠道销售事实表」没有「客户」），但外键字段注释有
- * （「账单客户代理键（customer）」）；kinds 含 field 时把字段命中归并回父表，
- * 否则行为事实表永远漏召回（req-20261127-153955-ugx3 实测教训）。
+ * （「账单客户代理键（customer）」）；字段命中归并回父表，否则行为事实表永远漏召回。
  *
  * 字段 assetId 的真实形态是 `table:{cluster}/…/{db}/{table}/{column}`（SourceField
- * entityId 沿用父表 `table:` 前缀，req-20261127-160417-6duj 实测：按 `field:` 前缀
- * 处理会漏切出 `table:table:` 双前缀，10 张表详情 404）。统一取冒号后 body，
- * body ≥5 段（4 段表 + column）才归并，防止把表 id 自己误截成父表。
+ * entityId 沿用父表 `table:` 前缀）。统一取冒号后 body，body ≥5 段（4 段表 + column）
+ * 才归并，防止把表 id 自己误截成父表。
  */
-export function fieldParentTables(vo: RetrievalSearchVO): string[] {
+export function fieldParentTables(vo: SearchResultVO): string[] {
   const out: string[] = []
   const seen = new Set<string>()
-  for (const item of vo.items ?? []) {
-    if ((item.kind || "") !== "field" || !item.assetId) continue
-    const colon = item.assetId.indexOf(":")
-    const body = colon > 0 ? item.assetId.slice(colon + 1) : item.assetId
+  for (const hit of vo.hits ?? []) {
+    if (kindOfEntity(hit.entityType) !== "field" || !hit.assetId) continue
+    const colon = hit.assetId.indexOf(":")
+    const body = colon > 0 ? hit.assetId.slice(colon + 1) : hit.assetId
     const segments = body.split("/").filter(Boolean)
     if (segments.length < 5) continue
     const parent = `table:${segments.slice(0, -1).join("/")}`

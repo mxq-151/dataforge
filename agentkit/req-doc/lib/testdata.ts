@@ -106,9 +106,9 @@ export function salesModel(overrides: Partial<OntologyModel> = {}): OntologyMode
   const issues: ModelIssue[] = []
   return {
     modelVersion: 7,
-    manifestHash: "sha256:abc",
+    contentHash: "sha256:abc",
     publishedAt: "2026-11-26T10:00:00",
-    entryCount: 9,
+    assetCount: 9,
     filters: { keyword: undefined, cluster: undefined, database: undefined },
     tables: [salesTableCustomers(), salesTableOrders()],
     tableTotal: 2,

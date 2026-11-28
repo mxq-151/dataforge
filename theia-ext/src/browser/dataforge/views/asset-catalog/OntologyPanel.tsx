@@ -2,8 +2,9 @@
  * 数据资产面板（资产管理 → 数据资产）
  *
  * 只读「库表资源」，按需加载：
- * - 清单：GET /api/ontology/v1/assets?entityType=SourceEntity&scope=published 分页取已发布表；
- * - 详情：选中/展开某张表时再 GET /api/ontology/v1/assets?assetId=… 取 payload + 内联字段。
+ * - 清单：GET /api/ontology/v2/assets?entityType=SourceEntity&scope=published 分页取发布版表；
+ * - 详情：选中/展开某张表时再 GET /api/ontology/v2/assets?assetId=… 取 payload + 内联字段；
+ * - 发布：GET /api/ontology/v2/state/current 展示当前发布版，POST /api/ontology/v2/publish 固化当前工作区。
  *
  * 2026-11-28 起后端不再提供 /instances/load 全量实例读面：本面板不再一次性拉全部实体，
  * 也不再加载业务建模（术语/过程/域）等与库表无关的资源。
@@ -22,12 +23,12 @@ import {
   AlertCircle,
   Link2,
   Activity,
-  Camera,
+  UploadCloud,
   ChevronDown,
   ChevronRight
 } from 'lucide-react';
 import { ontologyApi } from '../../api/ontology';
-import type { AssetSummaryVO, AssetDetailVO, DatasetSnapshotVO } from '../../api/ontology';
+import type { AssetSummaryVO, AssetDetailVO, PublishVersionVO } from '../../api/ontology';
 import { ApiError } from '../../api';
 import './OntologyPanel.css';
 
@@ -81,9 +82,8 @@ const OntologyPanel: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
-  const [snapshots, setSnapshots] = useState<DatasetSnapshotVO[]>([]);
-  /** 旧后端没有 GET /dataset-snapshots：降级成"只显示本次会话发布出来的数据集快照"。 */
-  const [snapshotListSupported, setSnapshotListSupported] = useState(true);
+  /** 当前发布版（v2 state/current）；智能体读面的版本口径。 */
+  const [publishState, setPublishState] = useState<PublishVersionVO | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
 
@@ -94,29 +94,22 @@ const OntologyPanel: React.FC = () => {
   const detailsRef = useRef<Record<string, AssetDetailVO>>({});
   const inFlightRef = useRef<Set<string>>(new Set());
 
-  /**
-   * 数据集快照目录。这是「智能体能不能读」的唯一判据：
-   * 生成管线会自己建数据集快照，但当前态变化后仍需显式发布一次，智能体才读得到。
-   */
-  const loadSnapshots = useCallback(async () => {
+  /** 当前发布版：这是「智能体能不能读」的唯一判据；没有发布版时清单为空。 */
+  const loadPublishState = useCallback(async () => {
     try {
-      const res = await ontologyApi.listDatasetSnapshots({ limit: 5 });
-      if (res.code === 200) {
-        setSnapshots(res.data ?? []);
-        setSnapshotListSupported(true);
-        return;
+      const res = await ontologyApi.getStateCurrent();
+      if (res.code === 200 && res.data) {
+        setPublishState(res.data);
+      } else {
+        setPublishState(null);
       }
-      setSnapshots([]);
     } catch (error) {
       const code = error instanceof ApiError ? error.code : 0;
-      // 404/405 = 后端还没部署列表接口（不影响发布按钮本身）。
-      // 这种降级下不清空数据集快照列表：保留本次会话「发布」返回的那条，避免刚发布就消失。
-      if (code === 404 || code === 405) {
-        setSnapshotListSupported(false);
-        return;
+      // 404 = 还没有任何成功发布版本；这不是面板错误，保持「未发布」提示即可。
+      if (code !== 404) {
+        console.warn('发布状态读取失败:', error);
       }
-      setSnapshotListSupported(true);
-      setSnapshots([]);
+      setPublishState(null);
     }
   }, []);
 
@@ -193,46 +186,53 @@ const OntologyPanel: React.FC = () => {
 
   useEffect(() => {
     loadAssets();
-    loadSnapshots();
-  }, [loadAssets, loadSnapshots]);
+    loadPublishState();
+  }, [loadAssets, loadPublishState]);
 
   /**
-   * 发布数据集快照：把当前态固化成不可变数据集快照（purpose=manual）。
+   * 发布本体：把当前工作区固化成不可变发布版。
    *
-   * 直连播种绕过生成管线，不会留下 generation 记录；req-dataset 只认
-   * 「succeeded generation + snapshotId」或显式 snapshotId，所以这里是
-   * 「面板看得到 → 智能体读得到」之间的那一步。
+   * 这是「面板看得到 → 智能体读得到」之间的那一步；门禁拒绝时后端返回业务码 409，
+   * 违规列表在 ApiError.data，必须原样展示，不做成功兜底。
    */
   const handlePublish = async () => {
     setPublishing(true);
     setPublishNotice(null);
     setErrorMessage(null);
     try {
-      const res = await ontologyApi.createDatasetSnapshot({});
+      const res = await ontologyApi.publish();
       const vo = res.data;
       if (res.code === 200 && vo) {
         setPublishNotice(
-          `已发布数据集快照 ${vo.snapshotId}（${vo.entityCount ?? 0} 个实体，实例版本 v${vo.instanceVersion ?? '-'}）`
+          vo.unchanged
+            ? `内容未变化，复用发布版 v${vo.publishVersion}（${vo.assetCount} 个资产）`
+            : `已发布 v${vo.publishVersion}（${vo.assetCount} 个资产，contentHash ${String(vo.contentHash ?? '-').slice(0, 12)}）`
         );
-        setSnapshots(prev => [vo, ...prev.filter(item => item.snapshotId !== vo.snapshotId)].slice(0, 5));
-        await loadSnapshots();
+        await Promise.all([loadAssets(), loadPublishState()]);
       } else {
         setErrorMessage(`发布失败: HTTP ${res.code}`);
       }
     } catch (error) {
       console.error('发布失败:', error);
-      setErrorMessage(`发布失败：${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof ApiError && error.code === 409) {
+        const violations = Array.isArray(error.data) ? error.data : [];
+        const summary = violations
+          .slice(0, 5)
+          .map(item => {
+            if (item && typeof item === 'object') {
+              const record = item as Record<string, unknown>;
+              return [record.code, record.message ?? record.assetId].filter(Boolean).join(' ');
+            }
+            return String(item);
+          })
+          .filter(Boolean)
+          .join('；');
+        setErrorMessage(`发布被门禁拒绝：${summary || error.message}`);
+      } else {
+        setErrorMessage(`发布失败：${error instanceof Error ? error.message : String(error)}`);
+      }
     } finally {
       setPublishing(false);
-    }
-  };
-
-  const copySnapshotId = async (snapshotId: string) => {
-    try {
-      await navigator.clipboard.writeText(snapshotId);
-      setPublishNotice(`已复制 snapshotId：${snapshotId}`);
-    } catch {
-      setPublishNotice(`snapshotId：${snapshotId}`);
     }
   };
 
@@ -357,8 +357,7 @@ const OntologyPanel: React.FC = () => {
     [findTableRow]
   );
 
-  const latestSnapshot = snapshots[0] ?? null;
-  const formatSnapshotTime = (value: string | null | undefined): string => {
+  const formatPublishTime = (value: string | null | undefined): string => {
     if (!value) {
       return '';
     }
@@ -384,27 +383,23 @@ const OntologyPanel: React.FC = () => {
           已发布库表 {assets.length}
           {assetTotal > assets.length ? ` / ${assetTotal}` : ''} 张
         </span>
-        {latestSnapshot ? (
-          <button
+        {publishState ? (
+          <span
             className="ontology-panel__release-item ontology-panel__release-item--snapshot"
-            onClick={() => copySnapshotId(latestSnapshot.snapshotId)}
-            title={`点击复制 snapshotId（智能体侧用 --snapshot ${latestSnapshot.snapshotId}）`}
+            title={`当前发布版 publishVersion=${publishState.publishVersion}，contentHash=${publishState.contentHash ?? '-'}；智能体按该版本读取`}
           >
-            <Camera size={12} />
-            最近数据集快照 {latestSnapshot.snapshotId.slice(0, 13)}… · {latestSnapshot.entityCount ?? 0} 实体
-            {formatSnapshotTime(latestSnapshot.createdAt) && ` · ${formatSnapshotTime(latestSnapshot.createdAt)}`}
-          </button>
+            <Activity size={12} />
+            当前发布版 v{publishState.publishVersion} · {publishState.assetCount} 资产
+            {publishState.contentHash && ` · ${publishState.contentHash.slice(0, 12)}`}
+            {formatPublishTime(publishState.publishedAt) && ` · ${formatPublishTime(publishState.publishedAt)}`}
+          </span>
         ) : (
           <span
             className="ontology-panel__release-item ontology-panel__release-item--missing"
-            title={
-              snapshotListSupported
-                ? '还没有发布过数据集快照：智能体只能读数据集快照，点右侧「发布数据集快照」固化当前态'
-                : '后端未提供数据集快照列表接口（需升级 dataforge-server），此状态下仍可直接发布'
-            }
+            title="还没有任何成功发布版本：点右侧「发布本体」固化当前工作区，智能体才读得到"
           >
-            <Camera size={12} />
-            无发布数据集快照，智能体读不到（需先发布）
+            <Activity size={12} />
+            未发布：智能体读不到资产
           </span>
         )}
         <span className="ontology-panel__release-spacer" />
@@ -412,10 +407,10 @@ const OntologyPanel: React.FC = () => {
           className="ontology-panel__btn"
           onClick={() => {
             loadAssets();
-            loadSnapshots();
+            loadPublishState();
           }}
           disabled={loading}
-          title="刷新库表清单与数据集快照"
+          title="刷新库表清单与发布状态"
         >
           <RefreshCw size={13} className={loading ? 'ontology-panel__spin' : ''} />
         </button>
@@ -426,17 +421,17 @@ const OntologyPanel: React.FC = () => {
           title={
             assets.length === 0
               ? '当前没有已发布库表，先导入或触发生成'
-              : '把当前态固化成不可变数据集快照，供 req-dataset 只读（不改动实体）'
+              : '把当前工作区固化成不可变发布版，供智能体只读（不改动实体）'
           }
         >
-          <Camera size={13} />
-          {publishing ? '发布中...' : '发布数据集快照'}
+          <UploadCloud size={13} />
+          {publishing ? '发布中...' : '发布本体'}
         </button>
       </div>
 
       {publishNotice && (
         <div className="ontology-panel__notice ontology-panel__notice--ok">
-          <Camera size={13} />
+          <UploadCloud size={13} />
           <span>{publishNotice}</span>
         </div>
       )}
@@ -605,7 +600,7 @@ const OntologyPanel: React.FC = () => {
                       {asText(selectedDetail.payload, 'tableKind') === 'fact' ? '事实表' : '维度表'}
                     </span>
                     <span className="ontology-panel__badge">{asText(selectedDetail.payload, 'db') || selectedAsset.db}</span>
-                    <span className="ontology-panel__badge">版本 v{selectedDetail.versionNo}</span>
+                    <span className="ontology-panel__badge">版本 v{selectedDetail.assetVersion}</span>
                     {pkColumnsOf(selectedDetail.payload).length > 0 && (
                       <span
                         className="ontology-panel__badge ontology-panel__badge--pk"

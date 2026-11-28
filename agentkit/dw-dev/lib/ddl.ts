@@ -237,7 +237,7 @@ export function renderDdlFile(table: DdlTable, contract: DeliveryContract): stri
   const hive = table.engine === DEFAULT_ENGINE
   const header = sqlHeader({
     note: `${contract.domain.name}（${contract.domain.code}）${table.kind === "ods" ? "ODS 来源表镜像" : "DM 交付表"}；`
-      + `本体快照 ${contract.snapshotId} / instanceVersion ${contract.instanceVersion ?? "未知"}`,
+      + `本体发布版 v${contract.publishVersion} / contentHash ${contract.contentHash ?? "未知"}`,
     engine: table.engine,
     datasource: DEFAULT_DATASOURCE,
     dependencies: table.kind === "dm" ? contract.tables.map((item) => (item.db ? `${item.db}.${item.table}` : item.table)) : [],

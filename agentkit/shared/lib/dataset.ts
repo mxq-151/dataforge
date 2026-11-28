@@ -1,22 +1,28 @@
 /**
  * 本体数据集读取与完整性断言（四套 agentkit 共用）。
  *
- * 只走发布快照 `GET /ontology/v1/dataset-snapshots/{id}`，并提供 manifest 门禁视图：
- * - 快照自身不携带 quarantined / notCovered / unverifiedScope，必须与 manifest 成对判断；
- * - §5.2 硬要求：`entityCount == 实际返回数`、`meta.instanceVersion == snapshot.instanceVersion`，
- *   任一不一致整份读面按 `unknown` 处理，不得降级成「部分可用」；
- * - 数据集发现优先显式 `snapshotId`；未显式给出时取「最近发布的快照」（面板发布，来源标
- *   manual），并明确标注来源，避免把「最新」当成「本次 run 钉住的版本」。生成历史接口已随
- *   ingest 下线，manifest 只能由调用方显式传入或快照自身携带。
+ * v1 dataset-snapshots 已下线，读面改为「发布版 + 资产枚举」：
+ * - `GET /ontology/v2/state/current` 取当前 `publishVersion`（显式 publishVersion 优先）；
+ * - `GET /ontology/v1/schema-releases/latest` 的 `vocabulary.entityClasses`（跳过 abstract）
+ *   枚举实体类型，逐类 `GET /ontology/v2/assets?scope=published&publishVersion=N` 分页；
+ * - 逐资产 `GET /ontology/v2/assets?assetId=…` 读 payload/relations（表详情内联 fields）；
+ * - §5.2 硬要求：实际实体数必须等于发布版 `assetCount`，`contentHash` 必须存在，任一资产
+ *   不属于该发布版或非 published 即整份读面按 `unknown` 处理，不得降级成「部分可用」；
+ * - manifest 只在调用方显式传入时做 quarantine/unverified/notCovered 门禁；缺失不再判 unknown。
  */
 import {
-  getDatasetSnapshot,
-  listDatasetSnapshots,
+  getAsset,
+  getLatestSchemaRelease,
+  getPublishVersion,
+  getStateCurrent,
+  listAssets,
+  type AssetDetailVO,
+  type AssetSummaryVO,
   type JsonObject,
   type OntologyEntityVO,
   type OntologyResult,
-  type DatasetSnapshotHeaderVO,
-  type DatasetSnapshotVO,
+  type PublishStateVO,
+  type SchemaEntityClassVO,
 } from "./ontology"
 
 export type DatasetIssueSeverity = "blocking" | "warning"
@@ -53,7 +59,7 @@ export type DatasetManifest = {
   unverifiedScope: string[]
 }
 
-export type DatasetSource = "explicit" | "manual"
+export type DatasetSource = "explicit" | "current"
 
 export type DatasetStatus = "ok" | "partial" | "unknown"
 
@@ -71,18 +77,23 @@ export type DomainInfo = {
 
 export type OntologyDataset = {
   projectKey: string
-  snapshotId: string
-  instanceVersion: number | null
-  entityCount: number | null
+  /** 本次钉定的发布版本（stateRevision 与 publishVersion 同值）。 */
+  publishVersion: number
+  /** 发布版内容指纹；缺失即无法校验，按 unknown 处理。 */
+  contentHash: string | null
+  /** 发布版声明的资产总数（含字段资产）。 */
+  assetCount: number | null
   resolvedBy: DatasetSource
+  /** v2 不再产出 generation；保留供旧 run 读取。 */
   generationId?: string
   releaseVersion?: string
+  schemaRelease?: string
   entities: OntologyEntityVO[]
   manifest: DatasetManifest | null
   issues: DatasetIssue[]
-  /** 快照自身完整性：数量/版本/状态任一不符即 unknown。 */
+  /** 发布版自身完整性：数量/指纹/版本/状态任一不符即 unknown。 */
   integrity: "ok" | "unknown"
-  /** manifest 门禁：缺失=unknown，存在 quarantine/unverified/notCovered/shapesUnknown=partial。 */
+  /** manifest 门禁：缺失只记 warning；存在 quarantine/unverified/notCovered/shapesUnknown=partial。 */
   gating: "ok" | "partial" | "unknown"
   status: DatasetStatus
   /** integrity=ok 才可继续；partial 仍可产出，但必须在产物中显式标注未验证范围。 */
@@ -91,8 +102,8 @@ export type OntologyDataset = {
 }
 
 export type LoadDatasetOptions = {
-  /** 显式数据版本；优先级最高，来源标记为 explicit。 */
-  snapshotId?: string
+  /** 显式钉定发布版；缺省取 state/current。 */
+  publishVersion?: number
   /** 直接指定 manifest（随 run 上下文下发时使用）。 */
   manifest?: JsonObject | null
 }
@@ -207,68 +218,85 @@ function unverifiedEntityId(entry: string): string {
   return match ? match[1] : entry
 }
 
-function integrityIssues(snapshot: DatasetSnapshotVO, metaInstanceVersion?: number): DatasetIssue[] {
+function integrityIssues(input: {
+  publishVersion: number
+  assetCount: number | null
+  contentHash: string | null
+  actualCount: number
+  versionMismatch: string[]
+  detailUnavailable: string[]
+}): DatasetIssue[] {
   const issues: DatasetIssue[] = []
-  const entities = asArray<OntologyEntityVO>(snapshot.entities)
-  const declared = num(snapshot.entityCount)
-  if (declared === undefined || declared !== entities.length) {
+  if (input.publishVersion <= 0) {
     issues.push({
-      code: "E_SNAPSHOT_INCOMPLETE",
+      code: "E_PUBLISH_VERSION_MISSING",
       severity: "blocking",
-      message: `快照声明 ${declared ?? "未知"} 个实体，实际返回 ${entities.length} 个；按 unknown 处理`,
+      message: "没有可用的发布版本：请先在平台发布本体后再读取数据集",
     })
   }
-  const snapshotVersion = num(snapshot.instanceVersion)
-  const metaVersion = num(metaInstanceVersion)
-  if (snapshotVersion !== undefined && metaVersion !== undefined && snapshotVersion !== metaVersion) {
+  if (!input.contentHash) {
     issues.push({
-      code: "E_SNAPSHOT_VERSION_MISMATCH",
+      code: "E_CONTENT_HASH_MISSING",
       severity: "blocking",
-      message: `meta.instanceVersion=${metaVersion} 与 snapshot.instanceVersion=${snapshotVersion} 不一致`,
+      message: `发布版 ${input.publishVersion} 未返回 contentHash，无法校验内容完整性；按 unknown 处理`,
     })
   }
-  if (entities.length === 0) {
+  if (input.assetCount === null || input.assetCount !== input.actualCount) {
     issues.push({
-      code: "E_SNAPSHOT_EMPTY",
+      code: "E_ASSET_COUNT_MISMATCH",
       severity: "blocking",
-      message: "快照没有实体：生成管线尚未产出可读数据",
+      message: `发布版 ${input.publishVersion} 声明 ${input.assetCount ?? "未知"} 个资产，实际装载 ${input.actualCount} 个；按 unknown 处理`,
     })
   }
-  const notConfirmed = entities.filter((entity) => (entity.status ?? "confirmed") !== "confirmed")
-  if (notConfirmed.length > 0) {
+  if (input.detailUnavailable.length > 0) {
     issues.push({
-      code: "E_SNAPSHOT_UNCONFIRMED",
+      code: "E_ASSET_DETAIL_UNAVAILABLE",
       severity: "blocking",
-      message: `快照含 ${notConfirmed.length} 个非 confirmed 实体，读面不可信`,
-      entityIds: notConfirmed.map((entity) => entity.entityId),
+      message: `${input.detailUnavailable.length} 个资产详情读取失败，读面不完整`,
+      entityIds: input.detailUnavailable,
+    })
+  }
+  if (input.versionMismatch.length > 0) {
+    issues.push({
+      code: "E_ASSET_VERSION_MISMATCH",
+      severity: "blocking",
+      message: `${input.versionMismatch.length} 个资产不属于发布版 ${input.publishVersion} 或状态非 published`,
+      entityIds: input.versionMismatch,
+    })
+  }
+  if (input.actualCount === 0) {
+    issues.push({
+      code: "E_DATASET_EMPTY",
+      severity: "blocking",
+      message: "发布版没有可读资产：请先在平台导入并发布本体",
     })
   }
   return issues
 }
 
-function gatingIssues(manifest: DatasetManifest | null, snapshotId: string): DatasetIssue[] {
+function gatingIssues(manifest: DatasetManifest | null, datasetRef: string): DatasetIssue[] {
   if (!manifest) {
     return [
       {
         code: "E_MANIFEST_MISSING",
         severity: "warning",
-        message: `快照 ${snapshotId} 未找到对应 manifest：quarantined/notCovered/unverifiedScope 未知，产物需显式标注`,
+        message: `发布版 ${datasetRef} 未附带 manifest：quarantined/notCovered/unverifiedScope 未知，产物需显式标注`,
       },
     ]
   }
   const issues: DatasetIssue[] = []
-  if (manifest.snapshotId && manifest.snapshotId !== snapshotId) {
+  if (manifest.snapshotId && manifest.snapshotId !== datasetRef) {
     issues.push({
       code: "E_MANIFEST_MISMATCH",
       severity: "blocking",
-      message: `manifest.snapshotId=${manifest.snapshotId} 与请求快照 ${snapshotId} 不一致`,
+      message: `manifest.snapshotId=${manifest.snapshotId} 与当前发布版 ${datasetRef} 不一致`,
     })
   }
   if (manifest.gate.blocking > 0) {
     issues.push({
       code: "E_GATE_BLOCKING",
       severity: "blocking",
-      message: `manifest 记录 ${manifest.gate.blocking} 个全局阻断项，本快照不应被当作用户可用数据`,
+      message: `manifest 记录 ${manifest.gate.blocking} 个全局阻断项，本发布版不应被当作用户可用数据`,
     })
   }
   if (manifest.gate.shapesUnknown) {
@@ -290,7 +318,7 @@ function gatingIssues(manifest: DatasetManifest | null, snapshotId: string): Dat
     issues.push({
       code: "E_QUARANTINED",
       severity: "warning",
-      message: `${manifest.quarantined.length} 个实体在生成期被隔离，快照中不存在`,
+      message: `${manifest.quarantined.length} 个实体在生成期被隔离，发布版中不存在`,
       entityIds: manifest.quarantined.map((item) => item.entityId),
     })
   }
@@ -379,11 +407,49 @@ function buildDomains(
   return [...domains.values()].sort((a, b) => a.code.localeCompare(b.code))
 }
 
+const PAGE_SIZE = 500
+const DETAIL_CONCURRENCY = 6
+
+/** 把 v2 资产详情还原成数据集实体；表的内联字段若是唯一来源则补齐 hasField。 */
+function entityOfDetail(detail: AssetDetailVO): OntologyEntityVO {
+  const payload = asObject(detail.payload)
+  const relations = asObject(detail.relations) as Record<string, string | string[]>
+  const fields = asArray<AssetFieldVO>(detail.fields)
+  if (detail.entityType === "SourceEntity" && fields.length > 0 && relations.hasField === undefined) {
+    relations.hasField = fields.map((field) => field.assetId).filter((id) => typeof id === "string" && id !== "")
+  }
+  return {
+    entityId: detail.assetId,
+    entityType: detail.entityType,
+    name: str(payload.name) ?? str(payload.table) ?? detail.assetId,
+    domainCode: str(payload.domainCode),
+    status: detail.state,
+    revision: detail.assetVersion,
+    payload,
+    relations,
+  }
+}
+
+function fieldEntityOf(field: AssetFieldVO): OntologyEntityVO {
+  const payload = asObject(field.payload)
+  return {
+    entityId: field.assetId,
+    entityType: str(field.entityType) ?? "SourceField",
+    name: str(payload.column) ?? str(payload.name) ?? field.assetId,
+    domainCode: str(payload.domainCode),
+    status: str(field.state) ?? "published",
+    revision: num(field.assetVersion) ?? null,
+    payload,
+    relations: null,
+  }
+}
+
 /**
  * 解析并装载数据集。
  *
- * 返回 `status=ok` 表示快照取到了；是否可用看 `usable` / `status`。业务失败（无数据集、
- * 快照不存在、无权限）走错误分支，调用方直接转成自己的错误码，不得自造空数据集。
+ * 返回 `status=ok` 表示发布版元信息取到了；是否可用看 `usable` / `status`。业务失败
+ * （无发布版、schema 版本不可用、无权限）走错误分支，调用方直接转成自己的错误码，
+ * 不得自造空数据集。
  */
 export async function loadDataset(
   projectKey: string,
@@ -398,66 +464,134 @@ export async function loadDataset(
     }
   }
 
-  let snapshotId = options.snapshotId?.trim() || undefined
-  let resolvedBy: DatasetSource = snapshotId ? "explicit" : "manual"
-
-  if (!snapshotId) {
-    const listed = await listDatasetSnapshots(projectKey, 5)
-    if (listed.status !== "ok") {
-      return {
-        status: "not_found",
-        code: "E_DATASET_NOT_FOUND",
-        message:
-          `projectKey=${projectKey} 没有可用的已发布快照，快照目录不可用（${listed.code}）。`
-          + "请先在知识库本体面板点「发布快照」后重试，或显式传入 snapshotId。",
-        retryable: false,
-      }
+  const stateResult = await getStateCurrent()
+  if (stateResult.status !== "ok" || !stateResult.data) {
+    return {
+      status: "not_found",
+      code: "E_DATASET_NOT_FOUND",
+      message:
+        `projectKey=${projectKey} 没有可用的发布版本（${stateResult.status === "ok" ? "空数据" : stateResult.code}）。`
+        + "请先在平台「发布本体」后重试，或显式传入 publishVersion。",
+      retryable: false,
     }
-    const published = asArray<DatasetSnapshotHeaderVO>(listed.data)
-      .filter((item) => str(item.snapshotId))
-      .sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))
-    const latest = published[0]
-    if (!latest) {
-      return {
-        status: "not_found",
-        code: "E_DATASET_NOT_FOUND",
-        message:
-          `projectKey=${projectKey} 没有可用的已发布快照（快照目录 ${published.length} 条）。`
-          + "请先在知识库本体面板点「发布快照」后重试，或显式传入 snapshotId。",
-        retryable: false,
-      }
-    }
-    snapshotId = str(latest.snapshotId)
   }
+  const state: PublishStateVO = stateResult.data
+  const publishVersion = options.publishVersion ?? state.publishVersion
+  if (!publishVersion || publishVersion <= 0) {
+    return {
+      status: "not_found",
+      code: "E_DATASET_NOT_FOUND",
+      message: `projectKey=${projectKey} 还没有任何成功发布版本：请先在平台发布本体。`,
+      retryable: false,
+    }
+  }
+  const resolvedBy: DatasetSource = options.publishVersion ? "explicit" : "current"
 
-  const snapshotResult = await getDatasetSnapshot(snapshotId)
-  if (snapshotResult.status !== "ok") return snapshotResult
-  const snapshot = snapshotResult.data
-  if (!snapshot || !str(snapshot.snapshotId)) {
+  // 历史钉定的 assetCount/contentHash 必须取该版本自身；当前版本直接用 state/current。
+  let versionMeta: PublishStateVO | { assetCount: number; contentHash?: string | null; schemaRelease?: string | null }
+  if (publishVersion === state.publishVersion) {
+    versionMeta = state
+  } else {
+    const versionResult = await getPublishVersion(publishVersion)
+    if (versionResult.status !== "ok" || !versionResult.data) {
+      return {
+        status: versionResult.status === "ok" ? "unavailable" : versionResult.status,
+        code: "E_PUBLISH_VERSION_NOT_FOUND",
+        message: `发布版 ${publishVersion} 不可用（${versionResult.status === "ok" ? "空数据" : versionResult.message}）`,
+        retryable: versionResult.retryable,
+      }
+    }
+    versionMeta = versionResult.data
+  }
+  const assetCount = num(versionMeta.assetCount) ?? null
+  const contentHash = str(versionMeta.contentHash) ?? null
+  const schemaRelease = str(versionMeta.schemaRelease)
+
+  const schemaResult = await getLatestSchemaRelease()
+  if (schemaResult.status !== "ok" || !schemaResult.data) {
+    return {
+      status: schemaResult.status === "ok" ? "unavailable" : schemaResult.status,
+      code: "E_SCHEMA_UNAVAILABLE",
+      message: `读取模式版本失败：${schemaResult.status === "ok" ? "空数据" : schemaResult.message}`,
+      retryable: schemaResult.retryable ?? true,
+    }
+  }
+  const entityClasses = asArray<SchemaEntityClassVO>(schemaResult.data.vocabulary?.entityClasses).filter(
+    (item) => item && item.abstract !== true && str(item.name),
+  )
+  if (entityClasses.length === 0) {
     return {
       status: "unavailable",
-      code: "E_UNAVAILABLE",
-      message: `快照 ${snapshotId} 返回空载荷`,
-      retryable: true,
-    }
-  }
-  if (snapshot.projectKey && snapshot.projectKey !== projectKey) {
-    return {
-      status: "bad_request",
-      code: "E_PROJECT_MISMATCH",
-      message: `快照 ${snapshotId} 属于 projectKey=${snapshot.projectKey}，与请求 ${projectKey} 不一致`,
+      code: "E_SCHEMA_EMPTY",
+      message: "模式版本没有可枚举的实体类，无法装载数据集",
       retryable: false,
     }
   }
 
-  // manifest 与快照成对：只有调用方显式传入时才做门禁判断。
-  const manifestRaw: JsonObject | null = options.manifest ? asObject(options.manifest) : null
+  // 逐实体类分页收摘要（同一 assetId 只保留一次）。
+  const summaries = new Map<string, AssetSummaryVO>()
+  for (const entityClass of entityClasses) {
+    const entityType = str(entityClass.name)
+    if (!entityType) continue
+    let current = 1
+    let collected = 0
+    for (;;) {
+      const page = await listAssets({ entityType, scope: "published", publishVersion, current, size: PAGE_SIZE })
+      if (page.status !== "ok") return page
+      const records = asArray<AssetSummaryVO>(page.data.records)
+      for (const row of records) {
+        const assetId = str(row.assetId)
+        if (assetId && !summaries.has(assetId)) summaries.set(assetId, row)
+      }
+      collected += records.length
+      const total = num(page.data.total) ?? collected
+      if (records.length === 0 || collected >= total) break
+      current += 1
+    }
+  }
 
-  const manifest = parseManifest(manifestRaw)
-  const entities = asArray<OntologyEntityVO>(snapshot.entities)
+  // 逐资产读详情；失败与版本/状态不符都要暴露，不能静默缺实体。
+  const entitiesById = new Map<string, OntologyEntityVO>()
+  const versionMismatch: string[] = []
+  const detailUnavailable: string[] = []
+  const assetIds = [...summaries.keys()]
+  for (let start = 0; start < assetIds.length; start += DETAIL_CONCURRENCY) {
+    const chunk = assetIds.slice(start, start + DETAIL_CONCURRENCY)
+    const fetched = await Promise.all(
+      chunk.map(async (assetId) => ({ assetId, result: await getAsset(assetId, publishVersion) })),
+    )
+    for (const { assetId, result } of fetched) {
+      if (result.status !== "ok" || !result.data) {
+        detailUnavailable.push(assetId)
+        continue
+      }
+      const detail = result.data
+      if (
+        (detail.publishVersion !== undefined && detail.publishVersion !== null && detail.publishVersion !== publishVersion)
+        || detail.state !== "published"
+      ) {
+        versionMismatch.push(assetId)
+      }
+      entitiesById.set(assetId, entityOfDetail(detail))
+      for (const field of asArray<AssetFieldVO>(detail.fields)) {
+        const fieldId = str(field.assetId)
+        if (fieldId && !entitiesById.has(fieldId)) entitiesById.set(fieldId, fieldEntityOf(field))
+      }
+    }
+  }
+
+  const entities = [...entitiesById.values()]
+  const manifest = parseManifest(options.manifest ? asObject(options.manifest) : null)
   const issues = [
-    ...integrityIssues(snapshot, snapshotResult.meta?.instanceVersion),
-    ...gatingIssues(manifest, snapshot.snapshotId),
+    ...integrityIssues({
+      publishVersion,
+      assetCount,
+      contentHash,
+      actualCount: entities.length,
+      versionMismatch,
+      detailUnavailable,
+    }),
+    ...gatingIssues(manifest, `publish-${publishVersion}`),
   ]
   const domains = buildDomains(projectKey, entities, issues)
 
@@ -466,11 +600,12 @@ export async function loadDataset(
   )
     ? "unknown"
     : "ok"
-  const gatingBlocking = issues.some(
+  // 门禁只看显式 manifest：缺失不阻断、不判 unknown。
+  const gatingBlocking = Boolean(manifest) && issues.some(
     (issue) => issue.severity === "blocking" && (issue.code.startsWith("E_GATE_") || issue.code === "E_MANIFEST_MISMATCH"),
   )
-  const gatingWarnings = issues.some((issue) => issue.severity === "warning")
-  const gating: "ok" | "partial" | "unknown" = gatingBlocking || !manifest
+  const gatingWarnings = Boolean(manifest) && issues.some((issue) => issue.severity === "warning")
+  const gating: "ok" | "partial" | "unknown" = gatingBlocking
     ? "unknown"
     : gatingWarnings
       ? "partial"
@@ -484,12 +619,13 @@ export async function loadDataset(
 
   const dataset: OntologyDataset = {
     projectKey,
-    snapshotId: snapshot.snapshotId,
-    instanceVersion: num(snapshot.instanceVersion) ?? null,
-    entityCount: num(snapshot.entityCount) ?? null,
+    publishVersion,
+    contentHash,
+    assetCount,
     resolvedBy,
     generationId: manifest?.generationId,
-    releaseVersion: manifest?.releaseVersion ?? snapshotResult.meta?.releaseVersion,
+    releaseVersion: manifest?.releaseVersion,
+    schemaRelease,
     entities,
     manifest,
     issues,
@@ -502,9 +638,9 @@ export async function loadDataset(
   return {
     status: "ok",
     data: dataset,
-    meta: snapshotResult.meta,
-    warning: snapshotResult.warning,
-    raw: snapshotResult.raw,
+    meta: stateResult.meta,
+    warning: stateResult.warning,
+    raw: stateResult.raw,
   }
 }
 
@@ -523,13 +659,14 @@ export function datasetGate(dataset: OntologyDataset): {
 export function datasetSummary(dataset: OntologyDataset): JsonObject {
   return {
     projectKey: dataset.projectKey,
-    snapshotId: dataset.snapshotId,
-    instanceVersion: dataset.instanceVersion,
-    entityCount: dataset.entityCount,
+    publishVersion: dataset.publishVersion,
+    contentHash: dataset.contentHash,
+    assetCount: dataset.assetCount,
     actualEntities: dataset.entities.length,
     resolvedBy: dataset.resolvedBy,
     generationId: dataset.generationId ?? null,
     releaseVersion: dataset.releaseVersion ?? null,
+    schemaRelease: dataset.schemaRelease ?? null,
     status: dataset.status,
     integrity: dataset.integrity,
     gating: dataset.gating,

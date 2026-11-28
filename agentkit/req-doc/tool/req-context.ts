@@ -69,13 +69,13 @@ const def = tool({
             : "精简返回：表字段/指标口径/任务拓扑不在内；表与指标清单最多列 30 条（tablesTotal/metricsTotal 为总数）。明细来源：骨架底稿（req-render 产物已含全部表格）、evidencePath（完整 JSON）、req-query 抽查；确需整份视图传 detail:'full'。",
           model: {
             modelVersion: model.modelVersion,
-            manifestHash: model.manifestHash ?? null,
+            contentHash: model.contentHash ?? null,
             publishedAt: model.publishedAt ?? null,
             scope: model.filters.scope ?? "catalog",
             truncated: model.truncated,
           },
           // 检索口径（S0 落盘、重载回挂）：写手需要知道「这些资源为什么被选中」，
-          // 审查员需要按五态判断是否要转述缺口。完整证据在 evidencePath。
+          // 审查员需要按命中/降级状态判断是否要转述缺口。完整证据在 evidencePath。
           retrieval: model.retrieval
             ? {
                 status: model.retrieval.status,

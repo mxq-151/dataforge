@@ -1,17 +1,19 @@
 /**
- * `/api/ontology/v1` 本体客户端（四套 agentkit 共用）。
+ * 本体客户端（四套 agentkit 共用）。
  *
- * 读面分两代并存：
- * - 新读面（G1/G2/G3/G5/G6 + G4 需求，见文末）：生命周期清单口径，`/state/current` 钉
- *   stateRevision，`/assets`、`/business-*` 读发布版。
- * - 数据集快照读面（dataset-snapshots）：读方按 snapshotId 钉版本；生成历史接口已随 ingest 下线。
- * 写侧：本文件只保留 G4 需求的创建（人工指令中继），不得出现提案、签核与 apply
+ * 后端资产读面已整体切到 `/api/ontology/v2`：
+ * - v2：`/assets`（清单/详情）、`/state/current`（当前发布版）、`/retrieval/search`、`/publish/**`；
+ * - v1：`/graph/query`、`/graph/validate`、`/business-*`、`/business-terms/resolve`、
+ *   `/requirements`、`/schema-releases/latest`。
+ * v1 的 dataset-snapshots / state-revisions 已下线，本文件不再暴露这些读函数。
+ * 写侧：本文件只保留 G4 需求的创建（人工指令中继）与 v2 的全库发布，不得出现提案、签核与 apply
  * 写入口。
  *
- * 信封约定（两层，必须都解）：
+ * 信封约定：
  * - 外层 `Result`：`{ code, message, data }`，成功 code=200；
- * - 内层 `OntologyResponse`：`{ outcome, retryable, data, error, meta }`。
- * 例外：`/business-terms/resolve`、G1~G6 新端点直接返回外层 `Result`，没有内层信封。
+ * - `OntologyResponse`：`{ outcome, retryable, data, error, meta }`。
+ * `/assets`、`/retrieval/search`、`/schema-releases/latest` 带内层信封；
+ * `/state/current`、`/publish/**`、`/business-terms/resolve` 直接返回外层 `Result`。
  */
 import { apiHost, authToken, buildQuery, hasApiAccess, type QueryValue } from "./http"
 
@@ -30,6 +32,7 @@ export type OntologyStatus =
   | "failed"
 
 export type OntologyMeta = {
+  /** v1 图/业务读面的实例版本。 */
   instanceVersion?: number
   semanticViewVersion?: number
   baselineVersion?: number
@@ -37,6 +40,10 @@ export type OntologyMeta = {
   shapesGraph?: string
   enforced?: boolean
   closureEvaluated?: boolean
+  /** v2：本次请求实际读取的发布版本与当前版本。 */
+  publishVersion?: number | null
+  currentPublishVersion?: number | null
+  /** v2：钉定版本落后于当前版本（不会静默换版本）。 */
   stale?: boolean
   degraded?: boolean
   partial?: boolean
@@ -60,7 +67,7 @@ export type OntologyResult<T> =
       data: T
       meta?: OntologyMeta
       warning?: OntologyError
-      raw: OntologyEnvelope<T>
+      raw?: unknown
     }
   | {
       status: Exclude<OntologyStatus, "ok">
@@ -88,28 +95,6 @@ export type OntologyEntityVO = {
   updatedAt?: string | null
   payload?: JsonObject | null
   relations?: EntityRelations | null
-}
-
-export type DatasetSnapshotVO = {
-  snapshotId: string
-  projectKey: string
-  purpose?: string | null
-  label?: string | null
-  instanceVersion?: number | null
-  entityCount?: number | null
-  createdAt?: string | null
-  entities: OntologyEntityVO[]
-}
-
-/** 数据集快照目录头（GET /dataset-snapshots 列表项；entities 恒空，完整实体走 getDatasetSnapshot 的 DatasetSnapshotVO）。 */
-export type DatasetSnapshotHeaderVO = {
-  snapshotId: string
-  projectKey: string
-  purpose?: string | null
-  label?: string | null
-  instanceVersion?: number | null
-  entityCount?: number | null
-  createdAt?: string | null
 }
 
 export type SparqlResultVO = {
@@ -162,7 +147,9 @@ type RequestOptions = {
   timeoutMs?: number
 }
 
-const PREFIX = "/ontology/v1"
+const V1 = "/ontology/v1"
+const V2 = "/ontology/v2"
+const PREFIXES = [V1, V2]
 const TIMEOUT_MS = 20_000
 
 function statusOfHttp(status: number): Exclude<OntologyStatus, "ok"> {
@@ -183,6 +170,7 @@ export function statusOfOntologyCode(code?: string): Exclude<OntologyStatus, "ok
       return "conflict"
     case "E_ENTITY_NOT_FOUND":
     case "E_RELEASE_NOT_FOUND":
+    case "E_ASSET_NOT_IN_VERSION":
     case "E_SNAPSHOT_NOT_FOUND":
     case "E_RUN_NOT_FOUND":
     case "E_BASELINE_NOT_FOUND":
@@ -191,6 +179,7 @@ export function statusOfOntologyCode(code?: string): Exclude<OntologyStatus, "ok
     case "E_INVALID_REQUEST":
     case "E_INVALID_REVISION":
     case "E_RELATION_TARGET_MISSING":
+    case "E_SEARCH_QUERY_EMPTY":
       return "bad_request"
     case "E_UNVERIFIABLE_PERMISSION":
       return "unavailable"
@@ -209,13 +198,13 @@ type TransportOutcome =
 
 async function transport(path: string, options: RequestOptions): Promise<TransportOutcome> {
   const { method = "GET", query, body, timeoutMs = TIMEOUT_MS } = options
-  if (!path.startsWith(`${PREFIX}/`)) {
+  if (!PREFIXES.some((prefix) => path.startsWith(`${prefix}/`))) {
     return {
       ok: false,
       result: {
         status: "bad_request",
         code: "E_INVALID_REQUEST",
-        message: `只允许访问 ${PREFIX} 读面：${path}`,
+        message: `只允许访问 ${PREFIXES.join(" / ")} 读面：${path}`,
         retryable: false,
       },
     }
@@ -375,23 +364,30 @@ async function ontologyRequest<T>(path: string, options: RequestOptions = {}): P
   }
 }
 
-// ── 数据集快照（唯一实体读面）───────────────────────────────────────
-
-export function getDatasetSnapshot(snapshotId: string): Promise<OntologyResult<DatasetSnapshotVO>> {
-  return ontologyRequest<DatasetSnapshotVO>(`${PREFIX}/dataset-snapshots/${encodeURIComponent(snapshotId)}`)
-}
-
-// ── 数据集快照目录（读方发现可用数据集）──────────────────────────────
-
-/**
- * 数据集快照目录（按创建时间倒序，只回头信息）。
- *
- * 未显式给 snapshotId 时，这是发现可用数据集的唯一入口（面板发布 / POST /dataset-snapshots）。
- */
-export function listDatasetSnapshots(projectKey: string, limit = 5): Promise<OntologyResult<DatasetSnapshotHeaderVO[]>> {
-  return ontologyRequest<DatasetSnapshotVO[]>(`${PREFIX}/dataset-snapshots`, {
-    query: { projectKey, limit },
-  })
+/** 解只有外层 `Result` 的端点（v2 state/current、publish/**、business-terms/resolve）。 */
+async function resultRequest<T>(path: string, options: RequestOptions = {}): Promise<OntologyResult<T>> {
+  const sent = await transport(path, options)
+  if (!sent.ok) return sent.result
+  const outer = sent.body as { code?: number; message?: string; msg?: string; data?: T } | null
+  if (!outer || typeof outer !== "object") {
+    return {
+      status: "unavailable",
+      code: "E_UNAVAILABLE",
+      message: `${options.method ?? "GET"} ${path} 响应不是 JSON 信封`,
+      retryable: true,
+    }
+  }
+  if (outer.code === undefined || outer.code === 200) {
+    return { status: "ok", data: (outer.data ?? null) as T, raw: outer }
+  }
+  const status = statusOfHttp(outer.code)
+  return {
+    status,
+    code: `E_BUSINESS_${outer.code}`,
+    message: `${options.method ?? "GET"} ${path} 业务失败：${outer.message || outer.msg || outer.code}`,
+    retryable: status === "unavailable" || outer.code >= 500,
+    raw: outer,
+  }
 }
 
 // ── 只读图查询 ──────────────────────────────────────────────────────
@@ -415,7 +411,7 @@ export function queryGraph(request: {
       retryable: false,
     })
   }
-  return ontologyRequest<SparqlResultVO>(`${PREFIX}/graph/query`, {
+  return ontologyRequest<SparqlResultVO>(`${V1}/graph/query`, {
     method: "POST",
     body: {
       ...(request.projectKey ? { projectKey: request.projectKey } : {}),
@@ -442,7 +438,7 @@ export function validateGraph(request: {
   if (request.entityTypes?.length) body.entityTypes = request.entityTypes
   if (request.domainCode) body.domainCode = request.domainCode
   if (request.includeShared !== undefined) body.includeShared = request.includeShared
-  return ontologyRequest<GraphValidationVO>(`${PREFIX}/graph/validate`, { method: "POST", body })
+  return ontologyRequest<GraphValidationVO>(`${V1}/graph/validate`, { method: "POST", body })
 }
 
 // ── L1 术语解析（实时通道）──────────────────────────────────────────
@@ -457,7 +453,7 @@ export async function resolveTerm(params: {
   locale?: string
   domainCode?: string
 }): Promise<OntologyResult<TermResolveVO>> {
-  const path = `${PREFIX}/business-terms/resolve`
+  const path = `${V1}/business-terms/resolve`
   const sent = await transport(path, {
     query: { q: params.q, locale: params.locale, domainCode: params.domainCode },
   })
@@ -509,41 +505,40 @@ export type PageVO<T> = {
   pages?: number
 }
 
-export type StateRevisionVO = {
+/** v2 当前发布状态（`stateRevision` 恒等于 `publishVersion`）。 */
+export type PublishStateVO = {
   stateRevision: number
-  parent?: number | null
-  txId?: string | null
-  triggerAsset?: string | null
-  triggerVersion?: number | null
-  manifestHash?: string | null
-  entryCount?: number
-  createdAt?: string | null
-  createdBy?: number | null
-  externalPins?: JsonObject | null
-  reproducible?: boolean
+  publishVersion: number
+  assetCount: number
+  contentHash?: string | null
+  schemaRelease?: string | null
+  projectionState?: string | null
+  publishedAt?: string | null
+  publishedBy?: number | null
 }
 
-/** G1：当前状态修订摘要（读面钉版本的入口）。 */
-export function getStateCurrent(): Promise<OntologyResult<StateRevisionVO>> {
-  return ontologyRequest<StateRevisionVO>(`${PREFIX}/state/current`)
+/** v2：当前发布版摘要（读面钉版本的入口）。 */
+export function getStateCurrent(): Promise<OntologyResult<PublishStateVO>> {
+  return resultRequest<PublishStateVO>(`${V2}/state/current`)
 }
 
 export type AssetSummaryVO = {
   assetId: string
   entityType: string
-  versionNo: number
-  /** draft | published | deleted */
+  assetVersion: number
+  /** published | draft | deleted */
   state: string
   contentHash?: string | null
-  deletedAt?: string | null
-  reason?: string | null
-  lastPublishedVersion?: number | null
+  /** 0=未删除；1=墓碑（仅 scope=latest 会出现）。 */
+  deleteTag?: number | null
+  /** 该行所属发布版；工作行为 -1。 */
+  publishVersion?: number | null
 }
 
 export type AssetFieldVO = {
   assetId: string
   entityType?: string | null
-  versionNo?: number | null
+  assetVersion?: number | null
   state?: string | null
   contentHash?: string | null
   payload?: JsonObject | null
@@ -552,13 +547,11 @@ export type AssetFieldVO = {
 export type AssetDetailVO = {
   assetId: string
   entityType: string
-  versionNo: number
+  assetVersion: number
   state: string
   contentHash?: string | null
-  modelVersion?: number | null
-  deprecated?: boolean
-  replacedBy?: unknown
-  deprecationNote?: string | null
+  deleteTag?: number | null
+  publishVersion?: number | null
   payload?: JsonObject | null
   relations?: EntityRelations | null
   /** 表详情内联字段；后端一次返回，避免调用方逐字段点查。 */
@@ -567,23 +560,23 @@ export type AssetDetailVO = {
 
 export type ListAssetsParams = {
   entityType: string
-  /** published=清单口径（缺省）；latest=每资产 editHead（含草稿标注）。 */
+  /** published=发布版快照（缺省）；latest=当前头（含草稿/墓碑）。 */
   scope?: "latest" | "published"
-  /** published 口径可指定历史清单；缺省最新。 */
-  modelVersion?: number
+  /** published 口径的发布版本；缺省由后端解析当前发布版。 */
+  publishVersion?: number
   includeDeleted?: boolean
   current?: number
   /** 后端单页上限 500。 */
   size?: number
 }
 
-/** G3：按资源类型分页读资产摘要（详情走 getAsset）。 */
+/** v2：按资源类型分页读资产摘要（详情走 getAsset）。 */
 export function listAssets(params: ListAssetsParams): Promise<OntologyResult<PageVO<AssetSummaryVO>>> {
-  return ontologyRequest<PageVO<AssetSummaryVO>>(`${PREFIX}/assets`, {
+  return ontologyRequest<PageVO<AssetSummaryVO>>(`${V2}/assets`, {
     query: {
       entityType: params.entityType,
       scope: params.scope,
-      modelVersion: params.modelVersion,
+      publishVersion: params.publishVersion,
       includeDeleted: params.includeDeleted,
       current: params.current,
       size: params.size,
@@ -591,110 +584,167 @@ export function listAssets(params: ListAssetsParams): Promise<OntologyResult<Pag
   })
 }
 
-/** G3：单资产详情（payload + relations）。deleted → 410；不在清单 → 404。 */
-export function getAsset(assetId: string, modelVersion?: number): Promise<OntologyResult<AssetDetailVO>> {
-  return ontologyRequest<AssetDetailVO>(`${PREFIX}/assets`, {
-    query: { assetId, modelVersion },
+/** v2：单资产详情（payload + relations + 内联 fields）。不在发布版 → 404。 */
+export function getAsset(assetId: string, publishVersion?: number): Promise<OntologyResult<AssetDetailVO>> {
+  return ontologyRequest<AssetDetailVO>(`${V2}/assets`, {
+    query: { assetId, publishVersion },
   })
 }
 
-// ── 统一检索（2026-11-27 检索 P0；方案 §6.1）────────────────────────
-//
-// 「召回 + 证据」专用：只回摘要/打分/缺口，读全仍走 /assets?assetId。
-// 检索层做权限 fail-close、硬过滤与五态判定；调用方必须按 status 处理：
-// RESOLVED / AMBIGUOUS（不得自选）/ PARTIAL（转述 gaps）/ UNMAPPED / NOT_FOUND。
+// ── 统一检索（v2：PG 全文召回；query 必填）──────────────────────────
 
-export type RetrievalKind = "table" | "field" | "metric" | "term" | "scene" | "cleaning" | "task" | string
-
-export type RetrievalItemVO = {
-  kind: RetrievalKind
+export type SearchHitVO = {
   assetId: string
-  /** 人类可读名；后端约定不得回 assetId 充数，缺失时按 assetId 末段降级。 */
-  displayName?: string | null
+  assetVersion: number
+  entityType: string
+  name?: string | null
   score: number
-  /** name / alias / code / definition / comment / rule / relation / id */
-  matchedBy?: string | null
-  state?: string | null
-  deprecated?: boolean
-  source?: string | null
-  gaps?: string[] | null
-  evidence?: {
-    field?: string | null
-    snippet?: string | null
-    path?: string[] | null
-  } | null
 }
 
-export type RetrievalTriedVO = { layer: string; hits: number; reason?: string | null }
-
-export type RetrievalAppliedFiltersVO = {
-  env?: string | null
-  layers?: string[] | null
-  domains?: string[] | null
-  datasources?: string[] | null
-  state?: string[] | null
+export type SearchResultVO = {
+  publishVersion: number
+  query: string
+  hits: SearchHitVO[]
+  /** AND 无结果时降级为 OR 才命中。 */
+  relaxed: boolean
+  tokenizerVersion: number
+  rankingVersion: number
 }
 
-export type RetrievalSearchVO = {
-  /** RESOLVED | AMBIGUOUS | PARTIAL | UNMAPPED | NOT_FOUND */
-  status: string
-  items: RetrievalItemVO[]
-  candidates?: RetrievalItemVO[] | null
-  relaxed?: string[] | null
-  tried?: RetrievalTriedVO[] | null
-  gaps?: string[] | null
-  next?: string[] | null
-  truncated: boolean
-  scanCapped: boolean
-  modelVersion?: number | null
-  indexVersion?: number | null
-  /** 索引落后于当前状态修订（结果可能不是最新发布版）。 */
-  stale: boolean
-  permissionFiltered?: boolean
-  backend?: string | null
-  mode?: string | null
-  appliedFilters?: RetrievalAppliedFiltersVO | null
-}
-
-export type RetrievalSearchParams = {
-  /** 自然语言/业务短语；与 keywords 同时给时 keywords 优先。 */
-  query?: string
-  keywords?: string[]
-  /** 缺省 [table, metric]。 */
-  kinds?: RetrievalKind[]
-  filters?: {
-    env?: string
-    layers?: string[]
-    domains?: string[]
-    datasources?: string[]
-    /** 只能等于当前状态修订（P0 不为历史版本建索引）。 */
-    modelVersion?: number
-    /** 缺省 [published]。 */
-    state?: string[]
-  }
-  /** fast=L0–L2（缺省），deep=加 L3 关系一跳。 */
-  mode?: "fast" | "deep"
+export type SearchParams = {
+  /** 自然语言/业务短语；后端按空格切分并做 AND→OR 降级。 */
+  query: string
+  /** 目标发布版；缺省由后端解析当前发布版。 */
+  publishVersion?: number
+  /** 限定实体类型（如 SourceEntity / Metric / SourceField）。 */
+  entityType?: string
   limit?: number
-  explain?: boolean
-  /** eventual（缺省）/ strict：strict 等待索引追平，追不上 503 INDEX_LAGGING。 */
-  consistency?: "eventual" | "strict"
+  offset?: number
 }
 
-/** 统一检索：只回候选与证据，不读全。 */
-export function searchResources(params: RetrievalSearchParams = {}): Promise<OntologyResult<RetrievalSearchVO>> {
-  return ontologyRequest<RetrievalSearchVO>(`${PREFIX}/retrieval/search`, {
+/** v2 统一检索：只回命中摘要与打分，不读全。 */
+export function searchResources(params: SearchParams): Promise<OntologyResult<SearchResultVO>> {
+  return ontologyRequest<SearchResultVO>(`${V2}/retrieval/search`, {
     method: "POST",
     body: {
-      ...(params.query ? { query: params.query } : {}),
-      ...(params.keywords?.length ? { keywords: params.keywords } : {}),
-      ...(params.kinds?.length ? { kinds: params.kinds } : {}),
-      ...(params.filters ? { filters: params.filters } : {}),
-      ...(params.mode ? { mode: params.mode } : {}),
-      ...(params.limit ? { limit: params.limit } : {}),
-      ...(params.explain !== undefined ? { explain: params.explain } : {}),
-      ...(params.consistency ? { consistency: params.consistency } : {}),
+      ...(params.publishVersion !== undefined ? { publishVersion: params.publishVersion } : {}),
+      query: params.query,
+      ...(params.entityType ? { entityType: params.entityType } : {}),
+      ...(params.limit !== undefined ? { limit: params.limit } : {}),
+      ...(params.offset !== undefined ? { offset: params.offset } : {}),
     },
   })
+}
+
+// ── v2 发布（面板发布与智能体读面的一致性来源）──────────────────────
+
+export type PublishVersionVO = {
+  publishVersion: number
+  status: string
+  assetCount: number
+  contentHash?: string | null
+  schemaRelease?: string | null
+  projectionState?: string | null
+  publishedAt?: string | null
+  publishedBy?: number | null
+  graphRetained?: boolean
+  assetDataRetained?: boolean
+}
+
+export type PublishPrecheckVO = {
+  publishVersion?: number | null
+  assetCount?: number
+  drafts?: unknown[]
+  brokenLinks?: unknown[]
+  violations?: unknown[]
+  [key: string]: unknown
+}
+
+export type PublishOutcomeVO = {
+  publishVersion: number
+  unchanged: boolean
+  assetCount: number
+  contentHash?: string | null
+}
+
+export type PublishViolationVO = { code: string; message: string; assetId?: string | null; [key: string]: unknown }
+
+export function getPublishCurrent(): Promise<OntologyResult<PublishVersionVO>> {
+  return resultRequest<PublishVersionVO>(`${V2}/publish/current`)
+}
+
+export function listPublishVersions(limit = 10): Promise<OntologyResult<PublishVersionVO[]>> {
+  return resultRequest<PublishVersionVO[]>(`${V2}/publish/versions`, { query: { limit } })
+}
+
+export function getPublishVersion(publishVersion: number): Promise<OntologyResult<PublishVersionVO>> {
+  return resultRequest<PublishVersionVO>(`${V2}/publish/versions/${encodeURIComponent(String(publishVersion))}`)
+}
+
+export function getPublishPrecheck(): Promise<OntologyResult<PublishPrecheckVO>> {
+  return resultRequest<PublishPrecheckVO>(`${V2}/publish/precheck`)
+}
+
+/** 全库发布；门禁拒绝时后端返回 200 + 业务码 409，data 为违规列表。 */
+export async function publishAll(options: { actor?: number } = {}): Promise<OntologyResult<PublishOutcomeVO>> {
+  const path = `${V2}/publish`
+  const sent = await transport(path, {
+    method: "POST",
+    body: options.actor !== undefined ? { actor: options.actor } : {},
+  })
+  if (!sent.ok) return sent.result
+  const outer = sent.body as
+    | { code?: number; message?: string; msg?: string; data?: PublishOutcomeVO | PublishViolationVO[] }
+    | null
+  if (!outer || typeof outer !== "object") {
+    return {
+      status: "unavailable",
+      code: "E_UNAVAILABLE",
+      message: `POST ${path} 响应不是 JSON 信封`,
+      retryable: true,
+    }
+  }
+  if (outer.code === undefined || outer.code === 200) {
+    return { status: "ok", data: outer.data as PublishOutcomeVO, raw: outer }
+  }
+  return {
+    status: outer.code === 409 ? "conflict" : statusOfHttp(outer.code),
+    code: `E_BUSINESS_${outer.code}`,
+    message: outer.message || outer.msg || `发布被拒绝（${outer.code}）`,
+    retryable: false,
+    raw: outer,
+  }
+}
+
+export function projectPublish(publishVersion: number): Promise<OntologyResult<unknown>> {
+  return resultRequest<unknown>(`${V2}/publish/${encodeURIComponent(String(publishVersion))}/project`, {
+    method: "POST",
+  })
+}
+
+// ── 模式版本（v1 保留；用于枚举已发布 entityClasses）────────────────
+
+export type SchemaEntityClassVO = { name: string; label?: string; relations?: string[]; abstract?: boolean }
+
+export type SchemaReleaseVO = {
+  releaseVersion: string
+  checksumSha256?: string | null
+  entityClassCount?: number | null
+  relationCount?: number | null
+  status?: string | null
+  publishedAt?: string | null
+  vocabulary?: {
+    releaseVersion?: string
+    entityClasses?: SchemaEntityClassVO[]
+    relations?: Array<{ name: string; domain?: string; domains?: string[]; range?: string; multiValued?: boolean }>
+    vocabularies?: JsonObject
+  } | null
+  constraints?: unknown
+}
+
+/** 最新已发布的模式版本（v1 只读端点）。 */
+export function getLatestSchemaRelease(): Promise<OntologyResult<SchemaReleaseVO>> {
+  return ontologyRequest<SchemaReleaseVO>(`${V1}/schema-releases/latest`)
 }
 
 // ── G2 业务建模糖接口（关系表存储；只读分页够用，写面走平台页面）────────
@@ -760,7 +810,7 @@ export type ListBusinessParams = {
 }
 
 export function listBusinessDomains(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessDomainVO>>> {
-  return ontologyRequest<PageVO<BusinessDomainVO>>(`${PREFIX}/business-domains`, {
+  return ontologyRequest<PageVO<BusinessDomainVO>>(`${V1}/business-domains`, {
     query: {
       current: params.current,
       size: params.size,
@@ -773,7 +823,7 @@ export function listBusinessDomains(params: ListBusinessParams = {}): Promise<On
 }
 
 export function listBusinessProcesses(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessProcessVO>>> {
-  return ontologyRequest<PageVO<BusinessProcessVO>>(`${PREFIX}/business-processes`, {
+  return ontologyRequest<PageVO<BusinessProcessVO>>(`${V1}/business-processes`, {
     query: {
       current: params.current,
       size: params.size,
@@ -786,7 +836,7 @@ export function listBusinessProcesses(params: ListBusinessParams = {}): Promise<
 }
 
 export function listBusinessTerms(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessTermSummaryVO>>> {
-  return ontologyRequest<PageVO<BusinessTermSummaryVO>>(`${PREFIX}/business-terms`, {
+  return ontologyRequest<PageVO<BusinessTermSummaryVO>>(`${V1}/business-terms`, {
     query: {
       current: params.current,
       size: params.size,
@@ -845,7 +895,7 @@ export function createRequirement(input: CreateRequirementInput): Promise<Ontolo
       retryable: false,
     })
   }
-  return ontologyRequest<RequirementVO>(`${PREFIX}/requirements`, {
+  return ontologyRequest<RequirementVO>(`${V1}/requirements`, {
     method: "POST",
     body: {
       title: input.title,
@@ -857,10 +907,10 @@ export function createRequirement(input: CreateRequirementInput): Promise<Ontolo
 }
 
 export function getRequirement(id: number): Promise<OntologyResult<RequirementVO>> {
-  return ontologyRequest<RequirementVO>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}`)
+  return ontologyRequest<RequirementVO>(`${V1}/requirements/${encodeURIComponent(String(id))}`)
 }
 
 /** 生成产物清单（三类 proposal approval 的定位信息，可在平台签核页追踪）。 */
 export function listRequirementArtifacts(id: number): Promise<OntologyResult<RequirementArtifactVO[]>> {
-  return ontologyRequest<RequirementArtifactVO[]>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}/artifacts`)
+  return ontologyRequest<RequirementArtifactVO[]>(`${V1}/requirements/${encodeURIComponent(String(id))}/artifacts`)
 }

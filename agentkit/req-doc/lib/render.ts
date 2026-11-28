@@ -333,14 +333,14 @@ export function renderDocDoc(
   const retrieval = model.retrieval
   const retrievalLine =
     retrieval && retrieval.status !== "PINNED"
-      ? `> 资源检索：${retrieval.terms.slice(0, 6).join("、") || "—"}（${retrieval.status}${retrieval.stale ? "，索引滞后" : ""}${retrieval.relaxed.length > 0 ? `，放宽 ${retrieval.relaxed.join("/")}` : ""}）  `
+      ? `> 资源检索：${retrieval.terms.slice(0, 6).join("、") || "—"}（${retrieval.status}${retrieval.stale ? "，索引滞后" : ""}${retrieval.relaxed ? "，已降级为 OR 召回" : ""}）  `
       : null
   const header = [
     `# ${view.dirName} 开发需求`,
     "",
     `> 生成方式：dataforge 本体生命周期清单只读投影（req-doc ${KIT_VERSION}，推送需求文档后由后端生成提案）  `,
-    `> 状态修订：modelVersion \`${model.modelVersion}\` / manifestHash \`${cell(model.manifestHash)}\`  `,
-    `> 清单发布时间：${cell(model.publishedAt)} / 清单条目 ${cell(model.entryCount)}  `,
+    `> 发布版：publishVersion \`${model.modelVersion}\` / contentHash \`${cell(model.contentHash)}\`  `,
+    `> 发布时间：${cell(model.publishedAt)} / 发布资产 ${cell(model.assetCount)}  `,
     `> 装载范围：表 ${model.tables.length}/${model.tableTotal}${filterParts.length > 0 ? `（过滤：${filterParts.join("，")}）` : ""}，指标 ${model.metrics.length}/${model.metricTotal}，业务域 ${view.domains.length}，业务过程 ${view.processes.length}  `,
     ...(retrievalLine ? [retrievalLine] : []),
     `> 生成时间：${generatedAt}`,

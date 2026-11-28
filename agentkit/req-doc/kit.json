@@ -1,7 +1,7 @@
 {
   "kit": "req-doc",
   "kitVersion": "3.5.0",
-  "description": "需求文档编写 agent 套件（doc-orchestrator 编排 doc-writer 写作与 doc-reviewer 写审循环、最多两轮审查；3.5.0：S0 改为需求检索优先——按用户需求走本体统一检索 POST /ontology/v1/retrieval/search 召回相关表/指标/清洗规则（L1 术语+L2 文本+deep 一跳），按 assetId 读全并从指标/清洗关系补齐来源表，检索五态/降级/元数据未建模候选显式进 §9，run 持久化 assetIds 保证同一 run 重载不漂移，检索不可用时回退全量清单；3.4.0：lint 新增 E_METRIC_UNDELIVERED/E_RATIO_ZERO_DENOM（可落地指标交付归属、除零语义覆盖）、历史归档加头注并要求汇报归档路径、审查员句内矛盾整句替换+自洽回放、编排器微修订消化写手自警、文档头版本号动态化；3.3.0：两阶段装载（摘要全量+详情按关键词命中）、文档级 lint（req-validate 与 req-finalize 双门禁）、逐表 gap 聚合、业务名缺省取唯一业务域、repair 原文透传；需求文档由用户手动推送到 /ontology/v1/requirements，agent 仅提供 req-requirement 只读查询）",
+  "description": "需求文档编写 agent 套件（doc-orchestrator 编排 doc-writer 写作与 doc-reviewer 写审循环、最多两轮审查；3.5.0：S0 改为需求检索优先——按用户需求走本体统一检索 POST /ontology/v2/retrieval/search 召回已发布资产（hits 含 entityType/assetVersion），按 assetId 读全并从指标/清洗关系补齐来源表，命中/relaxed 降级/截断显式进 §9，run 持久化 assetIds 保证同一 run 重载不漂移，检索不可用时回退全量清单；3.4.0：lint 新增 E_METRIC_UNDELIVERED/E_RATIO_ZERO_DENOM（可落地指标交付归属、除零语义覆盖）、历史归档加头注并要求汇报归档路径、审查员句内矛盾整句替换+自洽回放、编排器微修订消化写手自警、文档头版本号动态化；3.3.0：两阶段装载（摘要全量+详情按关键词命中）、文档级 lint（req-validate 与 req-finalize 双门禁）、逐表 gap 聚合、业务名缺省取唯一业务域、repair 原文透传；需求文档由用户手动推送到 /ontology/v1/requirements，agent 仅提供 req-requirement 只读查询）",
   "outDir": "docagent",
   "stateDir": ".docagent",
   "entries": {

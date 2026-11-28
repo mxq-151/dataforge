@@ -39,7 +39,7 @@ export type ResolvedReq =
       domainCode: string
       domainName?: string
       projectKey: string
-      snapshotId?: string
+      publishVersion?: number
       generationId?: string
       docPath?: string
       deliveryPath?: string
@@ -55,6 +55,11 @@ export function readReqHandoff(root: string): ReqHandoff | null {
 
 function strOf(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
+}
+
+function numOf(value: unknown): number | undefined {
+  const parsed = typeof value === "number" ? value : typeof value === "string" ? Number(value) : NaN
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
 }
 
 /**
@@ -127,7 +132,7 @@ export function resolveReq(root: string, req: string): ResolvedReq {
     domainCode,
     domainName: strOf(hit.name),
     projectKey,
-    snapshotId: strOf(dataset.snapshotId),
+    publishVersion: numOf(dataset.publishVersion),
     generationId: strOf(dataset.generationId),
     docPath,
     deliveryPath: strOf(hit.deliveryPath),
@@ -148,7 +153,7 @@ export async function loadForTool(projectKey: string, options: LoadDatasetOption
 /** 按 run 记录的数据版本重新装载，保证同一 run 内不漂移。 */
 export function loadFromRun(root: string, run: DwRun): Promise<LoadedDataset> {
   return loadForTool(run.projectKey, {
-    snapshotId: run.source.snapshotId,
+    publishVersion: run.source.publishVersion,
   })
 }
 

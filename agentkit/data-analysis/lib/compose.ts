@@ -64,11 +64,11 @@ function expressionOf(metric: MetricDetail, caveats: string[]): string | undefin
     caveats.push(`E_COMPOSE_EXPR_MANUAL: ${metric.code} 的表达式/操作数需人工映射到物理列`)
     return undefined
   }
-  // v0.4 已移除 ratio：旧形态快照读作 unknown，这里把改写路径讲清楚，不静默。
+  // v0.4 已移除 ratio：旧形态发布版读作 unknown，这里把改写路径讲清楚，不静默。
   if (computation.kind === "unknown" && (computation.numerator || computation.denominator)) {
     caveats.push(
       `E_COMPOSE_LEGACY_RATIO: ${metric.code} 是 metric-contract v0.4 已移除的 ratio 旧形态，`
-      + "请改写为 expr{formula, operands, joinPath, nullHandling} 后重新生成快照",
+      + "请改写为 expr{formula, operands, joinPath, nullHandling} 后重新发布本体",
     )
     return undefined
   }

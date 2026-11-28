@@ -29,20 +29,20 @@ permission:
 ## 输入
 
 - 主题域：`--req requirement-docs/{domain}`（首选），或 `--project <projectKey> --domain <domainCode>`。
-- 可选 `--snapshot <snapshotId>`：钉住数据版本时透传。
+- 可选 `--publish-version <N>`：钉住发布版数据版本时透传。
 
 ## 流程
 
 ### G1 装载数据集
 
-调用 `dw-dataset({ req?, projectKey?, domainCode?, snapshotId? })`。
+调用 `dw-dataset({ req?, projectKey?, domainCode?, publishVersion? })`。
 
 - 成功：记下 `runId`、`dataset.status`、`domain`、`counts`、`warnings`。
 - `dataset.status=partial`：把未验证范围展示给用户，产物会带未验证标注；`unknown` 直接停止。
 
 ### G2 交付契约
 
-调用 `dw-contract({ runId, dryRun? })` 之前，从 `dw-dataset` 装载的快照实体确认需求涉及的指标口径与清洗版本；口径缺失或存在歧义时按缺口转述并停止，不得按需求文档猜口径。生成 DDL/ETL/设计文档时只标注推导值，不从需求文档二次推断口径。
+调用 `dw-contract({ runId, dryRun? })` 之前，从 `dw-dataset` 装载的发布版实体确认需求涉及的指标口径与清洗版本；口径缺失或存在歧义时按缺口转述并停止，不得按需求文档猜口径。生成 DDL/ETL/设计文档时只标注推导值，不从需求文档二次推断口径。
 
 然后调用 `dw-contract({ runId, dryRun? })`。
 
@@ -61,7 +61,7 @@ permission:
 
 `pass=true` 后调用 `dw-finalize({ runId })`，向用户汇报：
 
-- 数据版本（snapshotId / instanceVersion / releaseVersion / status）。
+- 数据版本（publishVersion / contentHash / releaseVersion / status）。
 - 契约、DDL、ETL、设计文档、评审报告的绝对路径。
 - 哪些内容仍是推导值（`E_DM_TABLE_DERIVED`、`E_DM_DIM_UNRESOLVED`、`E_SPEC_*` 等）。
 - 契约已冻结（G3 passed），后续修改需人工 `dw-reopen`。

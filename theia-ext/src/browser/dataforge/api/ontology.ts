@@ -1,35 +1,18 @@
 /**
- * 本体（ontology）API：库表资源读取与快照发布。
+ * 本体（ontology）API：库表资源读取与发布状态。
  *
- * 后端契约（camelCase）：
- * - 所有接口统一返回 `Result<OntologyEnvelope<T>>`；本模块的 `envelopeRequest`
- *   负责拆掉内层信封，向上层直接返回 `data`；
- * - GET /ontology/v1/assets?entityType=SourceEntity&scope=published：按资源类型分页读发布版清单；
- * - GET /ontology/v1/assets?assetId=xxx：读单资产详情（payload + relations，表详情内联 fields）。
+ * 后端契约（camelCase，2026-11-28 v1→v2）：
+ * - 资产读面：`/api/ontology/v2/assets`（清单/详情），按发布版 `publishVersion` 读取；
+ * - 发布状态：`/api/ontology/v2/state/current`、`/api/ontology/v2/publish/**`（外层 Result，无内层信封）；
+ * - 模式版本：仍走 v1 `/api/ontology/v1/schema-releases/latest`（v1 保留端点）。
  *
- * 2026-11-28 起不再提供 /instances/load 全量实例读面：本体是全局单图，
- * 页面按需读取自己关心的资源类型，不再一次性拉全部实体。
+ * v1 的 dataset-snapshots 已下线：`DatasetSnapshotService` 被删除，读方以发布版为唯一版本口径。
  */
 
-import { envelopeRequest } from './envelope';
+import { envelopeRequest, resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
 
 export type { OntologyEnvelope, OntologyMeta, OntologyError } from './envelope';
-
-export interface OntologyEntity {
-  entityId: string;
-  entityType: 'SourceEntity' | 'SourceField' | string;
-  name: string;
-  shortName: string | null;
-  /** 资产生命周期态：draft / published / deleted。 */
-  status: 'draft' | 'published' | 'deleted' | string;
-  revision: number;
-  instanceVersion: number;
-  updatedAt: string;
-  payload: Record<string, unknown>;
-  /** relationName → 目标 entityId 或 entityId 数组。 */
-  relations: Record<string, string | string[]> | null;
-}
 
 export interface PageVO<T> {
   records: T[];
@@ -38,57 +21,41 @@ export interface PageVO<T> {
   size: number;
 }
 
-/** 资产摘要（GET /assets 列表行）。state 为资产生命周期态：draft / published / deleted。 */
+/** 资产摘要（GET /v2/assets 列表行）。state 为资产生命周期态：draft / published / deleted。 */
 export interface AssetSummaryVO {
   assetId: string;
   entityType: string;
-  versionNo: number;
+  assetVersion: number;
   state: 'draft' | 'published' | 'deleted' | string;
   contentHash: string | null;
-  deletedAt: string | null;
-  reason: string | null;
-  lastPublishedVersion: number | null;
+  /** 0=未删除；1=墓碑（仅 scope=latest 会出现）。 */
+  deleteTag: number | null;
+  /** 该行所属发布版；工作行为 -1。 */
+  publishVersion: number | null;
 }
 
 /** 表详情内联的字段资产（后端 relations.hasField 展开，无需逐字段点查）。 */
 export interface AssetFieldVO {
   assetId: string;
   entityType: string;
-  versionNo: number;
+  assetVersion: number;
   state: string;
   contentHash: string | null;
   payload: Record<string, unknown>;
 }
 
-/** 单资产详情（GET /assets?assetId=）。deprecated 来自 payload.replacedBy。 */
+/** 单资产详情（GET /v2/assets?assetId=）。 */
 export interface AssetDetailVO {
   assetId: string;
   entityType: string;
-  versionNo: number;
+  assetVersion: number;
   state: string;
   contentHash: string | null;
-  modelVersion: number | null;
-  deprecated: boolean;
-  replacedBy: unknown;
-  deprecationNote: string | null;
+  deleteTag: number | null;
+  publishVersion: number | null;
   payload: Record<string, unknown>;
   relations: Record<string, string | string[]> | null;
   fields: AssetFieldVO[];
-}
-
-/**
- * 发布快照头。列表接口（GET /dataset-snapshots）只回头信息，entities 恒为空数组；
- * 单条查询（GET /dataset-snapshots/{id}）才会带回实体。
- */
-export interface DatasetSnapshotVO {
-  snapshotId: string;
-  purpose: string | null;
-  label: string | null;
-  instanceVersion: number | null;
-  entityCount: number | null;
-  createdAt: string | null;
-  createdBy?: number | null;
-  entities?: OntologyEntity[];
 }
 
 export interface SchemaReleaseVocabulary {
@@ -126,24 +93,50 @@ export interface SchemaReleaseVO {
   constraints: SchemaReleaseConstraints | null;
 }
 
+/** 当前/历史发布版摘要（/v2/state/current、/v2/publish/**）。 */
+export interface PublishVersionVO {
+  /** /publish/** 返回；/state/current 不返回该字段。 */
+  status?: string;
+  /** /state/current 返回（与 publishVersion 同值）。 */
+  stateRevision?: number;
+  publishVersion: number;
+  assetCount: number;
+  contentHash: string | null;
+  schemaRelease: string | null;
+  projectionState: string | null;
+  publishedAt: string | null;
+  publishedBy: number | null;
+  graphRetained?: boolean;
+  assetDataRetained?: boolean;
+}
+
+/** 发布结果：unchanged=true 表示内容未变化，后端复用上一发布版。 */
+export interface PublishOutcomeVO {
+  publishVersion: number;
+  unchanged: boolean;
+  assetCount: number;
+  contentHash: string | null;
+}
+
 export interface ListAssetsParams {
   /** 资源类型（SourceEntity / SourceField / Metric / BusinessTerm…）。 */
   entityType: string;
-  /** published=清单口径（默认）；latest=每资产 editHead（含草稿标注）。 */
+  /** published=发布版快照（默认）；latest=当前头（含草稿标注）。 */
   scope?: 'latest' | 'published';
-  /** published 口径可钉历史状态修订；缺省最新。 */
-  modelVersion?: number;
+  /** published 口径的发布版本；缺省由后端解析当前发布版。 */
+  publishVersion?: number;
   includeDeleted?: boolean;
   current?: number;
   size?: number;
 }
 
-const API_BASE = '/api/ontology/v1';
+const API_BASE_V1 = '/api/ontology/v1';
+const API_BASE_V2 = '/api/ontology/v2';
 
 export const ontologyApi = {
-  /** 按资源类型分页读清单（只读自己关心的类型，不再拉全量实例图）。 */
+  /** 按资源类型分页读发布版清单（只读自己关心的类型，不再拉全量实例图）。 */
   async listAssets(params: ListAssetsParams): Promise<ApiResult<PageVO<AssetSummaryVO>>> {
-    return envelopeRequest<PageVO<AssetSummaryVO>>(`${API_BASE}/assets`, {
+    return envelopeRequest<PageVO<AssetSummaryVO>>(`${API_BASE_V2}/assets`, {
       method: 'GET',
       cache: 'no-store',
       params: {
@@ -151,59 +144,59 @@ export const ontologyApi = {
         scope: params.scope ?? 'published',
         current: String(params.current ?? 1),
         size: String(params.size ?? 200),
-        ...(params.modelVersion !== undefined ? { modelVersion: String(params.modelVersion) } : {}),
+        ...(params.publishVersion !== undefined ? { publishVersion: String(params.publishVersion) } : {}),
         ...(params.includeDeleted ? { includeDeleted: 'true' } : {})
       }
     });
   },
 
   /** 单资产详情：表详情内联 fields，字段/注释/关系一次取回。 */
-  async getAssetDetail(assetId: string, modelVersion?: number): Promise<ApiResult<AssetDetailVO>> {
-    return envelopeRequest<AssetDetailVO>(`${API_BASE}/assets`, {
+  async getAssetDetail(assetId: string, publishVersion?: number): Promise<ApiResult<AssetDetailVO>> {
+    return envelopeRequest<AssetDetailVO>(`${API_BASE_V2}/assets`, {
       method: 'GET',
       cache: 'no-store',
       params: {
         assetId,
-        ...(modelVersion !== undefined ? { modelVersion: String(modelVersion) } : {})
+        ...(publishVersion !== undefined ? { publishVersion: String(publishVersion) } : {})
       }
     });
   },
 
-  /** 最新已发布的模式版本（OWL 词汇 + SHACL 形状，g:vocab/{v} 与 g:shapes/{v} 的目录原文）。 */
+  /** 最新已发布的模式版本（v1 保留端点：OWL 词汇 + SHACL 形状）。 */
   async getLatestSchemaRelease(): Promise<ApiResult<SchemaReleaseVO>> {
-    return envelopeRequest<SchemaReleaseVO>(`${API_BASE}/schema-releases/latest`, {
+    return envelopeRequest<SchemaReleaseVO>(`${API_BASE_V1}/schema-releases/latest`, {
       method: 'GET',
       cache: 'no-store'
     });
   },
 
-  /**
-   * 快照目录（按创建时间倒序，只回头信息）。
-   * 旧后端没有该 GET 接口时抛 ApiError(404/405)，调用方按「不支持」降级。
-   */
-  async listDatasetSnapshots(params: { limit?: number } = {}): Promise<ApiResult<DatasetSnapshotVO[]>> {
-    return envelopeRequest<DatasetSnapshotVO[]>(`${API_BASE}/dataset-snapshots`, {
+  /** 当前发布版（无内层信封）。 */
+  async getStateCurrent(): Promise<ApiResult<PublishVersionVO>> {
+    return resultRequest<PublishVersionVO>(`${API_BASE_V2}/state/current`, {
+      method: 'GET',
+      cache: 'no-store'
+    });
+  },
+
+  /** 发布历史（倒序，供面板展示最近发布）。 */
+  async listPublishVersions(limit = 5): Promise<ApiResult<PublishVersionVO[]>> {
+    return resultRequest<PublishVersionVO[]>(`${API_BASE_V2}/publish/versions`, {
       method: 'GET',
       cache: 'no-store',
-      suppressError: true,
-      params: { limit: String(params.limit ?? 5) }
+      params: { limit: String(limit) }
     });
   },
 
   /**
-   * 发布快照：把当前态的 confirmed 实例固化成不可变快照（purpose=manual）。
+   * 全库发布：把当前工作区固化成不可变发布版。
    *
-   * 这是「读方可用」的分界线——生成管线会自己建快照，直连播种（seed）不会，
-   * 所以播种后要显式发布一次，req-dataset 才能按 snapshotId 读。
+   * 门禁拒绝时后端返回 HTTP 200 + 业务码 409，`request` 会抛 ApiError(code=409)，
+   * 违规列表在 `error.data`；调用方据此展示具体原因，不做成功兜底。
    */
-  async createDatasetSnapshot(payload: { purpose?: string; label?: string } = {}): Promise<ApiResult<DatasetSnapshotVO>> {
-    return envelopeRequest<DatasetSnapshotVO>(`${API_BASE}/dataset-snapshots`, {
+  async publish(): Promise<ApiResult<PublishOutcomeVO>> {
+    return resultRequest<PublishOutcomeVO>(`${API_BASE_V2}/publish`, {
       method: 'POST',
-      body: JSON.stringify({
-        purpose: 'manual',
-        label: `panel:${new Date().toISOString()}`,
-        ...payload
-      })
+      body: JSON.stringify({})
     });
   }
 };

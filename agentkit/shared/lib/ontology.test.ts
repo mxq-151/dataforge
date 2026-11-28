@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
-  getDatasetSnapshot,
+  getLatestSchemaRelease,
+  getStateCurrent,
+  listAssets,
   queryGraph,
   resolveTerm,
 } from "./ontology"
@@ -14,20 +16,46 @@ function reply(body: unknown, status = 200) {
 }
 
 function envelope<T>(data: T, extra: Record<string, unknown> = {}) {
-  return { code: 200, message: "ok", data: { outcome: "ok", retryable: false, data, meta: { instanceVersion: 7 }, ...extra } }
+  return { code: 200, message: "ok", data: { outcome: "ok", retryable: false, data, meta: { publishVersion: 7, currentPublishVersion: 7, stale: false, warnings: [], elapsedMs: 1 }, ...extra } }
 }
 
 afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe("本体只读客户端", () => {
-  it("拼上后端 context-path /api 后请求快照", async () => {
-    const fetchMock = vi.fn(async () => reply(envelope({ snapshotId: "snap-1", entities: [] })))
+describe("本体只读客户端（v1/v2 前缀）", () => {
+  it("state/current 走 v2 且直接解外层 Result（无内层信封）", async () => {
+    const fetchMock = vi.fn(async () => reply({
+      code: 200,
+      message: "ok",
+      data: { stateRevision: 7, publishVersion: 7, assetCount: 12, contentHash: "sha256:abc", schemaRelease: "v1.5" },
+    }))
     vi.stubGlobal("fetch", fetchMock)
-    const result = await getDatasetSnapshot("snap-1")
+    const result = await getStateCurrent()
     expect(result.status).toBe("ok")
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v1/dataset-snapshots/snap-1")
+    if (result.status === "ok") {
+      expect(result.data.assetCount).toBe(12)
+      expect(result.data.contentHash).toBe("sha256:abc")
+    }
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/state/current")
+  })
+
+  it("assets 走 v2 且查询参数用 publishVersion", async () => {
+    const fetchMock = vi.fn(async () => reply(envelope({ records: [], total: 0, current: 1, size: 20, pages: 0 })))
+    vi.stubGlobal("fetch", fetchMock)
+    const result = await listAssets({ entityType: "SourceEntity", scope: "published", publishVersion: 7, size: 20 })
+    expect(result.status).toBe("ok")
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "http://localhost:8082/api/ontology/v2/assets?entityType=SourceEntity&scope=published&publishVersion=7&size=20",
+    )
+  })
+
+  it("schema-releases/latest 仍走 v1", async () => {
+    const fetchMock = vi.fn(async () => reply(envelope({ releaseVersion: "v1.5", vocabulary: { entityClasses: [] } })))
+    vi.stubGlobal("fetch", fetchMock)
+    const result = await getLatestSchemaRelease()
+    expect(result.status).toBe("ok")
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v1/schema-releases/latest")
   })
 
   it("内层 failed 时保留后端错误码，不糊成统一失败", async () => {
@@ -37,16 +65,16 @@ describe("本体只读客户端", () => {
         outcome: "failed",
         retryable: false,
         data: null,
-        error: { code: "E_SNAPSHOT_NOT_FOUND", message: "快照不存在" },
+        error: { code: "E_ASSET_NOT_IN_VERSION", message: "资产不在发布版" },
       },
     })))
-    const result = await getDatasetSnapshot("missing")
-    expect(result).toMatchObject({ status: "not_found", code: "E_SNAPSHOT_NOT_FOUND", message: "快照不存在" })
+    const result = await listAssets({ entityType: "SourceEntity", publishVersion: 3 })
+    expect(result).toMatchObject({ status: "not_found", code: "E_ASSET_NOT_IN_VERSION", message: "资产不在发布版" })
   })
 
   it("HTTP 200 但外层业务 code=404 仍判 not_found", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply({ code: 404, message: "不存在" })))
-    const result = await getDatasetSnapshot("missing")
+    const result = await getStateCurrent()
     expect(result).toMatchObject({ status: "not_found", code: "E_BUSINESS_404" })
   })
 
@@ -60,29 +88,32 @@ describe("本体只读客户端", () => {
 
     const accepted = await queryGraph({ query: "SELECT ?s WHERE { ?s ?p ?o } LIMIT 1" })
     expect(accepted.status).toBe("ok")
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/ontology/v1/graph/query")
   })
 
   it("未注入 DATAFORGE_API_HOST 时给出可操作错误", async () => {
     const saved = process.env.DATAFORGE_API_HOST
     delete process.env.DATAFORGE_API_HOST
-    const result = await getDatasetSnapshot("snap-1")
+    const result = await getStateCurrent()
     process.env.DATAFORGE_API_HOST = saved
     expect(result).toMatchObject({ status: "unavailable", code: "E_UNAVAILABLE" })
   })
 })
 
-describe("agent 对接计划 §3.1 术语/实例函数", () => {
-  it("resolveTerm 命中返回 RESOLVED", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () =>
+describe("agent 对接计划 §3.1 术语函数", () => {
+  it("resolveTerm 命中返回 RESOLVED（仍走 v1）", async () => {
+    const fetchMock = vi.fn(async () =>
       reply({
         code: 200,
         message: "ok",
         data: { status: "RESOLVED", matchedBy: "canonicalName", term: { termCode: "T1", canonicalName: "净销售额" }, candidates: [] },
       }),
-    ))
+    )
+    vi.stubGlobal("fetch", fetchMock)
     const result = await resolveTerm({ q: "净销售额" })
     expect(result.status).toBe("ok")
     if (result.status === "ok") expect(result.data.status).toBe("RESOLVED")
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/ontology/v1/business-terms/resolve")
   })
 
   it("resolveTerm 歧义（外层 409）不是失败：返回带 candidates 的领域答案", async () => {

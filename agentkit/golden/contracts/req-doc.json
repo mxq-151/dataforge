@@ -73,7 +73,7 @@
       },
       {
         "name": "req-model",
-        "description": "S0：按用户需求检索本体资源（库表/指标/清洗规则/业务域/业务过程/术语）并创建 req-doc run。优先用统一检索按需求召回相关资源（可传 requirement 原文；keywords 可显式给业务词/英文词根），检索不可用时自动回退全量清单；只读，不写回本体。检索五态与截断会在 retrieval/warnings 中显式返回。",
+        "description": "S0：按用户需求检索本体资源（库表/指标/清洗规则/业务域/业务过程/术语）并创建 req-doc run。优先用 v2 统一检索按需求召回已发布资产（可传 requirement 原文；keywords 可显式给业务词/英文词根），检索不可用时自动回退全量清单；只读，不写回本体。命中/未命中与截断会在 retrieval/warnings 中显式返回。",
         "args": [
           "businessName",
           "requirement",

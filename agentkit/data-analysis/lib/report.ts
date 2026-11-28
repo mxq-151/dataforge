@@ -16,8 +16,8 @@ export type ReportInput = {
   analysisType?: AnalysisType
   createdAt: string
   dataset: {
-    snapshotId: string
-    instanceVersion: number | null
+    publishVersion: number
+    contentHash: string | null
     releaseVersion?: string
     status: string
     integrity: string
@@ -76,10 +76,10 @@ export function renderReport(input: ReportInput): string {
     ...section("1. 问题与范围", [
       `- 问题原文：${input.question}`,
       `- 分析类型：${typeTitle}`,
-      "- 范围：仅基于本体发布快照的指标口径与来源字段；本套件没有 SQL 执行通道。",
+      "- 范围：仅基于本体发布版的指标口径与来源字段；本套件没有 SQL 执行通道。",
     ]),
     ...section("2. 数据版本", [
-      `- 快照：${input.dataset.snapshotId} / instanceVersion ${cell(input.dataset.instanceVersion)}`,
+      `- 发布版：v${input.dataset.publishVersion} / contentHash ${cell(input.dataset.contentHash)}`,
       `- 发布版本：${cell(input.dataset.releaseVersion)}`,
       `- 数据集状态：${input.dataset.status}（完整性 ${input.dataset.integrity}，门禁 ${input.dataset.gating}，来源 ${input.dataset.resolvedBy}）`,
       `- 未验证范围：${input.dataset.unverifiedScope.length > 0 ? input.dataset.unverifiedScope.join("、") : "无"}`,

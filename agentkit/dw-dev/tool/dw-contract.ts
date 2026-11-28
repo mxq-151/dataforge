@@ -1,5 +1,5 @@
 /**
- * G2：本体快照 → 交付契约 `contracts/{domain}/contract.json`。
+ * G2：本体发布版 → 交付契约 `contracts/{domain}/contract.json`。
  *
  * 契约是 DDL / ETL / 设计文档的唯一输入；G3 通过后 guard 会冻结这一层。
  */
@@ -38,7 +38,7 @@ const def = tool({
       const dataset = loaded.dataset
       const domain = domainOf(dataset, run.domainCode)
       if (!domain) {
-        return toolFail("E_DOMAIN_NOT_FOUND", `主题域 ${run.domainCode} 不在快照 ${dataset.snapshotId} 中`)
+        return toolFail("E_DOMAIN_NOT_FOUND", `主题域 ${run.domainCode} 不在发布版 v${dataset.publishVersion} 中`)
       }
 
       const contract = buildContract(dataset, domain, run.dirName)
@@ -77,8 +77,8 @@ const def = tool({
         runId: run.runId,
         contractPath: target,
         dataset: {
-          snapshotId: dataset.snapshotId,
-          instanceVersion: dataset.instanceVersion,
+          publishVersion: dataset.publishVersion,
+          contentHash: dataset.contentHash,
           status: dataset.status,
           integrity: dataset.integrity,
           gating: dataset.gating,
@@ -89,7 +89,7 @@ const def = tool({
       updateRun(root, run.runId, (next) => {
         next.artifacts.contractPath = target
       })
-      setStage(root, run.runId, "G1", "passed", `快照 ${dataset.snapshotId} 装载成功`)
+      setStage(root, run.runId, "G1", "passed", `发布版 v${dataset.publishVersion} 装载成功`)
       if (blocking.length > 0) {
         setStage(
           root,

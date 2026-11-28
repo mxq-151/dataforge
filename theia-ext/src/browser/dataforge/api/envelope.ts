@@ -22,7 +22,10 @@ export interface OntologyMeta {
   shapesGraph?: string | null;
   enforced?: boolean | null;
   closureEvaluated?: boolean | null;
-  /** 实例图落后于最新状态修订（读到的不是最新态）。 */
+  /** v2：本次请求实际读取/当前可用的发布版本。 */
+  publishVersion?: number | null;
+  currentPublishVersion?: number | null;
+  /** 读到的发布版落后于当前发布版（不会静默换版本）。 */
   stale?: boolean;
   /** 依赖的图存储/推理降级（结果仍返回，但可能不完整）。 */
   degraded?: boolean;
@@ -57,6 +60,18 @@ function failureCode(outcome: OntologyEnvelope<unknown>['outcome']): number {
     return 503;
   }
   return 500;
+}
+
+/**
+ * 请求只有外层 `Result` 的端点（v2 `/state/current`、`/publish/**`）。
+ * `request` 已对业务码非 200 抛 ApiError，这里只把 body 的 data 取出来。
+ */
+export async function resultRequest<T>(
+  path: string,
+  options: RequestOptions = {}
+): Promise<ApiResult<T>> {
+  const res = await request<{ code: number; message: string; data: T }>(path, options);
+  return { code: res.code, message: res.message, data: res.data };
 }
 
 /** 请求统一信封接口并拆出内层 data；非 ok 或空数据抛 ApiError，由页面 catch 统一提示。 */
