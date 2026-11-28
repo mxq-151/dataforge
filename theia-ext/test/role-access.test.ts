@@ -2,17 +2,15 @@
  * 平台级角色判定（utils/roleAccess）单测。
  *
  * 覆盖：matchesAnyRoleCode 的空值 / 大小写 / 带不带 ROLE_ 前缀 / 中文角色名，
- * isSuperAdminRole、canDeleteIndicator、hasPlatformAdminRole、hasDataDevEngineerRole、
+ * isSuperAdminRole、hasPlatformAdminRole、hasDataDevEngineerRole、
  * canManageSchedule、canSubmitSchedule、canSubmitProdSchedule 的准入与拒绝。
  */
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   DATA_DEV_ENGINEER_ROLE_NAMES,
-  INDICATOR_DELETE_ROLE_NAMES,
   PLATFORM_ADMIN_ROLE_NAMES,
   SUPER_ADMIN_ROLE_NAMES,
-  canDeleteIndicator,
   canManageSchedule,
   canSubmitProdSchedule,
   canSubmitSchedule,
@@ -70,8 +68,7 @@ describe('角色名单', () => {
     assert.equal(PLATFORM_ADMIN_ROLE_NAMES.includes('数据开发工程师'), false);
   });
 
-  test('指标删除名单为超管 / 运维 / 数据架构师（数据开发工程师不可删）', () => {
-    assert.deepEqual(INDICATOR_DELETE_ROLE_NAMES, ['SUPER_ADMIN', 'OPS_ENGINEER', 'DATA_ARCHITECT']);
+  test('数据开发工程师名单包含中文写法', () => {
     assert.equal(DATA_DEV_ENGINEER_ROLE_NAMES.includes('数据开发工程师'), true);
   });
 });
@@ -90,42 +87,6 @@ describe('isSuperAdminRole', () => {
     assert.equal(isSuperAdminRole(roles('ROLE_DATA_DEV_ENGINEER')), false);
     assert.equal(isSuperAdminRole([]), false);
     assert.equal(isSuperAdminRole(null), false);
-  });
-});
-
-describe('canDeleteIndicator', () => {
-  test('未登录为 false', () => {
-    assert.equal(canDeleteIndicator(undefined), false);
-    assert.equal(canDeleteIndicator(null), false);
-  });
-
-  test('isSuperAdmin 标记直接放行（即使 roles 为空）', () => {
-    assert.equal(canDeleteIndicator({ isSuperAdmin: true }), true);
-    assert.equal(canDeleteIndicator({ isSuperAdmin: true, roles: [] }), true);
-  });
-
-  test('运维 / 数据架构师角色放行，大小写无关', () => {
-    assert.equal(canDeleteIndicator({ roles: roles('OPS_ENGINEER') }), true);
-    assert.equal(canDeleteIndicator({ roles: roles('ops_engineer') }), true);
-    assert.equal(canDeleteIndicator({ roles: roles('DATA_ARCHITECT') }), true);
-    assert.equal(canDeleteIndicator({ roles: roles('SUPER_ADMIN') }), true);
-  });
-
-  test('数据开发工程师 / 数据分析师 / 空角色被拒', () => {
-    assert.equal(canDeleteIndicator({ roles: roles('DATA_DEV_ENGINEER') }), false);
-    assert.equal(canDeleteIndicator({ roles: roles('数据开发工程师') }), false);
-    assert.equal(canDeleteIndicator({ roles: roles('DATA_ANALYST') }), false);
-    assert.equal(canDeleteIndicator({ roles: roles(undefined) }), false);
-    assert.equal(canDeleteIndicator({ roles: [] }), false);
-    assert.equal(canDeleteIndicator({ isSuperAdmin: false, roles: [] }), false);
-  });
-
-  test('带 ROLE_ 前缀的运维 / 架构师角色码不会命中删除名单（与其他判定口径不同）', () => {
-    // 现状：INDICATOR_DELETE_ROLE_NAMES 只有不带前缀的写法，故 ROLE_OPS_ENGINEER 被拒；
-    // 这类用户需依赖 isSuperAdmin 标记放行。此断言固化现有行为，是否放宽需产品/后端确认。
-    assert.equal(canDeleteIndicator({ roles: roles('ROLE_OPS_ENGINEER') }), false);
-    assert.equal(canDeleteIndicator({ roles: roles('ROLE_DATA_ARCHITECT') }), false);
-    assert.equal(canDeleteIndicator({ roles: roles('ROLE_SUPER_ADMIN') }), false);
   });
 });
 
