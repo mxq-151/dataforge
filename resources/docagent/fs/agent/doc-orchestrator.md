@@ -103,7 +103,7 @@ permission:
 该文档审查通过后调用 `req-finalize({ runId })`：
 
 - 未渲染默认阻断（`E_DOC_NOT_RENDERED`）。
-- 成功后在汇报中给出：`handoffPath`、`docPath`/`deliveryPath`、模型版本信息（取 req-finalize 返回的 `model.modelVersion` / `manifestHash`，或 req-context 的 `model` 块）、`warnings`、审查轮次与遗留 warning。
+- 成功后在汇报中给出：`handoffPath`、`docPath`/`deliveryPath`、状态修订信息（取 req-finalize 返回的 `model.modelVersion` / `manifestHash`，或 req-context 的 `model` 块）、`warnings`、审查轮次与遗留 warning。
 
 ## 汇报格式
 
