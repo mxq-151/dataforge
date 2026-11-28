@@ -1,5 +1,5 @@
 /**
- * 本体模型装载（2026-11-27 检索优先读面）。
+ * 资源装载（assets-load，2026-11-27 检索优先读面）。
  *
  * 数据来源优先级：
  * 1. `assetIds`（run 重载）：S0 已钉定资源，只按 id 读详情，保证同一 run 内不漂移；
@@ -14,7 +14,7 @@
  */
 import {
   getAsset,
-  getModelCurrent,
+  getStateCurrent,
   listAssets,
   listBusinessDomains,
   listBusinessProcesses,
@@ -26,7 +26,7 @@ import {
   type BusinessProcessVO,
   type BusinessTermSummaryVO,
   type JsonObject,
-  type ModelVersionVO,
+  type StateRevisionVO,
   type OntologyResult,
   type PageVO,
   type RetrievalSearchVO,
@@ -167,7 +167,7 @@ export type OntologyModel = {
 }
 
 export type LoadModelOptions = {
-  /** 钉历史清单版本；缺省取 /model/current。 */
+  /** 钉历史清单版本；缺省取 /state/current。 */
   modelVersion?: number
   /**
    * 表关键词过滤（旧路径，**本地匹配**）：assetId 全串子串、大小写不敏感、
@@ -769,7 +769,7 @@ async function loadCatalogScope(
 /** 需求检索路径：召回表/指标/清洗规则 → 按 id 读全 → 扩展指标与清洗的来源表。 */
 async function loadRetrievalScope(
   options: LoadModelOptions,
-  current: ModelVersionVO,
+  current: StateRevisionVO,
   modelVersion: number,
   issues: ModelIssue[],
 ): Promise<ScopeData> {
@@ -795,7 +795,7 @@ async function loadRetrievalScope(
     mode,
     limit: Math.max(1, Math.min(options.retrievalLimit ?? DEFAULT_RETRIEVAL_LIMIT, 50)),
     explain: true,
-    ...(modelVersion === current.modelVersion ? { filters: { modelVersion } } : {}),
+    ...(modelVersion === current.stateRevision ? { filters: { modelVersion } } : {}),
   })
 
   if (result.status !== "ok") {
@@ -1044,7 +1044,7 @@ function applyRetrievalStatusIssues(
     issues.push({
       code: "E_RETRIEVAL_INDEX_STALE",
       severity: "warning",
-      message: "检索索引落后于当前模型版本（stale=true），命中可能不是最新发布清单；关键资产请用 req-context/req-query 复核。",
+      message: "检索索引落后于当前状态修订（stale=true），命中可能不是最新发布清单；关键资产请用 req-context/req-query 复核。",
     })
   }
   if (vo.truncated || vo.scanCapped) {
@@ -1064,12 +1064,12 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
   const maxDetails = options.maxDetailsPerType ?? DEFAULT_MAX_DETAILS
   const issues: ModelIssue[] = []
 
-  const currentResult = await getModelCurrent()
+  const currentResult = await getStateCurrent()
   if (currentResult.status !== "ok") {
     return {
       ok: false,
       code: currentResult.code || "E_MODEL_UNAVAILABLE",
-      message: `读取当前模型版本失败：${currentResult.message}。请确认后端可用且已在平台发布过模型版本。`,
+      message: `读取当前状态修订失败：${currentResult.message}。请确认后端可用且已在平台发布过状态修订。`,
       retryable: currentResult.retryable,
     }
   }
@@ -1077,31 +1077,31 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     return {
       ok: false,
       code: "E_MODEL_EMPTY",
-      message: "读取当前模型版本返回空数据：请先补录库表/指标并在平台发布模型版本以固化清单。",
+      message: "读取当前状态修订返回空数据：请先补录库表/指标并在平台发布状态修订以固化清单。",
       retryable: true,
     }
   }
-  const current: ModelVersionVO = currentResult.data
-  const modelVersion = options.modelVersion ?? current.modelVersion
+  const current: StateRevisionVO = currentResult.data
+  const modelVersion = options.modelVersion ?? current.stateRevision
   if (!modelVersion || modelVersion <= 0) {
     return {
       ok: false,
       code: "E_MODEL_EMPTY",
-      message: "后端还没有任何模型版本：请先补录库表/指标并在平台发布模型版本以固化清单。",
+      message: "后端还没有任何状态修订：请先补录库表/指标并在平台发布状态修订以固化清单。",
       retryable: false,
     }
   }
-  if (options.modelVersion && options.modelVersion !== current.modelVersion) {
+  if (options.modelVersion && options.modelVersion !== current.stateRevision) {
     issues.push({
       code: "E_PINNED_HISTORY",
       severity: "warning",
-      message: `钉定历史清单 modelVersion=${options.modelVersion}（当前 ${current.modelVersion}）；库表详情不支持历史版本，字段按 readHead 返回。`,
+      message: `钉定历史清单 modelVersion=${options.modelVersion}（当前 ${current.stateRevision}）；库表详情不支持历史版本，字段按 readHead 返回。`,
     })
   }
 
   const assetIds = (options.assetIds ?? []).map((id) => id.trim()).filter(Boolean)
   const wantsRetrieval = Boolean(options.query?.trim() || options.keywords?.length)
-  const historyPin = Boolean(options.modelVersion && options.modelVersion !== current.modelVersion)
+  const historyPin = Boolean(options.modelVersion && options.modelVersion !== current.stateRevision)
 
   let scope: ScopeData
   try {
@@ -1111,7 +1111,7 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
       issues.push({
         code: "E_RETRIEVAL_VERSION_UNSUPPORTED",
         severity: "warning",
-        message: `历史模型版本 ${options.modelVersion} 没有检索索引（P0 只索引当前版本 ${current.modelVersion}）；本次按全量清单装载。`,
+        message: `历史状态修订 ${options.modelVersion} 没有检索索引（P0 只索引当前版本 ${current.stateRevision}）；本次按全量清单装载。`,
       })
       scope = await loadCatalogScope(options, modelVersion, issues)
     } else if (wantsRetrieval) {
@@ -1201,7 +1201,7 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     model: {
       modelVersion,
       manifestHash: current.manifestHash,
-      publishedAt: current.publishedAt,
+      publishedAt: null,
       entryCount: current.entryCount,
       filters: {
         keyword: options.keyword?.trim() || undefined,

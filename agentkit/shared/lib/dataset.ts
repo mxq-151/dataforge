@@ -1,7 +1,7 @@
 /**
  * 本体数据集读取与完整性断言（四套 agentkit 共用）。
  *
- * 只走发布快照 `GET /ontology/v1/snapshots/{id}`，并提供 manifest 门禁视图：
+ * 只走发布快照 `GET /ontology/v1/dataset-snapshots/{id}`，并提供 manifest 门禁视图：
  * - 快照自身不携带 quarantined / notCovered / unverifiedScope，必须与 manifest 成对判断；
  * - §5.2 硬要求：`entityCount == 实际返回数`、`meta.instanceVersion == snapshot.instanceVersion`，
  *   任一不一致整份读面按 `unknown` 处理，不得降级成「部分可用」；
@@ -10,13 +10,13 @@
  *   ingest 下线，manifest 只能由调用方显式传入或快照自身携带。
  */
 import {
-  getSnapshot,
-  listSnapshots,
+  getDatasetSnapshot,
+  listDatasetSnapshots,
   type JsonObject,
   type OntologyEntityVO,
   type OntologyResult,
-  type SnapshotHeaderVO,
-  type SnapshotVO,
+  type DatasetSnapshotHeaderVO,
+  type DatasetSnapshotVO,
 } from "./ontology"
 
 export type DatasetIssueSeverity = "blocking" | "warning"
@@ -207,7 +207,7 @@ function unverifiedEntityId(entry: string): string {
   return match ? match[1] : entry
 }
 
-function integrityIssues(snapshot: SnapshotVO, metaInstanceVersion?: number): DatasetIssue[] {
+function integrityIssues(snapshot: DatasetSnapshotVO, metaInstanceVersion?: number): DatasetIssue[] {
   const issues: DatasetIssue[] = []
   const entities = asArray<OntologyEntityVO>(snapshot.entities)
   const declared = num(snapshot.entityCount)
@@ -402,7 +402,7 @@ export async function loadDataset(
   let resolvedBy: DatasetSource = snapshotId ? "explicit" : "manual"
 
   if (!snapshotId) {
-    const listed = await listSnapshots(projectKey, 5)
+    const listed = await listDatasetSnapshots(projectKey, 5)
     if (listed.status !== "ok") {
       return {
         status: "not_found",
@@ -413,7 +413,7 @@ export async function loadDataset(
         retryable: false,
       }
     }
-    const published = asArray<SnapshotHeaderVO>(listed.data)
+    const published = asArray<DatasetSnapshotHeaderVO>(listed.data)
       .filter((item) => str(item.snapshotId))
       .sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")))
     const latest = published[0]
@@ -430,7 +430,7 @@ export async function loadDataset(
     snapshotId = str(latest.snapshotId)
   }
 
-  const snapshotResult = await getSnapshot(snapshotId)
+  const snapshotResult = await getDatasetSnapshot(snapshotId)
   if (snapshotResult.status !== "ok") return snapshotResult
   const snapshot = snapshotResult.data
   if (!snapshot || !str(snapshot.snapshotId)) {

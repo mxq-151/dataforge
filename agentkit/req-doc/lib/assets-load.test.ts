@@ -1,5 +1,5 @@
 /**
- * model-load 装载层回归测试（2026-11-27）。
+ * assets-load 装载层回归测试（2026-11-27）。
  *
  * 背景：mapWithConcurrency 返回 { item: 清单摘要, value: 详情 }，此前消费端
  * 误读 entry.item.*（摘要上没有 payload/fields），导致所有表 fields 恒为空
@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const ontologyMocks = vi.hoisted(() => ({
-  getModelCurrent: vi.fn(),
+  getStateCurrent: vi.fn(),
   listAssets: vi.fn(),
   getAsset: vi.fn(),
   listBusinessDomains: vi.fn(),
@@ -20,7 +20,7 @@ const ontologyMocks = vi.hoisted(() => ({
 
 vi.mock("../../shared/lib/ontology", () => ontologyMocks)
 
-import { loadModel } from "./model-load"
+import { loadModel } from "./assets-load"
 import { buildDocView } from "./model"
 
 beforeEach(() => {
@@ -173,8 +173,8 @@ function installGetAsset(options: {
 }
 
 function installBaseMocks() {
-  ontologyMocks.getModelCurrent.mockResolvedValue(
-    ok({ modelVersion: 1, manifestHash: "sha256:abc", entryCount: 10, publishedAt: null }),
+  ontologyMocks.getStateCurrent.mockResolvedValue(
+    ok({ stateRevision: 1, manifestHash: "sha256:abc", entryCount: 10 }),
   )
   ontologyMocks.listAssets.mockImplementation(async (params: { entityType?: string }) => {
     if (params.entityType === "SourceEntity") return ok(page(TABLE_SUMMARIES))
@@ -191,7 +191,7 @@ function installBaseMocks() {
   ontologyMocks.listBusinessTerms.mockResolvedValue(ok(page([])))
 }
 
-describe("model-load 装载（item/value 消费回归）", () => {
+describe("assets-load 装载（item/value 消费回归）", () => {
   it("表详情 payload/fields 必须进入 TableModel（修复前恒为空）", async () => {
     installBaseMocks()
     const result = await loadModel()
@@ -276,7 +276,7 @@ describe("model-load 装载（item/value 消费回归）", () => {
   })
 })
 
-describe("model-load 关键词装载（两阶段：摘要全量、详情按需）", () => {
+describe("assets-load 关键词装载（两阶段：摘要全量、详情按需）", () => {
   it("keyword 大小写不敏感单表命中：详情只拉命中表，tableTotal 保留全库总数", async () => {
     installBaseMocks()
     const detailCalls: string[] = []
@@ -396,7 +396,7 @@ describe("model-load 关键词装载（两阶段：摘要全量、详情按需�
   })
 })
 
-describe("model-load 检索装载（2026-11-27 统一检索）", () => {
+describe("assets-load 检索装载（2026-11-27 统一检索）", () => {
   const ORDERS = "table:c1/_unset/dw/orders"
   const CUSTOMER = "table:c1/_unset/dw/customer"
   const PRODUCT = "table:c1/_unset/dw/product"

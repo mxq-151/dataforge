@@ -10,7 +10,7 @@ function render() {
 }
 
 describe("9 章渲染", () => {
-  it("输出固定 9 章标题与模型版本头", () => {
+  it("输出固定 9 章标题与状态修订头", () => {
     const { doc } = render()
     for (const [index, title] of [
       "需求背景",

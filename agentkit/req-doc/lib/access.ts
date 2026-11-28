@@ -1,5 +1,5 @@
 /** 工具层公共入口：装载本体模型、按 run 记录的版本/检索范围重载、把装载错误转成工具错误。 */
-import { loadModel, modelBlockers, modelWarnings, type LoadModelOptions, type OntologyModel } from "./model-load"
+import { loadModel, modelBlockers, modelWarnings, type LoadModelOptions, type OntologyModel } from "./assets-load"
 import { toolFail } from "../../shared/lib/http"
 import type { ReqRunState } from "./run"
 

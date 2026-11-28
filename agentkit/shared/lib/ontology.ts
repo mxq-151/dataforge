@@ -1,10 +1,10 @@
 /**
  * `/api/ontology/v1` 本体客户端（四套 agentkit 共用）。
  *
- * 2026-11-26 模型改版后读面分两代并存：
- * - 新读面（G1/G2/G3/G5/G6 + G4 需求，见文末）：生命周期清单口径，`/model/current` 钉
- *   modelVersion，`/assets`、`/business-*` 读发布版。
- * - 旧快照读面（snapshots）：读方按 snapshotId 钉版本；生成历史接口已随 ingest 下线。
+ * 读面分两代并存：
+ * - 新读面（G1/G2/G3/G5/G6 + G4 需求，见文末）：生命周期清单口径，`/state/current` 钉
+ *   stateRevision，`/assets`、`/business-*` 读发布版。
+ * - 数据集快照读面（dataset-snapshots）：读方按 snapshotId 钉版本；生成历史接口已随 ingest 下线。
  * 写侧：本文件只保留 G4 需求的创建（人工指令中继），不得出现提案、签核与 apply
  * 写入口。
  *
@@ -90,7 +90,7 @@ export type OntologyEntityVO = {
   relations?: EntityRelations | null
 }
 
-export type SnapshotVO = {
+export type DatasetSnapshotVO = {
   snapshotId: string
   projectKey: string
   purpose?: string | null
@@ -101,8 +101,8 @@ export type SnapshotVO = {
   entities: OntologyEntityVO[]
 }
 
-/** 快照目录头（GET /snapshots 列表项；entities 恒空，完整实体走 getSnapshot 的 SnapshotVO）。 */
-export type SnapshotHeaderVO = {
+/** 数据集快照目录头（GET /dataset-snapshots 列表项；entities 恒空，完整实体走 getDatasetSnapshot 的 DatasetSnapshotVO）。 */
+export type DatasetSnapshotHeaderVO = {
   snapshotId: string
   projectKey: string
   purpose?: string | null
@@ -375,47 +375,21 @@ async function ontologyRequest<T>(path: string, options: RequestOptions = {}): P
   }
 }
 
-/** 解外层 `Result` 信封（G1~G6、requirements 这类没有内层壳的接口）。 */
-async function plainRequest<T>(path: string, options: RequestOptions = {}): Promise<OntologyResult<T>> {
-  const sent = await transport(path, options)
-  if (!sent.ok) return sent.result
-  const outer = sent.body as { code?: number; message?: string; msg?: string; data?: T } | null
-  if (!outer || typeof outer !== "object") {
-    return {
-      status: "unavailable",
-      code: "E_UNAVAILABLE",
-      message: `${options.method ?? "GET"} ${path} 响应不是 JSON 信封`,
-      retryable: true,
-    }
-  }
-  if (outer.code !== undefined && outer.code !== 200) {
-    const status = statusOfHttp(outer.code)
-    return {
-      status,
-      code: `E_BUSINESS_${outer.code}`,
-      message: `${options.method ?? "GET"} ${path} 业务失败：${outer.message || outer.msg || outer.code}`,
-      retryable: status === "unavailable" || outer.code >= 500,
-      raw: outer,
-    }
-  }
-  return { status: "ok", data: (outer.data ?? null) as T, raw: outer as never }
+// ── 数据集快照（唯一实体读面）───────────────────────────────────────
+
+export function getDatasetSnapshot(snapshotId: string): Promise<OntologyResult<DatasetSnapshotVO>> {
+  return ontologyRequest<DatasetSnapshotVO>(`${PREFIX}/dataset-snapshots/${encodeURIComponent(snapshotId)}`)
 }
 
-// ── 快照（唯一实体读面）─────────────────────────────────────────────
-
-export function getSnapshot(snapshotId: string): Promise<OntologyResult<SnapshotVO>> {
-  return ontologyRequest<SnapshotVO>(`${PREFIX}/snapshots/${encodeURIComponent(snapshotId)}`)
-}
-
-// ── 快照目录（读方发现可用数据集）────────────────────────────────────
+// ── 数据集快照目录（读方发现可用数据集）──────────────────────────────
 
 /**
- * 快照目录（按创建时间倒序，只回头信息）。
+ * 数据集快照目录（按创建时间倒序，只回头信息）。
  *
- * 未显式给 snapshotId 时，这是发现可用数据集的唯一入口（面板发布 / POST /snapshots）。
+ * 未显式给 snapshotId 时，这是发现可用数据集的唯一入口（面板发布 / POST /dataset-snapshots）。
  */
-export function listSnapshots(projectKey: string, limit = 5): Promise<OntologyResult<SnapshotHeaderVO[]>> {
-  return ontologyRequest<SnapshotVO[]>(`${PREFIX}/snapshots`, {
+export function listDatasetSnapshots(projectKey: string, limit = 5): Promise<OntologyResult<DatasetSnapshotHeaderVO[]>> {
+  return ontologyRequest<DatasetSnapshotVO[]>(`${PREFIX}/dataset-snapshots`, {
     query: { projectKey, limit },
   })
 }
@@ -520,9 +494,9 @@ function isTermResolveVO(value: unknown): value is TermResolveVO {
 // ── 2026-11-26 模型改版读面（G1/G2/G3/G5/G6）与 G4 需求写面 ──────────
 //
 // 生成管线（snapshots/generations）已下线：读面改为「生命周期清单」口径——
-// G1 /model/current 钉 modelVersion，G3 /assets 按类型读发布版（库表也走 SourceEntity，
-// 字段通过 relations.hasField 逐资产读），G2 业务域/业务过程/术语走关系表糖接口。这些端点全部直接
-// 返回外层 Result<T>（没有内层 OntologyResponse 壳），统一走 plainRequest。
+// G1 /state/current 钉 stateRevision，G3 /assets 按类型读发布版（库表也走 SourceEntity，
+// 字段通过 relations.hasField 逐资产读），G2 业务域/业务过程/术语走关系表糖接口。这些端点与其余
+// ontology 接口一致，统一返回 Result<OntologyResponse<T>>，走 ontologyRequest 解内层信封。
 // G4 需求是本文件第二个写面：POST /requirements 收整份需求文档，后端异步生成
 // 指标/清洗/质检 proposal（approval 待签核）；agent 只做「推送文档」的中继，
 // 签核与生效由用户在平台完成，agent 不代为签核。
@@ -535,8 +509,8 @@ export type PageVO<T> = {
   pages?: number
 }
 
-export type ModelVersionVO = {
-  modelVersion: number
+export type StateRevisionVO = {
+  stateRevision: number
   parent?: number | null
   txId?: string | null
   triggerAsset?: string | null
@@ -545,15 +519,13 @@ export type ModelVersionVO = {
   entryCount?: number
   createdAt?: string | null
   createdBy?: number | null
-  publishedAt?: string | null
-  publishedBy?: number | null
   externalPins?: JsonObject | null
   reproducible?: boolean
 }
 
-/** G1：当前模型版本摘要（读面钉版本的入口）。 */
-export function getModelCurrent(): Promise<OntologyResult<ModelVersionVO>> {
-  return plainRequest<ModelVersionVO>(`${PREFIX}/model/current`)
+/** G1：当前状态修订摘要（读面钉版本的入口）。 */
+export function getStateCurrent(): Promise<OntologyResult<StateRevisionVO>> {
+  return ontologyRequest<StateRevisionVO>(`${PREFIX}/state/current`)
 }
 
 export type AssetSummaryVO = {
@@ -607,7 +579,7 @@ export type ListAssetsParams = {
 
 /** G3：按资源类型分页读资产摘要（详情走 getAsset）。 */
 export function listAssets(params: ListAssetsParams): Promise<OntologyResult<PageVO<AssetSummaryVO>>> {
-  return plainRequest<PageVO<AssetSummaryVO>>(`${PREFIX}/assets`, {
+  return ontologyRequest<PageVO<AssetSummaryVO>>(`${PREFIX}/assets`, {
     query: {
       entityType: params.entityType,
       scope: params.scope,
@@ -621,7 +593,7 @@ export function listAssets(params: ListAssetsParams): Promise<OntologyResult<Pag
 
 /** G3：单资产详情（payload + relations）。deleted → 410；不在清单 → 404。 */
 export function getAsset(assetId: string, modelVersion?: number): Promise<OntologyResult<AssetDetailVO>> {
-  return plainRequest<AssetDetailVO>(`${PREFIX}/assets`, {
+  return ontologyRequest<AssetDetailVO>(`${PREFIX}/assets`, {
     query: { assetId, modelVersion },
   })
 }
@@ -676,7 +648,7 @@ export type RetrievalSearchVO = {
   scanCapped: boolean
   modelVersion?: number | null
   indexVersion?: number | null
-  /** 索引落后于当前模型版本（结果可能不是最新发布版）。 */
+  /** 索引落后于当前状态修订（结果可能不是最新发布版）。 */
   stale: boolean
   permissionFiltered?: boolean
   backend?: string | null
@@ -695,7 +667,7 @@ export type RetrievalSearchParams = {
     layers?: string[]
     domains?: string[]
     datasources?: string[]
-    /** 只能等于当前模型版本（P0 不为历史版本建索引）。 */
+    /** 只能等于当前状态修订（P0 不为历史版本建索引）。 */
     modelVersion?: number
     /** 缺省 [published]。 */
     state?: string[]
@@ -710,7 +682,7 @@ export type RetrievalSearchParams = {
 
 /** 统一检索：只回候选与证据，不读全。 */
 export function searchResources(params: RetrievalSearchParams = {}): Promise<OntologyResult<RetrievalSearchVO>> {
-  return plainRequest<RetrievalSearchVO>(`${PREFIX}/retrieval/search`, {
+  return ontologyRequest<RetrievalSearchVO>(`${PREFIX}/retrieval/search`, {
     method: "POST",
     body: {
       ...(params.query ? { query: params.query } : {}),
@@ -788,7 +760,7 @@ export type ListBusinessParams = {
 }
 
 export function listBusinessDomains(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessDomainVO>>> {
-  return plainRequest<PageVO<BusinessDomainVO>>(`${PREFIX}/business-domains`, {
+  return ontologyRequest<PageVO<BusinessDomainVO>>(`${PREFIX}/business-domains`, {
     query: {
       current: params.current,
       size: params.size,
@@ -801,7 +773,7 @@ export function listBusinessDomains(params: ListBusinessParams = {}): Promise<On
 }
 
 export function listBusinessProcesses(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessProcessVO>>> {
-  return plainRequest<PageVO<BusinessProcessVO>>(`${PREFIX}/business-processes`, {
+  return ontologyRequest<PageVO<BusinessProcessVO>>(`${PREFIX}/business-processes`, {
     query: {
       current: params.current,
       size: params.size,
@@ -814,7 +786,7 @@ export function listBusinessProcesses(params: ListBusinessParams = {}): Promise<
 }
 
 export function listBusinessTerms(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessTermSummaryVO>>> {
-  return plainRequest<PageVO<BusinessTermSummaryVO>>(`${PREFIX}/business-terms`, {
+  return ontologyRequest<PageVO<BusinessTermSummaryVO>>(`${PREFIX}/business-terms`, {
     query: {
       current: params.current,
       size: params.size,
@@ -873,7 +845,7 @@ export function createRequirement(input: CreateRequirementInput): Promise<Ontolo
       retryable: false,
     })
   }
-  return plainRequest<RequirementVO>(`${PREFIX}/requirements`, {
+  return ontologyRequest<RequirementVO>(`${PREFIX}/requirements`, {
     method: "POST",
     body: {
       title: input.title,
@@ -885,10 +857,10 @@ export function createRequirement(input: CreateRequirementInput): Promise<Ontolo
 }
 
 export function getRequirement(id: number): Promise<OntologyResult<RequirementVO>> {
-  return plainRequest<RequirementVO>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}`)
+  return ontologyRequest<RequirementVO>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}`)
 }
 
 /** 生成产物清单（三类 proposal approval 的定位信息，可在平台签核页追踪）。 */
 export function listRequirementArtifacts(id: number): Promise<OntologyResult<RequirementArtifactVO[]>> {
-  return plainRequest<RequirementArtifactVO[]>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}/artifacts`)
+  return ontologyRequest<RequirementArtifactVO[]>(`${PREFIX}/requirements/${encodeURIComponent(String(id))}/artifacts`)
 }

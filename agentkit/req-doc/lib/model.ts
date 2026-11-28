@@ -8,7 +8,7 @@
  * 所有取值都来自 loadModel 装载的清单；任何缺失用 gap 显式暴露，不编造。
  */
 import { asObject, bool, num, str } from "../../shared/lib/dataset"
-import type { OntologyModel, TableModel } from "./model-load"
+import type { OntologyModel, TableModel } from "./assets-load"
 import { normalizeCategory, type QuestionCategory } from "./constants"
 
 export type FieldView = {

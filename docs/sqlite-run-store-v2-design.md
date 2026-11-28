@@ -42,7 +42,7 @@ token账  sessions ──< usage_messages                  （消息级账本，
 | kind | 内容 | 产生者 | 版本策略 | 默认存储 |
 |---|---|---|---|---|
 | `run-state` | kit 活状态的历史留档（ReqRunState/DwRun 变更时刻） | 各 kit 工具 | 每次关键变更追加，当前态查 `run_states` | inline |
-| `model-evidence` | 本体装载证据（/model/current，modelVersion+tables+assets+G2） | req-model | 每 run 重装载一版 | inline |
+| `model-evidence` | 本体装载证据（/state/current，modelVersion+tables+assets+G2） | req-model | 每 run 重装载一版 | inline |
 | `context-view` | S1 单文档上下文视图证据 | req-context | 每次重装载一版 | inline |
 | `skeleton` | S2 骨架底稿 | req-render | repair 不重跑，每 run ≤1 版 | blob |
 | `review` | S4 审查明细（findings/graph） | doc-reviewer | **每轮一版**（根治 round1 被 round2 冲掉） | inline |

@@ -2,7 +2,7 @@
 import { renderTable } from "../../shared/lib/table"
 import { CHAPTERS, KIT_VERSION, PLACEHOLDER_NEED_INPUT, categoryLabel, QUESTION_CATEGORIES, type QuestionCategory } from "./constants"
 import type { DocView, QuestionView } from "./model"
-import type { OntologyModel } from "./model-load"
+import type { OntologyModel } from "./assets-load"
 
 export type RenderedChapter = { id: number; title: string; lines: string[] }
 
@@ -339,7 +339,7 @@ export function renderDocDoc(
     `# ${view.dirName} 开发需求`,
     "",
     `> 生成方式：dataforge 本体生命周期清单只读投影（req-doc ${KIT_VERSION}，推送需求文档后由后端生成提案）  `,
-    `> 模型版本：modelVersion \`${model.modelVersion}\` / manifestHash \`${cell(model.manifestHash)}\`  `,
+    `> 状态修订：modelVersion \`${model.modelVersion}\` / manifestHash \`${cell(model.manifestHash)}\`  `,
     `> 清单发布时间：${cell(model.publishedAt)} / 清单条目 ${cell(model.entryCount)}  `,
     `> 装载范围：表 ${model.tables.length}/${model.tableTotal}${filterParts.length > 0 ? `（过滤：${filterParts.join("，")}）` : ""}，指标 ${model.metrics.length}/${model.metricTotal}，业务域 ${view.domains.length}，业务过程 ${view.processes.length}  `,
     ...(retrievalLine ? [retrievalLine] : []),

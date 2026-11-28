@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
-  getSnapshot,
+  getDatasetSnapshot,
   queryGraph,
   resolveTerm,
 } from "./ontology"
@@ -25,9 +25,9 @@ describe("本体只读客户端", () => {
   it("拼上后端 context-path /api 后请求快照", async () => {
     const fetchMock = vi.fn(async () => reply(envelope({ snapshotId: "snap-1", entities: [] })))
     vi.stubGlobal("fetch", fetchMock)
-    const result = await getSnapshot("snap-1")
+    const result = await getDatasetSnapshot("snap-1")
     expect(result.status).toBe("ok")
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v1/snapshots/snap-1")
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v1/dataset-snapshots/snap-1")
   })
 
   it("内层 failed 时保留后端错误码，不糊成统一失败", async () => {
@@ -40,13 +40,13 @@ describe("本体只读客户端", () => {
         error: { code: "E_SNAPSHOT_NOT_FOUND", message: "快照不存在" },
       },
     })))
-    const result = await getSnapshot("missing")
+    const result = await getDatasetSnapshot("missing")
     expect(result).toMatchObject({ status: "not_found", code: "E_SNAPSHOT_NOT_FOUND", message: "快照不存在" })
   })
 
   it("HTTP 200 但外层业务 code=404 仍判 not_found", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply({ code: 404, message: "不存在" })))
-    const result = await getSnapshot("missing")
+    const result = await getDatasetSnapshot("missing")
     expect(result).toMatchObject({ status: "not_found", code: "E_BUSINESS_404" })
   })
 
@@ -65,7 +65,7 @@ describe("本体只读客户端", () => {
   it("未注入 DATAFORGE_API_HOST 时给出可操作错误", async () => {
     const saved = process.env.DATAFORGE_API_HOST
     delete process.env.DATAFORGE_API_HOST
-    const result = await getSnapshot("snap-1")
+    const result = await getDatasetSnapshot("snap-1")
     process.env.DATAFORGE_API_HOST = saved
     expect(result).toMatchObject({ status: "unavailable", code: "E_UNAVAILABLE" })
   })

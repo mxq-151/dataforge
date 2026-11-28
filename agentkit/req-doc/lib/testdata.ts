@@ -1,5 +1,5 @@
-/** req-doc 测试夹具：本体模型清单（model-load 装载结果的样本形态）。仅测试引用，不进入工具 bundle。 */
-import type { OntologyModel, TableModel, MetricModel, CleaningRuleModel, TaskModel, ModelIssue } from "./model-load"
+/** req-doc 测试夹具：本体模型清单（assets-load 装载结果的样本形态）。仅测试引用，不进入工具 bundle。 */
+import type { OntologyModel, TableModel, MetricModel, CleaningRuleModel, TaskModel, ModelIssue } from "./assets-load"
 
 export function salesTableOrders(): TableModel {
   return {

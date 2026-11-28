@@ -9,14 +9,14 @@ import path from "node:path"
 import { writeJsonAtomic } from "../../shared/lib/io"
 import { insertArtifact } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
-import { modelSummary } from "../lib/model-load"
+import { modelSummary } from "../lib/assets-load"
 import { modelBlockerList, modelWarningList, loadFromRun } from "../lib/access"
 import { buildDocView, summarizeDocView, type DocView } from "../lib/model"
 import { evidenceDir, readRun } from "../lib/run"
 
 const def = tool({
   description:
-    "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）与 model.modelVersion——需要 docPath 或模型版本时从这里取，不必读 run.json。只读，不生成文档。",
+    "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）与 model.modelVersion——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
   args: {
     runId: z.string().min(1).describe("req-model 返回的 runId"),
     detail: z

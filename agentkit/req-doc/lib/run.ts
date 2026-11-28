@@ -6,7 +6,7 @@ import { kitRoot, upsertIndexRun, upsertRunMeta } from "../../shared/lib/procs"
 import { insertRunEvent, upsertRun, upsertRunState } from "../../shared/lib/runstore"
 import { makeRunId, procsReqDocRoot } from "./constants"
 import type { JsonObject } from "../../shared/lib/ontology"
-import type { ModelIssue, ModelScopeFilters, RetrievalRunSummary } from "./model-load"
+import type { ModelIssue, ModelScopeFilters, RetrievalRunSummary } from "./assets-load"
 
 export type DocRunState = {
   name: string

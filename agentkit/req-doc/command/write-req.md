@@ -6,7 +6,7 @@ subtask: false
 
 # 任务
 
-基于 dataforge 本体模型清单（`/model/current` 钉定 modelVersion，`/assets` `/business-*` 新读面），结合用户需求编写一份 9 章开发需求文档，输出到 `requirement-docs/{dirName}/{dirName}_开发需求.md`，并在 procs 目录产出 `handoff.json` v2 与 `delivery-map.json`。
+基于 dataforge 本体模型清单（`/state/current` 钉定 modelVersion，`/assets` `/business-*` 新读面），结合用户需求编写一份 9 章开发需求文档，输出到 `requirement-docs/{dirName}/{dirName}_开发需求.md`，并在 procs 目录产出 `handoff.json` v2 与 `delivery-map.json`。
 
 **边界**：agent 对本体只读，且**不推送需求文档到后端**——定稿后由用户手动推送（平台需求页或 `POST /ontology/v1/requirements`）；用户给回需求 id 后 agent 可用 `req-requirement` 只读查询状态与产物。提案生成、签核与生效全部由用户在平台完成。
 
@@ -40,6 +40,6 @@ $ARGUMENTS
 ## 汇报
 
 - 结论 + 审查轮次 + 绝对路径（docPath、deliveryPath、handoffPath）。
-- 模型版本（modelVersion / manifestHash / 装载范围与截断）与遗留 warning。
+- 状态修订（modelVersion / manifestHash / 装载范围与截断）与遗留 warning。
 - **不输出推送交接/推送提示**：汇报中不出现「推送」「创建需求」「给回需求 id」等内容；用户主动问起时再说明（见执行第 6 步）。
 - 绝不宣称超出装载 issues 与审查结论的校验范围。

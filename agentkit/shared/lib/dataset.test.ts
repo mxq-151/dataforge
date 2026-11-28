@@ -95,7 +95,7 @@ afterEach(() => {
 describe("数据集完整性断言", () => {
   it("显式快照 + manifest：完整数据集可读，域表关系以 contains 为准", async () => {
     stubRoutes({
-      "/snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
+      "/dataset-snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
     })
     const result = await loadDataset("proj", { snapshotId: "snap-1", manifest: manifest() })
     expect(result.status).toBe("ok")
@@ -109,7 +109,7 @@ describe("数据集完整性断言", () => {
   })
 
   it("实体数与声明不一致：整份读面 unknown 且不可用", async () => {
-    stubRoutes({ "/snapshots/snap-1": ontologyOk(snapshot(baseEntities, 9)) })
+    stubRoutes({ "/dataset-snapshots/snap-1": ontologyOk(snapshot(baseEntities, 9)) })
     const result = await loadDataset("proj", { snapshotId: "snap-1" })
     expect(result.status).toBe("ok")
     if (result.status !== "ok") return
@@ -120,7 +120,7 @@ describe("数据集完整性断言", () => {
   })
 
   it("meta.instanceVersion 与快照不一致按 unknown，不降级为部分可用", async () => {
-    stubRoutes({ "/snapshots/snap-1": ontologyOk(snapshot(baseEntities), { instanceVersion: 6 }) })
+    stubRoutes({ "/dataset-snapshots/snap-1": ontologyOk(snapshot(baseEntities), { instanceVersion: 6 }) })
     const result = await loadDataset("proj", { snapshotId: "snap-1" })
     if (result.status !== "ok") throw new Error("unexpected")
     expect(result.data.status).toBe("unknown")
@@ -129,7 +129,7 @@ describe("数据集完整性断言", () => {
 
   it("manifest 的 unverifiedScope 不吞掉：partial 并带实体清单", async () => {
     stubRoutes({
-      "/snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
+      "/dataset-snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
     })
     const result = await loadDataset("proj", {
       snapshotId: "snap-1",
@@ -143,7 +143,7 @@ describe("数据集完整性断言", () => {
   })
 
   it("缺少 manifest：门禁未知但快照完整，产出必须自带提示", async () => {
-    stubRoutes({ "/snapshots/snap-1": ontologyOk(snapshot(baseEntities)) })
+    stubRoutes({ "/dataset-snapshots/snap-1": ontologyOk(snapshot(baseEntities)) })
     const result = await loadDataset("proj", { snapshotId: "snap-1" })
     if (result.status !== "ok") throw new Error("unexpected")
     expect(result.data.gating).toBe("unknown")
@@ -155,7 +155,7 @@ describe("数据集完整性断言", () => {
 
   it("未显式指定时取最新已发布快照并标注来源 manual", async () => {
     stubRoutes({
-      "/snapshots?projectKey=proj": {
+      "/dataset-snapshots?projectKey=proj": {
         code: 200,
         data: {
           outcome: "ok",
@@ -167,7 +167,7 @@ describe("数据集完整性断言", () => {
           meta: { instanceVersion: 5 },
         },
       },
-      "/snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
+      "/dataset-snapshots/snap-1": ontologyOk(snapshot(baseEntities)),
     })
     const result = await loadDataset("proj")
     if (result.status !== "ok") throw new Error("unexpected")
@@ -187,7 +187,7 @@ describe("数据集完整性断言", () => {
 
   it("快照目录为空：明确报 E_DATASET_NOT_FOUND 并提示发布快照", async () => {
     stubRoutes({
-      "/snapshots?projectKey=proj": {
+      "/dataset-snapshots?projectKey=proj": {
         code: 200,
         data: { outcome: "ok", retryable: false, data: [], meta: { instanceVersion: 5 } },
       },
@@ -200,14 +200,14 @@ describe("数据集完整性断言", () => {
   })
 
   it("快照 projectKey 与请求不一致直接拒绝", async () => {
-    stubRoutes({ "/snapshots/snap-1": ontologyOk({ ...snapshot(baseEntities), projectKey: "other" }) })
+    stubRoutes({ "/dataset-snapshots/snap-1": ontologyOk({ ...snapshot(baseEntities), projectKey: "other" }) })
     const result = await loadDataset("proj", { snapshotId: "snap-1" })
     expect(result).toMatchObject({ status: "bad_request", code: "E_PROJECT_MISMATCH" })
   })
 
   it("非 confirmed 实体使读面不可信", async () => {
     const withDraft = [...baseEntities, entity({ entityId: "table:draft", entityType: "SourceEntity", status: "draft", domainCode: "sales" })]
-    stubRoutes({ "/snapshots/snap-1": ontologyOk(snapshot(withDraft)) })
+    stubRoutes({ "/dataset-snapshots/snap-1": ontologyOk(snapshot(withDraft)) })
     const result = await loadDataset("proj", { snapshotId: "snap-1" })
     if (result.status !== "ok") throw new Error("unexpected")
     expect(result.data.usable).toBe(false)
@@ -217,7 +217,7 @@ describe("数据集完整性断言", () => {
   it("表有域归属但缺 SubjectDomain：保留表并把缺口记成 warning", async () => {
     const orphan = [entity({ entityId: "table:orphan", entityType: "SourceEntity", domainCode: "ops", payload: { db: "dw", table: "orphan" } })]
     stubRoutes({
-      "/snapshots/snap-1": ontologyOk(snapshot(orphan)),
+      "/dataset-snapshots/snap-1": ontologyOk(snapshot(orphan)),
     })
     const result = await loadDataset("proj", { snapshotId: "snap-1", manifest: manifest() })
     if (result.status !== "ok") throw new Error("unexpected")

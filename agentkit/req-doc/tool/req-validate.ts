@@ -12,7 +12,7 @@ import { writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
 import { insertArtifact, insertRunEvent } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { validateGraph } from "../../shared/lib/ontology"
-import { modelSummary } from "../lib/model-load"
+import { modelSummary } from "../lib/assets-load"
 import { loadFromRun, modelBlockerList } from "../lib/access"
 import { buildDocView } from "../lib/model"
 import { domainDocPath } from "../lib/constants"
@@ -229,7 +229,7 @@ function renderReview(
     "# 需求文档审查报告",
     "",
     `- run：${runId}`,
-    `- 模型版本：${modelVersion}`,
+    `- 状态修订：${modelVersion}`,
     `- 结论：${blocking.length === 0 ? "通过（仍有提示项时请阅读下方）" : "不通过"}`,
     `- 阻断 ${blocking.length} 项，提示 ${warnings.length} 项`,
     "",

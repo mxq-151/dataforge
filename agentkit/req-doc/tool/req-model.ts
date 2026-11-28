@@ -3,7 +3,7 @@
  *
  * 2026-11-27 检索优先：`POST /ontology/v1/retrieval/search` 按需求召回（L1 术语 +
  * L2 文本 + deep 一跳关系），再按 assetId 读详情；检索不可用时回退到
- * `/model/current + /assets` 全量清单。只读，不写回本体；任何截断/缺失
+ * `/state/current + /assets` 全量清单。只读，不写回本体；任何截断/缺失
  * 都进 issues 显式返回，检索五态（AMBIGUOUS/PARTIAL/NOT_FOUND…）必须如实转述。
  */
 import { tool } from "@opencode-ai/plugin"
@@ -11,7 +11,7 @@ import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import path from "node:path"
 import { toolFail, toolOk, toolError } from "../../shared/lib/http"
-import { modelSummary, type RetrievalRunSummary } from "../lib/model-load"
+import { modelSummary, type RetrievalRunSummary } from "../lib/assets-load"
 import { writeJsonAtomic } from "../../shared/lib/io"
 import { insertArtifact } from "../../shared/lib/runstore"
 import { createRun, evidenceDir } from "../lib/run"
@@ -64,7 +64,7 @@ const def = tool({
       .describe(
         "意图分析产出的检索词（最多 8 个）：中文业务实词、同义扩展词、指标名均可；给定时优先于从 requirement 抽取。禁止英文表名词根猜测",
       ),
-    modelVersion: z.number().int().positive().optional().describe("显式钉定历史模型版本；缺省取 /model/current（历史版本无检索索引，会回退全量清单）"),
+    modelVersion: z.number().int().positive().optional().describe("显式钉定历史状态修订；缺省取 /state/current（历史版本无检索索引，会回退全量清单）"),
     keyword: z
       .string()
       .optional()

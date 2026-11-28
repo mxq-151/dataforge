@@ -12,11 +12,11 @@
 
 | 条件 | 检查方式 | 不满足时 |
 |---|---|---|
-| dataforge-server 运行（:8082） | `curl -s -o /dev/null -w '%{http_code}' http://localhost:8082/api/ontology/v1/releases/latest` 返回 401/200 | 起 `dataforge-allinone` 容器 |
+| dataforge-server 运行（:8082） | `curl -s -o /dev/null -w '%{http_code}' http://localhost:8082/api/ontology/v1/schema-releases/latest` 返回 401/200 | 起 `dataforge-allinone` 容器 |
 | agentkit 已物化 | `ls ~/.dataforge/agents/agent` 能看到 doc-orchestrator 等 | `npm run build:agentkits && npm run materialize:agentkits` |
 | `~/.opencode` 软链到 `~/.dataforge/agents` | `ls -la ~/.opencode` | 同上（materialize 自动建链） |
 | 模型 API Key | 设置页配置的同一份（DeepSeek 等） | 见 §2.3 从应用存储提取 |
-| 本体命名空间有已发布快照 | `GET /api/ontology/v1/snapshots?projectKey=<key>`（需 token，见 §1） | 知识库面板「发布快照」或 `POST /snapshots` |
+| 本体命名空间有已发布快照 | `GET /api/ontology/v1/dataset-snapshots?projectKey=<key>`（需 token，见 §1） | 知识库面板「发布快照」或 `POST /dataset-snapshots` |
 
 > ⚠️ 全程涉及两类敏感值：**后端 JWT**（§1 自签）与 **LLM API Key**（§2.3 提取）。
 > 都只写入临时文件/环境变量，不要回显、不要提交进仓库，测完按 §6 清理。
