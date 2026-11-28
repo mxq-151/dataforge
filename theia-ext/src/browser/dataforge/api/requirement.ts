@@ -1,7 +1,8 @@
 /**
  * G4 需求 API：把需求文档交给 dataforge-server，创建需求并触发后端异步生成。
  *
- * 后端契约（docs/ontology/foundation/ontology-api-design.md §G4）：
+ * 后端契约（需求接口 §G4，对应设计文档已随后端仓库移除）：
+ * - 统一响应 `Result<OntologyEnvelope<T>>`，本模块的 `envelopeRequest` 已拆出内层 data；
  * - POST /ontology/v1/requirements  { title, document, attachments?, acceptanceCriteria? }
  *   → data=RequirementVO；status=generating 即受理成功，生成失败回 failed 并记 errorMessage；
  * - GET  /ontology/v1/requirements/{id} → data=RequirementVO（轮询 status / artifactApprovals）。
@@ -11,8 +12,8 @@
  * （设计稿里的 createdAt 未落地），产物引用是 artifactApprovals（proposal approval 的 id 列表）。
  */
 
-import { request } from './index';
-import type { ApiResponse } from './types';
+import { envelopeRequest } from './envelope';
+import type { ApiResult } from './envelope';
 
 const API_BASE = '/api/ontology/v1';
 
@@ -47,16 +48,16 @@ export interface RequirementCreatePayload {
 
 export const requirementApi = {
   /** 创建需求：受理后立即触发异步生成（指标定义 / 清洗规则 / 质检规则 → approval 待签核）。 */
-  async create(payload: RequirementCreatePayload): Promise<ApiResponse<RequirementVO>> {
-    return request<ApiResponse<RequirementVO>>(`${API_BASE}/requirements`, {
+  async create(payload: RequirementCreatePayload): Promise<ApiResult<RequirementVO>> {
+    return envelopeRequest<RequirementVO>(`${API_BASE}/requirements`, {
       method: 'POST',
       body: JSON.stringify(payload)
     });
   },
 
   /** 需求详情：提交后轮询 status 与 artifactApprovals。 */
-  async detail(id: number): Promise<ApiResponse<RequirementVO>> {
-    return request<ApiResponse<RequirementVO>>(`${API_BASE}/requirements/${id}`, {
+  async detail(id: number): Promise<ApiResult<RequirementVO>> {
+    return envelopeRequest<RequirementVO>(`${API_BASE}/requirements/${id}`, {
       method: 'GET',
       cache: 'no-store',
       suppressError: true

@@ -5,7 +5,7 @@
  * 分隔线 #3c3c3c / 正文 #cccccc / 次要 #858585 / 强调 #007acc。
  * 模块为「页签 + 内容」两段纵向结构：
  * - 资产概况：五块看板纵向排布，整体可滚动；
- * - 本体模型：占满页签之下的剩余空间，样式见 OntologyPanel.css；
+ * - 数据资产：占满页签之下的剩余空间，样式见 OntologyPanel.css；
  * - 规则模板：复用数据质量面板的 .dq-panel__body 滚动容器。
  */
 
@@ -64,7 +64,7 @@
   border-bottom-color: #007acc;
 }
 
-/* 本体模型页签占满页签之下的剩余空间（.ontology-panel 自带 height:100%，
+/* 数据资产页签占满页签之下的剩余空间（.ontology-panel 自带 height:100%，
    在 flex 列里改为 flex:1 定量，避免叠加页签条高度后溢出） */
 .ac-module > .ontology-panel {
   flex: 1;

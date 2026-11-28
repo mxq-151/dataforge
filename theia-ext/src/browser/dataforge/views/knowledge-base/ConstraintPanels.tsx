@@ -1,23 +1,23 @@
 /**
  * 知识库「规范词表 / 形状约束」面板。
  *
- * 两者都读最新发布约束包的同一份详情（GET /api/ontology/releases/latest）：
+ * 两者都读最新发布模式版本的同一份详情（GET /api/ontology/schema-releases/latest）：
  * - 规范词表：OWL 实体类 / 关系 / 枚举词表；
  * - 形状约束：SHACL 形状。
  *
- * 样式与资产管理「本体模型」共用 asset-catalog/OntologyPanel.css（同一套 .ontology-panel 视觉）。
+ * 样式与资产管理「数据资产」共用 asset-catalog/OntologyPanel.css（同一套 .ontology-panel 视觉）。
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, AlertCircle, ShieldCheck } from 'lucide-react';
 import { ontologyApi } from '../../api/ontology';
-import type { ReleaseDetailVO, ReleaseConstraints, ReleaseVocabulary } from '../../api/ontology';
+import type { SchemaReleaseVO, SchemaReleaseConstraints, SchemaReleaseVocabulary } from '../../api/ontology';
 import { splitEntityClasses, formatRelationDomains } from './vocabulary-view';
 import '../asset-catalog/OntologyPanel.css';
 
-/** 规范词表面板：最新发布约束包 g:vocab/{v} 里的 OWL 实体类 / 关系 / 枚举词表。 */
+/** 规范词表面板：最新发布模式版本 g:vocab/{v} 里的 OWL 实体类 / 关系 / 枚举词表。 */
 export const VocabularyPanel: React.FC = () => {
-  const [release, setRelease] = useState<ReleaseDetailVO | null>(null);
+  const [release, setRelease] = useState<SchemaReleaseVO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -25,12 +25,11 @@ export const VocabularyPanel: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await ontologyApi.latestRelease();
-      if (res.code === 200 && res.data && res.data.outcome === 'ok' && res.data.data) {
-        setRelease(res.data.data);
+      const res = await ontologyApi.getLatestSchemaRelease();
+      if (res.code === 200 && res.data) {
+        setRelease(res.data);
       } else {
-        const detail = res.data?.error ? `${res.data.error.code} ${res.data.error.message}` : `HTTP ${res.code}`;
-        setError(`规范词表读取失败: ${detail}`);
+        setError(`规范词表读取失败: HTTP ${res.code}`);
         setRelease(null);
       }
     } catch (err) {
@@ -46,7 +45,7 @@ export const VocabularyPanel: React.FC = () => {
     loadRelease();
   }, [loadRelease]);
 
-  const vocab: ReleaseVocabulary | null = release?.vocabulary || null;
+  const vocab: SchemaReleaseVocabulary | null = release?.vocabulary || null;
   const classSplit = vocab ? splitEntityClasses(vocab.entityClasses) : { concrete: [], abstract: [] };
   const enumEntries = vocab
     ? Object.entries(vocab.vocabularies || {}).filter(([, value]) => Array.isArray(value))
@@ -58,7 +57,7 @@ export const VocabularyPanel: React.FC = () => {
         <div className="ontology-panel__header-actions">
           {release && (
             <>
-              <span className="ontology-panel__stat">约束包 {release.releaseVersion} · {release.status}</span>
+              <span className="ontology-panel__stat">模式版本 {release.releaseVersion} · {release.status}</span>
               <span className="ontology-panel__stat">实体类 {release.entityClassCount}</span>
               <span className="ontology-panel__stat">关系 {release.relationCount}</span>
             </>
@@ -187,9 +186,9 @@ export const VocabularyPanel: React.FC = () => {
   );
 };
 
-/** 形状约束面板：最新发布约束包 g:shapes/{v} 里的 SHACL 形状。 */
+/** 形状约束面板：最新发布模式版本 g:shapes/{v} 里的 SHACL 形状。 */
 export const ShapesPanel: React.FC = () => {
-  const [release, setRelease] = useState<ReleaseDetailVO | null>(null);
+  const [release, setRelease] = useState<SchemaReleaseVO | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -197,12 +196,11 @@ export const ShapesPanel: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await ontologyApi.latestRelease();
-      if (res.code === 200 && res.data && res.data.outcome === 'ok' && res.data.data) {
-        setRelease(res.data.data);
+      const res = await ontologyApi.getLatestSchemaRelease();
+      if (res.code === 200 && res.data) {
+        setRelease(res.data);
       } else {
-        const detail = res.data?.error ? `${res.data.error.code} ${res.data.error.message}` : `HTTP ${res.code}`;
-        setError(`形状约束读取失败: ${detail}`);
+        setError(`形状约束读取失败: HTTP ${res.code}`);
         setRelease(null);
       }
     } catch (err) {
@@ -218,7 +216,7 @@ export const ShapesPanel: React.FC = () => {
     loadRelease();
   }, [loadRelease]);
 
-  const constraints: ReleaseConstraints | null = release?.constraints || null;
+  const constraints: SchemaReleaseConstraints | null = release?.constraints || null;
 
   return (
     <div className="ontology-panel">
@@ -226,7 +224,7 @@ export const ShapesPanel: React.FC = () => {
         <div className="ontology-panel__header-actions">
           {constraints && (
             <>
-              <span className="ontology-panel__stat">约束包 {release!.releaseVersion} · {release!.status}</span>
+              <span className="ontology-panel__stat">模式版本 {release!.releaseVersion} · {release!.status}</span>
               <span className="ontology-panel__stat">形状 {constraints.shapes.length}</span>
             </>
           )}

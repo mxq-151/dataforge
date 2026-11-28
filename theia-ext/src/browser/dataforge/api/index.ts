@@ -54,7 +54,7 @@ export const setApiErrorHandler = (handler: ((message: string) => void) | null) 
   apiErrorHandler = handler;
 };
 
-interface RequestOptions extends RequestInit {
+export interface RequestOptions extends RequestInit {
   params?: Record<string, string>;
   /** 为 true 时即使请求失败也不触发全局错误提示（用于「后端接口尚未部署」时可安全降级的请求） */
   suppressError?: boolean;

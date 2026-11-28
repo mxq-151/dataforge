@@ -23,6 +23,8 @@ let businessModelApi: typeof import('../src/browser/dataforge/api/businessModel'
 let ApiError: new (message: string, code: number, data?: unknown) => Error & { code: number };
 
 const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, statusText: 'OK' });
+/** 统一信封：ontology 接口均为 Result<OntologyEnvelope<T>>。 */
+const env = <T>(data: T) => ({ outcome: 'ok' as const, retryable: false, data, error: null, meta: null });
 
 /** 排除后端可达性探测请求 */
 const apiCalls = (): FetchCall[] => calls.filter(call => !call.url.endsWith(PROBE_PATH));
@@ -95,7 +97,7 @@ describe('businessModelApi', () => {
       processTargetTypes: ['term', 'domain', 'metric'],
       rules: ['同一 locale 下别名重复需整组标记歧义']
     };
-    responder = async () => json({ code: 200, message: '操作成功', data: meta });
+    responder = async () => json({ code: 200, message: '操作成功', data: env(meta) });
 
     const result = await businessModelApi.meta();
 
@@ -105,7 +107,7 @@ describe('businessModelApi', () => {
   });
 
   test('targets 只发送 type/limit/keyword，空关键词不出现在 query 中', async () => {
-    responder = async () => json({ code: 200, message: '操作成功', data: [] });
+    responder = async () => json({ code: 200, message: '操作成功', data: env([]) });
 
     await businessModelApi.targets('Metric', '', 15);
     assert.equal(lastCall().url, `${HOST}/api/ontology/v1/business-models/targets?type=Metric&limit=15`);
@@ -122,7 +124,7 @@ describe('businessModelApi', () => {
       json({
         code: 200,
         message: '操作成功',
-        data: { records: [], total: 0, size: 20, current: 1, pages: 0 }
+        data: env({ records: [], total: 0, size: 20, current: 1, pages: 0 })
       });
 
     await businessModelApi.pageTerms({ size: 200 });
@@ -145,7 +147,7 @@ describe('businessModelApi', () => {
   });
 
   test('术语新建 / 编辑 / 退役 / 歧义 / 签核 路径、方法与 camelCase 请求体', async () => {
-    responder = async () => json({ code: 200, message: '操作成功', data: { id: 7 } });
+    responder = async () => json({ code: 200, message: '操作成功', data: env({ id: 7 }) });
 
     await businessModelApi.createTerm({
       termCode: 'high_credit_customer',
@@ -186,7 +188,7 @@ describe('businessModelApi', () => {
   });
 
   test('别名行内维护：增 / 改 / 退役 / 歧义 / 签核', async () => {
-    responder = async () => json({ code: 200, message: '操作成功', data: { id: 3 } });
+    responder = async () => json({ code: 200, message: '操作成功', data: env({ id: 3 }) });
 
     await businessModelApi.addAlias(7, { alias: 'VIP 客户', locale: 'zh-CN', source: 'manual' });
     assert.equal(lastCall().url, `${HOST}/api/ontology/v1/business-terms/7/aliases`);
@@ -210,7 +212,7 @@ describe('businessModelApi', () => {
   });
 
   test('业务过程分页与写操作保留数组字段', async () => {
-    responder = async () => json({ code: 200, message: '操作成功', data: { id: 9 } });
+    responder = async () => json({ code: 200, message: '操作成功', data: env({ id: 9 }) });
 
     await businessModelApi.pageProcesses({ current: 1, size: 20, keyword: '复核', status: 'draft' });
     assert.equal(

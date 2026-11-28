@@ -1,7 +1,7 @@
 /**
  * 业务建模（L1）API：业务术语、术语别名（同义词）、业务过程、业务域，以及维护页辅助接口。
  *
- * 后端契约：dataforge-server `docs/ontology-business-term-contract.md` §8。
+ * 后端契约：`/ontology/v1/business-*` 接口规范 §8（对应设计文档已随后端仓库移除）。
  * 2026-11-25 对 8082 新版本实测：响应的 JSON 字段与请求体均为 camelCase
  * （例：termCode / canonicalName / ambiguityFlag / reason），列表 query 参数同样为 camelCase。
  * 2026-11-26 增补业务域（v1.7 词表新增 BusinessDomain）：`id` 是资产登记键，等于 domainCode 本身
@@ -9,7 +9,8 @@
  * 退役只能走 DELETE，不能通过保存接口写 retired。
  */
 
-import { request } from './index';
+import { envelopeRequest } from './envelope';
+import type { ApiResult } from './envelope';
 
 const API_BASE = '/api/ontology/v1';
 
@@ -241,12 +242,6 @@ export interface DomainPageParams {
   includeDeleted?: boolean;
 }
 
-type ApiResponseOf<T> = {
-  code: number;
-  message: string;
-  data: T;
-};
-
 const clean = <T extends object>(payload: T): Record<string, unknown> => {
   const result: Record<string, unknown> = {};
   Object.entries(payload).forEach(([key, value]) => {
@@ -259,16 +254,16 @@ const clean = <T extends object>(payload: T): Record<string, unknown> => {
 
 export const businessModelApi = {
   /** 维护页枚举与规则提示（唯一权威来源，前端不硬编码枚举）。 */
-  async meta(): Promise<ApiResponseOf<BusinessModelMeta>> {
-    return request<ApiResponseOf<BusinessModelMeta>>(`${API_BASE}/business-models/meta`, {
+  async meta(): Promise<ApiResult<BusinessModelMeta>> {
+    return envelopeRequest<BusinessModelMeta>(`${API_BASE}/business-models/meta`, {
       method: 'GET',
       cache: 'no-store'
     });
   },
 
   /** 已确认目标选择器：type = Metric | Dimension。 */
-  async targets(type: 'Metric' | 'Dimension', keyword?: string, limit = 20): Promise<ApiResponseOf<BusinessModelTarget[]>> {
-    return request<ApiResponseOf<BusinessModelTarget[]>>(`${API_BASE}/business-models/targets`, {
+  async targets(type: 'Metric' | 'Dimension', keyword?: string, limit = 20): Promise<ApiResult<BusinessModelTarget[]>> {
+    return envelopeRequest<BusinessModelTarget[]>(`${API_BASE}/business-models/targets`, {
       method: 'GET',
       params: { type, limit: String(limit), ...(keyword ? { keyword } : {}) },
       cache: 'no-store'
@@ -276,169 +271,169 @@ export const businessModelApi = {
   },
 
   // ---------- 业务术语 ----------
-  async pageTerms(params: TermPageParams): Promise<ApiResponseOf<PageResult<BusinessTermSummaryVO>>> {
-    return request<ApiResponseOf<PageResult<BusinessTermSummaryVO>>>(`${API_BASE}/business-terms`, {
+  async pageTerms(params: TermPageParams): Promise<ApiResult<PageResult<BusinessTermSummaryVO>>> {
+    return envelopeRequest<PageResult<BusinessTermSummaryVO>>(`${API_BASE}/business-terms`, {
       method: 'GET',
       params: params as unknown as Record<string, string>,
       cache: 'no-store'
     });
   },
 
-  async termDetail(id: number): Promise<ApiResponseOf<BusinessTermVO>> {
-    return request<ApiResponseOf<BusinessTermVO>>(`${API_BASE}/business-terms/${id}`, {
+  async termDetail(id: number): Promise<ApiResult<BusinessTermVO>> {
+    return envelopeRequest<BusinessTermVO>(`${API_BASE}/business-terms/${id}`, {
       method: 'GET',
       cache: 'no-store'
     });
   },
 
-  async createTerm(payload: BusinessTermSavePayload): Promise<ApiResponseOf<BusinessTermVO>> {
-    return request<ApiResponseOf<BusinessTermVO>>(`${API_BASE}/business-terms`, {
+  async createTerm(payload: BusinessTermSavePayload): Promise<ApiResult<BusinessTermVO>> {
+    return envelopeRequest<BusinessTermVO>(`${API_BASE}/business-terms`, {
       method: 'POST',
       body: JSON.stringify(clean(payload))
     });
   },
 
-  async updateTerm(id: number, payload: BusinessTermSavePayload): Promise<ApiResponseOf<BusinessTermVO>> {
-    return request<ApiResponseOf<BusinessTermVO>>(`${API_BASE}/business-terms/${id}`, {
+  async updateTerm(id: number, payload: BusinessTermSavePayload): Promise<ApiResult<BusinessTermVO>> {
+    return envelopeRequest<BusinessTermVO>(`${API_BASE}/business-terms/${id}`, {
       method: 'PUT',
       body: JSON.stringify(clean(payload))
     });
   },
 
   /** 退役只改状态，别名同步退役；不物理删除。 */
-  async retireTerm(id: number): Promise<ApiResponseOf<BusinessTermVO>> {
-    return request<ApiResponseOf<BusinessTermVO>>(`${API_BASE}/business-terms/${id}`, { method: 'DELETE' });
+  async retireTerm(id: number): Promise<ApiResult<BusinessTermVO>> {
+    return envelopeRequest<BusinessTermVO>(`${API_BASE}/business-terms/${id}`, { method: 'DELETE' });
   },
 
-  async markTermAmbiguity(id: number, payload: BusinessAmbiguityPayload): Promise<ApiResponseOf<BusinessTermVO>> {
-    return request<ApiResponseOf<BusinessTermVO>>(`${API_BASE}/business-terms/${id}/ambiguity`, {
+  async markTermAmbiguity(id: number, payload: BusinessAmbiguityPayload): Promise<ApiResult<BusinessTermVO>> {
+    return envelopeRequest<BusinessTermVO>(`${API_BASE}/business-terms/${id}/ambiguity`, {
       method: 'PUT',
       body: JSON.stringify(clean(payload))
     });
   },
 
-  async approveTerm(id: number, payload?: BusinessApprovePayload): Promise<ApiResponseOf<BusinessTermVO>> {
-    return request<ApiResponseOf<BusinessTermVO>>(`${API_BASE}/business-terms/${id}/approve`, {
+  async approveTerm(id: number, payload?: BusinessApprovePayload): Promise<ApiResult<BusinessTermVO>> {
+    return envelopeRequest<BusinessTermVO>(`${API_BASE}/business-terms/${id}/approve`, {
       method: 'POST',
       body: JSON.stringify(clean(payload ?? {}))
     });
   },
 
   // ---------- 术语别名（行内维护） ----------
-  async addAlias(termId: number, payload: TermAliasSavePayload): Promise<ApiResponseOf<TermAliasVO>> {
-    return request<ApiResponseOf<TermAliasVO>>(`${API_BASE}/business-terms/${termId}/aliases`, {
+  async addAlias(termId: number, payload: TermAliasSavePayload): Promise<ApiResult<TermAliasVO>> {
+    return envelopeRequest<TermAliasVO>(`${API_BASE}/business-terms/${termId}/aliases`, {
       method: 'POST',
       body: JSON.stringify(clean(payload))
     });
   },
 
-  async updateAlias(termId: number, aliasId: number, payload: TermAliasSavePayload): Promise<ApiResponseOf<TermAliasVO>> {
-    return request<ApiResponseOf<TermAliasVO>>(`${API_BASE}/business-terms/${termId}/aliases/${aliasId}`, {
+  async updateAlias(termId: number, aliasId: number, payload: TermAliasSavePayload): Promise<ApiResult<TermAliasVO>> {
+    return envelopeRequest<TermAliasVO>(`${API_BASE}/business-terms/${termId}/aliases/${aliasId}`, {
       method: 'PUT',
       body: JSON.stringify(clean(payload))
     });
   },
 
-  async retireAlias(termId: number, aliasId: number): Promise<ApiResponseOf<TermAliasVO>> {
-    return request<ApiResponseOf<TermAliasVO>>(`${API_BASE}/business-terms/${termId}/aliases/${aliasId}`, {
+  async retireAlias(termId: number, aliasId: number): Promise<ApiResult<TermAliasVO>> {
+    return envelopeRequest<TermAliasVO>(`${API_BASE}/business-terms/${termId}/aliases/${aliasId}`, {
       method: 'DELETE'
     });
   },
 
-  async markAliasAmbiguity(termId: number, aliasId: number, payload: BusinessAmbiguityPayload): Promise<ApiResponseOf<TermAliasVO>> {
-    return request<ApiResponseOf<TermAliasVO>>(`${API_BASE}/business-terms/${termId}/aliases/${aliasId}/ambiguity`, {
+  async markAliasAmbiguity(termId: number, aliasId: number, payload: BusinessAmbiguityPayload): Promise<ApiResult<TermAliasVO>> {
+    return envelopeRequest<TermAliasVO>(`${API_BASE}/business-terms/${termId}/aliases/${aliasId}/ambiguity`, {
       method: 'PUT',
       body: JSON.stringify(clean(payload))
     });
   },
 
-  async approveAlias(termId: number, aliasId: number, payload?: BusinessApprovePayload): Promise<ApiResponseOf<TermAliasVO>> {
-    return request<ApiResponseOf<TermAliasVO>>(`${API_BASE}/business-terms/${termId}/aliases/${aliasId}/approve`, {
+  async approveAlias(termId: number, aliasId: number, payload?: BusinessApprovePayload): Promise<ApiResult<TermAliasVO>> {
+    return envelopeRequest<TermAliasVO>(`${API_BASE}/business-terms/${termId}/aliases/${aliasId}/approve`, {
       method: 'POST',
       body: JSON.stringify(clean(payload ?? {}))
     });
   },
 
   // ---------- 业务过程 ----------
-  async pageProcesses(params: ProcessPageParams): Promise<ApiResponseOf<PageResult<BusinessProcessVO>>> {
-    return request<ApiResponseOf<PageResult<BusinessProcessVO>>>(`${API_BASE}/business-processes`, {
+  async pageProcesses(params: ProcessPageParams): Promise<ApiResult<PageResult<BusinessProcessVO>>> {
+    return envelopeRequest<PageResult<BusinessProcessVO>>(`${API_BASE}/business-processes`, {
       method: 'GET',
       params: params as unknown as Record<string, string>,
       cache: 'no-store'
     });
   },
 
-  async processDetail(id: number): Promise<ApiResponseOf<BusinessProcessVO>> {
-    return request<ApiResponseOf<BusinessProcessVO>>(`${API_BASE}/business-processes/${id}`, {
+  async processDetail(id: number): Promise<ApiResult<BusinessProcessVO>> {
+    return envelopeRequest<BusinessProcessVO>(`${API_BASE}/business-processes/${id}`, {
       method: 'GET',
       cache: 'no-store'
     });
   },
 
-  async createProcess(payload: BusinessProcessSavePayload): Promise<ApiResponseOf<BusinessProcessVO>> {
-    return request<ApiResponseOf<BusinessProcessVO>>(`${API_BASE}/business-processes`, {
+  async createProcess(payload: BusinessProcessSavePayload): Promise<ApiResult<BusinessProcessVO>> {
+    return envelopeRequest<BusinessProcessVO>(`${API_BASE}/business-processes`, {
       method: 'POST',
       body: JSON.stringify(clean(payload))
     });
   },
 
-  async updateProcess(id: number, payload: BusinessProcessSavePayload): Promise<ApiResponseOf<BusinessProcessVO>> {
-    return request<ApiResponseOf<BusinessProcessVO>>(`${API_BASE}/business-processes/${id}`, {
+  async updateProcess(id: number, payload: BusinessProcessSavePayload): Promise<ApiResult<BusinessProcessVO>> {
+    return envelopeRequest<BusinessProcessVO>(`${API_BASE}/business-processes/${id}`, {
       method: 'PUT',
       body: JSON.stringify(clean(payload))
     });
   },
 
-  async retireProcess(id: number): Promise<ApiResponseOf<BusinessProcessVO>> {
-    return request<ApiResponseOf<BusinessProcessVO>>(`${API_BASE}/business-processes/${id}`, { method: 'DELETE' });
+  async retireProcess(id: number): Promise<ApiResult<BusinessProcessVO>> {
+    return envelopeRequest<BusinessProcessVO>(`${API_BASE}/business-processes/${id}`, { method: 'DELETE' });
   },
 
-  async approveProcess(id: number, payload?: BusinessApprovePayload): Promise<ApiResponseOf<BusinessProcessVO>> {
-    return request<ApiResponseOf<BusinessProcessVO>>(`${API_BASE}/business-processes/${id}/approve`, {
+  async approveProcess(id: number, payload?: BusinessApprovePayload): Promise<ApiResult<BusinessProcessVO>> {
+    return envelopeRequest<BusinessProcessVO>(`${API_BASE}/business-processes/${id}/approve`, {
       method: 'POST',
       body: JSON.stringify(clean(payload ?? {}))
     });
   },
 
   // ---------- 业务域 ----------
-  async pageDomains(params: DomainPageParams): Promise<ApiResponseOf<PageResult<BusinessDomainSummaryVO>>> {
-    return request<ApiResponseOf<PageResult<BusinessDomainSummaryVO>>>(`${API_BASE}/business-domains`, {
+  async pageDomains(params: DomainPageParams): Promise<ApiResult<PageResult<BusinessDomainSummaryVO>>> {
+    return envelopeRequest<PageResult<BusinessDomainSummaryVO>>(`${API_BASE}/business-domains`, {
       method: 'GET',
       params: params as unknown as Record<string, string>,
       cache: 'no-store'
     });
   },
 
-  async domainDetail(id: string): Promise<ApiResponseOf<BusinessDomainVO>> {
-    return request<ApiResponseOf<BusinessDomainVO>>(`${API_BASE}/business-domains/${encodeURIComponent(id)}`, {
+  async domainDetail(id: string): Promise<ApiResult<BusinessDomainVO>> {
+    return envelopeRequest<BusinessDomainVO>(`${API_BASE}/business-domains/${encodeURIComponent(id)}`, {
       method: 'GET',
       cache: 'no-store'
     });
   },
 
-  async createDomain(payload: BusinessDomainSavePayload): Promise<ApiResponseOf<BusinessDomainVO>> {
-    return request<ApiResponseOf<BusinessDomainVO>>(`${API_BASE}/business-domains`, {
+  async createDomain(payload: BusinessDomainSavePayload): Promise<ApiResult<BusinessDomainVO>> {
+    return envelopeRequest<BusinessDomainVO>(`${API_BASE}/business-domains`, {
       method: 'POST',
       body: JSON.stringify(clean(payload))
     });
   },
 
-  async updateDomain(id: string, payload: BusinessDomainSavePayload): Promise<ApiResponseOf<BusinessDomainVO>> {
-    return request<ApiResponseOf<BusinessDomainVO>>(`${API_BASE}/business-domains/${encodeURIComponent(id)}`, {
+  async updateDomain(id: string, payload: BusinessDomainSavePayload): Promise<ApiResult<BusinessDomainVO>> {
+    return envelopeRequest<BusinessDomainVO>(`${API_BASE}/business-domains/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(clean(payload))
     });
   },
 
   /** 退役只改状态，不物理删除。 */
-  async retireDomain(id: string): Promise<ApiResponseOf<BusinessDomainVO>> {
-    return request<ApiResponseOf<BusinessDomainVO>>(`${API_BASE}/business-domains/${encodeURIComponent(id)}`, {
+  async retireDomain(id: string): Promise<ApiResult<BusinessDomainVO>> {
+    return envelopeRequest<BusinessDomainVO>(`${API_BASE}/business-domains/${encodeURIComponent(id)}`, {
       method: 'DELETE'
     });
   },
 
-  async approveDomain(id: string, payload?: BusinessApprovePayload): Promise<ApiResponseOf<BusinessDomainVO>> {
-    return request<ApiResponseOf<BusinessDomainVO>>(`${API_BASE}/business-domains/${encodeURIComponent(id)}/approve`, {
+  async approveDomain(id: string, payload?: BusinessApprovePayload): Promise<ApiResult<BusinessDomainVO>> {
+    return envelopeRequest<BusinessDomainVO>(`${API_BASE}/business-domains/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
       body: JSON.stringify(clean(payload ?? {}))
     });
