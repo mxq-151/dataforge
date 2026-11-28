@@ -1,145 +1,17 @@
 /**
- * 数据资产目录接口封装（dataforge-server /asset/*）
+ * 数据资产盘点接口封装（dataforge-server /asset/inventory/*）
  *
  * ── 定位 ────────────────────────────────────────────────────
- * 资产目录是「人」侧的元数据调研入口，与智能体侧的元数据代理接口 /metadata/agent 对位。
- * 它不产生新的智能体上下文类别，而是「库表描述 + 指标描述 + 血缘 + 任务依赖」四类的聚合消费面。
+ * 资产概况看板读取服务端预聚合的盘点数据（表数量 / 占用空间 / 分层 / 业务域 /
+ * 任务排行 / 增长率等），统一 suppressError: true，由面板呈现空态/错误态。
  *
- * ── 边界（避免重复建设）─────────────────────────────────────
- * - 血缘不在此模块重新实现：详情页的血缘页签复用桌面端 Marquez 客户端（api/marquez.ts）。
- * - 产出任务不落服务端副本：/asset/table/{id}/producers 由服务端代理查询 DolphinScheduler。
- * - 分类不做人工维护为主：分层与业务域由表名解析（见 types 注释），categoryCode 仅作人工覆盖。
- *
- * ── 权限 ────────────────────────────────────────────────────
- * 目录树与检索结果由服务端按 sys_table_permission（含列级）fail-close 过滤，
- * 前端不得依赖「取回后再前端过滤」——否则越权表名会先到达客户端。
- *
- * ── 错误处理 ────────────────────────────────────────────────
- * 统一 suppressError: true，由面板呈现空态/错误态。
+ * ── 环境口径 ────────────────────────────────────────────────
+ * env 由服务端按库名后缀解析，前端不自行猜测；不传表示全环境。
  */
 
 import { request } from './index';
 import type { ApiResponse } from './types';
 import { DEPLOY_ENV_OPTIONS, type DeployEnv } from '../utils/deployEnv';
-
-/** 目录视角：引擎视角（数据源→库→表）与规范视角（分层→业务域→表） */
-export type CatalogViewMode = 'engine' | 'convention';
-
-/** 目录树节点。同一份结构服务两种视角，用 nodeKind 区分语义 */
-export interface CatalogTreeNode {
-  /** 节点稳定 key，形如 engine:{datasourceId} / db:{datasourceId}:{db} / table:{tableMetadataId} */
-  key: string;
-  /** 节点显示名 */
-  label: string;
-  nodeKind: 'datasource' | 'database' | 'table' | 'layer' | 'domain';
-  /** 仅 table 节点有值，用于跳详情 */
-  tableMetadataId?: number;
-  datasourceId?: number;
-  storageEngine?: string;
-  databaseName?: string;
-  tableName?: string;
-  /** 规范视角下由表名解析出的属性 */
-  layerCode?: string;
-  domainCode?: string;
-  /** 该节点下资产数（库/分层/业务域节点用） */
-  assetCount?: number;
-  /** 解析失败等需要治理的情况 */
-  unclassified?: boolean;
-  children?: CatalogTreeNode[];
-}
-
-/** 检索命中的资产类型 */
-export type AssetSearchType = 'table' | 'column' | 'indicator';
-
-export interface AssetSearchHit {
-  assetType: AssetSearchType;
-  /** table/indicator 用 id；column 用 tableMetadataId */
-  id: number;
-  tableMetadataId?: number;
-  title: string;
-  /** 副标题：库.表 / 表.字段 / 指标编码 */
-  subtitle: string;
-  /** 命中片段，用于列表高亮 */
-  matchedText?: string;
-  ownerName?: string;
-  layerCode?: string;
-  domainCode?: string;
-}
-
-export interface AssetSearchResult {
-  tables: AssetSearchHit[];
-  columns: AssetSearchHit[];
-  indicators: AssetSearchHit[];
-  total: number;
-}
-
-/** 资产详情聚合体 */
-export interface AssetTableDetailVO {
-  id: number;
-  datasourceId: number | null;
-  datasourceName: string;
-  storageEngine: string;
-  databaseName: string;
-  tableName: string;
-  tableType: string;
-  tableComment: string;
-  /** markdown 使用说明（来自 asset_doc，区别于 table_comment） */
-  description: string;
-  /** 负责人，字段语义对齐 indicators 的 business_owner / tech_owner */
-  businessOwner: string;
-  techOwner: string;
-  /** 主题域 */
-  topic: string;
-  /** 可见性，对齐 indicators 的 public/internal/restricted */
-  visibility: string;
-  /** 人工覆盖的分类编码；空表示采用表名解析结果 */
-  categoryCode: string;
-  layerCode: string;
-  domainCode: string;
-  /** 命名规范解析是否成功；false 时计入治理项 */
-  conventionParsed: boolean;
-  /** 刷新周期后缀（d/h/w/m/y/r/f） */
-  refreshCycle: string;
-  assetLevel: string;
-  rowCount: number | null;
-  sizeBytes: number | null;
-  hotDays: number;
-  coldDays: number;
-  keepDays: number;
-  storageFormat: string;
-  /** 压缩方式，源表未提供时为 null（与 /api/metadata/tables 的 table_metadata 同列） */
-  compression?: string | null;
-  location: string;
-  partitionColumns: string[];
-  lastModifyTime: string;
-  syncTime: string;
-  /** 治理项计数，非加权评分 */
-  healthIssueCount: number;
-  columns: AssetColumnVO[];
-  tags: AssetTagVO[];
-}
-
-export interface AssetColumnVO {
-  id: number;
-  columnName: string;
-  columnType: string;
-  /** 字段注释（技术） */
-  columnComment: string;
-  /** 业务描述（治理补充） */
-  businessDesc: string;
-  isPartition: boolean;
-  isPrimaryKey: boolean;
-  nullable: boolean;
-  ordinalPosition: number;
-  securityLevel: string;
-}
-
-export interface AssetTagVO {
-  id: number;
-  tagCode: string;
-  tagName: string;
-  color: string;
-}
 
 /**
  * 元数据标注缺口摘要（复用既有 /api/metadata/annotation-gaps）。
@@ -172,18 +44,6 @@ export interface AnnotationGapSummary {
       isPartition: number;
     }>;
   }>;
-}
-
-/** 产出任务（代理查询 DolphinScheduler） */
-export interface AssetProducerVO {
-  projectCode: string;
-  workflowCode: number;
-  workflowName: string;
-  nodeName: string;
-  ownerName: string;
-  scheduleCycle: string;
-  lastRunState: string;
-  lastRunTime: string;
 }
 
 /** 治理项：每项都可追到具体对象，不做加权分数 */
@@ -321,60 +181,6 @@ function toQuery(params: Record<string, unknown>): Record<string, string> {
 }
 
 export const assetCatalogApi = {
-  /** 目录树。view=convention 时返回「分层→业务域→表」的规范视角；env 按库名后缀过滤 */
-  async getCatalogTree(
-    params: { view?: CatalogViewMode; datasourceId?: number; databaseName?: string; keyword?: string; env?: AssetEnvCode } = {}
-  ) {
-    return request<ApiResponse<CatalogTreeNode[]>>(`${BASE}/catalog/tree`, {
-      params: toQuery({
-        view: params.view ?? 'engine',
-        datasourceId: params.datasourceId,
-        databaseName: params.databaseName,
-        keyword: params.keyword,
-        env: params.env
-      }),
-      suppressError: true
-    });
-  },
-
-  /** 统一检索：表 / 字段 / 指标三类，服务端已按权限过滤；env 只对表 / 字段生效（指标无环境维度） */
-  async search(params: {
-    keyword: string;
-    types?: AssetSearchType[];
-    current?: number;
-    size?: number;
-    layerCode?: string;
-    domainCode?: string;
-    env?: AssetEnvCode;
-  }) {
-    return request<ApiResponse<AssetSearchResult>>(`${BASE}/search`, {
-      params: toQuery({
-        keyword: params.keyword,
-        types: params.types?.length ? params.types.join(',') : undefined,
-        current: params.current,
-        size: params.size,
-        layerCode: params.layerCode,
-        domainCode: params.domainCode,
-        env: params.env
-      }),
-      suppressError: true
-    });
-  },
-
-  async suggest(keyword: string, env?: AssetEnvCode) {
-    return request<ApiResponse<string[]>>(`${BASE}/suggest`, { params: toQuery({ keyword, env }), suppressError: true });
-  },
-
-  /** 资产详情聚合：基础信息 + 字段 + 分区 + 分类标签 */
-  async getTableDetail(id: number) {
-    return request<ApiResponse<AssetTableDetailVO>>(`${BASE}/table/${id}`, { suppressError: true });
-  },
-
-  /** 产出任务：服务端代理查询 DolphinScheduler，不在服务端落副本 */
-  async getTableProducers(id: number) {
-    return request<ApiResponse<AssetProducerVO[]>>(`${BASE}/table/${id}/producers`, { suppressError: true });
-  },
-
   // ── 盘点 ──────────────────────────────────────────────────
 
   /**

@@ -308,10 +308,6 @@ export const rangerApi = {
     return request<ApiResponse<RangerServiceView[]>>('/api/ranger/services', SILENT);
   },
 
-  async getService(serviceName: string): Promise<ApiResponse<RangerServiceView>> {
-    return request<ApiResponse<RangerServiceView>>(`/api/ranger/services/${encodeURIComponent(serviceName)}`, SILENT);
-  },
-
   async getResources(serviceName: string): Promise<ApiResponse<RangerResourceView>> {
     return request<ApiResponse<RangerResourceView>>(`/api/ranger/services/${encodeURIComponent(serviceName)}/resources`, SILENT);
   },

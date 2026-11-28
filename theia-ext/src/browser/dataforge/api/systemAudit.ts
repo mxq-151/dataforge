@@ -135,11 +135,5 @@ export const systemAuditApi = {
       console.error('导出审计日志失败:', e);
       throw e;
     }
-  },
-
-  async cleanupOldLogs(days?: number): Promise<ApiResponse<number>> {
-    const qs: Record<string, string> = {};
-    if (days !== undefined) qs.days = String(days);
-    return request<ApiResponse<number>>('/api/system/audit-log/cleanup', { method: 'DELETE', params: qs });
   }
 };
