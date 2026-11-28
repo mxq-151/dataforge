@@ -169,7 +169,7 @@ const def = tool({
         docCount: 1,
         model: modelSummary(model),
         warnings,
-        next: "编排完成后把 docPath 与标题告知用户：需求文档由用户手动推送到后端（平台需求页或 POST /ontology/v1/requirements），推送后可用 req-requirement({ requirementId }) 查询状态与产物。agent 不代为推送。",
+        next: "编排完成后把 docPath 与标题告知用户：需求文档由用户手动推送到后端（平台需求页或 POST /ontology/v2/requirements），推送后可用 req-requirement({ requirementId }) 查询状态与产物。agent 不代为推送。",
       })
     } catch (error) {
       return toolError(error)

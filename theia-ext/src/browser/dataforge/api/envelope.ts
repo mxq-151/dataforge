@@ -63,7 +63,7 @@ function failureCode(outcome: OntologyEnvelope<unknown>['outcome']): number {
 }
 
 /**
- * 请求只有外层 `Result` 的端点（v2 `/state/current`、`/publish/**`）。
+ * 请求只有外层 `Result` 的端点（v2 `/publish/**`）。
  * `request` 已对业务码非 200 抛 ApiError，这里只把 body 的 data 取出来。
  */
 export async function resultRequest<T>(

@@ -1,5 +1,5 @@
 /**
- * 「需求提案」：把开发需求文档提交到 dataforge-server（POST /ontology/v1/requirements）。
+ * 「需求提案」：把开发需求文档提交到 dataforge-server（POST /ontology/v2/requirements）。
  *
  * 这是 req-doc 定稿后的「用户手动推送」那一步——agent 只读本体、不推送：
  * 提交成功后需求 id 会写进「执行结果」日志与提示，用户把它给回助手即可用 req-requirement

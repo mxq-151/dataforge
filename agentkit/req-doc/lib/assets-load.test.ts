@@ -9,7 +9,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const ontologyMocks = vi.hoisted(() => ({
-  getStateCurrent: vi.fn(),
+  getPublishCurrent: vi.fn(),
   listAssets: vi.fn(),
   getAsset: vi.fn(),
   listBusinessDomains: vi.fn(),
@@ -173,7 +173,7 @@ function installGetAsset(options: {
 }
 
 function installBaseMocks() {
-  ontologyMocks.getStateCurrent.mockResolvedValue(
+  ontologyMocks.getPublishCurrent.mockResolvedValue(
     ok({ stateRevision: 1, publishVersion: 1, assetCount: 10, contentHash: "sha256:abc" }),
   )
   ontologyMocks.listAssets.mockImplementation(async (params: { entityType?: string }) => {

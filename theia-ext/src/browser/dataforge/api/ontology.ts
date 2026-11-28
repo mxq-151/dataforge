@@ -3,8 +3,8 @@
  *
  * 后端契约（camelCase，2026-11-28 v1→v2）：
  * - 资产读面：`/api/ontology/v2/assets`（清单/详情），按发布版 `publishVersion` 读取；
- * - 发布状态：`/api/ontology/v2/state/current`、`/api/ontology/v2/publish/**`（外层 Result，无内层信封）；
- * - 模式版本：仍走 v1 `/api/ontology/v1/schema-releases/latest`（v1 保留端点）。
+ * - 发布状态：`/api/ontology/v2/publish/current`、`/api/ontology/v2/publish/**`（外层 Result，无内层信封）；
+ * - 模式版本：`/api/ontology/v2/schema-releases/latest`（与 v1 同构）。
  *
  * v1 的 dataset-snapshots 已下线：`DatasetSnapshotService` 被删除，读方以发布版为唯一版本口径。
  */
@@ -93,11 +93,10 @@ export interface SchemaReleaseVO {
   constraints: SchemaReleaseConstraints | null;
 }
 
-/** 当前/历史发布版摘要（/v2/state/current、/v2/publish/**）。 */
+/** 当前/历史发布版摘要（/v2/publish/current、/v2/publish/**）。 */
 export interface PublishVersionVO {
-  /** /publish/** 返回；/state/current 不返回该字段。 */
   status?: string;
-  /** /state/current 返回（与 publishVersion 同值）。 */
+  /** /publish/current 返回的兼容别名（与 publishVersion 同值）。 */
   stateRevision?: number;
   publishVersion: number;
   assetCount: number;
@@ -130,7 +129,6 @@ export interface ListAssetsParams {
   size?: number;
 }
 
-const API_BASE_V1 = '/api/ontology/v1';
 const API_BASE_V2 = '/api/ontology/v2';
 
 export const ontologyApi = {
@@ -162,17 +160,17 @@ export const ontologyApi = {
     });
   },
 
-  /** 最新已发布的模式版本（v1 保留端点：OWL 词汇 + SHACL 形状）。 */
+  /** 最新已发布的模式版本（OWL 词汇 + SHACL 形状）。 */
   async getLatestSchemaRelease(): Promise<ApiResult<SchemaReleaseVO>> {
-    return envelopeRequest<SchemaReleaseVO>(`${API_BASE_V1}/schema-releases/latest`, {
+    return envelopeRequest<SchemaReleaseVO>(`${API_BASE_V2}/schema-releases/latest`, {
       method: 'GET',
       cache: 'no-store'
     });
   },
 
   /** 当前发布版（无内层信封）。 */
-  async getStateCurrent(): Promise<ApiResult<PublishVersionVO>> {
-    return resultRequest<PublishVersionVO>(`${API_BASE_V2}/state/current`, {
+  async getPublishCurrent(): Promise<ApiResult<PublishVersionVO>> {
+    return resultRequest<PublishVersionVO>(`${API_BASE_V2}/publish/current`, {
       method: 'GET',
       cache: 'no-store'
     });

@@ -6,9 +6,9 @@ subtask: false
 
 # 任务
 
-基于 dataforge 本体模型清单（`/state/current` 钉定 modelVersion，`/assets` `/business-*` 新读面），结合用户需求编写一份 9 章开发需求文档，输出到 `requirement-docs/{dirName}/{dirName}_开发需求.md`，并在 procs 目录产出 `handoff.json` v2 与 `delivery-map.json`。
+基于 dataforge 本体模型清单（`/publish/current` 钉定 modelVersion，`/assets` `/business-*` 新读面），结合用户需求编写一份 9 章开发需求文档，输出到 `requirement-docs/{dirName}/{dirName}_开发需求.md`，并在 procs 目录产出 `handoff.json` v2 与 `delivery-map.json`。
 
-**边界**：agent 对本体只读，且**不推送需求文档到后端**——定稿后由用户手动推送（平台需求页或 `POST /ontology/v1/requirements`）；用户给回需求 id 后 agent 可用 `req-requirement` 只读查询状态与产物。提案生成、签核与生效全部由用户在平台完成。
+**边界**：agent 对本体只读，且**不推送需求文档到后端**——定稿后由用户手动推送（平台需求页或 `POST /ontology/v2/requirements`）；用户给回需求 id 后 agent 可用 `req-requirement` 只读查询状态与产物。提案生成、签核与生效全部由用户在平台完成。
 
 ## 用户输入
 
@@ -35,7 +35,7 @@ $ARGUMENTS
 3. 初稿完成后派发 `doc-reviewer`（`round: 1`）；`fail` 时把 issues 按章聚合，以 `mode: repair` 重新派发 `doc-writer`，再审查（`round: 2`）。
 4. **最多审查 2 轮**：第 2 轮后仍有 error 级问题就停止，如实汇报遗留问题与文档路径，不 finalize。
 5. 审查通过后 `req-finalize({ runId })`。
-6. 推送交接（agent 不推送；**默认不执行也不主动提**）：仅当审查通过并 finalize 成功、且用户问及后续步骤时，才说明在平台需求页手动创建需求（或 `POST /ontology/v1/requirements`，body `{ title, document }`）并触发 `POST /requirements/{id}/generate`；用户给回需求 id 后用 `req-requirement({ requirementId })` 轮询 status 与 artifacts。未定稿或用户未问起时，一律不输出推送相关内容。
+6. 推送交接（agent 不推送；**默认不执行也不主动提**）：仅当审查通过并 finalize 成功、且用户问及后续步骤时，才说明在平台需求页手动创建需求（或 `POST /ontology/v2/requirements`，body `{ title, document }`）并触发 `POST /requirements/{id}/generate`；用户给回需求 id 后用 `req-requirement({ requirementId })` 轮询 status 与 artifacts。未定稿或用户未问起时，一律不输出推送相关内容。
 
 ## 汇报
 

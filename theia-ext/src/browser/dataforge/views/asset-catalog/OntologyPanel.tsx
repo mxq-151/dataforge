@@ -4,7 +4,7 @@
  * 只读「库表资源」，按需加载：
  * - 清单：GET /api/ontology/v2/assets?entityType=SourceEntity&scope=published 分页取发布版表；
  * - 详情：选中/展开某张表时再 GET /api/ontology/v2/assets?assetId=… 取 payload + 内联字段；
- * - 发布：GET /api/ontology/v2/state/current 展示当前发布版，POST /api/ontology/v2/publish 固化当前工作区。
+ * - 发布：GET /api/ontology/v2/publish/current 展示当前发布版，POST /api/ontology/v2/publish 固化当前工作区。
  *
  * 2026-11-28 起后端不再提供 /instances/load 全量实例读面：本面板不再一次性拉全部实体，
  * 也不再加载业务建模（术语/过程/域）等与库表无关的资源。
@@ -82,7 +82,7 @@ const OntologyPanel: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
-  /** 当前发布版（v2 state/current）；智能体读面的版本口径。 */
+  /** 当前发布版（v2 publish/current）；智能体读面的版本口径。 */
   const [publishState, setPublishState] = useState<PublishVersionVO | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [publishNotice, setPublishNotice] = useState<string | null>(null);
@@ -97,7 +97,7 @@ const OntologyPanel: React.FC = () => {
   /** 当前发布版：这是「智能体能不能读」的唯一判据；没有发布版时清单为空。 */
   const loadPublishState = useCallback(async () => {
     try {
-      const res = await ontologyApi.getStateCurrent();
+      const res = await ontologyApi.getPublishCurrent();
       if (res.code === 200 && res.data) {
         setPublishState(res.data);
       } else {

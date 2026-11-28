@@ -25,7 +25,7 @@ const def = tool({
     "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章计数/编号复用/产出双声明/可落地指标交付归属/除零语义覆盖），可选只读图校验。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
   args: {
     runId: z.string().min(1).describe("req-model 返回的 runId"),
-    checkGraph: z.boolean().optional().describe("额外调用 /ontology/v1/graph/validate 做建议性校验（不阻断）"),
+    checkGraph: z.boolean().optional().describe("额外调用 /ontology/v2/graph/validate 做建议性校验（不阻断）"),
   },
   async execute(args, context) {
     try {

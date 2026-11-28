@@ -3,9 +3,9 @@
  *
  * 后端契约（需求接口 §G4，对应设计文档已随后端仓库移除）：
  * - 统一响应 `Result<OntologyEnvelope<T>>`，本模块的 `envelopeRequest` 已拆出内层 data；
- * - POST /ontology/v1/requirements  { title, document, attachments?, acceptanceCriteria? }
+ * - POST /ontology/v2/requirements  { title, document, attachments?, acceptanceCriteria? }
  *   → data=RequirementVO；status=generating 即受理成功，生成失败回 failed 并记 errorMessage；
- * - GET  /ontology/v1/requirements/{id} → data=RequirementVO（轮询 status / artifactApprovals）。
+ * - GET  /ontology/v2/requirements/{id} → data=RequirementVO（轮询 status / artifactApprovals）。
  * 需求是流程域工作项（不入资产状态机），创建后不可编辑——文档修正需新建需求。
  *
  * 字段口径以服务端 RequirementVO 为准：时间字段是 createTime / updateTime
@@ -15,7 +15,7 @@
 import { envelopeRequest } from './envelope';
 import type { ApiResult } from './envelope';
 
-const API_BASE = '/api/ontology/v1';
+const API_BASE = '/api/ontology/v2';
 
 /** 流程状态（非资产状态）：创建即 generating；失败 failed；另有 closed。 */
 export type RequirementStatus = 'generating' | 'generated' | 'applied' | 'failed' | 'closed';

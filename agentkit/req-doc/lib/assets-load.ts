@@ -14,7 +14,7 @@
  */
 import {
   getAsset,
-  getStateCurrent,
+  getPublishCurrent,
   listAssets,
   listBusinessDomains,
   listBusinessProcesses,
@@ -26,7 +26,7 @@ import {
   type BusinessProcessVO,
   type BusinessTermSummaryVO,
   type JsonObject,
-  type PublishStateVO,
+  type PublishVersionVO,
   type OntologyResult,
   type PageVO,
   type SearchResultVO,
@@ -167,7 +167,7 @@ export type OntologyModel = {
 }
 
 export type LoadModelOptions = {
-  /** 钉历史清单版本；缺省取 /state/current。 */
+  /** 钉历史清单版本；缺省取 /publish/current。 */
   modelVersion?: number
   /**
    * 表关键词过滤（旧路径，**本地匹配**）：assetId 全串子串、大小写不敏感、
@@ -1028,7 +1028,7 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
   const maxDetails = options.maxDetailsPerType ?? DEFAULT_MAX_DETAILS
   const issues: ModelIssue[] = []
 
-  const currentResult = await getStateCurrent()
+  const currentResult = await getPublishCurrent()
   if (currentResult.status !== "ok") {
     return {
       ok: false,
@@ -1045,7 +1045,7 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
       retryable: true,
     }
   }
-  const current: PublishStateVO = currentResult.data
+  const current: PublishVersionVO = currentResult.data
   const modelVersion = options.modelVersion ?? current.publishVersion
   if (!modelVersion || modelVersion <= 0) {
     return {

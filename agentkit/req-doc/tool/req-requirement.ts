@@ -11,7 +11,7 @@ import { getRequirement, listRequirementArtifacts } from "../../shared/lib/ontol
 
 const def = tool({
   description:
-    "查询后端需求工作项（只读）：GET /ontology/v1/requirements/{id}（status/document/artifactStale/errorMessage）+ /{id}/artifacts（proposal approval 清单）。需求文档由用户手动推送创建；用户给出需求 id 后可用本工具轮询 draft→generating→generated→applied 的状态与产物。agent 不推送、不签核、不生效。",
+    "查询后端需求工作项（只读）：GET /ontology/v2/requirements/{id}（status/document/artifactStale/errorMessage）+ /{id}/artifacts（proposal approval 清单）。需求文档由用户手动推送创建；用户给出需求 id 后可用本工具轮询 draft→generating→generated→applied 的状态与产物。agent 不推送、不签核、不生效。",
   args: {
     requirementId: z.number().int().positive().describe("用户手动推送后提供的需求 id"),
     includeDocument: z.boolean().optional().describe("返回文档全文（缺省只回元数据，避免大返回体）"),

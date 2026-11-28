@@ -7,14 +7,13 @@
  * - 写面（建草稿/编辑/审批/退役、术语别名、歧义）走 `/ontology/v2/business/**`：
  *   路径参数是业务 code（termCode / processCode / domainCode），返回外层
  *   `Result<AssetWriteOutcome>`，没有内层信封，也不再回业务 VO。
- * - 仅 `meta` / `targets` 仍走 `/ontology/v1/business-models/**`。
+ * - `meta` / `targets` 走 `/ontology/v2/business/**`，与 v1 同构。
  * 字段命名前后端均为 camelCase。domainCode 创建后不可修改，退役只能走 DELETE。
  */
 
 import { envelopeRequest, resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
 
-const API_BASE_V1 = '/api/ontology/v1';
 const API_BASE_V2 = '/api/ontology/v2/business';
 
 export interface BusinessModelMeta {
@@ -568,7 +567,7 @@ const okResult = <T>(data: T): ApiResult<T> => ({ code: 200, message: 'ok', data
 export const businessModelApi = {
   /** 维护页枚举与规则提示（唯一权威来源，前端不硬编码枚举）。 */
   async meta(): Promise<ApiResult<BusinessModelMeta>> {
-    return envelopeRequest<BusinessModelMeta>(`${API_BASE_V1}/business-models/meta`, {
+    return envelopeRequest<BusinessModelMeta>(`${API_BASE_V2}/meta`, {
       method: 'GET',
       cache: 'no-store'
     });
@@ -576,7 +575,7 @@ export const businessModelApi = {
 
   /** 已确认目标选择器：type = Metric | Dimension。 */
   async targets(type: 'Metric' | 'Dimension', keyword?: string, limit = 20): Promise<ApiResult<BusinessModelTarget[]>> {
-    return envelopeRequest<BusinessModelTarget[]>(`${API_BASE_V1}/business-models/targets`, {
+    return envelopeRequest<BusinessModelTarget[]>(`${API_BASE_V2}/targets`, {
       method: 'GET',
       params: { type, limit: String(limit), ...(keyword ? { keyword } : {}) },
       cache: 'no-store'

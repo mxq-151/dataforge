@@ -19,7 +19,7 @@ const def = tool({
   args: {
     projectKey: z.string().min(1).describe("项目 key"),
     question: z.string().min(1).describe("分析问题原文"),
-    publishVersion: z.number().int().positive().optional().describe("显式钉定发布版；默认取 /state/current 的当前发布版"),
+    publishVersion: z.number().int().positive().optional().describe("显式钉定发布版；默认取 /publish/current 的当前发布版"),
     analysisType: z
       .enum(["trend", "compare", "attribution", "integrity", "reconcile", "profile"])
       .optional()

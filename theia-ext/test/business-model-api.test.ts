@@ -166,7 +166,7 @@ describe('businessModelApi', () => {
 
     const result = await businessModelApi.meta();
 
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v1/business-models/meta`);
+    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/meta`);
     assert.equal(lastCall().init.method, 'GET');
     assert.deepEqual(result.data, meta);
   });
@@ -175,12 +175,12 @@ describe('businessModelApi', () => {
     responder = async () => json({ code: 200, message: '操作成功', data: env([]) });
 
     await businessModelApi.targets('Metric', '', 15);
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v1/business-models/targets?type=Metric&limit=15`);
+    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/targets?type=Metric&limit=15`);
 
     await businessModelApi.targets('Metric', '营收', 5);
     assert.equal(
       lastCall().url,
-      `${HOST}/api/ontology/v1/business-models/targets?type=Metric&limit=5&keyword=${encodeURIComponent('营收')}`
+      `${HOST}/api/ontology/v2/business/targets?type=Metric&limit=5&keyword=${encodeURIComponent('营收')}`
     );
   });
 

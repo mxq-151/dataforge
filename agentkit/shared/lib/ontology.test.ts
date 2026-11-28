@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   getLatestSchemaRelease,
-  getStateCurrent,
+  getPublishCurrent,
   listAssets,
+  listBusinessDomains,
+  listBusinessProcesses,
+  listBusinessTerms,
   queryGraph,
   resolveTerm,
 } from "./ontology"
@@ -24,20 +27,32 @@ afterEach(() => {
 })
 
 describe("本体只读客户端（v1/v2 前缀）", () => {
-  it("state/current 走 v2 且直接解外层 Result（无内层信封）", async () => {
+  it("publish/current 走 v2 并返回完整性字段", async () => {
     const fetchMock = vi.fn(async () => reply({
       code: 200,
       message: "ok",
-      data: { stateRevision: 7, publishVersion: 7, assetCount: 12, contentHash: "sha256:abc", schemaRelease: "v1.5" },
+      data: {
+        publishVersion: 7,
+        stateRevision: 7,
+        assetCount: 12,
+        contentHash: "sha256:abc",
+        schemaRelease: "v1.5",
+        projectionState: "READY",
+        status: "SUCCESS",
+        graphRetained: true,
+        assetDataRetained: true,
+      },
     }))
     vi.stubGlobal("fetch", fetchMock)
-    const result = await getStateCurrent()
+    const result = await getPublishCurrent()
     expect(result.status).toBe("ok")
     if (result.status === "ok") {
       expect(result.data.assetCount).toBe(12)
       expect(result.data.contentHash).toBe("sha256:abc")
+      expect(result.data.stateRevision).toBe(7)
+      expect(result.data.status).toBe("SUCCESS")
     }
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/state/current")
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/publish/current")
   })
 
   it("assets 走 v2 且查询参数用 publishVersion", async () => {
@@ -50,12 +65,12 @@ describe("本体只读客户端（v1/v2 前缀）", () => {
     )
   })
 
-  it("schema-releases/latest 仍走 v1", async () => {
+  it("schema-releases/latest 走 v2", async () => {
     const fetchMock = vi.fn(async () => reply(envelope({ releaseVersion: "v1.5", vocabulary: { entityClasses: [] } })))
     vi.stubGlobal("fetch", fetchMock)
     const result = await getLatestSchemaRelease()
     expect(result.status).toBe("ok")
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v1/schema-releases/latest")
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/schema-releases/latest")
   })
 
   it("内层 failed 时保留后端错误码，不糊成统一失败", async () => {
@@ -74,7 +89,7 @@ describe("本体只读客户端（v1/v2 前缀）", () => {
 
   it("HTTP 200 但外层业务 code=404 仍判 not_found", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => reply({ code: 404, message: "不存在" })))
-    const result = await getStateCurrent()
+    const result = await getPublishCurrent()
     expect(result).toMatchObject({ status: "not_found", code: "E_BUSINESS_404" })
   })
 
@@ -88,20 +103,159 @@ describe("本体只读客户端（v1/v2 前缀）", () => {
 
     const accepted = await queryGraph({ query: "SELECT ?s WHERE { ?s ?p ?o } LIMIT 1" })
     expect(accepted.status).toBe("ok")
-    expect(fetchMock.mock.calls[0][0]).toContain("/api/ontology/v1/graph/query")
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/ontology/v2/graph/query")
   })
 
   it("未注入 DATAFORGE_API_HOST 时给出可操作错误", async () => {
     const saved = process.env.DATAFORGE_API_HOST
     delete process.env.DATAFORGE_API_HOST
-    const result = await getStateCurrent()
+    const result = await getPublishCurrent()
     process.env.DATAFORGE_API_HOST = saved
     expect(result).toMatchObject({ status: "unavailable", code: "E_UNAVAILABLE" })
   })
 })
 
+describe("业务域/术语/流程列表走 /v2/assets", () => {
+  type Fixture = { summary: Record<string, unknown>; detail: Record<string, unknown> }
+
+  const fixture = (
+    assetId: string,
+    entityType: string,
+    payload: Record<string, unknown>,
+    relations: Record<string, unknown> = {},
+    state = "published",
+  ): Fixture => ({
+    summary: { assetId, entityType, assetVersion: 2, state, contentHash: "h", publishVersion: 3 },
+    detail: {
+      assetId,
+      entityType,
+      assetVersion: 2,
+      state,
+      contentHash: "h",
+      publishVersion: 3,
+      payload: { payload, relations },
+      relations,
+    },
+  })
+
+  const businessFetch = (fixtures: Fixture[]) =>
+    vi.fn(async (url: string) => {
+      const parsed = new URL(url)
+      const assetId = parsed.searchParams.get("assetId")
+      if (assetId) {
+        const found = fixtures.find((item) => item.summary.assetId === assetId)
+        if (!found) return reply({ code: 404, message: "not found" }, 404)
+        return reply(envelope(found.detail))
+      }
+      const entityType = parsed.searchParams.get("entityType")
+      const records = fixtures
+        .filter((item) => item.summary.entityType === entityType)
+        .map((item) => item.summary)
+      return reply(envelope({ records, total: records.length, current: 1, size: 500, pages: 1 }))
+    })
+
+  it("术语列表：展开详情、关系域、别名与关键词筛选", async () => {
+    const fetchMock = businessFetch([
+      fixture(
+        "term:t_credit",
+        "BusinessTerm",
+        {
+          termCode: "t_credit",
+          canonicalName: "信用额度",
+          locale: "zh-CN",
+          status: "active",
+          owner: "张数",
+          aliases: [{ aliasId: "a1", alias: "授信额度" }],
+        },
+        { inBusinessDomain: "bdomain:customer" },
+      ),
+      fixture(
+        "term:t_risk",
+        "BusinessTerm",
+        { termCode: "t_risk", canonicalName: "风险敞口", status: "draft", owner: "李风控" },
+        { inBusinessDomain: "bdomain:risk" },
+        "draft",
+      ),
+    ])
+    vi.stubGlobal("fetch", fetchMock)
+
+    const all = await listBusinessTerms({ size: 200 })
+    expect(all.status).toBe("ok")
+    if (all.status !== "ok") return
+    expect(all.data.total).toBe(2)
+    expect(all.data.records[0]).toMatchObject({ termCode: "t_credit", domainCode: "customer", status: "active" })
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      "http://localhost:8082/api/ontology/v2/assets?entityType=BusinessTerm&scope=latest&current=1&size=500",
+    )
+
+    const byAlias = await listBusinessTerms({ keyword: "授信" })
+    expect(byAlias.status).toBe("ok")
+    if (byAlias.status === "ok") expect(byAlias.data.records.map((item) => item.termCode)).toEqual(["t_credit"])
+
+    const byStatus = await listBusinessTerms({ status: "draft" })
+    if (byStatus.status === "ok") expect(byStatus.data.records.map((item) => item.termCode)).toEqual(["t_risk"])
+
+    const byDomain = await listBusinessTerms({ domainCode: "customer" })
+    if (byDomain.status === "ok") expect(byDomain.data.records.map((item) => item.termCode)).toEqual(["t_credit"])
+
+    const secondPage = await listBusinessTerms({ current: 2, size: 1 })
+    if (secondPage.status === "ok") {
+      expect(secondPage.data.records.map((item) => item.termCode)).toEqual(["t_risk"])
+      expect(secondPage.data.pages).toBe(2)
+    }
+  })
+
+  it("流程列表：participatesInBusinessDomain / hasTermAnchor / producesMetric 映射到原字段", async () => {
+    vi.stubGlobal(
+      "fetch",
+      businessFetch([
+        fixture(
+          "process:p_review",
+          "BusinessProcess",
+          { processCode: "p_review", name: "信用复核", status: "active", participantRoles: ["sales_rep"] },
+          {
+            participatesInBusinessDomain: ["bdomain:customer", "bdomain:risk"],
+            hasTermAnchor: ["t_credit"],
+            producesMetric: ["metric:warehouse.credit_limit"],
+          },
+        ),
+      ]),
+    )
+
+    const result = await listBusinessProcesses({ keyword: "复核", domainCode: "risk" })
+    expect(result.status).toBe("ok")
+    if (result.status !== "ok") return
+    expect(result.data.total).toBe(1)
+    expect(result.data.records[0]).toMatchObject({
+      processCode: "p_review",
+      domainCodes: ["customer", "risk"],
+      termAnchors: ["t_credit"],
+      producesMetrics: ["metric:warehouse.credit_limit"],
+    })
+  })
+
+  it("域列表：从 payload 映射且 assetId 使用 bdomain: 前缀", async () => {
+    const fetchMock = businessFetch([
+      fixture("bdomain:customer", "BusinessDomain", {
+        domainCode: "customer",
+        name: "客户域",
+        locale: "zh-CN",
+        status: "active",
+        owner: "张数",
+      }),
+    ])
+    vi.stubGlobal("fetch", fetchMock)
+
+    const result = await listBusinessDomains({ keyword: "客户" })
+    expect(result.status).toBe("ok")
+    if (result.status !== "ok") return
+    expect(result.data.records[0]).toMatchObject({ id: "customer", domainCode: "customer", name: "客户域" })
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("assetId=bdomain%3Acustomer"))).toBe(true)
+  })
+})
+
 describe("agent 对接计划 §3.1 术语函数", () => {
-  it("resolveTerm 命中返回 RESOLVED（仍走 v1）", async () => {
+  it("resolveTerm 命中返回 RESOLVED（走 v2）", async () => {
     const fetchMock = vi.fn(async () =>
       reply({
         code: 200,
@@ -113,7 +267,22 @@ describe("agent 对接计划 §3.1 术语函数", () => {
     const result = await resolveTerm({ q: "净销售额" })
     expect(result.status).toBe("ok")
     if (result.status === "ok") expect(result.data.status).toBe("RESOLVED")
-    expect(fetchMock.mock.calls[0][0]).toContain("/api/ontology/v1/business-terms/resolve")
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/ontology/v2/business/terms/resolve")
+  })
+
+  it("resolveTerm 兼容 Result<OntologyResponse<VO>> 信封", async () => {
+    const fetchMock = vi.fn(async () =>
+      reply({
+        code: 200,
+        message: "ok",
+        data: { outcome: "ok", data: { status: "RESOLVED", matchedBy: "canonicalName", candidates: [] }, meta: null },
+      }),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+    const result = await resolveTerm({ q: "净销售额" })
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") expect(result.data.status).toBe("RESOLVED")
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/ontology/v2/business/terms/resolve")
   })
 
   it("resolveTerm 歧义（外层 409）不是失败：返回带 candidates 的领域答案", async () => {

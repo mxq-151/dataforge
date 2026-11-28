@@ -2,7 +2,7 @@
  * S0：按用户需求检索本体资源（表/指标/清洗规则）并创建（或复用）需求文档 run。
  *
  * 2026-11-28 v2 检索：`POST /ontology/v2/retrieval/search` 按需求召回已发布资产，
- * 再按 assetId 读详情；检索不可用时回退到 `/state/current + /assets` 全量清单。
+ * 再按 assetId 读详情；检索不可用时回退到 `/publish/current + /assets` 全量清单。
  * 只读，不写回本体；任何截断/缺失都进 issues 显式返回，命中/未命中状态必须如实转述。
  */
 import { tool } from "@opencode-ai/plugin"
@@ -63,7 +63,7 @@ const def = tool({
       .describe(
         "意图分析产出的检索词（最多 8 个）：中文业务实词、同义扩展词、指标名均可；给定时优先于从 requirement 抽取。禁止英文表名词根猜测",
       ),
-    modelVersion: z.number().int().positive().optional().describe("显式钉定发布版 publishVersion（/state/current 的 publishVersion）；缺省取当前发布版"),
+    modelVersion: z.number().int().positive().optional().describe("显式钉定发布版 publishVersion（/publish/current 的 publishVersion）；缺省取当前发布版"),
     keyword: z
       .string()
       .optional()

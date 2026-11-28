@@ -2,9 +2,9 @@
  * 本体客户端（四套 agentkit 共用）。
  *
  * 后端资产读面已整体切到 `/api/ontology/v2`：
- * - v2：`/assets`（清单/详情）、`/state/current`（当前发布版）、`/retrieval/search`、`/publish/**`；
- * - v1：`/graph/query`、`/graph/validate`、`/business-*`、`/business-terms/resolve`、
- *   `/requirements`、`/schema-releases/latest`。
+ * - v2：`/assets`（清单/详情，业务域/术语/流程列表也走这里）、`/publish/current`（当前发布版）、
+ *   `/retrieval/search`、`/publish/**`、`/business/**`、`/schema-releases/latest`、
+ *   `/graph/query`、`/graph/validate`、`/requirements/**`；本文件不再调用 v1。
  * v1 的 dataset-snapshots / state-revisions 已下线，本文件不再暴露这些读函数。
  * 写侧：本文件只保留 G4 需求的创建（人工指令中继）与 v2 的全库发布，不得出现提案、签核与 apply
  * 写入口。
@@ -13,7 +13,7 @@
  * - 外层 `Result`：`{ code, message, data }`，成功 code=200；
  * - `OntologyResponse`：`{ outcome, retryable, data, error, meta }`。
  * `/assets`、`/retrieval/search`、`/schema-releases/latest` 带内层信封；
- * `/state/current`、`/publish/**`、`/business-terms/resolve` 直接返回外层 `Result`。
+ * `/publish/**`、`/business-terms/resolve` 直接返回外层 `Result`。
  */
 import { apiHost, authToken, buildQuery, hasApiAccess, type QueryValue } from "./http"
 
@@ -147,9 +147,8 @@ type RequestOptions = {
   timeoutMs?: number
 }
 
-const V1 = "/ontology/v1"
 const V2 = "/ontology/v2"
-const PREFIXES = [V1, V2]
+const PREFIXES = [V2]
 const TIMEOUT_MS = 20_000
 
 function statusOfHttp(status: number): Exclude<OntologyStatus, "ok"> {
@@ -364,7 +363,7 @@ async function ontologyRequest<T>(path: string, options: RequestOptions = {}): P
   }
 }
 
-/** 解只有外层 `Result` 的端点（v2 state/current、publish/**、business-terms/resolve）。 */
+/** 解只有外层 `Result` 的端点（v2 publish/**、business-terms/resolve）。 */
 async function resultRequest<T>(path: string, options: RequestOptions = {}): Promise<OntologyResult<T>> {
   const sent = await transport(path, options)
   if (!sent.ok) return sent.result
@@ -411,7 +410,7 @@ export function queryGraph(request: {
       retryable: false,
     })
   }
-  return ontologyRequest<SparqlResultVO>(`${V1}/graph/query`, {
+  return ontologyRequest<SparqlResultVO>(`${V2}/graph/query`, {
     method: "POST",
     body: {
       ...(request.projectKey ? { projectKey: request.projectKey } : {}),
@@ -438,7 +437,7 @@ export function validateGraph(request: {
   if (request.entityTypes?.length) body.entityTypes = request.entityTypes
   if (request.domainCode) body.domainCode = request.domainCode
   if (request.includeShared !== undefined) body.includeShared = request.includeShared
-  return ontologyRequest<GraphValidationVO>(`${V1}/graph/validate`, { method: "POST", body })
+  return ontologyRequest<GraphValidationVO>(`${V2}/graph/validate`, { method: "POST", body })
 }
 
 // ── L1 术语解析（实时通道）──────────────────────────────────────────
@@ -453,7 +452,7 @@ export async function resolveTerm(params: {
   locale?: string
   domainCode?: string
 }): Promise<OntologyResult<TermResolveVO>> {
-  const path = `${V1}/business-terms/resolve`
+  const path = `${V2}/business/terms/resolve`
   const sent = await transport(path, {
     query: { q: params.q, locale: params.locale, domainCode: params.domainCode },
   })
@@ -462,7 +461,12 @@ export async function resolveTerm(params: {
   if (!outer || typeof outer !== "object") {
     return { status: "unavailable", code: "E_UNAVAILABLE", message: `GET ${path} 响应不是 JSON 信封`, retryable: true }
   }
-  const data = outer.data
+  // 后端返回 Result<OntologyResponse<VO>>；兼容历史直出 VO 的形态。
+  const raw = outer.data
+  const data =
+    isTermResolveVO(raw) || !raw || typeof raw !== "object"
+      ? raw
+      : (raw as { data?: unknown }).data
   if (outer.code === undefined || outer.code === 200) {
     if (isTermResolveVO(data)) return { status: "ok", data, raw: outer }
     return { status: "unavailable", code: "E_UNAVAILABLE", message: `GET ${path} 缺少术语解析数据`, retryable: true }
@@ -490,7 +494,7 @@ function isTermResolveVO(value: unknown): value is TermResolveVO {
 // ── 2026-11-26 模型改版读面（G1/G2/G3/G5/G6）与 G4 需求写面 ──────────
 //
 // 生成管线（snapshots/generations）已下线：读面改为「生命周期清单」口径——
-// G1 /state/current 钉 stateRevision，G3 /assets 按类型读发布版（库表也走 SourceEntity，
+// G1 /publish/current 钉 publishVersion，G3 /assets 按类型读发布版（库表也走 SourceEntity，
 // 字段通过 relations.hasField 逐资产读），G2 业务域/业务过程/术语走关系表糖接口。这些端点与其余
 // ontology 接口一致，统一返回 Result<OntologyResponse<T>>，走 ontologyRequest 解内层信封。
 // G4 需求是本文件第二个写面：POST /requirements 收整份需求文档，后端异步生成
@@ -503,23 +507,6 @@ export type PageVO<T> = {
   current?: number
   size?: number
   pages?: number
-}
-
-/** v2 当前发布状态（`stateRevision` 恒等于 `publishVersion`）。 */
-export type PublishStateVO = {
-  stateRevision: number
-  publishVersion: number
-  assetCount: number
-  contentHash?: string | null
-  schemaRelease?: string | null
-  projectionState?: string | null
-  publishedAt?: string | null
-  publishedBy?: number | null
-}
-
-/** v2：当前发布版摘要（读面钉版本的入口）。 */
-export function getStateCurrent(): Promise<OntologyResult<PublishStateVO>> {
-  return resultRequest<PublishStateVO>(`${V2}/state/current`)
 }
 
 export type AssetSummaryVO = {
@@ -641,6 +628,8 @@ export function searchResources(params: SearchParams): Promise<OntologyResult<Se
 export type PublishVersionVO = {
   publishVersion: number
   status: string
+  /** `/publish/current` 返回的 stateRevision 兼容别名（与 publishVersion 同值）。 */
+  stateRevision?: number
   assetCount: number
   contentHash?: string | null
   schemaRelease?: string | null
@@ -742,9 +731,9 @@ export type SchemaReleaseVO = {
   constraints?: unknown
 }
 
-/** 最新已发布的模式版本（v1 只读端点）。 */
+/** 最新已发布的模式版本（与 v1 同构）。 */
 export function getLatestSchemaRelease(): Promise<OntologyResult<SchemaReleaseVO>> {
-  return ontologyRequest<SchemaReleaseVO>(`${V1}/schema-releases/latest`)
+  return ontologyRequest<SchemaReleaseVO>(`${V2}/schema-releases/latest`)
 }
 
 // ── G2 业务建模糖接口（关系表存储；只读分页够用，写面走平台页面）────────
@@ -809,43 +798,254 @@ export type ListBusinessParams = {
   locale?: string
 }
 
-export function listBusinessDomains(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessDomainVO>>> {
-  return ontologyRequest<PageVO<BusinessDomainVO>>(`${V1}/business-domains`, {
-    query: {
-      current: params.current,
-      size: params.size,
-      keyword: params.keyword,
-      status: params.status,
-      domainCode: params.domainCode,
-      locale: params.locale,
-    },
-  })
+// 业务读面已切到 v2 资产：清单行只有 assetId，需按 assetId 展开详情后映射回原结构。
+const V2_ASSETS = `${V2}/assets`
+const BUSINESS_ASSET_PAGE_SIZE = 500
+const BUSINESS_DETAIL_CONCURRENCY = 6
+const businessDetailCache = new Map<string, AssetDetailVO>()
+
+const asObject = (value: unknown): JsonObject =>
+  value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : {}
+
+const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : [])
+
+const textOf = (source: JsonObject, key: string): string =>
+  typeof source[key] === "string" ? (source[key] as string) : ""
+
+const relationValues = (relations: JsonObject, key: string): string[] => {
+  const value = relations[key]
+  if (typeof value === "string") return [value]
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []
 }
 
-export function listBusinessProcesses(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessProcessVO>>> {
-  return ontologyRequest<PageVO<BusinessProcessVO>>(`${V1}/business-processes`, {
-    query: {
-      current: params.current,
-      size: params.size,
-      keyword: params.keyword,
-      status: params.status,
-      domainCode: params.domainCode,
-      locale: params.locale,
-    },
-  })
+const stripDomainRef = (value: string): string =>
+  value.startsWith("bdomain:") ? value.slice("bdomain:".length) : value
+
+const codeOfAsset = (assetId: string, prefix: string): string =>
+  assetId.startsWith(prefix) ? assetId.slice(prefix.length) : assetId
+
+const businessStatus = (payload: JsonObject, state: string): string => {
+  const status = textOf(payload, "status")
+  if (status) return status
+  if (state === "published") return "active"
+  return state === "deleted" ? "retired" : "draft"
 }
 
-export function listBusinessTerms(params: ListBusinessParams = {}): Promise<OntologyResult<PageVO<BusinessTermSummaryVO>>> {
-  return ontologyRequest<PageVO<BusinessTermSummaryVO>>(`${V1}/business-terms`, {
-    query: {
-      current: params.current,
-      size: params.size,
-      keyword: params.keyword,
-      status: params.status,
-      domainCode: params.domainCode,
-      locale: params.locale,
-    },
+/** 解出内容根里的业务 payload 与 relations（兼容内层直接是 payload 的旧形态）。 */
+const contentOf = (detail: AssetDetailVO): { payload: JsonObject; relations: JsonObject } => {
+  const root = asObject(detail.payload)
+  const inner = asObject(root.payload)
+  const payload = Object.keys(inner).length > 0 ? inner : root
+  const relations =
+    Object.keys(asObject(root.relations)).length > 0 ? asObject(root.relations) : asObject(detail.relations)
+  return { payload, relations }
+}
+
+const keywordMatches = (values: Array<string | null | undefined>, keyword?: string): boolean => {
+  const needle = keyword?.trim().toLowerCase()
+  if (!needle) return true
+  return values.some((value) => (value ?? "").toLowerCase().includes(needle))
+}
+
+const pageOf = <T>(items: T[], params: ListBusinessParams): PageVO<T> => {
+  const current = Math.max(params.current ?? 1, 1)
+  const size = Math.max(params.size ?? 20, 1)
+  const from = (current - 1) * size
+  return {
+    records: items.slice(from, from + size),
+    total: items.length,
+    current,
+    size,
+    pages: Math.ceil(items.length / size),
+  }
+}
+
+const toDomainVO = (detail: AssetDetailVO): BusinessDomainVO => {
+  const { payload } = contentOf(detail)
+  const domainCode = textOf(payload, "domainCode") || codeOfAsset(detail.assetId, "bdomain:")
+  return {
+    id: domainCode,
+    domainCode,
+    name: textOf(payload, "name"),
+    locale: textOf(payload, "locale") || null,
+    description: textOf(payload, "description") || null,
+    status: businessStatus(payload, detail.state),
+    owner: textOf(payload, "owner") || null,
+    state: detail.state,
+    versionNo: detail.assetVersion,
+    contentHash: detail.contentHash,
+  }
+}
+
+const toProcessVO = (detail: AssetDetailVO): BusinessProcessVO => {
+  const { payload, relations } = contentOf(detail)
+  const processCode = textOf(payload, "processCode") || codeOfAsset(detail.assetId, "process:")
+  return {
+    id: detail.assetId,
+    processCode,
+    name: textOf(payload, "name"),
+    locale: textOf(payload, "locale") || null,
+    description: textOf(payload, "description") || null,
+    participantRoles: asArray(payload.participantRoles).filter(
+      (item): item is string => typeof item === "string",
+    ),
+    domainCodes: relationValues(relations, "participatesInBusinessDomain").map(stripDomainRef),
+    status: businessStatus(payload, detail.state),
+    owner: textOf(payload, "owner") || null,
+    termAnchors: relationValues(relations, "hasTermAnchor"),
+    producesMetrics: relationValues(relations, "producesMetric"),
+    state: detail.state,
+    versionNo: detail.assetVersion,
+    contentHash: detail.contentHash,
+  }
+}
+
+const toTermSummaryVO = (detail: AssetDetailVO): BusinessTermSummaryVO => {
+  const { payload, relations } = contentOf(detail)
+  const termCode = textOf(payload, "termCode") || codeOfAsset(detail.assetId, "term:")
+  const domainRelation = relationValues(relations, "inBusinessDomain")[0]
+  return {
+    id: detail.assetId,
+    termCode,
+    canonicalName: textOf(payload, "canonicalName"),
+    locale: textOf(payload, "locale") || null,
+    domainCode: stripDomainRef(domainRelation || textOf(payload, "domainCode")),
+    status: businessStatus(payload, detail.state),
+    owner: textOf(payload, "owner") || null,
+    ambiguityFlag: Boolean(payload.ambiguityFlag),
+    state: detail.state,
+    versionNo: detail.assetVersion,
+    contentHash: detail.contentHash,
+  }
+}
+
+async function listBusinessAssetSummaries(entityType: string): Promise<OntologyResult<AssetSummaryVO[]>> {
+  const records: AssetSummaryVO[] = []
+  let current = 1
+  let pages = 1
+  do {
+    const result = await ontologyRequest<PageVO<AssetSummaryVO>>(V2_ASSETS, {
+      query: {
+        entityType,
+        scope: "latest",
+        current,
+        size: BUSINESS_ASSET_PAGE_SIZE,
+      },
+    })
+    if (result.status !== "ok") return result
+    records.push(...(result.data.records ?? []))
+    pages = result.data.pages ?? Math.ceil((result.data.total ?? 0) / BUSINESS_ASSET_PAGE_SIZE)
+    current += 1
+  } while (current <= Math.max(pages, 1))
+  return { status: "ok", data: records }
+}
+
+async function getBusinessAssetDetail(assetId: string): Promise<OntologyResult<AssetDetailVO>> {
+  const cached = businessDetailCache.get(assetId)
+  if (cached) return { status: "ok", data: cached }
+  const result = await ontologyRequest<AssetDetailVO>(V2_ASSETS, {
+    query: { assetId, scope: "latest" },
   })
+  if (result.status !== "ok") return result
+  if (!result.data) {
+    return {
+      status: "unavailable",
+      code: "E_UNAVAILABLE",
+      message: `业务资产详情为空：${assetId}`,
+      retryable: true,
+    }
+  }
+  businessDetailCache.set(assetId, result.data)
+  return { status: "ok", data: result.data }
+}
+
+async function loadBusinessDetails(entityType: string): Promise<OntologyResult<AssetDetailVO[]>> {
+  const summaries = await listBusinessAssetSummaries(entityType)
+  if (summaries.status !== "ok") return summaries
+
+  const list = summaries.data
+  const details: AssetDetailVO[] = new Array(list.length)
+  let cursor = 0
+  let failure: Exclude<OntologyResult<never>, { status: "ok" }> | undefined
+  const worker = async (): Promise<void> => {
+    while (!failure && cursor < list.length) {
+      const index = cursor
+      cursor += 1
+      const result = await getBusinessAssetDetail(list[index].assetId)
+      if (result.status !== "ok") {
+        failure = result
+        return
+      }
+      details[index] = result.data
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(BUSINESS_DETAIL_CONCURRENCY, list.length) }, () => worker()),
+  )
+  if (failure) return failure
+  return { status: "ok", data: details }
+}
+
+export async function listBusinessDomains(
+  params: ListBusinessParams = {},
+): Promise<OntologyResult<PageVO<BusinessDomainVO>>> {
+  const loaded = await loadBusinessDetails("BusinessDomain")
+  if (loaded.status !== "ok") return loaded
+  const filtered = loaded.data
+    .map(toDomainVO)
+    .filter(
+      (domain) =>
+        keywordMatches([domain.domainCode, domain.name, domain.description], params.keyword) &&
+        (!params.status || domain.status === params.status) &&
+        (!params.domainCode || domain.domainCode === params.domainCode) &&
+        (!params.locale || domain.locale === params.locale),
+    )
+    .sort((left, right) => (left.domainCode ?? "").localeCompare(right.domainCode ?? ""))
+  return { status: "ok", data: pageOf(filtered, params) }
+}
+
+export async function listBusinessProcesses(
+  params: ListBusinessParams = {},
+): Promise<OntologyResult<PageVO<BusinessProcessVO>>> {
+  const loaded = await loadBusinessDetails("BusinessProcess")
+  if (loaded.status !== "ok") return loaded
+  const filtered = loaded.data
+    .map(toProcessVO)
+    .filter(
+      (process) =>
+        keywordMatches(
+          [process.processCode, process.name, process.description, ...(process.termAnchors ?? [])],
+          params.keyword,
+        ) &&
+        (!params.status || process.status === params.status) &&
+        (!params.domainCode || (process.domainCodes ?? []).includes(params.domainCode)) &&
+        (!params.locale || process.locale === params.locale),
+    )
+    .sort((left, right) => (left.processCode ?? "").localeCompare(right.processCode ?? ""))
+  return { status: "ok", data: pageOf(filtered, params) }
+}
+
+export async function listBusinessTerms(
+  params: ListBusinessParams = {},
+): Promise<OntologyResult<PageVO<BusinessTermSummaryVO>>> {
+  const loaded = await loadBusinessDetails("BusinessTerm")
+  if (loaded.status !== "ok") return loaded
+  const filtered = loaded.data
+    .map((detail) => {
+      const { payload } = contentOf(detail)
+      const aliases = asArray(payload.aliases).map((item) => textOf(asObject(item), "alias"))
+      return { vo: toTermSummaryVO(detail), aliases }
+    })
+    .filter(
+      ({ vo, aliases }) =>
+        keywordMatches([vo.termCode, vo.canonicalName, ...aliases], params.keyword) &&
+        (!params.status || vo.status === params.status) &&
+        (!params.domainCode || vo.domainCode === params.domainCode) &&
+        (!params.locale || vo.locale === params.locale),
+    )
+    .map(({ vo }) => vo)
+    .sort((left, right) => (left.termCode ?? "").localeCompare(right.termCode ?? ""))
+  return { status: "ok", data: pageOf(filtered, params) }
 }
 
 // ── G4 需求（流程域工作项；本文件的第二个写面，agent 只做用户指令的中继）──
@@ -895,7 +1095,7 @@ export function createRequirement(input: CreateRequirementInput): Promise<Ontolo
       retryable: false,
     })
   }
-  return ontologyRequest<RequirementVO>(`${V1}/requirements`, {
+  return ontologyRequest<RequirementVO>(`${V2}/requirements`, {
     method: "POST",
     body: {
       title: input.title,
@@ -907,10 +1107,10 @@ export function createRequirement(input: CreateRequirementInput): Promise<Ontolo
 }
 
 export function getRequirement(id: number): Promise<OntologyResult<RequirementVO>> {
-  return ontologyRequest<RequirementVO>(`${V1}/requirements/${encodeURIComponent(String(id))}`)
+  return ontologyRequest<RequirementVO>(`${V2}/requirements/${encodeURIComponent(String(id))}`)
 }
 
 /** 生成产物清单（三类 proposal approval 的定位信息，可在平台签核页追踪）。 */
 export function listRequirementArtifacts(id: number): Promise<OntologyResult<RequirementArtifactVO[]>> {
-  return ontologyRequest<RequirementArtifactVO[]>(`${V1}/requirements/${encodeURIComponent(String(id))}/artifacts`)
+  return ontologyRequest<RequirementArtifactVO[]>(`${V2}/requirements/${encodeURIComponent(String(id))}/artifacts`)
 }

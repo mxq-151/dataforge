@@ -21,7 +21,7 @@ const def = tool({
     projectKey: z.string().optional().describe("项目 key；给了 req 时可省略（以 handoff 为准）"),
     req: z.string().optional().describe("主题域目录，例如 requirement-docs/销售渠道"),
     domainCode: z.string().optional().describe("不传 req 时必填：主题域码"),
-    publishVersion: z.number().int().positive().optional().describe("显式钉定发布版；默认取 /state/current 的当前发布版"),
+    publishVersion: z.number().int().positive().optional().describe("显式钉定发布版；默认取 /publish/current 的当前发布版"),
   },
   async execute(args, context) {
     try {

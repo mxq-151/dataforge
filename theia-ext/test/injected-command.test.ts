@@ -82,7 +82,7 @@ function fencedWriteReqTemplate(args: string): string {
   return [
     '# 任务',
     '',
-    '基于 dataforge 本体模型清单（`/state/current` 钉定 modelVersion），结合用户需求编写一份 9 章开发需求文档。',
+    '基于 dataforge 本体模型清单（`/publish/current` 钉定 modelVersion），结合用户需求编写一份 9 章开发需求文档。',
     '',
     '## 用户输入',
     '',

@@ -2,8 +2,8 @@
  * 本体数据集读取与完整性断言（四套 agentkit 共用）。
  *
  * v1 dataset-snapshots 已下线，读面改为「发布版 + 资产枚举」：
- * - `GET /ontology/v2/state/current` 取当前 `publishVersion`（显式 publishVersion 优先）；
- * - `GET /ontology/v1/schema-releases/latest` 的 `vocabulary.entityClasses`（跳过 abstract）
+ * - `GET /ontology/v2/publish/current` 取当前 `publishVersion`（显式 publishVersion 优先）；
+ * - `GET /ontology/v2/schema-releases/latest` 的 `vocabulary.entityClasses`（跳过 abstract）
  *   枚举实体类型，逐类 `GET /ontology/v2/assets?scope=published&publishVersion=N` 分页；
  * - 逐资产 `GET /ontology/v2/assets?assetId=…` 读 payload/relations（表详情内联 fields）；
  * - §5.2 硬要求：实际实体数必须等于发布版 `assetCount`，`contentHash` 必须存在，任一资产
@@ -13,15 +13,15 @@
 import {
   getAsset,
   getLatestSchemaRelease,
+  getPublishCurrent,
   getPublishVersion,
-  getStateCurrent,
   listAssets,
   type AssetDetailVO,
   type AssetSummaryVO,
   type JsonObject,
   type OntologyEntityVO,
   type OntologyResult,
-  type PublishStateVO,
+  type PublishVersionVO,
   type SchemaEntityClassVO,
 } from "./ontology"
 
@@ -102,7 +102,7 @@ export type OntologyDataset = {
 }
 
 export type LoadDatasetOptions = {
-  /** 显式钉定发布版；缺省取 state/current。 */
+  /** 显式钉定发布版；缺省取 publish/current。 */
   publishVersion?: number
   /** 直接指定 manifest（随 run 上下文下发时使用）。 */
   manifest?: JsonObject | null
@@ -464,7 +464,7 @@ export async function loadDataset(
     }
   }
 
-  const stateResult = await getStateCurrent()
+  const stateResult = await getPublishCurrent()
   if (stateResult.status !== "ok" || !stateResult.data) {
     return {
       status: "not_found",
@@ -475,7 +475,7 @@ export async function loadDataset(
       retryable: false,
     }
   }
-  const state: PublishStateVO = stateResult.data
+  const state: PublishVersionVO = stateResult.data
   const publishVersion = options.publishVersion ?? state.publishVersion
   if (!publishVersion || publishVersion <= 0) {
     return {
@@ -487,8 +487,8 @@ export async function loadDataset(
   }
   const resolvedBy: DatasetSource = options.publishVersion ? "explicit" : "current"
 
-  // 历史钉定的 assetCount/contentHash 必须取该版本自身；当前版本直接用 state/current。
-  let versionMeta: PublishStateVO | { assetCount: number; contentHash?: string | null; schemaRelease?: string | null }
+  // 历史钉定的 assetCount/contentHash 必须取该版本自身；当前版本直接用 publish/current。
+  let versionMeta: PublishVersionVO | { assetCount: number; contentHash?: string | null; schemaRelease?: string | null }
   if (publishVersion === state.publishVersion) {
     versionMeta = state
   } else {

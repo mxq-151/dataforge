@@ -90,25 +90,25 @@ describe('requirementApi', () => {
     calls = [];
   });
 
-  test('创建需求：POST /api/ontology/v1/requirements，只提交 title 与 document', async () => {
+  test('创建需求：POST /api/ontology/v2/requirements，只提交 title 与 document', async () => {
     const response = await requirementApi.create({ title: '  支付对账月报需求  ', document: '# 支付对账月报需求\n\n正文' });
 
     const call = lastCall();
-    assert.equal(call.url, `${HOST}/api/ontology/v1/requirements`);
+    assert.equal(call.url, `${HOST}/api/ontology/v2/requirements`);
     assert.equal(call.init.method, 'POST');
     assert.deepEqual(bodyOf(call), { title: '  支付对账月报需求  ', document: '# 支付对账月报需求\n\n正文' });
     assert.equal(response.data?.id, 101);
     assert.equal(response.data?.status, 'generating');
   });
 
-  test('详情：GET /api/ontology/v1/requirements/{id}，不缓存', async () => {
+  test('详情：GET /api/ontology/v2/requirements/{id}，不缓存', async () => {
     responder = async () =>
       json({ code: 200, message: 'ok', data: env({ ...requirement, status: 'generated', artifactApprovals: [11, 12, 13] }) });
 
     const response = await requirementApi.detail(101);
 
     const call = lastCall();
-    assert.equal(call.url, `${HOST}/api/ontology/v1/requirements/101`);
+    assert.equal(call.url, `${HOST}/api/ontology/v2/requirements/101`);
     assert.equal(call.init.method, 'GET');
     assert.equal(call.init.cache, 'no-store');
     assert.deepEqual(response.data?.artifactApprovals, [11, 12, 13]);

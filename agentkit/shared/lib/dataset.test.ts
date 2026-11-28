@@ -148,7 +148,7 @@ function install(routes: Routes = {}) {
   const failDetails = new Set(routes.failDetails ?? [])
   const fetchMock = vi.fn(async (input: string) => {
     const url = String(input)
-    if (url.includes("/api/ontology/v2/state/current")) {
+    if (url.includes("/api/ontology/v2/publish/current")) {
       const body = routes.state ?? outer({
         stateRevision: 7,
         publishVersion: 7,
@@ -168,7 +168,7 @@ function install(routes: Routes = {}) {
       }
       return reply(outer(body), 200)
     }
-    if (url.includes("/api/ontology/v1/schema-releases/latest")) {
+    if (url.includes("/api/ontology/v2/schema-releases/latest")) {
       const body = routes.schema
         ?? inner({ releaseVersion: "v1.5", entityClassCount: 3, vocabulary: { entityClasses: ENTITY_CLASSES } })
       return reply(body, routes.schemaStatus ?? 200)
@@ -273,7 +273,7 @@ describe("数据集完整性断言（发布版口径）", () => {
     expect(issue?.entityIds).toEqual(["table:orders"])
   })
 
-  it("未显式指定时取 state/current 的发布版并标注来源 current", async () => {
+  it("未显式指定时取 publish/current 的发布版并标注来源 current", async () => {
     install()
     const result = await loadDataset("proj")
     if (result.status !== "ok") throw new Error("unexpected")
@@ -282,7 +282,7 @@ describe("数据集完整性断言（发布版口径）", () => {
     expect(result.data.generationId).toBeUndefined()
   })
 
-  it("state/current 不可用时明确报 E_DATASET_NOT_FOUND，不返回空集", async () => {
+  it("publish/current 不可用时明确报 E_DATASET_NOT_FOUND，不返回空集", async () => {
     install({ state: { code: 404, message: "没有发布版" }, stateStatus: 404 })
     const result = await loadDataset("proj")
     expect(result).toMatchObject({ status: "not_found", code: "E_DATASET_NOT_FOUND" })
