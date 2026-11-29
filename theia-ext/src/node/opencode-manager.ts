@@ -504,7 +504,11 @@ export async function startOpencode(config: AgentConfig): Promise<AgentStatus> {
     console.error(`[opencode] ${state.lastError}`);
   });
 
-  const deadline = Date.now() + 30_000;
+  // 就绪窗口 90s：应用冷启动时 sidecar 的 init 会与宿主自身启动抢资源
+  // （实测可拖到 ~28s），30s 窗口会在端口绑定前就 killSpawned，表现为
+  // 前端「未连接到 AI 服务」。90s 覆盖冷启动；正常热启动 <2s 不受影响。
+  const deadline = Date.now() + 90_000;
+  let waited = 0;
   while (Date.now() < deadline) {
     if (await healthCheck()) {
       console.log(`[opencode] 健康检查通过，服务就绪: ${SERVER_URL} (pid=${child.pid})`);
@@ -514,6 +518,10 @@ export async function startOpencode(config: AgentConfig): Promise<AgentStatus> {
       break;
     }
     await sleep(300);
+    waited += 300;
+    if (waited % 5000 === 0) {
+      console.log(`[opencode] 等待就绪中… ${waited / 1000}s (pid=${child.pid})`);
+    }
   }
 
   killSpawned(child);
@@ -521,7 +529,7 @@ export async function startOpencode(config: AgentConfig): Promise<AgentStatus> {
     state.process = undefined;
   }
   const stderr = state.stderr.slice(-40).join('\n');
-  const message = `opencode 启动失败或就绪超时（30s）${stderr ? `\nstderr:\n${stderr}` : '（无 stderr 输出）'}`;
+  const message = `opencode 启动失败或就绪超时（90s）${stderr ? `\nstderr:\n${stderr}` : '（无 stderr 输出）'}`;
   state.lastError = message;
   throw new Error(message);
 }
