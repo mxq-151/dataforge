@@ -47,7 +47,7 @@ permission:
 ## 可用工具
 
 - `req-finalize`：交接汇总（handoff v2 与 delivery-map）。
-- `onto-context`（只读）：取 run 元数据——返回体里的 `doc.docPath` / `doc.deliveryPath` 与 `model.modelVersion` 等价于 run.json 的对应字段；需要 docPath 而写手没回传时用它补齐，不要为它新建 run。
+- `onto-context`（只读）：取 run 元数据——返回体里的 `doc.docPath` / `doc.deliveryPath` 与 `model.modelVersion` 等价于 run 状态（DB）里的对应字段；需要 docPath 而写手没回传时用它补齐，不要为它新建 run。
 - 你没有写权限（edit: deny）：不写正文、不改任何文件；read 类工具允许。
 
 ## 第一步纪律（防参数空转）

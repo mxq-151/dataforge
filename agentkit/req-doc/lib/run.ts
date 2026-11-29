@@ -1,9 +1,9 @@
-/** req-doc run 状态（procs 目录 + runstore DB 双写）。事实源是本体模型清单 + 渲染产物，这里只存指针。 */
+/** req-doc run 状态（runstore DB 单写，2026-11-29 起）。事实源是本体模型清单 + 渲染产物，这里只存指针。 */
 import path from "node:path"
 import fs from "node:fs"
-import { nowIso, readJson, writeJsonAtomic } from "../../shared/lib/io"
+import { nowIso } from "../../shared/lib/io"
 import { kitRoot, upsertIndexRun, upsertRunMeta } from "../../shared/lib/procs"
-import { insertRunEvent, upsertRun, upsertRunState } from "../../shared/lib/runstore"
+import { getRunState, insertRunEvent, upsertRun, upsertRunState } from "../../shared/lib/runstore"
 import { makeRunId, procsReqDocRoot } from "./constants"
 import type { JsonObject } from "../../shared/lib/ontology"
 import type { ModelIssue, ModelScopeFilters, RetrievalRunSummary } from "./assets-load"
@@ -83,17 +83,19 @@ export function createRun(
   for (const dir of [evidenceDir(root, runId), outputsDir(root, runId), reviewsDir(root, runId)]) {
     fs.mkdirSync(dir, { recursive: true })
   }
-  writeJsonAtomic(runStatePath(root, runId), state)
+  // run 状态：DB 是唯一事实源（2026-11-29 单写化）。runs 是 run_states 的外键父行，
+  // 必须先登记；状态写不进去 run 就无法续跑，因此不放降级 try——写失败让工具当场失败，
+  // 而不是留下一个读不回来的孤儿 run。
+  upsertRun(root, { runId, kit: "req-doc", businessName: input.businessName, modelVersion: input.model.modelVersion ?? null, status: "running" })
+  upsertRunState(root, { runId, kit: "req-doc", state, businessName: input.businessName })
   upsertRunMeta(root, runId, "req-doc", {
     businessName: input.businessName,
     modelVersion: input.model.modelVersion ?? null,
     status: "running",
   })
   upsertIndexRun(root, runId, "req-doc", undefined, { active: true })
-  // runstore v2：run 登记 + kit 活状态 + 里程碑（失败只告警，不阻断建 run）
+  // 里程碑事件（记录类，失败只告警，不阻断建 run）
   try {
-    upsertRun(root, { runId, kit: "req-doc", businessName: input.businessName, modelVersion: input.model.modelVersion ?? null, status: "running" })
-    upsertRunState(root, { runId, kit: "req-doc", state, businessName: input.businessName })
     insertRunEvent(root, {
       runId,
       kit: "req-doc",
@@ -108,7 +110,11 @@ export function createRun(
 }
 
 export function readRun(root: string, runId: string): ReqRunState | null {
-  return readJson<ReqRunState>(runStatePath(root, runId))
+  const row = getRunState(root, runId, "req-doc")
+  if (!row) return null
+  const state = row.state as Partial<ReqRunState> | undefined
+  if (!state || state.version !== 2 || state.runId !== runId) return null
+  return state as ReqRunState
 }
 
 export function updateRun(root: string, runId: string, mutate: (state: ReqRunState) => void): ReqRunState {
@@ -116,20 +122,15 @@ export function updateRun(root: string, runId: string, mutate: (state: ReqRunSta
   if (!state) throw new Error(`run 不存在：${runId}`)
   mutate(state)
   state.updatedAt = nowIso()
-  writeJsonAtomic(runStatePath(root, runId), state)
-  // runstore v2：活状态同步（可变当前态 UPSERT；失败只告警）
-  try {
-    upsertRunState(root, {
-      runId,
-      kit: "req-doc",
-      state,
-      businessName: state.businessName,
-      docPath: state.doc?.docPath ?? null,
-      finalizedAt: state.finalizedAt ?? null,
-    })
-  } catch (error) {
-    console.warn(`[req-doc] runstore 状态同步失败：${error instanceof Error ? error.message : String(error)}`)
-  }
+  // 活状态同步（可变当前态 UPSERT；与 readRun 同源，写失败同样当场抛出）
+  upsertRunState(root, {
+    runId,
+    kit: "req-doc",
+    state,
+    businessName: state.businessName,
+    docPath: state.doc?.docPath ?? null,
+    finalizedAt: state.finalizedAt ?? null,
+  })
   return state
 }
 

@@ -457,7 +457,7 @@ export function getRunState(root: string, runId: string, kit: string): RunStateR
   try {
     state = JSON.parse(String(record.state ?? "{}")) as Record<string, unknown>
   } catch {
-    /* 状态损坏时返回空对象，由调用方回退文件 */
+    /* 状态损坏时返回空对象，调用方按 run 不存在处理（单写化后无文件回退） */
   }
   return {
     runId: String(record.run_id),
