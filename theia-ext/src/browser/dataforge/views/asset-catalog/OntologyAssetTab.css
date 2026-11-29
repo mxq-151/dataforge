@@ -1,0 +1,81 @@
+/**
+ * 本体资产页签（数据指标 / 清洗规则 / 质检规则）补充样式。
+ *
+ * 布局骨架（左右分栏、树节点、徽章、chip、表格）全部复用 OntologyPanel.css 的
+ * .ontology-panel__*，这里只补三类资产详情特有的：键值信息格 / JSON 代码块 /
+ * 静态 chip（不可点击）/ 左树底部统计行。配色沿用同一套暗色工作台基准。
+ */
+
+/* ── 键值信息格 ── */
+.ontology-asset-tab__info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.ontology-asset-tab__info-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 8px;
+  background-color: #2d2d2d;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.ontology-asset-tab__info-key {
+  flex-shrink: 0;
+  min-width: 150px;
+  font-family: Menlo, Monaco, 'Courier New', monospace;
+  font-size: 11px;
+  color: #6ea3d8;
+  word-break: break-all;
+}
+
+.ontology-asset-tab__info-value {
+  flex: 1;
+  min-width: 0;
+  color: #cccccc;
+  word-break: break-all;
+  white-space: pre-wrap;
+}
+
+/* ── JSON 代码块（params / operands 等结构化参数） ── */
+.ontology-asset-tab__code {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  background-color: #1e1e1e;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  color: #ce9178;
+  font-family: Menlo, Monaco, 'Courier New', monospace;
+  font-size: 11.5px;
+  line-height: 1.6;
+  overflow-x: auto;
+  max-height: 260px;
+  overflow-y: auto;
+  white-space: pre;
+}
+
+/* ── 静态 chip：关系引用只展示不跳转，去手型 ── */
+.ontology-asset-tab__chip--static {
+  cursor: default;
+  font-family: Menlo, Monaco, 'Courier New', monospace;
+  font-size: 11px;
+}
+
+.ontology-asset-tab__chip--static:hover {
+  background-color: #333333;
+  border-color: #4a4a4a;
+}
+
+/* ── 左树底部统计行 ── */
+.ontology-asset-tab__tree-footer {
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-top: 1px solid #333333;
+  color: #7a7a7a;
+  font-size: 11px;
+}

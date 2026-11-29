@@ -30,6 +30,7 @@ import {
 import { ontologyApi } from '../../api/ontology';
 import type { AssetSummaryVO, AssetDetailVO, PublishVersionVO } from '../../api/ontology';
 import { ApiError } from '../../api';
+import { contentOf } from './ontologyAssetModel';
 import './OntologyPanel.css';
 
 /** 资产生命周期态（后端 AssetSummaryVO.state）：published=在册、deleted=已删除、draft=草稿。 */
@@ -282,6 +283,21 @@ const OntologyPanel: React.FC = () => {
     ?? (selectedField ? selectedField.assetId.substring(0, selectedField.assetId.lastIndexOf('/')) : null);
   const selectedDetail = selectedTableId ? details[selectedTableId] : undefined;
   const selectedTableFields = selectedDetail?.fields ?? [];
+
+  /**
+   * 内容根解包：后端 assets 的 payload 存在两种形态——
+   * 播种器/通用写路径可能是属性包直接在根上，资产写接口（drafts/commit）则是
+   * `{ payload: {...}, relations: {...} }` 包一层。contentOf 两种都兼容，
+   * 读任何 payload 字段前必须先过它（详情与内联字段都是）。
+   */
+  const unwrap = useCallback((source: { payload: unknown; relations?: unknown }) =>
+    contentOf(source as never), []);
+
+  const selectedContent = selectedDetail ? unwrap(selectedDetail) : null;
+  const selectedPayload = selectedContent?.payload ?? null;
+  const selectedRelations = (selectedContent?.relations ?? null) as
+    Record<string, string | string[]> | null;
+  const selectedFieldContent = selectedField ? unwrap(selectedField) : null;
 
   const keyword = search.trim().toLowerCase();
   const visibleTables = useMemo(
@@ -546,17 +562,20 @@ const OntologyPanel: React.FC = () => {
                                     {detailErrors[table.assetId]}
                                   </div>
                                 ) : (
-                                  fields.map(field => (
-                                    <div
-                                      key={field.assetId}
-                                      className={`ontology-panel__node ontology-panel__node--field ${selectedId === field.assetId ? 'ontology-panel__node--active' : ''}`}
-                                      onClick={() => setSelectedId(field.assetId)}
-                                    >
-                                      <Hash size={11} className="ontology-panel__icon ontology-panel__icon--muted" />
-                                      <span className="ontology-panel__node-label">{assetLeaf(field.assetId)}</span>
-                                      <span className="ontology-panel__type">{asText(field.payload, 'type')}</span>
-                                    </div>
-                                  ))
+                                  fields.map(field => {
+                                    const fieldPayload = unwrap(field).payload;
+                                    return (
+                                      <div
+                                        key={field.assetId}
+                                        className={`ontology-panel__node ontology-panel__node--field ${selectedId === field.assetId ? 'ontology-panel__node--active' : ''}`}
+                                        onClick={() => setSelectedId(field.assetId)}
+                                      >
+                                        <Hash size={11} className="ontology-panel__icon ontology-panel__icon--muted" />
+                                        <span className="ontology-panel__node-label">{assetLeaf(field.assetId)}</span>
+                                        <span className="ontology-panel__type">{asText(fieldPayload, 'type')}</span>
+                                      </div>
+                                    );
+                                  })
                                 )
                               )}
                             </div>
@@ -596,37 +615,37 @@ const OntologyPanel: React.FC = () => {
                     <span className={`ontology-panel__badge ontology-panel__badge--status-${selectedDetail.state}`}>
                       {STATUS_LABEL[selectedDetail.state] || selectedDetail.state}
                     </span>
-                    <span className={`ontology-panel__badge ${asText(selectedDetail.payload, 'tableKind') === 'fact' ? 'ontology-panel__badge--fact' : 'ontology-panel__badge--dim'}`}>
-                      {asText(selectedDetail.payload, 'tableKind') === 'fact' ? '事实表' : '维度表'}
+                    <span className={`ontology-panel__badge ${asText(selectedPayload, 'tableKind') === 'fact' ? 'ontology-panel__badge--fact' : 'ontology-panel__badge--dim'}`}>
+                      {asText(selectedPayload, 'tableKind') === 'fact' ? '事实表' : '维度表'}
                     </span>
-                    <span className="ontology-panel__badge">{asText(selectedDetail.payload, 'db') || selectedAsset.db}</span>
+                    <span className="ontology-panel__badge">{asText(selectedPayload, 'db') || selectedAsset.db}</span>
                     <span className="ontology-panel__badge">版本 v{selectedDetail.assetVersion}</span>
-                    {pkColumnsOf(selectedDetail.payload).length > 0 && (
+                    {pkColumnsOf(selectedPayload).length > 0 && (
                       <span
                         className="ontology-panel__badge ontology-panel__badge--pk"
                         title="来自 DSGen 建表脚本（tpcds.sql）的 primary key 约束"
                       >
                         <KeyRound size={10} />
-                        主键 {pkColumnsOf(selectedDetail.payload).join(', ')}
+                        主键 {pkColumnsOf(selectedPayload).join(', ')}
                       </span>
                     )}
                   </div>
-                  {asText(selectedDetail.payload, 'comment') && (
-                    <p className="ontology-panel__description">{asText(selectedDetail.payload, 'comment')}</p>
+                  {asText(selectedPayload, 'comment') && (
+                    <p className="ontology-panel__description">{asText(selectedPayload, 'comment')}</p>
                   )}
-                  {relList(selectedDetail.relations, 'refersTo').length > 0 && (
+                  {relList(selectedRelations, 'refersTo').length > 0 && (
                     <>
                       <div className="ontology-panel__section-title">
                         <Link2 size={11} /> 引用维表（refersTo）
                       </div>
                       <div className="ontology-panel__chips">
-                        {relList(selectedDetail.relations, 'refersTo').map(targetId => {
+                        {relList(selectedRelations, 'refersTo').map(targetId => {
                           const target = tableRows.find(row => row.assetId === targetId);
                           const targetName = target ? target.table : assetLeaf(targetId);
                           const fkMaps = selectedTableFields
                             .map(field => ({
                               name: assetLeaf(field.assetId),
-                              fk: fkOf(field.payload)
+                              fk: fkOf(unwrap(field).payload)
                             }))
                             .filter(item => item.fk && item.fk.table === targetName.toLowerCase())
                             .map(item => `${item.name} → ${item.fk!.column || '?'}`);
@@ -662,19 +681,20 @@ const OntologyPanel: React.FC = () => {
                     </thead>
                     <tbody>
                       {selectedTableFields.map(field => {
-                        const fk = fkOf(field.payload);
+                        const fieldPayload = unwrap(field).payload;
+                        const fk = fkOf(fieldPayload);
                         const fkTarget = fk ? findTableRow(fk.table) : null;
                         const fkLabel = fk ? (fkTarget?.table || fk.table) : '';
                         return (
                           <tr key={field.assetId} onClick={() => setSelectedId(field.assetId)}>
-                            <td className="ontology-panel__td-ordinal">{asText(field.payload, 'ordinal')}</td>
+                            <td className="ontology-panel__td-ordinal">{asText(fieldPayload, 'ordinal')}</td>
                             <td>
-                              {asText(field.payload, 'isPrimaryKey') === 'true' && (
+                              {asText(fieldPayload, 'isPrimaryKey') === 'true' && (
                                 <KeyRound size={10} className="ontology-panel__pk" />
                               )}
                               {assetLeaf(field.assetId)}
                             </td>
-                            <td className="ontology-panel__td-type">{asText(field.payload, 'type')}</td>
+                            <td className="ontology-panel__td-type">{asText(fieldPayload, 'type')}</td>
                             <td className="ontology-panel__td-fk">
                               {fk ? (
                                 <button
@@ -694,7 +714,7 @@ const OntologyPanel: React.FC = () => {
                                 <span className="ontology-panel__td-none">—</span>
                               )}
                             </td>
-                            <td className="ontology-panel__td-comment">{asText(field.payload, 'comment')}</td>
+                            <td className="ontology-panel__td-comment">{asText(fieldPayload, 'comment')}</td>
                           </tr>
                         );
                       })}
@@ -715,29 +735,29 @@ const OntologyPanel: React.FC = () => {
                 <span className={`ontology-panel__badge ontology-panel__badge--status-${selectedField.state}`}>
                   {STATUS_LABEL[selectedField.state] || selectedField.state}
                 </span>
-                <span className="ontology-panel__badge ontology-panel__badge--type">{asText(selectedField.payload, 'type')}</span>
-                {asText(selectedField.payload, 'isPrimaryKey') === 'true' && (
+                <span className="ontology-panel__badge ontology-panel__badge--type">{asText(selectedFieldContent?.payload, 'type')}</span>
+                {asText(selectedFieldContent?.payload, 'isPrimaryKey') === 'true' && (
                   <span className="ontology-panel__badge ontology-panel__badge--pk">主键</span>
                 )}
-                {fkOf(selectedField.payload) && (
+                {fkOf(selectedFieldContent?.payload) && (
                   <span className="ontology-panel__badge ontology-panel__badge--fk">
                     <Link2 size={10} />
                     外键
                   </span>
                 )}
-                <span className="ontology-panel__badge">序号 {asText(selectedField.payload, 'ordinal')}</span>
+                <span className="ontology-panel__badge">序号 {asText(selectedFieldContent?.payload, 'ordinal')}</span>
               </div>
-              {asText(selectedField.payload, 'comment') && (
-                <p className="ontology-panel__description">{asText(selectedField.payload, 'comment')}</p>
+              {asText(selectedFieldContent?.payload, 'comment') && (
+                <p className="ontology-panel__description">{asText(selectedFieldContent?.payload, 'comment')}</p>
               )}
-              {fkOf(selectedField.payload) && (
+              {fkOf(selectedFieldContent?.payload) && (
                 <>
                   <div className="ontology-panel__section-title">
                     <Link2 size={11} /> 外键引用（join 键映射）
                   </div>
                   <div className="ontology-panel__chips">
                     {(() => {
-                      const fk = fkOf(selectedField.payload)!;
+                      const fk = fkOf(selectedFieldContent?.payload)!;
                       const target = findTableRow(fk.table);
                       return (
                         <button
