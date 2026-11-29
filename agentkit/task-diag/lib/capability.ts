@@ -3,7 +3,7 @@
  *
  * 背景：通道定义里的 `caveat` / `requires` 是写给运维的（local-disk、ES、YARN 聚合、
  * NM 目录、telemetry.backends.*）。它们不应进入 agent 的推理上下文：agent 只需要知道
- * 某条逻辑通道是否可用、覆盖什么证据；配置补齐由 diag-save-report 在报告层确定性合并。
+ * 某条逻辑通道是否可用、覆盖什么证据；配置补齐由 local-diag-save-report 在报告层确定性合并。
  */
 import { BUDGET, type ChannelSpec, type EngineGap, type EngineProfile } from "./constants"
 import type {

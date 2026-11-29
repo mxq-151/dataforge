@@ -13,16 +13,23 @@
  * - `runWindow`：`time.created` 落在 run 创建时间到采集时刻之间（或事件里直接出现过的
  *   messageID）的消息，作为本次 run 的可归因口径。
  *
- * 已知边界（写入 usage.json，不隐藏）：
+ * 已知边界（报告只落 runstore artifacts，不落 usage.json）：
  * - finalize 自身所在的 assistant 消息在采集时尚未 complete，该条 token 不计入；
  * - 子 agent 会话通过 parentID 关系纳入；发现不到时在 warnings 说明；
  * - token 数值来自宿主上报，不是本地估算。
  */
-import fs from "node:fs"
-import path from "node:path"
-import { nowIso, readJson, writeJsonAtomic } from "./io"
-import { readRunMeta, runRoot, upsertRunMeta } from "./procs"
-import { insertArtifact, insertRunEvent, runstoreEnabled, upsertUsageMessages, type UsageMessageRecord } from "./runstore"
+import { nowIso } from "./io"
+import { readRunMeta, upsertRunMeta } from "./procs"
+import {
+  getLatestArtifact,
+  insertArtifact,
+  insertRunEvent,
+  listEventRefs,
+  readArtifactContent,
+  runstoreEnabled,
+  upsertUsageMessages,
+  type UsageMessageRecord,
+} from "./runstore"
 
 export type UsageTokens = {
   input: number
@@ -183,26 +190,8 @@ function addToBucket(bucket: UsageBucket, tokens: UsageTokens, cost: number): vo
 }
 
 function readEventRefs(root: string, runId: string): { sessions: Set<string>; messages: Set<string> } {
-  const file = path.join(runRoot(root, runId), "events.jsonl")
-  let text = ""
-  try {
-    text = fs.readFileSync(file, "utf8")
-  } catch {
-    text = ""
-  }
-  const sessions = new Set<string>()
-  const messages = new Set<string>()
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue
-    try {
-      const event = JSON.parse(line) as { sessionId?: unknown; messageId?: unknown }
-      if (typeof event.sessionId === "string" && event.sessionId) sessions.add(event.sessionId)
-      if (typeof event.messageId === "string" && event.messageId) messages.add(event.messageId)
-    } catch {
-      /* 单行损坏不影响其余事件 */
-    }
-  }
-  return { sessions, messages }
+  const refs = listEventRefs(root, runId)
+  return { sessions: new Set(refs.sessions), messages: new Set(refs.messages) }
 }
 
 /** 由种子会话向上找根，再按 parentID 展开整棵树。未出现在列表中的种子按根处理。 */
@@ -279,7 +268,7 @@ async function fetchMessages(
 
 /**
  * usage 的 DB 面（v2 runstore）：assistant 消息级账本 UPSERT + 采集元数据留档。
- * 失败只告警不阻断——usage.json 文件仍照常落盘。
+ * 失败只告警不阻断——报告只进 artifacts（kind=usage-report），不落 usage.json。
  */
 function persistUsageToStore(input: CollectUsageInput, report: UsageReport): void {
   if (!runstoreEnabled(input.kit)) return
@@ -364,7 +353,7 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
   let chosen: { baseUrl: string; discovered: boolean; messagesBySession: Map<string, RawMessageInfo[]> } | null = null
 
   if (refs.sessions.size === 0) {
-    warnings.push("events.jsonl 中没有可用的 sessionId，无法定位宿主会话。")
+    warnings.push("run 记录里没有可用的 sessionId，无法定位宿主会话。")
   } else {
     for (const baseUrl of candidates) {
       const sessions = await fetchSessions(baseUrl, directory, attempts)
@@ -387,14 +376,11 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
   if (!chosen) {
     const reason =
       refs.sessions.size === 0
-        ? "events.jsonl 中没有 sessionId，未采集宿主 usage（不写估算数字）。"
+        ? "run 记录里没有 sessionId，未采集宿主 usage（不写估算数字）。"
         : "opencode HTTP API 不可达或未返回会话消息，未采集宿主 usage（不写估算数字）。"
     const report = unavailableReport(input, collectedAt, runStartedAt, reason, attempts, warnings)
-    const file = path.join(runRoot(input.root, input.runId), "usage.json")
-    writeJsonAtomic(file, report)
     persistUsageToStore(input, report)
     upsertRunMeta(input.root, input.runId, input.kit, {
-      usagePath: file,
       usage: { available: false, reason, granularity: "assistant-message", collectedAt },
     })
     return report
@@ -471,11 +457,8 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
     byMessage: messages,
   }
 
-  const file = path.join(runRoot(input.root, input.runId), "usage.json")
-  writeJsonAtomic(file, report)
   persistUsageToStore(input, report)
   upsertRunMeta(input.root, input.runId, input.kit, {
-    usagePath: file,
     usage: {
       available: true,
       granularity: "assistant-message",
@@ -488,7 +471,15 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
   return report
 }
 
-/** 供测试/诊断读取已落盘报告。 */
+/** 供测试/诊断读取最近一次采集报告（runstore artifacts，kind=usage-report）。 */
 export function readUsageReport(root: string, runId: string): UsageReport | null {
-  return readJson<UsageReport>(path.join(runRoot(root, runId), "usage.json"))
+  const artifact = getLatestArtifact(root, runId, "usage-report")
+  if (!artifact) return null
+  const text = readArtifactContent(root, artifact)
+  if (!text) return null
+  try {
+    return JSON.parse(text) as UsageReport
+  } catch {
+    return null
+  }
 }

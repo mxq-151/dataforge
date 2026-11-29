@@ -17,8 +17,6 @@
 import path from "node:path"
 import { channelIdentityOf, type ChannelIdentity } from "../../shared/lib/channel"
 
-export { nowIso, readJson, readText, updateJson, writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
-
 // ── 目录 ────────────────────────────────────────────────────────────────
 /** 运行态（目标、能力表、作用域票据、证据包、findings） */
 export const DIAG_DIR = ".diag"
@@ -706,10 +704,9 @@ export function isSharedChannel(idOrSpec: string | Pick<ChannelSpec, "shared">):
 }
 
 /**
- * 通道身份与幂等键已下沉到 shared：task-diag 与 data-analysis 必须使用同一份格式。
- * 这里保留 re-export，保证既有 import 路径与行为不变。
+ * 通道身份与幂等键已下沉到 shared：task-diag 与 data-analysis 必须使用同一份格式
+ * （channelKeyOf / channelIdentityOf 直接从 `../../shared/lib/channel` 导入）。
  */
-export { channelKeyOf, channelIdentityOf, type ChannelIdentity } from "../../shared/lib/channel"
 
 /** 某通道身份是否属于其它引擎（用于区分「越权」与「不可用」）。共享通道返回 null。 */
 export function ownerEngineOfChannel(identity: string): Engine | null {
@@ -879,12 +876,12 @@ export function gatePath(root: string, runId: string): string {
   return runPath(root, runId, "gate.json")
 }
 
-/** 上游追溯结果（生产任务实例/状态/血缘，由 diag-trace-upstream / diag-upstream-evidence 落盘）。 */
+/** 上游追溯结果（生产任务实例/状态/血缘，由 tele-lineage / tele-upstream 落盘）。 */
 export function upstreamResultPath(root: string, runId: string): string {
   return runPath(root, runId, "upstream.json")
 }
 
-/** DS 调度侧归因（唯一合法来源：diag-scheduler 经 diag-record-evidence(kind:scheduler) 落盘）。 */
+/** DS 调度侧归因（唯一合法来源：diag-scheduler 经 local-common-record-evidence(kind:scheduler) 落盘）。 */
 export function schedulerFindingsPath(root: string, runId: string): string {
   return runPath(root, runId, "scheduler-findings.json")
 }

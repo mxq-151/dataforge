@@ -444,7 +444,7 @@ export type RunStateRow = {
   updatedAt: string
 }
 
-/** 读 kit 活状态（req-artifact kind=run 的 DB 面）。 */
+/** 读 kit 活状态（run 状态的 DB 面）。 */
 export function getRunState(root: string, runId: string, kit: string): RunStateRow | null {
   const store = openStore(root)
   if (!store) return null
@@ -554,6 +554,156 @@ export function recordToolCall(root: string, event: ToolCallRecord): void {
     )
 }
 
+// ── 读面（替代已下线的 events.jsonl / usage.json / run.json）──────────────
+
+/** 同 run + tool + argsHash 的既有调用数：attempt 的 DB 权威来源（写入前查）。 */
+export function countToolCallAttempts(
+  root: string,
+  input: { runId: string | null; tool: string; argsHash: string },
+): number {
+  const store = openStore(root)
+  if (!store) return 0
+  try {
+    const row = store.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM tool_calls
+          WHERE tool = ? AND args_hash = ? AND run_id IS ?`,
+      )
+      .get(input.tool, input.argsHash, input.runId) as { n?: number } | undefined
+    return Number(row?.n ?? 0)
+  } catch {
+    return 0
+  }
+}
+
+/** run 内出现过的 session/message 引用（原 events.jsonl 的用途：限定 usage 采集窗口）。 */
+export function listEventRefs(root: string, runId: string): { sessions: string[]; messages: string[] } {
+  const store = openStore(root)
+  if (!store) return { sessions: [], messages: [] }
+  try {
+    const sessions = (
+      store.db
+        .prepare(`SELECT DISTINCT session_id AS v FROM tool_calls WHERE run_id = ? AND session_id IS NOT NULL`)
+        .all(runId) as Array<{ v: string }>
+    ).map((row) => row.v)
+    const messages = (
+      store.db
+        .prepare(`SELECT DISTINCT message_id AS v FROM tool_calls WHERE run_id = ? AND message_id IS NOT NULL`)
+        .all(runId) as Array<{ v: string }>
+    ).map((row) => row.v)
+    return { sessions, messages }
+  } catch {
+    return { sessions: [], messages: [] }
+  }
+}
+
+export type RunRow = {
+  runId: string
+  kit: string
+  host: string
+  projectCode: string
+  projectRoot: string
+  businessName: string | null
+  modelVersion: number | null
+  status: string
+  statusReason: string | null
+  rootSessionId: string | null
+  startedAt: string
+  endedAt: string | null
+  updatedAt: string
+}
+
+/** 读 run 登记行（原 run.json 的替代）。 */
+export function getRunRow(root: string, runId: string): RunRow | null {
+  const store = openStore(root)
+  if (!store) return null
+  try {
+    const row = store.db
+      .prepare(
+        `SELECT run_id, kit, host, project_code, project_root, business_name, model_version,
+                status, status_reason, root_session_id, started_at, ended_at, updated_at
+           FROM runs WHERE run_id = ?`,
+      )
+      .get(runId) as Record<string, unknown> | undefined
+    if (!row) return null
+    return {
+      runId: String(row.run_id),
+      kit: String(row.kit),
+      host: String(row.host),
+      projectCode: String(row.project_code),
+      projectRoot: String(row.project_root),
+      businessName: row.business_name === null ? null : String(row.business_name),
+      modelVersion: row.model_version === null ? null : Number(row.model_version),
+      status: String(row.status),
+      statusReason: row.status_reason === null ? null : String(row.status_reason),
+      rootSessionId: row.root_session_id === null ? null : String(row.root_session_id),
+      startedAt: String(row.started_at),
+      endedAt: row.ended_at === null ? null : String(row.ended_at),
+      updatedAt: String(row.updated_at),
+    }
+  } catch {
+    return null
+  }
+}
+
+export type ToolCallRow = {
+  runId: string | null
+  kit: string
+  tool: string
+  agent: string | null
+  sessionId: string | null
+  messageId: string | null
+  attempt: number
+  argsHash: string
+  argBytes: number
+  args: unknown
+  resultCode: string
+  ok: boolean
+  resultBytes: number
+  error: string | null
+  startedAt: string
+  endedAt: string
+  durationMs: number
+}
+
+/** 按运行读取工具调用记录（runId=null 读项目级孤儿记录）。 */
+export function listToolCalls(root: string, runId: string | null): ToolCallRow[] {
+  const store = openStore(root)
+  if (!store) return []
+  const rows = store.db
+    .prepare(`SELECT * FROM tool_calls WHERE run_id IS ? ORDER BY id ASC`)
+    .all(runId) as Array<Record<string, unknown>>
+  return rows.map((row) => {
+    let args: unknown = null
+    if (typeof row.args === "string" && row.args !== "") {
+      try {
+        args = JSON.parse(row.args)
+      } catch {
+        args = row.args
+      }
+    }
+    return {
+      runId: row.run_id === null ? null : String(row.run_id),
+      kit: String(row.kit),
+      tool: String(row.tool),
+      agent: row.agent === null ? null : String(row.agent),
+      sessionId: row.session_id === null ? null : String(row.session_id),
+      messageId: row.message_id === null ? null : String(row.message_id),
+      attempt: Number(row.attempt),
+      argsHash: String(row.args_hash),
+      argBytes: Number(row.arg_bytes),
+      args,
+      resultCode: String(row.result_code),
+      ok: Number(row.ok) === 1,
+      resultBytes: Number(row.result_bytes),
+      error: row.error === null ? null : String(row.error),
+      startedAt: String(row.started_at),
+      endedAt: String(row.ended_at),
+      durationMs: Number(row.duration_ms),
+    }
+  })
+}
+
 // ── exchanges ────────────────────────────────────────────────────────────
 
 export type ExchangeInput = {
@@ -624,7 +774,7 @@ export type ExchangeRow = {
   createdAt: string
 }
 
-/** 读最新一条交换（req-artifact kind=handoff 的 DB 面）。 */
+/** 读最新一条交换（handoff 的 DB 面）。 */
 export function getLatestExchange(root: string, runId: string, kind: ExchangeInput["kind"]): ExchangeRow | null {
   const store = openStore(root)
   if (!store) return null
@@ -801,7 +951,7 @@ function rowToArtifact(row: Record<string, unknown>): ArtifactRow {
   }
 }
 
-/** 读某类产物（最新版）。 */
+/** 读某类产物（最新版）。name 传 undefined 表示不限名；传 null 精确匹配无名产物。 */
 export function getLatestArtifact(
   root: string,
   runId: string,
@@ -810,22 +960,26 @@ export function getLatestArtifact(
 ): ArtifactRow | null {
   const store = openStore(root)
   if (!store) return null
+  const nameFilter = name === undefined ? "" : " AND name IS ? "
+  const params = name === undefined ? [runId, kind] : [runId, kind, name]
   const row = store.db
     .prepare(
-      "SELECT * FROM artifacts WHERE run_id = ? AND kind = ? AND name IS ? ORDER BY version DESC, id DESC LIMIT 1",
+      `SELECT * FROM artifacts WHERE run_id = ? AND kind = ? ${nameFilter} ORDER BY version DESC, id DESC LIMIT 1`,
     )
-    .get(runId, kind, name ?? null)
-  return row ? rowToArtifact(row as Record<string, unknown>) : null
+    .get(...params) as Record<string, unknown> | undefined
+  return row ? rowToArtifact(row) : null
 }
 
-/** 读某类产物的全部版本（review 按轮回放用）。 */
+/** 读某类产物的全部版本（review 按轮回放用）。name 语义同 getLatestArtifact。 */
 export function listArtifactVersions(root: string, runId: string, kind: string, name?: string | null): ArtifactRow[] {
   const store = openStore(root)
   if (!store) return []
+  const nameFilter = name === undefined ? "" : " AND name IS ? "
+  const params = name === undefined ? [runId, kind] : [runId, kind, name]
   const rows = store.db
-    .prepare("SELECT * FROM artifacts WHERE run_id = ? AND kind = ? AND name IS ? ORDER BY version ASC, id ASC")
-    .all(runId, kind, name ?? null)
-  return (rows as Record<string, unknown>[]).map(rowToArtifact)
+    .prepare(`SELECT * FROM artifacts WHERE run_id = ? AND kind = ? ${nameFilter} ORDER BY version ASC, id ASC`)
+    .all(...params) as Array<Record<string, unknown>>
+  return rows.map(rowToArtifact)
 }
 
 /** blob / inline 内容统一取回。 */
@@ -1129,7 +1283,7 @@ export function renameDeliverable(root: string, oldPath: string, newPath: string
   return changed > 0
 }
 
-// ── 查询辅助（req-artifact / 诊断用） ────────────────────────────────────
+// ── 查询辅助（诊断与只读读面） ────────────────────────────────────
 
 /** 某类产物的版本数（index 面板显示用）。 */
 export function countArtifactVersions(root: string, runId: string, kind: string): number {

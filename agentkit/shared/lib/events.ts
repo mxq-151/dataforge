@@ -3,22 +3,18 @@
  *
  * 目标：每次工具调用都留下一条可事后分析的结构化记录，而不是「日志里好像有」。
  * - 唯一实现放在 shared：三个套件只调用 `instrumentTool`，不各写一份；
- * - 事件落 `<procs>/runs/<runId>/events.jsonl`；拿不到 runId（例如 dataset 工具
- *   在创建 run 之前就失败）时落 `<procs>/events.jsonl`，runId 记为 null；
- * - 追加复用 `io.updateText` 的跨进程写锁与原子写，并在锁内计算 attempt；
- * - 无论成功、toolFail 还是抛异常都会落一条；抛异常时落完再原样抛出。
- *
- * `attempt` 语义：同一 run、同一工具、同一入参指纹的第几次调用，从 1 开始。
- * 等价于「同入参重试序号」，不同入参的各域调用各自从 1 开始。
+ * - 记录唯一落点是 runstore（SQLite `tool_calls` 表），文件名/行数不再参与计数；
+ * - `attempt` = 同 run + 同工具 + 同入参指纹的既有条数 + 1（写入前查一次 COUNT，
+ *   旧实现靠重读整个 events.jsonl 数行，已随文件写入一并下线）；
+ * - 无论成功、toolFail 还是抛异常都会记一条；抛异常时记完再原样抛出；
+ * - 未启用 runstore 的 kit 不落记录（不降级写文件）。
  */
 import crypto from "node:crypto"
-import path from "node:path"
 import type { ToolContext, ToolResult } from "@opencode-ai/plugin"
 import type { z } from "zod"
-import { nowIso, updateText } from "./io"
-import { procsRoot, runRoot } from "./procs"
+import { nowIso } from "./io"
 import { collectRunUsage } from "./usage"
-import { recordToolCall, runstoreEnabled } from "./runstore"
+import { countToolCallAttempts, recordToolCall, runstoreEnabled } from "./runstore"
 
 export type KitName = "req-doc" | "dw-dev" | "data-analysis"
 
@@ -92,10 +88,6 @@ export function hashArgs(args: unknown): string {
   return crypto.createHash("sha1").update(JSON.stringify(stable(args ?? {}))).digest("hex").slice(0, 16)
 }
 
-export function eventsPath(root: string, runId: string | null): string {
-  return runId ? path.join(runRoot(root, runId), "events.jsonl") : path.join(procsRoot(root), "events.jsonl")
-}
-
 function textOf(result: ToolResult | undefined): string {
   if (typeof result === "string") return result
   if (result && typeof result === "object" && typeof (result as { output?: unknown }).output === "string") {
@@ -140,27 +132,6 @@ function runIdFromOutput(text: string): string | null {
   return null
 }
 
-function appendEvent(root: string, event: Omit<ToolEvent, "attempt">): number {
-  const file = eventsPath(root, event.runId)
-  let attempt = 1
-  updateText(file, (current) => {
-    const existing = current ? current.split("\n").filter((line) => line.trim() !== "") : []
-    attempt =
-      1 +
-      existing.filter((line) => {
-        try {
-          const item = JSON.parse(line) as Partial<ToolEvent>
-          return item.tool === event.tool && item.argsHash === event.argsHash && (item.runId ?? null) === event.runId
-        } catch {
-          return false
-        }
-      }).length
-    const prefix = current && !current.endsWith("\n") ? `${current}\n` : (current ?? "")
-    return `${prefix}${JSON.stringify({ ...event, attempt })}\n`
-  })
-  return attempt
-}
-
 export type ToolLike<Args extends z.ZodRawShape> = {
   description: string
   args: Args
@@ -199,6 +170,10 @@ export function instrumentTool<Args extends z.ZodRawShape>(
       } finally {
         const endedMs = Date.now()
         const runId = runIdFromArgs(args) ?? runIdFromOutput(info.text)
+        const argsHash = hashArgs(args)
+        const enabled = runstoreEnabled(kit)
+        // attempt 在写入前查一次：同 run + 同工具 + 同入参的既有条数 + 1
+        const attempt = enabled ? countToolCallAttempts(context.directory, { runId, tool: toolName, argsHash }) + 1 : 1
         const event = {
           schemaVersion: 1 as const,
           at: nowIso(),
@@ -208,8 +183,8 @@ export function instrumentTool<Args extends z.ZodRawShape>(
           sessionId: context.sessionID ?? null,
           messageId: context.messageID ?? null,
           agent: context.agent ?? null,
-          attempt: 1,
-          argsHash: hashArgs(args),
+          attempt,
+          argsHash,
           argBytes: Buffer.byteLength(JSON.stringify(args ?? {}), "utf8"),
           args: digestArgs(args),
           resultCode: info.resultCode,
@@ -219,13 +194,7 @@ export function instrumentTool<Args extends z.ZodRawShape>(
           endedAt: new Date(endedMs).toISOString(),
           durationMs: endedMs - startedMs,
         }
-        try {
-          // jsonl 计数仍是 attempt 的权威来源（语义不变），DB 复用同一值
-          event.attempt = appendEvent(context.directory, event)
-        } catch (error) {
-          console.warn(`[agentkit] events.jsonl 写入失败（${toolName}）：${error instanceof Error ? error.message : String(error)}`)
-        }
-        if (runstoreEnabled(kit)) {
+        if (enabled) {
           try {
             recordToolCall(context.directory, {
               runId: event.runId,

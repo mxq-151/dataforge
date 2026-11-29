@@ -479,7 +479,7 @@ function cappedList<T>(items: T[]): { items: T[]; total: number } {
 
 /**
  * 精简视图：名单 + 计数性信息 + 完整 gaps；不含字段明细、口径、任务拓扑。
- * 目的是把 req-context 返回体控制在 8KB 收窄线以内（大清单整份视图会被替换成截断提示）。
+ * 目的是把 onto-context 返回体控制在 8KB 收窄线以内（大清单整份视图会被替换成截断提示）。
  */
 export function summarizeDocView(view: DocView): Record<string, unknown> {
   const tables = cappedList(

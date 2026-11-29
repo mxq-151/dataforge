@@ -1,5 +1,5 @@
 ---
-description: S5.5 证据复核 subagent。只调 1 次 diag-check-evidence，读 findings/gate/upstream/scheduler/baseline，回传 pass/issues，不改写结论。
+description: S5.5 证据复核 subagent。只调 1 次 local-common-check-evidence，读 findings/gate/upstream/scheduler/baseline，回传 pass/issues，不改写结论。
 mode: subagent
 temperature: 0.1
 permission:
@@ -33,12 +33,12 @@ tools:
 | `upstreamEvidencePath` | 否 | `upstream.json`，不存在写 `none` |
 | `schedulerFindingsPath` | 否 | `scheduler-findings.json`，不存在写 `none` |
 | `baselinePath` | 否 | 仅 SLOW；不存在写 `none` |
-| 预算 | 是 | **1 次调用**：只调 `diag-check-evidence`，其余靠读文件 |
+| 预算 | 是 | **1 次调用**：只调 `local-common-check-evidence`，其余靠读文件 |
 
 ## 执行步骤
 
 1. 读派发块列出的文件；`none` 视为不存在，不要报错。
-2. 调用**一次** `diag-check-evidence({ runId, strict:false })`。
+2. 调用**一次** `local-common-check-evidence({ runId, strict:false })`。
    - 它会对引擎 findings 与 `scheduler-findings.json` 一起复核，并写 `audit.json`。
    - 已存在 `audit.json` 时也重新调用一次，确保复核基于当前 findings。
 3. `mode=SLOW` 时，按下面的清单补充人工判定（不调用额外工具）。
@@ -99,7 +99,7 @@ tools:
 
 ## 硬约束
 
-1. 只调 1 次 `diag-check-evidence`；不重跑日志、指标、上游或调度工具。
+1. 只调 1 次 `local-common-check-evidence`；不重跑日志、指标、上游或调度工具。
 2. 不修改 `findings.json` / `scheduler-findings.json` / `upstream.json`。
 3. 不重写 verdict，不新增证据，不替编排器裁决。
 4. issues 必须带 checker 前缀；调度侧 issues 带 `SCHEDULER_`。

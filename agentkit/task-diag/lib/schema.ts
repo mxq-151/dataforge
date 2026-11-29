@@ -139,7 +139,7 @@ export type CapabilityReport = z.infer<typeof CapabilityReportSchema>
 /**
  * 引擎 agent 只能看到「逻辑通道」：id / status / stream / coverage。
  * 存储后端、采集方式、配置键、指标目录属于运维细节，只写入 capabilities.full.json，
- * 由 diag-save-report 在渲染报告时确定性合并，避免污染 agent 的推理。
+ * 由 local-diag-save-report 在渲染报告时确定性合并，避免污染 agent 的推理。
  */
 export const AgentChannelSchema = z.object({
   id: z.string().min(1),
@@ -404,7 +404,7 @@ export const ReportSchema = z.object({
 })
 export type Report = z.infer<typeof ReportSchema>
 
-// ── 报告渲染（唯一实现，diag-save-report 与 diag-unsupported-report 共用）──
+// ── 报告渲染（唯一实现，local-diag-save-report 与 local-diag-unsupported-report 共用）──
 function cell(text: unknown): string {
   const value = text === null || text === undefined ? "" : String(text)
   return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ")

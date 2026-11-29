@@ -19,7 +19,7 @@ export async function loadForTool(options: LoadModelOptions = {}): Promise<Loade
  * 按 run 记录的 modelVersion 与检索范围重新装载，保证同一 run 内不漂移：
  * - S0 检索收敛后 run.json 里钉的是 assetIds，重载只按 id 读详情，不重新检索；
  * - 旧路径（keyword/全量）保持 keyword 重放；
- * - S0 的检索摘要与非阻断告警一并并回，req-context/审查仍能复述「命中依据与缺口」。
+ * - S0 的检索摘要与非阻断告警一并并回，onto-context/审查仍能复述「命中依据与缺口」。
  */
 export async function loadFromRun(root: string, state: ReqRunState): Promise<LoadedModel> {
   void root

@@ -11,20 +11,20 @@
 
 | 工具 | v1 端点 | 说明 |
 |---|---|---|
-| `diag-capabilities` | `POST /api/telemetry/v1/metrics/query`（`mode=catalog`）<br>`POST /api/telemetry/v1/logs/query`（64 字节配置探测） | 目录（含 `metricSemantics[]` / `engineEvidence[]`）+ 日志通道探测，产出能力表、DS 共享通道与作用域票据 |
-| `diag-resolve-target` | `POST /api/telemetry/v1/metadata/query`（`scope=targets`） | 显式 applicationId / jobId 直接 exact；任务名精确优先、必要时模糊，歧义返回 D02；只有 taskInstanceId + taskType 时推导引擎 |
-| `diag-upstream-context` | 无 | 只落目标与缺口；DS 任务日志已改为共享通道，不再写成接口缺失 |
-| `diag-collect-logs` | `POST /api/telemetry/v1/logs/query` | `dataType` + `stream` + `target` + `ref`；支持引擎通道与 `ds-task-*` 共享通道；遇到校验器日志会确定性抽取 `gate.json` |
-| `diag-collect-task-definition` | `POST /api/telemetry/v1/schedule/task-definition/query` | 直查 DS 任务定义（不再依赖日志回显）：任务类型、`rawScript` / `sql`、Spark `mainClass`/`mainJar`/`programParameters`/`deployMode`；返回前脱敏 |
-| `diag-collect-kafka-offsets` | `POST /api/telemetry/v1/metrics/query`（`range`，gauge） | topic / consumer group 位点，返回**窗口增量与逐分区增量**；绝对值是 topic 生命周期累计 |
-| `diag-trace-upstream` | `POST /api/telemetry/v1/lineage/query` | 原子血缘反查（主路径内嵌在 `diag-upstream-evidence`，不单独给编排器编排）；代理 Marquez：按 Hive 表分区 / Kafka topic / jfs 路径反查 producer job 与最近运行（`state`/`errorClass`/`errorMessage`/`startedAt`/`endedAt`）；`resolved` / `unresolved` / `backend_missing` 三态，缺口返回 D13 + `requirements[]` |
-| `diag-upstream-evidence` | （复合工作流：gate → lineage → instances → definition → producer log） | S1.7 确定性主路径，1 次编排动作产出 `upstream.json` + `ambiguities[]`；ambiguities 为空不派 `diag-upstream` 子 agent |
+| `tele-capabilities` | `POST /api/telemetry/v1/metrics/query`（`mode=catalog`）<br>`POST /api/telemetry/v1/logs/query`（64 字节配置探测） | 目录（含 `metricSemantics[]` / `engineEvidence[]`）+ 日志通道探测，产出能力表、DS 共享通道与作用域票据 |
+| `tele-resolve` | `POST /api/telemetry/v1/metadata/query`（`scope=targets`） | 显式 applicationId / jobId 直接 exact；任务名精确优先、必要时模糊，歧义返回 D02；只有 taskInstanceId + taskType 时推导引擎 |
+| `local-diag-upstream-context` | 无 | 只落目标与缺口；DS 任务日志已改为共享通道，不再写成接口缺失 |
+| `tele-logs` | `POST /api/telemetry/v1/logs/query` | `dataType` + `stream` + `target` + `ref`；支持引擎通道与 `ds-task-*` 共享通道；遇到校验器日志会确定性抽取 `gate.json` |
+| `tele-task-definition` | `POST /api/telemetry/v1/schedule/task-definition/query` | 直查 DS 任务定义（不再依赖日志回显）：任务类型、`rawScript` / `sql`、Spark `mainClass`/`mainJar`/`programParameters`/`deployMode`；返回前脱敏 |
+| `tele-kafka-offsets` | `POST /api/telemetry/v1/metrics/query`（`range`，gauge） | topic / consumer group 位点，返回**窗口增量与逐分区增量**；绝对值是 topic 生命周期累计 |
+| `tele-lineage` | `POST /api/telemetry/v1/lineage/query` | 原子血缘反查（主路径内嵌在 `tele-upstream`，不单独给编排器编排）；代理 Marquez：按 Hive 表分区 / Kafka topic / jfs 路径反查 producer job 与最近运行（`state`/`errorClass`/`errorMessage`/`startedAt`/`endedAt`）；`resolved` / `unresolved` / `backend_missing` 三态，缺口返回 D13 + `requirements[]` |
+| `tele-upstream` | （复合工作流：gate → lineage → instances → definition → producer log） | S1.7 确定性主路径，1 次编排动作产出 `upstream.json` + `ambiguities[]`；ambiguities 为空不派 `diag-upstream` 子 agent |
 | `diag-get-baseline` | （待实现，端点未定） | S1.8 SLOW baseline（仅 `mode=SLOW`）：同任务历史耗时 P50/P99 与同环比、同时段资源水位与下游延迟基线，产出 `baseline.json`。**当前无实现**：不可用时按 `BASELINE_MISSING` 降级、`baselinePath=none`，不得用日志/指标临时拼基线 |
-| `diag-list-instances` | `POST /api/telemetry/v1/schedule/instances/query` | 按工作流名/任务名/状态/时间窗检索 DS 实例；给 `matchProducerEndedAt` 时按 `endTime` 最近且排除校验任务确定性选实例；接口不可用返回 D13 |
-| `diag-check-evidence` | 无（读 `findings.json` / `gate.json` / `upstream.json`） | 证据充分性复核：UPSTREAM 必须指到生产任务实例、分区缺失不得归 CODE、单快照不得判停止 |
-| `diag-collect-exceptions` | `POST /api/telemetry/v1/exceptions/query` | Flink `exception_summary`；按 `ref.jobId` 取结构化异常，不拍平成日志行 |
-| `diag-collect-runtime` | `POST /api/telemetry/v1/metrics/query`（`instant`） | 仅 spark / flink；按 `metricSemantics[]` 解析指标所属组件（Spark JVM 在 `spark.shs`） |
-| `diag-compare` | `POST /api/telemetry/v1/metrics/query`（`range` + `rate`） | 只对 counter 发 `rate=true`；gauge / 类型未知自动降级为原值并标注 `rateFallback` |
+| `tele-instances` | `POST /api/telemetry/v1/schedule/instances/query` | 按工作流名/任务名/状态/时间窗检索 DS 实例；给 `matchProducerEndedAt` 时按 `endTime` 最近且排除校验任务确定性选实例；接口不可用返回 D13 |
+| `local-common-check-evidence` | 无（读 `findings.json` / `gate.json` / `upstream.json`） | 证据充分性复核：UPSTREAM 必须指到生产任务实例、分区缺失不得归 CODE、单快照不得判停止 |
+| `tele-exceptions` | `POST /api/telemetry/v1/exceptions/query` | Flink `exception_summary`；按 `ref.jobId` 取结构化异常，不拍平成日志行 |
+| `tele-metrics` | `POST /api/telemetry/v1/metrics/query`（`instant`） | 仅 spark / flink；按 `metricSemantics[]` 解析指标所属组件（Spark JVM 在 `spark.shs`） |
+| `tele-compare` | `POST /api/telemetry/v1/metrics/query`（`range` + `rate`） | 只对 counter 发 `rate=true`；gauge / 类型未知自动降级为原值并标注 `rateFallback` |
 | 指标数据 | `POST /api/telemetry/v1/metrics/query`（`instant/range/catalog`） | 目录新增 `metricSemantics[]`；未知指标返回 typed `METRIC_NOT_EXPOSED`，不是 400 |
 | 作业配置 | `POST /api/telemetry/v1/metadata/query`（`scope=config`） | Spark 走 spark-shs provider，`ref.applicationId` 必填 |
 
@@ -34,7 +34,7 @@
 |---|---|---|
 | 引擎归因 | 引擎 agent（diag-spark / diag-flink / …） | `findings.json` |
 | DS 调度归因 | `diag-scheduler`（条件触发，≤6 次） | `scheduler-findings.json` |
-| 上游事实 | `diag-upstream-evidence`（主路径）/ `diag-upstream`（歧义兜底，≤4 次） | `upstream.json`（不进 verdict） |
+| 上游事实 | `tele-upstream`（主路径）/ `diag-upstream`（歧义兜底，≤4 次） | `upstream.json`（不进 verdict） |
 | 跨域融合 | 编排器只排序并列，不写 rootCause；冲突并列标注 | — |
 
 ## 子 agent 清单
@@ -116,7 +116,7 @@ serviceType → componentId → hostId → dataTypeId (+ stream)
 能力表分两层，避免 agent 看到运维实现：
 
 - `capabilities.json`：agent 逻辑视图（通道 id/status/stream/coverage、指标族、逻辑缺口），约 3–4 KB；
-- `capabilities.full.json`：运维/报告完整表（backend、`requirements[]`、`metricSemantics[]`），由 `diag-save-report` 在报告层确定性合并缺口。
+- `capabilities.full.json`：运维/报告完整表（backend、`requirements[]`、`metricSemantics[]`），由 `local-diag-save-report` 在报告层确定性合并缺口。
 
 仍需后端补齐的能力：
 
@@ -125,7 +125,7 @@ serviceType → componentId → hostId → dataTypeId (+ stream)
 | YARN 运行中容器日志（未挂盘） | 聚合未完成时需回退 NM 本地目录 | 配置 `telemetry.backends.yarn[].node-log-root`，或开启日志聚合 |
 | Spark SHS 文本日志 | `/logs` 返回事件日志 zip | 用 local-disk / ES 采集文本日志 |
 | Doris / ClickHouse / StarRocks 慢查询 | Doris 已实现；其余仍是 `declared_not_implemented` | 实现对应 slowquery 后端或配置 local-disk slowquery 源 |
-| Hudi timeline / compaction | 服务端无 Hudi 元数据接口，Hudi 未登记为可诊断引擎 | 新增 Hudi probe 并登记引擎画像；当前 hudi / pulsar 任务走 `diag-unsupported-report` |
+| Hudi timeline / compaction | 服务端无 Hudi 元数据接口，Hudi 未登记为可诊断引擎 | 新增 Hudi probe 并登记引擎画像；当前 hudi / pulsar 任务走 `local-diag-unsupported-report` |
 | StarRocks 真实环境 | 未部署 | 部署后配置对应日志源与指标端点 |
 | **Spark 结构化执行细节** | 无 event log / stage / executor 结构接口 | SHS REST（stage/task/executor）或解析 event log；当前只能用文本日志 + 指标 |
 | DS `stderr` 通道 | 返回内容与 stdout 相同，不能当独立证据 | 修正 `DsApiLogBackend` 的 stream 映射 |
@@ -158,8 +158,8 @@ DIAG_SMOKE=1 npx vitest run agentkit/task-diag/lib/live-smoke.tmp.test.ts
 - `DATAFORGE_API_HOST` 缺省 `http://127.0.0.1:8082`（All-in-One 容器端口；直接运行后端是 8083，显式注入即可）；
   `DATAFORGE_AUTH_TOKEN` 缺省读 `/tmp/df_token`。
 - 期望全部通过：目录可读、未命中任务名返回 typed 结果（不 500）、DS 通道可达、
-  `diag-capabilities` 落 scope 票据、`diag-list-instances` 走 scope 检索、
-  `diag-resolve-target` 未命中给明确缺口。
+  `tele-capabilities` 落 scope 票据、`tele-instances` 走 scope 检索、
+  `tele-resolve` 未命中给明确缺口。
 - 血缘断言分两阶段（验证「集群注册表动态装配」对诊断链路的作用）：
   - 未注册 marquez 集群：`lineage/query` 返回 typed 缺口（requirements 指到
     `telemetry.lineage.marquez.base-url`），`backend.selected=null`；

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import saveReport from "../tool/diag-save-report"
+import saveReport from "../tool/local-diag-save-report"
 import { FindingSchema, type Finding } from "./schema"
 
 const RUN_ID = "r-scheduler-report"
@@ -93,7 +93,7 @@ function setupRun(): { root: string; runDir: string } {
   return { root, runDir }
 }
 
-describe("diag-save-report 分列 DS 侧结论", () => {
+describe("local-diag-save-report 分列 DS 侧结论", () => {
   it("报告正文含『来源：diag-scheduler』段落，JSON 带 scheduler 段与冲突标注", async () => {
     const { root } = setupRun()
     const raw = await saveReport.execute({ runId: RUN_ID } as never, { directory: root } as never)

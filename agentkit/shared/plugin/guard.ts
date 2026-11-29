@@ -18,7 +18,7 @@
  * - 代码/DDL（code|ddl/**.{sql,py,scala,java}）：拒绝含 `$[`；整文件写入时缺代码头必填键直接拦截；
  * - .git / node_modules / 越界路径：拒绝写；
  * - 其余路径（代码、DDL、诊断产物、analysis/ 等）：放行——各套件用工具层与 prompt 约束自己的产物域。
- * - 业务工具参数（req-* / dw-* / ana-* / diag-* / bld-*）：拦截 schema 外的多余字段——
+ * - 业务工具参数（req-* / dw-* / ana-* / diag-* / onto-* / tele-*）：拦截 schema 外的多余字段——
  *   opencode 把模型原始实参直接透传给 execute（zod schema 只生成工具描述，不做运行时 strip），
  *   多余字段会被静默忽略导致模型反复空转；这里在 execute.before 显式拒绝并回传 expected。
  *
@@ -46,47 +46,30 @@ const SHELL_TOOLS = new Set(["bash", "shell"])
  * 在 execute.before 拦下来，把 expected 回给模型，一次改对。
  */
 const TOOL_ARGS: Record<string, readonly string[]> = {
-  "req-model": ["businessName", "requirement", "keywords", "modelVersion", "keyword", "cluster", "database"],
-  "req-context": ["runId", "detail"],
+  "onto-retrieve": ["businessName", "requirement", "keywords", "modelVersion", "keyword", "cluster", "database"],
+  "onto-context": ["runId", "detail"],
   "req-render": ["runId", "dryRun"],
   "req-validate": ["runId", "checkGraph"],
-  "req-artifact": ["runId", "kind"],
-  "req-query": ["query", "limit"],
-  "req-requirement": ["requirementId", "includeDocument"],
+  "onto-graph-check": ["query", "limit"],
   "req-finalize": ["runId", "allowPartial"],
-  "dw-dataset": ["projectKey", "req", "domainCode", "publishVersion"],
-  "dw-check": ["runId", "checkGraph"],
-  "dw-contract": ["runId", "dryRun"],
-  "dw-ddl": ["runId", "dryRun"],
-  "dw-spec": ["runId", "dryRun"],
-  "dw-finalize": ["runId"],
-  "dw-reopen": ["runId", "approver", "reason"],
-  "ana-dataset": ["projectKey", "question", "publishVersion", "analysisType"],
-  "ana-term": ["query", "domainCode", "locale"],
-  "ana-search": ["runId", "query", "types", "domainCode", "limit"],
-  "ana-metric": ["runId", "ref"],
-  "ana-query": ["query", "projectKey", "runId", "limit"],
-  "ana-compose-sql": ["runId", "metricCodes", "dimensions", "timeField", "timeWindowStart", "timeWindowEnd", "filter", "limit"],
-  "ana-report": ["runId", "analysisType", "conclusions", "caveats"],
-  "ana-finalize": ["runId"],
-  "diag-budget": ["runId", "action", "calls", "bytes", "label"],
-  "diag-capabilities": ["engine", "mode", "cluster", "runId", "target"],
-  "diag-check-evidence": ["runId", "strict"],
-  "diag-collect-config": ["runId", "keys", "sections"],
-  "diag-collect-exceptions": ["runId", "componentId", "maxExceptions", "maxConcurrentExceptions", "includeStackTraces"],
-  "diag-collect-kafka-offsets": ["runId", "topic", "group", "timeRange", "step"],
-  "diag-collect-logs": ["runId", "channelId", "ref", "hostId", "keyword", "keywords", "excludeKeywords", "matchMode", "regex", "caseSensitive", "timeRange", "focusLevels", "maxBytes", "limit"],
-  "diag-collect-runtime": ["runId", "metrics", "families", "time"],
-  "diag-collect-task-definition": ["runId", "taskInstanceId", "taskCode", "taskName", "projectCode", "workflowInstanceId", "workflowDefinitionCode"],
-  "diag-compare": ["runId", "metric", "timeRange", "step", "labelMatchers", "rate"],
-  "diag-list-instances": ["runId", "mode", "taskName", "workflowName", "projectCode", "state", "timeRange", "matchProducerEndedAt", "excludeTaskNamePattern", "limit"],
-  "diag-record-evidence": ["runId", "kind", "step", "dedupeKey", "payload", "finding"],
-  "diag-resolve-target": ["taskInstanceId", "integrationTaskId", "applicationId", "jobId", "engine", "taskType", "deployMode", "cluster", "taskName", "timeRange"],
-  "diag-save-report": ["runId", "extraUnknowns", "nextSteps"],
-  "diag-trace-upstream": ["runId", "datasetType", "datasetName", "partition", "maxHops"],
-  "diag-unsupported-report": ["engine", "mode", "runId", "cluster", "taskName", "taskRef", "reason"],
-  "diag-upstream-context": ["runId"],
-  "diag-upstream-evidence": ["runId", "datasetType", "datasetName", "partition", "upstreamWriterHint", "upstreamTaskInstanceId", "skipProducerLog"],
+  "local-common-budget": ["runId", "action", "calls", "bytes", "label"],
+  "tele-capabilities": ["engine", "mode", "cluster", "runId", "target"],
+  "local-common-check-evidence": ["runId", "strict"],
+  "tele-config": ["runId", "keys", "sections"],
+  "tele-exceptions": ["runId", "componentId", "maxExceptions", "maxConcurrentExceptions", "includeStackTraces"],
+  "tele-kafka-offsets": ["runId", "topic", "group", "timeRange", "step"],
+  "tele-logs": ["runId", "channelId", "ref", "hostId", "keyword", "keywords", "excludeKeywords", "matchMode", "regex", "caseSensitive", "timeRange", "focusLevels", "maxBytes", "limit"],
+  "tele-metrics": ["runId", "metrics", "families", "time"],
+  "tele-task-definition": ["runId", "taskInstanceId", "taskCode", "taskName", "projectCode", "workflowInstanceId", "workflowDefinitionCode"],
+  "tele-compare": ["runId", "metric", "timeRange", "step", "labelMatchers", "rate"],
+  "tele-instances": ["runId", "mode", "taskName", "workflowName", "projectCode", "state", "timeRange", "matchProducerEndedAt", "excludeTaskNamePattern", "limit"],
+  "local-common-record-evidence": ["runId", "kind", "step", "dedupeKey", "payload", "finding"],
+  "tele-resolve": ["taskInstanceId", "integrationTaskId", "applicationId", "jobId", "engine", "taskType", "deployMode", "cluster", "taskName", "timeRange"],
+  "local-diag-save-report": ["runId", "extraUnknowns", "nextSteps"],
+  "tele-lineage": ["runId", "datasetType", "datasetName", "partition", "maxHops"],
+  "local-diag-unsupported-report": ["engine", "mode", "runId", "cluster", "taskName", "taskRef", "reason"],
+  "local-diag-upstream-context": ["runId"],
+  "tele-upstream": ["runId", "datasetType", "datasetName", "partition", "upstreamWriterHint", "upstreamTaskInstanceId", "skipProducerLog"],
 }
 
 /** 返回参数违规信息：多余字段列表 + expected 清单；合法工具且参数干净返回 null。 */
@@ -252,7 +235,7 @@ export default {
           if (relative && CONTRACT_RE.test(relative) && isDwdContractFrozen(directory)) {
             throw new Error(
               `[CONTRACT-FROZEN] 契约已冻结（G3 passed），禁止写入：${target}\n`
-              + "唯一合法通道：dw-reopen --approver <name> --reason \"...\"（人工审批）后重新裁决 G3。",
+              + "唯一合法通道：local-dw-reopen --approver <name> --reason \"...\"（人工审批）后重新裁决 G3。",
             )
           }
           if (relative && CODE_RE.test(relative)) {

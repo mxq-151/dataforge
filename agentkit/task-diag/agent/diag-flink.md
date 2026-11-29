@@ -55,7 +55,7 @@ tools:
 | `flink-task-log` | 任务日志 | stdout | Flink 任务输出 |
 | `ds-task-stdout` / `ds-task-stderr` | 共享调度日志 | stdout/stderr | 调度侧任务日志；标 `ds-shared` |
 
-结构化异常走 `diag-collect-exceptions`，不占用日志通道。是否可用只看能力视图。
+结构化异常走 `tele-exceptions`，不占用日志通道。是否可用只看能力视图。
 
 ## 降级链
 
@@ -63,9 +63,9 @@ tools:
 
 ## FAILED 取证顺序
 
-1. `diag-collect-exceptions({ runId })`：先拿 `exceptionName`、`rootCause`、`taskName`、栈帧。
-2. `diag-collect-config`：取 JM/TM 内存、parallelism、checkpoint interval、state backend；缺失键表示默认值。
-3. `diag-collect-runtime`：`families:["failures","checkpoint"]`，确认作业状态与失败任务。
+1. `tele-exceptions({ runId })`：先拿 `exceptionName`、`rootCause`、`taskName`、栈帧。
+2. `tele-config`：取 JM/TM 内存、parallelism、checkpoint interval、state backend；缺失键表示默认值。
+3. `tele-metrics`：`families:["failures","checkpoint"]`，确认作业状态与失败任务。
 4. 摘要为空或不足，且 JM/TM 通道 available → 再取原始日志，按异常类名定向搜索。
 5. 仍不足时用共享调度日志看提交/退出信息。
 6. 都没有时只能 L2/L3，并把缺口写进 `gaps`。
@@ -77,8 +77,8 @@ tools:
 `diag-get-baseline` 当前未实现，禁止调用；只读已有 `baseline.json`，没有就按上述降级处理。
 
 1. 读 baseline，确定慢的分位对比。
-2. `diag-collect-runtime`：`families:["backpressure","checkpoint","jvm_gc","throughput"]`。
-3. `diag-compare` 只对 counter 计算增量；gauge 退回原值时接受并标注。
+2. `tele-metrics`：`families:["backpressure","checkpoint","jvm_gc","throughput"]`。
+3. `tele-compare` 只对 counter 计算增量；gauge 退回原值时接受并标注。
 4. checkpoint/背压指标指到具体 vertex 后，才定向取 TM 日志。
 5. 共享调度日志只补充调度侧耗时，不能解释 Flink 内部瓶颈。
 6. topN：按 vertex 背压时间与 checkpoint 对齐时间排序，取前 3 写入结论。
@@ -144,7 +144,7 @@ tools:
 
 `phase` 取值：`SUBMIT` / `DEPLOY` / `RUNNING` / `CHECKPOINT` / `SINK` / `UNKNOWN`。
 
-`diag-record-evidence({ runId, kind:"findings", finding:{...} })`。
+`local-common-record-evidence({ runId, kind:"findings", finding:{...} })`。
 
 正常结论示例：
 

@@ -53,7 +53,7 @@ tools:
 | `kafka-controller-log` | 服务日志 | stdout | controller 文本日志 |
 | `ds-task-stdout` / `ds-task-stderr` | 共享调度日志 | stdout/stderr | 调度侧任务日志；标 `ds-shared` |
 
-位点证据走 `diag-collect-kafka-offsets`，不属于日志通道。
+位点证据走 `tele-kafka-offsets`，不属于日志通道。
 
 ## 降级链
 
@@ -61,7 +61,7 @@ tools:
 
 ## FAILED 取证顺序
 
-1. `kafka-broker-log` available → `diag-collect-logs`，`focusLevels:["FATAL","ERROR","WARN"]`。
+1. `kafka-broker-log` available → `tele-logs`，`focusLevels:["FATAL","ERROR","WARN"]`。
 2. 按错误文本归类：副本 / 网络 / 磁盘 / GC。
 3. 无命中再取 `kafka-controller-log`。
 4. 仍无命中且共享通道可用 → 调度侧退出信息。
@@ -74,7 +74,7 @@ tools:
 `diag-get-baseline` 当前未实现，禁止调用；只读已有 `baseline.json`，没有就按上述降级处理。
 
 1. 先声明限制：Kafka 的慢通常是积压，而积压需要 lag 数据，当前拿不到。
-2. 需要位点趋势时才调用 `diag-collect-kafka-offsets`；只引用 `delta` 与 `perPartition`。
+2. 需要位点趋势时才调用 `tele-kafka-offsets`；只引用 `delta` 与 `perPartition`。
 3. 再查 broker 侧 GC、网络、副本追赶日志。
 4. 结论 L3；`unknowns` 写明缺少 lag 与 ISR 通道。
 5. topN：按 `perPartition` 增量排序取前 3；无 lag 数据时标注 topN 不可得。
@@ -145,7 +145,7 @@ tools:
 
 `phase` 取值：`PRODUCE` / `REPLICATE` / `CONSUME` / `CONTROLLER` / `DISK` / `UNKNOWN`。
 
-`diag-record-evidence({ runId, kind:"findings", finding:{...} })`。
+`local-common-record-evidence({ runId, kind:"findings", finding:{...} })`。
 
 正常结论示例：
 

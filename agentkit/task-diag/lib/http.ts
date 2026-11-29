@@ -1,11 +1,11 @@
 /**
  * task-diag 的 HTTP 兼容层。
  *
- * 传输实现已上移到 `agentkit/shared/lib/http.ts`；本文件只保留 D 段错误语义，
- * 避免 task-diag 的工具与测试感知迁移：
- * - 共享层抛出带 `kind` 的 HttpError；
- * - 这里把 bad_request 映射到 D07，其余映射到 D09（保持原有行为）；
- * - DiagError 仍是 task-diag 的领域错误类型，供工具与预算使用。
+ * 传输实现与 toolOk/toolFail 等工具出口都在 `agentkit/shared/lib/http.ts`（工具直接
+ * 从那里导入）；本文件只保留 task-diag 的领域错误协议：
+ * - DiagError 是 task-diag 的领域错误类型，供工具与预算使用；
+ * - 共享层抛出带 `kind` 的 HttpError，这里把 bad_request 映射到 D07，其余映射到 D09；
+ * - apiHost 缺失时抛 DiagError（保留旧行为，不抛共享层的 HttpError）。
  */
 import { CODES } from "./constants"
 import {
@@ -14,17 +14,6 @@ import {
   requestJson as sharedRequestJson,
   toolFail as sharedToolFail,
   type HttpFailureKind,
-  type RequestOptions,
-} from "../../shared/lib/http"
-
-export {
-  SUCCESS_CODE,
-  authToken,
-  buildQuery,
-  hasApiAccess,
-  toolFail,
-  toolOk,
-  type QueryValue,
   type RequestOptions,
 } from "../../shared/lib/http"
 

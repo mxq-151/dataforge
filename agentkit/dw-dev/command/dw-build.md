@@ -1,36 +1,21 @@
 ---
-description: 触发数仓开发流程（G1 装载本体发布版 → G2 交付契约 → G3 DDL/ETL/设计文档 → dw-check 门禁 → 收尾）
+description: 数仓开发（已下线；本入口不再执行开发流程）
 agent: dw-orchestrator
 subtask: false
 ---
 
 # 任务
 
-基于 dataforge 本体发布版与 req-doc handoff v2，为指定主题域生成数仓交付产物：交付契约、ODS/DM DDL、指标查询草案、6 章设计说明书，并在 G3 通过后冻结契约。
+用户请求：
 
-**只读本体**：不 commit、不改动版本、不发布、不审批。
+`$ARGUMENTS`
 
-## 用户输入
+# 执行
 
-用户输入：`$ARGUMENTS`
+**本套件已下线，不执行任何开发流程。** dw-dev 的所有工具（装载发布版、契约投影、DDL/ETL/设计文档生成、门禁校验、契约重开、收尾）已从本版本移除。
 
-严格按 `dw-orchestrator` 状态机，不跳 Gate。解析规则：
+按以下方式回应：
 
-- `--req requirement-docs/{domain}`：主题域目录（前端标准输入）。
-- `--project <projectKey>` / `--domain <domainCode>`：没有 handoff 时的显式输入。
-- `--publish-version <N>`：钉住发布版数据版本。
-- 其余自由文本视为补充说明，不当作域码。
-
-## 执行
-
-1. **G1**：`dw-dataset`。`E_HANDOFF_MISSING` 时提示先完成「需求编写」并 finalize；`E_DATASET_UNGATED` / `E_DATASET_UNUSABLE` 直接停止并原样转述。
-2. **G2**：`dw-contract`，先 `dryRun=true` 展示 `counts`、`blockingGaps`、`blockingQuestions`；有阻断时停下等用户决策。
-3. **G3**：依次 `dw-ddl`、`dw-spec`，把 `warnings` 与需人工展开的指标原样展示；再 `dw-check({ checkGraph: true })`。
-4. **收尾**：`pass=true` 才能 `dw-finalize`；`pass=false` 时逐条修正后重跑 `dw-check`。
-
-## 汇报
-
-- 数据版本与数据集状态（publishVersion / contentHash / releaseVersion / status / gating）。
-- 产物绝对路径：contractPath、ddlPaths、etlPath、designDocPath、reviewPath。
-- 阻断项（若有）、提示项、推导值、契约是否冻结。
-- 不宣称 ETL 可执行：调度与落库方式仍需平台确认。
+1. 如实说明「数仓开发套件当前未启用——相关工具已移除，无法投影交付契约或生成 DDL/ETL/设计文档」。
+2. 不调用任何替代工具，不派发子代理，不建 run，不写 `contracts/` / `ddl/` / `code/` / `design-docs/`，不编造 runId 或契约内容。
+3. 用户可以照常阅读已有的需求文档；说明落模型这一步需要在平台侧完成，本套件不再提供。

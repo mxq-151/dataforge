@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { z } from "zod"
 import type { ToolContext } from "@opencode-ai/plugin"
 import { toolFail, toolOk } from "./http"
-import { digestArgs, eventsPath, hashArgs, instrumentTool, type ToolEvent } from "./events"
-import { procsRoot, runRoot } from "./procs"
+import { digestArgs, hashArgs, instrumentTool } from "./events"
+import { listToolCalls } from "./runstore"
 
 let home: string
 let root: string
@@ -26,13 +26,9 @@ function context(overrides: Partial<ToolContext> = {}): ToolContext {
   }
 }
 
-function readEvents(file: string): ToolEvent[] {
-  if (!fs.existsSync(file)) return []
-  return fs
-    .readFileSync(file, "utf8")
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .map((line) => JSON.parse(line) as ToolEvent)
+/** 事件唯一落点是 runstore 的 tool_calls 表；按 runId（可空）读取。 */
+function readEvents(runId: string | null) {
+  return listToolCalls(root, runId)
 }
 
 beforeEach(() => {
@@ -49,8 +45,8 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
 })
 
-describe("instrumentTool：事件落盘", () => {
-  it("成功调用写入 run 目录，字段齐全", async () => {
+describe("instrumentTool：事件落库", () => {
+  it("成功调用写入 tool_calls，字段齐全", async () => {
     const def = {
       description: "测试工具",
       args: { runId: z.string().optional(), sql: z.string().optional() },
@@ -59,13 +55,10 @@ describe("instrumentTool：事件落盘", () => {
     const wrapped = instrumentTool("req-doc", "req-demo", def)
     await wrapped.execute({ runId: "req-1", sql: "select 1" }, context())
 
-    const file = eventsPath(root, "req-1")
-    expect(file).toBe(path.join(runRoot(root, "req-1"), "events.jsonl"))
-    const events = readEvents(file)
+    const events = readEvents("req-1")
     expect(events).toHaveLength(1)
     const event = events[0]
     expect(event).toMatchObject({
-      schemaVersion: 1,
       kit: "req-doc",
       tool: "req-demo",
       runId: "req-1",
@@ -77,6 +70,7 @@ describe("instrumentTool：事件落盘", () => {
       ok: true,
     })
     expect(event.argBytes).toBe(Buffer.byteLength(JSON.stringify({ runId: "req-1", sql: "select 1" }), "utf8"))
+    expect(event.args).toMatchObject({ runId: "req-1" })
     expect(event.resultBytes).toBeGreaterThan(0)
     expect(Date.parse(event.startedAt)).toBeLessThanOrEqual(Date.parse(event.endedAt))
     expect(event.durationMs).toBeGreaterThanOrEqual(0)
@@ -90,13 +84,12 @@ describe("instrumentTool：事件落盘", () => {
       args: { runId: z.string().optional(), domain: z.string().optional() },
       execute: async () => toolOk({}),
     }
-    const wrapped = instrumentTool("dw-dev", "dw-demo", def)
-    await wrapped.execute({ runId: "dw-1", domain: "a" }, context())
-    await wrapped.execute({ runId: "dw-1", domain: "a" }, context())
-    await wrapped.execute({ runId: "dw-1", domain: "b" }, context())
+    const wrapped = instrumentTool("req-doc", "req-retry-demo", def)
+    await wrapped.execute({ runId: "req-retry", domain: "a" }, context())
+    await wrapped.execute({ runId: "req-retry", domain: "a" }, context())
+    await wrapped.execute({ runId: "req-retry", domain: "b" }, context())
 
-    const events = readEvents(eventsPath(root, "dw-1"))
-    expect(events.map((event) => event.attempt)).toEqual([1, 2, 1])
+    expect(readEvents("req-retry").map((event) => event.attempt)).toEqual([1, 2, 1])
   })
 
   it("toolFail 记录错误码，成功标记为 false", async () => {
@@ -105,10 +98,10 @@ describe("instrumentTool：事件落盘", () => {
       args: { runId: z.string() },
       execute: async () => toolFail("E_RUN_NOT_FOUND", "未找到 run"),
     }
-    const wrapped = instrumentTool("data-analysis", "ana-demo", def)
-    await wrapped.execute({ runId: "AN-1" }, context())
+    const wrapped = instrumentTool("req-doc", "req-fail-demo", def)
+    await wrapped.execute({ runId: "req-fail" }, context())
 
-    const event = readEvents(eventsPath(root, "AN-1"))[0]
+    const event = readEvents("req-fail")[0]
     expect(event.ok).toBe(false)
     expect(event.resultCode).toBe("E_RUN_NOT_FOUND")
   })
@@ -122,15 +115,16 @@ describe("instrumentTool：事件落盘", () => {
       },
     }
     const wrapped = instrumentTool("req-doc", "req-boom", def)
-    await expect(wrapped.execute({ runId: "req-2" }, context())).rejects.toThrow("boom")
+    await expect(wrapped.execute({ runId: "req-boom" }, context())).rejects.toThrow("boom")
 
-    const event = readEvents(eventsPath(root, "req-2"))[0]
+    const event = readEvents("req-boom")[0]
     expect(event.resultCode).toBe("THROWN")
     expect(event.ok).toBe(false)
+    expect(event.error).toContain("boom")
     expect(event.resultBytes).toBe(Buffer.byteLength("boom", "utf8"))
   })
 
-  it("dataset 工具从结果顶层取 runId 并落到该 run 目录", async () => {
+  it("dataset 工具从结果顶层取 runId 并落到该 run", async () => {
     const def = {
       description: "测试工具",
       args: { projectKey: z.string() },
@@ -139,24 +133,35 @@ describe("instrumentTool：事件落盘", () => {
     const wrapped = instrumentTool("req-doc", "req-dataset-demo", def)
     await wrapped.execute({ projectKey: "proj" }, context())
 
-    const events = readEvents(eventsPath(root, "req-9"))
+    const events = readEvents("req-9")
     expect(events).toHaveLength(1)
     expect(events[0].runId).toBe("req-9")
   })
 
-  it("没有 runId 时落项目级 events.jsonl", async () => {
+  it("没有 runId 时 run_id 记为 NULL，仍可在项目级查到", async () => {
     const def = {
       description: "测试工具",
       args: { projectKey: z.string() },
       execute: async () => toolFail("E_INVALID_REQUEST", "缺少参数"),
     }
-    const wrapped = instrumentTool("dw-dev", "dw-preflight", def)
+    const wrapped = instrumentTool("req-doc", "req-preflight", def)
     await wrapped.execute({ projectKey: "proj" }, context())
 
-    const file = path.join(procsRoot(root), "events.jsonl")
-    const events = readEvents(file)
+    const events = readEvents(null)
     expect(events).toHaveLength(1)
     expect(events[0].runId).toBeNull()
+  })
+
+  it("未启用 runstore 的 kit 不落任何记录", async () => {
+    const def = {
+      description: "测试工具",
+      args: { runId: z.string() },
+      execute: async () => toolOk({}),
+    }
+    const wrapped = instrumentTool("dw-dev", "dw-ignored", def)
+    await wrapped.execute({ runId: "dw-1" }, context())
+
+    expect(readEvents("dw-1")).toHaveLength(0)
   })
 })
 

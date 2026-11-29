@@ -2,9 +2,9 @@ import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { it, expect } from "vitest"
-import capabilitiesTool from "../tool/diag-capabilities"
-import resolveTarget from "../tool/diag-resolve-target"
-import listInstances from "../tool/diag-list-instances"
+import capabilitiesTool from "../tool/tele-capabilities"
+import resolveTarget from "../tool/tele-resolve"
+import listInstances from "../tool/tele-instances"
 import { telemetryQuery, failureOf } from "../lib/telemetry"
 
 /**
@@ -108,7 +108,7 @@ runLive("lineage：注册表决定血缘后端是否可用", async () => {
   }
 })
 
-runLive("diag-resolve-target：未命中任务名给出 typed 失败", async () => {
+runLive("tele-resolve：未命中任务名给出 typed 失败", async () => {
   const root = mkdtempSync(join(tmpdir(), "diag-smoke-"))
   const result = parse(await resolveTarget.execute({ taskName: "__diag_smoke_no_such_task__" } as never, { directory: root } as never))
   // 无显式强引用且后端无该任务：必须 ok:false + 明确缺口，不能猜一条候选
@@ -118,14 +118,14 @@ runLive("diag-resolve-target：未命中任务名给出 typed 失败", async () 
   expect(code !== "" || message !== "").toBe(true)
 })
 
-runLive("diag-capabilities：spark 能力画像 + 作用域票据落盘", async () => {
+runLive("tele-capabilities：spark 能力画像 + 作用域票据落盘", async () => {
   const root = mkdtempSync(join(tmpdir(), "diag-smoke-"))
   const result = parse(await capabilitiesTool.execute({ engine: "spark", mode: "FAILED" } as never, { directory: root } as never))
   expect(result.ok).toBe(true)
   expect(String(result.runId ?? "")).not.toBe("")
 })
 
-runLive("diag-list-instances：走 scope 的实例检索不崩", async () => {
+runLive("tele-instances：走 scope 的实例检索不崩", async () => {
   const root = mkdtempSync(join(tmpdir(), "diag-smoke-"))
   const cap = parse(await capabilitiesTool.execute({ engine: "spark", mode: "FAILED" } as never, { directory: root } as never))
   expect(cap.ok).toBe(true)

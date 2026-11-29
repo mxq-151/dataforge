@@ -4,7 +4,7 @@
     "kitVersion": "1.1.1",
     "tools": [
       {
-        "name": "diag-budget",
+        "name": "local-common-budget",
         "description": "查询或扣减本次运行的预算（调用次数 / 扫描字节）。action=peek 只读；action=spend 扣减并在超限时返回 D05。",
         "args": [
           "runId",
@@ -21,7 +21,120 @@
         ]
       },
       {
-        "name": "diag-capabilities",
+        "name": "local-common-check-evidence",
+        "description": "S5.5：对 findings.json 做证据充分性复核。UPSTREAM 结论必须指到上游任务实例；分区缺失不得归为 CODE/ENV/CONFIG；单快照不得判断生产停止。返回 pass / issues，不改写结论。",
+        "args": [
+          "runId",
+          "strict"
+        ],
+        "returns": [
+          "auditPath",
+          "code",
+          "issues",
+          "message",
+          "note",
+          "ok",
+          "pass",
+          "requirements",
+          "runId"
+        ]
+      },
+      {
+        "name": "local-common-record-evidence",
+        "description": "把结构化产出落盘。kind=evidence 写证据包（按 channelKey 幂等）；kind=findings 写 findings.json（引擎 agent 专用，schema 校验）；kind=scheduler 写 scheduler-findings.json（diag-scheduler 专用，DS 侧归因唯一合法出口）；kind=upstream 写上游追溯结果；kind=handoff 写引擎交接包（通用能力；当前编排器不会产生交接包）。",
+        "args": [
+          "runId",
+          "kind",
+          "step",
+          "dedupeKey",
+          "payload",
+          "finding"
+        ],
+        "returns": [
+          "bytes",
+          "code",
+          "fromEngine",
+          "kind",
+          "level",
+          "message",
+          "note",
+          "ok",
+          "path",
+          "producerCount",
+          "reused",
+          "runId",
+          "status",
+          "to",
+          "usage"
+        ]
+      },
+      {
+        "name": "local-diag-save-report",
+        "description": "S6：读取 findings.json 渲染最终报告并落盘（{服务类型}/{作业标识}/*.md + *.json）。不得在参数里重述结论；结论级别超过引擎上限或置信度不足时会被确定性下调。",
+        "args": [
+          "runId",
+          "extraUnknowns",
+          "nextSteps"
+        ],
+        "returns": [
+          "ceiling",
+          "clampNotes",
+          "clamped",
+          "code",
+          "diagnosable",
+          "level",
+          "message",
+          "ok",
+          "reportJsonPath",
+          "reportPath",
+          "runId",
+          "scheduler"
+        ]
+      },
+      {
+        "name": "local-diag-unsupported-report",
+        "description": "兜底分支：为**未登记**的引擎类型生成「该类型不可诊断」报告（UNRESOLVED + 缺口清单）。已登记的七引擎不得调用本工具，应使用对应引擎 agent。",
+        "args": [
+          "engine",
+          "mode",
+          "runId",
+          "cluster",
+          "taskName",
+          "taskRef",
+          "reason"
+        ],
+        "returns": [
+          "agent",
+          "code",
+          "diagnosable",
+          "message",
+          "note",
+          "ok",
+          "registeredEngines",
+          "reportJsonPath",
+          "reportPath",
+          "runId"
+        ]
+      },
+      {
+        "name": "local-diag-upstream-context",
+        "description": "S1.5：记录目标与上游缺口。任务名解析由 S0 完成；这里只记录仍然缺失的 applicationId / jobId。全轮只需调用一次。",
+        "args": [
+          "runId"
+        ],
+        "returns": [
+          "budget",
+          "facts",
+          "gaps",
+          "note",
+          "ok",
+          "packPaths",
+          "runId",
+          "upstreamPath"
+        ]
+      },
+      {
+        "name": "tele-capabilities",
         "description": "S1：生成引擎能力画像并建立本次运行的作用域票据（scope.json）。一次调用完成：读目录 → 判断每条逻辑通道可用性 → 落 capabilities.json（agent 逻辑视图）/ capabilities.full.json（运维细节）/ target.json / scope.json / budget.json → 返回 runId。编排器必须先把 runId 交给对应引擎 agent。",
         "args": [
           "engine",
@@ -59,26 +172,50 @@
         ]
       },
       {
-        "name": "diag-check-evidence",
-        "description": "S5.5：对 findings.json 做证据充分性复核。UPSTREAM 结论必须指到上游任务实例；分区缺失不得归为 CODE/ENV/CONFIG；单快照不得判断生产停止。返回 pass / issues，不改写结论。",
+        "name": "tele-compare",
+        "description": "S2.3：取一段指标并计算每秒增量与样本。只有 spark/flink 的结构化指标支持；空结果必须如实报告，不能推断「无变化」。",
         "args": [
           "runId",
-          "strict"
+          "metric",
+          "timeRange",
+          "step",
+          "labelMatchers",
+          "rate"
         ],
         "returns": [
-          "auditPath",
+          "backend",
+          "backendCode",
+          "budget",
           "code",
-          "issues",
+          "comparable",
+          "componentId",
+          "gaps",
           "message",
+          "metric",
+          "metrics",
           "note",
           "ok",
-          "pass",
+          "outcome",
+          "packPath",
+          "rate",
+          "rateApplicable",
+          "rateFallback",
+          "rateNote",
+          "rateRequested",
           "requirements",
-          "runId"
+          "resultState",
+          "retryable",
+          "reused",
+          "runId",
+          "seriesCount",
+          "step",
+          "timeRange",
+          "typeKnown",
+          "warnings"
         ]
       },
       {
-        "name": "diag-collect-config",
+        "name": "tele-config",
         "description": "S2.4：读取作业配置（Spark/Flink），用于区分内存配置偏小、结果集/序列化放大、shuffle/cache/offHeap 等机制。不返回敏感值；缺失键表示未显式设置。",
         "args": [
           "runId",
@@ -103,7 +240,7 @@
         ]
       },
       {
-        "name": "diag-collect-exceptions",
+        "name": "tele-exceptions",
         "description": "S2：查询引擎结构化异常摘要（当前仅 Flink）。必须已有 runId 与 ref.jobId；异常写入证据包 exceptions[]，不返回整段 stacktrace。成功但无异常返回 empty=true，不等于作业没失败。",
         "args": [
           "runId",
@@ -141,7 +278,39 @@
         ]
       },
       {
-        "name": "diag-collect-kafka-offsets",
+        "name": "tele-instances",
+        "description": "S1.6：按工作流名/任务名/状态/时间窗检索 DS 任务实例或工作流实例，返回实例 ID、状态、起止时间、applicationId。给了 matchProducerEndedAt 时会确定性选出与生产任务结束时间最接近的实例（自动排除校验器）。",
+        "args": [
+          "runId",
+          "mode",
+          "taskName",
+          "workflowName",
+          "projectCode",
+          "state",
+          "timeRange",
+          "matchProducerEndedAt",
+          "excludeTaskNamePattern",
+          "limit"
+        ],
+        "returns": [
+          "code",
+          "count",
+          "instancesPath",
+          "items",
+          "matched",
+          "message",
+          "neededInterface",
+          "note",
+          "ok",
+          "outcome",
+          "requirements",
+          "resultState",
+          "runId",
+          "warnings"
+        ]
+      },
+      {
+        "name": "tele-kafka-offsets",
         "description": "S2.3：取 Kafka topic 生产位点 / 消费组位点，并计算窗口内增量与逐分区增量。绝对 offset 是 topic 生命周期累计，不能当成本次产量；单样本不下『已停止』结论。",
         "args": [
           "runId",
@@ -170,7 +339,35 @@
         ]
       },
       {
-        "name": "diag-collect-logs",
+        "name": "tele-lineage",
+        "description": "S1.7：按数据集（Hive 表分区 / Kafka topic）反查上游 producer job 及最近运行状态（state/errorClass/errorMessage/taskInstanceId）。数据缺失但写入作业正常时必须先用它追生产端。",
+        "args": [
+          "runId",
+          "datasetType",
+          "datasetName",
+          "partition",
+          "maxHops"
+        ],
+        "returns": [
+          "code",
+          "dataset",
+          "gaps",
+          "message",
+          "note",
+          "ok",
+          "outcome",
+          "partitionFallback",
+          "producers",
+          "requirements",
+          "resultState",
+          "runId",
+          "status",
+          "upstreamPath",
+          "warnings"
+        ]
+      },
+      {
+        "name": "tele-logs",
         "description": "S2.1：按通道拉取日志并抽取指纹，落证据包。只接受 scope 已授权的通道；返回 ≤10 条指纹摘要，不返回日志原文。同一通道重复调用会复用已有证据包（reused=true）。",
         "args": [
           "runId",
@@ -224,7 +421,7 @@
         ]
       },
       {
-        "name": "diag-collect-runtime",
+        "name": "tele-metrics",
         "description": "S2：采集 instant 结构化指标。可显式传 metrics，或按 families 过滤；空结果必须如实报告，不能当成 0。",
         "args": [
           "runId",
@@ -252,7 +449,44 @@
         ]
       },
       {
-        "name": "diag-collect-task-definition",
+        "name": "tele-resolve",
+        "description": "S0：把用户给的任务引用解析成引擎与作业标识（engine + cluster + refs + deployMode）。支持显式 applicationId / jobId，或按任务名解析；歧义返回 D02，解析不到返回 D01，不要自行猜测。",
+        "args": [
+          "taskInstanceId",
+          "integrationTaskId",
+          "applicationId",
+          "jobId",
+          "engine",
+          "taskType",
+          "deployMode",
+          "cluster",
+          "taskName",
+          "timeRange"
+        ],
+        "returns": [
+          "ambiguous",
+          "candidate",
+          "candidates",
+          "ceiling",
+          "ceilingReason",
+          "code",
+          "degradeChain",
+          "engine",
+          "engineLabel",
+          "evidenceTier",
+          "hint",
+          "message",
+          "missing",
+          "note",
+          "ok",
+          "requirements",
+          "resolved",
+          "taskName",
+          "timeRange"
+        ]
+      },
+      {
+        "name": "tele-task-definition",
         "description": "S2.2：直查 DS 任务定义，返回任务类型、rawScript / SQL、Spark mainClass/mainJar/programParameters/deployMode 与 entry。用于确认作业实际提交内容；查不到时按缺口处理，不猜测。",
         "args": [
           "runId",
@@ -292,241 +526,7 @@
         ]
       },
       {
-        "name": "diag-compare",
-        "description": "S2.3：取一段指标并计算每秒增量与样本。只有 spark/flink 的结构化指标支持；空结果必须如实报告，不能推断「无变化」。",
-        "args": [
-          "runId",
-          "metric",
-          "timeRange",
-          "step",
-          "labelMatchers",
-          "rate"
-        ],
-        "returns": [
-          "backend",
-          "backendCode",
-          "budget",
-          "code",
-          "comparable",
-          "componentId",
-          "gaps",
-          "message",
-          "metric",
-          "metrics",
-          "note",
-          "ok",
-          "outcome",
-          "packPath",
-          "rate",
-          "rateApplicable",
-          "rateFallback",
-          "rateNote",
-          "rateRequested",
-          "requirements",
-          "resultState",
-          "retryable",
-          "reused",
-          "runId",
-          "seriesCount",
-          "step",
-          "timeRange",
-          "typeKnown",
-          "warnings"
-        ]
-      },
-      {
-        "name": "diag-list-instances",
-        "description": "S1.6：按工作流名/任务名/状态/时间窗检索 DS 任务实例或工作流实例，返回实例 ID、状态、起止时间、applicationId。给了 matchProducerEndedAt 时会确定性选出与生产任务结束时间最接近的实例（自动排除校验器）。",
-        "args": [
-          "runId",
-          "mode",
-          "taskName",
-          "workflowName",
-          "projectCode",
-          "state",
-          "timeRange",
-          "matchProducerEndedAt",
-          "excludeTaskNamePattern",
-          "limit"
-        ],
-        "returns": [
-          "code",
-          "count",
-          "instancesPath",
-          "items",
-          "matched",
-          "message",
-          "neededInterface",
-          "note",
-          "ok",
-          "outcome",
-          "requirements",
-          "resultState",
-          "runId",
-          "warnings"
-        ]
-      },
-      {
-        "name": "diag-record-evidence",
-        "description": "把结构化产出落盘。kind=evidence 写证据包（按 channelKey 幂等）；kind=findings 写 findings.json（引擎 agent 专用，schema 校验）；kind=scheduler 写 scheduler-findings.json（diag-scheduler 专用，DS 侧归因唯一合法出口）；kind=upstream 写上游追溯结果；kind=handoff 写引擎交接包（通用能力；当前编排器不会产生交接包）。",
-        "args": [
-          "runId",
-          "kind",
-          "step",
-          "dedupeKey",
-          "payload",
-          "finding"
-        ],
-        "returns": [
-          "bytes",
-          "code",
-          "fromEngine",
-          "kind",
-          "level",
-          "message",
-          "note",
-          "ok",
-          "path",
-          "producerCount",
-          "reused",
-          "runId",
-          "status",
-          "to",
-          "usage"
-        ]
-      },
-      {
-        "name": "diag-resolve-target",
-        "description": "S0：把用户给的任务引用解析成引擎与作业标识（engine + cluster + refs + deployMode）。支持显式 applicationId / jobId，或按任务名解析；歧义返回 D02，解析不到返回 D01，不要自行猜测。",
-        "args": [
-          "taskInstanceId",
-          "integrationTaskId",
-          "applicationId",
-          "jobId",
-          "engine",
-          "taskType",
-          "deployMode",
-          "cluster",
-          "taskName",
-          "timeRange"
-        ],
-        "returns": [
-          "ambiguous",
-          "candidate",
-          "candidates",
-          "ceiling",
-          "ceilingReason",
-          "code",
-          "degradeChain",
-          "engine",
-          "engineLabel",
-          "evidenceTier",
-          "hint",
-          "message",
-          "missing",
-          "note",
-          "ok",
-          "requirements",
-          "resolved",
-          "taskName",
-          "timeRange"
-        ]
-      },
-      {
-        "name": "diag-save-report",
-        "description": "S6：读取 findings.json 渲染最终报告并落盘（{服务类型}/{作业标识}/*.md + *.json）。不得在参数里重述结论；结论级别超过引擎上限或置信度不足时会被确定性下调。",
-        "args": [
-          "runId",
-          "extraUnknowns",
-          "nextSteps"
-        ],
-        "returns": [
-          "ceiling",
-          "clampNotes",
-          "clamped",
-          "code",
-          "diagnosable",
-          "level",
-          "message",
-          "ok",
-          "reportJsonPath",
-          "reportPath",
-          "runId",
-          "scheduler"
-        ]
-      },
-      {
-        "name": "diag-trace-upstream",
-        "description": "S1.7：按数据集（Hive 表分区 / Kafka topic）反查上游 producer job 及最近运行状态（state/errorClass/errorMessage/taskInstanceId）。数据缺失但写入作业正常时必须先用它追生产端。",
-        "args": [
-          "runId",
-          "datasetType",
-          "datasetName",
-          "partition",
-          "maxHops"
-        ],
-        "returns": [
-          "code",
-          "dataset",
-          "gaps",
-          "message",
-          "note",
-          "ok",
-          "outcome",
-          "partitionFallback",
-          "producers",
-          "requirements",
-          "resultState",
-          "runId",
-          "status",
-          "upstreamPath",
-          "warnings"
-        ]
-      },
-      {
-        "name": "diag-unsupported-report",
-        "description": "兜底分支：为**未登记**的引擎类型生成「该类型不可诊断」报告（UNRESOLVED + 缺口清单）。已登记的七引擎不得调用本工具，应使用对应引擎 agent。",
-        "args": [
-          "engine",
-          "mode",
-          "runId",
-          "cluster",
-          "taskName",
-          "taskRef",
-          "reason"
-        ],
-        "returns": [
-          "agent",
-          "code",
-          "diagnosable",
-          "message",
-          "note",
-          "ok",
-          "registeredEngines",
-          "reportJsonPath",
-          "reportPath",
-          "runId"
-        ]
-      },
-      {
-        "name": "diag-upstream-context",
-        "description": "S1.5：记录目标与上游缺口。任务名解析由 S0 完成；这里只记录仍然缺失的 applicationId / jobId。全轮只需调用一次。",
-        "args": [
-          "runId"
-        ],
-        "returns": [
-          "budget",
-          "facts",
-          "gaps",
-          "note",
-          "ok",
-          "packPaths",
-          "runId",
-          "upstreamPath"
-        ]
-      },
-      {
-        "name": "diag-upstream-evidence",
+        "name": "tele-upstream",
         "description": "S1.7：上游取证复合工具（确定性主路径，1 次编排动作）：生成校验器上下文 → 血缘反查生产任务（hive 查不到自动回退 kafka topic）→ DS 实例对齐 → 任务定义与生产任务日志。产出 upstream.json 与 ambiguities[]；ambiguities 为空时不得再派 diag-upstream 子 Agent。",
         "args": [
           "runId",

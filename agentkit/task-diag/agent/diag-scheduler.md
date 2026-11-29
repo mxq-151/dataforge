@@ -29,7 +29,7 @@ tools:
 - 编排器不触发你时，DS 侧证据只能进 `gaps`，任何 agent 不得把 `ds-task-*` 日志
   升格为调度侧根因。
 - 你**不写**引擎的 `findings.json`；你写 `scheduler-findings.json`，
-  通过 `diag-record-evidence(kind: "scheduler")` 落盘。
+  通过 `local-common-record-evidence(kind: "scheduler")` 落盘。
 - 你不改引擎 verdict，不与引擎结论做融合裁决；编排器只并列展示。
 
 ## 输入契约（派发块）
@@ -72,11 +72,11 @@ tools:
 ## 取证顺序（总预算 ≤6 次）
 
 1. 读 `upstream.json` / `gate.json`（只读，不计工具调用），拿生产任务候选与时间窗。
-2. `diag-list-instances`：按 taskName / workflowName / 时间窗定位任务实例或工作流实例，
+2. `tele-instances`：按 taskName / workflowName / 时间窗定位任务实例或工作流实例，
    优先用 `matchProducerEndedAt` 对齐同一次运行。
-3. `diag-collect-task-definition`：取依赖、参数、超时、重试、失败策略。
-4. `diag-collect-logs`：只对 `ds-task-stdout` / `ds-task-stderr`，看退出码、重试、依赖等待。
-5. `diag-record-evidence(kind:"scheduler")` 落盘。
+3. `tele-task-definition`：取依赖、参数、超时、重试、失败策略。
+4. `tele-logs`：只对 `ds-task-stdout` / `ds-task-stderr`，看退出码、重试、依赖等待。
+5. `local-common-record-evidence(kind:"scheduler")` 落盘。
 6. 剩余 1 次预算只用于补一条关键证据；不得超预算。
 
 每一步都要说明「命中 / 空 / 不可用」，空结果不等于没有发生。
@@ -121,7 +121,7 @@ tools:
 
 ## 输出
 
-`diag-record-evidence({ runId, kind: "scheduler", finding:{...} })`。
+`local-common-record-evidence({ runId, kind: "scheduler", finding:{...} })`。
 
 ```json
 {
@@ -137,7 +137,7 @@ tools:
     "level": "L3"
   },
   "evidence": [
-    { "kind": "fact", "source": "scheduler", "locator": "diag-list-instances#2", "quote": "taskInstanceId=123456 state=FAILURE" },
+    { "kind": "fact", "source": "scheduler", "locator": "tele-instances#2", "quote": "taskInstanceId=123456 state=FAILURE" },
     { "kind": "log_signature", "source": "scheduler", "packPath": "runs/{{runId}}/evidence/s1.75-ds.json", "signatureId": "sig-1", "locator": "ds-task-stderr:12-18", "quote": "dependency wait timeout", "count": 3 }
   ],
   "rejected": [{ "category": "RESOURCE", "reason": "并发度与队列等待时间正常" }],

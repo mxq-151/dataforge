@@ -58,7 +58,7 @@ tools:
 
 ## FAILED 取证顺序
 
-1. `hbase-rs-log` available → `diag-collect-logs`，`focusLevels:["FATAL","ERROR","WARN"]`。
+1. `hbase-rs-log` available → `tele-logs`，`focusLevels:["FATAL","ERROR","WARN"]`。
 2. 无命中再取 `hbase-master-log`。
 3. 仍无命中且共享通道可用 → 调度侧退出信息。
 4. 都没有 → `UNRESOLVED`。
@@ -131,7 +131,7 @@ tools:
 
 `phase` 取值：`CONNECT` / `ASSIGN` / `READ_WRITE` / `STORAGE` / `NODE_EXIT` / `UNKNOWN`。
 
-`diag-record-evidence({ runId, kind:"findings", finding:{...} })`。
+`local-common-record-evidence({ runId, kind:"findings", finding:{...} })`。
 
 正常结论示例：
 

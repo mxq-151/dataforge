@@ -32,17 +32,13 @@ export type ReqRunState = {
     summary: JsonObject
     /** S0 的非阻断告警（检索证据/降级/截断）；重载时并回 issues，避免 warning 丢失。 */
     scopeIssues?: ModelIssue[]
-    /** S0 的检索摘要（命中/证据/缺口）；重载时挂回模型，供 req-context 复述。 */
+    /** S0 的检索摘要（命中/证据/缺口）；重载时挂回模型，供 onto-context 复述。 */
     retrieval?: RetrievalRunSummary
   }
   /** 单文档：一次 run 一份 9 章文档（2026-11-26 起，域目录结构已废）。 */
   doc?: DocRunState
   finalizedAt?: string
   handoffPath?: string
-}
-
-export function runStatePath(root: string, runId: string): string {
-  return path.join(kitRoot(root, runId, "req-doc"), "run.json")
 }
 
 export function evidenceDir(root: string, runId: string): string {
@@ -102,7 +98,7 @@ export function createRun(
       runId,
       kit: "req-doc",
       type: "run.created",
-      actor: "req-model",
+      actor: "onto-retrieve",
       detail: { businessName: input.businessName, modelVersion: input.model.modelVersion ?? null },
     })
   } catch (error) {

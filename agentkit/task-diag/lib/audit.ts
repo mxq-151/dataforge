@@ -61,7 +61,7 @@ function textOf(finding: Finding): string {
 }
 
 /**
- * 复核 findings。ctx.gate 来自校验器日志解析；ctx.upstream 来自 diag-trace-upstream。
+ * 复核 findings。ctx.gate 来自校验器日志解析；ctx.upstream 来自 tele-lineage。
  * 返回 pass=false 时，编排器必须让引擎 agent 重做一次（最多一次），不能直接落报告。
  */
 export function auditFindings(input: {
@@ -109,7 +109,7 @@ export function auditFindings(input: {
         code: "UPSTREAM_NOT_TRACED",
         severity: "fail",
         message:
-          "未取得上游生产任务实例/状态（diag-trace-upstream 未 resolved）。"
+          "未取得上游生产任务实例/状态（tele-lineage 未 resolved）。"
           + "不得把 UPSTREAM 作为最终根因，只能作为待验证方向并列出缺口。",
       })
     } else {

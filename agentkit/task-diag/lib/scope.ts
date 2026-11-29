@@ -15,19 +15,8 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { diagError } from "./http"
-import {
-  CODES,
-  DIAG_DIR,
-  HANDOFF_DIRECTIONS,
-  SHARED_CHANNELS,
-  channelIdentityOf,
-  channelsOf,
-  evidenceDir,
-  isSafeRunId,
-  ownerEngineOfChannel,
-  scopePath,
-  type ChannelIdentity,
-} from "./constants"
+import { CODES, DIAG_DIR, HANDOFF_DIRECTIONS, SHARED_CHANNELS, channelsOf, evidenceDir, isSafeRunId, ownerEngineOfChannel, scopePath } from "./constants"
+import { channelIdentityOf, type ChannelIdentity } from "../../shared/lib/channel"
 import { EvidencePackSchema, ScopeSchema, type EvidencePack, type Scope, type Target } from "./schema"
 import { readJson, writeJsonAtomic, nowIso } from "../../shared/lib/io"
 import {
@@ -49,7 +38,7 @@ export function loadScope(root: string, runId: string): Scope {
   ensureRunId(runId)
   const raw = readJson<unknown>(scopePath(root, runId))
   if (!raw) {
-    throw diagError(CODES.SCOPE_DENIED, `未找到作用域票据：runId=${runId}。请先由编排器建立运行（diag-capabilities）。`)
+    throw diagError(CODES.SCOPE_DENIED, `未找到作用域票据：runId=${runId}。请先由编排器建立运行（tele-capabilities）。`)
   }
   const parsed = ScopeSchema.safeParse(raw)
   if (!parsed.success) {

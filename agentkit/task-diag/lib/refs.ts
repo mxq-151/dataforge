@@ -1,7 +1,7 @@
 /**
  * 后端 ref 映射（纯函数，可单测）。
  *
- * 从 diag-collect-logs 抽出来的原因：DS 任务日志曾经用 `target.taskName` 兜底 jobName，
+ * 从 tele-logs 抽出来的原因：DS 任务日志曾经用 `target.taskName` 兜底 jobName，
  * 导致实例 132（data_read）的日志被标成 jobName=data_check。jobName 与 jobId 同时存在时，
  * jobId 才是唯一标识，禁止再用 target.taskName 推断任务名。
  */

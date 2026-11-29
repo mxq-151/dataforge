@@ -112,8 +112,8 @@ describe("读闸：日志原文与证据包正文", () => {
 })
 
 describe("业务工具参数闸：拦截 schema 外字段", () => {
-  it("req-model 收到 question 时报告多余字段与 expected（历史真实踩坑）", () => {
-    const violation = toolArgsViolation("req-model", { businessName: "客户画像", question: "客户画像需求" })
+  it("onto-retrieve 收到 question 时报告多余字段与 expected（历史真实踩坑）", () => {
+    const violation = toolArgsViolation("onto-retrieve", { businessName: "客户画像", question: "客户画像需求" })
     expect(violation).not.toBeNull()
     expect(violation!.unknown).toEqual(["question"])
     expect(violation!.expected).toEqual([
@@ -128,10 +128,10 @@ describe("业务工具参数闸：拦截 schema 外字段", () => {
   })
 
   it("合法参数与未知工具放行", () => {
-    expect(toolArgsViolation("req-model", { businessName: "销售" })).toBeNull()
+    expect(toolArgsViolation("onto-retrieve", { businessName: "销售" })).toBeNull()
     expect(toolArgsViolation("req-validate", { runId: "r", checkGraph: true })).toBeNull()
     expect(toolArgsViolation("some-unknown-tool", { anything: 1 })).toBeNull()
-    expect(toolArgsViolation("req-model", null)).toBeNull()
+    expect(toolArgsViolation("onto-retrieve", null)).toBeNull()
   })
 
   it("hook 对多余参数抛 E_ARG_UNKNOWN，合法参数放行", async () => {
@@ -140,9 +140,9 @@ describe("业务工具参数闸：拦截 schema 外字段", () => {
     const call = (tool: string, args: Record<string, unknown>) =>
       before({ tool } as never, { args } as never)
 
-    await expect(call("req-model", { businessName: "b", question: "q" })).rejects.toThrow("E_ARG_UNKNOWN")
-    await expect(call("req-model", { businessName: "b", question: "q" })).rejects.toThrow("modelVersion")
-    await expect(call("req-model", { businessName: "b" })).resolves.toBeUndefined()
+    await expect(call("onto-retrieve", { businessName: "b", question: "q" })).rejects.toThrow("E_ARG_UNKNOWN")
+    await expect(call("onto-retrieve", { businessName: "b", question: "q" })).rejects.toThrow("modelVersion")
+    await expect(call("onto-retrieve", { businessName: "b" })).resolves.toBeUndefined()
     await expect(call("task", { description: "d", prompt: "p" })).resolves.toBeUndefined()
   })
 })

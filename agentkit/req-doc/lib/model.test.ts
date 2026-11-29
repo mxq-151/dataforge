@@ -111,7 +111,7 @@ describe("本体清单 → 单文档视图", () => {
   })
 })
 
-describe("summarizeDocView：req-context 精简返回层", () => {
+describe("summarizeDocView：onto-context 精简返回层", () => {
   it("只带名单与计数，不带字段/口径明细，gaps 完整保留", () => {
     const model = salesModel()
     const view = buildDocView(model, "销售")

@@ -7,7 +7,7 @@ import { extractGateContext, mergeGateContext, offsetGrowth } from "./gate"
 import { backendRefsOf } from "./refs"
 import { auditFindings, type UpstreamResult } from "./audit"
 import { matchProducerInstance, normalizeInstances } from "./instances"
-import checkEvidence from "../tool/diag-check-evidence"
+import checkEvidence from "../tool/local-common-check-evidence"
 import { FindingSchema, type Finding } from "./schema"
 
 function finding(input: {
@@ -400,16 +400,16 @@ describe("subagents", () => {
     const orchestrator = read("agent/diag-orchestrator.md")
     expect(upstreamAgent).toContain("upstream.json")
     expect(upstreamAgent).toContain("ambiguities")
-    expect(upstreamAgent).toContain("diag-record-evidence")
+    expect(upstreamAgent).toContain("local-common-record-evidence")
     expect(schedulerAgent).toContain("scheduler-findings.json")
     expect(schedulerAgent).toContain('kind: "scheduler"')
-    expect(schedulerAgent).toContain("diag-list-instances")
-    expect(reviewAgent).toContain("diag-check-evidence")
+    expect(schedulerAgent).toContain("tele-instances")
+    expect(reviewAgent).toContain("local-common-check-evidence")
     expect(reviewAgent).toContain("BASELINE_MISSING")
     expect(orchestrator).toContain("diag-upstream")
     expect(orchestrator).toContain("diag-review")
     expect(orchestrator).toContain("diag-scheduler")
-    expect(orchestrator).toContain("diag-upstream-evidence")
+    expect(orchestrator).toContain("tele-upstream")
   })
 
   it("验收 3：派发块（fenced code block）不含组件领域语义", () => {
@@ -418,9 +418,9 @@ describe("subagents", () => {
     expect(blocks.length).toBeGreaterThanOrEqual(3)
     for (const block of blocks) {
       expect(block).not.toMatch(/produced_total|mainClass|mainJar|delta\b/)
-      expect(block).not.toContain("diag-collect-task-definition")
-      expect(block).not.toContain("diag-trace-upstream")
-      expect(block).not.toContain("diag-list-instances")
+      expect(block).not.toContain("tele-task-definition")
+      expect(block).not.toContain("tele-lineage")
+      expect(block).not.toContain("tele-instances")
     }
   })
 
@@ -516,7 +516,7 @@ describe("subagents", () => {
   })
 })
 
-describe("diag-check-evidence 覆盖 scheduler findings", () => {
+describe("local-common-check-evidence 覆盖 scheduler findings", () => {
   const runId = "t-scheduler-audit"
 
   function setupRun(): string {

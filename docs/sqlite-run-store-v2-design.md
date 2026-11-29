@@ -42,8 +42,8 @@ token账  sessions ──< usage_messages                  （消息级账本，
 | kind | 内容 | 产生者 | 版本策略 | 默认存储 |
 |---|---|---|---|---|
 | `run-state` | kit 活状态的历史留档（ReqRunState/DwRun 变更时刻） | 各 kit 工具 | 每次关键变更追加，当前态查 `run_states` | inline |
-| `model-evidence` | 本体装载证据（/state/current，modelVersion+tables+assets+G2） | req-model | 每 run 重装载一版 | inline |
-| `context-view` | S1 单文档上下文视图证据 | req-context | 每次重装载一版 | inline |
+| `model-evidence` | 本体装载证据（/state/current，modelVersion+tables+assets+G2） | onto-retrieve | 每 run 重装载一版 | inline |
+| `context-view` | S1 单文档上下文视图证据 | onto-context | 每次重装载一版 | inline |
 | `skeleton` | S2 骨架底稿 | req-render | repair 不重跑，每 run ≤1 版 | blob |
 | `review` | S4 审查明细（findings/graph） | doc-reviewer | **每轮一版**（根治 round1 被 round2 冲掉） | inline |
 | `delivery-map` | 交付映射 | writer | 每 render 一版 | inline |
@@ -483,8 +483,8 @@ FROM deliverables WHERE fs_path = ? ORDER BY created_at;
 
 ## 8. 兼容面
 
-- **req-artifact 契约不变**：kind → 查询映射更新为——
+- **local-req-artifact 契约不变**：kind → 查询映射更新为——
   `index` → `runs`（active = `status='running'`）；`run` → `run_states`；`model`/`context` → `artifacts(kind=…)` 最新版；`review` → `artifacts(kind=review)` 全版本可回放；`delivery` → `artifacts(kind=delivery-map, name=docPath)`；`handoff` → `exchanges(kind=handoff)` 最新一条。
 - **交付文件关联**：`run_states.doc_path` 保留为提升列（req-doc 单文档快路径），权威关联一律以 `deliverables`（run_id ↔ fs_path 双向）为准；前端交付映射查看器可直查 `v_deliverable_overview`。
-- guard 的 TOOL_ARGS、golden contracts 不动；`req-artifact` 只读工具实现换成 SQL，参数与返回形状保持。
+- guard 的 TOOL_ARGS、golden contracts 不动；`local-req-artifact` 只读工具实现换成 SQL，参数与返回形状保持。
 - 前端（theia-ext 交付映射查看器）在双写期继续读文件快照，切 better-sqlite3 只读打开后删除文件写入。

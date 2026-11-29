@@ -695,7 +695,7 @@ async function loadCatalogScope(
     issues.push({
       code: "E_SCOPE_WIDE",
       severity: "warning",
-      message: `未指定检索词且全库共 ${tableTotalAll} 张表，超出建议写作范围（>${SCOPE_WIDE_THRESHOLD}）。应把用户需求原文交给 req-model 做检索装载，或与用户确认范围后再写作。`,
+      message: `未指定检索词且全库共 ${tableTotalAll} 张表，超出建议写作范围（>${SCOPE_WIDE_THRESHOLD}）。应把用户需求原文交给 onto-retrieve 做检索装载，或与用户确认范围后再写作。`,
     })
   }
   if (scannedTotal > tablesPaged.items.length) {
@@ -805,7 +805,7 @@ async function loadRetrievalScope(
       ...pinnedRetrievalSummary(terms, countsOf(fallback)),
       status: "UNAVAILABLE",
       mode,
-      next: ["索引恢复后可用同一需求重跑 req-model 以获得聚焦范围"],
+      next: ["索引恢复后可用同一需求重跑 onto-retrieve 以获得聚焦范围"],
     }
     return fallback
   }
@@ -1095,7 +1095,7 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     issues.push({
       code: "E_TABLE_FIELDS_ALL_EMPTY",
       severity: "warning",
-      message: `本次装载的 ${tables.length} 张表全部没有字段信息——异常比例，疑似表详情接口异常或平台侧未登记字段（而非过滤/关键词问题）。请先用平台「库表信息」页面或 req-query 抽查 1-2 张表核实：若平台有字段，应排查装载链路而不是按「数据缺失」写作。`,
+      message: `本次装载的 ${tables.length} 张表全部没有字段信息——异常比例，疑似表详情接口异常或平台侧未登记字段（而非过滤/关键词问题）。请先用平台「库表信息」页面或 onto-graph-check 抽查 1-2 张表核实：若平台有字段，应排查装载链路而不是按「数据缺失」写作。`,
     })
   }
 

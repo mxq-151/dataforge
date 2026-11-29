@@ -65,7 +65,7 @@ FAILED：`doris-fe-log` → `doris-be-log` → `ds-task-stdout`。
 
 ## FAILED 取证顺序
 
-1. `doris-fe-log` available → `diag-collect-logs`，`focusLevels:["FATAL","ERROR","WARN"]`。
+1. `doris-fe-log` available → `tele-logs`，`focusLevels:["FATAL","ERROR","WARN"]`。
 2. 无命中再取 `doris-be-log`。
 3. 仍无命中且共享通道可用 → 看调度侧退出信息。
 4. 都没有 → `UNRESOLVED`。
@@ -141,7 +141,7 @@ FAILED：`doris-fe-log` → `doris-be-log` → `ds-task-stdout`。
 
 `phase` 取值：`CONNECT` / `LOAD` / `QUERY` / `COMPACTION` / `DISK` / `UNKNOWN`。
 
-`diag-record-evidence({ runId, kind:"findings", finding:{...} })`。
+`local-common-record-evidence({ runId, kind:"findings", finding:{...} })`。
 
 正常结论示例：
 

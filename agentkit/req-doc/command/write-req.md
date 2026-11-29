@@ -1,5 +1,5 @@
 ---
-description: 触发完整需求文档写作流程（req-model 建装 → doc-writer 写作 → doc-reviewer 审查 → 修复循环最多两轮 → req-finalize；需求文档由用户手动推送到后端）
+description: 触发完整需求文档写作流程（onto-retrieve 建装 → doc-writer 写作 → doc-reviewer 审查 → 修复循环最多两轮 → req-finalize；需求文档由用户手动推送到后端）
 agent: doc-orchestrator
 subtask: false
 ---
@@ -8,7 +8,7 @@ subtask: false
 
 基于 dataforge 本体模型清单（`/publish/current` 钉定 modelVersion，`/assets` `/business-*` 新读面），结合用户需求编写一份 9 章开发需求文档，输出到 `requirement-docs/{dirName}/{dirName}_开发需求.md`，并在 procs 目录产出 `handoff.json` v2 与 `delivery-map.json`。
 
-**边界**：agent 对本体只读，且**不推送需求文档到后端**——定稿后由用户手动推送（平台需求页或 `POST /ontology/v2/requirements`）；用户给回需求 id 后 agent 可用 `req-requirement` 只读查询状态与产物。提案生成、签核与生效全部由用户在平台完成。
+**边界**：agent 对本体只读，且**不推送需求文档到后端**——定稿后由用户手动推送（平台需求页或 `POST /ontology/v2/requirements`）；推送后的生成进度与产物在平台需求页查看。提案生成、签核与生效全部由用户在平台完成。
 
 ## 用户输入
 
@@ -20,22 +20,22 @@ $ARGUMENTS
 
 解析规则：
 
-- 形如 `--model-version <modelVersion>` / `--keyword <kw>` / `--cluster <c>` / `--database <db>` / `--biz <businessName>` 的参数按同名传入 `req-model`；`--keyword` 只在用户显式给出时传。
-- 用户点名的业务对象/指标名（如「复购率」「支付订单」）收进 `keywords`（最多 8 个）传给 `req-model`；没点名就不要自己翻译英文表名——`req-model` 会用需求原文做本体统一检索（术语归一 + 文本召回 + 一跳关系），比手猜词根更准。
-- 需求原文原样作为 `requirement` 传给 `req-model`（逐字，不压缩改写）。检索返回 `status=NOT_FOUND` 且 blockers 拦截时，把 `retrieval.next` 给用户看，请其补充业务词或确认「尚未建模」；不要改用旧 keyword 硬凑范围。
+- 形如 `--model-version <modelVersion>` / `--keyword <kw>` / `--cluster <c>` / `--database <db>` / `--biz <businessName>` 的参数按同名传入 `onto-retrieve`；`--keyword` 只在用户显式给出时传。
+- 用户点名的业务对象/指标名（如「复购率」「支付订单」）收进 `keywords`（最多 8 个）传给 `onto-retrieve`；没点名就不要自己翻译英文表名——`onto-retrieve` 会用需求原文做本体统一检索（术语归一 + 文本召回 + 一跳关系），比手猜词根更准。
+- 需求原文原样作为 `requirement` 传给 `onto-retrieve`（逐字，不压缩改写）。检索返回 `status=NOT_FOUND` 且 blockers 拦截时，把 `retrieval.next` 给用户看，请其补充业务词或确认「尚未建模」；不要改用旧 keyword 硬凑范围。
 - 其余自由文本是业务诉求描述：**原样作为用户需求原文传给 doc-writer**，不当作业务名硬传。
-- 只要用户提到「看看有哪些库表/指标/业务过程」，先只跑 `req-model` 展示摘要（或 `req-context`），等确认再继续。
+- 只要用户提到「看看有哪些库表/指标/业务过程」，先只跑 `onto-retrieve` 展示摘要（或 `onto-context`），等确认再继续。
 
 ## 执行
 
 按 `doc-orchestrator` 的写审循环执行，不要跳步：
 
-1. `req-model` 按需求检索资源并建 run（钉 modelVersion + 资产 id；检索不可用时回退全量清单）。
-2. 派发 `doc-writer`（`mode: draft`，带用户需求原文与可选授权；子代理内部完成 req-context 取上下文 → req-render 骨架 → 分批补全）。
+1. `onto-retrieve` 按需求检索资源并建 run（钉 modelVersion + 资产 id；检索不可用时回退全量清单）。
+2. 派发 `doc-writer`（`mode: draft`，带用户需求原文与可选授权；子代理内部完成 onto-context 取上下文 → req-render 骨架 → 分批补全）。
 3. 初稿完成后派发 `doc-reviewer`（`round: 1`）；`fail` 时把 issues 按章聚合，以 `mode: repair` 重新派发 `doc-writer`，再审查（`round: 2`）。
 4. **最多审查 2 轮**：第 2 轮后仍有 error 级问题就停止，如实汇报遗留问题与文档路径，不 finalize。
 5. 审查通过后 `req-finalize({ runId })`。
-6. 推送交接（agent 不推送；**默认不执行也不主动提**）：仅当审查通过并 finalize 成功、且用户问及后续步骤时，才说明在平台需求页手动创建需求（或 `POST /ontology/v2/requirements`，body `{ title, document }`）并触发 `POST /requirements/{id}/generate`；用户给回需求 id 后用 `req-requirement({ requirementId })` 轮询 status 与 artifacts。未定稿或用户未问起时，一律不输出推送相关内容。
+6. 推送交接（agent 不推送；**默认不执行也不主动提**）：仅当审查通过并 finalize 成功、且用户问及后续步骤时，才说明在平台需求页手动创建需求（或 `POST /ontology/v2/requirements`，body `{ title, document }`）并触发 `POST /requirements/{id}/generate`；后续生成进度与产物由用户在平台需求页查看，agent 不代为轮询。未定稿或用户未问起时，一律不输出推送相关内容。
 
 ## 汇报
 

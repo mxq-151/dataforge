@@ -26,7 +26,7 @@ const def = tool({
   description:
     "S2：按本体模型渲染本次 run 的 9 章需求文档底稿（单文档）与交付映射（delivery-map.json），供 doc-writer 在底稿上补全业务内容。装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更并保留历史归档。",
   args: {
-    runId: z.string().min(1).describe("req-model 返回的 runId"),
+    runId: z.string().min(1).describe("onto-retrieve 返回的 runId"),
     dryRun: z.boolean().optional().describe("只预览章节与缺口，不写盘"),
   },
   async execute(args, context) {

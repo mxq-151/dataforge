@@ -256,7 +256,7 @@ export function toRetrievalSummary(vo: SearchResultVO, terms: string[], mode: "f
   }
 }
 
-/** run 重载时把 S0 的检索摘要挂回模型（避免 req-context 只剩 PINNED 状态）。 */
+/** run 重载时把 S0 的检索摘要挂回模型（避免 onto-context 只剩 PINNED 状态）。 */
 export function pinnedRetrievalSummary(terms: string[], counts: Record<string, number>): RetrievalRunSummary {
   return {
     status: "PINNED",

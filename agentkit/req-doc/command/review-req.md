@@ -14,7 +14,7 @@ subtask: false
 $ARGUMENTS
 ```
 
-支持 `--run <runId>`。没有 runId 时先 `req-model` 建一个只读 run（不渲染）再审查。
+支持 `--run <runId>`。没有 runId 时先 `onto-retrieve` 建一个只读 run（不渲染）再审查。
 
 ## 执行
 

@@ -22,7 +22,7 @@ const def = tool({
   description:
     "S5：把已渲染的需求文档汇总为 handoff.json v2（绝对 docPath/deliveryPath），供前端交付映射查看器与 dw-dev 读取。存在性校验失败会阻断；文档级 lint 存在 error 级 finding（计数不符/小节引用落空）时默认拒绝 finalize，可显式 force=true 放行并在 warnings 标注。",
   args: {
-    runId: z.string().min(1).describe("req-model 返回的 runId"),
+    runId: z.string().min(1).describe("onto-retrieve 返回的 runId"),
     allowPartial: z.boolean().optional().describe("允许在文档未渲染时汇总（会在 warnings 中列出）"),
     force: z.boolean().optional().describe("文档级 lint 存在 error 级 finding 时强制 finalize（默认拒绝；force 放行并在 warnings 标注 E_DOC_LINT_FORCED）"),
   },
@@ -169,7 +169,7 @@ const def = tool({
         docCount: 1,
         model: modelSummary(model),
         warnings,
-        next: "编排完成后把 docPath 与标题告知用户：需求文档由用户手动推送到后端（平台需求页或 POST /ontology/v2/requirements），推送后可用 req-requirement({ requirementId }) 查询状态与产物。agent 不代为推送。",
+        next: "编排完成后把 docPath 与标题告知用户：需求文档由用户手动推送到后端（平台需求页或 POST /ontology/v2/requirements），推送后的生成进度与产物在平台需求页查看。agent 不代为推送。",
       })
     } catch (error) {
       return toolError(error)

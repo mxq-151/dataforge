@@ -60,7 +60,7 @@ function sha1File(file: string): string {
 
 function seedRun(root: string, runId: string): void {
   upsertRun(root, { runId, kit: "req-doc", businessName: "测试业务", modelVersion: 7, status: "running" })
-  insertRunEvent(root, { runId, kit: "req-doc", type: "run.created", actor: "req-model" })
+  insertRunEvent(root, { runId, kit: "req-doc", type: "run.created", actor: "onto-retrieve" })
 }
 
 // 临时目录不主动清理：跨连接的 WAL/journal 文件在删除时易受安全策略拦截，

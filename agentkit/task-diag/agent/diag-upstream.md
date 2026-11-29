@@ -18,7 +18,7 @@ tools:
 
 # 上游歧义解析 agent（diag-upstream）
 
-你只做一件事：把 `diag-upstream-evidence` 留下的**可解析歧义**收敛成事实，
+你只做一件事：把 `tele-upstream` 留下的**可解析歧义**收敛成事实，
 写入 `upstream.json`。你不诊断引擎，不下根因，不参与调度侧归因。
 
 ## 输入契约（派发块）
@@ -46,12 +46,12 @@ tools:
 ## 取证顺序（总预算 ≤4 次）
 
 1. 读 `evidencePath` 与 `upstream.json`（只读，不计调用），列出候选与时间窗。
-2. 需要实例对齐时调用一次 `diag-list-instances`：
+2. 需要实例对齐时调用一次 `tele-instances`：
    - 优先 `taskName` + `matchProducerEndedAt` 或 `timeRange`；
    - 需要工作流上下文时用 `mode:"workflow"`。
-3. 需要任务定义/依赖时调用一次 `diag-collect-task-definition`。
-4. 需要生产任务退出信息时调用一次 `diag-collect-logs`（只对共享通道，标 `ds-shared`）。
-5. `diag-record-evidence(kind:"upstream")` 定稿 `upstream.json`。
+3. 需要任务定义/依赖时调用一次 `tele-task-definition`。
+4. 需要生产任务退出信息时调用一次 `tele-logs`（只对共享通道，标 `ds-shared`）。
+5. `local-common-record-evidence(kind:"upstream")` 定稿 `upstream.json`。
 
 预算用尽仍无法唯一确定时，保留候选并写 `gaps`，不要猜。
 
@@ -76,7 +76,7 @@ tools:
 
 ## 输出
 
-`diag-record-evidence({ runId, kind:"upstream", payload:{...} })`。
+`local-common-record-evidence({ runId, kind:"upstream", payload:{...} })`。
 
 ```json
 {
@@ -137,4 +137,4 @@ tools:
 |---|---|
 | S1.7 | 只处理 `ambiguities` 非空的分支 |
 | S1.75 | 定稿后的 `upstream.json` 供调度侧条件判断 |
-| S5.5 | `diag-check-evidence` 会依据 `upstream.json` 校验 UPSTREAM 结论 |
+| S5.5 | `local-common-check-evidence` 会依据 `upstream.json` 校验 UPSTREAM 结论 |

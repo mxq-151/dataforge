@@ -20,7 +20,6 @@ import {
   SHARED_CHANNELS,
   SHARED_CHANNEL_IDS,
   channelById,
-  channelKeyOf,
   channelRefStatus,
   channelsOf,
   clampVerdict,
@@ -32,6 +31,7 @@ import {
   reportDir,
   reportPath,
 } from './constants';
+import { channelKeyOf } from '../../shared/lib/channel';
 import { assertChannel, assertEngine, buildScope, saveEvidencePack } from './scope';
 import { decideRate, familyOfMetric, resolveMetricComponent, supportsQueryMode } from './metrics';
 import { dropTaskDefinitionEcho, fingerprint, normalizeLine } from './signature';

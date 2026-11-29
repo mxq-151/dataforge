@@ -66,10 +66,10 @@ FAILED 从日志开始；SLOW 从 baseline 与指标开始。每一步都要在 
 
 ## FAILED 取证顺序
 
-1. `diag-collect-logs`：`yarn-am`，`focusLevels:["FATAL","ERROR","WARN"]`，先拿异常类名与首个业务栈帧。
+1. `tele-logs`：`yarn-am`，`focusLevels:["FATAL","ERROR","WARN"]`，先拿异常类名与首个业务栈帧。
 2. 无命中再取 `yarn-generic`；仍无命中且共享通道可用，取 `ds-task-stdout` 看提交/退出信息。
-3. `diag-collect-config`：取 executor/driver 内存、`spark.executor.cores`、`spark.sql.shuffle.partitions`、动态分配开关；缺失键表示默认值。
-4. `diag-collect-runtime`：`families:["failures","jvm_gc"]`，确认 executor 丢失、GC 与失败任务。
+3. `tele-config`：取 executor/driver 内存、`spark.executor.cores`、`spark.sql.shuffle.partitions`、动态分配开关；缺失键表示默认值。
+4. `tele-metrics`：`families:["failures","jvm_gc"]`，确认 executor 丢失、GC 与失败任务。
 5. 用日志中的 stage / task / executor 标识把机制落到具体阶段。
 6. 仍有替代解释就写 `rejected`；缺口写 `gaps`，不要用指标推断代码行号。
 
@@ -81,8 +81,8 @@ FAILED 从日志开始；SLOW 从 baseline 与指标开始。每一步都要在 
 `diag-get-baseline` 当前未实现，禁止调用；只读已有 `baseline.json`，没有就按上述降级处理。
 
 1. 读 baseline，确定慢的绝对值与分位对比。
-2. `diag-compare` 只对 counter 指标计算每秒增量；gauge 自动退回原值时要接受并标注。
-3. `diag-collect-runtime`：`families:["throughput","shuffle","jvm_gc","failures"]`。
+2. `tele-compare` 只对 counter 指标计算每秒增量；gauge 自动退回原值时要接受并标注。
+3. `tele-metrics`：`families:["throughput","shuffle","jvm_gc","failures"]`。
 4. 指标定位到 stage / executor 后，再定向取 `spark-driver-log` / `spark-executor-log`。
 5. 共享通道只补充调度侧耗时，不能解释 Spark 内部瓶颈。
 6. topN：按 stage 耗时 / task 时长 / shuffle spill 排序，取前 3 写入结论。
@@ -146,7 +146,7 @@ FAILED 从日志开始；SLOW 从 baseline 与指标开始。每一步都要在 
 
 `phase` 取值：`SUBMIT` / `DRIVER_START` / `EXECUTE` / `SHUFFLE` / `WRITE` / `UNKNOWN`。
 
-调用 `diag-record-evidence({ runId, kind:"findings", finding:{...} })` 落 `findings.json`。
+调用 `local-common-record-evidence({ runId, kind:"findings", finding:{...} })` 落 `findings.json`。
 
 正常结论示例：
 
@@ -210,7 +210,7 @@ FAILED 从日志开始；SLOW 从 baseline 与指标开始。每一步都要在 
 |---|---|
 | S2 派发 | 消费派发块，按 mode 取证 |
 | S5.5 复核 | 按 `audit.json` 的 issues 补证或降级，最多重做一次 |
-| S6 落报告 | 只通过 `diag-record-evidence` 提供 findings，不直接写报告 |
+| S6 落报告 | 只通过 `local-common-record-evidence` 提供 findings，不直接写报告 |
 
 `recommendations[]` 必须与机制对应；`RESOURCE` / `CODE` 至少 1 条。回传末尾给出
 `schedulerSideSuspected: true|false`，由编排器决定是否触发 S2.5。

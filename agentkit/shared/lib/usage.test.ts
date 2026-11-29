@@ -2,9 +2,9 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { writeTextAtomic } from "./io"
 import { readRunMeta, runRoot, upsertRunMeta } from "./procs"
 import { buildSessionTree, collectRunUsage, readUsageReport, resolveServerCandidates } from "./usage"
+import { recordToolCall } from "./runstore"
 
 let home: string
 let root: string
@@ -34,10 +34,26 @@ function assistant(overrides: Record<string, unknown>) {
 
 function seedRun(runId = "req-1") {
   const meta = upsertRunMeta(root, runId, "req-doc", { status: "running" })
-  writeTextAtomic(
-    path.join(runRoot(root, runId), "events.jsonl"),
-    `${JSON.stringify({ tool: "req-finalize", runId, sessionId: "ses_root", messageId: "msg_tool" })}\n`,
-  )
+  // 事件唯一落点是 runstore：种一条 tool_calls，让 usage 采集拿到 session/message 引用
+  recordToolCall(root, {
+    runId,
+    kit: "req-doc",
+    tool: "req-finalize",
+    agent: "doc-orchestrator",
+    sessionId: "ses_root",
+    messageId: "msg_tool",
+    attempt: 1,
+    argsHash: "seed0000",
+    argBytes: 0,
+    args: undefined,
+    resultCode: "OK",
+    ok: true,
+    resultBytes: 0,
+    error: null,
+    startedAt: meta.createdAt,
+    endedAt: meta.createdAt,
+    durationMs: 0,
+  })
   return meta
 }
 
@@ -110,10 +126,10 @@ describe("collectRunUsage：宿主 HTTP API", () => {
     expect(report.byMessage?.find((message) => message.messageId === "msg_old")?.inRunWindow).toBe(false)
     expect(report.bySession?.map((item) => item.sessionId)).toEqual(expect.arrayContaining(["ses_root", "ses_child"]))
 
-    const file = path.join(runRoot(root, "req-1"), "usage.json")
-    expect(fs.existsSync(file)).toBe(true)
+    // 报告只落 runstore artifacts，不再写 usage.json
+    expect(fs.existsSync(path.join(runRoot(root, "req-1"), "usage.json"))).toBe(false)
     expect(readUsageReport(root, "req-1")?.available).toBe(true)
-    expect(readRunMeta(root, "req-1")?.kits["req-doc"].usagePath).toBe(file)
+    expect(readRunMeta(root, "req-1")?.businessName).toBeNull()
   })
 
   it("API 不可达时标记不可用且不写任何 token 数字", async () => {
@@ -138,10 +154,10 @@ describe("collectRunUsage：宿主 HTTP API", () => {
     const stored = readUsageReport(root, "req-1")
     expect(stored?.available).toBe(false)
     expect(JSON.stringify(stored)).not.toMatch(/"tokens"/)
-    expect(readRunMeta(root, "req-1")?.kits["req-doc"].usage?.available).toBe(false)
+    expect(readRunMeta(root, "req-1")?.status).toBe("running")
   })
 
-  it("events 中没有 sessionId 时不猜测", async () => {
+  it("run 记录里没有 sessionId 时不猜测", async () => {
     upsertRunMeta(root, "req-2", "req-doc", { status: "running" })
     const report = await collectRunUsage({ root, runId: "req-2", kit: "req-doc", context: { directory: root } })
     expect(report.available).toBe(false)

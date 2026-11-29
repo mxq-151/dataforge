@@ -138,7 +138,7 @@ tools:
 
 `phase` 取值：`UNKNOWN`（无证据时的唯一取值）。
 
-`diag-record-evidence({ runId, kind:"findings", finding:{...} })`。
+`local-common-record-evidence({ runId, kind:"findings", finding:{...} })`。
 
 标准输出（始终 UNRESOLVED）：
 

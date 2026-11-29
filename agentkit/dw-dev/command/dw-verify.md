@@ -1,28 +1,21 @@
 ---
-description: 只做数仓交付校验（G3 dw-check），不生成或重建任何产物
+description: 数仓交付校验（已下线；本入口不再执行校验）
 agent: dw-orchestrator
 subtask: false
 ---
 
 # 任务
 
-对已有 run 执行 G3 门禁复核，只做校验，不生成任何产物：不调用 `dw-dataset` / `dw-contract` / `dw-ddl` / `dw-spec`，不写 `contracts/`、`ddl/`、`code/`、`design-docs/`。
+用户请求：
 
-## 用户输入
+`$ARGUMENTS`
 
-用户输入：`$ARGUMENTS`
+# 执行
 
-- 给了 `runId`：直接用它。
-- 给了 `--req requirement-docs/{domain}`：从 `dw-dev/state.json` 的 `activeRunId` 定位该域的最近 run（读状态文件即可，不新建 run）；找不到时请用户先执行 `dw-build`。
+**本套件已下线，不执行校验。** 校验工具（门禁复核）已从本版本移除。
 
-## 执行
+按以下方式回应：
 
-1. `dw-check({ runId, checkGraph: true })`。
-2. 把 `pass`、`checks`、`blockers`、`warnings` 原样汇报，并给出 `reviewPath` / `reportPath`。
-3. `pass=true` 说明契约已冻结；`pass=false` 只列阻塞原因与修复方向，不要自动修复。
-
-## 汇报
-
-- 结论（通过/阻断）与数据版本。
-- 阻断项逐条列出；提示项分类列出。
-- 明确说明本次未重建任何产物。
+1. 如实说明「数仓开发套件当前未启用——校验工具已移除，无法复核契约/DDL/ETL 门禁」。
+2. 不调用替代工具、不派发子代理、不读旧 review 当本次结论。
+3. 已有产物文件仍可阅读，但**不能**据此声称「已通过校验」。

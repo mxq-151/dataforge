@@ -7,7 +7,7 @@
  *   mainJar / programParameters，SQL 的 sql，SHELL 的 rawScript 都在这里）；
  * - `Final Script Content:` + `====` 包裹的块：DS 最终交给 worker 执行的脚本。
  *
- * diag-collect-logs 出于「源码注释里的异常类名会污染指纹」的原因会丢弃这些行，
+ * tele-logs 出于「源码注释里的异常类名会污染指纹」的原因会丢弃这些行，
  * 但也因此丢掉了「执行代码/作业入口」。这里单独解析它们，并在返回前做脱敏。
  */
 
