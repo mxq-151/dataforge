@@ -75,6 +75,73 @@ const asText = (payload: Record<string, unknown> | null | undefined, key: string
   return value === undefined || value === null ? '' : String(value);
 };
 
+/** 文本数组兼容：后端可能给数组、单值或缺失。 */
+const toTextList = (value: unknown): string[] => {
+  if (Array.isArray(value)) {
+    return value.map(String);
+  }
+  return value === null || value === undefined || value === '' ? [] : [String(value)];
+};
+
+/**
+ * 表级外键声明：payload.foreignKeys（v2 机器资产按 table_constraint_metadata 落库）。
+ * 每条含 fields / refTable / refFields，复合键两端列序一一对应。
+ */
+interface ForeignKeyRef {
+  fields: string[];
+  refTable: string;
+  refFields: string[];
+}
+
+const foreignKeysOf = (payload: Record<string, unknown> | null | undefined): ForeignKeyRef[] => {
+  const value = payload?.foreignKeys;
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const out: ForeignKeyRef[] = [];
+  for (const item of value) {
+    const record = (item ?? {}) as Record<string, unknown>;
+    const refTable = asText(record, 'refTable');
+    if (!refTable) {
+      continue;
+    }
+    out.push({ fields: toTextList(record.fields), refTable, refFields: toTextList(record.refFields) });
+  }
+  return out;
+};
+
+/**
+ * 字段级外键映射：优先读字段 payload 的 referencedTable / referencedColumn（v2 机器资产
+ * 按列摊平写入）；老资产没有这两个键时回落到表级 foreignKeys——按 fields 匹配本列，
+ * refFields 同序取被引用列。
+ */
+const fkOf = (
+  payload: Record<string, unknown> | null | undefined,
+  tablePayload?: Record<string, unknown> | null
+): { table: string; column: string } | null => {
+  const table = asText(payload, 'referencedTable');
+  if (table) {
+    return { table, column: asText(payload, 'referencedColumn') };
+  }
+  const columnName = asText(payload, 'column') || asText(payload, 'name');
+  if (!columnName || !tablePayload) {
+    return null;
+  }
+  for (const fk of foreignKeysOf(tablePayload)) {
+    const index = fk.fields.findIndex(field => field.toLowerCase() === columnName.toLowerCase());
+    if (index >= 0) {
+      return { table: fk.refTable, column: fk.refFields[index] ?? '' };
+    }
+  }
+  return null;
+};
+
+/** 表级主键列：v2 落 keyFields，旧读面用 pkColumns（两者同源同值，优先保留旧键）。 */
+const pkColumnsOf = (payload: Record<string, unknown> | null | undefined): string[] => {
+  const value = payload?.pkColumns ?? payload?.keyFields;
+  return Array.isArray(value) ? value.map(String) : [];
+};
+
 const OntologyPanel: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -295,8 +362,6 @@ const OntologyPanel: React.FC = () => {
 
   const selectedContent = selectedDetail ? unwrap(selectedDetail) : null;
   const selectedPayload = selectedContent?.payload ?? null;
-  const selectedRelations = (selectedContent?.relations ?? null) as
-    Record<string, string | string[]> | null;
   const selectedFieldContent = selectedField ? unwrap(selectedField) : null;
 
   const keyword = search.trim().toLowerCase();
@@ -329,31 +394,15 @@ const OntologyPanel: React.FC = () => {
     void ensureDetail(assetId);
   };
 
-  const relList = (relations: Record<string, string | string[]> | null | undefined, relation: string): string[] => {
-    if (!relations) {
-      return [];
+  const referencedTables = useMemo(() => {
+    const byTable = new Map<string, Array<{ field: string; column: string }>>();
+    for (const fk of foreignKeysOf(selectedPayload)) {
+      const mappings = byTable.get(fk.refTable) ?? [];
+      fk.fields.forEach((field, index) => mappings.push({ field, column: fk.refFields[index] ?? '' }));
+      byTable.set(fk.refTable, mappings);
     }
-    const value = relations[relation];
-    if (Array.isArray(value)) {
-      return value;
-    }
-    return value ? [String(value)] : [];
-  };
-
-  /** 字段级外键映射（payload.referencedTable / referencedColumn，播种器由列注释推断）。 */
-  const fkOf = (payload: Record<string, unknown> | null | undefined): { table: string; column: string } | null => {
-    const table = asText(payload, 'referencedTable');
-    if (!table) {
-      return null;
-    }
-    return { table, column: asText(payload, 'referencedColumn') };
-  };
-
-  /** 表级主键列（payload.pkColumns，来自 DSGen 建表脚本的 primary key 约束）。 */
-  const pkColumnsOf = (payload: Record<string, unknown> | null | undefined): string[] => {
-    const value = payload?.pkColumns;
-    return Array.isArray(value) ? value.map(String) : [];
-  };
+    return Array.from(byTable, ([table, mappings]) => ({ table, mappings }));
+  }, [selectedPayload]);
 
   const findTableRow = useCallback(
     (tableName: string): TableRow | null =>
@@ -633,35 +682,32 @@ const OntologyPanel: React.FC = () => {
                   {asText(selectedPayload, 'comment') && (
                     <p className="ontology-panel__description">{asText(selectedPayload, 'comment')}</p>
                   )}
-                  {relList(selectedRelations, 'refersTo').length > 0 && (
+                  {referencedTables.length > 0 && (
                     <>
                       <div className="ontology-panel__section-title">
-                        <Link2 size={11} /> 引用维表（refersTo）
+                        <Link2 size={11} /> 引用维表（{referencedTables.length}）
                       </div>
                       <div className="ontology-panel__chips">
-                        {relList(selectedRelations, 'refersTo').map(targetId => {
-                          const target = tableRows.find(row => row.assetId === targetId);
-                          const targetName = target ? target.table : assetLeaf(targetId);
-                          const fkMaps = selectedTableFields
-                            .map(field => ({
-                              name: assetLeaf(field.assetId),
-                              fk: fkOf(unwrap(field).payload)
-                            }))
-                            .filter(item => item.fk && item.fk.table === targetName.toLowerCase())
-                            .map(item => `${item.name} → ${item.fk!.column || '?'}`);
+                        {referencedTables.map(entry => {
+                          const target = findTableRow(entry.table);
+                          const fkMaps = entry.mappings.map(mapping =>
+                            `${mapping.field} → ${mapping.column || '?'}`
+                          );
                           return (
                             <button
-                              key={targetId}
+                              key={entry.table}
                               className="ontology-panel__chip"
                               onClick={() => {
                                 if (target) {
                                   selectTable(target.assetId);
                                 }
                               }}
-                              title={fkMaps.length > 0 ? `外键：${fkMaps.join(', ')}` : targetId}
+                              title={fkMaps.length > 0
+                                ? `外键：${fkMaps.join(', ')}`
+                                : `引用表：${entry.table}`}
                             >
                               <Table2 size={11} />
-                              {targetName}
+                              {target?.table || entry.table}
                             </button>
                           );
                         })}
@@ -682,7 +728,7 @@ const OntologyPanel: React.FC = () => {
                     <tbody>
                       {selectedTableFields.map(field => {
                         const fieldPayload = unwrap(field).payload;
-                        const fk = fkOf(fieldPayload);
+                        const fk = fkOf(fieldPayload, selectedPayload);
                         const fkTarget = fk ? findTableRow(fk.table) : null;
                         const fkLabel = fk ? (fkTarget?.table || fk.table) : '';
                         return (
@@ -739,7 +785,7 @@ const OntologyPanel: React.FC = () => {
                 {asText(selectedFieldContent?.payload, 'isPrimaryKey') === 'true' && (
                   <span className="ontology-panel__badge ontology-panel__badge--pk">主键</span>
                 )}
-                {fkOf(selectedFieldContent?.payload) && (
+                {fkOf(selectedFieldContent?.payload, selectedPayload) && (
                   <span className="ontology-panel__badge ontology-panel__badge--fk">
                     <Link2 size={10} />
                     外键
@@ -750,14 +796,14 @@ const OntologyPanel: React.FC = () => {
               {asText(selectedFieldContent?.payload, 'comment') && (
                 <p className="ontology-panel__description">{asText(selectedFieldContent?.payload, 'comment')}</p>
               )}
-              {fkOf(selectedFieldContent?.payload) && (
+              {fkOf(selectedFieldContent?.payload, selectedPayload) && (
                 <>
                   <div className="ontology-panel__section-title">
                     <Link2 size={11} /> 外键引用（join 键映射）
                   </div>
                   <div className="ontology-panel__chips">
                     {(() => {
-                      const fk = fkOf(selectedFieldContent?.payload)!;
+                      const fk = fkOf(selectedFieldContent?.payload, selectedPayload)!;
                       const target = findTableRow(fk.table);
                       return (
                         <button
