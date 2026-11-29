@@ -32,6 +32,12 @@ export interface AssetSummaryVO {
   deleteTag: number | null;
   /** 该行所属发布版；工作行为 -1。 */
   publishVersion: number | null;
+  /** 资源首次入库时间；老接口不返回时为 undefined。 */
+  createdAt?: string | null;
+  /** 清单行这个版本的写入时间（最近一次内容变更）。 */
+  updatedAt?: string | null;
+  /** 资源内容（仅 includePayload=true 时返回；结构为 { payload, relations }）。 */
+  payload?: Record<string, unknown> | null;
 }
 
 /** 表详情内联的字段资产（后端 relations.hasField 展开，无需逐字段点查）。 */
@@ -125,6 +131,8 @@ export interface ListAssetsParams {
   /** published 口径的发布版本；缺省由后端解析当前发布版。 */
   publishVersion?: number;
   includeDeleted?: boolean;
+  /** 是否附带资源内容（列表页要按类型展示摘要时开，避免逐条拉详情）。 */
+  includePayload?: boolean;
   current?: number;
   size?: number;
 }
@@ -143,7 +151,8 @@ export const ontologyApi = {
         current: String(params.current ?? 1),
         size: String(params.size ?? 200),
         ...(params.publishVersion !== undefined ? { publishVersion: String(params.publishVersion) } : {}),
-        ...(params.includeDeleted ? { includeDeleted: 'true' } : {})
+        ...(params.includeDeleted ? { includeDeleted: 'true' } : {}),
+        ...(params.includePayload ? { includePayload: 'true' } : {})
       }
     });
   },

@@ -8,7 +8,7 @@
  */
 
 import type { AssetDetailVO, AssetSummaryVO } from '../../api/ontology';
-import { leafOf, parentTableId, toRow, type OntologyAssetKind } from '../asset-catalog/ontologyAssetModel';
+import { contentOf, leafOf, parentTableId, toRow, type OntologyAssetKind } from '../asset-catalog/ontologyAssetModel';
 import { parseTableName } from '../../utils/tableConvention';
 
 /** 模态框展示的资源类型（按展示顺序排列；某类型为 0 时整体隐藏）。 */
@@ -62,10 +62,112 @@ export interface ResourceSection {
   label: string;
   /** 该类型的资产总数（来自分页 total，不受展示条数截断影响）。 */
   total: number;
-  /** 展示条目（≤ NAME_LIST_CAP）：显示名 + 生命周态。 */
-  entries: Array<{ name: string; state: string }>;
+  /** 展示条目（≤ NAME_LIST_CAP）：显示名 + 生命周态 + 创建时间 + 按类型的 payload 摘要。 */
+  entries: Array<{ name: string; state: string; createdAt: string; updatedAt: string; meta: string }>;
   /** total 超过展示条数时为 true（提示「仅展示前 N 条」）。 */
   truncated: boolean;
+}
+
+/** tableKind 取值的中文标签（payload.tableKind：fact/dim/other）。 */
+const TABLE_KIND_LABEL: Record<string, string> = {
+  fact: '事实表',
+  dim: '维度表',
+  other: '其他表'
+};
+
+const textOf = (payload: Record<string, unknown>, key: string): string => {
+  const value = payload[key];
+  return value === null || value === undefined ? '' : String(value);
+};
+
+const listOf = (payload: Record<string, unknown>, key: string): string[] => {
+  const value = payload[key];
+  return Array.isArray(value) ? value.map(String) : [];
+};
+
+const flagOf = (payload: Record<string, unknown>, key: string): boolean =>
+  payload[key] === true || payload[key] === 'true';
+
+/**
+ * 按资源类型把 payload 折叠成一行摘要（列表页展示用）。
+ *
+ * 只取「看得懂且稳定」的结构事实，不做业务解释：
+ * - 库表：库 · 事实/维表 · 列数 · 主键 · 外键数 · 注释；
+ * - 字段：类型 · 可空性 · 主键 · 外键目标 · 注释；
+ * - 其他类型：displayName/name/title · status · 描述。
+ */
+export function summarizePayload(
+  entityType: string,
+  payload?: Record<string, unknown> | null
+): string {
+  if (!payload) {
+    return '';
+  }
+  const parts: string[] = [];
+  if (entityType === 'SourceEntity') {
+    const db = textOf(payload, 'db');
+    if (db) {
+      parts.push(db);
+    }
+    const kind = textOf(payload, 'tableKind');
+    if (kind) {
+      parts.push(TABLE_KIND_LABEL[kind] ?? kind);
+    }
+    const columnCount = payload.columnCount;
+    if (typeof columnCount === 'number' && columnCount >= 0) {
+      parts.push(`${columnCount} 列`);
+    }
+    const primaryKeys = listOf(payload, 'pkColumns').length > 0
+      ? listOf(payload, 'pkColumns')
+      : listOf(payload, 'keyFields');
+    if (primaryKeys.length > 0) {
+      parts.push(`主键 ${primaryKeys.join(',')}`);
+    }
+    const foreignKeyCount = Array.isArray(payload.foreignKeys) ? payload.foreignKeys.length : 0;
+    if (foreignKeyCount > 0) {
+      parts.push(`${foreignKeyCount} 个外键`);
+    }
+    const comment = textOf(payload, 'comment');
+    if (comment) {
+      parts.push(comment);
+    }
+  } else if (entityType === 'SourceField') {
+    const type = textOf(payload, 'type');
+    if (type) {
+      parts.push(type);
+    }
+    if (payload.nullable === false) {
+      parts.push('非空');
+    } else if (payload.nullable === true) {
+      parts.push('可空');
+    }
+    if (flagOf(payload, 'isPrimaryKey')) {
+      parts.push('主键');
+    }
+    const refTable = textOf(payload, 'referencedTable');
+    if (refTable) {
+      const refColumn = textOf(payload, 'referencedColumn');
+      parts.push(`外键→${refTable}${refColumn ? `.${refColumn}` : ''}`);
+    }
+    const comment = textOf(payload, 'comment');
+    if (comment) {
+      parts.push(comment);
+    }
+  } else {
+    const name = textOf(payload, 'displayName') || textOf(payload, 'name') || textOf(payload, 'title');
+    if (name) {
+      parts.push(name);
+    }
+    const status = textOf(payload, 'status');
+    if (status) {
+      parts.push(status);
+    }
+    const description = textOf(payload, 'description') || textOf(payload, 'comment');
+    if (description) {
+      parts.push(description);
+    }
+  }
+  return parts.filter(part => part.length > 0).join(' · ');
 }
 
 /** 模态框空态：全部类型都为 0 时不渲染任何区块。 */
@@ -86,7 +188,14 @@ export function buildResourceSections(
       total,
       entries: capped.map(record => ({
         name: displayNameOf(record.assetId, type.entityType),
-        state: record.state
+        state: record.state,
+        createdAt: record.createdAt ?? '',
+        updatedAt: record.updatedAt ?? '',
+        // 清单 payload 与详情同构（可能是 {payload,relations} 信封），统一解包后再总结
+        meta: summarizePayload(
+          type.entityType,
+          contentOf({ payload: record.payload ?? {}, relations: null }).payload
+        )
       })),
       truncated: total > capped.length
     });
@@ -115,6 +224,12 @@ export function formatPublishTime(value: string | null | undefined): string {
   }
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`;
+}
+
+/** 资源创建时间：精确到分钟（清单条目空间有限，秒没有信息量）。 */
+export function formatAssetTime(value: string | null | undefined): string {
+  const full = formatPublishTime(value);
+  return full.length >= 16 ? full.slice(0, 16) : full;
 }
 
 // ── 域展开（域 → 资源类型 → 资源，点击资源看只读详情）────────────

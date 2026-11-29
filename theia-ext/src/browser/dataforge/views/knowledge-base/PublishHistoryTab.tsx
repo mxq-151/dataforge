@@ -50,6 +50,7 @@ import {
   DOMAIN_DETAIL_CAP,
   DOMAIN_RESOURCE_TYPES,
   displayNameOf,
+  formatAssetTime,
   formatPublishTime,
   NAME_LIST_CAP,
   PUBLISH_STATE_LABEL,
@@ -485,6 +486,8 @@ const PublishHistoryTab: React.FC = () => {
               scope: modalTarget.kind === 'published' ? 'published' : 'latest',
               publishVersion:
                 modalTarget.kind === 'published' ? modalTarget.version.publishVersion : undefined,
+              // 列表要按类型展示 payload 摘要，一次带回来，避免逐条拉详情
+              includePayload: true,
               current: 1,
               size: PAGE_SIZE
             });
@@ -1146,17 +1149,36 @@ const PublishHistoryTab: React.FC = () => {
                     </div>
                     <div className="publish-history__names">
                       {section.entries.map((entry, index) => (
-                        <span key={`${section.entityType}-${index}`} className="publish-history__name">
-                          {entry.state !== 'published' && (
-                            <span
-                              className={`publish-history__state publish-history__state--${entry.state}`}
-                              title={PUBLISH_STATE_LABEL[entry.state] || entry.state}
-                            >
-                              {PUBLISH_STATE_LABEL[entry.state] || entry.state}
-                            </span>
-                          )}
-                          {entry.name}
-                        </span>
+                        <div
+                          key={`${section.entityType}-${index}`}
+                          className="publish-history__asset"
+                          title={entry.meta ? `${entry.name} · ${entry.meta}` : entry.name}
+                        >
+                          <div className="publish-history__asset-head">
+                            {entry.state !== 'published' && (
+                              <span
+                                className={`publish-history__state publish-history__state--${entry.state}`}
+                                title={PUBLISH_STATE_LABEL[entry.state] || entry.state}
+                              >
+                                {PUBLISH_STATE_LABEL[entry.state] || entry.state}
+                              </span>
+                            )}
+                            <span className="publish-history__asset-name">{entry.name}</span>
+                            {entry.createdAt && (
+                              <span
+                                className="publish-history__asset-time"
+                                title={
+                                  entry.updatedAt && entry.updatedAt !== entry.createdAt
+                                    ? `创建 ${formatAssetTime(entry.createdAt)}，更新 ${formatAssetTime(entry.updatedAt)}`
+                                    : `创建 ${formatAssetTime(entry.createdAt)}`
+                                }
+                              >
+                                {formatAssetTime(entry.createdAt)}
+                              </span>
+                            )}
+                          </div>
+                          {entry.meta && <div className="publish-history__asset-meta">{entry.meta}</div>}
+                        </div>
                       ))}
                     </div>
                     {section.truncated && (

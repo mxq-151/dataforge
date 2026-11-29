@@ -15,7 +15,8 @@ import {
   formatPublishTime,
   NAME_LIST_CAP,
   resolveDomainFor,
-  RESOURCE_TYPES
+  RESOURCE_TYPES,
+  summarizePayload
 } from '../src/browser/dataforge/views/knowledge-base/publishHistoryModel';
 
 const summary = (assetId: string, state = 'published') => ({
@@ -213,5 +214,72 @@ describe('域展开：按域分组', () => {
   test('该域无资源时返回空数组', () => {
     assert.deepEqual(buildDomainGroups([{ entityType: 'Metric', assetId: 'm:1', domainCode: 'sales' }], 'payment'), []);
     assert.deepEqual(buildDomainGroups([], 'sales'), []);
+  });
+});
+
+describe('payload 摘要（按类型折叠一行）', () => {
+  test('库表：库 · 事实/维表 · 列数 · 主键 · 外键数 · 注释', () => {
+    assert.equal(
+      summarizePayload('SourceEntity', {
+        db: 'tpch_ods_test',
+        tableKind: 'fact',
+        columnCount: 16,
+        pkColumns: ['l_orderkey', 'l_linenumber'],
+        foreignKeys: [{}, {}, {}],
+        comment: '订单明细'
+      }),
+      'tpch_ods_test · 事实表 · 16 列 · 主键 l_orderkey,l_linenumber · 3 个外键 · 订单明细'
+    );
+  });
+
+  test('库表：无 pkColumns 时回落 keyFields，tableKind=other 显示其他表', () => {
+    assert.equal(
+      summarizePayload('SourceEntity', { db: 'dw', tableKind: 'other', columnCount: 3, keyFields: ['id'] }),
+      'dw · 其他表 · 3 列 · 主键 id'
+    );
+  });
+
+  test('字段：类型 · 可空性 · 主键 · 外键目标', () => {
+    assert.equal(
+      summarizePayload('SourceField', {
+        type: 'bigint',
+        nullable: false,
+        isPrimaryKey: true,
+        referencedTable: 'orders',
+        referencedColumn: 'o_orderkey'
+      }),
+      'bigint · 非空 · 主键 · 外键→orders.o_orderkey'
+    );
+    assert.equal(
+      summarizePayload('SourceField', { type: 'string', nullable: true, comment: '备注' }),
+      'string · 可空 · 备注'
+    );
+  });
+
+  test('其他类型取 displayName/name · status · 描述；空 payload 返回空串', () => {
+    assert.equal(
+      summarizePayload('Metric', { name: 'GMV', status: 'confirmed', description: '成交总额' }),
+      'GMV · confirmed · 成交总额'
+    );
+    assert.equal(summarizePayload('Metric', null), '');
+    assert.equal(summarizePayload('Metric', {}), '');
+  });
+
+  test('分组条目带创建时间与摘要', () => {
+    const sections = buildResourceSections([
+      {
+        entityType: 'SourceEntity',
+        total: 1,
+        records: [
+          {
+            ...summary('table:cluster/catalog/tpch/lineitem'),
+            createdAt: '2026-11-29T09:40:12',
+            payload: { payload: { db: 'tpch', tableKind: 'fact', columnCount: 16 } }
+          }
+        ]
+      }
+    ]);
+    assert.equal(sections[0].entries[0].createdAt, '2026-11-29T09:40:12');
+    assert.equal(sections[0].entries[0].meta, 'tpch · 事实表 · 16 列');
   });
 });
