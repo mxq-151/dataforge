@@ -520,6 +520,11 @@ export type AssetSummaryVO = {
   deleteTag?: number | null
   /** 该行所属发布版；工作行为 -1。 */
   publishVersion?: number | null
+  /**
+   * 仅 includePayload=true 时返回；形态为 {payload:{...}, relations:{...}} 双包
+   * （2026-11-29 实测）。概况/注释/外键/口径都在内层 payload 里。
+   */
+  payload?: JsonObject | null
 }
 
 export type AssetFieldVO = {
@@ -552,6 +557,8 @@ export type ListAssetsParams = {
   /** published 口径的发布版本；缺省由后端解析当前发布版。 */
   publishVersion?: number
   includeDeleted?: boolean
+  /** true=清单行内联 payload（表注释/外键/指标口径；行体变大，概况类工具用）。 */
+  includePayload?: boolean
   current?: number
   /** 后端单页上限 500。 */
   size?: number
@@ -565,6 +572,7 @@ export function listAssets(params: ListAssetsParams): Promise<OntologyResult<Pag
       scope: params.scope,
       publishVersion: params.publishVersion,
       includeDeleted: params.includeDeleted,
+      includePayload: params.includePayload,
       current: params.current,
       size: params.size,
     },

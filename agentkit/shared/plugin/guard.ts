@@ -47,6 +47,7 @@ const SHELL_TOOLS = new Set(["bash", "shell"])
  */
 const TOOL_ARGS: Record<string, readonly string[]> = {
   "onto-retrieve": ["businessName", "requirement", "keywords", "modelVersion", "keyword", "cluster", "database"],
+  "onto-overview": ["entityType", "limit"],
   "onto-context": ["runId", "detail"],
   "req-render": ["runId", "dryRun"],
   "req-validate": ["runId", "checkGraph"],
