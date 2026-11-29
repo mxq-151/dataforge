@@ -1,0 +1,212 @@
+/**
+ * 本体发布历史页签的纯模型层（知识库 → 发布历史）。
+ *
+ * 只放无 React/CSS 依赖的类型配置与派生逻辑，供页签组件与单测共用：
+ * - 资源类型清单：模态框按此顺序逐类型读资产、分组展示；
+ * - assetId 显示名：字段显示 `表.列`，其余取 assetId 末段；
+ * - 类型分组：把逐类型装载结果收成模态框区块（总数 + 截断标记）。
+ */
+
+import type { AssetDetailVO, AssetSummaryVO } from '../../api/ontology';
+import { leafOf, parentTableId, toRow, type OntologyAssetKind } from '../asset-catalog/ontologyAssetModel';
+import { parseTableName } from '../../utils/tableConvention';
+
+/** 模态框展示的资源类型（按展示顺序排列；某类型为 0 时整体隐藏）。 */
+export interface ResourceTypeInfo {
+  entityType: string;
+  label: string;
+}
+
+/**
+ * 固定的资源类型读面清单。
+ *
+ * 后端 /assets 按 entityType 分页（必传），没有「一次取全部类型」的读面，
+ * 因此模态框按这份清单逐类型请求（并发受组件层限制）。覆盖发布工作区的全部
+ * 业务可读资产：建模（域/术语/过程）、物理（库表/字段）、指标与维度、
+ * 清洗（规则/版本）与质检规则。
+ */
+export const RESOURCE_TYPES: ResourceTypeInfo[] = [
+  { entityType: 'BusinessDomain', label: '业务域' },
+  { entityType: 'SourceEntity', label: '库表' },
+  { entityType: 'SourceField', label: '字段' },
+  { entityType: 'Metric', label: '指标' },
+  { entityType: 'Dimension', label: '维度' },
+  { entityType: 'BusinessTerm', label: '业务术语' },
+  { entityType: 'BusinessProcess', label: '业务过程' },
+  { entityType: 'CleaningRule', label: '清洗规则' },
+  { entityType: 'CleaningVersion', label: '清洗版本' },
+  { entityType: 'QualityRule', label: '质检规则' }
+];
+
+/** 模态框内单个类型下最多展示的资产名条数；超出截断并提示（计数仍取 total）。 */
+export const NAME_LIST_CAP = 100;
+
+/**
+ * 资产的显示名：字段资产显示 `表.列`（字段 assetId 的末段是列名，不带表名有歧义），
+ * 其余类型取 assetId 末段（表资产即表名，bdomain/term/metric 等 code 类 id 即业务码）。
+ */
+export function displayNameOf(assetId: string, entityType: string): string {
+  const leaf = leafOf(assetId);
+  if (entityType === 'SourceField') {
+    const parent = parentTableId(assetId);
+    if (parent && parent !== assetId) {
+      return `${leafOf(parent)}.${leaf}`;
+    }
+  }
+  return leaf;
+}
+
+/** 模态框里单个资源类型的展示区块。 */
+export interface ResourceSection {
+  entityType: string;
+  label: string;
+  /** 该类型的资产总数（来自分页 total，不受展示条数截断影响）。 */
+  total: number;
+  /** 展示条目（≤ NAME_LIST_CAP）：显示名 + 生命周态。 */
+  entries: Array<{ name: string; state: string }>;
+  /** total 超过展示条数时为 true（提示「仅展示前 N 条」）。 */
+  truncated: boolean;
+}
+
+/** 模态框空态：全部类型都为 0 时不渲染任何区块。 */
+export function buildResourceSections(
+  loaded: Array<{ entityType: string; records: AssetSummaryVO[]; total: number }>
+): ResourceSection[] {
+  const sections: ResourceSection[] = [];
+  for (const type of RESOURCE_TYPES) {
+    const hit = loaded.find(item => item.entityType === type.entityType);
+    const total = hit?.total ?? 0;
+    if (!hit || total <= 0) {
+      continue;
+    }
+    const capped = (hit.records ?? []).slice(0, NAME_LIST_CAP);
+    sections.push({
+      entityType: type.entityType,
+      label: type.label,
+      total,
+      entries: capped.map(record => ({
+        name: displayNameOf(record.assetId, type.entityType),
+        state: record.state
+      })),
+      truncated: total > capped.length
+    });
+  }
+  return sections;
+}
+
+/** 生命周态徽章文案（与数据资产 / 本体资产页签一致）。 */
+export const PUBLISH_STATE_LABEL: Record<string, string> = {
+  published: '已发布',
+  deleted: '已删除',
+  draft: '草稿'
+};
+
+/**
+ * 发布时间格式化为 `YYYY-MM-DD HH:mm:ss`（时间线节点的展示口径）。
+ * 非法时间原样返回入参，不造时间。
+ */
+export function formatPublishTime(value: string | null | undefined): string {
+  if (!value) {
+    return '';
+  }
+  const at = new Date(value);
+  if (Number.isNaN(at.getTime())) {
+    return value;
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`;
+}
+
+// ── 域展开（域 → 资源类型 → 资源，点击资源看只读详情）────────────
+
+export interface DomainResourceTypeInfo {
+  entityType: string;
+  label: string;
+  /** 解析域归属是否需要资产详情（关系/payload 才有表线索；false 时仅凭 assetId 即可）。 */
+  needDetail: boolean;
+}
+
+/**
+ * 域展开下的资源类型（按展示顺序）：库表 / 指标 / 清洗规则 / 清洗版本 / 质检规则。
+ * 字段（SourceField）跟随其表、建模资源（术语/过程/维度）不归属单一业务域，均不在此列。
+ */
+export const DOMAIN_RESOURCE_TYPES: DomainResourceTypeInfo[] = [
+  { entityType: 'SourceEntity', label: '库表', needDetail: false },
+  { entityType: 'Metric', label: '指标', needDetail: true },
+  { entityType: 'CleaningRule', label: '清洗规则', needDetail: true },
+  { entityType: 'CleaningVersion', label: '清洗版本', needDetail: true },
+  { entityType: 'QualityRule', label: '质检规则', needDetail: true }
+]
+
+/**
+ * 单节点（发布版/待发布）解析域归属的详情上限：
+ * 指标/清洗/质检要读 relations 才知道挂在哪张表，超上限的条目域归「未分类」并提示。
+ */
+export const DOMAIN_DETAIL_CAP = 300;
+
+/**
+ * 单资产 → 业务域码（与资产管理三页签的归属链路同源）：
+ * - 库表：assetId 末段即表名，直接走表名规范解析；
+ * - 指标/清洗/质检：关系字段引用 → 父表 → 表名解析，payload.sourceTable 兜底（toRow 内部实现）；
+ * - 解析不出返回 null（未分类）。
+ */
+export function resolveDomainFor(
+  entityType: string,
+  assetId: string,
+  detail?: AssetDetailVO
+): string | null {
+  if (entityType === 'SourceEntity') {
+    return parseTableName(leafOf(assetId)).domainCode;
+  }
+  const kind: OntologyAssetKind | null =
+    entityType === 'Metric'
+      ? 'metric'
+      : entityType === 'QualityRule'
+        ? 'quality'
+        : entityType === 'CleaningRule' || entityType === 'CleaningVersion'
+          ? 'cleaning'
+          : null;
+  if (!kind) {
+    return null;
+  }
+  return toRow(kind, { assetId, entityType, state: 'published', assetVersion: 0 }, detail).domainCode;
+}
+
+/** 域展开下单个资源条目（域归属已在装载阶段解析好）。 */
+export interface DomainResourceEntry {
+  entityType: string;
+  assetId: string;
+  domainCode: string | null;
+}
+
+/** 展开某个域后的资源分组（只保留该域下有资源的类型，顺序随 DOMAIN_RESOURCE_TYPES）。 */
+export interface DomainResourceGroup {
+  entityType: string;
+  label: string;
+  total: number;
+  entries: Array<{ assetId: string; name: string }>;
+}
+
+/**
+ * 把已解析域归属的资源条目按域过滤并按类型分组。
+ * `domainCode` 传 null 表示筛选「未分类」条目。
+ */
+export function buildDomainGroups(
+  entries: DomainResourceEntry[],
+  domainCode: string | null
+): DomainResourceGroup[] {
+  const groups: DomainResourceGroup[] = [];
+  for (const type of DOMAIN_RESOURCE_TYPES) {
+    const hit = entries.filter(entry => entry.entityType === type.entityType && entry.domainCode === domainCode);
+    if (hit.length === 0) {
+      continue;
+    }
+    groups.push({
+      entityType: type.entityType,
+      label: type.label,
+      total: hit.length,
+      entries: hit.map(entry => ({ assetId: entry.assetId, name: displayNameOf(entry.assetId, entry.entityType) }))
+    });
+  }
+  return groups;
+}

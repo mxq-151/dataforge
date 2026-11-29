@@ -724,8 +724,9 @@
   color: #ffffff;
 }
 
-/* 本体面板占满 header 之下的剩余空间 */
-.knowledge-base-panel > .ontology-panel {
+/* 本体面板占满 header 之下的剩余空间（数据资产/发布历史等同构读面） */
+.knowledge-base-panel > .ontology-panel,
+.knowledge-base-panel > .publish-history {
   flex: 1;
   height: auto;
   min-height: 0;
