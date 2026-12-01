@@ -1,7 +1,7 @@
 /**
  * 业务建模 API 客户端单测。
  *
- * 覆盖业务术语 / 别名 / 业务过程 / 业务域 / meta / targets 的路径、HTTP 方法、query 与请求体。
+ * 覆盖业务术语 / 别名 / 业务实体 / 业务关系 / 业务域 / meta / targets 的路径、HTTP 方法、query 与请求体。
  * 业务读面走 /ontology/v2/assets（清单 + 按 assetId 展开详情），写面与别名/歧义走
  * /ontology/v2/business/**；仅 meta/targets 仍为 v1。业务错误为 HTTP 200 + body.code=400。
  * fetch 使用最小桩，不依赖真实后端。
@@ -350,73 +350,96 @@ describe('businessModelApi', () => {
     assert.equal(lastCall().init.method, 'POST');
   });
 
-  test('业务过程列表从 /v2/assets 读并映射关系；写操作走 v2 并合并 domainCodes', async () => {
-    const assets = assetsResponder([
+  test('业务实体列表从 /v2/assets 读：展开详情、映射属性与承载表，并按域/关键字筛选', async () => {
+    responder = assetsResponder([
       assetFixture(
-        'process:p_review',
-        'BusinessProcess',
-        { processCode: 'p_review', name: '信用复核', status: 'active', owner: '李风控', participantRoles: ['sales_rep'] },
+        'bentity:customer',
+        'BusinessEntity',
         {
-          participatesInBusinessDomain: ['bdomain:customer', 'bdomain:risk'],
-          hasTermAnchor: ['t_credit'],
-          producesMetric: ['metric:warehouse.credit_limit']
-        }
+          entityCode: 'customer',
+          name: '客户',
+          locale: 'zh-CN',
+          description: '下单主体',
+          status: 'draft',
+          owner: '张数',
+          grain: '客户级',
+          naturalKey: ['customer_id'],
+          deprecated: false,
+          attributes: [
+            {
+              attributeCode: 'customer_id',
+              name: '客户ID',
+              sourceFieldId: 'table:c/dw/dws_customer/customer_id',
+              role: 'natural_key',
+              required: true
+            }
+          ]
+        },
+        { inBusinessDomain: 'bdomain:customer', representedBy: ['table:c/dw/dws_customer'] }
       )
     ]);
-    responder = async url =>
-      url.includes('/api/ontology/v2/business/') ? writeOutcome('process:p_review') : assets(url);
 
-    const page = await businessModelApi.pageProcesses({ size: 20 });
+    const page = await businessModelApi.pageEntities({ size: 20 });
     assert.equal(page.data.total, 1);
-    assert.equal(page.data.records[0].domainCode, 'customer');
-    assert.deepEqual(page.data.records[0].participatesInDomains, ['customer', 'risk']);
-    assert.deepEqual(page.data.records[0].termAnchors, ['t_credit']);
-    assert.deepEqual(page.data.records[0].producesMetrics, ['metric:warehouse.credit_limit']);
-    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessProcess&scope=latest&current=1&size=500'));
+    const entity = page.data.records[0];
+    assert.equal(entity.entityCode, 'customer');
+    assert.equal(entity.domainCode, 'customer');
+    assert.equal(entity.status, 'published', '实体状态取资产生命周态，而非 payload.status');
+    assert.deepEqual(entity.naturalKey, ['customer_id']);
+    assert.deepEqual(entity.representedBy, ['table:c/dw/dws_customer']);
+    assert.equal(entity.attributes[0].sourceFieldId, 'table:c/dw/dws_customer/customer_id');
+    assert.equal(entity.attributes[0].role, 'natural_key');
+    assert.equal(entity.attributes[0].required, true);
+    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessEntity&scope=latest&current=1&size=500'));
 
-    const byKeyword = await businessModelApi.pageProcesses({ keyword: '复核' });
-    assert.equal(byKeyword.data.total, 1);
-    const byDomain = await businessModelApi.pageProcesses({ domainCode: 'risk' });
-    assert.equal(byDomain.data.total, 0, '列表按主责域（合并后的首位）筛选');
-    const byCustomer = await businessModelApi.pageProcesses({ domainCode: 'customer' });
-    assert.equal(byCustomer.data.total, 1);
+    assert.equal((await businessModelApi.pageEntities({ keyword: '订单' })).data.total, 0, '关键字不命中实体编码/名称/描述');
+    assert.equal((await businessModelApi.pageEntities({ keyword: '客户' })).data.total, 1);
+    assert.equal((await businessModelApi.pageEntities({ domainCode: 'customer' })).data.total, 1);
+    assert.equal((await businessModelApi.pageEntities({ domainCode: 'risk' })).data.total, 0);
+  });
 
-    const payload = {
-      processCode: 'customer_credit_review',
-      name: '客户信用复核',
-      domainCode: 'customer',
-      owner: '李风控',
-      participantRoles: ['customer', 'sales_rep'],
-      termAnchors: ['high_credit_customer'],
-      participatesInDomains: ['risk'],
-      producesMetrics: ['metric:warehouse.dws_credit_ratio']
-    };
-    const expectedBody = {
-      processCode: 'customer_credit_review',
-      name: '客户信用复核',
-      owner: '李风控',
-      participantRoles: ['customer', 'sales_rep'],
-      termAnchors: ['high_credit_customer'],
-      producesMetrics: ['metric:warehouse.dws_credit_ratio'],
-      domainCodes: ['customer', 'risk']
-    };
-    await businessModelApi.createProcess(payload);
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/processes`);
-    assert.equal(lastCall().init.method, 'POST');
-    assert.deepEqual(bodyOf(lastCall()), expectedBody);
+  test('业务关系列表从 /v2/assets 读：剥离实体前缀、映射基数与物理证据，并可按实体筛选', async () => {
+    responder = assetsResponder([
+      assetFixture(
+        'brelation:customer_order',
+        'BusinessRelation',
+        {
+          relationCode: 'customer_order',
+          name: '客户下单',
+          locale: 'zh-CN',
+          description: '一个客户对应多笔订单',
+          cardinality: 'one_to_many',
+          optional: false,
+          confidence: 'verified',
+          status: 'draft',
+          evidence: [
+            {
+              tableAssetId: 'table:c/dw/dws_order',
+              constraintName: 'fk_order_customer',
+              fromColumns: ['customer_id'],
+              toColumns: ['customer_id']
+            }
+          ]
+        },
+        { fromEntity: 'bentity:customer', toEntity: 'bentity:order' }
+      )
+    ]);
 
-    await businessModelApi.updateProcess('customer_credit_review', payload);
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/processes/customer_credit_review`);
-    assert.equal(lastCall().init.method, 'PUT');
-    assert.deepEqual(bodyOf(lastCall()), expectedBody);
+    const page = await businessModelApi.pageRelations({ size: 20 });
+    assert.equal(page.data.total, 1);
+    const relation = page.data.records[0];
+    assert.equal(relation.fromEntity, 'customer');
+    assert.equal(relation.toEntity, 'order');
+    assert.equal(relation.status, 'published');
+    assert.equal(relation.cardinality, 'one_to_many');
+    assert.equal(relation.confidence, 'verified');
+    assert.equal(relation.evidence[0].constraintName, 'fk_order_customer');
+    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessRelation&scope=latest&current=1&size=500'));
 
-    await businessModelApi.retireProcess('customer_credit_review');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/processes/customer_credit_review`);
-    assert.equal(lastCall().init.method, 'DELETE');
-
-    await businessModelApi.approveProcess('customer_credit_review');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/processes/customer_credit_review/approve`);
-    assert.equal(lastCall().init.method, 'POST');
+    assert.equal((await businessModelApi.pageRelations({ keyword: '下单' })).data.total, 1);
+    assert.equal((await businessModelApi.pageRelations({ entityCode: 'customer' })).data.total, 1);
+    assert.equal((await businessModelApi.pageRelations({ entityCode: 'order' })).data.total, 1);
+    assert.equal((await businessModelApi.pageRelations({ entityCode: 'product' })).data.total, 0);
   });
 
   test('业务域列表/详情从 /v2/assets 读，assetId 使用 bdomain: 前缀', async () => {
@@ -464,6 +487,41 @@ describe('businessModelApi', () => {
     await businessModelApi.retireDomain('customer');
     assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/domains/customer`);
     assert.equal(lastCall().init.method, 'DELETE');
+  });
+
+  test('实体关系抽取确认提交走 /entity-extractions', async () => {
+    responder = async () =>
+      json({ code: 200, message: 'ok', data: { assetIds: ['bentity:dim_customer'] } });
+
+    const payload = {
+      runId: 'ex_1',
+      tableAssetId: 'table:dw/dim/dim_customer',
+      entities: [
+        {
+          entityCode: 'dim_customer',
+          name: '客户',
+          naturalKey: ['customer_code'],
+          provisional: false,
+          tableAssetId: 'table:dw/dim/dim_customer',
+          entityKind: 'master',
+          domainCodes: ['customer_domain'],
+          attributes: [
+            {
+              attributeCode: 'customer_id',
+              name: '客户ID',
+              sourceFieldId: 'table:dw/dim/dim_customer/customer_id',
+              required: true
+            }
+          ]
+        }
+      ],
+      relations: []
+    };
+    const res = await businessModelApi.submitEntityExtraction(payload);
+    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/entity-extractions`);
+    assert.equal(lastCall().init.method, 'POST');
+    assert.deepEqual(bodyOf(lastCall()), payload);
+    assert.equal(res.code, 200);
   });
 
   test('HTTP 200 + body.code=400 的业务错误必须抛出 ApiError 并保留后端消息', async () => {

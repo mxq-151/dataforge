@@ -1,11 +1,11 @@
 /**
- * 业务建模（L1）API：业务术语、术语别名（同义词）、业务过程、业务域，以及维护页辅助接口。
+ * 业务建模（L1）API：业务术语、术语别名（同义词）、业务实体、业务关系、业务域，以及维护页辅助接口。
  *
  * 后端契约（2026-11-28）：
  * - 业务对象读面（列表/详情）走 `/ontology/v2/assets`（scope=latest）：清单行只含 assetId/state，
  *   详情内容根为 `{ payload, relations }`；本模块负责展开详情并映射成业务 VO。
  * - 写面（建草稿/编辑/审批/退役、术语别名、歧义）走 `/ontology/v2/business/**`：
- *   路径参数是业务 code（termCode / processCode / domainCode），返回外层
+ *   路径参数是业务 code（termCode / domainCode），返回外层
  *   `Result<AssetWriteOutcome>`，没有内层信封，也不再回业务 VO。
  * - `meta` / `targets` 走 `/ontology/v2/business/**`，与 v1 同构。
  * 字段命名前后端均为 camelCase。domainCode 创建后不可修改，退役只能走 DELETE。
@@ -107,27 +107,69 @@ export interface BusinessTermVO extends BusinessTermSummaryVO {
   warnings: string[];
 }
 
-export interface BusinessProcessVO {
-  /** v2 资产 id（`process:{processCode}`）。 */
+/** 业务实体属性：通过 sourceFieldId 锚定到 SourceField 资产。 */
+export interface BusinessEntityAttributeVO {
+  attributeCode: string;
+  name: string;
+  sourceFieldId: string;
+  role?: string | null;
+  required: boolean;
+}
+
+/** 业务实体（v1.18 业务建模中间层），承载表与属性均以资产关系/payload 锚定。 */
+export interface BusinessEntityVO {
+  /** v2 资产 id（`bentity:{entityCode}`）。 */
   id: string;
-  processCode: string;
+  entityCode: string;
   name: string;
   locale: string;
   description?: string | null;
   domainCode: string;
-  participantRoles: string[];
-  status: string;
   owner: string;
-  approvedBy?: number | null;
-  approvedAt?: string | null;
-  payloadDigest?: string | null;
-  retiredAt?: string | null;
+  naturalKey: string[];
+  grain?: string | null;
+  /** 业务实体子类型（payload.entityKind）：master/event/reference/relationship。 */
+  entityKind?: string | null;
+  attributes: BusinessEntityAttributeVO[];
+  /** 承载表资产 id（relations.representedBy）。 */
+  representedBy: string[];
+  status: string;
+  deprecated: boolean;
   createTime?: string | null;
   updateTime?: string | null;
-  termAnchors: string[];
-  participatesInDomains: string[];
-  producesMetrics: string[];
-  canonicalPayload?: unknown;
+  warnings: string[];
+}
+
+/** 业务关系的物理证据：承载外键的表资产、约束名与列对。 */
+export interface BusinessRelationEvidenceVO {
+  tableAssetId: string;
+  constraintName?: string | null;
+  fromColumns: string[];
+  toColumns: string[];
+}
+
+/** 业务关系（v1.18）：两端均为业务实体，物理证据来自外键约束。 */
+export interface BusinessRelationVO {
+  /** v2 资产 id（`brelation:{relationCode}`）。 */
+  id: string;
+  relationCode: string;
+  name: string;
+  locale: string;
+  description?: string | null;
+  cardinality: string;
+  /** 起点实体编码（关系里存 `bentity:` 资产 id，这里已剥离前缀）。 */
+  fromEntity: string;
+  /** 终点实体编码。 */
+  toEntity: string;
+  fromRole?: string | null;
+  toRole?: string | null;
+  optional: boolean;
+  confidence?: string | null;
+  evidence: BusinessRelationEvidenceVO[];
+  status: string;
+  deprecated: boolean;
+  createTime?: string | null;
+  updateTime?: string | null;
   warnings: string[];
 }
 
@@ -154,8 +196,6 @@ export interface BusinessDomainVO extends BusinessDomainSummaryVO {
   updateTime?: string | null;
   /** 归属本域的术语数（后端按 inBusinessDomain 关系统计）。 */
   termCount?: number;
-  /** 参与本域的业务过程数（participatesInBusinessDomain）。 */
-  processCount?: number;
   canonicalPayload?: unknown;
   payloadDigest?: string | null;
   warnings: string[];
@@ -204,20 +244,6 @@ export interface BusinessTermSavePayload {
   denotations?: DenotationSavePayload[] | null;
 }
 
-export interface BusinessProcessSavePayload {
-  processCode: string;
-  name: string;
-  locale?: string;
-  description?: string;
-  domainCode: string;
-  participantRoles?: string[];
-  status?: string;
-  owner: string;
-  termAnchors?: string[];
-  participatesInDomains?: string[];
-  producesMetrics?: string[];
-}
-
 export interface BusinessAmbiguityPayload {
   ambiguityFlag: boolean;
   reason?: string;
@@ -238,13 +264,19 @@ export interface TermPageParams {
   ambiguityFlag?: 'true' | 'false';
 }
 
-export interface ProcessPageParams {
+export interface EntityPageParams {
   current?: number;
   size?: number;
   keyword?: string;
   domainCode?: string;
-  status?: string;
-  locale?: string;
+}
+
+export interface RelationPageParams {
+  current?: number;
+  size?: number;
+  keyword?: string;
+  /** 只看该实体参与的关系（起点或终点）。 */
+  entityCode?: string;
 }
 
 export interface DomainPageParams {
@@ -256,6 +288,64 @@ export interface DomainPageParams {
   includeDeleted?: boolean;
 }
 
+/**
+ * 实体关系抽取确认提交（前端 agent 抽取 → 用户确认 → 后端落草稿）。
+ *
+ * 契约：`POST /api/ontology/v2/business/entity-extractions`，body 为一次抽取批次的
+ * 完整草稿；后端按 `tableAssetId` 校验字段锚点后写入 BusinessEntity / BusinessRelation 草稿。
+ */
+export interface EntityExtractionAttributePayload {
+  attributeCode: string;
+  name: string;
+  /** 本表字段资产 id（由前端按字段名映射，后端校验归属）。 */
+  sourceFieldId: string;
+  role?: string;
+  required: boolean;
+}
+
+export interface EntityExtractionEntityPayload {
+  entityCode: string;
+  name: string;
+  description?: string;
+  grain?: string;
+  naturalKey: string[];
+  /** 由外键推断、缺少字段上下文的对端实体。 */
+  provisional: boolean;
+  /** 承载表资产 id；占位实体不能等于本次批次表，可为空。 */
+  tableAssetId: string | null;
+  /** businessEntityKinds 词表值：master/event/reference/relationship。 */
+  entityKind?: string;
+  /** 业务域 code；服务端会继承承载表业务域并与提交值合并。 */
+  domainCodes?: string[];
+  attributes: EntityExtractionAttributePayload[];
+}
+
+export interface EntityExtractionRelationPayload {
+  relationCode: string;
+  name: string;
+  description?: string;
+  fromEntity: string;
+  toEntity: string;
+  cardinality: string;
+  fromRole?: string;
+  toRole?: string;
+  optional: boolean;
+  confidence?: string;
+  provisional: boolean;
+  /** 业务域 code；服务端会继承两端实体承载表与证据表业务域并与提交值合并。 */
+  domainCodes?: string[];
+  evidence: BusinessRelationEvidenceVO[];
+}
+
+export interface EntityExtractionSubmitPayload {
+  /** 抽取批次 id（与 agent 工作区 `.../extract/{runId}/` 一致）。 */
+  runId: string;
+  /** 本次抽取的表。 */
+  tableAssetId: string;
+  entities: EntityExtractionEntityPayload[];
+  relations: EntityExtractionRelationPayload[];
+}
+
 const clean = <T extends object>(payload: T): Record<string, unknown> => {
   const result: Record<string, unknown> = {};
   Object.entries(payload).forEach(([key, value]) => {
@@ -264,25 +354,6 @@ const clean = <T extends object>(payload: T): Record<string, unknown> => {
     }
   });
   return result;
-};
-
-/**
- * 流程保存体映射到 v2：v2 只有 `domainCodes[]`（写成 participatesInBusinessDomain 关系），
- * 没有单值 domainCode / participatesInDomains；主责域并入列表首位并去重。
- */
-const toProcessSaveBody = (payload: BusinessProcessSavePayload): Record<string, unknown> => {
-  const domainCodes = Array.from(
-    new Set(
-      [payload.domainCode, ...(payload.participatesInDomains ?? [])]
-        .map(value => value?.trim())
-        .filter((value): value is string => !!value)
-    )
-  );
-  const body = clean(payload);
-  delete body.domainCode;
-  delete body.participatesInDomains;
-  body.domainCodes = domainCodes;
-  return body;
 };
 
 // ---------------------------------------------------------------------------
@@ -355,6 +426,12 @@ const relationValues = (relations: JsonObject, key: string): string[] => {
 
 const stripDomainRef = (value: string): string =>
   value.startsWith('bdomain:') ? value.slice('bdomain:'.length) : value;
+
+const stripEntityRef = (value: string): string =>
+  value.startsWith('bentity:') ? value.slice('bentity:'.length) : value;
+
+const stringList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 
 const codeOfAsset = (assetId: string, prefix: string): string =>
   assetId.startsWith(prefix) ? assetId.slice(prefix.length) : assetId;
@@ -435,32 +512,74 @@ const toTermVO = (detail: AssetDetailVO): BusinessTermVO => {
   };
 };
 
-const toProcessVO = (detail: AssetDetailVO): BusinessProcessVO => {
+const toEntityAttributeVO = (raw: unknown): BusinessEntityAttributeVO => {
+  const node = asObject(raw);
+  return {
+    attributeCode: textOf(node, 'attributeCode'),
+    name: textOf(node, 'name'),
+    sourceFieldId: textOf(node, 'sourceFieldId'),
+    role: textOrNull(node, 'role'),
+    required: Boolean(node.required)
+  };
+};
+
+const toEntityVO = (detail: AssetDetailVO): BusinessEntityVO => {
   const { payload, relations } = contentOf(detail);
-  const processCode = textOf(payload, 'processCode') || codeOfAsset(detail.assetId, 'process:');
-  const domains = relationValues(relations, 'participatesInBusinessDomain').map(stripDomainRef);
+  const entityCode = textOf(payload, 'entityCode') || codeOfAsset(detail.assetId, 'bentity:');
+  const domainRelation = relationValues(relations, 'inBusinessDomain')[0];
   return {
     id: detail.assetId,
-    processCode,
+    entityCode,
     name: textOf(payload, 'name'),
     locale: textOf(payload, 'locale'),
     description: textOrNull(payload, 'description'),
-    domainCode: domains[0] || '',
-    participantRoles: asArray(payload.participantRoles).filter(
-      (item): item is string => typeof item === 'string'
-    ),
-    status: statusOf(payload, detail.state),
+    domainCode: stripDomainRef(domainRelation || textOf(payload, 'domainCode')),
     owner: textOf(payload, 'owner'),
-    approvedBy: numOrNull(payload, 'approvedBy'),
-    approvedAt: textOrNull(payload, 'approvedAt'),
-    payloadDigest: detail.contentHash,
-    retiredAt: textOrNull(payload, 'retiredAt'),
+    naturalKey: stringList(payload.naturalKey),
+    grain: textOrNull(payload, 'grain'),
+    entityKind: textOrNull(payload, 'entityKind'),
+    attributes: asArray(payload.attributes).map(toEntityAttributeVO),
+    representedBy: relationValues(relations, 'representedBy'),
+    status: detail.state,
+    deprecated: Boolean(payload.deprecated),
     createTime: textOrNull(payload, 'createdAt'),
     updateTime: textOrNull(payload, 'updatedAt'),
-    termAnchors: relationValues(relations, 'hasTermAnchor'),
-    participatesInDomains: domains,
-    producesMetrics: relationValues(relations, 'producesMetric'),
-    canonicalPayload: payload,
+    warnings: []
+  };
+};
+
+const toRelationEvidenceVO = (raw: unknown): BusinessRelationEvidenceVO => {
+  const node = asObject(raw);
+  return {
+    tableAssetId: textOf(node, 'tableAssetId'),
+    constraintName: textOrNull(node, 'constraintName'),
+    fromColumns: stringList(node.fromColumns),
+    toColumns: stringList(node.toColumns)
+  };
+};
+
+const toRelationVO = (detail: AssetDetailVO): BusinessRelationVO => {
+  const { payload, relations } = contentOf(detail);
+  const fromRelation = relationValues(relations, 'fromEntity')[0];
+  const toRelation = relationValues(relations, 'toEntity')[0];
+  return {
+    id: detail.assetId,
+    relationCode: textOf(payload, 'relationCode') || codeOfAsset(detail.assetId, 'brelation:'),
+    name: textOf(payload, 'name'),
+    locale: textOf(payload, 'locale'),
+    description: textOrNull(payload, 'description'),
+    cardinality: textOf(payload, 'cardinality'),
+    fromEntity: stripEntityRef(fromRelation || textOf(payload, 'fromEntity')),
+    toEntity: stripEntityRef(toRelation || textOf(payload, 'toEntity')),
+    fromRole: textOrNull(payload, 'fromRole'),
+    toRole: textOrNull(payload, 'toRole'),
+    optional: Boolean(payload.optional),
+    confidence: textOrNull(payload, 'confidence'),
+    evidence: asArray(payload.evidence).map(toRelationEvidenceVO),
+    status: detail.state,
+    deprecated: Boolean(payload.deprecated),
+    createTime: textOrNull(payload, 'createdAt'),
+    updateTime: textOrNull(payload, 'updatedAt'),
     warnings: []
   };
 };
@@ -706,55 +825,39 @@ export const businessModelApi = {
     );
   },
 
-  // ---------- 业务过程 ----------
-  async pageProcesses(params: ProcessPageParams): Promise<ApiResult<PageResult<BusinessProcessVO>>> {
-    const processes = (await loadAssetDetails('BusinessProcess')).map(toProcessVO);
-    const filtered = processes.filter(
-      process =>
-        matchesKeyword(
-          [process.processCode, process.name, process.description, ...process.termAnchors],
-          params.keyword
-        ) &&
-        (!params.domainCode || process.domainCode === params.domainCode) &&
-        (!params.status || process.status === params.status) &&
-        (!params.locale || process.locale === params.locale)
+  // ---------- 业务实体 / 业务关系（v1.18 抽取结果，只读） ----------
+  async pageEntities(params: EntityPageParams): Promise<ApiResult<PageResult<BusinessEntityVO>>> {
+    const entities = (await loadAssetDetails('BusinessEntity')).map(toEntityVO);
+    const filtered = entities.filter(
+      entity =>
+        matchesKeyword([entity.entityCode, entity.name, entity.description], params.keyword) &&
+        (!params.domainCode || entity.domainCode === params.domainCode)
     );
-    filtered.sort((left, right) => left.processCode.localeCompare(right.processCode));
+    filtered.sort((left, right) => left.entityCode.localeCompare(right.entityCode));
     return okResult(paginate(filtered, params.current, params.size));
   },
 
-  async processDetail(code: string): Promise<ApiResult<BusinessProcessVO>> {
-    return okResult(toProcessVO(await getBusinessAssetDetail(`process:${code}`)));
+  async pageRelations(params: RelationPageParams): Promise<ApiResult<PageResult<BusinessRelationVO>>> {
+    const relations = (await loadAssetDetails('BusinessRelation')).map(toRelationVO);
+    const filtered = relations.filter(
+      relation =>
+        matchesKeyword([relation.relationCode, relation.name, relation.description], params.keyword) &&
+        (!params.entityCode ||
+          relation.fromEntity === params.entityCode ||
+          relation.toEntity === params.entityCode)
+    );
+    filtered.sort((left, right) => left.relationCode.localeCompare(right.relationCode));
+    return okResult(paginate(filtered, params.current, params.size));
   },
 
-  async createProcess(payload: BusinessProcessSavePayload): Promise<ApiResult<AssetWriteOutcomeVO>> {
+  /** 提交一次「agent 抽取 + 用户确认」的实体关系草稿。 */
+  async submitEntityExtraction(
+    payload: EntityExtractionSubmitPayload
+  ): Promise<ApiResult<unknown>> {
     detailCache.clear();
-    return resultRequest<AssetWriteOutcomeVO>(`${API_BASE_V2}/processes`, {
+    return resultRequest<unknown>(`${API_BASE_V2}/entity-extractions`, {
       method: 'POST',
-      body: JSON.stringify(toProcessSaveBody(payload))
-    });
-  },
-
-  async updateProcess(code: string, payload: BusinessProcessSavePayload): Promise<ApiResult<AssetWriteOutcomeVO>> {
-    detailCache.clear();
-    return resultRequest<AssetWriteOutcomeVO>(`${API_BASE_V2}/processes/${encodeURIComponent(code)}`, {
-      method: 'PUT',
-      body: JSON.stringify(toProcessSaveBody(payload))
-    });
-  },
-
-  async retireProcess(code: string): Promise<ApiResult<AssetWriteOutcomeVO>> {
-    detailCache.clear();
-    return resultRequest<AssetWriteOutcomeVO>(`${API_BASE_V2}/processes/${encodeURIComponent(code)}`, {
-      method: 'DELETE'
-    });
-  },
-
-  async approveProcess(code: string, payload?: BusinessApprovePayload): Promise<ApiResult<AssetWriteOutcomeVO>> {
-    detailCache.clear();
-    return resultRequest<AssetWriteOutcomeVO>(`${API_BASE_V2}/processes/${encodeURIComponent(code)}/approve`, {
-      method: 'POST',
-      body: JSON.stringify(clean(payload ?? {}))
+      body: JSON.stringify(payload)
     });
   },
 
