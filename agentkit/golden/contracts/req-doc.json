@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "3.5.0",
+    "kitVersion": "3.7.0",
     "tools": [
       {
         "name": "onto-context",
-        "description": "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）与 model.modelVersion——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
+        "description": "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标/维度/场景/目标/质量/交付/验收名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
         "args": [
           "runId",
           "detail"
@@ -29,9 +29,10 @@
       },
       {
         "name": "onto-graph-check",
-        "description": "只读 SPARQL 查询（仅 SELECT / ASK），用于核对指标-字段-表等引用闭合。不可用时如实报错，不做本地伪查询。",
+        "description": "只读 SPARQL 查询（仅 SELECT / ASK），用于核对指标-字段-表等引用闭合。传 runId 时在图投影上按该 run 固定的发布版查询；不可用时如实报错，不做本地伪查询。",
         "args": [
           "query",
+          "runId",
           "limit"
         ],
         "returns": [
@@ -67,13 +68,43 @@
         ]
       },
       {
+        "name": "onto-reason",
+        "description": "R：调用后端本体推理引擎（只读）核对关系路径/影响面/指标血缘/约束闭合。必须带 runId，按该 run 固定的发布版执行；结果只是候选：高置信可写入「推理补充（待确认）」并标注规则与依据，中置信进第 9 章，低置信只留证据文件；禁止用推理改写骨架表格或冒充既有事实。不返回发布版号。",
+        "args": [
+          "runId",
+          "intent",
+          "seedAssetIds",
+          "relations",
+          "depth",
+          "limit",
+          "minConfidence"
+        ],
+        "returns": [
+          "cached",
+          "code",
+          "counts",
+          "evidencePath",
+          "expected",
+          "gaps",
+          "inferences",
+          "intent",
+          "message",
+          "note",
+          "ok",
+          "retryable",
+          "runId",
+          "truncated",
+          "unknownSeeds",
+          "unsupported"
+        ]
+      },
+      {
         "name": "onto-retrieve",
-        "description": "S0：按用户需求检索本体资源（库表/指标/清洗规则/业务域/业务过程/术语）并创建 req-doc run。优先用 v2 统一检索按需求召回已发布资产（可传 requirement 原文；keywords 可显式给业务词/英文词根），检索不可用时自动回退全量清单；只读，不写回本体。命中/未命中与截断会在 retrieval/warnings 中显式返回。",
+        "description": "S0：按用户需求检索本体资源（库表/字段/指标/维度/业务目标/可分析场景/清洗与质量规则/交付对象/验收项/业务域/业务过程/术语）并创建 req-doc run。建 run 时自动固定当前发布版，后续所有工具沿用同一版本（不接受也不返回版本号）。优先用 v2 统一检索按需求召回已发布资产（可传 requirement 原文；keywords 可显式给业务词/英文词根），检索不可用时自动回退全量清单；只读，不写回本体。命中/未命中与截断会在 retrieval/warnings 中显式返回。",
         "args": [
           "businessName",
           "requirement",
           "keywords",
-          "modelVersion",
           "keyword",
           "cluster",
           "database"
@@ -155,10 +186,11 @@
       },
       {
         "name": "req-validate",
-        "description": "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章计数/编号复用/产出双声明/可落地指标交付归属/除零语义覆盖），可选只读图校验。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
+        "description": "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章计数/编号复用/产出双声明/可落地指标交付归属/除零语义覆盖），可选只读图校验与后端推理闭合校验（checkReasoning，建议性、按 run 固定发布版执行）。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
         "args": [
           "runId",
-          "checkGraph"
+          "checkGraph",
+          "checkReasoning"
         ],
         "returns": [
           "blockers",
@@ -170,6 +202,7 @@
           "message",
           "ok",
           "pass",
+          "reasoning",
           "reportPath",
           "reviewJsonPath",
           "runId",

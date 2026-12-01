@@ -18,7 +18,7 @@ $ARGUMENTS
 
 ## 执行
 
-1. `req-validate({ runId, checkGraph: true })`。
+1. `req-validate({ runId, checkGraph: true, checkReasoning: true })`。推理校验为建议性（按 run 固定发布版执行，不阻断）；后端未配置推理引擎时会把 `E_REASONING_UNAVAILABLE` 作为 warning 返回，如实转述即可。
 2. 需要细看时派发 `doc-reviewer`（指标契约检查已并入其清单），只传 `runId` 与摘要。
 3. 汇总：阻断项、提示项、截断/未完整范围、报告路径（`review-report.md`）。
 

@@ -80,7 +80,7 @@ export type OverviewStructure = {
 }
 
 export type OntologyOverview = {
-  publishVersion: number | null
+  /** 发布版号不进入概况：调用方（agent）不得把它暴露给 LLM。 */
   publishedAt: string | null
   totalAssets: number
   counts: Array<{ entityType: OverviewEntityType; label: string; total: number }>
@@ -95,7 +95,6 @@ export type OntologyOverview = {
 }
 
 export type OverviewPublishInput = {
-  publishVersion?: number | null
   publishedAt?: string | null
 }
 
@@ -149,10 +148,14 @@ export function briefOf(entityType: OverviewEntityType, payload: JsonObject): st
   switch (entityType) {
     case "SourceEntity": {
       const parts: string[] = []
+      const layer = fieldOf(payload, ["layerCode"])
+      if (layer) parts.push(`分层 ${layer}`)
       const columns = payload.columnCount
       if (typeof columns === "number") parts.push(`${columns} 列`)
-      const pk = payload.pkColumns
+      const pk = payload.keyFields ?? payload.pkColumns
       if (Array.isArray(pk) && pk.length > 0) parts.push(`主键 ${pk.join(", ")}`)
+      const domains = payload.businessDomains
+      if (Array.isArray(domains) && domains.length > 0) parts.push(`业务域 ${domains.join(", ")}`)
       return parts.length > 0 ? parts.join(" · ") : null
     }
     case "SourceField": {
@@ -165,10 +168,22 @@ export function briefOf(entityType: OverviewEntityType, payload: JsonObject): st
     }
     case "Metric": {
       const parts: string[] = []
-      const definition = fieldOf(payload, ["description", "definition", "comment", "remark"])
-      if (definition) parts.push(`释义：${definition}`)
-      const formula = fieldOf(payload, ["computation", "expr", "expression", "formula", "calculation"])
-      if (formula) parts.push(`计算式：${formula}`)
+      const definition = fieldOf(payload, ["caliber", "description", "definition", "comment", "remark"])
+      if (definition) parts.push(`口径：${definition}`)
+      // v1.17：computation 是判别联合对象（{kind, fn|formula, operands}），不是字符串。
+      const computation = payload.computation
+      if (computation && typeof computation === "object" && !Array.isArray(computation)) {
+        const node = computation as JsonObject
+        const kind = fieldOf(node, ["kind"])
+        const fn = fieldOf(node, ["fn"])
+        const formula = fieldOf(node, ["formula"])
+        parts.push(`计算：${[kind, fn].filter(Boolean).join("/") || "—"}${formula ? `（${formula}）` : ""}`)
+      } else {
+        // 历史/防御形态：computation 直接是表达式字符串。
+        const raw = typeof payload.computation === "string" ? payload.computation : null
+        const formula = raw || fieldOf(payload, ["formula", "expression", "calculation"])
+        if (formula) parts.push(`计算式：${formula}`)
+      }
       return parts.length > 0 ? parts.join("；") : null
     }
     case "CleaningRule": {
@@ -177,14 +192,16 @@ export function briefOf(entityType: OverviewEntityType, payload: JsonObject): st
       if (action) parts.push(`动作：${action}`)
       const phase = fieldOf(payload, ["phase"])
       if (phase) parts.push(`阶段：${phase}`)
+      const target = fieldOf(payload, ["target"])
+      if (target) parts.push(`目标：${target}`)
       return parts.length > 0 ? parts.join(" · ") : null
     }
     case "QualityRule": {
       const parts: string[] = []
       const ruleType = fieldOf(payload, ["ruleType"])
       if (ruleType) parts.push(`规则：${ruleType}`)
-      const severity = fieldOf(payload, ["severity"])
-      if (severity) parts.push(`级别：${severity}`)
+      const remediation = fieldOf(payload, ["remediation"])
+      if (remediation) parts.push(`补救：${remediation}`)
       return parts.length > 0 ? parts.join(" · ") : null
     }
     case "BusinessDomain": {
@@ -496,7 +513,6 @@ export function buildOntologyOverview(
   const tablesTruncated = (tableBucket?.total ?? 0) > (tableBucket?.records.length ?? 0)
 
   return {
-    publishVersion: publish.publishVersion ?? null,
     publishedAt: publish.publishedAt ?? null,
     totalAssets,
     counts: OVERVIEW_ENTITY_TYPES.map((entityType) => ({

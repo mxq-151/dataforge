@@ -6,7 +6,7 @@ subtask: false
 
 # 任务
 
-基于 dataforge 本体模型清单（`/publish/current` 钉定 modelVersion，`/assets` `/business-*` 新读面），结合用户需求编写一份 9 章开发需求文档，输出到 `requirement-docs/{dirName}/{dirName}_开发需求.md`，并在 procs 目录产出 `handoff.json` v2 与 `delivery-map.json`。
+基于 dataforge 本体已发布清单（建 run 时固定一次发布版，后续所有读请求沿用同一版本；`/assets` 与业务域/过程/术语同口径读取），结合用户需求编写一份 9 章开发需求文档，输出到 `requirement-docs/{dirName}/{dirName}_开发需求.md`，并在 procs 目录产出 `handoff.json` v2 与 `delivery-map.json`。发布版号只在 run 内部使用，不向模型/用户暴露。
 
 **边界**：agent 对本体只读，且**不推送需求文档到后端**——定稿后由用户手动推送（平台需求页或 `POST /ontology/v2/requirements`）；推送后的生成进度与产物在平台需求页查看。提案生成、签核与生效全部由用户在平台完成。
 
@@ -20,7 +20,7 @@ $ARGUMENTS
 
 解析规则：
 
-- 形如 `--model-version <modelVersion>` / `--keyword <kw>` / `--cluster <c>` / `--database <db>` / `--biz <businessName>` 的参数按同名传入 `onto-retrieve`；`--keyword` 只在用户显式给出时传。
+- 形如 `--keyword <kw>` / `--cluster <c>` / `--database <db>` / `--biz <businessName>` 的参数按同名传入 `onto-retrieve`；`--keyword` 只在用户显式给出时传。**不要传版本号**（`--model-version` / `--publish-version` 一律忽略）：建 run 时自动固定发布版，之后不再切换。
 - 用户点名的业务对象/指标名（如「复购率」「支付订单」）收进 `keywords`（最多 8 个）传给 `onto-retrieve`；没点名就不要自己翻译英文表名——`onto-retrieve` 会用需求原文做本体统一检索（术语归一 + 文本召回 + 一跳关系），比手猜词根更准。
 - 需求原文原样作为 `requirement` 传给 `onto-retrieve`（逐字，不压缩改写）。检索返回 `status=NOT_FOUND` 且 blockers 拦截时，把 `retrieval.next` 给用户看，请其补充业务词或确认「尚未建模」；不要改用旧 keyword 硬凑范围。
 - 其余自由文本是业务诉求描述：**原样作为用户需求原文传给 doc-writer**，不当作业务名硬传。
@@ -30,7 +30,7 @@ $ARGUMENTS
 
 按 `doc-orchestrator` 的写审循环执行，不要跳步：
 
-1. `onto-retrieve` 按需求检索资源并建 run（钉 modelVersion + 资产 id；检索不可用时回退全量清单）。
+1. `onto-retrieve` 按需求检索资源并建 run（自动固定发布版 + 钉资产 id；检索不可用时回退全量清单）。
 2. 派发 `doc-writer`（`mode: draft`，带用户需求原文与可选授权；子代理内部完成 onto-context 取上下文 → req-render 骨架 → 分批补全）。
 3. 初稿完成后派发 `doc-reviewer`（`round: 1`）；`fail` 时把 issues 按章聚合，以 `mode: repair` 重新派发 `doc-writer`，再审查（`round: 2`）。
 4. **最多审查 2 轮**：第 2 轮后仍有 error 级问题就停止，如实汇报遗留问题与文档路径，不 finalize。
@@ -40,6 +40,6 @@ $ARGUMENTS
 ## 汇报
 
 - 结论 + 审查轮次 + 绝对路径（docPath、deliveryPath、handoffPath）。
-- 状态修订（modelVersion / manifestHash / 装载范围与截断）与遗留 warning。
+- 清单指纹（contentHash）与装载范围/截断、遗留 warning。**不输出发布版号**。
 - **不输出推送交接/推送提示**：汇报中不出现「推送」「创建需求」「给回需求 id」等内容；用户主动问起时再说明（见执行第 6 步）。
 - 绝不宣称超出装载 issues 与审查结论的校验范围。

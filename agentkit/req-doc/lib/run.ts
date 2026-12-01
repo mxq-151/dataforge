@@ -25,9 +25,12 @@ export type ReqRunState = {
   businessName: string
   createdAt: string
   updatedAt: string
-  /** 装载钉定：modelVersion + 检索范围/过滤条件，重载时原样回放保证不漂移。 */
+  /**
+   * 装载钉定：publishVersion + 检索范围/过滤条件，重载时原样回放保证不漂移。
+   * publishVersion 只存在于 run 状态（DB），不得进入工具返回或产物文件。
+   */
   model: {
-    modelVersion?: number
+    publishVersion?: number
     filters: ModelScopeFilters
     summary: JsonObject
     /** S0 的非阻断告警（检索证据/降级/截断）；重载时并回 issues，避免 warning 丢失。 */
@@ -62,7 +65,7 @@ export function createRun(
   input: {
     businessName: string
     model: {
-      modelVersion?: number
+      publishVersion?: number
       filters: ModelScopeFilters
       summary: JsonObject
       scopeIssues?: ModelIssue[]
@@ -86,11 +89,12 @@ export function createRun(
   // run 状态：DB 是唯一事实源（2026-11-29 单写化）。runs 是 run_states 的外键父行，
   // 必须先登记；状态写不进去 run 就无法续跑，因此不放降级 try——写失败让工具当场失败，
   // 而不是留下一个读不回来的孤儿 run。
-  upsertRun(root, { runId, kit: "req-doc", businessName: input.businessName, modelVersion: input.model.modelVersion ?? null, status: "running" })
+  // runstore 的 model_version 列是内部账本（DB），用于续跑时钉定版本，不会回流到 LLM。
+  upsertRun(root, { runId, kit: "req-doc", businessName: input.businessName, modelVersion: input.model.publishVersion ?? null, status: "running" })
   upsertRunState(root, { runId, kit: "req-doc", state, businessName: input.businessName })
   upsertRunMeta(root, runId, "req-doc", {
     businessName: input.businessName,
-    modelVersion: input.model.modelVersion ?? null,
+    modelVersion: input.model.publishVersion ?? null,
     status: "running",
   })
   upsertIndexRun(root, runId, "req-doc", undefined, { active: true })
@@ -101,7 +105,7 @@ export function createRun(
       kit: "req-doc",
       type: "run.created",
       actor: "onto-retrieve",
-      detail: { businessName: input.businessName, modelVersion: input.model.modelVersion ?? null },
+      detail: { businessName: input.businessName },
     })
   } catch (error) {
     console.warn(`[req-doc] runstore 建库写入失败：${error instanceof Error ? error.message : String(error)}`)

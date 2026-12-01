@@ -7,7 +7,7 @@ describe("交付映射与 handoff v2", () => {
   it("交付映射指标行带前端固定消费键", () => {
     const model = salesModel()
     const view = buildDocView(model, "销售")
-    const map = buildDeliveryMap(view, { modelVersion: model.modelVersion }) as {
+    const map = buildDeliveryMap(view, { contentHash: model.contentHash }) as {
       metrics: Array<Record<string, unknown>>
       tables: Array<{ fields: unknown[] }>
       model: Record<string, unknown>
@@ -23,7 +23,10 @@ describe("交付映射与 handoff v2", () => {
     }
     expect(map.metrics[1]).toMatchObject({ code: "PAY_RATE", unit: "%", timeField: "dt" })
     expect(map.tables[1].fields).toHaveLength(3)
-    expect(map.model).toMatchObject({ modelVersion: 7 })
+    expect(map.model).toMatchObject({ contentHash: "sha256:abc" })
+    // 发布版号不得进入交付映射（会经文件流入下游 agent）。
+    expect(map.model).not.toHaveProperty("publishVersion")
+    expect(map.model).not.toHaveProperty("modelVersion")
   })
 
   it("handoff 为 v2，domains 数组保留单条目指针与统计", () => {
@@ -41,7 +44,7 @@ describe("交付映射与 handoff v2", () => {
         metricCount: model.metrics.length,
         weak: false,
       },
-      model: { modelVersion: model.modelVersion },
+      model: { contentHash: model.contentHash },
       finalizedAt: "2026-11-26T00:00:00.000Z",
     }) as Record<string, unknown> & { domains: Array<Record<string, unknown>> }
 
@@ -49,6 +52,6 @@ describe("交付映射与 handoff v2", () => {
     expect(handoff.domains).toHaveLength(1)
     expect(handoff.domains[0]).toMatchObject({ code: "doc", tableCount: 2, metricCount: 2 })
     expect(String(handoff.domains[0].deliveryPath).startsWith("/")).toBe(true)
-    expect((handoff.model as Record<string, unknown>).modelVersion).toBe(7)
+    expect((handoff.model as Record<string, unknown>).contentHash).toBe("sha256:abc")
   })
 })

@@ -6,7 +6,8 @@ import type { DocView } from "./model"
 export function buildDeliveryMap(view: DocView, modelSummary: JsonObject): JsonObject {
   return {
     version: 2,
-    doc: { dirName: view.dirName, modelVersion: view.modelVersion },
+    // 发布版号是 run 内部事实，交付映射/ handoff 均不得携带（会经文件流入下游 LLM）。
+    doc: { dirName: view.dirName },
     model: modelSummary,
     tables: view.tables.map((table) => ({
       entityId: table.id,
@@ -14,6 +15,11 @@ export function buildDeliveryMap(view: DocView, modelSummary: JsonObject): JsonO
       table: table.name,
       display: table.display,
       kind: table.kind ?? null,
+      layerCode: table.layerCode ?? null,
+      businessDomains: table.businessDomains,
+      sensitivityLevel: table.sensitivityLevel ?? null,
+      uniquenessEvidence: table.uniquenessEvidence ?? null,
+      foreignKeys: table.foreignKeys,
       comment: table.comment ?? null,
       fields: table.fields.map((field) => ({
         entityId: field.id,
@@ -41,7 +47,9 @@ export function buildDeliveryMap(view: DocView, modelSummary: JsonObject): JsonO
       timeField: metric.timeField ?? null,
       refresh: metric.refresh ?? null,
       grain: metric.grain ?? null,
-      sla: metric.sla ?? null,
+      additivity: metric.additivity ?? null,
+      direction: metric.direction ?? null,
+      dimensions: metric.dimensionIds,
       sourceTable: metric.sourceTable ?? null,
       sourceFields: metric.sourceFields.map((column) => ({
         entityId: null,
@@ -78,15 +86,31 @@ export function buildDeliveryMap(view: DocView, modelSummary: JsonObject): JsonO
     })),
     cleaningRules: view.cleaningRules.map((rule) => ({
       entityId: rule.id,
+      entityType: rule.entityType ?? null,
+      ruleCode: rule.ruleCode ?? null,
+      action: rule.action ?? null,
+      phase: rule.phase ?? null,
+      target: rule.target ?? null,
+      sourceTable: rule.sourceTable ?? null,
+      outputTable: rule.outputTable ?? null,
+      targetsFieldIds: rule.targetsFieldIds,
       payload: rule.payload,
     })),
     tasks: view.tasks.map((task) => ({
       entityId: task.id,
       jobId: task.jobId ?? null,
+      taskType: task.taskType ?? null,
+      description: task.description ?? null,
       reads: task.reads,
       writes: task.writes,
       dependsOn: task.dependsOn,
     })),
+    goals: view.goals,
+    scenes: view.scenes,
+    dimensions: view.dimensions,
+    qualityRules: view.qualityRules,
+    acceptanceItems: view.acceptanceItems,
+    deliveryObjects: view.deliveryObjects,
     openQuestions: [...view.questions, ...view.gaps].map((item) => ({
       code: "code" in item ? item.code ?? null : null,
       question: item.question,

@@ -36,7 +36,7 @@ const def = tool({
       const model = loaded.model
       const blockers = modelBlockerList(model)
       if (blockers.length > 0) {
-        return toolFail("E_MODEL_UNUSABLE", `模型清单 modelVersion=${model.modelVersion} 未通过装载断言`)
+        return toolFail("E_MODEL_UNUSABLE", "本次 run 固定的本体清单未通过装载断言")
       }
 
       const doc = state.doc
@@ -114,7 +114,7 @@ const def = tool({
           kind: "handoff",
           fromAgent: "doc-orchestrator",
           toAgent: "dw-dev",
-          summary: `${state.businessName}：${doc.name}（modelVersion=${model.modelVersion}，tables=${model.tables.length}，metrics=${model.metrics.length}）`,
+          summary: `${state.businessName}：${doc.name}（tables=${model.tables.length}，metrics=${model.metrics.length}）`,
           payload: handoff,
           refs: [doc.docPath, doc.deliveryPath],
         })
@@ -139,7 +139,8 @@ const def = tool({
             lintErrors: lintErrors.length,
           },
         })
-        upsertRun(root, { runId: state.runId, kit: "req-doc", businessName: state.businessName, modelVersion: model.modelVersion, status: "completed", statusReason: forced ? "finalize-forced" : "finalize" })
+        // runs.model_version 是内部账本列（DB），不进入任何工具返回/产物。
+        upsertRun(root, { runId: state.runId, kit: "req-doc", businessName: state.businessName, modelVersion: model.publishVersion, status: "completed", statusReason: forced ? "finalize-forced" : "finalize" })
       } catch (error) {
         console.warn(`[req-doc] runstore finalize 写入失败：${error instanceof Error ? error.message : String(error)}`)
       }
@@ -149,7 +150,6 @@ const def = tool({
       })
       upsertRunMeta(root, state.runId, "req-doc", {
         businessName: state.businessName,
-        modelVersion: model.modelVersion,
         status: "completed",
         handoffPath: target,
       })

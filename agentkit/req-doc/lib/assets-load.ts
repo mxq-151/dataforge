@@ -1,5 +1,5 @@
 /**
- * 资源装载（assets-load，2026-11-28 v2 检索优先读面）。
+ * 资源装载（assets-load，2026-11-30 对齐后端本体词表 v1.17）。
  *
  * 数据来源优先级：
  * 1. `assetIds`（run 重载）：S0 已钉定资源，只按 id 读详情，保证同一 run 内不漂移；
@@ -9,12 +9,20 @@
  * 3. 旧路径（keyword / 全量）：`/v2/assets` 的 SourceEntity 分页清单 + 本地
  *    cluster/db/keyword 过滤 + 逐表 `/v2/assets?assetId` 读详情（字段按 hasField 逐资产读）。
  *
- * 任何缺失/截断都进 `issues` 显式暴露，不编造表、列、指标或口径。检索不可用时
- * 回退到旧路径并记 warning（不能因为检索层故障让写文档整体失败）。
+ * 版本口径（2026-11-30）：首次装载解析一次发布版，此后所有读请求显式携带同一个
+ * publishVersion；本模块只接受内部传入的钉定版本，不自己解析「当前版本」，也绝不切换版本。
+ * 钉定版本被服务端回收（只保留最近 10 个发布版）时返回 E_PINNED_VERSION_EXPIRED，
+ * 由工具层提示用户新建 run。
+ *
+ * 模型口径（词表 v1.17）：SourceEntity/SourceField/Metric/Dimension/AnalyticScene/
+ * BusinessGoal/QualityRule/AcceptanceItem/DeliveryObject/OpenQuestion/CleaningRule/
+ * CleaningVersion/DataTask/BusinessDomain/BusinessProcess/BusinessTerm；关系的权威来源是
+ * `relations`，payload 只承载展示字段。资产内容按 `{ payload, relations }` 双包解析
+ * （`assets_info.asset_payload` 的存储形态），旧平铺形态只作兼容。任何缺失/截断都进
+ * `issues` 显式暴露，不编造。
  */
 import {
   getAsset,
-  getPublishCurrent,
   listAssets,
   listBusinessDomains,
   listBusinessProcesses,
@@ -26,7 +34,6 @@ import {
   type BusinessProcessVO,
   type BusinessTermSummaryVO,
   type JsonObject,
-  type PublishVersionVO,
   type OntologyResult,
   type PageVO,
   type SearchResultVO,
@@ -40,6 +47,14 @@ import {
   type RetrievalHit,
   type RetrievalRunSummary,
 } from "./retrieval"
+import {
+  PINNED_VERSION_EXPIRED,
+  VERSION_EXPIRED_MESSAGE,
+  resolveCurrentPinnedVersion,
+  sanitizeVersionText,
+  verifyPinnedVersion,
+  type PinnedVersionInfo,
+} from "./version"
 
 export type ModelIssueSeverity = "blocking" | "warning"
 
@@ -57,10 +72,22 @@ export type FieldModel = {
   nullable?: boolean
   isPrimaryKey?: boolean
   isPartition?: boolean
+  sensitivityLevel?: string
   comment?: string
   ordinal?: number
   referencedTable?: string
   referencedColumn?: string
+}
+
+/** v1.17 SourceEntity.payload.foreignKeys 的逐条声明（权威外键，含证据字段）。 */
+export type ForeignKeyModel = {
+  name?: string
+  fields: string[]
+  refTable?: string
+  refFields: string[]
+  source?: string
+  confidence?: string
+  enforced?: boolean
 }
 
 export type TableModel = {
@@ -71,6 +98,13 @@ export type TableModel = {
   display: string
   comment?: string
   kind?: string
+  layerCode?: string
+  sensitivityLevel?: string
+  uniquenessEvidence?: string
+  keyFields: string[]
+  foreignKeys: ForeignKeyModel[]
+  /** 业务域码：payload.businessDomains（展示冗余）+ relations.belongsToBusinessDomain（v1.17 一等关系）。 */
+  businessDomains: string[]
   state: string
   assetVersion: number
   fields: FieldModel[]
@@ -82,6 +116,7 @@ export type ComputationModel = {
   formula?: string
   nullHandling?: string
   operands?: JsonObject
+  joinPath?: JsonObject
   raw?: JsonObject
 }
 
@@ -92,12 +127,21 @@ export type MetricModel = {
   caliber?: string
   unit?: string
   refresh?: string
+  /** payload.grain 为历史字段，v1.17 无该形状；有则展示，无则空。 */
   grain?: string
+  /** 时间字段：timeBinding.eventTimeField / relations.timeField 指向的字段列名。 */
   timeField?: string
-  sla?: string
   additivity?: string
+  direction?: string
   sourceTable?: string
+  /** 来源列名（relations.fromField 或 payload.fields）。 */
   sourceFields: string[]
+  /** 来源字段资产 id（relations.fromField）。 */
+  sourceFieldIds: string[]
+  /** 维度资产 id：relations.hasDimension / sliceableBy。 */
+  dimensionIds: string[]
+  /** 清洗版本资产 id：relations.usesCleaning。 */
+  cleaningVersionIds: string[]
   computation: ComputationModel
   state: string
   assetVersion: number
@@ -111,17 +155,59 @@ export type CleaningRuleModel = {
   entityType?: string
   state: string
   assetVersion: number
+  /** CleaningRule：ruleCode / action / phase / executionOrder / idempotency / target。 */
+  ruleCode?: string
+  action?: string
+  phase?: string
+  executionOrder?: number
+  idempotency?: string
+  target?: string
+  /** CleaningVersion：sourceTable / rulesetCode / cleaningVersion / scope / materialization / outputTable / jobRef。 */
+  sourceTable?: string
+  rulesetCode?: string
+  cleaningVersion?: string
+  scope?: string
+  materialization?: string
+  outputTable?: string
+  jobRef?: string
+  /** 作用字段 / 引用自定义动作（relations）。 */
+  targetsFieldIds: string[]
+  customActionIds: string[]
   payload: JsonObject
+  relations: Record<string, string[]>
 }
 
 export type TaskModel = {
   assetId: string
   state: string
   assetVersion: number
+  /** DataTask payload：{jobName, namespace}；供渲染与交付映射沿用 jobId 形状。 */
   jobId?: JsonObject
+  taskType?: string
+  codeUri?: string
+  description?: string
   reads: string[]
   writes: string[]
   dependsOn: string[]
+}
+
+/**
+ * 治理类实体（v1.17 词表里除库表/指标/清洗/任务外的业务资产）的通用装载形态。
+ * payload/relations 原样保留，视图层按实体类型取字段，不在装载层臆造业务含义。
+ */
+export type NarrativeAssetModel = {
+  assetId: string
+  entityType: string
+  name?: string
+  state: string
+  assetVersion: number
+  payload: JsonObject
+  relations: Record<string, string[]>
+}
+
+export type NarrativeBucket = {
+  items: NarrativeAssetModel[]
+  total: number
 }
 
 /** 本次装载的范围口径：pinned=按 id 重载，retrieval=需求检索，catalog=全量清单。 */
@@ -141,7 +227,11 @@ export type ModelScopeFilters = {
 }
 
 export type OntologyModel = {
-  modelVersion: number
+  /**
+   * 本 run 固定的发布版号：**只用于内部读取与 run 状态钉定**，
+   * 禁止写入工具返回、文档、审查报告或 handoff（不得暴露给 LLM）。
+   */
+  publishVersion: number
   contentHash?: string | null
   publishedAt?: string | null
   assetCount?: number | null
@@ -155,7 +245,14 @@ export type OntologyModel = {
   cleaningRuleTotal: number
   cleaningVersionTotal: number
   tasks: TaskModel[]
-  taskTotal: number
+  tasksTotal: number
+  dimensions: NarrativeBucket
+  analyticScenes: NarrativeBucket
+  businessGoals: NarrativeBucket
+  qualityRules: NarrativeBucket
+  acceptanceItems: NarrativeBucket
+  deliveryObjects: NarrativeBucket
+  openQuestions: NarrativeBucket
   domains: BusinessDomainVO[]
   processes: BusinessProcessVO[]
   terms: BusinessTermSummaryVO[]
@@ -167,8 +264,11 @@ export type OntologyModel = {
 }
 
 export type LoadModelOptions = {
-  /** 钉历史清单版本；缺省取 /publish/current。 */
-  modelVersion?: number
+  /**
+   * 本 run 已钉定的发布版（内部参数，只由 onto-retrieve/access 层传入）。
+   * 缺省表示「建 run」：解析一次当前成功发布版；给定则绝不重新解析、绝不切换。
+   */
+  publishVersion?: number
   /**
    * 表关键词过滤（旧路径，**本地匹配**）：assetId 全串子串、大小写不敏感、
    * 空格/逗号分隔多词 OR。检索模式下不参与召回，仅记 warning。
@@ -322,8 +422,45 @@ async function pageAll<T>(
   }
 }
 
+/** relations 取值统一成 string[]（后端可能是单值或数组）。 */
+function relationValues(relations: JsonObject | undefined, key: string): string[] {
+  const value = obj(relations)[key]
+  const list = Array.isArray(value) ? value : [value]
+  return list.filter((item): item is string => typeof item === "string" && item.length > 0)
+}
+
+/** 资产 id → 末段（字段 assetId 形如 table:{...}/{table}/{column}）。 */
+function assetTail(assetId: string): string {
+  const body = assetId.includes(":") ? assetId.slice(assetId.indexOf(":") + 1) : assetId
+  const segments = body.split("/").filter(Boolean)
+  return segments[segments.length - 1] ?? assetId
+}
+
+/** 业务域关系值 bdomain:{code} → code。 */
+function stripDomainRef(value: string): string {
+  return value.startsWith("bdomain:") ? value.slice("bdomain:".length) : value
+}
+
+/**
+ * 资产内容解包（后端 2026-11 改版后的权威形态）：
+ * `assets_info.asset_payload` 的根是 `{ payload: {...}, relations: {...} }`，
+ * 业务字段在内层 payload、关系在内层 relations。旧数据/测试夹具可能是平铺 payload，
+ * 这里做兼容：内层 payload 非空则用它，relations 同理（detail.relations 作兜底）。
+ */
+function contentOf(source: { payload?: JsonObject | null; relations?: JsonObject | null }): {
+  payload: JsonObject
+  relations: JsonObject
+} {
+  const root = obj(source.payload)
+  const inner = obj(root.payload)
+  const payload = Object.keys(inner).length > 0 ? inner : root
+  const rootRelations = obj(root.relations)
+  const relations = Object.keys(rootRelations).length > 0 ? rootRelations : obj(source.relations)
+  return { payload, relations }
+}
+
 function fieldModel(row: { assetId: string; payload?: JsonObject | null }): FieldModel {
-  const payload = obj(row.payload)
+  const payload = contentOf(row).payload
   return {
     id: row.assetId,
     column: str(payload.column) ?? str(payload.name) ?? row.assetId,
@@ -331,6 +468,7 @@ function fieldModel(row: { assetId: string; payload?: JsonObject | null }): Fiel
     nullable: typeof payload.nullable === "boolean" ? payload.nullable : undefined,
     isPrimaryKey: payload.isPrimaryKey === true,
     isPartition: payload.isPartition === true,
+    sensitivityLevel: str(payload.sensitivityLevel),
     comment: str(payload.comment) ?? str(payload.description),
     ordinal: typeof payload.ordinal === "number" ? payload.ordinal : undefined,
     referencedTable: str(payload.referencedTable),
@@ -351,12 +489,35 @@ function computationOf(payload: JsonObject): ComputationModel {
           : "unknown"
   return {
     kind,
-    agg: str(raw.fn) ?? str(payload.agg),
+    // v1.17：agg 的算子键是 fn；payload.agg 是历史别名。
+    agg: str(raw.fn) ?? str(raw.agg) ?? str(payload.agg),
     formula: str(raw.formula) ?? str(payload.formula),
     nullHandling: str(raw.nullHandling),
     operands: Object.keys(obj(raw.operands)).length > 0 ? obj(raw.operands) : undefined,
+    joinPath: Object.keys(obj(raw.joinPath)).length > 0 ? obj(raw.joinPath) : undefined,
     raw: Object.keys(raw).length > 0 ? raw : undefined,
   }
+}
+
+/** v1.17 SourceEntity.payload.foreignKeys → 结构化外键（无效条目跳过）。 */
+function foreignKeysOf(payload: JsonObject): ForeignKeyModel[] {
+  const raw = Array.isArray(payload.foreignKeys) ? payload.foreignKeys : []
+  const out: ForeignKeyModel[] = []
+  for (const item of raw) {
+    const node = obj(item)
+    const refTable = str(node.refTable)
+    if (!refTable) continue
+    out.push({
+      name: str(node.name),
+      fields: arr(node.fields),
+      refTable,
+      refFields: arr(node.refFields),
+      source: str(node.source),
+      confidence: str(node.confidence),
+      enforced: typeof node.enforced === "boolean" ? node.enforced : undefined,
+    })
+  }
+  return out
 }
 
 type TableDetailLike = {
@@ -364,36 +525,61 @@ type TableDetailLike = {
   assetVersion: number
   state: string
   payload?: JsonObject | null
+  relations?: JsonObject | null
   fields: Array<{ assetId: string; payload?: JsonObject | null }>
 }
 
 function tableModelOf(detail: TableDetailLike): TableModel {
   const parsed = parseTableAssetId(detail.assetId)
-  const payload = obj(detail.payload)
+  const content = contentOf(detail)
+  const payload = content.payload
+  const db = str(payload.db) ?? str(payload.database) ?? parsed.db
+  const table = str(payload.table) ?? parsed.name
+  const domainValues = [
+    ...arr(payload.businessDomains),
+    ...relationValues(content.relations, "belongsToBusinessDomain").map(stripDomainRef),
+  ]
   return {
     assetId: detail.assetId,
-    cluster: parsed.cluster,
-    db: str(payload.database) ?? parsed.db,
-    name: str(payload.table) ?? parsed.name,
-    display: parsed.db ? `${parsed.db}.${parsed.name}` : parsed.name,
+    cluster: str(payload.rawCluster) ?? parsed.cluster,
+    db,
+    name: table,
+    display: db ? `${db}.${table}` : table,
     comment: str(payload.comment) ?? str(payload.name),
     kind: str(payload.tableKind) ?? str(payload.kind),
+    layerCode: str(payload.layerCode),
+    sensitivityLevel: str(payload.sensitivityLevel),
+    uniquenessEvidence: str(payload.uniquenessEvidence),
+    keyFields: arr(payload.keyFields).length > 0 ? arr(payload.keyFields) : arr(payload.pkColumns),
+    foreignKeys: foreignKeysOf(payload),
+    businessDomains: [...new Set(domainValues.filter(Boolean))].sort(),
     state: detail.state,
     assetVersion: detail.assetVersion,
     fields: (detail.fields ?? []).map(fieldModel),
   }
 }
 
-function metricModel(detail: AssetDetailVO): MetricModel {
-  const payload = obj(detail.payload)
-  const relations: Record<string, string[]> = {}
-  for (const [name, raw] of Object.entries(obj(detail.relations))) {
-    const values = (Array.isArray(raw) ? raw : [raw])
-      .map((item) => (typeof item === "string" ? item : ""))
-      .filter(Boolean)
-    if (values.length > 0) relations[name] = values
+/** relations 归一：只保留非空字符串值。 */
+function relationMap(relations: JsonObject | null | undefined): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const [name, raw] of Object.entries(obj(relations))) {
+    const values = relationValues({ [name]: raw }, name)
+    if (values.length > 0) out[name] = values
   }
+  return out
+}
+
+function metricModel(detail: AssetDetailVO): MetricModel {
+  const content = contentOf(detail)
+  const payload = content.payload
+  const relations = relationMap(content.relations)
   const code = str(payload.code) ?? detail.assetId
+  const fromFields = relations.fromField ?? []
+  // payload.fields 是历史字段（列名）；v1.17 的来源列由 relations.fromField 指向字段资产。
+  const sourceFields =
+    fromFields.length > 0 ? fromFields.map(assetTail) : arr(payload.fields)
+  const timeBinding = obj(payload.timeBinding)
+  const timeFieldId = relations.timeField?.[0] ?? str(timeBinding.eventTimeField)
   return {
     assetId: detail.assetId,
     code,
@@ -402,11 +588,14 @@ function metricModel(detail: AssetDetailVO): MetricModel {
     unit: str(payload.unit),
     refresh: str(payload.refresh),
     grain: str(payload.grain) ?? str(payload.granularity),
-    timeField: str(payload.timeField),
-    sla: str(payload.sla),
+    timeField: timeFieldId ? assetTail(timeFieldId) : str(payload.timeField),
     additivity: str(payload.additivity),
+    direction: str(payload.direction),
     sourceTable: str(payload.sourceTable),
-    sourceFields: arr(payload.fields),
+    sourceFields: [...new Set(sourceFields)],
+    sourceFieldIds: fromFields,
+    dimensionIds: [...new Set([...(relations.hasDimension ?? []), ...(relations.sliceableBy ?? [])])],
+    cleaningVersionIds: relations.usesCleaning ?? [],
     computation: computationOf(payload),
     state: detail.state,
     assetVersion: detail.assetVersion,
@@ -416,26 +605,77 @@ function metricModel(detail: AssetDetailVO): MetricModel {
 }
 
 function cleaningModelOf(detail: AssetDetailVO): CleaningRuleModel {
+  const content = contentOf(detail)
+  const payload = content.payload
+  const relations = relationMap(content.relations)
   return {
     assetId: detail.assetId,
     entityType: detail.entityType,
     state: detail.state,
     assetVersion: detail.assetVersion,
-    payload: obj(detail.payload),
+    ruleCode: str(payload.ruleCode),
+    action: str(payload.action),
+    phase: str(payload.phase),
+    executionOrder: typeof payload.executionOrder === "number" ? payload.executionOrder : undefined,
+    idempotency: str(payload.idempotency),
+    target: str(payload.target),
+    sourceTable: str(payload.sourceTable),
+    rulesetCode: str(payload.rulesetCode),
+    cleaningVersion: str(payload.cleaningVersion),
+    scope: str(payload.scope),
+    materialization: str(payload.materialization),
+    outputTable: str(payload.outputTable),
+    jobRef: str(payload.jobRef),
+    targetsFieldIds: [...(relations.targetsField ?? []), ...(relations.appliesToField ?? [])],
+    customActionIds: relations.refersCustomAction ?? [],
+    payload,
+    relations,
   }
 }
 
+/**
+ * v1.17 DataTask：jobName/namespace 在 payload，reads/writes/dependsOn 是关系；
+ * 历史 payload.reads/writes 只作兜底（旧数据）。jobId 兼容对象保留给交付映射。
+ */
 function taskModel(detail: AssetDetailVO): TaskModel {
-  const payload = obj(detail.payload)
-  const jobId = obj(payload.jobId)
+  const content = contentOf(detail)
+  const payload = content.payload
+  const relations = relationMap(content.relations)
+  const jobName = str(payload.jobName)
+  const namespace = str(payload.namespace)
+  const jobId = jobName || namespace ? { namespace: namespace ?? "", jobName: jobName ?? "" } : undefined
   return {
     assetId: detail.assetId,
     state: detail.state,
     assetVersion: detail.assetVersion,
-    jobId: Object.keys(jobId).length > 0 ? jobId : undefined,
-    reads: arr(payload.reads),
-    writes: arr(payload.writes),
-    dependsOn: arr(payload.dependsOn),
+    jobId,
+    taskType: str(payload.taskType),
+    codeUri: str(payload.codeUri),
+    description: str(payload.description),
+    reads: relations.reads?.length ? relations.reads : arr(payload.reads),
+    writes: relations.writes?.length ? relations.writes : arr(payload.writes),
+    dependsOn: relations.dependsOn?.length ? relations.dependsOn : arr(payload.dependsOn),
+  }
+}
+
+/** 治理类实体：payload/relations 原样保留，名称按实体类型取常用字段。 */
+function narrativeModel(detail: AssetDetailVO): NarrativeAssetModel {
+  const content = contentOf(detail)
+  const payload = content.payload
+  return {
+    assetId: detail.assetId,
+    entityType: detail.entityType,
+    name:
+      str(payload.name) ??
+      str(payload.canonicalName) ??
+      str(payload.code) ??
+      str(payload.ruleCode) ??
+      str(payload.criterion) ??
+      undefined,
+    state: detail.state,
+    assetVersion: detail.assetVersion,
+    payload,
+    relations: relationMap(content.relations),
   }
 }
 
@@ -444,13 +684,13 @@ async function fetchTableDetails(
   assetIds: string[],
   issues: ModelIssue[],
   failureCode = "E_TABLE_DETAIL_UNAVAILABLE",
-  modelVersion?: number,
+  publishVersion?: number,
 ): Promise<TableModel[]> {
   if (assetIds.length === 0) return []
   const details = await mapWithConcurrency(assetIds, 6, async (assetId) => {
-    const result = await getAsset(assetId, modelVersion)
+    const result = await getAsset(assetId, publishVersion)
     if (result.status !== "ok") {
-      return Promise.reject(new Error(`${result.code}: ${result.message}`))
+      return Promise.reject(new Error(`${result.code}: ${sanitizeVersionText(result.message)}`))
     }
     if (!result.data) return Promise.reject(new Error(`表 ${assetId} 详情为空`))
     const detail = result.data
@@ -469,9 +709,9 @@ async function fetchTableDetails(
         (value): value is string => typeof value === "string" && value.length > 0,
       )
       const fieldRowsResult = await mapWithConcurrency(fieldIds, 4, async (fieldId) => {
-        const field = await getAsset(fieldId, modelVersion)
+        const field = await getAsset(fieldId, publishVersion)
         if (field.status !== "ok") {
-          return Promise.reject(new Error(`${field.code}: ${field.message}`))
+          return Promise.reject(new Error(`${field.code}: ${sanitizeVersionText(field.message)}`))
         }
         if (!field.data) return Promise.reject(new Error(`字段 ${fieldId} 详情为空`))
         return { assetId: fieldId, payload: field.data.payload ?? null }
@@ -490,6 +730,7 @@ async function fetchTableDetails(
       assetVersion: detail.assetVersion,
       state: detail.state,
       payload: detail.payload ?? null,
+      relations: detail.relations ?? null,
       fields,
       failedFields,
     }
@@ -522,14 +763,14 @@ async function fetchAssetDetails(
   assetIds: string[],
   issues: ModelIssue[],
   failureCode: string,
-  modelVersion?: number,
+  publishVersion?: number,
 ): Promise<Map<string, AssetDetailVO>> {
   const details = new Map<string, AssetDetailVO>()
   if (assetIds.length === 0) return details
   const fetched = await mapWithConcurrency(assetIds, 6, async (assetId) => {
-    const result = await getAsset(assetId, modelVersion)
+    const result = await getAsset(assetId, publishVersion)
     if (result.status !== "ok") {
-      return Promise.reject(new Error(`${result.code}: ${result.message}`))
+      return Promise.reject(new Error(`${result.code}: ${sanitizeVersionText(result.message)}`))
     }
     if (!result.data) return Promise.reject(new Error(`资产 ${assetId} 详情为空`))
     return result.data
@@ -572,26 +813,29 @@ function reachableTableIds(details: AssetDetailVO[]): string[] {
 
 async function loadTypedAssets(
   entityType: string,
-  modelVersion: number,
+  publishVersion: number,
   max: number,
   detailLimit: number,
   issues: ModelIssue[],
 ): Promise<{ summaries: AssetSummaryVO[]; total: number; details: Map<string, AssetDetailVO> }> {
   const paged = await pageAll<AssetSummaryVO>(
     (current, size) =>
-      listAssets({ entityType, scope: "published", publishVersion: modelVersion, current, size }),
+      listAssets({ entityType, scope: "published", publishVersion, current, size }),
     max,
   )
   if ("error" in paged) {
-    throw Object.assign(new Error(paged.error.message), { code: paged.error.code, retryable: paged.error.retryable })
+    throw Object.assign(new Error(sanitizeVersionText(paged.error.message)), {
+      code: paged.error.code,
+      retryable: paged.error.retryable,
+    })
   }
   const details = new Map<string, AssetDetailVO>()
   const detailTargets = paged.items.slice(0, detailLimit)
   if (detailTargets.length > 0) {
     const fetched = await mapWithConcurrency(detailTargets, 6, async (summary) => {
-      const result = await getAsset(summary.assetId, modelVersion)
+      const result = await getAsset(summary.assetId, publishVersion)
       if (result.status !== "ok") {
-        return Promise.reject(new Error(`${result.code}: ${result.message}`))
+        return Promise.reject(new Error(`${result.code}: ${sanitizeVersionText(result.message)}`))
       }
       if (!result.data) return Promise.reject(new Error(`资产 ${summary.assetId} 详情为空`))
       return result.data
@@ -644,7 +888,7 @@ function emptyScope(): ScopeData {
 /** 旧路径：全量清单 + 本地关键词过滤（检索不可用/未给需求时的回退）。 */
 async function loadCatalogScope(
   options: LoadModelOptions,
-  modelVersion: number,
+  publishVersion: number,
   issues: ModelIssue[],
 ): Promise<ScopeData> {
   const maxMetrics = options.maxMetrics ?? DEFAULT_MAX_METRICS
@@ -660,14 +904,14 @@ async function loadCatalogScope(
       listAssets({
         entityType: "SourceEntity",
         scope: "published",
-        publishVersion: modelVersion,
+        publishVersion,
         current: current_,
         size,
       }),
     maxSummaries,
   )
   if ("error" in tablesPaged) {
-    throw Object.assign(new Error(`读取库表清单失败：${tablesPaged.error.message}`), {
+    throw Object.assign(new Error(`读取库表清单失败：${sanitizeVersionText(tablesPaged.error.message)}`), {
       code: tablesPaged.error.code,
       retryable: tablesPaged.error.retryable,
     })
@@ -717,12 +961,12 @@ async function loadCatalogScope(
     detailTargets.map((summary) => summary.assetId),
     issues,
     "E_TABLE_DETAIL_UNAVAILABLE",
-    modelVersion,
+    publishVersion,
   )
   tables.sort((a, b) => a.display.localeCompare(b.display))
 
   // ── 指标（G3 published + 逐个详情）───────────────────────────────
-  const metricsLoaded = await loadTypedAssets("Metric", modelVersion, maxMetrics, maxMetrics, issues)
+  const metricsLoaded = await loadTypedAssets("Metric", publishVersion, maxMetrics, maxMetrics, issues)
   if (metricsLoaded.total > metricsLoaded.summaries.length) {
     issues.push({
       code: "E_METRICS_TRUNCATED",
@@ -743,16 +987,28 @@ async function loadCatalogScope(
     })
   }
 
-  // ── 清洗规则 / 清洗版本（摘要为主，详情限量）─────────────────────
-  const cleaning = await loadTypedAssets("CleaningRule", modelVersion, maxDetails, maxDetails, issues)
-  const cleaningVersions = await loadTypedAssets("CleaningVersion", modelVersion, maxDetails, 0, issues)
-  const cleaningRules: CleaningRuleModel[] = cleaning.summaries.map((summary) => ({
-    assetId: summary.assetId,
-    entityType: "CleaningRule",
-    state: summary.state,
-    assetVersion: summary.assetVersion,
-    payload: obj(cleaning.details.get(summary.assetId)?.payload),
-  }))
+  // ── 清洗规则 / 清洗版本（详情限量；规则与版本都要进第 7 章）────────
+  const cleaning = await loadTypedAssets("CleaningRule", publishVersion, maxDetails, maxDetails, issues)
+  const cleaningVersions = await loadTypedAssets("CleaningVersion", publishVersion, maxDetails, maxDetails, issues)
+  const cleaningRules: CleaningRuleModel[] = [
+    ...cleaning.summaries
+      .map((summary) => cleaning.details.get(summary.assetId))
+      .filter((detail): detail is AssetDetailVO => Boolean(detail))
+      .map(cleaningModelOf),
+    ...cleaningVersions.summaries
+      .map((summary) => cleaningVersions.details.get(summary.assetId))
+      .filter((detail): detail is AssetDetailVO => Boolean(detail))
+      .map(cleaningModelOf),
+  ]
+  const cleaningLoaded = cleaningRules.length
+  const cleaningExpected = cleaning.summaries.length + cleaningVersions.summaries.length
+  if (cleaningLoaded < cleaningExpected) {
+    issues.push({
+      code: "E_CLEANING_DETAILS_PARTIAL",
+      severity: "warning",
+      message: `${cleaningExpected - cleaningLoaded} 条清洗规则/版本详情读取失败，第 7 章质量要求以缺口处理。`,
+    })
+  }
 
   return {
     tables,
@@ -769,7 +1025,7 @@ async function loadCatalogScope(
 /** 需求检索路径：召回表/指标/清洗规则 → 按 id 读全 → 扩展指标与清洗的来源表。 */
 async function loadRetrievalScope(
   options: LoadModelOptions,
-  modelVersion: number,
+  publishVersion: number,
   issues: ModelIssue[],
 ): Promise<ScopeData> {
   const mode: "fast" | "deep" = options.retrievalMode === "fast" ? "fast" : "deep"
@@ -790,7 +1046,7 @@ async function loadRetrievalScope(
   // 不限定 entityType，让表/字段/指标/清洗规则一起参与召回；字段命中由 fieldParentTables 归并回父表。
   const result = await searchResources({
     query: terms.join(" "),
-    publishVersion: modelVersion,
+    publishVersion,
     limit: Math.max(1, Math.min(options.retrievalLimit ?? DEFAULT_RETRIEVAL_LIMIT, 50)),
   })
 
@@ -800,7 +1056,7 @@ async function loadRetrievalScope(
       severity: "warning",
       message: `本体统一检索不可用（${result.code}）：${result.message}；本次已回退到全量清单装载，范围可能不够聚焦。`,
     })
-    const fallback = await loadCatalogScope(options, modelVersion, issues)
+    const fallback = await loadCatalogScope(options, publishVersion, issues)
     fallback.retrieval = {
       ...pinnedRetrievalSummary(terms, countsOf(fallback)),
       status: "UNAVAILABLE",
@@ -844,7 +1100,7 @@ async function loadRetrievalScope(
       message: `检索命中 ${recallTableIds.length} 张表（含字段命中归并 ${fieldTableIds.length} 张），表详情只装载前 ${tableTargets.length} 张（上限 ${maxTableDetails}）。`,
     })
   }
-  const tables = await fetchTableDetails(tableTargets, issues, "E_TABLE_DETAIL_UNAVAILABLE", modelVersion)
+  const tables = await fetchTableDetails(tableTargets, issues, "E_TABLE_DETAIL_UNAVAILABLE", publishVersion)
 
   // ── 指标 / 清洗规则详情 ────────────────────────────────────────
   const metricTargets = metricIds.slice(0, maxMetrics)
@@ -855,7 +1111,7 @@ async function loadRetrievalScope(
       message: `检索命中 ${metricIds.length} 条指标，本次只装载 ${metricTargets.length} 条（上限 ${maxMetrics}）。`,
     })
   }
-  const metricDetails = await fetchAssetDetails(metricTargets, issues, "E_METRIC_DETAIL_UNAVAILABLE", modelVersion)
+  const metricDetails = await fetchAssetDetails(metricTargets, issues, "E_METRIC_DETAIL_UNAVAILABLE", publishVersion)
   const metrics = metricTargets
     .map((id) => metricDetails.get(id))
     .filter((detail): detail is AssetDetailVO => Boolean(detail))
@@ -869,7 +1125,7 @@ async function loadRetrievalScope(
     })
   }
 
-  const cleaningDetails = await fetchAssetDetails(cleaningIds, issues, "E_CLEANING_DETAIL_UNAVAILABLE", modelVersion)
+  const cleaningDetails = await fetchAssetDetails(cleaningIds, issues, "E_CLEANING_DETAIL_UNAVAILABLE", publishVersion)
   const cleaningRules = cleaningIds
     .map((id) => cleaningDetails.get(id))
     .filter((detail): detail is AssetDetailVO => Boolean(detail))
@@ -902,7 +1158,7 @@ async function loadRetrievalScope(
       expandedTargets,
       issues,
       "E_TABLE_DETAIL_UNAVAILABLE",
-      modelVersion,
+      publishVersion,
     )
     tables.push(...expandedTables)
   }
@@ -929,23 +1185,23 @@ async function loadRetrievalScope(
 async function loadPinnedScope(
   assetIds: string[],
   options: LoadModelOptions,
-  modelVersion: number,
+  publishVersion: number,
   issues: ModelIssue[],
 ): Promise<ScopeData> {
   const tableIds = assetIds.filter((id) => id.startsWith("table:"))
   const metricIds = assetIds.filter((id) => id.startsWith("metric:"))
   const otherIds = assetIds.filter((id) => !id.startsWith("table:") && !id.startsWith("metric:"))
 
-  const tables = await fetchTableDetails(tableIds, issues, "E_TABLE_DETAIL_UNAVAILABLE", modelVersion)
+  const tables = await fetchTableDetails(tableIds, issues, "E_TABLE_DETAIL_UNAVAILABLE", publishVersion)
   tables.sort((a, b) => a.display.localeCompare(b.display))
-  const metricDetails = await fetchAssetDetails(metricIds, issues, "E_METRIC_DETAIL_UNAVAILABLE", modelVersion)
+  const metricDetails = await fetchAssetDetails(metricIds, issues, "E_METRIC_DETAIL_UNAVAILABLE", publishVersion)
   const metrics = metricIds
     .map((id) => metricDetails.get(id))
     .filter((detail): detail is AssetDetailVO => Boolean(detail))
     .map(metricModel)
     .sort((a, b) => a.code.localeCompare(b.code))
 
-  const otherDetails = await fetchAssetDetails(otherIds, issues, "E_ASSET_DETAIL_UNAVAILABLE", modelVersion)
+  const otherDetails = await fetchAssetDetails(otherIds, issues, "E_ASSET_DETAIL_UNAVAILABLE", publishVersion)
   const cleaningRules: CleaningRuleModel[] = []
   for (const id of otherIds) {
     const detail = otherDetails.get(id)
@@ -1020,48 +1276,139 @@ function applyRetrievalStatusIssues(
   }
 }
 
+// ── 治理类实体（v1.17 词表）────────────────────────────────────────
+
+/** 治理类实体清单：章节 1/2/3/6/7/8/9 的事实来源。 */
+const NARRATIVE_TYPES = [
+  { entityType: "BusinessGoal", key: "businessGoals", label: "业务目标" },
+  { entityType: "AnalyticScene", key: "analyticScenes", label: "可分析场景" },
+  { entityType: "Dimension", key: "dimensions", label: "维度" },
+  { entityType: "QualityRule", key: "qualityRules", label: "质量规则" },
+  { entityType: "AcceptanceItem", key: "acceptanceItems", label: "验收项" },
+  { entityType: "DeliveryObject", key: "deliveryObjects", label: "交付对象" },
+  { entityType: "OpenQuestion", key: "openQuestions", label: "待确认问题" },
+] as const
+
+type NarrativeKey = (typeof NARRATIVE_TYPES)[number]["key"]
+type NarrativeBuckets = Record<NarrativeKey, NarrativeBucket>
+
+/** 治理类资产的清单/详情上限：这些是全局治理事实，过多时截断并显式告警。 */
+const NARRATIVE_LIST_LIMIT = 200
+const NARRATIVE_DETAIL_LIMIT = 80
+
 /**
- * 装载本体模型。model/current 不可达或整类读取失败时返回失败分支；
+ * 治理类实体按发布版缓存：发布版快照不可变，同一 run 内多次工具调用（context/render/validate/finalize）
+ * 不必重复拉取 7 类清单与详情。键含 publishVersion，绝不跨版本复用。
+ */
+const narrativeCache = new Map<string, { items: NarrativeAssetModel[]; total: number }>()
+
+function emptyNarrativeBuckets(): NarrativeBuckets {
+  return {
+    businessGoals: { items: [], total: 0 },
+    analyticScenes: { items: [], total: 0 },
+    dimensions: { items: [], total: 0 },
+    qualityRules: { items: [], total: 0 },
+    acceptanceItems: { items: [], total: 0 },
+    deliveryObjects: { items: [], total: 0 },
+    openQuestions: { items: [], total: 0 },
+  }
+}
+
+/**
+ * 治理类实体按「固定发布版的 published 清单」装载。
+ * 与检索范围解耦：这些实体描述的是业务目标/场景/维度/质量/交付/验收等全局事实，
+ * 不随一次检索的命中集合收缩；版本固定即可保证同一 run 内稳定。
+ */
+async function loadNarrativeBuckets(
+  publishVersion: number,
+  issues: ModelIssue[],
+): Promise<NarrativeBuckets> {
+  const buckets = emptyNarrativeBuckets()
+  const loaded = await Promise.all(
+    NARRATIVE_TYPES.map(async (def) => {
+      const cacheKey = `${publishVersion}:${def.entityType}`
+      const cached = narrativeCache.get(cacheKey)
+      if (cached) return { def, result: { summaries: [] as AssetSummaryVO[], details: new Map(), total: cached.total }, cached }
+      try {
+        const result = await loadTypedAssets(
+          def.entityType,
+          publishVersion,
+          NARRATIVE_LIST_LIMIT,
+          NARRATIVE_DETAIL_LIMIT,
+          issues,
+        )
+        return { def, result, cached: undefined }
+      } catch (error) {
+        issues.push({
+          code: "E_NARRATIVE_UNAVAILABLE",
+          severity: "warning",
+          message: `${def.label}（${def.entityType}）读取失败：${sanitizeVersionText(
+            error instanceof Error ? error.message : String(error),
+          )}；相关章节以缺口处理。`,
+        })
+        return null
+      }
+    }),
+  )
+  for (const entry of loaded) {
+    if (!entry) continue
+    const { def, result, cached } = entry
+    const items = cached
+      ? cached.items
+      : result.summaries
+          .map((summary) => result.details.get(summary.assetId))
+          .filter((detail): detail is AssetDetailVO => Boolean(detail))
+          .map(narrativeModel)
+    const total = cached ? cached.total : result.total
+    buckets[def.key] = { items, total }
+    // 只缓存完整装载：详情缺失/清单截断时每次重试，避免把一次瞬时失败固化到整个 run。
+    const complete = !cached && items.length === result.summaries.length && total === result.summaries.length
+    if (complete) {
+      narrativeCache.set(`${publishVersion}:${def.entityType}`, { items, total })
+    }
+    if (cached) continue
+    if (result.total > result.summaries.length) {
+      issues.push({
+        code: "E_NARRATIVE_TRUNCATED",
+        severity: "warning",
+        message: `${def.label}共 ${result.total} 条，清单只扫描 ${result.summaries.length} 条（上限 ${NARRATIVE_LIST_LIMIT}），相关章节可能不完整。`,
+      })
+    } else if (items.length < result.summaries.length) {
+      issues.push({
+        code: "E_NARRATIVE_DETAILS_PARTIAL",
+        severity: "warning",
+        message: `${def.label}有 ${result.summaries.length - items.length} 条详情读取失败，相关章节以缺口处理。`,
+      })
+    }
+  }
+  return buckets
+}
+
+/**
+ * 装载本体模型。发布版解析失败或整类读取失败时返回失败分支；
  * 局部截断/详情缺失只记 issues，不阻断（partial 允许产出，但必须转述）。
+ *
+ * 版本口径：给定 `publishVersion` 时只校验该版本仍可读，**不再解析当前版本**；
+ * 缺省时才解析一次当前版本（建 run）。版本被回收时返回 E_PINNED_VERSION_EXPIRED。
  */
 export async function loadModel(options: LoadModelOptions = {}): Promise<LoadModelResult> {
   const maxDetails = options.maxDetailsPerType ?? DEFAULT_MAX_DETAILS
   const issues: ModelIssue[] = []
 
-  const currentResult = await getPublishCurrent()
-  if (currentResult.status !== "ok") {
+  const version =
+    options.publishVersion !== undefined
+      ? await verifyPinnedVersion(options.publishVersion)
+      : await resolveCurrentPinnedVersion()
+  if (!version.ok) {
     return {
       ok: false,
-      code: currentResult.code || "E_MODEL_UNAVAILABLE",
-      message: `读取当前发布版本失败：${currentResult.message}。请确认后端可用且已在平台发布过本体。`,
-      retryable: currentResult.retryable,
+      code: version.code,
+      message: version.message,
+      retryable: version.retryable ?? false,
     }
   }
-  if (!currentResult.data) {
-    return {
-      ok: false,
-      code: "E_MODEL_EMPTY",
-      message: "读取当前发布版本返回空数据：请先补录库表/指标并在平台发布本体以固化清单。",
-      retryable: true,
-    }
-  }
-  const current: PublishVersionVO = currentResult.data
-  const modelVersion = options.modelVersion ?? current.publishVersion
-  if (!modelVersion || modelVersion <= 0) {
-    return {
-      ok: false,
-      code: "E_MODEL_EMPTY",
-      message: "后端还没有任何成功发布版本：请先补录库表/指标并在平台发布本体以固化清单。",
-      retryable: false,
-    }
-  }
-  if (options.modelVersion && options.modelVersion !== current.publishVersion) {
-    issues.push({
-      code: "E_PINNED_HISTORY",
-      severity: "warning",
-      message: `钉定历史发布版 publishVersion=${options.modelVersion}（当前 ${current.publishVersion}）；资产详情按该发布版读取，不会漂移到最新。`,
-    })
-  }
+  const pinned: PinnedVersionInfo = version.info
+  const publishVersion = pinned.publishVersion
 
   const assetIds = (options.assetIds ?? []).map((id) => id.trim()).filter(Boolean)
   const wantsRetrieval = Boolean(options.query?.trim() || options.keywords?.length)
@@ -1069,23 +1416,32 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
   let scope: ScopeData
   try {
     if (assetIds.length > 0) {
-      scope = await loadPinnedScope(assetIds, options, modelVersion, issues)
+      scope = await loadPinnedScope(assetIds, options, publishVersion, issues)
     } else if (wantsRetrieval) {
-      scope = await loadRetrievalScope(options, modelVersion, issues)
+      scope = await loadRetrievalScope(options, publishVersion, issues)
     } else {
-      scope = await loadCatalogScope(options, modelVersion, issues)
+      scope = await loadCatalogScope(options, publishVersion, issues)
     }
   } catch (error) {
     const detail = error as { code?: string; retryable?: boolean }
     return {
       ok: false,
       code: detail.code ?? "E_MODEL_UNAVAILABLE",
-      message: error instanceof Error ? error.message : String(error),
+      message: sanitizeVersionText(error instanceof Error ? error.message : String(error)),
       retryable: detail.retryable ?? true,
     }
   }
 
   const { tables, metrics, cleaningRules, retrieval } = scope
+
+  // 钉定资产全部不在该发布版：版本历史已被服务端回收，不能拿空清单继续写文档。
+  const nothingLoaded = tables.length === 0 && metrics.length === 0 && cleaningRules.length === 0
+  const pinnedAssetGone = issues.some((issue) =>
+    /E_ASSET_NOT_IN_VERSION|E_PUBLISH_VERSION_NOT_FOUND/.test(issue.message),
+  )
+  if (assetIds.length > 0 && nothingLoaded && pinnedAssetGone) {
+    return { ok: false, code: PINNED_VERSION_EXPIRED, message: VERSION_EXPIRED_MESSAGE, retryable: false }
+  }
 
   // 装载 sanity 自检（2026-11-27）：命中表 100% 无字段是异常比例——正常项目即使
   // 元数据不全也极少全军覆没。此前 E_TABLE_NO_FIELD ×24 实为解析 bug，却因「降级
@@ -1100,44 +1456,60 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
   }
 
   // ── 数据任务（全局拓扑，检索不覆盖；用于第 5 章时效对齐）─────────
-  const tasksLoaded = await loadTypedAssets("DataTask", modelVersion, maxDetails, maxDetails, issues)
-  const tasks = tasksLoaded.summaries
-    .map((summary) => tasksLoaded.details.get(summary.assetId))
-    .filter((detail): detail is AssetDetailVO => Boolean(detail))
-    .map(taskModel)
+  let tasks: TaskModel[] = []
+  let tasksTotal = 0
+  try {
+    const tasksLoaded = await loadTypedAssets("DataTask", publishVersion, maxDetails, maxDetails, issues)
+    tasksTotal = tasksLoaded.total
+    tasks = tasksLoaded.summaries
+      .map((summary) => tasksLoaded.details.get(summary.assetId))
+      .filter((detail): detail is AssetDetailVO => Boolean(detail))
+      .map(taskModel)
+  } catch (error) {
+    issues.push({
+      code: "E_TASKS_UNAVAILABLE",
+      severity: "warning",
+      message: `数据任务（DataTask）读取失败：${sanitizeVersionText(
+        error instanceof Error ? error.message : String(error),
+      )}；第 5 章时效对齐缺少任务拓扑。`,
+    })
+  }
 
-  // ── G2 业务元数据（域/过程/术语）────────────────────────────────
+  // ── 治理类实体（业务目标/场景/维度/质量/验收/交付/问题）──────────
+  const narratives = await loadNarrativeBuckets(publishVersion, issues)
+
+  // ── G2 业务元数据（域/过程/术语）：同样按固定发布版快照读，不读当前头 ──
   const domainsPaged = await pageAll<BusinessDomainVO>(
-    (current_, size) => listBusinessDomains({ current: current_, size }),
+    (current_, size) => listBusinessDomains({ current: current_, size, publishVersion }),
     200,
   )
   if ("error" in domainsPaged) {
     issues.push({
       code: "E_DOMAINS_UNAVAILABLE",
       severity: "warning",
-      message: `业务域读取失败（${domainsPaged.error.code}）：${domainsPaged.error.message}`,
+      message: `业务域读取失败（${domainsPaged.error.code}）：${sanitizeVersionText(domainsPaged.error.message)}`,
     })
   }
   const processesPaged = await pageAll<BusinessProcessVO>(
-    (current_, size) => listBusinessProcesses({ current: current_, size }),
+    (current_, size) => listBusinessProcesses({ current: current_, size, publishVersion }),
     200,
   )
   if ("error" in processesPaged) {
     issues.push({
       code: "E_PROCESSES_UNAVAILABLE",
       severity: "warning",
-      message: `业务过程读取失败（${processesPaged.error.code}）：${processesPaged.error.message}`,
+      message: `业务过程读取失败（${processesPaged.error.code}）：${sanitizeVersionText(processesPaged.error.message)}`,
     })
   }
   const termsPaged = await pageAll<BusinessTermSummaryVO>(
-    (current_, size) => listBusinessTerms({ current: current_, size }),
+    (current_, size) => listBusinessTerms({ current: current_, size, publishVersion }),
     200,
   )
   if ("error" in termsPaged) {
     issues.push({
       code: "E_TERMS_UNAVAILABLE",
       severity: "warning",
-      message: `业务术语读取失败（${termsPaged.error.code}）：${termsPaged.error.message}`,
+      message: `业务术语读取失败（${termsPaged.error.code}）：${sanitizeVersionText(termsPaged.error.message)}`,
     })
   }
 
@@ -1155,10 +1527,10 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
   return {
     ok: true,
     model: {
-      modelVersion,
-      contentHash: current.contentHash,
-      publishedAt: current.publishedAt ?? null,
-      assetCount: current.assetCount,
+      publishVersion,
+      contentHash: pinned.contentHash ?? null,
+      publishedAt: pinned.publishedAt ?? null,
+      assetCount: pinned.assetCount ?? null,
       filters: {
         keyword: options.keyword?.trim() || undefined,
         cluster: options.cluster?.trim() || undefined,
@@ -1178,7 +1550,8 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
       cleaningRuleTotal: scope.cleaningRuleTotal,
       cleaningVersionTotal: scope.cleaningVersionTotal,
       tasks,
-      taskTotal: tasksLoaded.total,
+      tasksTotal,
+      ...narratives,
       domains: "items" in domainsPaged ? domainsPaged.items : [],
       processes: "items" in processesPaged ? processesPaged.items : [],
       terms: "items" in termsPaged ? termsPaged.items : [],
@@ -1190,10 +1563,17 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
   }
 }
 
-/** 证据/报告用的稳定摘要（不含 payload，避免证据文件过大）。 */
+/**
+ * 证据/报告用的稳定摘要（不含 payload，避免证据文件过大）。
+ * 注意：**不得包含 publishVersion**——该摘要会进入工具返回、handoff、审查报告与文档证据，
+ * 任何一处出现都等于把版本号暴露给 LLM。contentHash 是内容指纹，可以保留。
+ */
 export function modelSummary(model: OntologyModel): JsonObject {
+  const bucket = (value: NarrativeBucket): JsonObject => ({
+    loaded: value.items.length,
+    total: value.total,
+  })
   return {
-    modelVersion: model.modelVersion,
     contentHash: model.contentHash ?? null,
     publishedAt: model.publishedAt ?? null,
     assetCount: model.assetCount ?? null,
@@ -1205,11 +1585,31 @@ export function modelSummary(model: OntologyModel): JsonObject {
     metricsLoaded: model.metrics.length,
     cleaningRuleTotal: model.cleaningRuleTotal,
     cleaningVersionTotal: model.cleaningVersionTotal,
-    taskTotal: model.taskTotal,
+    taskTotal: model.tasksTotal,
+    businessGoals: bucket(model.businessGoals),
+    analyticScenes: bucket(model.analyticScenes),
+    dimensions: bucket(model.dimensions),
+    qualityRules: bucket(model.qualityRules),
+    acceptanceItems: bucket(model.acceptanceItems),
+    deliveryObjects: bucket(model.deliveryObjects),
+    openQuestions: bucket(model.openQuestions),
     domains: model.domains.length,
     processes: model.processes.length,
     terms: model.terms.length,
-    retrieval: model.retrieval ?? null,
+    // 只白名单字段：历史 run 状态里的 retrieval 可能带 publishVersion，不能随摘要流出。
+    retrieval: model.retrieval
+      ? {
+          status: model.retrieval.status,
+          mode: model.retrieval.mode,
+          terms: model.retrieval.terms,
+          stale: model.retrieval.stale,
+          truncated: model.retrieval.truncated,
+          relaxed: model.retrieval.relaxed,
+          counts: model.retrieval.counts,
+          gaps: model.retrieval.gaps,
+          next: model.retrieval.next,
+        }
+      : null,
     truncated: model.truncated,
     loadedAt: model.loadedAt,
     issues: model.issues,

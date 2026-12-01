@@ -6,8 +6,6 @@ import type { OntologyModel } from "./assets-load"
 
 export type RenderedChapter = { id: number; title: string; lines: string[] }
 
-const EMPTY = "（本体清单中暂无该类信息）"
-
 function cell(value: unknown): string {
   if (value === null || value === undefined) return "—"
   const text = String(value).trim()
@@ -26,6 +24,7 @@ function fieldCell(field: DocView["tables"][number]["fields"][number]): string[]
   if (field.isPrimaryKey) flags.push("PK")
   if (field.isPartition) flags.push("分区")
   if (field.referencedTable) flags.push(`FK→${field.referencedTable}${field.referencedColumn ? `.${field.referencedColumn}` : ""}`)
+  if (field.sensitivityLevel) flags.push(`敏感:${field.sensitivityLevel}`)
   return [
     cell(field.column),
     cell(field.type),
@@ -47,27 +46,61 @@ function chapter1(view: DocView): string[] {
       "",
     )
   }
+  if (view.goals.length > 0) {
+    lines.push(
+      "本体已登记的业务目标：",
+      "",
+      renderTable(
+        ["目标码", "业务目标", "说明"],
+        view.goals.map((goal) => [cell(goal.code), cell(goal.name), cell(goal.description)]),
+      ),
+      "",
+    )
+  }
   lines.push("业务目标与使用对象：", PLACEHOLDER_NEED_INPUT, "")
   return lines
 }
 
 function chapter2(view: DocView): string[] {
-  if (view.processes.length === 0) {
-    return ["本体平台尚未登记业务过程，本章按用户需求拟写分析场景并标注待确认。", ""]
+  const lines: string[] = []
+  if (view.scenes.length > 0) {
+    lines.push(
+      "本体已登记的可分析场景：",
+      "",
+      renderTable(
+        ["场景资产", "场景", "说明", "支撑目标", "使用维度"],
+        view.scenes.map((scene) => [
+          `\`${scene.id}\``,
+          cell(scene.name),
+          cell(scene.description),
+          cell(scene.goalIds.join("、")),
+          cell(scene.dimensionIds.join("、")),
+        ]),
+      ),
+      "",
+    )
   }
-  return [
-    renderTable(
-      ["过程码", "业务过程", "说明", "所属业务域", "产出指标"],
-      view.processes.map((process) => [
-        cell(process.code),
-        cell(process.name),
-        cell(process.description),
-        cell(process.domainCodes.join("、")),
-        cell(process.producesMetrics.join("、")),
-      ]),
-    ),
-    "",
-  ]
+  if (view.processes.length > 0) {
+    lines.push(
+      "本体已登记的业务过程：",
+      "",
+      renderTable(
+        ["过程码", "业务过程", "说明", "所属业务域", "产出指标"],
+        view.processes.map((process) => [
+          cell(process.code),
+          cell(process.name),
+          cell(process.description),
+          cell(process.domainCodes.join("、")),
+          cell(process.producesMetrics.join("、")),
+        ]),
+      ),
+      "",
+    )
+  }
+  if (lines.length === 0) {
+    return ["本体平台尚未登记业务过程与可分析场景，本章按用户需求拟写分析场景并标注待确认。", ""]
+  }
+  return lines
 }
 
 function chapter3(view: DocView): string[] {
@@ -115,8 +148,43 @@ function chapter3(view: DocView): string[] {
       "### 统计粒度与时间字段",
       "",
       renderTable(
-        ["指标", "粒度", "时间字段", "可加性"],
-        grain.map((metric) => [cell(metric.name), cell(metric.grain), cell(metric.timeField), cell(metric.additivity)]),
+        ["指标", "粒度", "时间字段", "可加性", "方向"],
+        grain.map((metric) => [
+          cell(metric.name),
+          cell(metric.grain),
+          cell(metric.timeField),
+          cell(metric.additivity),
+          cell(metric.direction),
+        ]),
+      ),
+      "",
+    )
+  }
+
+  if (view.dimensions.length > 0) {
+    lines.push(
+      "### 可用维度",
+      "",
+      renderTable(
+        ["维度", "类型", "层级"],
+        view.dimensions.map((dimension) => [cell(dimension.name), cell(dimension.dimType), cell(dimension.levels.join("、"))]),
+      ),
+      "",
+    )
+  }
+
+  const dimensionById = new Map(view.dimensions.map((dimension) => [dimension.id, dimension.name]))
+  const sliced = view.metrics.filter((metric) => metric.dimensionIds.length > 0)
+  if (sliced.length > 0) {
+    lines.push(
+      "### 指标可切分维度",
+      "",
+      renderTable(
+        ["指标", "可切分维度"],
+        sliced.map((metric) => [
+          cell(metric.name),
+          cell(metric.dimensionIds.map((id) => dimensionById.get(id) ?? id).join("、")),
+        ]),
       ),
       "",
     )
@@ -140,8 +208,15 @@ function chapter4(view: DocView): string[] {
     lines.push(`### 库 ${db}`, "")
     lines.push(
       renderTable(
-        ["来源表", "表类型", "说明", "字段数"],
-        tables.map((table) => [cell(table.display), cell(table.kind), cell(table.comment), String(table.fields.length)]),
+        ["来源表", "表类型", "分层", "业务域", "说明", "字段数"],
+        tables.map((table) => [
+          cell(table.display),
+          cell(table.kind),
+          cell(table.layerCode),
+          cell(table.businessDomains.join("、")),
+          cell(table.comment),
+          String(table.fields.length),
+        ]),
       ),
       "",
     )
@@ -187,8 +262,8 @@ function chapter5(view: DocView): string[] {
       "指标级更新频率（汇总为调度建议）：",
       "",
       renderTable(
-        ["指标", "更新频率", "SLA"],
-        refreshes.map((metric) => [cell(metric.name), cell(metric.refresh), cell(metric.sla)]),
+        ["指标", "更新频率", "时间字段"],
+        refreshes.map((metric) => [cell(metric.name), cell(metric.refresh), cell(metric.timeField)]),
       ),
       "",
     )
@@ -198,9 +273,10 @@ function chapter5(view: DocView): string[] {
     lines.push("现有任务调度（来源 DataTask 拓扑，仅作时效对齐参考）：", "")
     lines.push(
       renderTable(
-        ["任务", "读取表", "写出表"],
+        ["任务", "类型", "读取表", "写出表"],
         scheduled.map((task) => [
           cell(task.jobId ? String(task.jobId.jobName ?? task.id) : task.id),
+          cell(task.taskType),
           cell(task.reads.join("、")),
           cell(task.writes.join("、")),
         ]),
@@ -212,23 +288,81 @@ function chapter5(view: DocView): string[] {
   return lines
 }
 
-function chapter6(): string[] {
-  return ["交付对象与使用方需按用户需求补写（本体不再登记 DeliveryObject）。", "", "### 使用方", "", PLACEHOLDER_NEED_INPUT, ""]
+function chapter6(view: DocView): string[] {
+  const lines: string[] = []
+  if (view.deliveryObjects.length === 0) {
+    lines.push("本体清单中没有交付对象（DeliveryObject）；交付对象与使用方需按用户需求补写并标注待确认。", "")
+  } else {
+    const metricName = new Map(view.metrics.map((metric) => [metric.id, metric.name]))
+    lines.push(
+      "本体已登记的交付对象：",
+      "",
+      renderTable(
+        ["交付对象", "分层", "支撑指标"],
+        view.deliveryObjects.map((item) => [
+          cell(item.name),
+          cell(item.layerCode),
+          cell(item.metricIds.map((id) => metricName.get(id) ?? id).join("、")),
+        ]),
+      ),
+      "",
+    )
+  }
+  lines.push("### 使用方", "", PLACEHOLDER_NEED_INPUT, "")
+  return lines
 }
 
 function chapter7(view: DocView): string[] {
   const lines: string[] = []
-  if (view.cleaningRules.length === 0) {
-    lines.push("本体清单中没有清洗规则（CleaningRule）；推送需求文档后，后端会按需求生成清洗规则提案（approval 待签核）。", "")
-  } else {
+  const rules = view.cleaningRules.filter((rule) => rule.entityType === "CleaningRule" || !rule.entityType)
+  const versions = view.cleaningRules.filter((rule) => rule.entityType === "CleaningVersion")
+  if (rules.length > 0) {
     lines.push(
+      "本体已登记的清洗规则：",
+      "",
       renderTable(
-        ["规则资产", "要点"],
-        view.cleaningRules.map((rule) => [
-          `\`${rule.id}\``,
-          cell(summarizePayload(rule.payload)),
+        ["规则", "动作", "阶段", "作用字段资产"],
+        rules.map((rule) => [
+          cell(rule.ruleCode ? `${rule.ruleCode}（\`${rule.id}\`）` : `\`${rule.id}\``),
+          cell(rule.action),
+          cell(rule.phase),
+          cell(rule.targetsFieldIds.join("、")),
         ]),
       ),
+      "",
+    )
+  }
+  if (versions.length > 0) {
+    lines.push(
+      "清洗版本（物化口径）：",
+      "",
+      renderTable(
+        ["清洗版本", "源表", "输出表", "生效范围", "物化方式"],
+        versions.map((rule) => [
+          cell(rule.cleaningVersion ? `${rule.cleaningVersion}（\`${rule.id}\`）` : `\`${rule.id}\``),
+          cell(rule.sourceTable),
+          cell(rule.outputTable),
+          cell(rule.scope),
+          cell(rule.materialization),
+        ]),
+      ),
+      "",
+    )
+  }
+  if (view.qualityRules.length > 0) {
+    lines.push(
+      "本体已登记的质量规则：",
+      "",
+      renderTable(
+        ["规则类型", "目标资产", "补救动作"],
+        view.qualityRules.map((rule) => [cell(rule.ruleType), cell(rule.targets.join("、")), cell(rule.remediation)]),
+      ),
+      "",
+    )
+  }
+  if (lines.length === 0) {
+    lines.push(
+      "本体清单中没有清洗规则（CleaningRule/CleaningVersion）与质量规则（QualityRule）；推送需求文档后，后端会按需求生成清洗/质检提案（approval 待签核）。",
       "",
     )
   }
@@ -236,25 +370,40 @@ function chapter7(view: DocView): string[] {
   return lines
 }
 
-function summarizePayload(payload: Record<string, unknown>): string {
-  const parts: string[] = []
-  for (const [key, value] of Object.entries(payload)) {
-    if (value === null || value === undefined || value === "") continue
-    const text = typeof value === "object" ? JSON.stringify(value) : String(value)
-    parts.push(`${key}=${text.slice(0, 80)}`)
+function chapter8(view: DocView): string[] {
+  const lines: string[] = []
+  if (view.acceptanceItems.length === 0) {
+    lines.push("本体清单中没有验收项（AcceptanceItem）；优先级与验收标准需按用户需求补写（验收标准会随需求存后端，不进本体）。", "")
+  } else {
+    const metricName = new Map(view.metrics.map((metric) => [metric.id, metric.name]))
+    lines.push(
+      "本体已登记的验收项：",
+      "",
+      renderTable(
+        ["验收项", "目标", "优先级", "验证方式", "负责人", "覆盖指标"],
+        view.acceptanceItems.map((item) => [
+          cell(item.criterion),
+          cell(item.target),
+          cell(item.priority),
+          cell(item.verification),
+          cell(item.owner),
+          cell(item.metricIds.map((id) => metricName.get(id) ?? id).join("、")),
+        ]),
+      ),
+      "",
+    )
   }
-  return parts.join("；").slice(0, 200) || EMPTY
-}
-
-function chapter8(): string[] {
-  return ["优先级与验收标准需按用户需求补写（验收标准会随需求存后端，不进本体）。", "", PLACEHOLDER_NEED_INPUT, ""]
+  lines.push(PLACEHOLDER_NEED_INPUT, "")
+  return lines
 }
 
 function questionLine(question: QuestionView): string {
   const flags = [question.blocking ? "【阻断】" : ""].join("")
   const code = question.code ? `[${question.code}] ` : ""
   const affects = question.affects.length > 0 ? `；影响：${question.affects.join("、")}` : ""
-  return `- ${flags}${code}${question.question}${affects}`
+  const impact = question.impact ? `；影响面：${question.impact}` : ""
+  const status = question.status ? `；状态：${question.status}` : ""
+  return `- ${flags}${code}${question.question}${affects}${impact}${status}`
 }
 
 function chapter9(view: DocView): string[] {
@@ -306,9 +455,9 @@ export function renderChapters(view: DocView): RenderedChapter[] {
     3: () => chapter3(view),
     4: () => chapter4(view),
     5: () => chapter5(view),
-    6: () => chapter6(),
+    6: () => chapter6(view),
     7: () => chapter7(view),
-    8: () => chapter8(),
+    8: () => chapter8(view),
     9: () => chapter9(view),
   }
   return CHAPTERS.map((chapter) => ({
@@ -339,8 +488,9 @@ export function renderDocDoc(
     `# ${view.dirName} 开发需求`,
     "",
     `> 生成方式：dataforge 本体生命周期清单只读投影（req-doc ${KIT_VERSION}，推送需求文档后由后端生成提案）  `,
-    `> 发布版：publishVersion \`${model.modelVersion}\` / contentHash \`${cell(model.contentHash)}\`  `,
-    `> 发布时间：${cell(model.publishedAt)} / 发布资产 ${cell(model.assetCount)}  `,
+    // 发布版号只用于 run 内部钉定，文档（会被 LLM 阅读）不出现版本号，只保留内容指纹。
+    `> 清单指纹：contentHash \`${cell(model.contentHash)}\`  `,
+    `> 发布时间：${cell(model.publishedAt)} / 发布资产 ${cell(model.assetCount)} / 本次运行固定使用开始时的发布版  `,
     `> 装载范围：表 ${model.tables.length}/${model.tableTotal}${filterParts.length > 0 ? `（过滤：${filterParts.join("，")}）` : ""}，指标 ${model.metrics.length}/${model.metricTotal}，业务域 ${view.domains.length}，业务过程 ${view.processes.length}  `,
     ...(retrievalLine ? [retrievalLine] : []),
     `> 生成时间：${generatedAt}`,

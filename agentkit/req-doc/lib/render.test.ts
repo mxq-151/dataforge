@@ -25,8 +25,10 @@ describe("9 章渲染", () => {
     ].entries()) {
       expect(doc).toContain(`## ${index + 1}. ${title}`)
     }
-    expect(doc).toContain("publishVersion `7`")
+    // 发布版号不得进入文档（文档会被 LLM 阅读）；只保留内容指纹与固定版本声明。
+    expect(doc).not.toContain("publishVersion")
     expect(doc).toContain("contentHash `sha256:abc`")
+    expect(doc).toContain("本次运行固定使用开始时的发布版")
   })
 
   it("第 3 章使用契约规定的列顺序并带资产 ID", () => {
@@ -52,7 +54,7 @@ describe("9 章渲染", () => {
     const { doc } = render()
     expect(doc).toContain("| sales | 销售 | 成交与支付 |")
     expect(doc).toContain("| order-pay | 订单支付过程 | 从下单到支付完成 | sales、payment | GMV |")
-    expect(doc).toContain("cleaningrule:dw/order-cleanup")
+    expect(doc).toContain("cleaning:dw/order-cleanup/v1/rule-1")
   })
 
   it("第 9 章按固定分类顺序渲染并标注阻断", () => {

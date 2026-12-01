@@ -36,7 +36,7 @@ afterEach(() => {
 
 function modelInput() {
   return {
-    modelVersion: 3,
+    publishVersion: 3,
     filters: {
       query: "现在有哪些数据可以用于客户行为分析",
       keywords: ["客户", "客户行为", "行为分析"],
@@ -53,7 +53,7 @@ describe("req-doc run 状态（runstore DB 单写）", () => {
 
     const loaded = readRun(root, state.runId)
     expect(loaded?.businessName).toBe("客户行为分析")
-    expect(loaded?.model.modelVersion).toBe(3)
+    expect(loaded?.model.publishVersion).toBe(3)
     expect(loaded?.model.filters.assetIds).toEqual(["table:kyuubi-local/_unset/tpch_ods_test/customer"])
     expect(loaded?.model.summary).toEqual({ tableCount: 1, fieldCount: 8 })
 

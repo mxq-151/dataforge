@@ -120,7 +120,6 @@ describe("业务工具参数闸：拦截 schema 外字段", () => {
       "businessName",
       "requirement",
       "keywords",
-      "modelVersion",
       "keyword",
       "cluster",
       "database",
@@ -129,7 +128,8 @@ describe("业务工具参数闸：拦截 schema 外字段", () => {
 
   it("合法参数与未知工具放行", () => {
     expect(toolArgsViolation("onto-retrieve", { businessName: "销售" })).toBeNull()
-    expect(toolArgsViolation("req-validate", { runId: "r", checkGraph: true })).toBeNull()
+    expect(toolArgsViolation("req-validate", { runId: "r", checkGraph: true, checkReasoning: true })).toBeNull()
+    expect(toolArgsViolation("onto-reason", { runId: "r", intent: "relation-path" })).toBeNull()
     expect(toolArgsViolation("some-unknown-tool", { anything: 1 })).toBeNull()
     expect(toolArgsViolation("onto-retrieve", null)).toBeNull()
   })
@@ -141,7 +141,8 @@ describe("业务工具参数闸：拦截 schema 外字段", () => {
       before({ tool } as never, { args } as never)
 
     await expect(call("onto-retrieve", { businessName: "b", question: "q" })).rejects.toThrow("E_ARG_UNKNOWN")
-    await expect(call("onto-retrieve", { businessName: "b", question: "q" })).rejects.toThrow("modelVersion")
+    // 发布版由工具内部钉定，模型显式传版本号必须被拦截。
+    await expect(call("onto-retrieve", { businessName: "b", modelVersion: 7 })).rejects.toThrow("modelVersion")
     await expect(call("onto-retrieve", { businessName: "b" })).resolves.toBeUndefined()
     await expect(call("task", { description: "d", prompt: "p" })).resolves.toBeUndefined()
   })

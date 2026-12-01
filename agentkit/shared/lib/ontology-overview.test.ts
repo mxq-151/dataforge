@@ -116,7 +116,7 @@ function bucket(entityType: OverviewEntityType, total: number, records: Overview
   return { entityType, total, records }
 }
 
-const PUBLISH = { publishVersion: 3, publishedAt: "2026-11-29T10:01:03.000Z" }
+const PUBLISH = { publishedAt: "2026-11-29T10:01:03.000Z" }
 
 // ── 基础工具 ────────────────────────────────────────────────────────
 
@@ -153,15 +153,18 @@ describe("briefOf 类型摘要", () => {
     expect(briefOf("SourceField", { type: "integer", isPrimaryKey: true })).toBe("integer · 主键")
   })
 
-  it("指标：防御性取释义/计算式（尚无真实样本，键名候选命中即拼）", () => {
-    expect(briefOf("Metric", { description: "复购率", computation: "repeat_count / user_count" })).toBe(
-      "释义：复购率；计算式：repeat_count / user_count",
+  it("指标：口径 + v1.17 computation 判别联合", () => {
+    expect(briefOf("Metric", { caliber: "复购率", computation: "repeat_count / user_count" })).toBe(
+      "口径：复购率；计算式：repeat_count / user_count",
+    )
+    expect(briefOf("Metric", { caliber: "成交总额", computation: { kind: "agg", fn: "sum" } })).toBe(
+      "口径：成交总额；计算：agg/sum",
     )
     expect(briefOf("Metric", {})).toBeNull()
   })
 
   it("质检规则：规则 + 级别", () => {
-    expect(briefOf("QualityRule", { ruleType: "NOT_NULL", severity: "error" })).toBe("规则：NOT_NULL · 级别：error")
+    expect(briefOf("QualityRule", { ruleType: "NOT_NULL", remediation: "回填并告警" })).toBe("规则：NOT_NULL · 补救：回填并告警")
   })
 })
 
@@ -226,9 +229,10 @@ describe("buildOntologyOverview 全量模式", () => {
     BusinessDomain: bucket("BusinessDomain", 0, []),
   }
 
-  it("计数与总数", () => {
+  it("计数与总数（不携带发布版号）", () => {
     const overview = buildOntologyOverview(PUBLISH, buckets)
-    expect(overview.publishVersion).toBe(3)
+    expect(overview).not.toHaveProperty("publishVersion")
+    expect(overview.publishedAt).toBe("2026-11-29T10:01:03.000Z")
     expect(overview.totalAssets).toBe(69)
     expect(overview.focus).toBeNull()
     expect(overview.counts.find((c) => c.entityType === "SourceEntity")?.total).toBe(8)
@@ -301,7 +305,7 @@ describe("buildOntologyOverview 聚焦模式", () => {
       payload: {
         payload: {
           name: `指标 ${index + 1}`,
-          description: `第 ${index + 1} 个指标的释义`,
+          caliber: `第 ${index + 1} 个指标的释义`,
           computation: "sum(amount)",
         },
       },
@@ -311,7 +315,7 @@ describe("buildOntologyOverview 聚焦模式", () => {
     const metricGroup = overview.groups.find((g) => g.entityType === "Metric")!
     expect(metricGroup.truncated).toBe(true) // 52 > 50
     expect(metricGroup.items).toHaveLength(50)
-    expect(metricGroup.items[0].brief).toBe("释义：第 1 个指标的释义；计算式：sum(amount)")
+    expect(metricGroup.items[0].brief).toBe("口径：第 1 个指标的释义；计算式：sum(amount)")
     // 有指标后指标缺口消失、不再引导检索；域/规则缺口仍在
     expect(overview.gaps.every((gap) => !gap.includes("尚未发布数据指标"))).toBe(true)
     expect(overview.next.some((line) => line.includes("onto-retrieve"))).toBe(false)

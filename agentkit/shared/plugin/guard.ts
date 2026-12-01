@@ -46,12 +46,13 @@ const SHELL_TOOLS = new Set(["bash", "shell"])
  * 在 execute.before 拦下来，把 expected 回给模型，一次改对。
  */
 const TOOL_ARGS: Record<string, readonly string[]> = {
-  "onto-retrieve": ["businessName", "requirement", "keywords", "modelVersion", "keyword", "cluster", "database"],
+  "onto-retrieve": ["businessName", "requirement", "keywords", "keyword", "cluster", "database"],
   "onto-overview": ["entityType", "limit"],
   "onto-context": ["runId", "detail"],
   "req-render": ["runId", "dryRun"],
-  "req-validate": ["runId", "checkGraph"],
-  "onto-graph-check": ["query", "limit"],
+  "req-validate": ["runId", "checkGraph", "checkReasoning"],
+  "onto-graph-check": ["query", "runId", "limit"],
+  "onto-reason": ["runId", "intent", "seedAssetIds", "relations", "depth", "limit", "minConfidence"],
   "req-finalize": ["runId", "allowPartial"],
   "local-common-budget": ["runId", "action", "calls", "bytes", "label"],
   "tele-capabilities": ["engine", "mode", "cluster", "runId", "target"],

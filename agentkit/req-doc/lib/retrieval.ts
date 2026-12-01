@@ -33,8 +33,6 @@ export type RetrievalRunSummary = {
   status: string
   mode: "fast" | "deep"
   terms: string[]
-  /** 本次检索钉定的发布版本。 */
-  publishVersion?: number | null
   stale: boolean
   truncated: boolean
   scanCapped: boolean
@@ -194,16 +192,38 @@ export function buildRetrievalTerms(requirement?: string, keywords?: string[]): 
   return out
 }
 
+/**
+ * v1.17 词表的实体类型 → req-doc 的 kind。
+ * 清洗域把 Rule/RuleContainer 的具体子类统一归到 cleaning；维度层级/值映射归到 dimension。
+ */
 const KIND_BY_ENTITY: Record<string, string> = {
   SourceEntity: "table",
   SourceField: "field",
   Metric: "metric",
+  Dimension: "dimension",
+  DimensionLevel: "dimension",
+  DimensionValueMap: "dimension",
+  AnalyticScene: "scene",
+  BusinessGoal: "goal",
+  QualityRule: "quality",
+  AcceptanceItem: "acceptance",
+  DeliveryObject: "delivery",
+  OpenQuestion: "question",
   CleaningRule: "cleaning",
   CleaningVersion: "cleaning",
+  CompositeRule: "cleaning",
+  RuleSet: "cleaning",
+  CustomAction: "cleaning",
+  OperatorRegistry: "cleaning",
+  BusinessDomain: "domain",
+  BusinessProcess: "process",
+  BusinessTerm: "term",
+  DataTask: "task",
+  /** 历史类型名（v1.3 前）；保留只为读旧数据。 */
   Task: "task",
 }
 
-/** v2 hits 只回 entityType；这里归一成 req-doc 的 kind（table/field/metric/cleaning/task）。 */
+/** v2 hits 只回 entityType；这里归一成 req-doc 的 kind。 */
 export function kindOfEntity(entityType: string): string {
   return KIND_BY_ENTITY[entityType] ?? (entityType ? entityType.toLowerCase() : "unknown")
 }
@@ -229,7 +249,6 @@ export function toRetrievalSummary(vo: SearchResultVO, terms: string[], mode: "f
     status: resolved ? "RESOLVED" : "NOT_FOUND",
     mode,
     terms,
-    publishVersion: vo.publishVersion ?? null,
     stale: false,
     truncated: hits.length > MAX_SUMMARY_HITS,
     scanCapped: false,

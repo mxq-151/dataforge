@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const ontologyMocks = vi.hoisted(() => ({
   getPublishCurrent: vi.fn(),
+  getPublishVersion: vi.fn(),
   listAssets: vi.fn(),
   getAsset: vi.fn(),
   listBusinessDomains: vi.fn(),
@@ -176,6 +177,9 @@ function installBaseMocks() {
   ontologyMocks.getPublishCurrent.mockResolvedValue(
     ok({ stateRevision: 1, publishVersion: 1, assetCount: 10, contentHash: "sha256:abc" }),
   )
+  ontologyMocks.getPublishVersion.mockImplementation(async (publishVersion: number) =>
+    ok({ publishVersion, status: "SUCCESS", assetCount: 10, contentHash: "sha256:abc" }),
+  )
   ontologyMocks.listAssets.mockImplementation(async (params: { entityType?: string }) => {
     if (params.entityType === "SourceEntity") return ok(page(TABLE_SUMMARIES))
     if (params.entityType === "Metric") {
@@ -273,6 +277,56 @@ describe("assets-load 装载（item/value 消费回归）", () => {
     const unavailable = result.model.issues.filter((issue) => issue.code === "E_TABLE_DETAIL_UNAVAILABLE")
     expect(unavailable).toHaveLength(1)
     expect(unavailable[0].assetIds).toEqual(["table:c1/_unset/dw/orders"])
+  })
+})
+
+describe("assets-load 内容双包解包（2026-11 后端 assets_info.asset_payload 形态）", () => {
+  it("详情 payload 为 {payload,relations} 时，表/字段/关系仍能进入模型", async () => {
+    installBaseMocks()
+    const tableId = "table:c1/_unset/dw/customer"
+    const fieldId = `${tableId}/customer_id`
+    ontologyMocks.getAsset.mockImplementation(async (assetId: string) => {
+      if (assetId === tableId) {
+        return ok({
+          assetId,
+          entityType: "SourceEntity",
+          assetVersion: 1,
+          state: "published",
+          payload: {
+            payload: {
+              db: "dw",
+              table: "customer",
+              comment: "客户维度表",
+              tableKind: "fact",
+              layerCode: "dim",
+              businessDomains: ["customer"],
+            },
+            relations: { hasField: [fieldId], belongsToBusinessDomain: ["bdomain:customer"] },
+          },
+          relations: { hasField: [fieldId], belongsToBusinessDomain: ["bdomain:customer"] },
+          fields: [
+            {
+              assetId: fieldId,
+              entityType: "SourceField",
+              assetVersion: 1,
+              state: "published",
+              payload: { payload: { column: "customer_id", type: "bigint", isPrimaryKey: true, comment: "客户ID" }, relations: {} },
+            },
+          ],
+        })
+      }
+      return { status: "error", code: "E404", message: "not found", retryable: false }
+    })
+
+    const result = await loadModel({ keyword: "customer" })
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const table = result.model.tables[0]
+    expect(table.display).toBe("dw.customer")
+    expect(table.layerCode).toBe("dim")
+    expect(table.businessDomains).toEqual(["customer"])
+    expect(table.fields.map((field) => field.column)).toEqual(["customer_id"])
+    expect(table.fields[0].isPrimaryKey).toBe(true)
   })
 })
 
@@ -603,7 +657,56 @@ describe("assets-load 检索装载（2026-11-27 统一检索）", () => {
   })
 })
 
+describe("发布版钉定（2026-11-30 读控制下放客户端）", () => {
+  it("给定 publishVersion 时只校验该版本，不再解析当前版本", async () => {
+    installBaseMocks()
+    const result = await loadModel({ publishVersion: 1 })
+    expect(result.ok).toBe(true)
+    expect(ontologyMocks.getPublishCurrent).not.toHaveBeenCalled()
+    expect(ontologyMocks.getPublishVersion).toHaveBeenCalledWith(1)
+    if (!result.ok) return
+    expect(result.model.publishVersion).toBe(1)
+  })
+
+  it("钉定版本被服务端回收（只保留最近 10 个发布版）时返回 E_PINNED_VERSION_EXPIRED", async () => {
+    installBaseMocks()
+    ontologyMocks.getPublishVersion.mockResolvedValue({
+      status: "not_found",
+      code: "E_PUBLISH_VERSION_NOT_FOUND",
+      message: "发布版本不存在：1",
+      retryable: false,
+    })
+    const result = await loadModel({ publishVersion: 1 })
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe("E_PINNED_VERSION_EXPIRED")
+    expect(result.message).toContain("最近 10 个发布版本")
+    expect(result.message).toContain("新建一次运行")
+    // 提示里不得出现版本号本身。
+    expect(result.message).not.toContain("：1")
+  })
+})
+
 describe("loadFromRun 检索范围回放", () => {
+  it("run 未记录固定发布版时拒绝续跑（不猜当前版本）", async () => {
+    installBaseMocks()
+    const { loadFromRun } = await import("./access")
+    const state = {
+      version: 2,
+      kit: "req-doc",
+      runId: "req-legacy",
+      businessName: "客户域",
+      createdAt: "2026-11-30T00:00:00.000Z",
+      updatedAt: "2026-11-30T00:00:00.000Z",
+      model: { filters: {}, summary: {} },
+    }
+    const loaded = await loadFromRun("/tmp/req-doc-test", state as never)
+    expect(loaded.ok).toBe(false)
+    if (loaded.ok) return
+    expect(loaded.failure).toContain("E_PINNED_VERSION_EXPIRED")
+    expect(ontologyMocks.getPublishCurrent).not.toHaveBeenCalled()
+  })
+
   it("按 run 里的 assetIds 重载，回挂 S0 检索摘要与告警，不重新检索", async () => {
     installBaseMocks()
     installGetAsset({
@@ -649,7 +752,7 @@ describe("loadFromRun 检索范围回放", () => {
       createdAt: "2026-11-27T00:00:00.000Z",
       updatedAt: "2026-11-27T00:00:00.000Z",
       model: {
-        modelVersion: 1,
+        publishVersion: 1,
         filters: {
           query: "客户成交分析",
           keywords: ["客户", "成交"],
@@ -676,7 +779,7 @@ describe("loadFromRun 检索范围回放", () => {
         },
       },
     }
-    const loaded = await loadFromRun("/tmp/req-doc-test", state)
+    const loaded = await loadFromRun("/tmp/req-doc-test", state as never)
     expect(loaded.ok).toBe(true)
     if (!loaded.ok) return
 

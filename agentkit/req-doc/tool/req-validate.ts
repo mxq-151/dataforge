@@ -19,13 +19,24 @@ import { domainDocPath } from "../lib/constants"
 import { deliveryMapPath, readRun, reviewsDir } from "../lib/run"
 import { lintDocBody } from "../lib/doc-lint"
 import { summarizeFindings, type Finding } from "../lib/findings"
+import { inferForRun, inferenceQuestion, seedsFromModel, summarizeReasoning } from "../lib/reasoning"
+import {
+  PINNED_VERSION_EXPIRED,
+  VERSION_EXPIRED_MESSAGE,
+  isVersionGone,
+  sanitizeVersionText,
+} from "../lib/version"
 
 const def = tool({
   description:
-    "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章计数/编号复用/产出双声明/可落地指标交付归属/除零语义覆盖），可选只读图校验。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
+    "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章计数/编号复用/产出双声明/可落地指标交付归属/除零语义覆盖），可选只读图校验与后端推理闭合校验（checkReasoning，建议性、按 run 固定发布版执行）。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
   args: {
     runId: z.string().min(1).describe("onto-retrieve 返回的 runId"),
     checkGraph: z.boolean().optional().describe("额外调用 /ontology/v2/graph/validate 做建议性校验（不阻断）"),
+    checkReasoning: z
+      .boolean()
+      .optional()
+      .describe("额外调用后端推理引擎做 constraint-closure 校验（建议性，不阻断；按 run 固定发布版执行）"),
   },
   async execute(args, context) {
     try {
@@ -37,7 +48,7 @@ const def = tool({
       const model = loaded.model
       const blockers = modelBlockerList(model)
       if (blockers.length > 0) {
-        return toolFail("E_MODEL_UNUSABLE", `模型清单 modelVersion=${model.modelVersion} 未通过装载断言`, {
+        return toolFail("E_MODEL_UNUSABLE", "本次 run 固定的本体清单未通过装载断言", {
           blockers,
         })
       }
@@ -142,6 +153,9 @@ const def = tool({
             violations: violations.length,
             requirements: payload.requirements ?? [],
             notCovered: payload.notCovered ?? [],
+            // 图校验接口只读平台当前发布头，无法按本 run 固定发布版执行：结果仅作建议性参考，
+            // 不作为本 run 的数据口径依据（文档与结构审查仍按固定版本装载）。
+            note: "图校验使用平台当前发布头，仅作建议性参考；本 run 的文档口径以固定发布版的资产清单为准。",
           }
         } else {
           findings.push({
@@ -151,6 +165,61 @@ const def = tool({
             message: `只读图校验不可用（${graphResult.code}）：${graphResult.message}；本次审查仅覆盖结构检查`,
           })
           graph = { checked: false, status: graphResult.status, code: graphResult.code }
+        }
+      }
+
+      // 推理校验（建议性）：只做 constraint-closure，按 run 固定发布版执行；
+      // 推导由后端存储的推理引擎完成，这里只把结论转成 warning findings。
+      let reasoning: Record<string, unknown> = { checked: false }
+      if (args.checkReasoning) {
+        const seedInfo = seedsFromModel(model)
+        if (seedInfo.seeds.length === 0) {
+          reasoning = { checked: false, note: "本次装载没有可校验资产，跳过推理校验" }
+        } else {
+          const call = await inferForRun({
+            publishVersion: model.publishVersion,
+            intent: "constraint-closure",
+            seeds: seedInfo.seeds,
+            limit: 100,
+            minConfidence: 0.9,
+          })
+          if (!call.ok) {
+            if (call.code === "E_PUBLISH_VERSION_NOT_FOUND" || isVersionGone(call.code)) {
+              return toolFail(PINNED_VERSION_EXPIRED, VERSION_EXPIRED_MESSAGE)
+            }
+            findings.push({
+              code: "E_REASONING_UNAVAILABLE",
+              severity: "warning",
+              domain: "*",
+              message: `推理校验不可用（${call.code}）：${sanitizeVersionText(call.message)}；本次审查仅覆盖清单结构与文档 lint`,
+            })
+            reasoning = { checked: false, code: call.code }
+          } else {
+            const reasoningSummary = summarizeReasoning(call.result)
+            for (const item of call.result.inferences) {
+              findings.push({
+                code:
+                  item.rule === "RDFS_RANGE"
+                    ? "W_REASONING_RANGE"
+                    : item.rule === "DANGLING_REFERENCE"
+                      ? "W_REASONING_DANGLING"
+                      : "W_REASONING_FINDING",
+                severity: "warning",
+                domain: "*",
+                message: inferenceQuestion(item),
+                affects: item.basis,
+              })
+            }
+            reasoning = {
+              checked: true,
+              counts: reasoningSummary,
+              truncated: call.result.truncated,
+              unknownSeeds: call.result.unknownSeeds,
+              unsupported: call.result.unsupported,
+              seedCoverage: `${seedInfo.seeds.length}/${seedInfo.total}`,
+              note: "推理校验为建议性：按本 run 固定发布版执行，结果不阻断 finalize。",
+            }
+          }
         }
       }
 
@@ -168,9 +237,10 @@ const def = tool({
         warnings: warnings.length,
         findings,
         graph,
+        reasoning,
       }
       writeJsonAtomic(reviewJsonPath, reviewPayload)
-      writeTextAtomic(reportPath, renderReview(state.runId, model.modelVersion, blocking, warnings, graph))
+      writeTextAtomic(reportPath, renderReview(state.runId, blocking, warnings, graph, reasoning))
       // runstore v2：审查明细按轮追加（版本自动递增，根治 round1 被 round2 冲掉）+ verdict 里程碑
       try {
         const reviewArtifact = insertArtifact(root, {
@@ -209,6 +279,7 @@ const def = tool({
         reportPath,
         reviewJsonPath,
         graph,
+        reasoning,
       })
     } catch (error) {
       return toolError(error)
@@ -220,16 +291,17 @@ export default instrumentTool("req-doc", "req-validate", def)
 
 function renderReview(
   runId: string,
-  modelVersion: number,
   blocking: Finding[],
   warnings: Finding[],
   graph: Record<string, unknown>,
+  reasoning: Record<string, unknown>,
 ): string {
   const lines = [
     "# 需求文档审查报告",
     "",
     `- run：${runId}`,
-    `- 状态修订：${modelVersion}`,
+    // 版本号不落审查报告（会被 reviewer LLM 读取）；只声明版本已固定。
+    "- 数据口径：本次运行固定使用创建 run 时的发布版（不随平台新发布切换）",
     `- 结论：${blocking.length === 0 ? "通过（仍有提示项时请阅读下方）" : "不通过"}`,
     `- 阻断 ${blocking.length} 项，提示 ${warnings.length} 项`,
     "",
@@ -241,5 +313,6 @@ function renderReview(
   if (warnings.length === 0) lines.push("无。")
   for (const finding of warnings) lines.push(`- [${finding.code}]（${finding.domain}）${finding.message}`)
   lines.push("", "## 只读图校验", "", "```json", JSON.stringify(graph, null, 2), "```", "")
+  lines.push("", "## 推理校验（建议性）", "", "```json", JSON.stringify(reasoning, null, 2), "```", "")
   return lines.join("\n")
 }

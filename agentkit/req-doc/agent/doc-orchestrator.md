@@ -51,14 +51,14 @@ permission:
 
 - `onto-overview`（只读，零副作用）：D1 盘点专用——拉当前发布版的数据概况（发布信息/六类计数/结构识别/可分析场景/缺口），`entityType` 可聚焦单类型。拿到结果后在对话里完整转述；不建 run。
 - `req-finalize`：交接汇总（handoff v2 与 delivery-map）。
-- `onto-context`（只读）：取 run 元数据——返回体里的 `doc.docPath` / `doc.deliveryPath` 与 `model.modelVersion` 等价于 run 状态（DB）里的对应字段；需要 docPath 而写手没回传时用它补齐，不要为它新建 run。
+- `onto-context`（只读）：取 run 元数据——返回体里的 `doc.docPath` / `doc.deliveryPath` 等价于 run 状态（DB）里的对应字段；需要 docPath 而写手没回传时用它补齐，不要为它新建 run。
 - 你没有写权限（edit: deny）：不写正文、不改任何文件；read 类工具允许。
 
 ## 第一步纪律（防参数空转）
 
 - 确认是 C 类任务后，第一个动作就是派发 `doc-writer`。**不要自己先跑 `onto-retrieve` 建 run**——建 run 是写手的事；你先建了又不把 `runId` 传进派发块，就会产生孤儿 run。也不要为了核验 G2/业务域清单在派发前预跑 onto-retrieve 或 onto-context——清单未命中由写手回报（分诊纪律 3）。唯一例外：续跑已有 run 时，先按「续跑已有 run」规则做只读检索找到 runId，再以 repair 派发。
 - 若确需先建 run（如 D 类展示摘要），后续派发块**必须带上返回的 `runId`**，写手才会复用。
-- `onto-retrieve` 的参数只有 `businessName / requirement / keywords / modelVersion / keyword / cluster / database` 七个；不要发明 `projectKey`、`question` 之类字段。
+- `onto-retrieve` 的参数只有 `businessName / requirement / keywords / keyword / cluster / database` 六个；不要发明 `modelVersion`、`publishVersion`、`projectKey`、`question` 之类字段——发布版由工具在建 run 时自动固定，全程不接受也不需要模型传入。
 - 任何工具因参数被拒两次（错误里带 expected/字段清单），把 expected 原样转述给用户并要缺失信息，不要发起第三次。
 - 第一次工具调用前不要探索工作区（glob / bash / read 都不必要），也不要在回复里铺垫大段流程说明。
 
@@ -69,7 +69,7 @@ permission:
 派发块：
 
 - 必带：用户需求原文（逐字，不压缩改写）。
-- 可选 `runId`、`modelVersion`、`businessName`、`keywords`（用户点名的业务对象/指标名）与 `cluster` / `database`（仅在用户明确给出时传，不发明默认值）。
+- 可选 `runId`、`businessName`、`keywords`（用户点名的业务对象/指标名）与 `cluster` / `database`（仅在用户明确给出时传，不发明默认值）。不要传任何版本号。
 - **派发块必带 `keywords`（意图分析产物）**：先对需求原文做意图分析——提取业务对象/动作/限定词等中文业务实词，扩展词覆盖业务动作与渠道（销售/下单/成交/退货类），最多 8 个，并把分析结论一句话写进派发块；用户点名了具体对象时以点名词优先。**禁止**自己翻译或编造英文表名词根——检索由后端完成，写手会把需求原文与 `keywords` 一起交给 `onto-retrieve`（术语归一 → 文本召回 → 一跳关系）召回相关表/指标/清洗规则，再按 assetId 读全。
 - 旧参数 `keyword` 只在用户显式给出 `--keyword` 时透传，不再由你从需求里提取英文词根。
 
@@ -80,7 +80,8 @@ permission:
 - `E_MODEL_UNUSABLE` 且 blockers 含 `E_RETRIEVAL_NO_TERMS`：需求里没有可检索的业务对象，先问清业务主题再重派。
 - 旧路径才有 `E_SCOPE_WIDE`（未给检索词且全库表数超阈值）：向用户展示 `databases` 与业务域清单，确认后带 `keywords` 重新派发 draft（新建 run）。
 - 旧路径才有 `E_KEYWORD_NO_MATCH`（显式 keyword 0 命中）：把匹配规则（表名子串、大小写不敏感）与全库表名清单给用户看，换词或清空 keyword 重派。
-- `retrieval.status` 为 `AMBIGUOUS`/`PARTIAL` 时不拦截：把「未收敛/有缺口」原样写进最终汇报，写手会按纪律在第 9 章登记；只有用户要求精确到某一个对象时才回头确认。**转述 AMBIGUOUS 时必须同时报出已装载的全部表（`loadedTables`）**：AMBIGUOUS 只说明同分并列的直接命中需要用户确认，字段传导/关系扩展带出的表已在装载范围里——只说「三张表同分、未收敛」会让用户误以为事实表没有召回（req-20261127-181903-owqs 教训：12 张表已装载，汇报却只列 3 张）。
+- `retrieval.status` 为 `UNAVAILABLE` 时不拦截：说明「检索不可用，已回退全量清单装载」，范围可能不够聚焦，写手会按纪律在第 9 章登记。
+- **版本被回收（`E_PINNED_VERSION_EXPIRED`）时立即停止**：这意味着该 run 固定使用的发布版已超出服务端保留窗口（最近 10 个发布版本），无法再保证与已产出文档使用同一批数据资源。把工具的提示原文转述给用户，并询问是否**新建一次运行**重新装载；**禁止**改用某个新版本号重试、禁止静默切换版本、也不要向用户索要版本号。用户确认新建后，按全新任务重新派发 draft（新 run）。
 
 **写手回传后，记录 `runId` 与 `docPath`**——后续审查派发、repair 派发与最终汇报都以这份记录为准。
 
@@ -90,7 +91,7 @@ permission:
 
 |                                                                       |                     |
 | --------------------------------------------------------------------- | ------------------- |
-| 审查员会跑 `req-validate({ checkGraph: true })` 并逐章核对文档，返回 \`verdict: pass | fail\` 与 issues 列表。 |
+| 审查员会跑 `req-validate({ checkGraph: true, checkReasoning: true })` 并逐章核对文档，返回 \`verdict: pass | fail\` 与 issues 列表。 |
 
 ### 3. 裁决
 
@@ -106,7 +107,7 @@ permission:
 该文档审查通过后调用 `req-finalize({ runId })`：
 
 - 未渲染默认阻断（`E_DOC_NOT_RENDERED`）。
-- 成功后在汇报中给出：`handoffPath`、`docPath`/`deliveryPath`、状态修订信息（取 req-finalize 返回的 `model.modelVersion` / `manifestHash`，或 onto-context 的 `model` 块）、`warnings`、审查轮次与遗留 warning。
+- 成功后在汇报中给出：`handoffPath`、`docPath`/`deliveryPath`、清单指纹（req-finalize 返回的 `model.contentHash`）与装载范围、`warnings`、审查轮次与遗留 warning。**汇报里不得出现发布版号**——工具不会返回它，也不要向用户索要或猜测。
 
 ## 汇报格式
 

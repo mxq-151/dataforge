@@ -400,6 +400,8 @@ export function queryGraph(request: {
   query: string
   limit?: number
   timeoutMs?: number
+  /** 显式发布版锚点；缺省由后端取最近一次成功发布。 */
+  publishVersion?: number
 }): Promise<OntologyResult<SparqlResultVO>> {
   const query = request.query ?? ""
   if (!READ_ONLY_QUERY.test(query) || FORBIDDEN_QUERY.test(query)) {
@@ -417,6 +419,7 @@ export function queryGraph(request: {
       query,
       ...(request.limit ? { limit: request.limit } : {}),
       ...(request.timeoutMs ? { timeoutMs: request.timeoutMs } : {}),
+      ...(request.publishVersion !== undefined ? { publishVersion: request.publishVersion } : {}),
     },
   })
 }
@@ -631,6 +634,80 @@ export function searchResources(params: SearchParams): Promise<OntologyResult<Se
   })
 }
 
+// ── v2 推理（后端存储自带的推理引擎；agent 只消费结论与依据）──────────
+
+export type ReasoningIntent =
+  | "relation-path"
+  | "impact-analysis"
+  | "metric-lineage"
+  | "constraint-closure"
+
+export type ReasoningInferenceVO = {
+  /** 实体 id（与 /assets 的 assetId 同形）。 */
+  subject: string
+  /** 关系本地名（如 fromField），或 path:a>b。 */
+  predicate: string
+  object: string
+  subjectType?: string | null
+  objectType?: string | null
+  confidence: number
+  /** rule=确定性推理；llm=语义模型建议（agent 侧必须降级为候选）。 */
+  origin: "rule" | "llm" | string
+  /** 规则名：RELATION_PATH / RDFS_RANGE / DANGLING_REFERENCE 等。 */
+  rule: string
+  /** 支撑依据（实体 id），至少 1 条。 */
+  basis: string[]
+  explanation: string
+}
+
+export type ReasoningResultVO = {
+  inferences: ReasoningInferenceVO[]
+  truncated: boolean
+  unsupported: string[]
+  unknownSeeds: string[]
+  scannedTriples: number
+}
+
+export type ReasoningCapabilitiesVO = {
+  engine: string
+  reasoner?: string | null
+  profile?: string | null
+  intents: string[]
+  maxDepth: number
+  maxLimit: number
+}
+
+export type ReasoningParams = {
+  /** run 固定的发布版；只允许 agent 内部传入。 */
+  publishVersion: number
+  intent: ReasoningIntent
+  seeds: string[]
+  relations?: string[]
+  depth?: number
+  limit?: number
+  minConfidence?: number
+}
+
+export function getReasoningCapabilities(): Promise<OntologyResult<ReasoningCapabilitiesVO>> {
+  return ontologyRequest<ReasoningCapabilitiesVO>(`${V2}/reasoning/capabilities`)
+}
+
+/** 在指定发布版上执行推理；只读，不回写本体。 */
+export function inferOntology(params: ReasoningParams): Promise<OntologyResult<ReasoningResultVO>> {
+  return ontologyRequest<ReasoningResultVO>(`${V2}/reasoning/infer`, {
+    method: "POST",
+    body: {
+      publishVersion: params.publishVersion,
+      intent: params.intent,
+      seeds: params.seeds,
+      ...(params.relations?.length ? { relations: params.relations } : {}),
+      ...(params.depth !== undefined ? { depth: params.depth } : {}),
+      ...(params.limit !== undefined ? { limit: params.limit } : {}),
+      ...(params.minConfidence !== undefined ? { minConfidence: params.minConfidence } : {}),
+    },
+  })
+}
+
 // ── v2 发布（面板发布与智能体读面的一致性来源）──────────────────────
 
 export type PublishVersionVO = {
@@ -804,6 +881,11 @@ export type ListBusinessParams = {
   status?: string
   domainCode?: string
   locale?: string
+  /**
+   * 按指定发布版快照读取（agent run 钉定版本时必带，保证同一 run 内业务域/过程/术语不漂移）；
+   * 缺省读当前头（latest，含草稿），供平台实时浏览用。
+   */
+  publishVersion?: number
 }
 
 // 业务读面已切到 v2 资产：清单行只有 assetId，需按 assetId 展开详情后映射回原结构。
@@ -927,15 +1009,20 @@ const toTermSummaryVO = (detail: AssetDetailVO): BusinessTermSummaryVO => {
   }
 }
 
-async function listBusinessAssetSummaries(entityType: string): Promise<OntologyResult<AssetSummaryVO[]>> {
+async function listBusinessAssetSummaries(
+  entityType: string,
+  publishVersion?: number,
+): Promise<OntologyResult<AssetSummaryVO[]>> {
   const records: AssetSummaryVO[] = []
   let current = 1
   let pages = 1
+  const scope = publishVersion !== undefined ? "published" : "latest"
   do {
     const result = await ontologyRequest<PageVO<AssetSummaryVO>>(V2_ASSETS, {
       query: {
         entityType,
-        scope: "latest",
+        scope,
+        publishVersion,
         current,
         size: BUSINESS_ASSET_PAGE_SIZE,
       },
@@ -948,11 +1035,20 @@ async function listBusinessAssetSummaries(entityType: string): Promise<OntologyR
   return { status: "ok", data: records }
 }
 
-async function getBusinessAssetDetail(assetId: string): Promise<OntologyResult<AssetDetailVO>> {
-  const cached = businessDetailCache.get(assetId)
+/** 缓存键带发布版：同一资产在不同发布版的 payload 不同，只按 assetId 缓存会跨版本串数据。 */
+function businessCacheKey(assetId: string, publishVersion?: number): string {
+  return `${publishVersion ?? "latest"}:${assetId}`
+}
+
+async function getBusinessAssetDetail(
+  assetId: string,
+  publishVersion?: number,
+): Promise<OntologyResult<AssetDetailVO>> {
+  const key = businessCacheKey(assetId, publishVersion)
+  const cached = businessDetailCache.get(key)
   if (cached) return { status: "ok", data: cached }
   const result = await ontologyRequest<AssetDetailVO>(V2_ASSETS, {
-    query: { assetId, scope: "latest" },
+    query: { assetId, scope: publishVersion !== undefined ? "published" : "latest", publishVersion },
   })
   if (result.status !== "ok") return result
   if (!result.data) {
@@ -963,12 +1059,15 @@ async function getBusinessAssetDetail(assetId: string): Promise<OntologyResult<A
       retryable: true,
     }
   }
-  businessDetailCache.set(assetId, result.data)
+  businessDetailCache.set(key, result.data)
   return { status: "ok", data: result.data }
 }
 
-async function loadBusinessDetails(entityType: string): Promise<OntologyResult<AssetDetailVO[]>> {
-  const summaries = await listBusinessAssetSummaries(entityType)
+async function loadBusinessDetails(
+  entityType: string,
+  publishVersion?: number,
+): Promise<OntologyResult<AssetDetailVO[]>> {
+  const summaries = await listBusinessAssetSummaries(entityType, publishVersion)
   if (summaries.status !== "ok") return summaries
 
   const list = summaries.data
@@ -979,7 +1078,7 @@ async function loadBusinessDetails(entityType: string): Promise<OntologyResult<A
     while (!failure && cursor < list.length) {
       const index = cursor
       cursor += 1
-      const result = await getBusinessAssetDetail(list[index].assetId)
+      const result = await getBusinessAssetDetail(list[index].assetId, publishVersion)
       if (result.status !== "ok") {
         failure = result
         return
@@ -997,7 +1096,7 @@ async function loadBusinessDetails(entityType: string): Promise<OntologyResult<A
 export async function listBusinessDomains(
   params: ListBusinessParams = {},
 ): Promise<OntologyResult<PageVO<BusinessDomainVO>>> {
-  const loaded = await loadBusinessDetails("BusinessDomain")
+  const loaded = await loadBusinessDetails("BusinessDomain", params.publishVersion)
   if (loaded.status !== "ok") return loaded
   const filtered = loaded.data
     .map(toDomainVO)
@@ -1015,7 +1114,7 @@ export async function listBusinessDomains(
 export async function listBusinessProcesses(
   params: ListBusinessParams = {},
 ): Promise<OntologyResult<PageVO<BusinessProcessVO>>> {
-  const loaded = await loadBusinessDetails("BusinessProcess")
+  const loaded = await loadBusinessDetails("BusinessProcess", params.publishVersion)
   if (loaded.status !== "ok") return loaded
   const filtered = loaded.data
     .map(toProcessVO)
@@ -1036,7 +1135,7 @@ export async function listBusinessProcesses(
 export async function listBusinessTerms(
   params: ListBusinessParams = {},
 ): Promise<OntologyResult<PageVO<BusinessTermSummaryVO>>> {
-  const loaded = await loadBusinessDetails("BusinessTerm")
+  const loaded = await loadBusinessDetails("BusinessTerm", params.publishVersion)
   if (loaded.status !== "ok") return loaded
   const filtered = loaded.data
     .map((detail) => {

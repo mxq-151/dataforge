@@ -39,7 +39,7 @@ const def = tool({
       const model = loaded.model
       const blockers = modelBlockerList(model)
       if (blockers.length > 0) {
-        return toolFail("E_MODEL_UNUSABLE", `模型清单 modelVersion=${model.modelVersion} 未通过装载断言`, {
+        return toolFail("E_MODEL_UNUSABLE", "本次 run 固定的本体清单未通过装载断言", {
           blockers,
         })
       }
@@ -150,7 +150,6 @@ const def = tool({
         bytes: Buffer.byteLength(doc, "utf8"),
         gaps: view.gaps,
         model: {
-          modelVersion: model.modelVersion,
           tables: model.tables.length,
           metrics: model.metrics.length,
           truncated: model.truncated,

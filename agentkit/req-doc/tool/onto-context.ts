@@ -16,7 +16,7 @@ import { evidenceDir, readRun } from "../lib/run"
 
 const def = tool({
   description:
-    "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）与 model.modelVersion——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
+    "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标/维度/场景/目标/质量/交付/验收名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
   args: {
     runId: z.string().min(1).describe("onto-retrieve 返回的 runId"),
     detail: z
@@ -34,7 +34,7 @@ const def = tool({
       const model = loaded.model
       const blockers = modelBlockerList(model)
       if (blockers.length > 0) {
-        return toolFail("E_MODEL_UNUSABLE", `模型清单 modelVersion=${state.model.modelVersion} 未通过装载断言`, {
+        return toolFail("E_MODEL_UNUSABLE", "本次 run 固定的本体清单未通过装载断言", {
           blockers,
         })
       }
@@ -68,7 +68,6 @@ const def = tool({
             ? undefined
             : "精简返回：表字段/指标口径/任务拓扑不在内；表与指标清单最多列 30 条（tablesTotal/metricsTotal 为总数）。明细来源：骨架底稿（req-render 产物已含全部表格）、evidencePath（完整 JSON）、onto-graph-check 抽查；确需整份视图传 detail:'full'。",
           model: {
-            modelVersion: model.modelVersion,
             contentHash: model.contentHash ?? null,
             publishedAt: model.publishedAt ?? null,
             scope: model.filters.scope ?? "catalog",
@@ -93,7 +92,6 @@ const def = tool({
                   assetId: item.assetId,
                   name: item.name,
                   score: item.score,
-                  matchedBy: item.matchedBy ?? null,
                 })),
               }
             : null,
@@ -111,11 +109,18 @@ const def = tool({
             tables: view.tables.length,
             fields: view.tables.reduce((sum, table) => sum + table.fields.length, 0),
             metrics: view.metrics.length,
+            dimensions: view.dimensions.length,
+            goals: view.goals.length,
+            scenes: view.scenes.length,
             domains: view.domains.length,
             processes: view.processes.length,
             terms: view.terms.length,
             cleaningRules: view.cleaningRules.length,
+            qualityRules: view.qualityRules.length,
+            deliveryObjects: view.deliveryObjects.length,
+            acceptanceItems: view.acceptanceItems.length,
             tasks: view.tasks.length,
+            ontologyQuestions: view.questions.filter((item) => item.source === "ontology").length,
             derivedGaps: view.gaps.length,
             blockingGaps: view.gaps.filter((gap) => gap.blocking).length,
           },

@@ -27,7 +27,7 @@ describe("本体清单 → 单文档视图", () => {
     expect(view.processes[0]).toMatchObject({ code: "order-pay", producesMetrics: ["GMV"] })
     expect(view.terms[0]).toMatchObject({ code: "gmv", name: "成交总额" })
     expect(view.tasks[0].reads).toEqual(["table:c1/dw/orders"])
-    expect(view.cleaningRules[0].id).toBe("cleaningrule:dw/order-cleanup")
+    expect(view.cleaningRules[0].id).toBe("cleaning:dw/order-cleanup/v1/rule-1")
   })
 
   it("信息齐全时不产生阻断缺口", () => {
@@ -69,8 +69,14 @@ describe("本体清单 → 单文档视图", () => {
     expect(gap?.question).toContain("除零语义")
   })
 
-  it("没有业务域/业务过程/清洗规则时给非阻断缺口", () => {
-    const model = salesModel({ domains: [], processes: [], cleaningRules: [] })
+  it("没有业务域/业务过程与场景/清洗与质量规则时给非阻断缺口", () => {
+    const model = salesModel({
+      domains: [],
+      processes: [],
+      analyticScenes: { items: [], total: 0 },
+      cleaningRules: [],
+      qualityRules: { items: [], total: 0 },
+    })
     const view = buildDocView(model, "销售")
     expect(view.gaps.find((gap) => gap.code === "E_NO_BUSINESS_DOMAIN")?.blocking).toBe(false)
     expect(view.gaps.find((gap) => gap.code === "E_NO_PROCESS")?.blocking).toBe(false)

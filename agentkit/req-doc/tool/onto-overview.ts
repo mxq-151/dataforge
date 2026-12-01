@@ -89,7 +89,14 @@ const def = tool({
           const needPayload = focus === undefined || isFocus
           const size = needPayload ? (entityType === "SourceField" ? FIELD_DETAIL_CAP : isFocus ? itemCap : FULL_ITEM_CAP) : 1
           try {
-            const page = await listAssets({ entityType, scope: "published", includePayload: needPayload, size })
+            // 同一次概况内固定发布版，避免 getPublishCurrent 与清单读取之间发生新发布导致口径混读。
+            const page = await listAssets({
+              entityType,
+              scope: "published",
+              publishVersion: publishInfo.publishVersion,
+              includePayload: needPayload,
+              size,
+            })
             if (page.status !== "ok") {
               warnings.push(`${entityType} 清单读取失败（${page.status}:${page.code}），按 0 计`)
               return { entityType, total: 0, records: [] as AssetSummaryVO[] }
@@ -113,7 +120,7 @@ const def = tool({
       }
 
       const overview = buildOntologyOverview(
-        { publishVersion: publishInfo.publishVersion, publishedAt: publishInfo.publishedAt ?? null },
+        { publishedAt: publishInfo.publishedAt ?? null },
         buckets,
         { focus: focus ?? null, itemLimit: FULL_ITEM_CAP, focusItemLimit: itemCap },
       )
@@ -124,8 +131,8 @@ const def = tool({
           note:
             "概况只读、未建 run。在对话里完整转述：发布信息、计数、结构、可分析场景、缺口——用户可能没有页面权限，"
             + "禁止只指路；页面入口只作末尾一句中性提示（资产管理 → 数据资产页签）。403=无权限、空=未建模，两种结果须区分转述。",
+          // 只给发布语义，不给版本号：版本号属于平台内部账本，不进 LLM 上下文。
           publish: {
-            publishVersion: publishInfo.publishVersion,
             publishedAt: publishInfo.publishedAt ?? null,
             assetCount: publishInfo.assetCount ?? null,
           },

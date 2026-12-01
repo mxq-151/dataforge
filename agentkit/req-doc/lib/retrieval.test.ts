@@ -71,7 +71,8 @@ describe("toRetrievalSummary", () => {
     expect(summary.items[0].assetVersion).toBe(2)
     expect(summary.relaxed).toBe(true)
     expect(summary.truncated).toBe(true)
-    expect(summary.publishVersion).toBe(3)
+    // 发布版号属于 run 内部状态，检索摘要不携带。
+    expect(summary).not.toHaveProperty("publishVersion")
     expect(summary.terms).toEqual(["客户"])
   })
 

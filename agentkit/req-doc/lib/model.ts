@@ -1,14 +1,14 @@
 /**
- * 本体模型 → 单文档渲染视图。
+ * 本体模型 → 单文档渲染视图（对齐本体词表 v1.17）。
  *
- * 2026-11-26 模型改版后不再有 SubjectDomain/contains/inDomain 与需求侧实体
- * （BusinessGoal/AnalyticScene/Dimension/DeliveryObject/QualityRule/AcceptanceItem/
- * OpenQuestion/TimeRequirement 均未注册）。这里只做「投影」：库表/字段（含 PK/FK）、
- * 指标（口径/计算契约）、清洗规则、数据任务拓扑、G2 业务域/业务过程/术语到 9 章结构，
- * 所有取值都来自 loadModel 装载的清单；任何缺失用 gap 显式暴露，不编造。
+ * 词表 v1.17 的 22 个具体实体类都会参与文档：库表/字段（含 PK/FK/分层/业务域归属）、
+ * 指标（口径/计算契约/维度）、维度、业务目标、可分析场景、清洗规则/版本、质量规则、
+ * 交付对象、验收项、待确认问题、数据任务拓扑，以及 G2 业务域/业务过程/术语。
+ * 这里只做「投影」：所有取值都来自 loadModel 装载的清单；任何缺失用 gap 显式暴露，不编造。
+ * 发布版号是 run 内部事实，视图层不持有，也不得渲染进文档。
  */
 import { asObject, bool, num, str } from "../../shared/lib/dataset"
-import type { OntologyModel, TableModel } from "./assets-load"
+import type { ForeignKeyModel, NarrativeAssetModel, OntologyModel, TableModel } from "./assets-load"
 import { normalizeCategory, type QuestionCategory } from "./constants"
 
 export type FieldView = {
@@ -18,6 +18,7 @@ export type FieldView = {
   nullable?: boolean
   isPrimaryKey?: boolean
   isPartition?: boolean
+  sensitivityLevel?: string
   comment?: string
   ordinal?: number
   referencedTable?: string
@@ -31,6 +32,11 @@ export type TableView = {
   display: string
   comment?: string
   kind?: string
+  layerCode?: string
+  sensitivityLevel?: string
+  uniquenessEvidence?: string
+  businessDomains: string[]
+  foreignKeys: ForeignKeyModel[]
   fields: FieldView[]
 }
 
@@ -51,11 +57,59 @@ export type MetricView = {
   refresh?: string
   grain?: string
   timeField?: string
-  sla?: string
   additivity?: string
+  direction?: string
   sourceTable?: string
   sourceFields: string[]
+  dimensionIds: string[]
   computation: ComputationView
+}
+
+export type GoalView = {
+  id: string
+  code: string
+  name: string
+  description?: string
+}
+
+export type SceneView = {
+  id: string
+  name: string
+  description?: string
+  goalIds: string[]
+  dimensionIds: string[]
+}
+
+export type DimensionView = {
+  id: string
+  code: string
+  name: string
+  dimType?: string
+  levels: string[]
+}
+
+export type QualityRuleView = {
+  id: string
+  ruleType?: string
+  remediation?: string
+  targets: string[]
+}
+
+export type AcceptanceItemView = {
+  id: string
+  criterion: string
+  target?: string
+  priority?: string
+  verification?: string
+  owner?: string
+  metricIds: string[]
+}
+
+export type DeliveryObjectView = {
+  id: string
+  name: string
+  layerCode?: string
+  metricIds: string[]
 }
 
 export type DomainMetaView = {
@@ -82,12 +136,26 @@ export type TermView = {
 
 export type CleaningRuleView = {
   id: string
+  entityType?: string
+  ruleCode?: string
+  action?: string
+  phase?: string
+  target?: string
+  sourceTable?: string
+  rulesetCode?: string
+  cleaningVersion?: string
+  scope?: string
+  outputTable?: string
+  materialization?: string
+  targetsFieldIds: string[]
   payload: Record<string, unknown>
 }
 
 export type TaskView = {
   id: string
   jobId?: Record<string, unknown>
+  taskType?: string
+  description?: string
   reads: string[]
   writes: string[]
   dependsOn: string[]
@@ -100,6 +168,9 @@ export type QuestionView = {
   category: QuestionCategory
   blocking: boolean
   affects: string[]
+  /** OpenQuestion payload.status：open/answered/deferred。 */
+  status?: string
+  impact?: string
   source: "ontology" | "derived"
 }
 
@@ -113,7 +184,6 @@ export type DocGap = {
 
 export type DocView = {
   dirName: string
-  modelVersion: number
   tables: TableView[]
   metrics: MetricView[]
   cleaningRules: CleaningRuleView[]
@@ -121,6 +191,12 @@ export type DocView = {
   domains: DomainMetaView[]
   processes: ProcessView[]
   terms: TermView[]
+  goals: GoalView[]
+  scenes: SceneView[]
+  dimensions: DimensionView[]
+  qualityRules: QualityRuleView[]
+  acceptanceItems: AcceptanceItemView[]
+  deliveryObjects: DeliveryObjectView[]
   questions: QuestionView[]
   gaps: DocGap[]
 }
@@ -133,6 +209,11 @@ export function tableViewOf(table: TableModel): TableView {
     display: table.display,
     comment: table.comment,
     kind: table.kind,
+    layerCode: table.layerCode,
+    sensitivityLevel: table.sensitivityLevel,
+    uniquenessEvidence: table.uniquenessEvidence,
+    businessDomains: [...table.businessDomains],
+    foreignKeys: table.foreignKeys.map((fk) => ({ ...fk })),
     fields: table.fields
       .map((field) => ({ ...field }))
       .sort(
@@ -152,10 +233,11 @@ export function metricViewOf(metric: {
   refresh?: string
   grain?: string
   timeField?: string
-  sla?: string
   additivity?: string
+  direction?: string
   sourceTable?: string
   sourceFields: string[]
+  dimensionIds?: string[]
   computation: { kind: "agg" | "derived" | "expr" | "unknown"; agg?: string; formula?: string; nullHandling?: string; operands?: Record<string, unknown> }
 }): MetricView {
   return {
@@ -167,11 +249,86 @@ export function metricViewOf(metric: {
     refresh: metric.refresh,
     grain: metric.grain,
     timeField: metric.timeField,
-    sla: metric.sla,
     additivity: metric.additivity,
+    direction: metric.direction,
     sourceTable: metric.sourceTable,
     sourceFields: metric.sourceFields,
+    dimensionIds: metric.dimensionIds ?? [],
     computation: metric.computation,
+  }
+}
+
+/** 资产 id 末段：用于关系引用（goal/scene/dimension id）在表格里显示为可读码。 */
+function refCode(assetId: string): string {
+  const body = assetId.includes(":") ? assetId.slice(assetId.indexOf(":") + 1) : assetId
+  const segments = body.split("/").filter(Boolean)
+  return segments[segments.length - 1] ?? assetId
+}
+
+function relationValuesOf(asset: NarrativeAssetModel, key: string): string[] {
+  const value = asset.relations[key]
+  return Array.isArray(value) ? value : []
+}
+
+function goalViewOf(asset: NarrativeAssetModel): GoalView {
+  const payload = asset.payload
+  const code = str(payload.code) ?? refCode(asset.assetId)
+  return {
+    id: asset.assetId,
+    code,
+    name: str(payload.name) ?? code,
+    description: str(payload.description) ?? str(payload.definition),
+  }
+}
+
+function sceneViewOf(asset: NarrativeAssetModel): SceneView {
+  return {
+    id: asset.assetId,
+    name: str(asset.payload.name) ?? refCode(asset.assetId),
+    description: str(asset.payload.description),
+    goalIds: relationValuesOf(asset, "supports").map(refCode),
+    dimensionIds: relationValuesOf(asset, "usesDimension").map(refCode),
+  }
+}
+
+function dimensionViewOf(asset: NarrativeAssetModel): DimensionView {
+  const code = str(asset.payload.code) ?? refCode(asset.assetId)
+  return {
+    id: asset.assetId,
+    code,
+    name: str(asset.payload.name) ?? code,
+    dimType: str(asset.payload.dimType),
+    levels: relationValuesOf(asset, "hasLevel").map(refCode),
+  }
+}
+
+function qualityRuleViewOf(asset: NarrativeAssetModel): QualityRuleView {
+  return {
+    id: asset.assetId,
+    ruleType: str(asset.payload.ruleType),
+    remediation: str(asset.payload.remediation),
+    targets: relationValuesOf(asset, "on").map(refCode),
+  }
+}
+
+function acceptanceItemViewOf(asset: NarrativeAssetModel): AcceptanceItemView {
+  return {
+    id: asset.assetId,
+    criterion: str(asset.payload.criterion) ?? refCode(asset.assetId),
+    target: str(asset.payload.target),
+    priority: str(asset.payload.priority),
+    verification: str(asset.payload.verification),
+    owner: str(asset.payload.owner),
+    metricIds: relationValuesOf(asset, "covers").map(refCode),
+  }
+}
+
+function deliveryObjectViewOf(asset: NarrativeAssetModel): DeliveryObjectView {
+  return {
+    id: asset.assetId,
+    name: str(asset.payload.name) ?? refCode(asset.assetId),
+    layerCode: str(asset.payload.layerCode),
+    metricIds: relationValuesOf(asset, "materializes").map(refCode),
   }
 }
 
@@ -184,7 +341,8 @@ export function modelGaps(model: OntologyModel): DocGap[] {
     if (
       issue.code === "E_TABLES_TRUNCATED" ||
       issue.code === "E_METRICS_TRUNCATED" ||
-      issue.code === "E_PINNED_HISTORY" ||
+      issue.code === "E_NARRATIVE_TRUNCATED" ||
+      issue.code === "E_NARRATIVE_DETAILS_PARTIAL" ||
       issue.code === "E_METRIC_DETAILS_PARTIAL"
     ) {
       gaps.push({
@@ -257,12 +415,31 @@ function gapsOf(view: Omit<DocView, "gaps">): DocGap[] {
       affects: [],
     })
   }
-  if (view.processes.length === 0) {
+  if (view.processes.length === 0 && view.scenes.length === 0) {
     push({
       code: "E_NO_PROCESS",
       category: "scope",
       blocking: false,
-      question: "本体平台尚未登记业务过程（G2 business-processes），第 2 章场景清单只能依据用户需求拟写并标注待确认。",
+      question:
+        "本体平台尚未登记业务过程（BusinessProcess）与可分析场景（AnalyticScene），第 2 章场景清单只能依据用户需求拟写并标注待确认。",
+      affects: [],
+    })
+  }
+  if (view.deliveryObjects.length === 0) {
+    push({
+      code: "E_NO_DELIVERY_OBJECT",
+      category: "scope",
+      blocking: false,
+      question: "本体清单中没有交付对象（DeliveryObject），第 6 章输出方式需按用户需求补写并标注待确认。",
+      affects: [],
+    })
+  }
+  if (view.acceptanceItems.length === 0) {
+    push({
+      code: "E_NO_ACCEPTANCE_ITEM",
+      category: "scope",
+      blocking: false,
+      question: "本体清单中没有验收项（AcceptanceItem），第 8 章验收标准需按用户需求补写并标注待确认。",
       affects: [],
     })
   }
@@ -385,12 +562,16 @@ function gapsOf(view: Omit<DocView, "gaps">): DocGap[] {
       affects: [],
     })
   }
-  if (view.cleaningRules.length === 0) {
+  const hasCleaningFacts = view.cleaningRules.some(
+    (rule) => !rule.entityType || rule.entityType === "CleaningRule" || rule.entityType === "CleaningVersion",
+  )
+  if (!hasCleaningFacts && view.qualityRules.length === 0) {
     push({
       code: "E_NO_CLEANING_RULE",
       category: "data-quality",
       blocking: false,
-      question: "本体清单中没有清洗规则（CleaningRule），第 7 章质量要求需按用户需求拟写，推送后由后端生成清洗提案。",
+      question:
+        "本体清单中没有清洗规则（CleaningRule/CleaningVersion）与质量规则（QualityRule），第 7 章质量要求需按用户需求拟写，推送后由后端生成清洗/质检提案。",
       affects: [],
     })
   }
@@ -422,16 +603,49 @@ export function buildDocView(model: OntologyModel, dirName: string): DocView {
   }))
   const cleaningRules: CleaningRuleView[] = model.cleaningRules.map((rule) => ({
     id: rule.assetId,
+    entityType: rule.entityType,
+    ruleCode: rule.ruleCode,
+    action: rule.action,
+    phase: rule.phase,
+    target: rule.target,
+    sourceTable: rule.sourceTable,
+    rulesetCode: rule.rulesetCode,
+    cleaningVersion: rule.cleaningVersion,
+    scope: rule.scope,
+    outputTable: rule.outputTable,
+    materialization: rule.materialization,
+    targetsFieldIds: rule.targetsFieldIds,
     payload: asObject(rule.payload) as Record<string, unknown>,
   }))
   const tasks: TaskView[] = model.tasks.map((task) => ({
     id: task.assetId,
     jobId: task.jobId as Record<string, unknown> | undefined,
+    taskType: task.taskType,
+    description: task.description,
     reads: task.reads,
     writes: task.writes,
     dependsOn: task.dependsOn,
   }))
-  const questions: QuestionView[] = model.issues
+  const goals = model.businessGoals.items.map(goalViewOf)
+  const scenes = model.analyticScenes.items.map(sceneViewOf)
+  const dimensions = model.dimensions.items.map(dimensionViewOf)
+  const qualityRules = model.qualityRules.items.map(qualityRuleViewOf)
+  const acceptanceItems = model.acceptanceItems.items.map(acceptanceItemViewOf)
+  const deliveryObjects = model.deliveryObjects.items.map(deliveryObjectViewOf)
+
+  // 本体里已登记的待确认问题（OpenQuestion）优先展示；装载阻断项作为补充问题。
+  const ontologyQuestions: QuestionView[] = model.openQuestions.items.map((asset) => ({
+    id: asset.assetId,
+    code: str(asset.payload.code) ?? refCode(asset.assetId),
+    question: str(asset.payload.question) ?? str(asset.payload.name) ?? refCode(asset.assetId),
+    category: normalizeCategory(asset.payload.category),
+    blocking: asset.payload.blocking === true,
+    affects: relationValuesOf(asset, "affects").map(refCode),
+    status: str(asset.payload.status),
+    impact: str(asset.payload.impact),
+    source: "ontology" as const,
+  }))
+  const blockingQuestions: QuestionView[] = model.issues
     .filter((issue) => issue.severity === "blocking")
     .map((issue) => ({
       code: issue.code,
@@ -441,10 +655,10 @@ export function buildDocView(model: OntologyModel, dirName: string): DocView {
       affects: issue.assetIds ?? [],
       source: "ontology" as const,
     }))
+  const questions = [...ontologyQuestions, ...blockingQuestions]
 
   const base: Omit<DocView, "gaps"> = {
     dirName,
-    modelVersion: model.modelVersion,
     tables,
     metrics,
     cleaningRules,
@@ -452,6 +666,12 @@ export function buildDocView(model: OntologyModel, dirName: string): DocView {
     domains,
     processes,
     terms,
+    goals,
+    scenes,
+    dimensions,
+    qualityRules,
+    acceptanceItems,
+    deliveryObjects,
     questions,
   }
   return { ...base, gaps: [...gapsOf(base), ...modelGaps(model)] }
@@ -510,7 +730,6 @@ export function summarizeDocView(view: DocView): Record<string, unknown> {
   )
   return {
     dirName: view.dirName,
-    modelVersion: view.modelVersion,
     domains: view.domains,
     processes: processes.items,
     processesTotal: processes.total,
@@ -521,6 +740,12 @@ export function summarizeDocView(view: DocView): Record<string, unknown> {
     metricsTotal: metrics.total,
     cleaningRules: view.cleaningRules.map((rule) => rule.id),
     tasks: view.tasks.map((task) => task.id),
+    goals: view.goals.map((goal) => ({ id: goal.id, code: goal.code, name: goal.name })),
+    scenes: view.scenes.map((scene) => ({ id: scene.id, name: scene.name })),
+    dimensions: view.dimensions.map((dimension) => ({ id: dimension.id, name: dimension.name, dimType: dimension.dimType })),
+    qualityRules: view.qualityRules.map((rule) => ({ id: rule.id, ruleType: rule.ruleType })),
+    acceptanceItems: view.acceptanceItems.map((item) => ({ id: item.id, criterion: item.criterion, priority: item.priority })),
+    deliveryObjects: view.deliveryObjects.map((item) => ({ id: item.id, name: item.name, layerCode: item.layerCode })),
     questions: view.questions.length,
     gaps: view.gaps,
   }

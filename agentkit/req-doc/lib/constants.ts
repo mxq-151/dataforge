@@ -10,7 +10,7 @@ export const PLACEHOLDER_NEED_INPUT = "需用户提供该章节内容"
  * 套件版本（文档头「生成方式」引用；kit.json kitVersion 必须与此一致，
  * kit-version.test.ts 做漂移守卫——改版本时两处一起改）。
  */
-export const KIT_VERSION = "3.5.0"
+export const KIT_VERSION = "3.7.0"
 
 export type ChapterId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
@@ -21,19 +21,24 @@ export type ChapterDef = {
   entities: string[]
 }
 
+/**
+ * 9 章模板与本体实体来源（对齐本体词表 v1.17）。
+ * v1.17 已下线 SubjectDomain/TimeRequirement：业务归属改用 BusinessDomain，
+ * 时效要求由 Metric.refresh + DataTask 拓扑推导。
+ */
 export const CHAPTERS: ChapterDef[] = [
-  { id: 1, title: "需求背景", entities: ["BusinessGoal", "SubjectDomain"] },
-  { id: 2, title: "可分析场景", entities: ["AnalyticScene"] },
+  { id: 1, title: "需求背景", entities: ["BusinessGoal", "BusinessDomain"] },
+  { id: 2, title: "可分析场景", entities: ["AnalyticScene", "BusinessProcess"] },
   { id: 3, title: "数据指标", entities: ["Metric", "Dimension", "SourceField"] },
-  { id: 4, title: "数据范围与加工逻辑", entities: ["SourceEntity", "SourceField"] },
-  { id: 5, title: "数据时效要求", entities: ["TimeRequirement"] },
-  { id: 6, title: "数据输出方式", entities: ["DeliveryObject"] },
-  { id: 7, title: "质量检查要求", entities: ["QualityRule"] },
+  { id: 4, title: "数据范围与加工逻辑", entities: ["SourceEntity", "SourceField", "DataTask"] },
+  { id: 5, title: "数据时效要求", entities: ["Metric", "DataTask"] },
+  { id: 6, title: "数据输出方式", entities: ["DeliveryObject", "Metric"] },
+  { id: 7, title: "质量检查要求", entities: ["CleaningRule", "CleaningVersion", "QualityRule"] },
   { id: 8, title: "优先级与验收标准", entities: ["AcceptanceItem"] },
   { id: 9, title: "待确认问题", entities: ["OpenQuestion"] },
 ]
 
-/** 第 9 章固定分类顺序（与本体 questionCategories 对齐）。 */
+/** 第 9 章固定分类顺序（与本体 questionCategories 对齐；v1.17 含 quality-gap）。 */
 export const QUESTION_CATEGORIES = [
   "caliber",
   "data-availability",
@@ -43,6 +48,7 @@ export const QUESTION_CATEGORIES = [
   "sla",
   "permission-compliance",
   "technical",
+  "quality-gap",
   "other",
 ] as const
 
@@ -65,6 +71,8 @@ const CATEGORY_ALIASES: Record<string, QuestionCategory> = {
   权限合规: "permission-compliance",
   technical: "technical",
   技术实现: "technical",
+  "quality-gap": "quality-gap",
+  质量缺口: "quality-gap",
   other: "other",
   其他: "other",
 }
@@ -84,6 +92,7 @@ export function categoryLabel(category: QuestionCategory): string {
     sla: "时效与调度",
     "permission-compliance": "权限合规",
     technical: "技术实现",
+    "quality-gap": "质量缺口",
     other: "其他",
   }
   return labels[category]
