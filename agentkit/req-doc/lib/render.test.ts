@@ -33,8 +33,8 @@ describe("9 章渲染", () => {
 
   it("第 3 章使用契约规定的列顺序并带资产 ID", () => {
     const { doc } = render()
-    expect(doc).toContain("| 指标名称 | 资产 ID | 口径 | 计算方式 | 来源表 | 来源列 | 单位 | 更新频率 |")
-    expect(doc).toContain("| 成交总额 | `metric:dw/gmv` | 支付成功订单金额之和 | sum | orders | amount | 元 | T+1 |")
+    expect(doc).toContain("| 指标名称 | 指标类型 | 资产 ID | 口径 | 计算方式 | 来源表 | 来源列 | 单位 | 更新频率 |")
+    expect(doc).toContain("| 成交总额 | atomic | `metric:dw/gmv` | 支付成功订单金额之和 | sum | orders | amount | 元 | T+1 |")
     expect(doc).toContain("### 含除法的表达式指标（除零语义）")
     expect(doc).toContain("空值处理：分母为 0 时置空")
   })
@@ -50,11 +50,20 @@ describe("9 章渲染", () => {
     expect(doc).toContain("需用户提供该章节内容")
   })
 
-  it("第 1/2/7 章使用业务域/业务过程/清洗规则素材", () => {
+  it("第 1/2/7 章使用业务域/业务实体与关系/清洗规则素材", () => {
     const { doc } = render()
     expect(doc).toContain("| sales | 销售 | 成交与支付 |")
-    expect(doc).toContain("| order-pay | 订单支付过程 | 从下单到支付完成 | sales、payment | GMV |")
+    expect(doc).toContain("| order | 订单 | event | sales | dw.orders | 客户下单形成的事件实体 |")
+    expect(doc).toContain("| order-customer | 订单-客户 | many_to_one | 订单 | 客户 | sales |")
     expect(doc).toContain("cleaning:dw/order-cleanup/v1/rule-1")
+  })
+
+  it("第 4 章渲染表级血缘，第 6/8 章带承载表与验收交付对象（v1.22 锚点）", () => {
+    const { doc } = render()
+    expect(doc).toContain("### 现有表级血缘（LineageEdge）")
+    expect(doc).toContain("| orders-to-payment-summary | dw.orders | payment_summary | aggregation | high | dolphinscheduler/payment_daily_etl |")
+    expect(doc).toContain("| 销售看板 | ads | dw.orders | gmv |")
+    expect(doc).toContain("| GMV 与源表日汇总一致 | 误差 < 0.1% | P0 | 对账 | — | gmv | 销售看板 |")
   })
 
   it("第 9 章按固定分类顺序渲染并标注阻断", () => {

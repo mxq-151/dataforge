@@ -1,11 +1,11 @@
 /**
- * 本体模型 → 单文档渲染视图（对齐本体词表 v1.17）。
+ * 本体模型 → 单文档渲染视图（对齐本体词表 v1.22）。
  *
- * 词表 v1.17 的 22 个具体实体类都会参与文档：库表/字段（含 PK/FK/分层/业务域归属）、
- * 指标（口径/计算契约/维度）、维度、业务目标、可分析场景、清洗规则/版本、质量规则、
- * 交付对象、验收项、待确认问题、数据任务拓扑，以及 G2 业务域/业务过程/术语。
- * 这里只做「投影」：所有取值都来自 loadModel 装载的清单；任何缺失用 gap 显式暴露，不编造。
- * 发布版号是 run 内部事实，视图层不持有，也不得渲染进文档。
+ * 词表 v1.22 的 24 个具体实体类都会参与文档：库表/字段（含 PK/FK/分层/业务域归属）、
+ * 指标（口径/计算契约/可切分维度）、维度、业务目标、可分析场景、业务实体/业务关系、
+ * 血缘边、清洗规则/版本、质量规则、交付对象、验收项、待确认问题、数据任务拓扑，以及
+ * G2 业务域/术语。这里只做「投影」：所有取值都来自 loadModel 装载的清单；任何缺失用
+ * gap 显式暴露，不编造。发布版号是 run 内部事实，视图层不持有，也不得渲染进文档。
  */
 import { asObject, bool, num, str } from "../../shared/lib/dataset"
 import type { ForeignKeyModel, NarrativeAssetModel, OntologyModel, TableModel } from "./assets-load"
@@ -55,6 +55,7 @@ export type MetricView = {
   caliber?: string
   unit?: string
   refresh?: string
+  indicatorKind?: string
   grain?: string
   timeField?: string
   additivity?: string
@@ -103,6 +104,8 @@ export type AcceptanceItemView = {
   verification?: string
   owner?: string
   metricIds: string[]
+  /** 被验收的交付对象（relations.accepts，v1.22 新增锚点）。 */
+  deliveryObjects: string[]
 }
 
 export type DeliveryObjectView = {
@@ -110,6 +113,8 @@ export type DeliveryObjectView = {
   name: string
   layerCode?: string
   metricIds: string[]
+  /** 承载物理表（relations.deliveredTable，v1.22 新增 L3→L0 锚点）。 */
+  deliveredTables: string[]
 }
 
 export type DomainMetaView = {
@@ -118,13 +123,41 @@ export type DomainMetaView = {
   description?: string
 }
 
-export type ProcessView = {
+/** 业务实体（v1.22 L1）：身份独立于物理表，经 representedBy 锚定承载表。 */
+export type BusinessEntityView = {
+  id: string
   code: string
   name: string
   description?: string
+  entityKind?: string
   domainCodes: string[]
-  producesMetrics: string[]
-  termAnchors: string[]
+  representedTables: string[]
+  attributeCount: number
+}
+
+/** 业务关系（v1.22 L1）：fromEntity / toEntity 连接两个业务实体。 */
+export type BusinessRelationView = {
+  id: string
+  code: string
+  name: string
+  description?: string
+  cardinality?: string
+  fromEntity?: string
+  toEntity?: string
+  domainCodes: string[]
+  confidence?: string
+}
+
+/** 表级血缘边（v1.22 L3）：upstreamTable → downstreamTable，producedBy 指向任务。 */
+export type LineageEdgeView = {
+  id: string
+  code: string
+  upstreamTable?: string
+  downstreamTable?: string
+  lineageType?: string
+  lineageSource?: string
+  lineageConfidence?: string
+  producedBy?: string
 }
 
 export type TermView = {
@@ -189,10 +222,12 @@ export type DocView = {
   cleaningRules: CleaningRuleView[]
   tasks: TaskView[]
   domains: DomainMetaView[]
-  processes: ProcessView[]
   terms: TermView[]
   goals: GoalView[]
   scenes: SceneView[]
+  businessEntities: BusinessEntityView[]
+  businessRelations: BusinessRelationView[]
+  lineageEdges: LineageEdgeView[]
   dimensions: DimensionView[]
   qualityRules: QualityRuleView[]
   acceptanceItems: AcceptanceItemView[]
@@ -231,6 +266,7 @@ export function metricViewOf(metric: {
   caliber?: string
   unit?: string
   refresh?: string
+  indicatorKind?: string
   grain?: string
   timeField?: string
   additivity?: string
@@ -247,6 +283,7 @@ export function metricViewOf(metric: {
     caliber: metric.caliber,
     unit: metric.unit,
     refresh: metric.refresh,
+    indicatorKind: metric.indicatorKind,
     grain: metric.grain,
     timeField: metric.timeField,
     additivity: metric.additivity,
@@ -268,6 +305,16 @@ function refCode(assetId: string): string {
 function relationValuesOf(asset: NarrativeAssetModel, key: string): string[] {
   const value = asset.relations[key]
   return Array.isArray(value) ? value : []
+}
+
+/** payload 数组字段 → 去空字符串列表。 */
+function strList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item !== "") : []
+}
+
+/** 业务域引用 bdomain:{code} → code。 */
+function stripDomainRef(value: string): string {
+  return value.startsWith("bdomain:") ? value.slice("bdomain:".length) : value
 }
 
 function goalViewOf(asset: NarrativeAssetModel): GoalView {
@@ -311,7 +358,10 @@ function qualityRuleViewOf(asset: NarrativeAssetModel): QualityRuleView {
   }
 }
 
-function acceptanceItemViewOf(asset: NarrativeAssetModel): AcceptanceItemView {
+function acceptanceItemViewOf(
+  asset: NarrativeAssetModel,
+  deliveryNameById: Map<string, string>,
+): AcceptanceItemView {
   return {
     id: asset.assetId,
     criterion: str(asset.payload.criterion) ?? refCode(asset.assetId),
@@ -320,15 +370,96 @@ function acceptanceItemViewOf(asset: NarrativeAssetModel): AcceptanceItemView {
     verification: str(asset.payload.verification),
     owner: str(asset.payload.owner),
     metricIds: relationValuesOf(asset, "covers").map(refCode),
+    deliveryObjects: relationValuesOf(asset, "accepts").map(
+      (id) => deliveryNameById.get(id) ?? refCode(id),
+    ),
   }
 }
 
-function deliveryObjectViewOf(asset: NarrativeAssetModel): DeliveryObjectView {
+function deliveryObjectViewOf(
+  asset: NarrativeAssetModel,
+  tableDisplayById: Map<string, string>,
+): DeliveryObjectView {
   return {
     id: asset.assetId,
     name: str(asset.payload.name) ?? refCode(asset.assetId),
     layerCode: str(asset.payload.layerCode),
     metricIds: relationValuesOf(asset, "materializes").map(refCode),
+    deliveredTables: relationValuesOf(asset, "deliveredTable").map(
+      (id) => tableDisplayById.get(id) ?? refCode(id),
+    ),
+  }
+}
+
+function businessEntityViewOf(
+  asset: NarrativeAssetModel,
+  tableDisplayById: Map<string, string>,
+): BusinessEntityView {
+  const payload = asset.payload
+  const code = str(payload.entityCode) ?? refCode(asset.assetId)
+  const domainValues = [
+    ...strList(payload.domainCodes),
+    ...relationValuesOf(asset, "inBusinessDomain").map(stripDomainRef),
+  ]
+  const attributes = Array.isArray(payload.attributes) ? payload.attributes : []
+  return {
+    id: asset.assetId,
+    code,
+    name: str(payload.name) ?? code,
+    description: str(payload.description),
+    entityKind: str(payload.entityKind),
+    domainCodes: [...new Set(domainValues.filter(Boolean))],
+    representedTables: relationValuesOf(asset, "representedBy").map(
+      (id) => tableDisplayById.get(id) ?? refCode(id),
+    ),
+    attributeCount: attributes.length,
+  }
+}
+
+function businessRelationViewOf(
+  asset: NarrativeAssetModel,
+  entityLabelById: Map<string, string>,
+): BusinessRelationView {
+  const payload = asset.payload
+  const code = str(payload.relationCode) ?? refCode(asset.assetId)
+  const domainValues = [
+    ...strList(payload.domainCodes),
+    ...relationValuesOf(asset, "inBusinessDomain").map(stripDomainRef),
+  ]
+  const from = relationValuesOf(asset, "fromEntity")[0]
+  const to = relationValuesOf(asset, "toEntity")[0]
+  return {
+    id: asset.assetId,
+    code,
+    name: str(payload.name) ?? code,
+    description: str(payload.description),
+    cardinality: str(payload.cardinality),
+    fromEntity: from ? (entityLabelById.get(from) ?? refCode(from)) : undefined,
+    toEntity: to ? (entityLabelById.get(to) ?? refCode(to)) : undefined,
+    domainCodes: [...new Set(domainValues.filter(Boolean))],
+    confidence: str(payload.confidence),
+  }
+}
+
+function lineageEdgeViewOf(
+  asset: NarrativeAssetModel,
+  tableDisplayById: Map<string, string>,
+  taskLabelById: Map<string, string>,
+): LineageEdgeView {
+  const payload = asset.payload
+  const code = str(payload.lineageCode) ?? refCode(asset.assetId)
+  const upstream = relationValuesOf(asset, "upstreamTable")[0]
+  const downstream = relationValuesOf(asset, "downstreamTable")[0]
+  const task = relationValuesOf(asset, "producedBy")[0]
+  return {
+    id: asset.assetId,
+    code,
+    upstreamTable: upstream ? (tableDisplayById.get(upstream) ?? refCode(upstream)) : undefined,
+    downstreamTable: downstream ? (tableDisplayById.get(downstream) ?? refCode(downstream)) : undefined,
+    lineageType: str(payload.lineageType),
+    lineageSource: str(payload.lineageSource),
+    lineageConfidence: str(payload.lineageConfidence),
+    producedBy: task ? (taskLabelById.get(task) ?? refCode(task)) : undefined,
   }
 }
 
@@ -415,13 +546,13 @@ function gapsOf(view: Omit<DocView, "gaps">): DocGap[] {
       affects: [],
     })
   }
-  if (view.processes.length === 0 && view.scenes.length === 0) {
+  if (view.businessEntities.length === 0 && view.scenes.length === 0) {
     push({
-      code: "E_NO_PROCESS",
+      code: "E_NO_BUSINESS_MODEL",
       category: "scope",
       blocking: false,
       question:
-        "本体平台尚未登记业务过程（BusinessProcess）与可分析场景（AnalyticScene），第 2 章场景清单只能依据用户需求拟写并标注待确认。",
+        "本体平台尚未登记业务实体（BusinessEntity）/业务关系（BusinessRelation）与可分析场景（AnalyticScene），第 2 章场景清单只能依据用户需求拟写并标注待确认。",
       affects: [],
     })
   }
@@ -587,14 +718,6 @@ export function buildDocView(model: OntologyModel, dirName: string): DocView {
     name: str(domain.name) ?? str(domain.domainCode) ?? "",
     description: str(domain.description),
   }))
-  const processes: ProcessView[] = model.processes.map((process) => ({
-    code: str(process.processCode) ?? str(process.id) ?? "",
-    name: str(process.name) ?? str(process.processCode) ?? "",
-    description: str(process.description),
-    domainCodes: Array.isArray(process.domainCodes) ? process.domainCodes : [],
-    producesMetrics: Array.isArray(process.producesMetrics) ? process.producesMetrics : [],
-    termAnchors: Array.isArray(process.termAnchors) ? process.termAnchors : [],
-  }))
   const terms: TermView[] = model.terms.map((term) => ({
     code: str(term.termCode) ?? String(term.id ?? ""),
     name: str(term.canonicalName) ?? str(term.termCode) ?? "",
@@ -630,8 +753,46 @@ export function buildDocView(model: OntologyModel, dirName: string): DocView {
   const scenes = model.analyticScenes.items.map(sceneViewOf)
   const dimensions = model.dimensions.items.map(dimensionViewOf)
   const qualityRules = model.qualityRules.items.map(qualityRuleViewOf)
-  const acceptanceItems = model.acceptanceItems.items.map(acceptanceItemViewOf)
-  const deliveryObjects = model.deliveryObjects.items.map(deliveryObjectViewOf)
+
+  // v1.22 L1/L3 跨实体名称解析：实体承载表 → 表展示名；业务关系端点 → 实体名；
+  // 验收对象 → 交付对象名；血缘产出任务 → job 名。
+  const tableDisplayById = new Map(tables.map((table) => [table.id, table.display]))
+  const entityLabelById = new Map<string, string>(
+    model.businessEntities.items.map((asset) => [
+      asset.assetId,
+      str(asset.payload.name) ?? str(asset.payload.entityCode) ?? refCode(asset.assetId),
+    ]),
+  )
+  const deliveryNameById = new Map<string, string>(
+    model.deliveryObjects.items.map((asset) => [
+      asset.assetId,
+      str(asset.payload.name) ?? refCode(asset.assetId),
+    ]),
+  )
+  const taskLabelById = new Map<string, string>(
+    model.tasks.map((task) => [
+      task.assetId,
+      task.jobId && (task.jobId.namespace || task.jobId.jobName)
+        ? `${task.jobId.namespace ?? ""}/${task.jobId.jobName ?? ""}`
+        : refCode(task.assetId),
+    ]),
+  )
+
+  const acceptanceItems = model.acceptanceItems.items.map((asset) =>
+    acceptanceItemViewOf(asset, deliveryNameById),
+  )
+  const deliveryObjects = model.deliveryObjects.items.map((asset) =>
+    deliveryObjectViewOf(asset, tableDisplayById),
+  )
+  const businessEntities = model.businessEntities.items.map((asset) =>
+    businessEntityViewOf(asset, tableDisplayById),
+  )
+  const businessRelations = model.businessRelations.items.map((asset) =>
+    businessRelationViewOf(asset, entityLabelById),
+  )
+  const lineageEdges = model.lineageEdges.items.map((asset) =>
+    lineageEdgeViewOf(asset, tableDisplayById, taskLabelById),
+  )
 
   // 本体里已登记的待确认问题（OpenQuestion）优先展示；装载阻断项作为补充问题。
   const ontologyQuestions: QuestionView[] = model.openQuestions.items.map((asset) => ({
@@ -664,10 +825,12 @@ export function buildDocView(model: OntologyModel, dirName: string): DocView {
     cleaningRules,
     tasks,
     domains,
-    processes,
     terms,
     goals,
     scenes,
+    businessEntities,
+    businessRelations,
+    lineageEdges,
     dimensions,
     qualityRules,
     acceptanceItems,
@@ -720,19 +883,33 @@ export function summarizeDocView(view: DocView): Record<string, unknown> {
       sourceFields: metric.sourceFields.length,
     })),
   )
-  const processes = cappedList(
-    view.processes.map((process) => ({
-      code: process.code,
-      name: process.name,
-      domainCodes: process.domainCodes,
-      producesMetrics: process.producesMetrics.length,
+  const businessEntities = cappedList(
+    view.businessEntities.map((entity) => ({
+      id: entity.id,
+      code: entity.code,
+      name: entity.name,
+      entityKind: entity.entityKind,
+      domainCodes: entity.domainCodes,
+    })),
+  )
+  const businessRelations = cappedList(
+    view.businessRelations.map((relation) => ({
+      id: relation.id,
+      code: relation.code,
+      name: relation.name,
+      cardinality: relation.cardinality,
+      fromEntity: relation.fromEntity,
+      toEntity: relation.toEntity,
     })),
   )
   return {
     dirName: view.dirName,
     domains: view.domains,
-    processes: processes.items,
-    processesTotal: processes.total,
+    businessEntities: businessEntities.items,
+    businessEntitiesTotal: businessEntities.total,
+    businessRelations: businessRelations.items,
+    businessRelationsTotal: businessRelations.total,
+    lineageEdges: view.lineageEdges.map((edge) => edge.id),
     terms: view.terms.slice(0, SUMMARY_LIST_CAP),
     tables: tables.items,
     tablesTotal: tables.total,

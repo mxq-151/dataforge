@@ -10,7 +10,7 @@ export const PLACEHOLDER_NEED_INPUT = "需用户提供该章节内容"
  * 套件版本（文档头「生成方式」引用；kit.json kitVersion 必须与此一致，
  * kit-version.test.ts 做漂移守卫——改版本时两处一起改）。
  */
-export const KIT_VERSION = "3.7.0"
+export const KIT_VERSION = "3.8.0"
 
 export type ChapterId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
@@ -22,15 +22,16 @@ export type ChapterDef = {
 }
 
 /**
- * 9 章模板与本体实体来源（对齐本体词表 v1.17）。
- * v1.17 已下线 SubjectDomain/TimeRequirement：业务归属改用 BusinessDomain，
- * 时效要求由 Metric.refresh + DataTask 拓扑推导。
+ * 9 章模板与本体实体来源（对齐本体词表 v1.22）。
+ * v1.22 已下线 BusinessProcess：业务建模改用 BusinessEntity/BusinessRelation，
+ * 表级血缘改用 LineageEdge；业务归属仍用 BusinessDomain，时效要求由
+ * Metric.refresh + DataTask 拓扑推导。
  */
 export const CHAPTERS: ChapterDef[] = [
   { id: 1, title: "需求背景", entities: ["BusinessGoal", "BusinessDomain"] },
-  { id: 2, title: "可分析场景", entities: ["AnalyticScene", "BusinessProcess"] },
+  { id: 2, title: "可分析场景", entities: ["AnalyticScene", "BusinessEntity", "BusinessRelation"] },
   { id: 3, title: "数据指标", entities: ["Metric", "Dimension", "SourceField"] },
-  { id: 4, title: "数据范围与加工逻辑", entities: ["SourceEntity", "SourceField", "DataTask"] },
+  { id: 4, title: "数据范围与加工逻辑", entities: ["SourceEntity", "SourceField", "DataTask", "LineageEdge"] },
   { id: 5, title: "数据时效要求", entities: ["Metric", "DataTask"] },
   { id: 6, title: "数据输出方式", entities: ["DeliveryObject", "Metric"] },
   { id: 7, title: "质量检查要求", entities: ["CleaningRule", "CleaningVersion", "QualityRule"] },

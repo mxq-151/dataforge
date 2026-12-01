@@ -14,7 +14,6 @@ const ontologyMocks = vi.hoisted(() => ({
   listAssets: vi.fn(),
   getAsset: vi.fn(),
   listBusinessDomains: vi.fn(),
-  listBusinessProcesses: vi.fn(),
   listBusinessTerms: vi.fn(),
   searchResources: vi.fn(),
 }))
@@ -112,6 +111,9 @@ const METRIC_PAYLOAD = {
   refresh: "T+1",
   sourceTable: "orders",
   fields: ["amount"],
+  // v1.22：时间字段权威表示是 payload.timeBinding，timeField 关系已下线。
+  timeBinding: { eventTimeField: "dt" },
+  indicatorKind: "derived",
   computation: { kind: "agg", fn: "sum" },
 }
 
@@ -125,7 +127,8 @@ const METRIC_ASSET: TestAsset = {
   assetVersion: 1,
   state: "published",
   payload: METRIC_PAYLOAD,
-  relations: {},
+  // hasDimension 在 v1.22 已下线，装载层必须只认 sliceableBy。
+  relations: { sliceableBy: ["dimension:dw/customer"], hasDimension: ["dimension:dw/legacy"] },
 }
 
 /** 用 /assets 语义安装详情：表资产 relations.hasField 指向字段资产。 */
@@ -191,7 +194,6 @@ function installBaseMocks() {
   ontologyMocks.listBusinessDomains.mockResolvedValue(
     ok(page([{ domainCode: "customer", name: "客户域", description: "客户主体与行为" }])),
   )
-  ontologyMocks.listBusinessProcesses.mockResolvedValue(ok(page([])))
   ontologyMocks.listBusinessTerms.mockResolvedValue(ok(page([])))
 }
 
@@ -259,6 +261,10 @@ describe("assets-load 装载（item/value 消费回归）", () => {
     expect(gmv.caliber).toBe("支付成功订单金额之和")
     expect(gmv.sourceFields).toEqual(["amount"])
     expect(gmv.computation).toMatchObject({ kind: "agg", agg: "sum" })
+    // v1.22 关系收敛：timeBinding 提供时间字段；可切分维度只读 sliceableBy。
+    expect(gmv.timeField).toBe("dt")
+    expect(gmv.dimensionIds).toEqual(["dimension:dw/customer"])
+    expect(gmv.indicatorKind).toBe("derived")
   })
 
   it("详情读取失败的表记 E_TABLE_DETAIL_UNAVAILABLE，不阻断其他表", async () => {

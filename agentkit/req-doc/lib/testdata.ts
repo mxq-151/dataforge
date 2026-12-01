@@ -64,6 +64,7 @@ export function gmvMetric(): MetricModel {
     caliber: "支付成功订单金额之和",
     unit: "元",
     refresh: "T+1",
+    indicatorKind: "atomic",
     additivity: "additive",
     direction: "higher_better",
     sourceTable: "orders",
@@ -74,7 +75,7 @@ export function gmvMetric(): MetricModel {
     computation: { kind: "agg", agg: "sum" },
     state: "published",
     assetVersion: 1,
-    payload: { code: "GMV", name: "成交总额", caliber: "支付成功订单金额之和", unit: "元", refresh: "T+1", sourceTable: "orders", computation: { kind: "agg", fn: "sum" } },
+    payload: { code: "GMV", name: "成交总额", caliber: "支付成功订单金额之和", unit: "元", refresh: "T+1", indicatorKind: "atomic", sourceTable: "orders", computation: { kind: "agg", fn: "sum" } },
     relations: { fromField: ["field:c1/dw/orders/amount"] },
   }
 }
@@ -189,30 +190,57 @@ export function salesModel(overrides: Partial<OntologyModel> = {}): OntologyMode
     acceptanceItems: bucket([
       narrative("AcceptanceItem", "acceptance:dw/gmv", { criterion: "GMV 与源表日汇总一致", target: "误差 < 0.1%", priority: "P0", verification: "对账" }, {
         covers: ["metric:dw/gmv"],
+        accepts: ["delivery:dw/sales-dashboard"],
       }),
     ]),
     deliveryObjects: bucket([
       narrative("DeliveryObject", "delivery:dw/sales-dashboard", { name: "销售看板", layerCode: "ads" }, {
         materializes: ["metric:dw/gmv"],
+        deliveredTable: ["table:c1/dw/orders"],
       }),
     ]),
     openQuestions: emptyBucket(),
+    businessEntities: bucket([
+      narrative(
+        "BusinessEntity",
+        "bentity:dw/order",
+        { entityCode: "order", name: "订单", description: "客户下单形成的事件实体", entityKind: "event", domainCodes: ["sales"] },
+        { representedBy: ["table:c1/dw/orders"], inBusinessDomain: ["bdomain:sales"] },
+      ),
+      narrative(
+        "BusinessEntity",
+        "bentity:dw/customer",
+        { entityCode: "customer", name: "客户", description: "购买主体", entityKind: "master", domainCodes: ["sales"] },
+        { representedBy: ["table:c1/dw/customers"], inBusinessDomain: ["bdomain:sales"] },
+      ),
+    ]),
+    businessRelations: bucket([
+      narrative(
+        "BusinessRelation",
+        "brelation:dw/order-customer",
+        { relationCode: "order-customer", name: "订单-客户", description: "订单由客户发起", cardinality: "many_to_one", domainCodes: ["sales"], confidence: "high" },
+        {
+          fromEntity: ["bentity:dw/order"],
+          toEntity: ["bentity:dw/customer"],
+          inBusinessDomain: ["bdomain:sales"],
+        },
+      ),
+    ]),
+    lineageEdges: bucket([
+      narrative(
+        "LineageEdge",
+        "lineage:dw/orders-to-payment-summary",
+        { lineageCode: "orders-to-payment-summary", lineageType: "aggregation", lineageSource: "auto_parsed", lineageConfidence: "high" },
+        {
+          upstreamTable: ["table:c1/dw/orders"],
+          downstreamTable: ["table:c1/dw/payment_summary"],
+          producedBy: ["task:dolphinscheduler/payment_daily_etl"],
+        },
+      ),
+    ]),
     domains: [
       { domainCode: "sales", name: "销售", description: "成交与支付" },
       { domainCode: "payment", name: "支付", description: "支付对账" },
-    ],
-    processes: [
-      {
-        id: "proc-1",
-        processCode: "order-pay",
-        name: "订单支付过程",
-        description: "从下单到支付完成",
-        domainCodes: ["sales", "payment"],
-        producesMetrics: ["GMV"],
-        termAnchors: [],
-        state: "published",
-        versionNo: 1,
-      },
     ],
     terms: [{ id: 1, termCode: "gmv", canonicalName: "成交总额", domainCode: "sales", state: "published", versionNo: 1 }],
     issues,

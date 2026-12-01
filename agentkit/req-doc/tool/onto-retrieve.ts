@@ -41,7 +41,7 @@ function retrievalBrief(retrieval: RetrievalRunSummary | undefined): Record<stri
 
 const def = tool({
   description:
-    "S0：按用户需求检索本体资源（库表/字段/指标/维度/业务目标/可分析场景/清洗与质量规则/交付对象/验收项/业务域/业务过程/术语）并创建 req-doc run。建 run 时自动固定当前发布版，后续所有工具沿用同一版本（不接受也不返回版本号）。优先用 v2 统一检索按需求召回已发布资产（可传 requirement 原文；keywords 可显式给业务词/英文词根），检索不可用时自动回退全量清单；只读，不写回本体。命中/未命中与截断会在 retrieval/warnings 中显式返回。",
+    "S0：按用户需求检索本体资源（库表/字段/指标/维度/业务目标/可分析场景/业务实体与业务关系/血缘边/清洗与质量规则/交付对象/验收项/业务域/术语）并创建 req-doc run。建 run 时自动固定当前发布版，后续所有工具沿用同一版本（不接受也不返回版本号）。优先用 v2 统一检索按需求召回已发布资产（可传 requirement 原文；keywords 可显式给业务词/英文词根），检索不可用时自动回退全量清单；只读，不写回本体。命中/未命中与截断会在 retrieval/warnings 中显式返回。",
   args: {
     businessName: z
       .string()
@@ -158,13 +158,15 @@ const def = tool({
           tasksTotal: model.tasksTotal,
           goals: model.businessGoals.items.length,
           scenes: model.analyticScenes.items.length,
+          businessEntities: model.businessEntities.items.length,
+          businessRelations: model.businessRelations.items.length,
+          lineageEdges: model.lineageEdges.items.length,
           dimensions: model.dimensions.items.length,
           qualityRules: model.qualityRules.items.length,
           acceptanceItems: model.acceptanceItems.items.length,
           deliveryObjects: model.deliveryObjects.items.length,
           openQuestions: model.openQuestions.items.length,
           domains: model.domains.length,
-          processes: model.processes.length,
           terms: model.terms.length,
           truncated: model.truncated,
         },

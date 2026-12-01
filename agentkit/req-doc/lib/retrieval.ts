@@ -193,7 +193,7 @@ export function buildRetrievalTerms(requirement?: string, keywords?: string[]): 
 }
 
 /**
- * v1.17 词表的实体类型 → req-doc 的 kind。
+ * v1.22 词表的实体类型 → req-doc 的 kind。
  * 清洗域把 Rule/RuleContainer 的具体子类统一归到 cleaning；维度层级/值映射归到 dimension。
  */
 const KIND_BY_ENTITY: Record<string, string> = {
@@ -216,7 +216,9 @@ const KIND_BY_ENTITY: Record<string, string> = {
   CustomAction: "cleaning",
   OperatorRegistry: "cleaning",
   BusinessDomain: "domain",
-  BusinessProcess: "process",
+  BusinessEntity: "entity",
+  BusinessRelation: "relation",
+  LineageEdge: "lineage",
   BusinessTerm: "term",
   DataTask: "task",
   /** 历史类型名（v1.3 前）；保留只为读旧数据。 */

@@ -80,25 +80,44 @@ function chapter2(view: DocView): string[] {
       "",
     )
   }
-  if (view.processes.length > 0) {
+  if (view.businessEntities.length > 0) {
     lines.push(
-      "本体已登记的业务过程：",
+      "本体已登记的业务实体：",
       "",
       renderTable(
-        ["过程码", "业务过程", "说明", "所属业务域", "产出指标"],
-        view.processes.map((process) => [
-          cell(process.code),
-          cell(process.name),
-          cell(process.description),
-          cell(process.domainCodes.join("、")),
-          cell(process.producesMetrics.join("、")),
+        ["实体码", "业务实体", "类型", "所属业务域", "承载表", "说明"],
+        view.businessEntities.map((entity) => [
+          cell(entity.code),
+          cell(entity.name),
+          cell(entity.entityKind),
+          cell(entity.domainCodes.join("、")),
+          cell(entity.representedTables.join("、")),
+          cell(entity.description),
+        ]),
+      ),
+      "",
+    )
+  }
+  if (view.businessRelations.length > 0) {
+    lines.push(
+      "本体已登记的业务关系：",
+      "",
+      renderTable(
+        ["关系码", "业务关系", "基数", "起点实体", "终点实体", "所属业务域"],
+        view.businessRelations.map((relation) => [
+          cell(relation.code),
+          cell(relation.name),
+          cell(relation.cardinality),
+          cell(relation.fromEntity),
+          cell(relation.toEntity),
+          cell(relation.domainCodes.join("、")),
         ]),
       ),
       "",
     )
   }
   if (lines.length === 0) {
-    return ["本体平台尚未登记业务过程与可分析场景，本章按用户需求拟写分析场景并标注待确认。", ""]
+    return ["本体平台尚未登记可分析场景与业务实体/业务关系，本章按用户需求拟写分析场景并标注待确认。", ""]
   }
   return lines
 }
@@ -110,9 +129,10 @@ function chapter3(view: DocView): string[] {
   const lines: string[] = []
   lines.push(
     renderTable(
-      ["指标名称", "资产 ID", "口径", "计算方式", "来源表", "来源列", "单位", "更新频率"],
+      ["指标名称", "指标类型", "资产 ID", "口径", "计算方式", "来源表", "来源列", "单位", "更新频率"],
       view.metrics.map((metric) => [
         cell(metric.name),
+        cell(metric.indicatorKind),
         `\`${metric.id}\``,
         cell(metric.caliber),
         cell(computationText(metric.computation.kind, metric.computation.agg, metric.computation.formula)),
@@ -248,6 +268,23 @@ function chapter4(view: DocView): string[] {
       "",
     )
   }
+  if (view.lineageEdges.length > 0) {
+    lines.push("### 现有表级血缘（LineageEdge）", "")
+    lines.push(
+      renderTable(
+        ["血缘边", "上游表", "下游表", "血缘类型", "置信度", "产出任务"],
+        view.lineageEdges.map((edge) => [
+          cell(edge.code),
+          cell(edge.upstreamTable),
+          cell(edge.downstreamTable),
+          cell(edge.lineageType),
+          cell(edge.lineageConfidence),
+          cell(edge.producedBy),
+        ]),
+      ),
+      "",
+    )
+  }
   lines.push("### 加工步骤", "", PLACEHOLDER_NEED_INPUT, "")
   return lines
 }
@@ -298,10 +335,11 @@ function chapter6(view: DocView): string[] {
       "本体已登记的交付对象：",
       "",
       renderTable(
-        ["交付对象", "分层", "支撑指标"],
+        ["交付对象", "分层", "承载表", "支撑指标"],
         view.deliveryObjects.map((item) => [
           cell(item.name),
           cell(item.layerCode),
+          cell(item.deliveredTables.join("、")),
           cell(item.metricIds.map((id) => metricName.get(id) ?? id).join("、")),
         ]),
       ),
@@ -380,7 +418,7 @@ function chapter8(view: DocView): string[] {
       "本体已登记的验收项：",
       "",
       renderTable(
-        ["验收项", "目标", "优先级", "验证方式", "负责人", "覆盖指标"],
+        ["验收项", "目标", "优先级", "验证方式", "负责人", "覆盖指标", "验收交付对象"],
         view.acceptanceItems.map((item) => [
           cell(item.criterion),
           cell(item.target),
@@ -388,6 +426,7 @@ function chapter8(view: DocView): string[] {
           cell(item.verification),
           cell(item.owner),
           cell(item.metricIds.map((id) => metricName.get(id) ?? id).join("、")),
+          cell(item.deliveryObjects.join("、")),
         ]),
       ),
       "",
@@ -491,7 +530,7 @@ export function renderDocDoc(
     // 发布版号只用于 run 内部钉定，文档（会被 LLM 阅读）不出现版本号，只保留内容指纹。
     `> 清单指纹：contentHash \`${cell(model.contentHash)}\`  `,
     `> 发布时间：${cell(model.publishedAt)} / 发布资产 ${cell(model.assetCount)} / 本次运行固定使用开始时的发布版  `,
-    `> 装载范围：表 ${model.tables.length}/${model.tableTotal}${filterParts.length > 0 ? `（过滤：${filterParts.join("，")}）` : ""}，指标 ${model.metrics.length}/${model.metricTotal}，业务域 ${view.domains.length}，业务过程 ${view.processes.length}  `,
+    `> 装载范围：表 ${model.tables.length}/${model.tableTotal}${filterParts.length > 0 ? `（过滤：${filterParts.join("，")}）` : ""}，指标 ${model.metrics.length}/${model.metricTotal}，业务域 ${view.domains.length}，业务实体 ${view.businessEntities.length}，业务关系 ${view.businessRelations.length}，血缘边 ${view.lineageEdges.length}  `,
     ...(retrievalLine ? [retrievalLine] : []),
     `> 生成时间：${generatedAt}`,
     "",

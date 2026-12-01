@@ -1,5 +1,5 @@
 /**
- * 资源装载（assets-load，2026-11-30 对齐后端本体词表 v1.17）。
+ * 资源装载（assets-load，2026-12-01 对齐后端本体词表 v1.22）。
  *
  * 数据来源优先级：
  * 1. `assetIds`（run 重载）：S0 已钉定资源，只按 id 读详情，保证同一 run 内不漂移；
@@ -14,24 +14,22 @@
  * 钉定版本被服务端回收（只保留最近 10 个发布版）时返回 E_PINNED_VERSION_EXPIRED，
  * 由工具层提示用户新建 run。
  *
- * 模型口径（词表 v1.17）：SourceEntity/SourceField/Metric/Dimension/AnalyticScene/
- * BusinessGoal/QualityRule/AcceptanceItem/DeliveryObject/OpenQuestion/CleaningRule/
- * CleaningVersion/DataTask/BusinessDomain/BusinessProcess/BusinessTerm；关系的权威来源是
- * `relations`，payload 只承载展示字段。资产内容按 `{ payload, relations }` 双包解析
- * （`assets_info.asset_payload` 的存储形态），旧平铺形态只作兼容。任何缺失/截断都进
- * `issues` 显式暴露，不编造。
+ * 模型口径（词表 v1.22）：SourceEntity/SourceField/Metric/Dimension/AnalyticScene/
+ * BusinessGoal/BusinessEntity/BusinessRelation/LineageEdge/QualityRule/AcceptanceItem/
+ * DeliveryObject/OpenQuestion/CleaningRule/CleaningVersion/DataTask/BusinessDomain/
+ * BusinessTerm；关系的权威来源是 `relations`，payload 只承载展示字段。资产内容按
+ * `{ payload, relations }` 双包解析（`assets_info.asset_payload` 的存储形态），旧平铺
+ * 形态只作兼容。任何缺失/截断都进 `issues` 显式暴露，不编造。
  */
 import {
   getAsset,
   listAssets,
   listBusinessDomains,
-  listBusinessProcesses,
   listBusinessTerms,
   searchResources,
   type AssetDetailVO,
   type AssetSummaryVO,
   type BusinessDomainVO,
-  type BusinessProcessVO,
   type BusinessTermSummaryVO,
   type JsonObject,
   type OntologyResult,
@@ -127,9 +125,11 @@ export type MetricModel = {
   caliber?: string
   unit?: string
   refresh?: string
+  /** 指标类型：payload.indicatorKind（v1.22 新增 atomic/derived/composite）。 */
+  indicatorKind?: string
   /** payload.grain 为历史字段，v1.17 无该形状；有则展示，无则空。 */
   grain?: string
-  /** 时间字段：timeBinding.eventTimeField / relations.timeField 指向的字段列名。 */
+  /** 时间字段：payload.timeBinding.eventTimeField（v1.22 起 timeField 关系已收敛到 payload）。 */
   timeField?: string
   additivity?: string
   direction?: string
@@ -138,7 +138,7 @@ export type MetricModel = {
   sourceFields: string[]
   /** 来源字段资产 id（relations.fromField）。 */
   sourceFieldIds: string[]
-  /** 维度资产 id：relations.hasDimension / sliceableBy。 */
+  /** 维度资产 id：relations.sliceableBy（v1.22 起 hasDimension 已下线）。 */
   dimensionIds: string[]
   /** 清洗版本资产 id：relations.usesCleaning。 */
   cleaningVersionIds: string[]
@@ -249,12 +249,14 @@ export type OntologyModel = {
   dimensions: NarrativeBucket
   analyticScenes: NarrativeBucket
   businessGoals: NarrativeBucket
+  businessEntities: NarrativeBucket
+  businessRelations: NarrativeBucket
+  lineageEdges: NarrativeBucket
   qualityRules: NarrativeBucket
   acceptanceItems: NarrativeBucket
   deliveryObjects: NarrativeBucket
   openQuestions: NarrativeBucket
   domains: BusinessDomainVO[]
-  processes: BusinessProcessVO[]
   terms: BusinessTermSummaryVO[]
   /** 需求检索的命中/证据/缺口；旧路径为 undefined。 */
   retrieval?: RetrievalRunSummary
@@ -575,11 +577,12 @@ function metricModel(detail: AssetDetailVO): MetricModel {
   const relations = relationMap(content.relations)
   const code = str(payload.code) ?? detail.assetId
   const fromFields = relations.fromField ?? []
-  // payload.fields 是历史字段（列名）；v1.17 的来源列由 relations.fromField 指向字段资产。
+  // payload.fields 是历史字段（列名）；来源列由 relations.fromField 指向字段资产。
   const sourceFields =
     fromFields.length > 0 ? fromFields.map(assetTail) : arr(payload.fields)
+  // v1.22：timeField 关系已下线，时间字段权威表示收敛到 payload.timeBinding。
   const timeBinding = obj(payload.timeBinding)
-  const timeFieldId = relations.timeField?.[0] ?? str(timeBinding.eventTimeField)
+  const eventTimeField = str(timeBinding.eventTimeField)
   return {
     assetId: detail.assetId,
     code,
@@ -587,14 +590,15 @@ function metricModel(detail: AssetDetailVO): MetricModel {
     caliber: str(payload.caliber) ?? str(payload.definition),
     unit: str(payload.unit),
     refresh: str(payload.refresh),
+    indicatorKind: str(payload.indicatorKind),
     grain: str(payload.grain) ?? str(payload.granularity),
-    timeField: timeFieldId ? assetTail(timeFieldId) : str(payload.timeField),
+    timeField: eventTimeField ? assetTail(eventTimeField) : str(payload.timeField),
     additivity: str(payload.additivity),
     direction: str(payload.direction),
     sourceTable: str(payload.sourceTable),
     sourceFields: [...new Set(sourceFields)],
     sourceFieldIds: fromFields,
-    dimensionIds: [...new Set([...(relations.hasDimension ?? []), ...(relations.sliceableBy ?? [])])],
+    dimensionIds: [...new Set(relations.sliceableBy ?? [])],
     cleaningVersionIds: relations.usesCleaning ?? [],
     computation: computationOf(payload),
     state: detail.state,
@@ -669,6 +673,9 @@ function narrativeModel(detail: AssetDetailVO): NarrativeAssetModel {
       str(payload.name) ??
       str(payload.canonicalName) ??
       str(payload.code) ??
+      str(payload.entityCode) ??
+      str(payload.relationCode) ??
+      str(payload.lineageCode) ??
       str(payload.ruleCode) ??
       str(payload.criterion) ??
       undefined,
@@ -1276,12 +1283,15 @@ function applyRetrievalStatusIssues(
   }
 }
 
-// ── 治理类实体（v1.17 词表）────────────────────────────────────────
+// ── 治理类实体（v1.22 词表）────────────────────────────────────────
 
-/** 治理类实体清单：章节 1/2/3/6/7/8/9 的事实来源。 */
+/** 治理类实体清单：章节 1/2/3/4/6/7/8/9 的事实来源。 */
 const NARRATIVE_TYPES = [
   { entityType: "BusinessGoal", key: "businessGoals", label: "业务目标" },
   { entityType: "AnalyticScene", key: "analyticScenes", label: "可分析场景" },
+  { entityType: "BusinessEntity", key: "businessEntities", label: "业务实体" },
+  { entityType: "BusinessRelation", key: "businessRelations", label: "业务关系" },
+  { entityType: "LineageEdge", key: "lineageEdges", label: "血缘边" },
   { entityType: "Dimension", key: "dimensions", label: "维度" },
   { entityType: "QualityRule", key: "qualityRules", label: "质量规则" },
   { entityType: "AcceptanceItem", key: "acceptanceItems", label: "验收项" },
@@ -1306,6 +1316,9 @@ function emptyNarrativeBuckets(): NarrativeBuckets {
   return {
     businessGoals: { items: [], total: 0 },
     analyticScenes: { items: [], total: 0 },
+    businessEntities: { items: [], total: 0 },
+    businessRelations: { items: [], total: 0 },
+    lineageEdges: { items: [], total: 0 },
     dimensions: { items: [], total: 0 },
     qualityRules: { items: [], total: 0 },
     acceptanceItems: { items: [], total: 0 },
@@ -1475,10 +1488,10 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
     })
   }
 
-  // ── 治理类实体（业务目标/场景/维度/质量/验收/交付/问题）──────────
+  // ── 治理类实体（业务目标/场景/实体/关系/血缘/维度/质量/验收/交付/问题）──
   const narratives = await loadNarrativeBuckets(publishVersion, issues)
 
-  // ── G2 业务元数据（域/过程/术语）：同样按固定发布版快照读，不读当前头 ──
+  // ── G2 业务元数据（域/术语）：同样按固定发布版快照读，不读当前头 ──
   const domainsPaged = await pageAll<BusinessDomainVO>(
     (current_, size) => listBusinessDomains({ current: current_, size, publishVersion }),
     200,
@@ -1488,17 +1501,6 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
       code: "E_DOMAINS_UNAVAILABLE",
       severity: "warning",
       message: `业务域读取失败（${domainsPaged.error.code}）：${sanitizeVersionText(domainsPaged.error.message)}`,
-    })
-  }
-  const processesPaged = await pageAll<BusinessProcessVO>(
-    (current_, size) => listBusinessProcesses({ current: current_, size, publishVersion }),
-    200,
-  )
-  if ("error" in processesPaged) {
-    issues.push({
-      code: "E_PROCESSES_UNAVAILABLE",
-      severity: "warning",
-      message: `业务过程读取失败（${processesPaged.error.code}）：${sanitizeVersionText(processesPaged.error.message)}`,
     })
   }
   const termsPaged = await pageAll<BusinessTermSummaryVO>(
@@ -1553,7 +1555,6 @@ export async function loadModel(options: LoadModelOptions = {}): Promise<LoadMod
       tasksTotal,
       ...narratives,
       domains: "items" in domainsPaged ? domainsPaged.items : [],
-      processes: "items" in processesPaged ? processesPaged.items : [],
       terms: "items" in termsPaged ? termsPaged.items : [],
       ...(retrieval ? { retrieval } : {}),
       issues,
@@ -1588,13 +1589,15 @@ export function modelSummary(model: OntologyModel): JsonObject {
     taskTotal: model.tasksTotal,
     businessGoals: bucket(model.businessGoals),
     analyticScenes: bucket(model.analyticScenes),
+    businessEntities: bucket(model.businessEntities),
+    businessRelations: bucket(model.businessRelations),
+    lineageEdges: bucket(model.lineageEdges),
     dimensions: bucket(model.dimensions),
     qualityRules: bucket(model.qualityRules),
     acceptanceItems: bucket(model.acceptanceItems),
     deliveryObjects: bucket(model.deliveryObjects),
     openQuestions: bucket(model.openQuestions),
     domains: model.domains.length,
-    processes: model.processes.length,
     terms: model.terms.length,
     // 只白名单字段：历史 run 状态里的 retrieval 可能带 publishVersion，不能随摘要流出。
     retrieval: model.retrieval

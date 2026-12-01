@@ -1,5 +1,5 @@
 /**
- * S1：取本次 run 的写作上下文（库表/指标/业务域/业务过程/术语/清洗/任务 + gaps）。
+ * S1：取本次 run 的写作上下文（库表/指标/业务域/业务实体/业务关系/血缘/术语/清洗/任务 + gaps）。
  * 只读清单装载，证据落到 run 的 evidence 目录。
  */
 import { tool } from "@opencode-ai/plugin"
@@ -16,7 +16,7 @@ import { evidenceDir, readRun } from "../lib/run"
 
 const def = tool({
   description:
-    "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标/维度/场景/目标/质量/交付/验收名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
+    "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标/维度/场景/业务实体与关系/血缘/目标/质量/交付/验收名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
   args: {
     runId: z.string().min(1).describe("onto-retrieve 返回的 runId"),
     detail: z
@@ -113,7 +113,9 @@ const def = tool({
             goals: view.goals.length,
             scenes: view.scenes.length,
             domains: view.domains.length,
-            processes: view.processes.length,
+            businessEntities: view.businessEntities.length,
+            businessRelations: view.businessRelations.length,
+            lineageEdges: view.lineageEdges.length,
             terms: view.terms.length,
             cleaningRules: view.cleaningRules.length,
             qualityRules: view.qualityRules.length,

@@ -3,7 +3,7 @@ import { buildDocView, summarizeDocView } from "./model"
 import { salesModel, salesTableCustomers, salesTableOrders } from "./testdata"
 
 describe("本体清单 → 单文档视图", () => {
-  it("投影表/字段（含 PK/FK）、指标、业务域、业务过程与术语", () => {
+  it("投影表/字段（含 PK/FK）、指标、业务域、业务实体/关系、血缘与术语", () => {
     const model = salesModel()
     const view = buildDocView(model, "销售")
 
@@ -24,7 +24,26 @@ describe("本体清单 → 单文档视图", () => {
     expect(rate.computation.nullHandling).toBe("分母为 0 时置空")
 
     expect(view.domains[0]).toMatchObject({ code: "sales", name: "销售" })
-    expect(view.processes[0]).toMatchObject({ code: "order-pay", producesMetrics: ["GMV"] })
+    expect(view.businessEntities.map((entity) => entity.code)).toEqual(["order", "customer"])
+    expect(view.businessEntities[0]).toMatchObject({
+      entityKind: "event",
+      domainCodes: ["sales"],
+      representedTables: ["dw.orders"],
+    })
+    expect(view.businessRelations[0]).toMatchObject({
+      code: "order-customer",
+      cardinality: "many_to_one",
+      fromEntity: "订单",
+      toEntity: "客户",
+    })
+    expect(view.lineageEdges[0]).toMatchObject({
+      code: "orders-to-payment-summary",
+      upstreamTable: "dw.orders",
+      downstreamTable: "payment_summary",
+      producedBy: "dolphinscheduler/payment_daily_etl",
+    })
+    expect(view.deliveryObjects[0].deliveredTables).toEqual(["dw.orders"])
+    expect(view.acceptanceItems[0].deliveryObjects).toEqual(["销售看板"])
     expect(view.terms[0]).toMatchObject({ code: "gmv", name: "成交总额" })
     expect(view.tasks[0].reads).toEqual(["table:c1/dw/orders"])
     expect(view.cleaningRules[0].id).toBe("cleaning:dw/order-cleanup/v1/rule-1")
@@ -69,17 +88,17 @@ describe("本体清单 → 单文档视图", () => {
     expect(gap?.question).toContain("除零语义")
   })
 
-  it("没有业务域/业务过程与场景/清洗与质量规则时给非阻断缺口", () => {
+  it("没有业务域/业务实体与场景/清洗与质量规则时给非阻断缺口", () => {
     const model = salesModel({
       domains: [],
-      processes: [],
+      businessEntities: { items: [], total: 0 },
       analyticScenes: { items: [], total: 0 },
       cleaningRules: [],
       qualityRules: { items: [], total: 0 },
     })
     const view = buildDocView(model, "销售")
     expect(view.gaps.find((gap) => gap.code === "E_NO_BUSINESS_DOMAIN")?.blocking).toBe(false)
-    expect(view.gaps.find((gap) => gap.code === "E_NO_PROCESS")?.blocking).toBe(false)
+    expect(view.gaps.find((gap) => gap.code === "E_NO_BUSINESS_MODEL")?.blocking).toBe(false)
     expect(view.gaps.find((gap) => gap.code === "E_NO_CLEANING_RULE")?.blocking).toBe(false)
   })
 
@@ -148,7 +167,7 @@ describe("summarizeDocView：onto-context 精简返回层", () => {
     expect(brief.length).toBeLessThan(full.length / 2)
   })
 
-  it("超大清单的表/指标/过程主动截断到 30 并保留总数", () => {
+  it("超大清单的表/指标/业务实体主动截断到 30 并保留总数", () => {
     const model = salesModel()
     const view = buildDocView(model, "销售")
     const bigView = {
@@ -163,14 +182,14 @@ describe("summarizeDocView：onto-context 精简返回层", () => {
         id: `m:${index}`,
         code: `M${index}`,
       })),
-      processes: Array.from({ length: 40 }, (_, index) => ({ ...view.processes[0], code: `P${index}` })),
+      businessEntities: Array.from({ length: 40 }, (_, index) => ({ ...view.businessEntities[0], id: `e:${index}`, code: `E${index}` })),
     }
     const summary = summarizeDocView(bigView) as Record<string, unknown[]>
     expect(summary.tables).toHaveLength(30)
     expect(summary.tablesTotal).toBe(45)
     expect(summary.metrics).toHaveLength(30)
     expect(summary.metricsTotal).toBe(50)
-    expect(summary.processes).toHaveLength(30)
-    expect(summary.processesTotal).toBe(40)
+    expect(summary.businessEntities).toHaveLength(30)
+    expect(summary.businessEntitiesTotal).toBe(40)
   })
 })
