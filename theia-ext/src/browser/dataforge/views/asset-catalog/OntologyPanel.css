@@ -477,6 +477,7 @@
 
 .ontology-panel__columns {
   width: 100%;
+  min-width: 520px;
   border-collapse: collapse;
   font-size: 12px;
 }
@@ -517,6 +518,13 @@
 
 .ontology-panel__td-comment {
   color: #a0a0a0;
+  min-width: 160px;
+}
+
+/* 类型/外键列保持单行，避免列宽收缩时逐字换行 */
+.ontology-panel__td-type,
+.ontology-panel__td-fk {
+  white-space: nowrap;
 }
 
 .ontology-panel__pk {
@@ -817,4 +825,285 @@
 
 .ontology-panel__node--requirement {
   padding-left: 34px;
+}
+
+/* ---------- 表详情右侧：实体关系抽取（以表为粒度） ---------- */
+.ontology-panel__detail-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 380px);
+  gap: 20px;
+  align-items: start;
+}
+
+.ontology-panel__detail-split > .ontology-panel__detail-body {
+  min-width: 520px;
+  overflow-x: auto;
+}
+
+.teer {
+  min-width: 0;
+  border-left: 1px solid #333333;
+  padding-left: 16px;
+}
+
+/* 窄窗口下右栏下沉，避免把中间字段表挤成逐字竖排 */
+@media (max-width: 1100px) {
+  .ontology-panel__detail-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ontology-panel__detail-split > .ontology-panel__detail-body {
+    min-width: 0;
+  }
+
+  .teer {
+    border-left: none;
+    padding-left: 0;
+    border-top: 1px solid #333333;
+    padding-top: 12px;
+  }
+}
+
+.teer__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.teer__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.teer__stat {
+  font-size: 11px;
+  color: #858585;
+}
+
+.teer__spacer {
+  flex: 1;
+}
+
+.teer__agent-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: #ffffff;
+  background-color: #0e639c;
+  border: 1px solid #1177bb;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.teer__agent-btn:hover {
+  background-color: #1177bb;
+}
+
+.teer__agent-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.teer__preview {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #0e639c;
+  border-radius: 6px;
+  background-color: #16232c;
+}
+
+.teer__preview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.teer__preview-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: #9cdcfe;
+}
+
+.teer__preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 4px 0 8px;
+}
+
+.teer__preview-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  font-size: 12px;
+  color: #cccccc;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.teer__preview-item:hover {
+  background-color: #1f2d38;
+}
+
+.teer__preview-item input[type='checkbox'] {
+  accent-color: #0e639c;
+}
+
+.teer__tag {
+  padding: 1px 6px;
+  font-size: 10px;
+  color: #dcdcaa;
+  background-color: #2d2d24;
+  border-radius: 8px;
+}
+
+.teer__preview-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.teer__cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.teer__muted {
+  font-size: 11px;
+  color: #858585;
+  line-height: 1.5;
+}
+
+.teer__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 28px 12px;
+  color: #9d9d9d;
+  font-size: 12px;
+  text-align: center;
+}
+
+.teer__entities {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.teer__entity {
+  padding: 8px 10px;
+  background-color: #252526;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+}
+
+.teer__entity-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.teer__entity-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e8e8e8;
+}
+
+.teer__entity-code {
+  font-family: Menlo, Monaco, 'Courier New', monospace;
+  font-size: 11px;
+  color: #858585;
+}
+
+.teer__entity-meta {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #9d9d9d;
+}
+
+.teer__attrs {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.teer__attrs li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #cccccc;
+}
+
+.teer__attr-field {
+  font-family: Menlo, Monaco, 'Courier New', monospace;
+  color: #9cdcfe;
+}
+
+.teer__attr-arrow {
+  color: #6f6f6f;
+}
+
+.teer__attr-role {
+  padding: 0 4px;
+  font-size: 10px;
+  color: #d7ba7d;
+  border: 1px solid #5a4a2a;
+  border-radius: 3px;
+}
+
+.teer__relations {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.teer__relations th,
+.teer__relations td {
+  padding: 5px 6px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid #2d2d2d;
+}
+
+.teer__relations th {
+  color: #8a8a8a;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.teer__relations td {
+  color: #cccccc;
+}
+
+.teer__relation-code {
+  font-family: Menlo, Monaco, 'Courier New', monospace;
+  font-size: 10px;
+  color: #858585;
+}
+
+.teer__relation-dir {
+  white-space: nowrap;
 }

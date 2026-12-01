@@ -37,6 +37,7 @@ export const AGENT_KITS = [
   { kit: 'dw-dev', dirName: 'dwagent', stateDir: '.dwagent' },
   { kit: 'task-diag', dirName: 'diagagent', stateDir: '.diagagent' },
   { kit: 'data-analysis', dirName: 'analysisagent', stateDir: '.analysisagent' },
+  { kit: 'entity-extract', dirName: 'entityagent', stateDir: '.entityagent' },
 ] as const;
 
 export type AgentKitId = (typeof AGENT_KITS)[number]['kit'];
