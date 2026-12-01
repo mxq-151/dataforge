@@ -22,7 +22,7 @@ export interface ResourceTypeInfo {
  *
  * 后端 /assets 按 entityType 分页（必传），没有「一次取全部类型」的读面，
  * 因此模态框按这份清单逐类型请求（并发受组件层限制）。覆盖发布工作区的全部
- * 业务可读资产：建模（域/术语/过程）、物理（库表/字段）、指标与维度、
+ * 业务可读资产：建模（域/术语/实体/关系）、物理（库表/字段）、指标与维度、
  * 清洗（规则/版本）与质检规则。
  */
 export const RESOURCE_TYPES: ResourceTypeInfo[] = [
@@ -32,7 +32,8 @@ export const RESOURCE_TYPES: ResourceTypeInfo[] = [
   { entityType: 'Metric', label: '指标' },
   { entityType: 'Dimension', label: '维度' },
   { entityType: 'BusinessTerm', label: '业务术语' },
-  { entityType: 'BusinessProcess', label: '业务过程' },
+  { entityType: 'BusinessEntity', label: '业务实体' },
+  { entityType: 'BusinessRelation', label: '业务关系' },
   { entityType: 'CleaningRule', label: '清洗规则' },
   { entityType: 'CleaningVersion', label: '清洗版本' },
   { entityType: 'QualityRule', label: '质检规则' }
@@ -243,7 +244,7 @@ export interface DomainResourceTypeInfo {
 
 /**
  * 域展开下的资源类型（按展示顺序）：库表 / 指标 / 清洗规则 / 清洗版本 / 质检规则。
- * 字段（SourceField）跟随其表、建模资源（术语/过程/维度）不归属单一业务域，均不在此列。
+ * 字段（SourceField）跟随其表、建模资源（术语/实体/关系/维度）不归属单一业务域，均不在此列。
  */
 export const DOMAIN_RESOURCE_TYPES: DomainResourceTypeInfo[] = [
   { entityType: 'SourceEntity', label: '库表', needDetail: false },

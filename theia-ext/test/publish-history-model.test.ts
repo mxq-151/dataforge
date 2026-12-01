@@ -101,7 +101,7 @@ describe('类型分组', () => {
 });
 
 describe('资源类型清单', () => {
-  test('覆盖建模/物理/指标/清洗/质检十类，顺序稳定', () => {
+  test('覆盖建模/物理/指标/清洗/质检十一类，顺序稳定', () => {
     assert.deepEqual(RESOURCE_TYPES.map(t => t.entityType), [
       'BusinessDomain',
       'SourceEntity',
@@ -109,7 +109,8 @@ describe('资源类型清单', () => {
       'Metric',
       'Dimension',
       'BusinessTerm',
-      'BusinessProcess',
+      'BusinessEntity',
+      'BusinessRelation',
       'CleaningRule',
       'CleaningVersion',
       'QualityRule'
