@@ -4,13 +4,16 @@
  * ── 数据来源 ────────────────────────────────────────────────
  * - 时间线节点：GET /api/ontology/v2/publish/versions（倒序，取最近 N 个发布版），
  *   每个节点对应一次全库发布（publishVersion + assetCount + publishedAt + contentHash）；
- * - 「待发布」节点：当前工作区（scope=latest）——已产出但尚未固化的资产，发布动作
- *   在「数据资产」页签完成，这里只读展示；
+ * - 「待发布」节点：当前工作区（scope=latest）中尚未固化进发布版的变更（draft 资产），
+ *   点右上角「发布本体」把工作区固化为不可变发布版（POST /api/ontology/v2/publish），
+ *   发布后 draft 清空、节点显示「无待发布变更」，发布动作后自动刷新时间线；
+ *   门禁拒绝（业务码 409）时原样展示违规原因；
+ * - 除发布动作外，本页签对资产只读；
  * - 节点下的业务域行：该版本内的 BusinessDomain 资产（bdomain:{code}），中文名取
  *   业务建模域清单（best-effort，失败降级为只显示域码）；
  * - 域行可展开：按资源类型（publishHistoryModel.DOMAIN_RESOURCE_TYPES：库表/指标/
- *   清洗规则/清洗版本/质检规则）装载该版本资产并解析域归属（resolveDomainFor，与
- *   资产管理三页签同链路），只显示所选域下的资源；
+ *   清洗规则/清洗版本/质检规则）装载该版本资产并解析域归属（resolveDomainsFor：库表
+ *   优先本体 business_domains 声明，表名规范解析兜底），只显示所选域下的资源；
  * - 点击资源 → 只读详情模态框（getAssetDetail，发布版钉 publishVersion），
  *   按 payload/relations 渲染各类型详情，本页签不提供任何修改入口；
  * - 节点标题点击 → 全部资源模态框（含术语/过程/维度等不属于单一域的资源）。
@@ -30,10 +33,12 @@ import {
   ShieldCheck,
   SprayCan,
   Table2,
+  UploadCloud,
   X
 } from 'lucide-react';
 import { ontologyApi } from '../../api/ontology';
 import type { AssetDetailVO, AssetSummaryVO, PublishVersionVO } from '../../api/ontology';
+import { ApiError } from '../../api';
 import { businessModelApi } from '../../api/businessModel';
 import {
   UNCLASSIFIED_KEY,
@@ -55,7 +60,7 @@ import {
   NAME_LIST_CAP,
   PUBLISH_STATE_LABEL,
   RESOURCE_TYPES,
-  resolveDomainFor,
+  resolveDomainsFor,
   type DomainResourceEntry,
   type ResourceSection
 } from './publishHistoryModel';
@@ -78,11 +83,11 @@ type TimelineNode =
 /** 模态框目标：与时间线节点一一对应（全部资源概览）。 */
 type ModalTarget = TimelineNode;
 
-/** 只读详情目标：域展开里被点击的资源。 */
+/** 只读详情目标：域展开里被点击的资源（一表可属多域）。 */
 interface DetailTarget {
   assetId: string;
   entityType: string;
-  domainCode: string | null;
+  domainCodes: string[];
   node: TimelineNode;
 }
 
@@ -137,6 +142,9 @@ const resourceLabelOf = (entityType: string): string =>
 const PublishHistoryTab: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  /** 发布结果提示（成功/失败独立，失败不清空时间线的 errorMessage）。 */
+  const [publishNotice, setPublishNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  const [publishing, setPublishing] = useState(false);
   const [versions, setVersions] = useState<PublishVersionVO[]>([]);
   /** 域码 → 中文名（业务建模域清单，best-effort；失败只显示域码）。 */
   const [domainNames, setDomainNames] = useState<Record<string, string>>({});
@@ -176,7 +184,11 @@ const PublishHistoryTab: React.FC = () => {
     }
   }, []);
 
-  /** 某节点的业务域码清单：发布版按 publishVersion 读，待发布走 latest。失败返回空。 */
+  /**
+   * 某节点的业务域码清单：发布版按 publishVersion 读，待发布走 latest。
+   * 待发布节点只看 draft 域资产（未固化进发布版的新注册域）；
+   * 失败返回空（没有任何发布版本 / 域资产缺失时节点只是不显示域，不算页签错误）。
+   */
   const fetchDomainCodes = useCallback(async (node: TimelineNode): Promise<string[]> => {
     try {
       const res = await ontologyApi.listAssets({
@@ -187,7 +199,10 @@ const PublishHistoryTab: React.FC = () => {
         size: PAGE_SIZE
       });
       if (res.code === 200 && res.data) {
-        return (res.data.records ?? []).map(record => leafOf(record.assetId));
+        const records = (res.data.records ?? []);
+        return records
+          .filter(record => node.kind === 'published' || record.state === 'draft')
+          .map(record => leafOf(record.assetId));
       }
       return [];
     } catch {
@@ -202,8 +217,12 @@ const PublishHistoryTab: React.FC = () => {
   }, []);
 
   /**
-   * 按需装载节点的域展开资源：逐类型读清单（库表凭 assetId 即可解析域），
-   * 指标/清洗/质检读详情（并发 4，上限 DOMAIN_DETAIL_CAP）后经 resolveDomainFor 归域。
+   * 按需装载节点的域展开资源：逐类型读清单（带 payload，库表域声明从 payload.businessDomains 读），
+   * 指标/清洗/质检读详情（并发 4，上限 DOMAIN_DETAIL_CAP）后经 resolveDomainsFor 归域。
+   *
+   * 待发布节点（scope=latest）只装载 draft 资产——「待发布」的语义是「相对最新发布版
+   * 尚未固化的变更」，发布成功后 draft 清空，节点显示「无待发布变更」；
+   * 发布版节点按 publishVersion 快照装载，全部资产都属于该版本，不过滤。
    */
   const ensureNodeResources = useCallback(
     async (node: TimelineNode) => {
@@ -225,23 +244,27 @@ const PublishHistoryTab: React.FC = () => {
             entityType: type.entityType,
             scope,
             publishVersion,
+            // 库表域声明（payload.businessDomains）直接从清单 payload 读，无需逐条拉详情。
+            includePayload: true,
             current: 1,
             size: PAGE_SIZE
           });
-          const records = res.code === 200 && res.data ? res.data.records ?? [] : [];
-          const total = res.code === 200 && res.data ? res.data.total ?? records.length : 0;
-          totals[type.entityType] = total;
-          typeTruncated[type.entityType] = total > records.length;
+          const allRecords = res.code === 200 && res.data ? res.data.records ?? [] : [];
+          const total = res.code === 200 && res.data ? res.data.total ?? allRecords.length : 0;
+          // 待发布节点只统计 draft（未固化进发布版的变更）；发布版快照不过滤。
+          const records = scope === 'latest' ? allRecords.filter(r => r.state === 'draft') : allRecords;
+          totals[type.entityType] = records.length;
+          typeTruncated[type.entityType] = total > allRecords.length;
           for (const record of records) {
             if (!type.needDetail) {
-              // 库表：assetId 末段即表名，不读详情。
+              // 库表：本体域声明（清单 payload）优先，表名规范解析兜底。
               entries.push({
                 entityType: type.entityType,
                 assetId: record.assetId,
-                domainCode: resolveDomainFor(type.entityType, record.assetId)
+                domainCodes: resolveDomainsFor(type.entityType, record.assetId, record.payload ?? null)
               });
             } else {
-              entries.push({ entityType: type.entityType, assetId: record.assetId, domainCode: null });
+              entries.push({ entityType: type.entityType, assetId: record.assetId, domainCodes: [] });
               detailTasks.push({ entityType: type.entityType, assetId: record.assetId });
             }
           }
@@ -268,11 +291,11 @@ const PublishHistoryTab: React.FC = () => {
           Array.from({ length: Math.min(FETCH_CONCURRENCY, capped.length) }, () => worker())
         );
         const resolved = entries.map(entry => {
-          if (entry.domainCode !== null) {
-            return entry;
+          if (detailTasks.some(task => task.assetId === entry.assetId)) {
+            const hit = details.get(entry.assetId);
+            return { ...entry, domainCodes: resolveDomainsFor(entry.entityType, entry.assetId, hit) };
           }
-          const hit = details.get(entry.assetId);
-          return { ...entry, domainCode: resolveDomainFor(entry.entityType, entry.assetId, hit) };
+          return entry;
         });
         putNodeResources(key, {
           loading: false,
@@ -343,7 +366,7 @@ const PublishHistoryTab: React.FC = () => {
       console.error('发布历史读取失败:', error);
       const message =
         error instanceof Error && /E_PUBLISH_VERSION_NOT_FOUND|尚无发布版本/.test(error.message)
-          ? '本体还没有发布版本：先在「数据资产」页签发布本体，这里才会出现发布记录'
+          ? '本体还没有发布版本：点右上角「发布本体」固化当前工作区，这里才会出现发布记录'
           : `发布历史读取失败：${error instanceof Error ? error.message : '后端不可达或未授权'}`;
       setErrorMessage(message);
       setVersions([]);
@@ -357,6 +380,52 @@ const PublishHistoryTab: React.FC = () => {
 
   useEffect(() => {
     load();
+  }, [load]);
+
+  /**
+   * 发布本体：把当前工作区固化成不可变发布版，发布成功后重建时间线与域分组。
+   *
+   * 门禁拒绝时后端返回业务码 409，违规列表在 ApiError.data，原样展示，不做成功兜底。
+   */
+  const handlePublish = useCallback(async () => {
+    setPublishing(true);
+    setPublishNotice(null);
+    try {
+      const res = await ontologyApi.publish();
+      const vo = res.data;
+      if (res.code !== 200 || !vo) {
+        setPublishNotice({ kind: 'error', text: `发布失败: HTTP ${res.code}` });
+        return;
+      }
+      setPublishNotice({
+        kind: 'ok',
+        text: vo.unchanged
+          ? `内容未变化，复用发布版 v${vo.publishVersion}（${vo.assetCount} 个资产）`
+          : `已发布 v${vo.publishVersion}（${vo.assetCount} 个资产，contentHash ${String(vo.contentHash ?? '-').slice(0, 12)}）`
+      });
+      await load();
+    } catch (error) {
+      console.error('发布失败:', error);
+      let text = `发布失败：${error instanceof Error ? error.message : String(error)}`;
+      if (error instanceof ApiError && error.code === 409) {
+        const violations = Array.isArray(error.data) ? error.data : [];
+        const summary = violations
+          .slice(0, 5)
+          .map(item => {
+            if (item && typeof item === 'object') {
+              const record = item as Record<string, unknown>;
+              return [record.code, record.message ?? record.assetId].filter(Boolean).join(' ');
+            }
+            return String(item);
+          })
+          .filter(Boolean)
+          .join('；');
+        text = `发布被门禁拒绝：${summary || error.message}`;
+      }
+      setPublishNotice({ kind: 'error', text });
+    } finally {
+      setPublishing(false);
+    }
   }, [load]);
 
   // ---------- 时间线节点派生 ----------
@@ -396,8 +465,9 @@ const PublishHistoryTab: React.FC = () => {
   );
 
   /**
-   * 节点下的域行：域资产码 ∪ 资源解析出的域码 ∪ 未分类（有未归属资源才显示）。
-   * 资源计数在域展开资源装载完成后显示；域行超过 DOMAIN_ROW_CAP 折叠为「其余 N 个域」。
+   * 节点下的域行：域资产码 ∪ 资源解析出的域码（多域条目按每个归属域展开）∪ 未分类
+   * （有未归属资源才显示）。资源计数在域展开资源装载完成后显示；
+   * 域行超过 DOMAIN_ROW_CAP 折叠为「其余 N 个域」。
    */
   const domainRowsFor = useCallback(
     (node: TimelineNode): Array<{ code: string | null; count: number | null; isMore: boolean }> => {
@@ -407,8 +477,8 @@ const PublishHistoryTab: React.FC = () => {
       let unclassified = 0;
       if (resources && !resources.loading) {
         for (const entry of resources.entries) {
-          if (entry.domainCode) {
-            codes.add(entry.domainCode);
+          if (entry.domainCodes.length > 0) {
+            entry.domainCodes.forEach(code => codes.add(code));
           } else {
             unclassified += 1;
           }
@@ -421,7 +491,7 @@ const PublishHistoryTab: React.FC = () => {
           code,
           count:
             resources && !resources.loading
-              ? resources.entries.filter(entry => entry.domainCode === code).length
+              ? resources.entries.filter(entry => entry.domainCodes.includes(code)).length
               : null,
           isMore: false
         }));
@@ -444,9 +514,7 @@ const PublishHistoryTab: React.FC = () => {
       const set = new Set<string>(domains?.codes ?? []);
       if (resources && !resources.loading) {
         for (const entry of resources.entries) {
-          if (entry.domainCode) {
-            set.add(entry.domainCode);
-          }
+          entry.domainCodes.forEach(code => set.add(code));
         }
       }
       return Math.max(0, set.size - DOMAIN_ROW_CAP);
@@ -526,8 +594,8 @@ const PublishHistoryTab: React.FC = () => {
 
   // ---------- 只读详情模态框 ----------
   const openDetail = useCallback(
-    (node: TimelineNode, assetId: string, entityType: string, domainCode: string | null) => {
-      setDetailTarget({ assetId, entityType, domainCode, node });
+    (node: TimelineNode, assetId: string, entityType: string, domainCodes: string[]) => {
+      setDetailTarget({ assetId, entityType, domainCodes, node });
       setDetail(null);
       setDetailError(null);
     },
@@ -586,7 +654,11 @@ const PublishHistoryTab: React.FC = () => {
     if (rows.length === 0) {
       return (
         <div className="publish-history__domains-note">
-          {node.kind === 'pending' ? '当前工作区没有业务域资产' : '该版本没有业务域资产'}
+          {node.kind === 'pending'
+            ? versions.length > 0
+              ? `无待发布变更：工作区与最新发布版 v${versions[0].publishVersion} 一致`
+              : '当前工作区没有业务域资产'
+            : '该版本没有业务域资产'}
         </div>
       );
     }
@@ -622,7 +694,7 @@ const PublishHistoryTab: React.FC = () => {
                     toggleDomainExpand(node, row.code);
                   }
                 }}
-                title={isUnclassified ? '资产未挂到任何符合命名规范的表' : `业务域 ${row.code}（点击展开资源）`}
+                title={isUnclassified ? '资产未声明业务域（business_domains）且表名不符合 {分层}_{域}_{实体} 规范' : `业务域 ${row.code}（点击展开资源）`}
               >
                 <span className="publish-history__domain-caret">
                   {expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
@@ -681,12 +753,12 @@ const PublishHistoryTab: React.FC = () => {
                   tabIndex={0}
                   onClick={event => {
                     event.stopPropagation();
-                    openDetail(node, entry.assetId, group.entityType, domainCode);
+                    openDetail(node, entry.assetId, group.entityType, entry.domainCodes);
                   }}
                   onKeyDown={event => {
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.stopPropagation();
-                      openDetail(node, entry.assetId, group.entityType, domainCode);
+                      openDetail(node, entry.assetId, group.entityType, entry.domainCodes);
                     }
                   }}
                   title={`${entry.assetId}（点击查看只读详情）`}
@@ -823,8 +895,8 @@ const PublishHistoryTab: React.FC = () => {
       `publish-history__pill--state-${detail.state}`
     );
     const domainBadge = badge(
-      detailTarget.domainCode
-        ? `业务域 ${domainNames[detailTarget.domainCode] || detailTarget.domainCode}`
+      detailTarget.domainCodes.length > 0
+        ? `业务域 ${detailTarget.domainCodes.map(code => domainNames[code] || code).join('、')}`
         : '业务域未分类',
       'publish-history__pill--domain'
     );
@@ -1029,12 +1101,30 @@ const PublishHistoryTab: React.FC = () => {
         >
           <RotateCw size={13} className={loading ? 'publish-history__spin' : ''} />
         </button>
+        <button
+          className="publish-history__publish"
+          onClick={handlePublish}
+          disabled={publishing}
+          title="把当前工作区固化成不可变发布版，供智能体只读（不改动实体）"
+        >
+          <UploadCloud size={13} />
+          {publishing ? '发布中...' : '发布本体'}
+        </button>
       </div>
 
       {errorMessage && (
         <div className="publish-history__notice">
           <AlertCircle size={13} />
           <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {publishNotice && (
+        <div
+          className={`publish-history__notice ${publishNotice.kind === 'ok' ? 'publish-history__notice--ok' : 'publish-history__notice--error'}`}
+        >
+          {publishNotice.kind === 'ok' ? <UploadCloud size={13} /> : <AlertCircle size={13} />}
+          <span>{publishNotice.text}</span>
         </div>
       )}
 

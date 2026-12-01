@@ -260,18 +260,51 @@ export const DOMAIN_RESOURCE_TYPES: DomainResourceTypeInfo[] = [
 export const DOMAIN_DETAIL_CAP = 300;
 
 /**
- * 单资产 → 业务域码（与资产管理三页签的归属链路同源）：
- * - 库表：assetId 末段即表名，直接走表名规范解析；
- * - 指标/清洗/质检：关系字段引用 → 父表 → 表名解析，payload.sourceTable 兜底（toRow 内部实现）；
- * - 解析不出返回 null（未分类）。
+ * 从资产内容（清单 payload 或详情 payload，均兼容 {payload,relations} 信封）读
+ * SourceEntity 的本体域声明 payload.businessDomains（数组或逗号分隔串）。
+ *
+ * 这是域归属的第一来源：建表语句 TBLPROPERTIES 声明 business_domains →
+ * 元数据同步 → 本体 payload.businessDomains / belongsToBusinessDomain 关系。
+ * 读不到（未声明）返回空数组，调用方回落表名规范解析。
  */
-export function resolveDomainFor(
+export function declaredDomainsOf(content?: unknown): string[] {
+  if (!content || typeof content !== 'object') {
+    return [];
+  }
+  const { payload } = contentOf({
+    payload: content as Record<string, unknown>,
+    relations: null
+  });
+  const raw = payload.businessDomains;
+  const list = Array.isArray(raw)
+    ? raw.map(String)
+    : typeof raw === 'string' && raw.trim() !== ''
+      ? raw.split(',')
+      : [];
+  return list.map(code => code.trim()).filter(code => code !== '');
+}
+
+/**
+ * 单资产 → 业务域码列表（一表可属多域）：
+ * - 库表：优先本体域声明（payload.businessDomains，来自建表语句 business_domains 声明），
+ *   未声明时回落表名规范解析（`{分层}_{域}_{实体}_{周期}`，第 2 段即域）；
+ * - 指标/清洗/质检：关系字段引用 → 父表 → 表名解析，payload.sourceTable 兜底（toRow 内部实现）；
+ * - 解析不出返回空数组（未分类）。
+ *
+ * @param content 清单行 payload（includePayload=true）或详情 payload；库表域声明从此读
+ */
+export function resolveDomainsFor(
   entityType: string,
   assetId: string,
-  detail?: AssetDetailVO
-): string | null {
+  detail?: AssetDetailVO | Record<string, unknown> | null
+): string[] {
   if (entityType === 'SourceEntity') {
-    return parseTableName(leafOf(assetId)).domainCode;
+    const declared = declaredDomainsOf(detail ?? null);
+    if (declared.length > 0) {
+      return declared;
+    }
+    const parsed = parseTableName(leafOf(assetId)).domainCode;
+    return parsed ? [parsed] : [];
   }
   const kind: OntologyAssetKind | null =
     entityType === 'Metric'
@@ -282,16 +315,21 @@ export function resolveDomainFor(
           ? 'cleaning'
           : null;
   if (!kind) {
-    return null;
+    return [];
   }
-  return toRow(kind, { assetId, entityType, state: 'published', assetVersion: 0 }, detail).domainCode;
+  const domainCode = toRow(
+    kind,
+    { assetId, entityType, state: 'published', assetVersion: 0 },
+    detail as AssetDetailVO | undefined
+  ).domainCode;
+  return domainCode ? [domainCode] : [];
 }
 
-/** 域展开下单个资源条目（域归属已在装载阶段解析好）。 */
+/** 域展开下单个资源条目（域归属已在装载阶段解析好；空数组 = 未分类）。 */
 export interface DomainResourceEntry {
   entityType: string;
   assetId: string;
-  domainCode: string | null;
+  domainCodes: string[];
 }
 
 /** 展开某个域后的资源分组（只保留该域下有资源的类型，顺序随 DOMAIN_RESOURCE_TYPES）。 */
@@ -299,29 +337,40 @@ export interface DomainResourceGroup {
   entityType: string;
   label: string;
   total: number;
-  entries: Array<{ assetId: string; name: string }>;
+  entries: Array<{ assetId: string; name: string; domainCodes: string[] }>;
 }
 
 /**
  * 把已解析域归属的资源条目按域过滤并按类型分组。
- * `domainCode` 传 null 表示筛选「未分类」条目。
+ * `domainCode` 传 null 表示筛选「未分类」条目（domainCodes 为空）。
+ * 多域条目会出现在其归属的每个域下（如一表可属多个域）。
  */
 export function buildDomainGroups(
   entries: DomainResourceEntry[],
   domainCode: string | null
 ): DomainResourceGroup[] {
+  const hit = entries.filter(entry =>
+    domainCode === null
+      ? entry.domainCodes.length === 0
+      : entry.domainCodes.includes(domainCode)
+  );
   const groups: DomainResourceGroup[] = [];
   for (const type of DOMAIN_RESOURCE_TYPES) {
-    const hit = entries.filter(entry => entry.entityType === type.entityType && entry.domainCode === domainCode);
-    if (hit.length === 0) {
+    const typed = hit.filter(entry => entry.entityType === type.entityType);
+    if (typed.length === 0) {
       continue;
     }
     groups.push({
       entityType: type.entityType,
       label: type.label,
-      total: hit.length,
-      entries: hit.map(entry => ({ assetId: entry.assetId, name: displayNameOf(entry.assetId, entry.entityType) }))
+      total: typed.length,
+      entries: typed.map(entry => ({
+        assetId: entry.assetId,
+        name: displayNameOf(entry.assetId, entry.entityType),
+        domainCodes: entry.domainCodes
+      }))
     });
   }
   return groups;
 }
+

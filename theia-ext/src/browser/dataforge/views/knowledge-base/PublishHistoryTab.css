@@ -74,6 +74,33 @@
   cursor: not-allowed;
 }
 
+/* 发布本体：本页签唯一写操作入口，沿用知识库蓝色主按钮 */
+.publish-history__publish {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  flex-shrink: 0;
+  background-color: #0e639c;
+  border: 1px solid #0e639c;
+  border-radius: 4px;
+  color: #ffffff;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.publish-history__publish:hover:not(:disabled) {
+  background-color: #1177bb;
+  border-color: #1177bb;
+}
+
+.publish-history__publish:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .publish-history__spin {
   animation: publish-history-spin 0.9s linear infinite;
 }
@@ -99,6 +126,11 @@
 .publish-history__notice--error {
   background-color: rgba(244, 135, 113, 0.12);
   color: #f48771;
+}
+
+.publish-history__notice--ok {
+  background-color: rgba(78, 201, 176, 0.12);
+  color: #4ec9b0;
 }
 
 /* ── 时间线 ── */

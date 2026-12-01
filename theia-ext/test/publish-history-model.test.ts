@@ -9,12 +9,13 @@ import * as assert from 'node:assert/strict';
 import {
   buildDomainGroups,
   buildResourceSections,
+  declaredDomainsOf,
   displayNameOf,
   DOMAIN_DETAIL_CAP,
   DOMAIN_RESOURCE_TYPES,
   formatPublishTime,
   NAME_LIST_CAP,
-  resolveDomainFor,
+  resolveDomainsFor,
   RESOURCE_TYPES,
   summarizePayload
 } from '../src/browser/dataforge/views/knowledge-base/publishHistoryModel';
@@ -160,44 +161,79 @@ describe('域展开：资源类型与域归属', () => {
     assert.equal(DOMAIN_DETAIL_CAP, 300);
   });
 
-  test('库表凭 assetId 末段表名即可解析域', () => {
-    assert.equal(resolveDomainFor('SourceEntity', TABLE), 'sales');
-    assert.equal(resolveDomainFor('SourceEntity', TABLE2), 'customer');
-    assert.equal(resolveDomainFor('SourceEntity', 'table:cluster/catalog/dw/date_dim'), null);
+  test('库表：本体域声明（payload.businessDomains）优先，一表可属多域', () => {
+    assert.deepEqual(
+      resolveDomainsFor('SourceEntity', 'table:c/cat/dw/olist_orders', {
+        payload: { businessDomains: ['order', 'customer', 'logistics'] }
+      }),
+      ['order', 'customer', 'logistics']
+    );
+    // 清单 payload 也可能是裸 payload（非信封）
+    assert.deepEqual(
+      resolveDomainsFor('SourceEntity', 'table:c/cat/dw/olist_customers', {
+        businessDomains: ['customer', 'logistics']
+      }),
+      ['customer', 'logistics']
+    );
+  });
+
+  test('库表：未声明业务域时回落表名规范解析（{分层}_{域}_{实体}）', () => {
+    assert.deepEqual(resolveDomainsFor('SourceEntity', TABLE), ['sales']);
+    assert.deepEqual(resolveDomainsFor('SourceEntity', TABLE2), ['customer']);
+    // 两段式等表名解析不出域的表（如 olist_orders）为未分类
+    assert.deepEqual(resolveDomainsFor('SourceEntity', 'table:c/cat/dw/olist_orders', null), []);
+    assert.deepEqual(resolveDomainsFor('SourceEntity', 'table:cluster/catalog/dw/date_dim'), []);
+  });
+
+  test('declaredDomainsOf：兼容数组/逗号串/信封，空内容返回空数组', () => {
+    assert.deepEqual(declaredDomainsOf({ payload: { businessDomains: ['order', 'customer'] } }), ['order', 'customer']);
+    assert.deepEqual(declaredDomainsOf({ businessDomains: 'order,customer' }), ['order', 'customer']);
+    assert.deepEqual(declaredDomainsOf({ businessDomains: [] }), []);
+    assert.deepEqual(declaredDomainsOf(null), []);
+    assert.deepEqual(declaredDomainsOf({ payload: { db: 'dw' } }), []);
   });
 
   test('指标经 fromField → 父表解析域；关系缺失回退 payload.sourceTable', () => {
-    assert.equal(resolveDomainFor('Metric', 'metric:GMV', detailOf('metric:GMV', { fromField: [FIELD] })), 'sales');
-    assert.equal(
-      resolveDomainFor('Metric', 'metric:RATE', detailOf('metric:RATE', {}, { sourceTable: 'dw.dwd_payment_trade_d' })),
-      'payment'
+    assert.deepEqual(
+      resolveDomainsFor('Metric', 'metric:GMV', detailOf('metric:GMV', { fromField: [FIELD] })),
+      ['sales']
     );
-    assert.equal(resolveDomainFor('Metric', 'metric:orphan', detailOf('metric:orphan', {})), null);
+    assert.deepEqual(
+      resolveDomainsFor('Metric', 'metric:RATE', detailOf('metric:RATE', {}, { sourceTable: 'dw.dwd_payment_trade_d' })),
+      ['payment']
+    );
+    assert.deepEqual(resolveDomainsFor('Metric', 'metric:orphan', detailOf('metric:orphan', {})), []);
   });
 
   test('清洗规则 targetsField、清洗版本 appliesToField/sourceTable、质检规则 on', () => {
-    assert.equal(resolveDomainFor('CleaningRule', 'cleaning:r1', detailOf('cleaning:r1', { targetsField: [`${TABLE2}/customer_id`] })), 'customer');
-    assert.equal(
-      resolveDomainFor('CleaningVersion', 'cleaning:v1', detailOf('cleaning:v1', { appliesToField: [FIELD] })),
-      'sales'
+    assert.deepEqual(
+      resolveDomainsFor('CleaningRule', 'cleaning:r1', detailOf('cleaning:r1', { targetsField: [`${TABLE2}/customer_id`] })),
+      ['customer']
     );
-    assert.equal(resolveDomainFor('QualityRule', 'qualityrule:q1', detailOf('qualityrule:q1', { on: [TABLE] })), 'sales');
+    assert.deepEqual(
+      resolveDomainsFor('CleaningVersion', 'cleaning:v1', detailOf('cleaning:v1', { appliesToField: [FIELD] })),
+      ['sales']
+    );
+    assert.deepEqual(
+      resolveDomainsFor('QualityRule', 'qualityrule:q1', detailOf('qualityrule:q1', { on: [TABLE] })),
+      ['sales']
+    );
   });
 
   test('未知类型不造域', () => {
-    assert.equal(resolveDomainFor('BusinessTerm', 'term:gmv', undefined), null);
-    assert.equal(resolveDomainFor('Dimension', 'dim:channel', undefined), null);
+    assert.deepEqual(resolveDomainsFor('BusinessTerm', 'term:gmv', undefined), []);
+    assert.deepEqual(resolveDomainsFor('Dimension', 'dim:channel', undefined), []);
   });
 });
 
 describe('域展开：按域分组', () => {
   test('只保留该域下有资源的类型，顺序随 DOMAIN_RESOURCE_TYPES', () => {
     const entries = [
-      { entityType: 'Metric', assetId: 'metric:GMV', domainCode: 'sales' },
-      { entityType: 'SourceEntity', assetId: 'table:a/b', domainCode: 'sales' },
-      { entityType: 'SourceEntity', assetId: 'table:c/d', domainCode: 'customer' },
-      { entityType: 'QualityRule', assetId: 'qualityrule:q1', domainCode: 'customer' },
-      { entityType: 'CleaningVersion', assetId: 'cleaning:v1', domainCode: null }
+      { entityType: 'Metric', assetId: 'metric:GMV', domainCodes: ['sales'] },
+      { entityType: 'SourceEntity', assetId: 'table:a/b', domainCodes: ['sales'] },
+      { entityType: 'SourceEntity', assetId: 'table:c/d', domainCodes: ['customer'] },
+      { entityType: 'QualityRule', assetId: 'qualityrule:q1', domainCodes: ['customer'] },
+      { entityType: 'CleaningVersion', assetId: 'cleaning:v1', domainCodes: [] }
     ];
     const sales = buildDomainGroups(entries, 'sales');
     assert.deepEqual(sales.map(g => g.entityType), ['SourceEntity', 'Metric']);
@@ -211,8 +247,30 @@ describe('域展开：按域分组', () => {
     assert.deepEqual(unclassified.map(g => g.entityType), ['CleaningVersion']);
   });
 
+  test('多域条目出现在其归属的每个域下', () => {
+    const entries: Array<{ entityType: string; assetId: string; domainCodes: string[] }> = [
+      { entityType: 'SourceEntity', assetId: 'table:c/cat/dw/olist_orders', domainCodes: ['order', 'customer', 'logistics'] }
+    ];
+    assert.deepEqual(
+      buildDomainGroups(entries, 'order').flatMap(g => g.entries.map(e => e.name)),
+      ['olist_orders']
+    );
+    assert.deepEqual(
+      buildDomainGroups(entries, 'customer').flatMap(g => g.entries.map(e => e.name)),
+      ['olist_orders']
+    );
+    assert.deepEqual(buildDomainGroups(entries, 'logistics').flatMap(g => g.entries.map(e => e.name)), ['olist_orders']);
+    assert.deepEqual(buildDomainGroups(entries, 'product'), []);
+    // 条目带上完整域归属（详情徽章用）
+    assert.deepEqual(buildDomainGroups(entries, 'order')[0].entries[0].domainCodes, [
+      'order',
+      'customer',
+      'logistics'
+    ]);
+  });
+
   test('该域无资源时返回空数组', () => {
-    assert.deepEqual(buildDomainGroups([{ entityType: 'Metric', assetId: 'm:1', domainCode: 'sales' }], 'payment'), []);
+    assert.deepEqual(buildDomainGroups([{ entityType: 'Metric', assetId: 'm:1', domainCodes: ['sales'] }], 'payment'), []);
     assert.deepEqual(buildDomainGroups([], 'sales'), []);
   });
 });
