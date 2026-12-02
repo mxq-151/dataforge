@@ -42,7 +42,7 @@ const SHELL_TOOLS = new Set(["bash", "shell"])
  * builder/lib/propose.ts 的 projectKey/requirement）。
  *
  * opencode 不按 zod schema 剥离参数，而是把模型原始实参原样交给 execute；
- * 因此 schema 外字段（实测 req-dataset 收到过 question）会被静默忽略、模型反复空转。
+ * 因此 schema 外字段（实测需求工具收到过 question）会被静默忽略、模型反复空转。
  * 在 execute.before 拦下来，把 expected 回给模型，一次改对。
  */
 const TOOL_ARGS: Record<string, readonly string[]> = {
@@ -50,10 +50,13 @@ const TOOL_ARGS: Record<string, readonly string[]> = {
   "onto-overview": ["entityType", "limit"],
   "onto-context": ["runId", "detail"],
   "req-render": ["runId", "dryRun"],
-  "req-validate": ["runId", "checkGraph", "checkReasoning"],
+  "req-align": ["runId", "section", "items", "strict"],
+  "req-spec-write": ["runId", "section", "payload", "mode", "expectedSpecHash"],
+  "req-validate": ["runId", "checkGraph", "checkReasoning", "strict"],
   "onto-graph-check": ["query", "runId", "limit"],
   "onto-reason": ["runId", "intent", "seedAssetIds", "relations", "depth", "limit", "minConfidence"],
-  "req-finalize": ["runId", "allowPartial"],
+  "req-push": ["runId", "confirm", "projectName", "docName", "docVersion", "pushMode"],
+  "req-finalize": ["runId", "allowPartial", "force"],
   "local-common-budget": ["runId", "action", "calls", "bytes", "label"],
   "tele-capabilities": ["engine", "mode", "cluster", "runId", "target"],
   "local-common-check-evidence": ["runId", "strict"],
@@ -93,6 +96,19 @@ const TOOL_ARGS: Record<string, readonly string[]> = {
   "qa-validate": ["runId", "sql", "maxRows"],
   "qa-run": ["runId", "sql", "maxRows", "timeoutMs", "autoRetry"],
   "qa-answer": ["runId", "includeRows"],
+  "dw-intake": ["handoffPath", "runId", "allowPartial", "expectedSpecHash"],
+  "dw-context": ["runId", "detail", "entityTypes"],
+  "dw-align": ["runId", "items", "strict", "resolveJoins"],
+  "dw-model": ["runId", "layerPlan", "targetEngine", "namingPolicy", "grainDecisions"],
+  "dw-contract": ["runId", "mode", "expectedContractHash", "force"],
+  "dw-ddl": ["runId", "dialect", "includeComments"],
+  "dw-codegen": ["runId", "engine", "taskFilter"],
+  "dw-test": ["runId", "mode", "sourceSample"],
+  "dw-check": ["runId", "checkGraph", "checkReasoning", "strict"],
+  "dw-writeback-plan": ["runId", "scope", "mode"],
+  "dw-writeback": ["runId", "manifestPath", "confirm", "mode", "batchId"],
+  "dw-finalize": ["runId", "force", "owner"],
+  "dw-reopen": ["runId", "reason", "confirm", "expectedContractHash"],
 }
 
 /** 返回参数违规信息：多余字段列表 + expected 清单；合法工具且参数干净返回 null。 */
@@ -258,7 +274,7 @@ export default {
           if (relative && CONTRACT_RE.test(relative) && isDwdContractFrozen(directory)) {
             throw new Error(
               `[CONTRACT-FROZEN] 契约已冻结（G3 passed），禁止写入：${target}\n`
-              + "唯一合法通道：local-dw-reopen --approver <name> --reason \"...\"（人工审批）后重新裁决 G3。",
+              + "唯一合法通道：dw-reopen --confirm --reason \"...\"（人工审批）后重新裁决 G3。",
             )
           }
           if (relative && CODE_RE.test(relative)) {

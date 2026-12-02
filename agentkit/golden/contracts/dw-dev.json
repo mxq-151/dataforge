@@ -1,22 +1,318 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "2.2.1",
-    "tools": [],
+    "kitVersion": "3.0.0",
+    "tools": [
+      {
+        "name": "dw-align",
+        "description": "G1 对齐：把 spec 的 M/C/Q/F/D/A 条目逐条绑定到源表与字段，C/Q 必须带 ruleId=C-n/Q-n；join 只用 business-schema 的 RESOLVED 关系，未解析即阻断跨表设计。返回 bindings 覆盖、joins、blockers、warnings。",
+        "args": [
+          "runId",
+          "items",
+          "strict",
+          "resolveJoins"
+        ],
+        "returns": [
+          "...",
+          "code",
+          "message",
+          "note",
+          "ok",
+          "partial"
+        ]
+      },
+      {
+        "name": "dw-check",
+        "description": "G5 四向校验：contract schema/覆盖度/引用、DDL 反向解析、代码反向解析（表/列/公式/枚举/过滤）、spec 条目覆盖与本体引用闭合（join 必须 RESOLVED）。无 blocker 才允许进入写回/finalize。返回 pass、blockers、warnings、checks、reportPath。",
+        "args": [
+          "runId",
+          "checkGraph",
+          "checkReasoning",
+          "strict"
+        ],
+        "returns": [
+          "code",
+          "message",
+          "ok"
+        ]
+      },
+      {
+        "name": "dw-codegen",
+        "description": "G4 生成 ETL：由冻结 contract 的 tasks/columnMappings/joins 按模板生成 Spark SQL 或 PySpark 程序，头部写入 @契约/@契约哈希/@需求/@需求条目/@数据源/@产出表；模板无法表达时报 gaps，不手写绕过。返回 files、manifestPath、warnings、gaps。",
+        "args": [
+          "runId",
+          "engine",
+          "taskFilter"
+        ],
+        "returns": [
+          "code",
+          "evidencePath",
+          "files",
+          "gaps",
+          "manifestPath",
+          "message",
+          "next",
+          "ok",
+          "runId",
+          "warnings"
+        ]
+      },
+      {
+        "name": "dw-context",
+        "description": "G1 上下文：按 run 固定的发布版调用 semantic/context，读回指标口径、实体物理表/属性与关系 join；组装成源表字段视图、指标视图与 join 视图供 dw-align/dw-model 使用。推理或语义上下文不可用时降级为 warning（不阻断），并显式记录。返回 counts、gaps、evidencePath。",
+        "args": [
+          "runId",
+          "detail",
+          "entityTypes"
+        ],
+        "returns": [
+          "cleaningRules",
+          "code",
+          "counts",
+          "deliveryObjects",
+          "evidencePath",
+          "fields",
+          "gaps",
+          "joins",
+          "message",
+          "metrics",
+          "next",
+          "ok",
+          "qualityRules",
+          "runId",
+          "sourceTables",
+          "tables",
+          "warnings"
+        ]
+      },
+      {
+        "name": "dw-contract",
+        "description": "G3 冻结：合并 model 后做 schema、需求覆盖度 100%、引用闭合与 ruleId 绑定校验；通过则计算 contractHash 并冻结。已冻结契约拒绝直接修改（E_CONTRACT_FROZEN_EDIT），必须先 dw-reopen。返回 contractPath、contractVersion、contractHash、coverage、issues。",
+        "args": [
+          "runId",
+          "mode",
+          "expectedContractHash",
+          "force"
+        ],
+        "returns": [
+          "code",
+          "contractHash",
+          "contractPath",
+          "contractVersion",
+          "coverage",
+          "evidencePath",
+          "issues",
+          "message",
+          "next",
+          "ok",
+          "runId",
+          "status"
+        ]
+      },
+      {
+        "name": "dw-ddl",
+        "description": "G4 生成 DDL：由冻结 contract 的 targetTables 按方言模板生成建表语句，写 ddl/{table}.sql 与 ddl-manifest.json。只允许模板生成；命名/类型/分区/生命周期与 contract 不一致由 dw-check 阻断。返回 files、manifestPath、warnings。",
+        "args": [
+          "runId",
+          "dialect",
+          "includeComments"
+        ],
+        "returns": [
+          "code",
+          "evidencePath",
+          "files",
+          "manifestPath",
+          "message",
+          "next",
+          "ok",
+          "runId",
+          "warnings"
+        ]
+      },
+      {
+        "name": "dw-finalize",
+        "description": "G7 交接：要求 contract frozen、dw-check pass、写回无 failed/未执行单元（force 可放行并记录遗留）；生成 9 章设计文档与 handoff v1。只读 publish/precheck，不 publish、不 approve。返回 handoffPath、contractPath、deliverables、coverage、writeback、readiness。",
+        "args": [
+          "runId",
+          "force",
+          "owner"
+        ],
+        "returns": [
+          "code",
+          "contractPath",
+          "coverage",
+          "deliverables",
+          "evidencePath",
+          "handoffPath",
+          "hint",
+          "message",
+          "next",
+          "ok",
+          "publishPrecheck",
+          "readiness",
+          "runId",
+          "violations",
+          "warnings",
+          "writeback"
+        ]
+      },
+      {
+        "name": "dw-intake",
+        "description": "G0 接收：校验 req-doc handoff v3（版本/哈希/覆盖率/proposals/就绪）并创建 dw-dev run。发布版只在 run 内部解析：handoff 显式携带的数字版本 → 顶层 publishVersion → 由 runId 读 req-doc run 状态；都没有则返回 E_HANDOFF_PUBLISH_VERSION_MISSING 并要求提供版本，绝不回落到当前成功发布版。成功返回 runId、requirement、counts、artifactRoot、warnings；不返回发布版号。",
+        "args": [
+          "handoffPath",
+          "runId",
+          "allowPartial",
+          "expectedSpecHash"
+        ],
+        "returns": [
+          "artifactRoot",
+          "code",
+          "counts",
+          "evidencePath",
+          "expected",
+          "handoffId",
+          "hint",
+          "message",
+          "next",
+          "note",
+          "ok",
+          "readiness",
+          "requirement",
+          "runId",
+          "warnings"
+        ]
+      },
+      {
+        "name": "dw-model",
+        "description": "G2 设计：由 sourceBindings + metricBindings 确定性推导 ODS/DWD/DWS/ADS/DQC 表、列、任务与血缘；指标落点、主键、分区、生命周期全部由规则生成。返回 model 计数、openDesignChoices、warnings、blockers。",
+        "args": [
+          "runId",
+          "layerPlan",
+          "targetEngine",
+          "namingPolicy",
+          "grainDecisions"
+        ],
+        "returns": [
+          "blockers",
+          "code",
+          "counts",
+          "evidencePath",
+          "message",
+          "next",
+          "ok",
+          "openDesignChoices",
+          "runId",
+          "warnings"
+        ]
+      },
+      {
+        "name": "dw-reopen",
+        "description": "人工解冻契约：必须先 confirm=true 并给出 reason；contractVersion+1、status=draft，DDL/代码/校验结果标记 stale。禁止在写回进行中 reopen。返回 contractPath、contractVersion、reopenPending。",
+        "args": [
+          "runId",
+          "reason",
+          "confirm",
+          "expectedContractHash"
+        ],
+        "returns": [
+          "code",
+          "contractPath",
+          "contractVersion",
+          "evidencePath",
+          "message",
+          "next",
+          "ok",
+          "reopenPending",
+          "runId"
+        ]
+      },
+      {
+        "name": "dw-test",
+        "description": "G5 静态测试：检查每个任务代码头（@契约/@契约哈希/@需求/@需求条目）、写入表与分区过滤，DDL 是否可解析；mode=reconcile-template 时生成源侧/目标侧汇总对账 SQL 模板（不执行生产）。返回 passed/failed/skipped 与 reportPath。",
+        "args": [
+          "runId",
+          "mode",
+          "sourceSample"
+        ],
+        "returns": [
+          "code",
+          "message",
+          "ok"
+        ]
+      },
+      {
+        "name": "dw-writeback",
+        "description": "G6 写回执行：重读 manifest 与 contract，确认 contractHash 未变且 W0–W4 全部通过后才写入；语义资产走 POST /assets/drafts，DataTask/LineageEdge 走 /assets/commit。confirm 必须为 true；失败立即停止并回滚本批新建 draft。agent 永不 approve/publish。返回 receiptPath、summary、units、rollback。",
+        "args": [
+          "runId",
+          "manifestPath",
+          "confirm",
+          "mode",
+          "batchId"
+        ],
+        "returns": [
+          "blockers",
+          "code",
+          "message",
+          "ok",
+          "precheck"
+        ]
+      },
+      {
+        "name": "dw-writeback-plan",
+        "description": "G6 写回计划：从冻结 contract 生成候选写回单元，与已发布资产做 diff（create/update/skip/bind-only/defer/deny）。C/Q 必须带 ruleId 并读取 handoff proposals[]：published 只读绑定；pushed/approval-pending 不重复 draft。W1–W4 只读预检；写 manifest，不写任何资产。返回 manifestPath、units、excluded、precheck、blockers。",
+        "args": [
+          "runId",
+          "scope",
+          "mode"
+        ],
+        "returns": [
+          "batchId",
+          "blockers",
+          "code",
+          "evidencePath",
+          "excluded",
+          "manifestPath",
+          "message",
+          "next",
+          "note",
+          "ok",
+          "precheck",
+          "runId",
+          "units",
+          "warnings"
+        ]
+      }
+    ],
     "statePaths": [
-      "code/{domain}/etl.sql",
-      "contracts/{domain}/contract.json",
-      "ddl/{domain}/{name}.sql",
-      "design-docs/{domain}/{domain}_数仓设计.md",
       "dw-dev/handoff.json",
       "dw-dev/state.json",
+      "dw/{domain}/code/codegen-manifest.json",
+      "dw/{domain}/code/{job}.py",
+      "dw/{domain}/code/{job}.sql",
+      "dw/{domain}/ddl/ddl-manifest.json",
+      "dw/{domain}/ddl/{name}.sql",
+      "dw/{domain}/dw-contract.json",
+      "dw/{domain}/tests/test-report.json",
+      "dw/{domain}/tests/{job}.test.sql",
+      "dw/{domain}/writeback/writeback-manifest.json",
+      "dw/{domain}/writeback/writeback-receipt.json",
+      "dw/{domain}/{domain}_数仓设计.md",
       "index.json",
+      "runs/<runId>/dw-dev/evidence/alignment.json",
+      "runs/<runId>/dw-dev/evidence/check-report.json",
+      "runs/<runId>/dw-dev/evidence/codegen.json",
+      "runs/<runId>/dw-dev/evidence/context.json",
       "runs/<runId>/dw-dev/evidence/contract.json",
-      "runs/<runId>/dw-dev/evidence/dataset.json",
       "runs/<runId>/dw-dev/evidence/ddl.json",
-      "runs/<runId>/dw-dev/evidence/spec.json",
-      "runs/<runId>/dw-dev/reviews/review-report.md",
-      "runs/<runId>/dw-dev/reviews/review.json",
+      "runs/<runId>/dw-dev/evidence/handoff.json",
+      "runs/<runId>/dw-dev/evidence/intake.json",
+      "runs/<runId>/dw-dev/evidence/model.json",
+      "runs/<runId>/dw-dev/evidence/reopen.json",
+      "runs/<runId>/dw-dev/evidence/test-report.json",
+      "runs/<runId>/dw-dev/evidence/writeback-plan.json",
+      "runs/<runId>/dw-dev/evidence/writeback-receipt.json",
       "runs/<runId>/run.json"
     ]
   }

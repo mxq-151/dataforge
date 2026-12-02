@@ -1,7 +1,7 @@
 {
   "kit": "dw-dev",
-  "kitVersion": "2.2.1",
-  "description": "数仓开发 agent 套件（只读本体发布版，产出交付契约、DDL、指标 ETL 草案与 G3 门禁；清洗版本上下文对齐 v1.5 的 phaseMode/targetEngines）",
+  "kitVersion": "3.0.0",
+  "description": "数仓开发 agent 套件（handoff v3 → dw-contract 唯一事实源 → DDL/ETL/9 章设计文档；需求↔设计↔代码↔本体四向一致性；W0–W6 写回门禁：只写实现事实，语义资产走 drafts 待人工 approve，agent 永不 approve/publish）",
   "outDir": "dwagent",
   "stateDir": ".dwagent",
   "entries": {

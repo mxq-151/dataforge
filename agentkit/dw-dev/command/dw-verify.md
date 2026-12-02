@@ -1,5 +1,5 @@
 ---
-description: 数仓交付校验（已下线；本入口不再执行校验）
+description: 数仓交付校验（四向一致性复核；不写回、不发布）
 agent: dw-orchestrator
 subtask: false
 ---
@@ -12,10 +12,11 @@ subtask: false
 
 # 执行
 
-**本套件已下线，不执行校验。** 校验工具（门禁复核）已从本版本移除。
+只做只读复核，不写资产、不 reopen：
 
-按以下方式回应：
+1. 用 `runId` 读取当前冻结 contract 与既有产物。
+2. 调 `dw-test`（static）与 `dw-check`，检查需求条目覆盖、DDL/代码反向解析、ruleId 绑定与 join 闭合。
+3. 如已存在写回回执，读取并核对 `pendingApproval`/`failed`，但**不执行** `dw-writeback`。
+4. 返回 verdict（pass/fail）、blockers、warnings、reportPath。
 
-1. 如实说明「数仓开发套件当前未启用——校验工具已移除，无法复核契约/DDL/ETL 门禁」。
-2. 不调用替代工具、不派发子代理、不读旧 review 当本次结论。
-3. 已有产物文件仍可阅读，但**不能**据此声称「已通过校验」。
+禁止用旧 review 当本次结论；不得 approve/publish。
