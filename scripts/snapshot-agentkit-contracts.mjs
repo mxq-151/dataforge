@@ -14,7 +14,7 @@ import path from "node:path"
 import ts from "typescript"
 
 const ROOT = path.resolve(process.cwd())
-const KITS = ["req-doc", "data-analysis", "task-diag", "dw-dev"]
+const KITS = ["req-doc", "data-analysis", "task-diag", "dw-dev", "ontology-modeler"]
 const OUT_DIR = path.join(ROOT, "agentkit", "golden", "contracts")
 
 function walk(dir, predicate, out = []) {
@@ -160,6 +160,8 @@ const PROC_STATE_PATHS = {
     "runs/<runId>/data-analysis/evidence/draft-{n}.json",
     "analysis/{runId}_{question}.md",
   ],
+  // 纯计算套件：阶段规划、阶段上下文组装、合并都在工具入参/返回值里完成，不落状态文件。
+  "ontology-modeler": [],
 }
 
 function snapshotStatePaths(kit, kitDir) {

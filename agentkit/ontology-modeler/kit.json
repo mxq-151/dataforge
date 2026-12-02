@@ -1,0 +1,13 @@
+{
+  "kit": "ontology-modeler",
+  "kitVersion": "0.1.0",
+  "description": "业务本体建模 agent 套件（前端驱动；按人类建模顺序分三阶段：实体类 → 属性 → 关系，每个 stage unit 只加载必需上下文，按阶段合并为完整 ModelSpec 草稿，不写本体、不提交后端）",
+  "outDir": "ontologyagent",
+  "stateDir": ".ontologyagent",
+  "entries": {
+    "tool": "tool",
+    "plugin": "plugin",
+    "agent": "agent",
+    "command": "command"
+  }
+}

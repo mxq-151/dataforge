@@ -1,0 +1,334 @@
+import { describe, expect, it } from "vitest"
+import { checkModelSpec } from "./validate"
+import type { DdlContext, ModelSpec } from "./model-spec"
+
+const context: DdlContext = {
+  tables: [
+    {
+      tableAssetId: "table:dim_customer",
+      tableName: "dim_customer",
+      tableKind: "dim",
+      columns: [
+        { name: "customer_id", fieldAssetId: "field:customer_id" },
+        { name: "customer_name", fieldAssetId: "field:customer_name" },
+      ],
+      constraints: [],
+    },
+    {
+      tableAssetId: "table:fact_order",
+      tableName: "fact_order",
+      tableKind: "fact",
+      columns: [
+        { name: "order_id", fieldAssetId: "field:order_id" },
+        { name: "customer_id", fieldAssetId: "field:order_customer_id" },
+      ],
+      constraints: [
+        { type: "FOREIGN KEY", name: "fk_orders_customer", columns: ["customer_id"], refTable: "dim_customer", refColumns: ["customer_id"] },
+      ],
+    },
+  ],
+  referencedTables: [],
+  existingDomains: [],
+}
+
+const validModel: ModelSpec = {
+  specVersion: "model-spec/v1",
+  domains: [],
+  entities: [
+    {
+      entityCode: "dim_customer",
+      name: "客户",
+      entityKind: "master",
+      domainCodes: [],
+      representedBy: ["table:dim_customer"],
+      naturalKey: ["customer_id"],
+      attributes: [
+        { attributeCode: "customer_id", name: "客户ID", sourceFieldId: "field:customer_id", role: "natural_key", required: true },
+      ],
+    },
+    {
+      entityCode: "fact_order",
+      name: "订单",
+      entityKind: "event",
+      domainCodes: [],
+      representedBy: ["table:fact_order"],
+      naturalKey: ["order_id"],
+      attributes: [
+        { attributeCode: "order_id", name: "订单ID", sourceFieldId: "field:order_id", role: "natural_key", required: true },
+      ],
+    },
+  ],
+  relations: [
+    {
+      relationCode: "fact_order_customer",
+      name: "订单归属客户",
+      fromEntity: "fact_order",
+      toEntity: "dim_customer",
+      cardinality: "many_to_one",
+      evidence: [{ tableAssetId: "table:fact_order", fromColumns: ["customer_id"], toColumns: ["customer_id"] }],
+    },
+  ],
+  terms: [],
+  openQuestions: [],
+}
+
+describe("checkModelSpec", () => {
+  it("合法模型通过", () => {
+    const result = checkModelSpec(context, validModel)
+    expect(result.ok).toBe(true)
+    expect(result.summary.errors).toBe(0)
+  })
+
+  it("编造字段 id 与未知承载表报 error", () => {
+    const broken: ModelSpec = {
+      ...validModel,
+      entities: [
+        {
+          ...validModel.entities[0],
+          attributes: [
+            { attributeCode: "x", name: "X", sourceFieldId: "field:not_exists", required: true },
+          ],
+          representedBy: ["table:not_exists"],
+        },
+      ],
+      relations: [],
+    }
+    const result = checkModelSpec(context, broken)
+    const codes = result.issues.map((issue) => issue.code)
+    expect(result.ok).toBe(false)
+    expect(codes).toContain("E_TABLE_UNKNOWN")
+    expect(codes).toContain("E_FIELD_UNKNOWN")
+  })
+
+  it("承载表重复与语义重复关系报 error", () => {
+    const duplicated: ModelSpec = {
+      ...validModel,
+      entities: [...validModel.entities, { ...validModel.entities[0], entityCode: "dim_customer_copy", name: "客户副本" }],
+      relations: [...validModel.relations, { ...validModel.relations[0], relationCode: "dup_relation" }],
+    }
+    const result = checkModelSpec(context, duplicated)
+    const codes = result.issues.map((issue) => issue.code)
+    expect(codes).toContain("E_DUPLICATE_REPRESENTED_BY")
+    expect(codes).toContain("E_DUPLICATE_RELATION")
+  })
+
+  it("关系端点缺失报 error", () => {
+    const dangling: ModelSpec = {
+      ...validModel,
+      relations: [{ ...validModel.relations[0], toEntity: "missing_entity" }],
+    }
+    const result = checkModelSpec(context, dangling)
+    expect(result.issues.some((issue) => issue.code === "E_RELATION_ENDPOINT_MISSING")).toBe(true)
+  })
+
+  it("派生概念不需要承载表，枚举个体与子类层级合法", () => {
+    const derived: ModelSpec = {
+      ...validModel,
+      entities: [
+        ...validModel.entities,
+        {
+          entityCode: "order_status",
+          name: "订单状态",
+          entityKind: "reference",
+          entityNature: "enumerated",
+          derivationKind: "value_enum",
+          derivationNote: "由 status 枚举提升",
+          enumIndividuals: [
+            { code: "created", label: "已创建" },
+            { code: "delivered", label: "已送达" },
+          ],
+          domainCodes: [],
+          representedBy: [],
+          naturalKey: [],
+          attributes: [],
+        },
+        {
+          entityCode: "agent",
+          name: "交易参与者",
+          entityKind: "master",
+          entityNature: "abstract",
+          derivationKind: "business_inference",
+          derivationNote: "主体抽象父类",
+          abstract: true,
+          domainCodes: [],
+          representedBy: [],
+          naturalKey: [],
+          attributes: [],
+        },
+        {
+          entityCode: "customer",
+          name: "顾客",
+          entityKind: "master",
+          entityNature: "role",
+          derivationKind: "business_inference",
+          derivationNote: "顾客是交易参与者的子类",
+          subClassOf: ["agent"],
+          domainCodes: [],
+          representedBy: [],
+          naturalKey: [],
+          attributes: [],
+        },
+      ],
+      relations: [
+        ...validModel.relations,
+        {
+          relationCode: "holds_role",
+          name: "承担角色",
+          fromEntity: "customer",
+          toEntity: "agent",
+          cardinality: "many_to_one",
+          derivation: "business_inference",
+          derivationNote: "主体承担角色",
+          evidence: [],
+        },
+        {
+          relationCode: "agent_roles",
+          name: "角色的主体",
+          fromEntity: "agent",
+          toEntity: "customer",
+          cardinality: "one_to_many",
+          derivation: "business_inference",
+          derivationNote: "反向关系",
+          inverseOf: "holds_role",
+          evidence: [],
+        },
+      ],
+    }
+    const result = checkModelSpec(context, derived)
+    expect(result.ok).toBe(true)
+  })
+
+  it("派生概念缺少推导依据报 error", () => {
+    const broken: ModelSpec = {
+      ...validModel,
+      entities: [
+        ...validModel.entities,
+        {
+          entityCode: "fulfillment",
+          name: "履约过程",
+          entityKind: "event",
+          entityNature: "derived",
+          derivationKind: "time_split",
+          domainCodes: [],
+          representedBy: [],
+          naturalKey: [],
+          attributes: [],
+        },
+      ],
+    }
+    const result = checkModelSpec(context, broken)
+    expect(result.ok).toBe(false)
+    expect(result.issues.some((issue) => issue.code === "E_DERIVED_ENTITY_NO_BASIS")).toBe(true)
+  })
+
+  it("父概念成环报 error", () => {
+    const cyclic: ModelSpec = {
+      ...validModel,
+      entities: [
+        {
+          ...validModel.entities[0],
+          entityCode: "a",
+          subClassOf: ["b"],
+          entityNature: "abstract",
+          abstract: true,
+        },
+        {
+          ...validModel.entities[0],
+          entityCode: "b",
+          representedBy: ["table:dim_customer"],
+          subClassOf: ["a"],
+          entityNature: "abstract",
+          abstract: true,
+        },
+      ],
+      relations: [],
+    }
+    const result = checkModelSpec(context, cyclic)
+    expect(result.issues.some((issue) => issue.code === "E_SUBCLASS_CYCLE")).toBe(true)
+  })
+
+  it("覆盖诊断提示未产出的枚举/时间/地理/归并概念", () => {
+    const coverageContext: DdlContext = {
+      tables: [
+        {
+          tableAssetId: "table:orders",
+          tableName: "orders",
+          tableComment: "客户订单",
+          tableKind: "fact",
+          columns: [
+            { name: "order_id", fieldAssetId: "field:order_id" },
+            { name: "order_status", fieldAssetId: "field:order_status", comment: "订单状态" },
+            { name: "order_approved_at", fieldAssetId: "field:approved_at", type: "timestamp" },
+            { name: "order_delivered_at", fieldAssetId: "field:delivered_at", type: "timestamp" },
+            { name: "customer_id", fieldAssetId: "field:customer_id" },
+            { name: "customer_unique_id", fieldAssetId: "field:customer_unique_id" },
+            { name: "customer_zip_code_prefix", fieldAssetId: "field:zip" },
+            { name: "customer_city", fieldAssetId: "field:city" },
+          ],
+          constraints: [],
+        },
+      ],
+      referencedTables: [],
+      existingDomains: [],
+    }
+    const physicalOnly: ModelSpec = {
+      specVersion: "model-spec/v1",
+      domains: [],
+      entities: [
+        {
+          entityCode: "orders",
+          name: "订单",
+          entityKind: "event",
+          domainCodes: [],
+          representedBy: ["table:orders"],
+          naturalKey: ["order_id"],
+          attributes: [
+            { attributeCode: "order_id", name: "订单ID", sourceFieldId: "field:order_id", required: true },
+          ],
+        },
+      ],
+      relations: [],
+      terms: [],
+      openQuestions: [],
+    }
+    const codes = checkModelSpec(coverageContext, physicalOnly).issues.map((issue) => issue.code)
+    expect(codes).toContain("COVERAGE_ENUM_MISSING")
+    expect(codes).toContain("COVERAGE_TIME_SPLIT_MISSING")
+    expect(codes).toContain("COVERAGE_GEO_MISSING")
+    expect(codes).toContain("COVERAGE_IDENTITY_MERGE_MISSING")
+    expect(codes).toContain("COVERAGE_ROLE_MISSING")
+  })
+
+  it("覆盖诊断提示只有声明外键与缺少反向属性", () => {
+    const codes = checkModelSpec(context, validModel).issues.map((issue) => issue.code)
+    expect(codes).toContain("COVERAGE_DERIVATION_MISSING")
+    expect(codes).toContain("COVERAGE_INVERSE_MISSING")
+  })
+
+  it("覆盖诊断可按 tableAssetIds 限定到本批", () => {
+    const scopedContext: DdlContext = {
+      tables: [
+        {
+          tableAssetId: "table:status_demo",
+          tableName: "status_demo",
+          columns: [{ name: "order_status", fieldAssetId: "field:status" }],
+          constraints: [],
+        },
+      ],
+      referencedTables: [],
+      existingDomains: [],
+    }
+    const empty: ModelSpec = {
+      specVersion: "model-spec/v1",
+      domains: [],
+      entities: [],
+      relations: [],
+      terms: [],
+      openQuestions: [],
+    }
+    const unscoped = checkModelSpec(scopedContext, empty).issues.map((issue) => issue.code)
+    const scoped = checkModelSpec(scopedContext, empty, { tableAssetIds: [] }).issues.map((issue) => issue.code)
+    expect(unscoped).toContain("COVERAGE_ENUM_MISSING")
+    expect(scoped.some((code) => code.startsWith("COVERAGE_"))).toBe(false)
+  })
+})

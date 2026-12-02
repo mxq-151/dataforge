@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "kit": {
+    "kitVersion": "0.1.0",
+    "tools": [
+      {
+        "name": "onto-check-model",
+        "description": "检查 ModelSpec 是否可提交：承载表/字段/证据表资产 id 是否来自 DdlContext、关系两端是否存在、是否有语义重复关系、承载表是否重复。同时给出 COVERAGE_* 覆盖警告（枚举列、时间列、地理列、身份归并、角色层级、派生关系、反向属性），提示有证据但未产出的推导点。传 ddlDigest（推荐，工具按需加载上下文）或显式 context。返回 ok、issues（severity=error|warning，path 可定位）与计数。输出最终结果前必须调用，修正 error 并逐条处理 COVERAGE_* 警告。",
+        "args": [
+          "ddlDigest",
+          "context",
+          "model",
+          "tableAssetIds"
+        ],
+        "returns": [
+          "code",
+          "issues",
+          "message",
+          "ok",
+          "summary"
+        ]
+      },
+      {
+        "name": "onto-merge-model",
+        "description": "把当前阶段产出的 ModelSpec 片段并入截至上一阶段的累积模型。stage=entities 更新实体类定义并保留已有属性；stage=attributes 把属性/自然键/枚举个体回填到同编码实体；stage=relations 追加关系并按编码覆盖重跑结果。返回合并后的完整 ModelSpec；最终输出必须是它的结果，不要手工拼。",
+        "args": [
+          "currentModel",
+          "fragment",
+          "stage"
+        ],
+        "returns": [
+          "code",
+          "counts",
+          "message",
+          "model",
+          "ok"
+        ]
+      },
+      {
+        "name": "onto-stage-context",
+        "description": "取某一阶段某一 unit 的建模上下文。stage=entities 只返回表级信息（表名/注释/类型/业务域），不含字段；stage=attributes 只返回本 unit 实体的承载表字段，不含约束；stage=relations 只返回实体索引、本 unit 表的外键约束与表目录，不含字段明细。生成该 unit 的 ModelSpec 片段前必须先调用；用 onto-stage-plan 返回的 units 作为 units 参数。unitIndex 从 1 开始。",
+        "args": [
+          "ddlDigest",
+          "context",
+          "stage",
+          "unitIndex",
+          "units",
+          "currentModel",
+          "instruction"
+        ],
+        "returns": [
+          "code",
+          "message",
+          "ok"
+        ]
+      },
+      {
+        "name": "onto-stage-plan",
+        "description": "规划某一建模阶段的 unit。stage=entities：按表级清单分组（不需要字段）；stage=attributes：按实体分组，每个 unit 只关联这些实体的承载表（需要 currentModel）；stage=relations：按外键连通分量分组，每个 unit 只包含该链路的表（需要 currentModel）。输入 ddlDigest（或显式 context）与 currentModel，返回有序 units（index 从 1 开始，含 tableAssetIds/entityCodes）。不要自行划分 unit，一律以本工具返回为准。",
+        "args": [
+          "ddlDigest",
+          "context",
+          "stage",
+          "currentModel",
+          "maxTablesPerUnit",
+          "maxEntitiesPerUnit",
+          "maxRelationTablesPerUnit"
+        ],
+        "returns": [
+          "...",
+          "counts",
+          "ok",
+          "stage",
+          "stageLabel",
+          "stages",
+          "units"
+        ]
+      }
+    ],
+    "statePaths": []
+  }
+}

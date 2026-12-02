@@ -72,6 +72,18 @@ const TOOL_ARGS: Record<string, readonly string[]> = {
   "local-diag-unsupported-report": ["engine", "mode", "runId", "cluster", "taskName", "taskRef", "reason"],
   "local-diag-upstream-context": ["runId"],
   "tele-upstream": ["runId", "datasetType", "datasetName", "partition", "upstreamWriterHint", "upstreamTaskInstanceId", "skipProducerLog"],
+  "onto-stage-plan": [
+    "ddlDigest",
+    "context",
+    "stage",
+    "currentModel",
+    "maxTablesPerUnit",
+    "maxEntitiesPerUnit",
+    "maxRelationTablesPerUnit",
+  ],
+  "onto-stage-context": ["ddlDigest", "context", "stage", "unitIndex", "units", "currentModel", "instruction"],
+  "onto-merge-model": ["currentModel", "fragment", "stage"],
+  "onto-check-model": ["ddlDigest", "context", "model", "tableAssetIds"],
 }
 
 /** 返回参数违规信息：多余字段列表 + expected 清单；合法工具且参数干净返回 null。 */

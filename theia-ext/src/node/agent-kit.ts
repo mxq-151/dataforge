@@ -38,6 +38,7 @@ export const AGENT_KITS = [
   { kit: 'task-diag', dirName: 'diagagent', stateDir: '.diagagent' },
   { kit: 'data-analysis', dirName: 'analysisagent', stateDir: '.analysisagent' },
   { kit: 'entity-extract', dirName: 'entityagent', stateDir: '.entityagent' },
+  { kit: 'ontology-modeler', dirName: 'ontologyagent', stateDir: '.ontologyagent' },
 ] as const;
 
 export type AgentKitId = (typeof AGENT_KITS)[number]['kit'];
