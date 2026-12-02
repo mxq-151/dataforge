@@ -1,10 +1,9 @@
 /**
  * 本体接口统一信封解码。
  *
- * 后端所有 ontology 接口统一返回 `Result<OntologyEnvelope<T>>`：
- * `{ code, message, data: { outcome, retryable, data, error, meta } }`。
- * 本模块把内层信封拆掉，向上层返回 `{ code, message, data: T }`，
- * 页面因此只需要关心业务数据本身。
+ * 后端所有 ontology 接口统一返回 `Result<T>`：
+ * `{ code, message, data: T, meta?: OntologyMeta }`（2026-12-02 起不再有内层信封）。
+ * 本模块把 `data` 与 `meta` 拆出来，向上层返回 `ApiResult<T>`。
  */
 
 import { ApiError, request } from './index';
@@ -31,64 +30,64 @@ export interface OntologyMeta {
   degraded?: boolean;
   /** 本次返回被分页/上限截断。 */
   partial?: boolean;
-  warnings?: string[];
+  warnings?: Array<{ code: string; message: string }>;
   elapsedMs?: number;
 }
 
-/** 本体接口四态外壳：ok | unavailable | not_implemented | failed。 */
-export interface OntologyEnvelope<T> {
-  outcome: 'ok' | 'unavailable' | 'not_implemented' | 'failed';
-  retryable: boolean;
-  data: T | null;
-  error: OntologyError | null;
-  meta: OntologyMeta | null;
-}
-
-/** 解码后的响应：data 直接是业务数据（非 ok/空数据在解码阶段已抛错）。 */
+/** 解码后的响应：data 直接是业务数据；meta 为可选的请求级信息。 */
 export interface ApiResult<T> {
   code: number;
   message: string;
   data: T;
+  meta?: OntologyMeta;
 }
 
-/** 非 ok 态映射成页面可读的 HTTP 语义码。 */
-function failureCode(outcome: OntologyEnvelope<unknown>['outcome']): number {
-  if (outcome === 'not_implemented') {
-    return 501;
-  }
-  if (outcome === 'unavailable') {
-    return 503;
-  }
-  return 500;
+/** 兼容滚动升级期间的旧内层信封；新服务端不再输出。 */
+interface LegacyEnvelope<T> {
+  outcome: string;
+  retryable?: boolean;
+  data?: T | null;
+  meta?: OntologyMeta | null;
+  error?: OntologyError | null;
 }
 
-/**
- * 请求只有外层 `Result` 的端点（v2 `/publish/**`）。
- * `request` 已对业务码非 200 抛 ApiError，这里只把 body 的 data 取出来。
- */
+function isLegacyEnvelope<T>(value: unknown): value is LegacyEnvelope<T> {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      typeof (value as LegacyEnvelope<T>).outcome === 'string' &&
+      'data' in (value as object)
+  );
+}
+
+/** 请求统一 `Result<T>` 端点。 */
 export async function resultRequest<T>(
   path: string,
   options: RequestOptions = {}
 ): Promise<ApiResult<T>> {
-  const res = await request<{ code: number; message: string; data: T }>(path, options);
-  return { code: res.code, message: res.message, data: res.data };
+  const res = await request<{ code: number; message: string; data: T; meta?: OntologyMeta }>(path, options);
+  return { code: res.code, message: res.message, data: res.data, meta: res.meta };
 }
 
-/** 请求统一信封接口并拆出内层 data；非 ok 或空数据抛 ApiError，由页面 catch 统一提示。 */
+/** 历史命名；v2 接口现已统一为 `Result<T>`。 */
 export async function envelopeRequest<T>(
   path: string,
   options: RequestOptions = {}
 ): Promise<ApiResult<T>> {
-  const res = await request<{ code: number; message: string; data: OntologyEnvelope<T> | null }>(path, options);
-  const envelope = res.data;
-  if (res.code !== 200) {
-    throw new ApiError(res.message || `HTTP ${res.code}`, res.code, envelope);
+  const res = await resultRequest<T | LegacyEnvelope<T>>(path, options);
+  const raw = res.data;
+  if (!isLegacyEnvelope<T>(raw)) {
+    return { code: res.code, message: res.message, data: raw as T, meta: res.meta };
   }
-  if (!envelope || envelope.outcome !== 'ok' || envelope.data === null || envelope.data === undefined) {
-    const message = envelope?.error
-      ? `${envelope.error.code} ${envelope.error.message}`
-      : `HTTP ${res.code}`;
-    throw new ApiError(message, envelope ? failureCode(envelope.outcome) : res.code, envelope);
+  if (raw.outcome === 'ok' && raw.data !== null && raw.data !== undefined) {
+    return {
+      code: res.code,
+      message: res.message,
+      data: raw.data,
+      meta: raw.meta ?? res.meta
+    };
   }
-  return { code: res.code, message: res.message, data: envelope.data };
+  const message = raw.error ? `${raw.error.code} ${raw.error.message}` : `HTTP ${res.code}`;
+  const code = raw.outcome === 'not_implemented' ? 501 : raw.outcome === 'unavailable' ? 503 : 500;
+  throw new ApiError(message, code, raw);
 }

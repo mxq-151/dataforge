@@ -25,7 +25,7 @@ let ApiError: new (message: string, code: number, data?: unknown) => Error & { c
 
 const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, statusText: 'OK' });
 /** 统一信封：ontology 接口均为 Result<OntologyEnvelope<T>>。 */
-const env = <T>(data: T) => ({ outcome: 'ok' as const, retryable: false, data, error: null, meta: null });
+const env = <T>(data: T) => ({ code: 200, message: 'ok', data, meta: null });
 
 /** 排除后端可达性探测请求 */
 const apiCalls = (): FetchCall[] => calls.filter(call => !call.url.endsWith(PROBE_PATH));
@@ -75,19 +75,19 @@ const pageOf = (records: unknown[]) => ({ records, total: records.length, size: 
 const assetsResponder = (fixtures: AssetFixture[]) => async (url: string): Promise<Response> => {
   const parsed = new URL(url);
   if (!parsed.pathname.endsWith('/api/ontology/v2/assets')) {
-    return json({ code: 200, message: 'ok', data: env(null) });
+    return json(env(null));
   }
   const assetId = parsed.searchParams.get('assetId');
   if (assetId) {
     const fixture = fixtures.find(item => item.summary.assetId === assetId);
     assert.ok(fixture, `未准备资产详情：${assetId}`);
-    return json({ code: 200, message: 'ok', data: env(fixture.detail) });
+    return json(env(fixture.detail));
   }
   const entityType = parsed.searchParams.get('entityType');
   return json({
     code: 200,
     message: 'ok',
-    data: env(pageOf(fixtures.filter(item => item.summary.entityType === entityType).map(item => item.summary)))
+    ...env(pageOf(fixtures.filter(item => item.summary.entityType === entityType).map(item => item.summary)))
   });
 };
 
@@ -162,7 +162,7 @@ describe('businessModelApi', () => {
       processTargetTypes: ['term', 'domain', 'metric'],
       rules: ['同一 locale 下别名重复需整组标记歧义']
     };
-    responder = async () => json({ code: 200, message: '操作成功', data: env(meta) });
+    responder = async () => json(env(meta));
 
     const result = await businessModelApi.meta();
 
@@ -172,7 +172,7 @@ describe('businessModelApi', () => {
   });
 
   test('targets 只发送 type/limit/keyword，空关键词不出现在 query 中', async () => {
-    responder = async () => json({ code: 200, message: '操作成功', data: env([]) });
+    responder = async () => json(env([]));
 
     await businessModelApi.targets('Metric', '', 15);
     assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/targets?type=Metric&limit=15`);

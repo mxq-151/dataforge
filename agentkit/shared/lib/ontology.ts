@@ -9,11 +9,10 @@
  * 写侧：本文件只保留 G4 需求的创建（人工指令中继）与 v2 的全库发布，不得出现提案、签核与 apply
  * 写入口。
  *
- * 信封约定：
- * - 外层 `Result`：`{ code, message, data }`，成功 code=200；
- * - `OntologyResponse`：`{ outcome, retryable, data, error, meta }`。
- * `/assets`、`/retrieval/search`、`/schema-releases/latest` 带内层信封；
- * `/publish/**`、`/business-terms/resolve` 直接返回外层 `Result`。
+ * 信封约定（2026-12-02 统一）：
+ * - 所有 v2 接口统一返回 `{ code, message, data, meta? }`，成功 code=200；
+ * - `meta` 承载发布版、告警等请求级信息，为空时不序列化；
+ * - 不再有内层 `{ outcome, retryable, data, error, meta }` 信封。
  */
 import { apiHost, authToken, buildQuery, hasApiAccess, type QueryValue } from "./http"
 
@@ -47,19 +46,13 @@ export type OntologyMeta = {
   stale?: boolean
   degraded?: boolean
   partial?: boolean
-  warnings?: string[]
+  warnings?: OntologyWarning[]
   elapsedMs?: number
 }
 
 export type OntologyError = { code: string; message: string }
 
-export type OntologyEnvelope<T> = {
-  outcome: "ok" | "unavailable" | "not_implemented" | "failed"
-  retryable: boolean
-  data: T | null
-  error?: OntologyError | null
-  meta?: OntologyMeta
-}
+export type OntologyWarning = { code: string; message: string }
 
 export type OntologyResult<T> =
   | {
@@ -275,18 +268,6 @@ function httpFailure(
     code?: number
     message?: string
     msg?: string
-    data?: OntologyEnvelope<unknown>
-  }
-  const inner = outer.data
-  if (inner?.error?.code) {
-    return {
-      status: statusOfOntologyCode(inner.error.code),
-      code: inner.error.code,
-      message: inner.error.message || `HTTP ${httpStatus}`,
-      retryable: Boolean(inner.retryable),
-      meta: inner.meta,
-      raw: inner,
-    }
   }
   const status = statusOfHttp(httpStatus)
   return {
@@ -298,76 +279,37 @@ function httpFailure(
   }
 }
 
-/** 解内层 `OntologyResponse` 信封。 */
-async function ontologyRequest<T>(path: string, options: RequestOptions = {}): Promise<OntologyResult<T>> {
-  const sent = await transport(path, options)
-  if (!sent.ok) return sent.result
-
-  const outer = sent.body as { code?: number; message?: string; msg?: string; data?: OntologyEnvelope<T> } | null
-  if (!outer || typeof outer !== "object") {
-    return {
-      status: "unavailable",
-      code: "E_UNAVAILABLE",
-      message: `${options.method ?? "GET"} ${path} 响应不是 JSON 信封`,
-      retryable: true,
-    }
-  }
-  if (outer.code !== undefined && outer.code !== 200) {
-    const inner = outer.data
-    if (inner?.error?.code) {
-      return {
-        status: statusOfOntologyCode(inner.error.code),
-        code: inner.error.code,
-        message: inner.error.message || outer.message || `业务失败 ${outer.code}`,
-        retryable: Boolean(inner.retryable),
-        meta: inner.meta,
-        raw: inner,
-      }
-    }
-    const status = statusOfHttp(outer.code)
-    return {
-      status,
-      code: `E_BUSINESS_${outer.code}`,
-      message: `${options.method ?? "GET"} ${path} 业务失败：${outer.message || outer.msg || outer.code}`,
-      retryable: status === "unavailable" || outer.code >= 500,
-      raw: outer,
-    }
-  }
-
-  const inner = outer.data
-  if (!inner || typeof inner !== "object" || typeof inner.outcome !== "string") {
-    return {
-      status: "unavailable",
-      code: "E_UNAVAILABLE",
-      message: `${options.method ?? "GET"} ${path} 缺少 OntologyResponse 外壳`,
-      retryable: true,
-    }
-  }
-  if (inner.outcome === "ok") {
-    return { status: "ok", data: (inner.data ?? null) as T, meta: inner.meta, warning: inner.error ?? undefined, raw: inner }
-  }
-  const code = inner.error?.code ?? (inner.outcome === "not_implemented" ? "E_NOT_IMPLEMENTED" : "E_INTERNAL")
-  const status: Exclude<OntologyStatus, "ok"> =
-    inner.outcome === "not_implemented"
-      ? "not_implemented"
-      : inner.outcome === "unavailable"
-        ? "unavailable"
-        : statusOfOntologyCode(code)
-  return {
-    status,
-    code,
-    message: inner.error?.message || `${options.method ?? "GET"} ${path} 返回 ${inner.outcome}`,
-    retryable: Boolean(inner.retryable),
-    meta: inner.meta,
-    raw: inner,
-  }
+type ResultBody<T> = {
+  code?: number
+  message?: string
+  msg?: string
+  data?: T
+  meta?: OntologyMeta
 }
 
-/** 解只有外层 `Result` 的端点（v2 publish/**、business-terms/resolve）。 */
+type LegacyEnvelope<T> = {
+  outcome: string
+  retryable?: boolean
+  data?: T | null
+  meta?: OntologyMeta
+  error?: OntologyError | null
+}
+
+/** 兼容滚动升级期间的旧内层信封；新服务端不再输出。 */
+function isLegacyEnvelope<T>(value: unknown): value is LegacyEnvelope<T> {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      typeof (value as LegacyEnvelope<T>).outcome === "string" &&
+      "data" in (value as object),
+  )
+}
+
+/** 解统一 `Result<T>`：`{ code, message, data, meta? }`。 */
 async function resultRequest<T>(path: string, options: RequestOptions = {}): Promise<OntologyResult<T>> {
   const sent = await transport(path, options)
   if (!sent.ok) return sent.result
-  const outer = sent.body as { code?: number; message?: string; msg?: string; data?: T } | null
+  const outer = sent.body as ResultBody<T> | null
   if (!outer || typeof outer !== "object") {
     return {
       status: "unavailable",
@@ -377,7 +319,27 @@ async function resultRequest<T>(path: string, options: RequestOptions = {}): Pro
     }
   }
   if (outer.code === undefined || outer.code === 200) {
-    return { status: "ok", data: (outer.data ?? null) as T, raw: outer }
+    const raw = outer.data
+    if (isLegacyEnvelope<T>(raw)) {
+      if (raw.outcome === "ok") {
+        return { status: "ok", data: (raw.data ?? null) as T, meta: raw.meta ?? outer.meta, raw }
+      }
+      const code = raw.error?.code ?? (raw.outcome === "not_implemented" ? "E_NOT_IMPLEMENTED" : "E_INTERNAL")
+      return {
+        status:
+          raw.outcome === "not_implemented"
+            ? "not_implemented"
+            : raw.outcome === "unavailable"
+              ? "unavailable"
+              : statusOfOntologyCode(code),
+        code,
+        message: raw.error?.message || `${options.method ?? "GET"} ${path} 返回 ${raw.outcome}`,
+        retryable: Boolean(raw.retryable),
+        meta: raw.meta,
+        raw,
+      }
+    }
+    return { status: "ok", data: (raw ?? null) as T, meta: outer.meta, raw: outer }
   }
   const status = statusOfHttp(outer.code)
   return {
@@ -387,6 +349,11 @@ async function resultRequest<T>(path: string, options: RequestOptions = {}): Pro
     retryable: status === "unavailable" || outer.code >= 500,
     raw: outer,
   }
+}
+
+/** 历史命名；v2 接口现已统一为 `Result<T>`。 */
+function ontologyRequest<T>(path: string, options: RequestOptions = {}): Promise<OntologyResult<T>> {
+  return resultRequest<T>(path, options)
 }
 
 // ── 只读图查询 ──────────────────────────────────────────────────────
@@ -464,7 +431,7 @@ export async function resolveTerm(params: {
   if (!outer || typeof outer !== "object") {
     return { status: "unavailable", code: "E_UNAVAILABLE", message: `GET ${path} 响应不是 JSON 信封`, retryable: true }
   }
-  // 后端返回 Result<OntologyResponse<VO>>；兼容历史直出 VO 的形态。
+  // 后端返回 Result<VO>；兼容历史内层信封形态。
   const raw = outer.data
   const data =
     isTermResolveVO(raw) || !raw || typeof raw !== "object"
@@ -499,7 +466,7 @@ function isTermResolveVO(value: unknown): value is TermResolveVO {
 // 生成管线（snapshots/generations）已下线：读面改为「生命周期清单」口径——
 // G1 /publish/current 钉 publishVersion，G3 /assets 按类型读发布版（库表也走 SourceEntity，
 // 字段通过 relations.hasField 逐资产读），G2 业务域/业务过程/术语走关系表糖接口。这些端点与其余
-// ontology 接口一致，统一返回 Result<OntologyResponse<T>>，走 ontologyRequest 解内层信封。
+// ontology 接口一致，统一返回 Result<T>（meta 可选）。
 // G4 需求是本文件第二个写面：POST /requirements 收整份需求文档，后端异步生成
 // 指标/清洗/质检 proposal（approval 待签核）；agent 只做「推送文档」的中继，
 // 签核与生效由用户在平台完成，agent 不代为签核。
@@ -605,8 +572,6 @@ export type SearchResultVO = {
   hits: SearchHitVO[]
   /** AND 无结果时降级为 OR 才命中。 */
   relaxed: boolean
-  tokenizerVersion: number
-  rankingVersion: number
 }
 
 export type SearchParams = {
@@ -641,6 +606,10 @@ export type ReasoningIntent =
   | "impact-analysis"
   | "metric-lineage"
   | "constraint-closure"
+  /** 问数扩展（N5）：实体 → 承载表 / 子类闭包。 */
+  | "class-hierarchy"
+  /** 问数扩展（N5）：维度字面值 → 枚举个体。 */
+  | "value-resolution"
 
 export type ReasoningInferenceVO = {
   /** 实体 id（与 /assets 的 assetId 同形）。 */
@@ -1220,4 +1189,314 @@ export function getRequirement(id: number): Promise<OntologyResult<RequirementVO
 /** 生成产物清单（三类 proposal approval 的定位信息，可在平台签核页追踪）。 */
 export function listRequirementArtifacts(id: number): Promise<OntologyResult<RequirementArtifactVO[]>> {
   return ontologyRequest<RequirementArtifactVO[]>(`${V2}/requirements/${encodeURIComponent(String(id))}/artifacts`)
+}
+
+// ── 问数（agentkit/qa）：语义上下文 / 只读查询面 / 业务 Schema 头 ───────
+//
+// 契约见 dataforge-server/docs/qa-agent-design.md：
+// - N1 semantic/context：一次取回指标口径 + 实体物理表/属性/枚举 + 关系 join；
+// - N2 query/targets：当前用户可见的数据源与表（含 permitted/denyReason）；
+// - N3 query/validate：静态校验（不执行）；N4 query/run：只读执行。
+// 所有接口统一 Result<T>；调用方按 status/code 决定是否继续。
+
+export type SemanticComputationVO = {
+  /** agg=单列聚合；derived/expr=表达式；unknown=口径缺失。 */
+  kind: "agg" | "derived" | "expr" | "unknown" | string
+  /** kind=agg 的聚合函数（payload.computation.fn，不是 agg）。 */
+  fn?: string | null
+  formula?: string | null
+  operands?: JsonObject | null
+  /** agg 叶子的内联来源字段；缺省回落到 relations.fromField。 */
+  fromField?: string[] | string | null
+  /** expr 跨表关联路径（结构化或自由文本）。 */
+  joinPath?: JsonObject | string | null
+  /** 除法除零语义。 */
+  nullHandling?: string | null
+}
+
+export type SemanticTimeBindingVO = {
+  eventTimeField?: string | null
+  grain?: string | null
+  timeFieldSource?: string | null
+  timezone?: string | null
+  window?: JsonObject | null
+  /** 由 eventTimeField 推导的分区字段；无法判定时为 null。 */
+  partitionField?: string | null
+  [key: string]: unknown
+}
+
+export type SemanticMetricVO = {
+  assetId: string
+  metricCode: string
+  name: string
+  /** 口径原文，禁止改写。 */
+  caliber: string
+  unit?: string | null
+  indicatorKind?: string | null
+  additivity?: string | null
+  computation: SemanticComputationVO
+  timeBinding: SemanticTimeBindingVO
+  /** cluster.db.table */
+  sourceTables: string[]
+  sourceFields: Array<{ table: string; column: string; fieldAssetId?: string }>
+  dimensionCodes: string[]
+}
+
+export type SemanticEntityAttributeVO = {
+  code?: string
+  name?: string
+  type?: string | null
+  required?: boolean
+  source?: { database?: string | null; table?: string | null; column?: string | null }
+}
+
+export type SemanticEntityVO = {
+  entityCode: string
+  name?: string | null
+  abstract?: boolean
+  subClassOf?: string[]
+  enumIndividuals?: Array<{ code?: string; label?: string; aliases?: string[]; [key: string]: unknown }>
+  domainCodes?: string[]
+  physical: { tables: string[]; primaryKey?: string[] }
+  attributes?: SemanticEntityAttributeVO[]
+}
+
+export type SemanticJoinVO = {
+  status: "RESOLVED" | "UNRESOLVED" | string
+  issue?: "NO_EVIDENCE" | "NO_FK_METADATA" | "AMBIGUOUS_TARGET" | string
+  fromTable?: string
+  fromColumns?: string[]
+  toTable?: string
+  toColumns?: string[]
+}
+
+export type SemanticRelationVO = {
+  relationCode: string
+  fromEntity?: string | null
+  toEntity?: string | null
+  cardinality?: string | null
+  inverseOf?: string | null
+  optional?: boolean
+  join: SemanticJoinVO
+}
+
+export type SemanticContextVO = {
+  publishVersion: number
+  schemaVersion: string
+  checksum?: string
+  metrics: SemanticMetricVO[]
+  entities: SemanticEntityVO[]
+  relations: SemanticRelationVO[]
+  /** 必须显式登记「指标未登记 / join 未解析 / 枚举缺失」。 */
+  warnings: string[]
+}
+
+export type SemanticContextParams = {
+  publishVersion: number
+  metricCodes?: string[]
+  entityCodes?: string[]
+  /** 用户原词；只做命中提示，不替代检索。 */
+  terms?: string[]
+  include?: Array<"metric" | "entity" | "relation" | "enum">
+  limit?: number
+}
+
+/** N1：问数上下文包（指标口径 + 实体 + 关系 + 枚举）。 */
+export function semanticContext(params: SemanticContextParams): Promise<OntologyResult<SemanticContextVO>> {
+  return ontologyRequest<SemanticContextVO>(`${V2}/semantic/context`, {
+    method: "POST",
+    body: {
+      publishVersion: params.publishVersion,
+      ...(params.metricCodes?.length ? { metricCodes: params.metricCodes } : {}),
+      ...(params.entityCodes?.length ? { entityCodes: params.entityCodes } : {}),
+      ...(params.terms?.length ? { terms: params.terms } : {}),
+      ...(params.include?.length ? { include: params.include } : {}),
+      ...(params.limit !== undefined ? { limit: params.limit } : {}),
+    },
+  })
+}
+
+export type QueryTargetTableVO = {
+  /** cluster.db.table */
+  physicalId: string
+  assetId: string
+  permitted: boolean
+  sensitivityLevel?: string | null
+  denyReason?: string | null
+}
+
+export type QueryTargetVO = {
+  datasourceId: number
+  name: string
+  /** MYSQL / HIVE 等 */
+  type: string
+  dialect?: string | null
+  tables: QueryTargetTableVO[]
+}
+
+export type QueryTargetsVO = {
+  targets: QueryTargetVO[]
+}
+
+/** N2：可查询数据源与表（权限过滤；不返回连接串/账号）。 */
+export function queryTargets(params: {
+  publishVersion: number
+  datasourceId?: number
+}): Promise<OntologyResult<QueryTargetsVO>> {
+  return ontologyRequest<QueryTargetsVO>(`${V2}/query/targets`, {
+    query: {
+      publishVersion: params.publishVersion,
+      datasourceId: params.datasourceId,
+    },
+  })
+}
+
+export type QueryValidationErrorVO = {
+  code: string
+  message: string
+  position?: number | null
+}
+
+export type QueryValidationVO = {
+  valid: boolean
+  /** 非 SELECT/WITH 时为 false，且 valid=false。 */
+  readOnly: boolean
+  normalizedSql?: string | null
+  errors: QueryValidationErrorVO[]
+  warnings: string[]
+  referencedTables: string[]
+  referencedColumns: string[]
+}
+
+/** N3：SQL 静态校验（不执行、不建连接）。 */
+export function validateQuery(params: {
+  publishVersion: number
+  datasourceId: number
+  sql: string
+  dialect?: string | null
+  maxRows?: number
+}): Promise<OntologyResult<QueryValidationVO>> {
+  return ontologyRequest<QueryValidationVO>(`${V2}/query/validate`, {
+    method: "POST",
+    body: {
+      publishVersion: params.publishVersion,
+      datasourceId: params.datasourceId,
+      sql: params.sql,
+      ...(params.dialect ? { dialect: params.dialect } : {}),
+      ...(params.maxRows !== undefined ? { maxRows: params.maxRows } : {}),
+    },
+  })
+}
+
+export type QueryResultColumnVO = {
+  name: string
+  type?: string | null
+  /** 敏感列是否已掩码。 */
+  masked?: boolean
+}
+
+export type QueryResultVO = {
+  queryId: string
+  datasourceId: number
+  columns: QueryResultColumnVO[]
+  rows: Array<Record<string, unknown>>
+  rowCount: number
+  /** true=达到 maxRows 被截断。 */
+  truncated: boolean
+  elapsedMs: number
+  executedAt?: string
+  warnings?: string[]
+}
+
+/** N4：只读执行（行数/超时/敏感列/审计由后端强制）。 */
+export function runQuery(params: {
+  publishVersion: number
+  datasourceId: number
+  sql: string
+  maxRows?: number
+  timeoutMs?: number
+  queryId?: string | null
+  traceId?: string | null
+}): Promise<OntologyResult<QueryResultVO>> {
+  return ontologyRequest<QueryResultVO>(`${V2}/query/run`, {
+    method: "POST",
+    body: {
+      publishVersion: params.publishVersion,
+      datasourceId: params.datasourceId,
+      sql: params.sql,
+      ...(params.maxRows !== undefined ? { maxRows: params.maxRows } : {}),
+      ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
+      ...(params.queryId ? { queryId: params.queryId } : {}),
+      ...(params.traceId ? { traceId: params.traceId } : {}),
+    },
+  })
+}
+
+// ── R6/R9：业务 Schema 头信息与 SHACL 基数校验（qa-scope 预检）──────────
+
+export type BusinessSchemaRelationVO = {
+  relationCode: string
+  fromEntity?: string | null
+  toEntity?: string | null
+  cardinality?: string | null
+  join: SemanticJoinVO
+}
+
+export type BusinessSchemaVO = {
+  schemaVersion?: string
+  sourcePublishVersion?: number
+  domains?: Array<{ domainCode?: string; name?: string }>
+  entities?: Array<{
+    entityCode: string
+    name?: string
+    physical?: { tables?: string[]; primaryKey?: string[] }
+  }>
+  relations?: BusinessSchemaRelationVO[]
+}
+
+export type BusinessSchemaReleaseVO = {
+  schemaVersion: string
+  sourcePublishVersion: number
+  builderVersion?: string
+  checksum?: string
+  status: "READY" | "FAILED" | string
+  errorMessage?: string | null
+  generatedAt?: string | null
+  /** 列表接口为 null。 */
+  schema?: BusinessSchemaVO | null
+}
+
+/** R6：指定发布版的业务 Schema（qa-scope 只读头信息）。 */
+export function getBusinessSchemaRelease(
+  publishVersion: number,
+): Promise<OntologyResult<BusinessSchemaReleaseVO>> {
+  return ontologyRequest<BusinessSchemaReleaseVO>(
+    `${V2}/business-schema/releases/${encodeURIComponent(String(publishVersion))}`,
+  )
+}
+
+export type BusinessSchemaCardinalityVO = {
+  schemaVersion: string
+  publishVersion: number
+  entityCount: number
+  relationCount: number
+  violationCount: number
+  violations: Array<{
+    shapeId: string
+    focusNode: string
+    path?: string | null
+    severity?: string | null
+    message: string
+    sourceConstraintComponent?: string | null
+    value?: string | null
+  }>
+}
+
+/** R9：SHACL 基数校验（违规只作预检 warning，不阻断问数）。 */
+export function getBusinessSchemaCardinality(
+  publishVersion: number,
+): Promise<OntologyResult<BusinessSchemaCardinalityVO>> {
+  return ontologyRequest<BusinessSchemaCardinalityVO>(
+    `${V2}/business-schema/releases/${encodeURIComponent(String(publishVersion))}/cardinality-check`,
+  )
 }

@@ -19,7 +19,7 @@ function reply(body: unknown, status = 200) {
 }
 
 function envelope<T>(data: T, extra: Record<string, unknown> = {}) {
-  return { code: 200, message: "ok", data: { outcome: "ok", retryable: false, data, meta: { publishVersion: 7, currentPublishVersion: 7, stale: false, warnings: [], elapsedMs: 1 }, ...extra } }
+  return { code: 200, message: "ok", data, meta: { publishVersion: 7, currentPublishVersion: 7, stale: false, warnings: [], elapsedMs: 1 }, ...extra }
 }
 
 afterEach(() => {

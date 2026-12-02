@@ -23,7 +23,7 @@ let ApiError: new (message: string, code: number, data?: unknown) => Error & { c
 
 const json = (body: unknown): Response => new Response(JSON.stringify(body), { status: 200, statusText: 'OK' });
 /** 统一信封：ontology 接口均为 Result<OntologyEnvelope<T>>。 */
-const env = <T>(data: T) => ({ outcome: 'ok' as const, retryable: false, data, error: null, meta: null });
+const env = <T>(data: T) => ({ code: 200, message: 'ok', data, meta: null });
 const apiCalls = (): FetchCall[] => calls.filter(call => !call.url.endsWith(PROBE_PATH));
 const lastCall = (): FetchCall => apiCalls()[apiCalls().length - 1];
 const bodyOf = (call: FetchCall): Record<string, unknown> => JSON.parse(String(call.init.body));
@@ -59,7 +59,7 @@ describe('requirementApi', () => {
   before(async () => {
     storage.set('dataforge_api_host', HOST);
     storage.set('auth_token', 'tok-req');
-    responder = async () => json({ code: 200, message: 'ok', data: env(requirement) });
+    responder = async () => json(env(requirement));
     globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
       const url = String(input);
       calls.push({ url, init: init ?? {} });
@@ -103,7 +103,7 @@ describe('requirementApi', () => {
 
   test('详情：GET /api/ontology/v2/requirements/{id}，不缓存', async () => {
     responder = async () =>
-      json({ code: 200, message: 'ok', data: env({ ...requirement, status: 'generated', artifactApprovals: [11, 12, 13] }) });
+      json(env({ ...requirement, status: 'generated', artifactApprovals: [11, 12, 13] }));
 
     const response = await requirementApi.detail(101);
 

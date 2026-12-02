@@ -5,6 +5,7 @@
  * - 资产读面：`/api/ontology/v2/assets`（清单/详情），按发布版 `publishVersion` 读取；
  * - 发布状态：`/api/ontology/v2/publish/current`、`/api/ontology/v2/publish/**`（外层 Result，无内层信封）；
  * - 模式版本：`/api/ontology/v2/schema-releases/latest`（与 v1 同构）。
+ * - 统一信封：`{ code, message, data, meta? }`，不再有内层 `outcome`。
  *
  * v1 的 dataset-snapshots 已下线：`DatasetSnapshotService` 被删除，读方以发布版为唯一版本口径。
  */
@@ -12,7 +13,7 @@
 import { envelopeRequest, resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
 
-export type { OntologyEnvelope, OntologyMeta, OntologyError } from './envelope';
+export type { OntologyMeta, OntologyError } from './envelope';
 
 export interface PageVO<T> {
   records: T[];

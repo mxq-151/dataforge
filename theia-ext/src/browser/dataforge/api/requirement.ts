@@ -2,7 +2,7 @@
  * G4 需求 API：把需求文档交给 dataforge-server，创建需求并触发后端异步生成。
  *
  * 后端契约（需求接口 §G4，对应设计文档已随后端仓库移除）：
- * - 统一响应 `Result<OntologyEnvelope<T>>`，本模块的 `envelopeRequest` 已拆出内层 data；
+ * - 统一响应 `Result<T>`，本模块的 `envelopeRequest` 已拆出 data；
  * - POST /ontology/v2/requirements  { title, document, attachments?, acceptanceCriteria? }
  *   → data=RequirementVO；status=generating 即受理成功，生成失败回 failed 并记 errorMessage；
  * - GET  /ontology/v2/requirements/{id} → data=RequirementVO（轮询 status / artifactApprovals）。
