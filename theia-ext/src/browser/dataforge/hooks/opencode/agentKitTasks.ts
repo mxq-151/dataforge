@@ -173,7 +173,7 @@ export async function validateAgentKitTaskInput(
 
   const parsed = parseRequirementInput(rawArgs);
 
-  // 需求文档编写：首行业务名 + 其余需求描述；业务名可省略，由 req-dataset 生成占位名。
+  // 需求文档编写：首行业务名 + 其余需求描述；业务名可省略，缺省时使用占位名。
   if (task.id === AGENTKIT_TASK_IDS.REQ_DOC) {
     const rawFirst = normalizeBusinessName(parsed.businessName, task.artifactSuffix);
     // 首行是整句指令/含标点/明显写作意图时，不作为业务名，整段进 requestText。

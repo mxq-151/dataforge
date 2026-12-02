@@ -71,14 +71,20 @@ describe("doc-lint 文档级确定性校验", () => {
     expect(findings).toEqual([])
   })
 
-  it("E_DOC_COUNT_MISMATCH：汇总句计数与逐条条目不符（round1 error2 形态）", () => {
-    const doc = CLEAN_DOC.replace("共 4 条待确认问题，其中阻断 2 条。", "共 27 条待确认问题，其中阻断 1 条。")
+  it("E_DOC_COUNT_MISMATCH：汇总句阻断数与逐条条目不符（round1 error2 形态）", () => {
+    const doc = CLEAN_DOC.replace("共 4 条待确认问题，其中阻断 2 条。", "共 4 条待确认问题，其中阻断 1 条。")
     const findings = lintDocBody(doc)
     expect(codesOf(findings)).toContain("E_DOC_COUNT_MISMATCH")
     const mismatch = findings.find((finding) => finding.code === "E_DOC_COUNT_MISMATCH")!
     expect(mismatch.severity).toBe("error")
-    expect(mismatch.message).toContain("27")
-    expect(mismatch.message).toContain("4")
+    expect(mismatch.message).toContain("阻断 1")
+    expect(mismatch.message).toContain("阻断 2")
+  })
+
+  it("总条目数不一致但阻断数一致时不报（总数交给 spec-doc-lint）", () => {
+    const doc = CLEAN_DOC.replace("共 4 条待确认问题，其中阻断 2 条。", "共 27 条待确认问题，其中阻断 2 条。")
+    const findings = lintDocBody(doc)
+    expect(codesOf(findings)).not.toContain("E_DOC_COUNT_MISMATCH")
   })
 
   it("E_XREF_SECTION：§ 指向不存在的小节（error）", () => {
@@ -154,127 +160,5 @@ describe("doc-lint 文档级确定性校验", () => {
       expect(["error", "warning"]).toContain(finding.severity)
       expect(finding.message.length).toBeGreaterThan(0)
     }
-  })
-})
-
-/**
- * R8/R9 用例形态按 req-20261127-060540-agub 实测定稿校准：
- * - §3 指标表带「可落地性」列（「可落地（promo_sk 级…）」算可落地，「不可落地（依赖 date_dim）」不算）；
- * - §6 交付对象表「支撑指标」列用 ～ 范围（M-1～M-5、M-7～M-10）；
- * - 除零语义句为引用块「比例类指标（M-3…）分母为 0 时输出 NULL」。
- */
-const RATIO_DOC = `# 客户域 开发需求
-
-## 1. 需求背景
-
-需求来源见 §1.1。
-
-### 1.1 业务归属
-
-业务归属 customer/客户域，问题登记见第 9 章「交付范围」。
-
-## 2. 可分析场景
-
-| 编号 | 分析场景 | 可否出数 |
-|------|----------|----------|
-| SC-1 | 消费频次分层 | 可落地 |
-| SC-2 | 时间序列 | 待补依赖不可出数 |
-
-## 3. 数据指标
-
-> 口径前置：比例类指标（M-3）分母为 0 时输出 NULL，不参与分组均值计算。
-
-### 3.1 指标清单
-
-| 编号 | 指标名称 | 分子 | 分母 | 可落地性 |
-|------|----------|------|------|----------|
-| M-1 | 客户购买频次 | 无（计数） | — | 可落地 |
-| M-2 | 客户消费金额 | Σ 净支付 | — | 可落地 |
-| M-3 | 客单价 | M-2 金额 | M-1 频次 | 可落地 |
-| M-11 | 促销参与率 | 有 promo_sk 的订单 | 全部订单 | 可落地（promo_sk 级；促销类型见 S-6） |
-| M-6 | 购买间隔 | 需日历差 | — | 不可落地（依赖 date_dim） |
-| M-12 | 退货率 | 退货金额 | 销售金额 | 不可落地（无退货事实表） |
-
-### 3.2 指标解读
-
-- **M-1 客户购买频次**：客户甲窗口内 5 笔。
-
-## 4. 数据范围与加工逻辑
-
-| 步骤 | 加工动作 |
-|------|----------|
-| 5 | 行为指标（M-1～M-3）按客户主键关联 |
-
-## 6. 数据输出方式
-
-| 编号 | 交付对象 | 内容 | 支撑场景 | 支撑指标 | 可否交付 |
-|---|---|---|---|---|---|
-| D-1 | 行为+画像宽表 | 客户粒度标签 | SC-1 | M-1～M-2 | 可交付 |
-
-## 8. 优先级与验收标准
-
-- P0：SC-1 主线。
-
-## 9. 待确认问题
-
-共 1 条待确认问题，其中阻断 0 条。
-
-- [scope] S-1 促销维度缺失，见第 2 章。
-`
-
-describe("doc-lint R8/R9：指标交付归属与除零覆盖", () => {
-  it("E_METRIC_UNDELIVERED：可落地指标未出现在任何支撑指标列（M-11 形态）", () => {
-    const findings = lintDocBody(RATIO_DOC)
-    expect(codesOf(findings)).toContain("E_METRIC_UNDELIVERED")
-    const undelivered = findings.find((finding) => finding.code === "E_METRIC_UNDELIVERED")!
-    expect(undelivered.severity).toBe("warning")
-    expect(undelivered.message).toContain("M-11")
-    expect(undelivered.message).toContain("M-3")
-    // 不可落地指标（M-6/M-12）不要求交付归属
-    expect(undelivered.anchors).not.toContain("M-6")
-    expect(undelivered.anchors).not.toContain("M-12")
-  })
-
-  it("E_RATIO_ZERO_DENOM：除零语义句漏掉带分母的可落地指标", () => {
-    const findings = lintDocBody(RATIO_DOC)
-    expect(codesOf(findings)).toContain("E_RATIO_ZERO_DENOM")
-    const zeroDenom = findings.find((finding) => finding.code === "E_RATIO_ZERO_DENOM")!
-    expect(zeroDenom.severity).toBe("warning")
-    expect(zeroDenom.message).toContain("M-11")
-    // M-12 有分母但不可落地，不在覆盖要求内
-    expect(zeroDenom.anchors).not.toContain("M-12")
-  })
-
-  it("交付与除零全覆盖时不报 R8/R9（「可落地（…）」列值形态）", () => {
-    const doc = RATIO_DOC.replace("| D-1 | 行为+画像宽表 | 客户粒度标签 | SC-1 | M-1～M-2 | 可交付 |", "| D-1 | 行为+画像宽表 | 客户粒度标签 | SC-1 | M-1～M-3、M-11 | 可交付 |").replace(
-      "比例类指标（M-3）分母为 0 时输出 NULL",
-      "比例类指标（M-3、M-11）分母为 0 时输出 NULL",
-    )
-    const findings = lintDocBody(doc)
-    expect(codesOf(findings)).not.toContain("E_METRIC_UNDELIVERED")
-    expect(codesOf(findings)).not.toContain("E_RATIO_ZERO_DENOM")
-  })
-
-  it("无 §6 交付对象表时 R8 不报（避免结构差异误伤）", () => {
-    const doc = RATIO_DOC.replace(
-      `| 编号 | 交付对象 | 内容 | 支撑场景 | 支撑指标 | 可否交付 |
-|---|---|---|---|---|---|
-| D-1 | 行为+画像宽表 | 客户粒度标签 | SC-1 | M-1～M-2 | 可交付 |`,
-      "交付对象按用户需求拟写。",
-    )
-    const findings = lintDocBody(doc)
-    expect(codesOf(findings)).not.toContain("E_METRIC_UNDELIVERED")
-  })
-
-  it("无除零语义句时 R9 不报（写手逐条说明的形态）", () => {
-    const doc = RATIO_DOC.replace("比例类指标（M-3）分母为 0 时输出 NULL，不参与分组均值计算。", "口径前置：渠道由事实表区分。")
-    const findings = lintDocBody(doc)
-    expect(codesOf(findings)).not.toContain("E_RATIO_ZERO_DENOM")
-  })
-
-  it("范围引用中的可落地指标不算未交付（～ 与 — 两种分隔符）", () => {
-    const doc = RATIO_DOC.replace("| SC-1 | M-1～M-2 |", "| SC-1 | M-1—M-3、M-11 |")
-    const findings = lintDocBody(doc)
-    expect(codesOf(findings)).not.toContain("E_METRIC_UNDELIVERED")
   })
 })

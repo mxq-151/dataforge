@@ -11,7 +11,7 @@ export interface DeliveryMapDialogProps {
 
 const COLUMNS = ['指标短名', '域码', '口径公式', '单位', '时间字段'];
 
-/** 只读交付映射弹层：数据全部来自 handoff.json v2 的按域指针。 */
+/** 只读交付映射弹层：数据来自 handoff.json（v3 单文档指针，兼容 v2 按域指针）。 */
 export const DeliveryMapDialog: React.FC<DeliveryMapDialogProps> = ({ view, loading, error, onClose, onReload }) => {
   const [active, setActive] = React.useState(0);
   const domains: DeliveryDomainView[] = view?.domains ?? [];

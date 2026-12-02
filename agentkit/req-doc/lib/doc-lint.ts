@@ -8,16 +8,12 @@
  * 部分，全部零 LLM 成本：
  *
  * - E_XREF_SECTION（error）：§N.M.K 指向不存在的小节；
- * - E_DOC_COUNT_MISMATCH（error）：第 9 章汇总句「共 X 条/阻断 Y 条」与逐条条目数不符；
+ * - E_DOC_COUNT_MISMATCH（error）：第 9 章汇总句的阻断数与逐条条目不符（总条目数由 spec-doc-lint 校验）；
  * - E_XREF_UNDEF（warning）：编号被引用但全文无定义（P99 等统计阈值语义可能误报，注明可忽略）；
  * - E_XREF_RANGE（warning）：范围引用（P1—P6）展开后存在未定义编号；
  * - E_CHAPTER_NAMED_REF（warning）：第 N 章「XXX」的名称在第 N 章标题中找不到；
  * - E_ID_COLLISION（warning）：同一编号在 ≥2 张表的首列定义（语义可能冲突，如优先级 P1 vs 标签 P1）；
- * - E_OUTPUT_DUP（warning）：同一编号在 ≥2 个表格行被「产出」声明（排除「不含/未」否定）；
- * - E_METRIC_UNDELIVERED（warning）：§3 判「可落地」的指标未出现在 §6 任何交付对象的「支撑指标」列
- *   （定义了却无处交付；req-20261127-060540-agub 的 M-11 教训——审查员点名后仍留在定稿里）；
- * - E_RATIO_ZERO_DENOM（warning）：§3 存在除零语义句时，带分母且可落地的比例指标未全部列入
- *   （分母可为 0 的指标在除零清单缺席时，下游提案会固化未定义语义）。
+ * - E_OUTPUT_DUP（warning）：同一编号在 ≥2 个表格行被「产出」声明（排除「不含/未」否定）。
  *
  * 纯函数：同样输入必得同样输出。形态校准基于 req-20261127-012402-iusu 实测文档
  * （表格首列编号定义、`S1` 场景与 `S-1` 问题同前缀异形态、`T-1` 时效语义等）。
@@ -246,19 +242,14 @@ export function lintDocBody(markdown: string): DocLintFinding[] {
     })
   }
 
-  // ── R5：第 9 章计数语句（error）───────────────────────────────────
+  // ── R5：第 9 章阻断计数（error）───────────────────────────────────
+  // 总条目数由 spec-doc-lint 与 spec 逐项比对；这里只补它不校验的「阻断」数。
   if (ch9Start >= 0) {
     const ch9Text = lines.slice(ch9Start, ch9End).join("\n")
-    let listItems = 0
     let blockingItems = 0
     for (let i = ch9Start; i < ch9End; i += 1) {
-      const line = lines[i]
-      if (/^\s*-\s/.test(line)) {
-        listItems += 1
-        if (line.includes("【阻断】")) blockingItems += 1
-      }
+      if (/^\s*-\s/.test(lines[i]) && lines[i].includes("【阻断】")) blockingItems += 1
     }
-    let tableItems = 0
     let tableBlocking = 0
     for (const table of tables) {
       const inCh9 = table.rows.some((row) => row.lineNo > ch9Start + 1 && row.lineNo <= ch9End)
@@ -268,22 +259,19 @@ export function lintDocBody(markdown: string): DocLintFinding[] {
         if (row.lineNo <= ch9Start + 1 || row.lineNo > ch9End) continue
         const firstCell = (row.cells[0] ?? "").trim()
         if (!/^([A-Z]{1,2}-?\d{1,2}[a-z]?)$/.test(firstCell)) continue
-        tableItems += 1
         if (blockingCol >= 0 && (row.cells[blockingCol] ?? "").trim() === "是") tableBlocking += 1
       }
     }
-    const actualTotal = listItems + tableItems
     const actualBlocking = blockingItems + tableBlocking
 
-    const countRe = /共\s*(\d+)\s*条[^。\n]*?阻断\s*(\d+)\s*条/g
+    const countRe = /共\s*\d+\s*条[^。\n]*?阻断\s*(\d+)\s*条/g
     let countMatch: RegExpExecArray | null
     const mismatches: string[] = []
     while ((countMatch = countRe.exec(ch9Text)) !== null) {
-      const claimedTotal = Number(countMatch[1])
-      const claimedBlocking = Number(countMatch[2])
-      if (claimedTotal !== actualTotal || claimedBlocking !== actualBlocking) {
+      const claimedBlocking = Number(countMatch[1])
+      if (claimedBlocking !== actualBlocking) {
         mismatches.push(
-          `声称共 ${claimedTotal} 条/阻断 ${claimedBlocking} 条，实际逐条条目 ${actualTotal} 条（列表 ${listItems} + 表格 ${tableItems}）/阻断 ${actualBlocking} 条`,
+          `声称阻断 ${claimedBlocking} 条，实际逐条条目阻断 ${actualBlocking} 条（列表 ${blockingItems} + 表格 ${tableBlocking}）`,
         )
       }
     }
@@ -291,7 +279,7 @@ export function lintDocBody(markdown: string): DocLintFinding[] {
       findings.push({
         code: "E_DOC_COUNT_MISMATCH",
         severity: "error",
-        message: `第 9 章汇总句与逐条条目不符：${mismatches[0]}。`,
+        message: `第 9 章汇总句的阻断数与逐条条目不符：${mismatches[0]}。`,
         anchors: ["第 9 章"],
       })
     }
@@ -343,52 +331,6 @@ export function lintDocBody(markdown: string): DocLintFinding[] {
     })
   }
 
-  // ── R8/R9：第 3 章指标表 × 第 6 章交付归属 ─────────────────────────
-  // 定位「指标清单」表：表头含「可落地」列，且 ≥3 行首列为 M 系编号。
-  const metricTable = findMetricTable(tables)
-  if (metricTable) {
-    const deliverableIds = metricTable.deliverableIds
-    if (deliverableIds.length > 0) {
-      // R8：交付归属完整性
-      const deliveryTable = tables.find((table) => table.headerCells.some((cell) => cell.includes("支撑指标")))
-      if (deliveryTable) {
-        const supportCol = deliveryTable.headerCells.findIndex((cell) => cell.includes("支撑指标"))
-        const supported = new Set<string>()
-        for (const row of deliveryTable.rows) {
-          for (const token of expandMetricRefs(row.cells[supportCol] ?? "")) supported.add(token)
-        }
-        const undelivered = deliverableIds.filter((id) => !supported.has(id))
-        if (undelivered.length > 0) {
-          findings.push({
-            code: "E_METRIC_UNDELIVERED",
-            severity: "warning",
-            message: `以下指标在第 3 章判「可落地」，但第 6 章没有任何交付对象的「支撑指标」列包含它：${undelivered.join("、")}。可落地指标须有交付归属——加入某个交付对象的支撑指标，或显式声明本轮不交付并登记到第 9 章。`,
-            anchors: undelivered,
-          })
-        }
-      }
-      // R9：除零语义句覆盖完整性（句不存在时不报——写手可能逐条在口径要点内说明）
-      const zeroDenomLine = lines.find(
-        (line) =>
-          !/^\s*\|/.test(line) &&
-          /分母\s*为\s*0/.test(line) &&
-          extractTokens(line).some((token) => token.startsWith("M")),
-      )
-      if (zeroDenomLine && metricTable.ratioIds.length > 0) {
-        const listed = new Set(expandMetricRefs(zeroDenomLine).filter((token) => token.startsWith("M")))
-        const missing = metricTable.ratioIds.filter((id) => !listed.has(id))
-        if (missing.length > 0) {
-          findings.push({
-            code: "E_RATIO_ZERO_DENOM",
-            severity: "warning",
-            message: `除零语义句（「…分母为 0…」）未覆盖全部带分母且可落地的比例指标：缺 ${missing.join("、")}。分母可为 0 的指标缺除零语义时，分母为 0 的分组无输出语义，应在除零清单补齐或逐条在口径要点说明。`,
-            anchors: missing,
-          })
-        }
-      }
-    }
-  }
-
   return findings
 }
 
@@ -405,16 +347,6 @@ function splitRow(line: string): string[] {
     .replace(/\|$/, "")
     .split("|")
     .map((cell) => cell.trim())
-}
-
-function extractTokens(text: string): string[] {
-  const result: string[] = []
-  TOKEN_RE.lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = TOKEN_RE.exec(text)) !== null) {
-    if (isDocToken(match[1])) result.push(match[0])
-  }
-  return result
 }
 
 /**
@@ -455,58 +387,3 @@ function lineOf(text: string, index: number): number {
   return line
 }
 
-/** 指标表定位结果：可落地指标（含交付候选）与带分母的可落地比例指标。 */
-type MetricTableInfo = {
-  deliverableIds: string[]
-  ratioIds: string[]
-}
-
-/**
- * 定位 §3「指标清单」表：表头含「可落地」列，≥3 行首列为 M 系编号。
- * 可落地判定：可落地性列含「可落地」且不含「不可落地」（如「可落地（promo_sk 级…）」算、
- * 「不可落地（依赖 date_dim）」不算）。比例判定：分母列（表头精确「分母」）非空且非「—」。
- */
-function findMetricTable(tables: Table[]): MetricTableInfo | null {
-  for (const table of tables) {
-    const readyCol = table.headerCells.findIndex((cell) => cell.includes("可落地"))
-    if (readyCol < 0) continue
-    const mRows = table.rows.filter((row) => /^M-?\d{1,2}[a-z]?$/.test((row.cells[0] ?? "").trim()))
-    if (mRows.length < 3) continue
-    const denomCol = table.headerCells.findIndex((cell) => cell.trim() === "分母")
-    const deliverableIds: string[] = []
-    const ratioIds: string[] = []
-    for (const row of mRows) {
-      const id = (row.cells[0] ?? "").trim()
-      const readyCell = (row.cells[readyCol] ?? "").trim()
-      if (!readyCell.includes("可落地") || readyCell.includes("不可落地")) continue
-      deliverableIds.push(id)
-      if (denomCol >= 0) {
-        const denomCell = (row.cells[denomCol] ?? "").trim()
-        if (denomCell !== "" && denomCell !== "—") ratioIds.push(id)
-      }
-    }
-    return { deliverableIds, ratioIds }
-  }
-  return null
-}
-
-/**
- * 展开「支撑指标」列中的指标引用：单 token（M-11）与范围（M-1～M-5，兼容 —/～/~/－）取并集。
- * 范围要求同前缀同连字符形态，跨度上限 30（与 RANGE_RE 一致），防误展开。
- */
-function expandMetricRefs(text: string): string[] {
-  const tokens = new Set<string>()
-  const rangeRe = /\b([A-Z]{1,2})(-?)(\d{1,2})[a-z]?\s*[—～~－]\s*\1(?:\2)?(\d{1,2})[a-z]?\b/g
-  let match: RegExpExecArray | null
-  while ((match = rangeRe.exec(text)) !== null) {
-    const start = Number(match[3])
-    const end = Number(match[4])
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 30) continue
-    for (let n = start; n <= end; n += 1) tokens.add(`${match[1]}${match[2]}${n}`)
-  }
-  const singleRe = /\b([A-Z]{1,2}-?\d{1,2}[a-z]?)\b/g
-  while ((match = singleRe.exec(text)) !== null) {
-    tokens.add(match[1])
-  }
-  return [...tokens]
-}

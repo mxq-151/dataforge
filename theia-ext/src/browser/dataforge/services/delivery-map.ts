@@ -1,8 +1,9 @@
 /**
- * 交付映射查看器：只读解析 req-doc 的 handoff.json v2 与各域 delivery-map.json。
+ * 交付映射查看器：只读解析 req-doc 的 handoff.json（v3 为主，兼容 v2）与 delivery-map.json。
  *
- * 数据来源固定为机器级 procs 的 req-doc/handoff.json，按域读取 handoff 里的
- * deliveryPath；不扫描 requirement-docs/，也不猜任何路径。
+ * 数据来源固定为机器级 procs 的 req-doc/handoff.json：v3 读
+ * `requirement.deliveryMapPath` / `requirement.businessName`；v2 读按域指针。
+ * 不扫描 requirement-docs/，也不猜任何路径。
  */
 export interface DeliveryMapDirEntry {
   name: string;
@@ -57,11 +58,19 @@ interface HandoffDomain {
   tableCount?: unknown;
 }
 
+interface HandoffRequirement {
+  businessName?: unknown;
+  domainCodes?: unknown;
+  docPath?: unknown;
+  deliveryMapPath?: unknown;
+}
+
 interface HandoffFile {
   version?: unknown;
   runId?: unknown;
   businessName?: unknown;
   domains?: unknown;
+  requirement?: unknown;
 }
 
 function trimSlash(value: string): string {
@@ -197,10 +206,27 @@ export async function loadDeliveryMapView(input: {
       domains: []
     };
   }
-  if (Number(handoff.version) < 2 || !Array.isArray(handoff.domains)) {
+  const version = Number(handoff.version);
+  const requirement = asRecord(handoff.requirement);
+
+  // v3：单文档单一交付映射，指针在 requirement 块内。
+  if (version >= 3 && requirement) {
+    return loadDeliveryMapV3(handoff as HandoffFile, requirement as HandoffRequirement, io);
+  }
+
+  // v2 及更早按主题域指针读取（旧包兼容）。
+  if (version < 2) {
     return {
       ok: false,
-      message: '交付指针版本过旧：当前查看器只支持 handoff.json v2（按主题域指针）。',
+      message: '交付指针版本过旧：当前查看器支持 handoff.json v2/v3。',
+      domains: []
+    };
+  }
+  if (!Array.isArray(handoff.domains)) {
+    return {
+      ok: false,
+      runId: textOf(handoff.runId),
+      message: 'handoff.json 结构无法识别：缺少 requirement（v3）或 domains（v2）指针。',
       domains: []
     };
   }
@@ -241,5 +267,61 @@ export async function loadDeliveryMapView(input: {
     runId: textOf(handoff.runId),
     businessName: textOf(handoff.businessName),
     domains
+  };
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/**
+ * v3：handoff 只有一个 requirement 块，交付映射是整份文档一份。
+ * 以 requirement.businessName 作为视图标题，不再依赖顶层 businessName 或 domains。
+ */
+async function loadDeliveryMapV3(
+  handoff: HandoffFile,
+  requirement: HandoffRequirement,
+  io: DeliveryMapIo
+): Promise<DeliveryMapView> {
+  const runId = textOf(handoff.runId);
+  const businessName = textOf(requirement.businessName);
+  const domainCodes = Array.isArray(requirement.domainCodes)
+    ? (requirement.domainCodes as unknown[]).map(textOf).filter(Boolean)
+    : [];
+  const deliveryPath = textOf(requirement.deliveryMapPath);
+  const docPath = textOf(requirement.docPath);
+  const name = businessName || '需求文档';
+  const code = domainCodes.join('、');
+  const dir = deliveryPath ? baseName(parentDir(deliveryPath)) : docPath ? baseName(parentDir(docPath)) : '';
+
+  const missing = (message: string): DeliveryMapView => ({
+    ok: false,
+    runId,
+    businessName,
+    domains: [{ name, code, dir, status: 'missing', message, metrics: [] }]
+  });
+
+  if (!deliveryPath) {
+    return missing('handoff.json 未登记交付映射路径（requirement.deliveryMapPath 为空）。');
+  }
+  const map = await readJson(io, deliveryPath);
+  if (!map) {
+    return missing(`交付映射文件缺失或无法解析：${deliveryPath}`);
+  }
+  const metrics = metricRows(map);
+  if (metrics.length === 0) {
+    return {
+      ok: false,
+      runId,
+      businessName,
+      domains: [{ name, code, dir, status: 'empty', message: '交付映射中没有指标口径。', metrics: [] }]
+    };
+  }
+  const tableCount = Array.isArray(map.tables) ? map.tables.length : undefined;
+  return {
+    ok: true,
+    runId,
+    businessName,
+    domains: [{ name, code, dir, tableCount, status: 'ok', metrics }]
   };
 }

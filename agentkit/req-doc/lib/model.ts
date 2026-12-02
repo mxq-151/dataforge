@@ -7,7 +7,7 @@
  * G2 业务域/术语。这里只做「投影」：所有取值都来自 loadModel 装载的清单；任何缺失用
  * gap 显式暴露，不编造。发布版号是 run 内部事实，视图层不持有，也不得渲染进文档。
  */
-import { asObject, bool, num, str } from "../../shared/lib/dataset"
+import { asObject, bool, str } from "../../shared/lib/dataset"
 import type { ForeignKeyModel, NarrativeAssetModel, OntologyModel, TableModel } from "./assets-load"
 import { normalizeCategory, type QuestionCategory } from "./constants"
 
@@ -838,19 +838,6 @@ export function buildDocView(model: OntologyModel, dirName: string): DocView {
     questions,
   }
   return { ...base, gaps: [...gapsOf(base), ...modelGaps(model)] }
-}
-
-/** 兼容旧导出名：审查/渲染层用到的展示名解析（新模型只剩表名/指标名可解析）。 */
-export function displayTargets(model: OntologyModel, ids: string[]): string[] {
-  const byId = new Map<string, string>()
-  for (const table of model.tables) byId.set(table.assetId, table.display)
-  for (const metric of model.metrics) byId.set(metric.assetId, metric.name)
-  return ids.map((id) => byId.get(id) ?? id)
-}
-
-/** 旧测试/工具兼容：字段序号读取。 */
-export function fieldOrdinal(value: unknown): number | undefined {
-  return num(value)
 }
 
 /** 精简视图里大数组的主动上限：避免精简体自身撞 8KB 收窄线后被框架把数组砍到 5 条。 */

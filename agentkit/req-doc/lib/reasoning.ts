@@ -173,11 +173,6 @@ export function countGrades(result: ReasoningResultVO): Record<InferenceGrade, n
   return counts
 }
 
-/** 可被文档引用的推理（高/中置信）。 */
-export function usableInferences(result: ReasoningResultVO): ReasoningInferenceVO[] {
-  return result.inferences.filter((item) => gradeInference(item) !== "low")
-}
-
 export function summarizeReasoning(result: ReasoningResultVO): {
   total: number
   grades: Record<InferenceGrade, number>
