@@ -10,11 +10,13 @@
 import React from 'react';
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   LayoutGrid,
   Loader2,
   PanelRight,
+  PenLine,
   Play,
   Plus,
   Rocket,
@@ -31,10 +33,11 @@ import { ontologyModelingApi } from '../../api/ontologyModeling';
 import type { DdlContext, ModelSpec, ModelingSession, ValidationIssue } from '../../api/ontologyModeling';
 import { planOntologyModelingBatches, runOntologyModeling } from '../../services/ontologyModelingAgent';
 import type { ModelingRunLog, OntologyModelingBatch, OntologyModelingStage } from '../../services/ontologyModelingAgent';
-import { addMissingEntitiesFromContext, autoLayout, emptyModelSpec, normalizeModelSpec } from './ontologyModelSpec';
+import { addMissingEntitiesFromContext, emptyModelSpec, normalizeModelSpec, radialLayout, uniqueRelationCount, CANVAS_RADIAL_OPTIONS } from './ontologyModelSpec';
 import ModelingCanvas from './ModelingCanvas';
 import ModelingInspector from './ModelingInspector';
 import ModelingRelationTable from './ModelingRelationTable';
+import ModelingReportView from './ModelingReportView';
 import ModelingRunLogPanel from './ModelingRunLogPanel';
 import type { ModelingLogEntry } from './ModelingRunLogPanel';
 import SessionLauncher from './SessionLauncher';
@@ -47,6 +50,7 @@ type Phase = 'idle' | 'creating' | 'planning' | 'generating' | 'saving' | 'valid
 type Selection = { kind: 'entity' | 'relation'; code: string } | null;
 
 const DRAFT_PREFIX = 'ontology-modeling:draft:';
+const LAYOUT_PREFIX = 'ontology-modeling:layout:';
 const LAST_SESSION_KEY = 'ontology-modeling:last-session';
 
 const nowTime = (): string => new Date().toLocaleTimeString('zh-CN', { hour12: false });
@@ -94,6 +98,53 @@ const writeDraft = (sessionId: number, model: ModelSpec): void => {
 const clearDraft = (sessionId: number): void => {
   try {
     window.localStorage.removeItem(`${DRAFT_PREFIX}${sessionId}`);
+  } catch {
+    // 忽略
+  }
+};
+
+type StoredPositions = Record<string, { x: number; y: number }>;
+
+const isStoredPoint = (value: unknown): value is { x: number; y: number } =>
+  typeof value === 'object' &&
+  value !== null &&
+  typeof (value as { x?: unknown }).x === 'number' &&
+  typeof (value as { y?: unknown }).y === 'number';
+
+/** 读取会话里用户手动拖过的节点位置；自动布局结果不入库，保证重开时只回显手动位置。 */
+const readLayout = (sessionId: number): StoredPositions => {
+  try {
+    const raw = window.localStorage.getItem(`${LAYOUT_PREFIX}${sessionId}`);
+    if (!raw) {
+      return {};
+    }
+    const parsed = JSON.parse(raw) as { positions?: unknown };
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.positions !== 'object' || parsed.positions === null) {
+      return {};
+    }
+    const positions: StoredPositions = {};
+    Object.entries(parsed.positions as Record<string, unknown>).forEach(([code, value]) => {
+      if (isStoredPoint(value)) {
+        positions[code] = { x: value.x, y: value.y };
+      }
+    });
+    return positions;
+  } catch {
+    return {};
+  }
+};
+
+const writeLayout = (sessionId: number, positions: StoredPositions): void => {
+  try {
+    window.localStorage.setItem(`${LAYOUT_PREFIX}${sessionId}`, JSON.stringify({ positions }));
+  } catch {
+    // 本地存储不可用时只影响回显，不阻断拖拽
+  }
+};
+
+const clearLayout = (sessionId: number): void => {
+  try {
+    window.localStorage.removeItem(`${LAYOUT_PREFIX}${sessionId}`);
   } catch {
     // 忽略
   }
@@ -147,7 +198,7 @@ const ModelingWorkspace: React.FC = () => {
   const [context, setContext] = React.useState<DdlContext | null>(null);
   const [model, setModel] = React.useState<ModelSpec>(emptyModelSpec);
   const [baseline, setBaseline] = React.useState<ModelSpec>(emptyModelSpec);
-  const [layout, setLayout] = React.useState<Record<string, { x: number; y: number }>>({});
+  const [manualLayout, setManualLayout] = React.useState<StoredPositions>({});
   const [selection, setSelection] = React.useState<Selection>(null);
   const [issues, setIssues] = React.useState<ValidationIssue[]>([]);
   const [batches, setBatches] = React.useState<OntologyModelingBatch[]>([]);
@@ -161,6 +212,7 @@ const ModelingWorkspace: React.FC = () => {
   const [notice, setNotice] = React.useState<string | null>(null);
   const [showRelations, setShowRelations] = React.useState(false);
   const [showInspector, setShowInspector] = React.useState(true);
+  const [viewMode, setViewMode] = React.useState<'canvas' | 'report'>('canvas');
   const [logs, setLogs] = React.useState<ModelingLogEntry[]>([]);
   const [showLogs, setShowLogs] = React.useState(false);
   const [completedStages, setCompletedStages] = React.useState<OntologyModelingStage[]>([]);
@@ -179,6 +231,7 @@ const ModelingWorkspace: React.FC = () => {
   const messageSeq = React.useRef(0);
   const logSeq = React.useRef(0);
   const dirtyRef = React.useRef(false);
+  const layoutSessionRef = React.useRef<number | null>(null);
 
   const busy = phase !== 'idle';
   const dirty = React.useMemo(() => JSON.stringify(model) !== JSON.stringify(baseline), [model, baseline]);
@@ -205,27 +258,74 @@ const ModelingWorkspace: React.FC = () => {
     dirtyRef.current = dirty;
   }, [dirty]);
 
-  /** 新增实体补默认坐标，删除的实体清掉坐标（坐标只存本地，不进入 ModelSpec）。 */
+  /**
+   * 自动布局只在没有手动位置的节点上生效。
+   * 连接结构未变时复用同一套自动坐标，避免编辑属性触发整图重排与连线重算。
+   */
+  const layoutStructureKey = React.useMemo(
+    () =>
+      model.entities
+        .map(entity =>
+          [
+            entity.entityCode,
+            entity.name,
+            entity.entityKind ?? '',
+            entity.entityNature ?? '',
+            entity.abstract ? '1' : '0',
+            entity.derivationKind ?? '',
+            (entity.subClassOf ?? []).join(','),
+            String(entity.enumIndividuals?.length ?? 0),
+            entity.domainCodes.join(',')
+          ].join('~')
+        )
+        .join('|') +
+      '#' +
+      model.relations
+        .map(relation => `${relation.fromEntity}>${relation.toEntity}:${relation.inverseOf ?? ''}`)
+        .join('|') +
+      '#' +
+      model.domains.map(domain => domain.domainCode).join(','),
+    [model]
+  );
+
+  const autoResult = React.useMemo(
+    () => radialLayout(model, CANVAS_RADIAL_OPTIONS),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [layoutStructureKey]
+  );
+
+  const layout = React.useMemo(() => {
+    const merged: StoredPositions = {};
+    Object.keys(autoResult.positions).forEach(code => {
+      merged[code] = manualLayout[code] ?? autoResult.positions[code] ?? { x: 0, y: 0 };
+    });
+    return merged;
+  }, [autoResult, manualLayout]);
+
+  // 模型里删掉的实体不再保留手动位置
   React.useEffect(() => {
-    setLayout(prev => {
-      const next = { ...prev };
-      const auto = autoLayout(model);
-      let changed = false;
-      model.entities.forEach(entity => {
-        if (!next[entity.entityCode]) {
-          next[entity.entityCode] = auto[entity.entityCode] ?? { x: 0, y: 0 };
-          changed = true;
+    setManualLayout(prev => {
+      const codes = new Set(model.entities.map(entity => entity.entityCode));
+      if (Object.keys(prev).every(code => codes.has(code))) {
+        return prev;
+      }
+      const next: StoredPositions = {};
+      Object.keys(prev).forEach(code => {
+        if (codes.has(code)) {
+          next[code] = prev[code];
         }
       });
-      Object.keys(next).forEach(code => {
-        if (!model.entities.some(entity => entity.entityCode === code)) {
-          delete next[code];
-          changed = true;
-        }
-      });
-      return changed ? next : prev;
+      return next;
     });
   }, [model]);
+
+  // 用户拖拽产生的手动位置按会话持久化，重开会话时回显
+  React.useEffect(() => {
+    if (!session || layoutSessionRef.current !== session.id) {
+      return;
+    }
+    writeLayout(session.id, manualLayout);
+  }, [manualLayout, session]);
 
   // 本地草稿：编辑 1.2s 后写入；保存成功后移除，避免下次打开误报「未保存草稿」
   React.useEffect(() => {
@@ -248,8 +348,13 @@ const ModelingWorkspace: React.FC = () => {
     }
   }, [selection]);
 
+  /** 重排：丢弃全部手动位置，回到自动布局。 */
   const relayout = React.useCallback(() => {
-    setLayout(autoLayout(modelRef.current));
+    setManualLayout({});
+    const current = sessionRef.current;
+    if (current) {
+      clearLayout(current.id);
+    }
   }, []);
 
   const pushMessage = React.useCallback((role: ModelingChatMessage['role'], text: string, tone?: 'error' | 'ok') => {
@@ -351,6 +456,8 @@ const ModelingWorkspace: React.FC = () => {
         const savedModel = normalizeModelSpec(next.revision?.modelSpec ?? emptyModelSpec());
         const storedRevision = next.currentRevisionNo ?? 0;
         sessionRef.current = next;
+        layoutSessionRef.current = next.id;
+        setManualLayout(readLayout(next.id));
         setSession(next);
         revisionNoRef.current = storedRevision;
         setRevisionNo(storedRevision);
@@ -431,6 +538,8 @@ const ModelingWorkspace: React.FC = () => {
         contextRef.current = nextContext;
         setContext(nextContext);
         sessionRef.current = created;
+        layoutSessionRef.current = created.id;
+        setManualLayout({});
         setSession(created);
         revisionNoRef.current = 0;
         setRevisionNo(0);
@@ -1015,6 +1124,8 @@ const ModelingWorkspace: React.FC = () => {
     [completedStages]
   );
   const errorCount = issues.filter(issue => issue.severity === 'error' || issue.severity === 'conflict').length;
+  const relationGroups = uniqueRelationCount(model);
+  const individualCount = model.entities.reduce((sum, entity) => sum + (entity.enumIndividuals?.length ?? 0), 0);
   const selectionLabel = selection ? (selection.kind === 'entity' ? `实体 ${selection.code}` : `关系 ${selection.code}`) : '未选中';
   const statusText =
     notice ||
@@ -1085,6 +1196,25 @@ const ModelingWorkspace: React.FC = () => {
             {phase === 'generating' || phase === 'planning' ? <Loader2 size={13} className="om-spin" /> : <Sparkles size={13} />}
             {allDone ? '已生成全部' : 'Agent 生成'}
           </button>
+          <button
+            type="button"
+            className="om-btn"
+            onClick={relayout}
+            disabled={!session}
+            title="清除手动拖拽位置，按自动布局重新排布"
+          >
+            <LayoutGrid size={13} /> 重排
+          </button>
+          <button
+            type="button"
+            className={`om-btn ${viewMode === 'report' ? 'om-btn--active' : ''}`}
+            onClick={() => setViewMode(current => (current === 'canvas' ? 'report' : 'canvas'))}
+            disabled={!session}
+            title={viewMode === 'report' ? '返回可编辑画布' : '按参考页样式查看完整业务本体报告'}
+          >
+            {viewMode === 'report' ? <PenLine size={13} /> : <BookOpen size={13} />}
+            {viewMode === 'report' ? '返回编辑' : '报告视图'}
+          </button>
           <button type="button" className="om-btn" onClick={() => void validateModel()} disabled={!session || busy}>
             <ShieldCheck size={13} /> 校验
           </button>
@@ -1110,6 +1240,10 @@ const ModelingWorkspace: React.FC = () => {
       </header>
 
       <div className="om-main">
+        {viewMode === 'report' ? (
+          <ModelingReportView model={model} title={session?.title} layout={layout} centerCode={autoResult.centerCode} />
+        ) : (
+        <>
         <ModelingChatPanel
           session={session}
           messages={messages}
@@ -1124,7 +1258,12 @@ const ModelingWorkspace: React.FC = () => {
           <div className="om-result__toolbar">
             <span className="om-result__title">业务建模结果</span>
             <div className="om-result__tools">
-              <button type="button" className="om-icon-btn" title="重新自动布局" onClick={relayout}>
+              <button
+                type="button"
+                className="om-icon-btn"
+                title="重排：清除手动位置并恢复自动布局"
+                onClick={relayout}
+              >
                 <LayoutGrid size={14} />
               </button>
               <button
@@ -1138,10 +1277,10 @@ const ModelingWorkspace: React.FC = () => {
               <button
                 type="button"
                 className={`om-btn om-btn--small ${showRelations ? 'om-btn--active' : ''}`}
-                title="展开/收起关系明细表"
+                title="展开/收起关系明细表（反向关系已合并）"
                 onClick={() => setShowRelations(value => !value)}
               >
-                <TableProperties size={12} /> 关系表 {stageProgress.relations ? model.relations.length : '待生成'}
+                <TableProperties size={12} /> 关系表 {stageProgress.relations ? relationGroups : '待生成'}
               </button>
               <button
                 type="button"
@@ -1247,8 +1386,9 @@ const ModelingWorkspace: React.FC = () => {
               selection={selection}
               issues={issues}
               onSelect={setSelection}
-              onMoveEntity={(entityCode, position) => setLayout(prev => ({ ...prev, [entityCode]: position }))}
+              onMoveEntity={(entityCode, position) => setManualLayout(prev => ({ ...prev, [entityCode]: position }))}
               onCreateRelation={createRelation}
+              centerCode={autoResult.centerCode}
             />
             {showInspector && (
               <ModelingInspector
@@ -1279,13 +1419,16 @@ const ModelingWorkspace: React.FC = () => {
             <ModelingRelationTable model={model} selection={selection} onSelect={setSelection} onClose={() => setShowRelations(false)} />
           )}
         </section>
+        </>
+        )}
       </div>
 
       <footer className="om-statusbar">
         <span>{statusText}</span>
         <span className="om-statusbar__right">
           <span>
-            {model.entities.length} 实体 · {stageProgress.relations ? `${model.relations.length} 关系` : '关系待生成'} · {model.domains.length} 域
+            {model.entities.length} 实体 · {stageProgress.relations ? `${relationGroups} 组关系（${model.relations.length} 条）` : '关系待生成'} ·{' '}
+            {model.domains.length} 域{individualCount > 0 ? ` · ${individualCount} 枚举个体` : ''}
           </span>
           <span className={errorCount > 0 ? 'om-statusbar__error' : ''}>{errorCount > 0 ? `${errorCount} 个阻断问题` : '校验无阻断'}</span>
           <span>Cmd/Ctrl+S 保存 · Cmd/Ctrl+Z 撤销</span>
