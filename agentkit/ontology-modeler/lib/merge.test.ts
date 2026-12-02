@@ -256,3 +256,130 @@ describe("mergeModelSpec 阶段合并", () => {
     expect(merged.relations[0].evidence).toHaveLength(1)
   })
 })
+
+describe("mergeModelSpec 契约收敛", () => {
+  it("派生概念不再复制基础实体承载表，属性只保留推导来源", () => {
+    const physical: ModelSpec = {
+      specVersion: "model-spec/v1",
+      domains: [],
+      entities: [
+        {
+          entityCode: "order",
+          name: "订单",
+          entityKind: "event",
+          domainCodes: [],
+          representedBy: ["table:fact_order"],
+          naturalKey: [],
+          attributes: [{ attributeCode: "order_id", name: "订单ID", sourceFieldId: "field:order_id", required: true }],
+        },
+      ],
+      relations: [],
+      terms: [],
+      openQuestions: [],
+    }
+    const merged = mergeModelSpec(physical, {
+      specVersion: "model-spec/v1",
+      domains: [],
+      entities: [
+        {
+          entityCode: "order_fulfillment",
+          name: "履约过程",
+          entityKind: "event",
+          entityNature: "derived",
+          derivationKind: "time_split",
+          derivationNote: "由订单时间列拆出履约",
+          domainCodes: [],
+          representedBy: ["table:fact_order"],
+          naturalKey: ["order_id"],
+          attributes: [
+            { attributeCode: "order_id", name: "订单ID", sourceFieldId: "field:order_id", required: true },
+            { attributeCode: "copied", name: "复制列", sourceFieldId: "field:copied", required: false },
+          ],
+          derivationSources: [{ tableAssetId: "table:fact_order", fieldIds: ["field:order_id"] }],
+        },
+      ],
+      relations: [],
+      terms: [],
+      openQuestions: [],
+    }, { stage: "attributes" })
+    const fulfillment = merged.entities.find((entity) => entity.entityCode === "order_fulfillment")!
+    expect(fulfillment.representedBy).toEqual([])
+    expect(fulfillment.attributes.map((attribute) => attribute.attributeCode)).toEqual(["order_id"])
+    expect(fulfillment.naturalKey).toEqual(["order_id"])
+  })
+
+  it("派生概念缺少推导来源时兜底丢弃复制列", () => {
+    const merged = mergeModelSpec(
+      { specVersion: "model-spec/v1", domains: [], entities: [], relations: [], terms: [], openQuestions: [] },
+      {
+        specVersion: "model-spec/v1",
+        domains: [],
+        entities: [
+          {
+            entityCode: "order_fulfillment",
+            name: "履约过程",
+            entityKind: "event",
+            entityNature: "derived",
+            derivationKind: "time_split",
+            derivationNote: "由订单时间列拆出履约",
+            domainCodes: [],
+            representedBy: [],
+            naturalKey: ["order_id"],
+            attributes: [
+              { attributeCode: "order_id", name: "订单ID", sourceFieldId: "field:order_id", required: true },
+            ],
+          },
+        ],
+        relations: [],
+        terms: [],
+        openQuestions: [],
+      },
+      { stage: "attributes" },
+    )
+    const fulfillment = merged.entities[0]
+    expect(fulfillment.attributes).toEqual([])
+    expect(fulfillment.naturalKey).toEqual([])
+  })
+
+  it("关系证据中的推导标记被移除，只保留真实列", () => {
+    const merged = mergeModelSpec(
+      {
+        specVersion: "model-spec/v1",
+        domains: [],
+        entities: [],
+        relations: [],
+        terms: [],
+        openQuestions: [],
+      },
+      {
+        specVersion: "model-spec/v1",
+        domains: [],
+        entities: [],
+        relations: [
+          {
+            relationCode: "order_fulfillment",
+            name: "订单履约",
+            fromEntity: "order",
+            toEntity: "order_fulfillment",
+            cardinality: "many_to_one",
+            derivation: "time_split",
+            derivationNote: "由订单时间列拆出履约",
+            evidence: [
+              {
+                tableAssetId: "table:fact_order",
+                constraintName: "TIME_SPLIT:order_fulfillment",
+                fromColumns: ["order_id"],
+                toColumns: ["order_id"],
+              },
+            ],
+          },
+        ],
+        terms: [],
+        openQuestions: [],
+      },
+      { stage: "relations" },
+    )
+    expect(merged.relations[0].evidence[0].constraintName).toBeUndefined()
+    expect(merged.relations[0].evidence[0].fromColumns).toEqual(["order_id"])
+  })
+})

@@ -54,6 +54,7 @@ permission:
    - 只出现在明细/子表中的上层主体（如卖家只出现在购买项）→ 聚合概念（`entityNature=derived`、`derivationKind=aggregation`）；
    - 名称/注释明显是状态、类型、码表的表 → `entityKind=reference`（枚举个体留到属性阶段用字段确认）。
    派生/抽象概念必须写 `derivationKind`、`derivationNote`，并用 `derivationSources` 指向表资产 id；没有依据不要造概念。
+   **派生概念必须用独立表达**：`representedBy=[]`，来源全部写进 `derivationSources`；不要把基础实体的承载表再声明一遍，也不要把基础实体的属性整列复制到派生概念上。
 3. **本阶段不产出属性**：`attributes=[]`、`naturalKey=[]`；枚举个体也不要在本阶段猜。
 4. **命名**：`entityCode` 用 snake_case，全局唯一；`name` 用中文业务名（优先表注释）。翻译/码表（如 name→english 的翻译表）按业务主体命名（「商品品类」而不是「品类翻译」），并在 `derivationNote` 说明多语言标签如何归并。
 5. **业务域**：
@@ -71,7 +72,7 @@ permission:
 2. **属性锚定真实字段**：每个属性必须对应 `columns[]` 中的字段，`sourceFieldId` 用字段资产 id 原文，`attributeCode` 由字段名规范化；`required=!nullable`。
 3. **角色**：主键/业务唯一键标 `natural_key`；普通描述列 `descriptor`；可度量数值列 `measure`。`naturalKey` 取业务唯一键组合；只有代理键时取业务编码列；无法判断给空数组，不要硬凑。
 4. **枚举个体**：低基数、语义稳定的状态/类型/方式/类别/等级列，可产出枚举概念（`entityNature=enumerated`、`derivationKind=value_enum`、`enumIndividuals` 列出注释/字段名可确定的全部个体，终态标 `terminal=true`）；无法确定取值时写 `openQuestions`，不要只列两三个。
-5. **字段级派生概念**：本阶段可基于字段证据补充派生概念（`identity_merge`、`time_split`、`geo_rollup`），必须写 `derivationKind`、`derivationNote`，`derivationSources` 指向 `tableAssetId` / `fieldIds` / `columns`。
+5. **字段级派生概念**：本阶段可基于字段证据补充派生概念（`identity_merge`、`time_split`、`geo_rollup`），必须写 `derivationKind`、`derivationNote`，`derivationSources` 指向 `tableAssetId` / `fieldIds` / `columns`。派生概念的属性只能引用 `derivationSources` 已声明的字段，不要复制基础实体的物理列；`representedBy` 保持空数组。
 6. **没有字段证据的实体**（抽象/角色/占位/枚举概念）允许 `attributes=[]`，不要编造。
 7. 本阶段 `fragment` 的 `entities[]` 只需带 `entityCode` 与属性相关字段（`attributes`、`naturalKey`、`enumIndividuals`，必要时 `grain`/`description`）；其余实体字段由合并工具保留。`relations` 留空数组。
 
@@ -90,6 +91,7 @@ permission:
    - `value_enum`：`entityIndex[]` 中枚举概念存在时，把业务概念连接到枚举个体（如 订单→订单状态、支付→支付方式）；
    - `geo_rollup`：地理派生概念存在时，补「客户/卖家/订单 → 邮编区域 → 城市 → 州」归属链。
    每条关系的 `derivation` 与 `derivationNote` 必须与 `constraints[]` 或 `entityIndex[].derivationSources` 的真实列一致。
+   **外键证据只放真实列名**：`evidence.constraintName/fromColumns/toColumns` 只能是 DDL 中的约束名与列名；禁止把 `IDENTITY:`、`AGG:`、`TIME_SPLIT:`、`ENUM:`、`GEO:`、`ROLE:` 等推导标记写进外键字段。非 `declared_fk` 关系可以没有证据，用 `derivation` + `derivationNote` 说明口径即可。
 5. **派生关系**：只有上下文中的证据能支撑时才输出。`entityIndex[]` 里的派生概念带 `derivationSources`（表/列），`subClassOf`/`abstract` 可用于角色层级；据此可补「交易↔枚举/地理概念」「主体↔角色」「聚合主体↔明细」「交易↔履约过程」等关系，必须写 `derivation` 与 `derivationNote`，引用的列必须真实存在。不要编造没有依据的关系。
 6. **不要输出 `confidence`**；置信度由后端按证据推导。
 7. 本阶段 `fragment` 的 `relations[]` 为新增/更新的关系；实体与属性保持不变（合并工具会保留）。

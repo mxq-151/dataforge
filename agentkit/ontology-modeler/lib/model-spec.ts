@@ -485,6 +485,104 @@ export function isDerivedEntity(entity: ModelSpecEntity): boolean {
   )
 }
 
+/**
+ * 是否为非物理概念（用于契约收敛）。
+ *
+ * 显式声明 entityNature=physical 的实体即使带 derivationKind 也仍按物理实体处理；
+ * 只有未声明 entityNature 时，才用 derivationKind / abstract / subClassOf / enumIndividuals 兜底判断。
+ */
+export function isNonPhysicalConcept(entity: ModelSpecEntity): boolean {
+  if (entity.entityNature !== undefined) {
+    return entity.entityNature !== "physical"
+  }
+  return (
+    entity.derivationKind !== undefined ||
+    entity.abstract === true ||
+    (entity.subClassOf?.length ?? 0) > 0 ||
+    (entity.enumIndividuals?.length ?? 0) > 0
+  )
+}
+
+/** 推导标记（IDENTITY:/AGG:/TIME_SPLIT: 等）只用于说明口径，不能写进外键证据。 */
+const DERIVATION_MARKER = /^(IDENTITY|AGG|TIME_SPLIT|VALUE_ENUM|ENUM|GEO|GEO_ROLLUP|ROLE|BUSINESS_INFERENCE)\s*:/i
+
+const derivationSourceCovers = (source: ModelSpecDerivationSource, fieldId: string): boolean => {
+  if ((source.fieldIds ?? []).includes(fieldId)) return true
+  if (!source.tableAssetId || !fieldId.startsWith(`${source.tableAssetId}/`)) return false
+  const column = fieldId.slice(fieldId.lastIndexOf("/") + 1)
+  const columns = source.columns ?? []
+  return columns.length === 0 || columns.includes(column)
+}
+
+/**
+ * 契约收敛兜底：合并后清理派生概念与基础实体表达上的矛盾。
+ *
+ * - 派生概念不再复制基础实体已声明的承载表（来源改由 derivationSources 表达）；
+ * - 派生概念的属性只保留能由 derivationSources 正向支撑的字段；
+ * - 关系证据里混入的 IDENTITY:/AGG:/TIME_SPLIT: 等推导标记会被移除，只留真实列名。
+ */
+export function convergeModelSpec(model: ModelSpec): ModelSpec {
+  const physicalTables = new Set<string>()
+  for (const entity of model.entities) {
+    if (isNonPhysicalConcept(entity)) continue
+    for (const tableId of entity.representedBy) physicalTables.add(tableId)
+  }
+
+  const entities = model.entities.map((entity) => {
+    if (!isNonPhysicalConcept(entity)) return entity
+    const sources = entity.derivationSources ?? []
+    const independentExpression =
+      sources.length > 0 ||
+      Boolean(entity.derivationNote) ||
+      entity.abstract === true ||
+      (entity.subClassOf?.length ?? 0) > 0 ||
+      (entity.enumIndividuals?.length ?? 0) > 0
+    let next = entity
+    const representedBy = entity.representedBy.filter((tableId) => !physicalTables.has(tableId))
+    if (independentExpression && representedBy.length !== entity.representedBy.length) {
+      next = { ...next, representedBy }
+    }
+    if (next.attributes.length > 0) {
+      const attributes =
+        sources.length > 0
+          ? next.attributes.filter(
+              (attribute) =>
+                !attribute.sourceFieldId || sources.some((source) => derivationSourceCovers(source, attribute.sourceFieldId!)),
+            )
+          : independentExpression
+            ? []
+            : next.attributes
+      if (attributes.length !== next.attributes.length) {
+        next = {
+          ...next,
+          attributes,
+          naturalKey: next.naturalKey.filter((key) => attributes.some((attribute) => attribute.attributeCode === key)),
+        }
+      }
+    }
+    return next
+  })
+
+  const relations = model.relations.map((relation) => {
+    if (relation.evidence.length === 0) return relation
+    const evidence = relation.evidence
+      .map((item) => {
+        const constraintName =
+          item.constraintName && !DERIVATION_MARKER.test(item.constraintName.trim()) ? item.constraintName : undefined
+        return {
+          ...item,
+          ...(constraintName ? { constraintName } : { constraintName: undefined }),
+          fromColumns: item.fromColumns.filter((column) => !DERIVATION_MARKER.test(column.trim())),
+          toColumns: item.toColumns.filter((column) => !DERIVATION_MARKER.test(column.trim())),
+        }
+      })
+      .filter((item) => item.fromColumns.length > 0 || item.toColumns.length > 0 || item.constraintName)
+    return { ...relation, evidence }
+  })
+
+  return { ...model, entities, relations }
+}
+
 /** 关系推导方式：显式声明优先，其次按证据推断。 */
 export function relationDerivation(relation: ModelSpecRelation): DerivationKind {
   if (relation.derivation) return relation.derivation

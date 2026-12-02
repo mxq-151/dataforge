@@ -198,6 +198,84 @@ describe("checkModelSpec", () => {
     expect(result.ok).toBe(true)
   })
 
+  it("派生概念的属性由 derivationSources 支撑，且不触发承载表重复", () => {
+    const derived: ModelSpec = {
+      ...validModel,
+      entities: [
+        ...validModel.entities,
+        {
+          entityCode: "order_fulfillment",
+          name: "履约过程",
+          entityKind: "event",
+          entityNature: "derived",
+          derivationKind: "time_split",
+          derivationNote: "由订单时间列拆出履约",
+          domainCodes: [],
+          representedBy: ["table:fact_order"],
+          naturalKey: [],
+          attributes: [
+            { attributeCode: "order_id", name: "订单ID", sourceFieldId: "field:order_id", required: true },
+          ],
+          derivationSources: [
+            { tableAssetId: "table:fact_order", fieldIds: ["field:order_id"], columns: ["order_id"] },
+          ],
+        },
+      ],
+    }
+    const result = checkModelSpec(context, derived)
+    const codes = result.issues.map((issue) => issue.code)
+    expect(codes).not.toContain("E_DUPLICATE_REPRESENTED_BY")
+    expect(codes).not.toContain("E_DERIVED_ATTRIBUTE_UNSOURCED")
+    expect(result.ok).toBe(true)
+  })
+
+  it("派生概念复制基础实体列但未写 derivationSources 报 error", () => {
+    const derived: ModelSpec = {
+      ...validModel,
+      entities: [
+        ...validModel.entities,
+        {
+          entityCode: "order_fulfillment",
+          name: "履约过程",
+          entityKind: "event",
+          entityNature: "derived",
+          derivationKind: "time_split",
+          derivationNote: "由订单时间列拆出履约",
+          domainCodes: [],
+          representedBy: [],
+          naturalKey: [],
+          attributes: [
+            { attributeCode: "order_id", name: "订单ID", sourceFieldId: "field:order_id", required: true },
+          ],
+        },
+      ],
+    }
+    const result = checkModelSpec(context, derived)
+    expect(result.issues.some((issue) => issue.code === "E_DERIVED_ATTRIBUTE_UNSOURCED")).toBe(true)
+  })
+
+  it("外键证据写入推导标记给出 warning", () => {
+    const marked: ModelSpec = {
+      ...validModel,
+      relations: [
+        {
+          ...validModel.relations[0],
+          derivation: "identity_merge",
+          evidence: [
+            {
+              tableAssetId: "table:fact_order",
+              constraintName: "IDENTITY:customer_id",
+              fromColumns: ["customer_id"],
+              toColumns: ["customer_id"],
+            },
+          ],
+        },
+      ],
+    }
+    const result = checkModelSpec(context, marked)
+    expect(result.issues.some((issue) => issue.code === "W_EVIDENCE_MARKER")).toBe(true)
+  })
+
   it("派生概念缺少推导依据报 error", () => {
     const broken: ModelSpec = {
       ...validModel,

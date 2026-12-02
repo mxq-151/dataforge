@@ -10,6 +10,7 @@
  * 供人工编辑或其他调用方复用。
  */
 import {
+  convergeModelSpec,
   isProvisionalEntity,
   normalizeModelSpec,
   type ModelSpec,
@@ -181,7 +182,7 @@ export function mergeModelSpec(base: ModelSpec, fragment: ModelSpec, options: Me
   }))
 
   if (stage === "entities" || stage === "attributes") {
-    return {
+    return convergeModelSpec({
       specVersion: current.specVersion || incoming.specVersion,
       domains: mergeDomains(current.domains, incoming.domains),
       entities,
@@ -189,7 +190,7 @@ export function mergeModelSpec(base: ModelSpec, fragment: ModelSpec, options: Me
       relations,
       openQuestions: mergeQuestions(current.openQuestions, incoming.openQuestions),
       ...mergeProvenance(current, incoming),
-    }
+    })
   }
 
   // 关系阶段：同编码关系用本阶段结果覆盖，便于重跑；其余按语义去重追加。
@@ -211,7 +212,7 @@ export function mergeModelSpec(base: ModelSpec, fragment: ModelSpec, options: Me
     relations.push(candidate)
   }
 
-  return {
+  return convergeModelSpec({
     specVersion: current.specVersion || incoming.specVersion,
     domains: mergeDomains(current.domains, incoming.domains),
     entities,
@@ -219,7 +220,7 @@ export function mergeModelSpec(base: ModelSpec, fragment: ModelSpec, options: Me
     relations,
     openQuestions: mergeQuestions(current.openQuestions, incoming.openQuestions),
     ...mergeProvenance(current, incoming),
-  }
+  })
 }
 
 const mergeQuestions = (base: ModelOpenQuestion[], fragment: ModelOpenQuestion[]): ModelOpenQuestion[] => {

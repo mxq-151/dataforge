@@ -7,7 +7,7 @@
 import {
   ENTITY_NATURES,
   DERIVATION_KINDS,
-  isDerivedEntity,
+  isNonPhysicalConcept,
   relationDerivation,
   type DdlContext,
   type DerivationKind,
@@ -56,6 +56,20 @@ const GEO_COMMENT = /(邮编|城市|联邦州|州|省|国家|地区|区域)/
 const IDENTITY_COLUMN = /(unique_id|_uk)$/i
 const TEMPORAL_COLUMN = /(_at|_date|_time|timestamp|datetime)$/i
 const ROLE_NAME = /(customer|seller|buyer|merchant|supplier|vendor|user|agent|participant|顾客|客户|卖家|买家|商家|用户|参与者)/i
+/** 推导标记只用于说明口径，不能写进外键证据。 */
+const DERIVATION_MARKER = /^(IDENTITY|AGG|TIME_SPLIT|VALUE_ENUM|ENUM|GEO|GEO_ROLLUP|ROLE|BUSINESS_INFERENCE)\s*:/i
+
+/** 派生概念的属性是否由 derivationSources 正向支撑。 */
+function sourceCoversField(entity: ModelSpecEntity, fieldId: string): boolean {
+  for (const source of entity.derivationSources ?? []) {
+    if ((source.fieldIds ?? []).includes(fieldId)) return true
+    if (!source.tableAssetId || !fieldId.startsWith(`${source.tableAssetId}/`)) continue
+    const column = fieldId.slice(fieldId.lastIndexOf("/") + 1)
+    const columns = source.columns ?? []
+    if (columns.length === 0 || columns.includes(column)) return true
+  }
+  return false
+}
 
 interface CoverageFact {
   tableIds: Set<string>
@@ -132,7 +146,7 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
     }
     entityCodes.add(entity.entityCode)
 
-    const derived = isDerivedEntity(entity)
+    const derived = isNonPhysicalConcept(entity)
     if (entity.representedBy.length === 0 && !derived) {
       add({
         code: "E_ENTITY_NO_REPRESENTED_BY",
@@ -208,19 +222,21 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
           message: `承载表不在上下文中：${tableAssetId}`,
           entityCode: entity.entityCode,
         })
+        continue
+      }
+      // 承载表重复只约束物理实体；派生概念用 derivationSources 独立表达来源。
+      if (derived) continue
+      const previous = tableOwners.get(tableAssetId)
+      if (previous) {
+        add({
+          code: "E_DUPLICATE_REPRESENTED_BY",
+          severity: "error",
+          path,
+          message: `承载表 ${tableAssetId} 同时被实体 ${previous} 与 ${entity.entityCode} 使用`,
+          entityCode: entity.entityCode,
+        })
       } else {
-        const previous = tableOwners.get(tableAssetId)
-        if (previous) {
-          add({
-            code: "E_DUPLICATE_REPRESENTED_BY",
-            severity: "error",
-            path,
-            message: `承载表 ${tableAssetId} 同时被实体 ${previous} 与 ${entity.entityCode} 使用`,
-            entityCode: entity.entityCode,
-          })
-        } else {
-          tableOwners.set(tableAssetId, entity.entityCode)
-        }
+        tableOwners.set(tableAssetId, entity.entityCode)
       }
     }
 
@@ -256,10 +272,20 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
         })
         return
       }
-      const owner = derived
-        ? (entity.representedBy.find((tableAssetId) => tableIndex.get(tableAssetId)?.fieldIds.has(attribute.sourceFieldId!)) ??
-          [...tableIndex.values()].find((table) => table.fieldIds.has(attribute.sourceFieldId!)))
-        : entity.representedBy.find((tableAssetId) => tableIndex.get(tableAssetId)?.fieldIds.has(attribute.sourceFieldId!))
+      if (derived) {
+        // 正向要求：派生概念的属性只能引用 derivationSources 中声明的字段，不能照搬基础实体列。
+        if (!sourceCoversField(entity, attribute.sourceFieldId)) {
+          add({
+            code: "E_DERIVED_ATTRIBUTE_UNSOURCED",
+            severity: "error",
+            path: attributePath,
+            message: `派生概念「${entity.name}」的属性 ${attribute.attributeCode} 不在 derivationSources 中`,
+            entityCode: entity.entityCode,
+          })
+        }
+        return
+      }
+      const owner = entity.representedBy.find((tableAssetId) => tableIndex.get(tableAssetId)?.fieldIds.has(attribute.sourceFieldId!))
       if (!owner) {
         add({
           code: "E_FIELD_UNKNOWN",
@@ -386,6 +412,17 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
       }
     }
     for (const evidence of relation.evidence) {
+      const markers = [evidence.constraintName, ...evidence.fromColumns, ...evidence.toColumns].filter(
+        (value): value is string => Boolean(value) && DERIVATION_MARKER.test(value!.trim()),
+      )
+      if (markers.length > 0) {
+        add({
+          code: "W_EVIDENCE_MARKER",
+          severity: "warning",
+          path,
+          message: `关系 ${relation.relationCode} 的外键证据写入了推导标记（${markers.join(", ")}），推导标记只能放在 derivation/derivationNote`,
+        })
+      }
       const table = tableIndex.get(evidence.tableAssetId)
       if (!table) {
         add({
@@ -397,6 +434,7 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
         continue
       }
       for (const column of evidence.fromColumns) {
+        if (DERIVATION_MARKER.test(column.trim())) continue
         if (table.columnNames.size > 0 && !table.columnNames.has(column.trim().toLowerCase())) {
           add({
             code: "E_EVIDENCE_COLUMN_UNKNOWN",
