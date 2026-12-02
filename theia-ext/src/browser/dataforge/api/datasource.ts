@@ -126,7 +126,7 @@ export const syncDatasourceMetadata = (id: number) =>
   request<ApiResponse<void>>(`/api/devops/datasource/${id}/sync-metadata`, { method: 'POST' });
 
 export const fetchTablesByDataSourceId = (datasourceId: number, current = 1, size = 10000) =>
-  request<ApiResponse<PageResult<TableInfo>>>('/api/metadata/tables', {
+  request<ApiResponse<PageResult<TableInfo>>>('/api/ranger/tables', {
     params: { current: current.toString(), size: size.toString(), datasourceId: datasourceId.toString() }
   });
 
@@ -147,7 +147,7 @@ export const fetchTableColumnsByName = (databaseName: string, tableName: string)
   });
 
 export const fetchTableMetadata = (datasourceId: number, databaseName: string, tableName: string) =>
-  request<ApiResponse<PageResult<TableInfo>>>('/api/metadata/tables', {
+  request<ApiResponse<PageResult<TableInfo>>>('/api/ranger/tables', {
     params: { current: '1', size: '1', datasourceId: datasourceId.toString(), databaseName, tableName }
   });
 

@@ -8,7 +8,7 @@
  *
  * ── 数据形态 ────────────────────────────────────────────────
  * 两处的取数接口不同：
- * - 数据探索：GET /api/metadata/table/columns + GET /api/metadata/tables；
+ * - 数据探索：GET /api/metadata/table/columns + GET /api/ranger/tables；
  * - 资产目录：GET /api/asset/table/{id}。
  * 字段语义同源于 table_metadata，故统一映射成本文件的 TableDetailData 后再渲染。
  *
