@@ -297,6 +297,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
         >
           {moduleId === 'data-explore' ? (
             <>
+              <option value={AGENTKIT_TASK_IDS.QA}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.QA].label}</option>
               <option value={AGENTKIT_TASK_IDS.ANALYSIS}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.ANALYSIS].label}</option>
               <option value={AGENTKIT_TASK_IDS.DIAG}>运维管理</option>
             </>
@@ -305,6 +306,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
               <option value={AGENTKIT_TASK_IDS.REQ_DOC}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.REQ_DOC].label}</option>
               <option value={AGENTKIT_TASK_IDS.DW_DEV}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DW_DEV].label}</option>
               <option value={AGENTKIT_TASK_IDS.DIAG}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DIAG].label}</option>
+              <option value={AGENTKIT_TASK_IDS.QA}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.QA].label}</option>
             </>
           )}
         </select>

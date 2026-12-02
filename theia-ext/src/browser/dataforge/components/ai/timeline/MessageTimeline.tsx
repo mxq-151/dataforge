@@ -40,6 +40,8 @@ import MessageDivider from '../parts/MessageDivider';
 import TodoDock from '../TodoDock';
 import FileReviewPanel from '../FileReviewPanel';
 import { PartsDataProvider } from '../parts/PartsDataContext';
+import QaStageStrip from '../qa/QaStageStrip';
+import { buildQaStageProgress, hasQaToolParts } from '../qa/qaResult';
 
 // ── MessageTimelineProps ──────────────────────────────────────
 
@@ -171,6 +173,23 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
     return map;
   }, [messages]);
 
+  /**
+   * 每个 user turn 下的全部 assistant parts（按 parentID 汇总）。
+   * 问数结果卡需要跨 assistant 消息读取 qa-* 工具调用，才能算 S0~S9 进度。
+   */
+  const turnPartsByUserID = useMemo(() => {
+    const map = new Map<string, Part[]>();
+    for (const entry of messages) {
+      if (entry.info.role !== 'assistant') continue;
+      const parentID = (entry.info as AssistantMessage).parentID;
+      if (!parentID) continue;
+      const list = map.get(parentID);
+      if (list) list.push(...entry.parts);
+      else map.set(parentID, [...entry.parts]);
+    }
+    return map;
+  }, [messages]);
+
   // 子代理会话注入的任务 prompt（该会话的首条 user 消息）：
   // 由主会话的 task 工具写入，并非用户输入，展示时改标为「子代理任务」
   const subagentTaskMessageID = useMemo(() => {
@@ -273,6 +292,7 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
         <MessagePart
           part={part}
           message={message}
+          turnParts={turnPartsByUserID.get(row.userMessageID)}
           defaultOpen={defaultOpen}
           toolOpen={toolOpen.get(part.id) ?? defaultOpen}
           onToolOpenChange={(open: boolean) => handleToolOpenChange(part.id, open)}
@@ -280,7 +300,7 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
         />
       );
     },
-    [getMsgPart, entryByID, assistantCopyPartID, partDefaultOpen, toolOpen, handleToolOpenChange]
+    [getMsgPart, entryByID, assistantCopyPartID, partDefaultOpen, toolOpen, handleToolOpenChange, turnPartsByUserID]
   );
 
   // 渲染单行（switch 分发）
@@ -320,12 +340,26 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
               <MessageDivider label={row.label} />
             </TimelineRowFrame>
           );
-        case 'AssistantPart':
+        case 'AssistantPart': {
+          const turnParts = turnPartsByUserID.get(row.userMessageID);
+          const showLive = !row.previousAssistantPart && hasQaToolParts(turnParts);
+          const progress = showLive ? buildQaStageProgress(turnParts) : [];
+          // 全部阶段已结束（完成/跳过）时不重复展示，交给最终结果卡。
+          const liveActive = progress.some(stage => stage.status !== 'done' && stage.status !== 'skipped');
           return (
             <TimelineRowFrame row={row}>
-              <div className="ai-panel__timeline-assistant-content">{renderAssistantPartGroup(row)}</div>
+              <div className="ai-panel__timeline-assistant-content">
+                {showLive && liveActive && (
+                  <div className="qa-live-progress">
+                    <div className="qa-live-progress__label">问数流程</div>
+                    <QaStageStrip progress={progress} />
+                  </div>
+                )}
+                {renderAssistantPartGroup(row)}
+              </div>
             </TimelineRowFrame>
           );
+        }
         case 'Thinking':
           return (
             <TimelineRowFrame row={row}>
@@ -375,7 +409,7 @@ const MessageTimeline: React.FC<MessageTimelineProps> = ({
           return null;
       }
     },
-    [entryByID, onRevert, revertDisabled, renderAssistantPartGroup, retry, todoDock, fileReview, subagentTaskMessageID]
+    [entryByID, onRevert, revertDisabled, renderAssistantPartGroup, retry, todoDock, fileReview, subagentTaskMessageID, turnPartsByUserID]
   );
 
   // PartsDataProvider 值（透传子会话读取和流式文本读取）

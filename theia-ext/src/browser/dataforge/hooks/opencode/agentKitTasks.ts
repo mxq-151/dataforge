@@ -13,7 +13,8 @@ export const AGENTKIT_TASK_IDS = {
   REQ_DOC: 'AGENTKIT_REQ_DOC',
   DW_DEV: 'AGENTKIT_DW_DEV',
   DIAG: 'AGENTKIT_DIAG',
-  ANALYSIS: 'AGENTKIT_ANALYSIS'
+  ANALYSIS: 'AGENTKIT_ANALYSIS',
+  QA: 'AGENTKIT_QA'
 } as const;
 
 export type AgentKitTaskId = (typeof AGENTKIT_TASK_IDS)[keyof typeof AGENTKIT_TASK_IDS];
@@ -74,6 +75,14 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     command: 'ana-analyze',
     agent: 'ana-orchestrator',
     inputHint: '输入分析问题与目标，例如：订单表最近 7 天分区是否完整（可带数据源、库表、时间窗）',
+    inputKind: 'freeform'
+  },
+  [AGENTKIT_TASK_IDS.QA]: {
+    id: AGENTKIT_TASK_IDS.QA,
+    label: '问数',
+    command: 'qa-ask',
+    agent: 'qa-orchestrator',
+    inputHint: '输入数据/指标问题，例如：bs-9 最近 30 天各区域销售额（命中口径 → 只读 SQL → 可解释答案）',
     inputKind: 'freeform'
   }
 };
@@ -149,6 +158,15 @@ export async function validateAgentKitTaskInput(
     const value = rawArgs.trim();
     if (!value) {
       return { ok: false, message: '请输入分析问题与目标（可带数据源、库表、时间窗）' };
+    }
+    return { ok: true, args: value };
+  }
+
+  // 问数：输入是自然语言的数据/指标问题，同样不依赖工作区产物。
+  if (task.id === AGENTKIT_TASK_IDS.QA) {
+    const value = rawArgs.trim();
+    if (!value) {
+      return { ok: false, message: '请输入要问的数据/指标问题（可带发布版号，如 bs-9、时间窗与筛选条件）' };
     }
     return { ok: true, args: value };
   }

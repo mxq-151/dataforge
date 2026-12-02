@@ -20,7 +20,7 @@
  */
 
 /** AgentKit 目前会经 session.command 发送的命令 */
-export type AgentKitCommandName = 'write-req' | 'dw-build' | 'dw-verify' | 'ana-analyze' | 'diag-task';
+export type AgentKitCommandName = 'write-req' | 'dw-build' | 'dw-verify' | 'ana-analyze' | 'diag-task' | 'qa-ask';
 
 /**
  * 命令模板指纹与参数位置。
@@ -67,6 +67,12 @@ const COMMAND_TEMPLATES: CommandTemplate[] = [
   {
     command: 'diag-task',
     signature: '按 `diag-orchestrator` 的完整状态机执行'
+  },
+  {
+    command: 'qa-ask',
+    // 「按问数链路依次调用工具」是 qa-ask 的核心机制名，避免用会随流程演进的阶段编号做指纹。
+    signature: '按问数链路依次调用工具，不要跳步、不要手写 SQL',
+    label: '用户提出了一个数据/指标问题：'
   }
 ];
 

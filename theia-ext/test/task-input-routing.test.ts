@@ -6,13 +6,14 @@
  */
 import assert from 'node:assert';
 import { describe, test } from 'node:test';
-import { AGENTKIT_TASKS, AGENTKIT_TASK_IDS } from '../src/browser/dataforge/hooks/opencode/agentKitTasks';
+import { AGENTKIT_TASKS, AGENTKIT_TASK_IDS, validateAgentKitTaskInput } from '../src/browser/dataforge/hooks/opencode/agentKitTasks';
 import { isMetaChat, routeTaskInput } from '../src/browser/dataforge/hooks/opencode/taskInputRouting';
 
 const REQ_DOC = AGENTKIT_TASKS[AGENTKIT_TASK_IDS.REQ_DOC];
 const DW_DEV = AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DW_DEV];
 const DIAG = AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DIAG];
 const ANALYSIS = AGENTKIT_TASKS[AGENTKIT_TASK_IDS.ANALYSIS];
+const QA = AGENTKIT_TASKS[AGENTKIT_TASK_IDS.QA];
 
 describe('routeTaskInput：业务名任务（需求编写 / 数仓开发）', () => {
   test('提问与寒暄改走对话', () => {
@@ -139,7 +140,14 @@ describe('routeTaskInput：数仓开发按真实域目录判定', () => {
   });
 });
 
-describe('routeTaskInput：自然语言任务（诊断 / 分析）', () => {
+describe('routeTaskInput：自然语言任务（诊断 / 分析 / 问数）', () => {
+  test('问数任务定义接入 qa 套件且为 freeform', () => {
+    assert.equal(QA.label, '问数');
+    assert.equal(QA.command, 'qa-ask');
+    assert.equal(QA.agent, 'qa-orchestrator');
+    assert.equal(QA.inputKind, 'freeform');
+  });
+
   test('现象与分析问题即使带问号也照旧发命令', () => {
     for (const text of [
       '订单同步任务今天比平时慢 3 倍',
@@ -153,10 +161,30 @@ describe('routeTaskInput：自然语言任务（诊断 / 分析）', () => {
     }
   });
 
+  test('问数问题即使带问号也发命令（freeform）', () => {
+    for (const text of [
+      'bs-9 最近 30 天各区域销售额',
+      '华东的订单数是多少？',
+      '为什么昨天 GMV 环比下降了',
+      '你好，帮我看下会员复购率'
+    ]) {
+      assert.equal(routeTaskInput(QA, text).command, true, `问数应发命令：${text}`);
+    }
+  });
+
+  test('问数发送前校验：空输入拒绝，非空原样下发', async () => {
+    const empty = await validateAgentKitTaskInput(QA, '   ', undefined);
+    assert.equal(empty.ok, false);
+    const ok = await validateAgentKitTaskInput(QA, ' bs-9 最近 30 天各区域销售额 ', undefined);
+    assert.equal(ok.ok, true);
+    if (ok.ok) assert.equal(ok.args, 'bs-9 最近 30 天各区域销售额');
+  });
+
   test('纯寒暄与元问题改走对话', () => {
     for (const text of ['你是谁', '你好', '在吗？', '你能做什么', '这个怎么用']) {
       assert.equal(routeTaskInput(DIAG, text).command, false, `诊断应改对话：${text}`);
       assert.equal(routeTaskInput(ANALYSIS, text).command, false, `分析应改对话：${text}`);
+      assert.equal(routeTaskInput(QA, text).command, false, `问数应改对话：${text}`);
     }
   });
 });

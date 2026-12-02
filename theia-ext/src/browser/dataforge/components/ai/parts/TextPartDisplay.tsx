@@ -16,6 +16,8 @@ import remarkGfm from 'remark-gfm';
 import PacedMarkdown from './PacedMarkdown';
 import { markdownComponents } from './markdownComponents';
 import { usePartsData } from './PartsDataContext';
+import QaResultCard from '../qa/QaResultCard';
+import { buildQaStageProgress, parseQaAnswerMarkdown } from '../qa/qaResult';
 import type { TextPart, AssistantMessage, Message } from '../../../types/opencode-backend';
 import type { MessagePartProps } from './ToolPartDisplay';
 
@@ -45,7 +47,7 @@ function capitalizeAgent(name: string | undefined): string | undefined {
 
 // ── TextPartDisplay 组件 ──────────────────────────────────────
 
-const TextPartDisplay: React.FC<MessagePartProps> = ({ part, message, turnDurationMs }) => {
+const TextPartDisplay: React.FC<MessagePartProps> = ({ part, message, turnParts, turnDurationMs }) => {
   const textPart = part as TextPart;
   const { readPartText, subscribePartText } = usePartsData();
 
@@ -67,6 +69,18 @@ const TextPartDisplay: React.FC<MessagePartProps> = ({ part, message, turnDurati
   );
   const getText = useCallback(() => readPartText?.(streamID, textPart) ?? (textPart as any).text ?? '', [readPartText, streamID, textPart]);
   const text = useSyncExternalStore(subscribe, getText, getText);
+
+  // 问数答案：qa-answer 的固定六段 markdown 在流式结束后渲染成结构化结果卡。
+  // 仅识别「结论 + 口径」等六段标题，普通回答继续按 Markdown 渲染。
+  const qaAnswer = useMemo(() => {
+    if (streaming) return null;
+    return parseQaAnswerMarkdown(text);
+  }, [streaming, text]);
+
+  const qaProgress = useMemo(
+    () => (qaAnswer ? buildQaStageProgress(turnParts) : []),
+    [qaAnswer, turnParts]
+  );
 
   // meta 信息：agent · model · duration · interrupted
   const meta = useMemo(() => {
@@ -102,7 +116,9 @@ const TextPartDisplay: React.FC<MessagePartProps> = ({ part, message, turnDurati
 
   return (
     <div className="ai-panel__text-part" data-timeline-part-id={textPart.id}>
-      {streaming ? (
+      {qaAnswer ? (
+        <QaResultCard answer={qaAnswer} progress={qaProgress} />
+      ) : streaming ? (
         <PacedMarkdown text={text} cacheKey={textPart.id} streaming={streaming} />
       ) : (
         <div className="ai-panel__markdown" key={textPart.id}>

@@ -52,6 +52,11 @@ ensureRegistered();
 export interface MessagePartProps {
   part: Part;
   message: Message;
+  /**
+   * 同一轮 user message 下所有 assistant parts（跨 assistant 消息汇总）。
+   * 问数结果卡用它计算 S0~S9 阶段进度；普通工具/文本可忽略。
+   */
+  turnParts?: Part[];
   /** 默认展开 */
   defaultOpen?: boolean;
   /** 受控展开状态 */

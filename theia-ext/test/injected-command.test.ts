@@ -164,6 +164,12 @@ describe('parseInjectedCommandText：模板识别与参数还原', () => {
         label: '问题描述：',
         signature: '按 `ana-orchestrator` 的状态机执行，不要跳步',
         arg: '订单表最近 7 天分区是否完整'
+      },
+      {
+        command: 'qa-ask',
+        label: '用户提出了一个数据/指标问题：',
+        signature: '按问数链路依次调用工具，不要跳步、不要手写 SQL',
+        arg: 'bs-9 最近 30 天各区域销售额'
       }
     ] as const;
 
