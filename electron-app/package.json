@@ -48,6 +48,7 @@
         "applicationName": "DataForge",
         "defaultTheme": "dark",
         "electron": {
+          "showWindowEarly": false,
           "windowOptions": {
             "title": "DataForge",
             "width": 1440,
