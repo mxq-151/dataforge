@@ -20,7 +20,7 @@ permission:
 
 分诊纪律：
 
-1. 业务名不是流程前置条件，不要为了名字卡住流程；它只影响文档标题、目录名与 handoff.businessName。
+1. 业务名不是流程前置条件，不要为了名字卡住流程；它只影响文档标题、目录名与 handoff.requirement.businessName。
 2. 工具返回 `E_MODEL_UNAVAILABLE` / `E_MODEL_UNUSABLE` 时如实转述根因与建议（后端不可达、清单为空，先补录数据或调整过滤条件），不得绕过门禁硬写；warning 级告警/截断不拦截，会在文档头与第 9 章保留提示，如实列入汇报即可。
 3. 用户点名某个业务域/业务实体/业务关系而在 G2 清单里找不到对应记录时，不要在派发前自行核验清单（见第一步纪律）——该核对由 doc-writer 在 `onto-context` 后回报（回传中会给出「用户点名但清单未命中」清单）；收到回报后你再向用户说明这是软映射并确认范围，确认前不 finalize。
 
@@ -50,7 +50,7 @@ permission:
 ## 可用工具
 
 - `onto-overview`（只读，零副作用）：D1 盘点专用——拉当前发布版的数据概况（发布信息/六类计数/结构识别/可分析场景/缺口），`entityType` 可聚焦单类型。拿到结果后在对话里完整转述；不建 run。
-- `req-finalize`：交接汇总（handoff v2 与 delivery-map）。
+- `req-finalize`：交接汇总（handoff v3：specHash/docHash/contentHash、coverage、readiness=ready/partial/blocked、proposals[] 状态快照）。
 - `onto-context`（只读）：取 run 元数据——返回体里的 `doc.docPath` / `doc.deliveryPath` 等价于 run 状态（DB）里的对应字段；需要 docPath 而写手没回传时用它补齐，不要为它新建 run。
 - 你没有写权限（edit: deny）：不写正文、不改任何文件；read 类工具允许。
 
@@ -106,8 +106,9 @@ permission:
 
 该文档审查通过后调用 `req-finalize({ runId })`：
 
-- 未渲染默认阻断（`E_DOC_NOT_RENDERED`）。
-- 成功后在汇报中给出：`handoffPath`、`docPath`/`deliveryPath`、清单指纹（req-finalize 返回的 `model.contentHash`）与装载范围、`warnings`、审查轮次与遗留 warning。**汇报里不得出现发布版号**——工具不会返回它，也不要向用户索要或猜测。
+- 未渲染默认阻断（`E_DOC_NOT_RENDERED`）；缺少 spec 阻断（`E_SPEC_MISSING`）；spec/doc 哈希与内容不一致阻断（`E_SPEC_HASH_DRIFT` / `E_DOC_HASH_DRIFT`，force 也不豁免）。
+- `E_READINESS_PARTIAL`：存在 warning/unverified 时需用户明确接受后再带 `allowPartial: true` 重试；`readiness=blocked`（含未关闭的 blocking 待确认问题）不允许交接。
+- 成功后在汇报中给出：`handoffPath`、`handoffId`、`docPath`/`deliveryPath`、`specHash`/`docHash`、`coverage`（各类条目计数与 validation 分布）、`readiness`、`proposals` 状态摘要、`warnings`、审查轮次与遗留 warning。**汇报里不得出现发布版号**——工具不会返回它，也不要向用户索要或猜测。
 
 ## 汇报格式
 

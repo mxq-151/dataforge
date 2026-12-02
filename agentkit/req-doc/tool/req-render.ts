@@ -16,15 +16,18 @@ import { insertArtifact } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { modelSummary } from "../lib/assets-load"
 import { loadFromRun, modelBlockerList, modelWarningList } from "../lib/access"
-import { buildDeliveryMap } from "../lib/delivery"
+import { buildDeliveryMap, buildDeliveryMapFromSpec } from "../lib/delivery"
 import { buildDocView } from "../lib/model"
 import { renderDocDoc, splitChapters } from "../lib/render"
-import { domainDocPath } from "../lib/constants"
+import { renderSpecDoc } from "../lib/spec-render"
+import { computeSpecHash } from "../lib/spec"
+import { readSpecFile, specPathOfRun, writeSpecFile } from "../lib/spec-io"
+import { domainDocPath, safeDomainDirName } from "../lib/constants"
 import { deliveryMapPath, outputsDir, readRun, updateRun, type DocRunState } from "../lib/run"
 
 const def = tool({
   description:
-    "S2：按本体模型渲染本次 run 的 9 章需求文档底稿（单文档）与交付映射（delivery-map.json），供 doc-writer 在底稿上补全业务内容。装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更并保留历史归档。",
+    "S2：渲染本次 run 的 9 章需求文档底稿（单文档）与交付映射（delivery-map.json）。存在 requirement-spec.json 时按 spec 投影表格（保证逐行零漂移），否则回退旧的本体视图渲染；装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更并保留历史归档。",
   args: {
     runId: z.string().min(1).describe("onto-retrieve 返回的 runId"),
     dryRun: z.boolean().optional().describe("只预览章节与缺口，不写盘"),
@@ -48,23 +51,48 @@ const def = tool({
       const dirName = state.doc?.dir ?? dirNameOf(state.businessName)
       const view = buildDocView(model, dirName)
       const generatedAt = nowIso()
-      const doc = renderDocDoc(view, model, { generatedAt })
+      // spec 存在时必须由 spec 渲染：文档表格是事实源的投影，不用本体视图二次解释。
+      const specPath = specPathOfRun(root, state)
+      const spec = readSpecFile(specPath)
+      const resolvedDirName = spec?.requirement?.businessName
+        ? safeDomainDirName(spec.requirement.businessName)
+        : dirName
+      const specView = spec ? buildDocView(model, resolvedDirName) : view
+      const docPath = domainDocPath(root, resolvedDirName)
+      const deliveryPath = deliveryMapPath(root, state.runId, resolvedDirName)
+      let specHash: string | undefined
+      if (spec) {
+        // 先写入会参与指纹的 trace 路径字段，再算 specHash，保证落盘后可直接复算。
+        spec.trace.docPath = docPath
+        spec.trace.deliveryMapPath = deliveryPath
+        spec.trace.generatedAt = generatedAt
+        // 文档已重渲染，旧的 docHash 不再代表当前内容；由 finalize 重新计算。
+        spec.trace.docHash = null
+        // docHash 由 req-finalize 在叙事定稿后计算并写回；render 阶段写入会让
+        // 写手的正常叙事编辑被误判成文档漂移。
+        specHash = computeSpecHash(spec)
+        spec.trace.specHash = specHash
+      }
+      const doc = spec
+        ? renderSpecDoc(spec, { specHash, generatedAt, domainName: resolvedDirName })
+        : renderDocDoc(view, model, { generatedAt })
       const chapters = splitChapters(doc)
-      const delivery = buildDeliveryMap(view, modelSummary(model))
+      const delivery = spec
+        ? buildDeliveryMapFromSpec(spec, specView, modelSummary(model))
+        : buildDeliveryMap(view, modelSummary(model))
 
       if (args.dryRun) {
         return toolOk({
           dryRun: true,
           runId: state.runId,
-          dirName,
+          dirName: resolvedDirName,
+          specDriven: Boolean(spec),
           chapters: [...chapters.entries()].map(([id, text]) => ({ id, bytes: Buffer.byteLength(text, "utf8") })),
           gaps: view.gaps,
           warnings,
         })
       }
 
-      const docPath = domainDocPath(root, dirName)
-      const deliveryPath = deliveryMapPath(root, state.runId, dirName)
       /** runstore v2：交付映射产物登记（失败只告警；不变更工具返回） */
       const recordDeliveryMap = (): void => {
         try {
@@ -88,21 +116,39 @@ const def = tool({
         if (changedChapters.length === 0) {
           // 内容一致：只补交付映射与 run 状态，不重写文档。
           writeJsonAtomic(deliveryPath, delivery)
+          if (spec) writeSpecFile(specPath, spec)
           recordDeliveryMap()
           updateRun(root, state.runId, (next) => {
-            next.doc = mergeDocState(next.doc, { dirName, docPath, deliveryPath, view, generatedAt })
+            next.doc = mergeDocState(next.doc, {
+              dirName: resolvedDirName,
+              docPath,
+              deliveryPath,
+              view,
+              generatedAt,
+              specHash,
+            })
+            if (spec) {
+              next.spec = {
+                path: specPath,
+                specId: spec.specId,
+                specVersion: spec.specVersion,
+                specHash: specHash ?? "",
+                updatedAt: nowIso(),
+              }
+            }
           })
           return toolOk({
             runId: state.runId,
             unchanged: true,
             docPath,
             deliveryPath,
-            dirName,
+            dirName: resolvedDirName,
+            specDriven: Boolean(spec),
             gaps: view.gaps.length,
             blockingGaps: view.gaps.filter((gap) => gap.blocking).length,
           })
         }
-        const historyDir = path.join(outputsDir(root, state.runId), "history", dirName)
+        const historyDir = path.join(outputsDir(root, state.runId), "history", resolvedDirName)
         fs.mkdirSync(historyDir, { recursive: true })
         archivedPath = path.join(historyDir, `${generatedAt.replace(/[:.]/g, "-")}.md`)
         const archivedBodyText = archivedBody(existing, { archivedAt: generatedAt, runId: state.runId })
@@ -123,19 +169,30 @@ const def = tool({
 
       fs.mkdirSync(path.dirname(docPath), { recursive: true })
       writeTextAtomic(docPath, doc)
+      if (spec) writeSpecFile(specPath, spec)
       writeJsonAtomic(deliveryPath, delivery)
       recordDeliveryMap()
 
       const revision = updateRun(root, state.runId, (next) => {
         const previous = next.doc
         next.doc = {
-          name: dirName,
-          dir: dirName,
+          name: resolvedDirName,
+          dir: resolvedDirName,
           docPath,
           deliveryPath,
           renderedAt: generatedAt,
           revision: (previous?.revision ?? 0) + 1,
           warnings: view.gaps.map((gap) => gap.code),
+          specHash,
+        }
+        if (spec) {
+          next.spec = {
+            path: specPath,
+            specId: spec.specId,
+            specVersion: spec.specVersion,
+            specHash: specHash ?? "",
+            updatedAt: nowIso(),
+          }
         }
       }).doc?.revision
 
@@ -143,7 +200,8 @@ const def = tool({
         runId: state.runId,
         docPath,
         deliveryPath,
-        dirName,
+        dirName: resolvedDirName,
+        specDriven: Boolean(spec),
         revision: revision ?? 1,
         changedChapters,
         archivedPath,
@@ -186,7 +244,14 @@ function archivedBody(existing: string, meta: { archivedAt: string; runId: strin
 
 function mergeDocState(
   previous: DocRunState | undefined,
-  input: { dirName: string; docPath: string; deliveryPath: string; view: { gaps: Array<{ code: string }> }; generatedAt: string },
+  input: {
+    dirName: string
+    docPath: string
+    deliveryPath: string
+    view: { gaps: Array<{ code: string }> }
+    generatedAt: string
+    specHash?: string
+  },
 ): DocRunState {
   return {
     name: input.dirName,
@@ -196,6 +261,7 @@ function mergeDocState(
     renderedAt: previous?.renderedAt ?? input.generatedAt,
     revision: previous?.revision ?? 1,
     warnings: input.view.gaps.map((gap) => gap.code),
+    specHash: input.specHash,
   }
 }
 

@@ -16,6 +16,27 @@ export type DocRunState = {
   renderedAt: string
   revision: number
   warnings: string[]
+  /** 渲染后的文档指纹（spec 派生或旧路径均计算），供 req-validate 做漂移检测。 */
+  docHash?: string
+  /** 本次渲染使用的 specHash（旧路径为空）。 */
+  specHash?: string
+}
+
+export type SpecRunState = {
+  path: string
+  specId: string
+  specVersion: number
+  specHash: string
+  updatedAt: string
+}
+
+export type HandoffRunState = {
+  path: string
+  handoffId: string
+  createdAt: string
+  specHash: string
+  docHash: string
+  readiness: "ready" | "partial" | "blocked"
 }
 
 export type ReqRunState = {
@@ -40,6 +61,10 @@ export type ReqRunState = {
   }
   /** 单文档：一次 run 一份 9 章文档（2026-11-26 起，域目录结构已废）。 */
   doc?: DocRunState
+  /** 机器可读需求规格指针（唯一事实源）。 */
+  spec?: SpecRunState
+  /** 最近一次 handoff v3 指针。 */
+  handoff?: HandoffRunState
   finalizedAt?: string
   handoffPath?: string
 }

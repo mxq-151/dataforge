@@ -6,7 +6,7 @@ subtask: false
 
 # 任务
 
-基于 dataforge 本体已发布清单（建 run 时固定一次发布版，后续所有读请求沿用同一版本；`/assets` 与业务域/实体/关系/术语同口径读取），结合用户需求编写一份 9 章开发需求文档，输出到 `requirement-docs/{dirName}/{dirName}_开发需求.md`，并在 procs 目录产出 `handoff.json` v2 与 `delivery-map.json`。发布版号只在 run 内部使用，不向模型/用户暴露。
+基于 dataforge 本体已发布清单（建 run 时固定一次发布版，后续所有读请求沿用同一版本；`/assets` 与业务域/实体/关系/术语同口径读取），先把需求事实写成 `requirement-spec.json`（M/C/Q/F/D/A/S 稳定 ID），再由 spec 渲染一份 9 章开发需求文档，输出到 `requirement-docs/{dirName}/{dirName}_开发需求.md`，并在 procs 目录产出 `handoff.json` v3（specHash/docHash/contentHash、coverage、readiness、proposals[]）与 `delivery-map.json`。发布版号只在 run 内部使用，不向模型/用户暴露。
 
 **边界**：agent 对本体只读，且**不推送需求文档到后端**——定稿后由用户手动推送（平台需求页或 `POST /ontology/v2/requirements`）；推送后的生成进度与产物在平台需求页查看。提案生成、签核与生效全部由用户在平台完成。
 
@@ -31,7 +31,7 @@ $ARGUMENTS
 按 `doc-orchestrator` 的写审循环执行，不要跳步：
 
 1. `onto-retrieve` 按需求检索资源并建 run（自动固定发布版 + 钉资产 id；检索不可用时回退全量清单）。
-2. 派发 `doc-writer`（`mode: draft`，带用户需求原文与可选授权；子代理内部完成 onto-context 取上下文 → req-render 骨架 → 分批补全）。
+2. 派发 `doc-writer`（`mode: draft`，带用户需求原文与可选授权；子代理内部完成 onto-context 取上下文 → req-align + req-spec-write 写规格 → req-render 由 spec 渲染骨架 → 分批补全）。
 3. 初稿完成后派发 `doc-reviewer`（`round: 1`）；`fail` 时把 issues 按章聚合，以 `mode: repair` 重新派发 `doc-writer`，再审查（`round: 2`）。
 4. **最多审查 2 轮**：第 2 轮后仍有 error 级问题就停止，如实汇报遗留问题与文档路径，不 finalize。
 5. 审查通过后 `req-finalize({ runId })`。

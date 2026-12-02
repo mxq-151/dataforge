@@ -1159,6 +1159,16 @@ export type CreateRequirementInput = {
   attachments?: string[]
   /** 验收标准（结构化 JSON，随需求存，不进本体）。 */
   acceptanceCriteria?: JsonObject
+  /** req-doc 直推提案（metric / cleaning / governance 三通道）。 */
+  proposals?: JsonObject
+  /** 提案来源，固定 req-doc@{kitVersion}。 */
+  source?: string
+  /** 幂等三键与内容指纹（后端只透传，用于覆盖与漂移检测）。 */
+  projectName?: string
+  docName?: string
+  docVersion?: string
+  docHash?: string
+  specHash?: string
 }
 
 /** 创建需求（收需求文档）。返回 id/status=draft。 */
@@ -1178,6 +1188,13 @@ export function createRequirement(input: CreateRequirementInput): Promise<Ontolo
       document: input.document,
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       ...(input.acceptanceCriteria ? { acceptanceCriteria: input.acceptanceCriteria } : {}),
+      ...(input.proposals ? { proposals: input.proposals } : {}),
+      ...(input.source ? { source: input.source } : {}),
+      ...(input.projectName ? { projectName: input.projectName } : {}),
+      ...(input.docName ? { docName: input.docName } : {}),
+      ...(input.docVersion ? { docVersion: input.docVersion } : {}),
+      ...(input.docHash ? { docHash: input.docHash } : {}),
+      ...(input.specHash ? { specHash: input.specHash } : {}),
     },
   })
 }

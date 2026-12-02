@@ -18,6 +18,11 @@ import { buildDocView } from "../lib/model"
 import { domainDocPath } from "../lib/constants"
 import { deliveryMapPath, readRun, reviewsDir } from "../lib/run"
 import { lintDocBody } from "../lib/doc-lint"
+import { lintSpecDoc } from "../lib/spec-doc-lint"
+import { computeDocHash, computeSpecHash } from "../lib/spec"
+import { readSpecFile, specPathOfRun } from "../lib/spec-io"
+import { validateSpec } from "../lib/spec-validate"
+import { specContextFromModel } from "../lib/align"
 import { summarizeFindings, type Finding } from "../lib/findings"
 import { inferForRun, inferenceQuestion, seedsFromModel, summarizeReasoning } from "../lib/reasoning"
 import {
@@ -29,7 +34,7 @@ import {
 
 const def = tool({
   description:
-    "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章计数/编号复用/产出双声明/可落地指标交付归属/除零语义覆盖），可选只读图校验与后端推理闭合校验（checkReasoning，建议性、按 run 固定发布版执行）。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
+    "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章阻断计数/编号复用/产出双声明），可选只读图校验与后端推理闭合校验（checkReasoning，建议性、按 run 固定发布版执行）。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
   args: {
     runId: z.string().min(1).describe("onto-retrieve 返回的 runId"),
     checkGraph: z.boolean().optional().describe("额外调用 /ontology/v2/graph/validate 做建议性校验（不阻断）"),
@@ -37,6 +42,7 @@ const def = tool({
       .boolean()
       .optional()
       .describe("额外调用后端推理引擎做 constraint-closure 校验（建议性，不阻断；按 run 固定发布版执行）"),
+    strict: z.boolean().optional().describe("true 时把 spec 校验 warning 提升为 error（默认 false）"),
   },
   async execute(args, context) {
     try {
@@ -121,6 +127,61 @@ const def = tool({
             domain: "*",
             message: `交付映射不存在：${docState.deliveryPath}`,
           })
+        }
+      }
+
+      // spec 校验 + spec↔文档漂移（v4 起 spec 是唯一事实源）
+      const specPath = specPathOfRun(root, state)
+      const spec = readSpecFile(specPath)
+      if (!spec) {
+        findings.push({
+          code: "E_SPEC_MISSING",
+          severity: "error",
+          domain: "spec",
+          message: `缺少 requirement-spec.json：${specPath}；请先 req-spec-write 再渲染文档`,
+        })
+      } else {
+        const validation = validateSpec(spec, specContextFromModel(model))
+        for (const issue of validation.issues) {
+          findings.push({
+            code: issue.code,
+            severity: issue.severity === "error" || args.strict === true ? "error" : "warning",
+            domain: "spec",
+            message: issue.message,
+            affects: issue.ref ? [issue.ref] : undefined,
+          })
+        }
+        const storedSpecHash = spec.trace.specHash
+        const actualSpecHash = computeSpecHash(spec)
+        if (storedSpecHash && storedSpecHash !== actualSpecHash) {
+          findings.push({
+            code: "E_SPEC_HASH_DRIFT",
+            severity: "error",
+            domain: "spec",
+            message: `specHash 与文件内容不一致：记录 ${storedSpecHash}，重算 ${actualSpecHash}`,
+          })
+        }
+        if (docState && fs.existsSync(docState.docPath)) {
+          const body = fs.readFileSync(docState.docPath, "utf-8")
+          for (const drift of lintSpecDoc(body, spec)) {
+            findings.push({
+              code: drift.code,
+              severity: drift.severity,
+              domain: "doc",
+              message: drift.message,
+              affects: drift.anchors,
+            })
+          }
+          const docHash = computeDocHash(body)
+          const recordedDocHash = spec.trace.docHash ?? docState.docHash
+          if (recordedDocHash && recordedDocHash !== docHash) {
+            findings.push({
+              code: "E_DOC_HASH_DRIFT",
+              severity: "error",
+              domain: "doc",
+              message: `docHash 与文档内容不一致：记录 ${recordedDocHash}，重算 ${docHash}；文档被修改后需重新 req-render 或重新计算哈希`,
+            })
+          }
         }
       }
 

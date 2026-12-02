@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "3.8.0",
+    "kitVersion": "4.0.0",
     "tools": [
       {
         "name": "onto-context",
@@ -130,34 +130,89 @@
         ]
       },
       {
+        "name": "req-align",
+        "description": "S2：把候选条目与本体资产对齐（指标口径原文/来源字段/单位/timeBinding/枚举，清洗 phase/action/目标字段，质检 ruleType/目标/补救，时效 refresh/分区/依赖任务），并调用 semantic/context、business-schema、reasoning/infer（constraint-closure/relation-path/value-resolution/metric-lineage）与 graph/query 做语义校验。返回每条目的 validation 与 pass/warn/block/unverified 计数；证据落 evidence/alignment.json 与 reasoning-*.json。",
+        "args": [
+          "runId",
+          "section",
+          "items",
+          "strict"
+        ],
+        "returns": [
+          "code",
+          "evidence",
+          "evidencePath",
+          "gaps",
+          "graph",
+          "issues",
+          "items",
+          "message",
+          "ok",
+          "reasoning",
+          "runId",
+          "section",
+          "summary",
+          "warnings"
+        ]
+      },
+      {
         "name": "req-finalize",
-        "description": "S5：把已渲染的需求文档汇总为 handoff.json v2（绝对 docPath/deliveryPath），供前端交付映射查看器与 dw-dev 读取。存在性校验失败会阻断；文档级 lint 存在 error 级 finding（计数不符/小节引用落空）时默认拒绝 finalize，可显式 force=true 放行并在 warnings 标注。",
+        "description": "S6：生成 handoff.json v3（specHash/docHash/contentHash、覆盖度、readiness=ready/partial/blocked、proposals[] 状态快照）。spec/doc 缺失或哈希不可复算会阻断；req-validate 的 error 可用 force=true 放行并写入 residualIssues；阻断级待确认问题永不放行。",
         "args": [
           "runId",
           "allowPartial",
           "force"
         ],
         "returns": [
-          "broken",
+          "blockers",
           "code",
+          "coverage",
           "deliveryPath",
-          "docCount",
+          "docHash",
           "docPath",
+          "errors",
+          "forced",
+          "handoffId",
           "handoffPath",
-          "lintErrors",
-          "lintWarnings",
           "message",
-          "missing",
-          "model",
           "next",
           "ok",
+          "proposals",
+          "readiness",
+          "residualIssues",
           "runId",
+          "specHash",
+          "specPath",
+          "warnings"
+        ]
+      },
+      {
+        "name": "req-push",
+        "description": "S7：把需求文档与直推提案上报到 POST /ontology/v2/requirements（用户显式确认后才可调用）。confirm 必须为 true；pushMode=document 只推文档，document+proposals（默认）同时推 metric/cleaning/governance 三通道提案。回执写 evidence/push-receipt.json，并按通道结果回填 handoff.proposals[] 状态（not-pushed→pushed→approval-pending→published，只前进）。",
+        "args": [
+          "runId",
+          "confirm",
+          "projectName",
+          "docName",
+          "docVersion",
+          "pushMode"
+        ],
+        "returns": [
+          "code",
+          "directOutcome",
+          "message",
+          "next",
+          "ok",
+          "proposals",
+          "receiptPath",
+          "requirementId",
+          "status",
           "warnings"
         ]
       },
       {
         "name": "req-render",
-        "description": "S2：按本体模型渲染本次 run 的 9 章需求文档底稿（单文档）与交付映射（delivery-map.json），供 doc-writer 在底稿上补全业务内容。装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更并保留历史归档。",
+        "description": "S2：渲染本次 run 的 9 章需求文档底稿（单文档）与交付映射（delivery-map.json）。存在 requirement-spec.json 时按 spec 投影表格（保证逐行零漂移），否则回退旧的本体视图渲染；装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更并保留历史归档。",
         "args": [
           "runId",
           "dryRun"
@@ -180,17 +235,46 @@
           "ok",
           "revision",
           "runId",
+          "specDriven",
           "unchanged",
           "warnings"
         ]
       },
       {
+        "name": "req-spec-write",
+        "description": "S3：写入/合并 requirement-spec.json（机器可读唯一事实源）。按区块写入，ID 冲突报 E_SPEC_ID_COLLISION；写入后立即做 schema 与语义校验（口径原文/来源字段/词表/时效/交付覆盖等），返回 issues 与 specHash。事实变更才递增 specVersion；重复写入相同内容幂等。",
+        "args": [
+          "runId",
+          "section",
+          "payload",
+          "mode",
+          "expectedSpecHash"
+        ],
+        "returns": [
+          "blockers",
+          "changed",
+          "code",
+          "counts",
+          "currentSpecHash",
+          "errors",
+          "issues",
+          "message",
+          "ok",
+          "specHash",
+          "specId",
+          "specPath",
+          "specVersion",
+          "warnings"
+        ]
+      },
+      {
         "name": "req-validate",
-        "description": "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章计数/编号复用/产出双声明/可落地指标交付归属/除零语义覆盖），可选只读图校验与后端推理闭合校验（checkReasoning，建议性、按 run 固定发布版执行）。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
+        "description": "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章阻断计数/编号复用/产出双声明），可选只读图校验与后端推理闭合校验（checkReasoning，建议性、按 run 固定发布版执行）。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
         "args": [
           "runId",
           "checkGraph",
-          "checkReasoning"
+          "checkReasoning",
+          "strict"
         ],
         "returns": [
           "blockers",
@@ -215,14 +299,16 @@
     "statePaths": [
       "index.json",
       "req-doc/handoff.json",
-      "requirement-docs/{domain}/{domain}_开发需求.md",
-      "runs/<runId>/req-doc/evidence/dataset.json",
-      "runs/<runId>/req-doc/evidence/domain-{domain}.json",
-      "runs/<runId>/req-doc/outputs/delivery-map.json",
-      "runs/<runId>/req-doc/outputs/history/{domain}/{timestamp}.md",
+      "requirement-docs/{dirName}/requirement-spec.json",
+      "requirement-docs/{dirName}/{dirName}_开发需求.md",
+      "runs/<runId>/req-doc/evidence/alignment.json",
+      "runs/<runId>/req-doc/evidence/push-receipt.json",
+      "runs/<runId>/req-doc/evidence/reasoning-{intent}.json",
+      "runs/<runId>/req-doc/outputs/domains/{dirName}/delivery-map.json",
+      "runs/<runId>/req-doc/outputs/handoff-history/{handoffId}.json",
+      "runs/<runId>/req-doc/outputs/history/{dirName}/{timestamp}.md",
       "runs/<runId>/req-doc/reviews/review-report.md",
-      "runs/<runId>/req-doc/reviews/review.json",
-      "runs/<runId>/run.json"
+      "runs/<runId>/req-doc/reviews/review.json"
     ]
   }
 }

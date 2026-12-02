@@ -1,7 +1,7 @@
 /** 交付映射（前端查看器契约）与 handoff.json v2（下游统一指针）构建。 */
 import type { JsonObject } from "../../shared/lib/ontology"
-import { REQUIREMENT_DOCS_DIR } from "./constants"
 import type { DocView } from "./model"
+import type { ReqSpec } from "./spec"
 
 export function buildDeliveryMap(view: DocView, modelSummary: JsonObject): JsonObject {
   return {
@@ -147,33 +147,88 @@ export function buildDeliveryMap(view: DocView, modelSummary: JsonObject): JsonO
   }
 }
 
-export type HandoffDomainInput = {
-  name: string
-  code: string
-  dir: string
-  docPath: string
-  deliveryPath: string
-  tableCount: number
-  metricCount: number
-  weak: boolean
-}
-
-/** handoff v2 契约（前端 delivery-map 服务读取）：domains 数组兼容保留，单文档即单条目。 */
-export function buildHandoff(input: {
-  runId: string
-  businessName: string
-  doc: HandoffDomainInput
-  model: JsonObject
-  finalizedAt: string
-}): JsonObject {
+/**
+ * spec 派生交付映射：保留旧版表格/业务域视图（前端查看器兼容），
+ * 指标/清洗/质检/时效/交付/验收/问题全部改为 spec 口径（唯一事实源）。
+ */
+export function buildDeliveryMapFromSpec(spec: ReqSpec, view: DocView, modelSummary: JsonObject): JsonObject {
+  const base = buildDeliveryMap(view, modelSummary)
   return {
-    version: 2,
-    kit: "req-doc",
-    runId: input.runId,
-    businessName: input.businessName,
-    docDir: REQUIREMENT_DOCS_DIR,
-    model: input.model,
-    domains: [input.doc],
-    finalizedAt: input.finalizedAt,
+    ...base,
+    version: 3,
+    spec: {
+      specId: spec.specId,
+      specVersion: spec.specVersion,
+      specHash: spec.trace.specHash ?? null,
+      docHash: spec.trace.docHash ?? null,
+    },
+    metrics: spec.metrics.map((metric) => ({
+      entityId: metric.id,
+      assetId: metric.assetId,
+      proposedId: metric.proposedId ?? null,
+      status: metric.status,
+      code: metric.code,
+      shortName: metric.code,
+      name: metric.name,
+      caliber: metric.caliber,
+      formula: metric.computation.formula ?? null,
+      unit: metric.unit,
+      timeField: metric.timeBinding.eventTimeField ?? null,
+      refresh: metric.refresh,
+      grain: metric.timeBinding.grain ?? null,
+      additivity: metric.additivity,
+      direction: metric.direction ?? null,
+      dimensions: metric.dimensions ?? [],
+      sourceTable: metric.source.table,
+      sourceFields: metric.source.fields.map((column) => ({
+        entityId: null,
+        table: metric.source.table,
+        column,
+        display: `${metric.source.table}.${column}`,
+      })),
+      computation: {
+        kind: metric.computation.kind,
+        agg: metric.computation.fn ?? null,
+        formula: metric.computation.formula ?? null,
+        nullHandling: metric.computation.nullHandling ?? null,
+        operands: metric.computation.operands ?? null,
+        derivedFrom: [],
+      },
+      validation: metric.validation,
+    })),
+    cleaningRules: spec.cleaningRules.map((rule) => ({
+      entityId: rule.id,
+      assetId: rule.assetId,
+      proposedId: rule.proposedId ?? null,
+      status: rule.status,
+      ruleCode: rule.ruleCode,
+      phase: rule.phase,
+      action: rule.action,
+      target: rule.target,
+      scope: rule.scope,
+      params: rule.params,
+      idempotency: rule.idempotency,
+      materialization: rule.materialization,
+      outputTable: rule.outputTable ?? null,
+      validation: rule.validation,
+    })),
+    qualityRules: spec.qualityRules.map((rule) => ({
+      entityId: rule.id,
+      assetId: rule.assetId,
+      proposedId: rule.proposedId ?? null,
+      status: rule.status,
+      ruleType: rule.ruleType,
+      targets: rule.targets,
+      severity: rule.severity,
+      expression: rule.expression ?? null,
+      threshold: rule.threshold ?? null,
+      remediation: rule.remediation,
+      trigger: rule.trigger,
+      validation: rule.validation,
+    })),
+    freshness: spec.freshness,
+    deliveryObjects: spec.delivery,
+    acceptanceItems: spec.acceptance,
+    openQuestions: spec.openQuestions,
   }
 }

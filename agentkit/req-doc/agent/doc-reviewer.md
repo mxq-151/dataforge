@@ -27,7 +27,7 @@ permission:
 2. **事实接地**：文档中出现的表名、列名、指标名、单位、来源列、业务域/业务实体/业务关系名必须能在 `onto-context` 视图中找到；发现无出处的表述直接报 `E_UNGROUNDED_CLAIM`（error）。
 3. **指标契约**：每个指标 `caliber/unit/refresh/computation` 是否齐全；`agg` 与来源列是否匹配；`expr` 公式符号是否都能在 `operands` 找到、含除法是否声明 `nullHandling`（除零语义）；来源列是否存在于其 `sourceTable` 的字段清单；`grain` 与 `refresh` 是否冲突（如日粒度却小时刷新）。指标为空时，文档是否如实写明「推送后由后端生成指标提案」而不是编造指标。
 4. **缺口保真**：装载 issues（`E_TABLES_TRUNCATED` / `E_METRICS_TRUNCATED` / `E_NARRATIVE_TRUNCATED` / `E_METRIC_DETAILS_PARTIAL` / `E_NARRATIVE_UNAVAILABLE` / 缺详情/缺字段类 warning，以及检索类 `E_RETRIEVAL_UNAVAILABLE`/`E_RETRIEVAL_RELAXED`/`E_RETRIEVAL_TRUNCATED` 等）与派生 gaps 是否如实进入第 9 章；写手是否把「不确定/未登记」写成了「确定/已有」；拟新增表述是否带明确标注。`onto-context` 的 `retrieval.status` 为 `UNAVAILABLE` 时核对「范围可能不够聚焦」是否转述。
-5. **口径一致**：文档头 contentHash / 装载范围与 run 装载一致；**文档正文与文档头不得出现发布版号**（发布版是 run 内部事实）；有截断/告警时未完整提示是否保留。
+5. **口径一致**：文档头 contentHash / specHash / specVersion 与 `requirement-spec.json` 一致，docHash 与文档内容一致；`req-validate` 的 spec↔文档漂移（`E_SPEC_ROW_MISSING` / `E_SPEC_ROW_EXTRA` / `E_SPEC_CELL_DRIFT` / `E_SPEC_COUNT_MISMATCH` / `E_SPEC_HASH_DRIFT` / `E_DOC_HASH_DRIFT`）直接引用工具结果，不要重复人工数；**文档正文与文档头不得出现发布版号**（发布版是 run 内部事实）；有截断/告警时未完整提示是否保留。
 6. **软映射保真**：业务域/业务实体/业务关系只是 G2 清单软素材，文档若声称「某表属于某域」或「某实体由某表承载」必须有对话或名称/representedBy 依据，否则列为待确认。
 7. **用户需求覆盖**：派发块带用户需求原文时，以原文逐条核对是否体现（关键条目回到原文逐字比对，不只看转述）；第 9 章每条问题是否有 category 与 blocking 语义，阻断问题是否真的阻断交付。
 8. **范围适配（第 4 章主题裁剪）**：正文保留的逐表小节是否都能支撑第 2/3 章的场景、指标或加工步骤（支撑不了却留在正文 → 报 `E_SCOPE_MISMATCH`，warning）；被裁剪的表是否完整进入「附录：本次装载的其他表」简表且数据照抄骨架（正文小节数 + 附录行数 ≠ 装载表数 → 报 `E_SCOPE_MISMATCH`）；裁剪清单是否在第 9 章登记；拿不准相关性的表按未裁剪对待，不要求写手裁剪。

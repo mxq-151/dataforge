@@ -10,7 +10,10 @@ export const PLACEHOLDER_NEED_INPUT = "需用户提供该章节内容"
  * 套件版本（文档头「生成方式」引用；kit.json kitVersion 必须与此一致，
  * kit-version.test.ts 做漂移守卫——改版本时两处一起改）。
  */
-export const KIT_VERSION = "3.8.0"
+export const KIT_VERSION = "4.0.0"
+
+/** 需求规格文件名（与文档同目录，唯一事实源）。 */
+export const SPEC_FILE = "requirement-spec.json"
 
 export type ChapterId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9
 
@@ -111,23 +114,6 @@ export function safeDomainDirName(name: string | undefined | null): string {
   return (cleaned || "待定").slice(0, 40)
 }
 
-export function uniqueDomainDirNames(domains: Array<{ code: string; name: string }>): Map<string, string> {
-  const used = new Map<string, string>()
-  const taken = new Set<string>()
-  for (const domain of domains) {
-    let dir = safeDomainDirName(domain.name)
-    if (taken.has(dir)) dir = safeDomainDirName(`${domain.name}-${domain.code}`)
-    let suffix = 2
-    while (taken.has(dir)) {
-      dir = safeDomainDirName(`${domain.name}-${domain.code}-${suffix}`)
-      suffix += 1
-    }
-    taken.add(dir)
-    used.set(domain.code, dir)
-  }
-  return used
-}
-
 export function requirementDocsDir(root: string): string {
   return path.join(root, REQUIREMENT_DOCS_DIR)
 }
@@ -140,11 +126,16 @@ export function domainDocPath(root: string, dirName: string): string {
   return path.join(domainDocDir(root, dirName), `${dirName}${DOC_SUFFIX}`)
 }
 
+/** 规格与文档同目录：requirement-docs/{dirName}/requirement-spec.json。 */
+export function domainSpecPath(root: string, dirName: string): string {
+  return path.join(domainDocDir(root, dirName), SPEC_FILE)
+}
+
 export function procsReqDocRoot(root: string): string {
   return path.join(procsRoot(root), "req-doc")
 }
 
-/** 交付映射查看器固定读这个文件（handoff v2）。 */
+/** dw-dev 唯一入口（handoff v3）。 */
 export function handoffPath(root: string): string {
   return path.join(procsReqDocRoot(root), "handoff.json")
 }
