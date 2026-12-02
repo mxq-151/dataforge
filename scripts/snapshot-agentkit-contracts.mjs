@@ -14,7 +14,7 @@ import path from "node:path"
 import ts from "typescript"
 
 const ROOT = path.resolve(process.cwd())
-const KITS = ["req-doc", "data-analysis", "task-diag", "dw-dev", "ontology-modeler"]
+const KITS = ["req-doc", "data-analysis", "task-diag", "dw-dev", "ontology-modeler", "qa"]
 const OUT_DIR = path.join(ROOT, "agentkit", "golden", "contracts")
 
 function walk(dir, predicate, out = []) {
@@ -162,6 +162,20 @@ const PROC_STATE_PATHS = {
   ],
   // 纯计算套件：阶段规划、阶段上下文组装、合并都在工具入参/返回值里完成，不落状态文件。
   "ontology-modeler": [],
+  // 问数套件：run 状态与证据都落工作区 .qaagent/runs/<runId>/，工具只能经 io 层写入。
+  "qa": [
+    ".qaagent/runs/<runId>/run.json",
+    ".qaagent/runs/<runId>/evidence/retrieve-{n}.json",
+    ".qaagent/runs/<runId>/evidence/metric-contract.json",
+    ".qaagent/runs/<runId>/evidence/reasoning-{intent}.json",
+    ".qaagent/runs/<runId>/evidence/plan.json",
+    ".qaagent/runs/<runId>/evidence/sql.json",
+    ".qaagent/runs/<runId>/evidence/query.sql",
+    ".qaagent/runs/<runId>/evidence/validation-{n}.json",
+    ".qaagent/runs/<runId>/evidence/result-sample.json",
+    ".qaagent/runs/<runId>/evidence/answer.json",
+    ".qaagent/runs/<runId>/evidence/answer.md",
+  ],
 }
 
 function snapshotStatePaths(kit, kitDir) {

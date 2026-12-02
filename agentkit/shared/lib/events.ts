@@ -16,7 +16,7 @@ import { nowIso } from "./io"
 import { collectRunUsage } from "./usage"
 import { countToolCallAttempts, recordToolCall, runstoreEnabled } from "./runstore"
 
-export type KitName = "req-doc" | "dw-dev" | "data-analysis"
+export type KitName = "req-doc" | "dw-dev" | "data-analysis" | "ontology-modeler" | "qa"
 
 export type ToolEvent = {
   schemaVersion: 1

@@ -21,7 +21,7 @@ import { procsRoot } from "./procs"
 export const RUNSTORE_SCHEMA_VERSION = 2
 const INLINE_LIMIT_BYTES = 64 * 1024
 
-const DEFAULT_KITS = "req-doc"
+const DEFAULT_KITS = "req-doc,qa"
 
 /** kit 级开关：DATAFORGE_RUNSTORE_KITS 覆盖（逗号分隔；off 关闭）。默认 req-doc 先行。 */
 export function runstoreEnabled(kit: string): boolean {

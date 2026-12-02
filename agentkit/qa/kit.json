@@ -1,0 +1,13 @@
+{
+  "kit": "qa",
+  "kitVersion": "0.1.0",
+  "description": "基于本体推理的问数 agent 套件（S0~S9：钉版预检 → 候选召回 → 指标锁定 → 语义补全 → 查询计划 → 模板 SQL → 静态校验 → 只读执行 → 解释交付；语义与口径由后端本体/发布资产保证，SQL 由工具模板生成，LLM 只做闭集选择与措辞；产物与证据落 .qaagent/runs/<runId>/，工具调用落 runstore）",
+  "outDir": "qaagent",
+  "stateDir": ".qaagent",
+  "entries": {
+    "tool": "tool",
+    "plugin": "plugin",
+    "agent": "agent",
+    "command": "command"
+  }
+}

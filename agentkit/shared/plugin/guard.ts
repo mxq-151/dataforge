@@ -84,6 +84,15 @@ const TOOL_ARGS: Record<string, readonly string[]> = {
   "onto-stage-context": ["ddlDigest", "context", "stage", "unitIndex", "units", "currentModel", "instruction"],
   "onto-merge-model": ["currentModel", "fragment", "stage"],
   "onto-check-model": ["ddlDigest", "context", "model", "tableAssetIds"],
+  "qa-scope": ["question", "publishVersion"],
+  "qa-retrieve": ["runId", "keywords", "limit"],
+  "qa-resolve": ["runId", "assetIds", "metricCodes"],
+  "qa-reason": ["runId", "entityCodes", "values", "relations", "intents", "depth", "limit", "minConfidence"],
+  "qa-plan": ["runId", "metricAssetId", "factTable", "filters", "timeRange", "groupBy", "orderBy", "limit", "requireTime"],
+  "qa-sql": ["runId", "dialect", "plan"],
+  "qa-validate": ["runId", "sql", "maxRows"],
+  "qa-run": ["runId", "sql", "maxRows", "timeoutMs", "autoRetry"],
+  "qa-answer": ["runId", "includeRows"],
 }
 
 /** 返回参数违规信息：多余字段列表 + expected 清单；合法工具且参数干净返回 null。 */
@@ -96,7 +105,7 @@ export function toolArgsViolation(tool: string, args: unknown): { unknown: strin
 
 const EVIDENCE_DIR_RE = /^\.diag\/runs\/[^/]+\/evidence(?:\/|$)/
 const RAW_LOG_RE = /\.(?:log|out|err)$/i
-const STATE_DIRS = [".docagent", ".dwagent", ".diagagent", ".analysisagent"]
+const STATE_DIRS = [".docagent", ".dwagent", ".diagagent", ".analysisagent", ".qaagent"]
 const BLOCKED_DIRS = [".git", "node_modules"]
 const CONTRACT_RE = /^contracts\/.*\.json$/
 const CODE_RE = /^(?:code|ddl)\/.*\.(?:sql|py|scala|java)$/
