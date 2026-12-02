@@ -18,6 +18,7 @@ import type {
   ModelSpecAttribute,
   ModelSpecEntity,
   ModelSpecEnumIndividual,
+  ModelSpecEvidence,
   ModelSpecRelation,
   ValidationIssue
 } from '../../api/ontologyModeling';
@@ -71,9 +72,10 @@ const issueLabel = (severity: string): string =>
   severity === 'error' ? '错误' : severity === 'conflict' ? '冲突' : severity === 'warning' ? '建议' : severity;
 
 const IssueList: React.FC<{
+  model: ModelSpec;
   issues: ValidationIssue[];
   onSelect: (selection: Selection) => void;
-}> = ({ issues, onSelect }) => {
+}> = ({ model, issues, onSelect }) => {
   if (issues.length === 0) {
     return <div className="om-empty-hint">暂无问题</div>;
   }
@@ -85,12 +87,19 @@ const IssueList: React.FC<{
           className={`om-issue om-issue--${issue.severity}`}
           key={`${issue.code}-${issue.path}-${index}`}
           onClick={() => {
-            const entityMatch = /\/entities\/(\d+)/.exec(issue.path);
-            if (issue.entityCode) {
-              onSelect({ kind: 'entity', code: issue.entityCode });
-            } else if (entityMatch) {
-              onSelect(null);
+            const relationMatch = /\/relations\/(\d+)/.exec(issue.path);
+            const relation = relationMatch ? model.relations[Number(relationMatch[1])] : undefined;
+            if (relation) {
+              onSelect({ kind: 'relation', code: relation.relationCode });
+              return;
             }
+            if (issue.entityCode && model.entities.some(entity => entity.entityCode === issue.entityCode)) {
+              onSelect({ kind: 'entity', code: issue.entityCode });
+              return;
+            }
+            const entityMatch = /\/entities\/(\d+)/.exec(issue.path);
+            const entity = entityMatch ? model.entities[Number(entityMatch[1])] : undefined;
+            onSelect(entity ? { kind: 'entity', code: entity.entityCode } : null);
           }}
           title={issue.path}
         >
@@ -266,6 +275,75 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
             }
           : item
       )
+    });
+  };
+
+  const tableOptions = (entity: ModelSpecEntity): Array<{ id: string; label: string }> => {
+    const chosen = new Set(entity.representedBy);
+    const options: Array<{ id: string; label: string }> = [];
+    for (const table of context?.tables ?? []) {
+      if (!chosen.has(table.tableAssetId)) {
+        options.push({
+          id: table.tableAssetId,
+          label: table.tableComment ? `${table.tableName} · ${table.tableComment}` : table.tableName
+        });
+      }
+    }
+    for (const table of context?.referencedTables ?? []) {
+      if (!chosen.has(table.tableAssetId)) {
+        options.push({ id: table.tableAssetId, label: `${table.tableName}（外部引用）` });
+      }
+    }
+    return options;
+  };
+
+  const addRepresentedBy = (entity: ModelSpecEntity, tableId: string): void => {
+    if (!tableId) {
+      return;
+    }
+    updateEntity(entity.entityCode, {
+      representedBy: entity.representedBy.indexOf(tableId) === -1 ? [...entity.representedBy, tableId] : entity.representedBy
+    });
+  };
+
+  const removeRepresentedBy = (entity: ModelSpecEntity, tableId: string): void => {
+    updateEntity(entity.entityCode, { representedBy: entity.representedBy.filter(code => code !== tableId) });
+  };
+
+  const parseColumns = (value: string): string[] =>
+    value
+      .split(',')
+      .map(item => item.trim())
+      .filter(Boolean);
+
+  const updateEvidence = (
+    relation: ModelSpecRelation,
+    index: number,
+    patch: Partial<ModelSpecEvidence>
+  ): void => {
+    updateRelation(relation.relationCode, {
+      evidence: relation.evidence.map((evidence, current) =>
+        current === index ? { ...evidence, ...patch } : evidence
+      )
+    });
+  };
+
+  const removeEvidence = (relation: ModelSpecRelation, index: number): void => {
+    updateRelation(relation.relationCode, {
+      evidence: relation.evidence.filter((_, current) => current !== index)
+    });
+  };
+
+  const addEvidence = (relation: ModelSpecRelation): void => {
+    const table = context?.tables?.[0];
+    if (!table) {
+      return;
+    }
+    updateRelation(relation.relationCode, {
+      evidence: [
+        ...relation.evidence,
+        { tableAssetId: table.tableAssetId, constraintName: '', fromColumns: [], toColumns: [] }
+      ]
     });
   };
 
@@ -499,7 +577,7 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
       )}
       <div className="om-inspector__hint">点击画布上的实体或连线查看详情；拖右侧把手指向另一实体可建立关系。</div>
       <div className="om-inspector__subtitle">待处理</div>
-      <IssueList issues={issues} onSelect={onSelect} />
+      <IssueList model={model} issues={issues} onSelect={onSelect} />
     </div>
     );
   };
@@ -730,7 +808,7 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
           </div>
         </div>
         <div className="om-field">
-          <label className="om-field__label">承载表</label>
+          <label className="om-field__label">承载表（representedBy）</label>
           <div className="om-table-refs">
             {entity.representedBy.length === 0 && <span className="om-empty-hint">未绑定承载表</span>}
             {entity.representedBy.map(tableId => {
@@ -738,9 +816,38 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
               return (
                 <span className="om-table-ref" key={tableId} title={tableId}>
                   {table ? table.tableName : fieldLeaf(tableId)}
+                  <button
+                    type="button"
+                    className="om-icon-btn om-icon-btn--danger"
+                    title="移除承载表"
+                    onClick={() => removeRepresentedBy(entity, tableId)}
+                  >
+                    <Trash2 size={11} />
+                  </button>
                 </span>
               );
             })}
+          </div>
+          {tableOptions(entity).length > 0 && (
+            <select
+              className="om-input om-input--mini om-add-select"
+              style={{ marginTop: 6 }}
+              value=""
+              onChange={event => {
+                addRepresentedBy(entity, event.target.value);
+                event.target.value = '';
+              }}
+            >
+              <option value="">＋ 添加承载表</option>
+              {tableOptions(entity).map(option => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          )}
+          <div className="om-inspector__hint">
+            派生概念用 derivationSources 表达来源，通常保持为空；物理实体才声明承载表。
           </div>
         </div>
         <div className="om-field">
@@ -862,7 +969,7 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
         {entityIssues.length > 0 && (
           <>
             <div className="om-inspector__subtitle">本实体待处理</div>
-            <IssueList issues={entityIssues} onSelect={onSelect} />
+            <IssueList model={model} issues={entityIssues} onSelect={onSelect} />
           </>
         )}
       </div>
@@ -1033,16 +1140,81 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
         可选关系
       </label>
       <div className="om-field">
-        <label className="om-field__label">外键证据</label>
+        <div className="om-field__label-row">
+          <label className="om-field__label">外键证据</label>
+          {(context?.tables?.length ?? 0) > 0 && (
+            <button type="button" className="om-btn om-btn--small" onClick={() => addEvidence(relation)}>
+              <Plus size={12} /> 添加
+            </button>
+          )}
+        </div>
         {relation.evidence.length === 0 && <div className="om-empty-hint">无外键证据（置信度由后端推导为 inferred）</div>}
         {relation.evidence.map((evidence, index) => (
-          <div className="om-evidence" key={`${evidence.tableAssetId}-${index}`}>
-            <span className="om-evidence__constraint">{evidence.constraintName || '未命名约束'}</span>
-            <span className="om-evidence__columns">
-              {evidence.fromColumns.join(', ')} → {evidence.toColumns.join(', ') || '?'}
-            </span>
+          <div className="om-evidence om-evidence--edit" key={`${evidence.tableAssetId}-${index}`}>
+            <div className="om-inline">
+              {context?.tables && context.tables.length > 0 ? (
+                <select
+                  className="om-input om-input--mini"
+                  value={evidence.tableAssetId}
+                  onChange={event => updateEvidence(relation, index, { tableAssetId: event.target.value })}
+                >
+                  {!context.tables.some(table => table.tableAssetId === evidence.tableAssetId) && (
+                    <option value={evidence.tableAssetId}>{fieldLeaf(evidence.tableAssetId)}（不在上下文）</option>
+                  )}
+                  {context.tables.map(table => (
+                    <option key={table.tableAssetId} value={table.tableAssetId}>
+                      {table.tableName}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  className="om-input om-input--mini"
+                  value={evidence.tableAssetId}
+                  placeholder="证据表资产 id"
+                  onChange={event => updateEvidence(relation, index, { tableAssetId: event.target.value })}
+                />
+              )}
+              <input
+                className="om-input om-input--mini"
+                value={evidence.constraintName ?? ''}
+                placeholder="约束名（可选）"
+                onChange={event =>
+                  updateEvidence(relation, index, { constraintName: event.target.value.trim() || undefined })
+                }
+              />
+              <button
+                type="button"
+                className="om-icon-btn om-icon-btn--danger"
+                title="删除证据"
+                onClick={() => removeEvidence(relation, index)}
+              >
+                <Trash2 size={12} />
+              </button>
+            </div>
+            <div className="om-inline" style={{ marginTop: 4 }}>
+              <input
+                className="om-input om-input--mini"
+                value={evidence.fromColumns.join(', ')}
+                placeholder="本地列，逗号分隔"
+                onChange={event =>
+                  updateEvidence(relation, index, { fromColumns: parseColumns(event.target.value) })
+                }
+              />
+              <input
+                className="om-input om-input--mini"
+                value={evidence.toColumns.join(', ')}
+                placeholder="引用列，逗号分隔"
+                onChange={event =>
+                  updateEvidence(relation, index, { toColumns: parseColumns(event.target.value) })
+                }
+              />
+            </div>
           </div>
         ))}
+        <div className="om-inspector__hint">
+          证据只填 DDL 中的真实约束名与列名；IDENTITY:/AGG:/TIME_SPLIT: 等推导标记请写到「推导方式/推导说明」。
+        </div>
         {relation.confidence && <div className="om-inspector__hint">置信度：{relation.confidence}（后端只读）</div>}
       </div>
     </div>

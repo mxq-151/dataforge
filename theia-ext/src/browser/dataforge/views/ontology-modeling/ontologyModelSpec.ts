@@ -172,6 +172,102 @@ const normalizeEnumIndividual = (raw: unknown): ModelSpecEnumIndividual | null =
   };
 };
 
+/** 推导标记只用于说明口径，不能写进外键证据。 */
+const DERIVATION_MARKER = /^(IDENTITY|AGG|TIME_SPLIT|VALUE_ENUM|ENUM|GEO|GEO_ROLLUP|ROLE|BUSINESS_INFERENCE)\s*:/i;
+
+const isNonPhysicalConcept = (entity: ModelSpecEntity): boolean => {
+  if (entity.entityNature !== undefined) {
+    return entity.entityNature !== 'physical';
+  }
+  return (
+    entity.derivationKind !== undefined ||
+    entity.abstract === true ||
+    (entity.subClassOf?.length ?? 0) > 0 ||
+    (entity.enumIndividuals?.length ?? 0) > 0
+  );
+};
+
+const derivationSourceCovers = (source: ModelSpecDerivationSource, fieldId: string): boolean => {
+  if ((source.fieldIds ?? []).indexOf(fieldId) !== -1) {
+    return true;
+  }
+  if (!source.tableAssetId || !fieldId.startsWith(`${source.tableAssetId}/`)) {
+    return false;
+  }
+  const column = fieldId.slice(fieldId.lastIndexOf('/') + 1);
+  const columns = source.columns ?? [];
+  return columns.length === 0 || columns.indexOf(column) !== -1;
+};
+
+/**
+ * 契约收敛兜底：合并 / 加载后自动消解派生概念与基础实体的表达矛盾。
+ * 与 agentkit merge 的 convergeModelSpec 保持同一口径。
+ */
+export function convergeModelSpec(model: ModelSpec): ModelSpec {
+  const physicalTables = new Set<string>();
+  model.entities.forEach(entity => {
+    if (!isNonPhysicalConcept(entity)) {
+      entity.representedBy.forEach(tableId => physicalTables.add(tableId));
+    }
+  });
+  const entities = model.entities.map(entity => {
+    if (!isNonPhysicalConcept(entity)) {
+      return entity;
+    }
+    const sources = entity.derivationSources ?? [];
+    const independentExpression =
+      sources.length > 0 ||
+      Boolean(entity.derivationNote) ||
+      entity.abstract === true ||
+      (entity.subClassOf?.length ?? 0) > 0 ||
+      (entity.enumIndividuals?.length ?? 0) > 0;
+    let next = entity;
+    const representedBy = entity.representedBy.filter(tableId => !physicalTables.has(tableId));
+    if (independentExpression && representedBy.length !== entity.representedBy.length) {
+      next = { ...next, representedBy };
+    }
+    if (next.attributes.length > 0) {
+      const attributes =
+        sources.length > 0
+          ? next.attributes.filter(
+              attribute =>
+                !attribute.sourceFieldId ||
+                sources.some(source => derivationSourceCovers(source, attribute.sourceFieldId!))
+            )
+          : independentExpression
+            ? []
+            : next.attributes;
+      if (attributes.length !== next.attributes.length) {
+        next = {
+          ...next,
+          attributes,
+          naturalKey: next.naturalKey.filter(key => attributes.some(attribute => attribute.attributeCode === key))
+        };
+      }
+    }
+    return next;
+  });
+  const relations = model.relations.map(relation => {
+    if (relation.evidence.length === 0) {
+      return relation;
+    }
+    const evidence = relation.evidence
+      .map(item => {
+        const constraintName =
+          item.constraintName && !DERIVATION_MARKER.test(item.constraintName.trim()) ? item.constraintName : undefined;
+        return {
+          ...item,
+          ...(constraintName ? { constraintName } : { constraintName: undefined }),
+          fromColumns: item.fromColumns.filter(column => !DERIVATION_MARKER.test(column.trim())),
+          toColumns: item.toColumns.filter(column => !DERIVATION_MARKER.test(column.trim()))
+        };
+      })
+      .filter(item => item.fromColumns.length > 0 || item.toColumns.length > 0 || item.constraintName);
+    return { ...relation, evidence };
+  });
+  return { ...model, entities, relations };
+}
+
 /** 把后端/Agent 的任意 JSON 收敛成画布可直接编辑的 ModelSpec。 */
 export function normalizeModelSpec(raw: unknown): ModelSpec {
   const root = asObject(raw);
@@ -290,7 +386,7 @@ export function normalizeModelSpec(raw: unknown): ModelSpec {
     });
   }
 
-  return {
+  return convergeModelSpec({
     specVersion: text(root, 'specVersion') || MODEL_SPEC_VERSION,
     domains,
     entities,
@@ -330,7 +426,7 @@ export function normalizeModelSpec(raw: unknown): ModelSpec {
       })
       .filter((question): question is NonNullable<typeof question> => question !== null),
     ...(root.provenance && typeof root.provenance === 'object' ? { provenance: root.provenance as Record<string, unknown> } : {})
-  };
+  });
 }
 
 /** 从一张已同步表生成实体初稿：注释→名称、表名→编码、主键→自然键、列→属性。 */
