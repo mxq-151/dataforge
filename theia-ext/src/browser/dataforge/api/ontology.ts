@@ -115,6 +115,26 @@ export interface PublishVersionVO {
   assetDataRetained?: boolean;
 }
 
+/** 待发布增量（/v2/publish/pending）：当前工作区与最近一次成功发布版的差异。 */
+export interface PublishPendingVO {
+  /** 对比基线发布版；尚无发布记录时为 null。 */
+  publishVersion: number | null;
+  total: number;
+  assets: PendingAssetVO[];
+}
+
+/** 单条待发布资产：changeType = added / modified / deleted。 */
+export interface PendingAssetVO {
+  assetId: string;
+  entityType: string;
+  assetVersion: number;
+  changeType: 'added' | 'modified' | 'deleted' | string;
+  state: string;
+  contentHash: string | null;
+  updatedAt?: string | null;
+  payload?: Record<string, unknown> | null;
+}
+
 /** 发布结果：unchanged=true 表示内容未变化，后端复用上一发布版。 */
 export interface PublishOutcomeVO {
   publishVersion: number;
@@ -180,6 +200,14 @@ export const ontologyApi = {
   /** 当前发布版（无内层信封）。 */
   async getPublishCurrent(): Promise<ApiResult<PublishVersionVO>> {
     return resultRequest<PublishVersionVO>(`${API_BASE_V2}/publish/current`, {
+      method: 'GET',
+      cache: 'no-store'
+    });
+  },
+
+  /** 待发布增量：对比最近一次成功发布版的真实变更（新增/修改/删除）。 */
+  async getPublishPending(): Promise<ApiResult<PublishPendingVO>> {
+    return resultRequest<PublishPendingVO>(`${API_BASE_V2}/publish/pending`, {
       method: 'GET',
       cache: 'no-store'
     });

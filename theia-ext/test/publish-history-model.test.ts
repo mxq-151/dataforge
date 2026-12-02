@@ -8,6 +8,7 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   buildDomainGroups,
+  buildPendingSections,
   buildResourceSections,
   declaredDomainsOf,
   displayNameOf,
@@ -15,6 +16,7 @@ import {
   DOMAIN_RESOURCE_TYPES,
   formatPublishTime,
   NAME_LIST_CAP,
+  PENDING_CHANGE_LABEL,
   resolveDomainsFor,
   RESOURCE_TYPES,
   summarizePayload
@@ -97,6 +99,49 @@ describe('类型分组', () => {
       'dwd_sales_order_d.amount'
     ]);
     assert.equal(sections[0].entries[1].state, 'draft');
+  });
+});
+
+describe('待发布增量分组', () => {
+  const pendingAsset = (
+    assetId: string,
+    entityType: string,
+    changeType: string,
+    extra: Record<string, unknown> = {}
+  ) => ({
+    assetId,
+    entityType,
+    assetVersion: 1,
+    changeType,
+    state: 'published',
+    contentHash: null,
+    updatedAt: '2026-11-29T09:40:12',
+    payload: {},
+    ...extra
+  });
+
+  test('按固定资源类型顺序分组，并保留变更类型/时间/摘要', () => {
+    const sections = buildPendingSections([
+      pendingAsset('table:c/cat/dw/olist_orders', 'SourceEntity', 'modified', {
+        payload: { payload: { db: 'dw', tableKind: 'fact', columnCount: 12 } }
+      }),
+      pendingAsset('metric:GMV', 'Metric', 'added'),
+      pendingAsset('bdomain:order', 'BusinessDomain', 'deleted')
+    ]);
+    assert.deepEqual(
+      sections.map(section => section.entityType),
+      ['BusinessDomain', 'SourceEntity', 'Metric']
+    );
+    assert.equal(sections[0].entries[0].changeType, 'deleted');
+    assert.equal(sections[1].entries[0].name, 'olist_orders');
+    assert.equal(sections[1].entries[0].meta, 'dw · 事实表 · 12 列');
+    assert.equal(sections[2].entries[0].name, 'GMV');
+    assert.equal(sections[2].entries[0].updatedAt, '2026-11-29T09:40:12');
+  });
+
+  test('无待发布资产时返回空分组；变更文案齐全', () => {
+    assert.deepEqual(buildPendingSections([]), []);
+    assert.deepEqual(PENDING_CHANGE_LABEL, { added: '新增', modified: '修改', deleted: '删除' });
   });
 });
 

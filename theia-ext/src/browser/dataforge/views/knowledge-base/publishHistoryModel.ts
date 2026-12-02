@@ -7,7 +7,7 @@
  * - 类型分组：把逐类型装载结果收成模态框区块（总数 + 截断标记）。
  */
 
-import type { AssetDetailVO, AssetSummaryVO } from '../../api/ontology';
+import type { AssetDetailVO, AssetSummaryVO, PendingAssetVO } from '../../api/ontology';
 import { contentOf, leafOf, parentTableId, toRow, type OntologyAssetKind } from '../asset-catalog/ontologyAssetModel';
 import { parseTableName } from '../../utils/tableConvention';
 
@@ -63,8 +63,15 @@ export interface ResourceSection {
   label: string;
   /** 该类型的资产总数（来自分页 total，不受展示条数截断影响）。 */
   total: number;
-  /** 展示条目（≤ NAME_LIST_CAP）：显示名 + 生命周态 + 创建时间 + 按类型的 payload 摘要。 */
-  entries: Array<{ name: string; state: string; createdAt: string; updatedAt: string; meta: string }>;
+  /** 展示条目（≤ NAME_LIST_CAP）：资源 id + 显示名 + 生命周态 + 创建/更新时间 + 按类型的 payload 摘要。 */
+  entries: Array<{
+    assetId: string;
+    name: string;
+    state: string;
+    createdAt: string;
+    updatedAt: string;
+    meta: string;
+  }>;
   /** total 超过展示条数时为 true（提示「仅展示前 N 条」）。 */
   truncated: boolean;
 }
@@ -188,6 +195,7 @@ export function buildResourceSections(
       label: type.label,
       total,
       entries: capped.map(record => ({
+        assetId: record.assetId,
         name: displayNameOf(record.assetId, type.entityType),
         state: record.state,
         createdAt: record.createdAt ?? '',
@@ -199,6 +207,63 @@ export function buildResourceSections(
         )
       })),
       truncated: total > capped.length
+    });
+  }
+  return sections;
+}
+
+/** 待发布变更类型文案（后端 publish/pending 的 changeType）。 */
+export const PENDING_CHANGE_LABEL: Record<string, string> = {
+  added: '新增',
+  modified: '修改',
+  deleted: '删除'
+};
+
+/** 待发布页签里单个资源类型的分组。 */
+export interface PendingSection {
+  entityType: string;
+  label: string;
+  total: number;
+  entries: Array<{
+    assetId: string;
+    name: string;
+    changeType: string;
+    state: string;
+    updatedAt: string;
+    meta: string;
+  }>;
+  truncated: boolean;
+}
+
+/**
+ * 待发布增量按资源类型分组：只保留有变更的类型，顺序随 RESOURCE_TYPES（与全部资源口径一致）。
+ * 变更明细来自后端 publish/pending，不再按 scope=latest 全量装载，避免把已发布资产算进来。
+ */
+export function buildPendingSections(assets: PendingAssetVO[]): PendingSection[] {
+  const sections: PendingSection[] = [];
+  for (const type of RESOURCE_TYPES) {
+    const hits = assets.filter(asset => asset.entityType === type.entityType);
+    if (hits.length === 0) {
+      continue;
+    }
+    const capped = hits.slice(0, NAME_LIST_CAP);
+    sections.push({
+      entityType: type.entityType,
+      label: type.label,
+      total: hits.length,
+      entries: capped.map(asset => ({
+        assetId: asset.assetId,
+        name: displayNameOf(asset.assetId, asset.entityType),
+        changeType: asset.changeType,
+        state: asset.state,
+        updatedAt: asset.updatedAt ?? '',
+        // 清单 payload 与详情同构（可能是 {payload,relations} 信封），统一解包后再总结
+        meta: summarizePayload(
+          asset.entityType,
+          contentOf({ payload: asset.payload ?? {}, relations: null }).payload
+        )
+      })),
+      truncated: hits.length > capped.length
     });
   }
   return sections;
