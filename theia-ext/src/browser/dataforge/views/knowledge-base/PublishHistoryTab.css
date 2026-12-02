@@ -133,12 +133,195 @@
   color: #4ec9b0;
 }
 
+/* ── 待发布 / 已发布 两个页签 ── */
+.publish-history__tabs {
+  display: flex;
+  gap: 2px;
+  padding: 0 16px;
+  border-bottom: 1px solid #3c3c3c;
+  flex-shrink: 0;
+}
+
+.publish-history__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #858585;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.publish-history__tab:hover {
+  color: #cccccc;
+}
+
+.publish-history__tab--active {
+  color: #ffffff;
+  border-bottom-color: #0e639c;
+}
+
+.publish-history__tab-count {
+  padding: 0 6px;
+  border-radius: 8px;
+  background-color: #333333;
+  color: #9d9d9d;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.publish-history__pending {
+  width: 100%;
+  /* 顶部留白放在内容里，让滚动容器的 padding 不影响 sticky 表头定位 */
+  padding-top: 16px;
+  box-sizing: border-box;
+}
+
+.publish-history__pending-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #3c3c3c;
+}
+
+.publish-history__pending-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.publish-history__pending-baseline {
+  font-size: 11.5px;
+  color: #7a7a7a;
+}
+
+/* 变更类型徽章：新增 / 修改 / 删除 */
+.publish-history__change {
+  flex-shrink: 0;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10px;
+}
+
+.publish-history__change--added {
+  background-color: rgba(78, 201, 176, 0.16);
+  color: #4ec9b0;
+}
+
+.publish-history__change--modified {
+  background-color: rgba(220, 160, 70, 0.16);
+  color: #dca046;
+}
+
+.publish-history__change--deleted {
+  background-color: rgba(244, 135, 113, 0.16);
+  color: #f48771;
+}
+
+/* ── 资源明细表格（待发布 / 已发布版本内联展开） ── */
+/* 只保留页签外层这一个滚动容器；表头吸顶相对它工作 */
+.publish-history__table-wrap {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #3c3c3c;
+}
+
+.publish-history__table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+}
+
+/* 列宽：名称列给足空间，摘要列吃掉剩余宽度 */
+.publish-history__col-time { width: 150px; }
+.publish-history__col-type { width: 96px; }
+.publish-history__col-name { width: 28%; }
+.publish-history__col-change { width: 64px; }
+.publish-history__col-state { width: 88px; }
+.publish-history__col-meta { width: auto; }
+
+.publish-history__table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  text-align: left;
+  padding: 6px 8px;
+  /* 必须不透明，否则滚动时内容会透出来 */
+  background-color: #252526;
+  background-clip: padding-box;
+  color: #8a8a8a;
+  font-weight: 500;
+  border-bottom: 1px solid #3c3c3c;
+  box-shadow: inset 0 -1px 0 #3c3c3c;
+  white-space: nowrap;
+}
+
+.publish-history__table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid #2d2d2d;
+  color: #cccccc;
+  vertical-align: top;
+}
+
+.publish-history__table-name {
+  font-family: Menlo, Monaco, 'Courier New', monospace;
+  font-size: 11.5px;
+  color: #cccccc;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.publish-history__table-type {
+  color: #6ea3d8;
+  white-space: nowrap;
+}
+
+.publish-history__table-time {
+  color: #7f8488;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 发布时间列按发布时间 rowspan 合并，单元格顶部对齐并加分隔线 */
+.publish-history__publish-time {
+  vertical-align: top;
+  border-right: 1px solid #2d2d2d;
+}
+
+.publish-history__table-meta {
+  min-width: 0;
+  color: #8b9298;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.publish-history__table-empty {
+  padding: 12px 8px;
+  color: #858585;
+  font-size: 12px;
+}
+
+.publish-history__table-empty--error {
+  color: #f48771;
+}
+
 /* ── 时间线 ── */
 .publish-history__scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px 20px 24px;
+  /* 顶部不能有 padding：sticky 表头要贴在滚动区域真正的顶边 */
+  padding: 0 20px 24px;
+  position: relative;
 }
 
 .publish-history__timeline {
@@ -166,7 +349,7 @@
   background-color: #252526;
   border: 1px solid #3c3c3c;
   border-radius: 8px;
-  cursor: pointer;
+  cursor: default;
   transition: border-color 0.15s, background-color 0.15s;
 }
 
@@ -205,6 +388,8 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  cursor: pointer;
+  outline: none;
 }
 
 .publish-history__node-title {
@@ -659,6 +844,10 @@
   margin-top: 6px;
   font-size: 11px;
   color: #7a7a7a;
+}
+
+.publish-history__section-note--error {
+  color: #f48771;
 }
 
 /* ── 只读详情模态框 ── */
