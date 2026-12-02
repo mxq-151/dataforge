@@ -1,13 +1,14 @@
 /**
  * 关系明细表：画布下方可折叠的关系清单，对应参考图的「对象属性与推导来源」。
  *
- * 只读展示 ModelSpec.relations；点击行选中对应连线，便于在检查器中继续编辑。
+ * 模型里每条业务关系同时存了 A→B 与 B→A 两条（inverseOf 互相指向），
+ * 这里默认按「先出现的一条」合并展示，并保留反向关系名，避免同一关系重复两遍。
  */
 
 import React from 'react';
 import { ArrowRight, X } from 'lucide-react';
 import type { ModelSpec, ModelSpecRelation } from '../../api/ontologyModeling';
-import { DERIVATION_OPTIONS, cardinalityLabel, derivationMeta, relationDerivation } from './ontologyModelSpec';
+import { DERIVATION_OPTIONS, cardinalityLabel, derivationMeta, relationDerivation, uniqueRelationPairs } from './ontologyModelSpec';
 
 export interface ModelingRelationTableProps {
   model: ModelSpec;
@@ -32,18 +33,21 @@ const evidenceText = (relation: ModelSpecRelation): string => {
 const ModelingRelationTable: React.FC<ModelingRelationTableProps> = ({ model, selection, onSelect, onClose }) => {
   const [filter, setFilter] = React.useState<string>('all');
   const entityName = (code: string): string => model.entities.find(entity => entity.entityCode === code)?.name ?? code;
+  const pairs = React.useMemo(() => uniqueRelationPairs(model), [model]);
   const counts = new Map<string, number>();
-  model.relations.forEach(relation => {
+  pairs.forEach(({ relation }) => {
     const derivation = relationDerivation(relation);
     counts.set(derivation, (counts.get(derivation) ?? 0) + 1);
   });
-  const visibleRelations = filter === 'all' ? model.relations : model.relations.filter(relation => relationDerivation(relation) === filter);
+  const visiblePairs = filter === 'all' ? pairs : pairs.filter(({ relation }) => relationDerivation(relation) === filter);
 
   return (
     <section className="om-relations">
       <div className="om-relations__head">
-        <span className="om-relations__title">关系明细（{model.relations.length}）</span>
-        <span className="om-relations__hint">点击行可选中画布连线；基数与证据来自 ModelSpec</span>
+        <span className="om-relations__title">
+          关系明细（{pairs.length} 组 · {model.relations.length} 条）
+        </span>
+        <span className="om-relations__hint">互为反向的成对关系已合并；点击行可选中画布连线</span>
         <button type="button" className="om-icon-btn" onClick={onClose} title="收起关系表">
           <X size={14} />
         </button>
@@ -54,9 +58,9 @@ const ModelingRelationTable: React.FC<ModelingRelationTableProps> = ({ model, se
           className={`om-relations__filter ${filter === 'all' ? 'om-relations__filter--active' : ''}`}
           onClick={() => setFilter('all')}
         >
-          全部 {model.relations.length}
+          全部 {pairs.length}
         </button>
-        {DERIVATION_OPTIONS.map(option => (
+        {DERIVATION_OPTIONS.filter(option => (counts.get(option.value) ?? 0) > 0).map(option => (
           <button
             type="button"
             key={option.value}
@@ -69,7 +73,7 @@ const ModelingRelationTable: React.FC<ModelingRelationTableProps> = ({ model, se
         ))}
       </div>
       <div className="om-relations__body">
-        {visibleRelations.length === 0 ? (
+        {visiblePairs.length === 0 ? (
           <div className="om-empty-hint">{model.relations.length === 0 ? '还没有关系。可从实体卡片右侧把手拖到目标实体建立关系。' : '该推导方式下暂无关系。'}</div>
         ) : (
           <table className="om-relations__table">
@@ -77,16 +81,18 @@ const ModelingRelationTable: React.FC<ModelingRelationTableProps> = ({ model, se
               <tr>
                 <th style={{ width: '26%' }}>业务关系</th>
                 <th style={{ width: '26%' }}>起点 → 终点</th>
-                <th style={{ width: '10%' }}>基数</th>
-                <th style={{ width: '14%' }}>推导方式</th>
+                <th style={{ width: '9%' }}>基数</th>
+                <th style={{ width: '15%' }}>推导方式</th>
                 <th>推导来源</th>
               </tr>
             </thead>
             <tbody>
-              {visibleRelations.map(relation => {
+              {visiblePairs.map(({ relation, inverse }) => {
                 const derivation = relationDerivation(relation);
                 const meta = derivationMeta(derivation);
-                const selected = selection?.kind === 'relation' && selection.code === relation.relationCode;
+                const selected =
+                  selection?.kind === 'relation' &&
+                  (selection.code === relation.relationCode || selection.code === inverse?.relationCode);
                 return (
                   <tr
                     key={relation.relationCode}
@@ -96,7 +102,11 @@ const ModelingRelationTable: React.FC<ModelingRelationTableProps> = ({ model, se
                     <td>
                       <div className="om-relations__name">{relation.name || relation.relationCode}</div>
                       <div className="om-relations__code">{relation.relationCode}</div>
-                      {relation.inverseOf && <div className="om-relations__code">↔ {relation.inverseOf}</div>}
+                      {inverse && (
+                        <div className="om-relations__inverse" title={`反向关系：${inverse.name || inverse.relationCode}`}>
+                          ↔ {inverse.name || inverse.relationCode}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <div className="om-relations__endpoints">
@@ -117,6 +127,7 @@ const ModelingRelationTable: React.FC<ModelingRelationTableProps> = ({ model, se
                       >
                         {meta.label}
                       </span>
+                      <span className="om-relations__badge-desc">{meta.short} · {meta.hint}</span>
                     </td>
                     <td className="om-relations__evidence" title={evidenceText(relation)}>
                       {evidenceText(relation)}

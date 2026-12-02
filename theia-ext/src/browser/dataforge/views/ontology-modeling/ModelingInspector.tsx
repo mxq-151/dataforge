@@ -28,11 +28,14 @@ import {
   ENTITY_KIND_OPTIONS,
   ENTITY_NATURE_OPTIONS,
   addMissingEntitiesFromContext,
+  derivationMeta,
+  domainColor,
   entityNatureOf,
   findTable,
   isDerivedEntity,
   normalizeCode,
-  relationDerivation
+  relationDerivation,
+  uniqueRelationPairs
 } from './ontologyModelSpec';
 
 type Selection = { kind: 'entity' | 'relation'; code: string } | null;
@@ -119,6 +122,12 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
   const selectedEntity = selection?.kind === 'entity' ? model.entities.find(entity => entity.entityCode === selection.code) : undefined;
   const selectedRelation =
     selection?.kind === 'relation' ? model.relations.find(relation => relation.relationCode === selection.code) : undefined;
+
+  const pairs = React.useMemo(() => uniqueRelationPairs(model), [model]);
+  const entityName = React.useCallback(
+    (code: string): string => model.entities.find(entity => entity.entityCode === code)?.name ?? code,
+    [model.entities]
+  );
 
   const updateEntity = (code: string, patch: Partial<ModelSpecEntity>): void => {
     onChange({
@@ -281,11 +290,22 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
     }));
     const derivationCounts = DERIVATION_OPTIONS.map(option => ({
       ...option,
-      count: model.relations.filter(relation => relationDerivation(relation) === option.value).length
+      count: pairs.filter(({ relation }) => relationDerivation(relation) === option.value).length
     }));
     const individualCount = model.entities.reduce((sum, entity) => sum + (entity.enumIndividuals?.length ?? 0), 0);
-    const declaredCount = model.relations.filter(relation => relationDerivation(relation) === 'declared_fk').length;
-    const derivedCount = model.relations.length - declaredCount;
+    const declaredCount = pairs.filter(({ relation }) => relationDerivation(relation) === 'declared_fk').length;
+    const derivedCount = pairs.length - declaredCount;
+    const hierarchyCount = model.entities.reduce((sum, entity) => sum + (entity.subClassOf?.length ?? 0), 0);
+    const domainStats = model.domains.map((domain, index) => {
+      const members = model.entities.filter(entity => entity.domainCodes.indexOf(domain.domainCode) !== -1);
+      return {
+        ...domain,
+        color: domainColor(index),
+        count: members.length,
+        members: members.map(entity => entity.name || entity.entityCode).join(' / ')
+      };
+    });
+    const noDomainCount = model.entities.filter(entity => entity.domainCodes.length === 0).length;
     const entityByCode = new Map(model.entities.map(entity => [entity.entityCode, entity] as const));
     const childrenOf = new Map<string, string[]>();
     const hierarchyCodes = new Set<string>();
@@ -332,18 +352,47 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
           <span className="om-stat__value">{model.entities.length}</span>
           <span className="om-stat__label">实体</span>
         </div>
-        <div className="om-stat">
-          <span className="om-stat__value">{stageProgress.relations ? model.relations.length : '—'}</span>
-          <span className="om-stat__label">关系{stageProgress.relations ? '' : '（待生成）'}</span>
+        <div className="om-stat" title={`共 ${model.relations.length} 条记录，互为反向的成对关系已合并`}>
+          <span className="om-stat__value">{stageProgress.relations ? pairs.length : '—'}</span>
+          <span className="om-stat__label">关系组{stageProgress.relations ? '' : '（待生成）'}</span>
         </div>
         <div className="om-stat">
           <span className="om-stat__value">{model.domains.length}</span>
           <span className="om-stat__label">业务域</span>
         </div>
         <div className="om-stat">
+          <span className="om-stat__value">{individualCount}</span>
+          <span className="om-stat__label">枚举个体</span>
+        </div>
+        <div className="om-stat">
+          <span className="om-stat__value">{hierarchyCount}</span>
+          <span className="om-stat__label">层级关系</span>
+        </div>
+        <div className="om-stat">
           <span className="om-stat__value">{issues.length}</span>
           <span className="om-stat__label">待处理</span>
         </div>
+      </div>
+      <div className="om-inspector__subtitle">业务域分布</div>
+      <div className="om-domain-list">
+        {domainStats.length === 0 && <div className="om-empty-hint">还没有业务域</div>}
+        {domainStats.map(domain => (
+          <div className="om-domain-row" key={domain.domainCode} title={domain.members || '暂无成员'}>
+            <i style={{ background: domain.color }} />
+            <span className="om-domain-row__name">{domain.name || domain.domainCode}</span>
+            <span className="om-domain-row__count">{domain.count}</span>
+          </div>
+        ))}
+        {noDomainCount > 0 && (
+          <div className="om-domain-row" title="尚未归属业务域的概念">
+            <i style={{ background: '#64748b' }} />
+            <span className="om-domain-row__name">未归属</span>
+            <span className="om-domain-row__count">{noDomainCount}</span>
+          </div>
+        )}
+      </div>
+      <div className="om-inspector__hint" style={{ marginTop: 4 }}>
+        同一概念可归属多个域，这里按成员计；画布按主业务域着色，同域节点尽量相邻。
       </div>
       <div className="om-inspector__subtitle">生成进度</div>
       <div className="om-chips">
@@ -381,24 +430,47 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
         <>
           <div className="om-inspector__subtitle">枚举个体</div>
           <div className="om-enum-list">
-            {enumEntities.map(entity => (
-              <div className="om-enum-item" key={entity.entityCode}>
-                <div className="om-enum-item__head">
-                  <span className="om-enum-item__name">{entity.name || entity.entityCode}</span>
-                  <span className="om-enum-item__count">{entity.enumIndividuals?.length ?? 0} 个</span>
+            {enumEntities.map(entity => {
+              const individuals = entity.enumIndividuals ?? [];
+              const active = individuals.filter(individual => !individual.terminal);
+              const terminal = individuals.filter(individual => individual.terminal);
+              return (
+                <div className="om-enum-item" key={entity.entityCode}>
+                  <div className="om-enum-item__head">
+                    <span className="om-enum-item__name">{entity.name || entity.entityCode}</span>
+                    <span className="om-enum-item__count">{individuals.length} 个</span>
+                  </div>
+                  <div className="om-enum-item__values">
+                    {active.map(individual => (
+                      <span
+                        className="om-enum-chip"
+                        key={`${entity.entityCode}-${individual.code}`}
+                        title={individual.code}
+                      >
+                        {individual.label}
+                      </span>
+                    ))}
+                    {active.length === 0 && terminal.length > 0 && <span className="om-empty-hint">全部为终态</span>}
+                  </div>
+                  {terminal.length > 0 && (
+                    <div className="om-enum-item__terminal">
+                      <span className="om-enum-item__terminal-label">终态</span>
+                      <div className="om-enum-item__values">
+                        {terminal.map(individual => (
+                          <span
+                            className="om-enum-chip om-enum-chip--terminal"
+                            key={`${entity.entityCode}-${individual.code}`}
+                            title={individual.code}
+                          >
+                            {individual.label}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <div className="om-enum-item__values">
-                  {(entity.enumIndividuals ?? []).map(individual => (
-                    <span
-                      className={`om-enum-chip ${individual.terminal ? 'om-enum-chip--terminal' : ''}`}
-                      key={`${entity.entityCode}-${individual.code}`}
-                    >
-                      {individual.label}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </>
       )}
@@ -413,7 +485,7 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
             ))}
           </div>
           <div className="om-inspector__hint">
-            共 {model.relations.length} 条对象属性：声明外键 {declaredCount} 条，推导 {derivedCount} 条。
+            共 {pairs.length} 组业务关系（{model.relations.length} 条记录，含反向）：声明外键 {declaredCount} 组，推导 {derivedCount} 组。
           </div>
         </>
       ) : (
@@ -431,6 +503,13 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
   const renderEntity = (entity: ModelSpecEntity): React.ReactNode => {
     const fields = availableFields(entity);
     const entityIssues = issuesForEntity(entity.entityCode);
+    const relatedPairs = pairs.filter(
+      ({ relation, inverse }) =>
+        relation.fromEntity === entity.entityCode ||
+        relation.toEntity === entity.entityCode ||
+        inverse?.fromEntity === entity.entityCode ||
+        inverse?.toEntity === entity.entityCode
+    );
     return (
       <div className="om-inspector__section">
         <div className="om-inspector__title-row">
@@ -732,6 +811,42 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
             ))}
           </div>
         </div>
+        {relatedPairs.length > 0 && (
+          <>
+            <div className="om-inspector__subtitle">关联关系（{relatedPairs.length}）</div>
+            <div className="om-rel-list">
+              {relatedPairs.map(({ relation }) => {
+                const outgoing = relation.fromEntity === entity.entityCode;
+                const meta = derivationMeta(relationDerivation(relation));
+                return (
+                  <button
+                    type="button"
+                    className="om-rel-row"
+                    key={relation.relationCode}
+                    onClick={() => onSelect({ kind: 'relation', code: relation.relationCode })}
+                    title={relation.relationCode}
+                  >
+                    <span className={`om-rel-row__dir ${outgoing ? 'om-rel-row__dir--out' : 'om-rel-row__dir--in'}`}>
+                      {outgoing ? '出' : '入'}
+                    </span>
+                    <span className="om-rel-row__body">
+                      <span className="om-rel-row__name">{relation.name || relation.relationCode}</span>
+                      <span className="om-rel-row__meta">
+                        {entityName(relation.fromEntity)} → {entityName(relation.toEntity)}
+                      </span>
+                    </span>
+                    <span
+                      className="om-rel-row__badge"
+                      style={{ color: meta.color, borderColor: `${meta.color}66` }}
+                    >
+                      {meta.short}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
         {entityIssues.length > 0 && (
           <>
             <div className="om-inspector__subtitle">本实体待处理</div>
@@ -742,7 +857,11 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
     );
   };
 
-  const renderRelation = (relation: ModelSpecRelation): React.ReactNode => (
+  const renderRelation = (relation: ModelSpecRelation): React.ReactNode => {
+    const inverseRelation = relation.inverseOf
+      ? model.relations.find(candidate => candidate.relationCode === relation.inverseOf)
+      : undefined;
+    return (
     <div className="om-inspector__section">
       <div className="om-inspector__title-row">
         <span className="om-inspector__title">
@@ -769,6 +888,19 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
         <label className="om-field__label">编码</label>
         <input className="om-input om-input--readonly" value={relation.relationCode} readOnly />
       </div>
+      {inverseRelation && (
+        <div className="om-inspector__hint">
+          反向关系：
+          <button
+            type="button"
+            className="om-link"
+            onClick={() => onSelect({ kind: 'relation', code: inverseRelation.relationCode })}
+          >
+            {inverseRelation.name || inverseRelation.relationCode}
+          </button>
+          （画布与关系表已合并显示）
+        </div>
+      )}
       <div className="om-field">
         <label className="om-field__label">起点实体</label>
         <select
@@ -894,7 +1026,8 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
         {relation.confidence && <div className="om-inspector__hint">置信度：{relation.confidence}（后端只读）</div>}
       </div>
     </div>
-  );
+    );
+  };
 
   return (
     <aside className="om-inspector">
