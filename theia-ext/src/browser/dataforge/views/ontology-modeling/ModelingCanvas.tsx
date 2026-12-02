@@ -32,6 +32,7 @@ import {
   type ReactFlowInstance
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
+import { Pencil } from 'lucide-react';
 import type { ModelSpec, ModelSpecEntity, ValidationIssue } from '../../api/ontologyModeling';
 import {
   DERIVATION_OPTIONS,
@@ -53,6 +54,8 @@ import { routeEdge } from './ontologyEdgeRouting';
 
 export interface EntityNodeData extends Record<string, unknown> {
   entity: ModelSpecEntity;
+  /** 打开节点编辑弹窗。 */
+  onEdit: () => void;
   domainNames: string[];
   domainColors: string[];
   domainColor: string;
@@ -119,6 +122,19 @@ const EntityNode: React.FC<NodeProps> = ({ data, selected }) => {
           </span>
           <span className={`om-node__kind ${KIND_STYLE[entity.entityKind ?? 'event'] ?? ''}`}>{entityKindLabel(entity.entityKind)}</span>
           {node.isHub && <span className="om-node__hub">中心</span>}
+          <button
+            type="button"
+            className="om-node__edit nodrag"
+            title="编辑节点"
+            onMouseDown={event => event.stopPropagation()}
+            onPointerDown={event => event.stopPropagation()}
+            onClick={event => {
+              event.stopPropagation();
+              node.onEdit();
+            }}
+          >
+            <Pencil size={11} />
+          </button>
         </div>
         <div className="om-node__code">obl:{entity.entityCode}</div>
         {(showNature || entity.derivationKind) && (
@@ -239,6 +255,8 @@ export interface ModelingCanvasProps {
   onSelect: (selection: { kind: 'entity' | 'relation'; code: string } | null) => void;
   onMoveEntity: (entityCode: string, position: { x: number; y: number }) => void;
   onCreateRelation: (fromEntity: string, toEntity: string) => void;
+  onEditEntity: (entityCode: string) => void;
+  onEditRelation: (relationCode: string) => void;
   /** 连接数最高的中心概念，由工作区统一计算，画布与报告保持一致。 */
   centerCode?: string | null;
 }
@@ -258,6 +276,8 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
   onSelect,
   onMoveEntity,
   onCreateRelation,
+  onEditEntity,
+  onEditRelation,
   centerCode
 }) => {
   const [derivationFilter, setDerivationFilter] = React.useState<string>('all');
@@ -324,6 +344,7 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
         zIndex: 1,
         data: {
           entity,
+          onEdit: () => onEditEntity(entity.entityCode),
           domainNames: entity.domainCodes.map(domainName),
           domainColors: entity.domainCodes.map(colorOfDomain),
           domainColor: colorOfDomains(entity.domainCodes),
@@ -563,6 +584,11 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
           }
         }}
         onEdgeClick={(_, edge) => onSelect({ kind: 'relation', code: edge.id })}
+        onEdgeDoubleClick={(_, edge) => {
+          if (!edge.id.startsWith('subclass:')) {
+            onEditRelation(edge.id);
+          }
+        }}
         onPaneClick={() => onSelect(null)}
         onNodeDragStop={(_, node) => onMoveEntity(node.id, node.position)}
         onConnect={(connection: Connection) => {

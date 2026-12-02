@@ -13,6 +13,7 @@ import {
   BookOpen,
   CheckCircle2,
   ChevronDown,
+  GitBranch,
   LayoutGrid,
   Loader2,
   PanelRight,
@@ -30,7 +31,7 @@ import {
   Redo2
 } from 'lucide-react';
 import { ontologyModelingApi } from '../../api/ontologyModeling';
-import type { DdlContext, ModelSpec, ModelingSession, ValidationIssue } from '../../api/ontologyModeling';
+import type { DdlContext, ModelSpec, ModelSpecEntity, ModelSpecRelation, ModelingSession, ValidationIssue } from '../../api/ontologyModeling';
 import { planOntologyModelingBatches, runOntologyModeling } from '../../services/ontologyModelingAgent';
 import type { ModelingRunLog, OntologyModelingBatch, OntologyModelingStage } from '../../services/ontologyModelingAgent';
 import { addMissingEntitiesFromContext, emptyModelSpec, normalizeModelSpec, radialLayout, uniqueRelationCount, CANVAS_RADIAL_OPTIONS } from './ontologyModelSpec';
@@ -44,6 +45,7 @@ import SessionLauncher from './SessionLauncher';
 import type { SessionCreatePayload } from './SessionLauncher';
 import ModelingChatPanel from './ModelingChatPanel';
 import type { ModelingChatMessage } from './ModelingChatPanel';
+import { EntityEditorModal, RelationEditorModal } from './ModelingEditModal';
 import './OntologyModelingPanel.css';
 
 type Phase = 'idle' | 'creating' | 'planning' | 'generating' | 'saving' | 'validating' | 'applying' | 'approving' | 'publishing';
@@ -217,6 +219,9 @@ const ModelingWorkspace: React.FC = () => {
   const [showLogs, setShowLogs] = React.useState(false);
   const [completedStages, setCompletedStages] = React.useState<OntologyModelingStage[]>([]);
   const [stageError, setStageError] = React.useState<{ index: number; message: string } | null>(null);
+  /** 节点 / 关系手动新增与编辑弹窗；code 为空表示新增。 */
+  const [entityEditor, setEntityEditor] = React.useState<{ code: string | null } | null>(null);
+  const [relationEditor, setRelationEditor] = React.useState<{ code: string | null } | null>(null);
 
   const rootRef = React.useRef<HTMLDivElement>(null);
   const modelRef = React.useRef<ModelSpec>(model);
@@ -464,6 +469,8 @@ const ModelingWorkspace: React.FC = () => {
         setIssues(next.revision?.validation?.issues ?? []);
         resetGenerationState();
         setSelection(null);
+        setEntityEditor(null);
+        setRelationEditor(null);
         setNotice(null);
         setBaseline(savedModel);
         const draft = readDraft(id);
@@ -549,6 +556,8 @@ const ModelingWorkspace: React.FC = () => {
         setCompletedStages([]);
         setIssues([]);
         setSelection(null);
+        setEntityEditor(null);
+        setRelationEditor(null);
         setSavedAt(null);
         setNotice(null);
         setLauncherOpen(false);
@@ -1052,6 +1061,49 @@ const ModelingWorkspace: React.FC = () => {
     [applyModel, pushMessage]
   );
 
+  const openEntityEditor = React.useCallback((code?: string): void => setEntityEditor({ code: code ?? null }), []);
+  const openRelationEditor = React.useCallback((code?: string): void => setRelationEditor({ code: code ?? null }), []);
+
+  const saveEntity = React.useCallback(
+    (next: ModelSpecEntity): void => {
+      const editingCode = entityEditor?.code ?? null;
+      const current = modelRef.current;
+      if (editingCode != null) {
+        applyModel({
+          ...current,
+          entities: current.entities.map(entity => (entity.entityCode === editingCode ? next : entity))
+        });
+        pushMessage('system', `已更新节点「${next.name}」。`);
+      } else {
+        applyModel({ ...current, entities: [...current.entities, next] });
+        pushMessage('system', `已新增节点「${next.name}」，可在右侧检查器补充属性与承载表。`);
+      }
+      setSelection({ kind: 'entity', code: next.entityCode });
+      setEntityEditor(null);
+    },
+    [applyModel, entityEditor, pushMessage]
+  );
+
+  const saveRelation = React.useCallback(
+    (next: ModelSpecRelation): void => {
+      const editingCode = relationEditor?.code ?? null;
+      const current = modelRef.current;
+      if (editingCode != null) {
+        applyModel({
+          ...current,
+          relations: current.relations.map(relation => (relation.relationCode === editingCode ? next : relation))
+        });
+        pushMessage('system', `已更新关系「${next.name}」。`);
+      } else {
+        applyModel({ ...current, relations: [...current.relations, next] });
+        pushMessage('system', `已新增关系「${next.name}」。`);
+      }
+      setSelection({ kind: 'relation', code: next.relationCode });
+      setRelationEditor(null);
+    },
+    [applyModel, pushMessage, relationEditor]
+  );
+
   // 快捷键：保存检查点 / 撤销 / 重做（输入框内保留原生行为）
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -1284,6 +1336,24 @@ const ModelingWorkspace: React.FC = () => {
               </button>
               <button
                 type="button"
+                className="om-btn om-btn--small"
+                title="手动添加节点"
+                onClick={() => openEntityEditor()}
+                disabled={!session || busy}
+              >
+                <Plus size={12} /> 添加节点
+              </button>
+              <button
+                type="button"
+                className="om-btn om-btn--small"
+                title={model.entities.length < 2 ? '至少需要两个节点才能添加关系' : '手动添加关系'}
+                onClick={() => openRelationEditor()}
+                disabled={!session || busy || model.entities.length < 2}
+              >
+                <GitBranch size={12} /> 添加关系
+              </button>
+              <button
+                type="button"
                 className={`om-icon-btn ${showInspector ? 'om-icon-btn--active' : ''}`}
                 title={showInspector ? '收起检查器' : '展开检查器'}
                 onClick={() => setShowInspector(value => !value)}
@@ -1388,6 +1458,8 @@ const ModelingWorkspace: React.FC = () => {
               onSelect={setSelection}
               onMoveEntity={(entityCode, position) => setManualLayout(prev => ({ ...prev, [entityCode]: position }))}
               onCreateRelation={createRelation}
+              onEditEntity={openEntityEditor}
+              onEditRelation={openRelationEditor}
               centerCode={autoResult.centerCode}
             />
             {showInspector && (
@@ -1399,6 +1471,8 @@ const ModelingWorkspace: React.FC = () => {
                 stageProgress={stageProgress}
                 onChange={next => applyModel(next)}
                 onSelect={setSelection}
+                onEditEntity={openEntityEditor}
+                onEditRelation={openRelationEditor}
                 onDeleteEntity={deleteEntity}
                 onDeleteRelation={deleteRelation}
               />
@@ -1416,7 +1490,13 @@ const ModelingWorkspace: React.FC = () => {
           )}
 
           {showRelations && (
-            <ModelingRelationTable model={model} selection={selection} onSelect={setSelection} onClose={() => setShowRelations(false)} />
+            <ModelingRelationTable
+              model={model}
+              selection={selection}
+              onSelect={setSelection}
+              onEditRelation={openRelationEditor}
+              onClose={() => setShowRelations(false)}
+            />
           )}
         </section>
         </>
@@ -1442,6 +1522,30 @@ const ModelingWorkspace: React.FC = () => {
             <SessionLauncher busy={phase === 'creating'} onCreate={createSession} onClose={() => setLauncherOpen(false)} />
           </div>
         </div>
+      )}
+
+      {entityEditor && (
+        <EntityEditorModal
+          model={model}
+          entity={
+            entityEditor.code ? model.entities.find(entity => entity.entityCode === entityEditor.code) : undefined
+          }
+          onClose={() => setEntityEditor(null)}
+          onSave={saveEntity}
+        />
+      )}
+
+      {relationEditor && (
+        <RelationEditorModal
+          model={model}
+          relation={
+            relationEditor.code
+              ? model.relations.find(relation => relation.relationCode === relationEditor.code)
+              : undefined
+          }
+          onClose={() => setRelationEditor(null)}
+          onSave={saveRelation}
+        />
       )}
     </div>
   );

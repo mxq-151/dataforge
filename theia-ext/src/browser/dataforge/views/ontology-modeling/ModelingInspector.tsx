@@ -5,7 +5,7 @@
  */
 
 import React from 'react';
-import { Trash2, Plus, AlertCircle, AlertTriangle, Info, GitBranch } from 'lucide-react';
+import { Trash2, Plus, AlertCircle, AlertTriangle, Info, GitBranch, Pencil } from 'lucide-react';
 import type {
   AttributeRole,
   Cardinality,
@@ -49,6 +49,8 @@ export interface ModelingInspectorProps {
   stageProgress?: { entities: boolean; attributes: boolean; relations: boolean };
   onChange: (next: ModelSpec) => void;
   onSelect: (selection: Selection) => void;
+  onEditEntity: (entityCode: string) => void;
+  onEditRelation: (relationCode: string) => void;
   onDeleteEntity: (entityCode: string) => void;
   onDeleteRelation: (relationCode: string) => void;
 }
@@ -113,6 +115,8 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
   stageProgress = { entities: true, attributes: true, relations: true },
   onChange,
   onSelect,
+  onEditEntity,
+  onEditRelation,
   onDeleteEntity,
   onDeleteRelation
 }) => {
@@ -516,6 +520,14 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
           <span className="om-inspector__title">{entity.name || entity.entityCode}</span>
           <button
             type="button"
+            className="om-icon-btn"
+            title="编辑节点"
+            onClick={() => onEditEntity(entity.entityCode)}
+          >
+            <Pencil size={14} />
+          </button>
+          <button
+            type="button"
             className="om-icon-btn om-icon-btn--danger"
             title="删除实体"
             onClick={() => onDeleteEntity(entity.entityCode)}
@@ -867,6 +879,14 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
         <span className="om-inspector__title">
           <GitBranch size={14} /> {relation.name || relation.relationCode}
         </span>
+        <button
+          type="button"
+          className="om-icon-btn"
+          title="编辑关系"
+          onClick={() => onEditRelation(relation.relationCode)}
+        >
+          <Pencil size={14} />
+        </button>
         <button
           type="button"
           className="om-icon-btn om-icon-btn--danger"

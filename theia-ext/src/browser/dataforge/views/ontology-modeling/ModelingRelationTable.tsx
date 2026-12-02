@@ -6,7 +6,7 @@
  */
 
 import React from 'react';
-import { ArrowRight, X } from 'lucide-react';
+import { ArrowRight, Pencil, X } from 'lucide-react';
 import type { ModelSpec, ModelSpecRelation } from '../../api/ontologyModeling';
 import { DERIVATION_OPTIONS, cardinalityLabel, derivationMeta, relationDerivation, uniqueRelationPairs } from './ontologyModelSpec';
 
@@ -14,6 +14,7 @@ export interface ModelingRelationTableProps {
   model: ModelSpec;
   selection: { kind: 'entity' | 'relation'; code: string } | null;
   onSelect: (selection: { kind: 'relation'; code: string }) => void;
+  onEditRelation: (relationCode: string) => void;
   onClose: () => void;
 }
 
@@ -30,7 +31,7 @@ const evidenceText = (relation: ModelSpecRelation): string => {
     .join('；');
 };
 
-const ModelingRelationTable: React.FC<ModelingRelationTableProps> = ({ model, selection, onSelect, onClose }) => {
+const ModelingRelationTable: React.FC<ModelingRelationTableProps> = ({ model, selection, onSelect, onEditRelation, onClose }) => {
   const [filter, setFilter] = React.useState<string>('all');
   const entityName = (code: string): string => model.entities.find(entity => entity.entityCode === code)?.name ?? code;
   const pairs = React.useMemo(() => uniqueRelationPairs(model), [model]);
@@ -84,6 +85,7 @@ const ModelingRelationTable: React.FC<ModelingRelationTableProps> = ({ model, se
                 <th style={{ width: '9%' }}>基数</th>
                 <th style={{ width: '15%' }}>推导方式</th>
                 <th>推导来源</th>
+                <th style={{ width: '6%' }}>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -131,6 +133,19 @@ const ModelingRelationTable: React.FC<ModelingRelationTableProps> = ({ model, se
                     </td>
                     <td className="om-relations__evidence" title={evidenceText(relation)}>
                       {evidenceText(relation)}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="om-btn om-btn--small"
+                        title="编辑关系"
+                        onClick={event => {
+                          event.stopPropagation();
+                          onEditRelation(relation.relationCode);
+                        }}
+                      >
+                        <Pencil size={11} /> 编辑
+                      </button>
                     </td>
                   </tr>
                 );
