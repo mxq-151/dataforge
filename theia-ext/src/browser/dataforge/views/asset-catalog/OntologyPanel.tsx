@@ -30,8 +30,7 @@ import {
 import { ontologyApi } from '../../api/ontology';
 import type { AssetSummaryVO, AssetDetailVO, PublishVersionVO } from '../../api/ontology';
 import { ApiError } from '../../api';
-import { contentOf, relList } from './ontologyAssetModel';
-import TableEntityExtractionPanel from './TableEntityExtractionPanel';
+import { contentOf } from './ontologyAssetModel';
 import './OntologyPanel.css';
 
 /** 资产生命周期态（后端 AssetSummaryVO.state）：published=在册、deleted=已删除、draft=草稿。 */
@@ -269,33 +268,6 @@ const OntologyPanel: React.FC = () => {
     [assets]
   );
 
-  /** 表资产 → 业务域 code（belongsToBusinessDomain 权威关系 + payload.businessDomains 冗余）。 */
-  const tableDomainsById = useMemo(() => {
-    const map = new Map<string, string[]>();
-    tableRows.forEach(row => {
-      const content = contentOf(row as never);
-      const values = [
-        ...relList(content.relations, 'belongsToBusinessDomain'),
-        ...toTextList(content.payload.businessDomains)
-      ];
-      const codes = [...new Set(values.map(value => value.trim().replace(/^domain:/, '')).filter(Boolean))].sort();
-      map.set(row.assetId, codes);
-    });
-    return map;
-  }, [tableRows]);
-
-  /** 表名（不含库）→ 承载表资产与业务域：占位实体按外键目标表解析时使用。 */
-  const tableInfoByName = useMemo(() => {
-    const map: Record<string, { assetId: string; domains: string[] }> = {};
-    tableRows.forEach(row => {
-      map[row.table.toLowerCase()] = {
-        assetId: row.assetId,
-        domains: tableDomainsById.get(row.assetId) || []
-      };
-    });
-    return map;
-  }, [tableRows, tableDomainsById]);
-
   const tablesByDb = useMemo(() => {    const map = new Map<string, TableRow[]>();
     tableRows.forEach(row => {
       if (!map.has(row.db)) {
@@ -383,25 +355,6 @@ const OntologyPanel: React.FC = () => {
     }
     return Array.from(byTable, ([table, mappings]) => ({ table, mappings }));
   }, [selectedPayload]);
-
-  /** 本表物理外键（fields/refFields 同序），抽取证据提交前逐列校验。 */
-  const selectedForeignKeys = useMemo(
-    () =>
-      foreignKeysOf(selectedPayload).map(foreignKey => ({
-        fields: foreignKey.fields,
-        refFields: foreignKey.refFields
-      })),
-    [selectedPayload]
-  );
-
-  /** 外键目标表业务域：让 agent 给实体/关系补全域且不编造。 */
-  const relatedTables = useMemo(() => {
-    const names = [...new Set(foreignKeysOf(selectedPayload).map(foreignKey => foreignKey.refTable).filter(Boolean))];
-    return names.map(name => ({
-      name,
-      domains: tableInfoByName[name.toLowerCase()]?.domains || []
-    }));
-  }, [selectedPayload, tableInfoByName]);
 
   const findTableRow = useCallback(
     (tableName: string): TableRow | null =>
@@ -623,8 +576,7 @@ const OntologyPanel: React.FC = () => {
           )}
 
           {selectedAsset && (
-            <div className="ontology-panel__detail-split">
-              <div className="ontology-panel__detail-body">
+            <div className="ontology-panel__detail-body">
               <h3 className="ontology-panel__detail-title">
                 <Table2 size={15} />
                 {selectedAsset.table}
@@ -748,28 +700,6 @@ const OntologyPanel: React.FC = () => {
                   </table>
                 </>
               )}
-              </div>
-              <TableEntityExtractionPanel
-                tableAssetId={selectedAsset.assetId}
-                tableName={selectedAsset.table}
-                db={selectedAsset.db === DB_UNFILED ? undefined : selectedAsset.db}
-                domains={tableDomainsById.get(selectedAsset.assetId) || []}
-                relatedTables={relatedTables}
-                tableInfoByName={tableInfoByName}
-                foreignKeys={selectedForeignKeys}
-                fields={selectedTableFields.map(field => {
-                  const fieldPayload = unwrap(field).payload;
-                  const fk = fkOf(fieldPayload, selectedPayload);
-                  return {
-                    assetId: field.assetId,
-                    name: assetLeaf(field.assetId),
-                    type: asText(fieldPayload, 'type'),
-                    comment: asText(fieldPayload, 'comment'),
-                    primaryKey: asText(fieldPayload, 'isPrimaryKey') === 'true',
-                    foreignKey: fk ? { table: fk.table, column: fk.column } : undefined
-                  };
-                })}
-              />
             </div>
           )}
 

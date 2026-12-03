@@ -489,41 +489,6 @@ describe('businessModelApi', () => {
     assert.equal(lastCall().init.method, 'DELETE');
   });
 
-  test('实体关系抽取确认提交走 /entity-extractions', async () => {
-    responder = async () =>
-      json({ code: 200, message: 'ok', data: { assetIds: ['bentity:dim_customer'] } });
-
-    const payload = {
-      runId: 'ex_1',
-      tableAssetId: 'table:dw/dim/dim_customer',
-      entities: [
-        {
-          entityCode: 'dim_customer',
-          name: '客户',
-          naturalKey: ['customer_code'],
-          provisional: false,
-          tableAssetId: 'table:dw/dim/dim_customer',
-          entityKind: 'master',
-          domainCodes: ['customer_domain'],
-          attributes: [
-            {
-              attributeCode: 'customer_id',
-              name: '客户ID',
-              sourceFieldId: 'table:dw/dim/dim_customer/customer_id',
-              required: true
-            }
-          ]
-        }
-      ],
-      relations: []
-    };
-    const res = await businessModelApi.submitEntityExtraction(payload);
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/entity-extractions`);
-    assert.equal(lastCall().init.method, 'POST');
-    assert.deepEqual(bodyOf(lastCall()), payload);
-    assert.equal(res.code, 200);
-  });
-
   test('HTTP 200 + body.code=400 的业务错误必须抛出 ApiError 并保留后端消息', async () => {
     responder = async () => json({ code: 400, message: '术语编码已存在：dup', data: null });
 

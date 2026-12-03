@@ -288,64 +288,6 @@ export interface DomainPageParams {
   includeDeleted?: boolean;
 }
 
-/**
- * 实体关系抽取确认提交（前端 agent 抽取 → 用户确认 → 后端落草稿）。
- *
- * 契约：`POST /api/ontology/v2/business/entity-extractions`，body 为一次抽取批次的
- * 完整草稿；后端按 `tableAssetId` 校验字段锚点后写入 BusinessEntity / BusinessRelation 草稿。
- */
-export interface EntityExtractionAttributePayload {
-  attributeCode: string;
-  name: string;
-  /** 本表字段资产 id（由前端按字段名映射，后端校验归属）。 */
-  sourceFieldId: string;
-  role?: string;
-  required: boolean;
-}
-
-export interface EntityExtractionEntityPayload {
-  entityCode: string;
-  name: string;
-  description?: string;
-  grain?: string;
-  naturalKey: string[];
-  /** 由外键推断、缺少字段上下文的对端实体。 */
-  provisional: boolean;
-  /** 承载表资产 id；占位实体不能等于本次批次表，可为空。 */
-  tableAssetId: string | null;
-  /** businessEntityKinds 词表值：master/event/reference/relationship。 */
-  entityKind?: string;
-  /** 业务域 code；服务端会继承承载表业务域并与提交值合并。 */
-  domainCodes?: string[];
-  attributes: EntityExtractionAttributePayload[];
-}
-
-export interface EntityExtractionRelationPayload {
-  relationCode: string;
-  name: string;
-  description?: string;
-  fromEntity: string;
-  toEntity: string;
-  cardinality: string;
-  fromRole?: string;
-  toRole?: string;
-  optional: boolean;
-  confidence?: string;
-  provisional: boolean;
-  /** 业务域 code；服务端会继承两端实体承载表与证据表业务域并与提交值合并。 */
-  domainCodes?: string[];
-  evidence: BusinessRelationEvidenceVO[];
-}
-
-export interface EntityExtractionSubmitPayload {
-  /** 抽取批次 id（与 agent 工作区 `.../extract/{runId}/` 一致）。 */
-  runId: string;
-  /** 本次抽取的表。 */
-  tableAssetId: string;
-  entities: EntityExtractionEntityPayload[];
-  relations: EntityExtractionRelationPayload[];
-}
-
 const clean = <T extends object>(payload: T): Record<string, unknown> => {
   const result: Record<string, unknown> = {};
   Object.entries(payload).forEach(([key, value]) => {
@@ -848,17 +790,6 @@ export const businessModelApi = {
     );
     filtered.sort((left, right) => left.relationCode.localeCompare(right.relationCode));
     return okResult(paginate(filtered, params.current, params.size));
-  },
-
-  /** 提交一次「agent 抽取 + 用户确认」的实体关系草稿。 */
-  async submitEntityExtraction(
-    payload: EntityExtractionSubmitPayload
-  ): Promise<ApiResult<unknown>> {
-    detailCache.clear();
-    return resultRequest<unknown>(`${API_BASE_V2}/entity-extractions`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
   },
 
   // ---------- 业务域 ----------
