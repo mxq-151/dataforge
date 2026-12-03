@@ -16,6 +16,8 @@ import { createOpencodeClient, type OpencodeClient } from '@opencode-ai/sdk/v2/c
 import { getApiHost, getAuthToken } from '../api/index';
 import { ensureOpencodeStarted, readAgentConfig } from './opencodeLifecycle';
 import { emptyModelSpec, normalizeModelSpec } from '../views/ontology-modeling/ontologyModelSpec';
+import { mkdir } from '../bridge/fs';
+import { buildModelingWorkspace } from '../utils/modelingWorkspace';
 import type { DdlContext, ModelSpec } from '../api/ontologyModeling';
 
 export const ONTOLOGY_MODELING_AGENT = 'onto-modeler';
@@ -51,6 +53,10 @@ export interface OntologyModelingPlan {
 }
 
 export interface OntologyModelingRunParams {
+  /** 稳定模型身份；用于隔离智能体工作空间 `~/.dataforge/{backend_host}/{user}/build_onto/{model_key}`。 */
+  modelKey: string;
+  /** 当前登录用户名，作为工作空间的用户隔离段；为空时用 anonymous。 */
+  userName?: string;
   /** 建模会话的 DDL 指纹；Agent 只凭它按阶段加载上下文，不再传全量表字段。 */
   ddlDigest: string;
   databaseName?: string;
@@ -238,9 +244,10 @@ export const MODEL_SPEC_SCHEMA = {
   }
 } as const;
 
-let clientPromise: Promise<OpencodeClient> | null = null;
+const clients = new Map<string, Promise<OpencodeClient>>();
 
-async function getClient(): Promise<OpencodeClient> {
+async function getClient(directory: string): Promise<OpencodeClient> {
+  let clientPromise = clients.get(directory);
   if (!clientPromise) {
     clientPromise = (async () => {
       const config = readAgentConfig();
@@ -249,12 +256,12 @@ async function getClient(): Promise<OpencodeClient> {
         baseUrl: config.opencodeServerUrl,
         authToken: (await getAuthToken()) ?? undefined,
         permissionMode: config.permissionMode,
-        apiHost: getApiHost()
+        apiHost: getApiHost(),
+        directory
       } as unknown as Parameters<typeof createOpencodeClient>[0]);
-    })().catch(error => {
-      clientPromise = null;
-      throw error;
-    });
+    })();
+    clients.set(directory, clientPromise);
+    clientPromise.catch(() => clients.delete(directory));
   }
   return clientPromise;
 }
@@ -271,6 +278,8 @@ const errorText = (error: unknown): string => {
 
 interface AgentRunOptions {
   title: string;
+  /** 本模型专属工作目录；opencode 的读写与事件目录都落在这里。 */
+  workspaceDirectory: string;
   payload: Record<string, unknown>;
   schema: Record<string, unknown>;
   timeoutMs: number;
@@ -506,7 +515,7 @@ async function subscribeRunLogs(
 
 /** 一次 opencode 会话：只投递 payload 并取结构化结果，会话用完即删。 */
 async function runAgent(options: AgentRunOptions): Promise<unknown> {
-  const client = await getClient();
+  const client = await getClient(options.workspaceDirectory);
   const created = await client.session.create({ title: options.title });
   if (created.error) {
     throw new Error(`创建建模会话失败：${errorText(created.error)}`);
@@ -632,9 +641,25 @@ export async function runOntologyModeling(params: OntologyModelingRunParams): Pr
   if (!ddlDigest) {
     throw new Error('缺少建模会话的 DDL 指纹，无法按阶段加载表上下文');
   }
+  const modelKey = params.modelKey?.trim();
+  if (!modelKey) {
+    throw new Error('缺少 model_key，无法定位智能体建模工作空间');
+  }
+  const workspaceDirectory = await buildModelingWorkspace(modelKey, params.userName);
+  try {
+    await mkdir(workspaceDirectory, { recursive: true });
+  } catch (error) {
+    // 目录创建失败不直接阻断：opencode 侧仍可能创建；但必须把真实路径带入日志便于排查。
+    params.onLog?.({
+      level: 'warn',
+      text: `建模工作空间创建失败：${workspaceDirectory}`,
+      detail: error instanceof Error ? error.message : String(error)
+    });
+  }
   const stageLabel = STAGE_META.find(meta => meta.stage === params.stage)?.domainName ?? params.stage;
   const raw = await runAgent({
     title: `业务本体建模 · ${stageLabel} ${params.databaseName ?? ''}`.trim(),
+    workspaceDirectory,
     payload: {
       task: 'model',
       stage: params.stage,
