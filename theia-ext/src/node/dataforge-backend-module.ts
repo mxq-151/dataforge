@@ -1,5 +1,5 @@
 /**
- * DataForge 后端扩展：opencode 控制端口。
+ * DataForge 后端扩展：dsh 控制端口。
  *
  * 职责：把「启动 / 停止 / 查询 state」暴露成 127.0.0.1 上的本地 HTTP 接口，
  * 供 Theia 渲染进程（无 Node 能力）调用。真实配置由前端从应用内 localStorage
@@ -19,10 +19,11 @@ import { BackendApplicationContribution } from '@theia/core/lib/node/backend-app
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { AgentConfig, currentStatus, healthCheck, startOpencode, stopOpencode, SERVER_URL } from './opencode-manager';
+import { AgentConfig, currentStatus, healthCheck, startDsh, stopDsh, SERVER_URL } from './dsh-manager';
 import { CompileRequest, compileJavaScala } from './compile-service';
 import { streamCompile } from './compile-stream';
 import { readDeliveryMapView } from './run-artifact-reader';
+import { AgentGatewayServer } from './agent/backend';
 
 /** 首选控制端口；被其它实例占用时退回系统分配端口 */
 export const AGENT_CONTROL_PORT = 4097;
@@ -174,7 +175,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
       return;
     }
     try {
-      const status = await startOpencode(body.config);
+      const status = await startDsh(body.config);
       reply(200, { ok: true, ...status });
     } catch (error) {
       reply(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
@@ -182,7 +183,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     return;
   }
   if (method === 'POST' && url.startsWith('/agent/stop')) {
-    await stopOpencode();
+    await stopDsh();
     reply(200, { ok: true });
     return;
   }
@@ -351,7 +352,7 @@ export class AgentControlServer implements BackendApplicationContribution {
     this.server = undefined;
     controlPort = undefined;
     controlPortReady = undefined;
-    await stopOpencode();
+    await stopDsh();
   }
 }
 
@@ -360,4 +361,6 @@ export default new ContainerModule(bind => {
   bind(BackendApplicationContribution).toService(ControlTokenServer);
   bind(AgentControlServer).toSelf().inSingletonScope();
   bind(BackendApplicationContribution).toService(AgentControlServer);
+  bind(AgentGatewayServer).toSelf().inSingletonScope();
+  bind(BackendApplicationContribution).toService(AgentGatewayServer);
 });

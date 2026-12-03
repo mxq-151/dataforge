@@ -1,0 +1,348 @@
+/**
+ * dsh 引擎的启动规格：命令解析、profile/patch 生成、环境注入、handshake 就绪。
+ *
+ * 这段逻辑最终会取代 dsh-manager；P1 先让 DshAdapter 独立使用，避免动现有 UI 链路。
+ */
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { EngineRuntimeConfig } from '../../../common/agent/engine.js';
+import type { SidecarLaunch, SidecarSpec } from '../supervisor.js';
+
+export const DSH_ENGINE_ID = 'dsh';
+export const DEFAULT_DSH_PROFILE = 'dataforge';
+
+export interface DshPluginMount {
+  id: string;
+  /** 插件源目录（含 index.mjs） */
+  sourceDir: string;
+}
+
+export interface DshLaunchPlan {
+  launch: SidecarLaunch;
+  dshHome: string;
+  profile: string;
+  provider: string;
+  uiProvider: string;
+  model: string;
+  apiKey?: string;
+  baseUrl?: string;
+  contextWindow: number;
+}
+
+function repoRoot(): string {
+  // 编译后是 ESM（import.meta.url 可用）；测试用 esbuild 打成 CJS 时没有
+  // import.meta，退回 cwd 的上一级（测试从 theia-ext 目录启动）。
+  try {
+    const url = import.meta.url;
+    if (url) {
+      return path.resolve(path.dirname(fileURLToPath(url)), '../../../../..');
+    }
+  } catch {
+    // CJS 环境
+  }
+  return path.resolve(process.cwd(), '..');
+}
+
+function electronAppContents(configured?: string): string | undefined {
+  if (configured?.trim()) {
+    return configured.trim();
+  }
+  if (process.env.DATAFORGE_DSH_APP?.trim()) {
+    return process.env.DATAFORGE_DSH_APP.trim();
+  }
+  try {
+    for (const entry of fs.readdirSync('/Volumes')) {
+      if (!/^DeepSeek Harness/.test(entry)) {
+        continue;
+      }
+      const contents = path.join('/Volumes', entry, 'DeepSeek Harness.app', 'Contents');
+      if (fs.existsSync(path.join(contents, 'MacOS', 'DeepSeek Harness'))) {
+        return contents;
+      }
+    }
+  } catch {
+    // 非 macOS 或未挂载 dmg
+  }
+  return undefined;
+}
+
+function findOnPath(name: string): string | null {
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
+    if (!dir) {
+      continue;
+    }
+    const candidate = path.join(dir, name);
+    try {
+      if (fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // 忽略不可访问目录
+    }
+  }
+  return null;
+}
+
+export function normalizeDshBaseUrl(raw: string | undefined): string | undefined {
+  const value = raw?.trim();
+  if (!value) {
+    return undefined;
+  }
+  let url = value.replace(/\/+$/, '');
+  if (!/^https?:\/\//i.test(url)) {
+    url = `https://${url}`;
+  }
+  url = url
+    .replace(/\/v1\/chat\/completions$/i, '')
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/v1\/messages$/i, '')
+    .replace(/\/messages$/i, '');
+  if (/^https?:\/\/api\.deepseek\.com(\/v1)?$/i.test(url)) {
+    return 'https://api.deepseek.com/anthropic';
+  }
+  return url.replace(/\/v1$/i, '') || undefined;
+}
+
+export function modelContextWindow(model: string): number {
+  const id = (model || '').toLowerCase();
+  if (id.includes('deepseek-v4') || id.includes('deepseek-flash')) {
+    return 1_000_000;
+  }
+  if (id.includes('claude')) {
+    return 200_000;
+  }
+  if (id.includes('qwen')) {
+    return 32_000;
+  }
+  return 128_000;
+}
+
+/**
+ * 设置页的 provider 名 → dsh 注册的 provider 名。
+ * `deepseek`（以及旧的 `deepseek-relay`）在 dsh 里统一是 `deepseek-official`。
+ */
+export function toDshProvider(provider: string): string {
+  return provider === 'deepseek' || provider === 'deepseek-relay' ? 'deepseek-official' : provider;
+}
+
+function resolveModel(config: EngineRuntimeConfig): {
+  provider: string;
+  uiProvider: string;
+  model: string;
+  apiKey?: string;
+  baseUrl?: string;
+} {
+  const model = config.model.id?.trim() || 'deepseek-flash';
+  const uiProvider = config.model.provider?.trim() || 'deepseek';
+  const provider = toDshProvider(uiProvider);
+  return {
+    provider,
+    uiProvider,
+    model,
+    apiKey: config.model.apiKey,
+    baseUrl: normalizeDshBaseUrl(config.model.baseUrl)
+  };
+}
+
+function resolveDshHome(config: EngineRuntimeConfig): string {
+  const candidate =
+    config.engines?.dsh?.home?.trim() ||
+    process.env.DATAFORGE_DSH_HOME?.trim() ||
+    path.join(os.homedir(), '.dataforge', 'dsh-home');
+  fs.mkdirSync(candidate, { recursive: true });
+  return candidate;
+}
+
+const PERSONA = [
+  'You are DataForge, an assistant embedded in the desktop IDE.',
+  'Two modules use this agent: "开发助手" (warehouse development) and "数据探索" (natural-language SQL).',
+  'Follow the user language. Prefer concrete table/column names from the current workspace.',
+  'For data exploration, produce readable SQL and explain assumptions; never invent tables.',
+  'For development tasks, inspect the workspace before editing and keep changes minimal.',
+  'You run on {{model}} via DeepSeek Harness.'
+].join(' ');
+
+/** 生成可写 profile；patch 的 config 是整体替换，必须重述字段。 */
+export function ensureDshProfile(options: {
+  dshHome: string;
+  profile: string;
+  provider: string;
+  model: string;
+  plugins?: DshPluginMount[];
+}): { patchPath: string; profileDir: string } {
+  const profileDir = path.join(options.dshHome, 'profiles', options.profile);
+  const pluginsDir = path.join(profileDir, 'plugins');
+  fs.mkdirSync(pluginsDir, { recursive: true });
+
+  fs.writeFileSync(
+    path.join(profileDir, 'package.json'),
+    `${JSON.stringify(
+      {
+        name: `dsh-profile-${options.profile}`,
+        private: true,
+        dependencies: {},
+        dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-acp-app'] } }
+      },
+      null,
+      2
+    )}\n`
+  );
+  fs.writeFileSync(path.join(profileDir, 'cordis.yml'), '[]\n');
+  fs.writeFileSync(path.join(profileDir, 'cordis.patch.yml'), '[]\n');
+
+  const insert: string[] = [];
+  for (const plugin of options.plugins ?? []) {
+    const target = path.join(pluginsDir, plugin.id);
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.cpSync(plugin.sourceDir, target, { recursive: true });
+    insert.push('    - id: ' + plugin.id, '      name: ' + JSON.stringify(`file://${path.join(target, 'index.mjs')}`));
+  }
+
+  const patch = [
+    '- id: system-prompt',
+    '  config:',
+    '    personaPrefix: >-',
+    `      ${PERSONA}`,
+    '- id: acp',
+    '  config:',
+    `    provider: ${options.provider}`,
+    `    model: ${options.model}`,
+    '- id: session-title-llm',
+    '  disabled: true',
+    '- id: hmr',
+    '  disabled: true',
+    ...(insert.length > 0 ? ['- insert:', ...insert] : []),
+    ''
+  ].join('\n');
+  const patchPath = path.join(profileDir, 'dataforge.patch.yml');
+  fs.writeFileSync(patchPath, patch);
+  return { patchPath, profileDir };
+}
+
+function resolveDshCommand(config: EngineRuntimeConfig): { command: string; baseArgs: string[]; env: Record<string, string> } | null {
+  const override = config.engines?.dsh;
+  const app = electronAppContents(override?.appPath);
+  const cliSuffix = path.join(
+    'Resources',
+    'app.asar',
+    'dsh',
+    'node_modules',
+    '@deepseek-ai',
+    'dsh-desktop-host',
+    'lib',
+    'cli.js'
+  );
+
+  const bin = override?.binPath?.trim() || process.env.DATAFORGE_DSH_BIN?.trim();
+  if (bin && fs.existsSync(bin)) {
+    if (bin.endsWith('.js') && app) {
+      return {
+        command: path.join(app, 'MacOS', 'DeepSeek Harness'),
+        baseArgs: ['--expose-internals', bin],
+        env: { ELECTRON_RUN_AS_NODE: '1' }
+      };
+    }
+    return { command: bin, baseArgs: [], env: {} };
+  }
+
+  const roots = [
+    process.env.DATAFORGE_RESOURCES_DIR,
+    path.join(repoRoot(), 'scripts'),
+    path.join(repoRoot(), 'resources', 'binaries'),
+    path.join(process.resourcesPath ?? '', 'binaries')
+  ].filter((dir): dir is string => !!dir);
+  for (const root of roots) {
+    for (const name of process.platform === 'win32' ? ['dsh.cmd', 'dsh.exe'] : ['dsh']) {
+      const candidate = path.join(root, name);
+      try {
+        if (fs.statSync(candidate).isFile()) {
+          return { command: candidate, baseArgs: [], env: {} };
+        }
+      } catch {
+        // 继续
+      }
+    }
+  }
+
+  if (app && fs.existsSync(path.join(app, 'Resources', 'app.asar'))) {
+    return {
+      command: path.join(app, 'MacOS', 'DeepSeek Harness'),
+      baseArgs: ['--expose-internals', path.join(app, cliSuffix)],
+      env: { ELECTRON_RUN_AS_NODE: '1' }
+    };
+  }
+  const onPath = findOnPath(process.platform === 'win32' ? 'dsh.cmd' : 'dsh');
+  return onPath ? { command: onPath, baseArgs: [], env: {} } : null;
+}
+
+export function buildDshPlan(config: EngineRuntimeConfig, plugins?: DshPluginMount[]): DshLaunchPlan | null {
+  const resolved = resolveDshCommand(config);
+  if (!resolved) {
+    return null;
+  }
+  const model = resolveModel(config);
+  const dshHome = resolveDshHome(config);
+  const profile = config.engines?.dsh?.profile?.trim() || DEFAULT_DSH_PROFILE;
+  const { patchPath } = ensureDshProfile({
+    dshHome,
+    profile,
+    provider: model.provider,
+    model: model.model,
+    plugins
+  });
+  const cwd = config.cwd?.trim() || path.join(os.homedir(), '.dataforge');
+  fs.mkdirSync(cwd, { recursive: true });
+
+  return {
+    launch: {
+      command: resolved.command,
+      args: [...resolved.baseArgs, '--profile', profile, '--patch', patchPath],
+      cwd,
+      env: {
+        ...resolved.env,
+        DSH_HOME: dshHome,
+        ...(model.apiKey ? { DEEPSEEK_API_KEY: model.apiKey } : {}),
+        ...(model.baseUrl ? { DEEPSEEK_BASE_URL: model.baseUrl } : {}),
+        ...(config.backend?.host ? { DATAFORGE_API_HOST: config.backend.host } : {}),
+        ...(config.backend?.authToken ? { DATAFORGE_AUTH_TOKEN: config.backend.authToken } : {}),
+        ...(config.backend?.marquezApiUrl ? { MARQUEZ_API_URL: config.backend.marquezApiUrl } : {})
+      }
+    },
+    dshHome,
+    profile,
+    provider: model.provider,
+    uiProvider: model.uiProvider,
+    model: model.model,
+    apiKey: model.apiKey,
+    baseUrl: model.baseUrl,
+    contextWindow: modelContextWindow(model.model)
+  };
+}
+
+/** 查找随包/仓库内的 dsh 插件产物。 */
+export function resolveDshPlugins(): DshPluginMount[] {
+  const roots = [
+    process.env.DATAFORGE_RESOURCES_DIR,
+    path.join(repoRoot(), 'resources'),
+    process.resourcesPath ?? ''
+  ].filter((dir): dir is string => !!dir);
+  for (const root of roots) {
+    const dir = path.join(root, 'dsh-plugins', 'dataforge-tools');
+    if (fs.existsSync(path.join(dir, 'index.mjs'))) {
+      return [{ id: 'dataforge-tools', sourceDir: dir }];
+    }
+  }
+  return [];
+}
+
+export function createDshSpec(config: EngineRuntimeConfig, plugins?: DshPluginMount[]): SidecarSpec {
+  return {
+    id: DSH_ENGINE_ID,
+    resolveLaunch: () => buildDshPlan(config, plugins)?.launch ?? null,
+    readiness: { kind: 'handshake', timeoutMs: 60_000 },
+    shutdown: { signal: 'SIGTERM', graceMs: 3000 },
+    restart: { maxAttempts: 1, backoffMs: 1000 }
+  };
+}

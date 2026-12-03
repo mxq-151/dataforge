@@ -7,7 +7,7 @@
 #   DataForge.app/Contents/Resources/app/lib/**     ← 前端/后端 bundle（theia build 产物）
 #   DataForge.app/Contents/Resources/app/plugins/**  ← VS Code 语言插件（Java/Scala）
 #   DataForge.app/Contents/Resources/{docagent,dwagent,diagagent,analysisagent}
-#   DataForge.app/Contents/Resources/binaries/opencode-<platform>-<arch>
+#   DataForge.app/Contents/Resources/binaries/dsh   ← dsh 启动 wrapper（定位已安装的 DeepSeek Harness）
 #
 # 为什么要 asar: false：Theia 后端会以子进程 spawn lib/backend/main.js、插件宿主再 spawn
 # plugin-host.js，并按真实路径加载 lib/backend/native/*.node 与 lib/prebuilds 下的原生绑定；
@@ -34,19 +34,18 @@ files:
 
 # 运行时通过 process.resourcesPath 查找的两类外部资源：
 #   resolveAgentKitDir('<kit>agent')  → Resources/<kit>agent/manifest.json
-#   resolveOpencodeBin()              → Resources/binaries/opencode-<platform>-<arch>
+#   resolveDshLaunch()                → Resources/binaries/dsh
 extraResources:
   - from: ../resources
     to: .
     filter:
       - '**/*'
       - '!**/.DS_Store'
-  # opencode sidecar（按平台命名的独立可执行文件，不进 asar，运行期直接 spawn）
-  - from: resources/binaries
+  # dsh 启动 wrapper（不进 asar，运行期直接 spawn；真正的 dsh 由 DeepSeek Harness 提供）
+  - from: ../scripts
     to: binaries
     filter:
-      - '**/*'
-      - '!**/.DS_Store'
+      - 'dsh'
 
 asar: false
 npmRebuild: false

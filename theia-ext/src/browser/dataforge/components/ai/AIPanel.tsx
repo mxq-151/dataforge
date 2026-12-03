@@ -89,7 +89,8 @@ const AIPanel: React.FC<AIPanelProps> = ({
     readPartText,
     subscribePartText,
     listSessions,
-    currentDirectory
+    currentDirectory,
+    capabilities
   } = chatBackend;
 
   // ── blocked 状态（对齐桌面版 session-composer-state: blocked = permissionRequest || questionRequest） ──
@@ -262,11 +263,14 @@ const AIPanel: React.FC<AIPanelProps> = ({
       }
       if (onRollback) {
         await onRollback(messageId);
+      } else if (capabilities?.rollback === false) {
+        // 引擎不支持回退：只把原文放回输入框，不改动会话与文件
+        return;
       } else {
         await sendRollback(messageId);
       }
     },
-    [messages, onRollback, sendRollback]
+    [capabilities?.rollback, messages, onRollback, sendRollback]
   );
 
   // ── sessions 列表（供 TaskTool 回退匹配子 session） ──
@@ -331,7 +335,9 @@ const AIPanel: React.FC<AIPanelProps> = ({
     [panelWidth]
   );
 
-  const canCompress = !!currentSessionId && !compressing && !!connected;
+  // 引擎不支持手动压缩时（如 dsh），按钮禁用并给出原因，而不是点了没反应
+  const compressSupported = capabilities?.compress !== false;
+  const canCompress = !!currentSessionId && !compressing && !!connected && compressSupported;
 
   // 执行计划 / 文件变更面板状态与回调（内联时间线行用）。
   // useMemo 保持引用稳定，避免破坏 MessageTimeline 的 React.memo。
@@ -382,7 +388,15 @@ const AIPanel: React.FC<AIPanelProps> = ({
             className={`ai-panel__compress-btn ${compressing ? 'ai-panel__compress-btn--loading' : ''}`}
             onClick={handleCompress}
             disabled={!canCompress}
-            title={!currentSessionId ? '请先选择或新建会话' : compressing ? '正在压缩...' : '压缩上下文'}
+            title={
+              !compressSupported
+                ? '当前引擎不支持手动压缩（上下文由引擎自动管理）'
+                : !currentSessionId
+                  ? '请先选择或新建会话'
+                  : compressing
+                    ? '正在压缩...'
+                    : '压缩上下文'
+            }
           >
             <Combine size={11} className={compressing ? 'ai-panel__compress-btn-icon--spin' : ''} />
             <span>压缩</span>

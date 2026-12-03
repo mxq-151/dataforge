@@ -3,7 +3,7 @@ import { systemUserApi, CurrentUserInfo, SysRoleVO, ProjectPermissionInfo } from
 import { getAuthToken, setAuthToken, setApiHost } from '../api/index';
 import { FIRST_LEVEL_MENU_CODES } from '../types';
 import { isSuperAdminRole } from '../utils/roleAccess';
-import { startOpencodeAfterLogin, stopOpencode } from '../services/opencodeLifecycle';
+import { stopOpencode } from '../services/opencodeLifecycle';
 
 const AUTH_CHECK_TIMEOUT = 10000;
 
@@ -147,9 +147,10 @@ export async function loginWithCredentials(username: string, password: string, h
   }
   await setAuthToken(loginRes.data.token);
 
-  // 登录成功后启动 opencode sidecar。
-  // 传入 username，供主进程注入沙箱将读写边界收紧到本用户实际工作目录。
-  await startOpencodeAfterLogin(username);
+  // 登录后不再强制拉起旧 sidecar（4096 桥）：开发助手与数据探索已切到 4098
+  // 归一化网关，由模块自己按需启动；诊断与本体建模进入模块时也会调用
+  // ensureOpencodeStarted()。因此这里只清理旧实例，避免登录时白起一个 dsh 进程。
+  stopOpencode();
 
   let infoRes;
   try {

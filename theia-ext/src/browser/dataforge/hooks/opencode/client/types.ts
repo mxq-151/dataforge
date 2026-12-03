@@ -49,6 +49,23 @@ export interface TaskRecord {
   updatedAt: number;
 }
 
+/**
+ * 当前引擎/链路实际支持的能力。界面按此隐藏或禁用入口，
+ * 避免「按钮点了没反应」式的假支持。
+ */
+export interface ClientCapabilities {
+  /** 手动压缩上下文 */
+  compress?: boolean;
+  /** 回退到指定消息（含文件回退） */
+  rollback?: boolean;
+  /** 文件变更审查（diff / 审批） */
+  fileReview?: boolean;
+  /** 执行计划（todo）面板 */
+  todo?: boolean;
+  /** 引擎发起的提问（question.asked） */
+  question?: boolean;
+}
+
 export interface OpencodeClientBackend {
   messages: MessageEntry[];
   busy: boolean;
@@ -61,6 +78,8 @@ export interface OpencodeClientBackend {
   modals: ModalRequest[];
   logs: LogEntry[];
   currentSessionId: string | null;
+  /** 当前链路支持的能力（缺省视为支持，兼容旧实现） */
+  capabilities?: ClientCapabilities;
   /**
    * 当前会话是否为子代理会话（opencode 会话树中带 parentID 的子会话）。
    * 为 true 时，其首条用户消息是主会话注入的子代理任务 prompt，

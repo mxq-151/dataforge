@@ -1,0 +1,25 @@
+#!/bin/sh
+# DataForge dsh launcher.
+# 运行时查找已安装的 DeepSeek Harness（dmg 挂载目录或 DATAFORGE_DSH_APP），
+# 用 Electron-as-Node 启动其 packaged CLI；找不到时退回 PATH 上的 dsh。
+set -eu
+
+APP="${DATAFORGE_DSH_APP:-}"
+if [ -z "$APP" ]; then
+  for candidate in /Volumes/DeepSeek*/'DeepSeek Harness.app'/Contents; do
+    if [ -x "$candidate/MacOS/DeepSeek Harness" ]; then
+      APP="$candidate"
+      break
+    fi
+  done
+fi
+
+if [ -n "$APP" ] && [ -x "$APP/MacOS/DeepSeek Harness" ]; then
+  CLI="$APP/Resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"
+  # app.asar 是归档文件；CLI 是里面的虚拟路径，只能检查归档本身存在。
+  if [ -f "$APP/Resources/app.asar" ]; then
+    ELECTRON_RUN_AS_NODE=1 exec "$APP/MacOS/DeepSeek Harness" --expose-internals "$CLI" "$@"
+  fi
+fi
+
+exec dsh "$@"

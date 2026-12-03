@@ -70,6 +70,7 @@ Thumbs.db
 
 # ===== 本地测试临时库（runstore 测试的 DATAFORGE_HOME，安全策略不允许清理系统临时目录） =====
 /agentkit/.tmp/
+/theia-ext/.tmp/
 
 # ===== 本地临时验证产物（E2E 截图/脚本/JSON 快照，可能含真实密钥，禁止入库） =====
 /.tmp-test/

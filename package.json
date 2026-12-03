@@ -10,8 +10,9 @@
   ],
   "scripts": {
     "build": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix electron-app",
-    "prebuild": "npm run build:agentkits",
+    "prebuild": "npm run build:agentkits && npm run build:dsh-plugins",
     "build:agentkits": "node scripts/build-agentkits.mjs",
+    "build:dsh-plugins": "node scripts/build-dsh-plugins.mjs",
     "materialize:agentkits": "node scripts/materialize-agentkits.mjs",
     "start": "bash scripts/start-electron.sh",
     "build:web": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix browser-app",

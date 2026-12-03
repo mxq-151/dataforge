@@ -153,6 +153,8 @@ export interface OpenCodeConfig {
   enableSandbox: boolean;
   /** OpenCode 服务器地址 */
   opencodeServerUrl: string;
+  /** 归一化 Agent 网关（P4 数据探索先用） */
+  agentGatewayUrl: string;
 }
 
 // ─── 对话记录项（旧模型，保留向后兼容） ─────────────────────────
@@ -279,5 +281,6 @@ export const DEFAULT_CONFIG: OpenCodeConfig = {
   maxTurns: 20,
   enableSandbox: true,
   // sidecar 本地服务地址：opencode 以本地进程方式启动，固定监听 127.0.0.1:4096，非远程地址
-  opencodeServerUrl: 'http://127.0.0.1:4096'
+  opencodeServerUrl: 'http://127.0.0.1:4096',
+  agentGatewayUrl: 'http://127.0.0.1:4098'
 };

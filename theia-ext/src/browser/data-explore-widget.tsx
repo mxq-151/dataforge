@@ -5,12 +5,11 @@ import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { DataforgeModuleHost } from './dataforge-module-host';
 import { DataSourceProvider } from './dataforge/contexts/DataSourceContext';
 import { useAuth } from './dataforge/contexts/AuthContext';
-import { OpencodeBackendProvider } from './dataforge/hooks/opencode/useOpencodeBackend';
-import { OpencodeClientProvider, useOpencodeClient } from './dataforge/hooks/opencode/useOpencodeClient';
 import { buildDeBaseDir, createDeSessionService } from './dataforge/hooks/opencode/dataExploreSessionService';
+import { useAgentExploreClient } from './dataforge/agent/useAgentExploreClient';
 import DataExploreView from './dataforge/views/data-explore/DataExploreView';
 import type { OpenCodeConfig } from './dataforge/types/opencode-backend';
-import { ensureOpencodeStarted, readAgentConfig } from './dataforge/services/opencodeLifecycle';
+import { readAgentConfig } from './dataforge/services/opencodeLifecycle';
 import { getPlatformDefaultWorkspace } from './dataforge/utils/workspacePath';
 
 type Phase =
@@ -60,11 +59,8 @@ const DataExploreHost: React.FC = () => {
   React.useEffect(() => {
     let alive = true;
     setPhase({ kind: 'starting' });
-    ensureOpencodeStarted()
-      .then(async () => {
-        if (!alive) {
-          return;
-        }
+    void (async () => {
+      try {
         // 基础目录根为 $HOME/.dataforge（其下为 <username>/individual/<timestamp>/）
         const base = await getPlatformDefaultWorkspace();
         if (!alive) {
@@ -75,13 +71,13 @@ const DataExploreHost: React.FC = () => {
           config: readAgentConfig(),
           deBaseDir: buildDeBaseDir(base, user?.username)
         });
-      })
-      .catch(error => {
+      } catch (error) {
         if (!alive) {
           return;
         }
         setPhase({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
-      });
+      }
+    })();
     return () => {
       alive = false;
     };
@@ -91,7 +87,7 @@ const DataExploreHost: React.FC = () => {
     return (
       <div className="df-placeholder">
         <div className="df-placeholder__title">正在连接数据探索助手</div>
-        <div className="df-placeholder__desc">读取应用内 LLM 配置并启动 opencode 服务…</div>
+        <div className="df-placeholder__desc">读取应用内 LLM 配置并启动 dsh 服务（首次启动约 2-5 秒）…</div>
       </div>
     );
   }
@@ -111,41 +107,43 @@ const DataExploreHost: React.FC = () => {
 
   return (
     <DataSourceProvider>
-      <OpencodeBackendProvider
-        options={{
-          serverUrl: phase.config.opencodeServerUrl,
-          permissionMode: phase.config.permissionMode,
-          config: phase.config
-        }}
-      >
-        <OpencodeClientProvider
-          config={phase.config}
-          username={user?.username}
-          moduleId="data-explore"
-          projectId="__data_explore__"
-          directory={phase.deBaseDir}
-          dataExploreService={createDeSessionService(phase.deBaseDir, user?.username ?? 'user')}
-        >
-          <DataExploreSlot config={phase.config} deBaseDir={phase.deBaseDir} />
-        </OpencodeClientProvider>
-      </OpencodeBackendProvider>
+      <DataExploreSlot config={phase.config} deBaseDir={phase.deBaseDir} username={user?.username} />
     </DataSourceProvider>
   );
 };
 
-const DataExploreSlot: React.FC<{ config: OpenCodeConfig; deBaseDir: string | null }> = ({ config, deBaseDir }) => {
-  const chatBackend = useOpencodeClient();
-  const startRef = React.useRef(chatBackend.start);
-  startRef.current = chatBackend.start;
+const DataExploreSlot: React.FC<{ config: OpenCodeConfig; deBaseDir: string | null; username?: string }> = ({
+  config,
+  deBaseDir,
+  username
+}) => {
+  const service = React.useMemo(
+    () => createDeSessionService(deBaseDir, username ?? 'user'),
+    [deBaseDir, username]
+  );
+  const chatBackend = useAgentExploreClient({ config, deBaseDir, username, service });
 
-  // 进入数据探索时自动建立连接（原 App.tsx 的 DataExploreClientSlot 逻辑）
-  React.useEffect(() => {
-    if (!chatBackend.connected && !chatBackend.starting) {
-      startRef.current().catch(error => {
-        console.error('[DataExploreWidget] 连接 opencode 失败:', error);
-      });
-    }
-  }, [chatBackend.connected, chatBackend.starting]);
+  if (chatBackend.starting && !chatBackend.connected) {
+    return (
+      <div className="df-placeholder">
+        <div className="df-placeholder__title">正在连接数据探索助手</div>
+        <div className="df-placeholder__desc">通过统一 Agent 网关启动 dsh 引擎（首次约 2-5 秒）…</div>
+      </div>
+    );
+  }
+  if (chatBackend.error && !chatBackend.connected) {
+    return (
+      <div className="df-placeholder">
+        <div className="df-placeholder__title">数据探索引擎启动失败</div>
+        <div className="df-placeholder__desc" style={{ whiteSpace: 'pre-wrap', textAlign: 'left' }}>
+          {chatBackend.error}
+        </div>
+        <button className="df-btn df-btn--primary" onClick={() => void chatBackend.start()}>
+          重试
+        </button>
+      </div>
+    );
+  }
 
   return <DataExploreView chatBackend={chatBackend} llmModels={config.llmModels} baseWorkspace={deBaseDir ?? undefined} />;
 };

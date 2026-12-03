@@ -1,6 +1,6 @@
 # DataForge 开发助手（Theia 版）
 
-面向数据仓库开发者的桌面工作台：把 **需求文档 → 数仓设计 → 代码开发 → 编译 → 调度提交 → 任务诊断 → 数据分析** 串成一条链，AI 能力由内置的 opencode sidecar 和四套 AgentKit 提供。
+面向数据仓库开发者的桌面工作台：把 **需求文档 → 数仓设计 → 代码开发 → 编译 → 调度提交 → 任务诊断 → 数据分析** 串成一条链，AI 能力由 DeepSeek Harness（dsh）sidecar 提供；开发助手与数据探索走后端归一化 Agent 网关（4098），诊断与本体建模仍走 opencode v2 兼容桥（4096）。
 
 技术底座是 [Eclipse Theia](https://theia-ide.org/) 1.77 + Electron 44，界面与交互对齐 VS Code。
 
@@ -10,11 +10,11 @@
 
 | 组成 | 位置 | 说明 |
 |---|---|---|
-| Theia 扩展（产品主体） | `theia-ext/` | `@dataforge/dev-assistant`：登录门禁、活动栏、各业务模块、opencode 控制端口、Maven 编译服务 |
+| Theia 扩展（产品主体） | `theia-ext/` | `@dataforge/dev-assistant`：登录门禁、活动栏、各业务模块、dsh 控制端口、Maven 编译服务 |
 | 桌面端应用 | `electron-app/` | Theia electron target，打包成 dmg / zip |
 | 浏览器端应用 | `browser-app/` | 同一套扩展跑在浏览器里，用于快速验证 UI |
 | AgentKit（4 套） | `agentkit/` | AI 子代理编排、工具与命令，构建后产物在 `resources/` |
-| 本地 sidecar | `electron-app/resources/binaries/` | opencode 可执行文件，监听 `127.0.0.1:4096` |
+| 本地 sidecar | `scripts/dsh` | dsh 启动 wrapper（打包后落到 `Resources/binaries/dsh`）+ 协议桥，监听 `127.0.0.1:4096` |
 | 业务后端 | 外部 | `dataforge-server`（默认 `http://localhost:8082`，JWT 鉴权），本仓库不含 |
 
 Theia 应用只做「壳 + 业务 UI + 本地能力（进程、文件、编译）」，所有业务数据都来自 `dataforge-server`。
@@ -27,8 +27,8 @@ Theia 应用只做「壳 + 业务 UI + 本地能力（进程、文件、编译�
 
 | 入口 | 主要能力 |
 |---|---|
-| 开发助手 | opencode 对话：会话/子代理/工具调用时间线、命令模板折叠、代码块操作；驱动四套 AgentKit |
-| 数据探索 | 库表浏览、SQL 编辑器（Monaco）、表详情 |
+| 开发助手 | dsh 对话：会话/工具调用时间线、命令模板折叠、代码块操作 |
+| 数据探索 | 自然语言对话 + 库表浏览、SQL 编辑器（Monaco）、表详情（每个会话独立工作目录） |
 | 指标管理 | 指标定义与口径（`/api/metadata/indicators`） |
 | 数据集成 | 集成任务列表、运行日志、明细抽屉 |
 | 知识库 | 文档增删改查与检索 |
@@ -44,7 +44,7 @@ Theia 应用只做「壳 + 业务 UI + 本地能力（进程、文件、编译�
 - **登录门禁**：全屏覆盖层（`df-login-overlay`），账号密码走 `dataforge-server`；只持久化「主机 + 用户名」，**不落盘密码**。
 - **本地编译**：`theia-ext/src/node/compile-service.ts`，按 Maven 模块整体编译 Java/Scala，产出 thin / fat jar，支持多入口一次打包。
 - **语言支持**：全部用 Open VSX 上的标准 VS Code 扩展，不写自研 LSP 扩展 —— Java 用 `redhat.java`（自带 JDT.LS）、Python 用 `ms-pyright.pyright`（自带 server + typeshed）、Scala 用 `scalameta.metals`（语义）+ `scala-lang.scala`（语法，由 Metals 的 extensionPack 自动带入）。Metals 自带的两个活动栏视图容器（`metals-explorer` / `metals-find-in-files`）会在启动时从活动栏移除，见 `dataforge/shell/activity-views.ts`。
-- **opencode 控制面**：后端在 `127.0.0.1:4097` 暴露本地 HTTP 控制端口，带一次性 token 与 Origin 校验。
+- **dsh 控制面**：后端在 `127.0.0.1:4097` 暴露本地 HTTP 控制端口，带一次性 token 与 Origin 校验。
 
 ---
 
@@ -54,12 +54,12 @@ Theia 应用只做「壳 + 业务 UI + 本地能力（进程、文件、编译�
 dataforge-new/
 ├── theia-ext/                  # Theia 扩展（前端 UI + Node 侧服务）
 │   ├── src/browser/            # 活动栏、各 widget、views/、api/、样式
-│   ├── src/node/               # opencode 进程管理、Maven 编译、AgentKit 物化
+│   ├── src/node/               # dsh 进程管理 + 协议桥、Maven 编译、AgentKit 物化
 │   ├── src/electron-main/      # Electron 主进程补丁（发送守卫、插件目录）
 │   └── test/                   # node:test 单测（esbuild 打包后跑）
 ├── electron-app/               # 桌面端 Theia 应用 + electron-builder 配置
 │   ├── plugins/                # 下载的 VS Code 扩展（gitignore）
-│   └── resources/binaries/     # opencode sidecar
+│   └── resources/binaries/     # dsh 启动 wrapper（打包产物）
 ├── browser-app/                # 浏览器端 Theia 应用
 ├── agentkit/                   # 四套 AgentKit 源码（req-doc / dw-dev / task-diag / data-analysis）
 ├── resources/                  # AgentKit 构建产物（docagent / dwagent / diagagent / analysisagent）
@@ -79,7 +79,7 @@ dataforge-new/
 | JDK | **17**（JDT.LS 与 Maven 编译都要），`JAVA_HOME` 或 `DATAFORGE_JDK17_HOME` 指向它 |
 | Apache Maven | 3.9.x。放在 `~/.dataforge/toolchain/apache-maven-*`、设 `MAVEN_HOME`，或用 PATH 里的 `mvn` |
 | dataforge-server | 默认监听 8082，本地 mvn 起时常用 8083；两个端口都会被自动探测 |
-| opencode | 平台对应的可执行文件，见下文 |
+| DeepSeek Harness | 已安装的 dsh 0.2.x（dmg 挂载或 PATH），见下文 |
 | 网络 | Metals 首次激活要从 Maven 仓库下载服务端；Java/Python 插件本身自带服务端，离线可用 |
 
 ---
@@ -93,10 +93,10 @@ npm install --legacy-peer-deps
 # 2) 下载 VS Code 语言插件（Java / Python / Scala），落到 electron-app/plugins/
 npm run download:plugins --prefix electron-app
 
-# 3) 准备 opencode sidecar（二选一）
-#    a. 放到 electron-app/resources/binaries/opencode-<platform>-<arch>
-#       命名规则见 theia-ext/src/node/opencode-manager.ts 的 binaryNames()
-#    b. 或设置 DATAFORGE_OPENCODE_BIN 指向已有二进制 / 放 PATH
+# 3) 准备 dsh（三选一）
+#    a. 挂载 DeepSeek Harness dmg，scripts/dsh wrapper 会自动查找 /Volumes/DeepSeek Harness*
+#    b. 设置 DATAFORGE_DSH_APP 指向 ".../DeepSeek Harness.app/Contents"
+#    c. 设置 DATAFORGE_DSH_BIN 指向 dsh 可执行文件或 packaged cli.js（配合 DATAFORGE_DSH_APP）
 
 # 4) 启动 dataforge-server（8082 或 8083），然后在登录页填后端地址与账号
 
@@ -114,6 +114,34 @@ npm run start:web      # http://127.0.0.1:3100
 ```
 
 启动后如果提示「未探测到 dataforge-server」，说明 8082/8083 都没起来，业务模块会是空态——先把后端拉起来即可。
+
+### 对话链路
+
+```
+开发助手 / 数据探索（领域视图模型，组件层不感知引擎）
+        │  REST + SSE  · 127.0.0.1:4098（/agent/engine|sessions|events）
+        ▼
+theia-ext/src/node/agent/      ← AgentService（会话/切换/回滚）+ AgentGateway
+        ├── DshAdapter      ── ACP stdio JSON-RPC ──► dsh --profile dataforge
+        └── OpencodeAdapter ── REST + SSE ─────────► opencode serve
+```
+
+```
+诊断 / 本体建模（仍用 @opencode-ai/sdk 作协议客户端）
+        │  REST + SSE  · 127.0.0.1:4096
+        ▼
+theia-ext/src/node/dsh/bridge.ts   ← opencode v2 形状 ↔ ACP 形状互译（兼容层）
+```
+
+- 4098 网关：会话是唯一事实源（`~/.dataforge/agent-transcripts.json`），引擎按 `POST /agent/engine` 按需启动；切换失败自动回滚，旧引擎会话只读。
+- 工作目录：开发助手固定项目根；数据探索每个会话一个 `individual/{timestamp}/` 目录。会话按目录隔离，SSE 也按目录过滤。
+- 任务类型在归一化链路上映射成 **TaskProfile**（`browser/dataforge/agent/taskRouting.ts`），由 `dsh-kit/dataforge-tools` 插件注入 system prompt + 工具白名单，不再依赖 `agent` / `command`。
+- 能力差异显式声明（`ClientCapabilities`）：dsh 下压缩、回退、文件审查、todo、提问入口禁用或隐藏，不假装支持。
+- 登录后不再预启动 4096 sidecar；诊断 / 本体建模进入模块时才拉起，登录少等 2-5 秒、少一个常驻进程。
+- 模型凭据来自设置页：`apiKey` → `DEEPSEEK_API_KEY`，`baseUrl` → `DEEPSEEK_BASE_URL`（自动归一化为 Anthropic 端点），`model` → patch 里的 `model`。
+- 工具审批：设置页 `auto` 自动放行，`accept` 转成逐个确认，`reject` 全部拒绝。
+
+**当前边界**：AgentKit 的业务工具没有迁移到 dsh；问数与本体建模改用 `dsh-kit/dataforge-tools` 的原生工具（`df_qa_*` / `df_ontology_*`）复用原有后端客户端。完整迁移计划见 `docs/engine-refactor-plan.md`。
 
 ---
 
@@ -156,11 +184,11 @@ npx electron-builder --mac --arm64 --config.directories.output=dist-mac
 配置见 `electron-app/electron-builder.yml`：
 
 - `asar: false`：后端会 spawn `lib/backend/main.js`、插件宿主再 spawn `plugin-host.js`，并按真实路径加载 `lib/backend/native/*.node`、`lib/prebuilds`；
-- `extraResources`：四套 AgentKit → `Resources/<kit>`，opencode → `Resources/binaries`，与 `resolveAgentKitDir()` / `resolveOpencodeBin()` 的查找路径对应；
+- `extraResources`：四套 AgentKit → `Resources/<kit>`，`scripts/dsh` → `Resources/binaries`，与 `resolveAgentKitDir()` / `resolveDshLaunch()` 的查找路径对应；
 - 打包态没有 `--plugins=local-dir:./plugins` 启动参数，改由 `dataforge-electron-main.ts` 写 `THEIA_DEFAULT_PLUGINS` 指向 `app/plugins`；
 - target：mac（dmg/zip, arm64）、win（nsis/zip, x64）、linux（AppImage/deb, x64）。
 
-**跨平台注意**：`lib/backend/native/*.node`、`lib/prebuilds`、`opencode` 二进制都是按平台/架构构建的。macOS 上只能产出可用的 macOS 包；Windows / Linux 需在各自平台或 CI 矩阵里重跑构建与打包。mac 产物未签名，首次打开要右键 →「打开」。
+**跨平台注意**：`lib/backend/native/*.node`、`lib/prebuilds` 是按平台/架构构建的。macOS 上只能产出可用的 macOS 包；Windows / Linux 需在各自平台或 CI 矩阵里重跑构建与打包。mac 产物未签名，首次打开要右键 →「打开」。
 
 ---
 
@@ -170,7 +198,9 @@ npx electron-builder --mac --arm64 --config.directories.output=dist-mac
 |---|---|
 | `DATAFORGE_NODE22_BIN` | Node 22 目录（默认 `~/.local/node22/bin`） |
 | `DATAFORGE_JDK17_HOME` | JDK 17 路径，启动脚本会转成 `JAVA_HOME` |
-| `DATAFORGE_OPENCODE_BIN` | opencode 可执行文件路径（优先级最高） |
+| `DATAFORGE_DSH_BIN` | dsh 可执行文件或 packaged `cli.js`（配合 `DATAFORGE_DSH_APP`），优先级最高 |
+| `DATAFORGE_DSH_APP` | `DeepSeek Harness.app/Contents` 路径，用于 Electron-as-Node 启动 packaged CLI |
+| `DATAFORGE_DSH_HOME` | 可写 DSH_HOME（默认 `~/.dataforge/dsh-home`，自动创建 `profiles/dataforge`） |
 | `DATAFORGE_RESOURCES_DIR` | AgentKit 套件根目录（默认仓库 `resources/` 或打包后的 `Resources/`） |
 | `DATAFORGE_PORT` | 浏览器端端口（默认 3100） |
 | `MAVEN_HOME` | Maven 根目录 |
@@ -179,6 +209,12 @@ npx electron-builder --mac --arm64 --config.directories.output=dist-mac
 ---
 
 ## 9. 常见问题
+
+**对话报 `Not Found (request_id: ...)`**
+dsh 的 DeepSeek 适配器走 **Anthropic Messages**（`<base>/v1/messages`）。设置页 Base URL 留空即可（默认 `https://api.deepseek.com/anthropic`）；填 `https://api.deepseek.com` 或 `.../v1` 也会被自动归一化，不要填 OpenAI 的 `/chat/completions` 端点。模型 ID 用 `deepseek-flash`（V4.1 Flash）或 `deepseek-v4-pro`。改完设置需要重启应用，让 dsh 子进程用新路由重启。
+
+**上下文进度条显示 128k 而不是 1M**
+确认 `/api/model` 返回了当前模型；桥接层会返回 `limit.context = 1000000`（deepseek-flash / deepseek-v4 系）。若仍是 128k，检查模型 ID 是否拼写正确。
 
 **`npm install` 报 `Cannot read properties of null (reading 'edgesOut')`**
 npm 的 peer 解析问题，加 `--legacy-peer-deps` 重装。
@@ -209,6 +245,6 @@ npm 的 peer 解析问题，加 `--legacy-peer-deps` 重装。
 
 - Metals 首次激活需要联网下载服务端，离线环境下 Scala 只有语法高亮。
 - 发布包未签名 / 未公证（macOS 首次打开需手动放行）。
-- `asar` 关闭，安装包体积偏大；opencode sidecar 约 180MB。
+- `asar` 关闭，安装包体积偏大；真正的 dsh 运行时由 DeepSeek Harness 单独提供，不随包分发。
 - Theia 内置的资源管理器/搜索/SCM/调试/扩展视图在启动时被移出活动栏（业务侧用自己的文件浏览器替代）。
 - Windows / Linux 产物需在目标平台重新构建，见「发布打包」。
