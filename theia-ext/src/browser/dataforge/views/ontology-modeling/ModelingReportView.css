@@ -1,19 +1,19 @@
-/* 业务本体报告视图：浅色文档风格，作用域限定在 .om-report 内 */
+/* 业务本体报告视图：与编辑模式同一套暗色主题（复用 df-* 变量），作用域限定在 .om-report 内 */
 
 .om-report {
-  --omr-ink: #0f172a;
-  --omr-muted: #64748b;
-  --omr-line: #dbe4f0;
+  --omr-ink: var(--df-text-strong);
+  --omr-muted: var(--df-text-dim);
+  --omr-line: var(--df-border);
   flex: 1;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  color: var(--omr-ink);
+  color: var(--df-text);
   font-family: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, "Segoe UI", sans-serif;
   background:
-    radial-gradient(1100px 560px at 6% -12%, #e0e7ff 0%, rgba(224, 231, 255, 0) 58%),
-    radial-gradient(900px 520px at 102% -8%, #ccfbf1 0%, rgba(204, 251, 241, 0) 55%),
-    linear-gradient(180deg, #f5f8fd 0%, #eef3fa 100%);
+    radial-gradient(1100px 560px at 6% -12%, rgba(0, 120, 212, 0.08) 0%, rgba(0, 120, 212, 0) 58%),
+    radial-gradient(900px 520px at 102% -8%, rgba(77, 171, 247, 0.06) 0%, rgba(77, 171, 247, 0) 55%),
+    var(--df-bg);
 }
 
 .om-report * {
@@ -40,7 +40,7 @@
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.2em;
-  color: #4f46e5;
+  color: #4dabf7;
 }
 
 .omr-hero h1 {
@@ -49,14 +49,6 @@
   letter-spacing: -0.025em;
   line-height: 1.15;
   color: var(--omr-ink);
-}
-
-.omr-sub {
-  margin: 0;
-  max-width: 860px;
-  font-size: 13.5px;
-  line-height: 1.75;
-  color: var(--omr-muted);
 }
 
 .omr-stats {
@@ -72,10 +64,10 @@
   padding: 7px 13px;
   border: 1px solid var(--omr-line);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.86);
-  box-shadow: 0 8px 20px -16px rgba(15, 23, 42, 0.5);
+  background: var(--df-bg-panel-2);
+  box-shadow: 0 8px 20px -14px rgba(0, 0, 0, 0.6);
   font-size: 12.5px;
-  color: #475569;
+  color: var(--df-text);
 }
 
 .omr-stat b {
@@ -97,8 +89,8 @@
   padding: 14px 16px;
   border: 1px solid var(--omr-line);
   border-radius: 16px;
-  background: rgba(255, 255, 255, 0.78);
-  box-shadow: 0 16px 34px -30px rgba(15, 23, 42, 0.55);
+  background: var(--df-bg-panel);
+  box-shadow: 0 16px 34px -28px rgba(0, 0, 0, 0.65);
 }
 
 .omr-insight h3 {
@@ -125,32 +117,32 @@
 }
 
 .omr-tag--merge {
-  background: #fae8ff;
-  color: #a21caf;
+  background: rgba(194, 107, 240, 0.16);
+  color: #d0a3f5;
 }
 
 .omr-tag--role {
-  background: #e0f2fe;
-  color: #0369a1;
+  background: rgba(77, 171, 247, 0.16);
+  color: #86bff8;
 }
 
 .omr-tag--rel {
-  background: #ede9fe;
-  color: #6d28d9;
+  background: rgba(177, 151, 252, 0.16);
+  color: #b197fc;
 }
 
 .omr-tag--time {
-  background: #ffedd5;
-  color: #c2410c;
+  background: rgba(240, 140, 46, 0.16);
+  color: #f0a35e;
 }
 
 /* ============================== 面板 ============================== */
 
 .omr-panel {
   border: 1px solid var(--omr-line);
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.82);
-  box-shadow: 0 26px 64px -46px rgba(15, 23, 42, 0.5);
+  border-radius: 16px;
+  background: var(--df-bg-panel);
+  box-shadow: 0 26px 64px -44px rgba(0, 0, 0, 0.7);
 }
 
 .omr-panel-head {
@@ -166,7 +158,7 @@
   font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.16em;
-  color: #818cf8;
+  color: #6cb2f5;
 }
 
 .omr-panel-head h2,
@@ -179,14 +171,14 @@
 
 .omr-hint {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--omr-muted);
 }
 
-/* ============================== 主图 + 侧栏 ============================== */
+/* ============================== 主图 + 图下方卡片 ============================== */
 
 .omr-main-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 342px;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -202,7 +194,7 @@
   gap: 8px 18px;
   padding: 0 18px 8px;
   font-size: 11.5px;
-  color: #64748b;
+  color: var(--df-text-dim);
 }
 
 .omr-graph-legend span {
@@ -219,6 +211,7 @@
 }
 
 .omr-svg-wrap {
+  position: relative;
   padding: 0 8px 8px;
 }
 
@@ -226,6 +219,38 @@
   display: block;
   width: 100%;
   height: auto;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+
+.omr-svg-wrap svg.omr-svg--dragging {
+  cursor: grabbing;
+}
+
+.omr-zoom {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+}
+
+.omr-zoom button {
+  padding: 3px 10px;
+  border: 1px solid var(--df-border);
+  border-radius: 6px;
+  background: var(--df-bg-panel-2);
+  color: var(--df-text);
+  font-size: 12px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.omr-zoom button:hover {
+  border-color: rgba(77, 171, 247, 0.55);
+  color: #86bff8;
 }
 
 .om-report svg text {
@@ -241,23 +266,23 @@
 }
 
 .omr-card {
-  fill: #fff;
-  stroke: #d9e2ef;
+  fill: var(--df-bg-panel-2);
+  stroke: #4d4d4d;
   stroke-width: 1.1;
-  filter: drop-shadow(0 6px 8px rgba(15, 23, 42, 0.1));
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.5));
 }
 
 .omr-node--center .omr-card {
-  stroke: #f59e0b;
+  stroke: #ffd43b;
   stroke-width: 2.2;
-  filter: drop-shadow(0 0 10px rgba(245, 158, 11, 0.28)) drop-shadow(0 8px 12px rgba(15, 23, 42, 0.12));
+  filter: drop-shadow(0 0 10px rgba(255, 212, 59, 0.24)) drop-shadow(0 8px 12px rgba(0, 0, 0, 0.5));
 }
 
 .omr-center-tag {
   font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.08em;
-  fill: #b45309;
+  fill: #ffd43b;
 }
 
 .omr-accent {
@@ -267,18 +292,18 @@
 .omr-node-title {
   font-size: 16.5px;
   font-weight: 700;
-  fill: #0f172a;
+  fill: var(--df-text-strong);
 }
 
 .omr-node-iri {
   font-size: 9.8px;
-  fill: #94a3b8;
+  fill: var(--df-text-dim);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 .omr-node-note {
   font-size: 10.2px;
-  fill: #7c8ba1;
+  fill: #9aa5b1;
 }
 
 .omr-domain-chip {
@@ -293,7 +318,7 @@
 .omr-edge {
   fill: none;
   stroke-width: 1.8;
-  opacity: 0.86;
+  opacity: 0.9;
   transition: opacity 0.18s, stroke-width 0.18s;
 }
 
@@ -303,14 +328,14 @@
 }
 
 .omr-edge--dim {
-  opacity: 0.1;
+  opacity: 0.12;
 }
 
 .omr-edge-label {
   font-size: 10.6px;
   font-weight: 700;
   paint-order: stroke;
-  stroke: #f8fbfe;
+  stroke: #1f2022;
   stroke-width: 4px;
   stroke-linejoin: round;
   transition: opacity 0.18s;
@@ -321,9 +346,9 @@
 }
 
 .omr-side {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 16px;
 }
 
 .omr-side-card {
@@ -367,13 +392,13 @@
 }
 
 .omr-tree-line {
-  color: #cbd5e1;
+  color: #5c5c5c;
   font-family: ui-monospace, monospace;
   font-size: 12px;
 }
 
 .omr-tree-arrow {
-  color: #94a3b8;
+  color: var(--df-text-dim);
   font-size: 11px;
 }
 
@@ -387,21 +412,21 @@
 }
 
 .omr-role-chip--abstract {
-  background: #eef2ff;
-  border-color: #c7d2fe;
-  color: #4338ca;
+  background: rgba(177, 151, 252, 0.14);
+  border-color: rgba(177, 151, 252, 0.4);
+  color: #b197fc;
 }
 
 .omr-role-chip--role {
-  background: #f5f3ff;
-  border-color: #ddd6fe;
-  color: #6d28d9;
+  background: rgba(194, 107, 240, 0.14);
+  border-color: rgba(194, 107, 240, 0.4);
+  color: #d0a3f5;
 }
 
 .omr-role-chip--entity {
-  background: #ccfbf1;
-  border-color: #99f6e4;
-  color: #0f766e;
+  background: rgba(56, 217, 169, 0.14);
+  border-color: rgba(56, 217, 169, 0.4);
+  color: #38d9a9;
 }
 
 /* 业务域 */
@@ -418,11 +443,11 @@
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
-  border: 1px solid #edf2f9;
+  border: 1px solid var(--df-border-soft);
   border-radius: 10px;
-  background: #fbfdff;
+  background: var(--df-bg-panel-2);
   font-size: 12px;
-  color: var(--omr-ink);
+  color: var(--df-text);
 }
 
 .omr-domain-row i {
@@ -439,7 +464,7 @@
 .omr-domain-count {
   margin-left: auto;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--df-text-dim);
 }
 
 /* 建模要点 */
@@ -449,7 +474,7 @@
   padding-left: 16px;
   font-size: 12px;
   line-height: 1.75;
-  color: #475569;
+  color: var(--df-text);
 }
 
 .omr-notes li {
@@ -457,7 +482,7 @@
 }
 
 .omr-notes b {
-  color: #0f172a;
+  color: var(--df-text-strong);
 }
 
 /* ============================== 枚举个体 ============================== */
@@ -486,12 +511,12 @@
   flex-direction: column;
   gap: 2px;
   padding: 7px 10px;
-  border: 1px solid #ddd6fe;
+  border: 1px solid rgba(177, 151, 252, 0.4);
   border-radius: 10px;
-  background: #f5f3ff;
+  background: rgba(177, 151, 252, 0.12);
   font-size: 11.5px;
   font-weight: 600;
-  color: #5b21b6;
+  color: #d0b8fa;
   line-height: 1.2;
 }
 
@@ -499,11 +524,11 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 9.3px;
   font-weight: 400;
-  color: #8b5cf6;
+  color: #b197fc;
 }
 
 .omr-flow-arrow {
-  color: #c4b5fd;
+  color: #8b7cc8;
   font-size: 14px;
   font-weight: 700;
 }
@@ -521,12 +546,12 @@
   flex-direction: column;
   gap: 2px;
   padding: 6px 10px;
-  border: 1px dashed #fecaca;
+  border: 1px dashed rgba(244, 135, 113, 0.45);
   border-radius: 10px;
-  background: #fef2f2;
+  background: rgba(244, 135, 113, 0.1);
   font-size: 11.5px;
   font-weight: 600;
-  color: #b91c1c;
+  color: var(--df-red);
   line-height: 1.2;
 }
 
@@ -534,12 +559,12 @@
   font-family: ui-monospace, monospace;
   font-size: 9.3px;
   font-weight: 400;
-  color: #f87171;
+  color: #f48771;
 }
 
 .omr-terminal-label {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--df-text-dim);
 }
 
 .omr-method-grid {
@@ -554,12 +579,12 @@
   flex-direction: column;
   gap: 2px;
   padding: 7px 11px;
-  border: 1px solid #fbcfe8;
+  border: 1px solid rgba(240, 101, 155, 0.4);
   border-radius: 10px;
-  background: #fdf2f8;
+  background: rgba(240, 101, 155, 0.12);
   font-size: 11.5px;
   font-weight: 600;
-  color: #9d174d;
+  color: #f59ac1;
   line-height: 1.2;
 }
 
@@ -567,14 +592,14 @@
   font-family: ui-monospace, monospace;
   font-size: 9.3px;
   font-weight: 400;
-  color: #db2777;
+  color: #f0659b;
 }
 
 .omr-enum-note {
   padding: 12px 18px 0;
   font-size: 11.5px;
   line-height: 1.65;
-  color: #94a3b8;
+  color: var(--df-text-dim);
 }
 
 /* ============================== 关系表 ============================== */
@@ -594,8 +619,8 @@
   padding: 5px 10px;
   border: 1px solid var(--omr-line);
   border-radius: 999px;
-  background: #fff;
-  color: #475569;
+  background: var(--df-bg-panel-2);
+  color: var(--df-text-dim);
   font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
@@ -603,13 +628,13 @@
 }
 
 .omr-filter-btn:hover {
-  border-color: #c7d2fe;
-  color: #4338ca;
+  border-color: rgba(77, 171, 247, 0.55);
+  color: #86bff8;
 }
 
 .omr-filter-btn--active {
-  border-color: #0f172a;
-  background: #0f172a;
+  border-color: var(--df-accent);
+  background: var(--df-accent);
   color: #fff;
 }
 
@@ -623,7 +648,7 @@
   margin: 8px 16px 0;
   max-height: 560px;
   overflow: auto;
-  border: 1px solid #eaf0f8;
+  border: 1px solid var(--df-border-soft);
   border-radius: 12px;
 }
 
@@ -638,19 +663,19 @@
   top: 0;
   z-index: 1;
   padding: 10px 12px;
-  border-bottom: 1px solid #eaf0f8;
-  background: #f8fafc;
+  border-bottom: 1px solid var(--df-border);
+  background: var(--df-bg-panel-2);
   text-align: left;
   font-size: 10.5px;
   letter-spacing: 0.04em;
-  color: #64748b;
+  color: var(--df-text-dim);
 }
 
 .omr-table tbody td {
   padding: 9px 12px;
-  border-bottom: 1px solid #f1f5f9;
+  border-bottom: 1px solid var(--df-border-soft);
   vertical-align: top;
-  color: var(--omr-ink);
+  color: var(--df-text);
 }
 
 .omr-table tbody tr:last-child td {
@@ -658,11 +683,12 @@
 }
 
 .omr-table tbody tr:hover {
-  background: #fbfdff;
+  background: var(--df-bg-active);
 }
 
 .omr-rel-name {
   font-weight: 700;
+  color: var(--df-text-strong);
 }
 
 .omr-rel-id {
@@ -670,17 +696,17 @@
   margin-top: 2px;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 9.8px;
-  color: #94a3b8;
+  color: var(--df-text-dim);
 }
 
 .omr-endpoint {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10.4px;
-  color: #475569;
+  color: var(--df-text);
 }
 
 .omr-arrow {
-  color: #94a3b8;
+  color: var(--df-text-dim);
 }
 
 .omr-badge {
@@ -696,7 +722,7 @@
   display: block;
   margin-top: 4px;
   font-size: 10.5px;
-  color: #94a3b8;
+  color: var(--df-text-dim);
   line-height: 1.5;
 }
 
@@ -704,45 +730,36 @@
   white-space: nowrap;
   font-family: ui-monospace, monospace;
   font-size: 10.4px;
-  color: #475569;
+  color: var(--df-text);
 }
 
 .omr-empty-cell {
   padding: 20px 12px;
   text-align: center;
-  color: #94a3b8;
+  color: var(--df-text-dim);
 }
 
 .omr-table-note {
   margin: 10px 18px 0;
   font-size: 11.5px;
   line-height: 1.65;
-  color: #94a3b8;
+  color: var(--df-text-dim);
 }
 
 .omr-footer {
   margin: 18px 2px 0;
   font-size: 12px;
   line-height: 1.8;
-  color: #7c8ba1;
+  color: #9aa5b1;
 }
 
 .omr-footer b {
-  color: #475569;
+  color: var(--df-text);
 }
 
 /* ============================== 响应式 ============================== */
 
 @media (max-width: 1180px) {
-  .omr-main-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .omr-side {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .omr-insights {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -754,10 +771,6 @@
   }
 
   .omr-insights {
-    grid-template-columns: 1fr;
-  }
-
-  .omr-side {
     grid-template-columns: 1fr;
   }
 

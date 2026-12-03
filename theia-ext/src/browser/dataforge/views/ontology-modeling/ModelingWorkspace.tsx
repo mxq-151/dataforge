@@ -1,7 +1,7 @@
 /**
- * 本体建模工作台：左侧智能体对话框，右侧模型结果（画布 + 检查器）。
+ * 本体建模工作台：模型结果区（画布 + 检查器），Agent 由顶栏「Agent 生成」驱动。
  *
- * 数据流：ModelSpec 是唯一编辑对象；画布/检查器/智能体都读写它。
+ * 数据流：ModelSpec 是唯一编辑对象；画布/检查器都读写它。
  * - Agent 分批产出由 services/ontologyModelingAgent 完成，本组件负责编排与合并；
  * - 所有编辑先入撤销栈，自动写本地草稿，保存后成为后端修订；
  * - 校验/应用/审批/发布都作用在「已保存修订」上，因此执行前会自动保存。
@@ -14,7 +14,6 @@ import {
   CheckCircle2,
   ChevronDown,
   GitBranch,
-  LayoutGrid,
   Loader2,
   PanelRight,
   PenLine,
@@ -43,8 +42,6 @@ import ModelingRunLogPanel from './ModelingRunLogPanel';
 import type { ModelingLogEntry } from './ModelingRunLogPanel';
 import SessionLauncher from './SessionLauncher';
 import type { SessionCreatePayload } from './SessionLauncher';
-import ModelingChatPanel from './ModelingChatPanel';
-import type { ModelingChatMessage } from './ModelingChatPanel';
 import { EntityEditorModal, RelationEditorModal } from './ModelingEditModal';
 import './OntologyModelingPanel.css';
 
@@ -144,14 +141,6 @@ const writeLayout = (sessionId: number, positions: StoredPositions): void => {
   }
 };
 
-const clearLayout = (sessionId: number): void => {
-  try {
-    window.localStorage.removeItem(`${LAYOUT_PREFIX}${sessionId}`);
-  } catch {
-    // 忽略
-  }
-};
-
 const STAGE_ORDER: OntologyModelingStage[] = ['entities', 'attributes', 'relations'];
 
 /** 从模型推断已完成阶段：优先读 provenance.stages，旧模型按内容兜底。 */
@@ -207,7 +196,6 @@ const ModelingWorkspace: React.FC = () => {
   const [activeBatch, setActiveBatch] = React.useState(1);
   const [phase, setPhase] = React.useState<Phase>('idle');
   const [progress, setProgress] = React.useState<string | null>(null);
-  const [messages, setMessages] = React.useState<ModelingChatMessage[]>([]);
   const [launcherOpen, setLauncherOpen] = React.useState(false);
   const [savedAt, setSavedAt] = React.useState<string | null>(null);
   const [revisionNo, setRevisionNo] = React.useState(0);
@@ -233,7 +221,6 @@ const ModelingWorkspace: React.FC = () => {
   const undoRef = React.useRef<ModelSpec[]>([]);
   const redoRef = React.useRef<ModelSpec[]>([]);
   const lastEditAtRef = React.useRef(0);
-  const messageSeq = React.useRef(0);
   const logSeq = React.useRef(0);
   const dirtyRef = React.useRef(false);
   const layoutSessionRef = React.useRef<number | null>(null);
@@ -265,7 +252,7 @@ const ModelingWorkspace: React.FC = () => {
 
   /**
    * 自动布局只在没有手动位置的节点上生效。
-   * 连接结构未变时复用同一套自动坐标，避免编辑属性触发整图重排与连线重算。
+   * 连接结构未变时复用同一套自动坐标，避免编辑属性（含父概念）触发整图重排与连线重算。
    */
   const layoutStructureKey = React.useMemo(
     () =>
@@ -278,7 +265,6 @@ const ModelingWorkspace: React.FC = () => {
             entity.entityNature ?? '',
             entity.abstract ? '1' : '0',
             entity.derivationKind ?? '',
-            (entity.subClassOf ?? []).join(','),
             String(entity.enumIndividuals?.length ?? 0),
             entity.domainCodes.join(',')
           ].join('~')
@@ -353,27 +339,6 @@ const ModelingWorkspace: React.FC = () => {
     }
   }, [selection]);
 
-  /** 重排：丢弃全部手动位置，回到自动布局。 */
-  const relayout = React.useCallback(() => {
-    setManualLayout({});
-    const current = sessionRef.current;
-    if (current) {
-      clearLayout(current.id);
-    }
-  }, []);
-
-  const pushMessage = React.useCallback((role: ModelingChatMessage['role'], text: string, tone?: 'error' | 'ok') => {
-    messageSeq.current += 1;
-    const message: ModelingChatMessage = {
-      id: `m${messageSeq.current}`,
-      role,
-      text,
-      time: nowTime(),
-      ...(tone ? { tone } : {})
-    };
-    setMessages(prev => [...prev, message]);
-  }, []);
-
   /** 记录一条运行日志；超过 500 条时裁掉最早的，避免长时间运行无限增长。 */
   const pushLog = React.useCallback((log: ModelingRunLog): void => {
     logSeq.current += 1;
@@ -431,14 +396,13 @@ const ModelingWorkspace: React.FC = () => {
         contextRef.current = res.data;
         setContext(res.data);
         return res.data;
-      } catch (error) {
+      } catch {
         contextRef.current = null;
         setContext(null);
-        pushMessage('system', `表上下文加载失败：${errorText(error)}`, 'error');
         return null;
       }
     },
-    [pushMessage]
+    []
   );
 
   const resetGenerationState = (): void => {
@@ -476,17 +440,11 @@ const ModelingWorkspace: React.FC = () => {
         const draft = readDraft(id);
         if (draft) {
           applyModel(draft.model, false);
-          pushMessage('system', `已恢复本地未保存草稿（${draft.savedAt}）。`);
         } else {
           applyModel(savedModel, false);
         }
         setSavedAt(
           storedRevision > 0 ? (next.updatedAt ? new Date(next.updatedAt).toLocaleTimeString('zh-CN', { hour12: false }) : nowTime()) : null
-        );
-        setMessages([]);
-        pushMessage(
-          'assistant',
-          `已打开会话「${next.title}」，当前修订 R${storedRevision}。${next.status === 'DRAFT' ? '点击「Agent 生成」按实体类 → 属性 → 关系生成模型，也可以直接对我说建模目标。' : '可以继续编辑，或对我说新的建模要求。'}`
         );
         try {
           window.localStorage.setItem(LAST_SESSION_KEY, String(id));
@@ -508,14 +466,13 @@ const ModelingWorkspace: React.FC = () => {
         }
         pushLog({ level: 'info', text: `会话「${next.title}」已打开，当前修订 R${storedRevision}` });
       } catch (error) {
-        pushMessage('system', `打开会话失败：${errorText(error)}`, 'error');
         pushLog({ level: 'error', text: `打开会话失败：${errorText(error)}` });
       } finally {
         setPhase('idle');
         setProgress(null);
       }
     },
-    [applyModel, loadContext, pushLog, pushMessage]
+    [applyModel, loadContext, pushLog]
   );
 
   const createSession = React.useCallback(
@@ -561,11 +518,6 @@ const ModelingWorkspace: React.FC = () => {
         setSavedAt(null);
         setNotice(null);
         setLauncherOpen(false);
-        setMessages([]);
-        pushMessage(
-          'assistant',
-          `会话「${created.title}」已创建，已加载 ${nextContext.tables.length} 张表。点击「Agent 生成」按实体类 → 属性 → 关系生成模型，也可以直接对我说建模目标。`
-        );
         pushLog({ level: 'success', text: `会话「${created.title}」已创建（#${created.id}），等待开始建模` });
         try {
           window.localStorage.setItem(LAST_SESSION_KEY, String(created.id));
@@ -574,7 +526,6 @@ const ModelingWorkspace: React.FC = () => {
         }
         await refreshSessions();
       } catch (error) {
-        pushMessage('system', `创建会话失败：${errorText(error)}`, 'error');
         pushLog({ level: 'error', text: `创建会话失败：${errorText(error)}` });
         setNotice(errorText(error));
       } finally {
@@ -582,7 +533,7 @@ const ModelingWorkspace: React.FC = () => {
         setProgress(null);
       }
     },
-    [applyModel, pushLog, pushMessage, refreshSessions]
+    [applyModel, pushLog, refreshSessions]
   );
 
   const saveRevision = React.useCallback(async (kind: 'AGENT' | 'HUMAN'): Promise<boolean> => {
@@ -619,22 +570,20 @@ const ModelingWorkspace: React.FC = () => {
           clearDraft(sessionRef.current.id);
         }
         return ok;
-      } catch (error) {
-        pushMessage('system', `保存修订失败：${errorText(error)}`, 'error');
+      } catch {
         return false;
       } finally {
         setPhase('idle');
         setProgress(null);
       }
     },
-    [pushMessage, saveRevision]
+    [saveRevision]
   );
 
   const runModelForBatch = React.useCallback(
     async (index: number, plan: OntologyModelingBatch[], instruction?: string): Promise<void> => {
       const currentContext = contextRef.current;
       if (!currentContext) {
-        pushMessage('assistant', '当前会话缺少表上下文（可能已过期），请新建会话后重试。', 'error');
         return;
       }
       const stage = plan[index - 1]?.stage ?? 'entities';
@@ -673,14 +622,7 @@ const ModelingWorkspace: React.FC = () => {
           detail: `耗时 ${elapsed}s`
         });
         if (result.model.entities.length === 0 && result.model.relations.length === 0) {
-          pushMessage('assistant', '本阶段未产出实体或关系，请补充字段注释或调整阶段后重试。', 'error');
           pushLog({ level: 'warn', stage, text: `${stageName}阶段未产出实体或关系` });
-        } else {
-          pushMessage(
-            'assistant',
-            `${plan[index - 1]?.domainName ?? '建模'}阶段 ${index}/${plan.length} 完成：实体 ${result.model.entities.length} 个、关系 ${result.model.relations.length} 条。请在右侧检查，确认后继续下一阶段。`,
-            'ok'
-          );
         }
         try {
           setPhase('saving');
@@ -692,13 +634,11 @@ const ModelingWorkspace: React.FC = () => {
           }
           pushLog({ level: 'success', stage, text: `本阶段结果已保存为修订 R${revisionNoRef.current}` });
         } catch (error) {
-          pushMessage('system', `本阶段结果自动保存失败：${errorText(error)}`, 'error');
           pushLog({ level: 'error', stage, text: `本阶段结果自动保存失败：${errorText(error)}` });
           setNotice('本阶段结果未保存到后端，请手动保存');
           setStageError({ index, message: `本阶段结果自动保存失败：${errorText(error)}` });
         }
       } catch (error) {
-        pushMessage('assistant', `生成失败：${errorText(error)}`, 'error');
         pushLog({ level: 'error', stage, text: `${stageName}阶段生成失败：${errorText(error)}` });
         setNotice(errorText(error));
         setStageError({ index, message: errorText(error) });
@@ -707,13 +647,12 @@ const ModelingWorkspace: React.FC = () => {
         setProgress(null);
       }
     },
-    [applyModel, pushLog, pushMessage, saveRevision]
+    [applyModel, pushLog, saveRevision]
   );
 
   const planBatches = React.useCallback(async (): Promise<OntologyModelingBatch[] | null> => {
     const currentContext = contextRef.current;
     if (!currentContext) {
-      pushMessage('assistant', '当前会话缺少表上下文（可能已过期），请新建会话后重试。', 'error');
       return null;
     }
     setPhase('planning');
@@ -728,10 +667,6 @@ const ModelingWorkspace: React.FC = () => {
       const index = Math.min(nextStageIndex(done, planned.batches.length), planned.batches.length + 1);
       activeBatchRef.current = index;
       setActiveBatch(index);
-      pushMessage(
-        'assistant',
-        `已规划 ${planned.batches.length} 个建模阶段（${planned.batches.map(batch => batch.domainName).join(' → ')}；每个阶段只加载必需的表/字段上下文）。`
-      );
       pushLog({
         level: 'success',
         text: `阶段规划完成：${planned.batches.map(batch => batch.domainName).join(' → ')}`,
@@ -739,7 +674,6 @@ const ModelingWorkspace: React.FC = () => {
       });
       return planned.batches;
     } catch (error) {
-      pushMessage('assistant', `阶段规划失败：${errorText(error)}`, 'error');
       pushLog({ level: 'error', text: `阶段规划失败：${errorText(error)}` });
       setNotice(errorText(error));
       setStageError({ index: 1, message: `阶段规划失败：${errorText(error)}` });
@@ -748,7 +682,7 @@ const ModelingWorkspace: React.FC = () => {
       setPhase('idle');
       setProgress(null);
     }
-  }, [pushLog, pushMessage]);
+  }, [pushLog]);
 
   const startGeneration = React.useCallback(
     async (instruction?: string): Promise<void> => {
@@ -773,33 +707,11 @@ const ModelingWorkspace: React.FC = () => {
       }
       const index = activeBatchRef.current || 1;
       if (index > plan.length) {
-        pushMessage('assistant', '全部阶段已生成。可在右侧继续编辑；如需按阶段重跑，请使用阶段栏的「重新生成本阶段」。');
         return;
       }
       await runModelForBatch(index, plan, instruction);
     },
-    [busy, loadContext, planBatches, pushMessage, runModelForBatch]
-  );
-
-  const handleSend = React.useCallback(
-    (text: string): void => {
-      pushMessage('user', text);
-      if (!sessionRef.current) {
-        pushMessage('assistant', '请先在左侧选择表并新建会话。', 'error');
-        return;
-      }
-      if (phase !== 'idle') {
-        pushMessage('assistant', '智能体正在处理上一批，请稍候。');
-        return;
-      }
-      const plan = batchesRef.current;
-      if (plan.length > 0 && (activeBatchRef.current || 1) > plan.length) {
-        pushMessage('assistant', '全部阶段已生成。如需按新要求调整，请在阶段栏点「重新生成本阶段」，或在右侧直接编辑。');
-        return;
-      }
-      void startGeneration(text);
-    },
-    [phase, pushMessage, startGeneration]
+    [busy, loadContext, planBatches, runModelForBatch]
   );
 
   const confirmBatch = React.useCallback(async (): Promise<void> => {
@@ -809,7 +721,6 @@ const ModelingWorkspace: React.FC = () => {
     }
     const generated = activeBatchRef.current - 1;
     if (generated < 1) {
-      pushMessage('assistant', '还没有可确认的阶段，请先生成。');
       return;
     }
     const ok = await ensureSaved('HUMAN');
@@ -819,14 +730,12 @@ const ModelingWorkspace: React.FC = () => {
     if (generated >= plan.length) {
       activeBatchRef.current = plan.length + 1;
       setActiveBatch(plan.length + 1);
-      pushMessage('assistant', '全部阶段已确认并保存，可以校验并应用了。', 'ok');
       return;
     }
     activeBatchRef.current = generated + 1;
     setActiveBatch(generated + 1);
-    pushMessage('assistant', `${plan[generated - 1]?.domainName ?? '当前'}阶段 ${generated}/${plan.length} 已确认并保存，继续生成第 ${generated + 1} 个阶段。`);
     await runModelForBatch(generated + 1, plan);
-  }, [ensureSaved, pushMessage, runModelForBatch]);
+  }, [ensureSaved, runModelForBatch]);
 
   const regenerateBatch = React.useCallback(async (): Promise<void> => {
     const plan = batchesRef.current;
@@ -849,23 +758,14 @@ const ModelingWorkspace: React.FC = () => {
     setProgress('正在校验模型…');
     try {
       const res = await ontologyModelingApi.validate(current.id);
-      const nextIssues = res.data.issues ?? [];
-      setIssues(nextIssues);
-      const errors = nextIssues.filter(issue => issue.severity === 'error' || issue.severity === 'conflict').length;
-      pushMessage(
-        'assistant',
-        res.data.ok
-          ? '校验通过，没有阻断问题。'
-          : `校验完成：${errors} 个阻断问题、${nextIssues.length - errors} 条建议。可在右侧「待处理」定位。`,
-        res.data.ok ? 'ok' : undefined
-      );
+      setIssues(res.data.issues ?? []);
     } catch (error) {
-      pushMessage('system', `校验失败：${errorText(error)}`, 'error');
+      pushLog({ level: 'error', text: `校验失败：${errorText(error)}` });
     } finally {
       setPhase('idle');
       setProgress(null);
     }
-  }, [ensureSaved, pushMessage]);
+  }, [ensureSaved, pushLog]);
 
   const applyModelToOntology = React.useCallback(async (): Promise<void> => {
     const current = sessionRef.current;
@@ -881,21 +781,15 @@ const ModelingWorkspace: React.FC = () => {
       const res = await ontologyModelingApi.apply(current.id, { autoApprove: false });
       const result = res.data;
       setSession(prev => (prev ? { ...prev, status: result.status } : prev));
-      pushMessage(
-        'assistant',
-        `应用完成：新建 ${result.created}、更新 ${result.updated}、跳过 ${result.skipped}${
-          result.conflicts.length > 0 ? `、冲突 ${result.conflicts.length}` : ''
-        }。可在「审批」中逐项或全部审批。`,
-        result.conflicts.length > 0 ? undefined : 'ok'
-      );
       await refreshSessions();
     } catch (error) {
-      pushMessage('system', `应用失败：${errorText(error)}`, 'error');
+      pushLog({ level: 'error', text: `应用失败：${errorText(error)}` });
+      setNotice(errorText(error));
     } finally {
       setPhase('idle');
       setProgress(null);
     }
-  }, [ensureSaved, pushMessage, refreshSessions]);
+  }, [ensureSaved, pushLog, refreshSessions]);
 
   const approveAssets = React.useCallback(async (): Promise<void> => {
     const current = sessionRef.current;
@@ -905,15 +799,15 @@ const ModelingWorkspace: React.FC = () => {
     setPhase('approving');
     setProgress('正在审批…');
     try {
-      const res = await ontologyModelingApi.approve(current.id);
-      pushMessage('assistant', `已审批 ${res.data.length} 个资产，可以继续发布。`, 'ok');
+      await ontologyModelingApi.approve(current.id);
     } catch (error) {
-      pushMessage('system', `审批失败：${errorText(error)}`, 'error');
+      pushLog({ level: 'error', text: `审批失败：${errorText(error)}` });
+      setNotice(errorText(error));
     } finally {
       setPhase('idle');
       setProgress(null);
     }
-  }, [pushMessage]);
+  }, [pushLog]);
 
   const publishModel = React.useCallback(async (): Promise<void> => {
     const current = sessionRef.current;
@@ -929,37 +823,26 @@ const ModelingWorkspace: React.FC = () => {
       const res = await ontologyModelingApi.publish(current.id);
       const result = res.data;
       setSession(prev => (prev ? { ...prev, status: 'PUBLISHED', publishVersion: result.publishVersion } : prev));
-      pushMessage(
-        'assistant',
-        result.unchanged
-          ? `发布完成：内容未变化，沿用发布版本 v${result.publishVersion}（Schema ${result.schemaVersion}）。`
-          : `发布成功：发布版本 v${result.publishVersion}，Schema ${result.schemaVersion}。${
-              result.warning ? `注意：${result.warning}` : ''
-            }`,
-        'ok'
-      );
       await refreshSessions();
     } catch (error) {
-      pushMessage('system', `发布失败：${errorText(error)}`, 'error');
+      pushLog({ level: 'error', text: `发布失败：${errorText(error)}` });
+      setNotice(errorText(error));
     } finally {
       setPhase('idle');
       setProgress(null);
     }
-  }, [ensureSaved, pushMessage, refreshSessions]);
+  }, [ensureSaved, pushLog, refreshSessions]);
 
   const saveCheckpoint = React.useCallback(async (): Promise<void> => {
     if (!sessionRef.current) {
       return;
     }
-    if (await ensureSaved('HUMAN')) {
-      pushMessage('system', `已生成人工修订检查点（${nowTime()}）。`);
-    }
-  }, [ensureSaved, pushMessage]);
+    await ensureSaved('HUMAN');
+  }, [ensureSaved]);
 
   const draftFromTables = React.useCallback((): void => {
     const currentContext = contextRef.current;
     if (!currentContext) {
-      pushMessage('assistant', '当前会话没有可用的表上下文，请新建会话。', 'error');
       return;
     }
     const next =
@@ -967,8 +850,7 @@ const ModelingWorkspace: React.FC = () => {
         ? addMissingEntitiesFromContext(emptyModelSpec(), currentContext)
         : addMissingEntitiesFromContext(modelRef.current, currentContext);
     applyModel(next);
-    pushMessage('assistant', `已按承载表补齐实体初稿，共 ${next.entities.length} 个实体。可继续让智能体建模，或直接在右侧修改。`);
-  }, [applyModel, pushMessage]);
+  }, [applyModel]);
 
   const undo = React.useCallback((): void => {
     const previous = undoRef.current.pop();
@@ -1011,9 +893,8 @@ const ModelingWorkspace: React.FC = () => {
         relations: modelRef.current.relations.filter(relation => relation.fromEntity !== entityCode && relation.toEntity !== entityCode)
       });
       setSelection(null);
-      pushMessage('system', `已删除实体「${entity.name || entityCode}」及 ${relations.length} 条关系，可按 Cmd/Ctrl+Z 撤销。`);
     },
-    [applyModel, pushMessage]
+    [applyModel]
   );
 
   const deleteRelation = React.useCallback(
@@ -1023,9 +904,8 @@ const ModelingWorkspace: React.FC = () => {
         relations: modelRef.current.relations.filter(relation => relation.relationCode !== relationCode)
       });
       setSelection(null);
-      pushMessage('system', `已删除关系「${relationCode}」，可撤销。`);
     },
-    [applyModel, pushMessage]
+    [applyModel]
   );
 
   const createRelation = React.useCallback(
@@ -1056,9 +936,8 @@ const ModelingWorkspace: React.FC = () => {
         ]
       });
       setSelection({ kind: 'relation', code });
-      pushMessage('system', `已新建关系「${code}」，请在右侧设置基数或补充外键证据。`);
     },
-    [applyModel, pushMessage]
+    [applyModel]
   );
 
   const openEntityEditor = React.useCallback((code?: string): void => setEntityEditor({ code: code ?? null }), []);
@@ -1073,15 +952,13 @@ const ModelingWorkspace: React.FC = () => {
           ...current,
           entities: current.entities.map(entity => (entity.entityCode === editingCode ? next : entity))
         });
-        pushMessage('system', `已更新节点「${next.name}」。`);
       } else {
         applyModel({ ...current, entities: [...current.entities, next] });
-        pushMessage('system', `已新增节点「${next.name}」，可在右侧检查器补充属性与承载表。`);
       }
       setSelection({ kind: 'entity', code: next.entityCode });
       setEntityEditor(null);
     },
-    [applyModel, entityEditor, pushMessage]
+    [applyModel, entityEditor]
   );
 
   const saveRelation = React.useCallback(
@@ -1093,15 +970,13 @@ const ModelingWorkspace: React.FC = () => {
           ...current,
           relations: current.relations.map(relation => (relation.relationCode === editingCode ? next : relation))
         });
-        pushMessage('system', `已更新关系「${next.name}」。`);
       } else {
         applyModel({ ...current, relations: [...current.relations, next] });
-        pushMessage('system', `已新增关系「${next.name}」。`);
       }
       setSelection({ kind: 'relation', code: next.relationCode });
       setRelationEditor(null);
     },
-    [applyModel, pushMessage, relationEditor]
+    [applyModel, relationEditor]
   );
 
   // 快捷键：保存检查点 / 撤销 / 重做（输入框内保留原生行为）
@@ -1250,15 +1125,6 @@ const ModelingWorkspace: React.FC = () => {
           </button>
           <button
             type="button"
-            className="om-btn"
-            onClick={relayout}
-            disabled={!session}
-            title="清除手动拖拽位置，按自动布局重新排布"
-          >
-            <LayoutGrid size={13} /> 重排
-          </button>
-          <button
-            type="button"
             className={`om-btn ${viewMode === 'report' ? 'om-btn--active' : ''}`}
             onClick={() => setViewMode(current => (current === 'canvas' ? 'report' : 'canvas'))}
             disabled={!session}
@@ -1296,28 +1162,10 @@ const ModelingWorkspace: React.FC = () => {
           <ModelingReportView model={model} title={session?.title} layout={layout} centerCode={autoResult.centerCode} />
         ) : (
         <>
-        <ModelingChatPanel
-          session={session}
-          messages={messages}
-          busy={busy}
-          progress={progress}
-          ready={Boolean(context)}
-          onCreateSession={() => setLauncherOpen(true)}
-          onSend={handleSend}
-        />
-
         <section className="om-result">
           <div className="om-result__toolbar">
             <span className="om-result__title">业务建模结果</span>
             <div className="om-result__tools">
-              <button
-                type="button"
-                className="om-icon-btn"
-                title="重排：清除手动位置并恢复自动布局"
-                onClick={relayout}
-              >
-                <LayoutGrid size={14} />
-              </button>
               <button
                 type="button"
                 className={`om-btn om-btn--small ${showLogs ? 'om-btn--active' : ''}`}
@@ -1437,7 +1285,7 @@ const ModelingWorkspace: React.FC = () => {
 
           {session && model.entities.length === 0 && !busy && (
             <div className="om-result__hint">
-              <span>还没有模型结果。可以让左侧智能体按阶段生成，也可以先按承载表生成结构初稿。</span>
+              <span>还没有模型结果。可以点击顶部「Agent 生成」按阶段生成，也可以先按承载表生成结构初稿。</span>
               <div className="om-result__hint-actions">
                 <button type="button" className="om-btn om-btn--primary om-btn--small" onClick={() => void startGeneration()}>
                   <Sparkles size={12} /> Agent 生成

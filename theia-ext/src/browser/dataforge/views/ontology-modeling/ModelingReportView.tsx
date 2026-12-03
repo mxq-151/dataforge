@@ -1,8 +1,8 @@
 /**
- * 业务本体报告视图：按参考页 olist-business-ontology.html 的结构与视觉重写，
- * 但所有内容由当前会话的 ModelSpec 驱动，而不是参考页里的硬编码常量。
+ * 业务本体报告视图：与编辑画布同一套暗色视觉（df-* 变量 + domainColor/derivationMeta 配色），
+ * 所有内容由当前会话的 ModelSpec 驱动。
  *
- * - Hero 统计 → 洞察卡 → SVG 概念图 + 角色/业务域/建模要点 → 枚举个体 → 关系表；
+ * - Hero 统计 → 洞察卡 → SVG 概念图 → 角色/业务域/建模要点（概念图下方）→ 枚举个体 → 关系表；
  * - SVG 概念图直接复用编辑画布的节点坐标（含手动拖拽结果），连线曲线绕开节点；
  * - 进入报告时占用整个右侧区域，退出后回到可编辑画布。
  */
@@ -15,6 +15,7 @@ import {
   cardinalityLabel,
   derivationLabel,
   derivationMeta,
+  domainColor,
   entityNatureLabel,
   entityNatureOf,
   primaryDomainOf,
@@ -37,16 +38,11 @@ export interface ModelingReportViewProps {
 const REPORT_NODE_WIDTH = 204;
 const REPORT_NODE_HEIGHT = 104;
 
-const REPORT_DOMAIN_COLORS = ['#0d9488', '#2563eb', '#6d28d9', '#d97706', '#db2777', '#65a30d', '#0891b2', '#9333ea'];
-const REPORT_DERIVATION_COLORS: Record<string, string> = {
-  declared_fk: '#2563eb',
-  identity_merge: '#a21caf',
-  aggregation: '#0d9488',
-  time_split: '#ea580c',
-  value_enum: '#db2777',
-  geo_rollup: '#65a30d',
-  business_inference: '#64748b'
-};
+/** 报告图视口（viewBox 尺寸）：内容先整图适配，再由按钮缩放、拖拽平移查看细节。 */
+const REPORT_VIEW_W = 1280;
+const REPORT_VIEW_H = 680;
+
+/** 报告与编辑画布共用同一套业务域 / 推导方式配色（domainColor / derivationMeta）。 */
 
 interface ReportNode {
   entity: ModelSpecEntity;
@@ -81,11 +77,10 @@ const reportDomainColor = (model: ModelSpec, domainCode: string): string => {
     return '#64748b';
   }
   const index = model.domains.findIndex(domain => domain.domainCode === domainCode);
-  return REPORT_DOMAIN_COLORS[(index >= 0 ? index : 0) % REPORT_DOMAIN_COLORS.length];
+  return domainColor(index >= 0 ? index : 0);
 };
 
-const reportDerivationColor = (derivation: string): string =>
-  REPORT_DERIVATION_COLORS[derivation] ?? REPORT_DERIVATION_COLORS.business_inference;
+const reportDerivationColor = (derivation: string): string => derivationMeta(derivation).color;
 
 const noteOf = (entity: ModelSpecEntity): string => {
   const enumCount = entity.enumIndividuals?.length ?? 0;
@@ -163,6 +158,122 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
     [nodes]
   );
 
+  // 视口变换：未交互时整图适配视口；用户可通过右上角按钮缩放、按住拖拽平移。
+  const [view, setView] = React.useState<{ k: number; x: number; y: number } | null>(null);
+  const [dragging, setDragging] = React.useState(false);
+  const dragRef = React.useRef<{ id: number; startX: number; startY: number; baseX: number; baseY: number } | null>(null);
+
+  const fit = React.useMemo(() => {
+    const k = Math.min(REPORT_VIEW_W / width, REPORT_VIEW_H / height, 1);
+    return { k, x: (REPORT_VIEW_W - width * k) / 2, y: (REPORT_VIEW_H - height * k) / 2 };
+  }, [width, height]);
+  const current = view ?? fit;
+
+  const zoomBy = (factor: number): void => {
+    setView(prev => {
+      const v = prev ?? fit;
+      const k = Math.min(4, Math.max(0.15, v.k * factor));
+      const cx = REPORT_VIEW_W / 2;
+      const cy = REPORT_VIEW_H / 2;
+      // 以视口中心为锚点缩放，避免画面飘走
+      return { k, x: cx - ((cx - v.x) / v.k) * k, y: cy - ((cy - v.y) / v.k) * k };
+    });
+  };
+
+  const onSvgPointerDown = (event: React.PointerEvent<SVGSVGElement>): void => {
+    dragRef.current = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      baseX: current.x,
+      baseY: current.y
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragging(true);
+  };
+
+  const onSvgPointerMove = (event: React.PointerEvent<SVGSVGElement>): void => {
+    const drag = dragRef.current;
+    if (!drag || drag.id !== event.pointerId) {
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width === 0) {
+      return;
+    }
+    const scale = rect.width / REPORT_VIEW_W;
+    setView({ k: current.k, x: drag.baseX + (event.clientX - drag.startX) / scale, y: drag.baseY + (event.clientY - drag.startY) / scale });
+  };
+
+  const onSvgPointerUp = (event: React.PointerEvent<SVGSVGElement>): void => {
+    if (dragRef.current && dragRef.current.id !== event.pointerId) {
+      return;
+    }
+    dragRef.current = null;
+    setDragging(false);
+  };
+
+  // 滚轮缩放：以光标位置为锚点，且只在所有节点构成的包围盒内生效；盒外不拦截，页面正常滚动。
+  // React 的 onWheel 是 passive 的，必须手动挂非 passive 监听才能阻止页面滚动。
+  const contentBounds = React.useMemo(() => {
+    let x1 = Infinity;
+    let y1 = Infinity;
+    let x2 = -Infinity;
+    let y2 = -Infinity;
+    nodes.forEach(node => {
+      x1 = Math.min(x1, node.x);
+      y1 = Math.min(y1, node.y);
+      x2 = Math.max(x2, node.x + node.width);
+      y2 = Math.max(y2, node.y + node.height);
+    });
+    return nodes.length > 0 ? { x1, y1, x2, y2 } : null;
+  }, [nodes]);
+
+  const svgRef = React.useRef<SVGSVGElement | null>(null);
+  const fitRef = React.useRef(fit);
+  fitRef.current = fit;
+  const boundsRef = React.useRef(contentBounds);
+  boundsRef.current = contentBounds;
+  const currentViewRef = React.useRef(current);
+  currentViewRef.current = current;
+
+  React.useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) {
+      return;
+    }
+    const onWheel = (event: WheelEvent): void => {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width === 0) {
+        return;
+      }
+      const scale = rect.width / REPORT_VIEW_W;
+      const mx = (event.clientX - rect.left) / scale;
+      const my = (event.clientY - rect.top) / scale;
+      const bounds = boundsRef.current;
+      if (!bounds) {
+        return;
+      }
+      // 光标换算到内容坐标，落在节点包围盒外时不缩放（不 preventDefault，页面继续滚动）
+      const view = currentViewRef.current;
+      const contentX = (mx - view.x) / view.k;
+      const contentY = (my - view.y) / view.k;
+      if (contentX < bounds.x1 || contentX > bounds.x2 || contentY < bounds.y1 || contentY > bounds.y2) {
+        return;
+      }
+      event.preventDefault();
+      // Firefox 的 deltaMode 是行/页，统一换算成像素
+      const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 100 : event.deltaY;
+      setView(prev => {
+        const base = prev ?? fitRef.current;
+        const k = Math.min(4, Math.max(0.15, base.k * Math.exp(-delta * 0.002)));
+        return { k, x: mx - ((mx - base.x) / base.k) * k, y: my - ((my - base.y) / base.k) * k };
+      });
+    };
+    svg.addEventListener('wheel', onWheel, { passive: false });
+    return () => svg.removeEventListener('wheel', onWheel);
+  }, []);
+
   const edges = React.useMemo<ReportEdge[]>(() => {
     const route = (
       fromCode: string,
@@ -176,7 +287,7 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
       const obstacles = nodes
         .filter(node => node.entity.entityCode !== fromCode && node.entity.entityCode !== toCode)
         .map(node => ({ x: node.x, y: node.y, width: node.width, height: node.height }));
-      return routeEdge(from, to, obstacles, { padding: 8, cornerRadius: 20 });
+      return routeEdge(from, to, obstacles, { padding: 8 });
     };
 
     const relationEdges: ReportEdge[] = pairs
@@ -205,7 +316,7 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
             from: entity.entityCode,
             to: parent,
             label: '⊑',
-            color: '#64748b',
+            color: '#9aa5b1',
             marker: 'subclass',
             kind: 'hierarchy' as const,
             ...routed
@@ -214,6 +325,23 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
     );
     return [...hierarchyEdges, ...relationEdges];
   }, [pairs, model.entities, nodeByCode, nodes]);
+
+  // 悬停节点时：该节点、与之相连的连线及连线另一端的节点保持高亮，其余淡化。
+  const highlightCodes = React.useMemo(() => {
+    if (!hovered) {
+      return null;
+    }
+    const set = new Set<string>([hovered]);
+    edges.forEach(edge => {
+      if (edge.from === hovered) {
+        set.add(edge.to);
+      }
+      if (edge.to === hovered) {
+        set.add(edge.from);
+      }
+    });
+    return set;
+  }, [hovered, edges]);
 
   const titleBase = (title || '').replace(/^本体建模\s*/, '').trim();
   const displayBase = titleBase
@@ -306,7 +434,7 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
     const members = model.entities.filter(entity => entity.domainCodes.indexOf(domain.domainCode) !== -1);
     return {
       ...domain,
-      color: REPORT_DOMAIN_COLORS[index % REPORT_DOMAIN_COLORS.length],
+      color: domainColor(index),
       count: members.length,
       members: members.map(entity => entity.name || entity.entityCode).join(' / ')
     };
@@ -321,8 +449,8 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
   });
 
   const markerColors: Record<string, string> = {
-    ...REPORT_DERIVATION_COLORS,
-    subclass: '#64748b'
+    ...Object.fromEntries(DERIVATION_OPTIONS.map(option => [option.value, option.color])),
+    subclass: '#9aa5b1'
   };
 
   // 自动布局下连线较密：长连线保留标签，短连线与压到节点/其他标签上的标签只在悬停时显示。
@@ -341,9 +469,6 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
           <div>
             <div className="omr-eyebrow">{kicker}</div>
             <h1>{heading}</h1>
-            <p className="omr-sub">
-              依据当前建模会话的 ModelSpec 生成：合并互为反向的关系，以连接最多的概念为中心按连接强度向外发散，同域概念相邻成扇区，并用颜色标注每条对象属性的推导方式。
-            </p>
           </div>
           <div className="omr-stats">
             <div className="omr-stat"><b>{model.entities.length}</b>业务概念</div>
@@ -374,7 +499,7 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
                 <div className="omr-kicker">CONCEPT MAP · {nodes.length} CONCEPTS</div>
                 <h2>概念与关系</h2>
               </div>
-              <div className="omr-hint">中心 = 连接最多的概念 · 连线绕开节点 · 悬停高亮</div>
+              <div className="omr-hint">滚轮缩放 · 拖拽平移 · 悬停高亮</div>
             </div>
             <div className="omr-graph-legend">
               {DERIVATION_OPTIONS.map(option => (
@@ -383,10 +508,25 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
                   {option.label}
                 </span>
               ))}
-              <span><i className="omr-sw" style={{ background: '#64748b' }} />子类</span>
+              <span><i className="omr-sw" style={{ background: '#9aa5b1' }} />子类</span>
             </div>
             <div className="omr-svg-wrap">
-              <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label="业务本体概念与关系图">
+              <div className="omr-zoom">
+                <button type="button" title="放大" onClick={() => zoomBy(1.25)}>＋</button>
+                <button type="button" title="缩小" onClick={() => zoomBy(0.8)}>−</button>
+                <button type="button" title="重置视图" onClick={() => setView(fit)}>重置</button>
+              </div>
+              <svg
+                ref={svgRef}
+                className={dragging ? 'omr-svg omr-svg--dragging' : 'omr-svg'}
+                viewBox={`0 0 ${REPORT_VIEW_W} ${REPORT_VIEW_H}`}
+                role="img"
+                aria-label="业务本体概念与关系图"
+                onPointerDown={onSvgPointerDown}
+                onPointerMove={onSvgPointerMove}
+                onPointerUp={onSvgPointerUp}
+                onPointerCancel={onSvgPointerUp}
+              >
                 <defs>
                   {Object.entries(markerColors).map(([key, color]) => (
                     <marker
@@ -403,7 +543,8 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
                     </marker>
                   ))}
                 </defs>
-                <rect width={width} height={height} fill="#fbfdff" />
+                <g transform={`translate(${current.x},${current.y}) scale(${current.k})`}>
+                <rect width={width} height={height} fill="#252526" />
                 {edges.map(edge => {
                   const from = nodeByCode.get(edge.from);
                   const to = nodeByCode.get(edge.to);
@@ -456,7 +597,7 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
                   );
                 })}
                 {nodes.map(node => {
-                  const dim = hovered !== null && hovered !== node.entity.entityCode;
+                  const dim = highlightCodes !== null && !highlightCodes.has(node.entity.entityCode);
                   const isCenter = node.entity.entityCode === centerCode;
                   return (
                     <g
@@ -502,6 +643,7 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
                     </g>
                   );
                 })}
+                </g>
               </svg>
             </div>
           </div>
@@ -743,7 +885,7 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
         </section>
 
         <footer className="omr-footer">
-          <b>读图说明：</b>图中展示全部 {model.entities.length} 个业务概念与 {pairs.length} 组主要关系；角色层级、枚举个体与全部对象属性分别在侧栏、枚举面板和关系表中展开。
+          <b>读图说明：</b>图中展示全部 {model.entities.length} 个业务概念与 {pairs.length} 组主要关系；角色层级、枚举个体与全部对象属性分别在概念图下方、枚举面板和关系表中展开。
           箭头指向关系的目标端，颜色表示推导方式；节点位置以连接最多的概念为中心按连接强度向外发散，同域概念尽量相邻；连线曲线绕开概念卡片，悬停节点可高亮相关关系。
         </footer>
       </div>

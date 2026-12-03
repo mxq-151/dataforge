@@ -5,9 +5,8 @@
  * - 连接最多的实体居中，其余按 BFS 层级成圈，同域实体在圈上连续成扇区；
  * - 连线用曲线绕开实体卡片，避免穿过节点；
  * - 节点内只保留「名称 / 编码 / 种类 / 域 / 关键属性 / 规模」；
- * - 互为反向的两条关系默认合并，只画一次；图例可直接按推导方式筛选；
+ * - 互为反向的两条关系默认合并，只画一次；
  * - 选中实体时只高亮其相关关系，其余淡化，避免 40 条线挤在一起；
- * - 左上角固定图例：业务域配色 + 关系分类 + 规模统计。
  *
  * 画布只是 ModelSpec 的投影；拖拽位置写入本地 layout，点击/拖把手通过回调交给工作台。
  */
@@ -35,7 +34,6 @@ import '@xyflow/react/dist/style.css';
 import { Pencil } from 'lucide-react';
 import type { ModelSpec, ModelSpecEntity, ValidationIssue } from '../../api/ontologyModeling';
 import {
-  DERIVATION_OPTIONS,
   ENTITY_NODE_HEIGHT,
   ENTITY_NODE_WIDTH,
   NO_DOMAIN_KEY,
@@ -46,7 +44,6 @@ import {
   entityNatureLabel,
   entityNatureOf,
   isDerivedEntity,
-  primaryDomainOf,
   relationDerivation,
   uniqueRelationPairs
 } from './ontologyModelSpec';
@@ -56,6 +53,10 @@ export interface EntityNodeData extends Record<string, unknown> {
   entity: ModelSpecEntity;
   /** 打开节点编辑弹窗。 */
   onEdit: () => void;
+  /** 悬停 / 离开节点：驱动连线与相邻节点的高亮。 */
+  onHover: (code: string | null) => void;
+  /** 悬停 / 选中其他实体时本节点淡化。 */
+  dim: boolean;
   domainNames: string[];
   domainColors: string[];
   domainColor: string;
@@ -110,7 +111,9 @@ const EntityNode: React.FC<NodeProps> = ({ data, selected }) => {
     <div
       className={`om-node ${selected ? 'om-node--selected' : ''} ${node.provisional ? 'om-node--provisional' : ''} ${
         node.isHub ? 'om-node--hub' : ''
-      }`}
+      } ${node.dim ? 'om-node--dim' : ''}`}
+      onMouseEnter={() => node.onHover(entity.entityCode)}
+      onMouseLeave={() => node.onHover(null)}
     >
       <Handle type="target" position={Position.Left} id="in-left" className="om-node__handle om-node__handle--in-left" />
       <Handle type="source" position={Position.Left} id="out-left" className="om-node__handle om-node__handle--out-left" />
@@ -268,6 +271,17 @@ const entityIssueCount = (issues: ValidationIssue[], model: ModelSpec, entityCod
 
 const leafOf = (assetId: string): string => assetId.split('/').pop() || assetId;
 
+interface Rect {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** 两个矩形是否相交（用于连线标签避让）。 */
+const rectsOverlap = (left: Rect, right: Rect): boolean =>
+  left.x1 < right.x2 && left.x2 > right.x1 && left.y1 < right.y2 && left.y2 > right.y1;
+
 const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
   model,
   layout,
@@ -280,8 +294,7 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
   onEditRelation,
   centerCode
 }) => {
-  const [derivationFilter, setDerivationFilter] = React.useState<string>('all');
-  const [zoom, setZoom] = React.useState(1);
+  const [hoveredCode, setHoveredCode] = React.useState<string | null>(null);
   const domainName = (code: string): string =>
     code === NO_DOMAIN_KEY ? '未归属业务域' : model.domains.find(domain => domain.domainCode === code)?.name ?? code;
   const colorOfDomain = (code: string): string => {
@@ -304,27 +317,34 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
     return counts;
   }, [pairs]);
 
-  const derivationCounts = React.useMemo(() => {
-    const counts = new Map<string, number>();
-    pairs.forEach(({ relation }) => {
-      const derivation = relationDerivation(relation);
-      counts.set(derivation, (counts.get(derivation) ?? 0) + 1);
-    });
-    return counts;
-  }, [pairs]);
-
-  const visiblePairs = React.useMemo(
-    () =>
-      derivationFilter === 'all'
-        ? pairs
-        : pairs.filter(({ relation }) => relationDerivation(relation) === derivationFilter),
-    [pairs, derivationFilter]
-  );
-
-  const individualCount = model.entities.reduce((sum, entity) => sum + (entity.enumIndividuals?.length ?? 0), 0);
-  const hierarchyCount = model.entities.reduce((sum, entity) => sum + (entity.subClassOf?.length ?? 0), 0);
   const selectedEntityCode = selection?.kind === 'entity' ? selection.code : null;
-
+  // 悬停 / 选中实体时：与该实体相连的连线及另一端实体保持高亮，其余淡化（与报告视图一致）。
+  const focusCode = hoveredCode ?? selectedEntityCode;
+  const neighborCodes = React.useMemo(() => {
+    if (!focusCode) {
+      return null;
+    }
+    const set = new Set<string>([focusCode]);
+    pairs.forEach(({ relation }) => {
+      if (relation.fromEntity === focusCode) {
+        set.add(relation.toEntity);
+      }
+      if (relation.toEntity === focusCode) {
+        set.add(relation.fromEntity);
+      }
+    });
+    model.entities.forEach(entity => {
+      (entity.subClassOf ?? []).forEach(parent => {
+        if (entity.entityCode === focusCode) {
+          set.add(parent);
+        }
+        if (parent === focusCode) {
+          set.add(entity.entityCode);
+        }
+      });
+    });
+    return set;
+  }, [focusCode, pairs, model.entities]);
   const positionOf = React.useCallback(
     (code: string, fallbackIndex: number): { x: number; y: number } =>
       layout[code] ?? { x: 60 + (fallbackIndex % 3) * 340, y: 56 + Math.floor(fallbackIndex / 3) * 280 },
@@ -345,6 +365,8 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
         data: {
           entity,
           onEdit: () => onEditEntity(entity.entityCode),
+          onHover: setHoveredCode,
+          dim: neighborCodes !== null && !neighborCodes.has(entity.entityCode),
           domainNames: entity.domainCodes.map(domainName),
           domainColors: entity.domainCodes.map(colorOfDomain),
           domainColor: colorOfDomains(entity.domainCodes),
@@ -370,7 +392,7 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
     return entityNodes;
     // domainName/colorOfDomains 是 model 的纯派生，位置由 layout 决定
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [model, layout, selection, issues, relationCounts, positionOf, hubCode]);
+  }, [model, layout, selection, issues, relationCounts, positionOf, hubCode, neighborCodes]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
 
@@ -414,10 +436,10 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
       const obstacles = [...rects.entries()]
         .filter(([code]) => code !== fromCode && code !== toCode)
         .map(([, rect]) => rect);
-      result.set(id, routeEdge(from, to, obstacles, { padding: 12, cornerRadius: 26 }));
+      result.set(id, routeEdge(from, to, obstacles, { padding: 12 }));
     };
 
-    visiblePairs.forEach(({ relation }) => routeFor(relation.relationCode, relation.fromEntity, relation.toEntity));
+    pairs.forEach(({ relation }) => routeFor(relation.relationCode, relation.fromEntity, relation.toEntity));
     const known = new Set(model.entities.map(entity => entity.entityCode));
     model.entities.forEach(entity => {
       (entity.subClassOf ?? [])
@@ -425,10 +447,20 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
         .forEach(parent => routeFor(`subclass:${entity.entityCode}->${parent}`, entity.entityCode, parent));
     });
     return result;
-  }, [model, visiblePairs, positionOf, nodeSizes]);
+  }, [model, pairs, positionOf, nodeSizes]);
 
   const initialEdges = React.useMemo<Edge[]>(() => {
-    const relationEdges: Edge[] = visiblePairs.flatMap(({ relation, inverse }) => {
+    const focus = hoveredCode ?? (selection?.kind === 'entity' ? selection.code : null);
+    // 标签避让：与节点或已放置标签重叠时隐藏，悬停 / 选中的相关连线标签始终显示（与报告视图一致）。
+    const nodeRects = nodes.map(node => ({
+      x1: node.position.x,
+      y1: node.position.y,
+      x2: node.position.x + (node.measured?.width ?? ENTITY_NODE_WIDTH),
+      y2: node.position.y + (node.measured?.height ?? ENTITY_NODE_HEIGHT)
+    }));
+    const placedLabelRects: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+
+    const relationEdges: Edge[] = pairs.flatMap(({ relation, inverse }) => {
       const routed = routes.get(relation.relationCode);
       if (!routed) {
         return [];
@@ -440,19 +472,36 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
       const selected =
         selection?.kind === 'relation' &&
         (selection.code === relation.relationCode || selection.code === inverse?.relationCode);
-      const incident =
-        !selectedEntityCode || relation.fromEntity === selectedEntityCode || relation.toEntity === selectedEntityCode;
+      const incident = !focus || relation.fromEntity === focus || relation.toEntity === focus;
+      const dim = focus !== null && !incident;
       const color = conflict ? '#ff6b6b' : meta.color;
-      const opacity = selected ? 1 : incident ? (selectedEntityCode ? 0.95 : 0.86) : 0.12;
-      // 缩得很小时标签会互相压住：默认隐藏，放大或选中实体后再显示。
-      const showLabel = zoom >= 0.62 || selected || (selectedEntityCode !== null && incident);
+      const opacity = incident ? 1 : 0.18;
+      const labelText = relation.name || cardinalityLabel(relation.cardinality);
+      const labelWidth = labelText.length * 10 + 10;
+      const labelRect = {
+        x1: routed.labelX - labelWidth / 2,
+        y1: routed.labelY - 9,
+        x2: routed.labelX + labelWidth / 2,
+        y2: routed.labelY + 5
+      };
+      let labelVisible = !dim;
+      if (labelVisible) {
+        const clash =
+          nodeRects.some(rect => rectsOverlap(rect, labelRect)) ||
+          placedLabelRects.some(rect => rectsOverlap(rect, labelRect));
+        if (clash && !(focus !== null && incident)) {
+          labelVisible = false;
+        } else {
+          placedLabelRects.push(labelRect);
+        }
+      }
       return [
         {
           id: relation.relationCode,
           source: relation.fromEntity,
           target: relation.toEntity,
           type: 'routed',
-          label: showLabel ? relation.name || cardinalityLabel(relation.cardinality) : undefined,
+          label: labelVisible ? labelText : undefined,
           selected,
           zIndex: selected ? 10 : 1,
           data: {
@@ -464,7 +513,7 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
           } satisfies RoutedEdgeData,
           style: {
             stroke: color,
-            strokeWidth: conflict || selected ? 2.9 : 1.8,
+            strokeWidth: conflict || selected ? 3.1 : 2.3,
             opacity
           },
           markerEnd: {
@@ -501,10 +550,10 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
                 path: routed.path,
                 labelX: routed.labelX,
                 labelY: routed.labelY,
-                labelColor: '#9aa5b1',
-                labelOpacity: 0.7
+                labelColor: '#b8c0ca',
+                labelOpacity: 0.85
               } satisfies RoutedEdgeData,
-              style: { stroke: '#9aa5b1', strokeWidth: 1.4, opacity: 0.7 },
+              style: { stroke: '#9aa5b1', strokeWidth: 1.7, opacity: 0.85 },
               markerEnd: {
                 type: MarkerType.ArrowClosed,
                 color: '#9aa5b1',
@@ -517,7 +566,7 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
     );
 
     return [...hierarchyEdges, ...relationEdges];
-  }, [model, issues, selection, routes, visiblePairs, selectedEntityCode, zoom]);
+  }, [model, issues, selection, routes, pairs, hoveredCode, nodes]);
 
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
   const flowRef = React.useRef<ReactFlowInstance | null>(null);
@@ -551,15 +600,6 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
     return () => window.clearTimeout(timer);
   }, [model.entities.length]);
 
-  const legendDomains = model.domains.map((domain, index) => ({
-    ...domain,
-    color: domainColor(index),
-    // 按概念的主业务域计数，避免同一概念在多个域里重复计数
-    count: model.entities.filter(entity => primaryDomainOf(entity) === domain.domainCode).length
-  }));
-  const ungroupedCount = model.entities.filter(entity => primaryDomainOf(entity) === NO_DOMAIN_KEY).length;
-  const visibleDerivations = DERIVATION_OPTIONS.filter(option => (derivationCounts.get(option.value) ?? 0) > 0);
-
   return (
     <div className="om-canvas">
       <ReactFlow
@@ -569,7 +609,6 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
-        onMoveEnd={(_, viewport) => setZoom(viewport.zoom)}
         onInit={instance => {
           flowRef.current = instance;
         }}
@@ -601,71 +640,10 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
         <Controls showInteractive={false} />
       </ReactFlow>
 
-      <div className="om-canvas__legend">
-        <div className="om-canvas__legend-section">
-          <span className="om-canvas__legend-title">业务域</span>
-          <div className="om-canvas__legend-items">
-            {legendDomains.length === 0 && <span className="om-canvas__legend-empty">尚未归属业务域</span>}
-            {legendDomains.map(domain => (
-              <span className="om-canvas__legend-item" key={domain.domainCode}>
-                <i style={{ background: domain.color }} />
-                {domain.name || domain.domainCode}
-                <em>{domain.count}</em>
-              </span>
-            ))}
-            {ungroupedCount > 0 && (
-              <span className="om-canvas__legend-item">
-                <i style={{ background: '#64748b' }} />
-                未归属
-                <em>{ungroupedCount}</em>
-              </span>
-            )}
-          </div>
-        </div>
-        <div className="om-canvas__legend-section">
-          <span className="om-canvas__legend-title">关系筛选（反向已合并）</span>
-          <div className="om-canvas__legend-items">
-            <button
-              type="button"
-              className={`om-canvas__filter ${derivationFilter === 'all' ? 'om-canvas__filter--active' : ''}`}
-              onClick={() => setDerivationFilter('all')}
-            >
-              全部 <em>{pairs.length}</em>
-            </button>
-            {visibleDerivations.map(option => (
-              <button
-                type="button"
-                key={option.value}
-                className={`om-canvas__filter ${derivationFilter === option.value ? 'om-canvas__filter--active' : ''}`}
-                style={
-                  derivationFilter === option.value ? { borderColor: `${option.color}99`, color: option.color } : undefined
-                }
-                title={option.hint}
-                onClick={() => setDerivationFilter(current => (current === option.value ? 'all' : option.value))}
-              >
-                <i className="om-canvas__legend-line" style={{ borderTopColor: option.color }} />
-                {option.short} <em>{derivationCounts.get(option.value) ?? 0}</em>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="om-canvas__legend-section om-canvas__legend-section--summary">
-          <span className="om-canvas__legend-item">{model.entities.length} 概念</span>
-          {hubCode && (
-            <span className="om-canvas__legend-item">
-              中心 {model.entities.find(entity => entity.entityCode === hubCode)?.name ?? hubCode}
-            </span>
-          )}
-          <span className="om-canvas__legend-item">{pairs.length} 组关系 / {model.relations.length} 条</span>
-          <span className="om-canvas__legend-item">{hierarchyCount} 层级</span>
-          {individualCount > 0 && <span className="om-canvas__legend-item">{individualCount} 枚举个体</span>}
-        </div>
-      </div>
-
       {model.entities.length === 0 && (
         <div className="om-canvas__empty">
           <div className="om-canvas__empty-title">还没有实体</div>
-          <div className="om-canvas__empty-desc">可以从表生成初稿，或让左侧智能体生成模型后再编辑。</div>
+          <div className="om-canvas__empty-desc">可以从表生成初稿，或通过顶部「Agent 生成」生成模型后再编辑。</div>
         </div>
       )}
     </div>

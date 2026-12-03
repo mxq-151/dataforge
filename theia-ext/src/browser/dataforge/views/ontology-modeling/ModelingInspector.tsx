@@ -585,6 +585,7 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
   const renderEntity = (entity: ModelSpecEntity): React.ReactNode => {
     const fields = availableFields(entity);
     const entityIssues = issuesForEntity(entity.entityCode);
+    const blockingCount = entityIssues.filter(issue => issue.severity === 'error' || issue.severity === 'conflict').length;
     const relatedPairs = pairs.filter(
       ({ relation, inverse }) =>
         relation.fromEntity === entity.entityCode ||
@@ -596,6 +597,12 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
       <div className="om-inspector__section">
         <div className="om-inspector__title-row">
           <span className="om-inspector__title">{entity.name || entity.entityCode}</span>
+          {blockingCount > 0 && (
+            <span className="om-issue-flag" title="该节点存在阻断问题，请在下方「本实体待处理」中逐条处理">
+              <AlertTriangle size={12} />
+              {blockingCount} 个阻断，请及时处理
+            </span>
+          )}
           <button
             type="button"
             className="om-icon-btn"

@@ -1,5 +1,6 @@
 /**
- * 本体图连线走线：直线穿节点时，用节点四角的可见性图找一条绕行折线，再把折角圆滑成曲线。
+ * 本体图连线走线：默认直线；直线被节点挡住时，改用一条从弦中点沿法线偏移的二次曲线绕开。
+ * 只输出直线与光滑二次曲线（不做折线绕行），并通过采样检查保证曲线不穿过任何节点。
  * 画布与报告视图共用，保证两处连线行为一致。
  */
 
@@ -16,25 +17,21 @@ export interface RouteRect {
 }
 
 export interface RoutedEdgeGeometry {
-  /** SVG path，已包含绕行与圆角。 */
+  /** SVG path，直线或光滑二次曲线。 */
   path: string;
   /** 标签锚点（已从连线法线方向偏移，避免压在线上）。 */
   labelX: number;
   labelY: number;
-  /** 折线路径点，便于调试或二次处理。 */
+  /** 路径关键点（起点 / 控制点 / 终点），便于调试或二次处理。 */
   points: RoutePoint[];
 }
 
 export interface RouteEdgeOptions {
   /** 障碍物外扩距离，给连线留出视觉间隙。 */
   padding?: number;
-  /** 兜底绕行折线的折角圆滑半径。 */
-  cornerRadius?: number;
 }
 
 const EPSILON = 0.01;
-
-const distance = (left: RoutePoint, right: RoutePoint): number => Math.hypot(right.x - left.x, right.y - left.y);
 
 /** 求节点边框上朝向目标点的锚点。 */
 export function rectAnchor(rect: RouteRect, target: RoutePoint): RoutePoint {
@@ -92,13 +89,6 @@ const segmentHitsRect = (start: RoutePoint, end: RoutePoint, rect: RouteRect): b
   return exit - enter > 0.001;
 };
 
-const cornersOf = (rect: RouteRect): RoutePoint[] => [
-  { x: rect.x, y: rect.y },
-  { x: rect.x + rect.width, y: rect.y },
-  { x: rect.x + rect.width, y: rect.y + rect.height },
-  { x: rect.x, y: rect.y + rect.height }
-];
-
 const isVisible = (start: RoutePoint, end: RoutePoint, obstacles: RouteRect[]): boolean => {
   for (const obstacle of obstacles) {
     if (segmentHitsRect(start, end, obstacle)) {
@@ -108,135 +98,6 @@ const isVisible = (start: RoutePoint, end: RoutePoint, obstacles: RouteRect[]): 
   return true;
 };
 
-const dedupe = (points: RoutePoint[]): RoutePoint[] => {
-  const result: RoutePoint[] = [];
-  points.forEach(point => {
-    if (!result.some(item => Math.abs(item.x - point.x) < 0.5 && Math.abs(item.y - point.y) < 0.5)) {
-      result.push(point);
-    }
-  });
-  return result;
-};
-
-/** 可见性图 + Dijkstra：返回起点到终点的最短绕行折线。 */
-const findDetour = (start: RoutePoint, end: RoutePoint, obstacles: RouteRect[]): RoutePoint[] | null => {
-  const candidates = dedupe([start, end, ...obstacles.flatMap(cornersOf)]);
-  const startIndex = candidates.findIndex(point => Math.abs(point.x - start.x) < 0.01 && Math.abs(point.y - start.y) < 0.01);
-  const endIndex = candidates.findIndex(point => Math.abs(point.x - end.x) < 0.01 && Math.abs(point.y - end.y) < 0.01);
-  if (startIndex < 0 || endIndex < 0) {
-    return null;
-  }
-
-  const count = candidates.length;
-  const dist = new Array<number>(count).fill(Number.POSITIVE_INFINITY);
-  const previous = new Array<number>(count).fill(-1);
-  const visited = new Array<boolean>(count).fill(false);
-  dist[startIndex] = 0;
-
-  for (let iteration = 0; iteration < count; iteration += 1) {
-    let current = -1;
-    let best = Number.POSITIVE_INFINITY;
-    for (let index = 0; index < count; index += 1) {
-      if (!visited[index] && dist[index] < best) {
-        best = dist[index];
-        current = index;
-      }
-    }
-    if (current < 0 || current === endIndex) {
-      break;
-    }
-    visited[current] = true;
-    for (let next = 0; next < count; next += 1) {
-      if (visited[next] || next === current) {
-        continue;
-      }
-      if (!isVisible(candidates[current], candidates[next], obstacles)) {
-        continue;
-      }
-      const nextDistance = dist[current] + distance(candidates[current], candidates[next]);
-      if (nextDistance < dist[next]) {
-        dist[next] = nextDistance;
-        previous[next] = current;
-      }
-    }
-  }
-
-  if (previous[endIndex] < 0) {
-    return null;
-  }
-  const path: RoutePoint[] = [];
-  let cursor = endIndex;
-  while (cursor >= 0) {
-    path.push(candidates[cursor]);
-    cursor = previous[cursor];
-  }
-  path.reverse();
-  return path;
-};
-
-const roundedPath = (points: RoutePoint[], radius: number): string => {
-  if (points.length <= 2) {
-    const [first, last] = points;
-    return first && last ? `M ${first.x} ${first.y} L ${last.x} ${last.y}` : '';
-  }
-  let path = `M ${points[0].x} ${points[0].y}`;
-  for (let index = 1; index < points.length - 1; index += 1) {
-    const previous = points[index - 1];
-    const current = points[index];
-    const next = points[index + 1];
-    const beforeLength = distance(previous, current);
-    const afterLength = distance(current, next);
-    const cut = Math.min(radius, beforeLength / 2, afterLength / 2);
-    const before = {
-      x: current.x + ((previous.x - current.x) / (beforeLength || 1)) * cut,
-      y: current.y + ((previous.y - current.y) / (beforeLength || 1)) * cut
-    };
-    const after = {
-      x: current.x + ((next.x - current.x) / (afterLength || 1)) * cut,
-      y: current.y + ((next.y - current.y) / (afterLength || 1)) * cut
-    };
-    path += ` L ${before.x} ${before.y} Q ${current.x} ${current.y} ${after.x} ${after.y}`;
-  }
-  const last = points[points.length - 1];
-  return `${path} L ${last.x} ${last.y}`;
-};
-
-/** 折线中点 + 法线偏移，作为标签位置。 */
-const labelPoint = (points: RoutePoint[], offset: number): RoutePoint => {
-  if (points.length < 2) {
-    return points[0] ?? { x: 0, y: 0 };
-  }
-  const lengths: number[] = [];
-  let total = 0;
-  for (let index = 1; index < points.length; index += 1) {
-    const length = distance(points[index - 1], points[index]);
-    lengths.push(length);
-    total += length;
-  }
-  let remaining = total / 2;
-  for (let index = 0; index < lengths.length; index += 1) {
-    if (remaining <= lengths[index] || index === lengths.length - 1) {
-      const start = points[index];
-      const end = points[index + 1];
-      const length = lengths[index] || 1;
-      const ratio = Math.min(1, Math.max(0, remaining / length));
-      const x = start.x + (end.x - start.x) * ratio;
-      const y = start.y + (end.y - start.y) * ratio;
-      const normalX = -(end.y - start.y) / length;
-      const normalY = (end.x - start.x) / length;
-      return { x: x + normalX * offset, y: y + normalY * offset };
-    }
-    remaining -= lengths[index];
-  }
-  return points[0];
-};
-
-/**
- * 参考页的曲率档位：默认直线；只有被节点挡住时才使用二次曲线，
- * 且同一方向优先向右侧弯，曲率只取固定档位，避免每条边各弯各的。
- */
-const CURVE_STEPS = [0.12, 0.22, 0.34, 0.48, 0.64, 0.82, 1];
-
 const quadraticPoint = (start: RoutePoint, control: RoutePoint, end: RoutePoint, ratio: number): RoutePoint => {
   const inverse = 1 - ratio;
   return {
@@ -245,19 +106,16 @@ const quadraticPoint = (start: RoutePoint, control: RoutePoint, end: RoutePoint,
   };
 };
 
-const quadraticHits = (
-  start: RoutePoint,
-  control: RoutePoint,
-  end: RoutePoint,
-  obstacles: RouteRect[]
-): boolean => {
+/** 曲线采样命中的障碍数量（0 = 完全绕开所有节点）。 */
+const quadraticHits = (start: RoutePoint, control: RoutePoint, end: RoutePoint, obstacles: RouteRect[]): number => {
+  let hits = 0;
   for (let index = 1; index < 33; index += 1) {
     const point = quadraticPoint(start, control, end, index / 33);
     if (obstacles.some(rect => containsPoint(rect, point))) {
-      return true;
+      hits += 1;
     }
   }
-  return false;
+  return hits;
 };
 
 const straightGeometry = (start: RoutePoint, end: RoutePoint): RoutedEdgeGeometry => {
@@ -289,12 +147,15 @@ const curveGeometry = (source: RouteRect, target: RouteRect, control: RoutePoint
   };
 };
 
+/** 控制点相对弦中点的法向偏移档位（像素）：先小弯，逐档加大，同档先右后左。 */
+const CONTROL_OFFSETS = [32, 72, 128, 200, 290, 400, 540];
+
 /**
  * 计算一条从 source 到 target 的连线。
  *
- * 观感对齐参考页：默认直线；直线穿过节点时，用单条二次曲线绕开。
- * 控制点位于弦中点法线方向，优先向行进方向右侧弯，曲率取固定档位；
- * 只有右侧各档都放不下时才镜像到左侧。极端情况下才退回折线兜底。
+ * 默认直线；直线被节点挡住时，用单条二次曲线绕开（光滑、不穿节点）：
+ * 控制点位于弦中点法线方向，先小弯后大弯、同档先右后左逐档尝试。
+ * 极端拥挤、所有档位都放不下时，退回命中最少的一档曲线，始终不做折线绕行。
  */
 export function routeEdge(
   source: RouteRect,
@@ -303,7 +164,6 @@ export function routeEdge(
   options: RouteEdgeOptions = {}
 ): RoutedEdgeGeometry {
   const padding = options.padding ?? 10;
-  const cornerRadius = options.cornerRadius ?? 18;
   const sourceCenter = { x: source.x + source.width / 2, y: source.y + source.height / 2 };
   const targetCenter = { x: target.x + target.width / 2, y: target.y + target.height / 2 };
   const straightStart = rectAnchor(source, targetCenter);
@@ -322,42 +182,28 @@ export function routeEdge(
     x: (sourceCenter.x + targetCenter.x) / 2,
     y: (sourceCenter.y + targetCenter.y) / 2
   };
-  for (const side of [1, -1]) {
-    for (const step of CURVE_STEPS) {
+
+  let fallback: RoutedEdgeGeometry | null = null;
+  let fallbackHits = Number.POSITIVE_INFINITY;
+  for (const offset of CONTROL_OFFSETS) {
+    for (const side of [1, -1]) {
       const control = {
-        x: middle.x + normal.x * length * step * side,
-        y: middle.y + normal.y * length * step * side
+        x: middle.x + normal.x * offset * side,
+        y: middle.y + normal.y * offset * side
       };
       const start = rectAnchor(source, control);
       const end = rectAnchor(target, control);
-      if (!quadraticHits(start, control, end, inflated)) {
+      const hits = quadraticHits(start, control, end, inflated);
+      if (hits === 0) {
         return curveGeometry(source, target, control);
+      }
+      if (hits < fallbackHits) {
+        fallbackHits = hits;
+        fallback = curveGeometry(source, target, control);
       }
     }
   }
 
-  // 单条曲线仍放不下时，才使用可见性图绕行，并把折角圆滑成光滑曲线。
-  // 绕行障碍比圆角半径多留一段间隙，避免圆角向内切进节点。
-  const detourClearance = padding + cornerRadius + 2;
-  let detour: RoutePoint[] | null = null;
-  for (const clearance of [detourClearance, detourClearance * 2, detourClearance * 3]) {
-    detour = findDetour(
-      straightStart,
-      straightEnd,
-      obstacles.map(rect => inflate(rect, clearance))
-    );
-    if (detour && detour.length >= 2) {
-      break;
-    }
-  }
-  if (!detour || detour.length < 2) {
-    return straightGeometry(straightStart, straightEnd);
-  }
-  const label = labelPoint(detour, 9);
-  return {
-    path: roundedPath(detour, cornerRadius),
-    labelX: label.x,
-    labelY: label.y,
-    points: detour
-  };
+  // 极端拥挤时所有档位都被挡：退回命中最少的一档，仍保持光滑曲线。
+  return fallback ?? straightGeometry(straightStart, straightEnd);
 }
