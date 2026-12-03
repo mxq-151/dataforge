@@ -1,28 +1,33 @@
 /**
- * 新建建模会话：只能选平台已创建、元数据已同步的表（与后端 DdlContextService 的输入约束一致）。
+ * 新建建模模型：只能选平台已创建、元数据已同步的表（与后端 DdlContextService 的输入约束一致）。
+ * 选表时做表重合检测：只提示可合并的已有模型，不自动合并。
  */
 
 import React from 'react';
-import { Loader2, X } from 'lucide-react';
+import { Loader2, X, AlertTriangle } from 'lucide-react';
 import { fetchAllDataSources, fetchTablesByDataSourceId } from '../../api/datasource';
 import type { DataSource, TableInfo } from '../../api/datasource';
+import { ontologyModelingApi } from '../../api/ontologyModeling';
+import type { ModelOverlap } from '../../api/ontologyModeling';
 
 export interface SessionCreatePayload {
   datasourceId: number;
   databaseName: string;
   tables: string[];
-  title: string;
+  /** 模型展示名；不参与身份，创建后仍可修改。 */
+  modelName: string;
 }
 
 export interface SessionLauncherProps {
   busy: boolean;
   onCreate: (payload: SessionCreatePayload) => Promise<void>;
+  onOpenModel: (modelKey: string) => void;
   onClose: () => void;
 }
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-const SessionLauncher: React.FC<SessionLauncherProps> = ({ busy, onCreate, onClose }) => {
+const SessionLauncher: React.FC<SessionLauncherProps> = ({ busy, onCreate, onOpenModel, onClose }) => {
   const [datasources, setDatasources] = React.useState<DataSource[]>([]);
   const [datasourceId, setDatasourceId] = React.useState<number | null>(null);
   const [tables, setTables] = React.useState<TableInfo[]>([]);
@@ -33,6 +38,7 @@ const SessionLauncher: React.FC<SessionLauncherProps> = ({ busy, onCreate, onClo
   const [loadingSources, setLoadingSources] = React.useState(false);
   const [loadingTables, setLoadingTables] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [overlaps, setOverlaps] = React.useState<ModelOverlap[]>([]);
 
   React.useEffect(() => {
     let alive = true;
@@ -125,6 +131,39 @@ const SessionLauncher: React.FC<SessionLauncherProps> = ({ busy, onCreate, onClo
 
   const allVisibleSelected = visibleTables.length > 0 && visibleTables.every(table => selected.indexOf(table.tableName) !== -1);
 
+  // 选表即检测：与已有模型重合时提示合并入口，但不阻止新建。
+  React.useEffect(() => {
+    if (datasourceId === null || !databaseName || selected.length === 0) {
+      setOverlaps([]);
+      return;
+    }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      void ontologyModelingApi
+        .checkOverlaps({
+          tableJson: {
+            datasourceId,
+            databaseName,
+            tables: selected.map(tableName => ({ tableName }))
+          }
+        })
+        .then(res => {
+          if (alive) {
+            setOverlaps(res.data || []);
+          }
+        })
+        .catch(() => {
+          if (alive) {
+            setOverlaps([]);
+          }
+        });
+    }, 300);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [datasourceId, databaseName, selected]);
+
   const submit = (): void => {
     if (datasourceId === null || !databaseName || selected.length === 0 || !title.trim()) {
       return;
@@ -133,22 +172,27 @@ const SessionLauncher: React.FC<SessionLauncherProps> = ({ busy, onCreate, onClo
       datasourceId,
       databaseName,
       tables: selected,
-      title: title.trim()
+      modelName: title.trim()
     });
   };
 
   return (
     <div className="om-launcher">
       <div className="om-launcher__head">
-        <span>新建本体建模会话</span>
+        <span>新建本体建模模型</span>
         <button type="button" className="om-icon-btn" onClick={onClose} title="关闭">
           <X size={14} />
         </button>
       </div>
       <div className="om-launcher__body">
         <div className="om-field">
-          <label className="om-field__label">会话名称</label>
-          <input className="om-input" value={title} onChange={event => setTitle(event.target.value)} />
+          <label className="om-field__label">模型名称</label>
+          <input
+            className="om-input"
+            value={title}
+            placeholder="例如：客户域本体模型"
+            onChange={event => setTitle(event.target.value)}
+          />
         </div>
         <div className="om-field">
           <label className="om-field__label">数据源</label>
@@ -230,6 +274,26 @@ const SessionLauncher: React.FC<SessionLauncherProps> = ({ busy, onCreate, onClo
             ))}
           </div>
         </div>
+        {overlaps.length > 0 && (
+          <div className="om-overlap">
+            <div className="om-overlap__head">
+              <AlertTriangle size={14} /> 已选表与其他模型重合
+            </div>
+            <div className="om-overlap__hint">建议合并到已有模型继续迭代；当前仅提示，不会自动合并。</div>
+            {overlaps.map(item => (
+              <div className="om-overlap__item" key={item.modelKey}>
+                <div className="om-overlap__model">
+                  <span>{item.modelName}</span>
+                  <span className="om-overlap__meta">V{item.bmVersion} · {item.tableCount} 张重合表</span>
+                </div>
+                <div className="om-overlap__tables">{item.tables.join('、')}</div>
+                <button type="button" className="om-btn om-btn--small" onClick={() => onOpenModel(item.modelKey)}>
+                  打开该模型
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         {error && <div className="om-error">{error}</div>}
       </div>
       <div className="om-launcher__footer">
@@ -243,7 +307,7 @@ const SessionLauncher: React.FC<SessionLauncherProps> = ({ busy, onCreate, onClo
           disabled={busy || datasourceId === null || !databaseName || selected.length === 0 || !title.trim()}
         >
           {busy ? <Loader2 size={13} className="om-spin" /> : null}
-          创建会话
+          {overlaps.length > 0 ? '仍要新建模型' : '创建模型'}
         </button>
       </div>
     </div>
