@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import { renderSpecDoc, renderSpecHeader } from "./spec-render"
 import { lintSpecDoc } from "./spec-doc-lint"
 import { emptySpec, type ReqSpec } from "./spec"
+import { DOC_OUTLINE } from "./constants"
 
 function specFixture(): ReqSpec {
   const spec = emptySpec({
@@ -136,6 +137,10 @@ describe("spec 渲染 9 章", () => {
     expect(doc).toContain("contentHash `sha256:abc`")
     expect(doc).not.toContain("publishVersion")
     for (const id of ["M-1", "C-1", "Q-1", "F-1", "D-1", "A-1", "S-1"]) expect(doc).toContain(id)
+    // 4.3.0：固定编号小节必须全部出现（写手不得增删改）
+    for (const sections of Object.values(DOC_OUTLINE)) {
+      for (const section of sections) expect(doc).toContain(`### ${section.id} ${section.title}`)
+    }
   })
 
   it("renderSpecHeader 只输出标题与规格指纹块（repair 后 scope=header 最小同步）", () => {

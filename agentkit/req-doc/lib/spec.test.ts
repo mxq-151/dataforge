@@ -6,6 +6,7 @@ import {
   mergeSpecSection,
   nextId,
   normalizeProposedId,
+  type CleaningRuleSpec,
   type MetricSpec,
   type ReqSpec,
 } from "./spec"
@@ -220,5 +221,42 @@ describe("spec 语义校验（验收用例 2–8）", () => {
     const issues = validateSpec(spec, ctx()).issues
     expect(issues.some((issue) => issue.code === "E_FRESHNESS_LATENCY_INVALID")).toBe(true)
     expect(issues.some((issue) => issue.code === "E_FRESHNESS_CONFLICT")).toBe(true)
+  })
+})
+
+describe("清洗规则产出硬门禁", () => {
+  const cleaningRule: CleaningRuleSpec = {
+    id: "C-1",
+    assetId: null,
+    proposedId: "clean-amount-normalize",
+    status: "proposed",
+    ruleCode: "amount_normalize",
+    phase: "normalize-format",
+    action: "normalize",
+    target: { table: "dw.orders", fields: ["amount"], assetIds: [] },
+    scope: "field",
+    params: {},
+    idempotency: "idempotent",
+    materialization: "logical",
+    provenance: { source: "user", basis: ["需求原文"], confidence: "medium" },
+    validation: { status: "unverified", checks: {}, notes: [] },
+  }
+
+  it("装载侧无 CleaningRule 且 spec 没有 proposed C-* → E_CLEANING_PROPOSAL_MISSING", () => {
+    const issues = validateSpec(baseSpec(), ctx({ cleaningAssetIds: [] })).issues
+    const finding = issues.find((issue) => issue.code === "E_CLEANING_PROPOSAL_MISSING")
+    expect(finding?.severity).toBe("error")
+  })
+
+  it("写入 1 条 proposed 清洗规则后门禁解除", () => {
+    const spec = baseSpec()
+    spec.cleaningRules = [cleaningRule]
+    const issues = validateSpec(spec, ctx({ cleaningAssetIds: [] })).issues
+    expect(issues.some((issue) => issue.code === "E_CLEANING_PROPOSAL_MISSING")).toBe(false)
+  })
+
+  it("cleaningAssetIds 未登记（undefined）时不启用门禁，保持向后兼容", () => {
+    const issues = validateSpec(baseSpec(), ctx()).issues
+    expect(issues.some((issue) => issue.code === "E_CLEANING_PROPOSAL_MISSING")).toBe(false)
   })
 })

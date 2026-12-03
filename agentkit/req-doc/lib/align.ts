@@ -19,6 +19,7 @@ import {
   type ValidationState,
 } from "./spec"
 import {
+  DEFAULT_VOCAB,
   validateCleaningRule,
   validateDelivery,
   validateFreshness,
@@ -57,12 +58,105 @@ export type AlignInput = {
 
 export type AlignedItem<T> = T & { validation: ValidationState }
 
+export type AlignExpectation = {
+  required: string[]
+  template: Record<string, unknown>
+  vocabulary: Record<string, string[]>
+}
+
 export type AlignResult = {
   section: AlignSection
   items: AlignedItem<Record<string, unknown>>[]
   issues: SpecIssue[]
   summary: Record<"pass" | "warn" | "block" | "unverified", number>
   gaps: Array<{ code: string; ref: string; message: string; blocking: boolean }>
+  /** block 时的可行动模板与词表（命中 COMMON_PRIORITY_KEYS.expected，截断也会保留）。 */
+  expected?: AlignExpectation
+}
+
+/**
+ * 清洗/质检候选的期望结构：模型常见错误是把字段写成 rule/targetTable/targetFields、
+ * 或用了词表外的 phase/action/ruleType。这里把必填项、模板和允许枚举一并返回，
+ * 让模型按 expected 一次修正，而不是反复试探或直接跳过（req-20261203-203615 教训）。
+ */
+function expectationFor(section: AlignSection, ctx: SpecContext): AlignExpectation | undefined {
+  const vocab = { ...DEFAULT_VOCAB, ...(ctx.vocabulary ?? {}) }
+  if (section === "cleaning") {
+    return {
+      required: [
+        "id",
+        "ruleCode",
+        "phase",
+        "action",
+        "target{table,fields,assetIds}",
+        "scope",
+        "params",
+        "idempotency",
+        "materialization",
+        "provenance{source,basis,confidence}",
+        "status",
+      ],
+      template: {
+        id: "C-1",
+        assetId: null,
+        proposedId: "clean-order-status-normalize",
+        status: "proposed",
+        ruleCode: "order_status_normalize",
+        phase: "map-code",
+        action: "map",
+        target: { table: "<装载表名>", fields: ["<列名>"], assetIds: [] },
+        scope: "field",
+        params: { rulesetCode: "<表级规则集编码>", cleaningVersion: "v1" },
+        idempotency: "idempotent",
+        materialization: "logical",
+        provenance: { source: "user", basis: ["<来源表/字段注释或用户需求原文>"], confidence: "medium" },
+      },
+      vocabulary: {
+        phase: vocab.cleaningPhases,
+        action: vocab.cleaningActions,
+        scope: ["row", "field", "both"],
+        idempotency: ["idempotent", "pin-required", "non-idempotent"],
+        materialization: ["logical", "materialized"],
+        status: ["existing", "proposed"],
+      },
+    }
+  }
+  if (section === "quality") {
+    return {
+      required: [
+        "id",
+        "ruleType",
+        "targets[{kind,assetId|ref}]",
+        "severity",
+        "remediation",
+        "trigger",
+        "provenance{source,basis,confidence}",
+        "status",
+      ],
+      template: {
+        id: "Q-1",
+        assetId: null,
+        proposedId: "qual-order-pk",
+        status: "proposed",
+        ruleType: "UNIQUE",
+        targets: [{ kind: "SourceField", assetId: "<字段 assetId>" }],
+        severity: "P0",
+        expression: "COUNT(order_id)=COUNT(DISTINCT order_id)",
+        threshold: null,
+        remediation: "拦截并告警",
+        trigger: "on-load",
+        provenance: { source: "user", basis: ["<来源表/字段注释或用户需求原文>"], confidence: "medium" },
+      },
+      vocabulary: {
+        ruleType: vocab.qualityRuleTypes,
+        remediation: vocab.remediationActions,
+        severity: ["P0", "P1", "P2"],
+        trigger: ["on-load", "periodic"],
+        status: ["existing", "proposed"],
+      },
+    }
+  }
+  return undefined
 }
 
 function itemRefs(section: AlignSection, item: Record<string, unknown>): string[] {
@@ -248,7 +342,8 @@ export function alignSection(input: AlignInput): AlignResult {
       blocking: item.validation.status === "block",
     }))
 
-  return { section: input.section, items: aligned, issues, summary, gaps }
+  const expected = expectationFor(input.section, input.ctx)
+  return { section: input.section, items: aligned, issues, summary, gaps, ...(expected ? { expected } : {}) }
 }
 
 /** 从本体模型构造校验上下文（req-align / req-spec-write 共用）。 */
@@ -272,6 +367,7 @@ export function specContextFromModel(model: {
     computation?: { kind?: string; agg?: string; formula?: string; nullHandling?: string }
   }>
   tasks?: Array<{ assetId: string }>
+  cleaningRules?: Array<{ assetId: string }>
   qualityRules?: { items?: Array<{ assetId: string }> }
 }): SpecContext {
   return {
@@ -301,6 +397,7 @@ export function specContextFromModel(model: {
         : undefined,
     })),
     taskAssetIds: model.tasks?.map((task) => task.assetId),
+    cleaningAssetIds: model.cleaningRules?.map((rule) => rule.assetId),
     qualityAssetIds: model.qualityRules?.items?.map((item) => item.assetId),
   }
 }

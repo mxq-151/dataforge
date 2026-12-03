@@ -393,46 +393,55 @@ export function validateCleaningRule(rule: CleaningRuleSpec, ctx: SpecContext): 
     }
   }
   if (!vocab.cleaningPhases.includes(rule.phase)) {
-    issue(issues, "E_CLEANING_PHASE_INVALID", `清洗规则 ${ref} phase=${rule.phase} 不在 cleaningPhases 词表`, ref, "cleaningRules", "phase")
+    issue(issues, "E_CLEANING_PHASE_INVALID", `清洗规则 ${ref} phase=${rule.phase} 不在 cleaningPhases 词表（允许：${vocab.cleaningPhases.join(" / ")}）`, ref, "cleaningRules", "phase")
     check(checks, "phase", "block")
   } else check(checks, "phase", "pass")
   if (!vocab.cleaningActions.includes(rule.action)) {
-    issue(issues, "E_CLEANING_ACTION_INVALID", `清洗规则 ${ref} action=${rule.action} 不在 cleaningActions 词表`, ref, "cleaningRules", "action")
+    issue(issues, "E_CLEANING_ACTION_INVALID", `清洗规则 ${ref} action=${rule.action} 不在 cleaningActions 词表（允许：${vocab.cleaningActions.join(" / ")}）`, ref, "cleaningRules", "action")
     check(checks, "action", "block")
   } else check(checks, "action", "pass")
 
-  const table = findTable(ctx, rule.target.table)
-  if (!table) {
-    issue(issues, "E_CLEANING_TARGET_MISSING", `清洗规则 ${ref} 目标表 ${rule.target.table} 不在装载清单`, ref, "cleaningRules", "targetField")
+  const target = rule.target ?? { table: "", fields: [], assetIds: [] }
+  if (!target.table) {
+    issue(issues, "E_CLEANING_TARGET_MISSING", `清洗规则 ${ref} 缺少 target.table（模板：target:{table:"<装载表名>",fields:["<列名>"],assetIds:["<字段 assetId>"]}）`, ref, "cleaningRules", "targetField")
     check(checks, "targetField", ctx.tables.length > 0 ? "block" : "unverified")
   } else {
-    let ok = true
-    for (const field of rule.target.fields) {
-      if (!table.fields.some((item) => item.column === field)) {
-        ok = false
-        issue(issues, "E_CLEANING_TARGET_MISSING", `清洗规则 ${ref} 目标列 ${field} 不存在于表 ${table.display ?? table.name}`, ref, "cleaningRules", "targetField")
+    const table = findTable(ctx, target.table)
+    if (!table) {
+      issue(issues, "E_CLEANING_TARGET_MISSING", `清洗规则 ${ref} 目标表 ${target.table} 不在装载清单`, ref, "cleaningRules", "targetField")
+      check(checks, "targetField", ctx.tables.length > 0 ? "block" : "unverified")
+    } else {
+      let ok = true
+      for (const field of target.fields ?? []) {
+        if (!table.fields.some((item) => item.column === field)) {
+          ok = false
+          issue(issues, "E_CLEANING_TARGET_MISSING", `清洗规则 ${ref} 目标列 ${field} 不存在于表 ${table.display ?? table.name}`, ref, "cleaningRules", "targetField")
+        }
       }
+      check(checks, "targetField", ok ? "pass" : "block")
     }
-    check(checks, "targetField", ok ? "pass" : "block")
   }
   if (!["row", "field", "both"].includes(rule.scope)) {
-    issue(issues, "E_SPEC_SCHEMA", `清洗规则 ${ref} scope=${rule.scope} 非法`, ref, "cleaningRules", "scope")
+    issue(issues, "E_SPEC_SCHEMA", `清洗规则 ${ref} scope=${rule.scope} 非法（允许：row / field / both）`, ref, "cleaningRules", "scope")
     check(checks, "scope", "block")
   }
   if (!["idempotent", "pin-required", "non-idempotent"].includes(rule.idempotency)) {
-    issue(issues, "E_SPEC_SCHEMA", `清洗规则 ${ref} idempotency=${rule.idempotency} 非法`, ref, "cleaningRules", "idempotency")
+    issue(issues, "E_SPEC_SCHEMA", `清洗规则 ${ref} idempotency=${rule.idempotency} 非法（允许：idempotent / pin-required / non-idempotent）`, ref, "cleaningRules", "idempotency")
     check(checks, "idempotency", "block")
   } else check(checks, "idempotency", "pass")
-  if (rule.materialization === "materialized" && !rule.outputTable) {
+  if (!["logical", "materialized"].includes(rule.materialization)) {
+    issue(issues, "E_SPEC_SCHEMA", `清洗规则 ${ref} materialization=${rule.materialization} 非法（允许：logical / materialized）`, ref, "cleaningRules", "materialization")
+    check(checks, "materialization", "block")
+  } else if (rule.materialization === "materialized" && !rule.outputTable) {
     issue(issues, "E_SPEC_SCHEMA", `清洗规则 ${ref} 物化但未给 outputTable`, ref, "cleaningRules", "materialization")
     check(checks, "materialization", "block")
-  }
+  } else check(checks, "materialization", "pass")
   if (rule.status === "existing" && !rule.assetId) {
     issue(issues, "E_SPEC_SCHEMA", `清洗规则 ${ref} 标记 existing 但缺少 assetId`, ref, "cleaningRules", "assetExists")
     check(checks, "assetExists", "block")
   }
-  if (rule.provenance.basis.length === 0) {
-    issue(issues, "E_SPEC_SCHEMA", `清洗规则 ${ref} 缺少 provenance.basis`, ref, "cleaningRules", "provenance")
+  if ((rule.provenance?.basis?.length ?? 0) === 0) {
+    issue(issues, "E_SPEC_SCHEMA", `清洗规则 ${ref} 缺少 provenance.basis（至少 1 条，引用来源表/字段注释或用户需求原文）`, ref, "cleaningRules", "provenance")
     check(checks, "provenance", "block")
   } else check(checks, "provenance", "pass")
 
@@ -447,19 +456,20 @@ export function validateQualityRule(rule: QualityRuleSpec, ctx: SpecContext): It
   const ref = rule.id
 
   if (!rule.ruleType || !vocab.qualityRuleTypes.includes(rule.ruleType)) {
-    issue(issues, "E_QUALITY_RULE_TYPE_INVALID", `质检规则 ${ref} ruleType=${rule.ruleType} 不在 qualityRuleTypes 词表`, ref, "qualityRules", "ruleType")
+    issue(issues, "E_QUALITY_RULE_TYPE_INVALID", `质检规则 ${ref} ruleType=${rule.ruleType} 不在 qualityRuleTypes 词表（允许：${vocab.qualityRuleTypes.join(" / ")}）`, ref, "qualityRules", "ruleType")
     check(checks, "ruleType", "block")
   } else check(checks, "ruleType", "pass")
   if (!["P0", "P1", "P2"].includes(rule.severity)) {
-    issue(issues, "E_SPEC_SCHEMA", `质检规则 ${ref} severity=${rule.severity} 非法`, ref, "qualityRules", "severity")
+    issue(issues, "E_SPEC_SCHEMA", `质检规则 ${ref} severity=${rule.severity} 非法（允许：P0 / P1 / P2）`, ref, "qualityRules", "severity")
     check(checks, "severity", "block")
   }
-  if (rule.targets.length === 0) {
-    issue(issues, "E_QUALITY_TARGET_INVALID", `质检规则 ${ref} 没有目标`, ref, "qualityRules", "target")
+  const targets = rule.targets ?? []
+  if (targets.length === 0) {
+    issue(issues, "E_QUALITY_TARGET_INVALID", `质检规则 ${ref} 没有目标（模板：targets:[{kind:"SourceEntity"|"SourceField"|"Metric"|"LineageEdge",assetId:"<资产 ID>"}]）`, ref, "qualityRules", "target")
     check(checks, "target", "block")
   } else {
     let ok = true
-    for (const target of rule.targets) {
+    for (const target of targets) {
       if (!["SourceEntity", "SourceField", "Metric", "LineageEdge"].includes(target.kind)) {
         ok = false
         issue(issues, "E_QUALITY_TARGET_INVALID", `质检规则 ${ref} 目标类型 ${target.kind} 不受支持`, ref, "qualityRules", "target")
@@ -476,19 +486,19 @@ export function validateQualityRule(rule: QualityRuleSpec, ctx: SpecContext): It
     check(checks, "target", ok ? "pass" : "block")
   }
   if (!rule.remediation || !vocab.remediationActions.includes(rule.remediation)) {
-    issue(issues, "E_REMEDIATION_INVALID", `质检规则 ${ref} remediation「${rule.remediation}」不在词表`, ref, "qualityRules", "remediation")
+    issue(issues, "E_REMEDIATION_INVALID", `质检规则 ${ref} remediation「${rule.remediation}」不在词表（允许：${vocab.remediationActions.join(" / ")}）`, ref, "qualityRules", "remediation")
     check(checks, "remediation", "block")
   } else check(checks, "remediation", "pass")
   if (!["on-load", "periodic"].includes(rule.trigger)) {
-    issue(issues, "E_SPEC_SCHEMA", `质检规则 ${ref} trigger=${rule.trigger} 非法`, ref, "qualityRules", "trigger")
+    issue(issues, "E_SPEC_SCHEMA", `质检规则 ${ref} trigger=${rule.trigger} 非法（允许：on-load / periodic）`, ref, "qualityRules", "trigger")
     check(checks, "trigger", "block")
   }
   if (rule.severity === "P0" && !rule.expression && rule.threshold === undefined) {
     issue(issues, "E_SPEC_SCHEMA", `质检规则 ${ref} 为 P0 但缺少 expression/threshold`, ref, "qualityRules", "expression")
     check(checks, "expression", "warn")
   }
-  if (rule.provenance.basis.length === 0) {
-    issue(issues, "E_SPEC_SCHEMA", `质检规则 ${ref} 缺少 provenance.basis`, ref, "qualityRules", "provenance")
+  if ((rule.provenance?.basis?.length ?? 0) === 0) {
+    issue(issues, "E_SPEC_SCHEMA", `质检规则 ${ref} 缺少 provenance.basis（至少 1 条，引用来源表/字段注释或用户需求原文）`, ref, "qualityRules", "provenance")
     check(checks, "provenance", "block")
   } else check(checks, "provenance", "pass")
 
@@ -665,6 +675,21 @@ export function validateSpec(spec: ReqSpec, ctx: SpecContext): { issues: SpecIss
     rule.validation = result.validation
     items[rule.id] = result.validation
     issues.push(...result.issues)
+  }
+  // 产品目标：req-doc 必须产出清洗规则提案。装载侧没有 CleaningRule/CleaningVersion 时，
+  // spec 至少要有 1 条 status=proposed 的 C-*；req-finalize 另有不可 force 的硬门禁。
+  if (Array.isArray(ctx.cleaningAssetIds) && ctx.cleaningAssetIds.length === 0) {
+    const proposedCleaning = spec.cleaningRules.filter((rule) => rule.status === "proposed")
+    if (proposedCleaning.length === 0) {
+      issues.push({
+        code: "E_CLEANING_PROPOSAL_MISSING",
+        severity: "error",
+        ref: "cleaningRules",
+        section: "cleaningRules",
+        message:
+          "本体清单没有清洗规则（CleaningRule/CleaningVersion），且 spec 未提出任何拟新增清洗规则；req-doc 的职责包含产出清洗规则提案。请按 req-align({section:\"cleaning\"}) 返回的 expected 修正候选，并用 req-spec-write 写入至少 1 条 status=proposed 的 C-*（target/provenance.basis 必填）后再定稿。",
+      })
+    }
   }
   for (const rule of spec.qualityRules) {
     const result = validateQualityRule(rule, ctx)

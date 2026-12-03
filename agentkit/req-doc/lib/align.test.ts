@@ -89,8 +89,47 @@ describe("req-align 语义对齐", () => {
     const fact = specContextFromModel({
       tables: [{ assetId: "table:c1/dw/orders", name: "orders", display: "dw.orders", fields: [{ id: "f1", column: "amount" }] }],
       metrics: [{ assetId: "metric:dw/gmv", code: "GMV", caliber: "x", unit: "元", sourceTable: "orders", sourceFields: ["amount"] }],
+      cleaningRules: [],
     })
     expect(fact.tables[0].fields[0].column).toBe("amount")
     expect(fact.metricAssets[0].code).toBe("GMV")
+    expect(fact.cleaningAssetIds).toEqual([])
+  })
+
+  it("cleaning block 时返回 expected 模板与词表；按模板修正后 pass", () => {
+    const wrong = alignSection({
+      section: "cleaning",
+      items: [{ id: "C-1", rule: "统一金额精度", phase: "preprocess", action: "金额精度归一", target: { table: "", fields: [], assetIds: [] } }],
+      spec: baseSpec(),
+      ctx,
+    })
+    expect(wrong.summary.block).toBe(1)
+    expect(wrong.expected?.template).toBeTruthy()
+    expect(wrong.expected?.vocabulary.phase).toContain("normalize-format")
+
+    const fixed = alignSection({
+      section: "cleaning",
+      items: [
+        {
+          id: "C-1",
+          assetId: null,
+          proposedId: "clean-amount-normalize",
+          status: "proposed",
+          ruleCode: "amount_normalize",
+          phase: "normalize-format",
+          action: "normalize",
+          target: { table: "dw.orders", fields: ["amount"], assetIds: [] },
+          scope: "field",
+          params: {},
+          idempotency: "idempotent",
+          materialization: "logical",
+          provenance: { source: "user", basis: ["需求原文"], confidence: "medium" },
+          validation: { status: "unverified", checks: {}, notes: [] },
+        },
+      ],
+      spec: baseSpec(),
+      ctx,
+    })
+    expect(fixed.summary.pass).toBe(1)
   })
 })

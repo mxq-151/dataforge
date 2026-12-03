@@ -29,6 +29,7 @@ import { buildHandoffV3, computeReadiness, type HandoffV3, type ProposalRecord }
 import { readSpecArtifact, writeSpecArtifact } from "../lib/spec-io"
 import { validateSpec } from "../lib/spec-validate"
 import { specContextFromModel } from "../lib/align"
+import { lintDocOutline } from "../lib/doc-outline"
 import { readRun, updateRun } from "../lib/run"
 
 const def = tool({
@@ -62,7 +63,27 @@ const def = tool({
       const spec = specRead?.spec
       if (!spec || !specRead) return toolFail("E_SPEC_MISSING", "缺少 spec 产物（SQLite kind=spec）；请先 req-spec-write")
 
+      // 产品目标硬门禁：req-doc 必须产出清洗规则提案。装载侧没有 CleaningRule/CleaningVersion
+      // 时，spec 至少要写入 1 条 status=proposed 的 C-*；该门禁不可用 force 绕过。
+      const proposedCleaning = spec.cleaningRules.filter((rule) => rule.status === "proposed").length
+      if (model.cleaningRules.length === 0 && proposedCleaning === 0) {
+        return toolFail(
+          "E_CLEANING_PROPOSAL_MISSING",
+          "本体清单没有清洗规则（CleaningRule/CleaningVersion），且 spec 未提出任何拟新增清洗规则（C-*）；req-doc 必须产出至少 1 条 status=proposed 的清洗规则提案后才能定稿。请按 req-align({section:\"cleaning\"}) 返回的 expected 修正候选并用 req-spec-write 写入；该门禁不能 force 绕过。",
+          { cleaningRuleTotal: 0, proposedCleaning: 0 },
+        )
+      }
+
       const document = fs.readFileSync(doc.docPath, "utf-8")
+      // 固定大纲硬门禁：写手只能填内容，不得增删改小节标题；该门禁不可用 force 绕过。
+      const outlineErrors = lintDocOutline(document).filter((finding) => finding.severity === "error")
+      if (outlineErrors.length > 0) {
+        return toolFail(
+          "E_DOC_OUTLINE_DRIFT",
+          `文档标题大纲与固定模板不一致（${outlineErrors.length} 处）：${outlineErrors[0].message}；请按 req-render 的固定小节标题恢复（不得新增/改名/改编号），该门禁不能 force 绕过。`,
+          { findings: outlineErrors.slice(0, 20) },
+        )
+      }
       const docHash = computeDocHash(document)
       spec.status = "final"
       spec.trace.docPath = doc.docPath

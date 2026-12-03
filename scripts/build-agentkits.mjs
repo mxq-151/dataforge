@@ -17,7 +17,7 @@
  *     manifest.json          版本 + stateDir + 每个文件 sha256（物化与防篡改校验的事实源）
  *     fs/tool/*.js           工具 entry
  *     fs/tool/chunks/*.js    tool 之间共享的 zod 运行时（splitting 产物）
- *     fs/plugin/guard.js     写盘闸（仅 req-doc）
+ *     fs/plugin/*.js         共享插件：guard.js 写盘闸 + context-recorder.js 上下文记录
  *     fs/agent/*.md          agent（frontmatter + prompt 全文）
  *     fs/command/*.md        command
  *

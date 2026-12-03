@@ -23,6 +23,9 @@ permission:
 ## 检查清单
 
 0. **分工边界（规则类校验已由工具承担，不重复人工数）**：`req-validate` 的文档级 lint 已机械校验编号定义、§小节与章节命名引用、第 9 章汇总句计数、编号跨表首列复用、产出双声明、分组计数一致性（`E_XREF_*` / `E_DOC_COUNT_MISMATCH` / `E_GROUP_COUNT_MISMATCH` / `E_ID_COLLISION` / `E_OUTPUT_DUP`）。审查时直接引用 req-validate 返回与 review 产物（`req-artifact({ kind: "review" })`）中 domain=doc 的 findings，不要逐条重数；lint 漏报的同类问题仍要报（注明「lint 漏报」）。你的人工重点放在 lint 覆盖不了的语义层：表述矛盾、口径错误、场景/指标覆盖缺失、修改建议的自洽性。
+0.1 **清洗规则门禁**：装载清单没有 CleaningRule/CleaningVersion 时，spec 必须有至少 1 条 `status=proposed` 的 C-*，并投影到文档第 4/7 章；`req-validate` 报 `E_CLEANING_PROPOSAL_MISSING` 时直接判 fail（不能当 warning 放过）。
+0.2 **标题大纲门禁**：文档的 `## N.` 章标题与 `### N.M` 小节必须与 req-render 固定大纲一致（1.1–1.5、2.1–2.5、3.1–3.5、4.1–4.5、5.1–5.3、6.1–6.2、7.1–7.2、8.1–8.2、9.1–9.7），逐表说明只能用 **表名** 加粗段落；`req-validate` 报 `E_DOC_OUTLINE_DRIFT` 时直接判 fail。
+0.3 **内容完整性门禁**：按写手提示词的《各章节内容规范》逐项核对，重点看：3.2 每个指标是否含口径/计算与操作数/来源表.字段/时间粒度/单位/可加性/维度/刷新/计算示例/对账；4.2 每条清洗规则是否含阶段/动作/目标表.字段/范围/参数（含 rulesetCode/cleaningVersion）/幂等/物化/异常处理/依据；7.1 每条质检规则是否含规则类型/目标/级别/表达式或阈值/触发/补救/依据；缺项按 error 报（正文可在第 9 章登记，但不能静默省略）。
 1. **结构完整**：9 章齐全且 `## N.` 标题未被改，基准标题为——1 需求背景 / 2 可分析场景 / 3 数据指标 / 4 数据范围与加工逻辑 / 5 数据时效要求 / 6 数据输出方式 / 7 质量检查要求 / 8 优先级与验收标准 / 9 待确认问题（与 req-render 骨架、req-validate 重算结果一致）；无「需用户提供该章节内容」占位符残留。
 2. **事实接地**：文档中出现的表名、列名、指标名、单位、来源列、业务域/业务实体/业务关系名必须能在 `onto-context` 视图中找到；发现无出处的表述直接报 `E_UNGROUNDED_CLAIM`（error）。
 3. **指标契约**：每个指标 `caliber/unit/refresh/computation` 是否齐全；`agg` 与来源列是否匹配；`expr` 公式符号是否都能在 `operands` 找到、含除法是否声明 `nullHandling`（除零语义）；来源列是否存在于其 `sourceTable` 的字段清单；`grain` 与 `refresh` 是否冲突（如日粒度却小时刷新）。指标为空时，文档是否如实写明「推送后由后端生成指标提案」而不是编造指标。

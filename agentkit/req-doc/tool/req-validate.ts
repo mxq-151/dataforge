@@ -15,6 +15,7 @@ import { loadFromRun, modelBlockerList } from "../lib/access"
 import { buildDocView } from "../lib/model"
 import { readRun } from "../lib/run"
 import { lintDocBody } from "../lib/doc-lint"
+import { lintDocOutline } from "../lib/doc-outline"
 import { lintSpecDoc } from "../lib/spec-doc-lint"
 import { computeDocHash, computeSpecHash } from "../lib/spec"
 import { readSpec } from "../lib/spec-io"
@@ -106,6 +107,15 @@ const def = tool({
                 domain: "doc",
                 message: lint.message,
                 affects: lint.anchors,
+              })
+            }
+            for (const outline of lintDocOutline(docBody)) {
+              findings.push({
+                code: outline.code,
+                severity: outline.severity,
+                domain: "doc",
+                message: outline.message,
+                affects: outline.anchors,
               })
             }
           } catch (lintError) {

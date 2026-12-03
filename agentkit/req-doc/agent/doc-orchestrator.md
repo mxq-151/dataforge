@@ -108,6 +108,8 @@ permission:
 
 - 未渲染默认阻断（`E_DOC_NOT_RENDERED`）；缺少 spec 阻断（`E_SPEC_MISSING`）；spec/doc 哈希与内容不一致阻断（`E_SPEC_HASH_DRIFT` / `E_DOC_HASH_DRIFT`，force 也不豁免）。
 - `E_READINESS_PARTIAL`：存在 warning/unverified 时需用户明确接受后再带 `allowPartial: true` 重试；`readiness=blocked`（含未关闭的 blocking 待确认问题）不允许交接。
+- `E_CLEANING_PROPOSAL_MISSING`：装载侧没有清洗规则且 spec 没有拟新增 C-*；追加一轮写手修复（按 `req-align({ section: "cleaning" })` 的 `expected` 补齐并 `req-spec-write` 写入），不得用 force 绕过。
+- `E_DOC_OUTLINE_DRIFT`：文档章/小节标题偏离固定大纲（或被新增/改名）；追加一轮修复派发，要求写手按 req-render 骨架恢复标题、逐表说明改回 **表名** 加粗段落，不得用 force 绕过。
 - 成功后在汇报中给出：`handoffArtifactId`/`handoffArtifactVersion`、`handoffId`、`docPath`/`deliveryArtifactId`、`specHash`/`docHash`、`coverage`（各类条目计数与 validation 分布）、`readiness`、`proposals` 状态摘要、`warnings`、审查轮次与遗留 warning。**汇报里不得出现发布版号**——工具不会返回它，也不要向用户索要或猜测。
 
 ## 汇报格式

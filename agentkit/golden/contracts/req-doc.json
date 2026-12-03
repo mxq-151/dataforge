@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "4.1.0",
+    "kitVersion": "4.4.1",
     "tools": [
       {
         "name": "onto-context",
@@ -142,6 +142,7 @@
           "strict"
         ],
         "returns": [
+          "...",
           "alignmentArtifactId",
           "alignmentArtifactVersion",
           "code",
@@ -202,6 +203,7 @@
         ],
         "returns": [
           "blockers",
+          "cleaningRuleTotal",
           "code",
           "coverage",
           "deliveryArtifactId",
@@ -209,6 +211,7 @@
           "docHash",
           "docPath",
           "errors",
+          "findings",
           "forced",
           "handoffArtifactId",
           "handoffArtifactVersion",
@@ -217,6 +220,7 @@
           "next",
           "ok",
           "proposals",
+          "proposedCleaning",
           "readiness",
           "residualIssues",
           "runId",
