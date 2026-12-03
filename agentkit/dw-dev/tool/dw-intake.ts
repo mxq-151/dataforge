@@ -4,13 +4,11 @@
  * 版本只存在于 run 状态：工具不接受/不返回发布版号；若 handoff 没有可用版本
  * 且 req-doc run 状态也解析不到，明确要求用户提供版本，绝不回落到当前成功版。
  */
-import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { hasApiAccess, toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { getPublishVersion } from "../../shared/lib/ontology"
-import { procsRoot } from "../../shared/lib/procs"
 import { getRunState } from "../../shared/lib/runstore"
 import { artifactRoot, KIT_VERSION, safeDirName } from "../lib/constants"
 import { emptyContract } from "../lib/contract"
@@ -38,37 +36,31 @@ function compactId(prefix: string, domain: string): string {
 
 const def = tool({
   description:
-    "G0 接收：校验 req-doc handoff v3（版本/哈希/覆盖率/proposals/就绪）并创建 dw-dev run。"
-    + "发布版只在 run 内部解析：handoff 显式携带的数字版本 → 顶层 publishVersion → 由 runId 读 req-doc run 状态；"
+    "G0 接收：从 SQLite 读取并校验 req-doc handoff v3（版本/哈希/覆盖率/proposals/就绪）并创建 dw-dev run。"
+    + "handoff 已只存 SQLite：默认取本项目最新 req-doc handoff 产物，或传 reqRunId/handoffArtifactId 精确指定。"
+    + "发布版只在 run 内部解析：handoff 显式携带的数字版本 → 由 runId 读 req-doc run 状态；"
     + "都没有则返回 E_HANDOFF_PUBLISH_VERSION_MISSING 并要求提供版本，绝不回落到当前成功发布版。"
     + "成功返回 runId、requirement、counts、artifactRoot、warnings；不返回发布版号。",
   args: {
-    handoffPath: z.string().optional().describe("req-doc handoff.json v3 路径；缺省读当前项目 procs 下的 req-doc/handoff.json"),
-    runId: z.string().optional().describe("或传 req-doc runId，从 req-doc run 状态取 handoffPath"),
+    reqRunId: z.string().optional().describe("req-doc runId；缺省取本项目最新 handoff 产物"),
+    handoffArtifactId: z.number().int().positive().optional().describe("直接指定 handoff 产物 id（优先于 reqRunId）"),
     allowPartial: z.boolean().optional().describe("仅在用户明确接受 partial 时传 true"),
     expectedSpecHash: z.string().optional().describe("可选 CAS：与 handoff.specHash 比对"),
   },
   async execute(args, context) {
     try {
       const root = context.directory
-      let handoffPath = args.handoffPath
-      if (!handoffPath && args.runId) {
-        const row = getRunState(root, args.runId, "req-doc")
-        handoffPath = (row?.state as { handoffPath?: string } | undefined)?.handoffPath
-        if (!handoffPath) {
-          return toolFail("E_HANDOFF_NOT_FOUND", `req-doc run ${args.runId} 的状态里没有 handoffPath；请直接传 handoffPath`)
-        }
-      }
-      handoffPath = handoffPath ?? path.join(procsRoot(root), "req-doc", "handoff.json")
       const intake = intakeHandoff({
-        handoffPath,
+        root,
+        reqRunId: args.reqRunId,
+        handoffArtifactId: args.handoffArtifactId,
         allowPartial: args.allowPartial,
         expectedSpecHash: args.expectedSpecHash,
         resolveRunVersion: (runId) => reqRunVersion(root, runId),
       })
       if (!intake.ok) {
         return toolFail(intake.code, intake.message, {
-          expected: ["handoffPath", "allowPartial", "expectedSpecHash"],
+          expected: ["reqRunId", "handoffArtifactId", "allowPartial", "expectedSpecHash"],
           hint: "若为版本缺失：请在 handoff 中写入 publishVersion，或先完成 req-doc run 的版本钉定；不会回落到当前成功发布版。",
         })
       }
@@ -88,6 +80,8 @@ const def = tool({
         requirement: {
           specId: requirement.specId,
           specVersion: requirement.specVersion,
+          specArtifactId: requirement.specArtifactId,
+          specArtifactVersion: requirement.specArtifactVersion,
           specPath: requirement.specPath,
           specHash: requirement.specHash,
           docPath: requirement.docPath,
@@ -128,7 +122,8 @@ const def = tool({
       const evidencePath = recordEvidence(root, run.runId, "intake.json", {
         kit: `dw-dev@${KIT_VERSION}`,
         handoffId: intake.handoff.handoffId,
-        handoffPath,
+        reqRunId: intake.handoff.runId,
+        specArtifactId: requirement.specArtifactId ?? null,
         specId: requirement.specId,
         specVersion: requirement.specVersion,
         specHash: requirement.specHash,

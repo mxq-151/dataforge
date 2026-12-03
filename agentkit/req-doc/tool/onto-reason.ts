@@ -6,16 +6,14 @@
  * 本工具只负责按 run 固定发布版调用、分级、落证据，不实现任何闭包/推导。
  *
  * 结果纪律：推理只是候选，不得改写骨架事实表；高置信进「推理补充（待确认）」，
- * 中置信进第 9 章，低置信只留证据文件。返回体不含发布版号。
+ * 中置信进第 9 章，低置信只留 SQLite 证据产物。返回体不含发布版号。
  */
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
-import path from "node:path"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
-import { writeJsonAtomic } from "../../shared/lib/io"
 import { insertArtifact } from "../../shared/lib/runstore"
-import { evidenceDir, readRun } from "../lib/run"
+import { readRun } from "../lib/run"
 import {
   gradeInference,
   inferForRun,
@@ -118,7 +116,6 @@ const def = tool({
 
       const result = call.result
       const summary = summarizeReasoning(result)
-      const evidencePath = path.join(evidenceDir(root, state.runId), `reasoning-${args.intent}.json`)
       const evidencePayload = {
         at: new Date().toISOString(),
         intent: args.intent,
@@ -135,17 +132,15 @@ const def = tool({
           scannedTriples: result.scannedTriples,
         },
       }
-      writeJsonAtomic(evidencePath, evidencePayload)
-      try {
-        insertArtifact(root, {
-          runId: state.runId,
-          producer: "onto-reason",
-          kind: "reasoning-evidence",
-          name: `reasoning-${args.intent}.json`,
-          content: JSON.stringify(evidencePayload, null, 2),
-        })
-      } catch (error) {
-        console.warn(`[req-doc] reasoning 产物入库失败：${error instanceof Error ? error.message : String(error)}`)
+      const evidenceArtifact = insertArtifact(root, {
+        runId: state.runId,
+        producer: "onto-reason",
+        kind: "reasoning-evidence",
+        name: `reasoning-${args.intent}.json`,
+        content: JSON.stringify(evidencePayload, null, 2),
+      })
+      if (!evidenceArtifact) {
+        return toolFail("E_RUNSTORE_UNAVAILABLE", "推理证据写入 SQLite 失败；请检查 runstore")
       }
 
       const gradeOrder: Record<InferenceGrade, number> = { high: 0, medium: 1, low: 2 }
@@ -159,7 +154,7 @@ const def = tool({
       if (result.truncated) gaps.push(`推理结果已截断（上限 ${args.limit ?? 50}），只保留高置信前若干条`)
       if (result.unsupported.length > 0) gaps.push(`后端不支持的关系/意图：${result.unsupported.join("、")}`)
       if (result.unknownSeeds.length > 0) gaps.push(`发布版内未找到的种子：${result.unknownSeeds.join("、")}`)
-      if (summary.grades.low > 0) gaps.push(`低置信 ${summary.grades.low} 条只落证据文件，不进文档`)
+      if (summary.grades.low > 0) gaps.push(`低置信 ${summary.grades.low} 条只入 SQLite 证据产物，不进文档`)
 
       return toolOk({
         runId: state.runId,
@@ -169,7 +164,8 @@ const def = tool({
         truncated: result.truncated,
         unsupported: result.unsupported,
         unknownSeeds: result.unknownSeeds,
-        evidencePath,
+        evidenceArtifactId: evidenceArtifact.id,
+        evidenceArtifactVersion: evidenceArtifact.version,
         inferences: sorted.slice(0, MAX_RETURNED).map((item) => ({
           subject: item.subject,
           predicate: item.predicate,

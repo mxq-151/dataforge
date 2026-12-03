@@ -123,19 +123,11 @@ function snapshotTool(file) {
  * 这里显式列出契约快照的 statePaths，不再从源码里的路径字面量猜测。
  */
 const PROC_STATE_PATHS = {
+  // 中间产物只写 procs.db（artifacts / run_states），磁盘只保留用户需求文档；
+  // index.json 是项目发现索引（control plane），不是 run 产物。
   "req-doc": [
     "index.json",
-    "runs/<runId>/req-doc/evidence/alignment.json",
-    "runs/<runId>/req-doc/evidence/reasoning-{intent}.json",
-    "runs/<runId>/req-doc/evidence/push-receipt.json",
-    "runs/<runId>/req-doc/reviews/review.json",
-    "runs/<runId>/req-doc/reviews/review-report.md",
-    "runs/<runId>/req-doc/outputs/domains/{dirName}/delivery-map.json",
-    "runs/<runId>/req-doc/outputs/handoff-history/{handoffId}.json",
-    "runs/<runId>/req-doc/outputs/history/{dirName}/{timestamp}.md",
-    "req-doc/handoff.json",
     "requirement-docs/{dirName}/{dirName}_开发需求.md",
-    "requirement-docs/{dirName}/requirement-spec.json",
   ],
   "dw-dev": [
     "index.json",

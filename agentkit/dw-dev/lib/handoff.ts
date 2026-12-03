@@ -9,6 +9,13 @@
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
+import {
+  findLatestArtifact,
+  getArtifactById,
+  getLatestArtifact,
+  readArtifactContent,
+  type ArtifactRow,
+} from "../../shared/lib/runstore"
 import { canonicalJson } from "./contract"
 import { DW_ERROR, PUBLISH_VERSION_MISSING_MESSAGE, blocker, type DwIssue } from "./errors"
 import { proposalItems, specBusinessName, specDomainCodes, specSchemaVersion } from "./spec"
@@ -45,20 +52,30 @@ function normalizeHash(value: string): string {
   return text.startsWith("sha256:") ? text.toLowerCase() : `sha256:${text.toLowerCase()}`
 }
 
-export function loadHandoff(handoffPath: string): HandoffLoadResult {
-  if (!handoffPath || !fs.existsSync(handoffPath)) {
-    return { ok: false, code: DW_ERROR.HANDOFF_NOT_FOUND, message: `未找到 handoff：${handoffPath || "(空)"}` }
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(fs.readFileSync(handoffPath, "utf8"))
-  } catch (error) {
-    return {
-      ok: false,
-      code: DW_ERROR.HANDOFF_VERSION_UNSUPPORTED,
-      message: `handoff 不是合法 JSON：${error instanceof Error ? error.message : String(error)}`,
+/** dw 工具按 req-doc run 读 spec（SQLite 产物；旧 run 仍带 specPath 时回退文件）。 */
+export function loadRunSpec(
+  root: string,
+  sourceRunId: string,
+  artifactId?: number,
+  legacySpecPath?: string,
+): RequirementSpec | null {
+  const artifact =
+    (artifactId ? getArtifactById(root, artifactId) : null)
+    ?? getLatestArtifact(root, sourceRunId, "spec", "requirement-spec.json")
+  const raw = artifact ? readArtifactContent(root, artifact) : null
+  if (raw) {
+    try {
+      return JSON.parse(raw) as RequirementSpec
+    } catch {
+      return null
     }
   }
+  if (!artifact && legacySpecPath) return readJsonFile<RequirementSpec>(legacySpecPath)
+  return null
+}
+
+/** 解析 handoff 对象（v3 / kit=req-doc）。 */
+export function parseHandoff(parsed: unknown): HandoffLoadResult {
   const handoff = parsed as HandoffV3
   if (!handoff || typeof handoff !== "object" || handoff.version !== 3) {
     return {
@@ -71,6 +88,16 @@ export function loadHandoff(handoffPath: string): HandoffLoadResult {
     return { ok: false, code: DW_ERROR.HANDOFF_VERSION_UNSUPPORTED, message: `handoff.kit 必须为 req-doc，收到 ${handoff.kit}` }
   }
   return { ok: true, handoff, issues: [] }
+}
+
+/** 解析 handoff 产物：handoffArtifactId 精确取，reqRunId 取该 run 最新版，缺省取全项目最新 req-doc handoff。 */
+export function resolveHandoffArtifact(
+  root: string,
+  input: { reqRunId?: string; handoffArtifactId?: number },
+): ArtifactRow | null {
+  if (input.handoffArtifactId) return getArtifactById(root, input.handoffArtifactId)
+  if (input.reqRunId) return getLatestArtifact(root, input.reqRunId, "handoff", "handoff.json")
+  return findLatestArtifact(root, "handoff", "handoff.json", "req-doc")
 }
 
 /** 从 handoff 自身解析发布版；只有显式数字才算“可用版本”。 */
@@ -103,7 +130,9 @@ export function resolvePublishVersion(
 }
 
 export type IntakeInput = {
-  handoffPath: string
+  root: string
+  reqRunId?: string
+  handoffArtifactId?: number
   expectedSpecHash?: string
   allowPartial?: boolean
   resolveRunVersion?: VersionResolver
@@ -135,25 +164,68 @@ function readJsonFile<T>(file: string): T | null {
  * 任一失败返回明确错误码，不创建 run。
  */
 export function intakeHandoff(input: IntakeInput): IntakeResult {
-  const loaded = loadHandoff(input.handoffPath)
+  const handoffArtifact = resolveHandoffArtifact(input.root, input)
+  if (!handoffArtifact) {
+    return {
+      ok: false,
+      code: DW_ERROR.HANDOFF_NOT_FOUND,
+      message: input.reqRunId
+        ? `req-doc run ${input.reqRunId} 没有 handoff 产物（kind=handoff）；请先 req-finalize`
+        : "项目内没有 req-doc handoff 产物（kind=handoff）；请先完成 req-doc finalize",
+    }
+  }
+  const raw = readArtifactContent(input.root, handoffArtifact)
+  if (!raw) {
+    return { ok: false, code: DW_ERROR.HANDOFF_NOT_FOUND, message: `handoff 产物 ${handoffArtifact.id} 内容不可读` }
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch (error) {
+    return {
+      ok: false,
+      code: DW_ERROR.HANDOFF_VERSION_UNSUPPORTED,
+      message: `handoff 不是合法 JSON：${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
+  const loaded = parseHandoff(parsed)
   if (!loaded.ok) return loaded
   const { handoff } = loaded
   const issues: DwIssue[] = []
 
   const requirement = handoff.requirement
-  if (!requirement?.specPath || !requirement?.docPath) {
-    return { ok: false, code: DW_ERROR.HANDOFF_SPEC_MISSING, message: "handoff.requirement 缺 specPath/docPath" }
-  }
-  if (!fs.existsSync(requirement.specPath)) {
-    return { ok: false, code: DW_ERROR.HANDOFF_SPEC_MISSING, message: `spec 不存在：${requirement.specPath}` }
+  if (!requirement?.docPath) {
+    return { ok: false, code: DW_ERROR.HANDOFF_SPEC_MISSING, message: "handoff.requirement 缺 docPath" }
   }
   if (!fs.existsSync(requirement.docPath)) {
     return { ok: false, code: DW_ERROR.HANDOFF_SPEC_MISSING, message: `需求文档不存在：${requirement.docPath}` }
   }
 
-  const spec = readJsonFile<RequirementSpec>(requirement.specPath)
+  // spec 从 req-doc 的 SQLite 产物读取：优先 handoff 里的 artifactId，其次该 run 最新版；
+  // 旧 handoff 只带 specPath 时回退读文件（兼容历史 run）。
+  let spec: RequirementSpec | null = null
+  const specArtifact =
+    (requirement.specArtifactId ? getArtifactById(input.root, requirement.specArtifactId) : null)
+    ?? getLatestArtifact(input.root, handoff.runId, "spec", "requirement-spec.json")
+  const specRaw = specArtifact ? readArtifactContent(input.root, specArtifact) : null
+  if (specRaw) {
+    try {
+      spec = JSON.parse(specRaw) as RequirementSpec
+    } catch {
+      spec = null
+    }
+  }
+  if (!spec && requirement.specPath) {
+    spec = readJsonFile<RequirementSpec>(requirement.specPath)
+  }
   if (!spec) {
-    return { ok: false, code: DW_ERROR.HANDOFF_SPEC_MISSING, message: `spec 不是合法 JSON：${requirement.specPath}` }
+    return {
+      ok: false,
+      code: DW_ERROR.HANDOFF_SPEC_MISSING,
+      message: specArtifact
+        ? `spec 产物 ${specArtifact.id} 不是合法 JSON`
+        : "req-doc run 没有 spec 产物（kind=spec）；请重跑 req-doc",
+    }
   }
   const schemaVersion = specSchemaVersion(spec)
   if (!/^req-spec\/1\./.test(schemaVersion)) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { renderSpecDoc } from "./spec-render"
+import { renderSpecDoc, renderSpecHeader } from "./spec-render"
 import { lintSpecDoc } from "./spec-doc-lint"
 import { emptySpec, type ReqSpec } from "./spec"
 
@@ -136,6 +136,31 @@ describe("spec 渲染 9 章", () => {
     expect(doc).toContain("contentHash `sha256:abc`")
     expect(doc).not.toContain("publishVersion")
     for (const id of ["M-1", "C-1", "Q-1", "F-1", "D-1", "A-1", "S-1"]) expect(doc).toContain(id)
+  })
+
+  it("renderSpecHeader 只输出标题与规格指纹块（repair 后 scope=header 最小同步）", () => {
+    const spec = specFixture()
+    const header = renderSpecHeader(spec, { specHash: "sha256:new", generatedAt: "2026-12-02T10:20:00+08:00" }).join("\n")
+    expect(header).toContain("specVersion=1")
+    expect(header).toContain("sha256:new")
+    expect(header).toContain("specId=`REQ-sales-20261202-a1b2`")
+    // 正文起点「## 1.」之后的内容必须由原文档保留，header 不得包含任何章节
+    expect(header).not.toContain("## 1.")
+    expect(header).not.toContain("## 9.")
+  })
+
+  it("文档头 specVersion/specHash 落后于 spec → E_SPEC_HASH_DRIFT（round2 漏同步形态）", () => {
+    const spec = specFixture()
+    spec.trace.specHash = "sha256:spec"
+    const doc = renderSpecDoc(spec, { specHash: "sha256:spec" })
+    expect(lintSpecDoc(doc, spec)).toEqual([])
+
+    const staleVersion = doc.replace("specVersion=1", "specVersion=8")
+    expect(lintSpecDoc(staleVersion, spec).some((item) => item.code === "E_SPEC_HASH_DRIFT")).toBe(true)
+
+    const staleHash = doc.replace("specHash=`sha256:spec`", "specHash=`sha256:old`")
+    const drift = lintSpecDoc(staleHash, spec).find((item) => item.code === "E_SPEC_HASH_DRIFT")!
+    expect(drift.message).toContain("scope: \"header\"")
   })
 
   it("spec 与渲染文档零漂移", () => {

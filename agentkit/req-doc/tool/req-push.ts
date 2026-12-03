@@ -5,21 +5,25 @@
  * - metrics[]（status=proposed）→ metric 通道 {"metrics":[...]}；
  * - cleaningRules[] → cleaning 通道 {"cleaningVersions":[...]}；
  * - qualityRules[] + openQuestions[] → governance 通道。
- * 推送回执写入 evidence/push-receipt.json，并按 3.10.1 回填 handoff.proposals[] 状态。
+ * 推送回执写入 SQLite（kind=push-receipt），并按 3.10.1 回填 handoff.proposals[] 状态。
  */
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import fs from "node:fs"
-import path from "node:path"
-import { nowIso, readText, writeJsonAtomic } from "../../shared/lib/io"
-import { insertArtifact, insertRunEvent } from "../../shared/lib/runstore"
+import { nowIso, readText } from "../../shared/lib/io"
+import {
+  getLatestArtifact,
+  insertArtifact,
+  insertRunEvent,
+  readArtifactContent,
+} from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { createRequirement } from "../../shared/lib/ontology"
-import { evidenceDir, readRun } from "../lib/run"
-import { handoffPath, KIT_VERSION } from "../lib/constants"
+import { readRun } from "../lib/run"
+import { KIT_VERSION } from "../lib/constants"
 import { computeDocHash, computeSpecHash, type ReqSpec } from "../lib/spec"
-import { readSpecFile, specPathOfRun } from "../lib/spec-io"
+import { readSpec } from "../lib/spec-io"
 import type { HandoffV3, ProposalStatus } from "../lib/handoff"
 import { advanceProposal } from "../lib/handoff"
 
@@ -127,7 +131,7 @@ function statusFromOutcome(proposalKind: string, outcome: PushOutcome | undefine
 
 const def = tool({
   description:
-    "S7：把需求文档与直推提案上报到 POST /ontology/v2/requirements（用户显式确认后才可调用）。confirm 必须为 true；pushMode=document 只推文档，document+proposals（默认）同时推 metric/cleaning/governance 三通道提案。回执写 evidence/push-receipt.json，并按通道结果回填 handoff.proposals[] 状态（not-pushed→pushed→approval-pending→published，只前进）。",
+    "S7：把需求文档与直推提案上报到 POST /ontology/v2/requirements（用户显式确认后才可调用）。confirm 必须为 true；pushMode=document 只推文档，document+proposals（默认）同时推 metric/cleaning/governance 三通道提案。回执写 SQLite（kind=push-receipt），并按通道结果回填 handoff.proposals[] 状态（not-pushed→pushed→approval-pending→published，只前进）。",
   args: {
     runId: z.string().min(1).describe("当前 run"),
     confirm: z.boolean().describe("必须为 true：推送是用户动作"),
@@ -147,9 +151,8 @@ const def = tool({
       if (!state.doc?.docPath || !fs.existsSync(state.doc.docPath)) {
         return toolFail("E_DOC_MISSING", "本次 run 还没有可推送的文档；请先 req-render 并完成写作")
       }
-      const specPath = specPathOfRun(root, state)
-      const spec = readSpecFile(specPath)
-      if (!spec) return toolFail("E_SPEC_MISSING", "缺少 requirement-spec.json；请先 req-spec-write")
+      const spec = readSpec(root, state.runId)
+      if (!spec) return toolFail("E_SPEC_MISSING", "缺少 spec 产物（SQLite kind=spec）；请先 req-spec-write")
 
       const document = readText(state.doc.docPath)
       if (!document?.trim()) return toolFail("E_DOC_MISSING", "需求文档为空，拒绝推送")
@@ -175,14 +178,15 @@ const def = tool({
       const directOutcome = (requirement.directOutcome ?? null) as PushOutcome | null
       const approvalIds = Array.isArray(requirement.artifactApprovals) ? (requirement.artifactApprovals as number[]) : []
 
-      // 回填 handoff.proposals[]
-      const target = state.handoff?.path ?? handoffPath(root)
+      // 回填 handoff.proposals[]（SQLite 产物；追加一版 handoff）
       const warnings: string[] = []
       let updatedHandoff: HandoffV3 | null = null
-      const existing = readText(target)
-      if (existing) {
+      let handoffArtifactId: number | null = null
+      const handoffArtifact = getLatestArtifact(root, state.runId, "handoff", "handoff.json")
+      const handoffRaw = handoffArtifact ? readArtifactContent(root, handoffArtifact) : null
+      if (handoffRaw) {
         try {
-          updatedHandoff = JSON.parse(existing) as HandoffV3
+          updatedHandoff = JSON.parse(handoffRaw) as HandoffV3
           const outcome = directOutcome ?? undefined
           for (const proposal of updatedHandoff.proposals) {
             if (mode === "document") break
@@ -197,15 +201,22 @@ const def = tool({
             }
             proposal.updatedAt = nowIso()
           }
-          writeJsonAtomic(target, updatedHandoff)
+          const written = insertArtifact(root, {
+            runId: state.runId,
+            producer: "req-push",
+            kind: "handoff",
+            name: "handoff.json",
+            content: JSON.stringify(updatedHandoff, null, 2),
+          })
+          handoffArtifactId = written?.id ?? null
+          if (!written) warnings.push("handoff 回填写入 SQLite 失败（推送结果已记录，proposals[] 未持久化）")
         } catch (error) {
           warnings.push(`handoff 回填失败（不阻断推送结果）：${error instanceof Error ? error.message : String(error)}`)
         }
       } else {
-        warnings.push("未找到 handoff.json：推送结果已记录，但 proposals[] 状态未回填；请重新 finalize")
+        warnings.push("未找到 handoff 产物：推送结果已记录，但 proposals[] 状态未回填；请重新 finalize")
       }
 
-      const receiptPath = path.join(evidenceDir(root, state.runId), "push-receipt.json")
       const receipt = {
         at: nowIso(),
         runId: state.runId,
@@ -218,15 +229,16 @@ const def = tool({
         findings: directOutcome?.findings ?? [],
         warnings,
       }
-      writeJsonAtomic(receiptPath, receipt)
+      let receiptArtifactId: number | null = null
       try {
-        insertArtifact(root, {
+        const receiptArtifact = insertArtifact(root, {
           runId: state.runId,
           producer: "req-push",
           kind: "push-receipt",
           name: "push-receipt.json",
           content: JSON.stringify(receipt, null, 2),
         })
+        receiptArtifactId = receiptArtifact?.id ?? null
         insertRunEvent(root, {
           runId: state.runId,
           kit: "req-doc",
@@ -236,17 +248,18 @@ const def = tool({
           detail: { requirementId, pushMode: mode, warnings: warnings.length },
         })
       } catch (error) {
-        console.warn(`[req-doc] push 回执入库失败：${error instanceof Error ? error.message : String(error)}`)
+        warnings.push(`push 回执入库失败：${error instanceof Error ? error.message : String(error)}`)
       }
 
       return toolOk({
         requirementId,
         status: String(requirement.status ?? "draft"),
         directOutcome,
-        receiptPath,
+        handoffArtifactId,
+        pushReceiptArtifactId: receiptArtifactId,
         proposals: updatedHandoff?.proposals ?? null,
         warnings,
-        next: "推送结果回执已落 run 证据；生成进度与审批产物请在平台需求页查看，agent 不代为轮询。",
+        next: "推送结果回执已写入 SQLite；生成进度与审批产物请在平台需求页查看，agent 不代为轮询。",
       })
     } catch (error) {
       return toolError(error)

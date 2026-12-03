@@ -8,7 +8,7 @@ import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import { nowIso } from "../../shared/lib/io"
-import { insertArtifact, insertRunEvent } from "../../shared/lib/runstore"
+import { insertRunEvent } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { getLatestSchemaRelease } from "../../shared/lib/ontology"
 import { loadFromRun, modelBlockerList } from "../lib/access"
@@ -24,7 +24,7 @@ import {
   type ReqSpec,
   type SpecSection,
 } from "../lib/spec"
-import { readSpecFile, specPathOfRun, writeSpecFile } from "../lib/spec-io"
+import { readSpec, writeSpecArtifact } from "../lib/spec-io"
 import { validateSpec } from "../lib/spec-validate"
 
 const SECTION = z.enum([
@@ -67,8 +67,7 @@ const def = tool({
       const blockers = modelBlockerList(model)
       if (blockers.length > 0) return toolFail("E_MODEL_UNUSABLE", "本次 run 固定的本体清单未通过装载断言", { blockers })
 
-      const specPath = specPathOfRun(root, state)
-      const existing = readSpecFile(specPath)
+      const existing = readSpec(root, state.runId)
       if (args.expectedSpecHash && existing) {
         const currentHash = computeSpecHash(existing)
         if (currentHash !== args.expectedSpecHash) {
@@ -135,10 +134,14 @@ const def = tool({
       const finalHash = computeSpecHash(spec)
       spec.trace.specHash = finalHash
 
-      writeSpecFile(specPath, spec)
+      const specRef = writeSpecArtifact(root, state.runId, spec, "req-spec-write")
+      if (!specRef) {
+        return toolFail("E_RUNSTORE_UNAVAILABLE", "spec 写入 SQLite 失败（runstore 不可用）；本次未生成新版本")
+      }
       updateRun(root, state.runId, (next) => {
         next.spec = {
-          path: specPath,
+          artifactId: specRef.artifactId,
+          version: specRef.version,
           specId: spec.specId,
           specVersion: spec.specVersion,
           specHash: finalHash,
@@ -146,13 +149,6 @@ const def = tool({
         }
       })
       try {
-        insertArtifact(root, {
-          runId: state.runId,
-          producer: "req-spec-write",
-          kind: "spec",
-          name: "requirement-spec.json",
-          content: JSON.stringify(spec, null, 2),
-        })
         insertRunEvent(root, {
           runId: state.runId,
           kit: "req-doc",
@@ -163,15 +159,18 @@ const def = tool({
             section: args.section,
             specVersion: spec.specVersion,
             specHash: finalHash,
+            artifactId: specRef.artifactId,
+            artifactVersion: specRef.version,
             errors: issues.filter((issue) => issue.severity === "error").length,
           },
         })
       } catch (error) {
-        console.warn(`[req-doc] spec 产物入库失败：${error instanceof Error ? error.message : String(error)}`)
+        console.warn(`[req-doc] spec 事件写入失败：${error instanceof Error ? error.message : String(error)}`)
       }
 
       return toolOk({
-        specPath,
+        specArtifactId: specRef.artifactId,
+        specArtifactVersion: specRef.version,
         specId: spec.specId,
         specVersion: spec.specVersion,
         specHash: finalHash,

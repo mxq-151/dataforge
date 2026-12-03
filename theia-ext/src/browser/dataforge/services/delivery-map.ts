@@ -1,10 +1,11 @@
 /**
- * 交付映射查看器：只读解析 req-doc 的 handoff.json（v3 为主，兼容 v2）与 delivery-map.json。
+ * 交付映射查看器：中间产物只存 SQLite，数据统一由后端控制端口读取。
  *
- * 数据来源固定为机器级 procs 的 req-doc/handoff.json：v3 读
- * `requirement.deliveryMapPath` / `requirement.businessName`；v2 读按域指针。
- * 不扫描 requirement-docs/，也不猜任何路径。
+ * `loadDeliveryMapFromStore` 调 `/run/delivery-map`（后端 node:sqlite 读 procs.db）；
+ * 下方文件版解析仅保留给旧测试/历史 v2 数据，不再被 UI 使用。
  */
+import { controlFetch } from './control-client';
+
 export interface DeliveryMapDirEntry {
   name: string;
   isDirectory: boolean;
@@ -180,6 +181,21 @@ function domainView(
     ...(message ? { message } : {}),
     metrics
   };
+}
+
+/** 从后端 SQLite 产物读取交付映射（UI 唯一入口）。 */
+export async function loadDeliveryMapFromStore(input: {
+  projectRoot: string;
+  projectCode?: string;
+}): Promise<DeliveryMapView> {
+  const res = await controlFetch('/run/delivery-map', {
+    method: 'POST',
+    body: JSON.stringify({ projectRoot: input.projectRoot, projectCode: input.projectCode })
+  });
+  if (!res.ok) {
+    throw new Error(`读取交付映射失败（HTTP ${res.status}）`);
+  }
+  return (await res.json()) as DeliveryMapView;
 }
 
 export async function loadDeliveryMapView(input: {

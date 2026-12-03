@@ -19,7 +19,6 @@ import { nowIso } from "./io"
 import { procsRoot } from "./procs"
 
 export const RUNSTORE_SCHEMA_VERSION = 2
-const INLINE_LIMIT_BYTES = 64 * 1024
 
 const DEFAULT_KITS = "req-doc,qa"
 
@@ -723,21 +722,9 @@ export function insertExchange(root: string, input: ExchangeInput): { id: number
   if (!store) return null
   const payloadText = input.payload === undefined ? null : JSON.stringify(input.payload, null, 2)
   const payloadBytes = payloadText === null ? 0 : Buffer.byteLength(payloadText, "utf8")
-  let content: string | null = payloadText
-  let blobPath: string | null = null
-  if (payloadText !== null && payloadBytes > INLINE_LIMIT_BYTES) {
-    const hash = sha1(payloadText)
-    try {
-      const dir = path.join(store.blobDir, hash.slice(0, 2))
-      fs.mkdirSync(dir, { recursive: true })
-      const file = path.join(dir, hash)
-      if (!fs.existsSync(file)) fs.writeFileSync(file, payloadText, "utf8")
-      blobPath = file
-      content = null
-    } catch (error) {
-      warnOnce(`blob 写入失败，降级 inline：${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
+  // 单写 SQLite：exchange payload 一律内联，不再落 blobs/<hash> 外置文件。
+  const content: string | null = payloadText
+  const blobPath: string | null = null
   const result = store.db
     .prepare(
       `INSERT INTO exchanges (run_id, invocation_id, kind, from_agent, to_agent, status, summary,
@@ -853,6 +840,9 @@ export function insertArtifact(root: string, input: ArtifactInput): ArtifactReco
   const prev = prevRow as { id: number; version: number } | undefined
   const version = (prev?.version ?? 0) + 1
 
+  // 单写 SQLite：产物内容一律内联在 artifacts.content，不再落 blobs/<hash> 外置文件。
+  // 大 JSON（context-view/delivery-map/spec）直接以 TEXT 存储，避免「DB 主存 + 文件快照」
+  // 的读放大与第二份事实源。
   let storage: "inline" | "blob" | "fs" = "inline"
   let content: string | null = null
   let blobPath: string | null = null
@@ -871,19 +861,7 @@ export function insertArtifact(root: string, input: ArtifactInput): ArtifactReco
   } else if (input.content !== undefined && input.content !== null) {
     bytes = Buffer.byteLength(input.content, "utf8")
     hash = sha1(input.content)
-    if (bytes > INLINE_LIMIT_BYTES) {
-      try {
-        const dir = path.join(store.blobDir, hash.slice(0, 2))
-        fs.mkdirSync(dir, { recursive: true })
-        const file = path.join(dir, hash)
-        if (!fs.existsSync(file)) fs.writeFileSync(file, input.content, "utf8")
-        blobPath = file
-        storage = "blob"
-      } catch (error) {
-        warnOnce(`blob 写入失败，降级 inline：${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
-    if (storage !== "blob") content = input.content
+    content = input.content
   } else {
     hash = sha1("")
   }
@@ -1000,6 +978,46 @@ export function readArtifactContent(root: string, artifact: ArtifactRow): string
     }
   }
   return null
+}
+
+/** 按主键读产物（req-artifact 深链用）。 */
+export function getArtifactById(root: string, id: number): ArtifactRow | null {
+  const store = openStore(root)
+  if (!store) return null
+  const row = store.db.prepare("SELECT * FROM artifacts WHERE id = ?").get(id) as Record<string, unknown> | undefined
+  return row ? rowToArtifact(row) : null
+}
+
+/**
+ * 跨 run 找某类产物的最新版（handoff 发现用：不依赖文件路径）。
+ * name 传 undefined 表示不限名；传 null 精确匹配无名产物。
+ */
+export function findLatestArtifact(root: string, kind: string, name?: string | null, kit?: string): ArtifactRow | null {
+  const store = openStore(root)
+  if (!store) return null
+  const nameFilter = name === undefined ? "" : " AND a.name IS ? "
+  const params: Array<string | null> = name === undefined ? [kind] : [kind, name]
+  let sql = `SELECT a.* FROM artifacts a`
+  if (kit) {
+    sql += ` JOIN runs r ON r.run_id = a.run_id AND r.kit = ?`
+    params.unshift(kit)
+  }
+  sql += ` WHERE a.kind = ? ${nameFilter} ORDER BY a.created_at DESC, a.id DESC LIMIT 1`
+  const row = store.db.prepare(sql).get(...params) as Record<string, unknown> | undefined
+  return row ? rowToArtifact(row) : null
+}
+
+/** 读最新版产物文本；不存在返回 null。 */
+export function readLatestArtifactText(
+  root: string,
+  runId: string,
+  kind: string,
+  name?: string | null,
+): { artifact: ArtifactRow; text: string } | null {
+  const artifact = getLatestArtifact(root, runId, kind, name)
+  if (!artifact) return null
+  const text = readArtifactContent(root, artifact)
+  return text === null ? null : { artifact, text }
 }
 
 // ── usage_messages ───────────────────────────────────────────────────────

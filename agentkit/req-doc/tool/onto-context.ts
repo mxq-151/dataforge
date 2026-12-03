@@ -1,22 +1,20 @@
 /**
  * S1：取本次 run 的写作上下文（库表/指标/业务域/业务实体/业务关系/血缘/术语/清洗/任务 + gaps）。
- * 只读清单装载，证据落到 run 的 evidence 目录。
+ * 只读清单装载；完整视图只入 SQLite（kind=context-view），不再落 evidence/context.json。
  */
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
-import path from "node:path"
-import { writeJsonAtomic } from "../../shared/lib/io"
 import { insertArtifact } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { modelSummary } from "../lib/assets-load"
 import { modelBlockerList, modelWarningList, loadFromRun } from "../lib/access"
 import { buildDocView, summarizeDocView, type DocView } from "../lib/model"
-import { evidenceDir, readRun } from "../lib/run"
+import { readRun } from "../lib/run"
 
 const def = tool({
   description:
-    "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标/维度/场景/业务实体与关系/血缘/目标/质量/交付/验收名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
+    "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标/维度/场景/业务实体与关系/血缘/目标/质量/交付/验收名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时用 req-artifact({ kind: \"context-view\" }) 取完整视图）。同时返回 run 元数据：doc.docPath/deliveryArtifactId/revision/renderedAt（尚未渲染时为 null）——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
   args: {
     runId: z.string().min(1).describe("onto-retrieve 返回的 runId"),
     detail: z
@@ -39,34 +37,32 @@ const def = tool({
         })
       }
       const view: DocView = buildDocView(model, state.doc?.dir ?? safeDirName(state.businessName))
-      const evidencePath = path.join(evidenceDir(root, state.runId), "context.json")
       const evidencePayload = {
         at: new Date().toISOString(),
         model: modelSummary(model),
         view,
       }
-      writeJsonAtomic(evidencePath, evidencePayload)
-      try {
-        insertArtifact(root, {
-          runId: state.runId,
-          producer: "onto-context",
-          kind: "context-view",
-          name: "context.json",
-          content: JSON.stringify(evidencePayload, null, 2),
-        })
-      } catch (error) {
-        console.warn(`[req-doc] context-view 产物入库失败：${error instanceof Error ? error.message : String(error)}`)
+      const contextArtifact = insertArtifact(root, {
+        runId: state.runId,
+        producer: "onto-context",
+        kind: "context-view",
+        name: "context.json",
+        content: JSON.stringify(evidencePayload, null, 2),
+      })
+      if (!contextArtifact) {
+        return toolFail("E_RUNSTORE_UNAVAILABLE", "写作上下文写入 SQLite 失败；请检查 runstore")
       }
 
       const full = args.detail === "full"
       return toolOk(
         {
           runId: state.runId,
-          evidencePath,
+          contextArtifactId: contextArtifact.id,
+          contextArtifactVersion: contextArtifact.version,
           detail: full ? "full" : "summary",
           note: full
             ? undefined
-            : "精简返回：表字段/指标口径/任务拓扑不在内；表与指标清单最多列 30 条（tablesTotal/metricsTotal 为总数）。明细来源：骨架底稿（req-render 产物已含全部表格）、evidencePath（完整 JSON）、onto-graph-check 抽查；确需整份视图传 detail:'full'。",
+            : "精简返回：表字段/指标口径/任务拓扑不在内；表与指标清单最多列 30 条（tablesTotal/metricsTotal 为总数）。明细来源：骨架底稿（req-render 产物已含全部表格）、req-artifact({ kind: \"context-view\" })、onto-graph-check 抽查；确需整份视图传 detail:'full'。",
           model: {
             contentHash: model.contentHash ?? null,
             publishedAt: model.publishedAt ?? null,
@@ -74,7 +70,7 @@ const def = tool({
             truncated: model.truncated,
           },
           // 检索口径（S0 落盘、重载回挂）：写手需要知道「这些资源为什么被选中」，
-          // 审查员需要按命中/降级状态判断是否要转述缺口。完整证据在 evidencePath。
+          // 审查员需要按命中/降级状态判断是否要转述缺口。完整证据用 req-artifact 取。
           retrieval: model.retrieval
             ? {
                 status: model.retrieval.status,
@@ -86,7 +82,7 @@ const def = tool({
                 relaxed: model.retrieval.relaxed,
                 stale: model.retrieval.stale,
                 truncated: model.retrieval.truncated,
-                // 只给 5 条：摘要档要留在 8KB 收窄线内，完整证据在 evidencePath。
+                // 只给 5 条：摘要档要留在 8KB 收窄线内，完整证据用 req-artifact 取。
                 top: model.retrieval.items.slice(0, 5).map((item) => ({
                   kind: item.kind,
                   assetId: item.assetId,
@@ -99,7 +95,8 @@ const def = tool({
             ? {
                 dir: state.doc.dir,
                 docPath: state.doc.docPath,
-                deliveryPath: state.doc.deliveryPath,
+                deliveryArtifactId: state.doc.deliveryArtifactId ?? null,
+                deliveryArtifactVersion: state.doc.deliveryArtifactVersion ?? null,
                 revision: state.doc.revision,
                 renderedAt: state.doc.renderedAt,
               }

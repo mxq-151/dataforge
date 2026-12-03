@@ -49,7 +49,8 @@ const TOOL_ARGS: Record<string, readonly string[]> = {
   "onto-retrieve": ["businessName", "requirement", "keywords", "keyword", "cluster", "database"],
   "onto-overview": ["entityType", "limit"],
   "onto-context": ["runId", "detail"],
-  "req-render": ["runId", "dryRun"],
+  "req-render": ["runId", "dryRun", "scope"],
+  "req-artifact": ["runId", "kind", "name", "version", "artifactId", "offset", "limit"],
   "req-align": ["runId", "section", "items", "strict"],
   "req-spec-write": ["runId", "section", "payload", "mode", "expectedSpecHash"],
   "req-validate": ["runId", "checkGraph", "checkReasoning", "strict"],
@@ -96,7 +97,7 @@ const TOOL_ARGS: Record<string, readonly string[]> = {
   "qa-validate": ["runId", "sql", "maxRows"],
   "qa-run": ["runId", "sql", "maxRows", "timeoutMs", "autoRetry"],
   "qa-answer": ["runId", "includeRows"],
-  "dw-intake": ["handoffPath", "runId", "allowPartial", "expectedSpecHash"],
+  "dw-intake": ["reqRunId", "handoffArtifactId", "allowPartial", "expectedSpecHash"],
   "dw-context": ["runId", "detail", "entityTypes"],
   "dw-align": ["runId", "items", "strict", "resolveJoins"],
   "dw-model": ["runId", "layerPlan", "targetEngine", "namingPolicy", "grainDecisions"],
@@ -174,10 +175,19 @@ export function isReadForbidden(root: string, target: string): boolean {
  * 套件实现不是契约来源：模型读 `tool/chunks/*.js` 反编译字段与枚举，
  * 既烧 token（实测 23 轮 / 179 秒）又会得到与提示词不一致的第二套契约。
  * 这里只挡读，写由 writeViolation 单独判；路径可能是 ~、绝对路径或工作区相对的 .opencode。
+ *
+ * req-20261203-123655 教训：模型在 req-align issues 被截断后，用 shell 的 sed/grep
+ * 直接读了开发仓库的 `agentkit/req-doc/lib/*.ts`（约 20 轮 bash）反推 schema——
+ * built 产物（resources/<kit>）与源码目录（agentkit/）同属「套件实现」，一并拦截。
+ *
+ * 路径段边界用 `[^\w.-]` 而不是 `^|\/`：shell 命令里常见 `cd agentkit && sed ...`、
+ * `--path=agentkit/...` 这类相对/等号拼接写法，只有前缀是 `/` 才匹配会漏拦。
  */
 const KIT_SOURCE_RES = [
-  /(?:^|\/)\.dataforge\/agents(?![\w.-])/,
-  /(?:^|\/)\.opencode\/(?:tool|plugin|chunks)(?![\w.-])/,
+  /(?:^|[^\w.-])\.dataforge\/agents(?![\w.-])/,
+  /(?:^|[^\w.-])\.opencode\/(?:tool|plugin|chunks)(?![\w.-])/,
+  /(?:^|[^\w.-])resources\/(?:docagent|dwagent|diagagent|analysisagent|qaagent|entityagent|ontologyagent)(?![\w.-])/,
+  /(?:^|[^\w.-])agentkit(?![\w.-])(?:\/(?:req-doc|dw-dev|task-diag|data-analysis|qa|shared|entity-extract|ontology-modeler)(?:\/|$))?/,
 ]
 
 export function isKitSourceForbidden(value: string): boolean {

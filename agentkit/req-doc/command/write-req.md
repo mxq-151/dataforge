@@ -39,7 +39,7 @@ $ARGUMENTS
 
 ## 汇报
 
-- 结论 + 审查轮次 + 绝对路径（docPath、deliveryPath、handoffPath）。
+- 结论 + 审查轮次 + 文档路径（docPath）与 SQLite 产物 id（deliveryArtifactId、handoffArtifactId）。
 - 清单指纹（contentHash）与装载范围/截断、遗留 warning。**不输出发布版号**。
 - **不输出推送交接/推送提示**：汇报中不出现「推送」「创建需求」「给回需求 id」等内容；用户主动问起时再说明（见执行第 6 步）。
 - 绝不宣称超出装载 issues 与审查结论的校验范围。

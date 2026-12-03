@@ -1,5 +1,6 @@
 /** G5 四向一致性：需求 ↔ 设计 ↔ 代码 ↔ 本体。 */
 import fs from "node:fs"
+import { loadRunSpec } from "../lib/handoff"
 import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
@@ -31,11 +32,9 @@ const def = tool({
       const run = readRun(root, args.runId)
       if (!run) return toolFail(DW_ERROR.RUN_NOT_FOUND, `未找到 run：${args.runId}`)
       if (!run.contract) return toolFail(DW_ERROR.INVALID_REQUEST, "run 缺少 contract")
-      let spec: RequirementSpec
-      try {
-        spec = JSON.parse(fs.readFileSync(run.requirement.specPath, "utf8")) as RequirementSpec
-      } catch (error) {
-        return toolFail(DW_ERROR.HANDOFF_SPEC_MISSING, `读取 spec 失败：${error instanceof Error ? error.message : String(error)}`)
+      const spec: RequirementSpec | null = loadRunSpec(root, run.sourceRunId, run.requirement.specArtifactId, run.requirement.specPath)
+      if (!spec) {
+        return toolFail(DW_ERROR.HANDOFF_SPEC_MISSING, "读取 req-doc spec 产物失败（SQLite kind=spec）；请重跑 req-doc")
       }
 
       const domain = run.requirement.domainCodes[0] ?? run.requirement.businessName

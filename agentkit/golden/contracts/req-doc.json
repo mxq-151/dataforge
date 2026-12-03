@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "kit": {
-    "kitVersion": "4.0.0",
+    "kitVersion": "4.1.0",
     "tools": [
       {
         "name": "onto-context",
-        "description": "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标/维度/场景/业务实体与关系/血缘/目标/质量/交付/验收名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时读 evidencePath）。同时返回 run 元数据：doc.docPath/deliveryPath/revision/renderedAt（尚未渲染时为 null）——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
+        "description": "S1：读取本次 run 的本体写作上下文（单文档）。默认返回精简清单（表/指标/维度/场景/业务实体与关系/血缘/目标/质量/交付/验收名单 + counts/gaps/blockingGaps，不含字段明细）；detail:'full' 返回整份视图（含表字段/PK/FK、指标口径，大清单会被收窄成截断提示，此时用 req-artifact({ kind: \"context-view\" }) 取完整视图）。同时返回 run 元数据：doc.docPath/deliveryArtifactId/revision/renderedAt（尚未渲染时为 null）——需要 docPath 或状态修订时从这里取，不必读 run.json。只读，不生成文档。",
         "args": [
           "runId",
           "detail"
@@ -13,10 +13,11 @@
         "returns": [
           "blockers",
           "code",
+          "contextArtifactId",
+          "contextArtifactVersion",
           "counts",
           "detail",
           "doc",
-          "evidencePath",
           "message",
           "model",
           "note",
@@ -83,7 +84,8 @@
           "cached",
           "code",
           "counts",
-          "evidencePath",
+          "evidenceArtifactId",
+          "evidenceArtifactVersion",
           "expected",
           "gaps",
           "inferences",
@@ -116,7 +118,8 @@
           "databases",
           "dirName",
           "domainCodes",
-          "evidencePath",
+          "evidenceArtifactId",
+          "evidenceArtifactVersion",
           "issues",
           "loadedTables",
           "message",
@@ -131,7 +134,7 @@
       },
       {
         "name": "req-align",
-        "description": "S2：把候选条目与本体资产对齐（指标口径原文/来源字段/单位/timeBinding/枚举，清洗 phase/action/目标字段，质检 ruleType/目标/补救，时效 refresh/分区/依赖任务），并调用 semantic/context、business-schema、reasoning/infer（constraint-closure/relation-path/value-resolution/metric-lineage）与 graph/query 做语义校验。返回每条目的 validation 与 pass/warn/block/unverified 计数；证据落 evidence/alignment.json 与 reasoning-*.json。",
+        "description": "S2：把候选条目与本体资产对齐（指标口径原文/来源字段/单位/timeBinding/枚举，清洗 phase/action/目标字段，质检 ruleType/目标/补救，时效 refresh/分区/依赖任务），并调用 semantic/context、business-schema、reasoning/infer（constraint-closure/relation-path/value-resolution/metric-lineage）与 graph/query 做语义校验。返回每条目的 validation 与 pass/warn/block/unverified 计数；对齐与推理证据只入 SQLite（kind=alignment / reasoning-evidence），返回 artifact id。",
         "args": [
           "runId",
           "section",
@@ -139,9 +142,10 @@
           "strict"
         ],
         "returns": [
+          "alignmentArtifactId",
+          "alignmentArtifactVersion",
           "code",
-          "evidence",
-          "evidencePath",
+          "evidenceArtifactIds",
           "gaps",
           "graph",
           "issues",
@@ -156,8 +160,41 @@
         ]
       },
       {
+        "name": "req-artifact",
+        "description": "X：读取本次 run 的 SQLite 产物（kind 如 context-view/model-evidence/alignment/reasoning-evidence/spec/review/review-report/delivery-map/handoff/push-receipt/doc-version）。按 kind+name 取最新版，或传 version/artifactId 精确定位；内容按 offset/limit 切片返回（默认 6KB，上限 12KB），大产物请分批读。不再有 evidence/reviews/*.json 等文件路径。",
+        "args": [
+          "runId",
+          "kind",
+          "name",
+          "version",
+          "artifactId",
+          "offset",
+          "limit"
+        ],
+        "returns": [
+          "artifactId",
+          "bytes",
+          "code",
+          "content",
+          "contentHash",
+          "hint",
+          "kind",
+          "message",
+          "name",
+          "nextOffset",
+          "offset",
+          "ok",
+          "returnedChars",
+          "runId",
+          "storage",
+          "totalChars",
+          "truncated",
+          "version"
+        ]
+      },
+      {
         "name": "req-finalize",
-        "description": "S6：生成 handoff.json v3（specHash/docHash/contentHash、覆盖度、readiness=ready/partial/blocked、proposals[] 状态快照）。spec/doc 缺失或哈希不可复算会阻断；req-validate 的 error 可用 force=true 放行并写入 residualIssues；阻断级待确认问题永不放行。",
+        "description": "S6：生成 handoff v3 到 SQLite（kind=handoff，specHash/docHash/contentHash、覆盖度、readiness=ready/partial/blocked、proposals[] 状态快照）。spec/doc 缺失或哈希不可复算会阻断；req-validate 的 error 可用 force=true 放行并写入 residualIssues；阻断级待确认问题永不放行。",
         "args": [
           "runId",
           "allowPartial",
@@ -167,13 +204,15 @@
           "blockers",
           "code",
           "coverage",
-          "deliveryPath",
+          "deliveryArtifactId",
+          "deliveryArtifactVersion",
           "docHash",
           "docPath",
           "errors",
           "forced",
+          "handoffArtifactId",
+          "handoffArtifactVersion",
           "handoffId",
-          "handoffPath",
           "message",
           "next",
           "ok",
@@ -181,14 +220,15 @@
           "readiness",
           "residualIssues",
           "runId",
+          "specArtifactId",
+          "specArtifactVersion",
           "specHash",
-          "specPath",
           "warnings"
         ]
       },
       {
         "name": "req-push",
-        "description": "S7：把需求文档与直推提案上报到 POST /ontology/v2/requirements（用户显式确认后才可调用）。confirm 必须为 true；pushMode=document 只推文档，document+proposals（默认）同时推 metric/cleaning/governance 三通道提案。回执写 evidence/push-receipt.json，并按通道结果回填 handoff.proposals[] 状态（not-pushed→pushed→approval-pending→published，只前进）。",
+        "description": "S7：把需求文档与直推提案上报到 POST /ontology/v2/requirements（用户显式确认后才可调用）。confirm 必须为 true；pushMode=document 只推文档，document+proposals（默认）同时推 metric/cleaning/governance 三通道提案。回执写 SQLite（kind=push-receipt），并按通道结果回填 handoff.proposals[] 状态（not-pushed→pushed→approval-pending→published，只前进）。",
         "args": [
           "runId",
           "confirm",
@@ -200,11 +240,12 @@
         "returns": [
           "code",
           "directOutcome",
+          "handoffArtifactId",
           "message",
           "next",
           "ok",
           "proposals",
-          "receiptPath",
+          "pushReceiptArtifactId",
           "requirementId",
           "status",
           "warnings"
@@ -212,30 +253,38 @@
       },
       {
         "name": "req-render",
-        "description": "S2：渲染本次 run 的 9 章需求文档底稿（单文档）与交付映射（delivery-map.json）。存在 requirement-spec.json 时按 spec 投影表格（保证逐行零漂移），否则回退旧的本体视图渲染；装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更并保留历史归档。",
+        "description": "S2：渲染本次 run 的 9 章需求文档底稿（单文档），交付映射写 SQLite 产物（kind=delivery-map）。存在 spec 时按 spec 投影表格（保证逐行零漂移），否则回退旧的本体视图渲染；装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更并以 doc-version 产物保留历史。scope=header：repair 后 spec 变更（版本/哈希）时只同步文档头与交付映射的 spec 块，不覆盖写手正文——写审循环收尾必调，避免 E_SPEC_HASH_DRIFT。",
         "args": [
           "runId",
-          "dryRun"
+          "dryRun",
+          "scope"
         ],
         "returns": [
-          "archivedPath",
+          "archivedArtifactId",
           "blockers",
           "blockingGaps",
           "bytes",
           "changedChapters",
           "chapters",
           "code",
-          "deliveryPath",
+          "deliveryArtifactId",
+          "deliveryArtifactVersion",
           "dirName",
           "docPath",
           "dryRun",
           "gaps",
+          "headerSynced",
           "message",
           "model",
+          "note",
           "ok",
           "revision",
           "runId",
+          "specArtifactId",
+          "specArtifactVersion",
           "specDriven",
+          "specHash",
+          "specVersion",
           "unchanged",
           "warnings"
         ]
@@ -260,16 +309,17 @@
           "issues",
           "message",
           "ok",
+          "specArtifactId",
+          "specArtifactVersion",
           "specHash",
           "specId",
-          "specPath",
           "specVersion",
           "warnings"
         ]
       },
       {
         "name": "req-validate",
-        "description": "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章阻断计数/编号复用/产出双声明），可选只读图校验与后端推理闭合校验（checkReasoning，建议性、按 run 固定发布版执行）。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
+        "description": "S4：结构审查（重算本体模型视图，检查文档/交付映射产物缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章阻断计数/编号复用/产出双声明/分组计数一致性）+ spec 指纹漂移（文档头与交付映射的 specVersion/specHash 落后于 spec），可选只读图校验与后端推理闭合校验（checkReasoning，建议性、按 run 固定发布版执行）。审查明细写 SQLite（kind=review / review-report）；返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单用 req-artifact 读取。",
         "args": [
           "runId",
           "checkGraph",
@@ -287,8 +337,10 @@
           "ok",
           "pass",
           "reasoning",
-          "reportPath",
-          "reviewJsonPath",
+          "reviewArtifactId",
+          "reviewArtifactVersion",
+          "reviewReportArtifactId",
+          "reviewReportArtifactVersion",
           "runId",
           "warningGroups",
           "warnings",
@@ -298,17 +350,7 @@
     ],
     "statePaths": [
       "index.json",
-      "req-doc/handoff.json",
-      "requirement-docs/{dirName}/requirement-spec.json",
-      "requirement-docs/{dirName}/{dirName}_开发需求.md",
-      "runs/<runId>/req-doc/evidence/alignment.json",
-      "runs/<runId>/req-doc/evidence/push-receipt.json",
-      "runs/<runId>/req-doc/evidence/reasoning-{intent}.json",
-      "runs/<runId>/req-doc/outputs/domains/{dirName}/delivery-map.json",
-      "runs/<runId>/req-doc/outputs/handoff-history/{handoffId}.json",
-      "runs/<runId>/req-doc/outputs/history/{dirName}/{timestamp}.md",
-      "runs/<runId>/req-doc/reviews/review-report.md",
-      "runs/<runId>/req-doc/reviews/review.json"
+      "requirement-docs/{dirName}/{dirName}_开发需求.md"
     ]
   }
 }

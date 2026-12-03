@@ -13,7 +13,8 @@
  * - E_XREF_RANGE（warning）：范围引用（P1—P6）展开后存在未定义编号；
  * - E_CHAPTER_NAMED_REF（warning）：第 N 章「XXX」的名称在第 N 章标题中找不到；
  * - E_ID_COLLISION（warning）：同一编号在 ≥2 张表的首列定义（语义可能冲突，如优先级 P1 vs 标签 P1）；
- * - E_OUTPUT_DUP（warning）：同一编号在 ≥2 个表格行被「产出」声明（排除「不含/未」否定）。
+ * - E_OUTPUT_DUP（warning）：同一编号在 ≥2 个表格行被「产出」声明（排除「不含/未」否定）；
+ * - E_GROUP_COUNT_MISMATCH（error）：「分为 N 组」的穷举声称与同段实际枚举的「××组」数不符。
  *
  * 纯函数：同样输入必得同样输出。形态校准基于 req-20261127-012402-iusu 实测文档
  * （表格首列编号定义、`S1` 场景与 `S-1` 问题同前缀异形态、`T-1` 时效语义等）。
@@ -328,6 +329,54 @@ export function lintDocBody(markdown: string): DocLintFinding[] {
       severity: "warning",
       message: `同一编号被多个表格行声明「产出」，下游无法判断唯一产出方：${dupOutputs.slice(0, 8).join("；")}。`,
       anchors: dupOutputs.slice(0, 8),
+    })
+  }
+
+  // ── R8：分组计数句 vs 同段实际枚举的「…组」（error）────────────────
+  // 「第 7 章的 10 条规则按类型分为五组。唯一性组…非空组…」——分组叙事跨句展开，
+  // 审查员靠数数发现不一致（round2 E_DOC_COUNT_MISMATCH 实例）；这里机械化：
+  // 同一段落内既出现「N 组」的显式计数，又出现 ≥2 个不同的「××组」名称时逐段核对。
+  const CN_NUM: Record<string, number> = {
+    一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10,
+  }
+  const parseCnCount = (raw: string): number | null => {
+    if (/^\d+$/.test(raw)) return Number(raw)
+    return CN_NUM[raw] ?? null
+  }
+  const paragraphs = body.split(/\n{2,}/)
+  const groupMismatches: string[] = []
+  for (const paragraph of paragraphs) {
+    // 只针对「分为/分成/拆为/划分成 N 组」这类穷举式声称；「共 N 组」可能是子集表述，不判。
+    if (!/(分为|分成|拆为|划分成)/.test(paragraph)) continue
+    const groupNames = new Set<string>()
+    for (const match of paragraph.matchAll(/([\u4e00-\u9fa5A-Za-z][\u4e00-\u9fa5A-Za-z0-9]{0,7})组/g)) {
+      // 排除动词性搭配（分组/成组/编组）、数量泛称（五个组/五组），
+      // 以及把计数短语本身当组名的回吸（「按类型分为五组」→ 名字含「分为」）。
+      const name = match[1]
+      if (!name || /(分为|分成|拆为|划分成)/.test(name)) continue
+      if (/^[分编成]$/.test(name) || /^([一二两三四五六七八九十\d]+)(个|多|余|大|类|主要|以上)?$/.test(name)) continue
+      // 「**规则分组与阈值**」会把动词搭配「分组」回吸成组名（实测文档第 184 行），
+      // 名字以「分」结尾的 token 一律按「××分组」处理，不计入枚举数。
+      if (name.endsWith("分")) continue
+      groupNames.add(`${name}组`)
+    }
+    if (groupNames.size < 2) continue
+    for (const countMatch of paragraph.matchAll(/(?:分为|分成|拆为|划分成)\s*([一二两三四五六七八九十\d]+)\s*组/g)) {
+      const claimed = parseCnCount(countMatch[1])
+      if (claimed === null) continue
+      if (claimed !== groupNames.size) {
+        groupMismatches.push(
+          `声称 ${countMatch[1]} 组，同段实际枚举 ${groupNames.size} 组（${[...groupNames].slice(0, 8).join("、")}）`,
+        )
+      }
+    }
+  }
+  if (groupMismatches.length > 0) {
+    findings.push({
+      code: "E_GROUP_COUNT_MISMATCH",
+      severity: "error",
+      message: `分组计数句与同段枚举的组数不一致：${groupMismatches[0]}。`,
+      anchors: ["分组计数"],
     })
   }
 

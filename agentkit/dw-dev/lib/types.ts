@@ -57,10 +57,16 @@ export type HandoffV3 = {
   requirement: {
     specId: string
     specVersion: number
-    specPath: string
+    /** req-doc spec 产物指针（SQLite）。旧 handoff 仍可能只带 specPath，读取时兼容。 */
+    specArtifactId?: number
+    specArtifactVersion?: number
+    specPath?: string
     specHash: string
     docPath: string
     docHash: string
+    /** req-doc 交付映射产物指针（SQLite）。 */
+    deliveryArtifactId?: number
+    deliveryArtifactVersion?: number
     deliveryMapPath?: string
     businessName?: string
     domainCodes?: string[]
@@ -408,7 +414,9 @@ export type DwRunState = {
   requirement: {
     specId: string
     specVersion: number
-    specPath: string
+    specArtifactId?: number
+    specArtifactVersion?: number
+    specPath?: string
     specHash: string
     docPath: string
     docHash: string

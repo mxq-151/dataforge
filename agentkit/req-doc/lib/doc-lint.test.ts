@@ -81,6 +81,36 @@ describe("doc-lint 文档级确定性校验", () => {
     expect(mismatch.message).toContain("阻断 2")
   })
 
+  it("E_GROUP_COUNT_MISMATCH：「分为五组」与同段实际枚举 6 组不符（round2 实测形态）", () => {
+    const paragraph =
+      "本章共 10 条规则，按类型分为五组。唯一性组校验四表主键；非空组校验关键标识；枚举组校验状态取值；值域组校验评分范围；对账组校验金额差异；行数组校验波动幅度。"
+    const doc = `${CLEAN_DOC}\n${paragraph}\n`
+    const findings = lintDocBody(doc)
+    expect(codesOf(findings)).toContain("E_GROUP_COUNT_MISMATCH")
+    const mismatch = findings.find((finding) => finding.code === "E_GROUP_COUNT_MISMATCH")!
+    expect(mismatch.severity).toBe("error")
+    expect(mismatch.message).toContain("五")
+    expect(mismatch.message).toContain("6 组")
+  })
+
+  it("E_GROUP_COUNT_MISMATCH：实测段落「规则分组与阈值」不被回吸成第 7 组（round2 原文）", () => {
+    const paragraph =
+      "**规则分组与阈值**：第 7 章的 10 条规则按类型分为五组。唯一性组 Q-1～Q-4 校验订单、明细、支付、评价四表声明主键，重复率要求为 0；其中 Q-1～Q-3 为 P0，失败即拦截本批加载。非空组 Q-5 校验 `order_id`、`customer_id` 空值率为 0。枚举组 Q-6 校验 `order_status` 只出现八个合法值。值域组 Q-7、Q-8 分别校验 `review_score` 在 1～5、`payment_installments` 在 0～24。对账组 Q-9 校验支付金额与「明细价格 + 运费」的差异率不超过 5%，超出需人工复核并说明代金券与分期利息影响。行数组 Q-10 校验日订单量相对近 7 日均值波动不超过 ±30%。"
+    const findings = lintDocBody(`${CLEAN_DOC}\n${paragraph}\n`)
+    const mismatch = findings.find((finding) => finding.code === "E_GROUP_COUNT_MISMATCH")!
+    expect(mismatch).toBeTruthy()
+    expect(mismatch.message).toContain("五")
+    expect(mismatch.message).toContain("6 组")
+    expect(mismatch.message).not.toContain("规则分组")
+  })
+
+  it("E_GROUP_COUNT_MISMATCH：分组声称与枚举一致时不报；「共 N 组」子集表述不判", () => {
+    const ok = `${CLEAN_DOC}\n本章共 10 条规则，按类型分为六组。唯一性组校验四表主键；非空组校验关键标识；枚举组校验状态取值；值域组校验评分范围；对账组校验金额差异；行数组校验波动幅度。\n`
+    expect(codesOf(lintDocBody(ok))).not.toContain("E_GROUP_COUNT_MISMATCH")
+    const subset = `${CLEAN_DOC}\n全部规则共 6 组，本文重点展开其中 3 组：唯一性组、对账组、行数组。\n`
+    expect(codesOf(lintDocBody(subset))).not.toContain("E_GROUP_COUNT_MISMATCH")
+  })
+
   it("总条目数不一致但阻断数一致时不报（总数交给 spec-doc-lint）", () => {
     const doc = CLEAN_DOC.replace("共 4 条待确认问题，其中阻断 2 条。", "共 27 条待确认问题，其中阻断 2 条。")
     const findings = lintDocBody(doc)

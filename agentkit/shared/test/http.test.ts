@@ -115,4 +115,26 @@ describe("toolOk 收窄", () => {
     expect(parsed.items.length).toBeLessThanOrEqual(5)
     expect(Buffer.byteLength(payload, "utf8")).toBeLessThanOrEqual(8 * 1024)
   })
+
+  it("收缩后仍超限时优先保留 issues 等可行动字段，大明细整体丢弃", () => {
+    // req-20261203-123655：req-align 返回超限后只剩计数摘要，issues 全丢，
+    // 模型只能去读套件源码反推 schema。这里锁定「issues 必须活下来」。
+    const bulk = Object.fromEntries(Array.from({ length: 120 }, (_, index) => [`k${index}`, "x".repeat(120)]))
+    const issues = Array.from({ length: 30 }, (_, index) => ({
+      code: "E_METRIC_FIELD",
+      path: `metrics[${index}].indicatorKind`,
+      expected: "atomic | derived",
+      message: "必填字段缺失",
+    }))
+    const payload = toolOk({ issues, items: bulk })
+    const parsed = JSON.parse(payload)
+    expect(parsed.ok).toBe(true)
+    expect(parsed.truncated).toBe(true)
+    // shrinkStrings 只留 5 条；优先字段版至少保留到 40 条，且字段内容完整
+    expect(parsed.issues.length).toBe(30)
+    expect(parsed.issues[0].expected).toContain("atomic")
+    expect(parsed.items).toBeUndefined()
+    expect(parsed.droppedKeys).toContain("items")
+    expect(Buffer.byteLength(payload, "utf8")).toBeLessThanOrEqual(8 * 1024)
+  })
 })

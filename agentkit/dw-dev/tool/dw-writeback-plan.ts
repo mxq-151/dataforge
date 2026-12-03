@@ -1,5 +1,6 @@
 /** G6 写回计划：分类 create/update/skip/bind-only/defer/deny，W0–W4 只读预检。 */
 import fs from "node:fs"
+import { loadRunSpec } from "../lib/handoff"
 import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
@@ -32,11 +33,9 @@ const def = tool({
       if (!run.contract) return toolFail(DW_ERROR.INVALID_REQUEST, "run 缺少 contract")
       const frozen = mustBeFrozen(run.contract)
       if (frozen) return toolFail(frozen.code, frozen.message)
-      let spec: RequirementSpec
-      try {
-        spec = JSON.parse(fs.readFileSync(run.requirement.specPath, "utf8")) as RequirementSpec
-      } catch (error) {
-        return toolFail(DW_ERROR.HANDOFF_SPEC_MISSING, `读取 spec 失败：${error instanceof Error ? error.message : String(error)}`)
+      const spec: RequirementSpec | null = loadRunSpec(root, run.sourceRunId, run.requirement.specArtifactId, run.requirement.specPath)
+      if (!spec) {
+        return toolFail(DW_ERROR.HANDOFF_SPEC_MISSING, "读取 req-doc spec 产物失败（SQLite kind=spec）；请重跑 req-doc")
       }
 
       const warnings: string[] = []

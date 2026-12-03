@@ -1,5 +1,6 @@
 /** G3 冻结：schema / 覆盖度 / 引用闭合 / ruleId 校验后写 dw-contract.json。 */
 import fs from "node:fs"
+import { loadRunSpec } from "../lib/handoff"
 import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
@@ -40,11 +41,9 @@ const def = tool({
       if (args.expectedContractHash && contract.trace.contractHash && args.expectedContractHash !== contract.trace.contractHash) {
         return toolFail(DW_ERROR.CONTRACT_FROZEN_EDIT, "expectedContractHash 与当前 contractHash 不一致（CAS 失败）")
       }
-      let spec: RequirementSpec
-      try {
-        spec = JSON.parse(fs.readFileSync(run.requirement.specPath, "utf8")) as RequirementSpec
-      } catch (error) {
-        return toolFail(DW_ERROR.HANDOFF_SPEC_MISSING, `读取 spec 失败：${error instanceof Error ? error.message : String(error)}`)
+      const spec: RequirementSpec | null = loadRunSpec(root, run.sourceRunId, run.requirement.specArtifactId, run.requirement.specPath)
+      if (!spec) {
+        return toolFail(DW_ERROR.HANDOFF_SPEC_MISSING, "读取 req-doc spec 产物失败（SQLite kind=spec）；请重跑 req-doc")
       }
 
       const validated = validateContract(contract, spec)

@@ -169,18 +169,17 @@ describe("artifacts", () => {
     expect(v2?.parentId).toBe(v1?.id)
   })
 
-  it("超过 64KB 的正文落 blob，内容寻址可取回", () => {
+  it("超过 64KB 的正文仍内联存 SQLite（不再落 blob 文件）", () => {
     const root = tmpRoot("blob")
     const runId = "req-20260101-000000-aaaa"
     seedRun(root, runId)
     const big = "x".repeat(70 * 1024)
     const artifact = insertArtifact(root, { runId, kind: "skeleton", name: "skeleton.md", content: big })
-    expect(artifact?.storage).toBe("blob")
-    expect(artifact?.blobPath).toBeTruthy()
-    expect(fs.existsSync(artifact?.blobPath ?? "")).toBe(true)
+    expect(artifact?.storage).toBe("inline")
+    expect(artifact?.blobPath).toBeNull()
     expect(artifact?.contentHash).toBe(crypto.createHash("sha1").update(big).digest("hex"))
-    const again = insertArtifact(root, { runId, kind: "skeleton", name: "skeleton2.md", content: big })
-    expect(again?.blobPath).toBe(artifact?.blobPath)
+    const latest = getLatestArtifact(root, runId, "skeleton", "skeleton.md")
+    expect(latest?.content).toBe(big)
   })
 })
 

@@ -4,14 +4,15 @@
  * 本工具只出「骨架底稿」（9 章结构 + 与清单零漂移的表格），业务叙事由 doc-writer 在底稿上补全；
  * 装载有阻断问题时默认拒绝（E_MODEL_UNUSABLE，不可放行）；warning 级告警/截断不拦截——
  * 文档头强制保留未完整提示、告警以 gap 进入第 9 章（旧 allowUngated 已删）。
- * 重复渲染不静默覆盖：有旧文件时先归档到 outputs/history，再逐章报告变更。
+ * 重复渲染不静默覆盖：有旧文件时先归档为 doc-version 产物，再逐章报告变更。
+ *
+ * 2026-12-03 起只写 SQLite：spec / delivery-map / 历史版本都只入 runstore，
+ * 磁盘上只保留用户可见的需求文档 markdown。
  */
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
-import path from "node:path"
-import fs from "node:fs"
-import { nowIso, readText, writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
+import { nowIso, readText, writeTextAtomic } from "../../shared/lib/io"
 import { insertArtifact } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { modelSummary } from "../lib/assets-load"
@@ -19,18 +20,21 @@ import { loadFromRun, modelBlockerList, modelWarningList } from "../lib/access"
 import { buildDeliveryMap, buildDeliveryMapFromSpec } from "../lib/delivery"
 import { buildDocView } from "../lib/model"
 import { renderDocDoc, splitChapters } from "../lib/render"
-import { renderSpecDoc } from "../lib/spec-render"
+import { renderSpecDoc, renderSpecHeader } from "../lib/spec-render"
 import { computeSpecHash } from "../lib/spec"
-import { readSpecFile, specPathOfRun, writeSpecFile } from "../lib/spec-io"
+import { readSpec, writeSpecArtifact } from "../lib/spec-io"
 import { domainDocPath, safeDomainDirName } from "../lib/constants"
-import { deliveryMapPath, outputsDir, readRun, updateRun, type DocRunState } from "../lib/run"
+import { readRun, updateRun, type DocRunState } from "../lib/run"
+
+const DELIVERY_MAP_NAME = "delivery-map.json"
 
 const def = tool({
   description:
-    "S2：渲染本次 run 的 9 章需求文档底稿（单文档）与交付映射（delivery-map.json）。存在 requirement-spec.json 时按 spec 投影表格（保证逐行零漂移），否则回退旧的本体视图渲染；装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更并保留历史归档。",
+    "S2：渲染本次 run 的 9 章需求文档底稿（单文档），交付映射写 SQLite 产物（kind=delivery-map）。存在 spec 时按 spec 投影表格（保证逐行零漂移），否则回退旧的本体视图渲染；装载有告警/截断时不拦截，但文档头与第 9 章会保留未完整提示；重复渲染会报告逐章变更并以 doc-version 产物保留历史。scope=header：repair 后 spec 变更（版本/哈希）时只同步文档头与交付映射的 spec 块，不覆盖写手正文——写审循环收尾必调，避免 E_SPEC_HASH_DRIFT。",
   args: {
     runId: z.string().min(1).describe("onto-retrieve 返回的 runId"),
     dryRun: z.boolean().optional().describe("只预览章节与缺口，不写盘"),
+    scope: z.enum(["full", "header"]).optional().describe("full=整篇重渲染（默认）；header=只同步文档头与交付映射的 spec 版本/哈希"),
   },
   async execute(args, context) {
     try {
@@ -52,19 +56,95 @@ const def = tool({
       const view = buildDocView(model, dirName)
       const generatedAt = nowIso()
       // spec 存在时必须由 spec 渲染：文档表格是事实源的投影，不用本体视图二次解释。
-      const specPath = specPathOfRun(root, state)
-      const spec = readSpecFile(specPath)
+      const spec = readSpec(root, state.runId)
       const resolvedDirName = spec?.requirement?.businessName
         ? safeDomainDirName(spec.requirement.businessName)
         : dirName
-      const specView = spec ? buildDocView(model, resolvedDirName) : view
       const docPath = domainDocPath(root, resolvedDirName)
-      const deliveryPath = deliveryMapPath(root, state.runId, resolvedDirName)
+
+      // ── scope=header：repair 轮改了 spec 后，只同步文档头 + 交付映射的 spec 块 ──
+      // round2 E_SPEC_HASH_DRIFT 教训：spec 升版后文档头/delivery-map 仍是旧值，
+      // 整篇重渲染又会覆盖叙事；这里做最小同步，正文一字不动。
+      if (args.scope === "header") {
+        if (!spec) return toolFail("E_SPEC_REQUIRED", "scope=header 需要 spec 已写入 SQLite")
+        const existingDoc = readText(docPath)
+        if (!existingDoc) {
+          return toolFail("E_DOC_NOT_FOUND", `文档尚未渲染，请先用 scope=full 渲染：${docPath}`, { docPath })
+        }
+        spec.trace.docPath = docPath
+        spec.trace.deliveryMapPath = null
+        spec.trace.generatedAt = generatedAt
+        spec.trace.docHash = null
+        const specHash = computeSpecHash(spec)
+        spec.trace.specHash = specHash
+        const header = renderSpecHeader(spec, { specHash, generatedAt, domainName: resolvedDirName })
+        const bodyStart = existingDoc.search(/^##\s+1\./m)
+        if (bodyStart < 0) {
+          return toolFail("E_DOC_STRUCTURE", "文档缺少「## 1.」章节标题，无法定位正文起点；请改用 scope=full 重渲染", { docPath })
+        }
+        const specView = buildDocView(model, resolvedDirName)
+        const delivery = buildDeliveryMapFromSpec(spec, specView, modelSummary(model))
+
+        if (args.dryRun) {
+          return toolOk({
+            runId: state.runId,
+            dryRun: true,
+            headerSynced: false,
+            docPath,
+            dirName: resolvedDirName,
+            specVersion: spec.specVersion,
+            specHash,
+            note: "dryRun：已算出待同步的文档头与交付映射指纹，未写盘；实际同步请去掉 dryRun。",
+          })
+        }
+
+        const updated = [...header, existingDoc.slice(bodyStart)].join("\n")
+        const specRef = writeSpecArtifact(root, state.runId, spec, "req-render")
+        const deliveryRef = recordDeliveryArtifact(root, state.runId, delivery)
+        if (!specRef || !deliveryRef) {
+          return toolFail("E_RUNSTORE_UNAVAILABLE", "spec/delivery-map 写入 SQLite 失败；本次未同步文档头")
+        }
+        writeTextAtomic(docPath, updated)
+        updateRun(root, state.runId, (next) => {
+          next.doc = mergeDocState(next.doc, {
+            dirName: resolvedDirName,
+            docPath,
+            deliveryArtifactId: deliveryRef.artifactId,
+            deliveryArtifactVersion: deliveryRef.version,
+            view,
+            generatedAt,
+            specHash,
+          })
+          next.spec = {
+            artifactId: specRef.artifactId,
+            version: specRef.version,
+            specId: spec.specId,
+            specVersion: spec.specVersion,
+            specHash,
+            updatedAt: nowIso(),
+          }
+        })
+        return toolOk({
+          runId: state.runId,
+          headerSynced: true,
+          docPath,
+          dirName: resolvedDirName,
+          deliveryArtifactId: deliveryRef.artifactId,
+          deliveryArtifactVersion: deliveryRef.version,
+          specArtifactId: specRef.artifactId,
+          specArtifactVersion: specRef.version,
+          specVersion: spec.specVersion,
+          specHash,
+          note: "文档头与交付映射（SQLite）已同步到当前 spec 版本；正文未改动。",
+        })
+      }
+
+      const specView = spec ? buildDocView(model, resolvedDirName) : view
       let specHash: string | undefined
       if (spec) {
         // 先写入会参与指纹的 trace 路径字段，再算 specHash，保证落盘后可直接复算。
         spec.trace.docPath = docPath
-        spec.trace.deliveryMapPath = deliveryPath
+        spec.trace.deliveryMapPath = null
         spec.trace.generatedAt = generatedAt
         // 文档已重渲染，旧的 docHash 不再代表当前内容；由 finalize 重新计算。
         spec.trace.docHash = null
@@ -93,43 +173,33 @@ const def = tool({
         })
       }
 
-      /** runstore v2：交付映射产物登记（失败只告警；不变更工具返回） */
-      const recordDeliveryMap = (): void => {
-        try {
-          insertArtifact(root, {
-            runId: state.runId,
-            producer: "req-render",
-            kind: "delivery-map",
-            name: deliveryPath,
-            content: JSON.stringify(delivery, null, 2),
-          })
-        } catch (error) {
-          console.warn(`[req-doc] delivery-map 产物入库失败：${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
       const existing = readText(docPath)
       let changedChapters: number[] = [...chapters.keys()]
-      let archivedPath: string | null = null
+      let archivedArtifactId: number | null = null
       if (existing) {
         const before = splitChapters(existing)
         changedChapters = [...chapters.keys()].filter((id) => (before.get(id) ?? "").trim() !== (chapters.get(id) ?? "").trim())
         if (changedChapters.length === 0) {
           // 内容一致：只补交付映射与 run 状态，不重写文档。
-          writeJsonAtomic(deliveryPath, delivery)
-          if (spec) writeSpecFile(specPath, spec)
-          recordDeliveryMap()
+          const specRef = spec ? writeSpecArtifact(root, state.runId, spec, "req-render") : null
+          const deliveryRef = recordDeliveryArtifact(root, state.runId, delivery)
+          if (!deliveryRef || (spec && !specRef)) {
+            return toolFail("E_RUNSTORE_UNAVAILABLE", "交付映射/spec 写入 SQLite 失败；本次未更新 run 状态")
+          }
           updateRun(root, state.runId, (next) => {
             next.doc = mergeDocState(next.doc, {
               dirName: resolvedDirName,
               docPath,
-              deliveryPath,
+              deliveryArtifactId: deliveryRef.artifactId,
+              deliveryArtifactVersion: deliveryRef.version,
               view,
               generatedAt,
               specHash,
             })
-            if (spec) {
+            if (spec && specRef) {
               next.spec = {
-                path: specPath,
+                artifactId: specRef.artifactId,
+                version: specRef.version,
                 specId: spec.specId,
                 specVersion: spec.specVersion,
                 specHash: specHash ?? "",
@@ -141,37 +211,34 @@ const def = tool({
             runId: state.runId,
             unchanged: true,
             docPath,
-            deliveryPath,
             dirName: resolvedDirName,
+            deliveryArtifactId: deliveryRef.artifactId,
+            deliveryArtifactVersion: deliveryRef.version,
+            specArtifactId: specRef?.artifactId ?? null,
+            specArtifactVersion: specRef?.version ?? null,
             specDriven: Boolean(spec),
             gaps: view.gaps.length,
             blockingGaps: view.gaps.filter((gap) => gap.blocking).length,
           })
         }
-        const historyDir = path.join(outputsDir(root, state.runId), "history", resolvedDirName)
-        fs.mkdirSync(historyDir, { recursive: true })
-        archivedPath = path.join(historyDir, `${generatedAt.replace(/[:.]/g, "-")}.md`)
+        // 历史归档：只入 doc-version 产物，不再写 outputs/history/*.md。
         const archivedBodyText = archivedBody(existing, { archivedAt: generatedAt, runId: state.runId })
-        writeTextAtomic(archivedPath, archivedBodyText)
-        // runstore v2：历史归档版本链（按 docPath 全局计版本，头注信息进结构化列不再依赖正文）
-        try {
-          insertArtifact(root, {
-            runId: state.runId,
-            producer: "req-render",
-            kind: "doc-version",
-            name: docPath,
-            content: archivedBodyText,
-          })
-        } catch (error) {
-          console.warn(`[req-doc] doc-version 归档入库失败：${error instanceof Error ? error.message : String(error)}`)
-        }
+        const archived = insertArtifact(root, {
+          runId: state.runId,
+          producer: "req-render",
+          kind: "doc-version",
+          name: docPath,
+          content: archivedBodyText,
+        })
+        archivedArtifactId = archived?.id ?? null
       }
 
-      fs.mkdirSync(path.dirname(docPath), { recursive: true })
+      const specRef = spec ? writeSpecArtifact(root, state.runId, spec, "req-render") : null
+      const deliveryRef = recordDeliveryArtifact(root, state.runId, delivery)
+      if (!deliveryRef || (spec && !specRef)) {
+        return toolFail("E_RUNSTORE_UNAVAILABLE", "spec/delivery-map 写入 SQLite 失败；本次未重写文档")
+      }
       writeTextAtomic(docPath, doc)
-      if (spec) writeSpecFile(specPath, spec)
-      writeJsonAtomic(deliveryPath, delivery)
-      recordDeliveryMap()
 
       const revision = updateRun(root, state.runId, (next) => {
         const previous = next.doc
@@ -179,15 +246,17 @@ const def = tool({
           name: resolvedDirName,
           dir: resolvedDirName,
           docPath,
-          deliveryPath,
+          deliveryArtifactId: deliveryRef.artifactId,
+          deliveryArtifactVersion: deliveryRef.version,
           renderedAt: generatedAt,
           revision: (previous?.revision ?? 0) + 1,
           warnings: view.gaps.map((gap) => gap.code),
           specHash,
         }
-        if (spec) {
+        if (spec && specRef) {
           next.spec = {
-            path: specPath,
+            artifactId: specRef.artifactId,
+            version: specRef.version,
             specId: spec.specId,
             specVersion: spec.specVersion,
             specHash: specHash ?? "",
@@ -199,12 +268,15 @@ const def = tool({
       return toolOk({
         runId: state.runId,
         docPath,
-        deliveryPath,
         dirName: resolvedDirName,
+        deliveryArtifactId: deliveryRef.artifactId,
+        deliveryArtifactVersion: deliveryRef.version,
+        specArtifactId: specRef?.artifactId ?? null,
+        specArtifactVersion: specRef?.version ?? null,
         specDriven: Boolean(spec),
         revision: revision ?? 1,
         changedChapters,
-        archivedPath,
+        archivedArtifactId,
         bytes: Buffer.byteLength(doc, "utf8"),
         gaps: view.gaps,
         model: {
@@ -218,6 +290,22 @@ const def = tool({
     }
   },
 })
+
+/** 交付映射只入 SQLite；写失败时返回 null，由调用方转 E_RUNSTORE_UNAVAILABLE。 */
+function recordDeliveryArtifact(
+  root: string,
+  runId: string,
+  delivery: Record<string, unknown>,
+): { artifactId: number; version: number } | null {
+  const record = insertArtifact(root, {
+    runId,
+    producer: "req-render",
+    kind: "delivery-map",
+    name: DELIVERY_MAP_NAME,
+    content: JSON.stringify(delivery, null, 2),
+  })
+  return record ? { artifactId: record.id, version: record.version } : null
+}
 
 function dirNameOf(businessName: string): string {
   const cleaned = String(businessName ?? "")
@@ -247,7 +335,8 @@ function mergeDocState(
   input: {
     dirName: string
     docPath: string
-    deliveryPath: string
+    deliveryArtifactId: number
+    deliveryArtifactVersion: number
     view: { gaps: Array<{ code: string }> }
     generatedAt: string
     specHash?: string
@@ -257,7 +346,8 @@ function mergeDocState(
     name: input.dirName,
     dir: input.dirName,
     docPath: input.docPath,
-    deliveryPath: input.deliveryPath,
+    deliveryArtifactId: input.deliveryArtifactId,
+    deliveryArtifactVersion: input.deliveryArtifactVersion,
     renderedAt: previous?.renderedAt ?? input.generatedAt,
     revision: previous?.revision ?? 1,
     warnings: input.view.gaps.map((gap) => gap.code),

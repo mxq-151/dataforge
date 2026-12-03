@@ -8,12 +8,10 @@
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
-import path from "node:path"
 import { toolFail, toolOk, toolError } from "../../shared/lib/http"
 import { modelSummary, type RetrievalRunSummary } from "../lib/assets-load"
-import { writeJsonAtomic } from "../../shared/lib/io"
 import { insertArtifact } from "../../shared/lib/runstore"
-import { createRun, evidenceDir } from "../lib/run"
+import { createRun } from "../lib/run"
 import { safeDomainDirName } from "../lib/constants"
 import { loadForTool, modelBlockerList, modelWarningList } from "../lib/access"
 
@@ -116,29 +114,27 @@ const def = tool({
           retrieval: model.retrieval,
         },
       })
-      const evidencePath = path.join(evidenceDir(root, state.runId), "model.json")
       const evidencePayload = {
         at: new Date().toISOString(),
         model: modelSummary(model),
       }
-      writeJsonAtomic(evidencePath, evidencePayload)
-      try {
-        insertArtifact(root, {
-          runId: state.runId,
-          producer: "onto-retrieve",
-          kind: "model-evidence",
-          name: "model.json",
-          content: JSON.stringify(evidencePayload, null, 2),
-        })
-      } catch (error) {
-        console.warn(`[req-doc] model-evidence 产物入库失败：${error instanceof Error ? error.message : String(error)}`)
+      const evidenceArtifact = insertArtifact(root, {
+        runId: state.runId,
+        producer: "onto-retrieve",
+        kind: "model-evidence",
+        name: "model.json",
+        content: JSON.stringify(evidencePayload, null, 2),
+      })
+      if (!evidenceArtifact) {
+        return toolFail("E_RUNSTORE_UNAVAILABLE", "model 证据写入 SQLite 失败；run 已创建但证据未入库")
       }
 
       return toolOk({
         runId: state.runId,
         businessName,
         dirName,
-        evidencePath,
+        evidenceArtifactId: evidenceArtifact.id,
+        evidenceArtifactVersion: evidenceArtifact.version,
         scope: model.filters.scope ?? "catalog",
         // 已装载的全部表（2026-11-27）：retrieval.items 只是前 50 条证据摘要，字段传导/关系
         // 扩展带出的表（行为事实表）常被 field 条目挤出摘要——转述范围以这份名单为准，

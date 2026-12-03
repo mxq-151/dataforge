@@ -10,7 +10,7 @@ export const PLACEHOLDER_NEED_INPUT = "需用户提供该章节内容"
  * 套件版本（文档头「生成方式」引用；kit.json kitVersion 必须与此一致，
  * kit-version.test.ts 做漂移守卫——改版本时两处一起改）。
  */
-export const KIT_VERSION = "4.0.0"
+export const KIT_VERSION = "4.1.0"
 
 /** 需求规格文件名（与文档同目录，唯一事实源）。 */
 export const SPEC_FILE = "requirement-spec.json"
@@ -126,18 +126,9 @@ export function domainDocPath(root: string, dirName: string): string {
   return path.join(domainDocDir(root, dirName), `${dirName}${DOC_SUFFIX}`)
 }
 
-/** 规格与文档同目录：requirement-docs/{dirName}/requirement-spec.json。 */
-export function domainSpecPath(root: string, dirName: string): string {
-  return path.join(domainDocDir(root, dirName), SPEC_FILE)
-}
-
+/** 规格只入 SQLite；文档目录里不再写 requirement-spec.json。 */
 export function procsReqDocRoot(root: string): string {
   return path.join(procsRoot(root), "req-doc")
-}
-
-/** dw-dev 唯一入口（handoff v3）。 */
-export function handoffPath(root: string): string {
-  return path.join(procsReqDocRoot(root), "handoff.json")
 }
 
 export function makeRunId(now = new Date()): string {

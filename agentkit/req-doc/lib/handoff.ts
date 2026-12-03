@@ -52,11 +52,15 @@ export type HandoffV3 = {
   requirement: {
     specId: string
     specVersion: number
-    specPath: string
+    /** spec 产物指针（SQLite artifacts.id / version）；不再有 specPath 文件。 */
+    specArtifactId: number
+    specArtifactVersion: number
     specHash: string
     docPath: string
     docHash: string
-    deliveryMapPath: string
+    /** 交付映射产物指针（SQLite artifacts.id / version）。 */
+    deliveryArtifactId: number
+    deliveryArtifactVersion: number
     businessName: string
     domainCodes: string[]
   }
@@ -230,11 +234,13 @@ export function computeReadiness(spec: ReqSpec, options: ReadinessOptions = {}):
 export type BuildHandoffInput = {
   spec: ReqSpec
   runId: string
-  specPath: string
+  specArtifactId: number
+  specArtifactVersion: number
   specHash: string
   docPath: string
   docHash: string
-  deliveryMapPath: string
+  deliveryArtifactId: number
+  deliveryArtifactVersion: number
   forced?: boolean
   residualIssues?: string[]
   previousProposals?: ProposalRecord[]
@@ -258,11 +264,13 @@ export function buildHandoffV3(input: BuildHandoffInput): HandoffV3 {
     requirement: {
       specId: input.spec.specId,
       specVersion: input.spec.specVersion,
-      specPath: input.specPath,
+      specArtifactId: input.specArtifactId,
+      specArtifactVersion: input.specArtifactVersion,
       specHash: input.specHash,
       docPath: input.docPath,
       docHash: input.docHash,
-      deliveryMapPath: input.deliveryMapPath,
+      deliveryArtifactId: input.deliveryArtifactId,
+      deliveryArtifactVersion: input.deliveryArtifactVersion,
       businessName: input.spec.requirement.businessName,
       domainCodes: input.spec.requirement.domainCodes,
     },

@@ -25,6 +25,7 @@ permission:
 
 ## 版本纪律
 
+- handoff 只存 SQLite：`dw-intake` 不带参数时取本项目最新 req-doc handoff 产物；用户给出 req-doc runId 时传 `reqRunId`（或 `handoffArtifactId`），不要找 handoff.json/spec 文件。
 - 发布版只在 run 内部固定：工具不返回版本号，你也不要向用户索要或猜测。
 - `dw-intake` 若返回 `E_HANDOFF_PUBLISH_VERSION_MISSING`，说明 handoff 没有可用版本且 req-doc run 状态也解析不到。
   明确请用户提供版本（或先完成 req-doc 的版本钉定），**不得**改用当前成功发布版继续。

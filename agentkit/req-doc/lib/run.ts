@@ -1,10 +1,8 @@
 /** req-doc run 状态（runstore DB 单写，2026-11-29 起）。事实源是本体模型清单 + 渲染产物，这里只存指针。 */
-import path from "node:path"
-import fs from "node:fs"
 import { nowIso } from "../../shared/lib/io"
 import { kitRoot, upsertIndexRun, upsertRunMeta } from "../../shared/lib/procs"
 import { getRunState, insertRunEvent, upsertRun, upsertRunState } from "../../shared/lib/runstore"
-import { makeRunId, procsReqDocRoot } from "./constants"
+import { makeRunId } from "./constants"
 import type { JsonObject } from "../../shared/lib/ontology"
 import type { ModelIssue, ModelScopeFilters, RetrievalRunSummary } from "./assets-load"
 
@@ -12,7 +10,9 @@ export type DocRunState = {
   name: string
   dir: string
   docPath: string
-  deliveryPath: string
+  /** 交付映射产物指针（SQLite artifacts.id）；不再落 delivery-map.json 文件。 */
+  deliveryArtifactId?: number
+  deliveryArtifactVersion?: number
   renderedAt: string
   revision: number
   warnings: string[]
@@ -23,7 +23,9 @@ export type DocRunState = {
 }
 
 export type SpecRunState = {
-  path: string
+  /** spec 产物指针（SQLite artifacts.id / version）。 */
+  artifactId: number
+  version: number
   specId: string
   specVersion: number
   specHash: string
@@ -31,7 +33,9 @@ export type SpecRunState = {
 }
 
 export type HandoffRunState = {
-  path: string
+  /** handoff 产物指针（SQLite artifacts.id / version）。 */
+  artifactId: number
+  version: number
   handoffId: string
   createdAt: string
   specHash: string
@@ -66,23 +70,8 @@ export type ReqRunState = {
   /** 最近一次 handoff v3 指针。 */
   handoff?: HandoffRunState
   finalizedAt?: string
-  handoffPath?: string
-}
-
-export function evidenceDir(root: string, runId: string): string {
-  return path.join(kitRoot(root, runId, "req-doc"), "evidence")
-}
-
-export function outputsDir(root: string, runId: string): string {
-  return path.join(kitRoot(root, runId, "req-doc"), "outputs")
-}
-
-export function reviewsDir(root: string, runId: string): string {
-  return path.join(kitRoot(root, runId, "req-doc"), "reviews")
-}
-
-export function deliveryMapPath(root: string, runId: string, dirName: string): string {
-  return path.join(outputsDir(root, runId), "domains", dirName, "delivery-map.json")
+  /** 最近一次 handoff 产物 id（SQLite artifacts.id）；不再有 handoff.json 路径。 */
+  handoffArtifactId?: number
 }
 
 export function createRun(
@@ -108,9 +97,7 @@ export function createRun(
     updatedAt: nowIso(),
     model: input.model,
   }
-  for (const dir of [evidenceDir(root, runId), outputsDir(root, runId), reviewsDir(root, runId)]) {
-    fs.mkdirSync(dir, { recursive: true })
-  }
+  // 中间产物只入 SQLite：不再创建 evidence/outputs/reviews 目录；仅文档目录由 req-render 落盘。
   // run 状态：DB 是唯一事实源（2026-11-29 单写化）。runs 是 run_states 的外键父行，
   // 必须先登记；状态写不进去 run 就无法续跑，因此不放降级 try——写失败让工具当场失败，
   // 而不是留下一个读不回来的孤儿 run。
@@ -164,12 +151,6 @@ export function updateRun(root: string, runId: string, mutate: (state: ReqRunSta
 }
 
 /** 证据/输出用绝对路径，前端与下游直接读取，不再拼接相对路径。 */
-export function absPaths(root: string, runId: string) {
-  return {
-    runRoot: kitRoot(root, runId, "req-doc"),
-    evidence: evidenceDir(root, runId),
-    outputs: outputsDir(root, runId),
-    reviews: reviewsDir(root, runId),
-    procsReqDoc: procsReqDocRoot(root),
-  }
+export function runKitRoot(root: string, runId: string): string {
+  return kitRoot(root, runId, "req-doc")
 }

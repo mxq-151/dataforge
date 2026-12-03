@@ -94,6 +94,30 @@ export function lintSpecDoc(markdown: string, spec: ReqSpec): DriftFinding[] {
   const findings: DriftFinding[] = []
   const tables = parseTables(markdown)
 
+  // 文档头规格指纹：spec 升版后 repair 若漏调 req-render({ scope: "header" })，
+  // 文档头会停留在旧 specVersion/specHash（req-20261203-123655 round2 实测）。
+  // 只在 spec 已记录 specHash 时比对哈希，避免渲染测试等「显式传 hash」场景误报。
+  const headerEnd = markdown.search(/^##\s+1\./m)
+  const header = headerEnd >= 0 ? markdown.slice(0, headerEnd) : markdown
+  const versionInDoc = /specVersion=(\d+)/.exec(header)
+  if (versionInDoc && Number(versionInDoc[1]) !== spec.specVersion) {
+    findings.push({
+      code: "E_SPEC_HASH_DRIFT",
+      severity: "error",
+      message: `文档头 specVersion=${versionInDoc[1]} 与 spec 实际 ${spec.specVersion} 不一致；请调用 req-render({ scope: "header" }) 同步文档头与交付映射`,
+      anchors: ["文档头"],
+    })
+  }
+  const hashInDoc = /specHash=`([^`]+)`/.exec(header)
+  if (hashInDoc && spec.trace.specHash && hashInDoc[1] !== spec.trace.specHash) {
+    findings.push({
+      code: "E_SPEC_HASH_DRIFT",
+      severity: "error",
+      message: `文档头 specHash=${hashInDoc[1]} 与 spec 实际 ${spec.trace.specHash} 不一致；请调用 req-render({ scope: "header" }) 同步文档头与交付映射`,
+      anchors: ["文档头"],
+    })
+  }
+
   const seen = new Map<string, { section: string; cells: string[]; header: string[] }>()
   for (const table of tables) {
     const header = table.header.map(normalizeCell)

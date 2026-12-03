@@ -1,5 +1,5 @@
 /**
- * S6：生成 handoff.json v3（dw-dev 唯一入口）。
+ * S6：生成 handoff v3（SQLite 产物，dw-dev 唯一入口）。
  *
  * 门禁（设计 3.10 / 4.9 / 5.8）：
  * - spec/doc 必须存在且哈希可复算；哈希漂移即使 force 也阻断；
@@ -11,23 +11,29 @@ import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import fs from "node:fs"
-import path from "node:path"
-import { nowIso, writeJsonAtomic } from "../../shared/lib/io"
+import { nowIso } from "../../shared/lib/io"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { upsertRunMeta } from "../../shared/lib/procs"
-import { insertExchange, insertRunEvent, registerDeliverable, upsertRun } from "../../shared/lib/runstore"
+import {
+  getLatestArtifact,
+  insertArtifact,
+  insertExchange,
+  insertRunEvent,
+  readArtifactContent,
+  registerDeliverable,
+  upsertRun,
+} from "../../shared/lib/runstore"
 import { loadFromRun, modelBlockerList } from "../lib/access"
-import { handoffPath } from "../lib/constants"
 import { computeDocHash, computeSpecHash, type SpecIssue } from "../lib/spec"
 import { buildHandoffV3, computeReadiness, type HandoffV3, type ProposalRecord } from "../lib/handoff"
-import { readSpecFile, specPathOfRun, writeSpecFile } from "../lib/spec-io"
+import { readSpecArtifact, writeSpecArtifact } from "../lib/spec-io"
 import { validateSpec } from "../lib/spec-validate"
 import { specContextFromModel } from "../lib/align"
-import { outputsDir, readRun, updateRun } from "../lib/run"
+import { readRun, updateRun } from "../lib/run"
 
 const def = tool({
   description:
-    "S6：生成 handoff.json v3（specHash/docHash/contentHash、覆盖度、readiness=ready/partial/blocked、proposals[] 状态快照）。spec/doc 缺失或哈希不可复算会阻断；req-validate 的 error 可用 force=true 放行并写入 residualIssues；阻断级待确认问题永不放行。",
+    "S6：生成 handoff v3 到 SQLite（kind=handoff，specHash/docHash/contentHash、覆盖度、readiness=ready/partial/blocked、proposals[] 状态快照）。spec/doc 缺失或哈希不可复算会阻断；req-validate 的 error 可用 force=true 放行并写入 residualIssues；阻断级待确认问题永不放行。",
   args: {
     runId: z.string().min(1).describe("当前 run"),
     allowPartial: z.boolean().optional().describe("readiness=partial 时允许交接（用户显式接受）"),
@@ -47,22 +53,25 @@ const def = tool({
       const doc = state.doc
       if (!doc) return toolFail("E_DOC_NOT_RENDERED", "本次 run 尚未渲染文档；请先 req-render 并完成写作")
       if (!fs.existsSync(doc.docPath)) return toolFail("E_DOC_MISSING", `文档不存在：${doc.docPath}`)
-      if (!fs.existsSync(doc.deliveryPath)) return toolFail("E_DELIVERY_MISSING", `交付映射不存在：${doc.deliveryPath}`)
+      const deliveryArtifact = getLatestArtifact(root, state.runId, "delivery-map", "delivery-map.json")
+      if (!deliveryArtifact) {
+        return toolFail("E_DELIVERY_MISSING", "交付映射产物不存在（SQLite kind=delivery-map）；请先 req-render")
+      }
 
-      const specPath = specPathOfRun(root, state)
-      const spec = readSpecFile(specPath)
-      if (!spec) return toolFail("E_SPEC_MISSING", `缺少 requirement-spec.json：${specPath}；请先 req-spec-write`)
+      const specRead = readSpecArtifact(root, state.runId)
+      const spec = specRead?.spec
+      if (!spec || !specRead) return toolFail("E_SPEC_MISSING", "缺少 spec 产物（SQLite kind=spec）；请先 req-spec-write")
 
       const document = fs.readFileSync(doc.docPath, "utf-8")
       const docHash = computeDocHash(document)
       spec.status = "final"
       spec.trace.docPath = doc.docPath
-      spec.trace.deliveryMapPath = doc.deliveryPath
+      spec.trace.deliveryMapPath = null
       const specHash = computeSpecHash(spec)
       const recordedSpecHash = spec.trace.specHash ?? state.spec?.specHash
       if (recordedSpecHash && recordedSpecHash !== specHash) {
-        return toolFail("E_SPEC_HASH_DRIFT", `specHash 与文件内容不一致：记录 ${recordedSpecHash}，重算 ${specHash}`, {
-          specPath,
+        return toolFail("E_SPEC_HASH_DRIFT", `specHash 与 spec 产物内容不一致：记录 ${recordedSpecHash}，重算 ${specHash}`, {
+          specArtifactId: specRead.artifactId,
         })
       }
       const recordedDocHash = spec.trace.docHash ?? doc.docHash
@@ -103,28 +112,45 @@ const def = tool({
         )
       }
 
-      const target = handoffPath(root)
       let previousProposals: ProposalRecord[] = []
       let previousHandoff: HandoffV3 | null = null
-      try {
-        if (fs.existsSync(target)) {
-          previousHandoff = JSON.parse(fs.readFileSync(target, "utf-8")) as HandoffV3
-          previousProposals = Array.isArray(previousHandoff.proposals) ? previousHandoff.proposals : []
+      const previousArtifact = getLatestArtifact(root, state.runId, "handoff", "handoff.json")
+      if (previousArtifact) {
+        const raw = readArtifactContent(root, previousArtifact)
+        if (raw) {
+          try {
+            previousHandoff = JSON.parse(raw) as HandoffV3
+            previousProposals = Array.isArray(previousHandoff.proposals) ? previousHandoff.proposals : []
+          } catch {
+            previousHandoff = null
+          }
         }
-      } catch {
-        previousHandoff = null
       }
       const finalizedAt = nowIso()
       const residual = forced ? [...errors, ...warnings].map(describeIssue) : []
       const residualIssues = forced && residual.length === 0 ? ["forced: 用户显式强制定稿（无遗留校验项）"] : residual
+
+      // 先落最终版 spec，再构造 handoff：handoff 的 specArtifactId 必须指向 final 版本。
+      spec.trace.specHash = specHash
+      spec.trace.docHash = docHash
+      spec.trace.docPath = doc.docPath
+      spec.trace.deliveryMapPath = null
+      spec.trace.generatedAt = finalizedAt
+      const specRef = writeSpecArtifact(root, state.runId, spec, "req-finalize")
+      if (!specRef) {
+        return toolFail("E_RUNSTORE_UNAVAILABLE", "spec 写入 SQLite 失败；本次未定稿")
+      }
+
       const handoff = buildHandoffV3({
         spec,
         runId: state.runId,
-        specPath,
+        specArtifactId: specRef.artifactId,
+        specArtifactVersion: specRef.version,
         specHash,
         docPath: doc.docPath,
         docHash,
-        deliveryMapPath: doc.deliveryPath,
+        deliveryArtifactId: deliveryArtifact.id,
+        deliveryArtifactVersion: deliveryArtifact.version,
         forced,
         residualIssues,
         previousProposals,
@@ -132,24 +158,27 @@ const def = tool({
         createdAt: finalizedAt,
       })
 
-      // handoff 只增不改：旧包归档并标记 superseded。
+      // handoff 只增不改：旧包以 handoff-history 产物留档并标记 superseded。
       if (previousHandoff && previousHandoff.handoffId && previousHandoff.handoffId !== handoff.handoffId) {
-        const historyDir = path.join(outputsDir(root, state.runId), "handoff-history")
-        fs.mkdirSync(historyDir, { recursive: true })
-        writeJsonAtomic(path.join(historyDir, `${previousHandoff.handoffId}.json`), {
-          ...previousHandoff,
-          status: "superseded",
+        insertArtifact(root, {
+          runId: state.runId,
+          producer: "req-finalize",
+          kind: "handoff-history",
+          name: `${previousHandoff.handoffId}.json`,
+          content: JSON.stringify({ ...previousHandoff, status: "superseded" }, null, 2),
         })
       }
-      writeJsonAtomic(target, handoff)
 
-      // spec trace 与 run 状态同步（哈希字段不参与 specHash，因此写入不改变指纹）
-      spec.trace.specHash = specHash
-      spec.trace.docHash = docHash
-      spec.trace.docPath = doc.docPath
-      spec.trace.deliveryMapPath = doc.deliveryPath
-      spec.trace.generatedAt = finalizedAt
-      writeSpecFile(specPath, spec)
+      const handoffArtifact = insertArtifact(root, {
+        runId: state.runId,
+        producer: "req-finalize",
+        kind: "handoff",
+        name: "handoff.json",
+        content: JSON.stringify(handoff, null, 2),
+      })
+      if (!handoffArtifact) {
+        return toolFail("E_RUNSTORE_UNAVAILABLE", "handoff 写入 SQLite 失败；本次未定稿")
+      }
 
       try {
         insertExchange(root, {
@@ -159,7 +188,7 @@ const def = tool({
           toAgent: "dw-dev",
           summary: `${state.businessName}：${spec.requirement.title}（spec v${spec.specVersion}，readiness=${handoff.readiness.dwDev}）`,
           payload: handoff as unknown as Record<string, unknown>,
-          refs: [specPath, doc.docPath, doc.deliveryPath],
+          refs: [`spec:${specRef.artifactId}`, doc.docPath, `delivery-map:${deliveryArtifact.id}`],
         })
         const deliverable = registerDeliverable(root, {
           runId: state.runId,
@@ -175,7 +204,8 @@ const def = tool({
           type: "run.finalized",
           actor: "req-finalize",
           detail: {
-            handoffPath: target,
+            handoffArtifactId: handoffArtifact.id,
+            handoffArtifactVersion: handoffArtifact.version,
             handoffId: handoff.handoffId,
             specHash,
             docHash,
@@ -197,9 +227,10 @@ const def = tool({
       }
       updateRun(root, state.runId, (next) => {
         next.finalizedAt = finalizedAt
-        next.handoffPath = target
+        next.handoffArtifactId = handoffArtifact.id
         next.handoff = {
-          path: target,
+          artifactId: handoffArtifact.id,
+          version: handoffArtifact.version,
           handoffId: handoff.handoffId,
           createdAt: finalizedAt,
           specHash,
@@ -211,16 +242,18 @@ const def = tool({
       upsertRunMeta(root, state.runId, "req-doc", {
         businessName: state.businessName,
         status: "completed",
-        handoffPath: target,
       })
 
       return toolOk({
         runId: state.runId,
-        handoffPath: target,
+        handoffArtifactId: handoffArtifact.id,
+        handoffArtifactVersion: handoffArtifact.version,
         handoffId: handoff.handoffId,
-        specPath,
+        specArtifactId: specRef.artifactId,
+        specArtifactVersion: specRef.version,
+        deliveryArtifactId: deliveryArtifact.id,
+        deliveryArtifactVersion: deliveryArtifact.version,
         docPath: doc.docPath,
-        deliveryPath: doc.deliveryPath,
         specHash,
         docHash,
         coverage: handoff.coverage,
@@ -229,7 +262,7 @@ const def = tool({
         forced,
         residualIssues: handoff.residualIssues,
         warnings: handoff.readiness.warnings,
-        next: "handoff v3 已生成；需求文档可由用户在平台手动推送（或显式要求 req-push）。",
+        next: "handoff v3 已写入 SQLite（kind=handoff）；需求文档可由用户在平台手动推送（或显式要求 req-push）。",
       })
     } catch (error) {
       return toolError(error)

@@ -184,7 +184,34 @@ export const TOOL_RETURN_BYTES = 8 * 1024
 export type ToolResultOptions = {
   /** 按工具覆盖收窄上限；默认 8KB。 */
   maxBytes?: number
+  /** 收窄时优先保留的字段（如 issues/summary）；缺省用 COMMON_PRIORITY_KEYS。 */
+  priority?: string[]
 }
+
+/**
+ * 截断兜底时必须尽力保留的字段：模型下一步动作取决于 issues/expected/gaps 这类
+ * 「可行动的错误信息」。实测教训（req-20261203-123655）：req-align 返回体超限被
+ * 收窄成纯计数摘要，issues 全部丢失，模型只能去读套件源码反推 schema。
+ * 逐字段 shrinkStrings 后仍放不下才退到纯 note。
+ */
+export const COMMON_PRIORITY_KEYS = [
+  "ok",
+  "code",
+  "message",
+  "summary",
+  "issues",
+  "gaps",
+  "blockers",
+  "errors",
+  "warnings",
+  "expected",
+  "requirements",
+  "hint",
+  "next",
+  "evidencePath",
+  "specHash",
+  "specVersion",
+] as const
 
 function shrinkStrings(value: unknown): unknown {
   if (typeof value === "string") return value.length > 200 ? `${value.slice(0, 200)}…` : value
@@ -197,14 +224,58 @@ function shrinkStrings(value: unknown): unknown {
   return value
 }
 
+/**
+ * 截断保留版收缩：字符串截到 160 字符，数组按 maxItems 逐级递减——
+ * issues 每条都很短，数十条也能装进几 KB；普通大字段（items 明细）整体丢弃。
+ */
+function shrinkForPriority(value: unknown, maxItems: number, depth = 0): unknown {
+  if (typeof value === "string") return value.length > 160 ? `${value.slice(0, 160)}…` : value
+  if (Array.isArray(value)) {
+    if (depth >= 3) return `[${value.length} 项]`
+    return value.slice(0, maxItems).map((item) => shrinkForPriority(item, maxItems, depth + 1))
+  }
+  if (value && typeof value === "object") {
+    if (depth >= 4) return "{…}"
+    const out: Record<string, unknown> = {}
+    for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = shrinkForPriority(item, maxItems, depth + 1)
+    return out
+  }
+  return value
+}
+
 function serialize(payload: unknown, options: ToolResultOptions = {}): string {
   const maxBytes = Math.max(1024, Math.trunc(options.maxBytes ?? TOOL_RETURN_BYTES))
+  const source = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : {}
   const text = JSON.stringify(payload)
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return text
   const shrunk = JSON.stringify({ ...(shrinkStrings(payload) as Record<string, unknown>), truncated: true })
   if (Buffer.byteLength(shrunk, "utf8") <= maxBytes) return shrunk
+
+  // 优先字段保留版：只装 ok + priority 命中的字段，普通大数组（items 明细）丢弃。
+  // 数组上限逐级递减（40→20→10→5）：issues 多到连收窄版都装不下时，宁可少留几条，
+  // 也不能像旧实现那样整块丢掉——模型没有 issues 就会去读套件源码反推契约。
+  const priorityKeys = [...(options.priority ?? []), ...COMMON_PRIORITY_KEYS]
+  for (const maxItems of [40, 20, 10, 5]) {
+    const kept: Record<string, unknown> = { ok: source.ok ?? false }
+    const dropped: string[] = []
+    for (const [key, value] of Object.entries(source)) {
+      if (key === "ok" || key === "truncated") continue
+      if (priorityKeys.includes(key)) {
+        kept[key] = shrinkForPriority(value, maxItems)
+      } else {
+        dropped.push(key)
+      }
+    }
+    const compact = JSON.stringify({
+      ...kept,
+      truncated: true,
+      droppedKeys: dropped.slice(0, 12),
+      note: `返回体超过 ${maxBytes} 字节，已收窄；保留 issues/summary 等关键字段，明细请缩小参数范围或读取落盘文件（droppedKeys 列出被省略的字段）。`,
+    })
+    if (Buffer.byteLength(compact, "utf8") <= maxBytes) return compact
+  }
   return JSON.stringify({
-    ok: (payload as Record<string, unknown>)?.ok ?? false,
+    ok: source.ok ?? false,
     truncated: true,
     note: `返回体超过 ${maxBytes} 字节，已收窄；请缩小参数范围或读取落盘文件。`,
   })

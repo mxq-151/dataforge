@@ -342,11 +342,12 @@ export function renderSpecChapters(spec: ReqSpec): SpecChapter[] {
   return CHAPTERS.map((chapter) => ({ id: chapter.id, title: chapter.title, lines: builders[chapter.id]() }))
 }
 
-export function renderSpecDoc(spec: ReqSpec, options: SpecRenderOptions = {}): string {
+/** 文档头（标题 + 规格指纹块）；repair 后 scope=header 的部分重渲染只替换这一段。 */
+export function renderSpecHeader(spec: ReqSpec, options: SpecRenderOptions = {}): string[] {
   const generatedAt = options.generatedAt ?? new Date().toISOString()
   const domainName = options.domainName ?? spec.requirement.businessName ?? "待定"
   const specHash = options.specHash ?? spec.trace.specHash ?? "sha256:（待计算）"
-  const header = [
+  return [
     `# ${domainName} 开发需求`,
     "",
     `> 规格：\`requirement-spec.json\` specId=\`${spec.specId}\` specVersion=${spec.specVersion} specHash=\`${specHash}\`  `,
@@ -356,6 +357,10 @@ export function renderSpecDoc(spec: ReqSpec, options: SpecRenderOptions = {}): s
     `> 生成时间：${generatedAt}`,
     "",
   ]
+}
+
+export function renderSpecDoc(spec: ReqSpec, options: SpecRenderOptions = {}): string {
+  const header = renderSpecHeader(spec, options)
   const sections = renderSpecChapters(spec).map((chapter) => [`## ${chapter.id}. ${chapter.title}`, "", ...chapter.lines])
   return [...header, ...sections.flat()].join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n"
 }

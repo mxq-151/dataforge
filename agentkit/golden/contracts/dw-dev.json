@@ -158,10 +158,10 @@
       },
       {
         "name": "dw-intake",
-        "description": "G0 接收：校验 req-doc handoff v3（版本/哈希/覆盖率/proposals/就绪）并创建 dw-dev run。发布版只在 run 内部解析：handoff 显式携带的数字版本 → 顶层 publishVersion → 由 runId 读 req-doc run 状态；都没有则返回 E_HANDOFF_PUBLISH_VERSION_MISSING 并要求提供版本，绝不回落到当前成功发布版。成功返回 runId、requirement、counts、artifactRoot、warnings；不返回发布版号。",
+        "description": "G0 接收：从 SQLite 读取并校验 req-doc handoff v3（版本/哈希/覆盖率/proposals/就绪）并创建 dw-dev run。handoff 已只存 SQLite：默认取本项目最新 req-doc handoff 产物，或传 reqRunId/handoffArtifactId 精确指定。发布版只在 run 内部解析：handoff 显式携带的数字版本 → 由 runId 读 req-doc run 状态；都没有则返回 E_HANDOFF_PUBLISH_VERSION_MISSING 并要求提供版本，绝不回落到当前成功发布版。成功返回 runId、requirement、counts、artifactRoot、warnings；不返回发布版号。",
         "args": [
-          "handoffPath",
-          "runId",
+          "reqRunId",
+          "handoffArtifactId",
           "allowPartial",
           "expectedSpecHash"
         ],

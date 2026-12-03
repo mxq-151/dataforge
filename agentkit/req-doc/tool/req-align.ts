@@ -12,8 +12,8 @@
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
-import path from "node:path"
-import { nowIso, writeJsonAtomic } from "../../shared/lib/io"
+import { nowIso } from "../../shared/lib/io"
+import { insertArtifact } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import {
   getBusinessSchemaRelease,
@@ -24,9 +24,9 @@ import {
 } from "../../shared/lib/ontology"
 import { loadFromRun } from "../lib/access"
 import { alignSection, specContextFromModel, type ExternalFinding, type AlignSection } from "../lib/align"
-import { evidenceDir, readRun } from "../lib/run"
+import { readRun } from "../lib/run"
 import { inferForRun, seedsFromModel } from "../lib/reasoning"
-import { readSpecFile, specPathOfRun } from "../lib/spec-io"
+import { readSpec } from "../lib/spec-io"
 import { emptySpec, type ReqSpec } from "../lib/spec"
 
 const SECTION = z.enum(["metric", "cleaning", "quality", "freshness", "delivery", "acceptance"])
@@ -115,7 +115,7 @@ async function graphFindings(
 
 const def = tool({
   description:
-    "S2：把候选条目与本体资产对齐（指标口径原文/来源字段/单位/timeBinding/枚举，清洗 phase/action/目标字段，质检 ruleType/目标/补救，时效 refresh/分区/依赖任务），并调用 semantic/context、business-schema、reasoning/infer（constraint-closure/relation-path/value-resolution/metric-lineage）与 graph/query 做语义校验。返回每条目的 validation 与 pass/warn/block/unverified 计数；证据落 evidence/alignment.json 与 reasoning-*.json。",
+    "S2：把候选条目与本体资产对齐（指标口径原文/来源字段/单位/timeBinding/枚举，清洗 phase/action/目标字段，质检 ruleType/目标/补救，时效 refresh/分区/依赖任务），并调用 semantic/context、business-schema、reasoning/infer（constraint-closure/relation-path/value-resolution/metric-lineage）与 graph/query 做语义校验。返回每条目的 validation 与 pass/warn/block/unverified 计数；对齐与推理证据只入 SQLite（kind=alignment / reasoning-evidence），返回 artifact id。",
   args: {
     runId: z.string().min(1).describe("当前 run"),
     section: SECTION.describe("对齐的条目类型"),
@@ -131,9 +131,9 @@ const def = tool({
       if (!loaded.ok) return loaded.failure
       const model = loaded.model
       const warnings: string[] = []
-      const evidence: string[] = []
+      const evidenceArtifactIds: number[] = []
 
-      const spec = readSpecFile(specPathOfRun(root, state)) ?? stubSpec()
+      const spec = readSpec(root, state.runId) ?? stubSpec()
       const ctx = specContextFromModel(model)
       const metricCodes = args.items
         .map((item) => (typeof item.code === "string" ? item.code : ""))
@@ -201,15 +201,24 @@ const def = tool({
           const byRule: Record<string, number> = {}
           for (const item of call.result.inferences) byRule[item.rule] = (byRule[item.rule] ?? 0) + 1
           reasoningSummary.push({ intent, ok: true, total: call.result.inferences.length, rules: byRule, truncated: call.result.truncated })
-          const evidencePath = path.join(evidenceDir(root, state.runId), `reasoning-${intent}.json`)
-          writeJsonAtomic(evidencePath, {
-            at: nowIso(),
-            intent,
-            inferences: call.result.inferences,
-            truncated: call.result.truncated,
-            unknownSeeds: call.result.unknownSeeds,
+          const reasoningArtifact = insertArtifact(root, {
+            runId: state.runId,
+            producer: "req-align",
+            kind: "reasoning",
+            name: `reasoning-${intent}.json`,
+            content: JSON.stringify(
+              {
+                at: nowIso(),
+                intent,
+                inferences: call.result.inferences,
+                truncated: call.result.truncated,
+                unknownSeeds: call.result.unknownSeeds,
+              },
+              null,
+              2,
+            ),
           })
-          evidence.push(evidencePath)
+          if (reasoningArtifact) evidenceArtifactIds.push(reasoningArtifact.id)
         }
       }
 
@@ -217,7 +226,6 @@ const def = tool({
       const graph = await graphFindings(model.publishVersion, collectAssetRefs(args.items))
       if (!graph.meta.checked) warnings.push(`degraded: graph-query（${String(graph.meta.note ?? graph.meta.code ?? "不可用")}）`)
 
-      const alignmentPath = path.join(evidenceDir(root, state.runId), "alignment.json")
       const result = alignSection({
         section: args.section as AlignSection,
         items: args.items,
@@ -226,19 +234,30 @@ const def = tool({
         reasoning,
         graphFindings: graph.findings,
         strict: args.strict,
-        evidencePath: alignmentPath,
+        // 证据引用指向 SQLite 产物（kind/name），不再暴露文件路径。
+        evidencePath: "artifact:alignment",
       })
-      writeJsonAtomic(alignmentPath, {
-        at: nowIso(),
-        section: args.section,
-        items: result.items,
-        issues: result.issues,
-        summary: result.summary,
-        reasoning: reasoningSummary,
-        graph: graph.meta,
-        warnings,
+      const alignmentArtifact = insertArtifact(root, {
+        runId: state.runId,
+        producer: "req-align",
+        kind: "alignment",
+        name: "alignment.json",
+        content: JSON.stringify(
+          {
+            at: nowIso(),
+            section: args.section,
+            items: result.items,
+            issues: result.issues,
+            summary: result.summary,
+            reasoning: reasoningSummary,
+            graph: graph.meta,
+            warnings,
+          },
+          null,
+          2,
+        ),
       })
-      evidence.push(alignmentPath)
+      if (alignmentArtifact) evidenceArtifactIds.push(alignmentArtifact.id)
 
       return toolOk({
         runId: state.runId,
@@ -247,8 +266,9 @@ const def = tool({
         summary: result.summary,
         issues: result.issues,
         gaps: result.gaps,
-        evidencePath: alignmentPath,
-        evidence,
+        alignmentArtifactId: alignmentArtifact?.id ?? null,
+        alignmentArtifactVersion: alignmentArtifact?.version ?? null,
+        evidenceArtifactIds,
         reasoning: reasoningSummary,
         graph: graph.meta,
         warnings,

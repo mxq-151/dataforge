@@ -22,6 +22,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { AgentConfig, currentStatus, healthCheck, startOpencode, stopOpencode, SERVER_URL } from './opencode-manager';
 import { CompileRequest, compileJavaScala } from './compile-service';
 import { streamCompile } from './compile-stream';
+import { readDeliveryMapView } from './run-artifact-reader';
 
 /** 首选控制端口；被其它实例占用时退回系统分配端口 */
 export const AGENT_CONTROL_PORT = 4097;
@@ -183,6 +184,24 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   if (method === 'POST' && url.startsWith('/agent/stop')) {
     await stopOpencode();
     reply(200, { ok: true });
+    return;
+  }
+  if (method === 'POST' && url.startsWith('/run/delivery-map')) {
+    const body = (await readJsonBody(req)) as { projectRoot?: string; projectCode?: string; host?: string };
+    if (!body?.projectRoot) {
+      reply(400, { ok: false, error: '缺少 projectRoot 字段' });
+      return;
+    }
+    try {
+      // 中间产物只存 SQLite：后端直接读 procs.db，前端不再通过 FileService 读 handoff/delivery-map 文件。
+      reply(200, readDeliveryMapView({
+        projectRoot: body.projectRoot,
+        projectCode: body.projectCode,
+        host: body.host,
+      }));
+    } catch (error) {
+      reply(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
     return;
   }
   if (method === 'POST' && url.startsWith('/compile/java-scala/stream')) {

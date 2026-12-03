@@ -1,5 +1,6 @@
 /** G7 交接：产物齐全 + 校验通过后生成 handoff v1；只读发布预检，不 publish。 */
 import fs from "node:fs"
+import { loadRunSpec } from "../lib/handoff"
 import path from "node:path"
 import { tool } from "@opencode-ai/plugin"
 import { z } from "zod"
@@ -43,11 +44,9 @@ const def = tool({
       const contract = JSON.parse(fs.readFileSync(run.contractPath, "utf8")) as DwContract
       const frozen = mustBeFrozen(contract)
       if (frozen) return toolFail(frozen.code, frozen.message)
-      let spec: RequirementSpec
-      try {
-        spec = JSON.parse(fs.readFileSync(run.requirement.specPath, "utf8")) as RequirementSpec
-      } catch (error) {
-        return toolFail(DW_ERROR.HANDOFF_SPEC_MISSING, `读取 spec 失败：${error instanceof Error ? error.message : String(error)}`)
+      const spec: RequirementSpec | null = loadRunSpec(root, run.sourceRunId, run.requirement.specArtifactId, run.requirement.specPath)
+      if (!spec) {
+        return toolFail(DW_ERROR.HANDOFF_SPEC_MISSING, "读取 req-doc spec 产物失败（SQLite kind=spec）；请重跑 req-doc")
       }
 
       const checkReport = path.join(dwEvidenceDir(root, run.runId), "check-report.json")

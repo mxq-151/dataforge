@@ -37,7 +37,7 @@ import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-serv
 import { isMarkdownDocument } from './dataforge/editor/markdown-path';
 import { isMarkdownDocumentWidgetId } from './dataforge/editor/markdown-document-ids';
 import { MarkdownDocumentService } from './dataforge/editor/markdown-document-service';
-import { loadDeliveryMapView, type DeliveryMapIo, type DeliveryMapView } from './dataforge/services/delivery-map';
+import { loadDeliveryMapFromStore, type DeliveryMapView } from './dataforge/services/delivery-map';
 import { DeliveryMapDialog } from './views/delivery-map-dialog';
 
 /** 兼容文件内既有命名 */
@@ -229,28 +229,6 @@ export class FileBrowserWidget extends ReactWidget {
     return this.service.projectWorkspaceRoot ?? this.service.workspaceRoot;
   }
 
-  /** 交付映射只读：用 Theia FileService 读取 procs 下的 handoff 与各域映射 */
-  protected deliveryIo(): DeliveryMapIo {
-    return {
-      listDir: async dir => {
-        try {
-          const stat = await this.fileService.resolve(URI.fromFilePath(dir));
-          return (stat.children ?? []).map(child => ({ name: child.name, isDirectory: child.isDirectory }));
-        } catch {
-          return [];
-        }
-      },
-      readText: async file => {
-        try {
-          const { value } = await this.fileService.readFile(URI.fromFilePath(file));
-          return value.toString();
-        } catch {
-          return null;
-        }
-      }
-    };
-  }
-
   protected openDeliveryMap = (): void => {
     this.deliveryMap = { open: true, loading: true };
     this.update();
@@ -265,10 +243,10 @@ export class FileBrowserWidget extends ReactWidget {
       return;
     }
     try {
-      const view = await loadDeliveryMapView({
+      // 中间产物只存 SQLite：走控制端口后端读取，不再用 FileService 读 handoff/delivery-map 文件。
+      const view = await loadDeliveryMapFromStore({
         projectRoot,
-        projectCode: this.project?.code,
-        io: this.deliveryIo()
+        projectCode: this.project?.code
       });
       this.deliveryMap = { open: true, loading: false, view };
     } catch (error) {

@@ -1,7 +1,7 @@
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import { writeViolation } from "./guard"
+import { isKitSourceForbidden, writeViolation } from "./guard"
 
 const root = path.join(os.tmpdir(), "df-guard")
 
@@ -22,5 +22,27 @@ describe("writeViolation：req-doc 3.0.0 起放行需求文档，仍拦截受保
   it("其他业务目录与交付映射放行", () => {
     expect(writeViolation(root, "outputs/domains/销售渠道/delivery-map.json")).toBeNull()
     expect(writeViolation(root, "notes/readme.md")).toBeNull()
+  })
+})
+
+describe("isKitSourceForbidden：套件实现不可作为契约参考", () => {
+  it("绝对路径、相对路径（cd/等号拼接）与物化产物都拦截", () => {
+    // e2e 实测：模型用 shell 读开发仓库源码反推 MetricSpec schema
+    expect(isKitSourceForbidden("sed -n '1,200p' /Users/mxq/Desktop/dataforge-new/agentkit/req-doc/lib/align.ts")).toBe(true)
+    expect(isKitSourceForbidden("cd /Users/mxq/Desktop/dataforge-new && grep -n indicatorKind agentkit/req-doc/lib/spec-validate.ts")).toBe(true)
+    expect(isKitSourceForbidden("cd agentkit && sed -n '1,80p' req-doc/lib/spec.ts")).toBe(true)
+    expect(isKitSourceForbidden("grep -rn --include=*.ts indicatorKind --path=agentkit")).toBe(true)
+    // 物化产物：用户级 agents / 工作区 .opencode / 安装包 resources
+    expect(isKitSourceForbidden("cat ~/.dataforge/agents/tool/req-align.js")).toBe(true)
+    expect(isKitSourceForbidden("cat .dataforge/agents/tool/req-align.js")).toBe(true)
+    expect(isKitSourceForbidden("cat .opencode/tool/req-align.js")).toBe(true)
+    expect(isKitSourceForbidden("cat resources/docagent/tool/req-align.js")).toBe(true)
+  })
+
+  it("普通业务路径不误拦", () => {
+    expect(isKitSourceForbidden("grep -rn indicatorKind requirement-docs/交易域")).toBe(false)
+    expect(isKitSourceForbidden("cat my-agentkit-notes.md")).toBe(false)
+    expect(isKitSourceForbidden("cat agentkit-backup.json")).toBe(false)
+    expect(isKitSourceForbidden(".diag/runs/req-1/evidence/summary.json")).toBe(false)
   })
 })

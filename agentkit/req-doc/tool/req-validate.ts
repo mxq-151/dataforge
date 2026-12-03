@@ -1,26 +1,23 @@
 /**
- * S4：结构审查 + 可选只读图校验。输出 review-report.md / review.json，给出阻断与提示清单。
+ * S4：结构审查 + 可选只读图校验。审查明细只入库（review / review-report 产物）。
  *
  * 结构检查完全基于清单重算（不信任已落盘文档），因此清单更新后重跑即可发现漂移。
  */
 import { tool } from "@opencode-ai/plugin"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
-import path from "node:path"
 import fs from "node:fs"
-import { writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
-import { insertArtifact, insertRunEvent } from "../../shared/lib/runstore"
+import { getLatestArtifact, insertArtifact, insertRunEvent, readArtifactContent } from "../../shared/lib/runstore"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { validateGraph } from "../../shared/lib/ontology"
 import { modelSummary } from "../lib/assets-load"
 import { loadFromRun, modelBlockerList } from "../lib/access"
 import { buildDocView } from "../lib/model"
-import { domainDocPath } from "../lib/constants"
-import { deliveryMapPath, readRun, reviewsDir } from "../lib/run"
+import { readRun } from "../lib/run"
 import { lintDocBody } from "../lib/doc-lint"
 import { lintSpecDoc } from "../lib/spec-doc-lint"
 import { computeDocHash, computeSpecHash } from "../lib/spec"
-import { readSpecFile, specPathOfRun } from "../lib/spec-io"
+import { readSpec } from "../lib/spec-io"
 import { validateSpec } from "../lib/spec-validate"
 import { specContextFromModel } from "../lib/align"
 import { summarizeFindings, type Finding } from "../lib/findings"
@@ -34,7 +31,7 @@ import {
 
 const def = tool({
   description:
-    "S4：结构审查（重算本体模型视图，检查文档/交付映射缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章阻断计数/编号复用/产出双声明），可选只读图校验与后端推理闭合校验（checkReasoning，建议性、按 run 固定发布版执行）。写出 review-report.md 与 review.json（全量明细落盘）。返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单读 reviewJsonPath。",
+    "S4：结构审查（重算本体模型视图，检查文档/交付映射产物缺失、指标计算契约、数据缺口）+ 文档级确定性 lint（编号定义/§小节与章节命名引用/第 9 章阻断计数/编号复用/产出双声明/分组计数一致性）+ spec 指纹漂移（文档头与交付映射的 specVersion/specHash 落后于 spec），可选只读图校验与后端推理闭合校验（checkReasoning，建议性、按 run 固定发布版执行）。审查明细写 SQLite（kind=review / review-report）；返回体已聚合：errors 逐条、warnings 按 code 合并计数+样例，完整清单用 req-artifact 读取。",
   args: {
     runId: z.string().min(1).describe("onto-retrieve 返回的 runId"),
     checkGraph: z.boolean().optional().describe("额外调用 /ontology/v2/graph/validate 做建议性校验（不阻断）"),
@@ -120,25 +117,24 @@ const def = tool({
             })
           }
         }
-        if (!fs.existsSync(deliveryMapPath(root, state.runId, docState.dir))) {
+        if (!getLatestArtifact(root, state.runId, "delivery-map", "delivery-map.json")) {
           findings.push({
             code: "E_DELIVERY_MAP_MISSING",
             severity: "error",
             domain: "*",
-            message: `交付映射不存在：${docState.deliveryPath}`,
+            message: "交付映射产物不存在（SQLite kind=delivery-map）；请先 req-render",
           })
         }
       }
 
       // spec 校验 + spec↔文档漂移（v4 起 spec 是唯一事实源）
-      const specPath = specPathOfRun(root, state)
-      const spec = readSpecFile(specPath)
+      const spec = readSpec(root, state.runId)
       if (!spec) {
         findings.push({
           code: "E_SPEC_MISSING",
           severity: "error",
           domain: "spec",
-          message: `缺少 requirement-spec.json：${specPath}；请先 req-spec-write 再渲染文档`,
+          message: "缺少 spec 产物（SQLite kind=spec）；请先 req-spec-write 再渲染文档",
         })
       } else {
         const validation = validateSpec(spec, specContextFromModel(model))
@@ -158,8 +154,32 @@ const def = tool({
             code: "E_SPEC_HASH_DRIFT",
             severity: "error",
             domain: "spec",
-            message: `specHash 与文件内容不一致：记录 ${storedSpecHash}，重算 ${actualSpecHash}`,
+            message: `specHash 与 spec 产物内容不一致：记录 ${storedSpecHash}，重算 ${actualSpecHash}`,
           })
+        }
+        // 交付映射同样是 spec 的投影：spec 升版后漏同步会留下旧 spec 块
+        // （req-20261203-123655 round2：spec v9 而 delivery-map 仍是 v8）。
+        const deliveryArtifact = getLatestArtifact(root, state.runId, "delivery-map", "delivery-map.json")
+        if (deliveryArtifact) {
+          try {
+            const raw = readArtifactContent(root, deliveryArtifact)
+            const map = raw
+              ? (JSON.parse(raw) as { spec?: { specVersion?: number; specHash?: string | null } })
+              : null
+            if (
+              map?.spec
+              && (map.spec.specVersion !== spec.specVersion || (map.spec.specHash ?? null) !== actualSpecHash)
+            ) {
+              findings.push({
+                code: "E_SPEC_HASH_DRIFT",
+                severity: "error",
+                domain: "delivery",
+                message: `交付映射的 spec 指纹过期：delivery-map 记 specVersion=${map.spec.specVersion} specHash=${map.spec.specHash ?? "null"}，spec 实际 specVersion=${spec.specVersion} specHash=${actualSpecHash}；请调用 req-render({ scope: "header" }) 同步`,
+              })
+            }
+          } catch {
+            // 非法 JSON 已由 E_DELIVERY_MAP_* 类 finding 覆盖，这里不重复报
+          }
         }
         if (docState && fs.existsSync(docState.docPath)) {
           const body = fs.readFileSync(docState.docPath, "utf-8")
@@ -287,9 +307,6 @@ const def = tool({
       const blocking = findings.filter((item) => item.severity === "error")
       const warnings = findings.filter((item) => item.severity === "warning")
       const summary = summarizeFindings(findings)
-      const reportDir = reviewsDir(root, state.runId)
-      const reportPath = path.join(reportDir, "review-report.md")
-      const reviewJsonPath = path.join(reportDir, "review.json")
       const reviewPayload = {
         at: new Date().toISOString(),
         model: modelSummary(model),
@@ -300,17 +317,25 @@ const def = tool({
         graph,
         reasoning,
       }
-      writeJsonAtomic(reviewJsonPath, reviewPayload)
-      writeTextAtomic(reportPath, renderReview(state.runId, blocking, warnings, graph, reasoning))
-      // runstore v2：审查明细按轮追加（版本自动递增，根治 round1 被 round2 冲掉）+ verdict 里程碑
+      // 审查明细只入 SQLite：review（JSON）与 review-report（markdown）各一版，按轮递增。
+      const reviewArtifact = insertArtifact(root, {
+        runId: state.runId,
+        producer: "doc-reviewer",
+        kind: "review",
+        name: "review.json",
+        content: JSON.stringify(reviewPayload, null, 2),
+      })
+      const reportArtifact = insertArtifact(root, {
+        runId: state.runId,
+        producer: "doc-reviewer",
+        kind: "review-report",
+        name: "review-report.md",
+        content: renderReview(state.runId, blocking, warnings, graph, reasoning),
+      })
+      if (!reviewArtifact || !reportArtifact) {
+        return toolFail("E_RUNSTORE_UNAVAILABLE", "审查产物写入 SQLite 失败；本次审查结果未入库")
+      }
       try {
-        const reviewArtifact = insertArtifact(root, {
-          runId: state.runId,
-          producer: "doc-reviewer",
-          kind: "review",
-          name: "review.json",
-          content: JSON.stringify(reviewPayload, null, 2),
-        })
         insertRunEvent(root, {
           runId: state.runId,
           kit: "req-doc",
@@ -318,14 +343,14 @@ const def = tool({
           actor: "doc-reviewer",
           level: blocking.length === 0 ? "info" : "warn",
           detail: {
-            round: reviewArtifact?.version ?? null,
+            round: reviewArtifact.version,
             pass: blocking.length === 0,
             blocking: blocking.length,
             warnings: warnings.length,
           },
         })
       } catch (error) {
-        console.warn(`[req-doc] review 产物入库失败：${error instanceof Error ? error.message : String(error)}`)
+        console.warn(`[req-doc] review 事件写入失败：${error instanceof Error ? error.message : String(error)}`)
       }
 
       return toolOk({
@@ -337,8 +362,10 @@ const def = tool({
         errorTotal: summary.errorTotal,
         warningGroups: summary.warningGroups,
         warningsTotal: summary.warningsTotal,
-        reportPath,
-        reviewJsonPath,
+        reviewArtifactId: reviewArtifact.id,
+        reviewArtifactVersion: reviewArtifact.version,
+        reviewReportArtifactId: reportArtifact.id,
+        reviewReportArtifactVersion: reportArtifact.version,
         graph,
         reasoning,
       })
@@ -348,7 +375,7 @@ const def = tool({
   },
 })
 
-export default instrumentTool("req-doc", "req-validate", def)
+export default instrumentTool("req-doc", "req-validate", def, { collectUsage: true })
 
 function renderReview(
   runId: string,

@@ -12,7 +12,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { getRunRow, getRunState } from "../../shared/lib/runstore"
-import { absPaths, createRun, readRun, updateRun } from "./run"
+import { createRun, readRun, runKitRoot, updateRun } from "./run"
 
 let home: string
 let root: string
@@ -47,7 +47,7 @@ function modelInput() {
 }
 
 describe("req-doc run 状态（runstore DB 单写）", () => {
-  it("createRun 落库可读回；kit 目录只留脚手架，无状态文件；runs 表同步登记", () => {
+  it("createRun 落库可读回；12-03 起不再创建 evidence/outputs/reviews 目录；runs 表同步登记", () => {
     const state = createRun(root, { businessName: "客户行为分析", model: modelInput() })
     expect(state.runId).toMatch(/^req-/)
 
@@ -57,12 +57,8 @@ describe("req-doc run 状态（runstore DB 单写）", () => {
     expect(loaded?.model.filters.assetIds).toEqual(["table:kyuubi-local/_unset/tpch_ods_test/customer"])
     expect(loaded?.model.summary).toEqual({ tableCount: 1, fieldCount: 8 })
 
-    // 脚手架目录保留，但不再产生 run.json / state 之类文件
-    const paths = absPaths(root, state.runId)
-    expect(fs.existsSync(paths.evidence)).toBe(true)
-    expect(fs.existsSync(paths.outputs)).toBe(true)
-    expect(fs.existsSync(paths.reviews)).toBe(true)
-    expect(fs.readdirSync(paths.runRoot).sort()).toEqual(["evidence", "outputs", "reviews"])
+    // 中间产物只入 SQLite：kit 目录不再创建 evidence/outputs/reviews 脚手架
+    expect(fs.existsSync(runKitRoot(root, state.runId))).toBe(false)
 
     // runs 表登记行（原 run.json 元数据的替代面）
     const row = getRunRow(root, state.runId)
@@ -78,7 +74,8 @@ describe("req-doc run 状态（runstore DB 单写）", () => {
         name: "客户行为分析",
         dir: "客户行为分析",
         docPath: "/tmp/客户行为分析_开发需求.md",
-        deliveryPath: "/tmp/delivery-map.json",
+        deliveryArtifactId: 7,
+        deliveryArtifactVersion: 2,
         renderedAt: "2026-11-29T00:00:00.000Z",
         revision: 1,
         warnings: [],
