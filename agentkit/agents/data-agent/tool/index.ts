@@ -5,7 +5,7 @@ import { z } from "zod"
 import type { ToolDefinition } from "../../types"
 import { queryTargets, resolveTerm, runQuery, semanticContext, validateQuery } from "../../shared/lib/backend"
 import { publishVersionOf } from "../../shared/lib/context"
-import { toolFail, toolOk } from "../../../shared/lib/http"
+import { toolFail, toolOk } from "../../shared/lib/http"
 
 export const resolveTermTool: ToolDefinition<{ q: string }, Record<string, unknown>> = {
   name: "data-resolve-term",

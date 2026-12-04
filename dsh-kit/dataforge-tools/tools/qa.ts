@@ -1,7 +1,7 @@
 // @ts-nocheck
 /**
  * 问数工具：scope / metrics / sql。
- * 复用 agentkit/shared/lib/ontology 的后端客户端；只读 SQL 由本地 + 后端双重校验。
+ * 复用 agentkit/agents/shared/lib/ontology 的后端客户端；只读 SQL 由本地 + 后端双重校验。
  */
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { presetAllows, presetOf } from '../lib/preset';
@@ -11,7 +11,7 @@ import {
   queryTargets,
   runQuery,
   validateQuery
-} from '../../../agentkit/shared/lib/ontology';
+} from '../../../agentkit/agents/shared/lib/ontology';
 
 const OUTPUT = {
   schema: { type: 'json' },

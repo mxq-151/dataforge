@@ -1,7 +1,7 @@
 /**
  * task-diag 的 HTTP 兼容层。
  *
- * 传输实现与 toolOk/toolFail 等工具出口都在 `agentkit/shared/lib/http.ts`（工具直接
+ * 传输实现与 toolOk/toolFail 等工具出口都在 `agentkit/agents/shared/lib/http.ts`（工具直接
  * 从那里导入）；本文件只保留 task-diag 的领域错误协议：
  * - DiagError 是 task-diag 的领域错误类型，供工具与预算使用；
  * - 共享层抛出带 `kind` 的 HttpError，这里把 bad_request 映射到 D07，其余映射到 D09；

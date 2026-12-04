@@ -3,8 +3,8 @@
  */
 import { z } from "zod"
 import type { AgentDefinition, ToolDefinition } from "../types"
-import type { LegacyToolDefinition } from "../../shared/lib/opencode"
-import { toolOk } from "../../shared/lib/http"
+import type { LegacyToolDefinition } from "../shared/lib/opencode"
+import { toolOk } from "../shared/lib/http"
 import { statesOfGuard } from "../shared/state-guard"
 import { codeGuard } from "./state"
 import { loadDocTool } from "./tool/load-doc"

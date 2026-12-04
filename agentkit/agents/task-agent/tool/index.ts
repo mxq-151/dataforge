@@ -1,28 +1,28 @@
 /**
- * task-agent 的 18 个诊断工具（继承 task-diag 的确定性实现，包成新契约）。
+ * task-agent 的 18 个诊断工具（复用 task-agent/lib 的确定性实现，包成新契约）。
  */
 import { z } from "zod"
 import type { ToolDefinition, ToolContext } from "../../types"
-import type { LegacyToolDefinition } from "../../../shared/lib/opencode"
+import type { LegacyToolDefinition } from "../../shared/lib/opencode"
 
-import teleResolve from "../../../task-diag/tool/tele-resolve"
-import teleCapabilities from "../../../task-diag/tool/tele-capabilities"
-import teleLogs from "../../../task-diag/tool/tele-logs"
-import teleMetrics from "../../../task-diag/tool/tele-metrics"
-import teleExceptions from "../../../task-diag/tool/tele-exceptions"
-import teleInstances from "../../../task-diag/tool/tele-instances"
-import teleLineage from "../../../task-diag/tool/tele-lineage"
-import teleUpstream from "../../../task-diag/tool/tele-upstream"
-import teleTaskDefinition from "../../../task-diag/tool/tele-task-definition"
-import teleKafkaOffsets from "../../../task-diag/tool/tele-kafka-offsets"
-import teleConfig from "../../../task-diag/tool/tele-config"
-import teleCompare from "../../../task-diag/tool/tele-compare"
-import localUpstreamContext from "../../../task-diag/tool/local-diag-upstream-context"
-import localCheckEvidence from "../../../task-diag/tool/local-common-check-evidence"
-import localRecordEvidence from "../../../task-diag/tool/local-common-record-evidence"
-import localBudget from "../../../task-diag/tool/local-common-budget"
-import localSaveReport from "../../../task-diag/tool/local-diag-save-report"
-import localUnsupportedReport from "../../../task-diag/tool/local-diag-unsupported-report"
+import teleResolve from "./tele-resolve"
+import teleCapabilities from "./tele-capabilities"
+import teleLogs from "./tele-logs"
+import teleMetrics from "./tele-metrics"
+import teleExceptions from "./tele-exceptions"
+import teleInstances from "./tele-instances"
+import teleLineage from "./tele-lineage"
+import teleUpstream from "./tele-upstream"
+import teleTaskDefinition from "./tele-task-definition"
+import teleKafkaOffsets from "./tele-kafka-offsets"
+import teleConfig from "./tele-config"
+import teleCompare from "./tele-compare"
+import localUpstreamContext from "./local-diag-upstream-context"
+import localCheckEvidence from "./local-common-check-evidence"
+import localRecordEvidence from "./local-common-record-evidence"
+import localBudget from "./local-common-budget"
+import localSaveReport from "./local-diag-save-report"
+import localUnsupportedReport from "./local-diag-unsupported-report"
 
 function wrap(name: string, legacy: LegacyToolDefinition): ToolDefinition {
   return {

@@ -5,7 +5,7 @@ import { TASK_SUBAGENTS } from "../task-agent/task-subagents"
 import { getCodedAgent } from "../shared/registry"
 import { resetStateForTest } from "../shared/state-guard"
 import { runCodedAgent } from "../shared/runner"
-import type { DdlContext } from "../../ontology-modeler/lib/model-spec"
+import type { DdlContext } from "../onto-agent/lib/model-spec"
 
 const context: DdlContext = {
   databaseName: "shop",

@@ -16,8 +16,8 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import type { LegacyToolDefinition, ToolContext } from "../../shared/lib/opencode"
-import { toolFail } from "../../shared/lib/http"
+import type { LegacyToolDefinition, ToolContext } from "./lib/opencode"
+import { toolFail } from "./lib/http"
 import type { StateDefinition } from "../types"
 
 /** 工具结果解析后的形态；字符串结果会先 JSON.parse。 */

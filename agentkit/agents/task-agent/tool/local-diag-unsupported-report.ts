@@ -127,7 +127,7 @@ export default tool({
         unknowns: ["该引擎是否存在可用的服务端日志源（未检查）"],
         nextSteps: [
           {
-            action: `登记引擎画像：在 agentkit/task-diag/lib/constants.ts 的 ENGINE_PROFILES 增加 ${args.engine}`,
+            action: `登记引擎画像：在 agentkit/agents/task-agent/lib/constants.ts 的 ENGINE_PROFILES 增加 ${args.engine}`,
             owner: "开发",
             expectedGain: "登记后即可路由到专属诊断 agent",
           },

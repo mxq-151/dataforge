@@ -16,7 +16,7 @@ import { telemetryQuery, failureOf } from "../lib/telemetry"
  *   - 容器内 telemetry.backends.* 已配置（spark-shs / yarn / ds-api / local-disk / vm）。
  *
  * 用法：
- *   DIAG_SMOKE=1 npx vitest run agentkit/task-diag/lib/live-smoke.tmp.test.ts
+ *   DIAG_SMOKE=1 npx vitest run agentkit/agents/task-agent/lib/live-smoke.tmp.test.ts
  *
  * 血缘断言分两个阶段（用于验证「注册表动态装配」对诊断链路的作用）：
  *   DIAG_EXPECT_LINEAGE_OK=1  → 注册 marquez 集群后，lineage/query 应 ok；

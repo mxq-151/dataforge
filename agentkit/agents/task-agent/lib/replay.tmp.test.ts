@@ -16,7 +16,7 @@ const WORKSPACE = "/Users/mxq/Documents/Trae-CN/temp_20261119_02"
  * Marquez/DS 中有对应的演练数据。因为它会写 /tmp 与用户目录，且没有这些前置条件
  * 必然失败，所以默认 skip；需要时显式开启：
  *
- *   DIAG_E2E=1 npx vitest run agentkit/task-diag/lib/replay.tmp.test.ts
+ *   DIAG_E2E=1 npx vitest run agentkit/agents/task-agent/lib/replay.tmp.test.ts
  */
 const runE2E = process.env.DIAG_E2E === "1" ? it : it.skip
 

@@ -56,9 +56,9 @@
 `diag-get-baseline` 仍未实现：SLOW 一律 `baselinePath=none`，由引擎 agent 写
 `BASELINE_MISSING` 并降级表达；不得用日志或指标临时拼基线。
 
-## 读写闸（`agentkit/shared/plugin/guard.ts`，四套共用）
+## 读写闸（`agentkit/agents/shared/plugin/guard.ts`，四套共用）
 
-构建时四套的 `fs/plugin/guard.js` 都由 `shared/plugin` 编译，**字节一致**，物化顺序不再决定谁的规则生效。
+构建时四套的 `fs/plugin/guard.js` 都由 `agents/shared/plugin` 编译，**字节一致**，物化顺序不再决定谁的规则生效。
 
 - **写**：需求文档 `*_开发需求.md` 与 `requirement-docs/**` **不再拦截**（req-doc 3.0.0 起由
   doc-writer 在写审循环中直接编辑）；证据包 `.diag/runs/<runId>/evidence/**`、四套状态目录（`.docagent` / `.dwagent` /
@@ -136,13 +136,13 @@ serviceType → componentId → hostId → dataTypeId (+ stream)
 ```bash
 cd /Users/mxq/Desktop/dataforge
 npm run build:agentkits
-npx vitest run agentkit/task-diag/lib/diag.test.ts agentkit/task-diag/lib/upstream.test.ts
+npx vitest run agentkit/agents/task-agent/lib/diag.test.ts agentkit/agents/task-agent/lib/upstream.test.ts
 ```
 
 真实链路复跑（默认跳过，需 dataforge-server / 有效 token / 演练数据）：
 
 ```bash
-DIAG_E2E=1 npx vitest run agentkit/task-diag/lib/replay.tmp.test.ts
+DIAG_E2E=1 npx vitest run agentkit/agents/task-agent/lib/replay.tmp.test.ts
 ```
 
 真实链路验证需要 dataforge-server 已启动，并注入 `DATAFORGE_API_HOST` / `DATAFORGE_AUTH_TOKEN`。
@@ -152,7 +152,7 @@ DIAG_E2E=1 npx vitest run agentkit/task-diag/lib/replay.tmp.test.ts
 无需演练数据的只读冒烟（默认跳过；覆盖 catalog / targets / DS 实例 / 血缘 / 三个工具级调用）：
 
 ```bash
-DIAG_SMOKE=1 npx vitest run agentkit/task-diag/lib/live-smoke.tmp.test.ts
+DIAG_SMOKE=1 npx vitest run agentkit/agents/task-agent/lib/live-smoke.tmp.test.ts
 ```
 
 - `DATAFORGE_API_HOST` 缺省 `http://127.0.0.1:8082`（All-in-One 容器端口；直接运行后端是 8083，显式注入即可）；

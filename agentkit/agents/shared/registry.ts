@@ -2,8 +2,8 @@
  * 代码智能体注册表：把五个 agent 的定义、状态机、finalize 契约装配成可运行单元。
  */
 import { z } from "zod"
-import type { LegacyToolDefinition } from "../../shared/lib/opencode"
-import { toolFail, toolOk } from "../../shared/lib/http"
+import type { LegacyToolDefinition } from "./lib/opencode"
+import { toolFail, toolOk } from "./lib/http"
 import { dispatchToolName, guardTool, type GuardConfig } from "./state-guard"
 import { BackendContext } from "./lib/backend"
 import type { ToolDefinition } from "../types"

@@ -10,8 +10,8 @@ import {
   getPublishCurrent,
   listAssets,
   validateGraph
-} from '../../../agentkit/shared/lib/ontology';
-import { requestJson } from '../../../agentkit/shared/lib/http';
+} from '../../../agentkit/agents/shared/lib/ontology';
+import { requestJson } from '../../../agentkit/agents/shared/lib/http';
 import { sessionIdOf, stateOf } from '../lib/state';
 
 const OUTPUT = {

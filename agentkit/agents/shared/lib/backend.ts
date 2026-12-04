@@ -1,15 +1,15 @@
 /**
  * 公共后端库：五个智能体唯一的查询/推理入口。
  *
- * 底层复用 agentkit/shared/lib（http / ontology / dataset），
+ * 底层复用 agents/shared/lib（http / ontology / dataset），
  * 本文件补充 telemetry 读面与发布版钉定、LLM 脱敏。
  */
-import { apiHost, authToken, hasApiAccess, requestJson, type QueryValue } from "../../../shared/lib/http"
-import { getPublishCurrent } from "../../../shared/lib/ontology"
+import { apiHost, authToken, hasApiAccess, requestJson, type QueryValue } from "./http"
+import { getPublishCurrent } from "./ontology"
 
 export { apiHost, authToken, hasApiAccess, requestJson }
-export * from "../../../shared/lib/ontology"
-export * from "../../../shared/lib/dataset"
+export * from "./ontology"
+export * from "./dataset"
 
 export interface BackendContextOptions {
   apiHost?: string

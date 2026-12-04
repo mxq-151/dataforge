@@ -8,7 +8,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { z } from "zod"
-import type { ToolContext } from "../../shared/lib/opencode"
+import type { ToolContext } from "./lib/opencode"
 import {
   allowedDispatchTargets,
   applyDispatch,

@@ -1,14 +1,14 @@
 /**
- * onto-agent 的四个建模工具（直接调用 ontology-modeler 的确定性 lib）。
+ * onto-agent 的四个建模工具（直接调用 onto-agent/lib 的确定性实现）。
  */
 import { z } from "zod"
 import type { ToolDefinition } from "../../types"
-import { resolveDdlContext } from "../../../ontology-modeler/lib/context-source"
-import { MODELING_STAGES, STAGE_LABELS, planStage, type ModelingStage } from "../../../ontology-modeler/lib/stages"
-import { buildStageContext } from "../../../ontology-modeler/lib/stage-context"
-import { mergeModelSpec } from "../../../ontology-modeler/lib/merge"
-import { checkModelSpec } from "../../../ontology-modeler/lib/validate"
-import { emptyModelSpec, normalizeModelSpec, type ModelSpec } from "../../../ontology-modeler/lib/model-spec"
+import { resolveDdlContext } from "../lib/context-source"
+import { MODELING_STAGES, STAGE_LABELS, planStage, type ModelingStage } from "../lib/stages"
+import { buildStageContext } from "../lib/stage-context"
+import { mergeModelSpec } from "../lib/merge"
+import { checkModelSpec } from "../lib/validate"
+import { emptyModelSpec, normalizeModelSpec, type ModelSpec } from "../lib/model-spec"
 
 const stageSchema = z.enum(["entities", "attributes", "relations"])
 

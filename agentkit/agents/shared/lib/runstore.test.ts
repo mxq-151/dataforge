@@ -33,7 +33,7 @@ const roots: string[] = []
 
 // Security Center 会拦截 /var/folders 系统临时目录上的删除/写入（EPERM / disk I/O error），
 // 因此 runstore 测试的 DATAFORGE_HOME 放在工作区 .tmp 下（.gitignore 已忽略，不主动清理）。
-const WORKSPACE_TMP = path.resolve(import.meta.dirname, "..", "..", "..", "agentkit", ".tmp")
+const WORKSPACE_TMP = path.resolve(import.meta.dirname, "..", "..", "..", ".tmp")
 
 function tmpRoot(name: string): string {
   const home = path.join(WORKSPACE_TMP, `${name}-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`)
