@@ -16,10 +16,11 @@ import { writeTool } from "./tool/write"
 import { readTool } from "./tool/read"
 import { validateTool, validateDocument } from "./tool/validate"
 import { submitTool } from "./tool/submit"
+import { ddlWriteTool } from "./tool/ddl-write"
 
 export { DOC_CHAPTERS, validateDocument }
 
-const tools: ToolDefinition[] = [discoverContextTool, buildOutlineTool, writeTool, readTool, validateTool, submitTool]
+const tools: ToolDefinition[] = [discoverContextTool, buildOutlineTool, writeTool, readTool, validateTool, submitTool, ddlWriteTool]
 
 /** docs-agent 的结构化输出契约（服务端词表校验由 runner 完成）。 */
 export const docsFinalize: LegacyToolDefinition = {
@@ -38,6 +39,10 @@ export const docsFinalize: LegacyToolDefinition = {
     tables: z
       .array(z.object({ name: z.string(), layer: z.string(), grain: z.string().optional(), source: z.string().optional() }))
       .default([]),
+    ddls: z
+      .array(z.object({ engine: z.string(), path: z.string() }))
+      .default([])
+      .describe("数仓设计产出的 DDL 清单（ddls/<engine>/ 脚本，由 data-designer 通过 ddl-write 写入）"),
     warnings: z.array(z.string()).default([]),
     // 以下数组用于服务端词表校验（单位/刷新/粒度/清洗动作/质检类型），
     // 枚举不在客户端硬编码，由 runner 用 schema-releases/latest 校验。
@@ -77,7 +82,8 @@ export const agentPrompt = [
   "   passed=true → designing；passed=false → 回 writing，把 issues 原样交给 req-writer 修复后重新审查。",
   "   修复后第二次审查仍失败 → blocked，不允许继续。",
   "3. designing：docs-dispatch({ agentId:'data-designer', instruction })。",
-  "   data-designer 在同一份文档中完善第 8 章数仓分层与模型设计，并返回新的 docHash。",
+  "   data-designer 在同一份文档中完善第 8 章数仓分层与模型设计，并通过 ddl-write 产出",
+  "   DDL 脚本到 ddls/<engine>/（按文档声明的存储引擎），返回新的 docHash、tables 与 ddls 清单。",
   "4. design-review：docs-dispatch({ agentId:'design-reviewer', instruction })。",
   "   passed=true → finalize；passed=false → 回 designing 修复；第二次仍失败 → blocked。",
   "5. finalize：先读取「已记录事实」中的 artifactPath/docHash/domain/规则摘要，必要时用 docs-validate 复核，",
@@ -93,9 +99,11 @@ export const agentPrompt = [
   "1. 文档信息；2. 业务背景与目标；3. 数据现状与数据探索；4. 业务域与主题划分；5. 指标定义；6. 数据清洗规则；7. 数据质检规则；8. 数据模型与数仓分层设计；9. 交付计划与验收标准。",
   "",
   "# 内容契约",
+  "- 各模块内容必须写在对应章节内：docs-validate 按章切片校验，字段写在错误章节同样判失败（issue 带 chapter 定位）。",
   "- 指标定义必须包含 12 项：指标编码、指标名称、业务含义、所属业务域、计算口径、统计粒度、时间维度、过滤条件、数据来源、单位、精度/格式、负责人。",
   "- 清洗规则必须包含：规则编码、阶段、动作、目标、规则表达式、异常处理、优先级、生效版本。",
   "- 质检规则必须包含：规则类型、目标、严重级别、规则表达式、处理方式、负责人。",
+  "- 第 8 章必须出现 ODS/DWD/DWS 分层字样与字段来源映射；缺分层直接判失败（E_DESIGN_LAYER），来源/粒度/分区/调度依赖缺失会被警告。",
   "- 没有清洗规则的文档不得通过审查。",
   "- finalize 时同时提交 metrics（code/unit/refresh/grain）、cleaningRules（code/action/targetLevel）、qaRules（type）摘要，供服务端词表校验；枚举以服务端返回的 vocabulary 为准。",
   "",

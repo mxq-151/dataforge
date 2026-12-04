@@ -120,6 +120,8 @@ export const docsGuard: GuardConfig = {
           docHash: result.docHash ?? facts.docHash,
           designSummary: result.designSummary,
           tables: result.tables ?? facts.tables,
+          // 数仓设计产出的 DDL 清单（ddls/<engine>/），随 facts 传递并进 finalize 输出。
+          ...(Array.isArray(result.ddls) && result.ddls.length > 0 ? { ddls: result.ddls } : {}),
         }
       }
       return undefined

@@ -1,0 +1,108 @@
+/**
+ * 子 agent 上下文管理器——按父 agent 类各配一份业务策略。
+ *
+ * 上下文管理分两条线，都由管理器负责：
+ * 1. 跨派发历史（dispatch ledger）：派发结束提炼落库（distill），派发前按目标相关性
+ *    筛选注入（select），渲染成提示词章节（render）；
+ * 2. 即时派发输入：父 facts + instruction → 子 agent input（buildInput），
+ *    原来 runner 里写死的 docs 味字段注入迁到这里，各 agent 按业务自行取舍。
+ *
+ * 约定：业务管理器用 `{ ...defaultContextManager, id, distill?, ... }` 展开，
+ * 只覆盖有业务差异的方法；runner 侧 `spec.contextManager ?? defaultContextManager`
+ * 永远拿到完整实现，方法不需要判空。
+ */
+import {
+  renderSubagentHistory,
+  type SubagentRunRecord,
+} from "./subagent-context"
+
+/** distill 入参：一次刚结束的派发。 */
+export interface DistillInput {
+  agentId: string
+  status: SubagentRunRecord["status"]
+  output: unknown
+  error: { code: string; message: string } | null
+}
+
+/** select 入参：即将派发某个子 agent，需要决定注入哪些历史。 */
+export interface SelectInput {
+  /** 本次要派发的子 agent ID。 */
+  target: string
+  /** 本次派发的指令。 */
+  instruction: unknown
+  /** 台账里的历史记录（已按存储层预算裁剪，时间线正序）。 */
+  history: SubagentRunRecord[]
+  /** 父 agent 当前 facts。 */
+  facts: Record<string, unknown>
+}
+
+/** buildInput 入参：构造子 agent 的即时输入。 */
+export interface BuildSubInputParams {
+  parentInput: unknown
+  instruction: unknown
+  facts: Record<string, unknown>
+}
+
+export interface SubagentContextManager {
+  /** 管理器所属父 agent ID；默认管理器为 "*"。 */
+  id: string
+  /**
+   * 派发结束后的提炼：决定这条结论在台账里保留哪些业务字段。
+   * 返回 undefined 走默认策略（原文截断保留）；只处理 completed 的已知子 agent，
+   * 非 completed 的由 runner 兜底记 error。
+   */
+  distill(input: DistillInput): { instruction?: unknown; output?: unknown } | undefined
+  /** 派发前的历史筛选/排序（在存储层预算之内再做业务取舍）。 */
+  select(input: SelectInput): SubagentRunRecord[]
+  /** 历史记录 → 提示词文本；缺省时间线渲染。 */
+  render(records: readonly SubagentRunRecord[]): string
+  /** 即时派发输入构造。 */
+  buildInput(params: BuildSubInputParams): Record<string, unknown>
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+}
+
+/**
+ * 按「字段 → 数组上限」白名单提取；数组截到上限，缺失字段省略。
+ * 大数组（evidence/metrics/tables…）在台账里只留摘要，原文由父 transcript 与
+ * facts 承载——台账存的是跨派发仍可引用的结论骨架。
+ */
+export function pickFields(
+  record: Record<string, unknown>,
+  fields: Record<string, number | undefined>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [key, cap] of Object.entries(fields)) {
+    const value = record[key]
+    if (value === undefined) continue
+    out[key] = Array.isArray(value) && cap !== undefined ? value.slice(0, cap) : value
+  }
+  return out
+}
+
+/** 默认的即时派发输入：原 runner buildSubAgentInput 的通用形态。 */
+function defaultBuildSubInput({ parentInput, instruction, facts }: BuildSubInputParams): Record<string, unknown> {
+  const base = asRecord(parentInput)
+  return {
+    ...(base ?? { requestText: parentInput }),
+    instruction: instruction ?? base?.instruction,
+    artifactPath: facts.artifactPath,
+    docHash: facts.docHash,
+    domain: facts.domain,
+    previousIssues: facts.lastReviewIssues ?? [],
+    requirementSummary: facts.requirementSummary,
+    designSummary: facts.designSummary,
+    tables: facts.tables,
+  }
+}
+
+/** 默认管理器：时间线全量（存储层预算内）、原文截断落库、通用渲染与输入构造。 */
+export const defaultContextManager: SubagentContextManager = {
+  id: "*",
+  distill: () => undefined,
+  select: ({ history }) => history,
+  render: renderSubagentHistory,
+  buildInput: defaultBuildSubInput,
+}

@@ -13,4 +13,14 @@ export { DOCS_SUBAGENTS } from "./docs-agent/doc-subagents"
 export type { SubAgentSpec } from "./shared/subagent"
 export { statesOfGuard, applyDispatch, loadStateRecord, markFinalized, resetStateForTest } from "./shared/state-guard"
 export type { GuardConfig } from "./shared/state-guard"
+export {
+  loadSubagentHistory,
+  recordSubagentRun,
+  renderSubagentHistory,
+  resetSubagentContextForTest,
+  subagentContextDbFile,
+} from "./shared/subagent-context"
+export type { SubagentRunRecord } from "./shared/subagent-context"
+export { defaultContextManager, pickFields } from "./shared/context-manager"
+export type { SubagentContextManager } from "./shared/context-manager"
 export { BackendContext, sanitizeForLlm } from "./shared/lib/backend"

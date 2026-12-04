@@ -18,6 +18,8 @@ import {
 } from "./state-guard"
 import { getCodedAgent, type CodedAgentSpec } from "./registry"
 import { contractPrompt, loadServerContract, validateOutput, type ServerContract } from "./server-contract"
+import { loadSubagentHistory, recordSubagentRun } from "./subagent-context"
+import { defaultContextManager } from "./context-manager"
 
 export interface CodedEvent {
   type: string
@@ -37,6 +39,11 @@ export interface RunCodedAgentInput {
   dataDir?: string
   /** 已钉定的发布版；缺省由公共库取当前发布版。 */
   publishVersion?: number
+  /**
+   * 父 agent 派发时自动注入的历史子 agent 结论提示词文本（已按父 agent 的
+   * 上下文管理器 select + render）。空/缺省表示无历史。
+   */
+  priorContextText?: string
 }
 
 export interface CodedAgentResult {
@@ -92,6 +99,7 @@ export async function runCodedAgent(input: RunCodedAgentInput): Promise<CodedAge
   let callSeq = 0
   let dispatchSeq = 0
   // 每次 run 独立命名子 agent 状态文件：同一父会话的新一轮不能复用上次子 agent 的 done。
+  // 阶段状态不复用；跨 run 复用的是结论——由 subagent-context 台账在派发时自动注入。
   const runToken = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 
   try {
@@ -106,7 +114,7 @@ export async function runCodedAgent(input: RunCodedAgentInput): Promise<CodedAge
         const reason = blockedReason(stateRecord.facts)
         return finish("blocked", { code: "E_REVIEW_BLOCKED", message: reason })
       }
-      const prompt = buildPrompt(spec, state, stateRecord.facts, input.input, transcript, contract)
+      const prompt = buildPrompt(spec, state, stateRecord.facts, input.input, transcript, contract, input.priorContextText ?? "")
       let text: string
       try {
         text = await input.llm(prompt)
@@ -172,17 +180,52 @@ export async function runCodedAgent(input: RunCodedAgentInput): Promise<CodedAge
         }
 
         const dispatchCallId = `subagent_${++dispatchSeq}`
-        emit("subagent.started", { agentId: target, state, callId: dispatchCallId })
+        // 子 agent 上下文自动注入：由父 agent 的上下文管理器决定业务策略——
+        // 从台账取历史（预算内时间线）→ select 按目标相关性筛选 → render 成提示词文本。
+        // 如 A1→B1→A1：第二次的 A1 能看到 A1/B1 上一轮结论（怎么筛由各 agent 类的管理器定）。
+        const manager = spec.contextManager ?? defaultContextManager
+        const priorContext = manager.select({
+          target,
+          instruction: dispatchInput.instruction,
+          history: loadSubagentHistory(input.sessionId, spec.id),
+          facts: stateRecord.facts,
+        })
+        const priorContextText = priorContext.length > 0 ? manager.render(priorContext) : ""
+        emit("subagent.started", { agentId: target, state, callId: dispatchCallId, priorRuns: priorContext.length })
         const subResult = await runCodedAgent({
           agentId: target,
           sessionId: `${input.sessionId}:${target}:${runToken}:${dispatchSeq}`,
           workspace: input.workspace,
-          input: buildSubAgentInput(input.input, dispatchInput.instruction, stateRecord.facts),
+          input: manager.buildInput({
+            parentInput: input.input,
+            instruction: dispatchInput.instruction,
+            facts: stateRecord.facts,
+          }),
           llm: input.llm,
           signal: input.signal,
           dataDir: input.dataDir,
           publishVersion: input.publishVersion,
+          priorContextText,
           onEvent: (event) => emit("subagent.event", { agentId: target, callId: dispatchCallId, event: event.type }),
+        })
+        // 结论落库：由管理器提炼业务字段（distill），未提炼时按原文截断保留；
+        // 成功与失败都记，失败原因对同一子 agent 的重试同样是上下文。
+        const distilled = manager.distill({
+          agentId: target,
+          status: subResult.status,
+          output: subResult.output,
+          error: subResult.error ?? null,
+        })
+        recordSubagentRun(input.sessionId, {
+          parentAgentId: spec.id,
+          agentId: target,
+          instruction: distilled?.instruction ?? dispatchInput.instruction,
+          status: subResult.status,
+          output: distilled
+            ? distilled.output
+            : subResult.status === "completed"
+              ? subResult.output
+              : (subResult.error ?? subResult.output ?? null),
         })
         emit("subagent.completed", {
           agentId: target,
@@ -278,6 +321,7 @@ function buildPrompt(
   input: unknown,
   transcript: string[],
   contract: ServerContract,
+  priorContextText: string,
 ): string {
   const allowed = allowedNames(spec, state)
   const tools = spec.tools
@@ -301,6 +345,14 @@ function buildPrompt(
     "",
     "## 已记录事实（来自已成功的工具与子 agent 结论）",
     JSON.stringify(sanitizeFacts(facts), null, 2),
+    ...(priorContextText
+      ? [
+          "",
+          "## 历史子 agent 执行结论（同父会话自动注入）",
+          "以下是本父会话此前派发各子 agent（含你自己与兄弟 agent）的指令与结论，按时间排列；与当前任务相关时直接引用，不要重复劳动。",
+          priorContextText,
+        ]
+      : []),
     "",
     "## 本状态允许的工具",
     allowed.length > 0 ? allowed.join(", ") : "（仅 finalize）",
@@ -355,6 +407,7 @@ function toolContext(input: RunCodedAgentInput): ToolContext {
     messageID: "",
     directory: input.workspace,
     worktree: input.workspace,
+    input: input.input,
     signal: input.signal,
   }
 }
@@ -483,29 +536,6 @@ function saveRunRecord(
     )
   } catch {
     // 记录失败不影响对话。
-  }
-}
-
-/**
- * 子 agent 的输入：保留父级原始需求，并强制附上当前产物与最近审查问题。
- * 这样即使父模型的 instruction 写得简略，审查/修复也不会找错文件或漏掉上一轮 issues。
- */
-function buildSubAgentInput(
-  parentInput: unknown,
-  instruction: unknown,
-  facts: Record<string, unknown>,
-): Record<string, unknown> {
-  const base = asRecord(parentInput)
-  return {
-    ...(base ?? { requestText: parentInput }),
-    instruction: instruction ?? base?.instruction,
-    artifactPath: facts.artifactPath,
-    docHash: facts.docHash,
-    domain: facts.domain,
-    previousIssues: facts.lastReviewIssues ?? [],
-    requirementSummary: facts.requirementSummary,
-    designSummary: facts.designSummary,
-    tables: facts.tables,
   }
 }
 

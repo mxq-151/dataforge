@@ -101,6 +101,7 @@ describe("docs-agent 四个子 agent", () => {
       "docs-discover-context",
       "docs-read",
       "docs-write",
+      "ddl-write",
       "data-designer-finalize",
     ])
     expect(getCodedAgent("design-reviewer")?.tools.map((tool) => tool.name)).toEqual([
@@ -195,5 +196,68 @@ describe("docs-agent 四个子 agent", () => {
     expect(result.error?.message).toContain("E_CLEANING_EMPTY")
     expect(calls()).toBe(8)
     expect(loadStateRecord(sessionId, docsGuard).state).toBe("blocked")
+  })
+})
+
+describe("ddl-write（数仓设计 DDL 产出）", () => {
+  const ddlSession = `ddl-write-${Date.now()}`
+  const header = [
+    "-- @datasource: sales.orders",
+    "-- @engine: spark",
+    "-- @upstream: sqls/ods/ods_orders.sql",
+    "-- @params: dt=业务日期",
+  ].join("\n")
+
+  function tempCtx() {
+    const fs = require("node:fs")
+    const os = require("node:os")
+    const nodePath = require("node:path")
+    return {
+      sessionId: ddlSession,
+      runId: ddlSession,
+      agentId: "docs-agent",
+      state: "work",
+      workspace: fs.mkdtempSync(nodePath.join(os.tmpdir(), "ddl-write-")),
+      backend: undefined,
+    }
+  }
+
+  it("合法路径 + 代码头齐全 → 写入并返回 ddls 清单", async () => {
+    const { ddlWriteTool } = await import("../docs-agent/tool/ddl-write")
+    const result = await ddlWriteTool.execute(
+      { files: [{ path: "ddls/hive/ddl_orders.sql", content: `${header}\nCREATE TABLE dwd_orders (id BIGINT);` }] },
+      tempCtx() as never,
+    )
+    expect((result as { ddls: Array<{ engine: string; path: string }> }).ddls).toEqual([
+      { engine: "hive", path: "ddls/hive/ddl_orders.sql", hash: expect.any(String), bytes: expect.any(Number) },
+    ])
+  })
+
+  it("路径缺引擎段 → E_CODE_PATH", async () => {
+    const { ddlWriteTool } = await import("../docs-agent/tool/ddl-write")
+    const result = await ddlWriteTool.execute(
+      { files: [{ path: "ddls/ddl_orders.sql", content: `${header}\nCREATE TABLE t (id BIGINT);` }] },
+      tempCtx() as never,
+    )
+    expect(String(result)).toContain("E_CODE_PATH")
+  })
+
+  it("代码头缺失 → E_CODE_HEADER（error，子 agent 修复后重写）", async () => {
+    const { ddlWriteTool } = await import("../docs-agent/tool/ddl-write")
+    const result = await ddlWriteTool.execute(
+      { files: [{ path: "ddls/doris/ddl_orders.sql", content: "CREATE TABLE t (id BIGINT);" }] },
+      tempCtx() as never,
+    )
+    expect(String(result)).toContain("E_CODE_HEADER")
+    expect(String(result)).toContain("E_CODE_HEADER_MISSING")
+  })
+
+  it("引擎段大写 → E_CODE_PATH（小写标识约定）", async () => {
+    const { ddlWriteTool } = await import("../docs-agent/tool/ddl-write")
+    const result = await ddlWriteTool.execute(
+      { files: [{ path: "ddls/Hive/x.sql", content: `${header}\nCREATE TABLE t (id BIGINT);` }] },
+      tempCtx() as never,
+    )
+    expect(String(result)).toContain("E_CODE_PATH")
   })
 })

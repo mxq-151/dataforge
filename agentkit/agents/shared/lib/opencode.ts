@@ -29,6 +29,8 @@ export type ToolContext = {
   id?: string
   directory: string
   worktree: string
+  /** 本轮 run 的原始输入；工具可用它读取调用方交接的上下文（如 expectedTables）。 */
+  input?: unknown
   signal?: AbortSignal
   abort?: AbortSignal
   metadata?: (update: Record<string, unknown>) => void | Promise<void>

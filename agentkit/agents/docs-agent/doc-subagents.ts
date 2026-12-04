@@ -51,6 +51,7 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
         "先用 docs-discover-context 读取业务域/表/指标/术语，再用 docs-build-outline 取固定 9 章大纲。",
         "编写完整 Markdown 后用 docs-write 写入工作区；最后调用 req-writer-finalize 提交 artifactPath/docHash/domain/summary。",
         "若输入含 artifactPath 和 previousIssues，说明这是审查后的修复：读取该文件，逐条修复 previousIssues 后覆盖同一路径，不要另起一份。",
+        "各模块内容必须写在对应章节内（docs-validate 按章切片校验，字段写在错误章节同样判失败）；第 5 章指标逐条列全 12 项字段。",
         "不得编造工具未返回的表、字段或指标；缺信息时写入待确认问题，不要填假数据。",
       ].join("\n"),
       toolNames: ["docs-discover-context", "docs-build-outline", "docs-read", "docs-write"],
@@ -85,15 +86,19 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
       label: "数据设计",
       parentId: "docs-agent",
       prompt: [
-        "你是数据设计子 agent，负责把已通过审查的需求落成数仓设计章节。",
+        "你是数据设计子 agent，负责把已通过审查的需求落成数仓设计章节与 DDL 脚本。",
         "读取输入中的 artifactPath，在该文件上更新；若 previousIssues 非空，先逐条修复设计审查问题。",
         "可再次读取数据现状（docs-discover-context），并使用 docs-write 更新文档第 8 章：",
         "分层（ODS/DWD/DWS/ADS）、表设计、字段与来源、主外键/粒度、分区、指标落位、清洗与质检落点、调度依赖。",
+        "第 8 章会被 docs-validate 机械校验：必须出现 ODS/DWD/DWS 分层字样（缺分层判失败 E_DESIGN_LAYER），并包含字段来源映射、粒度、分区与调度依赖（缺失会被警告）。",
         "设计只能引用已存在的表/字段；新增目标表要明确命名与来源映射。",
-        "完成后调用 data-designer-finalize 提交 artifactPath/docHash/designSummary/tables。",
+        "同时用 ddl-write 产出建表 DDL 到 ddls/<engine>/（engine 按文档声明的存储引擎，如 hive/doris，小写标识）：",
+        "DDL 文件必须带代码头四字段（@datasource/@engine/@upstream/@params，SQL 用 -- 注释），缺一会被 ddl-write 拒绝；",
+        "如：-- @datasource: sales.orders / -- @engine: spark / -- @upstream: sqls/ods/ods_orders.sql / -- @params: dt=业务日期。",
+        "完成后调用 data-designer-finalize 提交 artifactPath/docHash/designSummary/tables/ddls。",
       ].join("\n"),
-      toolNames: ["docs-discover-context", "docs-read", "docs-write"],
-      finalizeDescription: "提交数据设计结果（文档路径、设计摘要、目标表清单）",
+      toolNames: ["docs-discover-context", "docs-read", "docs-write", "ddl-write"],
+      finalizeDescription: "提交数据设计结果（文档路径、设计摘要、目标表清单、DDL 清单）",
       finalizeArgs: {
         artifactPath: z.string(),
         docHash: z.string(),
@@ -108,6 +113,10 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
             }),
           )
           .default([]),
+        ddls: z
+          .array(z.object({ engine: z.string(), path: z.string() }))
+          .default([])
+          .describe("通过 ddl-write 写入的 DDL 清单"),
       },
     }),
     defineSubAgent({

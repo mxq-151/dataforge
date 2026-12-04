@@ -11,7 +11,7 @@ export interface SubAgentSpec {
   id: string
   label: string
   /** 所属顶层 agent，决定从哪个 AgentDefinition 取工具实现。 */
-  parentId: "task-agent" | "docs-agent"
+  parentId: "task-agent" | "docs-agent" | "code-agent"
   prompt: string
   toolNames: string[]
   finalizeTool: string

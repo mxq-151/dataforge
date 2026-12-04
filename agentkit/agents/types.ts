@@ -147,6 +147,8 @@ export interface ToolContext {
   state: string
   workspace: string
   backend: unknown
+  /** 本轮 run 的原始输入；工具可用它读取调用方交接的上下文（如 expectedTables）。 */
+  input?: unknown
   signal?: AbortSignal
   publishVersion?: number
 }

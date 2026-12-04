@@ -19,6 +19,10 @@ import { ontoGuard } from "../onto-agent/state"
 import { taskAgent, taskFinalize } from "../task-agent/task-agent"
 import { taskGuard } from "../task-agent/state"
 import { TASK_SUBAGENTS } from "../task-agent/task-subagents"
+import { taskContextManager } from "../task-agent/context"
+import { docsContextManager } from "../docs-agent/context"
+import { CODE_SUBAGENTS } from "../code-agent/code-subagents"
+import { defaultContextManager, type SubagentContextManager } from "./context-manager"
 import type { SubAgentSpec } from "./subagent"
 
 let backend: BackendContext | undefined
@@ -51,6 +55,7 @@ function coreTool(agentId: string, tools: ToolDefinition[], name: string): Legac
         state: "",
         workspace: ctx.directory,
         backend: getBackend(),
+        input: ctx.input,
         signal: ctx.signal,
         publishVersion: await getBackend().ensurePublishVersion(),
       }
@@ -103,6 +108,8 @@ export interface CodedAgentSpec {
   subAgents?: string[]
   /** 子 agent 所属顶层 agent；用于复用父级工具实现与服务端契约。 */
   parentId?: string
+  /** 子 agent 上下文管理策略；缺省用 defaultContextManager（通用时间线）。 */
+  contextManager?: SubagentContextManager
 }
 
 const docsTools: CodedToolEntry[] = [
@@ -113,11 +120,13 @@ const docsTools: CodedToolEntry[] = [
 ]
 
 const codeTools: CodedToolEntry[] = [
+  // 编排器工具集：不包含 code-write/code-run-harness（归 job-developer 子 agent）。
+  dispatchEntry("code-agent", Object.keys(CODE_SUBAGENTS)),
   entry("code-load-doc", coreTool("code-agent", codeAgent.tools, "code-load-doc"), codeGuard),
   entry("code-context", coreTool("code-agent", codeAgent.tools, "code-context"), codeGuard),
   entry("code-plan", coreTool("code-agent", codeAgent.tools, "code-plan"), codeGuard),
-  entry("code-write", coreTool("code-agent", codeAgent.tools, "code-write"), codeGuard),
   entry("code-check", coreTool("code-agent", codeAgent.tools, "code-check"), codeGuard),
+  entry("code-plan-validate", coreTool("code-agent", codeAgent.tools, "code-plan-validate"), codeGuard),
   entry("code-finalize", codeFinalize, codeGuard),
 ]
 
@@ -146,6 +155,29 @@ const taskTools: CodedToolEntry[] = [
   entry("task-finalize", taskFinalize, taskGuard),
 ]
 
+/** code-agent 编排器的子 agent 输入构造：交接文档指纹/计划/指标编码/设计表。 */
+const codeAgentContextManager: SubagentContextManager = {
+  ...defaultContextManager,
+  id: "code-agent",
+  buildInput: ({ parentInput, instruction, facts }) => {
+    const base =
+      parentInput && typeof parentInput === "object" && !Array.isArray(parentInput)
+        ? (parentInput as Record<string, unknown>)
+        : { docPath: parentInput }
+    return {
+      ...base,
+      instruction,
+      docPath: facts.docPath ?? base.docPath,
+      docHash: facts.docHash,
+      domain: facts.domain,
+      plan: facts.plan,
+      metricCodes: facts.metricCodes,
+      files: facts.files,
+      expectedTables: Array.isArray(base.expectedTables) ? base.expectedTables : [],
+    }
+  },
+}
+
 export const CODED_AGENTS: Record<string, CodedAgentSpec> = {
   "docs-agent": {
     id: "docs-agent",
@@ -153,8 +185,16 @@ export const CODED_AGENTS: Record<string, CodedAgentSpec> = {
     guard: docsGuard,
     tools: docsTools,
     subAgents: Object.keys(DOCS_SUBAGENTS),
+    contextManager: docsContextManager,
   },
-  "code-agent": { id: "code-agent", prompt: codeAgent.systemPrompt({ agent: codeAgent, state: codeGuard.initial }), guard: codeGuard, tools: codeTools },
+  "code-agent": {
+    id: "code-agent",
+    prompt: codeAgent.systemPrompt({ agent: codeAgent, state: codeGuard.initial }),
+    guard: codeGuard,
+    tools: codeTools,
+    subAgents: Object.keys(CODE_SUBAGENTS),
+    contextManager: codeAgentContextManager,
+  },
   "data-agent": { id: "data-agent", prompt: dataAgent.systemPrompt({ agent: dataAgent, state: dataGuard.initial }), guard: dataGuard, tools: dataTools },
   "onto-agent": { id: "onto-agent", prompt: ontoAgent.systemPrompt({ agent: ontoAgent, state: ontoGuard.initial }), guard: ontoGuard, tools: ontoTools },
   "task-agent": {
@@ -163,16 +203,22 @@ export const CODED_AGENTS: Record<string, CodedAgentSpec> = {
     guard: taskGuard,
     tools: taskTools,
     subAgents: Object.keys(TASK_SUBAGENTS),
+    contextManager: taskContextManager,
   },
 }
 
 const PARENT_TOOLS: Record<SubAgentSpec["parentId"], ToolDefinition[]> = {
   "task-agent": taskAgent.tools,
   "docs-agent": docsAgent.tools,
+  "code-agent": codeAgent.tools,
 }
 
 // 子 agent 也注册到查找表，但不出现在顶层任务下拉里；只能由父 agent 的 dispatch 调用。
-const allSubAgents: SubAgentSpec[] = [...Object.values(TASK_SUBAGENTS), ...Object.values(DOCS_SUBAGENTS)]
+const allSubAgents: SubAgentSpec[] = [
+  ...Object.values(TASK_SUBAGENTS),
+  ...Object.values(DOCS_SUBAGENTS),
+  ...Object.values(CODE_SUBAGENTS),
+]
 for (const sub of allSubAgents) {
   const parentTools = PARENT_TOOLS[sub.parentId]
   const tools: CodedToolEntry[] = sub.toolNames.map((name) =>
