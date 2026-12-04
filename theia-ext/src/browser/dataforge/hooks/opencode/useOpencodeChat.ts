@@ -151,10 +151,7 @@ export function useOpencodeChat(options: UseOpencodeChatOptions): UseOpencodeCha
       if (!client) return null;
 
       const agentKitTask = resolveAgentKitTask(taskType);
-      // 命令模板只在「这句话像本任务的参数」时下发；否则按普通对话发给同一个 agent，
-      // 由它的「对话分诊」回答（避免把「你是谁」塞进 `业务名称：$ARGUMENTS`）。
       const route = agentKitTask ? routeTaskInput(agentKitTask, line) : undefined;
-      const sendAsCommand = Boolean(agentKitTask && route?.command);
 
       // 如果没有 session，先创建一个
       let sessionId = existingSessionId || currentSessionId;
@@ -175,46 +172,24 @@ export function useOpencodeChat(options: UseOpencodeChatOptions): UseOpencodeCha
         }
       }
 
-      // 发送请求。
-      // - AgentKit 任务参数：走 session.command，显式带 command + agent（command frontmatter 也声明了同一 agent）。
-      // - 提问/寒暄（或非 AgentKit 任务，如运维管理）：走 session.prompt，发给同一个 agent 由它自己分诊。
+      // 新智能体不再有 command 模板：所有输入都作为 prompt 发给对应 agent。
       try {
-        if (sendAsCommand && agentKitTask) {
+        if (agentKitTask) {
           addLog?.({
             source: 'agent',
-            text: `AgentKit 路由：command=${agentKitTask.command} agent=${agentKitTask.agent} 参数=${line}`,
+            text: `智能体路由：agent=${agentKitTask.agent}（${route?.command ? '任务输入' : route?.reason ?? '普通对话'}）`,
             timestamp: new Date(),
             level: 'info'
           });
-          const result = await client.session.command({
-            sessionID: sessionId!,
-            command: agentKitTask.command,
-            arguments: line,
-            agent: agentKitTask.agent,
-            ...(model ? { model: `${model.providerID}/${model.modelID}` } : {})
-          });
-          // v2 SDK 默认不在 HTTP 错误时抛异常，错误放在 result.error 里，必须显式检查
-          if (result.error) {
-            throw result.error;
-          }
-        } else {
-          if (agentKitTask) {
-            addLog?.({
-              source: 'agent',
-              text: `AgentKit 路由：疑似对话（${route?.reason ?? '非任务参数'}），改发 prompt，agent=${agentKitTask.agent}`,
-              timestamp: new Date(),
-              level: 'info'
-            });
-          }
-          const result = await client.session.prompt({
-            sessionID: sessionId!,
-            parts: [{ type: 'text', text: line }],
-            ...(agentKitTask ? { agent: agentKitTask.agent } : {}),
-            ...(model ? { model } : {})
-          });
-          if (result.error) {
-            throw result.error;
-          }
+        }
+        const result = await client.session.prompt({
+          sessionID: sessionId!,
+          parts: [{ type: 'text', text: line }],
+          ...(agentKitTask ? { agent: agentKitTask.agent } : {}),
+          ...(model ? { model } : {})
+        });
+        if (result.error) {
+          throw result.error;
         }
       } catch (err) {
         // 带上请求上下文：光看 message 很难判断是模型配置问题、鉴权问题还是服务不可达
@@ -225,22 +200,17 @@ export function useOpencodeChat(options: UseOpencodeChatOptions): UseOpencodeCha
               ? String((err as { message: string }).message)
               : JSON.stringify(err);
         const status = (err as { status?: number } | null)?.status;
-        console.error(
-          sendAsCommand ? '[agent-chat] Failed to send command:' : '[agent-chat] Failed to send prompt:',
-          {
-            sessionId,
-            moduleId,
-            taskType,
-            command: sendAsCommand ? agentKitTask?.command : undefined,
-            agent: agentKitTask?.agent,
-            model,
-            status,
-            detail
-          },
-          err
-        );
+        console.error('[agent-chat] Failed to send prompt:', {
+          sessionId,
+          moduleId,
+          taskType,
+          agent: agentKitTask?.agent,
+          model,
+          status,
+          detail
+        }, err);
         // 包装后抛出，让上层 catch 后能直接展示可读原因（原错误常是 SDK 内部对象）
-        throw new Error(`${sendAsCommand ? '发送 AgentKit 命令' : '发送 prompt'} 失败${status ? ` (HTTP ${status})` : ''}：${detail}`);
+        throw new Error(`发送 prompt 失败${status ? ` (HTTP ${status})` : ''}：${detail}`);
       }
 
       return sessionId || null;

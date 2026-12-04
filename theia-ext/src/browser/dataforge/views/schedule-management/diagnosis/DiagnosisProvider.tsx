@@ -223,9 +223,9 @@ function DiagnosisSession({
     moduleId: SCHEDULE_DIAGNOSIS_MODULE_ID,
     projectId,
     directory: workspaceDir ?? null,
-    defaultTaskType: AGENTKIT_TASK_IDS.DIAG,
+    defaultTaskType: AGENTKIT_TASK_IDS.TASK,
     engine: 'opencode',
-    agent: 'diag-orchestrator'
+    agent: 'task-agent'
   });
 
   const sentRef = useRef(false);
@@ -244,7 +244,7 @@ function DiagnosisSession({
   const sendMessageRef = useRef(backend.sendMessage);
   sendMessageRef.current = backend.sendMessage;
   useEffect(() => {
-    if (!backend.connected || backend.taskType !== AGENTKIT_TASK_IDS.DIAG) return;
+    if (!backend.connected || backend.taskType !== AGENTKIT_TASK_IDS.TASK) return;
     if (sentRef.current) return;
     sentRef.current = true;
     void sendMessageRef.current(prompt);
@@ -256,7 +256,7 @@ function DiagnosisSession({
       llmModels={config.llmModels}
       moduleId={SCHEDULE_DIAGNOSIS_MODULE_ID}
       projectId={String(request.task.id)}
-      pinnedTaskType={AGENTKIT_TASK_IDS.DIAG}
+      pinnedTaskType={AGENTKIT_TASK_IDS.TASK}
       embedded
     />
   );

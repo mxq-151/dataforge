@@ -154,12 +154,12 @@ test('任务类型映射：AgentKit 任务 → 任务简报，寒暄回落到 ge
   }
 
   // 自由输入类任务：明确的分析问题走 analysis
-  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.ANALYSIS, '订单表最近 7 天分区是否完整'), 'analysis');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DATA, '最近 30 天各区域销售额'), 'qa');
   // 寒暄不该套流程
-  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.ANALYSIS, '你好'), 'generic');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DATA, '你好'), 'generic');
   // 业务名类任务：给了明确业务名才进流程，提问回落 generic
-  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.REQ_DOC, '业务名称：Olist 交易域'), 'req-doc');
-  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.REQ_DOC, '你是谁？'), 'generic');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, '业务名称：Olist 交易域'), 'req-doc');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, '你是谁？'), 'generic');
   // 未选任务
   assert.equal(taskProfileFor(undefined, '随便聊聊'), 'generic');
   assert.equal(taskProfileFor('NOT_A_TASK', '随便聊聊'), 'generic');
@@ -175,12 +175,12 @@ test('任务类型映射：AgentKit 任务 → 任务简报，寒暄回落到 ge
   }
 
   // 自由输入类任务：明确的分析问题走 analysis
-  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.ANALYSIS, '订单表最近 7 天分区是否完整'), 'analysis');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DATA, '最近 30 天各区域销售额'), 'qa');
   // 寒暄不该套流程
-  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.ANALYSIS, '你好'), 'generic');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DATA, '你好'), 'generic');
   // 业务名类任务：给了明确业务名才进流程，提问回落 generic
-  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.REQ_DOC, '业务名称：Olist 交易域'), 'req-doc');
-  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.REQ_DOC, '你是谁？'), 'generic');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, '业务名称：Olist 交易域'), 'req-doc');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, '你是谁？'), 'generic');
   // 未选任务
   assert.equal(taskProfileFor(undefined, '随便聊聊'), 'generic');
   assert.equal(taskProfileFor('NOT_A_TASK', '随便聊聊'), 'generic');

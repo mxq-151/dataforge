@@ -66,7 +66,7 @@ export interface UseAgentChatClientOptions {
   directory: string | null | undefined;
   /** 默认任务类型（AGENTKIT_TASK_IDS.*） */
   defaultTaskType: string;
-  /** 目标引擎；2026-12 起默认 opencode（开发助手/数据探索），调度诊断显式选择 opencode，dsh 可显式指定。 */
+  /** 目标引擎；五个业务任务通过 opencode 的 agent 预设执行。 */
   engine?: 'dsh' | 'opencode';
   /** 新建 opencode 会话时使用的 agent 预设；未指定时按当前任务类型落到 AgentKit primary agent。 */
   agent?: string;
@@ -113,6 +113,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
   });
 
   const currentSessionRef = useRef<string | null>(null);
+  const currentEngineRef = useRef<'dsh' | 'opencode'>(engine);
   const currentDirRef = useRef<string | null>(directory ?? null);
   currentDirRef.current = directory ?? null;
   const taskTypeRef = useRef(taskType);
@@ -147,12 +148,12 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
 
   const refreshSessions = useCallback(async () => {
     try {
-      const list = await client.listSessions(currentDirRef.current ?? undefined, engine);
-      setSessions(list.filter(session => session.engine === engine && inDirectory(session)));
+      const list = await client.listSessions(currentDirRef.current ?? undefined);
+      setSessions(list.filter(session => inDirectory(session)));
     } catch (err) {
       console.warn('[useAgentChatClient] 刷新会话失败', err);
     }
-  }, [client, engine, inDirectory]);
+  }, [client, inDirectory]);
 
   const start = useCallback(async () => {
     setStarting(true);
@@ -178,11 +179,11 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
     const handler = (event: AgentEvent): void => {
       switch (event.type) {
         case 'snapshot':
-          setSessions(event.sessions.filter(session => session.engine === engine && inDirectory(session)));
+          setSessions(event.sessions.filter(inDirectory));
           return;
         case 'session.created':
         case 'session.updated':
-          if (event.session.engine !== engine || !inDirectory(event.session)) {
+          if (!inDirectory(event.session)) {
             return;
           }
           setSessions(prev => {
@@ -328,7 +329,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
     };
     client.connect(handler);
     return () => client.disconnect();
-  }, [addLog, client, engine, inDirectory, notifyPart]);
+  }, [addLog, client, inDirectory, notifyPart]);
 
   /** 按任务类型 + 输入性质解析本轮任务简报 */
   const resolveProfile = useCallback((text: string): TaskProfileId => taskProfileFor(taskTypeRef.current, text), []);
@@ -341,28 +342,33 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
       }
       setError(null);
       try {
+        const profile = resolveProfile(text);
+        const taskDef = resolveAgentKitTask(taskTypeRef.current);
+        const kitAgent = agent ?? (profile === 'generic' ? undefined : taskDef?.agent);
         let sessionId = currentSessionRef.current;
-        // opencode 默认引擎下，按当前任务类型落到 AgentKit 的 primary agent；
-        // 寒暄/提问（generic）保留引擎默认 agent，显式传入的 agent 选项优先。
-        const kitAgent =
-          agent ?? (resolveProfile(text) === 'generic' ? undefined : resolveAgentKitTask(taskTypeRef.current)?.agent);
+        if (sessionId && currentEngineRef.current !== engine) {
+          // 会话属于另一引擎：新开一个会话，避免上下文混用。
+          sessionId = null;
+          selectSession(null);
+          setMessages([]);
+        }
         if (!sessionId) {
           const dir = currentDirRef.current;
-          const taskProfile = resolveProfile(text);
-          if (!dir && taskProfile !== 'diag') {
+          if (!dir && profile !== 'diag') {
             throw new Error('工作目录未就绪，无法创建会话');
           }
           const created = await client.createSession({
             title: text.slice(0, 80),
             directory: dir ?? '',
-            taskProfile,
+            taskProfile: profile,
             engine,
             agent: kitAgent
           });
           sessionId = created.id;
+          currentEngineRef.current = engine;
           selectSession(sessionId);
           setMessages([]);
-          addLog(`[agent] 新建会话 ${sessionId}（task=${taskProfile}）`);
+          addLog(`[agent] 新建会话 ${sessionId}（engine=${engine} task=${profile} agent=${kitAgent ?? '默认'}）`);
           await refreshSessions();
         }
 
@@ -412,14 +418,16 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
 
   const newSession = useCallback(async (): Promise<void> => {
     selectSession(null);
+    currentEngineRef.current = engine;
     setMessages([]);
     setError(null);
     setModals([]);
-  }, [selectSession]);
+  }, [engine, selectSession]);
 
   const loadSession = useCallback(
     async (sessionId: string): Promise<void> => {
       selectSession(sessionId);
+      currentEngineRef.current = sessions.find(item => item.id === sessionId)?.engine ?? engine;
       try {
         const list = await client.getMessages(sessionId, { limit: 200 });
         setMessages(attachParentTurns(list.map(toViewMessage)));
@@ -428,7 +436,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
         setError(err instanceof Error ? err.message : String(err));
       }
     },
-    [client, selectSession]
+    [client, engine, selectSession, sessions]
   );
 
   const deleteSession = useCallback(

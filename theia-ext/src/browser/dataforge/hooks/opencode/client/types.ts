@@ -33,8 +33,8 @@ export const DEV_ASSISTANT_MODULE_ID = 'dev-assistant';
  * 数据探索默认数据分析 kit；开发助手默认数仓开发 kit。
  */
 export const DEFAULT_TASK_TYPE_BY_MODULE: Record<string, string> = {
-  [DATA_EXPLORE_MODULE_ID]: AGENTKIT_TASK_IDS.ANALYSIS,
-  [DEV_ASSISTANT_MODULE_ID]: AGENTKIT_TASK_IDS.DW_DEV
+  [DATA_EXPLORE_MODULE_ID]: AGENTKIT_TASK_IDS.DATA,
+  [DEV_ASSISTANT_MODULE_ID]: AGENTKIT_TASK_IDS.DOCS
 };
 
 /** 任务历史记录（从 SDK Session 映射） */

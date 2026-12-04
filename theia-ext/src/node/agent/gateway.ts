@@ -285,7 +285,8 @@ export class AgentGateway {
         model: body.model,
         taskProfile: body.taskProfile,
         command: body.command,
-        agent: body.agent
+        agent: body.agent,
+        input: body.input
       };
       this.json(req, res, 200, await service.prompt(id, input));
       return;

@@ -32,6 +32,9 @@ import { SidecarSupervisor as DefaultSupervisor } from '../supervisor.js';
 import type { TranscriptStore } from '../store.js';
 import { createOpencodeSpec, opencodeBaseUrl, OPENCODE_ENGINE_ID } from '../engines/opencode-spec.js';
 import { forgetOpencodePassword, getOpencodeAuthHeader, getOpencodeClient, getOpencodePassword } from '../engines/opencode-connection.js';
+import { CodeAgentHost } from '../code-agent-host.js';
+
+const CODE_AGENT_IDS = ['docs-agent', 'code-agent', 'onto-agent', 'task-agent', 'data-agent'];
 
 const OPENCODE_CAPABILITIES: EngineCapabilities = {
   ...ALL_CAPABILITIES,
@@ -246,8 +249,7 @@ function mapMessage(info: any, sessionId: string): AgentMessage | null {
   };
 }
 
-function formQuestions(form: any): QuestionInfo[] {
-  return (Array.isArray(form?.fields) ? form.fields : []).map((field: any) => ({
+function formQuestions(form: any): QuestionInfo[] {  return (Array.isArray(form?.fields) ? form.fields : []).map((field: any) => ({
     question: String(field?.title ?? field?.key ?? '请回答'),
     header: String(field?.title ?? field?.key ?? '问题'),
     options: Array.isArray(field?.options)
@@ -279,10 +281,19 @@ export class OpencodeAdapter implements AgentEngine {
   private readonly runs = new Map<string, RunState>();
   private readonly deltas = new Map<string, string>();
   private readonly messageSyncs = new Map<string, Promise<void>>();
+  private readonly hiddenEngineSessions = new Set<string>();
+  private readonly codeAgentHost: CodeAgentHost;
 
   constructor(options: { store: TranscriptStore; supervisor?: SidecarSupervisor }) {
     this.store = options.store;
     this.supervisor = options.supervisor ?? new DefaultSupervisor();
+    this.codeAgentHost = new CodeAgentHost({
+      store: this.store,
+      emit: event => this.emit(event),
+      createHiddenSession: session => this.createHiddenSession(session),
+      promptHidden: (engineSessionId, prompt, signal) => this.promptHidden(engineSessionId, prompt, signal),
+      deleteHiddenSession: engineSessionId => this.deleteHiddenSession(engineSessionId)
+    });
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -484,6 +495,9 @@ export class OpencodeAdapter implements AgentEngine {
       const list = Array.isArray(response?.data) ? response.data : Array.isArray(response) ? response : [];
       for (const info of list) {
         if (info?.id) {
+          if (info?.metadata?.codeAgentHidden === true || this.hiddenEngineSessions.has(String(info.id))) {
+            continue;
+          }
           this.upsertServerSession(info);
         }
       }
@@ -618,6 +632,30 @@ export class OpencodeAdapter implements AgentEngine {
 
   async prompt(sessionId: string, input: PromptInput): Promise<PromptResult> {
     const session = this.requireSession(sessionId);
+    if (input.agent && CODE_AGENT_IDS.includes(input.agent)) {
+      try {
+        await this.codeAgentHost.load();
+      } catch (error) {
+        return {
+          messageId: '',
+          status: 'error',
+          error: {
+            code: 'CODED_AGENT_UNAVAILABLE',
+            message: error instanceof Error ? error.message : String(error)
+          }
+        };
+      }
+      const model = input.model ?? session.model ?? (this.config
+        ? { provider: this.config.model.provider, id: this.config.model.id }
+        : undefined);
+      return this.codeAgentHost.run({
+        session,
+        agentId: input.agent,
+        input: input.input ?? defaultCodeAgentInput(input.agent, input.text),
+        text: input.text,
+        model
+      });
+    }
     const engineId = this.engineSessionId(session);
     const run: RunState = {};
     this.runs.set(engineId, run);
@@ -680,6 +718,72 @@ export class OpencodeAdapter implements AgentEngine {
     }
   }
 
+  private async createHiddenSession(session: AgentSession): Promise<string> {
+    const model = session.model ?? (this.config
+      ? { provider: this.config.model.provider, id: this.config.model.id }
+      : undefined);
+    const created = await this.request<any>('POST', '/api/session', {
+      title: `[coded-agent] ${session.title || session.id}`.slice(0, 80),
+      ...(model ? { model: { id: model.id, providerID: model.provider } } : {}),
+      location: { directory: session.directory },
+      metadata: { codeAgentHidden: true }
+    });
+    const id = String(created?.data?.id ?? created?.id ?? '');
+    if (!id) {
+      throw new Error('opencode 未返回隐藏会话 ID');
+    }
+    this.hiddenEngineSessions.add(id);
+    // 代码智能体的 LLM 步骤只需要文本补全；尽量切到只读 plan agent，
+    // 避免隐藏会话自行调用 opencode 的写盘/执行工具。
+    try {
+      await this.request('POST', `/api/session/${encodeURIComponent(id)}/agent`, { agent: 'plan' });
+    } catch {
+      // 该 opencode 版本没有 plan agent 时保持默认 agent。
+    }
+    return id;
+  }
+
+  private async promptHidden(engineSessionId: string, prompt: string, signal?: AbortSignal): Promise<string> {
+    await this.request('POST', `/api/session/${encodeURIComponent(engineSessionId)}/prompt`, { text: prompt }, undefined, signal);
+    await this.requestWithTimeout(
+      'POST',
+      `/api/experimental/session/${encodeURIComponent(engineSessionId)}/wait`,
+      PROMPT_TIMEOUT_MS
+    );
+    const response = await this.request<any>(
+      'GET',
+      `/api/session/${encodeURIComponent(engineSessionId)}/message`,
+      undefined,
+      { limit: 20, order: 'asc' }
+    );
+    const list = Array.isArray(response?.data) ? response.data : Array.isArray(response) ? response : [];
+    for (let index = list.length - 1; index >= 0; index -= 1) {
+      const item = list[index];
+      const info = item?.info ?? item;
+      if (String(info?.role ?? item?.role ?? '') !== 'assistant') {
+        continue;
+      }
+      const parts = Array.isArray(item?.parts) ? item.parts : Array.isArray(info?.parts) ? info.parts : [];
+      const text = parts
+        .filter((part: any) => part?.type === 'text')
+        .map((part: any) => String(part.text ?? ''))
+        .join('');
+      if (text.trim()) {
+        return text;
+      }
+    }
+    return '';
+  }
+
+  private async deleteHiddenSession(engineSessionId: string): Promise<void> {
+    this.hiddenEngineSessions.delete(engineSessionId);
+    try {
+      await this.request('DELETE', `/api/session/${encodeURIComponent(engineSessionId)}`);
+    } catch {
+      // 隐藏会话清理失败不影响用户会话。
+    }
+  }
+
   private async requestWithTimeout(method: string, endpoint: string, timeoutMs: number): Promise<void> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error('等待 opencode 本轮结束超时')), timeoutMs);
@@ -704,6 +808,7 @@ export class OpencodeAdapter implements AgentEngine {
   }
 
   async interrupt(sessionId: string): Promise<void> {
+    this.codeAgentHost.interrupt(sessionId);
     const session = this.store.getSession(sessionId);
     if (!session) {
       return;
@@ -927,6 +1032,9 @@ export class OpencodeAdapter implements AgentEngine {
     const type = String(event?.type ?? '');
     const data = event?.data ?? {};
     const engineId = String(data.sessionID ?? '');
+    if (engineId && this.hiddenEngineSessions.has(engineId)) {
+      return;
+    }
     const session = engineId ? this.findSessionByEngineId(engineId) : undefined;
 
     switch (type) {
@@ -1077,5 +1185,20 @@ export class OpencodeAdapter implements AgentEngine {
     } catch {
       return undefined;
     }
+  }
+}
+
+function defaultCodeAgentInput(agentId: string, text: string): Record<string, unknown> {
+  switch (agentId) {
+    case 'docs-agent':
+      return { requestText: text };
+    case 'code-agent':
+      return { docPath: text };
+    case 'data-agent':
+      return { question: text };
+    case 'onto-agent':
+      return { ddlDigest: text };
+    default:
+      return { text };
   }
 }

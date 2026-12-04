@@ -20,7 +20,7 @@ import { mkdir } from '../bridge/fs';
 import { buildModelingWorkspace } from '../utils/modelingWorkspace';
 import type { DdlContext, ModelSpec } from '../api/ontologyModeling';
 
-export const ONTOLOGY_MODELING_AGENT = 'onto-modeler';
+export const ONTOLOGY_MODELING_AGENT = 'onto-agent';
 
 /** 人类建模顺序的三个阶段。 */
 export type OntologyModelingStage = 'entities' | 'attributes' | 'relations';
@@ -561,7 +561,8 @@ async function runAgent(options: AgentRunOptions): Promise<unknown> {
     const result = await withTimeout(
       client.prompt(sessionId, {
         text: JSON.stringify(options.payload),
-        agent: ONTOLOGY_MODELING_AGENT
+        agent: ONTOLOGY_MODELING_AGENT,
+        input: options.payload
       }),
       options.timeoutMs,
       () => {

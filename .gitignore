@@ -29,7 +29,7 @@ dist-mac/
 # ===== AgentKit 构建产物 =====
 # npm run build 的 prebuild 会全量重建（esbuild 打包；manifest 含 builtAt 时间戳，每次构建必变）。
 # 产物 100% 可重建、minify 后不可读、diff 无 review 价值，不入库。
-# 本地缺失时先跑 npm run build（materialize:agentkits 与 electron 打包都依赖它存在）。
+# 本地缺失时先跑 npm run build（electron 打包与后端物化都依赖它存在）。
 /resources/
 
 # ===== 下载的 VS Code 插件 =====

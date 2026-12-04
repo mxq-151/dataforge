@@ -10,10 +10,9 @@
   ],
   "scripts": {
     "build": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix electron-app",
-    "prebuild": "npm run build:agentkits && npm run build:dsh-plugins",
-    "build:agentkits": "node scripts/build-agentkits.mjs",
+    "prebuild": "npm run build:agents-core && npm run build:dsh-plugins",
+    "build:agents-core": "node scripts/build-agents-core.mjs",
     "build:dsh-plugins": "node scripts/build-dsh-plugins.mjs",
-    "materialize:agentkits": "node scripts/materialize-agentkits.mjs",
     "start": "bash scripts/start-electron.sh",
     "build:web": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix browser-app",
     "start:web": "bash scripts/start.sh",
@@ -23,8 +22,6 @@
     "format:check": "prettier --check \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
     "test": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm test --prefix theia-ext",
     "test:agentkit": "vitest run --config vitest.agentkit.config.mts",
-    "snapshot:agentkit-contracts": "node scripts/snapshot-agentkit-contracts.mjs",
-    "check:agentkit-contracts": "node scripts/snapshot-agentkit-contracts.mjs --check",
     "ci": "npm run lint && npm run build && npm run build --prefix browser-app && npm test && npm run test:agentkit"
   },
   "dependencies": {

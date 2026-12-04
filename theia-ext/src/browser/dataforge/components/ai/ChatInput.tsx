@@ -196,7 +196,7 @@ const ChatInput: React.FC<ChatInputProps> = ({
       let route = routeTaskInput(agentKitTask, trimmed);
       // 数仓开发的裸域名要按 requirement-docs 下真实存在的目录判定；
       // 路径 / --req / 开发意图在无目录信息时已经能判成命令，只有裸域名需要再查一次。
-      if (!route.command && agentKitTask.id === AGENTKIT_TASK_IDS.DW_DEV) {
+      if (!route.command && agentKitTask.id === AGENTKIT_TASK_IDS.CODE) {
         route = routeTaskInput(agentKitTask, trimmed, {
           requirementDomains: await listRequirementDomains(workspacePath)
         });
@@ -297,16 +297,16 @@ const ChatInput: React.FC<ChatInputProps> = ({
         >
           {moduleId === 'data-explore' ? (
             <>
-              <option value={AGENTKIT_TASK_IDS.QA}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.QA].label}</option>
-              <option value={AGENTKIT_TASK_IDS.ANALYSIS}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.ANALYSIS].label}</option>
-              <option value={AGENTKIT_TASK_IDS.DIAG}>运维管理</option>
+              <option value={AGENTKIT_TASK_IDS.DATA}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DATA].label}</option>
+              <option value={AGENTKIT_TASK_IDS.TASK}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.TASK].label}</option>
             </>
           ) : (
             <>
-              <option value={AGENTKIT_TASK_IDS.REQ_DOC}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.REQ_DOC].label}</option>
-              <option value={AGENTKIT_TASK_IDS.DW_DEV}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DW_DEV].label}</option>
-              <option value={AGENTKIT_TASK_IDS.DIAG}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DIAG].label}</option>
-              <option value={AGENTKIT_TASK_IDS.QA}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.QA].label}</option>
+              <option value={AGENTKIT_TASK_IDS.DOCS}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DOCS].label}</option>
+              <option value={AGENTKIT_TASK_IDS.CODE}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.CODE].label}</option>
+              <option value={AGENTKIT_TASK_IDS.ONTO}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.ONTO].label}</option>
+              <option value={AGENTKIT_TASK_IDS.TASK}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.TASK].label}</option>
+              <option value={AGENTKIT_TASK_IDS.DATA}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DATA].label}</option>
             </>
           )}
         </select>

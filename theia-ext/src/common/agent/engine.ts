@@ -54,6 +54,8 @@ export interface PromptInput {
   command?: string;
   /** opencode 专用：agent 预设名 */
   agent?: string;
+  /** 结构化输入（供支持结构化输入的适配器使用；opencode 走 text）。 */
+  input?: Record<string, unknown>;
 }
 
 export type PromptResult =

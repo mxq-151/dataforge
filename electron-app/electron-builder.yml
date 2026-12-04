@@ -6,7 +6,7 @@
 # 产物结构（mac 为例）：
 #   DataForge.app/Contents/Resources/app/lib/**     ← 前端/后端 bundle（theia build 产物）
 #   DataForge.app/Contents/Resources/app/plugins/**  ← VS Code 语言插件（Java/Scala）
-#   DataForge.app/Contents/Resources/{docagent,dwagent,diagagent,analysisagent}
+#   DataForge.app/Contents/Resources/agent-core/index.mjs   ← 代码智能体库（npm run build:agents-core）
 #   DataForge.app/Contents/Resources/binaries/dsh   ← dsh 启动 wrapper（定位已安装的 DeepSeek Harness）
 #
 # 为什么要 asar: false：Theia 后端会以子进程 spawn lib/backend/main.js、插件宿主再 spawn

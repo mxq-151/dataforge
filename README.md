@@ -61,8 +61,8 @@ dataforge-new/
 │   ├── plugins/                # 下载的 VS Code 扩展（gitignore）
 │   └── resources/binaries/     # dsh 启动 wrapper（打包产物）
 ├── browser-app/                # 浏览器端 Theia 应用
-├── agentkit/                   # 四套 AgentKit 源码（req-doc / dw-dev / task-diag / data-analysis）
-├── resources/                  # AgentKit 构建产物（docagent / dwagent / diagagent / analysisagent）
+├── agentkit/                   # 代码智能体（agents-core：状态机 + 工具 + 公共后端库）+ 共享库
+├── resources/                  # 套件构建产物（agents/：五智能体 agent + 工具插件）
 ├── scripts/                    # start-electron.sh / start.sh / 构建与物化脚本
 ├── build/                      # 应用图标（icns / ico / png）
 └── assets/task-icons/          # 调度画布的任务类型图标
@@ -151,11 +151,10 @@ theia-ext/src/node/dsh/bridge.ts   ← opencode v2 形状 ↔ ACP 形状互译�
 
 | 命令 | 作用 |
 |---|---|
-| `npm run build` | 构建 `theia-ext` + `electron-app`（含 `prebuild` 的 AgentKit 构建） |
+| `npm run build` | 构建 `theia-ext` + `electron-app`（含 `prebuild` 的五智能体套件构建） |
 | `npm run build:web` | 构建 `theia-ext` + `browser-app` |
 | `npm run start` / `start:web` | 桌面端 / 浏览器端启动脚本（自带构建与依赖检查） |
-| `npm run build:agentkits` | 把 `agentkit/` 四套源码编译成 `resources/<outDir>` |
-| `npm run materialize:agentkits` | 把套件物化到用户级 `~/.dataforge/agents`（可加 `-- --kit diagagent`） |
+| `npm run build:agents-core` | 把 `agentkit/agents-core` 编译成 `resources/agent-core/index.mjs`（代码智能体库） |
 | `npm run lint` / `lint:fix` | ESLint（`theia-ext/src/**`） |
 | `npm run format` / `format:check` | Prettier |
 | `npm test` | 扩展单测（esbuild 打包后用 `node --test` 跑） |
@@ -176,7 +175,7 @@ theia-ext/src/node/dsh/bridge.ts   ← opencode v2 形状 ↔ ACP 形状互译�
 ## 7. 发布打包
 
 ```bash
-npm run build:agentkits                    # 保证 resources/ 是最新套件
+npm run build:agents-core                  # 保证 resources/agent-core 是最新代码智能体库
 npm run build:prod --prefix electron-app   # 生产 bundle（lib/）
 npx electron-builder --mac --arm64 --config.directories.output=dist-mac
 ```
@@ -236,8 +235,8 @@ npm 的 peer 解析问题，加 `--legacy-peer-deps` 重装。
 
 如果要换版本，改 `electron-app/package.json` 的 `theiaPlugins` 后重新 `download:plugins`（旧目录不会自动清理；注意 Theia 是按扩展 id 去重的）。
 
-**AgentKit 改了没生效**
-`agentkit/` 是源码，运行期读的是 `resources/<outDir>`。改完跑 `npm run build:agentkits`；要同步到用户级目录再跑 `npm run materialize:agentkits`。
+**智能体改了没生效**
+`agentkit/agents-core/` 是源码，运行期读的是 `resources/agent-core/index.mjs`。改完跑 `npm run build:agents-core`；opencode 适配器会在下一次 prompt 时重新加载代码智能体库。
 
 ---
 
