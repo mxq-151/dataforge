@@ -213,64 +213,6 @@ export interface ModelValidation {
   issues: ValidationIssue[];
 }
 
-export interface ModelingRevision {
-  revisionNo: number;
-  kind: 'AGENT' | 'HUMAN' | 'APPLY' | string;
-  modelSpec?: ModelSpec | null;
-  validation?: ModelValidation | null;
-  agentMeta?: Record<string, unknown> | null;
-  createdBy?: number | null;
-  createdAt?: string | null;
-}
-
-export interface ModelingSession {
-  id: number;
-  title: string;
-  status: string;
-  datasourceId?: number | null;
-  databaseName?: string | null;
-  ddlDigest: string;
-  currentRevisionNo?: number | null;
-  assetMap?: Record<string, unknown> | null;
-  publishVersion?: number | null;
-  createdBy?: number | null;
-  createdAt?: string | null;
-  updatedAt?: string | null;
-  revision?: ModelingRevision | null;
-}
-
-export interface ModelingSessionPage {
-  records: ModelingSession[];
-  total: number;
-}
-
-export interface ModelingApplyResult {
-  status: string;
-  created: number;
-  updated: number;
-  skipped: number;
-  assets: Array<{ type: string; code: string; assetId: string; assetVersion?: number | null }>;
-  conflicts: Array<{ code: string; existingCode: string; action: string; message: string }>;
-  assetMap?: unknown;
-}
-
-export interface ModelingDriftResult {
-  tables: Array<{
-    tableAssetId: string;
-    tableName: string;
-    status: 'UNCHANGED' | 'CHANGED' | 'DELETED' | string;
-    entityCodes: string[];
-    relationCodes: string[];
-  }>;
-}
-
-export interface ModelingPublishResult {
-  publishVersion: number;
-  unchanged: boolean;
-  schemaVersion: string;
-  warning?: string | null;
-}
-
 // ---------------------------------------------------------------------------
 // 建模记录（table_md5 + bm_version + bm_status）：保存/上线
 // ---------------------------------------------------------------------------
@@ -398,63 +340,9 @@ export const ontologyModelingApi = {
     });
   },
 
-  async createSession(payload: { ddlDigest: string; title: string }): Promise<ApiResult<ModelingSession>> {
-    return resultRequest<ModelingSession>(`${API_BASE}/sessions`, jsonInit('POST', payload));
-  },
-
-  async listSessions(params: { keyword?: string; offset?: number; limit?: number } = {}): Promise<ApiResult<ModelingSessionPage>> {
-    return resultRequest<ModelingSessionPage>(`${API_BASE}/sessions`, {
-      method: 'GET',
-      cache: 'no-store',
-      params: {
-        ...(params.keyword ? { keyword: params.keyword } : {}),
-        offset: String(params.offset ?? 0),
-        limit: String(params.limit ?? 50)
-      }
-    });
-  },
-
-  async getSession(id: number): Promise<ApiResult<ModelingSession>> {
-    return resultRequest<ModelingSession>(`${API_BASE}/sessions/${id}`, { method: 'GET', cache: 'no-store' });
-  },
-
-  async saveRevision(
-    id: number,
-    payload: { modelSpec: ModelSpec; expectedRevisionNo: number; kind?: 'AGENT' | 'HUMAN'; agentMeta?: Record<string, unknown> }
-  ): Promise<ApiResult<{ revisionNo: number; kind: string; status: string }>> {
-    return resultRequest(`${API_BASE}/sessions/${id}/revisions`, jsonInit('POST', payload));
-  },
-
-  async listRevisions(id: number): Promise<ApiResult<ModelingRevision[]>> {
-    return resultRequest<ModelingRevision[]>(`${API_BASE}/sessions/${id}/revisions`, { method: 'GET', cache: 'no-store' });
-  },
-
-  async validate(id: number): Promise<ApiResult<ModelValidation>> {
-    return resultRequest<ModelValidation>(`${API_BASE}/sessions/${id}/validate`, jsonInit('POST'));
-  },
-
-  async apply(id: number, payload: { autoApprove?: boolean; overwritePublished?: boolean } = {}): Promise<ApiResult<ModelingApplyResult>> {
-    return resultRequest<ModelingApplyResult>(`${API_BASE}/sessions/${id}/apply`, jsonInit('POST', payload));
-  },
-
-  async approve(id: number): Promise<ApiResult<Array<{ assetId: string; assetVersion: number; contentHash?: string | null }>>> {
-    return resultRequest(`${API_BASE}/sessions/${id}/approve`, jsonInit('POST'));
-  },
-
-  async publish(id: number): Promise<ApiResult<ModelingPublishResult>> {
-    return resultRequest<ModelingPublishResult>(`${API_BASE}/sessions/${id}/publish`, jsonInit('POST'));
-  },
-
-  async cancel(id: number): Promise<ApiResult<ModelingSession>> {
-    return resultRequest<ModelingSession>(`${API_BASE}/sessions/${id}/cancel`, jsonInit('POST'));
-  },
-
-  async drift(id: number): Promise<ApiResult<ModelingDriftResult>> {
-    return resultRequest<ModelingDriftResult>(`${API_BASE}/sessions/${id}/drift`, { method: 'GET', cache: 'no-store' });
-  },
-
   // -------------------------------------------------------------------------
   // 建模记录：table_md5 身份 + 版本 + 草稿/上线
+  // 旧 /sessions/** 会话写链已下线，统一走 /business-ontology/records/**。
   // -------------------------------------------------------------------------
 
   /** 打开或创建：table_md5 已存在时返回现有记录，不覆盖。 */

@@ -4,14 +4,11 @@
  * 工作流/阶段在代码里硬编码；但「输出里允许出现哪些枚举、实体类、关系」不在
  * 客户端写死，而是从服务端读取：
  *   GET /ontology/v2/schema-releases/latest   → vocabulary / entityClasses / relations
- *   GET /ontology/v2/business-schema/releases/{publishVersion} → 业务 schema 头
  *
  * 一次 run 只读一次并缓存；服务端不可用时返回空契约并告警，不阻断流程。
  */
 import {
-  getBusinessSchemaRelease,
   getLatestSchemaRelease,
-  getPublishCurrent,
   type JsonObject,
 } from "./lib/backend"
 
@@ -19,7 +16,6 @@ export interface ServerContract {
   vocabulary: Record<string, string[]>
   entityClasses: string[]
   relations: string[]
-  businessSchema?: unknown
   warnings: string[]
 }
 
@@ -31,15 +27,6 @@ export async function loadServerContract(publishVersion?: number): Promise<Serve
   if (cached) return cached
 
   const warnings: string[] = []
-  let version = publishVersion
-  if (version === undefined) {
-    const current = await getPublishCurrent().catch(() => null)
-    if (current?.status === "ok" && current.data) {
-      version = Number(current.data.publishVersion) || undefined
-    } else {
-      warnings.push("未能读取当前发布版，输出契约可能不完整")
-    }
-  }
 
   const release = await getLatestSchemaRelease().catch(() => null)
   if (!release || release.status !== "ok" || !release.data) {
@@ -68,17 +55,7 @@ export async function loadServerContract(publishVersion?: number): Promise<Serve
     .map((item) => item?.name)
     .filter((name): name is string => typeof name === "string" && name.length > 0)
 
-  let businessSchema: unknown
-  if (version !== undefined) {
-    const business = await getBusinessSchemaRelease(version).catch(() => null)
-    if (business?.status === "ok" && business.data) {
-      businessSchema = business.data.schema ?? undefined
-    } else {
-      warnings.push("未能读取 business-schema")
-    }
-  }
-
-  const contract: ServerContract = { vocabulary, entityClasses, relations, businessSchema, warnings }
+  const contract: ServerContract = { vocabulary, entityClasses, relations, warnings }
   // 空契约不缓存：服务端恢复后下一次 run 应重新读取。
   if (Object.keys(vocabulary).length > 0 || entityClasses.length > 0) {
     cache.set(key, contract)
@@ -96,7 +73,6 @@ export function contractPrompt(contract: ServerContract): string {
     JSON.stringify(contract.vocabulary, null, 2),
     contract.entityClasses.length > 0 ? `实体类：${contract.entityClasses.join(", ")}` : "",
     contract.relations.length > 0 ? `关系：${contract.relations.join(", ")}` : "",
-    contract.businessSchema ? `业务 Schema 头：${JSON.stringify(contract.businessSchema).slice(0, 4_000)}` : "",
   ]
     .filter(Boolean)
     .join("\n")

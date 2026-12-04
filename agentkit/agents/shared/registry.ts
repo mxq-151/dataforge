@@ -36,6 +36,15 @@ function getBackend(): BackendContext {
   return backend
 }
 
+/**
+ * 宿主在启动引擎时拿到的是渲染进程登录令牌，只注入了 sidecar 进程环境；
+ * agents-core 由 Theia 后端进程动态加载，必须显式同步同一后端上下文。
+ * 否则工具会报「未注入 DATAFORGE_API_HOST」或 401，模型只能反复重试。
+ */
+export function configureAgentBackend(options: { apiHost?: string; authToken?: string }): void {
+  backend = new BackendContext(options)
+}
+
 /** 把 ToolDefinition 包成 guardTool 管控的 LegacyToolDefinition。 */
 function coreTool(agentId: string, tools: ToolDefinition[], name: string): LegacyToolDefinition {
   const found = tools.find((item) => item.name === name)
@@ -132,7 +141,6 @@ const codeTools: CodedToolEntry[] = [
 
 const dataTools: CodedToolEntry[] = [
   entry("data-resolve-term", coreTool("data-agent", dataAgent.tools, "data-resolve-term"), dataGuard),
-  entry("data-semantic-context", coreTool("data-agent", dataAgent.tools, "data-semantic-context"), dataGuard),
   entry("data-query-targets", coreTool("data-agent", dataAgent.tools, "data-query-targets"), dataGuard),
   entry("data-validate-sql", coreTool("data-agent", dataAgent.tools, "data-validate-sql"), dataGuard),
   entry("data-run-sql", coreTool("data-agent", dataAgent.tools, "data-run-sql"), dataGuard),

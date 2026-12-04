@@ -1,9 +1,9 @@
 /**
  * code-agent 的本体 JOIN 证据（run 会话缓存）。
  *
- * 数据源：发布版业务 Schema（GET /ontology/v2/business-schema/releases/{version}）
- * —— entities[].physical.tables（实体→物理表映射）+ relations[].join（语义 JOIN：
- * fromTable/fromColumns ↔ toTable/toColumns，仅 status=RESOLVED 的关系有可靠键）。
+ * 数据源业务 Schema 读接口已下线，getJoinEvidence 恒返回 null（证据不可用），
+ * JOIN 键校验走 W_JOIN_EVIDENCE_UNAVAILABLE 降级 warning，不硬拦。
+ * 下方纯函数（别名提取/键对解析/证据判定）保留，供自带证据的调用方使用。
  *
  * 校验语义（joinPairIssues）：
  * - 键对的两张表在实体覆盖范围内、且该表对存在已解析关系，但键对不匹配任何
@@ -18,8 +18,6 @@
  * Spark SQL 字符串是数仓 ETL 主流写法。DataFrame API 式 join（.join(on=)、
  * === ）因别名追踪不可靠，不做硬校验。
  */
-import type { ToolContext } from "../../types"
-import { getBusinessSchemaRelease, getPublishCurrent } from "../../shared/lib/ontology"
 import { normalizeTableName } from "./whitelist"
 
 export interface JoinKeyPair {
@@ -48,74 +46,16 @@ export function resetJoinEvidenceForTest(sessionId: string): void {
   resetJoinEvidence(sessionId)
 }
 
-/** 读取（并缓存）发布版业务 Schema 的 JOIN 证据；失败返回 null（可重试）。 */
-export async function getJoinEvidence(ctx: {
+/**
+ * 业务 Schema 读接口已下线，运行时不再有 JOIN 证据来源，恒返回 null。
+ * 调用方（plan-validate / write）据此走 W_JOIN_EVIDENCE_UNAVAILABLE 降级。
+ * 保留签名以兼容现有调用方；若将来接入新的证据接口，在此处恢复装载逻辑。
+ */
+export async function getJoinEvidence(_ctx: {
   publishVersion?: number
   backend: unknown
 }): Promise<JoinEvidenceIndex | null> {
-  const cached = cache.get(ctx.publishVersion ? `v${ctx.publishVersion}` : ctx.sessionId ?? "default")
-  if (cached !== undefined) return cached
-  try {
-    let version = ctx.publishVersion
-    if (version === undefined) {
-      const current = await getPublishCurrent().catch(() => null)
-      version = current?.status === "ok" && current.data ? Number(current.data.publishVersion) || undefined : undefined
-    }
-    if (version === undefined) {
-      cache.set(ctx.sessionId ?? "default", null)
-      return null
-    }
-    const release = await getBusinessSchemaRelease(version)
-    if (release.status !== "ok" || !release.data?.schema) {
-      cache.set(`v${version}`, null)
-      return null
-    }
-    const index = buildIndex(release.data.schema)
-    cache.set(`v${version}`, index)
-    if (ctx.sessionId) cache.set(ctx.sessionId, index)
-    return index
-  } catch {
-    return null
-  }
-}
-
-function buildIndex(schema: {
-  entities?: Array<{ entityCode?: string; physical?: { tables?: string[] } | null }>
-  relations?: Array<{
-    join?: { status?: string; fromTable?: string; fromColumns?: string[]; toTable?: string; toColumns?: string[] } | null
-  } | null>
-}): JoinEvidenceIndex {
-  const tables = new Set<string>()
-  for (const entity of schema.entities ?? []) {
-    for (const table of entity.physical?.tables ?? []) {
-      const { short } = normalizeTableName(table)
-      if (short) tables.add(short)
-    }
-  }
-  const pairs = new Map<string, Set<string>>()
-  let relationCount = 0
-  for (const relation of schema.relations ?? []) {
-    const join = relation?.join
-    if (!join || join.status !== "RESOLVED") continue
-    if (!join.fromTable || !join.toTable || !join.fromColumns?.length || !join.toColumns?.length) continue
-    const from = normalizeTableName(join.fromTable).short
-    const to = normalizeTableName(join.toTable).short
-    if (!from || !to || from === to) continue
-    const pairKey = [from, to].sort().join("|")
-    const bucket = pairs.get(pairKey) ?? new Set<string>()
-    const length = Math.min(join.fromColumns.length, join.toColumns.length)
-    for (let index = 0; index < length; index += 1) {
-      const colA = join.fromColumns[index]?.toLowerCase()
-      const colB = join.toColumns[index]?.toLowerCase()
-      if (!colA || !colB) continue
-      bucket.add([colA, colB].sort().join("|"))
-    }
-    if (bucket.size > 0) {
-      pairs.set(pairKey, bucket)
-      relationCount += 1
-    }
-  }
-  return { tables, pairs, relationCount, entityTableCount: tables.size }
+  return null
 }
 
 /** SQL 关键字：出现在表名别名位时视为无别名。 */

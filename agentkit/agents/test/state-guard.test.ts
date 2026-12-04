@@ -90,6 +90,28 @@ describe("opencode 工具状态闸", () => {
     expect(result).toContain("E_STATE_TOOL")
     expect(loadState(session, dataGuard)).toBe("interpret")
   })
+
+  it("data-agent：plan-sql 可校验，校验成功后可执行并 finalize（不再死锁）", async () => {
+    const resolve = guardTool(dataGuard, "data-resolve-term", okTool())
+    const targets = guardTool(dataGuard, "data-query-targets", okTool())
+    const validate = guardTool(dataGuard, "data-validate-sql", okTool())
+    const run = guardTool(dataGuard, "data-run-sql", okTool())
+    const finalize = guardTool(dataGuard, "data-finalize", okTool())
+
+    await resolve.execute({ q: "销售额" }, context(session))
+    expect(loadState(session, dataGuard)).toBe("resolve-context")
+    await targets.execute({}, context(session))
+    expect(loadState(session, dataGuard)).toBe("plan-sql")
+    // 关键回归：规划阶段必须能直接发起校验，否则没有任何路径进入 validate。
+    const validated = await validate.execute({ datasourceId: 3, sql: "SELECT 1" }, context(session))
+    expect(validated).not.toContain("E_STATE_TOOL")
+    expect(loadState(session, dataGuard)).toBe("validate")
+    const ran = await run.execute({ datasourceId: 3, sql: "SELECT 1" }, context(session))
+    expect(ran).not.toContain("E_STATE_TOOL")
+    expect(loadState(session, dataGuard)).toBe("execute")
+    const finalized = await finalize.execute({}, context(session))
+    expect(finalized).not.toContain("E_STATE_TOOL")
+  })
 })
 
 /** 构造一个返回固定 JSON 的工具（用于驱动 taskGuard 分支）。 */
