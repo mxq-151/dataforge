@@ -5,7 +5,7 @@
  * 返回元数据 + 按字符 offset/limit 切片的内容，单次默认 6KB、上限 12KB，
  * 避免把整份 context-view/delivery-map 灌回上下文。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import {

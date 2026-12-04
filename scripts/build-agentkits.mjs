@@ -7,23 +7,23 @@
  * outDir / stateDir 由各自的 kit.json 声明；新增套件只需加目录与 kit.json，不改脚本。
  *
  * 为什么用 esbuild 打成自包含 js：
- * opencode 只能从 `<cwd>/.opencode/{tool,plugin}/*.{js,ts}` 加载工具与插件，
- * 而用户工作区没有 node_modules——`zod`、`@opencode-ai/plugin` 都无法从工作区解析。
- * opencode 自己只会为 `.opencode` 目录后台安装 `@opencode-ai/plugin`（网络依赖、
- * 异步、版本随安装源漂移），不能作为 zod 的依赖来源。所以除 `node:*` 外全部内联。
+ * opencode 2.4 只加载 plugin 入口；`.opencode/tool(s)` 下的旧 default export 不再自动注册。
+ * 用户工作区也没有 node_modules——zod / @opencode/plugin 均无法从工作区解析，
+ * 所以除 `node:*` 外全部内联，工具由每 kit 的唯一插件入口静态 import 并集中注册。
  *
  * 产物布局 = 工作区 `.opencode` 子树的镜像（fs/ 下的路径会被 1:1 复制过去）：
  *   resources/<outDir>/
  *     manifest.json          版本 + stateDir + 每个文件 sha256（物化与防篡改校验的事实源）
- *     fs/tool/*.js           工具 entry
- *     fs/tool/chunks/*.js    tool 之间共享的 zod 运行时（splitting 产物）
- *     fs/plugin/*.js         共享插件：guard.js 写盘闸 + context-recorder.js 上下文记录
- *     fs/agent/*.md          agent（frontmatter + prompt 全文）
- *     fs/command/*.md        command
+ *     fs/plugin/dataforge-tools-<kit>.js  该 kit 的工具注册入口（文件名必须全局唯一）
+ *     fs/plugin/chunks/*.js               工具共享运行时与共享插件 chunks
+ *     fs/plugin/guard.js                  所有 kit 共用的写盘闸（字节一致）
+ *     fs/plugin/context-recorder.js       所有 kit 共用的上下文记录器（字节一致）
+ *     fs/agent/*.md                       agent（frontmatter + prompt 全文）
+ *     fs/command/*.md                     command
  *
- * 用 splitting 而不是每个 entry 各带一份 zod：文件数与体积都可控。
- * chunks 放在 tool/ 子目录里，opencode 的 `{tool,tools}/*.{js,ts}` 是非递归 glob，
- * 不会把 chunk 误注册成工具。
+ * 五套 kit 物化到同一个 ~/.dataforge/agents，因此工具入口绝不能同名；
+ * 否则后物化的 kit 会覆盖先前者。旧 fs/tool/*.js 不再进入 manifest，
+ * 物化器会按旧 state.json 的文件清单清理；即使残留，v2 也不会自动注册它们。
  *
  * 不生成 sourcemap：安装包体积优先；guard 属安全边界，不宜以可读源形式随包分发。
  */
@@ -65,9 +65,8 @@ function copyMd(fromDir, toDir) {
   }
 }
 
-async function bundle(entryDir, toDir) {
-  const entryPoints = listFiles(entryDir, '.ts');
-  if (entryPoints.length === 0) return;
+async function bundle(entryPoints, toDir, { splitting = true } = {}) {
+  if (!entryPoints || Object.keys(entryPoints).length === 0) return;
   fs.mkdirSync(toDir, { recursive: true });
   await build({
     entryPoints,
@@ -76,9 +75,10 @@ async function bundle(entryDir, toDir) {
     platform: 'node',
     format: 'esm',
     target: 'node22',
-    // 只外置 Node 内建模块；zod / @opencode-ai/plugin / lib 全部内联
+    // 只外置 Node 内建模块；zod / @opencode/plugin / lib 全部内联。
+    // @opencode/plugin 的运行时 define 是纯身份函数，内联后避免工作区解析依赖。
     external: ['node:*'],
-    splitting: true,
+    splitting,
     chunkNames: 'chunks/[name]-[hash]',
     minify: true,
     keepNames: true,
@@ -89,6 +89,40 @@ async function bundle(entryDir, toDir) {
     lineLimit: 200,
     logLevel: 'warning',
   });
+}
+
+function toolEntryName(kit) {
+  return `dataforge-tools-${kit}`;
+}
+
+/**
+ * 生成每 kit 的静态注册表。不能依赖运行时扫描源码，也不能让 56 个工具各自成为入口。
+ * 每次构建都从 tool/*.ts 重新生成，新增/删除工具不会漏注册。
+ */
+function syncToolsEntry(srcDir) {
+  const toolDir = path.join(srcDir, 'tool');
+  const files = listFiles(toolDir, '.ts');
+  if (files.length === 0) return null;
+  const pluginDir = path.join(srcDir, 'plugin');
+  const entry = path.join(pluginDir, 'tools.ts');
+  const imports = files.map((file, index) => {
+    const name = path.basename(file, '.ts');
+    return { name, variable: `tool${index}`, specifier: `../tool/${name}` };
+  });
+  const source = [
+    '/** 由 scripts/build-agentkits.mjs 自动生成；请勿手工维护工具清单。 */',
+    'import { defineKitToolsPlugin } from "../../shared/lib/opencode"',
+    ...imports.map((item) => `import ${item.variable} from ${JSON.stringify(item.specifier)}`),
+    '',
+    `export default defineKitToolsPlugin(${JSON.stringify(`dataforge-tools-${path.basename(srcDir)}`)}, [`,
+    ...imports.map((item) => `  { name: ${JSON.stringify(item.name)}, definition: ${item.variable} },`),
+    '])',
+    '',
+  ].join('\n');
+  fs.mkdirSync(pluginDir, { recursive: true });
+  const previous = fs.existsSync(entry) ? fs.readFileSync(entry, 'utf8') : null;
+  if (previous !== source) fs.writeFileSync(entry, source);
+  return entry;
 }
 
 function discoverKits() {
@@ -113,10 +147,24 @@ async function buildKit({ srcDir, kit, outDir }) {
   fs.rmSync(outDir, { recursive: true, force: true });
   fs.mkdirSync(fsDir, { recursive: true });
 
-  await bundle(path.join(srcDir, 'tool'), path.join(fsDir, 'tool'));
-  // 四套共用同一个读写闸：各 kit 的 fs/plugin/guard.js 都由 shared/plugin 编译，
-  // 字节一致 → 物化顺序不再决定「谁的 guard 生效」。
-  await bundle(path.join(kitRoot, 'shared', 'plugin'), path.join(fsDir, 'plugin'));
+  // 共享插件单独构建且关闭 splitting：每个 kit 产出的 guard/recorder 必须字节一致，
+  // 物化到同一目录时谁最后写入都不会改变规则。
+  await bundle(
+    {
+      guard: path.join(kitRoot, 'shared', 'plugin', 'guard.ts'),
+      'context-recorder': path.join(kitRoot, 'shared', 'plugin', 'context-recorder.ts'),
+    },
+    path.join(fsDir, 'plugin'),
+    { splitting: false },
+  );
+  const toolsEntry = syncToolsEntry(srcDir);
+  const uniqueEntry = toolEntryName(kit.kit);
+  if (toolsEntry) {
+    await bundle({ [uniqueEntry]: toolsEntry }, path.join(fsDir, 'plugin'));
+  }
+  const uniqueOutput = path.join(fsDir, 'plugin', `${uniqueEntry}.js`);
+  // 旧版独立工具入口不再进入 manifest；删除本次重建目录中的残留，避免误打包。
+  fs.rmSync(path.join(fsDir, 'tool'), { recursive: true, force: true });
   copyMd(path.join(srcDir, 'agent'), path.join(fsDir, 'agent'));
   copyMd(path.join(srcDir, 'command'), path.join(fsDir, 'command'));
 
@@ -132,6 +180,9 @@ async function buildKit({ srcDir, kit, outDir }) {
     .sort((a, b) => a.path.localeCompare(b.path));
 
   if (files.length === 0) throw new Error(`${kit.kit}: 构建产物为空，检查源目录`);
+  if (fs.existsSync(uniqueOutput) !== Boolean(toolsEntry)) {
+    throw new Error(`${kit.kit}: 工具插件入口构建结果异常：${path.basename(uniqueOutput)}`);
+  }
   const entryCount = files.filter((file) => !file.path.includes('/chunks/')).length;
 
   fs.writeFileSync(

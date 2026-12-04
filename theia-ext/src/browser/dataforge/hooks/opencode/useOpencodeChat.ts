@@ -3,7 +3,7 @@
  */
 
 import { useCallback } from 'react';
-import type { OpencodeClient } from '@opencode-ai/sdk/v2/client';
+import type { OpencodeClient } from '../../types/opencode-view';
 import { resolveAgentKitTask } from './agentKitTasks';
 import { routeTaskInput } from './taskInputRouting';
 import type { LogEntry } from '../../types/opencode-backend';

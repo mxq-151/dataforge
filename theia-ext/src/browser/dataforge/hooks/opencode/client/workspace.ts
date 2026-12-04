@@ -21,7 +21,7 @@
  */
 
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
-import type { OpencodeClient } from '@opencode-ai/sdk/v2/client';
+import type { OpencodeClient } from '../../../types/opencode-view';
 import type { LogEntry } from '../../../types/opencode-backend';
 import type { OpencodeClientBackend, TaskRecord } from './types';
 

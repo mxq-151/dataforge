@@ -2,7 +2,7 @@
  * 数据探索的归一化 Agent hook（P4 首切）。
  *
  * 输出仍然是 OpencodeClientBackend 视图模型，组件层零改动；
- * 内部改为 4098 AgentClient，不再依赖 @opencode-ai/sdk。
+ * 内部改为 4098 AgentClient，不依赖任何第三方 opencode SDK。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
@@ -15,12 +15,16 @@ import type { ContextUsage } from '../hooks/opencode/useOpencodeEvents';
 import type { OpencodeClientBackend, TaskRecord } from '../hooks/opencode/client/types';
 import type { DataExploreSessionService, DeSessionDir } from '../hooks/opencode/dataExploreSessionService';
 import { AgentClient, toEngineConfig } from './client';
-import { toViewMessage, toViewPart } from './projection';
+import { resolveAgentKitTask } from '../hooks/opencode/agentKitTasks';
+import { toViewMessage, toViewPart, attachParentTurns } from './projection';
 import type { MessageEntry, ModalRequest, Part } from '../types/opencode-backend';
 import { joinPath } from '../utils/pathUtils';
 
 const TASK_TYPE = 'AGENTKIT_ANALYSIS';
 const TASK_PROFILE = 'analysis';
+// 2026-12 起默认引擎为 opencode；数据分析任务落到 AgentKit 的 ana-orchestrator。
+const ENGINE = 'opencode' as const;
+const ANALYSIS_AGENT = resolveAgentKitTask(TASK_TYPE)?.agent;
 const DIR_MAP_KEY = 'dataforge_agentexplore_sessiondirs';
 
 function loadDirMap(): Record<string, string> {
@@ -76,6 +80,14 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
   const [dirsVersion, setDirsVersion] = useState(0);
   const [modals, setModals] = useState<ModalRequest[]>([]);
   const [activeModel, setActiveModel] = useState<{ providerID: string; modelID: string } | null>(null);
+  /** 与 useAgentChatClient 一致：引用稳定 + 值相同不渲染，避免 AIPanel 同步 effect 死循环。 */
+  const setActiveLLMModel = useCallback((model: { providerID: string; modelID: string } | null) => {
+    setActiveModel(prev => {
+      if (!model) return prev === null ? prev : null;
+      if (prev && prev.providerID === model.providerID && prev.modelID === model.modelID) return prev;
+      return { providerID: model.providerID, modelID: model.modelID };
+    });
+  }, []);
   const [contextUsage, setContextUsage] = useState<ContextUsage>({
     input: 0,
     output: 0,
@@ -109,8 +121,8 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
 
   const refreshSessions = useCallback(async () => {
     try {
-      const list = await client.listSessions();
-      setSessions(list.filter(session => session.engine === 'dsh'));
+      const list = await client.listSessions(undefined, ENGINE);
+      setSessions(list.filter(session => session.engine === ENGINE));
     } catch (err) {
       console.warn('[useAgentExploreClient] 刷新会话失败', err);
     }
@@ -129,7 +141,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
     setStarting(true);
     setError(null);
     try {
-      await client.switchEngine(await toEngineConfig(config));
+      await client.switchEngine(await toEngineConfig(config, ENGINE));
       setConnected(true);
       await refreshSessions();
       await refreshDirs();
@@ -145,10 +157,11 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
     const handler = (event: AgentEvent): void => {
       switch (event.type) {
         case 'snapshot':
-          setSessions(event.sessions.filter(session => session.engine === 'dsh'));
+          setSessions(event.sessions.filter(session => session.engine === ENGINE));
           return;
         case 'session.created':
         case 'session.updated':
+          if (event.session.engine !== ENGINE) return;
           setSessions(prev => {
             const rest = prev.filter(item => item.id !== event.session.id);
             return [...rest, event.session].sort((a, b) => b.updatedAt - a.updatedAt);
@@ -180,11 +193,11 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
             }
             const index = next.findIndex(item => item.info.id === incoming.info.id);
             if (index < 0) {
-              return [...next, incoming];
+              return attachParentTurns([...next, incoming]);
             }
             const copy = [...next];
             copy[index] = { ...incoming, parts: incoming.parts.length ? incoming.parts : copy[index].parts };
-            return copy;
+            return attachParentTurns(copy);
           });
           return;
         }
@@ -312,7 +325,13 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
           if (!directory) {
             throw new Error('无法创建数据探索工作目录');
           }
-          const created = await client.createSession({ title: text.slice(0, 80), directory, taskProfile: TASK_PROFILE });
+          const created = await client.createSession({
+            title: text.slice(0, 80),
+            directory,
+            taskProfile: TASK_PROFILE,
+            engine: ENGINE,
+            agent: ANALYSIS_AGENT
+          });
           sessionId = created.id;
           dirMapRef.current[sessionId] = directory;
           saveDirMap(dirMapRef.current);
@@ -345,6 +364,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
         const result = await client.prompt(sessionId, {
           text,
           taskProfile: TASK_PROFILE,
+          ...(ANALYSIS_AGENT ? { agent: ANALYSIS_AGENT } : {}),
           ...(activeModel ? { model: { provider: activeModel.providerID, id: activeModel.modelID } } : {})
         });
         if (result.status === 'error') {
@@ -383,7 +403,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
       }
       try {
         const list = await client.getMessages(sessionId, { limit: 200 });
-        setMessages(list.map(toViewMessage));
+        setMessages(attachParentTurns(list.map(toViewMessage)));
         setBusy(false);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -510,7 +530,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
     },
     sendRollback: async () => ({ success: false }),
     sendPermissionResponse: (requestId, response) => {
-      void client.respondPermission(requestId, response);
+      void client.respondPermission(requestId, response, currentSessionRef.current ?? undefined);
       setModals(prev => prev.filter(modal => modal.request_id !== requestId));
     },
     sendQuestionReply: () => undefined,
@@ -522,7 +542,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
     loadSession,
     loadSessionMessages: async sessionId => {
       const list = await client.getMessages(sessionId, { limit: 200 });
-      return list.map(toViewMessage);
+      return attachParentTurns(list.map(toViewMessage));
     },
     listSessions: async () => sessions as any,
     deleteSession,
@@ -541,7 +561,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
     },
     currentDirectory,
     starting,
-    setActiveLLMModel: model => setActiveModel(model),
+    setActiveLLMModel,
     activeLLMModel: activeModel,
     taskType: TASK_TYPE,
     setTaskType: () => undefined,

@@ -1,5 +1,5 @@
 /** G1 上下文：按 run 固定版本读取指标/实体/关系/join，组装成对齐用视图。 */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { hasApiAccess, toolError, toolFail, toolOk } from "../../shared/lib/http"

@@ -12,7 +12,7 @@
  * 不可用语义：`NOT_CONFIGURED` / `BACKEND_UNAVAILABLE` / `not_implemented` → D13 + requirements；
  * `NOT_FOUND` → unavailable（DS 可达但没有匹配实例），返回空列表 + requirements，不伪造实例。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { CODES, BUDGET, runPath } from "../lib/constants"
 import { writeJsonAtomic } from "../../shared/lib/io"

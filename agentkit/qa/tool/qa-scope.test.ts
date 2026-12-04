@@ -2,7 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { ToolContext } from "@opencode-ai/plugin"
+import type { ToolContext } from "../../shared/lib/opencode"
 import qaScope from "./qa-scope"
 
 function reply(body: unknown, status = 200) {

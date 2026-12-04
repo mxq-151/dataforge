@@ -1,8 +1,9 @@
 /**
  * opencode v2 wire 形状的构造工具。
  *
- * 前端仍使用 @opencode-ai/sdk 作为「协议客户端」，但引擎已换成 dsh。
- * 这一层只负责构造 SDK 期望的 Session/Message/Part/GlobalEvent JSON，
+ * 现有 UI 使用应用自有的 info + parts 视图类型，dsh 引擎继续输出兼容的
+ * Session/Message/Part/GlobalEvent JSON。
+ * 这一层只负责构造视图期望的协议 JSON，
  * 让所有 UI 组件（开发助手 / 数据探索 / 调度诊断 / 本体建模）无需改动。
  */
 import { randomUUID } from 'node:crypto';

@@ -96,10 +96,11 @@ export class TranscriptStore {
     return session ? { ...session } : null;
   }
 
-  listSessions(filter: { directory?: string } = {}): AgentSession[] {
+  listSessions(filter: { directory?: string; engine?: AgentSession['engine'] } = {}): AgentSession[] {
     const directory = filter.directory?.replace(/\/+$/, '');
     return [...this.sessions.values()]
       .filter(session => !directory || session.directory.replace(/\/+$/, '') === directory)
+      .filter(session => !filter.engine || session.engine === filter.engine)
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .map(session => ({ ...session }));
   }

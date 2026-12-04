@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
-import type { OpencodeClient } from '@opencode-ai/sdk/v2/client';
+import type { OpencodeClient } from '../../../types/opencode-view';
 import { listen } from '../../../bridge/event';
 import { useOpencodeBackend, type UseOpencodeBackendReturn } from '../useOpencodeBackend';
 import type { LogEntry } from '../../../types/opencode-backend';

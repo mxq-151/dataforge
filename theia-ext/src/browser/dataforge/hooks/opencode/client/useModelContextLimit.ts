@@ -15,7 +15,7 @@
  */
 
 import { useCallback, useEffect, useRef, type MutableRefObject } from 'react';
-import type { OpencodeClient } from '@opencode-ai/sdk/v2/client';
+import type { OpencodeClient } from '../../../types/opencode-view';
 import { getHardcodedContextLimit, resolveContextLimit } from '../modelContextLimit';
 import type { LogEntry, OpenCodeConfig } from '../../../types/opencode-backend';
 

@@ -9,9 +9,9 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { AcpClient, type AcpLaunch } from './dsh/acp-client.js';
 import { DshBridge } from './dsh/bridge.js';
+import { findRepoRoot, moduleDir } from './repo-root.js';
 
 export const SERVER_PORT = 4096;
 export const SERVER_URL = `http://127.0.0.1:${SERVER_PORT}`;
@@ -88,10 +88,9 @@ function findOnPath(name: string): string | null {
   return null;
 }
 
-/** 打包环境里 theia-ext/lib/node 向上三级是仓库根。 */
-function repoRoot(): string {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(here, '../../..');
+/** 仓库根：bundle 与 tsc 布局通用（固定层数在 electron bundle 里会解析错）。 */
+function repoRoot(): string | null {
+  return findRepoRoot(moduleDir(import.meta.url) ?? process.cwd());
 }
 
 function electronAppContents(): string | undefined {
@@ -138,12 +137,13 @@ export function resolveDshLaunch(): AcpLaunch | null {
     return { command: fromEnv, args: [], env: {} };
   }
 
+  const repo = repoRoot();
   const roots = [
     process.env.DATAFORGE_RESOURCES_DIR,
     // 仓库内的 wrapper 是跟踪文件；resources/binaries 是构建产物目录。
-    path.join(repoRoot(), 'scripts'),
-    path.join(repoRoot(), 'electron-app', 'resources', 'binaries'),
-    path.join(repoRoot(), 'resources', 'binaries'),
+    repo ? path.join(repo, 'scripts') : '',
+    repo ? path.join(repo, 'electron-app', 'resources', 'binaries') : '',
+    repo ? path.join(repo, 'resources', 'binaries') : '',
     path.join(process.resourcesPath ?? '', 'binaries')
   ].filter((dir): dir is string => !!dir);
   for (const root of roots) {

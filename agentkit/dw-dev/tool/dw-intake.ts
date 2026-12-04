@@ -4,7 +4,7 @@
  * 版本只存在于 run 状态：工具不接受/不返回发布版号；若 handoff 没有可用版本
  * 且 req-doc run 状态也解析不到，明确要求用户提供版本，绝不回落到当前成功版。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { hasApiAccess, toolError, toolFail, toolOk } from "../../shared/lib/http"

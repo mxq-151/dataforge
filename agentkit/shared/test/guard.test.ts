@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest"
-import guard, { isKitSourceForbidden, isReadForbidden, isWriteAllowed, toolArgsViolation, writeViolation } from "../plugin/guard"
+import { guardBefore, isKitSourceForbidden, isReadForbidden, isWriteAllowed, toolArgsViolation, writeViolation } from "../plugin/guard"
 
 const ROOT = "/work/run"
+
+/** 直接调用 v2 guardBefore；session.get 缺失时回退到 location.directory。 */
+function before() {
+  const ctx = { location: { directory: ROOT } } as never
+  return (tool: string, input: Record<string, unknown>) => guardBefore(ctx, { tool, input } as never)
+}
 
 describe("写闸：需求文档（req-doc 3.0.0 起放行）", () => {
   it("放行 *_开发需求.md 与 requirement-docs/**（doc-writer 写审循环直接编辑）", () => {
@@ -77,10 +83,7 @@ describe("读闸：套件实现", () => {
   })
 
   it("hook 对 grep / glob / bash 都拒绝", async () => {
-    const hooks = await guard.server({ directory: ROOT } as never)
-    const before = hooks["tool.execute.before"]!
-    const call = (tool: string, args: Record<string, unknown>) =>
-      before({ tool } as never, { args } as never)
+    const call = before()
 
     await expect(call("grep", { path: "~/.dataforge/agents/tool/chunks/a.js" })).rejects.toThrow("D16_KIT_SOURCE_FORBIDDEN")
     await expect(call("glob", { pattern: "**/*.js", path: "/Users/x/.dataforge/agents/tool" })).rejects.toThrow("D16_KIT_SOURCE_FORBIDDEN")
@@ -135,10 +138,7 @@ describe("业务工具参数闸：拦截 schema 外字段", () => {
   })
 
   it("hook 对多余参数抛 E_ARG_UNKNOWN，合法参数放行", async () => {
-    const hooks = await guard.server({ directory: ROOT } as never)
-    const before = hooks["tool.execute.before"]!
-    const call = (tool: string, args: Record<string, unknown>) =>
-      before({ tool } as never, { args } as never)
+    const call = before()
 
     await expect(call("onto-retrieve", { businessName: "b", question: "q" })).rejects.toThrow("E_ARG_UNKNOWN")
     // 发布版由工具内部钉定，模型显式传版本号必须被拦截。

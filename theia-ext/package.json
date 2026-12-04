@@ -15,7 +15,7 @@
     "@antv/layout": "^0.1.31",
     "@antv/x6": "^1.35.1",
     "@monaco-editor/react": "^4.7.0",
-    "@opencode-ai/sdk": "^1.19.5",
+    "@opencode/client": "2.4.3",
     "@tanstack/react-virtual": "^3.14.26",
     "@theia/core": "1.77.0",
     "@theia/editor": "1.77.0",

@@ -16,7 +16,8 @@ import type { ContextUsage } from '../hooks/opencode/useOpencodeEvents';
 import type { OpencodeClientBackend, TaskRecord } from '../hooks/opencode/client/types';
 import { AgentClient, toEngineConfig } from './client';
 import { taskProfileFor } from './taskRouting';
-import { toViewMessage, toViewPart } from './projection';
+import { resolveAgentKitTask } from '../hooks/opencode/agentKitTasks';
+import { toViewMessage, toViewPart, attachParentTurns } from './projection';
 import type { LogEntry, MessageEntry, ModalRequest, Part, Session } from '../types/opencode-backend';
 
 const TASK_TYPE_STORAGE_PREFIX = 'dataforge_agent_tasktype_';
@@ -65,10 +66,14 @@ export interface UseAgentChatClientOptions {
   directory: string | null | undefined;
   /** 默认任务类型（AGENTKIT_TASK_IDS.*） */
   defaultTaskType: string;
+  /** 目标引擎；2026-12 起默认 opencode（开发助手/数据探索），调度诊断显式选择 opencode，dsh 可显式指定。 */
+  engine?: 'dsh' | 'opencode';
+  /** 新建 opencode 会话时使用的 agent 预设；未指定时按当前任务类型落到 AgentKit primary agent。 */
+  agent?: string;
 }
 
 export function useAgentChatClient(options: UseAgentChatClientOptions): OpencodeClientBackend {
-  const { config, moduleId, projectId, directory, defaultTaskType } = options;
+  const { config, moduleId, projectId, directory, defaultTaskType, engine = 'opencode', agent } = options;
   const gatewayUrl = config.agentGatewayUrl || 'http://127.0.0.1:4098';
 
   const client = useMemo(() => new AgentClient({ baseUrl: gatewayUrl }), [gatewayUrl]);
@@ -82,6 +87,19 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [modals, setModals] = useState<ModalRequest[]>([]);
   const [activeModel, setActiveModel] = useState<{ providerID: string; modelID: string } | null>(null);
+  /**
+   * 模型选择同步入口：引用必须稳定，且值相同不触发渲染。
+   * AIPanel 用 setActiveLLMModel 作为 effect 依赖把选中模型同步给后端；
+   * 若每次渲染都是新函数或每次都 set 新对象，effect → setState → 重渲染会无限循环
+   * （React "Maximum update depth exceeded"）。
+   */
+  const setActiveLLMModel = useCallback((model: { providerID: string; modelID: string } | null) => {
+    setActiveModel(prev => {
+      if (!model) return prev === null ? prev : null;
+      if (prev && prev.providerID === model.providerID && prev.modelID === model.modelID) return prev;
+      return { providerID: model.providerID, modelID: model.modelID };
+    });
+  }, []);
   const [taskType, setTaskTypeState] = useState<string>(() => loadTaskType(moduleId, defaultTaskType));
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [contextUsage, setContextUsage] = useState<ContextUsage>({
@@ -129,19 +147,19 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
 
   const refreshSessions = useCallback(async () => {
     try {
-      const list = await client.listSessions(currentDirRef.current ?? undefined);
-      setSessions(list.filter(session => session.engine === 'dsh' && inDirectory(session)));
+      const list = await client.listSessions(currentDirRef.current ?? undefined, engine);
+      setSessions(list.filter(session => session.engine === engine && inDirectory(session)));
     } catch (err) {
       console.warn('[useAgentChatClient] 刷新会话失败', err);
     }
-  }, [client, inDirectory]);
+  }, [client, engine, inDirectory]);
 
   const start = useCallback(async () => {
     setStarting(true);
     setError(null);
     try {
-      addLog(`[agent] 正在连接 Agent 网关 ${gatewayUrl}`);
-      const result = await client.switchEngine(await toEngineConfig(config));
+      addLog(`[agent] 正在连接 Agent 网关 ${gatewayUrl}（engine=${engine}）`);
+      const result = await client.switchEngine(await toEngineConfig(config, engine));
       const status = result.status;
       setConnected(true);
       addLog(`[agent] 引擎就绪：${status.kind} · model=${status.model?.id ?? '(服务端默认)'}`);
@@ -154,17 +172,17 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
     } finally {
       setStarting(false);
     }
-  }, [addLog, client, config, gatewayUrl, refreshSessions]);
+  }, [addLog, client, config, engine, gatewayUrl, refreshSessions]);
 
   useEffect(() => {
     const handler = (event: AgentEvent): void => {
       switch (event.type) {
         case 'snapshot':
-          setSessions(event.sessions.filter(session => session.engine === 'dsh' && inDirectory(session)));
+          setSessions(event.sessions.filter(session => session.engine === engine && inDirectory(session)));
           return;
         case 'session.created':
         case 'session.updated':
-          if (event.session.engine !== 'dsh' || !inDirectory(event.session)) {
+          if (event.session.engine !== engine || !inDirectory(event.session)) {
             return;
           }
           setSessions(prev => {
@@ -198,11 +216,11 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
             }
             const index = next.findIndex(item => item.info.id === incoming.info.id);
             if (index < 0) {
-              return [...next, incoming];
+              return attachParentTurns([...next, incoming]);
             }
             const copy = [...next];
             copy[index] = { ...incoming, parts: incoming.parts.length ? incoming.parts : copy[index].parts };
-            return copy;
+            return attachParentTurns(copy);
           });
           return;
         }
@@ -281,6 +299,25 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
         case 'permission.resolved':
           setModals(prev => prev.filter(modal => modal.request_id !== event.requestId));
           return;
+        case 'question.requested':
+          setModals(prev => [
+            ...prev.filter(modal => modal.request_id !== event.request.id),
+            {
+              kind: 'question',
+              request_id: event.request.id,
+              questions: event.request.questions.map(question => ({
+                question: question.question,
+                header: question.header,
+                options: question.options,
+                multiple: question.multiple,
+                custom: question.custom
+              }))
+            }
+          ]);
+          return;
+        case 'question.resolved':
+          setModals(prev => prev.filter(modal => modal.request_id !== event.requestId));
+          return;
         case 'engine.error':
           setError(event.error.message);
           addLog(`[agent] 引擎错误：${event.error.message}`, 'error');
@@ -291,7 +328,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
     };
     client.connect(handler);
     return () => client.disconnect();
-  }, [addLog, client, inDirectory, notifyPart]);
+  }, [addLog, client, engine, inDirectory, notifyPart]);
 
   /** 按任务类型 + 输入性质解析本轮任务简报 */
   const resolveProfile = useCallback((text: string): TaskProfileId => taskProfileFor(taskTypeRef.current, text), []);
@@ -305,13 +342,23 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
       setError(null);
       try {
         let sessionId = currentSessionRef.current;
+        // opencode 默认引擎下，按当前任务类型落到 AgentKit 的 primary agent；
+        // 寒暄/提问（generic）保留引擎默认 agent，显式传入的 agent 选项优先。
+        const kitAgent =
+          agent ?? (resolveProfile(text) === 'generic' ? undefined : resolveAgentKitTask(taskTypeRef.current)?.agent);
         if (!sessionId) {
           const dir = currentDirRef.current;
-          if (!dir) {
+          const taskProfile = resolveProfile(text);
+          if (!dir && taskProfile !== 'diag') {
             throw new Error('工作目录未就绪，无法创建会话');
           }
-          const taskProfile = resolveProfile(text);
-          const created = await client.createSession({ title: text.slice(0, 80), directory: dir, taskProfile });
+          const created = await client.createSession({
+            title: text.slice(0, 80),
+            directory: dir ?? '',
+            taskProfile,
+            engine,
+            agent: kitAgent
+          });
           sessionId = created.id;
           selectSession(sessionId);
           setMessages([]);
@@ -344,6 +391,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
         const result = await client.prompt(sessionId, {
           text,
           taskProfile: resolveProfile(text),
+          ...(kitAgent ? { agent: kitAgent } : {}),
           ...(activeModel ? { model: { provider: activeModel.providerID, id: activeModel.modelID } } : {})
         });
         if (result.status === 'error') {
@@ -359,7 +407,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
         setBusy(false);
       }
     },
-    [activeModel, addLog, busy, client, refreshSessions, resolveProfile, selectSession]
+    [activeModel, agent, addLog, busy, client, engine, refreshSessions, resolveProfile, selectSession]
   );
 
   const newSession = useCallback(async (): Promise<void> => {
@@ -374,7 +422,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
       selectSession(sessionId);
       try {
         const list = await client.getMessages(sessionId, { limit: 200 });
-        setMessages(list.map(toViewMessage));
+        setMessages(attachParentTurns(list.map(toViewMessage)));
         setBusy(false);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
@@ -433,8 +481,10 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
     modals,
     logs,
     currentSessionId,
-    // dsh 侧没有 todo / diff / revert / compact 的等价能力，显式声明为不支持
-    capabilities: { compress: false, rollback: false, fileReview: false, todo: false, question: false },
+    // dsh 没有这些能力；opencode 至少支持提问、压缩与回退（由适配器在缺失时返回明确错误）。
+    capabilities: engine === 'opencode'
+      ? { compress: true, rollback: true, fileReview: false, todo: false, question: true }
+      : { compress: false, rollback: false, fileReview: false, todo: false, question: false },
     currentSessionIsSubagent: false,
     lastFileChangeSeq: 0,
     lastFileChangePaths: [],
@@ -452,19 +502,44 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
         await client.interrupt(currentSessionRef.current);
       }
     },
-    sendRollback: async () => {
-      addLog('[agent] 当前引擎不支持回退到指定消息；已保留原文与历史，可新建会话重试。', 'warn');
-      return { success: false };
+    sendRollback: async messageId => {
+      if (engine !== 'opencode' || !currentSessionRef.current) {
+        addLog('[agent] 当前引擎不支持回退到指定消息；已保留原文与历史，可新建会话重试。', 'warn');
+        return { success: false };
+      }
+      try {
+        await client.revertSession(currentSessionRef.current, messageId);
+        return { success: true };
+      } catch (err) {
+        addLog(`[agent] 回退失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        return { success: false };
+      }
     },
     sendPermissionResponse: (requestId, response) => {
-      void client.respondPermission(requestId, response);
+      void client.respondPermission(requestId, response, currentSessionRef.current ?? undefined);
       setModals(prev => prev.filter(modal => modal.request_id !== requestId));
     },
-    sendQuestionReply: () => undefined,
-    sendQuestionReject: () => undefined,
+    sendQuestionReply: (requestId, answers) => {
+      void client.respondQuestion(requestId, answers, currentSessionRef.current ?? undefined);
+      setModals(prev => prev.filter(modal => modal.request_id !== requestId));
+    },
+    sendQuestionReject: requestId => {
+      // 2.4.3 的 question 已统一为 form；取消表单等价于拒绝当前提问。
+      void client.respondQuestion(requestId, [], currentSessionRef.current ?? undefined, true);
+      setModals(prev => prev.filter(modal => modal.request_id !== requestId));
+    },
     compressSession: async () => {
-      addLog('[agent] 当前引擎不支持手动压缩；上下文由引擎自动管理。', 'warn');
-      return { success: false };
+      if (engine !== 'opencode' || !currentSessionRef.current) {
+        addLog('[agent] 当前引擎不支持手动压缩；上下文由引擎自动管理。', 'warn');
+        return { success: false };
+      }
+      try {
+        await client.compactSession(currentSessionRef.current);
+        return { success: true };
+      } catch (err) {
+        addLog(`[agent] 压缩失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        return { success: false };
+      }
     },
     compressing: false,
     clearLogs: () => setLogs([]),
@@ -472,7 +547,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
     loadSession,
     loadSessionMessages: async sessionId => {
       const list = await client.getMessages(sessionId, { limit: 200 });
-      return list.map(toViewMessage);
+      return attachParentTurns(list.map(toViewMessage));
     },
     listSessions: async () =>
       sessions.map(
@@ -497,7 +572,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
     },
     currentDirectory: directory ?? null,
     starting,
-    setActiveLLMModel: model => setActiveModel(model),
+    setActiveLLMModel,
     activeLLMModel: activeModel,
     taskType,
     setTaskType,

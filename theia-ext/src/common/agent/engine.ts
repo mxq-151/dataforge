@@ -84,7 +84,7 @@ export interface AgentEngine {
   prompt(sessionId: string, input: PromptInput): Promise<PromptResult>;
   interrupt(sessionId: string): Promise<void>;
   respondPermission(requestId: string, decision: 'once' | 'always' | 'reject'): Promise<void>;
-  respondQuestion?(requestId: string, answers: string[][]): Promise<void>;
+  respondQuestion?(requestId: string, answers: string[][], cancelled?: boolean): Promise<void>;
   compact?(sessionId: string): Promise<void>;
   revert?(sessionId: string, messageId: string, partId?: string): Promise<void>;
   setModel?(sessionId: string, model: AgentModelRef): Promise<void>;

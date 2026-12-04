@@ -35,7 +35,7 @@ export class AgentGateway {
       void this.route(req, res).catch(error => {
         console.error('[agent-gateway] 请求失败', error);
         if (!res.headersSent) {
-          this.json(res, 500, { error: error instanceof Error ? error.message : String(error) });
+          this.json(req, res, 500, { error: error instanceof Error ? error.message : String(error) });
         } else {
           res.end();
         }
@@ -71,12 +71,38 @@ export class AgentGateway {
     await new Promise<void>(resolve => this.server.close(() => resolve()));
   }
 
-  private json(res: http.ServerResponse, status: number, body: unknown): void {
+  /** 仅放行本机 Theia/Electron 页面来源；无 Origin 的 Node/curl 请求不受影响。 */
+  private corsHeaders(req: http.IncomingMessage): Record<string, string> {
+    const origin = req.headers.origin;
+    if (!origin) {
+      return { 'access-control-allow-origin': 'null' };
+    }
+    try {
+      const url = new URL(origin);
+      const local = url.hostname === '127.0.0.1' || url.hostname === 'localhost' || url.hostname === '[::1]';
+      // Electron/Theia 还可能使用 app://、file:// 或自定义本地 scheme。
+      const desktop = url.protocol === 'app:' || url.protocol === 'file:' || url.protocol === 'theia:';
+      if (local || desktop) {
+        return {
+          'access-control-allow-origin': origin,
+          vary: 'Origin',
+          'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
+          'access-control-allow-headers': 'content-type,x-dataforge-token,last-event-id',
+          'access-control-max-age': '600'
+        };
+      }
+    } catch {
+      // 非法 Origin 不返回 ACAO。
+    }
+    return {};
+  }
+
+  private json(req: http.IncomingMessage, res: http.ServerResponse, status: number, body: unknown): void {
     const text = JSON.stringify(body ?? null);
     res.writeHead(status, {
       'content-type': 'application/json; charset=utf-8',
       'content-length': Buffer.byteLength(text),
-      'access-control-allow-origin': '*'
+      ...this.corsHeaders(req)
     });
     res.end(text);
   }
@@ -119,16 +145,22 @@ export class AgentGateway {
 
   private async route(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (!this.authorized(req)) {
-      this.json(res, 401, { error: '缺少或无效的 token' });
+      this.json(req, res, 401, { error: '缺少或无效的 token' });
       return;
     }
     const method = req.method ?? 'GET';
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const parts = url.pathname.split('/').filter(Boolean);
 
+    if (method === 'OPTIONS') {
+      res.writeHead(204, this.corsHeaders(req));
+      res.end();
+      return;
+    }
+
     if (method === 'GET' && parts.join('/') === 'health') {
       const status = this.options.service.status();
-      this.json(res, 200, {
+      this.json(req, res, 200, {
         ok: true,
         engine: status.engine,
         state: status.status?.state ?? 'stopped',
@@ -138,18 +170,18 @@ export class AgentGateway {
     }
 
     if (method === 'GET' && parts.join('/') === 'agent/engine') {
-      this.json(res, 200, this.options.service.status());
+      this.json(req, res, 200, this.options.service.status());
       return;
     }
     if (method === 'POST' && parts.join('/') === 'agent/engine') {
       const body = await this.body(req);
       if (!body.engine || !body.config) {
-        this.json(res, 400, { error: '需要 engine 与 config' });
+        this.json(req, res, 400, { error: '需要 engine 与 config' });
         return;
       }
       const config: EngineRuntimeConfig = { ...(body.config as EngineRuntimeConfig), engine: body.engine };
       const status = await this.options.service.switchEngine(body.engine, config);
-      this.json(res, 200, { ok: true, status });
+      this.json(req, res, 200, { ok: true, status });
       return;
     }
 
@@ -166,12 +198,19 @@ export class AgentGateway {
     if (method === 'POST' && parts[0] === 'agent' && parts[1] === 'permissions' && parts[2]) {
       const body = await this.body(req);
       const decision = body.decision === 'always' ? 'always' : body.decision === 'reject' ? 'reject' : 'once';
-      await this.options.service.respondPermission(parts[2], decision);
-      this.json(res, 200, { ok: true });
+      await this.options.service.respondPermission(parts[2], decision, body.sessionId);
+      this.json(req, res, 200, { ok: true });
       return;
     }
 
-    this.json(res, 404, { error: `未知路径: ${method} ${url.pathname}` });
+    if (method === 'POST' && parts[0] === 'agent' && parts[1] === 'questions' && parts[2]) {
+      const body = await this.body(req);
+      await this.options.service.respondQuestion(parts[2], body.answers ?? [], body.sessionId, body.cancelled === true);
+      this.json(req, res, 200, { ok: true });
+      return;
+    }
+
+    this.json(req, res, 404, { error: `未知路径: ${method} ${url.pathname}` });
   }
 
   private async routeSessions(
@@ -184,52 +223,58 @@ export class AgentGateway {
     const service = this.options.service;
 
     if (method === 'GET' && parts.length === 2) {
-      this.json(res, 200, await service.listSessions({ directory: url.searchParams.get('directory') ?? undefined }));
+      this.json(req, res, 200, await service.listSessions({
+        directory: url.searchParams.get('directory') ?? undefined,
+        engine: (url.searchParams.get('engine') as 'dsh' | 'opencode' | null) ?? undefined
+      }));
       return;
     }
     if (method === 'POST' && parts.length === 2) {
       const body = await this.body(req);
-      if (!body.directory) {
-        this.json(res, 400, { error: '需要 directory' });
+      if (!body.directory && body.taskProfile !== 'diag') {
+        this.json(req, res, 400, { error: '需要 directory（诊断任务可使用服务端默认目录）' });
         return;
       }
       const session = await service.createSession({
         title: body.title,
         directory: body.directory,
-        metadata: body.taskProfile ? { taskProfile: body.taskProfile } : body.metadata
+        engine: body.engine,
+        model: body.model,
+        parentId: body.parentId,
+        metadata: body.taskProfile ? { ...(body.metadata ?? {}), taskProfile: body.taskProfile } : body.metadata
       });
-      this.json(res, 200, session);
+      this.json(req, res, 200, session);
       return;
     }
 
     const id = parts[2];
     if (!id) {
-      this.json(res, 400, { error: '缺少会话 ID' });
+      this.json(req, res, 400, { error: '缺少会话 ID' });
       return;
     }
     if (method === 'GET' && parts.length === 3) {
       const session = await service.getSession(id);
       if (!session) {
-        this.json(res, 404, { error: '会话不存在' });
+        this.json(req, res, 404, { error: '会话不存在' });
         return;
       }
-      this.json(res, 200, session);
+      this.json(req, res, 200, session);
       return;
     }
     if (method === 'PATCH' && parts.length === 3) {
       const body = await this.body(req);
-      this.json(res, 200, await service.updateSession(id, { title: body.title }));
+      this.json(req, res, 200, await service.updateSession(id, { title: body.title }));
       return;
     }
     if (method === 'DELETE' && parts.length === 3) {
       await service.deleteSession(id);
-      this.json(res, 200, true);
+      this.json(req, res, 200, true);
       return;
     }
     if (method === 'GET' && parts[3] === 'messages') {
       const before = url.searchParams.get('before') ?? undefined;
       const limit = Number(url.searchParams.get('limit') ?? 200) || 200;
-      this.json(res, 200, await service.getMessages(id, { before, limit }));
+      this.json(req, res, 200, await service.getMessages(id, { before, limit }));
       return;
     }
     if (method === 'POST' && parts[3] === 'prompt') {
@@ -242,16 +287,37 @@ export class AgentGateway {
         command: body.command,
         agent: body.agent
       };
-      this.json(res, 200, await service.prompt(id, input));
+      this.json(req, res, 200, await service.prompt(id, input));
       return;
     }
     if (method === 'POST' && parts[3] === 'interrupt') {
       await service.interrupt(id);
-      this.json(res, 200, { ok: true });
+      this.json(req, res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && parts[3] === 'compact') {
+      await service.compact(id);
+      this.json(req, res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && parts[3] === 'revert') {
+      const body = await this.body(req);
+      await service.revert(id, String(body.messageId ?? ''), body.partId);
+      this.json(req, res, 200, { ok: true });
+      return;
+    }
+    if (method === 'POST' && parts[3] === 'model') {
+      const body = await this.body(req);
+      if (!body.model?.provider || !body.model?.id) {
+        this.json(req, res, 400, { error: '需要 model.provider 与 model.id' });
+        return;
+      }
+      await service.setModel(id, body.model);
+      this.json(req, res, 200, { ok: true });
       return;
     }
 
-    this.json(res, 404, { error: `未知会话路径: ${method} ${parts.join('/')}` });
+    this.json(req, res, 404, { error: `未知会话路径: ${method} ${parts.join('/')}` });
   }
 
   private async openEvents(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
@@ -259,7 +325,7 @@ export class AgentGateway {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache',
       connection: 'keep-alive',
-      'access-control-allow-origin': '*'
+      ...this.corsHeaders(req)
     });
     const client: SseClient = { res };
     this.clients.add(client);

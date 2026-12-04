@@ -109,7 +109,9 @@ const AIPanel: React.FC<AIPanelProps> = ({
 
   // ── LLM 模型选择 ──
   // 默认选中第一个模型；当 llmModels 变化时，若当前选中已不存在则回退到第一个
-  const models = llmModels ?? [];
+  // 必须保持引用稳定：models 是下面多个 effect 的依赖，`llmModels ?? []` 每次渲染
+  // 都会产生新数组，会让 effect 每帧重跑。
+  const models = useMemo(() => llmModels ?? [], [llmModels]);
   const [selectedLLMId, setSelectedLLMId] = useState<string | null>(models.length > 0 ? models[0].id : null);
 
   // ── LLM 模型回忆（记住用户选用的模型，并按用户隔离）──

@@ -45,12 +45,13 @@
  * 导出形态必须与运行时一致：opencode 的 PluginModule 要求 default export 是
  * `{ id?, server(input) => Hooks }` 对象，而不是裸函数（见 guard.ts 同名说明）。
  */
-import type { Hooks, PluginModule } from "@opencode-ai/plugin"
+import { Plugin } from "@opencode/plugin"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { gzip } from "node:zlib"
+import { resolveSessionDirectory } from "../lib/opencode"
 
 export const CONTEXT_SCHEMA = "dataforge.agent-context.v1"
 
@@ -279,39 +280,32 @@ function sha256(text: string): string {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 运行时状态                                                                  */
+/* v2 运行时状态                                                               */
 /* -------------------------------------------------------------------------- */
 
-type SystemRecord = { at: string; model: unknown; system: string[] }
-type MessagesRecord = { at: string; rows: MessageRow[]; userMessageID?: string; agent?: string; modelHint?: unknown }
-type ParamsRecord = {
-  at: string
-  userMessageID: string
-  agent: string
-  model: unknown
-  provider: unknown
-  values: Record<string, unknown>
-}
-type HeadersRecord = { at: string; userMessageID: string; headers: Record<string, string> }
-type SessionState = {
-  agent?: string
-  system?: SystemRecord
-  messages?: MessagesRecord
-  paramsByMessage: Map<string, ParamsRecord>
-  headersByMessage: Map<string, HeadersRecord>
-  seq?: number
-  timer?: ReturnType<typeof setTimeout>
-  firstScheduledAtMs?: number
-}
+type ProjectInfo = { directory: string; worktree: string; projectID: string | null }
+type RecorderRuntime = { mode: RecordMode; project: ProjectInfo }
 
-const FLUSH_DELAY_MS = 150
-const FLUSH_POLL_MS = 300
-const FLUSH_MAX_WAIT_MS = 2_500
-const SYSTEM_MAX_AGE_MS = 60_000
-const TOOLSET_GAP_MS = 3_000
-const MAX_REMEMBERED_MESSAGES = 500
-
+const knownSessions = new Set<string>()
+const sessionAgents = new Map<string, string>()
+const sessionMeta = new Map<string, SessionMeta>()
+let runtime: RecorderRuntime = {
+  mode: "agentkit",
+  project: { directory: "", worktree: "", projectID: null },
+}
 let warnCount = 0
+
+export function toolDefinitionsPath(): string {
+  return path.join(contextRoot(), "tool-definitions.jsonl")
+}
+
+type SessionMeta = {
+  parentID: string | null
+  directory: string | null
+  title: string | null
+  version: string | null
+  createdAt: number | null
+}
 
 function warnOnce(error: unknown): void {
   if (warnCount >= 5) return
@@ -346,8 +340,8 @@ async function appendJsonl(file: string, value: unknown): Promise<void> {
   await fs.promises.appendFile(file, `${safeStringify(value)}\n`, { mode: 0o600 })
 }
 
-/** 每 session 串行写盘：快照/工具/文本/index 的顺序与产生顺序一致。 */
 const sessionQueues = new Map<string, Promise<void>>()
+let globalQueue: Promise<void> = Promise.resolve()
 
 function enqueue(sessionID: string, task: () => Promise<void>): void {
   const previous = sessionQueues.get(sessionID) ?? Promise.resolve()
@@ -355,165 +349,20 @@ function enqueue(sessionID: string, task: () => Promise<void>): void {
   sessionQueues.set(sessionID, next)
 }
 
-/** 全局工具定义 registry 单独一条队列，避免与 session 写盘互相阻塞。 */
-let globalQueue: Promise<void> = Promise.resolve()
-
 function enqueueGlobal(task: () => Promise<void>): void {
   globalQueue = globalQueue.then(task, task).catch((error) => warnOnce(error))
 }
 
-/* -------------------------------------------------------------------------- */
-/* 工具定义 registry                                                           */
-/* -------------------------------------------------------------------------- */
-
-type ToolDefinitionEntry = { hash: string; at: string }
-const toolDefinitions = new Map<string, ToolDefinitionEntry>()
-let toolRegistryHashCache: string | null = null
-
-let toolsetGeneration = 0
-let lastDefinitionAtMs = 0
-let generationTools = new Set<string>()
-
-/** 工具定义按批次聚类：同一轮请求内 definition 触发间隔很短，间隔过大视为新批次。 */
-function noteToolDefinition(toolID: string): void {
-  const now = Date.now()
-  if (now - lastDefinitionAtMs > TOOLSET_GAP_MS) {
-    toolsetGeneration += 1
-    generationTools = new Set()
-  }
-  lastDefinitionAtMs = now
-  generationTools.add(toolID)
-}
-
-export function toolDefinitionsPath(): string {
-  return path.join(contextRoot(), "tool-definitions.jsonl")
-}
-
-function toolRegistryInfo(): { ref: string; count: number; sha256: string } {
-  if (toolRegistryHashCache === null) {
-    const entries = [...toolDefinitions.entries()].sort(([a], [b]) => a.localeCompare(b))
-    toolRegistryHashCache = sha256(entries.map(([id, entry]) => `${id}:${entry.hash}`).join("\n"))
-  }
-  return {
-    ref: toolDefinitionsPath(),
-    count: toolDefinitions.size,
-    sha256: toolRegistryHashCache,
-  }
-}
-
-function toolsetInfo(): { generation: number; toolIDs: string[] } {
-  return {
-    generation: toolsetGeneration,
-    toolIDs: [...generationTools].sort(),
-  }
-}
-
-/* -------------------------------------------------------------------------- */
-/* 快照拼装                                                                    */
-/* -------------------------------------------------------------------------- */
-
-const sessions = new Map<string, SessionState>()
-let latestSystem: SystemRecord | null = null
-const recordedMessages = new Set<string>()
-const recordedParts = new Set<string>()
-
-function ensureSession(sessionID: string): SessionState {
-  let state = sessions.get(sessionID)
-  if (!state) {
-    state = { paramsByMessage: new Map(), headersByMessage: new Map() }
-    sessions.set(sessionID, state)
-  }
-  return state
-}
-
-function remember(set: Set<string>, key: string): void {
-  set.add(key)
-  if (set.size > MAX_REMEMBERED_MESSAGES) {
-    const first = set.values().next().value
-    if (typeof first === "string") set.delete(first)
-  }
-}
-
-function pruneMap<T>(map: Map<string, T>): void {
-  while (map.size > 20) {
-    const first = map.keys().next().value
-    if (typeof first !== "string") break
-    map.delete(first)
-  }
-}
-
-function sessionIdOf(rows: readonly MessageRow[]): string | undefined {
-  for (let index = rows.length - 1; index >= 0; index -= 1) {
-    const sessionID = rows[index]?.info?.sessionID
-    if (typeof sessionID === "string" && sessionID) return sessionID
-  }
-  return undefined
-}
-
-function lastOf<T>(items: readonly T[], predicate: (item: T) => boolean): T | undefined {
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index]
-    if (item !== undefined && predicate(item)) return item
-  }
-  return undefined
-}
-
-function pickModel(model: unknown): unknown {
-  if (!model || typeof model !== "object") return null
-  const record = model as Record<string, unknown>
-  return {
-    id: record.id ?? null,
-    providerID: record.providerID ?? null,
-    name: record.name ?? null,
-    api: record.api ?? null,
-    limit: record.limit ?? null,
-    capabilities: record.capabilities ?? null,
-  }
-}
-
-function pickProvider(provider: unknown): unknown {
-  if (!provider || typeof provider !== "object") return null
-  const record = provider as Record<string, unknown>
-  const info = (record.info && typeof record.info === "object" ? record.info : {}) as Record<string, unknown>
-  return {
-    source: record.source ?? null,
-    id: info.id ?? null,
-    name: info.name ?? null,
-    env: Array.isArray(info.env) ? info.env : undefined,
-    options: redact(record.options ?? info.options ?? {}),
-  }
-}
-
-type ProjectInfo = { directory: string; worktree: string; projectID: string | null }
-
-type RecorderRuntime = {
-  mode: RecordMode
-  project: ProjectInfo
-}
-
-/** 已确认属于 agentkit 的 session：轮次结束后 state 被清理，仍要继续记录后续轮次。 */
-const knownSessions = new Set<string>()
-
-type SessionMeta = {
-  parentID: string | null
-  directory: string | null
-  title: string | null
-  version: string | null
-  createdAt: number | null
-}
-
-/** 子 agent 的 parentID 只能从 session 事件拿；挂在快照上用于还原编排树。 */
-const sessionMeta = new Map<string, SessionMeta>()
-
-function rememberSessionInfo(info: unknown): void {
-  if (!info || typeof info !== "object") return
-  const record = info as Record<string, unknown>
-  const id = typeof record.id === "string" ? record.id : ""
+function rememberSessionInfo(raw: unknown): void {
+  if (!raw || typeof raw !== "object") return
+  const record = raw as Record<string, unknown>
+  const id = typeof record.id === "string" ? record.id : typeof record.sessionID === "string" ? record.sessionID : ""
   if (!id) return
   const time = (record.time && typeof record.time === "object" ? record.time : {}) as Record<string, unknown>
+  const location = (record.location && typeof record.location === "object" ? record.location : {}) as Record<string, unknown>
   sessionMeta.set(id, {
     parentID: typeof record.parentID === "string" ? record.parentID : null,
-    directory: typeof record.directory === "string" ? record.directory : null,
+    directory: typeof location.directory === "string" ? location.directory : typeof record.directory === "string" ? record.directory : null,
     title: typeof record.title === "string" ? record.title : null,
     version: typeof record.version === "string" ? record.version : null,
     createdAt: typeof time.created === "number" ? time.created : null,
@@ -524,11 +373,12 @@ function rememberSessionInfo(info: unknown): void {
   }
 }
 
-function isRecordable(sessionID: string, agent: string | null): boolean {
+function isRecordable(sessionID: string, agent?: string | null): boolean {
+  if (runtime.mode === "off") return false
   if (runtime.mode === "all") return true
   if (isAgentkitAgent(agent)) return true
+  if (agent && isAgentkitAgent(sessionAgents.get(sessionID))) return true
   if (knownSessions.has(sessionID)) return true
-  // 插件热更新/晚加载时内存状态可能缺失：已有记录目录说明是本会话之前记录过，继续录。
   try {
     return fs.existsSync(sessionDirectory(sessionID))
   } catch {
@@ -536,13 +386,16 @@ function isRecordable(sessionID: string, agent: string | null): boolean {
   }
 }
 
-let runtime: RecorderRuntime = {
-  mode: "agentkit",
-  project: { directory: "", worktree: "", projectID: null },
+function noteAgent(sessionID: string, agent?: string | null): void {
+  if (agent && typeof agent === "string") sessionAgents.set(sessionID, agent)
+  if (isAgentkitAgent(agent) || knownSessions.has(sessionID)) knownSessions.add(sessionID)
 }
 
-function nextSeq(sessionID: string, state: SessionState): number {
-  if (state.seq === undefined) {
+let seqBySession = new Map<string, number>()
+
+function nextSeq(sessionID: string): number {
+  let seq = seqBySession.get(sessionID)
+  if (seq === undefined) {
     let max = 0
     try {
       for (const name of fs.readdirSync(sessionDirectory(sessionID))) {
@@ -552,549 +405,585 @@ function nextSeq(sessionID: string, state: SessionState): number {
     } catch {
       /* 目录不存在：从 1 开始 */
     }
-    state.seq = max
+    seq = max
   }
-  state.seq += 1
-  return state.seq
+  seq += 1
+  seqBySession.set(sessionID, seq)
+  return seq
 }
 
-function systemFor(state: SessionState): { record: SystemRecord; source: "session" | "latest-global" } | null {
-  if (state.system) return { record: state.system, source: "session" }
-  if (latestSystem && Date.now() - Date.parse(latestSystem.at) <= SYSTEM_MAX_AGE_MS) {
-    return { record: latestSystem, source: "latest-global" }
-  }
-  return null
-}
-
-function scheduleFlush(sessionID: string, delayMs = FLUSH_DELAY_MS): void {
-  const state = sessions.get(sessionID)
-  if (!state) return
-  if (state.timer) clearTimeout(state.timer)
-  if (state.firstScheduledAtMs === undefined) state.firstScheduledAtMs = Date.now()
-
-  const fire = (): void => {
-    const current = sessions.get(sessionID)
-    if (!current) return
-    current.timer = undefined
-    const userMessageID = current.messages?.userMessageID
-    const hasParams = Boolean(userMessageID && current.paramsByMessage.has(userMessageID))
-    const waited = Date.now() - (current.firstScheduledAtMs ?? Date.now())
-    // chat.params 与 messages.transform 的先后顺序不是公开契约：params 未到就短暂轮询，
-    // 超过上限仍按现有内容落盘，并在 paramsMeta 里标明缺失，避免丢整步。
-    if (!hasParams && waited < FLUSH_MAX_WAIT_MS) {
-      scheduleFlush(sessionID, FLUSH_POLL_MS)
-      return
+function requestSummary(messages: readonly unknown[]): Record<string, unknown> {
+  const roles: Record<string, number> = {}
+  const contentTypes: Record<string, number> = {}
+  let toolCalls = 0
+  for (const message of messages) {
+    if (!message || typeof message !== "object") continue
+    const record = message as Record<string, unknown>
+    const role = typeof record.role === "string" ? record.role : "unknown"
+    roles[role] = (roles[role] ?? 0) + 1
+    const content = Array.isArray(record.content) ? record.content : []
+    for (const part of content) {
+      if (!part || typeof part !== "object") continue
+      const type = typeof (part as Record<string, unknown>).type === "string" ? String((part as Record<string, unknown>).type) : "unknown"
+      contentTypes[type] = (contentTypes[type] ?? 0) + 1
+      if (type === "tool" || type === "tool-call") toolCalls += 1
     }
-    flushSession(sessionID)
   }
-
-  const timer = setTimeout(fire, delayMs)
-  unrefTimer(timer)
-  state.timer = timer
+  return { total: messages.length, roles, contentTypes, toolCalls }
 }
 
-function flushSession(sessionID: string): void {
-  const state = sessions.get(sessionID)
-  if (!state?.messages) return
-  if (state.timer) {
-    clearTimeout(state.timer)
-    state.timer = undefined
+/* 工具定义：v2 没有 tool.definition 钩子，改从 session.context.tools 与 tool.list() 记录。 */
+const toolDefinitions = new Map<string, { hash: string; at: string }>()
+let toolRegistryHashCache: string | null = null
+let toolsetGeneration = 0
+let lastToolsetAt = 0
+let generationTools = new Set<string>()
+const TOOLSET_GAP_MS = 3_000
+
+function noteToolDefinition(name: string, description: string, input: unknown): void {
+  const atMs = Date.now()
+  if (atMs - lastToolsetAt > TOOLSET_GAP_MS) {
+    toolsetGeneration += 1
+    generationTools = new Set()
   }
-
-  const messages = state.messages
-  // 消费掉本次快照：下一次 messages.transform 代表下一步。
-  state.messages = undefined
-  state.firstScheduledAtMs = undefined
-
-  const userMessageID = messages.userMessageID
-  const params = userMessageID ? state.paramsByMessage.get(userMessageID) : undefined
-  const headers = userMessageID ? state.headersByMessage.get(userMessageID) : undefined
-  if (userMessageID) {
-    state.paramsByMessage.delete(userMessageID)
-    state.headersByMessage.delete(userMessageID)
-  }
-
-  const agent = params?.agent ?? messages.agent ?? state.agent ?? null
-  if (!isRecordable(sessionID, agent)) return
-  knownSessions.add(sessionID)
-
-  const system = systemFor(state)
+  lastToolsetAt = atMs
+  generationTools.add(name)
+  const hash = sha256(`${description}\u0000${safeStringify(input)}`)
+  if (toolDefinitions.get(name)?.hash === hash) return
   const at = nowIso()
-  const seq = nextSeq(sessionID, state)
-  const directory = sessionDirectory(sessionID)
-  const file = path.join(directory, snapshotFileName(seq, at, userMessageID))
-
-  const snapshot = {
-    schema: CONTEXT_SCHEMA,
-    kind: "step",
-    at,
-    seq,
-    sessionID,
-    session: sessionMeta.get(sessionID) ?? null,
-    agent,
-    userMessageID: userMessageID ?? null,
-    model: params?.model ?? messages.modelHint ?? null,
-    provider: params?.provider ?? null,
-    project: runtime.project,
-    system: system?.record.system ?? [],
-    systemMeta: system
-      ? { at: system.record.at, source: system.source, model: system.record.model ?? null }
-      : null,
-    messages: messages.rows,
-    messageSummary: summarizeMessages(messages.rows),
-    params: params?.values ?? null,
-    paramsMeta: params
-      ? { at: params.at, agent: params.agent, matchedUserMessage: params.userMessageID === userMessageID }
-      : null,
-    headers: headers?.headers ?? null,
-    headersMeta: headers ? { at: headers.at } : null,
-    toolDefinitions: toolRegistryInfo(),
-    toolsetApprox: toolsetInfo(),
-  }
-
-  enqueue(sessionID, async () => {
-    const sizes = await writeGzipFile(file, snapshot)
-    await appendJsonl(path.join(directory, "index.jsonl"), {
+  toolDefinitions.set(name, { hash, at })
+  toolRegistryHashCache = null
+  enqueueGlobal(async () => {
+    await appendJsonl(toolDefinitionsPath(), {
+      schema: CONTEXT_SCHEMA,
+      kind: "tool-definition",
       at,
-      kind: "step",
-      seq,
-      sessionID,
-      agent,
-      userMessageID: userMessageID ?? null,
-      file: relativeName(directory, file),
-      bytes: sizes.bytes,
-      gzipBytes: sizes.gzipBytes,
-      messages: snapshot.messageSummary,
+      toolID: name,
+      hash,
+      description,
+      parameters: input,
+      source: "session.context.tools",
     })
   })
 }
 
-/* -------------------------------------------------------------------------- */
-/* 插件                                                                        */
-/* -------------------------------------------------------------------------- */
+function recordToolset(tools: unknown): void {
+  if (!tools || typeof tools !== "object") return
+  for (const [name, definition] of Object.entries(tools as Record<string, unknown>)) {
+    const record = definition && typeof definition === "object" ? (definition as Record<string, unknown>) : {}
+    noteToolDefinition(
+      name,
+      typeof record.description === "string" ? record.description : "",
+      record.input ?? record.parameters ?? null,
+    )
+  }
+}
 
-export default {
+function toolRegistryInfo(): { ref: string; count: number; sha256: string } {
+  if (toolRegistryHashCache === null) {
+    const entries = [...toolDefinitions.entries()].sort(([a], [b]) => a.localeCompare(b))
+    toolRegistryHashCache = sha256(entries.map(([id, entry]) => `${id}:${entry.hash}`).join("\n"))
+  }
+  return { ref: toolDefinitionsPath(), count: toolDefinitions.size, sha256: toolRegistryHashCache }
+}
+
+function toolsetInfo(): { generation: number; toolIDs: string[] } {
+  return { generation: toolsetGeneration, toolIDs: [...generationTools].sort() }
+}
+
+type RecordEnvelope = {
+  sessionID: string
+  agent?: string | null
+  at: string
+  kind: string
+  file: string
+  payload: Record<string, unknown>
+  index?: Record<string, unknown>
+}
+
+function writeRecord(envelope: RecordEnvelope): void {
+  const directory = sessionDirectory(envelope.sessionID)
+  const file = path.join(directory, envelope.file)
+  enqueue(envelope.sessionID, async () => {
+    const sizes = await writeGzipFile(file, envelope.payload)
+    await appendJsonl(path.join(directory, "index.jsonl"), {
+      schema: CONTEXT_SCHEMA,
+      at: envelope.at,
+      kind: envelope.kind,
+      sessionID: envelope.sessionID,
+      agent: envelope.agent ?? null,
+      file: relativeName(directory, file),
+      bytes: sizes.bytes,
+      gzipBytes: sizes.gzipBytes,
+      ...(envelope.index ?? {}),
+    })
+  })
+}
+
+function recordContext(input: {
+  sessionID: string
+  agent: string
+  model: unknown
+  kind: string
+  system: unknown
+  messages: unknown
+  tools: unknown
+}): void {
+  const sessionID = input.sessionID
+  noteAgent(sessionID, input.agent)
+  if (!isRecordable(sessionID, input.agent)) return
+  recordToolset(input.tools)
+  const at = nowIso()
+  const seq = nextSeq(sessionID)
+  const file = snapshotFileName(seq, at)
+  const messages = Array.isArray(input.messages) ? input.messages : []
+  writeRecord({
+    sessionID,
+    agent: input.agent,
+    at,
+    kind: "step",
+    file,
+    payload: {
+      schema: CONTEXT_SCHEMA,
+      kind: "step",
+      at,
+      seq,
+      sessionID,
+      session: sessionMeta.get(sessionID) ?? null,
+      agent: input.agent,
+      requestKind: input.kind,
+      userMessageID: null,
+      model: input.model,
+      provider: null,
+      project: runtime.project,
+      system: input.system,
+      messages,
+      messageSummary: requestSummary(messages),
+      tools: input.tools,
+      toolDefinitions: toolRegistryInfo(),
+      toolsetApprox: toolsetInfo(),
+      fieldSources: {
+        system: "session.context.system",
+        messages: "session.context.messages",
+        tools: "session.context.tools",
+        params: null,
+        headers: "model.request/http.request（独立文件）",
+      },
+    },
+    index: { seq, messages: requestSummary(messages) },
+  })
+}
+
+function recordToolAfter(input: {
+  tool: string
+  sessionID: string
+  agent: string
+  messageID: string
+  id: string
+  input: unknown
+  status: "completed" | "error"
+  result?: unknown
+  error?: unknown
+}): void {
+  noteAgent(input.sessionID, input.agent)
+  if (!isRecordable(input.sessionID, input.agent)) return
+  const at = nowIso()
+  const file = toolFileName(at, input.id, input.tool)
+  writeRecord({
+    sessionID: input.sessionID,
+    agent: input.agent,
+    at,
+    kind: "tool",
+    file,
+    payload: {
+      schema: CONTEXT_SCHEMA,
+      kind: "tool",
+      at,
+      sessionID: input.sessionID,
+      agent: input.agent,
+      messageID: input.messageID,
+      callID: input.id,
+      tool: input.tool,
+      args: input.input ?? null,
+      status: input.status,
+      result: input.status === "completed" ? input.result ?? null : null,
+      error: input.status === "error" ? input.error ?? null : null,
+    },
+    index: { callID: input.id, tool: input.tool, status: input.status },
+  })
+}
+
+function recordModelRequest(input: {
+  sessionID: string
+  agent: string
+  model: unknown
+  kind: string
+  baseURL?: string
+  headers: Record<string, string>
+}): void {
+  noteAgent(input.sessionID, input.agent)
+  if (!isRecordable(input.sessionID, input.agent)) return
+  const at = nowIso()
+  const file = `model-requests/model-${timestamp(at)}-${safeToken(input.kind, "request")}.json.gz`
+  writeRecord({
+    sessionID: input.sessionID,
+    agent: input.agent,
+    at,
+    kind: "model-request",
+    file,
+    payload: {
+      schema: CONTEXT_SCHEMA,
+      kind: "model-request",
+      at,
+      sessionID: input.sessionID,
+      agent: input.agent,
+      model: input.model,
+      requestKind: input.kind,
+      baseURL: input.baseURL ?? null,
+      headers: redactHeaders(input.headers),
+    },
+  })
+}
+
+async function recordHttpRequest(input: {
+  sessionID: string
+  agent: string
+  model: unknown
+  kind: string
+  request: Request
+}): Promise<void> {
+  noteAgent(input.sessionID, input.agent)
+  if (!isRecordable(input.sessionID, input.agent)) return
+  let body: string | null = null
+  let bodyJson: unknown = null
+  try {
+    body = await input.request.clone().text()
+    try {
+      bodyJson = body ? JSON.parse(body) : null
+    } catch {
+      bodyJson = null
+    }
+  } catch {
+    body = null
+  }
+  const at = nowIso()
+  const file = `http/http-request-${timestamp(at)}.json.gz`
+  const headers: Record<string, string> = {}
+  input.request.headers.forEach((value, key) => { headers[key] = value })
+  writeRecord({
+    sessionID: input.sessionID,
+    agent: input.agent,
+    at,
+    kind: "http-request",
+    file,
+    payload: {
+      schema: CONTEXT_SCHEMA,
+      kind: "http-request",
+      at,
+      sessionID: input.sessionID,
+      agent: input.agent,
+      model: input.model,
+      requestKind: input.kind,
+      method: input.request.method,
+      url: input.request.url,
+      headers: redactHeaders(headers),
+      body,
+      bodyJson,
+      bodyNote: body === null ? "请求体无法读取（可能为流式请求）" : null,
+    },
+  })
+}
+
+function recordHttpResponse(input: {
+  sessionID: string
+  agent: string
+  model: unknown
+  kind: string
+  response: Response
+}): void {
+  noteAgent(input.sessionID, input.agent)
+  if (!isRecordable(input.sessionID, input.agent)) return
+  const at = nowIso()
+  const file = `http/http-response-${timestamp(at)}.json.gz`
+  const headers: Record<string, string> = {}
+  input.response.headers.forEach((value, key) => { headers[key] = value })
+  writeRecord({
+    sessionID: input.sessionID,
+    agent: input.agent,
+    at,
+    kind: "http-response",
+    file,
+    payload: {
+      schema: CONTEXT_SCHEMA,
+      kind: "http-response",
+      at,
+      sessionID: input.sessionID,
+      agent: input.agent,
+      model: input.model,
+      requestKind: input.kind,
+      status: input.response.status,
+      statusText: input.response.statusText,
+      headers: redactHeaders(headers),
+      body: null,
+      bodyNote: "响应体可能是 SSE 流；插件不消费、不缓存，避免阻塞或改变模型响应。",
+    },
+  })
+}
+
+function recordCompaction(input: {
+  sessionID: string
+  agent: string
+  result?: unknown
+  system: unknown
+  messages: unknown
+  tools: unknown
+}): void {
+  noteAgent(input.sessionID, input.agent)
+  if (!isRecordable(input.sessionID, input.agent)) return
+  const at = nowIso()
+  const file = path.join("compaction", `compaction-${timestamp(at)}.json.gz`)
+  writeRecord({
+    sessionID: input.sessionID,
+    agent: input.agent,
+    at,
+    kind: "compaction",
+    file,
+    payload: {
+      schema: CONTEXT_SCHEMA,
+      kind: "compaction",
+      at,
+      sessionID: input.sessionID,
+      agent: input.agent,
+      result: input.result ?? null,
+      system: input.system,
+      messages: input.messages,
+      tools: input.tools,
+    },
+  })
+}
+
+function recordEvent(event: { type: string; data?: Record<string, unknown>; id?: string }): void {
+  const data = event.data ?? {}
+  if (event.type === "session.created" || event.type === "session.renamed" || event.type === "session.moved") {
+    rememberSessionInfo({ ...data, id: data.sessionID ?? data.id })
+    return
+  }
+  if (event.type === "session.idle") {
+    const sessionID = typeof data.sessionID === "string" ? data.sessionID : ""
+    if (sessionID) sessionAgents.delete(sessionID)
+    return
+  }
+  if (event.type === "session.step.ended") {
+    const sessionID = typeof data.sessionID === "string" ? data.sessionID : ""
+    if (!sessionID) return
+    const agent = sessionAgents.get(sessionID) ?? null
+    if (!isRecordable(sessionID, agent)) return
+    const at = nowIso()
+    const messageID = typeof data.assistantMessageID === "string" ? data.assistantMessageID : null
+    const file = path.join("messages", `message-${timestamp(at)}-${safeToken(messageID, "msg")}.json.gz`)
+    writeRecord({
+      sessionID,
+      agent,
+      at,
+      kind: "assistant-message",
+      file,
+      payload: {
+        schema: CONTEXT_SCHEMA,
+        kind: "assistant-message",
+        at,
+        sessionID,
+        agent,
+        messageID,
+        // v2 session.step.ended 直接携带 finish/cost/tokens；不是旧 message.updated 行。
+        step: data,
+      },
+      index: { messageID, finish: data.finish ?? null },
+    })
+    return
+  }
+  if (
+    event.type === "session.text.ended" ||
+    event.type === "session.execution.failed" ||
+    event.type === "session.execution.interrupted" ||
+    event.type === "session.execution.succeeded"
+  ) {
+    const sessionID = typeof data.sessionID === "string" ? data.sessionID : ""
+    if (!sessionID) return
+    const agent = sessionAgents.get(sessionID) ?? null
+    if (!isRecordable(sessionID, agent)) return
+    const at = nowIso()
+    const messageID = typeof data.assistantMessageID === "string"
+      ? data.assistantMessageID
+      : typeof data.messageID === "string" ? data.messageID : null
+    if (event.type === "session.text.ended") {
+      const file = textFileName(at, messageID, typeof data.partID === "string" ? data.partID : null)
+      writeRecord({
+        sessionID,
+        agent,
+        at,
+        kind: "text",
+        file,
+        payload: { schema: CONTEXT_SCHEMA, kind: "text", at, sessionID, agent, messageID, event: data },
+        index: { messageID },
+      })
+    } else {
+      const file = `events/${safeToken(event.type, "event")}-${timestamp(at)}.json.gz`
+      writeRecord({
+        sessionID,
+        agent,
+        at,
+        kind: "session-event",
+        file,
+        payload: { schema: CONTEXT_SCHEMA, kind: "session-event", at, sessionID, agent, event: data },
+        index: { eventType: event.type },
+      })
+    }
+  }
+}
+
+async function consumeEvents(ctx: Parameters<typeof resolveSessionDirectory>[0], signal: AbortSignal): Promise<void> {
+  let failures = 0
+  while (!signal.aborted) {
+    try {
+      const stream = ctx.event.subscribe({
+        signal,
+        types: [
+          "session.created",
+          "session.renamed",
+          "session.moved",
+          "session.idle",
+          "session.step.ended",
+          "session.text.ended",
+          "session.execution.failed",
+          "session.execution.interrupted",
+          "session.execution.succeeded",
+        ],
+      } as never) as AsyncIterable<{ type: string; data?: Record<string, unknown> }>
+      failures = 0
+      for await (const event of stream) {
+        try {
+          recordEvent(event)
+        } catch (error) {
+          warnOnce(error)
+        }
+      }
+    } catch (error) {
+      if (signal.aborted) return
+      failures += 1
+      if (failures <= 2) warnOnce(error)
+    }
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, 1_000)
+      unrefTimer(timer)
+      signal.addEventListener("abort", () => {
+        clearTimeout(timer)
+        resolve()
+      }, { once: true })
+    })
+  }
+}
+
+export default Plugin.define({
   id: "dataforge-context-recorder",
-  server: async ({ directory, worktree, project }): Promise<Hooks> => {
+  async setup(ctx) {
     const mode = recordMode()
     runtime = {
       mode,
       project: {
-        directory: directory ?? "",
-        worktree: worktree ?? "",
-        projectID: (project as { id?: string } | undefined)?.id ?? null,
+        directory: ctx.location?.directory ?? "",
+        worktree: ctx.location?.directory ?? "",
+        projectID: ctx.location?.project?.id ? String(ctx.location.project.id) : null,
       },
     }
-    // 关闭时不注册任何钩子，连 tool.definition 也不落盘。
-    if (mode === "off") return {}
+    if (mode === "off") return
 
-    return {
-      "experimental.chat.system.transform": async (input, output) => {
+    const cleanups: Array<() => Promise<void> | void> = []
+    const sessionHook = async (name: string, callback: (input: never) => Promise<void> | void): Promise<void> => {
+      try {
+        const registration = await ctx.session.hook(name as never, callback as never)
+        cleanups.push(() => registration.dispose())
+      } catch (error) {
+        warnOnce(error)
+      }
+    }
+    const toolHook = async (name: string, callback: (input: never) => Promise<void> | void): Promise<void> => {
+      try {
+        const registration = await ctx.tool.hook(name as never, callback as never)
+        cleanups.push(() => registration.dispose())
+      } catch (error) {
+        warnOnce(error)
+      }
+    }
+
+    await sessionHook("context", async (input) => {
+      try {
+        recordContext(input as never)
+      } catch (error) {
+        warnOnce(error)
+      }
+    })
+    await sessionHook("compaction", async (input) => {
+      try {
+        recordCompaction(input as never)
+      } catch (error) {
+        warnOnce(error)
+      }
+    })
+    await sessionHook("model.request", async (input) => {
+      try {
+        const value = input as unknown as {
+          sessionID: string; agent: string; model: unknown; kind: string; baseURL?: string; headers?: Record<string, string>
+        }
+        recordModelRequest({ ...value, headers: value.headers ?? {} })
+      } catch (error) {
+        warnOnce(error)
+      }
+    })
+    await sessionHook("http.request", async (input) => {
+      try {
+        const value = input as unknown as {
+          sessionID: string; agent: string; model: unknown; kind: string; request: Request
+        }
+        // 请求体可能是流式内容：后台 clone/read，绝不让记录器延迟或阻断模型请求。
+        void recordHttpRequest(value).catch((error) => warnOnce(error))
+      } catch (error) {
+        warnOnce(error)
+      }
+    })
+    await sessionHook("http.response", async (input) => {
+      try {
+        recordHttpResponse(input as never)
+      } catch (error) {
+        warnOnce(error)
+      }
+    })
+    await toolHook("execute.after", async (input) => {
+      try {
+        recordToolAfter(input as never)
+      } catch (error) {
+        warnOnce(error)
+      }
+    })
+
+    const abort = new AbortController()
+    const eventLoop = consumeEvents(ctx, abort.signal)
+    cleanups.push(() => abort.abort())
+
+    return async () => {
+      for (const cleanup of cleanups) {
         try {
-          const record: SystemRecord = {
-            at: nowIso(),
-            model: pickModel(input?.model),
-            system: Array.isArray(output?.system) ? [...output.system] : [],
-          }
-          latestSystem = record
-          if (input?.sessionID) ensureSession(input.sessionID).system = record
-        } catch (error) {
-          warnOnce(error)
+          await cleanup()
+        } catch {
+          /* dispose best-effort */
         }
-      },
-
-      "chat.params": async (input, output) => {
-        try {
-          const sessionID = input?.sessionID
-          if (!sessionID) return
-          const state = ensureSession(sessionID)
-          if (input.agent) state.agent = input.agent
-          const userMessageID = input?.message?.id
-          if (!userMessageID) return
-          state.paramsByMessage.set(userMessageID, {
-            at: nowIso(),
-            userMessageID,
-            agent: input.agent ?? state.agent ?? "unknown",
-            model: pickModel(input.model),
-            provider: pickProvider(input.provider),
-            values: {
-              temperature: output?.temperature ?? null,
-              topP: output?.topP ?? null,
-              topK: output?.topK ?? null,
-              maxOutputTokens: output?.maxOutputTokens ?? null,
-              options: redact(output?.options ?? {}),
-            },
-          })
-          pruneMap(state.paramsByMessage)
-          if (state.messages?.userMessageID === userMessageID) scheduleFlush(sessionID)
-        } catch (error) {
-          warnOnce(error)
-        }
-      },
-
-      "chat.headers": async (input, output) => {
-        try {
-          const sessionID = input?.sessionID
-          const userMessageID = input?.message?.id
-          if (!sessionID || !userMessageID) return
-          const state = ensureSession(sessionID)
-          state.headersByMessage.set(userMessageID, {
-            at: nowIso(),
-            userMessageID,
-            headers: redactHeaders(output?.headers),
-          })
-          pruneMap(state.headersByMessage)
-          if (state.messages?.userMessageID === userMessageID) scheduleFlush(sessionID)
-        } catch (error) {
-          warnOnce(error)
-        }
-      },
-
-      "experimental.chat.messages.transform": async (_input, output) => {
-        try {
-          const rows = (output?.messages ?? []) as unknown as MessageRow[]
-          if (rows.length === 0) return
-          const sessionID = sessionIdOf(rows)
-          if (!sessionID) return
-
-          const lastUser = lastOf(rows, (row) => row.info?.role === "user")
-          const lastAssistant = lastOf(rows, (row) => row.info?.role === "assistant")
-          const agent =
-            (typeof lastUser?.info?.agent === "string" ? lastUser.info.agent : undefined) ??
-            (typeof lastAssistant?.info?.mode === "string" ? lastAssistant.info.mode : undefined)
-
-          const modelHint =
-            lastAssistant?.info?.providerID || lastAssistant?.info?.modelID
-              ? { providerID: lastAssistant.info.providerID ?? null, modelID: lastAssistant.info.modelID ?? null }
-              : lastUser?.info?.model ?? undefined
-
-          const state = ensureSession(sessionID)
-          if (agent) state.agent = agent
-          // 上一步还没落盘就来了下一步（工具极快 + 短轮询窗口）：先强制落上一步，
-          // 否则 state.messages 被覆盖会丢整步。
-          if (state.messages) flushSession(sessionID)
-          state.messages = {
-            at: nowIso(),
-            rows,
-            userMessageID: typeof lastUser?.info?.id === "string" ? lastUser.info.id : undefined,
-            agent,
-            modelHint,
-          }
-          scheduleFlush(sessionID)
-        } catch (error) {
-          warnOnce(error)
-        }
-      },
-
-      "tool.definition": async (input, output) => {
-        try {
-          const toolID = typeof input?.toolID === "string" ? input.toolID : ""
-          if (!toolID) return
-          noteToolDefinition(toolID)
-          const description = typeof output?.description === "string" ? output.description : ""
-          const parameters = output?.parameters ?? null
-          const hash = sha256(`${description}\u0000${safeStringify(parameters)}`)
-          if (toolDefinitions.get(toolID)?.hash === hash) return
-          const at = nowIso()
-          toolDefinitions.set(toolID, { hash, at })
-          toolRegistryHashCache = null
-          enqueueGlobal(async () => {
-            await appendJsonl(toolDefinitionsPath(), {
-              schema: CONTEXT_SCHEMA,
-              kind: "tool-definition",
-              at,
-              toolID,
-              hash,
-              description,
-              parameters,
-            })
-          })
-        } catch (error) {
-          warnOnce(error)
-        }
-      },
-
-      "tool.execute.after": async (input, output) => {
-        try {
-          const sessionID = input?.sessionID
-          if (!sessionID) return
-          const state = sessions.get(sessionID)
-          const agent = state?.agent ?? null
-          if (!isRecordable(sessionID, agent)) return
-
-          const at = nowIso()
-          const directory = sessionDirectory(sessionID)
-          const file = path.join(directory, toolFileName(at, input.callID, input.tool))
-          const payload = {
-            schema: CONTEXT_SCHEMA,
-            kind: "tool",
-            at,
-            sessionID,
-            agent,
-            callID: input.callID ?? null,
-            tool: input.tool ?? null,
-            args: input.args ?? null,
-            title: output?.title ?? null,
-            output: output?.output ?? "",
-            metadata: output?.metadata ?? null,
-          }
-          enqueue(sessionID, async () => {
-            const sizes = await writeGzipFile(file, payload)
-            await appendJsonl(path.join(directory, "index.jsonl"), {
-              at,
-              kind: "tool",
-              sessionID,
-              agent,
-              callID: input.callID ?? null,
-              tool: input.tool ?? null,
-              file: relativeName(directory, file),
-              bytes: sizes.bytes,
-              gzipBytes: sizes.gzipBytes,
-            })
-          })
-        } catch (error) {
-          warnOnce(error)
-        }
-      },
-
-      "experimental.text.complete": async (input, output) => {
-        try {
-          const sessionID = input?.sessionID
-          if (!sessionID) return
-          const state = sessions.get(sessionID)
-          const agent = state?.agent ?? null
-          if (!isRecordable(sessionID, agent)) return
-
-          const at = nowIso()
-          const directory = sessionDirectory(sessionID)
-          const file = path.join(directory, textFileName(at, input.messageID, input.partID))
-          const payload = {
-            schema: CONTEXT_SCHEMA,
-            kind: "text",
-            at,
-            sessionID,
-            agent,
-            messageID: input.messageID ?? null,
-            partID: input.partID ?? null,
-            text: output?.text ?? "",
-          }
-          enqueue(sessionID, async () => {
-            const sizes = await writeGzipFile(file, payload)
-            await appendJsonl(path.join(directory, "index.jsonl"), {
-              at,
-              kind: "text",
-              sessionID,
-              agent,
-              messageID: input.messageID ?? null,
-              partID: input.partID ?? null,
-              file: relativeName(directory, file),
-              bytes: sizes.bytes,
-              gzipBytes: sizes.gzipBytes,
-            })
-          })
-        } catch (error) {
-          warnOnce(error)
-        }
-      },
-
-      "experimental.session.compacting": async (input, output) => {
-        try {
-          const sessionID = input?.sessionID
-          if (!sessionID) return
-          const state = sessions.get(sessionID)
-          const agent = state?.agent ?? null
-          if (!isRecordable(sessionID, agent)) return
-
-          const at = nowIso()
-          const directory = sessionDirectory(sessionID)
-          const file = path.join(directory, "compaction", `compaction-${timestamp(at)}.json.gz`)
-          const payload = {
-            schema: CONTEXT_SCHEMA,
-            kind: "compaction",
-            at,
-            sessionID,
-            agent,
-            context: output?.context ?? [],
-            prompt: output?.prompt ?? null,
-          }
-          enqueue(sessionID, async () => {
-            const sizes = await writeGzipFile(file, payload)
-            await appendJsonl(path.join(directory, "index.jsonl"), {
-              at,
-              kind: "compaction",
-              sessionID,
-              agent,
-              file: relativeName(directory, file),
-              bytes: sizes.bytes,
-              gzipBytes: sizes.gzipBytes,
-            })
-          })
-        } catch (error) {
-          warnOnce(error)
-        }
-      },
-
-      event: async ({ event }) => {
-        try {
-          if (!event || typeof event.type !== "string") return
-          const properties = (event as { properties?: Record<string, unknown> }).properties ?? {}
-
-          if (event.type === "session.created" || event.type === "session.updated") {
-            rememberSessionInfo(properties.info)
-            return
-          }
-
-          if (event.type === "message.updated") {
-            const info = properties.info as
-              | {
-                  id?: string
-                  sessionID?: string
-                  role?: string
-                  mode?: string
-                  finish?: string
-                  error?: unknown
-                  time?: { completed?: number }
-                }
-              | undefined
-            if (!info || info.role !== "assistant") return
-            if (!info.time?.completed && !info.finish && !info.error) return
-            const sessionID = info.sessionID
-            if (!sessionID) return
-            const state = sessions.get(sessionID)
-            const agent = state?.agent ?? info.mode ?? null
-            if (!isRecordable(sessionID, agent)) return
-
-            const key = `${info.id ?? ""}:${info.time?.completed ?? ""}`
-            if (recordedMessages.has(key)) return
-            remember(recordedMessages, key)
-
-            const at = nowIso()
-            const directory = sessionDirectory(sessionID)
-            const file = path.join(directory, messageFileName(at, info.id))
-            const payload = {
-              schema: CONTEXT_SCHEMA,
-              kind: "assistant-message",
-              at,
-              sessionID,
-              agent,
-              message: info,
-            }
-            enqueue(sessionID, async () => {
-              const sizes = await writeGzipFile(file, payload)
-              await appendJsonl(path.join(directory, "index.jsonl"), {
-                at,
-                kind: "assistant-message",
-                sessionID,
-                agent,
-                messageID: info.id ?? null,
-                finish: info.finish ?? null,
-                file: relativeName(directory, file),
-                bytes: sizes.bytes,
-                gzipBytes: sizes.gzipBytes,
-              })
-            })
-            return
-          }
-
-          if (event.type === "message.part.updated") {
-            const part = properties.part as
-              | {
-                  id?: string
-                  sessionID?: string
-                  messageID?: string
-                  type?: string
-                  time?: { start?: number; end?: number }
-                  state?: { status?: string }
-                }
-              | undefined
-            if (!part || typeof part !== "object" || typeof part.type !== "string") return
-            // 只记录「完成态」：文本/推理看 time.end，工具看 state.status。
-            // 工具抛错时 tool.execute.after 不会触发，错误输出只能从 part 补。
-            const status =
-              part.type === "tool"
-                ? part.state?.status
-                : part.type === "text" || part.type === "reasoning"
-                  ? typeof part.time?.end === "number"
-                    ? "completed"
-                    : undefined
-                  : undefined
-            if (status !== "completed" && status !== "error") return
-            const sessionID = typeof part.sessionID === "string" ? part.sessionID : ""
-            if (!sessionID) return
-            const state = sessions.get(sessionID)
-            const agent = state?.agent ?? null
-            if (!isRecordable(sessionID, agent)) return
-
-            const key = `${part.id ?? ""}:${part.type}:${status}:${part.time?.end ?? ""}`
-            if (recordedParts.has(key)) return
-            remember(recordedParts, key)
-
-            const at = nowIso()
-            const directory = sessionDirectory(sessionID)
-            const file = path.join(directory, partFileName(at, part.messageID, part.id, part.type))
-            const payload = {
-              schema: CONTEXT_SCHEMA,
-              kind: "part",
-              at,
-              sessionID,
-              agent,
-              messageID: part.messageID ?? null,
-              status,
-              part,
-            }
-            enqueue(sessionID, async () => {
-              const sizes = await writeGzipFile(file, payload)
-              await appendJsonl(path.join(directory, "index.jsonl"), {
-                at,
-                kind: "part",
-                sessionID,
-                agent,
-                messageID: part.messageID ?? null,
-                partID: part.id ?? null,
-                partType: part.type ?? null,
-                status,
-                file: relativeName(directory, file),
-                bytes: sizes.bytes,
-                gzipBytes: sizes.gzipBytes,
-              })
-            })
-            return
-          }
-
-          if (event.type === "session.idle") {
-            const sessionID = typeof properties.sessionID === "string" ? properties.sessionID : ""
-            if (!sessionID) return
-            const state = sessions.get(sessionID)
-            if (state) {
-              if (state.timer) {
-                clearTimeout(state.timer)
-                state.timer = undefined
-              }
-              // 轮次结束时兜底落一步：避免 params 始终未到达时数据留在内存。
-              flushSession(sessionID)
-            }
-            sessions.delete(sessionID)
-          }
-        } catch (error) {
-          warnOnce(error)
-        }
-      },
-
-      dispose: async () => {
-        for (const [sessionID, state] of sessions) {
-          if (state.timer) clearTimeout(state.timer)
-          if (state.messages) flushSession(sessionID)
-        }
-        sessions.clear()
-        // best-effort：最多等 2s，避免退出时无限挂起。
-        await Promise.race([
-          Promise.all([...sessionQueues.values(), globalQueue]),
-          new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, 2_000)
-            unrefTimer(timer)
-          }),
-        ])
-      },
+      }
+      await Promise.race([
+        Promise.all([eventLoop, ...sessionQueues.values(), globalQueue]),
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 2_000)
+          unrefTimer(timer)
+        }),
+      ])
     }
   },
-} satisfies PluginModule
+})

@@ -5,7 +5,7 @@
  * （metadata/query scope=targets）。这里只落目标与缺口，不再调用已删除端点。
  */
 import fs from "node:fs"
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { upstreamPath } from "../lib/constants"
 import { toolError } from "../lib/http"

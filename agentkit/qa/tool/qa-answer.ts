@@ -6,7 +6,7 @@
  * 证据包列出 run.json / plan.json / sql / result-sample / reasoning-*，
  * 并回显 queryId、publishVersion、bs-N 与口径来源 assetId。落盘失败只告警。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

@@ -19,7 +19,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
-import type { OpencodeClient } from '@opencode-ai/sdk/v2/client';
+import type { OpencodeClient } from '../../../types/opencode-view';
 import { useOpencodeEvents, type UseOpencodeEventsReturn } from '../useOpencodeEvents';
 import { useOpencodeSessions, type UseOpencodeSessionsReturn } from '../useOpencodeSessions';
 import { useOpencodeChat, type UseOpencodeChatReturn } from '../useOpencodeChat';

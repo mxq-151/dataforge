@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { AgentClient } from '../src/browser/dataforge/agent/client.js';
-import { toViewMessage } from '../src/browser/dataforge/agent/projection.js';
+import { toViewMessage, attachParentTurns } from '../src/browser/dataforge/agent/projection.js';
 
 function startServer(): Promise<{ port: number; close: () => Promise<void>; sseClosed: Promise<void> }> {
   let closeSse: (() => void) | undefined;
@@ -108,6 +108,40 @@ test('projection：领域消息映射为视图模型', () => {
   assert.equal((view.parts[0] as any).text, 'hello');
   assert.equal((view.parts[1] as any).tool, 'read_file');
   assert.equal((view.parts[1] as any).state.status, 'completed');
+});
+
+test('projection：parentID 透传与缺失时按时间兜底归属（否则回复不可见）', () => {
+  const user = (id: string, created: number) =>
+    toViewMessage({
+      id, sessionId: 'ses_1', role: 'user', createdAt: created, completedAt: created, status: 'completed',
+      parts: [{ type: 'text', id: `${id}:text:0`, sessionId: 'ses_1', messageId: id, text: id }]
+    });
+  const assistant = (id: string, created: number, parentId?: string) =>
+    toViewMessage({
+      id, sessionId: 'ses_1', role: 'assistant', parentId, createdAt: created, completedAt: created, status: 'completed',
+      parts: [{ type: 'text', id: `${id}:text:0`, sessionId: 'ses_1', messageId: id, text: 'ok' }]
+    });
+
+  // 引擎透传的 parentID 必须进入视图模型
+  assert.equal((assistant('a0', 11, 'u0').info as any).parentID, 'u0');
+
+  // 缺失时：按 createdAt 归到最近的 user；乱序输入也不能归错轮次
+  const entries = attachParentTurns([assistant('a2', 30), user('u1', 20), assistant('a1', 10), user('u0', 1)]);
+  const byId = new Map(entries.map(entry => [entry.info.id, entry.info as any]));
+  assert.equal(byId.get('a1').parentID, 'u0');
+  assert.equal(byId.get('a2').parentID, 'u1');
+  assert.equal(byId.get('u1').parentID, undefined, 'user 消息不应被写入 parentID');
+
+  // 已有 parentID 的条目保持原引用，避免无谓重渲染
+  const explicit = assistant('a3', 40, 'u1');
+  assert.equal(attachParentTurns([user('u1', 20), explicit])[1], explicit);
+  // 没有 user 可归属时保持原样，不伪造父子关系
+  assert.equal((assistant('a4', 50).info as any).parentID, undefined);
+  assert.equal((attachParentTurns([assistant('a4', 50)])[0].info as any).parentID, undefined);
+
+  // 乐观用户消息被真实消息替换后，原先指向它的回复要重新归属到真实 user
+  const reattached = attachParentTurns([user('u-real', 20), assistant('a5', 30, 'user-optimistic')]);
+  assert.equal((reattached[1].info as any).parentID, 'u-real');
 });
 
 test('任务类型映射：AgentKit 任务 → 任务简报，寒暄回落到 generic', async () => {

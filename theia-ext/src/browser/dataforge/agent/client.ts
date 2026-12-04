@@ -1,12 +1,13 @@
 /**
  * 归一化 Agent 网关客户端（数据探索 P4 首先使用）。
  *
- * 不再依赖 @opencode-ai/sdk；REST + SSE 都走应用自己的 Agent 协议。
+ * REST + SSE 都走应用自己的 Agent 协议，不依赖任何第三方 opencode SDK。
  */
 import type {
   AgentEvent,
   AgentMessage,
   AgentSession,
+  EngineKind,
   EngineStatus
 } from '../../../common/agent/domain.js';
 import type { EngineRuntimeConfig, PromptInput, PromptResult } from '../../../common/agent/engine.js';
@@ -68,12 +69,24 @@ export class AgentClient {
     });
   }
 
-  listSessions(directory?: string): Promise<AgentSession[]> {
-    const query = directory ? `?directory=${encodeURIComponent(directory)}` : '';
+  listSessions(directory?: string, engine?: 'dsh' | 'opencode'): Promise<AgentSession[]> {
+    const params = new URLSearchParams();
+    if (directory) params.set('directory', directory);
+    if (engine) params.set('engine', engine);
+    const query = params.size ? `?${params.toString()}` : '';
     return this.request(`/agent/sessions${query}`);
   }
 
-  createSession(input: { title?: string; directory: string; taskProfile?: string }): Promise<AgentSession> {
+  createSession(input: {
+    title?: string;
+    directory: string;
+    taskProfile?: string;
+    engine?: 'dsh' | 'opencode';
+    agent?: string;
+    model?: { provider: string; id: string };
+    parentId?: string;
+    metadata?: Record<string, unknown>;
+  }): Promise<AgentSession> {
     return this.request('/agent/sessions', {
       method: 'POST',
       body: JSON.stringify(input)
@@ -110,10 +123,35 @@ export class AgentClient {
     return this.request(`/agent/sessions/${encodeURIComponent(id)}/interrupt`, { method: 'POST' });
   }
 
-  respondPermission(requestId: string, decision: 'once' | 'always' | 'reject'): Promise<{ ok: boolean }> {
+  respondPermission(requestId: string, decision: 'once' | 'always' | 'reject', sessionId?: string): Promise<{ ok: boolean }> {
     return this.request(`/agent/permissions/${encodeURIComponent(requestId)}`, {
       method: 'POST',
-      body: JSON.stringify({ decision })
+      body: JSON.stringify({ decision, sessionId })
+    });
+  }
+
+  respondQuestion(requestId: string, answers: string[][], sessionId?: string, cancelled = false): Promise<{ ok: boolean }> {
+    return this.request(`/agent/questions/${encodeURIComponent(requestId)}`, {
+      method: 'POST',
+      body: JSON.stringify({ answers, sessionId, cancelled })
+    });
+  }
+
+  compactSession(id: string): Promise<{ ok: boolean }> {
+    return this.request(`/agent/sessions/${encodeURIComponent(id)}/compact`, { method: 'POST', body: '{}' });
+  }
+
+  revertSession(id: string, messageId: string, partId?: string): Promise<{ ok: boolean }> {
+    return this.request(`/agent/sessions/${encodeURIComponent(id)}/revert`, {
+      method: 'POST',
+      body: JSON.stringify({ messageId, partId })
+    });
+  }
+
+  setSessionModel(id: string, model: { provider: string; id: string }): Promise<{ ok: boolean }> {
+    return this.request(`/agent/sessions/${encodeURIComponent(id)}/model`, {
+      method: 'POST',
+      body: JSON.stringify({ model })
     });
   }
 
@@ -199,15 +237,15 @@ export class AgentClient {
   }
 }
 
-/** 把设置页配置映射成引擎运行配置。 */
-export async function toEngineConfig(config: OpenCodeConfig): Promise<EngineRuntimeConfig> {
+/** 把设置页配置映射成引擎运行配置；2026-12 起默认引擎为 opencode（dsh 可显式指定）。 */
+export async function toEngineConfig(config: OpenCodeConfig, engine: EngineKind = 'opencode'): Promise<EngineRuntimeConfig> {
   const first = config.llmModels?.[0];
   const modelId = config.model?.trim() || first?.modelID || 'deepseek-flash';
   const provider = config.modelProvider?.trim() || first?.providerID || 'deepseek';
   const matched = config.llmModels?.find(item => item.modelID === modelId);
   const token = await getAuthToken();
   return {
-    engine: 'dsh',
+    engine,
     model: {
       provider,
       id: modelId,

@@ -12,9 +12,9 @@
  * 结构化输出、把结果交给工作台的归一化函数。这里不写提示词规则、不划 unit、不做合并。
  */
 
-import { createOpencodeClient, type OpencodeClient } from '@opencode-ai/sdk/v2/client';
-import { getApiHost, getAuthToken } from '../api/index';
-import { ensureOpencodeStarted, readAgentConfig } from './opencodeLifecycle';
+import { AgentClient, toEngineConfig } from '../agent/client';
+import { getAuthToken } from '../api';
+import { readAgentConfig } from './opencodeLifecycle';
 import { emptyModelSpec, normalizeModelSpec } from '../views/ontology-modeling/ontologyModelSpec';
 import { mkdir } from '../bridge/fs';
 import { buildModelingWorkspace } from '../utils/modelingWorkspace';
@@ -244,26 +244,24 @@ export const MODEL_SPEC_SCHEMA = {
   }
 } as const;
 
-const clients = new Map<string, Promise<OpencodeClient>>();
+let gatewayPromise: Promise<AgentClient> | null = null;
 
-async function getClient(directory: string): Promise<OpencodeClient> {
-  let clientPromise = clients.get(directory);
-  if (!clientPromise) {
-    clientPromise = (async () => {
+async function getGateway(): Promise<AgentClient> {
+  if (!gatewayPromise) {
+    gatewayPromise = (async () => {
       const config = readAgentConfig();
-      await ensureOpencodeStarted();
-      return createOpencodeClient({
-        baseUrl: config.opencodeServerUrl,
-        authToken: (await getAuthToken()) ?? undefined,
-        permissionMode: config.permissionMode,
-        apiHost: getApiHost(),
-        directory
-      } as unknown as Parameters<typeof createOpencodeClient>[0]);
+      const client = new AgentClient({
+        baseUrl: config.agentGatewayUrl || 'http://127.0.0.1:4098',
+        token: (await getAuthToken()) ?? undefined
+      });
+      await client.switchEngine(await toEngineConfig(config, 'opencode'));
+      return client;
     })();
-    clients.set(directory, clientPromise);
-    clientPromise.catch(() => clients.delete(directory));
+    gatewayPromise.catch(() => {
+      gatewayPromise = null;
+    });
   }
-  return clientPromise;
+  return gatewayPromise;
 }
 
 const errorText = (error: unknown): string => {
@@ -438,102 +436,117 @@ function describeToolLog(
  * 订阅 opencode 全局事件流，把当前会话的工具调用翻译成运行日志。
  * 只监听本会话，且对同一 callID 的状态变化去重，避免流式更新刷屏。
  */
-async function subscribeRunLogs(
-  client: OpencodeClient,
+function subscribeRunLogs(
+  client: AgentClient,
   sessionId: string,
   onLog: (log: ModelingRunLog) => void,
-  stage: OntologyModelingStage,
-  signal: AbortSignal
-): Promise<void> {
+  stage: OntologyModelingStage
+): () => void {
   const seen = new Set<string>();
-  try {
-    // v2 SDK: client.global.event() 返回 { stream }，元素为 { directory, payload: Event }
-    const result = await client.global.event({ signal });
-    for await (const globalEvent of result.stream as AsyncIterable<{ payload?: { type?: string; properties?: unknown } }>) {
-      if (signal.aborted) {
-        break;
+  client.connect(event => {
+    if (event.type === 'part.updated' && event.part.sessionId === sessionId && event.part.type === 'tool') {
+      const part = event.part;
+      const tool = part.name;
+      if (tool !== 'onto-stage-plan' && tool !== 'onto-stage-context' && tool !== 'onto-merge-model' && tool !== 'onto-check-model') {
+        return;
       }
-      const payload = globalEvent?.payload;
-      if (!payload || typeof payload.type !== 'string') {
-        continue;
-      }
-      const props = asRecord(payload.properties) ?? {};
-      const eventSessionId = typeof props.sessionID === 'string' ? props.sessionID : '';
-      if (eventSessionId !== sessionId) {
-        continue;
-      }
-
-      if (payload.type === 'message.part.updated') {
-        const part = asRecord(props.part);
-        if (!part || part.type !== 'tool' || typeof part.tool !== 'string') {
-          continue;
-        }
-        const tool = part.tool;
-        if (tool !== 'onto-stage-plan' && tool !== 'onto-stage-context' && tool !== 'onto-merge-model' && tool !== 'onto-check-model') {
-          continue;
-        }
-        const state = asRecord(part.state) ?? {};
-        const status = typeof state.status === 'string' ? state.status : '';
-        const callId = String(part.callID ?? part.id ?? '');
-        const dedupeKey = `${callId}:${status}`;
-        if (seen.has(dedupeKey)) {
-          continue;
-        }
-        seen.add(dedupeKey);
-        const input = asRecord(state.input) ?? {};
-        const eventStage = STAGE_META.some(meta => meta.stage === input.stage) ? (input.stage as OntologyModelingStage) : stage;
-        const log = describeToolLog(tool, status, eventStage, input, parseOutput(state.output), state.error);
-        if (log) {
-          onLog(log);
-        }
-        continue;
-      }
-
-      if (payload.type === 'session.error') {
-        const error = props.error;
-        const message = errorText(error);
-        onLog({ level: 'error', stage, text: `模型调用异常：${message}` });
-        continue;
-      }
-
-      if (payload.type === 'session.status') {
-        const status = asRecord(props.status);
-        if (status?.type === 'retry') {
-          onLog({
-            level: 'warn',
-            stage,
-            text: `模型响应异常，正在第 ${Number(status.attempt ?? 0)} 次重试`,
-            ...(status.message ? { detail: String(status.message) } : {})
-          });
-        }
-      }
+      const status = part.status;
+      const dedupeKey = `${part.callId}:${status}`;
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+      const input = part.input ?? {};
+      const eventStage = STAGE_META.some(meta => meta.stage === input.stage) ? (input.stage as OntologyModelingStage) : stage;
+      const log = describeToolLog(tool, status, eventStage, input, parseOutput(part.output), part.error);
+      if (log) onLog(log);
+      return;
     }
-  } catch {
-    // 订阅失败或主动中断不影响建模主流程；错误由 prompt 结果本身报告
-  }
+    if (event.type === 'engine.error') {
+      onLog({ level: 'error', stage, text: `模型调用异常：${event.error.message}` });
+    }
+  });
+  return () => client.disconnect();
 }
 
-/** 一次 opencode 会话：只投递 payload 并取结构化结果，会话用完即删。 */
-async function runAgent(options: AgentRunOptions): Promise<unknown> {
-  const client = await getClient(options.workspaceDirectory);
-  const created = await client.session.create({ title: options.title });
-  if (created.error) {
-    throw new Error(`创建建模会话失败：${errorText(created.error)}`);
+/** 从最终 assistant 文本或工具输出中提取模型 JSON；不把任意中间对象当成 ModelSpec。 */
+export function extractModelResult(messages: Array<{ role?: string; parts?: Array<{ type?: string; text?: string; output?: string }> }>): unknown {
+  const candidates: string[] = [];
+  for (const message of [...messages].reverse()) {
+    if (message.role !== 'assistant') continue;
+    for (const part of [...(message.parts ?? [])].reverse()) {
+      if (part?.type === 'text' && part.text) candidates.push(part.text);
+      if (part?.type === 'tool' && part.output) candidates.push(part.output);
+    }
   }
-  const sessionId = created.data?.id;
+  for (const text of candidates) {
+    const direct = parseJsonCandidate(text);
+    const envelope = direct && typeof direct === 'object' ? direct as Record<string, unknown> : null;
+    // 业务工具失败信封即使带 model 也不能当作成功结果，必须先于解包检查。
+    if (envelope?.ok === false) continue;
+    const nestedCandidates = [envelope?.structured, envelope?.model, asRecord(envelope?.data)?.model];
+    for (const nested of nestedCandidates) {
+      if (looksLikeModelSpec(nested)) return nested;
+    }
+    if (looksLikeModelSpec(direct)) return direct;
+  }
+  return null;
+}
+
+function parseJsonCandidate(text: string): unknown {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // 继续尝试代码围栏或首个完整对象。
+  }
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
+  if (fenced?.[1]) {
+    try {
+      return JSON.parse(fenced[1].trim());
+    } catch {
+      // ignore
+    }
+  }
+  const start = trimmed.indexOf('{');
+  const end = trimmed.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      return JSON.parse(trimmed.slice(start, end + 1));
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function looksLikeModelSpec(value: unknown): value is Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  return Array.isArray(record.entities) && Array.isArray(record.relations);
+}
+
+/** 一次 opencode 会话：投递 payload，等待本轮结束后提取模型 JSON。 */
+async function runAgent(options: AgentRunOptions): Promise<unknown> {
+  const client = await getGateway();
+  const created = await client.createSession({
+    title: options.title,
+    directory: options.workspaceDirectory,
+    engine: 'opencode',
+    agent: ONTOLOGY_MODELING_AGENT
+  });
+  const sessionId = created.id;
   if (!sessionId) {
-    throw new Error('创建建模会话失败：服务端未返回 sessionId');
+    throw new Error('创建建模会话失败：网关未返回 sessionId');
   }
 
   const runStage = (options.payload.stage as OntologyModelingStage) ?? 'entities';
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
-  const eventController = new AbortController();
   const startedAt = Date.now();
   let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let unsubscribe: (() => void) | undefined;
   let succeeded = false;
+  let timedOut = false;
   if (options.onLog) {
-    void subscribeRunLogs(client, sessionId, options.onLog, runStage, eventController.signal);
+    unsubscribe = subscribeRunLogs(client, sessionId, options.onLog, runStage);
     heartbeat = setInterval(() => {
       const seconds = Math.round((Date.now() - startedAt) / 1000);
       options.onLog?.({
@@ -545,21 +558,24 @@ async function runAgent(options: AgentRunOptions): Promise<unknown> {
     }, 15_000);
   }
   try {
-    const result = await client.session.prompt(
-      {
-        sessionID: sessionId,
-        agent: ONTOLOGY_MODELING_AGENT,
-        parts: [{ type: 'text', text: JSON.stringify(options.payload) }],
-        format: { type: 'json_schema', schema: options.schema, retryCount: 2 }
-      },
-      { signal: controller.signal }
+    const result = await withTimeout(
+      client.prompt(sessionId, {
+        text: JSON.stringify(options.payload),
+        agent: ONTOLOGY_MODELING_AGENT
+      }),
+      options.timeoutMs,
+      () => {
+        timedOut = true;
+        void client.interrupt(sessionId).catch(() => undefined);
+      }
     );
-    if (result.error) {
-      throw new Error(`建模 agent 调用失败：${errorText(result.error)}`);
+    if (result.status === 'error') {
+      throw new Error(`建模 agent 调用失败：${result.error?.message ?? '未知错误'}`);
     }
-    const structured = result.data?.info?.structured;
+    const messages = await client.getMessages(sessionId, { limit: 200 });
+    const structured = extractModelResult(messages);
     if (!structured) {
-      throw new Error('建模 agent 未返回结构化结果（请确认模型支持 JSON Schema 输出，且 ontology-modeler 套件已安装）');
+      throw new Error('建模 agent 未返回可识别的 ModelSpec JSON（请确认 ontology-modeler 套件已安装并完成 merge/check 工具）');
     }
     options.onLog?.({
       level: 'success',
@@ -569,30 +585,41 @@ async function runAgent(options: AgentRunOptions): Promise<unknown> {
     succeeded = true;
     return structured;
   } catch (error) {
-    if (controller.signal.aborted) {
+    if (timedOut) {
       throw new Error(`建模超时（${Math.round(options.timeoutMs / 1000)} 秒），请稍后重试`);
     }
     throw error;
   } finally {
-    if (heartbeat) {
-      clearInterval(heartbeat);
-    }
-    clearTimeout(timer);
-    eventController.abort();
+    if (heartbeat) clearInterval(heartbeat);
+    unsubscribe?.();
     if (succeeded) {
-      // 正常结束后会话已不再写库，立即清理是安全的。
-      void client.session.delete({ sessionID: sessionId }).catch(() => undefined);
+      void client.deleteSession(sessionId).catch(() => undefined);
     } else {
-      // 超时/失败时不能立即 delete：opencode 可能仍有 part 正在落库，
-      // 删除会话会级联删除 message，导致 part 的 UPSERT 外键失败（SQLite ERROR）。
-      // 先显式中止会话，保留现场供排查，由后续清理策略回收。
-      void client.session.abort({ sessionID: sessionId }).catch(() => undefined);
+      // 失败/超时先中止并保留现场，避免与消息落库竞争。
+      void client.interrupt(sessionId).catch(() => undefined);
       options.onLog?.({
         level: 'warn',
         stage: runStage,
         text: `已保留本次会话 ${sessionId} 便于排查（未立即删除，避免与落库竞争）`
       });
     }
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout: () => void): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          onTimeout();
+          reject(new Error('timeout'));
+        }, timeoutMs);
+      })
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

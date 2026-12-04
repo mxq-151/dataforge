@@ -15,7 +15,7 @@
  *
  * 返回前对 password/token/secret 等键脱敏；原文写证据包。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { BUDGET, CODES } from "../lib/constants"
 import { toolError } from "../lib/http"

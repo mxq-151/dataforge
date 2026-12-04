@@ -15,9 +15,10 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import type { OpenCodeConfig } from '../../../types/opencode-backend';
 import type { DSTaskInstance } from '../../../types/dolphinscheduler';
-import { OpencodeClientProvider, useOpencodeClient } from '../../../hooks/opencode/useOpencodeClient';
+import { useAgentChatClient } from '../../../agent/useAgentChatClient';
+import { AgentClient, toEngineConfig } from '../../../agent/client';
+import { getAuthToken } from '../../../api';
 import { AGENTKIT_TASK_IDS } from '../../../hooks/opencode/agentKitTasks';
-import { ensureOpencodeStarted } from '../../../services/opencodeLifecycle';
 import AIPanel from '../../../components/ai/AIPanel';
 import { buildDiagnosisPrompt, DIAGNOSIS_MODE_LABEL, type ApplicationIdSource, type DiagnosisMode } from './taskDiagnosis';
 import './diagnosis.css';
@@ -56,7 +57,7 @@ export interface DiagnosisProviderProps {
   children: React.ReactNode;
 }
 
-export function DiagnosisProvider({ config, username, workspaceDir, children }: DiagnosisProviderProps) {
+export function DiagnosisProvider({ config, workspaceDir, children }: DiagnosisProviderProps) {
   const [request, setRequest] = useState<{ seq: number; data: DiagnosisRequest } | null>(null);
   const seqRef = useRef(0);
 
@@ -111,7 +112,6 @@ export function DiagnosisProvider({ config, username, workspaceDir, children }: 
                 <DiagnosisBootstrap
                   key={request.seq}
                   config={config}
-                  username={username}
                   workspaceDir={workspaceDir}
                   request={request.data}
                 />
@@ -136,33 +136,38 @@ type DiagnosisBootPhase = { kind: 'starting' } | { kind: 'ready' } | { kind: 'er
  */
 function DiagnosisBootstrap({
   config,
-  username,
   workspaceDir,
   request
 }: {
   config: OpenCodeConfig;
-  username?: string;
   workspaceDir?: string;
   request: DiagnosisRequest;
 }) {
   const [phase, setPhase] = useState<DiagnosisBootPhase>({ kind: 'starting' });
   const [attempt, setAttempt] = useState(0);
+  const configRef = useRef(config);
+  configRef.current = config;
 
   useEffect(() => {
     let alive = true;
     setPhase({ kind: 'starting' });
-    ensureOpencodeStarted(false, username)
-      .then(() => {
+    void (async () => {
+      try {
+        const currentConfig = configRef.current;
+        const client = new AgentClient({
+          baseUrl: currentConfig.agentGatewayUrl || 'http://127.0.0.1:4098',
+          token: (await getAuthToken()) ?? undefined
+        });
+        await client.switchEngine(await toEngineConfig(currentConfig, 'opencode'));
         if (alive) setPhase({ kind: 'ready' });
-      })
-      .catch(err => {
-        if (!alive) return;
-        setPhase({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
-      });
+      } catch (err) {
+        if (alive) setPhase({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
+      }
+    })();
     return () => {
       alive = false;
     };
-  }, [attempt, username]);
+  }, [attempt]);
 
   if (phase.kind === 'starting') {
     return (
@@ -192,27 +197,38 @@ function DiagnosisBootstrap({
   }
 
   return (
-    <OpencodeClientProvider
+    <DiagnosisSession
+      request={request}
       config={config}
-      username={username}
-      moduleId={SCHEDULE_DIAGNOSIS_MODULE_ID}
       projectId={`schedule-diag-${request.task.id}`}
-      directory={workspaceDir}
-    >
-      <DiagnosisSession request={request} llmModels={config.llmModels} />
-    </OpencodeClientProvider>
+      workspaceDir={workspaceDir}
+    />
   );
 }
 
-/** 自动连接 + 固定任务类型 + 首条提示词发送，其余交互全部复用 AIPanel。 */
-function DiagnosisSession({ request, llmModels }: { request: DiagnosisRequest; llmModels?: OpenCodeConfig['llmModels'] }) {
-  const backend = useOpencodeClient();
+/** 使用统一网关的 opencode 引擎；自动固定任务类型并发送首条提示词。 */
+function DiagnosisSession({
+  request,
+  config,
+  projectId,
+  workspaceDir
+}: {
+  request: DiagnosisRequest;
+  config: OpenCodeConfig;
+  projectId: string;
+  workspaceDir?: string;
+}) {
+  const backend = useAgentChatClient({
+    config,
+    moduleId: SCHEDULE_DIAGNOSIS_MODULE_ID,
+    projectId,
+    directory: workspaceDir ?? null,
+    defaultTaskType: AGENTKIT_TASK_IDS.DIAG,
+    engine: 'opencode',
+    agent: 'diag-orchestrator'
+  });
 
-  // start 的引用会随日志刷新变化，用 ref 持有最新值，避免 effect 反复触发
-  const startRef = useRef(backend.start);
-  startRef.current = backend.start;
   const sentRef = useRef(false);
-
   const prompt = useMemo(
     () =>
       buildDiagnosisPrompt({
@@ -225,31 +241,19 @@ function DiagnosisSession({ request, llmModels }: { request: DiagnosisRequest; l
     [request]
   );
 
-  // 打开即连接（与开发助手/数据探索的自动启动保持一致）
+  const sendMessageRef = useRef(backend.sendMessage);
+  sendMessageRef.current = backend.sendMessage;
   useEffect(() => {
-    if (backend.connected || backend.starting) return;
-    startRef.current().catch(err => {
-      console.error('[schedule-diagnosis] start failed:', err);
-    });
-  }, [backend.connected, backend.starting]);
-
-  // 连接就绪后先把任务类型切到任务智能诊断，再发送一次提示词。
-  // 无会话时 sendMessage 会自动创建会话（即「打开即新建诊断会话」）。
-  useEffect(() => {
-    if (!backend.connected) return;
-    if (backend.taskType !== AGENTKIT_TASK_IDS.DIAG) {
-      backend.setTaskType(AGENTKIT_TASK_IDS.DIAG);
-      return;
-    }
+    if (!backend.connected || backend.taskType !== AGENTKIT_TASK_IDS.DIAG) return;
     if (sentRef.current) return;
     sentRef.current = true;
-    void backend.sendMessage(prompt);
-  }, [backend.connected, backend.taskType, backend.sendMessage, backend.setTaskType, prompt]);
+    void sendMessageRef.current(prompt);
+  }, [backend.connected, backend.taskType, prompt]);
 
   return (
     <AIPanel
       chatBackend={backend}
-      llmModels={llmModels}
+      llmModels={config.llmModels}
       moduleId={SCHEDULE_DIAGNOSIS_MODULE_ID}
       projectId={String(request.task.id)}
       pinnedTaskType={AGENTKIT_TASK_IDS.DIAG}

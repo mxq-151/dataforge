@@ -1,8 +1,11 @@
 /**
- * opencode 适配器：Supervisor 启动 opencode serve，Node 侧消费 REST + SSE。
+ * opencode 2.4 Node 适配器：Supervisor 启动 + Basic 鉴权 REST/SSE。
  *
- * 不依赖浏览器端 SDK；事件映射为统一领域模型。AgentKit 仍由 opencode 原生加载。
+ * 2.4 的 prompt/command 只负责入队，最终 assistant 消息要通过 wait、事件和
+ * message.list 获取。所有 wire any 都集中在本文件边界，映射后只暴露领域模型。
  */
+import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type {
   AgentEvent,
   AgentMessage,
@@ -11,7 +14,9 @@ import type {
   AgentSession,
   EngineCapabilities,
   EngineKind,
-  EngineStatus
+  EngineStatus,
+  PermissionRequest,
+  QuestionInfo
 } from '../../../common/agent/domain.js';
 import type {
   AgentEngine,
@@ -26,12 +31,59 @@ import type { SidecarSupervisor } from '../supervisor.js';
 import { SidecarSupervisor as DefaultSupervisor } from '../supervisor.js';
 import type { TranscriptStore } from '../store.js';
 import { createOpencodeSpec, opencodeBaseUrl, OPENCODE_ENGINE_ID } from '../engines/opencode-spec.js';
+import { forgetOpencodePassword, getOpencodeAuthHeader, getOpencodeClient, getOpencodePassword } from '../engines/opencode-connection.js';
+
+const OPENCODE_CAPABILITIES: EngineCapabilities = {
+  ...ALL_CAPABILITIES,
+  todos: false,
+  subagents: false,
+  structuredOutput: false
+};
+
+const PROMPT_TIMEOUT_MS = 30 * 60_000;
+const HISTORY_PAGE_LIMIT = 100;
+const MAX_HISTORY_PAGES = 20;
+
+interface RunState {
+  outcome?: 'succeeded' | 'failed' | 'interrupted';
+  error?: string;
+  assistantMessageId?: string;
+}
+
+interface PendingForm {
+  sessionId: string;
+  fields: any[];
+}
 
 function clone<T>(value: T): T {
   return structuredClone(value);
 }
 
-function normalizeStatus(status: unknown): AgentPartToolStatus {
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+function errorMessage(error: any): string {
+  return String(error?.data?.message ?? error?.message ?? error ?? 'opencode 错误');
+}
+
+function toolOutput(content: any): string | undefined {
+  if (!Array.isArray(content)) {
+    return undefined;
+  }
+  const parts = content.map((item: any) => {
+    if (item?.type === 'text') {
+      return String(item.text ?? '');
+    }
+    if (item?.type === 'file') {
+      return String(item.uri ?? item.name ?? '');
+    }
+    return '';
+  }).filter(Boolean);
+  return parts.length ? parts.join('\n') : undefined;
+}
+
+function normalizeToolStatus(status: unknown): 'pending' | 'running' | 'completed' | 'error' {
   switch (status) {
     case 'running':
       return 'running';
@@ -40,11 +92,10 @@ function normalizeStatus(status: unknown): AgentPartToolStatus {
     case 'error':
       return 'error';
     default:
+      // streaming / 未开始执行
       return 'pending';
   }
 }
-
-type AgentPartToolStatus = 'pending' | 'running' | 'completed' | 'error';
 
 function mapTokens(tokens: any): AgentMessage['tokens'] | undefined {
   if (!tokens) {
@@ -60,93 +111,160 @@ function mapTokens(tokens: any): AgentMessage['tokens'] | undefined {
   };
 }
 
-function mapPart(part: any, sessionId: string, messageId: string): AgentPart | null {
-  if (!part || typeof part !== 'object') {
-    return null;
+function modelRef(model: any): AgentModelRef | undefined {
+  if (!model?.id) {
+    return undefined;
   }
-  switch (part.type) {
-    case 'text':
-      return {
-        type: 'text',
-        id: part.id,
-        sessionId,
-        messageId,
-        text: String(part.text ?? '')
-      };
-    case 'reasoning':
-      return {
-        type: 'reasoning',
-        id: part.id,
-        sessionId,
-        messageId,
-        text: String(part.text ?? '')
-      };
-    case 'tool':
-      return {
-        type: 'tool',
-        id: part.id,
-        sessionId,
-        messageId,
-        callId: String(part.callID ?? part.callId ?? part.id),
-        name: String(part.tool ?? 'tool'),
-        input: part.state?.input ?? {},
-        status: normalizeStatus(part.state?.status),
-        title: part.state?.title,
-        output: part.state?.output,
-        error: part.state?.error,
-        startedAt: part.state?.time?.start,
-        endedAt: part.state?.time?.end
-      };
-    case 'file':
-      return {
-        type: 'file',
-        id: part.id,
-        sessionId,
-        messageId,
-        path: String(part.url ?? part.filename ?? ''),
-        mime: part.mime
-      };
-    case 'step-finish':
-      return {
-        type: 'step',
-        id: part.id,
-        sessionId,
-        messageId,
-        tokens: mapTokens(part.tokens),
-        cost: part.cost
-      };
-    default:
-      return null;
-  }
+  return {
+    provider: String(model.providerID ?? model.provider ?? ''),
+    id: String(model.id),
+    ...(model.variant ? { variant: String(model.variant) } : {})
+  };
 }
 
-function mapMessage(info: any, parts: any[]): AgentMessage {
-  const sessionId = String(info.sessionID ?? info.sessionId ?? '');
-  const finish = info.finish;
+function mapContentParts(info: any, sessionId: string, messageId: string): AgentPart[] {
+  const parts: AgentPart[] = [];
+  let textOrdinal = 0;
+  let reasoningOrdinal = 0;
+  for (const content of Array.isArray(info.content) ? info.content : []) {
+    if (content?.type === 'text') {
+      const ordinal = textOrdinal++;
+      parts.push({
+        type: 'text',
+        id: `${messageId}:text:${ordinal}`,
+        sessionId,
+        messageId,
+        text: String(content.text ?? '')
+      });
+    } else if (content?.type === 'reasoning') {
+      const ordinal = reasoningOrdinal++;
+      parts.push({
+        type: 'reasoning',
+        id: `${messageId}:reasoning:${ordinal}`,
+        sessionId,
+        messageId,
+        text: String(content.text ?? '')
+      });
+    } else if (content?.type === 'tool') {
+      const state = asRecord(content.state);
+      const time = asRecord(content.time);
+      const stateError = asRecord(state.error);
+      const stateMetadata = asRecord(state.metadata);
+      parts.push({
+        type: 'tool',
+        id: String(content.id),
+        sessionId,
+        messageId,
+        callId: String(content.id),
+        name: String(content.name ?? 'tool'),
+        input: asRecord(state.input ?? content.input),
+        status: normalizeToolStatus(state.status),
+        title: typeof stateMetadata.title === 'string' ? stateMetadata.title : String(content.name ?? ''),
+        output: toolOutput(state.content) ?? (typeof state.output === 'string' ? state.output : undefined),
+        error: state.error ? String(stateError.message ?? state.error) : undefined,
+        startedAt: typeof time.created === 'number' ? time.created : undefined,
+        endedAt: typeof time.completed === 'number' ? time.completed : undefined
+      });
+    }
+  }
+  return parts;
+}
+
+function mapMessage(info: any, sessionId: string): AgentMessage | null {
+  if (!info?.id || !info.type) {
+    return null;
+  }
+  const messageId = String(info.id);
+  const createdAt = Number(info.time?.created ?? Date.now());
+  if (info.type === 'user') {
+    const parts: AgentPart[] = [{
+      type: 'text',
+      id: `${messageId}:text:0`,
+      sessionId,
+      messageId,
+      text: String(info.text ?? '')
+    }];
+    for (const file of Array.isArray(info.files) ? info.files : []) {
+      const uri = String(file?.uri ?? file?.source?.uri ?? file?.path ?? '');
+      if (uri) {
+        parts.push({
+          type: 'file',
+          id: `${messageId}:file:${parts.length}`,
+          sessionId,
+          messageId,
+          path: uri,
+          mime: file.mime
+        });
+      }
+    }
+    return {
+      id: messageId,
+      sessionId,
+      role: 'user',
+      createdAt,
+      completedAt: Number(info.time?.completed ?? createdAt),
+      status: 'completed',
+      parts
+    };
+  }
+  if (info.type === 'system') {
+    return {
+      id: messageId,
+      sessionId,
+      role: 'system',
+      createdAt,
+      completedAt: createdAt,
+      status: 'completed',
+      parts: [{ type: 'text', id: `${messageId}:text:0`, sessionId, messageId, text: String(info.text ?? '') }]
+    };
+  }
+  if (info.type !== 'assistant') {
+    // model-switched / compaction / idle 等不是可展示的对话消息；其状态由
+    // session/execution 事件处理，避免产生空气泡。
+    return null;
+  }
+
+  const finished = !!info.finish || !!info.time?.completed;
+  const failed = info.finish === 'error' || info.error;
+  const parts = mapContentParts(info, sessionId, messageId);
+  const tokens = mapTokens(info.tokens);
+  if (finished && tokens) {
+    parts.push({ type: 'step', id: `${messageId}:usage`, sessionId, messageId, tokens, cost: info.cost });
+  }
   return {
-    id: String(info.id),
+    id: messageId,
     sessionId,
-    role: info.role === 'user' ? 'user' : info.role === 'system' ? 'system' : 'assistant',
-    createdAt: info.time?.created ?? Date.now(),
+    role: 'assistant',
+    // 时间线按 parentID 把回复挂到用户轮次；2.4.3 正常返回 parentID，缺失时前端兜底。
+    parentId: info.parentID ? String(info.parentID) : undefined,
+    createdAt,
     completedAt: info.time?.completed,
-    status: !finish
-      ? 'streaming'
-      : finish === 'error'
-        ? 'error'
-        : finish === 'abort' || finish === 'cancelled'
-          ? 'aborted'
-          : 'completed',
-    model: info.modelID
-      ? { provider: String(info.providerID ?? ''), id: String(info.modelID) }
-      : undefined,
-    tokens: mapTokens(info.tokens),
-    parts: parts.map(part => mapPart(part, sessionId, String(info.id))).filter((part): part is AgentPart => !!part)
+    status: failed ? 'error' : finished ? 'completed' : 'streaming',
+    model: modelRef(info.model),
+    tokens,
+    parts
   };
+}
+
+function formQuestions(form: any): QuestionInfo[] {
+  return (Array.isArray(form?.fields) ? form.fields : []).map((field: any) => ({
+    question: String(field?.title ?? field?.key ?? '请回答'),
+    header: String(field?.title ?? field?.key ?? '问题'),
+    options: Array.isArray(field?.options)
+      ? field.options.map((option: any) => ({
+          label: String(option?.label ?? option?.value ?? ''),
+          description: String(option?.description ?? ''),
+          value: String(option?.value ?? option?.label ?? '')
+        }))
+      : [],
+    multiple: field?.type === 'multiselect',
+    custom: field?.custom === true || field?.type === 'string'
+  }));
 }
 
 export class OpencodeAdapter implements AgentEngine {
   readonly kind: EngineKind = 'opencode';
-  readonly capabilities: EngineCapabilities = ALL_CAPABILITIES;
+  readonly capabilities: EngineCapabilities = OPENCODE_CAPABILITIES;
 
   private readonly supervisor: SidecarSupervisor;
   private readonly store: TranscriptStore;
@@ -156,6 +274,11 @@ export class OpencodeAdapter implements AgentEngine {
   private abort?: AbortController;
   private lastError?: EngineStatus['error'];
   private readonly listeners = new Set<(event: AgentEvent) => void>();
+  private readonly permissionSessions = new Map<string, string>();
+  private readonly forms = new Map<string, PendingForm>();
+  private readonly runs = new Map<string, RunState>();
+  private readonly deltas = new Map<string, string>();
+  private readonly messageSyncs = new Map<string, Promise<void>>();
 
   constructor(options: { store: TranscriptStore; supervisor?: SidecarSupervisor }) {
     this.store = options.store;
@@ -187,7 +310,7 @@ export class OpencodeAdapter implements AgentEngine {
     if (status.state !== 'ready') {
       this.lastError = {
         code: 'OPENCODE_START_FAILED',
-        message: status.lastError ?? 'opencode 启动失败'
+        message: this.sanitize(status.lastError ?? 'opencode 启动失败')
       };
       throw new Error(this.lastError.message);
     }
@@ -195,6 +318,9 @@ export class OpencodeAdapter implements AgentEngine {
     this.lastError = undefined;
     this.abort = new AbortController();
     void this.consumeEvents(this.abort.signal);
+    void this.syncSessions().catch(() => {
+      // 会话同步是增强能力；本地 store 仍可独立提供会话。
+    });
     const current = this.status();
     this.emit({ type: 'engine.status', status: current });
     return current;
@@ -205,6 +331,9 @@ export class OpencodeAdapter implements AgentEngine {
     this.abort?.abort();
     this.abort = undefined;
     await this.supervisor.stop(OPENCODE_ENGINE_ID);
+    if (this.baseUrl) {
+      forgetOpencodePassword(this.baseUrl);
+    }
   }
 
   status(): EngineStatus {
@@ -229,61 +358,148 @@ export class OpencodeAdapter implements AgentEngine {
     };
   }
 
-  private headers(directory?: string): Record<string, string> {
-    return {
-      'content-type': 'application/json',
-      ...(directory ? { 'x-opencode-directory': encodeURIComponent(directory) } : {})
-    };
+  private sanitize(message: string): string {
+    const password = this.baseUrl ? getOpencodePassword(this.baseUrl) : undefined;
+    const auth = this.baseUrl ? getOpencodeAuthHeader(this.baseUrl) : undefined;
+    let result = message;
+    if (password) {
+      result = result.split(password).join('***');
+    }
+    if (auth) {
+      result = result.split(auth).join('Basic ***');
+    }
+    return result;
   }
 
-  private async request<T>(path: string, init: RequestInit = {}, directory?: string): Promise<T> {
-    const response = await fetch(`${this.baseUrl}${path}`, {
-      ...init,
-      headers: { ...this.headers(directory), ...(init.headers as Record<string, string> | undefined) }
-    });
+  private async request<T>(method: string, endpoint: string, body?: unknown, query?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+    const url = new URL(`${this.baseUrl}${endpoint}`);
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value !== undefined && value !== null && value !== '') {
+        url.searchParams.set(key, String(value));
+      }
+    }
+    const authorization = getOpencodeAuthHeader(this.baseUrl);
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method,
+        signal,
+        headers: {
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+          ...(authorization ? { authorization } : {})
+        },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+    } catch (error) {
+      throw new Error(this.sanitize(error instanceof Error ? error.message : String(error)));
+    }
     const text = await response.text();
     if (!response.ok) {
-      throw new Error(`opencode ${init.method ?? 'GET'} ${path} 失败（${response.status}）：${text.slice(0, 300)}`);
+      throw new Error(this.sanitize(`opencode ${method} ${url.pathname} 失败（${response.status}）：${text.slice(0, 300)}`));
     }
     return (text ? JSON.parse(text) : null) as T;
   }
 
-  private sessionJson(session: AgentSession): Record<string, unknown> {
-    return {
-      id: session.id,
-      title: session.title,
-      directory: session.directory,
-      time: { created: session.createdAt, updated: session.updatedAt },
-      parentID: session.parentId
+  private engineSessionId(session: AgentSession): string {
+    return session.engineSessionId ?? session.id;
+  }
+
+  private requireSession(id: string): AgentSession {
+    const session = this.store.getSession(id);
+    if (!session) {
+      throw new Error(`会话不存在: ${id}`);
+    }
+    return session;
+  }
+
+  private findSessionByEngineId(engineId: string): AgentSession | undefined {
+    return this.store.listSessions().find(session => this.engineSessionId(session) === engineId);
+  }
+
+  private upsertServerSession(info: any, emitCreated = false): AgentSession {
+    const engineId = String(info.id);
+    const existing = this.findSessionByEngineId(engineId);
+    const now = Date.now();
+    const directory = String(info.location?.directory ?? existing?.directory ?? this.config?.cwd ?? '');
+    const session: AgentSession = {
+      id: existing?.id ?? engineId,
+      engine: 'opencode',
+      engineSessionId: engineId,
+      title: String(info.title ?? existing?.title ?? ''),
+      directory,
+      parentId: info.parentID ? String(info.parentID) : existing?.parentId,
+      createdAt: Number(info.time?.created ?? existing?.createdAt ?? now),
+      updatedAt: Number(info.time?.updated ?? existing?.updatedAt ?? now),
+      status: existing?.status ?? 'idle',
+      model: modelRef(info.model) ?? existing?.model ?? (this.config ? { provider: this.config.model.provider, id: this.config.model.id } : undefined),
+      metadata: (info.metadata as Record<string, unknown> | undefined) ?? existing?.metadata
     };
+    this.store.upsertSession(session);
+    if (emitCreated && !existing) {
+      this.emit({ type: 'session.created', session: clone(session) });
+    } else {
+      this.emit({ type: 'session.updated', session: clone(session) });
+    }
+    return session;
   }
 
   async createSession(input: CreateSessionInput): Promise<AgentSession> {
-    const created = await this.request<any>(
-      `/session?directory=${encodeURIComponent(input.directory)}`,
-      { method: 'POST', body: JSON.stringify({ title: input.title ?? '' }) },
-      input.directory
-    );
-    const now = Date.now();
-    const session: AgentSession = {
-      id: String(created.id),
-      engine: 'opencode',
-      engineSessionId: String(created.id),
-      title: String(created.title ?? input.title ?? ''),
-      directory: input.directory,
-      parentId: created.parentID,
-      createdAt: created.time?.created ?? now,
-      updatedAt: created.time?.updated ?? now,
-      status: 'idle',
-      model: input.model ?? (this.config ? { provider: this.config.model.provider, id: this.config.model.id } : undefined),
-      metadata: input.metadata
-    };
-    this.store.upsertSession(session);
-    this.emit({ type: 'session.created', session: clone(session) });
+    const created = await this.request<any>('POST', '/api/session', {
+      title: input.title ?? '',
+      ...(input.parentId ? { parentID: input.parentId } : {}),
+      // 仅靠 config.model 字符串可能回落到服务端默认模型，必须显式传入。
+      model: (() => {
+        const model = input.model ?? (this.config ? { provider: this.config.model.provider, id: this.config.model.id } : undefined);
+        return model ? {
+          id: model.id,
+          providerID: model.provider,
+          ...(model.variant ? { variant: model.variant } : {})
+        } : undefined;
+      })(),
+      location: { directory: input.directory },
+      ...(input.metadata ? { metadata: input.metadata } : {})
+    });
+    const info = created?.data ?? created;
+    const session = this.upsertServerSession({
+      ...info,
+      location: info.location ?? { directory: input.directory },
+      model: info.model ?? input.model,
+      metadata: info.metadata ?? input.metadata
+    }, true);
     return clone(session);
   }
 
+  private async syncSessions(filter: { directory?: string } = {}): Promise<void> {
+    if (!this.started) {
+      return;
+    }
+    const directory = filter.directory ?? this.config?.cwd;
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_HISTORY_PAGES; page++) {
+      const response = await this.request<any>('GET', '/api/session', undefined, {
+        directory,
+        limit: HISTORY_PAGE_LIMIT,
+        cursor
+      });
+      const list = Array.isArray(response?.data) ? response.data : Array.isArray(response) ? response : [];
+      for (const info of list) {
+        if (info?.id) {
+          this.upsertServerSession(info);
+        }
+      }
+      cursor = response?.cursor?.next ?? undefined;
+      if (!cursor) {
+        break;
+      }
+    }
+  }
+
   async listSessions(filter: { directory?: string } = {}): Promise<AgentSession[]> {
+    try {
+      await this.syncSessions(filter);
+    } catch {
+      // 离线/旧服务端时仍返回本地缓存。
+    }
     return this.store.listSessions(filter);
   }
 
@@ -292,15 +508,9 @@ export class OpencodeAdapter implements AgentEngine {
   }
 
   async updateSession(id: string, patch: { title?: string }): Promise<AgentSession> {
-    const session = this.store.getSession(id);
-    if (!session) {
-      throw new Error(`会话不存在: ${id}`);
-    }
+    const session = this.requireSession(id);
     if (patch.title !== undefined) {
-      await this.request(`/session/${encodeURIComponent(id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ title: patch.title })
-      }, session.directory);
+      await this.request('PATCH', `/api/session/${encodeURIComponent(this.engineSessionId(session))}`, { title: patch.title });
       session.title = patch.title;
     }
     session.updatedAt = Date.now();
@@ -315,267 +525,541 @@ export class OpencodeAdapter implements AgentEngine {
       return;
     }
     try {
-      await this.request(`/session/${encodeURIComponent(id)}`, { method: 'DELETE' }, session.directory);
+      await this.request('DELETE', `/api/session/${encodeURIComponent(this.engineSessionId(session))}`);
     } catch (error) {
-      console.warn('[opencode-adapter] 删除会话失败（忽略）', error);
+      console.warn('[opencode-adapter] 删除会话失败（忽略）', this.sanitize(errorMessage(error)));
     }
     this.store.deleteSession(id);
+    for (const [requestId, sessionId] of this.permissionSessions) {
+      if (sessionId === id) {
+        this.permissionSessions.delete(requestId);
+      }
+    }
     this.emit({ type: 'session.deleted', sessionId: id });
   }
 
-  async getMessages(id: string, query: HistoryQuery = {}): Promise<AgentMessage[]> {
-    const local = this.store.getMessages(id, query);
-    if (local.length > 0) {
-      return local;
+  private async fetchMessagePage(session: AgentSession, query: { limit?: number; cursor?: string } = {}): Promise<{ messages: AgentMessage[]; next?: string; rawCount: number }> {
+    const engineId = this.engineSessionId(session);
+    const response = await this.request<any>('GET', `/api/session/${encodeURIComponent(engineId)}/message`, undefined, {
+      limit: query.limit ?? HISTORY_PAGE_LIMIT,
+      order: 'asc',
+      ...(query.cursor ? { cursor: query.cursor } : {})
+    });
+    const list = Array.isArray(response?.data) ? response.data : Array.isArray(response) ? response : [];
+    const messages: AgentMessage[] = [];
+    for (const info of list) {
+      const mapped = mapMessage(info, session.id);
+      if (mapped) {
+        const previous = this.store.getMessages(session.id).find(message => message.id === mapped.id);
+        this.store.upsertMessage(mapped);
+        this.emit({ type: previous ? 'message.updated' : 'message.created', message: clone(mapped) });
+        for (const part of mapped.parts) {
+          if (part.type === 'tool' || part.type === 'step') {
+            this.emit({ type: 'part.updated', part: clone(part) });
+          }
+        }
+        messages.push(mapped);
+      }
     }
-    const session = this.store.getSession(id);
-    const page = await this.request<any[]>(
-      `/session/${encodeURIComponent(id)}/message?limit=${query.limit ?? 200}`,
-      {},
-      session?.directory
-    );
-    for (const entry of page ?? []) {
-      const message = mapMessage(entry.info, entry.parts ?? []);
-      this.store.upsertMessage(message);
+    return { messages, rawCount: list.length, next: response?.cursor?.next ?? undefined };
+  }
+
+  private syncMessages(session: AgentSession, limit = HISTORY_PAGE_LIMIT, allPages = false): Promise<void> {
+    const key = session.id;
+    const existing = this.messageSyncs.get(key);
+    if (existing) {
+      return existing;
+    }
+    const task = this.syncMessagesUnlocked(session, limit, allPages).finally(() => this.messageSyncs.delete(key));
+    this.messageSyncs.set(key, task);
+    return task;
+  }
+
+  private async syncMessagesUnlocked(session: AgentSession, limit = HISTORY_PAGE_LIMIT, allPages = false): Promise<void> {
+    let cursor: string | undefined;
+    let count = 0;
+    const visited = new Set<string>();
+    const seenMessageIds = new Set(this.store.getMessages(session.id).map(message => message.id));
+    for (let page = 0; page < MAX_HISTORY_PAGES; page++) {
+      const pageLimit = Math.min(HISTORY_PAGE_LIMIT, Math.max(1, limit - count));
+      const result = await this.fetchMessagePage(session, { limit: pageLimit, cursor });
+      let newMessages = 0;
+      for (const message of result.messages) {
+        if (!seenMessageIds.has(message.id)) {
+          seenMessageIds.add(message.id);
+          newMessages++;
+        }
+      }
+      count += newMessages;
+      const next = result.next;
+      // cursor.next 在末页也可能非空；空页、重复 cursor、重复消息页都必须终止。
+      if (!next || result.rawCount === 0 || next === cursor || visited.has(next) || (!allPages && count >= limit)) {
+        break;
+      }
+      visited.add(next);
+      cursor = next;
+    }
+  }
+
+  async getMessages(id: string, query: HistoryQuery = {}): Promise<AgentMessage[]> {
+    const session = this.requireSession(id);
+    const local = this.store.getMessages(id, query);
+    if (local.length === 0 || query.before) {
+      try {
+        await this.syncMessages(session, query.limit ?? 200, local.length === 0 && !query.before);
+      } catch (error) {
+        if (local.length === 0) {
+          throw error;
+        }
+      }
     }
     return this.store.getMessages(id, query);
   }
 
   async prompt(sessionId: string, input: PromptInput): Promise<PromptResult> {
-    const session = this.store.getSession(sessionId);
-    if (!session) {
-      throw new Error(`会话不存在: ${sessionId}`);
-    }
-    session.status = 'busy';
-    this.store.upsertSession(session);
-    this.emit({ type: 'session.status', sessionId, status: 'busy' });
+    const session = this.requireSession(sessionId);
+    const engineId = this.engineSessionId(session);
+    const run: RunState = {};
+    this.runs.set(engineId, run);
+    this.setSessionStatus(session, 'busy');
     try {
-      let result: any;
+      const promptModel = input.model ?? session.model ?? (this.config ? { provider: this.config.model.provider, id: this.config.model.id } : undefined);
+      if (promptModel) {
+        await this.setModel(sessionId, promptModel);
+      }
+      if (input.agent) {
+        await this.request('POST', `/api/session/${encodeURIComponent(engineId)}/agent`, { agent: input.agent });
+      }
+      const textParts = (input.parts ?? []).filter(part => part.type === 'text').map(part => part.text);
+      const files = (input.parts ?? [])
+        .filter(part => part.type === 'file')
+        .map(part => ({
+          uri: pathToFileURL(path.resolve(part.path)).href,
+          name: path.basename(part.path),
+          ...(part.mime ? { mime: part.mime } : {})
+        }));
+      let inboxId = '';
       if (input.command) {
-        result = await this.request<any>(
-          `/session/${encodeURIComponent(sessionId)}/command`,
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              command: input.command,
-              arguments: input.text,
-              ...(input.agent ? { agent: input.agent } : {}),
-              ...(input.model ? { model: `${input.model.provider}/${input.model.id}` } : {}),
-              ...(input.taskProfile ? { agent: input.taskProfile } : {})
-            })
-          },
-          session.directory
-        );
+        await this.request('POST', `/api/session/${encodeURIComponent(engineId)}/command`, {
+          name: input.command,
+          text: input.text,
+          ...(files.length ? { files } : {})
+        });
       } else {
-        result = await this.request<any>(
-          `/session/${encodeURIComponent(sessionId)}/message`,
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              parts: input.parts?.length ? input.parts : [{ type: 'text', text: input.text }],
-              ...(input.agent ? { agent: input.agent } : {}),
-              ...(input.model ? { model: input.model } : {})
-            })
-          },
-          session.directory
-        );
+        const accepted = await this.request<any>('POST', `/api/session/${encodeURIComponent(engineId)}/prompt`, {
+          text: input.text || textParts.join('\n'),
+          ...(files.length ? { files } : {})
+        });
+        inboxId = String(accepted?.data?.id ?? accepted?.id ?? '');
       }
-      if (result?.info) {
-        const message = mapMessage(result.info, result.parts ?? []);
-        this.store.upsertMessage(message);
-        this.emit({ type: 'message.updated', message: clone(message) });
+
+      // wait 是长轮询：返回 204 表示当前队列已进入 idle。超时只终止本次等待，
+      // 不杀死服务端任务；后续事件仍会继续入库。
+      await this.requestWithTimeout('POST', `/api/experimental/session/${encodeURIComponent(engineId)}/wait`, PROMPT_TIMEOUT_MS);
+      await this.syncMessages(session, HISTORY_PAGE_LIMIT).catch(() => undefined);
+      this.setSessionStatus(session, 'idle');
+      const messageId = run.assistantMessageId ?? this.latestAssistantMessage(sessionId) ?? inboxId;
+      if (run.outcome === 'failed') {
+        return { messageId, status: 'error', error: { code: 'OPENCODE_EXECUTION_FAILED', message: run.error ?? 'opencode 执行失败' } };
       }
-      session.status = 'idle';
-      session.updatedAt = Date.now();
-      this.store.upsertSession(session);
-      this.emit({ type: 'session.status', sessionId, status: 'idle' });
-      return { messageId: String(result?.info?.id ?? ''), status: 'completed' };
+      if (run.outcome === 'interrupted') {
+        return { messageId, status: 'aborted' };
+      }
+      const assistant = messageId ? this.store.getMessages(sessionId).find(message => message.id === messageId && message.role === 'assistant') : undefined;
+      if (assistant?.status === 'error') {
+        return { messageId, status: 'error', error: { code: 'OPENCODE_ASSISTANT_FAILED', message: 'opencode assistant 消息失败' } };
+      }
+      return { messageId, status: 'completed' };
     } catch (error) {
-      session.status = 'idle';
-      this.store.upsertSession(session);
-      this.emit({ type: 'session.status', sessionId, status: 'idle' });
-      const message = error instanceof Error ? error.message : String(error);
+      const message = this.sanitize(errorMessage(error));
+      this.setSessionStatus(session, 'idle');
       this.emit({ type: 'engine.error', error: { code: 'OPENCODE_PROMPT_FAILED', message } });
-      return { messageId: '', status: 'error', error: { code: 'OPENCODE_PROMPT_FAILED', message } };
+      return { messageId: run.assistantMessageId ?? '', status: 'error', error: { code: 'OPENCODE_PROMPT_FAILED', message } };
+    } finally {
+      this.runs.delete(engineId);
     }
+  }
+
+  private async requestWithTimeout(method: string, endpoint: string, timeoutMs: number): Promise<void> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(new Error('等待 opencode 本轮结束超时')), timeoutMs);
+    timer.unref?.();
+    try {
+      await this.request<void>(method, endpoint, undefined, undefined, controller.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private latestAssistantMessage(sessionId: string): string | undefined {
+    return [...this.store.getMessages(sessionId)].reverse().find(message => message.role === 'assistant')?.id;
+  }
+
+  private setSessionStatus(session: AgentSession, status: AgentSession['status']): void {
+    const current = this.store.getSession(session.id) ?? session;
+    current.status = status;
+    current.updatedAt = Date.now();
+    this.store.upsertSession(current);
+    this.emit({ type: 'session.status', sessionId: session.id, status });
   }
 
   async interrupt(sessionId: string): Promise<void> {
     const session = this.store.getSession(sessionId);
+    if (!session) {
+      return;
+    }
+    const engineId = this.engineSessionId(session);
     try {
-      await this.request(`/session/${encodeURIComponent(sessionId)}/abort`, { method: 'POST' }, session?.directory);
+      await this.request('POST', `/api/session/${encodeURIComponent(engineId)}/interrupt`, {});
+      const run = this.runs.get(engineId);
+      if (run) {
+        run.outcome = 'interrupted';
+      }
     } catch (error) {
-      console.warn('[opencode-adapter] abort 失败', error);
+      console.warn('[opencode-adapter] interrupt 失败', this.sanitize(errorMessage(error)));
     }
-    if (session) {
-      session.status = 'idle';
-      this.store.upsertSession(session);
-      this.emit({ type: 'session.status', sessionId, status: 'idle' });
-    }
+    this.setSessionStatus(session, 'idle');
   }
 
   async respondPermission(requestId: string, decision: 'once' | 'always' | 'reject'): Promise<void> {
-    await this.request(`/permission/${encodeURIComponent(requestId)}/reply`, {
-      method: 'POST',
-      body: JSON.stringify({ reply: decision })
+    const sessionId = this.permissionSessions.get(requestId);
+    if (!sessionId) {
+      // v2 回复路径强制要求 sessionID。事件丢失时可从服务端待审批列表精确恢复，
+      // 不能猜测为“当前会话”，否则可能把决策发到另一个会话。
+      const candidates = this.store.listSessions().filter(session => session.engine === 'opencode');
+      for (const candidate of candidates) {
+        try {
+          const pending = await this.request<any>('GET', `/api/session/${encodeURIComponent(this.engineSessionId(candidate))}/permission`);
+          const list: any[] = Array.isArray(pending?.data) ? pending.data : Array.isArray(pending) ? pending : [];
+          if (list.some((item: any) => String(item.id) === requestId)) {
+            this.permissionSessions.set(requestId, candidate.id);
+            break;
+          }
+        } catch {
+          // 继续查找其他会话。
+        }
+      }
+    }
+    const resolvedSessionId = this.permissionSessions.get(requestId);
+    if (!resolvedSessionId) {
+      throw new Error(`审批请求缺少会话上下文: ${requestId}`);
+    }
+    const session = this.requireSession(resolvedSessionId);
+    await this.request('POST', `/api/session/${encodeURIComponent(this.engineSessionId(session))}/permission/${encodeURIComponent(requestId)}/reply`, {
+      decision
     });
+    this.permissionSessions.delete(requestId);
     this.emit({ type: 'permission.resolved', requestId, decision });
   }
 
-  async setModel(sessionId: string, model: AgentModelRef): Promise<void> {
-    const session = this.store.getSession(sessionId);
-    if (!session) {
-      throw new Error(`会话不存在: ${sessionId}`);
+  async respondQuestion(requestId: string, answers: string[][], cancelled = false): Promise<void> {
+    const pending = this.forms.get(requestId);
+    if (!pending) {
+      throw new Error(`提问请求缺少会话上下文: ${requestId}`);
     }
+    const session = this.requireSession(pending.sessionId);
+    const endpoint = `/api/session/${encodeURIComponent(this.engineSessionId(session))}/form/${encodeURIComponent(requestId)}`;
+    if (cancelled) {
+      await this.request('POST', `${endpoint}/cancel`, {});
+    } else {
+      const answer: Record<string, unknown> = {};
+      pending.fields.forEach((field, index) => {
+        // UI 回传的是 option.value；兼容旧调用方只给 label 的情况。
+        const allowed = new Map<string, string>();
+        for (const option of Array.isArray(field.options) ? field.options : []) {
+          const value = String(option.value ?? option.label ?? '');
+          allowed.set(String(option.label ?? value), value);
+          allowed.set(value, value);
+        }
+        const values = (answers[index] ?? []).map(value => allowed.get(value) ?? value);
+        const key = String(field.key ?? index);
+        if (field.type === 'multiselect') {
+          answer[key] = values;
+        } else if (field.type === 'boolean') {
+          answer[key] = values[0] === 'true';
+        } else if (field.type === 'number' || field.type === 'integer') {
+          answer[key] = Number(values[0] ?? 0);
+        } else {
+          answer[key] = values[0] ?? '';
+        }
+      });
+      await this.request('POST', `${endpoint}/reply`, { answer });
+    }
+    this.forms.delete(requestId);
+    this.emit({ type: 'question.resolved', requestId });
+  }
+
+  async setModel(sessionId: string, model: AgentModelRef): Promise<void> {
+    const session = this.requireSession(sessionId);
+    await this.request('POST', `/api/session/${encodeURIComponent(this.engineSessionId(session))}/model`, {
+      model: { id: model.id, providerID: model.provider, ...(model.variant ? { variant: model.variant } : {}) }
+    });
     session.model = model;
     this.store.upsertSession(session);
     this.emit({ type: 'session.updated', session: clone(session) });
   }
 
+  async compact(sessionId: string): Promise<void> {
+    const session = this.requireSession(sessionId);
+    await this.request('POST', `/api/session/${encodeURIComponent(this.engineSessionId(session))}/compact`, {});
+  }
+
+  async revert(sessionId: string, messageId: string): Promise<void> {
+    const session = this.requireSession(sessionId);
+    const engineId = this.engineSessionId(session);
+    await this.request('POST', `/api/session/${encodeURIComponent(engineId)}/revert/stage`, { messageID: messageId });
+    await this.request('POST', `/api/session/${encodeURIComponent(engineId)}/revert/commit`, {});
+  }
+
   private async consumeEvents(signal: AbortSignal): Promise<void> {
     while (!signal.aborted) {
       try {
-        const response = await fetch(`${this.baseUrl}/global/event`, { signal });
-        if (!response.ok || !response.body) {
-          throw new Error(`SSE 连接失败（${response.status}）`);
-        }
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        while (!signal.aborted) {
-          const { value, done } = await reader.read();
-          if (done) {
-            break;
-          }
-          buffer += decoder.decode(value, { stream: true });
-          let boundary = buffer.indexOf('\n\n');
-          while (boundary >= 0) {
-            const frame = buffer.slice(0, boundary);
-            buffer = buffer.slice(boundary + 2);
-            const data = frame
-              .split('\n')
-              .filter(line => line.startsWith('data:'))
-              .map(line => line.slice(5).trim())
-              .join('\n');
-            if (data) {
-              try {
-                this.onEvent(JSON.parse(data));
-              } catch {
-                // 忽略非法帧
-              }
-            }
-            boundary = buffer.indexOf('\n\n');
+        const client = getOpencodeClient(this.baseUrl);
+        for await (const event of client.event.subscribe({ signal })) {
+          if (!signal.aborted) {
+            await this.onEvent(event);
           }
         }
       } catch (error) {
         if (!signal.aborted) {
-          console.warn('[opencode-adapter] SSE 断开，1s 后重连', error);
+          console.warn('[opencode-adapter] SSE 断开，1s 后重连', this.sanitize(errorMessage(error)));
           await new Promise(resolve => setTimeout(resolve, 1000));
         }
       }
     }
   }
 
-  private onEvent(global: any): void {
-    const event = global?.payload;
-    if (!event?.type) {
+  private ensureAssistantMessage(session: AgentSession, messageId: string): AgentMessage {
+    const existing = this.store.getMessages(session.id).find(message => message.id === messageId);
+    if (existing?.role === 'assistant') {
+      return existing;
+    }
+    const message: AgentMessage = {
+      id: messageId,
+      sessionId: session.id,
+      role: 'assistant',
+      createdAt: Date.now(),
+      status: 'streaming',
+      parts: []
+    };
+    this.store.upsertMessage(message);
+    this.emit({ type: 'message.created', message: clone(message) });
+    return message;
+  }
+
+  private updateStreamingPart(session: AgentSession, messageId: string, part: AgentPart): void {
+    const message = this.ensureAssistantMessage(session, messageId);
+    const index = message.parts.findIndex(item => item.id === part.id);
+    if (index >= 0) {
+      message.parts[index] = part;
+    } else {
+      message.parts.push(part);
+    }
+    this.store.upsertMessage(message);
+  }
+
+  private onDelta(data: any, channel: 'text' | 'reasoning'): void {
+    const session = this.findSessionByEngineId(String(data?.sessionID ?? ''));
+    const messageId = String(data?.assistantMessageID ?? '');
+    if (!session || !messageId) {
       return;
     }
-    const props = event.properties ?? {};
-    switch (event.type) {
-      case 'message.updated': {
-        const info = props.info;
-        if (!info?.id || !info.sessionID) {
-          return;
-        }
-        const existing = this.store.getMessages(info.sessionID).find(message => message.id === info.id);
-        const message = mapMessage(info, (existing?.parts ?? []).map(part => this.toOpencodePart(part)));
-        this.store.upsertMessage(message);
-        this.emit({ type: existing ? 'message.updated' : 'message.created', message: clone(message) });
+    const ordinal = Number(data.ordinal ?? 0);
+    const partId = `${messageId}:${channel}:${ordinal}`;
+    const key = `${partId}:${channel}`;
+    const accumulated = (this.deltas.get(key) ?? '') + String(data.delta ?? '');
+    this.deltas.set(key, accumulated);
+    const part: AgentPart = channel === 'reasoning'
+      ? { type: 'reasoning', id: partId, sessionId: session.id, messageId, text: accumulated }
+      : { type: 'text', id: partId, sessionId: session.id, messageId, text: accumulated };
+    this.updateStreamingPart(session, messageId, part);
+    const run = this.runs.get(this.engineSessionId(session));
+    if (run) {
+      run.assistantMessageId = messageId;
+    }
+    this.emit({ type: 'part.delta', sessionId: session.id, messageId, partId, channel, delta: String(data.delta ?? '') });
+  }
+
+  private onToolEvent(event: any, phase: 'called' | 'progress' | 'success' | 'failed'): void {
+    const data = event?.data ?? {};
+    const session = this.findSessionByEngineId(String(data.sessionID ?? ''));
+    const messageId = String(data.assistantMessageID ?? '');
+    const toolId = String(data.id ?? '');
+    if (!session || !messageId || !toolId) {
+      return;
+    }
+    const message = this.ensureAssistantMessage(session, messageId);
+    const existing = message.parts.find(part => part.type === 'tool' && part.id === toolId);
+    const old = existing?.type === 'tool' ? existing : undefined;
+    const error = data.error ? errorMessage(data.error) : old?.error;
+    const output = toolOutput(data.content) ?? old?.output;
+    const status = phase === 'success'
+      ? 'completed'
+      : phase === 'failed'
+        ? 'error'
+        : phase === 'called' && data.executed === false
+          ? 'pending'
+          : 'running';
+    const part: AgentPart = {
+      type: 'tool',
+      id: toolId,
+      sessionId: session.id,
+      messageId,
+      callId: toolId,
+      name: old?.name ?? String(data.name ?? 'tool'),
+      input: asRecord(data.input ?? old?.input),
+      status,
+      title: old?.title ?? String(data.name ?? old?.name ?? 'tool'),
+      output,
+      error,
+      startedAt: old?.startedAt ?? event.created,
+      endedAt: phase === 'success' || phase === 'failed' ? event.created : old?.endedAt
+    };
+    this.updateStreamingPart(session, messageId, part);
+    this.emit({ type: 'part.updated', part: clone(part) });
+    if (this.runs.has(this.engineSessionId(session))) {
+      this.runs.get(this.engineSessionId(session))!.assistantMessageId = messageId;
+    }
+  }
+
+  private async onEvent(event: any): Promise<void> {
+    // 新版顶层为 {id,created,type,location,data}；不再兼容旧 global/payload。
+    const type = String(event?.type ?? '');
+    const data = event?.data ?? {};
+    const engineId = String(data.sessionID ?? '');
+    const session = engineId ? this.findSessionByEngineId(engineId) : undefined;
+
+    switch (type) {
+      case 'session.text.delta':
+        this.onDelta(data, 'text');
+        return;
+      case 'session.reasoning.delta':
+        this.onDelta(data, 'reasoning');
+        return;
+      case 'session.text.ended':
+      case 'session.reasoning.ended': {
+        if (!session || !data.assistantMessageID) return;
+        const channel = type === 'session.text.ended' ? 'text' : 'reasoning';
+        const messageId = String(data.assistantMessageID);
+        const ordinal = Number(data.ordinal ?? 0);
+        const partId = `${messageId}:${channel}:${ordinal}`;
+        const part: AgentPart = channel === 'text'
+          ? { type: 'text', id: partId, sessionId: session.id, messageId, text: String(data.text ?? '') }
+          : { type: 'reasoning', id: partId, sessionId: session.id, messageId, text: String(data.text ?? '') };
+        this.deltas.delete(`${partId}:${channel}`);
+        this.updateStreamingPart(session, messageId, part);
+        this.emit({ type: 'part.updated', part: clone(part) });
         return;
       }
-      case 'message.part.updated': {
-        const part = props.part;
-        if (!part?.id || !part.messageID) {
-          return;
-        }
-        const messages = this.store.getMessages(part.sessionID ?? '');
-        const existing = messages.find(message => message.id === part.messageID);
-        const mapped = mapPart(part, String(part.sessionID ?? ''), String(part.messageID));
-        if (!mapped) {
-          return;
-        }
-        const message: AgentMessage = existing ?? {
-          id: String(part.messageID),
-          sessionId: String(part.sessionID ?? ''),
-          role: 'assistant',
-          createdAt: Date.now(),
-          status: 'streaming',
-          parts: []
+      case 'session.tool.input.started': {
+        if (!session || !data.assistantMessageID || !data.id) return;
+        const messageId = String(data.assistantMessageID);
+        const toolId = String(data.id);
+        const part: AgentPart = {
+          type: 'tool', id: toolId, sessionId: session.id, messageId, callId: toolId,
+          name: String(data.name ?? 'tool'), input: {}, status: 'running', title: String(data.name ?? 'tool'), startedAt: event.created
         };
-        const index = message.parts.findIndex(item => item.id === mapped.id);
-        if (index >= 0) {
-          message.parts[index] = mapped;
-        } else {
-          message.parts.push(mapped);
-        }
-        this.store.upsertMessage(message);
-        this.emit({ type: 'part.updated', part: clone(mapped) });
+        this.updateStreamingPart(session, messageId, part);
+        this.emit({ type: 'part.updated', part: clone(part) });
         return;
       }
-      case 'message.part.delta': {
-        if (!props.messageID || !props.partID || !props.delta) {
-          return;
-        }
-        this.emit({
-          type: 'part.delta',
-          sessionId: String(props.sessionID ?? ''),
-          messageId: String(props.messageID),
-          partId: String(props.partID),
-          channel: props.field === 'reasoning' ? 'reasoning' : 'text',
-          delta: String(props.delta)
-        });
+      case 'session.tool.called':
+        this.onToolEvent(event, 'called');
         return;
-      }
+      case 'session.tool.progress':
+        this.onToolEvent(event, 'progress');
+        return;
+      case 'session.tool.success':
+        this.onToolEvent(event, 'success');
+        return;
+      case 'session.tool.failed':
+        this.onToolEvent(event, 'failed');
+        return;
       case 'session.status': {
-        const status = props.status?.type === 'busy' ? 'busy' : props.status?.type === 'retry' ? 'retrying' : 'idle';
-        this.emit({ type: 'session.status', sessionId: String(props.sessionID ?? ''), status });
+        if (!session) return;
+        const status = data.status?.type === 'busy' ? 'busy' : data.status?.type === 'retry' ? 'retrying' : 'idle';
+        this.setSessionStatus(session, status);
         return;
       }
       case 'session.idle': {
-        this.emit({ type: 'session.status', sessionId: String(props.sessionID ?? ''), status: 'idle' });
+        if (!session) return;
+        this.setSessionStatus(session, 'idle');
+        void this.syncMessages(session).catch(() => undefined);
         return;
       }
-      case 'session.error': {
-        this.emit({
-          type: 'engine.error',
-          error: {
-            code: 'OPENCODE_SESSION_ERROR',
-            message: String(props.error?.data?.message ?? props.error?.name ?? 'opencode 会话错误')
-          }
-        });
+      case 'session.execution.succeeded':
+      case 'session.execution.failed':
+      case 'session.execution.interrupted': {
+        if (!session) return;
+        const run = this.runs.get(engineId);
+        if (run) {
+          run.outcome = type === 'session.execution.succeeded' ? 'succeeded' : type === 'session.execution.failed' ? 'failed' : 'interrupted';
+          if (data.error) run.error = errorMessage(data.error);
+        }
+        this.setSessionStatus(session, 'idle');
+        void this.syncMessages(session).catch(() => undefined);
+        if (type === 'session.execution.failed') {
+          this.emit({ type: 'engine.error', error: { code: 'OPENCODE_SESSION_ERROR', message: errorMessage(data.error) } });
+        }
         return;
       }
       case 'permission.asked': {
-        this.emit({
-          type: 'permission.requested',
-          request: {
-            id: String(props.id ?? ''),
-            sessionId: String(props.sessionID ?? ''),
-            toolName: String(props.tool?.callID ?? props.permission ?? 'tool'),
-            permission: String(props.permission ?? 'tool'),
-            patterns: Array.isArray(props.patterns) ? props.patterns.map(String) : [],
-            metadata: props.metadata
-          }
-        });
+        const requestId = String(data.id ?? '');
+        const resolvedSession = session ?? (engineId ? await this.importUnknownSession(engineId) : undefined);
+        if (!requestId || !resolvedSession) return;
+        this.permissionSessions.set(requestId, resolvedSession.id);
+        const request: PermissionRequest = {
+          id: requestId,
+          sessionId: resolvedSession.id,
+          toolName: String(data.action ?? data.metadata?.tool ?? 'tool'),
+          permission: String(data.action ?? 'tool'),
+          patterns: Array.isArray(data.resources) ? data.resources.map(String) : [],
+          metadata: asRecord(data.metadata)
+        };
+        this.emit({ type: 'permission.requested', request });
         return;
       }
       case 'permission.replied': {
+        const requestId = String(data.requestID ?? '');
+        const logicalId = this.permissionSessions.get(requestId) ?? session?.id;
+        if (logicalId) this.permissionSessions.delete(requestId);
         this.emit({
           type: 'permission.resolved',
-          requestId: String(props.requestID ?? ''),
-          decision: props.reply === 'reject' ? 'reject' : props.reply === 'always' ? 'always' : 'once'
+          requestId,
+          decision: data.reply === 'reject' ? 'reject' : data.reply === 'always' ? 'always' : 'once'
         });
+        return;
+      }
+      case 'form.created': {
+        const form = data.form ?? {};
+        const formSessionId = String(form.sessionID ?? engineId);
+        const resolvedSession = this.findSessionByEngineId(formSessionId) ?? await this.importUnknownSession(formSessionId);
+        if (!resolvedSession?.id || !form.id) return;
+        this.forms.set(String(form.id), { sessionId: resolvedSession.id, fields: Array.isArray(form.fields) ? form.fields : [] });
+        this.emit({
+          type: 'question.requested',
+          request: { id: String(form.id), sessionId: resolvedSession.id, questions: formQuestions(form) }
+        });
+        return;
+      }
+      case 'form.replied':
+      case 'form.cancelled': {
+        const formId = String(data.id ?? '');
+        this.forms.delete(formId);
+        this.emit({ type: 'question.resolved', requestId: formId });
+        return;
+      }
+      case 'session.deleted': {
+        if (!session) return;
+        this.store.deleteSession(session.id);
+        this.emit({ type: 'session.deleted', sessionId: session.id });
+        return;
+      }
+      case 'session.created':
+      case 'session.renamed':
+      case 'session.metadata.updated':
+      case 'session.model.selected': {
+        if (engineId) await this.importUnknownSession(engineId).catch(() => undefined);
         return;
       }
       default:
@@ -583,45 +1067,15 @@ export class OpencodeAdapter implements AgentEngine {
     }
   }
 
-  private toOpencodePart(part: AgentPart): any {
-    switch (part.type) {
-      case 'text':
-        return { id: part.id, type: 'text', text: part.text };
-      case 'reasoning':
-        return { id: part.id, type: 'reasoning', text: part.text };
-      case 'tool':
-        return {
-          id: part.id,
-          type: 'tool',
-          callID: part.callId,
-          tool: part.name,
-          state: {
-            status: part.status,
-            input: part.input,
-            output: part.output,
-            error: part.error,
-            title: part.title,
-            time: { start: part.startedAt, end: part.endedAt }
-          }
-        };
-      case 'file':
-        return { id: part.id, type: 'file', url: part.path, mime: part.mime };
-      case 'step':
-        return {
-          id: part.id,
-          type: 'step-finish',
-          tokens: part.tokens
-            ? {
-                input: part.tokens.input,
-                output: part.tokens.output,
-                reasoning: part.tokens.reasoning,
-                cache: { read: part.tokens.cacheRead, write: part.tokens.cacheWrite }
-              }
-            : undefined,
-          cost: part.cost
-        };
-      default:
-        return { id: part.id, type: 'text', text: '' };
+  private async importUnknownSession(engineId: string): Promise<AgentSession | undefined> {
+    const existing = this.findSessionByEngineId(engineId);
+    if (existing) return existing;
+    if (!this.started) return undefined;
+    try {
+      const info = await this.request<any>('GET', `/api/session/${encodeURIComponent(engineId)}`);
+      return this.upsertServerSession(info?.data ?? info, true);
+    } catch {
+      return undefined;
     }
   }
 }

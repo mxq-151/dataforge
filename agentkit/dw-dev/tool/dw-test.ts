@@ -1,7 +1,7 @@
 /** G5 静态测试：代码头/写入表/分区、DDL 可解析，并生成对账模板（不执行生产）。 */
 import fs from "node:fs"
 import path from "node:path"
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
 import { instrumentTool } from "../../shared/lib/events"

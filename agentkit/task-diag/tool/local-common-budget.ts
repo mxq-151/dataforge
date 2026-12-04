@@ -2,7 +2,7 @@
  * 预算查询与扣减。所有工具在真正取数前都会调它，因此这里是「成本失控」的唯一闸门。
  * 超限直接抛 D05（工具返回 ok=false），调用方必须收敛为「证据不足」，不得继续取证。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { toolError } from "../lib/http"
 import { toolOk } from "../../shared/lib/http"

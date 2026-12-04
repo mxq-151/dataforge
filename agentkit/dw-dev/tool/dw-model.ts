@@ -1,5 +1,5 @@
 /** G2 设计：绑定 → 分层/粒度/表/列/任务/血缘（结构字段确定性生成）。 */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

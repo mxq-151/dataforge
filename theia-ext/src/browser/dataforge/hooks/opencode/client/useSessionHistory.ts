@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react';
-import type { OpencodeClient, Session } from '@opencode-ai/sdk/v2/client';
+import type { OpencodeClient, Session } from '../../../types/opencode-view';
 import {
   buildSessionHistoryKey,
   loadDeletedSessionIds,

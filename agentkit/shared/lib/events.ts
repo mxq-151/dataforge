@@ -10,7 +10,7 @@
  * - 未启用 runstore 的 kit 不落记录（不降级写文件）。
  */
 import crypto from "node:crypto"
-import type { ToolContext, ToolResult } from "@opencode-ai/plugin"
+import type { ToolContext, ToolResult } from "./opencode"
 import type { z } from "zod"
 import { nowIso } from "./io"
 import { collectRunUsage } from "./usage"

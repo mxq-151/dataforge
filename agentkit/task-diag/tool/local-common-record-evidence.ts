@@ -9,7 +9,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { CODES, findingsPath, schedulerFindingsPath, upstreamResultPath } from "../lib/constants"
 import { toolError } from "../lib/http"

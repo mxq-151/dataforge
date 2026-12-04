@@ -18,7 +18,7 @@ const root = path.resolve(import.meta.dirname, '..');
 const entry = path.join(root, 'theia-ext', 'src', 'node', 'agent-kit.ts');
 const outfile = path.join(os.tmpdir(), `dataforge-agent-kit-${process.pid}.mjs`);
 
-// 四套 kit 共用 plugin/guard.js，全量物化时最后一套会覆盖前面的 guard；
+// guard/context-recorder 为各 kit 共用且应字节一致；工具入口按 kit 唯一命名。
 // 只想更新某一套时用 --kit <dirName|kit> 精确同步。
 const argv = process.argv.slice(2);
 const filters = new Set();

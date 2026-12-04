@@ -5,7 +5,7 @@
  * 聚合列必须对应指标 computation；表达式除法必须有 nullHandling。
  * 失败按后端 errors 原样回传，修复 ≤2 轮；超限仍失败则只给口径与错误，不执行。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

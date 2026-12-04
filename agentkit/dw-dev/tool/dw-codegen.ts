@@ -1,7 +1,7 @@
 /** G4 代码：只从冻结 contract 生成 ETL 程序与 codegen-manifest。 */
 import fs from "node:fs"
 import path from "node:path"
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { writeJsonAtomic, writeTextAtomic } from "../../shared/lib/io"
 import { instrumentTool } from "../../shared/lib/events"

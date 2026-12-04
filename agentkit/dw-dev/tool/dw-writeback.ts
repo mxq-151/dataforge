@@ -1,7 +1,7 @@
 /** G6 写回执行：只按 manifest 写 draft / machine-commit；失败回滚本批 draft。 */
 import fs from "node:fs"
 import path from "node:path"
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { writeJsonAtomic } from "../../shared/lib/io"
 import { insertRunEvent } from "../../shared/lib/runstore"

@@ -10,7 +10,7 @@
  * - 不走语义检索——检索服务的是「找特定业务的资源」（D2），盘点问题在这里解决；
  * - 必须带 includePayload=true——清单接口不传时 payload 为 null，注释/口径/外键全带不出来。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

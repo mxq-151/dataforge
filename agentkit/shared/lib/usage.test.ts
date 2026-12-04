@@ -132,6 +132,47 @@ describe("collectRunUsage：宿主 HTTP API", () => {
     expect(readRunMeta(root, "req-1")?.businessName).toBeNull()
   })
 
+  it("v2 /api/session 信封与扁平 context 消息可直接采集", async () => {
+    seedRun()
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        const text = String(url)
+        if (text.includes("/api/session?")) {
+          return json({ location: { directory: root }, data: [{ id: "ses_root" }] })
+        }
+        if (text.includes("/api/session/ses_root/context")) {
+          return json({
+            data: [
+              {
+                id: "msg_tool",
+                type: "assistant",
+                agent: "doc-orchestrator",
+                model: { id: "m1", providerID: "p1" },
+                cost: 0.2,
+                tokens: { input: 7, output: 3, reasoning: 0, cache: { read: 0, write: 0 } },
+                time: { created: new Date().toISOString(), completed: new Date().toISOString() },
+              },
+            ],
+          })
+        }
+        return { ok: false, status: 404, text: async () => "not found" } as unknown as Response
+      }),
+    )
+
+    const report = await collectRunUsage({ root, runId: "req-1", kit: "req-doc", context: { directory: root } })
+    expect(report.available).toBe(true)
+    expect(report.source.apiVersion).toBe("v2")
+    expect(report.byMessage?.[0]).toMatchObject({
+      messageId: "msg_tool",
+      agent: "doc-orchestrator",
+      modelID: "m1",
+      providerID: "p1",
+      inRunWindow: true,
+    })
+    expect(report.runWindow?.tokens.total).toBe(10)
+  })
+
   it("API 不可达时标记不可用且不写任何 token 数字", async () => {
     seedRun()
     vi.stubGlobal(
@@ -170,12 +211,17 @@ describe("服务地址发现", () => {
   it("优先环境变量，其次 argv 的 port/hostname，最后默认端口", () => {
     expect(resolveServerCandidates({ DATAFORGE_OPENCODE_URL: "http://127.0.0.1:5000/" }, ["node", "serve"])).toEqual([
       "http://127.0.0.1:5000",
+      "http://127.0.0.1:4099",
       "http://127.0.0.1:4096",
     ])
     expect(resolveServerCandidates({}, ["opencode", "serve", "--hostname=0.0.0.0", "--port=4096"])).toEqual([
       "http://0.0.0.0:4096",
+      "http://127.0.0.1:4099",
       "http://127.0.0.1:4096",
     ])
-    expect(resolveServerCandidates({}, ["opencode", "serve"])).toEqual(["http://127.0.0.1:4096"])
+    expect(resolveServerCandidates({}, ["opencode", "serve"])).toEqual([
+      "http://127.0.0.1:4099",
+      "http://127.0.0.1:4096",
+    ])
   })
 })

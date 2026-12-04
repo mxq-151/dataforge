@@ -9,7 +9,7 @@
  */
 
 import { useMemo, useRef } from 'react';
-import type { Part, SessionStatus, UserMessage, AssistantMessage } from '@opencode-ai/sdk/v2/client';
+import type { Part, SessionStatus, UserMessage, AssistantMessage } from '../../../types/opencode-view';
 import type { MessageEntry, Todo, FileChange } from '../../../types/opencode-backend';
 import { constructMessageRows, reuseTimelineRows, assistantMessagesByParent, activeMessageID } from './projection';
 import { rowKey, type TimelineRow } from './rows';

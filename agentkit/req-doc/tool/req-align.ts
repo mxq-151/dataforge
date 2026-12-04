@@ -9,7 +9,7 @@
  *
  * 任一路不可用时显式降级（返回 warnings），不伪造「已校验」。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import { nowIso } from "../../shared/lib/io"

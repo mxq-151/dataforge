@@ -9,7 +9,7 @@
  * 注：后端 N4 契约没有 params 字段，执行前按已校验参数安全内联（转义单引号）；
  * 参数化 SQL 仍完整落证据，答案展示同样内联。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

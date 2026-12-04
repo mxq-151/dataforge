@@ -5,7 +5,7 @@
  * - attributes：把属性/自然键/枚举个体回填到已有实体，不重复造实体；
  * - relations ：沿外键链路追加/覆盖关系，实体与属性保持不变。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { mergeModelSpec } from "../lib/merge"

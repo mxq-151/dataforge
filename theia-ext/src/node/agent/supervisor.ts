@@ -17,7 +17,16 @@ export interface SidecarLaunch {
 }
 
 export type ReadinessStrategy =
-  | { kind: 'http'; url: string; expectStatus?: number; timeoutMs: number; intervalMs?: number }
+  | {
+      kind: 'http';
+      url: string;
+      expectStatus?: number;
+      timeoutMs: number;
+      intervalMs?: number;
+      headers?: Record<string, string> | (() => Record<string, string>);
+      /** 在状态码匹配后校验响应内容；返回 false 时继续轮询。 */
+      validate?: (response: Response) => Promise<boolean> | boolean;
+    }
   | { kind: 'handshake'; timeoutMs: number }
   | { kind: 'immediate' };
 
@@ -64,6 +73,8 @@ const DEFAULT_REDACT = (line: string): string =>
   line
     .replace(/\bsk-[A-Za-z0-9_-]{6,}\b/g, 'sk-***')
     .replace(/(Bearer\s+)[A-Za-z0-9._-]{6,}/gi, '$1***')
+    .replace(/(Basic\s+)[A-Za-z0-9+/=_-]{6,}/gi, '$1***')
+    .replace(/(OPENCODE_SERVER_PASSWORD["']?\s*[:=]\s*["']?)[^\s,"']+/gi, '$1***')
     .replace(/(x-dataforge-token["']?\s*[:=]\s*)[^\s,"']+/gi, '$1***');
 
 function sleep(ms: number): Promise<void> {
@@ -180,14 +191,19 @@ export class SidecarSupervisor {
         break;
       }
       try {
-        const response = await fetch(spec.readiness.url, { signal: AbortSignal.timeout(Math.min(2000, interval * 4)) });
-        if (response.status === (spec.readiness.expectStatus ?? 200)) {
+        const readiness = spec.readiness;
+        const headers = typeof readiness.headers === 'function' ? readiness.headers() : readiness.headers;
+        const response = await fetch(readiness.url, {
+          headers,
+          signal: AbortSignal.timeout(Math.min(2000, interval * 4))
+        });
+        if (response.status === (readiness.expectStatus ?? 200) && (!readiness.validate || (await readiness.validate(response)))) {
           record.status = { ...record.status, state: 'ready' };
           this.clearReadinessTimer(record);
           return { ...record.status };
         }
       } catch {
-        // 还没起来
+        // 还没起来，或响应尚不是预期协议
       }
       await sleep(interval);
     }

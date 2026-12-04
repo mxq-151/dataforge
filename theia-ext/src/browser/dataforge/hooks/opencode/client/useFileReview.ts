@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import type { OpencodeClient } from '@opencode-ai/sdk/v2/client';
+import type { OpencodeClient } from '../../../types/opencode-view';
 import * as fileReviewStore from '../fileReviewStore';
 import type { FileChange, MessageEntry } from '../../../types/opencode-backend';
 

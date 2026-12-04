@@ -5,7 +5,7 @@
  * 与 relations.sliceableBy 为准，禁止改写或编造。同名多口径 → 澄清；
  * 未登记/缺计算口径 → E_QA_METRIC_UNDEFINED，给替代指标与临时口径两条去向。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

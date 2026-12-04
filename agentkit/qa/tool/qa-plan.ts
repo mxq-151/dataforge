@@ -5,7 +5,7 @@
  * 输出：可执行的 QueryPlan（事实表、指标列、RESOLVED join、时间窗、过滤、分组、LIMIT）。
  * 表选择与 join 全部走发布资产，不接受模型直接给的表名（除显式 factTable 校验外）。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

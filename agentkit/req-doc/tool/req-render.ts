@@ -9,7 +9,7 @@
  * 2026-12-03 起只写 SQLite：spec / delivery-map / 历史版本都只入 runstore，
  * 磁盘上只保留用户可见的需求文档 markdown。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import { nowIso, readText, writeTextAtomic } from "../../shared/lib/io"

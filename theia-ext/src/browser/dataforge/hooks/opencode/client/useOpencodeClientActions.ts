@@ -34,7 +34,7 @@ export interface OpencodeClientActions {
   loadSession: (sessionId: string) => Promise<void>;
   /** 只读读取指定会话的消息（子代理内联展开用，不切换当前会话） */
   loadSessionMessages: (sessionId: string) => Promise<MessageEntry[]>;
-  listSessions: () => Promise<import('@opencode-ai/sdk/v2/client').Session[]>;
+  listSessions: () => Promise<import('../../../types/opencode-view').Session[]>;
   deleteSession: (sessionId: string) => Promise<void>;
   renameTask: (sessionId: string, newTitle: string) => Promise<void>;
 }

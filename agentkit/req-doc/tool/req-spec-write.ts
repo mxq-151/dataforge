@@ -4,7 +4,7 @@
  * 事实源只在本文件：文档与 handoff 都从它派生。合并按稳定 ID 进行，冲突直接报
  * E_SPEC_ID_COLLISION，不做静默覆盖。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import { nowIso } from "../../shared/lib/io"

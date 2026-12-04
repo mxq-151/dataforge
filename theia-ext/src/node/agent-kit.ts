@@ -36,6 +36,7 @@ export const AGENT_KITS = [
   { kit: 'req-doc', dirName: 'docagent', stateDir: '.docagent' },
   { kit: 'dw-dev', dirName: 'dwagent', stateDir: '.dwagent' },
   { kit: 'task-diag', dirName: 'diagagent', stateDir: '.diagagent' },
+  { kit: 'qa', dirName: 'qaagent', stateDir: '.qaagent' },
   { kit: 'data-analysis', dirName: 'analysisagent', stateDir: '.analysisagent' },
   { kit: 'ontology-modeler', dirName: 'ontologyagent', stateDir: '.ontologyagent' },
 ] as const;
@@ -396,20 +397,3 @@ export function cleanupWorkspaceKit(cwd: string, stateDir = DEFAULT_STATE_DIR): 
   return removed;
 }
 
-/**
- * 解析安装包内套件副本路径。
- * 与 resolveOpencodeBin / sandboxProfilePath 保持同一套「打包 vs 开发」判定。
- */
-export function resolveKitSourceDir(
-  packaged: boolean,
-  appPath: string,
-  resourcesPath: string,
-  dirName: string,
-): string {
-  return packaged ? path.join(resourcesPath, dirName) : path.join(appPath, 'resources', dirName);
-}
-
-/** kit1 兼容入口；两套共用时优先用 resolveKitSourceDir。 */
-export function resolveDocAgentSourceDir(packaged: boolean, appPath: string, resourcesPath: string): string {
-  return resolveKitSourceDir(packaged, appPath, resourcesPath, 'docagent');
-}

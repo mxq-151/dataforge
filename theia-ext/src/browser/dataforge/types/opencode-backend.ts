@@ -1,9 +1,9 @@
 /**
  * OpenCode 后端类型定义
- * 基于 @opencode-ai/sdk/v2/client 类型 + 应用自定义类型
+ * 基于应用自有的 info + parts 视图模型 + 应用配置类型。
  *
- * 设计理念：直接使用 SDK 原生的 Message → Part[] 数据模型，
- * 不再将其展平为 TranscriptItem，保留完整的结构化信息。
+ * 新代码应使用 common/agent/domain.ts 的引擎无关模型；这些类型仅用于
+ * 现有时间线和 dsh 兼容桥，不再依赖任何 OpenCode npm SDK 版本。
  */
 import type {
   OpencodeClient,
@@ -17,15 +17,14 @@ import type {
   ReasoningPart,
   AssistantMessage,
   UserMessage
-} from '@opencode-ai/sdk/v2/client';
+} from './opencode-view';
 
-// ─── 重新导出 SDK 客户端核心类型 ──────────────────────────────
+// ─── 重新导出对话视图核心类型 ──────────────────────────────────
 
 export type { OpencodeClient, Message, Part, Session, Todo, ToolState, ToolPart, TextPart, ReasoningPart, AssistantMessage, UserMessage };
 
-// ─── 消息条目（SDK 原生结构） ──────────────────────────────────
-// 对应 session.messages() 返回的 Array<{ info: Message; parts: Part[] }>
-// 每条消息包含元信息 (info) 和有序的内容片段列表 (parts)
+// ─── 消息条目（info + parts 结构） ─────────────────────────────
+// 原生 opencode 适配器与 dsh 桥都归一化为该形状。
 
 export interface MessageEntry {
   info: Message;
@@ -182,8 +181,8 @@ export interface QuestionInfoLocal {
   question: string;
   /** 简短标签（最多 30 字符） */
   header: string;
-  /** 可选项 */
-  options: Array<{ label: string; description: string }>;
+  /** 可选项；value 为 2.4.3 实际提交值，缺省时使用 label。 */
+  options: Array<{ label: string; description: string; value?: string }>;
   /** 是否多选 */
   multiple?: boolean;
   /** 是否允许自定义答案 */

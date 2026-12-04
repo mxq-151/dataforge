@@ -1,6 +1,6 @@
 /** 人工解冻：contractVersion+1、status=draft、下游产物标记 stale。 */
 import fs from "node:fs"
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { writeJsonAtomic } from "../../shared/lib/io"
 import { instrumentTool } from "../../shared/lib/events"

@@ -4,7 +4,7 @@
  * 只按 qa-plan 的 QueryPlan 拼模板：表名/列名来自 columnRefs，用户字面值全部
  * 参数化（?），并强制 LIMIT。方言不支持时明确失败，不降级为字符串拼接。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

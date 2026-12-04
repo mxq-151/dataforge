@@ -24,7 +24,7 @@
 
 import React, { useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { Part, Session, SessionStatus } from '@opencode-ai/sdk/v2/client';
+import type { Part, Session, SessionStatus } from '../../../types/opencode-view';
 import type { MessageEntry, ToolPart, AssistantMessage, RetryState, Todo, FileChange } from '../../../types/opencode-backend';
 import { useTimelineProjection } from './useTimelineProjection';
 import { rowKey, type TimelineRow, type AssistantPartRow } from './rows';

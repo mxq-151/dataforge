@@ -5,7 +5,7 @@
  * 校验 status=SUCCESS、projectionState=DONE、graphRetained=true，并读取推理能力、
  * 业务 Schema 头与 SHACL 基数摘要。版本不可用时按文档错误码终止，绝不静默换版。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

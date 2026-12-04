@@ -7,7 +7,7 @@
  */
 
 import type { ReactNode } from 'react';
-import type { OpencodeClient } from '@opencode-ai/sdk/v2/client';
+import type { OpencodeClient } from '../../../types/opencode-view';
 import type { DataExploreSessionService } from '../dataExploreSessionService';
 import type { ContextUsage } from '../useOpencodeEvents';
 import { AGENTKIT_TASK_IDS } from '../agentKitTasks';

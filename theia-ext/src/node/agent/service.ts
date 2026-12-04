@@ -1,7 +1,9 @@
 /**
- * AgentService：引擎注册表、切换编排、会话路由、事件总线入口。
+ * AgentService：引擎注册、并存启动、会话路由、事件总线入口。
  *
- * 同一时刻只保活一个 active engine；旧引擎会话保留在 TranscriptStore 中并标记只读。
+ * dsh 与 opencode 可以同时保活：开发助手继续使用 dsh 时，诊断/本体建模
+ * 可以单独启动 opencode。每个会话按 store 中的 engine 路由，不再因为切换
+ * 默认引擎而把仍在运行的另一引擎会话标记为只读。
  */
 import type { AgentEvent, AgentSession, EngineKind, EngineStatus } from '../../common/agent/domain.js';
 import type {
@@ -16,6 +18,9 @@ import { DshAdapter } from './adapters/dsh.js';
 import { OpencodeAdapter } from './adapters/opencode.js';
 import { AgentEventBus } from './event-bus.js';
 import { TranscriptStore } from './store.js';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import * as fs from 'node:fs';
 
 export interface AgentServiceOptions {
   store?: TranscriptStore;
@@ -25,8 +30,11 @@ export interface AgentServiceOptions {
 }
 
 export interface AgentServiceStatus {
+  /** 最近一次显式启动/切换的引擎，保留给旧客户端；不代表唯一存活引擎。 */
   engine?: EngineKind;
   status?: EngineStatus;
+  /** 所有正在运行/已启动引擎的状态。 */
+  engines?: Partial<Record<EngineKind, EngineStatus>>;
   switching: boolean;
 }
 
@@ -36,10 +44,10 @@ export class AgentService {
 
   private readonly engines = new Map<EngineKind, AgentEngine>();
   private readonly unsubscribes = new Map<EngineKind, () => void>();
+  private readonly configs = new Map<EngineKind, EngineRuntimeConfig>();
   private readonly createAdapter: (kind: EngineKind, store: TranscriptStore) => AgentEngine;
   private active?: EngineKind;
-  private config?: EngineRuntimeConfig;
-  private switching?: Promise<EngineStatus>;
+  private switching = new Map<EngineKind, Promise<EngineStatus>>();
 
   constructor(options: AgentServiceOptions = {}) {
     this.store = options.store ?? new TranscriptStore();
@@ -59,120 +67,124 @@ export class AgentService {
   }
 
   status(): AgentServiceStatus {
-    const adapter = this.active ? this.engines.get(this.active) : undefined;
+    const engines: Partial<Record<EngineKind, EngineStatus>> = {};
+    for (const [kind, adapter] of this.engines) {
+      engines[kind] = adapter.status();
+    }
     return {
       engine: this.active,
-      status: adapter?.status(),
-      switching: !!this.switching
+      status: this.active ? this.engines.get(this.active)?.status() : undefined,
+      engines,
+      switching: [...this.switching.values()].some(Boolean)
     };
   }
 
   async start(config: EngineRuntimeConfig): Promise<EngineStatus> {
-    if (this.active === config.engine) {
-      const adapter = this.engines.get(config.engine);
-      if (adapter && adapter.status().state === 'ready') {
-        return adapter.status();
-      }
+    const adapter = this.engines.get(config.engine);
+    if (adapter?.status().state === 'ready' && this.sameConfig(this.configs.get(config.engine), config)) {
+      this.active = config.engine;
+      return adapter.status();
     }
-    // 不在 doSwitch 之前改 this.config：否则回滚时 prevConfig 会变成新配置。
     return this.switchEngine(config.engine, config);
   }
 
-  async stop(): Promise<void> {
-    await this.deactivate();
-    this.config = undefined;
+  async stop(kind?: EngineKind): Promise<void> {
+    if (kind) {
+      await this.deactivate(kind);
+      this.configs.delete(kind);
+      if (this.active === kind) {
+        this.active = [...this.engines.keys()].find(item => item !== kind);
+      }
+      this.markReadonlyForStoppedEngines();
+      return;
+    }
+    for (const engine of [...this.engines.keys()]) {
+      await this.deactivate(engine);
+      this.configs.delete(engine);
+    }
+    this.active = undefined;
+    this.markReadonlyForStoppedEngines();
   }
 
-  /** 一键切换：先停旧引擎，再起新引擎；失败回滚旧引擎。 */
+  /** 启动/重启目标引擎；不再停止另一引擎。启动失败时保留目标引擎旧状态。 */
   switchEngine(kind: EngineKind, config: EngineRuntimeConfig): Promise<EngineStatus> {
-    // 同引擎同配置且已就绪：不重启，避免每次打开面板都杀一次会话。
-    if (this.active === kind && !this.switching) {
-      const adapter = this.engines.get(kind);
-      const sameModel =
-        this.config?.model.provider === config.model.provider &&
-        this.config?.model.id === config.model.id &&
-        this.config?.model.apiKey === config.model.apiKey &&
-        this.config?.model.baseUrl === config.model.baseUrl;
-      if (adapter && adapter.status().state === 'ready' && sameModel) {
-        return Promise.resolve(adapter.status());
-      }
+    const existing = this.engines.get(kind);
+    if (existing?.status().state === 'ready' && !this.switching.has(kind) && this.sameConfig(this.configs.get(kind), config)) {
+      this.active = kind;
+      return Promise.resolve(existing.status());
     }
-    if (this.switching) {
-      return this.switching;
+    const running = this.switching.get(kind);
+    if (running) {
+      return running;
     }
-    const task = this.doSwitch(kind, config).finally(() => {
-      if (this.switching === task) {
-        this.switching = undefined;
-      }
-    });
-    this.switching = task;
+    const task = this.activate(kind, config).finally(() => this.switching.delete(kind));
+    this.switching.set(kind, task);
     return task;
   }
 
-  private async doSwitch(kind: EngineKind, config: EngineRuntimeConfig): Promise<EngineStatus> {
-    const previousKind = this.active;
-    const previousConfig = this.config;
-    await this.deactivate();
+  private sameConfig(previous: EngineRuntimeConfig | undefined, next: EngineRuntimeConfig): boolean {
+    if (!previous) return false;
+    // 比较完整生效配置：权限、后端 token、推理强度和 sidecar 端口变化也必须重启。
+    // 仅在内存中序列化，绝不写入日志或状态。
     try {
-      return await this.activate(kind, config);
-    } catch (error) {
-      if (previousKind && previousConfig) {
-        try {
-          await this.activate(previousKind, previousConfig);
-        } catch (rollbackError) {
-          console.error('[agent-service] 回滚旧引擎失败', rollbackError);
-        }
-      }
-      throw error;
+      return JSON.stringify(previous) === JSON.stringify(next);
+    } catch {
+      return false;
     }
   }
 
   private async activate(kind: EngineKind, config: EngineRuntimeConfig): Promise<EngineStatus> {
     let adapter = this.engines.get(kind);
+    const wasReady = adapter?.status().state === 'ready';
     if (!adapter) {
       adapter = this.createAdapter(kind, this.store);
       this.engines.set(kind, adapter);
       this.bind(kind, adapter);
+    } else if (wasReady) {
+      // 配置变化需要重启该引擎，但不能影响另一引擎。
+      await this.deactivate(kind);
     }
     const status = await adapter.start(config);
+    this.bind(kind, adapter);
     this.active = kind;
-    this.config = config;
-    this.markReadonly(kind);
+    this.configs.set(kind, config);
+    this.markReadonlyForStoppedEngines();
     this.bus.emit({ type: 'engine.status', status });
     return status;
   }
 
-  private async deactivate(): Promise<void> {
-    const active = this.active;
-    if (!active) {
-      return;
-    }
-    this.active = undefined;
-    const unsubscribe = this.unsubscribes.get(active);
-    if (unsubscribe) {
-      unsubscribe();
-      this.unsubscribes.delete(active);
-    }
-    const adapter = this.engines.get(active);
+  private async deactivate(kind: EngineKind): Promise<void> {
+    const unsubscribe = this.unsubscribes.get(kind);
+    unsubscribe?.();
+    this.unsubscribes.delete(kind);
+    const adapter = this.engines.get(kind);
     try {
       await adapter?.stop();
     } catch (error) {
-      console.warn(`[agent-service] 停止 ${active} 失败`, error);
+      console.warn(`[agent-service] 停止 ${kind} 失败`, error);
     }
+    // 保留 adapter 实例以便再次 start；activate 成功后会重新 subscribe。
   }
 
   private bind(kind: EngineKind, adapter: AgentEngine): void {
+    if (this.unsubscribes.has(kind)) return;
     const unsubscribe = adapter.subscribe(event => {
-      // 引擎自身的事件直接进总线；UI 只看归一化事件。
       this.bus.emit(event);
+      if (event.type === 'session.created' || event.type === 'session.updated') {
+        const current = this.store.getSession(event.session.id);
+        if (current) {
+          this.store.upsertSession({ ...current, ...event.session, readonly: false });
+        }
+      }
     });
     this.unsubscribes.set(kind, unsubscribe);
   }
 
-  /** 非 active 引擎的会话只读；切回时恢复。 */
-  private markReadonly(active: EngineKind): void {
+  /** 只有所属引擎未运行时，会话才是只读；运行中的另一引擎继续可写。 */
+  private markReadonlyForStoppedEngines(): void {
     for (const session of this.store.listSessions()) {
-      const readonly = session.engine !== active;
+      const ready = this.engines.get(session.engine)?.status().state === 'ready';
+      const readonly = !ready;
       if (session.readonly !== readonly) {
         session.readonly = readonly;
         this.store.upsertSession(session);
@@ -181,22 +193,44 @@ export class AgentService {
     }
   }
 
-  private requireActive(): AgentEngine {
-    const adapter = this.active ? this.engines.get(this.active) : undefined;
-    if (!adapter) {
-      throw new Error('Agent 引擎未启动');
+  private requireEngine(kind: EngineKind): AgentEngine {
+    const adapter = this.engines.get(kind);
+    if (!adapter || adapter.status().state !== 'ready') {
+      throw new Error(`Agent 引擎 ${kind} 未启动`);
     }
     return adapter;
   }
 
-  async createSession(input: CreateSessionInput): Promise<AgentSession> {
-    const session = await this.requireActive().createSession(input);
-    // 适配器可能已有自己的 store；Service 这一份是唯一事实源，统一落一次。
-    this.store.upsertSession(session);
+  private requireSession(id: string): { session: AgentSession; engine: AgentEngine } {
+    const session = this.store.getSession(id);
+    if (!session) {
+      throw new Error(`会话不存在: ${id}`);
+    }
+    if (session.readonly) {
+      throw new Error('该会话所属引擎未运行，当前为只读；请新建会话');
+    }
+    return { session, engine: this.requireEngine(session.engine) };
+  }
+
+  async createSession(input: CreateSessionInput & { engine?: EngineKind }): Promise<AgentSession> {
+    const kind = input.engine ?? this.active;
+    if (!kind) {
+      throw new Error('尚未选择 Agent 引擎');
+    }
+    const engine = this.requireEngine(kind);
+    const directory = input.directory || (input.metadata?.taskProfile === 'diag'
+      ? path.join(os.homedir(), '.dataforge', 'diagnosis')
+      : '');
+    if (!directory) {
+      throw new Error('创建会话需要工作目录');
+    }
+    fs.mkdirSync(directory, { recursive: true });
+    const session = await engine.createSession({ ...input, directory });
+    this.store.upsertSession({ ...session, engine: kind, readonly: false });
     return session;
   }
 
-  async listSessions(filter: { directory?: string } = {}): Promise<AgentSession[]> {
+  async listSessions(filter: { directory?: string; engine?: EngineKind } = {}): Promise<AgentSession[]> {
     return this.store.listSessions(filter);
   }
 
@@ -205,14 +239,11 @@ export class AgentService {
   }
 
   async updateSession(id: string, patch: { title?: string }): Promise<AgentSession> {
-    const session = this.store.getSession(id);
-    if (!session) {
-      throw new Error(`会话不存在: ${id}`);
-    }
-    if (session.engine !== this.active) {
-      throw new Error('该会话属于其他引擎，当前为只读');
-    }
-    return this.requireActive().updateSession(id, patch);
+    const { session, engine } = this.requireSession(id);
+    const updated = await engine.updateSession(id, patch);
+    const merged = { ...session, ...updated, engine: session.engine, readonly: false };
+    this.store.upsertSession(merged);
+    return merged;
   }
 
   async deleteSession(id: string): Promise<void> {
@@ -220,12 +251,12 @@ export class AgentService {
     if (!session) {
       return;
     }
-    if (session.engine === this.active) {
-      await this.requireActive().deleteSession(id);
-    } else {
-      this.store.deleteSession(id);
-      this.bus.emit({ type: 'session.deleted', sessionId: id });
+    const adapter = this.engines.get(session.engine);
+    if (adapter?.status().state === 'ready') {
+      await adapter.deleteSession(id);
     }
+    this.store.deleteSession(id);
+    this.bus.emit({ type: 'session.deleted', sessionId: id });
   }
 
   async getMessages(id: string, query: HistoryQuery = {}): Promise<import('../../common/agent/domain.js').AgentMessage[]> {
@@ -234,41 +265,84 @@ export class AgentService {
       return messages;
     }
     const session = this.store.getSession(id);
-    if (session && session.engine === this.active) {
-      return this.requireActive().getMessages(id, query);
+    if (session && !session.readonly && this.engines.get(session.engine)?.status().state === 'ready') {
+      return this.requireEngine(session.engine).getMessages(id, query);
     }
     return messages;
   }
 
   async prompt(sessionId: string, input: PromptInput): Promise<PromptResult> {
-    const session = this.store.getSession(sessionId);
-    if (!session) {
-      throw new Error(`会话不存在: ${sessionId}`);
-    }
-    if (session.engine !== this.active) {
-      throw new Error(`该会话由 ${session.engine} 创建，当前引擎为 ${this.active ?? '未启动'}；请新建会话`);
-    }
-    if (session.readonly) {
-      throw new Error('该会话为只读；请新建会话');
-    }
-    return this.requireActive().prompt(sessionId, input);
+    const { engine } = this.requireSession(sessionId);
+    return engine.prompt(sessionId, input);
   }
 
   async interrupt(sessionId: string): Promise<void> {
     const session = this.store.getSession(sessionId);
-    if (session?.engine === this.active) {
-      await this.requireActive().interrupt(sessionId);
+    if (!session) return;
+    const adapter = this.engines.get(session.engine);
+    if (adapter?.status().state === 'ready') {
+      await adapter.interrupt(sessionId);
     }
   }
 
-  async respondPermission(requestId: string, decision: 'once' | 'always' | 'reject'): Promise<void> {
-    await this.requireActive().respondPermission(requestId, decision);
+  async respondPermission(requestId: string, decision: 'once' | 'always' | 'reject', sessionId?: string): Promise<void> {
+    const candidates = this.permissionEngineOrder(sessionId);
+    let lastError: unknown;
+    for (const kind of candidates) {
+      const engine = this.engines.get(kind);
+      if (!engine || engine.status().state !== 'ready') continue;
+      try {
+        await engine.respondPermission(requestId, decision);
+        return;
+      } catch (error) {
+        lastError = error;
+        // 只有“会话上下文缺失”才尝试下一个引擎；真实 HTTP 失败必须向上抛出，
+        // 避免重复审批或把一次成功/失败掩盖成另一个引擎的探测。
+        if (!(error instanceof Error) || !/缺少会话上下文|not found|404/i.test(error.message)) throw error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(`无法定位审批所属引擎: ${requestId}`);
+  }
+
+  private permissionEngineOrder(sessionId?: string): EngineKind[] {
+    const hinted = sessionId ? this.store.getSession(sessionId)?.engine : undefined;
+    const order: EngineKind[] = [];
+    if (hinted) order.push(hinted);
+    for (const kind of this.engines.keys()) {
+      if (!order.includes(kind)) order.push(kind);
+    }
+    return order;
+  }
+
+  async respondQuestion(requestId: string, answers: string[][], sessionId?: string, cancelled = false): Promise<void> {
+    const candidates = this.permissionEngineOrder(sessionId);
+    let lastError: unknown;
+    for (const kind of candidates) {
+      const engine = this.engines.get(kind);
+      if (!engine?.respondQuestion || engine.status().state !== 'ready') continue;
+      try {
+        await engine.respondQuestion(requestId, answers, cancelled);
+        return;
+      } catch (error) {
+        lastError = error;
+        if (!(error instanceof Error) || !/缺少会话上下文|not found|404/i.test(error.message)) throw error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error(`无法定位提问所属引擎: ${requestId}`);
   }
 
   async setModel(sessionId: string, model: { provider: string; id: string }): Promise<void> {
-    const session = this.store.getSession(sessionId);
-    if (session?.engine === this.active) {
-      await this.requireActive().setModel?.(sessionId, model);
-    }
+    const { engine } = this.requireSession(sessionId);
+    await engine.setModel?.(sessionId, model);
+  }
+
+  async compact(sessionId: string): Promise<void> {
+    const { engine } = this.requireSession(sessionId);
+    await engine.compact?.(sessionId);
+  }
+
+  async revert(sessionId: string, messageId: string, partId?: string): Promise<void> {
+    const { engine } = this.requireSession(sessionId);
+    await engine.revert?.(sessionId, messageId, partId);
   }
 }

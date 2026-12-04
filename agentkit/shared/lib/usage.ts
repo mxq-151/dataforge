@@ -68,6 +68,7 @@ export type UsageReport = {
     kind: "opencode-http"
     baseUrl: string | null
     endpoints: string[]
+    apiVersion?: "v2" | "legacy" | null
   }
   runStartedAt: string | null
   boundaries: string[]
@@ -87,20 +88,28 @@ export type CollectUsageInput = {
   context: { directory?: string }
 }
 
-type RawSession = { id?: string; parentID?: string; directory?: string }
+type RawSession = {
+  id?: string
+  parentID?: string
+  directory?: string
+  location?: { directory?: string }
+  data?: RawSession
+}
 
 type RawMessageInfo = {
   id?: string
   sessionID?: string
   role?: string
+  type?: string
   parentID?: string
   mode?: string
   agent?: string
   modelID?: string
   providerID?: string
+  model?: { id?: string; modelID?: string; providerID?: string }
   cost?: number
   tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } }
-  time?: { created?: number; completed?: number }
+  time?: { created?: number | string; completed?: number | string }
   finish?: string
 }
 
@@ -110,7 +119,7 @@ const BOUNDARIES = [
   "usage 来自 opencode 宿主上报（assistant 消息级），不是本地估算。",
   "finalize 执行时其自身所在的 assistant 消息尚未 complete，该条 token 不计入。",
   "session 为整棵会话树累计，可能包含同一会话中更早/更晚的 run；runWindow 只按本轮 run 起始时间过滤。",
-  "子 agent 会话通过 /session 的 parentID 关系纳入；API 不可用或发现不到时会在 warnings 说明。",
+  "子 agent 会话通过会话列表的 parentID 关系纳入；API 不可用或发现不到时会在 warnings 说明。",
 ]
 
 function argValue(argv: string[], flag: string): string | null {
@@ -131,8 +140,17 @@ export function resolveServerCandidates(env = process.env, argv = process.argv):
   const port = argValue(argv, "--port")
   const host = argValue(argv, "--hostname") ?? "127.0.0.1"
   if (port) push(`http://${host}:${port}`)
+  // DataForge app 的 opencode sidecar 默认 4099；4096 保留给独立 opencode 默认端口。
+  push(`http://127.0.0.1:${env.DATAFORGE_OPENCODE_PORT || "4099"}`)
   push("http://127.0.0.1:4096")
   return out
+}
+
+function opencodeAuthHeaders(): Record<string, string> {
+  const password = (process.env.OPENCODE_SERVER_PASSWORD ?? process.env.OPENCODE_PASSWORD ?? "").trim()
+  if (!password) return {}
+  const username = (process.env.OPENCODE_SERVER_USERNAME ?? "opencode").trim() || "opencode"
+  return { Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString("base64")}` }
 }
 
 async function getJson(url: string, directory: string, timeoutMs = 1_500): Promise<FetchResult> {
@@ -141,7 +159,11 @@ async function getJson(url: string, directory: string, timeoutMs = 1_500): Promi
   try {
     const response = await fetch(url, {
       signal: controller.signal,
-      headers: { Accept: "application/json", "x-opencode-directory": directory },
+      headers: {
+        Accept: "application/json",
+        "x-opencode-directory": encodeURIComponent(directory),
+        ...opencodeAuthHeaders(),
+      },
     })
     const text = await response.text().catch(() => "")
     if (!response.ok) return { ok: false, status: response.status, error: text.slice(0, 200) }
@@ -240,12 +262,66 @@ export function buildSessionTree(sessions: RawSession[], seeds: string[]): strin
   return order
 }
 
-async function fetchSessions(baseUrl: string, directory: string, attempts: UsageAttempt[]): Promise<RawSession[] | null> {
-  const url = `${baseUrl}/session?directory=${encodeURIComponent(directory)}`
-  const result = await getJson(url, directory)
-  if (result.ok && Array.isArray(result.data)) return result.data as RawSession[]
-  attempts.push({ url, step: "list", status: result.status, error: result.error })
+function unwrapSession(item: unknown): RawSession | null {
+  if (!item || typeof item !== "object") return null
+  const record = item as RawSession & { data?: RawSession }
+  return record.data && typeof record.data === "object" ? { ...record.data } : record
+}
+
+function normalizeSessions(data: unknown): RawSession[] {
+  if (Array.isArray(data)) return data.map(unwrapSession).filter((item): item is RawSession => Boolean(item))
+  if (data && typeof data === "object") {
+    const record = data as { data?: unknown; sessions?: unknown; items?: unknown }
+    if (Array.isArray(record.data)) return normalizeSessions(record.data)
+    if (Array.isArray(record.sessions)) return normalizeSessions(record.sessions)
+    if (Array.isArray(record.items)) return normalizeSessions(record.items)
+  }
+  return []
+}
+
+async function fetchSessions(
+  baseUrl: string,
+  directory: string,
+  attempts: UsageAttempt[],
+): Promise<{ items: RawSession[]; version: "v2" | "legacy" } | null> {
+  const query = `directory=${encodeURIComponent(directory)}&location%5Bdirectory%5D=${encodeURIComponent(directory)}`
+  const paths = [`/api/session?${query}`, `/session?${query}`] as const
+  for (const path of paths) {
+    const url = `${baseUrl}${path}`
+    const result = await getJson(url, directory)
+    const sessions = normalizeSessions(result.data)
+    // 空数组也是有效响应；不能把「确实没有会话」误判为端点不存在。
+    if (result.ok && (Array.isArray(result.data) || (result.data && typeof result.data === "object"))) {
+      return { items: sessions, version: path.startsWith("/api/") ? "v2" : "legacy" }
+    }
+    attempts.push({ url, step: "list", status: result.status, error: result.error })
+    // 404/405 才尝试旧前缀；401/403/超时继续换前缀通常也无意义，但保留 best-effort。
+    if (result.status !== 404 && result.status !== 405) break
+  }
   return null
+}
+
+function normalizeMessage(item: unknown): RawMessageInfo | null {
+  if (!item || typeof item !== "object") return null
+  const record = item as RawMessageInfo & { info?: RawMessageInfo; data?: RawMessageInfo }
+  const info = record.info ?? record.data ?? record
+  if (!info || typeof info !== "object") return null
+  if (!info.role && info.type) info.role = info.type
+  if (info.model && typeof info.model === "object") {
+    info.modelID = info.model.modelID ?? info.model.id ?? info.modelID
+    info.providerID = info.model.providerID ?? info.providerID
+  }
+  return info
+}
+
+function normalizeMessages(data: unknown): RawMessageInfo[] {
+  const rows = Array.isArray(data)
+    ? data
+    : data && typeof data === "object"
+      ? ((data as { data?: unknown }).data as unknown)
+      : null
+  if (!Array.isArray(rows)) return []
+  return rows.map(normalizeMessage).filter((info): info is RawMessageInfo => Boolean(info))
 }
 
 async function fetchMessages(
@@ -254,15 +330,25 @@ async function fetchMessages(
   directory: string,
   attempts: UsageAttempt[],
 ): Promise<{ ok: boolean; messages: RawMessageInfo[] }> {
-  const url = `${baseUrl}/session/${encodeURIComponent(sessionId)}/message?directory=${encodeURIComponent(directory)}`
-  const result = await getJson(url, directory)
-  if (result.ok && Array.isArray(result.data)) {
-    const messages = (result.data as Array<{ info?: RawMessageInfo }>)
-      .map((item) => item?.info)
-      .filter((info): info is RawMessageInfo => Boolean(info))
-    return { ok: true, messages }
+  const query = `directory=${encodeURIComponent(directory)}&location%5Bdirectory%5D=${encodeURIComponent(directory)}`
+  const paths = [
+    `/api/session/${encodeURIComponent(sessionId)}/message?${query}`,
+    `/session/${encodeURIComponent(sessionId)}/message?${query}`,
+    // v2 生成客户端的 context 端点返回扁平 SessionMessageInfo[]，包含 assistant tokens。
+    `/api/session/${encodeURIComponent(sessionId)}/context?${query}`,
+  ]
+  for (const path of paths) {
+    const url = `${baseUrl}${path}`
+    const result = await getJson(url, directory)
+    if (result.ok) {
+      const messages = normalizeMessages(result.data)
+      if (Array.isArray(result.data) || (result.data && typeof result.data === "object")) {
+        return { ok: true, messages }
+      }
+    }
+    attempts.push({ url, step: "messages", status: result.status, error: result.error })
+    if (result.status !== 404 && result.status !== 405) break
   }
-  attempts.push({ url, step: "messages", status: result.status, error: result.error })
   return { ok: false, messages: [] }
 }
 
@@ -329,7 +415,12 @@ function unavailableReport(
     available: false,
     granularity: "assistant-message",
     collectedAt,
-    source: { kind: "opencode-http", baseUrl: null, endpoints: ["/session", "/session/{id}/message"] },
+    source: {
+      kind: "opencode-http",
+      baseUrl: null,
+      endpoints: ["/api/session", "/api/session/{id}/message", "/api/session/{id}/context", "/session (legacy fallback)"],
+      apiVersion: null,
+    },
     runStartedAt,
     boundaries: BOUNDARIES,
     warnings,
@@ -350,15 +441,20 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
   const refs = readEventRefs(input.root, input.runId)
   const candidates = resolveServerCandidates()
 
-  let chosen: { baseUrl: string; discovered: boolean; messagesBySession: Map<string, RawMessageInfo[]> } | null = null
+  let chosen: {
+    baseUrl: string
+    discovered: boolean
+    apiVersion: "v2" | "legacy"
+    messagesBySession: Map<string, RawMessageInfo[]>
+  } | null = null
 
   if (refs.sessions.size === 0) {
     warnings.push("run 记录里没有可用的 sessionId，无法定位宿主会话。")
   } else {
     for (const baseUrl of candidates) {
-      const sessions = await fetchSessions(baseUrl, directory, attempts)
-      if (!sessions) warnings.push(`无法列举会话（${baseUrl}），只统计事件中出现过的会话。`)
-      const tree = buildSessionTree(sessions ?? [], [...refs.sessions])
+      const listed = await fetchSessions(baseUrl, directory, attempts)
+      if (!listed) warnings.push(`无法列举会话（${baseUrl}），只统计事件中出现过的会话。`)
+      const tree = buildSessionTree(listed?.items ?? [], [...refs.sessions])
       const messagesBySession = new Map<string, RawMessageInfo[]>()
       let okCount = 0
       for (const sessionId of tree) {
@@ -367,7 +463,12 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
         messagesBySession.set(sessionId, fetched.messages)
       }
       if (okCount > 0) {
-        chosen = { baseUrl, discovered: Boolean(sessions), messagesBySession }
+        chosen = {
+          baseUrl,
+          discovered: Boolean(listed),
+          apiVersion: listed?.version ?? "v2",
+          messagesBySession,
+        }
         break
       }
     }
@@ -391,7 +492,14 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
     for (const info of infos) {
       if (info.role !== "assistant" || !info.tokens) continue
       const messageId = info.id ?? ""
-      const createdMs = typeof info.time?.created === "number" ? info.time.created : null
+      const createdRaw = info.time?.created
+      const createdMs = typeof createdRaw === "number"
+        ? createdRaw
+        : typeof createdRaw === "string" ? Date.parse(createdRaw) : Number.NaN
+      const completedRaw = info.time?.completed
+      const completedMs = typeof completedRaw === "number"
+        ? completedRaw
+        : typeof completedRaw === "string" ? Date.parse(completedRaw) : Number.NaN
       const forced = messageId !== "" && refs.messages.has(messageId)
       const inRunWindow =
         forced ||
@@ -404,8 +512,8 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
         providerID: info.providerID ?? null,
         tokens: tokensOf(info),
         cost: num(info.cost),
-        createdAt: createdMs === null ? null : new Date(createdMs).toISOString(),
-        completedAt: typeof info.time?.completed === "number" ? new Date(info.time.completed).toISOString() : null,
+        createdAt: Number.isFinite(createdMs) ? new Date(createdMs).toISOString() : null,
+        completedAt: Number.isFinite(completedMs) ? new Date(completedMs).toISOString() : null,
         finish: info.finish ?? null,
         inRunWindow,
       })
@@ -445,7 +553,10 @@ export async function collectRunUsage(input: CollectUsageInput): Promise<UsageRe
     source: {
       kind: "opencode-http",
       baseUrl: chosen.baseUrl,
-      endpoints: ["/session", "/session/{id}/message"],
+      endpoints: chosen.apiVersion === "v2"
+        ? ["/api/session", "/api/session/{id}/message", "/api/session/{id}/context"]
+        : ["/session", "/session/{id}/message"],
+      apiVersion: chosen.apiVersion,
     },
     runStartedAt,
     boundaries: BOUNDARIES,

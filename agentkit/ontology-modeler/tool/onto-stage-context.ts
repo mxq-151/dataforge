@@ -5,7 +5,7 @@
  * - attributes：本 unit 实体的承载表字段（字段资产 id/类型/注释/主键/可空），没有约束；
  * - relations：实体索引 + 本 unit 表的外键约束 + 表目录，没有字段明细。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
 import { resolveDdlContext } from "../lib/context-source"

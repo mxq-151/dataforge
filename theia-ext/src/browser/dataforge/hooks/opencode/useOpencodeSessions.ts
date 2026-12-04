@@ -7,7 +7,7 @@
  */
 
 import { useState, useCallback } from 'react';
-import type { OpencodeClient, Session } from '@opencode-ai/sdk/v2/client';
+import type { OpencodeClient, Session } from '../../types/opencode-view';
 import type { MessageEntry } from '../../types/opencode-backend';
 
 export interface UseOpencodeSessionsReturn {

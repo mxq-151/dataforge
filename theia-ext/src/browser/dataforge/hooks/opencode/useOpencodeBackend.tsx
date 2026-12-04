@@ -11,7 +11,7 @@
  */
 
 import React, { useState, useCallback, useMemo, createContext, useContext, type ReactNode } from 'react';
-import { createOpencodeClient, type OpencodeClient } from '@opencode-ai/sdk/v2/client';
+import type { OpencodeClient } from '../../types/opencode-view';
 import { getAuthToken, getApiHost } from '../../api/index';
 import type { LogEntry, OpenCodeConfig } from '../../types/opencode-backend';
 
@@ -91,16 +91,10 @@ function useOpencodeBackendImpl(options: UseOpencodeBackendOptions): UseOpencode
   /** 为指定目录创建独立的 OpencodeClient */
   const createClient = useCallback(
     async (directory: string | null): Promise<OpencodeClient> => {
-      const token = await getAuthToken();
-      const apiHost = getApiHost();
-
-      return createOpencodeClient({
-        baseUrl: serverUrl,
-        authToken: token,
-        permissionMode,
-        apiHost,
-        directory: directory || undefined
-      } as any);
+      // 旧 opencode React 客户端只服务于已下线的 4096 直连链路；新代码统一使用
+      // 4098 AgentClient。保留方法签名以便诊断/历史模块完成迁移前类型可编译。
+      void directory;
+      throw new Error('直连 OpenCode SDK 客户端已移除，请使用 AgentClient（4098 网关）');
     },
     [serverUrl, permissionMode]
   );

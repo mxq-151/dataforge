@@ -27,10 +27,11 @@
  * 以 null 进入插件列表，导致启动期 `plugin config hook failed`（null.config），
  * 并在会话内 `Provider.list()` 迭代到 null 时抛 TypeError，最终所有 command 请求 500。
  */
-import type { Hooks, PluginModule } from "@opencode-ai/plugin"
+import { Plugin } from "@opencode/plugin"
 import fs from "node:fs"
 import path from "node:path"
 import { procsRoot } from "../lib/procs"
+import { resolveSessionDirectory } from "../lib/opencode"
 
 const WRITE_TOOLS = new Set(["write", "edit", "patch", "apply_patch", "multiedit"])
 const READ_TOOLS = new Set(["read", "grep"])
@@ -257,73 +258,80 @@ function kitSourceError(target: string): Error {
   )
 }
 
-export default {
+/** v2 execute.before 的 input.input 是模型原始实参；目录按 session 解析并缓存。 */
+export async function guardBefore(
+  ctx: Parameters<typeof resolveSessionDirectory>[0],
+  input: { tool: string; input?: unknown; sessionID?: string },
+): Promise<void> {
+  const args = (input.input ?? {}) as Record<string, unknown>
+  const directory = await resolveSessionDirectory(ctx, input.sessionID)
+
+  const violation = toolArgsViolation(input.tool, args)
+  if (violation) {
+    throw new Error(
+      `[E_ARG_UNKNOWN] 工具 ${input.tool} 收到不支持的参数：${violation.unknown.join("、")}。\n`
+      + `expected: ${violation.expected.join(" / ")}\n`
+      + "这些字段不会被工具使用，请按 expected 修正后重试；不要读套件源码确认契约。",
+    )
+  }
+
+  if (WRITE_TOOLS.has(input.tool)) {
+    const target = normalize(args)
+    const reason = writeViolation(directory, target)
+    if (reason) throw writeError(reason, target || "(未提供路径)")
+
+    const relative = relativeOf(directory, target)
+    if (relative && CONTRACT_RE.test(relative) && isDwdContractFrozen(directory)) {
+      throw new Error(
+        `[CONTRACT-FROZEN] 契约已冻结（G3 passed），禁止写入：${target}\n`
+        + "唯一合法通道：dw-reopen --confirm --reason \"...\"（人工审批）后重新裁决 G3。",
+      )
+    }
+    if (relative && CODE_RE.test(relative)) {
+      const content = String(
+        args.content ?? args.file_text ?? args.newString ?? args.patchText ?? args.text ?? "",
+      )
+      const codeViolation = codeWriteViolation(relative, content, input.tool === "write")
+      if (codeViolation === "ds-var") {
+        throw new Error(`[HEADER-BLOCKED] ${target} 含 $[...]：代码/DDL 只允许 \${变量}，DS 时间变量只能出现在 scheduling/`)
+      }
+      if (codeViolation === "header") {
+        throw new Error(
+          `[HEADER-BLOCKED] ${target} 缺少合规代码头：首 3 行块注释（SQL/Scala/Java 用 /*，Python 用 \"\"\"），`
+          + "且必须含 @备注 @引擎 @依赖 @数据源 @产出表。",
+        )
+      }
+    }
+    return
+  }
+
+  if (SHELL_TOOLS.has(input.tool)) {
+    const command = String(args.command ?? "")
+    if (isKitSourceForbidden(command)) throw kitSourceError(command)
+    return
+  }
+
+  if (BROWSE_TOOLS.has(input.tool)) {
+    const target = normalize(args)
+    if (isKitSourceForbidden(target) || isKitSourceForbidden(JSON.stringify(args))) {
+      throw kitSourceError(target || String(args.pattern ?? args.query ?? ""))
+    }
+    if (READ_TOOLS.has(input.tool) && isReadForbidden(directory, target)) {
+      throw new Error(
+        `[D15_READ_FORBIDDEN] 不允许读日志原文/证据包正文（应使用 diag_* 工具拿摘要）：${target}`,
+      )
+    }
+  }
+}
+
+export default Plugin.define({
   id: "dataforge-guard",
-  server: async ({ directory }): Promise<Hooks> => {
-    return {
-      "tool.execute.before": async (input, output) => {
-        // opencode 把工具实参放在 output.args；input.args 仅作旧版兜底
-        const args = ((output?.args ?? (input as { args?: unknown }).args ?? {}) as Record<string, unknown>)
-
-        // 业务工具参数闸：拦截 schema 外字段，避免静默忽略导致模型反复空转。
-        const violation = toolArgsViolation(input.tool, args)
-        if (violation) {
-          throw new Error(
-            `[E_ARG_UNKNOWN] 工具 ${input.tool} 收到不支持的参数：${violation.unknown.join("、")}。\n`
-            + `expected: ${violation.expected.join(" / ")}\n`
-            + "这些字段不会被工具使用，请按 expected 修正后重试；不要读套件源码确认契约。",
-          )
-        }
-
-        if (WRITE_TOOLS.has(input.tool)) {
-          const target = normalize(args)
-          const reason = writeViolation(directory, target)
-          if (reason) throw writeError(reason, target || "(未提供路径)")
-
-          const relative = relativeOf(directory, target)
-          if (relative && CONTRACT_RE.test(relative) && isDwdContractFrozen(directory)) {
-            throw new Error(
-              `[CONTRACT-FROZEN] 契约已冻结（G3 passed），禁止写入：${target}\n`
-              + "唯一合法通道：dw-reopen --confirm --reason \"...\"（人工审批）后重新裁决 G3。",
-            )
-          }
-          if (relative && CODE_RE.test(relative)) {
-            const record = args as Record<string, unknown>
-            const content = String(
-              record.content ?? record.file_text ?? record.newString ?? record.patchText ?? record.text ?? "",
-            )
-            const violation = codeWriteViolation(relative, content, input.tool === "write")
-            if (violation === "ds-var") {
-              throw new Error(`[HEADER-BLOCKED] ${target} 含 $[...]：代码/DDL 只允许 \${变量}，DS 时间变量只能出现在 scheduling/`)
-            }
-            if (violation === "header") {
-              throw new Error(
-                `[HEADER-BLOCKED] ${target} 缺少合规代码头：首 3 行块注释（SQL/Scala/Java 用 /*，Python 用 \"\"\"），`
-                + "且必须含 @备注 @引擎 @依赖 @数据源 @产出表。",
-              )
-            }
-          }
-          return
-        }
-
-        if (SHELL_TOOLS.has(input.tool)) {
-          const command = String(args.command ?? "")
-          if (isKitSourceForbidden(command)) throw kitSourceError(command)
-          return
-        }
-
-        if (BROWSE_TOOLS.has(input.tool)) {
-          const target = normalize(args)
-          if (isKitSourceForbidden(target) || isKitSourceForbidden(JSON.stringify(args))) {
-            throw kitSourceError(target || String(args.pattern ?? args.query ?? ""))
-          }
-          if (READ_TOOLS.has(input.tool) && isReadForbidden(directory, target)) {
-            throw new Error(
-              `[D15_READ_FORBIDDEN] 不允许读日志原文/证据包正文（应使用 diag_* 工具拿摘要）：${target}`,
-            )
-          }
-        }
-      },
+  async setup(ctx) {
+    const registration = await ctx.tool.hook("execute.before", async (input) => {
+      await guardBefore(ctx, input)
+    })
+    return async () => {
+      await registration.dispose()
     }
   },
-} satisfies PluginModule
+})

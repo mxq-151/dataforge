@@ -2,7 +2,7 @@
  * onto-check-model：Agent 输出前的确定性自检（编造资产 id、关系断头、语义重复等）。
  * 只做建模侧检查，不替代后端 V1–V9 校验。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { toolError, toolFail, toolResult } from "../../shared/lib/http"
 import { resolveDdlContext } from "../lib/context-source"

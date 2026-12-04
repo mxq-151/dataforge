@@ -2,7 +2,7 @@
  * 只读图查询（SELECT / ASK）：用于跨实体一致性自查。
  * 该接口不可用时如实返回 not_implemented/unavailable，不做本地伪查询。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

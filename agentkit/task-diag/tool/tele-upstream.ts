@@ -16,7 +16,7 @@
  * 预算口径：本工具对外计 1 次编排动作；内部原子调用如实记入 budget.json
  * （典型 5–7 次）。禁止编排器绕过本工具直接编排原子取证序列（硬约束 12）。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { gatePath, upstreamResultPath } from "../lib/constants"
 import { readJson } from "../../shared/lib/io"

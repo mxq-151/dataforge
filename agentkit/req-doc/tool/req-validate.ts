@@ -3,7 +3,7 @@
  *
  * 结构检查完全基于清单重算（不信任已落盘文档），因此清单更新后重跑即可发现漂移。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import fs from "node:fs"

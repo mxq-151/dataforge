@@ -7,7 +7,7 @@
  * - qualityRules[] + openQuestions[] → governance 通道。
  * 推送回执写入 SQLite（kind=push-receipt），并按 3.10.1 回填 handoff.proposals[] 状态。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import fs from "node:fs"

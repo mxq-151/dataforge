@@ -4,7 +4,7 @@
  * 不再按业务域分批：实体阶段只按表级清单分组，属性阶段按实体分组，
  * 关系阶段按外键连通分量分组；工具只返回 unit 元数据，不返回表字段。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { toolError, toolOk } from "../../shared/lib/http"
 import { resolveDdlContext } from "../lib/context-source"

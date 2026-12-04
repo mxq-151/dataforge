@@ -12,7 +12,7 @@
  * 数据源：`POST /api/telemetry/v1/metrics/query`（kafka exporter → VictoriaMetrics），
  * gauge 指标，禁止 rate=true。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { BUDGET } from "../lib/constants"
 import { toolError } from "../lib/http"

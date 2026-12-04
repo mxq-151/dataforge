@@ -2,7 +2,7 @@
  * S1：取本次 run 的写作上下文（库表/指标/业务域/业务实体/业务关系/血缘/术语/清洗/任务 + gaps）。
  * 只读清单装载；完整视图只入 SQLite（kind=context-view），不再落 evidence/context.json。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import { insertArtifact } from "../../shared/lib/runstore"

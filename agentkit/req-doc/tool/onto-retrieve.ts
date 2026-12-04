@@ -5,7 +5,7 @@
  * 再按 assetId 读详情；检索不可用时回退到 `/publish/current + /assets` 全量清单。
  * 只读，不写回本体；任何截断/缺失都进 issues 显式返回，命中/未命中状态必须如实转述。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import { toolFail, toolOk, toolError } from "../../shared/lib/http"

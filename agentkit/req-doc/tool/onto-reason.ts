@@ -8,7 +8,7 @@
  * 结果纪律：推理只是候选，不得改写骨架事实表；高置信进「推理补充（待确认）」，
  * 中置信进第 9 章，低置信只留 SQLite 证据产物。返回体不含发布版号。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { instrumentTool } from "../../shared/lib/events"
 import { z } from "zod"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

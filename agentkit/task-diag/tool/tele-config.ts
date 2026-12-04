@@ -7,7 +7,7 @@
  *
  * 只读取 metadata/query scope=config，不返回敏感值；缺失的键表示作业未显式设置（使用默认值）。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { BUDGET, CODES, profileOf, runtimeTargetOf } from "../lib/constants"
 import { toolError } from "../lib/http"

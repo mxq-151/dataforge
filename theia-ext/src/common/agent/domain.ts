@@ -98,6 +98,12 @@ export interface AgentMessage {
   id: string;
   sessionId: string;
   role: 'user' | 'assistant' | 'system';
+  /**
+   * 所属用户轮次（assistant 消息指向触发它的 user message）。
+   * 时间线按 parentID 把助手回复挂到用户消息下；缺失会导致回复不可见，
+   * 因此引擎返回时尽量透传，前端再做一次兜底归属。
+   */
+  parentId?: string;
   createdAt: number;
   completedAt?: number;
   status: 'streaming' | 'completed' | 'error' | 'aborted';
@@ -125,6 +131,8 @@ export interface PermissionRequest {
 export interface QuestionOption {
   label: string;
   description: string;
+  /** 2.4.3 form option 的提交值；旧 dsh 桥没有该字段时回退 label。 */
+  value?: string;
 }
 
 export interface QuestionInfo {

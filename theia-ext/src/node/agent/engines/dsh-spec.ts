@@ -6,9 +6,9 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { EngineRuntimeConfig } from '../../../common/agent/engine.js';
 import type { SidecarLaunch, SidecarSpec } from '../supervisor.js';
+import { findRepoRoot, moduleDir } from '../../repo-root.js';
 
 export const DSH_ENGINE_ID = 'dsh';
 export const DEFAULT_DSH_PROFILE = 'dataforge';
@@ -31,18 +31,9 @@ export interface DshLaunchPlan {
   contextWindow: number;
 }
 
-function repoRoot(): string {
-  // 编译后是 ESM（import.meta.url 可用）；测试用 esbuild 打成 CJS 时没有
-  // import.meta，退回 cwd 的上一级（测试从 theia-ext 目录启动）。
-  try {
-    const url = import.meta.url;
-    if (url) {
-      return path.resolve(path.dirname(fileURLToPath(url)), '../../../../..');
-    }
-  } catch {
-    // CJS 环境
-  }
-  return path.resolve(process.cwd(), '..');
+function repoRoot(): string | null {
+  // 与 opencode-spec 一致：模块目录向上找仓库根，bundle 与打包环境都安全。
+  return findRepoRoot(moduleDir(import.meta.url) ?? process.cwd());
 }
 
 function electronAppContents(configured?: string): string | undefined {
@@ -247,10 +238,11 @@ function resolveDshCommand(config: EngineRuntimeConfig): { command: string; base
     return { command: bin, baseArgs: [], env: {} };
   }
 
+  const repo = repoRoot();
   const roots = [
     process.env.DATAFORGE_RESOURCES_DIR,
-    path.join(repoRoot(), 'scripts'),
-    path.join(repoRoot(), 'resources', 'binaries'),
+    repo ? path.join(repo, 'scripts') : '',
+    repo ? path.join(repo, 'resources', 'binaries') : '',
     path.join(process.resourcesPath ?? '', 'binaries')
   ].filter((dir): dir is string => !!dir);
   for (const root of roots) {
@@ -323,9 +315,10 @@ export function buildDshPlan(config: EngineRuntimeConfig, plugins?: DshPluginMou
 
 /** 查找随包/仓库内的 dsh 插件产物。 */
 export function resolveDshPlugins(): DshPluginMount[] {
+  const repo = repoRoot();
   const roots = [
     process.env.DATAFORGE_RESOURCES_DIR,
-    path.join(repoRoot(), 'resources'),
+    repo ? path.join(repo, 'resources') : '',
     process.resourcesPath ?? ''
   ].filter((dir): dir is string => !!dir);
   for (const root of roots) {

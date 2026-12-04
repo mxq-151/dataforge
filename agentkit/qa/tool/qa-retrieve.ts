@@ -5,7 +5,7 @@
  * 只返回候选摘要与打分，不读全；零命中给出发布版内可分析的指标清单，
  * 候选并列/分差过小时标记歧义，要求编排器澄清而不是硬猜。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"

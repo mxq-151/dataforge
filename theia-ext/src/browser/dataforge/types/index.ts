@@ -5,10 +5,8 @@ export interface Message {
   timestamp: Date;
 }
 
-// Theia 版差异：原文件此处有 `export * from './opencode-backend';`，
-// 该文件 import type 自 `@opencode-ai/sdk/v2/client`（Theia 扩展未安装该 SDK），
-// 且迁移过来的模块（指标管理 / 知识库）都不消费这些类型，故移除。
-// 后续迁 dev-assistant 时再随该模块一起安装 SDK 并把这一行恢复。
+// 对话视图类型请直接从 ./opencode-backend 或 ./opencode-view 引入；
+// 本文件保留指标/知识库等模块使用的通用类型，避免形成循环依赖。
 
 export interface FileNode {
   id: string;

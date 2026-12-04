@@ -6,7 +6,7 @@
  * 每条进答案的结论必须带非空 basis；basis 缺失只留证据、不进答案。
  * 推理不可用时按清单事实降级，并在 run.warnings 声明。
  */
-import { tool } from "@opencode-ai/plugin"
+import { tool } from "../../shared/lib/opencode"
 import { z } from "zod"
 import { instrumentTool } from "../../shared/lib/events"
 import { toolError, toolFail, toolOk } from "../../shared/lib/http"
