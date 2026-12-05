@@ -6,8 +6,12 @@
  * - 待发布：GET /api/ontology/v2/publish/pending，后端把当前工作区与最近一次成功
  *   发布版逐资产对比，只返回新增/修改的真实增量（删除类不展示）；已发布且内容一致
  *   的资产、从未审批的新草稿都不计入；
- * - 已发布：GET /api/ontology/v2/publish/versions（倒序，取最近 N 个发布版）并逐版本装载资源，
- *   合并成一张普通表格，列为「发布时间 / 资源类型 / 资源名称 / 资源状态 / 更新时间 / 资源摘要」；
+ * - 已发布：GET /api/ontology/v2/publish/versions（倒序，取最近 N 个发布版）供版本下拉，
+ *   所选版本的资源经 GET /api/ontology/v2/publish/assets 装载（多类型逗号合并一次请求，
+ *   offset 分页累加）；两种查看模式——
+ *   全量：所选版本的全部资源；
+ *   增量：所选版本相对上一发布版的变更（assetId 新出现=新增，contentHash 变化=修改，
+ *   前端 diffPublishedAssets 纯函数计算，首个发布版全部视为新增）；
  * - 点右上角「发布本体」把工作区固化为不可变发布版（POST /api/ontology/v2/publish），
  *   发布后自动刷新待发布增量与版本历史；门禁拒绝（业务码 409）时原样展示违规原因；
  * - 除发布动作外，本页签对资产只读。
@@ -17,14 +21,17 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { AlertCircle, History, RotateCw, UploadCloud } from 'lucide-react';
 import { ontologyApi } from '../../api/ontology';
 import type {
-  AssetSummaryVO,
+  PublishedAssetVO,
   PublishPendingVO,
   PublishVersionVO
 } from '../../api/ontology';
 import { ApiError } from '../../api';
+import { collectPublishedAssets } from '../asset-catalog/ontologyAssetModel';
 import {
+  buildDeltaSections,
   buildPendingSections,
   buildResourceSections,
+  diffPublishedAssets,
   formatAssetTime,
   formatPublishTime,
   NAME_LIST_CAP,
@@ -36,10 +43,9 @@ import './PublishHistoryTab.css';
 
 /** 已发布页签展示的发布版个数（/publish/versions 倒序取前 N）。 */
 const PUBLISH_VERSION_LIMIT = 12;
-/** 资源表格逐类型装载的并发上限。 */
-const FETCH_CONCURRENCY = 4;
-/** 单类型清单页大小（后端单页上限 500）；表格展示另有 NAME_LIST_CAP 截断。 */
-const PAGE_SIZE = 500;
+/** 单版本资源清单分页：单页 100（/publish/assets 后端上限），最多 50 页，超出截断提示。 */
+const PAGE_SIZE = 100;
+const MAX_PAGES = 50;
 
 /** 表格一行（待发布与已发布共用）。 */
 interface TableRow {
@@ -52,31 +58,21 @@ interface TableRow {
   changeType?: string;
 }
 
-/** 已发布汇总表一行：发布时间 + 该版本的资源信息。 */
-interface PublishedRow {
-  key: string;
-  publishTime: string;
-  typeLabel: string;
-  name: string;
-  state: string;
-  updatedAt: string;
-  meta: string;
-}
-
-/** 同一发布时间的多行合并为一组，渲染时发布时间列用 rowspan 只显示一次。 */
-interface PublishedGroup {
-  publishTime: string;
-  rows: PublishedRow[];
-}
-
 /** 某个发布版的资源明细装载结果。 */
 interface VersionResources {
   loading: boolean;
   error: string | null;
   rows: TableRow[];
-  /** 该版本各类型清单的权威总数（不受展示条数截断影响）。 */
+  /** 原始清单行（增量模式与上一版本做差集用）。 */
+  assets: PublishedAssetVO[];
+  /** 该版本资源的整体总数（服务端 total，不受展示条数截断影响）。 */
   total: number;
+  /** 清单超过页数上限被截断（展示条数 < total）。 */
+  truncated: boolean;
 }
+
+/** 已发布页签查看模式：全量=所选版本全部资源；增量=相对上一发布版的变更（新增/修改）。 */
+type ResourceMode = 'full' | 'delta';
 
 const PublishHistoryTab: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'pending' | 'published'>('pending');
@@ -90,6 +86,10 @@ const PublishHistoryTab: React.FC = () => {
   const [publishNotice, setPublishNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [versions, setVersions] = useState<PublishVersionVO[]>([]);
+  /** 已发布页签当前查看的发布版（默认最新一个，versions 倒序首个）。 */
+  const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  /** 查看模式：全量（所选版本全部资源）或增量（相对上一发布版的变更）。 */
+  const [resourceMode, setResourceMode] = useState<ResourceMode>('full');
   /** 每个发布版的资源表格缓存（发布版不可变，可安全复用）。 */
   const [versionResources, setVersionResources] = useState<Record<number, VersionResources>>({});
   const versionResourcesRef = useRef<Record<number, VersionResources>>({});
@@ -124,7 +124,15 @@ const PublishHistoryTab: React.FC = () => {
       if (res.code !== 200 || !res.data) {
         throw new Error(`发布历史读取失败: HTTP ${res.code}`);
       }
-      setVersions(res.data ?? []);
+      const list = res.data ?? [];
+      setVersions(list);
+      // 默认查看最新一个发布版（已装载过的不重置用户选择）。
+      setSelectedVersion(prev => {
+        if (prev && list.some(version => version.publishVersion === prev)) {
+          return prev;
+        }
+        return list[0]?.publishVersion ?? null;
+      });
     } catch (error) {
       console.error('发布历史读取失败:', error);
       const message =
@@ -146,7 +154,7 @@ const PublishHistoryTab: React.FC = () => {
     load();
   }, [load]);
 
-  /** 装载某个发布版的全部资源并拍平成表格行。 */
+  /** 装载某个发布版的全部资源并拍平成表格行（新读面：多类型一次合并请求，offset 翻页累加）。 */
   const loadVersionResources = useCallback(async (publishVersion: number) => {
     if (versionResourcesRef.current[publishVersion] || resourceInFlight.current.has(publishVersion)) {
       return;
@@ -154,47 +162,23 @@ const PublishHistoryTab: React.FC = () => {
     resourceInFlight.current.add(publishVersion);
     setVersionResources(prev => ({
       ...prev,
-      [publishVersion]: { loading: true, error: null, rows: [], total: 0 }
+      [publishVersion]: { loading: true, error: null, rows: [], assets: [], total: 0, truncated: false }
     }));
     try {
-      const results = new Map<string, { records: AssetSummaryVO[]; total: number }>();
-      let failures = 0;
-      let cursor = 0;
-      const worker = async (): Promise<void> => {
-        while (cursor < RESOURCE_TYPES.length) {
-          const type = RESOURCE_TYPES[cursor];
-          cursor += 1;
-          try {
-            const res = await ontologyApi.listAssets({
-              entityType: type.entityType,
-              scope: 'published',
-              publishVersion,
-              // 表格要展示 payload 摘要，一次带回来，避免逐条拉详情
-              includePayload: true,
-              current: 1,
-              size: PAGE_SIZE
-            });
-            if (res.code === 200 && res.data) {
-              results.set(type.entityType, {
-                records: res.data.records ?? [],
-                total: res.data.total ?? 0
-              });
-            }
-          } catch {
-            // 单类型缺失（旧版本无该实体类）按 0 处理；全部失败才算读取错误。
-            failures += 1;
-          }
+      const result = await collectPublishedAssets<PublishedAssetVO>(async (offset, limit) => {
+        const res = await ontologyApi.listPublishedAssets({
+          entityType: RESOURCE_TYPES.map(type => type.entityType).join(','),
+          publishVersion,
+          offset,
+          limit,
+          includePayload: true
+        });
+        if (res.code !== 200 || !res.data) {
+          throw new Error(`资源明细读取失败: HTTP ${res.code}`);
         }
-      };
-      await Promise.all(
-        Array.from({ length: Math.min(FETCH_CONCURRENCY, RESOURCE_TYPES.length) }, () => worker())
-      );
-      if (failures === RESOURCE_TYPES.length) {
-        throw new Error('资源明细读取失败：后端不可达、未授权，或本体还没有发布版本');
-      }
-      const sections = buildResourceSections(
-        [...results.entries()].map(([entityType, hit]) => ({ entityType, ...hit }))
-      );
+        return { assets: res.data.assets ?? [], total: res.data.total ?? 0 };
+      }, { pageSize: PAGE_SIZE, maxPages: MAX_PAGES });
+      const { sections } = buildResourceSections(result.rows, result.total);
       const rows: TableRow[] = sections.flatMap(section =>
         section.entries.map(entry => ({
           key: `${section.entityType}:${entry.assetId}`,
@@ -209,7 +193,9 @@ const PublishHistoryTab: React.FC = () => {
         loading: false,
         error: null,
         rows,
-        total: sections.reduce((sum, section) => sum + section.total, 0)
+        assets: result.rows,
+        total: result.total,
+        truncated: result.truncated
       };
       versionResourcesRef.current = { ...versionResourcesRef.current, [publishVersion]: value };
       setVersionResources(prev => ({ ...prev, [publishVersion]: value }));
@@ -220,7 +206,9 @@ const PublishHistoryTab: React.FC = () => {
           loading: false,
           error: error instanceof Error ? error.message : '资源明细读取失败',
           rows: [],
-          total: 0
+          assets: [],
+          total: 0,
+          truncated: false
         }
       }));
     } finally {
@@ -228,27 +216,26 @@ const PublishHistoryTab: React.FC = () => {
     }
   }, []);
 
-  // 已发布页签是一张汇总表：版本列表就绪后，逐版本装载资源并合并成表格行。
+  /** 增量模式的对比基线：versions 倒序表中当前版本的下一个（更早的）发布版。 */
+  const previousVersionOf = useCallback(
+    (publishVersion: number): PublishVersionVO | null => {
+      const index = versions.findIndex(version => version.publishVersion === publishVersion);
+      return index >= 0 ? versions[index + 1] ?? null : null;
+    },
+    [versions]
+  );
+
+  // 已发布页签只装载当前查看版本（增量模式还要装载其上一版本做基线），其余版本按需补装。
   useEffect(() => {
-    if (versions.length === 0) {
+    if (selectedVersion == null) {
       return;
     }
-    let cancelled = false;
-    let cursor = 0;
-    const worker = async (): Promise<void> => {
-      while (!cancelled && cursor < versions.length) {
-        const version = versions[cursor];
-        cursor += 1;
-        await loadVersionResources(version.publishVersion);
-      }
-    };
-    void Promise.all(
-      Array.from({ length: Math.min(FETCH_CONCURRENCY, versions.length) }, () => worker())
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [versions, loadVersionResources]);
+    void loadVersionResources(selectedVersion);
+    const previous = previousVersionOf(selectedVersion);
+    if (previous) {
+      void loadVersionResources(previous.publishVersion);
+    }
+  }, [selectedVersion, previousVersionOf, loadVersionResources]);
 
   /**
    * 发布本体：把当前工作区固化成不可变发布版，发布成功后重建待发布增量与版本历史。
@@ -320,58 +307,52 @@ const PublishHistoryTab: React.FC = () => {
     [pendingSections]
   );
 
-  /** 已发布资源汇总：把各发布版的资源行合并，携带该版本的发布时间。 */
-  const publishedRows = useMemo<PublishedRow[]>(() => {
-    const rows: PublishedRow[] = [];
-    for (const version of versions) {
-      const resources = versionResources[version.publishVersion];
-      if (!resources || resources.loading || resources.error) {
-        continue;
-      }
-      for (const row of resources.rows) {
-        rows.push({
-          key: `${version.publishVersion}:${row.key}`,
-          publishTime: version.publishedAt ?? '',
-          typeLabel: row.typeLabel,
-          name: row.name,
-          state: row.state,
-          updatedAt: row.time,
-          meta: row.meta
-        });
-      }
+  /** 当前查看版本的资源装载结果。 */
+  const selectedResources = selectedVersion != null ? versionResources[selectedVersion] : undefined;
+  /** 增量基线版本（当前版本的下一个更早发布版；首个发布版无基线）。 */
+  const baselineVersion = selectedVersion != null ? previousVersionOf(selectedVersion) : null;
+  const baselineResources = baselineVersion ? versionResources[baselineVersion.publishVersion] : undefined;
+
+  /** 全量模式表格行：所选版本已构建的 rows（缓存，装载中为空）。 */
+  const fullRows = useMemo(() => selectedResources?.rows ?? [], [selectedResources]);
+
+  /** 增量模式：本版本资源相对上一版本的变更，按资源类型分组。 */
+  const deltaSections = useMemo(() => {
+    if (!selectedResources || selectedResources.loading || selectedResources.error) {
+      return [];
     }
-    return rows;
-  }, [versions, versionResources]);
-
-  /** 按发布时间分组：同一发布时间的多行只显示一次发布时间，分组仍按时间倒序。 */
-  const publishedGroups = useMemo<PublishedGroup[]>(() => {
-    const byTime = new Map<string, PublishedRow[]>();
-    for (const row of publishedRows) {
-      const group = byTime.get(row.publishTime);
-      if (group) {
-        group.push(row);
-      } else {
-        byTime.set(row.publishTime, [row]);
-      }
+    if (baselineVersion && (!baselineResources || baselineResources.loading || baselineResources.error)) {
+      return [];
     }
-    const timeValue = (value: string): number => {
-      const parsed = Date.parse(value);
-      return Number.isNaN(parsed) ? 0 : parsed;
-    };
-    return [...byTime.entries()]
-      .map(([publishTime, rows]) => ({ publishTime, rows }))
-      .sort((a, b) => timeValue(b.publishTime) - timeValue(a.publishTime));
-  }, [publishedRows]);
+    return buildDeltaSections(diffPublishedAssets(selectedResources.assets, baselineResources?.assets ?? null));
+  }, [selectedResources, baselineResources, baselineVersion]);
 
-  const publishedLoading = versions.some(version => {
-    const resources = versionResources[version.publishVersion];
-    return !resources || resources.loading;
-  });
+  const deltaRows = useMemo<TableRow[]>(
+    () =>
+      deltaSections.flatMap(section =>
+        section.entries.map(entry => ({
+          key: `${section.entityType}:${entry.assetId}:${entry.changeType ?? ''}`,
+          name: entry.name,
+          typeLabel: section.label,
+          state: entry.state,
+          time: entry.updatedAt || entry.createdAt,
+          meta: entry.meta,
+          changeType: entry.changeType ?? ''
+        }))
+      ),
+    [deltaSections]
+  );
 
-  const publishedErrors = versions
-    .map(version => versionResources[version.publishVersion])
-    .filter((resources): resources is VersionResources => Boolean(resources?.error))
-    .map(resources => resources.error as string);
+  const selectedLoading =
+    !selectedResources ||
+    selectedResources.loading ||
+    (resourceMode === 'delta' &&
+      baselineVersion != null &&
+      (!baselineResources || baselineResources.loading));
+  const selectedError = selectedResources?.error ?? null;
+  const selectedTotal = selectedResources?.total ?? 0;
+  const selectedTruncated =
+    Boolean(selectedResources?.truncated) || deltaSections.some(section => section.truncated);
 
   const pendingTruncatedNote = useMemo(() => {
     const shown = pendingSections.reduce((sum, section) => sum + section.entries.length, 0);
@@ -425,12 +406,11 @@ const PublishHistoryTab: React.FC = () => {
     </table>
   );
 
-  /** 已发布汇总表：发布时间 / 资源类型 / 资源名称 / 资源状态 / 更新时间 / 资源摘要。 */
-  const renderPublishedTable = () => (
+  /** 已发布表格（全量模式）：资源类型 / 资源名称 / 资源状态 / 更新时间 / 资源摘要。 */
+  const renderFullTable = (rows: TableRow[]) => (
     <table className="publish-history__table">
       <thead>
         <tr>
-          <th className="publish-history__col-time">发布时间</th>
           <th className="publish-history__col-type">资源类型</th>
           <th className="publish-history__col-name">资源名称</th>
           <th className="publish-history__col-state">资源状态</th>
@@ -439,36 +419,111 @@ const PublishHistoryTab: React.FC = () => {
         </tr>
       </thead>
       <tbody>
-        {publishedGroups.map(group =>
-          group.rows.map((row, index) => (
-            <tr key={row.key}>
-              {index === 0 && (
-                <td
-                  className="publish-history__table-time publish-history__publish-time"
-                  rowSpan={group.rows.length}
-                >
-                  {group.publishTime ? formatPublishTime(group.publishTime) : '-'}
-                </td>
-              )}
-              <td className="publish-history__table-type">{row.typeLabel}</td>
-              <td className="publish-history__table-name" title={row.name}>
-                {row.name}
-              </td>
-              <td>
-                <span className={`publish-history__state publish-history__state--${row.state}`}>
-                  {stateLabel(row.state)}
-                </span>
-              </td>
-              <td className="publish-history__table-time">
-                {row.updatedAt ? formatAssetTime(row.updatedAt) : '-'}
-              </td>
-              <td className="publish-history__table-meta">{row.meta || '-'}</td>
-            </tr>
-          ))
-        )}
+        {rows.map(row => (
+          <tr key={row.key}>
+            <td className="publish-history__table-type">{row.typeLabel}</td>
+            <td className="publish-history__table-name" title={row.name}>
+              {row.name}
+            </td>
+            <td>
+              <span className={`publish-history__state publish-history__state--${row.state}`}>
+                {stateLabel(row.state)}
+              </span>
+            </td>
+            <td className="publish-history__table-time">
+              {row.time ? formatAssetTime(row.time) : '-'}
+            </td>
+            <td className="publish-history__table-meta">{row.meta || '-'}</td>
+          </tr>
+        ))}
       </tbody>
     </table>
   );
+
+  /** 已发布页签：版本下拉 + 全量/增量模式切换 + 所选版本资源表。 */
+  const renderPublishedTab = () => {
+    if (errorMessage) {
+      return null;
+    }
+    if (loading && versions.length === 0) {
+      return <div className="publish-history__empty">发布历史装载中...</div>;
+    }
+    if (versions.length === 0) {
+      return <div className="publish-history__empty">还没有发布记录：发布本体后这里会记录每次发布</div>;
+    }
+    const rows = resourceMode === 'full' ? fullRows : deltaRows;
+    return (
+      <div className="publish-history__pending">
+        <div className="publish-history__pending-head">
+          <span className="publish-history__pending-title">已发布资源</span>
+          <select
+            className="publish-history__select"
+            value={selectedVersion ?? ''}
+            onChange={event => setSelectedVersion(Number(event.target.value))}
+            aria-label="选择发布版本"
+          >
+            {versions.map(version => (
+              <option key={version.publishVersion} value={version.publishVersion}>
+                v{version.publishVersion}
+                {version.publishedAt ? ` · ${formatPublishTime(version.publishedAt)}` : ''}
+              </option>
+            ))}
+          </select>
+          <div className="publish-history__mode" role="group" aria-label="查看模式">
+            <button
+              type="button"
+              className={`publish-history__mode-btn ${resourceMode === 'full' ? 'publish-history__mode-btn--active' : ''}`}
+              onClick={() => setResourceMode('full')}
+              title="查看所选版本的全部资源"
+            >
+              全量
+            </button>
+            <button
+              type="button"
+              className={`publish-history__mode-btn ${resourceMode === 'delta' ? 'publish-history__mode-btn--active' : ''}`}
+              onClick={() => setResourceMode('delta')}
+              title="查看所选版本相对上一发布版的变更（新增 / 修改）"
+            >
+              增量
+            </button>
+          </div>
+          <span className="publish-history__section-count">{rows.length} 条</span>
+          <span className="publish-history__pending-baseline">
+            {resourceMode === 'full'
+              ? `v${selectedVersion} 全部资源`
+              : baselineVersion
+                ? `v${selectedVersion} 相对 v${baselineVersion.publishVersion} 的变更`
+                : '首个发布版：无上一版本，全部视为新增'}
+          </span>
+        </div>
+        {selectedLoading && (
+          <div className="publish-history__section-note">资源明细装载中...</div>
+        )}
+        {selectedError && (
+          <div className="publish-history__section-note publish-history__section-note--error">
+            {selectedError}
+          </div>
+        )}
+        {selectedTruncated && (
+          <div className="publish-history__section-note">
+            {resourceMode === 'full'
+              ? `清单超过装载上限（单版 ${MAX_PAGES * PAGE_SIZE} 条，共 ${selectedTotal} 条），表格只展示装载到的条目`
+              : '清单超过装载上限，变更列表可能缺条目'}
+          </div>
+        )}
+        {rows.length > 0 && (
+          <div className="publish-history__table-wrap">
+            {resourceMode === 'full' ? renderFullTable(rows) : renderPendingTable(rows)}
+          </div>
+        )}
+        {!selectedLoading && !selectedError && rows.length === 0 && (
+          <div className="publish-history__table-empty">
+            {resourceMode === 'delta' ? '与上一发布版相比无变更' : '没有可展示的发布资源'}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   /** 待发布页签：普通表格展示新增/修改的资源。 */
   const renderPendingTab = () => {
@@ -510,50 +565,6 @@ const PublishHistoryTab: React.FC = () => {
     );
   };
 
-  /** 已发布页签：一张普通表格汇总各发布版的资源。 */
-  const renderPublishedTab = () => {
-    if (errorMessage) {
-      return null;
-    }
-    if (loading && versions.length === 0) {
-      return <div className="publish-history__empty">发布历史装载中...</div>;
-    }
-    if (versions.length === 0) {
-      return <div className="publish-history__empty">还没有发布记录：发布本体后这里会记录每次发布</div>;
-    }
-    if (publishedRows.length === 0 && publishedErrors.length > 0) {
-      return (
-        <div className="publish-history__notice publish-history__notice--error">
-          <AlertCircle size={13} />
-          <span>{publishedErrors[0]}</span>
-        </div>
-      );
-    }
-    return (
-      <div className="publish-history__pending">
-        <div className="publish-history__pending-head">
-          <span className="publish-history__pending-title">已发布资源</span>
-          <span className="publish-history__section-count">{publishedRows.length} 条</span>
-          <span className="publish-history__pending-baseline">共 {versions.length} 个发布版</span>
-        </div>
-        {publishedLoading && (
-          <div className="publish-history__section-note">资源明细装载中...</div>
-        )}
-        {publishedErrors.length > 0 && (
-          <div className="publish-history__section-note publish-history__section-note--error">
-            部分发布版资源读取失败：{publishedErrors[0]}
-          </div>
-        )}
-        {publishedRows.length > 0 && (
-          <div className="publish-history__table-wrap">{renderPublishedTable()}</div>
-        )}
-        {!publishedLoading && publishedErrors.length === 0 && publishedRows.length === 0 && (
-          <div className="publish-history__table-empty">没有可展示的发布资源</div>
-        )}
-      </div>
-    );
-  };
-
   return (
     <div className="publish-history">
       <div className="publish-history__bar">
@@ -562,7 +573,7 @@ const PublishHistoryTab: React.FC = () => {
           本体发布历史
         </span>
         <span className="publish-history__bar-note">
-          待发布只展示新增/修改的资源；已发布页用一张表格汇总各发布版的资源
+          待发布只展示新增/修改的资源；已发布页按版本查看，支持全量与增量（相对上一发布版）两种模式
         </span>
         <span className="publish-history__bar-spacer" />
         <button

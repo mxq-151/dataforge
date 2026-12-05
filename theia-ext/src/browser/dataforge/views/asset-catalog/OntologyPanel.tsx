@@ -1,19 +1,22 @@
 /**
  * 数据资产面板（资产管理 → 数据资产）
  *
- * 只读「库表资源」，按需加载：
- * - 清单：GET /api/ontology/v2/assets?entityType=SourceEntity&scope=published 分页取发布版表；
- * - 详情：选中/展开某张表时再 GET /api/ontology/v2/assets?assetId=… 取 payload + 内联字段；
+ * 只读「库表资源」，清单一次拉全、详情本地组装：
+ * - 清单：GET /api/ontology/v2/publish/assets?entityType=SourceEntity 分页取发布版表，
+ *   includePayload=true 内容（{ payload, relations }）随行带回；
+ * - 字段：同一接口 entityType=SourceField 取发布版全部字段资产，按父表 assetId
+ *   （table:{cluster}/{db}/{table}/{column} → 父段）本地分组内联到表详情——新读面
+ *   不再提供按 assetId 的单表详情，字段内联由前端拼装；
  * - 发布状态：GET /api/ontology/v2/publish/current 展示当前发布版（只读）；
  *   发布动作已移至知识库「发布历史」页签，本面板不再提供发布入口。
  *
- * 2026-11-28 起后端不再提供 /instances/load 全量实例读面：本面板不再一次性拉全部实体，
- * 也不再加载业务建模（术语/过程/域）等与库表无关的资源。
+ * 2026-12 起旧 /api/ontology/v2/assets 清单/详情读面已下线，本面板整体切换到
+ * /publish/assets 偏移分页读面（collectPublishedAssets 累加，超页数上限显式提示）。
  *
  * 样式与知识库「规范词表 / 形状约束」共用 OntologyPanel.css（同一套 .ontology-panel 视觉）。
  */
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Table2,
   Database,
@@ -28,12 +31,12 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { ontologyApi } from '../../api/ontology';
-import type { AssetSummaryVO, AssetDetailVO, PublishVersionVO } from '../../api/ontology';
+import type { AssetDetailVO, AssetFieldVO, PublishedAssetVO, PublishVersionVO } from '../../api/ontology';
 import { ApiError } from '../../api';
-import { contentOf } from './ontologyAssetModel';
+import { contentOf, collectPublishedAssets, parentTableId } from './ontologyAssetModel';
 import './OntologyPanel.css';
 
-/** 资产生命周期态（后端 AssetSummaryVO.state）：published=在册、deleted=已删除、draft=草稿。 */
+/** 资产生命周期态（发布版只含已发布资产，固定 published）。 */
 const STATUS_LABEL: Record<string, string> = {
   published: '已发布',
   deleted: '已删除',
@@ -43,11 +46,12 @@ const STATUS_LABEL: Record<string, string> = {
 /** 无库信息的表在树里归入的分组名。 */
 const DB_UNFILED = '__unfiled__';
 
-/** 分页参数：单页 200（后端上限 500），最多 10 页，超出显式提示截断。 */
-const PAGE_SIZE = 200;
+/** 分页参数：单页 100（/publish/assets 后端上限）；表最多 10 页，字段最多 50 页，超出显式提示截断。 */
+const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
+const FIELDS_MAX_PAGES = 50;
 
-interface TableRow extends AssetSummaryVO {
+interface TableRow extends PublishedAssetVO {
   db: string;
   table: string;
 }
@@ -142,10 +146,67 @@ const pkColumnsOf = (payload: Record<string, unknown> | null | undefined): strin
   return Array.isArray(value) ? value.map(String) : [];
 };
 
+/** 字段序号（payload.ordinal），缺失排最后；用于字段列表按建表列序展示。 */
+const ordinalOf = (payload: Record<string, unknown> | null | undefined): number => {
+  const value = payload?.ordinal;
+  const num = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
+  return Number.isFinite(num) ? num : Number.MAX_SAFE_INTEGER;
+};
+
+/**
+ * 发布版表 + 字段清单 → 表详情（AssetDetailVO 形态，替代旧按 assetId 的单表详情接口）：
+ * 字段资产按父表 assetId（table:{cluster}/{db}/{table}/{column} → 前 4 段）分组内联，
+ * 先按 payload.ordinal 排序再分组，保证字段表按建表列序展示。
+ */
+const buildDetails = (
+  tables: PublishedAssetVO[],
+  fields: PublishedAssetVO[]
+): Record<string, AssetDetailVO> => {
+  const sortedFields = [...fields].sort(
+    (a, b) =>
+      ordinalOf(a.payload as Record<string, unknown>) - ordinalOf(b.payload as Record<string, unknown>) ||
+      a.assetId.localeCompare(b.assetId)
+  );
+  const byTable = new Map<string, AssetFieldVO[]>();
+  for (const field of sortedFields) {
+    const parentId = parentTableId(field.assetId);
+    // parentId 等于自身说明是表资产本身（4 段 body），非字段引用，跳过。
+    if (!parentId || parentId === field.assetId) {
+      continue;
+    }
+    const list = byTable.get(parentId) ?? [];
+    list.push({
+      assetId: field.assetId,
+      entityType: field.entityType,
+      assetVersion: field.assetVersion,
+      state: 'published',
+      contentHash: field.contentHash,
+      payload: field.payload ?? {}
+    });
+    byTable.set(parentId, list);
+  }
+  const out: Record<string, AssetDetailVO> = {};
+  for (const table of tables) {
+    out[table.assetId] = {
+      assetId: table.assetId,
+      entityType: table.entityType,
+      assetVersion: table.assetVersion,
+      state: 'published',
+      contentHash: table.contentHash,
+      deleteTag: 0,
+      publishVersion: null,
+      payload: table.payload ?? {},
+      relations: null,
+      fields: byTable.get(table.assetId) ?? []
+    };
+  }
+  return out;
+};
+
 const OntologyPanel: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [assets, setAssets] = useState<AssetSummaryVO[]>([]);
+  const [assets, setAssets] = useState<PublishedAssetVO[]>([]);
   const [assetTotal, setAssetTotal] = useState(0);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
@@ -153,12 +214,10 @@ const OntologyPanel: React.FC = () => {
   /** 当前发布版（v2 publish/current）；智能体读面的版本口径，只读展示。 */
   const [publishState, setPublishState] = useState<PublishVersionVO | null>(null);
 
-  /** 表详情缓存：只有被选中/展开的表才按需拉取。 */
+  /** 表详情（payload/relations + 内联字段）：清单加载后本地组装，展开/选中即时可读。 */
   const [details, setDetails] = useState<Record<string, AssetDetailVO>>({});
-  const [detailLoading, setDetailLoading] = useState<Record<string, boolean>>({});
-  const [detailErrors, setDetailErrors] = useState<Record<string, string>>({});
-  const detailsRef = useRef<Record<string, AssetDetailVO>>({});
-  const inFlightRef = useRef<Set<string>>(new Set());
+  /** 字段清单超过页数上限时提示（被截断的字段所在表展开后看不到字段）。 */
+  const [fieldsTruncated, setFieldsTruncated] = useState(false);
 
   /** 当前发布版：这是「智能体能不能读」的唯一判据；没有发布版时清单为空。 */
   const loadPublishState = useCallback(async () => {
@@ -179,76 +238,47 @@ const OntologyPanel: React.FC = () => {
     }
   }, []);
 
-  /** 只读已发布的库表清单（SourceEntity），分页拉取，业务建模资源不进入本面板。 */
+  /** 只读已发布的库表（SourceEntity）与字段（SourceField），offset 分页累加；字段失败降级为无字段。 */
   const loadAssets = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
+    setFieldsTruncated(false);
     try {
-      const collected: AssetSummaryVO[] = [];
-      let total = 0;
-      for (let page = 1; page <= MAX_PAGES; page += 1) {
-        const res = await ontologyApi.listAssets({
-          entityType: 'SourceEntity',
-          scope: 'published',
-          current: page,
-          size: PAGE_SIZE,
-          // 抽取需要表级业务域：随清单带回 payload/relations，避免逐表详情请求。
-          includePayload: true
-        });
-        // /assets 返回 Result<Page>，data 是裸分页对象（不套 OntologyEnvelope）。
-        const data = res.data;
-        if (res.code !== 200 || !data) {
-          throw new Error(`库表清单读取失败: HTTP ${res.code}`);
-        }
-        total = data.total ?? data.records.length;
-        collected.push(...(data.records ?? []));
-        if (collected.length >= total || (data.records ?? []).length === 0) {
-          break;
-        }
-      }
-      setAssets(collected);
-      setAssetTotal(total);
-      setSelectedId(prev => (prev && collected.some(item => item.assetId === prev) ? prev : null));
+      const fetchType = (entityType: string, failLabel: string, maxPages: number) =>
+        collectPublishedAssets<PublishedAssetVO>(async (offset, limit) => {
+          const res = await ontologyApi.listPublishedAssets({
+            entityType,
+            offset,
+            limit,
+            includePayload: true
+          });
+          if (res.code !== 200 || !res.data) {
+            throw new Error(`${failLabel}读取失败: HTTP ${res.code}`);
+          }
+          return { assets: res.data.assets ?? [], total: res.data.total ?? 0 };
+        }, { pageSize: PAGE_SIZE, maxPages });
+
+      const [tables, fields] = await Promise.all([
+        fetchType('SourceEntity', '库表清单', MAX_PAGES),
+        fetchType('SourceField', '字段清单', FIELDS_MAX_PAGES).catch(error => {
+          // 字段清单失败不阻断表清单：表仍可浏览，展开看不到字段。
+          console.warn('字段清单读取失败（表清单不受影响）:', error);
+          return { rows: [] as PublishedAssetVO[], total: 0, truncated: false };
+        })
+      ]);
+      setAssets(tables.rows);
+      setAssetTotal(tables.total);
+      setFieldsTruncated(fields.truncated);
+      setDetails(buildDetails(tables.rows, fields.rows));
+      setSelectedId(prev => (prev && tables.rows.some(item => item.assetId === prev) ? prev : null));
     } catch (error) {
       console.error('库表清单读取失败:', error);
       setErrorMessage(`库表清单读取失败：${error instanceof Error ? error.message : '后端不可达或未授权'}`);
       setAssets([]);
       setAssetTotal(0);
+      setDetails({});
     } finally {
       setLoading(false);
-    }
-  }, []);
-
-  /** 按需取单表详情；已缓存或请求中则跳过。 */
-  const ensureDetail = useCallback(async (assetId: string) => {
-    if (detailsRef.current[assetId] || inFlightRef.current.has(assetId)) {
-      return;
-    }
-    inFlightRef.current.add(assetId);
-    setDetailLoading(prev => ({ ...prev, [assetId]: true }));
-    setDetailErrors(prev => {
-      const next = { ...prev };
-      delete next[assetId];
-      return next;
-    });
-    try {
-      const res = await ontologyApi.getAssetDetail(assetId);
-      // 统一信封已由 api 层拆开，res.data 直接是 AssetDetailVO。
-      if (res.code === 200 && res.data) {
-        detailsRef.current = { ...detailsRef.current, [assetId]: res.data };
-        setDetails(detailsRef.current);
-      } else {
-        setDetailErrors(prev => ({ ...prev, [assetId]: `详情读取失败: HTTP ${res.code}` }));
-      }
-    } catch (error) {
-      setDetailErrors(prev => ({ ...prev, [assetId]: '详情读取失败：后端不可达或未授权' }));
-    } finally {
-      inFlightRef.current.delete(assetId);
-      setDetailLoading(prev => {
-        const next = { ...prev };
-        delete next[assetId];
-        return next;
-      });
     }
   }, []);
 
@@ -338,12 +368,10 @@ const OntologyPanel: React.FC = () => {
       }
       return next;
     });
-    void ensureDetail(assetId);
   };
 
   const selectTable = (assetId: string) => {
     setSelectedId(assetId);
-    void ensureDetail(assetId);
   };
 
   const referencedTables = useMemo(() => {
@@ -386,15 +414,12 @@ const OntologyPanel: React.FC = () => {
     return `${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
   };
 
-  const detailError = selectedTableId ? detailErrors[selectedTableId] : undefined;
-  const isDetailLoading = selectedTableId ? !!detailLoading[selectedTableId] : false;
-
   return (
     <div className="ontology-panel">
       <div className="ontology-panel__release">
         <span
           className="ontology-panel__release-item"
-          title="按需读取已发布的库表资源（SourceEntity），业务建模资源不在本页加载"
+          title="读取已发布的库表资源（SourceEntity + SourceField），业务建模资源不在本页加载"
         >
           <Activity size={12} />
           已发布库表 {assets.length}
@@ -444,6 +469,13 @@ const OntologyPanel: React.FC = () => {
         <div className="ontology-panel__notice ontology-panel__notice--warn">
           <AlertCircle size={13} />
           <span>库表共 {assetTotal} 张，本次只加载前 {assets.length} 张；请用搜索或缩小范围后再查看</span>
+        </div>
+      )}
+
+      {fieldsTruncated && (
+        <div className="ontology-panel__notice ontology-panel__notice--warn">
+          <AlertCircle size={13} />
+          <span>字段清单超过装载上限，部分表的字段未加载；请减少发布资产后重新发布，或联系管理员清理历史版本</span>
         </div>
       )}
 
@@ -533,32 +565,21 @@ const OntologyPanel: React.FC = () => {
                                 <span className="ontology-panel__node-label">{table.table}</span>
                                 {detail && <span className="ontology-panel__count">{fields.length}</span>}
                               </div>
-                              {tableExpanded && (
-                                detailLoading[table.assetId] ? (
-                                  <div className="ontology-panel__node ontology-panel__node--field ontology-panel__icon--muted">
-                                    字段加载中...
-                                  </div>
-                                ) : detailErrors[table.assetId] ? (
-                                  <div className="ontology-panel__node ontology-panel__node--field">
-                                    {detailErrors[table.assetId]}
-                                  </div>
-                                ) : (
-                                  fields.map(field => {
-                                    const fieldPayload = unwrap(field).payload;
-                                    return (
-                                      <div
-                                        key={field.assetId}
-                                        className={`ontology-panel__node ontology-panel__node--field ${selectedId === field.assetId ? 'ontology-panel__node--active' : ''}`}
-                                        onClick={() => setSelectedId(field.assetId)}
-                                      >
-                                        <Hash size={11} className="ontology-panel__icon ontology-panel__icon--muted" />
-                                        <span className="ontology-panel__node-label">{assetLeaf(field.assetId)}</span>
-                                        <span className="ontology-panel__type">{asText(fieldPayload, 'type')}</span>
-                                      </div>
-                                    );
-                                  })
-                                )
-                              )}
+                              {tableExpanded &&
+                                fields.map(field => {
+                                  const fieldPayload = unwrap(field).payload;
+                                  return (
+                                    <div
+                                      key={field.assetId}
+                                      className={`ontology-panel__node ontology-panel__node--field ${selectedId === field.assetId ? 'ontology-panel__node--active' : ''}`}
+                                      onClick={() => setSelectedId(field.assetId)}
+                                    >
+                                      <Hash size={11} className="ontology-panel__icon ontology-panel__icon--muted" />
+                                      <span className="ontology-panel__node-label">{assetLeaf(field.assetId)}</span>
+                                      <span className="ontology-panel__type">{asText(fieldPayload, 'type')}</span>
+                                    </div>
+                                  );
+                                })}
                             </div>
                           );
                         })}
@@ -581,15 +602,6 @@ const OntologyPanel: React.FC = () => {
                 <Table2 size={15} />
                 {selectedAsset.table}
               </h3>
-              {isDetailLoading && !selectedDetail && (
-                <div className="ontology-panel__empty">详情加载中...</div>
-              )}
-              {detailError && !selectedDetail && (
-                <div className="ontology-panel__notice ontology-panel__notice--error">
-                  <AlertCircle size={13} />
-                  <span>{detailError}</span>
-                </div>
-              )}
               {selectedDetail && (
                 <>
                   <div className="ontology-panel__badges">

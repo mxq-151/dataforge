@@ -1,8 +1,10 @@
 /**
  * 业务建模 API 客户端单测。
  *
- * 覆盖业务术语 / 别名 / 业务实体 / 业务关系 / 业务域 / meta / targets 的路径、HTTP 方法、query 与请求体。
- * 业务读面走 /ontology/v2/assets（清单 + 按 assetId 展开详情），写面与别名/歧义走
+ * 覆盖业务术语 / 别名 / 业务域 / meta / targets 的路径、HTTP 方法、query 与请求体，
+ * 以及「业务本体」页签复用的发布版行转换（toEntityVO/toRelationVO）。
+ * 术语/域维护页读面仍走 /ontology/v2/assets（scope=latest 工作区草稿，后端待提供替代接口）；
+ * 业务实体/关系的只读展示已改走 /ontology/v2/publish/assets 发布版读面；写面与别名/歧义走
  * /ontology/v2/business/**；仅 meta/targets 仍为 v1。业务错误为 HTTP 200 + body.code=400。
  * fetch 使用最小桩，不依赖真实后端。
  */
@@ -20,6 +22,8 @@ interface FetchCall {
 let calls: FetchCall[] = [];
 let responder: (url: string, init: RequestInit) => Promise<Response>;
 let businessModelApi: typeof import('../src/browser/dataforge/api/businessModel').businessModelApi;
+let toEntityVO: typeof import('../src/browser/dataforge/api/businessModel').toEntityVO;
+let toRelationVO: typeof import('../src/browser/dataforge/api/businessModel').toRelationVO;
 let clearBusinessReadCache: () => void;
 let ApiError: new (message: string, code: number, data?: unknown) => Error & { code: number };
 
@@ -84,11 +88,7 @@ const assetsResponder = (fixtures: AssetFixture[]) => async (url: string): Promi
     return json(env(fixture.detail));
   }
   const entityType = parsed.searchParams.get('entityType');
-  return json({
-    code: 200,
-    message: 'ok',
-    ...env(pageOf(fixtures.filter(item => item.summary.entityType === entityType).map(item => item.summary)))
-  });
+  return json(env(pageOf(fixtures.filter(item => item.summary.entityType === entityType).map(item => item.summary))));
 };
 
 const writeOutcome = (assetId: string) =>
@@ -137,6 +137,8 @@ describe('businessModelApi', () => {
     ApiError = api.ApiError;
     const biz = await import('../src/browser/dataforge/api/businessModel');
     businessModelApi = biz.businessModelApi;
+    toEntityVO = biz.toEntityVO;
+    toRelationVO = biz.toRelationVO;
     clearBusinessReadCache = biz.clearBusinessReadCache;
   });
 
@@ -350,98 +352,6 @@ describe('businessModelApi', () => {
     assert.equal(lastCall().init.method, 'POST');
   });
 
-  test('业务实体列表从 /v2/assets 读：展开详情、映射属性与承载表，并按域/关键字筛选', async () => {
-    responder = assetsResponder([
-      assetFixture(
-        'bentity:customer',
-        'BusinessEntity',
-        {
-          entityCode: 'customer',
-          name: '客户',
-          locale: 'zh-CN',
-          description: '下单主体',
-          status: 'draft',
-          owner: '张数',
-          grain: '客户级',
-          naturalKey: ['customer_id'],
-          deprecated: false,
-          attributes: [
-            {
-              attributeCode: 'customer_id',
-              name: '客户ID',
-              sourceFieldId: 'table:c/dw/dws_customer/customer_id',
-              role: 'natural_key',
-              required: true
-            }
-          ]
-        },
-        { inBusinessDomain: 'bdomain:customer', representedBy: ['table:c/dw/dws_customer'] }
-      )
-    ]);
-
-    const page = await businessModelApi.pageEntities({ size: 20 });
-    assert.equal(page.data.total, 1);
-    const entity = page.data.records[0];
-    assert.equal(entity.entityCode, 'customer');
-    assert.equal(entity.domainCode, 'customer');
-    assert.equal(entity.status, 'published', '实体状态取资产生命周态，而非 payload.status');
-    assert.deepEqual(entity.naturalKey, ['customer_id']);
-    assert.deepEqual(entity.representedBy, ['table:c/dw/dws_customer']);
-    assert.equal(entity.attributes[0].sourceFieldId, 'table:c/dw/dws_customer/customer_id');
-    assert.equal(entity.attributes[0].role, 'natural_key');
-    assert.equal(entity.attributes[0].required, true);
-    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessEntity&scope=latest&current=1&size=500'));
-
-    assert.equal((await businessModelApi.pageEntities({ keyword: '订单' })).data.total, 0, '关键字不命中实体编码/名称/描述');
-    assert.equal((await businessModelApi.pageEntities({ keyword: '客户' })).data.total, 1);
-    assert.equal((await businessModelApi.pageEntities({ domainCode: 'customer' })).data.total, 1);
-    assert.equal((await businessModelApi.pageEntities({ domainCode: 'risk' })).data.total, 0);
-  });
-
-  test('业务关系列表从 /v2/assets 读：剥离实体前缀、映射基数与物理证据，并可按实体筛选', async () => {
-    responder = assetsResponder([
-      assetFixture(
-        'brelation:customer_order',
-        'BusinessRelation',
-        {
-          relationCode: 'customer_order',
-          name: '客户下单',
-          locale: 'zh-CN',
-          description: '一个客户对应多笔订单',
-          cardinality: 'one_to_many',
-          optional: false,
-          confidence: 'verified',
-          status: 'draft',
-          evidence: [
-            {
-              tableAssetId: 'table:c/dw/dws_order',
-              constraintName: 'fk_order_customer',
-              fromColumns: ['customer_id'],
-              toColumns: ['customer_id']
-            }
-          ]
-        },
-        { fromEntity: 'bentity:customer', toEntity: 'bentity:order' }
-      )
-    ]);
-
-    const page = await businessModelApi.pageRelations({ size: 20 });
-    assert.equal(page.data.total, 1);
-    const relation = page.data.records[0];
-    assert.equal(relation.fromEntity, 'customer');
-    assert.equal(relation.toEntity, 'order');
-    assert.equal(relation.status, 'published');
-    assert.equal(relation.cardinality, 'one_to_many');
-    assert.equal(relation.confidence, 'verified');
-    assert.equal(relation.evidence[0].constraintName, 'fk_order_customer');
-    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessRelation&scope=latest&current=1&size=500'));
-
-    assert.equal((await businessModelApi.pageRelations({ keyword: '下单' })).data.total, 1);
-    assert.equal((await businessModelApi.pageRelations({ entityCode: 'customer' })).data.total, 1);
-    assert.equal((await businessModelApi.pageRelations({ entityCode: 'order' })).data.total, 1);
-    assert.equal((await businessModelApi.pageRelations({ entityCode: 'product' })).data.total, 0);
-  });
-
   test('业务域列表/详情从 /v2/assets 读，assetId 使用 bdomain: 前缀', async () => {
     responder = assetsResponder([
       assetFixture(
@@ -507,5 +417,81 @@ describe('businessModelApi', () => {
         return true;
       }
     );
+  });
+});
+
+describe('业务本体发布版行转换（toEntityVO / toRelationVO）', () => {
+  test('实体行：包裹 payload 解包，域取 inBusinessDomain 关系，状态固定 published', () => {
+    const vo = toEntityVO({
+      assetId: 'bentity:customer',
+      payload: {
+        payload: {
+          entityCode: 'customer',
+          name: '客户',
+          description: '下单主体',
+          grain: '客户级',
+          naturalKey: ['customer_id'],
+          attributes: [
+            {
+              attributeCode: 'customer_id',
+              name: '客户ID',
+              sourceFieldId: 'table:c/dw/dws_customer/customer_id',
+              role: 'natural_key',
+              required: true
+            }
+          ]
+        },
+        relations: { inBusinessDomain: 'bdomain:customer', representedBy: ['table:c/dw/dws_customer'] }
+      }
+    });
+    assert.equal(vo.entityCode, 'customer');
+    assert.equal(vo.name, '客户');
+    assert.equal(vo.domainCode, 'customer');
+    assert.equal(vo.status, 'published', '发布版行无生命周态字段，固定已发布');
+    assert.deepEqual(vo.naturalKey, ['customer_id']);
+    assert.deepEqual(vo.representedBy, ['table:c/dw/dws_customer']);
+    assert.equal(vo.attributes[0].sourceFieldId, 'table:c/dw/dws_customer/customer_id');
+    assert.equal(vo.attributes[0].required, true);
+  });
+
+  test('关系行：实体引用剥前缀，映射基数与物理证据', () => {
+    const vo = toRelationVO({
+      assetId: 'brelation:customer_order',
+      payload: {
+        payload: {
+          relationCode: 'customer_order',
+          name: '客户下单',
+          cardinality: 'one_to_many',
+          confidence: 'verified',
+          evidence: [
+            {
+              tableAssetId: 'table:c/dw/dws_order',
+              constraintName: 'fk_order_customer',
+              fromColumns: ['customer_id'],
+              toColumns: ['customer_id']
+            }
+          ]
+        },
+        relations: { fromEntity: 'bentity:customer', toEntity: 'bentity:order' }
+      }
+    });
+    assert.equal(vo.relationCode, 'customer_order');
+    assert.equal(vo.fromEntity, 'customer');
+    assert.equal(vo.toEntity, 'order');
+    assert.equal(vo.status, 'published');
+    assert.equal(vo.cardinality, 'one_to_many');
+    assert.equal(vo.confidence, 'verified');
+    assert.equal(vo.evidence[0].constraintName, 'fk_order_customer');
+  });
+
+  test('裸属性包形态兼容；编码缺失回退 assetId 前缀剥离', () => {
+    const entity = toEntityVO({ assetId: 'bentity:order', payload: { name: '订单' } });
+    assert.equal(entity.entityCode, 'order');
+    assert.equal(entity.name, '订单');
+    assert.equal(entity.status, 'published');
+
+    const relation = toRelationVO({ assetId: 'brelation:order_customer', payload: {} });
+    assert.equal(relation.relationCode, 'order_customer');
+    assert.equal(relation.fromEntity, '');
   });
 });

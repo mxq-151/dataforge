@@ -7,23 +7,23 @@
  * - 类型分组：把逐类型装载结果收成模态框区块（总数 + 截断标记）。
  */
 
-import type { AssetDetailVO, AssetSummaryVO, PendingAssetVO } from '../../api/ontology';
+import type { AssetDetailVO, PendingAssetVO, PublishedAssetVO } from '../../api/ontology';
 import { contentOf, leafOf, parentTableId, toRow, type OntologyAssetKind } from '../asset-catalog/ontologyAssetModel';
 import { parseTableName } from '../../utils/tableConvention';
 
-/** 模态框展示的资源类型（按展示顺序排列；某类型为 0 时整体隐藏）。 */
+/** 已发布资源表格按此清单的顺序分类型展示（同时是 /publish/assets 的 entityType 合并串）。 */
 export interface ResourceTypeInfo {
   entityType: string;
   label: string;
 }
 
 /**
- * 固定的资源类型读面清单。
+ * 固定的资源类型展示清单。
  *
- * 后端 /assets 按 entityType 分页（必传），没有「一次取全部类型」的读面，
- * 因此模态框按这份清单逐类型请求（并发受组件层限制）。覆盖发布工作区的全部
- * 业务可读资产：建模（域/术语/实体/关系）、物理（库表/字段）、指标与维度、
- * 清洗（规则/版本）与质检规则。
+ * 新读面 GET /publish/assets 的 entityType 支持逗号分隔多类型，一个发布版的
+ * 全部资源一次请求即可取回（offset 分页累加），再按行内 entityType 分组展示。
+ * 覆盖发布工作区的全部业务可读资产：建模（域/术语/实体/关系）、物理（库表/字段）、
+ * 指标与维度、清洗（规则/版本）与质检规则。
  */
 export const RESOURCE_TYPES: ResourceTypeInfo[] = [
   { entityType: 'BusinessDomain', label: '业务域' },
@@ -57,17 +57,19 @@ export function displayNameOf(assetId: string, entityType: string): string {
   return leaf;
 }
 
-/** 模态框里单个资源类型的展示区块。 */
+/** 已发布表格里单个资源类型的展示区块。 */
 export interface ResourceSection {
   entityType: string;
   label: string;
-  /** 该类型的资产总数（来自分页 total，不受展示条数截断影响）。 */
+  /** 该类型的条目数（合并清单内按行内 entityType 计数）。 */
   total: number;
-  /** 展示条目（≤ NAME_LIST_CAP）：资源 id + 显示名 + 生命周态 + 创建/更新时间 + 按类型的 payload 摘要。 */
+  /** 展示条目（≤ NAME_LIST_CAP）：资源 id + 显示名 + 生命周态 + 创建/更新时间 + 按类型的 payload 摘要；
+   *  增量模式区块额外带变更类型（added/modified）。 */
   entries: Array<{
     assetId: string;
     name: string;
     state: string;
+    changeType?: string;
     createdAt: string;
     updatedAt: string;
     meta: string;
@@ -178,35 +180,80 @@ export function summarizePayload(
   return parts.filter(part => part.length > 0).join(' · ');
 }
 
-/** 模态框空态：全部类型都为 0 时不渲染任何区块。 */
+/**
+ * 已发布资源分组（新读面口径）：单一合并清单（/publish/assets 多类型逗号请求）
+ * 按行内 entityType 分组，顺序随 RESOURCE_TYPES。
+ *
+ * - 发布版只含已发布资产：state 固定 published（无草稿/墓碑行）；
+ * - 行内只有 publishedAt（进入该发布版的时间）：updatedAt 取它，createdAt 置空；
+ * - meta 与待发布口径一致：payload（{payload,relations} 包裹兼容）解包后按类型折叠摘要。
+ *
+ * @param assets 合并清单行（includePayload=true 的结果）
+ * @param total 服务端整体总数（写入 VersionResources.total 供页签头展示）
+ */
 export function buildResourceSections(
-  loaded: Array<{ entityType: string; records: AssetSummaryVO[]; total: number }>
-): ResourceSection[] {
+  assets: PublishedAssetVO[],
+  total: number
+): { sections: ResourceSection[]; total: number } {
   const sections: ResourceSection[] = [];
   for (const type of RESOURCE_TYPES) {
-    const hit = loaded.find(item => item.entityType === type.entityType);
-    const total = hit?.total ?? 0;
-    if (!hit || total <= 0) {
+    const hits = assets.filter(asset => asset.entityType === type.entityType);
+    if (hits.length === 0) {
       continue;
     }
-    const capped = (hit.records ?? []).slice(0, NAME_LIST_CAP);
+    const capped = hits.slice(0, NAME_LIST_CAP);
     sections.push({
       entityType: type.entityType,
       label: type.label,
-      total,
-      entries: capped.map(record => ({
-        assetId: record.assetId,
-        name: displayNameOf(record.assetId, type.entityType),
-        state: record.state,
-        createdAt: record.createdAt ?? '',
-        updatedAt: record.updatedAt ?? '',
-        // 清单 payload 与详情同构（可能是 {payload,relations} 信封），统一解包后再总结
+      total: hits.length,
+      entries: capped.map(asset => ({
+        assetId: asset.assetId,
+        name: displayNameOf(asset.assetId, type.entityType),
+        state: 'published',
+        createdAt: '',
+        updatedAt: asset.publishedAt ?? '',
         meta: summarizePayload(
           type.entityType,
-          contentOf({ payload: record.payload ?? {}, relations: null }).payload
+          contentOf({ payload: asset.payload ?? {}, relations: null }).payload
         )
       })),
-      truncated: total > capped.length
+      truncated: hits.length > capped.length
+    });
+  }
+  return { sections, total };
+}
+
+/**
+ * 增量模式的变更清单按资源类型分组（与 buildResourceSections 同构，条目带 changeType）：
+ * 顺序随 RESOURCE_TYPES，摘要/显示名口径一致，超 NAME_LIST_CAP 截断并标记。
+ */
+export function buildDeltaSections(
+  changes: Array<{ asset: PublishedAssetVO; changeType: 'added' | 'modified' }>
+): ResourceSection[] {
+  const sections: ResourceSection[] = [];
+  for (const type of RESOURCE_TYPES) {
+    const hits = changes.filter(change => change.asset.entityType === type.entityType);
+    if (hits.length === 0) {
+      continue;
+    }
+    const capped = hits.slice(0, NAME_LIST_CAP);
+    sections.push({
+      entityType: type.entityType,
+      label: type.label,
+      total: hits.length,
+      entries: capped.map(({ asset, changeType }) => ({
+        assetId: asset.assetId,
+        name: displayNameOf(asset.assetId, type.entityType),
+        state: 'published',
+        changeType,
+        createdAt: '',
+        updatedAt: asset.publishedAt ?? '',
+        meta: summarizePayload(
+          type.entityType,
+          contentOf({ payload: asset.payload ?? {}, relations: null }).payload
+        )
+      })),
+      truncated: hits.length > capped.length
     });
   }
   return sections;
@@ -267,6 +314,37 @@ export function buildPendingSections(assets: PendingAssetVO[]): PendingSection[]
     });
   }
   return sections;
+}
+
+/**
+ * 增量模式：本发布版相对上一发布版的资源变更。
+ *
+ * 口径与待发布增量一致（后端 /publish/pending 的工作区对比逻辑）：
+ * - assetId 不在上一版本 → 新增（added）；
+ * - assetId 在但 contentHash 不同（含一侧为 null）→ 修改（modified）；
+ * - assetId 在且 contentHash 相同 → 未变化，不进入结果。
+ *
+ * @param current 本版本资源清单（/publish/assets 行）
+ * @param previous 上一版本资源清单；null = 没有上一版本（首个发布版），全部按新增计
+ */
+export function diffPublishedAssets(
+  current: PublishedAssetVO[],
+  previous: PublishedAssetVO[] | null
+): Array<{ asset: PublishedAssetVO; changeType: 'added' | 'modified' }> {
+  const prevByAssetId = new Map<string, PublishedAssetVO>();
+  for (const asset of previous ?? []) {
+    prevByAssetId.set(asset.assetId, asset);
+  }
+  const result: Array<{ asset: PublishedAssetVO; changeType: 'added' | 'modified' }> = [];
+  for (const asset of current) {
+    const before = prevByAssetId.get(asset.assetId);
+    if (!before) {
+      result.push({ asset, changeType: 'added' });
+    } else if ((before.contentHash ?? null) !== (asset.contentHash ?? null)) {
+      result.push({ asset, changeType: 'modified' });
+    }
+  }
+  return result;
 }
 
 /** 生命周态徽章文案（与数据资产 / 本体资产页签一致）。 */

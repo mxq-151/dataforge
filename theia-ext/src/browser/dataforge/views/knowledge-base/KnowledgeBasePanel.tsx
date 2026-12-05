@@ -2,17 +2,17 @@ import React, { useState } from 'react';
 import { Boxes, ShieldCheck, Building2, History, GitBranch, Tag } from 'lucide-react';
 import { ShapesPanel, VocabularyPanel } from './ConstraintPanels';
 import BusinessModelPanel from './BusinessModelPanel';
-import EntityRelationPanel from './EntityRelationPanel';
+import BusinessOntologyPanel from './BusinessOntologyPanel';
 import PublishHistoryTab from './PublishHistoryTab';
 import './KnowledgeBasePanel.css';
 
-/** 知识库页签：业务术语 / 业务域 / 实体关系抽取 / 规范词表 / 形状约束 / 发布历史，横向排列在标题右侧。 */
-type KnowledgeTab = 'term' | 'domain' | 'entity-relation' | 'terms' | 'shapes' | 'publish';
+/** 知识库页签：业务术语 / 业务域 / 业务本体 / 规范词表 / 形状约束 / 发布历史，横向排列在标题右侧。 */
+type KnowledgeTab = 'term' | 'domain' | 'business-ontology' | 'terms' | 'shapes' | 'publish';
 
 const TABS: Array<{ key: KnowledgeTab; label: string; icon: React.ReactNode }> = [
   { key: 'term', label: '业务术语', icon: <Tag size={14} /> },
   { key: 'domain', label: '业务域', icon: <Building2 size={14} /> },
-  { key: 'entity-relation', label: '实体关系抽取', icon: <GitBranch size={14} /> },
+  { key: 'business-ontology', label: '业务本体', icon: <GitBranch size={14} /> },
   { key: 'terms', label: '规范词表', icon: <Boxes size={14} /> },
   { key: 'shapes', label: '形状约束', icon: <ShieldCheck size={14} /> },
   { key: 'publish', label: '发布历史', icon: <History size={14} /> }
@@ -43,7 +43,7 @@ const KnowledgeBasePanel: React.FC = () => {
 
       {activeTab === 'term' && <BusinessModelPanel kind="term" />}
       {activeTab === 'domain' && <BusinessModelPanel kind="domain" />}
-      {activeTab === 'entity-relation' && <EntityRelationPanel />}
+      {activeTab === 'business-ontology' && <BusinessOntologyPanel />}
       {activeTab === 'terms' && <VocabularyPanel />}
       {activeTab === 'shapes' && <ShapesPanel />}
       {activeTab === 'publish' && <PublishHistoryTab />}

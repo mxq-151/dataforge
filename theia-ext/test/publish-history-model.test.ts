@@ -1,16 +1,19 @@
 /**
  * 发布历史纯模型（publishHistoryModel）单测。
  *
- * 覆盖：资源显示名（字段取 表.列，其余取末段）、按类型分组（顺序稳定、空类型隐藏、
- * 截断标记）、发布时间格式化。
+ * 覆盖：资源显示名（字段取 表.列，其余取末段）、已发布合并清单按类型分组
+ * （新读面 /publish/assets 行：顺序稳定、空类型隐藏、截断标记、发布时间）、
+ * 待发布增量分组、发布时间格式化、域展开与 payload 摘要。
  */
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
+  buildDeltaSections,
   buildDomainGroups,
   buildPendingSections,
   buildResourceSections,
   declaredDomainsOf,
+  diffPublishedAssets,
   displayNameOf,
   DOMAIN_DETAIL_CAP,
   DOMAIN_RESOURCE_TYPES,
@@ -22,14 +25,24 @@ import {
   summarizePayload
 } from '../src/browser/dataforge/views/knowledge-base/publishHistoryModel';
 
-const summary = (assetId: string, state = 'published') => ({
+/** 新读面 /publish/assets 行构造（payload 为 {payload,relations} 包裹或裸属性包）。 */
+const publishedRow = (
+  assetId: string,
+  entityType: string,
+  extra: Partial<{
+    assetVersion: number;
+    contentHash: string | null;
+    payload: Record<string, unknown> | null;
+    publishedAt: string | null;
+  }> = {}
+) => ({
   assetId,
-  entityType: 'x',
+  entityType,
   assetVersion: 1,
-  state,
   contentHash: null,
-  deleteTag: 0,
-  publishVersion: 1
+  payload: {},
+  publishedAt: '2026-12-05T10:00:00',
+  ...extra
 });
 
 describe('资源显示名', () => {
@@ -52,13 +65,17 @@ describe('资源显示名', () => {
   });
 });
 
-describe('类型分组', () => {
-  test('按 RESOURCE_TYPES 固定顺序输出，空类型隐藏', () => {
-    const sections = buildResourceSections([
-      { entityType: 'Metric', total: 2, records: [summary('metric:GMV'), summary('metric:RATE')] },
-      { entityType: 'BusinessDomain', total: 1, records: [summary('bdomain:sales')] },
-      { entityType: 'QualityRule', total: 0, records: [] }
-    ]);
+describe('已发布合并清单分组', () => {
+  test('按行内 entityType 分组，顺序随 RESOURCE_TYPES，空类型隐藏', () => {
+    const { sections, total } = buildResourceSections(
+      [
+        publishedRow('metric:GMV', 'Metric'),
+        publishedRow('metric:RATE', 'Metric'),
+        publishedRow('bdomain:sales', 'BusinessDomain')
+      ],
+      3
+    );
+    assert.equal(total, 3);
     assert.deepEqual(
       sections.map(section => section.entityType),
       ['BusinessDomain', 'Metric']
@@ -69,9 +86,23 @@ describe('类型分组', () => {
     assert.ok(!sections[1].truncated);
   });
 
-  test('超过展示上限时截断并保留 total 计数', () => {
-    const records = Array.from({ length: NAME_LIST_CAP + 10 }, (_, i) => summary(`metric:M${i}`));
-    const sections = buildResourceSections([{ entityType: 'Metric', total: NAME_LIST_CAP + 10, records }]);
+  test('发布版行 state 固定 published，updatedAt 取 publishedAt，createdAt 置空', () => {
+    const { sections } = buildResourceSections(
+      [publishedRow('qualityrule:q1', 'QualityRule', { publishedAt: '2026-12-01T08:30:00' })],
+      1
+    );
+    assert.equal(sections.length, 1);
+    const entry = sections[0].entries[0];
+    assert.equal(entry.state, 'published');
+    assert.equal(entry.updatedAt, '2026-12-01T08:30:00');
+    assert.equal(entry.createdAt, '');
+  });
+
+  test('超过展示上限时截断并保留类型计数', () => {
+    const rows = Array.from({ length: NAME_LIST_CAP + 10 }, (_, i) =>
+      publishedRow(`metric:M${i}`, 'Metric')
+    );
+    const { sections } = buildResourceSections(rows, NAME_LIST_CAP + 10);
     assert.equal(sections.length, 1);
     assert.equal(sections[0].entries.length, NAME_LIST_CAP);
     assert.equal(sections[0].total, NAME_LIST_CAP + 10);
@@ -79,26 +110,43 @@ describe('类型分组', () => {
   });
 
   test('全部为空时不产生区块', () => {
-    assert.deepEqual(buildResourceSections([{ entityType: 'Metric', total: 0, records: [] }]), []);
-    assert.deepEqual(buildResourceSections([]), []);
+    assert.deepEqual(buildResourceSections([], 0), { sections: [], total: 0 });
   });
 
-  test('字段条目名带上表名前缀，且保留生命周态', () => {
-    const sections = buildResourceSections([
-      {
-        entityType: 'SourceField',
-        total: 2,
-        records: [
-          summary('table:cluster/catalog/dw/dwd_sales_order_d/order_id'),
-          summary('table:cluster/catalog/dw/dwd_sales_order_d/amount', 'draft')
-        ]
-      }
-    ]);
+  test('字段条目名带上表名前缀', () => {
+    const { sections } = buildResourceSections(
+      [
+        publishedRow('table:cluster/catalog/dw/dwd_sales_order_d/order_id', 'SourceField'),
+        publishedRow('table:cluster/catalog/dw/dwd_sales_order_d/amount', 'SourceField')
+      ],
+      2
+    );
     assert.deepEqual(sections[0].entries.map(entry => entry.name), [
       'dwd_sales_order_d.order_id',
       'dwd_sales_order_d.amount'
     ]);
-    assert.equal(sections[0].entries[1].state, 'draft');
+    assert.deepEqual(sections[0].entries.map(entry => entry.state), ['published', 'published']);
+  });
+
+  test('payload 包裹形态解包后折叠摘要（与待发布口径一致）', () => {
+    const { sections } = buildResourceSections(
+      [
+        publishedRow('table:cluster/catalog/tpch/lineitem', 'SourceEntity', {
+          payload: { payload: { db: 'tpch', tableKind: 'fact', columnCount: 16 } }
+        })
+      ],
+      1
+    );
+    assert.equal(sections[0].entries[0].meta, 'tpch · 事实表 · 16 列');
+  });
+
+  test('payload 为 null（引用行）时摘要为空串，不抛错', () => {
+    const { sections } = buildResourceSections(
+      [publishedRow('metric:orphan', 'Metric', { payload: null })],
+      1
+    );
+    assert.equal(sections[0].entries[0].meta, '');
+    assert.equal(sections[0].entries[0].name, 'orphan');
   });
 });
 
@@ -175,6 +223,87 @@ describe('发布时间格式化', () => {
     assert.equal(formatPublishTime(null), '');
     assert.equal(formatPublishTime(''), '');
     assert.equal(formatPublishTime('not-a-time'), 'not-a-time');
+  });
+});
+
+describe('增量模式：版本间资源差集', () => {
+  const row = (assetId: string, entityType: string, contentHash: string | null) =>
+    publishedRow(assetId, entityType, { contentHash });
+
+  test('assetId 新出现=新增，contentHash 变化=修改，未变化不进结果', () => {
+    const current = [
+      row('table:a/b', 'SourceEntity', 'h1'),
+      row('metric:GMV', 'Metric', 'h2'),       // 与上一版相同 → 排除
+      row('metric:RATE', 'Metric', 'h2-new'),  // hash 变化 → 修改
+      row('qualityrule:q1', 'QualityRule', 'h9') // 上一版没有 → 新增
+    ];
+    const previous = [
+      row('table:a/b', 'SourceEntity', 'h1'),
+      row('metric:GMV', 'Metric', 'h2'),
+      row('metric:RATE', 'Metric', 'h2-old'),
+      row('bdomain:gone', 'BusinessDomain', 'h0') // 上一版有、本版没有 → 不属于本版资源，忽略
+    ];
+    const changes = diffPublishedAssets(current, previous);
+    assert.deepEqual(
+      changes.map(({ asset, changeType }) => `${asset.assetId}:${changeType}`),
+      ['metric:RATE:modified', 'qualityrule:q1:added']
+    );
+  });
+
+  test('无上一版本（首个发布版）→ 全部按新增', () => {
+    const changes = diffPublishedAssets([row('metric:GMV', 'Metric', 'h1')], null);
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].changeType, 'added');
+    assert.deepEqual(diffPublishedAssets([], null), []);
+  });
+
+  test('contentHash null 边界：双 null 视为未变，单侧为值视为修改', () => {
+    const changes = diffPublishedAssets(
+      [row('metric:A', 'Metric', null), row('metric:B', 'Metric', null), row('metric:C', 'Metric', 'h3')],
+      [row('metric:A', 'Metric', null), row('metric:B', 'Metric', 'h2-old'), row('metric:C', 'Metric', null)]
+    );
+    // A：双 null 未变排除；B：null→值 修改；C：值→null 修改
+    assert.deepEqual(
+      changes.map(({ asset }) => asset.assetId),
+      ['metric:B', 'metric:C']
+    );
+  });
+
+  test('buildDeltaSections：按类型分组、带变更类型、顺序随 RESOURCE_TYPES', () => {
+    const changes = diffPublishedAssets(
+      [
+        row('qualityrule:q1', 'QualityRule', 'h9'),
+        row('metric:RATE', 'Metric', 'h2-new'),
+        row('table:a/b', 'SourceEntity', 'h-new')
+      ],
+      [row('metric:RATE', 'Metric', 'h2-old'), row('table:a/b', 'SourceEntity', 'h-old')]
+    );
+    const sections = buildDeltaSections(changes);
+    assert.deepEqual(
+      sections.map(section => section.entityType),
+      ['SourceEntity', 'Metric', 'QualityRule']
+    );
+    assert.equal(sections[0].entries[0].changeType, 'modified');
+    assert.equal(sections[0].entries[0].state, 'published');
+    assert.equal(sections[0].entries[0].name, 'b');
+    assert.equal(sections[1].entries[0].changeType, 'modified');
+    assert.equal(sections[2].entries[0].changeType, 'added');
+  });
+
+  test('buildDeltaSections：摘要随 payload 折叠，空变更返回空数组', () => {
+    const changes = diffPublishedAssets(
+      [
+        publishedRow('table:cluster/catalog/tpch/lineitem', 'SourceEntity', {
+          contentHash: 'h-new',
+          payload: { payload: { db: 'tpch', tableKind: 'fact', columnCount: 16 } }
+        })
+      ],
+      [publishedRow('table:cluster/catalog/tpch/lineitem', 'SourceEntity', { contentHash: 'h-old' })]
+    );
+    const sections = buildDeltaSections(changes);
+    assert.equal(sections.length, 1);
+    assert.equal(sections[0].entries[0].meta, 'tpch · 事实表 · 16 列');
+    assert.deepEqual(buildDeltaSections([]), []);
   });
 });
 
@@ -369,21 +498,17 @@ describe('payload 摘要（按类型折叠一行）', () => {
     assert.equal(summarizePayload('Metric', {}), '');
   });
 
-  test('分组条目带创建时间与摘要', () => {
-    const sections = buildResourceSections([
-      {
-        entityType: 'SourceEntity',
-        total: 1,
-        records: [
-          {
-            ...summary('table:cluster/catalog/tpch/lineitem'),
-            createdAt: '2026-11-29T09:40:12',
-            payload: { payload: { db: 'tpch', tableKind: 'fact', columnCount: 16 } }
-          }
-        ]
-      }
-    ]);
-    assert.equal(sections[0].entries[0].createdAt, '2026-11-29T09:40:12');
+  test('分组条目带发布时间与摘要（publishedAt → updatedAt）', () => {
+    const { sections } = buildResourceSections(
+      [
+        publishedRow('table:cluster/catalog/tpch/lineitem', 'SourceEntity', {
+          publishedAt: '2026-11-29T09:40:12',
+          payload: { payload: { db: 'tpch', tableKind: 'fact', columnCount: 16 } }
+        })
+      ],
+      1
+    );
+    assert.equal(sections[0].entries[0].updatedAt, '2026-11-29T09:40:12');
     assert.equal(sections[0].entries[0].meta, 'tpch · 事实表 · 16 列');
   });
 });

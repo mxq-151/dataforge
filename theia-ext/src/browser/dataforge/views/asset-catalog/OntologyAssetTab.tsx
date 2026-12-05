@@ -2,12 +2,14 @@
  * 本体资产页签（资产管理 → 数据指标 / 清洗规则 / 质检规则）
  *
  * ── 数据来源 ────────────────────────────────────────────────
- * 三类资产都来自本体发布版（GET /api/ontology/v2/assets?scope=published）：
+ * 三类资产统一读发布版资源清单（GET /api/ontology/v2/publish/assets）：
  * - 数据指标  → entityType=Metric（口径/单位/刷新/计算式，relations.fromField 指向来源字段）；
- * - 清洗规则  → entityType=CleaningRule（ruleCode/action/phase，relations.targetsField 指向作用字段）
- *   与 CleaningVersion（sourceTable/rulesetCode，relations.appliesToField + hasRule）；
+ * - 清洗规则  → entityType=CleaningRule,CleaningVersion（ruleCode/action/phase，
+ *   relations.targetsField 指向作用字段；版本 sourceTable/rulesetCode + appliesToField/hasRule）；
  * - 质检规则  → entityType=QualityRule（ruleType/severity，relations.on 指向表/字段）。
  *
+ * entityType 支持逗号分隔多类型，一个页签一次清单请求即可；includePayload=true 时
+ * 内容（{ payload, relations } 包裹）随清单行直接带回，不再逐条取详情。
  * 这三类正是需求流程（POST /requirements）由后端异步生成的指标/清洗/质检提案，
  * 签核生效并「发布本体」后进入发布版，这里只读展示。
  *
@@ -18,8 +20,8 @@
  * 业务建模域（BusinessDomain）只用于给域码补中文名，读取失败静默降级为只显示域码。
  *
  * ── 布局 ────────────────────────────────────────────────────
- * 与「数据资产」一致：左侧域分组树 + 右侧详情。为完成分组，清单加载后按资产详情
- * 逐个取 payload/relations（并发 6，上限内一次拉全），详情缓存复用于右侧展示。
+ * 与「数据资产」一致：左侧域分组树 + 右侧详情。清单按 offset/limit 分页累加
+ * （collectPublishedAssets，超出页数上限显式提示截断）。
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -36,20 +38,21 @@ import {
   Hash
 } from 'lucide-react';
 import { ontologyApi } from '../../api/ontology';
-import type { AssetDetailVO, AssetSummaryVO, PublishVersionVO } from '../../api/ontology';
-import { businessModelApi } from '../../api/businessModel';
+import type { PublishedAssetVO, PublishVersionVO } from '../../api/ontology';
 import { ApiError } from '../../api';
 import { parseTableName, layerLabel, refreshCycleLabel } from '../../utils/tableConvention';
 import {
   KIND_CONFIG,
   UNCLASSIFIED_KEY,
+  collectPublishedAssets,
+  contentOf,
   leafOf,
   parentTableId,
   relList,
   rowSubtitle,
   rowTitle,
   textOf,
-  toRow,
+  toRowFromPublished,
   type AssetRow,
   type OntologyAssetKind
 } from './ontologyAssetModel';
@@ -57,12 +60,9 @@ import {
 type JsonObject = Record<string, unknown>;
 import './OntologyAssetTab.css';
 
-/** 分页参数：与「数据资产」一致（单页 200，最多 10 页）。 */
-const PAGE_SIZE = 200;
+/** 分页参数：单页 100（/publish/assets 后端上限），最多 10 页，超出显式提示截断。 */
+const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
-/** 详情并发与上限：分组必须读每条资产的 relations，超出上限只装载前 N 条并提示。 */
-const DETAIL_CONCURRENCY = 6;
-const MAX_DETAILS = 300;
 
 /** 生命周态徽章文案（与数据资产页签一致）。 */
 const STATUS_LABEL: Record<string, string> = {
@@ -80,6 +80,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
+  const [totalCount, setTotalCount] = useState(0);
   const [rows, setRows] = useState<AssetRow[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
@@ -105,15 +106,21 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
     }
   }, []);
 
-  /** 业务域中文名映射（best-effort）：给「按域划分」的域码补业务名。 */
+  /** 业务域中文名映射（best-effort）：发布版 BusinessDomain 行给「按域划分」的域码补业务名。 */
   const loadDomainNames = useCallback(async () => {
     try {
-      const res = await businessModelApi.pageDomains({ current: 1, size: 200 });
+      const res = await ontologyApi.listPublishedAssets({
+        entityType: 'BusinessDomain',
+        includePayload: true
+      });
       if (res.code === 200 && res.data) {
         const mapping: Record<string, string> = {};
-        for (const domain of res.data.records || []) {
-          if (domain.domainCode && domain.name) {
-            mapping[domain.domainCode] = domain.name;
+        for (const row of res.data.assets ?? []) {
+          const { payload } = contentOf({ payload: row.payload ?? {}, relations: null });
+          const code = textOf(payload, 'domainCode') || leafOf(row.assetId);
+          const name = textOf(payload, 'name');
+          if (code && name) {
+            mapping[code] = name;
           }
         }
         setDomainNames(mapping);
@@ -128,58 +135,28 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
     setLoading(true);
     setErrorMessage(null);
     setTruncated(false);
+    setTotalCount(0);
     try {
-      const summaries: AssetSummaryVO[] = [];
-      for (const entityType of config.entityTypes) {
-        let fetched = 0;
-        for (let page = 1; page <= MAX_PAGES; page += 1) {
-          const res = await ontologyApi.listAssets({
-            entityType,
-            scope: 'published',
-            current: page,
-            size: PAGE_SIZE
-          });
-          const data = res.data;
-          if (res.code !== 200 || !data) {
-            throw new Error(`${entityType} 清单读取失败: HTTP ${res.code}`);
-          }
-          const records = data.records ?? [];
-          summaries.push(...records);
-          fetched += records.length;
-          if (fetched >= (data.total ?? 0) || records.length === 0) {
-            break;
-          }
+      // 一个页签一次清单请求：entityType 逗号合并（清洗页签为 CleaningRule,CleaningVersion），
+      // 内容随清单行带回，无需逐条取详情。
+      const result = await collectPublishedAssets<PublishedAssetVO>(async (offset, limit) => {
+        const res = await ontologyApi.listPublishedAssets({
+          entityType: config.entityTypes.join(','),
+          offset,
+          limit,
+          includePayload: true
+        });
+        if (res.code !== 200 || !res.data) {
+          throw new Error(`${config.label}清单读取失败: HTTP ${res.code}`);
         }
-      }
-      // 分组需要每条资产的 relations；超上限的资产只装摘要（域解析为未分类）。
-      const detailTargets = summaries.slice(0, MAX_DETAILS);
-      if (summaries.length > detailTargets.length) {
-        setTruncated(true);
-      }
-      const details = new Map<string, AssetDetailVO>();
-      let cursor = 0;
-      const worker = async (): Promise<void> => {
-        while (cursor < detailTargets.length) {
-          const index = cursor;
-          cursor += 1;
-          const assetId = detailTargets[index].assetId;
-          try {
-            const res = await ontologyApi.getAssetDetail(assetId);
-            if (res.code === 200 && res.data) {
-              details.set(assetId, res.data);
-            }
-          } catch {
-            // 单条详情失败不阻断整页：该资产按无详情处理（域解析走未分类）。
-          }
-        }
-      };
-      await Promise.all(
-        Array.from({ length: Math.min(DETAIL_CONCURRENCY, detailTargets.length) }, () => worker())
-      );
-      const built = summaries.map(summary => toRow(kind, summary, details.get(summary.assetId)));
+        return { assets: res.data.assets ?? [], total: res.data.total ?? 0 };
+      }, { pageSize: PAGE_SIZE, maxPages: MAX_PAGES });
+      const built = result.rows.map(asset => toRowFromPublished(kind, asset));
       built.sort((a, b) => rowTitle(kind, a).localeCompare(rowTitle(kind, b)));
       rowsRef.current = built;
       setRows(built);
+      setTotalCount(result.total);
+      setTruncated(result.truncated);
       setSelectedId(prev =>
         prev && built.some(row => row.assetId === prev) ? prev : null
       );
@@ -192,6 +169,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
       setErrorMessage(message);
       rowsRef.current = [];
       setRows([]);
+      setTotalCount(0);
     } finally {
       setLoading(false);
     }
@@ -578,7 +556,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
         <div className="ontology-panel__notice ontology-panel__notice--warn">
           <AlertCircle size={13} />
           <span>
-            {config.label}共装载 {rows.length} 条，详情只解析前 {MAX_DETAILS} 条；超出部分归入未分类且无详情，请用搜索收窄
+            {config.label}共 {totalCount} 条，清单最多装载 {MAX_PAGES * PAGE_SIZE} 条，本次只装载前 {rows.length} 条；请用搜索收窄
           </span>
         </div>
       )}

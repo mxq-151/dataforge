@@ -2,7 +2,9 @@
  * 本体（ontology）API：库表资源读取与发布状态。
  *
  * 后端契约（camelCase，2026-11-28 v1→v2）：
- * - 资产读面：`/api/ontology/v2/assets`（清单/详情），按发布版 `publishVersion` 读取；
+ * - 已发布资源读面：`/api/ontology/v2/publish/assets`（按 entityType 逗号分隔多类型 + offset/limit
+ *   分页，includePayload 直接带回 `{ payload, relations }` 内容；2026-12 起旧 `/v2/assets`
+ *   清单/详情读面已下线）；
  * - 发布状态：`/api/ontology/v2/publish/current`、`/api/ontology/v2/publish/**`（外层 Result，无内层信封）；
  * - 模式版本：`/api/ontology/v2/schema-releases/latest`（与 v1 同构）。
  * - 统一信封：`{ code, message, data, meta? }`，不再有内层 `outcome`。
@@ -14,32 +16,6 @@ import { envelopeRequest, resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
 
 export type { OntologyMeta, OntologyError } from './envelope';
-
-export interface PageVO<T> {
-  records: T[];
-  total: number;
-  current: number;
-  size: number;
-}
-
-/** 资产摘要（GET /v2/assets 列表行）。state 为资产生命周期态：draft / published / deleted。 */
-export interface AssetSummaryVO {
-  assetId: string;
-  entityType: string;
-  assetVersion: number;
-  state: 'draft' | 'published' | 'deleted' | string;
-  contentHash: string | null;
-  /** 0=未删除；1=墓碑（仅 scope=latest 会出现）。 */
-  deleteTag: number | null;
-  /** 该行所属发布版；工作行为 -1。 */
-  publishVersion: number | null;
-  /** 资源首次入库时间；老接口不返回时为 undefined。 */
-  createdAt?: string | null;
-  /** 清单行这个版本的写入时间（最近一次内容变更）。 */
-  updatedAt?: string | null;
-  /** 资源内容（仅 includePayload=true 时返回；结构为 { payload, relations }）。 */
-  payload?: Record<string, unknown> | null;
-}
 
 /** 表详情内联的字段资产（后端 relations.hasField 展开，无需逐字段点查）。 */
 export interface AssetFieldVO {
@@ -144,48 +120,64 @@ export interface PublishOutcomeVO {
   contentHash: string | null;
 }
 
-export interface ListAssetsParams {
-  /** 资源类型（SourceEntity / SourceField / Metric / BusinessTerm…）。 */
+/**
+ * 已发布资源条目（GET /v2/publish/assets 行）。
+ *
+ * 数据来自发布版引用行（assets_history）join 内容（assets_info）；
+ * `payload` 是该发布版钉住版本的完整内容（`{ payload, relations }` 包一层，
+ * 兼容播种器写入的裸属性包），`includePayload=false` 时为 null。
+ * 发布版只含已发布资产，因此没有旧读面的 state/deleteTag 字段。
+ */
+export interface PublishedAssetVO {
+  assetId: string;
+  assetVersion: number;
   entityType: string;
-  /** published=发布版快照（默认）；latest=当前头（含草稿标注）。 */
-  scope?: 'latest' | 'published';
-  /** published 口径的发布版本；缺省由后端解析当前发布版。 */
+  contentHash: string | null;
+  payload: Record<string, unknown> | null;
+  publishedAt: string | null;
+}
+
+/** 已发布资源清单（GET /v2/publish/assets）。entityType 回显请求的逗号分隔串。 */
+export interface PublishedAssetsVO {
+  publishVersion: number;
+  entityType: string;
+  total: number;
+  assets: PublishedAssetVO[];
+}
+
+export interface ListPublishedAssetsParams {
+  /** 资源类型，支持逗号分隔多类型（如 CleaningRule,CleaningVersion）。 */
+  entityType: string;
+  /** 发布版本；缺省由后端解析当前对外可见版本。 */
   publishVersion?: number;
-  includeDeleted?: boolean;
-  /** 是否附带资源内容（列表页要按类型展示摘要时开，避免逐条拉详情）。 */
+  /** 偏移量（按 asset_id 排序），默认 0。 */
+  offset?: number;
+  /** 单页条数，后端上限 100。 */
+  limit?: number;
+  /** 是否带回内容，默认 true；列表页减负可传 false。 */
   includePayload?: boolean;
-  current?: number;
-  size?: number;
 }
 
 const API_BASE_V2 = '/api/ontology/v2';
 
 export const ontologyApi = {
-  /** 按资源类型分页读发布版清单（只读自己关心的类型，不再拉全量实例图）。 */
-  async listAssets(params: ListAssetsParams): Promise<ApiResult<PageVO<AssetSummaryVO>>> {
-    return envelopeRequest<PageVO<AssetSummaryVO>>(`${API_BASE_V2}/assets`, {
+  /**
+   * 已发布资源清单（唯一发布版读面）：按实体类型分页查询指定发布版中的资源。
+   *
+   * entityType 支持逗号分隔多类型（一次请求拉 CleaningRule,CleaningVersion）；
+   * includePayload=true 时 payload 直接带回 `{ payload, relations }` 内容，
+   * 列表页无需再逐条取详情。尚无发布版本时后端返回 404（E_PUBLISH_VERSION_NOT_FOUND）。
+   */
+  async listPublishedAssets(params: ListPublishedAssetsParams): Promise<ApiResult<PublishedAssetsVO>> {
+    return resultRequest<PublishedAssetsVO>(`${API_BASE_V2}/publish/assets`, {
       method: 'GET',
       cache: 'no-store',
       params: {
         entityType: params.entityType,
-        scope: params.scope ?? 'published',
-        current: String(params.current ?? 1),
-        size: String(params.size ?? 200),
+        offset: String(params.offset ?? 0),
+        limit: String(params.limit ?? 100),
         ...(params.publishVersion !== undefined ? { publishVersion: String(params.publishVersion) } : {}),
-        ...(params.includeDeleted ? { includeDeleted: 'true' } : {}),
-        ...(params.includePayload ? { includePayload: 'true' } : {})
-      }
-    });
-  },
-
-  /** 单资产详情：表详情内联 fields，字段/注释/关系一次取回。 */
-  async getAssetDetail(assetId: string, publishVersion?: number): Promise<ApiResult<AssetDetailVO>> {
-    return envelopeRequest<AssetDetailVO>(`${API_BASE_V2}/assets`, {
-      method: 'GET',
-      cache: 'no-store',
-      params: {
-        assetId,
-        ...(publishVersion !== undefined ? { publishVersion: String(publishVersion) } : {})
+        ...(params.includePayload !== undefined ? { includePayload: String(params.includePayload) } : {})
       }
     });
   },

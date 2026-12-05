@@ -1,9 +1,13 @@
 /**
- * 业务建模（L1）API：业务术语、术语别名（同义词）、业务实体、业务关系、业务域，以及维护页辅助接口。
+ * 业务建模（L1）API：业务术语、术语别名（同义词）、业务域，以及维护页辅助接口。
  *
  * 后端契约（2026-11-28）：
- * - 业务对象读面（列表/详情）走 `/ontology/v2/assets`（scope=latest）：清单行只含 assetId/state，
- *   详情内容根为 `{ payload, relations }`；本模块负责展开详情并映射成业务 VO。
+ * - 业务对象读面（术语/域维护页列表）走 `/ontology/v2/assets`（scope=latest 工作区草稿）：
+ *   清单行只含 assetId/state，详情内容根为 `{ payload, relations }`；本模块负责展开详情
+ *   并映射成业务 VO。⚠️ 该读面后端已于 2026-12 接口收敛中下线，术语/域维护页的草稿
+ *   读面待后端提供替代接口后迁移（不能错接 /publish/assets 发布版读面）。
+ * - 业务实体/业务关系的只读展示已改走 `/ontology/v2/publish/assets` 发布版读面
+ *   （见知识库「业务本体」页签），VO 转换 toEntityVO/toRelationVO 保留在本模块复用。
  * - 写面（建草稿/编辑/审批/退役、术语别名、歧义）走 `/ontology/v2/business/**`：
  *   路径参数是业务 code（termCode / domainCode），返回外层
  *   `Result<AssetWriteOutcome>`，没有内层信封，也不再回业务 VO。
@@ -264,21 +268,6 @@ export interface TermPageParams {
   ambiguityFlag?: 'true' | 'false';
 }
 
-export interface EntityPageParams {
-  current?: number;
-  size?: number;
-  keyword?: string;
-  domainCode?: string;
-}
-
-export interface RelationPageParams {
-  current?: number;
-  size?: number;
-  keyword?: string;
-  /** 只看该实体参与的关系（起点或终点）。 */
-  entityCode?: string;
-}
-
 export interface DomainPageParams {
   current?: number;
   size?: number;
@@ -390,13 +379,16 @@ const statusOf = (payload: JsonObject, state: string): string => {
 };
 
 /** 解出内容根里的业务 payload 与 relations（兼容内层直接是 payload 的旧形态）。 */
-const contentOf = (detail: AssetDetailVO): { payload: JsonObject; relations: JsonObject } => {
-  const root = asObject(detail.payload);
+const contentOf = (asset: { payload?: unknown; relations?: unknown }): {
+  payload: JsonObject;
+  relations: JsonObject;
+} => {
+  const root = asObject(asset.payload);
   const inner = asObject(root.payload);
   const payload = Object.keys(inner).length > 0 ? inner : root;
   const relations = Object.keys(asObject(root.relations)).length > 0
     ? asObject(root.relations)
-    : asObject(detail.relations);
+    : asObject(asset.relations);
   return { payload, relations };
 };
 
@@ -426,24 +418,37 @@ const toDenotationVO = (termCode: string, raw: unknown): DenotationVO => {
   return { id: `${targetType}:${targetRef}`, termId: termCode, targetType, targetRef };
 };
 
-const toTermVO = (detail: AssetDetailVO): BusinessTermVO => {
-  const { payload, relations } = contentOf(detail);
-  const termCode = textOf(payload, 'termCode') || codeOfAsset(detail.assetId, 'term:');
+/**
+ * VO 转换的内容源：既兼容 /assets 详情（scope=latest 工作区行），也兼容
+ * /publish/assets 发布版行（payload 即 `{ payload, relations }` 包裹，contentOf 解包）。
+ * state 缺省按 published（发布版行没有生命周态字段）。
+ */
+export interface BusinessAssetSource {
+  assetId: string;
+  payload?: unknown;
+  relations?: unknown;
+  state?: string;
+  contentHash?: string | null;
+}
+
+const toTermVO = (asset: BusinessAssetSource): BusinessTermVO => {
+  const { payload, relations } = contentOf(asset);
+  const termCode = textOf(payload, 'termCode') || codeOfAsset(asset.assetId, 'term:');
   const domainRelation = relationValues(relations, 'inBusinessDomain')[0];
   return {
-    id: detail.assetId,
+    id: asset.assetId,
     termCode,
     canonicalName: textOf(payload, 'canonicalName'),
     locale: textOf(payload, 'locale'),
     domainCode: stripDomainRef(domainRelation || textOf(payload, 'domainCode')),
-    status: statusOf(payload, detail.state),
+    status: statusOf(payload, asset.state ?? 'published'),
     owner: textOf(payload, 'owner'),
     ambiguityFlag: Boolean(payload.ambiguityFlag),
     definition: textOrNull(payload, 'definition'),
     ambiguityReason: textOrNull(payload, 'ambiguityReason'),
     approvedBy: numOrNull(payload, 'approvedBy'),
     approvedAt: textOrNull(payload, 'approvedAt'),
-    payloadDigest: detail.contentHash,
+    payloadDigest: asset.contentHash ?? null,
     retiredAt: textOrNull(payload, 'retiredAt'),
     createTime: textOrNull(payload, 'createdAt'),
     updateTime: textOrNull(payload, 'updatedAt'),
@@ -465,12 +470,13 @@ const toEntityAttributeVO = (raw: unknown): BusinessEntityAttributeVO => {
   };
 };
 
-const toEntityVO = (detail: AssetDetailVO): BusinessEntityVO => {
-  const { payload, relations } = contentOf(detail);
-  const entityCode = textOf(payload, 'entityCode') || codeOfAsset(detail.assetId, 'bentity:');
+/** 发布版业务实体行 → VO（知识库「业务本体」页签复用；state 缺省 published）。 */
+export const toEntityVO = (asset: BusinessAssetSource): BusinessEntityVO => {
+  const { payload, relations } = contentOf(asset);
+  const entityCode = textOf(payload, 'entityCode') || codeOfAsset(asset.assetId, 'bentity:');
   const domainRelation = relationValues(relations, 'inBusinessDomain')[0];
   return {
-    id: detail.assetId,
+    id: asset.assetId,
     entityCode,
     name: textOf(payload, 'name'),
     locale: textOf(payload, 'locale'),
@@ -482,7 +488,7 @@ const toEntityVO = (detail: AssetDetailVO): BusinessEntityVO => {
     entityKind: textOrNull(payload, 'entityKind'),
     attributes: asArray(payload.attributes).map(toEntityAttributeVO),
     representedBy: relationValues(relations, 'representedBy'),
-    status: detail.state,
+    status: asset.state ?? 'published',
     deprecated: Boolean(payload.deprecated),
     createTime: textOrNull(payload, 'createdAt'),
     updateTime: textOrNull(payload, 'updatedAt'),
@@ -500,13 +506,14 @@ const toRelationEvidenceVO = (raw: unknown): BusinessRelationEvidenceVO => {
   };
 };
 
-const toRelationVO = (detail: AssetDetailVO): BusinessRelationVO => {
-  const { payload, relations } = contentOf(detail);
+/** 发布版业务关系行 → VO（知识库「业务本体」页签复用；state 缺省 published）。 */
+export const toRelationVO = (asset: BusinessAssetSource): BusinessRelationVO => {
+  const { payload, relations } = contentOf(asset);
   const fromRelation = relationValues(relations, 'fromEntity')[0];
   const toRelation = relationValues(relations, 'toEntity')[0];
   return {
-    id: detail.assetId,
-    relationCode: textOf(payload, 'relationCode') || codeOfAsset(detail.assetId, 'brelation:'),
+    id: asset.assetId,
+    relationCode: textOf(payload, 'relationCode') || codeOfAsset(asset.assetId, 'brelation:'),
     name: textOf(payload, 'name'),
     locale: textOf(payload, 'locale'),
     description: textOrNull(payload, 'description'),
@@ -518,7 +525,7 @@ const toRelationVO = (detail: AssetDetailVO): BusinessRelationVO => {
     optional: Boolean(payload.optional),
     confidence: textOrNull(payload, 'confidence'),
     evidence: asArray(payload.evidence).map(toRelationEvidenceVO),
-    status: detail.state,
+    status: asset.state ?? 'published',
     deprecated: Boolean(payload.deprecated),
     createTime: textOrNull(payload, 'createdAt'),
     updateTime: textOrNull(payload, 'updatedAt'),
@@ -526,15 +533,15 @@ const toRelationVO = (detail: AssetDetailVO): BusinessRelationVO => {
   };
 };
 
-const toDomainVO = (detail: AssetDetailVO): BusinessDomainVO => {
-  const { payload } = contentOf(detail);
-  const domainCode = textOf(payload, 'domainCode') || codeOfAsset(detail.assetId, 'bdomain:');
+const toDomainVO = (asset: BusinessAssetSource): BusinessDomainVO => {
+  const { payload } = contentOf(asset);
+  const domainCode = textOf(payload, 'domainCode') || codeOfAsset(asset.assetId, 'bdomain:');
   return {
     id: domainCode,
     domainCode,
     name: textOf(payload, 'name'),
     locale: textOf(payload, 'locale'),
-    status: statusOf(payload, detail.state),
+    status: statusOf(payload, asset.state ?? 'published'),
     owner: textOf(payload, 'owner'),
     description: textOrNull(payload, 'description'),
     approvedBy: numOrNull(payload, 'approvedBy'),
@@ -543,7 +550,7 @@ const toDomainVO = (detail: AssetDetailVO): BusinessDomainVO => {
     createTime: textOrNull(payload, 'createdAt'),
     updateTime: textOrNull(payload, 'updatedAt'),
     canonicalPayload: payload,
-    payloadDigest: detail.contentHash,
+    payloadDigest: asset.contentHash ?? null,
     warnings: []
   };
 };
@@ -767,31 +774,6 @@ export const businessModelApi = {
     );
   },
 
-  // ---------- 业务实体 / 业务关系（v1.18 抽取结果，只读） ----------
-  async pageEntities(params: EntityPageParams): Promise<ApiResult<PageResult<BusinessEntityVO>>> {
-    const entities = (await loadAssetDetails('BusinessEntity')).map(toEntityVO);
-    const filtered = entities.filter(
-      entity =>
-        matchesKeyword([entity.entityCode, entity.name, entity.description], params.keyword) &&
-        (!params.domainCode || entity.domainCode === params.domainCode)
-    );
-    filtered.sort((left, right) => left.entityCode.localeCompare(right.entityCode));
-    return okResult(paginate(filtered, params.current, params.size));
-  },
-
-  async pageRelations(params: RelationPageParams): Promise<ApiResult<PageResult<BusinessRelationVO>>> {
-    const relations = (await loadAssetDetails('BusinessRelation')).map(toRelationVO);
-    const filtered = relations.filter(
-      relation =>
-        matchesKeyword([relation.relationCode, relation.name, relation.description], params.keyword) &&
-        (!params.entityCode ||
-          relation.fromEntity === params.entityCode ||
-          relation.toEntity === params.entityCode)
-    );
-    filtered.sort((left, right) => left.relationCode.localeCompare(right.relationCode));
-    return okResult(paginate(filtered, params.current, params.size));
-  },
-
   // ---------- 业务域 ----------
   async pageDomains(params: DomainPageParams): Promise<ApiResult<PageResult<BusinessDomainSummaryVO>>> {
     const domains = (await loadAssetDetails('BusinessDomain')).map(toDomainVO);
@@ -805,6 +787,7 @@ export const businessModelApi = {
     return okResult(paginate(filtered, params.current, params.size));
   },
 
+  /** 域编辑弹窗回填：读工作区头（scope=latest），与维护页草稿语义一致。 */
   async domainDetail(code: string): Promise<ApiResult<BusinessDomainVO>> {
     return okResult(toDomainVO(await getBusinessAssetDetail(`bdomain:${code}`)));
   },

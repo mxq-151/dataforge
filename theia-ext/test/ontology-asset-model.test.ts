@@ -10,6 +10,7 @@ import * as assert from 'node:assert/strict';
 import {
   KIND_CONFIG,
   UNCLASSIFIED_KEY,
+  collectPublishedAssets,
   domainsOfTableIds,
   leafOf,
   parentTableId,
@@ -17,6 +18,7 @@ import {
   rowSubtitle,
   rowTitle,
   toRow,
+  toRowFromPublished,
   type OntologyAssetKind
 } from '../src/browser/dataforge/views/asset-catalog/ontologyAssetModel';
 
@@ -187,5 +189,145 @@ describe('页签配置', () => {
     const kinds: OntologyAssetKind[] = ['metric', 'cleaning', 'quality'];
     assert.equal(Object.keys(KIND_CONFIG).length, kinds.length);
     assert.equal(UNCLASSIFIED_KEY, '__unclassified__');
+  });
+});
+
+describe('toRowFromPublished（/publish/assets 行 → 行）', () => {
+  /** 新接口行构造：payload 是 { payload, relations } 包裹（assets_info.asset_payload 原文）。 */
+  function publishedOf(
+    assetId: string,
+    entityType: string,
+    payload: Record<string, unknown> | null,
+    assetVersion = 2
+  ) {
+    return {
+      assetId,
+      assetVersion,
+      entityType,
+      contentHash: 'abc123',
+      payload,
+      publishedAt: '2026-12-05T10:00:00'
+    };
+  }
+
+  test('包裹形态解出：标题取内层 payload.name，域取内层 relations.fromField', () => {
+    const row = toRowFromPublished(
+      'metric',
+      publishedOf('metric:gmv', 'Metric', {
+        payload: { name: '成交总额', code: 'GMV' },
+        relations: { fromField: [FIELD] }
+      })
+    );
+    assert.equal(row.state, 'published');
+    assert.equal(row.assetVersion, 2);
+    assert.equal(rowTitle('metric', row), '成交总额');
+    assert.equal(rowSubtitle('metric', row), 'GMV');
+    assert.equal(row.domainCode, 'sales');
+    assert.deepEqual(row.tableIds, [TABLE]);
+  });
+
+  test('裸属性包形态（播种器写入）同样兼容', () => {
+    const row = toRowFromPublished(
+      'cleaning',
+      publishedOf('cleaning:r1', 'CleaningRule', { ruleCode: 'R1', action: 'dedupe' })
+    );
+    assert.equal(rowTitle('cleaning', row), 'R1');
+    assert.equal(row.domainCode, null);
+  });
+
+  test('payload 为 null（includePayload=false 引用行）→ 未分类 + assetId 末段标题', () => {
+    const row = toRowFromPublished('quality', publishedOf('qualityrule:q1', 'QualityRule', null));
+    assert.equal(row.state, 'published');
+    assert.equal(row.domainCode, null);
+    assert.equal(rowTitle('quality', row), 'q1');
+    assert.deepEqual(row.payload, {});
+    assert.deepEqual(row.relations, {});
+  });
+
+  test('清洗页签两类实体（Rule/Version）都能建行', () => {
+    const rule = toRowFromPublished(
+      'cleaning',
+      publishedOf('cleaning:r1', 'CleaningRule', {
+        payload: { ruleCode: 'R1' },
+        relations: { targetsField: [FIELD] }
+      })
+    );
+    const version = toRowFromPublished(
+      'cleaning',
+      publishedOf('cleaningversion:v1', 'CleaningVersion', {
+        payload: { cleaningVersion: 'v2026.1', rulesetCode: 'RS1', sourceTable: 'dw.dwd_payment_trade_d' },
+        relations: { appliesToField: [FIELD2] }
+      })
+    );
+    assert.equal(rowTitle('cleaning', rule), 'R1');
+    assert.equal(rule.domainCode, 'sales');
+    assert.equal(rowTitle('cleaning', version), 'v2026.1');
+    // 主域取关系展开序（customer），sourceTable 的 payment 保留在 domainCodes
+    assert.equal(version.domainCode, 'customer');
+    assert.ok(version.domainCodes.includes('payment'));
+  });
+});
+
+describe('collectPublishedAssets（offset 分页累加）', () => {
+  /** 构造 fetchPage：按 offset 从固定池切片，并记录每次请求的 (offset, limit)。 */
+  function pagerOf(pool: Array<{ id: string }>, total?: number) {
+    const calls: Array<[number, number]> = [];
+    return {
+      calls,
+      fetchPage: async (offset: number, limit: number) => {
+        calls.push([offset, limit]);
+        return {
+          assets: pool.slice(offset, offset + limit),
+          total: total ?? pool.length
+        };
+      }
+    };
+  }
+
+  test('一页取满即停：只发一次请求', async () => {
+    const { fetchPage, calls } = pagerOf([{ id: 'a' }, { id: 'b' }]);
+    const result = await collectPublishedAssets(fetchPage, { pageSize: 10, maxPages: 5 });
+    assert.deepEqual(calls, [[0, 10]]);
+    assert.equal(result.rows.length, 2);
+    assert.equal(result.total, 2);
+    assert.equal(result.truncated, false);
+  });
+
+  test('跨页累加：offset 按 0/limit/2*limit 递进', async () => {
+    const pool = Array.from({ length: 7 }, (_, i) => ({ id: `a${i}` }));
+    const { fetchPage, calls } = pagerOf(pool);
+    const result = await collectPublishedAssets(fetchPage, { pageSize: 3, maxPages: 5 });
+    assert.deepEqual(calls, [[0, 3], [3, 3], [6, 3]]);
+    assert.deepEqual(result.rows.map(row => row.id), pool.map(row => row.id));
+    assert.equal(result.truncated, false);
+  });
+
+  test('total 大于池内容时按空页收敛（不无限请求）', async () => {
+    const pool = [{ id: 'a' }];
+    const { fetchPage, calls } = pagerOf(pool, 50);
+    const result = await collectPublishedAssets(fetchPage, { pageSize: 2, maxPages: 5 });
+    // 第一页取到 1 条 < total=50 → 第二页 offset=2 空页 → 停
+    assert.deepEqual(calls, [[0, 2], [2, 2]]);
+    assert.equal(result.rows.length, 1);
+    assert.equal(result.truncated, false);
+  });
+
+  test('达到 maxPages 仍未取满 → truncated=true', async () => {
+    const pool = Array.from({ length: 10 }, (_, i) => ({ id: `a${i}` }));
+    const { fetchPage, calls } = pagerOf(pool);
+    const result = await collectPublishedAssets(fetchPage, { pageSize: 4, maxPages: 2 });
+    assert.deepEqual(calls, [[0, 4], [4, 4]]);
+    assert.equal(result.rows.length, 8);
+    assert.equal(result.total, 10);
+    assert.equal(result.truncated, true);
+  });
+
+  test('默认参数：单页 100、最多 10 页（对齐组件常量）', async () => {
+    const pool = Array.from({ length: 150 }, (_, i) => ({ id: `a${i}` }));
+    const { fetchPage, calls } = pagerOf(pool);
+    const result = await collectPublishedAssets(fetchPage);
+    assert.deepEqual(calls, [[0, 100], [100, 100]]);
+    assert.equal(result.rows.length, 150);
+    assert.equal(result.truncated, false);
   });
 });

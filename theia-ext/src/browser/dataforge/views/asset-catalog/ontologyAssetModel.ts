@@ -2,13 +2,14 @@
  * 本体资产页签的纯模型层（数据指标 / 清洗规则 / 质检规则共用）。
  *
  * 只放无 React/CSS 依赖的装载与派生逻辑，供页签组件与单测共用：
- * - 清单摘要 + 详情 → AssetRow（payload/relations 展开 + 域解析 + 关联表）；
+ * - 清单条目（/publish/assets 行，内容随清单带回）或摘要+详情 → AssetRow
+ *   （payload/relations 展开 + 域解析 + 关联表）；
  * - 域口径：资产经关系挂到库表（字段引用取父表），再用表名规范
  *   `{分层}_{业务域}_{实体}_{周期}`（utils/tableConvention）解析业务域；
  *   关系缺失时回退 payload 表名字段，解析不出归「未分类」。
  */
 
-import type { AssetDetailVO, AssetSummaryVO } from '../../api/ontology';
+import type { PublishedAssetVO } from '../../api/ontology';
 import { parseTableName } from '../../utils/tableConvention';
 
 /** 页签种类：数据指标 / 清洗规则 / 质检规则。 */
@@ -60,8 +61,14 @@ export interface AssetRow {
   tableIds: string[];
 }
 
+/** 内容形态：新旧读面共有的最小结构（payload 必有，relations 可能缺失）。 */
+export interface AssetContentLike {
+  payload?: unknown;
+  relations?: unknown;
+}
+
 /** 解出内容根：兼容 payload 内层再包一层 { payload, relations } 的旧形态。 */
-export function contentOf(detail: Pick<AssetDetailVO, 'payload' | 'relations'>): {
+export function contentOf(detail: AssetContentLike): {
   payload: JsonObject;
   relations: JsonObject;
 } {
@@ -154,11 +161,19 @@ export function payloadTableHints(kind: OntologyAssetKind, payload: JsonObject):
   return [];
 }
 
+/** 清单摘要最小形状（发布版行 / 旧读面摘要行共有的字段）。 */
+export interface AssetSummaryLike {
+  assetId: string;
+  entityType: string;
+  state: string;
+  assetVersion: number;
+}
+
 /** 清单摘要 → 行：解析域与关联表（详情缺失时域为 null，走未分类）。 */
 export function toRow(
   kind: OntologyAssetKind,
-  summary: Pick<AssetSummaryVO, 'assetId' | 'entityType' | 'state' | 'assetVersion'>,
-  detail?: AssetDetailVO
+  summary: AssetSummaryLike,
+  detail?: AssetContentLike
 ): AssetRow {
   const { payload, relations } = detail
     ? contentOf(detail)
@@ -236,4 +251,66 @@ export function rowSubtitle(kind: OntologyAssetKind, row: AssetRow): string {
     return [textOf(payload, 'action'), textOf(payload, 'phase')].filter(Boolean).join(' · ');
   }
   return [textOf(payload, 'ruleType'), textOf(payload, 'severity')].filter(Boolean).join(' · ');
+}
+
+/**
+ * 已发布资源条目（GET /v2/publish/assets 行）→ 行。
+ * 发布版只含已发布资产（state 固定 published），内容随清单直接带回，
+ * payload 是 `{ payload, relations }` 包裹形态（contentOf 兼容解包）；
+ * includePayload=false 的引用行 payload 为 null，等价无详情（域走未分类）。
+ */
+export function toRowFromPublished(kind: OntologyAssetKind, asset: PublishedAssetVO): AssetRow {
+  return toRow(
+    kind,
+    {
+      assetId: asset.assetId,
+      entityType: asset.entityType,
+      state: 'published',
+      assetVersion: asset.assetVersion
+    },
+    // contentOf 以 detail.payload 为内容根：新接口的 payload（{ payload, relations } 包裹
+    // 或播种器裸属性包）正是内容根，套一层 { payload } 送入，null（引用行）等价无详情。
+    { payload: asset.payload ?? undefined }
+  );
+}
+
+/** collectPublishedAssets 选项：单页条数与最大页数（防失控大清单）。 */
+export interface CollectOptions {
+  /** 单页条数（/publish/assets 后端上限 100），默认 100。 */
+  pageSize?: number;
+  /** 最多取多少页，超出停止并置 truncated，默认 10。 */
+  maxPages?: number;
+}
+
+/** 分页累加结果：rows 全部条目、total 服务端总数、truncated 是否因页数上限截断。 */
+export interface CollectResult<T> {
+  rows: T[];
+  total: number;
+  truncated: boolean;
+}
+
+/**
+ * offset/limit 分页累加器（对齐 /publish/assets 的 offset 语义）：
+ * 逐页取数，直到取满 total / 出现空页 / 达到 maxPages 页。fetchPage 由调用方注入
+ * （组件里包 ontologyApi.listPublishedAssets），本函数不触网，流程可单测。
+ */
+export async function collectPublishedAssets<T>(
+  fetchPage: (offset: number, limit: number) => Promise<{ assets: T[]; total: number }>,
+  options: CollectOptions = {}
+): Promise<CollectResult<T>> {
+  const pageSize = options.pageSize ?? 100;
+  const maxPages = options.maxPages ?? 10;
+  const rows: T[] = [];
+  let total = 0;
+  for (let page = 0; page < maxPages; page += 1) {
+    const batch = await fetchPage(page * pageSize, pageSize);
+    total = batch.total;
+    const assets = batch.assets ?? [];
+    rows.push(...assets);
+    if (rows.length >= total || assets.length === 0) {
+      return { rows, total, truncated: false };
+    }
+  }
+  // 达到页数上限仍未取满：按截断处理，让页面给出显式提示。
+  return { rows, total, truncated: rows.length < total };
 }
