@@ -1,11 +1,25 @@
 import { afterEach, describe, expect, it } from "vitest"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { DOCS_SUBAGENTS } from "../docs-agent/doc-subagents"
 import { docsGuard } from "../docs-agent/state"
 import { getCodedAgent } from "../shared/registry"
 import { loadStateRecord, resetStateForTest } from "../shared/state-guard"
 import { runCodedAgent } from "../shared/runner"
+import { sha256 } from "../shared/lib/util"
 
 const sessionId = `docs-subagents-${Date.now()}`
+const docPath = "docs/sales/sales_开发需求.md"
+const docContent = "# sales 开发需求（mock 测试夹具）\n"
+const docHash = sha256(docContent)
+
+function tempDocWorkspace(): string {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "docs-flow-"))
+  fs.mkdirSync(path.dirname(path.join(workspace, docPath)), { recursive: true })
+  fs.writeFileSync(path.join(workspace, docPath), docContent)
+  return workspace
+}
 
 afterEach(() => {
   resetStateForTest(sessionId, docsGuard)
@@ -19,8 +33,8 @@ function decision(tool: string, input: Record<string, unknown>): string {
 }
 
 const writerOutput = {
-  artifactPath: "docs/sales/sales_开发需求.md",
-  docHash: "hash-1",
+  artifactPath: docPath,
+  docHash,
   domain: "sales",
   summary: "需求初稿",
 }
@@ -30,7 +44,7 @@ const reviewerOutput = {
   summary: "结构完整",
   issues: [],
   artifactPath: writerOutput.artifactPath,
-  docHash: writerOutput.docHash,
+  docHash,
   chapterCount: 9,
   metricCount: 1,
   cleaningRuleCount: 1,
@@ -42,7 +56,7 @@ const reviewerOutput = {
 
 const designerOutput = {
   artifactPath: writerOutput.artifactPath,
-  docHash: "hash-2",
+  docHash,
   designSummary: "ODS/DWD/DWS 分层",
   tables: [{ name: "dwd_orders", layer: "DWD", grain: "order_id", source: "ods_orders" }],
 }
@@ -52,7 +66,7 @@ const designReviewOutput = {
   summary: "设计与需求一致",
   issues: [],
   artifactPath: writerOutput.artifactPath,
-  docHash: "hash-2",
+  docHash,
 }
 
 /** 按调用序号依次返回父/子 agent 的决策；未知调用直接报错，避免测试假通过。 */
@@ -124,7 +138,7 @@ describe("docs-agent 四个子 agent", () => {
       () =>
         decision("docs-finalize", {
           ...writerOutput,
-          docHash: designerOutput.docHash,
+          docHash,
           chapterCount: 9,
           metricCount: 1,
           cleaningRuleCount: 1,
@@ -141,7 +155,7 @@ describe("docs-agent 四个子 agent", () => {
     const result = await runCodedAgent({
       agentId: "docs-agent",
       sessionId,
-      workspace: "/tmp",
+      workspace: tempDocWorkspace(),
       input: { requestText: "生成销售域需求文档", domain: "sales" },
       llm,
     })
@@ -149,10 +163,22 @@ describe("docs-agent 四个子 agent", () => {
     expect(result.status).toBe("completed")
     expect(result.output).toMatchObject({
       artifactPath: writerOutput.artifactPath,
-      docHash: "hash-2",
+      docHash,
       designSummary: designerOutput.designSummary,
     })
     expect(calls()).toBe(9)
+    expect(result.trace?.children.map((child) => child.agentId)).toEqual([
+      "req-writer",
+      "req-reviewer",
+      "data-designer",
+      "design-reviewer",
+    ])
+    expect(result.trace?.treeUsage.llmCalls).toBe(9)
+    expect(result.trace?.decisions.map((step) => step.childRunId).filter(Boolean)).toHaveLength(4)
+    // 第二次派发（req-reviewer）应自动带上第一次 req-writer 的结论；
+    // 这里记录的是实际 select 结果，不是仅凭台账推测。
+    expect(result.trace?.decisions[1].history).toMatchObject({ candidates: 1, selected: 1, targets: ["req-writer"] })
+    expect(result.trace?.decisions[1].history?.renderedChars).toBeGreaterThan(0)
     expect(result.events.filter((event) => event.type === "subagent.started").map((event) => event.data.agentId)).toEqual([
       "req-writer",
       "req-reviewer",
@@ -178,7 +204,7 @@ describe("docs-agent 四个子 agent", () => {
       () => decision("docs-dispatch", { agentId: "req-reviewer" }),
       () => decision("req-reviewer-finalize", failedReview),
       () => decision("docs-dispatch", { agentId: "req-writer", instruction: "按 issues 修复" }),
-      () => decision("req-writer-finalize", { ...writerOutput, docHash: "hash-1b" }),
+      () => decision("req-writer-finalize", { ...writerOutput, summary: "修复稿（未改文件，hash 不变）" }),
       () => decision("docs-dispatch", { agentId: "req-reviewer" }),
       () => decision("req-reviewer-finalize", failedReview),
     ])
@@ -186,7 +212,7 @@ describe("docs-agent 四个子 agent", () => {
     const result = await runCodedAgent({
       agentId: "docs-agent",
       sessionId,
-      workspace: "/tmp",
+      workspace: tempDocWorkspace(),
       input: { requestText: "生成销售域需求文档" },
       llm,
     })

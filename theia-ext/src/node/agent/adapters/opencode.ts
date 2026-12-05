@@ -32,7 +32,7 @@ import { SidecarSupervisor as DefaultSupervisor } from '../supervisor.js';
 import type { TranscriptStore } from '../store.js';
 import { createOpencodeSpec, opencodeBaseUrl, OPENCODE_ENGINE_ID } from '../engines/opencode-spec.js';
 import { forgetOpencodePassword, getOpencodeAuthHeader, getOpencodeClient, getOpencodePassword } from '../engines/opencode-connection.js';
-import { CodeAgentHost } from '../code-agent-host.js';
+import { CodeAgentHost, type HiddenLlmCompletion, type HiddenLlmUsage } from '../code-agent-host.js';
 
 const CODE_AGENT_IDS = ['docs-agent', 'code-agent', 'onto-agent', 'task-agent', 'data-agent'];
 
@@ -98,6 +98,51 @@ function normalizeToolStatus(status: unknown): 'pending' | 'running' | 'complete
       // streaming / 未开始执行
       return 'pending';
   }
+}
+
+function numberValue(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+/**
+ * 汇总一次隐藏会话中的 assistant 消息。runner 每步新建会话，所以这里的
+ * input/output/cache 可以准确归属到该次决策（包括 opencode 内部多次模型往返）。
+ */
+function summarizeHiddenUsage(messages: Array<{ info: any }>): HiddenLlmUsage | undefined {
+  const withTokens = messages.filter(message => message.info?.tokens);
+  if (!withTokens.length) return undefined;
+  const total: HiddenLlmUsage = {
+    input: 0,
+    output: 0,
+    reasoning: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    total: 0,
+    cost: 0,
+    messages: withTokens.length,
+    messageIds: []
+  };
+  for (const { info } of withTokens) {
+    const tokens = info.tokens ?? {};
+    const input = numberValue(tokens.input);
+    const output = numberValue(tokens.output);
+    const reasoning = numberValue(tokens.reasoning);
+    const cacheRead = numberValue(tokens.cache?.read);
+    const cacheWrite = numberValue(tokens.cache?.write);
+    total.input += input;
+    total.output += output;
+    total.reasoning += reasoning;
+    total.cacheRead += cacheRead;
+    total.cacheWrite += cacheWrite;
+    total.total += numberValue(tokens.total) || input + output + reasoning + cacheRead + cacheWrite;
+    total.cost += numberValue(info.cost);
+    if (info.id) total.messageIds!.push(String(info.id));
+    if (!total.modelId && info.model?.id) {
+      total.modelId = String(info.model.id);
+      total.providerId = String(info.model.providerID ?? info.model.provider ?? '') || null;
+    }
+  }
+  return total;
 }
 
 function mapTokens(tokens: any): AgentMessage['tokens'] | undefined {
@@ -335,6 +380,15 @@ export class OpencodeAdapter implements AgentEngine {
     const current = this.status();
     this.emit({ type: 'engine.status', status: current });
     return current;
+  }
+
+  /** 登录/刷新令牌后由 service 在每轮 prompt 前同步；只保存在内存。 */
+  updateBackendContext(backend: { host?: string; authToken?: string }): void {
+    if (!this.config) return;
+    this.config = {
+      ...this.config,
+      backend: { ...(this.config.backend ?? {}), ...backend }
+    };
   }
 
   async stop(): Promise<void> {
@@ -653,7 +707,13 @@ export class OpencodeAdapter implements AgentEngine {
         agentId: input.agent,
         input: input.input ?? defaultCodeAgentInput(input.agent, input.text),
         text: input.text,
-        model
+        model,
+        backend: this.config?.backend,
+        identity: input.identity ?? this.config?.identity,
+        noResume: input.noResume,
+        tombstonedSessionIds: input.input && Array.isArray(input.input.tombstonedSessionIds)
+          ? input.input.tombstonedSessionIds.map(String)
+          : undefined
       });
     }
     const engineId = this.engineSessionId(session);
@@ -743,7 +803,7 @@ export class OpencodeAdapter implements AgentEngine {
     return id;
   }
 
-  private async promptHidden(engineSessionId: string, prompt: string, signal?: AbortSignal): Promise<string> {
+  private async promptHidden(engineSessionId: string, prompt: string, signal?: AbortSignal): Promise<HiddenLlmCompletion> {
     await this.request('POST', `/api/session/${encodeURIComponent(engineSessionId)}/prompt`, { text: prompt }, undefined, signal);
     await this.requestWithTimeout(
       'POST',
@@ -754,25 +814,37 @@ export class OpencodeAdapter implements AgentEngine {
       'GET',
       `/api/session/${encodeURIComponent(engineSessionId)}/message`,
       undefined,
-      { limit: 20, order: 'asc' }
+      { limit: 100, order: 'asc' }
     );
     const list = Array.isArray(response?.data) ? response.data : Array.isArray(response) ? response : [];
-    for (let index = list.length - 1; index >= 0; index -= 1) {
-      const item = list[index];
+    const assistantMessages: any[] = [];
+    for (const item of list) {
       const info = item?.info ?? item;
-      if (String(info?.role ?? item?.role ?? '') !== 'assistant') {
-        continue;
-      }
-      const parts = Array.isArray(item?.parts) ? item.parts : Array.isArray(info?.parts) ? info.parts : [];
+      if (String(info?.role ?? item?.role ?? info?.type ?? '') !== 'assistant') continue;
+      // 2.4.3 的 message.list 返回扁平消息：文本/推理在 info.content；
+      // 旧版与部分端点则返回 { info, parts }。两种形态都必须兼容，
+      // 否则会把真实模型回复误读为空字符串，导致 runner 连续 JSON 解析失败。
+      const parts = Array.isArray(item?.parts)
+        ? item.parts
+        : Array.isArray(info?.parts)
+          ? info.parts
+          : Array.isArray(info?.content)
+            ? info.content
+            : [];
       const text = parts
         .filter((part: any) => part?.type === 'text')
         .map((part: any) => String(part.text ?? ''))
         .join('');
-      if (text.trim()) {
-        return text;
+      assistantMessages.push({ info, text });
+    }
+    // 每次 runner 决策使用全新隐藏会话，因此全部 assistant 消息都归属于这一次 LLM 调用。
+    const usage = summarizeHiddenUsage(assistantMessages);
+    for (let index = assistantMessages.length - 1; index >= 0; index -= 1) {
+      if (assistantMessages[index].text.trim()) {
+        return { text: assistantMessages[index].text, ...(usage ? { usage } : {}) };
       }
     }
-    return '';
+    return { text: '', ...(usage ? { usage } : {}) };
   }
 
   private async deleteHiddenSession(engineSessionId: string): Promise<void> {
@@ -805,6 +877,11 @@ export class OpencodeAdapter implements AgentEngine {
     current.updatedAt = Date.now();
     this.store.upsertSession(current);
     this.emit({ type: 'session.status', sessionId: session.id, status });
+  }
+
+  /** 删除会话时同步清理 agentkit 状态/台账/brief；bundle 未加载则无操作。 */
+  deleteCodeAgentSessionData(sessionId: string): void {
+    this.codeAgentHost.deleteSessionData(sessionId);
   }
 
   async interrupt(sessionId: string): Promise<void> {

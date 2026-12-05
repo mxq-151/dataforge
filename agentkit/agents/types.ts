@@ -149,6 +149,8 @@ export interface ToolContext {
   backend: unknown
   /** 本轮 run 的原始输入；工具可用它读取调用方交接的上下文（如 expectedTables）。 */
   input?: unknown
+  /** guard 已加载的当前 facts（只读快照）。 */
+  guardFacts?: Record<string, unknown>
   signal?: AbortSignal
   publishVersion?: number
 }

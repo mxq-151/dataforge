@@ -16,9 +16,13 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import crypto from "node:crypto"
 import type { LegacyToolDefinition, ToolContext } from "./lib/opencode"
 import { toolFail } from "./lib/http"
 import type { StateDefinition } from "../types"
+import { deleteAgentState, loadAgentState, saveAgentState } from "./agentkit-store"
+import { classifyToolResult, type ClassifyOptions } from "./tool-result"
+import { isWriteToolName, recognizeIntent, requestsValidationOnly } from "./intent"
 
 /** 工具结果解析后的形态；字符串结果会先 JSON.parse。 */
 export type ParsedToolResult = Record<string, unknown>
@@ -50,7 +54,12 @@ export interface GuardConfig {
    */
   observe?: Record<
     string,
-    (result: ParsedToolResult, input: unknown, facts: Record<string, unknown>) => Record<string, unknown> | undefined
+    (
+      result: ParsedToolResult,
+      input: unknown,
+      facts: Record<string, unknown>,
+      context: ObserveContext,
+    ) => Record<string, unknown> | undefined
   >
   /** 允许调用 finalize 的阶段（通常只有 finalStage）。 */
   finalizeStages?: string[]
@@ -61,6 +70,49 @@ export interface GuardConfig {
    * 用于把「某阶段只能调用某类子 agent」也变成硬约束。
    */
   dispatchTargets?: Record<string, string[]>
+  /**
+   * 进入阶段/调用 finalize 前必须存在的 facts 键；值为断言函数时还要满足条件。
+   * 缺失时返回 E_STATE_FACTS，不执行工具。
+   */
+  requireFacts?: Record<
+    string,
+    | string[]
+    | ((facts: Record<string, unknown>, context: StageReadyContext) => boolean | string[])
+  >
+  /**
+   * 工具成功后使哪些 facts 失效（通常是旧审查回执/通过结论）。
+   * 支持按当前阶段或目标阶段声明；返回需要删除/置空的键。
+   */
+  invalidates?: Record<string, string[] | ((result: ParsedToolResult, input: unknown) => string[])>
+  /** finalize 前必须匹配的产物 hash facts 键（如 docHash/planHash/scopeHash）。 */
+  finalizeHashFacts?: string[]
+  /**
+   * finalize 证据失效后的业务回退策略；由各 agent 自己声明，共享 runner 只执行。
+   * 返回 null 表示仅拒绝 finalize、不改变阶段。
+   */
+  recoverFinalize?: (
+    facts: Record<string, unknown>,
+    missing: string[],
+    context: StageReadyContext,
+  ) => { stage: string; clear?: string[]; patch?: Record<string, unknown> } | null
+  /** 无法确认历史审查预算时的保守处理；缺省对已阻断任务要求显式重试。 */
+  budgetPolicy?: { failClosedWhenUnknown?: boolean }
+  /** 该 agent 需要持久化的审查预算及稳定周期键；未配置时不自动创建。 */
+  reviewBudget?: {
+    gates: string[]
+    cycleKey: (gate: string, facts: Record<string, unknown>, objectiveKey?: string) => string
+    verdictScopeHash?: (facts: Record<string, unknown>) => string
+  }
+  /** 产物失效后最早可安全重定基的阶段；返回 null 表示无法确定。 */
+  recoveryStage?: (
+    facts: Record<string, unknown>,
+    knownStages: Set<string>,
+    context: StageReadyContext,
+  ) => string | null
+  /** 检查类工具：业务 ok=false 仍作为 verdict=failed 交给 observe/advance。 */
+  checkTools?: string[]
+  /** 进入 brief/预算快照的审查闸门；与 requireFacts 的阶段键分开。 */
+  reviewGates?: string[]
 }
 
 interface StateRecord {
@@ -70,23 +122,49 @@ interface StateRecord {
   facts?: Record<string, unknown>
 }
 
-const STATE_ROOT = path.join(os.homedir(), ".dataforge", "code-agents", "state")
+function stateRoot(): string {
+  const home = process.env.DATAFORGE_HOME?.trim() || path.join(os.homedir(), ".dataforge")
+  return path.join(home, "code-agents", "state")
+}
 
 function stateFile(sessionId: string, agentId: string): string {
   const safe = (value: string) => value.replace(/[^A-Za-z0-9_.-]/g, "_")
-  return path.join(STATE_ROOT, `${safe(sessionId)}.${safe(agentId)}.json`)
+  return path.join(stateRoot(), `${safe(sessionId)}.${safe(agentId)}.json`)
 }
 
 function readRecord(sessionId: string, config: GuardConfig): StateRecord | null {
+  const dbRow = loadAgentState(sessionId, config.agentId)
+  if (dbRow !== undefined) {
+    return dbRow ? { agent: config.agentId, state: dbRow.state, facts: dbRow.facts, updatedAt: dbRow.updatedAt } : null
+  }
+  let raw: string
   try {
-    const parsed = JSON.parse(fs.readFileSync(stateFile(sessionId, config.agentId), "utf8")) as StateRecord
+    raw = fs.readFileSync(stateFile(sessionId, config.agentId), "utf8")
+  } catch {
+    // DB 不可用且没有降级文件：只能按首次运行处理。
+    return null
+  }
+  try {
+    const parsed = JSON.parse(raw) as StateRecord
     if (parsed?.agent === config.agentId && typeof parsed.state === "string" && parsed.state) {
       return parsed
     }
   } catch {
-    // 首次调用没有状态文件。
+    // 文件存在但损坏：不能把它当成“无状态”而重置回 initial。
+    throw new Error(`E_STATE_CORRUPT: 状态文件无法解析：${stateFile(sessionId, config.agentId)}`)
   }
-  return null
+  throw new Error(`E_STATE_CORRUPT: 状态文件 agent/state 不合法：${stateFile(sessionId, config.agentId)}`)
+}
+
+/** 当前 GuardConfig 认识的阶段；done 是所有 agent 的终态，单独处理。 */
+export function isKnownStage(config: GuardConfig, stage: string): boolean {
+  return stage === "done" || stage === config.initial || stage === config.finalStage ||
+    (config.blockedStages ?? []).includes(stage) || Object.prototype.hasOwnProperty.call(config.allowed, stage)
+}
+
+/** done/blocked 之外的未知阶段一律视为损坏，禁止继续执行。 */
+export function assertKnownStage(config: GuardConfig, stage: string): string[] {
+  return isKnownStage(config, stage) ? [] : [`state:unknown:${stage}`]
 }
 
 export interface RunStateRecord {
@@ -106,6 +184,7 @@ export function loadState(sessionId: string, config: GuardConfig): string {
 }
 
 function writeRecord(sessionId: string, config: GuardConfig, state: string, facts: Record<string, unknown>): void {
+  if (saveAgentState(sessionId, config.agentId, state, facts)) return
   const file = stateFile(sessionId, config.agentId)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${process.pid}.tmp`
@@ -123,6 +202,16 @@ function writeRecord(sessionId: string, config: GuardConfig, state: string, fact
 /** 兼容入口：只写阶段名（保留已有事实）。 */
 export function saveState(sessionId: string, config: GuardConfig, state: string): void {
   writeRecord(sessionId, config, state, loadStateRecord(sessionId, config).facts)
+}
+
+/** 恢复/意图控制面使用：整体替换阶段与 facts（调用方负责合并旧值）。 */
+export function replaceStageState(
+  sessionId: string,
+  config: GuardConfig,
+  state: string,
+  facts: Record<string, unknown>,
+): void {
+  writeRecord(sessionId, config, state, facts)
 }
 
 /** finalize 通过 runner 的输出契约校验后，才把状态置为 done。 */
@@ -152,10 +241,103 @@ function parseToolResult(result: unknown): ParsedToolResult | undefined {
   return undefined
 }
 
-function succeeded(result: unknown): boolean {
-  const parsed = parseToolResult(result)
-  if (parsed) return parsed.ok !== false
-  return true
+function classificationFor(config: GuardConfig, toolName: string, result: unknown) {
+  const options: ClassifyOptions = {
+    check: config.checkTools?.includes(toolName),
+    producesVerdict: config.checkTools?.includes(toolName),
+  }
+  return classifyToolResult(result, options)
+}
+
+function missingFacts(
+  config: GuardConfig,
+  stage: string,
+  facts: Record<string, unknown>,
+  context: StageReadyContext,
+): string[] {
+  const requirement = config.requireFacts?.[stage]
+  if (!requirement) return []
+  if (typeof requirement === "function") {
+    const result = requirement(facts, context)
+    if (result === true) return []
+    if (Array.isArray(result)) return result
+    return result ? [] : [`${stage}:required`]
+  }
+  return requirement.filter((key) => {
+    const value = facts[key]
+    return value === undefined || value === null || value === false || value === "" ||
+      (Array.isArray(value) && value.length === 0)
+  })
+}
+
+function applyInvalidations(
+  config: GuardConfig,
+  toolName: string,
+  result: ParsedToolResult,
+  input: unknown,
+  facts: Record<string, unknown>,
+): void {
+  const rule = config.invalidates?.[toolName]
+  if (!rule) return
+  const keys = typeof rule === "function" ? rule(result, input) : rule
+  for (const key of keys) delete facts[key]
+}
+
+/** finalize 前的产物指纹校验：facts 里记录的 hash 必须与工作区当前文件一致。 */
+export interface StageReadyContext {
+  sessionId?: string
+  workspace?: string
+  directory?: string
+}
+
+export type ObserveContext = StageReadyContext
+
+function staleHashFacts(facts: Record<string, unknown>, keys: string[], workspace?: string): string[] {
+  if (!workspace) return []
+  const stale: string[] = []
+  const normalize = (hash: string): string => (hash.startsWith("sha256:") ? hash.slice(7) : hash)
+  const fileFor = (key: string): string | undefined => {
+    if (key === "docHash") {
+      return typeof facts.docPath === "string" ? facts.docPath : typeof facts.artifactPath === "string" ? facts.artifactPath : undefined
+    }
+    if (key === "planHash") {
+      return typeof facts.planPath === "string" ? facts.planPath : undefined
+    }
+    return undefined
+  }
+  for (const key of keys) {
+    const expected = facts[key]
+    const file = fileFor(key)
+    if (typeof expected !== "string" || !expected || !file) continue
+    try {
+      const absolute = path.resolve(workspace, file)
+      const actual = crypto.createHash("sha256").update(fs.readFileSync(absolute)).digest("hex")
+      if (normalize(expected) !== actual) stale.push(`${key}:stale`)
+    } catch {
+      stale.push(`${key}:unreadable`)
+    }
+  }
+  return stale
+}
+
+/** 供 runner/finalize 调用的统一前置校验。 */
+export function assertStageReady(
+  config: GuardConfig,
+  stage: string,
+  facts: Record<string, unknown>,
+  finalize = false,
+  workspace?: string,
+  context: StageReadyContext = {},
+): string[] {
+  const readyContext: StageReadyContext = { workspace, directory: workspace, ...context }
+  const missing = missingFacts(config, stage, facts, readyContext)
+  if (finalize) {
+    for (const key of config.finalizeHashFacts ?? []) {
+      if (facts[key] === undefined || facts[key] === null || facts[key] === "") missing.push(key)
+    }
+    missing.push(...staleHashFacts(facts, config.finalizeHashFacts ?? [], workspace))
+  }
+  return [...new Set(missing)]
 }
 
 export function guardTool(config: GuardConfig, toolName: string, def: LegacyToolDefinition): LegacyToolDefinition {
@@ -163,10 +345,38 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
     ...def,
     async execute(input: unknown, context: ToolContext) {
       const sessionId = context.sessionID || "unknown"
-      const { state: current, facts } = loadStateRecord(sessionId, config)
+      let current: string
+      let facts: Record<string, unknown>
+      try {
+        const record = loadStateRecord(sessionId, config)
+        current = record.state
+        facts = record.facts
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        return toolFail("E_STATE_CORRUPT", `状态无法读取，已拒绝执行：${message}`, { current: "unknown" })
+      }
       const allowed = config.allowed[current]
       const isFinalize = toolName === config.finalizeTool
       const finalizeStages = config.finalizeStages ?? [config.finalStage]
+
+      if (current === "done") {
+        return toolFail("E_STATE_TOOL", "当前会话已完成；如需修改请新建任务并说明调整范围", { current })
+      }
+      if (!isKnownStage(config, current)) {
+        return toolFail("E_STATE_CORRUPT", `未知阶段 ${current}，已拒绝继续执行；请恢复有效状态或新建会话`, {
+          current,
+        })
+      }
+
+      // validate_only / explain 是独立运行模式：写工具（含 dispatch/finalize）
+      // 一律拒绝，且拒绝发生在状态推进之前，不产生任何业务 facts 变化。
+      const recognizedIntent = recognizeIntent(config.agentId, context.input, facts).intent
+      if ((requestsValidationOnly(context.input) || recognizedIntent === "explain") && isWriteToolName(toolName)) {
+        return toolFail("E_READONLY_INTENT", `当前意图只允许只读加载/检查，不能调用 ${toolName}`, {
+          current,
+          intent: recognizedIntent,
+        })
+      }
 
       if (isFinalize && !finalizeStages.includes(current)) {
         return toolFail("E_STATE_TOOL", `阶段 ${current} 不允许调用 ${toolName}`, {
@@ -174,23 +384,42 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
           current,
         })
       }
-      if (!isFinalize && allowed && !allowed.includes(toolName)) {
-        return toolFail("E_STATE_TOOL", `阶段 ${current} 不允许调用 ${toolName}`, {
-          expected: allowed,
+      if (!isFinalize) {
+        // 未在 allowed 中声明的阶段默认拒绝，不能“缺省不限制”。
+        if (!allowed || !allowed.includes(toolName)) {
+          return toolFail("E_STATE_TOOL", `阶段 ${current} 不允许调用 ${toolName}`, {
+            expected: allowed ?? [],
+            current,
+          })
+        }
+      }
+      const missing = assertStageReady(config, current, facts, isFinalize, context.directory ?? context.worktree, { sessionId })
+      if (missing.length > 0) {
+        return toolFail("E_STATE_FACTS", `阶段 ${current} 缺少必需的产物/审查证据`, {
+          missing,
           current,
         })
       }
 
-      const result = await def.execute(input, context)
-      if (!succeeded(result)) {
+      const result = await def.execute(input, { ...context, guardFacts: facts })
+      const classification = classificationFor(config, toolName, result)
+      if (classification.execution === "failed") {
         return result
       }
 
-      const parsed = parseToolResult(result) ?? {}
+      const parsed = parseToolResult(result) ?? {
+        ...classification.raw,
+        ...(classification.verdict ? { verdict: classification.verdict } : {}),
+      }
       const nextFacts = { ...facts }
+      applyInvalidations(config, toolName, parsed, input, nextFacts)
       const observe = config.observe?.[toolName]
       if (observe) {
-        const patch = observe(parsed, input, nextFacts)
+        const patch = observe(parsed, input, nextFacts, {
+          sessionId,
+          workspace: context.directory ?? context.worktree,
+          directory: context.directory ?? context.worktree,
+        })
         if (patch) Object.assign(nextFacts, patch)
       }
 
@@ -253,9 +482,28 @@ export function statesOfGuard(guard: GuardConfig): Record<string, StateDefinitio
 
 export function resetStateForTest(sessionId: string, config: GuardConfig): void {
   try {
+    deleteAgentState(sessionId, config.agentId)
     fs.rmSync(stateFile(sessionId, config.agentId), { force: true })
   } catch {
     // ignore
+  }
+}
+
+/** 删除会话时清理 JSON 降级状态（含子 agent 的下划线转义文件名）。 */
+export function deleteSessionStateFiles(sessionId: string): void {
+  const safe = (value: string) => value.replace(/[^A-Za-z0-9_.-]/g, "_")
+  const escaped = safe(sessionId)
+  const exactPrefix = `${escaped}.`
+  const childPrefix = `${escaped}_`
+  const root = stateRoot()
+  try {
+    for (const file of fs.readdirSync(root)) {
+      if ((file.startsWith(exactPrefix) || file.startsWith(childPrefix)) && file.endsWith(".json")) {
+        fs.rmSync(path.join(root, file), { force: true })
+      }
+    }
+  } catch {
+    // 目录不存在/不可读时无需阻断会话删除。
   }
 }
 
@@ -271,13 +519,24 @@ export function applyDispatch(
   config: GuardConfig,
   input: { agentId: string; instruction?: unknown },
   outcome: Record<string, unknown>,
+  context: StageReadyContext = {},
 ): string {
   const { state: current, facts } = loadStateRecord(sessionId, config)
+  if (current === "done" || !isKnownStage(config, current)) return current
   const nextFacts = { ...facts, lastDispatch: input.agentId }
   const dispatchTool = dispatchToolName(config.agentId)
+  const invalidation = config.invalidates?.[dispatchTool]
+  if (invalidation) {
+    const keys = typeof invalidation === "function" ? invalidation(outcome, input) : invalidation
+    for (const key of keys) delete nextFacts[key]
+  }
   const observe = config.observe?.[dispatchTool]
   if (observe) {
-    const patch = observe(outcome, input, nextFacts)
+    const patch = observe(outcome, input, nextFacts, {
+      sessionId,
+      workspace: context.workspace,
+      directory: context.workspace ?? context.directory,
+    })
     if (patch) Object.assign(nextFacts, patch)
   }
   const next = config.advance[dispatchTool]

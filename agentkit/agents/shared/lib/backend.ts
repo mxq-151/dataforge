@@ -71,29 +71,31 @@ const SECRET_KEYS = new Set([
   "baselineVersion",
   "instanceVersion",
   "semanticViewVersion",
-  "authToken",
-  "authorization",
-  "apiKey",
-  "password",
-  "connectionString",
-  "jdbcUrl",
 ])
 
-/** 递归移除版本号与凭据；字符串里的 token 样式也做替换。 */
-export function sanitizeForLlm(value: unknown): unknown {
-  if (typeof value === "string") {
-    return value
-      .replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-***")
-      .replace(/Bearer\s+[A-Za-z0-9._-]{8,}/gi, "Bearer ***")
-  }
+const SENSITIVE_KEY = /(?:^|[_-])(?:token|secret|password|passwd|authorization|credential|credentials|api[_-]?key|access[_-]?key|private[_-]?key|connection[_-]?string|jdbc[_-]?url)(?:$|[_-])/i
+
+function redactSecretsInText(input: string): string {
+  return input
+    .replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-***")
+    .replace(/Bearer\s+[A-Za-z0-9._-]{8,}/gi, "Bearer ***")
+    .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1***:***@")
+    .replace(/\b(?:jdbc|mongodb(?:\+srv)?|mysql|postgres(?:ql)?|redis|amqp):\/\/[^\s"'\\]+/gi, "[connection-redacted]")
+    .replace(/\b((?:password|passwd|secret|token|api[_-]?key|access[_-]?key)\s*[=:]\s*)([^\s,;"'}]+)/gi, "$1***")
+}
+
+/** 递归移除版本号与凭据；字符串里的 token/连接串样式也做替换。 */
+export function sanitizeForLlm(value: unknown, key?: string): unknown {
+  if (key && SENSITIVE_KEY.test(key)) return "[redacted]"
+  if (typeof value === "string") return redactSecretsInText(value)
   if (Array.isArray(value)) {
-    return value.map(sanitizeForLlm)
+    return value.map((item) => sanitizeForLlm(item))
   }
   if (value && typeof value === "object") {
     const out: Record<string, unknown> = {}
     for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
       if (SECRET_KEYS.has(key)) continue
-      out[key] = sanitizeForLlm(item)
+      out[key] = sanitizeForLlm(item, key)
     }
     return out
   }

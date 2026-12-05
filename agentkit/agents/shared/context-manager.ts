@@ -15,6 +15,7 @@ import {
   renderSubagentHistory,
   type SubagentRunRecord,
 } from "./subagent-context"
+import type { ContextBudget, ContextBundle } from "./context-bundle"
 
 /** distill 入参：一次刚结束的派发。 */
 export interface DistillInput {
@@ -43,6 +44,37 @@ export interface BuildSubInputParams {
   facts: Record<string, unknown>
 }
 
+export interface MainContextInput {
+  /** 当前阶段；initialState 时也会调用。 */
+  state: string
+  /** state-guard 累积事实（已按工具 observe 更新）。 */
+  facts: Record<string, unknown>
+  /** run 原始输入，用于提取显式文档/需求/表范围。 */
+  input: unknown
+  /** 工作区，供需要读取快照的策略使用；共享层不做 IO。 */
+  workspace?: string
+}
+
+/**
+ * 主 agent 上下文策略。
+ *
+ * 与 buildInput（子 agent 即时输入）不同：这里决定主 agent 每一轮在 facts
+ * 之外还应该看到哪些阶段产物。返回值由 runner 交给共享 buildContextBundle
+ * 统一裁剪和记录清单。
+ */
+export interface MainContextStrategy {
+  /** run 首步上下文；缺省时使用 buildStageContext。 */
+  buildInitialContext?(input: MainContextInput): ContextBundle
+  /** 每次状态决策的阶段上下文；input.state 为当前阶段。 */
+  buildStageContext(input: MainContextInput): ContextBundle
+  budget?: Partial<ContextBudget>
+  /**
+   * 已由阶段上下文承载的大 facts 键；runner 的通用 facts 区不再重复注入。
+   * 只列大字段，路径/hash/计数等小事实仍保留，便于状态机定位。
+   */
+  omitFactKeys?: string[]
+}
+
 export interface SubagentContextManager {
   /** 管理器所属父 agent ID；默认管理器为 "*"。 */
   id: string
@@ -58,6 +90,8 @@ export interface SubagentContextManager {
   render(records: readonly SubagentRunRecord[]): string
   /** 即时派发输入构造。 */
   buildInput(params: BuildSubInputParams): Record<string, unknown>
+  /** 可选：主 agent 初始/阶段上下文选择；不实现时 runner 使用通用 facts 摘要。 */
+  main?: MainContextStrategy
 }
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {

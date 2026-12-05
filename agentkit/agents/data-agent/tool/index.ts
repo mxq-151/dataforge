@@ -32,6 +32,22 @@ export const queryTargetsTool: ToolDefinition<{ datasourceId?: number }, Record<
   },
 }
 
+export const semanticContextTool: ToolDefinition<
+  { termCodes?: string[]; tableAssetIds?: string[] },
+  Record<string, unknown>
+> = {
+  name: "data-semantic-context",
+  description: "读取术语/目标表的语义上下文（已建模关系、口径、敏感列）。",
+  inputSchema: z.object({
+    termCodes: z.array(z.string()).optional(),
+    tableAssetIds: z.array(z.string()).optional(),
+  }),
+  outputSchema: z.any(),
+  async execute() {
+    return toolFail("E_SEMANTIC_CONTEXT_OFFLINE", OFFLINE)
+  },
+}
+
 export const validateSqlTool: ToolDefinition<{ datasourceId: number; sql: string }, unknown> = {
   name: "data-validate-sql",
   description: "静态校验只读 SQL（不执行）。valid=false 时工具返回失败，必须先修正 SQL。",

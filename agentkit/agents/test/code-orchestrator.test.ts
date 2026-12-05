@@ -7,6 +7,7 @@ import { codeGuard } from "../code-agent/state"
 import { getCodedAgent } from "../shared/registry"
 import { runCodedAgent } from "../shared/runner"
 import { resetStateForTest } from "../shared/state-guard"
+import { sha256 } from "../shared/lib/util"
 
 const sessionId = `code-orch-${Date.now()}`
 
@@ -53,7 +54,16 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "code-orch-"))
     fs.mkdirSync(path.join(workspace, "docs/sales"), { recursive: true })
     const docPath = "docs/sales/sales_开发需求.md"
-    fs.writeFileSync(path.join(workspace, docPath), "## 5. 指标定义\n指标编码：M001\n指标名称：销售额")
+    const docContent = "## 5. 指标定义\n指标编码：M001\n指标名称：销售额"
+    fs.writeFileSync(path.join(workspace, docPath), docContent)
+    const docHash = sha256(docContent)
+    // 产出作业文件时 reviewPlan 会强制要求 code-plan-validate；
+    // 夹具按 harness 契约提供执行计划报告，避免把“缺少报告”误当成检查通过。
+    fs.mkdirSync(path.join(workspace, "plans"), { recursive: true })
+    fs.writeFileSync(
+      path.join(workspace, "plans/plan-report.json"),
+      JSON.stringify({ tables: ["dwd_orders"], joins: [], outputs: [] }),
+    )
 
     const prompts: string[] = []
     const sqlHeader = "-- @datasource: sales.orders\n-- @engine: spark\n-- @upstream: ods_sync_daily\n-- @params: dt=业务日期"
@@ -93,15 +103,17 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
         case 10:
           return decision("job-developer-finalize", {
             files: [{ path: "python/ods/job.py", hash: "h2", bytes: 32 }],
-            planReport: false,
+            planReport: true,
             summary: "作业骨架完成",
           })
         case 11:
           return decision("code-check", { files: [{ path: "sqls/dwd/dwd_orders.sql" }, { path: "python/ods/job.py" }] })
         case 12:
+          return decision("code-plan-validate", {})
+        case 13:
           return decision("code-finalize", {
             docPath,
-            docHash: "dochash",
+            docHash,
             domain: "sales",
             plan: { tables: ["dwd_orders"], metrics: ["M001"], steps: ["实现 dwd_orders 日汇总"] },
             files: [
@@ -135,10 +147,20 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
     expect(sqlPrompt).toContain("M001")
     expect(sqlPrompt).toContain("sql-developer")
 
-    // 编排器 review 阶段的事实里有汇总 files
-    const reviewPrompt = prompts[12]
+    // 编排器 review 阶段的事实里有汇总 files（第 12 步为首次 code-check）
+    const reviewPrompt = prompts[11]
     expect(reviewPrompt).toContain("sqls/dwd/dwd_orders.sql")
     expect(reviewPrompt).toContain("python/ods/job.py")
-    expect(prompts.length).toBe(13)
+    expect(reviewPrompt).toContain("## 阶段上下文")
+    const reviewSteps = result.trace?.decisions.filter((step) => step.stateBefore === "review") ?? []
+    expect(reviewSteps.length).toBeGreaterThan(0)
+    expect(reviewSteps[0]?.contextManifest?.strategy).toBe("code-agent")
+    expect(reviewSteps[0]?.contextManifest?.sections.map((section) => section.key)).toEqual(
+      expect.arrayContaining(["code.plan", "code.files"]),
+    )
+    // 第一次 review 尚未执行检查，不能伪造 last-check 回执。
+    expect(reviewSteps[0]?.contextManifest?.sections.some((section) => section.key === "code.last-check")).toBe(false)
+    expect(reviewSteps[0]?.promptSections.stageContext).toBeGreaterThan(0)
+    expect(prompts.length).toBe(14)
   })
 })

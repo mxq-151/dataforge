@@ -1,44 +1,227 @@
 /**
- * onto-agent 的四个建模工具（直接调用 onto-agent/lib 的确定性实现）。
+ * onto-agent 的建模工具（直接调用 onto-agent/lib 的确定性实现）。
+ *
+ * 读面能力（设计稿 §7.3）：
+ * - onto-load-existing：已发布本体 + 当前草稿；
+ * - onto-search-resources：资源检索，用于复用；
+ * - onto-infer：只读推理；
+ * - onto-check-model：服务端权威校验 + 本地确定性兜底。
+ *
+ * 建模工具链（§8.4）：
+ * - onto-stage-plan → onto-stage-context → onto-merge-model，按 unit 顺序推进；
+ * - 完整 ModelSpec 只存会话态，工具之间传 modelRef/modelHash/counts。
  */
 import { z } from "zod"
-import type { ToolDefinition } from "../../types"
+import type { ToolContext, ToolDefinition } from "../../types"
 import { resolveDdlContext } from "../lib/context-source"
 import { MODELING_STAGES, STAGE_LABELS, planStage, type ModelingStage } from "../lib/stages"
 import { buildStageContext } from "../lib/stage-context"
 import { mergeModelSpec } from "../lib/merge"
-import { checkModelSpec } from "../lib/validate"
-import { emptyModelSpec, normalizeModelSpec, type ModelSpec } from "../lib/model-spec"
+import { checkModelSpec, type ModelIssue } from "../lib/validate"
+import { normalizeModelSpec, type ModelSpec } from "../lib/model-spec"
+import {
+  getPlan,
+  loadOntoSession,
+  markUnitMerged,
+  modelCounts,
+  modelHashOf,
+  nextStageAfter,
+  saveOntoSession,
+  setPlan,
+  updateOntoSession,
+} from "../lib/model-store"
+import { inferExisting, loadExistingOntology, searchExistingResources, validateModelOnServer } from "../lib/existing"
 
 const stageSchema = z.enum(["entities", "attributes", "relations"])
+const MODEL_REF = "session"
 
 const ddlSource = {
   ddlDigest: z.string().optional().describe("建模会话的 DDL 指纹；工具按需从后端加载 DdlContext"),
   context: z.any().optional().describe("显式 DdlContext（离线/单测用）；正常建模只传 ddlDigest"),
 }
 
+function asModel(value: unknown): ModelSpec | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
+  return normalizeModelSpec(value)
+}
+
+function projectKeyOf(args: { projectKey?: unknown }, ctx: ToolContext): string | undefined {
+  if (typeof args.projectKey === "string" && args.projectKey.trim()) return args.projectKey.trim()
+  const input = ctx.input
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const key = (input as Record<string, unknown>).projectKey
+    if (typeof key === "string" && key.trim()) return key.trim()
+  }
+  return undefined
+}
+
+/**
+ * DDL 上下文来源：工具实参优先，其次 run 输入。
+ *
+ * 设计稿要求初始上下文由代码建立，不应强迫模型在每一步重复传 ddlDigest；
+ * run 输入里的 ddlDigest/context 作为兜底，但仍以显式工具实参为准。
+ */
+function ddlSourceOf(
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+): { context?: unknown; ddlDigest?: string } {
+  if (args.context !== undefined) return { context: args.context }
+  if (typeof args.ddlDigest === "string" && args.ddlDigest) return { ddlDigest: args.ddlDigest }
+  const input = ctx.input
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const record = input as Record<string, unknown>
+    if (record.context !== undefined) return { context: record.context }
+    if (typeof record.ddlDigest === "string" && record.ddlDigest) return { ddlDigest: record.ddlDigest }
+  }
+  return {}
+}
+
+type OwnerStage = "entities.units" | "attributes.units" | "relations.units"
+
+/** 把问题路径/阶段映射回最早可修复阶段；路径优先于后端 stage 字段。 */
+function ownerStageOf(issue: { path?: string | null; stage?: string | null }): OwnerStage {
+  const path = issue.path ?? ""
+  if (path === "/relations" || path.startsWith("/relations/")) return "relations.units"
+  if (path.includes("/attributes")) return "attributes.units"
+  if (/^\/entities\/\d+(\/|$)/.test(path)) {
+    return path.includes("/attributes") ? "attributes.units" : "entities.units"
+  }
+  if (issue.stage === "relations") return "relations.units"
+  if (issue.stage === "attributes") return "attributes.units"
+  if (issue.stage === "entities") return "entities.units"
+  return "entities.units"
+}
+
+function withOwnerStage(issue: ModelIssue): ModelIssue & { ownerStage: OwnerStage } {
+  return { ...issue, ownerStage: ownerStageOf(issue) }
+}
+
+// ── 已有本体 / 检索 / 推理 ─────────────────────────────────────────────
+
+export const loadExistingTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
+  name: "onto-load-existing",
+  description:
+    "建模前的第一步：加载已发布业务本体摘要（业务域、术语）、当前建模草稿，以及草稿的 modelHash/counts。返回 available 与 warnings；服务端没有草稿接口时 warnings 会说明，不得伪造已有本体。intent=validate_only 且存在草稿时，下一步可直接 onto-check-model。",
+  inputSchema: z.object({
+    projectKey: z.string().optional().describe("项目标识；缺省从 run 输入读取"),
+    publishVersion: z.number().int().positive().optional().describe("显式发布版；缺省用 run 钉定版本"),
+    intent: z.enum(["create", "revise", "validate_only"]).optional().describe("建模意图"),
+  }),
+  outputSchema: z.any(),
+  timeoutMs: 60_000,
+  async execute(args, ctx) {
+    const publishVersion =
+      typeof args.publishVersion === "number" ? args.publishVersion : ctx.publishVersion
+    const loaded = await loadExistingOntology({
+      ...(publishVersion ? { publishVersion } : {}),
+      ...(projectKeyOf(args, ctx) ? { projectKey: projectKeyOf(args, ctx) } : {}),
+    })
+    const state = loadOntoSession(ctx.sessionId)
+    const model = loaded.draftModel ?? state.model
+    saveOntoSession(ctx.sessionId, {
+      ...state,
+      model,
+      existing: loaded.snapshot,
+    })
+    const validateOnly = args.intent === "validate_only"
+    return {
+      ...loaded.snapshot,
+      modelRef: MODEL_REF,
+      modelHash: modelHashOf(model),
+      counts: modelCounts(model),
+      skipToCheck: validateOnly && Boolean(loaded.draftModel),
+      ...(validateOnly && !loaded.draftModel
+        ? { note: "没有可校验的草稿；请先提供 DDL 指纹并完成建模，或改用 intent=create/revise。" }
+        : {}),
+    }
+  },
+}
+
+export const searchResourcesTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
+  name: "onto-search-resources",
+  description:
+    "在已发布本体中检索资源（业务域/术语/表/指标等），用于复用已有概念、避免重复造实体。只返回命中摘要与 assetId；需要详情时再按 assetId 读取。",
+  inputSchema: z.object({
+    query: z.string().min(1).describe("自然语言或业务短语，后端按空格切分并做 AND→OR 降级"),
+    entityType: z.string().optional().describe("限定资产类型，如 SourceEntity / Metric / BusinessTerm"),
+    limit: z.number().int().positive().max(50).optional(),
+  }),
+  outputSchema: z.any(),
+  timeoutMs: 30_000,
+  async execute(args, ctx) {
+    const result = await searchExistingResources({
+      query: String(args.query ?? ""),
+      ...(ctx.publishVersion ? { publishVersion: ctx.publishVersion } : {}),
+      ...(typeof args.entityType === "string" ? { entityType: args.entityType } : {}),
+      ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
+    })
+    return { ...result }
+  },
+}
+
+export const inferTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
+  name: "onto-infer",
+  description:
+    "在已发布本体上做只读推理（关系路径/影响面/指标血缘/约束闭包/类层级/取值解析）。返回推理结论、依据与未知种子；llm 来源的结论只能作为候选，不能直接写入模型。",
+  inputSchema: z.object({
+    intent: z.enum([
+      "relation-path",
+      "impact-analysis",
+      "metric-lineage",
+      "constraint-closure",
+      "class-hierarchy",
+      "value-resolution",
+    ]),
+    seeds: z.array(z.string().min(1)).min(1).max(50).describe("推理种子资产 id"),
+    relations: z.array(z.string()).optional(),
+    depth: z.number().int().positive().max(4).optional(),
+    limit: z.number().int().positive().max(100).optional(),
+    minConfidence: z.number().min(0).max(1).optional(),
+  }),
+  outputSchema: z.any(),
+  timeoutMs: 60_000,
+  async execute(args, ctx) {
+    return await inferExisting({
+      intent: args.intent as Parameters<typeof inferExisting>[0]["intent"],
+      seeds: Array.isArray(args.seeds) ? (args.seeds as string[]) : [],
+      ...(ctx.publishVersion ? { publishVersion: ctx.publishVersion } : {}),
+      ...(Array.isArray(args.relations) ? { relations: args.relations as string[] } : {}),
+      ...(typeof args.depth === "number" ? { depth: args.depth } : {}),
+      ...(typeof args.limit === "number" ? { limit: args.limit } : {}),
+      ...(typeof args.minConfidence === "number" ? { minConfidence: args.minConfidence } : {}),
+    })
+  },
+}
+
+// ── 建模工具链 ────────────────────────────────────────────────────────
+
 export const stagePlanTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-stage-plan",
   description:
-    "规划某一建模阶段的 unit。entities 按表级清单分组；attributes 按实体分组；relations 按外键连通分量分组。返回有序 units（index 从 1 开始），不要自行划分。",
+    "规划某一建模阶段的 unit。entities 按表级清单分组；attributes 按实体分组；relations 按外键连通分量分组。返回有序 units（index 从 1 开始）与 modelHash；不要自行划分 unit。",
   inputSchema: z.object({
     ...ddlSource,
     stage: stageSchema,
-    currentModel: z.any().optional(),
+    currentModel: z.any().optional().describe("离线/单测用；正常建模从会话态读取"),
     maxTablesPerUnit: z.number().int().positive().max(500).optional(),
     maxEntitiesPerUnit: z.number().int().positive().max(50).optional(),
     maxRelationTablesPerUnit: z.number().int().positive().max(50).optional(),
   }),
   outputSchema: z.any(),
   timeoutMs: 60_000,
-  async execute(args) {
-    const context = await resolveDdlContext({ context: args.context, ddlDigest: args.ddlDigest })
+  async execute(args, ctx) {
+    const context = await resolveDdlContext(ddlSourceOf(args, ctx))
     const stage = args.stage as ModelingStage
-    const units = planStage(context, stage, (args.currentModel ?? null) as ModelSpec | null, {
-      maxTablesPerUnit: args.maxTablesPerUnit,
-      maxEntitiesPerUnit: args.maxEntitiesPerUnit,
-      maxRelationTablesPerUnit: args.maxRelationTablesPerUnit,
+    const explicit = asModel(args.currentModel)
+    const state = loadOntoSession(ctx.sessionId)
+    const model = explicit ?? state.model
+    const units = planStage(context, stage, model, {
+      maxTablesPerUnit: args.maxTablesPerUnit as number | undefined,
+      maxEntitiesPerUnit: args.maxEntitiesPerUnit as number | undefined,
+      maxRelationTablesPerUnit: args.maxRelationTablesPerUnit as number | undefined,
     })
+    setPlan(ctx.sessionId, stage, units)
+    if (explicit) updateOntoSession(ctx.sessionId, { model: explicit })
     const note =
       units.length === 0
         ? stage === "entities"
@@ -55,8 +238,12 @@ export const stagePlanTool: ToolDefinition<Record<string, unknown>, Record<strin
       counts: {
         units: units.length,
         tables: (context.tables ?? []).length,
-        entities: ((args.currentModel as { entities?: unknown[] } | null | undefined)?.entities ?? []).length,
+        entities: model.entities.length,
       },
+      modelRef: MODEL_REF,
+      modelHash: modelHashOf(model),
+      stageComplete: units.length === 0,
+      ...(units.length === 0 ? { nextStage: nextStageAfter(stage) } : {}),
       ...(note ? { note } : {}),
     }
   },
@@ -65,7 +252,7 @@ export const stagePlanTool: ToolDefinition<Record<string, unknown>, Record<strin
 export const stageContextTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-stage-context",
   description:
-    "取某一阶段某一 unit 的最小上下文。entities 只返回表级信息；attributes 只返回实体承载表字段；relations 只返回实体索引、外键约束与表目录。生成片段前必须先调用。",
+    "取某一阶段某一 unit 的最小上下文。entities 只返回表级信息；attributes 只返回实体承载表字段；relations 只返回实体索引、外键约束与表目录。必须按 onto-stage-plan 的 unitIndex 顺序调用。",
   inputSchema: z.object({
     ...ddlSource,
     stage: stageSchema,
@@ -86,42 +273,107 @@ export const stageContextTool: ToolDefinition<Record<string, unknown>, Record<st
   }),
   outputSchema: z.any(),
   timeoutMs: 60_000,
-  async execute(args) {
-    const context = await resolveDdlContext({ context: args.context, ddlDigest: args.ddlDigest })
-    return buildStageContext({
+  async execute(args, ctx) {
+    const context = await resolveDdlContext(ddlSourceOf(args, ctx))
+    const stage = args.stage as ModelingStage
+    const unitIndex = Number(args.unitIndex)
+    const plan = getPlan(ctx.sessionId, stage)
+    if (plan && plan.units.length === 0) {
+      return {
+        ok: false,
+        code: "E_PLAN_EMPTY",
+        message: `${stage} 阶段没有 unit，应直接进入下一阶段`,
+        modelRef: MODEL_REF,
+      }
+    }
+    if (plan && unitIndex !== plan.unitIndex) {
+      return {
+        ok: false,
+        code: "E_UNIT_ORDER",
+        message: `${stage} 阶段应按顺序处理 unit：期望 ${plan.unitIndex}，收到 ${unitIndex}`,
+        expectedUnitIndex: plan.unitIndex,
+        unitsTotal: plan.units.length,
+        modelRef: MODEL_REF,
+      }
+    }
+    const model = asModel(args.currentModel) ?? loadOntoSession(ctx.sessionId).model
+    const units = plan?.units ?? (args.units as never)
+    const bundle = buildStageContext({
       context,
-      stage: args.stage,
-      unitIndex: args.unitIndex,
-      units: args.units as never,
-      currentModel: (args.currentModel ?? null) as never,
-      instruction: args.instruction,
+      stage,
+      unitIndex,
+      units,
+      currentModel: model,
+      instruction: typeof args.instruction === "string" ? args.instruction : undefined,
     }) as unknown as Record<string, unknown>
+    return {
+      ...bundle,
+      modelRef: MODEL_REF,
+      modelHash: modelHashOf(model),
+      ...(plan ? { expectedUnitIndex: plan.unitIndex, unitsTotal: plan.units.length } : {}),
+    }
   },
 }
 
 export const mergeModelTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-merge-model",
   description:
-    "把当前阶段片段并入累积模型（确定性合并，不调模型）。entities 更新实体类并保留属性；attributes 回填属性/自然键/枚举；relations 追加/覆盖关系。返回完整 ModelSpec。",
+    "把当前 unit 的 ModelSpec 片段并入会话态模型（确定性合并，不调模型）。必须按 onto-stage-plan 的 unitIndex 顺序调用；同一 unit 重复上报幂等。返回 modelHash/counts/stageComplete，不返回完整模型。",
   inputSchema: z.object({
-    currentModel: z.any(),
-    fragment: z.any(),
-    stage: stageSchema.optional(),
+    currentModel: z.any().optional().describe("离线/单测用；正常建模从会话态读取"),
+    fragment: z.any().describe("当前 unit 产出的 ModelSpec 片段"),
+    stage: stageSchema.optional().describe("当前阶段；缺省用会话态的当前计划阶段"),
+    unitIndex: z.number().int().positive().optional().describe("当前 unit 序号；缺省用会话态计划"),
   }),
   outputSchema: z.any(),
-  execute(args) {
-    const base = normalizeModelSpec(args.currentModel ?? emptyModelSpec())
+  execute(args, ctx) {
+    const isModel = (value: unknown): boolean => !!value && typeof value === "object" && !Array.isArray(value)
+    if (!isModel(args.fragment)) {
+      return {
+        ok: false,
+        code: "E_MODEL_INVALID",
+        message: "fragment 必须是 ModelSpec JSON 对象",
+      }
+    }
+    const state = loadOntoSession(ctx.sessionId)
+    const stage = (args.stage as ModelingStage | undefined) ?? state.plan?.stage
+    if (state.plan && stage && state.plan.stage !== stage) {
+      return {
+        ok: false,
+        code: "E_PLAN_STAGE",
+        message: `当前计划阶段是 ${state.plan.stage}，不能合并 ${stage} 片段；请先调用 onto-stage-plan 切换阶段`,
+        expectedStage: state.plan.stage,
+      }
+    }
+    const base = asModel(args.currentModel) ?? state.model
     const fragment = normalizeModelSpec(args.fragment)
-    const model = mergeModelSpec(base, fragment, { stage: args.stage })
+    const model = mergeModelSpec(base, fragment, { stage })
+    const unitIndex = (args.unitIndex as number | undefined) ?? state.plan?.unitIndex ?? 0
+    let progress: ReturnType<typeof markUnitMerged> = { ok: true }
+    if (stage && state.plan) {
+      progress = markUnitMerged(ctx.sessionId, stage, unitIndex)
+      if (!progress.ok) {
+        return {
+          ok: false,
+          code: progress.code,
+          message: progress.message,
+          expectedUnitIndex: progress.expectedUnitIndex,
+          unitsTotal: progress.unitsTotal,
+          modelHash: state.modelHash,
+        }
+      }
+    }
+    const saved = updateOntoSession(ctx.sessionId, { model })
     return {
-      model,
-      counts: {
-        domains: model.domains.length,
-        entities: model.entities.length,
-        relations: model.relations.length,
-        terms: model.terms.length,
-        openQuestions: model.openQuestions.length,
-      },
+      modelRef: MODEL_REF,
+      modelHash: saved.modelHash,
+      counts: modelCounts(saved.model),
+      stage: stage ?? null,
+      unitIndex: progress.unitIndex ?? unitIndex,
+      unitsTotal: progress.unitsTotal ?? null,
+      stageComplete: progress.stageComplete === true,
+      ...(progress.nextStage ? { nextStage: progress.nextStage } : {}),
+      duplicate: progress.duplicate === true,
     }
   },
 }
@@ -129,17 +381,88 @@ export const mergeModelTool: ToolDefinition<Record<string, unknown>, Record<stri
 export const checkModelTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-check-model",
   description:
-    "检查 ModelSpec 是否可提交：资产 id 是否来自 DdlContext、关系两端是否存在、语义是否重复、覆盖是否齐全。必须在 finalize 前调用。",
+    "检查 ModelSpec 是否可提交：优先调用服务端权威校验（/modeling/revisions/validate），同时跑本地确定性检查（资产 id 来源、关系断头、语义重复、覆盖诊断）。ok 表示检查已执行，passed 表示业务结论；返回 passed/issues/summary，issues 带 ownerStage，用于回到对应建模阶段修复。",
   inputSchema: z.object({
     ...ddlSource,
-    model: z.any(),
+    model: z.any().optional().describe("待检查模型；缺省用会话态模型"),
     tableAssetIds: z.array(z.string()).optional(),
+    projectKey: z.string().optional(),
   }),
   outputSchema: z.any(),
   timeoutMs: 60_000,
-  async execute(args) {
-    const context = await resolveDdlContext({ context: args.context, ddlDigest: args.ddlDigest })
-    const result = checkModelSpec(context, args.model as ModelSpec, { tableAssetIds: args.tableAssetIds })
-    return { ok: result.ok, issues: result.issues, summary: result.summary }
+  async execute(args, ctx) {
+    const state = loadOntoSession(ctx.sessionId)
+    const explicit = asModel(args.model)
+    const model = explicit ?? state.model
+    if (!explicit && model.entities.length === 0 && model.relations.length === 0) {
+      return {
+        ok: false,
+        code: "E_MODEL_EMPTY",
+        message: "会话态没有可校验的 ModelSpec；请先完成实体/属性/关系建模",
+        issues: [],
+      }
+    }
+    const warnings: string[] = []
+    let local: ReturnType<typeof checkModelSpec> | undefined
+    try {
+      const context = await resolveDdlContext(ddlSourceOf(args, ctx))
+      local = checkModelSpec(context, model, {
+        tableAssetIds: Array.isArray(args.tableAssetIds) ? (args.tableAssetIds as string[]) : undefined,
+      })
+    } catch (error) {
+      warnings.push(`本地确定性检查跳过：${error instanceof Error ? error.message : String(error)}`)
+    }
+
+    const server = await validateModelOnServer(model, projectKeyOf(args, ctx))
+    const serverIssues: Array<ModelIssue & { ownerStage: OwnerStage }> = server.issues.map((issue) => {
+      const mapped: ModelIssue = {
+        code: typeof issue.code === "string" && issue.code ? issue.code : "E_SERVER_VALIDATION",
+        severity: issue.severity === "warning" ? "warning" : "error",
+        path: typeof issue.path === "string" ? issue.path : "",
+        message: typeof issue.message === "string" ? issue.message : "服务端校验未通过",
+        ...(issue.entityCode ? { entityCode: issue.entityCode } : {}),
+      }
+      return { ...mapped, ownerStage: ownerStageOf({ path: mapped.path, stage: issue.stage }) }
+    })
+    const localIssues = (local?.issues ?? []).map(withOwnerStage)
+    const seen = new Set<string>()
+    const issues = [...localIssues, ...serverIssues].filter((issue) => {
+      const key = `${issue.code}\u0000${issue.path}\u0000${issue.message}`
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    const errors = issues.filter((issue) => issue.severity === "error").length
+    const localAvailable = Boolean(local)
+    const ok = localAvailable
+      ? Boolean(local?.ok) && (server.available ? server.ok : true)
+      : server.available
+        ? server.ok
+        : false
+    if (!localAvailable && !server.available) {
+      warnings.push("本地检查缺少 DDL 上下文，且服务端校验不可用：本次结论视为未通过，不能 finalize")
+    }
+    if (!server.available) {
+      warnings.push(`服务端校验不可用：${server.reason ?? "未提供原因"}`)
+    }
+    const saved = updateOntoSession(ctx.sessionId, { model, lastIssues: issues.slice(0, 100) })
+    // ok 表示“检查已执行”，passed 才是业务结论。这样状态闸可以进入回退分支，
+    // 而不是把校验失败当成工具执行失败直接丢弃。
+    return {
+      ok: true,
+      passed: ok,
+      issues,
+      summary: { errors, warnings: issues.length - errors },
+      modelRef: MODEL_REF,
+      modelHash: saved.modelHash,
+      counts: modelCounts(saved.model),
+      localValidation: { available: localAvailable, warnings },
+      serverValidation: {
+        available: server.available,
+        ok: server.available ? server.ok : null,
+        ...(server.reason ? { reason: server.reason } : {}),
+      },
+      warnings,
+    }
   },
 }

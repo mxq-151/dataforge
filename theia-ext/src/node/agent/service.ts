@@ -256,6 +256,9 @@ export class AgentService {
       await adapter.deleteSession(id);
     }
     this.store.deleteSession(id);
+    if (adapter instanceof OpencodeAdapter) {
+      adapter.deleteCodeAgentSessionData?.(id);
+    }
     this.bus.emit({ type: 'session.deleted', sessionId: id });
   }
 
@@ -273,6 +276,10 @@ export class AgentService {
 
   async prompt(sessionId: string, input: PromptInput): Promise<PromptResult> {
     const { engine } = this.requireSession(sessionId);
+    if (input.backend && engine instanceof OpencodeAdapter) {
+      // 只更新内存中的连接配置；sidecar 无需为 token 刷新重启。
+      engine.updateBackendContext(input.backend);
+    }
     return engine.prompt(sessionId, input);
   }
 

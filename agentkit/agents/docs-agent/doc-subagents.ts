@@ -22,6 +22,12 @@ const reviewArgs = {
         path: z.string().optional(),
         message: z.string(),
         repair: z.string().optional(),
+        // 审查闸门恢复/预算归属所需的结构化定位；旧结果缺省时由父状态按 gate 补齐。
+        gate: z.string().optional(),
+        ownerStage: z.string().optional(),
+        chapter: z.number().int().optional(),
+        requirementIds: z.array(z.string()).optional(),
+        artifactHashes: z.record(z.string(), z.string()).optional(),
       }),
     )
     .default([]),

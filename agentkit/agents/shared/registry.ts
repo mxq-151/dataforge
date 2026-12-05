@@ -22,7 +22,8 @@ import { TASK_SUBAGENTS } from "../task-agent/task-subagents"
 import { taskContextManager } from "../task-agent/context"
 import { docsContextManager } from "../docs-agent/context"
 import { CODE_SUBAGENTS } from "../code-agent/code-subagents"
-import { defaultContextManager, type SubagentContextManager } from "./context-manager"
+import { codeContextManager } from "../code-agent/context"
+import type { SubagentContextManager } from "./context-manager"
 import type { SubAgentSpec } from "./subagent"
 
 let backend: BackendContext | undefined
@@ -65,6 +66,7 @@ function coreTool(agentId: string, tools: ToolDefinition[], name: string): Legac
         workspace: ctx.directory,
         backend: getBackend(),
         input: ctx.input,
+        guardFacts: ctx.guardFacts,
         signal: ctx.signal,
         publishVersion: await getBackend().ensurePublishVersion(),
       }
@@ -141,6 +143,7 @@ const codeTools: CodedToolEntry[] = [
 
 const dataTools: CodedToolEntry[] = [
   entry("data-resolve-term", coreTool("data-agent", dataAgent.tools, "data-resolve-term"), dataGuard),
+  entry("data-semantic-context", coreTool("data-agent", dataAgent.tools, "data-semantic-context"), dataGuard),
   entry("data-query-targets", coreTool("data-agent", dataAgent.tools, "data-query-targets"), dataGuard),
   entry("data-validate-sql", coreTool("data-agent", dataAgent.tools, "data-validate-sql"), dataGuard),
   entry("data-run-sql", coreTool("data-agent", dataAgent.tools, "data-run-sql"), dataGuard),
@@ -148,6 +151,9 @@ const dataTools: CodedToolEntry[] = [
 ]
 
 const ontoTools: CodedToolEntry[] = [
+  entry("onto-load-existing", coreTool("onto-agent", ontoAgent.tools, "onto-load-existing"), ontoGuard),
+  entry("onto-search-resources", coreTool("onto-agent", ontoAgent.tools, "onto-search-resources"), ontoGuard),
+  entry("onto-infer", coreTool("onto-agent", ontoAgent.tools, "onto-infer"), ontoGuard),
   entry("onto-stage-plan", coreTool("onto-agent", ontoAgent.tools, "onto-stage-plan"), ontoGuard),
   entry("onto-stage-context", coreTool("onto-agent", ontoAgent.tools, "onto-stage-context"), ontoGuard),
   entry("onto-merge-model", coreTool("onto-agent", ontoAgent.tools, "onto-merge-model"), ontoGuard),
@@ -162,29 +168,6 @@ const taskTools: CodedToolEntry[] = [
   dispatchEntry("task-agent", Object.keys(TASK_SUBAGENTS)),
   entry("task-finalize", taskFinalize, taskGuard),
 ]
-
-/** code-agent 编排器的子 agent 输入构造：交接文档指纹/计划/指标编码/设计表。 */
-const codeAgentContextManager: SubagentContextManager = {
-  ...defaultContextManager,
-  id: "code-agent",
-  buildInput: ({ parentInput, instruction, facts }) => {
-    const base =
-      parentInput && typeof parentInput === "object" && !Array.isArray(parentInput)
-        ? (parentInput as Record<string, unknown>)
-        : { docPath: parentInput }
-    return {
-      ...base,
-      instruction,
-      docPath: facts.docPath ?? base.docPath,
-      docHash: facts.docHash,
-      domain: facts.domain,
-      plan: facts.plan,
-      metricCodes: facts.metricCodes,
-      files: facts.files,
-      expectedTables: Array.isArray(base.expectedTables) ? base.expectedTables : [],
-    }
-  },
-}
 
 export const CODED_AGENTS: Record<string, CodedAgentSpec> = {
   "docs-agent": {
@@ -201,7 +184,7 @@ export const CODED_AGENTS: Record<string, CodedAgentSpec> = {
     guard: codeGuard,
     tools: codeTools,
     subAgents: Object.keys(CODE_SUBAGENTS),
-    contextManager: codeAgentContextManager,
+    contextManager: codeContextManager,
   },
   "data-agent": { id: "data-agent", prompt: dataAgent.systemPrompt({ agent: dataAgent, state: dataGuard.initial }), guard: dataGuard, tools: dataTools },
   "onto-agent": { id: "onto-agent", prompt: ontoAgent.systemPrompt({ agent: ontoAgent, state: ontoGuard.initial }), guard: ontoGuard, tools: ontoTools },

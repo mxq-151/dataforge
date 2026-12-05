@@ -31,6 +31,8 @@ export type ToolContext = {
   worktree: string
   /** 本轮 run 的原始输入；工具可用它读取调用方交接的上下文（如 expectedTables）。 */
   input?: unknown
+  /** guard 已加载的当前 facts（只读快照）；供工具计算确定性指纹，不信任模型回传 hash。 */
+  guardFacts?: Record<string, unknown>
   signal?: AbortSignal
   abort?: AbortSignal
   metadata?: (update: Record<string, unknown>) => void | Promise<void>

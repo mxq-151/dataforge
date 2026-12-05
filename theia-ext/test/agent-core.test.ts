@@ -11,6 +11,8 @@ import { AgentEventBus } from '../src/node/agent/event-bus.js';
 import { TranscriptStore } from '../src/node/agent/store.js';
 import { SidecarSupervisor, type SidecarSpec } from '../src/node/agent/supervisor.js';
 import type { EngineRuntimeConfig } from '../src/common/agent/engine.js';
+import { formatControlOutcome } from '../src/node/agent/code-agent-host.js';
+import { toAgentIdentity } from '../src/browser/dataforge/agent/identity.js';
 
 const config: EngineRuntimeConfig = {
   engine: 'dsh',
@@ -123,4 +125,57 @@ test('supervisor：handshake 就绪由适配器驱动，并发 start 单飞', as
 
   await supervisor.stopAll();
   assert.equal(supervisor.status('mock-handshake').state, 'stopped');
+});
+
+test('agentkit 身份：完整透传；user 缺失时 userKey 缺省以关闭跨 session 恢复', () => {
+  const identity = toAgentIdentity(
+    { id: 42, tenantId: 7 },
+    'http://localhost:8082',
+    { projectId: 'olist', directory: '/workspace/olist' }
+  );
+  assert.deepEqual(identity, {
+    userKey: '42',
+    tenantId: '7',
+    hostKey: 'http://localhost:8082',
+    projectCode: 'olist',
+    projectRoot: '/workspace/olist'
+  });
+
+  const anonymous = toAgentIdentity(null, 'http://localhost:8082', { projectId: 'olist', directory: '/w' });
+  assert.equal('userKey' in anonymous, true);
+  assert.equal(anonymous.userKey, undefined);
+  assert.equal(anonymous.projectRoot, '/w');
+
+  const noTenant = toAgentIdentity({ id: 42 }, undefined, {});
+  assert.equal(noTenant.tenantId, undefined);
+  assert.equal(noTenant.hostKey, undefined);
+  assert.equal(noTenant.projectRoot, undefined);
+});
+
+test('控制结果映射：澄清/解释/移交/unsupported 为正常文案，blocked 保留错误', () => {
+  const question = formatControlOutcome(
+    { outcome: 'needs_input', question: '请提供需求文档路径' },
+    { kind: 'clarify', sessionId: 'ses_old', score: 45 }
+  );
+  assert.match(question, /候选上次会话：ses_old/);
+  assert.match(question, /请提供需求文档路径/);
+
+  assert.match(formatControlOutcome({ outcome: 'answered', answer: '当前审查已通过。' }), /当前审查已通过/);
+  assert.match(formatControlOutcome({ outcome: 'handed_off', handoff: { to: 'code-agent' } }), /code-agent/);
+  assert.match(formatControlOutcome({ outcome: 'unsupported', reason: '数据查询接口已下线' }), /数据查询接口已下线/);
+
+  const blocked = formatControlOutcome({
+    outcome: 'blocked',
+    errorCode: 'E_REVIEW_BLOCKED',
+    unresolvedIssues: [{ code: 'E_DOC_CHAPTER', message: '第 5 章缺字段' }]
+  });
+  assert.match(blocked, /E_REVIEW_BLOCKED/);
+  assert.match(blocked, /E_DOC_CHAPTER/);
+
+  const resumed = formatControlOutcome(
+    { outcome: 'needs_input', question: '继续吗？' },
+    { kind: 'resume-stage', sessionId: 'ses_old', stale: true }
+  );
+  assert.match(resumed, /已恢复上次进度：ses_old/);
+  assert.match(resumed, /部分产物已失效/);
 });

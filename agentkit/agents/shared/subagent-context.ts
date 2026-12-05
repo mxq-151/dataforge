@@ -23,6 +23,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { insertSubagentRun, listSubagentRuns, clearSubagentRuns } from "./agentkit-store"
 
 /** 一次子 agent 派发的完整记录。 */
 export interface SubagentRunRecord {
@@ -157,6 +158,14 @@ export function recordSubagentRun(
     output?: unknown
   },
 ): void {
+  const clippedInstruction = clipValue(input.instruction, MAX_INSTRUCTION_CHARS)
+  const clippedOutput = clipValue(input.output, MAX_OUTPUT_CHARS)
+  if (insertSubagentRun(parentSessionId, input.parentAgentId, {
+    agentId: input.agentId,
+    instruction: clippedInstruction,
+    status: input.status,
+    output: clippedOutput,
+  })) return
   const store = openStore()
   if (!store) return
   try {
@@ -201,6 +210,10 @@ export function recordSubagentRun(
  * 体积超预算时从最旧开始丢弃，最新一条始终保留。DB 故障返回空（无历史）。
  */
 export function loadSubagentHistory(parentSessionId: string, parentAgentId: string): SubagentRunRecord[] {
+  const primary = listSubagentRuns(parentSessionId, parentAgentId)
+  if (primary !== null) {
+    return applyHistoryBudget(primary.map((row) => ({ ...row, parentAgentId })))
+  }
   const store = openStore()
   if (!store) return []
   try {
@@ -226,21 +239,25 @@ export function loadSubagentHistory(parentSessionId: string, parentAgentId: stri
         at: String(row.at ?? ""),
       })
     }
-    const kept: SubagentRunRecord[] = []
-    let budget = CONTEXT_BUDGET_CHARS
-    for (let index = records.length - 1; index >= 0; index -= 1) {
-      const record = records[index]
-      const cost = JSON.stringify(record)?.length ?? 0
-      // 最新一条无论如何保留；其余按预算从新到旧收集。
-      if (kept.length > 0 && cost > budget) break
-      kept.push(record)
-      budget -= cost
-    }
-    return kept.reverse()
+    return applyHistoryBudget(records)
   } catch (error) {
     warnOnce(`读取失败（按无历史处理）：${error instanceof Error ? error.message : String(error)}`)
     return []
   }
+}
+
+function applyHistoryBudget(records: SubagentRunRecord[]): SubagentRunRecord[] {
+  const kept: SubagentRunRecord[] = []
+  let budget = CONTEXT_BUDGET_CHARS
+  for (let index = records.length - 1; index >= 0; index -= 1) {
+    const record = records[index]
+    const cost = JSON.stringify(record)?.length ?? 0
+    // 最新一条无论如何保留；其余按预算从新到旧收集。
+    if (kept.length > 0 && cost > budget) break
+    kept.push(record)
+    budget -= cost
+  }
+  return kept.reverse()
 }
 
 function inline(value: unknown): string {
@@ -268,8 +285,23 @@ export function renderSubagentHistory(records: readonly SubagentRunRecord[]): st
     .join("\n")
 }
 
+/** 会话删除：清理旧 SQLite 台账中的主会话与直接/嵌套子会话记录。 */
+export function deleteLegacySubagentSession(sessionId: string): void {
+  const store = openStore()
+  if (!store) return
+  try {
+    const nested = "substr(parent_session_id, 1, length(?) + 1) = ? || ':'"
+    store.db
+      .prepare(`DELETE FROM subagent_runs WHERE parent_session_id = ? OR ${nested}`)
+      .run(sessionId, sessionId, sessionId)
+  } catch (error) {
+    warnOnce(`删除旧子 agent 台账失败：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
+
 /** 测试隔离：清空指定父会话的全部台账行。 */
 export function resetSubagentContextForTest(parentSessionId: string): void {
+  clearSubagentRuns(parentSessionId)
   const store = openStore()
   if (!store) return
   try {

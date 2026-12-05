@@ -39,9 +39,11 @@ afterEach(() => {
   resetJoinEvidenceForTest(sessionId)
 })
 
-function ctx(input?: unknown) {
+function ctx(input?: unknown, guardFacts: Record<string, unknown> = { docHash: "sha256:test-doc" }) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "code-validate-"))
-  return { sessionId, runId: sessionId, agentId: "code-agent" as const, state: "plan", workspace, backend: undefined, input }
+  // 真实链路中 code-plan 只在 code-load-doc 之后（planning 阶段）执行；
+  // 直达工具的夹具必须显式提供已读取的 docHash，否则应被 E_STATE_FACTS 拒绝。
+  return { sessionId, runId: sessionId, agentId: "code-agent" as const, state: "plan", workspace, backend: undefined, input, guardFacts }
 }
 
 describe("code-plan 表白名单校验", () => {

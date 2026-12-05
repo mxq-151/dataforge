@@ -1,20 +1,34 @@
 import { afterEach, describe, expect, it } from "vitest"
 import { DatabaseSync } from "node:sqlite"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { DOCS_SUBAGENTS } from "../docs-agent/doc-subagents"
 import { docsGuard } from "../docs-agent/state"
 import { getCodedAgent } from "../shared/registry"
 import { resetStateForTest } from "../shared/state-guard"
 import { runCodedAgent } from "../shared/runner"
+import { sha256 } from "../shared/lib/util"
 import {
   loadSubagentHistory,
   recordSubagentRun,
   renderSubagentHistory,
   resetSubagentContextForTest,
-  subagentContextDbFile,
   type SubagentRunRecord,
 } from "../shared/subagent-context"
+import { agentkitDbFile } from "../shared/agentkit-store"
 
 const sessionId = `subagent-ctx-${Date.now()}`
+const docPath = "docs/sales/sales_开发需求.md"
+const docContent = "# sales 开发需求（mock 台账测试）\n"
+const docHash = sha256(docContent)
+
+function tempDocWorkspace(): string {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-ctx-"))
+  fs.mkdirSync(path.dirname(path.join(workspace, docPath)), { recursive: true })
+  fs.writeFileSync(path.join(workspace, docPath), docContent)
+  return workspace
+}
 
 afterEach(() => {
   resetStateForTest(sessionId, docsGuard)
@@ -40,13 +54,13 @@ function scriptedLlm(steps: Array<() => string>) {
 }
 
 const writerOutput = {
-  artifactPath: "docs/sales/sales_开发需求.md",
-  docHash: "hash-1",
+  artifactPath: docPath,
+  docHash,
   domain: "sales",
   summary: "需求初稿",
 }
 
-const writerRepairOutput = { ...writerOutput, docHash: "hash-1b", summary: "需求修订稿" }
+const writerRepairOutput = { ...writerOutput, summary: "需求修订稿" }
 
 const failedReview = {
   passed: false,
@@ -59,7 +73,7 @@ const passedReview = {
   summary: "修复通过",
   issues: [],
   artifactPath: writerOutput.artifactPath,
-  docHash: "hash-1b",
+  docHash,
   chapterCount: 9,
   metricCount: 1,
   cleaningRuleCount: 1,
@@ -71,7 +85,7 @@ const passedReview = {
 
 const designerOutput = {
   artifactPath: writerOutput.artifactPath,
-  docHash: "hash-2",
+  docHash,
   designSummary: "ODS/DWD/DWS 分层",
   tables: [{ name: "dwd_orders", layer: "DWD", grain: "order_id", source: "ods_orders" }],
 }
@@ -81,13 +95,13 @@ const designReviewOutput = {
   summary: "设计与需求一致",
   issues: [],
   artifactPath: writerOutput.artifactPath,
-  docHash: "hash-2",
+  docHash,
 }
 
 function finalizeInput() {
   return {
     ...writerOutput,
-    docHash: designerOutput.docHash,
+    docHash,
     chapterCount: 9,
     metricCount: 1,
     cleaningRuleCount: 1,
@@ -129,9 +143,9 @@ describe("子 agent 上下文自动注入（dispatch ledger）", () => {
     const result = await runCodedAgent({
       agentId: "docs-agent",
       sessionId,
-      workspace: "/tmp",
       input: { requestText: "生成销售域需求文档", domain: "sales" },
       llm,
+      workspace: tempDocWorkspace(),
     })
 
     expect(result.status).toBe("completed")
@@ -192,22 +206,22 @@ describe("子 agent 上下文自动注入（dispatch ledger）", () => {
 
     const { llm, prompts } = scriptedLlm([
       () => decision("docs-dispatch", { agentId: "req-writer", instruction: "第二轮继续完善" }),
-      () => decision("req-writer-finalize", { ...writerOutput, docHash: "hash-r2", summary: "第二轮结论" }),
+      () => decision("req-writer-finalize", { ...writerOutput, summary: "第二轮结论" }),
       () => decision("docs-dispatch", { agentId: "req-reviewer", instruction: "审查" }),
       () => decision("req-reviewer-finalize", passedReview),
       () => decision("docs-dispatch", { agentId: "data-designer", instruction: "完善第 8 章" }),
       () => decision("data-designer-finalize", designerOutput),
       () => decision("docs-dispatch", { agentId: "design-reviewer", instruction: "审查设计" }),
       () => decision("design-reviewer-finalize", designReviewOutput),
-      () => decision("docs-finalize", { ...finalizeInput(), docHash: "hash-r2" }),
+      () => decision("docs-finalize", { ...finalizeInput(), docHash }),
     ])
 
     const result = await runCodedAgent({
       agentId: "docs-agent",
       sessionId,
-      workspace: "/tmp",
       input: { requestText: "生成销售域需求文档（第二轮）" },
       llm,
+      workspace: tempDocWorkspace(),
     })
 
     expect(result.status).toBe("completed")
@@ -337,7 +351,7 @@ describe("subagent-context 台账", () => {
     expect(JSON.stringify(loadSubagentHistory(sidB, "docs-agent")[0].output)).toContain("B 会话结论")
   })
 
-  it("上下文落在外部 SQLite：新连接（模拟宿主重启后）可直接读出记录", () => {
+  it("上下文落在 agentkit.db：新连接（模拟宿主重启后）可直接读出记录", () => {
     const sid = `${sessionId}-ledger-sqlite`
     ledgerSids.push(sid)
     recordSubagentRun(sid, {
@@ -349,7 +363,7 @@ describe("subagent-context 台账", () => {
     })
     // 全新连接打开同一个库文件（WAL 允许多连接），绕过模块内缓存——
     // 证明记录在外部 SQLite 而不是进程内存，宿主重启后依然可读。
-    const db = new DatabaseSync(subagentContextDbFile(), { readOnly: true })
+    const db = new DatabaseSync(agentkitDbFile(), { readOnly: true })
     try {
       const row = db
         .prepare(

@@ -30,6 +30,14 @@ export interface EngineRuntimeConfig {
   maxTurns?: number;
   /** DataForge 后端上下文，供业务工具插件使用 */
   backend?: { host?: string; authToken?: string; marquezApiUrl?: string };
+  /** 恢复候选的安全身份；userKey 无法确定时留空，agentkit 会关闭跨 session 自动恢复。 */
+  identity?: {
+    userKey?: string;
+    tenantId?: string;
+    hostKey?: string;
+    projectCode?: string;
+    projectRoot?: string;
+  };
   engines?: {
     opencode?: { binPath?: string; port?: number; extraEnv?: Record<string, string> };
     dsh?: { appPath?: string; binPath?: string; home?: string; profile?: string };
@@ -56,6 +64,19 @@ export interface PromptInput {
   agent?: string;
   /** 结构化输入（供支持结构化输入的适配器使用；opencode 走 text）。 */
   input?: Record<string, unknown>;
+  /**
+   * 本轮最新后端上下文。登录令牌可能在引擎启动后刷新，prompt 时覆盖一次，
+   * 避免长驻适配器继续使用旧 token；不写入会话、事件或轨迹。
+   */
+  backend?: { host?: string; authToken?: string };
+  identity?: {
+    userKey?: string;
+    tenantId?: string;
+    hostKey?: string;
+    projectCode?: string;
+    projectRoot?: string;
+  };
+  noResume?: boolean;
 }
 
 export type PromptResult =

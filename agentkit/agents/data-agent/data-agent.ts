@@ -11,10 +11,17 @@ import {
   queryTargetsTool,
   resolveTermTool,
   runSqlTool,
+  semanticContextTool,
   validateSqlTool,
 } from "./tool/index"
 
-const tools: ToolDefinition[] = [resolveTermTool, queryTargetsTool, validateSqlTool, runSqlTool]
+const tools: ToolDefinition[] = [
+  resolveTermTool,
+  semanticContextTool,
+  queryTargetsTool,
+  validateSqlTool,
+  runSqlTool,
+]
 
 /** data-agent 的结构化输出契约。 */
 export const dataFinalize: LegacyToolDefinition = {

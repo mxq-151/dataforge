@@ -286,7 +286,10 @@ export class AgentGateway {
         taskProfile: body.taskProfile,
         command: body.command,
         agent: body.agent,
-        input: body.input
+        input: body.input,
+        backend: body.backend,
+        identity: body.identity,
+        noResume: body.noResume === true
       };
       this.json(req, res, 200, await service.prompt(id, input));
       return;

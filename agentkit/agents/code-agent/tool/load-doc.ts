@@ -10,6 +10,7 @@ import { readTextFile, sha256 } from "../../shared/lib/util"
 import { resetWhitelist } from "../lib/whitelist"
 import { extractDocMetricCodes, resetDocMetrics, setDocMetrics } from "../lib/doc-metrics"
 import { resetJoinEvidence } from "../lib/ontology-evidence"
+import { parseDocLedger, ledgerSummary } from "../lib/doc-ledger"
 
 export const loadDocTool: ToolDefinition<
   { docPath: string; expectedDocHash?: string; domain?: string },
@@ -41,6 +42,15 @@ export const loadDocTool: ToolDefinition<
       /(?:docs|requirement-docs)\/([^/]+)\//.exec(args.docPath.replace(/\\/g, "/"))?.[1] ||
       "default"
     const metricCodes = setDocMetrics(ctx.sessionId, extractDocMetricCodes(content))
-    return { docPath: args.docPath, docHash: hash, domain, content, metricCodes: [...metricCodes] }
+    const ledger = parseDocLedger(content, hash)
+    return {
+      docPath: args.docPath,
+      docHash: hash,
+      domain,
+      content,
+      metricCodes: [...metricCodes],
+      requirementIds: ledger.requirements.map((item) => item.id),
+      ledger: ledgerSummary(ledger),
+    }
   },
 }

@@ -391,7 +391,13 @@ export function queryGraph(request: {
   })
 }
 
-/** 建议性校验（不写库、不阻断）：仅用于把后端形状/规则违规转成文档与报告里的提示。 */
+/**
+ * 建议性校验（不写库、不阻断）：校验已发布图谱/实例数据。
+ *
+ * - 输入是 releaseVersion + entityIds/entityTypes/domainCode，作用于已物化的图；
+ * - 不是建模草稿 ModelSpec 校验，不能检查未发布的实体/属性/关系或 sourceFieldId；
+ * - 建模草稿校验见 validateModelingRevision（/modeling/revisions/validate）。
+ */
 export function validateGraph(request: {
   projectKey?: string
   releaseVersion?: string
@@ -694,24 +700,6 @@ export type PublishVersionVO = {
   assetDataRetained?: boolean
 }
 
-export type PublishPrecheckVO = {
-  publishVersion?: number | null
-  assetCount?: number
-  drafts?: unknown[]
-  brokenLinks?: unknown[]
-  violations?: unknown[]
-  [key: string]: unknown
-}
-
-export type PublishOutcomeVO = {
-  publishVersion: number
-  unchanged: boolean
-  assetCount: number
-  contentHash?: string | null
-}
-
-export type PublishViolationVO = { code: string; message: string; assetId?: string | null; [key: string]: unknown }
-
 export function getPublishCurrent(): Promise<OntologyResult<PublishVersionVO>> {
   return resultRequest<PublishVersionVO>(`${V2}/publish/current`)
 }
@@ -722,47 +710,6 @@ export function listPublishVersions(limit = 10): Promise<OntologyResult<PublishV
 
 export function getPublishVersion(publishVersion: number): Promise<OntologyResult<PublishVersionVO>> {
   return resultRequest<PublishVersionVO>(`${V2}/publish/versions/${encodeURIComponent(String(publishVersion))}`)
-}
-
-export function getPublishPrecheck(): Promise<OntologyResult<PublishPrecheckVO>> {
-  return resultRequest<PublishPrecheckVO>(`${V2}/publish/precheck`)
-}
-
-/** 全库发布；门禁拒绝时后端返回 200 + 业务码 409，data 为违规列表。 */
-export async function publishAll(options: { actor?: number } = {}): Promise<OntologyResult<PublishOutcomeVO>> {
-  const path = `${V2}/publish`
-  const sent = await transport(path, {
-    method: "POST",
-    body: options.actor !== undefined ? { actor: options.actor } : {},
-  })
-  if (!sent.ok) return sent.result
-  const outer = sent.body as
-    | { code?: number; message?: string; msg?: string; data?: PublishOutcomeVO | PublishViolationVO[] }
-    | null
-  if (!outer || typeof outer !== "object") {
-    return {
-      status: "unavailable",
-      code: "E_UNAVAILABLE",
-      message: `POST ${path} 响应不是 JSON 信封`,
-      retryable: true,
-    }
-  }
-  if (outer.code === undefined || outer.code === 200) {
-    return { status: "ok", data: outer.data as PublishOutcomeVO, raw: outer }
-  }
-  return {
-    status: outer.code === 409 ? "conflict" : statusOfHttp(outer.code),
-    code: `E_BUSINESS_${outer.code}`,
-    message: outer.message || outer.msg || `发布被拒绝（${outer.code}）`,
-    retryable: false,
-    raw: outer,
-  }
-}
-
-export function projectPublish(publishVersion: number): Promise<OntologyResult<unknown>> {
-  return resultRequest<unknown>(`${V2}/publish/${encodeURIComponent(String(publishVersion))}/project`, {
-    method: "POST",
-  })
 }
 
 // ── 模式版本（v1 保留；用于枚举已发布 entityClasses）────────────────
@@ -1327,6 +1274,60 @@ export function runQuery(params: {
       ...(params.timeoutMs !== undefined ? { timeoutMs: params.timeoutMs } : {}),
       ...(params.queryId ? { queryId: params.queryId } : {}),
       ...(params.traceId ? { traceId: params.traceId } : {}),
+    },
+  })
+}
+
+// ── 建模修订读面（onto-agent）：草稿加载与服务端校验 ──────────────────
+//
+// 设计稿 §7.3 要求建模前能读取「已发布本体 + 当前草稿」，§4.5 要求
+// 校验由服务端权威执行。下面两个接口是 onto-agent 的读面契约；
+// 后端未实现时返回 404/not_implemented，调用方降级为本地确定性检查，
+// 不把缺失接口伪装成校验通过。
+
+export type ModelingValidationIssueVO = {
+  code: string
+  severity?: "error" | "warning" | string | null
+  path?: string | null
+  message: string
+  entityCode?: string | null
+  /** entities / attributes / relations；用于把问题路由回修复阶段。 */
+  stage?: string | null
+}
+
+export type ModelingValidationVO = {
+  ok: boolean
+  issues?: ModelingValidationIssueVO[]
+  summary?: { errors?: number; warnings?: number }
+  modelHash?: string | null
+}
+
+export type ModelingDraftVO = {
+  revisionId?: string | number | null
+  modelHash?: string | null
+  /** ModelSpec JSON；后端可能以对象或 JSON 字符串返回。 */
+  model?: unknown
+  updatedAt?: string | null
+  publishVersion?: number | null
+}
+
+/** 读取当前项目的建模草稿；没有草稿时后端应返回 404。 */
+export function getModelingDraft(projectKey?: string): Promise<OntologyResult<ModelingDraftVO>> {
+  return ontologyRequest<ModelingDraftVO>(`${V2}/modeling/revisions/current`, {
+    query: { projectKey },
+  })
+}
+
+/** 服务端权威校验 ModelSpec（不落库）；ok=false 是业务结论，不是传输失败。 */
+export function validateModelingRevision(input: {
+  model: unknown
+  projectKey?: string
+}): Promise<OntologyResult<ModelingValidationVO>> {
+  return ontologyRequest<ModelingValidationVO>(`${V2}/modeling/revisions/validate`, {
+    method: "POST",
+    body: {
+      ...(input.projectKey ? { projectKey: input.projectKey } : {}),
+      model: input.model,
     },
   })
 }

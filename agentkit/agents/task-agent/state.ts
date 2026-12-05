@@ -148,4 +148,10 @@ export const taskGuard: GuardConfig = {
   observe: taskObserve,
   advance: taskAdvance,
   finalizeStages: ["triage", "report"],
+  reviewGates: ["task.evidence"],
+  reviewBudget: {
+    gates: ["task.evidence"],
+    cycleKey: (gate, facts, objectiveKey) => String(facts.budgetCycleKey ?? objectiveKey ?? `${gate}:task`),
+    verdictScopeHash: (facts) => String(facts.scopeHash ?? facts.reportPath ?? ""),
+  },
 }

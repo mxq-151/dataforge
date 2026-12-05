@@ -23,9 +23,19 @@ import {
   tableViolations,
 } from "../lib/whitelist"
 import { getDocMetrics } from "../lib/doc-metrics"
+import { plannedScopeHash } from "../lib/doc-ledger"
 
 export const planTool: ToolDefinition<
-  { tables: string[]; metrics: string[]; steps: string[]; designTables?: string[] },
+  {
+    tables: string[]
+    metrics: string[]
+    steps: string[]
+    designTables?: string[]
+    requirementIds?: string[]
+    files?: string[]
+    planReportRequired?: boolean
+    noWorkBasis?: string | null
+  },
   Record<string, unknown>
 > = {
   name: "code-plan",
@@ -39,6 +49,10 @@ export const planTool: ToolDefinition<
       .array(z.string())
       .optional()
       .describe("文档第 8 章声明的目标表（设计侧）；不在发布版资产清单里的表必须在这里登记"),
+    requirementIds: z.array(z.string()).optional().describe("本轮覆盖的需求项 ID（指标/清洗/质检/设计）"),
+    files: z.array(z.string()).optional().describe("本轮预计新增/修改的文件；零变更时传空数组并给 noWorkBasis"),
+    planReportRequired: z.boolean().optional().describe("是否必须生成并校验 plans/plan-report.json，不得在 review 临时决定"),
+    noWorkBasis: z.string().nullable().optional().describe("无待实现项且当前 hash 证据齐全时的依据"),
   }),
   outputSchema: z.any(),
   async execute(args, ctx) {
@@ -96,7 +110,39 @@ export const planTool: ToolDefinition<
       warnings.push("文档未提取到指标编码，跳过指标对齐校验")
     }
 
-    return { tables, metrics, steps, warnings }
+    const docHash = ctx.guardFacts?.docHash
+    if (typeof docHash !== "string" || !docHash) {
+      return toolFail("E_STATE_FACTS", "code-plan 缺少已读取的 docHash；先执行 code-load-doc", {
+        missing: ["docHash"],
+      })
+    }
+    const files = args.files ?? []
+    const scopeHash = plannedScopeHash(docHash, files, {
+      tables,
+      metrics,
+      steps,
+      requirementIds: args.requirementIds ?? [],
+      designTables,
+    })
+    if (!scopeHash) {
+      return toolFail("E_PLAN_FILE_PATH", "计划包含空路径、绝对路径或越界文件，无法计算范围指纹", {
+        files,
+      })
+    }
+
+    return {
+      tables,
+      metrics,
+      steps,
+      warnings,
+      requirementIds: args.requirementIds ?? [],
+      files,
+      // 是否需要执行计划由实际作业形态决定；模型不能通过传 false 摘除该必需检查。
+      planReportRequired: args.planReportRequired === true || /spark-app|flink-app|python|plans\//.test(files.join("\n")),
+      noWorkBasis: args.noWorkBasis ?? null,
+      scopeHash,
+      docHash,
+    }
   },
 }
 

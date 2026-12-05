@@ -9,12 +9,34 @@
  *               └──────────┘ (≤1 次)              └────────────┘ (≤1 次)
  * 二次失败 → blocked（runner 依据 facts.reviewBlocked 终止）。
  */
+import fs from "node:fs"
 import type { GuardConfig, ParsedToolResult } from "../shared/state-guard"
-
-const REVIEW_RETRY_LIMIT = 1
+import { beginRepair, createReviewBudget, recordFailedReview, type ReviewBudget } from "../shared/review-budget"
+import { budgetCycleKeyOf } from "../shared/run-identity"
+import { assertDocumentPath } from "./tool/write"
 
 function nonEmptyArray(value: unknown): value is unknown[] {
   return Array.isArray(value) && value.length > 0
+}
+
+function gateFor(stage: "req-review" | "design-review"): "docs.req" | "docs.design" {
+  return stage === "req-review" ? "docs.req" : "docs.design"
+}
+
+function budgetFor(stage: "req-review" | "design-review", facts: Record<string, unknown>): ReviewBudget {
+  const gate = gateFor(stage)
+  const existing = (facts.reviewBudgets as Record<string, ReviewBudget> | undefined)?.[gate]
+  if (existing) return existing
+  const objectiveKey = typeof facts.objectiveKey === "string" ? facts.objectiveKey : undefined
+  const docPath = String(facts.docPath ?? facts.artifactPath ?? "doc")
+  const cycle = objectiveKey
+    ? budgetCycleKeyOf({ objectiveKey, gate, docPath })
+    : String(facts.budgetCycleKey ?? `${gate}:${docPath}`)
+  return createReviewBudget({
+    gate,
+    budgetCycleKey: cycle,
+    verdictScopeHash: String(facts.docHash ?? ""),
+  })
 }
 
 function reviewOutcome(
@@ -24,18 +46,34 @@ function reviewOutcome(
 ): (input: unknown, current: string, result: ParsedToolResult, facts: Record<string, unknown>) => string {
   return (_input, current, result, facts) => {
     if (current !== stage) return current
-    const attempts = Number(facts[retryFact] ?? 0)
     const passed = result.passed === true && result.ok !== false
+    const gate = gateFor(stage)
+    const budgets = { ...((facts.reviewBudgets as Record<string, ReviewBudget> | undefined) ?? {}) }
+    let budget = budgetFor(stage, facts)
+    const scopeHash = String(result.docHash ?? facts.docHash ?? "")
     if (passed) {
+      budgets[gate] = { ...budget, verdictScopeHash: scopeHash, lastVerdictHash: scopeHash || budget.lastVerdictHash }
+      facts.reviewBudgets = budgets
       return stage === "req-review" ? "designing" : "finalize"
     }
-    // 首次失败回修复阶段；修复后第二次审查仍失败则硬阻断，不允许无限重试。
-    return attempts <= REVIEW_RETRY_LIMIT ? repairStage : "blocked"
+    // 完整审查失败才记一轮；同一 verdict hash 幂等，重复 dispatch 不多计。
+    budget = recordFailedReview(budget, scopeHash || `attempt:${Number(facts[retryFact] ?? 0)}`)
+    if (budget.repairsStarted >= budget.limit + budget.recoveryRetryUsed) {
+      budgets[gate] = budget
+      facts.reviewBudgets = budgets
+      return "blocked"
+    }
+    budget = beginRepair(budget)
+    budgets[gate] = budget
+    facts.reviewBudgets = budgets
+    // 兼容旧展示字段；权威消耗以 reviewBudgets 为准。
+    facts[retryFact] = budget.failedReviews
+    return repairStage
   }
 }
 
 /** 审查结论里可供父 agent finalize 复用的计数与规则摘要。 */
-function reviewFacts(result: Record<string, unknown>): Record<string, unknown> {
+function reviewFacts(result: Record<string, unknown>, gate: "docs.req" | "docs.design"): Record<string, unknown> {
   const patch: Record<string, unknown> = {}
   for (const key of ["chapterCount", "metricCount", "cleaningRuleCount", "qaRuleCount"]) {
     if (result[key] !== undefined) patch[key] = result[key]
@@ -49,7 +87,18 @@ function reviewFacts(result: Record<string, unknown>): Record<string, unknown> {
   if (typeof result.summary === "string") patch.lastReviewSummary = result.summary
   if (result.artifactPath !== undefined) patch.artifactPath = result.artifactPath
   if (result.docHash !== undefined) patch.docHash = result.docHash
-  if (Array.isArray(result.issues)) patch.lastReviewIssues = result.issues
+  if (Array.isArray(result.issues)) {
+    const fallbackOwner = gate === "docs.req" ? "writing" : "designing"
+    patch.lastReviewIssues = result.issues.map((item) => {
+      if (!item || typeof item !== "object") return item
+      const issue = item as Record<string, unknown>
+      return {
+        ...issue,
+        gate: typeof issue.gate === "string" && issue.gate ? issue.gate : gate,
+        ownerStage: typeof issue.ownerStage === "string" && issue.ownerStage ? issue.ownerStage : fallbackOwner,
+      }
+    })
+  }
   return patch
 }
 
@@ -89,8 +138,7 @@ export const docsGuard: GuardConfig = {
       const agentId = (input as { agentId?: string })?.agentId
       if (agentId === "req-reviewer") {
         return {
-          reqReviewAttempts: Number(facts.reqReviewAttempts ?? 0) + 1,
-          ...reviewFacts(result),
+          ...reviewFacts(result, "docs.req"),
           // 需求审查通过后，审查摘要就是最终文档的规则摘要来源。
           ...(result.passed === true
             ? {
@@ -104,7 +152,7 @@ export const docsGuard: GuardConfig = {
         }
       }
       if (agentId === "design-reviewer") {
-        return { designReviewAttempts: Number(facts.designReviewAttempts ?? 0) + 1, ...reviewFacts(result) }
+        return { ...reviewFacts(result, "docs.design"), designReviewPassed: result.passed === true && result.ok !== false }
       }
       if (agentId === "req-writer") {
         return {
@@ -145,6 +193,61 @@ export const docsGuard: GuardConfig = {
   },
   finalizeStages: ["finalize"],
   blockedStages: ["blocked"],
+  requireFacts: {
+    "designing": ["docHash"],
+    "design-review": ["docHash"],
+    finalize: (facts) => facts.lastReviewPassed === true && facts.designReviewPassed !== false,
+  },
+  finalizeHashFacts: ["docHash"],
+  recoverFinalize: (facts, missing) => {
+    if (!missing.some((key) => key.endsWith(":stale") || key.endsWith(":unreadable"))) return null
+    return {
+      stage: "design-review",
+      clear: ["lastReviewPassed", "designReviewPassed", "lastReviewSummary"],
+      patch: {
+        stale: true,
+        staleReasons: ["finalize 前文档 hash 已变化，旧审查结论失效，必须重新审查当前文档"],
+      },
+    }
+  },
+  reviewGates: ["docs.req", "docs.design"],
+  reviewBudget: {
+    gates: ["docs.req", "docs.design"],
+    cycleKey: (gate, facts, objectiveKey) => {
+      const docPath = String(facts.docPath ?? facts.artifactPath ?? "doc")
+      return objectiveKey
+        ? budgetCycleKeyOf({ objectiveKey, gate, docPath })
+        : String(facts.budgetCycleKey ?? `${gate}:${docPath}`)
+    },
+    verdictScopeHash: (facts) => String(facts.docHash ?? ""),
+  },
+  recoveryStage: (facts, knownStages, context) => {
+    const docPath = facts.docPath ?? facts.artifactPath
+    if (typeof docPath === "string" && context.workspace) {
+      try {
+        const normalized = assertDocumentPath(docPath)
+        const content = fs.readFileSync(`${context.workspace.replace(/\/$/, "")}/${normalized}`, "utf8")
+        if (/^##\s*8\./m.test(content) && !/^##\s*[1-7]\./m.test(content) && knownStages.has("designing")) {
+          return "designing"
+        }
+      } catch {
+        // 文件不可读时回退写作阶段，由后续 hash/requireFacts 阻止放行。
+      }
+    }
+    return knownStages.has("writing") ? "writing" : null
+  },
+  invalidates: {
+    "docs-dispatch": (result, input) => {
+      const agentId = (input as { agentId?: string })?.agentId
+      if (agentId === "req-writer" || agentId === "data-designer") {
+        // 写操作使对应阶段的旧审查结论失效；保留另一道闸门的结论。
+        return agentId === "req-writer"
+          ? ["lastReviewPassed", "lastReviewIssues", "lastReviewSummary", "designReviewPassed"]
+          : ["lastReviewPassed", "lastReviewIssues", "lastReviewSummary"]
+      }
+      return []
+    },
+  },
   dispatchTargets: {
     intake: ["req-writer"],
     writing: ["req-writer"],

@@ -15,6 +15,8 @@ import type { OpenCodeConfig } from '../types/opencode-backend';
 import type { ContextUsage } from '../hooks/opencode/useOpencodeEvents';
 import type { OpencodeClientBackend, TaskRecord } from '../hooks/opencode/client/types';
 import { AgentClient, toEngineConfig } from './client';
+import { getApiHost, getAuthToken } from '../api';
+import { resolveAgentIdentity } from './identity';
 import { taskProfileFor } from './taskRouting';
 import { resolveAgentKitTask } from '../hooks/opencode/agentKitTasks';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';
@@ -394,11 +396,19 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
         setMessages(prev => [...prev, optimistic]);
         setBusy(true);
 
+        // 身份每轮重新读取：登录/切换用户后不能继续沿用上一个用户的恢复边界。
+        const [identity, authToken] = await Promise.all([
+          resolveAgentIdentity({ projectId, directory: currentDirRef.current }),
+          getAuthToken()
+        ]);
         const result = await client.prompt(sessionId, {
           text,
           taskProfile: resolveProfile(text),
           ...(kitAgent ? { agent: kitAgent } : {}),
-          ...(activeModel ? { model: { provider: activeModel.providerID, id: activeModel.modelID } } : {})
+          ...(activeModel ? { model: { provider: activeModel.providerID, id: activeModel.modelID } } : {}),
+          // token 可能在引擎启动后刷新；每轮带给后端，仅存内存，不进入会话记录。
+          backend: { host: getApiHost() || undefined, authToken: authToken ?? undefined },
+          identity
         });
         if (result.status === 'error') {
           const message = result.error?.message ?? '发送失败';
@@ -413,7 +423,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
         setBusy(false);
       }
     },
-    [activeModel, agent, addLog, busy, client, engine, refreshSessions, resolveProfile, selectSession]
+    [activeModel, agent, addLog, busy, client, engine, projectId, refreshSessions, resolveProfile, selectSession, taskTypeRef]
   );
 
   const newSession = useCallback(async (): Promise<void> => {

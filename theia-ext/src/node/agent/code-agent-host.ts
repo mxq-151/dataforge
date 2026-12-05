@@ -18,6 +18,25 @@ interface CodedEvent {
   data: Record<string, unknown>
 }
 
+export interface HiddenLlmUsage {
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+  total: number
+  cost: number
+  messages: number
+  modelId?: string | null
+  providerId?: string | null
+  messageIds?: string[]
+}
+
+export interface HiddenLlmCompletion {
+  text: string
+  usage?: HiddenLlmUsage
+}
+
 interface CodedResult {
   status: "completed" | "blocked" | "failed"
   output?: unknown
@@ -26,23 +45,48 @@ interface CodedResult {
 
 interface CodedBundle {
   CODED_AGENT_IDS: string[]
+  configureAgentBackend?(options: { apiHost?: string; authToken?: string }): void
   runCodedAgent(input: {
     agentId: string
     sessionId: string
     workspace: string
     input: unknown
-    llm: (prompt: string) => Promise<string>
+    llm: (prompt: string, meta: { runId: string; agentId: string; step: number; state: string }) => Promise<string | HiddenLlmCompletion>
     signal?: AbortSignal
     onEvent?: (event: CodedEvent) => void
     dataDir?: string
-  }): Promise<CodedResult>
+    parentRunId?: string
+    depth?: number
+    userKey?: string
+    tenantId?: string
+    hostKey?: string
+    projectCode?: string
+    projectRoot?: string
+    directory?: string
+    noResume?: boolean
+    tombstonedSessionIds?: string[]
+  }): Promise<CodedResult & {
+    outcome?: {
+      outcome: string
+      question?: string
+      answer?: string
+      reason?: string
+      missingCapability?: string
+      handoff?: unknown
+      errorCode?: string
+      state?: string
+      unresolvedIssues?: unknown[]
+    }
+    recovery?: { kind: string; sessionId?: string; stale?: boolean; score?: number }
+  }>
+  deleteSessionData?(sessionId: string): void
 }
 
 export interface CodeAgentHostOptions {
   store: TranscriptStore
   emit: (event: AgentEvent) => void
   createHiddenSession: (session: AgentSession) => Promise<string>
-  promptHidden: (engineSessionId: string, prompt: string, signal?: AbortSignal) => Promise<string>
+  promptHidden: (engineSessionId: string, prompt: string, signal?: AbortSignal) => Promise<string | HiddenLlmCompletion>
   deleteHiddenSession: (engineSessionId: string) => Promise<void>
 }
 
@@ -64,6 +108,14 @@ export class CodeAgentHost {
     this.controllers.get(sessionId)?.abort()
   }
 
+  deleteSessionData(sessionId: string): void {
+    try {
+      this.bundle?.deleteSessionData?.(sessionId)
+    } catch {
+      // 清理失败不影响会话删除。
+    }
+  }
+
   async load(): Promise<void> {
     if (this.bundle) return
     const entry = resolveBundleEntry()
@@ -83,6 +135,16 @@ export class CodeAgentHost {
     input: unknown
     text: string
     model?: { provider: string; id: string }
+    backend?: { host?: string; authToken?: string }
+    identity?: {
+      userKey?: string
+      tenantId?: string
+      hostKey?: string
+      projectCode?: string
+      projectRoot?: string
+    }
+    noResume?: boolean
+    tombstonedSessionIds?: string[]
     signal?: AbortSignal
   }): Promise<PromptResult> {
     await this.load()
@@ -90,6 +152,11 @@ export class CodeAgentHost {
     if (!bundle) {
       throw new Error("代码智能体运行时未加载")
     }
+    // 每次运行同步最新登录令牌；configure 只改进程内公共库，不写盘、不进提示词。
+    bundle.configureAgentBackend?.({
+      apiHost: input.backend?.host,
+      authToken: input.backend?.authToken,
+    })
     const { store, emit } = this.options
     const now = Date.now()
     const user: AgentMessage = {
@@ -132,18 +199,52 @@ export class CodeAgentHost {
         input: input.input,
         signal,
         dataDir: path.join(os.homedir(), ".dataforge", "agent-runtime"),
+        userKey: input.identity?.userKey,
+        tenantId: input.identity?.tenantId,
+        hostKey: input.identity?.hostKey ?? input.backend?.host,
+        projectCode: input.identity?.projectCode,
+        projectRoot: input.identity?.projectRoot ?? input.session.directory,
+        directory: input.session.directory,
+        noResume: input.noResume,
+        tombstonedSessionIds: input.tombstonedSessionIds,
         // 每一步使用独立的隐藏会话：避免上一轮 prompt 叠加造成上下文重复。
         llm: async (prompt) => {
           hidden = await this.options.createHiddenSession(input.session)
           try {
             return await this.options.promptHidden(hidden, prompt, signal)
           } finally {
+            // promptHidden 已读完消息与 token；这里删除的是一次性隐藏会话，
+            // 不会影响外层会话的时间线，也不会中断 usage 归属。
             await this.options.deleteHiddenSession(hidden).catch(() => undefined)
             hidden = ""
           }
         },
         onEvent: (event) => this.applyEvent(input.session, assistant, event, toolParts),
       })
+
+      const controlText = formatControlOutcome(result.outcome, result.recovery)
+      if (controlText && result.outcome?.outcome !== "completed") {
+        const part: AgentPart = {
+          type: "text",
+          id: newId("prt"),
+          sessionId: input.session.id,
+          messageId: assistant.id,
+          text: controlText,
+        }
+        assistant.parts.push(part)
+        emit({ type: "part.updated", part: clone(part) })
+        assistant.status = "completed"
+        assistant.completedAt = Date.now()
+        emit({ type: "message.updated", message: clone(assistant) })
+        if (result.status === "failed") {
+          return {
+            messageId: assistant.id,
+            status: "error" as const,
+            error: { code: result.error?.code ?? "CODED_AGENT_FAILED", message: controlText },
+          }
+        }
+        return { messageId: assistant.id, status: "completed" as const }
+      }
 
       if (result.status === "completed") {
         const text =
@@ -290,6 +391,48 @@ export class CodeAgentHost {
     assistant.completedAt = Date.now()
     this.options.emit({ type: "part.updated", part: clone(part) })
     this.options.emit({ type: "message.updated", message: clone(assistant) })
+  }
+}
+
+export function formatControlOutcome(
+  outcome: {
+    outcome: string
+    question?: string
+    answer?: string
+    reason?: string
+    missingCapability?: string
+    handoff?: unknown
+    errorCode?: string
+    unresolvedIssues?: unknown[]
+  } | undefined,
+  recovery?: { kind: string; sessionId?: string; stale?: boolean; score?: number },
+): string {
+  const recoveryPrefix = recovery?.sessionId
+    ? `> 已${recovery.kind === "clarify" ? "找到候选上次会话" : "恢复上次进度"}：${recovery.sessionId}${recovery.stale ? "（部分产物已失效，需重新校验）" : ""}\n\n`
+    : ""
+  if (!outcome) return ""
+  switch (outcome.outcome) {
+    case "needs_input":
+      return `${recoveryPrefix}${outcome.question ?? "需要补充信息后才能继续。"}`
+    case "answered":
+      return `${recoveryPrefix}${outcome.answer ?? "已完成只读检查。"}`
+    case "handed_off":
+      return `${recoveryPrefix}建议移交：${JSON.stringify(outcome.handoff, null, 2)}`
+    case "unsupported":
+      return `当前能力不可用：${outcome.reason ?? outcome.missingCapability ?? "缺少必要接口"}`
+    case "blocked": {
+      const issues = Array.isArray(outcome.unresolvedIssues)
+        ? outcome.unresolvedIssues.slice(0, 8).map((issue) => {
+            const item = issue as Record<string, unknown>
+            return `- ${String(item.code ?? "ISSUE")}: ${String(item.message ?? "")}`
+          }).join("\n")
+        : ""
+      return `${recoveryPrefix}任务已阻断（${outcome.errorCode ?? "E_BLOCKED"}）${issues ? `\n${issues}` : ""}`
+    }
+    case "cancelled":
+      return "运行已取消，已保留当前产物与恢复点。"
+    default:
+      return ""
   }
 }
 
