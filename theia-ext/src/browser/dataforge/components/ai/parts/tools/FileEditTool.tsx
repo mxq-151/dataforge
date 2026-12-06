@@ -1,33 +1,26 @@
-/**
- * FileEditTool — edit/write/apply_patch 工具卡片
- *
- * 对齐桌面版 edit/write/apply_patch 渲染器。
- * 显示文件名 + diff 统计，展开后显示 patch 内容。
- * edit/write/apply_patch 三个工具共用此组件。
- */
-
+/** edit/write/apply_patch 过程行：文件路径 + 增删统计，展开显示 patch。 */
 import React, { useMemo } from 'react';
-import BasicTool, { type TriggerTitle } from '../BasicTool';
+import BasicTool, { ToolIO, type TriggerTitle } from '../BasicTool';
 import type { ToolProps } from '../ToolRegistry';
 import { getBaseName } from '../../../../utils/pathUtils';
 
-/** 从路径中提取文件名 */
-function getFilename(path: string | undefined): string {
-  if (!path) return '';
-  return getBaseName(path);
-}
-
-const FileEditTool: React.FC<ToolProps> = ({ tool, input, metadata, output, status }) => {
-  const filePath = String(input.filePath ?? (metadata.filediff as any)?.file ?? '');
-  const filename = getFilename(filePath);
+const FileEditTool: React.FC<ToolProps> = ({ tool, input, metadata, output, error, status, open, onOpenChange }) => {
+  const firstFile = Array.isArray(input.files)
+    ? input.files.find(item => item && typeof item === 'object' && typeof (item as any).path === 'string')
+    : undefined;
+  const filePath = String(
+    input.filePath ?? (firstFile as any)?.path ?? (metadata.filediff as any)?.file ?? input.path ?? ''
+  );
+  const filename = getBaseName(filePath);
   const filediff = metadata.filediff as any;
-  const hasPatch = !!filediff?.patch;
-  const hasOutput = !!output;
+  const patch = typeof filediff?.patch === 'string'
+    ? filediff.patch
+    : typeof input.patch === 'string'
+      ? input.patch
+      : '';
 
-  // 计算 diff 统计
   const diffStats = useMemo(() => {
-    if (!filediff?.patch) return null;
-    const patch = filediff.patch as string;
+    if (!patch) return null;
     let additions = 0;
     let deletions = 0;
     for (const line of patch.split('\n')) {
@@ -35,11 +28,9 @@ const FileEditTool: React.FC<ToolProps> = ({ tool, input, metadata, output, stat
       if (line.startsWith('-') && !line.startsWith('---')) deletions++;
     }
     return { additions, deletions };
-  }, [filediff]);
+  }, [patch]);
 
-  // 工具标题
-  const title = tool === 'edit' ? 'Edit' : tool === 'write' ? 'Write' : 'Patch';
-
+  const title = tool === 'edit' || tool === 'apply_patch' ? '编辑文件' : '写入文件';
   const trigger: TriggerTitle = useMemo(
     () => ({
       title,
@@ -55,18 +46,24 @@ const FileEditTool: React.FC<ToolProps> = ({ tool, input, metadata, output, stat
   );
 
   return (
-    <BasicTool status={status} trigger={trigger} defaultOpen={false} defer={true}>
-      {hasPatch && (
-        <div className="ai-panel__tool-card-section">
-          <div className="ai-panel__basic-tool-content-label">变更内容</div>
-          <pre className="ai-panel__tool-card-diff">{filediff.patch}</pre>
+    <BasicTool
+      toolName={tool}
+      status={status}
+      trigger={trigger}
+      errorSummary={error}
+      open={open}
+      onOpenChange={onOpenChange}
+      defer
+    >
+      {patch ? (
+        <div className="ai-panel__tool-io">
+          <div className="ai-panel__tool-io-section">
+            <span className="ai-panel__tool-io-label">变更</span>
+            <pre className="ai-panel__tool-card-diff">{patch}</pre>
+          </div>
         </div>
-      )}
-      {hasOutput && !hasPatch && (
-        <div className="ai-panel__tool-card-section">
-          <div className="ai-panel__basic-tool-content-label">执行结果</div>
-          <pre className="ai-panel__tool-card-output">{output}</pre>
-        </div>
+      ) : (
+        <ToolIO input={input} output={output} error={error} />
       )}
     </BasicTool>
   );

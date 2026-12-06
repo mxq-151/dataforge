@@ -88,7 +88,9 @@ function isContextGroupTool(part: Part): boolean {
 
 export function renderable(part: Part, showReasoningSummaries = true): boolean {
   if (part.type === 'tool') {
-    const toolPart = part as { tool: string; state: { status: string } };
+    const toolPart = part as { tool: string; state: { status: string; metadata?: Record<string, unknown> } };
+    // 子 Agent 的内部调用只在派发卡片的过程树中展示，不在主时间线重复平铺。
+    if (toolPart.state.metadata?.role === 'child') return false;
     if (HIDDEN_TOOLS.has(toolPart.tool)) return false;
     if (toolPart.tool === 'question') {
       return toolPart.state.status !== 'pending' && toolPart.state.status !== 'running';

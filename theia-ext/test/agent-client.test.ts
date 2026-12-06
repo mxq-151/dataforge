@@ -98,7 +98,8 @@ test('projection：领域消息映射为视图模型', () => {
         name: 'read_file',
         input: { path: 'a' },
         status: 'completed',
-        output: 'done'
+        output: 'done',
+        metadata: { dispatchId: 'dispatch_1', childSessionId: 'child_1', role: 'child' }
       }
     ]
   });
@@ -108,6 +109,29 @@ test('projection：领域消息映射为视图模型', () => {
   assert.equal((view.parts[0] as any).text, 'hello');
   assert.equal((view.parts[1] as any).tool, 'read_file');
   assert.equal((view.parts[1] as any).state.status, 'completed');
+  assert.deepEqual((view.parts[1] as any).state.metadata, {
+    dispatchId: 'dispatch_1', childSessionId: 'child_1', role: 'child'
+  });
+});
+
+test('工具行摘要：业务名称、路径、子 Agent 与长指令收敛为单行摘要', async () => {
+  const { toolDisplayName, summarizeToolInput, agentDisplayName, isSubagentTool } = await import(
+    '../src/browser/dataforge/components/ai/parts/tool-presentation.js'
+  );
+  assert.equal(toolDisplayName('docs-design-validate'), '校验设计模型');
+  assert.equal(toolDisplayName('unknown_business_tool'), '工具调用');
+  assert.equal(agentDisplayName('job-developer'), '作业开发');
+  assert.equal(isSubagentTool('code-dispatch'), true);
+  assert.equal(
+    summarizeToolInput('code-write', { files: [{ path: 'sqls/dwd/order.sql' }] }),
+    'sqls/dwd/order.sql'
+  );
+  assert.equal(summarizeToolInput('code-check', { files: [{ path: 'a.sql' }, { path: 'b.sql' }] }), '检查 2 个文件');
+  assert.match(summarizeToolInput('code-plan', { tables: [{}, {}], metrics: [{}] }), /2 张表/);
+  assert.match(summarizeToolInput('code-dispatch', {
+    agentId: 'req-reviewer', instruction: '第一行任务\n第二行不应出现在摘要'
+  }), /需求审查 · 第一行任务$/);
+  assert.equal(summarizeToolInput('bash', { command: 'echo hello' }, {}), 'echo hello');
 });
 
 test('projection：parentID 透传与缺失时按时间兜底归属（否则回复不可见）', () => {

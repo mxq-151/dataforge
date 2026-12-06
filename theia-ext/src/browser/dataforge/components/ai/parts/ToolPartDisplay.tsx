@@ -28,6 +28,7 @@ import WebSearchTool from './tools/WebSearchTool';
 import QuestionTool from './tools/QuestionTool';
 import SkillTool from './tools/SkillTool';
 import TaskTool from './tools/TaskTool';
+import { isSubagentTool } from './tool-presentation';
 
 // ── 模块加载时注册所有内置工具 ─────────────────────────────────
 
@@ -44,6 +45,9 @@ function ensureRegistered(): void {
   ToolRegistry.register('question', QuestionTool);
   ToolRegistry.register('skill', SkillTool);
   ToolRegistry.register('task', TaskTool);
+  ToolRegistry.register('subagent', TaskTool);
+  ToolRegistry.register('docs-dispatch', TaskTool);
+  ToolRegistry.register('code-dispatch', TaskTool);
 }
 ensureRegistered();
 
@@ -79,6 +83,8 @@ interface ToolStateFields {
   error?: string;
   hasEndTime: boolean;
   hasTitle: boolean;
+  startedAt?: number;
+  endedAt?: number;
 }
 
 /**
@@ -129,9 +135,11 @@ function extractStateFields(part: ToolPart): ToolStateFields {
     input: (state?.input ?? {}) as Record<string, unknown>,
     metadata: (state?.metadata ?? {}) as Record<string, unknown>,
     output: typeof state?.output === 'string' ? state.output : undefined,
-    error: extractError(state?.error),
+    error: extractError(state?.error) ?? (typeof state?.error === 'string' ? state.error : undefined),
     hasEndTime: !!state?.time?.end,
-    hasTitle: typeof state?.title === 'string'
+    hasTitle: typeof state?.title === 'string',
+    startedAt: typeof state?.time?.start === 'number' ? state.time.start : undefined,
+    endedAt: typeof state?.time?.end === 'number' ? state.time.end : undefined
   };
 }
 
@@ -145,7 +153,7 @@ function webSearchProviderLabel(provider: unknown): string | undefined {
 
 // ── ToolPartDisplay 组件 ───────────────────────────────────────
 
-const ToolPartDisplay: React.FC<MessagePartProps> = ({ part, defaultOpen, toolOpen, onToolOpenChange }) => {
+const ToolPartDisplay: React.FC<MessagePartProps> = ({ part, turnParts, defaultOpen, toolOpen, onToolOpenChange }) => {
   const toolPart = part as ToolPart;
 
   const fields = useMemo(() => extractStateFields(toolPart), [toolPart]);
@@ -169,7 +177,7 @@ const ToolPartDisplay: React.FC<MessagePartProps> = ({ part, defaultOpen, toolOp
   // error 状态 → 无条件渲染 ToolErrorCard（兜底 'Unknown error'）
   // 不要求 fields.error 非空：session API 路径下 error 可能是对象形态被旧逻辑丢弃，
   // extractError 已统一处理；即便完全缺失，ToolErrorCard 也会以 'Unknown error' 兜底。
-  if (status === 'error') {
+  if (status === 'error' && !isSubagentTool(toolPart.tool)) {
     const errorText = fields.error;
     const cleaned = errorText ? errorText.replace('Error: ', '') : '';
 
@@ -205,11 +213,17 @@ const ToolPartDisplay: React.FC<MessagePartProps> = ({ part, defaultOpen, toolOp
   const Renderer = ToolRegistry.render(toolPart.tool) ?? GenericTool;
 
   const toolProps: ToolProps = {
+    partID: toolPart.id,
+    callID: toolPart.callID,
     tool: toolPart.tool,
     input: fields.input,
     metadata: fields.metadata,
     output: fields.output,
+    error: fields.error,
     status,
+    startedAt: fields.startedAt,
+    endedAt: fields.endedAt,
+    turnParts,
     defaultOpen,
     open: onToolOpenChange ? toolOpen : undefined,
     onOpenChange: onToolOpenChange

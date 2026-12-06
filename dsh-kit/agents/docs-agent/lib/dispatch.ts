@@ -210,9 +210,29 @@ export function createDispatchService(ctx, options) {
     await postDshEvent(rootEnvelope.bridgeUrl, {
       type: "subagent.started",
       dataforgeSessionId: parentSessionId,
+      callId: String(exec.callId ?? attempt.dispatchId),
       agentId: target,
       dispatchId: attempt.dispatchId,
+      childSessionId: attempt.childSessionId,
+      parentSessionId,
+      input: {
+        agentId: target,
+        description: typeof args.instruction === "string" ? args.instruction : "",
+      },
     })
+
+    const postSubagentFinished = async (type, output) => {
+      await postDshEvent(rootEnvelope.bridgeUrl, {
+        type,
+        dataforgeSessionId: parentSessionId,
+        callId: String(exec.callId ?? attempt.dispatchId),
+        agentId: target,
+        dispatchId: attempt.dispatchId,
+        childSessionId: attempt.childSessionId,
+        parentSessionId,
+        output: typeof output === "string" ? output : JSON.stringify(output ?? {}).slice(0, 8000),
+      })
+    }
 
     let activation
     try {
@@ -241,6 +261,7 @@ export function createDispatchService(ctx, options) {
           parentAgentId: parentBinding.agentId, agentId: target, instruction: args.instruction,
           status: "failed", output: { code: structured.code, message: structured.message },
         })
+        await postSubagentFinished("subagent.failed", structured.message)
         return error(structured.code, structured.message)
       }
       const captured = structured ?? await readCapturedResult(ctx, target, attempt.childSessionId)
@@ -252,6 +273,7 @@ export function createDispatchService(ctx, options) {
           parentAgentId: parentBinding.agentId, agentId: target, instruction: args.instruction,
           status: "failed", output: { code: captured.code, message: captured.message },
         })
+        await postSubagentFinished("subagent.failed", captured.message)
         return error(captured.code, captured.message)
       }
       if (!captured) {
@@ -266,6 +288,7 @@ export function createDispatchService(ctx, options) {
           parentAgentId: parentBinding.agentId, agentId: target, instruction: args.instruction,
           status: "failed", output: { code, message },
         })
+        await postSubagentFinished("subagent.failed", message)
         return error(code, message)
       }
       const outcome = captured.result
@@ -275,6 +298,10 @@ export function createDispatchService(ctx, options) {
           parentSessionId, parentSpec.guard, attempt, outcome, parentBinding.workspace,
         )
         if (applied.kind === "state_conflict") {
+          await postSubagentFinished(
+            "subagent.failed",
+            `父状态已从 ${applied.expectedState} 变为 ${applied.currentState}，未覆盖`,
+          )
           return error("E_STATE_CHANGED", applied.kind, {
             currentState: applied.currentState,
             expectedState: applied.expectedState,
@@ -294,8 +321,11 @@ export function createDispatchService(ctx, options) {
         await postDshEvent(rootEnvelope.bridgeUrl, {
           type: "subagent.completed",
           dataforgeSessionId: parentSessionId,
+          callId: String(exec.callId ?? attempt.dispatchId),
           agentId: target,
           dispatchId: attempt.dispatchId,
+          childSessionId: attempt.childSessionId,
+          parentSessionId,
           status: "completed",
           state: applied.state,
           output: outcome,
@@ -330,11 +360,13 @@ export function createDispatchService(ctx, options) {
         updateDshDispatchAttempt(attempt.dispatchId, {
           status: "cancelled", error: { code: "E_CANCELLED", message },
         })
+        await postSubagentFinished("subagent.cancelled", message)
         return error("E_CANCELLED", message)
       }
       updateDshDispatchAttempt(attempt.dispatchId, {
         status: "failed", error: { code: "E_DISPATCH_EXECUTION", message },
       })
+      await postSubagentFinished("subagent.failed", message)
       return error("E_DISPATCH_EXECUTION", message)
     }
   }

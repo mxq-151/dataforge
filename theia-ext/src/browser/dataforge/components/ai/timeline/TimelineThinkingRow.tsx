@@ -7,6 +7,7 @@
 
 import React from 'react';
 import TextShimmer from '../parts/TextShimmer';
+import ToolIcon from '../parts/ToolIcon';
 
 export interface TimelineThinkingRowProps {
   /** reasoning 首个标题（预览用） */
@@ -16,8 +17,9 @@ export interface TimelineThinkingRowProps {
 const TimelineThinkingRow: React.FC<TimelineThinkingRowProps> = ({ reasoningHeading }) => {
   return (
     <div className="ai-panel__timeline-thinking" data-timeline-row="Thinking">
+      <span className="ai-panel__timeline-thinking-icon"><ToolIcon tool="reasoning" /></span>
       <span className="ai-panel__timeline-thinking-label">
-        <TextShimmer text="Thinking…" active />
+        <TextShimmer text="正在思考" active />
       </span>
       {reasoningHeading && <span className="ai-panel__timeline-thinking-heading">{reasoningHeading}</span>}
     </div>

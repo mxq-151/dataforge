@@ -33,6 +33,7 @@ export function toViewPart(part: AgentPart): Part {
           output: part.output,
           error: part.error,
           title: part.title,
+          metadata: part.metadata,
           time: { start: part.startedAt, end: part.endedAt }
         }
       } as unknown as Part;

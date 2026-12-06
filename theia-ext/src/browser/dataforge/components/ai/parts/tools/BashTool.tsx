@@ -1,45 +1,53 @@
-/**
- * BashTool — bash 工具卡片
- *
- * 对齐桌面版 bash 渲染器（message-part.tsx 1882-1947 行）。
- * 显示 $ command + 输出。
- */
-
+/** Shell 过程行：描述优先，展开后显示命令与输出。 */
 import React, { useMemo } from 'react';
 import BasicTool, { type TriggerTitle } from '../BasicTool';
+import { firstLine } from '../tool-presentation';
 import type { ToolProps } from '../ToolRegistry';
 
-/** 去除 ANSI 转义序列 */
 function stripAnsi(text: string): string {
-  // eslint-disable-next-line no-control-regex
   return text.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
 }
 
-const BashTool: React.FC<ToolProps> = ({ input, metadata, output, status }) => {
+const BashTool: React.FC<ToolProps> = ({ input, metadata, output, error, status, open, onOpenChange }) => {
   const command = String(input.command ?? metadata.command ?? '');
-  const description = String(input.description ?? '');
-  const rawOutput = stripAnsi(output || '').replace(/\r\n?/g, '\n');
-  const fullText = `$ ${command}${rawOutput ? '\n\n' + rawOutput : ''}`;
-  const hasContent = !!command || !!rawOutput;
+  const description = firstLine(input.description) || firstLine(command);
+  const rawOutput = stripAnsi(output || error || '').replace(/\r\n?/g, '\n');
+  const hasDetails = !!command || !!rawOutput;
 
   const trigger: TriggerTitle = useMemo(
-    () => ({
-      title: 'Shell',
-      subtitle: description || undefined
-    }),
+    () => ({ title: '运行命令', subtitle: description || undefined }),
     [description]
   );
 
   return (
-    <BasicTool status={status} trigger={trigger} defaultOpen={false}>
-      {hasContent && (
+    <BasicTool
+      toolName="bash"
+      status={status}
+      trigger={trigger}
+      errorSummary={error}
+      hideDetails={!hasDetails}
+      open={open}
+      onOpenChange={onOpenChange}
+    >
+      {hasDetails ? (
         <div className="ai-panel__bash-output">
-          <div className="ai-panel__basic-tool-content-label">执行结果</div>
-          <pre className="ai-panel__bash-pre">
-            <code>{fullText}</code>
-          </pre>
+          <div className="ai-panel__tool-io">
+            {command && (
+              <div className="ai-panel__tool-io-section">
+                <span className="ai-panel__tool-io-label">命令</span>
+                <pre className="ai-panel__tool-io-text ai-panel__tool-io-text--command">{command}</pre>
+              </div>
+            )}
+            {command && rawOutput && <span className="ai-panel__tool-io-divider" aria-hidden="true" />}
+            {rawOutput && (
+              <div className="ai-panel__tool-io-section">
+                <span className="ai-panel__tool-io-label">输出</span>
+                <pre className={`ai-panel__tool-io-text ${error ? 'ai-panel__tool-io-text--error' : ''}`}>{rawOutput}</pre>
+              </div>
+            )}
+          </div>
         </div>
-      )}
+      ) : null}
     </BasicTool>
   );
 };

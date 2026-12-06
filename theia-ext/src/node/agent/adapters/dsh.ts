@@ -857,38 +857,83 @@ export class DshAdapter implements AgentEngine {
     );
   }
 
-  /** dataforge-docs 插件事件 → 现有 AgentEvent/tool part 投影。 */
+  /** DataForge 插件事件 → 主会话时间线。子工具保留 dispatch/child 关联，供递归展示。 */
   private onDataForgePluginEvent(event: Record<string, unknown>): void {
-    const sessionId = String(event.dataforgeSessionId ?? '');
+    const sessionId = String(event.dataforgeSessionId ?? event.parentSessionId ?? '');
     if (!sessionId) return;
-    const session = this.store.getSession(sessionId);
     const run = this.runs.get(sessionId);
-    if (!run) return;
-    // 用户已中断：停止把后续工具事件写回时间线（进程可能还在收尾）。
-    if (run.aborted) return;
+    if (!run || run.aborted) return;
+
     const type = String(event.type ?? '');
+    const isSubagentLifecycle = type.startsWith('subagent.');
+    const isChildTool = type.startsWith('tool.') && !!event.dispatchId && !!event.childSessionId && event.childSessionId !== sessionId;
     const callId = String(event.callId ?? event.dispatchId ?? newId('df'));
+    const dispatchId = typeof event.dispatchId === 'string' ? event.dispatchId : undefined;
+    const childSessionId = typeof event.childSessionId === 'string' ? event.childSessionId : undefined;
+    const agentId = typeof event.agentId === 'string' ? event.agentId : undefined;
+
     if (type === 'tool.started' || type === 'subagent.started') {
-      const part: AgentPart & { type: 'tool' } = {
-        type: 'tool', id: newId('prt'), sessionId, messageId: run.assistant.id,
-        callId, name: type === 'subagent.started' ? 'subagent' : String(event.tool ?? 'tool'),
-        input: { agentId: event.agentId }, status: 'running',
-        title: type === 'subagent.started' ? `子智能体 ${String(event.agentId ?? '')}` : String(event.tool ?? ''),
-        startedAt: Date.now()
+      const name = isSubagentLifecycle ? 'subagent' : String(event.tool ?? 'tool');
+      const input = (event.input && typeof event.input === 'object' && !Array.isArray(event.input)
+        ? event.input
+        : isSubagentLifecycle ? { agentId } : {}) as Record<string, unknown>;
+      const metadata = {
+        ...(dispatchId ? { dispatchId } : {}),
+        ...(childSessionId ? { childSessionId } : {}),
+        ...(agentId ? { agentId } : {}),
+        ...(isChildTool ? { role: 'child' as const } : {})
       };
-      run.assistant.parts.push(part);
+      let part = run.assistant.parts.find(
+        item => item.type === 'tool' && item.callId === callId &&
+          (!isChildTool || !item.metadata?.dispatchId || item.metadata.dispatchId === dispatchId)
+      ) as (AgentPart & { type: 'tool' }) | undefined;
+      if (part) {
+        // ACP 可能先于插件发出同名 tool_call；补齐业务输入与父子关系，避免重复行。
+        part.name = name;
+        part.input = { ...part.input, ...input };
+        part.metadata = { ...part.metadata, ...metadata };
+        part.title = name;
+      } else {
+        part = {
+          type: 'tool', id: newId('prt'), sessionId, messageId: run.assistant.id,
+          callId, name, input, status: 'running', title: name,
+          metadata, startedAt: Date.now()
+        };
+        run.assistant.parts.push(part);
+      }
       this.emit({ type: 'part.updated', part: clone(part) });
       return;
     }
-    if (type === 'tool.succeeded' || type === 'tool.failed' || type === 'subagent.completed') {
-      const part = run.assistant.parts.find(item => item.type === 'tool' && item.callId === callId) as
-        (AgentPart & { type: 'tool' }) | undefined;
+
+    if (type === 'tool.succeeded' || type === 'tool.failed' ||
+      type === 'subagent.completed' || type === 'subagent.failed' || type === 'subagent.cancelled') {
+      const part = run.assistant.parts.find(
+        item => item.type === 'tool' && item.callId === callId &&
+          (!isChildTool || item.metadata?.dispatchId === dispatchId)
+      ) as (AgentPart & { type: 'tool' }) | undefined;
       if (!part) return;
-      const failed = type === 'tool.failed';
+      const failed = type === 'tool.failed' || type === 'subagent.failed' || type === 'subagent.cancelled';
       part.status = failed ? 'error' : 'completed';
-      part.output = String(event.output ?? '');
-      part.error = failed ? String(event.error ?? event.output ?? '工具执行失败') : undefined;
+      if (typeof event.output === 'string') {
+        part.output = event.output;
+      } else if (event.output !== undefined && event.output !== null) {
+        try {
+          part.output = JSON.stringify(event.output, null, 2).slice(0, 8000);
+        } catch {
+          // 不可序列化的事件负载保留上一次输出，不影响状态收敛。
+        }
+      }
+      part.error = failed
+        ? String(event.error ?? event.output ?? (type === 'subagent.cancelled' ? '子智能体已停止' : '工具执行失败'))
+        : undefined;
       part.endedAt = Date.now();
+      if (dispatchId || childSessionId) {
+        part.metadata = {
+          ...part.metadata,
+          ...(dispatchId ? { dispatchId } : {}),
+          ...(childSessionId ? { childSessionId } : {})
+        };
+      }
       this.emit({ type: 'part.updated', part: clone(part) });
     }
   }
@@ -992,10 +1037,22 @@ export class DshAdapter implements AgentEngine {
         if (!part) {
           return;
         }
-        part.status = update.status === 'failed' ? 'error' : 'completed';
-        part.output = toolOutput(update.content) || (part.status === 'error' ? '工具调用失败' : '');
-        part.error = part.status === 'error' ? part.output : undefined;
-        part.endedAt = Date.now();
+        const rawStatus = String(update.status ?? 'completed');
+        const active = rawStatus === 'pending' || rawStatus === 'in_progress' || rawStatus === 'running';
+        part.status = rawStatus === 'failed' || rawStatus === 'error'
+          ? 'error'
+          : active ? (rawStatus === 'pending' ? 'pending' : 'running') : 'completed';
+        if (update.rawInput && typeof update.rawInput === 'object' && !Array.isArray(update.rawInput)) {
+          part.input = { ...part.input, ...(update.rawInput as Record<string, unknown>) };
+        }
+        const output = toolOutput(update.content);
+        if (output) part.output = output;
+        if (part.status === 'error') {
+          part.error = output || '工具调用失败';
+        } else if (part.status === 'completed') {
+          part.error = undefined;
+          part.endedAt = Date.now();
+        }
         this.emit({ type: 'part.updated', part: clone(part) });
         return;
       }

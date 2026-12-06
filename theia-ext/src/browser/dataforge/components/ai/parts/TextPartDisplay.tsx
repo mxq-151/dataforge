@@ -129,7 +129,6 @@ const TextPartDisplay: React.FC<MessagePartProps> = ({ part, message, turnParts,
       )}
       {meta && (
         <div className="ai-panel__text-part-meta-row">
-          <span className="ai-panel__type-badge ai-panel__type-badge--text">回答</span>
           <span className="ai-panel__text-part-meta">{meta}</span>
         </div>
       )}

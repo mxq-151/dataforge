@@ -67,6 +67,8 @@ export type AgentPart =
       title?: string;
       output?: string;
       error?: string;
+      /** 引擎/插件附加的展示与父子关联信息（dispatchId、childSessionId 等）。 */
+      metadata?: Record<string, unknown>;
       startedAt?: number;
       endedAt?: number;
     }

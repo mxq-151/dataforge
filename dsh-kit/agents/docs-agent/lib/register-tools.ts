@@ -16,6 +16,22 @@ function resultText(result) {
   return JSON.stringify(result)
 }
 
+/** 执行轨迹只需要标题摘要；避免把整篇文档/代码正文重复经事件桥发送。 */
+function eventToolInput(input) {
+  try {
+    const text = JSON.stringify(input ?? {}, (_key, value) => {
+      if (typeof value === "string" && value.length > 500) return `${value.slice(0, 500)}…`
+      if (Array.isArray(value) && value.length > 20) {
+        return [...value.slice(0, 20), `…另有 ${value.length - 20} 项`]
+      }
+      return value
+    })
+    return JSON.parse(text)
+  } catch {
+    return {}
+  }
+}
+
 export function registerDocsTools(ctx, options) {
   const specs = Object.fromEntries(ROLE_IDS.map(id => [id, getDshAgentSpec(id)]))
   const allTools = new Map()
@@ -157,6 +173,10 @@ export function registerDocsTools(ctx, options) {
               callId: String(exec.callId),
               tool: tool.name,
               agentId: binding.agentId,
+              dispatchId: binding.dispatchId,
+              childSessionId: binding.dataforgeSessionId,
+              parentSessionId: binding.parentDataforgeSessionId,
+              input: eventToolInput(args),
             })
             const result = await guarded.execute(args, context)
             let parsed
@@ -170,6 +190,9 @@ export function registerDocsTools(ctx, options) {
               callId: String(exec.callId),
               tool: tool.name,
               agentId: binding.agentId,
+              dispatchId: binding.dispatchId,
+              childSessionId: binding.dataforgeSessionId,
+              parentSessionId: binding.parentDataforgeSessionId,
               output: resultText(result).slice(0, 8000),
               error: parsed?.ok === false ? parsed.message : undefined,
             })

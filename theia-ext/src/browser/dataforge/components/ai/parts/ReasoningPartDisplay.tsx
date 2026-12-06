@@ -1,14 +1,6 @@
 /**
- * ReasoningPartDisplay — 推理 part 渲染（可折叠）
- *
- * 对齐 opencode 桌面版 ReasoningPartDisplay（message-part.tsx 1595-1612 行）。
- *
- * 功能：
- * - streaming 判断：assistant 且 time.completed 未定义
- * - text 来源：readPartText(part.id, part)
- * - 流式用 PacedMarkdown，非流式用 ReactMarkdown
- * - 可折叠/展开：标题栏显示 "思考中..."（流式）或 "思考内容"（已完成）+ reasoning heading 预览
- * - 类型标识：标题栏左侧 "思考" 徽章
+ * 思考过程行：与工具行共用 24px 过程记录样式。
+ * 折叠时显示最近一段摘要，展开后显示完整 Markdown；不再使用紫色卡片和徽章。
  */
 
 import React, { useState, useMemo, useCallback, useSyncExternalStore } from 'react';
@@ -17,54 +9,31 @@ import remarkGfm from 'remark-gfm';
 import PacedMarkdown from './PacedMarkdown';
 import { markdownComponents } from './markdownComponents';
 import { usePartsData } from './PartsDataContext';
+import TextShimmer from './TextShimmer';
+import ToolIcon from './ToolIcon';
 import type { ReasoningPart, AssistantMessage } from '../../../types/agent-backend';
 import type { MessagePartProps } from './ToolPartDisplay';
+import CollapsibleHeader from './CollapsibleHeader';
 
-// 模块级常量：避免每次渲染创建新数组导致 ReactMarkdown 重新处理
 const REMARK_PLUGINS = [remarkGfm];
+const NOOP_UNSUBSCRIBE = () => undefined;
 
-// 无订阅能力时的占位退订函数（保持引用稳定）
-const NOOP_UNSUBSCRIBE = () => {
-  /* noop */
-};
-
-/** 从 reasoning 文本中提取首个标题作为预览 */
-function reasoningHeading(text: string): string | undefined {
-  const markdown = text.replace(/\r\n?/g, '\n');
-
-  // HTML 标题
-  const html = markdown.match(/<h[1-6][^>]*>([\s\S]*?)<\/h[1-6]>/i);
-  if (html?.[1]) {
-    const value = cleanHeading(html[1].replace(/<[^>]+>/g, ' '));
-    if (value) return value;
-  }
-
-  // ATX 标题
-  const atx = markdown.match(/^\s{0,3}#{1,6}[ \t]+(.+?)(?:[ \t]+#+[ \t]*)?$/m);
-  if (atx?.[1]) {
-    const value = cleanHeading(atx[1]);
-    if (value) return value;
-  }
-
-  // Strong 标题
-  const strong = markdown.match(/^\s*(?:\*\*|__)(.+?)(?:\*\*|__)\s*$/m);
-  if (strong?.[1]) {
-    const value = cleanHeading(strong[1]);
-    if (value) return value;
-  }
-
-  return undefined;
-}
-
-function cleanHeading(value: string): string {
+function cleanLine(value: string): string {
   return value
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[*_~]+/g, '')
+    .replace(/[*_~#]+/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
-// ── ReasoningPartDisplay 组件 ──────────────────────────────────
+function reasoningPreview(text: string, streaming: boolean): string {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').map(cleanLine).filter(Boolean);
+  if (lines.length === 0) return '';
+  // 流式时优先展示最近完成的一行，避免半句话长时间停留在标题中。
+  const candidate = streaming && lines.length > 1 ? lines[lines.length - 2] : lines[lines.length - 1];
+  return (candidate ?? '').slice(0, 260);
+}
 
 const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message }) => {
   const reasoningPart = part as ReasoningPart;
@@ -76,8 +45,6 @@ const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message }) => 
     return typeof (message as AssistantMessage).time.completed !== 'number';
   }, [message]);
 
-  // text 来源：与 TextPartDisplay 一致，走 part 级订阅，
-  // 让 reasoning 的逐字增长只重渲染本组件（标题预览也能实时跟随）。
   const streamID = reasoningPart.id;
   const subscribe = useCallback(
     (onChange: () => void) => subscribePartText?.(streamID, onChange) ?? NOOP_UNSUBSCRIBE,
@@ -88,55 +55,32 @@ const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message }) => 
     [readPartText, streamID, reasoningPart]
   );
   const text = useSyncExternalStore(subscribe, getText, getText);
-
-  const heading = useMemo(() => {
-    if (!text) return undefined;
-    return reasoningHeading(text);
-  }, [text]);
-
-  const handleToggle = useCallback(() => {
-    setExpanded(prev => !prev);
-  }, []);
+  const preview = useMemo(() => reasoningPreview(text, streaming), [text, streaming]);
+  const label = streaming ? '正在思考' : '思考';
 
   if (!text) return null;
 
   return (
-    <div className="ai-panel__reasoning-part" data-timeline-part-id={reasoningPart.id}>
-      {/* 可折叠标题栏 */}
-      <div
+    <div
+      className={`ai-panel__reasoning-part ${expanded ? 'ai-panel__reasoning-part--expanded' : ''}`}
+      data-timeline-part-id={reasoningPart.id}
+    >
+      <CollapsibleHeader
+        open={expanded}
+        onToggle={() => setExpanded(prev => !prev)}
+        leadingIcon={<ToolIcon tool="reasoning" />}
         className="ai-panel__reasoning-header"
-        role="button"
-        tabIndex={0}
-        aria-expanded={expanded}
-        onClick={handleToggle}
-        onKeyDown={e => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            handleToggle();
-          }
-        }}
       >
-        <span className="ai-panel__reasoning-chevron">
-          <svg
-            width="10"
-            height="10"
-            viewBox="0 0 10 10"
-            fill="none"
-            style={{ transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)', transition: 'transform 0.15s' }}
-          >
-            <path d="M3.5 2L6.5 5L3.5 8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+        <span className="ai-panel__reasoning-label">
+          <TextShimmer text={label} active={streaming} />
         </span>
-        <span className="ai-panel__reasoning-badge">思考</span>
-        {streaming ? (
-          <span className="ai-panel__reasoning-label">思考中…</span>
-        ) : (
-          <span className="ai-panel__reasoning-label">思考内容</span>
+        {!expanded && preview && (
+          <>
+            <span className="ai-panel__basic-tool-separator" aria-hidden="true" />
+            <span className="ai-panel__reasoning-preview">{preview}</span>
+          </>
         )}
-        {!expanded && heading && <span className="ai-panel__reasoning-preview">{heading}</span>}
-      </div>
-
-      {/* 展开内容 */}
+      </CollapsibleHeader>
       {expanded && (
         <div className="ai-panel__reasoning-content">
           {streaming ? (

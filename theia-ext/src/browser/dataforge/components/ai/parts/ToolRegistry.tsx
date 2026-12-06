@@ -7,10 +7,15 @@
  */
 
 import React from 'react';
+import type { Part } from '../../../types/agent-backend';
 
 // ── ToolProps：所有工具渲染器接收的统一 props ──────────────────
 
 export interface ToolProps {
+  /** Part ID，用于区分主派发记录与其子调用。 */
+  partID?: string;
+  /** 引擎工具调用 ID。 */
+  callID?: string;
   /** 工具名称（如 bash/edit/write/task 等） */
   tool: string;
   /** ToolPart.state.input — 工具输入参数 */
@@ -19,8 +24,16 @@ export interface ToolProps {
   metadata: Record<string, unknown>;
   /** ToolPart.state.output — 工具输出（completed 时有值） */
   output?: string;
+  /** ToolPart.state.error — 失败原因（error 时有值） */
+  error?: string;
   /** ToolPart.state.status — pending/running/completed/error */
   status?: string;
+  /** 工具开始时间（ms），用于子 Agent 运行时长。 */
+  startedAt?: number;
+  /** 工具结束时间（ms）。 */
+  endedAt?: number;
+  /** 同一用户轮次的全部 parts；子 Agent 用它读取关联的内部工具调用。 */
+  turnParts?: Part[];
   /** 是否隐藏详情（仅显示 trigger，不渲染展开内容） */
   hideDetails?: boolean;
   /** 默认是否展开 */

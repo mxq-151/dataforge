@@ -1,13 +1,6 @@
-/**
- * QuestionTool — question 工具卡片
- *
- * 对齐桌面版 question 渲染器（message-part.tsx 2370-2413 行）。
- * pending/running 状态由 ToolPartDisplay 隐藏（不渲染）。
- * completed 时显示问答对，默认折叠（defaultOpen 未传入时为 false）。
- */
-
+/** 已完成问答的过程行与答案详情。 */
 import React, { useMemo } from 'react';
-import BasicTool, { type TriggerTitle } from '../BasicTool';
+import BasicTool from '../BasicTool';
 import type { ToolProps } from '../ToolRegistry';
 
 interface QuestionInfo {
@@ -17,21 +10,22 @@ interface QuestionInfo {
   options: Array<{ label: string; description: string }> | null;
 }
 
-const QuestionTool: React.FC<ToolProps> = ({ input, metadata, status, defaultOpen }) => {
+const QuestionTool: React.FC<ToolProps> = ({ input, metadata, status, open, onOpenChange }) => {
   const questions = (input.questions as QuestionInfo[] | undefined) ?? [];
   const answers = (metadata.answers as string[][] | undefined) ?? [];
   const completed = answers.length > 0;
+  const summary = completed ? `${questions.length} 个问题已回答` : `${questions.length} 个问题`;
 
-  const trigger: TriggerTitle = useMemo(
-    () => ({
-      title: 'Questions',
-      subtitle: completed ? `${questions.length} answered` : `${questions.length} question${questions.length > 1 ? 's' : ''}`
-    }),
-    [completed, questions.length]
-  );
+  const trigger = useMemo(() => ({ title: '提问', subtitle: summary }), [summary]);
 
   return (
-    <BasicTool status={status} trigger={trigger} defaultOpen={defaultOpen}>
+    <BasicTool
+      toolName="question"
+      status={status}
+      trigger={trigger}
+      open={open}
+      onOpenChange={onOpenChange}
+    >
       <div className="ai-panel__question-answers">
         {questions.map((q, idx) => {
           const answer = answers[idx]?.join(', ');
@@ -49,7 +43,7 @@ const QuestionTool: React.FC<ToolProps> = ({ input, metadata, status, defaultOpe
                   ))}
                 </div>
               )}
-              <div className="ai-panel__question-answer">{answer || '(no answer)'}</div>
+              <div className="ai-panel__question-answer">{answer || '未回答'}</div>
             </div>
           );
         })}

@@ -3299,7 +3299,7 @@
 
 .ai-panel__text-part-meta {
   font-size: 11px;
-  color: #999;
+  color: var(--df-process-caption, #676b70);
   min-width: 0;
 }
 
@@ -3752,5 +3752,559 @@
   text-transform: uppercase;
   letter-spacing: 0.5px;
   margin-bottom: 6px;
+}
+
+/* ================================================================
+ * Harness process rows（DeepSeek Harness 桌面版对齐）
+ * 单行 24px：16px leading + 6px gap + 13px title/summary。
+ * 已完成工具不使用绿色描边，只有错误摘要使用错误色。
+ * ================================================================ */
+
+.ai-panel {
+  --df-process-text: #81858c;
+  --df-process-secondary: #adb2b8;
+  --df-process-caption: #676b70;
+  --df-process-border: rgba(255, 255, 255, 0.08);
+  --df-process-code-bg: #1b1b1c;
+  --df-process-error: #f25a5a;
+  --df-process-success: #4ed17e;
+}
+
+.ai-panel__collapsible-header {
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+  gap: 0;
+  border-radius: 0;
+  color: var(--df-process-text);
+  font-size: 13px;
+  line-height: 24px;
+  overflow: hidden;
+  transition: color 100ms ease;
+}
+
+.ai-panel__collapsible-header:hover,
+.ai-panel__collapsible-header:focus-visible {
+  background-color: transparent;
+  color: var(--df-process-secondary);
+  box-shadow: none;
+}
+
+.ai-panel__collapsible-header--disabled,
+.ai-panel__collapsible-header--disabled:hover {
+  opacity: 1;
+  background: transparent;
+}
+
+.ai-panel__collapsible-header-content {
+  gap: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* 计划面板与文件差异的多个徽章/路径仍保留原有间距。 */
+.ai-panel__todo-dock .ai-panel__collapsible-header-content,
+.ai-panel__timeline-diff-trigger .ai-panel__collapsible-header-content {
+  gap: 8px;
+}
+
+.ai-panel__collapsible-leading {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  color: inherit;
+}
+
+.ai-panel__collapsible-leading-icon,
+.ai-panel__collapsible-leading-chevron {
+  position: absolute;
+  inset: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 100ms ease, transform 100ms ease;
+}
+
+.ai-panel__collapsible-leading-chevron {
+  opacity: 0;
+}
+
+.ai-panel__collapsible-leading--open .ai-panel__collapsible-leading-icon,
+.ai-panel__collapsible-header:hover .ai-panel__collapsible-leading-icon,
+.ai-panel__collapsible-header:focus-visible .ai-panel__collapsible-leading-icon {
+  opacity: 0;
+}
+
+.ai-panel__collapsible-leading--open .ai-panel__collapsible-leading-chevron,
+.ai-panel__collapsible-header:hover .ai-panel__collapsible-leading-chevron,
+.ai-panel__collapsible-header:focus-visible .ai-panel__collapsible-leading-chevron {
+  opacity: 1;
+}
+
+.ai-panel__collapsible-leading--open .ai-panel__collapsible-leading-chevron {
+  transform: rotate(180deg);
+}
+
+.ai-panel__tool-part-wrapper {
+  padding: 0;
+}
+
+.ai-panel__basic-tool {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.ai-panel__basic-tool--pending,
+.ai-panel__basic-tool--running,
+.ai-panel__basic-tool--completed,
+.ai-panel__basic-tool--error {
+  border-color: transparent;
+  background: transparent;
+}
+
+.ai-panel__basic-tool-trigger,
+.ai-panel__basic-tool-trigger:hover {
+  border-radius: 0;
+  background: transparent;
+}
+
+.ai-panel__basic-tool-info,
+.ai-panel__basic-tool-info-main {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.ai-panel__basic-tool-info-main {
+  flex-wrap: nowrap;
+  gap: 0;
+  overflow: hidden;
+}
+
+.ai-panel__basic-tool-title,
+.ai-panel__context-tool-group-label,
+.ai-panel__reasoning-label,
+.ai-panel__timeline-thinking-label {
+  flex: none;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 24px;
+  color: inherit;
+}
+
+.ai-panel__basic-tool-title .ai-panel__text-shimmer,
+.ai-panel__context-tool-group-label .ai-panel__text-shimmer,
+.ai-panel__reasoning-label .ai-panel__text-shimmer,
+.ai-panel__timeline-thinking-label .ai-panel__text-shimmer {
+  color: inherit;
+}
+
+.ai-panel__basic-tool-separator {
+  flex: none;
+  width: 2px;
+  height: 2px;
+  margin: 0 8px;
+  border-radius: 1px;
+  background: var(--df-process-caption);
+}
+
+.ai-panel__basic-tool-subtitle {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 24px;
+  color: inherit;
+}
+
+.ai-panel__basic-tool-subtitle .ai-panel__text-shimmer {
+  color: inherit;
+}
+
+.ai-panel__basic-tool-subtitle--clickable {
+  color: inherit;
+  text-decoration: underline dotted;
+  text-decoration-color: currentColor;
+  text-underline-offset: 3px;
+}
+
+.ai-panel__basic-tool-subtitle--clickable:hover {
+  color: var(--df-process-secondary);
+  text-decoration: underline dotted;
+}
+
+.ai-panel__basic-tool-subtitle--error,
+.ai-panel__tool-card-title--error {
+  color: var(--df-process-error);
+}
+
+.ai-panel__basic-tool-args {
+  display: inline-flex;
+  flex: 0 1 auto;
+  flex-wrap: nowrap;
+  gap: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ai-panel__basic-tool-arg {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  line-height: 24px;
+  white-space: nowrap;
+}
+
+.ai-panel__basic-tool-arg + .ai-panel__basic-tool-arg::before {
+  content: ' · ';
+  color: var(--df-process-caption);
+}
+
+.ai-panel__basic-tool-action {
+  flex: none;
+  margin-left: 8px;
+}
+
+.ai-panel__tool-card-diff-stats {
+  gap: 6px;
+  font-size: 11px;
+  line-height: 24px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-panel__tool-card-diff-add,
+.ai-panel__tool-card-diff-del {
+  color: var(--df-process-text);
+  transition: color 100ms ease;
+}
+
+.ai-panel__basic-tool-trigger:hover ~ .ai-panel__basic-tool-action .ai-panel__tool-card-diff-add,
+.ai-panel__basic-tool[data-state='completed']:hover .ai-panel__tool-card-diff-add {
+  color: var(--df-process-success);
+}
+
+.ai-panel__basic-tool[data-state='completed']:hover .ai-panel__tool-card-diff-del {
+  color: var(--df-process-error);
+}
+
+.ai-panel__basic-tool-content {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+/* IN / OUT：低对比描边、8px 圆角、独立滚动区域。 */
+.ai-panel__tool-io {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 4px 0 4px 4px;
+  border: 0.5px solid var(--df-process-border);
+  border-radius: 8px;
+  background: var(--df-process-code-bg);
+  color: var(--df-process-secondary);
+  font-family: 'Cascadia Code', 'Fira Code', 'JetBrains Mono', monospace;
+  font-size: 11px;
+  line-height: 18px;
+  overflow: hidden;
+}
+
+.ai-panel__tool-io-section {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: baseline;
+  max-height: 180px;
+  padding: 10px 14px;
+  overflow: auto;
+}
+
+.ai-panel__tool-io-label {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  color: var(--df-process-caption);
+  font: inherit;
+  user-select: none;
+}
+
+.ai-panel__tool-io-text {
+  min-width: 0;
+  margin: 0;
+  color: var(--df-process-secondary);
+  font: inherit;
+  line-height: inherit;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-panel__tool-io-text--command {
+  color: #cfd3d6;
+}
+
+.ai-panel__tool-io-text--error {
+  color: var(--df-process-error);
+}
+
+.ai-panel__tool-io-divider {
+  flex: none;
+  height: 0.5px;
+  background: var(--df-process-border);
+}
+
+.ai-panel__tool-card-diff,
+.ai-panel__tool-card-output,
+.ai-panel__bash-pre {
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  color: var(--df-process-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow: auto;
+}
+
+.ai-panel__bash-output {
+  min-width: 0;
+}
+
+.ai-panel__websearch-results {
+  display: block;
+}
+
+.ai-panel__websearch-results .ai-panel__tool-io-label {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.ai-panel__websearch-link {
+  font-size: 12px;
+  line-height: 20px;
+}
+
+/* 上下文检索组与子 Agent 过程树。 */
+.ai-panel__context-tool-group {
+  margin: 0;
+}
+
+.ai-panel__context-tool-group-trigger {
+  min-height: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.ai-panel__context-tool-group-label,
+.ai-panel__context-tool-group-summary {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 24px;
+}
+
+.ai-panel__context-tool-group-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+}
+
+.ai-panel__context-tool-group-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  padding: 0 0 4px 22px;
+}
+
+.ai-panel__context-tool-group-item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  color: var(--df-process-text);
+}
+
+.ai-panel__context-tool-group-icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+}
+
+.ai-panel__context-tool-group-item .ai-panel__basic-tool-title,
+.ai-panel__context-tool-group-item .ai-panel__basic-tool-subtitle {
+  font-size: 13px;
+}
+
+.ai-panel__basic-tool--sub-agent {
+  border-left: 0;
+}
+
+.ai-panel__subagent-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  margin: 2px 0 4px 22px;
+  padding-left: 8px;
+  border-left: 0.5px solid var(--df-process-border);
+}
+
+.ai-panel__subagent-steps .ai-panel__basic-tool {
+  min-width: 0;
+}
+
+.ai-panel__subagent-steps .ai-panel__basic-tool-trigger {
+  min-height: 24px;
+}
+
+.ai-panel__subagent-history {
+  min-width: 0;
+  margin: 4px 0 4px 22px;
+  padding-left: 10px;
+  border-left: 0.5px solid var(--df-process-border);
+}
+
+.ai-panel__subagent-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-width: 0;
+  max-height: min(420px, 50vh);
+  padding: 0;
+  overflow-y: auto;
+  border-left: 0;
+}
+
+.ai-panel__subagent-transcript-message {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.ai-panel__subagent-transcript .ai-panel__text-part {
+  padding: 4px 0;
+}
+
+.ai-panel__subagent-transcript .ai-panel__text-part-meta-row,
+.ai-panel__subagent-transcript .ai-panel__type-badge {
+  display: none;
+}
+
+.ai-panel__subagent-transcript-empty {
+  padding: 4px 0;
+  color: var(--df-process-text);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+/* 思考行不使用紫色外框，正文与工具详情采用相同的缩进。 */
+.ai-panel__reasoning-part {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+
+.ai-panel__reasoning-header {
+  min-height: 24px;
+  padding: 0;
+  color: var(--df-process-text);
+}
+
+.ai-panel__reasoning-badge {
+  display: none;
+}
+
+.ai-panel__reasoning-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  font-size: 13px;
+  line-height: 24px;
+}
+
+.ai-panel__reasoning-content {
+  min-width: 0;
+  padding: 4px 0 4px 22px;
+  border-top: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+.ai-panel__reasoning-content .ai-panel__markdown--reasoning,
+.ai-panel__markdown--reasoning {
+  color: var(--df-process-text);
+  font-size: 13px;
+  line-height: 22px;
+}
+
+.ai-panel__timeline-thinking {
+  gap: 0;
+  min-height: 24px;
+  padding: 0;
+  color: var(--df-process-text);
+}
+
+.ai-panel__timeline-thinking-icon {
+  display: inline-flex;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+}
+
+.ai-panel__timeline-thinking-heading {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: inherit;
+  font-size: 13px;
+  line-height: 24px;
+}
+
+.ai-panel__text-shimmer--active {
+  background: linear-gradient(90deg, var(--df-process-caption) 0%, #cfd3d6 50%, var(--df-process-caption) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai-panel__collapsible-header,
+  .ai-panel__collapsible-leading-icon,
+  .ai-panel__collapsible-leading-chevron,
+  .ai-panel__tool-card-diff-add,
+  .ai-panel__tool-card-diff-del {
+    transition: none;
+  }
 }
 

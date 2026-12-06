@@ -27,6 +27,8 @@ export interface CollapsibleHeaderProps {
   disabled?: boolean;
   /** 是否显示展开箭头（默认 true） */
   showArrow?: boolean;
+  /** 左侧业务图标；悬停或展开时由 CSS 切换为箭头。 */
+  leadingIcon?: React.ReactNode;
   /** aria-label 无障碍标签 */
   ariaLabel?: string;
   /** 链接地址（存在时渲染为 <a href>，支持中键/Cmd 新窗口打开） */
@@ -40,6 +42,7 @@ const CollapsibleHeader: React.FC<CollapsibleHeaderProps> = ({
   className = '',
   disabled = false,
   showArrow = true,
+  leadingIcon,
   ariaLabel,
   href
 }) => {
@@ -76,8 +79,20 @@ const CollapsibleHeader: React.FC<CollapsibleHeaderProps> = ({
 
   const inner = (
     <>
+      {leadingIcon && (
+        <span className={`ai-panel__collapsible-leading ${open ? 'ai-panel__collapsible-leading--open' : ''}`} aria-hidden="true">
+          <span className="ai-panel__collapsible-leading-icon">{leadingIcon}</span>
+          {showArrow && !disabled && (
+            <span className="ai-panel__collapsible-leading-chevron">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+                <path d="M4 5.25L7 8.25L10 5.25" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+          )}
+        </span>
+      )}
       <div className="ai-panel__collapsible-header-content">{children}</div>
-      {showArrow && !disabled && (
+      {!leadingIcon && showArrow && !disabled && (
         <span className={`ai-panel__collapsible-arrow ${open ? 'ai-panel__collapsible-arrow--open' : ''}`} aria-hidden="true">
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
             <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

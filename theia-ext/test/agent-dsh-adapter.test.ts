@@ -248,6 +248,62 @@ test('DshAdapter：prompt 带新模型时真正切引擎模型（provider 归一
   }
 });
 
+test('DshAdapter：插件子工具事件保留 dispatch/child 关联并更新同一记录', async () => {
+  const root = path.join(os.tmpdir(), `dataforge-dsh-plugin-events-${process.pid}-${Date.now()}`);
+  const home = path.join(root, 'home');
+  const workspace = path.join(root, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  const store = new TranscriptStore();
+  const adapter = new DshAdapter({ store });
+  const updates: any[] = [];
+  adapter.subscribe(event => {
+    if (event.type === 'part.updated') updates.push(event.part);
+  });
+
+  try {
+    await adapter.start(runtime(writeMock().wrapper, home));
+    const session = await adapter.createSession({ title: 'plugin events', directory: workspace });
+    const assistant: any = {
+      id: 'msg-plugin-events', sessionId: session.id, role: 'assistant',
+      createdAt: Date.now(), status: 'streaming', parts: []
+    };
+    store.appendMessage(assistant);
+    (adapter as any).runs.set(session.id, { assistant });
+    const dispatchEvent = (type: string, extra: Record<string, unknown> = {}) => ({
+      type, dataforgeSessionId: session.id, callId: 'dispatch-1', dispatchId: 'dispatch-1',
+      childSessionId: 'child-1', agentId: 'job-developer', ...extra
+    });
+    (adapter as any).onDataForgePluginEvent(dispatchEvent('subagent.started', {
+      input: { description: '实现作业' }
+    }));
+    (adapter as any).onDataForgePluginEvent(dispatchEvent('tool.started', {
+      callId: 'child-tool-1', tool: 'code-check', input: { files: ['a.sql'] }
+    }));
+    (adapter as any).onDataForgePluginEvent(dispatchEvent('tool.succeeded', {
+      callId: 'child-tool-1', tool: 'code-check', output: 'ok'
+    }));
+    (adapter as any).onDataForgePluginEvent(dispatchEvent('subagent.completed', { output: { ok: true } }));
+
+    const messages = await adapter.getMessages(session.id);
+    const parts = messages.find(message => message.id === assistant.id)?.parts.filter(part => part.type === 'tool') as any[];
+    assert.equal(parts.length, 2);
+    const dispatch = parts.find(part => part.name === 'subagent');
+    const child = parts.find(part => part.name === 'code-check');
+    assert.equal(dispatch.status, 'completed');
+    assert.equal(dispatch.input.description, '实现作业');
+    assert.equal(dispatch.metadata.dispatchId, 'dispatch-1');
+    assert.equal(dispatch.metadata.childSessionId, 'child-1');
+    assert.equal(child.status, 'completed');
+    assert.equal(child.output, 'ok');
+    assert.equal(child.metadata.role, 'child');
+    assert.equal(child.metadata.dispatchId, 'dispatch-1');
+    assert.equal(updates.filter(part => part.callId === 'child-tool-1').length, 2);
+  } finally {
+    await adapter.stop();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('DshAdapter：chat 模式只注入 agent 身份，不写可信信封、不启动工作流', async () => {
   const { wrapper } = writeMock();
   const root = path.join(os.tmpdir(), `dataforge-dsh-chat-${process.pid}-${Date.now()}`);
