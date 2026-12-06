@@ -4,6 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { guardTool, loadStateRecord, resetStateForTest, type GuardConfig } from "../../shared/tools/state-guard"
 import { runCodedAgent } from "../../shared/runner"
+import { legacyFromRaw } from "../../shared/dsh-agent-spec"
 import { writeTool } from "../docs-agent/tools/write"
 import { readTool } from "../docs-agent/tools/read"
 
@@ -75,6 +76,142 @@ describe("进展闸门", () => {
 
     // 收口阶段只允许 finalize，读取被状态机拒绝。
     expect(resultOf(await readA.execute(input, ctx)).code).toBe("E_STATE_TOOL")
+  })
+
+  it("只读子 agent 没有写入时，重复读取同样会强制收口", async () => {
+    const sessionId = `pg-readonly-${Date.now()}`
+    sessions.push(sessionId)
+    const ctx = ctxOf(sessionId, tempWorkspace())
+    const readOnly = fakeTool("read-a", async () => ({ artifactPath: "doc.md", docHash: "h1" }))
+    const input = { path: "doc.md" }
+
+    // 首次读取成功，同时登记产物指纹；之后相同读取不再产生进展。
+    expect(resultOf(await readOnly.execute(input, ctx)).code).toBeUndefined()
+    expect(loadStateRecord(sessionId, testConfig).state).toBe("work")
+    expect(resultOf(await readOnly.execute(input, ctx)).code).toBeUndefined()
+    // 连续相同读取撞墙：达到阈值后必须收口，不能拖到 30 步上限。
+    expect(resultOf(await readOnly.execute(input, ctx)).code).toBe("E_REPEAT_ACTION")
+    expect(resultOf(await readOnly.execute(input, ctx)).code).toBe("E_REPEAT_ACTION")
+    expect(loadStateRecord(sessionId, testConfig).state).toBe("submit")
+  })
+})
+
+describe("docs-read 大正文不被结果收窄截断", () => {
+  it("超长正文通过 legacy 包装后仍完整返回，不再被裁成 200 字符", async () => {
+    const workspace = tempWorkspace()
+    const docPath = "docs/order/order_开发需求.md"
+    fs.mkdirSync(path.join(workspace, "docs", "order"), { recursive: true })
+    const body = `## 1. 文档信息\n${"指标口径与来源字段说明。".repeat(2_500)}`
+    fs.writeFileSync(path.join(workspace, docPath), body, "utf8")
+
+    const legacy = legacyFromRaw(readTool, "req-reviewer")
+    const raw = await legacy.execute({ path: docPath }, ctxOf("read-large", workspace))
+    const parsed = resultOf(raw) as { content?: string; truncated?: boolean; totalChars?: number; finished?: boolean }
+    expect(parsed.truncated).toBeUndefined()
+    expect(parsed.totalChars).toBe(body.length)
+    expect(parsed.finished).toBe(true)
+    expect(parsed.content?.length).toBe(body.length)
+  })
+
+  it("正文超过单页上限时分页返回 nextOffset，并能续读到最后", async () => {
+    const workspace = tempWorkspace()
+    const docPath = "docs/order/order_开发需求.md"
+    fs.mkdirSync(path.join(workspace, "docs", "order"), { recursive: true })
+    const body = `## 1. 文档信息\n${"分页读取测试内容。".repeat(7_000)}`
+    fs.writeFileSync(path.join(workspace, docPath), body, "utf8")
+
+    const first = resultOf(
+      readTool.execute({ path: docPath }, ctxOf("read-page-1", workspace)),
+    ) as { content?: string; nextOffset?: number; finished?: boolean; totalChars?: number }
+    expect(first.finished).toBe(false)
+    expect(first.nextOffset).toBe(40_000)
+    expect(first.totalChars).toBe(body.length)
+
+    const second = resultOf(
+      readTool.execute({ path: docPath, offset: first.nextOffset }, ctxOf("read-page-2", workspace)),
+    ) as { content?: string; finished?: boolean }
+    expect(second.finished).toBe(true)
+    expect((first.content ?? "").length + (second.content ?? "").length).toBe(body.length)
+  })
+})
+
+describe("docs-write 指标编码稳定性", () => {
+  it("docs-write 返回 changes，docs-read 能读出相对历史版本的差异", () => {
+    const workspace = tempWorkspace()
+    const docPath = "docs/sales/sales_开发需求.md"
+    const sessionId = `pg-history-${Date.now()}`
+    sessions.push(sessionId)
+    const ctx = ctxOf(sessionId, workspace)
+    const base = "## 1. 文档信息\nA\n"
+
+    const created = resultOf(writeTool.execute({ path: docPath, content: base }, ctx)) as {
+      changes?: { summary?: string }
+    }
+    expect(String(created.changes?.summary)).toContain("新建文档")
+
+    const updated = resultOf(
+      writeTool.execute({ path: docPath, content: base.replace("A", "B") }, ctx),
+    ) as { changes?: { sections?: Array<{ no: number; status: string }> } }
+    expect(updated.changes?.sections).toEqual([expect.objectContaining({ no: 1, status: "changed" })])
+
+    const read = resultOf(readTool.execute({ path: docPath }, ctx)) as {
+      history?: { changes?: { summary?: string } }
+    }
+    expect(String(read.history?.changes?.summary)).toContain("第 1 章")
+  })
+
+  it("整篇重写不得删除或改名已有 assetId、规则编码等 ID", () => {
+    const workspace = tempWorkspace()
+    const docPath = "docs/sales/sales_开发需求.md"
+    const sessionId = `pg-ids-${Date.now()}`
+    sessions.push(sessionId)
+    const ctx = ctxOf(sessionId, workspace)
+    const base = [
+      "## 1. 文档信息",
+      "内容",
+      "",
+      "## 3. 数据现状与数据探索",
+      "来源表 table:t/orders",
+      "",
+      "## 6. 数据清洗规则",
+      "规则编码：CLN_1",
+      "",
+      "## 9. 交付计划与验收标准",
+      "内容",
+    ].join("\n")
+
+    expect(resultOf(writeTool.execute({ path: docPath, content: base }, ctx)).docHash).toBeTruthy()
+    const dropped = base.replace("来源表 table:t/orders", "").replace("规则编码：CLN_1", "")
+    const rejected = resultOf(writeTool.execute({ path: docPath, content: dropped }, ctx))
+    expect(rejected.code).toBe("E_DOC_ID_IMMUTABLE")
+    expect(String(rejected.message)).toContain("table:t/orders")
+    expect(String(rejected.message)).toContain("CLN_1")
+  })
+
+  it("整篇重写不得删除或改名已有指标编码", () => {
+    const workspace = tempWorkspace()
+    const docPath = "docs/sales/sales_开发需求.md"
+    const sessionId = `pg-immutable-${Date.now()}`
+    sessions.push(sessionId)
+    const ctx = ctxOf(sessionId, workspace)
+    const base = [
+      "## 1. 文档信息",
+      "内容",
+      "",
+      "## 5. 指标定义",
+      "| 指标编码 | 指标名称 |",
+      "| --- | --- |",
+      "| ORDER_DAILY_GMV | 日销售额 |",
+      "",
+      "## 9. 交付计划与验收标准",
+      "内容",
+    ].join("\n")
+
+    expect(resultOf(writeTool.execute({ path: docPath, content: base }, ctx)).docHash).toBeTruthy()
+    const renamed = base.replace("ORDER_DAILY_GMV", "ORDER_DAILY_SALES")
+    const rejected = resultOf(writeTool.execute({ path: docPath, content: renamed }, ctx))
+    expect(rejected.code).toBe("E_METRIC_CODE_IMMUTABLE")
+    expect(String(rejected.message)).toContain("ORDER_DAILY_GMV")
   })
 })
 

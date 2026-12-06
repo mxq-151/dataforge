@@ -30,6 +30,7 @@ function validDocument(): string {
     `计算口径：SUM(amount)`,
     `统计粒度：天`,
     `时间维度：order_date`,
+    `可下钻维度：业务日期、业务域`,
     `过滤条件：status='paid'`,
     `数据来源：sales.orders`,
     `单位：元`,
@@ -71,7 +72,7 @@ function tempWorkspace(): string {
 }
 
 describe("docs-agent 文档校验", () => {
-  it("9 章 + 指标 12 项 + 清洗规则齐全时通过", () => {
+  it("9 章 + 指标 13 项 + 清洗规则齐全时通过", () => {
     const result = validateDocument(validDocument())
     expect(result.ok).toBe(true)
     expect(result.chapterCount).toBe(9)

@@ -21,6 +21,8 @@ import {
 } from "./tools/state-guard"
 import { getCodedAgent, type CodedAgentSpec } from "./registry"
 import { contractPrompt, loadServerContract, validateOutput, type ServerContract } from "./lib/server-contract"
+import { readTextFile } from "./lib/util"
+import { summarizeAgainstHistory } from "./lib/doc-history"
 import { loadSubagentHistory, recordSubagentRun } from "./lib/subagent-context"
 import { defaultContextManager } from "./context-manager"
 import { renderContextBundle } from "./context-bundle"
@@ -1019,15 +1021,35 @@ export async function runCodedAgent(input: RunCodedAgentInput): Promise<CodedAge
             continue
           }
           markFinalized(input.sessionId, spec.guard)
+          // 相对上一历史版本生成变更摘要，随最终输出交给宿主展示。
+          let output: Record<string, unknown> = payload
+          try {
+            const docPath =
+              (typeof submitted.artifactPath === "string" ? submitted.artifactPath : undefined) ??
+              (typeof finalFacts.artifactPath === "string" ? finalFacts.artifactPath : undefined) ??
+              (typeof finalFacts.docPath === "string" ? finalFacts.docPath : undefined)
+            if (docPath) {
+              const content = readTextFile(input.workspace, docPath)
+              const changes = summarizeAgainstHistory({
+                workspace: input.workspace,
+                docPath,
+                content,
+                recordCurrent: true,
+              }).changes
+              output = { ...payload, changes }
+            }
+          } catch {
+            output = payload
+          }
           emit("tool.succeeded", { runId, tool: toolName, state, output: summarize(textResult), callId })
           emit("state.entered", { state: "done", from: state, runId })
-          finalOutput = payload
+          finalOutput = output
           settleStep("tool_succeeded")
           return finish("completed")
         }
         emit("tool.succeeded", { runId, tool: toolName, state, output: summarize(textResult), callId })
         settleStep("tool_succeeded")
-        transcript.push(`工具 ${toolName} 返回：\n${truncate(textResult, 8_000)}`)
+        transcript.push(`工具 ${toolName} 返回：\n${truncate(textResult, entry.definition.maxResultChars ?? 8_000)}`)
         const next = loadStateRecord(input.sessionId, spec.guard).state
         if (next !== state) {
           emit("state.entered", { state: next, from: state, runId })

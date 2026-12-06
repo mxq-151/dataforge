@@ -538,6 +538,8 @@ export type ListAssetsParams = {
   current?: number
   /** 后端单页上限 500。 */
   size?: number
+  /** true=抓取该类型全部记录（不受 size 上限约束，用于按需检索后接受全部结果）。 */
+  all?: boolean
 }
 
 /**
@@ -592,9 +594,9 @@ function rowToDetail(row: AssetSummaryVO): AssetDetailVO {
   }
 }
 
-/** 按资源类型分页读发布版资产；size>100 时自动跨页合并。 */
+/** 按资源类型分页读发布版资产；size>100 时自动跨页合并，all=true 抓取全部。 */
 export async function listAssets(params: ListAssetsParams): Promise<OntologyResult<PageVO<AssetSummaryVO>>> {
-  const size = Math.max(1, Math.min(params.size ?? 20, 500))
+  const size = params.all ? Number.MAX_SAFE_INTEGER : Math.max(1, Math.min(params.size ?? 20, 500))
   const current = Math.max(params.current ?? 1, 1)
   let cursor = (current - 1) * size
   const records: AssetSummaryVO[] = []
@@ -618,9 +620,10 @@ export async function listAssets(params: ListAssetsParams): Promise<OntologyResu
     cursor += page.length
     if (page.length === 0 || cursor >= total) break
   }
+  const effectiveSize = params.all ? Math.max(total, records.length) : size
   return {
     status: "ok",
-    data: { records, total, current, size, pages: Math.ceil(total / size) },
+    data: { records, total, current, size: effectiveSize, pages: params.all ? 1 : Math.ceil(total / size) },
   }
 }
 

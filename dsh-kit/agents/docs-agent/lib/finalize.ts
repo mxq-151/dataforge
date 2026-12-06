@@ -11,6 +11,8 @@ import {
   loadServerContract,
   validateOutput,
 } from "../../../shared/lib/server-contract"
+import { readTextFile } from "../../../shared/lib/util"
+import { summarizeAgainstHistory } from "../../../shared/lib/doc-history"
 
 function normalizeHash(value) {
   return typeof value === "string" && value.startsWith("sha256:") ? value.slice(7) : value
@@ -54,5 +56,19 @@ export async function validateFinalize({ spec, sessionId, workspace, input, publ
     }
   }
   markFinalized(sessionId, spec.guard)
-  return { ok: true, output: input, state: "done" }
+  // 相对上一历史版本生成变更摘要：既给智能体复盘，也作为用户可见的交付信息。
+  let changes = null
+  try {
+    const docPath =
+      (typeof input.artifactPath === "string" ? input.artifactPath : undefined) ??
+      (typeof facts.artifactPath === "string" ? facts.artifactPath : undefined) ??
+      (typeof facts.docPath === "string" ? facts.docPath : undefined)
+    if (docPath) {
+      const content = readTextFile(workspace, docPath)
+      changes = summarizeAgainstHistory({ workspace, docPath, content, recordCurrent: true }).changes
+    }
+  } catch {
+    changes = null
+  }
+  return { ok: true, output: changes ? { ...input, changes } : input, state: "done" }
 }

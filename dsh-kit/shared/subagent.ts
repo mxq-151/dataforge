@@ -101,7 +101,7 @@ export function defineSubAgent(input: {
               ...(progress
                 ? {
                     [submitStage]:
-                      "产物已落盘且连续多步没有新变化；只能调用 finalize 提交结论。若确有未完成内容，先说明缺什么，不要重复读取或整篇重写。",
+                      "连续多步没有产生新的产物或证据；只能调用 finalize 提交结论。若证据不足，请在结论中明确列出缺失项，不要重复相同参数的读取或整篇重写。",
                   }
                 : {}),
               ...input.notes,

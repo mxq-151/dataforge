@@ -1,7 +1,7 @@
 /**
  * docs-agent 的四个子智能体：
  * - req-writer：需求文档编写（数据探索 + 需求章节）
- * - req-reviewer：需求文档审查（9 章/12 项/清洗规则/接地）
+ * - req-reviewer：需求文档审查（9 章/13 项/清洗规则/接地）
  * - data-designer：数据设计（数仓分层、模型、指标/清洗/质检落位）
  * - design-reviewer：设计审查（模型与需求一致性、SQL 可实施性）
  *
@@ -52,18 +52,24 @@ const METRIC_MINING_MODE = process.env.DATAFORGE_METRIC_MINING === "guided" ? "g
 const REQ_WRITER_MINING_LINES =
   METRIC_MINING_MODE === "guided"
     ? [
-        "需求文档的职责是定义新指标：允许使用未注册的新指标编码，不得因为编码未注册而删减指标。",
+        "需求文档的职责是定义指标：允许使用未注册的指标编码，不得因为编码未注册而删减指标。",
+        "指标编码是稳定主键：首次定义即分配最终编码，禁止 NEW_/TMP_/TEMP_/TEST_ 等临时前缀；指标名称不得包含 NEW_ 等临时标记。",
+        "文档支持增量更新：文档已存在时先读取第 5 章已有指标编码，必须原样复用，禁止重命名或重新编号；新增需求只追加新指标。",
+        "docs-discover-context 返回的 documentResources 是本轮去重掉的已有资源标识（表/指标编码/业务域），编写时必须复用其中的指标编码，不得重复定义。",
         "指标不能只复述用户点名的一个，也不能只套用常规五类视角。先调用 docs-ontology-relations 读取实体/关系/枚举，优先围绕业务关系挖掘：",
         "关系差异（订单明细 price vs 支付 payment_value、运费 freight_value vs 商品金额、预计送达 vs 实际签收）、状态转化（created→approved→shipped→delivered/canceled）、时效（下单→支付→发货→签收）、结构（支付方式/分期、品类/卖家/商品、地理）、复购（customer_unique_id）与商品属性（重量/尺寸/图片数/描述长度 vs 成交价）。",
         "每个候选指标写清：依赖的实体关系与基础字段 assetId、过滤/聚合差异、公式、粒度、可下钻维度；五类常规视角只作兜底。",
-        "按业务相关性筛选 6-10 个指标，关系型/差异型/转化型/时效型优先；缺字段的设想写入待确认，不得编造字段。",
+        "按业务相关性筛选：需求覆盖的指标全部定义，不设数量上限；关系型/差异型/转化型/时效型优先；缺字段的设想写入待确认，不得编造字段。",
       ]
     : [
-        "需求文档的职责是定义新指标：允许使用未注册的新指标编码，不得因为编码未注册而删减指标。",
+        "需求文档的职责是定义指标：允许使用未注册的指标编码，不得因为编码未注册而删减指标。",
+        "指标编码是稳定主键：首次定义即分配最终编码，禁止 NEW_/TMP_/TEMP_/TEST_ 等临时前缀；指标名称不得包含 NEW_ 等临时标记。",
+        "文档支持增量更新：文档已存在时先读取第 5 章已有指标编码，必须原样复用，禁止重命名或重新编号；新增需求只追加新指标。",
+        "docs-discover-context 返回的 documentResources 是本轮去重掉的已有资源标识（表/指标编码/业务域），编写时必须复用其中的指标编码，不得重复定义。",
         "指标不能只复述用户点名的一个，也不能套用固定类别模板。先调用 docs-ontology-relations 读取实体、关系与枚举，自行判断哪些关系具有业务度量价值。",
         "第一步：在第 3 章写「关系度量分析」小节，逐条列出：关系/生命周期/时间差/结构维度 → 业务问题 → 可用度量字段(assetId) → 数据缺口；至少 3 类关系，必须来自工具返回。",
         "第二步：第 5 章每个指标必须引用第 3 章的分析条目（关系编码或分析编号），说明它度量的是哪种差异/转化/时效/结构；没有分析依据的指标不得写入。",
-        "按业务价值筛选 6-10 个指标；允许新编码未注册，缺字段写入待确认，不得编造。",
+        "按业务相关性筛选：需求覆盖的指标全部定义，不设数量上限；允许未注册，缺字段写入待确认，不得编造。",
       ]
 
 const REQ_REVIEWER_MINING_LINE =
@@ -98,8 +104,9 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
         "先用 docs-discover-context 读取业务域/表/指标/术语，再用 docs-build-outline 取固定 9 章大纲。",
         "编写完整 Markdown 后用 docs-write 写入工作区；最后调用 req-writer-finalize 提交 artifactPath/docHash/domain/summary。",
         "若输入含 artifactPath 和 previousIssues，说明这是审查后的修复：先 docs-read 一次，逐条修复 previousIssues；修复已有文档时用 docs-write({path, section, content}) 只替换涉及章节，不要整篇重发。",
+        "更新已有文档前先看 docs-read 返回的 history.changes（相对上一历史版本）；docs-write 返回的 changes 是本次写入改动，提交 finalize 前用它核对改动范围。",
         "写完即调用 finalize；不要为确认而反复读取全文。",
-        "各模块内容必须写在对应章节内（docs-validate 按章切片校验，字段写在错误章节同样判失败）；第 5 章指标逐条列全 12 项字段。",
+        "各模块内容必须写在对应章节内（docs-validate 按章切片校验，字段写在错误章节同样判失败）；第 5 章指标逐条列全 13 项字段。",
         "第 5/6/7 章的条目必须用 Markdown 表格逐行列出（表头使用对应字段名）；docs-validate 按表格数据行计数，列表式写法会被判为条目缺失。",
         "不得编造工具未返回的表、字段或指标；缺信息时写入待确认问题，不要填假数据。",
         ...REQ_WRITER_MINING_LINES,
@@ -129,7 +136,10 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
       prompt: [
         "你是需求文档审查子 agent，只审查、不改写文档。",
         "审查输入中的 artifactPath 是待审文档；先用 docs-validate({path: artifactPath}) 校验，并核对 docHash 是否为最新稿。",
-        "调用 docs-validate 获取机械校验结果（9 章、指标 12 项、清洗/质检字段），并结合文档内容检查：",
+        "docs-read 一次会返回全文（超长时返回 nextOffset，续读传 offset）；同一次审查不要用相同参数重复读取。",
+        "docs-read 返回 history.changes 时，用它聚焦本轮变更章节；但仍须核对全文关键口径，不能只看 diff。",
+        "调用 docs-validate 获取机械校验结果（9 章、指标 13 项、清洗/质检字段），并结合文档内容检查：",
+        "审查指标编码：不得使用 NEW_/TMP_/TEMP_/TEST_ 等临时前缀；增量更新时不得改变文档已有指标编码，也不得仅因编码未注册判失败。",
         "1) 指标口径是否可计算、来源表字段是否真实存在；",
         "2) 清洗规则是否覆盖主要质量风险，动作与目标层级是否合理；",
         "3) 章节之间是否矛盾（粒度、时间口径、过滤条件）。",
@@ -151,6 +161,9 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
       prompt: [
         "你是数据设计子 agent，负责把已通过审查的需求落成数仓设计章节与 DDL 脚本。",
         "读取输入中的 artifactPath（只读一次即可），在该文件上更新；若 previousIssues 非空，先逐条修复设计审查问题。",
+        "docs-read 返回的 history.changes 可用于了解上一版设计差异；docs-write 返回的 changes 用于核对本次改动范围。",
+        "若第 1 章「本轮范围」仍写“第 8 章仅占位/由 data-designer 后续完成”，完成第 8 章后必须同步更新该行，使其与第 8 章实际完成度一致；其他第 1~7、9 章正文不得改动。",
+        "DDL 文件注释（-- 与 COMMENT 字符串）中的指标编码必须逐字引用第 5 章指标表，不得自造或改写编码。",
         "更新第 8 章必须用 docs-write({path, section: 8, content}) 只提交该章正文，禁止整篇重写；其他章节需要修改时同样按章替换。",
         "如需读取数据现状，可调用一次 docs-discover-context；不要在已获得结果后重复读取。",
         "第 8 章应覆盖：",
@@ -229,6 +242,8 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
       prompt: [
         "你是数据设计审查子 agent，只审查、不改写设计。",
         "审查输入中的 artifactPath 是待审文档；可用 docs-validate({path: artifactPath}) 复核结构，并核对 docHash。",
+        "docs-read 一次会返回全文（超长时返回 nextOffset，续读传 offset）；同一次审查不要用相同参数重复读取。",
+        "docs-read 返回 history.changes 时，用它聚焦本轮变更章节；但仍须核对全文关键口径，不能只看 diff。",
         "检查第 8 章与需求章节的一致性：指标是否都有落位、来源字段是否可追溯、粒度/分区是否支持统计口径、",
         "清洗与质检规则是否落到对应表/阶段、是否存在环路或未声明依赖。",
         "可调用 docs-validate 复核文档结构，但你的核心结论是设计问题。",

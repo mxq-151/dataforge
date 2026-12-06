@@ -59,6 +59,7 @@ export const docsFinalize: LegacyToolDefinition = {
       .describe("数仓设计产出的 DDL 清单（ddls/<engine>/ 脚本，由 data-designer 通过 ddl-write 写入）"),
     designValidated: z.boolean().optional().describe("data-designer 的服务端设计校验是否通过"),
     designModelHash: z.string().optional().describe("docs-design-validate 返回的 modelHash"),
+    changes: z.unknown().optional().describe("系统自动生成的相对上一历史版本变更摘要；无需模型填写"),
     warnings: z.array(z.string()).default([]),
     // 以下数组用于服务端词表校验（单位/刷新/粒度/清洗动作/质检类型），
     // 枚举不在客户端硬编码，由 runner 用 schema-releases/latest 校验。
@@ -100,10 +101,13 @@ export const agentPrompt = [
   "3. designing：docs-dispatch({ agentId:'data-designer', instruction })。",
   "   data-designer 在同一份文档中完善第 8 章数仓分层与模型设计，并通过 ddl-write 产出",
   "   DDL 脚本到 ddls/<engine>/（按文档声明的存储引擎），返回新的 docHash、tables 与 ddls 清单。",
+  "   派发时必须要求它：完成第 8 章后同步修正第 1 章「本轮范围」中“第 8 章仅占位/后续完成”一类旧描述；",
+  "   DDL 注释中的指标编码逐字引用第 5 章指标表。除该行外不得改动第 1~7、9 章正文。",
   "4. design-review：docs-dispatch({ agentId:'design-reviewer', instruction })。",
   "   passed=true → finalize；passed=false → 回 designing 修复；第二次仍失败 → blocked。",
   "5. finalize：先读取「已记录事实」中的 artifactPath/docHash/domain/规则摘要，必要时用 docs-validate 复核，",
   "   然后调用 docs-finalize 提交最终结果（必须带 designValidated=true 与 designModelHash）。可选调用 docs-submit 提交 G4 需求。",
+  "   finalize 输出会自动附带 changes（相对上一历史版本的章节/标识/行级差异），不要自行编造变更摘要。",
   "",
   "# 派发要求",
   "- instruction 必须写清当前文档路径、上一轮 issues（如有）、本轮要完成的范围；不要只写一句“继续”。",
@@ -117,8 +121,11 @@ export const agentPrompt = [
   "",
   "# 内容契约",
   "- 各模块内容必须写在对应章节内：docs-validate 按章切片校验，字段写在错误章节同样判失败（issue 带 chapter 定位）。",
-  "- 指标定义必须包含 12 项：指标编码、指标名称、业务含义、所属业务域、计算口径、统计粒度、时间维度、过滤条件、数据来源、单位、精度/格式、负责人。",
-  "- 需求文档定义的是新指标：新指标编码允许未注册，不得因此删减；血缘核验只针对其依赖的已发布基础指标/源字段，新编码不能作为推理 seeds。",
+  "- 指标定义必须包含 13 项：指标编码、指标名称、业务含义、所属业务域、计算口径、统计粒度、时间维度、可下钻维度、过滤条件、数据来源、单位、精度/格式、负责人。",
+  "- 指标编码是稳定主键：首次定义即分配最终编码，禁止 NEW_/TMP_/TEMP_/TEST_ 等临时前缀；指标名称使用业务名称，不得包含 NEW_ 等临时标记。",
+  "- 文档支持增量更新：文档已存在时必须复用第 5 章已有指标编码，禁止重命名或重新编号；新增需求只追加新指标。",
+  "- 更新已有文档前先看 docs-read 返回的 history.changes（相对上一历史版本）；docs-write 返回的 changes 说明本次写入改了什么，用于核对改动范围。",
+  "- 指标允许未注册，不得因此删减；血缘核验只针对其依赖的已发布基础指标/源字段，新编码不能作为推理 seeds。",
   ...(process.env.DATAFORGE_METRIC_MINING === "guided"
     ? [
         "- 第 5 章必须基于发布版实体/关系与字段自主挖掘指标集，优先关系差异（标价 vs 成交价、运费 vs 商品金额）、状态转化、时效、结构与复购；常规五类只作兜底，只复述用户点名指标视为不合格。",
@@ -129,6 +136,8 @@ export const agentPrompt = [
   "- 清洗规则必须包含：规则编码、阶段、动作、目标、规则表达式、异常处理、优先级、生效版本。",
   "- 质检规则必须包含：规则类型、目标、严重级别、规则表达式、处理方式、负责人。",
   "- 第 8 章必须出现 ODS/DWD/DWS 分层字样与字段来源映射；缺分层直接判失败（E_DESIGN_LAYER），来源/粒度/分区/调度依赖缺失会被警告。",
+  "- 第 8 章完成后，第 1 章「本轮范围」不得再写“第 8 章仅占位”；必须与第 8 章实际完成度一致。",
+  "- 第 8 章与 DDL 注释中的指标编码必须逐字引用第 5 章指标表，不得自造或改写编码。",
   "- 没有清洗规则的文档不得通过审查。",
   "- finalize 时同时提交 metrics（code/unit/refresh/grain）、cleaningRules（code/action/targetLevel）、qaRules（type）摘要，供服务端词表校验；枚举以服务端返回的 vocabulary 为准。",
   "",
@@ -150,6 +159,7 @@ const outputSchema = z.object({
   cleaningRuleCount: z.number().int().min(1),
   qaRuleCount: z.number().int().min(0),
   validated: z.literal(true),
+  changes: z.unknown().optional(),
   warnings: z.array(z.string()).default([]),
 })
 

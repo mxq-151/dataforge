@@ -60,6 +60,7 @@ function coreTool(agentId: string, tools: ToolDefinition[], name: string): Legac
   return {
     description: found.description,
     args: input.shape,
+    ...(found.maxResultChars ? { maxResultChars: found.maxResultChars } : {}),
     async execute(args, ctx) {
       const context = {
         sessionId: ctx.sessionID,
@@ -74,11 +75,12 @@ function coreTool(agentId: string, tools: ToolDefinition[], name: string): Legac
         publishVersion: await getBackend().ensurePublishVersion(),
       }
       const result = await found.execute(args as never, context)
+      const budget = found.maxResultBytes ? { maxBytes: found.maxResultBytes } : undefined
       if (typeof result === "string") return result
       if (result && typeof result === "object" && !Array.isArray(result)) {
-        return toolOk(result as Record<string, unknown>)
+        return toolOk(result as Record<string, unknown>, budget)
       }
-      return toolOk({ data: result })
+      return toolOk({ data: result }, budget)
     },
   }
 }

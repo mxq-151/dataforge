@@ -77,6 +77,7 @@ const CHAPTER_RULES: ChapterRule[] = [
       "计算口径",
       "统计粒度",
       "时间维度",
+      "可下钻维度",
       "过滤条件",
       "数据来源",
       "单位",
@@ -253,6 +254,18 @@ export function validateDocument(document: string): {
         })
       }
     }
+  }
+
+  // 指标编码/名称是稳定标识：临时标记会让增量更新时产生“改名”，直接判失败。
+  const chapter5Text = slices.get(5) ?? ""
+  const temporaryTokens = [...new Set(chapter5Text.match(/\b(?:NEW|TMP|TEMP|TEST)_[A-Z0-9_]*/gi) ?? [])]
+  if (temporaryTokens.length > 0) {
+    issues.push({
+      chapter: 5,
+      code: "E_METRIC_CODE_TEMP",
+      message: `第 5 章不得出现临时标记：${temporaryTokens.join("、")}；指标编码与名称首次定义即应使用最终值`,
+      severity: "error",
+    })
   }
 
   const hasError = issues.some((issue) => issue.severity === "error")

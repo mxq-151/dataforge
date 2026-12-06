@@ -10,6 +10,7 @@ const CH5 = [
   "计算口径：SUM(amount)",
   "统计粒度：天",
   "时间维度：order_date",
+  "可下钻维度：order_date、sales",
   "过滤条件：status='paid'",
   "数据来源：sales.orders",
   "单位：元",
@@ -54,6 +55,12 @@ function doc(overrides: Record<number, string> = {}, extraMetrics = 0): string {
 }
 
 describe("按章切片校验", () => {
+  it("第 5 章出现 NEW_ 等临时标记时失败", () => {
+    const result = validateDocument(doc({ 5: `${CH5}\n指标编码：NEW_ORDER_DAILY_GMV` }))
+    expect(result.ok).toBe(false)
+    expect(result.issues.some((issue) => issue.code === "E_METRIC_CODE_TEMP")).toBe(true)
+  })
+
   it("字段齐全且写在对应章节内时通过；条目计数按章内锚点统计", () => {
     const result = validateDocument(doc({}, 2))
     expect(result.ok).toBe(true)

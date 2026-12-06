@@ -64,6 +64,7 @@ export function legacyFromRaw(raw: ToolDefinition, agentId: string): LegacyToolD
   return {
     description: raw.description,
     args: shape,
+    ...(raw.maxResultChars ? { maxResultChars: raw.maxResultChars } : {}),
     execute: async (args, ctx) => {
       const result = await raw.execute(args as never, {
         sessionId: ctx.sessionID,
@@ -77,13 +78,14 @@ export function legacyFromRaw(raw: ToolDefinition, agentId: string): LegacyToolD
         signal: ctx.signal,
         publishVersion: (ctx as { publishVersion?: number }).publishVersion,
       })
+      const budget = raw.maxResultBytes ? { maxBytes: raw.maxResultBytes } : undefined
       if (typeof result === "string") return result
       if (result && typeof result === "object" && !Array.isArray(result)) {
         const { toolOk } = await import("./lib/http")
-        return toolOk(result as Record<string, unknown>)
+        return toolOk(result as Record<string, unknown>, budget)
       }
       const { toolOk } = await import("./lib/http")
-      return toolOk({ data: result })
+      return toolOk({ data: result }, budget)
     },
   }
 }

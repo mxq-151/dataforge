@@ -62,6 +62,7 @@ const COMMON_CHAPTERS: Record<number, string> = {
 - 计算口径：SUM(pay_amount)
 - 统计粒度：日 × 订单
 - 时间维度：dt
+- 可下钻维度：业务日期、订单状态、客户所在州/城市
 - 过滤条件：status = 'PAID'
 - 数据来源：ods_orders
 - 单位：元

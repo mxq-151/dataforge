@@ -483,15 +483,16 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
           // 被拦截的重复动作同样计入“无进展”，否则模型可以靠反复撞墙绕到步数上限。
           const noProgress = Number(facts.noProgress ?? 0) + 1
           const repeated = { ...facts, noProgress, repeatAction: { key, count: Number(previous.count ?? 0) + 1 } }
+          // 只读 agent 不写产物，wroteSinceStart 永远为 false；重复撞墙本身已是空转信号，
+          // 达到阈值后同样强制收口，避免审查子 agent 在相同读取上耗尽步数。
           const forceSubmit =
-            progressPolicy.submitStage &&
-            facts.wroteSinceStart === true &&
+            Boolean(progressPolicy.submitStage) &&
             noProgress >= (progressPolicy.maxNoProgress ?? 3)
           const target = forceSubmit && progressPolicy.submitStage ? progressPolicy.submitStage : current
           writeRecord(sessionId, config, target, repeated)
           return toolFail(
             "E_REPEAT_ACTION",
-            `动作 ${toolName} 与最近一次相同且期间产物未变化，已拒绝重复执行；请直接修改缺失内容或调用 ${config.finalizeTool}`,
+            `动作 ${toolName} 与最近一次相同且期间产物未变化，已拒绝重复执行；不要用相同参数重试，请换参数补充证据或调用 ${config.finalizeTool} 提交结论`,
             { tool: toolName, repeated: Number(previous.count ?? 0), limit, current, stage: target },
           )
         }

@@ -10,6 +10,7 @@ import { z } from "zod"
 import type { ToolDefinition } from "../../types"
 import { toolFail } from "../../../shared/lib/http"
 import { readTextFile, writeTextFile } from "../../../shared/lib/util"
+import { diffDocuments, documentIdsOf, ensureDocBaseline } from "../../../shared/lib/doc-history"
 
 export function normalizeDocumentPath(target: string): string {
   return target.replace(/\\/g, "/").replace(/^\.\//, "")
@@ -57,6 +58,66 @@ export function replaceSection(document: string, section: number, content: strin
   return `${document.slice(0, bounds.start)}${sectionText}\n\n${document.slice(bounds.end)}`.replace(/\n{3,}/g, "\n\n")
 }
 
+/** 提取第 5 章指标编码：表格首列中形如 ORDER_DAILY_PAID_GMV 的稳定编码。 */
+function metricCodesOf(document: string): Set<string> {
+  const bounds = sectionBounds(document, 5)
+  if (!bounds) return new Set()
+  const codes = new Set<string>()
+  for (const line of document.slice(bounds.start, bounds.end).split(/\r?\n/)) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith("|")) continue
+    const first = trimmed.replace(/^\|/, "").split("|")[0]?.trim().replace(/`/g, "")
+    if (first && /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/.test(first)) codes.add(first)
+  }
+  return codes
+}
+
+/** 已有指标编码只能复用/追加，禁止在重写或增量更新中删除、改名。 */
+function missingMetricCodes(previous: string, next: string): string[] {
+  const before = metricCodesOf(previous)
+  if (before.size === 0) return []
+  const after = metricCodesOf(next)
+  return [...before].filter((code) => !after.has(code))
+}
+
+/** 所有 ID 类值（assetId、指标/清洗/质检等编码）一经定义也必须稳定。 */
+function stabilityFailure(
+  previous: string,
+  next: string,
+  docPath: string,
+  section?: number,
+): string | null {
+  const missingMetrics = missingMetricCodes(previous, next)
+  if (missingMetrics.length > 0) {
+    return toolFail(
+      "E_METRIC_CODE_IMMUTABLE",
+      `指标编码是稳定主键，不得删除或改名：${missingMetrics.join("、")}；增量更新只能追加新指标`,
+      { path: docPath, ...(section ? { section } : {}), missing: missingMetrics },
+    )
+  }
+  const beforeMetrics = metricCodesOf(previous)
+  const beforeIds = documentIdsOf(previous)
+  const afterIds = documentIdsOf(next)
+  const missingIds = [...beforeIds].filter((id) => !afterIds.has(id) && !beforeMetrics.has(id))
+  if (missingIds.length > 0) {
+    return toolFail(
+      "E_DOC_ID_IMMUTABLE",
+      `文档已有标识不得删除或改名：${missingIds.join("、")}；增量更新只能追加新标识`,
+      { path: docPath, ...(section ? { section } : {}), missing: missingIds },
+    )
+  }
+  return null
+}
+
+function ensureBaselineSafe(workspace: string, docPath: string, content: string): void {
+  if (!content.trim()) return
+  try {
+    ensureDocBaseline({ workspace, docPath, content })
+  } catch {
+    // 历史快照失败不阻断文档写入；本轮仍返回内存中的 diff。
+  }
+}
+
 export const writeTool: ToolDefinition<
   { path: string; content: string; section?: number },
   Record<string, unknown>
@@ -85,8 +146,26 @@ export const writeTool: ToolDefinition<
       note: "设计内容已变化：旧的设计校验失效，提交前必须重新调用 docs-design-validate。",
     }
     if (args.section === undefined) {
+      // 整篇重写最容易改名/删码：先与旧稿对比，已有 ID 必须原样保留。
+      let previous = ""
+      try {
+        previous = readTextFile(ctx.workspace, normalized)
+      } catch {
+        previous = ""
+      }
+      const failure = stabilityFailure(previous, args.content, normalized)
+      if (failure) return failure
+      ensureBaselineSafe(ctx.workspace, normalized, previous)
       const written = writeTextFile(ctx.workspace, normalized, args.content)
-      return { artifactPath: written.path, docHash: written.hash, bytes: written.bytes, mode: "full", ...designHint }
+      const changes = diffDocuments(previous, args.content, { docPath: normalized })
+      return {
+        artifactPath: written.path,
+        docHash: written.hash,
+        bytes: written.bytes,
+        mode: "full",
+        changes,
+        ...designHint,
+      }
     }
     const file = path.resolve(ctx.workspace, normalized)
     if (!fs.existsSync(file)) {
@@ -114,13 +193,18 @@ export const writeTool: ToolDefinition<
         sections: [...new Set(present)],
       })
     }
+    const failure = stabilityFailure(existing, merged, normalized, args.section)
+    if (failure) return failure
+    ensureBaselineSafe(ctx.workspace, normalized, existing)
     const written = writeTextFile(ctx.workspace, normalized, merged)
+    const changes = diffDocuments(existing, merged, { docPath: normalized })
     return {
       artifactPath: written.path,
       docHash: written.hash,
       bytes: written.bytes,
       mode: "section",
       section: args.section,
+      changes,
       ...(args.section === 8
         ? designHint
         : { designCheckRequired: false, note: "本次修改不影响设计模型，设计校验结论保持有效。" }),

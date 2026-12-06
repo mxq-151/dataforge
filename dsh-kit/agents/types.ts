@@ -167,6 +167,13 @@ export interface ToolDefinition<TInput = unknown, TOutput = unknown> {
   retry?: number
   /** 失败后直接终止 run 的错误码（例如交接指纹不一致）。 */
   fatalCodes?: string[]
+  /**
+   * 工具结果序列化字节上限；默认 8KB。
+   * 读取大正文的工具必须放宽，否则统一信封会把长字符串收窄成 200 字符。
+   */
+  maxResultBytes?: number
+  /** 写入下一步提示词时工具结果的最大字符数；默认 8,000。 */
+  maxResultChars?: number
 }
 
 export interface AgentDefinition<TInput = unknown, TOutput = unknown> {
