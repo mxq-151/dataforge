@@ -9,7 +9,7 @@
  */
 
 import React, { createContext, useContext } from 'react';
-import type { Part, Session, MessageEntry } from '../../../types/opencode-backend';
+import type { Part, Session, MessageEntry } from '../../../types/agent-backend';
 
 // ── 上下文值类型 ───────────────────────────────────────────────
 

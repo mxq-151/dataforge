@@ -12,7 +12,7 @@ import { ensureRootContext, bindingForAgent, rootBindingFor, cachePublishVersion
 import { readTaskEnvelope } from "./lib/binding"
 import { loadStateRecord } from "../../shared/tools/state-guard"
 import { docsGuard } from "./state"
-import { getDshDocsAgentSpec } from "../../shared/dsh-docs-spec"
+import { getDshAgentSpec } from "../../shared/dsh-agent-spec"
 import { putRunOutcome } from "./lib/bridge-client"
 import { readChildFinalize, bindSessionQuery } from "./lib/session-query"
 import { createDshBriefStore } from "./lib/brief-store"
@@ -94,6 +94,8 @@ export function apply(ctx) {
 
   async function initializeRootTurn(binding) {
     if (binding.role !== "root") return null
+    // 跨 session brief 与审查预算目前只适用于 docs-agent；data-agent 直接进入状态机。
+    if (binding.agentId !== "docs-agent") return null
     const envelope = envelopeOf(binding)
     const sessionId = binding.dataforgeSessionId
     if (initializedTurns.has(`${sessionId}:${binding.turnId}`)) return null
@@ -139,7 +141,7 @@ export function apply(ctx) {
   }
 
   async function readCapturedFinalize(attempt) {
-    const spec = getDshDocsAgentSpec(attempt.target)
+    const spec = getDshAgentSpec(attempt.target)
     if (!spec) return null
     const captured = await readChildFinalize(ctx, attempt.childSessionId, spec.finalizeTool)
     if (!captured?.ok) return null
@@ -204,8 +206,9 @@ export function apply(ctx) {
 
   async function finishTerminal(binding, state, output) {
     const envelope = envelopeOf(binding)
+    const guard = getDshAgentSpec(binding.agentId)?.guard ?? docsGuard
     if (state === "done") {
-      const facts = loadStateRecord(binding.dataforgeSessionId, docsGuard).facts
+      const facts = loadStateRecord(binding.dataforgeSessionId, guard).facts
       await persistOutcome(binding, {
         status: "completed",
         state,
@@ -213,7 +216,7 @@ export function apply(ctx) {
       }, envelope.bridgeUrl)
       saveBrief(binding, "completed")
     } else {
-      const facts = loadStateRecord(binding.dataforgeSessionId, docsGuard).facts
+      const facts = loadStateRecord(binding.dataforgeSessionId, guard).facts
       await persistOutcome(binding, {
         status: "blocked",
         state,
@@ -226,9 +229,10 @@ export function apply(ctx) {
 
   async function finishBlocked(binding, errorCode, message) {
     const envelope = envelopeOf(binding)
+    const guard = getDshAgentSpec(binding.agentId)?.guard ?? docsGuard
     await persistOutcome(binding, {
       status: "blocked",
-      state: loadStateRecord(binding.dataforgeSessionId, docsGuard).state,
+      state: loadStateRecord(binding.dataforgeSessionId, guard).state,
       errorCode,
       message,
     }, envelope.bridgeUrl)
@@ -281,7 +285,7 @@ export function apply(ctx) {
       const sessionId = String(agent?.session?.header?.id ?? agent?.session?.id ?? agent?.id ?? "")
       const binding = bindingForAgent(agent) ?? (readTaskEnvelope(sessionId) ? bindingOf(agent) : null)
       if (!binding) return ""
-      return getDshDocsAgentSpec(binding.agentId)?.prompt ?? ""
+      return getDshAgentSpec(binding.agentId)?.prompt ?? ""
     },
   })
 
@@ -297,7 +301,9 @@ export function apply(ctx) {
     },
     async onRootFinalized(binding, output) {
       const envelope = envelopeOf(binding)
-      cachePublishVersion(binding.dataforgeSessionId, output.publishVersion)
+      if (typeof output?.publishVersion === "number") {
+        cachePublishVersion(binding.dataforgeSessionId, output.publishVersion)
+      }
       await finishTerminal(binding, "done", output)
     },
   })
@@ -312,17 +318,12 @@ export function apply(ctx) {
   })
 
   // 仅在受管 root/child 上启用非业务工具拒绝；其他会话完全不干预。
-  const businessTools = new Set([
-    "docs-dispatch", "docs-validate", "docs-submit", "docs-finalize",
-    "docs-discover-context", "docs-build-outline", "docs-ontology-infer",
-    "docs-design-validate", "docs-read", "docs-write", "ddl-write",
-    "req-writer-finalize", "req-reviewer-finalize", "data-designer-finalize", "design-reviewer-finalize",
-  ])
   ctx.on("tools/pre-execute", async (exec, next) => {
     const binding = bindingForAgent(exec.agent)
     if (!binding) return next()
-    if (!businessTools.has(exec.name)) {
-      return { kind: "deny", reason: `DATAFORGE-TOOL-FENCE: ${exec.name} 不在 docs coded-agent 白名单中` }
+    const spec = getDshAgentSpec(binding.agentId)
+    if (!spec || !spec.tools.some(tool => tool.name === exec.name)) {
+      return { kind: "deny", reason: `DATAFORGE-TOOL-FENCE: ${exec.name} 不在 ${binding.agentId} 白名单中` }
     }
     return next()
   }, { prepend: true })

@@ -2,7 +2,7 @@ import { describe, expect, it, afterEach } from "vitest"
 import { applyDispatch, guardTool, loadState, loadStateRecord, markFinalized, resetStateForTest } from "../../shared/tools/state-guard"
 import { docsGuard, dataGuard, taskGuard } from "../../shared/registry"
 import { toolOk } from "../../shared/lib/http"
-import type { LegacyToolDefinition, ToolContext } from "../../shared/lib/opencode"
+import type { LegacyToolDefinition, ToolContext } from "../../shared/legacy-tool"
 
 const context = (sessionID: string): ToolContext => ({
   sessionID,

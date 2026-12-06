@@ -3,7 +3,7 @@ import { injectable, inject } from '@theia/core/shared/inversify';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { URI } from '@theia/core/lib/common/uri';
 import { DataforgeService } from '../../dataforge-service';
-import { readAgentConfig } from '../services/opencodeLifecycle';
+import { readAgentConfig } from '../services/agent-config';
 import { createRealDolphinSchedulerApi } from '../api/dolphinscheduler';
 import type { DolphinSchedulerApi } from '../types/dolphinscheduler';
 import { showOverlay } from '../components/overlay';

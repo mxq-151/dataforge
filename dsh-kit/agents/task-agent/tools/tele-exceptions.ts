@@ -9,7 +9,7 @@
  *
  * 异常是结构化证据，不拍平成日志行；证据包单独落 `exceptions[]`。
  */
-import { tool } from "../../../shared/lib/opencode"
+import { tool } from "../../../shared/legacy-tool"
 import { z } from "zod"
 import {
   BUDGET,

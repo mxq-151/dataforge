@@ -18,7 +18,7 @@ import { ToolRegistry } from '../ToolRegistry';
 import { renderable } from '../../timeline/projection';
 import { usePartsData } from '../PartsDataContext';
 import type { ToolProps } from '../ToolRegistry';
-import type { MessageEntry, Part, Session } from '../../../../types/opencode-backend';
+import type { MessageEntry, Part, Session } from '../../../../types/agent-backend';
 
 // ── agent tone：4 个固定 tone + 12 色 hash palette ─────────────
 

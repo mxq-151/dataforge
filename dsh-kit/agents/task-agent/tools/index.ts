@@ -3,7 +3,7 @@
  */
 import { z } from "zod"
 import type { ToolDefinition, ToolContext } from "../../types"
-import type { LegacyToolDefinition } from "../../../shared/lib/opencode"
+import type { LegacyToolDefinition } from "../../../shared/legacy-tool"
 
 import teleResolve from "./tele-resolve"
 import teleCapabilities from "./tele-capabilities"

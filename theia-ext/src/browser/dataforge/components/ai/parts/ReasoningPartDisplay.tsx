@@ -17,7 +17,7 @@ import remarkGfm from 'remark-gfm';
 import PacedMarkdown from './PacedMarkdown';
 import { markdownComponents } from './markdownComponents';
 import { usePartsData } from './PartsDataContext';
-import type { ReasoningPart, AssistantMessage } from '../../../types/opencode-backend';
+import type { ReasoningPart, AssistantMessage } from '../../../types/agent-backend';
 import type { MessagePartProps } from './ToolPartDisplay';
 
 // 模块级常量：避免每次渲染创建新数组导致 ReactMarkdown 重新处理

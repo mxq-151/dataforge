@@ -7,7 +7,7 @@
  *   - historyStore          历史持久化（SyncedStore 磁盘文件 + localStorage 迁移）
  *   - historyIsolation      按「后端 host + 用户 + 项目编码」隔离的存储键
  *
- * 消费方（useProgramRunner / EditorArea / DataExploreEditor / useOpencodeClient）
+ * 消费方（useProgramRunner / EditorArea / DataExploreEditor / useAgentApiClient）
  * 一律从本入口导入，不直接深入域内文件路径。
  */
 

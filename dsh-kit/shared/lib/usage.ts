@@ -1,7 +1,10 @@
 /**
- * 宿主侧 usage 采集（opencode 实际 token 消耗）。
+ * 旧宿主 usage 采集（仅测试保留，生产链路不可达）。
  *
- * 数据来源只有一个：opencode sidecar 的 HTTP API。
+ * DSH 已成为唯一引擎，token 用量由 DSH 会话记录提供；本文件只保留给历史
+ * usage 报表测试，不要再被插件或宿主导入。
+ *
+ * 数据来源只有一个：旧 sidecar 的 HTTP API。
  * - `GET /session`：会话列表（含 parentID），用于还原会话树；
  * - `GET /session/{id}/message`：每条 assistant 消息的 tokens/cost/model/time；
  * - `GET /session/{id}/children`：会话列表不可用时的兜底（可选）。

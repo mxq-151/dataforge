@@ -32,7 +32,7 @@ export interface DshLaunchPlan {
 }
 
 function repoRoot(): string | null {
-  // 与 opencode-spec 一致：模块目录向上找仓库根，bundle 与打包环境都安全。
+  // 模块目录向上找仓库根，bundle 与打包环境都安全。
   return findRepoRoot(moduleDir(import.meta.url) ?? process.cwd());
 }
 

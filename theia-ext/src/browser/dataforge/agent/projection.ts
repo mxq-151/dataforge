@@ -4,7 +4,7 @@
  * 组件层不做改动；opencode 风格字段名在这里集中映射。
  */
 import type { AgentMessage, AgentPart } from '../../../common/agent/domain.js';
-import type { MessageEntry, Part } from '../types/opencode-backend';
+import type { MessageEntry, Part } from '../types/agent-backend';
 
 export function toViewPart(part: AgentPart): Part {
   switch (part.type) {

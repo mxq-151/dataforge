@@ -497,7 +497,7 @@ export function recoveryOutcome(action: DshDocsRecoveryAction): {
 }
 
 export function initialDocsBudgetCycle(objectiveKey: string, gate: "docs.req" | "docs.design", docPath = "doc") {
-  // 测试/宿主诊断用；正常初始化仍由 ensureDocsRunInitialized 完成。
+  // 测试/宿主诊断用；正常初始化由 beginDshDocsRun 完成。
   return createReviewBudget({ gate, budgetCycleKey: `${objectiveKey}|${gate}|${docPath}` })
 }
 

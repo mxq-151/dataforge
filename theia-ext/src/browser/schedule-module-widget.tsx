@@ -8,13 +8,12 @@ import ScheduleManagementPanel from './dataforge/views/schedule-management/Sched
 import { DataforgeModuleHost } from './dataforge-module-host';
 import { DolphinSchedulerProvider } from './dataforge/contexts/DolphinSchedulerContext';
 import { DataSourceProvider } from './dataforge/contexts/DataSourceContext';
-import { OpencodeBackendProvider } from './dataforge/hooks/opencode/useOpencodeBackend';
-import { type OpenCodeConfig } from './dataforge/types/opencode-backend';
+import { type AgentUiConfig } from './dataforge/types/agent-backend';
 import { CONFIG_CHANGED_EVENT, readAgentSettings } from './dataforge/config';
 import { readSessionUser } from './dataforge/contexts/AuthContext';
 
 /** 读取设置页保存的配置（统一走 dataforge/config 的配置 store）。 */
-function loadSettingsConfig(): OpenCodeConfig {
+function loadSettingsConfig(): AgentUiConfig {
   return readAgentSettings();
 }
 
@@ -113,21 +112,13 @@ export class ScheduleModuleWidget extends ReactWidget {
     const config = loadSettingsConfig();
     return (
       <DataforgeModuleHost>
-        {/* 诊断浮层复用 AIPanel，需要与 agent-chat-host 相同的 opencode Provider 栈 */}
+        {/* 诊断浮层复用 AIPanel，但会话统一走 DSH 网关，不再需要 opencode Provider。 */}
         <DataSourceProvider>
-          <OpencodeBackendProvider
-            options={{
-              serverUrl: config.opencodeServerUrl,
-              permissionMode: config.permissionMode,
-              config
-            }}
-          >
-            <ScheduleErrorBoundary>
-              <DolphinSchedulerProvider apiUrl={config.dolphinSchedulerApiUrl} token={config.dolphinSchedulerToken}>
-                <ScheduleManagementPanel config={config} username={this.username} />
-              </DolphinSchedulerProvider>
-            </ScheduleErrorBoundary>
-          </OpencodeBackendProvider>
+          <ScheduleErrorBoundary>
+            <DolphinSchedulerProvider apiUrl={config.dolphinSchedulerApiUrl} token={config.dolphinSchedulerToken}>
+              <ScheduleManagementPanel config={config} username={this.username} />
+            </DolphinSchedulerProvider>
+          </ScheduleErrorBoundary>
         </DataSourceProvider>
       </DataforgeModuleHost>
     );

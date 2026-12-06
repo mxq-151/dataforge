@@ -30,26 +30,7 @@ export { statesOfGuard, applyDispatch, loadStateRecord, markFinalized, resetStat
 export type { GuardConfig } from "../shared/tools/state-guard"
 export { deleteAgentSession, deleteAgentState, loadAgentState } from "../shared/lib/agentkit-store"
 export { deleteSessionBriefs as deleteBriefSession } from "../shared/lib/session-brief"
-import { deleteAgentSession } from "../shared/lib/agentkit-store"
-import { deleteSessionBriefs } from "../shared/lib/session-brief"
-import { deleteSessionStateFiles } from "../shared/tools/state-guard"
-import { deleteLegacySubagentSession } from "../shared/lib/subagent-context"
-import { resetOntoSession } from "./onto-agent/lib/model-store"
-import { deleteDshSessionData } from "../shared/lib/dsh-run-store"
-
-/** 宿主删除会话：统一清理 A3 状态、新旧子 agent 台账、onto 会话态与 ResumeBrief。 */
-export function deleteSessionData(sessionId: string): void {
-  deleteAgentSession(sessionId)
-  deleteLegacySubagentSession(sessionId)
-  deleteSessionStateFiles(sessionId)
-  deleteSessionBriefs(sessionId)
-  resetOntoSession(sessionId)
-  try {
-    deleteDshSessionData(sessionId)
-  } catch {
-    // DSH 运行库不可用不应阻断会话删除；旧状态清理仍必须完成。
-  }
-}
+export { deleteSessionData } from "./host-api"
 export { classifyToolResult, isBusinessFailure } from "../shared/tools/tool-result"
 export type { ClassifiedToolResult, FailureKind, Verdict } from "../shared/tools/tool-result"
 export { recognizeIntent, applyIntentAnswer, parsePending } from "../shared/lib/intent"

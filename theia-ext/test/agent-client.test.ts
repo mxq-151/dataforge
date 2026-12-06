@@ -146,7 +146,7 @@ test('projection：parentID 透传与缺失时按时间兜底归属（否则回�
 
 test('任务类型映射：AgentKit 任务 → 任务简报，寒暄回落到 generic', async () => {
   const { taskProfileFor, TASK_PROFILE_BY_TASK } = await import('../src/browser/dataforge/agent/taskRouting.js');
-  const { AGENTKIT_TASK_IDS } = await import('../src/browser/dataforge/hooks/opencode/agentKitTasks.js');
+  const { AGENTKIT_TASK_IDS } = await import('../src/browser/dataforge/agent/task-routing.js');
 
   // 五个任务都被映射，没有漏项
   for (const taskId of Object.values(AGENTKIT_TASK_IDS)) {
@@ -167,7 +167,7 @@ test('任务类型映射：AgentKit 任务 → 任务简报，寒暄回落到 ge
 
 test('任务类型映射：AgentKit 任务 → 任务简报，寒暄回落到 generic', async () => {
   const { taskProfileFor, TASK_PROFILE_BY_TASK } = await import('../src/browser/dataforge/agent/taskRouting.js');
-  const { AGENTKIT_TASK_IDS } = await import('../src/browser/dataforge/hooks/opencode/agentKitTasks.js');
+  const { AGENTKIT_TASK_IDS } = await import('../src/browser/dataforge/agent/task-routing.js');
 
   // 五个任务都被映射，没有漏项
   for (const taskId of Object.values(AGENTKIT_TASK_IDS)) {

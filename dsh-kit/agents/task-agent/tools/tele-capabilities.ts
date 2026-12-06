@@ -10,7 +10,7 @@
  * 必须给出要补的配置键或接口。目录里的 local-disk / elasticsearch / yarn 是 host 无关的
  * 后端声明，这里不拿诊断目标的 cluster 去比较，否则各引擎会被永久判成不可用。
  */
-import { tool } from "../../../shared/lib/opencode"
+import { tool } from "../../../shared/legacy-tool"
 import { z } from "zod"
 import {
   BUDGET,

@@ -1,9 +1,7 @@
 /**
- * AgentService：引擎注册、并存启动、会话路由、事件总线入口。
+ * AgentService：引擎注册、会话路由、事件总线入口。
  *
- * dsh 与 opencode 可以同时保活：开发助手继续使用 dsh 时，诊断/本体建模
- * 可以单独启动 opencode。每个会话按 store 中的 engine 路由，不再因为切换
- * 默认引擎而把仍在运行的另一引擎会话标记为只读。
+ * 当前仅注册 dsh 引擎；每个会话按 store 中的 engine 路由。
  */
 import type { AgentEvent, AgentSession, EngineKind, EngineStatus } from '../../common/agent/domain.js';
 import type {
@@ -15,7 +13,6 @@ import type {
   PromptResult
 } from '../../common/agent/engine.js';
 import { DshAdapter } from './adapters/dsh.js';
-import { OpencodeAdapter } from './adapters/opencode.js';
 import { AgentEventBus } from './event-bus.js';
 import { TranscriptStore } from './store.js';
 import * as os from 'node:os';
@@ -54,8 +51,12 @@ export class AgentService {
     this.bus = options.bus ?? new AgentEventBus();
     this.createAdapter =
       options.createAdapter ??
-      ((kind, store) =>
-        kind === 'dsh' ? new DshAdapter({ store }) : new OpencodeAdapter({ store }));
+      ((kind, store) => {
+        if (kind !== 'dsh') {
+          throw new Error(`E_ENGINE_RETIRED: ${kind} 引擎已下线，仅支持 dsh`);
+        }
+        return new DshAdapter({ store });
+      });
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -169,7 +170,7 @@ export class AgentService {
   /** docs 只能跑在 DSH；首次创建时按当前引擎配置启动 DSH，失败不回退。 */
   private async ensureDocsEngine(): Promise<void> {
     if (this.engines.get('dsh')?.status().state === 'ready') return;
-    const base = this.configs.get('dsh') ?? this.configs.get('opencode');
+    const base = this.configs.get('dsh');
     if (!base) throw new Error('DSH 引擎未配置：请先启动 Agent 引擎');
     await this.switchEngine('dsh', { ...base, engine: 'dsh' });
   }
@@ -221,7 +222,7 @@ export class AgentService {
   }
 
   async createSession(input: CreateSessionInput & { engine?: EngineKind }): Promise<AgentSession> {
-    // docs 只允许 DSH，不因请求里的 engine 或默认引擎回退到 opencode。
+    // docs 只允许 DSH，不因请求里的 engine 回退到其他引擎。
     const docsTask = input.metadata?.taskProfile === 'req-doc';
     const kind: EngineKind | undefined = docsTask ? 'dsh' : (input.engine ?? this.active);
     if (!kind) {
@@ -269,12 +270,6 @@ export class AgentService {
       await adapter.deleteSession(id);
     }
     this.store.deleteSession(id);
-    if (adapter instanceof OpencodeAdapter) {
-      adapter.deleteCodeAgentSessionData?.(id);
-    } else if (this.engines.get('opencode') instanceof OpencodeAdapter) {
-      // DSH 会话也可能复用同一 agents-core 状态库；删除时统一清理 root/child 数据。
-      (this.engines.get('opencode') as OpencodeAdapter).deleteCodeAgentSessionData?.(id);
-    }
     this.bus.emit({ type: 'session.deleted', sessionId: id });
   }
 
@@ -292,20 +287,21 @@ export class AgentService {
 
   async prompt(sessionId: string, input: PromptInput): Promise<PromptResult> {
     const { session, engine } = this.requireSession(sessionId);
-    if (input.agent === 'docs-agent' && session.engine !== 'dsh') {
-      // 旧 opencode docs 会话不静默切到旧 runner；让用户新建 DSH 会话。
+    const CODED_AGENTS = new Set(['docs-agent', 'data-agent', 'onto-agent', 'code-agent', 'task-agent']);
+    if (input.agent && CODED_AGENTS.has(input.agent) && session.engine !== 'dsh') {
+      // 旧 coded 会话不静默切到 DSH；让用户新建 DSH 会话。
       return {
         messageId: '',
         status: 'error',
         error: {
           code: 'E_DSH_REQUIRED',
-          message: 'docs-agent 仅支持 DSH 引擎；请新建会话后重试'
+          message: `${input.agent} 仅支持 DSH 引擎；请新建会话后重试`
         }
       };
     }
     if (input.backend) {
       // 只更新内存中的连接配置；sidecar 无需为 token 刷新重启。
-      if (engine instanceof OpencodeAdapter || engine instanceof DshAdapter) {
+      if (engine instanceof DshAdapter) {
         engine.updateBackendContext(input.backend);
       }
       const dshConfig = this.configs.get('dsh');

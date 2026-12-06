@@ -12,7 +12,7 @@ import { findRepoRoot, moduleDir } from '../repo-root.js';
 export interface DshRunLock {
   dataforgeSessionId: string;
   turnId: string;
-  engine: 'dsh' | 'opencode';
+  engine: 'dsh';
   ownerId: string;
   startedAt: string;
   heartbeatAt: string;
@@ -59,6 +59,7 @@ export interface DshRunRuntime {
   getOutcome(sessionId: string, turnId: string): DshRunOutcome | null;
   listRecoveryBlocks(sessionId: string): DshRecoveryBlock[];
   acknowledgeRecoveryTarget(sessionId: string, target: string): number;
+  deleteSessionData(sessionId: string): void;
 }
 
 interface AgentsCoreBundle {
@@ -74,6 +75,7 @@ interface AgentsCoreBundle {
   getDshRunOutcome: DshRunRuntime['getOutcome'];
   listDshRecoveryBlocks: DshRunRuntime['listRecoveryBlocks'];
   acknowledgeDshRecoveryTarget: DshRunRuntime['acknowledgeRecoveryTarget'];
+  deleteSessionData: DshRunRuntime['deleteSessionData'];
 };
 
 let cached: Promise<DshRunRuntime> | undefined;
@@ -110,7 +112,8 @@ export async function loadDshRunRuntime(): Promise<DshRunRuntime> {
           bundle.rebindDshRootSession(sessionId, dshSessionId, acpSessionId, turnId),
         getOutcome: (sessionId, turnId) => bundle.getDshRunOutcome(sessionId, turnId),
         listRecoveryBlocks: sessionId => bundle.listDshRecoveryBlocks(sessionId),
-        acknowledgeRecoveryTarget: (sessionId, target) => bundle.acknowledgeDshRecoveryTarget(sessionId, target)
+        acknowledgeRecoveryTarget: (sessionId, target) => bundle.acknowledgeDshRecoveryTarget(sessionId, target),
+        deleteSessionData: sessionId => bundle.deleteSessionData(sessionId)
       };
     })().catch(error => {
       cached = undefined;
@@ -138,6 +141,7 @@ export function unavailableDshRunRuntime(error: unknown): DshRunRuntime {
     rebindRootSession: reject,
     getOutcome: () => null,
     listRecoveryBlocks: () => [],
-    acknowledgeRecoveryTarget: () => 0
+    acknowledgeRecoveryTarget: () => 0,
+    deleteSessionData: () => undefined
   };
 }

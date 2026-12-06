@@ -5,8 +5,7 @@
  * 真正的流程在 agents-core 的智能体内。
  */
 import type { TaskProfileId } from '../../../common/agent/tasks.js';
-import { AGENTKIT_TASK_IDS, resolveAgentKitTask } from '../hooks/opencode/agentKitTasks';
-import { routeTaskInput } from '../hooks/opencode/taskInputRouting';
+import { AGENTKIT_TASK_IDS, resolveAgentKitTask, routeTaskInput } from './task-routing';
 
 export const TASK_PROFILE_BY_TASK: Record<string, TaskProfileId> = {
   [AGENTKIT_TASK_IDS.DOCS]: 'req-doc',

@@ -6,7 +6,7 @@
 
 import React, { useRef, useEffect } from 'react';
 import { Table2, Columns3, FileText } from 'lucide-react';
-import type { AutoCompleteItem } from '../../hooks/opencode/useAutoCompleteData';
+import type { AutoCompleteItem } from '../../hooks/useAutoCompleteData';
 
 interface AutoCompleteDropdownProps {
   items: AutoCompleteItem[];

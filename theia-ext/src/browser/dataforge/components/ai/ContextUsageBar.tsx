@@ -25,7 +25,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Zap } from 'lucide-react';
-import type { ContextUsage } from '../../hooks/opencode/useOpencodeEvents';
+import type { ContextUsage } from '../../agent/view-model';
 
 interface ContextUsageBarProps {
   usage: ContextUsage;

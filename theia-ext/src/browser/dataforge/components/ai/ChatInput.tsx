@@ -9,17 +9,17 @@ import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { Send, StopCircle } from 'lucide-react';
 import AutoCompleteDropdown from './AutoCompleteDropdown';
 import LLMSelector from './LLMSelector';
-import useAutoCompleteData, { AutoCompleteItem } from '../../hooks/opencode/useAutoCompleteData';
+import useAutoCompleteData, { AutoCompleteItem } from '../../hooks/useAutoCompleteData';
 import {
   AGENTKIT_TASK_IDS,
   AGENTKIT_TASKS,
   listRequirementDomains,
   resolveAgentKitTask,
+  routeTaskInput,
   validateAgentKitTaskInput
-} from '../../hooks/opencode/agentKitTasks';
-import { routeTaskInput } from '../../hooks/opencode/taskInputRouting';
+} from '../../agent/task-routing';
 import type { FileNode } from '../../types';
-import type { LLMModelConfig } from '../../types/opencode-backend';
+import type { LLMModelConfig } from '../../types/agent-backend';
 
 interface ChatInputProps {
   busy: boolean;

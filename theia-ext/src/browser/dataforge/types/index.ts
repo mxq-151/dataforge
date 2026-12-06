@@ -5,7 +5,7 @@ export interface Message {
   timestamp: Date;
 }
 
-// 对话视图类型请直接从 ./opencode-backend 或 ./opencode-view 引入；
+// 对话视图类型请直接从 ./agent-backend 或 ./agent-view 引入；
 // 本文件保留指标/知识库等模块使用的通用类型，避免形成循环依赖。
 
 export interface FileNode {

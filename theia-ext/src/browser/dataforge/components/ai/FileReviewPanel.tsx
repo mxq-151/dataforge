@@ -7,9 +7,9 @@
 
 import React, { useState, useMemo } from 'react';
 import { FileCode, Plus, Minus, ChevronDown, ChevronRight, ExternalLink, GitCompare } from 'lucide-react';
-import type { FileChange } from '../../types/opencode-backend';
+import type { FileChange } from '../../types/agent-backend';
 
-// 类型定义已迁至 types/opencode-backend（供 hooks 等下层模块引用，避免反向依赖组件），此处 re-export
+// 类型定义已迁至 types/agent-backend（供 hooks 等下层模块引用，避免反向依赖组件），此处 re-export
 export type { FileChange };
 
 interface FileReviewPanelProps {

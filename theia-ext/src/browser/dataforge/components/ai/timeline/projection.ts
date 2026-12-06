@@ -14,8 +14,8 @@
  * - activeMessageID: 找当前活跃 turn 的 user message ID
  */
 
-import type { Part, SessionStatus, SnapshotFileDiff, UserMessage, AssistantMessage } from '../../../types/opencode-view';
-import type { MessageEntry, Todo, FileChange } from '../../../types/opencode-backend';
+import type { Part, SessionStatus, SnapshotFileDiff, UserMessage, AssistantMessage } from '../../../types/agent-view';
+import type { MessageEntry, Todo, FileChange } from '../../../types/agent-backend';
 import {
   TimelineRow,
   rowKey,

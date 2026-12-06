@@ -4,7 +4,7 @@
  * 只写草稿，绝不 approve/publish。
  */
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { presetAllows, presetOf } from '../lib/preset';
+import { presetAllows, presetOf, sessionIdOf, stateOf } from './task-policy';
 import {
   getLatestSchemaRelease,
   getPublishCurrent,
@@ -12,7 +12,6 @@ import {
   validateGraph
 } from '../lib/ontology';
 import { requestJson } from '../lib/http';
-import { sessionIdOf, stateOf } from '../lib/task-state';
 
 const OUTPUT = {
   schema: { type: 'json' },

@@ -24,14 +24,14 @@ import {
   AlertCircle,
   Download
 } from 'lucide-react';
-import { type OpenCodeConfig, type LLMModelConfig, isResponsesApiSupported } from '../../types/opencode-backend';
+import { type AgentUiConfig, type LLMModelConfig, isResponsesApiSupported } from '../../types/agent-backend';
 import { settingsService } from '../../services/settings-service';
 import { canExportConfig, exportDiagnosticConfig } from '../../utils/configExport';
 import './SettingsView.css';
 
 interface SettingsViewProps {
-  config: OpenCodeConfig;
-  onUpdateConfig: (partial: Partial<OpenCodeConfig>) => void;
+  config: AgentUiConfig;
+  onUpdateConfig: (partial: Partial<AgentUiConfig>) => void;
   onResetConfig: () => void;
 }
 
@@ -73,7 +73,7 @@ const placeholders = getPlatformPlaceholders();
 const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onResetConfig }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('basic');
   const [isEditing, setIsEditing] = useState(false);
-  const [editDraft, setEditDraft] = useState<Partial<OpenCodeConfig>>({});
+  const [editDraft, setEditDraft] = useState<Partial<AgentUiConfig>>({});
   const [testState, setTestState] = useState<TestConnectionState>('idle');
   const [testMessage, setTestMessage] = useState('');
   const [marquezTestState, setMarquezTestState] = useState<TestConnectionState>('idle');
@@ -122,12 +122,12 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
     setTestMessage('');
   };
 
-  const getFieldValue = <K extends keyof OpenCodeConfig>(key: K): OpenCodeConfig[K] => {
-    const val = (editDraft[key] as OpenCodeConfig[K]) ?? config[key];
-    return (val === null ? '' : val) as OpenCodeConfig[K];
+  const getFieldValue = <K extends keyof AgentUiConfig>(key: K): AgentUiConfig[K] => {
+    const val = (editDraft[key] as AgentUiConfig[K]) ?? config[key];
+    return (val === null ? '' : val) as AgentUiConfig[K];
   };
 
-  const handleFieldChange = <K extends keyof OpenCodeConfig>(key: K, value: OpenCodeConfig[K]) => {
+  const handleFieldChange = <K extends keyof AgentUiConfig>(key: K, value: AgentUiConfig[K]) => {
     setEditDraft(prev => ({ ...prev, [key]: value }));
   };
 
@@ -592,14 +592,13 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
                 <label className="settings-field__label">补全通道</label>
                 <select
                   className="settings-field__select"
-                  value={config.agentKitLlm ?? 'opencode'}
-                  onChange={e => onUpdateConfig({ agentKitLlm: e.target.value as OpenCodeConfig['agentKitLlm'] })}
+                  value={config.agentKitLlm ?? 'openai-compatible'}
+                  onChange={e => onUpdateConfig({ agentKitLlm: e.target.value as AgentUiConfig['agentKitLlm'] })}
                 >
-                  <option value="opencode">opencode 隐藏会话（默认）</option>
                   <option value="openai-compatible">OpenAI 兼容接口直连</option>
                 </select>
                 <span className="settings-field__hint">
-                  直连不经过 opencode 的 Agent 循环；工具执行和状态机仍由 DataForge 控制。需要为当前模型配置有效 Base URL，普通对话不受影响。
+                  直连由模型网关直接调用；工具执行和状态机仍由 DataForge 控制。需要为当前模型配置有效 Base URL。
                 </span>
               </div>
             </section>

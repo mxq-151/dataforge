@@ -29,7 +29,7 @@ export async function ensureRootContext(agentSessionId) {
     acpSessionId: agentSessionId,
     dshAgentSessionId: agentSessionId,
     role: "root",
-    agentId: "docs-agent",
+    agentId: envelope.agentId,
     workspace: envelope.workspace,
     turnId: envelope.turnId,
     ...(existing?.publishVersion !== undefined ? { publishVersion: existing.publishVersion } : {}),

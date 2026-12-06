@@ -141,7 +141,7 @@ theia-ext/src/node/dsh/bridge.ts   ← opencode v2 形状 ↔ ACP 形状互译�
 - 模型凭据来自设置页：`apiKey` → `DEEPSEEK_API_KEY`，`baseUrl` → `DEEPSEEK_BASE_URL`（自动归一化为 Anthropic 端点），`model` → patch 里的 `model`。
 - 工具审批：设置页 `auto` 自动放行，`accept` 转成逐个确认，`reject` 全部拒绝。
 
-**当前边界**：AgentKit 的业务工具没有迁移到 dsh；问数与本体建模改用 `dataforge-tools` 插件（`dsh-kit/index.ts`）的原生工具（`df_qa_*` / `df_ontology_*`）复用原有后端客户端。完整迁移计划见 `docs/engine-refactor-plan.md`。
+**当前边界**：AgentKit 的业务工具没有迁移到 dsh；本体建模改用 `dataforge-tools` 插件（`dsh-kit/index.ts`）的原生工具（`df_ontology_*`）复用原有后端客户端；问数由 `data-agent` 承担，不再单独注册 `df_qa_*` 工具。
 
 ---
 

@@ -16,7 +16,7 @@ import { findRepoRoot, moduleDir } from './repo-root.js';
 export const SERVER_PORT = 4096;
 export const SERVER_URL = `http://127.0.0.1:${SERVER_PORT}`;
 
-/** 与前端 OpenCodeConfig 对齐（字段名保持不变，避免 UI 迁移）。 */
+/** 与前端 AgentUiConfig 对齐（字段名保持不变，避免 UI 迁移）。 */
 export interface AgentLLMModel {
   id?: string;
   name?: string;
@@ -458,7 +458,3 @@ export async function stopDsh(): Promise<void> {
     await bridge.close();
   }
 }
-
-/** 兼容旧控制端口调用方。 */
-export const startOpencode = startDsh;
-export const stopOpencode = stopDsh;

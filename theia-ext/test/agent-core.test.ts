@@ -11,7 +11,6 @@ import { AgentEventBus } from '../src/node/agent/event-bus.js';
 import { TranscriptStore } from '../src/node/agent/store.js';
 import { SidecarSupervisor, type SidecarSpec } from '../src/node/agent/supervisor.js';
 import type { EngineRuntimeConfig } from '../src/common/agent/engine.js';
-import { formatControlOutcome, resolveCodeAgentConnection } from '../src/node/agent/code-agent-host.js';
 import { toAgentIdentity } from '../src/browser/dataforge/agent/identity.js';
 
 const config: EngineRuntimeConfig = {
@@ -150,74 +149,4 @@ test('agentkit 身份：完整透传；user 缺失时 userKey 缺省以关闭跨
   assert.equal(noTenant.tenantId, undefined);
   assert.equal(noTenant.hostKey, undefined);
   assert.equal(noTenant.projectRoot, undefined);
-});
-
-test('AgentKit 连接解析：按 provider+model 精确匹配，空配置回退全局连接', () => {
-  const resolved = resolveCodeAgentConnection({
-    model: { provider: 'deepseek', id: 'deepseek-chat', apiKey: 'global-key', baseUrl: 'https://global.example/v1' },
-    connections: [
-      { provider: 'openai', id: 'gpt-4o', apiKey: 'openai-key', baseUrl: 'https://openai.example/v1' },
-      { provider: 'deepseek', id: 'deepseek-chat', baseUrl: 'https://deepseek.example/v1' }
-    ]
-  });
-  assert.deepEqual(resolved, {
-    provider: 'deepseek',
-    id: 'deepseek-chat',
-    apiKey: 'global-key',
-    baseUrl: 'https://deepseek.example/v1'
-  });
-
-  const switched = resolveCodeAgentConnection({
-    model: { provider: 'openai', id: 'gpt-4o' },
-    connections: [
-      { provider: 'deepseek', id: 'gpt-4o', apiKey: 'wrong-provider-key', baseUrl: 'https://wrong.example/v1' },
-      { provider: 'openai', id: 'gpt-4o', apiKey: 'openai-key', baseUrl: 'https://openai.example/v1' }
-    ]
-  });
-  assert.equal(switched.baseUrl, 'https://openai.example/v1');
-  assert.equal(switched.apiKey, 'openai-key');
-
-  // 切到未登记模型时只能回退全局配置，不能复用上一个模型的 key/baseUrl。
-  const isolated = resolveCodeAgentConnection({
-    model: { provider: 'deepseek', id: 'deepseek-chat', apiKey: 'deepseek-key', baseUrl: 'https://deepseek.example/v1' },
-    global: { apiKey: 'global-key', baseUrl: 'https://global.example/v1' },
-    connections: [
-      { provider: 'deepseek', id: 'deepseek-chat', apiKey: 'deepseek-key', baseUrl: 'https://deepseek.example/v1' }
-    ],
-    selectedModel: { provider: 'openai', id: 'gpt-4o' }
-  });
-  assert.deepEqual(isolated, {
-    provider: 'openai',
-    id: 'gpt-4o',
-    apiKey: 'global-key',
-    baseUrl: 'https://global.example/v1'
-  });
-});
-
-test('控制结果映射：澄清/解释/移交/unsupported 为正常文案，blocked 保留错误', () => {
-  const question = formatControlOutcome(
-    { outcome: 'needs_input', question: '请提供需求文档路径' },
-    { kind: 'clarify', sessionId: 'ses_old', score: 45 }
-  );
-  assert.match(question, /候选上次会话：ses_old/);
-  assert.match(question, /请提供需求文档路径/);
-
-  assert.match(formatControlOutcome({ outcome: 'answered', answer: '当前审查已通过。' }), /当前审查已通过/);
-  assert.match(formatControlOutcome({ outcome: 'handed_off', handoff: { to: 'code-agent' } }), /code-agent/);
-  assert.match(formatControlOutcome({ outcome: 'unsupported', reason: '数据查询接口已下线' }), /数据查询接口已下线/);
-
-  const blocked = formatControlOutcome({
-    outcome: 'blocked',
-    errorCode: 'E_REVIEW_BLOCKED',
-    unresolvedIssues: [{ code: 'E_DOC_CHAPTER', message: '第 5 章缺字段' }]
-  });
-  assert.match(blocked, /E_REVIEW_BLOCKED/);
-  assert.match(blocked, /E_DOC_CHAPTER/);
-
-  const resumed = formatControlOutcome(
-    { outcome: 'needs_input', question: '继续吗？' },
-    { kind: 'resume-stage', sessionId: 'ses_old', stale: true }
-  );
-  assert.match(resumed, /已恢复上次进度：ses_old/);
-  assert.match(resumed, /部分产物已失效/);
 });

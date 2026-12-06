@@ -5,7 +5,7 @@
  * 固定六段 markdown 为输入：结论 / 口径 / SQL / 数据范围 / 假设与限制 / 可继续追问。
  * 截断与敏感列掩码必须在卡片上显式提示，不能只藏在「假设与限制」正文里。
  */
-import type { Part } from '../../../types/opencode-backend';
+import type { Part } from '../../../types/agent-backend';
 
 export type QaSectionKey = 'conclusion' | 'caliber' | 'sql' | 'range' | 'assumptions' | 'followUps';
 

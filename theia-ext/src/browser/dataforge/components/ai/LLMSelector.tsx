@@ -5,7 +5,7 @@
  */
 
 import React, { useCallback } from 'react';
-import type { LLMModelConfig } from '../../types/opencode-backend';
+import type { LLMModelConfig } from '../../types/agent-backend';
 
 interface LLMSelectorProps {
   /** 用户配置的 LLM 模型列表 */

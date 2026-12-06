@@ -20,7 +20,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
 import CollapsibleHeader from './CollapsibleHeader';
 import TextShimmer from './TextShimmer';
-import type { ToolPart } from '../../../types/opencode-backend';
+import type { ToolPart } from '../../../types/agent-backend';
 
 export interface ContextToolGroupProps {
   /** 合并到这一组的工具 parts（read/glob/grep/list） */

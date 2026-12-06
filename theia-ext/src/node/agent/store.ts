@@ -120,7 +120,7 @@ export class TranscriptStore {
     return message;
   }
 
-  /** 按 id 覆写（opencode 的 message.updated / part.updated 用）。 */
+  /** 按 id 覆写（message.updated / part.updated 用）。 */
   upsertMessage(message: AgentMessage): AgentMessage {
     const list = this.messages.get(message.sessionId) ?? [];
     const index = list.findIndex(item => item.id === message.id);

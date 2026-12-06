@@ -10,7 +10,7 @@
 
 import React from 'react';
 import { AlertTriangle, Wrench, X } from 'lucide-react';
-import type { ModalRequest } from '../../types/opencode-backend';
+import type { ModalRequest } from '../../types/agent-backend';
 
 interface PermissionDockProps {
   modal: ModalRequest;

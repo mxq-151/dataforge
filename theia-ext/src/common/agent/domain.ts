@@ -1,11 +1,11 @@
 /**
  * Agent 领域模型：渲染进程与后端共用的唯一内部契约。
  *
- * 这里不出现任何 opencode / dsh 的 wire 类型。两个引擎各自把原生事件映射成
+ * 这里不出现任何引擎 wire 类型。各引擎各自把原生事件映射成
  * 下面的 AgentEvent，UI 只依赖这一套模型。
  */
 
-export type EngineKind = 'opencode' | 'dsh';
+export type EngineKind = 'dsh';
 
 export interface AgentModelRef {
   provider: string;
@@ -150,7 +150,7 @@ export interface QuestionRequest {
 }
 
 export interface EngineCapabilities {
-  /** 每请求 agent 预设（opencode 的 agent markdown） */
+  /** 每请求 agent 预设（coded agent ID） */
   agentPresets: boolean;
   /** 命令模板 */
   commands: boolean;

@@ -4,8 +4,10 @@ import {
   loadStateRecord,
   allowedDispatchTargets,
 } from "../../../shared/tools/state-guard"
-import { docsGuard } from "../state"
 import { docsContextManager } from "../context"
+import { codeContextManager } from "../../code-agent/context"
+import { taskContextManager } from "../../task-agent/context"
+import { defaultContextManager } from "../../../shared/context-manager"
 import { loadSubagentHistory, recordSubagentRun } from "../../../shared/lib/subagent-context"
 import {
   prepareDshDispatch,
@@ -25,11 +27,21 @@ import {
 import { postDshEvent } from "./bridge-client"
 import { persistDshDocsBrief } from "../../../shared/dsh-recovery"
 import { buildRunIdentity } from "../../../shared/lib/run-identity"
-import { getDshDocsAgentSpec } from "../../../shared/dsh-docs-spec"
+import { getDshAgentSpec } from "../../../shared/dsh-agent-spec"
 import { readChildFinalize } from "./session-query"
 import { parseWithZod } from "./schema"
+import { supportsStructuredSubagentOutput } from "../../../shared/dsh-capabilities"
+import { finalizeOutputSchemaOf, parseStructuredFinalize } from "./structured-result"
 
 const inFlight = new Map()
+
+/** 按父 agent 选择业务上下文管理器；未知 agent 走通用时间线。 */
+function contextManagerFor(agentId) {
+  if (agentId === "docs-agent") return docsContextManager
+  if (agentId === "code-agent") return codeContextManager
+  if (agentId === "task-agent") return taskContextManager
+  return defaultContextManager
+}
 
 function error(code, message, extra = {}) {
   return { ok: false, code, message, ...extra }
@@ -37,7 +49,7 @@ function error(code, message, extra = {}) {
 
 /** 子 agent 的权威结论只从 DSH 会话日志读取，进程内不再缓存 finalize。 */
 async function readCapturedResult(ctx, target, childSessionId) {
-  const spec = getDshDocsAgentSpec(target)
+  const spec = getDshAgentSpec(target)
   if (!spec) return null
   let captured
   try {
@@ -69,8 +81,10 @@ export function createDispatchService(ctx, options) {
   async function dispatch(args, exec, parentBinding) {
     const target = String(args.agentId ?? "")
     const parentSessionId = parentBinding.dataforgeSessionId
-    const current = loadStateRecord(parentSessionId, docsGuard)
-    const targets = allowedDispatchTargets(docsGuard, current.state)
+    const parentSpec = getDshAgentSpec(parentBinding.agentId)
+    if (!parentSpec) return error("E_UNKNOWN_AGENT", `未知父 agent：${parentBinding.agentId}`)
+    const current = loadStateRecord(parentSessionId, parentSpec.guard)
+    const targets = allowedDispatchTargets(parentSpec.guard, current.state)
     if (!targets || !targets.includes(target)) {
       return error("E_DISPATCH_TARGET", `阶段 ${current.state} 只能派发：${(targets ?? []).join(", ")}`)
     }
@@ -116,7 +130,7 @@ export function createDispatchService(ctx, options) {
     const generation = reviewGenerationOf(current.facts, gate)
     const prepared = prepareDshDispatch({
       parentSessionId,
-      parentAgentId: "docs-agent",
+      parentAgentId: parentBinding.agentId,
       parentState: current.state,
       target,
       instruction: args.instruction,
@@ -158,21 +172,33 @@ export function createDispatchService(ctx, options) {
     options.markActivity?.(parentBinding, { childStarted: true })
     const target = attempt.target
     const parentSessionId = attempt.parentSessionId
+    const parentSpec = getDshAgentSpec(parentBinding.agentId)
+    const manager = contextManagerFor(parentBinding.agentId)
+    const spec = getDshAgentSpec(target)
+    if (!spec || !parentSpec) {
+      return error("E_DISPATCH_TARGET", `未知子 agent：${target}`)
+    }
+    // provider 支持 outputSchema 时，让 DSH 直接校验并返回 structured；
+    // 否则保持会话日志回退，避免把结构化能力变成硬依赖。
+    const outputSchema = supportsStructuredSubagentOutput(ctx)
+      ? finalizeOutputSchemaOf(spec)
+      : undefined
     const rootEnvelope = options.envelopeOf(parentBinding)
     const now = new Date().toISOString()
-    const childInput = docsContextManager.buildInput({
+    const childInput = manager.buildInput({
       parentInput: options.runInput,
       instruction: args.instruction,
       facts: current.facts,
     })
-    const history = loadSubagentHistory(parentSessionId, "docs-agent")
-    const selected = docsContextManager.select({ target, instruction: args.instruction, history, facts: current.facts })
-    const priorContext = selected.length > 0 ? docsContextManager.render(selected) : ""
+    const history = loadSubagentHistory(parentSessionId, parentBinding.agentId)
+    const selected = manager.select({ target, instruction: args.instruction, history, facts: current.facts })
+    const priorContext = selected.length > 0 ? manager.render(selected) : ""
     const childPrompt = JSON.stringify({
       ...childInput,
+      parentAgentId: parentBinding.agentId,
       dispatchIntent: current.state.includes("review") ? "review" : "implement",
       objective: args.instruction ?? options.envelopeOf(parentBinding).requestText,
-      artifactPath: current.facts.artifactPath,
+      artifactPath: current.facts.artifactPath ?? current.facts.docPath,
       docHash: current.facts.docHash,
       previousIssues: current.facts.lastReviewIssues ?? [],
       priorContext,
@@ -211,15 +237,31 @@ export function createDispatchService(ctx, options) {
         signal: exec.signal,
         delivery: "caller",
         maxDepth: 1,
+        ...(outputSchema ? { outputSchema } : {}),
       })
       const result = await activation.result
-      const captured = await readCapturedResult(ctx, target, attempt.childSessionId)
+      // 首选 DSH 的 structured（已按 outputSchema 校验）；未提供时才读会话日志。
+      const structured = parseStructuredFinalize(
+        (result as { structured?: unknown }).structured,
+        spec,
+      )
+      if (structured?.ok === false) {
+        updateDshDispatchAttempt(attempt.dispatchId, {
+          status: "failed", error: { code: structured.code, message: structured.message },
+        })
+        recordSubagentRun(parentSessionId, {
+          parentAgentId: parentBinding.agentId, agentId: target, instruction: args.instruction,
+          status: "failed", output: { code: structured.code, message: structured.message },
+        })
+        return error(structured.code, structured.message)
+      }
+      const captured = structured ?? await readCapturedResult(ctx, target, attempt.childSessionId)
       if (captured?.ok === false) {
         updateDshDispatchAttempt(attempt.dispatchId, {
           status: "failed", error: { code: captured.code, message: captured.message },
         })
         recordSubagentRun(parentSessionId, {
-          parentAgentId: "docs-agent", agentId: target, instruction: args.instruction,
+          parentAgentId: parentBinding.agentId, agentId: target, instruction: args.instruction,
           status: "failed", output: { code: captured.code, message: captured.message },
         })
         return error(captured.code, captured.message)
@@ -233,7 +275,7 @@ export function createDispatchService(ctx, options) {
           : "子 agent 未通过 finalize 提交结构化结果"
         updateDshDispatchAttempt(attempt.dispatchId, { status: "failed", error: { code, message } })
         recordSubagentRun(parentSessionId, {
-          parentAgentId: "docs-agent", agentId: target, instruction: args.instruction,
+          parentAgentId: parentBinding.agentId, agentId: target, instruction: args.instruction,
           status: "failed", output: { code, message },
         })
         return error(code, message)
@@ -242,7 +284,7 @@ export function createDispatchService(ctx, options) {
 
       return await withParentDispatchLock(parentSessionId, async () => {
         const applied = applyDshDispatchResult(
-          parentSessionId, docsGuard, attempt, outcome, parentBinding.workspace,
+          parentSessionId, parentSpec.guard, attempt, outcome, parentBinding.workspace,
         )
         if (applied.kind === "state_conflict") {
           return error("E_STATE_CHANGED", applied.kind, {
@@ -251,13 +293,13 @@ export function createDispatchService(ctx, options) {
           })
         }
         recordSubagentRun(parentSessionId, {
-          parentAgentId: "docs-agent",
+          parentAgentId: parentBinding.agentId,
           agentId: target,
-          instruction: docsContextManager.distill({
+          instruction: manager.distill({
             agentId: target, status: "completed", output: outcome, error: null,
           })?.instruction ?? args.instruction,
           status: "completed",
-          output: docsContextManager.distill({
+          output: manager.distill({
             agentId: target, status: "completed", output: outcome, error: null,
           })?.output ?? outcome,
         })
@@ -270,24 +312,27 @@ export function createDispatchService(ctx, options) {
           state: applied.state,
           output: outcome,
         })
-        try {
-          const identity = buildRunIdentity({
-            ...rootEnvelope.identity,
-            userKey: rootEnvelope.identity.userKey ?? null,
-            agentId: "docs-agent",
-            sessionId: parentSessionId,
-            runId: parentBinding.turnId,
-          })
-          persistDshDocsBrief({
-            identity,
-            objectiveKey: String(current.facts.objectiveKey ?? attempt.scopeHash),
-            runId: parentBinding.turnId,
-            requestText: rootEnvelope.requestText,
-            runStatus: applied.state === "blocked" ? "blocked" : "running",
-            saveBrief: input => options.saveBrief?.(parentSessionId, input),
-          })
-        } catch {
-          // brief 失败不阻断已提交的业务状态。
+        // ResumeBrief 只服务 docs；code/task 只需 attempt 与父状态推进。
+        if (parentBinding.agentId === "docs-agent") {
+          try {
+            const identity = buildRunIdentity({
+              ...rootEnvelope.identity,
+              userKey: rootEnvelope.identity.userKey ?? null,
+              agentId: "docs-agent",
+              sessionId: parentSessionId,
+              runId: parentBinding.turnId,
+            })
+            persistDshDocsBrief({
+              identity,
+              objectiveKey: String(current.facts.objectiveKey ?? attempt.scopeHash),
+              runId: parentBinding.turnId,
+              requestText: rootEnvelope.requestText,
+              runStatus: applied.state === "blocked" ? "blocked" : "running",
+              saveBrief: input => options.saveBrief?.(parentSessionId, input),
+            })
+          } catch {
+            // brief 失败不阻断已提交的业务状态。
+          }
         }
         return { ok: true, ...outcome, parentState: applied.state, replayed: applied.kind === "already_applied" }
       })

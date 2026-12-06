@@ -6,7 +6,7 @@
  * - Spark SHS 完成态快照只支持 instant，不能拿来做趋势；需要趋势时用 spark.shs 的 JVM 指标；
  * - 空序列必须如实报告，不能推断「无变化」。
  */
-import { tool } from "../../../shared/lib/opencode"
+import { tool } from "../../../shared/legacy-tool"
 import { z } from "zod"
 import { BUDGET, CLUSTER_HOST, CODES, profileOf, runtimeTargetOf } from "../lib/constants"
 import { toolError } from "../lib/http"

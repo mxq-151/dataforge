@@ -1,10 +1,10 @@
 import * as React from '@theia/core/shared/react';
 import AIPanel from './dataforge/components/ai/AIPanel';
 import { useAuth } from './dataforge/contexts/AuthContext';
-import { readAgentConfig } from './dataforge/services/opencodeLifecycle';
-import { DEFAULT_TASK_TYPE_BY_MODULE, DEV_ASSISTANT_MODULE_ID } from './dataforge/hooks/opencode/client/types';
+import { readAgentConfig } from './dataforge/services/agent-config';
+import { DEFAULT_TASK_TYPE_BY_MODULE, DEV_ASSISTANT_MODULE_ID } from './dataforge/agent/view-model';
 import { useAgentChatClient } from './dataforge/agent/useAgentChatClient';
-import type { OpenCodeConfig } from './dataforge/types/opencode-backend';
+import type { AgentUiConfig } from './dataforge/types/agent-backend';
 import type { LogEntry } from './mock-data';
 import type { ProjectInfo } from './dataforge/types/project';
 
@@ -29,13 +29,13 @@ function nowTime(): string {
 /**
  * 真实对话宿主（P4：开发助手已切到归一化 Agent 网关）。
  *
- * 不再启动/连接 opencode sidecar：引擎启动、切换、会话与流式事件统一由
+ * 引擎启动、切换、会话与流式事件统一由归一化 Agent 网关负责。
  * 后端 4098 网关负责（见 src/node/agent）。这里只负责把视图模型交给 AIPanel。
  */
 export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workingDirectory, onLog, onOpenFile }) => {
   const [attempt, setAttempt] = React.useState(0);
   const { user } = useAuth();
-  const config = React.useMemo<OpenCodeConfig>(() => readAgentConfig(), []);
+  const config = React.useMemo<AgentUiConfig>(() => readAgentConfig(), []);
 
   return (
     <AgentChatPanel
@@ -51,7 +51,7 @@ export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workingDi
 };
 
 const AgentChatPanel: React.FC<{
-  config: OpenCodeConfig;
+  config: AgentUiConfig;
   project: ProjectInfo;
   workingDirectory: string;
   onLog: (entry: LogEntry) => void;

@@ -6,7 +6,7 @@
  *
  * 规则在 lib/audit.ts（纯函数），这里只负责读盘、落盘与返回。
  */
-import { tool } from "../../../shared/lib/opencode"
+import { tool } from "../../../shared/legacy-tool"
 import { z } from "zod"
 import { CODES, findingsPath, gatePath, runPath, schedulerFindingsPath, upstreamResultPath } from "../lib/constants"
 import { readJson } from "../../../shared/lib/io"

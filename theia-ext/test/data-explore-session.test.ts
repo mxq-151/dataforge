@@ -1,11 +1,11 @@
 /**
- * 数据探索会话目录计算（hooks/opencode/dataExploreSessionService）单测。
+ * 数据探索会话目录计算（agent/data-explore-session）单测。
  *
  * 只覆盖纯函数部分：buildDeBaseDir 的路径拼装与缺失参数兜底、默认 SQL 内容常量。
  */
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { DE_DEFAULT_SQL, buildDeBaseDir } from '../src/browser/dataforge/hooks/opencode/dataExploreSessionService';
+import { DE_DEFAULT_SQL, buildDeBaseDir } from '../src/browser/dataforge/agent/data-explore-session';
 
 describe('buildDeBaseDir', () => {
   test('baseWorkspace / username 都存在时拼成 <ws>/<user>/individual', () => {

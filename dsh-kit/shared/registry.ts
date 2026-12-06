@@ -1,8 +1,11 @@
 /**
- * 代码智能体注册表：把五个 agent 的定义、状态机、finalize 契约装配成可运行单元。
+ * 代码智能体注册表（仅测试 harness 使用）。
+ *
+ * 把五个 agent 的定义、状态机、finalize 契约装配成 runner 可运行的单元；
+ * 生产插件走 `dsh-agent-spec.ts` 的 DSH 规格，不导入本文件。
  */
 import { z } from "zod"
-import type { LegacyToolDefinition } from "./lib/opencode"
+import type { LegacyToolDefinition } from "./legacy-tool"
 import { toolFail, toolOk } from "./lib/http"
 import { dispatchToolName, guardTool, type GuardConfig } from "./tools/state-guard"
 import { BackendContext } from "./lib/backend"

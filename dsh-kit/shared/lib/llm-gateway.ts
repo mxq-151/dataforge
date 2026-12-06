@@ -1,8 +1,8 @@
 /**
- * 模型网关：runner 只依赖“输入完整 prompt，返回文本与真实 usage”的补全能力。
+ * 模型网关类型（仅测试 harness 使用）。
  *
- * 不在这里定义 tools / ReAct / 多轮消息循环；工具选择、执行、状态推进仍由
- * runner 与 state-guard 负责。宿主可以注入 opencode、OpenAI 兼容接口或其他实现。
+ * runner 只依赖“输入完整 prompt，返回文本与真实 usage”的补全能力；生产链路
+ * 由 DSH 负责模型调用，插件不导入本文件。
  */
 export interface LlmUsage {
   input: number

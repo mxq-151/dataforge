@@ -15,7 +15,7 @@
 import React, { useMemo } from 'react';
 import { CheckCircle2, ChevronDown, ChevronRight, Circle } from 'lucide-react';
 import CollapsibleHeader from './parts/CollapsibleHeader';
-import type { Todo } from '../../types/opencode-backend';
+import type { Todo } from '../../types/agent-backend';
 
 interface TodoDockProps {
   /** todo 列表 */

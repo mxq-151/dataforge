@@ -10,7 +10,7 @@ import {
 } from "../onto-agent/lib/model-store"
 import { emptyModelSpec, type ModelSpec } from "../onto-agent/lib/model-spec"
 import { guardTool, loadStateRecord, resetStateForTest, saveState } from "../../shared/tools/state-guard"
-import type { ToolContext as LegacyToolContext } from "../../shared/lib/opencode"
+import type { ToolContext as LegacyToolContext } from "../../shared/legacy-tool"
 import type { ToolContext } from "../types"
 
 const session = `onto-state-${Date.now()}`

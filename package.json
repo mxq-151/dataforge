@@ -28,7 +28,6 @@
     "monaco-editor": "0.54.0"
   },
   "devDependencies": {
-    "@opencode/plugin": "2.4.3",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-react-hooks": "^5.2.0",

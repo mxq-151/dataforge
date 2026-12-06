@@ -17,7 +17,7 @@
 
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { HelpCircle, X } from 'lucide-react';
-import type { ModalRequest, QuestionInfoLocal } from '../../types/opencode-backend';
+import type { ModalRequest, QuestionInfoLocal } from '../../types/agent-backend';
 
 interface QuestionDockProps {
   modal: ModalRequest;

@@ -1,4 +1,7 @@
-/** 统一控制面结果：clarify/answer/handoff/unsupported 不是业务 completed。 */
+/**
+ * 统一控制面结果（仅测试 harness 使用）：clarify/answer/handoff/unsupported
+ * 不是业务 completed。生产链路的 outcome 由 DSH 插件直接写入运行库。
+ */
 export type TurnOutcome =
   | { outcome: "completed"; output: unknown; finalizedRunId: string }
   | { outcome: "needs_input"; question: string; pendingIntent?: unknown; resumeToken?: string; candidates?: unknown[] }

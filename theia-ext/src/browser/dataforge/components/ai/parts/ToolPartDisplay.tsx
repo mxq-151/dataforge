@@ -14,7 +14,7 @@
  */
 
 import React, { useMemo } from 'react';
-import type { ToolPart, Message, Part } from '../../../types/opencode-backend';
+import type { ToolPart, Message, Part } from '../../../types/agent-backend';
 import { ToolRegistry } from './ToolRegistry';
 import { GenericTool } from './BasicTool';
 import ToolErrorCard from './ToolErrorCard';

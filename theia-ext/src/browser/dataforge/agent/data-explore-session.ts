@@ -1,13 +1,10 @@
 /**
- * dataExploreSessionService — 数据探索「会话 = 独立工作目录」的路径计算与目录管理。
+ * 数据探索会话目录服务：类型与路径实现从 legacy opencode hooks 抽出。
  *
- * 解耦约定：所有 individual/ 相关的路径（baseDir、时间戳子目录、user_{user}.sql、
- * 默认内容）都在模块层（构建/App 组装处）计算完成，再通过 DataExploreSessionService
- * 注入 useOpencodeClient。通用 opencode client hook 不再感知 individual/ 目录结构，
- * 也不直接读写文件系统。
+ * 只依赖文件系统桥与路径工具，不依赖任何 opencode 运行时。
  */
-import { initFileSystemAPI } from '../useFileSystem';
-import { joinPath } from '../../utils/pathUtils';
+import { initFileSystemAPI } from '../hooks/useFileSystem';
+import { joinPath } from '../utils/pathUtils';
 
 /** 一个数据探索会话的工作目录与其中 SQL 文件 */
 export interface DeSessionDir {
@@ -27,11 +24,11 @@ export function buildDeBaseDir(baseWorkspace?: string, username?: string): strin
 }
 
 /**
- * 数据探索会话目录服务：模块层算好 baseDir 后构造，交给 useOpencodeClient 使用。
+ * 数据探索会话目录服务：模块层算好 baseDir 后构造，交给 Agent 客户端使用。
  * 内部自行访问文件系统，对调用方隐藏 individual/ 目录结构细节。
  */
 export interface DataExploreSessionService {
-  /** individual/ 基础目录（modulier 层计算传入） */
+  /** individual/ 基础目录（模块层计算传入） */
   baseDir: string | null;
   /** 扫描 individual/ 下所有时间戳会话目录（最新在前） */
   listDirs: () => Promise<DeSessionDir[]>;

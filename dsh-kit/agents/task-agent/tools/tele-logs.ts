@@ -14,7 +14,7 @@
  * 未授权/未配置的通道会被 D10 拒绝，两种都不发后端请求。
  */
 import fs from "node:fs"
-import { tool } from "../../../shared/lib/opencode"
+import { tool } from "../../../shared/legacy-tool"
 import { z } from "zod"
 import { BUDGET, CODES, ALL_ENGINES, backendTargetOf, channelById, channelsOf, channelRefStatus, evidenceDir, gatePath } from "../lib/constants"
 import { channelKeyOf } from "../../../shared/lib/channel"

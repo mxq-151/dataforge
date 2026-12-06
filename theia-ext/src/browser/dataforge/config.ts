@@ -16,7 +16,7 @@
  * `dataforge-remembered-credentials`（不依赖登录页挂载，已登录用户的存量也能清掉）。
  */
 import { getStoredApiHost, setApiHost } from './session';
-import { DEFAULT_CONFIG, type OpenCodeConfig } from './types/opencode-backend';
+import { DEFAULT_CONFIG, type AgentUiConfig } from './types/agent-backend';
 
 const AGENT_CONFIG_STORAGE_KEY = 'dataforge_opencode_config';
 /** 旧版轻量配置键（只有 marquezApiUrl），已废弃 */
@@ -47,18 +47,18 @@ function writeRaw(key: string, value: Record<string, unknown>): void {
 /**
  * 读取 OpenCode 配置：只保留当前配置模型已定义的键（已移除的配置项不继续下发）。
  */
-export function readAgentSettings(): OpenCodeConfig {
+export function readAgentSettings(): AgentUiConfig {
   const parsed = readRaw(AGENT_CONFIG_STORAGE_KEY);
   const stored = parsed
     ? (Object.fromEntries(
         Object.entries(parsed).filter(([key, value]) => value !== null && key in DEFAULT_CONFIG)
-      ) as Partial<OpenCodeConfig>)
+      ) as Partial<AgentUiConfig>)
     : {};
   return { ...DEFAULT_CONFIG, ...stored };
 }
 
 /** 写入 OpenCode 配置，并广播变更（设置页保存后已打开的模块立即刷新） */
-export function writeAgentSettings(patch: Partial<OpenCodeConfig>): OpenCodeConfig {
+export function writeAgentSettings(patch: Partial<AgentUiConfig>): AgentUiConfig {
   const next = { ...readAgentSettings(), ...patch };
   writeRaw(AGENT_CONFIG_STORAGE_KEY, next as unknown as Record<string, unknown>);
   window.dispatchEvent(new CustomEvent(CONFIG_CHANGED_EVENT, { detail: next }));

@@ -1,5 +1,5 @@
 /**
- * 统一引擎接口。opencode / dsh 的适配器都实现这一份契约。
+ * 统一引擎接口。所有适配器实现这一份契约。
  *
  * 约定：
  * - prompt 是长请求，返回时这一轮已结束；流式内容通过 subscribe 推送。
@@ -38,8 +38,8 @@ export interface EngineRuntimeConfig {
   };
   /** AgentKit 专用执行配置；不影响普通会话使用的引擎。 */
   agentKit?: {
-    /** opencode=沿用隐藏会话；openai-compatible=runner 直接调用 Chat Completions。 */
-    llm?: 'opencode' | 'openai-compatible';
+    /** 直连模型补全通道。 */
+    llm?: 'openai-compatible';
     timeoutMs?: number;
   };
   cwd?: string;
@@ -56,7 +56,6 @@ export interface EngineRuntimeConfig {
     projectRoot?: string;
   };
   engines?: {
-    opencode?: { binPath?: string; port?: number; extraEnv?: Record<string, string> };
     dsh?: { appPath?: string; binPath?: string; home?: string; profile?: string };
   };
 }
@@ -75,11 +74,9 @@ export interface PromptInput {
   model?: AgentModelRef;
   /** 引擎无关的任务模板 ID；由适配器决定怎么用 */
   taskProfile?: string;
-  /** opencode 专用：命令模板名 */
-  command?: string;
-  /** opencode 专用：agent 预设名 */
+  /** coded agent ID（docs-agent / data-agent 等） */
   agent?: string;
-  /** 结构化输入（供支持结构化输入的适配器使用；opencode 走 text）。 */
+  /** 结构化输入（供支持结构化输入的适配器使用；不支持时走 text）。 */
   input?: Record<string, unknown>;
   /**
    * 本轮最新后端上下文。登录令牌可能在引擎启动后刷新，prompt 时覆盖一次，

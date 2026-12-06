@@ -7,7 +7,7 @@
 
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef, useMemo } from 'react';
 import { ChevronDown, Plus, Trash2, MessageSquare, Pencil, Check, X } from 'lucide-react';
-import type { TaskRecord } from '../../hooks/opencode/useOpencodeClient';
+import type { TaskRecord } from '../../agent/view-model';
 
 /** 数据探索：任务（用户对话）→ 工作目录 SQL 文件（供下拉勾选打开，仅已关联会话） */
 export interface DataExploreTaskFile {

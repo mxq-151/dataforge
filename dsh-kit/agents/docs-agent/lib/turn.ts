@@ -2,7 +2,7 @@
 /** pre-step 状态快照、步数上限与 turn-stopping 收口。 */
 import { randomUUID } from "node:crypto"
 import { allowedToolNames, loadStateRecord } from "../../../shared/tools/state-guard"
-import { getDshDocsAgentSpec } from "../../../shared/dsh-docs-spec"
+import { getDshAgentSpec } from "../../../shared/dsh-agent-spec"
 import { updateDshBindingCounters } from "../../../shared/lib/dsh-run-store"
 import { saveDshRunOutcome } from "../../../shared/lib/dsh-run-store"
 import { putRunOutcome } from "./bridge-client"
@@ -49,7 +49,7 @@ export function registerTurnControl(ctx, options) {
   ctx.on("agent/pre-step", async ({ agent, messages, signal }, next) => {
     const binding = options.bindingOf(agent)
     if (!binding) return next()
-    const spec = getDshDocsAgentSpec(binding.agentId)
+    const spec = getDshAgentSpec(binding.agentId)
     if (!spec) return next()
     if (binding.role === "root" && options.initializeRootTurn) {
       const action = await options.initializeRootTurn(binding)
@@ -77,7 +77,7 @@ export function registerTurnControl(ctx, options) {
   ctx.on("agent/turn-stopping", async ({ agent }) => {
     const binding = options.bindingOf(agent)
     if (!binding) return
-    const spec = getDshDocsAgentSpec(binding.agentId)
+    const spec = getDshAgentSpec(binding.agentId)
     if (!spec) return
     const { state } = loadStateRecord(binding.dataforgeSessionId, spec.guard)
     const allowed = allowedToolNames(spec.guard, state)

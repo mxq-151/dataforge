@@ -12,7 +12,6 @@ import { DataforgeService } from './dataforge-service';
 import { detectApiHost, setAuthToken } from './dataforge/session';
 import { migrateLegacyStorage } from './dataforge/config';
 import { readSessionUser, notifyAuthChanged, AuthUser } from './dataforge/contexts/AuthContext';
-import { stopOpencode } from './dataforge/services/opencodeLifecycle';
 import { installTheiaFsBridge } from './dataforge/bridge/theia-fs-bridge';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
@@ -527,7 +526,6 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
         if (!confirmed) {
           return;
         }
-        stopOpencode();
         await setAuthToken(null);
         notifyAuthChanged();
         this.applySessionUi(null);

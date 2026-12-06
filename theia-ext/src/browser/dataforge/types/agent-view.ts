@@ -3,7 +3,7 @@
  *
  * 这些类型沿用 1.x 时代的 info + parts 视图形状。2.4.3 的消息结构已改为
  * assistant.content[]，但 dsh 4096 兼容桥和现有时间线仍使用 info + parts。
- * 因此把视图契约保留在应用内：原生 opencode 适配器负责 v2 -> 这里的映射，
+ * 因此把视图契约保留在应用内：引擎适配器负责原生事件 -> 这里的映射，
  * UI 不再依赖任何第三方 SDK 版本。
  */
 
@@ -286,10 +286,10 @@ export type SessionStatus =
   | { type: 'busy' };
 
 /**
- * 旧 opencode React hooks 的协议客户端形状。
+ * 旧 React hooks 的协议客户端形状。
  * 仅作为待删除兼容层保留；新代码必须使用 AgentClient。
  */
-export interface LegacyOpencodeClient {
+export interface LegacyAgentApiClient {
   [group: string]: any;
 }
-export type OpencodeClient = LegacyOpencodeClient;
+export type AgentApiClient = LegacyAgentApiClient;

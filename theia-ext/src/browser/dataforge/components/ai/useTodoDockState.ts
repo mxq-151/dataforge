@@ -10,7 +10,7 @@
  */
 
 import { useState, useEffect, useRef, useCallback } from 'react';
-import type { Todo } from '../../types/opencode-backend';
+import type { Todo } from '../../types/agent-backend';
 
 export type TodoDockState = 'hide' | 'open' | 'done';
 

@@ -11,7 +11,7 @@ import type {
   EngineStatus
 } from '../../../common/agent/domain.js';
 import type { EngineRuntimeConfig, PromptInput, PromptResult } from '../../../common/agent/engine.js';
-import type { OpenCodeConfig } from '../types/opencode-backend';
+import type { AgentUiConfig } from '../types/agent-backend';
 import { getApiHost, getAuthToken } from '../api';
 
 export interface AgentClientOptions {
@@ -69,7 +69,7 @@ export class AgentClient {
     });
   }
 
-  listSessions(directory?: string, engine?: 'dsh' | 'opencode'): Promise<AgentSession[]> {
+  listSessions(directory?: string, engine?: EngineKind): Promise<AgentSession[]> {
     const params = new URLSearchParams();
     if (directory) params.set('directory', directory);
     if (engine) params.set('engine', engine);
@@ -81,7 +81,7 @@ export class AgentClient {
     title?: string;
     directory: string;
     taskProfile?: string;
-    engine?: 'dsh' | 'opencode';
+    engine?: EngineKind;
     agent?: string;
     model?: { provider: string; id: string };
     parentId?: string;
@@ -237,15 +237,15 @@ export class AgentClient {
   }
 }
 
-/** 把设置页配置映射成引擎运行配置；2026-12 起默认引擎为 opencode（dsh 可显式指定）。 */
-export async function toEngineConfig(config: OpenCodeConfig, engine: EngineKind = 'opencode'): Promise<EngineRuntimeConfig> {
+/** 把设置页配置映射成引擎运行配置；当前只支持 dsh。 */
+export async function toEngineConfig(config: AgentUiConfig, engine: EngineKind = 'dsh'): Promise<EngineRuntimeConfig> {
   const first = config.llmModels?.[0];
   const modelId = config.model?.trim() || first?.modelID || 'deepseek-flash';
   const provider = config.modelProvider?.trim() || first?.providerID || 'deepseek';
   const matched = config.llmModels?.find(item => item.providerID === provider && item.modelID === modelId)
     ?? config.llmModels?.find(item => item.modelID === modelId);
   const token = await getAuthToken();
-  const agentKitLlm = config.agentKitLlm ?? 'opencode';
+  const agentKitLlm = config.agentKitLlm ?? 'openai-compatible';
   return {
     engine,
     model: {
@@ -289,8 +289,8 @@ export async function toEngineConfig(config: OpenCodeConfig, engine: EngineKind 
 }
 
 /** 确保 4098 网关上的引擎已启动（配置变化时切换）。 */
-export async function ensureAgentEngine(config: OpenCodeConfig, gatewayUrl = config.agentGatewayUrl): Promise<EngineStatus> {
+export async function ensureAgentEngine(config: AgentUiConfig, gatewayUrl = config.agentGatewayUrl): Promise<EngineStatus> {
   const client = new AgentClient({ baseUrl: gatewayUrl });
-  const result = await client.switchEngine(await toEngineConfig(config));
+  const result = await client.switchEngine(await toEngineConfig(config, 'dsh'));
   return result.status;
 }

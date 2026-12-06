@@ -1,15 +1,15 @@
 /**
- * 构建代码智能体库 → resources/agent-core/index.mjs。
+ * 构建宿主运行时库 → resources/agent-core/index.mjs。
  *
- * 产物由 Theia 的 opencode 适配器动态加载；LLM 调用仍走 opencode client，
- * 这里只包含状态机、工具实现与后端公共库。
+ * 入口是 agents/host-api.ts：只包含 DSH 运行锁、恢复台账与会话清理所需实现，
+ * 不包含 coded runner 或直连模型的 LLM gateway（那部分仅供测试 harness）。
  */
 import { build } from "esbuild"
 import fs from "node:fs"
 import path from "node:path"
 
 const root = path.resolve(import.meta.dirname, "..")
-const entry = path.join(root, "dsh-kit", "agents", "index.ts")
+const entry = path.join(root, "dsh-kit", "agents", "host-api.ts")
 const outDir = path.join(root, "resources", "agent-core")
 
 if (!fs.existsSync(entry)) {

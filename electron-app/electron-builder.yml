@@ -32,10 +32,9 @@ files:
   - '!node_modules'
   - '!**/node_modules/**'
 
-# 运行时通过 process.resourcesPath 查找的两类外部资源：
+# 运行时通过 process.resourcesPath 查找的外部资源：
 #   resolveAgentKitDir('<kit>agent')  → Resources/<kit>agent/manifest.json
 #   resolveDshLaunch()                → Resources/binaries/dsh
-#   resolveOpencodeBin()              → Resources/binaries/opencode-<platform>-<arch>
 extraResources:
   - from: ../resources
     to: .
@@ -47,13 +46,6 @@ extraResources:
     to: binaries
     filter:
       - 'dsh'
-  # opencode 2.4.3 sidecar 二进制（开发态从 electron-app/resources/binaries 解析）
-  - from: resources/binaries
-    to: binaries
-    filter:
-      - 'opencode-*'
-      - '!*-v1*'
-      - '!**/.DS_Store'
 
 asar: false
 npmRebuild: false

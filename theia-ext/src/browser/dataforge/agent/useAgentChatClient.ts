@@ -6,21 +6,21 @@
  * - 数据探索：会话 = 独立 individual/{ts} 目录，需要目录服务。
  *
  * 因此这里不做任何目录创建/映射，`directory` 由调用方给定并保持不变。
- * 输出仍是 OpencodeClientBackend 视图模型，AIPanel 及以下组件零改动。
+ * 输出仍是 AgentChatBackend 视图模型，AIPanel 及以下组件零改动。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AgentEvent, AgentSession } from '../../../common/agent/domain.js';
 import type { TaskProfileId } from '../../../common/agent/tasks.js';
-import type { OpenCodeConfig } from '../types/opencode-backend';
-import type { ContextUsage } from '../hooks/opencode/useOpencodeEvents';
-import type { OpencodeClientBackend, TaskRecord } from '../hooks/opencode/client/types';
+import type { AgentUiConfig } from '../types/agent-backend';
+import type { ContextUsage, AgentChatBackend, TaskRecord } from './view-model';
 import { AgentClient, toEngineConfig } from './client';
 import { getApiHost, getAuthToken } from '../api';
+
 import { resolveAgentIdentity } from './identity';
 import { taskProfileFor } from './taskRouting';
-import { resolveAgentKitTask } from '../hooks/opencode/agentKitTasks';
+import { resolveAgentKitTask } from './task-routing';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';
-import type { LogEntry, MessageEntry, ModalRequest, Part, Session } from '../types/opencode-backend';
+import type { LogEntry, MessageEntry, ModalRequest, Part, Session } from '../types/agent-backend';
 
 const TASK_TYPE_STORAGE_PREFIX = 'dataforge_agent_tasktype_';
 const MAX_LOGS = 200;
@@ -61,7 +61,7 @@ function saveTaskType(moduleId: string, taskType: string): void {
 }
 
 export interface UseAgentChatClientOptions {
-  config: OpenCodeConfig;
+  config: AgentUiConfig;
   moduleId: string;
   projectId: string;
   /** 固定工作目录（项目根）。为 null 时仍能对话，但会话不归属任何目录。 */
@@ -69,13 +69,13 @@ export interface UseAgentChatClientOptions {
   /** 默认任务类型（AGENTKIT_TASK_IDS.*） */
   defaultTaskType: string;
   /** 目标引擎；五个业务任务通过 opencode 的 agent 预设执行。 */
-  engine?: 'dsh' | 'opencode';
+  engine?: 'dsh';
   /** 新建 opencode 会话时使用的 agent 预设；未指定时按当前任务类型落到 AgentKit primary agent。 */
   agent?: string;
 }
 
-export function useAgentChatClient(options: UseAgentChatClientOptions): OpencodeClientBackend {
-  const { config, moduleId, projectId, directory, defaultTaskType, engine = 'opencode', agent } = options;
+export function useAgentChatClient(options: UseAgentChatClientOptions): AgentChatBackend {
+  const { config, moduleId, projectId, directory, defaultTaskType, engine = 'dsh', agent } = options;
   const gatewayUrl = config.agentGatewayUrl || 'http://127.0.0.1:4098';
 
   const client = useMemo(() => new AgentClient({ baseUrl: gatewayUrl }), [gatewayUrl]);
@@ -115,7 +115,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
   });
 
   const currentSessionRef = useRef<string | null>(null);
-  const currentEngineRef = useRef<'dsh' | 'opencode'>(engine);
+  const currentEngineRef = useRef<'dsh'>(engine);
   const currentDirRef = useRef<string | null>(directory ?? null);
   currentDirRef.current = directory ?? null;
   const taskTypeRef = useRef(taskType);
@@ -347,8 +347,8 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
         const profile = resolveProfile(text);
         const taskDef = resolveAgentKitTask(taskTypeRef.current);
         const kitAgent = agent ?? (profile === 'generic' ? undefined : taskDef?.agent);
-        // docs-agent 只跑 DSH；其他 coded agent 继续使用当前引擎。
-        const targetEngine: 'dsh' | 'opencode' = kitAgent === 'docs-agent' ? 'dsh' : engine;
+        // 所有 coded agent 统一跑 DSH。
+        const targetEngine: 'dsh' = 'dsh';
         let sessionId = currentSessionRef.current;
         if (sessionId && currentEngineRef.current !== targetEngine) {
           // 会话属于另一引擎：新开一个会话，避免上下文混用。
@@ -490,7 +490,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
     [sessions]
   );
 
-  const clientBackend: OpencodeClientBackend = {
+  const clientBackend: AgentChatBackend = {
     messages,
     busy,
     busyLabel: busy ? '正在思考...' : undefined,
@@ -501,10 +501,8 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
     modals,
     logs,
     currentSessionId,
-    // dsh 没有这些能力；opencode 至少支持提问、压缩与回退（由适配器在缺失时返回明确错误）。
-    capabilities: engine === 'opencode'
-      ? { compress: true, rollback: true, fileReview: false, todo: false, question: true }
-      : { compress: false, rollback: false, fileReview: false, todo: false, question: false },
+    // DSH 不暴露压缩/回退/文件 diff：能力为空时界面自动隐藏对应入口。
+    capabilities: { compress: false, rollback: false, fileReview: false, todo: false, question: false },
     currentSessionIsSubagent: false,
     lastFileChangeSeq: 0,
     lastFileChangePaths: [],
@@ -523,7 +521,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
       }
     },
     sendRollback: async messageId => {
-      if (engine !== 'opencode' || !currentSessionRef.current) {
+      if (!currentSessionRef.current) {
         addLog('[agent] 当前引擎不支持回退到指定消息；已保留原文与历史，可新建会话重试。', 'warn');
         return { success: false };
       }
@@ -549,7 +547,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
       setModals(prev => prev.filter(modal => modal.request_id !== requestId));
     },
     compressSession: async () => {
-      if (engine !== 'opencode' || !currentSessionRef.current) {
+      if (!currentSessionRef.current) {
         addLog('[agent] 当前引擎不支持手动压缩；上下文由引擎自动管理。', 'warn');
         return { success: false };
       }

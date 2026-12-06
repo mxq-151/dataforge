@@ -14,7 +14,7 @@
 
 import { AgentClient, toEngineConfig } from '../agent/client';
 import { getAuthToken } from '../api';
-import { readAgentConfig } from './opencodeLifecycle';
+import { readAgentConfig } from './agent-config';
 import { emptyModelSpec, normalizeModelSpec } from '../views/ontology-modeling/ontologyModelSpec';
 import { mkdir } from '../bridge/fs';
 import { buildModelingWorkspace } from '../utils/modelingWorkspace';
@@ -254,7 +254,7 @@ async function getGateway(): Promise<AgentClient> {
         baseUrl: config.agentGatewayUrl || 'http://127.0.0.1:4098',
         token: (await getAuthToken()) ?? undefined
       });
-      await client.switchEngine(await toEngineConfig(config, 'opencode'));
+      await client.switchEngine(await toEngineConfig(config, 'dsh'));
       return client;
     })();
     gatewayPromise.catch(() => {
@@ -525,13 +525,13 @@ function looksLikeModelSpec(value: unknown): value is Record<string, unknown> {
   return Array.isArray(record.entities) && Array.isArray(record.relations);
 }
 
-/** 一次 opencode 会话：投递 payload，等待本轮结束后提取模型 JSON。 */
+/** 一次 DSH 会话：投递 payload，等待本轮结束后提取模型 JSON。 */
 async function runAgent(options: AgentRunOptions): Promise<unknown> {
   const client = await getGateway();
   const created = await client.createSession({
     title: options.title,
     directory: options.workspaceDirectory,
-    engine: 'opencode',
+    engine: 'dsh',
     agent: ONTOLOGY_MODELING_AGENT
   });
   const sessionId = created.id;

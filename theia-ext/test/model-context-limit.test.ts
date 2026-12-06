@@ -1,5 +1,5 @@
 /**
- * 模型 context 窗口解析（hooks/opencode/modelContextLimit）单测。
+ * 模型 context 窗口解析（agent/model-context-limit）单测。
  *
  * 覆盖：硬编码表按模型族取值（OpenAI / Anthropic / DeepSeek V4 家族 / 老 DeepSeek /
  * 通义 / Gemini / 未知兜底）、大小写无关，以及 resolveContextLimit 与 API 值的合并策略。
@@ -11,7 +11,7 @@ import {
   DEFAULT_CONTEXT_LIMIT,
   getHardcodedContextLimit,
   resolveContextLimit
-} from '../src/browser/dataforge/hooks/opencode/modelContextLimit';
+} from '../src/browser/dataforge/agent/model-context-limit';
 
 describe('getHardcodedContextLimit', () => {
   test('常量口径：未知兜底 128k，DeepSeek V4 家族 1M', () => {

@@ -6,7 +6,7 @@
  * （Spark SHS / Flink REST 作业清单，精确优先、必要时模糊）。
  * 多条命中返回 D02 并列出候选，不自行挑一条；没有命中返回 D01。
  */
-import { tool } from "../../../shared/lib/opencode"
+import { tool } from "../../../shared/legacy-tool"
 import { z } from "zod"
 import { BUDGET, CODES, channelsOf, profileOf } from "../lib/constants"
 import { toolError } from "../lib/http"

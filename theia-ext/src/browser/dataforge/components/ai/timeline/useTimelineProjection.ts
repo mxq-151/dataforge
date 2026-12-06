@@ -9,8 +9,8 @@
  */
 
 import { useMemo, useRef } from 'react';
-import type { Part, SessionStatus, UserMessage, AssistantMessage } from '../../../types/opencode-view';
-import type { MessageEntry, Todo, FileChange } from '../../../types/opencode-backend';
+import type { Part, SessionStatus, UserMessage, AssistantMessage } from '../../../types/agent-view';
+import type { MessageEntry, Todo, FileChange } from '../../../types/agent-backend';
 import { constructMessageRows, reuseTimelineRows, assistantMessagesByParent, activeMessageID } from './projection';
 import { rowKey, type TimelineRow } from './rows';
 

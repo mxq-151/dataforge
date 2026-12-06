@@ -6,7 +6,7 @@
  * - 未显式给 metrics 时，用 mode=catalog 列出该引擎的指标并按 families 过滤；
  * - Spark SHS 完成态快照只支持 instant；需要趋势用 tele-compare 的 range + rate。
  */
-import { tool } from "../../../shared/lib/opencode"
+import { tool } from "../../../shared/legacy-tool"
 import { z } from "zod"
 import { BUDGET, CLUSTER_HOST, CODES, profileOf, runtimeTargetOf } from "../lib/constants"
 import { toolError } from "../lib/http"

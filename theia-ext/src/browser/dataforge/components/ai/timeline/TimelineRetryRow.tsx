@@ -12,7 +12,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
-import type { RetryState } from '../../../types/opencode-backend';
+import type { RetryState } from '../../../types/agent-backend';
 
 /** 计算剩余秒数（基于 retry.next 时间戳） */
 function computeRemaining(retry: RetryState): number {

@@ -1,12 +1,97 @@
 // @ts-nocheck
 /**
- * 任务级约束：
+ * 任务级约束与任务简报：
+ * - 读取宿主写入的任务简报（$DSH_HOME/dataforge-tasks/<sessionId>.json）；
  * - systemPrompt 注入任务简报；
  * - tools/pre-execute 按 TaskProfile 拦 df_* 工具；
  * - agent/turn-stopping 要求本体任务先提交规格。
+ *
+ * 简报的信任边界：文件由宿主进程（DshAdapter）在 `session/prompt` 之前写入，
+ * 模型既读不到也不参与写入；插件只在工具注册/执行期读取，模型无法改判。
  */
-import { readTask } from '../lib/task';
-import { sessionIdOf, stateOf } from '../lib/task-state';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export interface TaskContextFile {
+  taskProfile: string;
+  label?: string;
+  systemPrompt: string;
+  outputContract?: string;
+  dataTools?: string[];
+  context?: string;
+}
+
+export function taskDir(): string {
+  return join(process.env.DSH_HOME || process.cwd(), 'dataforge-tasks');
+}
+
+export function readTask(sessionId: string): TaskContextFile | null {
+  try {
+    return JSON.parse(readFileSync(join(taskDir(), `${sessionId}.json`), 'utf8')) as TaskContextFile;
+  } catch {
+    return null;
+  }
+}
+
+export interface TaskPreset {
+  taskProfile: string;
+  label: string;
+  /** 本轮允许的 df_* 工具；空数组表示一个都不允许（通用对话/诊断） */
+  dataTools: string[];
+}
+
+/** 会话没有任务简报时的兜底预设：通用对话，不给业务工具。 */
+const GENERIC: TaskPreset = { taskProfile: 'generic', label: '通用对话', dataTools: [] };
+
+/** 取 agent 的会话 id（tools 的 when 给的是 agent 本身，systemPrompt 给的是 assembly） */
+export function sessionIdFrom(agent: unknown): string {
+  const value =
+    (agent as { session?: { id?: string }; id?: string } | undefined)?.session?.id ??
+    (agent as { id?: string } | undefined)?.id;
+  return String(value ?? 'root');
+}
+
+/** 读取该会话的任务预设。 */
+export function presetOf(agent: unknown): TaskPreset {
+  const task = readTask(sessionIdFrom(agent));
+  if (!task) {
+    return GENERIC;
+  }
+  return {
+    taskProfile: task.taskProfile || 'generic',
+    label: task.label || task.taskProfile || '通用对话',
+    dataTools: Array.isArray(task.dataTools) ? task.dataTools : []
+  };
+}
+
+/** 该预设是否允许某个具体工具。 */
+export function presetAllows(preset: TaskPreset, toolName: string): boolean {
+  return preset.dataTools.includes(toolName);
+}
+
+/** 插件内按 ACP session 隔离的轻量状态。 */
+interface RunState {
+  submittedSpec: unknown;
+  submittedAt: number;
+  denials: number;
+  steers: number;
+}
+
+const runs = new Map<string, RunState>();
+
+export function stateOf(sessionId: string): RunState {
+  let state = runs.get(sessionId);
+  if (!state) {
+    state = { submittedSpec: null, submittedAt: 0, denials: 0, steers: 0 };
+    runs.set(sessionId, state);
+  }
+  return state;
+}
+
+export function sessionIdOf(agent: unknown): string {
+  const value = (agent as { session?: { id?: string } } | undefined)?.session?.id;
+  return String(value ?? 'root');
+}
 
 export function registerGuard(ctx) {
   ctx.systemPrompt.section({

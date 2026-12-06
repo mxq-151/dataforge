@@ -5,11 +5,11 @@ import DBTableBrowser from './DBTableBrowser';
 import TableDetail from './TableDetail';
 import { useDataSourceCache } from '../../contexts/DataSourceContext';
 
-import type { OpencodeClientBackend } from '../../components/ai/types';
-import type { LLMModelConfig } from '../../types/opencode-backend';
+import type { AgentChatBackend } from '../../components/ai/types';
+import type { LLMModelConfig } from '../../types/agent-backend';
 
 interface DataExploreViewProps {
-  chatBackend: OpencodeClientBackend;
+  chatBackend: AgentChatBackend;
   llmModels?: LLMModelConfig[];
   /** 基础工作目录（$HOME/.dataforge/{后端host}/{登录用户名}/） */
   baseWorkspace?: string;

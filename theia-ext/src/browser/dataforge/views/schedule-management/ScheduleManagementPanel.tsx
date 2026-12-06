@@ -3,7 +3,7 @@ import { Plus, X, FolderKanban, GitBranch, AlertTriangle } from 'lucide-react';
 import { useDolphinSchedulerApi } from '../../contexts/DolphinSchedulerContext';
 import { useProjectPermissions } from '../../hooks/useProjectPermissions';
 import type { DolphinSchedulerApi, DSProject, DSEnvironment, DSAlertGroup } from '../../types/dolphinscheduler';
-import type { OpenCodeConfig } from '../../types/opencode-backend';
+import type { AgentUiConfig } from '../../types/agent-backend';
 import ProjectListView from './components/ProjectListView';
 import ProjectDetailView from './components/ProjectDetailView';
 import { DiagnosisProvider } from './diagnosis/DiagnosisProvider';
@@ -292,7 +292,7 @@ const ScheduleManagementPanelInner: React.FC<{
 
 interface ScheduleManagementPanelProps {
   /** AI 配置：日志右键「任务智能诊断」浮层复用 AIPanel 时需要 */
-  config?: OpenCodeConfig;
+  config?: AgentUiConfig;
   /** 当前登录用户名（诊断会话历史按用户隔离） */
   username?: string;
   /** 诊断会话工作目录（诊断报告落在其 {服务类型}/{作业标识}/ 子目录） */

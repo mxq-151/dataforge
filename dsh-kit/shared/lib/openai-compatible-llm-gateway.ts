@@ -1,9 +1,8 @@
 /**
- * OpenAI Chat Completions 兼容的直连模型网关。
+ * OpenAI Chat Completions 兼容的直连模型网关（仅测试 harness 使用）。
  *
- * 只发送一个完整 prompt，不注册工具、不启用模型侧 Agent 循环；JSON 决策解析、
- * 工具执行与状态推进仍在 runner。适用于 DeepSeek、OpenAI、Ollama、LM Studio、
- * vLLM 等兼容 /chat/completions 的端点。
+ * 只发送一个完整 prompt，不注册工具、不启用模型侧 Agent 循环；用于给 runner
+ * 的脚本化/真实模型测试提供补全能力。生产链路由 DSH 调用模型，不导入本文件。
  */
 import type { LlmCompletion, LlmGateway, LlmUsage } from "./llm-gateway"
 

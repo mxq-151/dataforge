@@ -1,14 +1,14 @@
 /**
- * 代码智能体运行器（opencode client 驱动）。
+ * 代码智能体运行器（仅测试 harness 使用）。
  *
- * 每次决策由调用方注入的 `llm(prompt)` 完成（Theia 侧用 opencode client 调用模型），
- * 工具执行、状态推进、run 记录全部在本文件代码里完成，不再依赖 opencode 的
- * agent markdown 或工具循环。
+ * 生产链路已改由 DSH 原生工具循环驱动，插件不会导入本文件；这里保留 runner
+ * 是为了在没有 DSH 运行时的情况下用脚本化 LLM 验证状态机、上下文裁剪与
+ * attempt 语义。每次决策由调用方注入的 `llm(prompt)` 完成。
  */
 import fs from "node:fs"
 import path from "node:path"
 import { z } from "zod"
-import type { ToolContext } from "./lib/opencode"
+import type { ToolContext } from "./legacy-tool"
 import {
   allowedDispatchTargets,
   applyDispatch,

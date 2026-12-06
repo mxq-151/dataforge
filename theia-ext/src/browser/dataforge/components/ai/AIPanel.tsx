@@ -25,7 +25,7 @@ import { AlertCircle, Combine, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Store } from '../../bridge/store';
 import { useAuth } from '../../contexts/AuthContext';
 import type { AIPanelProps } from './types';
-import type { Session } from '../../types/opencode-backend';
+import type { Session } from '../../types/agent-backend';
 import MessageTimeline from './timeline/MessageTimeline';
 import ChatInput from './ChatInput';
 import SessionSwitcher from './SessionSwitcher';

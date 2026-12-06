@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import SettingsView from './SettingsView';
-import { DEFAULT_CONFIG, type OpenCodeConfig } from '../../types/opencode-backend';
+import { DEFAULT_CONFIG, type AgentUiConfig } from '../../types/agent-backend';
 import { readAgentSettings, writeAgentSettings } from '../../config';
 
 /**
@@ -11,9 +11,9 @@ import { readAgentSettings, writeAgentSettings } from '../../config';
  * CONFIG_CHANGED_EVENT，已打开的血缘 / 调度模块据此重渲染，无需再同步第二处。
  */
 export const SettingsViewHost: React.FC = () => {
-  const [config, setConfig] = useState<OpenCodeConfig>(() => readAgentSettings());
+  const [config, setConfig] = useState<AgentUiConfig>(() => readAgentSettings());
 
-  const onUpdateConfig = useCallback((partial: Partial<OpenCodeConfig>) => {
+  const onUpdateConfig = useCallback((partial: Partial<AgentUiConfig>) => {
     setConfig(prev => {
       const next = { ...prev, ...partial };
       writeAgentSettings(next);

@@ -3,10 +3,12 @@
 import fs from "node:fs"
 import path from "node:path"
 
+export type CodedRootAgentId = "docs-agent" | "data-agent" | "onto-agent" | "code-agent" | "task-agent"
+
 export interface DocsTaskEnvelope {
   schemaVersion: 2
-  taskProfile: "req-doc"
-  agentId: "docs-agent"
+  taskProfile: "req-doc" | "qa" | "ontology" | "dw-dev" | "diag"
+  agentId: CodedRootAgentId
   dataforgeSessionId: string
   turnId: string
   workspace: string
@@ -30,12 +32,14 @@ export function taskDir(): string {
   return path.join(process.env.DSH_HOME || process.cwd(), "dataforge-tasks")
 }
 
+const ROOT_AGENT_IDS = new Set(["docs-agent", "data-agent", "onto-agent", "code-agent", "task-agent"])
+
 export function readTaskEnvelope(acpSessionId: string): DocsTaskEnvelope | null {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(taskDir(), `${acpSessionId}.json`), "utf8"))
     if (
       raw?.schemaVersion !== 2 ||
-      raw?.agentId !== "docs-agent" ||
+      !ROOT_AGENT_IDS.has(raw?.agentId) ||
       typeof raw.dataforgeSessionId !== "string" ||
       typeof raw.turnId !== "string" ||
       typeof raw.workspace !== "string" ||

@@ -6,7 +6,7 @@
  */
 import { z } from "zod"
 import type { AgentDefinition, ToolDefinition } from "../types"
-import type { LegacyToolDefinition } from "../../shared/lib/opencode"
+import type { LegacyToolDefinition } from "../../shared/legacy-tool"
 import { toolOk } from "../../shared/lib/http"
 import { statesOfGuard } from "../../shared/tools/state-guard"
 import { docsGuard } from "./state"

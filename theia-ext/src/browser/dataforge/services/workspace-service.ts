@@ -3,7 +3,7 @@
  */
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import type { ProjectInfo } from '../types/project';
-import { readAgentConfig } from './opencodeLifecycle';
+import { readAgentConfig } from './agent-config';
 import { buildProjectWorkspaceRoot } from '../utils/projectWorkspace';
 import { getApiHost } from '../api';
 

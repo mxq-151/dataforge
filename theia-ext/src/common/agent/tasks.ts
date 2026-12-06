@@ -1,7 +1,7 @@
 /**
  * 引擎无关的任务模板（Task Profile）。
  *
- * opencode 模式映射到 command + agent；dsh 模式映射到 systemPrompt 注入 + 工具白名单。
+ * 任务模板映射到 systemPrompt 注入 + 工具白名单。
  * 这里只描述“这轮任务怎么做”，不绑定任何引擎。
  */
 
@@ -77,24 +77,24 @@ export const TASK_PROFILES: Record<TaskProfileId, TaskProfile> = {
   analysis: {
     id: 'analysis',
     label: '数据分析',
-    dshSupport: 'full',
-    dataTools: ['df_qa_scope', 'df_qa_metrics', 'df_qa_sql'],
+    dshSupport: 'degraded',
+    note: '当前不接后端查询工具，请提供数据或工作区文件，助手基于已有信息分析。',
+    dataTools: [],
     systemPrompt: [
-      '你是数据分析师。先调用 df_qa_scope 固定发布版并拿到可查询数据源与表；需要口径时调用 df_qa_metrics。',
-      '只生成只读 SQL（SELECT/WITH），通过 df_qa_sql 执行；不要假设表或字段存在。',
-      '拿到结果后给出：结论、关键数字、SQL、口径与假设、数据局限。',
-      '如果问题无法用现有表回答，明确说明缺什么，不要编造结果。'
+      '你是数据分析师。先理解问题与可用数据（用户提供或工作区文件），再给出分析。',
+      '不要假设表或字段存在；无法确认时明确说明缺什么，不要编造结果。',
+      '拿到结果后给出：结论、关键数字、SQL、口径与假设、数据局限。'
     ].join('\n'),
     outputContract: '输出必须包含：结论、支撑数字、使用的 SQL、口径说明、数据局限。'
   },
   qa: {
     id: 'qa',
     label: '问数',
-    dshSupport: 'full',
-    dataTools: ['df_qa_scope', 'df_qa_metrics', 'df_qa_sql'],
+    dshSupport: 'degraded',
+    note: '当前不接后端查询工具，请直接提供数据或指标口径。',
+    dataTools: [],
     systemPrompt: [
-      '你是问数助手。流程：df_qa_scope 钉版 → df_qa_metrics 解析口径 → 生成只读 SQL → df_qa_sql 执行 → 基于结果回答。',
-      '指标口径优先使用本体里的定义；找不到口径时说明假设，不要自造公式。',
+      '你是问数助手。基于用户提供的数据与口径回答问题；找不到口径时说明假设，不要自造公式。',
       '答案先给一句话结论，再给数字与 SQL；数据为空时也要说明查询条件。'
     ].join('\n'),
     outputContract: '输出必须包含：结论、数字、SQL、口径来源。'

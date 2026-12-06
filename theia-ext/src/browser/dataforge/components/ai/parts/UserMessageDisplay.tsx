@@ -21,7 +21,7 @@
 
 import React, { useMemo, useState } from 'react';
 import { Redo2 } from 'lucide-react';
-import type { UserMessage } from '../../../types/opencode-backend';
+import type { UserMessage } from '../../../types/agent-backend';
 import { describeDiagnosis, parseInjectedCommandText } from '../injectedCommand';
 
 // ── 附件类型 ───────────────────────────────────────────────────

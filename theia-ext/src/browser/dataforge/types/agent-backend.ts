@@ -6,7 +6,7 @@
  * 现有时间线和 dsh 兼容桥，不再依赖任何 OpenCode npm SDK 版本。
  */
 import type {
-  OpencodeClient,
+  AgentApiClient,
   Message,
   Part,
   Session,
@@ -17,14 +17,14 @@ import type {
   ReasoningPart,
   AssistantMessage,
   UserMessage
-} from './opencode-view';
+} from './agent-view';
 
 // ─── 重新导出对话视图核心类型 ──────────────────────────────────
 
-export type { OpencodeClient, Message, Part, Session, Todo, ToolState, ToolPart, TextPart, ReasoningPart, AssistantMessage, UserMessage };
+export type { AgentApiClient, Message, Part, Session, Todo, ToolState, ToolPart, TextPart, ReasoningPart, AssistantMessage, UserMessage };
 
 // ─── 消息条目（info + parts 结构） ─────────────────────────────
-// 原生 opencode 适配器与 dsh 桥都归一化为该形状。
+// 原生引擎适配器统一归一化为该形状。
 
 export interface MessageEntry {
   info: Message;
@@ -110,7 +110,7 @@ export function isResponsesApiSupported(providerID: string, modelID: string): bo
   return list.some(m => m.toLowerCase() === mid);
 }
 
-export interface OpenCodeConfig {
+export interface AgentUiConfig {
   /** 模型名称 */
   model: string;
   /** API 提供商 */
@@ -150,12 +150,10 @@ export interface OpenCodeConfig {
   maxTurns: number;
   /** 是否以沙箱模式运行 AI 助手（默认开启；限制文件系统写范围与进程执行，模型 API 网络不受影响） */
   enableSandbox: boolean;
-  /** OpenCode 服务器地址 */
-  opencodeServerUrl: string;
-  /** 归一化 Agent 网关（P4 数据探索先用） */
+  /** 归一化 Agent 网关地址 */
   agentGatewayUrl: string;
-  /** AgentKit 模型调用方式：opencode（默认）或 OpenAI 兼容直连 */
-  agentKitLlm?: 'opencode' | 'openai-compatible';
+  /** 模型补全方式：OpenAI 兼容直连 */
+  agentKitLlm?: 'openai-compatible';
   /** AgentKit 单次模型请求超时（毫秒） */
   agentKitLlmTimeoutMs?: number;
 }
@@ -243,7 +241,7 @@ export interface LogEntry {
 /**
  * AI 改动的文件变更项。
  *
- * 原定义在 components/ai/FileReviewPanel.tsx，但 hooks/opencode/useOpencodeClient
+ * 原定义在 components/ai/FileReviewPanel.tsx，但 hooks/opencode/useAgentApiClient
  * 需要它，导致 hooks 层反向依赖具体 UI 组件。下沉到 types 供各层共用，
  * FileReviewPanel 仍 re-export 以保持既有引用可用。
  */
@@ -263,7 +261,7 @@ export interface FileChange {
 
 // ─── 默认配置 ────────────────────────────────────────────────────
 
-export const DEFAULT_CONFIG: OpenCodeConfig = {
+export const DEFAULT_CONFIG: AgentUiConfig = {
   model: '',
   modelProvider: 'deepseek',
   apiKey: '',
@@ -283,9 +281,7 @@ export const DEFAULT_CONFIG: OpenCodeConfig = {
   modelingTimeouts: {},
   maxTurns: 20,
   enableSandbox: true,
-  // sidecar 本地服务地址：opencode 以本地进程方式启动，固定监听 127.0.0.1:4096，非远程地址
-  opencodeServerUrl: 'http://127.0.0.1:4096',
   agentGatewayUrl: 'http://127.0.0.1:4098',
-  agentKitLlm: 'opencode',
+  agentKitLlm: 'openai-compatible',
   agentKitLlmTimeoutMs: 30 * 60_000
 };

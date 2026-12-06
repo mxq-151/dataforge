@@ -1,17 +1,17 @@
 /**
  * AI 组件类型定义
  *
- * 从 useOpencodeClient 重新导出 OpencodeClientBackend 接口，
+ * 从 agent/view-model 重新导出 AgentChatBackend 接口，
  * 供 DevAssistantView / DataExploreView 等消费方使用。
  */
 
-export type { OpencodeClientBackend } from '../../hooks/opencode/useOpencodeClient';
-export type { LLMModelConfig } from '../../types/opencode-backend';
+export type { AgentChatBackend } from '../../agent/view-model';
+export type { LLMModelConfig } from '../../types/agent-backend';
 
 export interface AIPanelProps {
-  chatBackend: import('../../hooks/opencode/useOpencodeClient').OpencodeClientBackend;
+  chatBackend: import('../../agent/view-model').AgentChatBackend;
   /** 用户配置的 LLM 模型列表（用于运行时切换） */
-  llmModels?: import('../../types/opencode-backend').LLMModelConfig[];
+  llmModels?: import('../../types/agent-backend').LLMModelConfig[];
   onRollback?: (messageId: string) => Promise<void>;
   /** 打开文件到编辑器（用于 FileReviewPanel 的跳转按钮） */
   onOpenFile?: (filePath: string) => void;

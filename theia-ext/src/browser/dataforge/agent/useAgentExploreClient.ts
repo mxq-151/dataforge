@@ -1,7 +1,7 @@
 /**
  * 数据探索的归一化 Agent hook（P4 首切）。
  *
- * 输出仍然是 OpencodeClientBackend 视图模型，组件层零改动；
+ * 输出仍然是 AgentChatBackend 视图模型，组件层零改动；
  * 内部改为 4098 AgentClient，不依赖任何第三方 opencode SDK。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -10,20 +10,19 @@ import type {
   AgentMessage,
   AgentSession
 } from '../../../common/agent/domain.js';
-import type { OpenCodeConfig } from '../types/opencode-backend';
-import type { ContextUsage } from '../hooks/opencode/useOpencodeEvents';
-import type { OpencodeClientBackend, TaskRecord } from '../hooks/opencode/client/types';
-import type { DataExploreSessionService, DeSessionDir } from '../hooks/opencode/dataExploreSessionService';
+import type { AgentUiConfig } from '../types/agent-backend';
+import type { ContextUsage, AgentChatBackend, TaskRecord } from './view-model';
+import type { DataExploreSessionService, DeSessionDir } from './data-explore-session';
 import { AgentClient, toEngineConfig } from './client';
-import { resolveAgentKitTask } from '../hooks/opencode/agentKitTasks';
+import { resolveAgentKitTask } from './task-routing';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';
-import type { MessageEntry, ModalRequest, Part } from '../types/opencode-backend';
+import type { MessageEntry, ModalRequest, Part } from '../types/agent-backend';
 import { joinPath } from '../utils/pathUtils';
 
 const TASK_TYPE = 'AGENTKIT_ANALYSIS';
 const TASK_PROFILE = 'analysis';
-// 2026-12 起默认引擎为 opencode；数据分析任务落到 AgentKit 的 ana-orchestrator。
-const ENGINE = 'opencode' as const;
+// 2026-12 起默认引擎为 dsh；数据探索使用通用 analysis 会话。
+const ENGINE = 'dsh' as const;
 const ANALYSIS_AGENT = resolveAgentKitTask(TASK_TYPE)?.agent;
 const DIR_MAP_KEY = 'dataforge_agentexplore_sessiondirs';
 
@@ -54,13 +53,13 @@ function upsertViewPart(parts: Part[], next: Part): Part[] {
 }
 
 export interface UseAgentExploreClientOptions {
-  config: OpenCodeConfig;
+  config: AgentUiConfig;
   deBaseDir: string | null;
   username?: string;
   service?: DataExploreSessionService | null;
 }
 
-export function useAgentExploreClient(options: UseAgentExploreClientOptions): OpencodeClientBackend {
+export function useAgentExploreClient(options: UseAgentExploreClientOptions): AgentChatBackend {
   const { config, deBaseDir, username, service } = options;
 
   const client = useMemo(
@@ -482,7 +481,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Op
     [sessions, username]
   );
 
-  const clientBackend: OpencodeClientBackend = {
+  const clientBackend: AgentChatBackend = {
     messages,
     busy,
     busyLabel: busy ? '正在思考...' : undefined,

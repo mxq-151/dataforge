@@ -5,21 +5,20 @@ import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { DataforgeModuleHost } from './dataforge-module-host';
 import { DataSourceProvider } from './dataforge/contexts/DataSourceContext';
 import { useAuth } from './dataforge/contexts/AuthContext';
-import { buildDeBaseDir, createDeSessionService } from './dataforge/hooks/opencode/dataExploreSessionService';
+import { buildDeBaseDir, createDeSessionService } from './dataforge/agent/data-explore-session';
 import { useAgentExploreClient } from './dataforge/agent/useAgentExploreClient';
 import DataExploreView from './dataforge/views/data-explore/DataExploreView';
-import type { OpenCodeConfig } from './dataforge/types/opencode-backend';
-import { readAgentConfig } from './dataforge/services/opencodeLifecycle';
+import type { AgentUiConfig } from './dataforge/types/agent-backend';
+import { readAgentConfig } from './dataforge/services/agent-config';
 import { getPlatformDefaultWorkspace } from './dataforge/utils/workspacePath';
 
 type Phase =
-  { kind: 'starting' } | { kind: 'ready'; config: OpenCodeConfig; deBaseDir: string | null } | { kind: 'error'; message: string };
+  { kind: 'starting' } | { kind: 'ready'; config: AgentUiConfig; deBaseDir: string | null } | { kind: 'error'; message: string };
 
 /**
  * 数据探索模块（Theia 主区 widget）。
  *
- * 复用原项目的真实聊天栈：OpencodeBackendProvider（真实 sidecar）+
- * OpencodeClientProvider（按 individual 目录隔离会话）+ DataExploreView（AIPanel + SQL 编辑器）。
+ * 复用归一化 Agent 网关 + DataExploreView（AIPanel + SQL 编辑器）。
  * 启动失败时展示后端返回的真实错误，不渲染模拟数据。
  */
 @injectable()
@@ -94,7 +93,7 @@ const DataExploreHost: React.FC = () => {
   if (phase.kind === 'error') {
     return (
       <div className="df-placeholder">
-        <div className="df-placeholder__title">opencode 启动失败</div>
+        <div className="df-placeholder__title">Agent 服务启动失败</div>
         <div className="df-placeholder__desc" style={{ whiteSpace: 'pre-wrap', textAlign: 'left' }}>
           {phase.message}
         </div>
@@ -112,7 +111,7 @@ const DataExploreHost: React.FC = () => {
   );
 };
 
-const DataExploreSlot: React.FC<{ config: OpenCodeConfig; deBaseDir: string | null; username?: string }> = ({
+const DataExploreSlot: React.FC<{ config: AgentUiConfig; deBaseDir: string | null; username?: string }> = ({
   config,
   deBaseDir,
   username

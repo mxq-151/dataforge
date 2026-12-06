@@ -3,7 +3,7 @@
  *
  * 交互形态：日志区域右键 → 选「性能分析 / 错误分析」→ 弹出悬浮对话框。
  * 浮层内不另写会话渲染，直接复用 AIPanel，并给它挂一个独立的
- * OpencodeClientProvider 实例：taskType 固定为 AGENTKIT_DIAG，打开时
+ * 统一走 DSH 网关：taskType 固定为 AGENTKIT_DIAG，打开时
  * 自动连接、新建诊断会话并把构造好的提示词发出去。
  *
  * 关闭浮层只卸载本 Provider，不触碰日志页面与任务实例状态；重复打开时
@@ -13,12 +13,12 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import type { OpenCodeConfig } from '../../../types/opencode-backend';
+import type { AgentUiConfig } from '../../../types/agent-backend';
 import type { DSTaskInstance } from '../../../types/dolphinscheduler';
 import { useAgentChatClient } from '../../../agent/useAgentChatClient';
 import { AgentClient, toEngineConfig } from '../../../agent/client';
 import { getAuthToken } from '../../../api';
-import { AGENTKIT_TASK_IDS } from '../../../hooks/opencode/agentKitTasks';
+import { AGENTKIT_TASK_IDS } from '../../../agent/task-routing';
 import AIPanel from '../../../components/ai/AIPanel';
 import { buildDiagnosisPrompt, DIAGNOSIS_MODE_LABEL, type ApplicationIdSource, type DiagnosisMode } from './taskDiagnosis';
 import './diagnosis.css';
@@ -50,7 +50,7 @@ export function useDiagnosisLauncher(): DiagnosisLauncher | null {
 }
 
 export interface DiagnosisProviderProps {
-  config?: OpenCodeConfig;
+  config?: AgentUiConfig;
   username?: string;
   /** 诊断会话的工作目录（报告会落在其 {服务类型}/{作业标识}/ 子目录下） */
   workspaceDir?: string;
@@ -139,7 +139,7 @@ function DiagnosisBootstrap({
   workspaceDir,
   request
 }: {
-  config: OpenCodeConfig;
+  config: AgentUiConfig;
   workspaceDir?: string;
   request: DiagnosisRequest;
 }) {
@@ -158,7 +158,7 @@ function DiagnosisBootstrap({
           baseUrl: currentConfig.agentGatewayUrl || 'http://127.0.0.1:4098',
           token: (await getAuthToken()) ?? undefined
         });
-        await client.switchEngine(await toEngineConfig(currentConfig, 'opencode'));
+        await client.switchEngine(await toEngineConfig(currentConfig, 'dsh'));
         if (alive) setPhase({ kind: 'ready' });
       } catch (err) {
         if (alive) setPhase({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
@@ -174,7 +174,7 @@ function DiagnosisBootstrap({
       <div className="diag-boot">
         <div className="df-placeholder">
           <div className="df-placeholder__title">正在启动任务智能诊断服务</div>
-          <div className="df-placeholder__desc">读取应用内 LLM 配置并启动 opencode 服务…</div>
+          <div className="df-placeholder__desc">读取应用内 LLM 配置并启动 dsh 服务…</div>
         </div>
       </div>
     );
@@ -184,7 +184,7 @@ function DiagnosisBootstrap({
     return (
       <div className="diag-boot">
         <div className="df-placeholder">
-          <div className="df-placeholder__title">opencode 启动失败</div>
+          <div className="df-placeholder__title">dsh 启动失败</div>
           <div className="df-placeholder__desc" style={{ whiteSpace: 'pre-wrap', textAlign: 'left' }}>
             {phase.message}
           </div>
@@ -214,7 +214,7 @@ function DiagnosisSession({
   workspaceDir
 }: {
   request: DiagnosisRequest;
-  config: OpenCodeConfig;
+  config: AgentUiConfig;
   projectId: string;
   workspaceDir?: string;
 }) {
@@ -224,7 +224,7 @@ function DiagnosisSession({
     projectId,
     directory: workspaceDir ?? null,
     defaultTaskType: AGENTKIT_TASK_IDS.TASK,
-    engine: 'opencode',
+    engine: 'dsh',
     agent: 'task-agent'
   });
 

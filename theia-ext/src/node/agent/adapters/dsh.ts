@@ -48,6 +48,16 @@ interface PreparedDocsRun {
   heartbeat: NodeJS.Timeout;
 }
 
+/** 走可信信封 + 运行锁的 coded agent。 */
+const CODED_AGENT_IDS = new Set(['docs-agent', 'data-agent', 'onto-agent', 'code-agent', 'task-agent']);
+const TASK_PROFILE_BY_AGENT: Record<string, string> = {
+  'docs-agent': 'req-doc',
+  'data-agent': 'qa',
+  'code-agent': 'dw-dev',
+  'onto-agent': 'ontology',
+  'task-agent': 'diag'
+};
+
 
 interface RunState {
   assistant: AgentMessage;
@@ -351,6 +361,12 @@ export class DshAdapter implements AgentEngine {
     }
     this.sessions.delete(id);
     this.store.deleteSession(id);
+    try {
+      const runtime = await this.requireRunRuntime();
+      runtime.deleteSessionData(id);
+    } catch (error) {
+      console.warn('[dsh-adapter] 清理 coded agent 会话数据失败（忽略）', error);
+    }
     this.emit({ type: 'session.deleted', sessionId: id });
   }
 
@@ -360,7 +376,9 @@ export class DshAdapter implements AgentEngine {
 
   async prompt(sessionId: string, input: PromptInput & { suppressTranscript?: boolean }): Promise<PromptResult> {
     const client = await this.requireClient();
-    const docsMode = input.agent === 'docs-agent';
+    const codedAgent = input.agent && CODED_AGENT_IDS.has(input.agent) ? input.agent : undefined;
+    // coded agents 使用可信信封与运行锁；其余 agent 仍走通用 DSH 会话。
+    const docsMode = codedAgent !== undefined;
     const runtime = docsMode ? await this.requireRunRuntime() : undefined;
     const session = this.store.getSession(sessionId);
     if (!session) {
@@ -454,8 +472,8 @@ export class DshAdapter implements AgentEngine {
           console.warn('[dsh-adapter] 切换模型失败，沿用当前模型', error);
         }
       }
-      docsTurnId = docsMode
-        ? await this.beginDocsTurn(session, input, acpSessionId, this.preparedDocs.get(sessionId))
+      docsTurnId = codedAgent
+        ? await this.beginDocsTurn(session, input, acpSessionId, this.preparedDocs.get(sessionId), codedAgent)
         : undefined;
       if (!docsTurnId) this.writeTaskContext(session, input, acpSessionId);
       await client.request('session/prompt', {
@@ -589,12 +607,13 @@ export class DshAdapter implements AgentEngine {
     }
   }
 
-  /** docs coded-agent 使用 schemaVersion=2 的可信信封，不把凭据写入文件。 */
+  /** coded-agent 使用 schemaVersion=2 的可信信封，不把凭据写入文件。 */
   private async beginDocsTurn(
     session: AgentSession,
     input: PromptInput,
     acpSessionId: string,
-    prepared?: PreparedDocsRun,
+    prepared: PreparedDocsRun | undefined,
+    agentId: string,
   ): Promise<string> {
     if (!this.dshHome) throw new Error('DSH home 未初始化');
     if (!prepared) throw new Error('E_RUN_LOCK_MISSING: docs turn 未取得运行锁');
@@ -618,8 +637,8 @@ export class DshAdapter implements AgentEngine {
     };
     const envelope = {
       schemaVersion: 2,
-      taskProfile: 'req-doc',
-      agentId: 'docs-agent',
+      taskProfile: TASK_PROFILE_BY_AGENT[agentId] ?? 'generic',
+      agentId,
       dataforgeSessionId: session.id,
       turnId,
       workspace: session.directory,

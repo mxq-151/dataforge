@@ -1,28 +1,23 @@
 // @ts-nocheck
 /** 把 docs 角色注册为 DSH 原生工具，并复用 guardTool 的状态硬闸门。 */
-import { guardTool, allowedToolNames, loadStateRecord, markFinalized } from "../../../shared/tools/state-guard"
+import { guardTool, allowedToolNames, loadStateRecord, markFinalized, assertStageReady } from "../../../shared/tools/state-guard"
 import { BackendContext } from "../../../shared/lib/backend"
 import { httpRequestScope } from "../../../shared/lib/http"
-import { getDshDocsAgentSpec } from "../../../shared/dsh-docs-spec"
+import { CODED_AGENT_IDS, getDshAgentSpec } from "../../../shared/dsh-agent-spec"
 import { zodToDshJsonSchema, parseWithZod } from "./schema"
 import { bindingForAgent, loadBackendContext, cachedPublishVersion } from "./runtime-context"
 import { validateFinalize } from "./finalize"
 import { postDshEvent } from "./bridge-client"
+import { canonicalToolValue, outputOf } from "./tool-output"
 
-const ROLE_IDS = ["docs-agent", "req-writer", "req-reviewer", "data-designer", "design-reviewer"]
-const OUTPUT = {
-  // RC.5 的 output schema 不接受 type:'json'；execute 返回规范 JSON 字符串。
-  schema: { type: "string" },
-  render: (_args, value) => [{ type: "text", text: String(value) }],
-}
-
+const ROLE_IDS = CODED_AGENT_IDS
 function resultText(result) {
   if (typeof result === "string") return result
   return JSON.stringify(result)
 }
 
 export function registerDocsTools(ctx, options) {
-  const specs = Object.fromEntries(ROLE_IDS.map(id => [id, getDshDocsAgentSpec(id)]))
+  const specs = Object.fromEntries(ROLE_IDS.map(id => [id, getDshAgentSpec(id)]))
   const allTools = new Map()
   for (const spec of Object.values(specs)) {
     for (const tool of spec.tools) {
@@ -38,7 +33,7 @@ export function registerDocsTools(ctx, options) {
       name: toolName,
       description: representative.description,
       parameters,
-      output: OUTPUT,
+      output: outputOf(representative),
       isConcurrencySafe: () => false,
       async execute(rawArgs, exec) {
         const binding = bindingForAgent(exec.agent)
@@ -52,8 +47,8 @@ export function registerDocsTools(ctx, options) {
         const state = loadStateRecord(sessionId, spec.guard).state
         const facts = loadStateRecord(sessionId, spec.guard).facts
 
-        if (tool.name === "docs-dispatch") {
-          return resultText(await options.dispatch(args, exec, binding, spec))
+        if (tool.dispatch === true) {
+          return canonicalToolValue(await options.dispatch(args, exec, binding, spec))
         }
 
         const backendContext = await loadBackendContext(binding, binding.turnId)
@@ -91,25 +86,65 @@ export function registerDocsTools(ctx, options) {
             }
             if (tool.finalize) {
               if (!allowedToolNames(spec.guard, state).includes(tool.name)) {
-                return resultText({ ok: false, code: "E_STATE_TOOL", message: `阶段 ${state} 不允许 ${tool.name}` })
+                return canonicalToolValue({ ok: false, code: "E_STATE_TOOL", message: `阶段 ${state} 不允许 ${tool.name}` })
               }
               if (!spec.root) {
                 const problems = spec.guard.finalizeGuard?.(args, facts, {
                   sessionId, workspace: binding.workspace, directory: binding.workspace,
                 }) ?? []
                 if (problems.length > 0) {
-                  return resultText({ ok: false, code: "E_STATE_FACTS", message: `finalize 缺少条件：${problems.join(", ")}` })
+                  return canonicalToolValue({ ok: false, code: "E_STATE_FACTS", message: `finalize 缺少条件：${problems.join(", ")}` })
                 }
                 // 与旧 runner 一致：业务 finalize 成功后才允许 child turn 结束。
                 markFinalized(sessionId, spec.guard)
-                return resultText({ ok: true, ...args })
+                return canonicalToolValue({ ok: true, ...args })
+              }
+              // docs 走服务端契约 + hash 校验；其他 root agent 走通用阶段与业务 finalize。
+              if (spec.id !== "docs-agent") {
+                const problems = spec.guard.finalizeGuard?.(args, facts, {
+                  sessionId, workspace: binding.workspace, directory: binding.workspace,
+                }) ?? []
+                if (problems.length > 0) {
+                  return canonicalToolValue({ ok: false, code: "E_STATE_FACTS", message: `finalize 缺少条件：${problems.join(", ")}` })
+                }
+                const missing = assertStageReady(spec.guard, state, facts, true, binding.workspace, { sessionId })
+                if (missing.length > 0) {
+                  return canonicalToolValue({
+                    ok: false,
+                    code: "E_STATE_FACTS",
+                    message: `finalize 缺少有效产物/审查证据：${[...new Set(missing)].join(", ")}`,
+                  })
+                }
+                // onto 等 agent 的 finalize 需要读取会话态；业务 execute 仍是唯一事实源。
+                const finalizeTool = spec.tools.find(item => item.finalize)
+                let output = { ...args }
+                if (finalizeTool?.legacy?.execute) {
+                  const raw = await finalizeTool.legacy.execute(args, {
+                    sessionID: sessionId,
+                    runId: sessionId,
+                    agentId: binding.agentId,
+                    state,
+                    workspace: binding.workspace,
+                    backend: null,
+                    input: options.runInputFor(binding),
+                    guardFacts: facts,
+                    signal: exec.signal,
+                    publishVersion,
+                  })
+                  const parsed = typeof raw === "string" ? JSON.parse(raw) : raw
+                  if (parsed?.ok === false) return canonicalToolValue(parsed)
+                  output = { ...(parsed ?? {}) }
+                }
+                markFinalized(sessionId, spec.guard)
+                await options.onRootFinalized?.(binding, output)
+                return canonicalToolValue({ ok: true, ...output })
               }
               const result = await validateFinalize({
                 spec, sessionId, workspace: binding.workspace, input: args, publishVersion,
               })
-              if (!result.ok) return resultText(result)
+              if (!result.ok) return canonicalToolValue(result)
               await options.onRootFinalized?.(binding, result.output)
-              return resultText({ ok: true, ...result.output })
+              return canonicalToolValue({ ok: true, ...result.output })
             }
 
             const envelope = options.envelopeOf(binding)
@@ -135,7 +170,7 @@ export function registerDocsTools(ctx, options) {
               output: resultText(result).slice(0, 8000),
               error: parsed?.ok === false ? parsed.message : undefined,
             })
-            return resultText(result)
+            return canonicalToolValue(result)
           },
         )
       },

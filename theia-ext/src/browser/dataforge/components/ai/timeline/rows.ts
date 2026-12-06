@@ -5,8 +5,8 @@
  * 11 种行类型以 user message 为 turn 锚点，把 assistant 消息的 parts 展平成行。
  */
 
-import type { SnapshotFileDiff } from '../../../types/opencode-view';
-import type { Todo, FileChange } from '../../../types/opencode-backend';
+import type { SnapshotFileDiff } from '../../../types/agent-view';
+import type { Todo, FileChange } from '../../../types/agent-backend';
 
 export type SummaryDiff = SnapshotFileDiff & { file: string };
 

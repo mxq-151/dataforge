@@ -197,91 +197,24 @@ function buildService(): { service: AgentService; engines: Map<EngineKind, FakeE
   return { service, engines };
 }
 
-test('AgentService：双引擎并存，会话按 engine 路由且互不停止', async () => {
-  const { service, engines } = buildService();
-  try {
-    await service.start(config('dsh'));
-    assert.equal(service.activeEngine, 'dsh');
-    const dshSession = await service.createSession({ title: 'dsh 会话', directory: '/tmp/dsh' });
-    assert.equal(dshSession.engine, 'dsh');
-
-    await service.switchEngine('opencode', config('opencode'));
-    assert.equal(service.activeEngine, 'opencode');
-    assert.equal((await service.getSession(dshSession.id))?.readonly, false);
-    assert.equal(engines.get('dsh')?.stopCount, 0, '启动 opencode 不应停止 dsh');
-
-    const opencodeSession = await service.createSession({ title: 'oc 会话', directory: '/tmp/oc', engine: 'opencode' });
-    assert.equal(opencodeSession.engine, 'opencode');
-
-    await service.prompt(dshSession.id, { text: '仍走 dsh' });
-    await service.prompt(opencodeSession.id, { text: '走 opencode' });
-    assert.equal(engines.get('dsh')?.startCount, 1);
-    assert.equal(engines.get('opencode')?.startCount, 1);
-    assert.equal(engines.get('dsh')?.stopCount, 0);
-    assert.equal(engines.get('opencode')?.stopCount, 0);
-
-    await service.switchEngine('dsh', config('dsh'));
-    assert.equal(service.activeEngine, 'dsh');
-    assert.equal((await service.getSession(opencodeSession.id))?.readonly, false);
-    assert.equal(engines.get('opencode')?.stopCount, 0);
-  } finally {
-    await service.stop();
-  }
-});
-
-test('AgentService：停止目标引擎后其会话只读，另一引擎不受影响', async () => {
-  const { service, engines } = buildService();
-  try {
-    await service.start(config('dsh'));
-    await service.switchEngine('opencode', config('opencode'));
-    const dshSession = await service.createSession({ directory: '/tmp/dsh', engine: 'dsh' });
-    const ocSession = await service.createSession({ directory: '/tmp/oc', engine: 'opencode' });
-
-    await service.stop('opencode');
-    assert.equal((await service.getSession(ocSession.id))?.readonly, true);
-    assert.equal((await service.getSession(dshSession.id))?.readonly, false);
-    await assert.rejects(() => service.prompt(ocSession.id, { text: '只读' }), /只读|未启动/);
-    assert.equal(engines.get('dsh')?.stopCount, 0);
-  } finally {
-    await service.stop();
-  }
-});
-
 test('AgentService：权限、token、端口等完整配置变化会重启对应引擎', async () => {
   const { service, engines } = buildService();
   try {
-    const base = config('opencode');
+    const base = config('dsh');
     await service.start(base);
     await service.start({ ...base, model: { ...base.model } });
-    assert.equal(engines.get('opencode')?.startCount, 1, '等价配置不应重启');
+    assert.equal(engines.get('dsh')?.startCount, 1, '等价配置不应重启');
 
     const changed: EngineRuntimeConfig[] = [
       { ...base, permissionMode: 'ask' },
       { ...base, backend: { authToken: 'user-B' } },
       { ...base, model: { ...base.model, reasoningEffort: 'high' } },
-      { ...base, engines: { opencode: { port: 4399 } } }
+      { ...base, engines: { dsh: { port: 4399 } } }
     ];
     for (const next of changed) {
       await service.start(next);
     }
-    assert.equal(engines.get('opencode')?.startCount, 5);
-  } finally {
-    await service.stop();
-  }
-});
-
-test('AgentService：opencode 启动失败不影响已运行的 dsh', async () => {
-  const { service, engines } = buildService();
-  try {
-    await service.start(config('dsh'));
-    const dsh = engines.get('dsh');
-    assert.ok(dsh);
-    await assert.rejects(() => service.switchEngine('opencode', config('opencode', 'fail')), /fake start failure/);
-    assert.equal(service.activeEngine, 'dsh');
-    assert.equal(dsh?.startCount, 1);
-    assert.equal(dsh?.stopCount, 0);
-    assert.equal(dsh?.status().state, 'ready');
-    assert.equal((await service.getMessages('missing')).length, 0);
+    assert.equal(engines.get('dsh')?.startCount, 5);
   } finally {
     await service.stop();
   }
@@ -385,16 +318,8 @@ test('AgentGateway：会话、prompt、messages、SSE 快照与引擎切换', as
     const messages = (await (await fetch(`${url}/agent/sessions/${created.id}/messages`)).json()) as AgentMessage[];
     assert.equal(messages.length, 2);
 
-    const switched = (await (
-      await fetch(`${url}/agent/engine`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ engine: 'opencode', config: config('opencode') })
-      })
-    ).json()) as any;
-    assert.equal(switched.ok, true);
     const engine = (await (await fetch(`${url}/agent/engine`)).json()) as any;
-    assert.equal(engine.engine, 'opencode');
+    assert.equal(engine.engine, 'dsh');
   } finally {
     sse.stop();
     await gateway.close();
@@ -430,7 +355,7 @@ test('AgentGateway：CORS 预检 204、本地 Origin 放行、外部 Origin 拒�
     const crossPost = await fetch(`${url}/agent/engine`, {
       method: 'POST',
       headers: { origin: 'http://localhost:3000', 'content-type': 'application/json' },
-      body: JSON.stringify({ engine: 'opencode', config: config('opencode') })
+      body: JSON.stringify({ engine: 'dsh', config: config('dsh') })
     });
     assert.equal(crossPost.status, 200);
     assert.equal(crossPost.headers.get('access-control-allow-origin'), 'http://localhost:3000');
@@ -440,21 +365,12 @@ test('AgentGateway：CORS 预检 204、本地 Origin 放行、外部 Origin 拒�
   }
 });
 
-test('AgentService：审批/提问按 requestId 归属路由，未知审批不误发 dsh', async () => {
+test('AgentService：审批/提问按 requestId 归属路由，未知审批不误发', async () => {
   const { service, engines } = buildService();
   try {
     await service.start(config('dsh'));
-    await service.switchEngine('opencode', config('opencode'));
     const dshSession = await service.createSession({ title: 'dsh', directory: '/tmp/dsh' });
-    const ocSession = await service.createSession({ title: 'oc', directory: '/tmp/oc', engine: 'opencode' });
 
-    // opencode 的 requestId 误带 dsh sessionId：dsh 先试但报缺少上下文，最终落在 opencode。
-    engines.get('opencode')!.registerPermission('perm_oc');
-    await service.respondPermission('perm_oc', 'once', dshSession.id);
-    assert.equal(engines.get('dsh')!.permissionCalls.length, 0, '未知审批不得在 dsh 记录决策');
-    assert.deepEqual(engines.get('opencode')!.permissionCalls.map(call => call.requestId), ['perm_oc']);
-
-    // 正确归属：dsh 审批 + dsh sessionId 直接命中。
     engines.get('dsh')!.registerPermission('perm_dsh');
     await service.respondPermission('perm_dsh', 'reject', dshSession.id);
     assert.deepEqual(engines.get('dsh')!.permissionCalls.map(call => call.decision), ['reject']);
@@ -464,11 +380,10 @@ test('AgentService：审批/提问按 requestId 归属路由，未知审批不�
       /缺少会话上下文|无法定位审批所属引擎/
     );
 
-    engines.get('opencode')!.registerQuestion('frm_oc');
-    await service.respondQuestion('frm_oc', [['actual']], ocSession.id, true);
-    assert.equal(engines.get('dsh')!.questionCalls.length, 0);
-    assert.deepEqual(engines.get('opencode')!.questionCalls, [
-      { requestId: 'frm_oc', answers: [['actual']], cancelled: true }
+    engines.get('dsh')!.registerQuestion('frm_dsh');
+    await service.respondQuestion('frm_dsh', [['actual']], dshSession.id, true);
+    assert.deepEqual(engines.get('dsh')!.questionCalls, [
+      { requestId: 'frm_dsh', answers: [['actual']], cancelled: true }
     ]);
   } finally {
     await service.stop();

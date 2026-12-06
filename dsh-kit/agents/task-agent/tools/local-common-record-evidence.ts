@@ -9,7 +9,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { tool } from "../../../shared/lib/opencode"
+import { tool } from "../../../shared/legacy-tool"
 import { z } from "zod"
 import { CODES, findingsPath, schedulerFindingsPath, upstreamResultPath } from "../lib/constants"
 import { toolError } from "../lib/http"

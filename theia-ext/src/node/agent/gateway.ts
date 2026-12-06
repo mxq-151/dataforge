@@ -1,12 +1,12 @@
 /**
  * 归一化 Agent 网关（默认 127.0.0.1:4098）。
  *
- * 与旧 opencode 桥的区别：对外是应用自己的 Agent 协议，不模拟任何引擎。
+ * 对外是应用自己的 Agent 协议，不模拟任何外部引擎。
  * 数据面与控制面合一：/agent/engine 切换、/agent/sessions* 会话、/agent/events SSE。
  */
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import type { SequencedAgentEvent } from '../../common/agent/domain.js';
+import type { EngineKind, SequencedAgentEvent } from '../../common/agent/domain.js';
 import type { EngineRuntimeConfig, PromptInput } from '../../common/agent/engine.js';
 import type { AgentService } from './service.js';
 
@@ -225,7 +225,7 @@ export class AgentGateway {
     if (method === 'GET' && parts.length === 2) {
       this.json(req, res, 200, await service.listSessions({
         directory: url.searchParams.get('directory') ?? undefined,
-        engine: (url.searchParams.get('engine') as 'dsh' | 'opencode' | null) ?? undefined
+        engine: (url.searchParams.get('engine') as EngineKind | null) ?? undefined
       }));
       return;
     }
@@ -284,7 +284,6 @@ export class AgentGateway {
         parts: body.parts,
         model: body.model,
         taskProfile: body.taskProfile,
-        command: body.command,
         agent: body.agent,
         input: body.input,
         backend: body.backend,

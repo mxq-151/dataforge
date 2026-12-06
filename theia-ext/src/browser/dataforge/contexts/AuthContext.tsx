@@ -3,7 +3,6 @@ import { systemUserApi, CurrentUserInfo, SysRoleVO, ProjectPermissionInfo } from
 import { getAuthToken, setAuthToken, setApiHost } from '../api/index';
 import { FIRST_LEVEL_MENU_CODES } from '../types';
 import { isSuperAdminRole } from '../utils/roleAccess';
-import { stopOpencode } from '../services/opencodeLifecycle';
 
 const AUTH_CHECK_TIMEOUT = 10000;
 
@@ -147,10 +146,7 @@ export async function loginWithCredentials(username: string, password: string, h
   }
   await setAuthToken(loginRes.data.token);
 
-  // 登录后不再强制拉起旧 sidecar（4096 桥）：开发助手与数据探索已切到 4098
-  // 归一化网关，由模块自己按需启动；诊断与本体建模进入模块时也会调用
-  // ensureOpencodeStarted()。因此这里只清理旧实例，避免登录时白起一个 dsh 进程。
-  stopOpencode();
+  // 登录不再拉起任何旧 sidecar；coded agents 由 DSH 网关按需启动。
 
   let infoRes;
   try {
@@ -259,8 +255,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const logout = useCallback(() => {
-    // M2 修复：登出时停止 opencode sidecar 进程（清理子进程环境中的凭据）
-    stopOpencode();
     setAuthToken(null);
     setUser(null);
     notifyAuthChanged();

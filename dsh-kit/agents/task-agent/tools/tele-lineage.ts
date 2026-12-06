@@ -13,7 +13,7 @@
  * - `unavailable/NOT_FOUND` → unresolved（数据集不在血缘库）；
  * - `unavailable/NOT_CONFIGURED|BACKEND_UNAVAILABLE`、`not_implemented` → backend_missing。
  */
-import { tool } from "../../../shared/lib/opencode"
+import { tool } from "../../../shared/legacy-tool"
 import { z } from "zod"
 import { BUDGET, CODES, gatePath, upstreamResultPath } from "../lib/constants"
 import { readJson } from "../../../shared/lib/io"

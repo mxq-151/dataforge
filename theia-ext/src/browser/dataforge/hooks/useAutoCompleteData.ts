@@ -9,8 +9,8 @@
  */
 
 import { useMemo } from 'react';
-import { useDataSourceCache } from '../../contexts/DataSourceContext';
-import type { FileNode } from '../../types';
+import { useDataSourceCache } from '../contexts/DataSourceContext';
+import type { FileNode } from '../types';
 
 export interface AutoCompleteItem {
   label: string; // 显示名称
@@ -19,13 +19,6 @@ export interface AutoCompleteItem {
   insertText: string; // 插入到输入框的文本
 }
 
-/**
- * 计算相对于工作空间的路径，用于自动补全显示。
- * 例：fullPath="/Users/demo/.dataforge/warehouse/test_project/docs/readme.md"
- *    workspacePath="/Users/demo/.dataforge/warehouse/test_project"
- *    → "docs/readme.md"
- * 若无 workspacePath 或不匹配前缀，返回原 fullPath。
- */
 function relativeToWorkspace(fullPath: string, workspacePath?: string): string {
   if (!workspacePath) return fullPath;
   const base = workspacePath.replace(/\/+$/, '');
@@ -40,7 +33,6 @@ function collectFiles(nodes: FileNode[], workspacePath?: string): AutoCompleteIt
   const items: AutoCompleteItem[] = [];
   for (const node of nodes) {
     if (node.type === 'file') {
-      // label 和 insertText 均使用工作空间后的相对路径（如 docs/readme.md）
       const relative = relativeToWorkspace(node.path, workspacePath);
       items.push({
         label: relative,
@@ -66,22 +58,17 @@ export function useAutoCompleteData(fileTree?: FileNode[], workspacePath?: strin
   return useMemo(() => {
     const items: AutoCompleteItem[] = [];
 
-    // 1. 收集所有表名和列名
     for (const ds of dataSources) {
-      // tablesMap 的 key 格式为 `${userId}:${datasourceId}`，遍历所有匹配的 key
       for (const [key, tables] of Object.entries(tablesMap)) {
         if (!key.endsWith(`:${ds.id}`)) continue;
         for (const table of tables) {
-          // 表的补全文本带库名（databaseName.tableName），便于智能体定位表
           const qualifiedName = table.databaseName ? `${table.databaseName}.${table.tableName}` : table.tableName;
-          // 添加表名
           items.push({
             label: qualifiedName,
             detail: table.tableComment || ds.datasourceName,
             kind: 'table' as const,
             insertText: qualifiedName
           });
-          // 添加列名
           if (table.columns) {
             for (const col of table.columns) {
               items.push({
@@ -96,7 +83,6 @@ export function useAutoCompleteData(fileTree?: FileNode[], workspacePath?: strin
       }
     }
 
-    // 2. 收集文件名（仅开发助手模块）
     if (fileTree && fileTree.length > 0) {
       items.push(...collectFiles(fileTree, workspacePath));
     }
