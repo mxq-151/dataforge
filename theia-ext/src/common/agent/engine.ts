@@ -76,6 +76,11 @@ export interface PromptInput {
   taskProfile?: string;
   /** coded agent ID（docs-agent / data-agent 等） */
   agent?: string;
+  /**
+   * 元问题/寒暄模式：携带 agent 身份，但只注入身份说明，不启动该 agent 的工作流。
+   * 没有它时，“who are you”这类输入只能落到通用 persona，切换任务类型看不出差异。
+   */
+  chat?: boolean;
   /** 结构化输入（供支持结构化输入的适配器使用；不支持时走 text）。 */
   input?: Record<string, unknown>;
   /**

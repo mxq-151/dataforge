@@ -58,6 +58,18 @@ const TASK_PROFILE_BY_AGENT: Record<string, string> = {
   'task-agent': 'diag'
 };
 
+/**
+ * 元问题模式下各 agent 的简短身份说明。
+ * 只用于“你是谁/能做什么”这类对话，不注入工作流状态机，也不给业务工具。
+ */
+const AGENT_CHAT_IDENTITY: Record<string, string> = {
+  'docs-agent': '负责开发需求/设计文档的编排：探索数据、组织 9 章需求文档，再交给设计与审查环节',
+  'code-agent': '负责数仓编码：读取已确认的开发需求/设计文档，生成 SQL 脚本与 Spark/Flink 作业',
+  'onto-agent': '负责本体建模：按实体类、属性、关系三个阶段生成并校验 ModelSpec 草稿',
+  'task-agent': '负责数据任务诊断：根据任务名/applicationId/实例 ID 定位引擎并分析失败或性能问题',
+  'data-agent': '负责问数：把自然语言问题解析为只读 SQL，查询数据源并解释结果'
+};
+
 
 interface RunState {
   assistant: AgentMessage;
@@ -376,7 +388,9 @@ export class DshAdapter implements AgentEngine {
 
   async prompt(sessionId: string, input: PromptInput & { suppressTranscript?: boolean }): Promise<PromptResult> {
     const client = await this.requireClient();
-    const codedAgent = input.agent && CODED_AGENT_IDS.has(input.agent) ? input.agent : undefined;
+    // 元问题模式：携带 agent 身份，但只注入身份说明，不进入 coded agent 工作流。
+    const chatMode = input.chat === true;
+    const codedAgent = !chatMode && input.agent && CODED_AGENT_IDS.has(input.agent) ? input.agent : undefined;
     // coded agents 使用可信信封与运行锁；其余 agent 仍走通用 DSH 会话。
     const docsMode = codedAgent !== undefined;
     const runtime = docsMode ? await this.requireRunRuntime() : undefined;
@@ -675,13 +689,24 @@ export class DshAdapter implements AgentEngine {
     const metadataTask = session.metadata?.taskProfile;
     const taskId = input.taskProfile ?? (typeof metadataTask === 'string' ? metadataTask : undefined) ?? 'generic';
     const profile = resolveTaskProfile(taskId);
+    // 元问题：带 agent 身份但不进入该 agent 的工作流。
+    const chatAgent = input.chat === true ? input.agent : undefined;
+    const chatIdentity = chatAgent ? AGENT_CHAT_IDENTITY[chatAgent] : undefined;
     const dir = path.join(this.dshHome, 'dataforge-tasks');
     fs.mkdirSync(dir, { recursive: true });
     const context = [
       `工作目录: ${session.directory}`,
       `会话标题: ${session.title || '未命名'}`,
-      `任务: ${profile.label}`
+      `任务: ${chatIdentity ? `通用对话（${chatAgent}）` : profile.label}`,
+      ...(chatIdentity ? [`当前智能体: ${chatAgent}`] : [])
     ].join('\n');
+    const systemPrompt = chatIdentity
+      ? [
+          `你是 DataForge 的 ${chatAgent}，${chatIdentity}。`,
+          '当前用户在询问你的身份或能力，不是业务任务：只做简洁、具体的介绍，',
+          '不要调用任何工具，不要启动文档/编码/建模/诊断/问数工作流。'
+        ].join('\n')
+      : profile.systemPrompt;
     // 原子写：插件每个模型 step 都会读这个文件，半截 JSON 会让当步工具集为空。
     const target = path.join(dir, `${acpSessionId}.json`);
     const temp = `${target}.${process.pid}.tmp`;
@@ -689,11 +714,11 @@ export class DshAdapter implements AgentEngine {
       temp,
       `${JSON.stringify(
         {
-          taskProfile: profile.id,
-          label: profile.label,
-          systemPrompt: profile.systemPrompt,
-          outputContract: profile.outputContract,
-          dataTools: profile.dataTools,
+          taskProfile: chatIdentity ? 'generic' : profile.id,
+          label: chatIdentity ? `通用对话（${chatAgent}）` : profile.label,
+          systemPrompt,
+          outputContract: chatIdentity ? undefined : profile.outputContract,
+          dataTools: chatIdentity ? [] : profile.dataTools,
           context
         },
         null,
@@ -733,7 +758,13 @@ export class DshAdapter implements AgentEngine {
       run.aborted = true;
     }
     if (session?.engineSessionId && this.client) {
-      await this.client.request('session/cancel', { sessionId: session.engineSessionId }, 10_000);
+      // ACP 的 session/cancel 是通知（无 id、无响应）。之前用 request() 发，
+      // DSH 不回响应时 HTTP /interrupt 会一直等到 10s 超时，界面看起来“停不下来”。
+      try {
+        this.client.notify('session/cancel', { sessionId: session.engineSessionId });
+      } catch (error) {
+        console.warn('[dsh-adapter] 发送取消通知失败', error);
+      }
     }
     if (session) {
       session.status = 'idle';
@@ -833,6 +864,8 @@ export class DshAdapter implements AgentEngine {
     const session = this.store.getSession(sessionId);
     const run = this.runs.get(sessionId);
     if (!run) return;
+    // 用户已中断：停止把后续工具事件写回时间线（进程可能还在收尾）。
+    if (run.aborted) return;
     const type = String(event.type ?? '');
     const callId = String(event.callId ?? event.dispatchId ?? newId('df'));
     if (type === 'tool.started' || type === 'subagent.started') {
@@ -867,6 +900,11 @@ export class DshAdapter implements AgentEngine {
     }
     const run = this.runs.get(session.id);
     if (!run) {
+      return;
+    }
+    // 用户已中断：DSH 取消是异步的，收尾阶段仍可能送来 chunk/tool_call；
+    // 不再写入时间线，避免“点了停止还在继续输出”。
+    if (run.aborted) {
       return;
     }
     const update = params?.update;

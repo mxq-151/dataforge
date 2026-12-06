@@ -10,6 +10,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { readTaskEnvelope } from "../docs-agent/lib/binding"
+import { ensureRootContext } from "../docs-agent/lib/runtime-context"
 import { TASK_SUBAGENTS } from "../task-agent/task-subagents"
 import { CODE_SUBAGENTS } from "../code-agent/code-subagents"
 
@@ -153,5 +154,50 @@ describe("data-agent DSH 规格", () => {
       else process.env.DSH_HOME = previous
       fs.rmSync(home, { recursive: true, force: true })
     }
+  })
+})
+
+describe("root binding 同步建立", () => {
+  it("ensureRootContext 首次调用即返回 binding（不是 Promise），agentId 可直接用于角色提示词", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "df-root-binding-"))
+    const previous = process.env.DSH_HOME
+    process.env.DSH_HOME = home
+    try {
+      const dir = path.join(home, "dataforge-tasks")
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(
+        path.join(dir, "root.json"),
+        JSON.stringify({
+          schemaVersion: 2,
+          taskProfile: "ontology",
+          agentId: "onto-agent",
+          dataforgeSessionId: "s-root",
+          turnId: "t-root",
+          workspace: home,
+          requestText: "给销售域建模",
+          runInput: {},
+          identity: { hostKey: "h", tenantId: "t", directory: home },
+          bridgeUrl: "http://127.0.0.1:1",
+        }),
+      )
+      const binding = ensureRootContext("root")
+      // 之前是 async：这里拿到 Promise，binding.agentId 为 undefined，角色提示词为空。
+      expect(binding).not.toBeInstanceOf(Promise)
+      expect(binding.agentId).toBe("onto-agent")
+      expect(binding.role).toBe("root")
+    } finally {
+      if (previous === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = previous
+      fs.rmSync(home, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("任务类型 → agent 角色提示词", () => {
+  it("五个 root agent 的 prompt 互不相同，切换任务类型能改变系统提示", () => {
+    const ids = ["docs-agent", "code-agent", "onto-agent", "task-agent", "data-agent"]
+    const prompts = ids.map(id => getDshAgentSpec(id)?.prompt ?? "")
+    expect(prompts.every(prompt => prompt.length > 0)).toBe(true)
+    expect(new Set(prompts).size).toBe(ids.length)
   })
 })

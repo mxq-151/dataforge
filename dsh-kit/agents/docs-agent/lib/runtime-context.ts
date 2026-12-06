@@ -15,7 +15,15 @@ export function contextCacheKey(dataforgeSessionId, turnId) {
   return `${dataforgeSessionId}:${turnId}`
 }
 
-export async function ensureRootContext(agentSessionId) {
+/**
+ * 同步建立 root binding。
+ *
+ * 这里没有任何真正异步操作（读信封 / 读 binding / 写 binding 都是 sync）。
+ * 之前声明成 async 会让 bindingOf 在首次 systemPrompt 组装时拿到 Promise，
+ * `binding.agentId` 恒为 undefined → 角色提示词为空，首轮只生效通用 persona，
+ * 表现为切换任务类型后回答仍然差不多。
+ */
+export function ensureRootContext(agentSessionId) {
   const envelope = readTaskEnvelope(agentSessionId)
   if (!envelope) throw new Error("E_TRUSTED_TASK_MISSING: docs 任务信封缺失或不合法")
   const existing = getDshBinding(agentSessionId)

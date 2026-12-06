@@ -247,3 +247,37 @@ test('DshAdapter：prompt 带新模型时真正切引擎模型（provider 归一
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('DshAdapter：chat 模式只注入 agent 身份，不写可信信封、不启动工作流', async () => {
+  const { wrapper } = writeMock();
+  const root = path.join(os.tmpdir(), `dataforge-dsh-chat-${process.pid}-${Date.now()}`);
+  const home = path.join(root, 'home');
+  const workspace = path.join(root, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  const store = new TranscriptStore(path.join(root, 'store.json'));
+  const adapter = new DshAdapter({ store });
+  try {
+    await adapter.start(runtime(wrapper, home));
+    const session = await adapter.createSession({ title: 'who are you', directory: workspace });
+    const result = await adapter.prompt(session.id, {
+      text: 'who are you',
+      agent: 'docs-agent',
+      taskProfile: 'generic',
+      chat: true
+    });
+    assert.equal(result.status, 'completed');
+
+    const taskFile = path.join(home, 'dataforge-tasks', `${session.engineSessionId}.json`);
+    const task = JSON.parse(fs.readFileSync(taskFile, 'utf8'));
+    assert.equal(task.taskProfile, 'generic');
+    assert.deepEqual(task.dataTools, []);
+    assert.match(task.systemPrompt, /docs-agent/);
+    assert.doesNotMatch(task.systemPrompt, /docs-dispatch/);
+    // chat 模式不能留下 schemaVersion=2 的可信信封（否则插件会启用工作流工具）。
+    assert.equal(task.schemaVersion, undefined);
+  } finally {
+    await adapter.stop();
+    store.flush();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

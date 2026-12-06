@@ -285,6 +285,7 @@ export class AgentGateway {
         model: body.model,
         taskProfile: body.taskProfile,
         agent: body.agent,
+        chat: body.chat === true,
         input: body.input,
         backend: body.backend,
         identity: body.identity,

@@ -144,6 +144,14 @@ test('projection：parentID 透传与缺失时按时间兜底归属（否则回�
   assert.equal((reattached[1].info as any).parentID, 'u-real');
 });
 
+test('任务类型归一化：旧任务 ID 回退默认，合法值保持不变', async () => {
+  const { normalizeTaskType, AGENTKIT_TASK_IDS } = await import('../src/browser/dataforge/agent/task-routing.js');
+  assert.equal(normalizeTaskType('AGENTKIT_REQ_DOC', AGENTKIT_TASK_IDS.DOCS), AGENTKIT_TASK_IDS.DOCS);
+  assert.equal(normalizeTaskType('opencode-write-req', AGENTKIT_TASK_IDS.DOCS), AGENTKIT_TASK_IDS.DOCS);
+  assert.equal(normalizeTaskType(null, AGENTKIT_TASK_IDS.DOCS), AGENTKIT_TASK_IDS.DOCS);
+  assert.equal(normalizeTaskType(AGENTKIT_TASK_IDS.DATA, AGENTKIT_TASK_IDS.DOCS), AGENTKIT_TASK_IDS.DATA);
+});
+
 test('任务类型映射：AgentKit 任务 → 任务简报，寒暄回落到 generic', async () => {
   const { taskProfileFor, TASK_PROFILE_BY_TASK } = await import('../src/browser/dataforge/agent/taskRouting.js');
   const { AGENTKIT_TASK_IDS } = await import('../src/browser/dataforge/agent/task-routing.js');
@@ -157,6 +165,11 @@ test('任务类型映射：AgentKit 任务 → 任务简报，寒暄回落到 ge
   assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DATA, '最近 30 天各区域销售额'), 'qa');
   // 寒暄不该套流程
   assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DATA, '你好'), 'generic');
+  // 英文身份/能力问题同样不能当业务输入（who are you 曾触发 docs 全流程）
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, 'who are you'), 'generic');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, 'Who are you?'), 'generic');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, 'what can you do'), 'generic');
+  assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, 'introduce yourself'), 'generic');
   // 业务名类任务：给了明确业务名才进流程，提问回落 generic
   assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, '业务名称：Olist 交易域'), 'req-doc');
   assert.equal(taskProfileFor(AGENTKIT_TASK_IDS.DOCS, '你是谁？'), 'generic');

@@ -76,6 +76,17 @@ export function resolveAgentKitTask(taskType: string | null | undefined): AgentK
   return AGENTKIT_TASKS[taskType as AgentKitTaskId];
 }
 
+/**
+ * 归一化持久化的任务类型。
+ *
+ * 旧版本可能把已下线的任务 ID（如 AGENTKIT_REQ_DOC 或 opencode 时代的值）写进
+ * localStorage。直接使用会让 resolveAgentKitTask 返回 undefined，后续所有输入
+ * 都落到 generic 简报，用户看到的就是“切换任务类型不起作用”。非法值回退默认任务。
+ */
+export function normalizeTaskType(value: string | null | undefined, fallback: string): string {
+  return value && resolveAgentKitTask(value) ? value : fallback;
+}
+
 export type AgentKitPreflightResult = { ok: true; args: string } | { ok: false; message: string };
 
 interface DirEntry {
@@ -153,6 +164,12 @@ const META_EXACT: RegExp[] = [
   /^(谢谢|多谢|感谢|再见|拜拜|好的|ok|嗯|哦)$/i,
   /^(这个|这个工具|它|你|您)?(怎么用|怎么使用|如何使用|使用说明|咋用)$/,
   /^(帮助|help)$/i,
+  // 英文身份/能力类问题：不能当成业务输入去跑文档或诊断工作流。
+  /^(who|what)\s+(are|is)\s+(you|u)(\s+.*)?$/i,
+  /^what\s+(can|do)\s+(you|u)\s+do$/i,
+  /^what\s+are\s+your\s+(capabilities|features|functions|abilities)$/i,
+  /^(please\s+)?(introduce|tell\s+me\s+about)\s+(yourself|you)$/i,
+  /^(who|what)\s+is\s+(this|this\s+tool)$/i,
 ];
 
 export function isMetaChat(text: string): boolean {

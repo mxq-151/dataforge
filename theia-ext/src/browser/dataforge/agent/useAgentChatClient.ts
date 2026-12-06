@@ -18,7 +18,7 @@ import { getApiHost, getAuthToken } from '../api';
 
 import { resolveAgentIdentity } from './identity';
 import { taskProfileFor } from './taskRouting';
-import { resolveAgentKitTask } from './task-routing';
+import { normalizeTaskType, resolveAgentKitTask } from './task-routing';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';
 import type { LogEntry, MessageEntry, ModalRequest, Part, Session } from '../types/agent-backend';
 
@@ -46,7 +46,8 @@ function upsertViewPart(parts: Part[], next: Part): Part[] {
 
 function loadTaskType(moduleId: string, fallback: string): string {
   try {
-    return localStorage.getItem(`${TASK_TYPE_STORAGE_PREFIX}${moduleId}`) || fallback;
+    const stored = localStorage.getItem(`${TASK_TYPE_STORAGE_PREFIX}${moduleId}`);
+    return normalizeTaskType(stored, fallback);
   } catch {
     return fallback;
   }
@@ -346,7 +347,10 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
       try {
         const profile = resolveProfile(text);
         const taskDef = resolveAgentKitTask(taskTypeRef.current);
-        const kitAgent = agent ?? (profile === 'generic' ? undefined : taskDef?.agent);
+        // 元问题也携带所选 agent：DSH 只注入身份说明，不启动工作流。
+        // 这样切换任务类型后，“who are you”也能体现不同 agent 的职责。
+        const kitAgent = agent ?? taskDef?.agent;
+        const chatMode = profile === 'generic';
         // 所有 coded agent 统一跑 DSH。
         const targetEngine: 'dsh' = 'dsh';
         let sessionId = currentSessionRef.current;
@@ -407,6 +411,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
           text,
           taskProfile: resolveProfile(text),
           ...(kitAgent ? { agent: kitAgent } : {}),
+          ...(chatMode ? { chat: true } : {}),
           ...(activeModel ? { model: { provider: activeModel.providerID, id: activeModel.modelID } } : {}),
           // token 可能在引擎启动后刷新；每轮带给后端，仅存内存，不进入会话记录。
           backend: { host: getApiHost() || undefined, authToken: authToken ?? undefined },
@@ -516,8 +521,15 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
     tasks,
     sendMessage,
     sendInterrupt: async () => {
-      if (currentSessionRef.current) {
-        await client.interrupt(currentSessionRef.current);
+      const sessionId = currentSessionRef.current;
+      if (!sessionId) return;
+      // 先让界面退出 busy：中断请求本身可能还在等引擎收尾，不能把按钮卡在“停止中”。
+      setBusy(false);
+      addLog('[agent] 已请求停止当前执行');
+      try {
+        await client.interrupt(sessionId);
+      } catch (err) {
+        addLog(`[agent] 停止失败：${err instanceof Error ? err.message : String(err)}`, 'warn');
       }
     },
     sendRollback: async messageId => {
