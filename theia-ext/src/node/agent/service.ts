@@ -253,7 +253,19 @@ export class AgentService {
   }
 
   async updateSession(id: string, patch: { title?: string }): Promise<AgentSession> {
-    const { session, engine } = this.requireSession(id);
+    const session = this.store.getSession(id);
+    if (!session) {
+      throw new Error(`会话不存在: ${id}`);
+    }
+    // 只读会话（旧引擎历史 / 当前引擎未运行）仍允许改标题：标题只是 transcript 元数据，
+    // 不需要引擎参与。requireSession 会拒绝只读会话，导致历史任务无法重命名。
+    if (session.readonly) {
+      const merged: AgentSession = { ...session, ...patch };
+      this.store.upsertSession(merged);
+      this.bus.emit({ type: 'session.updated', session: { ...merged } });
+      return merged;
+    }
+    const engine = this.requireEngine(session.engine);
     const updated = await engine.updateSession(id, patch);
     const merged = { ...session, ...updated, engine: session.engine, readonly: false };
     this.store.upsertSession(merged);

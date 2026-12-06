@@ -27,8 +27,11 @@ fi
 
 # 2. Electron 二进制缺失时走镜像下载，避免 GitHub 直连超时
 export ELECTRON_MIRROR="${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electron/}"
-# 避免宿主 IDE 注入的 Electron 环境变量干扰独立桌面窗口
-unset ELECTRON_FORCE_IS_PACKAGED ICUBE_ELECTRON_PATH 2>/dev/null || true
+# 避免宿主 IDE 注入的 Electron 环境变量干扰独立桌面窗口。
+# ELECTRON_RUN_AS_NODE=1 尤其致命：Electron 会以纯 Node 模式启动，`electron` 模块导出
+# 变成一条路径字符串，主进程拿不到 app/webContents，Theia 后端与 4098 Agent 网关
+# 都起不来（界面表现为智能体对话模块不可用、用户输入不显示）。
+unset ELECTRON_FORCE_IS_PACKAGED ICUBE_ELECTRON_PATH ELECTRON_RUN_AS_NODE 2>/dev/null || true
 
 # 3. 一条命令自带构建
 echo "构建 Theia Electron 应用..."

@@ -48,6 +48,7 @@ class FakeEngine implements AgentEngine {
   private seq = 0;
   readonly permissionCalls: Array<{ requestId: string; decision: string }> = [];
   readonly questionCalls: Array<{ requestId: string; answers: string[][]; cancelled: boolean }> = [];
+  readonly updateCalls: Array<{ id: string; patch: { title?: string } }> = [];
   private readonly pendingPermissions = new Set<string>();
   private readonly pendingQuestions = new Set<string>();
 
@@ -117,6 +118,7 @@ class FakeEngine implements AgentEngine {
   }
 
   async updateSession(id: string, patch: { title?: string }): Promise<AgentSession> {
+    this.updateCalls.push({ id, patch });
     const session = this.sessions.get(id);
     if (!session) throw new Error('missing');
     if (patch.title !== undefined) session.title = patch.title;
@@ -397,6 +399,26 @@ test('AgentService：诊断会话缺省目录回退到 ~/.dataforge/diagnosis', 
     const session = await service.createSession({ title: '诊断', directory: '', metadata: { taskProfile: 'diag' } });
     assert.equal(session.directory, path.join(os.homedir(), '.dataforge', 'diagnosis'));
     assert.ok(fs.existsSync(session.directory), '默认诊断目录必须真实创建');
+  } finally {
+    await service.stop();
+  }
+});
+
+test('AgentService：只读历史会话仍可重命名（标题是 transcript 元数据，不依赖引擎）', async () => {
+  const { service, engines } = buildService();
+  try {
+    await service.start(config('dsh'));
+    const session = await service.createSession({ title: '旧标题', directory: '/tmp/readonly' });
+    await service.stop();
+
+    // 停止后会话被标记只读；旧实现 requireSession 会直接拒绝，导致历史任务无法改名。
+    const stored = service.store.getSession(session.id);
+    assert.equal(stored?.readonly, true);
+
+    const updated = await service.updateSession(session.id, { title: '新标题' });
+    assert.equal(updated.title, '新标题');
+    assert.equal(service.store.getSession(session.id)?.title, '新标题');
+    assert.equal(engines.get('dsh')!.updateCalls.length, 0, '只读会话不得触达引擎');
   } finally {
     await service.stop();
   }
