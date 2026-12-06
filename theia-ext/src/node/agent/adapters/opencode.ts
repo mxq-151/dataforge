@@ -4,6 +4,7 @@
  * 2.4 的 prompt/command 只负责入队，最终 assistant 消息要通过 wait、事件和
  * message.list 获取。所有 wire any 都集中在本文件边界，映射后只暴露领域模型。
  */
+import { randomUUID } from 'node:crypto';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type {
@@ -33,6 +34,7 @@ import type { TranscriptStore } from '../store.js';
 import { createOpencodeSpec, opencodeBaseUrl, OPENCODE_ENGINE_ID } from '../engines/opencode-spec.js';
 import { forgetOpencodePassword, getOpencodeAuthHeader, getOpencodeClient, getOpencodePassword } from '../engines/opencode-connection.js';
 import { CodeAgentHost, type HiddenLlmCompletion, type HiddenLlmUsage } from '../code-agent-host.js';
+import { loadDshRunRuntime, type DshRunRuntime } from '../dsh-run-runtime.js';
 
 const CODE_AGENT_IDS = ['docs-agent', 'code-agent', 'onto-agent', 'task-agent', 'data-agent'];
 
@@ -328,6 +330,9 @@ export class OpencodeAdapter implements AgentEngine {
   private readonly messageSyncs = new Map<string, Promise<void>>();
   private readonly hiddenEngineSessions = new Set<string>();
   private readonly codeAgentHost: CodeAgentHost;
+  private dshDocsDelegate?: (sessionId: string, input: PromptInput) => Promise<PromptResult>;
+  private dshPreflight?: (sessionId: string, input: PromptInput) => Promise<void>;
+  private runRuntime?: DshRunRuntime;
 
   constructor(options: { store: TranscriptStore; supervisor?: SidecarSupervisor }) {
     this.store = options.store;
@@ -684,8 +689,49 @@ export class OpencodeAdapter implements AgentEngine {
     return this.store.getMessages(id, query);
   }
 
+  setDshDocsDelegate(
+    delegate?: (sessionId: string, input: PromptInput) => Promise<PromptResult>,
+    preflight?: (sessionId: string, input: PromptInput) => Promise<void>,
+  ): void {
+    this.dshDocsDelegate = delegate;
+    this.dshPreflight = preflight;
+  }
+
   async prompt(sessionId: string, input: PromptInput): Promise<PromptResult> {
     const session = this.requireSession(sessionId);
+    const dshConfigured = input.agent === 'docs-agent' && this.config?.agentKit?.codedRuntime === 'dsh';
+    if (dshConfigured) {
+      try {
+        await this.dshPreflight?.(sessionId, input);
+        if (this.dshDocsDelegate) return await this.dshDocsDelegate(sessionId, input);
+      } catch (error) {
+        const code = error instanceof Error && 'code' in error ? String((error as { code?: unknown }).code) : '';
+        const cannotFallback = code === 'E_RUN_LOCKED' || code === 'E_DSH_WRITE_OCCURRED';
+        if (cannotFallback) throw error;
+        // 只有预检明确允许回退才继续；prompt 进入消息/模型阶段后的错误必须
+        // 原样返回，绝不能在 DSH 可能已写入后自动换引擎重放。
+        const phase = error instanceof Error && 'phase' in error
+          ? String((error as { phase?: unknown }).phase)
+          : this.dshDocsDelegate ? '' : 'preflight';
+        if (phase !== 'preflight') {
+          return {
+            messageId: '',
+            status: 'error',
+            error: {
+              code: code || 'DSH_DOCS_PROMPT_FAILED',
+              message: error instanceof Error ? error.message : String(error)
+            }
+          };
+        }
+        this.emit({
+          type: 'engine.error',
+          error: {
+            code: 'RUNTIME_FALLBACK',
+            message: `DSH 预检失败，已使用 opencode：${error instanceof Error ? error.message : String(error)}`
+          }
+        });
+      }
+    }
     if (input.agent && CODE_AGENT_IDS.includes(input.agent)) {
       try {
         await this.codeAgentHost.load();
@@ -699,22 +745,70 @@ export class OpencodeAdapter implements AgentEngine {
           }
         };
       }
-      const model = input.model ?? session.model ?? (this.config
-        ? { provider: this.config.model.provider, id: this.config.model.id }
-        : undefined);
-      return this.codeAgentHost.run({
-        session,
-        agentId: input.agent,
-        input: input.input ?? defaultCodeAgentInput(input.agent, input.text),
-        text: input.text,
-        model,
-        backend: this.config?.backend,
-        identity: input.identity ?? this.config?.identity,
-        noResume: input.noResume,
-        tombstonedSessionIds: input.input && Array.isArray(input.input.tombstonedSessionIds)
-          ? input.input.tombstonedSessionIds.map(String)
-          : undefined
-      });
+      let releaseLock: (() => void) | undefined;
+      let runtimeMarkWrite: (() => void) | undefined;
+      let heartbeat: NodeJS.Timeout | undefined;
+      if (dshConfigured) {
+        try {
+          this.runRuntime ??= await loadDshRunRuntime();
+          const runtime = this.runRuntime;
+          const ownerId = `opencode-fallback:${process.pid}:${randomUUID()}`;
+          const now = new Date().toISOString();
+          const turnId = `oc_fallback_${randomUUID()}`;
+          const acquired = runtime.acquireRunLock({
+            dataforgeSessionId: sessionId, turnId, engine: 'opencode', ownerId,
+            startedAt: now, heartbeatAt: now, writeOccurred: false, childCount: 0
+          });
+          if (!acquired.acquired) {
+            const locked = new Error(`E_RUN_LOCKED: 另一个执行器正在运行（engine=${acquired.current?.engine ?? 'unknown'}）`);
+            (locked as Error & { code?: string }).code = 'E_RUN_LOCKED';
+            throw locked;
+          }
+          heartbeat = setInterval(() => runtime.renewRunLock(sessionId, turnId, ownerId), 15_000);
+          heartbeat.unref?.();
+          releaseLock = () => {
+            if (heartbeat) clearInterval(heartbeat);
+            runtime.releaseRunLock(sessionId, turnId, ownerId);
+          };
+          runtimeMarkWrite = () => runtime.markSessionWrite(sessionId, turnId);
+        } catch (error) {
+          return {
+            messageId: '', status: 'error',
+            error: { code: 'E_RUN_LOCK_UNAVAILABLE', message: error instanceof Error ? error.message : String(error) }
+          };
+        }
+      }
+      try {
+        const model = input.model ?? session.model ?? (this.config
+          ? { provider: this.config.model.provider, id: this.config.model.id }
+          : undefined);
+        return await this.codeAgentHost.run({
+          session,
+          agentId: input.agent,
+          input: input.input ?? defaultCodeAgentInput(input.agent, input.text),
+          text: input.text,
+          model,
+          llm: {
+            mode: this.config?.agentKit?.llm ?? 'opencode',
+            ...(this.config?.agentKit?.timeoutMs ? { timeoutMs: this.config.agentKit.timeoutMs } : {}),
+            model: this.config?.model ?? { provider: '', id: '' },
+            global: this.config?.model.global,
+            connections: this.config?.model.connections,
+            reasoningEffort: this.config?.model.reasoningEffort
+          },
+          backend: this.config?.backend,
+          identity: input.identity ?? this.config?.identity,
+          ...(runtimeMarkWrite ? { onEvent: (event: { type: string }) => {
+            if (/tool\.(succeeded|failed)|subagent\.started/.test(event.type)) runtimeMarkWrite?.();
+          } } : {}),
+          noResume: input.noResume,
+          tombstonedSessionIds: input.input && Array.isArray(input.input.tombstonedSessionIds)
+            ? input.input.tombstonedSessionIds.map(String)
+            : undefined
+        });
+      } finally {
+        releaseLock?.();
+      }
     }
     const engineId = this.engineSessionId(session);
     const run: RunState = {};

@@ -33,6 +33,21 @@ import { SidecarSupervisor as DefaultSupervisor } from '../supervisor.js';
 import type { TranscriptStore } from '../store.js';
 import { buildDshPlan, createDshSpec, DSH_ENGINE_ID, resolveDshPlugins, toDshProvider } from '../engines/dsh-spec.js';
 import { resolveTaskProfile } from '../../../common/agent/tasks.js';
+import { DshContextBridge } from '../../dsh/context-bridge.js';
+import { loadDshRunRuntime, type DshRunRuntime } from '../dsh-run-runtime.js';
+
+class DshRunLockError extends Error {
+  readonly code = 'E_RUN_LOCKED';
+}
+
+interface PreparedDocsRun {
+  runtime: DshRunRuntime;
+  turnId: string;
+  acpSessionId: string;
+  ownerId: string;
+  heartbeat: NodeJS.Timeout;
+}
+
 
 interface RunState {
   assistant: AgentMessage;
@@ -119,10 +134,60 @@ export class DshAdapter implements AgentEngine {
     string,
     { sessionId: string; resolve: (decision: 'once' | 'always' | 'reject') => void }
   >();
+  private readonly contextBridge = new DshContextBridge();
+  private bridgeEventUnsubscribe?: () => void;
+  private runRuntime?: DshRunRuntime;
+  private readonly preparedDocs = new Map<string, PreparedDocsRun>();
 
-  constructor(options: { store: TranscriptStore; supervisor?: SidecarSupervisor }) {
+  constructor(options: { store: TranscriptStore; supervisor?: SidecarSupervisor; runRuntime?: DshRunRuntime }) {
     this.store = options.store;
     this.supervisor = options.supervisor ?? new DefaultSupervisor();
+    this.runRuntime = options.runRuntime;
+  }
+
+  /** token 刷新只改内存；下一次 beginDocsTurn 会写入 bridge 的新上下文。 */
+  updateBackendContext(backend: { host?: string; authToken?: string }): void {
+    if (!this.config) return;
+    this.config = {
+      ...this.config,
+      backend: { ...(this.config.backend ?? {}), ...backend }
+    };
+  }
+
+  /** 预检失败时尚未写消息/启动 turn，允许 opencode 安全接管。 */
+  async preflightDocsPrompt(sessionId: string, input: PromptInput): Promise<{ safeForOpencode: true }> {
+    if (input.agent !== 'docs-agent' || this.config?.agentKit?.codedRuntime !== 'dsh') {
+      return { safeForOpencode: true };
+    }
+    let runtime: DshRunRuntime | undefined;
+    try {
+      const session = this.store.getSession(sessionId);
+      if (!session) throw new Error(`会话不存在: ${sessionId}`);
+      runtime = await this.requireRunRuntime();
+      if (!this.client || !this.started) throw new Error('dsh 引擎未启动');
+      return { safeForOpencode: true };
+    } catch (error) {
+      // DSH 不可用时，只有确认本会话从未发生 DSH 写入/child 才允许 opencode
+      // 预检回退；无法读取标记时按“可能已写”fail closed。
+      if (runtime) {
+        const mark = runtime.getSessionMark(sessionId) ?? runtime.getRunLock(sessionId);
+        if (mark?.writeOccurred || (mark?.childCount ?? 0) > 0) {
+          const blocked = new Error('E_DSH_WRITE_OCCURRED: 当前会话已有 DSH 写入/子 Agent，DSH 不可用时禁止自动切换 opencode 重放');
+          (blocked as Error & { code?: string }).code = 'E_DSH_WRITE_OCCURRED';
+          throw blocked;
+        }
+      }
+      const wrapped = error instanceof Error ? error : new Error(String(error));
+      // runtime 加载失败也发生在任何消息/模型动作之前，可在零写入前提下回退；
+      // 真正进入 prompt 后的错误不经过这个预检函数。
+      (wrapped as Error & { phase?: string }).phase = 'preflight';
+      throw wrapped;
+    }
+  }
+
+  private async requireRunRuntime(): Promise<DshRunRuntime> {
+    if (!this.runRuntime) this.runRuntime = await loadDshRunRuntime();
+    return this.runRuntime;
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -146,13 +211,14 @@ export class DshAdapter implements AgentEngine {
     }
     this.config = config;
     const plugins = resolveDshPlugins();
-    const plan = buildDshPlan(config, plugins);
+    await this.contextBridge.ensureStarted();
+    const plan = buildDshPlan(config, plugins, this.contextBridge.environment);
     if (!plan) {
       this.lastError = { code: 'DSH_NOT_FOUND', message: '未找到 dsh 可执行文件' };
       throw new Error(this.lastError.message);
     }
     this.dshHome = plan.dshHome;
-    const spec = createDshSpec(config, plugins);
+    const spec = createDshSpec(config, plugins, this.contextBridge.environment);
     const started = await this.supervisor.start(spec, config);
     const handle = this.supervisor.handle(DSH_ENGINE_ID);
     if (!handle?.child || started.state === 'failed') {
@@ -169,6 +235,8 @@ export class DshAdapter implements AgentEngine {
     client.start();
     client.onNotification('session/update', params => this.onUpdate(params));
     client.onRequest('session/request_permission', params => this.onPermission(params));
+    this.bridgeEventUnsubscribe?.();
+    this.bridgeEventUnsubscribe = this.contextBridge.onEvent(event => this.onDataForgePluginEvent(event));
     client.onExit((code, signal) => {
       this.started = false;
       this.emit({
@@ -210,6 +278,9 @@ export class DshAdapter implements AgentEngine {
     await this.supervisor.stop(DSH_ENGINE_ID);
     this.client?.dispose();
     this.client = undefined;
+    this.bridgeEventUnsubscribe?.();
+    this.bridgeEventUnsubscribe = undefined;
+    await this.contextBridge.stop();
     for (const session of this.sessions.values()) {
       session.status = 'idle';
     }
@@ -245,6 +316,11 @@ export class DshAdapter implements AgentEngine {
       throw new Error('dsh 引擎未启动');
     }
     return this.client;
+  }
+
+  /** opencode 委托前调用：只做无副作用的运行时/写后检查。 */
+  async prepareDocsDelegate(sessionId: string, input: PromptInput): Promise<void> {
+    await this.preflightDocsPrompt(sessionId, input);
   }
 
   async createSession(input: CreateSessionInput): Promise<AgentSession> {
@@ -318,8 +394,10 @@ export class DshAdapter implements AgentEngine {
     return this.store.getMessages(id, query);
   }
 
-  async prompt(sessionId: string, input: PromptInput): Promise<PromptResult> {
+  async prompt(sessionId: string, input: PromptInput & { suppressTranscript?: boolean }): Promise<PromptResult> {
     const client = await this.requireClient();
+    const docsMode = input.agent === 'docs-agent' && this.config?.agentKit?.codedRuntime === 'dsh';
+    const runtime = docsMode ? await this.requireRunRuntime() : undefined;
     const session = this.store.getSession(sessionId);
     if (!session) {
       throw new Error(`会话不存在: ${sessionId}`);
@@ -327,9 +405,44 @@ export class DshAdapter implements AgentEngine {
     if (session.status === 'busy') {
       throw new Error('当前会话仍在执行中，请等待或先中断');
     }
+    if (docsMode && runtime) {
+      const ownerId = `dsh-adapter:${process.pid}:${randomUUID()}`;
+      const now = new Date().toISOString();
+      const turnId = `turn_${randomUUID()}`;
+      const acquired = runtime.acquireRunLock({
+        dataforgeSessionId: sessionId,
+        turnId,
+        engine: 'dsh',
+        ownerId,
+        startedAt: now,
+        heartbeatAt: now,
+        writeOccurred: false,
+        childCount: 0
+      });
+      if (!acquired.acquired) {
+        const error = new DshRunLockError(`另一个执行器正在运行（engine=${acquired.current?.engine ?? 'unknown'}），请等待或先中断`);
+        (error as Error & { code?: string }).code = 'E_RUN_LOCKED';
+        throw error;
+      }
+      const heartbeat = setInterval(() => {
+        if (!runtime.renewRunLock(sessionId, turnId, ownerId)) {
+          // 锁被抢占/清理后停止心跳；工具活动更新也会因 owner 不匹配而失败。
+          clearInterval(heartbeat);
+        }
+      }, 15_000);
+      heartbeat.unref?.();
+      this.preparedDocs.set(sessionId, {
+        runtime,
+        turnId,
+        acpSessionId: '',
+        ownerId,
+        heartbeat
+      });
+    }
 
     const text = input.text || (input.parts ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n');
     const now = Date.now();
+    const suppressTranscript = input.suppressTranscript === true;
     const user: AgentMessage = {
       id: newId('msg'),
       sessionId,
@@ -348,10 +461,12 @@ export class DshAdapter implements AgentEngine {
       model: input.model ?? session.model,
       parts: []
     };
-    this.store.appendMessage(user);
-    this.store.appendMessage(assistant);
-    this.emit({ type: 'message.created', message: clone(user) });
-    this.emit({ type: 'message.created', message: clone(assistant) });
+    if (!suppressTranscript) {
+      this.store.appendMessage(user);
+      this.store.appendMessage(assistant);
+      this.emit({ type: 'message.created', message: clone(user) });
+      this.emit({ type: 'message.created', message: clone(assistant) });
+    }
 
     session.status = 'busy';
     session.updatedAt = now;
@@ -360,6 +475,7 @@ export class DshAdapter implements AgentEngine {
 
     const run: RunState = { assistant };
     this.runs.set(sessionId, run);
+    let docsTurnId: string | undefined;
 
     try {
       const acpSessionId = await this.ensureAcpSession(session);
@@ -374,7 +490,10 @@ export class DshAdapter implements AgentEngine {
           console.warn('[dsh-adapter] 切换模型失败，沿用当前模型', error);
         }
       }
-      this.writeTaskContext(session, input, acpSessionId);
+      docsTurnId = docsMode
+        ? await this.beginDocsTurn(session, input, acpSessionId, this.preparedDocs.get(sessionId))
+        : undefined;
+      if (!docsTurnId) this.writeTaskContext(session, input, acpSessionId);
       await client.request('session/prompt', {
         sessionId: acpSessionId,
         prompt: [{ type: 'text', text }]
@@ -404,6 +523,59 @@ export class DshAdapter implements AgentEngine {
         };
         assistant.parts.push(step);
         this.emit({ type: 'part.updated', part: clone(step) });
+      }
+      const prepared = this.preparedDocs.get(sessionId);
+      const docsOutcome = docsTurnId
+        ? this.contextBridge.getOutcome(sessionId, docsTurnId) ??
+          (prepared ? prepared.runtime.getOutcome(sessionId, docsTurnId) : null)
+        : null;
+      if (docsTurnId && !run.aborted) {
+        if (!docsOutcome) {
+          throw new Error('E_OUTCOME_MISSING: DSH 未回报 docs 业务结果，不能视为已完成');
+        }
+        if (docsOutcome.status === 'needs_input') {
+          const textPart: AgentPart & { type: 'text' } = run.text ?? {
+            type: 'text', id: newId('prt'), sessionId, messageId: assistant.id, text: ''
+          };
+          run.text = textPart;
+          textPart.text = docsOutcome.question ?? '需要补充信息后才能继续。';
+          assistant.parts = assistant.parts.filter(part => part.type !== 'text');
+          assistant.parts.push(textPart);
+          this.emit({ type: 'part.updated', part: clone(textPart) });
+        }
+        if (docsOutcome.status === 'blocked' || docsOutcome.status === 'failed') {
+          const textPart: AgentPart & { type: 'text' } = run.text ?? {
+            type: 'text', id: newId('prt'), sessionId, messageId: assistant.id, text: ''
+          };
+          run.text = textPart;
+          textPart.text = [textPart.text, docsOutcome.message ?? docsOutcome.errorCode ?? '流程已阻断']
+            .filter(Boolean).join('\n');
+          this.emit({ type: 'part.updated', part: clone(textPart) });
+          assistant.status = 'error';
+          assistant.completedAt = Date.now();
+          this.emit({ type: 'message.updated', message: clone(assistant) });
+          session.status = 'idle';
+          session.updatedAt = Date.now();
+          this.store.upsertSession(session);
+          this.runs.delete(sessionId);
+          return {
+            messageId: assistant.id,
+            status: 'error',
+            error: { code: docsOutcome.errorCode ?? 'DSH_DOCS_BLOCKED', message: docsOutcome.message ?? 'docs 流程未完成' }
+          };
+        }
+        if (docsOutcome.output) {
+          const textPart: AgentPart & { type: 'text' } = run.text ?? {
+            type: 'text', id: newId('prt'), sessionId, messageId: assistant.id, text: ''
+          };
+          run.text = textPart;
+          textPart.text = typeof docsOutcome.output === 'string'
+            ? docsOutcome.output
+            : JSON.stringify(docsOutcome.output, null, 2);
+          assistant.parts = assistant.parts.filter(part => part.type !== 'text');
+          assistant.parts.push(textPart);
+          this.emit({ type: 'part.updated', part: clone(textPart) });
+        }
       }
       assistant.status = run.aborted ? 'aborted' : 'completed';
       assistant.completedAt = Date.now();
@@ -442,7 +614,74 @@ export class DshAdapter implements AgentEngine {
         status: run.aborted ? 'aborted' : 'error',
         error: { code: 'DSH_PROMPT_FAILED', message }
       } as PromptResult;
+    } finally {
+      const prepared = this.preparedDocs.get(sessionId);
+      if (prepared) {
+        clearInterval(prepared.heartbeat);
+        prepared.runtime.releaseRunLock(sessionId, prepared.turnId, prepared.ownerId);
+        this.preparedDocs.delete(sessionId);
+      }
+      if (docsTurnId) this.contextBridge.clearRunContext(sessionId, docsTurnId);
     }
+  }
+
+  /** docs coded-agent 使用 schemaVersion=2 的可信信封，不把凭据写入文件。 */
+  private async beginDocsTurn(
+    session: AgentSession,
+    input: PromptInput,
+    acpSessionId: string,
+    prepared?: PreparedDocsRun,
+  ): Promise<string> {
+    if (!this.dshHome) throw new Error('DSH home 未初始化');
+    if (!prepared) throw new Error('E_RUN_LOCK_MISSING: docs turn 未取得运行锁');
+    const turnId = prepared.turnId;
+    prepared.acpSessionId = acpSessionId;
+    const previousBinding = prepared.runtime.getRootBinding(session.id);
+    if (previousBinding && previousBinding.dshAgentSessionId !== acpSessionId) {
+      prepared.runtime.rebindRootSession(session.id, acpSessionId, acpSessionId, turnId);
+    }
+    const backend = input.backend ?? this.config?.backend;
+    this.contextBridge.setRunContext(session.id, turnId, {
+      ...(backend?.host ? { apiHost: backend.host } : {}),
+      ...(backend?.authToken ? { authToken: backend.authToken } : {}),
+      identity: input.identity ?? this.config?.identity
+    });
+    const inferredRecoveryRetry = /再修复一次|再试一次|授权重试|恢复重试/.test(input.text);
+    const runInput = {
+      ...(input.input && typeof input.input === 'object' ? input.input : {}),
+      ...(inferredRecoveryRetry ? { recoveryRetry: true, explicitRecoveryRetry: true } : {}),
+      ...(!input.input ? { requestText: input.text } : {})
+    };
+    const envelope = {
+      schemaVersion: 2,
+      taskProfile: 'req-doc',
+      agentId: 'docs-agent',
+      dataforgeSessionId: session.id,
+      turnId,
+      workspace: session.directory,
+      requestText: input.text,
+      runInput,
+      identity: {
+        hostKey: input.identity?.hostKey ?? this.config?.identity?.hostKey ?? backend?.host ?? 'local',
+        tenantId: input.identity?.tenantId ?? this.config?.identity?.tenantId ?? 'tenant-local',
+        ...(input.identity?.userKey ?? this.config?.identity?.userKey
+          ? { userKey: input.identity?.userKey ?? this.config?.identity?.userKey }
+          : {}),
+        projectCode: input.identity?.projectCode ?? this.config?.identity?.projectCode,
+        projectRoot: input.identity?.projectRoot ?? this.config?.identity?.projectRoot ?? session.directory,
+        directory: session.directory
+      },
+      bridgeUrl: this.contextBridge.url,
+      lockOwnerId: prepared.ownerId,
+      ...(input.noResume !== undefined ? { noResume: input.noResume } : {})
+    };
+    const dir = path.join(this.dshHome, 'dataforge-tasks');
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, `${acpSessionId}.json`);
+    const temp = `${target}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(envelope, null, 2)}\n`);
+    fs.renameSync(temp, target);
+    return turnId;
   }
 
   /** 任务简报写给 dataforge-tools 插件（systemPrompt.section 读取）。 */
@@ -602,6 +841,40 @@ export class DshAdapter implements AgentEngine {
         ? { outcome: { outcome: 'reject_once', optionId: 'reject-once' } }
         : { outcome: { outcome: 'allow_once', optionId: 'allow-once' } }
     );
+  }
+
+  /** dataforge-docs 插件事件 → 现有 AgentEvent/tool part 投影。 */
+  private onDataForgePluginEvent(event: Record<string, unknown>): void {
+    const sessionId = String(event.dataforgeSessionId ?? '');
+    if (!sessionId) return;
+    const session = this.store.getSession(sessionId);
+    const run = this.runs.get(sessionId);
+    if (!run) return;
+    const type = String(event.type ?? '');
+    const callId = String(event.callId ?? event.dispatchId ?? newId('df'));
+    if (type === 'tool.started' || type === 'subagent.started') {
+      const part: AgentPart & { type: 'tool' } = {
+        type: 'tool', id: newId('prt'), sessionId, messageId: run.assistant.id,
+        callId, name: type === 'subagent.started' ? 'subagent' : String(event.tool ?? 'tool'),
+        input: { agentId: event.agentId }, status: 'running',
+        title: type === 'subagent.started' ? `子智能体 ${String(event.agentId ?? '')}` : String(event.tool ?? ''),
+        startedAt: Date.now()
+      };
+      run.assistant.parts.push(part);
+      this.emit({ type: 'part.updated', part: clone(part) });
+      return;
+    }
+    if (type === 'tool.succeeded' || type === 'tool.failed' || type === 'subagent.completed') {
+      const part = run.assistant.parts.find(item => item.type === 'tool' && item.callId === callId) as
+        (AgentPart & { type: 'tool' }) | undefined;
+      if (!part) return;
+      const failed = type === 'tool.failed';
+      part.status = failed ? 'error' : 'completed';
+      part.output = String(event.output ?? '');
+      part.error = failed ? String(event.error ?? event.output ?? '工具执行失败') : undefined;
+      part.endedAt = Date.now();
+      this.emit({ type: 'part.updated', part: clone(part) });
+    }
   }
 
   private onUpdate(params: any): void {

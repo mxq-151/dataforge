@@ -14,7 +14,7 @@
  * - `meta` 承载发布版、告警等请求级信息，为空时不序列化；
  * - 不再有内层 `{ outcome, retryable, data, error, meta }` 信封。
  */
-import { apiHost, authToken, buildQuery, hasApiAccess, type QueryValue } from "./http"
+import { apiHost, authToken, buildQuery, getRequestBackendScope, hasApiAccess, type QueryValue } from "./http"
 
 export type JsonObject = Record<string, unknown>
 
@@ -540,26 +540,116 @@ export type ListAssetsParams = {
   size?: number
 }
 
-/** v2：按资源类型分页读资产摘要（详情走 getAsset）。 */
-export function listAssets(params: ListAssetsParams): Promise<OntologyResult<PageVO<AssetSummaryVO>>> {
-  return ontologyRequest<PageVO<AssetSummaryVO>>(`${V2}/assets`, {
-    query: {
-      entityType: params.entityType,
-      scope: params.scope,
-      publishVersion: params.publishVersion,
-      includeDeleted: params.includeDeleted,
-      includePayload: params.includePayload,
-      current: params.current,
-      size: params.size,
-    },
-  })
+/**
+ * 已发布资产读面：后端只保留 `/publish/assets`（offset/limit 分页，行内自带 payload）。
+ * 旧 `/assets` 已下线；这里同时兼容测试里的 `records` 旧形态。
+ */
+const V2_PUBLISH_ASSETS = `${V2}/publish/assets`
+const PUBLISH_ASSET_LIMIT = 100
+
+type PublishedAssetsPageData = PageVO<AssetSummaryVO> & {
+  publishVersion?: number
+  entityType?: string
+  assets?: AssetSummaryVO[]
 }
 
-/** v2：单资产详情（payload + relations + 内联 fields）。不在发布版 → 404。 */
-export function getAsset(assetId: string, publishVersion?: number): Promise<OntologyResult<AssetDetailVO>> {
-  return ontologyRequest<AssetDetailVO>(`${V2}/assets`, {
-    query: { assetId, publishVersion },
-  })
+const ASSET_TYPE_BY_PREFIX: Record<string, string> = {
+  "table:": "SourceEntity",
+  "field:": "SourceField",
+  "metric:": "Metric",
+  "dimension:": "Dimension",
+  "bdomain:": "BusinessDomain",
+  "term:": "BusinessTerm",
+  "process:": "BusinessProcess",
+  "bentity:": "BusinessEntity",
+  "brelation:": "BusinessRelation",
+  "cleaning:": "CleaningRule",
+  "cleaningVersion:": "CleaningVersion",
+  "quality:": "QualityRule",
+}
+
+function publishedRowsOf(data: PublishedAssetsPageData): AssetSummaryVO[] {
+  return data.assets ?? data.records ?? []
+}
+
+function entityTypeOfAsset(assetId: string): string | null {
+  const index = assetId.indexOf(":")
+  if (index < 0) return null
+  return ASSET_TYPE_BY_PREFIX[assetId.slice(0, index + 1)] ?? null
+}
+
+function rowToDetail(row: AssetSummaryVO): AssetDetailVO {
+  return {
+    assetId: row.assetId,
+    entityType: row.entityType,
+    assetVersion: row.assetVersion,
+    state: row.state ?? "published",
+    contentHash: row.contentHash ?? null,
+    publishVersion: row.publishVersion ?? null,
+    payload: row.payload ?? null,
+    relations: null,
+    fields: null,
+  }
+}
+
+/** 按资源类型分页读发布版资产；size>100 时自动跨页合并。 */
+export async function listAssets(params: ListAssetsParams): Promise<OntologyResult<PageVO<AssetSummaryVO>>> {
+  const size = Math.max(1, Math.min(params.size ?? 20, 500))
+  const current = Math.max(params.current ?? 1, 1)
+  let cursor = (current - 1) * size
+  const records: AssetSummaryVO[] = []
+  let total = 0
+  while (records.length < size) {
+    const limit = Math.min(PUBLISH_ASSET_LIMIT, size - records.length)
+    const result = await ontologyRequest<PublishedAssetsPageData>(V2_PUBLISH_ASSETS, {
+      query: {
+        entityType: params.entityType,
+        scope: params.scope,
+        publishVersion: params.publishVersion,
+        offset: cursor,
+        limit,
+        includePayload: params.includePayload,
+      },
+    })
+    if (result.status !== "ok") return result
+    const page = publishedRowsOf(result.data)
+    total = Number(result.data.total ?? page.length)
+    records.push(...page.slice(0, limit))
+    cursor += page.length
+    if (page.length === 0 || cursor >= total) break
+  }
+  return {
+    status: "ok",
+    data: { records, total, current, size, pages: Math.ceil(total / size) },
+  }
+}
+
+/** 单资产详情：按 assetId 前缀推断类型，再在发布版清单中定位。 */
+export async function getAsset(assetId: string, publishVersion?: number): Promise<OntologyResult<AssetDetailVO>> {
+  const inferred = entityTypeOfAsset(assetId)
+  const types = inferred ? [inferred] : [...new Set(Object.values(ASSET_TYPE_BY_PREFIX))]
+  for (const entityType of types) {
+    let offset = 0
+    for (;;) {
+      const result = await ontologyRequest<PublishedAssetsPageData & AssetDetailVO>(V2_PUBLISH_ASSETS, {
+        query: { entityType, assetId, publishVersion, offset, limit: PUBLISH_ASSET_LIMIT },
+      })
+      if (result.status !== "ok") return result
+      const assets = result.data.assets
+      // 兼容旧后端/测试直接返回详情对象的形态。
+      if (!Array.isArray(assets)) return { status: "ok", data: result.data as AssetDetailVO }
+      const hit = assets.find((row) => row.assetId === assetId)
+      if (hit) return { status: "ok", data: rowToDetail(hit) }
+      offset += assets.length
+      if (assets.length === 0 || offset >= Number(result.data.total ?? 0)) break
+    }
+  }
+  return {
+    status: "not_found",
+    code: "E_ASSET_NOT_FOUND",
+    message: `发布版中不存在资产：${assetId}`,
+    retryable: false,
+  }
 }
 
 // ── 统一检索（v2：PG 全文召回；query 必填）──────────────────────────
@@ -804,9 +894,7 @@ export type ListBusinessParams = {
   publishVersion?: number
 }
 
-// 业务读面已切到 v2 资产：清单行只有 assetId，需按 assetId 展开详情后映射回原结构。
-const V2_ASSETS = `${V2}/assets`
-const BUSINESS_ASSET_PAGE_SIZE = 500
+// 业务读面同样走 /publish/assets：清单行已带 payload，按 assetId 定位后映射回原结构。
 const BUSINESS_DETAIL_CONCURRENCY = 6
 const businessDetailCache = new Map<string, AssetDetailVO>()
 
@@ -930,30 +1018,27 @@ async function listBusinessAssetSummaries(
   publishVersion?: number,
 ): Promise<OntologyResult<AssetSummaryVO[]>> {
   const records: AssetSummaryVO[] = []
-  let current = 1
-  let pages = 1
-  const scope = publishVersion !== undefined ? "published" : "latest"
-  do {
-    const result = await ontologyRequest<PageVO<AssetSummaryVO>>(V2_ASSETS, {
-      query: {
-        entityType,
-        scope,
-        publishVersion,
-        current,
-        size: BUSINESS_ASSET_PAGE_SIZE,
-      },
+  let offset = 0
+  for (;;) {
+    const result = await ontologyRequest<PublishedAssetsPageData>(V2_PUBLISH_ASSETS, {
+      query: { entityType, publishVersion, offset, limit: PUBLISH_ASSET_LIMIT },
     })
     if (result.status !== "ok") return result
-    records.push(...(result.data.records ?? []))
-    pages = result.data.pages ?? Math.ceil((result.data.total ?? 0) / BUSINESS_ASSET_PAGE_SIZE)
-    current += 1
-  } while (current <= Math.max(pages, 1))
+    const page = publishedRowsOf(result.data)
+    records.push(...page)
+    offset += page.length
+    if (page.length === 0 || offset >= Number(result.data.total ?? records.length)) break
+  }
   return { status: "ok", data: records }
 }
 
-/** 缓存键带发布版：同一资产在不同发布版的 payload 不同，只按 assetId 缓存会跨版本串数据。 */
+/** 缓存键带后端身份与发布版，禁止跨 host/user/project/version 复用资产。 */
 function businessCacheKey(assetId: string, publishVersion?: number): string {
-  return `${publishVersion ?? "latest"}:${assetId}`
+  const scope = getRequestBackendScope()
+  const identity = scope
+    ? `${scope.hostKey ?? scope.apiHost}|${scope.userKey ?? ""}|${scope.projectRoot ?? ""}`
+    : "env"
+  return `${identity}:${publishVersion ?? "latest"}:${assetId}`
 }
 
 async function getBusinessAssetDetail(
@@ -963,20 +1048,36 @@ async function getBusinessAssetDetail(
   const key = businessCacheKey(assetId, publishVersion)
   const cached = businessDetailCache.get(key)
   if (cached) return { status: "ok", data: cached }
-  const result = await ontologyRequest<AssetDetailVO>(V2_ASSETS, {
-    query: { assetId, scope: publishVersion !== undefined ? "published" : "latest", publishVersion },
-  })
-  if (result.status !== "ok") return result
-  if (!result.data) {
+  const entityType = entityTypeOfAsset(assetId)
+  if (!entityType) {
     return {
-      status: "unavailable",
-      code: "E_UNAVAILABLE",
-      message: `业务资产详情为空：${assetId}`,
-      retryable: true,
+      status: "not_found",
+      code: "E_ASSET_NOT_FOUND",
+      message: `无法从 assetId 推断资产类型：${assetId}`,
+      retryable: false,
     }
   }
-  businessDetailCache.set(key, result.data)
-  return { status: "ok", data: result.data }
+  const result = await ontologyRequest<PublishedAssetsPageData & AssetDetailVO>(V2_PUBLISH_ASSETS, {
+    query: { entityType, assetId, publishVersion, offset: 0, limit: PUBLISH_ASSET_LIMIT },
+  })
+  if (result.status !== "ok") return result
+  const assets = result.data.assets
+  const detail = Array.isArray(assets)
+    ? (() => {
+        const hit = assets.find((row) => row.assetId === assetId)
+        return hit ? rowToDetail(hit) : undefined
+      })()
+    : (result.data as AssetDetailVO)
+  if (!detail) {
+    return {
+      status: "not_found",
+      code: "E_ASSET_NOT_FOUND",
+      message: `发布版中不存在资产：${assetId}`,
+      retryable: false,
+    }
+  }
+  businessDetailCache.set(key, detail)
+  return { status: "ok", data: detail }
 }
 
 async function loadBusinessDetails(

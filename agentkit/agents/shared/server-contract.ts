@@ -11,6 +11,7 @@ import {
   getLatestSchemaRelease,
   type JsonObject,
 } from "./lib/backend"
+import { getRequestBackendScope } from "./lib/http"
 
 export interface ServerContract {
   vocabulary: Record<string, string[]>
@@ -22,7 +23,11 @@ export interface ServerContract {
 const cache = new Map<string, ServerContract>()
 
 export async function loadServerContract(publishVersion?: number): Promise<ServerContract> {
-  const key = publishVersion === undefined ? "current" : String(publishVersion)
+  const scope = getRequestBackendScope()
+  const identity = scope
+    ? `${scope.hostKey ?? scope.apiHost}|${scope.userKey ?? ""}|${scope.projectRoot ?? ""}`
+    : "env"
+  const key = `${identity}:${publishVersion === undefined ? "current" : String(publishVersion)}`
   const cached = cache.get(key)
   if (cached) return cached
 

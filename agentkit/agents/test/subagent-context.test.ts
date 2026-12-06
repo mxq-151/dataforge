@@ -88,6 +88,26 @@ const designerOutput = {
   docHash,
   designSummary: "ODS/DWD/DWS 分层",
   tables: [{ name: "dwd_orders", layer: "DWD", grain: "order_id", source: "ods_orders" }],
+  designValidated: true,
+  designModelHash: "sha256:design-test",
+}
+
+function designValidateStep() {
+  return decision("docs-design-validate", {
+    domainCode: "sales",
+    entities: [
+      {
+        entityCode: "order",
+        name: "订单",
+        tableAssetId: "table:demo.orders",
+        attributes: [
+          { attributeCode: "order_id", name: "订单号", role: "natural_key" },
+          { attributeCode: "amount", name: "金额", role: "measure" },
+        ],
+      },
+    ],
+    relations: [],
+  })
 }
 
 const designReviewOutput = {
@@ -109,6 +129,8 @@ function finalizeInput() {
     requirementSummary: writerRepairOutput.summary,
     designSummary: designerOutput.designSummary,
     tables: designerOutput.tables,
+    designValidated: true,
+    designModelHash: designerOutput.designModelHash,
     metrics: passedReview.metrics,
     cleaningRules: passedReview.cleaningRules,
     qaRules: passedReview.qaRules,
@@ -134,6 +156,7 @@ describe("子 agent 上下文自动注入（dispatch ledger）", () => {
       () => decision("docs-dispatch", { agentId: "req-reviewer", instruction: "复审" }),
       () => decision("req-reviewer-finalize", passedReview),
       () => decision("docs-dispatch", { agentId: "data-designer", instruction: "完善第 8 章" }),
+      () => designValidateStep(),
       () => decision("data-designer-finalize", designerOutput),
       () => decision("docs-dispatch", { agentId: "design-reviewer", instruction: "审查设计" }),
       () => decision("design-reviewer-finalize", designReviewOutput),
@@ -149,7 +172,7 @@ describe("子 agent 上下文自动注入（dispatch ledger）", () => {
     })
 
     expect(result.status).toBe("completed")
-    expect(calls()).toBe(13)
+    expect(calls()).toBe(14)
 
     // prompt 序：0 父 / 1 writer#1 / 2 父 / 3 reviewer#1 / 4 父 / 5 writer#2 / 6 父 / 7 reviewer#2 / ...
     const writerFirst = prompts[1]
@@ -210,6 +233,7 @@ describe("子 agent 上下文自动注入（dispatch ledger）", () => {
       () => decision("docs-dispatch", { agentId: "req-reviewer", instruction: "审查" }),
       () => decision("req-reviewer-finalize", passedReview),
       () => decision("docs-dispatch", { agentId: "data-designer", instruction: "完善第 8 章" }),
+      () => designValidateStep(),
       () => decision("data-designer-finalize", designerOutput),
       () => decision("docs-dispatch", { agentId: "design-reviewer", instruction: "审查设计" }),
       () => decision("design-reviewer-finalize", designReviewOutput),

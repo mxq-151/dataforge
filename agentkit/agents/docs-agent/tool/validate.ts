@@ -23,7 +23,7 @@ export interface DocIssue {
 export const validateTool: ToolDefinition<{ path: string }, Record<string, unknown>> = {
   name: "docs-validate",
   description:
-    "按章切片校验已写入的文档：9 章齐全；指标（第 5 章）/清洗（第 6 章）/质检（第 7 章）字段必须写在对应章节内；第 8 章必须有 ODS/DWD/DWS 分层与字段来源映射；缺清洗规则或缺分层直接判失败。",
+    "按章切片校验已写入的文档：9 章齐全；指标（第 5 章）/清洗（第 6 章）/质检（第 7 章）字段必须写在对应章节内；第 8 章必须有 ODS/DWD/DWS 分层与字段来源映射；缺清洗规则或缺分层直接判失败。条目数按对应表头表格的数据行统计，并回传 metricCodes/cleaningRuleCodes/qaRuleCodes。",
   inputSchema: z.object({ path: z.string().min(1) }),
   outputSchema: z.any(),
   execute(args, ctx) {
@@ -126,6 +126,51 @@ function countOccurrences(text: string, word: string): number {
   return text.split(word).length - 1
 }
 
+/**
+ * 统计表头包含 anchor 的 Markdown 表格的数据行首列。
+ *
+ * 旧实现用 `countOccurrences` 数锚点词，单张表只有表头出现一次，
+ * 于是 11 条规则被误报成 1 条，审查会据此误判“规则缺失”。这里改为按行计数。
+ */
+function tableRows(slice: string, anchor: string): string[] {
+  const lines = slice.split(/\r?\n/)
+  const rows: string[] = []
+  let headerMatched: boolean | null = null
+  let rowsInTable: string[] = []
+  const flush = (): void => {
+    if (headerMatched) rows.push(...rowsInTable)
+    headerMatched = null
+    rowsInTable = []
+  }
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith("|")) {
+      flush()
+      continue
+    }
+    const cells = trimmed
+      .replace(/^\|/, "")
+      .replace(/\|$/, "")
+      .split("|")
+      .map((cell) => cell.trim())
+    if (headerMatched === null) {
+      headerMatched = cells.some((cell) => cell.includes(anchor))
+      continue
+    }
+    // 相邻表格之间可能没有空行：首列再次出现锚点词时视为新表头。
+    if (cells[0]?.includes(anchor)) {
+      flush()
+      headerMatched = true
+      continue
+    }
+    // 分隔行：| --- | :---: |
+    if (cells.every((cell) => cell === "" || /^:?-{2,}:?$/.test(cell))) continue
+    if (headerMatched && cells[0]) rowsInTable.push(cells[0])
+  }
+  flush()
+  return rows
+}
+
 export function validateDocument(document: string): {
   ok: boolean
   issues: DocIssue[]
@@ -133,6 +178,9 @@ export function validateDocument(document: string): {
   metricCount: number
   cleaningRuleCount: number
   qaRuleCount: number
+  metricCodes: string[]
+  cleaningRuleCodes: string[]
+  qaRuleCodes: string[]
 } {
   const issues: DocIssue[] = []
   const slices = sliceChapters(document)
@@ -154,15 +202,31 @@ export function validateDocument(document: string): {
   let metricCount = 0
   let cleaningRuleCount = 0
   let qaRuleCount = 0
+  let metricCodes: string[] = []
+  let cleaningRuleCodes: string[] = []
+  let qaRuleCodes: string[] = []
   for (const rule of CHAPTER_RULES) {
     const slice = slices.get(rule.no)
     // 缺章已由 E_CHAPTER_N 报错；没有切片就不重复报字段缺失。
     if (slice === undefined) continue
     if (rule.itemAnchor) {
-      const count = countOccurrences(slice, rule.itemAnchor)
-      if (rule.no === 5) metricCount = count
-      if (rule.no === 6) cleaningRuleCount = count
-      if (rule.no === 7) qaRuleCount = count
+      // 同一章节可能同时有“定义表”和“血缘/落位核验表”，按唯一编码计数，
+      // 避免同一指标/规则被重复统计成两条。
+      const rows = tableRows(slice, rule.itemAnchor)
+      const codes = [...new Set(rows.filter(Boolean))]
+      const count = codes.length > 0 ? codes.length : countOccurrences(slice, rule.itemAnchor)
+      if (rule.no === 5) {
+        metricCount = count
+        metricCodes = codes
+      }
+      if (rule.no === 6) {
+        cleaningRuleCount = count
+        cleaningRuleCodes = codes
+      }
+      if (rule.no === 7) {
+        qaRuleCount = count
+        qaRuleCodes = codes
+      }
       if (rule.itemEmptyCode && count === 0) {
         issues.push({ chapter: rule.no, code: rule.itemEmptyCode, message: rule.itemEmptyMessage, severity: "error" })
       }
@@ -199,6 +263,9 @@ export function validateDocument(document: string): {
     metricCount,
     cleaningRuleCount,
     qaRuleCount,
+    metricCodes,
+    cleaningRuleCodes,
+    qaRuleCodes,
   }
 }
 

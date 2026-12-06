@@ -154,6 +154,12 @@ export interface OpenCodeConfig {
   opencodeServerUrl: string;
   /** 归一化 Agent 网关（P4 数据探索先用） */
   agentGatewayUrl: string;
+  /** AgentKit 模型调用方式：opencode（默认）或 OpenAI 兼容直连 */
+  agentKitLlm?: 'opencode' | 'openai-compatible';
+  /** AgentKit 单次模型请求超时（毫秒） */
+  agentKitLlmTimeoutMs?: number;
+  /** coded agent 执行底座：opencode（默认）或 dsh（试点） */
+  codedRuntime?: 'dsh' | 'opencode';
 }
 
 // ─── 对话记录项（旧模型，保留向后兼容） ─────────────────────────
@@ -281,5 +287,7 @@ export const DEFAULT_CONFIG: OpenCodeConfig = {
   enableSandbox: true,
   // sidecar 本地服务地址：opencode 以本地进程方式启动，固定监听 127.0.0.1:4096，非远程地址
   opencodeServerUrl: 'http://127.0.0.1:4096',
-  agentGatewayUrl: 'http://127.0.0.1:4098'
+  agentGatewayUrl: 'http://127.0.0.1:4098',
+  agentKitLlm: 'opencode',
+  agentKitLlmTimeoutMs: 30 * 60_000
 };

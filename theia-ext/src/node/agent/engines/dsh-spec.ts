@@ -269,7 +269,11 @@ function resolveDshCommand(config: EngineRuntimeConfig): { command: string; base
   return onPath ? { command: onPath, baseArgs: [], env: {} } : null;
 }
 
-export function buildDshPlan(config: EngineRuntimeConfig, plugins?: DshPluginMount[]): DshLaunchPlan | null {
+export function buildDshPlan(
+  config: EngineRuntimeConfig,
+  plugins?: DshPluginMount[],
+  runtimeEnv?: Record<string, string>,
+): DshLaunchPlan | null {
   const resolved = resolveDshCommand(config);
   if (!resolved) {
     return null;
@@ -299,7 +303,8 @@ export function buildDshPlan(config: EngineRuntimeConfig, plugins?: DshPluginMou
         ...(model.baseUrl ? { DEEPSEEK_BASE_URL: model.baseUrl } : {}),
         ...(config.backend?.host ? { DATAFORGE_API_HOST: config.backend.host } : {}),
         ...(config.backend?.authToken ? { DATAFORGE_AUTH_TOKEN: config.backend.authToken } : {}),
-        ...(config.backend?.marquezApiUrl ? { MARQUEZ_API_URL: config.backend.marquezApiUrl } : {})
+        ...(config.backend?.marquezApiUrl ? { MARQUEZ_API_URL: config.backend.marquezApiUrl } : {}),
+        ...runtimeEnv
       }
     },
     dshHome,
@@ -322,18 +327,28 @@ export function resolveDshPlugins(): DshPluginMount[] {
     process.resourcesPath ?? ''
   ].filter((dir): dir is string => !!dir);
   for (const root of roots) {
-    const dir = path.join(root, 'dsh-plugins', 'dataforge-tools');
-    if (fs.existsSync(path.join(dir, 'index.mjs'))) {
-      return [{ id: 'dataforge-tools', sourceDir: dir }];
+    const plugins: DshPluginMount[] = [];
+    const toolsDir = path.join(root, 'dsh-plugins', 'dataforge-tools');
+    if (fs.existsSync(path.join(toolsDir, 'index.mjs'))) {
+      plugins.push({ id: 'dataforge-tools', sourceDir: toolsDir });
     }
+    const docsDir = path.join(root, 'dsh-plugins', 'dataforge-docs');
+    if (fs.existsSync(path.join(docsDir, 'index.mjs'))) {
+      plugins.push({ id: 'dataforge-docs', sourceDir: docsDir });
+    }
+    if (plugins.length > 0) return plugins;
   }
   return [];
 }
 
-export function createDshSpec(config: EngineRuntimeConfig, plugins?: DshPluginMount[]): SidecarSpec {
+export function createDshSpec(
+  config: EngineRuntimeConfig,
+  plugins?: DshPluginMount[],
+  runtimeEnv?: Record<string, string>,
+): SidecarSpec {
   return {
     id: DSH_ENGINE_ID,
-    resolveLaunch: () => buildDshPlan(config, plugins)?.launch ?? null,
+    resolveLaunch: () => buildDshPlan(config, plugins, runtimeEnv)?.launch ?? null,
     readiness: { kind: 'handshake', timeoutMs: 60_000 },
     shutdown: { signal: 'SIGTERM', graceMs: 3000 },
     restart: { maxAttempts: 1, backoffMs: 1000 }

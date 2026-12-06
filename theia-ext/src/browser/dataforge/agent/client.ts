@@ -242,8 +242,10 @@ export async function toEngineConfig(config: OpenCodeConfig, engine: EngineKind 
   const first = config.llmModels?.[0];
   const modelId = config.model?.trim() || first?.modelID || 'deepseek-flash';
   const provider = config.modelProvider?.trim() || first?.providerID || 'deepseek';
-  const matched = config.llmModels?.find(item => item.modelID === modelId);
+  const matched = config.llmModels?.find(item => item.providerID === provider && item.modelID === modelId)
+    ?? config.llmModels?.find(item => item.modelID === modelId);
   const token = await getAuthToken();
+  const agentKitLlm = config.agentKitLlm ?? 'opencode';
   return {
     engine,
     model: {
@@ -254,7 +256,32 @@ export async function toEngineConfig(config: OpenCodeConfig, engine: EngineKind 
       reasoningEffort:
         matched?.reasoningEffort === 'none'
           ? 'off'
-          : (matched?.reasoningEffort as 'off' | 'low' | 'high' | 'max' | undefined)
+          : (matched?.reasoningEffort as 'off' | 'low' | 'high' | 'max' | undefined),
+      // 直连模式需要按模型精确取连接；opencode 模式不额外扩散其他模型的凭据。
+      ...(agentKitLlm === 'openai-compatible'
+        ? {
+            global: { apiKey: config.apiKey || undefined, baseUrl: config.baseUrl || undefined },
+            connections: config.llmModels?.map(item => ({
+              provider: item.providerID,
+              id: item.modelID,
+              apiKey: item.apiKey || undefined,
+              baseUrl: item.baseUrl || undefined
+            }))
+          }
+        : {})
+    },
+    agentKit: {
+      llm: agentKitLlm,
+      // 环境变量仅用于试点/ kill switch；未设置时沿用设置，缺省 opencode。
+      codedRuntime:
+        process.env.DATAFORGE_CODED_RUNTIME === 'opencode'
+          ? 'opencode'
+          : process.env.DATAFORGE_CODED_RUNTIME === 'dsh'
+            ? 'dsh'
+            : (config.codedRuntime ?? 'opencode'),
+      ...(typeof config.agentKitLlmTimeoutMs === 'number'
+        ? { timeoutMs: config.agentKitLlmTimeoutMs }
+        : {})
     },
     cwd: config.cwd || undefined,
     // 设置页语义：auto = 自动放行，accept = 每个工具都要确认，reject = 全部拒绝。

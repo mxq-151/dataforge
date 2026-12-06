@@ -113,6 +113,26 @@ export interface GuardConfig {
   checkTools?: string[]
   /** 进入 brief/预算快照的审查闸门；与 requireFacts 的阶段键分开。 */
   reviewGates?: string[]
+  /** finalize 前的业务守卫：返回缺失项即拒绝提交（不执行工具）。 */
+  finalizeGuard?: (
+    input: unknown,
+    facts: Record<string, unknown>,
+    context: StageReadyContext,
+  ) => string[]
+  /**
+   * 进展收敛策略：用“产物游标”判断一步是否真的改变了工作区，
+   * 连续无进展时强制进入只允许 finalize 的收口阶段，防止空转。
+   */
+  progressPolicy?: ProgressPolicy
+}
+
+export interface ProgressPolicy {
+  /** 连续无进展阈值；默认 3。 */
+  maxNoProgress?: number
+  /** 相同只读动作允许次数；达到后第 N+1 次直接拦截。默认 2。 */
+  maxRepeatReads?: number
+  /** 收口阶段名；必须已出现在 allowed 中且只允许 finalize。 */
+  submitStage?: string
 }
 
 interface StateRecord {
@@ -218,6 +238,44 @@ export function replaceStageState(
 export function markFinalized(sessionId: string, config: GuardConfig): void {
   const { facts } = loadStateRecord(sessionId, config)
   writeRecord(sessionId, config, "done", facts)
+}
+
+/** 从工具结果提取产物指纹（路径 → hash），用于判断本步是否真的改变了工作区。 */
+function artifactEntries(parsed: ParsedToolResult): Array<[string, string]> {
+  const out: Array<[string, string]> = []
+  const push = (target: unknown, hash: unknown): void => {
+    if (typeof target === "string" && target && typeof hash === "string" && hash) {
+      out.push([target, hash])
+    }
+  }
+  push(parsed.artifactPath ?? parsed.path, parsed.docHash ?? parsed.hash)
+  for (const key of ["files", "ddls", "artifacts"] as const) {
+    const list = parsed[key]
+    if (!Array.isArray(list)) continue
+    for (const item of list) {
+      if (!item || typeof item !== "object") continue
+      const record = item as Record<string, unknown>
+      push(record.path, record.hash)
+    }
+  }
+  return out
+}
+
+function artifactsFingerprint(artifacts: Record<string, string>): string {
+  return Object.keys(artifacts)
+    .sort()
+    .map((key) => `${key}=${artifacts[key]}`)
+    .join("\n")
+}
+
+function actionFingerprint(toolName: string, input: unknown): string {
+  let body: string
+  try {
+    body = JSON.stringify(input ?? {})
+  } catch {
+    body = String(input)
+  }
+  return `${toolName}\u0000${body}`
 }
 
 function parseToolResult(result: unknown): ParsedToolResult | undefined {
@@ -401,6 +459,44 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
         })
       }
 
+      if (isFinalize && config.finalizeGuard) {
+        const problems = config.finalizeGuard(input, facts, {
+          sessionId,
+          workspace: context.directory ?? context.worktree,
+          directory: context.directory ?? context.worktree,
+        })
+        if (problems.length > 0) {
+          return toolFail("E_STATE_FACTS", "finalize 缺少有效设计校验证据，已拒绝提交", {
+            missing: problems,
+            current,
+          })
+        }
+      }
+
+      // 相同只读动作在产物未变化期间重复到达上限：直接拒绝，不再消耗 LLM 轮次。
+      const progressPolicy = config.progressPolicy
+      if (progressPolicy && !isFinalize && !isWriteToolName(toolName)) {
+        const previous = facts.repeatAction as { key?: string; count?: number } | undefined
+        const key = actionFingerprint(toolName, input)
+        const limit = progressPolicy.maxRepeatReads ?? 1
+        if (previous?.key === key && Number(previous.count ?? 0) >= limit) {
+          // 被拦截的重复动作同样计入“无进展”，否则模型可以靠反复撞墙绕到步数上限。
+          const noProgress = Number(facts.noProgress ?? 0) + 1
+          const repeated = { ...facts, noProgress, repeatAction: { key, count: Number(previous.count ?? 0) + 1 } }
+          const forceSubmit =
+            progressPolicy.submitStage &&
+            facts.wroteSinceStart === true &&
+            noProgress >= (progressPolicy.maxNoProgress ?? 3)
+          const target = forceSubmit && progressPolicy.submitStage ? progressPolicy.submitStage : current
+          writeRecord(sessionId, config, target, repeated)
+          return toolFail(
+            "E_REPEAT_ACTION",
+            `动作 ${toolName} 与最近一次相同且期间产物未变化，已拒绝重复执行；请直接修改缺失内容或调用 ${config.finalizeTool}`,
+            { tool: toolName, repeated: Number(previous.count ?? 0), limit, current, stage: target },
+          )
+        }
+      }
+
       const result = await def.execute(input, { ...context, guardFacts: facts })
       const classification = classificationFor(config, toolName, result)
       if (classification.execution === "failed") {
@@ -423,6 +519,39 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
         if (patch) Object.assign(nextFacts, patch)
       }
 
+      // 进展游标：产物 hash 集合是否变化。无变化计入 noProgress，写入工具标记“已写过”。
+      let forceSubmit = false
+      if (progressPolicy && !isFinalize) {
+        const artifacts = { ...(nextFacts.progressArtifacts as Record<string, string> | undefined) }
+        const before = artifactsFingerprint(artifacts)
+        for (const [target, hash] of artifactEntries(parsed)) artifacts[target] = hash
+        const progressed = artifactsFingerprint(artifacts) !== before
+        nextFacts.progressArtifacts = artifacts
+        if (isWriteToolName(toolName)) nextFacts.wroteSinceStart = true
+        if (progressed) {
+          nextFacts.noProgress = 0
+          nextFacts.repeatAction = undefined
+        } else {
+          nextFacts.noProgress = Number(nextFacts.noProgress ?? 0) + 1
+          if (!isWriteToolName(toolName)) {
+            const key = actionFingerprint(toolName, input)
+            const previous = nextFacts.repeatAction as { key?: string; count?: number } | undefined
+            nextFacts.repeatAction = {
+              key,
+              count: previous?.key === key ? Number(previous.count ?? 0) + 1 : 1,
+            }
+          }
+        }
+        if (
+          progressPolicy.submitStage &&
+          nextFacts.wroteSinceStart === true &&
+          Number(nextFacts.noProgress ?? 0) >= (progressPolicy.maxNoProgress ?? 3) &&
+          current !== progressPolicy.submitStage
+        ) {
+          forceSubmit = true
+        }
+      }
+
       if (isFinalize) {
         // 不在此处直接落 done：runner 还要做服务端输出契约校验，
         // 校验通过后调用 markFinalized；否则保留原阶段允许模型修正后重试。
@@ -433,14 +562,14 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
       }
 
       const next = config.advance[toolName]
-      if (next) {
-        const target = typeof next === "function" ? next(input, current, parsed, nextFacts) : next
-        // target 可以是当前阶段（停留，仅刷新事实）、更早阶段（回退）或新阶段（前进）。
-        writeRecord(sessionId, config, target || current, nextFacts)
-      } else if (Object.keys(nextFacts).length > 0) {
-        // 没有 advance 的工具只刷新事实，不改变阶段。
-        writeRecord(sessionId, config, current, nextFacts)
-      }
+      const target = next
+        ? typeof next === "function"
+          ? next(input, current, parsed, nextFacts)
+          : next
+        : current
+      // 连续无进展后强制收口：阶段切换到只允许 finalize 的 submit，物理阻断继续空转。
+      const finalStage = forceSubmit && progressPolicy?.submitStage ? progressPolicy.submitStage : target || current
+      writeRecord(sessionId, config, finalStage, nextFacts)
       return result
     },
   }
@@ -517,13 +646,18 @@ export function deleteSessionStateFiles(sessionId: string): void {
 export function applyDispatch(
   sessionId: string,
   config: GuardConfig,
-  input: { agentId: string; instruction?: unknown },
+  input: { agentId: string; instruction?: unknown; dispatchId?: string },
   outcome: Record<string, unknown>,
   context: StageReadyContext = {},
 ): string {
   const { state: current, facts } = loadStateRecord(sessionId, config)
   if (current === "done" || !isKnownStage(config, current)) return current
-  const nextFacts = { ...facts, lastDispatch: input.agentId }
+  const nextFacts = {
+    ...facts,
+    lastDispatch: input.agentId,
+    // DSH 派发对账使用；旧调用不传时 facts 形状与行为保持不变。
+    ...(input.dispatchId ? { lastDispatchId: input.dispatchId } : {}),
+  }
   const dispatchTool = dispatchToolName(config.agentId)
   const invalidation = config.invalidates?.[dispatchTool]
   if (invalidation) {
@@ -553,4 +687,20 @@ export function dispatchToolName(agentId: string): string {
 /** 当前阶段允许派发的子 agent 目标；未配置阶段白名单时返回 null（不额外限制）。 */
 export function allowedDispatchTargets(config: GuardConfig, state: string): string[] | null {
   return config.dispatchTargets?.[state] ?? null
+}
+
+/**
+ * 当前阶段对模型可见的业务工具。
+ *
+ * 与 runner 的 allowedNames 保持同一口径：普通工具读 allowed[state]，
+ * finalize 在 finalizeStages 中自动补入。未知阶段和 done 不暴露任何工具。
+ */
+export function allowedToolNames(config: GuardConfig, state: string): string[] {
+  if (state === "done" || !isKnownStage(config, state)) return []
+  const names = [...(config.allowed[state] ?? [])]
+  const finalizeStages = config.finalizeStages ?? [config.finalStage]
+  if (finalizeStages.includes(state) && !names.includes(config.finalizeTool)) {
+    names.push(config.finalizeTool)
+  }
+  return [...new Set(names)]
 }

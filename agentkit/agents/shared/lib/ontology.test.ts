@@ -55,13 +55,13 @@ describe("本体只读客户端（v1/v2 前缀）", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/publish/current")
   })
 
-  it("assets 走 v2 且查询参数用 publishVersion", async () => {
+  it("assets 走 publish 读面且查询参数用 publishVersion", async () => {
     const fetchMock = vi.fn(async () => reply(envelope({ records: [], total: 0, current: 1, size: 20, pages: 0 })))
     vi.stubGlobal("fetch", fetchMock)
     const result = await listAssets({ entityType: "SourceEntity", scope: "published", publishVersion: 7, size: 20 })
     expect(result.status).toBe("ok")
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://localhost:8082/api/ontology/v2/assets?entityType=SourceEntity&scope=published&publishVersion=7&size=20",
+      "http://localhost:8082/api/ontology/v2/publish/assets?entityType=SourceEntity&scope=published&publishVersion=7&offset=0&limit=20",
     )
   })
 
@@ -185,7 +185,7 @@ describe("业务域/术语/流程列表走 /v2/assets", () => {
     expect(all.data.total).toBe(2)
     expect(all.data.records[0]).toMatchObject({ termCode: "t_credit", domainCode: "customer", status: "active" })
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://localhost:8082/api/ontology/v2/assets?entityType=BusinessTerm&scope=latest&current=1&size=500",
+      "http://localhost:8082/api/ontology/v2/publish/assets?entityType=BusinessTerm&offset=0&limit=100",
     )
 
     const byAlias = await listBusinessTerms({ keyword: "授信" })

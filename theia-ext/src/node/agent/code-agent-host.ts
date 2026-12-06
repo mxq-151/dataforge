@@ -9,7 +9,7 @@ import * as os from "node:os"
 import * as path from "node:path"
 import { pathToFileURL } from "node:url"
 import type { AgentEvent, AgentMessage, AgentPart, AgentSession } from "../../common/agent/domain.js"
-import type { PromptResult } from "../../common/agent/engine.js"
+import type { EngineModelConnection, PromptResult } from "../../common/agent/engine.js"
 import type { TranscriptStore } from "./store.js"
 import { findRepoRoot, moduleDir } from "../repo-root.js"
 
@@ -51,7 +51,15 @@ interface CodedBundle {
     sessionId: string
     workspace: string
     input: unknown
-    llm: (prompt: string, meta: { runId: string; agentId: string; step: number; state: string }) => Promise<string | HiddenLlmCompletion>
+    gateway?: {
+      id: string
+      complete(request: {
+        prompt: string
+        meta: { runId: string; agentId: string; sessionId: string; step: number; state: string }
+        signal?: AbortSignal
+      }): Promise<string | HiddenLlmCompletion | { text: string; usage?: Partial<HiddenLlmUsage> }>
+    }
+    llm?: (prompt: string, meta: { runId: string; agentId: string; step: number; state: string }) => Promise<string | HiddenLlmCompletion>
     signal?: AbortSignal
     onEvent?: (event: CodedEvent) => void
     dataDir?: string
@@ -80,6 +88,55 @@ interface CodedBundle {
     recovery?: { kind: string; sessionId?: string; stale?: boolean; score?: number }
   }>
   deleteSessionData?(sessionId: string): void
+  createOpenAICompatibleLlmGateway?(options: {
+    model: string
+    baseUrl: string
+    apiKey?: string
+    providerId?: string
+    timeoutMs?: number
+    reasoningEffort?: "off" | "low" | "high" | "max"
+  }): {
+    id: string
+    complete(request: {
+      prompt: string
+      meta: { runId: string; agentId: string; sessionId: string; step: number; state: string }
+      signal?: AbortSignal
+    }): Promise<{ text: string; usage?: Partial<HiddenLlmUsage> }>
+  }
+}
+
+export interface CodeAgentLlmConfig {
+  mode?: "opencode" | "openai-compatible"
+  timeoutMs?: number
+  /** 运行配置里的当前模型；apiKey/baseUrl 可能是与模型级配置合并后的值。 */
+  model: EngineModelConnection
+  /** 设置页的全局 key/baseUrl；与模型专属配置分开，避免切换模型时串用凭据。 */
+  global?: Pick<EngineModelConnection, "apiKey" | "baseUrl">
+  /** 本次会话选择的模型；缺省表示沿用运行配置的当前模型。 */
+  selectedModel?: EngineModelConnection
+  connections?: EngineModelConnection[]
+  /** 直连模式的思考强度；off 表示不下发。 */
+  reasoningEffort?: "off" | "low" | "high" | "max"
+}
+
+function sameModel(left: EngineModelConnection, right: EngineModelConnection): boolean {
+  return left.provider === right.provider && left.id === right.id
+}
+
+/**
+ * 模型连接解析：先按 provider+id 精确匹配模型列表，再回退全局配置。
+ * 不得回退到其他模型的 key/baseUrl，否则切换模型后会串用凭据。
+ */
+export function resolveCodeAgentConnection(config: CodeAgentLlmConfig): EngineModelConnection {
+  const current = config.selectedModel ?? config.model
+  const match = config.connections?.find(item => sameModel(item, current))
+  const global = config.global ?? { apiKey: config.model.apiKey, baseUrl: config.model.baseUrl }
+  return {
+    provider: current.provider,
+    id: current.id,
+    apiKey: match?.apiKey || global.apiKey || undefined,
+    baseUrl: match?.baseUrl || global.baseUrl || undefined,
+  }
 }
 
 export interface CodeAgentHostOptions {
@@ -135,6 +192,7 @@ export class CodeAgentHost {
     input: unknown
     text: string
     model?: { provider: string; id: string }
+    llm?: Omit<CodeAgentLlmConfig, "model" | "selectedModel"> & { model?: EngineModelConnection }
     backend?: { host?: string; authToken?: string }
     identity?: {
       userKey?: string
@@ -146,6 +204,8 @@ export class CodeAgentHost {
     noResume?: boolean
     tombstonedSessionIds?: string[]
     signal?: AbortSignal
+    /** 宿主附加观察器（运行锁/写标记），不替代内部 UI 事件映射。 */
+    onEvent?: (event: CodedEvent) => void
   }): Promise<PromptResult> {
     await this.load()
     const bundle = this.bundle
@@ -192,6 +252,30 @@ export class CodeAgentHost {
     this.controllers.set(input.session.id, controller)
     const signal = input.signal ?? controller.signal
     try {
+      const defaultModel: EngineModelConnection = input.llm?.model ?? { provider: "", id: "" }
+      const selectedModel: EngineModelConnection | undefined = input.model
+        ? { provider: input.model.provider, id: input.model.id }
+        : undefined
+      const connection = resolveCodeAgentConnection({ ...input.llm, model: defaultModel, selectedModel })
+      const direct = input.llm?.mode === "openai-compatible"
+      let gateway: NonNullable<Parameters<CodedBundle["runCodedAgent"]>[0]["gateway"]> | undefined
+      if (direct) {
+        if (!bundle.createOpenAICompatibleLlmGateway) {
+          throw new Error("E_LLM_GATEWAY_UNAVAILABLE: agents-core 未包含 OpenAI 兼容网关，请重新构建")
+        }
+        if (!connection.baseUrl) {
+          throw new Error("E_LLM_CONFIG: 直连模式需要为当前模型配置 Base URL；opencode 模式可继续使用引擎默认 provider")
+        }
+        if (!connection.id) throw new Error("E_LLM_CONFIG: 直连模式缺少模型 ID")
+        gateway = bundle.createOpenAICompatibleLlmGateway({
+          model: connection.id,
+          baseUrl: connection.baseUrl,
+          ...(connection.apiKey ? { apiKey: connection.apiKey } : {}),
+          providerId: connection.provider,
+          ...(input.llm?.timeoutMs ? { timeoutMs: input.llm.timeoutMs } : {}),
+          ...(input.llm?.reasoningEffort ? { reasoningEffort: input.llm.reasoningEffort } : {}),
+        })
+      }
       const result = await bundle.runCodedAgent({
         agentId: input.agentId,
         sessionId: input.session.id,
@@ -207,19 +291,25 @@ export class CodeAgentHost {
         directory: input.session.directory,
         noResume: input.noResume,
         tombstonedSessionIds: input.tombstonedSessionIds,
-        // 每一步使用独立的隐藏会话：避免上一轮 prompt 叠加造成上下文重复。
-        llm: async (prompt) => {
-          hidden = await this.options.createHiddenSession(input.session)
-          try {
-            return await this.options.promptHidden(hidden, prompt, signal)
-          } finally {
-            // promptHidden 已读完消息与 token；这里删除的是一次性隐藏会话，
-            // 不会影响外层会话的时间线，也不会中断 usage 归属。
-            await this.options.deleteHiddenSession(hidden).catch(() => undefined)
-            hidden = ""
-          }
+        ...(gateway
+          ? { gateway }
+          : {
+              // opencode 模式每一步使用独立的隐藏会话，避免上一轮 prompt 叠加。
+              llm: async (prompt: string) => {
+                hidden = await this.options.createHiddenSession(input.session)
+                try {
+                  return await this.options.promptHidden(hidden, prompt, signal)
+                } finally {
+                  // promptHidden 已读完消息与 token；这里删除一次性隐藏会话。
+                  await this.options.deleteHiddenSession(hidden).catch(() => undefined)
+                  hidden = ""
+                }
+              },
+            }),
+        onEvent: (event) => {
+          this.applyEvent(input.session, assistant, event, toolParts)
+          try { input.onEvent?.(event) } catch { /* 观察器不得影响业务运行 */ }
         },
-        onEvent: (event) => this.applyEvent(input.session, assistant, event, toolParts),
       })
 
       const controlText = formatControlOutcome(result.outcome, result.recovery)

@@ -11,11 +11,15 @@ export type {
   CodedAgentResult,
   CodedEvent,
   LlmCompletion,
+  LlmGateway,
+  LlmRequest,
   LlmRequestMeta,
   LlmUsage,
   PromptSectionStats,
   RunCodedAgentInput,
 } from "./shared/runner"
+export { createOpenAICompatibleLlmGateway, chatCompletionsUrl } from "./shared/openai-compatible-llm-gateway"
+export type { OpenAICompatibleLlmGatewayOptions } from "./shared/openai-compatible-llm-gateway"
 export { CODED_AGENTS, CODED_AGENT_IDS, configureAgentBackend, getCodedAgent } from "./shared/registry"
 export type { CodedAgentSpec, CodedToolEntry } from "./shared/registry"
 export { TASK_SUBAGENTS, TASK_SUBAGENT_FINALIZE_ARGS } from "./task-agent/task-subagents"
@@ -31,6 +35,7 @@ import { deleteSessionBriefs } from "./shared/session-brief"
 import { deleteSessionStateFiles } from "./shared/state-guard"
 import { deleteLegacySubagentSession } from "./shared/subagent-context"
 import { resetOntoSession } from "./onto-agent/lib/model-store"
+import { deleteDshSessionData } from "./shared/dsh-run-store"
 
 /** 宿主删除会话：统一清理 A3 状态、新旧子 agent 台账、onto 会话态与 ResumeBrief。 */
 export function deleteSessionData(sessionId: string): void {
@@ -39,6 +44,11 @@ export function deleteSessionData(sessionId: string): void {
   deleteSessionStateFiles(sessionId)
   deleteSessionBriefs(sessionId)
   resetOntoSession(sessionId)
+  try {
+    deleteDshSessionData(sessionId)
+  } catch {
+    // DSH 运行库不可用不应阻断会话删除；旧状态清理仍必须完成。
+  }
 }
 export { classifyToolResult, isBusinessFailure } from "./shared/tool-result"
 export type { ClassifiedToolResult, FailureKind, Verdict } from "./shared/tool-result"
@@ -71,6 +81,35 @@ export {
   grantRecoveryRetry,
   remainingRepairs,
 } from "./shared/review-budget"
+export {
+  beginDshDocsRun,
+  recoveryOutcome,
+  persistDshDocsBrief,
+} from "./shared/dsh-recovery"
+export type {
+  BeginDshDocsRunInput,
+  BeginDshDocsRunResult,
+  DshDocsRecoveryAction,
+} from "./shared/dsh-recovery"
+export {
+  reconcileDshDispatches,
+  verifyCapturedArtifact,
+  acknowledgeDshRecoveryTarget,
+} from "./shared/dsh-dispatch"
+export type { DshRecoveryReport } from "./shared/dsh-dispatch"
+export {
+  acquireDshRunLock,
+  getDshRunLock,
+  rebindDshRootSession,
+  renewDshRunLock,
+  updateDshRunLockActivity,
+  getDshSessionMark,
+  markDshSessionWrite,
+  releaseDshRunLock,
+  listDshRecoveryBlocks,
+  getDshRunOutcome,
+} from "./shared/dsh-run-store"
+export type { DshRunLock, DshRecoveryBlock } from "./shared/dsh-run-store"
 export type { ReviewBudget } from "./shared/review-budget"
 export {
   loadSubagentHistory,

@@ -129,6 +129,8 @@ function defaultBuildSubInput({ parentInput, instruction, facts }: BuildSubInput
     requirementSummary: facts.requirementSummary,
     designSummary: facts.designSummary,
     tables: facts.tables,
+    designValidated: facts.designValidated,
+    designModelHash: facts.designModelHash,
   }
 }
 

@@ -63,6 +63,33 @@ describe("按章切片校验", () => {
     expect(result.qaRuleCount).toBe(1)
   })
 
+  it("同章多张表出现相同指标编码时只计一次", () => {
+    const table = [
+      "| 指标编码 | 说明 |",
+      "| --- | --- |",
+      "| M001 | 定义表 |",
+      "| M002 | 定义表 |",
+    ].join("\n")
+    const verify = ["| 指标编码 | 核验方式 |", "| --- | --- |", "| M001 | 血缘 |", "| M002 | 血缘 |"].join("\n")
+    const result = validateDocument(doc({ 5: `${CH5}\n${table}\n${verify}` }))
+    expect(result.metricCount).toBe(2)
+    expect(result.metricCodes).toEqual(["M001", "M002"])
+  })
+
+  it("表格规则按数据行计数，不再把多行规则误报成 1 条", () => {
+    const header = "| 规则编码 | 阶段 | 动作 | 目标 | 规则表达式 | 异常处理 | 优先级 | 生效版本 |"
+    const separator = "| --- | --- | --- | --- | --- | --- | --- | --- |"
+    const rows = Array.from(
+      { length: 11 },
+      (_, i) =>
+        `| CLN-${String(i + 1).padStart(3, "0")} | ODS→DWD | 过滤 | ods_orders.order_id | 非空 | 告警 | P0 | v1.0 |`,
+    )
+    const result = validateDocument(doc({ 6: [header, separator, ...rows].join("\n") }))
+    expect(result.cleaningRuleCount).toBe(11)
+    expect(result.cleaningRuleCodes).toEqual(rows.map((_, i) => `CLN-${String(i + 1).padStart(3, "0")}`))
+    expect(result.issues.some((issue) => issue.code === "E_CLEANING_EMPTY")).toBe(false)
+  })
+
   it("字段写错章节会被拦截（全文 includes 的旧语义不再放行）", () => {
     // 指标内容被写到第 2 章；第 5 章只剩占位 → 第 5 章缺全部字段且指标为空。
     const misplaced = doc({ 2: CH5, 5: "（略）" })

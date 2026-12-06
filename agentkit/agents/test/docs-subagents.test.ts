@@ -59,6 +59,8 @@ const designerOutput = {
   docHash,
   designSummary: "ODS/DWD/DWS 分层",
   tables: [{ name: "dwd_orders", layer: "DWD", grain: "order_id", source: "ods_orders" }],
+  designValidated: true,
+  designModelHash: "sha256:design-test",
 }
 
 const designReviewOutput = {
@@ -102,23 +104,30 @@ describe("docs-agent 四个子 agent", () => {
     expect(getCodedAgent("req-writer")?.tools.map((tool) => tool.name)).toEqual([
       "docs-discover-context",
       "docs-build-outline",
+      "docs-ontology-relations",
+      "docs-ontology-infer",
       "docs-read",
       "docs-write",
       "req-writer-finalize",
     ])
     expect(getCodedAgent("req-reviewer")?.tools.map((tool) => tool.name)).toEqual([
+      "docs-ontology-infer",
       "docs-read",
       "docs-validate",
       "req-reviewer-finalize",
     ])
     expect(getCodedAgent("data-designer")?.tools.map((tool) => tool.name)).toEqual([
       "docs-discover-context",
+      "docs-ontology-infer",
+      "docs-design-validate",
       "docs-read",
       "docs-write",
       "ddl-write",
       "data-designer-finalize",
     ])
     expect(getCodedAgent("design-reviewer")?.tools.map((tool) => tool.name)).toEqual([
+      "docs-ontology-relations",
+      "docs-ontology-infer",
       "docs-read",
       "docs-validate",
       "design-reviewer-finalize",
@@ -132,6 +141,22 @@ describe("docs-agent 四个子 agent", () => {
       () => decision("docs-dispatch", { agentId: "req-reviewer", instruction: "审查最新稿" }),
       () => decision("req-reviewer-finalize", reviewerOutput),
       () => decision("docs-dispatch", { agentId: "data-designer", instruction: "完善第 8 章" }),
+      () =>
+        decision("docs-design-validate", {
+          domainCode: "sales",
+          entities: [
+            {
+              entityCode: "order",
+              name: "订单",
+              tableAssetId: "table:sales.orders",
+              attributes: [
+                { attributeCode: "order_id", name: "订单号", role: "natural_key" },
+                { attributeCode: "amount", name: "金额", role: "measure" },
+              ],
+            },
+          ],
+          relations: [],
+        }),
       () => decision("data-designer-finalize", designerOutput),
       () => decision("docs-dispatch", { agentId: "design-reviewer", instruction: "审查设计" }),
       () => decision("design-reviewer-finalize", designReviewOutput),
@@ -146,6 +171,8 @@ describe("docs-agent 四个子 agent", () => {
           requirementSummary: writerOutput.summary,
           designSummary: designerOutput.designSummary,
           tables: designerOutput.tables,
+          designValidated: true,
+          designModelHash: designerOutput.designModelHash,
           metrics: reviewerOutput.metrics,
           cleaningRules: reviewerOutput.cleaningRules,
           qaRules: reviewerOutput.qaRules,
@@ -166,14 +193,14 @@ describe("docs-agent 四个子 agent", () => {
       docHash,
       designSummary: designerOutput.designSummary,
     })
-    expect(calls()).toBe(9)
+    expect(calls()).toBe(10)
     expect(result.trace?.children.map((child) => child.agentId)).toEqual([
       "req-writer",
       "req-reviewer",
       "data-designer",
       "design-reviewer",
     ])
-    expect(result.trace?.treeUsage.llmCalls).toBe(9)
+    expect(result.trace?.treeUsage.llmCalls).toBe(10)
     expect(result.trace?.decisions.map((step) => step.childRunId).filter(Boolean)).toHaveLength(4)
     // 第二次派发（req-reviewer）应自动带上第一次 req-writer 的结论；
     // 这里记录的是实际 select 结果，不是仅凭台账推测。

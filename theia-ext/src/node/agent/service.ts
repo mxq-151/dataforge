@@ -48,6 +48,7 @@ export class AgentService {
   private readonly createAdapter: (kind: EngineKind, store: TranscriptStore) => AgentEngine;
   private active?: EngineKind;
   private switching = new Map<EngineKind, Promise<EngineStatus>>();
+  private dshPrewarm?: Promise<void>;
 
   constructor(options: AgentServiceOptions = {}) {
     this.store = options.store ?? new TranscriptStore();
@@ -92,6 +93,7 @@ export class AgentService {
     if (kind) {
       await this.deactivate(kind);
       this.configs.delete(kind);
+      this.wireDocsDelegates();
       if (this.active === kind) {
         this.active = [...this.engines.keys()].find(item => item !== kind);
       }
@@ -102,6 +104,7 @@ export class AgentService {
       await this.deactivate(engine);
       this.configs.delete(engine);
     }
+    this.wireDocsDelegates();
     this.active = undefined;
     this.markReadonlyForStoppedEngines();
   }
@@ -148,6 +151,12 @@ export class AgentService {
     this.bind(kind, adapter);
     this.active = kind;
     this.configs.set(kind, config);
+    if (kind === 'opencode' && config.agentKit?.codedRuntime === 'dsh') {
+      void this.prewarmDsh(config).catch(error => {
+        console.warn('[agent-service] DSH 预检启动失败，docs 将在确认无写入后回退 opencode', error);
+      });
+    }
+    this.wireDocsDelegates();
     this.markReadonlyForStoppedEngines();
     this.bus.emit({ type: 'engine.status', status });
     return status;
@@ -164,6 +173,41 @@ export class AgentService {
       console.warn(`[agent-service] 停止 ${kind} 失败`, error);
     }
     // 保留 adapter 实例以便再次 start；activate 成功后会重新 subscribe。
+  }
+
+  /** DSH 与 opencode 使用同一模型/后端配置；预热失败不阻断 opencode 启动。 */
+  private prewarmDsh(opencodeConfig: EngineRuntimeConfig): Promise<void> {
+    if (this.dshPrewarm) return this.dshPrewarm;
+    const dshConfig: EngineRuntimeConfig = {
+      ...opencodeConfig,
+      engine: 'dsh',
+      agentKit: { ...opencodeConfig.agentKit, codedRuntime: 'dsh' }
+    };
+    this.dshPrewarm = this.switchEngine('dsh', dshConfig)
+      .then(() => undefined)
+      .finally(() => {
+        this.dshPrewarm = undefined;
+        this.wireDocsDelegates();
+      });
+    return this.dshPrewarm;
+  }
+
+  /** opencode 会话中的 docs-agent 可按配置委托给并存的 DSH 适配器。 */
+  private wireDocsDelegates(): void {
+    const dsh = this.engines.get('dsh');
+    const opencode = this.engines.get('opencode');
+    if (opencode instanceof OpencodeAdapter) {
+      opencode.setDshDocsDelegate(
+        dsh instanceof DshAdapter && dsh.status().state === 'ready'
+          ? (sessionId, input) => dsh.prompt(sessionId, { ...input, suppressTranscript: true })
+          : undefined,
+        // 即使 DSH 未就绪也必须预检写入标记；否则崩溃/停机后可能绕过
+        // “写后禁止自动换引擎重放”的约束直接进入 opencode。
+        dsh instanceof DshAdapter
+          ? (sessionId, input) => dsh.prepareDocsDelegate(sessionId, input)
+          : undefined
+      );
+    }
   }
 
   private bind(kind: EngineKind, adapter: AgentEngine): void {
@@ -258,6 +302,9 @@ export class AgentService {
     this.store.deleteSession(id);
     if (adapter instanceof OpencodeAdapter) {
       adapter.deleteCodeAgentSessionData?.(id);
+    } else if (this.engines.get('opencode') instanceof OpencodeAdapter) {
+      // DSH 会话也可能复用同一 agents-core 状态库；删除时统一清理 root/child 数据。
+      (this.engines.get('opencode') as OpencodeAdapter).deleteCodeAgentSessionData?.(id);
     }
     this.bus.emit({ type: 'session.deleted', sessionId: id });
   }
@@ -279,6 +326,25 @@ export class AgentService {
     if (input.backend && engine instanceof OpencodeAdapter) {
       // 只更新内存中的连接配置；sidecar 无需为 token 刷新重启。
       engine.updateBackendContext(input.backend);
+      const dsh = this.engines.get('dsh');
+      const dshConfig = this.configs.get('dsh');
+      if (dsh instanceof DshAdapter && dshConfig) {
+        dsh.updateBackendContext(input.backend);
+        this.configs.set('dsh', {
+          ...dshConfig,
+          backend: { ...(dshConfig.backend ?? {}), ...input.backend }
+        });
+      }
+    }
+    if (
+      engine instanceof OpencodeAdapter &&
+      input.agent === 'docs-agent' &&
+      this.configs.get('opencode')?.agentKit?.codedRuntime === 'dsh' &&
+      this.dshPrewarm
+    ) {
+      // 等待启动结果，避免首个 docs 请求在 delegate 尚未接线时直接走 opencode。
+      await this.dshPrewarm.catch(() => undefined);
+      this.wireDocsDelegates();
     }
     return engine.prompt(sessionId, input);
   }

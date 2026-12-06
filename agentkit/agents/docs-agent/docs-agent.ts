@@ -17,10 +17,24 @@ import { readTool } from "./tool/read"
 import { validateTool, validateDocument } from "./tool/validate"
 import { submitTool } from "./tool/submit"
 import { ddlWriteTool } from "./tool/ddl-write"
+import { ontologyInferTool } from "./tool/ontology-infer"
+import { ontologyRelationsTool } from "./tool/ontology-relations"
+import { designValidateTool } from "./tool/design-validate"
 
 export { DOC_CHAPTERS, validateDocument }
 
-const tools: ToolDefinition[] = [discoverContextTool, buildOutlineTool, writeTool, readTool, validateTool, submitTool, ddlWriteTool]
+const tools: ToolDefinition[] = [
+  discoverContextTool,
+  buildOutlineTool,
+  ontologyInferTool,
+  ontologyRelationsTool,
+  designValidateTool,
+  writeTool,
+  readTool,
+  validateTool,
+  submitTool,
+  ddlWriteTool,
+]
 
 /** docs-agent 的结构化输出契约（服务端词表校验由 runner 完成）。 */
 export const docsFinalize: LegacyToolDefinition = {
@@ -43,6 +57,8 @@ export const docsFinalize: LegacyToolDefinition = {
       .array(z.object({ engine: z.string(), path: z.string() }))
       .default([])
       .describe("数仓设计产出的 DDL 清单（ddls/<engine>/ 脚本，由 data-designer 通过 ddl-write 写入）"),
+    designValidated: z.boolean().optional().describe("data-designer 的服务端设计校验是否通过"),
+    designModelHash: z.string().optional().describe("docs-design-validate 返回的 modelHash"),
     warnings: z.array(z.string()).default([]),
     // 以下数组用于服务端词表校验（单位/刷新/粒度/清洗动作/质检类型），
     // 枚举不在客户端硬编码，由 runner 用 schema-releases/latest 校验。
@@ -87,10 +103,11 @@ export const agentPrompt = [
   "4. design-review：docs-dispatch({ agentId:'design-reviewer', instruction })。",
   "   passed=true → finalize；passed=false → 回 designing 修复；第二次仍失败 → blocked。",
   "5. finalize：先读取「已记录事实」中的 artifactPath/docHash/domain/规则摘要，必要时用 docs-validate 复核，",
-  "   然后调用 docs-finalize 提交最终结果。可选调用 docs-submit 提交 G4 需求。",
+  "   然后调用 docs-finalize 提交最终结果（必须带 designValidated=true 与 designModelHash）。可选调用 docs-submit 提交 G4 需求。",
   "",
   "# 派发要求",
   "- instruction 必须写清当前文档路径、上一轮 issues（如有）、本轮要完成的范围；不要只写一句“继续”。",
+  "- 子 agent 因步数/空转失败后重试时，instruction 必须说明「文档已存在且已写入，先 docs-read 一次确认，随后直接 finalize 或只修复列出的 issues」，禁止从头重写。",
   "- 只能派发当前阶段允许的子 agent；子 agent 失败时父状态不推进，根据失败原因重试。",
   "- 不要臆造子 agent 未返回的路径、hash、表或指标；最终输出必须来自事实或工具结果。",
   "- 不要绕过子 agent 直接 docs-write；编排器没有该工具。",
@@ -101,6 +118,14 @@ export const agentPrompt = [
   "# 内容契约",
   "- 各模块内容必须写在对应章节内：docs-validate 按章切片校验，字段写在错误章节同样判失败（issue 带 chapter 定位）。",
   "- 指标定义必须包含 12 项：指标编码、指标名称、业务含义、所属业务域、计算口径、统计粒度、时间维度、过滤条件、数据来源、单位、精度/格式、负责人。",
+  "- 需求文档定义的是新指标：新指标编码允许未注册，不得因此删减；血缘核验只针对其依赖的已发布基础指标/源字段，新编码不能作为推理 seeds。",
+  ...(process.env.DATAFORGE_METRIC_MINING === "guided"
+    ? [
+        "- 第 5 章必须基于发布版实体/关系与字段自主挖掘指标集，优先关系差异（标价 vs 成交价、运费 vs 商品金额）、状态转化、时效、结构与复购；常规五类只作兜底，只复述用户点名指标视为不合格。",
+      ]
+    : [
+        "- 第 5 章必须基于第 3 章「关系度量分析」自主推导指标，不套用固定类别或具体指标示例；只复述用户点名指标视为不合格。",
+      ]),
   "- 清洗规则必须包含：规则编码、阶段、动作、目标、规则表达式、异常处理、优先级、生效版本。",
   "- 质检规则必须包含：规则类型、目标、严重级别、规则表达式、处理方式、负责人。",
   "- 第 8 章必须出现 ODS/DWD/DWS 分层字样与字段来源映射；缺分层直接判失败（E_DESIGN_LAYER），来源/粒度/分区/调度依赖缺失会被警告。",

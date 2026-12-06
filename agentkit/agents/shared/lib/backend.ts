@@ -4,38 +4,68 @@
  * 底层复用 agents/shared/lib（http / ontology / dataset），
  * 本文件补充 telemetry 读面与发布版钉定、LLM 脱敏。
  */
-import { apiHost, authToken, hasApiAccess, requestJson, type QueryValue } from "./http"
+import {
+  apiHost,
+  authToken,
+  getRequestBackendScope,
+  hasApiAccess,
+  httpRequestScope,
+  requestJson,
+  type QueryValue,
+  type RequestBackendScope,
+} from "./http"
 import { getPublishCurrent } from "./ontology"
 
-export { apiHost, authToken, hasApiAccess, requestJson }
+export { apiHost, authToken, hasApiAccess, httpRequestScope, requestJson, runWithBackendScope } from "./http"
+export type { RequestBackendScope } from "./http"
 export * from "./ontology"
 export * from "./dataset"
 
 export interface BackendContextOptions {
+  /** 旧参数名，继续兼容；与 host 同时传入时以 host 为准。 */
   apiHost?: string
+  /** 显式后端地址；未传时沿用 apiHost、当前作用域或进程环境。 */
+  host?: string
   authToken?: string
   projectKey?: string
   publishVersion?: number
+  /**
+   * 是否把显式 host/authToken 写入 process.env，默认 true（旧 opencode 行为）。
+   * DSH 多会话传 false，并通过 httpRequestScope 隔离每次工具调用。
+   */
+  writeProcessEnv?: boolean
 }
 
 /**
  * 一次 run 的后端上下文。
  *
- * - 地址/凭据写入进程环境，复用 shared/lib/http 的单一真源；
+ * - 默认把地址/凭据写入进程环境，保持旧 opencode 行为；
+ * - writeProcessEnv:false 不修改进程环境，显式配置只在本上下文解析发布版时使用；
  * - publishVersion 首次解析后钉定，后续所有查询复用之；
  * - sanitize 移除版本号、令牌、连接串，供提示词与工具返回使用。
  */
 export class BackendContext {
   readonly projectKey?: string
   private pinned?: number
+  private readonly requestScope?: RequestBackendScope
 
   constructor(options: BackendContextOptions = {}) {
-    if (options.apiHost?.trim()) {
-      process.env.DATAFORGE_API_HOST = options.apiHost.trim().replace(/\/+$/, "")
+    const host = (options.host?.trim() || options.apiHost?.trim())?.replace(/\/+$/, "")
+    const token = options.authToken?.trim() || undefined
+
+    if (options.writeProcessEnv !== false) {
+      if (host) process.env.DATAFORGE_API_HOST = host
+      if (token) process.env.DATAFORGE_AUTH_TOKEN = token
+    } else {
+      const parent = getRequestBackendScope()
+      this.requestScope = {
+        ...parent,
+        // DSH 作用域是完整凭据边界：没有显式 host/token 时不能借用另一会话的 env。
+        apiHost: host || parent?.apiHost || "",
+        authToken: token ?? parent?.authToken,
+      }
     }
-    if (options.authToken?.trim()) {
-      process.env.DATAFORGE_AUTH_TOKEN = options.authToken.trim()
-    }
+
     this.projectKey = options.projectKey
     this.pinned = options.publishVersion
   }
@@ -50,13 +80,16 @@ export class BackendContext {
 
   async ensurePublishVersion(): Promise<number | undefined> {
     if (this.pinned !== undefined) return this.pinned
-    if (!hasApiAccess()) return undefined
-    const result = await getPublishCurrent()
-    if (result.status !== "ok" || !result.data) return undefined
-    const version = Number(result.data.publishVersion)
-    if (!Number.isFinite(version) || version <= 0) return undefined
-    this.pinned = version
-    return version
+    const resolve = async (): Promise<number | undefined> => {
+      if (!hasApiAccess()) return undefined
+      const result = await getPublishCurrent()
+      if (result.status !== "ok" || !result.data) return undefined
+      const version = Number(result.data.publishVersion)
+      if (!Number.isFinite(version) || version <= 0) return undefined
+      this.pinned = version
+      return version
+    }
+    return this.requestScope ? httpRequestScope(this.requestScope, resolve) : resolve()
   }
 
   sanitize(value: unknown): unknown {

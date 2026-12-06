@@ -173,7 +173,7 @@ function install(routes: Routes = {}) {
         ?? inner({ releaseVersion: "v1.5", entityClassCount: 3, vocabulary: { entityClasses: ENTITY_CLASSES } })
       return reply(body, routes.schemaStatus ?? 200)
     }
-    if (url.includes("/api/ontology/v2/assets")) {
+    if (url.includes("/api/ontology/v2/publish/assets")) {
       const parsed = new URL(url)
       const assetId = parsed.searchParams.get("assetId")
       if (assetId) {

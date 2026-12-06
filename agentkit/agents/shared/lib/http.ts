@@ -1,9 +1,11 @@
+import { AsyncLocalStorage } from "node:async_hooks"
+
 /**
  * 跨 kit 的唯一 HTTP 出口（L0 基础原语）。
  *
  * 约束：
  * - 只允许访问 `/api/**`；不直连任何集群；
- * - 凭据只从进程环境读取，永不写日志、永不回显；
+ * - 凭据优先从当前请求作用域读取，再回退进程环境，永不写日志、永不回显；
  * - 统一超时；超时不重试（幂等 GET 是否重试由调用方决定）；
  * - 服务端成功信封固定为 `{ code: 200, message|msg, data }`；
  * - 失败抛出 HttpError，并用 `kind` 给出与领域无关的分类：
@@ -68,20 +70,63 @@ export function httpError(kind: HttpFailureKind, message: string, detail?: HttpE
   return new HttpError(kind, message, detail)
 }
 
+/**
+ * 单次工具调用的后端隔离信息。
+ *
+ * 只有 apiHost/authToken 参与 HTTP；userKey/hostKey/projectRoot 是后续缓存
+ * 隔离可用的身份维度，当前传输层不读取。未传时仍可只使用 host/token。
+ */
+export interface RequestBackendScope {
+  apiHost: string
+  authToken?: string
+  userKey?: string
+  hostKey?: string
+  projectRoot?: string
+}
+
+const requestBackendScope = new AsyncLocalStorage<RequestBackendScope>()
+
+/**
+ * 在当前异步调用链中绑定后端凭据。Promise、setTimeout 与 fetch 都会继承，
+ * 但同一进程内的其他并发调用链不会看到该作用域。
+ *
+ * 当前作用域优先于进程环境；authToken 缺省时回退 env，显式空 token 表示
+ * 匿名请求。没有作用域时完全保持原有 env 行为。
+ */
+export function httpRequestScope<T>(scope: RequestBackendScope, run: () => T): T {
+  return requestBackendScope.run(scope, run)
+}
+
+/** 与 httpRequestScope 等价的显式命名，方便调用方按语义选择。 */
+export const runWithBackendScope = httpRequestScope
+
+/** 读取当前异步调用链的作用域；主要供 BackendContext 合并嵌套上下文。 */
+export function getRequestBackendScope(): RequestBackendScope | undefined {
+  return requestBackendScope.getStore()
+}
+
+function currentApiHostRaw(): string {
+  const scope = requestBackendScope.getStore()
+  const raw = scope?.apiHost ?? process.env.DATAFORGE_API_HOST ?? ""
+  return raw.trim()
+}
+
 /** 服务端地址；未注入时直接失败，不做任何默认端口猜测。 */
 export function apiHost(): string {
-  const raw = (process.env.DATAFORGE_API_HOST ?? "").trim()
+  const raw = currentApiHostRaw()
   if (!raw) throw httpError("unavailable", "未注入 DATAFORGE_API_HOST，无法访问 dataforge-server")
   return raw.replace(/\/+$/, "")
 }
 
 export function authToken(): string | null {
-  const raw = (process.env.DATAFORGE_AUTH_TOKEN ?? "").trim()
+  const scope = requestBackendScope.getStore()
+  // 作用域存在时是完整凭据边界：未提供 token 即匿名，绝不回退其他会话/全局 token。
+  const raw = (scope ? scope.authToken ?? "" : process.env.DATAFORGE_AUTH_TOKEN ?? "").trim()
   return raw ? raw : null
 }
 
 export function hasApiAccess(): boolean {
-  return Boolean((process.env.DATAFORGE_API_HOST ?? "").trim())
+  return Boolean(currentApiHostRaw())
 }
 
 export type QueryValue = string | number | boolean | undefined | null

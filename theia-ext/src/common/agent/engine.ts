@@ -16,6 +16,13 @@ import type {
   EngineStatus
 } from './domain.js';
 
+export interface EngineModelConnection {
+  provider: string;
+  id: string;
+  apiKey?: string;
+  baseUrl?: string;
+}
+
 export interface EngineRuntimeConfig {
   engine: EngineKind;
   model: {
@@ -24,6 +31,18 @@ export interface EngineRuntimeConfig {
     apiKey?: string;
     baseUrl?: string;
     reasoningEffort?: 'off' | 'low' | 'high' | 'max';
+    /** 设置页中的全局连接；与当前模型自己的 apiKey/baseUrl 分开保存。 */
+    global?: Pick<EngineModelConnection, 'apiKey' | 'baseUrl'>;
+    /** 直连模式下的模型连接表； coded agent 切换会话模型时按 provider+id 精确匹配。 */
+    connections?: EngineModelConnection[];
+  };
+  /** AgentKit 专用执行配置；不影响普通会话使用的引擎。 */
+  agentKit?: {
+    /** opencode=沿用隐藏会话；openai-compatible=runner 直接调用 Chat Completions。 */
+    llm?: 'opencode' | 'openai-compatible';
+    /** coded agent 执行底座；缺省 opencode，DSH 试点验收后再改默认。 */
+    codedRuntime?: 'dsh' | 'opencode';
+    timeoutMs?: number;
   };
   cwd?: string;
   permissionMode: 'auto' | 'ask' | 'reject';

@@ -168,6 +168,9 @@ export const docsGuard: GuardConfig = {
           docHash: result.docHash ?? facts.docHash,
           designSummary: result.designSummary,
           tables: result.tables ?? facts.tables,
+          // 服务端设计校验结果：finalize 必须带着它一起提交。
+          designValidated: result.designValidated === true,
+          designModelHash: result.designModelHash,
           // 数仓设计产出的 DDL 清单（ddls/<engine>/），随 facts 传递并进 finalize 输出。
           ...(Array.isArray(result.ddls) && result.ddls.length > 0 ? { ddls: result.ddls } : {}),
         }
@@ -196,9 +199,19 @@ export const docsGuard: GuardConfig = {
   requireFacts: {
     "designing": ["docHash"],
     "design-review": ["docHash"],
-    finalize: (facts) => facts.lastReviewPassed === true && facts.designReviewPassed !== false,
+    finalize: (facts) => {
+      const missing = [
+        ...(facts.lastReviewPassed === true ? [] : ["lastReviewPassed:missing"]),
+        ...(facts.designReviewPassed !== false ? [] : ["designReviewPassed:failed"]),
+        ...(facts.designValidated === true ? [] : ["designValidated:missing"]),
+        ...(typeof facts.designModelHash === "string" && facts.designModelHash
+          ? []
+          : ["designModelHash:missing"]),
+      ]
+      return missing.length === 0 ? true : missing
+    },
   },
-  finalizeHashFacts: ["docHash"],
+  finalizeHashFacts: ["docHash", "designModelHash"],
   recoverFinalize: (facts, missing) => {
     if (!missing.some((key) => key.endsWith(":stale") || key.endsWith(":unreadable"))) return null
     return {
@@ -240,9 +253,12 @@ export const docsGuard: GuardConfig = {
     "docs-dispatch": (result, input) => {
       const agentId = (input as { agentId?: string })?.agentId
       if (agentId === "req-writer" || agentId === "data-designer") {
-        // 写操作使对应阶段的旧审查结论失效；保留另一道闸门的结论。
+        // 写操作使对应阶段的旧审查结论失效；需求重写还必须使旧设计模型失效。
         return agentId === "req-writer"
-          ? ["lastReviewPassed", "lastReviewIssues", "lastReviewSummary", "designReviewPassed"]
+          ? [
+              "lastReviewPassed", "lastReviewIssues", "lastReviewSummary", "designReviewPassed",
+              "designValidated", "designModelHash",
+            ]
           : ["lastReviewPassed", "lastReviewIssues", "lastReviewSummary"]
       }
       return []

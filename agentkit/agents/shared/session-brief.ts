@@ -9,7 +9,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { procsRoot } from "./lib/procs"
+import { procsRoot, procsRootFor, projectCode } from "./lib/procs"
 import type { RunIdentity } from "./run-identity"
 import type { ReviewBudget } from "./review-budget"
 
@@ -107,10 +107,14 @@ function fallbackFile(sessionId: string, agentId: string): string {
   return path.join(briefFallbackDir(), `${safe(sessionId)}.${safe(agentId)}.json`)
 }
 
-function openDb(projectRoot: string): DatabaseSync | null {
+function openDb(projectRoot: string, hostKey?: string, explicitProjectCode?: string): DatabaseSync | null {
   let dir: string
   try {
-    dir = procsRoot(projectRoot)
+    // DSH 不写 process.env；必须按本轮 identity.hostKey/projectCode 选库，
+    // 否则不同 host 或显式项目编码会落到错误目录。SQL 仍做完整身份过滤。
+    dir = hostKey
+      ? procsRootFor(hostKey, explicitProjectCode || projectCode(projectRoot, hostKey))
+      : procsRoot(projectRoot)
   } catch {
     return null
   }
@@ -414,7 +418,7 @@ export function saveSessionBrief(input: Omit<SessionBrief, "briefId" | "schemaVe
     source: { ...input.source, updatedAt: now },
   })
   const identity = brief.identity
-  const db = identity.userKey ? openDb(identity.projectRoot) : null
+  const db = identity.userKey ? openDb(identity.projectRoot, identity.hostKey, identity.projectCode) : null
   if (!db || !identity.userKey) {
     writeFallback(brief)
     return brief
@@ -468,7 +472,7 @@ function readFallback(sessionId: string, agentId: string): SessionBrief | null {
 }
 
 export function latestSessionBrief(sessionId: string, agentId: string, identity?: RunIdentity): SessionBrief | null {
-  const db = identity?.userKey ? openDb(identity.projectRoot) : null
+  const db = identity?.userKey ? openDb(identity.projectRoot, identity.hostKey, identity.projectCode) : null
   if (db && identity?.userKey) {
     try {
       const row = db
@@ -495,7 +499,7 @@ export function latestSessionBrief(sessionId: string, agentId: string, identity?
 export function queryBriefs(query: BriefQuery): SessionBrief[] | null {
   const identity = query.identity
   if (!identity.userKey || !identity.projectRoot) return []
-  const db = openDb(identity.projectRoot)
+  const db = openDb(identity.projectRoot, identity.hostKey, identity.projectCode)
   if (!db) return null
   const clauses = [
     "host_key = ?", "tenant_id = ?", "user_key = ?", "project_code = ?", "project_root = ?",

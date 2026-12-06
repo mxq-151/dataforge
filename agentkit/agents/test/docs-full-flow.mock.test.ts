@@ -217,6 +217,24 @@ function reviewerFinalize(docHash: string, passed = true, issues: unknown[] = []
   })
 }
 
+function designValidateStep() {
+  return decision("docs-design-validate", {
+    domainCode: "sales",
+    entities: [
+      {
+        entityCode: "order",
+        name: "订单",
+        tableAssetId: "table:demo.orders",
+        attributes: [
+          { attributeCode: "order_id", name: "订单号", role: "natural_key" },
+          { attributeCode: "amount", name: "金额", role: "measure" },
+        ],
+      },
+    ],
+    relations: [],
+  })
+}
+
 function designerFinalize(docHash = DESIGN_HASH) {
   return decision("data-designer-finalize", {
     artifactPath: DOC_PATH,
@@ -224,6 +242,8 @@ function designerFinalize(docHash = DESIGN_HASH) {
     designSummary: "ODS/DWD/DWS 分层与订单粒度设计",
     tables: [{ name: "dwd_orders", layer: "DWD", grain: "order_id/day", source: "ods_orders" }],
     ddls: [{ engine: "hive", path: DDL_PATH }],
+    designValidated: true,
+    designModelHash: "sha256:design-test",
   })
 }
 
@@ -254,6 +274,8 @@ function docsFinalizeInput(docHash = DESIGN_HASH) {
     designSummary: "ODS/DWD/DWS 分层与订单粒度设计",
     tables: [{ name: "dwd_orders", layer: "DWD", grain: "order_id/day", source: "ods_orders" }],
     ddls: [{ engine: "hive", path: DDL_PATH }],
+    designValidated: true,
+    designModelHash: "sha256:design-test",
     warnings: [],
     metrics: [{ code: "M001", unit: "元", refresh: "daily", grain: "day" }],
     cleaningRules: [{ code: "C001", action: "dedupe", targetLevel: "row" }],
@@ -279,6 +301,7 @@ function fullPassSteps(): Array<() => string> {
     () => decision("docs-read", { path: DOC_PATH }),
     () => decision("docs-write", { path: DOC_PATH, content: designContent }),
     () => decision("ddl-write", { files: [{ path: DDL_PATH, content: DDL_CONTENT }] }),
+    () => designValidateStep(),
     () => designerFinalize(),
     // 父：design-review
     () => decision("docs-dispatch", { agentId: "design-reviewer", instruction: "审查设计与 DDL" }),
@@ -347,7 +370,7 @@ describe("docs-agent mock LLM 完整需求/设计流程", () => {
 
     expect(result.status).toBe("completed")
     expect(result.outcome?.outcome).toBe("completed")
-    expect(script.calls()).toBe(17)
+    expect(script.calls()).toBe(18)
     expect(fetchMock).not.toHaveBeenCalled()
 
     // 实际落盘内容与 hash 一致；不是仅靠 finalize 自报。
@@ -582,6 +605,8 @@ describe("docs-agent mock LLM 完整需求/设计流程", () => {
       docHash: OLD_HASH,
       lastReviewPassed: true,
       designReviewPassed: true,
+      designValidated: true,
+      designModelHash: "sha256:design-test",
       metrics: [{ code: "M001" }],
       cleaningRules: [{ code: "C001" }],
       qaRules: [{ type: "not_null" }],

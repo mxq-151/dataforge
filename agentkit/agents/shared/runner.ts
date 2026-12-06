@@ -48,39 +48,13 @@ import {
 import type { TurnOutcome, HandoffEnvelope } from "./turn-outcome"
 import { createReviewBudget, parseBudgets } from "./review-budget"
 import { sanitizeForLlm } from "./lib/backend"
+import type { LlmCompletion, LlmGateway, LlmPromptFunction, LlmRequestMeta, LlmUsage } from "./llm-gateway"
+
+export type { LlmCompletion, LlmGateway, LlmRequest, LlmRequestMeta, LlmUsage } from "./llm-gateway"
 
 export interface CodedEvent {
   type: string
   data: Record<string, unknown>
-}
-
-/** 单次 LLM 补全的真实消耗；由宿主从 opencode assistant 消息读取，不做本地估算。 */
-export interface LlmUsage {
-  input: number
-  output: number
-  reasoning: number
-  cacheRead: number
-  cacheWrite: number
-  total: number
-  cost: number
-  /** 一次 runner 决策可能触发 opencode 内部多条 assistant 消息，这里是消息数。 */
-  messages: number
-  modelId?: string | null
-  providerId?: string | null
-  messageIds?: string[]
-}
-
-export interface LlmCompletion {
-  text: string
-  usage?: Partial<LlmUsage>
-}
-
-export interface LlmRequestMeta {
-  runId: string
-  agentId: string
-  sessionId: string
-  step: number
-  state: string
 }
 
 export interface RunCodedAgentInput {
@@ -88,8 +62,10 @@ export interface RunCodedAgentInput {
   sessionId: string
   workspace: string
   input: unknown
-  /** opencode client 文本补全；由宿主注入。 */
-  llm: (prompt: string, meta: LlmRequestMeta) => Promise<string | LlmCompletion>
+  /** 引擎无关的模型网关；与 llm 二选一。子 agent 递归时复用同一实例。 */
+  gateway?: LlmGateway
+  /** 兼容既有调用方的文本补全回调；新代码优先使用 gateway。 */
+  llm?: LlmPromptFunction
   signal?: AbortSignal
   onEvent?: (event: CodedEvent) => void
   /** run 记录目录；缺省不落盘。 */
@@ -247,6 +223,21 @@ export async function runCodedAgent(input: RunCodedAgentInput): Promise<CodedAge
   const spec = getCodedAgent(input.agentId)
   if (!spec) {
     return { status: "failed", error: { code: "E_UNKNOWN_AGENT", message: `未知智能体：${input.agentId}` }, events: [], steps: 0 }
+  }
+  if (!input.gateway && typeof input.llm !== "function") {
+    return {
+      status: "failed",
+      error: { code: "E_LLM_GATEWAY_REQUIRED", message: "未注入模型网关：请提供 gateway 或兼容的 llm 回调" },
+      events: [],
+      steps: 0,
+    }
+  }
+  const gateway: LlmGateway = input.gateway ?? {
+    id: "callback",
+    async complete(request) {
+      const result = await input.llm!(request.prompt, request.meta, request.signal)
+      return typeof result === "string" ? { text: result } : result
+    },
   }
   const events: CodedEvent[] = []
   const emit = (type: string, data: Record<string, unknown> = {}): void => {
@@ -678,12 +669,16 @@ export async function runCodedAgent(input: RunCodedAgentInput): Promise<CodedAge
       const llmStarted = Date.now()
       let completion: string | LlmCompletion
       try {
-        completion = await input.llm(rendered.text, {
-          runId,
-          agentId: spec.id,
-          sessionId: input.sessionId,
-          step: steps,
-          state,
+        completion = await gateway.complete({
+          prompt: rendered.text,
+          meta: {
+            runId,
+            agentId: spec.id,
+            sessionId: input.sessionId,
+            step: steps,
+            state,
+          },
+          signal: input.signal,
         })
       } catch (error) {
         stepTrace.llmDurationMs = Date.now() - llmStarted
@@ -854,7 +849,7 @@ export async function runCodedAgent(input: RunCodedAgentInput): Promise<CodedAge
             instruction: dispatchInput.instruction,
             facts: stateRecord.facts,
           }),
-          llm: input.llm,
+          gateway,
           signal: input.signal,
           dataDir: input.dataDir,
           publishVersion: input.publishVersion,
@@ -1662,10 +1657,20 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
 }
 
+/** 进展游标/重复动作属于运行时内部事实，不注入提示词，避免干扰模型判断。 */
+const INTERNAL_FACT_KEYS = new Set([
+  "progressArtifacts",
+  "noProgress",
+  "repeatAction",
+  "wroteSinceStart",
+  "lastReadDocHash",
+])
+
 /** 注入提示词的 facts 做体积约束，避免审查问题把上下文撑爆。 */
 function sanitizeFacts(facts: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [key, rawValue] of Object.entries(facts)) {
+    if (INTERNAL_FACT_KEYS.has(key)) continue
     const value = sanitizeForLlm(rawValue)
     const text = JSON.stringify(value)
     if (text && text.length > 6_000) {
