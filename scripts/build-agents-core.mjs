@@ -9,7 +9,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 const root = path.resolve(import.meta.dirname, "..")
-const entry = path.join(root, "agentkit", "agents", "index.ts")
+const entry = path.join(root, "dsh-kit", "agents", "index.ts")
 const outDir = path.join(root, "resources", "agent-core")
 
 if (!fs.existsSync(entry)) {

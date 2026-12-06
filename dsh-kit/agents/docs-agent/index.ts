@@ -1,0 +1,334 @@
+// @ts-nocheck
+/**
+ * DataForge docs coded-agent 的 DSH 插件入口。
+ *
+ * 只接管具有可信 task envelope 的 root 及其受控 child；其他 DSH 会话不注册
+ * 业务工具，也不改变原有 QA/Ontology/通用聊天行为。
+ */
+import { registerDocsTools } from "./lib/register-tools"
+import { createDispatchService } from "./lib/dispatch"
+import { registerTurnControl, persistOutcome } from "./lib/turn"
+import { ensureRootContext, bindingForAgent, rootBindingFor, cachePublishVersion } from "./lib/runtime-context"
+import { readTaskEnvelope } from "./lib/binding"
+import { loadStateRecord } from "../../shared/tools/state-guard"
+import { docsGuard } from "./state"
+import { getDshDocsAgentSpec } from "../../shared/dsh-docs-spec"
+import { putRunOutcome } from "./lib/bridge-client"
+import { readChildFinalize, bindSessionQuery } from "./lib/session-query"
+import { createDshBriefStore } from "./lib/brief-store"
+import { parseWithZod } from "./lib/schema"
+import { beginDshDocsRun, persistDshDocsBrief } from "../../shared/dsh-recovery"
+import { reconcileDshDispatches, acknowledgeDshRecoveryTarget } from "../../shared/dsh-dispatch"
+import {
+  findActiveDshAttemptByTarget,
+  saveDshBinding,
+  getDshRunOutcome,
+  updateDshRunLockActivity,
+  listDshRecoveryBlocks,
+} from "../../shared/lib/dsh-run-store"
+
+export const name = "dataforge-docs"
+export const inject = ["tools", "subagents", "systemPrompt", "sessionQuery"]
+
+export function apply(ctx) {
+  const query = bindSessionQuery(ctx)
+  if (!query) {
+    ctx.logger?.warn?.("[dataforge-docs] sessionQuery 不可用：child finalize 将无法从会话日志恢复")
+  }
+  const briefStore = createDshBriefStore(ctx)
+  const envelopes = new Map()
+
+  function envelopeOf(binding) {
+    const rootId = binding.role === "root" ? binding.dshAgentSessionId : rootBindingFor(binding.parentDataforgeSessionId)?.dshAgentSessionId
+    if (!rootId) throw new Error("E_ROOT_BINDING_MISSING")
+    if (!envelopes.has(rootId)) {
+      const envelope = readTaskEnvelope(rootId)
+      if (!envelope) throw new Error("E_TRUSTED_TASK_MISSING")
+      envelopes.set(rootId, envelope)
+    }
+    return envelopes.get(rootId)
+  }
+
+  function bindingOf(agent) {
+    const existing = bindingForAgent(agent)
+    if (existing) return existing
+    const sessionId = String(agent?.session?.header?.id ?? agent?.session?.id ?? agent?.id ?? "")
+    const parentId = String(agent?.session?.header?.parentSession ?? "")
+    if (parentId) {
+      const parent = bindingForAgent({ session: { id: parentId } })
+      // 若 DSH 未沿用预留 childId，则由当前唯一 active attempt 确定角色。
+      if (parent) {
+        const candidates = ["req-writer", "req-reviewer", "data-designer", "design-reviewer"]
+          .map(target => findActiveDshAttemptByTarget(parent.dataforgeSessionId, target))
+          .filter(Boolean)
+        const active = candidates.length === 1 ? candidates[0] : null
+        if (active) {
+          const now = new Date().toISOString()
+          const binding = {
+            dataforgeSessionId: active.childSessionId,
+            acpSessionId: parent.acpSessionId,
+            dshAgentSessionId: sessionId,
+            role: "child",
+            agentId: active.target,
+            workspace: parent.workspace,
+            parentDataforgeSessionId: parent.dataforgeSessionId,
+            dispatchId: active.dispatchId,
+            turnId: parent.turnId,
+            publishVersion: parent.publishVersion,
+            stepCount: 0,
+            steerCount: 0,
+            createdAt: now,
+            updatedAt: now,
+          }
+          saveDshBinding(binding)
+          return binding
+        }
+      }
+    }
+    const envelope = readTaskEnvelope(sessionId)
+    if (!envelope) return null
+    // agent/created 与首个 pre-step 都可能调用；ensureRootContext 幂等写入。
+    const binding = ensureRootContext(sessionId)
+    return binding
+  }
+
+  async function initializeRootTurn(binding) {
+    if (binding.role !== "root") return null
+    const envelope = envelopeOf(binding)
+    const sessionId = binding.dataforgeSessionId
+    if (initializedTurns.has(`${sessionId}:${binding.turnId}`)) return null
+    initializedTurns.add(`${sessionId}:${binding.turnId}`)
+
+    // 只在本 turn 第一次进入时对账：能从 child 会话读到 finalize 就补 apply，
+    // 读不到则标记中断，不自动重放写 Agent。
+    const report = await reconcileDshDispatches(sessionId, docsGuard, binding.workspace, {
+      readCaptured: attempt => readCapturedFinalize(attempt),
+    })
+    if (report.applied.length > 0 || report.interrupted.length > 0 || report.conflicts.length > 0) {
+      await postRecoveryEvent(binding, "recovery.reconciled", report)
+    }
+    // DSH plugin record 是召回权威源；不可用或为空时回退 procs.db。
+    const preloadedBriefs = await briefStore.load(envelope.identity).catch(() => null)
+    const result = beginDshDocsRun({
+      dataforgeSessionId: sessionId,
+      workspace: binding.workspace,
+      runInput: envelope.runInput,
+      requestText: envelope.requestText,
+      identity: envelope.identity,
+      noResume: envelope.noResume,
+      tombstones: Array.isArray(envelope.runInput?.tombstonedSessionIds)
+        ? envelope.runInput.tombstonedSessionIds.map(String)
+        : undefined,
+      recoveryRetry: envelope.runInput?.recoveryRetry === true || envelope.runInput?.explicitRecoveryRetry === true,
+      briefs: preloadedBriefs,
+    })
+    if (result.objectiveKey) binding.objectiveKey = result.objectiveKey
+    recoveryIdentities.set(sessionId, { identity: result.identity, objectiveKey: result.objectiveKey })
+    if (result.action.kind !== "ready") {
+      const outcome = recoveryActionOutcome(result.action)
+      await persistOutcome(binding, outcome, envelope.bridgeUrl)
+      await postRecoveryEvent(binding, "recovery.action", { kind: result.action.kind })
+    } else if (result.action.recoveryText) {
+      recoveryNotes.set(sessionId, result.action.recoveryText)
+      await postRecoveryEvent(binding, "recovery.selected", {
+        sessionId: result.action.recoveredFromSession,
+        state: result.action.state,
+      })
+    }
+    return result.action
+  }
+
+  async function readCapturedFinalize(attempt) {
+    const spec = getDshDocsAgentSpec(attempt.target)
+    if (!spec) return null
+    const captured = await readChildFinalize(ctx, attempt.childSessionId, spec.finalizeTool)
+    if (!captured?.ok) return null
+    const tool = spec.tools.find(item => item.finalize)
+    try {
+      return tool ? parseWithZod(tool.inputSchema, captured.args) : captured.args
+    } catch {
+      return null
+    }
+  }
+
+  async function postRecoveryEvent(binding, type, data) {
+    try {
+      const envelope = envelopeOf(binding)
+      const { postDshEvent } = await import("./lib/bridge-client")
+      await postDshEvent(envelope.bridgeUrl, {
+        type,
+        dataforgeSessionId: binding.dataforgeSessionId,
+        ...data,
+      })
+    } catch {
+      // 恢复事件是可观测性增强，不改变状态机结果。
+    }
+  }
+
+  function recoveryActionOutcome(action) {
+    if (action.kind === "needs_input") {
+      return { status: "needs_input", state: "intake", question: action.question }
+    }
+    if (action.kind === "answered") {
+      return { status: "answered", state: "done", output: action.answer }
+    }
+    if (action.kind === "blocked") {
+      return {
+        status: "blocked", state: "blocked", errorCode: action.code,
+        message: action.message, unresolvedIssues: action.unresolvedIssues,
+      }
+    }
+    return { status: "completed", state: action.state }
+  }
+
+  const initializedTurns = new Set()
+  const recoveryNotes = new Map()
+  const recoveryIdentities = new Map()
+
+  function saveBrief(binding, runStatus) {
+    if (binding.role !== "root") return
+    const recovered = recoveryIdentities.get(binding.dataforgeSessionId)
+    if (!recovered) return
+    const envelope = envelopeOf(binding)
+    persistDshDocsBrief({
+      identity: recovered.identity,
+      objectiveKey: recovered.objectiveKey,
+      runId: binding.turnId,
+      turnId: binding.turnId,
+      requestText: envelope.requestText,
+      runStatus,
+      trigger: "dsh-turn",
+      saveBrief: input => briefStore.save(binding.dataforgeSessionId, input),
+    })
+  }
+
+  async function finishTerminal(binding, state, output) {
+    const envelope = envelopeOf(binding)
+    if (state === "done") {
+      const facts = loadStateRecord(binding.dataforgeSessionId, docsGuard).facts
+      await persistOutcome(binding, {
+        status: "completed",
+        state,
+        output: output ?? facts.finalOutput ?? { artifactPath: facts.artifactPath, docHash: facts.docHash },
+      }, envelope.bridgeUrl)
+      saveBrief(binding, "completed")
+    } else {
+      const facts = loadStateRecord(binding.dataforgeSessionId, docsGuard).facts
+      await persistOutcome(binding, {
+        status: "blocked",
+        state,
+        message: String(facts.blockedReason ?? "审查未通过，流程已阻断"),
+        unresolvedIssues: facts.lastReviewIssues ?? [],
+      }, envelope.bridgeUrl)
+      saveBrief(binding, "blocked")
+    }
+  }
+
+  async function finishBlocked(binding, errorCode, message) {
+    const envelope = envelopeOf(binding)
+    await persistOutcome(binding, {
+      status: "blocked",
+      state: loadStateRecord(binding.dataforgeSessionId, docsGuard).state,
+      errorCode,
+      message,
+    }, envelope.bridgeUrl)
+    saveBrief(binding, "failed")
+  }
+
+  const dispatchService = createDispatchService(ctx, {
+    envelopeOf,
+    get runInput() {
+      return undefined
+    },
+    runInputFor(binding) {
+      try {
+        return envelopeOf(binding).runInput
+      } catch {
+        return undefined
+      }
+    },
+    allowRecoveryRetryFor(binding, target) {
+      const input = envelopeOf(binding).runInput
+      const allowed = input?.recoveryRetry === true || input?.explicitRecoveryRetry === true
+      if (allowed) {
+        // 一次显式恢复授权清除全部未知 attempt 的阻断；历史记录和审计仍保留。
+        for (const block of listDshRecoveryBlocks(binding.dataforgeSessionId)) {
+          acknowledgeDshRecoveryTarget(binding.dataforgeSessionId, block.target)
+        }
+      }
+      return allowed
+    },
+    saveBrief(dataforgeSessionId, input) {
+      return briefStore.save(dataforgeSessionId, input)
+    },
+    markActivity(binding, patch) {
+      const root = rootBindingFor(binding.parentDataforgeSessionId ?? binding.dataforgeSessionId)
+      const envelope = root ? readTaskEnvelope(root.dshAgentSessionId) : null
+      updateDshRunLockActivity(
+        binding.parentDataforgeSessionId ?? binding.dataforgeSessionId,
+        binding.turnId,
+        envelope?.lockOwnerId ?? "dsh-plugin",
+        patch,
+      )
+    },
+  })
+
+  ctx.systemPrompt.section({
+    name: "dataforge:docs-role",
+    order: 2850,
+    text: assembly => {
+      const agent = assembly?.agent
+      const sessionId = String(agent?.session?.header?.id ?? agent?.session?.id ?? agent?.id ?? "")
+      const binding = bindingForAgent(agent) ?? (readTaskEnvelope(sessionId) ? bindingOf(agent) : null)
+      if (!binding) return ""
+      return getDshDocsAgentSpec(binding.agentId)?.prompt ?? ""
+    },
+  })
+
+  registerDocsTools(ctx, {
+    dispatch: dispatchService.dispatch,
+    envelopeOf,
+    runInputFor: binding => {
+      try {
+        return envelopeOf(binding).runInput
+      } catch {
+        return undefined
+      }
+    },
+    async onRootFinalized(binding, output) {
+      const envelope = envelopeOf(binding)
+      cachePublishVersion(binding.dataforgeSessionId, output.publishVersion)
+      await finishTerminal(binding, "done", output)
+    },
+  })
+
+  registerTurnControl(ctx, {
+    bindingOf,
+    initializeRootTurn,
+    recoveryNoteFor: binding => binding.role === "root" ? recoveryNotes.get(binding.dataforgeSessionId) : "",
+    finishTerminal,
+    finishBlocked,
+    hasTerminalOutcome: binding => Boolean(getDshRunOutcome(binding.dataforgeSessionId, binding.turnId)),
+  })
+
+  // 仅在受管 root/child 上启用非业务工具拒绝；其他会话完全不干预。
+  const businessTools = new Set([
+    "docs-dispatch", "docs-validate", "docs-submit", "docs-finalize",
+    "docs-discover-context", "docs-build-outline", "docs-ontology-infer",
+    "docs-design-validate", "docs-read", "docs-write", "ddl-write",
+    "req-writer-finalize", "req-reviewer-finalize", "data-designer-finalize", "design-reviewer-finalize",
+  ])
+  ctx.on("tools/pre-execute", async (exec, next) => {
+    const binding = bindingForAgent(exec.agent)
+    if (!binding) return next()
+    if (!businessTools.has(exec.name)) {
+      return { kind: "deny", reason: `DATAFORGE-TOOL-FENCE: ${exec.name} 不在 docs coded-agent 白名单中` }
+    }
+    return next()
+  }, { prepend: true })
+
+  // 启动时明确能力缺口，避免插件看似加载但无法派发。
+  if (ctx.subagents?.getProvider?.("spawn") === undefined) {
+    ctx.logger?.warn?.("[dataforge-docs] spawn provider 尚未注册；dispatch 将在 provider 出现后可用")
+  }
+}

@@ -21,8 +21,8 @@
     "format": "prettier --write \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
     "test": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm test --prefix theia-ext",
-    "test:agentkit": "vitest run --config vitest.agentkit.config.mts",
-    "ci": "npm run lint && npm run build && npm run build --prefix browser-app && npm test && npm run test:agentkit"
+    "test:dsh-kit": "vitest run --config vitest.dsh-kit.config.mts",
+    "ci": "npm run lint && npm run build && npm run build --prefix browser-app && npm test && npm run test:dsh-kit"
   },
   "dependencies": {
     "monaco-editor": "0.54.0"
