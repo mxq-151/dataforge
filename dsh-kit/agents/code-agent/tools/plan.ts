@@ -22,8 +22,10 @@ import {
   stringArrayFrom,
   tableViolations,
 } from "../lib/whitelist"
-import { getDocMetrics } from "../lib/doc-metrics"
+import { getDocMetrics, getMetricChanges } from "../lib/doc-metrics"
 import { plannedScopeHash } from "../lib/doc-ledger"
+import { isAllowedPlanPath } from "../lib/code-structure"
+import { isProcessingMode, processingModeFileIssues, recommendSparkStyle, type ProcessingMode } from "../lib/processing-mode"
 
 export const planTool: ToolDefinition<
   {
@@ -110,6 +112,31 @@ export const planTool: ToolDefinition<
       warnings.push("文档未提取到指标编码，跳过指标对齐校验")
     }
 
+    // 增量约束：只允许新增/调整指标进入本轮计划；未变更指标沿用现有代码，
+    // 已删除指标不得继续实现，避免“增量需求触发全量重写”。
+    const metricChanges =
+      getMetricChanges(ctx.sessionId) ??
+      (ctx.guardFacts?.metricChanges as ReturnType<typeof getMetricChanges>)
+    if (metricChanges && metrics.length > 0) {
+      const normalized = metrics.map((item) => item.toUpperCase())
+      const unchanged = normalized.filter((code) => metricChanges.unchanged.includes(code))
+      if (unchanged.length > 0) {
+        return toolFail(
+          "E_INCREMENTAL_METRIC_UNCHANGED",
+          `增量编码不得重写未变更指标：${unchanged.join("、")}；只实现新增/调整指标，未变更指标沿用现有代码`,
+          { metrics, unchanged, metricChanges },
+        )
+      }
+      const removed = normalized.filter((code) => metricChanges.removed.includes(code))
+      if (removed.length > 0) {
+        return toolFail(
+          "E_METRIC_DELETED",
+          `指标已在设计文档标记删除：${removed.join("、")}；不得继续实现，删除代码由 code-write 按设计执行`,
+          { metrics, removed, metricChanges },
+        )
+      }
+    }
+
     const docHash = ctx.guardFacts?.docHash
     if (typeof docHash !== "string" || !docHash) {
       return toolFail("E_STATE_FACTS", "code-plan 缺少已读取的 docHash；先执行 code-load-doc", {
@@ -117,6 +144,42 @@ export const planTool: ToolDefinition<
       })
     }
     const files = args.files ?? []
+    // 处理模式只能来自集群技术栈或用户显式指定，不能由需求文档/模型自由选择。
+    const inputMode = (ctx.input as { processingMode?: unknown } | undefined)?.processingMode
+    const mode = ctx.guardFacts?.processingMode ?? inputMode
+    if (!isProcessingMode(mode)) {
+      return toolFail(
+        "E_STACK_UNRESOLVED",
+        "尚未确定 processingMode：先调用 code-stack 读取集群技术栈，或在运行输入中显式指定 processingMode",
+        { processingMode: mode ?? null },
+      )
+    }
+    const modeIssues = processingModeFileIssues(mode as ProcessingMode, files)
+    if (modeIssues.length > 0) {
+      return toolFail(
+        "E_PROCESSING_MODE_MISMATCH",
+        `计划文件与处理模式 ${String(mode)} 不一致：${modeIssues.join("；")}`,
+        { processingMode: mode, files, issues: modeIssues },
+      )
+    }
+    if (mode === "spark-sql" || mode === "spark-rdd") {
+      const advice = recommendSparkStyle(steps)
+      if (mode === "spark-sql" && advice.style === "rdd") {
+        warnings.push(`计划步骤更符合 RDD 特征（${advice.reasons.join("、")}）；若确认 SQL 更易维护可继续，否则改用 spark-rdd`)
+      }
+      if (mode === "spark-rdd" && advice.style === "sql") {
+        warnings.push(`计划步骤以结构化 ETL 为主（${advice.reasons.join("、")}）；优先考虑 spark-sql，RDD 仅用于 SQL 难以表达的场景`)
+      }
+    }
+    // 计划文件路径必须实际可写：python/ 根目录、sqls/dim 等非法分层会让 review 永远缺文件。
+    const invalidFiles = files.filter((file) => !isAllowedPlanPath(file))
+    if (invalidFiles.length > 0) {
+      return toolFail(
+        "E_PLAN_FILE_PATH",
+        `计划文件路径不合法：${invalidFiles.join("、")}；代码文件必须位于 sqls/<ods|dwd|dws|ads>/、python/<ods|dwd|dws|ads>/ 或 spark-app|flink-app/src/main/{java|scala}/{groupId}/<layer>/；计划报告固定为 plans/plan-report.json（由 harness 生成，不能 code-write）`,
+        { files, invalidFiles },
+      )
+    }
     const scopeHash = plannedScopeHash(docHash, files, {
       tables,
       metrics,
@@ -137,6 +200,7 @@ export const planTool: ToolDefinition<
       warnings,
       requirementIds: args.requirementIds ?? [],
       files,
+      processingMode: mode,
       // 是否需要执行计划由实际作业形态决定；模型不能通过传 false 摘除该必需检查。
       planReportRequired: args.planReportRequired === true || /spark-app|flink-app|python|plans\//.test(files.join("\n")),
       noWorkBasis: args.noWorkBasis ?? null,

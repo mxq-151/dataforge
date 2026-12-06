@@ -43,12 +43,25 @@ export const planValidateTool: ToolDefinition<{ planPath?: string }, Record<stri
     const report = parsed.report
 
     let whitelist = getWhitelist(ctx.sessionId)
+    const inherited = [
+      ...new Set([
+        ...stringArrayFrom(ctx.input, "publishedTables"),
+        ...stringArrayFrom(ctx.guardFacts, "publishedTables"),
+        ...stringArrayFrom(ctx.guardFacts?.plan, "tables"),
+      ]),
+    ]
+    const expectedTables = [
+      ...new Set([...stringArrayFrom(ctx.input, "expectedTables"), ...stringArrayFrom(ctx.guardFacts, "expectedTables")]),
+    ]
     if (!whitelist || whitelist.tables.size === 0) {
-      const expectedTables = stringArrayFrom(ctx.input, "expectedTables")
-      const fetched = await fetchPublishedTables(ctx)
-      if (fetched.tables.length > 0 || expectedTables.length > 0) {
-        whitelist = mergeWhitelist(ctx.sessionId, [...fetched.tables, ...expectedTables], expectedTables.length > 0)
+      // 续跑时进程内缓存为空：优先用 facts/run input 交接的表，避免把发布版源表判成越界。
+      const fetched = inherited.length > 0 ? { tables: [], warnings: [] } : await fetchPublishedTables(ctx)
+      const tables = [...new Set([...inherited, ...expectedTables, ...fetched.tables])]
+      if (tables.length > 0) {
+        whitelist = mergeWhitelist(ctx.sessionId, tables, expectedTables.length > 0)
       }
+    } else if (inherited.length > 0) {
+      whitelist = mergeWhitelist(ctx.sessionId, inherited, whitelist.strict)
     }
     if (!whitelist || whitelist.tables.size === 0) {
       return toolFail("E_PLAN_WHITELIST_UNAVAILABLE", "表白名单不可用（资产清单读取失败且未交接 expectedTables），无法校验计划表", {

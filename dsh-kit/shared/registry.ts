@@ -139,6 +139,7 @@ const codeTools: CodedToolEntry[] = [
   // 编排器工具集：不包含 code-write/code-run-harness（归 job-developer 子 agent）。
   dispatchEntry("code-agent", Object.keys(CODE_SUBAGENTS)),
   entry("code-load-doc", coreTool("code-agent", codeAgent.tools, "code-load-doc"), codeGuard),
+  entry("code-stack", coreTool("code-agent", codeAgent.tools, "code-stack"), codeGuard),
   entry("code-context", coreTool("code-agent", codeAgent.tools, "code-context"), codeGuard),
   entry("code-plan", coreTool("code-agent", codeAgent.tools, "code-plan"), codeGuard),
   entry("code-check", coreTool("code-agent", codeAgent.tools, "code-check"), codeGuard),

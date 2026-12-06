@@ -15,6 +15,8 @@ import {
 } from "../code-agent/lib/whitelist"
 import { runHarnessTool } from "../code-agent/tools/run-harness"
 import { planValidateTool } from "../code-agent/tools/plan-validate"
+import { planReportTool } from "../code-agent/tools/plan-report"
+import { deriveStack, inferWorkloadFromText, processingModeFileIssues, recommendSparkStyle } from "../code-agent/lib/processing-mode"
 import { parsePlanReport, validatePlanReport } from "../code-agent/lib/plan-contract"
 import {
   extractEmbeddedSql,
@@ -39,7 +41,7 @@ afterEach(() => {
   resetJoinEvidenceForTest(sessionId)
 })
 
-function ctx(input?: unknown, guardFacts: Record<string, unknown> = { docHash: "sha256:test-doc" }) {
+function ctx(input?: unknown, guardFacts: Record<string, unknown> = { docHash: "sha256:test-doc", processingMode: "spark-sql" }) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "code-validate-"))
   // 真实链路中 code-plan 只在 code-load-doc 之后（planning 阶段）执行；
   // 直达工具的夹具必须显式提供已读取的 docHash，否则应被 E_STATE_FACTS 拒绝。
@@ -580,6 +582,19 @@ describe("目录结构与代码头规范", () => {
         (issue) => issue.code === "E_CODE_HEADER_ENGINE" && issue.message.includes("flink9"),
       ),
     ).toBe(true)
+
+    const pyEngine = [
+      "# @datasource: sales.orders",
+      "# @engine: python3",
+      "# @upstream: ods_sync_daily",
+      "# @params: dt=业务日期",
+      "print('job')",
+    ].join("\n")
+    await writeTool.execute({ files: [{ path: "python/ods/py_engine.py", content: pyEngine }] }, workspace)
+    const result3 = await checkTool.execute({ files: [{ path: "python/ods/py_engine.py", content: pyEngine }] }, workspace)
+    expect(
+      (result3 as { issues: Array<{ code: string }> }).issues.some((issue) => issue.code === "E_CODE_HEADER_ENGINE"),
+    ).toBe(false)
   })
 
   it("parseCodeHeader：多 @ 字段同行混合解析", async () => {
@@ -693,5 +708,167 @@ describe("表引用提取与归一化", () => {
   it("tableViolations：全名或末段命中白名单即放行", () => {
     const tables = new Set(["db.dwd_orders", "dwd_orders"])
     expect(tableViolations(["DB.DWD_ORDERS", "dwd_orders", "ods_x"], tables)).toEqual(["ods_x"])
+  })
+})
+
+describe("计划路径、部分写入与计划报告校验", () => {
+  it("code-plan 拒绝不可写路径（python 根目录 / sqls 非法分层），允许 plans/*.json", async () => {
+    const result = await planTool.execute(
+      {
+        tables: ["dwd_orders"],
+        metrics: [],
+        steps: ["实现作业"],
+        files: ["python/order_job.py", "sqls/dim/dim_date.sql", "python/ads/order_job.py", "plans/plan-report.json"],
+      },
+      ctx({ expectedTables: ["dwd_orders"] }),
+    )
+    const text = String(result)
+    expect(text).toContain("E_PLAN_FILE_PATH")
+    expect(text).toContain("python/order_job.py")
+    expect(text).toContain("sqls/dim/dim_date.sql")
+    expect(text).not.toContain("E_CODE_PATH")
+  })
+
+  it("code-write 批量含非法路径：合法文件先落盘，错误信息只列非法路径", async () => {
+    const workspace = ctx()
+    let code: string | undefined
+    let message = ""
+    try {
+      await writeTool.execute(
+        {
+          files: [
+            { path: "sqls/ods/ods_ok.sql", content: "SELECT 1;" },
+            { path: "python/order_job.py", content: "print('job')" },
+          ],
+        },
+        workspace,
+      )
+    } catch (error) {
+      code = String((error as { code?: string }).code)
+      message = error instanceof Error ? error.message : String(error)
+    }
+    expect(code).toBe("E_CODE_PATH")
+    expect(message).toContain("python/order_job.py")
+    expect(fs.existsSync(path.join(workspace.workspace, "sqls/ods/ods_ok.sql"))).toBe(true)
+    expect(fs.existsSync(path.join(workspace.workspace, "python/order_job.py"))).toBe(false)
+  })
+
+  it("code-check 接受 harness 生成的 plans/*.json，只校验存在性与 JSON", async () => {
+    const workspace = ctx()
+    fs.mkdirSync(path.join(workspace.workspace, "plans"), { recursive: true })
+    fs.writeFileSync(
+      path.join(workspace.workspace, "plans/plan-report.json"),
+      JSON.stringify({ tables: ["dwd_orders"], joins: [] }),
+    )
+    const ok = await checkTool.execute({ files: [{ path: "plans/plan-report.json" }] }, workspace)
+    expect((ok as { ok: boolean }).ok).toBe(true)
+
+    fs.writeFileSync(path.join(workspace.workspace, "plans/plan-report.json"), "{not-json")
+    const bad = await checkTool.execute({ files: [{ path: "plans/plan-report.json" }] }, workspace)
+    const issues = (bad as { issues: Array<{ code: string }> }).issues
+    expect(issues.some((issue) => issue.code === "E_FILE_JSON_INVALID")).toBe(true)
+  })
+})
+
+describe("code-plan-report 确定性生成", () => {
+  it("扫描 SQL 与内嵌 SQL，提取 tables/joins 并写 plans/plan-report.json", async () => {
+    const workspace = ctx()
+    const sql = [
+      "-- @datasource: olist_orders, olist_order_items",
+      "-- @engine: spark",
+      "-- @upstream: ods_sync_daily",
+      "-- @params: dt=业务日期",
+      "SELECT o.order_id, i.order_id",
+      "FROM olist_orders o",
+      "JOIN olist_order_items i ON o.order_id = i.order_id;",
+    ].join("\n")
+    const py = [
+      "# @datasource: olist_orders",
+      "# @engine: python",
+      "# @upstream: ods_sync_daily",
+      "# @params: dt=业务日期",
+      "SQL = 'SELECT COUNT(*) FROM dwd_trade_order_detail_di'",
+    ].join("\n")
+    fs.mkdirSync(path.join(workspace.workspace, "sqls/ods"), { recursive: true })
+    fs.mkdirSync(path.join(workspace.workspace, "python/ads"), { recursive: true })
+    fs.writeFileSync(path.join(workspace.workspace, "sqls/ods/ods_orders.sql"), sql)
+    fs.writeFileSync(path.join(workspace.workspace, "python/ads/job.py"), py)
+
+    const result = await planReportTool.execute({}, workspace)
+    const value = JSON.parse(String(result)) as { ok?: boolean; tables?: string[]; joinCount?: number; planPath?: string }
+    expect(value.ok).toBe(true)
+    expect(value.planPath).toBe("plans/plan-report.json")
+    expect(value.tables).toEqual(expect.arrayContaining(["olist_orders", "olist_order_items", "dwd_trade_order_detail_di"]))
+    expect(value.joinCount).toBeGreaterThan(0)
+    const report = JSON.parse(fs.readFileSync(path.join(workspace.workspace, "plans/plan-report.json"), "utf8"))
+    expect(report.tables).toEqual(expect.arrayContaining(["olist_orders", "olist_order_items"]))
+    expect(report.joins.length).toBeGreaterThan(0)
+
+    const bad = await planReportTool.execute({ planPath: "not-plans/x.json" }, workspace)
+    expect(String(bad)).toContain("E_PLAN_FILE_PATH")
+  })
+})
+
+describe("集群技术栈 → processingMode", () => {
+  it("批→Spark，实时→Flink；Kyuubi/OLAP 不作为处理引擎", () => {
+    const kyuubi = deriveStack([{ clusterName: "kyuubi-local", clusterType: "kyuubi", status: 1 }], "batch")
+    expect(kyuubi.recommendedMode).toBeNull()
+    expect(kyuubi.capabilities.adhocQueryEngines).toContain("kyuubi-local")
+
+    expect(
+      deriveStack([{ clusterName: "spark", clusterType: "spark", status: 1 }], "batch").recommendedMode,
+    ).toBe("spark-sql")
+    expect(
+      deriveStack([{ clusterName: "flink", clusterType: "flink", status: 1 }], "streaming").recommendedMode,
+    ).toBe("flink-sql")
+    expect(
+      deriveStack([{ clusterName: "doris", clusterType: "doris", status: 1 }], "batch").recommendedMode,
+    ).toBeNull()
+    expect(
+      deriveStack([{ clusterName: "doris", clusterType: "doris", status: 1 }], "batch").capabilities.olapStores,
+    ).toContain("doris")
+    expect(deriveStack([], "batch").recommendedMode).toBeNull()
+  })
+
+  it("Spark SQL/RDD 由步骤特征给出软建议", () => {
+    expect(recommendSparkStyle(["按 order_id join 后聚合销售额"]).style).toBe("sql")
+    expect(recommendSparkStyle(["迭代计算图算法并自定义分区"]).style).toBe("rdd")
+  })
+
+  it("从业务时效推断 workloadType，不把‘履约时效指标’误判为实时", () => {
+    expect(inferWorkloadFromText("T+1 04:30 前完成，每日产出日报").workloadType).toBe("batch")
+    expect(inferWorkloadFromText("实时大屏，秒级延迟，流式写入").workloadType).toBe("streaming")
+    expect(inferWorkloadFromText("准实时，分钟级更新").workloadType).toBe("streaming")
+    expect(inferWorkloadFromText("计算支付到交承运商平均时效").workloadType).toBeNull()
+    expect(inferWorkloadFromText("小时级批量同步").workloadType).toBe("batch")
+  })
+
+  it("模式与计划文件类型不匹配时给出问题", () => {
+    expect(processingModeFileIssues("spark-dataframe", ["python/ads/job.py"])).toContain(
+      "该模式要求 spark-app/ 作业",
+    )
+    expect(processingModeFileIssues("flink-datastream", ["spark-app/src/main/scala/a/B.scala"])).toEqual(
+      expect.arrayContaining([expect.stringContaining("不允许 spark-app")]),
+    )
+    expect(processingModeFileIssues("spark-sql", ["sqls/ods/a.sql", "python/ads/job.py"])).toEqual([])
+  })
+
+  it("code-plan 未确定 processingMode 或文件不匹配时拒绝", async () => {
+    const missing = await planTool.execute(
+      { tables: ["dwd_orders"], metrics: [], steps: ["建表"] },
+      ctx({ expectedTables: ["dwd_orders"] }, { docHash: "sha256:test-doc" }),
+    )
+    expect(String(missing)).toContain("E_STACK_UNRESOLVED")
+
+    const mismatch = await planTool.execute(
+      {
+        tables: ["dwd_orders"],
+        metrics: [],
+        steps: ["实现"],
+        files: ["flink-app/src/main/scala/com/dataforge/dwd/A.scala"],
+      },
+      ctx({ expectedTables: ["dwd_orders"] }),
+    )
+    expect(String(mismatch)).toContain("E_PROCESSING_MODE_MISMATCH")
   })
 })

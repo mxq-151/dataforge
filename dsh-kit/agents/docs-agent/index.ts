@@ -58,7 +58,7 @@ export function apply(ctx) {
       const parent = bindingForAgent({ session: { id: parentId } })
       // 若 DSH 未沿用预留 childId，则由当前唯一 active attempt 确定角色。
       if (parent) {
-        const candidates = ["req-writer", "req-reviewer", "data-designer", "design-reviewer"]
+        const candidates = ["req-writer", "req-reviewer", "data-designer", "design-reviewer", "sql-developer", "job-developer"]
           .map(target => findActiveDshAttemptByTarget(parent.dataforgeSessionId, target))
           .filter(Boolean)
         const active = candidates.length === 1 ? candidates[0] : null
@@ -94,8 +94,13 @@ export function apply(ctx) {
 
   async function initializeRootTurn(binding) {
     if (binding.role !== "root") return null
-    // 跨 session brief 与审查预算目前只适用于 docs-agent；data-agent 直接进入状态机。
-    if (binding.agentId !== "docs-agent") return null
+    const spec = getDshAgentSpec(binding.agentId)
+    if (!spec) return null
+    const isDocs = binding.agentId === "docs-agent"
+    const isCode = binding.agentId === "code-agent"
+    // docs 需要 brief/恢复预算；code 只需要在进程重启后对账崩溃派发，
+    // 避免 active attempt 让后续 code-dispatch 永久卡在 E_RECOVERY_RECONCILE_REQUIRED。
+    if (!isDocs && !isCode) return null
     const envelope = envelopeOf(binding)
     const sessionId = binding.dataforgeSessionId
     if (initializedTurns.has(`${sessionId}:${binding.turnId}`)) return null
@@ -103,12 +108,14 @@ export function apply(ctx) {
 
     // 只在本 turn 第一次进入时对账：能从 child 会话读到 finalize 就补 apply，
     // 读不到则标记中断，不自动重放写 Agent。
-    const report = await reconcileDshDispatches(sessionId, docsGuard, binding.workspace, {
+    const report = await reconcileDshDispatches(sessionId, spec.guard, binding.workspace, {
       readCaptured: attempt => readCapturedFinalize(attempt),
     })
     if (report.applied.length > 0 || report.interrupted.length > 0 || report.conflicts.length > 0) {
       await postRecoveryEvent(binding, "recovery.reconciled", report)
     }
+    if (!isDocs) return null
+
     // DSH plugin record 是召回权威源；不可用或为空时回退 procs.db。
     const preloadedBriefs = await briefStore.load(envelope.identity).catch(() => null)
     const result = beginDshDocsRun({

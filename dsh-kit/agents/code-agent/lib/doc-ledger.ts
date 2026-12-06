@@ -210,7 +210,7 @@ export function ledgerSummary(ledger: DocLedger): Record<string, unknown> {
     counts: ledger.counts,
     byStatus,
     warnings: ledger.warnings,
-    requirements: ledger.requirements.slice(0, 120).map((item) => ({
+    requirements: ledger.requirements.map((item) => ({
       id: item.id,
       type: item.type,
       name: item.name,

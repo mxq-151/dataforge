@@ -28,6 +28,7 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
     expect(getCodedAgent("code-agent")?.tools.map((tool) => tool.name)).toEqual([
       "code-dispatch",
       "code-load-doc",
+      "code-stack",
       "code-context",
       "code-plan",
       "code-check",
@@ -43,6 +44,7 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
       "code-write",
       "code-check",
       "code-run-harness",
+      "code-plan-report",
       "code-plan-validate",
       "job-developer-finalize",
     ])
@@ -68,8 +70,12 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
     const prompts: string[] = []
     const sqlHeader = "-- @datasource: sales.orders\n-- @engine: spark\n-- @upstream: ods_sync_daily\n-- @params: dt=业务日期"
     const pyHeader = "# @datasource: sales.orders\n# @engine: flink\n# @upstream: ods_sync_daily\n# @params: dt=业务日期"
-    const sqlFiles = [{ path: "sqls/dwd/dwd_orders.sql", content: `${sqlHeader}\nSELECT id FROM dwd_orders WHERE dt='20260101';` }]
-    const pyFiles = [{ path: "python/ods/job.py", content: `${pyHeader}\nprint('etl')` }]
+    const sqlContent = `${sqlHeader}\nSELECT id FROM dwd_orders WHERE dt='20260101';`
+    const pyContent = `${pyHeader}\nprint('etl')`
+    const sqlHash = sha256(sqlContent)
+    const pyHash = sha256(pyContent)
+    const sqlFiles = [{ path: "sqls/dwd/dwd_orders.sql", content: sqlContent }]
+    const pyFiles = [{ path: "python/ods/job.py", content: pyContent }]
     const sqlCheck = { ok: true, issues: [] as Array<{ code: string; message: string; severity: string }> }
 
     const llm = async (prompt: string): Promise<string> => {
@@ -90,7 +96,7 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
           return decision("code-check", { files: [{ path: "sqls/dwd/dwd_orders.sql" }] })
         case 6:
           return decision("sql-developer-finalize", {
-            files: [{ path: "sqls/dwd/dwd_orders.sql", hash: "h1", bytes: 64 }],
+            files: [{ path: "sqls/dwd/dwd_orders.sql", hash: sqlHash, bytes: Buffer.byteLength(sqlContent) }],
             check: sqlCheck,
             summary: "SQL 完成",
           })
@@ -101,26 +107,22 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
         case 9:
           return decision("code-check", { files: [{ path: "python/ods/job.py" }] })
         case 10:
+          return decision("code-plan-validate", {})
+        case 11:
           return decision("job-developer-finalize", {
-            files: [{ path: "python/ods/job.py", hash: "h2", bytes: 32 }],
+            files: [{ path: "python/ods/job.py", hash: pyHash, bytes: Buffer.byteLength(pyContent) }],
             planReport: true,
             summary: "作业骨架完成",
           })
-        case 11:
-          return decision("code-check", { files: [{ path: "sqls/dwd/dwd_orders.sql" }, { path: "python/ods/job.py" }] })
         case 12:
-          return decision("code-plan-validate", {})
+          return decision("code-check", { files: [{ path: "sqls/dwd/dwd_orders.sql" }, { path: "python/ods/job.py" }] })
         case 13:
+          return decision("code-plan-validate", {})
+        case 14:
           return decision("code-finalize", {
             docPath,
             docHash,
             domain: "sales",
-            plan: { tables: ["dwd_orders"], metrics: ["M001"], steps: ["实现 dwd_orders 日汇总"] },
-            files: [
-              { path: "sqls/dwd/dwd_orders.sql", hash: "h1", bytes: 64 },
-              { path: "python/ods/job.py", hash: "h2", bytes: 32 },
-            ],
-            check: sqlCheck,
             written: true,
           })
         default:
@@ -132,7 +134,7 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
       agentId: "code-agent",
       sessionId,
       workspace,
-      input: { docPath, expectedTables: ["dwd_orders"] },
+      input: { docPath, expectedTables: ["dwd_orders"], processingMode: "spark-sql" },
       llm,
     })
 
@@ -140,6 +142,19 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
     expect(
       result.events.filter((event) => event.type === "subagent.started").map((event) => event.data.agentId),
     ).toEqual(["sql-developer", "job-developer"])
+    // finalize 省略 plan/files/check，由系统从 facts + 磁盘自动填充。
+    const output = result.output as {
+      plan?: { tables?: string[] }
+      files?: Array<{ path: string; hash: string }>
+      check?: { ok?: boolean }
+    }
+    expect(output.plan?.tables).toEqual(["dwd_orders"])
+    expect(output.files?.map((file) => file.path).sort()).toEqual([
+      "python/ods/job.py",
+      "sqls/dwd/dwd_orders.sql",
+    ])
+    expect(output.files?.every((file) => typeof file.hash === "string" && file.hash.length > 0)).toBe(true)
+    expect(output.check?.ok).toBe(true)
 
     // sql-developer 的输入经 codeAgentContextManager 构造：plan/metricCodes/expectedTables 交接
     const sqlPrompt = prompts[4]
@@ -147,8 +162,8 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
     expect(sqlPrompt).toContain("M001")
     expect(sqlPrompt).toContain("sql-developer")
 
-    // 编排器 review 阶段的事实里有汇总 files（第 12 步为首次 code-check）
-    const reviewPrompt = prompts[11]
+    // 编排器 review 阶段的事实里有汇总 files（第 13 步为首次 code-check）
+    const reviewPrompt = prompts[12]
     expect(reviewPrompt).toContain("sqls/dwd/dwd_orders.sql")
     expect(reviewPrompt).toContain("python/ods/job.py")
     expect(reviewPrompt).toContain("## 阶段上下文")
@@ -161,6 +176,6 @@ describe("code-agent 编排器（子 agent 拆分）", () => {
     // 第一次 review 尚未执行检查，不能伪造 last-check 回执。
     expect(reviewSteps[0]?.contextManifest?.sections.some((section) => section.key === "code.last-check")).toBe(false)
     expect(reviewSteps[0]?.promptSections.stageContext).toBeGreaterThan(0)
-    expect(prompts.length).toBe(14)
+    expect(prompts.length).toBe(15)
   })
 })

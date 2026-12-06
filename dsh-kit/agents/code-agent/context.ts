@@ -10,10 +10,26 @@
 import { defaultContextManager, pickFields, type BuildSubInputParams, type DistillInput, type MainContextInput, type SelectInput, type SubagentContextManager } from "../../shared/context-manager"
 import { buildContextBundle, factArray, factRecord, pickFactFields, type ContextCandidate } from "../../shared/context-bundle"
 import type { SubagentRunRecord } from "../../shared/lib/subagent-context"
+import { JOB_ENGINE_GUIDANCE, resolveJobEngines, type JobEngine } from "./lib/code-structure"
 
 const REVIEW_ISSUE_LIMIT = 12
 const FILE_LIMIT = 40
 const METRIC_LIMIT = 80
+const REVIEW_STATES = new Set(["review", "finalize"])
+
+function compactFiles(facts: Record<string, unknown>): Array<{ path: string; hash?: unknown }> {
+  const byPath = new Map<string, { path: string; hash?: unknown }>()
+  for (const key of ["files", "sqlFiles", "jobFiles"]) {
+    for (const item of factArray(facts, key)) {
+      if (!item || typeof item !== "object") continue
+      const file = item as Record<string, unknown>
+      if (typeof file.path !== "string" || !file.path) continue
+      // 去重：files 已包含 sqlFiles/jobFiles，review 不需要三份重复清单。
+      if (!byPath.has(file.path)) byPath.set(file.path, { path: file.path, hash: file.hash })
+    }
+  }
+  return [...byPath.values()]
+}
 
 function inputRecord(input: unknown): Record<string, unknown> {
   if (input && typeof input === "object" && !Array.isArray(input)) return input as Record<string, unknown>
@@ -60,6 +76,10 @@ function codeCandidates(input: MainContextInput): ContextCandidate[] {
     domain: facts.domain ?? base.domain,
     objective: base.instruction ?? base.objective,
     requirementIds: Array.isArray(base.requirementIds) ? base.requirementIds : undefined,
+    processingMode: facts.processingMode,
+    processingModeSource: facts.processingModeSource,
+    workloadType: facts.workloadType,
+    workloadSource: facts.workloadSource,
   }
 
   candidates.push({
@@ -86,20 +106,58 @@ function codeCandidates(input: MainContextInput): ContextCandidate[] {
     return candidates
   }
 
+  if (facts.processingMode || facts.clusterStack) {
+    candidates.push({
+      key: "code.stack",
+      sourceId: "code-stack",
+      layer: "baseline",
+      required: state === "planning" || state === "coding" || state === "app-design",
+      value: {
+        processingMode: facts.processingMode,
+        workloadType: facts.workloadType,
+        workloadSource: facts.workloadSource,
+        workloadInference: facts.workloadInference,
+        source: facts.processingModeSource,
+        clusterName: facts.clusterName,
+        capabilities: facts.clusterStack,
+        reasons: factArray(facts, "stackReasons"),
+        warnings: factArray(facts, "stackWarnings"),
+      },
+    })
+  }
+
   const metricCodes = factArray(facts, "metricCodes")
+  const metricChanges = factRecord(facts, "metricChanges")
+  const inReview = REVIEW_STATES.has(state)
   candidates.push({
     key: "code.requirement-ledger",
     sourceId: "code-load-doc",
-    layer: "baseline",
+    layer: inReview ? "history" : "baseline",
     itemCount: metricCodes.length,
-    value: {
-      metricCodes: metricCodes.slice(0, METRIC_LIMIT),
-      metricCount: metricCodes.length,
-      omittedMetricCodes: Math.max(0, metricCodes.length - METRIC_LIMIT),
-      // 完整清洗/质检/设计台账待 code-agent 需求解析器补齐。
-      ledgerStatus: "metrics-only",
-      pendingParsers: ["cleaningRules", "qualityRules", "designTables", "implementationStatus"],
-    },
+    value: inReview
+      ? {
+          metricCount: metricCodes.length,
+          incremental: facts.incremental === true,
+          deletedMetricCodes: factArray(facts, "deletedMetricCodes"),
+          adjustedMetricCodes: factArray(facts, "adjustedMetricCodes"),
+          changeCounts: {
+            added: Array.isArray(metricChanges?.added) ? metricChanges.added.length : 0,
+            changed: Array.isArray(metricChanges?.changed) ? metricChanges.changed.length : 0,
+            removed: Array.isArray(metricChanges?.removed) ? metricChanges.removed.length : 0,
+          },
+        }
+      : {
+          metricCodes: metricCodes.slice(0, METRIC_LIMIT),
+          metricCount: metricCodes.length,
+          omittedMetricCodes: Math.max(0, metricCodes.length - METRIC_LIMIT),
+          incremental: facts.incremental === true,
+          metricChanges,
+          deletedMetricCodes: factArray(facts, "deletedMetricCodes"),
+          adjustedMetricCodes: factArray(facts, "adjustedMetricCodes"),
+          // 完整清洗/质检/设计台账待 code-agent 需求解析器补齐。
+          ledgerStatus: "metrics-only",
+          pendingParsers: ["cleaningRules", "qualityRules", "designTables", "implementationStatus"],
+        },
   })
 
   const plan = factRecord(facts, "plan")
@@ -109,14 +167,22 @@ function codeCandidates(input: MainContextInput): ContextCandidate[] {
       sourceId: "code-plan",
       layer: "stage",
       required: state === "coding" || state === "app-design" || state === "review" || state === "finalize",
-      value: {
-        tables: plan.tables,
-        metrics: plan.metrics,
-        steps: plan.steps,
-        ...(plan.requirementIds !== undefined ? { requirementIds: plan.requirementIds } : {}),
-        ...(plan.files !== undefined ? { files: plan.files } : {}),
-        ...(plan.reviewPlan !== undefined ? { reviewPlan: plan.reviewPlan } : {}),
-      },
+      value: inReview
+        ? {
+            tables: plan.tables,
+            metrics: plan.metrics,
+            stepCount: Array.isArray(plan.steps) ? plan.steps.length : 0,
+            files: plan.files,
+            reviewPlan: plan.reviewPlan,
+          }
+        : {
+            tables: plan.tables,
+            metrics: plan.metrics,
+            steps: plan.steps,
+            ...(plan.requirementIds !== undefined ? { requirementIds: plan.requirementIds } : {}),
+            ...(plan.files !== undefined ? { files: plan.files } : {}),
+            ...(plan.reviewPlan !== undefined ? { reviewPlan: plan.reviewPlan } : {}),
+          },
     })
   }
 
@@ -124,21 +190,37 @@ function codeCandidates(input: MainContextInput): ContextCandidate[] {
   const sqlFiles = factArray(facts, "sqlFiles")
   const jobFiles = factArray(facts, "jobFiles")
   if (state === "coding" || state === "app-design" || state === "review" || state === "finalize") {
-    const allFiles = fileSummary(files)
-    candidates.push({
-      key: "code.files",
-      sourceId: "code-dispatch",
-      layer: "stage",
-      itemCount: files.length,
-      returnedCount: allFiles.files.length,
-      value: {
-        files: allFiles.files,
-        total: allFiles.total,
-        sqlFiles: fileSummary(sqlFiles).files,
-        jobFiles: fileSummary(jobFiles).files,
-        omittedCount: Math.max(0, files.length - allFiles.files.length),
-      },
-    })
+    if (inReview) {
+      const merged = compactFiles(facts)
+      candidates.push({
+        key: "code.files",
+        sourceId: "code-dispatch",
+        layer: "stage",
+        itemCount: merged.length,
+        returnedCount: merged.length,
+        value: {
+          files: merged,
+          total: merged.length,
+          pendingReviewFiles: factArray(facts, "reviewPendingFiles"),
+        },
+      })
+    } else {
+      const allFiles = fileSummary(files)
+      candidates.push({
+        key: "code.files",
+        sourceId: "code-dispatch",
+        layer: "stage",
+        itemCount: files.length,
+        returnedCount: allFiles.files.length,
+        value: {
+          files: allFiles.files,
+          total: allFiles.total,
+          sqlFiles: fileSummary(sqlFiles).files,
+          jobFiles: fileSummary(jobFiles).files,
+          omittedCount: Math.max(0, files.length - allFiles.files.length),
+        },
+      })
+    }
   }
 
   const lastCheck = factRecord(facts, "lastCheck")
@@ -183,7 +265,11 @@ function codeCandidates(input: MainContextInput): ContextCandidate[] {
       value: {
         reviewAttempts: facts.reviewAttempts ?? 0,
         jobStarted: facts.jobStarted === true,
-        rule: "必需检查齐全后只聚合一次；任一单项通过不得提前 finalize",
+        processingMode: facts.processingMode,
+        workloadType: facts.workloadType,
+        jobEngines: factArray(facts, "jobEngines"),
+        pendingReviewFiles: factArray(facts, "reviewPendingFiles"),
+        rule: "未变更文件可复用上一轮通过回执；只检查 pendingReviewFiles；必需检查齐全后只聚合一次",
       },
     })
   }
@@ -225,16 +311,32 @@ function selectCodeHistory({ history, target }: SelectInput): SubagentRunRecord[
 
 function buildCodeSubInput({ parentInput, instruction, facts }: BuildSubInputParams): Record<string, unknown> {
   const base = inputRecord(parentInput)
+  const planned = factRecord(facts, "plan")
+  const plannedEngines = Array.isArray(facts.jobEngines)
+    ? (facts.jobEngines as unknown[]).filter((engine): engine is JobEngine =>
+        engine === "spark" || engine === "flink" || engine === "python",
+      )
+    : []
+  const jobEngines = plannedEngines.length > 0 ? plannedEngines : resolveJobEngines(planned?.files, facts)
   return {
     ...base,
     instruction: instruction ?? base.instruction,
     docPath: facts.docPath ?? base.docPath,
     docHash: facts.docHash ?? base.docHash,
     domain: facts.domain ?? base.domain,
+    processingMode: facts.processingMode,
+    processingModeSource: facts.processingModeSource,
+    workloadType: facts.workloadType,
     plan: facts.plan,
     metricCodes: facts.metricCodes,
+    metricChanges: facts.metricChanges,
+    deletedMetricCodes: facts.deletedMetricCodes,
+    incremental: facts.incremental === true,
+    publishedTables: facts.publishedTables,
     files: facts.files,
     expectedTables: Array.isArray(base.expectedTables) ? base.expectedTables : [],
+    jobEngines,
+    engineGuidance: Object.fromEntries(jobEngines.map((engine) => [engine, JOB_ENGINE_GUIDANCE[engine]])),
     previousIssues: [
       ...issueSummary(factRecord(facts, "lastCheck")?.issues).issues,
       ...issueSummary(facts.lastPlanIssues).issues,
@@ -269,5 +371,5 @@ export const codeContextManager: SubagentContextManager = {
 
 /** 供测试与后续需求台账实现复用：提取 code facts 的轻量摘要。 */
 export function codeFactsSummary(facts: Record<string, unknown>): Record<string, unknown> {
-  return pickFactFields(facts, ["docPath", "docHash", "domain", "metricCodes", "plan", "files", "sqlFiles", "jobFiles", "reviewAttempts", "jobStarted"])
+  return pickFactFields(facts, ["docPath", "docHash", "domain", "processingMode", "processingModeSource", "workloadType", "workloadSource", "workloadInference", "clusterStack", "metricCodes", "metricChanges", "deletedMetricCodes", "incremental", "plan", "files", "sqlFiles", "jobFiles", "jobEngines", "reviewAttempts", "jobStarted"])
 }

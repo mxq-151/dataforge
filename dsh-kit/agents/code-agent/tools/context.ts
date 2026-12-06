@@ -15,6 +15,9 @@ export const contextTool: ToolDefinition<{ domain: string }, Record<string, unkn
   description: "按业务域读取发布版的表与字段摘要，作为编码上下文；表名并入白名单供 code-plan/code-check 校验。不返回发布版本号。",
   inputSchema: z.object({ domain: z.string().min(1) }),
   outputSchema: z.any(),
+  // 全量表白名单/字段摘要可能超过 8KB，避免被通用收窄裁掉。
+  maxResultBytes: 256 * 1024,
+  maxResultChars: 96_000,
   timeoutMs: 60_000,
   async execute(args, ctx) {
     const publishVersion = publishVersionOf(ctx)
@@ -22,7 +25,7 @@ export const contextTool: ToolDefinition<{ domain: string }, Record<string, unkn
       entityType: "SourceEntity",
       scope: "published",
       publishVersion,
-      size: 300,
+      all: true,
       includePayload: true,
     })
     if (result.status !== "ok") {

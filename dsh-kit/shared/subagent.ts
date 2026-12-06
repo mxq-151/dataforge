@@ -39,6 +39,8 @@ export function defineSubAgent(input: {
   stage?: string
   /** 额外允许 finalize 的阶段；默认 [stage]。 */
   finalizeStages?: string[]
+  /** 检查类工具：业务 ok=false 作为 verdict 交给 advance，而不是执行失败。 */
+  checkTools?: string[]
   advance?: GuardConfig["advance"]
   allowed?: Record<string, string[]>
   observe?: GuardConfig["observe"]
@@ -111,6 +113,7 @@ export function defineSubAgent(input: {
       allowed,
       advance: input.advance ?? {},
       finalizeStages: [...(input.finalizeStages ?? [stage]), ...(progress ? [submitStage] : [])],
+      ...(input.checkTools ? { checkTools: input.checkTools } : {}),
       ...(Object.keys(observe).length > 0 ? { observe } : {}),
       ...(input.invalidates ? { invalidates: input.invalidates } : {}),
       ...(input.finalizeGuard ? { finalizeGuard: input.finalizeGuard } : {}),

@@ -35,8 +35,53 @@ export const CODE_TOP_PREFIXES = ["flink-app/", "spark-app/", "python/", "sqls/"
 export const WAREHOUSE_LAYERS = ["ods", "dwd", "dws", "ads"] as const
 const LAYER_SET = new Set<string>(WAREHOUSE_LAYERS)
 
-/** 执行引擎枚举（@engine 字段校验用）。 */
-export const CODE_ENGINES = ["spark", "flink", "hive"] as const
+/** 执行引擎枚举（@engine 字段校验用；Python 作业允许 python/python3）。 */
+export const CODE_ENGINES = ["spark", "flink", "hive", "python", "python3"] as const
+
+/** 作业引擎枚举（与 @engine 头字段一致）。 */
+export const JOB_ENGINES = ["spark", "flink", "python"] as const
+export type JobEngine = (typeof JOB_ENGINES)[number]
+
+/** 从计划/产出文件推断作业引擎；mixed 时按 spark→flink→python 固定顺序返回。 */
+export function jobEnginesOf(files: string[]): JobEngine[] {
+  const found = new Set<JobEngine>()
+  for (const file of files) {
+    const normalized = file.replace(/\\/g, "/").replace(/^\.\//, "")
+    if (normalized.startsWith("spark-app/")) found.add("spark")
+    else if (normalized.startsWith("flink-app/")) found.add("flink")
+    else if (normalized.startsWith("python/")) found.add("python")
+  }
+  return JOB_ENGINES.filter((engine) => found.has(engine))
+}
+
+/** 作业子 agent 的引擎规范注入；由 context 按 jobEngines 选择，避免在 prompt 里混写两套 API。 */
+export const JOB_ENGINE_GUIDANCE: Record<JobEngine, string> = {
+  spark:
+    "Spark：DataFrame/Catalyst；暴露 build(spark) 纯构建入口；依赖 spark-sql；pom 从 dsh-kit/agents/code-agent/templates/spark-app/pom.xml 复制；头注释 @engine: spark。",
+  flink:
+    "Flink：Table API/DataStream；暴露 build(tEnv) 纯构建入口；依赖 flink-table-planner-loader；pom 从 dsh-kit/agents/code-agent/templates/flink-app/pom.xml 复制；头注释 @engine: flink。",
+  python:
+    "Python：按 python/<layer>/ 编排 ODS→DWD→DWS→ADS 与 DQC；头注释 @engine: python；PlanReport 用 code-plan-report 生成，不要手写 harness。",
+}
+
+/** plan 文件路径与实际写入文件可能不完全一致；统一在这里推断，父/子 agent 共用。 */
+export function resolveJobEngines(planFiles: unknown, facts: Record<string, unknown>): JobEngine[] {
+  const files: string[] = []
+  if (Array.isArray(planFiles)) files.push(...planFiles.map(String))
+  for (const key of ["files", "sqlFiles", "jobFiles"]) {
+    const value = facts[key]
+    if (!Array.isArray(value)) continue
+    for (const item of value) {
+      if (typeof item === "string") files.push(item)
+      else if (item && typeof item === "object" && typeof (item as { path?: unknown }).path === "string") {
+        files.push((item as { path: string }).path)
+      }
+    }
+  }
+  return jobEnginesOf(files)
+}
+
+
 
 /** 代码文件扩展名：必须落在分层结构中。 */
 const CODE_EXT = /\.(sql|py|scala|java|kt)$/i
@@ -86,6 +131,20 @@ export function resolveCodePath(target: string): CodePathInfo | null {
 }
 
 /**
+ * 计划报告等 review 级 JSON 产物：允许进入 code-plan/review 覆盖范围，
+ * 但不允许 code-write 直接写入（必须由 harness 生成，避免伪造执行计划）。
+ */
+export function isPlanArtifactPath(target: string): boolean {
+  const normalized = target.replace(/\\/g, "/").replace(/^\.\//, "")
+  return /^plans\/[A-Za-z0-9_.-]+\.json$/.test(normalized) && !normalized.includes("..")
+}
+
+/** plan.files 允许的路径：可写代码路径 ∪ plans/*.json。 */
+export function isAllowedPlanPath(target: string): boolean {
+  return isPlanArtifactPath(target) || resolveCodePath(target) !== null
+}
+
+/**
  * 解析 DDL 路径（ddls/<engine>/<name>.sql）——供 docs-agent 的 ddl-write 使用。
  * engine 为小写标识（hive/doris/starrocks…，开放扩展）。
  */
@@ -112,7 +171,7 @@ export function parseCodeHeader(content: string): Record<string, string> {
     const match = HEADER_LINE.exec(line)
     if (!match) break
     const text = match[1] ?? ""
-    for (const field of text.matchAll(/@([a-zA-Z_]\w*)\s*[:：]\s*([^@]*?)(?=\s+@[\w]+\s*[:：]|$)/g)) {
+    for (const field of text.matchAll(/@([a-zA-Z_]\w*)\s*(?:[:：]|=)\s*([^@]*?)(?=\s+@[\w]+\s*(?:[:：]|=)|$)/g)) {
       const key = field[1].toLowerCase()
       const value = field[2].trim()
       if (value) header[key] = value

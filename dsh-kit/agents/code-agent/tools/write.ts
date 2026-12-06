@@ -19,6 +19,8 @@
 import { z } from "zod"
 import type { ToolDefinition } from "../../types"
 import { fileExists, readTextFile, writeTextFile } from "../../../shared/lib/util"
+import { toolFail } from "../../../shared/lib/http"
+import { getDocMetricState, extractDocMetricCodes, extractDocMetricStatuses } from "../lib/doc-metrics"
 import { extractSqlTables, fetchPublishedTables, getWhitelist, mergeWhitelist, stringArrayFrom, tableViolations } from "../lib/whitelist"
 import {
   extractEmbeddedSql,
@@ -28,7 +30,7 @@ import {
   resetJoinEvidence,
   type JoinKeyPair,
 } from "../lib/ontology-evidence"
-import { CODE_TOP_PREFIXES, codeHeaderIssues, resolveCodePath, upstreamGraphIssues } from "../lib/code-structure"
+import { CODE_TOP_PREFIXES, codeHeaderIssues, isPlanArtifactPath, resolveCodePath, upstreamGraphIssues } from "../lib/code-structure"
 
 export { CODE_TOP_PREFIXES as WRITE_PREFIXES }
 
@@ -51,18 +53,93 @@ const FileSchema = z.object({
   content: z.string().optional(),
 })
 
+/** 旧文件中出现的已知指标编码；用于增量写入时防止静默丢指标。 */
+function metricsIn(content: string, known: Set<string>): Set<string> {
+  if (known.size === 0) return new Set()
+  const pattern = [...known]
+    .sort((left, right) => right.length - left.length)
+    .map((code) => code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|")
+  const safe = new RegExp(`\\b(?:${pattern})\\b`, "gi")
+  return new Set([...content.matchAll(safe)].map((match) => match[0].toUpperCase()))
+}
+
 export const writeTool: ToolDefinition<{ files: z.infer<typeof FileSchema>[] }, Record<string, unknown>> = {
   name: "code-write",
   description:
-    "把生成的文件写入工作区。目录结构：ddls/<engine>/（DDL 按引擎分目录）、sqls/<layer>/（SQL）、python/<layer>/（Python）、spark-app|flink-app/src/main/{java|scala}/{groupId}/{layer}/（作业程序）；layer ∈ ods|dwd|dws|ads，非代码文件自由放置。代码文件应带约定头注释（@datasource/@engine/@upstream/@params）。越界路径直接失败。",
+    "把生成的文件写入工作区。目录结构：ddls/<engine>/（DDL 按引擎分目录）、sqls/<layer>/（SQL）、python/<layer>/（Python）、spark-app|flink-app/src/main/{java|scala}/{groupId}/{layer}/（作业程序）；layer ∈ ods|dwd|dws|ads，非代码文件自由放置。代码文件应带约定头注释（@datasource/@engine/@upstream/@params）。越界路径直接失败。增量重写已有文件时不得删除未在设计中标为删除的指标编码。",
   inputSchema: z.object({ files: z.array(FileSchema).min(1) }),
   outputSchema: z.any(),
   fatalCodes: ["E_CODE_PATH"],
   execute(args, ctx) {
-    const files = args.files.map((file) => {
-      const target = assertWritable(file.path)
-      return writeTextFile(ctx.workspace, target, file.content)
-    })
+    const state = getDocMetricState(ctx.sessionId)
+    const parentInput = (ctx.input ?? {}) as Record<string, unknown>
+    // code-write 在 sql/job 子 agent 中执行，sessionId 与父编排器不同，
+    // 且子 agent 的 ctx.input 是 root run input；直接从文档解析生效/删除指标。
+    let known = state?.active
+    let deleted = state?.deleted
+    if (!known) {
+      const docPath = typeof parentInput.docPath === "string" ? parentInput.docPath : ""
+      if (docPath) {
+        try {
+          const document = readTextFile(ctx.workspace, docPath)
+          known = new Set(extractDocMetricCodes(document))
+          deleted = extractDocMetricStatuses(document).deleted
+        } catch {
+          // 文档不可读时回退到 run input 中的交接字段。
+        }
+      }
+    }
+    known ??= new Set(
+      (Array.isArray(parentInput.metricCodes) ? parentInput.metricCodes : []).map((code) => String(code).toUpperCase()),
+    )
+    deleted ??= new Set(
+      (Array.isArray(parentInput.deletedMetricCodes) ? parentInput.deletedMetricCodes : []).map((code) => String(code).toUpperCase()),
+    )
+    const invalid: Array<{ path: string; message: string }> = []
+    const prepared: Array<{ target: string; content: string }> = []
+    for (const file of args.files) {
+      let target: string
+      try {
+        target = assertWritable(file.path)
+      } catch (error) {
+        // 单个非法路径不能拖垮整批：先记录，合法文件继续落盘。
+        invalid.push({ path: file.path, message: error instanceof Error ? error.message : String(error) })
+        continue
+      }
+      const content = file.content ?? ""
+      if (fileExists(ctx.workspace, target)) {
+        const previous = readTextFile(ctx.workspace, target)
+        const before = metricsIn(previous, known)
+        const after = metricsIn(content, known)
+        const removed = [...before].filter((code) => !after.has(code) && !deleted.has(code))
+        if (removed.length > 0) {
+          return toolFail(
+            "E_INCREMENTAL_METRIC_REMOVED",
+            `增量重写不得删除未在设计中标为删除的指标：${removed.join("、")}；保留原指标代码，或在第 5 章登记状态=删除后再删除`,
+            { path: target, removed, deleted: [...deleted] },
+          )
+        }
+      }
+      prepared.push({ target, content })
+    }
+    if (prepared.length === 0) {
+      throw Object.assign(new Error(invalid.map((item) => item.message).join("；")), {
+        code: "E_CODE_PATH",
+        invalid,
+      })
+    }
+    const files = prepared.map((item) => writeTextFile(ctx.workspace, item.target, item.content))
+    if (invalid.length > 0) {
+      const written = files.map((file) => file.path).join("、")
+      const bad = invalid.map((item) => item.path).join("、")
+      throw Object.assign(
+        new Error(
+          `已写入合法文件：${written}；以下路径不合法未写入：${bad}。请只重试不合法路径（sqls/<layer>、python/<layer>、spark-app|flink-app/src/main/{java|scala}/{groupId}/<layer>），不要重写已落盘文件。`,
+        ),
+        { code: "E_CODE_PATH", invalid, files },
+      )
+    }
     return { files }
   },
 }
@@ -81,30 +158,81 @@ function sqlChunksOf(path: string, content: string): Array<{ chunk: string; embe
 export const checkTool: ToolDefinition<{ files: z.infer<typeof FileSchema>[] }, Record<string, unknown>> = {
   name: "code-check",
   description:
-    "自检已写入文件：存在性、SQL 危险语句/空文件检查、SQL 表引用与表白名单（发布版资产 ∪ 文档设计表）一致性，以及 JOIN 键对与发布版本体业务 Schema 的对齐（内嵌 SQL 字符串同样校验）。",
+    "自检已写入文件：存在性、SQL 危险语句/空文件检查、SQL 表引用与表白名单（发布版资产 ∪ 文档设计表）一致性，以及 JOIN 键对与发布版本体业务 Schema 的对齐（内嵌 SQL 字符串同样校验）。plans/*.json 只校验存在性与 JSON 结构。files 只需传 path，content 从磁盘读取，避免重复传输。",
   inputSchema: z.object({ files: z.array(FileSchema).min(1) }),
   outputSchema: z.any(),
+  // 多文件检查会产生大量 issues；放宽预算，避免只保留前 5 条。
+  maxResultBytes: 256 * 1024,
+  maxResultChars: 128_000,
   async execute(args, ctx) {
     const issues: CheckIssue[] = []
+    // 续跑时进程内白名单缓存为空：从 run input / facts / plan 三处补齐，避免把已知源表误判为越界。
+    const inherited = [
+      ...new Set([
+        ...stringArrayFrom(ctx.input, "publishedTables"),
+        ...stringArrayFrom(ctx.guardFacts, "publishedTables"),
+        ...stringArrayFrom(ctx.guardFacts?.plan, "tables"),
+      ]),
+    ]
+    const expectedTables = [
+      ...new Set([...stringArrayFrom(ctx.input, "expectedTables"), ...stringArrayFrom(ctx.guardFacts, "expectedTables")]),
+    ]
     let whitelist = getWhitelist(ctx.sessionId)
     if (!whitelist || whitelist.tables.size === 0) {
-      // plan 被跳过时兜底：补拉一次资产清单；失败则跳过表引用校验（降级为警告）。
-      const expectedTables = stringArrayFrom(ctx.input, "expectedTables")
-      const fetched = await fetchPublishedTables(ctx)
-      if (fetched.tables.length > 0 || expectedTables.length > 0) {
-        whitelist = mergeWhitelist(ctx.sessionId, [...fetched.tables, ...expectedTables], expectedTables.length > 0)
+      // plan 被跳过时兜底：优先用父 agent 交接的发布版表清单；否则补拉一次资产清单。
+      const fetched = inherited.length > 0 ? { tables: [], warnings: [] } : await fetchPublishedTables(ctx)
+      const tables = [...new Set([...inherited, ...fetched.tables, ...expectedTables])]
+      if (tables.length > 0) {
+        whitelist = mergeWhitelist(ctx.sessionId, tables, expectedTables.length > 0)
       } else {
         issues.push({
           code: "W_SQL_WHITELIST_UNAVAILABLE",
-          message: "表白名单不可用（资产清单读取失败且未交接 expectedTables），跳过 SQL 表引用一致性校验",
+          message: "表白名单不可用（资产清单读取失败且未交接 publishedTables/expectedTables），跳过 SQL 表引用一致性校验",
           severity: "warning",
         })
       }
+    } else if (inherited.length > 0) {
+      // 子 agent 首次自检时补入父 agent 的发布版表，避免把源表误判为白名单外。
+      whitelist = mergeWhitelist(ctx.sessionId, inherited, whitelist.strict)
     }
     let evidenceNotified = false
     const checkedTargets: string[] = []
     for (const file of args.files) {
-      const target = assertWritable(file.path)
+      if (isPlanArtifactPath(file.path)) {
+        // plans/*.json 由 harness 生成：只校验存在性与 JSON 结构，不做代码头/SQL 检查。
+        const target = file.path.replace(/\\/g, "/").replace(/^\.\//, "")
+        checkedTargets.push(target)
+        if (!fileExists(ctx.workspace, target)) {
+          issues.push({ code: "E_FILE_MISSING", message: `文件不存在：${target}`, severity: "error" })
+          continue
+        }
+        const content = file.content ?? readTextFile(ctx.workspace, target)
+        if (!content.trim()) {
+          issues.push({ code: "E_FILE_EMPTY", message: `文件为空：${target}`, severity: "error" })
+          continue
+        }
+        try {
+          const parsed = JSON.parse(content) as unknown
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            issues.push({ code: "E_FILE_JSON_INVALID", message: `计划报告必须是 JSON 对象：${target}`, severity: "error" })
+          }
+        } catch {
+          issues.push({ code: "E_FILE_JSON_INVALID", message: `计划报告不是合法 JSON：${target}`, severity: "error" })
+        }
+        continue
+      }
+      let target: string
+      try {
+        target = assertWritable(file.path)
+      } catch (error) {
+        // 历史计划可能登记了不可写路径：作为 issue 返回，让 review 回退修复，而不是整次自检失败。
+        issues.push({
+          code: "E_CODE_PATH",
+          message: error instanceof Error ? error.message : String(error),
+          severity: "error",
+        })
+        continue
+      }
       checkedTargets.push(target)
       if (!fileExists(ctx.workspace, target)) {
         issues.push({ code: "E_FILE_MISSING", message: `文件不存在：${target}`, severity: "error" })
