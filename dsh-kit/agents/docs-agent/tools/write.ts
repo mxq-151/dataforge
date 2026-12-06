@@ -11,6 +11,7 @@ import type { ToolDefinition } from "../../types"
 import { toolFail } from "../../../shared/lib/http"
 import { readTextFile, writeTextFile } from "../../../shared/lib/util"
 import { diffDocuments, documentIdsOf, ensureDocBaseline } from "../../../shared/lib/doc-history"
+import { successObjectSchema } from "../../../shared/lib/tool-output-contract"
 
 export function normalizeDocumentPath(target: string): string {
   return target.replace(/\\/g, "/").replace(/^\.\//, "")
@@ -136,7 +137,15 @@ export const writeTool: ToolDefinition<
       .optional()
       .describe("要替换的章号（1-9）；只在修改单章时使用，正文不必包含章标题"),
   }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    artifactPath: z.string().min(1),
+    docHash: z.string().min(1),
+    bytes: z.number().optional(),
+    mode: z.enum(["full", "section"]),
+    section: z.number().optional(),
+    changes: z.unknown().optional(),
+    designCheckRequired: z.boolean().optional(),
+  }),
   fatalCodes: ["E_DOC_PATH"],
   execute(args, ctx) {
     const normalized = assertDocumentPath(args.path)

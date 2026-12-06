@@ -22,6 +22,7 @@ import { toolFail } from "../lib/http"
 import type { StateDefinition } from "../../agents/types"
 import { deleteAgentState, loadAgentState, saveAgentState } from "../lib/agentkit-store"
 import { classifyToolResult, type ClassifyOptions } from "./tool-result"
+import { validateStatefulToolOutput } from "../lib/tool-output-schema"
 import { isWriteToolName, recognizeIntent, requestsValidationOnly } from "../lib/intent"
 
 /** 工具结果解析后的形态；字符串结果会先 JSON.parse。 */
@@ -63,7 +64,7 @@ export interface GuardConfig {
   >
   /** 允许调用 finalize 的阶段（通常只有 finalStage）。 */
   finalizeStages?: string[]
-  /** 阻断态：runner 进入后立即以 blocked 结束，不再请求 LLM。 */
+  /** 阻断态：DSH turn 控制检测到后以 blocked 收口，不再继续请求 LLM。 */
   blockedStages?: string[]
   /**
    * 各阶段允许派发的子 agent 白名单；未配置时不限制目标（仍要求父 agent 声明 subAgents）。
@@ -87,7 +88,7 @@ export interface GuardConfig {
   /** finalize 前必须匹配的产物 hash facts 键（如 docHash/planHash/scopeHash）。 */
   finalizeHashFacts?: string[]
   /**
-   * finalize 证据失效后的业务回退策略；由各 agent 自己声明，共享 runner 只执行。
+   * finalize 证据失效后的业务回退策略；由各 agent 自己声明，finalize 层统一执行。
    * 返回 null 表示仅拒绝 finalize、不改变阶段。
    */
   recoverFinalize?: (
@@ -234,7 +235,7 @@ export function replaceStageState(
   writeRecord(sessionId, config, state, facts)
 }
 
-/** finalize 通过 runner 的输出契约校验后，才把状态置为 done。 */
+/** finalize 通过 DSH 层的业务输出契约校验后，才把状态置为 done。 */
 export function markFinalized(sessionId: string, config: GuardConfig): void {
   const { facts } = loadStateRecord(sessionId, config)
   writeRecord(sessionId, config, "done", facts)
@@ -378,7 +379,7 @@ function staleHashFacts(facts: Record<string, unknown>, keys: string[], workspac
   return stale
 }
 
-/** 供 runner/finalize 调用的统一前置校验。 */
+/** 供 guard/finalize 调用的统一前置校验。 */
 export function assertStageReady(
   config: GuardConfig,
   stage: string,
@@ -508,6 +509,10 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
         ...classification.raw,
         ...(classification.verdict ? { verdict: classification.verdict } : {}),
       }
+      const outputProblem = validateStatefulToolOutput(def.outputSchema, parsed, toolName)
+      if (outputProblem) {
+        return toolFail("E_TOOL_OUTPUT_INVALID", outputProblem, { tool: toolName })
+      }
       const nextFacts = { ...facts }
       applyInvalidations(config, toolName, parsed, input, nextFacts)
       const observe = config.observe?.[toolName]
@@ -554,7 +559,7 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
       }
 
       if (isFinalize) {
-        // 不在此处直接落 done：runner 还要做服务端输出契约校验，
+        // 不在此处直接落 done：DSH finalize 还要做服务端输出契约校验，
         // 校验通过后调用 markFinalized；否则保留原阶段允许模型修正后重试。
         if (Object.keys(nextFacts).length > Object.keys(facts).length) {
           writeRecord(sessionId, config, current, nextFacts)
@@ -640,7 +645,7 @@ export function deleteSessionStateFiles(sessionId: string): void {
 /**
  * 子 agent 派发后的状态推进。
  *
- * `*-dispatch` 不是普通工具（由 runner 递归执行子 agent），因此单独提供这个入口：
+ * `*-dispatch` 不是普通工具（由 DSH dispatch 启动并等待子 agent），因此单独提供这个入口：
  * 把派发目标与子 agent 结论写入 facts，再走同一个 advance/observe 规则。
  * 返回新的阶段；未配置 advance 时停留 当前阶段。
  */
@@ -693,7 +698,7 @@ export function allowedDispatchTargets(config: GuardConfig, state: string): stri
 /**
  * 当前阶段对模型可见的业务工具。
  *
- * 与 runner 的 allowedNames 保持同一口径：普通工具读 allowed[state]，
+ * 与 DSH 工具可见性保持同一口径：普通工具读 allowed[state]，
  * finalize 在 finalizeStages 中自动补入。未知阶段和 done 不暴露任何工具。
  */
 export function allowedToolNames(config: GuardConfig, state: string): string[] {

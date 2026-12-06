@@ -321,6 +321,13 @@ export function apply(ctx) {
     recoveryNoteFor: binding => binding.role === "root" ? recoveryNotes.get(binding.dataforgeSessionId) : "",
     finishTerminal,
     finishBlocked,
+    runInputFor: binding => {
+      try {
+        return envelopeOf(binding).runInput
+      } catch {
+        return undefined
+      }
+    },
     hasTerminalOutcome: binding => Boolean(getDshRunOutcome(binding.dataforgeSessionId, binding.turnId)),
   })
 

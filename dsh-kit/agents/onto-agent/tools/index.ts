@@ -12,6 +12,7 @@
  * - 完整 ModelSpec 只存会话态，工具之间传 modelRef/modelHash/counts。
  */
 import { z } from "zod"
+import { successObjectSchema, ToolIssueSchema } from "../../../shared/lib/tool-output-contract"
 import type { ToolContext, ToolDefinition } from "../../types"
 import { resolveDdlContext } from "../lib/context-source"
 import { MODELING_STAGES, STAGE_LABELS, planStage, type ModelingStage } from "../lib/stages"
@@ -107,7 +108,7 @@ export const loadExistingTool: ToolDefinition<Record<string, unknown>, Record<st
     publishVersion: z.number().int().positive().optional().describe("显式发布版；缺省用 run 钉定版本"),
     intent: z.enum(["create", "revise", "validate_only"]).optional().describe("建模意图"),
   }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({ modelHash: z.string().min(1), skipToCheck: z.boolean() }),
   timeoutMs: 60_000,
   async execute(args, ctx) {
     const publishVersion =
@@ -325,7 +326,12 @@ export const mergeModelTool: ToolDefinition<Record<string, unknown>, Record<stri
     stage: stageSchema.optional().describe("当前阶段；缺省用会话态的当前计划阶段"),
     unitIndex: z.number().int().positive().optional().describe("当前 unit 序号；缺省用会话态计划"),
   }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    modelHash: z.string().min(1),
+    stageComplete: z.boolean(),
+    stage: z.string().nullable().optional(),
+    unitIndex: z.number().optional(),
+  }),
   execute(args, ctx) {
     const isModel = (value: unknown): boolean => !!value && typeof value === "object" && !Array.isArray(value)
     if (!isModel(args.fragment)) {
@@ -388,7 +394,12 @@ export const checkModelTool: ToolDefinition<Record<string, unknown>, Record<stri
     tableAssetIds: z.array(z.string()).optional(),
     projectKey: z.string().optional(),
   }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    ok: z.literal(true),
+    passed: z.boolean(),
+    issues: z.array(ToolIssueSchema),
+    modelHash: z.string().min(1),
+  }),
   timeoutMs: 60_000,
   async execute(args, ctx) {
     const state = loadOntoSession(ctx.sessionId)

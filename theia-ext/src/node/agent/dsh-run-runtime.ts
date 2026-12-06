@@ -8,38 +8,15 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { findRepoRoot, moduleDir } from '../repo-root.js';
+import type {
+  DshRecoveryBlock,
+  DshRootBinding,
+  DshRunLock,
+  DshRunOutcome,
+  DshSessionMark
+} from './dsh-control.js';
 
-export interface DshRunLock {
-  dataforgeSessionId: string;
-  turnId: string;
-  engine: 'dsh';
-  ownerId: string;
-  startedAt: string;
-  heartbeatAt: string;
-  writeOccurred: boolean;
-  childCount: number;
-}
-
-export interface DshRecoveryBlock {
-  dispatchId: string;
-  target: string;
-  childSessionId: string;
-  reason: string;
-  updatedAt: string;
-}
-
-export interface DshRunOutcome {
-  dataforgeSessionId: string;
-  turnId: string;
-  status: string;
-  state: string;
-  output?: unknown;
-  question?: string;
-  errorCode?: string;
-  message?: string;
-  unresolvedIssues?: unknown[];
-  [key: string]: unknown;
-}
+export type { DshRecoveryBlock, DshRootBinding, DshRunLock, DshRunOutcome, DshSessionMark } from './dsh-control.js';
 
 export interface DshRunRuntime {
   acquireRunLock(lock: DshRunLock, leaseMs?: number): { acquired: boolean; current: DshRunLock | null };
@@ -52,9 +29,9 @@ export interface DshRunRuntime {
   ): DshRunLock | null;
   releaseRunLock(sessionId: string, turnId: string, ownerId: string): void;
   getRunLock(sessionId: string): DshRunLock | null;
-  getSessionMark(sessionId: string): { writeOccurred: boolean; childCount: number } | null;
+  getSessionMark(sessionId: string): DshSessionMark | null;
   markSessionWrite(sessionId: string, turnId: string): void;
-  getRootBinding(sessionId: string): { dshAgentSessionId: string; acpSessionId: string; turnId: string } | null;
+  getRootBinding(sessionId: string): DshRootBinding | null;
   rebindRootSession(sessionId: string, dshSessionId: string, acpSessionId: string, turnId?: string): unknown;
   getOutcome(sessionId: string, turnId: string): DshRunOutcome | null;
   listRecoveryBlocks(sessionId: string): DshRecoveryBlock[];

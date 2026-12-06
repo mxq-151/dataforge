@@ -5,6 +5,7 @@
  * 并从文档提取第 5 章指标编码列表供 code-plan 对齐（metricCodes 随结果返回）。
  */
 import { z } from "zod"
+import { successObjectSchema } from "../../../shared/lib/tool-output-contract"
 import type { ToolDefinition } from "../../types"
 import { readTextFile, sha256 } from "../../../shared/lib/util"
 import { latestDistinctVersion } from "../../../shared/lib/doc-history"
@@ -32,7 +33,15 @@ export const loadDocTool: ToolDefinition<
     expectedDocHash: z.string().optional(),
     domain: z.string().optional(),
   }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    docPath: z.string().min(1),
+    docHash: z.string().min(1),
+    domain: z.string().min(1),
+    content: z.string(),
+    metricCodes: z.array(z.string()),
+    deletedMetricCodes: z.array(z.string()),
+    adjustedMetricCodes: z.array(z.string()),
+  }),
   // 文档正文 + 需求台账会超过通用 8KB 信封；整体放宽，避免 metricChanges/ledger 被裁成 5 项。
   maxResultBytes: 512 * 1024,
   maxResultChars: 200_000,

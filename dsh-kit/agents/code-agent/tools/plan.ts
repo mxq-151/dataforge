@@ -12,6 +12,7 @@
  * 文档里没有的指标 → E_METRIC_NOT_DECLARED；文档没有指标编码时跳过并警告。
  */
 import { z } from "zod"
+import { successObjectSchema } from "../../../shared/lib/tool-output-contract"
 import type { ToolDefinition } from "../../types"
 import { requireNonEmpty } from "../../../shared/lib/context"
 import { toolFail } from "../../../shared/lib/http"
@@ -56,7 +57,16 @@ export const planTool: ToolDefinition<
     planReportRequired: z.boolean().optional().describe("是否必须生成并校验 plans/plan-report.json，不得在 review 临时决定"),
     noWorkBasis: z.string().nullable().optional().describe("无待实现项且当前 hash 证据齐全时的依据"),
   }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    tables: z.array(z.string()),
+    metrics: z.array(z.string()),
+    steps: z.array(z.string()),
+    files: z.array(z.string()),
+    scopeHash: z.string().min(1),
+    docHash: z.string().min(1),
+    planReportRequired: z.boolean(),
+    processingMode: z.string(),
+  }),
   async execute(args, ctx) {
     const warnings: string[] = []
     let whitelist = getWhitelist(ctx.sessionId)

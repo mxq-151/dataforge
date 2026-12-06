@@ -4,10 +4,6 @@ import {
   loadStateRecord,
   allowedDispatchTargets,
 } from "../../../shared/tools/state-guard"
-import { docsContextManager } from "../context"
-import { codeContextManager } from "../../code-agent/context"
-import { taskContextManager } from "../../task-agent/context"
-import { defaultContextManager } from "../../../shared/context-manager"
 import { loadSubagentHistory, recordSubagentRun } from "../../../shared/lib/subagent-context"
 import {
   prepareDshDispatch,
@@ -27,21 +23,13 @@ import {
 import { postDshEvent } from "./bridge-client"
 import { persistDshDocsBrief } from "../../../shared/dsh-recovery"
 import { buildRunIdentity } from "../../../shared/lib/run-identity"
-import { getDshAgentSpec } from "../../../shared/dsh-agent-spec"
+import { contextManagerFor, getDshAgentSpec } from "../../../shared/dsh-agent-spec"
 import { readChildFinalize } from "./session-query"
 import { parseWithZod } from "./schema"
 import { supportsStructuredSubagentOutput } from "../../../shared/dsh-capabilities"
 import { finalizeOutputSchemaOf, parseStructuredFinalize } from "./structured-result"
 
 const inFlight = new Map()
-
-/** 按父 agent 选择业务上下文管理器；未知 agent 走通用时间线。 */
-function contextManagerFor(agentId) {
-  if (agentId === "docs-agent") return docsContextManager
-  if (agentId === "code-agent") return codeContextManager
-  if (agentId === "task-agent") return taskContextManager
-  return defaultContextManager
-}
 
 function error(code, message, extra = {}) {
   return { ok: false, code, message, ...extra }

@@ -12,6 +12,7 @@
  * 输出——下游 code-agent 交接时可拿到 DDL 清单。
  */
 import { z } from "zod"
+import { successObjectSchema, ToolFileSchema } from "../../../shared/lib/tool-output-contract"
 import type { ToolContext, ToolDefinition } from "../../types"
 import { readTextFile, writeTextFile } from "../../../shared/lib/util"
 import { toolFail } from "../../../shared/lib/http"
@@ -64,7 +65,7 @@ export const ddlWriteTool: ToolDefinition<{ files: z.infer<typeof FileSchema>[] 
   description:
     "把数仓设计的 DDL 脚本写入工作区 ddls/<engine>/（engine 为小写标识：hive、doris、starrocks…）。路径与代码头四字段（@datasource/@engine/@upstream/@params）不符合规范直接失败；注释中引用了第 5 章指标表之外的指标编码也会失败。",
   inputSchema: z.object({ files: z.array(FileSchema).min(1) }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({ ddls: z.array(ToolFileSchema.extend({ engine: z.string() })) }),
   fatalCodes: ["E_CODE_PATH"],
   execute(args, ctx) {
     const docPath = documentPathOf(ctx)

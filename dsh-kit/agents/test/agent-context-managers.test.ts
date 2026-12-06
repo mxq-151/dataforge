@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { docsContextManager } from "../docs-agent/context"
 import { taskContextManager } from "../task-agent/context"
+import { codeContextManager } from "../code-agent/context"
 import { defaultContextManager } from "../../shared/context-manager"
-import { getCodedAgent } from "../../shared/registry"
 import {
   loadSubagentHistory,
   recordSubagentRun,
@@ -51,7 +51,7 @@ describe("docs-agent 上下文管理器（文档演进链）", () => {
     expect(shaped.cleaningRules).toBeUndefined()
     expect(shaped.qaRules).toBeUndefined()
 
-    // 失败结论不提炼（runner 兜底记 error）；未知子 agent 返回 undefined 走原文。
+    // 失败结论不提炼（dispatch 兜底记 error）；未知子 agent 返回 undefined 走原文。
     expect(docsContextManager.distill({ agentId: "req-writer", status: "failed", output: null, error: { code: "E", message: "x" } })).toBeUndefined()
     expect(docsContextManager.distill({ agentId: "future-agent", status: "completed", output: { a: 1 }, error: null })).toBeUndefined()
   })
@@ -153,18 +153,14 @@ describe("task-agent 上下文管理器（引擎诊断）", () => {
 })
 
 describe("上下文管理器装配", () => {
-  it("docs-agent / task-agent / code-agent 注册管理器，其余 agent 缺省（runner 回落 default）", () => {
-    expect(getCodedAgent("docs-agent")?.contextManager?.id).toBe("docs-agent")
-    expect(getCodedAgent("task-agent")?.contextManager?.id).toBe("task-agent")
-    expect(getCodedAgent("code-agent")?.contextManager?.id).toBe("code-agent")
-    expect(getCodedAgent("data-agent")?.contextManager).toBeUndefined()
-    expect(getCodedAgent("onto-agent")?.contextManager).toBeUndefined()
+  it("docs-agent / task-agent / code-agent 提供各自的父级派发策略", () => {
+    expect(docsContextManager.id).toBe("docs-agent")
+    expect(taskContextManager.id).toBe("task-agent")
+    expect(codeContextManager.id).toBe("code-agent")
     // 默认管理器：时间线直通 + 原文不提炼。
     const history = [rec("x", 1), rec("y", 2)]
     expect(defaultContextManager.select({ target: "x", instruction: "", history, facts: {} })).toEqual(history)
     expect(defaultContextManager.distill({ agentId: "x", status: "completed", output: { a: 1 }, error: null })).toBeUndefined()
-    // 子 agent spec 不带管理器（不派发）。
-    expect(getCodedAgent("req-writer")?.contextManager).toBeUndefined()
   })
 
   it("台账存储按 parentAgentId 过滤依旧生效（管理器只负责其上的业务取舍）", () => {

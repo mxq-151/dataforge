@@ -1,10 +1,8 @@
-import { describe, expect, it, afterEach } from "vitest"
+import { describe, expect, it } from "vitest"
 import { ontoAgent } from "../onto-agent/onto-agent"
 import { taskAgent } from "../task-agent/task-agent"
 import { TASK_SUBAGENTS } from "../task-agent/task-subagents"
-import { getCodedAgent } from "../../shared/registry"
-import { resetStateForTest } from "../../shared/tools/state-guard"
-import { runCodedAgent } from "../../shared/runner"
+import { getDshAgentSpec } from "../../shared/dsh-agent-spec"
 import type { DdlContext } from "../onto-agent/lib/model-spec"
 
 const context: DdlContext = {
@@ -24,12 +22,6 @@ const context: DdlContext = {
     },
   ],
 }
-
-const subSession = `diag-spark-test-${Date.now()}`
-
-afterEach(() => {
-  resetStateForTest(subSession, TASK_SUBAGENTS["diag-spark"].guard)
-})
 
 describe("onto/task 迁移到代码工具契约", () => {
   it("onto-agent 工具直接走确定性 lib，不再依赖旧 opencode tool", async () => {
@@ -79,9 +71,10 @@ describe("onto/task 迁移到代码工具契约", () => {
     expect(resolve?.outputSchema).toBeTruthy()
   })
 
-  it("task-agent 保留子 agent 目录，子 agent 可独立运行并 finalize", async () => {
-    const orchestrator = getCodedAgent("task-agent")
-    expect(orchestrator?.subAgents).toEqual(
+  it("task-agent 保留子 agent 目录，DSH 可为每个角色生成独立工具规格", () => {
+    const orchestrator = getDshAgentSpec("task-agent")
+    expect(orchestrator?.tools.find((tool) => tool.dispatch)).toBeTruthy()
+    expect(Object.keys(TASK_SUBAGENTS)).toEqual(
       expect.arrayContaining([
         "diag-spark",
         "diag-flink",
@@ -91,25 +84,10 @@ describe("onto/task 迁移到代码工具契约", () => {
         "diag-review",
       ]),
     )
-    expect(getCodedAgent("diag-spark")?.prompt).toContain("Spark")
-    const result = await runCodedAgent({
-      agentId: "diag-spark",
-      sessionId: subSession,
-      workspace: "/tmp",
-      input: { instruction: "订单任务失败" },
-      llm: async () =>
-        JSON.stringify({
-          action: "tool",
-          tool: "diag-spark-finalize",
-          input: {
-            category: "RESOURCE",
-            rootCause: "executor 内存不足",
-            confidence: 0.8,
-            level: "L2",
-          },
-        }),
-    })
-    expect(result.status).toBe("completed")
-    expect(result.output).toMatchObject({ category: "RESOURCE", level: "L2" })
+    expect(TASK_SUBAGENTS["diag-spark"].prompt).toContain("Spark")
+    const spark = getDshAgentSpec("diag-spark")
+    expect(spark?.root).toBe(false)
+    expect(spark?.finalizeTool).toBe("diag-spark-finalize")
+    expect(spark?.tools.map((tool) => tool.name)).toContain("diag-spark-finalize")
   })
 })

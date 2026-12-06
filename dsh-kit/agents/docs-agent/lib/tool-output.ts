@@ -6,6 +6,7 @@
  * - 纯文本与数组分别包成 { text } / { data }，保证输出始终是 object。
  */
 import { zodToDshJsonSchema } from "./schema"
+import { hasStrictSuccessSchema, toolOutputSchema } from "../../../shared/lib/tool-output-contract"
 
 /** 未声明 outputSchema 的工具仍返回对象；DSH 统一按 object 校验。 */
 export const UNTYPED_OUTPUT = {
@@ -13,12 +14,12 @@ export const UNTYPED_OUTPUT = {
   render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }],
 }
 
-/** 有业务 outputSchema 的工具用它做输出校验；转换失败时保留宽松 object。 */
+/** 有严格业务 outputSchema 的工具用失败信封 + 成功契约；转换失败时保留宽松 object。 */
 export function outputOf(tool) {
-  if (!tool.raw?.outputSchema) return UNTYPED_OUTPUT
+  if (!hasStrictSuccessSchema(tool.raw?.outputSchema)) return UNTYPED_OUTPUT
   try {
     return {
-      schema: zodToDshJsonSchema(tool.raw.outputSchema),
+      schema: zodToDshJsonSchema(toolOutputSchema(tool.raw.outputSchema)),
       render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }],
     }
   } catch {

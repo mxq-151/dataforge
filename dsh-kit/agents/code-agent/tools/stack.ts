@@ -6,6 +6,7 @@
  * Doris/StarRocks/ClickHouse（报表存储）不作为处理引擎推荐。
  */
 import { z } from "zod"
+import { successObjectSchema } from "../../../shared/lib/tool-output-contract"
 import type { ToolDefinition } from "../../types"
 import { requestJson, toolFail, toolOk } from "../../../shared/lib/http"
 import {
@@ -44,7 +45,11 @@ export const stackTool: ToolDefinition<
       .describe("业务时效决定：批处理 batch，实时/流式 streaming；未传时可由 processingMode 反推"),
     clusterName: z.string().optional().describe("限定集群名；缺省取所有启用集群"),
   }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    processingMode: z.string(),
+    workloadType: z.string().nullable(),
+    source: z.string(),
+  }),
   maxResultBytes: 256 * 1024,
   maxResultChars: 128_000,
   async execute(args, ctx) {

@@ -1,15 +1,28 @@
 /**
- * DSH 专用运行态：会话绑定、dispatch attempt 与 turn outcome。
+ * DSH 工作流运行库：dispatch attempt、崩溃恢复块与共享 SQLite 生命周期。
  *
- * 独立 SQLite 文件，避免改变旧 runner 的 agent_states/subagent_runs 结构。
- * 与旧状态库不同：dispatch 幂等记录无法写入时必须让调用方 fail closed，
- * 不能在“不知道是否执行过”的情况下继续派发写 Agent。
+ * 幂等记录无法写入时必须 fail closed，不能在“不知道是否执行过”的情况下继续派发。
+ * 会话绑定、run lock、session mark、turn outcome 的实现属于 Theia 控制面，
+ * 见 dsh-control-store.ts；这里保留兼容函数名并委托给同一数据库连接。
  */
 import fs from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import {
+  DshControlStore,
+  type DshSessionBinding,
+  type DshRunOutcome,
+  type DshRunLock,
+} from "./dsh-control-store"
 
-export type DshAgentRole = "root" | "child"
+export type {
+  DshAgentRole,
+  DshSessionBinding,
+  DshRunOutcome,
+  DshRunLock,
+  DshSessionMark,
+} from "./dsh-control-store"
+
 export type DshDispatchStatus =
   | "prepared"
   | "starting"
@@ -20,24 +33,6 @@ export type DshDispatchStatus =
   | "cancelled"
   | "interrupted"
   | "apply_conflict"
-
-export interface DshSessionBinding {
-  dataforgeSessionId: string
-  acpSessionId: string
-  dshAgentSessionId: string
-  role: DshAgentRole
-  agentId: string
-  workspace: string
-  parentDataforgeSessionId?: string
-  dispatchId?: string
-  turnId: string
-  /** 仅内部持久化，禁止注入提示词、事件或对外产物。 */
-  publishVersion?: number
-  stepCount: number
-  steerCount: number
-  createdAt: string
-  updatedAt: string
-}
 
 export interface DshDispatchAttempt {
   dispatchId: string
@@ -55,32 +50,6 @@ export interface DshDispatchAttempt {
   error?: { code: string; message: string }
   createdAt: string
   updatedAt: string
-}
-
-export interface DshRunOutcome {
-  dataforgeSessionId: string
-  turnId: string
-  status: "completed" | "blocked" | "needs_input" | "answered" | "failed" | "cancelled"
-  state: string
-  output?: unknown
-  question?: string
-  errorCode?: string
-  message?: string
-  unresolvedIssues?: unknown[]
-  /** 跨进程恢复/运行锁诊断信息，不含 token 或发布版本。 */
-  recovery?: Record<string, unknown>
-  updatedAt: string
-}
-
-export interface DshRunLock {
-  dataforgeSessionId: string
-  turnId: string
-  engine: "dsh" | "opencode"
-  ownerId: string
-  startedAt: string
-  heartbeatAt: string
-  writeOccurred: boolean
-  childCount: number
 }
 
 export interface DshRecoveryBlock {
@@ -178,8 +147,9 @@ CREATE TABLE IF NOT EXISTS dsh_session_marks (
 );
 `
 
-type Store = { db: DatabaseSync; file: string }
+export type Store = { db: DatabaseSync; file: string }
 let cached: Store | undefined
+let cachedControl: { store: Store; control: DshControlStore } | undefined
 
 function home(): string {
   return process.env.DATAFORGE_HOME?.trim() || path.join(process.env.HOME || process.env.USERPROFILE || ".", ".dataforge")
@@ -201,33 +171,20 @@ export function openDshRunStore(): Store {
   return cached
 }
 
+export function dshControlStore(): DshControlStore {
+  const store = openDshRunStore()
+  if (!cachedControl || cachedControl.store !== store) {
+    cachedControl = { store, control: new DshControlStore(store) }
+  }
+  return cachedControl.control
+}
+
 function parseJson<T>(raw: unknown): T | undefined {
   if (typeof raw !== "string" || !raw) return undefined
   try {
     return JSON.parse(raw) as T
   } catch {
     return undefined
-  }
-}
-
-function mapBinding(row: Record<string, unknown>): DshSessionBinding {
-  return {
-    dataforgeSessionId: String(row.dataforge_session_id),
-    acpSessionId: String(row.acp_session_id),
-    dshAgentSessionId: String(row.dsh_agent_session_id),
-    role: row.role as DshAgentRole,
-    agentId: String(row.agent_id),
-    workspace: String(row.workspace),
-    ...(row.parent_session_id ? { parentDataforgeSessionId: String(row.parent_session_id) } : {}),
-    ...(row.dispatch_id ? { dispatchId: String(row.dispatch_id) } : {}),
-    turnId: String(row.turn_id),
-    ...(row.publish_version !== null && row.publish_version !== undefined
-      ? { publishVersion: Number(row.publish_version) }
-      : {}),
-    stepCount: Number(row.step_count ?? 0),
-    steerCount: Number(row.steer_count ?? 0),
-    createdAt: String(row.created_at),
-    updatedAt: String(row.updated_at),
   }
 }
 
@@ -251,102 +208,31 @@ function mapAttempt(row: Record<string, unknown>): DshDispatchAttempt {
   }
 }
 
-export function saveDshBinding(binding: DshSessionBinding): void {
-  const { db } = openDshRunStore()
-  db.prepare(
-    `INSERT INTO dsh_session_bindings(
-       dsh_agent_session_id, dataforge_session_id, acp_session_id, role, agent_id,
-       workspace, parent_session_id, dispatch_id, turn_id, publish_version,
-       step_count, steer_count, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(dsh_agent_session_id) DO UPDATE SET
-       dataforge_session_id=excluded.dataforge_session_id,
-       acp_session_id=excluded.acp_session_id,
-       role=excluded.role,
-       agent_id=excluded.agent_id,
-       workspace=excluded.workspace,
-       parent_session_id=excluded.parent_session_id,
-       dispatch_id=excluded.dispatch_id,
-       turn_id=excluded.turn_id,
-       publish_version=excluded.publish_version,
-       step_count=excluded.step_count,
-       steer_count=excluded.steer_count,
-       updated_at=excluded.updated_at`,
-  ).run(
-    binding.dshAgentSessionId,
-    binding.dataforgeSessionId,
-    binding.acpSessionId,
-    binding.role,
-    binding.agentId,
-    binding.workspace,
-    binding.parentDataforgeSessionId ?? null,
-    binding.dispatchId ?? null,
-    binding.turnId,
-    binding.publishVersion ?? null,
-    binding.stepCount,
-    binding.steerCount,
-    binding.createdAt,
-    binding.updatedAt,
-  )
-}
+// ─── Theia 控制面兼容委托 ───────────────────────────────────────────────
 
-export function getDshBinding(dshAgentSessionId: string): DshSessionBinding | null {
-  const row = openDshRunStore().db
-    .prepare("SELECT * FROM dsh_session_bindings WHERE dsh_agent_session_id = ?")
-    .get(dshAgentSessionId) as Record<string, unknown> | undefined
-  return row ? mapBinding(row) : null
-}
+export const saveDshBinding = (binding: DshSessionBinding): void => dshControlStore().saveBinding(binding)
+export const getDshBinding = (id: string): DshSessionBinding | null => dshControlStore().getBinding(id)
+export const findDshBindingByAcp = (id: string, role: "root" | "child" = "root") => dshControlStore().findBindingByAcp(id, role)
+export const getDshRootBinding = (sessionId: string) => dshControlStore().getRootBinding(sessionId)
+export const rebindDshRootSession = (sessionId: string, dshId: string, acpId: string, turnId?: string) =>
+  dshControlStore().rebindRootSession(sessionId, dshId, acpId, turnId)
+export const updateDshBindingCounters = (id: string, patch: { stepCount?: number; steerCount?: number; publishVersion?: number }) =>
+  dshControlStore().updateBindingCounters(id, patch)
+export const saveDshRunOutcome = (outcome: DshRunOutcome): void => dshControlStore().saveOutcome(outcome)
+export const getDshRunOutcome = (sessionId: string, turnId: string) => dshControlStore().getOutcome(sessionId, turnId)
+export const acquireDshRunLock = (lock: DshRunLock, leaseMs = 60_000) => dshControlStore().acquireRunLock(lock, leaseMs)
+export const getDshRunLock = (sessionId: string) => dshControlStore().getRunLock(sessionId)
+export const renewDshRunLock = (sessionId: string, turnId: string, ownerId: string) => dshControlStore().renewRunLock(sessionId, turnId, ownerId)
+export const markDshSessionWrite = (sessionId: string, turnId: string) => dshControlStore().markSessionWrite(sessionId, turnId)
+export const getDshSessionMark = (sessionId: string) => dshControlStore().getSessionMark(sessionId)
+export const updateDshRunLockActivity = (
+  sessionId: string, turnId: string, ownerId: string,
+  patch: { writeOccurred?: boolean; childStarted?: boolean },
+) => dshControlStore().updateRunLockActivity(sessionId, turnId, ownerId, patch)
+export const releaseDshRunLock = (sessionId: string, turnId: string, ownerId: string) =>
+  dshControlStore().releaseRunLock(sessionId, turnId, ownerId)
 
-export function findDshBindingByAcp(acpSessionId: string, role: DshAgentRole = "root"): DshSessionBinding | null {
-  const row = openDshRunStore().db
-    .prepare("SELECT * FROM dsh_session_bindings WHERE acp_session_id = ? AND role = ? ORDER BY updated_at DESC LIMIT 1")
-    .get(acpSessionId, role) as Record<string, unknown> | undefined
-  return row ? mapBinding(row) : null
-}
-
-export function getDshRootBinding(dataforgeSessionId: string): DshSessionBinding | null {
-  const row = openDshRunStore().db
-    .prepare("SELECT * FROM dsh_session_bindings WHERE dataforge_session_id = ? AND role = 'root' ORDER BY updated_at DESC LIMIT 1")
-    .get(dataforgeSessionId) as Record<string, unknown> | undefined
-  return row ? mapBinding(row) : null
-}
-
-/** ACP resume 后若 agent session header 变化，只更新映射，不覆盖业务 session。 */
-export function rebindDshRootSession(dataforgeSessionId: string, dshAgentSessionId: string, acpSessionId: string, turnId?: string): DshSessionBinding {
-  const current = getDshRootBinding(dataforgeSessionId)
-  const now = new Date().toISOString()
-  const binding: DshSessionBinding = {
-    dataforgeSessionId,
-    acpSessionId,
-    dshAgentSessionId,
-    role: "root",
-    agentId: "docs-agent",
-    workspace: current?.workspace ?? "",
-    ...(turnId ? { turnId } : { turnId: current?.turnId ?? "" }),
-    ...(current?.publishVersion !== undefined ? { publishVersion: current.publishVersion } : {}),
-    stepCount: 0,
-    steerCount: 0,
-    createdAt: current?.createdAt ?? now,
-    updatedAt: now,
-  }
-  saveDshBinding(binding)
-  return binding
-}
-
-export function updateDshBindingCounters(
-  dshAgentSessionId: string,
-  patch: { stepCount?: number; steerCount?: number; publishVersion?: number },
-): void {
-  const current = getDshBinding(dshAgentSessionId)
-  if (!current) return
-  saveDshBinding({
-    ...current,
-    ...(patch.stepCount !== undefined ? { stepCount: patch.stepCount } : {}),
-    ...(patch.steerCount !== undefined ? { steerCount: patch.steerCount } : {}),
-    ...(patch.publishVersion !== undefined ? { publishVersion: patch.publishVersion } : {}),
-    updatedAt: new Date().toISOString(),
-  })
-}
+// ─── Dispatch attempt 事务 ─────────────────────────────────────────────
 
 /** 插入 attempt；相同 dispatchId 返回已有记录，不覆盖。 */
 export function createDshDispatchAttempt(
@@ -432,8 +318,7 @@ export function updateDshDispatchAttempt(
 }
 
 export function findActiveDshAttemptByTarget(parentSessionId: string, target: string): DshDispatchAttempt | null {
-  const rows = listDshDispatchAttempts(parentSessionId)
-  return [...rows].reverse().find(attempt =>
+  return [...listDshDispatchAttempts(parentSessionId)].reverse().find(attempt =>
     attempt.target === target && ["prepared", "starting", "running", "result_captured"].includes(attempt.status),
   ) ?? null
 }
@@ -445,196 +330,19 @@ export function listDshDispatchAttempts(parentSessionId: string): DshDispatchAtt
   return rows.map(mapAttempt)
 }
 
-export function saveDshRunOutcome(outcome: DshRunOutcome): void {
-  const { db } = openDshRunStore()
-  const value = { ...outcome }
-  db.prepare(
-    `INSERT INTO dsh_run_outcomes(dataforge_session_id, turn_id, status, state, outcome_json, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)
-     ON CONFLICT(dataforge_session_id, turn_id) DO UPDATE SET
-       status=excluded.status, state=excluded.state,
-       outcome_json=excluded.outcome_json, updated_at=excluded.updated_at`,
-  ).run(
-    outcome.dataforgeSessionId,
-    outcome.turnId,
-    outcome.status,
-    outcome.state,
-    JSON.stringify(value),
-    outcome.updatedAt,
-  )
-}
-
-export function getDshRunOutcome(dataforgeSessionId: string, turnId: string): DshRunOutcome | null {
-  const row = openDshRunStore().db
-    .prepare("SELECT outcome_json FROM dsh_run_outcomes WHERE dataforge_session_id = ? AND turn_id = ?")
-    .get(dataforgeSessionId, turnId) as { outcome_json?: string } | undefined
-  return row?.outcome_json ? parseJson<DshRunOutcome>(row.outcome_json) ?? null : null
-}
-
-function mapRunLock(row: Record<string, unknown>): DshRunLock {
-  return {
-    dataforgeSessionId: String(row.dataforge_session_id),
-    turnId: String(row.turn_id),
-    engine: row.engine as DshRunLock["engine"],
-    ownerId: String(row.owner_id),
-    startedAt: String(row.started_at),
-    heartbeatAt: String(row.heartbeat_at),
-    writeOccurred: Number(row.write_occurred ?? 0) !== 0,
-    childCount: Number(row.child_count ?? 0),
-  }
-}
-
-/**
- * 跨进程运行锁。只有心跳超过 lease 才可抢占；存活进程的锁不会因宿主重启
- * 或第二个 adapter 实例而被绕开。调用方必须把 false 当作硬拒绝。
- */
-export function acquireDshRunLock(
-  lock: DshRunLock,
-  leaseMs = 60_000,
-): { acquired: boolean; current: DshRunLock | null } {
-  const { db } = openDshRunStore()
-  const now = Date.parse(lock.heartbeatAt)
-  db.exec("BEGIN IMMEDIATE")
-  try {
-    const row = db.prepare("SELECT * FROM dsh_run_locks WHERE dataforge_session_id = ?")
-      .get(lock.dataforgeSessionId) as Record<string, unknown> | undefined
-    if (row) {
-      const current = mapRunLock(row)
-      const age = now - Date.parse(current.heartbeatAt)
-      const sameOwner = current.ownerId === lock.ownerId && current.turnId === lock.turnId
-      if (!sameOwner && Number.isFinite(age) && age >= 0 && age < leaseMs) {
-        db.exec("COMMIT")
-        return { acquired: false, current }
-      }
-    }
-    db.prepare(
-      `INSERT INTO dsh_run_locks(
-         dataforge_session_id, turn_id, engine, owner_id, started_at,
-         heartbeat_at, write_occurred, child_count
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(dataforge_session_id) DO UPDATE SET
-         turn_id=excluded.turn_id, engine=excluded.engine, owner_id=excluded.owner_id,
-         started_at=excluded.started_at, heartbeat_at=excluded.heartbeat_at,
-         write_occurred=excluded.write_occurred, child_count=excluded.child_count`,
-    ).run(
-      lock.dataforgeSessionId, lock.turnId, lock.engine, lock.ownerId, lock.startedAt,
-      lock.heartbeatAt, lock.writeOccurred ? 1 : 0, lock.childCount,
-    )
-    db.exec("COMMIT")
-    return { acquired: true, current: null }
-  } catch (error) {
-    try { db.exec("ROLLBACK") } catch { /* ignore */ }
-    throw error
-  }
-}
-
-export function getDshRunLock(dataforgeSessionId: string): DshRunLock | null {
-  const row = openDshRunStore().db
-    .prepare("SELECT * FROM dsh_run_locks WHERE dataforge_session_id = ?")
-    .get(dataforgeSessionId) as Record<string, unknown> | undefined
-  return row ? mapRunLock(row) : null
-}
-
-export function renewDshRunLock(dataforgeSessionId: string, turnId: string, ownerId: string): boolean {
-  const result = openDshRunStore().db
-    .prepare("UPDATE dsh_run_locks SET heartbeat_at = ? WHERE dataforge_session_id = ? AND turn_id = ? AND owner_id = ?")
-    .run(new Date().toISOString(), dataforgeSessionId, turnId, ownerId)
-  return Number(result.changes) > 0
-}
-
-export interface DshSessionMark {
-  dataforgeSessionId: string
-  writeOccurred: boolean
-  childCount: number
-  lastTurnId?: string
-  updatedAt: string
-}
-
-/** 旧 opencode 回退完成后也记录写标记，防止之后再被 DSH/opencode 自动切换重放。 */
-export function markDshSessionWrite(dataforgeSessionId: string, turnId: string): void {
-  markDshSessionActivity(dataforgeSessionId, turnId, { writeOccurred: true })
-}
-
-export function getDshSessionMark(dataforgeSessionId: string): DshSessionMark | null {
-  const row = openDshRunStore().db
-    .prepare("SELECT * FROM dsh_session_marks WHERE dataforge_session_id = ?")
-    .get(dataforgeSessionId) as Record<string, unknown> | undefined
-  return row ? {
-    dataforgeSessionId: String(row.dataforge_session_id),
-    writeOccurred: Number(row.write_occurred ?? 0) !== 0,
-    childCount: Number(row.child_count ?? 0),
-    ...(row.last_turn_id ? { lastTurnId: String(row.last_turn_id) } : {}),
-    updatedAt: String(row.updated_at),
-  } : null
-}
-
-function markDshSessionActivity(dataforgeSessionId: string, turnId: string, patch: { writeOccurred?: boolean; childStarted?: boolean }): void {
-  const { db } = openDshRunStore()
-  const current = getDshSessionMark(dataforgeSessionId)
-  const now = new Date().toISOString()
-  db.prepare(
-    `INSERT INTO dsh_session_marks(dataforge_session_id, write_occurred, child_count, last_turn_id, updated_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(dataforge_session_id) DO UPDATE SET
-       write_occurred = MAX(write_occurred, excluded.write_occurred),
-       child_count = child_count + excluded.child_count,
-       last_turn_id = excluded.last_turn_id,
-       updated_at = excluded.updated_at`,
-  ).run(
-    dataforgeSessionId,
-    current?.writeOccurred || patch.writeOccurred ? 1 : 0,
-    patch.childStarted ? 1 : 0,
-    turnId,
-    now,
-  )
-}
-
-export function updateDshRunLockActivity(
-  dataforgeSessionId: string,
-  turnId: string,
-  ownerId: string,
-  patch: { writeOccurred?: boolean; childStarted?: boolean },
-): DshRunLock | null {
-  const current = getDshRunLock(dataforgeSessionId)
-  if (!current || current.turnId !== turnId || current.ownerId !== ownerId) return null
-  const next: DshRunLock = {
-    ...current,
-    heartbeatAt: new Date().toISOString(),
-    writeOccurred: current.writeOccurred || patch.writeOccurred === true,
-    childCount: current.childCount + (patch.childStarted ? 1 : 0),
-  }
-  openDshRunStore().db
-    .prepare(
-      `UPDATE dsh_run_locks SET heartbeat_at=?, write_occurred=?, child_count=?
-       WHERE dataforge_session_id=? AND turn_id=? AND owner_id=?`,
-    )
-    .run(
-      next.heartbeatAt, next.writeOccurred ? 1 : 0, next.childCount,
-      dataforgeSessionId, turnId, ownerId,
-    )
-  markDshSessionActivity(dataforgeSessionId, turnId, patch)
-  return next
-}
-
-export function releaseDshRunLock(dataforgeSessionId: string, turnId: string, ownerId: string): void {
-  openDshRunStore().db
-    .prepare("DELETE FROM dsh_run_locks WHERE dataforge_session_id = ? AND turn_id = ? AND owner_id = ?")
-    .run(dataforgeSessionId, turnId, ownerId)
-}
+// ─── 崩溃恢复块 ────────────────────────────────────────────────────────
 
 export function saveDshRecoveryBlock(block: DshRecoveryBlock): void {
-  openDshRunStore().db
-    .prepare(
-      `INSERT INTO dsh_recovery_blocks(
-         dataforge_session_id, dispatch_id, target, child_session_id, reason, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(dataforge_session_id, dispatch_id) DO UPDATE SET
-         reason=excluded.reason, updated_at=excluded.updated_at`,
-    )
-    .run(
-      block.dataforgeSessionId, block.dispatchId, block.target,
-      block.childSessionId, block.reason, block.updatedAt,
-    )
+  openDshRunStore().db.prepare(
+    `INSERT INTO dsh_recovery_blocks(
+       dataforge_session_id, dispatch_id, target, child_session_id, reason, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(dataforge_session_id, dispatch_id) DO UPDATE SET
+       reason=excluded.reason, updated_at=excluded.updated_at`,
+  ).run(
+    block.dataforgeSessionId, block.dispatchId, block.target,
+    block.childSessionId, block.reason, block.updatedAt,
+  )
 }
 
 export function getDshRecoveryBlock(dataforgeSessionId: string, dispatchId: string): DshRecoveryBlock | null {
@@ -692,4 +400,5 @@ export function resetDshRunStoreForTest(): void {
     // ignore
   }
   cached = undefined
+  cachedControl = undefined
 }

@@ -5,11 +5,10 @@
  * 1. 跨派发历史（dispatch ledger）：派发结束提炼落库（distill），派发前按目标相关性
  *    筛选注入（select），渲染成提示词章节（render）；
  * 2. 即时派发输入：父 facts + instruction → 子 agent input（buildInput），
- *    原来 runner 里写死的 docs 味字段注入迁到这里，各 agent 按业务自行取舍。
+ *    通用派发输入与各 agent 的业务字段取舍集中在这里。
  *
  * 约定：业务管理器用 `{ ...defaultContextManager, id, distill?, ... }` 展开，
- * 只覆盖有业务差异的方法；runner 侧 `spec.contextManager ?? defaultContextManager`
- * 永远拿到完整实现，方法不需要判空。
+ * 只覆盖有业务差异的方法；DSH dispatch 始终选择对应管理器，方法不需要判空。
  */
 import {
   renderSubagentHistory,
@@ -59,8 +58,7 @@ export interface MainContextInput {
  * 主 agent 上下文策略。
  *
  * 与 buildInput（子 agent 即时输入）不同：这里决定主 agent 每一轮在 facts
- * 之外还应该看到哪些阶段产物。返回值由 runner 交给共享 buildContextBundle
- * 统一裁剪和记录清单。
+ * 之外还应该看到哪些阶段产物。返回值交给共享 buildContextBundle 统一裁剪和记录清单。
  */
 export interface MainContextStrategy {
   /** run 首步上下文；缺省时使用 buildStageContext。 */
@@ -69,7 +67,7 @@ export interface MainContextStrategy {
   buildStageContext(input: MainContextInput): ContextBundle
   budget?: Partial<ContextBudget>
   /**
-   * 已由阶段上下文承载的大 facts 键；runner 的通用 facts 区不再重复注入。
+   * 已由阶段上下文承载的大 facts 键；通用 facts 区不再重复注入。
    * 只列大字段，路径/hash/计数等小事实仍保留，便于状态机定位。
    */
   omitFactKeys?: string[]
@@ -81,7 +79,7 @@ export interface SubagentContextManager {
   /**
    * 派发结束后的提炼：决定这条结论在台账里保留哪些业务字段。
    * 返回 undefined 走默认策略（原文截断保留）；只处理 completed 的已知子 agent，
-   * 非 completed 的由 runner 兜底记 error。
+   * 非 completed 的由 dispatch 兜底记 error。
    */
   distill(input: DistillInput): { instruction?: unknown; output?: unknown } | undefined
   /** 派发前的历史筛选/排序（在存储层预算之内再做业务取舍）。 */
@@ -90,7 +88,7 @@ export interface SubagentContextManager {
   render(records: readonly SubagentRunRecord[]): string
   /** 即时派发输入构造。 */
   buildInput(params: BuildSubInputParams): Record<string, unknown>
-  /** 可选：主 agent 初始/阶段上下文选择；不实现时 runner 使用通用 facts 摘要。 */
+  /** 可选：主 agent 初始/阶段上下文选择；不实现时使用通用 facts 摘要。 */
   main?: MainContextStrategy
 }
 
@@ -116,7 +114,7 @@ export function pickFields(
   return out
 }
 
-/** 默认的即时派发输入：原 runner buildSubAgentInput 的通用形态。 */
+/** 默认的即时派发输入：父级 run input、instruction 与关键 facts 的通用形态。 */
 function defaultBuildSubInput({ parentInput, instruction, facts }: BuildSubInputParams): Record<string, unknown> {
   const base = asRecord(parentInput)
   return {

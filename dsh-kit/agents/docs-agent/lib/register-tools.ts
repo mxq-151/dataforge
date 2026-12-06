@@ -95,8 +95,9 @@ export function registerDocsTools(ctx, options) {
                 if (problems.length > 0) {
                   return canonicalToolValue({ ok: false, code: "E_STATE_FACTS", message: `finalize 缺少条件：${problems.join(", ")}` })
                 }
-                // 与旧 runner 一致：业务 finalize 成功后才允许 child turn 结束。
+                // 业务 finalize 成功后才允许 child turn 结束。
                 markFinalized(sessionId, spec.guard)
+                exec.concludeTurn?.()
                 return canonicalToolValue({ ok: true, ...args })
               }
               // docs 走服务端契约 + hash 校验；其他 root agent 走通用阶段与业务 finalize。
@@ -137,6 +138,7 @@ export function registerDocsTools(ctx, options) {
                 }
                 markFinalized(sessionId, spec.guard)
                 await options.onRootFinalized?.(binding, output)
+                exec.concludeTurn?.()
                 return canonicalToolValue({ ok: true, ...output })
               }
               const result = await validateFinalize({
@@ -144,6 +146,7 @@ export function registerDocsTools(ctx, options) {
               })
               if (!result.ok) return canonicalToolValue(result)
               await options.onRootFinalized?.(binding, result.output)
+              exec.concludeTurn?.()
               return canonicalToolValue({ ok: true, ...result.output })
             }
 

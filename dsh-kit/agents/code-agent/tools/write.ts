@@ -31,6 +31,7 @@ import {
   type JoinKeyPair,
 } from "../lib/ontology-evidence"
 import { CODE_TOP_PREFIXES, codeHeaderIssues, isPlanArtifactPath, resolveCodePath, upstreamGraphIssues } from "../lib/code-structure"
+import { successObjectSchema, ToolFileSchema, ToolIssueSchema } from "../../../shared/lib/tool-output-contract"
 
 export { CODE_TOP_PREFIXES as WRITE_PREFIXES }
 
@@ -69,7 +70,7 @@ export const writeTool: ToolDefinition<{ files: z.infer<typeof FileSchema>[] }, 
   description:
     "把生成的文件写入工作区。目录结构：ddls/<engine>/（DDL 按引擎分目录）、sqls/<layer>/（SQL）、python/<layer>/（Python）、spark-app|flink-app/src/main/{java|scala}/{groupId}/{layer}/（作业程序）；layer ∈ ods|dwd|dws|ads，非代码文件自由放置。代码文件应带约定头注释（@datasource/@engine/@upstream/@params）。越界路径直接失败。增量重写已有文件时不得删除未在设计中标为删除的指标编码。",
   inputSchema: z.object({ files: z.array(FileSchema).min(1) }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({ files: z.array(ToolFileSchema) }),
   fatalCodes: ["E_CODE_PATH"],
   execute(args, ctx) {
     const state = getDocMetricState(ctx.sessionId)
@@ -160,7 +161,7 @@ export const checkTool: ToolDefinition<{ files: z.infer<typeof FileSchema>[] }, 
   description:
     "自检已写入文件：存在性、SQL 危险语句/空文件检查、SQL 表引用与表白名单（发布版资产 ∪ 文档设计表）一致性，以及 JOIN 键对与发布版本体业务 Schema 的对齐（内嵌 SQL 字符串同样校验）。plans/*.json 只校验存在性与 JSON 结构。files 只需传 path，content 从磁盘读取，避免重复传输。",
   inputSchema: z.object({ files: z.array(FileSchema).min(1) }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({ ok: z.boolean(), issues: z.array(ToolIssueSchema) }),
   // 多文件检查会产生大量 issues；放宽预算，避免只保留前 5 条。
   maxResultBytes: 256 * 1024,
   maxResultChars: 128_000,

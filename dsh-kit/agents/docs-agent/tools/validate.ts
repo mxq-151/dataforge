@@ -8,6 +8,7 @@
  * （E_DESIGN_LAYER），来源/粒度/分区/调度要素缺失给 warning（W_DESIGN_ELEMENT）。
  */
 import { z } from "zod"
+import { successObjectSchema, ToolIssueSchema } from "../../../shared/lib/tool-output-contract"
 import type { ToolDefinition } from "../../types"
 import { readTextFile } from "../../../shared/lib/util"
 import { DOC_CHAPTERS } from "./build-outline"
@@ -25,7 +26,17 @@ export const validateTool: ToolDefinition<{ path: string }, Record<string, unkno
   description:
     "按章切片校验已写入的文档：9 章齐全；指标（第 5 章）/清洗（第 6 章）/质检（第 7 章）字段必须写在对应章节内；第 8 章必须有 ODS/DWD/DWS 分层与字段来源映射；缺清洗规则或缺分层直接判失败。条目数按对应表头表格的数据行统计，并回传 metricCodes/cleaningRuleCodes/qaRuleCodes。",
   inputSchema: z.object({ path: z.string().min(1) }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    ok: z.boolean(),
+    issues: z.array(ToolIssueSchema),
+    chapterCount: z.number(),
+    metricCount: z.number(),
+    cleaningRuleCount: z.number(),
+    qaRuleCount: z.number(),
+    metricCodes: z.array(z.string()),
+    cleaningRuleCodes: z.array(z.string()),
+    qaRuleCodes: z.array(z.string()),
+  }),
   execute(args, ctx) {
     const document = readTextFile(ctx.workspace, args.path)
     return validateDocument(document) as unknown as Record<string, unknown>

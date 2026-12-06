@@ -38,8 +38,10 @@ export type ToolContext = {
 export type LegacyToolDefinition<Args extends z.ZodRawShape = z.ZodRawShape> = {
   description: string
   args: Args
-  /** 大结果工具在提示词中的字符预算；runner 读取，缺省 8,000。 */
+  /** 大结果工具的字符预算；结果序列化时使用，缺省 8,000。 */
   maxResultChars?: number
+  /** 原始业务输出 schema；guard 在 observe/advance 前用它校验成功结果。 */
+  outputSchema?: unknown
   execute(args: z.infer<z.ZodObject<Args>>, context: ToolContext): Promise<ToolResult> | ToolResult
 }
 

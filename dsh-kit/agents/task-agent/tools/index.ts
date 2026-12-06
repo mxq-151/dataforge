@@ -4,6 +4,7 @@
 import { z } from "zod"
 import type { ToolDefinition, ToolContext } from "../../types"
 import type { LegacyToolDefinition } from "../../../shared/legacy-tool"
+import { successObjectSchema, ToolIssueSchema } from "../../../shared/lib/tool-output-contract"
 
 import teleResolve from "./tele-resolve"
 import teleCapabilities from "./tele-capabilities"
@@ -24,12 +25,25 @@ import localBudget from "./local-common-budget"
 import localSaveReport from "./local-diag-save-report"
 import localUnsupportedReport from "./local-diag-unsupported-report"
 
+const STRICT_OUTPUTS: Record<string, z.ZodType> = {
+  "tele-capabilities": successObjectSchema({
+    runId: z.string().min(1),
+    diagnosable: z.enum(["full", "partial", "none"]),
+  }),
+  "local-common-check-evidence": successObjectSchema({
+    runId: z.string().min(1),
+    pass: z.boolean(),
+    issues: z.array(ToolIssueSchema),
+    auditPath: z.string().min(1),
+  }),
+}
+
 function wrap(name: string, legacy: LegacyToolDefinition): ToolDefinition {
   return {
     name,
     description: legacy.description,
     inputSchema: z.object(legacy.args),
-    outputSchema: z.any(),
+    outputSchema: STRICT_OUTPUTS[name] ?? z.any(),
     timeoutMs: 180_000,
     async execute(input, ctx: ToolContext) {
       return legacy.execute(input, {

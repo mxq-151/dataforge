@@ -10,6 +10,7 @@ import { execFile } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { z } from "zod"
+import { successObjectSchema } from "../../../shared/lib/tool-output-contract"
 import type { ToolDefinition } from "../../types"
 import { toolFail, toolOk } from "../../../shared/lib/http"
 
@@ -63,7 +64,12 @@ export const runHarnessTool: ToolDefinition<
     timeoutMs: z.number().int().optional().describe("超时毫秒；缺省 120000，上限 600000"),
     planPath: z.string().optional().describe("计划报告路径，缺省 plans/plan-report.json"),
   }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    command: z.string(),
+    exitCode: z.number(),
+    planPath: z.string(),
+    planReportFound: z.boolean(),
+  }),
   async execute(args, ctx) {
     const command = args.command.trim()
     if (!HARNESS_COMMANDS.has(command)) {

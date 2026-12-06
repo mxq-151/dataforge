@@ -12,6 +12,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { z } from "zod"
+import { successObjectSchema } from "../../../shared/lib/tool-output-contract"
 import type { ToolDefinition } from "../../types"
 import { readTextFile, writeTextFile } from "../../../shared/lib/util"
 import { toolFail, toolOk } from "../../../shared/lib/http"
@@ -62,7 +63,12 @@ export const planReportTool: ToolDefinition<
     files: z.array(z.string()).optional().describe("限定扫描的代码文件；缺省扫描全部 sqls/python/spark-app/flink-app"),
     planPath: z.string().optional().describe("计划报告路径，缺省 plans/plan-report.json"),
   }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    planPath: z.string().min(1),
+    tables: z.array(z.string()),
+    joins: z.array(z.unknown()),
+    hash: z.string().min(1),
+  }),
   execute(args, ctx) {
     const planPath = (args.planPath ?? "plans/plan-report.json").replace(/\\/g, "/").replace(/^\.\//, "")
     if (!isPlanArtifactPath(planPath)) {

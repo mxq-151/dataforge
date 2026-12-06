@@ -2,7 +2,7 @@
  * 构建宿主运行时库 → resources/agent-core/index.mjs。
  *
  * 入口是 agents/host-api.ts：只包含 DSH 运行锁、恢复台账与会话清理所需实现，
- * 不包含 coded runner 或直连模型的 LLM gateway（那部分仅供测试 harness）。
+ * 不包含 agent 循环或模型网关（这些职责归 DSH）。
  */
 import { build } from "esbuild"
 import fs from "node:fs"

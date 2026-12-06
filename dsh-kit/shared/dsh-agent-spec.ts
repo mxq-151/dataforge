@@ -21,6 +21,10 @@ import { CODE_SUBAGENTS } from "../agents/code-agent/code-subagents"
 import { taskAgent, taskFinalize } from "../agents/task-agent/task-agent"
 import { taskGuard } from "../agents/task-agent/state"
 import { TASK_SUBAGENTS } from "../agents/task-agent/task-subagents"
+import { docsContextManager } from "../agents/docs-agent/context"
+import { codeContextManager } from "../agents/code-agent/context"
+import { taskContextManager } from "../agents/task-agent/context"
+import { defaultContextManager, type SubagentContextManager } from "./context-manager"
 import type { ToolDefinition } from "../agents/types"
 import type { LegacyToolDefinition } from "./legacy-tool"
 import { dispatchToolName, type GuardConfig } from "./tools/state-guard"
@@ -65,6 +69,7 @@ export function legacyFromRaw(raw: ToolDefinition, agentId: string): LegacyToolD
     description: raw.description,
     args: shape,
     ...(raw.maxResultChars ? { maxResultChars: raw.maxResultChars } : {}),
+    ...(raw.outputSchema ? { outputSchema: raw.outputSchema } : {}),
     execute: async (args, ctx) => {
       const result = await raw.execute(args as never, {
         sessionId: ctx.sessionID,
@@ -313,4 +318,12 @@ export function getDshAgentSpec(agentId: string): DshAgentSpec | null {
   if (docs) return docs
   if (agentId in ROOT_AGENTS) return rootSpec(agentId as keyof typeof ROOT_AGENTS)
   return childSpec(agentId)
+}
+
+/** 主 Agent 阶段投影与子 Agent 派发历史共用同一策略入口。 */
+export function contextManagerFor(agentId: string): SubagentContextManager {
+  if (agentId === "docs-agent" || DOCS_CHILD_IDS.includes(agentId as DocsChildId)) return docsContextManager
+  if (agentId === "code-agent" || agentId === "sql-developer" || agentId === "job-developer") return codeContextManager
+  if (agentId === "task-agent" || agentId.startsWith("diag-")) return taskContextManager
+  return defaultContextManager
 }

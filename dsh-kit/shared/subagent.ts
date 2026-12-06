@@ -1,7 +1,7 @@
 /**
  * 子 agent 的通用定义。
  *
- * 子 agent 与顶层 agent 共用 runner / state-guard / 工具注册表，
+ * 子 agent 与顶层 agent 共用 state-guard 和 DSH 工具规格，
  * 区别只在于：只能由父 agent 的 `<parent>-dispatch` 调用，不出现在任务下拉里。
  */
 import type { z } from "zod"

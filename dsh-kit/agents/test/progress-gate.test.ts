@@ -3,7 +3,6 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { guardTool, loadStateRecord, resetStateForTest, type GuardConfig } from "../../shared/tools/state-guard"
-import { runCodedAgent } from "../../shared/runner"
 import { legacyFromRaw } from "../../shared/dsh-agent-spec"
 import { writeTool } from "../docs-agent/tools/write"
 import { readTool } from "../docs-agent/tools/read"
@@ -13,7 +12,6 @@ const sessions: string[] = []
 afterEach(() => {
   for (const session of sessions.splice(0)) {
     resetStateForTest(session, { agentId: "progress-test" } as GuardConfig)
-    resetStateForTest(session, { agentId: "data-designer" } as GuardConfig)
   }
 })
 
@@ -284,94 +282,5 @@ describe("docs-write 按章替换与 docs-read 未变化短路", () => {
       ),
     ) as { content?: string }
     expect(forced.content).toContain("## 1. 文档信息")
-  })
-})
-
-describe("data-designer 空转收敛", () => {
-  it("写入后连续重复读取会自动进入 submit 并 finalize，而不是耗尽 30 步", async () => {
-    const workspace = tempWorkspace()
-    const docPath = "docs/sales/sales_开发需求.md"
-    fs.mkdirSync(path.join(workspace, "docs", "sales"), { recursive: true })
-    fs.writeFileSync(
-      path.join(workspace, docPath),
-      "## 1. 文档信息\n内容\n## 8. 数据模型与数仓分层设计\n旧设计\n## 9. 交付计划与验收标准\n第九章\n",
-    )
-    const sessionId = `pg-designer-${Date.now()}`
-    sessions.push(sessionId)
-
-    const originalApiHost = process.env.DATAFORGE_API_HOST
-    delete process.env.DATAFORGE_API_HOST
-    try {
-      const states: string[] = []
-      let wrote = false
-      let validated = false
-      const result = await runCodedAgent({
-        agentId: "data-designer",
-        sessionId,
-        workspace,
-        input: { artifactPath: docPath },
-        noResume: true,
-        llm: async (_prompt, meta) => {
-          states.push(meta.state)
-          if (meta.state === "submit") {
-            return JSON.stringify({
-              action: "tool",
-              tool: "data-designer-finalize",
-              input: {
-                artifactPath: docPath,
-                docHash: "hash",
-                designSummary: "done",
-                tables: [],
-                ddls: [],
-                designValidated: true,
-                designModelHash: "sha256:design-test",
-              },
-            })
-          }
-          if (!wrote) {
-            wrote = true
-            return JSON.stringify({
-              action: "tool",
-              tool: "docs-write",
-              input: { path: docPath, section: 8, content: "新设计 ODS/DWD/DWS" },
-            })
-          }
-          if (!validated) {
-            validated = true
-            return JSON.stringify({
-              action: "tool",
-              tool: "docs-design-validate",
-              input: {
-                domainCode: "order",
-                entities: [
-                  {
-                    entityCode: "order",
-                    name: "订单",
-                    tableAssetId: "table:demo.orders",
-                    attributes: [
-                      { attributeCode: "order_id", name: "订单号", role: "natural_key" },
-                      { attributeCode: "amount", name: "金额", role: "measure" },
-                    ],
-                  },
-                ],
-                relations: [],
-              },
-            })
-          }
-          return JSON.stringify({ action: "tool", tool: "docs-read", input: { path: docPath } })
-        },
-      })
-
-      expect(result.status).toBe("completed")
-      expect(result.steps).toBeLessThanOrEqual(8)
-      expect(states).toContain("submit")
-      expect(
-        result.trace?.decisions.some((step) => (step.rejection ?? "").includes("E_REPEAT_ACTION")),
-      ).toBe(true)
-      expect(loadStateRecord(sessionId, { agentId: "data-designer" } as GuardConfig).state).toBe("done")
-    } finally {
-      if (originalApiHost === undefined) delete process.env.DATAFORGE_API_HOST
-      else process.env.DATAFORGE_API_HOST = originalApiHost
-    }
   })
 })

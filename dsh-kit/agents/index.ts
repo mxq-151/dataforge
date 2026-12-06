@@ -1,27 +1,11 @@
 /**
- * agents 对宿主暴露的入口（由 Theia 后端动态加载）。
+ * agents 对宿主与 DSH 插件暴露的业务入口。
  *
- * 只提供代码智能体运行器与注册表；不监听端口、不引入第二套引擎。
+ * DSH 负责模型与 agent 循环；这里只保留状态机、角色规格、子 agent 目录、
+ * 恢复台账和业务上下文策略，不包含第二套 coded runner。
  */
-export { runCodedAgent } from "../shared/runner"
-export type {
-  AgentExecutionTrace,
-  AgentStepTrace,
-  AgentUsageTotal,
-  CodedAgentResult,
-  CodedEvent,
-  LlmCompletion,
-  LlmGateway,
-  LlmRequest,
-  LlmRequestMeta,
-  LlmUsage,
-  PromptSectionStats,
-  RunCodedAgentInput,
-} from "../shared/runner"
-export { createOpenAICompatibleLlmGateway, chatCompletionsUrl } from "../shared/lib/openai-compatible-llm-gateway"
-export type { OpenAICompatibleLlmGatewayOptions } from "../shared/lib/openai-compatible-llm-gateway"
-export { CODED_AGENTS, CODED_AGENT_IDS, configureAgentBackend, getCodedAgent } from "../shared/registry"
-export type { CodedAgentSpec, CodedToolEntry } from "../shared/registry"
+export { CODED_AGENT_IDS, getDshAgentSpec, getDshDocsAgentSpec } from "../shared/dsh-agent-spec"
+export type { DshAgentSpec, DshToolSpec } from "../shared/dsh-agent-spec"
 export { TASK_SUBAGENTS, TASK_SUBAGENT_FINALIZE_ARGS } from "./task-agent/task-subagents"
 export type { TaskSubAgentSpec } from "./task-agent/task-subagents"
 export { DOCS_SUBAGENTS } from "./docs-agent/doc-subagents"
@@ -35,8 +19,6 @@ export { classifyToolResult, isBusinessFailure } from "../shared/tools/tool-resu
 export type { ClassifiedToolResult, FailureKind, Verdict } from "../shared/tools/tool-result"
 export { recognizeIntent, applyIntentAnswer, parsePending } from "../shared/lib/intent"
 export type { IntentResult, IntentName, Disposition } from "../shared/lib/intent"
-export { outcomeStatus, outcomeToResult } from "../shared/lib/turn-outcome"
-export type { TurnOutcome, HandoffEnvelope } from "../shared/lib/turn-outcome"
 export {
   DEFAULT_RESUME_POLICY,
   recallCandidates,

@@ -7,7 +7,7 @@
  *   intake → writing → req-review ──passed──▶ designing → design-review ──passed──▶ finalize
  *               ▲          │ failed               ▲            │ failed
  *               └──────────┘ (≤1 次)              └────────────┘ (≤1 次)
- * 二次失败 → blocked（runner 依据 facts.reviewBlocked 终止）。
+ * 二次失败 → blocked（DSH turn 控制读取阶段并终止）。
  */
 import fs from "node:fs"
 import type { GuardConfig, ParsedToolResult } from "../../shared/tools/state-guard"

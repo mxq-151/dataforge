@@ -1,6 +1,8 @@
 import { describe, expect, it, afterEach } from "vitest"
-import { applyDispatch, guardTool, loadState, loadStateRecord, markFinalized, resetStateForTest } from "../../shared/tools/state-guard"
-import { docsGuard, dataGuard, taskGuard } from "../../shared/registry"
+import { applyDispatch, guardTool, loadState, loadStateRecord, markFinalized, replaceStageState, resetStateForTest } from "../../shared/tools/state-guard"
+import { docsGuard } from "../docs-agent/state"
+import { dataGuard } from "../data-agent/state"
+import { taskGuard } from "../task-agent/state"
 import { toolOk } from "../../shared/lib/http"
 import type { LegacyToolDefinition, ToolContext } from "../../shared/legacy-tool"
 
@@ -62,6 +64,41 @@ describe("opencode 工具状态闸", () => {
     expect(loadState(session, docsGuard)).toBe("finalize")
     markFinalized(session, docsGuard)
     expect(loadState(session, docsGuard)).toBe("done")
+  })
+
+  it("validate_only 在状态推进前拒绝 dispatch/finalize，且不改变阶段与 facts", async () => {
+    const readonlySession = `docs-readonly-${Date.now()}`
+    replaceStageState(readonlySession, docsGuard, "design-review", { docHash: "h1", kept: true })
+    const dispatch = guardTool(docsGuard, "docs-dispatch", okTool())
+    const finalize = guardTool(docsGuard, "docs-finalize", okTool())
+    const readonlyContext = { ...context(readonlySession), input: { validateOnly: true } }
+
+    const dispatched = await dispatch.execute({ agentId: "design-reviewer" }, readonlyContext)
+    const finalized = await finalize.execute({}, readonlyContext)
+    expect(dispatched).toContain("E_READONLY_INTENT")
+    expect(finalized).toContain("E_READONLY_INTENT")
+    expect(loadStateRecord(readonlySession, docsGuard)).toEqual({
+      state: "design-review",
+      facts: { docHash: "h1", kept: true },
+    })
+    resetStateForTest(readonlySession, docsGuard)
+  })
+
+  it("设计审查的空规则数组不覆盖需求审查摘要", () => {
+    const factSession = `docs-facts-${Date.now()}`
+    const metrics = [{ code: "M001" }]
+    const cleaningRules = [{ code: "C001" }]
+    const qaRules = [{ type: "not_null" }]
+    applyDispatch(factSession, docsGuard, { agentId: "req-writer" }, { artifactPath: "a.md", docHash: "h1" })
+    applyDispatch(factSession, docsGuard, { agentId: "req-reviewer" }, {
+      passed: true, summary: "ok", metrics, cleaningRules, qaRules,
+    })
+    applyDispatch(factSession, docsGuard, { agentId: "data-designer" }, { artifactPath: "a.md", docHash: "h2" })
+    applyDispatch(factSession, docsGuard, { agentId: "design-reviewer" }, {
+      passed: true, summary: "design ok", metrics: [], cleaningRules: [], qaRules: [],
+    })
+    expect(loadStateRecord(factSession, docsGuard).facts).toMatchObject({ metrics, cleaningRules, qaRules })
+    resetStateForTest(factSession, docsGuard)
   })
 
   it("审查失败先回修复阶段，第二次仍失败则进入 blocked", () => {

@@ -194,13 +194,14 @@ function docsCandidates(input: MainContextInput): ContextCandidate[] {
     })
   }
 
+  const reviewRelevant = state.includes("review") || state === "writing" || state === "designing"
   const review = factRecord(facts, "lastReview")
-  if (review || facts.lastReviewPassed !== undefined || factArray(facts, "lastReviewIssues").length > 0) {
+  if (reviewRelevant && (review || facts.lastReviewPassed !== undefined || factArray(facts, "lastReviewIssues").length > 0)) {
     candidates.push({
       key: "docs.last-review",
       sourceId: "docs-dispatch(reviewer)",
-      layer: state.includes("review") || state === "writing" || state === "designing" ? "stage" : "history",
-      required: state.includes("review") || state === "writing" || state === "designing",
+      layer: "stage",
+      required: true,
       value: {
         passed: facts.lastReviewPassed,
         summary: facts.lastReviewSummary,

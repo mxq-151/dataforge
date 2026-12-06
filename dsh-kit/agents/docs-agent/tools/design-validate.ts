@@ -7,6 +7,7 @@
  */
 import crypto from "node:crypto"
 import { z } from "zod"
+import { successObjectSchema, ToolIssueSchema } from "../../../shared/lib/tool-output-contract"
 import type { ToolContext, ToolDefinition } from "../../types"
 import { validateGraph } from "../../../shared/lib/ontology"
 import { publishVersionOf } from "../../../shared/lib/context"
@@ -132,7 +133,19 @@ export const designValidateTool: ToolDefinition<z.infer<typeof inputSchema>, Rec
   description:
     "校验第 8 章设计模型：把实体/属性/关系归一化为 ModelSpec，先做本地确定性检查，再调用服务端 /graph/validate 校验引用资产的一致性；通过后把 ModelSpec 落盘供回写复用。passed=true 才允许 data-designer-finalize。实体与关系必须使用 docs-discover-context 返回的真实 assetId 作为 representedBy/evidence。",
   inputSchema,
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    passed: z.boolean(),
+    issues: z.array(ToolIssueSchema),
+    modelHash: z.string().min(1),
+    modelPath: z.string().min(1),
+    entityCount: z.number(),
+    relationCount: z.number(),
+    serverValidation: z.object({
+      available: z.boolean(),
+      passed: z.boolean().nullable().optional(),
+      state: z.string().nullable().optional(),
+    }).passthrough().optional(),
+  }),
   timeoutMs: 90_000,
   async execute(args, ctx: ToolContext) {
     const domainCodes = args.domainCode ? [args.domainCode] : []

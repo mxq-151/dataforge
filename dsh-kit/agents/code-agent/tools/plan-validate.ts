@@ -16,6 +16,7 @@ import { toolFail, toolResult } from "../../../shared/lib/http"
 import { fetchPublishedTables, getWhitelist, mergeWhitelist, stringArrayFrom } from "../lib/whitelist"
 import { getJoinEvidence } from "../lib/ontology-evidence"
 import { parsePlanReport, summarizePlanReport, validatePlanReport } from "../lib/plan-contract"
+import { successObjectSchema, ToolIssueSchema } from "../../../shared/lib/tool-output-contract"
 
 export const planValidateTool: ToolDefinition<{ planPath?: string }, Record<string, unknown>> = {
   name: "code-plan-validate",
@@ -24,7 +25,11 @@ export const planValidateTool: ToolDefinition<{ planPath?: string }, Record<stri
   inputSchema: z.object({
     planPath: z.string().optional().describe("计划报告路径，缺省 plans/plan-report.json"),
   }),
-  outputSchema: z.any(),
+  outputSchema: successObjectSchema({
+    ok: z.boolean(),
+    issues: z.array(ToolIssueSchema),
+    planPath: z.string().min(1),
+  }),
   async execute(args, ctx) {
     const planPath = args.planPath ?? "plans/plan-report.json"
     const absolute = path.join(ctx.workspace, planPath)

@@ -36,7 +36,7 @@ const tools: ToolDefinition[] = [
   ddlWriteTool,
 ]
 
-/** docs-agent 的结构化输出契约（服务端词表校验由 runner 完成）。 */
+/** docs-agent 的结构化输出契约（服务端词表校验由 DSH finalize 完成）。 */
 export const docsFinalize: LegacyToolDefinition = {
   description:
     "提交开发需求/数仓设计文档的结构化结果。必须在需求审查与设计审查均通过后调用；这是 docs-agent 的唯一最终输出。",
@@ -62,7 +62,7 @@ export const docsFinalize: LegacyToolDefinition = {
     changes: z.unknown().optional().describe("系统自动生成的相对上一历史版本变更摘要；无需模型填写"),
     warnings: z.array(z.string()).default([]),
     // 以下数组用于服务端词表校验（单位/刷新/粒度/清洗动作/质检类型），
-    // 枚举不在客户端硬编码，由 runner 用 schema-releases/latest 校验。
+    // 枚举不在客户端硬编码，由 DSH finalize 用 schema-releases/latest 校验。
     metrics: z
       .array(
         z.object({

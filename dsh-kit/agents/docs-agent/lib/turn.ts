@@ -2,7 +2,8 @@
 /** pre-step 状态快照、步数上限与 turn-stopping 收口。 */
 import { randomUUID } from "node:crypto"
 import { allowedToolNames, loadStateRecord } from "../../../shared/tools/state-guard"
-import { getDshAgentSpec } from "../../../shared/dsh-agent-spec"
+import { contextManagerFor, getDshAgentSpec } from "../../../shared/dsh-agent-spec"
+import { renderContextBundle } from "../../../shared/context-bundle"
 import { updateDshBindingCounters } from "../../../shared/lib/dsh-run-store"
 import { saveDshRunOutcome } from "../../../shared/lib/dsh-run-store"
 import { putRunOutcome } from "./bridge-client"
@@ -10,25 +11,55 @@ import { putRunOutcome } from "./bridge-client"
 const MAX_STEPS = 30
 const MAX_STEERS = 3
 
-function stateText(binding, spec, options) {
+const CONTEXT_FACT_KEYS = [
+  "artifactPath", "docPath", "docHash", "designModelHash", "designValidated",
+  "recoveredFromSession", "reviewBudgets", "objectiveKey", "scopeHash",
+  "reviewGeneration", "processingMode", "metricCodes", "lastReadDocHash",
+]
+
+export function buildStateText(binding, spec, options) {
   const record = loadStateRecord(binding.dataforgeSessionId, spec.guard)
   const allowed = allowedToolNames(spec.guard, record.state)
   const facts = record.facts
-  const issues = Array.isArray(facts.lastReviewIssues) ? facts.lastReviewIssues.slice(0, 12) : []
+  const manager = contextManagerFor(binding.agentId)
+  const strategy = manager.main
+  const runInput = options.runInputFor?.(binding)
+  let stageContext = ""
+  let contextError = ""
+  if (strategy) {
+    try {
+      const input = {
+        state: record.state,
+        facts,
+        input: runInput,
+        workspace: binding.workspace,
+      }
+      const bundle = binding.stepCount <= 1 && strategy.buildInitialContext
+        ? strategy.buildInitialContext(input)
+        : strategy.buildStageContext(input)
+      stageContext = renderContextBundle(bundle)
+    } catch (error) {
+      // 上下文投影是只读增强，不能因某个快照读取异常阻断工具循环；
+      // 保留关键定位 facts，模型仍可通过读取工具获取正文。
+      contextError = `context_projection_warning: ${error instanceof Error ? error.message : String(error)}`
+    }
+  }
+  const projectedFacts = Object.fromEntries(
+    CONTEXT_FACT_KEYS
+      .filter(key => facts[key] !== undefined && !strategy?.omitFactKeys?.includes(key))
+      .map(key => [key, facts[key]]),
+  )
   return [
     "<dataforge-coded-state>",
     `agent: ${binding.agentId}`,
     `stage: ${record.state}`,
     `allowed_tools: ${allowed.join(", ") || "(none)"}`,
-    facts.artifactPath ? `artifactPath: ${facts.artifactPath}` : "",
-    facts.docHash ? `docHash: ${facts.docHash}` : "",
-    facts.designModelHash ? `designModelHash: ${facts.designModelHash}` : "",
-    facts.recoveredFromSession ? `recoveredFromSession: ${facts.recoveredFromSession}` : "",
-    facts.reviewBudgets ? `reviewBudgets: ${JSON.stringify(facts.reviewBudgets)}` : "",
+    Object.keys(projectedFacts).length > 0 ? `facts: ${JSON.stringify(projectedFacts)}` : "",
     options.recoveryNoteFor?.(binding) ?? "",
-    issues.length > 0 ? `unresolved_issues: ${JSON.stringify(issues)}` : "",
     `steps: ${binding.stepCount}/${MAX_STEPS}`,
+    contextError,
     "</dataforge-coded-state>",
+    stageContext,
   ].filter(Boolean).join("\n")
 }
 
@@ -69,7 +100,7 @@ export function registerTurnControl(ctx, options) {
       ...decision,
       messages: [
         ...decision.messages,
-        userMessage(stateText(binding, spec, options)),
+        userMessage(buildStateText(binding, spec, options)),
       ],
     }
   })

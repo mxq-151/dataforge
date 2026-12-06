@@ -6,15 +6,18 @@ import { designValidateTool } from "../docs-agent/tools/design-validate"
 import { ontologyInferTool } from "../docs-agent/tools/ontology-infer"
 import { ontologyRelationsTool } from "../docs-agent/tools/ontology-relations"
 import { writeTool } from "../docs-agent/tools/write"
-import { guardTool, replaceStageState, resetStateForTest } from "../../shared/tools/state-guard"
-import { CODED_AGENTS } from "../../shared/registry"
+import { guardTool, loadStateRecord, replaceStageState, resetStateForTest } from "../../shared/tools/state-guard"
+import { DOCS_SUBAGENTS } from "../docs-agent/doc-subagents"
+import { docsGuard } from "../docs-agent/state"
+import { validateFinalize } from "../docs-agent/lib/finalize"
+import { getDshAgentSpec } from "../../shared/dsh-agent-spec"
 
 const sessions: string[] = []
 
 afterEach(() => {
   vi.unstubAllGlobals()
   for (const session of sessions.splice(0)) {
-    resetStateForTest(session, CODED_AGENTS["data-designer"].guard)
+    resetStateForTest(session, DOCS_SUBAGENTS["data-designer"].guard)
   }
 })
 
@@ -250,7 +253,7 @@ describe("docs-design-validate", () => {
   })
 
   it("只有第 8 章或整篇重写才使设计校验失效", () => {
-    const invalidates = CODED_AGENTS["data-designer"].guard.invalidates?.["docs-write"]
+    const invalidates = DOCS_SUBAGENTS["data-designer"].guard.invalidates?.["docs-write"]
     expect(typeof invalidates).toBe("function")
     const run = invalidates as (result: unknown, input: unknown) => string[]
     expect(run({}, { path: "docs/order/order_开发需求.md", section: 3, content: "x" })).toEqual([])
@@ -284,7 +287,7 @@ describe("docs-design-validate", () => {
   })
 
   it("审查结论 passed=true 时不允许同时带 error 级问题", async () => {
-    const guard = CODED_AGENTS["design-reviewer"].guard
+    const guard = DOCS_SUBAGENTS["design-reviewer"].guard
     const session = `review-gate-${Date.now()}`
     sessions.push(session)
     const finalize = guardTool(guard, "design-reviewer-finalize", {
@@ -312,8 +315,41 @@ describe("docs-design-validate", () => {
     expect(acceptedRecord.code).toBeUndefined()
   })
 
+  it("docs-finalize 发现文档 hash 变化时拒绝完成并退回设计审查", async () => {
+    const session = `finalize-stale-${Date.now()}`
+    const ws = workspace()
+    const docPath = "docs/order/order_开发需求.md"
+    fs.mkdirSync(path.dirname(path.join(ws, docPath)), { recursive: true })
+    fs.writeFileSync(path.join(ws, docPath), "外部修订后的文档")
+    replaceStageState(session, docsGuard, "finalize", {
+      artifactPath: docPath,
+      docHash: "old-hash",
+      lastReviewPassed: true,
+      designReviewPassed: true,
+      designValidated: true,
+      designModelHash: "sha256:design-test",
+    })
+    try {
+      const result = await validateFinalize({
+        spec: getDshAgentSpec("docs-agent")!,
+        sessionId: session,
+        workspace: ws,
+        input: { artifactPath: docPath, docHash: "old-hash", designModelHash: "sha256:design-test" },
+        publishVersion: 1,
+      }) as { ok: boolean; code?: string; recoveryStage?: string }
+      expect(result).toMatchObject({ ok: false, code: "E_FINALIZE_STALE", recoveryStage: "design-review" })
+      const record = loadStateRecord(session, docsGuard)
+      expect(record.state).toBe("design-review")
+      expect(record.facts.lastReviewPassed).toBeUndefined()
+      expect(record.facts.designReviewPassed).toBeUndefined()
+    } finally {
+      resetStateForTest(session, docsGuard)
+      fs.rmSync(ws, { recursive: true, force: true })
+    }
+  })
+
   it("data-designer finalize 必须有通过的校验事实", async () => {
-    const guard = CODED_AGENTS["data-designer"].guard
+    const guard = DOCS_SUBAGENTS["data-designer"].guard
     const session = `design-gate-${Date.now()}`
     sessions.push(session)
     const ws = workspace()
