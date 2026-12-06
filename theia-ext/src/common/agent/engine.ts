@@ -40,8 +40,6 @@ export interface EngineRuntimeConfig {
   agentKit?: {
     /** opencode=沿用隐藏会话；openai-compatible=runner 直接调用 Chat Completions。 */
     llm?: 'opencode' | 'openai-compatible';
-    /** coded agent 执行底座；缺省 opencode，DSH 试点验收后再改默认。 */
-    codedRuntime?: 'dsh' | 'opencode';
     timeoutMs?: number;
   };
   cwd?: string;

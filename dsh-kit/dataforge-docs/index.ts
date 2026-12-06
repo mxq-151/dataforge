@@ -14,7 +14,9 @@ import { loadStateRecord } from "../../agentkit/agents/shared/state-guard"
 import { docsGuard } from "../../agentkit/agents/docs-agent/state"
 import { getDshDocsAgentSpec } from "../../agentkit/agents/shared/dsh-docs-spec"
 import { putRunOutcome } from "./lib/bridge-client"
-import { captureFinalize } from "./lib/finalize-capture"
+import { readChildFinalize, bindSessionQuery } from "./lib/session-query"
+import { createDshBriefStore } from "./lib/brief-store"
+import { parseWithZod } from "./lib/schema"
 import { beginDshDocsRun, persistDshDocsBrief } from "../../agentkit/agents/shared/dsh-recovery"
 import { reconcileDshDispatches, acknowledgeDshRecoveryTarget } from "../../agentkit/agents/shared/dsh-dispatch"
 import {
@@ -26,9 +28,14 @@ import {
 } from "../../agentkit/agents/shared/dsh-run-store"
 
 export const name = "dataforge-docs"
-export const inject = ["tools", "subagents", "systemPrompt"]
+export const inject = ["tools", "subagents", "systemPrompt", "sessionQuery"]
 
 export function apply(ctx) {
+  const query = bindSessionQuery(ctx)
+  if (!query) {
+    ctx.logger?.warn?.("[dataforge-docs] sessionQuery 不可用：child finalize 将无法从会话日志恢复")
+  }
+  const briefStore = createDshBriefStore(ctx)
   const envelopes = new Map()
 
   function envelopeOf(binding) {
@@ -92,12 +99,16 @@ export function apply(ctx) {
     if (initializedTurns.has(`${sessionId}:${binding.turnId}`)) return null
     initializedTurns.add(`${sessionId}:${binding.turnId}`)
 
-    // 只在本 turn 第一次进入时对账；result_captured 可安全补 apply，
-    // running/prepared 一律标中断，不自动重放写 Agent。
-    const report = await reconcileDshDispatches(sessionId, docsGuard, binding.workspace)
+    // 只在本 turn 第一次进入时对账：能从 child 会话读到 finalize 就补 apply，
+    // 读不到则标记中断，不自动重放写 Agent。
+    const report = await reconcileDshDispatches(sessionId, docsGuard, binding.workspace, {
+      readCaptured: attempt => readCapturedFinalize(attempt),
+    })
     if (report.applied.length > 0 || report.interrupted.length > 0 || report.conflicts.length > 0) {
       await postRecoveryEvent(binding, "recovery.reconciled", report)
     }
+    // DSH plugin record 是召回权威源；不可用或为空时回退 procs.db。
+    const preloadedBriefs = await briefStore.load(envelope.identity).catch(() => null)
     const result = beginDshDocsRun({
       dataforgeSessionId: sessionId,
       workspace: binding.workspace,
@@ -109,6 +120,7 @@ export function apply(ctx) {
         ? envelope.runInput.tombstonedSessionIds.map(String)
         : undefined,
       recoveryRetry: envelope.runInput?.recoveryRetry === true || envelope.runInput?.explicitRecoveryRetry === true,
+      briefs: preloadedBriefs,
     })
     if (result.objectiveKey) binding.objectiveKey = result.objectiveKey
     recoveryIdentities.set(sessionId, { identity: result.identity, objectiveKey: result.objectiveKey })
@@ -124,6 +136,19 @@ export function apply(ctx) {
       })
     }
     return result.action
+  }
+
+  async function readCapturedFinalize(attempt) {
+    const spec = getDshDocsAgentSpec(attempt.target)
+    if (!spec) return null
+    const captured = await readChildFinalize(ctx, attempt.childSessionId, spec.finalizeTool)
+    if (!captured?.ok) return null
+    const tool = spec.tools.find(item => item.finalize)
+    try {
+      return tool ? parseWithZod(tool.inputSchema, captured.args) : captured.args
+    } catch {
+      return null
+    }
   }
 
   async function postRecoveryEvent(binding, type, data) {
@@ -173,6 +198,7 @@ export function apply(ctx) {
       requestText: envelope.requestText,
       runStatus,
       trigger: "dsh-turn",
+      saveBrief: input => briefStore.save(binding.dataforgeSessionId, input),
     })
   }
 
@@ -232,6 +258,9 @@ export function apply(ctx) {
       }
       return allowed
     },
+    saveBrief(dataforgeSessionId, input) {
+      return briefStore.save(dataforgeSessionId, input)
+    },
     markActivity(binding, patch) {
       const root = rootBindingFor(binding.parentDataforgeSessionId ?? binding.dataforgeSessionId)
       const envelope = root ? readTaskEnvelope(root.dshAgentSessionId) : null
@@ -289,21 +318,6 @@ export function apply(ctx) {
     "docs-design-validate", "docs-read", "docs-write", "ddl-write",
     "req-writer-finalize", "req-reviewer-finalize", "data-designer-finalize", "design-reviewer-finalize",
   ])
-  const observeToolResult = (exec, result) => {
-    if (result.isError !== false) return
-    const binding = bindingForAgent(exec.agent)
-    if (!binding || binding.role !== "child") return
-    const spec = getDshDocsAgentSpec(binding.agentId)
-    if (!spec || exec.name !== spec.finalizeTool) return
-    captureFinalize(binding.dshAgentSessionId, exec.name, exec.arguments, exec.callId)
-  }
-  ctx.on("agent/created", async ({ agent }) => {
-    const binding = bindingOf(agent)
-    if (binding?.role !== "child" || !agent.ctx) return
-    // child-scoped 事件不会冒泡到 root；必须在 child 自己的 ctx 上观察。
-    agent.ctx.on("tools/result", observeToolResult)
-  })
-
   ctx.on("tools/pre-execute", async (exec, next) => {
     const binding = bindingForAgent(exec.agent)
     if (!binding) return next()

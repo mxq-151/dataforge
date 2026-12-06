@@ -118,7 +118,8 @@ export function prepareDshDispatch(input: {
     inputHash: hashDshInput(input.instruction),
     scopeHash: input.scopeHash,
     reviewGeneration: input.reviewGeneration,
-    status: "prepared",
+    // 只保留 running 一个在途态；崩溃后由 child 会话日志判断是否已 finalize。
+    status: "running",
   })
   if (created) return { created: true, attempt }
   const replay =
@@ -226,11 +227,20 @@ export interface DshRecoveryReport {
   interrupted: Array<{ dispatchId: string; target: string; writer: boolean; message: string }>
 }
 
+export interface DshReconcileOptions {
+  /**
+   * 从 DSH child 会话日志读取 finalize（插件注入）。
+   * 返回 null 表示没有可用结论；抛错按“无法读取”处理。
+   */
+  readCaptured?: (attempt: DshDispatchAttempt) => Promise<Record<string, unknown> | null>
+}
+
+const IN_FLIGHT_STATUSES = new Set(["prepared", "starting", "running", "result_captured"])
+
 /**
  * 同 session 恢复对账：
- * - result_captured：校验产物后补 apply，父锁内处理 lastDispatchId 崩溃窗口；
- * - prepared/starting/running：一律中断且不自动重放，writer/designer 必须由
- *   用户明确确认后才能以新 attempt 重试，避免重复写文档/DDL；
+ * - 优先从 child 会话日志读取 finalize；读到后校验产物并补 apply；
+ * - 读不到则中断，不自动重放写 Agent；
  * - applied/failed/cancelled/interrupted/apply_conflict：终态不动。
  *
  * 本函数不启动 child，也不自动重新派发。
@@ -239,16 +249,28 @@ export async function reconcileDshDispatches(
   parentSessionId: string,
   config: GuardConfig,
   workspace: string,
+  options: DshReconcileOptions = {},
 ): Promise<DshRecoveryReport> {
   const report: DshRecoveryReport = { applied: [], conflicts: [], interrupted: [] }
   const attempts = listDshDispatchAttempts(parentSessionId)
   for (const attempt of attempts) {
-    if (attempt.status === "result_captured" && attempt.result) {
+    if (!IN_FLIGHT_STATUSES.has(attempt.status)) continue
+
+    let outcome = attempt.result ?? null
+    if (!outcome && options.readCaptured) {
+      try {
+        outcome = await options.readCaptured(attempt)
+      } catch {
+        outcome = null
+      }
+    }
+
+    if (outcome) {
       await withParentDispatchLock(parentSessionId, async () => {
         const latest = getDshDispatchAttempt(attempt.dispatchId)
-        if (!latest || latest.status !== "result_captured" || !latest.result) return
+        if (!latest || !IN_FLIGHT_STATUSES.has(latest.status)) return
         const facts = loadStateRecord(parentSessionId, config).facts
-        const artifactError = verifyCapturedArtifact(latest, latest.result, workspace, facts)
+        const artifactError = verifyCapturedArtifact(latest, outcome!, workspace, facts)
         if (artifactError) {
           const [code, ...rest] = artifactError.split(":")
           const message = rest.join(":").trim() || artifactError
@@ -264,7 +286,7 @@ export async function reconcileDshDispatches(
           report.conflicts.push({ dispatchId: latest.dispatchId, code, message })
           return
         }
-        const applied = applyDshDispatchResult(parentSessionId, config, latest, latest.result, workspace)
+        const applied = applyDshDispatchResult(parentSessionId, config, latest, outcome!, workspace)
         if (applied.kind === "state_conflict") {
           const message = `父状态已从 ${applied.expectedState} 变为 ${applied.currentState}，未覆盖`
           saveDshRecoveryBlock({
@@ -286,24 +308,23 @@ export async function reconcileDshDispatches(
       })
       continue
     }
-    if (["prepared", "starting", "running"].includes(attempt.status)) {
-      const message = "DSH 进程重启时派发尚未取得可应用的 finalize；结果未知，禁止自动重放写操作"
-      markDispatchInterrupted(attempt.dispatchId, "E_DISPATCH_INTERRUPTED", message)
-      saveDshRecoveryBlock({
-        dataforgeSessionId: parentSessionId,
-        dispatchId: attempt.dispatchId,
-        target: attempt.target,
-        childSessionId: attempt.childSessionId,
-        reason: message,
-        updatedAt: new Date().toISOString(),
-      })
-      report.interrupted.push({
-        dispatchId: attempt.dispatchId,
-        target: attempt.target,
-        writer: ["req-writer", "data-designer"].includes(attempt.target),
-        message,
-      })
-    }
+
+    const message = "DSH 进程重启时派发未从 child 会话读到 finalize；结果未知，禁止自动重放写操作"
+    markDispatchInterrupted(attempt.dispatchId, "E_DISPATCH_INTERRUPTED", message)
+    saveDshRecoveryBlock({
+      dataforgeSessionId: parentSessionId,
+      dispatchId: attempt.dispatchId,
+      target: attempt.target,
+      childSessionId: attempt.childSessionId,
+      reason: message,
+      updatedAt: new Date().toISOString(),
+    })
+    report.interrupted.push({
+      dispatchId: attempt.dispatchId,
+      target: attempt.target,
+      writer: ["req-writer", "data-designer"].includes(attempt.target),
+      message,
+    })
   }
   return report
 }

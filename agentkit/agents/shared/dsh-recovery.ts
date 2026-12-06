@@ -51,6 +51,11 @@ export interface BeginDshDocsRunInput {
   tombstones?: string[]
   /** true=用户明确允许对未知写入结果的同目标发起新 attempt。 */
   recoveryRetry?: boolean
+  /**
+   * 已从 DSH 会话记录加载的 brief（权威源）。undefined=回退 procs.db；
+   * null=DSH 源不可用，调用方必须保持 fail closed。
+   */
+  briefs?: import("./session-brief").SessionBrief[] | null
 }
 
 export type DshDocsRecoveryAction =
@@ -355,6 +360,7 @@ export function beginDshDocsRun(input: BeginDshDocsRunInput): BeginDshDocsRunRes
       compatibleAgentIds: [docsGuard.agentId],
       tombstones: new Set(input.tombstones ?? []),
       directory: identity.directory,
+      briefs: input.briefs,
     })
     if (recalled === null) {
       return saveClarification("暂时无法读取上次任务记录。请稍后重试，或明确新建任务；在恢复状态无法确认前不会继续写入。", [])
@@ -391,6 +397,7 @@ export function beginDshDocsRun(input: BeginDshDocsRunInput): BeginDshDocsRunRes
         compatibleAgentIds: [docsGuard.agentId],
         explicitSessionId: input.dataforgeSessionId,
         directory: identity.directory,
+        briefs: input.briefs,
       })
       if (local === null) {
         return saveClarification("暂时无法读取审查预算/历史记录。为避免重复修复或绕过阻断，请明确授权继续一次，或稍后重试；当前不会自动推进写入。", [])
@@ -406,6 +413,7 @@ export function beginDshDocsRun(input: BeginDshDocsRunInput): BeginDshDocsRunRes
         compatibleAgentIds: [docsGuard.agentId],
         tombstones: new Set(input.tombstones ?? []),
         directory: identity.directory,
+        briefs: input.briefs,
       })
       if (candidates === null) {
         if (record.state !== docsGuard.initial || record.facts.reviewBudgets) {
@@ -500,6 +508,8 @@ export function initialDocsBudgetCycle(objectiveKey: string, gate: "docs.req" | 
 export function persistDshDocsBrief(input: {
   identity: RunIdentity
   objectiveKey: string
+  /** DSH 权威写入；缺省回退 procs.db。 */
+  saveBrief?: typeof saveSessionBrief
   runId?: string
   turnId?: string
   requestText?: string
@@ -516,7 +526,7 @@ export function persistDshDocsBrief(input: {
       : typeof facts.artifactPath === "string" ? facts.artifactPath : undefined
     const issues = Array.isArray(facts.lastReviewIssues) ? facts.lastReviewIssues : []
     const intent = input.intent ?? recognizeIntent(docsGuard.agentId, { text: input.requestText ?? "" }, facts)
-    return saveSessionBrief({
+    return (input.saveBrief ?? saveSessionBrief)({
       source: {
         sessionId: input.identity.sessionId,
         ...(input.runId ? { runId: input.runId } : {}),

@@ -25,11 +25,44 @@ import {
 import { postDshEvent } from "./bridge-client"
 import { persistDshDocsBrief } from "../../../agentkit/agents/shared/dsh-recovery"
 import { buildRunIdentity } from "../../../agentkit/agents/shared/run-identity"
+import { getDshDocsAgentSpec } from "../../../agentkit/agents/shared/dsh-docs-spec"
+import { readChildFinalize } from "./session-query"
+import { parseWithZod } from "./schema"
 
 const inFlight = new Map()
 
 function error(code, message, extra = {}) {
   return { ok: false, code, message, ...extra }
+}
+
+/** 子 agent 的权威结论只从 DSH 会话日志读取，进程内不再缓存 finalize。 */
+async function readCapturedResult(ctx, target, childSessionId) {
+  const spec = getDshDocsAgentSpec(target)
+  if (!spec) return null
+  let captured
+  try {
+    captured = await readChildFinalize(ctx, childSessionId, spec.finalizeTool)
+  } catch (caught) {
+    return {
+      ok: false,
+      code: "E_CHILD_FINALIZE_UNREADABLE",
+      message: caught instanceof Error ? caught.message : String(caught),
+    }
+  }
+  if (!captured) return null
+  if (!captured.ok) {
+    return { ok: false, code: captured.code, message: captured.message }
+  }
+  const tool = spec.tools.find(item => item.finalize)
+  try {
+    return { ok: true, result: tool ? parseWithZod(tool.inputSchema, captured.args) : captured.args }
+  } catch (caught) {
+    return {
+      ok: false,
+      code: "E_CHILD_FINALIZE_ARGS",
+      message: caught instanceof Error ? caught.message : String(caught),
+    }
+  }
 }
 
 export function createDispatchService(ctx, options) {
@@ -160,7 +193,6 @@ export function createDispatchService(ctx, options) {
       createdAt: now,
       updatedAt: now,
     })
-    updateDshDispatchAttempt(attempt.dispatchId, { status: "starting" })
     await postDshEvent(rootEnvelope.bridgeUrl, {
       type: "subagent.started",
       dataforgeSessionId: parentSessionId,
@@ -180,16 +212,25 @@ export function createDispatchService(ctx, options) {
         delivery: "caller",
         maxDepth: 1,
       })
-      updateDshDispatchAttempt(attempt.dispatchId, { status: "running" })
       const result = await activation.result
-      let latest = getDshDispatchAttempt(attempt.dispatchId)
-      for (let i = 0; i < 20 && !latest?.result; i += 1) {
-        await new Promise(resolve => setTimeout(resolve, 25))
-        latest = getDshDispatchAttempt(attempt.dispatchId)
+      const captured = await readCapturedResult(ctx, target, attempt.childSessionId)
+      if (captured?.ok === false) {
+        updateDshDispatchAttempt(attempt.dispatchId, {
+          status: "failed", error: { code: captured.code, message: captured.message },
+        })
+        recordSubagentRun(parentSessionId, {
+          parentAgentId: "docs-agent", agentId: target, instruction: args.instruction,
+          status: "failed", output: { code: captured.code, message: captured.message },
+        })
+        return error(captured.code, captured.message)
       }
-      if (result.stopReason !== "completed") {
-        const code = `E_CHILD_${String(result.stopReason ?? "UNKNOWN").toUpperCase().replaceAll("-", "_")}`
-        const message = result.diagnostic ?? `子 agent 结束原因：${result.stopReason}`
+      if (!captured) {
+        const code = result.stopReason !== "completed"
+          ? `E_CHILD_${String(result.stopReason ?? "UNKNOWN").toUpperCase().replaceAll("-", "_")}`
+          : "E_CHILD_NO_FINALIZE"
+        const message = result.stopReason !== "completed"
+          ? result.diagnostic ?? `子 agent 结束原因：${result.stopReason}`
+          : "子 agent 未通过 finalize 提交结构化结果"
         updateDshDispatchAttempt(attempt.dispatchId, { status: "failed", error: { code, message } })
         recordSubagentRun(parentSessionId, {
           parentAgentId: "docs-agent", agentId: target, instruction: args.instruction,
@@ -197,21 +238,11 @@ export function createDispatchService(ctx, options) {
         })
         return error(code, message)
       }
-      if (!latest?.result) {
-        const message = "子 agent 未通过 finalize 提交结构化结果"
-        updateDshDispatchAttempt(attempt.dispatchId, {
-          status: "failed", error: { code: "E_CHILD_NO_FINALIZE", message },
-        })
-        recordSubagentRun(parentSessionId, {
-          parentAgentId: "docs-agent", agentId: target, instruction: args.instruction,
-          status: "failed", output: { code: "E_CHILD_NO_FINALIZE", message },
-        })
-        return error("E_CHILD_NO_FINALIZE", message)
-      }
+      const outcome = captured.result
 
       return await withParentDispatchLock(parentSessionId, async () => {
         const applied = applyDshDispatchResult(
-          parentSessionId, docsGuard, attempt, latest.result, parentBinding.workspace,
+          parentSessionId, docsGuard, attempt, outcome, parentBinding.workspace,
         )
         if (applied.kind === "state_conflict") {
           return error("E_STATE_CHANGED", applied.kind, {
@@ -223,12 +254,12 @@ export function createDispatchService(ctx, options) {
           parentAgentId: "docs-agent",
           agentId: target,
           instruction: docsContextManager.distill({
-            agentId: target, status: "completed", output: latest.result, error: null,
+            agentId: target, status: "completed", output: outcome, error: null,
           })?.instruction ?? args.instruction,
           status: "completed",
           output: docsContextManager.distill({
-            agentId: target, status: "completed", output: latest.result, error: null,
-          })?.output ?? latest.result,
+            agentId: target, status: "completed", output: outcome, error: null,
+          })?.output ?? outcome,
         })
         await postDshEvent(rootEnvelope.bridgeUrl, {
           type: "subagent.completed",
@@ -237,7 +268,7 @@ export function createDispatchService(ctx, options) {
           dispatchId: attempt.dispatchId,
           status: "completed",
           state: applied.state,
-          output: latest.result,
+          output: outcome,
         })
         try {
           const identity = buildRunIdentity({
@@ -253,11 +284,12 @@ export function createDispatchService(ctx, options) {
             runId: parentBinding.turnId,
             requestText: rootEnvelope.requestText,
             runStatus: applied.state === "blocked" ? "blocked" : "running",
+            saveBrief: input => options.saveBrief?.(parentSessionId, input),
           })
         } catch {
           // brief 失败不阻断已提交的业务状态。
         }
-        return { ok: true, ...latest.result, parentState: applied.state, replayed: applied.kind === "already_applied" }
+        return { ok: true, ...outcome, parentState: applied.state, replayed: applied.kind === "already_applied" }
       })
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : String(caught)

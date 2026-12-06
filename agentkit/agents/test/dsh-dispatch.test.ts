@@ -159,6 +159,27 @@ describe("dsh dispatch idempotency", () => {
     ])
   })
 
+  it("recovers a running dispatch from the child session reader", async () => {
+    const doc = path.join(root, "doc.md")
+    fs.writeFileSync(doc, "requirement")
+    const docHash = crypto.createHash("sha256").update("requirement").digest("hex")
+    const prepared = prepareDshDispatch({
+      parentSessionId: "s1", parentAgentId: "docs-agent", parentState: "req-review",
+      target: "req-reviewer", instruction: { text: "review" }, reviewGeneration: 0,
+      scopeHash: "h1", callId: "call-reader",
+    })
+    if (!prepared.created) throw new Error("expected running attempt")
+    expect(prepared.attempt.status).toBe("running")
+    const report = await reconcileDshDispatches("s1", guard, root, {
+      readCaptured: async attempt => attempt.dispatchId === prepared.attempt.dispatchId
+        ? { passed: true, artifactPath: "doc.md", docHash }
+        : null,
+    })
+    expect(report.applied).toHaveLength(1)
+    expect(report.interrupted).toHaveLength(0)
+    expect(loadStateRecord("s1", guard).state).toBe("finalize")
+  })
+
   it("does not apply a captured result whose artifact hash changed", async () => {
     const doc = path.join(root, "doc.md")
     fs.writeFileSync(doc, "current")

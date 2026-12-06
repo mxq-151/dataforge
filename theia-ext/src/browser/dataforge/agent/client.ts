@@ -272,13 +272,6 @@ export async function toEngineConfig(config: OpenCodeConfig, engine: EngineKind 
     },
     agentKit: {
       llm: agentKitLlm,
-      // 环境变量仅用于试点/ kill switch；未设置时沿用设置，缺省 opencode。
-      codedRuntime:
-        process.env.DATAFORGE_CODED_RUNTIME === 'opencode'
-          ? 'opencode'
-          : process.env.DATAFORGE_CODED_RUNTIME === 'dsh'
-            ? 'dsh'
-            : (config.codedRuntime ?? 'opencode'),
       ...(typeof config.agentKitLlmTimeoutMs === 'number'
         ? { timeoutMs: config.agentKitLlmTimeoutMs }
         : {})

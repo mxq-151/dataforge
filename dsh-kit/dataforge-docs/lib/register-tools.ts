@@ -6,7 +6,6 @@ import { httpRequestScope } from "../../../agentkit/agents/shared/lib/http"
 import { getDshDocsAgentSpec } from "../../../agentkit/agents/shared/dsh-docs-spec"
 import { zodToDshJsonSchema, parseWithZod } from "./schema"
 import { bindingForAgent, loadBackendContext, cachedPublishVersion } from "./runtime-context"
-import { rememberFinalizeArgs } from "./finalize-capture"
 import { validateFinalize } from "./finalize"
 import { postDshEvent } from "./bridge-client"
 
@@ -56,7 +55,6 @@ export function registerDocsTools(ctx, options) {
         if (tool.name === "docs-dispatch") {
           return resultText(await options.dispatch(args, exec, binding, spec))
         }
-        if (tool.finalize && !spec.root) rememberFinalizeArgs(exec.callId, args)
 
         const backendContext = await loadBackendContext(binding, binding.turnId)
         const apiHost = backendContext.apiHost

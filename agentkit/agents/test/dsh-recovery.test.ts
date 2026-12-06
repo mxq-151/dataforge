@@ -10,6 +10,7 @@ import { resetDshRunStoreForTest } from "../shared/dsh-run-store"
 import { resetSessionBriefStoreForTest, latestSessionBrief, queryBriefs } from "../shared/session-brief"
 import { createReviewBudget } from "../shared/review-budget"
 import { budgetCycleKeyOf } from "../shared/run-identity"
+import { recallCandidates } from "../shared/recovery"
 
 let root: string
 
@@ -113,6 +114,33 @@ describe("DSH cross-session recovery", () => {
     } else {
       expect(target.action.kind).toBe("needs_input")
     }
+  })
+
+  it("prefers preloaded DSH briefs over procs.db", () => {
+    replaceStageState("source", docsGuard, "done", { summary: "finished" })
+    const first = beginDshDocsRun(runInput("source", "查看结论", { runInput: { text: "查看结论" } }))
+    if (first.action.kind !== "answered") throw new Error("expected answered")
+    persistDshDocsBrief({ identity: first.identity, objectiveKey: first.objectiveKey, runStatus: "completed" })
+
+    const fromDb = beginDshDocsRun(runInput("target", "继续上次任务", {
+      runInput: { sessionId: "source", text: "继续上次任务" },
+    }))
+    expect(fromDb.action.kind).toBe("answered")
+
+    const fromDsh = beginDshDocsRun(runInput("target", "继续上次任务", {
+      runInput: { sessionId: "source", text: "继续上次任务" },
+      briefs: [],
+    }))
+    // 权威源显式为空时不得再回读 procs.db。
+    expect(fromDsh.action.kind).toBe("ready")
+
+    const recalled = recallCandidates({
+      identity: first.identity,
+      input: { sessionId: "source" },
+      agentId: "docs-agent",
+      briefs: [],
+    })
+    expect(recalled).toEqual([])
   })
 
   it("reopens done only for an explicit revision request, not repeated completion", () => {

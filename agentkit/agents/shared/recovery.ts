@@ -25,6 +25,11 @@ export interface RecallQuery {
   directory?: string | null
   timeWindowDays?: number
   now?: number
+  /**
+   * 已加载的 brief（DSH 权威源）。undefined=按 queryBriefs 查询；
+   * null=权威源不可用，调用方必须区分“无候选”和“无法确认”。
+   */
+  briefs?: SessionBrief[] | null
 }
 
 export interface ResumeCandidate {
@@ -158,14 +163,20 @@ export function scoreBrief(brief: SessionBrief, input: Record<string, unknown>, 
 
 export function recallCandidates(query: RecallQuery): ResumeCandidate[] | null {
   const explicit = explicitReference(query.input)
-  const briefs = queryBriefs({
-    identity: query.identity,
-    directory: explicit.sessionId || explicit.artifact ? null : query.directory ?? query.identity.directory,
-    updatedAfter: explicit.sessionId || explicit.artifact ? null : new Date((query.now ?? Date.now()) - (query.timeWindowDays ?? 90) * 86_400_000).toISOString(),
-    agentIds: query.compatibleAgentIds ?? [query.agentId],
-    sessionId: query.explicitSessionId ?? explicit.sessionId,
-  })
-  if (briefs === null) return null
+  const loaded = query.briefs !== undefined
+    ? query.briefs
+    : queryBriefs({
+        identity: query.identity,
+        directory: explicit.sessionId || explicit.artifact ? null : query.directory ?? query.identity.directory,
+        updatedAfter: explicit.sessionId || explicit.artifact ? null : new Date((query.now ?? Date.now()) - (query.timeWindowDays ?? 90) * 86_400_000).toISOString(),
+        agentIds: query.compatibleAgentIds ?? [query.agentId],
+        sessionId: query.explicitSessionId ?? explicit.sessionId,
+      })
+  if (loaded === null) return null
+  const scopedSessionId = query.explicitSessionId ?? explicit.sessionId
+  const briefs = scopedSessionId
+    ? loaded.filter((brief) => brief.source.sessionId === scopedSessionId)
+    : loaded
   const filtered = hardFilter(briefs, query)
   const now = query.now ?? Date.now()
   const seenHash = new Set<string>()

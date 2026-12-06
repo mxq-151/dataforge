@@ -158,8 +158,6 @@ export interface OpenCodeConfig {
   agentKitLlm?: 'opencode' | 'openai-compatible';
   /** AgentKit 单次模型请求超时（毫秒） */
   agentKitLlmTimeoutMs?: number;
-  /** coded agent 执行底座：opencode（默认）或 dsh（试点） */
-  codedRuntime?: 'dsh' | 'opencode';
 }
 
 // ─── 对话记录项（旧模型，保留向后兼容） ─────────────────────────

@@ -602,20 +602,6 @@ const SettingsView: React.FC<SettingsViewProps> = ({ config, onUpdateConfig, onR
                   直连不经过 opencode 的 Agent 循环；工具执行和状态机仍由 DataForge 控制。需要为当前模型配置有效 Base URL，普通对话不受影响。
                 </span>
               </div>
-              <div className="settings-field" style={{ marginTop: 12, maxWidth: 520 }}>
-                <label className="settings-field__label">Coded Agent 执行底座</label>
-                <select
-                  className="settings-field__select"
-                  value={config.codedRuntime ?? 'opencode'}
-                  onChange={e => onUpdateConfig({ codedRuntime: e.target.value as OpenCodeConfig['codedRuntime'] })}
-                >
-                  <option value="opencode">opencode（默认，稳定路径）</option>
-                  <option value="dsh">DSH 执行底座（试点，仅 docs-agent）</option>
-                </select>
-                <span className="settings-field__hint">
-                  DSH 仅接管需求文档编排；崩溃恢复、运行锁和写后禁止自动回退已接入。真实模型与长上下文验收尚未完成，切换前请保存工作。
-                </span>
-              </div>
             </section>
           </div>
         )}

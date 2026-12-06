@@ -154,37 +154,6 @@ export class DshAdapter implements AgentEngine {
     };
   }
 
-  /** 预检失败时尚未写消息/启动 turn，允许 opencode 安全接管。 */
-  async preflightDocsPrompt(sessionId: string, input: PromptInput): Promise<{ safeForOpencode: true }> {
-    if (input.agent !== 'docs-agent' || this.config?.agentKit?.codedRuntime !== 'dsh') {
-      return { safeForOpencode: true };
-    }
-    let runtime: DshRunRuntime | undefined;
-    try {
-      const session = this.store.getSession(sessionId);
-      if (!session) throw new Error(`会话不存在: ${sessionId}`);
-      runtime = await this.requireRunRuntime();
-      if (!this.client || !this.started) throw new Error('dsh 引擎未启动');
-      return { safeForOpencode: true };
-    } catch (error) {
-      // DSH 不可用时，只有确认本会话从未发生 DSH 写入/child 才允许 opencode
-      // 预检回退；无法读取标记时按“可能已写”fail closed。
-      if (runtime) {
-        const mark = runtime.getSessionMark(sessionId) ?? runtime.getRunLock(sessionId);
-        if (mark?.writeOccurred || (mark?.childCount ?? 0) > 0) {
-          const blocked = new Error('E_DSH_WRITE_OCCURRED: 当前会话已有 DSH 写入/子 Agent，DSH 不可用时禁止自动切换 opencode 重放');
-          (blocked as Error & { code?: string }).code = 'E_DSH_WRITE_OCCURRED';
-          throw blocked;
-        }
-      }
-      const wrapped = error instanceof Error ? error : new Error(String(error));
-      // runtime 加载失败也发生在任何消息/模型动作之前，可在零写入前提下回退；
-      // 真正进入 prompt 后的错误不经过这个预检函数。
-      (wrapped as Error & { phase?: string }).phase = 'preflight';
-      throw wrapped;
-    }
-  }
-
   private async requireRunRuntime(): Promise<DshRunRuntime> {
     if (!this.runRuntime) this.runRuntime = await loadDshRunRuntime();
     return this.runRuntime;
@@ -318,11 +287,6 @@ export class DshAdapter implements AgentEngine {
     return this.client;
   }
 
-  /** opencode 委托前调用：只做无副作用的运行时/写后检查。 */
-  async prepareDocsDelegate(sessionId: string, input: PromptInput): Promise<void> {
-    await this.preflightDocsPrompt(sessionId, input);
-  }
-
   async createSession(input: CreateSessionInput): Promise<AgentSession> {
     const client = await this.requireClient();
     const created = await client.request('session/new', { cwd: input.directory, mcpServers: [] });
@@ -396,7 +360,7 @@ export class DshAdapter implements AgentEngine {
 
   async prompt(sessionId: string, input: PromptInput & { suppressTranscript?: boolean }): Promise<PromptResult> {
     const client = await this.requireClient();
-    const docsMode = input.agent === 'docs-agent' && this.config?.agentKit?.codedRuntime === 'dsh';
+    const docsMode = input.agent === 'docs-agent';
     const runtime = docsMode ? await this.requireRunRuntime() : undefined;
     const session = this.store.getSession(sessionId);
     if (!session) {

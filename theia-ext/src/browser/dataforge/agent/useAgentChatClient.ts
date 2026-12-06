@@ -347,8 +347,10 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
         const profile = resolveProfile(text);
         const taskDef = resolveAgentKitTask(taskTypeRef.current);
         const kitAgent = agent ?? (profile === 'generic' ? undefined : taskDef?.agent);
+        // docs-agent 只跑 DSH；其他 coded agent 继续使用当前引擎。
+        const targetEngine: 'dsh' | 'opencode' = kitAgent === 'docs-agent' ? 'dsh' : engine;
         let sessionId = currentSessionRef.current;
-        if (sessionId && currentEngineRef.current !== engine) {
+        if (sessionId && currentEngineRef.current !== targetEngine) {
           // 会话属于另一引擎：新开一个会话，避免上下文混用。
           sessionId = null;
           selectSession(null);
@@ -363,11 +365,11 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): Opencode
             title: text.slice(0, 80),
             directory: dir ?? '',
             taskProfile: profile,
-            engine,
+            engine: targetEngine,
             agent: kitAgent
           });
           sessionId = created.id;
-          currentEngineRef.current = engine;
+          currentEngineRef.current = created.engine ?? targetEngine;
           selectSession(sessionId);
           setMessages([]);
           addLog(`[agent] 新建会话 ${sessionId}（engine=${engine} task=${profile} agent=${kitAgent ?? '默认'}）`);
