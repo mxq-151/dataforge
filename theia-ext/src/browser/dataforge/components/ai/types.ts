@@ -28,4 +28,6 @@ export interface AIPanelProps {
   pinnedTaskType?: string;
   /** 嵌入模式（浮层内使用）：占满父容器宽度，隐藏折叠与拖拽手柄 */
   embedded?: boolean;
+  /** 引擎仍在连接中：面板先渲染，仅提示连接进度并禁用发送。 */
+  connecting?: boolean;
 }

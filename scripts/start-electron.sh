@@ -33,12 +33,51 @@ export ELECTRON_MIRROR="${ELECTRON_MIRROR:-https://npmmirror.com/mirrors/electro
 # 都起不来（界面表现为智能体对话模块不可用、用户输入不显示）。
 unset ELECTRON_FORCE_IS_PACKAGED ICUBE_ELECTRON_PATH ELECTRON_RUN_AS_NODE 2>/dev/null || true
 
-# 3. 一条命令自带构建
-echo "构建 Theia Electron 应用..."
-if ! npm run build; then
-  echo ""
-  echo "错误: 构建失败，请检查上面的报错。"
-  exit 1
+# 3. 一条命令自带构建；源码未变更且产物齐全时跳过（完整构建约 10s）
+BUILD_STAMP="$ROOT/electron-app/lib/.build-stamp"
+BUILD_INPUTS=(
+  "$ROOT/theia-ext/src"
+  "$ROOT/dsh-kit"
+  "$ROOT/assets"
+  "$ROOT/theia-ext/package.json"
+  "$ROOT/theia-ext/tsconfig.json"
+  "$ROOT/electron-app/package.json"
+  "$ROOT/electron-app/esbuild.mjs"
+  "$ROOT/electron-app/gen-esbuild.browser.mjs"
+  "$ROOT/electron-app/gen-esbuild.node.mjs"
+  "$ROOT/electron-app/gen-esbuild.electron.mjs"
+  "$ROOT/package.json"
+  "$ROOT/package-lock.json"
+  "$ROOT/scripts/build-agents-core.mjs"
+  "$ROOT/scripts/build-dsh-plugins.mjs"
+)
+
+need_build=0
+if [ "${DATAFORGE_FORCE_BUILD:-0}" = "1" ]; then
+  need_build=1
+elif [ ! -f "$BUILD_STAMP" ] \
+  || [ ! -f "$ROOT/theia-ext/lib/node/agent/backend.js" ] \
+  || [ ! -f "$ROOT/electron-app/lib/backend/electron-main.js" ] \
+  || [ ! -d "$ROOT/electron-app/lib/frontend" ] \
+  || [ ! -f "$ROOT/resources/agent-core/index.mjs" ] \
+  || [ ! -f "$ROOT/resources/dsh-plugins/dataforge-tools/index.mjs" ] \
+  || [ ! -f "$ROOT/resources/dsh-plugins/dataforge-docs/index.mjs" ]; then
+  need_build=1
+elif [ -n "$(find "${BUILD_INPUTS[@]}" -type f -newer "$BUILD_STAMP" -print -quit 2>/dev/null)" ]; then
+  need_build=1
+fi
+
+if [ "$need_build" = "1" ]; then
+  echo "构建 Theia Electron 应用..."
+  if ! npm run build; then
+    echo ""
+    echo "错误: 构建失败，请检查上面的报错。"
+    exit 1
+  fi
+  mkdir -p "$(dirname "$BUILD_STAMP")"
+  : > "$BUILD_STAMP"
+else
+  echo "源码未变更，跳过构建（强制重建: DATAFORGE_FORCE_BUILD=1 npm run start）。"
 fi
 
 if [ ! -f "$ROOT/electron-app/lib/backend/electron-main.js" ]; then
@@ -47,7 +86,7 @@ if [ ! -f "$ROOT/electron-app/lib/backend/electron-main.js" ]; then
 fi
 
 # 3.5 语言扩展（Java/Scala 语法高亮与 LSP）缺失时自动下载
-if [ ! -d "$ROOT/electron-app/plugins/vscode-java" ] || [ ! -d "$ROOT/electron-app/plugins/vscode-scala-syntax" ]; then
+if [ ! -d "$ROOT/electron-app/plugins/vscode-java" ] || [ ! -d "$ROOT/electron-app/plugins/scala-lang.scala" ]; then
   echo "下载语言插件（redhat.java / scala-lang.scala）..."
   (cd "$ROOT/electron-app" && npm run download:plugins) || {
     echo "错误: 语言插件下载失败，请检查网络（Open VSX）。"

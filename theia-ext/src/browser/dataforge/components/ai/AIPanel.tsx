@@ -51,7 +51,8 @@ const AIPanel: React.FC<AIPanelProps> = ({
   fileTree,
   moduleId,
   pinnedTaskType,
-  embedded
+  embedded,
+  connecting
 }) => {
   const {
     messages,
@@ -417,7 +418,7 @@ const AIPanel: React.FC<AIPanelProps> = ({
         {/* 连接提示 */}
         {!connected && !error && (
           <div className="ai-panel__connect-prompt">
-            <p>未连接到 AI 服务，请先配置并启动服务。</p>
+            <p>{connecting ? '正在连接 AI 服务…' : '未连接到 AI 服务，请先配置并启动服务。'}</p>
           </div>
         )}
 

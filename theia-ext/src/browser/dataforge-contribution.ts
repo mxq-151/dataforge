@@ -9,8 +9,10 @@ import { MenuContribution, MenuModelRegistry, MenuPath } from '@theia/core/lib/c
 import { MessageService } from '@theia/core/lib/common/message-service';
 import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { DataforgeService } from './dataforge-service';
-import { detectApiHost, setAuthToken } from './dataforge/session';
+import { detectApiHost, getAuthToken, setAuthToken } from './dataforge/session';
 import { migrateLegacyStorage } from './dataforge/config';
+import { readAgentConfig } from './dataforge/services/agent-config';
+import { ensureAgentEngine } from './dataforge/agent/client';
 import { readSessionUser, notifyAuthChanged, AuthUser } from './dataforge/contexts/AuthContext';
 import { installTheiaFsBridge } from './dataforge/bridge/theia-fs-bridge';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
@@ -91,6 +93,8 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
     // 1) 旧后端地址/血缘地址搬进单一真源并删除旧键；2) 清除旧版「记住密码」写入的明文密码。
     // 必须在 detectApiHost() 之前跑，否则探测会按旧键缺失直接落到默认端口。
     migrateLegacyStorage();
+    // 与前端启动并行预热对话引擎：面板挂载时引擎通常已就绪，不再显示等待占位。
+    this.prewarmAgentEngine();
     await this.shell.initialized;
     // 给 dataforge 模块的 fs 桥接真实磁盘（替代 localStorage 版 Web FS）
     installTheiaFsBridge(this.fileService);
@@ -152,6 +156,27 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
     void Promise.race([this.stateService.reachedState('ready'), new Promise<void>(resolve => window.setTimeout(resolve, 1000))]).then(() =>
       this.bootstrap()
     );
+  }
+
+  /**
+   * 预热对话引擎（best-effort）。
+   *
+   * 读取应用内 LLM 配置后提前启动 dsh，让冷启动与前端启动重叠；面板挂载时
+   * switchEngine 命中同一配置直接返回，不再显示「正在连接」占位。
+   * 未登录（无 token）时不启动；失败也不阻断启动，打开面板时仍走原有连接逻辑。
+   */
+  protected prewarmAgentEngine(): void {
+    void (async () => {
+      try {
+        if (!(await getAuthToken())) {
+          return;
+        }
+        await ensureAgentEngine(readAgentConfig());
+        console.log('[dataforge] 对话引擎预热完成');
+      } catch (error) {
+        console.warn('[dataforge] 对话引擎预热失败（打开对话时会重试）', error);
+      }
+    })();
   }
 
   /**

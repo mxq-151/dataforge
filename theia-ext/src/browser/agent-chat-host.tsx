@@ -81,17 +81,6 @@ const AgentChatPanel: React.FC<{
     forwardedRef.current = logs.length;
   }, [chatBackend.logs, onLog]);
 
-  if (chatBackend.starting && !chatBackend.connected) {
-    return (
-      <div className="df-chat df-chat--idle">
-        <div className="df-placeholder">
-          <div className="df-placeholder__title">正在连接开发助手</div>
-          <div className="df-placeholder__desc">读取应用内 LLM 配置并启动对话引擎（首次启动约 2-5 秒）…</div>
-        </div>
-      </div>
-    );
-  }
-
   if (chatBackend.error && !chatBackend.connected) {
     return (
       <div className="df-chat df-chat--idle">
@@ -115,6 +104,7 @@ const AgentChatPanel: React.FC<{
       moduleId={DEV_ASSISTANT_MODULE_ID}
       projectId={project.code}
       embedded
+      connecting={chatBackend.starting && !chatBackend.connected}
       onOpenFile={onOpenFile}
     />
   );
