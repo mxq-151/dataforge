@@ -4,13 +4,13 @@ import { getDshAgentSpec, getDshDocsAgentSpec } from "../../shared/dsh-agent-spe
 import {
   finalizeOutputSchemaOf,
   parseStructuredFinalize,
-} from "../docs-agent/lib/structured-result"
-import { canonicalToolValue } from "../docs-agent/lib/tool-output"
+} from "../../shared/dsh-runtime/structured-result"
+import { canonicalToolValue } from "../../shared/dsh-runtime/tool-output"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { readTaskEnvelope } from "../docs-agent/lib/binding"
-import { ensureRootContext } from "../docs-agent/lib/runtime-context"
+import { readTaskEnvelope } from "../../shared/dsh-runtime/binding"
+import { ensureRootContext } from "../../shared/dsh-runtime/runtime-context"
 import { TASK_SUBAGENTS } from "../task-agent/task-subagents"
 import { CODE_SUBAGENTS } from "../code-agent/code-subagents"
 

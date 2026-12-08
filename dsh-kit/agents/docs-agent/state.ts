@@ -179,6 +179,8 @@ export const docsGuard: GuardConfig = {
           docHash: result.docHash ?? facts.docHash,
           domain: result.domain ?? facts.domain,
           requirementSummary: result.summary,
+          ...(result.requirementModelPath ? { requirementModelPath: result.requirementModelPath } : {}),
+          ...(result.requirementModelHash ? { requirementModelHash: result.requirementModelHash } : {}),
         }
       }
       if (agentId === "data-designer") {

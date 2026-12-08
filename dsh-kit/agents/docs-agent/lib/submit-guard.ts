@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto"
 import { validateDocument } from "../tools/validate"
 import { canonicalArtifactPath, readArtifact } from "./delivery-artifact"
+import { loadVerifiedRequirementModel } from "../../../shared/requirement-model/store"
 import {
   verifyDeliveryEvidence,
   type DesignEvidence,
@@ -42,6 +43,19 @@ export function verifySubmitArtifact(input: {
       ok: false,
       code: "E_SUBMIT_DOC_CHANGED",
       message: "文档在 finalize 后已发生变化，请重新完成审查与定稿后再提交",
+    }
+  }
+  // 先返回可操作的模型缺失/失效错误，再校验文档结构和可能引用旧模型 hash 的审查证据。
+  const requirementModel = loadVerifiedRequirementModel({
+    workspace,
+    docPath: requestedPath,
+    expectedDocHash: docHash,
+  })
+  if (!requirementModel.ok || !requirementModel.model) {
+    return {
+      ok: false,
+      code: requirementModel.code ?? "E_REQUIREMENT_MODEL_INVALID",
+      message: requirementModel.message ?? "结构化需求模型校验失败，禁止提交",
     }
   }
   const validation = validateDocument(content)

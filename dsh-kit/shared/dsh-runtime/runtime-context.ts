@@ -7,11 +7,11 @@ import {
   getDshRootBinding,
   saveDshBinding,
   updateDshBindingCounters,
-} from "../../../shared/lib/dsh-run-store"
+} from "../lib/dsh-run-store"
 import {
   PUBLISH_VERSION_MISSING_MESSAGE,
   missingPublishVersionResult,
-} from "../../../shared/lib/ontology"
+} from "../lib/ontology"
 
 const runContexts = new Map()
 const rootPublish = new Map()

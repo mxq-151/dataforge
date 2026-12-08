@@ -12,9 +12,6 @@ import fs from "node:fs"
 import path from "node:path"
 import type { GuardConfig } from "./tools/state-guard"
 import { applyDispatch, loadStateRecord } from "./tools/state-guard"
-import { verifyCapturedDocsOutcome } from "../agents/docs-agent/lib/evidence"
-import { DOCS_SUBAGENTS } from "../agents/docs-agent/doc-subagents"
-import { docsGuard as docsGuardForRecovery } from "../agents/docs-agent/state"
 import {
   createDshDispatchAttempt,
   getDshDispatchAttempt,
@@ -26,10 +23,6 @@ import {
 } from "./lib/dsh-run-store"
 
 const locks = new Map<string, Promise<unknown>>()
-
-function getDshAgentConfigForRecovery(target: string): GuardConfig | undefined {
-  return DOCS_SUBAGENTS[target]?.guard
-}
 
 /** 串行化同一父会话的结果应用；锁只覆盖进程内关键区，不跨进程互斥。 */
 export async function withParentDispatchLock<T>(parentSessionId: string, task: () => Promise<T>): Promise<T> {
@@ -240,6 +233,30 @@ export interface DshReconcileOptions {
    * 返回 null 表示没有可用结论；抛错按“无法读取”处理。
    */
   readCaptured?: (attempt: DshDispatchAttempt) => Promise<Record<string, unknown> | null>
+  /** 业务 child guard 由宿主组合根注入；通用恢复模块不引用具体 Agent。 */
+  childGuardForTarget?: (target: string) => GuardConfig | undefined
+  /** 文档等业务的捕获结果证据核验；未注入时只校验通用 artifact hash。 */
+  verifyOutcome?: (input: {
+    target: string
+    outcome: Record<string, unknown>
+    childFacts: Record<string, unknown>
+    workspace: string
+    parentFacts: Record<string, unknown>
+  }) => Promise<{
+    ok: boolean
+    code?: string
+    message?: string
+    reviewEvidence?: Record<string, unknown>
+    reqReviewEvidence?: Record<string, unknown>
+    designEvidence?: Record<string, unknown>
+  }> | {
+    ok: boolean
+    code?: string
+    message?: string
+    reviewEvidence?: Record<string, unknown>
+    reqReviewEvidence?: Record<string, unknown>
+    designEvidence?: Record<string, unknown>
+  }
 }
 
 const IN_FLIGHT_STATUSES = new Set(["prepared", "starting", "running", "result_captured"])
@@ -278,11 +295,11 @@ export async function reconcileDshDispatches(
         if (!latest || !IN_FLIGHT_STATUSES.has(latest.status)) return
         const facts = loadStateRecord(parentSessionId, config).facts
         const artifactError = verifyCapturedArtifact(latest, outcome!, workspace, facts)
-        if (!artifactError && config === docsGuardForRecovery) {
-          const childConfig = getDshAgentConfigForRecovery(latest.target)
+        if (!artifactError && options.verifyOutcome && options.childGuardForTarget) {
+          const childConfig = options.childGuardForTarget(latest.target)
           if (childConfig) {
             const childFacts = loadStateRecord(latest.childSessionId, childConfig).facts
-            const evidence = verifyCapturedDocsOutcome({
+            const evidence = await options.verifyOutcome({
               target: latest.target,
               outcome: outcome!,
               childFacts,

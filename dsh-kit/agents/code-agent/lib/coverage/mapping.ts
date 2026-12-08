@@ -1,4 +1,4 @@
-import { isAllowedPlanPath } from "../code-structure"
+import { isAllowedPlanPath } from "../../../../shared/code-artifact/code-structure"
 import type { DocLedger } from "../doc-ledger"
 import type {
   CoverageIssue,
@@ -87,7 +87,7 @@ export function validateRequirementCoverage(input: {
 
   const requiredItems = (input.ledger?.complete === true
     ? input.ledger.requirements.filter(item =>
-        item.type !== "delivery" && item.changeStatus !== "removed" &&
+        item.type !== "delivery" && item.type !== "acceptance" && item.changeStatus !== "removed" &&
         (input.requireAllRequirements === true || item.changeStatus === "added" || item.changeStatus === "changed"),
       )
     : [])

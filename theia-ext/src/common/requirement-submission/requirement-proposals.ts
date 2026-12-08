@@ -134,13 +134,16 @@ const CLEANING_ALIASES: Record<string, string[]> = {
   outputTable: ['输出表'],
   params: ['参数', 'params'],
   targetAssetId: ['目标资产 ID', '目标资产ID', 'targetAssetId', 'targetAssetIds'],
+  targetLevel: ['目标层级', '目标级别', 'targetLevel'],
   proposedId: ['proposedId', '提议 ID', '提议ID'],
   identity: ['资产/提议 ID', '资产/提议ID', '资产 ID', '资产ID'],
   status: ['状态', '条目状态', '处理状态']
 };
 
+const { handling: _qualityHandling, ...QUALITY_SHARED_WITHOUT_HANDLING } = QUALITY_SHARED;
+
 const QUALITY_ALIASES: Record<string, string[]> = {
-  ...QUALITY_SHARED,
+  ...QUALITY_SHARED_WITHOUT_HANDLING,
   expression: [...new Set([...(QUALITY_SHARED.expression ?? []), '规则'])],
   targetKind: ['目标类型', 'targetKind'],
   targetAssetId: ['目标资产 ID', '目标资产ID', 'targetAssetId', 'targetAssetIds'],
@@ -318,12 +321,20 @@ function parseChapterEntries(chapter: string | undefined, channel: 'metric' | 'c
       const field = line.match(/^\s*[-*]?\s*([^：:|]{2,24})\s*[：:]\s*(.+?)\s*$/);
       if (!field) continue;
       const labelText = field[1].replace(/^#+\s*/, '').trim();
+      // 列表式字段可能同时命中多个别名（如“目标层级”包含“目标”）。
+      // 精确匹配优先，其次选择最长别名，避免短别名抢走更具体的字段。
+      let matchedKey: string | undefined;
+      let matchedScore = -1;
       for (const [key, names] of Object.entries(aliases)) {
-        if (names.some(name => labelText === name || labelText.includes(name))) {
-          fields[key] = clean(field[2]);
-          break;
+        for (const name of names) {
+          const score = labelText === name ? 10_000 + name.length : labelText.includes(name) ? name.length : -1;
+          if (score > matchedScore) {
+            matchedScore = score;
+            matchedKey = key;
+          }
         }
       }
+      if (matchedKey) fields[matchedKey] = clean(field[2]);
     }
     mergeEntry(entries, { code, docRef: code, fields, line: 0 });
   }
@@ -853,7 +864,12 @@ export function parseRequirementProposals(
         ...(entry.fields.sourceTable ? { sourceTable: normalizeIdentifier(entry.fields.sourceTable) } : {}),
         phase: entry.fields.phase,
         action: entry.fields.action,
-        target: { table: pending.table, fields: pending.fields, assetIds: idListOf(entry.fields.targetAssetId ?? entry.fields.assetId) },
+        target: {
+          table: pending.table,
+          fields: pending.fields,
+          ...(entry.fields.targetLevel ? { level: entry.fields.targetLevel } : {}),
+          assetIds: idListOf(entry.fields.targetAssetId ?? entry.fields.assetId),
+        },
         scope: pending.scope,
         params: {
           ...pending.params,

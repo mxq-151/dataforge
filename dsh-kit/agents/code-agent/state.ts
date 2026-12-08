@@ -14,10 +14,9 @@ import {
 } from "./lib/review-gate"
 import {
   requiredRequirements,
-  readDocLedger,
+  readVerifiedDocLedger,
   workspaceScopeHash,
   type DocLedger,
-  type LedgerMetricChanges,
 } from "./lib/doc-ledger"
 import { hashFile } from "./lib/doc-ledger"
 import {
@@ -26,7 +25,8 @@ import {
   scanRequirementCoverage,
   type CoverageScanResult,
 } from "./lib/requirement-coverage"
-import { isAllowedPlanPath, isPlanArtifactPath, jobEnginesOf } from "./lib/code-structure"
+import { isAllowedPlanPath, JOB_ENGINES, jobEnginesOf, type JobEngine } from "../../shared/code-artifact/code-structure"
+import { inspectFinalizeFiles } from "./lib/finalize-facts"
 import { isProcessingMode, processingModeFileIssues, type ProcessingMode } from "./lib/processing-mode"
 import {
   beginRepair,
@@ -85,14 +85,56 @@ function reviewPlanOf(facts: Record<string, unknown>): ReviewPlan {
 
 function ledgerOf(facts: Record<string, unknown>, workspace?: string): DocLedger | undefined {
   if (!workspace || typeof facts.docPath !== "string" || typeof facts.docHash !== "string") return undefined
-  const metricChanges = facts.metricChanges as LedgerMetricChanges | undefined
-  return readDocLedger(workspace, facts.docPath, String(facts.docHash), { metricChanges }) ?? undefined
+  const verified = readVerifiedDocLedger(workspace, facts.docPath, String(facts.docHash), {
+    designModelPath: typeof facts.designModelPath === "string" ? facts.designModelPath : undefined,
+    designModelHash: typeof facts.designModelHash === "string" ? facts.designModelHash : undefined,
+  })
+  return verified.ledger ?? undefined
 }
 
 function planJobRequired(facts: Record<string, unknown>, files: string[], requested?: unknown): boolean {
   return facts.jobStarted === true ||
     requested === true ||
     files.some((file) => /^(?:spark-app|flink-app|python|plans)\//.test(file))
+}
+
+/**
+ * sql-developer 成功后的确定性分支：只有计划/登记文件或 jobEngines 表明
+ * 存在 Python/Spark/Flink 作业才去 app-design。仅 sqls/、plans/、空文件集合
+ * 或 SQL 引擎不得强制派发 job-developer；planReportRequired 只决定 review
+ * 是否额外执行 code-plan-validate，不能单独制造并不存在的作业开发阶段。
+ */
+export function afterSqlDevelopmentStage(input: {
+  facts: Record<string, unknown>
+  planFiles?: unknown
+  resultFiles?: unknown
+}): "review" | "app-design" {
+  const { facts } = input
+  const reviewPlan = reviewPlanOf(facts)
+  const planned = facts.plan && typeof facts.plan === "object"
+    ? (facts.plan as { files?: unknown }).files
+    : undefined
+  // code-plan 会替换 plan/reviewPlan，但不会删除历史 files/jobFiles。
+  // 当前计划存在时不得让上一轮残留作业路径改变本轮分支。
+  const paths = Array.isArray(planned)
+    ? uniquePaths(pathsOf(planned), pathsOf(input.planFiles))
+    : uniquePaths(
+        pathsOf(reviewPlan.requiredFiles),
+        pathsOf(input.planFiles),
+        pathsOf(input.resultFiles),
+        pathsOf(facts.files),
+        pathsOf(facts.sqlFiles),
+        pathsOf(facts.jobFiles),
+      )
+  const rawEngines = Array.isArray(facts.jobEngines) ? facts.jobEngines.map(String) : []
+  const engines = new Set<JobEngine>([
+    ...jobEnginesOf(paths),
+    ...rawEngines.filter((engine): engine is JobEngine => (JOB_ENGINES as readonly string[]).includes(engine)),
+  ])
+  if (engines.size > 0 || paths.some((file) => /^(?:python|spark-app|flink-app)\//.test(file))) {
+    return "app-design"
+  }
+  return "review"
 }
 
 function coverageEvidenceFiles(facts: Record<string, unknown>): string[] {
@@ -173,7 +215,7 @@ function verifiedCoverageHashes(facts: Record<string, unknown>): Record<string, 
   const plan = reviewPlanOf(facts)
   const receipts = Array.isArray(facts.reviewReceipts) ? facts.reviewReceipts as ReviewReceipt[] : []
   for (const receipt of receipts) {
-    if (receipt.verdict !== "passed" || receipt.generation !== plan.reviewGeneration || receipt.scopeHash !== plan.scopeHash) continue
+    if (receipt.verdict !== "passed" || receipt.unavailable === true || receipt.generation !== plan.reviewGeneration || receipt.scopeHash !== plan.scopeHash) continue
     for (const [file, hash] of Object.entries(receipt.checkedHashes ?? {})) {
       if (hash && hash !== "missing") hashes[file.replace(/^\.\//, "")] = hash
     }
@@ -385,7 +427,7 @@ function recordReceipt(input: {
   // 未变更文件复用上一轮通过回执：只检查变化文件，覆盖范围仍然完整。
   const priorReceipts = Array.isArray(facts.reviewReceipts) ? facts.reviewReceipts as ReviewReceipt[] : []
   for (const prior of priorReceipts) {
-    if (prior.check !== tool || prior.verdict !== "passed" || (prior.issues?.length ?? 0) > 0) continue
+    if (prior.check !== tool || prior.verdict !== "passed" || prior.unavailable === true || (prior.issues?.length ?? 0) > 0) continue
     for (const [path, hash] of Object.entries(prior.checkedHashes ?? {})) {
       const current = scope?.fileHashes[path]
       if (current && current !== "missing" && current === hash) checkedHashes[path] = hash
@@ -432,10 +474,10 @@ export const codeGuard: GuardConfig = {
   },
   notes: {
     planning: "先 code-context 读取发布版资产，再 code-plan 登记计划（tables/metrics/steps/files）。计划 files 必须列出本轮全部代码/作业文件；job/harness 必需检查由实际文件形态决定。",
-    coding: "调用 code-dispatch({agentId:'sql-developer', instruction}) 实现计划中的 SQL 脚本。",
-    "app-design": "调用 code-dispatch({agentId:'job-developer', instruction}) 实现 Spark/Flink/Python 作业，并用 code-plan-report 生成 PlanReport。",
+    coding: "调用 code-dispatch({agentId:'sql-developer', instruction}) 实现计划中的 SQL 脚本；完成后纯 SQL 直接进入 review，含 Python/Spark/Flink 作业才进入 app-design。",
+    "app-design": "仅在计划含 Python/Spark/Flink 作业时调用 code-dispatch({agentId:'job-developer', instruction})，并用 code-plan-report 生成 PlanReport；纯 SQL 不经过本阶段。",
     review: "对 reviewPlan.requiredFiles 全覆盖执行 code-check；计划要求时再执行 code-plan-validate。少查文件、事后改代码或旧 generation 回执均不能放行。",
-    finalize: "当前 docHash 与全部 requiredFiles 重算一致、必需回执齐全且聚合通过后，调用 code-finalize。",
+    finalize: "当前 docHash 与全部 requiredFiles 重算一致、必需回执齐全且聚合通过后，调用 code-finalize；plan/files/check/incremental 由运行时事实生成，不要自报。",
   },
   allowed: {
     intake: ["code-load-doc"],
@@ -566,7 +608,7 @@ export const codeGuard: GuardConfig = {
       const covered = new Set<string>()
       const priorReceipts = Array.isArray(facts.reviewReceipts) ? facts.reviewReceipts as ReviewReceipt[] : []
       for (const receipt of priorReceipts) {
-        if (receipt.verdict !== "passed" || (receipt.issues?.length ?? 0) > 0) continue
+        if (receipt.verdict !== "passed" || receipt.unavailable === true || (receipt.issues?.length ?? 0) > 0) continue
         for (const [path, hash] of Object.entries(receipt.checkedHashes ?? {})) {
           if (scope?.fileHashes[path] && scope.fileHashes[path] !== "missing" && scope.fileHashes[path] === hash) {
             covered.add(path)
@@ -633,9 +675,11 @@ export const codeGuard: GuardConfig = {
       if (result.zeroWork === true && result.files && Array.isArray(result.files) && result.files.length === 0) return "review"
       return "coding"
     },
-    "code-dispatch": (input, current, _result, _facts) => {
+    "code-dispatch": (input, current, result, facts) => {
       const agentId = (input as { agentId?: string })?.agentId
-      if (current === "coding" && agentId === "sql-developer") return "app-design"
+      if (current === "coding" && agentId === "sql-developer") {
+        return afterSqlDevelopmentStage({ facts, resultFiles: result.files })
+      }
       if (current === "app-design" && agentId === "job-developer") return "review"
       return current
     },
@@ -697,55 +741,26 @@ export const codeGuard: GuardConfig = {
       problems.push("docHash:finalize-mismatch")
     }
     if (!noWork && args.written === false) problems.push("written:false")
-    const check = (args.check ?? facts.lastCheck) as { ok?: unknown } | undefined
+    // check/lastCheck 只认 observe 写入的 facts；args.check 不能覆盖或补齐。
+    const check = facts.lastCheck as { ok?: unknown } | undefined
     if (!check || check.ok !== true) problems.push("check:not-passed")
-    const lastCheck = facts.lastCheck as { ok?: unknown } | undefined
-    if (lastCheck && lastCheck.ok !== true) problems.push("lastCheck:not-passed")
+    if (check && check.ok !== true) problems.push("lastCheck:not-passed")
 
     const planned = facts.plan as { tables?: unknown; metrics?: unknown; steps?: unknown } | undefined
-    const inputPlan = (args.plan ?? planned) as { tables?: unknown; metrics?: unknown; steps?: unknown } | undefined
-    if (!planned || !inputPlan) {
+    if (!planned) {
       problems.push("plan:missing")
-    } else {
-      const same = (left: unknown, right: unknown): boolean =>
-        JSON.stringify(left ?? []) === JSON.stringify(right ?? [])
-      if (!same(planned.tables, inputPlan.tables)) problems.push("plan:tables-mismatch")
-      if (!same(planned.metrics, inputPlan.metrics)) problems.push("plan:metrics-mismatch")
-      if (!same(planned.steps, inputPlan.steps)) problems.push("plan:steps-mismatch")
     }
 
-    if (!noWork) {
-      const declaredList = [...fileEntries(facts.files), ...fileEntries(facts.sqlFiles), ...fileEntries(facts.jobFiles)]
-      const declared = new Map<string, { path: string; hash?: unknown; bytes?: unknown }>()
-      for (const file of declaredList) {
-        declared.set(file.path.replace(/^\.\//, ""), file)
-      }
-      const provided = fileEntries(args.files)
-      // files 省略时用 facts 已登记文件自动填充；模型不需要重复抄 hash。
-      const actual = (provided.length > 0 ? provided : declaredList).map((file) => ({
-        ...file,
-        path: file.path.replace(/^\.\//, ""),
-      }))
-      const actualPaths = new Set(actual.map((file) => file.path))
-      for (const required of plan.requiredFiles) {
-        const path = required.replace(/^\.\//, "")
-        // plans/*.json 由 code-plan-report 生成、由 code-plan-validate 回执覆盖，不要求出现在 finalize files。
-        if (isPlanArtifactPath(path)) continue
-        if (!actualPaths.has(path)) problems.push(`files:missing:${path}`)
-      }
-      for (const file of actual) {
-        if (isPlanArtifactPath(file.path)) continue
-        const fact = declared.get(file.path)
-        if (!fact) {
-          problems.push(`files:undeclared:${file.path}`)
-          continue
-        }
-        if (typeof fact.hash === "string" && typeof file.hash === "string" && fact.hash !== file.hash) {
-          problems.push(`files:hash-mismatch:${file.path}`)
-        }
-      }
-    }
-    return problems
+    // 与 codeFinalize 使用同一可信路径集合和磁盘指纹；模型传入的 plan/check
+    // 不参与比较或覆盖，显式 files 中的旧 hash/bytes/未登记路径会被定位。
+    const inspected = inspectFinalizeFiles({
+      facts,
+      workspace: context.workspace,
+      requestedFiles: args.files,
+      requireRequestedCoverage: true,
+    })
+    problems.push(...inspected.problems)
+    return [...new Set(problems)]
   },
   reviewGates: ["code.aggregate"],
   invalidates: {

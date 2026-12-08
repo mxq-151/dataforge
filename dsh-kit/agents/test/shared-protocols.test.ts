@@ -34,7 +34,8 @@ import {
 } from "../../shared/recovery"
 import { applyIntentAnswer, parsePending, recognizeIntent, selectPendingCandidate } from "../../shared/lib/intent"
 import { aggregateCodeReview, emptyReviewPlan, receiptFromResult } from "../code-agent/lib/review-gate"
-import { deriveImplementationStatus, parseDocLedger } from "../code-agent/lib/doc-ledger"
+import { deriveImplementationStatus } from "../code-agent/lib/doc-ledger"
+import { ledgerFromLegacyMarkdown } from "./support/requirement-model-fixture"
 import { sha256 } from "../../shared/lib/util"
 
 const roots: string[] = []
@@ -414,9 +415,12 @@ describe("code review 聚合与需求台账", () => {
       "名称：dwd_orders",
       "DDL：ddls/hive/ddl_orders.sql",
     ].join("\n")
-    const ledger = parseDocLedger(documentText, "doc-hash")
-    expect(ledger.counts).toMatchObject({ metric: 1, cleaning: 1, quality: 1, design: 1 })
-    expect(ledger.requirements.some((item) => item.type === "delivery" && item.name === "ddls/hive/ddl_orders.sql")).toBe(true)
+    const deliveryPath = "ddls/hive/ddl_orders.sql"
+    const ledger = ledgerFromLegacyMarkdown(documentText, "doc-hash", {
+      deliveryObjects: [{ code: "DO-DDL", name: deliveryPath, fields: { path: deliveryPath } }],
+    })
+    expect(ledger.counts).toMatchObject({ metric: 1, cleaning: 1, quality: 1, design: 1, delivery: 1 })
+    expect(ledger.requirements.some((item) => item.type === "delivery" && item.name === deliveryPath)).toBe(true)
 
     const root = tempRoot()
     const file = "sqls/dwd/m001_orders.sql"

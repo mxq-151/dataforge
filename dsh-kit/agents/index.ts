@@ -10,7 +10,7 @@ export { TASK_SUBAGENTS, TASK_SUBAGENT_FINALIZE_ARGS } from "./task-agent/task-s
 export type { TaskSubAgentSpec } from "./task-agent/task-subagents"
 export { DOCS_SUBAGENTS } from "./docs-agent/doc-subagents"
 export type { SubAgentSpec } from "../shared/subagent"
-export { statesOfGuard, applyDispatch, loadStateRecord, markFinalized, resetStateForTest, assertStageReady, deleteSessionStateFiles } from "../shared/tools/state-guard"
+export { applyDispatch, loadStateRecord, markFinalized, resetStateForTest, assertStageReady, deleteSessionStateFiles } from "../shared/tools/state-guard"
 export type { GuardConfig } from "../shared/tools/state-guard"
 export { deleteAgentSession, deleteAgentState, loadAgentState } from "../shared/lib/agentkit-store"
 export { deleteSessionBriefs as deleteBriefSession } from "../shared/lib/session-brief"
@@ -48,12 +48,12 @@ export {
   beginDshDocsRun,
   recoveryOutcome,
   persistDshDocsBrief,
-} from "../shared/dsh-recovery"
+} from "./docs-agent/lib/run-recovery"
 export type {
   BeginDshDocsRunInput,
   BeginDshDocsRunResult,
   DshDocsRecoveryAction,
-} from "../shared/dsh-recovery"
+} from "./docs-agent/lib/run-recovery"
 export {
   reconcileDshDispatches,
   verifyCapturedArtifact,

@@ -4,10 +4,10 @@
 import { z } from "zod"
 import type { AgentDefinition, ToolDefinition } from "../types"
 import type { LegacyToolDefinition } from "../../shared/legacy-tool"
-import { toolOk } from "../../shared/lib/http"
-import { readTextFile, sha256 } from "../../shared/lib/util"
-import { statesOfGuard } from "../../shared/tools/state-guard"
+import { toolFail, toolOk } from "../../shared/lib/http"
 import { codeGuard } from "./state"
+import { inspectFinalizeFiles } from "./lib/finalize-facts"
+import { readVerifiedDocLedger } from "./lib/doc-ledger"
 import { loadDocTool } from "./tools/load-doc"
 import { contextTool } from "./tools/context"
 import { planTool } from "./tools/plan"
@@ -16,14 +16,13 @@ import { runHarnessTool } from "./tools/run-harness"
 import { planValidateTool } from "./tools/plan-validate"
 import { planReportTool } from "./tools/plan-report"
 import { stackTool } from "./tools/stack"
-import { PROCESSING_MODES } from "./lib/processing-mode"
 
 const tools: ToolDefinition[] = [loadDocTool, stackTool, contextTool, planTool, writeTool, checkTool, runHarnessTool, planReportTool, planValidateTool]
 
 /** code-agent 的结构化输出契约。 */
 export const codeFinalize: LegacyToolDefinition = {
   description:
-    "提交数仓编码的结构化结果。必须在 code-check 通过后调用；plan/files/check 可省略，系统按 facts 与磁盘当前内容自动填充，模型只需确认 docPath/docHash/domain/written。",
+    "提交数仓编码的结构化结果。必须在 code-check 通过且 review 聚合通过后调用；plan/files/check/incremental 不要自报，系统按 facts、回执与磁盘当前内容生成。若显式传 files，只能包含已登记路径，且 hash/bytes 必须与磁盘一致；缺失、不可读、未登记或不匹配都会失败。",
   args: {
     docPath: z.string(),
     docHash: z.string(),
@@ -44,46 +43,76 @@ export const codeFinalize: LegacyToolDefinition = {
   execute: async (input, ctx) => {
     const args = (input ?? {}) as Record<string, unknown>
     const facts = (ctx.guardFacts ?? {}) as Record<string, unknown>
-    const declared = [
-      ...(Array.isArray(facts.files) ? facts.files : []),
-      ...(Array.isArray(facts.sqlFiles) ? facts.sqlFiles : []),
-      ...(Array.isArray(facts.jobFiles) ? facts.jobFiles : []),
-    ]
-    const planFiles = Array.isArray((facts.plan as { files?: unknown } | undefined)?.files)
-      ? ((facts.plan as { files: unknown[] }).files as unknown[])
-      : []
-    const paths = [
-      ...new Set(
-        [...declared, ...planFiles.map((file) => ({ path: file }))]
-          .map((file) => String((file as { path?: unknown })?.path ?? ""))
-          .filter(Boolean),
-      ),
-    ]
-    const files = Array.isArray(args.files) && args.files.length > 0
-      ? args.files
-      : paths
-          .map((path) => {
-            try {
-              const content = readTextFile(ctx.directory ?? ctx.worktree, path)
-              return { path, hash: sha256(content), bytes: Buffer.byteLength(content) }
-            } catch {
-              return null
-            }
-          })
-          .filter((file): file is { path: string; hash: string; bytes: number } => file !== null)
-    const plan = args.plan ?? facts.plan ?? { tables: [], metrics: [], steps: [] }
-    const check = args.check ?? facts.lastCheck ?? { ok: false, issues: [] }
-    const written = args.written ?? true
+    const workspace = ctx.directory ?? ctx.worktree
+    if (!workspace) {
+      return toolFail("E_STATE_FACTS", "code-finalize 缺少工作区，无法重算文件 hash/bytes", {
+        missing: ["workspace"],
+      })
+    }
+    const plan = facts.plan
+    if (!plan || typeof plan !== "object" || Array.isArray(plan)) {
+      return toolFail("E_STATE_FACTS", "code-finalize 缺少 facts.plan；请先由 code-plan 登记计划", {
+        missing: ["plan"],
+      })
+    }
+    const inspected = inspectFinalizeFiles({
+      facts,
+      workspace,
+      requestedFiles: args.files,
+      requireRequestedCoverage: true,
+    })
+    if (inspected.problems.length > 0) {
+      return toolFail("E_FINALIZE_FILE_FACTS", "finalize 文件声明与 facts/磁盘不一致，已拒绝提交", {
+        problems: inspected.problems,
+        missing: inspected.problems,
+        files: inspected.files,
+      })
+    }
+    const docPath = typeof facts.docPath === "string" ? facts.docPath : args.docPath
+    const docHash = typeof facts.docHash === "string" ? facts.docHash : args.docHash
+    if (typeof docPath !== "string" || typeof docHash !== "string") {
+      return toolFail("E_STATE_FACTS", "code-finalize 缺少已验证 docPath/docHash", {
+        missing: ["docPath", "docHash"],
+      })
+    }
+    const verified = readVerifiedDocLedger(workspace, docPath, docHash, {
+      designModelPath: typeof facts.designModelPath === "string" ? facts.designModelPath : undefined,
+      designModelHash: typeof facts.designModelHash === "string" ? facts.designModelHash : undefined,
+    })
+    if (!verified.ledger) {
+      return toolFail(verified.code ?? "E_REQUIREMENT_MODEL_INVALID", verified.message ?? "需求模型校验失败，禁止 finalize", {
+        issues: verified.issues,
+        modelPath: verified.modelPath,
+        docPath,
+      })
+    }
+    if (verified.ledger.complete === false) {
+      return toolFail("E_LEDGER_INCOMPLETE", "需求台账不完整，禁止 finalize", {
+        missingChapters: verified.ledger.missingChapters,
+        emptyChapters: verified.ledger.emptyChapters,
+        issues: verified.ledger.parseIssues,
+      })
+    }
+    const check = facts.lastCheck ?? { ok: false, issues: [] }
+    const coverage = facts.requirementCoverageReport ?? null
+    const requirementCoverage = facts.requirementCoverage ??
+      (plan as { requirementCoverage?: unknown }).requirementCoverage ?? null
     return toolOk(
       {
         ...args,
+        docPath: facts.docPath ?? args.docPath,
+        docHash: facts.docHash ?? args.docHash,
+        domain: facts.domain ?? args.domain,
         plan,
-        files,
+        files: inspected.files,
         check,
-        written,
-        incremental: ctx.guardFacts?.metricChanges ?? args.incremental ?? null,
+        lastCheck: check,
+        coverage,
+        requirementCoverage,
+        written: args.written ?? true,
+        incremental: facts.metricChanges ?? null,
       },
-      // 最终输出含完整 plan/files/incremental，不能被通用 8KB 信封裁成 5 项。
+      // 最终输出含完整 plan/files/coverage/incremental，不能被通用 8KB 信封裁成 5 项。
       { maxBytes: 512 * 1024 },
     )
   },
@@ -108,16 +137,17 @@ export const agentPrompt = [
   "   白名单与指标校验失败（E_TABLE_NOT_DECLARED/E_METRIC_NOT_DECLARED/E_INCREMENTAL_METRIC_UNCHANGED）需修正计划后重新登记。",
   "3. coding：code-dispatch({agentId:'sql-developer', instruction}) 实现 sqls/<layer>/ 的 SQL 脚本；",
   "   instruction 写清 plan（tables/metrics/steps）、文件范围与规范要点。sql-developer 写完后必须 code-check，",
-  "   未 check 前运行时不允许再次 code-write；通过后自动进入 submit 并 finalize。",
-  "4. app-design：code-dispatch({agentId:'job-developer', instruction}) 实现 Spark/Flink/Python 作业",
+  "   未 check 前运行时不允许再次 code-write；其提交后由状态机分流：纯 SQL 计划直接进入 review，",
+  "   只有计划/登记文件或 jobEngines 含 Python/Spark/Flink 作业时才进入 app-design，不得额外派发 job-developer。",
+  "4. app-design（仅含作业文件时）：code-dispatch({agentId:'job-developer', instruction}) 实现 Spark/Flink/Python 作业",
   "   instruction 写明 engine: spark|flink|python|mixed；子 agent 按 jobEngines 注入对应规范。",
   "   并完成 PlanReport 生成/校验（code-plan-report/code-plan-validate 归该子 agent）。作业文件必须落 python/<layer>/ 或",
   "   spark-app|flink-app/src/main/{java|scala}/{groupId}/<layer>/；plans/plan-report.json 由 code-plan-report 机械生成。",
   "5. review：编排器闸门——code-check({files: facts.files}) 与 code-plan-validate（planReportRequired 时必须）：",
-  "   ok=true → finalize；不通过按缺陷位置回退（sqls/ 缺陷回 coding，其他回 app-design，≤1 次，二次 blocked）。",
-  "6. finalize：调用 code-finalize 提交 docPath/docHash/domain/written；plan/files/check 可省略，",
-  "   系统会从 facts 与磁盘当前内容自动填充，不要重复抄 hash 或长 plan。",
-  "   finalize 输出会自动附带 incremental（相对历史文档的指标增删调摘要），无需模型编造。",
+  "   聚合通过后 → finalize；不通过按缺陷位置回退（sqls/ 缺陷回 coding，其他回 app-design，≤1 次，二次 blocked）。",
+  "6. finalize：调用 code-finalize 提交 docPath/docHash/domain/written；不要传 plan/files/check/incremental，",
+  "   系统只采用 facts/回执并从磁盘重算 plan 对应文件的 hash/bytes；自报旧 hash、错误 bytes 或额外 files 会被拒绝。",
+  "   finalize 输出会自动附带 coverage 和 incremental（相对历史文档的指标增删调摘要），无需模型编造。",
   "",
   "# 子 agent 职责与规范",
   "- sql-developer：实现 sqls/<layer>/（layer ∈ ods|dwd|dws|ads）的数仓 SQL；",
@@ -146,63 +176,10 @@ export const agentPrompt = [
   "最终必须调用 code-finalize。",
 ].join("\n")
 
-const inputSchema = z.object({
-  docPath: z.string().min(1),
-  expectedDocHash: z.string().optional(),
-  domain: z.string().optional(),
-  instruction: z.string().optional(),
-  expectedTables: z
-    .array(z.string())
-    .optional()
-    .describe("文档设计侧（第 8 章）声明的目标表白名单；来自 docs-agent finalize 的 tables，交接后越界表按 error 处理"),
-  processingMode: z
-    .enum(PROCESSING_MODES)
-    .optional()
-    .describe("用户显式指定的处理模式；缺省时由 code-stack 按 workloadType + 集群能力推荐"),
-  workloadType: z
-    .enum(["batch", "streaming"])
-    .optional()
-    .describe("业务时效：批处理 batch，实时/流式 streaming；实时→Flink，批→Spark"),
-  clusterName: z.string().optional().describe("限定集群名；缺省取所有启用集群"),
-})
-
-const outputSchema = z.object({
-  docPath: z.string(),
-  docHash: z.string(),
-  domain: z.string(),
-  plan: z.object({
-    tables: z.array(z.string()),
-    metrics: z.array(z.string()),
-    steps: z.array(z.string()),
-  }),
-  files: z.array(z.object({ path: z.string(), hash: z.string(), bytes: z.number() })),
-  check: z.object({
-    ok: z.boolean(),
-    issues: z.array(z.object({ code: z.string(), message: z.string(), severity: z.string() })),
-  }),
-  written: z.boolean(),
-  incremental: z.unknown().optional(),
-})
-
-export const codeAgent: AgentDefinition<z.infer<typeof inputSchema>, z.infer<typeof outputSchema>> = {
+export const codeAgent: AgentDefinition = {
   id: "code-agent",
   name: "数仓编码",
   description: "基于已确认的开发需求/数仓设计文档，生成 SQL/DDL/ETL 代码并自检写入。",
-  inputSchema,
-  outputSchema,
-  initialState: codeGuard.initial,
-  states: statesOfGuard(codeGuard),
   tools,
   systemPrompt: () => agentPrompt,
-  buildUserMessage: (input) =>
-    JSON.stringify({
-      docPath: input.docPath,
-      expectedDocHash: input.expectedDocHash,
-      expectedTables: input.expectedTables,
-      domain: input.domain,
-      instruction: input.instruction,
-      processingMode: input.processingMode,
-      workloadType: input.workloadType,
-      clusterName: input.clusterName,
-    }),
 }

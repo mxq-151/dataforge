@@ -165,10 +165,9 @@ export const requirementRecordsApi = {
 };
 
 // ---------------------------------------------------------------------------
-// Markdown → RequirementsRecord 条目
+// 需求记录类型；条目事实源为 RequirementModel，不在浏览器 API 暴露 Markdown 解析旁路。
 // ---------------------------------------------------------------------------
 
-export { parseRequirementDocumentItems } from '../../../common/requirement-submission/requirement-document-records';
 export type { ParsedRequirementDocumentItems } from '../../../common/requirement-submission/requirement-document-records';
 export type {
   RequirementMappingIssue,

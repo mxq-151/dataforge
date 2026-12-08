@@ -70,6 +70,7 @@ export const CODE_SUBAGENTS: Record<string, CodeSubAgentSpec> = Object.fromEntri
         "一次 code-write 写完计划文件后必须立即 code-check；code-check 只传 files[].path，不要重复传 content。",
         "不要在没有 code-check 结论的情况下反复重写文件。",
         "code-check 通过后系统进入 submit，只能调用 sql-developer-finalize；失败会回到 develop，修复后重新 write→check。",
+        "提交后父编排器按计划文件与 jobEngines 分流：纯 SQL 直接进入 review，不会要求你或父 Agent 额外派发 job-developer；只有含 Python/Spark/Flink 作业时才进入 app-design。",
       ].join("\n"),
       finalizeDescription: "提交数仓 SQL 开发结果（文件清单与自检结论）",
       finalizeArgs: {

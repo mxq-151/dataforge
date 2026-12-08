@@ -129,17 +129,6 @@ export interface ModelConfig {
   maxTokens?: number
 }
 
-export interface StateDefinition {
-  name: string
-  /** 本状态允许调用的工具名；省略表示不限制（仍受 agent.tools 约束）。 */
-  allowedTools?: string[]
-  /** 进入本状态前必须已成功的工具（按 run 历史判断）。 */
-  requireToolSuccess?: string[]
-  /** 允许转移到的状态。空数组表示终止态。 */
-  transitions: string[]
-  terminal?: boolean
-}
-
 export interface ToolContext {
   sessionId: string
   runId: string
@@ -176,39 +165,16 @@ export interface ToolDefinition<TInput = unknown, TOutput = unknown> {
   maxResultChars?: number
 }
 
-export interface AgentDefinition<TInput = unknown, TOutput = unknown> {
+/**
+ * DSH 角色定义。模型循环、输入校验和最终输出由 DshAgentSpec/finalize 负责；
+ * 这里不保留旧 coded-runner 的 input/output Schema 或确定性 run 契约。
+ */
+export interface AgentDefinition {
   id: AgentId
   name: string
   description: string
-  inputSchema: z.ZodType<TInput>
-  outputSchema: z.ZodType<TOutput>
-  initialState: string
-  states: Record<string, StateDefinition>
   tools: ToolDefinition[]
-  /** 系统提示词；可引用状态机与工具清单。 */
-  systemPrompt: (context: { agent: AgentDefinition<TInput, TOutput>; state: string }) => string
-  buildUserMessage?: (input: TInput, context: { agent: AgentDefinition<TInput, TOutput> }) => string
+  systemPrompt: () => string
   maxSteps?: number
   timeoutMs?: number
-  /**
-   * 完全确定性的执行入口（如 onto-agent 的 unit 循环）。
-   * 返回时 engine 直接校验 outputSchema，不再走 LLM 决策循环。
-   */
-  run?: (context: DeterministicRunContext<TInput>) => Promise<TOutput>
-}
-
-export interface DeterministicRunContext<TInput> {
-  input: TInput
-  sessionId: string
-  runId: string
-  workspace: string
-  publishVersion?: number
-  backend: unknown
-  /** 记录状态转移（写 run + 发事件）。 */
-  enter(state: string, reason?: string): Promise<void>
-  /** 调用本智能体注册的工具（同样走 ToolRuntime 状态流转）。 */
-  callTool<T = unknown>(name: string, input: unknown): Promise<T>
-  /** 请求结构化 LLM（带修复重试）。 */
-  askLlm<T>(schema: z.ZodType<T>, request: { label: string; system?: string; messages: Array<{ role: "system" | "user" | "assistant"; content: string }> }): Promise<T>
-  signal?: AbortSignal
 }

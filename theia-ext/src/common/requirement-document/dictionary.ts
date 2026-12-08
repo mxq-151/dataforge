@@ -47,6 +47,12 @@ export const REQUIREMENT_FIELDS: RequirementFieldDefinition[] = [
   field(METRIC, 'unit', '单位', ['单位'], 'other', true),
   field(METRIC, 'precision', '精度', ['精度/格式', '精度', '格式'], 'other', true),
   field(METRIC, 'owner', '负责人', ['负责人'], 'other', true),
+  field(METRIC, 'assetId', '资产 ID', ['资产/提议 ID', '资产/提议ID', '资产 ID', '资产ID', 'assetId'], 'other'),
+  field(METRIC, 'proposedId', 'proposedId', ['proposedId', '提议 ID', '提议ID'], 'other'),
+  field(METRIC, 'status', '状态', ['状态', '条目状态', '处理状态'], 'other'),
+  field(METRIC, 'sourceAssetId', '来源资产 ID', ['来源资产 ID', '来源资产ID', 'sourceAssetId', 'sourceAssetIds'], 'other'),
+  field(METRIC, 'refresh', '更新频率', ['更新频率', '刷新频率', 'refresh'], 'other'),
+  field(METRIC, 'additivity', '可加性', ['可加性', '加法性', 'additivity'], 'other'),
 
   // 第 6 章：目标是规则作用对象；来源表与目标表必须分开。
   field(CLEANING, 'code', '规则编码', ['清洗规则编码', '规则编码', '编码'], 'code', true),
@@ -64,6 +70,15 @@ export const REQUIREMENT_FIELDS: RequirementFieldDefinition[] = [
   field(CLEANING, 'version', '生效版本', ['生效版本', '规则版本', '版本'], 'other', true),
   field(CLEANING, 'rulesetCode', 'rulesetCode', ['rulesetCode', '规则集编码', '规则集'], 'other'),
   field(CLEANING, 'cleaningVersion', 'cleaningVersion', ['cleaningVersion', '清洗版本'], 'other'),
+  field(CLEANING, 'assetId', '资产 ID', ['资产/提议 ID', '资产/提议ID', '资产 ID', '资产ID', 'assetId'], 'other'),
+  field(CLEANING, 'proposedId', 'proposedId', ['proposedId', '提议 ID', '提议ID'], 'other'),
+  field(CLEANING, 'status', '状态', ['状态', '条目状态', '处理状态'], 'other'),
+  field(CLEANING, 'targetLevel', '目标层级', ['目标层级', '目标级别', 'targetLevel'], 'other'),
+  field(CLEANING, 'params', 'params', ['参数', 'params'], 'other'),
+  field(CLEANING, 'scope', '范围', ['范围', '作用范围', 'scope'], 'other'),
+  field(CLEANING, 'idempotency', '幂等性', ['幂等性', '幂等', 'idempotency'], 'other'),
+  field(CLEANING, 'materialization', '物化方式', ['物化方式', '物化', 'materialization'], 'other'),
+  field(CLEANING, 'targetAssetId', '目标资产 ID', ['目标资产 ID', '目标资产ID', 'targetAssetId', 'targetAssetIds'], 'other'),
 
   // 第 7 章：核心字段必填，处理方式/负责人保留建议项语义。
   field(QUALITY, 'code', '规则编码', ['质检规则编码', '质量规则编码', '规则编码', '编码'], 'code', true),
@@ -74,6 +89,13 @@ export const REQUIREMENT_FIELDS: RequirementFieldDefinition[] = [
   field(QUALITY, 'expression', '规则表达式', ['规则表达式', '检查规则', '表达式'], 'expression', true),
   field(QUALITY, 'handling', '处理方式', ['处理方式', '处置方式'], 'other'),
   field(QUALITY, 'owner', '负责人', ['负责人'], 'other'),
+  field(QUALITY, 'assetId', '资产 ID', ['资产/提议 ID', '资产/提议ID', '资产 ID', '资产ID', 'assetId'], 'other'),
+  field(QUALITY, 'proposedId', 'proposedId', ['proposedId', '提议 ID', '提议ID'], 'other'),
+  field(QUALITY, 'status', '状态', ['状态', '条目状态', '处理状态'], 'other'),
+  field(QUALITY, 'trigger', '触发方式', ['触发方式', 'trigger'], 'other'),
+  field(QUALITY, 'targetKind', '目标类型', ['目标类型', 'targetKind'], 'other'),
+  field(QUALITY, 'targetAssetId', '目标资产 ID', ['目标资产 ID', '目标资产ID', 'targetAssetId', 'targetAssetIds'], 'other'),
+  field(QUALITY, 'threshold', '阈值', ['阈值'], 'other'),
 
   // 第 8 章：设计项没有强制设计编码；目标表/名称/字段映射是自然键来源。
   field(DESIGN, 'code', '设计编码', ['设计编码', '实体编码', '模型编码', '编码'], 'code'),

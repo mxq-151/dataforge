@@ -2,8 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { createHash } from "node:crypto"
-import { createDispatchService } from "../docs-agent/lib/dispatch"
+import { createDispatchService } from "../../shared/dsh-runtime/dispatch"
 import { codeGuard } from "../code-agent/state"
 import { replaceStageState } from "../../shared/tools/state-guard"
 import {
@@ -12,10 +11,11 @@ import {
 } from "../../shared/lib/dsh-run-store"
 import { resetAgentkitStoreForTest } from "../../shared/lib/agentkit-store"
 import { resetSubagentContextForTest } from "../../shared/lib/subagent-context"
+import { writeModelForDocument } from "./support/requirement-model-fixture"
 
 const sessionId = `dispatch-generation-${Date.now()}`
 const now = new Date().toISOString()
-const docPath = "docs/sales/requirements.md"
+const docPath = "docs/sales/sales_开发需求.md"
 const codePath = "sqls/dwd/dwd_orders.sql"
 const document = [
   "## 5. 指标定义",
@@ -40,6 +40,7 @@ let workspace: string
 let prompts: Array<Record<string, unknown>>
 let turnId: string
 let planHash: string
+let docHash: string
 
 function parentBinding() {
   return {
@@ -59,7 +60,6 @@ function parentBinding() {
 }
 
 function facts() {
-  const docHash = createHash("sha256").update(document).digest("hex")
   return {
     docPath,
     docHash,
@@ -92,8 +92,8 @@ beforeEach(() => {
   workspace = fs.mkdtempSync(path.join(os.tmpdir(), "dispatch-generation-"))
   process.env.DATAFORGE_HOME = workspace
   process.env.DATAFORGE_DSH_BRIDGE_TOKEN = "bridge-token"
-  fs.mkdirSync(path.dirname(path.join(workspace, docPath)), { recursive: true })
-  fs.writeFileSync(path.join(workspace, docPath), document)
+  const written = writeModelForDocument(workspace, docPath, document)
+  docHash = written.docHash
   turnId = "turn-1"
   planHash = "plan-a"
   resetAgentkitStoreForTest()

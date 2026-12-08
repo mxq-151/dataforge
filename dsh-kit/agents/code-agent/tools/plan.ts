@@ -26,18 +26,18 @@ import {
   stringArrayFrom,
   tableViolations,
 } from "../lib/whitelist"
-import { getDocMetrics, getMetricChanges } from "../lib/doc-metrics"
 import {
   declaredDesignTables,
+  metricChangesFromLedger,
   plannedScopeHash,
-  readDocLedger,
+  readVerifiedDocLedger,
   workspaceScopeHash,
 } from "../lib/doc-ledger"
 import {
   validateRequirementCoverage,
   type RequirementCoverage,
 } from "../lib/requirement-coverage"
-import { isAllowedPlanPath } from "../lib/code-structure"
+import { isAllowedPlanPath } from "../../../shared/code-artifact/code-structure"
 import { isProcessingMode, processingModeFileIssues, recommendSparkStyle, type ProcessingMode } from "../lib/processing-mode"
 
 export const planTool: ToolDefinition<
@@ -102,9 +102,6 @@ export const planTool: ToolDefinition<
         missing: ["docHash"],
       })
     }
-    const metricChanges =
-      getMetricChanges(ctx.sessionId) ??
-      (ctx.guardFacts?.metricChanges as ReturnType<typeof getMetricChanges>)
     const docPath = typeof ctx.guardFacts?.docPath === "string"
       ? ctx.guardFacts.docPath
       : typeof (ctx.input as { docPath?: unknown } | undefined)?.docPath === "string"
@@ -115,7 +112,25 @@ export const planTool: ToolDefinition<
         missing: ["docPath"],
       })
     }
-    const ledger = readDocLedger(ctx.workspace, docPath, docHash, { metricChanges })
+    const verified = readVerifiedDocLedger(ctx.workspace, docPath, docHash, {
+      designModelPath: typeof ctx.guardFacts?.designModelPath === "string"
+        ? ctx.guardFacts.designModelPath
+        : undefined,
+      designModelHash: typeof ctx.guardFacts?.designModelHash === "string"
+        ? ctx.guardFacts.designModelHash
+        : undefined,
+    })
+    if (!verified.ledger) {
+      return toolFail(verified.code ?? "E_REQUIREMENT_MODEL_INVALID", verified.message ?? "需求模型校验失败，禁止建立编码计划", {
+        issues: verified.issues,
+        modelPath: verified.modelPath,
+        docPath,
+        repair: "请回到 docs-agent 修复/重建结构化需求模型并重新审查后执行 code-load-doc。",
+      })
+    }
+    const ledger = verified.ledger
+    // 始终从当前已验证模型/上一正式模型重算，不信任可能跨 run 残留的缓存或 facts。
+    const metricChanges = metricChangesFromLedger(ledger)
     // 设计表只能来自第 8 章/落盘设计模型，或上游可信 expectedTables；
     // 模型显式 designTables 与文档不一致时直接拒绝夹带，不做合并。
     const expectedTables = [
@@ -182,8 +197,10 @@ export const planTool: ToolDefinition<
       }
     }
 
-    // 指标对齐：plan.metrics ⊆ 文档第 5 章指标编码（code-load-doc 提取缓存）。
-    const docMetrics = getDocMetrics(ctx.sessionId)
+    // 指标对齐：plan.metrics ⊆ 当前模型第 5 章指标编码（排除 removed）。
+    const docMetrics = new Set(ledger.requirements
+      .filter((item) => item.type === "metric" && item.changeStatus !== "removed")
+      .map((item) => item.id.toUpperCase()))
     if (docMetrics && docMetrics.size > 0) {
       const unknownMetrics = [...new Set(metrics.map((item) => item.toUpperCase()))].filter(
         (code) => !docMetrics.has(code),

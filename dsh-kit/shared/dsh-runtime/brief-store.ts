@@ -9,10 +9,10 @@
 import {
   queryBriefs,
   saveSessionBrief,
-} from "../../../shared/lib/session-brief"
+} from "../lib/session-brief"
 import { getSessionQuery, loadDshSessionApi, loadedDshSessionApi } from "./session-query"
 import { rootBindingFor } from "./runtime-context"
-import { buildRunIdentity } from "../../../shared/lib/run-identity"
+import { buildRunIdentity } from "../lib/run-identity"
 
 const RECORD_TYPE = "plugin:dataforge/brief"
 const MAX_SESSIONS = 200

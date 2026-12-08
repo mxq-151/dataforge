@@ -125,6 +125,8 @@ export function recordDocVersion(input: {
   content: string
   kind?: "checkpoint" | "delivered"
   runId?: string
+  /** 与 Markdown 同版本保存的结构化需求模型；序列化为 vN.json。 */
+  requirementModel?: unknown
 }): DocContentVersion {
   const dir = historyDir(input.workspace, input.docPath)
   const meta = readMeta(dir) ?? { docPath: input.docPath, workspace: path.resolve(input.workspace), versions: [] }
@@ -132,6 +134,10 @@ export function recordDocVersion(input: {
   const latest = meta.versions[meta.versions.length - 1]
   const kind = input.kind ?? "checkpoint"
   const deliveredAt = kind === "delivered" ? new Date().toISOString() : undefined
+  if (input.requirementModel !== undefined) {
+    const versionForModel = latest?.hash === hash ? latest.version : (latest?.version ?? 0) + 1
+    writeAtomic(path.join(dir, `v${versionForModel}.json`), `${JSON.stringify(input.requirementModel, null, 2)}\n`)
+  }
   if (latest && latest.hash === hash) {
     if (kind === "delivered" && latest.kind !== "delivered") {
       latest.kind = "delivered"
@@ -380,6 +386,7 @@ export function summarizeAgainstHistory(input: {
   /** delivered=true 时，changes 相对上次正式交付，并把当前稿标记为交付。 */
   delivered?: boolean
   runId?: string
+  requirementModel?: unknown
 }): { baseVersion: number | null; currentVersion: number | null; changes: DocChangeSummary } {
   const currentHash = hashOf(input.content)
   const previous = latestDistinctVersion({
@@ -395,6 +402,7 @@ export function summarizeAgainstHistory(input: {
         content: input.content,
         kind: input.delivered ? "delivered" : "checkpoint",
         ...(input.runId ? { runId: input.runId } : {}),
+        ...(input.requirementModel !== undefined ? { requirementModel: input.requirementModel } : {}),
       })
     : null
   const changes = diffDocuments(previous?.content ?? "", input.content, { docPath: input.docPath })

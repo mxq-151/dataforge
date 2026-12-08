@@ -11,17 +11,7 @@ import type { ToolDefinition } from "../../types"
 import { docsStageContract, loadServerContract, unavailableServerContract } from "../../../shared/lib/server-contract"
 import { publishVersionOf } from "../../../shared/lib/context"
 
-export const DOC_CHAPTERS = [
-  { no: 1, title: "文档信息" },
-  { no: 2, title: "业务背景与目标" },
-  { no: 3, title: "数据现状与数据探索" },
-  { no: 4, title: "业务域与主题划分" },
-  { no: 5, title: "指标定义" },
-  { no: 6, title: "数据清洗规则" },
-  { no: 7, title: "数据质检规则" },
-  { no: 8, title: "数据模型与数仓分层设计" },
-  { no: 9, title: "交付计划与验收标准" },
-] as const
+export { DOC_CHAPTERS } from "../../../../theia-ext/src/common/requirement-document/outline"
 
 export const buildOutlineTool: ToolDefinition<{ domain: string; businessName?: string }, Record<string, unknown>> = {
   name: "docs-build-outline",

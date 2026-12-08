@@ -102,6 +102,19 @@ export const runHarnessTool: ToolDefinition<
         { stdoutTail: tail(result.stdout), stderrTail: tail(result.stderr), durationMs: Date.now() - startedAt },
       )
     }
+    if (result.exitCode !== 0) {
+      return toolFail(
+        "E_HARNESS_EXIT",
+        `harness 非零退出（exit=${result.exitCode ?? "unknown"}），不能生成通过回执`,
+        {
+          exitCode: result.exitCode,
+          stdoutTail: tail(result.stdout),
+          stderrTail: tail(result.stderr),
+          planReportFound,
+          durationMs: Date.now() - startedAt,
+        },
+      )
+    }
     return toolOk({
       command,
       args: argList,

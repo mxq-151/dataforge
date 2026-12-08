@@ -28,11 +28,11 @@ import {
 } from "../code-agent/lib/ontology-evidence"
 import {
   extractDocMetricCodes,
-  getDocMetrics,
   resetDocMetricsForTest,
   setDocMetrics,
-} from "../code-agent/lib/doc-metrics"
+} from "./support/legacy-doc-metrics"
 import { readDocLedger } from "../code-agent/lib/doc-ledger"
+import { writeModelForDocument } from "./support/requirement-model-fixture"
 import { sha256 } from "../../shared/lib/util"
 
 const sessionId = `code-validate-${Date.now()}`
@@ -73,11 +73,11 @@ const PLAN_LEDGER_DOC = [
 async function executePlan(
   args: Parameters<typeof planTool.execute>[0],
   base: ReturnType<typeof ctx>,
+  document = PLAN_LEDGER_DOC,
 ): Promise<unknown> {
-  const docPath = "docs/test/plan-ledger.md"
-  fs.mkdirSync(path.join(base.workspace, path.dirname(docPath)), { recursive: true })
-  fs.writeFileSync(path.join(base.workspace, docPath), PLAN_LEDGER_DOC)
-  const docHash = `sha256:${sha256(PLAN_LEDGER_DOC)}`
+  const docPath = "docs/test/test_开发需求.md"
+  const written = writeModelForDocument(base.workspace, docPath, document)
+  const docHash = `sha256:${written.docHash}`
   const ready = {
     ...base,
     input: { ...(base.input as Record<string, unknown> | undefined), docPath },
@@ -164,6 +164,7 @@ describe("code-check SQL 表引用一致性", () => {
     await writeTool.execute({ files: [{ path: "sqls/dwd/t2.sql", content }] }, workspace)
     const result = await checkTool.execute({ files: [{ path: "sqls/dwd/t2.sql", content }] }, workspace)
     expect((result as { ok: boolean }).ok).toBe(true)
+    expect(result).toMatchObject({ verificationStatus: "not-required", testStatus: "no-tests" })
     expect((result as { issues: Array<{ code: string }> }).issues.some((issue) => issue.code.includes("TABLE_LEAK"))).toBe(false)
   })
 
@@ -193,7 +194,7 @@ describe("load-doc 重置白名单（按 run 隔离）", () => {
     const workspace = ctx()
     fs.mkdirSync(path.join(workspace.workspace, "docs/sales"), { recursive: true })
     const docPath = "docs/sales/sales_开发需求.md"
-    fs.writeFileSync(path.join(workspace.workspace, docPath), "# doc\n")
+    writeModelForDocument(workspace.workspace, docPath, "# doc\n")
     mergeWhitelist(sessionId, ["stale_table"], true)
     const result = await loadDocTool.execute({ docPath }, workspace)
     expect(result).toMatchObject({ domain: "sales" })
@@ -231,12 +232,34 @@ describe("指标对齐（文档第 5 章指标编码）", () => {
     const workspace = ctx()
     fs.mkdirSync(path.join(workspace.workspace, "docs/sales"), { recursive: true })
     const docPath = "docs/sales/sales_开发需求.md"
-    fs.writeFileSync(path.join(workspace.workspace, docPath), docWithMetrics())
+    const document = [
+      "## 5. 指标定义",
+      "| 指标编码 | 指标名称 | 计算口径 |",
+      "| --- | --- | --- |",
+      "| M001 | 指标1 | SUM(a) |",
+      "| M002 | 指标2 | SUM(b) |",
+      "| M003 | 指标3 | SUM(c) |",
+      "| M004 | 指标4 | SUM(d) |",
+      "## 6. 数据清洗规则",
+      "| 规则编码 | 规则名称 | 动作 |",
+      "| --- | --- | --- |",
+      "| C001 | 去重 | dedupe |",
+      "## 7. 数据质检规则",
+      "| 规则编码 | 规则名称 | 规则类型 |",
+      "| --- | --- | --- |",
+      "| Q001 | 非空 | not_null |",
+      "## 8. 数据模型与数仓分层设计",
+      "| 设计编码 | 目标表 | 分层 |",
+      "| --- | --- | --- |",
+      "| D001 | dwd_orders | dwd |",
+    ].join("\n")
+    writeModelForDocument(workspace.workspace, docPath, document)
     const loaded = await loadDocTool.execute({ docPath }, workspace)
     expect((loaded as { metricCodes: string[] }).metricCodes).toEqual(["M001", "M002", "M003", "M004"])
     const result = await executePlan(
       { tables: ["dwd_orders"], metrics: ["m001", "M003"], steps: ["建表"] },
       { ...workspace, input: { expectedTables: ["dwd_orders"] } },
+      document,
     )
     expect(result).toMatchObject({ metrics: ["m001", "M003"] })
   })
@@ -253,14 +276,17 @@ describe("指标对齐（文档第 5 章指标编码）", () => {
     expect(text).toContain("M999")
   })
 
-  it("文档没有指标编码时跳过指标对齐并警告", async () => {
-    const result = await executePlan(
-      { tables: ["dwd_orders"], metrics: ["M001"], steps: ["建表"] },
-      ctx(),
+  it("模型没有指标条目时按台账不完整阻断，不得当作空范围/零工作", async () => {
+    const withoutMetrics = PLAN_LEDGER_DOC.replace(
+      /\| M001 \| 销售额 \| SUM\(amount\) \|\n/,
+      "",
     )
-    expect(result).toMatchObject({ metrics: ["M001"] })
-    expect((result as { warnings: string[] }).warnings.join("\n")).toContain("跳过指标对齐")
-    expect(getDocMetrics(sessionId)).toBeUndefined()
+    const result = await executePlan(
+      { tables: ["dwd_orders"], metrics: [], steps: ["建表"] },
+      ctx(),
+      withoutMetrics,
+    )
+    expect(String(result)).toContain("E_LEDGER_INCOMPLETE")
   })
 })
 
@@ -396,6 +422,16 @@ describe("执行计划校验（code-run-harness + code-plan-validate）", () => 
     expect(String(result)).toContain("E_HARNESS_TIMEOUT")
   })
 
+  it("code-run-harness：非零退出返回 E_HARNESS_EXIT，不能形成成功事实", async () => {
+    const result = await runHarnessTool.execute(
+      { command: "python3", args: ["-c", "import sys; print('bad plan'); sys.exit(7)"] },
+      ctx(),
+    )
+    expect(typeof result).toBe("string")
+    expect(String(result)).toContain("E_HARNESS_EXIT")
+    expect(String(result)).toContain("\"exitCode\":7")
+  })
+
   it("code-run-harness：白名单命令正常执行并返回退出码与输出尾部", async () => {
     const result = JSON.parse(
       String(await runHarnessTool.execute({ command: "python3", args: ["-c", "print('plan-report-ok')"] }, ctx())),
@@ -405,7 +441,15 @@ describe("执行计划校验（code-run-harness + code-plan-validate）", () => 
   })
 
   it("parsePlanReport：合法报告解析、形状错误给出可修复信息", () => {
-    expect(parsePlanReport(PLAN_REPORT).ok).toBe(true)
+    const parsedPlan = parsePlanReport(PLAN_REPORT)
+    expect(parsedPlan.ok).toBe(true)
+    if (!parsedPlan.ok) throw new Error("valid plan report did not parse")
+    const analysisError = validatePlanReport(
+      { ...parsedPlan.report, analysisError: "AnalysisException: cannot resolve column" },
+      { tables: new Set(["orders", "order_item", "dwd_orders"]), strict: true, evidence: null },
+    )
+    expect(analysisError.ok).toBe(false)
+    expect(analysisError.issues.some(issue => issue.code === "E_PLAN_ANALYSIS")).toBe(true)
     const broken = parsePlanReport("{ tables: }")
     expect(broken.ok).toBe(false)
     expect((broken as { message: string }).message).toContain("JSON")
@@ -641,7 +685,7 @@ describe("目录结构与代码头规范", () => {
   })
 
   it("parseCodeHeader：多 @ 字段同行混合解析", async () => {
-    const { parseCodeHeader } = await import("../code-agent/lib/code-structure")
+    const { parseCodeHeader } = await import("../../shared/code-artifact/code-structure")
     const header = parseCodeHeader([
       "-- @datasource: sales.orders, sales.customers  @engine: flink  @params: dt=业务日期",
     ].join("\n"))

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { apiHost, authToken, hasApiAccess, httpRequestScope, requestJson } from "../../shared/lib/http"
 import { BackendContext, sanitizeForLlm } from "../../shared/lib/backend"
-import { canonicalToolValue } from "../docs-agent/lib/tool-output"
+import { canonicalToolValue } from "../../shared/dsh-runtime/tool-output"
 import { PUBLISH_VERSION_UNAVAILABLE_MESSAGE, publishVersionUnavailableResult } from "../../shared/lib/ontology"
 
 const originalHost = process.env.DATAFORGE_API_HOST

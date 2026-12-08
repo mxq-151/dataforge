@@ -1,11 +1,12 @@
 /**
  * Theia 与 DSH 共用的需求记录提交流程。
  *
- * 固定顺序：解析 → open → saveDraft → 本地语义门禁 → validation →
+ * 固定顺序：模型映射/本地语义门禁 → open → saveDraft → validation →
  * removal-impact → publish（幂等上线版本跳过）→ proposals/submit。
  * 任一结构错误、校验失败、删除影响或版本冲突都停止后续自动写入。
  */
-import { parseRequirementDocumentItems } from './requirement-document-records';
+import { mapRequirementModelRecords } from './requirement-model-records';
+import type { RequirementModel } from '../requirement-model/types';
 import { reconcileRequirementMainItems } from './requirement-record-reconcile';
 import type {
   RemovalImpact,
@@ -28,6 +29,8 @@ export interface RequirementRecordSubmissionResult {
   validation?: RequirementValidation;
   proposalCount?: number;
   warnings?: string[];
+  issues?: unknown[];
+  code?: string;
   message: string;
   needsAttention?: boolean;
 }
@@ -50,40 +53,33 @@ const errorText = (error: unknown): string => (error instanceof Error ? error.me
 export async function submitRequirementRecordWorkflow(input: {
   filePath: string;
   document: string;
+  /** 调用方必须先验证模型与当前正文绑定；workflow 不提供 Markdown 隐式回退。 */
+  requirementModel: RequirementModel;
   gateway: RequirementRecordGateway;
   onProgress?: (progress: RequirementSubmissionProgress) => void;
   isConflict?: (error: unknown) => boolean;
 }): Promise<RequirementRecordSubmissionResult> {
-  const { filePath, document, gateway, onProgress, isConflict } = input;
-  const parsed = parseRequirementDocumentItems(document);
-  const parseErrors = parsed.issues.filter(issue => issue.code === 'unparseable');
-  if (parseErrors.length > 0) {
+  const { filePath, document, gateway, onProgress, isConflict, requirementModel } = input;
+  if (!requirementModel) {
     return {
       ok: false,
+      code: 'E_REQUIREMENT_MODEL_REQUIRED',
       filePath,
-      warnings: parsed.warnings,
-      message: parseErrors.slice(0, 6).map(issue => issue.message).join('；'),
-      needsAttention: true
-    };
-  }
-
-  const totalParsed = parsed.indicators.length + parsed.cleaningRules.length + parsed.qualityRules.length;
-  if (totalParsed === 0) {
-    return {
-      ok: false,
-      filePath,
+      warnings: [],
       needsAttention: true,
-      message: '未从当前 Markdown 解析到任何指标/清洗/质检条目；已停止自动保存和上线，避免把空数组误当作明确清空。若确实要清空，请在需求中心核对后手动保存。'
+      message: '缺少已验证的结构化需求模型；不会从 Markdown 隐式解析后提交。请使用 docs-agent 重建并重新定稿。',
+      issues: [],
     };
   }
-
+  const parsed = mapRequirementModelRecords(requirementModel);
   if (parsed.issues.length > 0) {
     return {
       ok: false,
       filePath,
       warnings: parsed.warnings,
       needsAttention: true,
-      message: `${parsed.issues.slice(0, 6).map(issue => issue.message).join('；')} 尚未保存或上线；请修正文档后重新提交。`
+      message: `${parsed.issues.slice(0, 6).map(issue => issue.message).join('；')} 尚未保存或上线。`,
+      issues: parsed.issues,
     };
   }
 
@@ -97,9 +93,8 @@ export async function submitRequirementRecordWorkflow(input: {
       indicators: parsed.indicators,
       cleaningRules: parsed.cleaningRules,
       qualityRules: parsed.qualityRules,
-      // open 不覆盖已有记录；首次创建时后两类尚未提取，null 表示未提取而非清空。
-      acceptanceItems: null,
-      deliveryObjects: null
+      acceptanceItems: parsed.acceptanceItems?.length ? parsed.acceptanceItems : null,
+      deliveryObjects: parsed.deliveryObjects?.length ? parsed.deliveryObjects : null
     });
     record = opened.record;
     const reconciled = reconcileRequirementMainItems(parsed, record);
@@ -120,9 +115,9 @@ export async function submitRequirementRecordWorkflow(input: {
       indicators: reconciled.indicators,
       cleaningRules: reconciled.cleaningRules,
       qualityRules: reconciled.qualityRules,
-      // 当前流程只编辑前三类；验收/交付对象沿用已打开记录，不能用 null 覆盖。
-      acceptanceItems: record.acceptanceItems ?? null,
-      deliveryObjects: record.deliveryObjects ?? null
+      // 模型显式提供条目时更新；未提供时沿用已打开记录，不能用 null/[] 误清空。
+      acceptanceItems: parsed.acceptanceItems?.length ? parsed.acceptanceItems : record.acceptanceItems ?? null,
+      deliveryObjects: parsed.deliveryObjects?.length ? parsed.deliveryObjects : record.deliveryObjects ?? null
     };
 
     onProgress?.({ stage: 'saving', message: '正在保存需求正文与条目…' });

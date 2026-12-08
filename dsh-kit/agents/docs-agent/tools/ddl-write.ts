@@ -16,7 +16,7 @@ import { successObjectSchema, ToolFileSchema } from "../../../shared/lib/tool-ou
 import type { ToolContext, ToolDefinition } from "../../types"
 import { readTextFile, writeTextFile } from "../../../shared/lib/util"
 import { toolFail } from "../../../shared/lib/http"
-import { codeHeaderIssues, resolveDdlPath } from "../../code-agent/lib/code-structure"
+import { codeHeaderIssues, resolveDdlPath } from "../../../shared/code-artifact/code-structure"
 import { assertDocumentPath } from "./write"
 import { validateDocument } from "./validate"
 

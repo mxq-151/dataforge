@@ -8,7 +8,6 @@ import { z } from "zod"
 import type { AgentDefinition, ToolDefinition } from "../types"
 import type { LegacyToolDefinition } from "../../shared/legacy-tool"
 import { toolOk } from "../../shared/lib/http"
-import { statesOfGuard } from "../../shared/tools/state-guard"
 import { docsGuard } from "./state"
 import { discoverContextTool } from "./tools/discover-context"
 import { buildOutlineTool, DOC_CHAPTERS } from "./tools/build-outline"
@@ -20,6 +19,7 @@ import { ddlWriteTool } from "./tools/ddl-write"
 import { ontologyInferTool } from "./tools/ontology-infer"
 import { ontologyRelationsTool } from "./tools/ontology-relations"
 import { designValidateTool } from "./tools/design-validate"
+import { requirementModelTool } from "./tools/requirement-model"
 
 export { DOC_CHAPTERS, validateDocument }
 
@@ -29,6 +29,7 @@ const tools: ToolDefinition[] = [
   ontologyInferTool,
   ontologyRelationsTool,
   designValidateTool,
+  requirementModelTool,
   writeTool,
   readTool,
   validateTool,
@@ -43,6 +44,8 @@ export const docsFinalize: LegacyToolDefinition = {
   args: {
     artifactPath: z.string().describe("最终文档相对路径，必须与 data-designer 更新后的文件一致"),
     docHash: z.string().describe("最终文档 sha256"),
+    requirementModelPath: z.string().optional().describe("系统绑定的需求模型路径"),
+    requirementModelHash: z.string().optional().describe("系统绑定的需求模型 hash"),
     domain: z.string(),
     chapterCount: z.number().int().min(9),
     metricCount: z.number().int(),
@@ -66,26 +69,22 @@ export const docsFinalize: LegacyToolDefinition = {
     warnings: z.array(z.string()).default([]),
     // 以下数组用于服务端词表校验（单位/刷新/粒度/清洗动作/质检类型），
     // 枚举不在客户端硬编码，由 DSH finalize 用 schema-releases/latest 校验。
-    metrics: z
-      .array(
-        z.object({
-          code: z.string(),
-          unit: z.string().optional(),
-          refresh: z.string().optional(),
-          grain: z.string().optional(),
-        }),
-      )
-      .default([]),
-    cleaningRules: z
-      .array(
-        z.object({
-          code: z.string(),
-          action: z.string().optional(),
-          targetLevel: z.string().optional(),
-        }),
-      )
-      .default([]),
-    qaRules: z.array(z.object({ type: z.string() })).default([]),
+    metrics: z.array(
+      z.object({
+        code: z.string(),
+        unit: z.string().optional(),
+        refresh: z.string().optional(),
+        grain: z.string().optional(),
+      }),
+    ),
+    cleaningRules: z.array(
+      z.object({
+        code: z.string(),
+        action: z.string().optional(),
+        targetLevel: z.string().optional(),
+      }),
+    ),
+    qaRules: z.array(z.object({ code: z.string(), type: z.string().optional() })),
   },
   execute: async (input) => toolOk(input as Record<string, unknown>),
 }
@@ -97,7 +96,7 @@ export const agentPrompt = [
   "",
   "# 强制流程",
   "1. intake/writing：docs-dispatch({ agentId:'req-writer', instruction })。",
-  "   req-writer 会读取发布版上下文、取固定 9 章大纲并写入文档，返回 artifactPath/docHash/domain。",
+  "   req-writer 会读取发布版上下文、取固定 9 章大纲，通过 docs-requirement-model 结构化提交条目并投影文档，返回 artifactPath/docHash/domain/modelPath。",
   "2. req-review：docs-dispatch({ agentId:'req-reviewer', instruction })。",
   "   passed=true → designing；passed=false → 回 writing，把 issues 原样交给 req-writer 修复后重新审查。",
   "   修复后第二次审查仍失败 → blocked，不允许继续。",
@@ -143,41 +142,18 @@ export const agentPrompt = [
   "- 第 8 章完成后，第 1 章「本轮范围」不得再写“第 8 章仅占位”；必须与第 8 章实际完成度一致。",
   "- 第 8 章与 DDL 注释中的指标编码必须逐字引用第 5 章指标表，不得自造或改写编码。",
   "- 没有清洗规则的文档不得通过审查。",
-  "- finalize 时同时提交 metrics（code/unit/refresh/grain）、cleaningRules（code/action/targetLevel）、qaRules（type）摘要，供服务端词表校验；枚举以服务端返回的 vocabulary 为准。",
+  "- 第 5/6/7/9 章条目由 docs-requirement-model 结构化维护，禁止手写 Markdown 表格或用 docs-write 改托管章节；模型与当前文档 hash/投影不一致时不能定稿。",
+  "- 第 5/6/7 章每条记录还必须有「资产/提议 ID」或独立 proposedId 与「状态=拟新增/已存在」：新指标用 metric:、新清洗规则用 cleaning:、新质检规则用 quality:，ID 末段与稳定编码一致；已审批条目沿用正式 assetId，禁止编造他人资产。",
+  "- 清洗规则必须提供可执行的 action、来源表/目标表、目标层级、rulesetCode、cleaningVersion=v1 和该 action 必需的 params JSON；filter-rows 的 targetLevel=row，dedupe 为 row/table。质检规则必须提供可映射的 ruleType、处理方式（如阻断/reject、告警/mark-and-keep）与 trigger（on-load/periodic）。",
+  "- finalize 时必须提交覆盖当前文档全部条目的 metrics（code/unit/refresh/grain）、cleaningRules（code/action/targetLevel）、qaRules（code/type）摘要；空数组、部分摘要或未知编码会被拒绝。系统会从文档重建权威摘要并执行记录映射与词表预检。",
   "",
   "最终必须调用 docs-finalize；不要在文本里输出另一份结果。",
 ].join("\n")
 
-const inputSchema = z.object({
-  businessName: z.string().optional(),
-  requestText: z.string().min(1),
-  domain: z.string().optional(),
-})
-
-const outputSchema = z.object({
-  artifactPath: z.string(),
-  docHash: z.string(),
-  domain: z.string(),
-  chapterCount: z.number().int().min(9),
-  metricCount: z.number().int().min(0),
-  cleaningRuleCount: z.number().int().min(1),
-  qaRuleCount: z.number().int().min(0),
-  validated: z.boolean().optional().describe("系统在 finalize 重算文档与证据后生成；模型无需提交"),
-  designEvidence: z.unknown().optional(),
-  reviewEvidence: z.unknown().optional(),
-  changes: z.unknown().optional(),
-  warnings: z.array(z.string()).default([]),
-})
-
-export const docsAgent: AgentDefinition<z.infer<typeof inputSchema>, z.infer<typeof outputSchema>> = {
+export const docsAgent: AgentDefinition = {
   id: "docs-agent",
   name: "开发需求/数仓设计文档",
   description: "编排需求编写、需求审查、数据设计与设计审查四个子 agent，生成并校验 9 章开发需求与数仓设计文档。",
-  inputSchema,
-  outputSchema,
-  initialState: docsGuard.initial,
-  states: statesOfGuard(docsGuard),
   tools,
   systemPrompt: () => agentPrompt,
-  buildUserMessage: (input) => JSON.stringify({ businessName: input.businessName, requestText: input.requestText, domain: input.domain }),
 }

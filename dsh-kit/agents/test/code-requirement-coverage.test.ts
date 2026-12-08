@@ -3,7 +3,8 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { parseDocLedger, workspaceScopeHash } from "../code-agent/lib/doc-ledger"
+import { workspaceScopeHash } from "../code-agent/lib/doc-ledger"
+import { ledgerFromLegacyMarkdown } from "./support/requirement-model-fixture"
 import {
   executableCodeMask,
   requirementAnchorPresent,
@@ -48,7 +49,7 @@ afterEach(() => fs.rmSync(workspace, { recursive: true, force: true }))
 function ledger() {
   // 单元测试没有上一版文档；显式禁用历史扫描，避免共享 DATAFORGE_HOME 中
   // 同路径的其他测试快照影响 changeStatus。
-  return parseDocLedger(document, docHash, { previousContent: null })
+  return ledgerFromLegacyMarkdown(document, docHash, { previousContent: null })
 }
 
 function hashes() {

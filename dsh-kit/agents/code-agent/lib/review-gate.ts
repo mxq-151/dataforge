@@ -13,6 +13,7 @@ export interface ReviewReceipt {
   scopeHash: string
   status: "completed" | "failed"
   verdict?: "passed" | "failed" | "partial"
+  unavailable?: boolean
   issues: Array<Record<string, unknown>>
   checkedHashes?: Record<string, string>
   completedAt: string
@@ -61,7 +62,7 @@ export function aggregateCodeReview(plan: ReviewPlan, receipts: ReviewReceipt[],
     }
   }
   const issues = current.flatMap((receipt) => receipt.issues ?? [])
-  const failed = current.some((receipt) => receipt.verdict === "failed" || receipt.status === "failed") || issues.some((issue) => issue.severity === "error")
+  const failed = current.some((receipt) => receipt.verdict === "failed" || receipt.verdict === "partial" || receipt.unavailable === true || receipt.status === "failed") || issues.some((issue) => issue.severity === "error")
   if (!failed) {
     return { passed: true, complete: true, issues: [], ownerStage: null, missingChecks: [], staleReceipts, verdictHash: currentScopeHash }
   }
@@ -93,6 +94,9 @@ export function receiptFromResult(input: {
   const issues = Array.isArray(input.result.issues)
     ? (input.result.issues as Array<Record<string, unknown>>)
     : []
+  // unavailable 只是未执行，不得作为“检查通过”计入聚合；warning 本身不是 error。
+  const unavailable = input.result.verificationStatus === "unavailable" ||
+    issues.some((issue) => issue.status === "unavailable" && issue.severity === "error")
   const explicitPassed = input.result.passed
   const ok = input.result.ok !== false
   return {
@@ -100,7 +104,10 @@ export function receiptFromResult(input: {
     generation: input.generation,
     scopeHash: input.scopeHash,
     status: input.executed === false ? "failed" : "completed",
-    verdict: input.executed === false ? "failed" : explicitPassed === true || ok ? "passed" : "failed",
+    verdict: input.executed === false
+      ? "failed"
+      : unavailable ? "partial" : explicitPassed === true || ok ? "passed" : "failed",
+    unavailable,
     issues,
     checkedHashes: input.result.checkedHashes as Record<string, string> | undefined,
     completedAt: input.completedAt ?? new Date().toISOString(),
@@ -122,7 +129,12 @@ export function emptyReviewPlan(overrides: Partial<ReviewPlan> = {}): ReviewPlan
     ownerByIssueCode: {
       E_PLAN_REPORT_MISSING: "app-design",
       E_PLAN_REPORT_INVALID: "app-design",
+      E_PLAN_ANALYSIS: "app-design",
+      E_PYTHON_SYNTAX: "app-design",
+      E_JVM_COMPILE: "app-design",
       E_HARNESS: "app-design",
+      E_HARNESS_EXIT: "app-design",
+      E_HARNESS_TIMEOUT: "app-design",
       E_DOC_REQUIREMENT_MISSING: "intake",
     },
     ...overrides,

@@ -1,13 +1,13 @@
 // @ts-nocheck
 /** pre-step 状态快照、步数上限与 turn-stopping 收口。 */
 import { randomUUID } from "node:crypto"
-import { allowedToolNames, loadStateRecord } from "../../../shared/tools/state-guard"
-import { contextManagerFor, getDshAgentSpec } from "../../../shared/dsh-agent-spec"
-import { renderContextBundle } from "../../../shared/context-bundle"
-import { updateDshBindingCounters } from "../../../shared/lib/dsh-run-store"
-import { saveDshRunOutcome } from "../../../shared/lib/dsh-run-store"
+import { allowedToolNames, loadStateRecord } from "../tools/state-guard"
+import { contextManagerFor, getDshAgentSpec } from "../dsh-agent-spec"
+import { renderContextBundle } from "../context-bundle"
+import { updateDshBindingCounters } from "../lib/dsh-run-store"
+import { saveDshRunOutcome } from "../lib/dsh-run-store"
 import { putRunOutcome } from "./bridge-client"
-import { sanitizeForLlm } from "../../../shared/lib/backend"
+import { sanitizeForLlm } from "../lib/backend"
 
 const MAX_STEPS = 30
 const MAX_STEERS = 3

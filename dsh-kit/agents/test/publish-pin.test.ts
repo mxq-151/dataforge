@@ -4,7 +4,7 @@ import {
   clearPublishVersionCacheForTest,
   ensurePinnedPublishVersion,
   markRootInitializedForTest,
-} from "../docs-agent/lib/runtime-context"
+} from "../../shared/dsh-runtime/runtime-context"
 import { BackendContext } from "../../shared/lib/backend"
 import { saveDshBinding, getDshBinding } from "../../shared/lib/dsh-run-store"
 import { PUBLISH_VERSION_UNAVAILABLE_MESSAGE } from "../../shared/lib/ontology"

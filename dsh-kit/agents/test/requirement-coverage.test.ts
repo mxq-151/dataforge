@@ -3,7 +3,8 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
-import { parseDocLedger, readDocLedger, workspaceScopeHash } from "../code-agent/lib/doc-ledger"
+import { readDocLedger, workspaceScopeHash } from "../code-agent/lib/doc-ledger"
+import { writeModelForDocument, attachModelToHistoryVersion, modelFromMarkdown, modelWithHashes, ledgerFromLegacyMarkdown } from "./support/requirement-model-fixture"
 import {
   requirementAnchorPresent,
   scanRequirementCoverage,
@@ -74,11 +75,10 @@ function document(options: { metrics?: string[]; includeChapters?: number[] } = 
   return chapters.join("\n\n")
 }
 
-function writeDoc(workspace: string, content = document()): { docPath: string; docHash: string } {
-  const docPath = "docs/sales/requirements.md"
-  fs.mkdirSync(path.join(workspace, path.dirname(docPath)), { recursive: true })
-  fs.writeFileSync(path.join(workspace, docPath), content)
-  return { docPath, docHash: `sha256:${sha256(content)}` }
+function writeDoc(workspace: string, content = document()): { docPath: string; docHash: string; model: ReturnType<typeof writeModelForDocument>["model"] } {
+  const docPath = "docs/sales/sales_开发需求.md"
+  const written = writeModelForDocument(workspace, docPath, content)
+  return { docPath, docHash: written.docHash, model: written.model }
 }
 
 function planContext(workspace: string, docHash: string, docPath: string) {
@@ -100,14 +100,14 @@ function mapping(ids: string[], file = "sqls/dwd/dwd_orders.sql") {
 }
 
 describe("第 5～8 章台账", () => {
-  it("保留真实表头字段、来源位置、内容 hash 和不依赖行序的设计稳定 ID", () => {
-    const ledger = parseDocLedger(document(), "h")
+  it("保留模型规范字段、来源位置、内容 hash 和不依赖行序的设计稳定 ID", () => {
+    const ledger = ledgerFromLegacyMarkdown(document(), "h")
     expect(ledger.complete).toBe(true)
     expect(ledger.counts).toMatchObject({ metric: 2, cleaning: 1, quality: 1, design: 2 })
     const metric = ledger.requirements.find((item) => item.id === "M001")!
-    expect(metric.fields["计算口径"]).toBe("SUM(amount)")
-    expect(metric.fields.caliber).toBeUndefined()
-    expect(metric.contentHash).toMatch(/^sha256:/)
+    expect(metric.fields.caliber).toBe("SUM(amount)")
+    expect(metric.fields["计算口径"]).toBeUndefined()
+    expect(metric.contentHash).toMatch(/^[a-f0-9]{64}$/)
     expect(metric.sourceLocation).toMatchObject({ chapter: 5, line: expect.any(Number) })
     const design = ledger.requirements.find((item) => item.table === "dwd_orders")!
     expect(design.id).toBe("design:dwd_orders")
@@ -118,24 +118,24 @@ describe("第 5～8 章台账", () => {
       /\| D001 \| dwd_orders[^\n]*\n\| D002 \| dws_sales_daily[^\n]*/,
       "| D002 | dws_sales_daily | dws | paid_amount | sales_amount | dt | dt |\n| D001 | dwd_orders | dwd | amount | paid_amount | order_id | dt |",
     )
-    expect(parseDocLedger(reordered, "h2").requirements.map((item) => item.id).sort()).toEqual(
+    expect(ledgerFromLegacyMarkdown(reordered, "h2").requirements.map((item) => item.id).sort()).toEqual(
       ledger.requirements.map((item) => item.id).sort(),
     )
   })
 
   it("缺章、空章、无编码行和解析异常均为 incomplete；历史比较产生 changed/unchanged", () => {
-    expect(parseDocLedger(document({ includeChapters: [5, 6, 7] }), "h").complete).toBe(false)
+    expect(ledgerFromLegacyMarkdown(document({ includeChapters: [5, 6, 7] }), "h").complete).toBe(false)
     const empty = document().replace(
       /\| C001 \| 订单去重[^\n]*/,
       "|  |  |  |  |  |  |  |  |",
     )
-    const emptyLedger = parseDocLedger(empty, "h")
+    const emptyLedger = ledgerFromLegacyMarkdown(empty, "h")
     expect(emptyLedger.complete).toBe(false)
     expect(emptyLedger.parseIssues.some((issue) => issue.chapter === 6)).toBe(true)
 
     const previous = document()
     const current = document({ metrics: ["M001", "M002"] }).replace("SUM(amount)", "SUM(paid_amount)")
-    const incremental = parseDocLedger(current, "current", { previousContent: previous })
+    const incremental = ledgerFromLegacyMarkdown(current, "current", { previousContent: previous })
     expect(incremental.requirements.find((item) => item.id === "M001")?.changeStatus).toBe("changed")
     expect(incremental.requirements.find((item) => item.id === "M002")?.changeStatus).toBe("unchanged")
     expect(incremental.changeCounts.metric).toMatchObject({ changed: 1, unchanged: 1 })
@@ -217,7 +217,7 @@ describe("finalize 实际代码锚点与 hash 回执", () => {
 
   function scan(workspace: string, content: string, coverage: ReturnType<typeof mapping>, previous?: string) {
     const doc = document()
-    const ledger = parseDocLedger(doc, "doc", { previousContent: previous })
+    const ledger = ledgerFromLegacyMarkdown(doc, "doc", { previousContent: previous })
     const file = "sqls/dwd/dwd_orders.sql"
     const hash = `sha256:${crypto.createHash("sha256").update(content).digest("hex")}`
     return scanRequirementCoverage({
@@ -241,7 +241,7 @@ describe("finalize 实际代码锚点与 hash 回执", () => {
     expect(fakeScan.ok).toBe(false)
     expect(fakeScan.uncovered.some((issue) => issue.code === "E_REQUIREMENT_ANCHOR_MISSING")).toBe(true)
     expect(requirementAnchorPresent(
-      parseDocLedger(document(), "h").requirements.find((item) => item.id === "M001")!,
+      ledgerFromLegacyMarkdown(document(), "h").requirements.find((item) => item.id === "M001")!,
       "SELECT 1",
       ["buildSales"],
     )).toBe(false)
@@ -252,7 +252,7 @@ describe("finalize 实际代码锚点与 hash 回执", () => {
     // dws_sales_daily 未在这段 SQL 中实现，不能被同一文件名自动视为覆盖。
     expect(realScan.uncovered.some((issue) => issue.requirementId === "design:dws_sales_daily")).toBe(true)
     const partialIds = ["M001", "M002", "C001", "Q001", "design:dwd_orders"]
-    const withOtherDesignOutOfScope = parseDocLedger(document(), "h")
+    const withOtherDesignOutOfScope = ledgerFromLegacyMarkdown(document(), "h")
     withOtherDesignOutOfScope.requirements = withOtherDesignOutOfScope.requirements.filter(
       (item) => item.id !== "design:dws_sales_daily",
     )
@@ -270,7 +270,7 @@ describe("finalize 实际代码锚点与 hash 回执", () => {
     const changed = `${real}\n-- after review`
     const stale = scanRequirementCoverage({
       workspace,
-      ledger: parseDocLedger(document(), "h"),
+      ledger: ledgerFromLegacyMarkdown(document(), "h"),
       coverage: mapping(partialIds),
       plannedFiles: [file],
       scopeHashes: { [file]: `sha256:${sha256(changed)}` },
@@ -292,7 +292,7 @@ describe("finalize 实际代码锚点与 hash 回执", () => {
       "| --- | --- | --- | --- |",
       "| D003 | ods.orders | id | order_id |",
     ].join("\n")
-    const ledger = parseDocLedger(doc, "h")
+    const ledger = ledgerFromLegacyMarkdown(doc, "h")
     const design = ledger.requirements.find((item) => item.fields.code === "D003")!
     expect(design).toBeTruthy()
     expect(design.table).not.toBe("ods.orders")
@@ -310,7 +310,7 @@ describe("finalize 实际代码锚点与 hash 回执", () => {
     expect(unchanged.ok).toBe(true)
     expect(unchanged.required).toEqual([])
 
-    const incomplete = parseDocLedger("## 5. 指标定义\n", "h")
+    const incomplete = ledgerFromLegacyMarkdown("## 5. 指标定义\n", "h")
     const empty = scanRequirementCoverage({
       workspace,
       ledger: incomplete,
@@ -326,8 +326,15 @@ describe("finalize 实际代码锚点与 hash 回执", () => {
     const workspace = tempWorkspace()
     const previous = document()
     const current = document({ metrics: ["M001"] })
+    const previousModel = modelFromMarkdown(previous)
+    const recorded = recordDocVersion({ workspace, docPath: "docs/sales/sales_开发需求.md", content: previous, kind: "delivered" })
+    attachModelToHistoryVersion({
+      workspace,
+      docPath: "docs/sales/sales_开发需求.md",
+      version: recorded.version,
+      model: modelWithHashes({ ...previousModel, documentHash: recorded.hash }),
+    })
     const { docPath, docHash } = writeDoc(workspace, current)
-    recordDocVersion({ workspace, docPath, content: previous, kind: "delivered" })
     const file = "sqls/dwd/existing.sql"
     const content = [
       "SELECT M001, C001, Q001, dwd_orders, dws_sales_daily",
@@ -415,8 +422,8 @@ describe("finalize 实际代码锚点与 hash 回执", () => {
     const zeroProblems = codeGuard.requireFacts?.finalize?.(zeroFacts, context) as string[]
     expect(zeroProblems.join("\n")).toMatch(/zeroWork:required-changes|E_REQUIREMENT_(?:FILE_STALE|ANCHOR_MISSING)/)
 
-    const emptyDoc = writeDoc(workspace, "## 5. 指标定义\n")
-    const emptyFacts = { ...zeroFacts, docPath: emptyDoc.docPath, docHash: emptyDoc.docHash }
+    const emptyDoc = writeModelForDocument(workspace, "docs/sales/empty_开发需求.md", "## 5. 指标定义\n")
+    const emptyFacts = { ...zeroFacts, docPath: "docs/sales/empty_开发需求.md", docHash: emptyDoc.docHash }
     expect((codeGuard.requireFacts?.finalize?.(emptyFacts, context) as string[]).join("\n")).toContain("ledger-incomplete")
   })
 })

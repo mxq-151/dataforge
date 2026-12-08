@@ -3,7 +3,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { isAllowedPlanPath } from "./code-structure"
+import { isAllowedPlanPath } from "../../../shared/code-artifact/code-structure"
 import { normalizeHash, type DocLedger } from "./doc-ledger"
 import { validateRequirementCoverage } from "./coverage/mapping"
 import { requirementAnchorPresent } from "./coverage/code-references"

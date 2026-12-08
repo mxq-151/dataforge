@@ -10,10 +10,9 @@
 import { defaultContextManager, pickFields, type BuildSubInputParams, type DistillInput, type MainContextInput, type SelectInput, type SubagentContextManager } from "../../shared/context-manager"
 import { buildContextBundle, factArray, factRecord, pickFactFields, type ContextCandidate } from "../../shared/context-bundle"
 import type { SubagentRunRecord } from "../../shared/lib/subagent-context"
-import { JOB_ENGINE_GUIDANCE, resolveJobEngines, type JobEngine } from "./lib/code-structure"
+import { JOB_ENGINE_GUIDANCE, resolveJobEngines, type JobEngine } from "../../shared/code-artifact/code-structure"
 import { buildRequirementSlice, requirementRefOnly } from "./lib/requirement-slice"
-import { readTextFile } from "../../shared/lib/util"
-import { createHash } from "node:crypto"
+import { readVerifiedDocLedger } from "./lib/doc-ledger"
 
 const REVIEW_ISSUE_LIMIT = 12
 const FILE_LIMIT = 40
@@ -342,12 +341,20 @@ function buildCodeSubInput({ parentInput, instruction, facts, workspace, priorTa
     requirementRefs: Array.isArray(planned?.requirementIds) ? planned.requirementIds : facts.requirementIds,
     requirementHash: docHash,
   }
-  if (firstDispatch && workspace && docPath) {
-    try {
-      const document = readTextFile(workspace, docPath)
-      const actualHash = createHash("sha256").update(document).digest("hex")
-      if (!docHash || actualHash === docHash.replace(/^sha256:/, "")) {
-        const slice = buildRequirementSlice({ document, docHash: actualHash, plan: planned ?? undefined, facts })
+  if (workspace && docPath) {
+    const verified = readVerifiedDocLedger(workspace, docPath, docHash || undefined, {
+      designModelPath: typeof facts.designModelPath === "string" ? facts.designModelPath : undefined,
+      designModelHash: typeof facts.designModelHash === "string" ? facts.designModelHash : undefined,
+    })
+    if (verified.ledger && verified.model && verified.documentHash) {
+      const slice = buildRequirementSlice({
+        docHash: verified.documentHash,
+        plan: planned ?? undefined,
+        facts,
+        ledger: verified.ledger,
+        model: verified.model,
+      })
+      if (firstDispatch) {
         requirementInput = {
           requirementRefs: slice.requirementRefs,
           requirementHash: slice.contentHash,
@@ -357,23 +364,23 @@ function buildCodeSubInput({ parentInput, instruction, facts, workspace, priorTa
           cleaningRules: slice.cleaningRules,
           qualityRules: slice.qualityRules,
           designMappings: slice.designMappings,
+          acceptanceItems: slice.acceptanceItems,
+          deliveryObjects: slice.deliveryObjects,
           openQuestions: slice.openQuestions,
           assumptions: slice.assumptions,
         }
-      }
-    } catch {
-      requirementInput = { requirementRefs: [], requirementHash: docHash, requirementSliceError: "需求文档不可读，请先由父 agent 修复 docPath/docHash" }
-    }
-  } else if (!firstDispatch) {
-    try {
-      const document = workspace && docPath ? readTextFile(workspace, docPath) : ""
-      if (document) {
-        const slice = buildRequirementSlice({ document, docHash, plan: planned ?? undefined, facts })
+      } else {
         requirementInput = requirementRefOnly(slice)
       }
-    } catch {
-      // 保留 ID/hash；后续修复以 issues 为主，不重复注入全文。
+    } else if (firstDispatch) {
+      requirementInput = {
+        requirementRefs: [],
+        requirementHash: docHash,
+        requirementSliceError: `${verified.code ?? "E_REQUIREMENT_MODEL_INVALID"}：${verified.message ?? "需求模型不可用，请先由父 agent 修复并重新 code-load-doc"}`,
+      }
     }
+  } else if (firstDispatch) {
+    requirementInput = { requirementRefs: [], requirementHash: docHash, requirementSliceError: "缺少 workspace/docPath，无法读取已验证需求模型" }
   }
   const objectiveText = typeof objective === "string" ? objective : base.requestText
   const instructionText = instruction ?? base.instruction

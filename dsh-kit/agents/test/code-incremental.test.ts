@@ -13,12 +13,13 @@ import {
   extractDocMetricCodes,
   resetDocMetricsForTest,
   setDocMetricState,
-} from "../code-agent/lib/doc-metrics"
+} from "./support/legacy-doc-metrics"
 import { recordDocVersion } from "../../shared/lib/doc-history"
 import { sha256 } from "../../shared/lib/util"
-import { jobEnginesOf } from "../code-agent/lib/code-structure"
+import { jobEnginesOf } from "../../shared/code-artifact/code-structure"
 import { codeContextManager } from "../code-agent/context"
 import { readDocLedger } from "../code-agent/lib/doc-ledger"
+import { attachModelToHistoryVersion, modelFromMarkdown, modelWithHashes, writeModelForDocument } from "./support/requirement-model-fixture"
 
 const sessionId = `code-incremental-${Date.now()}`
 
@@ -81,10 +82,10 @@ describe("code-agent 增量指标状态", () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "code-checkpoint-baseline-"))
     const docPath = "docs/sales/sales_开发需求.md"
     const current = docOf([metricRow("M001")])
-    fs.mkdirSync(path.join(workspace, "docs/sales"), { recursive: true })
-    fs.writeFileSync(path.join(workspace, docPath), current)
-    recordDocVersion({ workspace, docPath, content: current, kind: "checkpoint" })
+    const written = writeModelForDocument(workspace, docPath, current)
+    recordDocVersion({ workspace, docPath, content: written.document, kind: "checkpoint" })
     const result = loadDocTool.execute({ docPath }, ctx(workspace)) as Record<string, unknown>
+    expect(result.metricCodes).toEqual(["M001"])
     expect(result.incremental).toBe(false)
     expect(result.metricChanges).toMatchObject({ added: ["M001"], unchanged: [] })
     fs.rmSync(workspace, { recursive: true, force: true })
@@ -95,11 +96,16 @@ describe("code-agent 增量指标状态", () => {
     const docPath = "docs/sales/sales_开发需求.md"
     const previous = docOf([metricRow("M001"), metricRow("M002")])
     const current = docOf([metricRow("M001"), metricRow("M002", "COUNT(DISTINCT id)"), metricRow("M004")])
-    fs.mkdirSync(path.join(workspace, "docs/sales"), { recursive: true })
-    fs.writeFileSync(path.join(workspace, docPath), current)
-    recordDocVersion({ workspace, docPath, content: previous, kind: "delivered" })
+    const previousModel = modelFromMarkdown(previous)
+    const recorded = recordDocVersion({ workspace, docPath, content: previous, kind: "delivered" })
+    attachModelToHistoryVersion({
+      workspace, docPath, version: recorded.version,
+      model: modelWithHashes({ ...previousModel, documentHash: recorded.hash }),
+    })
+    writeModelForDocument(workspace, docPath, current)
 
     const result = loadDocTool.execute({ docPath }, ctx(workspace)) as Record<string, unknown>
+    expect(result.metricCodes).toEqual(["M001", "M002", "M004"])
     expect(result.incremental).toBe(true)
     expect(result.metricChanges).toMatchObject({
       added: ["M004"],
@@ -112,11 +118,19 @@ describe("code-agent 增量指标状态", () => {
   it("code-load-doc 返回业务时效推断", () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "code-workload-"))
     const docPath = "docs/sales/sales_开发需求.md"
-    fs.mkdirSync(path.join(workspace, "docs/sales"), { recursive: true })
-    fs.writeFileSync(path.join(workspace, docPath), "## 1. 文档信息\nT+1 每日产出日报，04:30 前完成。\n")
+    const document = [
+      "## 1. 文档信息\nT+1 每日产出日报，04:30 前完成。",
+      "## 5. 指标定义\n| 指标编码 | 指标名称 | 计算口径 |\n| --- | --- | --- |\n| M001 | 指标 | SUM(a) |",
+      "## 6. 数据清洗规则\n| 规则编码 | 规则名称 | 动作 |\n| --- | --- | --- |\n| C001 | 去重 | dedupe |",
+      "## 7. 数据质检规则\n| 规则编码 | 规则名称 | 规则类型 |\n| --- | --- | --- |\n| Q001 | 非空 | not_null |",
+      "## 8. 数据模型与数仓分层设计\n| 设计编码 | 目标表 | 分层 |\n| --- | --- | --- |\n| D001 | dwd_orders | dwd |",
+    ].join("\n\n")
+    writeModelForDocument(workspace, docPath, document)
     const result = loadDocTool.execute({ docPath }, ctx(workspace)) as {
+      ok?: boolean
       workloadInference?: { workloadType?: string; confidence?: string }
     }
+    expect(result.docHash).toMatch(/^[a-f0-9]{64}$/)
     expect(result.workloadInference?.workloadType).toBe("batch")
     expect(result.workloadInference?.confidence).toBe("high")
   })
@@ -193,15 +207,22 @@ describe("code-agent 增量计划与写入闸门", () => {
         "| --- | --- | --- |",
         "| D001 | dwd_orders | dwd |",
       ].join("\n"))
-    const docPath = "docs/sales/plan.md"
-    fs.mkdirSync(path.join(base.workspace, path.dirname(docPath)), { recursive: true })
-    fs.writeFileSync(path.join(base.workspace, docPath), content)
-    const docHash = `sha256:${sha256(content)}`
+    const docPath = "docs/sales/plan_开发需求.md"
+    const written = writeModelForDocument(base.workspace, docPath, content)
+    const previousMarkdown = docOf([metricRow("M001"), metricRow("M002", "SUM(old_amount)")])
+    const previousModel = modelWithHashes({
+      ...modelFromMarkdown(previousMarkdown),
+      documentHash: sha256(previousMarkdown),
+    })
+    const delivered = recordDocVersion({ workspace: base.workspace, docPath, content: previousMarkdown, kind: "delivered" })
+    attachModelToHistoryVersion({
+      workspace: base.workspace, docPath, version: delivered.version,
+      model: { ...previousModel, documentHash: delivered.hash },
+    })
+    const docHash = `sha256:${written.docHash}`
     const ready = { ...base, guardFacts: { ...base.guardFacts, docPath, docHash } }
     const file = "sqls/dwd/dwd_orders.sql"
-    const ledger = readDocLedger(base.workspace, docPath, docHash, {
-      metricChanges: { added: ["M004"], changed: ["M002"], removed: [], unchanged: ["M001"] },
-    })!
+    const ledger = readDocLedger(base.workspace, docPath, docHash)!
     const requirementCoverage = ledger.requirements
       .filter((item) => item.type !== "delivery")
       .map((item) => ({ requirementId: item.id, plannedFiles: [file] }))
@@ -264,7 +285,7 @@ describe("code-agent 增量计划与写入闸门", () => {
     expect(String(result)).toContain("M002")
   })
 
-  it("finalize 参数必须与 facts 一致", () => {
+  it("finalize 的 plan/check 以 facts 为准，显式 files 的旧 hash/bytes 与额外路径被定位", () => {
     const facts = {
       docPath: "docs/sales/sales_开发需求.md",
       docHash: "sha256:doc",
@@ -278,22 +299,36 @@ describe("code-agent 增量计划与写入闸门", () => {
     const good = {
       docPath: facts.docPath,
       docHash: facts.docHash,
-      plan: facts.plan,
+      plan: { tables: ["evil"], metrics: [], steps: ["fake"] },
       files: facts.files,
-      check: { ok: true, issues: [] },
+      check: { ok: false, issues: [] },
       written: true,
     }
+    // 无 workspace 的纯函数测试只核对声明一致性；真实 requireFacts 仍强制磁盘证据。
     expect(codeGuard.finalizeGuard?.(good, facts, {})).toEqual([])
     expect(codeGuard.finalizeGuard?.({ ...good, docHash: "sha256:other" }, facts, {})).toContain(
       "docHash:finalize-mismatch",
     )
-    // plan/files/check 省略时由 facts + 磁盘自动填充，不再要求模型重复抄 hash。
     expect(
       codeGuard.finalizeGuard?.({ docPath: facts.docPath, docHash: facts.docHash }, facts, {}),
     ).toEqual([])
     expect(
       codeGuard.finalizeGuard?.({ ...good, files: [{ path: "sqls/other.sql", hash: "h1", bytes: 1 }] }, facts, {}),
-    ).toContain("files:missing:sqls/dwd/dwd_orders.sql")
+    ).toEqual(expect.arrayContaining([
+      "files:missing:sqls/dwd/dwd_orders.sql",
+      "files:undeclared:sqls/other.sql",
+    ]))
+    expect(
+      codeGuard.finalizeGuard?.({
+        ...good,
+        files: [{ path: "sqls/dwd/dwd_orders.sql", hash: "sha256:other", bytes: 2 }],
+      }, facts, {}),
+    ).toEqual(expect.arrayContaining([
+      "files:hash-mismatch:sqls/dwd/dwd_orders.sql",
+      "files:bytes-mismatch:sqls/dwd/dwd_orders.sql",
+    ]))
+    expect(codeGuard.finalizeGuard?.({ ...good, check: { ok: true } }, { ...facts, lastCheck: { ok: false } }, {}))
+      .toContain("lastCheck:not-passed")
   })
 })
 

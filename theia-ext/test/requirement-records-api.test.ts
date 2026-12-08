@@ -3,7 +3,10 @@
  */
 import { after, before, beforeEach, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { canonicalRequirementFilePath } from '../src/common/requirement-submission/requirement-file-path';
+import { buildRequirementModelFromLegacyMarkdown } from '../src/common/requirement-model/legacy-markdown-import';
+import { parseRequirementDocumentItems } from '../src/common/requirement-submission/requirement-document-records';
 
 const HOST = 'http://localhost:9393';
 const PROBE_PATH = '/api/system/auth/info';
@@ -21,6 +24,11 @@ const env = <T>(data: T) => ({ code: 200, message: 'ok', data });
 const apiCalls = () => calls.filter(call => !call.url.endsWith(PROBE_PATH));
 const lastCall = () => apiCalls()[apiCalls().length - 1];
 const bodyOf = (call: FetchCall) => JSON.parse(String(call.init.body)) as Record<string, unknown>;
+/** 仅测试：显式旧稿导入器构造模型；生产 workflow 不解析 Markdown。 */
+const modelOf = (document: string) => buildRequirementModelFromLegacyMarkdown(
+  document,
+  createHash('sha256').update(document).digest('hex'),
+);
 
 const storage = new Map<string, string>();
 const localStorageStub = {
@@ -127,7 +135,7 @@ describe('requirementRecordsApi', () => {
   });
 
   test('Markdown 显式正式 assetId 保留；拟新增 ID 标记 proposed；临时编号被拦截', () => {
-    const parsed = api.parseRequirementDocumentItems([
+    const parsed = parseRequirementDocumentItems([
       '## 5. 指标定义',
       '| 指标编码 | 指标名称 | 计算口径 | 数据来源 | 资产/提议 ID |',
       '| --- | --- | --- | --- | --- |',
@@ -158,7 +166,7 @@ describe('requirementRecordsApi', () => {
       ...rows
     ].join('\n');
 
-    const proposed = api.parseRequirementDocumentItems(document([
+    const proposed = parseRequirementDocumentItems(document([
       '| M-1 | 新指标 | COUNT(*) | dw.orders | metric:dw/new_one | proposed |'
     ]));
     assert.equal(proposed.issues.length, 0);
@@ -166,7 +174,7 @@ describe('requirementRecordsApi', () => {
     assert.equal(proposed.indicators[0].status, 'proposed');
     assert.equal('assetId' in proposed.indicators[0], false);
 
-    const resolved = api.parseRequirementDocumentItems(document([
+    const resolved = parseRequirementDocumentItems(document([
       '| M-2 | 已有指标 | COUNT(*) | dw.orders | metric:dw/existing | resolved |'
     ]));
     assert.equal(resolved.issues.length, 0);
@@ -174,7 +182,7 @@ describe('requirementRecordsApi', () => {
     assert.equal('proposedId' in resolved.indicators[0], false);
     assert.equal('status' in resolved.indicators[0], false);
 
-    const conflict = api.parseRequirementDocumentItems(document([
+    const conflict = parseRequirementDocumentItems(document([
       '| M-3 | 冲突指标 | COUNT(*) | dw.orders | metric:dw/conflict（拟新增） | resolved |'
     ]));
     assert.ok(conflict.issues.some(issue => issue.code === 'unparseable' && /冲突/.test(issue.message)));
@@ -212,7 +220,9 @@ describe('requirementRecordsApi', () => {
       '| --- | --- | --- | --- | --- | --- |',
       '| M-1 | 新指标 | COUNT(*) | dw.orders | metric:dw/new_one | proposed |'
     ].join('\n');
-    const result = await workflow.submitRequirementRecordWorkflow({ filePath: 'requirements/a.md', document: doc });
+    const result = await workflow.submitRequirementRecordWorkflow({
+      filePath: 'requirements/a.md', document: doc, requirementModel: modelOf(doc),
+    });
     assert.equal(result.ok, true, result.message);
     assert.ok(savedBody);
     assert.deepEqual(savedBody!.acceptanceItems, onlineRecord.acceptanceItems);
@@ -228,16 +238,19 @@ describe('requirementRecordsApi', () => {
       if (url.endsWith('/proposals/submit')) return json(env([]));
       return json(env(null));
     };
-    const repeated = await workflow.submitRequirementRecordWorkflow({ filePath: 'requirements/a.md', document: doc });
+    const repeated = await workflow.submitRequirementRecordWorkflow({
+      filePath: 'requirements/a.md', document: doc, requirementModel: modelOf(doc),
+    });
     assert.equal(repeated.ok, true, repeated.message);
     assert.equal(apiCalls().some(call => call.url.endsWith('/records/publish')), false);
 
     calls = [];
+    const emptyDocument = '# 没有可解析条目';
     const empty = await workflow.submitRequirementRecordWorkflow({
-      filePath: 'requirements/a.md', document: '# 没有可解析条目'
+      filePath: 'requirements/a.md', document: emptyDocument, requirementModel: modelOf(emptyDocument),
     });
     assert.equal(empty.ok, false);
-    assert.match(empty.message, /解析到任何指标/);
+    assert.match(empty.message, /没有任何指标/);
     assert.equal(apiCalls().some(call => call.url.endsWith('/records/drafts')), false);
     assert.equal(apiCalls().some(call => call.url.endsWith('/records/publish')), false);
   });
@@ -249,7 +262,7 @@ describe('requirementRecordsApi', () => {
       '| --- | --- | --- | --- | --- | --- |',
       '| Q-1 | 非空检查 | NOT_NULL | dw.orders.order_id | quality:dw/q_new | proposed |'
     ].join('\n');
-    const quality = api.parseRequirementDocumentItems(qualityDoc);
+    const quality = parseRequirementDocumentItems(qualityDoc);
     assert.equal(quality.qualityRules[0].code, 'q_new');
     assert.equal(quality.qualityRules[0].proposedId, 'quality:dw/q_new');
     assert.deepEqual(quality.qualityRules[0].targets, [{ kind: 'SourceField', ref: 'dw.orders.order_id' }]);
@@ -260,11 +273,11 @@ describe('requirementRecordsApi', () => {
       '| --- | --- | --- | --- | --- | --- |',
       '| CLN_ORDERS_ID_001 | normalize | trim | dw.orders | cleaning:dw/rules/CLN_ORDERS_ID_001/v1 | proposed |'
     ].join('\n');
-    const cleaning = api.parseRequirementDocumentItems(cleaningDoc);
+    const cleaning = parseRequirementDocumentItems(cleaningDoc);
     assert.equal(cleaning.cleaningRules[0].ruleCode, 'CLN_ORDERS_ID_001');
     assert.ok(cleaning.issues.some(issue => issue.code === 'unsupported-cleaning-version'));
 
-    const defaultParsed = api.parseRequirementDocumentItems([
+    const defaultParsed = parseRequirementDocumentItems([
       '## 5. 指标定义',
       '| 指标编码 | 指标名称 | 计算口径 | 数据来源 | 资产/提议 ID | 状态 |',
       '| --- | --- | --- | --- | --- | --- |',
@@ -274,7 +287,7 @@ describe('requirementRecordsApi', () => {
   });
 
   test('来源列中的上游 metric ID 不能冒充新指标自身 ID', () => {
-    const parsed = api.parseRequirementDocumentItems([
+    const parsed = parseRequirementDocumentItems([
       '## 5. 指标定义',
       '| 指标编码 | 指标名称 | 计算口径 | 数据来源 | 来源资产 ID |',
       '| --- | --- | --- | --- | --- |',
@@ -287,7 +300,7 @@ describe('requirementRecordsApi', () => {
   });
 
   test('来源 field ID 保留为 fromField 上游引用，但仍不能充当指标自身 ID', () => {
-    const parsed = api.parseRequirementDocumentItems([
+    const parsed = parseRequirementDocumentItems([
       '## 5. 指标定义',
       '| 指标编码 | 指标名称 | 计算口径 | 数据来源 | 来源资产 ID |',
       '| --- | --- | --- | --- | --- |',
@@ -329,7 +342,7 @@ describe('requirementRecordsApi', () => {
       '| M-1 | 新指标 | COUNT(*) | dw.orders | metric:dw/new_one | proposed |'
     ].join('\n');
     const result = await sharedWorkflow.submitRequirementRecordWorkflow({
-      filePath: record.filePath, document: doc, gateway
+      filePath: record.filePath, document: doc, requirementModel: modelOf(doc), gateway
     });
     assert.equal(result.ok, false);
     assert.deepEqual(calls, ['open']);
@@ -369,7 +382,7 @@ describe('requirementRecordsApi', () => {
       '| M-1 | 新指标 | COUNT(*) | dw.orders | metric:dw/new_one | proposed |'
     ].join('\n');
     const result = await sharedWorkflow.submitRequirementRecordWorkflow({
-      filePath: record.filePath, document: doc, gateway
+      filePath: record.filePath, document: doc, requirementModel: modelOf(doc), gateway
     });
     assert.equal(result.ok, true, result.message);
     const indicators = savedBody!.indicators as Array<Record<string, unknown>>;
@@ -382,14 +395,16 @@ describe('requirementRecordsApi', () => {
   test('缺少自身 ID 在 open 前阻断，绝不先保存覆盖原绑定', async () => {
     let opens = 0;
     let saves = 0;
+    const document = [
+      '## 5. 指标定义',
+      '| 指标编码 | 指标名称 | 计算口径 | 数据来源 |',
+      '| --- | --- | --- | --- |',
+      '| M-1 | 新指标 | COUNT(*) | dw.orders |'
+    ].join('\n');
     const result = await sharedWorkflow.submitRequirementRecordWorkflow({
       filePath: 'requirements/a.md',
-      document: [
-        '## 5. 指标定义',
-        '| 指标编码 | 指标名称 | 计算口径 | 数据来源 |',
-        '| --- | --- | --- | --- |',
-        '| M-1 | 新指标 | COUNT(*) | dw.orders |'
-      ].join('\n'),
+      document,
+      requirementModel: modelOf(document),
       gateway: {
         open: async () => { opens += 1; throw new Error('不应 open'); },
         saveDraft: async () => { saves += 1; throw new Error('不应保存'); },
@@ -439,6 +454,12 @@ describe('requirementRecordsApi', () => {
         '| --- | --- | --- | --- | --- | --- |',
         '| M-1 | 原指标 | SUM(price) | dw.orders | metric:dw/existing | proposed |'
       ].join('\n'),
+      requirementModel: modelOf([
+        '## 5. 指标定义',
+        '| 指标编码 | 指标名称 | 计算口径 | 数据来源 | 资产/提议 ID | 状态 |',
+        '| --- | --- | --- | --- | --- | --- |',
+        '| M-1 | 原指标 | SUM(price) | dw.orders | metric:dw/existing | proposed |'
+      ].join('\n')),
       gateway
     });
     assert.equal(result.ok, true, result.message);
@@ -470,7 +491,7 @@ describe('requirementRecordsApi', () => {
       '| M-1 | 新指标 | COUNT(*) | dw.orders |'
     ].join('\n');
     const blocked = await sharedWorkflow.submitRequirementRecordWorkflow({
-      filePath: record.filePath, document: doc, gateway
+      filePath: record.filePath, document: doc, requirementModel: modelOf(doc), gateway
     });
     assert.equal(blocked.ok, false);
     assert.deepEqual(calls, []);
@@ -485,6 +506,12 @@ describe('requirementRecordsApi', () => {
         '| --- | --- | --- | --- | --- | --- |',
         '| M-1 | 新指标 | COUNT(*) | dw.orders | metric:dw/new_one | proposed |'
       ].join('\n'),
+      requirementModel: modelOf([
+        '## 5. 指标定义',
+        '| 指标编码 | 指标名称 | 计算口径 | 数据来源 | 资产/提议 ID | 状态 |',
+        '| --- | --- | --- | --- | --- | --- |',
+        '| M-1 | 新指标 | COUNT(*) | dw.orders | metric:dw/new_one | proposed |'
+      ].join('\n')),
       gateway: {
         ...gateway,
         saveDraft: async () => {

@@ -3,8 +3,8 @@
 import {
   loadStateRecord,
   allowedDispatchTargets,
-} from "../../../shared/tools/state-guard"
-import { loadSubagentHistory, recordSubagentRun } from "../../../shared/lib/subagent-context"
+} from "../tools/state-guard"
+import { loadSubagentHistory, recordSubagentRun } from "../lib/subagent-context"
 import {
   prepareDshDispatch,
   deriveDispatchId,
@@ -13,29 +13,21 @@ import {
   dispatchScopeHash,
   applyDshDispatchResult,
   withParentDispatchLock,
-} from "../../../shared/dsh-dispatch"
+} from "../dsh-dispatch"
 import {
   saveDshBinding,
   updateDshDispatchAttempt,
   getDshDispatchAttempt,
   listDshDispatchAttempts,
   listDshRecoveryBlocks,
-} from "../../../shared/lib/dsh-run-store"
+} from "../lib/dsh-run-store"
 import { postDshEvent } from "./bridge-client"
-import { persistDshDocsBrief } from "../../../shared/dsh-recovery"
-import { buildRunIdentity } from "../../../shared/lib/run-identity"
-import { contextManagerFor, getDshAgentSpec } from "../../../shared/dsh-agent-spec"
+import { contextManagerFor, getDshAgentSpec } from "../dsh-agent-spec"
 import { readChildFinalize } from "./session-query"
 import { parseWithZod } from "./schema"
-import { supportsStructuredSubagentOutput } from "../../../shared/dsh-capabilities"
+import { supportsStructuredSubagentOutput } from "../dsh-capabilities"
 import { finalizeOutputSchemaOf, parseStructuredFinalize } from "./structured-result"
-import { verifyCapturedDocsOutcome } from "./evidence"
-import { sanitizeForLlm } from "../../../shared/lib/backend"
-import { loadDocsStageContract } from "./contract-context"
-import { ensurePinnedPublishVersion, loadBackendContext } from "./runtime-context"
-import { BackendContext } from "../../../shared/lib/backend"
-import { httpRequestScope } from "../../../shared/lib/http"
-import { loadServerContract } from "../../../shared/lib/server-contract"
+import { sanitizeForLlm } from "../lib/backend"
 
 const inFlight = new Map()
 
@@ -222,43 +214,9 @@ export function createDispatchService(ctx, options) {
     const priorContext = selected.length > 0 ? manager.render(selected) : ""
     let stageContract
     if (parentBinding.agentId === "docs-agent") {
-      try {
-        const backendContext = await loadBackendContext(parentBinding, parentBinding.turnId)
-        await httpRequestScope(
-          {
-            apiHost: backendContext.apiHost,
-            authToken: backendContext.authToken,
-            userKey: backendContext.identity?.userKey,
-            hostKey: backendContext.identity?.hostKey ?? backendContext.apiHost,
-            projectRoot: parentBinding.workspace,
-          },
-          async () => {
-            const backend = new BackendContext({
-              apiHost: backendContext.apiHost,
-              authToken: backendContext.authToken,
-              writeProcessEnv: false,
-            })
-            const pinned = await ensurePinnedPublishVersion(parentBinding, backend)
-            if (typeof pinned !== "number" || pinned <= 0) {
-              throw new Error("publish version unavailable")
-            }
-            stageContract = await loadDocsStageContract({
-              cacheKey: `${parentSessionId}:${parentBinding.turnId}`,
-              stage: target,
-              // 发布版只作为内部缓存/请求参数，不进入 childPrompt。
-              loadContract: () => loadServerContract(pinned),
-            })
-          },
-        )
-      } catch {
-        stageContract = await loadDocsStageContract({
-          cacheKey: `${parentSessionId}:${parentBinding.turnId}`,
-          stage: target,
-          loadContract: async () => {
-            throw new Error("contract unavailable")
-          },
-        })
-      }
+      stageContract = await options.business?.docsStageContract?.({
+        parentBinding, parentSessionId, turnId: parentBinding.turnId, stage: target,
+      })
     }
     const childPrompt = JSON.stringify(sanitizeForLlm({
       ...childInput,
@@ -392,13 +350,11 @@ export function createDispatchService(ctx, options) {
       }
       const outcome = captured.result
       const childFacts = loadStateRecord(attempt.childSessionId, spec.guard).facts
-      const evidence = verifyCapturedDocsOutcome({
-        target,
-        outcome,
-        childFacts,
-        workspace: parentBinding.workspace,
-        parentFacts: current.facts,
-      })
+      const evidence = parentBinding.agentId === "docs-agent" && options.business?.verifyDispatchOutcome
+        ? await options.business.verifyDispatchOutcome({
+            target, outcome, childFacts, workspace: parentBinding.workspace, parentFacts: current.facts,
+          })
+        : { ok: true }
       if (!evidence.ok) {
         updateDshDispatchAttempt(attempt.dispatchId, {
           status: "failed", error: { code: evidence.code, message: evidence.message },
@@ -451,23 +407,11 @@ export function createDispatchService(ctx, options) {
           state: applied.state,
           output: sanitizeForLlm(outcome),
         })
-        // ResumeBrief 只服务 docs；code/task 只需 attempt 与父状态推进。
         if (parentBinding.agentId === "docs-agent") {
           try {
-            const identity = buildRunIdentity({
-              ...rootEnvelope.identity,
-              userKey: rootEnvelope.identity.userKey ?? null,
-              agentId: "docs-agent",
-              sessionId: parentSessionId,
-              runId: parentBinding.turnId,
-            })
-            persistDshDocsBrief({
-              identity,
-              objectiveKey: String(current.facts.objectiveKey ?? attempt.scopeHash),
-              runId: parentBinding.turnId,
+            await options.business?.persistBrief?.({
+              rootEnvelope, parentBinding, parentSessionId, current, attempt, applied,
               requestText: rootEnvelope.requestText,
-              runStatus: applied.state === "blocked" ? "blocked" : "running",
-              saveBrief: input => options.saveBrief?.(parentSessionId, input),
             })
           } catch {
             // brief 失败不阻断已提交的业务状态。

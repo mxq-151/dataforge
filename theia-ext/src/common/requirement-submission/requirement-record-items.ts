@@ -39,7 +39,8 @@ const QUALITY_TYPES: Record<string, string> = {
   UPSTREAM_DOWNSTREAM_RECON: 'UPSTREAM_DOWNSTREAM_RECON', METRIC_CONSISTENCY: 'METRIC_CONSISTENCY'
 };
 const REMEDIATION_ACTIONS: Record<string, string> = {
-  reject: 'reject', 阻断: 'reject', 拒绝: 'reject', quarantine: 'quarantine', 隔离: 'quarantine',
+  reject: 'reject', 阻断: 'reject', 拒绝: 'reject', 阻断写入: 'reject',
+  quarantine: 'quarantine', 隔离: 'quarantine',
   'default fill': 'default-fill', 'default-fill': 'default-fill', 填充: 'default-fill',
   standardize: 'standardize', 标准化: 'standardize', 'mark-and-keep': 'mark-and-keep', 保留: 'mark-and-keep',
   告警: 'mark-and-keep', 警告: 'mark-and-keep', warn: 'mark-and-keep', alert: 'mark-and-keep',
@@ -210,7 +211,7 @@ export function normalizeRequirementRecordItems(proposals: RequirementProposals)
       const targetNode = target && typeof target === 'object' ? target as Record<string, unknown> : {};
       const targetFields = Array.isArray(targetNode.fields) ? targetNode.fields.map(textValue).filter(Boolean) : [];
       const rawScope = textValue(rest.scope).toLowerCase();
-      const explicitLevel = textValue(targetNode.level).toLowerCase();
+      const explicitLevel = textValue(targetNode.level || rawScope).toLowerCase();
       const targetLevel = ['field', 'row', 'table'].includes(explicitLevel)
         ? explicitLevel
         : rawScope === 'row' || rawScope === 'field'

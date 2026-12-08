@@ -20,6 +20,7 @@ describe("docs-agent 四个子 agent", () => {
     ])
     expect(getDshAgentSpec("req-writer")?.tools.map((tool) => tool.name)).toEqual([
       "docs-discover-context",
+      "docs-requirement-model",
       "docs-build-outline",
       "docs-ontology-relations",
       "docs-ontology-infer",
@@ -31,6 +32,7 @@ describe("docs-agent 四个子 agent", () => {
       "docs-ontology-infer",
       "docs-read",
       "docs-validate",
+      "docs-requirement-model",
       "req-reviewer-finalize",
     ])
     expect(getDshAgentSpec("data-designer")?.tools.map((tool) => tool.name)).toEqual([

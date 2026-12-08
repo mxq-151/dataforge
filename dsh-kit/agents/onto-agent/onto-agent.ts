@@ -5,7 +5,6 @@ import { z } from "zod"
 import type { AgentDefinition, ToolDefinition } from "../types"
 import type { LegacyToolDefinition } from "../../shared/legacy-tool"
 import { toolFail, toolOk } from "../../shared/lib/http"
-import { statesOfGuard } from "../../shared/tools/state-guard"
 import { ontoGuard } from "./state"
 import {
   checkModelTool,
@@ -101,32 +100,10 @@ export const agentPrompt = [
   "- 服务端校验不可用时，必须保留 warning 并依赖本地确定性检查；不得把缺失接口当成通过。",
 ].join("\n")
 
-const inputSchema = z.object({
-  ddlDigest: z.string().optional(),
-  context: z.any().optional(),
-  stage: z.enum(["entities", "attributes", "relations"]).optional(),
-  currentModel: z.any().optional(),
-  instruction: z.string().optional(),
-  projectKey: z.string().optional(),
-  intent: z.enum(["create", "revise", "validate_only"]).optional(),
-})
-
-const outputSchema = z.object({
-  stage: z.enum(["entities", "attributes", "relations", "all"]),
-  model: z.record(z.string(), z.unknown()),
-  counts: countsSchema,
-  ok: z.boolean(),
-  issues: z.array(z.object({ code: z.string(), severity: z.string(), message: z.string(), path: z.string().optional() })),
-})
-
-export const ontoAgent: AgentDefinition<z.infer<typeof inputSchema>, z.infer<typeof outputSchema>> = {
+export const ontoAgent: AgentDefinition = {
   id: "onto-agent",
   name: "本体建模",
   description: "按实体类 → 属性 → 关系三阶段生成 ModelSpec 草稿；工具调用与合并确定性执行。",
-  inputSchema,
-  outputSchema,
-  initialState: ontoGuard.initial,
-  states: statesOfGuard(ontoGuard),
   tools,
   systemPrompt: () => agentPrompt,
 }

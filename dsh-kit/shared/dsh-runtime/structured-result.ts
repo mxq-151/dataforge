@@ -4,7 +4,7 @@
  * 权威来源优先使用 DSH result.structured（按 outputSchema 校验）；仅当 provider
  * 不支持 outputSchema 时才回退到会话日志配对 tool/call 与 tool/result。
  */
-import type { DshAgentSpec } from "../../../shared/dsh-agent-spec"
+import type { DshAgentSpec } from "../dsh-agent-spec"
 import { parseWithZod, zodToDshJsonSchema } from "./schema"
 
 export type ParsedStructuredFinalize =

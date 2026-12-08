@@ -9,12 +9,14 @@ import {
   type RequirementRecordSubmissionResult,
   type RequirementSubmissionProgress
 } from '../../../common/requirement-submission/requirement-record-workflow';
+import type { RequirementModel } from '../../../common/requirement-model/types';
 
 export type { RequirementRecordSubmissionResult, RequirementSubmissionProgress };
 
 export async function submitRequirementRecordWorkflow(input: {
   filePath: string;
   document: string;
+  requirementModel: RequirementModel;
   onProgress?: (progress: RequirementSubmissionProgress) => void;
 }): Promise<RequirementRecordSubmissionResult> {
   return submitSharedWorkflow({

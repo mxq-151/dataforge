@@ -8,10 +8,10 @@ import {
   type GuardConfig,
 } from "../../shared/tools/state-guard"
 import { successObjectSchema, toolOutputSchema } from "../../shared/lib/tool-output-contract"
-import { outputOf } from "../docs-agent/lib/tool-output"
+import { outputOf } from "../../shared/dsh-runtime/tool-output"
 import { getDshAgentSpec } from "../../shared/dsh-agent-spec"
 import { docsGuard } from "../docs-agent/state"
-import { buildStateText } from "../docs-agent/lib/turn"
+import { buildStateText } from "../../shared/dsh-runtime/turn"
 
 const outputSchema = successObjectSchema({ docHash: z.string().min(1), passed: z.boolean() })
 const guard: GuardConfig = {

@@ -12,6 +12,9 @@ import { toolFail } from "../../../shared/lib/http"
 import { readTextFile, writeTextFile } from "../../../shared/lib/util"
 import { diffDocuments, documentIdsOf, ensureDocBaseline } from "../../../shared/lib/doc-history"
 import { successObjectSchema } from "../../../shared/lib/tool-output-contract"
+import { modelPathForDocument, readRequirementModel, writeRequirementModel } from "../../../shared/requirement-model/store"
+import { MODEL_BLOCK_START } from "../../../../theia-ext/src/common/requirement-model/projector"
+import { sliceChapters } from "../../../../theia-ext/src/common/requirement-document"
 
 export function normalizeDocumentPath(target: string): string {
   return target.replace(/\\/g, "/").replace(/^\.\//, "")
@@ -149,6 +152,55 @@ export const writeTool: ToolDefinition<
   fatalCodes: ["E_DOC_PATH"],
   execute(args, ctx) {
     const normalized = assertDocumentPath(args.path)
+    let requirementModel: ReturnType<typeof readRequirementModel> = null
+    try {
+      requirementModel = readRequirementModel(ctx.workspace, normalized)
+    } catch {
+      // 损坏模型由 finalize/submit 的严格读取阻断；此处不把它当成“无模型”放行托管章节。
+      requirementModel = null
+    }
+    const hasRequirementModel = requirementModel !== null || fs.existsSync(path.resolve(ctx.workspace, modelPathForDocument(normalized)))
+    const rebindModel = (): boolean => {
+      if (!requirementModel) return false
+      try {
+        writeRequirementModel(ctx.workspace, normalized, {
+          ...requirementModel,
+          documentHash: "0".repeat(64),
+        })
+        return true
+      } catch {
+        return false
+      }
+    }
+    if (hasRequirementModel) {
+      if (args.section === 5 || args.section === 6 || args.section === 7) {
+        return toolFail(
+          "E_REQUIREMENT_MODEL_MANAGED_CHAPTER",
+          `第 ${args.section} 章由结构化需求模型投影，禁止通过 docs-write 直接改写；请使用 docs-requirement-model upsert/rebuild。`,
+          { path: normalized, section: args.section },
+        )
+      }
+      if (args.section === undefined && fs.existsSync(path.resolve(ctx.workspace, normalized))) {
+        const previous = readTextFile(ctx.workspace, normalized)
+        const before = sliceChapters(previous)
+        const after = sliceChapters(args.content)
+        const changed = [5, 6, 7].filter((no) => (before.get(no) ?? "") !== (after.get(no) ?? ""))
+        if (changed.length > 0) {
+          return toolFail(
+            "E_REQUIREMENT_MODEL_MANAGED_CHAPTER",
+            `整篇重写不得直接改变第 ${changed.join("/")} 章托管内容；请保留这些章节原文，并通过 docs-requirement-model 修改条目。`,
+            { path: normalized, chapters: changed },
+          )
+        }
+      }
+      if (args.section === 9 && args.content.includes(MODEL_BLOCK_START)) {
+        return toolFail(
+          "E_REQUIREMENT_MODEL_MANAGED_CHAPTER",
+          "第 9 章验收/交付标记区由需求模型维护；docs-write 只能修改标记区之外的交付计划叙述。",
+          { path: normalized, section: 9 },
+        )
+      }
+    }
     const designHint = {
       designCheckRequired: true,
       designCheckWasValid: ctx.guardFacts?.designCheckPassed === true,
@@ -166,6 +218,7 @@ export const writeTool: ToolDefinition<
       if (failure) return failure
       ensureBaselineSafe(ctx.workspace, normalized, previous)
       const written = writeTextFile(ctx.workspace, normalized, args.content)
+      const rebindRequired = rebindModel()
       const changes = diffDocuments(previous, args.content, { docPath: normalized })
       return {
         artifactPath: written.path,
@@ -173,6 +226,7 @@ export const writeTool: ToolDefinition<
         bytes: written.bytes,
         mode: "full",
         changes,
+        ...(rebindRequired ? { requirementModelRebindRequired: true } : {}),
         ...designHint,
       }
     }
@@ -206,6 +260,7 @@ export const writeTool: ToolDefinition<
     if (failure) return failure
     ensureBaselineSafe(ctx.workspace, normalized, existing)
     const written = writeTextFile(ctx.workspace, normalized, merged)
+    const rebindRequired = rebindModel()
     const changes = diffDocuments(existing, merged, { docPath: normalized })
     return {
       artifactPath: written.path,
@@ -214,6 +269,7 @@ export const writeTool: ToolDefinition<
       mode: "section",
       section: args.section,
       changes,
+      ...(rebindRequired ? { requirementModelRebindRequired: true } : {}),
       ...(args.section === 8
         ? designHint
         : { designCheckRequired: false, note: "本次修改不影响设计模型，设计校验结论保持有效。" }),

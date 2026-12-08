@@ -9,12 +9,15 @@ import path from "node:path"
 import { createHash } from "node:crypto"
 import { validateDocument, type DocIssue } from "../tools/validate"
 import { canonicalArtifactPath } from "./delivery-artifact"
+import { loadVerifiedRequirementModel } from "../../../shared/requirement-model/store"
 
 export { canonicalArtifactPath } from "./delivery-artifact"
 
 export interface ReviewEvidence {
   gate: "docs.req" | "docs.design"
   docHash: string
+  requirementModelPath?: string
+  requirementModelHash?: string
   validationHash: string
   validationOk: boolean
   errorCount: number
@@ -89,6 +92,7 @@ export function buildReviewEvidence(input: {
   const mechanicalErrors = Number(facts.validateErrorCount ?? issueErrors(outcome.issues).length)
   if (!Number.isFinite(mechanicalErrors) || mechanicalErrors < 0) problems.push("validationErrorCount:invalid")
   else if (mechanicalErrors > 0 && outcome.passed === true) problems.push("docs-validate:errors-present")
+  const requirementModelHash = typeof facts.requirementModelHash === "string" ? facts.requirementModelHash : undefined
   const inferenceCount = Number(facts.inferenceCount ?? 0)
   if (!Number.isFinite(inferenceCount) || inferenceCount <= 0) problems.push("ontology-infer:no-inferences")
   const errors = issueErrors(outcome.issues)
@@ -98,6 +102,8 @@ export function buildReviewEvidence(input: {
     evidence: {
       gate,
       docHash,
+      ...(typeof facts.requirementModelPath === "string" ? { requirementModelPath: facts.requirementModelPath } : {}),
+      ...(requirementModelHash ? { requirementModelHash } : {}),
       validationHash: validatedDocHash,
       validationOk: true,
       errorCount: errors.length,
@@ -175,6 +181,16 @@ export function verifyReviewEvidence(input: {
   const actualHash = fileHash(workspace, docPath)
   if (!actualHash || normalizeHash(currentDocHash) !== actualHash) problems.push("docHash:stale")
   if (evidence.docHash !== actualHash || evidence.validationHash !== actualHash) problems.push(`${gate}:stale`)
+  const requirementModel = loadVerifiedRequirementModel({
+    workspace,
+    docPath,
+    expectedDocHash: actualHash ?? undefined,
+  })
+  if (!requirementModel.ok || !requirementModel.model) {
+    problems.push(`${gate}:requirement-model-${requirementModel.code ?? "invalid"}`)
+  } else if (evidence.requirementModelHash && evidence.requirementModelHash !== fileHash(workspace, requirementModel.modelPath)) {
+    problems.push(`${gate}:requirement-model-stale`)
+  }
   if (evidence.validationOk !== true || evidence.errorCount > 0) problems.push(`${gate}:validation-failed`)
   if (!evidence.inference || evidence.inference.ok !== true || evidence.inference.count <= 0) {
     problems.push(`${gate}:inference-missing`)

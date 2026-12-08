@@ -5,7 +5,7 @@ import { z } from "zod"
 import type { AgentDefinition, ToolDefinition } from "../types"
 import type { LegacyToolDefinition } from "../../shared/legacy-tool"
 import { toolFail, toolOk } from "../../shared/lib/http"
-import { loadStateRecord, statesOfGuard } from "../../shared/tools/state-guard"
+import { loadStateRecord } from "../../shared/tools/state-guard"
 import { taskGuard } from "./state"
 import { taskTools } from "./tools/index"
 import { validateTaskFinalize } from "./lib/finalize-evidence"
@@ -96,62 +96,10 @@ export const agentPrompt = [
   "最终必须调用 task-finalize。",
 ].join("\n")
 
-const inputSchema = z.object({
-  text: z.string().min(1),
-  taskInstanceId: z.string().optional(),
-  applicationId: z.string().optional(),
-  jobId: z.string().optional(),
-  engine: z.string().optional(),
-  mode: z.enum(["FAILED", "SLOW"]).optional(),
-  taskName: z.string().optional(),
-  timeRange: z.object({ start: z.string().optional(), end: z.string().optional() }).optional(),
-})
-
-const outputSchema = z.object({
-  kind: z.enum(["chat", "diagnosis", "unsupported"]),
-  summary: z.string(),
-  reply: z.string().optional(),
-  runId: z.string().optional(),
-  verdict: z
-    .object({
-      category: z.string(),
-      subCategory: z.string().optional(),
-      rootCause: z.string().nullable(),
-      confidence: z.number().min(0).max(1),
-      level: z.string(),
-    })
-    .optional(),
-  reportPath: z.string().optional(),
-  reportJsonPath: z.string().optional(),
-  reportHash: z.string().optional(),
-  auditPath: z.string().optional(),
-  evidence: z.array(z.unknown()).default([]),
-  gaps: z.array(z.unknown()).default([]),
-  findings: z.array(z.unknown()).default([]),
-  nextSteps: z.array(z.unknown()).default([]),
-})
-
-export const taskAgent: AgentDefinition<z.infer<typeof inputSchema>, z.infer<typeof outputSchema>> = {
+export const taskAgent: AgentDefinition = {
   id: "task-agent",
   name: "任务智能诊断",
   description: "解析任务引用或现象描述，判定能力，按引擎/调度取证，复核证据并生成诊断报告。",
-  inputSchema,
-  outputSchema,
-  initialState: taskGuard.initial,
-  states: statesOfGuard(taskGuard),
   tools,
   systemPrompt: () => agentPrompt,
-  buildUserMessage: (input) =>
-    [
-      input.text,
-      input.taskInstanceId ? `taskInstanceId=${input.taskInstanceId}` : "",
-      input.applicationId ? `applicationId=${input.applicationId}` : "",
-      input.jobId ? `jobId=${input.jobId}` : "",
-      input.engine ? `engine=${input.engine}` : "",
-      input.mode ? `mode=${input.mode}` : "",
-      input.taskName ? `taskName=${input.taskName}` : "",
-      input.timeRange ? `timeRange=${JSON.stringify(input.timeRange)}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n"),
 }

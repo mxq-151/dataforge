@@ -1,13 +1,12 @@
 // @ts-nocheck
 /** 把 docs 角色注册为 DSH 原生工具，并复用 guardTool 的状态硬闸门。 */
-import { guardTool, allowedToolNames, loadStateRecord, markFinalized, assertStageReady } from "../../../shared/tools/state-guard"
-import { BackendContext, sanitizeForLlm } from "../../../shared/lib/backend"
-import { httpRequestScope, toolError } from "../../../shared/lib/http"
-import { withPublishVersionPin } from "../../../shared/lib/ontology"
-import { CODED_AGENT_IDS, getDshAgentSpec } from "../../../shared/dsh-agent-spec"
+import { guardTool, allowedToolNames, loadStateRecord, markFinalized, assertStageReady } from "../tools/state-guard"
+import { BackendContext, sanitizeForLlm } from "../lib/backend"
+import { httpRequestScope, toolError } from "../lib/http"
+import { withPublishVersionPin } from "../lib/ontology"
+import { CODED_AGENT_IDS, getDshAgentSpec } from "../dsh-agent-spec"
 import { zodToDshJsonSchema, parseWithZod } from "./schema"
 import { bindingForAgent, loadBackendContext, ensurePinnedPublishVersion, publishPinError } from "./runtime-context"
-import { validateFinalize } from "./finalize"
 import { postDshEvent } from "./bridge-client"
 import { canonicalToolValue, outputOf } from "./tool-output"
 
@@ -147,9 +146,14 @@ export function registerDocsTools(ctx, options) {
                   return canonicalToolValue({ ok: false, code: "E_STATE_FACTS", message: `finalize 缺少条件：${problems.join(", ")}` })
                 }
                 // 业务 finalize 成功后才允许 child turn 结束。
+                const finalized = await options.business?.childFinalize?.({
+                  binding, args, facts, workspace: binding.workspace,
+                })
+                if (finalized && finalized.ok === false) return canonicalToolValue(finalized)
+                const finalizeOutput = { ...args, ...(finalized?.output ?? {}) }
                 markFinalized(sessionId, spec.guard)
                 exec.concludeTurn?.()
-                return canonicalToolValue({ ok: true, ...args })
+                return canonicalToolValue({ ok: true, ...finalizeOutput })
               }
               // docs 走服务端契约 + hash 校验；其他 root agent 走通用阶段与业务 finalize。
               if (spec.id !== "docs-agent") {
@@ -198,7 +202,10 @@ export function registerDocsTools(ctx, options) {
                     : { data: safeOutput }),
                 })
               }
-              const result = await validateFinalize({
+              if (!options.business?.rootFinalize) {
+                return canonicalToolValue({ ok: false, code: "E_FINALIZE_UNAVAILABLE", message: "当前 Agent 未注册业务 finalize" })
+              }
+              const result = await options.business.rootFinalize({
                 spec, sessionId, workspace: binding.workspace, input: args, publishVersion,
               })
               if (!result.ok) return canonicalToolValue(result)

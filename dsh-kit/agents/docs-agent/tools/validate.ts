@@ -13,6 +13,8 @@ import { successObjectSchema, ToolIssueSchema } from "../../../shared/lib/tool-o
 import type { ToolDefinition } from "../../types"
 import { readTextFile, sha256 } from "../../../shared/lib/util"
 import { DOC_CHAPTERS } from "./build-outline"
+import { preflightRequirementModel } from "../lib/requirement-preflight"
+import { loadVerifiedRequirementModel } from "../../../shared/requirement-model/store"
 import {
   findColumn,
   isPlaceholder,
@@ -85,7 +87,36 @@ export const validateTool: ToolDefinition<{ path: string }, Record<string, unkno
   }),
   async execute(args, ctx) {
     const document = readTextFile(ctx.workspace, args.path)
-    const result = validateDocument(document) as unknown as Record<string, unknown>
+    const mechanical = validateDocument(document)
+    const model = loadVerifiedRequirementModel({ workspace: ctx.workspace, docPath: args.path })
+    const preflight = model.ok && model.model
+      ? preflightRequirementModel(model.model)
+      : null
+    const modelIssues = model.ok ? [] : [{
+      code: model.code ?? "E_REQUIREMENT_MODEL_INVALID",
+      severity: "error" as const,
+      message: model.message ?? "结构化需求模型无效",
+    }]
+    const recordIssues = !preflight || preflight.ok ? [] : preflight.issues.map((issue) => ({
+      code: issue.code,
+      severity: "error" as const,
+      itemType: issue.itemType,
+      itemRef: issue.itemRef,
+      message: issue.message,
+    }))
+    const result = {
+      ...mechanical,
+      ok: mechanical.ok && model.ok && Boolean(preflight?.ok),
+      issues: [...mechanical.issues, ...modelIssues, ...recordIssues],
+      requirementModel: {
+        status: model.ok ? "passed" : model.code ?? "failed",
+        ...(model.modelPath ? { modelPath: model.modelPath } : {}),
+      },
+      recordMapping: {
+        status: preflight?.ok ? "passed" : "failed",
+        issues: recordIssues,
+      },
+    } as unknown as Record<string, unknown>
     let vocabulary: Record<string, string[]> = {}
     const contractWarnings: string[] = []
     try {

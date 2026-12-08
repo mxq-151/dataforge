@@ -18,7 +18,7 @@ import { readTextFile, writeTextFile } from "../../../shared/lib/util"
 import { toolFail, toolOk } from "../../../shared/lib/http"
 import { extractSqlTables, normalizeTableName } from "../lib/whitelist"
 import { extractEmbeddedSql, extractJoinKeyPairs } from "../lib/ontology-evidence"
-import { isPlanArtifactPath, resolveCodePath } from "../lib/code-structure"
+import { isPlanArtifactPath, resolveCodePath } from "../../../shared/code-artifact/code-structure"
 
 const CODE_EXT = /\.(sql|py|scala|java|kt)$/i
 const SKIP_DIRS = new Set(["node_modules", ".git", ".llm-calls", "runs", "plans", "docs", "ddls", "resources"])

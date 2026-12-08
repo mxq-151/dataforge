@@ -6,8 +6,8 @@
  * - 纯文本与数组分别包成 { text } / { data }，保证输出始终是 object。
  */
 import { zodToDshJsonSchema } from "./schema"
-import { hasStrictSuccessSchema, toolOutputSchema } from "../../../shared/lib/tool-output-contract"
-import { sanitizeForLlm } from "../../../shared/lib/backend"
+import { hasStrictSuccessSchema, toolOutputSchema } from "../lib/tool-output-contract"
+import { sanitizeForLlm } from "../lib/backend"
 
 /** 未声明 outputSchema 的工具仍返回对象；DSH 统一按 object 校验。 */
 export const UNTYPED_OUTPUT = {

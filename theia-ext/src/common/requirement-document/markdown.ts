@@ -196,12 +196,18 @@ export function parseLabeledItems(
       const field = line.match(/^\s*[-*]?\s*([^：:|]{2,24})\s*[：:]\s*(.+?)\s*$/);
       if (!field) continue;
       const label = field[1].replace(/^#+\s*/, '').trim();
+      let matchedName: string | undefined;
+      let matchedScore = -1;
       for (const [name, aliases] of Object.entries(fieldAliases)) {
-        if (aliases.some(alias => label === alias || label.includes(alias))) {
-          fields[name] = field[2].trim();
-          break;
+        for (const alias of aliases) {
+          const score = label === alias ? 10_000 + alias.length : label.includes(alias) ? alias.length : -1;
+          if (score > matchedScore) {
+            matchedScore = score;
+            matchedName = name;
+          }
         }
       }
+      if (matchedName) fields[matchedName] = field[2].trim();
     }
     items.push({ code, fields, start });
   }

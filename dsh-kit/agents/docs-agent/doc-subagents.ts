@@ -11,6 +11,7 @@
 import { z } from "zod"
 import { defineSubAgent, type SubAgentSpec } from "../../shared/subagent"
 import { buildDesignEvidence, buildReviewEvidence, issueErrors } from "./lib/evidence"
+import { loadVerifiedRequirementModel } from "../../shared/requirement-model/store"
 
 const reviewArgs = {
   passed: z.boolean().describe("审查是否通过；存在 error 级问题时必须为 false"),
@@ -44,7 +45,7 @@ const reviewArgs = {
   cleaningRules: z
     .array(z.object({ code: z.string(), action: z.string().optional(), targetLevel: z.string().optional() }))
     .default([]),
-  qaRules: z.array(z.object({ type: z.string() })).default([]),
+  qaRules: z.array(z.object({ code: z.string(), type: z.string().optional() })).default([]),
 }
 
 /** 指标挖掘模式：guided=带具体示例；autonomous=只给方法与关系数据，默认自主。 */
@@ -148,12 +149,14 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
       prompt: [
         "你是需求文档编写子 agent。",
         "先用 docs-discover-context 读取业务域/表/指标/术语，再用 docs-build-outline 取固定 9 章大纲。",
-        "编写完整 Markdown 后用 docs-write 写入工作区；最后调用 req-writer-finalize 提交 artifactPath/docHash/domain/summary。",
-        "若输入含 artifactPath 和 previousIssues，说明这是审查后的修复：先 docs-read 一次，逐条修复 previousIssues；修复已有文档时用 docs-write({path, section, content}) 只替换涉及章节，不要整篇重发。",
+        "需求条目必须通过 docs-requirement-model 提交：首次可用 rebuild 显式整理旧稿，后续用 changes 批量 upsert indicators/cleaningRules/qualityRules/acceptanceItems/deliveryObjects；工具会自动投影第 5/6/7/9 章并绑定 docHash。不要手写或用 docs-write 改这些托管章节。",
+        "第 1～4 章用 docs-write 编写；第 8 章由 data-designer 完成。全部条目与叙述完成后调用 req-writer-finalize，并回传 docs-requirement-model 返回的 modelPath/modelHash/docHash。",
+        "若输入含 artifactPath 和 previousIssues，说明这是审查后的修复：先 docs-read 一次，逐条修复 previousIssues；第 1～4 章用 docs-write({path, section, content})，第 5/6/7/9 章只能用 docs-requirement-model upsert 修复，不要整篇重发。",
         "更新已有文档前先看 docs-read 返回的 history.changes（相对上一历史版本）；docs-write 返回的 changes 是本次写入改动，提交 finalize 前用它核对改动范围。",
         "写完即调用 finalize；不要为确认而反复读取全文。",
         "各模块内容必须写在对应章节内（docs-validate 按章切片校验，字段写在错误章节同样判失败）；第 5 章指标逐条列全 13 项字段。",
-        "第 5/6/7 章的条目必须用 Markdown 表格逐行列出（表头使用对应字段名）；docs-validate 按表格数据行计数，列表式写法会被判为条目缺失。",
+        "第 5/6/7 章每条记录还要能映射为需求记录：填写资产/提议 ID 或 proposedId、状态；清洗规则填写来源/目标、目标层级、rulesetCode、cleaningVersion 与 action 所需 params JSON；质检规则填写合法 ruleType、处理方式与 trigger。缺少这些内容即使结构校验通过，docs-finalize 也会在记录预检时拒绝。",
+        "结构化 item.fields 使用需求字段 key（如 meaning/domain/caliber/grain/time/drill/filter/source/sourceFields/unit/precision/owner；清洗 phase/action/sourceTable/targetTable/targetFields/targetLevel/params；质检 type/target/severity/expression/handling/trigger）。工具会生成表格，不需要模型拼 Markdown 表头。",
         "不得编造工具未返回的表、字段或指标；缺信息时写入待确认问题，不要填假数据。",
         ...REQ_WRITER_MINING_LINES,
         "血缘核验只针对新指标依赖的已发布基础指标/源表字段：metric-lineage 的 seeds 用 metric:/table:/字段 assetId，relation-path/impact-analysis 才用 bentity: 实体 id；禁止把新指标编码当 seeds。",
@@ -164,6 +167,7 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
       ].join("\n"),
       toolNames: [
         "docs-discover-context",
+        "docs-requirement-model",
         "docs-build-outline",
         "docs-ontology-relations",
         "docs-ontology-infer",
@@ -176,6 +180,19 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
         docHash: z.string(),
         domain: z.string(),
         summary: z.string(),
+        requirementModelPath: z.string().optional().describe("系统校验的需求模型路径；无需模型填写"),
+        requirementModelHash: z.string().optional().describe("系统校验的需求模型 hash；无需模型填写"),
+      },
+      finalizeGuard: (input, _facts, context) => {
+        const record = input as { artifactPath?: unknown; docHash?: unknown }
+        if (!context.workspace || typeof record.artifactPath !== "string") return ["requirementModel:workspace-or-path-missing"]
+        const verified = loadVerifiedRequirementModel({
+          workspace: context.workspace,
+          docPath: record.artifactPath,
+          expectedDocHash: typeof record.docHash === "string" ? record.docHash : undefined,
+        })
+        if (!verified.ok) return [`requirementModel:${verified.code ?? "invalid"}`]
+        return []
       },
     }),
     defineSubAgent({
@@ -194,18 +211,25 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
         "1) 指标口径是否可计算、来源表字段是否真实存在；",
         "2) 清洗规则是否覆盖主要质量风险，动作与目标层级是否合理；",
         "3) 章节之间是否矛盾（粒度、时间口径、过滤条件）。",
-        "passed 仅在没有 error 级问题时为 true；每个问题给出 code/severity/path/message/repair。",
+        "passed 仅在没有 error 级问题时为 true；每个问题给出 code/severity/path/message/repair。还必须核对每条记录的资产/提议 ID、清洗 params/targetLevel、质检 ruleType/remediation/trigger；这些记录映射问题与结构 error 一样阻断 passed。",
         "finalize 必须回传 docHash=本次审查文档的 sha256（与 docs-read/docs-validate 返回一致）；缺失或不一致会被拒绝。",
         "对指标血缘或关系路径有疑问时，用 docs-ontology-infer 核对（metric-lineage 用 metric:/table:/字段 assetId；关系路径用 bentity:），不要凭印象判断。",
         "新指标编码允许未注册；不要仅因编码未注册就判失败，但必须核对它依赖的基础指标/来源字段是否有已发布血缘，或公式是否可计算。",
         REQ_REVIEWER_MINING_LINE,
-        "最后调用 req-reviewer-finalize，同时回传 metrics/cleaningRules/qaRules 摘要供服务端词表校验。",
+        "最后调用 req-reviewer-finalize，同时回传覆盖当前文档全部条目的 metrics/cleaningRules/qaRules 摘要（每项带 code）；摘要数量或编码缺失会导致父 finalize 失败。",
       ].join("\n"),
-      toolNames: ["docs-ontology-infer", "docs-read", "docs-validate"],
+      toolNames: ["docs-ontology-infer", "docs-read", "docs-validate", "docs-requirement-model"],
       finalizeDescription: "提交需求文档审查结论（passed + issues + 规则摘要）",
       finalizeArgs: reviewArgs,
       finalizeGuard: reviewFinalizeGuard,
-      observe: REVIEWER_OBSERVE,
+      observe: {
+        ...REVIEWER_OBSERVE,
+        "docs-requirement-model": (result: Record<string, unknown>) => ({
+          requirementModelPath: result.modelPath,
+          requirementModelHash: result.modelHash,
+          requirementModelValidated: result.passed === true,
+        }),
+      },
     }),
     defineSubAgent({
       id: "data-designer",
@@ -329,7 +353,14 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
       finalizeDescription: "提交数据设计审查结论（passed + issues）",
       finalizeArgs: reviewArgs,
       finalizeGuard: reviewFinalizeGuard,
-      observe: REVIEWER_OBSERVE,
+      observe: {
+        ...REVIEWER_OBSERVE,
+        "docs-requirement-model": (result: Record<string, unknown>) => ({
+          requirementModelPath: result.modelPath,
+          requirementModelHash: result.modelHash,
+          requirementModelValidated: result.passed === true,
+        }),
+      },
     }),
   ].map((item) => [item.id, item]),
 )

@@ -5,7 +5,6 @@ import { z } from "zod"
 import type { AgentDefinition, ToolDefinition } from "../types"
 import type { LegacyToolDefinition } from "../../shared/legacy-tool"
 import { toolOk } from "../../shared/lib/http"
-import { statesOfGuard } from "../../shared/tools/state-guard"
 import { dataGuard } from "./state"
 import {
   queryTargetsTool,
@@ -61,33 +60,10 @@ export const agentPrompt = [
   "最终必须调用 data-finalize。",
 ].join("\n")
 
-const inputSchema = z.object({
-  question: z.string().min(1),
-  datasourceId: z.number().int().positive().optional(),
-  maxRows: z.number().int().positive().max(5_000).optional(),
-})
-
-const outputSchema = z.object({
-  question: z.string(),
-  sql: z.string(),
-  datasourceId: z.number(),
-  columns: z.array(z.object({ name: z.string(), type: z.string().optional(), masked: z.boolean().optional() })),
-  rows: z.array(z.record(z.string(), z.unknown())),
-  rowCount: z.number(),
-  truncated: z.boolean(),
-  explanation: z.string(),
-  warnings: z.array(z.string()).default([]),
-})
-
-export const dataAgent: AgentDefinition<z.infer<typeof inputSchema>, z.infer<typeof outputSchema>> = {
+export const dataAgent: AgentDefinition = {
   id: "data-agent",
   name: "问数",
   description: "基于本体语义上下文生成只读 SQL，静态校验后执行并给出可解释答案。",
-  inputSchema,
-  outputSchema,
-  initialState: dataGuard.initial,
-  states: statesOfGuard(dataGuard),
   tools,
   systemPrompt: () => agentPrompt,
-  buildUserMessage: (input) => JSON.stringify({ question: input.question, datasourceId: input.datasourceId, maxRows: input.maxRows }),
 }

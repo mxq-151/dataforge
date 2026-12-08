@@ -20,7 +20,8 @@ import { z } from "zod"
 import type { ToolDefinition } from "../../types"
 import { fileExists, readTextFile, writeTextFile } from "../../../shared/lib/util"
 import { toolFail } from "../../../shared/lib/http"
-import { getDocMetricState, extractDocMetricCodes, extractDocMetricStatuses } from "../lib/doc-metrics"
+import { getDocMetricState } from "../lib/requirement-metric-state"
+import { readVerifiedDocLedger } from "../lib/doc-ledger"
 import { extractSqlTables, fetchPublishedTables, getWhitelist, mergeWhitelist, stringArrayFrom, tableViolations } from "../lib/whitelist"
 import {
   extractEmbeddedSql,
@@ -30,8 +31,9 @@ import {
   resetJoinEvidence,
   type JoinKeyPair,
 } from "../lib/ontology-evidence"
-import { CODE_TOP_PREFIXES, codeHeaderIssues, isPlanArtifactPath, resolveCodePath, upstreamGraphIssues } from "../lib/code-structure"
+import { CODE_TOP_PREFIXES, codeHeaderIssues, isPlanArtifactPath, resolveCodePath, upstreamGraphIssues } from "../../../shared/code-artifact/code-structure"
 import { successObjectSchema, ToolFileSchema, ToolIssueSchema } from "../../../shared/lib/tool-output-contract"
+import { inspectProjectTests, verifyCodeSyntax } from "../../../shared/code-artifact/verification"
 
 export { CODE_TOP_PREFIXES as WRITE_PREFIXES }
 
@@ -75,19 +77,25 @@ export const writeTool: ToolDefinition<{ files: z.infer<typeof FileSchema>[] }, 
   execute(args, ctx) {
     const state = getDocMetricState(ctx.sessionId)
     const parentInput = (ctx.input ?? {}) as Record<string, unknown>
-    // code-write 在 sql/job 子 agent 中执行，sessionId 与父编排器不同，
-    // 且子 agent 的 ctx.input 是 root run input；直接从文档解析生效/删除指标。
+    // code-write 在 sql/job 子 agent 中执行，sessionId 与父编排器不同；
+    // 缓存未继承时从同一已验证需求模型读取，不做 Markdown 正则提取。
     let known = state?.active
     let deleted = state?.deleted
     if (!known) {
-      const docPath = typeof parentInput.docPath === "string" ? parentInput.docPath : ""
+      const docPath = typeof parentInput.docPath === "string"
+        ? parentInput.docPath
+        : typeof ctx.guardFacts?.docPath === "string" ? ctx.guardFacts.docPath : ""
+      const docHash = typeof parentInput.docHash === "string"
+        ? parentInput.docHash
+        : typeof ctx.guardFacts?.docHash === "string" ? ctx.guardFacts.docHash : undefined
       if (docPath) {
-        try {
-          const document = readTextFile(ctx.workspace, docPath)
-          known = new Set(extractDocMetricCodes(document))
-          deleted = extractDocMetricStatuses(document).deleted
-        } catch {
-          // 文档不可读时回退到 run input 中的交接字段。
+        const verified = readVerifiedDocLedger(ctx.workspace, docPath, docHash, { useHistory: false })
+        if (verified.model) {
+          const metricItems = verified.model.indicators
+          known = new Set(metricItems.map((item) => item.code.toUpperCase()))
+          deleted = new Set(metricItems
+            .filter((item) => item.changeStatus === "removed" || /(?:删除|废弃|下线)/.test(item.fields.status ?? ""))
+            .map((item) => item.code.toUpperCase()))
         }
       }
     }
@@ -161,7 +169,19 @@ export const checkTool: ToolDefinition<{ files: z.infer<typeof FileSchema>[] }, 
   description:
     "自检已写入文件：存在性、SQL 危险语句/空文件检查、SQL 表引用与表白名单（发布版资产 ∪ 文档设计表）一致性，以及 JOIN 键对与发布版本体业务 Schema 的对齐（内嵌 SQL 字符串同样校验）。plans/*.json 只校验存在性与 JSON 结构。files 只需传 path，content 从磁盘读取，避免重复传输。",
   inputSchema: z.object({ files: z.array(FileSchema).min(1) }),
-  outputSchema: successObjectSchema({ ok: z.boolean(), issues: z.array(ToolIssueSchema) }),
+  outputSchema: successObjectSchema({
+    ok: z.boolean(),
+    issues: z.array(ToolIssueSchema),
+    verificationStatus: z.enum(["passed", "failed", "unavailable", "not-required"]).optional(),
+    verificationChecks: z.array(z.object({
+      kind: z.string(),
+      command: z.string().optional(),
+      exitCode: z.number().optional(),
+      status: z.enum(["passed", "failed", "unavailable", "not-required"]),
+    })).optional(),
+    testStatus: z.enum(["no-tests", "not-run"]).optional(),
+    testEvidence: z.object({ status: z.string(), basis: z.string() }).optional(),
+  }),
   // 多文件检查会产生大量 issues；放宽预算，避免只保留前 5 条。
   maxResultBytes: 256 * 1024,
   maxResultChars: 128_000,
@@ -305,6 +325,9 @@ export const checkTool: ToolDefinition<{ files: z.infer<typeof FileSchema>[] }, 
         }
       }
     }
+    const verification = await verifyCodeSyntax({ workspace: ctx.workspace, files: checkedTargets })
+    const testEvidence = inspectProjectTests(ctx.workspace, checkedTargets)
+    issues.push(...verification.issues)
     // @upstream 依赖图校验：存在性 + 环检测（沿 upstream 递归闭包）；异常降级为警告。
     if (checkedTargets.length > 0) {
       try {
@@ -317,6 +340,14 @@ export const checkTool: ToolDefinition<{ files: z.infer<typeof FileSchema>[] }, 
         })
       }
     }
-    return { ok: !issues.some((issue) => issue.severity === "error"), issues }
+    return {
+      ok: !issues.some((issue) => issue.severity === "error"),
+      issues,
+      verificationStatus: verification.status,
+      verificationChecks: verification.checks,
+      // 当前 code-check 不执行项目测试；不得把语法/编译通过表述为测试通过。
+      testStatus: testEvidence.status,
+      testEvidence,
+    }
   },
 }

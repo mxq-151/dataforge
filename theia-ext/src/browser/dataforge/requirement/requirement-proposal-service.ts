@@ -17,6 +17,7 @@ import { baseNameOf, isRequirementDocPath, parseRequirementTitle, requirementTit
 import { isPathUnder, toRelativePath } from '../utils/pathUtils';
 import { canonicalRequirementFilePath } from '../../../common/requirement-submission/requirement-file-path';
 import { submitRequirementRecordWorkflow } from './requirement-record-submission';
+import { loadBrowserRequirementModel } from './requirement-model-file';
 
 const asMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -92,11 +93,19 @@ export class RequirementProposalService {
     if (!filePath) {
       return { ok: false, error: '无法把需求文档路径规范化为工作区相对路径，已停止提交' };
     }
+    const modelResult = await loadBrowserRequirementModel({ files: this.fileService, docUri: filePath, document });
+    if (!modelResult.ok || !modelResult.model) {
+      this.log('WARN', `[requirement] ${modelResult.message}`);
+      await this.messages.warn(modelResult.message ?? '结构化需求模型校验未通过，已停止提交');
+      return { ok: false, error: modelResult.message ?? '结构化需求模型校验未通过' };
+    }
+
     this.log('INFO', `[requirement] 提交需求记录：${filePath}`);
     try {
       const result = await submitRequirementRecordWorkflow({
         filePath,
         document,
+        requirementModel: modelResult.model,
         onProgress: progress => this.log('INFO', `[requirement] ${progress.message}`)
       });
       if (result.ok) {

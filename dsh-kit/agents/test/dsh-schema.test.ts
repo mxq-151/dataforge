@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { parseWithZod, zodToDshParameters, zodToDshJsonSchema } from "../docs-agent/lib/schema"
+import { parseWithZod, zodToDshParameters, zodToDshJsonSchema } from "../../shared/dsh-runtime/schema"
 
 describe("zodToDshParameters", () => {
   it("preserves required, nested object, array and defaults", () => {

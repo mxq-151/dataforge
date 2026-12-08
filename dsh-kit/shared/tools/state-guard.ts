@@ -581,40 +581,6 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
   }
 }
 
-/**
- * 从 GuardConfig 推导 AgentDefinition.states（展示用，单一事实源仍是 GuardConfig）。
- * transitions 取该阶段允许工具的字符串 advance 目标；函数 advance 视为停留。
- */
-export function statesOfGuard(guard: GuardConfig): Record<string, StateDefinition> {
-  const stages = new Set<string>([
-    guard.initial,
-    guard.finalStage,
-    ...(guard.blockedStages ?? []),
-    ...Object.keys(guard.allowed),
-  ])
-  const finalizeStages = guard.finalizeStages ?? [guard.finalStage]
-  const out: Record<string, StateDefinition> = {}
-  for (const stage of stages) {
-    const allowed = [...(guard.allowed[stage] ?? [])]
-    if (finalizeStages.includes(stage) && !allowed.includes(guard.finalizeTool)) {
-      allowed.push(guard.finalizeTool)
-    }
-    const transitions = new Set<string>()
-    for (const tool of allowed) {
-      const next = guard.advance[tool]
-      if (typeof next === "string" && next && next !== stage) transitions.add(next)
-    }
-    const terminal = finalizeStages.includes(stage) && stage !== guard.initial
-    out[stage] = {
-      name: stage,
-      allowedTools: allowed,
-      transitions: [...transitions],
-      terminal,
-    }
-  }
-  return out
-}
-
 export function resetStateForTest(sessionId: string, config: GuardConfig): void {
   try {
     deleteAgentState(sessionId, config.agentId)

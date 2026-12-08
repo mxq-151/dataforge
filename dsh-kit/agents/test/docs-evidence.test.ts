@@ -10,6 +10,7 @@ import {
   verifyDesignEvidence,
   verifyReviewEvidence,
 } from "../docs-agent/lib/evidence"
+import { writeModelForDocument } from "./support/requirement-model-fixture"
 
 const DOC = [
   "## 1. 文档信息\nok",
@@ -62,7 +63,7 @@ beforeEach(() => {
   docPath = "docs/sales/sales_开发需求.md"
   modelPath = "docs/sales/sales_设计模型.json"
   fs.mkdirSync(path.dirname(path.join(workspace, docPath)), { recursive: true })
-  fs.writeFileSync(path.join(workspace, docPath), DOC)
+  writeModelForDocument(workspace, docPath, DOC)
   fs.writeFileSync(path.join(workspace, modelPath), JSON.stringify({ entities: [], relations: [] }, null, 2))
   docHash = fileHash(workspace, docPath)!
   modelHash = fileHash(workspace, modelPath)!
@@ -176,8 +177,8 @@ describe("captured dispatch evidence", () => {
   })
 
   it("outcome 不得用同 hash 的另一路径替换父绑定文档", () => {
-    const otherPath = "docs/sales/other.md"
-    fs.writeFileSync(path.join(workspace, otherPath), DOC)
+    const otherPath = "docs/sales/other_开发需求.md"
+    writeModelForDocument(workspace, otherPath, DOC)
     const swapped = verifyCapturedDocsOutcome({
       target: "req-reviewer",
       outcome: reviewOutcome({ artifactPath: otherPath }),

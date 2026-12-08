@@ -25,7 +25,7 @@
  */
 import fs from "node:fs"
 import path from "node:path"
-import { readTextFile } from "../../../shared/lib/util"
+import { readTextFile } from "../lib/util"
 
 /** 顶层目录白名单（结构规范唯一事实源；write.ts 转发导出保持兼容）。
  *  ddls/ 由 docs-agent 的 data-designer（ddl-write）产出，不在 code-agent 写入范围。 */

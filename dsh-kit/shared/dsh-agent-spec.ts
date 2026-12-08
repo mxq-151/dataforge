@@ -189,7 +189,7 @@ export function getDshDocsAgentSpec(agentId: string): DshAgentSpec | null {
     cachedDocsRoot = {
       id: DOCS_ROOT_ID,
       root: true,
-      prompt: `${docsAgent.systemPrompt({ agent: docsAgent, state: docsGuard.initial })}\n${DSH_PROTOCOL}`,
+      prompt: `${docsAgent.systemPrompt()}\n${DSH_PROTOCOL}`,
       guard: docsGuard,
       tools: [dispatch, ...business, finalize],
       finalizeTool: "docs-finalize",
@@ -278,7 +278,7 @@ function rootSpec(id: keyof typeof ROOT_AGENTS): DshAgentSpec {
   const spec: DshAgentSpec = {
     id,
     root: true,
-    prompt: `${agent.systemPrompt({ agent, state: guard.initial })}\n${DSH_PROTOCOL}`,
+    prompt: `${agent.systemPrompt()}\n${DSH_PROTOCOL}`,
     guard: guard as GuardConfig,
     tools,
     finalizeTool: guard.finalizeTool,

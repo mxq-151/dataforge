@@ -5,19 +5,28 @@
  * 只接管具有可信 task envelope 的 root 及其受控 child；其他 DSH 会话不注册
  * 业务工具，也不改变原有 QA/Ontology/通用聊天行为。
  */
-import { registerDocsTools } from "./lib/register-tools"
-import { createDispatchService } from "./lib/dispatch"
-import { registerTurnControl, persistOutcome } from "./lib/turn"
-import { ensureRootContext, bindingForAgent, rootBindingFor, cachePublishVersion } from "./lib/runtime-context"
-import { readTaskEnvelope } from "./lib/binding"
+import { registerDocsTools } from "../../shared/dsh-runtime/register-tools"
+import { createDispatchService } from "../../shared/dsh-runtime/dispatch"
+import { registerTurnControl, persistOutcome } from "../../shared/dsh-runtime/turn"
+import { ensureRootContext, bindingForAgent, rootBindingFor, cachePublishVersion } from "../../shared/dsh-runtime/runtime-context"
+import { readTaskEnvelope } from "../../shared/dsh-runtime/binding"
 import { loadStateRecord } from "../../shared/tools/state-guard"
 import { docsGuard } from "./state"
 import { getDshAgentSpec } from "../../shared/dsh-agent-spec"
-import { putRunOutcome } from "./lib/bridge-client"
-import { readChildFinalize, bindSessionQuery } from "./lib/session-query"
-import { createDshBriefStore } from "./lib/brief-store"
-import { parseWithZod } from "./lib/schema"
-import { beginDshDocsRun, persistDshDocsBrief } from "../../shared/dsh-recovery"
+import { putRunOutcome } from "../../shared/dsh-runtime/bridge-client"
+import { readChildFinalize, bindSessionQuery } from "../../shared/dsh-runtime/session-query"
+import { createDshBriefStore } from "../../shared/dsh-runtime/brief-store"
+import { parseWithZod } from "../../shared/dsh-runtime/schema"
+import { validateFinalize } from "./lib/finalize"
+import { loadVerifiedRequirementModel } from "../../shared/requirement-model/store"
+import { fileHash, verifyCapturedDocsOutcome } from "./lib/evidence"
+import { loadDocsStageContract } from "./lib/contract-context"
+import { buildRunIdentity } from "../../shared/lib/run-identity"
+import { loadBackendContext, ensurePinnedPublishVersion } from "../../shared/dsh-runtime/runtime-context"
+import { BackendContext } from "../../shared/lib/backend"
+import { httpRequestScope } from "../../shared/lib/http"
+import { loadServerContract } from "../../shared/lib/server-contract"
+import { beginDshDocsRun, persistDshDocsBrief } from "./lib/run-recovery"
 import { reconcileDshDispatches, acknowledgeDshRecoveryTarget } from "../../shared/dsh-dispatch"
 import {
   findActiveDshAttemptByTarget,
@@ -110,6 +119,8 @@ export function apply(ctx) {
     // 读不到则标记中断，不自动重放写 Agent。
     const report = await reconcileDshDispatches(sessionId, spec.guard, binding.workspace, {
       readCaptured: attempt => readCapturedFinalize(attempt),
+      childGuardForTarget: target => getDshAgentSpec(target)?.guard,
+      verifyOutcome: verifyCapturedDocsOutcome,
     })
     if (report.applied.length > 0 || report.interrupted.length > 0 || report.conflicts.length > 0) {
       await postRecoveryEvent(binding, "recovery.reconciled", report)
@@ -163,7 +174,7 @@ export function apply(ctx) {
   async function postRecoveryEvent(binding, type, data) {
     try {
       const envelope = envelopeOf(binding)
-      const { postDshEvent } = await import("./lib/bridge-client")
+      const { postDshEvent } = await import("../../shared/dsh-runtime/bridge-client")
       await postDshEvent(envelope.bridgeUrl, {
         type,
         dataforgeSessionId: binding.dataforgeSessionId,
@@ -298,6 +309,75 @@ export function apply(ctx) {
 
   registerDocsTools(ctx, {
     dispatch: dispatchService.dispatch,
+    business: {
+      rootFinalize: validateFinalize,
+      async childFinalize({ binding, args, workspace }) {
+        if (binding.agentId !== "req-writer" || typeof args.artifactPath !== "string") return { ok: true }
+        const verified = loadVerifiedRequirementModel({
+          workspace,
+          docPath: args.artifactPath,
+          expectedDocHash: typeof args.docHash === "string" ? args.docHash : undefined,
+        })
+        if (!verified.ok) {
+          return { ok: false, code: verified.code, message: verified.message, issues: verified.issues }
+        }
+        return {
+          ok: true,
+          output: {
+            requirementModelPath: verified.modelPath,
+            requirementModelHash: fileHash(workspace, verified.modelPath),
+          },
+        }
+      },
+      verifyDispatchOutcome: verifyCapturedDocsOutcome,
+      async docsStageContract({ parentBinding, parentSessionId, stage }) {
+        const cacheKey = `${parentSessionId}:${parentBinding.turnId}`
+        try {
+          const backendContext = await loadBackendContext(parentBinding, parentBinding.turnId)
+          return await httpRequestScope({
+            apiHost: backendContext.apiHost,
+            authToken: backendContext.authToken,
+            userKey: backendContext.identity?.userKey,
+            hostKey: backendContext.identity?.hostKey ?? backendContext.apiHost,
+            projectRoot: parentBinding.workspace,
+          }, async () => {
+            const backend = new BackendContext({
+              apiHost: backendContext.apiHost,
+              authToken: backendContext.authToken,
+              writeProcessEnv: false,
+            })
+            const pinned = await ensurePinnedPublishVersion(parentBinding, backend)
+            if (typeof pinned !== "number" || pinned <= 0) throw new Error("publish version unavailable")
+            return loadDocsStageContract({
+              cacheKey, stage,
+              loadContract: () => loadServerContract(pinned),
+            })
+          })
+        } catch {
+          return loadDocsStageContract({
+            cacheKey, stage,
+            loadContract: async () => { throw new Error("contract unavailable") },
+          })
+        }
+      },
+      async persistBrief({ rootEnvelope, parentBinding, parentSessionId, current, attempt, applied }) {
+        const identity = buildRunIdentity({
+          ...rootEnvelope.identity,
+          userKey: rootEnvelope.identity.userKey ?? null,
+          agentId: "docs-agent",
+          sessionId: parentSessionId,
+          runId: parentBinding.turnId,
+        })
+        await persistDshDocsBrief({
+          identity,
+          objectiveKey: String(current.facts.objectiveKey ?? attempt.scopeHash),
+          runId: parentBinding.turnId,
+          requestText: rootEnvelope.requestText,
+          runStatus: applied.state === "blocked" ? "blocked" : "running",
+          saveBrief: input => briefStore.save(parentSessionId, input),
+        })
+      },
+    },
     envelopeOf,
     runInputFor: binding => {
       try {

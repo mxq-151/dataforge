@@ -97,6 +97,13 @@ export function validatePlanReport(
   opts: { tables: Set<string>; strict: boolean; evidence?: JoinEvidenceIndex | null },
 ): { ok: boolean; issues: PlanIssue[] } {
   const issues: PlanIssue[] = []
+  if (report.analysisError && report.analysisError.trim()) {
+    issues.push({
+      code: "E_PLAN_ANALYSIS",
+      severity: "error",
+      message: `harness 未能生成可分析的执行计划：${report.analysisError.trim().slice(0, 1000)}`,
+    })
+  }
   // 表引用 ⊆ 白名单：报告里的表是计划树真实引用，比 plan 声明更接近事实。
   const violations = tableViolations(report.tables, opts.tables)
   for (const table of violations) {

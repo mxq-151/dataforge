@@ -1,6 +1,6 @@
 // @ts-nocheck
 /** 到 Theia Context Bridge 的最小 HTTP 客户端；token 只从进程环境读取。 */
-import { sanitizeForLlm } from "../../../shared/lib/backend"
+import { sanitizeForLlm } from "../lib/backend"
 
 function token(): string {
   return process.env.DATAFORGE_DSH_BRIDGE_TOKEN ?? ""

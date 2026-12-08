@@ -19,11 +19,14 @@ import {
 } from 'lucide-react';
 import { ApiError } from '../../api';
 import {
-  parseRequirementDocumentItems,
   proposedItemCount,
   requirementPublishBlock,
   requirementRecordsApi
 } from '../../api/requirementRecords';
+import { mapRequirementModelRecords } from '../../../../common/requirement-submission/requirement-model-records';
+import type { RequirementModel } from '../../../../common/requirement-model/types';
+import { loadBrowserRequirementModel } from '../../requirement/requirement-model-file';
+import { readFile as readWorkspaceFile } from '../../bridge/fs';
 import type {
   RemovalImpact,
   RequirementIssue,
@@ -101,6 +104,17 @@ const RequirementsWorkflowTab: React.FC = () => {
   const [busy, setBusy] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
+  const [, setRequirementModel] = React.useState<RequirementModel | null>(null);
+
+  const readModelForContent = React.useCallback(async (path: string, markdown: string) => {
+    const result = await loadBrowserRequirementModel({
+      docUri: path,
+      document: markdown,
+      readText: async modelPath => new TextDecoder().decode(await readWorkspaceFile(modelPath)),
+    });
+    setRequirementModel(result.ok ? result.model ?? null : null);
+    return result;
+  }, []);
 
   const loadRecords = React.useCallback(async () => {
     try {
@@ -143,6 +157,7 @@ const RequirementsWorkflowTab: React.FC = () => {
       setFilePath(res.data.filePath);
       setRecord(res.data);
       setContent(res.data.reqContent ?? '');
+      void readModelForContent(res.data.filePath, res.data.reqContent ?? '');
       const proposalRes = await requirementRecordsApi.listProposals(res.data.filePath).catch(() => null);
       setProposals(proposalRes?.data ?? []);
     } catch (err) {
@@ -150,7 +165,7 @@ const RequirementsWorkflowTab: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [readModelForContent]);
 
   const refresh = async (): Promise<void> => {
     if (record) {
@@ -164,26 +179,24 @@ const RequirementsWorkflowTab: React.FC = () => {
       setError('请先打开需求记录');
       return null;
     }
+    const modelResult = await readModelForContent(record.filePath, content);
+    if (!modelResult.ok || !modelResult.model) {
+      setError(modelResult.message ?? '结构化需求模型缺失或已失效，不能保存条目映射；请先由 docs-agent 重建并重新定稿。');
+      return null;
+    }
+    const mapped = mapRequirementModelRecords(modelResult.model);
     setBusy('save');
     setError(null);
     try {
-      const parsed = parseRequirementDocumentItems(content);
-      // 缺少稳定 ID 的条目仍允许保存为草稿，由后端 validation 给出完整阻断清单；
-      // 只有 Markdown 结构无法解析时才在本地阻止保存。
-      const parseErrors = parsed.issues.filter(issue => issue.code === 'unparseable');
-      if (parseErrors.length > 0) {
-        setError(parseErrors.map(issue => issue.message).join('\n'));
-        return null;
-      }
       const res = await requirementRecordsApi.saveDraft({
         filePath: record.filePath,
         reqContent: content,
-        indicators: parsed.indicators,
-        cleaningRules: parsed.cleaningRules,
-        qualityRules: parsed.qualityRules,
-        // 界面只编辑正文与三类主条目，验收/交付对象保持服务端原值，避免误清空。
-        acceptanceItems: record.acceptanceItems ?? null,
-        deliveryObjects: record.deliveryObjects ?? null,
+        indicators: mapped.indicators,
+        cleaningRules: mapped.cleaningRules,
+        qualityRules: mapped.qualityRules,
+        // 模型显式包含验收/交付时更新；否则保留服务端原值，避免误清空。
+        acceptanceItems: mapped.acceptanceItems.length > 0 ? mapped.acceptanceItems : record.acceptanceItems ?? null,
+        deliveryObjects: mapped.deliveryObjects.length > 0 ? mapped.deliveryObjects : record.deliveryObjects ?? null,
         expectedVersion: record.reqVersion
       });
       setRecord(res.data.record);
@@ -204,7 +217,13 @@ const RequirementsWorkflowTab: React.FC = () => {
     if (!saved) {
       return;
     }
-    const mapping = parseRequirementDocumentItems(saved.reqContent ?? content);
+    const refreshed = await readModelForContent(saved.filePath, saved.reqContent ?? content);
+    const currentModel = refreshed.ok ? refreshed.model : null;
+    if (!currentModel) {
+      setError('结构化需求模型缺失或失效，不能执行条目校验；请先由 docs-agent 重建并重新定稿。');
+      return;
+    }
+    const mapping = mapRequirementModelRecords(currentModel);
     if (mapping.issues.length > 0) {
       const localValidation: RequirementValidation = {
         filePath: saved.filePath,
@@ -220,7 +239,7 @@ const RequirementsWorkflowTab: React.FC = () => {
       };
       setValidation(localValidation);
       setValidatedContent(saved.reqContent ?? content);
-      setNotice(`本地条目映射发现 ${mapping.issues.length} 个阻断问题，请先修正 Markdown 或条目 ID`);
+      setNotice(`结构化模型映射发现 ${mapping.issues.length} 个阻断问题，请通过 docs-agent 修正条目 ID 或参数`);
       return;
     }
     setBusy('validate');

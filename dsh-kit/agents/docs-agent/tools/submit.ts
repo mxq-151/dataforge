@@ -16,6 +16,7 @@ import {
 import { loadStateRecord } from "../../../shared/tools/state-guard"
 import { docsGuard } from "../state"
 import { verifySubmitArtifact } from "../lib/submit-guard"
+import { loadVerifiedRequirementModel } from "../../../shared/requirement-model/store"
 import { summarizeAgainstHistory } from "../../../shared/lib/doc-history"
 import { canonicalRequirementFilePath } from "../../../../theia-ext/src/common/requirement-submission/requirement-file-path"
 import { submitRequirementRecordWorkflow } from "../../../../theia-ext/src/common/requirement-submission/requirement-record-workflow"
@@ -41,6 +42,19 @@ export const submitTool: ToolDefinition<{ title: string; documentPath: string },
       finalized: facts.finalizedArtifact as never,
     })
     if (!verified.ok) return verified
+    const requirementModel = loadVerifiedRequirementModel({
+      workspace: ctx.workspace,
+      docPath: verified.documentPath,
+      expectedDocHash: verified.docHash,
+    })
+    if (!requirementModel.ok) {
+      return {
+        ok: false,
+        code: requirementModel.code ?? "E_REQUIREMENT_MODEL_INVALID",
+        message: requirementModel.message,
+        issues: requirementModel.issues,
+      }
+    }
 
     const filePath = canonicalRequirementFilePath(args.documentPath)
     if (!filePath) {
@@ -60,6 +74,7 @@ export const submitTool: ToolDefinition<{ title: string; documentPath: string },
     const result = await submitRequirementRecordWorkflow({
       filePath,
       document: verified.content,
+      requirementModel: requirementModel.model,
       gateway: {
         open: async (payload): Promise<RequirementRecordSaveResult> =>
           unwrap(await openRequirementRecord(payload)),
@@ -99,6 +114,7 @@ export const submitTool: ToolDefinition<{ title: string; documentPath: string },
         recordCurrent: true,
         delivered: true,
         runId: ctx.sessionId,
+        requirementModel: requirementModel.model,
       })
     } catch {
       // 远端提交成功后历史标记失败不回滚需求记录；下次 finalize 会补记。

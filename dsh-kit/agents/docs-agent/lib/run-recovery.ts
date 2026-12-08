@@ -4,13 +4,13 @@
  * 宿主和插件都可调用本模块，但身份必须来自可信 envelope / bridge context，
  * 不能由模型输入指定。这里只写 DataForge 业务状态，不启动 child、不做 LLM 决策。
  */
-import { loadStateRecord, replaceStageState } from "./tools/state-guard"
-import { docsGuard } from "../agents/docs-agent/state"
+import { loadStateRecord, replaceStageState } from "../../../shared/tools/state-guard"
+import { docsGuard } from "../state"
 import {
   buildRunIdentity,
   objectiveKeyOf,
   type RunIdentity,
-} from "./lib/run-identity"
+} from "../../../shared/lib/run-identity"
 import {
   applyIntentAnswer,
   newResumeToken,
@@ -18,19 +18,19 @@ import {
   recognizeIntent,
   selectPendingCandidate,
   type IntentResult,
-} from "./lib/intent"
+} from "../../../shared/lib/intent"
 import {
   DEFAULT_RESUME_POLICY,
   recallCandidates,
   rebaseBrief,
   verifyCandidate,
   type VerifiedBrief,
-} from "./recovery"
-import { createReviewBudget, grantRecoveryRetry } from "./lib/review-budget"
-import { budgetCycleKeyOf } from "./lib/run-identity"
-import { listDshRecoveryBlocks } from "./lib/dsh-run-store"
-import { saveSessionBrief, type SessionBrief } from "./lib/session-brief"
-import { sanitizeForLlm } from "./lib/backend"
+} from "../../../shared/recovery"
+import { createReviewBudget, grantRecoveryRetry } from "../../../shared/lib/review-budget"
+import { budgetCycleKeyOf } from "../../../shared/lib/run-identity"
+import { listDshRecoveryBlocks } from "../../../shared/lib/dsh-run-store"
+import { saveSessionBrief, type SessionBrief } from "../../../shared/lib/session-brief"
+import { sanitizeForLlm } from "../../../shared/lib/backend"
 
 export interface DshRecoveryIdentityInput {
   hostKey?: string
@@ -55,7 +55,7 @@ export interface BeginDshDocsRunInput {
    * 已从 DSH 会话记录加载的 brief（权威源）。undefined=回退 procs.db；
    * null=DSH 源不可用，调用方必须保持 fail closed。
    */
-  briefs?: import("./lib/session-brief").SessionBrief[] | null
+  briefs?: import("../../../shared/lib/session-brief").SessionBrief[] | null
 }
 
 export type DshDocsRecoveryAction =
@@ -143,7 +143,7 @@ function persistRebased(
   sessionId: string,
   stage: string,
   facts: Record<string, unknown>,
-  budgets: Record<string, import("./lib/review-budget").ReviewBudget>,
+  budgets: Record<string, import("../../../shared/lib/review-budget").ReviewBudget>,
   objectiveKey: string,
 ): Record<string, unknown> {
   const nextFacts = {
@@ -233,7 +233,7 @@ export function beginDshDocsRun(input: BeginDshDocsRunInput): BeginDshDocsRunRes
   }
   if (record.state === "blocked") {
     if (explicitRetry(input, intent)) {
-      const budgets = { ...((record.facts.reviewBudgets as Record<string, import("./lib/review-budget").ReviewBudget>) ?? {}) }
+      const budgets = { ...((record.facts.reviewBudgets as Record<string, import("../../../shared/lib/review-budget").ReviewBudget>) ?? {}) }
       const issues = Array.isArray(record.facts.lastReviewIssues) ? record.facts.lastReviewIssues : []
       const gate = issues.find((issue): issue is Record<string, unknown> =>
         Boolean(issue && typeof issue === "object" && typeof (issue as { gate?: unknown }).gate === "string")
@@ -520,7 +520,7 @@ export function persistDshDocsBrief(input: {
   try {
     const record = loadStateRecord(input.identity.sessionId, docsGuard)
     const facts = record.facts
-    const budgets = (facts.reviewBudgets ?? {}) as Record<string, import("./lib/review-budget").ReviewBudget>
+    const budgets = (facts.reviewBudgets ?? {}) as Record<string, import("../../../shared/lib/review-budget").ReviewBudget>
     const artifactPath = typeof facts.docPath === "string"
       ? facts.docPath
       : typeof facts.artifactPath === "string" ? facts.artifactPath : undefined

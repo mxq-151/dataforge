@@ -15,70 +15,29 @@
  * 缓存按 run 隔离（code-load-doc 每轮重置），code-plan / code-write 共享。
  */
 import { sliceChapters } from "../../docs-agent/tools/validate"
+import type { MetricChangeSet } from "../../code-agent/lib/requirement-metric-state"
 
-export interface MetricChangeSet {
-  added: string[]
-  changed: string[]
-  removed: string[]
-  unchanged: string[]
-  deleted: string[]
-  adjusted: string[]
-}
+export {
+  resetDocMetrics,
+  setDocMetrics,
+  setDocMetricState,
+  getDocMetrics,
+  getDocMetricState,
+  getMetricChanges,
+  EMPTY_METRIC_CHANGES,
+} from "../../code-agent/lib/requirement-metric-state"
+export type { MetricChangeSet, DocMetricState } from "../../code-agent/lib/requirement-metric-state"
 
-export interface DocMetricState {
-  active: Set<string>
-  deleted: Set<string>
-  adjusted: Set<string>
-  changes: MetricChangeSet
-}
+import { resetDocMetrics } from "../../code-agent/lib/requirement-metric-state"
 
-const cache = new Map<string, DocMetricState>()
-
-const EMPTY_CHANGES: MetricChangeSet = {
-  added: [],
-  changed: [],
-  removed: [],
-  unchanged: [],
-  deleted: [],
-  adjusted: [],
+export function resetDocMetricsForTest(sessionId: string): void {
+  resetDocMetrics(sessionId)
 }
 
 const CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/
 const DELETE_WORDS = new Set(["删除", "废弃", "下线"])
 const STATUS_RE =
   /^\s*[-*]?\s*([A-Za-z0-9][A-Za-z0-9_.-]*)\s*[：:]\s*状态\s*[=:：]\s*(删除|废弃|下线|调整)(?=\s*(?:[；;，,。]|$))(.*)$/
-
-export function resetDocMetrics(sessionId: string): void {
-  cache.delete(sessionId)
-}
-
-export function resetDocMetricsForTest(sessionId: string): void {
-  resetDocMetrics(sessionId)
-}
-
-/** 兼容旧调用：只登记生效编码，清空增量状态。 */
-export function setDocMetrics(sessionId: string, codes: readonly string[]): Set<string> {
-  const active = new Set(codes.map((code) => code.trim().toUpperCase()).filter(Boolean))
-  cache.set(sessionId, { active, deleted: new Set(), adjusted: new Set(), changes: { ...EMPTY_CHANGES } })
-  return active
-}
-
-export function setDocMetricState(sessionId: string, state: DocMetricState): Set<string> {
-  cache.set(sessionId, state)
-  return state.active
-}
-
-export function getDocMetrics(sessionId: string): Set<string> | undefined {
-  return cache.get(sessionId)?.active
-}
-
-export function getDocMetricState(sessionId: string): DocMetricState | undefined {
-  return cache.get(sessionId)
-}
-
-export function getMetricChanges(sessionId: string): MetricChangeSet | undefined {
-  return cache.get(sessionId)?.changes
-}
 
 /** 影响代码实现的指标字段；名称/负责人/业务域变化不触发重写。 */
 const LOGIC_FIELDS = [
