@@ -121,6 +121,70 @@ const uniqueCode = (base: string, existing: Set<string>): string => {
   return code;
 };
 
+const decimalString = (value: unknown): string | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  if (typeof value === 'string' && value.trim()) {
+    return value.trim();
+  }
+  return undefined;
+};
+
+const normalizeRange = (raw: unknown, observed = false): Record<string, unknown> | undefined => {
+  const node = asObject(raw);
+  const min = decimalString(node.min);
+  const max = decimalString(node.max);
+  const sampleSize = typeof node.sampleSize === 'number' && Number.isInteger(node.sampleSize) && node.sampleSize >= 0
+    ? node.sampleSize
+    : undefined;
+  if (!min && !max && (!observed || sampleSize === undefined)) {
+    return undefined;
+  }
+  return {
+    ...(min !== undefined ? { min } : {}),
+    ...(max !== undefined ? { max } : {}),
+    ...(typeof node.includeMin === 'boolean' ? { includeMin: node.includeMin } : {}),
+    ...(typeof node.includeMax === 'boolean' ? { includeMax: node.includeMax } : {}),
+    ...(observed && sampleSize !== undefined ? { sampleSize } : {})
+  };
+};
+
+/** 保留值域三类事实；空对象不写回，避免触发后端“至少一种范围”校验。 */
+export const normalizeValueDomain = (raw: unknown): ModelSpecAttribute['valueDomain'] => {
+  const node = asObject(raw);
+  const allowedValues = asArray(node.allowedValues)
+    .map(item => {
+      const value = asObject(item);
+      const code = text(value, 'code');
+      if (!code) {
+        return null;
+      }
+      return {
+        code,
+        ...(text(value, 'label') ? { label: text(value, 'label') } : {}),
+        ...(text(value, 'description') ? { description: text(value, 'description') } : {})
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
+  const allowedRange = normalizeRange(node.allowedRange);
+  const observedRange = normalizeRange(node.observedRange, true);
+  const unit = text(node, 'unit');
+  const source = text(node, 'source');
+  const confirmed = node.confirmed === true && source === 'manual_confirmed';
+  if (allowedValues.length === 0 && !allowedRange && !observedRange && !unit && !source) {
+    return undefined;
+  }
+  return {
+    ...(allowedValues.length > 0 ? { allowedValues } : {}),
+    ...(allowedRange ? { allowedRange } : {}),
+    ...(observedRange ? { observedRange } : {}),
+    ...(unit ? { unit } : {}),
+    ...(source ? { source } : {}),
+    ...(confirmed ? { confirmed: true } : {})
+  };
+};
+
 const normalizeAttribute = (raw: unknown): ModelSpecAttribute | null => {
   const node = asObject(raw);
   const attributeCode = text(node, 'attributeCode');
@@ -129,12 +193,14 @@ const normalizeAttribute = (raw: unknown): ModelSpecAttribute | null => {
   }
   const role = text(node, 'role');
   const sourceFieldId = text(node, 'sourceFieldId');
+  const valueDomain = normalizeValueDomain(node.valueDomain);
   return {
     attributeCode,
     name: text(node, 'name') || attributeCode,
     ...(sourceFieldId ? { sourceFieldId } : {}),
     ...(ATTRIBUTE_ROLE_SET.has(role) ? { role: role as AttributeRole } : {}),
-    required: node.required === true
+    required: node.required === true,
+    ...(valueDomain ? { valueDomain } : {})
   };
 };
 

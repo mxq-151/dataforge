@@ -201,6 +201,16 @@ describe('request()', () => {
     await rejectsWithApiError(() => request('/api/demo'), { code: 403, message: '令牌已过期' });
   });
 
+  test('HTTP 409 的门禁违规数组保留在 ApiError.data', async () => {
+    const violations = [{ rule: 'R-BE6', assetId: 'bentity:order', message: 'min 不能大于 max' }];
+    responder = async () => json({ code: 409, message: '发布被硬门禁拒绝', data: violations }, 409, 'Conflict');
+    await rejectsWithApiError(() => request('/api/demo'), {
+      code: 409,
+      message: '发布被硬门禁拒绝',
+      data: violations
+    });
+  });
+
   test('HTTP 错误时含堆栈/框架信息的 message 被过滤为通用文案', async () => {
     responder = async () =>
       json({ message: 'java.lang.NullPointerException at com.dataforge.X.y(X.java:1)' }, 500, 'Internal Server Error');

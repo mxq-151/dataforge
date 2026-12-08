@@ -2,7 +2,7 @@
  * 本体资产页签（资产管理 → 数据指标 / 清洗规则 / 质检规则）
  *
  * ── 数据来源 ────────────────────────────────────────────────
- * 三类资产统一读发布版资源清单（GET /api/ontology/v2/publish/assets）：
+ * 三类资产统一读发布版资源清单（GET /api/ontology/v2/releases/assets）：
  * - 数据指标  → entityType=Metric（口径/单位/刷新/计算式，relations.fromField 指向来源字段）；
  * - 清洗规则  → entityType=CleaningRule,CleaningVersion（ruleCode/action/phase，
  *   relations.targetsField 指向作用字段；版本 sourceTable/rulesetCode + appliesToField/hasRule）；
@@ -10,8 +10,8 @@
  *
  * entityType 支持逗号分隔多类型，一个页签一次清单请求即可；includePayload=true 时
  * 内容（{ payload, relations } 包裹）随清单行直接带回，不再逐条取详情。
- * 这三类正是需求流程（POST /requirements）由后端异步生成的指标/清洗/质检提案，
- * 签核生效并「发布本体」后进入发布版，这里只读展示。
+ * 这三类来自需求记录的 indicators/cleaningRules/qualityRules；proposed 条目经
+ * 提案审批物化到工作区，再执行全局发布后进入发布版，这里只读展示。
  *
  * ── 按域划分 ────────────────────────────────────────────────
  * 域口径与「资产概况」盘点的 byDomain 同源：资产经关系挂到具体库表（字段引用取父表），
@@ -60,7 +60,7 @@ import {
 type JsonObject = Record<string, unknown>;
 import './OntologyAssetTab.css';
 
-/** 分页参数：单页 100（/publish/assets 后端上限），最多 10 页，超出显式提示截断。 */
+/** 分页参数：单页 100（/releases/assets 后端上限），最多 10 页，超出显式提示截断。 */
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
 

@@ -165,7 +165,29 @@ export const MODEL_SPEC_SCHEMA = {
                 name: { type: 'string' },
                 sourceFieldId: { type: 'string', description: '字段资产 id，必须来自 DdlContext' },
                 role: { type: 'string', enum: ['natural_key', 'descriptor', 'measure'] },
-                required: { type: 'boolean' }
+                required: { type: 'boolean' },
+                valueDomain: {
+                  type: 'object',
+                  description: '可选值域；至少包含 allowedValues、allowedRange、observedRange 之一',
+                  properties: {
+                    allowedValues: {
+                      type: 'array',
+                      items: {
+                        type: 'object',
+                        required: ['code'],
+                        properties: { code: { type: 'string' }, label: { type: 'string' }, description: { type: 'string' } }
+                      }
+                    },
+                    allowedRange: { $ref: '#/$defs/valueRange' },
+                    observedRange: {
+                      allOf: [{ $ref: '#/$defs/valueRange' }],
+                      properties: { sampleSize: { type: 'integer', minimum: 0 } }
+                    },
+                    unit: { type: 'string' },
+                    source: { type: 'string', enum: ['manual_confirmed', 'agent_declared', 'ddl_declared', 'data_profile'] },
+                    confirmed: { type: 'boolean', description: '仅 manual_confirmed 来源可为 true' }
+                  }
+                }
               }
             }
           }
@@ -241,6 +263,17 @@ export const MODEL_SPEC_SCHEMA = {
       }
     },
     provenance: { type: 'object', additionalProperties: true }
+  },
+  $defs: {
+    valueRange: {
+      type: 'object',
+      properties: {
+        min: { type: 'string', description: '十进制字符串' },
+        max: { type: 'string', description: '十进制字符串' },
+        includeMin: { type: 'boolean' },
+        includeMax: { type: 'boolean' }
+      }
+    }
   }
 } as const;
 

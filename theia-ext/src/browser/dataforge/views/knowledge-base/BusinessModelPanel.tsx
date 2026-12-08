@@ -29,6 +29,21 @@ import './BusinessModelPanel.css';
 
 const PAGE_SIZE = 20;
 
+/** 当前后端未开放 /business/meta 时使用最小可维护枚举；保存仍由服务端规则校验。 */
+const FALLBACK_BUSINESS_META: BusinessModelMeta = {
+  defaultLocale: 'zh-CN',
+  statuses: ['draft', 'active', 'deprecated', 'retired'],
+  aliasStatuses: ['proposed', 'approved', 'retired'],
+  aliasSources: ['manual', 'llm', 'import'],
+  participantRoles: [],
+  denotationTargetTypes: [],
+  processRelations: [],
+  processTargetTypes: [],
+  domainStatuses: ['draft', 'active', 'deprecated', 'retired'],
+  lifecycleStatuses: ['draft', 'published', 'deleted'],
+  rules: []
+};
+
 /** 显示用文案：仅做本地化，可选项一律来自后端 /meta，缺失时回退原始码。 */
 const STATUS_LABEL: Record<string, string> = {
   draft: '草稿',
@@ -398,14 +413,6 @@ const TermEditor: React.FC<TermEditorProps> = ({
 
   const locked = detail != null && isRetired(detail.status);
 
-  const statusOptions = useMemo(() => {
-    const list = (meta.statuses || []).filter(status => status !== 'retired');
-    if (form.status === 'retired' && !list.includes('retired')) {
-      list.push('retired');
-    }
-    return list;
-  }, [meta.statuses, form.status]);
-
   const canSave =
     !locked &&
     form.termCode.trim().length > 0 &&
@@ -426,16 +433,17 @@ const TermEditor: React.FC<TermEditorProps> = ({
       definition: form.definition.trim() || undefined,
       domainCode: form.domainCode.trim(),
       owner: form.owner.trim(),
-      status: form.status
+      // 生命周期由草稿/审批/退役接口管理，status 不是 BusinessTermSaveDTO 字段。
+      ...(form.status === 'deprecated' ? { deprecated: true } : {})
     };
     setSaving(true);
     try {
       if (editingCode != null) {
         await businessModelApi.updateTerm(payload.termCode, payload);
-        notify('ok', `术语「${payload.canonicalName}」已保存`);
+        notify('ok', `术语「${payload.canonicalName}」草稿已保存；如需生效请点击“签核”`);
       } else {
         await businessModelApi.createTerm(payload);
-        notify('ok', `术语「${payload.canonicalName}」已创建`);
+        notify('ok', `术语「${payload.canonicalName}」草稿已创建；请在列表中点击“签核”`);
       }
       onChanged();
       onClose();
@@ -558,19 +566,16 @@ const TermEditor: React.FC<TermEditorProps> = ({
                 onChange={next => setForm({ ...form, owner: next })}
               />
             </Field>
-            <Field label="状态" hint="签核会把状态置为生效；退役请用列表中的退役按钮">
-              <select
-                className="biz-model__select"
-                value={form.status}
-                disabled={locked}
-                onChange={e => setForm({ ...form, status: e.target.value })}
-              >
-                {statusOptions.map(status => (
-                  <option key={status} value={status}>
-                    {statusLabel(status)}
-                  </option>
-                ))}
-              </select>
+            <Field label="业务弃用标记" hint="保存只产生草稿；签核走列表操作，资源退役使用删除按钮">
+              <label className="biz-model__checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.status === 'deprecated'}
+                  disabled={locked}
+                  onChange={event => setForm({ ...form, status: event.target.checked ? 'deprecated' : 'draft' })}
+                />
+                <span>标记为业务弃用（deprecated），不等于删除资产</span>
+              </label>
             </Field>
           </div>
 
@@ -957,15 +962,6 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
 
   const locked = detail != null && isRetired(detail.status);
 
-  /** retired 只能通过「退役」进入，保存表单里不提供；当前已退役时保留展示但禁用。 */
-  const statusOptions = useMemo(() => {
-    const list = domainStatusOptions(meta).filter(status => status !== 'retired');
-    if (form.status === 'retired' && !list.includes('retired')) {
-      list.push('retired');
-    }
-    return list;
-  }, [meta, form.status]);
-
   const canSave =
     !locked &&
     form.domainCode.trim().length > 0 &&
@@ -984,16 +980,16 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
       locale: form.locale.trim() || undefined,
       description: form.description.trim() || undefined,
       owner: form.owner.trim(),
-      status: form.status
+      ...(form.status === 'deprecated' ? { deprecated: true } : {})
     };
     setSaving(true);
     try {
       if (editingCode != null) {
         await businessModelApi.updateDomain(editingCode, payload);
-        notify('ok', `业务域「${payload.name}」已保存`);
+        notify('ok', `业务域「${payload.name}」草稿已保存；如需生效请点击“签核”`);
       } else {
         await businessModelApi.createDomain(payload);
-        notify('ok', `业务域「${payload.name}」已创建`);
+        notify('ok', `业务域「${payload.name}」草稿已创建；请在列表中点击“签核”`);
       }
       onChanged();
       onClose();
@@ -1066,19 +1062,16 @@ const DomainEditor: React.FC<DomainEditorProps> = ({
                 onChange={next => setForm({ ...form, owner: next })}
               />
             </Field>
-            <Field label="状态" hint="draft / active / deprecated；退役请用列表里的“退役”操作">
-              <select
-                className="biz-model__select"
-                value={form.status}
-                disabled={locked}
-                onChange={e => setForm({ ...form, status: e.target.value })}
-              >
-                {statusOptions.map(status => (
-                  <option key={status} value={status}>
-                    {statusLabel(status)}
-                  </option>
-                ))}
-              </select>
+            <Field label="业务弃用标记" hint="保存只产生草稿；签核走列表操作，资源退役使用删除按钮">
+              <label className="biz-model__checkbox">
+                <input
+                  type="checkbox"
+                  checked={form.status === 'deprecated'}
+                  disabled={locked}
+                  onChange={event => setForm({ ...form, status: event.target.checked ? 'deprecated' : 'draft' })}
+                />
+                <span>标记为业务弃用（deprecated），不等于删除资产</span>
+              </label>
             </Field>
             <Field label="描述">
               <input
@@ -1150,8 +1143,7 @@ interface TermAmbiguityState {
 }
 
 const BusinessModelPanel: React.FC<BusinessModelPanelProps> = ({ kind }) => {
-  const [meta, setMeta] = useState<BusinessModelMeta | null>(null);
-  const [metaError, setMetaError] = useState<string | null>(null);
+  const meta = FALLBACK_BUSINESS_META;
   /** 业务域负责人候选（系统用户 → 其所属租户），列与编辑弹窗共用。 */
   const [ownerOptions, setOwnerOptions] = useState<OwnerOption[]>([]);
   const [ownerOptionsError, setOwnerOptionsError] = useState<string | null>(null);
@@ -1198,17 +1190,6 @@ const BusinessModelPanel: React.FC<BusinessModelPanelProps> = ({ kind }) => {
     },
     []
   );
-
-  // 枚举与规则提示：唯一权威来源是后端 /meta
-  useEffect(() => {
-    businessModelApi
-      .meta()
-      .then(res => {
-        setMeta(res.data);
-        setMetaError(null);
-      })
-      .catch(error => setMetaError(errorMessage(error)));
-  }, []);
 
   /**
    * 业务域负责人候选：只列「已绑定用户」的启用租户。
@@ -1440,8 +1421,7 @@ const BusinessModelPanel: React.FC<BusinessModelPanelProps> = ({ kind }) => {
             type="button"
             className="biz-model__btn biz-model__btn--primary"
             onClick={() => setEditor({})}
-            disabled={!meta}
-            title={meta ? undefined : '枚举未就绪，暂不可新建'}
+            title="新建记录，保存后为草稿，需要单独审批"
           >
             <Plus size={13} />
             新建{kind === 'term' ? '术语' : '业务域'}
@@ -1452,14 +1432,7 @@ const BusinessModelPanel: React.FC<BusinessModelPanelProps> = ({ kind }) => {
         </div>
       </div>
 
-      {metaError && (
-        <div className="biz-model__notice biz-model__notice--error">
-          <AlertCircle size={13} />
-          <span>枚举读取失败：{metaError}（新建/编辑表单暂不可用）</span>
-        </div>
-      )}
-
-      {meta && meta.rules.length > 0 && (
+      {meta.rules.length > 0 && (
         <details className="biz-model__rules">
           <summary>维护规则（{meta.rules.length}）</summary>
           <ul>
@@ -1548,7 +1521,7 @@ const BusinessModelPanel: React.FC<BusinessModelPanelProps> = ({ kind }) => {
                     </td>
                     <td>
                       <div className="biz-model__row-actions">
-                        <button type="button" className="biz-model__link" onClick={() => setEditor({ id: row.termCode })} disabled={!meta}>
+                        <button type="button" className="biz-model__link" onClick={() => setEditor({ id: row.termCode })} disabled={rowBusyId === row.id}>
                           <Pencil size={11} /> 编辑
                         </button>
                         <button
@@ -1606,7 +1579,7 @@ const BusinessModelPanel: React.FC<BusinessModelPanelProps> = ({ kind }) => {
                           type="button"
                           className="biz-model__link"
                           onClick={() => setEditor({ id: row.domainCode })}
-                          disabled={!meta}
+                          disabled={rowBusyId === row.id}
                         >
                           <Pencil size={11} /> 编辑
                         </button>
@@ -1657,7 +1630,7 @@ const BusinessModelPanel: React.FC<BusinessModelPanelProps> = ({ kind }) => {
         </div>
       </div>
 
-      {editor && meta && kind === 'term' && (
+      {editor && kind === 'term' && (
         <TermEditor
           termCode={typeof editor.id === 'string' ? editor.id : undefined}
           meta={meta}
@@ -1670,7 +1643,7 @@ const BusinessModelPanel: React.FC<BusinessModelPanelProps> = ({ kind }) => {
         />
       )}
 
-      {editor && meta && kind === 'domain' && (
+      {editor && kind === 'domain' && (
         <DomainEditor
           domainId={typeof editor.id === 'string' ? editor.id : undefined}
           meta={meta}

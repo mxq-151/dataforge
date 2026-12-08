@@ -3,8 +3,8 @@
  *
  * 后端契约见 dataforge-server `ModelingController`：
  * - `/api/ontology/v2/modeling/**` 只返回外层 `Result<T>`，因此统一走 `resultRequest`；
- * - 建模输入只接受平台已创建、元数据已同步的表（先 POST ddl-contexts，再建会话）；
- * - Agent 只产出 ModelSpec 草稿，应用/审批/发布仍由后端门禁控制。
+ * - 建模输入只接受平台已创建、元数据已同步的表（先 POST table-contexts，再打开模型记录）；
+ * - Agent 只产出 ModelSpec 草稿；记录上线会物化并自动审批资产，但不等于全局发布。
  */
 
 import { resultRequest } from './envelope';
@@ -104,12 +104,42 @@ export interface ModelSpecDomain {
   owner?: string;
 }
 
+export interface ValueDomainAllowedValue {
+  code: string;
+  label?: string;
+  description?: string;
+}
+
+export interface ValueDomainRange {
+  /** 后端要求十进制字符串，不能传 JSON number。 */
+  min?: string;
+  max?: string;
+  includeMin?: boolean;
+  includeMax?: boolean;
+}
+
+export interface ValueDomainObservedRange extends ValueDomainRange {
+  sampleSize?: number;
+}
+
+export interface ModelSpecValueDomain {
+  allowedValues?: ValueDomainAllowedValue[];
+  allowedRange?: ValueDomainRange;
+  /** 数据画像观测事实，不是业务允许上限，也不参与允许值校验。 */
+  observedRange?: ValueDomainObservedRange;
+  unit?: string;
+  source?: 'manual_confirmed' | 'agent_declared' | 'ddl_declared' | 'data_profile' | string;
+  confirmed?: boolean;
+}
+
 export interface ModelSpecAttribute {
   attributeCode: string;
   name: string;
   sourceFieldId?: string;
   role?: AttributeRole | null;
   required?: boolean;
+  valueDomain?: ModelSpecValueDomain;
+  [key: string]: unknown;
 }
 
 /** 派生概念的来源证据。 */
@@ -320,7 +350,7 @@ export interface BusinessOntologyDraftPayload {
   expectedVersion?: number;
 }
 
-const RECORD_BASE = '/api/ontology/v2/business-ontology';
+const RECORD_BASE = '/api/ontology/v2/modeling/models';
 
 const jsonInit = (method: string, body?: unknown): RequestOptions => ({
   method,
@@ -330,11 +360,11 @@ const jsonInit = (method: string, body?: unknown): RequestOptions => ({
 
 export const ontologyModelingApi = {
   async buildDdlContext(payload: { datasourceId: number; databaseName: string; tables: string[] }): Promise<ApiResult<DdlContext>> {
-    return resultRequest<DdlContext>(`${API_BASE}/ddl-contexts`, jsonInit('POST', payload));
+    return resultRequest<DdlContext>(`${API_BASE}/table-contexts`, jsonInit('POST', payload));
   },
 
   async getDdlContext(digest: string): Promise<ApiResult<DdlContext>> {
-    return resultRequest<DdlContext>(`${API_BASE}/ddl-contexts/${encodeURIComponent(digest)}`, {
+    return resultRequest<DdlContext>(`${API_BASE}/table-contexts/${encodeURIComponent(digest)}`, {
       method: 'GET',
       cache: 'no-store'
     });
@@ -342,40 +372,26 @@ export const ontologyModelingApi = {
 
   // -------------------------------------------------------------------------
   // 建模记录：table_md5 身份 + 版本 + 草稿/上线
-  // 旧 /sessions/** 会话写链已下线，统一走 /business-ontology/records/**。
+  // 模型记录统一走 /modeling/models/**；旧 /sessions/** 与 /business-ontology/** 已下线。
   // -------------------------------------------------------------------------
 
   /** 打开或创建：table_md5 已存在时返回现有记录，不覆盖。 */
   async openRecord(payload: { modelName?: string; tableJson: DdlContext; ontologyJson: ModelSpec; layoutJson: ModelingLayout }): Promise<ApiResult<BusinessOntologySaveResult>> {
-    return resultRequest<BusinessOntologySaveResult>(`${RECORD_BASE}/records/open`, jsonInit('POST', payload));
+    return resultRequest<BusinessOntologySaveResult>(`${RECORD_BASE}/open`, jsonInit('POST', payload));
   },
 
   /** 表重合检测：只返回可合并的模型与重合表，不执行合并。 */
   async checkOverlaps(payload: { tableJson: unknown; excludeModelKey?: string }): Promise<ApiResult<ModelOverlap[]>> {
-    return resultRequest<ModelOverlap[]>(`${RECORD_BASE}/records/overlaps`, jsonInit('POST', payload));
-  },
-
-  /** 合并预览：返回冲突清单与源版本来源，不写库。 */
-  async previewMerge(payload: { targetModelKey: string; sourceModelKey: string }): Promise<ApiResult<ModelMergePreview>> {
-    return resultRequest<ModelMergePreview>(`${RECORD_BASE}/records/merge/preview`, jsonInit('POST', payload));
-  },
-
-  /** 执行合并：生成目标模型合并草稿，源模型转只读。 */
-  async mergeModels(payload: {
-    targetModelKey: string;
-    sourceModelKey: string;
-    resolutions: ModelMergeResolution[];
-  }): Promise<ApiResult<{ record: BusinessOntologyRecord; sourceModelKey: string; targetModelKey: string; mergedVersion: number; conflictCount: number }>> {
-    return resultRequest(`${RECORD_BASE}/records/merge`, jsonInit('POST', payload));
+    return resultRequest<ModelOverlap[]>(`${RECORD_BASE}/overlaps`, jsonInit('POST', payload));
   },
 
   /** 保存草稿：无变更时 changed=false。 */
   async saveDraft(payload: BusinessOntologyDraftPayload): Promise<ApiResult<BusinessOntologySaveResult>> {
-    return resultRequest<BusinessOntologySaveResult>(`${RECORD_BASE}/records/drafts`, jsonInit('POST', payload));
+    return resultRequest<BusinessOntologySaveResult>(`${RECORD_BASE}/drafts`, jsonInit('POST', payload));
   },
 
   async listRecords(params: { keyword?: string; offset?: number; limit?: number } = {}): Promise<ApiResult<BusinessOntologyRecordPage>> {
-    return resultRequest<BusinessOntologyRecordPage>(`${RECORD_BASE}/records`, {
+    return resultRequest<BusinessOntologyRecordPage>(`${RECORD_BASE}`, {
       method: 'GET',
       cache: 'no-store',
       params: {
@@ -387,20 +403,20 @@ export const ontologyModelingApi = {
   },
 
   async getRecord(modelKey: string): Promise<ApiResult<BusinessOntologyRecord>> {
-    return resultRequest<BusinessOntologyRecord>(`${RECORD_BASE}/records/${encodeURIComponent(modelKey)}`, {
+    return resultRequest<BusinessOntologyRecord>(`${RECORD_BASE}/${encodeURIComponent(modelKey)}`, {
       method: 'GET',
       cache: 'no-store'
     });
   },
 
   async validateRecord(modelKey: string): Promise<ApiResult<ModelValidation>> {
-    return resultRequest<ModelValidation>(`${RECORD_BASE}/records/${encodeURIComponent(modelKey)}/validate`, jsonInit('POST'));
+    return resultRequest<ModelValidation>(`${RECORD_BASE}/${encodeURIComponent(modelKey)}/validation`, jsonInit('POST'));
   },
 
   /** 上线：后端先校验表存在性与模型，再把 ontology_json 物化到 assets_info/assets_history。 */
   async publishRecord(modelKey: string, expectedVersion?: number): Promise<ApiResult<BusinessOntologyRecord>> {
     const query = expectedVersion === undefined ? '' : `?expectedVersion=${encodeURIComponent(String(expectedVersion))}`;
-    return resultRequest<BusinessOntologyRecord>(`${RECORD_BASE}/records/${encodeURIComponent(modelKey)}/publish${query}`, jsonInit('POST'));
+    return resultRequest<BusinessOntologyRecord>(`${RECORD_BASE}/${encodeURIComponent(modelKey)}/publish${query}`, jsonInit('POST'));
   }
 };
 

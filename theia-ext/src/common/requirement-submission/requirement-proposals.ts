@@ -1,9 +1,10 @@
 /**
- * 需求文档 → metric / cleaning / governance 三通道提案。
+ * 需求文档 → 需求记录五类条目。
  *
- * 该模块是 agent docs-submit 与 Theia 手动提交共用的唯一字段语义实现：
+ * 该模块是 agent docs-submit 与 Theia 手动提交共用的唯一 Markdown 字段解析实现：
  * - 只做字符串/表格解析，不依赖 Node API、dsh-kit 或网络；
- * - 复用旧 req-push 的字段名，不发明新的后端通道；
+ * - 输出 indicators / cleaningRules / qualityRules / acceptanceItems / deliveryObjects，
+ *   不生成 metric / cleaning / governance 三通道信封；
  * - 稳定指标编码与 ruleCode 原样保留；rulesetCode 只在缺失时按来源表稳定派生；
  * - 无法识别的清洗行、空文档直接返回错误；缺失但无法确定的字段只报告 warning，
  *   不猜造业务值。
@@ -26,29 +27,31 @@ export const DEFAULT_CLEANING_VERSION = 'v1';
 
 export type ProposalRecord = Record<string, unknown>;
 
+/** 需求记录 DTO 的五类条目；不再使用 metric/cleaning/governance 三通道信封。 */
 export type RequirementProposals = {
-  metric?: { metrics: ProposalRecord[] };
-  cleaning?: { cleaningVersions: CleaningVersionProposal[] };
-  governance?: { qualityRules: ProposalRecord[]; openQuestions: ProposalRecord[] };
-} & Record<string, unknown>;
+  indicators: ProposalRecord[];
+  cleaningRules: ProposalRecord[];
+  qualityRules: ProposalRecord[];
+  acceptanceItems: ProposalRecord[] | null;
+  deliveryObjects: ProposalRecord[] | null;
+};
 
-export interface CleaningVersionProposal {
-  sourceTable: string;
-  rulesetCode: string;
-  cleaningVersion: string;
-  rules: ProposalRecord[];
+export interface RequirementSubmissionInput {
+  /** 仅用于调用方上下文；不会进入需求记录网络 DTO。 */
+  title?: string;
+  document: string;
+  filePath?: string;
 }
 
-export interface RequirementSubmissionPayload {
-  title: string;
-  document: string;
-  proposals?: RequirementProposals;
-  source?: string;
-  projectName?: string;
-  docName?: string;
-  docVersion?: string;
-  docHash?: string;
-  specHash?: string;
+/** POST /records/open 与 /records/drafts 的五段式请求体（不含 expectedVersion）。 */
+export interface RequirementSubmissionDTO {
+  filePath: string;
+  reqContent: string;
+  indicators: ProposalRecord[];
+  cleaningRules: ProposalRecord[];
+  qualityRules: ProposalRecord[];
+  acceptanceItems: ProposalRecord[] | null;
+  deliveryObjects: ProposalRecord[] | null;
 }
 
 export interface ParsedRequirementProposals {
@@ -56,13 +59,11 @@ export interface ParsedRequirementProposals {
   warnings: string[];
   errors: string[];
   counts: { metrics: number; cleaningRules: number; qualityRules: number; openQuestions: number };
-  specHash?: string;
-  docVersion?: string;
 }
 
-export interface BuildSubmissionResult<T extends RequirementSubmissionPayload> {
+export interface BuildSubmissionResult {
   ok: true;
-  payload: T;
+  payload: RequirementSubmissionDTO;
   warnings: string[];
   parsed?: ParsedRequirementProposals;
 }
@@ -75,7 +76,7 @@ export interface BuildSubmissionFailure {
   warnings: string[];
 }
 
-export type BuildSubmissionOutcome<T extends RequirementSubmissionPayload> = BuildSubmissionResult<T> | BuildSubmissionFailure;
+export type BuildSubmissionOutcome = BuildSubmissionResult | BuildSubmissionFailure;
 
 interface TableRow {
   cells: string[];
@@ -113,13 +114,13 @@ const METRIC_ALIASES: Record<string, string[]> = {
   time: [...new Set([...(METRIC_SHARED.time ?? []), '时间绑定'])],
   computation: ['计算方式', '聚合方式'],
   sourceFields: ['来源字段', '来源列'],
-  assetId: ['来源资产 ID', '来源资产ID'],
+  sourceAssetId: ['来源资产 ID', '来源资产ID', 'sourceAssetId', 'sourceAssetIds'],
   additivity: ['可加性', '加法性'],
   refresh: ['更新频率', '刷新频率'],
   dimensions: ['可切分维度', '维度'],
   proposedId: ['proposedId', '提议 ID', '提议ID'],
   identity: ['资产/提议 ID', '资产/提议ID', '资产 ID', '资产ID'],
-  status: ['状态']
+  status: ['状态', '条目状态', '处理状态']
 };
 
 const CLEANING_ALIASES: Record<string, string[]> = {
@@ -132,21 +133,23 @@ const CLEANING_ALIASES: Record<string, string[]> = {
   materialization: ['物化方式', '物化'],
   outputTable: ['输出表'],
   params: ['参数', 'params'],
+  targetAssetId: ['目标资产 ID', '目标资产ID', 'targetAssetId', 'targetAssetIds'],
   proposedId: ['proposedId', '提议 ID', '提议ID'],
   identity: ['资产/提议 ID', '资产/提议ID', '资产 ID', '资产ID'],
-  status: ['状态']
+  status: ['状态', '条目状态', '处理状态']
 };
 
 const QUALITY_ALIASES: Record<string, string[]> = {
   ...QUALITY_SHARED,
   expression: [...new Set([...(QUALITY_SHARED.expression ?? []), '规则'])],
   targetKind: ['目标类型', 'targetKind'],
+  targetAssetId: ['目标资产 ID', '目标资产ID', 'targetAssetId', 'targetAssetIds'],
   threshold: ['阈值'],
   remediation: [...new Set([...(QUALITY_SHARED.handling ?? []), '补救动作', '失败处置'])],
   trigger: ['触发方式', 'trigger'],
   proposedId: ['proposedId', '提议 ID', '提议ID'],
   identity: ['资产/提议 ID', '资产/提议ID', '资产 ID', '资产ID'],
-  status: ['状态']
+  status: ['状态', '条目状态', '处理状态']
 };
 
 function clean(value: unknown): string {
@@ -181,6 +184,24 @@ function parseMarkdownTables(text: string): Table[] {
 function cell(row: TableRow, aliases: string[]): string {
   const index = findColumn(row.header, aliases);
   return index >= 0 ? clean(row.cells[index]) : '';
+}
+
+/**
+ * 条目自身 ID 列不能模糊命中“来源资产 ID / 目标资产 ID / 上游 metric ID”。
+ * 先做规范化精确匹配；模糊匹配只接受没有来源/目标/上游等限定词的表头。
+ */
+function ownIdentityCell(row: TableRow, aliases: string[]): string {
+  const normalizeHeader = (value: string): string => value.replace(/\s+/g, '');
+  for (const alias of aliases) {
+    const index = row.header.findIndex(header => normalizeHeader(header) === normalizeHeader(alias));
+    if (index >= 0) return clean(row.cells[index]);
+  }
+  const restricted = /(?:来源|目标|上游|下游|source|target|upstream|downstream)/i;
+  for (const alias of aliases) {
+    const index = row.header.findIndex(header => !restricted.test(header) && header.includes(alias));
+    if (index >= 0) return clean(row.cells[index]);
+  }
+  return '';
 }
 
 function chapterSlices(document: string): Map<number, string> {
@@ -262,7 +283,9 @@ function parseChapterEntries(chapter: string | undefined, channel: 'metric' | 'c
       }
       const fields: Record<string, string> = {};
       for (const [key, names] of Object.entries(aliases)) {
-        const value = cell(row, names);
+        const value = key === 'identity' || key === 'proposedId'
+          ? ownIdentityCell(row, names)
+          : cell(row, names);
         if (value) fields[key] = value;
       }
       const docRef = docRefIndex >= 0 ? normalizeIdentifier(row.cells[docRefIndex]) : code;
@@ -323,7 +346,29 @@ function listOf(value: string): string[] {
     ...new Set(
       text
         .split(/[、,，;；\n]+/)
-        .map(item => normalizeIdentifier(item).replace(/^(?:table|field):/, ''))
+        .map(item => normalizeIdentifier(item))
+        .filter(item => item && !/^(?:[-—–/]|无|空)$/.test(item))
+    )
+  ];
+}
+
+/** 仅拆分普通名称列表；带点号/斜杠的稳定 assetId 必须整体保留。 */
+function idListOf(value: string): string[] {
+  const text = clean(value);
+  if (!text || /^[-—–/]+$/.test(text)) return [];
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      if (Array.isArray(parsed)) return parsed.map(item => normalizeIdentifier(item)).filter(Boolean);
+    } catch {
+      // 非 JSON 单元格按普通分隔文本处理。
+    }
+  }
+  return [
+    ...new Set(
+      text
+        .split(/[\n、,，;；]+/)
+        .map(item => normalizeIdentifier(item))
         .filter(item => item && !/^(?:[-—–/]|无|空)$/.test(item))
     )
   ];
@@ -402,21 +447,61 @@ function sourceOf(entry: Entry): { table: string; fields: string[]; assetIds: st
   return {
     table,
     fields: listOf(entry.fields.sourceFields),
-    assetIds: listOf(entry.fields.assetId)
+    assetIds: idListOf(entry.fields.sourceAssetId)
   };
 }
 
-function proposedIdOf(entry: Entry): string | undefined {
-  const explicit = normalizeIdentifier(entry.fields.proposedId);
-  if (explicit) return explicit;
+/** 从“资产/提议 ID”单元格提取首个真实 assetId，忽略“拟新增”等说明文字。 */
+function declaredIdentityIdOf(entry: Entry, prefix?: string): string | undefined {
   const identity = clean(entry.fields.identity);
-  return /拟新增|proposed/i.test(identity) ? normalizeIdentifier(identity.split(/[\s（(]/)[0]) : undefined;
+  const match = identity.match(/\b(?:metric|cleaning|cleaningVersion|quality|table|field|bentity|bdomain):[A-Za-z0-9_.:/-]+/i);
+  const id = match?.[0]?.replace(/[，。；,;]+$/, '');
+  if (!id || (prefix && !new RegExp(`^${prefix}:`, 'i').test(id))) return undefined;
+  return id;
 }
 
-function isExisting(entry: Entry): boolean {
-  if (/existing|已发布|已存在/i.test(entry.fields.status ?? '')) return true;
+const PROPOSED_STATUSES = new Set(['proposed', 'pending', 'approval-pending', '待审批', '拟新增']);
+const RESOLVED_STATUSES = new Set(['resolved', 'existing', 'published', 'approved', 'active', '已发布', '已存在', '已解析']);
+
+function entryStatusOf(entry: Entry): string {
+  return clean(entry.fields.status).toLowerCase();
+}
+
+function isResolvedStatus(entry: Entry): boolean {
+  return RESOLVED_STATUSES.has(entryStatusOf(entry));
+}
+
+function isProposedEntry(entry: Entry): boolean {
+  const status = entryStatusOf(entry);
+  if (PROPOSED_STATUSES.has(status)) return true;
+  if (isResolvedStatus(entry)) return false;
   const identity = clean(entry.fields.identity);
-  return /^(?:metric|cleaning|cleaningVersion):/i.test(identity) && !/拟新增|proposed/i.test(identity);
+  if (/拟新增|proposed/i.test(identity)) return true;
+  // 独立的 proposedId 列（不是与 identity 重复映射的合并列）也表达提案语义。
+  const explicit = normalizeIdentifier(entry.fields.proposedId);
+  return Boolean(explicit && explicit !== identity && /^[A-Za-z][A-Za-z0-9_.:/-]*$/.test(explicit));
+}
+
+function hasBindingConflict(entry: Entry): boolean {
+  if (!isResolvedStatus(entry)) return false;
+  const identity = clean(entry.fields.identity);
+  const explicit = normalizeIdentifier(entry.fields.proposedId);
+  return /拟新增|proposed/i.test(identity) || Boolean(explicit && explicit !== identity);
+}
+
+function proposedIdOf(entry: Entry): string | undefined {
+  if (!isProposedEntry(entry)) return undefined;
+  const explicit = normalizeIdentifier(entry.fields.proposedId);
+  if (explicit && explicit !== clean(entry.fields.identity) && /^[A-Za-z][A-Za-z0-9_.:/-]*$/.test(explicit)) {
+    return explicit;
+  }
+  return declaredIdentityIdOf(entry);
+}
+
+/** 已有资产的正式 ID；提案项由 proposedIdOf 处理。 */
+function existingAssetIdOf(entry: Entry, prefix: string): string | undefined {
+  if (isProposedEntry(entry)) return undefined;
+  return declaredIdentityIdOf(entry, prefix);
 }
 
 function metricProposal(entry: Entry, sourceOfTruth: string): ProposalRecord {
@@ -435,7 +520,8 @@ function metricProposal(entry: Entry, sourceOfTruth: string): ProposalRecord {
   };
   return {
     docRef: entry.docRef,
-    ...(proposedIdOf(entry) ? { proposedId: proposedIdOf(entry) } : {}),
+    ...(proposedIdOf(entry) ? { proposedId: proposedIdOf(entry), status: 'proposed' } : {}),
+    ...(existingAssetIdOf(entry, 'metric') ? { assetId: existingAssetIdOf(entry, 'metric') } : {}),
     code: metricCode,
     ...(entry.fields.name ? { name: entry.fields.name } : {}),
     ...(entry.fields.caliber ? { caliber: entry.fields.caliber } : {}),
@@ -600,48 +686,23 @@ function parseQuestions(chapter: string | undefined): { questions: ProposalRecor
   return { questions: [...questions.values()], warnings };
 }
 
-export function extractSpecHash(document: string): string | undefined {
-  const raw = document.match(/specHash\s*[=:：]\s*`?((?:sha256:)?[a-f0-9]{64})/i)?.[1];
-  return raw ? normalizeContentHash(raw) : undefined;
-}
-
-/** 从相对/绝对路径取 docName（去 .md）；纯字符串实现，浏览器与 Node 均可调用。 */
-export function docNameFromPath(path: string): string | undefined {
-  const base = clean(path.split(/[?#]/)[0].split(/[/\\]/).pop()).replace(/\.md$/i, '');
-  return base || undefined;
-}
-
-export function extractDocVersion(document: string): string | undefined {
-  const raw = document.match(/(?:docVersion|文档版本)\s*[=:：]\s*`?([A-Za-z0-9_.-]+)/i)?.[1];
-  return raw ? clean(raw) : undefined;
-}
-
-/** 统一为旧 req-push 的 sha256:<hex> 形态；已有前缀不重复添加。 */
-export function normalizeContentHash(value: string | undefined): string | undefined {
-  const hash = clean(value);
-  if (!hash) return undefined;
-  return /^[a-f0-9]{64}$/i.test(hash) ? `sha256:${hash.toLowerCase()}` : hash;
-}
-
-/** 浏览器/WebCrypto SHA-256；不可用时由调用方决定省略并报告，不使用 Node crypto。 */
-export async function sha256Hex(text: string): Promise<string> {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) throw new Error('当前环境不支持 WebCrypto SHA-256');
-  const digest = await subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
 /**
- * 从第 5/6/7 章和第 1 章构造三通道提案。
+ * 从第 5/6/7 章构造需求记录条目，并统计第 1 章待确认问题。
  * 默认不把“没有任何清洗/质检条目”当成结构错误；定稿结构门禁由主线负责。
  */
-export function parseRequirementProposals(document: string, options: { sourceOfTruth?: string } = {}): ParsedRequirementProposals {
+export function parseRequirementProposals(
+  document: string,
+  options: { sourceOfTruth?: string } = {}
+): ParsedRequirementProposals {
   const warnings: string[] = [];
   const errors: string[] = [];
   const sourceOfTruth = options.sourceOfTruth ?? DEFAULT_REQUIREMENT_SOURCE;
   if (!document.trim()) {
     return {
-      proposals: {},
+      proposals: {
+        indicators: [], cleaningRules: [], qualityRules: [],
+        acceptanceItems: null, deliveryObjects: null
+      },
       warnings,
       errors: ['需求文档为空，禁止提交'],
       counts: { metrics: 0, cleaningRules: 0, qualityRules: 0, openQuestions: 0 }
@@ -660,9 +721,14 @@ export function parseRequirementProposals(document: string, options: { sourceOfT
     for (const invalid of parsed.invalidRows) {
       errors.push(`第 ${chapter} 章存在无法识别的条目：${invalid.reason}`);
     }
+    for (const entry of parsed.entries) {
+      if (hasBindingConflict(entry)) {
+        errors.push(`第 ${chapter} 章条目 ${entry.code} 的状态与 proposedId/“拟新增”声明冲突，请统一为正式 assetId 或 proposed 提案`);
+      }
+    }
   }
-  const metricEntries = metricParsed.entries.filter(entry => !isExisting(entry));
-  const cleaningEntries = cleaningParsed.entries.filter(entry => !isExisting(entry));
+  const metricEntries = metricParsed.entries;
+  const cleaningEntries = cleaningParsed.entries;
   const qualityEntries = qualityParsed.entries;
 
   const knownTables = [
@@ -778,11 +844,16 @@ export function parseRequirementProposals(document: string, options: { sourceOfT
       const entry = pending.entry;
       return {
         docRef: entry.docRef,
-        ...(proposedIdOf(entry) ? { proposedId: proposedIdOf(entry) } : {}),
+        ...(proposedIdOf(entry) ? { proposedId: proposedIdOf(entry), status: 'proposed' } : {}),
+        ...(existingAssetIdOf(entry, 'cleaning') ? { assetId: existingAssetIdOf(entry, 'cleaning') } : {}),
+        // cleaning ID 的最后一段可能是版本号 v1，不能用 stableCode 覆盖规则编码列。
         ruleCode: entry.code,
+        ...(entry.fields.name ? { name: entry.fields.name } : {}),
+        ...(entry.fields.owner ? { owner: entry.fields.owner } : {}),
+        ...(entry.fields.sourceTable ? { sourceTable: normalizeIdentifier(entry.fields.sourceTable) } : {}),
         phase: entry.fields.phase,
         action: entry.fields.action,
-        target: { table: pending.table, fields: pending.fields, assetIds: listOf(entry.fields.assetId) },
+        target: { table: pending.table, fields: pending.fields, assetIds: idListOf(entry.fields.targetAssetId ?? entry.fields.assetId) },
         scope: pending.scope,
         params: {
           ...pending.params,
@@ -807,15 +878,24 @@ export function parseRequirementProposals(document: string, options: { sourceOfT
       continue;
     }
     const target = entry.fields.target;
+    const targetAssetId = idListOf(entry.fields.targetAssetId)
+      .find(id => /^(?:table|field|metric|bentity|bdomain|sourceentity|sourcefield):/i.test(id));
+    const identityTarget = declaredIdentityIdOf(entry);
+    // identity 是规则自身 ID 时绝不能作为 targets[].assetId，否则会把规则关联到自己。
+    const safeIdentityTarget = identityTarget && !/^quality:/i.test(identityTarget) ? identityTarget : undefined;
     qualityRules.push({
       docRef: entry.docRef,
-      ...(proposedIdOf(entry) ? { proposedId: proposedIdOf(entry) } : {}),
+      ...(proposedIdOf(entry) ? { proposedId: proposedIdOf(entry), status: 'proposed' } : {}),
+      ...(existingAssetIdOf(entry, 'quality') ? { assetId: existingAssetIdOf(entry, 'quality') } : {}),
+      code: entry.stableCode ?? entry.code,
+      ...(entry.fields.name ? { name: entry.fields.name } : {}),
+      ...(entry.fields.owner ? { owner: entry.fields.owner } : {}),
       ruleType: entry.fields.type,
       targets: [
         {
           kind: qualityKind(target, entry.fields.targetKind),
-          ...(entry.fields.identity && /^(?:table|field|metric|quality):/i.test(entry.fields.identity)
-            ? { assetId: entry.fields.identity }
+          ...(targetAssetId || safeIdentityTarget
+            ? { assetId: targetAssetId ?? safeIdentityTarget }
             : { ref: target })
         }
       ],
@@ -832,11 +912,17 @@ export function parseRequirementProposals(document: string, options: { sourceOfT
   const questionResult = parseQuestions(chapters.get(1));
   warnings.push(...questionResult.warnings);
   const proposals: RequirementProposals = {
-    ...(metrics.length ? { metric: { metrics } } : {}),
-    ...(cleaningVersions.length ? { cleaning: { cleaningVersions } } : {}),
-    ...(qualityRules.length || questionResult.questions.length
-      ? { governance: { qualityRules, openQuestions: questionResult.questions } }
-      : {})
+    indicators: metrics,
+    cleaningRules: cleaningVersions.flatMap(group => (group.rules as ProposalRecord[]).map(rule => ({
+      ...rule,
+      sourceTable: group.sourceTable,
+      rulesetCode: group.rulesetCode,
+      cleaningVersion: group.cleaningVersion
+    }))),
+    qualityRules,
+    // 第 9 章当前只解析交付说明，未形成可靠的结构化条目；null 表示未提取，绝不冒充清空。
+    acceptanceItems: null,
+    deliveryObjects: null
   };
 
   return {
@@ -848,33 +934,23 @@ export function parseRequirementProposals(document: string, options: { sourceOfT
       cleaningRules: cleaningVersions.reduce((sum, group) => sum + group.rules.length, 0),
       qualityRules: qualityRules.length,
       openQuestions: questionResult.questions.length
-    },
-    specHash: extractSpecHash(document),
-    docVersion: extractDocVersion(document)
+    }
   };
 }
 
-/** 构造 agent 与宿主共用的创建需求请求体；不会用标题冒充 docName，也不会编造 docVersion。 */
-export function buildRequirementSubmission<T extends RequirementSubmissionPayload>(
-  input: T & { requireCleaning?: boolean }
-): BuildSubmissionOutcome<T> {
-  const {
-    document,
-    proposals: explicitProposals,
-    source,
-    projectName,
-    docName,
-    docVersion,
-    docHash,
-    specHash,
-    requireCleaning,
-    ...rest
-  } = input;
+/**
+ * 构造需求记录保存请求。title/document 只保留在本地输入类型中，
+ * 网络 DTO 仅包含 filePath/reqContent 与五类条目，不发送旧需求单元数据。
+ */
+export function buildRequirementSubmission(
+  input: RequirementSubmissionInput & { requireCleaning?: boolean }
+): BuildSubmissionOutcome {
+  const { document, filePath, requireCleaning } = input;
   const parsed = parseRequirementProposals(document);
   const errors = [...parsed.errors];
   const warnings = [...parsed.warnings];
-  if (requireCleaning && parsed?.counts.cleaningRules === 0) {
-    errors.push('未解析到任何清洗规则，不能提交需求提案');
+  if (requireCleaning && parsed.counts.cleaningRules === 0) {
+    errors.push('未解析到任何清洗规则，不能提交需求记录');
   }
   if (errors.length) {
     return {
@@ -886,150 +962,15 @@ export function buildRequirementSubmission<T extends RequirementSubmissionPayloa
     };
   }
 
-  const effectiveDocVersion = docVersion ?? parsed.docVersion;
-  const effectiveSpecHash = specHash ?? parsed.specHash;
-  if (!specHash && parsed.specHash) {
-    warnings.push('specHash 取自文档头声明，当前纯文本路径无法重新计算规范 spec，需后端/定稿证据复核');
-  }
-  const missingIdempotency: string[] = [];
-  if (!clean(projectName)) missingIdempotency.push('projectName');
-  if (!clean(docName)) missingIdempotency.push('docName');
-  if (!clean(effectiveDocVersion)) missingIdempotency.push('docVersion');
-  if (missingIdempotency.length) {
-    warnings.push(`缺少可用幂等元数据 ${missingIdempotency.join('、')}，对应字段已省略；未使用标题或 specVersion 冒充`);
-  }
-
   const payload = {
-    ...(rest as T),
-    title: input.title,
-    document,
-    ...(explicitProposals !== undefined
-      ? { proposals: explicitProposals }
-      : Object.keys(parsed.proposals).length > 0
-        ? { proposals: parsed.proposals }
-        : {}),
-    source: clean(source) || DEFAULT_REQUIREMENT_SOURCE,
-    ...(clean(projectName) ? { projectName: clean(projectName) } : {}),
-    ...(clean(docName) ? { docName: clean(docName) } : {}),
-    ...(clean(effectiveDocVersion) ? { docVersion: clean(effectiveDocVersion) } : {}),
-    ...(normalizeContentHash(docHash) ? { docHash: normalizeContentHash(docHash) } : {}),
-    ...(normalizeContentHash(effectiveSpecHash) ? { specHash: normalizeContentHash(effectiveSpecHash) } : {})
-  } as T;
+    filePath: clean(filePath),
+    reqContent: document,
+    indicators: parsed.proposals.indicators,
+    cleaningRules: parsed.proposals.cleaningRules,
+    qualityRules: parsed.proposals.qualityRules,
+    acceptanceItems: parsed.proposals.acceptanceItems,
+    deliveryObjects: parsed.proposals.deliveryObjects
+  };
 
   return { ok: true, payload, warnings: [...new Set(warnings)], parsed };
-}
-
-/** 无固定章节的旧调用仍按 title/document 透传；需求文档则自动生成 proposals。 */
-export function prepareRequirementCreatePayload<T extends RequirementSubmissionPayload>(input: T): BuildSubmissionOutcome<T> {
-  const recognizedDocument = /^##\s*[1-9]\./m.test(input.document);
-  if (!input.document.trim() || recognizedDocument || input.proposals !== undefined || input.source) {
-    return buildRequirementSubmission(input);
-  }
-  return { ok: true, payload: input, warnings: [] };
-}
-
-export interface RequirementOutcomeNotice {
-  status: string;
-  statusLabel: string;
-  requirementId?: number;
-  approvalIds: number[];
-  rejected: string[];
-  warnings: string[];
-  approvalPending: boolean;
-  published: boolean;
-  message: string;
-}
-
-interface OutcomeRequirement {
-  id?: number;
-  title?: string;
-  status?: string | null;
-  artifactApprovals?: number[] | null;
-  directOutcome?: {
-    written?: string[];
-    rejected?: string[];
-    approvalIds?: number[];
-    warnings?: unknown[];
-    findings?: Array<{ channel?: string; code?: string; message?: string; severity?: string } | string>;
-  } | null;
-  generateNote?: string | null;
-  errorMessage?: string | null;
-}
-
-export function requirementStatusLabel(status: string | null | undefined): string {
-  switch (status) {
-    case 'generating':
-      return '生成中';
-    case 'generated':
-      return '已生成待签核提案';
-    case 'approval-pending':
-      return '审批中（尚未发布）';
-    case 'rejected':
-      return '提案被拒绝';
-    case 'failed':
-      return '生成失败';
-    case 'applied':
-      return '已生效';
-    case 'published':
-      return '已发布';
-    case 'closed':
-      return '已关闭';
-    default:
-      return status?.trim() ? status : '未知状态';
-  }
-}
-
-/** 只根据后端明确状态宣称发布；approval ids / written 均只代表受理或待审批。 */
-export function inspectRequirementOutcome(
-  requirement: OutcomeRequirement | null | undefined,
-  parseWarnings: string[] = []
-): RequirementOutcomeNotice {
-  const status = String(requirement?.status ?? '');
-  const outcome = requirement?.directOutcome;
-  const approvalIds = [
-    ...new Set([...(requirement?.artifactApprovals ?? []), ...(outcome?.approvalIds ?? [])].filter(id => Number.isFinite(id)))
-  ];
-  const findings = outcome?.findings ?? [];
-  const findingMessages = findings
-    .map(finding => {
-      if (typeof finding === 'string') return finding;
-      return [finding.channel, finding.code, finding.message].filter(Boolean).join(': ');
-    })
-    .filter(Boolean);
-  const rejected = new Set((outcome?.rejected ?? []).filter(Boolean));
-  for (const finding of findings) {
-    if (typeof finding !== 'string' && finding.channel && /error|reject/i.test(String(finding.code ?? ''))) {
-      rejected.add(finding.channel);
-    }
-  }
-  const rejectedChannels = [...rejected];
-  const directWarnings = (outcome?.warnings ?? [])
-    .map(item => {
-      if (typeof item === 'string') return item;
-      if (item && typeof item === 'object') {
-        const record = item as Record<string, unknown>;
-        return String(record.message ?? record.code ?? JSON.stringify(item));
-      }
-      return String(item);
-    })
-    .filter(Boolean);
-  const warnings = [...new Set([...parseWarnings, ...directWarnings, ...findingMessages])];
-  const approvalPending = status === 'approval-pending' || (approvalIds.length > 0 && !['published', 'applied'].includes(status));
-  const published = status === 'published' || status === 'applied';
-  const statusLabel = requirementStatusLabel(status);
-  const parts = [`需求 #${requirement?.id ?? '?'}：${statusLabel}`];
-  if (approvalPending) parts.push(`已有 ${approvalIds.length || '若干'} 个审批工件等待签核，尚未发布`);
-  if (rejectedChannels.length) parts.push(`被拒通道：${rejectedChannels.join('、')}`);
-  if (warnings.length) parts.push(`warnings：${warnings.join('；')}`);
-  return {
-    status,
-    statusLabel,
-    requirementId: requirement?.id,
-    approvalIds,
-    rejected: rejectedChannels,
-    warnings,
-    approvalPending,
-    published,
-    message: parts.join('；')
-  };
 }

@@ -2,17 +2,16 @@
  * 业务建模（L1）API：业务术语、术语别名（同义词）、业务域，以及维护页辅助接口。
  *
  * 后端契约（2026-11-28）：
- * - 业务对象读面（术语/域维护页列表）走 `/ontology/v2/assets`（scope=latest 工作区草稿）：
- *   清单行只含 assetId/state，详情内容根为 `{ payload, relations }`；本模块负责展开详情
- *   并映射成业务 VO。⚠️ 该读面后端已于 2026-12 接口收敛中下线，术语/域维护页的草稿
- *   读面待后端提供替代接口后迁移（不能错接 /publish/assets 发布版读面）。
- * - 业务实体/业务关系的只读展示已改走 `/ontology/v2/publish/assets` 发布版读面
+ * - 业务对象读面（术语/域维护页列表）走 `/ontology/v2/assets` 工作区当前头：
+ *   `offset/limit/includeDeleted` 分页，清单行只含版本指针；`/assets/detail?assetId=`
+ *   返回完整 `{ payload, relations }`。本模块负责展开详情并映射成业务 VO。
+ * - 业务实体/业务关系的只读展示走 `/ontology/v2/releases/assets` 发布版读面
  *   （见知识库「业务本体」页签），VO 转换 toEntityVO/toRelationVO 保留在本模块复用。
  * - 写面（建草稿/编辑/审批/退役、术语别名、歧义）走 `/ontology/v2/business/**`：
- *   路径参数是业务 code（termCode / domainCode），返回外层
+ *   审批动作是 `/approval`；路径参数是业务 code（termCode / domainCode），返回外层
  *   `Result<AssetWriteOutcome>`，没有内层信封，也不再回业务 VO。
- * - `meta` / `targets` 走 `/ontology/v2/business/**`，与 v1 同构。
  * 字段命名前后端均为 camelCase。domainCode 创建后不可修改，退役只能走 DELETE。
+ * 当前 Controller 未开放 meta/targets，页面使用本地最小生命周期枚举，保存由服务端校验。
  */
 
 import { envelopeRequest, resultRequest } from './envelope';
@@ -37,15 +36,6 @@ export interface BusinessModelMeta {
 }
 
 /** 已确认目标（指标 / 维度），由 `/business-models/targets` 提供。 */
-export interface BusinessModelTarget {
-  entityId: string;
-  entityType: string;
-  displayName: string;
-  databaseName?: string | null;
-  tableName?: string | null;
-  status: string;
-}
-
 export interface PageResult<T> {
   records: T[];
   total: number;
@@ -211,7 +201,8 @@ export interface BusinessDomainSavePayload {
   name: string;
   locale?: string;
   description?: string;
-  status?: string;
+  /** 业务弃用标记，不是资源生命周期 status。 */
+  deprecated?: boolean;
   owner: string;
 }
 
@@ -238,11 +229,13 @@ export interface BusinessTermSavePayload {
   canonicalName: string;
   locale?: string;
   definition?: string;
-  domainCode: string;
-  status?: string;
+  /** 兼容单域调用；新页面优先使用 domainCodes。 */
+  domainCode?: string;
+  domainCodes?: string[];
   owner: string;
   ambiguityFlag?: boolean;
   ambiguityReason?: string;
+  deprecated?: boolean;
   /** 传 null/省略表示不改动子项；传空数组表示清空。 */
   aliases?: TermAliasSavePayload[] | null;
   denotations?: DenotationSavePayload[] | null;
@@ -288,7 +281,7 @@ const clean = <T extends object>(payload: T): Record<string, unknown> => {
 };
 
 // ---------------------------------------------------------------------------
-// v2 读面：业务对象统一从 /ontology/v2/assets 读取（scope=latest，含草稿）。
+// v2 工作区读面：业务对象统一从 /ontology/v2/assets 当前头读取（含草稿）。
 // 清单行不含 payload，需按 assetId 展开详情；映射成业务 VO 供页面直接使用。
 // ---------------------------------------------------------------------------
 
@@ -555,26 +548,31 @@ const toDomainVO = (asset: BusinessAssetSource): BusinessDomainVO => {
   };
 };
 
-/** scope=latest 清单：拉全部分页（后端单页上限 500），不含删除墓碑。 */
+/** 工作区当前头清单：offset 分页，默认排除删除墓碑。 */
 async function listLatestAssets(entityType: string): Promise<AssetSummaryVO[]> {
   const records: AssetSummaryVO[] = [];
-  let current = 1;
-  let pages = 1;
-  do {
+  let offset = 0;
+  let total = Number.POSITIVE_INFINITY;
+  while (offset < total) {
     const res = await envelopeRequest<PageResult<AssetSummaryVO>>(API_ASSETS_V2, {
       method: 'GET',
       cache: 'no-store',
       params: {
         entityType,
-        scope: 'latest',
-        current: String(current),
-        size: String(ASSET_PAGE_SIZE)
+        includeDeleted: 'false',
+        offset: String(offset),
+        limit: String(ASSET_PAGE_SIZE)
       }
     });
-    records.push(...(res.data.records || []));
-    pages = res.data.pages ?? Math.ceil((res.data.total || 0) / ASSET_PAGE_SIZE);
-    current += 1;
-  } while (current <= Math.max(pages, 1));
+    const page = res.data;
+    const batch = page.records || [];
+    records.push(...batch);
+    total = page.total ?? records.length;
+    if (batch.length === 0) {
+      break;
+    }
+    offset += batch.length;
+  }
   return records;
 }
 
@@ -583,10 +581,10 @@ async function getBusinessAssetDetail(assetId: string): Promise<AssetDetailVO> {
   if (cached) {
     return cached;
   }
-  const res = await envelopeRequest<AssetDetailVO>(API_ASSETS_V2, {
+  const res = await envelopeRequest<AssetDetailVO>(`${API_ASSETS_V2}/detail`, {
     method: 'GET',
     cache: 'no-store',
-    params: { assetId, scope: 'latest' }
+    params: { assetId }
   });
   detailCache.set(assetId, res.data);
   return res.data;
@@ -632,24 +630,18 @@ const matchesKeyword = (values: Array<string | null | undefined>, keyword?: stri
 
 const okResult = <T>(data: T): ApiResult<T> => ({ code: 200, message: 'ok', data });
 
+/** 新契约优先 domainCodes，同时回填主责 domainCode 兼容旧写入逻辑。 */
+const withTermDomains = (payload: BusinessTermSavePayload): Record<string, unknown> => {
+  const domainCodes = [...new Set([...(payload.domainCodes ?? []), ...(payload.domainCode ? [payload.domainCode] : [])])].filter(Boolean);
+  const primary = payload.domainCode ?? domainCodes[0];
+  return clean({
+    ...payload,
+    ...(primary ? { domainCode: primary } : {}),
+    ...(domainCodes.length > 0 ? { domainCodes } : {})
+  });
+};
+
 export const businessModelApi = {
-  /** 维护页枚举与规则提示（唯一权威来源，前端不硬编码枚举）。 */
-  async meta(): Promise<ApiResult<BusinessModelMeta>> {
-    return envelopeRequest<BusinessModelMeta>(`${API_BASE_V2}/meta`, {
-      method: 'GET',
-      cache: 'no-store'
-    });
-  },
-
-  /** 已确认目标选择器：type = Metric | Dimension。 */
-  async targets(type: 'Metric' | 'Dimension', keyword?: string, limit = 20): Promise<ApiResult<BusinessModelTarget[]>> {
-    return envelopeRequest<BusinessModelTarget[]>(`${API_BASE_V2}/targets`, {
-      method: 'GET',
-      params: { type, limit: String(limit), ...(keyword ? { keyword } : {}) },
-      cache: 'no-store'
-    });
-  },
-
   // ---------- 业务术语 ----------
   async pageTerms(params: TermPageParams): Promise<ApiResult<PageResult<BusinessTermSummaryVO>>> {
     const terms = (await loadAssetDetails('BusinessTerm')).map(toTermVO);
@@ -676,7 +668,7 @@ export const businessModelApi = {
     detailCache.clear();
     return resultRequest<AssetWriteOutcomeVO>(`${API_BASE_V2}/terms`, {
       method: 'POST',
-      body: JSON.stringify(clean(payload))
+      body: JSON.stringify(withTermDomains(payload))
     });
   },
 
@@ -684,7 +676,7 @@ export const businessModelApi = {
     detailCache.clear();
     return resultRequest<AssetWriteOutcomeVO>(`${API_BASE_V2}/terms/${encodeURIComponent(code)}`, {
       method: 'PUT',
-      body: JSON.stringify(clean(payload))
+      body: JSON.stringify(withTermDomains(payload))
     });
   },
 
@@ -706,7 +698,7 @@ export const businessModelApi = {
 
   async approveTerm(code: string, payload?: BusinessApprovePayload): Promise<ApiResult<AssetWriteOutcomeVO>> {
     detailCache.clear();
-    return resultRequest<AssetWriteOutcomeVO>(`${API_BASE_V2}/terms/${encodeURIComponent(code)}/approve`, {
+    return resultRequest<AssetWriteOutcomeVO>(`${API_BASE_V2}/terms/${encodeURIComponent(code)}/approval`, {
       method: 'POST',
       body: JSON.stringify(clean(payload ?? {}))
     });
@@ -766,7 +758,7 @@ export const businessModelApi = {
   ): Promise<ApiResult<AssetWriteOutcomeVO>> {
     detailCache.clear();
     return resultRequest<AssetWriteOutcomeVO>(
-      `${API_BASE_V2}/terms/${encodeURIComponent(termCode)}/aliases/${encodeURIComponent(aliasId)}/approve`,
+      `${API_BASE_V2}/terms/${encodeURIComponent(termCode)}/aliases/${encodeURIComponent(aliasId)}/approval`,
       {
         method: 'POST',
         body: JSON.stringify(clean(payload ?? {}))
@@ -818,7 +810,7 @@ export const businessModelApi = {
 
   async approveDomain(code: string, payload?: BusinessApprovePayload): Promise<ApiResult<AssetWriteOutcomeVO>> {
     detailCache.clear();
-    return resultRequest<AssetWriteOutcomeVO>(`${API_BASE_V2}/domains/${encodeURIComponent(code)}/approve`, {
+    return resultRequest<AssetWriteOutcomeVO>(`${API_BASE_V2}/domains/${encodeURIComponent(code)}/approval`, {
       method: 'POST',
       body: JSON.stringify(clean(payload ?? {}))
     });

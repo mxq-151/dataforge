@@ -1,8 +1,7 @@
 /**
  * 需求提案确认弹窗：文件浏览器右键与编辑器/文档视图右键共用。
  *
- * 弹窗不是多余的确认步骤——标题是后端必填、且需求创建后不可编辑（文档修正需新建需求），
- * 让用户在这里看到「提交哪份文档、叫什么标题、会触发什么」再落库。
+ * 弹窗让用户确认提交哪份文档；随后进入需求记录校验、上线和提案登记流程。
  */
 import * as React from '@theia/core/shared/react';
 import type { FileOpResult } from '../explorer/file-operations';
@@ -83,7 +82,7 @@ export const RequirementSubmitDialog: React.FC<RequirementSubmitDialogProps> = (
         </div>
         <div className="df-modal__body">
           <div className="df-fs-dialog__message">
-            把需求文档提交到 dataforge-server，创建需求并立即触发后端生成指标定义 / 清洗规则 / 质检规则提案。
+            将文档保存为需求记录，经校验与删除影响检查后上线，并登记指标 / 清洗 / 质检条目为待审批提案。
           </div>
           <div className="df-fs-dialog__hint">
             文档：<code>{relativeDocPath(rootPath, docPath)}</code>
@@ -108,7 +107,7 @@ export const RequirementSubmitDialog: React.FC<RequirementSubmitDialogProps> = (
             }}
             disabled={busy}
           />
-          <div className="df-fs-dialog__warning">需求创建后不可编辑，文档修正需重新生成需求；生成出的提案需在审批页签核后才会进本体。</div>
+          <div className="df-fs-dialog__warning">缺少稳定资产/提议 ID、校验失败或存在删除影响时会停止自动上线；提案签核后资产进入工作区，仍需在发布中心全局发布。</div>
           {error && <div className="df-form__error">{error}</div>}
         </div>
         <div className="df-modal__footer">

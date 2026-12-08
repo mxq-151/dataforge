@@ -47,7 +47,7 @@ export interface FileBrowserViewProps {
   onCompile?: (node: FsNode) => void;
   /** 右键需求文档：「需求提案」预读标题（只读，不提交） */
   onDraftRequirement?: (node: FsNode) => Promise<{ ok: true; title: string } | { ok: false; error: string }>;
-  /** 右键需求文档：「需求提案」提交（创建需求即触发后端异步生成） */
+  /** 右键需求文档：保存/校验/上线需求记录并提交 proposed 条目 */
   onSubmitRequirement?: (node: FsNode, title: string) => Promise<FileOpResult>;
   /** 只读查看 req-doc 的交付映射（按 handoff.json v2 的域指针） */
   onOpenDeliveryMap?: () => void;
@@ -1289,7 +1289,7 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
               disabled={busy || !onDraftRequirement || !onSubmitRequirement || !isRequirementDocPath(menuNode.name)}
               title={
                 isRequirementDocPath(menuNode.name)
-                  ? '把需求文档提交到 dataforge-server，创建需求并触发生成提案'
+                  ? '保存为需求记录，校验上线后登记待审批提案'
                   : '只有「{域}_开发需求.md」可以提交需求提案'
               }
               onClick={() => {

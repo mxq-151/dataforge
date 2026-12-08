@@ -1,7 +1,7 @@
 /**
  * 知识库「规范词表 / 形状约束」面板。
  *
- * 两者都读最新发布模式版本的同一份详情（GET /api/ontology/schema-releases/latest）：
+ * 两者都读最新发布模式版本的同一份详情（GET /api/ontology/v2/releases/schema/latest）：
  * - 规范词表：OWL 实体类 / 关系 / 枚举词表；
  * - 形状约束：SHACL 形状。
  *

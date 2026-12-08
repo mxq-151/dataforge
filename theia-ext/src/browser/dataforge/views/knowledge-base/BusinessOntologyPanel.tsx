@@ -1,7 +1,7 @@
 /**
  * 知识库「业务本体」页签（原「实体关系抽取」）：只读展示发布版中的业务实体与业务关系。
  *
- * 数据来自发布版资源清单（GET /api/ontology/v2/publish/assets，唯一发布版读面）：
+ * 数据来自发布版资源清单（GET /api/ontology/v2/releases/assets，唯一发布版读面）：
  * - entityType=BusinessEntity,BusinessRelation,BusinessDomain 一次合并请求，offset 分页累加
  *   （collectPublishedAssets），includePayload=true 内容（{ payload, relations } 包裹）随行带回；
  * - BusinessEntity：实体属性锚定源字段（payload.attributes[].sourceFieldId），承载表走
@@ -9,7 +9,7 @@
  *   物理证据（外键约束）在 payload.evidence；BusinessDomain 只用于域筛选下拉；
  * - VO 构建复用 businessModel 的 toEntityVO/toRelationVO（发布版行 payload 直接送入）。
  *
- * 原页签走 scope=latest 草稿读面（/assets 已随 2026-12 接口收敛下线），现改读发布版：
+ * 工作区草稿维护在「资产审批」页签；本页只读不可变发布快照：
  * 展示口径为「发布本体后的业务建模资产」，发布动作在发布历史页签完成。本页对资产只读。
  */
 

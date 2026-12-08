@@ -135,13 +135,15 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       });
     }
     if (!res.ok) {
-      // L13 修复：不直接暴露 statusText（可能含服务器版本信息），映射为通用消息
+      // L13 修复：不直接暴露 statusText（可能含服务器版本信息），映射为通用消息。
+      // 响应体仍完整保留在 ApiError.data：发布门禁等场景需要渲染结构化 violations。
       let errMsg = statusMessage(res.status);
+      let body: unknown;
       try {
-        const body = await res.json();
-        if (body.message) {
-          // L13 修复：后端 message 可能含敏感信息，做基本过滤
-          const backendMsg = String(body.message);
+        body = await res.json();
+        const message = body && typeof body === 'object' ? (body as { message?: unknown }).message : undefined;
+        if (message) {
+          const backendMsg = String(message);
           // 过滤掉包含堆栈/SQL/路径的泄露信息
           if (/at\s+\w+\.\w+|java\.lang\.|SQLException|SELECT\s+|INSERT\s+|UPDATE\s+|DELETE\s+|\/[a-zA-Z]:\//.test(backendMsg)) {
             // 检测到敏感信息，使用通用消息
@@ -150,10 +152,13 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
           }
         }
       } catch {
-        /* ignore parse error */
+        /* 非 JSON 错误响应：保留 undefined data 与通用消息 */
       }
       if (!suppressError) apiErrorHandler?.(errMsg);
-      throw new ApiError(errMsg, res.status);
+      const responseData = body && typeof body === 'object' && 'data' in body
+        ? (body as { data?: unknown }).data
+        : body;
+      throw new ApiError(errMsg, res.status, responseData);
     }
     const data = (await res.json()) as T;
     if (data && typeof data === 'object' && 'code' in data && (data as Record<string, unknown>).code !== 200) {

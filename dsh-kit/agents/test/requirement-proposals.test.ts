@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   buildRequirementSubmission,
   defaultRulesetCode,
-  inspectRequirementOutcome,
   parseRequirementProposals
 } from '../../../theia-ext/src/common/requirement-submission/requirement-proposals';
 
@@ -51,24 +50,36 @@ ODS DWD DWS
 验收
 `;
 
-describe('requirement proposals', () => {
-  it('多来源表分组、同表 rulesetCode 共用且稳定编码原样保留', () => {
+describe('requirement record item parsing', () => {
+  it('输出扁平 cleaningRules，并保留来源表 rulesetCode/version 与稳定编码', () => {
     const parsed = parseRequirementProposals(DOC);
     expect(parsed.errors).toEqual([]);
     expect(parsed.counts).toMatchObject({ metrics: 2, cleaningRules: 4, qualityRules: 2, openQuestions: 2 });
-    const groups = parsed.proposals.cleaning?.cleaningVersions ?? [];
-    expect(groups).toHaveLength(2);
-    const orders = groups.find(group => group.sourceTable === 'dw.orders')!;
-    const payments = groups.find(group => group.sourceTable === 'dw.payments')!;
-    expect(orders.rulesetCode).toBe('RS_ORDERS');
-    expect(payments.rulesetCode).toBe(defaultRulesetCode('dw.payments'));
-    expect(orders.cleaningVersion).toBe('v1');
-    expect(payments.cleaningVersion).toBe('v1');
-    expect((orders.rules[0].params as Record<string, unknown>).rulesetCode).toBe('RS_ORDERS');
-    expect((payments.rules[0].params as Record<string, unknown>).cleaningVersion).toBe('v1');
-    expect(orders.rules.map(rule => rule.ruleCode)).toEqual(['C-TRIM-001', 'C-FILTER-002']);
-    expect(payments.rules.map(rule => rule.ruleCode)).toEqual(['C-TRIM-003', 'C-DUP-004']);
-    expect(new Set(orders.rules.map(rule => (rule.target as { table: string }).table)).size).toBe(1);
+    expect(parsed.proposals).toEqual({
+      indicators: expect.any(Array),
+      cleaningRules: expect.any(Array),
+      qualityRules: expect.any(Array),
+      acceptanceItems: null,
+      deliveryObjects: null
+    });
+    expect('metric' in parsed.proposals).toBe(false);
+    expect('cleaning' in parsed.proposals).toBe(false);
+    expect('governance' in parsed.proposals).toBe(false);
+
+    const rules = parsed.proposals.cleaningRules;
+    const orders = rules.filter(rule => rule.sourceTable === 'dw.orders');
+    const payments = rules.filter(rule => rule.sourceTable === 'dw.payments');
+    expect(orders).toHaveLength(2);
+    expect(payments).toHaveLength(2);
+    expect(new Set(rules.map(rule => rule.rulesetCode))).toEqual(new Set(['RS_ORDERS', defaultRulesetCode('dw.payments')]));
+    expect(new Set(rules.map(rule => rule.cleaningVersion))).toEqual(new Set(['v1']));
+    expect(orders[0].params).toMatchObject({ rulesetCode: 'RS_ORDERS', cleaningVersion: 'v1' });
+    expect(payments[0].params).toMatchObject({
+      rulesetCode: defaultRulesetCode('dw.payments'), cleaningVersion: 'v1'
+    });
+    expect(orders.map(rule => rule.ruleCode)).toEqual(['C-TRIM-001', 'C-FILTER-002']);
+    expect(payments.map(rule => rule.ruleCode)).toEqual(['C-TRIM-003', 'C-DUP-004']);
+    expect(new Set(orders.map(rule => (rule.target as { table: string }).table)).size).toBe(1);
     expect(defaultRulesetCode('dw.payments')).toBe(defaultRulesetCode('dw.payments'));
   });
 
@@ -83,19 +94,17 @@ describe('requirement proposals', () => {
     ].join('\n')
     const parsed = parseRequirementProposals(chapter)
     expect(parsed.errors).toEqual([])
-    const groups = parsed.proposals.cleaning?.cleaningVersions ?? []
-    expect(groups).toHaveLength(1)
-    expect(groups[0].sourceTable).toBe('ods.orders')
-    expect(groups[0].rules).toHaveLength(2)
-    expect(groups[0].rules.map(rule => (rule.target as { table: string }).table)).toEqual([
+    expect(parsed.proposals.cleaningRules).toHaveLength(2)
+    expect(parsed.proposals.cleaningRules.map(rule => rule.sourceTable)).toEqual(['ods.orders', 'ods.orders'])
+    expect(parsed.proposals.cleaningRules.map(rule => (rule.target as { table: string }).table)).toEqual([
       'dwd.orders',
       'dwd.payments',
     ])
-    expect(new Set(groups[0].rules.map(rule => (rule.params as { rulesetCode: string }).rulesetCode)).size).toBe(1)
+    expect(new Set(parsed.proposals.cleaningRules.map(rule => rule.rulesetCode)).size).toBe(1)
+    expect(new Set(parsed.proposals.cleaningRules.map(rule => (rule.params as { rulesetCode: string }).rulesetCode)).size).toBe(1)
 
     // 旧版 DOC 只有“目标表”列，仍按该表兼容分组，不强制新增来源表列。
-    const fallback = parseRequirementProposals(DOC).proposals.cleaning?.cleaningVersions ?? []
-    expect(fallback).toHaveLength(2)
+    expect(parseRequirementProposals(DOC).proposals.cleaningRules).toHaveLength(4)
   })
 
   it.each(['来源', '数据来源'])('%s 列作为来源表分组，目标表独立保留', (alias) => {
@@ -107,30 +116,29 @@ describe('requirement proposals', () => {
       '| C-002 | dwd | trim | ods.orders | dwd.payments | payment_id |',
       '',
     ].join('\n')
-    const groups = parseRequirementProposals(chapter).proposals.cleaning?.cleaningVersions ?? []
-    expect(groups).toHaveLength(1)
-    expect(groups[0].sourceTable).toBe('ods.orders')
-    expect(groups[0].rules.map(rule => (rule.target as { table: string }).table)).toEqual([
+    const rules = parseRequirementProposals(chapter).proposals.cleaningRules
+    expect(rules).toHaveLength(2)
+    expect(rules[0].sourceTable).toBe('ods.orders')
+    expect(rules.map(rule => (rule.target as { table: string }).table)).toEqual([
       'dwd.orders',
       'dwd.payments',
     ])
   })
 
   it('组级 rulesetCode 确定后统一应用到组内所有规则，包括首行', () => {
-    const document = DOC.replace('| RS_ORDERS |', '|  |').replace('C-FILTER-002', 'C-FILTER-002').replace(
+    const document = DOC.replace('| RS_ORDERS |', '|  |').replace(
       '| C-FILTER-002 | filter-invalid | filter | dw.orders | amount | amount >= 0 | 隔离 | P0 | v1 | field | idempotent | logical | RS_ORDERS |',
       '| C-FILTER-002 | filter-invalid | filter | dw.orders | amount | amount >= 0 | 隔离 | P0 | v1 | field | idempotent | logical | RS_LATE |',
     )
-    const groups = parseRequirementProposals(document).proposals.cleaning?.cleaningVersions ?? []
-    const orders = groups.find(group => group.sourceTable === 'dw.orders')!
-    expect(orders.rulesetCode).toBe('RS_LATE')
-    expect(orders.rules.every(rule => (rule.params as { rulesetCode: string }).rulesetCode === 'RS_LATE')).toBe(true)
+    const rules = parseRequirementProposals(document).proposals.cleaningRules
+    const orders = rules.filter(rule => rule.sourceTable === 'dw.orders')
+    expect(new Set(orders.map(rule => rule.rulesetCode))).toEqual(new Set(['RS_LATE']))
+    expect(orders.every(rule => (rule.params as { rulesetCode: string }).rulesetCode === 'RS_LATE')).toBe(true)
   })
 
-  it('metric/governance 使用旧 req-push 字段并保留完整语义', () => {
-    const { proposals } = parseRequirementProposals(DOC);
-    const metrics = proposals.metric?.metrics ?? [];
-    expect(metrics[0]).toMatchObject({
+  it('indicators/qualityRules 使用记录条目字段；问题只保留计数，不进入旧 governance 信封', () => {
+    const { proposals, counts } = parseRequirementProposals(DOC);
+    expect(proposals.indicators[0]).toMatchObject({
       docRef: 'M-GMV-001',
       code: 'M-GMV-001',
       name: '销售额',
@@ -140,8 +148,8 @@ describe('requirement proposals', () => {
       refresh: 'daily',
       sourceOfTruth: 'req-doc@dsh'
     });
-    expect(metrics[0].source).toMatchObject({ table: 'dw.orders', fields: ['order_id', 'price'] });
-    expect(proposals.governance?.qualityRules[0]).toMatchObject({
+    expect(proposals.indicators[0].source).toMatchObject({ table: 'dw.orders', fields: ['order_id', 'price'] });
+    expect(proposals.qualityRules[0]).toMatchObject({
       docRef: 'Q-NOTNULL-001',
       ruleType: 'NOT_NULL',
       severity: 'P0',
@@ -149,23 +157,21 @@ describe('requirement proposals', () => {
       remediation: '阻断',
       trigger: 'on-load'
     });
-    expect(proposals.governance?.openQuestions).toHaveLength(2);
-    expect(proposals.governance?.openQuestions.find(item => item.docRef === 'Q-1')).toMatchObject({
-      category: 'data-quality',
-      blocking: true,
-      affects: ['M-1', 'C-1'],
-      status: 'open'
-    });
+    expect(proposals.acceptanceItems).toBeNull();
+    expect(proposals.deliveryObjects).toBeNull();
+    expect(counts.openQuestions).toBe(2);
   });
 
   it('旧版 M-1 编号保留为 docRef，资产/提议 ID 中的稳定 metric code 原样复用', () => {
     const legacy = `## 1. 文档信息\n无问题\n## 5. 指标定义\n| 编号 | 指标 | 资产/提议 ID | 口径 | 来源表 | 来源列 |\n| --- | --- | --- | --- | --- | --- |\n| M-1 | 订单量 | \`metric:dw/order_count\`（拟新增） | COUNT(order_id) | dw.orders | order_id |`;
     const parsed = parseRequirementProposals(legacy);
     expect(parsed.errors).toEqual([]);
-    expect(parsed.proposals.metric?.metrics[0]).toMatchObject({ docRef: 'M-1', code: 'order_count' });
+    expect(parsed.proposals.indicators[0]).toMatchObject({
+      docRef: 'M-1', code: 'order_count', proposedId: 'metric:dw/order_count', status: 'proposed'
+    });
   });
 
-  it('无法识别的清洗行、非法 params 与空文档拒绝构造；缺元数据只警告不虚构', () => {
+  it('无法识别的清洗行、非法 params 与空文档拒绝构造；缺字段只警告不虚构', () => {
     const invalid = DOC.replace('| normalize | trim | dw.orders | order_id |', '|  |  | dw.orders | order_id |');
     expect(parseRequirementProposals(invalid).errors.join('；')).toContain('C-TRIM-001');
     const missingCode = DOC.replace('| C-TRIM-001 | normalize |', '|  | normalize |');
@@ -175,54 +181,34 @@ describe('requirement proposals', () => {
     const prepared = buildRequirementSubmission({ title: '需求', document: DOC });
     expect(prepared.ok).toBe(true);
     if (!prepared.ok) return;
-    expect(prepared.payload.source).toBe('req-doc@dsh');
-    expect(prepared.payload.docName).toBeUndefined();
-    expect(prepared.payload.projectName).toBeUndefined();
-    expect(prepared.payload.docVersion).toBeUndefined();
-    expect(prepared.warnings.join('；')).toContain('projectName、docName、docVersion');
+    expect(prepared.payload.reqContent).toBe(DOC);
+    expect(prepared.payload.filePath).toBe('');
+    expect(prepared.payload.indicators).toHaveLength(2);
   });
 
-  it('双路径可复用同一请求体语义，approval-pending/rejected/warnings 不冒充 published', () => {
-    const agent = buildRequirementSubmission({
+  it('双路径生成相同五段式 DTO，且不泄漏 title/document/source/proposals 旧字段', () => {
+    const input = {
       title: '销售域开发需求',
       document: DOC,
-      docName: '销售域_开发需求',
-      projectName: '销售项目',
-      docVersion: 'v7',
-      docHash: 'a'.repeat(64)
-    });
-    const host = buildRequirementSubmission({
-      title: '销售域开发需求',
-      document: DOC,
-      docName: '销售域_开发需求',
-      projectName: '销售项目',
-      docVersion: 'v7',
-      docHash: 'a'.repeat(64)
-    });
+      filePath: 'requirements/sales.md'
+    };
+    const agent = buildRequirementSubmission(input);
+    const host = buildRequirementSubmission(input);
     expect(agent.ok && host.ok).toBe(true);
     if (!agent.ok || !host.ok) return;
-    expect(agent.payload.proposals).toEqual(host.payload.proposals);
-    expect(agent.payload.document).toBe(DOC);
-    expect(host.payload).toMatchObject({
-      source: 'req-doc@dsh',
-      projectName: '销售项目',
-      docName: '销售域_开发需求',
-      docVersion: 'v7',
-      docHash: `sha256:${'a'.repeat(64)}`
+    expect(agent.payload).toEqual(host.payload);
+    expect(agent.payload).toMatchObject({
+      filePath: 'requirements/sales.md',
+      reqContent: DOC,
+      indicators: expect.any(Array),
+      cleaningRules: expect.any(Array),
+      qualityRules: expect.any(Array),
+      acceptanceItems: null,
+      deliveryObjects: null
     });
-    expect(agent.payload.proposals).toBeDefined();
-    const pending = inspectRequirementOutcome({
-      id: 101,
-      status: 'generating',
-      artifactApprovals: [11],
-      directOutcome: { rejected: ['governance'], warnings: ['阈值待确认'] }
-    });
-    expect(pending.approvalPending).toBe(true);
-    expect(pending.published).toBe(false);
-    expect(pending.rejected).toEqual(['governance']);
-    expect(pending.warnings).toContain('阈值待确认');
-    expect(pending.message).toContain('尚未发布');
-    expect(inspectRequirementOutcome({ status: 'published' }).published).toBe(true);
+    for (const key of ['proposals', 'title', 'document', 'source', 'projectName', 'docName', 'docVersion', 'docHash', 'specHash']) {
+      expect(key in agent.payload, key).toBe(false);
+    }
   });
 
   it('共享模块没有 Node 专用 import', async () => {

@@ -6,6 +6,10 @@ import {
   listBusinessDomains,
   listBusinessProcesses,
   listBusinessTerms,
+  openRequirementRecord,
+  publishRequirementRecord,
+  saveRequirementDraft,
+  submitRequirementProposals,
   queryGraph,
   resolveTerm,
 } from "./ontology"
@@ -112,6 +116,41 @@ describe("本体只读客户端（v1/v2 前缀）", () => {
     const result = await getPublishCurrent()
     process.env.DATAFORGE_API_HOST = saved
     expect(result).toMatchObject({ status: "unavailable", code: "E_UNAVAILABLE" })
+  })
+})
+
+describe("需求记录新五段式写面", () => {
+  const payload = {
+    filePath: "requirements/sales.md",
+    reqContent: "# 需求",
+    indicators: [],
+    cleaningRules: [],
+    qualityRules: [],
+    acceptanceItems: null,
+    deliveryObjects: null,
+  }
+
+  it("open/drafts/publish/submit 使用 records 与 proposals 新路径", async () => {
+    const fetchMock = vi.fn(async () => reply(envelope({ record: { filePath: payload.filePath, reqVersion: 1 }, changed: true })))
+    vi.stubGlobal("fetch", fetchMock)
+
+    await openRequirementRecord(payload)
+    await saveRequirementDraft({ ...payload, expectedVersion: 1 })
+    await publishRequirementRecord({ filePath: payload.filePath, expectedVersion: 2 })
+    await submitRequirementProposals(payload.filePath, 2)
+
+    const urls = fetchMock.mock.calls.map(call => String(call[0]))
+    expect(urls).toEqual([
+      "http://localhost:8082/api/ontology/v2/requirements/records/open",
+      "http://localhost:8082/api/ontology/v2/requirements/records/drafts",
+      "http://localhost:8082/api/ontology/v2/requirements/records/publish",
+      "http://localhost:8082/api/ontology/v2/requirements/proposals/submit",
+    ])
+    const bodies = fetchMock.mock.calls.map(call => JSON.parse(String(call[1]?.body ?? "{}")))
+    expect(bodies[0]).toEqual(payload)
+    expect(bodies[1]).toMatchObject({ ...payload, expectedVersion: 1 })
+    expect(bodies[3]).toEqual({ filePath: payload.filePath, reqVersion: 2 })
+    expect(urls.some(url => /\/requirements(?:\/\d+)?$/.test(url))).toBe(false)
   })
 })
 

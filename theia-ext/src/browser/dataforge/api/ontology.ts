@@ -1,15 +1,14 @@
 /**
  * 本体（ontology）API：库表资源读取与发布状态。
  *
- * 后端契约（camelCase，2026-11-28 v1→v2）：
- * - 已发布资源读面：`/api/ontology/v2/publish/assets`（按 entityType 逗号分隔多类型 + offset/limit
- *   分页，includePayload 直接带回 `{ payload, relations }` 内容；2026-12 起旧 `/v2/assets`
- *   清单/详情读面已下线）；
- * - 发布状态：`/api/ontology/v2/publish/current`、`/api/ontology/v2/publish/**`（外层 Result，无内层信封）；
- * - 模式版本：`/api/ontology/v2/schema-releases/latest`（与 v1 同构）。
- * - 统一信封：`{ code, message, data, meta? }`，不再有内层 `outcome`。
- *
- * v1 的 dataset-snapshots 已下线：`DatasetSnapshotService` 被删除，读方以发布版为唯一版本口径。
+ * 后端契约（camelCase，2026-12-08 对接文档）：
+ * - 已发布资源：`/api/ontology/v2/releases/assets`（entityType 支持逗号分隔多类型 + offset/limit，
+ *   includePayload 直接带回 `{ payload, relations }` 内容）；
+ * - 全局发布：`/api/ontology/v2/releases/current|pending|precheck|versions`，执行发布为
+ *   `POST /api/ontology/v2/releases`，投影重试为 `POST /releases/{version}/projection`；
+ * - Ontology 词表/SHACL：`/api/ontology/v2/releases/schema/latest`。
+ * - 工作区草稿/审批读面属于 `/assets`，与本模块的不可变发布读面严格区分。
+ * - 统一信封：`{ code, message, data, meta? }`，业务失败由 request 抛出 ApiError。
  */
 
 import { envelopeRequest, resultRequest } from './envelope';
@@ -158,7 +157,109 @@ export interface ListPublishedAssetsParams {
   includePayload?: boolean;
 }
 
+/** 发布门禁违规；发布前检查与 409 data 数组共用此形状。 */
+export interface PublishViolation {
+  rule?: string;
+  code?: string;
+  assetId?: string;
+  message: string;
+  [key: string]: unknown;
+}
+
+export interface PublishPrecheckVO {
+  passable: boolean;
+  schemaRelease?: string | null;
+  assetCount: number;
+  violations: PublishViolation[];
+}
+
+export interface ProjectionResultVO {
+  publishVersion: number;
+  /** false 表示投影失败；数据库发布本身不回滚。 */
+  projected: boolean;
+  /** 实际完成态为 DONE；兼容文档中的 READY。 */
+  projectionState: string;
+  projectedTriples?: number | null;
+  error?: string | null;
+}
+
+export interface BusinessSchemaVO {
+  schemaVersion?: string;
+  sourcePublishVersion?: number;
+  builderVersion?: string;
+  checksum?: string | null;
+  status?: string;
+  errorMessage?: string | null;
+  generatedAt?: string | null;
+  schema?: Record<string, unknown> | null;
+}
+
+export interface SearchHit {
+  assetId: string;
+  assetVersion?: number;
+  entityType: string;
+  name?: string | null;
+  score?: number | null;
+}
+
+export interface SearchResultVO {
+  publishVersion: number;
+  query?: string;
+  hits: SearchHit[];
+  relaxed?: boolean;
+  channels?: unknown;
+  total?: number;
+}
+
+export interface SparqlResultVO {
+  kind: 'select' | 'ask' | string;
+  columns?: string[];
+  rows?: Array<Record<string, string>>;
+  booleanValue?: boolean | null;
+  truncated?: boolean;
+}
+
+export interface ReasoningCapabilityVO {
+  engine?: string;
+  profile?: string;
+  intents: string[];
+  maxDepth?: number;
+  maxLimit?: number;
+  [key: string]: unknown;
+}
+
+export interface ReasoningResultVO {
+  inferences: unknown[];
+  truncated?: boolean;
+  unsupported?: string[];
+  unknownSeeds?: string[];
+  scannedTriples?: number;
+  [key: string]: unknown;
+}
+
+export interface VectorIndexStatusVO {
+  modelId?: string | null;
+  ready?: boolean;
+  lastRun?: string | null;
+  currentVersion?: {
+    publishVersion?: number;
+    expectedAssets?: number;
+    searchableVectors?: number;
+    missingVectors?: number;
+    complete?: boolean;
+  } | null;
+  versions?: Array<Record<string, unknown>>;
+  [key: string]: unknown;
+}
+
+export interface LineageSyncResultVO {
+  taskCount: number;
+  edgeCount: number;
+  unmappedDatasets: string[];
+}
+
 const API_BASE_V2 = '/api/ontology/v2';
+const RELEASES_BASE = `${API_BASE_V2}/releases`;
 
 export const ontologyApi = {
   /**
@@ -169,7 +270,7 @@ export const ontologyApi = {
    * 列表页无需再逐条取详情。尚无发布版本时后端返回 404（E_PUBLISH_VERSION_NOT_FOUND）。
    */
   async listPublishedAssets(params: ListPublishedAssetsParams): Promise<ApiResult<PublishedAssetsVO>> {
-    return resultRequest<PublishedAssetsVO>(`${API_BASE_V2}/publish/assets`, {
+    return resultRequest<PublishedAssetsVO>(`${RELEASES_BASE}/assets`, {
       method: 'GET',
       cache: 'no-store',
       params: {
@@ -182,25 +283,34 @@ export const ontologyApi = {
     });
   },
 
-  /** 最新已发布的模式版本（OWL 词汇 + SHACL 形状）。 */
+  /** 最新 Ontology 词表/SHACL 发布包（不是业务动态 Schema）。 */
   async getLatestSchemaRelease(): Promise<ApiResult<SchemaReleaseVO>> {
-    return envelopeRequest<SchemaReleaseVO>(`${API_BASE_V2}/schema-releases/latest`, {
+    return envelopeRequest<SchemaReleaseVO>(`${RELEASES_BASE}/schema/latest`, {
       method: 'GET',
       cache: 'no-store'
     });
   },
 
-  /** 当前发布版（无内层信封）。 */
+  /** 当前全局发布版；尚未发布时后端可能返回 404。 */
   async getPublishCurrent(): Promise<ApiResult<PublishVersionVO>> {
-    return resultRequest<PublishVersionVO>(`${API_BASE_V2}/publish/current`, {
+    return resultRequest<PublishVersionVO>(`${RELEASES_BASE}/current`, {
+      method: 'GET',
+      cache: 'no-store',
+      suppressError: true
+    });
+  },
+
+  /** 待发布增量：只含已审批但尚未进入全局发布版的新增/修改。 */
+  async getPublishPending(): Promise<ApiResult<PublishPendingVO>> {
+    return resultRequest<PublishPendingVO>(`${RELEASES_BASE}/pending`, {
       method: 'GET',
       cache: 'no-store'
     });
   },
 
-  /** 待发布增量：对比最近一次成功发布版的真实变更（新增/修改/删除）。 */
-  async getPublishPending(): Promise<ApiResult<PublishPendingVO>> {
-    return resultRequest<PublishPendingVO>(`${API_BASE_V2}/publish/pending`, {
+  /** 发布前只读检查；passable=true 才建议执行全局发布。 */
+  async getPublishPrecheck(): Promise<ApiResult<PublishPrecheckVO>> {
+    return resultRequest<PublishPrecheckVO>(`${RELEASES_BASE}/precheck`, {
       method: 'GET',
       cache: 'no-store'
     });
@@ -208,10 +318,17 @@ export const ontologyApi = {
 
   /** 发布历史（倒序，供面板展示最近发布）。 */
   async listPublishVersions(limit = 5): Promise<ApiResult<PublishVersionVO[]>> {
-    return resultRequest<PublishVersionVO[]>(`${API_BASE_V2}/publish/versions`, {
+    return resultRequest<PublishVersionVO[]>(`${RELEASES_BASE}`, {
       method: 'GET',
       cache: 'no-store',
       params: { limit: String(limit) }
+    });
+  },
+
+  async getPublishVersion(publishVersion: number): Promise<ApiResult<PublishVersionVO>> {
+    return resultRequest<PublishVersionVO>(`${RELEASES_BASE}/${publishVersion}`, {
+      method: 'GET',
+      cache: 'no-store'
     });
   },
 
@@ -221,10 +338,123 @@ export const ontologyApi = {
    * 门禁拒绝时后端返回 HTTP 200 + 业务码 409，`request` 会抛 ApiError(code=409)，
    * 违规列表在 `error.data`；调用方据此展示具体原因，不做成功兜底。
    */
-  async publish(): Promise<ApiResult<PublishOutcomeVO>> {
-    return resultRequest<PublishOutcomeVO>(`${API_BASE_V2}/publish`, {
+  async publish(): Promise<ApiResult<PublishOutcomeVO & { warning?: string | null }>> {
+    return resultRequest<PublishOutcomeVO & { warning?: string | null }>(`${RELEASES_BASE}`, {
+      method: 'POST'
+    });
+  },
+
+  /** 发布图未就绪或投影失败后，按指定成功发布版重试投影。 */
+  async retryProjection(publishVersion: number): Promise<ApiResult<ProjectionResultVO>> {
+    return resultRequest<ProjectionResultVO>(`${RELEASES_BASE}/${publishVersion}/projection`, {
+      method: 'POST'
+    });
+  },
+
+  // ---------- 发布态消费：业务 Schema / 搜索 / 图 / 推理 ----------
+
+  async getLatestBusinessSchema(): Promise<ApiResult<BusinessSchemaVO>> {
+    return resultRequest<BusinessSchemaVO>(`${RELEASES_BASE}/business-schemas/latest`, {
+      method: 'GET',
+      cache: 'no-store',
+      suppressError: true
+    });
+  },
+
+  async getBusinessSchema(publishVersion: number): Promise<ApiResult<BusinessSchemaVO>> {
+    return resultRequest<BusinessSchemaVO>(`${RELEASES_BASE}/business-schemas/${publishVersion}`, {
+      method: 'GET',
+      cache: 'no-store',
+      suppressError: true
+    });
+  },
+
+  async listBusinessSchemas(offset = 0, limit = 20): Promise<ApiResult<BusinessSchemaVO[]>> {
+    return resultRequest<BusinessSchemaVO[]>(`${RELEASES_BASE}/business-schemas`, {
+      method: 'GET',
+      cache: 'no-store',
+      params: { offset: String(offset), limit: String(limit) }
+    });
+  },
+
+  async searchResources(payload: {
+    publishVersion?: number;
+    query: string;
+    entityType?: string;
+    limit?: number;
+    offset?: number;
+    filters?: Record<string, string>;
+  }): Promise<ApiResult<SearchResultVO>> {
+    return resultRequest<SearchResultVO>(`${API_BASE_V2}/search/resources`, {
       method: 'POST',
-      body: JSON.stringify({})
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async querySparql(payload: {
+    publishVersion?: number;
+    query: string;
+    limit?: number;
+    timeoutMs?: number;
+  }): Promise<ApiResult<SparqlResultVO>> {
+    return resultRequest<SparqlResultVO>(`${API_BASE_V2}/graph/sparql`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async validateGraph(payload: {
+    publishVersion?: number;
+    entityIds?: string[];
+    entityTypes?: string[];
+    entities?: unknown[];
+  }): Promise<ApiResult<Record<string, unknown>>> {
+    return resultRequest<Record<string, unknown>>(`${API_BASE_V2}/graph/validation`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async getReasoningCapabilities(): Promise<ApiResult<ReasoningCapabilityVO>> {
+    return resultRequest<ReasoningCapabilityVO>(`${API_BASE_V2}/reasoning/capabilities`, {
+      method: 'GET',
+      cache: 'no-store'
+    });
+  },
+
+  async infer(payload: {
+    publishVersion?: number;
+    intent: string;
+    seeds: string[];
+    relations?: string[];
+    depth?: number;
+    limit?: number;
+    minConfidence?: number;
+    [key: string]: unknown;
+  }): Promise<ApiResult<ReasoningResultVO>> {
+    return resultRequest<ReasoningResultVO>(`${API_BASE_V2}/reasoning/inferences`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async getVectorIndexStatus(): Promise<ApiResult<VectorIndexStatusVO>> {
+    return resultRequest<VectorIndexStatusVO>(`${API_BASE_V2}/indexes/vectors/status`, {
+      method: 'GET',
+      cache: 'no-store'
+    });
+  },
+
+  async rebuildVectorIndex(publishVersion?: number): Promise<ApiResult<Record<string, unknown>>> {
+    return resultRequest<Record<string, unknown>>(`${API_BASE_V2}/indexes/vectors/rebuild`, {
+      method: 'POST',
+      ...(publishVersion === undefined ? {} : { body: JSON.stringify({ publishVersion }) })
+    });
+  },
+
+  async syncLineage(): Promise<ApiResult<LineageSyncResultVO>> {
+    return resultRequest<LineageSyncResultVO>(`${API_BASE_V2}/lineage/sync`, {
+      method: 'POST'
     });
   }
 };

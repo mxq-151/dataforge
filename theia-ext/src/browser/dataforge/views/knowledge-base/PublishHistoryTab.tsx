@@ -1,18 +1,17 @@
 /**
- * 本体发布历史页签（知识库 → 发布历史）
+ * 发布中心（知识库 → 发布历史）：全局 precheck、发布、投影重试与版本资源浏览
  *
  * ── 数据来源 ────────────────────────────────────────────────
  * - 两个页签：「待发布」与「已发布」，资源明细都用普通表格内联展示，不再使用模态框；
- * - 待发布：GET /api/ontology/v2/publish/pending，后端把当前工作区与最近一次成功
- *   发布版逐资产对比，只返回新增/修改的真实增量（删除类不展示）；已发布且内容一致
- *   的资产、从未审批的新草稿都不计入；
- * - 已发布：GET /api/ontology/v2/publish/versions（倒序，取最近 N 个发布版）供版本下拉，
- *   所选版本的资源经 GET /api/ontology/v2/publish/assets 装载（多类型逗号合并一次请求，
+ * - 待发布：GET /api/ontology/v2/releases/pending，只包含已审批但尚未进入发布版的新增/修改；
+ * - 预检：GET /api/ontology/v2/releases/precheck，完整展示 violations，不通过禁止直接发布；
+ * - 已发布：GET /api/ontology/v2/releases（倒序，取最近 N 个发布版）供版本下拉，
+ *   所选版本的资源经 GET /api/ontology/v2/releases/assets 装载（多类型逗号合并一次请求，
  *   offset 分页累加）；两种查看模式——
  *   全量：所选版本的全部资源；
  *   增量：所选版本相对上一发布版的变更（assetId 新出现=新增，contentHash 变化=修改，
  *   前端 diffPublishedAssets 纯函数计算，首个发布版全部视为新增）；
- * - 点右上角「发布本体」把工作区固化为不可变发布版（POST /api/ontology/v2/publish），
+ * - 点右上角「全局发布」把已审批工作区固化为不可变发布版（POST /api/ontology/v2/releases），
  *   发布后自动刷新待发布增量与版本历史；门禁拒绝（业务码 409）时原样展示违规原因；
  * - 除发布动作外，本页签对资产只读。
  */
@@ -23,7 +22,9 @@ import { ontologyApi } from '../../api/ontology';
 import type {
   PublishedAssetVO,
   PublishPendingVO,
-  PublishVersionVO
+  PublishPrecheckVO,
+  PublishVersionVO,
+  PublishViolation
 } from '../../api/ontology';
 import { ApiError } from '../../api';
 import { collectPublishedAssets } from '../asset-catalog/ontologyAssetModel';
@@ -46,6 +47,21 @@ const PUBLISH_VERSION_LIMIT = 12;
 /** 单版本资源清单分页：单页 100（/publish/assets 后端上限），最多 50 页，超出截断提示。 */
 const PAGE_SIZE = 100;
 const MAX_PAGES = 50;
+
+/** 后端实际完成态为 DONE；对接文档另写 READY，两者都视为图已就绪。 */
+export const projectionReady = (state?: string | null): boolean =>
+  state === 'DONE' || state === 'READY';
+
+export const projectionFailure = (result: {
+  projected?: boolean;
+  projectionState?: string | null;
+  error?: string | null;
+}): string | null => {
+  if (result.projected === false || result.projectionState === 'FAILED') {
+    return result.error || `投影状态 ${result.projectionState ?? 'FAILED'}`;
+  }
+  return null;
+};
 
 /** 表格一行（待发布与已发布共用）。 */
 interface TableRow {
@@ -85,6 +101,12 @@ const PublishHistoryTab: React.FC = () => {
   /** 发布结果提示（成功/失败独立，失败不清空时间线的 errorMessage）。 */
   const [publishNotice, setPublishNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [precheck, setPrecheck] = useState<PublishPrecheckVO | null>(null);
+  const [precheckLoading, setPrecheckLoading] = useState(false);
+  const [precheckError, setPrecheckError] = useState<string | null>(null);
+  const [gateViolations, setGateViolations] = useState<PublishViolation[]>([]);
+  const [projectionBusy, setProjectionBusy] = useState(false);
+  const [currentVersion, setCurrentVersion] = useState<PublishVersionVO | null>(null);
   const [versions, setVersions] = useState<PublishVersionVO[]>([]);
   /** 已发布页签当前查看的发布版（默认最新一个，versions 倒序首个）。 */
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
@@ -146,9 +168,35 @@ const PublishHistoryTab: React.FC = () => {
     }
   }, []);
 
+  const loadPrecheck = useCallback(async () => {
+    setPrecheckLoading(true);
+    setPrecheckError(null);
+    try {
+      const res = await ontologyApi.getPublishPrecheck();
+      setPrecheck(res.data);
+    } catch (error) {
+      setPrecheck(null);
+      setPrecheckError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPrecheckLoading(false);
+    }
+  }, []);
+
+  const loadCurrent = useCallback(async () => {
+    try {
+      const res = await ontologyApi.getPublishCurrent();
+      setCurrentVersion(res.data ?? null);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.code === 404)) {
+        console.warn('当前发布版读取失败:', error);
+      }
+      setCurrentVersion(null);
+    }
+  }, []);
+
   const load = useCallback(async () => {
-    await Promise.all([loadVersions(), loadPending()]);
-  }, [loadVersions, loadPending]);
+    await Promise.all([loadVersions(), loadPending(), loadPrecheck(), loadCurrent()]);
+  }, [loadVersions, loadPending, loadPrecheck, loadCurrent]);
 
   useEffect(() => {
     load();
@@ -243,8 +291,13 @@ const PublishHistoryTab: React.FC = () => {
    * 门禁拒绝时后端返回业务码 409，违规列表在 ApiError.data，原样展示，不做成功兜底。
    */
   const handlePublish = useCallback(async () => {
+    if (precheck && !precheck.passable) {
+      setPublishNotice({ kind: 'error', text: '发布前检查未通过，请先处理下方全部违规；已停止发布。' });
+      return;
+    }
     setPublishing(true);
     setPublishNotice(null);
+    setGateViolations([]);
     try {
       const res = await ontologyApi.publish();
       const vo = res.data;
@@ -256,32 +309,57 @@ const PublishHistoryTab: React.FC = () => {
         kind: 'ok',
         text: vo.unchanged
           ? `内容未变化，复用发布版 v${vo.publishVersion}（${vo.assetCount} 个资产）`
-          : `已发布 v${vo.publishVersion}（${vo.assetCount} 个资产，contentHash ${String(vo.contentHash ?? '-').slice(0, 12)}）`
+          : `已全局发布 v${vo.publishVersion}（${vo.assetCount} 个资产，contentHash ${String(vo.contentHash ?? '-').slice(0, 12)}）${vo.warning ? `；${vo.warning}` : ''}`
       });
       await load();
     } catch (error) {
       console.error('发布失败:', error);
       let text = `发布失败：${error instanceof Error ? error.message : String(error)}`;
       if (error instanceof ApiError && error.code === 409) {
-        const violations = Array.isArray(error.data) ? error.data : [];
-        const summary = violations
-          .slice(0, 5)
-          .map(item => {
-            if (item && typeof item === 'object') {
-              const record = item as Record<string, unknown>;
-              return [record.code, record.message ?? record.assetId].filter(Boolean).join(' ');
-            }
-            return String(item);
-          })
-          .filter(Boolean)
-          .join('；');
-        text = `发布被门禁拒绝：${summary || error.message}`;
+        const raw = error.data && typeof error.data === 'object' && 'data' in error.data
+          ? (error.data as { data?: unknown }).data
+          : error.data;
+        const violations = Array.isArray(raw) ? raw as PublishViolation[] : [];
+        setGateViolations(violations);
+        text = violations.length > 0
+          ? `发布被门禁拒绝，共 ${violations.length} 项违规；请在下方“发布前检查”查看完整列表。`
+          : `发布被拒绝：${error.message}`;
+        await loadPrecheck().catch(() => undefined);
       }
       setPublishNotice({ kind: 'error', text });
     } finally {
       setPublishing(false);
     }
-  }, [load]);
+  }, [load, precheck, loadPrecheck]);
+
+  const allViolations = useMemo(() => {
+    const seen = new Set<string>();
+    return [...(precheck?.violations ?? []), ...gateViolations].filter(item => {
+      const key = [item.rule ?? item.code, item.assetId, item.message].join('|');
+      if (seen.has(key)) {
+        return false;
+      }
+      seen.add(key);
+      return true;
+    });
+  }, [precheck, gateViolations]);
+
+  const retryProjection = useCallback(async (version: number) => {
+    setProjectionBusy(true);
+    setPublishNotice(null);
+    try {
+      const res = await ontologyApi.retryProjection(version);
+      const failure = projectionFailure(res.data);
+      setPublishNotice(failure
+        ? { kind: 'error', text: `v${version} 投影失败：${failure}；数据库发布仍保留，可修复后重试` }
+        : { kind: 'ok', text: `v${version} 投影完成：${res.data?.projectionState ?? 'DONE'}${res.data?.projectedTriples != null ? ` · ${res.data.projectedTriples} triples` : ''}` });
+      await loadVersions();
+    } catch (error) {
+      setPublishNotice({ kind: 'error', text: `v${version} 投影重试失败：${error instanceof Error ? error.message : String(error)}` });
+    } finally {
+      setProjectionBusy(false);
+    }
+  }, [loadVersions]);
 
   /** 待发布增量只展示新增/修改（后端口径，前端过滤兜底）。 */
   const visiblePending = useMemo(
@@ -465,6 +543,7 @@ const PublishHistoryTab: React.FC = () => {
             {versions.map(version => (
               <option key={version.publishVersion} value={version.publishVersion}>
                 v{version.publishVersion}
+                {version.projectionState ? ` · 图 ${version.projectionState}` : ''}
                 {version.publishedAt ? ` · ${formatPublishTime(version.publishedAt)}` : ''}
               </option>
             ))}
@@ -494,6 +573,16 @@ const PublishHistoryTab: React.FC = () => {
               : baselineVersion
                 ? `v${selectedVersion} 相对 v${baselineVersion.publishVersion} 的变更`
                 : '首个发布版：无上一版本，全部视为新增'}
+            {selectedVersion != null && selectedResources && !projectionReady(versions.find(item => item.publishVersion === selectedVersion)?.projectionState) && (
+              <button
+                type="button"
+                className="publish-precheck__projection"
+                disabled={projectionBusy}
+                onClick={() => void retryProjection(selectedVersion)}
+              >
+                重试该版本图投影
+              </button>
+            )}
           </span>
         </div>
         {selectedLoading && (
@@ -587,11 +676,11 @@ const PublishHistoryTab: React.FC = () => {
         <button
           className="publish-history__publish"
           onClick={handlePublish}
-          disabled={publishing}
-          title="把当前工作区固化成不可变发布版，供智能体只读（不改动实体）"
+          disabled={publishing || (precheck !== null && !precheck.passable)}
+          title={precheck && !precheck.passable ? '发布前检查存在阻断违规，请先处理' : '将已审批资产固化为全局不可变发布版；不等于模型上线或资产审批'}
         >
           <UploadCloud size={13} />
-          {publishing ? '发布中...' : '发布本体'}
+          {publishing ? '发布中...' : '全局发布'}
         </button>
       </div>
 
@@ -610,6 +699,46 @@ const PublishHistoryTab: React.FC = () => {
           <span>{publishNotice.text}</span>
         </div>
       )}
+
+      <div className="publish-precheck">
+        <div className="publish-precheck__head">
+          <b>当前全局发布版</b>
+          <span className={currentVersion ? 'publish-precheck__ok' : 'publish-precheck__bad'}>
+            {currentVersion
+              ? `v${currentVersion.publishVersion} · ${currentVersion.assetCount} 资产 · 图 ${currentVersion.projectionState ?? '未知'} · ${currentVersion.publishedAt ? formatPublishTime(currentVersion.publishedAt) : '时间未知'}`
+              : '尚无当前发布版'}
+          </span>
+        </div>
+      </div>
+
+      <div className="publish-precheck">
+        <div className="publish-precheck__head">
+          <b>发布前检查</b>
+          <span className={precheck?.passable ? 'publish-precheck__ok' : 'publish-precheck__bad'}>
+            {precheckLoading ? '检查中…' : precheck ? (precheck.passable ? `可发布 · ${precheck.assetCount} 个资产 · schema ${precheck.schemaRelease ?? '—'}` : `不可发布 · ${precheck.violations?.length ?? 0} 项违规`) : '检查未获取'}
+          </span>
+          <button type="button" className="publish-history__refresh" onClick={() => void loadPrecheck()} title="重新预检" disabled={precheckLoading}>
+            <RotateCw size={12} className={precheckLoading ? 'publish-history__spin' : ''} />
+          </button>
+          {versions[0] && versions[0].projectionState && !projectionReady(versions[0].projectionState) && (
+            <button type="button" className="publish-precheck__projection" disabled={projectionBusy} onClick={() => void retryProjection(versions[0].publishVersion)}>
+              重试 v{versions[0].publishVersion} 图投影（当前 {versions[0].projectionState}）
+            </button>
+          )}
+        </div>
+        {precheckError && <div className="publish-precheck__error">预检读取失败：{precheckError}；仍可尝试发布，门禁会再次校验。</div>}
+        {allViolations.length > 0 && (
+          <div className="publish-precheck__violations">
+            {allViolations.map((violation, index) => (
+              <div key={`${violation.rule}-${violation.assetId}-${index}`}>
+                <code>{violation.rule ?? violation.code ?? 'VIOLATION'}</code>
+                <span>{violation.assetId ?? '—'}</span>
+                <p>{violation.message}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       <div className="publish-history__tabs">
         <button

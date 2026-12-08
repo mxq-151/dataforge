@@ -2,12 +2,13 @@
  * 本体客户端（四套 agentkit 共用）。
  *
  * 后端资产读面已整体切到 `/api/ontology/v2`：
- * - v2：`/assets`（清单/详情，业务域/术语/流程列表也走这里）、`/publish/current`（当前发布版）、
+ * - v2：`/publish/assets`（清单/详情，业务域/术语/流程列表也走这里）、`/publish/current`（当前发布版）、
  *   `/retrieval/search`、`/publish/**`、`/business/**`、`/schema-releases/latest`、
- *   `/graph/query`、`/graph/validate`、`/requirements/**`；本文件不再调用 v1。
+ *   `/graph/query`、`/graph/validate`、`/requirements/records/**`、`/requirements/proposals/**`；
+ *   本文件不再调用 v1。
  * v1 的 dataset-snapshots / state-revisions 已下线，本文件不再暴露这些读函数。
- * 写侧：本文件只保留 G4 需求的创建（人工指令中继）与 v2 的全库发布，不得出现提案、签核与 apply
- * 写入口。
+ * 写侧：需求记录按 open/draft/validation/removal-impact/publish/proposals-submit 新流程提交；
+ * 不提供审批、拒绝或 apply 入口。
  *
  * 信封约定（2026-12-02 统一）：
  * - 所有 v2 接口统一返回 `{ code, message, data, meta? }`，成功 code=200；
@@ -582,15 +583,14 @@ function isTermResolveVO(value: unknown): value is TermResolveVO {
 
 // ── confirmed 实例分页加载（影响面/清单类问题）──────────────────────
 
-// ── 2026-11-26 模型改版读面（G1/G2/G3/G5/G6）与 G4 需求写面 ──────────
+// ── 2026-11-26 模型改版读面（G1/G2/G3/G5/G6）与需求记录写面 ──────────
 //
 // 生成管线（snapshots/generations）已下线：读面改为「生命周期清单」口径——
 // G1 /publish/current 钉 publishVersion，G3 /assets 按类型读发布版（库表也走 SourceEntity，
 // 字段通过 relations.hasField 逐资产读），G2 业务域/业务过程/术语走关系表糖接口。这些端点与其余
 // ontology 接口一致，统一返回 Result<T>（meta 可选）。
-// G4 需求是本文件第二个写面：POST /requirements 收整份需求文档，后端异步生成
-// 指标/清洗/质检 proposal（approval 待签核）；agent 只做「推送文档」的中继，
-// 签核与生效由用户在平台完成，agent 不代为签核。
+// 需求写面使用 records + proposals 新契约：agent 推送五段式条目并提交 proposed 项，
+// 签核与物化由用户在平台完成，agent 不代为审批。
 
 export type PageVO<T> = {
   records: T[]
@@ -1298,88 +1298,100 @@ export async function listBusinessTerms(
   return { status: "ok", data: pageOf(filtered, params) }
 }
 
-// ── G4 需求（流程域工作项；本文件的第二个写面，agent 只做用户指令的中继）──
+// ── 需求记录与提案（新五段式格式；agent 只提交，不代为审批）──────────────
 
-export type RequirementVO = {
-  id: number
-  title?: string | null
-  document?: string | null
-  attachments?: string[] | null
-  /** draft → generating → generated → applied，另有 closed（流程状态，非资产状态）。 */
-  status?: string | null
-  acceptanceCriteria?: JsonObject | null
-  artifactApprovals?: number[] | null
-  /** 文档编辑后产物脱钩（true = 需重新 generate）。 */
-  artifactStale?: boolean | null
-  generateNote?: string | null
-  errorMessage?: string | null
-  createdBy?: number | null
-  createTime?: string | null
-  updateTime?: string | null
-}
+const REQUIREMENTS = `${V2}/requirements`
+const REQUIREMENT_RECORDS = `${REQUIREMENTS}/records`
+const REQUIREMENT_PROPOSALS = `${REQUIREMENTS}/proposals`
 
-export type RequirementArtifactVO = {
-  approvalId?: number
-  kind?: string | null
-  subjectKey?: string | null
-  decision?: string | null
-  promptVersion?: string | null
-}
+export type {
+  RequirementItemCollection,
+  RequirementRecord,
+  RequirementRecordSaveResult,
+  RequirementRecordPayload,
+  RequirementValidation,
+  RequirementIssue,
+  RemovalImpact,
+  RemovalCandidate,
+  RequirementProposal,
+} from "../../../theia-ext/src/common/requirement-submission/requirement-record-types"
 
-export type CreateRequirementInput = {
-  title: string
-  /** markdown 原文；后端 generate 会把整份文档喂给 LLM 生成提案。 */
-  document: string
-  attachments?: string[]
-  /** 验收标准（结构化 JSON，随需求存，不进本体）。 */
-  acceptanceCriteria?: JsonObject
-  /** req-doc 直推提案（metric / cleaning / governance 三通道）。 */
-  proposals?: JsonObject
-  /** 提案来源，固定 req-doc@{kitVersion}。 */
-  source?: string
-  /** 幂等三键与内容指纹（后端只透传，用于覆盖与漂移检测）。 */
-  projectName?: string
-  docName?: string
-  docVersion?: string
-  docHash?: string
-  specHash?: string
-}
+import type {
+  RequirementRecord,
+  RequirementRecordSaveResult,
+  RequirementRecordPayload,
+  RequirementValidation,
+  RemovalImpact,
+  RequirementProposal,
+} from "../../../theia-ext/src/common/requirement-submission/requirement-record-types"
 
-/** 创建需求（收需求文档）。返回 id/status=draft。 */
-export function createRequirement(input: CreateRequirementInput): Promise<OntologyResult<RequirementVO>> {
-  if (!input.title?.trim() || !input.document?.trim()) {
-    return Promise.resolve({
-      status: "bad_request",
-      code: "E_INVALID_REQUEST",
-      message: "title 与 document 必填（document 为需求文档 markdown 原文）",
-      retryable: false,
-    })
-  }
-  return ontologyRequest<RequirementVO>(`${V2}/requirements`, {
+/** filePath 是稳定身份，只放 body/query，不进入路径变量。 */
+export function openRequirementRecord(
+  input: RequirementRecordPayload,
+): Promise<OntologyResult<RequirementRecordSaveResult>> {
+  return ontologyRequest<RequirementRecordSaveResult>(`${REQUIREMENT_RECORDS}/open`, {
     method: "POST",
-    body: {
-      title: input.title,
-      document: input.document,
-      ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-      ...(input.acceptanceCriteria ? { acceptanceCriteria: input.acceptanceCriteria } : {}),
-      ...(input.proposals ? { proposals: input.proposals } : {}),
-      ...(input.source ? { source: input.source } : {}),
-      ...(input.projectName ? { projectName: input.projectName } : {}),
-      ...(input.docName ? { docName: input.docName } : {}),
-      ...(input.docVersion ? { docVersion: input.docVersion } : {}),
-      ...(input.docHash ? { docHash: input.docHash } : {}),
-      ...(input.specHash ? { specHash: input.specHash } : {}),
-    },
+    body: input,
   })
 }
 
-export function getRequirement(id: number): Promise<OntologyResult<RequirementVO>> {
-  return ontologyRequest<RequirementVO>(`${V2}/requirements/${encodeURIComponent(String(id))}`)
+export function saveRequirementDraft(
+  input: RequirementRecordPayload,
+): Promise<OntologyResult<RequirementRecordSaveResult>> {
+  return ontologyRequest<RequirementRecordSaveResult>(`${REQUIREMENT_RECORDS}/drafts`, {
+    method: "POST",
+    body: input,
+  })
 }
 
-/** 生成产物清单（三类 proposal approval 的定位信息，可在平台签核页追踪）。 */
-export function listRequirementArtifacts(id: number): Promise<OntologyResult<RequirementArtifactVO[]>> {
-  return ontologyRequest<RequirementArtifactVO[]>(`${V2}/requirements/${encodeURIComponent(String(id))}/artifacts`)
+export function validateRequirementRecord(filePath: string): Promise<OntologyResult<RequirementValidation>> {
+  return ontologyRequest<RequirementValidation>(`${REQUIREMENT_RECORDS}/validation`, {
+    method: "POST",
+    body: { filePath },
+  })
+}
+
+export function requirementRemovalImpact(filePath: string): Promise<OntologyResult<RemovalImpact>> {
+  return ontologyRequest<RemovalImpact>(`${REQUIREMENT_RECORDS}/removal-impact`, {
+    method: "POST",
+    body: { filePath },
+  })
+}
+
+export function publishRequirementRecord(input: {
+  filePath: string
+  expectedVersion?: number
+  removalConfirmationToken?: string
+}): Promise<OntologyResult<RequirementRecord>> {
+  return ontologyRequest<RequirementRecord>(`${REQUIREMENT_RECORDS}/publish`, {
+    method: "POST",
+    body: input,
+  })
+}
+
+export function submitRequirementProposals(
+  filePath: string,
+  reqVersion?: number,
+): Promise<OntologyResult<RequirementProposal[]>> {
+  return ontologyRequest<RequirementProposal[]>(`${REQUIREMENT_PROPOSALS}/submit`, {
+    method: "POST",
+    body: { filePath, ...(reqVersion === undefined ? {} : { reqVersion }) },
+  })
+}
+
+export function getRequirementRecord(filePath: string): Promise<OntologyResult<RequirementRecord>> {
+  return ontologyRequest<RequirementRecord>(`${REQUIREMENT_RECORDS}/detail`, {
+    query: { filePath },
+  })
+}
+
+export function listRequirementProposals(
+  filePath: string,
+  reqVersion?: number,
+): Promise<OntologyResult<RequirementProposal[]>> {
+  return ontologyRequest<RequirementProposal[]>(REQUIREMENT_PROPOSALS, {
+    query: { filePath, reqVersion },
+  })
 }
 
 // ── 建模修订读面（onto-agent）：草稿加载与服务端校验 ──────────────────

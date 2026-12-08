@@ -12,7 +12,8 @@
   padding: 10px 16px;
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 16px;
+  flex-wrap: wrap;
   border-bottom: 1px solid #3c3c3c;
 }
 
@@ -695,8 +696,11 @@
 
 .knowledge-base-panel__tabs {
   display: flex;
+  flex: 1;
   flex-direction: row;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 4px;
 }
 

@@ -4,7 +4,7 @@
  * 数据流：ModelSpec 是唯一编辑对象；画布/检查器都读写它。
  * - Agent 分批产出由 services/ontologyModelingAgent 完成，本组件负责编排与合并；
  * - 所有编辑先入撤销栈，自动写本地草稿，保存后成为后端修订；
- * - 校验/应用/审批/发布都作用在「已保存修订」上，因此执行前会自动保存。
+ * - 校验/记录上线作用在「已保存修订」上，因此执行前会自动保存；上线不等于全局发布。
  */
 
 import React from 'react';
@@ -42,7 +42,6 @@ import type { ModelingLogEntry } from './ModelingRunLogPanel';
 import { useAuth } from '../../contexts/AuthContext';
 import SessionLauncher from './SessionLauncher';
 import type { SessionCreatePayload } from './SessionLauncher';
-import ModelMergeWizard from './ModelMergeWizard';
 import { EntityEditorModal, RelationEditorModal } from './ModelingEditModal';
 import './OntologyModelingPanel.css';
 
@@ -199,13 +198,6 @@ const ModelingWorkspace: React.FC = () => {
     action: 'save' | 'publish';
     overlaps: ModelOverlap[];
   } | null>(null);
-  /** 合并向导：源模型为当前模型，目标模型默认最早上线。 */
-  const [mergeWizard, setMergeWizard] = React.useState<{
-    sourceModelKey: string;
-    defaultTargetKey?: string;
-  } | null>(null);
-  /** 下拉框默认隐藏已合并模型。 */
-  const [showMerged, setShowMerged] = React.useState(false);
   /** 结果区视图：可编辑画布 / 只读报告。 */
   const [viewMode, setViewMode] = React.useState<'canvas' | 'report'>('canvas');
 
@@ -822,7 +814,8 @@ const ModelingWorkspace: React.FC = () => {
       setBaselineName(next.modelName ?? modelNameRef.current.trim());
       setBaselineLayout(manualLayoutRef.current);
       setSavedAt(nowTime());
-      pushLog({ level: 'success', text: `已上线 V${next.bmVersion}（业务本体已写入资产）` });
+      setNotice(`模型 V${next.bmVersion} 已上线，实体/关系/术语已物化并自动审批；还需到「知识库 → 发布中心」执行全局发布。`);
+      pushLog({ level: 'success', text: `已上线 V${next.bmVersion}（资产已物化并自动审批；全局发布请到发布中心）` });
       await refreshRecords();
     } catch (error) {
       pushLog({ level: 'error', text: `上线失败：${errorText(error)}` });
@@ -853,25 +846,6 @@ const ModelingWorkspace: React.FC = () => {
     }
     await openRecord(modelKey);
   }, [openRecord, saveRecord]);
-
-  const openMergeWizard = React.useCallback(async (sourceModelKey: string,
-                                                 defaultTargetKey?: string): Promise<void> => {
-    setOverlapPrompt(null);
-    setLauncherOpen(false);
-    if (recordRef.current?.modelKey === sourceModelKey && dirtyRef.current) {
-      const saved = await saveRecord(true);
-      if (!saved) {
-        return;
-      }
-    }
-    setMergeWizard({ sourceModelKey, ...(defaultTargetKey ? { defaultTargetKey } : {}) });
-  }, [saveRecord]);
-
-  const finishMerge = React.useCallback(async (targetModelKey: string): Promise<void> => {
-    setMergeWizard(null);
-    await refreshRecords();
-    await openRecord(targetModelKey);
-  }, [openRecord, refreshRecords]);
 
   const saveCheckpoint = React.useCallback(async (): Promise<void> => {
     if (!recordRef.current) {
@@ -1137,12 +1111,6 @@ const ModelingWorkspace: React.FC = () => {
                   setLauncherOpen(true);
                   return;
                 }
-                if (value === '__merge__') {
-                  if (record) {
-                    void openMergeWizard(record.modelKey);
-                  }
-                  return;
-                }
                 if (value) {
                   void openRecord(value);
                 }
@@ -1153,8 +1121,7 @@ const ModelingWorkspace: React.FC = () => {
                 选择已有模型…
               </option>
               <option value="__new__">＋ 新建模型…</option>
-              {record && !record.mergedInto && <option value="__merge__">⇄ 合并模型…</option>}
-              {records.filter(item => showMerged || !item.mergedInto).map(item => (
+              {records.map(item => (
                 <option key={item.modelKey} value={item.modelKey}>
                   {item.modelName || item.title} · V{item.bmVersion} {bmStatusLabel(item.bmStatus)}
                   {item.mergedInto ? ' · 已合并' : ''}
@@ -1163,11 +1130,6 @@ const ModelingWorkspace: React.FC = () => {
             </select>
             <ChevronDown size={12} className="om-session-select__icon" />
           </div>
-          <label className="om-topbar__merged-toggle" title="默认隐藏已合并模型">
-            <input type="checkbox" checked={showMerged} onChange={event => setShowMerged(event.target.checked)} />
-            显示已合并
-          </label>
-
           <span className={`om-pending ${issues.length > 0 ? 'om-pending--warn' : 'om-pending--ok'}`}>
             {errorCount > 0 ? `阻断 ${errorCount}` : issues.length > 0 ? `待处理 ${issues.length}` : '无待处理'}
           </span>
@@ -1448,10 +1410,6 @@ const ModelingWorkspace: React.FC = () => {
                       onClick={() => void openOverlapModel(item.modelKey)}>
                       打开该模型
                     </button>
-                    <button type="button" className="om-btn om-btn--small om-btn--primary"
-                      onClick={() => void openMergeWizard(record?.modelKey ?? '', item.modelKey)}>
-                      合并模型
-                    </button>
                   </div>
                 </div>
               ))}
@@ -1465,16 +1423,6 @@ const ModelingWorkspace: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
-
-      {mergeWizard && (
-        <ModelMergeWizard
-          sourceModelKey={mergeWizard.sourceModelKey}
-          defaultTargetKey={mergeWizard.defaultTargetKey}
-          models={records}
-          onClose={() => setMergeWizard(null)}
-          onMerged={modelKey => void finishMerge(modelKey)}
-        />
       )}
 
       {entityEditor && (

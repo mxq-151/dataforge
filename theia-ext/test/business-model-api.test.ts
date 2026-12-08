@@ -3,8 +3,8 @@
  *
  * 覆盖业务术语 / 别名 / 业务域 / meta / targets 的路径、HTTP 方法、query 与请求体，
  * 以及「业务本体」页签复用的发布版行转换（toEntityVO/toRelationVO）。
- * 术语/域维护页读面仍走 /ontology/v2/assets（scope=latest 工作区草稿，后端待提供替代接口）；
- * 业务实体/关系的只读展示已改走 /ontology/v2/publish/assets 发布版读面；写面与别名/歧义走
+ * 术语/域维护页读面走 /ontology/v2/assets 工作区当前头（offset 分页 + /assets/detail）；
+ * 业务实体/关系的只读展示走 /ontology/v2/releases/assets 发布版读面；写面与别名/歧义走
  * /ontology/v2/business/**；仅 meta/targets 仍为 v1。业务错误为 HTTP 200 + body.code=400。
  * fetch 使用最小桩，不依赖真实后端。
  */
@@ -78,7 +78,7 @@ const pageOf = (records: unknown[]) => ({ records, total: records.length, size: 
 /** /v2/assets：有 assetId 走详情，否则按 entityType 返回清单。 */
 const assetsResponder = (fixtures: AssetFixture[]) => async (url: string): Promise<Response> => {
   const parsed = new URL(url);
-  if (!parsed.pathname.endsWith('/api/ontology/v2/assets')) {
+  if (!parsed.pathname.endsWith('/api/ontology/v2/assets') && !parsed.pathname.endsWith('/api/ontology/v2/assets/detail')) {
     return json(env(null));
   }
   const assetId = parsed.searchParams.get('assetId');
@@ -152,38 +152,9 @@ describe('businessModelApi', () => {
     clearBusinessReadCache();
   });
 
-  test('meta 使用实测的 camelCase 字段，枚举可直接驱动界面', async () => {
-    const meta = {
-      defaultLocale: 'zh-CN',
-      statuses: ['draft', 'active', 'deprecated', 'retired'],
-      aliasStatuses: ['proposed', 'approved', 'retired'],
-      aliasSources: ['manual', 'llm', 'import'],
-      participantRoles: ['customer', 'supplier'],
-      denotationTargetTypes: ['metric', 'dimension'],
-      processRelations: ['term_anchor', 'participates_in', 'produces'],
-      processTargetTypes: ['term', 'domain', 'metric'],
-      rules: ['同一 locale 下别名重复需整组标记歧义']
-    };
-    responder = async () => json(env(meta));
-
-    const result = await businessModelApi.meta();
-
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/meta`);
-    assert.equal(lastCall().init.method, 'GET');
-    assert.deepEqual(result.data, meta);
-  });
-
-  test('targets 只发送 type/limit/keyword，空关键词不出现在 query 中', async () => {
-    responder = async () => json(env([]));
-
-    await businessModelApi.targets('Metric', '', 15);
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/targets?type=Metric&limit=15`);
-
-    await businessModelApi.targets('Metric', '营收', 5);
-    assert.equal(
-      lastCall().url,
-      `${HOST}/api/ontology/v2/business/targets?type=Metric&limit=5&keyword=${encodeURIComponent('营收')}`
-    );
+  test('不调用当前 Controller 未开放的 business/meta 或 business/targets', () => {
+    assert.equal('meta' in businessModelApi, false);
+    assert.equal('targets' in businessModelApi, false);
   });
 
   test('术语列表从 /v2/assets 读：展开详情、映射关系域，并在客户端筛选/分页', async () => {
@@ -225,7 +196,7 @@ describe('businessModelApi', () => {
     assert.equal(all.data.records[0].domainCode, 'customer');
     assert.equal(all.data.records[1].status, 'draft');
     assert.equal(all.data.records[1].ambiguityFlag, true);
-    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessTerm&scope=latest&current=1&size=500'));
+    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessTerm&includeDeleted=false&offset=0&limit=500'));
     assert.equal(called('/api/ontology/v1/business-terms'), false, '不应再调用 v1 术语列表');
 
     assert.deepEqual(
@@ -270,7 +241,7 @@ describe('businessModelApi', () => {
 
     const detail = await businessModelApi.termDetail('t_credit');
 
-    assert.ok(called('/api/ontology/v2/assets?assetId=term%3At_credit&scope=latest'));
+    assert.ok(called('/api/ontology/v2/assets/detail?assetId=term%3At_credit'));
     assert.equal(detail.data.id, 'term:t_credit');
     assert.equal(detail.data.domainCode, 'customer');
     assert.equal(detail.data.aliases[0].id, 'a1');
@@ -300,8 +271,7 @@ describe('businessModelApi', () => {
       termCode: 'high_credit_customer',
       canonicalName: '高信用客户',
       domainCode: 'customer',
-      owner: '张数',
-      status: 'draft'
+      owner: '张数'
     });
     assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/high_credit_customer`);
     assert.equal(lastCall().init.method, 'PUT');
@@ -322,7 +292,7 @@ describe('businessModelApi', () => {
     assert.deepEqual(bodyOf(lastCall()), { ambiguityFlag: true, reason: '同名不同义' });
 
     await businessModelApi.approveTerm('high_credit_customer');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/high_credit_customer/approve`);
+    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/high_credit_customer/approval`);
     assert.equal(lastCall().init.method, 'POST');
     assert.deepEqual(bodyOf(lastCall()), {});
   });
@@ -348,7 +318,7 @@ describe('businessModelApi', () => {
     assert.deepEqual(bodyOf(lastCall()), { ambiguityFlag: false });
 
     await businessModelApi.approveAlias('t_credit', 'a1');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/t_credit/aliases/a1/approve`);
+    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/t_credit/aliases/a1/approval`);
     assert.equal(lastCall().init.method, 'POST');
   });
 
@@ -366,10 +336,10 @@ describe('businessModelApi', () => {
     const page = await businessModelApi.pageDomains({ keyword: '客户' });
     assert.equal(page.data.total, 1);
     assert.equal(page.data.records[0].domainCode, 'customer');
-    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessDomain&scope=latest&current=1&size=500'));
+    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessDomain&includeDeleted=false&offset=0&limit=500'));
 
     const detail = await businessModelApi.domainDetail('customer');
-    assert.ok(called('/api/ontology/v2/assets?assetId=bdomain%3Acustomer&scope=latest'));
+    assert.ok(called('/api/ontology/v2/assets/detail?assetId=bdomain%3Acustomer'));
     assert.equal(detail.data.id, 'customer');
     assert.equal(detail.data.name, '客户域');
     assert.equal(detail.data.status, 'active');
@@ -390,7 +360,7 @@ describe('businessModelApi', () => {
     assert.equal(lastCall().init.method, 'PUT');
 
     await businessModelApi.approveDomain('customer');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/domains/customer/approve`);
+    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/domains/customer/approval`);
     assert.equal(lastCall().init.method, 'POST');
     assert.deepEqual(bodyOf(lastCall()), {});
 

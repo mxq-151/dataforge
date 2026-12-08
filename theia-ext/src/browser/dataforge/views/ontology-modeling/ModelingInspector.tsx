@@ -38,6 +38,7 @@ import {
   relationDerivation,
   uniqueRelationPairs
 } from './ontologyModelSpec';
+import AttributeValueDomainEditor from './AttributeValueDomainEditor';
 
 type Selection = { kind: 'entity' | 'relation'; code: string } | null;
 
@@ -933,6 +934,10 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
                     <Trash2 size={12} />
                   </button>
                 </div>
+                <AttributeValueDomainEditor
+                  attribute={attribute}
+                  onChange={valueDomain => updateAttribute(entity.entityCode, attribute.attributeCode, { valueDomain })}
+                />
               </div>
             ))}
           </div>
