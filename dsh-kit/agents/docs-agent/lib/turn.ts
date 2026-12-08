@@ -7,6 +7,7 @@ import { renderContextBundle } from "../../../shared/context-bundle"
 import { updateDshBindingCounters } from "../../../shared/lib/dsh-run-store"
 import { saveDshRunOutcome } from "../../../shared/lib/dsh-run-store"
 import { putRunOutcome } from "./bridge-client"
+import { sanitizeForLlm } from "../../../shared/lib/backend"
 
 const MAX_STEPS = 30
 const MAX_STEERS = 3
@@ -135,7 +136,13 @@ export function registerTurnControl(ctx, options) {
 
 export async function persistOutcome(binding, outcome, bridgeUrl) {
   const updatedAt = new Date().toISOString()
-  const full = { ...outcome, dataforgeSessionId: binding.parentDataforgeSessionId ?? binding.dataforgeSessionId, turnId: binding.turnId, updatedAt }
+  // 终态输出同时进入本地运行台账与宿主 HTTP；不能只在模型事件出口脱敏。
+  const full = sanitizeForLlm({
+    ...outcome,
+    dataforgeSessionId: binding.parentDataforgeSessionId ?? binding.dataforgeSessionId,
+    turnId: binding.turnId,
+    updatedAt,
+  })
   saveDshRunOutcome(full)
   if (bridgeUrl) await putRunOutcome(bridgeUrl, full)
   return full

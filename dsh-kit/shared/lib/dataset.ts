@@ -17,12 +17,19 @@ import {
   getPublishVersion,
   listAssets,
   type AssetDetailVO,
+  type AssetFieldVO,
   type AssetSummaryVO,
   type JsonObject,
   type OntologyEntityVO,
   type OntologyResult,
   type PublishVersionVO,
   type SchemaEntityClassVO,
+  activePublishVersionPin,
+  isPublishVersionUnavailableError,
+  missingPublishVersionResult,
+  publishVersionUnavailableResult,
+  PUBLISH_VERSION_NOT_FOUND_CODE,
+  PUBLISH_VERSION_UNAVAILABLE_MESSAGE,
 } from "./ontology"
 
 export type DatasetIssueSeverity = "blocking" | "warning"
@@ -238,14 +245,14 @@ function integrityIssues(input: {
     issues.push({
       code: "E_CONTENT_HASH_MISSING",
       severity: "blocking",
-      message: `发布版 ${input.publishVersion} 未返回 contentHash，无法校验内容完整性；按 unknown 处理`,
+      message: "固定发布版本未返回 contentHash，无法校验内容完整性；按 unknown 处理",
     })
   }
   if (input.assetCount === null || input.assetCount !== input.actualCount) {
     issues.push({
       code: "E_ASSET_COUNT_MISMATCH",
       severity: "blocking",
-      message: `发布版 ${input.publishVersion} 声明 ${input.assetCount ?? "未知"} 个资产，实际装载 ${input.actualCount} 个；按 unknown 处理`,
+      message: `固定发布版本声明 ${input.assetCount ?? "未知"} 个资产，实际装载 ${input.actualCount} 个；按 unknown 处理`,
     })
   }
   if (input.detailUnavailable.length > 0) {
@@ -260,7 +267,7 @@ function integrityIssues(input: {
     issues.push({
       code: "E_ASSET_VERSION_MISMATCH",
       severity: "blocking",
-      message: `${input.versionMismatch.length} 个资产不属于发布版 ${input.publishVersion} 或状态非 published`,
+      message: `${input.versionMismatch.length} 个资产不属于固定发布版本或状态非 published`,
       entityIds: input.versionMismatch,
     })
   }
@@ -280,7 +287,7 @@ function gatingIssues(manifest: DatasetManifest | null, datasetRef: string): Dat
       {
         code: "E_MANIFEST_MISSING",
         severity: "warning",
-        message: `发布版 ${datasetRef} 未附带 manifest：quarantined/notCovered/unverifiedScope 未知，产物需显式标注`,
+        message: "固定发布版本未附带 manifest：quarantined/notCovered/unverifiedScope 未知，产物需显式标注",
       },
     ]
   }
@@ -289,7 +296,7 @@ function gatingIssues(manifest: DatasetManifest | null, datasetRef: string): Dat
     issues.push({
       code: "E_MANIFEST_MISMATCH",
       severity: "blocking",
-      message: `manifest.snapshotId=${manifest.snapshotId} 与当前发布版 ${datasetRef} 不一致`,
+      message: "manifest.snapshotId 与固定发布版本不一致",
     })
   }
   if (manifest.gate.blocking > 0) {
@@ -464,8 +471,14 @@ export async function loadDataset(
     }
   }
 
-  const stateResult = await getPublishCurrent()
-  if (stateResult.status !== "ok" || !stateResult.data) {
+  const pin = activePublishVersionPin()
+  if (pin && (!pin.version || pin.version <= 0)) {
+    return pin.resolutionError ?? missingPublishVersionResult()
+  }
+  const requestedVersion = pin?.version ?? options.publishVersion
+  // DSH run 作用域内不再请求 current；普通库调用保留原有“显式版本与 current 相同则复用元数据”行为。
+  const stateResult = pin ? null : await getPublishCurrent()
+  if (stateResult && (stateResult.status !== "ok" || !stateResult.data)) {
     return {
       status: "not_found",
       code: "E_DATASET_NOT_FOUND",
@@ -475,8 +488,8 @@ export async function loadDataset(
       retryable: false,
     }
   }
-  const state: PublishVersionVO = stateResult.data
-  const publishVersion = options.publishVersion ?? state.publishVersion
+  const state: PublishVersionVO | null = stateResult?.data ?? null
+  const publishVersion = requestedVersion ?? state?.publishVersion
   if (!publishVersion || publishVersion <= 0) {
     return {
       status: "not_found",
@@ -485,34 +498,55 @@ export async function loadDataset(
       retryable: false,
     }
   }
-  const resolvedBy: DatasetSource = options.publishVersion ? "explicit" : "current"
+  const resolvedBy: DatasetSource = options.publishVersion || pin?.version ? "explicit" : "current"
 
-  // 历史钉定的 assetCount/contentHash 必须取该版本自身；当前版本直接用 publish/current。
+  // 历史钉定的 assetCount/contentHash 必须取该版本自身；只有确实读取过 current 且同版时才复用。
   let versionMeta: PublishVersionVO | { assetCount: number; contentHash?: string | null; schemaRelease?: string | null }
-  if (publishVersion === state.publishVersion) {
+  if (state && publishVersion === state.publishVersion) {
     versionMeta = state
   } else {
     const versionResult = await getPublishVersion(publishVersion)
-    if (versionResult.status !== "ok" || !versionResult.data) {
+    if (versionResult.status === "ok") {
+      if (!versionResult.data) {
+        return {
+          status: "unavailable",
+          code: PUBLISH_VERSION_NOT_FOUND_CODE,
+          message: PUBLISH_VERSION_UNAVAILABLE_MESSAGE,
+          retryable: false,
+        }
+      }
+      versionMeta = versionResult.data
+    } else {
+      if (isPublishVersionUnavailableError(versionResult)) {
+        return publishVersionUnavailableResult(versionResult)
+      }
       return {
-        status: versionResult.status === "ok" ? "unavailable" : versionResult.status,
-        code: "E_PUBLISH_VERSION_NOT_FOUND",
-        message: `发布版 ${publishVersion} 不可用（${versionResult.status === "ok" ? "空数据" : versionResult.message}）`,
+        status: versionResult.status,
+        code: PUBLISH_VERSION_NOT_FOUND_CODE,
+        message: versionResult.message,
         retryable: versionResult.retryable,
       }
     }
-    versionMeta = versionResult.data
   }
   const assetCount = num(versionMeta.assetCount) ?? null
   const contentHash = str(versionMeta.contentHash) ?? null
   const schemaRelease = str(versionMeta.schemaRelease)
 
   const schemaResult = await getLatestSchemaRelease()
-  if (schemaResult.status !== "ok" || !schemaResult.data) {
+  if (schemaResult.status === "ok") {
+    if (!schemaResult.data) {
+      return {
+        status: "unavailable",
+        code: "E_SCHEMA_UNAVAILABLE",
+        message: "读取模式版本失败：空数据",
+        retryable: true,
+      }
+    }
+  } else {
     return {
-      status: schemaResult.status === "ok" ? "unavailable" : schemaResult.status,
+      status: schemaResult.status,
       code: "E_SCHEMA_UNAVAILABLE",
-      message: `读取模式版本失败：${schemaResult.status === "ok" ? "空数据" : schemaResult.message}`,
+      message: `读取模式版本失败：${schemaResult.message}`,
       retryable: schemaResult.retryable ?? true,
     }
   }
@@ -557,8 +591,11 @@ export async function loadDataset(
   const assetIds = [...summaries.keys()]
   for (let start = 0; start < assetIds.length; start += DETAIL_CONCURRENCY) {
     const chunk = assetIds.slice(start, start + DETAIL_CONCURRENCY)
-    const fetched = await Promise.all(
-      chunk.map(async (assetId) => ({ assetId, result: await getAsset(assetId, publishVersion) })),
+    const fetched: Array<{ assetId: string; result: OntologyResult<AssetDetailVO> }> = await Promise.all(
+      chunk.map(async (assetId): Promise<{ assetId: string; result: OntologyResult<AssetDetailVO> }> => ({
+        assetId,
+        result: await getAsset(assetId, publishVersion),
+      })),
     )
     for (const { assetId, result } of fetched) {
       if (result.status !== "ok" || !result.data) {
@@ -638,9 +675,11 @@ export async function loadDataset(
   return {
     status: "ok",
     data: dataset,
-    meta: stateResult.meta,
-    warning: stateResult.warning,
-    raw: stateResult.raw,
+    ...(stateResult ? {
+      meta: stateResult.meta,
+      warning: stateResult.warning,
+      raw: stateResult.raw,
+    } : {}),
   }
 }
 

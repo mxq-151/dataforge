@@ -13,16 +13,21 @@ import {
   type ReviewReceipt,
 } from "./lib/review-gate"
 import {
-  deriveImplementationStatus,
-  parseDocLedger,
-  pendingRequirementCount,
+  requiredRequirements,
+  readDocLedger,
   workspaceScopeHash,
   type DocLedger,
+  type LedgerMetricChanges,
 } from "./lib/doc-ledger"
 import { hashFile } from "./lib/doc-ledger"
+import {
+  coverageProblemStrings,
+  normalizeRequirementCoverage,
+  scanRequirementCoverage,
+  type CoverageScanResult,
+} from "./lib/requirement-coverage"
 import { isAllowedPlanPath, isPlanArtifactPath, jobEnginesOf } from "./lib/code-structure"
 import { isProcessingMode, processingModeFileIssues, type ProcessingMode } from "./lib/processing-mode"
-import { readTextFile } from "../../shared/lib/util"
 import {
   beginRepair,
   createReviewBudget,
@@ -80,13 +85,8 @@ function reviewPlanOf(facts: Record<string, unknown>): ReviewPlan {
 
 function ledgerOf(facts: Record<string, unknown>, workspace?: string): DocLedger | undefined {
   if (!workspace || typeof facts.docPath !== "string" || typeof facts.docHash !== "string") return undefined
-  try {
-    const ledger = parseDocLedger(readTextFile(workspace, facts.docPath), String(facts.docHash))
-    if (ledger.docHash !== facts.docHash) return undefined
-    return ledger
-  } catch {
-    return undefined
-  }
+  const metricChanges = facts.metricChanges as LedgerMetricChanges | undefined
+  return readDocLedger(workspace, facts.docPath, String(facts.docHash), { metricChanges }) ?? undefined
 }
 
 function planJobRequired(facts: Record<string, unknown>, files: string[], requested?: unknown): boolean {
@@ -95,25 +95,39 @@ function planJobRequired(facts: Record<string, unknown>, files: string[], reques
     files.some((file) => /^(?:spark-app|flink-app|python|plans)\//.test(file))
 }
 
+function coverageEvidenceFiles(facts: Record<string, unknown>): string[] {
+  const explicit = Array.isArray(facts.requirementEvidenceFiles)
+    ? facts.requirementEvidenceFiles.map(String)
+    : []
+  const mappings = normalizeRequirementCoverage(requirementCoverageOf(facts))
+  return uniquePaths(explicit, mappings.flatMap((item) => item.plannedFiles))
+}
+
+function reviewScopeFiles(facts: Record<string, unknown>): string[] {
+  const plan = reviewPlanOf(facts)
+  const zeroWork = plan.requiredFiles.length === 0 && facts.zeroWorkNeedsReview === true
+  return zeroWork ? uniquePaths(plan.requiredFiles, coverageEvidenceFiles(facts)) : plan.requiredFiles
+}
+
 function currentScope(
   facts: Record<string, unknown>,
   context: StageReadyContext | ObserveContext,
   allowMissing: boolean,
 ): { scopeHash: string; fileHashes: Record<string, string> } | null {
   if (typeof facts.docHash !== "string" || !context.workspace) return null
-  const plan = reviewPlanOf(facts)
-  return workspaceScopeHash(facts.docHash, plan.requiredFiles, context.workspace, { allowMissing })
+  return workspaceScopeHash(facts.docHash, reviewScopeFiles(facts), context.workspace, { allowMissing })
 }
 
 /** 回执必须覆盖计划中的全部文件；少查/漏查不能算聚合完整。 */
-function missingRequiredFileCoverage(plan: ReviewPlan, receipts: ReviewReceipt[]): string[] {
-  if (plan.requiredFiles.length === 0) return []
+function missingRequiredFileCoverage(plan: ReviewPlan, receipts: ReviewReceipt[], facts: Record<string, unknown>): string[] {
+  const requiredFiles = plan.requiredFiles.length === 0 ? coverageEvidenceFiles(facts) : plan.requiredFiles
+  if (requiredFiles.length === 0) return []
   const checked = new Set<string>()
   for (const receipt of receipts) {
     if (receipt.generation !== plan.reviewGeneration || receipt.scopeHash !== plan.scopeHash) continue
     for (const file of Object.keys(receipt.checkedHashes ?? {})) checked.add(file.replace(/^\.\//, ""))
   }
-  return plan.requiredFiles.map((file) => file.replace(/^\.\//, "")).filter((file) => !checked.has(file))
+  return requiredFiles.map((file) => file.replace(/^\.\//, "")).filter((file) => !checked.has(file))
 }
 
 function evidenceOf(facts: Record<string, unknown>): {
@@ -135,38 +149,100 @@ function evidenceOf(facts: Record<string, unknown>): {
   add(facts.lastPlanCheck)
   const receipts = Array.isArray(facts.reviewReceipts) ? facts.reviewReceipts as ReviewReceipt[] : []
   for (const receipt of receipts) add(receipt)
-  const checkPassed =
+  const checkPassed = Boolean(
     (facts.lastCheck && typeof facts.lastCheck === "object" &&
       (facts.lastCheck as { ok?: unknown; passed?: unknown }).ok !== false &&
       (facts.lastCheck as { ok?: unknown; passed?: unknown }).passed !== false) ||
-    receipts.some((receipt) => receipt.check === "code-check" && receipt.verdict === "passed")
-  const planPassed =
+    receipts.some((receipt) => receipt.check === "code-check" && receipt.verdict === "passed"),
+  )
+  const planPassed = Boolean(
     (facts.lastPlanCheck && typeof facts.lastPlanCheck === "object" &&
       (facts.lastPlanCheck as { ok?: unknown; passed?: unknown }).ok !== false) ||
-    receipts.some((receipt) => receipt.check === "code-plan-validate" && receipt.verdict === "passed")
+    receipts.some((receipt) => receipt.check === "code-plan-validate" && receipt.verdict === "passed"),
+  )
   return { files, checkPassed, planPassed }
+}
+
+function requirementCoverageOf(facts: Record<string, unknown>): unknown {
+  const plan = facts.plan as Record<string, unknown> | undefined
+  return facts.requirementCoverage ?? plan?.requirementCoverage
+}
+
+function verifiedCoverageHashes(facts: Record<string, unknown>): Record<string, string> {
+  const hashes: Record<string, string> = {}
+  const plan = reviewPlanOf(facts)
+  const receipts = Array.isArray(facts.reviewReceipts) ? facts.reviewReceipts as ReviewReceipt[] : []
+  for (const receipt of receipts) {
+    if (receipt.verdict !== "passed" || receipt.generation !== plan.reviewGeneration || receipt.scopeHash !== plan.scopeHash) continue
+    for (const [file, hash] of Object.entries(receipt.checkedHashes ?? {})) {
+      if (hash && hash !== "missing") hashes[file.replace(/^\.\//, "")] = hash
+    }
+  }
+  for (const key of ["lastCheck", "lastPlanCheck"]) {
+    const result = facts[key] as { ok?: unknown; passed?: unknown; checkedHashes?: unknown } | undefined
+    if (!result || result.ok === false || result.passed === false || !result.checkedHashes || typeof result.checkedHashes !== "object") continue
+    for (const [file, hash] of Object.entries(result.checkedHashes as Record<string, unknown>)) {
+      if (typeof hash === "string" && hash !== "missing") hashes[file.replace(/^\.\//, "")] = hash
+    }
+  }
+  return hashes
+}
+
+function scanCurrentRequirements(
+  facts: Record<string, unknown>,
+  context: StageReadyContext,
+  options: { allowEmpty?: boolean } = {},
+): { result: CoverageScanResult | null; problems: string[] } {
+  if (!context.workspace) return { result: null, problems: ["requirementCoverage:workspace-required"] }
+  const ledger = ledgerOf(facts, context.workspace)
+  if (!ledger || ledger.complete === false) return { result: null, problems: ["requirementLedger:incomplete"] }
+  const files = reviewScopeFiles(facts)
+  const scope = workspaceScopeHash(String(facts.docHash ?? ""), files, context.workspace, { allowMissing: true })
+  if (!scope) return { result: null, problems: ["requirementCoverage:scope-unreadable"] }
+  const result = scanRequirementCoverage({
+    workspace: context.workspace,
+    ledger,
+    coverage: requirementCoverageOf(facts),
+    plannedFiles: files,
+    scopeHashes: scope.fileHashes,
+    verifiedHashes: verifiedCoverageHashes(facts),
+    allowEmpty: options.allowEmpty === true,
+    requireAllRequirements: options.allowEmpty === true,
+  })
+  return { result, problems: result.ok ? [] : coverageProblemStrings(result) }
+}
+
+function zeroWorkAllowed(facts: Record<string, unknown>, context: StageReadyContext): string[] {
+  const plan = reviewPlanOf(facts)
+  if (!context.workspace || typeof facts.docHash !== "string") return ["noWorkBasis:workspace-required"]
+  // 零工作 review 已把既有实现文件加入 currentScope；重算 hash 必须使用
+  // 同一组文件，不能只看空的 plan.requiredFiles。
+  const scopeFiles = reviewScopeFiles(facts)
+  const scopedFacts = scopeFiles.length === plan.requiredFiles.length
+    ? facts
+    : { ...facts, reviewPlan: { ...plan, requiredFiles: scopeFiles } }
+  const ledger = ledgerOf(facts, context.workspace)
+  if (!ledger || ledger.complete === false) return ["noWorkBasis:ledger-incomplete"]
+  // 只要存在新增/变更需求，就不能用“零工作”旁路；无论 requiredFiles 是否
+  // 为空、是否已为既有文件生成映射，都必须走正常实现与审查。
+  if (requiredRequirements(ledger).length > 0) return ["zeroWork:required-changes"]
+  const current = currentScope(scopedFacts, context, false)
+  // 计划阶段 scopeHash 是 planned hash（文件尚未生成）；零工作验证必须基于
+  // 当前实际范围重建，不能要求它等于 plannedScopeHash。
+  if (!current) return ["noWorkBasis:scope-unreadable"]
+  const evidence = evidenceOf(facts)
+  if (!evidence.checkPassed || evidence.files.length === 0) return ["noWorkBasis:evidence-missing"]
+  const coverage = scanCurrentRequirements(facts, context, { allowEmpty: true })
+  if (coverage.problems.length > 0) return [`noWorkBasis:coverage:${coverage.problems.join(",")}`]
+  return []
 }
 
 function noWorkAllowed(facts: Record<string, unknown>, context: StageReadyContext): string[] {
   const plan = reviewPlanOf(facts)
-  if (!plan.noWorkBasis) return ["noWorkBasis:unverified"]
-  if (plan.requiredChecks.length !== 0) return ["noWorkBasis:invalid-scope"]
-  if (!context.workspace || !context.sessionId || typeof facts.docHash !== "string") return ["noWorkBasis:workspace-required"]
-  const ledger = ledgerOf(facts, context.workspace)
-  // 缺章/空台账返回 null，绝不能被解释成“零待实现”。
-  if (!ledger || pendingRequirementCount(ledger) === null) return ["noWorkBasis:ledger-incomplete"]
-  const current = currentScope(facts, context, false)
-  if (!current || current.scopeHash !== plan.scopeHash) return ["noWorkBasis:scope-stale"]
-  const evidence = evidenceOf(facts)
-  if (!evidence.checkPassed || evidence.files.length === 0) return ["noWorkBasis:evidence-missing"]
-  const derived = deriveImplementationStatus(ledger, {
-    workspace: context.workspace,
-    files: evidence.files,
-    checkPassed: evidence.checkPassed,
-    planPassed: evidence.planPassed,
-    currentDocHash: facts.docHash,
-  })
-  return pendingRequirementCount(derived) === 0 ? [] : ["noWorkBasis:pending-or-stale"]
+  const automaticZeroWork = facts.zeroWorkRequired === true || facts.claimedNoWork === true
+  if (!plan.noWorkBasis && !automaticZeroWork) return ["noWorkBasis:unverified"]
+  if (plan.requiredChecks.length !== 0 && !automaticZeroWork) return ["noWorkBasis:invalid-scope"]
+  return zeroWorkAllowed(facts, context)
 }
 
 function budgetsOf(facts: Record<string, unknown>): Record<string, ReviewBudget> {
@@ -204,6 +280,19 @@ function missingFileOwner(missingFiles: string[], result: ParsedToolResult, fact
   return ownerStage(result, facts)
 }
 
+function coverageReviewIssues(facts: Record<string, unknown>): Array<Record<string, unknown>> {
+  // observe 已在有 workspace 的上下文里重扫；advance 只消费该报告。
+  const report = facts.requirementCoverageReport as { ok?: unknown; issues?: unknown } | undefined
+  if (report?.ok === true) return []
+  if (Array.isArray(report?.issues) && report!.issues.length > 0) return report!.issues as Array<Record<string, unknown>>
+  return [{
+    code: "E_REQUIREMENT_COVERAGE",
+    severity: "error",
+    message: "需求覆盖尚未完成实际代码重扫",
+    ownerStage: "coding",
+  }]
+}
+
 function reviewTransition(result: ParsedToolResult, facts: Record<string, unknown>, tool: string): string {
   const plan = reviewPlanOf(facts)
   let receipts = Array.isArray(facts.reviewReceipts) ? facts.reviewReceipts as ReviewReceipt[] : []
@@ -213,9 +302,13 @@ function reviewTransition(result: ParsedToolResult, facts: Record<string, unknow
       receipts = [...receipts, receipt]
     }
   }
-  const missingFiles = missingRequiredFileCoverage(plan, receipts)
+  const missingFiles = missingRequiredFileCoverage(plan, receipts, facts)
+  const coverageIssues = missingFiles.length === 0 ? coverageReviewIssues(facts) : []
   const aggregate = aggregateCodeReview(plan, receipts)
-  const issues = Array.isArray(result.issues) ? result.issues as Array<Record<string, unknown>> : []
+  const issues = [
+    ...(Array.isArray(result.issues) ? result.issues as Array<Record<string, unknown>> : []),
+    ...coverageIssues,
+  ]
   // 覆盖缺口是“还没检查”还是“文件确实缺失”：后者直接回退所有者阶段，避免 review 空转。
   const missingEvidence = result.code === "E_PLAN_REPORT_MISSING" ||
     result.code === "E_FILE_MISSING" ||
@@ -237,21 +330,23 @@ function reviewTransition(result: ParsedToolResult, facts: Record<string, unknow
   facts.reviewReceipts = receipts
   const budgets = budgetsOf(facts)
   const budget = budgets["code.aggregate"]
-  if (aggregate.passed && missingFiles.length === 0) {
+  if (aggregate.passed && missingFiles.length === 0 && coverageIssues.length === 0) {
     facts.reviewAggregated = true
     facts.lastReviewIssues = []
     facts.scopeHash = aggregate.verdictHash
+    facts.requirementCoverageReport = { ok: true, issues: [] }
     return "finalize"
   }
   const failed = recordFailedReview(budget, aggregate.verdictHash)
   budgets["code.aggregate"] = failed
   facts.reviewBudgets = budgets
-  facts.lastReviewIssues = aggregate.issues
+  facts.lastReviewIssues = [...aggregate.issues, ...coverageIssues]
   facts.reviewAggregated = false
   if (failed.repairsStarted >= failed.limit + failed.recoveryRetryUsed) return "blocked"
   const target = missingEvidence && missingFiles.length > 0
     ? missingFileOwner(missingFiles, result, facts)
-    : aggregate.ownerStage ?? ownerStage(result, facts)
+    : coverageIssues[0]?.ownerStage as "coding" | "app-design" | "intake" | undefined ??
+      aggregate.ownerStage ?? ownerStage({ ...result, issues }, facts)
   const started = beginRepair(failed, plan.reviewGeneration)
   budgets["code.aggregate"] = started
   facts.reviewBudgets = budgets
@@ -315,7 +410,9 @@ function recordReceipt(input: {
     plan: scope ? { ...plan, scopeHash: scope.scopeHash } : plan,
     receipts: nextReceipts,
     checkedHashes,
-    pending: plan.requiredFiles.map((file) => file.replace(/^\.\//, "")).filter((file) => !covered.has(file)),
+    pending: (plan.requiredFiles.length === 0 ? coverageEvidenceFiles(facts) : plan.requiredFiles)
+      .map((file) => file.replace(/^\.\//, ""))
+      .filter((file) => !covered.has(file)),
   }
 }
 
@@ -401,12 +498,11 @@ export const codeGuard: GuardConfig = {
           E_DOC_REQUIREMENT_MISSING: "intake",
         },
       }
-      const candidateFacts = { ...facts, docHash, reviewPlan: base }
-      const verifiedNoWork = claimedNoWork && noWorkAllowed(candidateFacts, context).length === 0
+      const zeroWorkNeedsReview = result.zeroWork === true && files.length === 0
       const reviewPlan: ReviewPlan = {
         ...base,
-        requiredChecks: verifiedNoWork ? [] : base.requiredChecks,
-        noWorkBasis: verifiedNoWork ? base.noWorkBasis : null,
+        requiredChecks: ["code-check", ...(planReportRequired ? ["code-plan-validate"] : [])],
+        noWorkBasis: null,
       }
       return {
         plan: {
@@ -414,18 +510,25 @@ export const codeGuard: GuardConfig = {
           metrics: Array.isArray(result.metrics) ? result.metrics.map(String) : [],
           steps: result.steps,
           requirementIds: result.requirementIds,
+          requirementCoverage: result.requirementCoverage,
           files,
           reviewPlan,
         },
         reviewPlan,
+        requirementCoverage: result.requirementCoverage,
+        requiredRequirementIds: result.requiredRequirementIds,
+        // 计划契约 hash 在 code-plan 时固定；code-dispatch 后 reviewPlan.scopeHash
+        // 会变成当前文件 hash，不能再用于识别“是否同一轮计划的后续修复”。
+        planHash: reviewPlan.scopeHash,
         scopeHash: reviewPlan.scopeHash,
         docHash,
         ...(typeof result.processingMode === "string" ? { processingMode: result.processingMode } : {}),
         jobEngines: jobEnginesOf(files),
         reviewReceipts: [],
-        reviewAggregated: verifiedNoWork,
-        noWorkClaim: claimedNoWork ? String(result.noWorkBasis) : undefined,
-        ...(verifiedNoWork ? { noWorkBasis: reviewPlan.noWorkBasis } : { noWorkBasis: undefined }),
+        reviewAggregated: false,
+        ...(result.zeroWork === true ? { zeroWorkRequired: true } : {}),
+        zeroWorkNeedsReview,
+        noWorkClaim: claimedNoWork || result.zeroWork === true ? String(result.noWorkBasis ?? "no-new-or-changed-requirements") : undefined,
       }
     },
     "code-dispatch": (result, input, facts, context) => {
@@ -486,6 +589,10 @@ export const codeGuard: GuardConfig = {
       const plan = reviewPlanOf(facts)
       const scope = currentScope(facts, context, true)
       const recorded = recordReceipt({ tool: "code-check", result, callInput, facts, context, plan, scope })
+      const nextFacts = { ...facts, reviewPlan: recorded.plan, reviewReceipts: recorded.receipts, lastCheck: result }
+      const coverage = result.ok === false
+        ? null
+        : scanCurrentRequirements(nextFacts, context, { allowEmpty: true })
       return {
         lastCheck: result,
         __check: "code-check",
@@ -493,12 +600,19 @@ export const codeGuard: GuardConfig = {
         reviewPlan: recorded.plan,
         reviewReceipts: recorded.receipts,
         reviewPendingFiles: recorded.pending,
+        requirementCoverageReport: coverage?.result
+          ? { ok: coverage.result.ok, issues: coverage.result.uncovered, covered: coverage.result.covered }
+          : { ok: false, issues: [{ code: "E_REQUIREMENT_COVERAGE", message: "覆盖扫描未执行", ownerStage: "coding" }] },
       }
     },
     "code-plan-validate": (result, callInput, facts, context) => {
       const plan = reviewPlanOf(facts)
       const scope = currentScope(facts, context, true)
       const recorded = recordReceipt({ tool: "code-plan-validate", result, callInput, facts, context, plan, scope })
+      const nextFacts = { ...facts, reviewPlan: recorded.plan, reviewReceipts: recorded.receipts, lastPlanCheck: result }
+      const coverage = result.ok === false
+        ? null
+        : scanCurrentRequirements(nextFacts, context, { allowEmpty: true })
       return {
         lastPlanIssues: Array.isArray(result.issues) ? result.issues : [],
         lastPlanCheck: result,
@@ -507,14 +621,16 @@ export const codeGuard: GuardConfig = {
         reviewPlan: recorded.plan,
         reviewReceipts: recorded.receipts,
         reviewPendingFiles: recorded.pending,
+        requirementCoverageReport: coverage?.result
+          ? { ok: coverage.result.ok, issues: coverage.result.uncovered, covered: coverage.result.covered }
+          : { ok: false, issues: [{ code: "E_REQUIREMENT_COVERAGE", message: "覆盖扫描未执行", ownerStage: "coding" }] },
       }
     },
   },
   advance: {
     "code-load-doc": "planning",
-    "code-plan": (_input, _current, result, facts) => {
-      const plan = facts.reviewPlan as ReviewPlan | undefined
-      if (plan?.noWorkBasis && plan.requiredChecks.length === 0 && facts.reviewAggregated === true) return "finalize"
+    "code-plan": (_input, _current, result, _facts) => {
+      if (result.zeroWork === true && result.files && Array.isArray(result.files) && result.files.length === 0) return "review"
       return "coding"
     },
     "code-dispatch": (input, current, _result, _facts) => {
@@ -545,25 +661,35 @@ export const codeGuard: GuardConfig = {
     finalize: (facts, context) => {
       const plan = reviewPlanOf(facts)
       if (!plan.scopeHash) return ["reviewPlan.scopeHash:missing"]
-      if (plan.noWorkBasis || plan.requiredChecks.length === 0) return noWorkAllowed(facts, context)
+      if (plan.requiredFiles.length === 0 && (plan.noWorkBasis || facts.zeroWorkRequired === true || facts.claimedNoWork === true)) {
+        return noWorkAllowed(facts, context)
+      }
       const scope = currentScope(facts, context, false)
       if (!scope) return ["scopeHash:unreadable"]
       if (scope.scopeHash !== plan.scopeHash) return ["scopeHash:stale"]
       const receipts = Array.isArray(facts.reviewReceipts) ? facts.reviewReceipts as ReviewReceipt[] : []
-      const missingFiles = missingRequiredFileCoverage(plan, receipts)
+      const missingFiles = missingRequiredFileCoverage(plan, receipts, facts)
       if (missingFiles.length > 0) return [`reviewReceipts:missing-files:${missingFiles.join(",")}`]
       const aggregate = aggregateCodeReview(plan, receipts, scope.scopeHash)
       if (!aggregate.complete) return [`reviewReceipts:missing:${aggregate.missingChecks.join(",")}`]
       if (!aggregate.passed || facts.reviewAggregated !== true) return ["reviewAggregated:not-passed"]
+      const coverage = scanCurrentRequirements(facts, context)
+      if (coverage.problems.length > 0) return [`requirementCoverage:${coverage.problems.join(",")}`]
       return true
     },
   },
   finalizeHashFacts: ["docHash"],
-  finalizeGuard: (input, facts, _context) => {
+  finalizeGuard: (input, facts, context) => {
     const problems: string[] = []
     const args = (input ?? {}) as Record<string, unknown>
     const plan = reviewPlanOf(facts)
     const noWork = plan.requiredFiles.length === 0 && Boolean(plan.noWorkBasis)
+    // 直接单元测试可能只验证 plan/files 参数而不提供工作区；真实 finalize
+    // 的 requireFacts 已强制 workspace 可读性，因此这里不重复制造伪缺失。
+    if (context.workspace && typeof facts.docPath === "string") {
+      const coverage = scanCurrentRequirements(facts, context, { allowEmpty: noWork })
+      if (coverage.problems.length > 0) problems.push(`requirementCoverage:${coverage.problems.join(",")}`)
+    }
     if (typeof args.docPath !== "string" || args.docPath !== facts.docPath) {
       problems.push("docPath:finalize-mismatch")
     }

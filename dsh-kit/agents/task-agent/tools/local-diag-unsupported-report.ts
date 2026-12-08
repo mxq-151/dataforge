@@ -26,6 +26,7 @@ import { buildScope, saveScope, assertWorkspace } from "../lib/scope"
 import { initBudget } from "../lib/budget"
 import { TargetSchema, renderReport, type Report } from "../lib/schema"
 import { nowIso, writeJsonAtomic, writeTextAtomic } from "../../../shared/lib/io"
+import { sha256 } from "../../../shared/lib/util"
 
 export default tool({
   description:
@@ -142,7 +143,8 @@ export default tool({
         jobId: args.taskRef,
       })
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      writeTextAtomic(file, renderReport(report))
+      const markdown = renderReport(report)
+      writeTextAtomic(file, markdown)
       writeJsonAtomic(file.replace(/\.md$/, ".json"), report)
 
       return toolOk({
@@ -150,6 +152,7 @@ export default tool({
         diagnosable: false,
         reportPath: path.relative(root, file),
         reportJsonPath: path.relative(root, file.replace(/\.md$/, ".json")),
+        reportHash: `sha256:${sha256(markdown)}`,
         agent: null,
         note: "报告已明确标注不可诊断，不含任何归因。",
         registeredEngines: Object.keys(ENGINE_PROFILES),

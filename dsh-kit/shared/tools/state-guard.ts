@@ -418,7 +418,7 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
       const isFinalize = toolName === config.finalizeTool
       const finalizeStages = config.finalizeStages ?? [config.finalStage]
 
-      if (current === "done") {
+      if (current === "done" && !(config.allowed.done ?? []).includes(toolName)) {
         return toolFail("E_STATE_TOOL", "当前会话已完成；如需修改请新建任务并说明调整范围", { current })
       }
       if (!isKnownStage(config, current)) {
@@ -699,10 +699,12 @@ export function allowedDispatchTargets(config: GuardConfig, state: string): stri
  * 当前阶段对模型可见的业务工具。
  *
  * 与 DSH 工具可见性保持同一口径：普通工具读 allowed[state]，
- * finalize 在 finalizeStages 中自动补入。未知阶段和 done 不暴露任何工具。
+ * finalize 在 finalizeStages 中自动补入。未知阶段不暴露工具；done 默认无工具，
+ * 配置 allowed.done 时可开放显式交付动作。
  */
 export function allowedToolNames(config: GuardConfig, state: string): string[] {
-  if (state === "done" || !isKnownStage(config, state)) return []
+  if (state === "done") return [...(config.allowed.done ?? [])]
+  if (!isKnownStage(config, state)) return []
   const names = [...(config.allowed[state] ?? [])]
   const finalizeStages = config.finalizeStages ?? [config.finalStage]
   if (finalizeStages.includes(state) && !names.includes(config.finalizeTool)) {

@@ -191,17 +191,74 @@ describe("docs-ontology-relations", () => {
 })
 
 describe("docs-design-validate", () => {
-  it("无后端时执行本地检查并放行合法模型", async () => {
+  it("未执行 ModelSpec 权威校验时即使本地合法也不放行", async () => {
     const session = `design-local-${Date.now()}`
     sessions.push(session)
     const result = (await designValidateTool.execute(baseModel, ctxOf(session, workspace()))) as Record<string, unknown>
     expect(result).toMatchObject({
       ok: true,
-      passed: true,
+      passed: false,
       entityCount: 1,
-      serverValidation: { available: false, passed: null },
+      modelSpecValidation: { available: false, passed: false },
+      referencedAssetValidation: { available: false, passed: null, scope: "referenced-assets" },
     })
+    expect((result.issues as Array<{ code: string }>).map((issue) => issue.code)).toContain("E_MODEL_SPEC_UNAVAILABLE")
     expect(typeof result.modelHash).toBe("string")
+  })
+
+  it("ModelSpec 业务通过后才放行；图校验只标记引用资产范围", async () => {
+    const fetchMock = vi.fn(async (url: unknown) => {
+      if (String(url).includes("/modeling/revisions/validate")) {
+        return envelope({ ok: true, issues: [] })
+      }
+      return envelope({ mode: "stored", resultState: "ok", violations: [], ruleViolations: [], notCovered: [] })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+    const session = `design-spec-ok-${Date.now()}`
+    sessions.push(session)
+    const result = (await designValidateTool.execute(baseModel, ctxOf(session, workspace(), 11))) as Record<string, unknown>
+    expect(result.passed).toBe(true)
+    expect(result.modelSpecValidation).toMatchObject({ available: true, passed: true, state: "ok" })
+    expect(result.referencedAssetValidation).toMatchObject({ available: true, passed: true, scope: "referenced-assets" })
+    expect(fetchMock.mock.calls[0][0]).toContain("/modeling/revisions/validate")
+    const specBody = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+    expect(specBody.model).toMatchObject({ specVersion: "model-spec/v1", entities: [expect.objectContaining({ entityCode: "order" })] })
+  })
+
+  it("ModelSpec 接口不可用或业务拒绝均阻断，即使图校验通过", async () => {
+    for (const specResponse of [
+      new Response(JSON.stringify({ code: 500, message: "unavailable" }), { status: 500 }),
+      envelope({ ok: false, issues: [{ code: "E_SPEC_FIELD", severity: "error", message: "字段非法" }] }),
+    ]) {
+      const fetchMock = vi.fn(async (url: unknown) => {
+        if (String(url).includes("/modeling/revisions/validate")) return specResponse
+        return envelope({ resultState: "ok", violations: [], ruleViolations: [] })
+      })
+      vi.stubGlobal("fetch", fetchMock)
+      const session = `design-spec-fail-${Date.now()}-${Math.random()}`
+      sessions.push(session)
+      const result = (await designValidateTool.execute(baseModel, ctxOf(session, workspace(), 11))) as Record<string, unknown>
+      expect(result.passed).toBe(false)
+      expect(result.modelSpecValidation).toMatchObject({ available: expect.any(Boolean) })
+      expect(result.referencedAssetValidation).toMatchObject({ scope: "referenced-assets" })
+    }
+  })
+
+  it("ModelSpec 200 空对象或缺 ok 不得通过，服务端 hash 冲突也阻断", async () => {
+    for (const responseData of [{}, { issues: [] }]) {
+      const fetchMock = vi.fn(async (url: unknown) => {
+        if (String(url).includes("/modeling/revisions/validate")) return envelope(responseData)
+        return envelope({ resultState: "ok", violations: [], ruleViolations: [] })
+      })
+      vi.stubGlobal("fetch", fetchMock)
+      const session = `design-spec-empty-${Date.now()}-${Math.random()}`
+      sessions.push(session)
+      const result = await designValidateTool.execute(
+        baseModel, ctxOf(session, workspace(), 11),
+      ) as Record<string, unknown>
+      expect(result.passed).toBe(false)
+      expect(result.modelSpecValidation).toMatchObject({ available: false, passed: false })
+    }
   })
 
   it("本地确定性检查能拦住重复实体与悬空业务主键", async () => {
@@ -224,15 +281,16 @@ describe("docs-design-validate", () => {
   })
 
   it("钉定发布版时调用图一致性校验，violations 合并进结论", async () => {
-    const fetchMock = vi.fn(async (..._args: Parameters<typeof fetch>) =>
-      envelope({
+    const fetchMock = vi.fn(async (url: unknown) => {
+      if (String(url).includes("/modeling/revisions/validate")) return envelope({ ok: true, issues: [] })
+      return envelope({
         mode: "stored",
         resultState: "violations",
         violations: [{ code: "E_GRAPH_DANGLING", severity: "error", message: "引用资产不在发布版" }],
         ruleViolations: [],
         notCovered: [],
-      }),
-    )
+      })
+    })
     vi.stubGlobal("fetch", fetchMock)
     const session = `design-server-${Date.now()}`
     sessions.push(session)
@@ -246,8 +304,9 @@ describe("docs-design-validate", () => {
     expect((result.issues as Array<{ code: string }>).map((issue) => issue.code)).toEqual(
       expect.arrayContaining(["E_GRAPH_DANGLING"]),
     )
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/graph/validate")
-    const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
+    const graphCall = fetchMock.mock.calls.find(([url]) => String(url).includes("/graph/validate"))
+    expect(graphCall?.[0]).toBe("http://localhost:8082/api/ontology/v2/graph/validate")
+    const body = JSON.parse(String(graphCall?.[1]?.body))
     expect(body.entityIds).toEqual(expect.arrayContaining(["table:demo.orders", "bdomain:order"]))
     expect(typeof result.modelPath).toBe("string")
   })
@@ -261,11 +320,13 @@ describe("docs-design-validate", () => {
       "designCheckPassed",
       "designCheckHash",
       "designCheckIssues",
+      "designModelPath",
     ])
     expect(run({}, { path: "docs/order/order_开发需求.md", content: "x" })).toEqual([
       "designCheckPassed",
       "designCheckHash",
       "designCheckIssues",
+      "designModelPath",
     ])
   })
 
@@ -295,7 +356,7 @@ describe("docs-design-validate", () => {
       args: {},
       execute: async (input) => input as Record<string, unknown>,
     })
-    const base = { passed: true, summary: "ok", issues: [] as Array<Record<string, unknown>> }
+    const base = { passed: true, summary: "ok", docHash: "hash", issues: [] as Array<Record<string, unknown>> }
 
     replaceStageState(session, guard, "work", {})
     const rejected = (await finalize.execute(
@@ -306,7 +367,12 @@ describe("docs-design-validate", () => {
     expect(rejectedRecord).toMatchObject({ ok: false, code: "E_STATE_FACTS" })
     expect(JSON.stringify(rejectedRecord)).toContain("passed:true-with-error-issues")
 
-    replaceStageState(session, guard, "work", {})
+    replaceStageState(session, guard, "work", {
+      validateOk: true,
+      validatedDocHash: "hash",
+      inferenceOk: true,
+      inferenceCount: 1,
+    })
     const accepted = (await finalize.execute(
       { ...base, issues: [{ code: "W_X", severity: "warning", message: "提示" }] },
       ctxOf(session, workspace()),
@@ -337,9 +403,9 @@ describe("docs-design-validate", () => {
         input: { artifactPath: docPath, docHash: "old-hash", designModelHash: "sha256:design-test" },
         publishVersion: 1,
       }) as { ok: boolean; code?: string; recoveryStage?: string }
-      expect(result).toMatchObject({ ok: false, code: "E_FINALIZE_STALE", recoveryStage: "design-review" })
+      expect(result).toMatchObject({ ok: false, code: "E_FINALIZE_STALE", recoveryStage: "req-review" })
       const record = loadStateRecord(session, docsGuard)
-      expect(record.state).toBe("design-review")
+      expect(record.state).toBe("req-review")
       expect(record.facts.lastReviewPassed).toBeUndefined()
       expect(record.facts.designReviewPassed).toBeUndefined()
     } finally {
@@ -373,7 +439,14 @@ describe("docs-design-validate", () => {
     const rejectedRecord = typeof rejected === "string" ? JSON.parse(rejected) : rejected
     expect(rejectedRecord).toMatchObject({ ok: false, code: "E_STATE_FACTS" })
 
-    replaceStageState(session, guard, "work", { designCheckPassed: true, designCheckHash: "sha256:test" })
+    replaceStageState(session, guard, "work", {
+      designCheckPassed: true,
+      designCheckHash: "sha256:test",
+      designModelPath: "docs/order/model.json",
+      designValidationId: "validation-test",
+      modelSpecValidation: { available: true, passed: true, modelHash: "sha256:test", validationId: "validation-test" },
+      localValidation: { passed: true },
+    })
     const accepted = (await finalize.execute(input, ctxOf(session, ws))) as Record<string, unknown> | string
     const acceptedRecord = typeof accepted === "string" ? JSON.parse(accepted) : accepted
     expect(acceptedRecord).toMatchObject({ designSummary: "done" })

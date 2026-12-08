@@ -90,6 +90,39 @@ export async function fetchPublishedTables(ctx: {
   }
 }
 
+const MODEL_TABLE_KEYS = new Set([
+  "targettable",
+  "targettablename",
+  "table",
+  "tablename",
+  "physicaltable",
+  "physicaltablename",
+  "outputtable",
+  "resulttable",
+])
+
+/** 只从设计模型的明确表字段递归提取，不把实体名/来源资产 ID 当成物理表。 */
+export function designModelTables(value: unknown): string[] {
+  const tables = new Set<string>()
+  const visit = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item)
+      return
+    }
+    if (!node || typeof node !== "object") return
+    for (const [key, raw] of Object.entries(node as Record<string, unknown>)) {
+      if (MODEL_TABLE_KEYS.has(key.replace(/[_-]/g, "").toLowerCase()) && typeof raw === "string") {
+        const table = raw.trim()
+        if (table) tables.add(table)
+      } else {
+        visit(raw)
+      }
+    }
+  }
+  visit(value)
+  return [...tables].sort()
+}
+
 /** 从 run input / 工具参数里读取字符串数组字段。 */
 export function stringArrayFrom(source: unknown, field: string): string[] {
   if (!source || typeof source !== "object") return []

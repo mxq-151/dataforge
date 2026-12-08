@@ -8,6 +8,11 @@
  * - preflight 里的辅助取证只停留刷新事实，不推进。
  */
 import type { GuardConfig, ParsedToolResult } from "../../shared/tools/state-guard"
+import {
+  auditEvidenceFromResult,
+  reportEvidenceFromResult,
+  validateTaskFinalize,
+} from "./lib/finalize-evidence"
 
 /** 深度查找对象树里第一个指定键的值。 */
 function deepFind(value: unknown, key: string): unknown {
@@ -46,8 +51,19 @@ const taskObserve: NonNullable<GuardConfig["observe"]> = {
     mode: facts.mode ?? modeOf(deepFind(result, "mode")),
     diagnosable: asStr(deepFind(result, "diagnosable")),
   }),
-  "local-common-check-evidence": (_result, _input, facts) => ({
-    reviewAttempts: Number(facts.reviewAttempts ?? 0) + 1,
+  "local-common-check-evidence": (result, _input, facts, context) => {
+    const auditEvidence = auditEvidenceFromResult(result, context.workspace ?? context.directory)
+    return {
+      reviewAttempts: Number(facts.reviewAttempts ?? 0) + 1,
+      // 失败/缺失回执必须清掉旧 pass，避免修复 findings 前的 audit 被继续使用。
+      auditEvidence,
+    }
+  },
+  "local-diag-save-report": (result, _input, _facts, context) => ({
+    reportEvidence: reportEvidenceFromResult(result, "diagnosis", context.workspace ?? context.directory),
+  }),
+  "local-diag-unsupported-report": (result, _input, _facts, context) => ({
+    reportEvidence: reportEvidenceFromResult(result, "unsupported", context.workspace ?? context.directory),
   }),
 }
 
@@ -78,7 +94,8 @@ const taskAdvance: GuardConfig["advance"] = {
   // 复核：diagnose 首查 → review；review 复查不通过回 diagnose（最多一次），
   // 第二次复核仍不通过则带缺口落报告。
   "local-common-check-evidence": (_input, current, result: ParsedToolResult, facts) => {
-    const ok = result.ok !== false && result.passed !== false
+    // pass 是当前工具契约；缺省/ passed 仅保留旧测试与旧回执兼容，finalize 仍要求磁盘 pass=true。
+    const ok = result.ok !== false && result.pass !== false && result.passed !== false
     if (current === "review") {
       if (ok) return "report"
       return Number(facts.reviewAttempts ?? 0) >= 3 ? "report" : "diagnose"
@@ -152,6 +169,10 @@ export const taskGuard: GuardConfig = {
   reviewBudget: {
     gates: ["task.evidence"],
     cycleKey: (gate, facts, objectiveKey) => String(facts.budgetCycleKey ?? objectiveKey ?? `${gate}:task`),
-    verdictScopeHash: (facts) => String(facts.scopeHash ?? facts.reportPath ?? ""),
+    verdictScopeHash: (facts) => {
+      const report = facts.reportEvidence as { reportHash?: unknown } | undefined
+      return String(facts.scopeHash ?? report?.reportHash ?? facts.reportPath ?? "")
+    },
   },
+  finalizeGuard: (input, facts, context) => validateTaskFinalize(input, facts, context),
 }

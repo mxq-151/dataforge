@@ -4,13 +4,16 @@
  * 设计稿 §9.2：code-agent 的输入围绕“需求台账 → 计划 → 本轮文件 → 检查回执”。
  * 共享层只负责预算/清单，本文件决定每个阶段保留哪些 facts、丢弃哪些大结果。
  *
- * 注意：当前需求台账只有第 5 章指标编码已结构化；清洗/质检/设计项的完整解析
- * 尚未实现，因此这里输出的是“已有台账字段 + 待解析标记”，不伪造 implemented。
+ * 需求台账覆盖第 5～8 章；主状态只看计数、变更 ID 和覆盖缺口，完整需求细节
+ * 由派发输入按本轮计划切片，避免父状态与子 agent 输入重复注入全文。
  */
 import { defaultContextManager, pickFields, type BuildSubInputParams, type DistillInput, type MainContextInput, type SelectInput, type SubagentContextManager } from "../../shared/context-manager"
 import { buildContextBundle, factArray, factRecord, pickFactFields, type ContextCandidate } from "../../shared/context-bundle"
 import type { SubagentRunRecord } from "../../shared/lib/subagent-context"
 import { JOB_ENGINE_GUIDANCE, resolveJobEngines, type JobEngine } from "./lib/code-structure"
+import { buildRequirementSlice, requirementRefOnly } from "./lib/requirement-slice"
+import { readTextFile } from "../../shared/lib/util"
+import { createHash } from "node:crypto"
 
 const REVIEW_ISSUE_LIMIT = 12
 const FILE_LIMIT = 40
@@ -128,6 +131,8 @@ function codeCandidates(input: MainContextInput): ContextCandidate[] {
 
   const metricCodes = factArray(facts, "metricCodes")
   const metricChanges = factRecord(facts, "metricChanges")
+  const ledger = factRecord(facts, "requirementLedger")
+  const coverage = factRecord(facts, "requirementCoverage")
   const inReview = REVIEW_STATES.has(state)
   candidates.push({
     key: "code.requirement-ledger",
@@ -151,12 +156,23 @@ function codeCandidates(input: MainContextInput): ContextCandidate[] {
           metricCount: metricCodes.length,
           omittedMetricCodes: Math.max(0, metricCodes.length - METRIC_LIMIT),
           incremental: facts.incremental === true,
-          metricChanges,
+          changeIds: {
+            added: factArray(metricChanges, "added"),
+            changed: factArray(metricChanges, "changed"),
+            removed: factArray(metricChanges, "removed"),
+          },
           deletedMetricCodes: factArray(facts, "deletedMetricCodes"),
           adjustedMetricCodes: factArray(facts, "adjustedMetricCodes"),
-          // 完整清洗/质检/设计台账待 code-agent 需求解析器补齐。
-          ledgerStatus: "metrics-only",
-          pendingParsers: ["cleaningRules", "qualityRules", "designTables", "implementationStatus"],
+          ledgerCounts: ledger?.counts,
+          ledgerWarnings: ledger?.warnings,
+          coverage: coverage
+            ? {
+                required: coverage.requiredCount,
+                mapped: coverage.mappedCount,
+                uncovered: coverage.uncoveredRequirements,
+                stale: coverage.staleRequirements,
+              }
+            : undefined,
         },
   })
 
@@ -176,11 +192,13 @@ function codeCandidates(input: MainContextInput): ContextCandidate[] {
             reviewPlan: plan.reviewPlan,
           }
         : {
+            planHash: facts.scopeHash,
             tables: plan.tables,
             metrics: plan.metrics,
-            steps: plan.steps,
+            stepCount: Array.isArray(plan.steps) ? plan.steps.length : 0,
             ...(plan.requirementIds !== undefined ? { requirementIds: plan.requirementIds } : {}),
             ...(plan.files !== undefined ? { files: plan.files } : {}),
+            coverage: plan.requirementCoverage,
             ...(plan.reviewPlan !== undefined ? { reviewPlan: plan.reviewPlan } : {}),
           },
     })
@@ -213,10 +231,9 @@ function codeCandidates(input: MainContextInput): ContextCandidate[] {
         itemCount: files.length,
         returnedCount: allFiles.files.length,
         value: {
+          // files 已合并 sqlFiles/jobFiles；只保留一份路径+hash，避免重复清单。
           files: allFiles.files,
           total: allFiles.total,
-          sqlFiles: fileSummary(sqlFiles).files,
-          jobFiles: fileSummary(jobFiles).files,
           omittedCount: Math.max(0, files.length - allFiles.files.length),
         },
       })
@@ -309,7 +326,7 @@ function selectCodeHistory({ history, target }: SelectInput): SubagentRunRecord[
   )
 }
 
-function buildCodeSubInput({ parentInput, instruction, facts }: BuildSubInputParams): Record<string, unknown> {
+function buildCodeSubInput({ parentInput, instruction, facts, workspace, priorTargetRuns = 0, objective }: BuildSubInputParams): Record<string, unknown> {
   const base = inputRecord(parentInput)
   const planned = factRecord(facts, "plan")
   const plannedEngines = Array.isArray(facts.jobEngines)
@@ -318,25 +335,84 @@ function buildCodeSubInput({ parentInput, instruction, facts }: BuildSubInputPar
       )
     : []
   const jobEngines = plannedEngines.length > 0 ? plannedEngines : resolveJobEngines(planned?.files, facts)
+  const firstDispatch = priorTargetRuns === 0
+  const docPath = String(facts.docPath ?? base.docPath ?? "")
+  const docHash = String(facts.docHash ?? base.docHash ?? "")
+  let requirementInput: Record<string, unknown> = {
+    requirementRefs: Array.isArray(planned?.requirementIds) ? planned.requirementIds : facts.requirementIds,
+    requirementHash: docHash,
+  }
+  if (firstDispatch && workspace && docPath) {
+    try {
+      const document = readTextFile(workspace, docPath)
+      const actualHash = createHash("sha256").update(document).digest("hex")
+      if (!docHash || actualHash === docHash.replace(/^sha256:/, "")) {
+        const slice = buildRequirementSlice({ document, docHash: actualHash, plan: planned ?? undefined, facts })
+        requirementInput = {
+          requirementRefs: slice.requirementRefs,
+          requirementHash: slice.contentHash,
+          requirementSlice: slice,
+          // 同时提供常用顶层字段，兼容已有子 agent 输入读取方式。
+          metrics: slice.metrics,
+          cleaningRules: slice.cleaningRules,
+          qualityRules: slice.qualityRules,
+          designMappings: slice.designMappings,
+          openQuestions: slice.openQuestions,
+          assumptions: slice.assumptions,
+        }
+      }
+    } catch {
+      requirementInput = { requirementRefs: [], requirementHash: docHash, requirementSliceError: "需求文档不可读，请先由父 agent 修复 docPath/docHash" }
+    }
+  } else if (!firstDispatch) {
+    try {
+      const document = workspace && docPath ? readTextFile(workspace, docPath) : ""
+      if (document) {
+        const slice = buildRequirementSlice({ document, docHash, plan: planned ?? undefined, facts })
+        requirementInput = requirementRefOnly(slice)
+      }
+    } catch {
+      // 保留 ID/hash；后续修复以 issues 为主，不重复注入全文。
+    }
+  }
+  const objectiveText = typeof objective === "string" ? objective : base.requestText
+  const instructionText = instruction ?? base.instruction
   return {
     ...base,
-    instruction: instruction ?? base.instruction,
-    docPath: facts.docPath ?? base.docPath,
-    docHash: facts.docHash ?? base.docHash,
+    ...(objectiveText && objectiveText !== instructionText ? { objective: objectiveText } : {}),
+    instruction: instructionText,
+    requestText: base.requestText ?? objectiveText,
+    docPath,
+    docHash,
     domain: facts.domain ?? base.domain,
     processingMode: facts.processingMode,
     processingModeSource: facts.processingModeSource,
     workloadType: facts.workloadType,
-    plan: facts.plan,
-    metricCodes: facts.metricCodes,
-    metricChanges: facts.metricChanges,
+    // 首次仍给计划全文；后续只给 hash/步骤与待检文件，避免重复。
+    ...(firstDispatch
+      ? {
+          plan: facts.plan,
+          metricCodes: facts.metricCodes,
+          metricChanges: facts.metricChanges,
+          files: facts.files,
+        }
+      : {
+          planRef: {
+            scopeHash: facts.scopeHash,
+            reviewGeneration: facts.reviewPlan ? (facts.reviewPlan as Record<string, unknown>).reviewGeneration : undefined,
+            currentStep: facts.jobStarted ? "app-design" : "coding",
+            pendingReviewFiles: factArray(facts, "reviewPendingFiles"),
+          },
+        }),
+    ...requirementInput,
     deletedMetricCodes: facts.deletedMetricCodes,
     incremental: facts.incremental === true,
-    publishedTables: facts.publishedTables,
-    files: facts.files,
+    publishedTables: firstDispatch ? facts.publishedTables : undefined,
     expectedTables: Array.isArray(base.expectedTables) ? base.expectedTables : [],
     jobEngines,
-    engineGuidance: Object.fromEntries(jobEngines.map((engine) => [engine, JOB_ENGINE_GUIDANCE[engine]])),
+    engineGuidance: firstDispatch
+      ? Object.fromEntries(jobEngines.map((engine) => [engine, JOB_ENGINE_GUIDANCE[engine]]))
+      : undefined,
     previousIssues: [
       ...issueSummary(factRecord(facts, "lastCheck")?.issues).issues,
       ...issueSummary(facts.lastPlanIssues).issues,

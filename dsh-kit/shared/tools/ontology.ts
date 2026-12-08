@@ -6,11 +6,12 @@
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { presetAllows, presetOf, sessionIdOf, stateOf } from './task-policy';
 import {
-  getLatestSchemaRelease,
-  getPublishCurrent,
+  activePublishVersionPin,
   listAssets,
+  missingPublishVersionResult,
   validateGraph
 } from '../lib/ontology';
+import { sanitizeForLlm } from '../lib/backend';
 import { requestJson } from '../lib/http';
 
 const OUTPUT = {
@@ -47,24 +48,26 @@ export function registerOntology(ctx) {
     },
     output: OUTPUT,
     execute: async (args) => {
-      const current = unwrap(await getPublishCurrent());
-      const release = unwrap(await getLatestSchemaRelease());
+      const pin = activePublishVersionPin();
+      if (!pin?.version || pin.version <= 0) {
+        const failure = pin?.resolutionError ?? missingPublishVersionResult();
+        throw new Error(`${failure.code}: ${failure.message}`);
+      }
+      const publishVersion = pin.version;
       const tables = unwrap(await listAssets({
         entityType: 'SourceEntity',
-        publishVersion: current.publishVersion,
+        publishVersion,
         size: 200,
         includePayload: true
       }));
       const metrics = unwrap(await listAssets({
         entityType: 'Metric',
-        publishVersion: current.publishVersion,
+        publishVersion,
         size: 200,
         includePayload: true
       }));
-      return {
+      return sanitizeForLlm({
         requirement: args.requirement,
-        publishVersion: current.publishVersion,
-        schemaRelease: current.schemaRelease ?? release?.releaseVersion ?? null,
         tables: (tables.records ?? []).map(record => {
           const payload = payloadOf(record);
           return {
@@ -84,9 +87,8 @@ export function registerOntology(ctx) {
             unit: payload.unit ?? null,
             refresh: payload.refresh ?? null
           };
-        }),
-        vocabulary: release?.vocabulary?.vocabularies ?? {}
-      };
+        })
+      });
     }
   }));
 

@@ -14,6 +14,7 @@ import type { GuardConfig, ParsedToolResult } from "../../shared/tools/state-gua
 import { beginRepair, createReviewBudget, recordFailedReview, type ReviewBudget } from "../../shared/lib/review-budget"
 import { budgetCycleKeyOf } from "../../shared/lib/run-identity"
 import { assertDocumentPath } from "./tools/write"
+import { verifyDeliveryEvidence, type DesignEvidence, type ReviewEvidence } from "./lib/evidence"
 
 function nonEmptyArray(value: unknown): value is unknown[] {
   return Array.isArray(value) && value.length > 0
@@ -123,7 +124,7 @@ export const docsGuard: GuardConfig = {
     designing: "调用 docs-dispatch({agentId:'data-designer'}) 完善第 8 章数据设计；成功后进入 design-review。",
     "design-review":
       "调用 docs-dispatch({agentId:'design-reviewer'}) 审查。passed=true → finalize；passed=false → 回 designing 修复（最多一次）；二次失败将阻断。",
-    finalize: "两次审查均通过后，调用 docs-finalize 提交最终结构化结果（含文档路径/hash/规则摘要）。",
+    finalize: "两次审查均通过后，调用 docs-finalize 提交最终结构化结果；定稿后由用户或宿主显式提交需求，不允许在 finalize 阶段抢先推送旧稿。",
   },
   allowed: {
     intake: ["docs-dispatch"],
@@ -131,7 +132,9 @@ export const docsGuard: GuardConfig = {
     "req-review": ["docs-dispatch", "docs-validate"],
     designing: ["docs-dispatch"],
     "design-review": ["docs-dispatch", "docs-validate"],
-    finalize: ["docs-finalize", "docs-submit"],
+    finalize: ["docs-finalize"],
+    // done 后只允许显式推送最后一次定稿；submit 内部仍校验 finalizedArtifact。
+    done: ["docs-submit"],
   },
   observe: {
     "docs-dispatch": (result, input, facts) => {
@@ -139,6 +142,7 @@ export const docsGuard: GuardConfig = {
       if (agentId === "req-reviewer") {
         return {
           ...reviewFacts(result, "docs.req"),
+          ...(result.reviewEvidence ? { reviewEvidence: { ...((facts.reviewEvidence as object) ?? {}), req: result.reviewEvidence } } : {}),
           // 需求审查通过后，审查摘要就是最终文档的规则摘要来源。
           ...(result.passed === true
             ? {
@@ -152,7 +156,22 @@ export const docsGuard: GuardConfig = {
         }
       }
       if (agentId === "design-reviewer") {
-        return { ...reviewFacts(result, "docs.design"), designReviewPassed: result.passed === true && result.ok !== false }
+        return {
+          ...reviewFacts(result, "docs.design"),
+          designReviewPassed: result.passed === true && result.ok !== false,
+          ...(result.reviewEvidence ? { reviewEvidence: { ...((facts.reviewEvidence as object) ?? {}), design: result.reviewEvidence } } : {}),
+          // 设计审查复核最终全文后同步刷新需求证据，避免 req 证据停留在设计前版本。
+          ...(result.reqReviewEvidence
+            ? {
+                reqReviewEvidence: result.reqReviewEvidence,
+                reviewEvidence: {
+                  ...((facts.reviewEvidence as object) ?? {}),
+                  req: result.reqReviewEvidence,
+                  ...(result.reviewEvidence ? { design: result.reviewEvidence } : {}),
+                },
+              }
+            : {}),
+        }
       }
       if (agentId === "req-writer") {
         return {
@@ -171,6 +190,13 @@ export const docsGuard: GuardConfig = {
           // 服务端设计校验结果：finalize 必须带着它一起提交。
           designValidated: result.designValidated === true,
           designModelHash: result.designModelHash,
+          ...(result.designEvidence
+            ? {
+                designEvidence: result.designEvidence,
+                designModelPath: (result.designEvidence as DesignEvidence).modelPath,
+                modelSpecValidation: (result.designEvidence as DesignEvidence).modelSpecValidation,
+              }
+            : {}),
           // 数仓设计产出的 DDL 清单（ddls/<engine>/），随 facts 传递并进 finalize 输出。
           ...(Array.isArray(result.ddls) && result.ddls.length > 0 ? { ddls: result.ddls } : {}),
         }
@@ -199,27 +225,52 @@ export const docsGuard: GuardConfig = {
   requireFacts: {
     "designing": ["docHash"],
     "design-review": ["docHash"],
-    finalize: (facts) => {
+    finalize: (facts, context) => {
       const missing = [
         ...(facts.lastReviewPassed === true ? [] : ["lastReviewPassed:missing"]),
-        ...(facts.designReviewPassed !== false ? [] : ["designReviewPassed:failed"]),
+        ...(facts.designReviewPassed === true ? [] : ["designReviewPassed:missing-or-failed"]),
         ...(facts.designValidated === true ? [] : ["designValidated:missing"]),
         ...(typeof facts.designModelHash === "string" && facts.designModelHash
           ? []
           : ["designModelHash:missing"]),
       ]
-      return missing.length === 0 ? true : missing
+      const docPath = String(facts.docPath ?? facts.artifactPath ?? "")
+      const reviewEvidence = facts.reviewEvidence as { req?: ReviewEvidence; design?: ReviewEvidence } | undefined
+      if (context.workspace && docPath) {
+        missing.push(...verifyDeliveryEvidence({
+          workspace: context.workspace,
+          docPath,
+          docHash: String(facts.docHash ?? ""),
+          reviewEvidence,
+          legacyReqEvidence: facts.reqReviewEvidence as ReviewEvidence | undefined,
+          designEvidence: facts.designEvidence as DesignEvidence | undefined,
+        }))
+      } else {
+        if (!reviewEvidence?.req && !facts.reqReviewEvidence) missing.push("reviewEvidence.req:missing")
+        if (!reviewEvidence?.design) missing.push("reviewEvidence.design:missing")
+        if (!facts.designEvidence) missing.push("designEvidence:missing")
+      }
+      return missing.length === 0 ? true : [...new Set(missing)]
     },
   },
   finalizeHashFacts: ["docHash", "designModelHash"],
   recoverFinalize: (facts, missing) => {
     if (!missing.some((key) => key.endsWith(":stale") || key.endsWith(":unreadable"))) return null
+    const docStale = missing.some((key) => key.includes("docHash") || key.includes("docs.req") || key.includes("docs.design"))
     return {
-      stage: "design-review",
-      clear: ["lastReviewPassed", "designReviewPassed", "lastReviewSummary"],
+      stage: docStale ? "req-review" : "designing",
+      clear: [
+        "lastReviewPassed", "designReviewPassed", "lastReviewSummary",
+        "reviewEvidence", "reqReviewEvidence", "designEvidence", "designValidated",
+        ...(docStale ? [] : ["designModelHash", "designModelPath"]),
+      ],
       patch: {
         stale: true,
-        staleReasons: ["finalize 前文档 hash 已变化，旧审查结论失效，必须重新审查当前文档"],
+        staleReasons: [
+          docStale
+            ? "finalize 前文档或审查证据已变化，旧审查结论失效，必须重新审查当前文档"
+            : "finalize 前设计模型或校验回执已变化，必须重新校验并审查当前模型",
+        ],
       },
     }
   },
@@ -257,9 +308,13 @@ export const docsGuard: GuardConfig = {
         return agentId === "req-writer"
           ? [
               "lastReviewPassed", "lastReviewIssues", "lastReviewSummary", "designReviewPassed",
-              "designValidated", "designModelHash",
+              "designValidated", "designModelHash", "designEvidence", "designModelPath",
+              "reviewEvidence", "reqReviewEvidence",
             ]
-          : ["lastReviewPassed", "lastReviewIssues", "lastReviewSummary"]
+          : [
+              "lastReviewPassed", "lastReviewIssues", "lastReviewSummary", "designReviewPassed",
+              "reviewEvidence",
+            ]
       }
       return []
     },

@@ -68,7 +68,9 @@ export const loadDocTool: ToolDefinition<
     let previousContent = ""
     let previousDocHash: string | undefined
     try {
-      const previous = latestDistinctVersion({ workspace: ctx.workspace, docPath: args.docPath, hash })
+      const previous = latestDistinctVersion({
+        workspace: ctx.workspace, docPath: args.docPath, hash, baseline: "delivered",
+      })
       if (previous) {
         previousContent = previous.content
         previousDocHash = previous.hash
@@ -83,7 +85,11 @@ export const loadDocTool: ToolDefinition<
       adjusted: statuses.adjusted,
       changes: metricChanges,
     })
-    const ledger = parseDocLedger(content, hash)
+    const ledger = parseDocLedger(content, hash, {
+      previousContent,
+      previousDocHash,
+      metricChanges,
+    })
     const workloadInference = inferWorkloadFromText(content)
     return {
       docPath: args.docPath,

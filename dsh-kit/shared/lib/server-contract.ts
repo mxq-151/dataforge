@@ -13,6 +13,18 @@ import {
 } from "./backend"
 import { getRequestBackendScope } from "./http"
 
+export type ContractValidationStatus = "available" | "partial" | "unavailable"
+
+export interface ContractValidationState {
+  status: ContractValidationStatus
+  /** 只描述词表覆盖；阶段输入构造时尚未执行任何输出值校验。 */
+  outputValidation: "not_run"
+  requiredGroups: string[]
+  presentGroups: string[]
+  missingGroups: string[]
+  warnings: string[]
+}
+
 export interface ServerContract {
   vocabulary: Record<string, string[]>
   entityClasses: string[]
@@ -21,6 +33,11 @@ export interface ServerContract {
 }
 
 const cache = new Map<string, ServerContract>()
+
+/** 契约读取失败的显式值；不抛异常，也不携带任何发布版信息。 */
+export function unavailableServerContract(warnings: string[] = ["服务端契约读取失败"]): ServerContract {
+  return { vocabulary: {}, entityClasses: [], relations: [], warnings: [...warnings] }
+}
 
 export async function loadServerContract(publishVersion?: number): Promise<ServerContract> {
   const scope = getRequestBackendScope()
@@ -81,6 +98,101 @@ export function contractPrompt(contract: ServerContract): string {
   ]
     .filter(Boolean)
     .join("\n")
+}
+
+/** 与文档枚举相关的词表子集：注入写作/校验上下文时只带这一部分，避免整包契约膨胀。 */
+const DOC_VOCABULARY_KEYS = [
+  "cleaningPhases",
+  "cleaningActions",
+  "cleaningTargetLevels",
+  "metricUnits",
+  "refreshFrequencies",
+  "timeGrains",
+  "qualityRuleTypes",
+] as const
+
+export function contractVocabularyOf(contract: ServerContract): Record<string, string[]> {
+  return contractVocabularyForGroups(contract, DOC_VOCABULARY_KEYS)
+}
+
+/** docs 四个阶段只看自己会写/会审的枚举，避免把整包词表放进每次派发。 */
+export const DOC_CONTRACT_GROUPS = {
+  "req-writer": ["metricUnits", "refreshFrequencies", "timeGrains", "cleaningPhases", "cleaningActions", "cleaningTargetLevels", "qualityRuleTypes"],
+  "data-designer": ["cleaningPhases", "cleaningActions", "cleaningTargetLevels", "qualityRuleTypes"],
+  "req-reviewer": ["metricUnits", "refreshFrequencies", "timeGrains", "cleaningPhases", "cleaningActions", "cleaningTargetLevels", "qualityRuleTypes"],
+  "design-reviewer": ["cleaningPhases", "cleaningActions", "cleaningTargetLevels", "qualityRuleTypes"],
+} as const
+
+export type DocsContractStage = keyof typeof DOC_CONTRACT_GROUPS
+
+export function contractVocabularyForGroups(
+  contract: ServerContract,
+  groups: readonly string[],
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const key of groups) {
+    const values = contract.vocabulary[key]
+    if (Array.isArray(values) && values.length > 0) out[key] = [...new Set(values)]
+  }
+  return out
+}
+
+/**
+ * 计算阶段契约状态。
+ *
+ * unavailable=读取失败或没有任何词表；partial=只拿到部分关键枚举组；
+ * available=该阶段所有关键枚举组均非空。它只描述契约覆盖，不表示输出校验通过。
+ */
+export function contractValidationState(
+  contract: ServerContract,
+  groups: readonly string[],
+  options: { readFailed?: boolean; stage?: string } = {},
+): ContractValidationState {
+  const requiredGroups = [...new Set(groups)]
+  const presentGroups = requiredGroups.filter((key) => (contract.vocabulary[key]?.length ?? 0) > 0)
+  const missingGroups = requiredGroups.filter((key) => !presentGroups.includes(key))
+  const readFailed = options.readFailed === true || contract.warnings.some((warning) => /未能读取|读取失败|unavailable|E_CONTRACT/i.test(warning))
+  const status: ContractValidationStatus =
+    readFailed || presentGroups.length === 0 ? "unavailable" : missingGroups.length > 0 ? "partial" : "available"
+  const stagePrefix = options.stage ? `${options.stage}：` : ""
+  const warnings = [...new Set(contract.warnings.map((warning) => `${stagePrefix}${warning}`))]
+  if (status === "unavailable") {
+    warnings.push(`${stagePrefix}contractValidation=unavailable；服务端契约不可用，未执行契约枚举预检，不得声称契约校验通过；不要编造枚举。`)
+  } else if (status === "partial") {
+    warnings.push(`${stagePrefix}contractValidation=partial；缺少枚举组：${missingGroups.join(", ")}；这些组不能声称已通过契约校验，不要编造枚举。`)
+  }
+  return { status, outputValidation: "not_run", requiredGroups, presentGroups, missingGroups, warnings: [...new Set(warnings)] }
+}
+
+export interface DocsStageContract {
+  stage: DocsContractStage
+  vocabulary: Record<string, string[]>
+  contractValidation: ContractValidationState
+  warnings: string[]
+  prompt: string
+}
+
+/** 首次 child input 使用的稳定、按阶段裁剪结果；不包含版本号。 */
+export function docsStageContract(
+  stage: string,
+  contract: ServerContract,
+  options: { readFailed?: boolean } = {},
+): DocsStageContract {
+  const resolvedStage = (stage in DOC_CONTRACT_GROUPS ? stage : "req-writer") as DocsContractStage
+  const groups = DOC_CONTRACT_GROUPS[resolvedStage]
+  const vocabulary = contractVocabularyForGroups(contract, groups)
+  const validation = contractValidationState(contract, groups, { ...options, stage: resolvedStage })
+  return {
+    stage: resolvedStage,
+    vocabulary,
+    contractValidation: validation,
+    warnings: validation.warnings,
+    prompt: [
+      `## ${resolvedStage} 服务端契约（仅本阶段相关枚举；contractValidation=${validation.status}）`,
+      Object.keys(vocabulary).length > 0 ? JSON.stringify(vocabulary, null, 2) : "（本阶段未获得可用枚举词表）",
+      ...validation.warnings,
+    ].join("\n"),
+  }
 }
 
 /** 用服务端词表校验 finalize 输出；没有定义某组枚举时跳过该项。 */

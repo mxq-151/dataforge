@@ -12,6 +12,9 @@ import fs from "node:fs"
 import path from "node:path"
 import type { GuardConfig } from "./tools/state-guard"
 import { applyDispatch, loadStateRecord } from "./tools/state-guard"
+import { verifyCapturedDocsOutcome } from "../agents/docs-agent/lib/evidence"
+import { DOCS_SUBAGENTS } from "../agents/docs-agent/doc-subagents"
+import { docsGuard as docsGuardForRecovery } from "../agents/docs-agent/state"
 import {
   createDshDispatchAttempt,
   getDshDispatchAttempt,
@@ -23,6 +26,10 @@ import {
 } from "./lib/dsh-run-store"
 
 const locks = new Map<string, Promise<unknown>>()
+
+function getDshAgentConfigForRecovery(target: string): GuardConfig | undefined {
+  return DOCS_SUBAGENTS[target]?.guard
+}
 
 /** 串行化同一父会话的结果应用；锁只覆盖进程内关键区，不跨进程互斥。 */
 export async function withParentDispatchLock<T>(parentSessionId: string, task: () => Promise<T>): Promise<T> {
@@ -271,6 +278,37 @@ export async function reconcileDshDispatches(
         if (!latest || !IN_FLIGHT_STATUSES.has(latest.status)) return
         const facts = loadStateRecord(parentSessionId, config).facts
         const artifactError = verifyCapturedArtifact(latest, outcome!, workspace, facts)
+        if (!artifactError && config === docsGuardForRecovery) {
+          const childConfig = getDshAgentConfigForRecovery(latest.target)
+          if (childConfig) {
+            const childFacts = loadStateRecord(latest.childSessionId, childConfig).facts
+            const evidence = verifyCapturedDocsOutcome({
+              target: latest.target,
+              outcome: outcome!,
+              childFacts,
+              workspace,
+              parentFacts: facts,
+            })
+            if (!evidence.ok) {
+              const code = evidence.code ?? "E_CAPTURED_EVIDENCE_INVALID"
+              const message = evidence.message ?? "子 agent 证据无效"
+              updateDshDispatchAttempt(latest.dispatchId, { status: "apply_conflict", error: { code, message } })
+              saveDshRecoveryBlock({
+                dataforgeSessionId: parentSessionId,
+                dispatchId: latest.dispatchId,
+                target: latest.target,
+                childSessionId: latest.childSessionId,
+                reason: `${code}: ${message}`,
+                updatedAt: new Date().toISOString(),
+              })
+              report.conflicts.push({ dispatchId: latest.dispatchId, code, message })
+              return
+            }
+            if (evidence.reviewEvidence) outcome!.reviewEvidence = evidence.reviewEvidence
+            if (evidence.reqReviewEvidence) outcome!.reqReviewEvidence = evidence.reqReviewEvidence
+            if (evidence.designEvidence) outcome!.designEvidence = evidence.designEvidence
+          }
+        }
         if (artifactError) {
           const [code, ...rest] = artifactError.split(":")
           const message = rest.join(":").trim() || artifactError

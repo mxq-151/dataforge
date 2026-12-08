@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { inferTool, searchResourcesTool } from "../onto-agent/tools"
 import { ontoAgent } from "../onto-agent/onto-agent"
 import { taskAgent } from "../task-agent/task-agent"
 import { TASK_SUBAGENTS } from "../task-agent/task-subagents"
@@ -23,7 +24,46 @@ const context: DdlContext = {
   ],
 }
 
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
 describe("onto/task 迁移到代码工具契约", () => {
+  it("onto 直接透传出口递归脱敏，不泄漏版本字段、错误文本和连接串", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      code: 200,
+      data: {
+        publishVersion: 99,
+        query: "q",
+        hits: [],
+        nested: { token: "secret-value", jdbcUrl: "jdbc:hive2://u:p@h/db" },
+      },
+    }), { status: 200, headers: { "content-type": "application/json" } }))
+    vi.stubGlobal("fetch", fetchMock)
+    const result = await searchResourcesTool.execute(
+      { query: "sales" },
+      { sessionId: "onto-safe", runId: "r", agentId: "onto-agent", state: "load-existing", workspace: "/tmp", backend: undefined, publishVersion: 99 },
+    ) as Record<string, unknown>
+    const text = JSON.stringify(result)
+    expect(text).not.toContain("publishVersion")
+    expect(text).not.toContain("99")
+    expect(text).not.toContain("secret-value")
+    expect(text).not.toContain("u:p")
+  })
+
+  it("onto 缺少钉定时直接返回统一缺失错误，不调用 current", async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal("fetch", fetchMock)
+    const result = await inferTool.execute(
+      { intent: "relation-path", seeds: ["table:orders"] },
+      { sessionId: "onto-missing", runId: "r", agentId: "onto-agent", state: "load-existing", workspace: "/tmp", backend: undefined },
+    ) as Record<string, unknown>
+    expect(result).toMatchObject({ ok: false, code: "E_PUBLISH_VERSION_MISSING" })
+    expect(result.message).toBe("当前 run 尚未钉定可用发布版；请先发布本体，或新建任务并重新固定发布版。")
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
   it("onto-agent 工具直接走确定性 lib，不再依赖旧 opencode tool", async () => {
     const plan = ontoAgent.tools.find((tool) => tool.name === "onto-stage-plan")
     expect(plan).toBeTruthy()

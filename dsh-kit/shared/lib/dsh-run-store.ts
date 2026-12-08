@@ -8,6 +8,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { sanitizeForLlm } from "./backend"
 import {
   DshControlStore,
   type DshSessionBinding,
@@ -218,7 +219,8 @@ export const rebindDshRootSession = (sessionId: string, dshId: string, acpId: st
   dshControlStore().rebindRootSession(sessionId, dshId, acpId, turnId)
 export const updateDshBindingCounters = (id: string, patch: { stepCount?: number; steerCount?: number; publishVersion?: number }) =>
   dshControlStore().updateBindingCounters(id, patch)
-export const saveDshRunOutcome = (outcome: DshRunOutcome): void => dshControlStore().saveOutcome(outcome)
+export const saveDshRunOutcome = (outcome: DshRunOutcome): void =>
+  dshControlStore().saveOutcome(sanitizeForLlm(outcome) as DshRunOutcome)
 export const getDshRunOutcome = (sessionId: string, turnId: string) => dshControlStore().getOutcome(sessionId, turnId)
 export const acquireDshRunLock = (lock: DshRunLock, leaseMs = 60_000) => dshControlStore().acquireRunLock(lock, leaseMs)
 export const getDshRunLock = (sessionId: string) => dshControlStore().getRunLock(sessionId)

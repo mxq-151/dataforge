@@ -20,7 +20,8 @@ import { DataforgeService } from '../../dataforge-service';
 import { MarkdownDocumentService } from '../editor/markdown-document-service';
 import { requirementApi, type RequirementVO } from '../api/requirement';
 import type { FileOpResult } from '../explorer/file-operations';
-import { baseNameOf, isRequirementDocPath, parseRequirementTitle, requirementStatusLabel, requirementTitleError } from './requirement-doc';
+import { baseNameOf, isRequirementDocPath, parseRequirementTitle, requirementTitleError } from './requirement-doc';
+import { buildRequirementSubmission, inspectRequirementOutcome, sha256Hex } from './requirement-proposals';
 
 /** 生成状态轮询间隔 / 次数上限（约 3 分钟；超时后停止跟踪，不打扰用户） */
 const POLL_INTERVAL_MS = 5000;
@@ -100,21 +101,45 @@ export class RequirementProposalService {
     }
 
     const fileName = baseNameOf(path);
-    this.log('INFO', `[requirement] 提交需求提案：${fileName}`);
+    const docName = fileName.replace(/\.md$/i, '');
+    let docHash: string | undefined;
     try {
-      const response = await requirementApi.create({ title: title.trim(), document });
+      docHash = await sha256Hex(document);
+    } catch {
+      // 哈希是可选幂等/漂移检测元数据；环境不支持时省略并明确告警。
+    }
+    const prepared = buildRequirementSubmission({
+      title: title.trim(),
+      document,
+      docName,
+      ...(this.dataforge.selectedProject?.name ? { projectName: this.dataforge.selectedProject.name } : {}),
+      ...(docHash ? { docHash } : {})
+    });
+    if (!prepared.ok) {
+      return { ok: false, error: prepared.message };
+    }
+    this.log('INFO', `[requirement] 提交需求提案：${fileName}`);
+    if (prepared.warnings.length) {
+      this.log('WARN', `[requirement] ${prepared.warnings.join('；')}`);
+    }
+    try {
+      const response = await requirementApi.create(prepared.payload);
       const requirement = response?.data;
       if (!requirement?.id) {
         this.log('ERROR', `[requirement] 提交 ${fileName} 未返回需求 id`);
         return { ok: false, error: '后端未返回需求 id，受理结果不完整' };
       }
-      const status = requirementStatusLabel(requirement.status);
-      this.log('OK', `[requirement] 需求提案已受理 #${requirement.id}「${requirement.title}」· ${status}（${fileName}）`);
+      const notice = inspectRequirementOutcome(requirement, prepared.warnings);
+      const level = notice.rejected.length ? 'WARN' : 'OK';
+      this.log(level, `[requirement] ${notice.message}（${fileName}）`);
+      if (notice.warnings.length) {
+        await this.messages.warn(`需求 #${requirement.id} 已受理，但存在警告：${notice.warnings.join('；')}`);
+      }
       this.watch(requirement);
       return {
         ok: true,
         path,
-        message: `已提交需求提案 #${requirement.id}（${status}），生成结果稍后写入执行日志`
+        message: notice.message
       };
     } catch (error) {
       const message = asMessage(error);
@@ -183,11 +208,32 @@ export class RequirementProposalService {
         await this.messages.error(`需求 #${id} 提案生成失败：${reason}`);
         return;
       }
-      const count = requirement?.artifactApprovals?.length ?? 0;
+      const notice = inspectRequirementOutcome(requirement);
+      const count = notice.approvalIds.length;
       const note = requirement?.generateNote?.trim();
-      const summary = count > 0 ? `已生成 ${count} 个待签核提案` : `未产出提案${note ? `（${note}）` : ''}`;
-      this.log(status === 'applied' ? 'OK' : 'INFO', `[requirement] 需求 #${id}「${title}」${summary} · ${requirementStatusLabel(status)}`);
-      await this.messages.info(`需求 #${id}「${title}」${summary}`);
+      const terminal = ['generated', 'approval-pending', 'rejected', 'published', 'applied', 'closed'].includes(status);
+      const summary = notice.rejected.length
+        ? `通道 ${notice.rejected.join('、')} 被拒绝${count > 0 ? `；另有 ${count} 个审批工件待签核` : ''}`
+        : count > 0
+          ? `已生成 ${count} 个待签核提案（尚未发布）`
+          : status === 'approval-pending'
+            ? '提案等待签核（尚未发布）'
+            : status === 'rejected'
+              ? '提案被拒绝'
+              : status === 'published' || status === 'applied'
+                ? '提案已发布/生效'
+                : `未返回审批 id${note ? `（${note}）` : ''}`;
+      this.log(
+        status === 'applied' || status === 'published' ? 'OK' : notice.rejected.length ? 'WARN' : 'INFO',
+        `[requirement] 需求 #${id}「${title}」${summary} · ${notice.statusLabel}`
+      );
+      if (notice.rejected.length) {
+        this.log('WARN', `[requirement] 需求 #${id} 提案被拒通道：${notice.rejected.join('、')}`);
+      }
+      if (notice.warnings.length) {
+        this.log('WARN', `[requirement] 需求 #${id} warnings：${notice.warnings.join('；')}`);
+      }
+      if (terminal) await this.messages.info(`需求 #${id}「${title}」${summary}`);
     } catch (error) {
       if (state.attempts >= MAX_POLLS) {
         this.stopWatch(id);

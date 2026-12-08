@@ -18,6 +18,10 @@ export interface DocVersionRecord {
   bytes: number
   createdAt: string
   file: string
+  /** checkpoint=自动写入/读取快照；delivered=正式定稿/提交基线。 */
+  kind?: "checkpoint" | "delivered"
+  deliveredAt?: string
+  runId?: string
 }
 
 interface HistoryMeta {
@@ -119,12 +123,22 @@ export function recordDocVersion(input: {
   workspace: string
   docPath: string
   content: string
+  kind?: "checkpoint" | "delivered"
+  runId?: string
 }): DocContentVersion {
   const dir = historyDir(input.workspace, input.docPath)
   const meta = readMeta(dir) ?? { docPath: input.docPath, workspace: path.resolve(input.workspace), versions: [] }
   const hash = hashOf(input.content)
   const latest = meta.versions[meta.versions.length - 1]
+  const kind = input.kind ?? "checkpoint"
+  const deliveredAt = kind === "delivered" ? new Date().toISOString() : undefined
   if (latest && latest.hash === hash) {
+    if (kind === "delivered" && latest.kind !== "delivered") {
+      latest.kind = "delivered"
+      latest.deliveredAt = deliveredAt
+      if (input.runId) latest.runId = input.runId
+      writeMeta(dir, meta)
+    }
     return { ...latest, content: input.content }
   }
   const version = (latest?.version ?? 0) + 1
@@ -134,9 +148,40 @@ export function recordDocVersion(input: {
   writeAtomic(path.join(dir, file), input.content)
   meta.docPath = input.docPath
   meta.workspace = path.resolve(input.workspace)
-  meta.versions.push({ version, hash, bytes: Buffer.byteLength(input.content), createdAt, file })
+  const record: DocVersionRecord = {
+    version,
+    hash,
+    bytes: Buffer.byteLength(input.content),
+    createdAt,
+    file,
+    kind,
+    ...(deliveredAt ? { deliveredAt } : {}),
+    ...(input.runId ? { runId: input.runId } : {}),
+  }
+  meta.versions.push(record)
   writeMeta(dir, meta)
-  return { version, hash, bytes: Buffer.byteLength(input.content), createdAt, content: input.content }
+  return { ...record, content: input.content }
+}
+
+/** 把指定 hash 的已有快照标记为正式交付；找不到时由调用方决定是否记录当前稿。 */
+export function markDocDelivered(input: {
+  workspace: string
+  docPath: string
+  hash: string
+  runId?: string
+}): DocContentVersion | null {
+  const dir = historyDir(input.workspace, input.docPath)
+  const meta = readMeta(dir)
+  if (!meta) return null
+  const normalized = input.hash.replace(/^sha256:/, "")
+  const record = [...meta.versions].reverse().find((item) => item.hash === normalized)
+  if (!record) return null
+  record.kind = "delivered"
+  record.deliveredAt ??= new Date().toISOString()
+  if (input.runId) record.runId = input.runId
+  writeMeta(dir, meta)
+  const content = readVersionContent(dir, record)
+  return content === null ? null : { ...record, content }
 }
 
 /** 没有历史时把当前内容登记为基线；已有历史则不动。 */
@@ -155,11 +200,16 @@ export function ensureDocBaseline(input: {
   return recordDocVersion(input)
 }
 
-/** 找到最近一版与当前 hash 不同的历史版本（用于“相对上一版”对比）。 */
+/**
+ * 找到最近一版与当前 hash 不同的历史版本。
+ * baseline=delivered 只取正式交付基线；旧 meta 无 kind 时不能把中间稿冒充交付，
+ * 因此返回 null。baseline=any 保留给“相对上一稿”的修复 diff 和增量编码。
+ */
 export function latestDistinctVersion(input: {
   workspace: string
   docPath: string
   hash: string
+  baseline?: "any" | "delivered"
 }): DocContentVersion | null {
   const dir = historyDir(input.workspace, input.docPath)
   const meta = readMeta(dir)
@@ -167,6 +217,7 @@ export function latestDistinctVersion(input: {
   for (let index = meta.versions.length - 1; index >= 0; index -= 1) {
     const record = meta.versions[index]
     if (record.hash === input.hash) continue
+    if (input.baseline === "delivered" && record.kind !== "delivered") continue
     const content = readVersionContent(dir, record)
     if (content === null) continue
     return { ...record, content }
@@ -326,15 +377,25 @@ export function summarizeAgainstHistory(input: {
   docPath: string
   content: string
   recordCurrent?: boolean
+  /** delivered=true 时，changes 相对上次正式交付，并把当前稿标记为交付。 */
+  delivered?: boolean
+  runId?: string
 }): { baseVersion: number | null; currentVersion: number | null; changes: DocChangeSummary } {
   const currentHash = hashOf(input.content)
   const previous = latestDistinctVersion({
     workspace: input.workspace,
     docPath: input.docPath,
     hash: currentHash,
+    baseline: input.delivered ? "delivered" : "any",
   })
   const current = input.recordCurrent
-    ? recordDocVersion({ workspace: input.workspace, docPath: input.docPath, content: input.content })
+    ? recordDocVersion({
+        workspace: input.workspace,
+        docPath: input.docPath,
+        content: input.content,
+        kind: input.delivered ? "delivered" : "checkpoint",
+        ...(input.runId ? { runId: input.runId } : {}),
+      })
     : null
   const changes = diffDocuments(previous?.content ?? "", input.content, { docPath: input.docPath })
   changes.baseVersion = previous?.version ?? null

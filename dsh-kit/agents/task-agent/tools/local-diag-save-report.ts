@@ -39,6 +39,7 @@ import {
   type Report,
 } from "../lib/schema"
 import { nowIso, readJson, writeJsonAtomic, writeTextAtomic } from "../../../shared/lib/io"
+import { sha256 } from "../../../shared/lib/util"
 
 /**
  * 「已尝试的取证」不能由模型自述（容易漏报），直接从本轮落盘的证据包还原：
@@ -227,13 +228,15 @@ export default tool({
         taskInstanceId: scope.target?.taskInstanceId,
       })
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      writeTextAtomic(file, renderReport(report))
+      const markdown = renderReport(report)
+      writeTextAtomic(file, markdown)
       writeJsonAtomic(file.replace(/\.md$/, ".json"), report)
 
       return toolOk({
         runId: args.runId,
         reportPath: path.relative(root, file),
         reportJsonPath: path.relative(root, file.replace(/\.md$/, ".json")),
+        reportHash: `sha256:${sha256(markdown)}`,
         level: clamped.level,
         ceiling,
         clamped: clamped.notes.length > 0,

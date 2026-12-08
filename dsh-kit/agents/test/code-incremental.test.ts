@@ -18,6 +18,7 @@ import { recordDocVersion } from "../../shared/lib/doc-history"
 import { sha256 } from "../../shared/lib/util"
 import { jobEnginesOf } from "../code-agent/lib/code-structure"
 import { codeContextManager } from "../code-agent/context"
+import { readDocLedger } from "../code-agent/lib/doc-ledger"
 
 const sessionId = `code-incremental-${Date.now()}`
 
@@ -76,6 +77,19 @@ describe("code-agent 增量指标状态", () => {
     expect(changes.removed).toEqual([])
   })
 
+  it("code-load-doc 不把未交付 checkpoint 当增量基线", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "code-checkpoint-baseline-"))
+    const docPath = "docs/sales/sales_开发需求.md"
+    const current = docOf([metricRow("M001")])
+    fs.mkdirSync(path.join(workspace, "docs/sales"), { recursive: true })
+    fs.writeFileSync(path.join(workspace, docPath), current)
+    recordDocVersion({ workspace, docPath, content: current, kind: "checkpoint" })
+    const result = loadDocTool.execute({ docPath }, ctx(workspace)) as Record<string, unknown>
+    expect(result.incremental).toBe(false)
+    expect(result.metricChanges).toMatchObject({ added: ["M001"], unchanged: [] })
+    fs.rmSync(workspace, { recursive: true, force: true })
+  })
+
   it("code-load-doc 用历史快照计算增量", () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "code-incremental-"))
     const docPath = "docs/sales/sales_开发需求.md"
@@ -83,7 +97,7 @@ describe("code-agent 增量指标状态", () => {
     const current = docOf([metricRow("M001"), metricRow("M002", "COUNT(DISTINCT id)"), metricRow("M004")])
     fs.mkdirSync(path.join(workspace, "docs/sales"), { recursive: true })
     fs.writeFileSync(path.join(workspace, docPath), current)
-    recordDocVersion({ workspace, docPath, content: previous })
+    recordDocVersion({ workspace, docPath, content: previous, kind: "delivered" })
 
     const result = loadDocTool.execute({ docPath }, ctx(workspace)) as Record<string, unknown>
     expect(result.incremental).toBe(true)
@@ -159,6 +173,43 @@ describe("sql-developer 写入后必须自检", () => {
 })
 
 describe("code-agent 增量计划与写入闸门", () => {
+  async function executeIncrementalPlan(
+    metrics: string[],
+    base: ReturnType<typeof ctx>,
+  ): Promise<unknown> {
+    // 这些用例只验证指标增量规则；提供完整第 5～8 章和全部映射以满足新门禁。
+    const content = docOf([metricRow("M001"), metricRow("M002"), metricRow("M004")])
+      .replace("## 6. 数据清洗规则\n内容", [
+        "## 6. 数据清洗规则",
+        "| 规则编码 | 规则名称 | 动作 |",
+        "| --- | --- | --- |",
+        "| C001 | 去重 | dedupe |",
+        "## 7. 数据质检规则",
+        "| 规则编码 | 规则名称 | 规则类型 |",
+        "| --- | --- | --- |",
+        "| Q001 | 非空 | not_null |",
+        "## 8. 数据模型与数仓分层设计",
+        "| 设计编码 | 目标表 | 分层 |",
+        "| --- | --- | --- |",
+        "| D001 | dwd_orders | dwd |",
+      ].join("\n"))
+    const docPath = "docs/sales/plan.md"
+    fs.mkdirSync(path.join(base.workspace, path.dirname(docPath)), { recursive: true })
+    fs.writeFileSync(path.join(base.workspace, docPath), content)
+    const docHash = `sha256:${sha256(content)}`
+    const ready = { ...base, guardFacts: { ...base.guardFacts, docPath, docHash } }
+    const file = "sqls/dwd/dwd_orders.sql"
+    const ledger = readDocLedger(base.workspace, docPath, docHash, {
+      metricChanges: { added: ["M004"], changed: ["M002"], removed: [], unchanged: ["M001"] },
+    })!
+    const requirementCoverage = ledger.requirements
+      .filter((item) => item.type !== "delivery")
+      .map((item) => ({ requirementId: item.id, plannedFiles: [file] }))
+    return planTool.execute({
+      tables: ["dwd_orders"], metrics, steps: ["实现增量指标"], files: [file], requirementCoverage,
+    }, ready)
+  }
+
   it("plan 不允许重写未变更指标", async () => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "code-incremental-"))
     setDocMetricState(sessionId, {
@@ -174,10 +225,7 @@ describe("code-agent 增量计划与写入闸门", () => {
         adjusted: ["M002"],
       },
     })
-    const result = await planTool.execute(
-      { tables: ["dwd_orders"], metrics: ["M001"], steps: ["重写 M001"] },
-      ctx(workspace),
-    )
+    const result = await executeIncrementalPlan(["M001"], ctx(workspace))
     expect(String(result)).toContain("E_INCREMENTAL_METRIC_UNCHANGED")
   })
 
@@ -196,10 +244,7 @@ describe("code-agent 增量计划与写入闸门", () => {
         adjusted: ["M002"],
       },
     })
-    const result = await planTool.execute(
-      { tables: ["dwd_orders"], metrics: ["M002", "M004"], steps: ["实现增量指标"] },
-      ctx(workspace),
-    )
+    const result = await executeIncrementalPlan(["M002", "M004"], ctx(workspace))
     expect(result).toMatchObject({ metrics: ["M002", "M004"] })
   })
 

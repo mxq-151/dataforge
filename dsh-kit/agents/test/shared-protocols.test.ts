@@ -427,10 +427,16 @@ describe("code review 聚合与需求台账", () => {
     const files = [{ path: file, hash: contentHash }]
     const partial = deriveImplementationStatus(ledger, { workspace: root, files, checkPassed: false, currentDocHash: "doc-hash" })
     expect(partial.requirements.find((item) => item.id === "M001")?.status).toBe("partial")
-    const implemented = deriveImplementationStatus(ledger, { workspace: root, files, checkPassed: true, currentDocHash: "doc-hash" })
+    const noAnchor = deriveImplementationStatus(ledger, { workspace: root, files, checkPassed: true, currentDocHash: "doc-hash" })
+    expect(noAnchor.requirements.find((item) => item.id === "M001")?.status).toBe("partial")
+    const implemented = deriveImplementationStatus(ledger, {
+      workspace: root, files, checkPassed: true, currentDocHash: "doc-hash", anchoredIds: new Set(["M001"]),
+    })
     expect(implemented.requirements.find((item) => item.id === "M001")?.status).toBe("implemented")
     fs.appendFileSync(absolute, " -- changed")
-    const stale = deriveImplementationStatus(ledger, { workspace: root, files, checkPassed: true, currentDocHash: "doc-hash" })
+    const stale = deriveImplementationStatus(ledger, {
+      workspace: root, files, checkPassed: true, currentDocHash: "doc-hash", anchoredIds: new Set(["M001"]),
+    })
     expect(stale.requirements.find((item) => item.id === "M001")?.status).toBe("stale")
     const docChanged = deriveImplementationStatus(ledger, { workspace: root, files, checkPassed: true, currentDocHash: "new-doc-hash" })
     expect(docChanged.requirements.every((item) => item.status === "stale")).toBe(true)

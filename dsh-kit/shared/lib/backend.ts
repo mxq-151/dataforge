@@ -14,7 +14,12 @@ import {
   type QueryValue,
   type RequestBackendScope,
 } from "./http"
-import { getPublishCurrent } from "./ontology"
+import {
+  getPublishCurrent,
+  isPublishVersionUnavailableError,
+  publishVersionUnavailableResult,
+  type OntologyResult,
+} from "./ontology"
 
 export { apiHost, authToken, hasApiAccess, httpRequestScope, requestJson, runWithBackendScope } from "./http"
 export type { RequestBackendScope } from "./http"
@@ -47,6 +52,7 @@ export interface BackendContextOptions {
 export class BackendContext {
   readonly projectKey?: string
   private pinned?: number
+  private resolutionFailure?: Exclude<OntologyResult<never>, { status: "ok" }>
   private readonly requestScope?: RequestBackendScope
 
   constructor(options: BackendContextOptions = {}) {
@@ -78,16 +84,47 @@ export class BackendContext {
     this.pinned = version
   }
 
+  lastPublishResolutionFailure(): Exclude<OntologyResult<never>, { status: "ok" }> | undefined {
+    return this.resolutionFailure
+  }
+
   async ensurePublishVersion(): Promise<number | undefined> {
     if (this.pinned !== undefined) return this.pinned
     const resolve = async (): Promise<number | undefined> => {
-      if (!hasApiAccess()) return undefined
+      this.resolutionFailure = undefined
+      if (!hasApiAccess()) {
+        this.resolutionFailure = {
+          status: "unavailable",
+          code: "E_UNAVAILABLE",
+          message: "未注入 DATAFORGE_API_HOST，当前会话无法读取已发布资产",
+          retryable: true,
+        }
+        return undefined
+      }
       const result = await getPublishCurrent()
-      if (result.status !== "ok" || !result.data) return undefined
-      const version = Number(result.data.publishVersion)
-      if (!Number.isFinite(version) || version <= 0) return undefined
-      this.pinned = version
-      return version
+      if (result.status === "ok") {
+        if (!result.data) return undefined
+        const version = Number(result.data.publishVersion)
+        if (Number.isFinite(version) && version > 0) {
+          this.pinned = version
+          return version
+        }
+        this.resolutionFailure = {
+          status: "unavailable",
+          code: "E_PUBLISH_CURRENT_INVALID",
+          message: "当前发布版响应缺少有效版本",
+          retryable: true,
+        }
+        return undefined
+      }
+      // current 的 404 是“尚未发布”，不是某个固定版本失效，也不是传输故障。
+      if (result.status === "not_found") {
+        return undefined
+      }
+      this.resolutionFailure = isPublishVersionUnavailableError(result)
+        ? publishVersionUnavailableResult(result)
+        : result
+      return undefined
     }
     return this.requestScope ? httpRequestScope(this.requestScope, resolve) : resolve()
   }
@@ -99,6 +136,7 @@ export class BackendContext {
 
 const SECRET_KEYS = new Set([
   "publishVersion",
+  "publicVersion",
   "currentPublishVersion",
   "stateRevision",
   "baselineVersion",
@@ -106,15 +144,20 @@ const SECRET_KEYS = new Set([
   "semanticViewVersion",
 ])
 
-const SENSITIVE_KEY = /(?:^|[_-])(?:token|secret|password|passwd|authorization|credential|credentials|api[_-]?key|access[_-]?key|private[_-]?key|connection[_-]?string|jdbc[_-]?url)(?:$|[_-])/i
+const SENSITIVE_KEY = /(?:(?:^|[_-])(?:token|secret|password|passwd|authorization|credential|credentials|api[_-]?key|access[_-]?key|private[_-]?key|connection[_-]?string|jdbc[_-]?url)(?:$|[_-])|(?:token|secret|password|passwd|authorization|credential|credentials|apikey|accesskey|privatekey|connectionstring|jdbcurl)$)/i
 
 function redactSecretsInText(input: string): string {
   return input
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, "sk-***")
     .replace(/Bearer\s+[A-Za-z0-9._-]{8,}/gi, "Bearer ***")
-    .replace(/(https?:\/\/)[^/\s:@]+:[^/\s@]+@/gi, "$1***:***@")
-    .replace(/\b(?:jdbc|mongodb(?:\+srv)?|mysql|postgres(?:ql)?|redis|amqp):\/\/[^\s"'\\]+/gi, "[connection-redacted]")
-    .replace(/\b((?:password|passwd|secret|token|api[_-]?key|access[_-]?key)\s*[=:]\s*)([^\s,;"'}]+)/gi, "$1***")
+    .replace(/\b([a-z][a-z0-9+.-]*(?::[a-z0-9+.-]+)?:\/\/)[^/\s@]+@/gi, "$1***@")
+    .replace(/\b(?:jdbc:(?:[a-z0-9]+:)?\/\/|mongodb(?:\+srv)?:\/\/|mysql:\/\/|postgres(?:ql)?:\/\/|redis:\/\/|amqp:\/\/)[^\s"'\\]+/gi, "[connection-redacted]")
+    .replace(/\b((?:access[_-]?token|refresh[_-]?token|password|passwd|secret|token|api[_-]?key|access[_-]?key)\s*[=:]\s*)([^\s,;"'}]+)/gi, "$1***")
+    .replace(/(\/publish\/versions\/)\d+/gi, "$1[redacted]")
+    .replace(/\bpublish-\d+\b/gi, "publish-[redacted]")
+    .replace(/\b(?:publishVersion|publicVersion|currentPublishVersion|stateRevision|baselineVersion|instanceVersion)\s*[=:：]\s*v?\d+(?:\.\d+)*/gi, "[internal-version-redacted]")
+    .replace(/\bpublish(?:\s+version)?\s*#?\s*v?\d+(?:\.\d+)*\b/gi, "[internal-version-redacted]")
+    .replace(/((?:发布版|发布版本|固定发布版本|当前发布版)(?:号)?\s*[:：#=]?\s*)v?\d+(?:\.\d+)*/g, "$1[redacted]")
 }
 
 /** 递归移除版本号与凭据；字符串里的 token/连接串样式也做替换。 */

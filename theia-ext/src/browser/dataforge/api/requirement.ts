@@ -14,6 +14,7 @@
 
 import { envelopeRequest } from './envelope';
 import type { ApiResult } from './envelope';
+import { prepareRequirementCreatePayload, type RequirementProposals } from '../requirement/requirement-proposals';
 
 const API_BASE = '/api/ontology/v2';
 
@@ -27,6 +28,14 @@ export interface RequirementVO {
   attachments?: string[] | null;
   status: RequirementStatus | string;
   acceptanceCriteria?: unknown;
+  /** 直推通道回执；approvalIds 存在只代表待审批，不代表已发布。 */
+  directOutcome?: {
+    written?: string[];
+    rejected?: string[];
+    approvalIds?: number[];
+    warnings?: unknown[];
+    findings?: Array<{ channel?: string; code?: string; message?: string; severity?: string } | string>;
+  } | null;
   /** 生成出的 proposal approval id 列表（指标 / 清洗 / 质检三类，待签核） */
   artifactApprovals?: number[] | null;
   /** 生成过程备注（例如 LLM 关闭时跳过提案的原因） */
@@ -44,14 +53,41 @@ export interface RequirementCreatePayload {
   attachments?: string[];
   /** 验收标准（结构化 JSON，随需求存，不进本体） */
   acceptanceCriteria?: unknown;
+  /** 文档解析出的 metric / cleaning / governance 三通道提案。 */
+  proposals?: RequirementProposals;
+  source?: string;
+  projectName?: string;
+  docName?: string;
+  docVersion?: string;
+  docHash?: string;
+  specHash?: string;
+  /** 仅用于本地构造与结果提示，不会序列化到请求体。 */
+  onWarnings?: (warnings: string[]) => void;
+}
+
+export class RequirementDocumentInvalidError extends Error {
+  readonly code = 'E_REQUIREMENT_DOC_INVALID';
+  readonly errors: string[];
+
+  constructor(errors: string[]) {
+    super(errors.join('；'));
+    this.name = 'RequirementDocumentInvalidError';
+    this.errors = errors;
+  }
 }
 
 export const requirementApi = {
-  /** 创建需求：受理后立即触发异步生成（指标定义 / 清洗规则 / 质检规则 → approval 待签核）。 */
+  /** 创建需求：受理后触发异步生成；有固定章节的需求文档同时携带确定性 proposals。 */
   async create(payload: RequirementCreatePayload): Promise<ApiResult<RequirementVO>> {
+    const { onWarnings, ...wirePayload } = payload;
+    const prepared = prepareRequirementCreatePayload(wirePayload);
+    if (!prepared.ok) {
+      throw new RequirementDocumentInvalidError(prepared.errors);
+    }
+    onWarnings?.(prepared.warnings);
     return envelopeRequest<RequirementVO>(`${API_BASE}/requirements`, {
       method: 'POST',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(prepared.payload)
     });
   },
 

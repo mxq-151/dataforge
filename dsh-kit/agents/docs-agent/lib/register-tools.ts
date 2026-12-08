@@ -1,21 +1,25 @@
 // @ts-nocheck
 /** 把 docs 角色注册为 DSH 原生工具，并复用 guardTool 的状态硬闸门。 */
 import { guardTool, allowedToolNames, loadStateRecord, markFinalized, assertStageReady } from "../../../shared/tools/state-guard"
-import { BackendContext } from "../../../shared/lib/backend"
-import { httpRequestScope } from "../../../shared/lib/http"
+import { BackendContext, sanitizeForLlm } from "../../../shared/lib/backend"
+import { httpRequestScope, toolError } from "../../../shared/lib/http"
+import { withPublishVersionPin } from "../../../shared/lib/ontology"
 import { CODED_AGENT_IDS, getDshAgentSpec } from "../../../shared/dsh-agent-spec"
 import { zodToDshJsonSchema, parseWithZod } from "./schema"
-import { bindingForAgent, loadBackendContext, cachedPublishVersion } from "./runtime-context"
+import { bindingForAgent, loadBackendContext, ensurePinnedPublishVersion, publishPinError } from "./runtime-context"
 import { validateFinalize } from "./finalize"
 import { postDshEvent } from "./bridge-client"
 import { canonicalToolValue, outputOf } from "./tool-output"
 
 const ROLE_IDS = CODED_AGENT_IDS
-function resultText(result) {
-  if (typeof result === "string") return result
-  return JSON.stringify(result)
-}
-
+const PUBLISH_ASSET_READ_TOOLS = new Set([
+  "docs-discover-context",
+  "docs-ontology-relations",
+  "docs-ontology-infer",
+  "code-context",
+  "onto-search-resources",
+  "onto-infer",
+])
 /** 执行轨迹只需要标题摘要；避免把整篇文档/代码正文重复经事件桥发送。 */
 function eventToolInput(input) {
   try {
@@ -64,6 +68,30 @@ export function registerDocsTools(ctx, options) {
         const facts = loadStateRecord(sessionId, spec.guard).facts
 
         if (tool.dispatch === true) {
+          // docs root 的首个动作通常就是 dispatch：先完成 current 初始化并持久化，
+          // 否则新建 child 会继承不到版本。桥上下文不可用时不改变 dispatch 原有行为。
+          try {
+            const backendContext = await loadBackendContext(binding, binding.turnId)
+            await httpRequestScope(
+              {
+                apiHost: backendContext.apiHost,
+                authToken: backendContext.authToken,
+                userKey: backendContext.identity?.userKey,
+                hostKey: backendContext.identity?.hostKey ?? backendContext.apiHost,
+                projectRoot: binding.workspace,
+              },
+              async () => {
+                const backend = new BackendContext({
+                  apiHost: backendContext.apiHost,
+                  authToken: backendContext.authToken,
+                  writeProcessEnv: false,
+                })
+                await ensurePinnedPublishVersion(binding, backend)
+              },
+            )
+          } catch {
+            // 真正的资产工具会返回统一错误；dispatch 自身仍按原状态机执行。
+          }
           return canonicalToolValue(await options.dispatch(args, exec, binding, spec))
         }
 
@@ -71,7 +99,6 @@ export function registerDocsTools(ctx, options) {
         const apiHost = backendContext.apiHost
         const authToken = backendContext.authToken
         const rootSessionId = binding.parentDataforgeSessionId ?? binding.dataforgeSessionId
-        let publishVersion = cachedPublishVersion(rootSessionId) ?? binding.publishVersion
 
         return httpRequestScope(
           {
@@ -82,11 +109,19 @@ export function registerDocsTools(ctx, options) {
             projectRoot: binding.workspace,
           },
           async () => {
-            const backend = new BackendContext({ apiHost, authToken, publishVersion, writeProcessEnv: false })
-            if (publishVersion === undefined && apiHost) {
-              publishVersion = await backend.ensurePublishVersion()
-              if (publishVersion !== undefined) cachedPublishVersion(rootSessionId, publishVersion)
+            const backend = new BackendContext({ apiHost, authToken, writeProcessEnv: false })
+            const pinned = await ensurePinnedPublishVersion(binding, backend)
+            const publishVersion = typeof pinned === "number" && pinned > 0 ? pinned : undefined
+            const resolutionError = pinned === undefined ? publishPinError(binding, pinned) : undefined
+            if ((pinned === undefined || pinned === 0) && PUBLISH_ASSET_READ_TOOLS.has(tool.name)) {
+              return canonicalToolValue({
+                ok: false,
+                ...(pinned === 0
+                  ? { code: "E_PUBLISH_VERSION_MISSING", message: "当前 run 尚未钉定可用发布版；请先发布本体，或新建任务并重新固定发布版。" }
+                  : resolutionError),
+              })
             }
+            return withPublishVersionPin({ version: publishVersion, resolutionError }, async () => {
             const context = {
               sessionID: sessionId,
               messageID: String(exec.callId ?? ""),
@@ -153,21 +188,33 @@ export function registerDocsTools(ctx, options) {
                   output = { ...(parsed ?? {}) }
                 }
                 markFinalized(sessionId, spec.guard)
-                await options.onRootFinalized?.(binding, output)
+                const safeOutput = sanitizeForLlm(output)
+                await options.onRootFinalized?.(binding, safeOutput)
                 exec.concludeTurn?.()
-                return canonicalToolValue({ ok: true, ...output })
+                return canonicalToolValue({
+                  ok: true,
+                  ...(safeOutput && typeof safeOutput === "object" && !Array.isArray(safeOutput)
+                    ? safeOutput
+                    : { data: safeOutput }),
+                })
               }
               const result = await validateFinalize({
                 spec, sessionId, workspace: binding.workspace, input: args, publishVersion,
               })
               if (!result.ok) return canonicalToolValue(result)
-              await options.onRootFinalized?.(binding, result.output)
+              const safeOutput = sanitizeForLlm(result.output)
+              await options.onRootFinalized?.(binding, safeOutput)
               exec.concludeTurn?.()
-              return canonicalToolValue({ ok: true, ...result.output })
+              return canonicalToolValue({
+                ok: true,
+                ...(safeOutput && typeof safeOutput === "object" && !Array.isArray(safeOutput)
+                  ? safeOutput
+                  : { data: safeOutput }),
+              })
             }
 
             const envelope = options.envelopeOf(binding)
-            await postDshEvent(envelope.bridgeUrl, {
+            await postDshEvent(envelope.bridgeUrl, sanitizeForLlm({
               type: "tool.started",
               dataforgeSessionId: rootSessionId,
               callId: String(exec.callId),
@@ -177,14 +224,20 @@ export function registerDocsTools(ctx, options) {
               childSessionId: binding.dataforgeSessionId,
               parentSessionId: binding.parentDataforgeSessionId,
               input: eventToolInput(args),
-            })
-            const result = await guarded.execute(args, context)
+            }))
+            let result
+            try {
+              result = await guarded.execute(args, context)
+            } catch (error) {
+              result = toolError(error)
+            }
             let parsed
             try { parsed = typeof result === "string" ? JSON.parse(result) : result } catch { parsed = null }
             if (parsed?.ok !== false && /write|submit|merge|finalize/i.test(tool.name)) {
               options.markActivity?.(binding, { writeOccurred: true })
             }
-            await postDshEvent(envelope.bridgeUrl, {
+            const safeResult = canonicalToolValue(result)
+            await postDshEvent(envelope.bridgeUrl, sanitizeForLlm({
               type: parsed?.ok === false ? "tool.failed" : "tool.succeeded",
               dataforgeSessionId: rootSessionId,
               callId: String(exec.callId),
@@ -193,13 +246,22 @@ export function registerDocsTools(ctx, options) {
               dispatchId: binding.dispatchId,
               childSessionId: binding.dataforgeSessionId,
               parentSessionId: binding.parentDataforgeSessionId,
-              output: resultText(result).slice(0, 8000),
+              output: JSON.stringify(safeResult).slice(0, 8000),
               error: parsed?.ok === false ? parsed.message : undefined,
-            })
+            }))
             return canonicalToolValue(result)
+            })
           },
         )
       },
+    }
+    const execute = definition.execute
+    definition.execute = async (rawArgs, exec) => {
+      try {
+        return await execute(rawArgs, exec)
+      } catch (error) {
+        return canonicalToolValue(toolError(error))
+      }
     }
     ctx.tools.register(definition, {
       when: ({ agent }) => {

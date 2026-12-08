@@ -59,7 +59,10 @@ export const docsFinalize: LegacyToolDefinition = {
       .describe("数仓设计产出的 DDL 清单（ddls/<engine>/ 脚本，由 data-designer 通过 ddl-write 写入）"),
     designValidated: z.boolean().optional().describe("data-designer 的服务端设计校验是否通过"),
     designModelHash: z.string().optional().describe("docs-design-validate 返回的 modelHash"),
-    changes: z.unknown().optional().describe("系统自动生成的相对上一历史版本变更摘要；无需模型填写"),
+    validated: z.boolean().optional().describe("系统生成的机械校验状态；模型无需填写"),
+    designEvidence: z.unknown().optional().describe("系统绑定的模型路径/hash/校验证据；模型无需填写"),
+    reviewEvidence: z.unknown().optional().describe("系统绑定的审查证据；模型无需填写"),
+    changes: z.unknown().optional().describe("系统自动生成的相对上次正式交付的变更摘要；无需模型填写"),
     warnings: z.array(z.string()).default([]),
     // 以下数组用于服务端词表校验（单位/刷新/粒度/清洗动作/质检类型），
     // 枚举不在客户端硬编码，由 DSH finalize 用 schema-releases/latest 校验。
@@ -106,8 +109,8 @@ export const agentPrompt = [
   "4. design-review：docs-dispatch({ agentId:'design-reviewer', instruction })。",
   "   passed=true → finalize；passed=false → 回 designing 修复；第二次仍失败 → blocked。",
   "5. finalize：先读取「已记录事实」中的 artifactPath/docHash/domain/规则摘要，必要时用 docs-validate 复核，",
-  "   然后调用 docs-finalize 提交最终结果（必须带 designValidated=true 与 designModelHash）。可选调用 docs-submit 提交 G4 需求。",
-  "   finalize 输出会自动附带 changes（相对上一历史版本的章节/标识/行级差异），不要自行编造变更摘要。",
+  "   然后调用 docs-finalize 提交最终结果（必须带 designValidated=true 与 designModelHash）。finalize 阶段不开放 docs-submit；定稿后由用户或宿主显式提交。",
+  "   finalize 输出会自动附带 changes（相对上次正式交付的章节/标识/行级差异），不要自行编造变更摘要。",
   "",
   "# 派发要求",
   "- instruction 必须写清当前文档路径、上一轮 issues（如有）、本轮要完成的范围；不要只写一句“继续”。",
@@ -159,7 +162,9 @@ const outputSchema = z.object({
   metricCount: z.number().int().min(0),
   cleaningRuleCount: z.number().int().min(1),
   qaRuleCount: z.number().int().min(0),
-  validated: z.literal(true),
+  validated: z.boolean().optional().describe("系统在 finalize 重算文档与证据后生成；模型无需提交"),
+  designEvidence: z.unknown().optional(),
+  reviewEvidence: z.unknown().optional(),
   changes: z.unknown().optional(),
   warnings: z.array(z.string()).default([]),
 })

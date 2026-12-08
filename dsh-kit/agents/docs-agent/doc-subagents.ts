@@ -10,6 +10,7 @@
  */
 import { z } from "zod"
 import { defineSubAgent, type SubAgentSpec } from "../../shared/subagent"
+import { buildDesignEvidence, buildReviewEvidence, issueErrors } from "./lib/evidence"
 
 const reviewArgs = {
   passed: z.boolean().describe("审查是否通过；存在 error 级问题时必须为 false"),
@@ -84,15 +85,58 @@ const DESIGN_REVIEWER_TRACE_LINE =
     ? "并核对每个指标是否能追溯到第 3 章的「关系度量分析」条目；无法追溯时判 warning 或 error。"
     : ""
 
-/** 审查结论自洽：passed=true 时不允许同时存在 error 级问题。 */
-function reviewFinalizeGuard(input: unknown): string[] {
-  const record = (input ?? {}) as { passed?: unknown; issues?: unknown }
+/**
+ * 审查结论自洽与证据绑定：
+ * 1. passed=true 时不允许同时存在 error 级问题；
+ * 2. passed=true 时必须回传本次审查的 docHash，且与子 agent 本轮事实一致——
+ *    lastReadDocHash（docs-read 观察）与 validatedDocHash（docs-validate 观察）
+ *    存在时必须与之一致，且 docs-validate 必须 ok=true。防止「没读/没校验当前稿
+ *    就 passed」或「审查的是旧稿、通过的是新稿」。
+ * passed=false 的修复回退不要求证据（允许直接给 issues）。
+ */
+function reviewFinalizeGuard(input: unknown, facts: Record<string, unknown>): string[] {
+  const record = (input ?? {}) as { passed?: unknown; issues?: unknown; docHash?: unknown }
   if (record.passed !== true) return []
+  const problems: string[] = []
   const issues = Array.isArray(record.issues) ? record.issues : []
   const errors = issues.filter(
     (item) => item && typeof item === "object" && (item as { severity?: unknown }).severity === "error",
   )
-  return errors.length > 0 ? ["passed:true-with-error-issues"] : []
+  if (errors.length > 0) return ["passed:true-with-error-issues"]
+  if (typeof record.docHash !== "string" || !record.docHash) {
+    return ["docHash:missing（审查结论必须回传本次审查的文档 sha256）"]
+  }
+  if (typeof facts.lastReadDocHash === "string" && facts.lastReadDocHash && facts.lastReadDocHash !== record.docHash) {
+    problems.push("docHash:stale-read（docs-read 到的文档与结论 docHash 不一致，请重新读取最新稿）")
+  }
+  if (facts.validateOk === false) {
+    problems.push("docs-validate:not-passed（本轮 docs-validate 未通过，不能 passed=true）")
+  }
+  if (typeof facts.validatedDocHash === "string" && facts.validatedDocHash &&
+      facts.validatedDocHash.replace(/^sha256:/, "") !== String(record.docHash).replace(/^sha256:/, "")) {
+    problems.push("docHash:validate-mismatch（docs-validate 校验的文档与结论 docHash 不一致）")
+  }
+  if (facts.inferenceOk !== true) {
+    problems.push("ontology-infer:missing-or-failed（passed=true 前必须成功执行血缘/关系推理）")
+  }
+  if (Number(facts.inferenceCount ?? 0) <= 0) {
+    problems.push("ontology-infer:no-inferences（推理没有返回可用结论，不能宣称已核验）")
+  }
+  return problems
+}
+
+/** 审查子 agent 的机械校验观察：只信工具结果，不信模型自述。 */
+const REVIEWER_OBSERVE = {
+  "docs-validate": (result: Record<string, unknown>) => ({
+    validateOk: result.ok === true,
+    validatedDocHash: typeof result.docHash === "string" ? result.docHash : "",
+    validateErrorCount: issueErrors(result.issues).length,
+  }),
+  "docs-ontology-infer": (result: Record<string, unknown>) => ({
+    inferenceOk: result.ok !== false && result.error === undefined,
+    inferenceTool: "docs-ontology-infer",
+    inferenceCount: Array.isArray(result.inferences) ? result.inferences.length : 0,
+  }),
 }
 
 export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
@@ -114,6 +158,9 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
         ...REQ_WRITER_MINING_LINES,
         "血缘核验只针对新指标依赖的已发布基础指标/源表字段：metric-lineage 的 seeds 用 metric:/table:/字段 assetId，relation-path/impact-analysis 才用 bentity: 实体 id；禁止把新指标编码当 seeds。",
         "每个新指标必须写清：依赖的已发布基础指标或源字段、过滤/聚合差异、计算公式；派生指标（客单价/环比/占比）同样允许未注册，但公式必须基于已核验的基础指标。",
+        "单一事实源：待确认问题只在第 1 章建唯一索引（Q 编号），其他章节用编号引用；指标公式/过滤条件以第 5 章为准，清洗规则以第 6 章为准，质检规则以第 7 章为准，其他章节只写引用与落点，不得复制后另行修改。",
+        "交付正文只承载业务决策、口径、规则、映射与验收：不得写入工具调用过程、检索是否截断（truncated）、publishVersion 等运行信息；这些属于运行事实，写入即被校验拦截。",
+        "影响指标可计算性的未决字段，必须在用到它的指标里标注「默认假设（待确认 Q 编号）」，不得一处写「字段未返回」另一处又当已确认字段使用。",
       ].join("\n"),
       toolNames: [
         "docs-discover-context",
@@ -141,11 +188,14 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
         "docs-read 一次会返回全文（超长时返回 nextOffset，续读传 offset）；同一次审查不要用相同参数重复读取。",
         "docs-read 返回 history.changes 时，用它聚焦本轮变更章节；但仍须核对全文关键口径，不能只看 diff。",
         "调用 docs-validate 获取机械校验结果（9 章、指标 13 项、清洗/质检字段），并结合文档内容检查：",
+        "docs-validate 返回的 vocabulary 是服务端词表：检查第 6/7 章动作/阶段/质检类型是否越界，越界按 error 处理。",
+        "交付正文若包含工具调用过程、truncated、publishVersion 等运行信息：publishVersion 按 error 处理，其余按 warning。",
         "审查指标编码：不得使用 NEW_/TMP_/TEMP_/TEST_ 等临时前缀；增量更新时不得改变文档已有指标编码，也不得仅因编码未注册判失败。",
         "1) 指标口径是否可计算、来源表字段是否真实存在；",
         "2) 清洗规则是否覆盖主要质量风险，动作与目标层级是否合理；",
         "3) 章节之间是否矛盾（粒度、时间口径、过滤条件）。",
         "passed 仅在没有 error 级问题时为 true；每个问题给出 code/severity/path/message/repair。",
+        "finalize 必须回传 docHash=本次审查文档的 sha256（与 docs-read/docs-validate 返回一致）；缺失或不一致会被拒绝。",
         "对指标血缘或关系路径有疑问时，用 docs-ontology-infer 核对（metric-lineage 用 metric:/table:/字段 assetId；关系路径用 bentity:），不要凭印象判断。",
         "新指标编码允许未注册；不要仅因编码未注册就判失败，但必须核对它依赖的基础指标/来源字段是否有已发布血缘，或公式是否可计算。",
         REQ_REVIEWER_MINING_LINE,
@@ -155,6 +205,7 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
       finalizeDescription: "提交需求文档审查结论（passed + issues + 规则摘要）",
       finalizeArgs: reviewArgs,
       finalizeGuard: reviewFinalizeGuard,
+      observe: REVIEWER_OBSERVE,
     }),
     defineSubAgent({
       id: "data-designer",
@@ -180,6 +231,7 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
         "同时用 ddl-write 产出建表 DDL 到 ddls/<engine>/（engine 按文档声明的存储引擎，如 hive/doris，小写标识）：",
         "DDL 文件必须带代码头四字段（@datasource/@engine/@upstream/@params，SQL 用 -- 注释），缺一会被 ddl-write 拒绝；",
         "如：-- @datasource: sales.orders / -- @engine: spark / -- @upstream: sqls/ods/ods_orders.sql / -- @params: dt=业务日期。",
+        "第 8 章对指标/规则/阈值的落点只写「引用 + 落位」（指标编码、规则编码、阈值出处），不得复制第 5/6/7 章的完整口径或表达式另行修改；运行过程信息（工具调用、truncated、publishVersion）不得写入任何章节。",
         "文档第 8 章、设计校验与 DDL 都完成后立即调用 data-designer-finalize：",
         "必须带 designValidated=true 与 docs-design-validate 返回的 designModelHash；docHash 取最后一次 docs-write 的返回值。",
         "不要为确认而重复读取全文或整篇重写；确需复核只调用一次 docs-validate。",
@@ -211,7 +263,16 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
         "docs-design-validate": (result) => ({
           designCheckPassed: result.passed === true && result.ok !== false,
           designCheckHash: typeof result.modelHash === "string" ? result.modelHash : "",
+          designModelPath: typeof result.modelPath === "string" ? result.modelPath : "",
+          designValidationId: typeof result.validationId === "string" ? result.validationId : "",
           designCheckIssues: Array.isArray(result.issues) ? result.issues.slice(0, 20) : [],
+          modelSpecValidation: {
+            ...((result.modelSpecValidation as Record<string, unknown> | undefined) ?? { available: false, passed: false }),
+            modelHash: result.modelHash,
+            validationId: result.validationId,
+          },
+          referencedAssetValidation: result.referencedAssetValidation ?? result.serverValidation ?? null,
+          localValidation: result.localValidation ?? { passed: false },
         }),
         "docs-ontology-infer": (result) => ({
           lastInference: {
@@ -230,12 +291,18 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
         "docs-write": (_result, input) => {
           const section = (input as { section?: unknown })?.section
           return section === undefined || Number(section) === 8
-            ? ["designCheckPassed", "designCheckHash", "designCheckIssues"]
+            ? ["designCheckPassed", "designCheckHash", "designCheckIssues", "designModelPath"]
             : []
         },
       },
-      finalizeGuard: (_input, facts) =>
-        facts.designCheckPassed === true ? [] : ["designCheckPassed:missing"],
+      // 设计证据绑定：校验必须通过，且提交的 designModelHash 必须与 docs-design-validate
+      // 实际校验并落盘的模型哈希一致（防止校验 A 模型、提交 B 模型）。
+      finalizeGuard: (input, facts) => {
+        const record = (input ?? {}) as Record<string, unknown>
+        const { problems } = buildDesignEvidence({ outcome: record, facts })
+        if (record.designValidated !== true) problems.push("designValidated:not-true")
+        return [...new Set(problems)]
+      },
     }),
     defineSubAgent({
       id: "design-reviewer",
@@ -249,11 +316,12 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
         "检查第 8 章与需求章节的一致性：指标是否都有落位、来源字段是否可追溯、粒度/分区是否支持统计口径、",
         "清洗与质检规则是否落到对应表/阶段、是否存在环路或未声明依赖。",
         "可调用 docs-validate 复核文档结构，但你的核心结论是设计问题。",
-        "必须用 docs-ontology-infer 核验指标血缘/影响面：metric-lineage 用 metric:/table:/字段 assetId，relation-path/impact-analysis 才用 bentity:；禁止用新指标编码当 seeds，把推理结论与设计宣称的关系对照。",
+        "必须成功调用 docs-ontology-infer 核验指标血缘/影响面并返回至少一条推理结论：metric-lineage 用 metric:/table:/字段 assetId，relation-path/impact-analysis 才用 bentity:；禁止用新指标编码当 seeds，把推理结论与设计宣称的关系对照。",
+        "审查 passed=true 前还必须成功调用 docs-validate 当前稿，确保机械校验 ok；未调用、校验失败或 hash 不一致时只能 passed=false。",
         "需求文档允许定义未注册的新指标编码，不得仅因编码未注册判失败；要判的是它依赖的基础指标/来源字段血缘是否可核验、过滤聚合差异是否写清、公式是否可计算。",
         "核对第 5 章每个指标（含派生指标）在第 8 章都有落位：源表、计算表/窗口、粒度与分区；缺失时给出 warning 或 error。",
         ...(DESIGN_REVIEWER_TRACE_LINE ? [DESIGN_REVIEWER_TRACE_LINE] : []),
-        "输入中的 designValidated/designModelHash 是 data-designer 的服务端校验结果；若缺失或为 false，直接判 passed=false。",
+        "输入中的 designValidated/designModelHash 是 data-designer 的校验结果；必须确认 modelSpecValidation.available=true 且 passed=true，引用资产结果仅为辅助证据。若缺失或为 false，直接判 passed=false。",
         "passed 仅在没有 error 级问题时为 true；问题必须给出可执行 repair。",
         "最后调用 design-reviewer-finalize 提交 passed/summary/issues。",
       ].join("\n"),
@@ -261,6 +329,7 @@ export const DOCS_SUBAGENTS: Record<string, SubAgentSpec> = Object.fromEntries(
       finalizeDescription: "提交数据设计审查结论（passed + issues）",
       finalizeArgs: reviewArgs,
       finalizeGuard: reviewFinalizeGuard,
+      observe: REVIEWER_OBSERVE,
     }),
   ].map((item) => [item.id, item]),
 )

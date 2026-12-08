@@ -32,6 +32,8 @@ import {
   resetDocMetricsForTest,
   setDocMetrics,
 } from "../code-agent/lib/doc-metrics"
+import { readDocLedger } from "../code-agent/lib/doc-ledger"
+import { sha256 } from "../../shared/lib/util"
 
 const sessionId = `code-validate-${Date.now()}`
 
@@ -44,13 +46,54 @@ afterEach(() => {
 function ctx(input?: unknown, guardFacts: Record<string, unknown> = { docHash: "sha256:test-doc", processingMode: "spark-sql" }) {
   const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "code-validate-"))
   // 真实链路中 code-plan 只在 code-load-doc 之后（planning 阶段）执行；
-  // 直达工具的夹具必须显式提供已读取的 docHash，否则应被 E_STATE_FACTS 拒绝。
+  // 直达工具的夹具由 executePlan 补齐可读台账和真实 docHash。
   return { sessionId, runId: sessionId, agentId: "code-agent" as const, state: "plan", workspace, backend: undefined, input, guardFacts }
+}
+
+const PLAN_LEDGER_DOC = [
+  "## 5. 指标定义",
+  "| 指标编码 | 指标名称 | 计算口径 |",
+  "| --- | --- | --- |",
+  "| M001 | 销售额 | SUM(amount) |",
+  "## 6. 数据清洗规则",
+  "| 规则编码 | 规则名称 | 动作 |",
+  "| --- | --- | --- |",
+  "| C001 | 去重 | dedupe |",
+  "## 7. 数据质检规则",
+  "| 规则编码 | 规则名称 | 规则类型 |",
+  "| --- | --- | --- |",
+  "| Q001 | 非空 | not_null |",
+  "## 8. 数据模型与数仓分层设计",
+  "| 设计编码 | 目标表 | 分层 |",
+  "| --- | --- | --- |",
+  "| D001 | dwd_orders | dwd |",
+].join("\n")
+
+/** 旧的直达 plan 单测只关注白名单/指标等局部规则；补齐生产必需的台账映射。 */
+async function executePlan(
+  args: Parameters<typeof planTool.execute>[0],
+  base: ReturnType<typeof ctx>,
+): Promise<unknown> {
+  const docPath = "docs/test/plan-ledger.md"
+  fs.mkdirSync(path.join(base.workspace, path.dirname(docPath)), { recursive: true })
+  fs.writeFileSync(path.join(base.workspace, docPath), PLAN_LEDGER_DOC)
+  const docHash = `sha256:${sha256(PLAN_LEDGER_DOC)}`
+  const ready = {
+    ...base,
+    input: { ...(base.input as Record<string, unknown> | undefined), docPath },
+    guardFacts: { ...base.guardFacts, docPath, docHash },
+  }
+  const files = args.files ?? ["sqls/dwd/plan.sql"]
+  const ledger = readDocLedger(base.workspace, docPath, docHash)!
+  const requirementCoverage = ledger.requirements
+    .filter((item) => item.type !== "delivery")
+    .map((item) => ({ requirementId: item.id, plannedFiles: [files[0]] }))
+  return planTool.execute({ ...args, files, requirementCoverage }, ready)
 }
 
 describe("code-plan 表白名单校验", () => {
   it("expectedTables 已交接：越界表直接失败（E_TABLE_NOT_DECLARED）", async () => {
-    const result = await planTool.execute(
+    const result = await executePlan(
       { tables: ["dwd_orders", "ods_magic"], metrics: [], steps: ["建表"] },
       ctx({ expectedTables: ["dwd_orders"] }),
     )
@@ -62,7 +105,7 @@ describe("code-plan 表白名单校验", () => {
   })
 
   it("expectedTables 已交接且表都在白名单内：通过（资产清单读取失败的警告不影响结果）", async () => {
-    const result = await planTool.execute(
+    const result = await executePlan(
       { tables: ["dwd_orders"], metrics: ["M001"], steps: ["建表"] },
       ctx({ expectedTables: ["dwd_orders"] }),
     )
@@ -72,7 +115,7 @@ describe("code-plan 表白名单校验", () => {
   })
 
   it("未交接 expectedTables：越界表降级为 warning，不阻断", async () => {
-    const result = await planTool.execute(
+    const result = await executePlan(
       { tables: ["dwd_orders", "ods_magic"], metrics: [], steps: ["建表"], designTables: ["dwd_orders"] },
       ctx(),
     )
@@ -83,9 +126,9 @@ describe("code-plan 表白名单校验", () => {
   })
 
   it("白名单不可用（无资产清单且未交接）：跳过校验并说明", async () => {
-    const result = await planTool.execute({ tables: ["any_table"], metrics: [], steps: ["建表"] }, ctx())
+    const result = await executePlan({ tables: ["any_table"], metrics: [], steps: ["建表"] }, ctx())
     expect(result).toMatchObject({ tables: ["any_table"] })
-    expect((result as { warnings: string[] }).warnings.join("\n")).toContain("表白名单不可用")
+    expect((result as { warnings: string[] }).warnings.join("\n")).toMatch(/表白名单不可用|发布版表清单读取失败/)
   })
 })
 
@@ -191,7 +234,7 @@ describe("指标对齐（文档第 5 章指标编码）", () => {
     fs.writeFileSync(path.join(workspace.workspace, docPath), docWithMetrics())
     const loaded = await loadDocTool.execute({ docPath }, workspace)
     expect((loaded as { metricCodes: string[] }).metricCodes).toEqual(["M001", "M002", "M003", "M004"])
-    const result = await planTool.execute(
+    const result = await executePlan(
       { tables: ["dwd_orders"], metrics: ["m001", "M003"], steps: ["建表"] },
       { ...workspace, input: { expectedTables: ["dwd_orders"] } },
     )
@@ -200,7 +243,7 @@ describe("指标对齐（文档第 5 章指标编码）", () => {
 
   it("plan.metrics 不在文档指标定义中 → E_METRIC_NOT_DECLARED", async () => {
     setDocMetrics(sessionId, ["M001", "M002"])
-    const result = await planTool.execute(
+    const result = await executePlan(
       { tables: ["dwd_orders"], metrics: ["M001", "M999"], steps: ["建表"] },
       ctx(),
     )
@@ -211,7 +254,7 @@ describe("指标对齐（文档第 5 章指标编码）", () => {
   })
 
   it("文档没有指标编码时跳过指标对齐并警告", async () => {
-    const result = await planTool.execute(
+    const result = await executePlan(
       { tables: ["dwd_orders"], metrics: ["M001"], steps: ["建表"] },
       ctx(),
     )
@@ -713,7 +756,7 @@ describe("表引用提取与归一化", () => {
 
 describe("计划路径、部分写入与计划报告校验", () => {
   it("code-plan 拒绝不可写路径（python 根目录 / sqls 非法分层），允许 plans/*.json", async () => {
-    const result = await planTool.execute(
+    const result = await executePlan(
       {
         tables: ["dwd_orders"],
         metrics: [],
@@ -854,13 +897,13 @@ describe("集群技术栈 → processingMode", () => {
   })
 
   it("code-plan 未确定 processingMode 或文件不匹配时拒绝", async () => {
-    const missing = await planTool.execute(
+    const missing = await executePlan(
       { tables: ["dwd_orders"], metrics: [], steps: ["建表"] },
       ctx({ expectedTables: ["dwd_orders"] }, { docHash: "sha256:test-doc" }),
     )
     expect(String(missing)).toContain("E_STACK_UNRESOLVED")
 
-    const mismatch = await planTool.execute(
+    const mismatch = await executePlan(
       {
         tables: ["dwd_orders"],
         metrics: [],

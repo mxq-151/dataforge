@@ -67,4 +67,36 @@ describe("文档历史与差异", () => {
     expect(summary.baseVersion).toBe(v2.version)
     expect(summary.changes.sections[0]).toMatchObject({ no: 1, status: "changed" })
   })
+
+  it("正式交付后多个 checkpoint 不改变 changes 的 delivered baseline", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "doc-history-delivered-"))
+    const docPath = "docs/sales/sales_开发需求.md"
+    const delivered = recordDocVersion({
+      workspace, docPath, content: "## 1. 文档信息\ndelivered\n", kind: "delivered",
+    })
+    recordDocVersion({ workspace, docPath, content: "## 1. 文档信息\ncheckpoint 1\n" })
+    recordDocVersion({ workspace, docPath, content: "## 1. 文档信息\ncheckpoint 2\n" })
+    const current = "## 1. 文档信息\nfinal candidate\n"
+    const summary = summarizeAgainstHistory({
+      workspace, docPath, content: current, recordCurrent: true, delivered: true,
+    })
+    expect(summary.baseVersion).toBe(delivered.version)
+    expect(summary.changes.stats.beforeHash).toBe(delivered.hash)
+
+    const nextDelivered = latestDistinctVersion({
+      workspace,
+      docPath,
+      hash: recordDocVersion({ workspace, docPath, content: current, kind: "delivered" }).hash,
+      baseline: "delivered",
+    })
+    expect(nextDelivered?.version).toBe(delivered.version)
+  })
+
+  it("旧 meta 没有 kind 时不把最近中间稿当正式交付基线", () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "doc-history-legacy-"))
+    const docPath = "docs/sales/legacy.md"
+    const v1 = recordDocVersion({ workspace, docPath, content: "old" })
+    const previous = latestDistinctVersion({ workspace, docPath, hash: v1.hash, baseline: "delivered" })
+    expect(previous).toBeNull()
+  })
 })

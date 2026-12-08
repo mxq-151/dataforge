@@ -14,6 +14,7 @@
  * - `meta` 承载发布版、告警等请求级信息，为空时不序列化；
  * - 不再有内层 `{ outcome, retryable, data, error, meta }` 信封。
  */
+import { AsyncLocalStorage } from "node:async_hooks"
 import { apiHost, authToken, buildQuery, getRequestBackendScope, hasApiAccess, type QueryValue } from "./http"
 
 export type JsonObject = Record<string, unknown>
@@ -53,6 +54,114 @@ export type OntologyMeta = {
 export type OntologyError = { code: string; message: string }
 
 export type OntologyWarning = { code: string; message: string }
+
+export const PUBLISH_VERSION_NOT_FOUND_CODE = "E_PUBLISH_VERSION_NOT_FOUND"
+export const PUBLISH_VERSION_MISSING_CODE = "E_PUBLISH_VERSION_MISSING"
+export const PUBLISH_VERSION_UNAVAILABLE_MESSAGE =
+  "固定发布版本已不可用；服务端仅保留最近 10 个发布版本。请恢复可用版本，或新建任务并重新固定发布版。"
+export const PUBLISH_VERSION_MISSING_MESSAGE =
+  "当前 run 尚未钉定可用发布版；请先发布本体，或新建任务并重新固定发布版。"
+
+const VERSION_UNAVAILABLE_CODES = new Set([
+  PUBLISH_VERSION_NOT_FOUND_CODE,
+  "E_PUBLISH_VERSION_UNAVAILABLE",
+  "E_PUBLISH_VERSION_EXPIRED",
+  "E_STATE_REVISION_NOT_FOUND",
+])
+
+/** 只识别明确指向“发布版本本身”的错误，避免把单个资产不存在误判为版本失效。 */
+export function isPublishVersionUnavailableError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false
+  const record = error as Record<string, unknown>
+  const raw = record.raw && typeof record.raw === "object" ? record.raw as Record<string, unknown> : {}
+  const code = String(record.code ?? raw.code ?? "")
+  if (VERSION_UNAVAILABLE_CODES.has(code)) return true
+  const summary = String(record.message ?? "")
+  if (record.status === "not_found" && /\/publish\/versions\/[^/\s]+/.test(summary)) return true
+  const message = [record.message, record.msg, raw.message, raw.msg, raw.error]
+    .flatMap(value => value && typeof value === "object" ? [
+      (value as Record<string, unknown>).code,
+      (value as Record<string, unknown>).message,
+    ] : [value])
+    .filter(value => typeof value === "string")
+    .join("\n")
+  if (/(?:E_PUBLISH_VERSION_(?:NOT_FOUND|UNAVAILABLE|EXPIRED)|E_STATE_REVISION_NOT_FOUND)/i.test(message)) return true
+  return /(?:发布(?:版|版本)(?:号)?\s*(?:[:：#=]?\s*v?\d+(?:\.\d+)*\s*)?(?:已)?(?:不存在|不可用|已失效|已过期|未保留|已清理|被删除)|publish(?:ed)?[\s_-]*version\s*(?:[:：#=]?\s*v?\d+(?:\.\d+)*\s*)?(?:was\s+)?(?:not\s+found|unavailable|expired|removed|not\s+retained)|state\s*revision\s*(?:[:：#=]?\s*\d+\s*)?(?:was\s+)?(?:not\s+found|unavailable))/i.test(message)
+    || /(?:not\s+found|unavailable|expired|retained)[\s\S]{0,80}publish(?:ed)?[\s_-]*versions?/i.test(message)
+}
+
+export function publishVersionUnavailableResult<T>(
+  result: Exclude<OntologyResult<T>, { status: "ok" }>,
+): Exclude<OntologyResult<T>, { status: "ok" }> {
+  return {
+    ...result,
+    status: result.status === "unauthenticated" || result.status === "forbidden" ? result.status : "not_found",
+    code: PUBLISH_VERSION_NOT_FOUND_CODE,
+    message: PUBLISH_VERSION_UNAVAILABLE_MESSAGE,
+    retryable: false,
+    // 原始响应可能含版本号；统一错误不再把它带回模型/事件出口。
+    meta: undefined,
+    raw: undefined,
+  }
+}
+
+export function missingPublishVersionResult<T = never>(): Exclude<OntologyResult<T>, { status: "ok" }> {
+  return {
+    status: "not_found",
+    code: PUBLISH_VERSION_MISSING_CODE,
+    message: PUBLISH_VERSION_MISSING_MESSAGE,
+    retryable: false,
+  }
+}
+
+export type PublishVersionPinPolicy = {
+  version?: number
+  /** 首次解析 current 失败时保留底层原因；已确定无版本时为 undefined。 */
+  resolutionError?: Exclude<OntologyResult<never>, { status: "ok" }>
+}
+
+const publishVersionPinStorage = new AsyncLocalStorage<PublishVersionPinPolicy>()
+
+/** DSH 工具作用域：已钉定时强制所有版本读面复用，缺钉定时禁止省略版本回落到 current。 */
+export function withPublishVersionPin<T>(policy: PublishVersionPinPolicy, run: () => T): T {
+  return publishVersionPinStorage.run(policy, run)
+}
+
+export function activePublishVersionPin(): PublishVersionPinPolicy | undefined {
+  return publishVersionPinStorage.getStore()
+}
+
+function versionedReadKind(path: string): "assets" | "search" | "infer" | "graph" | null {
+  if (path === `${V2_PUBLISH_ASSETS}`) return "assets"
+  if (path === `${V2}/retrieval/search`) return "search"
+  if (path === `${V2}/reasoning/infer`) return "infer"
+  if (path === `${V2}/graph/query`) return "graph"
+  return null
+}
+
+function enforcePublishVersionPin(
+  path: string,
+  options: RequestOptions,
+): { options: RequestOptions; error?: Exclude<OntologyResult<never>, { status: "ok" }> } {
+  const kind = versionedReadKind(path)
+  const policy = publishVersionPinStorage.getStore()
+  if (!kind || !policy) return { options }
+  if (!policy.version || policy.version <= 0) {
+    return { options, error: policy.resolutionError ?? missingPublishVersionResult() }
+  }
+  if (kind === "assets") {
+    return {
+      options: {
+        ...options,
+        query: { ...(options.query ?? {}), publishVersion: policy.version },
+      },
+    }
+  }
+  const body = options.body && typeof options.body === "object" && !Array.isArray(options.body)
+    ? { ...(options.body as Record<string, unknown>), publishVersion: policy.version }
+    : { publishVersion: policy.version }
+  return { options: { ...options, body } }
+}
 
 export type OntologyResult<T> =
   | {
@@ -307,8 +416,12 @@ function isLegacyEnvelope<T>(value: unknown): value is LegacyEnvelope<T> {
 
 /** 解统一 `Result<T>`：`{ code, message, data, meta? }`。 */
 async function resultRequest<T>(path: string, options: RequestOptions = {}): Promise<OntologyResult<T>> {
-  const sent = await transport(path, options)
-  if (!sent.ok) return sent.result
+  const pinned = enforcePublishVersionPin(path, options)
+  if (pinned.error) return pinned.error
+  const sent = await transport(path, pinned.options)
+  if (!sent.ok) {
+    return isPublishVersionUnavailableError(sent.result) ? publishVersionUnavailableResult(sent.result) : sent.result
+  }
   const outer = sent.body as ResultBody<T> | null
   if (!outer || typeof outer !== "object") {
     return {
@@ -325,7 +438,7 @@ async function resultRequest<T>(path: string, options: RequestOptions = {}): Pro
         return { status: "ok", data: (raw.data ?? null) as T, meta: raw.meta ?? outer.meta, raw }
       }
       const code = raw.error?.code ?? (raw.outcome === "not_implemented" ? "E_NOT_IMPLEMENTED" : "E_INTERNAL")
-      return {
+      const failure: Exclude<OntologyResult<T>, { status: "ok" }> = {
         status:
           raw.outcome === "not_implemented"
             ? "not_implemented"
@@ -338,17 +451,19 @@ async function resultRequest<T>(path: string, options: RequestOptions = {}): Pro
         meta: raw.meta,
         raw,
       }
+      return isPublishVersionUnavailableError(failure) ? publishVersionUnavailableResult(failure) : failure
     }
     return { status: "ok", data: (raw ?? null) as T, meta: outer.meta, raw: outer }
   }
   const status = statusOfHttp(outer.code)
-  return {
+  const failure: Exclude<OntologyResult<T>, { status: "ok" }> = {
     status,
     code: `E_BUSINESS_${outer.code}`,
     message: `${options.method ?? "GET"} ${path} 业务失败：${outer.message || outer.msg || outer.code}`,
     retryable: status === "unavailable" || outer.code >= 500,
     raw: outer,
   }
+  return isPublishVersionUnavailableError(failure) ? publishVersionUnavailableResult(failure) : failure
 }
 
 /** 历史命名；v2 接口现已统一为 `Result<T>`。 */
@@ -596,13 +711,14 @@ function rowToDetail(row: AssetSummaryVO): AssetDetailVO {
 
 /** 按资源类型分页读发布版资产；size>100 时自动跨页合并，all=true 抓取全部。 */
 export async function listAssets(params: ListAssetsParams): Promise<OntologyResult<PageVO<AssetSummaryVO>>> {
-  const size = params.all ? Number.MAX_SAFE_INTEGER : Math.max(1, Math.min(params.size ?? 20, 500))
+  const requestedSize = params.all ? Number.MAX_SAFE_INTEGER : Math.max(1, Math.min(params.size ?? 20, 500))
   const current = Math.max(params.current ?? 1, 1)
-  let cursor = (current - 1) * size
+  const initialOffset = (current - 1) * (params.all ? 0 : requestedSize)
+  let cursor = initialOffset
   const records: AssetSummaryVO[] = []
   let total = 0
-  while (records.length < size) {
-    const limit = Math.min(PUBLISH_ASSET_LIMIT, size - records.length)
+  while (records.length < requestedSize) {
+    const limit = Math.min(PUBLISH_ASSET_LIMIT, requestedSize - records.length)
     const result = await ontologyRequest<PublishedAssetsPageData>(V2_PUBLISH_ASSETS, {
       query: {
         entityType: params.entityType,
@@ -616,14 +732,21 @@ export async function listAssets(params: ListAssetsParams): Promise<OntologyResu
     if (result.status !== "ok") return result
     const page = publishedRowsOf(result.data)
     total = Number(result.data.total ?? page.length)
-    records.push(...page.slice(0, limit))
+    const accepted = page.slice(0, limit)
+    records.push(...accepted)
     cursor += page.length
     if (page.length === 0 || cursor >= total) break
   }
-  const effectiveSize = params.all ? Math.max(total, records.length) : size
+  const effectiveSize = params.all ? Math.max(total, records.length) : requestedSize
   return {
     status: "ok",
-    data: { records, total, current, size: effectiveSize, pages: params.all ? 1 : Math.ceil(total / size) },
+    data: {
+      records,
+      total,
+      current,
+      size: effectiveSize,
+      pages: params.all ? 1 : Math.ceil(total / requestedSize),
+    },
   }
 }
 

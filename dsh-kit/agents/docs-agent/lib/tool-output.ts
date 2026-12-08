@@ -7,6 +7,7 @@
  */
 import { zodToDshJsonSchema } from "./schema"
 import { hasStrictSuccessSchema, toolOutputSchema } from "../../../shared/lib/tool-output-contract"
+import { sanitizeForLlm } from "../../../shared/lib/backend"
 
 /** 未声明 outputSchema 的工具仍返回对象；DSH 统一按 object 校验。 */
 export const UNTYPED_OUTPUT = {
@@ -29,15 +30,16 @@ export function outputOf(tool) {
 
 /** 业务工具返回 JSON 字符串；规范成 object，供 DSH 输出 schema 校验。 */
 export function canonicalToolValue(result) {
-  if (result && typeof result === "object" && !Array.isArray(result)) return result
-  if (typeof result === "string") {
+  let value
+  if (result && typeof result === "object" && !Array.isArray(result)) value = result
+  else if (typeof result === "string") {
     try {
       const parsed = JSON.parse(result)
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed
-      return { data: parsed }
+      value = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : { data: parsed }
     } catch {
-      return { text: result }
+      value = { text: result }
     }
-  }
-  return { data: result }
+  } else value = { data: result }
+  // 唯一模型可见出口：事件与最终输出也复用此递归脱敏结果。
+  return sanitizeForLlm(value)
 }

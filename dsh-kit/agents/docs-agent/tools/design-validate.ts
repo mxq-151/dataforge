@@ -1,15 +1,20 @@
 /**
  * docs-design-validate：把第 8 章设计收敛成 ModelSpec，先做本地确定性检查，
- * 再调用服务端 `/modeling/revisions/validate` 做权威校验。
+ * 再做两层服务端校验：
+ * 1. modelSpecValidation —— POST /modeling/revisions/validate 权威校验 ModelSpec 本身
+ *    （后端未实现时返回 not_implemented，明确降级为本地检查，不伪装成校验通过）；
+ * 2. serverValidation —— POST /graph/validate 校验模型引用的已发布资产在图谱中一致
+ *    （这是「引用资产健康度」，不是对新模型的校验，scope 字段显式标注）。
  *
  * 只有 passed=true 的模型才允许 data-designer 提交 finalize；
- * 校验结论写回 facts（designCheckPassed/designCheckHash），供 finalizeGuard 硬校验。
+ * 校验结论写回 facts（designCheckPassed/designCheckHash/designModelPath），供 finalizeGuard 硬校验。
+ * modelHash 是落盘 JSON 文件内容的 sha256——finalize/父状态可按 designModelPath 重算比对。
  */
-import crypto from "node:crypto"
+import { createHash } from "node:crypto"
 import { z } from "zod"
 import { successObjectSchema, ToolIssueSchema } from "../../../shared/lib/tool-output-contract"
 import type { ToolContext, ToolDefinition } from "../../types"
-import { validateGraph } from "../../../shared/lib/ontology"
+import { validateGraph, validateModelingRevision } from "../../../shared/lib/ontology"
 import { publishVersionOf } from "../../../shared/lib/context"
 import { writeTextFile } from "../../../shared/lib/util"
 
@@ -131,7 +136,7 @@ function localIssues(entities: NormalizedEntity[], relations: NormalizedRelation
 export const designValidateTool: ToolDefinition<z.infer<typeof inputSchema>, Record<string, unknown>> = {
   name: "docs-design-validate",
   description:
-    "校验第 8 章设计模型：把实体/属性/关系归一化为 ModelSpec，先做本地确定性检查，再调用服务端 /graph/validate 校验引用资产的一致性；通过后把 ModelSpec 落盘供回写复用。passed=true 才允许 data-designer-finalize。实体与关系必须使用 docs-discover-context 返回的真实 assetId 作为 representedBy/evidence。",
+    "校验第 8 章设计模型：把实体/属性/关系归一化为 ModelSpec，执行本地检查，并调用 /modeling/revisions/validate 权威校验模型本身；接口不可用、网络失败或模型不通过均阻断定稿。/graph/validate 仅作为 referenced-assets 引用资产健康度证据，不能替代 ModelSpec。passed=true 且 modelSpecValidation.passed=true 才允许 data-designer-finalize。modelHash 是落盘模型 JSON 的内容哈希，finalize 与父状态会按 modelPath 重算比对。",
   inputSchema,
   outputSchema: successObjectSchema({
     passed: z.boolean(),
@@ -140,10 +145,16 @@ export const designValidateTool: ToolDefinition<z.infer<typeof inputSchema>, Rec
     modelPath: z.string().min(1),
     entityCount: z.number(),
     relationCount: z.number(),
+    modelSpecValidation: z.object({
+      available: z.boolean(),
+      passed: z.boolean().nullable().optional(),
+      degraded: z.boolean().optional(),
+    }).passthrough().optional(),
     serverValidation: z.object({
       available: z.boolean(),
       passed: z.boolean().nullable().optional(),
       state: z.string().nullable().optional(),
+      scope: z.string().optional(),
     }).passthrough().optional(),
   }),
   timeoutMs: 90_000,
@@ -194,14 +205,69 @@ export const designValidateTool: ToolDefinition<z.infer<typeof inputSchema>, Rec
     let serverPassed: boolean | null = null
     let serverState: string | null = null
     let serverIssues: Issue[] = []
+    let modelSpecAvailable = false
+    let modelSpecPassed: boolean | null = null
+    let modelSpecIssues: Issue[] = []
+    let modelSpecState: string | null = null
+    let modelSpecMessage: string | null = null
+    let specResult: Awaited<ReturnType<typeof validateModelingRevision>> | null = null
     let pinned: number | undefined
     try {
       pinned = publishVersionOf(ctx)
     } catch (error) {
       warnings.push(error instanceof Error ? error.message : String(error))
     }
+    if (pinned === undefined) {
+      modelSpecState = "unavailable"
+      modelSpecMessage = "当前 run 未钉定可用发布版本，无法执行 ModelSpec 权威校验；设计定稿已阻断"
+      modelSpecIssues.push({ code: "E_MODEL_SPEC_UNAVAILABLE", severity: "error", message: modelSpecMessage })
+      warnings.push(modelSpecMessage)
+    }
     if (pinned !== undefined) {
-      // 后端没有 drafting 校验接口，这里校验设计引用的已发布资产在图谱中是否一致。
+      // 权威通道：服务端校验 ModelSpec 本身。接口不可用与业务不通过都阻断，
+      // 防止把“没有执行权威校验”解释成“校验通过”。
+      specResult = await validateModelingRevision({
+        ...(args.projectKey ? { projectKey: args.projectKey } : {}),
+        model,
+      })
+      if (specResult.status === "ok" && specResult.data?.ok === true) {
+        modelSpecAvailable = true
+        modelSpecPassed = true
+        modelSpecState = "ok"
+        modelSpecIssues = (specResult.data.issues ?? []).map((item) => ({
+          code: typeof item.code === "string" ? item.code : "E_MODEL_SPEC",
+          severity: item.severity === "warning" ? "warning" : "error",
+          message: String(item.message ?? "").slice(0, 300),
+          ...(typeof item.path === "string" ? { path: item.path } : {}),
+        }))
+      } else {
+        const businessRejected = specResult.status === "ok" && specResult.data?.ok === false
+        modelSpecState = businessRejected ? "failed" : "unavailable"
+        modelSpecPassed = false
+        if (businessRejected) {
+          modelSpecIssues = (specResult.data.issues ?? []).map((item) => ({
+            code: typeof item.code === "string" ? item.code : "E_MODEL_SPEC",
+            severity: item.severity === "warning" ? "warning" : "error",
+            message: String(item.message ?? "").slice(0, 300),
+            ...(typeof item.path === "string" ? { path: item.path } : {}),
+          }))
+          if (!modelSpecIssues.some((issue) => issue.severity === "error")) {
+            modelSpecIssues.push({ code: "E_MODEL_SPEC_REJECTED", severity: "error", message: "服务端 ModelSpec 校验未通过" })
+          }
+        } else {
+          modelSpecMessage = specResult.status === "ok"
+            ? "服务端 ModelSpec 响应缺少明确 ok=true 校验结论，不能视为通过"
+            : `服务端 ModelSpec 权威校验不可用或失败（${specResult.code ?? specResult.status}）：${specResult.message}`
+          modelSpecIssues.push({
+            code: "E_MODEL_SPEC_UNAVAILABLE",
+            severity: "error",
+            message: `${modelSpecMessage}；设计定稿已阻断，请恢复接口后重新校验`,
+          })
+          warnings.push(modelSpecMessage)
+        }
+      }
+
+      // 引用资产一致性：校验设计引用的已发布资产在图谱中是否存在/一致（不是对新模型的校验）。
       const assetIds = [
         ...new Set([
           ...entities.flatMap((entity) => entity.representedBy),
@@ -232,16 +298,43 @@ export const designValidateTool: ToolDefinition<z.infer<typeof inputSchema>, Rec
       }
     }
 
-    const allIssues = [...issues, ...serverIssues]
-    const passed = localPassed && (serverAvailable ? serverPassed === true : true)
-    const modelHash = `sha256:${crypto.createHash("sha256").update(JSON.stringify(model)).digest("hex")}`
+    const allIssues = [...issues, ...modelSpecIssues, ...serverIssues]
+    // 没有钉定发布版或没有拿到 ModelSpec 通过回执时同样不得放行。
+    const modelSpecOk = modelSpecAvailable && modelSpecPassed === true
+    const passed = localPassed && modelSpecOk && (serverAvailable ? serverPassed === true : true)
     // 结构化模型落盘，供后续回写本体/交接 code-agent 复用（docs-write 只写 Markdown）。
+    // modelHash = 落盘文件内容的 sha256：finalize/父状态可按 designModelPath 重算比对，
+    // 防止“校验的是 A 模型、提交的是 B 模型”。
     const domain = args.domainCode ?? args.domains?.[0]?.domainCode ?? "design"
     const modelPath = `docs/${domain}/${domain}_设计模型.json`
-    const written = writeTextFile(ctx.workspace, modelPath, `${JSON.stringify(model, null, 2)}\n`)
+    const modelContent = `${JSON.stringify(model, null, 2)}\n`
+    const written = writeTextFile(ctx.workspace, modelPath, modelContent)
+    const modelHash = `sha256:${sha256Text(modelContent)}`
+    const serverModelHash = specResult?.status === "ok" ? specResult.data.modelHash : null
+    if (serverModelHash && normalizeServerHash(serverModelHash) !== modelHash) {
+      modelSpecAvailable = true
+      modelSpecPassed = false
+      modelSpecState = "hash-mismatch"
+      modelSpecIssues.push({
+        code: "E_MODEL_SPEC_HASH_MISMATCH",
+        severity: "error",
+        message: "服务端 ModelSpec 回执 hash 与本次落盘模型不一致，不能作为同一模型的校验证据",
+      })
+    }
+    // validationId 必须来自服务端；后端未提供时用“服务端响应+模型 hash”的
+    // 确定性回执摘要，绝不使用本地时间伪造服务端执行 ID。
+    const serverReceiptId = specResult?.status === "ok"
+      ? (specResult.data as { validationId?: unknown; revisionId?: unknown }).validationId ??
+        (specResult.data as { revisionId?: unknown }).revisionId
+      : undefined
+    const validationId = modelSpecPassed === true
+      ? String(serverReceiptId ?? `model-spec-ok:${modelHash}`)
+      : ""
+    const finalPassed = passed && modelSpecPassed === true &&
+      !modelSpecIssues.some((issue) => issue.severity === "error")
     return {
       ok: true,
-      passed,
+      passed: finalPassed,
       issues: allIssues,
       summary: {
         errors: allIssues.filter((issue) => issue.severity === "error").length,
@@ -249,14 +342,42 @@ export const designValidateTool: ToolDefinition<z.infer<typeof inputSchema>, Rec
       },
       modelHash,
       modelPath: written.path,
+      validationId,
       entityCount: entities.length,
       relationCount: relations.length,
-      nextAction: passed
+      nextAction: finalPassed
         ? "校验通过：调用 data-designer-finalize，并带上 designValidated=true 与 designModelHash。"
         : "校验未通过：按 issues 修正设计模型后重新调用 docs-design-validate，不要直接 finalize。",
       localValidation: { passed: localPassed, issues },
-      serverValidation: { available: serverAvailable, state: serverState, passed: serverPassed, issues: serverIssues },
+      modelSpecValidation: {
+        available: modelSpecAvailable,
+        passed: modelSpecAvailable ? modelSpecPassed : false,
+        state: modelSpecState,
+        validationId,
+        modelHash,
+        serverModelHash,
+        ...(modelSpecMessage ? { message: modelSpecMessage } : {}),
+        ...(modelSpecAvailable ? { issues: modelSpecIssues } : {}),
+      },
+      referencedAssetValidation: {
+        available: serverAvailable,
+        state: serverState,
+        passed: serverPassed,
+        scope: "referenced-assets",
+        issues: serverIssues,
+      },
+      // 兼容旧消费者；语义同样明确限定为引用资产，不是新模型校验。
+      serverValidation: { available: serverAvailable, state: serverState, passed: serverPassed, scope: "referenced-assets", issues: serverIssues },
       warnings,
     }
   },
+}
+
+function sha256Text(text: string): string {
+  // 与 shared/lib/util 的 sha256 一致；这里独立引用避免额外依赖环。
+  return createHash("sha256").update(text).digest("hex")
+}
+
+function normalizeServerHash(value: unknown): string {
+  return typeof value === "string" ? value.replace(/^sha256:/, "") : ""
 }

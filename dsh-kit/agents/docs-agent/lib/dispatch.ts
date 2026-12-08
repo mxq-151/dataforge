@@ -8,6 +8,7 @@ import { loadSubagentHistory, recordSubagentRun } from "../../../shared/lib/suba
 import {
   prepareDshDispatch,
   deriveDispatchId,
+  hashDshInput,
   reviewGenerationOf,
   dispatchScopeHash,
   applyDshDispatchResult,
@@ -28,6 +29,13 @@ import { readChildFinalize } from "./session-query"
 import { parseWithZod } from "./schema"
 import { supportsStructuredSubagentOutput } from "../../../shared/dsh-capabilities"
 import { finalizeOutputSchemaOf, parseStructuredFinalize } from "./structured-result"
+import { verifyCapturedDocsOutcome } from "./evidence"
+import { sanitizeForLlm } from "../../../shared/lib/backend"
+import { loadDocsStageContract } from "./contract-context"
+import { ensurePinnedPublishVersion, loadBackendContext } from "./runtime-context"
+import { BackendContext } from "../../../shared/lib/backend"
+import { httpRequestScope } from "../../../shared/lib/http"
+import { loadServerContract } from "../../../shared/lib/server-contract"
 
 const inFlight = new Map()
 
@@ -173,24 +181,104 @@ export function createDispatchService(ctx, options) {
       : undefined
     const rootEnvelope = options.envelopeOf(parentBinding)
     const now = new Date().toISOString()
+    const parentInput = options.runInputFor?.(parentBinding) ?? options.runInput
+    const originalObjective = parentInput?.requestText ?? rootEnvelope.requestText
+    const history = loadSubagentHistory(parentSessionId, parentBinding.agentId)
+    const objectiveGeneration = current.facts.objectiveKey
+      ? String(current.facts.objectiveKey)
+      : hashDshInput(originalObjective ?? "")
+    const dispatchGeneration = [
+      parentBinding.turnId ?? "",
+      objectiveGeneration,
+      String(
+        current.facts.planHash ??
+        current.facts.reviewPlan?.planHash ??
+        current.facts.plan?.scopeHash ??
+        current.facts.reviewPlan?.plannedScopeHash ??
+        current.facts.plan?.plannedScopeHash ??
+        current.facts.docHash ??
+        "",
+      ),
+    ].join(":")
+    const priorTargetRuns = history.filter((record) => {
+      if (record.agentId !== target) return false
+      const recordGeneration = typeof record.output === "object" && record.output && !Array.isArray(record.output)
+        ? (record.output as Record<string, unknown>).dispatchGeneration
+        : undefined
+      // 旧记录没有代际信息时按首次处理，避免新计划被误判为后续修复。
+      return recordGeneration === dispatchGeneration
+    }).length
     const childInput = manager.buildInput({
-      parentInput: options.runInput,
+      parentInput,
       instruction: args.instruction,
       facts: current.facts,
+      workspace: parentBinding.workspace,
+      priorTargetRuns,
+      objective: originalObjective,
     })
-    const history = loadSubagentHistory(parentSessionId, parentBinding.agentId)
+    const objective = originalObjective ?? args.instruction
+    if (typeof objective === "string" && objective === childInput.instruction) delete childInput.objective
     const selected = manager.select({ target, instruction: args.instruction, history, facts: current.facts })
     const priorContext = selected.length > 0 ? manager.render(selected) : ""
-    const childPrompt = JSON.stringify({
+    let stageContract
+    if (parentBinding.agentId === "docs-agent") {
+      try {
+        const backendContext = await loadBackendContext(parentBinding, parentBinding.turnId)
+        await httpRequestScope(
+          {
+            apiHost: backendContext.apiHost,
+            authToken: backendContext.authToken,
+            userKey: backendContext.identity?.userKey,
+            hostKey: backendContext.identity?.hostKey ?? backendContext.apiHost,
+            projectRoot: parentBinding.workspace,
+          },
+          async () => {
+            const backend = new BackendContext({
+              apiHost: backendContext.apiHost,
+              authToken: backendContext.authToken,
+              writeProcessEnv: false,
+            })
+            const pinned = await ensurePinnedPublishVersion(parentBinding, backend)
+            if (typeof pinned !== "number" || pinned <= 0) {
+              throw new Error("publish version unavailable")
+            }
+            stageContract = await loadDocsStageContract({
+              cacheKey: `${parentSessionId}:${parentBinding.turnId}`,
+              stage: target,
+              // 发布版只作为内部缓存/请求参数，不进入 childPrompt。
+              loadContract: () => loadServerContract(pinned),
+            })
+          },
+        )
+      } catch {
+        stageContract = await loadDocsStageContract({
+          cacheKey: `${parentSessionId}:${parentBinding.turnId}`,
+          stage: target,
+          loadContract: async () => {
+            throw new Error("contract unavailable")
+          },
+        })
+      }
+    }
+    const childPrompt = JSON.stringify(sanitizeForLlm({
       ...childInput,
+      ...(stageContract
+        ? {
+            contractPrompt: stageContract.prompt,
+            contractVocabulary: stageContract.vocabulary,
+            contractValidation: stageContract.contractValidation,
+            contractWarnings: stageContract.warnings,
+          }
+        : {}),
       parentAgentId: parentBinding.agentId,
       dispatchIntent: current.state.includes("review") ? "review" : "implement",
-      objective: args.instruction ?? options.envelopeOf(parentBinding).requestText,
+      ...(objective !== childInput.instruction ? { objective } : {}),
       artifactPath: current.facts.artifactPath ?? current.facts.docPath,
       docHash: current.facts.docHash,
       previousIssues: current.facts.lastReviewIssues ?? [],
       priorContext,
-    })
+      dispatchGeneration,
+    }))
     saveDshBinding({
       dataforgeSessionId: attempt.childSessionId,
       acpSessionId: parentBinding.acpSessionId,
@@ -217,7 +305,7 @@ export function createDispatchService(ctx, options) {
       parentSessionId,
       input: {
         agentId: target,
-        description: typeof args.instruction === "string" ? args.instruction : "",
+        description: typeof args.instruction === "string" ? String(sanitizeForLlm(args.instruction)) : "",
       },
     })
 
@@ -230,7 +318,9 @@ export function createDispatchService(ctx, options) {
         dispatchId: attempt.dispatchId,
         childSessionId: attempt.childSessionId,
         parentSessionId,
-        output: typeof output === "string" ? output : JSON.stringify(output ?? {}).slice(0, 8000),
+        output: typeof output === "string"
+          ? String(sanitizeForLlm(output)).slice(0, 8000)
+          : JSON.stringify(sanitizeForLlm(output ?? {})).slice(0, 8000),
       })
     }
 
@@ -258,8 +348,11 @@ export function createDispatchService(ctx, options) {
           status: "failed", error: { code: structured.code, message: structured.message },
         })
         recordSubagentRun(parentSessionId, {
-          parentAgentId: parentBinding.agentId, agentId: target, instruction: args.instruction,
-          status: "failed", output: { code: structured.code, message: structured.message },
+          parentAgentId: parentBinding.agentId,
+          agentId: target,
+          instruction: sanitizeForLlm(args.instruction),
+          status: "failed",
+          output: sanitizeForLlm({ code: structured.code, message: structured.message }),
         })
         await postSubagentFinished("subagent.failed", structured.message)
         return error(structured.code, structured.message)
@@ -270,8 +363,11 @@ export function createDispatchService(ctx, options) {
           status: "failed", error: { code: captured.code, message: captured.message },
         })
         recordSubagentRun(parentSessionId, {
-          parentAgentId: parentBinding.agentId, agentId: target, instruction: args.instruction,
-          status: "failed", output: { code: captured.code, message: captured.message },
+          parentAgentId: parentBinding.agentId,
+          agentId: target,
+          instruction: sanitizeForLlm(args.instruction),
+          status: "failed",
+          output: sanitizeForLlm({ code: captured.code, message: captured.message }),
         })
         await postSubagentFinished("subagent.failed", captured.message)
         return error(captured.code, captured.message)
@@ -285,13 +381,34 @@ export function createDispatchService(ctx, options) {
           : "子 agent 未通过 finalize 提交结构化结果"
         updateDshDispatchAttempt(attempt.dispatchId, { status: "failed", error: { code, message } })
         recordSubagentRun(parentSessionId, {
-          parentAgentId: parentBinding.agentId, agentId: target, instruction: args.instruction,
-          status: "failed", output: { code, message },
+          parentAgentId: parentBinding.agentId,
+          agentId: target,
+          instruction: sanitizeForLlm(args.instruction),
+          status: "failed",
+          output: sanitizeForLlm({ code, message }),
         })
         await postSubagentFinished("subagent.failed", message)
         return error(code, message)
       }
       const outcome = captured.result
+      const childFacts = loadStateRecord(attempt.childSessionId, spec.guard).facts
+      const evidence = verifyCapturedDocsOutcome({
+        target,
+        outcome,
+        childFacts,
+        workspace: parentBinding.workspace,
+        parentFacts: current.facts,
+      })
+      if (!evidence.ok) {
+        updateDshDispatchAttempt(attempt.dispatchId, {
+          status: "failed", error: { code: evidence.code, message: evidence.message },
+        })
+        await postSubagentFinished("subagent.failed", evidence.message)
+        return error(evidence.code, evidence.message)
+      }
+      if (evidence.reviewEvidence) outcome.reviewEvidence = evidence.reviewEvidence
+      if (evidence.reqReviewEvidence) outcome.reqReviewEvidence = evidence.reqReviewEvidence
+      if (evidence.designEvidence) outcome.designEvidence = evidence.designEvidence
 
       return await withParentDispatchLock(parentSessionId, async () => {
         const applied = applyDshDispatchResult(
@@ -310,13 +427,17 @@ export function createDispatchService(ctx, options) {
         recordSubagentRun(parentSessionId, {
           parentAgentId: parentBinding.agentId,
           agentId: target,
-          instruction: manager.distill({
+          dispatchGeneration,
+          instruction: sanitizeForLlm(manager.distill({
             agentId: target, status: "completed", output: outcome, error: null,
-          })?.instruction ?? args.instruction,
+          })?.instruction ?? args.instruction),
           status: "completed",
-          output: manager.distill({
-            agentId: target, status: "completed", output: outcome, error: null,
-          })?.output ?? outcome,
+          output: sanitizeForLlm({
+            ...(manager.distill({
+              agentId: target, status: "completed", output: outcome, error: null,
+            })?.output as Record<string, unknown> | undefined ?? outcome),
+            dispatchGeneration,
+          }),
         })
         await postDshEvent(rootEnvelope.bridgeUrl, {
           type: "subagent.completed",
@@ -328,7 +449,7 @@ export function createDispatchService(ctx, options) {
           parentSessionId,
           status: "completed",
           state: applied.state,
-          output: outcome,
+          output: sanitizeForLlm(outcome),
         })
         // ResumeBrief 只服务 docs；code/task 只需 attempt 与父状态推进。
         if (parentBinding.agentId === "docs-agent") {

@@ -13,6 +13,12 @@
  */
 import { z } from "zod"
 import { successObjectSchema, ToolIssueSchema } from "../../../shared/lib/tool-output-contract"
+import { sanitizeForLlm } from "../../../shared/lib/backend"
+import {
+  activePublishVersionPin,
+  missingPublishVersionResult,
+  withPublishVersionPin,
+} from "../../../shared/lib/ontology"
 import type { ToolContext, ToolDefinition } from "../../types"
 import { resolveDdlContext } from "../lib/context-source"
 import { MODELING_STAGES, STAGE_LABELS, planStage, type ModelingStage } from "../lib/stages"
@@ -99,7 +105,35 @@ function withOwnerStage(issue: ModelIssue): ModelIssue & { ownerStage: OwnerStag
 
 // ── 已有本体 / 检索 / 推理 ─────────────────────────────────────────────
 
-export const loadExistingTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
+const PUBLISHED_ASSET_TOOLS = new Set(["onto-load-existing", "onto-search-resources", "onto-infer"])
+
+/** 直接执行 onto 工具的旧运行时也必须继承同一钉定策略与脱敏出口。 */
+function directTool<TInput, TOutput>(
+  tool: ToolDefinition<TInput, TOutput>,
+): ToolDefinition<TInput, TOutput> {
+  return {
+    ...tool,
+    async execute(args, ctx) {
+      const active = activePublishVersionPin()
+      const version = active?.version ?? ctx.publishVersion ?? (ctx.backend && typeof ctx.backend === "object"
+        ? (ctx.backend as { publishVersion?: number }).publishVersion
+        : undefined)
+      const policy = active ?? {
+        version: typeof version === "number" && version > 0 ? version : undefined,
+        resolutionError: missingPublishVersionResult(),
+      }
+      if (!policy.version && PUBLISHED_ASSET_TOOLS.has(tool.name)) {
+        return sanitizeForLlm({
+          ok: false,
+          ...(policy.resolutionError ?? missingPublishVersionResult()),
+        }) as TOutput
+      }
+      return withPublishVersionPin(policy, async () => sanitizeForLlm(await tool.execute(args, ctx)) as TOutput)
+    },
+  }
+}
+
+const loadExistingToolRaw: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-load-existing",
   description:
     "建模前的第一步：加载已发布业务本体摘要（业务域、术语）、当前建模草稿，以及草稿的 modelHash/counts。返回 available 与 warnings；服务端没有草稿接口时 warnings 会说明，不得伪造已有本体。intent=validate_only 且存在草稿时，下一步可直接 onto-check-model。",
@@ -111,8 +145,8 @@ export const loadExistingTool: ToolDefinition<Record<string, unknown>, Record<st
   outputSchema: successObjectSchema({ modelHash: z.string().min(1), skipToCheck: z.boolean() }),
   timeoutMs: 60_000,
   async execute(args, ctx) {
-    const publishVersion =
-      typeof args.publishVersion === "number" ? args.publishVersion : ctx.publishVersion
+    const publishVersion = activePublishVersionPin()?.version
+      ?? (typeof args.publishVersion === "number" ? args.publishVersion : ctx.publishVersion)
     const loaded = await loadExistingOntology({
       ...(publishVersion ? { publishVersion } : {}),
       ...(projectKeyOf(args, ctx) ? { projectKey: projectKeyOf(args, ctx) } : {}),
@@ -138,7 +172,7 @@ export const loadExistingTool: ToolDefinition<Record<string, unknown>, Record<st
   },
 }
 
-export const searchResourcesTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
+const searchResourcesToolRaw: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-search-resources",
   description:
     "在已发布本体中检索资源（业务域/术语/表/指标等），用于复用已有概念、避免重复造实体。只返回命中摘要与 assetId；需要详情时再按 assetId 读取。",
@@ -160,7 +194,7 @@ export const searchResourcesTool: ToolDefinition<Record<string, unknown>, Record
   },
 }
 
-export const inferTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
+const inferToolRaw: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-infer",
   description:
     "在已发布本体上做只读推理（关系路径/影响面/指标血缘/约束闭包/类层级/取值解析）。返回推理结论、依据与未知种子；llm 来源的结论只能作为候选，不能直接写入模型。",
@@ -196,7 +230,7 @@ export const inferTool: ToolDefinition<Record<string, unknown>, Record<string, u
 
 // ── 建模工具链 ────────────────────────────────────────────────────────
 
-export const stagePlanTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
+const stagePlanToolRaw: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-stage-plan",
   description:
     "规划某一建模阶段的 unit。entities 按表级清单分组；attributes 按实体分组；relations 按外键连通分量分组。返回有序 units（index 从 1 开始）与 modelHash；不要自行划分 unit。",
@@ -250,7 +284,7 @@ export const stagePlanTool: ToolDefinition<Record<string, unknown>, Record<strin
   },
 }
 
-export const stageContextTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
+const stageContextToolRaw: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-stage-context",
   description:
     "取某一阶段某一 unit 的最小上下文。entities 只返回表级信息；attributes 只返回实体承载表字段；relations 只返回实体索引、外键约束与表目录。必须按 onto-stage-plan 的 unitIndex 顺序调用。",
@@ -316,7 +350,7 @@ export const stageContextTool: ToolDefinition<Record<string, unknown>, Record<st
   },
 }
 
-export const mergeModelTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
+const mergeModelToolRaw: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-merge-model",
   description:
     "把当前 unit 的 ModelSpec 片段并入会话态模型（确定性合并，不调模型）。必须按 onto-stage-plan 的 unitIndex 顺序调用；同一 unit 重复上报幂等。返回 modelHash/counts/stageComplete，不返回完整模型。",
@@ -384,7 +418,7 @@ export const mergeModelTool: ToolDefinition<Record<string, unknown>, Record<stri
   },
 }
 
-export const checkModelTool: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
+const checkModelToolRaw: ToolDefinition<Record<string, unknown>, Record<string, unknown>> = {
   name: "onto-check-model",
   description:
     "检查 ModelSpec 是否可提交：优先调用服务端权威校验（/modeling/revisions/validate），同时跑本地确定性检查（资产 id 来源、关系断头、语义重复、覆盖诊断）。ok 表示检查已执行，passed 表示业务结论；返回 passed/issues/summary，issues 带 ownerStage，用于回到对应建模阶段修复。",
@@ -477,3 +511,11 @@ export const checkModelTool: ToolDefinition<Record<string, unknown>, Record<stri
     }
   },
 }
+
+export const loadExistingTool = directTool(loadExistingToolRaw)
+export const searchResourcesTool = directTool(searchResourcesToolRaw)
+export const inferTool = directTool(inferToolRaw)
+export const stagePlanTool = directTool(stagePlanToolRaw)
+export const stageContextTool = directTool(stageContextToolRaw)
+export const mergeModelTool = directTool(mergeModelToolRaw)
+export const checkModelTool = directTool(checkModelToolRaw)

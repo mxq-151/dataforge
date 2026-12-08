@@ -41,6 +41,10 @@ export interface BuildSubInputParams {
   parentInput: unknown
   instruction: unknown
   facts: Record<string, unknown>
+  workspace?: string
+  /** 同一 target 是否已有历史派发；用于区分首次完整切片与后续增量引用。 */
+  priorTargetRuns?: number
+  objective?: unknown
 }
 
 export interface MainContextInput {

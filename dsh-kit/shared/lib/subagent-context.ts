@@ -24,6 +24,7 @@ import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { insertSubagentRun, listSubagentRuns, clearSubagentRuns } from "./agentkit-store"
+import { sanitizeForLlm } from "./backend"
 
 /** 一次子 agent 派发的完整记录。 */
 export interface SubagentRunRecord {
@@ -158,8 +159,8 @@ export function recordSubagentRun(
     output?: unknown
   },
 ): void {
-  const clippedInstruction = clipValue(input.instruction, MAX_INSTRUCTION_CHARS)
-  const clippedOutput = clipValue(input.output, MAX_OUTPUT_CHARS)
+  const clippedInstruction = clipValue(sanitizeForLlm(input.instruction), MAX_INSTRUCTION_CHARS)
+  const clippedOutput = clipValue(sanitizeForLlm(input.output), MAX_OUTPUT_CHARS)
   if (insertSubagentRun(parentSessionId, input.parentAgentId, {
     agentId: input.agentId,
     instruction: clippedInstruction,
