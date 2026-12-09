@@ -7,7 +7,11 @@
  */
 import { parseTableName } from "../../../../theia-ext/src/browser/dataforge/utils/tableConvention"
 import { convergeModelDomains, convergeModelSpec, isNonPhysicalConcept, type DdlContext, type DdlContextTable, type ModelSpec, type ModelSpecEnumIndividual, type ModelSpecRelation } from "./model-spec"
-import { enumIndividualsFromComment } from "./semantic-signals"
+import {
+  DEFAULT_SEMANTIC_SIGNAL_RULES,
+  enumIndividualsFromComment,
+  type SemanticSignalRules,
+} from "./semantic-signals"
 import { ensureSemanticSeeds } from "./semantic-seeds"
 
 const entityCodeOf = (table: DdlContextTable): string => {
@@ -376,13 +380,17 @@ export function reconcilePhysicalNature(model: ModelSpec): ModelSpec {
 }
 
 /** 在自检/最终输出前执行全部机械补全。 */
-export function completeModelFromDdl(model: ModelSpec, context: DdlContext): ModelSpec {
+export function completeModelFromDdl(
+  model: ModelSpec,
+  context: DdlContext,
+  rules: SemanticSignalRules = DEFAULT_SEMANTIC_SIGNAL_RULES,
+): ModelSpec {
   const withEntities = ensureTableEntities(model, context)
   const withNature = reconcilePhysicalNature(withEntities)
   const withAttributes = ensureAttributeCoverage(withNature, context)
   const withEnums = ensureEnumIndividuals(withAttributes, context)
   // 种子只补注释证据明确的枚举与身份主体，保证每次运行都有一致的业务深度。
-  const withSeeds = ensureSemanticSeeds(withEnums, context)
+  const withSeeds = ensureSemanticSeeds(withEnums, context, rules)
   const withSemanticRelations = ensureSemanticRelations(withSeeds)
   const withRelations = ensureRelationEvidence(withSemanticRelations, context)
   return convergeModelSpec(ensureInverseRelations(withRelations))

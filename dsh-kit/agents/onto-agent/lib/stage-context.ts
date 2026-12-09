@@ -9,7 +9,12 @@
  */
 import type { DdlContext, DdlContextTable, ModelSpec, ModelSpecEntity } from "./model-spec"
 import type { StageModelingContract } from "./modeling-contract"
-import { detectTableSemanticSignals, type TableSemanticSignals } from "./semantic-signals"
+import {
+  DEFAULT_SEMANTIC_SIGNAL_RULES,
+  detectTableSemanticSignals,
+  type SemanticSignalRules,
+  type TableSemanticSignals,
+} from "./semantic-signals"
 import { planStage, type ModelingStage, type StageUnit } from "./stages"
 
 export interface StageContextEntity {
@@ -104,6 +109,8 @@ export interface StageContextInput {
   currentModel?: ModelSpec | null
   instruction?: string
   contract?: StageModelingContract
+  /** 实体阶段识别候选列使用的词表；缺省为通用结构词根。 */
+  semanticSignalRules?: SemanticSignalRules
 }
 
 const tableById = (context: DdlContext): Map<string, DdlContextTable> =>
@@ -227,7 +234,10 @@ export function buildStageContext(input: StageContextInput): StageContextBundle 
     // 同时让模型能在首次抽象时看到状态、自然标识、地理与时间证据。
     bundle.tables = unitTables.map(table => ({
       ...toTableBase(table),
-      semanticSignals: detectTableSemanticSignals(table),
+      semanticSignals: detectTableSemanticSignals(
+        table,
+        input.semanticSignalRules ?? DEFAULT_SEMANTIC_SIGNAL_RULES,
+      ),
     }))
     bundle.note = [
       "semanticSignals 是按列名/注释识别的候选，不是结论；先阅读 tableComment、businessDomains 与列证据，再决定是否抽象。",

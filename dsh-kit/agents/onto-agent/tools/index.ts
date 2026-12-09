@@ -27,6 +27,7 @@ import { mergeModelSpec } from "../lib/merge"
 import { checkModelSpec, type ModelIssue } from "../lib/validate"
 import { completeModelFromDdl, ensureAttributeCoverage, ensureTableEntities } from "../lib/context-completion"
 import { ensureSemanticSeeds } from "../lib/semantic-seeds"
+import { semanticSignalRules } from "../lib/semantic-signals"
 import { loadModelingVocabulary, stageModelingContract, type ModelingVocabulary } from "../lib/modeling-contract"
 import { modelSpecFragmentSchema } from "../lib/fragment-schema"
 import { normalizeModelSpec, type ModelSpec } from "../lib/model-spec"
@@ -433,6 +434,7 @@ const stageContextToolRaw: ToolDefinition<Record<string, unknown>, Record<string
     const publishVersion = activePublishVersionPin()?.version ?? ctx.publishVersion
     const vocabulary = await loadModelingVocabulary(publishVersion)
     const contract = stageModelingContract(stage, vocabulary)
+    const semanticRules = semanticSignalRules(vocabulary.semanticSignals)
     const plan = getPlan(ctx.sessionId, stage)
     if (plan && plan.units.length === 0) {
       return {
@@ -462,6 +464,7 @@ const stageContextToolRaw: ToolDefinition<Record<string, unknown>, Record<string
       currentModel: model,
       instruction: typeof args.instruction === "string" ? args.instruction : undefined,
       contract,
+      semanticSignalRules: semanticRules,
     }) as unknown as Record<string, unknown>
     return {
       ...bundle,
@@ -524,8 +527,11 @@ const mergeModelToolRaw: ToolDefinition<Record<string, unknown>, Record<string, 
     if (stage === "entities" || stage === "attributes") {
       try {
         const context = await resolveDdlContext(ddlSourceOf(args, ctx))
+        const publishVersion = activePublishVersionPin()?.version ?? ctx.publishVersion
+        const vocabulary = await loadModelingVocabulary(publishVersion)
+        const semanticRules = semanticSignalRules(vocabulary.semanticSignals)
         model = stage === "entities"
-          ? ensureSemanticSeeds(ensureTableEntities(model, context), context)
+          ? ensureSemanticSeeds(ensureTableEntities(model, context), context, semanticRules)
           : ensureAttributeCoverage(model, context)
       } catch (error) {
         // 没有 DDL 上下文时不阻断模型片段合并；check 阶段会明确报告上下文缺失。
@@ -598,15 +604,17 @@ const checkModelToolRaw: ToolDefinition<Record<string, unknown>, Record<string, 
     let vocabulary: ModelingVocabulary | undefined
     try {
       const context = await resolveDdlContext(ddlSourceOf(args, ctx))
-      // 校验和 finalize 使用同一份确定性补全后的模型，避免“校验通过但交付缺列”。
-      model = completeModelFromDdl(model, context)
-      if (!explicit) updateOntoSession(ctx.sessionId, { model })
       const publishVersion = activePublishVersionPin()?.version ?? ctx.publishVersion
       vocabulary = await loadModelingVocabulary(publishVersion)
+      const semanticRules = semanticSignalRules(vocabulary.semanticSignals)
+      // 校验和 finalize 使用同一份确定性补全后的模型，避免“校验通过但交付缺列”。
+      model = completeModelFromDdl(model, context, semanticRules)
+      if (!explicit) updateOntoSession(ctx.sessionId, { model })
       warnings.push(...vocabulary.warnings)
       local = checkModelSpec(context, model, {
         tableAssetIds: Array.isArray(args.tableAssetIds) ? (args.tableAssetIds as string[]) : undefined,
         vocabulary,
+        semanticSignalRules: semanticRules,
       })
     } catch (error) {
       warnings.push(`本地确定性检查跳过：${error instanceof Error ? error.message : String(error)}`)

@@ -12,6 +12,7 @@ import {
   ENTITY_KINDS,
   ENTITY_NATURES,
 } from "./model-spec"
+import type { SemanticSignalLexicon } from "./semantic-signals"
 import { loadServerContract } from "../../../shared/lib/server-contract"
 
 export type ModelingStageName = "entities" | "attributes" | "relations"
@@ -23,10 +24,12 @@ export interface ModelingVocabulary {
   derivations: string[]
   attributeRoles: string[]
   cardinalities: string[]
+  /** 业务专用语义词根；仅代码内部使用，不注入提示词。 */
+  semanticSignals?: SemanticSignalLexicon
   warnings: string[]
 }
 
-const LOCAL: Omit<ModelingVocabulary, "source" | "warnings"> = {
+const LOCAL: Omit<ModelingVocabulary, "source" | "warnings" | "semanticSignals"> = {
   entityKinds: [...ENTITY_KINDS],
   entityNatures: [...ENTITY_NATURES],
   derivations: [...DERIVATION_KINDS],
@@ -120,7 +123,7 @@ export async function loadModelingVocabulary(publishVersion?: number): Promise<M
   ]
 
   const warnings = [...serverWarnings]
-  const resolved = {} as Omit<ModelingVocabulary, "source" | "warnings">
+  const resolved = {} as Omit<ModelingVocabulary, "source" | "warnings" | "semanticSignals">
   let serverGroups = 0
   for (const group of groups) {
     const values = pickVocabulary(server, group.keys)
@@ -134,6 +137,7 @@ export async function loadModelingVocabulary(publishVersion?: number): Promise<M
   }
   return {
     ...resolved,
+    semanticSignals: {},
     source: serverGroups === groups.length ? "server" : serverGroups === 0 ? "local" : "mixed",
     warnings: [...new Set(warnings)],
   }

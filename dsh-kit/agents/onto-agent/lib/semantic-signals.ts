@@ -11,16 +11,102 @@
  */
 import type { DdlContextTable, ModelSpecEnumIndividual } from "./model-spec"
 
-const ENUM_COLUMN = /(^|_)(status|state|type|kind|method|channel|category|level|grade|gender|flag|mode|class|tier|group)($|_)/i
-const ENUM_COMMENT = /(状态|类型|取值\s*[:：]|枚举|标志|分类|等级)/
-const GEO_COLUMN = /(^|_)(zip|zipcode|zip_code|postal|postal_code|postcode|cep|city|state|province|country|region|district|latitude|longitude|lat|lng|lon)($|_)/i
-const GEO_COMMENT = /(邮编|城市|州|省|国家|地区|区域|纬度|经度|坐标)/
-const IDENTITY_COLUMN = /(unique_id|_uk|natural_key|business_key)$/i
+/**
+ * 语义信号词根配置。业务侧只追加词根，不覆盖通用结构规则；
+ * 默认词表不包含任何具体数据集的列名。
+ */
+export interface SemanticSignalLexicon {
+  enumColumnTokens?: string[]
+  geoColumnTokens?: string[]
+  identityColumnTokens?: string[]
+  measureColumnTokens?: string[]
+  enumCommentHints?: string[]
+  geoCommentHints?: string[]
+}
+
+/** 默认只保留跨行业结构词根，具体行业词根由调用方注入。 */
+export const DEFAULT_SEMANTIC_SIGNAL_LEXICON: Required<SemanticSignalLexicon> = {
+  enumColumnTokens: [
+    "status", "state", "type", "kind", "method", "channel", "category",
+    "level", "grade", "gender", "flag", "mode", "class", "tier", "group",
+  ],
+  geoColumnTokens: [
+    "zip", "zipcode", "zip_code", "postal", "postal_code", "postcode",
+    "city", "province", "country", "region", "district",
+    "latitude", "longitude", "lat", "lng", "lon",
+  ],
+  identityColumnTokens: ["unique_id", "natural_key", "business_key", "_uk"],
+  measureColumnTokens: [
+    "sequential", "seq", "_no", "number", "qty", "quantity", "count", "amount",
+    "value", "score", "length", "weight", "height", "width", "price",
+    "latitude", "longitude", "lat", "lng", "lon",
+  ],
+  enumCommentHints: ["状态", "类型", "枚举", "标志", "分类", "等级"],
+  geoCommentHints: ["邮编", "城市", "州", "省", "国家", "地区", "区域", "纬度", "经度", "坐标"],
+}
+
 const TEMPORAL_COLUMN = /(_at|_date|_time|timestamp|datetime)$/i
-/** 顺序号、数量、金额、评分等也可能在注释里出现“方式/类型”，不应误判为枚举。 */
-const ORDINAL_OR_MEASURE = /(sequential|seq|_no|number|qty|quantity|count|amount|value|score|length|lenght|weight|height|width|price|freight|installments|latitude|longitude|lat|lng|lon)$/i
 /** 码表/翻译表本身已经是参考实体，不再要求把类别等列提升成枚举个体。 */
 const REFERENCE_TABLE = /(category|dict|lookup|translation|enum|_code$|_codes$)/i
+/** 数值列即使注释出现“类型/方式”也不应被提升为枚举。 */
+const NUMERIC_COLUMN_TYPE = /\b(int|integer|bigint|smallint|tinyint|decimal|numeric|double|float|real|number|long|short)\b/i
+/** “取值：a、b”是明确的枚举取值说明；与普通“取值”描述区分。 */
+const ENUM_VALUE_ASSIGNMENT = /取值\s*[:：]/
+
+const escapeRegExp = (value: string): string =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+const nonEmpty = (tokens: string[] | undefined): string[] =>
+  (tokens ?? []).map((token) => token.trim()).filter(Boolean)
+
+const mergeTokens = (base: string[], extra?: string[]): string[] =>
+  [...new Set([...base, ...nonEmpty(extra)])]
+
+const anyToken = (tokens: string[]): RegExp =>
+  new RegExp(`(^|_)(${tokens.map(escapeRegExp).join("|")})($|_)`, "i")
+
+const suffixToken = (tokens: string[]): RegExp =>
+  new RegExp(`(${tokens.map(escapeRegExp).join("|")})$`, "i")
+
+const hint = (tokens: string[]): RegExp =>
+  new RegExp(`(${tokens.map(escapeRegExp).join("|")})`)
+
+export interface SemanticSignalRules {
+  enumColumn: RegExp
+  geoColumn: RegExp
+  identityColumn: RegExp
+  measureColumn: RegExp
+  referenceTable: RegExp
+  enumComment: RegExp
+  geoComment: RegExp
+  numericType: RegExp
+}
+
+const EMPTY_LEXICON: SemanticSignalLexicon = {}
+const RULES_CACHE = new WeakMap<SemanticSignalLexicon, SemanticSignalRules>()
+
+/** 合并默认词表与业务词表并编译；同一 lexicon 对象只编译一次。 */
+export function semanticSignalRules(
+  lexicon: SemanticSignalLexicon = EMPTY_LEXICON,
+): SemanticSignalRules {
+  const cached = RULES_CACHE.get(lexicon)
+  if (cached) return cached
+
+  const rules: SemanticSignalRules = {
+    enumColumn: anyToken(mergeTokens(DEFAULT_SEMANTIC_SIGNAL_LEXICON.enumColumnTokens, lexicon.enumColumnTokens)),
+    geoColumn: anyToken(mergeTokens(DEFAULT_SEMANTIC_SIGNAL_LEXICON.geoColumnTokens, lexicon.geoColumnTokens)),
+    identityColumn: suffixToken(mergeTokens(DEFAULT_SEMANTIC_SIGNAL_LEXICON.identityColumnTokens, lexicon.identityColumnTokens)),
+    measureColumn: suffixToken(mergeTokens(DEFAULT_SEMANTIC_SIGNAL_LEXICON.measureColumnTokens, lexicon.measureColumnTokens)),
+    referenceTable: REFERENCE_TABLE,
+    enumComment: hint(mergeTokens(DEFAULT_SEMANTIC_SIGNAL_LEXICON.enumCommentHints, lexicon.enumCommentHints)),
+    geoComment: hint(mergeTokens(DEFAULT_SEMANTIC_SIGNAL_LEXICON.geoCommentHints, lexicon.geoCommentHints)),
+    numericType: NUMERIC_COLUMN_TYPE,
+  }
+  RULES_CACHE.set(lexicon, rules)
+  return rules
+}
+
+export const DEFAULT_SEMANTIC_SIGNAL_RULES = semanticSignalRules()
 
 export interface SemanticColumn {
   name: string
@@ -43,7 +129,10 @@ export interface TableSemanticSignals {
   referenceTable: boolean
 }
 
-export function detectTableSemanticSignals(table: DdlContextTable): TableSemanticSignals {
+export function detectTableSemanticSignals(
+  table: DdlContextTable,
+  rules: SemanticSignalRules = DEFAULT_SEMANTIC_SIGNAL_RULES,
+): TableSemanticSignals {
   const enumColumns: SemanticColumn[] = []
   const geoColumns: SemanticColumn[] = []
   const identityColumns: SemanticColumn[] = []
@@ -65,15 +154,21 @@ export function detectTableSemanticSignals(table: DdlContextTable): TableSemanti
       ...(comment ? { comment } : {}),
     }
     const geoLike =
-      (GEO_COLUMN.test(name) || GEO_COMMENT.test(comment)) && !/状态|status/i.test(comment)
+      (rules.geoColumn.test(name) || rules.geoComment.test(comment)) && !/状态|status/i.test(comment)
     if (geoLike) {
       geoColumns.push(entry)
       continue
     }
-    if (ENUM_COLUMN.test(name) || (ENUM_COMMENT.test(comment) && !ORDINAL_OR_MEASURE.test(name))) {
+    // 显式枚举列名即使类型是数值也保留；仅凭注释判断时排除数值度量列。
+    const enumByName = rules.enumColumn.test(name)
+    const enumByComment =
+      (rules.enumComment.test(comment) || ENUM_VALUE_ASSIGNMENT.test(comment)) &&
+      !rules.measureColumn.test(name) &&
+      !rules.numericType.test(column.type ?? "")
+    if (enumByName || enumByComment) {
       enumColumns.push(entry)
     }
-    if (IDENTITY_COLUMN.test(name)) identityColumns.push(entry)
+    if (rules.identityColumn.test(name)) identityColumns.push(entry)
     if (TEMPORAL_COLUMN.test(name) || /date|time|timestamp/i.test(column.type ?? "")) {
       temporalColumns.push(entry)
     }
@@ -85,7 +180,7 @@ export function detectTableSemanticSignals(table: DdlContextTable): TableSemanti
     identityColumns,
     temporalColumns,
     foreignKeyColumns: [...foreignKeyColumns],
-    referenceTable: REFERENCE_TABLE.test(table.tableName),
+    referenceTable: rules.referenceTable.test(table.tableName),
   }
 }
 

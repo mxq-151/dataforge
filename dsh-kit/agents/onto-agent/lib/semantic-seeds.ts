@@ -1,5 +1,6 @@
 /**
- * 高置信语义种子：只依据 DDL 事实生成，不包含任何具体业务库的表名/词根。
+ * 高置信语义种子：只依据 DDL 事实生成，词根来自可注入的通用/业务词表，
+ * 本模块不内置任何具体数据集的表名/词根。
  *
  * 自动生成的两类概念：
  * - 列注释明确列出至少两个取值的枚举；
@@ -19,7 +20,12 @@ import {
   type ModelSpecDomain,
   type ModelSpecEntity,
 } from "./model-spec"
-import { detectTableSemanticSignals, enumIndividualsFromComment } from "./semantic-signals"
+import {
+  DEFAULT_SEMANTIC_SIGNAL_RULES,
+  detectTableSemanticSignals,
+  enumIndividualsFromComment,
+  type SemanticSignalRules,
+} from "./semantic-signals"
 
 function uniqueEntityCode(base: string, known: Set<string>): string {
   let code = base
@@ -62,7 +68,11 @@ function conceptName(column: DdlContextColumn, fallback: string): string {
   return fallback
 }
 
-export function ensureSemanticSeeds(model: ModelSpec, context: DdlContext): ModelSpec {
+export function ensureSemanticSeeds(
+  model: ModelSpec,
+  context: DdlContext,
+  rules: SemanticSignalRules = DEFAULT_SEMANTIC_SIGNAL_RULES,
+): ModelSpec {
   // 模型已创建的枚举/身份概念优先；即使 entityCode 不同，也不再按列重复播种。
   const coveredColumns = new Set<string>()
   for (const entity of model.entities) {
@@ -101,7 +111,7 @@ export function ensureSemanticSeeds(model: ModelSpec, context: DdlContext): Mode
   }
 
   for (const table of context.tables ?? []) {
-    const signals = detectTableSemanticSignals(table)
+    const signals = detectTableSemanticSignals(table, rules)
     if (signals.referenceTable) continue
     const domainCodes = domainsOfTable(table)
 

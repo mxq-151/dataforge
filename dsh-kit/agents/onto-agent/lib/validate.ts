@@ -21,7 +21,11 @@ import {
   type ModelSpec,
   type ModelSpecEntity,
 } from "./model-spec"
-import { detectTableSemanticSignals } from "./semantic-signals"
+import {
+  DEFAULT_SEMANTIC_SIGNAL_RULES,
+  detectTableSemanticSignals,
+  type SemanticSignalRules,
+} from "./semantic-signals"
 
 export type IssueSeverity = "error" | "warning"
 
@@ -121,6 +125,8 @@ export interface ModelCheckOptions {
   tableAssetIds?: string[]
   /** 本次从服务端 schema release 读取的受控词表；缺省使用本地 schema 兜底。 */
   vocabulary?: ModelCheckVocabulary
+  /** 覆盖诊断使用的语义词表；缺省使用通用结构词根。 */
+  semanticSignalRules?: SemanticSignalRules
 }
 
 export function checkModelSpec(context: DdlContext, model: ModelSpec, options: ModelCheckOptions = {}): ModelCheckResult {
@@ -540,7 +546,10 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
 
   for (const table of context.tables ?? []) {
     if (coverageTableIds && !coverageTableIds.has(table.tableAssetId)) continue
-    const signals = detectTableSemanticSignals(table)
+    const signals = detectTableSemanticSignals(
+      table,
+      options.semanticSignalRules ?? DEFAULT_SEMANTIC_SIGNAL_RULES,
+    )
     const enumColumns = signals.enumColumns
       .filter(column => !coveredField("value_enum", column.fieldAssetId, column.name))
       // 声明外键和码表自身的类别列已经由参考实体/关系表达，不重复要求枚举概念。
