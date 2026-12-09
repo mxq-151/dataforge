@@ -5,15 +5,23 @@
  * 这类问题挡下来，避免脏数据进入画布。检查项与后端 V1/V2/V9 的口径对齐。
  */
 import {
-  ENTITY_NATURES,
+  ATTRIBUTE_ROLES,
+  CARDINALITIES,
   DERIVATION_KINDS,
+  ENTITY_KINDS,
+  ENTITY_NATURES,
   isNonPhysicalConcept,
   relationDerivation,
   type DdlContext,
   type DerivationKind,
+  type EntityKind,
+  type EntityNature,
+  type AttributeRole,
+  type Cardinality,
   type ModelSpec,
   type ModelSpecEntity,
 } from "./model-spec"
+import { detectTableSemanticSignals } from "./semantic-signals"
 
 export type IssueSeverity = "error" | "warning"
 
@@ -35,13 +43,18 @@ const relationSemanticKey = (relation: {
   relationCode: string
   fromEntity: string
   toEntity: string
+  derivation?: string
+  inverseOf?: string
   evidence: Array<{ tableAssetId: string; fromColumns: string[]; toColumns: string[] }>
 }): string => {
+  if (relation.evidence.length === 0) {
+    return `${relation.fromEntity}->${relation.toEntity}#${relation.derivation ?? "business_inference"}:${relation.inverseOf ? `inverse:${relation.inverseOf}` : relation.relationCode}`
+  }
   const evidence = relation.evidence
     .map((item) => `${item.tableAssetId}:${item.fromColumns.join(",")}->${item.toColumns.join(",")}`)
     .sort()
     .join("|")
-  return `${relation.fromEntity}->${relation.toEntity}#${evidence || `code:${relation.relationCode}`}`
+  return `${relation.fromEntity}->${relation.toEntity}#fk:${evidence}`
 }
 
 // ---------------------------------------------------------------------------
@@ -49,15 +62,12 @@ const relationSemanticKey = (relation: {
 // 只给 warning，不阻断提交；Agent 在输出前应逐条对照 DDL 处理。
 // ---------------------------------------------------------------------------
 
-const ENUM_COLUMN = /(^|_)(status|state|type|kind|method|channel|category|level|grade|gender|flag|mode)($|_)/i
-const ENUM_COMMENT = /(状态|类型|方式|类别|等级|渠道|标志|枚举)/
-const GEO_COLUMN = /(^|_)(zip|zipcode|zip_code|postal|postal_code|postcode|cep|city|state|province|country|region|district)($|_)/i
-const GEO_COMMENT = /(邮编|城市|联邦州|州|省|国家|地区|区域)/
-const IDENTITY_COLUMN = /(unique_id|_uk)$/i
-const TEMPORAL_COLUMN = /(_at|_date|_time|timestamp|datetime)$/i
-const ROLE_NAME = /(customer|seller|buyer|merchant|supplier|vendor|user|agent|participant|顾客|客户|卖家|买家|商家|用户|参与者)/i
+/** 只识别建模元语言中的角色线索，不内置任何具体行业的参与者名称。 */
+const ROLE_CONCEPT = /(role|participant|party|actor|角色|参与者)/i
 /** 推导标记只用于说明口径，不能写进外键证据。 */
 const DERIVATION_MARKER = /^(IDENTITY|AGG|TIME_SPLIT|VALUE_ENUM|ENUM|GEO|GEO_ROLLUP|ROLE|BUSINESS_INFERENCE)\s*:/i
+const allowedSet = <T extends string>(values: string[] | undefined, fallback: readonly T[]): Set<string> =>
+  new Set(values && values.length > 0 ? values : fallback)
 
 /** 派生概念的属性是否由 derivationSources 正向支撑。 */
 function sourceCoversField(entity: ModelSpecEntity, fieldId: string): boolean {
@@ -98,13 +108,28 @@ function derivationFacts(entity: ModelSpecEntity): Map<DerivationKind, CoverageF
   return facts
 }
 
+export interface ModelCheckVocabulary {
+  entityKinds?: string[]
+  entityNatures?: string[]
+  derivations?: string[]
+  attributeRoles?: string[]
+  cardinalities?: string[]
+}
+
 export interface ModelCheckOptions {
   /** 只对这些表做覆盖诊断（通常是本批表）；缺省时检查上下文全部表。 */
   tableAssetIds?: string[]
+  /** 本次从服务端 schema release 读取的受控词表；缺省使用本地 schema 兜底。 */
+  vocabulary?: ModelCheckVocabulary
 }
 
 export function checkModelSpec(context: DdlContext, model: ModelSpec, options: ModelCheckOptions = {}): ModelCheckResult {
   const issues: ModelIssue[] = []
+  const entityKinds = allowedSet<EntityKind>(options.vocabulary?.entityKinds, ENTITY_KINDS)
+  const entityNatures = allowedSet<EntityNature>(options.vocabulary?.entityNatures, ENTITY_NATURES)
+  const derivations = allowedSet<DerivationKind>(options.vocabulary?.derivations, DERIVATION_KINDS)
+  const attributeRoles = allowedSet<AttributeRole>(options.vocabulary?.attributeRoles, ATTRIBUTE_ROLES)
+  const cardinalities = allowedSet<Cardinality>(options.vocabulary?.cardinalities, CARDINALITIES)
   const add = (issue: ModelIssue): void => {
     issues.push(issue)
   }
@@ -156,21 +181,30 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
         entityCode: entity.entityCode,
       })
     }
-    if (entity.entityNature !== undefined && !(ENTITY_NATURES as readonly string[]).includes(entity.entityNature)) {
+    if (entity.entityKind !== undefined && !entityKinds.has(entity.entityKind)) {
+      add({
+        code: "E_ENTITY_KIND_INVALID",
+        severity: "error",
+        path,
+        message: `实体「${entity.name}」的 entityKind 不在服务端词表内：${entity.entityKind}；允许值：${[...entityKinds].join(", ")}`,
+        entityCode: entity.entityCode,
+      })
+    }
+    if (entity.entityNature !== undefined && !entityNatures.has(entity.entityNature)) {
       add({
         code: "E_ENTITY_NATURE_INVALID",
         severity: "error",
         path,
-        message: `实体「${entity.name}」的 entityNature 非法：${entity.entityNature}`,
+        message: `实体「${entity.name}」的 entityNature 不在服务端词表内：${entity.entityNature}；允许值：${[...entityNatures].join(", ")}`,
         entityCode: entity.entityCode,
       })
     }
-    if (entity.derivationKind !== undefined && !(DERIVATION_KINDS as readonly string[]).includes(entity.derivationKind)) {
+    if (entity.derivationKind !== undefined && !derivations.has(entity.derivationKind)) {
       add({
         code: "E_ENTITY_DERIVATION_INVALID",
         severity: "error",
         path,
-        message: `实体「${entity.name}」的 derivationKind 非法：${entity.derivationKind}`,
+        message: `实体「${entity.name}」的 derivationKind 不在服务端词表内：${entity.derivationKind}；允许值：${[...derivations].join(", ")}`,
         entityCode: entity.entityCode,
       })
     }
@@ -262,14 +296,27 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
         })
       }
       attributeCodes.add(attribute.attributeCode)
-      if (!attribute.sourceFieldId) {
+      if (attribute.role !== undefined && !attributeRoles.has(attribute.role)) {
         add({
-          code: "W_ATTRIBUTE_NO_FIELD",
-          severity: "warning",
+          code: "E_ATTRIBUTE_ROLE_INVALID",
+          severity: "error",
           path: attributePath,
-          message: `属性「${attribute.name}」未绑定源字段`,
+          message: `属性 ${attribute.attributeCode} 的 role 不在服务端词表内：${attribute.role}；允许值：${[...attributeRoles].join(", ")}`,
           entityCode: entity.entityCode,
         })
+      }
+      if (!attribute.sourceFieldId) {
+        // 派生概念常含计算属性（时长、比率、标记等），没有单一源字段是正常的；
+        // 只有物理实体的属性缺少字段锚点时才提示。
+        if (!derived) {
+          add({
+            code: "W_ATTRIBUTE_NO_FIELD",
+            severity: "warning",
+            path: attributePath,
+            message: `属性「${attribute.name}」未绑定源字段`,
+            entityCode: entity.entityCode,
+          })
+        }
         return
       }
       if (derived) {
@@ -385,7 +432,7 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
         message: `关系 ${relation.relationCode} 的终点实体不存在：${relation.toEntity}`,
       })
     }
-    if (relationDerivation(relation) === "declared_fk" && relation.evidence.length === 0) {
+    if (relationDerivation(relation) === "declared_fk" && relation.evidence.length === 0 && !relation.inverseOf) {
       add({
         code: "W_RELATION_NO_EVIDENCE",
         severity: "warning",
@@ -393,12 +440,20 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
         message: `声明外键关系 ${relation.relationCode} 没有外键证据`,
       })
     }
-    if (relation.derivation !== undefined && !(DERIVATION_KINDS as readonly string[]).includes(relation.derivation)) {
+    if (!cardinalities.has(relation.cardinality)) {
+      add({
+        code: "E_RELATION_CARDINALITY_INVALID",
+        severity: "error",
+        path,
+        message: `关系 ${relation.relationCode} 的 cardinality 不在服务端词表内：${relation.cardinality}；允许值：${[...cardinalities].join(", ")}`,
+      })
+    }
+    if (relation.derivation !== undefined && !derivations.has(relation.derivation)) {
       add({
         code: "E_RELATION_DERIVATION_INVALID",
         severity: "error",
         path,
-        message: `关系 ${relation.relationCode} 的 derivation 非法：${relation.derivation}`,
+        message: `关系 ${relation.relationCode} 的 derivation 不在服务端词表内：${relation.derivation}；允许值：${[...derivations].join(", ")}`,
       })
     }
     if (relation.inverseOf) {
@@ -485,42 +540,35 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
 
   for (const table of context.tables ?? []) {
     if (coverageTableIds && !coverageTableIds.has(table.tableAssetId)) continue
-    const enumColumns: string[] = []
-    const geoColumns: string[] = []
-    const temporalColumns: string[] = []
-    let hasIdentityKey = false
-    for (const column of table.columns ?? []) {
-      const name = (column.name ?? "").trim()
-      if (!name) continue
-      const comment = column.comment ?? ""
-      const geoLike =
-        (GEO_COLUMN.test(name) || GEO_COMMENT.test(comment)) && !/状态|status/i.test(comment)
-      if (geoLike) {
-        if (!coveredField("geo_rollup", column.fieldAssetId, name)) geoColumns.push(name)
-        continue
-      }
-      if ((ENUM_COLUMN.test(name) || ENUM_COMMENT.test(comment)) && !coveredField("value_enum", column.fieldAssetId, name)) {
-        enumColumns.push(name)
-      }
-      if (IDENTITY_COLUMN.test(name) && !coveredField("identity_merge", column.fieldAssetId, name)) {
-        hasIdentityKey = true
-      }
-      if (!coveredTable("time_split", table.tableAssetId) &&
-        (TEMPORAL_COLUMN.test(name) || /date|time|timestamp/i.test(column.type ?? ""))) {
-        temporalColumns.push(name)
-      }
-    }
+    const signals = detectTableSemanticSignals(table)
+    const enumColumns = signals.enumColumns
+      .filter(column => !coveredField("value_enum", column.fieldAssetId, column.name))
+      // 声明外键和码表自身的类别列已经由参考实体/关系表达，不重复要求枚举概念。
+      .filter(column => !signals.foreignKeyColumns.includes(column.name.toLowerCase()))
+      .filter(() => !signals.referenceTable)
+      .map(column => column.name)
+    const geoColumns = signals.geoColumns
+      .filter(column => !coveredField("geo_rollup", column.fieldAssetId, column.name))
+      .map(column => column.name)
+    const temporalColumns = coveredTable("time_split", table.tableAssetId)
+      ? []
+      : signals.temporalColumns
+        .filter(column => !coveredField("time_split", column.fieldAssetId, column.name))
+        .map(column => column.name)
+    const hasIdentityKey = signals.identityColumns.some(
+      column => !coveredField("identity_merge", column.fieldAssetId, column.name),
+    )
     if (enumColumns.length > 0) {
       warnCoverage("COVERAGE_ENUM_MISSING", "/entities",
-        `表 ${table.tableName} 的 ${enumColumns.join(", ")} 像枚举列，但没有对应的 value_enum 概念与个体`)
+        `表 ${table.tableName} 的 ${enumColumns.join(", ")} 像枚举列，但没有对应的 value_enum 概念与个体；若该列只是普通描述/外键，可在 openQuestions 中说明后忽略`)
     }
     if (geoColumns.length > 0) {
       warnCoverage("COVERAGE_GEO_MISSING", "/entities",
-        `表 ${table.tableName} 的 ${geoColumns.join(", ")} 是地理列，但没有对应的 geo_rollup 概念与归属链`)
+        `表 ${table.tableName} 的 ${geoColumns.join(", ")} 是地理/地址列，但没有对应的 geo_rollup 概念与归属链；坐标等无法形成层级的列可在 openQuestions 说明后忽略`)
     }
     if (temporalColumns.length >= 2) {
       warnCoverage("COVERAGE_TIME_SPLIT_MISSING", "/entities",
-        `表 ${table.tableName} 有多个时间列（${temporalColumns.slice(0, 4).join(", ")}），但没有 time_split 拆出的履约/过程概念`)
+        `表 ${table.tableName} 有多个时间列（${temporalColumns.slice(0, 4).join(", ")}），但没有 time_split 拆出的过程/阶段概念；若这些时间属于不同业务过程，可补充概念，否则在 openQuestions 说明`)
     }
     if (hasIdentityKey) {
       warnCoverage("COVERAGE_IDENTITY_MERGE_MISSING", "/entities",
@@ -529,11 +577,11 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
   }
 
   const roleNamed =
-    model.entities.some((entity) => ROLE_NAME.test(`${entity.entityCode} ${entity.name}`)) ||
+    model.entities.some((entity) => ROLE_CONCEPT.test(`${entity.entityCode} ${entity.name}`)) ||
     (context.tables ?? []).some(
       (table) =>
         (!coverageTableIds || coverageTableIds.has(table.tableAssetId)) &&
-        ROLE_NAME.test(`${table.tableName} ${table.tableComment ?? ""}`),
+        ROLE_CONCEPT.test(`${table.tableName} ${table.tableComment ?? ""}`),
     )
   const hasRoleModel = model.entities.some(
     (entity) =>
@@ -543,7 +591,7 @@ export function checkModelSpec(context: DdlContext, model: ModelSpec, options: M
   )
   if (roleNamed && !hasRoleModel) {
     warnCoverage("COVERAGE_ROLE_MISSING", "/entities",
-      "上下文存在顾客/卖家/用户等参与者，但没有抽象父类、角色概念或 subClassOf 层级")
+      "上下文存在参与者/角色线索，但没有抽象父类、角色概念或 subClassOf 层级；若这些表只是普通主体或流水，请在 openQuestions 说明后忽略")
   }
 
   const allDeclared = model.relations.length > 0 &&

@@ -76,11 +76,14 @@ const relationUnits = [
 ]
 
 describe("buildStageContext", () => {
-  it("实体阶段只返回表级信息，不返回字段与约束", () => {
+  it("实体阶段只返回表级信息与语义候选，不返回全量字段和约束", () => {
     const bundle = buildStageContext({ context, stage: "entities", unitIndex: 1, units: entityUnits })
     expect(bundle.tables.map((table) => table.tableName)).toEqual(["dim_customer", "fact_order"])
     expect(bundle.tables[0].columns).toBeUndefined()
     expect(bundle.tables[0].constraints).toBeUndefined()
+    expect(bundle.tables[0].semanticSignals?.identityColumns.map(column => column.name)).toEqual([])
+    expect(bundle.tables[1].semanticSignals).toMatchObject({ referenceTable: false })
+    expect(bundle.note).toContain("semanticSignals")
     expect(bundle.entities).toBeUndefined()
     expect(bundle.entityIndex).toBeUndefined()
     expect(bundle.unit).toEqual({

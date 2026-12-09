@@ -198,6 +198,40 @@ describe("checkModelSpec", () => {
     expect(result.ok).toBe(true)
   })
 
+  it("派生概念的计算属性没有单一源字段时不报警，物理实体仍提示", () => {
+    const derived: ModelSpec = {
+      ...validModel,
+      entities: [
+        ...validModel.entities,
+        {
+          entityCode: "process_duration",
+          name: "过程时长",
+          entityKind: "event",
+          entityNature: "derived",
+          derivationKind: "time_split",
+          derivationNote: "由多个时间节点计算时长",
+          domainCodes: [],
+          representedBy: [],
+          naturalKey: [],
+          attributes: [
+            { attributeCode: "duration_hours", name: "时长（小时）", role: "measure", required: false },
+          ],
+        },
+      ],
+    }
+    const result = checkModelSpec(context, derived)
+    const warnings = result.issues.filter(issue => issue.code === "W_ATTRIBUTE_NO_FIELD")
+    expect(warnings.some(issue => issue.entityCode === "process_duration")).toBe(false)
+
+    const physical = checkModelSpec(context, {
+      ...validModel,
+      entities: validModel.entities.map(entity => entity.entityCode === "dim_customer"
+        ? { ...entity, attributes: [{ attributeCode: "computed", name: "未绑定字段", required: false }] }
+        : entity),
+    })
+    expect(physical.issues.some(issue => issue.code === "W_ATTRIBUTE_NO_FIELD" && issue.entityCode === "dim_customer")).toBe(true)
+  })
+
   it("派生概念的属性由 derivationSources 支撑，且不触发承载表重复", () => {
     const derived: ModelSpec = {
       ...validModel,
@@ -331,7 +365,7 @@ describe("checkModelSpec", () => {
         {
           tableAssetId: "table:orders",
           tableName: "orders",
-          tableComment: "客户订单",
+          tableComment: "订单 participant 角色",
           tableKind: "fact",
           columns: [
             { name: "order_id", fieldAssetId: "field:order_id" },

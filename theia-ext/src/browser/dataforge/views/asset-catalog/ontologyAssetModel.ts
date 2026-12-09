@@ -9,7 +9,7 @@
  *   关系缺失时回退 payload 表名字段，解析不出归「未分类」。
  */
 
-import type { PublishedAssetVO } from '../../api/ontology';
+import type { AssetDetailVO, AssetFieldVO, PublishedAssetVO } from '../../api/ontology';
 import { parseTableName } from '../../utils/tableConvention';
 
 /** 页签种类：数据指标 / 清洗规则 / 质检规则。 */
@@ -110,9 +110,12 @@ export function leafOf(assetId: string): string {
 }
 
 /**
- * 字段引用 → 父表资产 id。
- * 字段 id 形如 `table:{cluster}/{db}/{table}/{column}`（body ≥ 5 段）；body 恰好 4 段
- * 视为表资产本身；非 `table:` 前缀（术语/域/其他指标等）返回 null。
+ * 字段引用 → 父表资产 id（旧四段表身份的启发式解析）。
+ *
+ * 旧字段 id 形如 `table:{cluster}/{catalog}/{db}/{table}/{column}`（body ≥ 5 段）；
+ * body 恰好 4 段视为表资产本身。新身份表为 3 段、字段为 4 段，与旧表 ID 同形，
+ * 精确归属必须使用 resolveParentTableId（结合已加载表集合或 hasField 声明）。
+ * 非 `table:` 前缀（术语/域/其他指标等）返回 null。
  */
 export function parentTableId(ref: string): string | null {
   if (!ref.startsWith('table:')) {
@@ -124,6 +127,95 @@ export function parentTableId(ref: string): string | null {
     return null;
   }
   return segments.length === 4 ? ref : `table:${segments.slice(0, -1).join('/')}`;
+}
+
+/**
+ * 在已发布表 ID 集合中解析字段的父表：
+ * 1. 表 content.relations.hasField 已声明的归属优先；
+ * 2. 否则要求字段 id 以某个已加载表 ID + `/` 为前缀（最长匹配，兼容新旧段数）；
+ * 3. 无法确认时返回 null，避免把表资产误判成字段。
+ */
+export function resolveParentTableId(
+  fieldAssetId: string,
+  tableIds: Iterable<string>,
+  declaredParentIds: ReadonlyMap<string, string> = new Map()
+): string | null {
+  const declared = declaredParentIds.get(fieldAssetId);
+  if (declared) {
+    return declared;
+  }
+  const candidates = [...tableIds]
+    .filter(tableId => fieldAssetId.startsWith(`${tableId}/`))
+    .sort((a, b) => b.length - a.length);
+  return candidates[0] ?? null;
+}
+
+/** payload.ordinal（兼容字符串与 {payload:{...}} 包裹），缺失排最后。 */
+export function fieldOrdinal(payload: unknown): number {
+  const { payload: content } = contentOf({ payload });
+  const raw = content.ordinal;
+  const num = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
+  return Number.isFinite(num) ? num : Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * 发布版表 + 字段清单 → 表详情（AssetDetailVO 形态，替代旧按 assetId 的单表详情接口）。
+ *
+ * 字段归属优先使用表 content.relations.hasField（后端写入的精确父子关系），
+ * 再用已加载表 ID 前缀兜底；不能按固定段数切父表（新旧身份段数不同）。
+ * 字段先按 payload.ordinal 排序再分组，保证按建表列序展示。
+ */
+export function buildTableDetails(
+  tables: PublishedAssetVO[],
+  fields: PublishedAssetVO[]
+): Record<string, AssetDetailVO> {
+  const tableIds = new Set(tables.map(table => table.assetId));
+  const declaredParents = new Map<string, string>();
+  for (const table of tables) {
+    const { relations } = contentOf({ payload: table.payload ?? undefined });
+    for (const fieldRef of relList(relations, 'hasField')) {
+      // hasField 是后端写入的精确父子声明，允许字段仍使用迁移前的旧 cluster/catalog 身份。
+      declaredParents.set(fieldRef, table.assetId);
+    }
+  }
+
+  const sortedFields = [...fields].sort(
+    (a, b) => fieldOrdinal(a.payload) - fieldOrdinal(b.payload) || a.assetId.localeCompare(b.assetId)
+  );
+  const byTable = new Map<string, AssetFieldVO[]>();
+  for (const field of sortedFields) {
+    const parentId = resolveParentTableId(field.assetId, tableIds, declaredParents);
+    if (!parentId || parentId === field.assetId) {
+      continue;
+    }
+    const list = byTable.get(parentId) ?? [];
+    list.push({
+      assetId: field.assetId,
+      entityType: field.entityType,
+      assetVersion: field.assetVersion,
+      state: 'published',
+      contentHash: field.contentHash,
+      payload: field.payload ?? {}
+    });
+    byTable.set(parentId, list);
+  }
+
+  const out: Record<string, AssetDetailVO> = {};
+  for (const table of tables) {
+    out[table.assetId] = {
+      assetId: table.assetId,
+      entityType: table.entityType,
+      assetVersion: table.assetVersion,
+      state: 'published',
+      contentHash: table.contentHash,
+      deleteTag: 0,
+      publishVersion: null,
+      payload: table.payload ?? {},
+      relations: null,
+      fields: byTable.get(table.assetId) ?? []
+    };
+  }
+  return out;
 }
 
 /** 从一组表引用解析域码集合：表名规范解析业务域，未命中规范的表不贡献域。 */

@@ -170,7 +170,7 @@ describe("discover-context 工具", () => {
       "fetch",
       vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
         const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
-        if (url.pathname.endsWith("/retrieval/search")) {
+        if (url.pathname.endsWith("/search/resources")) {
           const body = JSON.parse(String(init?.body ?? "{}"))
           return new Response(
             JSON.stringify({ code: 200, data: { hits: body.offset ? [] : [{ assetId: "table:order", entityType: "SourceEntity", score: 1 }], total: 1 } }),

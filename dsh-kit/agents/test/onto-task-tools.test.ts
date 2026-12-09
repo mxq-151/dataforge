@@ -5,6 +5,8 @@ import { taskAgent } from "../task-agent/task-agent"
 import { TASK_SUBAGENTS } from "../task-agent/task-subagents"
 import { getDshAgentSpec } from "../../shared/dsh-agent-spec"
 import type { DdlContext } from "../onto-agent/lib/model-spec"
+import { resolveDdlContext, resetDdlContextCache } from "../onto-agent/lib/context-source"
+import { httpRequestScope } from "../../shared/lib/http"
 
 const context: DdlContext = {
   databaseName: "shop",
@@ -25,6 +27,7 @@ const context: DdlContext = {
 }
 
 afterEach(() => {
+  resetDdlContextCache()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -80,6 +83,21 @@ describe("onto/task 迁移到代码工具契约", () => {
     )) as { units?: unknown[]; counts?: { tables?: number } }
     expect(result.units).toHaveLength(1)
     expect(result.counts?.tables).toBe(1)
+  })
+
+  it("DDL 指纹从 table-contexts 读取，不再调用已下线的 ddl-contexts", async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({
+      code: 200,
+      data: context,
+    }), { status: 200, headers: { "content-type": "application/json" } }))
+    vi.stubGlobal("fetch", fetchMock)
+    await httpRequestScope({ apiHost: "http://localhost:8082", projectRoot: "/tmp" }, async () => {
+      const loaded = await resolveDdlContext({ ddlDigest: "sha256:abc" })
+      expect(loaded.tables).toHaveLength(1)
+    })
+    expect(String(fetchMock.mock.calls[0][0])).toBe(
+      "http://localhost:8082/api/ontology/v2/modeling/table-contexts/sha256%3Aabc",
+    )
   })
 
   it("task-agent 的 18 个诊断能力已包成 ToolDefinition", () => {

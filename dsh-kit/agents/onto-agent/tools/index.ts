@@ -25,6 +25,10 @@ import { MODELING_STAGES, STAGE_LABELS, planStage, type ModelingStage } from "..
 import { buildStageContext } from "../lib/stage-context"
 import { mergeModelSpec } from "../lib/merge"
 import { checkModelSpec, type ModelIssue } from "../lib/validate"
+import { completeModelFromDdl, ensureAttributeCoverage, ensureTableEntities } from "../lib/context-completion"
+import { ensureSemanticSeeds } from "../lib/semantic-seeds"
+import { loadModelingVocabulary, stageModelingContract, type ModelingVocabulary } from "../lib/modeling-contract"
+import { modelSpecFragmentSchema } from "../lib/fragment-schema"
 import { normalizeModelSpec, type ModelSpec } from "../lib/model-spec"
 import {
   getPlan,
@@ -38,6 +42,8 @@ import {
   updateOntoSession,
 } from "../lib/model-store"
 import { inferExisting, loadExistingOntology, searchExistingResources, validateModelOnServer } from "../lib/existing"
+import { loadStateRecord } from "../../../shared/tools/state-guard"
+import { ontoGuard } from "../state"
 
 const stageSchema = z.enum(["entities", "attributes", "relations"])
 const MODEL_REF = "session"
@@ -50,6 +56,19 @@ const ddlSource = {
 function asModel(value: unknown): ModelSpec | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
   return normalizeModelSpec(value)
+}
+
+function modelKeyOf(args: Record<string, unknown>, ctx: ToolContext): string | undefined {
+  if (typeof args.modelKey === "string" && args.modelKey.trim()) return args.modelKey.trim()
+  const input = ctx.input
+  if (input && typeof input === "object" && !Array.isArray(input)) {
+    const key = (input as Record<string, unknown>).modelKey
+    if (typeof key === "string" && key.trim()) return key.trim()
+  }
+  // 工作空间固定为 .../build_onto/{modelKey}；旧前端未传 modelKey 时也能恢复。
+  const workspace = String(ctx.directory || ctx.workspace || "")
+  const match = /[\\/]build_onto[\\/]([^\\/]+)/.exec(workspace)
+  return match?.[1]
 }
 
 function projectKeyOf(args: { projectKey?: unknown }, ctx: ToolContext): string | undefined {
@@ -71,16 +90,19 @@ function projectKeyOf(args: { projectKey?: unknown }, ctx: ToolContext): string 
 function ddlSourceOf(
   args: Record<string, unknown>,
   ctx: ToolContext,
-): { context?: unknown; ddlDigest?: string } {
-  if (args.context !== undefined) return { context: args.context }
-  if (typeof args.ddlDigest === "string" && args.ddlDigest) return { ddlDigest: args.ddlDigest }
+): { context?: unknown; ddlDigest?: string; modelKey?: string } {
+  const modelKey = modelKeyOf(args, ctx)
+  if (args.context !== undefined) return { context: args.context, ...(modelKey ? { modelKey } : {}) }
+  if (typeof args.ddlDigest === "string" && args.ddlDigest) return { ddlDigest: args.ddlDigest, ...(modelKey ? { modelKey } : {}) }
   const input = ctx.input
   if (input && typeof input === "object" && !Array.isArray(input)) {
     const record = input as Record<string, unknown>
-    if (record.context !== undefined) return { context: record.context }
-    if (typeof record.ddlDigest === "string" && record.ddlDigest) return { ddlDigest: record.ddlDigest }
+    if (record.context !== undefined) return { context: record.context, ...(modelKey ? { modelKey } : {}) }
+    if (typeof record.ddlDigest === "string" && record.ddlDigest) {
+      return { ddlDigest: record.ddlDigest, ...(modelKey ? { modelKey } : {}) }
+    }
   }
-  return {}
+  return modelKey ? { modelKey } : {}
 }
 
 type OwnerStage = "entities.units" | "attributes.units" | "relations.units"
@@ -103,6 +125,83 @@ function withOwnerStage(issue: ModelIssue): ModelIssue & { ownerStage: OwnerStag
   return { ...issue, ownerStage: ownerStageOf(issue) }
 }
 
+/**
+ * 自检通过后，模型可能已经并行发出下一个 context/merge 调用。
+ * 这些调用不再执行写入，也不作为错误；返回幂等收口提示，引导立即 finalize。
+ */
+function submitGate(toolName: string, ctx: ToolContext): Record<string, unknown> | null {
+  const state = loadOntoSession(ctx.sessionId)
+  const record = loadStateRecord(ctx.sessionId, ontoGuard)
+  if (record.state !== "submit" && record.state !== "check") return null
+  // check 态必须允许真正的自检调用；只拦截并行到达的旧阶段写/读工具。
+  if (record.state === "check" && toolName === "onto-check-model") return null
+  const submitted = record.state === "submit"
+  return {
+    ok: true,
+    code: submitted ? "E_ALREADY_PASSED" : "E_CHECK_REQUIRED",
+    passed: submitted,
+    noop: true,
+    stageComplete: true,
+    stage: null,
+    unitIndex: 0,
+    unitsTotal: 0,
+    message: submitted
+      ? "onto-check-model 已通过；可补充 openQuestions（只能提交该字段），否则当前只需调用 onto-finalize。本次多余调用未修改模型。"
+      : "当前阶段产物已合并，请先调用 onto-check-model；本次并行到达的旧调用未修改模型。",
+    modelRef: MODEL_REF,
+    modelHash: state.modelHash,
+    counts: modelCounts(state.model),
+    nextTool: submitted ? "onto-finalize" : "onto-check-model",
+  }
+}
+
+/**
+ * 自检通过后，允许一个不改变实体/关系的 openQuestions 补充。
+ *
+ * 覆盖告警要求模型记录“为何不采纳候选”，而模型常在 check 返回后才提交这些说明。
+ * 若仍按旧阶段写入处理，说明会被 noop 丢弃。这里只合并问题清单，并同步状态哈希；
+ * 任何实体、属性、域或关系变更仍被拒绝，必须回到对应阶段重新自检。
+ */
+function appendPostCheckQuestions(
+  ctx: ToolContext,
+  fragment: ModelSpec,
+  state: ReturnType<typeof loadOntoSession>,
+): Record<string, unknown> | null {
+  const record = loadStateRecord(ctx.sessionId, ontoGuard)
+  if (record.state !== "submit" || fragment.openQuestions.length === 0) return null
+  if (fragment.entities.length > 0 || fragment.relations.length > 0 || fragment.domains.length > 0 || fragment.terms.length > 0) {
+    return {
+      ok: false,
+      code: "E_MODEL_LOCKED_AFTER_CHECK",
+      message: "自检通过后只能补充 openQuestions；实体、属性、关系、域与术语变更必须回到对应阶段并重新 onto-check-model",
+      modelHash: state.modelHash,
+      nextTool: "onto-stage-plan",
+    }
+  }
+  const current = normalizeModelSpec(state.model)
+  const seen = new Set(current.openQuestions.map(question => `${question.question}\u0000${question.targetRef ?? ""}`))
+  const additions = fragment.openQuestions.filter(question => {
+    const key = `${question.question}\u0000${question.targetRef ?? ""}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+  const model = additions.length > 0
+    ? { ...current, openQuestions: [...current.openQuestions, ...additions] }
+    : current
+  const saved = updateOntoSession(ctx.sessionId, { model })
+  return {
+    ok: true,
+    noop: false,
+    questionsAdded: additions.length,
+    stageComplete: true,
+    modelRef: MODEL_REF,
+    modelHash: saved.modelHash,
+    counts: modelCounts(saved.model),
+    nextTool: "onto-finalize",
+  }
+}
+
 // ── 已有本体 / 检索 / 推理 ─────────────────────────────────────────────
 
 const PUBLISHED_ASSET_TOOLS = new Set(["onto-load-existing", "onto-search-resources", "onto-infer"])
@@ -122,7 +221,9 @@ function directTool<TInput, TOutput>(
         version: typeof version === "number" && version > 0 ? version : undefined,
         resolutionError: missingPublishVersionResult(),
       }
-      if (!policy.version && PUBLISHED_ASSET_TOOLS.has(tool.name)) {
+      // load-existing 本身承担“无发布版时降级”的职责：跳过已发布资产读取，
+      // 继续尝试草稿与 DDL，不能在状态机入口把首次建模永久堵在 load-existing。
+      if (!policy.version && PUBLISHED_ASSET_TOOLS.has(tool.name) && tool.name !== "onto-load-existing") {
         return sanitizeForLlm({
           ok: false,
           ...(policy.resolutionError ?? missingPublishVersionResult()),
@@ -139,6 +240,7 @@ const loadExistingToolRaw: ToolDefinition<Record<string, unknown>, Record<string
     "建模前的第一步：加载已发布业务本体摘要（业务域、术语）、当前建模草稿，以及草稿的 modelHash/counts。返回 available 与 warnings；服务端没有草稿接口时 warnings 会说明，不得伪造已有本体。intent=validate_only 且存在草稿时，下一步可直接 onto-check-model。",
   inputSchema: z.object({
     projectKey: z.string().optional().describe("项目标识；缺省从 run 输入读取"),
+    modelKey: z.string().optional().describe("当前建模记录 key；缺省从 run 输入读取"),
     publishVersion: z.number().int().positive().optional().describe("显式发布版；缺省用 run 钉定版本"),
     intent: z.enum(["create", "revise", "validate_only"]).optional().describe("建模意图"),
   }),
@@ -150,17 +252,27 @@ const loadExistingToolRaw: ToolDefinition<Record<string, unknown>, Record<string
     const loaded = await loadExistingOntology({
       ...(publishVersion ? { publishVersion } : {}),
       ...(projectKeyOf(args, ctx) ? { projectKey: projectKeyOf(args, ctx) } : {}),
+      ...(modelKeyOf(args, ctx) ? { modelKey: modelKeyOf(args, ctx) } : {}),
     })
     const state = loadOntoSession(ctx.sessionId)
-    const model = loaded.draftModel ?? state.model
+    const runInput = ctx.input && typeof ctx.input === "object" && !Array.isArray(ctx.input)
+      ? ctx.input as Record<string, unknown>
+      : {}
+    const runModel = asModel(runInput.currentModel)
+    // UI 每轮传入上一阶段的完整模型，优先级高于后端旧草稿，避免重复生成已完成阶段。
+    const model = runModel ?? loaded.draftModel ?? state.model
     saveOntoSession(ctx.sessionId, {
       ...state,
       model,
       existing: loaded.snapshot,
     })
     const validateOnly = args.intent === "validate_only"
+    const targetStage = runInput.stage === "attributes" || runInput.stage === "relations"
+      ? runInput.stage
+      : "entities"
     return {
       ...loaded.snapshot,
+      targetStage,
       modelRef: MODEL_REF,
       modelHash: modelHashOf(model),
       counts: modelCounts(model),
@@ -245,6 +357,8 @@ const stagePlanToolRaw: ToolDefinition<Record<string, unknown>, Record<string, u
   outputSchema: z.any(),
   timeoutMs: 60_000,
   async execute(args, ctx) {
+    const noop = submitGate("onto-stage-plan", ctx)
+    if (noop) return noop
     const context = await resolveDdlContext(ddlSourceOf(args, ctx))
     const stage = args.stage as ModelingStage
     const explicit = asModel(args.currentModel)
@@ -308,10 +422,17 @@ const stageContextToolRaw: ToolDefinition<Record<string, unknown>, Record<string
   }),
   outputSchema: z.any(),
   timeoutMs: 60_000,
+  // 属性上下文包含本 unit 全部字段及注释，不能按默认 8KB 收窄成只剩摘要。
+  maxResultBytes: 512 * 1024,
   async execute(args, ctx) {
+    const noop = submitGate("onto-stage-context", ctx)
+    if (noop) return noop
     const context = await resolveDdlContext(ddlSourceOf(args, ctx))
     const stage = args.stage as ModelingStage
     const unitIndex = Number(args.unitIndex)
+    const publishVersion = activePublishVersionPin()?.version ?? ctx.publishVersion
+    const vocabulary = await loadModelingVocabulary(publishVersion)
+    const contract = stageModelingContract(stage, vocabulary)
     const plan = getPlan(ctx.sessionId, stage)
     if (plan && plan.units.length === 0) {
       return {
@@ -340,6 +461,7 @@ const stageContextToolRaw: ToolDefinition<Record<string, unknown>, Record<string
       units,
       currentModel: model,
       instruction: typeof args.instruction === "string" ? args.instruction : undefined,
+      contract,
     }) as unknown as Record<string, unknown>
     return {
       ...bundle,
@@ -356,7 +478,7 @@ const mergeModelToolRaw: ToolDefinition<Record<string, unknown>, Record<string, 
     "把当前 unit 的 ModelSpec 片段并入会话态模型（确定性合并，不调模型）。必须按 onto-stage-plan 的 unitIndex 顺序调用；同一 unit 重复上报幂等。返回 modelHash/counts/stageComplete，不返回完整模型。",
   inputSchema: z.object({
     currentModel: z.any().optional().describe("离线/单测用；正常建模从会话态读取"),
-    fragment: z.any().describe("当前 unit 产出的 ModelSpec 片段"),
+    fragment: modelSpecFragmentSchema.describe("当前 unit 的 ModelSpec 增量片段；字段结构见 JSON Schema，枚举值见 stage-context 的 contract"),
     stage: stageSchema.optional().describe("当前阶段；缺省用会话态的当前计划阶段"),
     unitIndex: z.number().int().positive().optional().describe("当前 unit 序号；缺省用会话态计划"),
   }),
@@ -366,14 +488,24 @@ const mergeModelToolRaw: ToolDefinition<Record<string, unknown>, Record<string, 
     stage: z.string().nullable().optional(),
     unitIndex: z.number().optional(),
   }),
-  execute(args, ctx) {
-    const isModel = (value: unknown): boolean => !!value && typeof value === "object" && !Array.isArray(value)
-    if (!isModel(args.fragment)) {
+  async execute(args, ctx) {
+    const noop = submitGate("onto-merge-model", ctx)
+    if (noop) {
+      if (noop.noop !== true) return noop
+    }
+    const isModelObject = (value: unknown): boolean => !!value && typeof value === "object" && !Array.isArray(value)
+    if (!isModelObject(args.fragment)) {
       return {
         ok: false,
         code: "E_MODEL_INVALID",
         message: "fragment 必须是 ModelSpec JSON 对象",
       }
+    }
+    const submittedFragment = normalizeModelSpec(args.fragment)
+    if (noop?.noop === true) {
+      const postCheck = appendPostCheckQuestions(ctx, submittedFragment, loadOntoSession(ctx.sessionId))
+      if (postCheck) return postCheck
+      return noop
     }
     const state = loadOntoSession(ctx.sessionId)
     const stage = (args.stage as ModelingStage | undefined) ?? state.plan?.stage
@@ -387,7 +519,19 @@ const mergeModelToolRaw: ToolDefinition<Record<string, unknown>, Record<string, 
     }
     const base = asModel(args.currentModel) ?? state.model
     const fragment = normalizeModelSpec(args.fragment)
-    const model = mergeModelSpec(base, fragment, { stage })
+    let model = mergeModelSpec(base, fragment, { stage })
+    // 实体/属性阶段的机械完整性由代码补齐，避免模型漏表、漏列或写错来源键。
+    if (stage === "entities" || stage === "attributes") {
+      try {
+        const context = await resolveDdlContext(ddlSourceOf(args, ctx))
+        model = stage === "entities"
+          ? ensureSemanticSeeds(ensureTableEntities(model, context), context)
+          : ensureAttributeCoverage(model, context)
+      } catch (error) {
+        // 没有 DDL 上下文时不阻断模型片段合并；check 阶段会明确报告上下文缺失。
+        console.warn?.(`[onto-merge-model] DDL 确定性补全跳过: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
     const unitIndex = (args.unitIndex as number | undefined) ?? state.plan?.unitIndex ?? 0
     let progress: ReturnType<typeof markUnitMerged> = { ok: true }
     if (stage && state.plan) {
@@ -436,9 +580,11 @@ const checkModelToolRaw: ToolDefinition<Record<string, unknown>, Record<string, 
   }),
   timeoutMs: 60_000,
   async execute(args, ctx) {
+    const noop = submitGate("onto-check-model", ctx)
+    if (noop) return { ...noop, issues: [], summary: { errors: 0, warnings: 0 } }
     const state = loadOntoSession(ctx.sessionId)
     const explicit = asModel(args.model)
-    const model = explicit ?? state.model
+    let model = explicit ?? state.model
     if (!explicit && model.entities.length === 0 && model.relations.length === 0) {
       return {
         ok: false,
@@ -449,10 +595,18 @@ const checkModelToolRaw: ToolDefinition<Record<string, unknown>, Record<string, 
     }
     const warnings: string[] = []
     let local: ReturnType<typeof checkModelSpec> | undefined
+    let vocabulary: ModelingVocabulary | undefined
     try {
       const context = await resolveDdlContext(ddlSourceOf(args, ctx))
+      // 校验和 finalize 使用同一份确定性补全后的模型，避免“校验通过但交付缺列”。
+      model = completeModelFromDdl(model, context)
+      if (!explicit) updateOntoSession(ctx.sessionId, { model })
+      const publishVersion = activePublishVersionPin()?.version ?? ctx.publishVersion
+      vocabulary = await loadModelingVocabulary(publishVersion)
+      warnings.push(...vocabulary.warnings)
       local = checkModelSpec(context, model, {
         tableAssetIds: Array.isArray(args.tableAssetIds) ? (args.tableAssetIds as string[]) : undefined,
+        vocabulary,
       })
     } catch (error) {
       warnings.push(`本地确定性检查跳过：${error instanceof Error ? error.message : String(error)}`)
@@ -501,7 +655,8 @@ const checkModelToolRaw: ToolDefinition<Record<string, unknown>, Record<string, 
       modelRef: MODEL_REF,
       modelHash: saved.modelHash,
       counts: modelCounts(saved.model),
-      localValidation: { available: localAvailable, warnings },
+      localValidation: { available: local !== undefined, warnings },
+      vocabularySource: vocabulary?.source ?? "unavailable",
       serverValidation: {
         available: server.available,
         ok: server.available ? server.ok : null,

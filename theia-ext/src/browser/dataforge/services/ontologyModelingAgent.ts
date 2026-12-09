@@ -53,7 +53,7 @@ export interface OntologyModelingPlan {
 }
 
 export interface OntologyModelingRunParams {
-  /** 稳定模型身份；用于隔离智能体工作空间 `~/.dataforge/{backend_host}/{user}/build_onto/{model_key}`。 */
+  /** 稳定模型身份；用于隔离工作空间并读取/校验当前建模记录。 */
   modelKey: string;
   /** 当前登录用户名，作为工作空间的用户隔离段；为空时用 anonymous。 */
   userName?: string;
@@ -115,7 +115,7 @@ export const MODEL_SPEC_SCHEMA = {
             type: 'string',
             enum: ['declared_fk', 'identity_merge', 'aggregation', 'time_split', 'value_enum', 'geo_rollup', 'business_inference']
           },
-          derivationNote: { type: 'string', description: '推导口径说明，例如：按 customer_unique_id 归并' },
+          derivationNote: { type: 'string', description: '推导口径说明，例如：按稳定业务标识跨记录归并' },
           derivationSources: {
             type: 'array',
             items: {
@@ -146,7 +146,7 @@ export const MODEL_SPEC_SCHEMA = {
             }
           },
           description: { type: 'string' },
-          grain: { type: 'string', description: '业务粒度，例如：一行一个订单' },
+          grain: { type: 'string', description: '业务粒度，例如：一行/一个个体代表的业务对象' },
           domainCodes: { type: 'array', items: { type: 'string' } },
           representedBy: {
             type: 'array',
@@ -397,11 +397,20 @@ function describeToolLog(
   }
 
   if (status === 'error') {
+    // 收口后的并行多余调用由 kit 以 ok=true/noop 返回；若旧插件仍返回状态
+    // 拒绝，也只作为提示，不计入“N 个错误”，避免误导用户以为模型失败。
+    if (/E_STATE_TOOL|E_ALREADY_PASSED|already.*finalize|只需调用 onto-finalize/i.test(errorText(error))) {
+      return { level: 'info', stage, text: `${label}阶段已自检通过，等待提交结果` };
+    }
     return { level: 'error', stage, text: `${label}阶段 ${toolLabel} 执行失败：${errorText(error)}` };
   }
 
   if (status !== 'completed') {
     return null;
+  }
+
+  if (output?.noop === true) {
+    return { level: 'info', stage, text: '本阶段已自检通过，等待提交结果' };
   }
 
   if (tool === 'onto-stage-plan') {
@@ -606,10 +615,31 @@ async function runAgent(options: AgentRunOptions): Promise<unknown> {
     if (result.status === 'error') {
       throw new Error(`建模 agent 调用失败：${result.error?.message ?? '未知错误'}`);
     }
+    // DSH 适配器把完整终态 output 写入最后一条助手消息。优先使用它，
+    // 避免从被裁剪的工具日志中提取到“前 5 个实体”的不完整模型。
     const messages = await client.getMessages(sessionId, { limit: 200 });
-    const structured = extractModelResult(messages);
+    const finalParts = [...messages].reverse()
+      .filter(message => message.role === 'assistant')
+      .flatMap(message => [...(message.parts ?? [])].reverse());
+    const finalTextPart = finalParts.find(part =>
+      part.type === 'text'
+      && 'text' in part
+      && typeof (part as { text?: unknown }).text === 'string'
+      && ((part as { text: string }).text).includes('"model"')
+    ) as { text?: string } | undefined;
+    const finalText = finalTextPart?.text;
+    let structured: unknown = null;
+    if (finalText) {
+      try {
+        const outcome = JSON.parse(finalText) as { model?: unknown; status?: string };
+        if (looksLikeModelSpec(outcome.model)) structured = outcome.model;
+      } catch {
+        // 终态文本可能是其他提示；继续走历史消息提取兜底。
+      }
+    }
+    structured ??= extractModelResult(messages);
     if (!structured) {
-      throw new Error('建模 agent 未返回可识别的 ModelSpec JSON（请确认 ontology-modeler 套件已安装并完成 merge/check 工具）');
+      throw new Error('建模 agent 已结束但未返回完整 ModelSpec；请检查 DSH 终态回执中的 output.model 是否存在');
     }
     options.onLog?.({
       level: 'success',
@@ -724,6 +754,7 @@ export async function runOntologyModeling(params: OntologyModelingRunParams): Pr
     payload: {
       task: 'model',
       stage: params.stage,
+      modelKey,
       ddlDigest,
       ...(params.databaseName ? { databaseName: params.databaseName } : {}),
       ...(params.datasourceId !== undefined ? { datasourceId: params.datasourceId } : {}),

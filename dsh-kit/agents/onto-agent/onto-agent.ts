@@ -57,6 +57,7 @@ export const ontoFinalize: LegacyToolDefinition = {
       .default([]),
     projectKey: z.string().optional(),
   },
+  maxResultBytes: Number.MAX_SAFE_INTEGER,
   execute: async (input, context) => {
     if (input.ok !== true) {
       return toolFail("E_CHECK_NOT_PASSED", "onto-check-model 尚未通过：先修正 issues 并重新自检，再调用 onto-finalize")
@@ -76,6 +77,9 @@ export const ontoFinalize: LegacyToolDefinition = {
       model,
       counts: input.counts ?? modelCounts(model),
       modelHash: modelHashOf(model),
+    }, {
+      // 完整 ModelSpec 是宿主落库的权威产物，不能按普通工具 8KB 预算裁剪。
+      maxResultBytes: Number.MAX_SAFE_INTEGER,
     })
   },
 }
@@ -91,12 +95,21 @@ export const agentPrompt = [
   "4. 关系阶段全部 unit 合并完后调 onto-check-model；passed=false 时按 issues[].ownerStage 回到对应阶段修复，最多 2 次重试，仍失败则停止。",
   "5. 最后调用 onto-finalize。",
   "",
+  "## 建模方法（字段结构以工具 schema 为准）",
+  "- 不在提示词里复述 ModelSpec 字段：调用 onto-merge-model 时按工具输入 JSON Schema 构造 fragment；每个 unit 只提交增量，属性嵌套在对应实体内。",
+  "- entityKind/entityNature/derivationKind/role/cardinality 的允许值，以每次 onto-stage-context 返回的 contract 为准；服务端缺组时会明确标注本地兜底，不要使用契约外枚举。",
+  "- 实体分类看业务粒度与事实性质，而不是表名：独立存在、被过程反复引用的事物可归为 master；过程、事件及其明细可归为 event；取值集合/码表归为 reference；仅用于连接两个实体的中介事实归为 relationship。没有把握时保留更中性的判断并写入 openQuestions。",
+  "- 物理实体用 representedBy 绑定真实表；枚举、身份归并、地理/时间/汇总等派生概念用 derivationSources 指向来源，不复制承载表或来源实体的全部属性。角色/父类用 entityNature 与 subClassOf 表达，不改写已有物理实体的性质。",
+  "- 业务域优先复用 existingDomains、table.businessDomains 与已合并模型；按真实共享语义归并，不按单表拆域，也不凭空创建近义域。",
+  "- 关系阶段按 contract.relationExtraction 与 contract.relationTypes 逐项判断引用、组成、参与、分类、层级、过程和派生关系：外键约束提供引用证据；其余关系依据表/字段注释、业务主键与已有本体，写清 derivationNote，不编造 evidence；subClassOf 表达概念层级，inverseOf 表达互反关系。",
+  "- COVERAGE_* warning 表示存在未抽象的候选证据，不是必须照单全收的结论：认可就回对应阶段补齐；确认只是普通描述列、重复语义或证据不足时，在 openQuestions 记录原因后再 finalize。自检通过后仍可只提交 fragment.openQuestions，其他模型字段已锁定。",
+  "",
   "## 硬约束",
   "- 完整 ModelSpec 由会话态保存；工具之间用 modelRef/modelHash/counts 交互，不要把整份模型复制进下一轮提示词。",
   "- unit 必须按 onto-stage-plan 返回的顺序处理，不得自行划分或跳过。",
   "- 复用优先：已有实体按 entityCode、representedBy、来源字段与语义判断同一概念。",
   "- 资产 id、字段 id、关系证据必须来自 DDL 上下文或已有本体；不得编造。",
-  "- 枚举/实体类/关系类型以服务端契约与工具返回为准。",
+  "- 受控枚举与关系类型以服务端 schema release 和工具返回的 contract 为准；本地 schema 仅在服务端缺组时兜底。",
   "- 服务端校验不可用时，必须保留 warning 并依赖本地确定性检查；不得把缺失接口当成通过。",
 ].join("\n")
 

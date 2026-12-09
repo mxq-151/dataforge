@@ -3,7 +3,7 @@
  *
  * 工作流/阶段在代码里硬编码；但「输出里允许出现哪些枚举、实体类、关系」不在
  * 客户端写死，而是从服务端读取：
- *   GET /ontology/v2/schema-releases/latest   → vocabulary / entityClasses / relations
+ *   GET /ontology/v2/releases/schema/latest   → vocabulary / entityClasses / relations
  *
  * 一次 run 只读一次并缓存；服务端不可用时返回空契约并告警，不阻断流程。
  */
@@ -52,7 +52,7 @@ export async function loadServerContract(publishVersion?: number): Promise<Serve
 
   const release = await getLatestSchemaRelease().catch(() => null)
   if (!release || release.status !== "ok" || !release.data) {
-    warnings.push("未能读取 schema-releases/latest")
+    warnings.push("未能读取 releases/schema/latest")
   }
   const vocabulary: Record<string, string[]> = {}
   const rawVocab = (release?.data?.vocabulary?.vocabularies ?? {}) as JsonObject
@@ -91,7 +91,7 @@ export function contractPrompt(contract: ServerContract): string {
     return "（服务端契约未读取到；只使用工具返回的上下文，不要编造枚举值。）"
   }
   return [
-    "## 服务端输出契约（来自 schema-releases/latest，禁止使用契约外的枚举）",
+    "## 服务端输出契约（来自 releases/schema/latest，禁止使用契约外的枚举）",
     JSON.stringify(contract.vocabulary, null, 2),
     contract.entityClasses.length > 0 ? `实体类：${contract.entityClasses.join(", ")}` : "",
     contract.relations.length > 0 ? `关系：${contract.relations.join(", ")}` : "",

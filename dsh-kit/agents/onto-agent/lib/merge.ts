@@ -12,6 +12,7 @@
 import {
   convergeModelSpec,
   isProvisionalEntity,
+  isNonPhysicalConcept,
   normalizeModelSpec,
   type ModelSpec,
   type ModelSpecDomain,
@@ -30,6 +31,11 @@ export interface MergeOptions {
 const entityKey = (entity: ModelSpecEntity): string => entity.entityCode
 
 const relationSemanticKey = (relation: ModelSpecRelation): string => {
+  if (relation.evidence.length === 0) {
+    return relation.inverseOf
+      ? `${relation.fromEntity}->${relation.toEntity}#inverse:${relation.inverseOf}`
+      : `${relation.fromEntity}->${relation.toEntity}#${relation.derivation ?? "business_inference"}:${relation.relationCode}`
+  }
   const evidence = relation.evidence
     .map(
       (item) =>
@@ -37,9 +43,7 @@ const relationSemanticKey = (relation: ModelSpecRelation): string => {
     )
     .sort()
     .join("|")
-  return evidence
-    ? `${relation.fromEntity}->${relation.toEntity}#${evidence}`
-    : `${relation.fromEntity}->${relation.toEntity}#${relation.relationCode}`
+  return `${relation.fromEntity}->${relation.toEntity}#fk:${evidence}`
 }
 
 const questionKey = (question: ModelOpenQuestion): string =>
@@ -86,6 +90,10 @@ const mergeEntityDefinition = (existing: ModelSpecEntity, incoming: ModelSpecEnt
   ...incoming,
   attributes: incoming.attributes.length > 0 ? incoming.attributes : existing.attributes,
   naturalKey: incoming.naturalKey.length > 0 ? incoming.naturalKey : existing.naturalKey,
+  // 物理实体的承载表是机械事实，重跑时不允许被省略 representedBy 的片段清空。
+  representedBy: incoming.representedBy.length > 0 || isNonPhysicalConcept(incoming)
+    ? incoming.representedBy
+    : existing.representedBy,
   ...(incoming.enumIndividuals && incoming.enumIndividuals.length > 0
     ? { enumIndividuals: incoming.enumIndividuals }
     : existing.enumIndividuals

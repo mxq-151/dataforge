@@ -2,8 +2,8 @@
  * 本体数据集读取与完整性断言（四套 agentkit 共用）。
  *
  * v1 dataset-snapshots 已下线，读面改为「发布版 + 资产枚举」：
- * - `GET /ontology/v2/publish/current` 取当前 `publishVersion`（显式 publishVersion 优先）；
- * - `GET /ontology/v2/schema-releases/latest` 的 `vocabulary.entityClasses`（跳过 abstract）
+ * - `GET /ontology/v2/releases/current` 取当前 `publishVersion`（显式 publishVersion 优先）；
+ * - `GET /ontology/v2/releases/schema/latest` 的 `vocabulary.entityClasses`（跳过 abstract）
  *   枚举实体类型，逐类 `GET /ontology/v2/assets?scope=published&publishVersion=N` 分页；
  * - 逐资产 `GET /ontology/v2/assets?assetId=…` 读 payload/relations（表详情内联 fields）；
  * - §5.2 硬要求：实际实体数必须等于发布版 `assetCount`，`contentHash` 必须存在，任一资产

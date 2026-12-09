@@ -8,6 +8,8 @@
  * 跨阶段只传递已确认的模型（实体/属性），不传递其他阶段的表结构明细。
  */
 import type { DdlContext, DdlContextTable, ModelSpec, ModelSpecEntity } from "./model-spec"
+import type { StageModelingContract } from "./modeling-contract"
+import { detectTableSemanticSignals, type TableSemanticSignals } from "./semantic-signals"
 import { planStage, type ModelingStage, type StageUnit } from "./stages"
 
 export interface StageContextEntity {
@@ -62,6 +64,8 @@ export interface StageContextTable {
   existingEntities: Array<{ entityCode: string; name: string; entityKind?: string | null; domainCodes: string[] }>
   /** 仅属性阶段返回。 */
   columns?: StageContextColumn[]
+  /** 仅实体阶段返回：高置信语义候选列，供派生概念/业务域判断。 */
+  semanticSignals?: TableSemanticSignals
   /** 仅关系阶段返回。 */
   constraints?: StageContextConstraint[]
   /** 仅关系阶段返回：承载该表的实体编码。 */
@@ -86,6 +90,8 @@ export interface StageContextBundle {
   tableDirectory?: Array<{ tableAssetId: string; tableName: string }>
   existingDomains: Array<{ domainCode: string; name: string }>
   referencedTables: Array<{ tableAssetId: string; tableName: string }>
+  /** 本阶段受控词表与关系抽取口径；结构字段由工具 JSON Schema 提供。 */
+  contract?: StageModelingContract
   instruction?: string
   note?: string
 }
@@ -97,6 +103,7 @@ export interface StageContextInput {
   units?: StageUnit[]
   currentModel?: ModelSpec | null
   instruction?: string
+  contract?: StageModelingContract
 }
 
 const tableById = (context: DdlContext): Map<string, DdlContextTable> =>
@@ -212,11 +219,25 @@ export function buildStageContext(input: StageContextInput): StageContextBundle 
       tableName: table.tableName,
     })),
     ...(input.instruction?.trim() ? { instruction: input.instruction.trim() } : {}),
+    ...(input.contract ? { contract: input.contract } : {}),
   }
 
   if (input.stage === "entities") {
-    // 只要表级信息：不返回 columns / constraints，避免把字段带进上下文。
-    bundle.tables = unitTables.map(toTableBase)
+    // 表级信息 + 少量高置信语义列：不返回全量字段/约束，避免实体阶段退化成抄表，
+    // 同时让模型能在首次抽象时看到状态、自然标识、地理与时间证据。
+    bundle.tables = unitTables.map(table => ({
+      ...toTableBase(table),
+      semanticSignals: detectTableSemanticSignals(table),
+    }))
+    bundle.note = [
+      "semanticSignals 是按列名/注释识别的候选，不是结论；先阅读 tableComment、businessDomains 与列证据，再决定是否抽象。",
+      "enumColumns：只有取值边界明确时才提升为枚举概念，个体必须来自注释、码表或已知事实；外键指向的码表不重复提升。",
+      "identityColumns：稳定业务标识可用于跨记录归并主体；仅技术主键不意味着存在第二个主体。",
+      "geoColumns：区域/地址/坐标字段可用于地理归属或上卷；没有层级证据时不要编造行政区划关系。",
+      "temporalColumns：同一业务过程的多个时间节点可拆成过程/阶段概念；普通时间戳不必拆分。",
+      "派生概念用 derivationSources 指向来源表/列，不复制承载表，不编造 sourceFieldId；概念层级用 subClassOf。",
+      "业务域优先复用 existingDomains、table.businessDomains 与已合并实体的域；没有可靠依据时不要按表名猜新域，也不要为近义名称重复建域。",
+    ].join("\n")
     return bundle
   }
 
@@ -229,6 +250,12 @@ export function buildStageContext(input: StageContextInput): StageContextBundle 
     }))
     if (bundle.entities.length === 0) {
       bundle.note = "本 unit 没有实体；先完成实体类阶段再补属性。"
+    } else {
+      bundle.note = [
+        "只提交本 unit 实体的增量属性；属性嵌套在实体内，字段 id 直接复制 columns[].fieldAssetId。",
+        "缺失的物理列、主键与 required 会由代码按 DDL 补齐；你只需命名业务语义、判断 role、补充派生属性/枚举个体。",
+        "派生概念的属性必须能由其 derivationSources 支撑；不要复制来源实体的全部列。",
+      ].join("\n")
     }
     return bundle
   }
@@ -246,6 +273,15 @@ export function buildStageContext(input: StageContextInput): StageContextBundle 
   }))
   if (bundle.tableDirectory.length === 0) {
     bundle.note = "上下文中没有可解析的表。"
+  } else {
+    bundle.note = [
+      "先抽取有明确证据的关系，再补充有业务依据的关系；端点只能取 entityIndex 中的 entityCode。",
+      "声明外键：按 constraints 的真实列对填写 evidence，代码也会补漏；不要把推导标记写进证据列。",
+      "概念关系：派生概念与其来源主体之间用对应 derivation 表达；分类/归属/汇总/时间过程等关系不需要伪造外键，写 derivationNote。",
+      "概念层级用 subClassOf；互反关系用 inverseOf，反向关系由代码成对补全。",
+      "cardinality 由两端实例的实际对应关系判断，optional 由外键可空性与业务约束判断；不要仅凭列名猜测。",
+      "只合并本 unit 的关系；同一对端点、同一证据列对不要重复提交。证据不足但可能重要的关系写入 openQuestions。",
+    ].join("\n")
   }
   return bundle
 }

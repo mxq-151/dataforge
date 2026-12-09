@@ -30,8 +30,8 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe("本体只读客户端（v1/v2 前缀）", () => {
-  it("publish/current 走 v2 并返回完整性字段", async () => {
+describe("本体只读客户端（v2 releases 读面）", () => {
+  it("releases/current 走 v2 并返回完整性字段", async () => {
     const fetchMock = vi.fn(async () => reply({
       code: 200,
       message: "ok",
@@ -56,25 +56,25 @@ describe("本体只读客户端（v1/v2 前缀）", () => {
       expect(result.data.stateRevision).toBe(7)
       expect(result.data.status).toBe("SUCCESS")
     }
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/publish/current")
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/releases/current")
   })
 
-  it("assets 走 publish 读面且查询参数用 publishVersion", async () => {
+  it("assets 走 releases 读面且查询参数用 publishVersion", async () => {
     const fetchMock = vi.fn(async () => reply(envelope({ records: [], total: 0, current: 1, size: 20, pages: 0 })))
     vi.stubGlobal("fetch", fetchMock)
     const result = await listAssets({ entityType: "SourceEntity", scope: "published", publishVersion: 7, size: 20 })
     expect(result.status).toBe("ok")
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://localhost:8082/api/ontology/v2/publish/assets?entityType=SourceEntity&scope=published&publishVersion=7&offset=0&limit=20",
+      "http://localhost:8082/api/ontology/v2/releases/assets?entityType=SourceEntity&scope=published&publishVersion=7&offset=0&limit=20",
     )
   })
 
-  it("schema-releases/latest 走 v2", async () => {
+  it("releases/schema/latest 走 v2", async () => {
     const fetchMock = vi.fn(async () => reply(envelope({ releaseVersion: "v1.5", vocabulary: { entityClasses: [] } })))
     vi.stubGlobal("fetch", fetchMock)
     const result = await getLatestSchemaRelease()
     expect(result.status).toBe("ok")
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/schema-releases/latest")
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/releases/schema/latest")
   })
 
   it("内层 failed 时保留后端错误码，不糊成统一失败", async () => {
@@ -107,7 +107,7 @@ describe("本体只读客户端（v1/v2 前缀）", () => {
 
     const accepted = await queryGraph({ query: "SELECT ?s WHERE { ?s ?p ?o } LIMIT 1" })
     expect(accepted.status).toBe("ok")
-    expect(fetchMock.mock.calls[0][0]).toContain("/api/ontology/v2/graph/query")
+    expect(fetchMock.mock.calls[0][0]).toContain("/api/ontology/v2/graph/sparql")
   })
 
   it("未注入 DATAFORGE_API_HOST 时给出可操作错误", async () => {
@@ -224,7 +224,7 @@ describe("业务域/术语/流程列表走 /v2/assets", () => {
     expect(all.data.total).toBe(2)
     expect(all.data.records[0]).toMatchObject({ termCode: "t_credit", domainCode: "customer", status: "active" })
     expect(fetchMock.mock.calls[0][0]).toBe(
-      "http://localhost:8082/api/ontology/v2/publish/assets?entityType=BusinessTerm&offset=0&limit=100",
+      "http://localhost:8082/api/ontology/v2/releases/assets?entityType=BusinessTerm&offset=0&limit=100",
     )
 
     const byAlias = await listBusinessTerms({ keyword: "授信" })

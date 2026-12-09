@@ -502,12 +502,32 @@ export function guardTool(config: GuardConfig, toolName: string, def: LegacyTool
       const result = await def.execute(input, { ...context, guardFacts: facts })
       const classification = classificationFor(config, toolName, result)
       if (classification.execution === "failed") {
+        // 真实失败原因写入会话 facts：turn 收口时据此给出可操作信息，
+        // 避免最终只剩“连续 N 次要求继续后仍未推进”，无法定位是版本、鉴权还是网络问题。
+        try {
+          const latest = loadStateRecord(sessionId, config).facts
+          writeRecord(sessionId, config, current, {
+            ...latest,
+            lastToolFailure: {
+              tool: toolName,
+              code: classification.code,
+              message: classification.message,
+              ...(classification.retryable ? { retryable: true } : {}),
+              at: new Date().toISOString(),
+            },
+          })
+        } catch {
+          // 失败原因记录不能覆盖工具原始错误。
+        }
         return result
       }
 
       const parsed = parseToolResult(result) ?? {
         ...classification.raw,
         ...(classification.verdict ? { verdict: classification.verdict } : {}),
+      }
+      if (parsed.ok !== false) {
+        delete facts.lastToolFailure
       }
       const outputProblem = validateStatefulToolOutput(def.outputSchema, parsed, toolName)
       if (outputProblem) {

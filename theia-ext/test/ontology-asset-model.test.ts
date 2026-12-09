@@ -10,10 +10,13 @@ import * as assert from 'node:assert/strict';
 import {
   KIND_CONFIG,
   UNCLASSIFIED_KEY,
+  buildTableDetails,
   collectPublishedAssets,
   domainsOfTableIds,
+  fieldOrdinal,
   leafOf,
   parentTableId,
+  resolveParentTableId,
   relList,
   rowSubtitle,
   rowTitle,
@@ -265,6 +268,91 @@ describe('toRowFromPublished（/publish/assets 行 → 行）', () => {
     // 主域取关系展开序（customer），sourceTable 的 payment 保留在 domainCodes
     assert.equal(version.domainCode, 'customer');
     assert.ok(version.domainCodes.includes('payment'));
+  });
+});
+
+describe('buildTableDetails（发布版表/字段内联）', () => {
+  const NEW_TABLE = 'table:hive/olist_ods/olist_order_items';
+  const NEW_FIELD = `${NEW_TABLE}/order_id`;
+  const OLD_TABLE = TABLE;
+  const OLD_FIELD = FIELD;
+
+  function published(
+    assetId: string,
+    entityType: string,
+    payload: Record<string, unknown> | null
+  ) {
+    return {
+      assetId,
+      assetVersion: 1,
+      entityType,
+      contentHash: null,
+      payload,
+      publishedAt: null
+    };
+  }
+
+  test('新三段表身份：table:{engine}/{db}/{table} 的字段全部归入父表', () => {
+    const details = buildTableDetails(
+      [published(NEW_TABLE, 'SourceEntity', { payload: { table: 'olist_order_items' }, relations: { hasField: [NEW_FIELD] } })],
+      [published(NEW_FIELD, 'SourceField', { payload: { column: 'order_id', type: 'string' } })]
+    );
+    assert.equal(details[NEW_TABLE].fields.length, 1);
+    assert.equal(details[NEW_TABLE].fields[0].assetId, NEW_FIELD);
+  });
+
+  test('旧四段表身份：字段同样归入父表，表自身不会被当成字段', () => {
+    const details = buildTableDetails(
+      [published(OLD_TABLE, 'SourceEntity', { payload: { table: 'dwd_sales_order_d' } })],
+      [
+        published(OLD_TABLE, 'SourceEntity', null),
+        published(OLD_FIELD, 'SourceField', { payload: { column: 'order_id' } })
+      ]
+    );
+    assert.deepEqual(details[OLD_TABLE].fields.map(field => field.assetId), [OLD_FIELD]);
+  });
+
+  test('缺少 hasField 时按已加载表 ID 前缀归属；无匹配表的字段不猜测', () => {
+    const orphan = 'table:hive/other_db/other_table/id';
+    assert.equal(resolveParentTableId(NEW_FIELD, [NEW_TABLE]), NEW_TABLE);
+    assert.equal(resolveParentTableId(orphan, [NEW_TABLE]), null);
+    const details = buildTableDetails(
+      [published(NEW_TABLE, 'SourceEntity', null)],
+      [published(NEW_FIELD, 'SourceField', null), published(orphan, 'SourceField', null)]
+    );
+    assert.deepEqual(details[NEW_TABLE].fields.map(field => field.assetId), [NEW_FIELD]);
+  });
+
+  test('hasField 声明优先于字符串前缀（兼容 cluster/catalog 迁移后的引用）', () => {
+    const legacyField = 'table:kyuubi-local/_unset/olist_ods/olist_order_items/order_id';
+    const declared = new Map([[legacyField, NEW_TABLE]]);
+    assert.equal(resolveParentTableId(legacyField, [NEW_TABLE], declared), NEW_TABLE);
+    const details = buildTableDetails(
+      [published(NEW_TABLE, 'SourceEntity', { relations: { hasField: [legacyField] } })],
+      [published(legacyField, 'SourceField', { payload: { column: 'order_id' } })]
+    );
+    assert.equal(details[NEW_TABLE].fields.length, 1);
+  });
+
+  test('字段按 ordinal 排序：先解 {payload} 包裹，字符串序号也可比较', () => {
+    assert.equal(fieldOrdinal({ payload: { ordinal: 2 } }), 2);
+    assert.equal(fieldOrdinal({ payload: { ordinal: '10' } }), 10);
+    assert.equal(fieldOrdinal(null), Number.MAX_SAFE_INTEGER);
+    const second = `${NEW_TABLE}/price`;
+    const third = `${NEW_TABLE}/freight`;
+    const details = buildTableDetails(
+      [published(NEW_TABLE, 'SourceEntity', null)],
+      [
+        published(third, 'SourceField', { ordinal: 3 }),
+        published(NEW_FIELD, 'SourceField', { payload: { ordinal: '1' } }),
+        published(second, 'SourceField', { payload: { ordinal: 2 } })
+      ]
+    );
+    assert.deepEqual(details[NEW_TABLE].fields.map(field => field.assetId), [
+      NEW_FIELD,
+      second,
+      third
+    ]);
   });
 });
 

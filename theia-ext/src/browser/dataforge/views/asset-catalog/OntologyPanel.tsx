@@ -31,9 +31,9 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { ontologyApi } from '../../api/ontology';
-import type { AssetDetailVO, AssetFieldVO, PublishedAssetVO, PublishVersionVO } from '../../api/ontology';
+import type { AssetDetailVO, PublishedAssetVO, PublishVersionVO } from '../../api/ontology';
 import { ApiError } from '../../api';
-import { contentOf, collectPublishedAssets, parentTableId } from './ontologyAssetModel';
+import { buildTableDetails, contentOf, collectPublishedAssets, leafOf } from './ontologyAssetModel';
 import './OntologyPanel.css';
 
 /** 资产生命周期态（发布版只含已发布资产，固定 published）。 */
@@ -56,7 +56,10 @@ interface TableRow extends PublishedAssetVO {
   table: string;
 }
 
-/** 资产 id：table:{cluster}/{catalog}/{db}/{table}；末两段即库与表。 */
+/**
+ * 表资产 id 的库/表展示段：稳定身份为 table:{engine}/{db}/{table}，
+ * 旧身份为 table:{cluster}/{catalog}/{db}/{table}；两种形态都取末两段。
+ */
 const parseTableAsset = (assetId: string): { db: string; table: string } => {
   const raw = assetId.startsWith('table:') ? assetId.slice('table:'.length) : assetId;
   const parts = raw.split('/').filter(Boolean);
@@ -68,10 +71,7 @@ const parseTableAsset = (assetId: string): { db: string; table: string } => {
   return { db, table };
 };
 
-const assetLeaf = (assetId: string): string => {
-  const slash = assetId.lastIndexOf('/');
-  return slash >= 0 ? assetId.slice(slash + 1) : assetId;
-};
+const assetLeaf = (assetId: string): string => leafOf(assetId);
 
 /** 读 payload 文本字段：null/undefined 归一为空串。 */
 const asText = (payload: Record<string, unknown> | null | undefined, key: string): string => {
@@ -146,63 +146,6 @@ const pkColumnsOf = (payload: Record<string, unknown> | null | undefined): strin
   return Array.isArray(value) ? value.map(String) : [];
 };
 
-/** 字段序号（payload.ordinal），缺失排最后；用于字段列表按建表列序展示。 */
-const ordinalOf = (payload: Record<string, unknown> | null | undefined): number => {
-  const value = payload?.ordinal;
-  const num = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;
-  return Number.isFinite(num) ? num : Number.MAX_SAFE_INTEGER;
-};
-
-/**
- * 发布版表 + 字段清单 → 表详情（AssetDetailVO 形态，替代旧按 assetId 的单表详情接口）：
- * 字段资产按父表 assetId（table:{cluster}/{db}/{table}/{column} → 前 4 段）分组内联，
- * 先按 payload.ordinal 排序再分组，保证字段表按建表列序展示。
- */
-const buildDetails = (
-  tables: PublishedAssetVO[],
-  fields: PublishedAssetVO[]
-): Record<string, AssetDetailVO> => {
-  const sortedFields = [...fields].sort(
-    (a, b) =>
-      ordinalOf(a.payload as Record<string, unknown>) - ordinalOf(b.payload as Record<string, unknown>) ||
-      a.assetId.localeCompare(b.assetId)
-  );
-  const byTable = new Map<string, AssetFieldVO[]>();
-  for (const field of sortedFields) {
-    const parentId = parentTableId(field.assetId);
-    // parentId 等于自身说明是表资产本身（4 段 body），非字段引用，跳过。
-    if (!parentId || parentId === field.assetId) {
-      continue;
-    }
-    const list = byTable.get(parentId) ?? [];
-    list.push({
-      assetId: field.assetId,
-      entityType: field.entityType,
-      assetVersion: field.assetVersion,
-      state: 'published',
-      contentHash: field.contentHash,
-      payload: field.payload ?? {}
-    });
-    byTable.set(parentId, list);
-  }
-  const out: Record<string, AssetDetailVO> = {};
-  for (const table of tables) {
-    out[table.assetId] = {
-      assetId: table.assetId,
-      entityType: table.entityType,
-      assetVersion: table.assetVersion,
-      state: 'published',
-      contentHash: table.contentHash,
-      deleteTag: 0,
-      publishVersion: null,
-      payload: table.payload ?? {},
-      relations: null,
-      fields: byTable.get(table.assetId) ?? []
-    };
-  }
-  return out;
-};
-
 const OntologyPanel: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -269,7 +212,7 @@ const OntologyPanel: React.FC = () => {
       setAssets(tables.rows);
       setAssetTotal(tables.total);
       setFieldsTruncated(fields.truncated);
-      setDetails(buildDetails(tables.rows, fields.rows));
+      setDetails(buildTableDetails(tables.rows, fields.rows));
       setSelectedId(prev => (prev && tables.rows.some(item => item.assetId === prev) ? prev : null));
     } catch (error) {
       console.error('库表清单读取失败:', error);

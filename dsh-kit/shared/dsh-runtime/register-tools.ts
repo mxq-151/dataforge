@@ -19,6 +19,11 @@ const PUBLISH_ASSET_READ_TOOLS = new Set([
   "onto-search-resources",
   "onto-infer",
 ])
+/**
+ * 这些工具自身负责缺版本降级（返回 warning + 空已有资产），不能在闸门处
+ * 统一硬拦截，否则首次建模会永久停在 load-existing。
+ */
+const PUBLISH_VERSION_OPTIONAL_TOOLS = new Set(["onto-load-existing"])
 /** 执行轨迹只需要标题摘要；避免把整篇文档/代码正文重复经事件桥发送。 */
 function eventToolInput(input) {
   try {
@@ -112,7 +117,7 @@ export function registerDocsTools(ctx, options) {
             const pinned = await ensurePinnedPublishVersion(binding, backend)
             const publishVersion = typeof pinned === "number" && pinned > 0 ? pinned : undefined
             const resolutionError = pinned === undefined ? publishPinError(binding, pinned) : undefined
-            if ((pinned === undefined || pinned === 0) && PUBLISH_ASSET_READ_TOOLS.has(tool.name)) {
+            if ((pinned === undefined || pinned === 0) && PUBLISH_ASSET_READ_TOOLS.has(tool.name) && !PUBLISH_VERSION_OPTIONAL_TOOLS.has(tool.name)) {
               return canonicalToolValue({
                 ok: false,
                 ...(pinned === 0
@@ -175,6 +180,11 @@ export function registerDocsTools(ctx, options) {
                 const finalizeTool = spec.tools.find(item => item.finalize)
                 let output = { ...args }
                 if (finalizeTool?.legacy?.execute) {
+                  // 与普通 raw 工具一致：尊重工具显式声明的大结果预算。
+                  // onto-finalize 的完整 model 是宿主落库的权威产物，不能在这里截断。
+                  const finalizeBudget = finalizeTool.raw?.maxResultBytes
+                    ? { maxBytes: finalizeTool.raw.maxResultBytes }
+                    : undefined
                   const raw = await finalizeTool.legacy.execute(args, {
                     sessionID: sessionId,
                     runId: sessionId,
@@ -187,6 +197,7 @@ export function registerDocsTools(ctx, options) {
                     signal: exec.signal,
                     publishVersion,
                   })
+                  // raw 可能是已按大预算序列化的字符串；直接解析，不能再次默认裁剪。
                   const parsed = typeof raw === "string" ? JSON.parse(raw) : raw
                   if (parsed?.ok === false) return canonicalToolValue(parsed)
                   output = { ...(parsed ?? {}) }
@@ -244,6 +255,8 @@ export function registerDocsTools(ctx, options) {
               options.markActivity?.(binding, { writeOccurred: true })
             }
             const safeResult = canonicalToolValue(result)
+            // finalize 的完整模型只走宿主事件/终态回执，不把大JSON再次塞进模型时间线。
+            // DSH 工具返回保留业务结果；事件桥的展示副本仍按 8KB 截断。
             await postDshEvent(envelope.bridgeUrl, sanitizeForLlm({
               type: parsed?.ok === false ? "tool.failed" : "tool.succeeded",
               dataforgeSessionId: rootSessionId,

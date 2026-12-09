@@ -274,7 +274,13 @@ function rootSpec(id: keyof typeof ROOT_AGENTS): DshAgentSpec {
   const childIds = Object.keys(subAgents)
   const tools = toolSpecs(agent.tools as ToolDefinition[], id)
   if (childIds.length > 0) tools.unshift(dispatchSpec(id, childIds))
-  tools.push(fromLegacy(guard.finalizeTool, finalize, true))
+  const finalizeSpec = fromLegacy(guard.finalizeTool, finalize, true)
+  if (id === "onto-agent") {
+    // finalize 的 model 是宿主落库的权威产物，不能按普通工具 8KB 预算裁剪；
+    // 该结果仍会进入 DSH 日志，但不会作为下一步提示词再次发给模型。
+    finalizeSpec.legacy = { ...finalizeSpec.legacy, maxResultChars: Number.MAX_SAFE_INTEGER }
+  }
+  tools.push(finalizeSpec)
   const spec: DshAgentSpec = {
     id,
     root: true,

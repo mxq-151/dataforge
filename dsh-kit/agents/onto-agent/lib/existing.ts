@@ -11,12 +11,10 @@
  */
 import {
   getModelingDraft,
-  getPublishCurrent,
   inferOntology,
   listBusinessDomains,
   listBusinessTerms,
   searchResources,
-  validateModelingRevision,
   type ModelingValidationIssueVO,
   type ReasoningIntent,
 } from "../../../shared/lib/backend"
@@ -32,6 +30,8 @@ export interface LoadedExisting {
 export interface LoadExistingOptions {
   publishVersion?: number
   projectKey?: string
+  /** 当前建模记录稳定身份；用于读取已保存草稿。 */
+  modelKey?: string
   /** 每类业务对象最多读取多少条；默认 200。 */
   limit?: number
 }
@@ -70,24 +70,10 @@ export async function loadExistingOntology(options: LoadExistingOptions = {}): P
   let publishVersion = options.publishVersion
 
   if (!publishVersion || publishVersion <= 0) {
-    const current = await getPublishCurrent().catch(
-      (error: unknown) =>
-        ({
-          status: "unavailable" as const,
-          code: "E_UNAVAILABLE",
-          message: error instanceof Error ? error.message : String(error),
-          retryable: true,
-        }) satisfies Exclude<OntologyResult<never>, { status: "ok" }>,
-    )
-    if (current.status === "ok" && current.data?.publishVersion) {
-      publishVersion = current.data.publishVersion
-    } else {
-      warnings.push(
-        current.status === "ok"
-          ? "当前没有可用发布版，跳过已发布本体加载"
-          : `读取发布版失败：${failureMessage(current)}`,
-      )
-    }
+    // 发布版钉定由 DSH run 初始化统一负责。这里不得自行请求 current 补钉，
+    // 否则会绕过“会话内固定版本”的硬约束；缺版本时仅跳过已发布资产，
+    // 继续读取草稿与 DDL，首次建模仍可进行。
+    warnings.push("当前 run 没有可用发布版，已跳过已发布业务域/术语加载；DDL 与本地建模继续可用")
   }
 
   const limit = pageLimit(options.limit)
@@ -142,7 +128,7 @@ export async function loadExistingOntology(options: LoadExistingOptions = {}): P
     available: false,
     reason: "尚未读取草稿",
   }
-  const draftResult = await getModelingDraft(options.projectKey).catch(
+  const draftResult = await getModelingDraft(options.modelKey).catch(
     (error: unknown) =>
       ({
         status: "unavailable" as const,
@@ -152,11 +138,11 @@ export async function loadExistingOntology(options: LoadExistingOptions = {}): P
       }) satisfies Exclude<OntologyResult<never>, { status: "ok" }>,
   )
   if (draftResult.status === "ok") {
-    draftModel = parseDraftModel(draftResult.data?.model)
+    draftModel = parseDraftModel(draftResult.data?.model ?? draftResult.data?.ontologyJson)
     draft = draftModel
       ? {
           available: true,
-          modelHash: draftResult.data?.modelHash ?? modelHashOf(draftModel),
+          modelHash: draftResult.data?.modelHash ?? draftResult.data?.contentMd5 ?? modelHashOf(draftModel),
           counts: modelCounts(draftModel),
         }
       : {
@@ -297,31 +283,16 @@ export interface ServerValidationResult {
  * 并显式标注“服务端未校验”，不能把缺失接口当成 ok=true。
  */
 export async function validateModelOnServer(
-  model: ModelSpec,
-  projectKey?: string,
+  _model: ModelSpec,
+  _projectKey?: string,
 ): Promise<ServerValidationResult> {
-  const result = await validateModelingRevision({ model, projectKey }).catch(
-    (error: unknown) =>
-      ({
-        status: "unavailable" as const,
-        code: "E_UNAVAILABLE",
-        message: error instanceof Error ? error.message : String(error),
-        retryable: true,
-      }) satisfies Exclude<OntologyResult<never>, { status: "ok" }>,
-  )
-  if (result.status !== "ok") {
-    return {
-      available: false,
-      ok: true,
-      issues: [],
-      reason: `${result.code}：${result.message}`,
-    }
-  }
+  // 当前 /modeling/models/{modelKey}/validation 只校验已保存记录，不能校验 agent
+  // 会话中尚未落库的候选 ModelSpec。这里不调用已下线的 revisions/validate，
+  // 也不把“接口不存在”伪装成通过；本地确定性检查仍是 finalize 的硬门禁。
   return {
-    available: true,
-    ok: result.data?.ok !== false,
-    issues: Array.isArray(result.data?.issues) ? result.data.issues : [],
-    ...(result.data?.summary ? { summary: result.data.summary } : {}),
-    ...(result.data?.modelHash !== undefined ? { modelHash: result.data.modelHash } : {}),
+    available: false,
+    ok: true,
+    issues: [],
+    reason: "当前后端仅支持校验已保存的模型记录；候选 ModelSpec 已完成本地确定性检查，保存后可在工作台执行服务端校验",
   }
 }

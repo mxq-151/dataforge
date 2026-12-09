@@ -690,7 +690,7 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
           <input
             className="om-input"
             style={{ marginTop: 6 }}
-            placeholder="推导口径，例如：按 customer_unique_id 归并"
+            placeholder="推导口径，例如：按稳定业务标识跨记录归并"
             value={entity.derivationNote ?? ''}
             onChange={event => updateEntity(entity.entityCode, { derivationNote: event.target.value || undefined })}
           />
@@ -768,7 +768,7 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
           <label className="om-field__label">粒度</label>
           <input
             className="om-input"
-            placeholder="一行一个订单"
+            placeholder="描述该实体的业务粒度（一行/一个个体代表什么）"
             value={entity.grain ?? ''}
             onChange={event => updateEntity(entity.entityCode, { grain: event.target.value })}
           />
@@ -1104,7 +1104,7 @@ const ModelingInspector: React.FC<ModelingInspectorProps> = ({
         <input
           className="om-input"
           style={{ marginTop: 6 }}
-          placeholder="推导说明，例如：订单时间列拆出履约"
+          placeholder="说明关系推导依据；无物理外键时不要编造证据"
           value={relation.derivationNote ?? ''}
           onChange={event => updateRelation(relation.relationCode, { derivationNote: event.target.value || undefined })}
         />

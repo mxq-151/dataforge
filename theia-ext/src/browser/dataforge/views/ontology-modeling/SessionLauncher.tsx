@@ -190,7 +190,7 @@ const SessionLauncher: React.FC<SessionLauncherProps> = ({ busy, onCreate, onOpe
           <input
             className="om-input"
             value={title}
-            placeholder="例如：客户域本体模型"
+            placeholder="填写本体模型名称"
             onChange={event => setTitle(event.target.value)}
           />
         </div>

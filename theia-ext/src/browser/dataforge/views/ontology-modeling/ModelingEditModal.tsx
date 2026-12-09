@@ -166,7 +166,7 @@ export const EntityEditorModal: React.FC<EntityEditorProps> = ({ model, entity, 
         <input
           className="om-input"
           value={form.name}
-          placeholder="例如 订单明细"
+          placeholder="填写业务概念名称"
           onChange={event => setForm({ ...form, name: event.target.value })}
         />
       </div>
@@ -219,7 +219,7 @@ export const EntityEditorModal: React.FC<EntityEditorProps> = ({ model, entity, 
         <input
           className="om-input"
           value={form.grain}
-          placeholder="例如 一行一个订单明细"
+          placeholder="描述业务粒度，例如：一行对应一个业务对象/过程记录"
           onChange={event => setForm({ ...form, grain: event.target.value })}
         />
       </div>
@@ -435,7 +435,7 @@ export const RelationEditorModal: React.FC<RelationEditorProps> = ({ model, rela
         <input
           className="om-input"
           style={{ marginTop: 6 }}
-          placeholder="推导说明，例如：按订单号归并"
+          placeholder="说明推导依据，例如：按稳定业务标识归并"
           value={form.derivationNote}
           onChange={event => setForm({ ...form, derivationNote: event.target.value })}
         />

@@ -148,7 +148,7 @@ function install(routes: Routes = {}) {
   const failDetails = new Set(routes.failDetails ?? [])
   const fetchMock = vi.fn(async (input: string) => {
     const url = String(input)
-    if (url.includes("/api/ontology/v2/publish/current")) {
+    if (url.includes("/api/ontology/v2/releases/current")) {
       const body = routes.state ?? outer({
         stateRevision: 7,
         publishVersion: 7,
@@ -168,12 +168,12 @@ function install(routes: Routes = {}) {
       }
       return reply(outer(body), 200)
     }
-    if (url.includes("/api/ontology/v2/schema-releases/latest")) {
+    if (url.includes("/api/ontology/v2/releases/schema/latest")) {
       const body = routes.schema
         ?? inner({ releaseVersion: "v1.5", entityClassCount: 3, vocabulary: { entityClasses: ENTITY_CLASSES } })
       return reply(body, routes.schemaStatus ?? 200)
     }
-    if (url.includes("/api/ontology/v2/publish/assets")) {
+    if (url.includes("/api/ontology/v2/releases/assets")) {
       const parsed = new URL(url)
       const assetId = parsed.searchParams.get("assetId")
       if (assetId) {

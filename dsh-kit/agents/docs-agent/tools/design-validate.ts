@@ -3,7 +3,7 @@
  * 再做两层服务端校验：
  * 1. modelSpecValidation —— POST /modeling/revisions/validate 权威校验 ModelSpec 本身
  *    （后端未实现时返回 not_implemented，明确降级为本地检查，不伪装成校验通过）；
- * 2. serverValidation —— POST /graph/validate 校验模型引用的已发布资产在图谱中一致
+ * 2. serverValidation —— POST /graph/validation 校验模型引用的已发布资产在图谱中一致
  *    （这是「引用资产健康度」，不是对新模型的校验，scope 字段显式标注）。
  *
  * 只有 passed=true 的模型才允许 data-designer 提交 finalize；

@@ -11,6 +11,7 @@ import { sanitizeForLlm } from "../lib/backend"
 
 const MAX_STEPS = 30
 const MAX_STEERS = 3
+const maxStepsFor = (spec) => spec?.agentId === "onto-agent" ? 50 : MAX_STEPS
 
 const CONTEXT_FACT_KEYS = [
   "artifactPath", "docPath", "docHash", "designModelHash", "designValidated",
@@ -57,7 +58,7 @@ export function buildStateText(binding, spec, options) {
     `allowed_tools: ${allowed.join(", ") || "(none)"}`,
     Object.keys(projectedFacts).length > 0 ? `facts: ${JSON.stringify(projectedFacts)}` : "",
     options.recoveryNoteFor?.(binding) ?? "",
-    `steps: ${binding.stepCount}/${MAX_STEPS}`,
+    `steps: ${binding.stepCount}/${maxStepsFor(spec)}`,
     contextError,
     "</dataforge-coded-state>",
     stageContext,
@@ -89,8 +90,9 @@ export function registerTurnControl(ctx, options) {
     }
     binding.stepCount += 1
     updateDshBindingCounters(binding.dshAgentSessionId, { stepCount: binding.stepCount })
-    if (binding.stepCount > MAX_STEPS) {
-      await options.finishBlocked(binding, "E_MAX_STEPS", `超过最大步数 ${MAX_STEPS}`)
+    const maxSteps = maxStepsFor(spec)
+    if (binding.stepCount > maxSteps) {
+      await options.finishBlocked(binding, "E_MAX_STEPS", `超过最大步数 ${maxSteps}`)
       return { kind: "reject" }
     }
     // 直接加入本步 decision.messages，避免 agent.inject 留下下一步待处理消息。

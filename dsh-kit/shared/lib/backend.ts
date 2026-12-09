@@ -153,7 +153,7 @@ function redactSecretsInText(input: string): string {
     .replace(/\b([a-z][a-z0-9+.-]*(?::[a-z0-9+.-]+)?:\/\/)[^/\s@]+@/gi, "$1***@")
     .replace(/\b(?:jdbc:(?:[a-z0-9]+:)?\/\/|mongodb(?:\+srv)?:\/\/|mysql:\/\/|postgres(?:ql)?:\/\/|redis:\/\/|amqp:\/\/)[^\s"'\\]+/gi, "[connection-redacted]")
     .replace(/\b((?:access[_-]?token|refresh[_-]?token|password|passwd|secret|token|api[_-]?key|access[_-]?key)\s*[=:]\s*)([^\s,;"'}]+)/gi, "$1***")
-    .replace(/(\/publish\/versions\/)\d+/gi, "$1[redacted]")
+    .replace(/(\/(?:publish\/versions|releases)\/)\d+/gi, "$1[redacted]")
     .replace(/\bpublish-\d+\b/gi, "publish-[redacted]")
     .replace(/\b(?:publishVersion|publicVersion|currentPublishVersion|stateRevision|baselineVersion|instanceVersion)\s*[=:：]\s*v?\d+(?:\.\d+)*/gi, "[internal-version-redacted]")
     .replace(/\bpublish(?:\s+version)?\s*#?\s*v?\d+(?:\.\d+)*\b/gi, "[internal-version-redacted]")

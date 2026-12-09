@@ -27,7 +27,7 @@ export const ENTITY_NATURE_OPTIONS: Array<{ value: EntityNature; label: string; 
   { value: 'physical', label: '物理概念', hint: '直接由承载表表达' },
   { value: 'derived', label: '派生概念', hint: '由物理表归并/拆分/推演' },
   { value: 'enumerated', label: '枚举概念', hint: '由枚举列提升，含个体' },
-  { value: 'role', label: '角色概念', hint: '交易中承担的角色' },
+  { value: 'role', label: '角色概念', hint: '主体在特定业务过程中承担的角色' },
   { value: 'abstract', label: '抽象概念', hint: '父类，不直接实例化' }
 ];
 
@@ -41,15 +41,15 @@ export const DERIVATION_OPTIONS: Array<{
   { value: 'declared_fk', label: '声明外键', short: '外键', color: '#4d9cf7', hint: 'DDL 外键声明' },
   { value: 'identity_merge', label: '身份归并', short: '归并', color: '#c26bf0', hint: '按业务标识归并要求主体' },
   { value: 'aggregation', label: '聚合', short: '聚合', color: '#2ec4a6', hint: '由明细聚合出上层主体' },
-  { value: 'time_split', label: '时间拆分', short: '拆分', color: '#f08c2e', hint: '由时间列拆出履约过程' },
+  { value: 'time_split', label: '时间拆分', short: '拆分', color: '#f08c2e', hint: '由多个业务时间节点拆出过程/阶段' },
   { value: 'value_enum', label: '取值分类', short: '枚举', color: '#f0659b', hint: '枚举列提升为概念个体' },
-  { value: 'geo_rollup', label: '地理归属', short: '地理', color: '#8bc34a', hint: '邮编 / 城市 / 州归属' },
+  { value: 'geo_rollup', label: '地理归属', short: '地理', color: '#8bc34a', hint: '区域/地址层级与归属上卷' },
   { value: 'business_inference', label: '业务推演', short: '推演', color: '#9aa5b1', hint: '业务语义推演' }
 ];
 
 export const ENTITY_KIND_OPTIONS: Array<{ value: EntityKind; label: string; hint: string }> = [
-  { value: 'master', label: '主数据', hint: '客户、商品、区域等维度' },
-  { value: 'event', label: '事件', hint: '订单、支付、流水等事实' },
+  { value: 'master', label: '主数据', hint: '被业务过程反复引用的独立事物' },
+  { value: 'event', label: '事件', hint: '业务过程、活动及其明细记录' },
   { value: 'reference', label: '参考', hint: '状态码、币种等码表' },
   { value: 'relationship', label: '关联', hint: '桥接、明细等关系表' }
 ];

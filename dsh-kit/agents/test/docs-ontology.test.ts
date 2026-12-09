@@ -80,7 +80,7 @@ describe("docs-ontology-infer", () => {
 
     expect(result.ok).toBe(true)
     expect(result.inferences).toHaveLength(1)
-    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/reasoning/infer")
+    expect(fetchMock.mock.calls[0][0]).toBe("http://localhost:8082/api/ontology/v2/reasoning/inferences")
     const body = JSON.parse(String(fetchMock.mock.calls[0][1]?.body))
     expect(body).toMatchObject({ publishVersion: 11, intent: "relation-path", seeds: ["table:demo.orders"], depth: 2 })
   })
@@ -304,8 +304,8 @@ describe("docs-design-validate", () => {
     expect((result.issues as Array<{ code: string }>).map((issue) => issue.code)).toEqual(
       expect.arrayContaining(["E_GRAPH_DANGLING"]),
     )
-    const graphCall = fetchMock.mock.calls.find(([url]) => String(url).includes("/graph/validate"))
-    expect(graphCall?.[0]).toBe("http://localhost:8082/api/ontology/v2/graph/validate")
+    const graphCall = fetchMock.mock.calls.find(([url]) => String(url).includes("/graph/validation"))
+    expect(graphCall?.[0]).toBe("http://localhost:8082/api/ontology/v2/graph/validation")
     const body = JSON.parse(String(graphCall?.[1]?.body))
     expect(body.entityIds).toEqual(expect.arrayContaining(["table:demo.orders", "bdomain:order"]))
     expect(typeof result.modelPath).toBe("string")

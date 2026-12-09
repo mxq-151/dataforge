@@ -120,7 +120,7 @@ describe("backend request scope", () => {
     const errorText = JSON.stringify(sanitizeForLlm({
       ok: false,
       code: "E_PUBLISH_VERSION_NOT_FOUND",
-      message: "GET /ontology/v2/publish/versions/12345 failed: publishVersion=12345 not found; token=abcdef123456",
+      message: "GET /ontology/v2/releases/12345 failed: publishVersion=12345 not found; token=abcdef123456",
       detail: { connectionString: "jdbc:postgresql://u:p@host/db" },
     }))
     expect(errorText).not.toContain("12345")

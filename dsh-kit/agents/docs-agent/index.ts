@@ -248,11 +248,24 @@ export function apply(ctx) {
   async function finishBlocked(binding, errorCode, message) {
     const envelope = envelopeOf(binding)
     const guard = getDshAgentSpec(binding.agentId)?.guard ?? docsGuard
+    const { state, facts } = loadStateRecord(binding.dataforgeSessionId, guard)
+    const failure = facts.lastToolFailure && typeof facts.lastToolFailure === "object"
+      ? facts.lastToolFailure as { tool?: unknown; code?: unknown; message?: unknown }
+      : null
+    const detail = failure?.message ? String(failure.message) : ""
+    const tool = failure?.tool ? String(failure.tool) : ""
+    const code = failure?.code ? String(failure.code) : ""
+    // 保留空转错误码用于统计，同时把最后一次真实工具失败带到 UI，
+    // 否则接口 404/鉴权失败与模型不推进只能看到同一句“未推进”。
+    const actionable = detail && !message.includes(detail)
+      ? `${message}；最近一次工具 ${tool || "(unknown)"} 失败${code ? `（${code}）` : ""}：${detail}`
+      : message
     await persistOutcome(binding, {
       status: "blocked",
-      state: loadStateRecord(binding.dataforgeSessionId, guard).state,
+      state,
       errorCode,
-      message,
+      message: actionable,
+      ...(failure ? { lastToolFailure: failure } : {}),
     }, envelope.bridgeUrl)
     saveBrief(binding, "failed")
   }
@@ -391,7 +404,29 @@ export function apply(ctx) {
       if (typeof output?.publishVersion === "number") {
         cachePublishVersion(binding.dataforgeSessionId, output.publishVersion)
       }
-      await finishTerminal(binding, "done", output)
+      let authoritativeOutput = output
+      if (binding.agentId === "onto-agent") {
+        // finalize 的工具消息可能经过 DSH 输出预算裁剪；完整模型只以 onto
+        // 会话态为权威源，终态回执直接读取，前端不得保存截断模型。
+        const { loadOntoSession } = await import("../onto-agent/lib/model-store")
+        const state = loadOntoSession(binding.dataforgeSessionId)
+        authoritativeOutput = {
+          ...(output && typeof output === "object" ? output : {}),
+          ok: true,
+          model: state.model,
+          counts: {
+            domains: state.model.domains.length,
+            entities: state.model.entities.length,
+            attributes: state.model.entities.reduce((sum, entity) => sum + entity.attributes.length, 0),
+            relations: state.model.relations.length,
+            terms: state.model.terms.length,
+            openQuestions: state.model.openQuestions.length,
+          },
+          modelHash: state.modelHash,
+          truncated: false,
+        }
+      }
+      await finishTerminal(binding, "done", authoritativeOutput)
     },
   })
 

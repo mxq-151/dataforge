@@ -2,9 +2,9 @@
  * 本体客户端（四套 agentkit 共用）。
  *
  * 后端资产读面已整体切到 `/api/ontology/v2`：
- * - v2：`/publish/assets`（清单/详情，业务域/术语/流程列表也走这里）、`/publish/current`（当前发布版）、
- *   `/retrieval/search`、`/publish/**`、`/business/**`、`/schema-releases/latest`、
- *   `/graph/query`、`/graph/validate`、`/requirements/records/**`、`/requirements/proposals/**`；
+ * - v2：`/releases/assets`（清单/详情，业务域/术语/流程列表也走这里）、`/releases/current`（当前发布版）、
+ *   `/search/resources`、`/releases/**`、`/business/**`、`/releases/schema/latest`、
+ *   `/graph/sparql`、`/graph/validation`、`/requirements/records/**`、`/requirements/proposals/**`；
  *   本文件不再调用 v1。
  * v1 的 dataset-snapshots / state-revisions 已下线，本文件不再暴露这些读函数。
  * 写侧：需求记录按 open/draft/validation/removal-impact/publish/proposals-submit 新流程提交；
@@ -133,10 +133,10 @@ export function activePublishVersionPin(): PublishVersionPinPolicy | undefined {
 }
 
 function versionedReadKind(path: string): "assets" | "search" | "infer" | "graph" | null {
-  if (path === `${V2_PUBLISH_ASSETS}`) return "assets"
-  if (path === `${V2}/retrieval/search`) return "search"
-  if (path === `${V2}/reasoning/infer`) return "infer"
-  if (path === `${V2}/graph/query`) return "graph"
+  if (path === `${V2_RELEASES}/assets`) return "assets"
+  if (path === `${V2}/search/resources`) return "search"
+  if (path === `${V2}/reasoning/inferences`) return "infer"
+  if (path === `${V2}/graph/sparql`) return "graph"
   return null
 }
 
@@ -251,6 +251,7 @@ type RequestOptions = {
 }
 
 const V2 = "/ontology/v2"
+const V2_RELEASES = `${V2}/releases`
 const PREFIXES = [V2]
 const TIMEOUT_MS = 20_000
 
@@ -495,7 +496,7 @@ export function queryGraph(request: {
       retryable: false,
     })
   }
-  return ontologyRequest<SparqlResultVO>(`${V2}/graph/query`, {
+  return ontologyRequest<SparqlResultVO>(`${V2}/graph/sparql`, {
     method: "POST",
     body: {
       ...(request.projectKey ? { projectKey: request.projectKey } : {}),
@@ -529,7 +530,7 @@ export function validateGraph(request: {
   if (request.entityTypes?.length) body.entityTypes = request.entityTypes
   if (request.domainCode) body.domainCode = request.domainCode
   if (request.includeShared !== undefined) body.includeShared = request.includeShared
-  return ontologyRequest<GraphValidationVO>(`${V2}/graph/validate`, { method: "POST", body })
+  return ontologyRequest<GraphValidationVO>(`${V2}/graph/validation`, { method: "POST", body })
 }
 
 // ── L1 术语解析（实时通道）──────────────────────────────────────────
@@ -586,7 +587,7 @@ function isTermResolveVO(value: unknown): value is TermResolveVO {
 // ── 2026-11-26 模型改版读面（G1/G2/G3/G5/G6）与需求记录写面 ──────────
 //
 // 生成管线（snapshots/generations）已下线：读面改为「生命周期清单」口径——
-// G1 /publish/current 钉 publishVersion，G3 /assets 按类型读发布版（库表也走 SourceEntity，
+// G1 /releases/current 钉 publishVersion，G3 /releases/assets 按类型读发布版（库表也走 SourceEntity，
 // 字段通过 relations.hasField 逐资产读），G2 业务域/业务过程/术语走关系表糖接口。这些端点与其余
 // ontology 接口一致，统一返回 Result<T>（meta 可选）。
 // 需求写面使用 records + proposals 新契约：agent 推送五段式条目并提交 proposed 项，
@@ -658,10 +659,10 @@ export type ListAssetsParams = {
 }
 
 /**
- * 已发布资产读面：后端只保留 `/publish/assets`（offset/limit 分页，行内自带 payload）。
+ * 已发布资产读面：后端只保留 `/releases/assets`（offset/limit 分页，行内自带 payload）。
  * 旧 `/assets` 已下线；这里同时兼容测试里的 `records` 旧形态。
  */
-const V2_PUBLISH_ASSETS = `${V2}/publish/assets`
+const V2_RELEASE_ASSETS = `${V2_RELEASES}/assets`
 const PUBLISH_ASSET_LIMIT = 100
 
 type PublishedAssetsPageData = PageVO<AssetSummaryVO> & {
@@ -719,7 +720,7 @@ export async function listAssets(params: ListAssetsParams): Promise<OntologyResu
   let total = 0
   while (records.length < requestedSize) {
     const limit = Math.min(PUBLISH_ASSET_LIMIT, requestedSize - records.length)
-    const result = await ontologyRequest<PublishedAssetsPageData>(V2_PUBLISH_ASSETS, {
+    const result = await ontologyRequest<PublishedAssetsPageData>(V2_RELEASE_ASSETS, {
       query: {
         entityType: params.entityType,
         scope: params.scope,
@@ -757,7 +758,7 @@ export async function getAsset(assetId: string, publishVersion?: number): Promis
   for (const entityType of types) {
     let offset = 0
     for (;;) {
-      const result = await ontologyRequest<PublishedAssetsPageData & AssetDetailVO>(V2_PUBLISH_ASSETS, {
+      const result = await ontologyRequest<PublishedAssetsPageData & AssetDetailVO>(V2_RELEASE_ASSETS, {
         query: { entityType, assetId, publishVersion, offset, limit: PUBLISH_ASSET_LIMIT },
       })
       if (result.status !== "ok") return result
@@ -809,7 +810,7 @@ export type SearchParams = {
 
 /** v2 统一检索：只回命中摘要与打分，不读全。 */
 export function searchResources(params: SearchParams): Promise<OntologyResult<SearchResultVO>> {
-  return ontologyRequest<SearchResultVO>(`${V2}/retrieval/search`, {
+  return ontologyRequest<SearchResultVO>(`${V2}/search/resources`, {
     method: "POST",
     body: {
       ...(params.publishVersion !== undefined ? { publishVersion: params.publishVersion } : {}),
@@ -885,7 +886,7 @@ export function getReasoningCapabilities(): Promise<OntologyResult<ReasoningCapa
 
 /** 在指定发布版上执行推理；只读，不回写本体。 */
 export function inferOntology(params: ReasoningParams): Promise<OntologyResult<ReasoningResultVO>> {
-  return ontologyRequest<ReasoningResultVO>(`${V2}/reasoning/infer`, {
+  return ontologyRequest<ReasoningResultVO>(`${V2}/reasoning/inferences`, {
     method: "POST",
     body: {
       publishVersion: params.publishVersion,
@@ -904,7 +905,7 @@ export function inferOntology(params: ReasoningParams): Promise<OntologyResult<R
 export type PublishVersionVO = {
   publishVersion: number
   status: string
-  /** `/publish/current` 返回的 stateRevision 兼容别名（与 publishVersion 同值）。 */
+  /** `/releases/current` 返回的 stateRevision 兼容别名（与 publishVersion 同值）。 */
   stateRevision?: number
   assetCount: number
   contentHash?: string | null
@@ -917,15 +918,15 @@ export type PublishVersionVO = {
 }
 
 export function getPublishCurrent(): Promise<OntologyResult<PublishVersionVO>> {
-  return resultRequest<PublishVersionVO>(`${V2}/publish/current`)
+  return resultRequest<PublishVersionVO>(`${V2_RELEASES}/current`)
 }
 
 export function listPublishVersions(limit = 10): Promise<OntologyResult<PublishVersionVO[]>> {
-  return resultRequest<PublishVersionVO[]>(`${V2}/publish/versions`, { query: { limit } })
+  return resultRequest<PublishVersionVO[]>(V2_RELEASES, { query: { limit } })
 }
 
 export function getPublishVersion(publishVersion: number): Promise<OntologyResult<PublishVersionVO>> {
-  return resultRequest<PublishVersionVO>(`${V2}/publish/versions/${encodeURIComponent(String(publishVersion))}`)
+  return resultRequest<PublishVersionVO>(`${V2_RELEASES}/${encodeURIComponent(String(publishVersion))}`)
 }
 
 // ── 模式版本（v1 保留；用于枚举已发布 entityClasses）────────────────
@@ -950,7 +951,7 @@ export type SchemaReleaseVO = {
 
 /** 最新已发布的模式版本（与 v1 同构）。 */
 export function getLatestSchemaRelease(): Promise<OntologyResult<SchemaReleaseVO>> {
-  return ontologyRequest<SchemaReleaseVO>(`${V2}/schema-releases/latest`)
+  return ontologyRequest<SchemaReleaseVO>(`${V2_RELEASES}/schema/latest`)
 }
 
 // ── G2 业务建模糖接口（关系表存储；只读分页够用，写面走平台页面）────────
@@ -1020,7 +1021,7 @@ export type ListBusinessParams = {
   publishVersion?: number
 }
 
-// 业务读面同样走 /publish/assets：清单行已带 payload，按 assetId 定位后映射回原结构。
+// 业务读面同样走 /releases/assets：清单行已带 payload，按 assetId 定位后映射回原结构。
 const BUSINESS_DETAIL_CONCURRENCY = 6
 const businessDetailCache = new Map<string, AssetDetailVO>()
 
@@ -1146,7 +1147,7 @@ async function listBusinessAssetSummaries(
   const records: AssetSummaryVO[] = []
   let offset = 0
   for (;;) {
-    const result = await ontologyRequest<PublishedAssetsPageData>(V2_PUBLISH_ASSETS, {
+    const result = await ontologyRequest<PublishedAssetsPageData>(V2_RELEASE_ASSETS, {
       query: { entityType, publishVersion, offset, limit: PUBLISH_ASSET_LIMIT },
     })
     if (result.status !== "ok") return result
@@ -1183,7 +1184,7 @@ async function getBusinessAssetDetail(
       retryable: false,
     }
   }
-  const result = await ontologyRequest<PublishedAssetsPageData & AssetDetailVO>(V2_PUBLISH_ASSETS, {
+  const result = await ontologyRequest<PublishedAssetsPageData & AssetDetailVO>(V2_RELEASE_ASSETS, {
     query: { entityType, assetId, publishVersion, offset: 0, limit: PUBLISH_ASSET_LIMIT },
   })
   if (result.status !== "ok") return result
@@ -1423,15 +1424,25 @@ export type ModelingDraftVO = {
   modelHash?: string | null
   /** ModelSpec JSON；后端可能以对象或 JSON 字符串返回。 */
   model?: unknown
+  /** 当前模型记录接口使用 ontologyJson/contentMd5/bmVersion。 */
+  ontologyJson?: unknown
+  contentMd5?: string | null
+  bmVersion?: number | null
   updatedAt?: string | null
   publishVersion?: number | null
 }
 
-/** 读取当前项目的建模草稿；没有草稿时后端应返回 404。 */
-export function getModelingDraft(projectKey?: string): Promise<OntologyResult<ModelingDraftVO>> {
-  return ontologyRequest<ModelingDraftVO>(`${V2}/modeling/revisions/current`, {
-    query: { projectKey },
-  })
+/** 按稳定 modelKey 读取当前建模记录；未提供 key 时不猜测项目默认模型。 */
+export function getModelingDraft(modelKey?: string): Promise<OntologyResult<ModelingDraftVO>> {
+  if (!modelKey) {
+    return Promise.resolve({
+      status: "bad_request",
+      code: "E_MODEL_KEY_REQUIRED",
+      message: "缺少 modelKey，无法读取当前建模记录",
+      retryable: false,
+    })
+  }
+  return ontologyRequest<ModelingDraftVO>(`${V2}/modeling/models/${encodeURIComponent(modelKey)}`)
 }
 
 /** 服务端权威校验 ModelSpec（不落库）；ok=false 是业务结论，不是传输失败。 */

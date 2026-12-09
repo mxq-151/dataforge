@@ -105,6 +105,7 @@ describe("publish version pin", () => {
     expect(getDshBinding(input.dshAgentSessionId)?.publishVersion).toBe(0)
     await expect(ensurePinnedPublishVersion(binding, backend)).resolves.toBe(0)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(String(fetchMock.mock.calls[0][0])).toContain("/api/ontology/v2/releases/current")
   })
 
   it("旧 df_ontology_snapshot 无 pin 时直接失败，不请求 current 或版本资产", async () => {

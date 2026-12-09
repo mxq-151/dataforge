@@ -91,7 +91,7 @@ const noteOf = (entity: ModelSpecEntity): string => {
     return '抽象概念，不直接实例化';
   }
   if (entityNatureOf(entity) === 'role') {
-    return '交易角色';
+    return '角色概念';
   }
   if (entity.derivationKind) {
     return derivationLabel(entity.derivationKind);
@@ -365,18 +365,18 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
       tone: 'merge',
       tag: '概念归并',
       title: `${identityEntity.name}：按业务标识归并`,
-      desc: clip(identityEntity.derivationNote || `${identityEntity.name}由多个订单级记录归并而来。`, 74)
+      desc: clip(identityEntity.derivationNote || `${identityEntity.name}由稳定业务标识跨记录归并而来。`, 74)
     });
   }
   if (roleEntities.length > 0) {
     insightCards.push({
       tone: 'role',
       tag: '角色拆分',
-      title: '主体与交易角色分离',
+      title: '主体与角色分层',
       desc: clip(
-        `${abstractEntities.map(entity => entity.name).join(' / ') || '主体'} 与 ${roleEntities
+        `${abstractEntities.map(entity => entity.name).join(' / ') || '抽象主体'} 与 ${roleEntities
           .map(entity => entity.name)
-          .join(' / ')} 分层，角色关系不混入主体定义。`,
+          .join(' / ')} 通过 subClassOf 分层，角色不替代物理实体。`,
         74
       )
     });
@@ -391,8 +391,8 @@ const ModelingReportView: React.FC<ModelingReportViewProps> = ({ model, title, l
     insightCards.push({
       tone: 'time',
       tag: '时间拆分',
-      title: '交易与过程分开建模',
-      desc: clip(timeEntity.derivationNote || `${timeEntity.name}由订单时间列拆出，可独立分析时效。`, 74)
+      title: `${timeEntity.name}：时间节点独立表达`,
+      desc: clip(timeEntity.derivationNote || `${timeEntity.name}由来源记录中的业务时间列拆出，可独立描述过程口径。`, 74)
     });
   }
   const visibleInsights = insightCards.slice(0, 4);
