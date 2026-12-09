@@ -1,4 +1,4 @@
-/** df-analyzer 插件壳：AnalyzerService + analyzer.report/metrics/fork（00 §9、§10）。 */
+/** df-analyzer 插件壳：AnalyzerService + analyzer_metrics/report/fork（00 §9、§10）。 */
 import { compareReports, computeMetrics, defaultEventLogPath, forkPlan, readEventsFile, type AnalyzerMetrics } from "../../core/analyzer/metrics"
 import { defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import { EventLog } from "../../sdk/event-log"
@@ -16,14 +16,14 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 
   registerTools(ctx, [
     defineTool<{ from?: string; to?: string }>({
-      name: "analyzer.metrics",
+      name: "analyzer_metrics",
       description: "指标集（00 §9.2）：版本/patch/本体写入/人工干预/事件分布（时间范围可选）",
       parameters: objSchema({ from: str, to: str }, []),
       concurrencySafe: true,
       execute: (args) => ok(computeMetrics(log, args)),
     }),
     defineTool<{ runId?: string; from?: string; to?: string }>({
-      name: "analyzer.report",
+      name: "analyzer_report",
       description: "分析报告：指标 + 原始事件流（run 维度摘要）",
       parameters: objSchema({ runId: str, from: str, to: str }, []),
       concurrencySafe: true,
@@ -34,7 +34,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       },
     }),
     defineTool<{ baseRunId: string; beforeFrom?: string; beforeTo?: string; afterFrom?: string; afterTo?: string; replacements?: Record<string, unknown> }>({
-      name: "analyzer.fork",
+      name: "analyzer_fork",
       description: "回放实验（00 §9.3）：基于 dsh 原生会话重放生成 fork 计划 + A/B 指标对比",
       parameters: objSchema({ baseRunId: str, beforeFrom: str, beforeTo: str, afterFrom: str, afterTo: str, replacements: { type: "object" } }, ["baseRunId"]),
       execute: (args) => {

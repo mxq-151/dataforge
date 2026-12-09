@@ -131,7 +131,7 @@ export function loadVerifiedRequirementModel(input: { workspace: string; docPath
   if (!model) {
     return {
       ok: false, code: "E_REQUIREMENT_MODEL_REQUIRED",
-      message: `缺少结构化需求模型 ${modelPath}；请通过 docs.requirementModel upsert 生成，不会从 Markdown 隐式回退。`,
+      message: `缺少结构化需求模型 ${modelPath}；请通过 docs_requirementModel upsert 生成，不会从 Markdown 隐式回退。`,
       issues: [{ code: "E_REQUIREMENT_MODEL_SHAPE", message: `期望模型文件 ${modelPath}` }],
       modelPath, document, documentHash,
     }

@@ -117,17 +117,17 @@ const GMV_YAML = [
 describe("W1 全量初版", () => {
   it("骨架 → 填充 → 抽取校验 → 提交 → 锚定 → commitVersion", async () => {
     // ① 上下文包 + 骨架
-    const pack = (await host.call("docs.contextPack", {})) as { ok: boolean; data?: { artifacts: unknown[] } }
+    const pack = (await host.call("docs_contextPack", {})) as { ok: boolean; data?: { artifacts: unknown[] } }
     expect(pack.ok).toBe(true)
-    const scaffold = (await host.call("docs.scaffold", { kind: "design", domain: "ORDER", version: 1 })) as { ok: boolean; data?: { artifact: string } }
+    const scaffold = (await host.call("docs_scaffold", { kind: "design", domain: "ORDER", version: 1 })) as { ok: boolean; data?: { artifact: string } }
     expect(scaffold.ok).toBe(true)
     const artifact = scaffold.data!.artifact
 
     // ② 表清单行（patchLines 插入数据行）
-    const n1 = ((await host.call("vds.searchBlocks", { artifact, pattern: "layerCode" })) as { ok: boolean; data?: Array<{ blockId: string; docLine: number }> }).data!
+    const n1 = ((await host.call("vds_searchBlocks", { artifact, pattern: "layerCode" })) as { ok: boolean; data?: Array<{ blockId: string; docLine: number }> }).data!
     expect(n1.length).toBe(1)
     const headerLine = n1[0]!.docLine
-    await host.call("vds.patchLines", {
+    await host.call("vds_patchLines", {
       patches: [
         {
           blockId: n1[0]!.blockId,
@@ -140,19 +140,19 @@ describe("W1 全量初版", () => {
       ],
     }).then((r) => expect(r).toMatchObject({ ok: true }))
 
-    // ③ 指标围栏（struct.draft → insertFence 落位）
-    const draft = (await host.call("struct.draft", {
+    // ③ 指标围栏（struct_draft → insertFence 落位）
+    const draft = (await host.call("struct_draft", {
       entityType: "Metric",
       entityId: "metric_gmv",
       payload: Object.fromEntries(GMV_YAML.map((line) => [line.split(":")[0]!, line.split(":").slice(1).join(":").trim()])),
     })) as { ok: boolean }
     expect(draft.ok).toBe(true)
-    // struct.draft 返回的是 fenceLines 文本，这里按行写回（驱动器模拟）
-    const draft2 = (await host.call("struct.draftMany", {
+    // struct_draft 返回的是 fenceLines 文本，这里按行写回（驱动器模拟）
+    const draft2 = (await host.call("struct_draftMany", {
       drafts: [{ entityType: "Metric", entityId: "metric_gmv", payload: { name: "订单成交总额", computation: { kind: "agg", fn: "sum", fromField: ["dwd_order/pay_amt"] }, additivity: "additive", sourceTable: "dwd_order", unit: "元" } }],
     })) as { ok: boolean; data?: { fences: Array<{ fenceLines: string[] }> } }
     const yamlLines = draft2.data!.fences[0]!.fenceLines.slice(1, -1)
-    const inserted = (await host.call("vds.insertFence", { artifact, module: "N5", entityType: "Metric", entityId: "metric_gmv", yamlLines })) as {
+    const inserted = (await host.call("vds_insertFence", { artifact, module: "N5", entityType: "Metric", entityId: "metric_gmv", yamlLines })) as {
       ok: boolean
       data?: { blockId: string }
     }
@@ -160,7 +160,7 @@ describe("W1 全量初版", () => {
 
     // ③b 建表声明围栏（N2 声明式，fields[] → SourceField）
     await host
-      .call("vds.insertFence", {
+      .call("vds_insertFence", {
         artifact,
         module: "N2",
         entityType: "SourceEntity",
@@ -180,7 +180,7 @@ describe("W1 全量初版", () => {
       .then((r) => expect(r).toMatchObject({ ok: true }))
 
     // ④ 抽取 + 本地校验
-    const extract = (await host.call("compile.extractToEntities", { artifact })) as { ok: boolean; data?: { entities: EntityCommit[]; violations: unknown[] } }
+    const extract = (await host.call("compile_extractToEntities", { artifact })) as { ok: boolean; data?: { entities: EntityCommit[]; violations: unknown[] } }
     expect(extract.ok).toBe(true)
     const entityIds = extract.data!.entities.map((e) => e.entityId)
     expect(entityIds).toContain("dwd_order")
@@ -188,18 +188,18 @@ describe("W1 全量初版", () => {
     expect(entityIds).toContain("dwd_order/pay_amt")
 
     // ⑤ 校验 → 直提 + 草稿
-    const validated = (await host.call("ontology.validate", { entities: extract.data!.entities })) as { ok: boolean; data?: { errorCount: number } }
+    const validated = (await host.call("ontology_validate", { entities: extract.data!.entities })) as { ok: boolean; data?: { errorCount: number } }
     expect(validated.data?.errorCount).toBe(0)
     const machine = extract.data!.entities.filter((e) => ["SourceEntity", "SourceField"].includes(e.entityType))
     const semantic = extract.data!.entities.filter((e) => e.entityType === "Metric")
-    const committed = (await host.call("ontology.commitMachineAsset", { entities: machine })) as { ok: boolean; data?: { committed: unknown[] } }
+    const committed = (await host.call("ontology_commitMachineAsset", { entities: machine })) as { ok: boolean; data?: { committed: unknown[] } }
     expect(committed.data?.committed.length).toBe(2)
-    const drafted = (await host.call("ontology.createDraft", { entities: semantic })) as { ok: boolean; data?: { drafts: Array<{ assetVersion: number }> } }
+    const drafted = (await host.call("ontology_createDraft", { entities: semantic })) as { ok: boolean; data?: { drafts: Array<{ assetVersion: number }> } }
     expect(drafted.data?.drafts[0]?.assetVersion).toBe(5)
 
     // ⑥ 锚定 + run 末一次版本提交
-    await host.call("vds.commitVersion", { artifact, requirementId: "REQ-1", entitiesCommitted: entityIds })
-    const outline = (await host.call("vds.readOutline", { artifact })) as { ok: boolean; data?: { version: number } }
+    await host.call("vds_commitVersion", { artifact, requirementId: "REQ-1", entitiesCommitted: entityIds })
+    const outline = (await host.call("vds_readOutline", { artifact })) as { ok: boolean; data?: { version: number } }
     expect(outline.data?.version).toBe(2)
     // 事件流
     const types = host.events.map((e) => e.type)
@@ -213,34 +213,34 @@ describe("W2 增量迭代", () => {
   it("修改指标口径 → 混合载荷校验 → PUT 草稿更新（乐观锁）→ 新版本", async () => {
     const artifact = "docs/DW-ORDER.v1.design.md"
     // 定位指标围栏，改 unit 行
-    const hit = ((await host.call("vds.searchBlocks", { artifact, pattern: "unit: 元" })) as { ok: boolean; data?: Array<{ blockId: string; docLine: number }> }).data!
+    const hit = ((await host.call("vds_searchBlocks", { artifact, pattern: "unit: 元" })) as { ok: boolean; data?: Array<{ blockId: string; docLine: number }> }).data!
     expect(hit.length).toBe(1)
-    const block = ((await host.call("vds.readBlock", { blockId: hit[0]!.blockId })) as { ok: boolean; data?: { lines: string[]; lineStart: number } }).data!
+    const block = ((await host.call("vds_readBlock", { blockId: hit[0]!.blockId })) as { ok: boolean; data?: { lines: string[]; lineStart: number } }).data!
     const unitLine = block!.lineStart + block!.lines.findIndex((l) => l.startsWith("unit:"))
     // 用 readBlock 拿该行指纹
-    const line = ((await host.call("vds.readBlock", { blockId: hit[0]!.blockId, lineRange: [unitLine, unitLine] })) as { ok: boolean; data?: { lines: string[] } }).data!.lines[0]!
+    const line = ((await host.call("vds_readBlock", { blockId: hit[0]!.blockId, lineRange: [unitLine, unitLine] })) as { ok: boolean; data?: { lines: string[] } }).data!.lines[0]!
     const crypto = await import("node:crypto")
     const fp = "sha256:" + crypto.createHash("sha256").update(line, "utf8").digest("hex")
-    const patched = await host.call("vds.patchLines", {
+    const patched = await host.call("vds_patchLines", {
       patches: [{ blockId: hit[0]!.blockId, op: "replace", lineStart: unitLine, lineEnd: unitLine, oldFingerprint: fp, newContent: ["unit: 分"] }],
     })
     expect(patched).toMatchObject({ ok: true })
 
     // 混合载荷：变更实体 + 未变但被引用实体一起送（驱动器简化：同两实体）
-    const extract = (await host.call("compile.extractToEntities", { artifact })) as { ok: boolean; data?: { entities: EntityCommit[] } }
+    const extract = (await host.call("compile_extractToEntities", { artifact })) as { ok: boolean; data?: { entities: EntityCommit[] } }
     expect(((extract.data!.entities.find((e) => e.entityId === "metric_gmv")?.payload as Record<string, unknown>)["unit"])).toBe("分")
-    const validated = (await host.call("ontology.validate", { entities: extract.data!.entities })) as { ok: boolean; data?: { errorCount: number } }
+    const validated = (await host.call("ontology_validate", { entities: extract.data!.entities })) as { ok: boolean; data?: { errorCount: number } }
     expect(validated.data?.errorCount).toBe(0)
     // metric 已有锚定版本（v5）→ PUT 更新
-    const anchors = ((await host.call("vds.readOutline", { artifact })) as { ok: boolean }).ok
+    const anchors = ((await host.call("vds_readOutline", { artifact })) as { ok: boolean }).ok
     expect(anchors).toBe(true)
-    const drafted = (await host.call("ontology.createDraft", { entities: extract.data!.entities.filter((e) => e.entityType === "Metric") })) as {
+    const drafted = (await host.call("ontology_createDraft", { entities: extract.data!.entities.filter((e) => e.entityType === "Metric") })) as {
       ok: boolean
       data?: { drafts: Array<{ assetVersion: number }> }
     }
     expect(drafted.data?.drafts[0]?.assetVersion).toBe(6)
-    await host.call("vds.commitVersion", { artifact, requirementId: "REQ-1" })
-    const outline = (await host.call("vds.readOutline", { artifact })) as { ok: boolean; data?: { version: number } }
+    await host.call("vds_commitVersion", { artifact, requirementId: "REQ-1" })
+    const outline = (await host.call("vds_readOutline", { artifact })) as { ok: boolean; data?: { version: number } }
     expect(outline.data?.version).toBe(3)
   })
 })
@@ -248,7 +248,7 @@ describe("W2 增量迭代", () => {
 describe("W3 修正循环", () => {
   it("error 违规 → fixLoopGate 4 轮未收敛终止 + 失败报告", async () => {
     const bad = { entityId: "m_bad", entityType: "Metric", payload: { name: "bad", computation: { kind: "agg", fn: "sum", fromField: ["t/x"] } } }
-    const validated = (await host.call("ontology.validate", { entities: [bad] })) as {
+    const validated = (await host.call("ontology_validate", { entities: [bad] })) as {
       ok: boolean
       data?: { errorCount: number; violations: Array<{ level: string; entityId: string; rule: string; message: string }> }
     }
@@ -257,7 +257,7 @@ describe("W3 修正循环", () => {
     let round = 0
     let report: unknown
     for (;;) {
-      const gate = (await host.call("docs.fixLoopGate", { round, violations: validated.data!.violations })) as {
+      const gate = (await host.call("docs_fixLoopGate", { round, violations: validated.data!.violations })) as {
         data?: { action: string; failureReport?: unknown }
       }
       if (gate.data!.action === "terminate") {

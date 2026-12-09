@@ -1,4 +1,4 @@
-/** M7 PTC 批量 patch：vds.patchBatch 单轮跨工件批量 + PTC 提示词段 + 轮次收益断言。 */
+/** M7 PTC 批量 patch：vds_patchBatch 单轮跨工件批量 + PTC 提示词段 + 轮次收益断言。 */
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -39,11 +39,11 @@ async function fp(file: string, lineNo: number): Promise<string> {
   return "sha256:" + crypto.createHash("sha256").update(line, "utf8").digest("hex")
 }
 
-describe("vds.patchBatch", () => {
+describe("vds_patchBatch", () => {
   it("单轮调用完成两个文档多块修改（轮次收益：1 次工具调用 vs 4 次逐块）", async () => {
     // 每个文档删 1 行 + 改 1 行 = 4 个块级修改，传统路径需 4 次工具调用
-    const hitA = ((await host.call("vds.searchBlocks", { artifact: "docs/A.md", pattern: "段落甲|段落乙" })) as { data?: Array<{ blockId: string; docLine: number }> }).data!
-    const hitB = ((await host.call("vds.searchBlocks", { artifact: "docs/B.md", pattern: "段落丙" })) as { data?: Array<{ blockId: string; docLine: number }> }).data!
+    const hitA = ((await host.call("vds_searchBlocks", { artifact: "docs/A.md", pattern: "段落甲|段落乙" })) as { data?: Array<{ blockId: string; docLine: number }> }).data!
+    const hitB = ((await host.call("vds_searchBlocks", { artifact: "docs/B.md", pattern: "段落丙" })) as { data?: Array<{ blockId: string; docLine: number }> }).data!
     expect(hitA.length).toBe(2)
     expect(hitB.length).toBe(1)
 
@@ -52,7 +52,7 @@ describe("vds.patchBatch", () => {
     for (const hit of hitA) groupsA.push({ blockId: hit.blockId, op: "delete", lineStart: hit.docLine, lineEnd: hit.docLine, oldFingerprint: await fp("docs/A.md", hit.docLine) })
     const groupsB = [] as Array<{ blockId: string; op: "replace"; lineStart: number; lineEnd: number; oldFingerprint: string; newContent: string[] }>
     for (const hit of hitB) groupsB.push({ blockId: hit.blockId, op: "replace", lineStart: hit.docLine, lineEnd: hit.docLine, oldFingerprint: await fp("docs/B.md", hit.docLine), newContent: ["段落丙（改）。"] })
-    const result = (await host.call("vds.patchBatch", {
+    const result = (await host.call("vds_patchBatch", {
       groups: [
         { artifact: "docs/A.md", patches: groupsA },
         { artifact: "docs/B.md", patches: groupsB },
@@ -76,8 +76,8 @@ describe("vds.patchBatch", () => {
   })
 
   it("组级错误不阻断其他组（错误隔离）", async () => {
-    const hit = ((await host.call("vds.searchBlocks", { artifact: "docs/A.md", pattern: "段落甲" })) as { data?: Array<{ blockId: string; docLine: number }> }).data![0]!
-    const result = (await host.call("vds.patchBatch", {
+    const hit = ((await host.call("vds_searchBlocks", { artifact: "docs/A.md", pattern: "段落甲" })) as { data?: Array<{ blockId: string; docLine: number }> }).data![0]!
+    const result = (await host.call("vds_patchBatch", {
       groups: [
         { artifact: "docs/MISSING.md", patches: [{ blockId: "docs/MISSING.md#M1#prose-1", op: "delete", lineStart: 1, lineEnd: 1 }] },
         { artifact: "docs/A.md", patches: [{ blockId: hit.blockId, op: "delete", lineStart: hit.docLine, lineEnd: hit.docLine, oldFingerprint: await fp("docs/A.md", hit.docLine) }] },
@@ -92,6 +92,6 @@ describe("PTC 提示词段", () => {
   it("docs 模式系统提示词包含 PTC 批量纪律", () => {
     const section = host.promptSections.find((s) => s.name === "df-docs-mode")
     expect(section?.text).toContain("run_code")
-    expect(section?.text).toContain("vds.patchBatch")
+    expect(section?.text).toContain("vds_patchBatch")
   })
 })

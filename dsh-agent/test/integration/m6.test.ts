@@ -69,19 +69,19 @@ afterAll(() => {
 
 describe("analyzer", () => {
   it("事件指标统计 + A/B 对比", async () => {
-    const scaffold = (await host.call("docs.scaffold", { kind: "design", domain: "ORDER" })) as { data?: { artifact: string } }
+    const scaffold = (await host.call("docs_scaffold", { kind: "design", domain: "ORDER" })) as { data?: { artifact: string } }
     const artifact = scaffold.data!.artifact
-    const hit = ((await host.call("vds.searchBlocks", { artifact, pattern: "layerCode" })) as { data?: Array<{ blockId: string; docLine: number }> }).data![0]!
-    await host.call("vds.patchLines", {
+    const hit = ((await host.call("vds_searchBlocks", { artifact, pattern: "layerCode" })) as { data?: Array<{ blockId: string; docLine: number }> }).data![0]!
+    await host.call("vds_patchLines", {
       patches: [{ blockId: hit.blockId, op: "insert", lineStart: hit.docLine + 2, lineEnd: hit.docLine + 1, newContent: ["| dwd_order | dwd | hive | detail | |"] }],
     })
-    await host.call("vds.commitVersion", { artifact })
+    await host.call("vds_commitVersion", { artifact })
 
-    const metrics = (await host.call("analyzer.metrics", {})) as { data?: { patches: number; versions: { total: number } } }
+    const metrics = (await host.call("analyzer_metrics", {})) as { data?: { patches: number; versions: { total: number } } }
     expect(metrics.data?.patches).toBeGreaterThanOrEqual(1)
     expect(metrics.data?.versions.total).toBeGreaterThanOrEqual(2)
 
-    const report = (await host.call("analyzer.report", {})) as { data?: { eventCount: number } }
+    const report = (await host.call("analyzer_report", {})) as { data?: { eventCount: number } }
     expect(report.data?.eventCount).toBeGreaterThan(0)
 
     // A/B 对比（compareReports 纯函数）
@@ -103,26 +103,26 @@ describe("编排接缝", () => {
     const store = (host as unknown as Record<string, unknown>).vds as import("../../src/core/vds/store").VdsStore
     store.ensureVersioned(file)
 
-    const analysis = (await host.call("orchestrator.impactAnalysis", { publishVersion: 13, previousPublishVersion: 12 })) as {
+    const analysis = (await host.call("orchestrator_impactAnalysis", { publishVersion: 13, previousPublishVersion: 12 })) as {
       data?: Array<{ taskId: string; impacted: unknown[]; codeHits: unknown[] }>
     }
     // 上一版空 → metric_gmv 为 added；代码侧锚定命中 → 生成任务包
     void analysis
 
-    const enqueued = (await host.call("orchestrator.enqueueCodeTasks", { publishVersion: 13, previousPublishVersion: 12 })) as { data?: { queued: number } }
+    const enqueued = (await host.call("orchestrator_enqueueCodeTasks", { publishVersion: 13, previousPublishVersion: 12 })) as { data?: { queued: number } }
     expect(enqueued.data?.queued).toBeGreaterThan(0)
-    const queue = (await host.call("orchestrator.queuedTasks", {})) as { data?: Array<{ taskId: string }> }
+    const queue = (await host.call("orchestrator_queuedTasks", {})) as { data?: Array<{ taskId: string }> }
     expect(queue.data?.length).toBeGreaterThan(0)
 
     // released 事件触发入队（监听路径）：新基线任务入队
     host.emit(Events.ontologyReleased, { publishVersion: 14 })
     await new Promise((r) => setTimeout(r, 100))
-    const queue2 = (await host.call("orchestrator.queuedTasks", {})) as { data?: Array<{ taskId: string; baseline: { publishVersion: number } }> }
+    const queue2 = (await host.call("orchestrator_queuedTasks", {})) as { data?: Array<{ taskId: string; baseline: { publishVersion: number } }> }
     expect(queue2.data!.some((t) => t.baseline.publishVersion === 14)).toBe(true)
   })
 
   it("缺口清单 → OpenQuestion 机器直提", async () => {
-    const reflowed = (await host.call("orchestrator.reflowOpenQuestions", {
+    const reflowed = (await host.call("orchestrator_reflowOpenQuestions", {
       gaps: [{ entityId: "dwd_order", missingField: "partitionKeys", reason: "缺分区字段，无法实现增量过滤" }],
     })) as { data?: { created: string[] } }
     expect(reflowed.data?.created[0]).toMatch(/^oq_code_gap_/)

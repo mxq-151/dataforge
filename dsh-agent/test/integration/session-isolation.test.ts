@@ -112,16 +112,16 @@ describe("ACP 会话级工作区", () => {
 
     const docsAgent = agent("docs-a", docsRoot)
     const codeAgent = agent("code-b", codeRoot)
-    const docsVisible = await host.registrationOptions.get("vds.readOutline")?.when?.({ agent: docsAgent, signal: new AbortController().signal })
-    const codeCannotReadDocs = await host.registrationOptions.get("vds.readOutline")?.when?.({ agent: codeAgent, signal: new AbortController().signal })
-    const codeVisible = await host.registrationOptions.get("vds.codeOutline")?.when?.({ agent: codeAgent, signal: new AbortController().signal })
-    const docsCannotWriteCode = await host.registrationOptions.get("vds.patchCode")?.when?.({ agent: docsAgent, signal: new AbortController().signal })
+    const docsVisible = await host.registrationOptions.get("vds_readOutline")?.when?.({ agent: docsAgent, signal: new AbortController().signal })
+    const codeCannotReadDocs = await host.registrationOptions.get("vds_readOutline")?.when?.({ agent: codeAgent, signal: new AbortController().signal })
+    const codeVisible = await host.registrationOptions.get("vds_codeOutline")?.when?.({ agent: codeAgent, signal: new AbortController().signal })
+    const docsCannotWriteCode = await host.registrationOptions.get("vds_patchCode")?.when?.({ agent: docsAgent, signal: new AbortController().signal })
     expect(docsVisible).toBe(true)
     expect(codeCannotReadDocs).toBe(false)
     expect(codeVisible).toBe(true)
     expect(docsCannotWriteCode).toBe(false)
 
-    const scaffolded = await host.call("docs.scaffold", { kind: "design", domain: "ORDER" }, docsAgent)
+    const scaffolded = await host.call("docs_scaffold", { kind: "design", domain: "ORDER" }, docsAgent)
     expect(scaffolded).toMatchObject({ ok: true })
     const artifact = (scaffolded as { data: { artifact: string } }).data.artifact
     expect(fs.existsSync(path.join(docsRoot, artifact))).toBe(true)
@@ -129,13 +129,13 @@ describe("ACP 会话级工作区", () => {
     expect(fs.existsSync(path.join(docsRoot, ".vds"))).toBe(true)
     expect(fs.existsSync(path.join(codeRoot, ".vds"))).toBe(false)
 
-    const outline = await host.call("vds.readOutline", { artifact }, docsAgent)
+    const outline = await host.call("vds_readOutline", { artifact }, docsAgent)
     expect(outline).toMatchObject({ ok: true })
-    const crossRead = await host.call("vds.readOutline", { artifact }, codeAgent)
+    const crossRead = await host.call("vds_readOutline", { artifact }, codeAgent)
     // 工具在真实 dsh 中不可见；即使绕过 when 直接调用，也只能在 codeRoot 中查找。
     expect(crossRead).toMatchObject({ ok: false })
 
-    const missing = await host.call("vds.readOutline", { artifact }, agent("unbound-c", path.join(root, "missing")))
+    const missing = await host.call("vds_readOutline", { artifact }, agent("unbound-c", path.join(root, "missing")))
     expect(missing).toMatchObject({ ok: false, error: { code: "E_ARGS" } })
   })
 
@@ -148,9 +148,9 @@ describe("ACP 会话级工作区", () => {
     const host = createHost()
     applyVds(host, {})
     const docsAgent = agent("safe-docs", workspace)
-    const traversal = await host.call("vds.readOutline", { artifact: "../outside/a.md" }, docsAgent)
+    const traversal = await host.call("vds_readOutline", { artifact: "../outside/a.md" }, docsAgent)
     expect(traversal).toMatchObject({ ok: false, error: { code: "E_ARGS" } })
-    const wrongCwd = await host.call("vds.readOutline", { artifact: "docs/a.md" }, agent("safe-docs", outside))
+    const wrongCwd = await host.call("vds_readOutline", { artifact: "docs/a.md" }, agent("safe-docs", outside))
     expect(wrongCwd).toMatchObject({ ok: false })
   })
 
@@ -176,9 +176,9 @@ describe("ACP 会话级工作区", () => {
     const diagAgent = agent("execute-diag", workspace)
 
     // 即使调用方绕过工具可见性直接 dispatch，执行层也必须复查模式。
-    const docsCannotCode = await host.call("vds.newCodeFile", { file: "sql/hive/dwd/x.sql", content: "select 1" }, docsAgent)
+    const docsCannotCode = await host.call("vds_newCodeFile", { file: "sql/hive/dwd/x.sql", content: "select 1" }, docsAgent)
     expect(docsCannotCode).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
-    const codeCannotDocs = await host.call("docs.requirementModel", { operation: "validate", docPath: "requirement-docs/X/X_开发需求.md" }, codeAgent)
+    const codeCannotDocs = await host.call("docs_requirementModel", { operation: "validate", docPath: "requirement-docs/X/X_开发需求.md" }, codeAgent)
     expect(codeCannotDocs).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
 
     // 旧实现的可预测临时文件 x.sql.tmp 不能成为写出工作区的通道。
@@ -187,7 +187,7 @@ describe("ACP 会话级工作区", () => {
     const outsideTemp = path.join(outside, "escaped.sql")
     fs.writeFileSync(outsideTemp, "outside", { mode: 0o600 })
     fs.symlinkSync(outsideTemp, `${target}.tmp`)
-    const created = await host.call("vds.newCodeFile", { file: "sql/hive/dwd/escape.sql", content: "select 1" }, codeAgent)
+    const created = await host.call("vds_newCodeFile", { file: "sql/hive/dwd/escape.sql", content: "select 1" }, codeAgent)
     expect(created).toMatchObject({ ok: true })
     expect(fs.readFileSync(target, "utf8")).toBe("select 1")
     expect(fs.readFileSync(outsideTemp, "utf8")).toBe("outside")
@@ -229,7 +229,7 @@ describe("ACP 会话级工作区", () => {
     fs.writeFileSync(path.join(contextDir, sessionContextFileName("legacy-general")), JSON.stringify(legacy), { mode: 0o600 })
     const host = createHost()
     applyVds(host, { apiHost: "http://127.0.0.1:9" })
-    const result = await host.call("vds.readOutline", { artifact: "docs/a.md" }, agent("legacy-general", workspace))
+    const result = await host.call("vds_readOutline", { artifact: "docs/a.md" }, agent("legacy-general", workspace))
     expect(result).toMatchObject({ ok: false, error: { code: "E_ARGS" } })
     expect((result as { error: { message: string } }).error.message).toContain("E_SESSION_CONTEXT_INVALID")
   })
@@ -252,7 +252,7 @@ describe("ACP 会话级工作区", () => {
     const vdsLink = path.join(workspace, ".vds")
     fs.symlinkSync(outside, vdsLink, "dir")
     const codeAgent = agent("jail-code", workspace)
-    const internalEscape = await host.call("vds.newCodeFile", { file: "sql/hive/dwd/x.sql", content: "select 1" }, codeAgent)
+    const internalEscape = await host.call("vds_newCodeFile", { file: "sql/hive/dwd/x.sql", content: "select 1" }, codeAgent)
     expect(internalEscape).toMatchObject({ ok: false, error: { code: "E_PATH_ESCAPE" } })
     expect(fs.readdirSync(outside)).toHaveLength(0)
     fs.unlinkSync(vdsLink)
@@ -265,7 +265,7 @@ describe("ACP 会话级工作区", () => {
     fs.writeFileSync(outsideDoc, "outside")
     fs.unlinkSync(outsideDoc)
     fs.symlinkSync(outsideDoc, docAbsolute)
-    const dangling = await host.call("docs.scaffold", { kind: "requirement", domain: "LINK" }, docsAgent)
+    const dangling = await host.call("docs_scaffold", { kind: "requirement", domain: "LINK" }, docsAgent)
     expect(dangling).toMatchObject({ ok: false, error: { code: "E_PATH_ESCAPE" } })
     expect(fs.existsSync(outsideDoc)).toBe(false)
     expect(fs.lstatSync(docAbsolute).isSymbolicLink()).toBe(true)
@@ -309,9 +309,9 @@ describe("ACP 会话级工作区", () => {
     applyOrchestrator(host, config)
     applyWatcher(host, config)
     const diag = agent("diag-write", workspace)
-    const queued = await host.call("orchestrator.enqueueCodeTasks", { publishVersion: 12 }, diag)
+    const queued = await host.call("orchestrator_enqueueCodeTasks", { publishVersion: 12 }, diag)
     expect(queued).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
-    const refreshed = await host.call("watcher.refresh", {}, diag)
+    const refreshed = await host.call("watcher_refresh", {}, diag)
     expect(refreshed).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
   })
 
@@ -328,8 +328,8 @@ describe("ACP 会话级工作区", () => {
     applyGateway(host, config)
     ontologyAuth.length = 0
 
-    const docsResult = await host.call("ontology.publishedList", { entityType: "Metric" }, agent("backend-docs", workspaceA))
-    const codeResult = await host.call("ontology.publishedList", { entityType: "Metric" }, agent("backend-code", workspaceB))
+    const docsResult = await host.call("ontology_publishedList", { entityType: "Metric" }, agent("backend-docs", workspaceA))
+    const codeResult = await host.call("ontology_publishedList", { entityType: "Metric" }, agent("backend-code", workspaceB))
     expect(docsResult).toMatchObject({ ok: true })
     expect(codeResult).toMatchObject({ ok: true })
     expect(ontologyAuth).toContain("Bearer token-for-df-backend-docs")

@@ -141,7 +141,7 @@ theia-ext/src/node/dsh/bridge.ts   ← opencode v2 形状 ↔ ACP 形状互译�
 - 模型凭据来自设置页：`apiKey` → `DEEPSEEK_API_KEY`，`baseUrl` → `DEEPSEEK_BASE_URL`（自动归一化为 Anthropic 端点），`model` → patch 里的 `model`。
 - 工具审批：设置页 `auto` 自动放行，`accept` 转成逐个确认，`reject` 全部拒绝。
 
-**当前边界**：开发助手保留“需求/设计文档”“数仓编码”“通用对话”；数据探索和日志诊断使用通用分析，不再调用旧 `data-agent`/`task-agent` 专用工具。三阶段本体自动建模 Agent 尚未迁入，工作台保留从表生成初稿、手工编辑、校验和保存。新 docs 通过 `docs.requirementModel` 生成并投影现有 `requirement-model/v1`，经稳定 ID、documentHash、投影一致性和需求记录预检后才进入原有定稿/提交链路；code 任务必须提供已验证的需求文档模型并固定发布基线。
+**当前边界**：开发助手保留“需求/设计文档”“数仓编码”“通用对话”；数据探索和日志诊断使用通用分析，不再调用旧 `data-agent`/`task-agent` 专用工具。三阶段本体自动建模 Agent 尚未迁入，工作台保留从表生成初稿、手工编辑、校验和保存。新 docs 通过 `docs_requirementModel` 生成并投影现有 `requirement-model/v1`，经稳定 ID、documentHash、投影一致性和需求记录预检后才进入原有定稿/提交链路；code 任务必须提供已验证的需求文档模型并固定发布基线。
 
 ---
 

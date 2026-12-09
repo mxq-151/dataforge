@@ -1,4 +1,4 @@
-/** df-vds 插件壳：VdsStore 服务暴露 + vds.* 工具注册（00 文档 §10 vds 服务目录）。 */
+/** df-vds 插件壳：VdsStore 服务暴露 + vds_* 工具注册（00 文档 §10 vds 服务目录）。 */
 import { VdsStore } from "../../core/vds/store"
 import type { Patch, PatchOutcome, VersionAuthor } from "../../shared/model"
 import { arrayOf, defineTool, lineRange, num, objSchema, registerTools, str } from "../../sdk/define-tool"
@@ -30,7 +30,7 @@ function buildTools(store: VdsStore, ctx: DshContext, log: EventLog) {
 
   return [
     defineTool<{ artifact: string }>({
-      name: "vds.readOutline",
+      name: "vds_readOutline",
       description: "读取文档/代码工件的模块-块大纲（含行区间与 provenance 统计），全文档不进上下文",
       parameters: objSchema({ artifact: str }, ["artifact"]),
       concurrencySafe: true,
@@ -38,40 +38,40 @@ function buildTools(store: VdsStore, ctx: DshContext, log: EventLog) {
 
     }),
     defineTool<{ blockId: string; lineRange?: [number, number] }>({
-      name: "vds.readBlock",
+      name: "vds_readBlock",
       description: "按 blockId 读取块内容（可限行区间），行级可寻址",
       parameters: objSchema({ blockId: str, lineRange }, ["blockId"]),
       concurrencySafe: true,
       execute: (args) => ok(store.readBlock(args.blockId, args.lineRange)),
     }),
     defineTool<{ artifact: string; pattern: string; flags?: string }>({
-      name: "vds.searchBlocks",
+      name: "vds_searchBlocks",
       description: "在工件内按正则检索命中的块与行号",
       parameters: objSchema({ artifact: str, pattern: str, flags: str }, ["artifact", "pattern"]),
       concurrencySafe: true,
       execute: (args) => ok(store.searchBlocks(args.artifact, args.pattern, args.flags)),
     }),
     defineTool<{ patches: Patch[] }>({
-      name: "vds.patchLines",
+      name: "vds_patchLines",
       description:
         "行锚定批量 patch：批次坐标以应用前状态为基准，引擎按 lineStart 降序应用；指纹/上下文失配回传当前内容供重对齐；覆盖用户手改行会被拒绝",
       parameters: objSchema({ patches: arrayOf(patchSchema) }, ["patches"]),
       execute: (args, exec) => ok(store.patchLines(args.patches, { runId: runIdOf(exec) })),
     }),
     defineTool<{ artifact: string; moduleId: string; title: string; afterModule?: string; contentLines?: string[] }>({
-      name: "vds.insertModule",
+      name: "vds_insertModule",
       description: "在文档中插入新的二级标题模块（默认追加到末尾，或置于 afterModule 之后）",
       parameters: objSchema({ artifact: str, moduleId: str, title: str, afterModule: str, contentLines: arrayOf(str) }, ["artifact", "moduleId", "title"]),
       execute: (args, exec) => ok(store.insertModule(args.artifact, args, { runId: runIdOf(exec) })),
     }),
     defineTool<{ artifact: string; module: string; entityType: string; entityId: string; yamlLines: string[] }>({
-      name: "vds.insertFence",
+      name: "vds_insertFence",
       description: "在指定模块末尾插入 df-entity 围栏块，返回新块 blockId",
       parameters: objSchema({ artifact: str, module: str, entityType: str, entityId: str, yamlLines: arrayOf(str) }, ["artifact", "module", "entityType", "entityId", "yamlLines"]),
       execute: (args, exec) => ok(store.insertFence(args.artifact, args, { runId: runIdOf(exec) })),
     }),
     defineTool<{ artifact: string; author?: VersionAuthor; requirementId?: string; entitiesCommitted?: string[]; overrideApprovedBy?: string }>({
-      name: "vds.commitVersion",
+      name: "vds_commitVersion",
       description: "run 末提交：把本次运行全部暂存 patch 原子化为一个版本节点（author=user 禁入）",
       parameters: objSchema(
         {
@@ -86,7 +86,7 @@ function buildTools(store: VdsStore, ctx: DshContext, log: EventLog) {
       execute: (args) => ok(store.commitVersion(args.artifact, args)),
     }),
     defineTool<{ artifact: string; sinceVersion?: number }>({
-      name: "vds.getUserEdits",
+      name: "vds_getUserEdits",
       description: "读取用户手改产生的版本（watcher 记录），用于感知外部编辑",
       parameters: objSchema({ artifact: str, sinceVersion: num }, ["artifact"]),
       concurrencySafe: true,
@@ -94,28 +94,28 @@ function buildTools(store: VdsStore, ctx: DshContext, log: EventLog) {
     }),
     // ── 代码侧 ────────────────────────────────────────────────────
     defineTool<{ file: string }>({
-      name: "vds.codeOutline",
+      name: "vds_codeOutline",
       description: "代码文件段大纲（@segment 锚定 + @publish 基准 + 结构破坏检测）",
       parameters: objSchema({ file: str }, ["file"]),
       concurrencySafe: true,
       execute: (args) => ok(store.codeOutline(args.file)),
     }),
     defineTool<{ file: string; range: [number, number] }>({
-      name: "vds.readCodeRange",
+      name: "vds_readCodeRange",
       description: "按行区间读取代码文件",
       parameters: objSchema({ file: str, range: lineRange }, ["file", "range"]),
       concurrencySafe: true,
       execute: (args) => ok(store.readCodeRange(args.file, args.range)),
     }),
     defineTool<{ file: string; pattern: string; flags?: string }>({
-      name: "vds.searchCode",
+      name: "vds_searchCode",
       description: "代码文件内正则检索（命中行带段 blockId 定位）",
       parameters: objSchema({ file: str, pattern: str, flags: str }, ["file", "pattern"]),
       concurrencySafe: true,
       execute: (args) => ok(store.searchCode(args.file, args.pattern, args.flags)),
     }),
     defineTool<{ file: string; patches: Patch[] }>({
-      name: "vds.patchCode",
+      name: "vds_patchCode",
       description: "代码段行锚定批量 patch（段结构破坏时拒绝）",
       parameters: objSchema({ file: str, patches: arrayOf(patchSchema) }, ["file", "patches"]),
       execute: (args, exec) => {
@@ -124,20 +124,20 @@ function buildTools(store: VdsStore, ctx: DshContext, log: EventLog) {
       },
     }),
     defineTool<{ file: string; content: string }>({
-      name: "vds.newCodeFile",
+      name: "vds_newCodeFile",
       description: "创建代码文件（含 @segment 锚定模板内容）并入版本链 v1",
       parameters: objSchema({ file: str, content: str }, ["file", "content"]),
       execute: (args, exec) => ok(store.newCodeFile(args.file, args.content, { runId: runIdOf(exec), author: "agent" })),
     }),
     defineTool<{ file: string; requirementId?: string; entitiesCommitted?: string[] }>({
-      name: "vds.commitCodeVersion",
+      name: "vds_commitCodeVersion",
       description: "run 末提交代码文件暂存 patch 为一个版本",
       parameters: objSchema({ file: str, requirementId: str, entitiesCommitted: arrayOf(str) }, ["file"]),
       execute: (args) => ok(store.commitVersion(args.file, args)),
     }),
     // ── PTC 批量编排（00 P6：多块修改单轮收敛；无 PTC 时本工具即为降级的单次批量入口）──
     defineTool<{ groups: Array<{ artifact?: string; file?: string; patches: Patch[] }> }>({
-      name: "vds.patchBatch",
+      name: "vds_patchBatch",
       description:
         "跨工件批量 patch（单轮工具调用）：groups 按文件分组（文档 artifact 或代码 file），内部逐组走行锚定协议；配合 run_code/PTC 可在一次模型轮次内编排全部多块修改",
       parameters: objSchema(
@@ -203,7 +203,7 @@ const TASK_PROFILE_PROMPT = {
   },
 }
 
-const MANAGED_TOOL_PREFIXES = ["df-", "vds.", "docs.", "code.", "sandbox.", "ontology.", "compile.", "struct.", "watcher.", "orchestrator.", "analyzer."]
+const MANAGED_TOOL_PREFIXES = ["df-", "vds_", "docs_", "code_", "sandbox_", "ontology_", "compile_", "struct_", "watcher_", "orchestrator_", "analyzer_"]
 
 function isManagedTool(name: string): boolean {
   return MANAGED_TOOL_PREFIXES.some((prefix) => name.startsWith(prefix))
@@ -211,8 +211,8 @@ function isManagedTool(name: string): boolean {
 
 /** 模式白名单（01/02 §1 硬约束的物理隔离点）：
  * docs 模式无代码工具；code 模式物理无 markdown 文档读取/写入工具。 */
-const DOCS_ONLY_TOOLS = new Set(["vds.readOutline", "vds.readBlock", "vds.searchBlocks", "vds.patchLines", "vds.insertModule", "vds.insertFence", "vds.commitVersion", "vds.getUserEdits"])
-const CODE_ONLY_TOOLS = new Set(["vds.codeOutline", "vds.readCodeRange", "vds.searchCode", "vds.patchCode", "vds.newCodeFile", "vds.commitCodeVersion"])
+const DOCS_ONLY_TOOLS = new Set(["vds_readOutline", "vds_readBlock", "vds_searchBlocks", "vds_patchLines", "vds_insertModule", "vds_insertFence", "vds_commitVersion", "vds_getUserEdits"])
+const CODE_ONLY_TOOLS = new Set(["vds_codeOutline", "vds_readCodeRange", "vds_searchCode", "vds_patchCode", "vds_newCodeFile", "vds_commitCodeVersion"])
 
 export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const systemPrompt = typeof ctx.get === "function" ? ctx.get("systemPrompt") : ctx.systemPrompt
@@ -240,8 +240,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     } catch (error) {
       return `E_SESSION_CONTEXT_MISSING: ${error instanceof Error ? error.message : String(error)}`
     }
-    // docs/code 的唯一文件接口是受管 vds.*：原生工具一律禁用，避免绕过版本链与审计。
-    return `E_TOOL_FORBIDDEN: DataForge 会话仅允许受管 vds.*/df-* 工具；原生 ${name} 不可用`
+    // docs/code 的唯一文件接口是受管 vds_*：原生工具一律禁用，避免绕过版本链与审计。
+    return `E_TOOL_FORBIDDEN: DataForge 会话仅允许受管 vds_*/df-* 工具；原生 ${name} 不可用`
   })
 
   const all = buildTools(store, ctx, log)

@@ -274,7 +274,7 @@ export class VdsStore {
     const blockById = new Map(parsed.blocks.map((b) => [b.blockId, b]))
     const prov = this.lineAuthors(artifact, lines.length)
 
-    // 现有需求模型第 5/6/7/9 章由 docs.requirementModel 确定性投影；
+    // 现有需求模型第 5/6/7/9 章由 docs_requirementModel 确定性投影；
     // 行级工具不能绕过 hash/投影校验直接改写托管表格或验收/交付块。
     if (/^(?:requirement-docs|docs)\/[^/]+\/[^/]+_开发需求\.md$/.test(artifact)) {
       const managedChapters = new Map<number, { start: number; end: number }>()
@@ -292,7 +292,7 @@ export class VdsStore {
         const end = patch.op === "insert" ? Math.max(patch.lineStart, 1) : patch.lineEnd
         for (const [chapter, range] of managedChapters) {
           if (start <= range.end && end >= range.start) {
-            throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `第 ${chapter} 章由结构化需求模型托管，禁止行级 patch；请使用 docs.requirementModel upsert`, {
+            throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `第 ${chapter} 章由结构化需求模型托管，禁止行级 patch；请使用 docs_requirementModel upsert`, {
               details: { artifact, chapter, lineStart: start, lineEnd: end },
             })
           }

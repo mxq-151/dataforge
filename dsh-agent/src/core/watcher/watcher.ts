@@ -163,7 +163,7 @@ export class DiffWatcher {
     return changed
   }
 
-  /** 手动刷新单文件（watcher.refresh 工具）。 */
+  /** 手动刷新单文件（watcher_refresh 工具）。 */
   refresh(artifact: string): boolean {
     const abs = assertSafeWorkspaceFile(this.root, artifact)
     if (!fs.existsSync(abs)) return false

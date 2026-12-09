@@ -1,7 +1,7 @@
 /** Schema 同步器（00 §6.3）：release 词表/constraints → 每 entityType JSON Schema。
  *
  * 产出物：
- * - `struct.draft` 参数 schema（生成即合法）；
+ * - `struct_draft` 参数 schema（生成即合法）；
  * - 协议管线的校验 schema；
  * - 文档模板字段卡片（摘要注入用）。
  *

@@ -1,4 +1,4 @@
-/** df-diff-watcher 插件壳：WatcherService + watcher.* 工具 + 冻结协调（00 §8、§10）。 */
+/** df-diff-watcher 插件壳：WatcherService + watcher_* 工具 + 冻结协调（00 §8、§10）。 */
 import { defineTool, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { sessionStore, sessionWatcher } from "../../sdk/runtime"
@@ -16,7 +16,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 
   registerTools(ctx, [
     defineTool<Record<string, never>>({
-      name: "watcher.status",
+      name: "watcher_status",
       description: "watcher 运行状态：受管文件数、当前冻结的 artifact",
       parameters: objSchema({}, []),
       concurrencySafe: true,
@@ -25,7 +25,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   ])
   registerTools(ctx, [
     defineTool<{ artifact?: string }>({
-      name: "watcher.refresh",
+      name: "watcher_refresh",
       description: "手动刷新：全工作区哈希比对兜底（run 启动防漏报），或指定 artifact 单文件处理",
       parameters: objSchema({ artifact: str }, []),
       execute: (args) => {

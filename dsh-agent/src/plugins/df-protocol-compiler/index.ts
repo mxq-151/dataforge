@@ -1,7 +1,7 @@
-/** df-protocol-compiler 插件壳：CompileService + struct.draft / compile.* 工具（00 §7、§10）。
+/** df-protocol-compiler 插件壳：CompileService + struct_draft / compile_* 工具（00 §7、§10）。
  *
  * 「本体面前没有裸文本」：LLM 产出与用户手改都经同一确定性管线
- * （切块 → YAML → ajv → 本地语义 → EntityCommit）；struct.draft 反方向
+ * （切块 → YAML → ajv → 本地语义 → EntityCommit）；struct_draft 反方向
  * 生成即合法（对象 → YAML 围栏 patch）。
  */
 import { extractToEntities, loadLayerCodes, type ExtractResult } from "../../core/protocol/extract"
@@ -23,7 +23,7 @@ export interface CompileService {
 function buildTools(service: CompileService, ctx: DshContext) {
   return [
     defineTool<{ entityType: string; entityId: string; payload: Record<string, unknown>; relations?: Record<string, string | string[]> }>({
-      name: "struct.draft",
+      name: "struct_draft",
       description:
         "生成即合法的结构化草稿：对象 → 确定性 YAML 围栏 patch（写入或更新 df-entity 围栏块）。参数 schema 由 schema 同步器编译，function calling 层即受约束",
       parameters: objSchema(
@@ -37,11 +37,11 @@ function buildTools(service: CompileService, ctx: DshContext) {
       ),
       execute: (args) => {
         const fence = renderFence({ entityId: args.entityId, entityType: args.entityType, payload: args.payload, relations: args.relations })
-        return ok({ fenceLines: fence, hint: "将 fenceLines 经 vds.insertFence/patchLines 写入目标模块（本工具不直接写文档）" })
+        return ok({ fenceLines: fence, hint: "将 fenceLines 经 vds_insertFence/patchLines 写入目标模块（本工具不直接写文档）" })
       },
     }),
     defineTool<{ drafts: Array<{ entityType: string; entityId: string; payload: Record<string, unknown>; relations?: Record<string, string | string[]> }> }>({
-      name: "struct.draftMany",
+      name: "struct_draftMany",
       description: "批量结构化草稿（PTC 场景一次编排多条）",
       parameters: objSchema({ drafts: arrayOf({ type: "object" }) }, ["drafts"]),
       execute: (args) =>
@@ -50,21 +50,21 @@ function buildTools(service: CompileService, ctx: DshContext) {
         }),
     }),
     defineTool<{ artifact: string; module?: string }>({
-      name: "compile.extractToEntities",
+      name: "compile_extractToEntities",
       description: "文档块 → EntityCommit[]（确定性管线：YAML/表格 → schema → 本地语义 → 映射）",
       parameters: objSchema({ artifact: str, module: str }, ["artifact"]),
       concurrencySafe: true,
       execute: (args) => ok(service.extract(args.artifact, args.module)),
     }),
     defineTool<{ artifact: string; module?: string }>({
-      name: "compile.validateLocal",
+      name: "compile_validateLocal",
       description: "本地校验（schema + formula + 分层闭合预检），不发远端",
       parameters: objSchema({ artifact: str, module: str }, ["artifact"]),
       concurrencySafe: true,
       execute: (args) => ok(service.validateLocal(args.artifact, args.module)),
     }),
     defineTool<{ tableId: string; engine: string }>({
-      name: "compile.renderDdl",
+      name: "compile_renderDdl",
       description: "已发布 SourceEntity/SourceField → 方言 DDL（hive/doris/spark/flink，确定性渲染）",
       parameters: objSchema({ tableId: str, engine: str }, ["tableId", "engine"]),
       concurrencySafe: true,
@@ -95,8 +95,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   if (typeof ctx.provide === "function") ctx.provide("compile", service)
   else (ctx as Record<string, unknown>).compile = service
   const tools = buildTools(service, ctx)
-  registerTools(ctx, tools.filter(tool => tool.name === "compile.renderDdl"))
-  registerTools(ctx, tools.filter(tool => tool.name !== "compile.renderDdl"), { when: isDocsAgent, requiresMode: "docs" })
+  registerTools(ctx, tools.filter(tool => tool.name === "compile_renderDdl"))
+  registerTools(ctx, tools.filter(tool => tool.name !== "compile_renderDdl"), { when: isDocsAgent, requiresMode: "docs" })
 }
 
 function ok(data: unknown) {

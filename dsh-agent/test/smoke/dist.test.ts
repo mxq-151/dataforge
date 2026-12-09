@@ -62,7 +62,7 @@ describe("构建产物加载冒烟", () => {
       mod.default.apply(stack, { workspaceRoot: root, apiHost: "http://127.0.0.1:9" })
     }
     expect((stack as unknown as Record<string, unknown>).vds).toBeTruthy()
-    expect(stack.toolsByName.has("vds.readOutline")).toBe(true)
+    expect(stack.toolsByName.has("vds_readOutline")).toBe(true)
     fs.rmSync(root, { recursive: true, force: true })
   })
 })

@@ -32,14 +32,14 @@ function buildTools(service: OntologyGateway) {
 
   const readTools = [
     defineTool<{ entityType?: string; offset?: number; limit?: number }>({
-      name: "ontology.publishedList",
+      name: "ontology_publishedList",
       description: "已发布资产分页列表（不含 payload），开发基准",
       parameters: objSchema({ entityType: str, offset: num, limit: num }, []),
       concurrencySafe: true,
       execute: async (args) => ok(await client.publishedAssets({ entityType: args.entityType, offset: args.offset, limit: args.limit, includePayload: false })),
     }),
     defineTool<{ assetId: string }>({
-      name: "ontology.assetDetail",
+      name: "ontology_assetDetail",
       description: "资产当前头完整 payload/relations（带 stale 标记）",
       parameters: objSchema({ assetId: str }, ["assetId"]),
       concurrencySafe: true,
@@ -50,21 +50,21 @@ function buildTools(service: OntologyGateway) {
       },
     }),
     defineTool<{ entityType?: string; publishVersion?: number; offset?: number; limit?: number; includePayload?: boolean }>({
-      name: "ontology.snapshotList",
+      name: "ontology_snapshotList",
       description: "不可变发布快照列表（代码开发基准，可带 payload）",
       parameters: objSchema({ entityType: str, publishVersion: num, offset: num, limit: num, includePayload: bool }, []),
       concurrencySafe: true,
       execute: async (args) => ok(await client.publishedAssets(args)),
     }),
     defineTool<{ query: string }>({
-      name: "ontology.sparql",
+      name: "ontology_sparql",
       description: "只读 SPARQL（SELECT/ASK，发布投影图；写操作被白名单拦截）",
       parameters: objSchema({ query: str }, ["query"]),
       concurrencySafe: true,
       execute: async (args) => ok(await client.sparqlSafe(args.query)),
     }),
     defineTool<Record<string, never>>({
-      name: "ontology.schemaLatest",
+      name: "ontology_schemaLatest",
       description: "当前 schema release（词表/约束摘要 + 已编译实体卡）",
       parameters: objSchema({}, []),
       concurrencySafe: true,
@@ -76,28 +76,28 @@ function buildTools(service: OntologyGateway) {
     }),
     // ── 复合工具（code 模式聚合展开，02 §3.1）─────────────────────
     defineTool<{ metricId: string; publishVersion?: number }>({
-      name: "ontology.metricDevKit",
+      name: "ontology_metricDevKit",
       description: "指标开发套件：指标卡 + operands 字段展开 + 清洗版本 + 维度",
       parameters: objSchema({ metricId: str, publishVersion: num }, ["metricId"]),
       concurrencySafe: true,
       execute: async (args) => ok(await metricDevKit(client, args.metricId, args.publishVersion ?? service.publishVersion)),
     }),
     defineTool<{ tableId: string; publishVersion?: number }>({
-      name: "ontology.tableSchema",
+      name: "ontology_tableSchema",
       description: "表 schema 套件：表卡 + 字段清单（分区列标注）+ uniqueKeys",
       parameters: objSchema({ tableId: str, publishVersion: num }, ["tableId"]),
       concurrencySafe: true,
       execute: async (args) => ok(await tableSchema(client, args.tableId, args.publishVersion ?? service.publishVersion)),
     }),
     defineTool<{ tableId?: string; publishVersion?: number }>({
-      name: "ontology.qualityKit",
+      name: "ontology_qualityKit",
       description: "质检套件：QualityRule 清单（可按表过滤）",
       parameters: objSchema({ tableId: str, publishVersion: num }, []),
       concurrencySafe: true,
       execute: async (args) => ok(await qualityKit(client, args.tableId, args.publishVersion ?? service.publishVersion)),
     }),
     defineTool<{ tableId: string; publishVersion?: number }>({
-      name: "ontology.lineageOf",
+      name: "ontology_lineageOf",
       description: "血缘导航：某表上下游边 + 相邻表",
       parameters: objSchema({ tableId: str, publishVersion: num }, ["tableId"]),
       concurrencySafe: true,
@@ -107,7 +107,7 @@ function buildTools(service: OntologyGateway) {
 
   const writeTools = [
     defineTool<{ entities: EntityCommit[] }>({
-      name: "ontology.validate",
+      name: "ontology_validate",
       description: "建议性校验：拓扑排序后单次批量 validation，违规带 entityId→blockId→docLine 定位",
       parameters: objSchema({ entities: arrayOf({ type: "object" }) }, ["entities"]),
       execute: async (args) => {
@@ -117,7 +117,7 @@ function buildTools(service: OntologyGateway) {
       },
     }),
     defineTool<{ entities: EntityCommit[]; requirementId?: string }>({
-      name: "ontology.createDraft",
+      name: "ontology_createDraft",
       description: "语义资产建草稿（validate 无 error 才可调用；回执写回 entity_anchor）",
       parameters: objSchema({ entities: arrayOf({ type: "object" }), requirementId: str }, ["entities"]),
       execute: async (args) => {
@@ -132,7 +132,7 @@ function buildTools(service: OntologyGateway) {
       },
     }),
     defineTool<{ entities: EntityCommit[]; requirementId?: string }>({
-      name: "ontology.commitMachineAsset",
+      name: "ontology_commitMachineAsset",
       description: "机器确定性资产直提（SourceEntity/SourceField/LineageEdge/DataTask/OpenQuestion）",
       parameters: objSchema({ entities: arrayOf({ type: "object" }), requirementId: str }, ["entities"]),
       execute: async (args) => {

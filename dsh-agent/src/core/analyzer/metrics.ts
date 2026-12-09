@@ -98,7 +98,7 @@ export interface ForkPlan {
 export function forkPlan(baseRunId: string, replacements?: Record<string, unknown>): ForkPlan {
   return {
     baseRunId,
-    note: "使用 dsh 原生会话重放：以 baseRunId 的 Trajectory 输入重放，替换 prompt/工具策略/模型版本后对比 analyzer.report 三列指标",
+    note: "使用 dsh 原生会话重放：以 baseRunId 的 Trajectory 输入重放，替换 prompt/工具策略/模型版本后对比 analyzer_report 三列指标",
     replacements,
   }
 }

@@ -24,14 +24,14 @@ const CODE_SYSTEM_PROMPT = `# 角色
 
 # 锚定纪律
 1. 新增实现必须写 @entity 注释；修改既有段保持段结构（@segment/@entity/@publish/@rule 跨语言一致）；
-2. 开发基准 = 任务包 baseline 发布快照（@publish），禁止依据工作区头；code.taskPackage 与 code.scaffold 必须传工作区相对 requirementDoc（requirement-docs/*_开发需求.md），由平台验证需求模型，禁止绕过。
+2. 开发基准 = 任务包 baseline 发布快照（@publish），禁止依据工作区头；code_taskPackage 与 code_scaffold 必须传工作区相对 requirementDoc（requirement-docs/*_开发需求.md），由平台验证需求模型，禁止绕过。
 
 # 行级纪律
-3. 先 vds.codeOutline 定位段 → vds.readCodeRange（±10 行）→ vds.patchCode 行级修改；全文件重写禁止；
+3. 先 vds_codeOutline 定位段 → vds_readCodeRange（±10 行）→ vds_patchCode 行级修改；全文件重写禁止；
 4. 不覆盖 provenance=user 的代码行（VDS_USER_LINE_PROTECTED 时输出理由请求放行）。
 
 # 验证纪律（三绿门）
-5. 改动必须过三绿门才允许 vds.commitCodeVersion：dry-run 通过 + 样例执行行数一致（±阈值）+ DQ 样例违规数符合预期；
+5. 改动必须过三绿门才允许 vds_commitCodeVersion：dry-run 通过 + 样例执行行数一致（±阈值）+ DQ 样例违规数符合预期；
 6. 沙箱错误带行号 → readCodeRange 取上下文 → patchCode 修复 → 重跑，单文件 ≤3 轮；不收敛输出失败报告终止。
 
 # 落位纪律
@@ -39,7 +39,7 @@ const CODE_SYSTEM_PROMPT = `# 角色
 8. 沙箱降级为静态 lint 时（verified=false）必须显式标注「未验证」，不得当作三绿门通过。
 
 # PTC 批量纪律（P6）
-9. 当 run_code 可用时：多段修改在单个 run_code 程序内编排 vds.patchCode / vds.patchBatch（一次模型轮次完成，逐条走行锚定协议）；不可用时用 vds.patchBatch 单轮批量替代。`
+9. 当 run_code 可用时：多段修改在单个 run_code 程序内编排 vds_patchCode / vds_patchBatch（一次模型轮次完成，逐条走行锚定协议）；不可用时用 vds_patchBatch 单轮批量替代。`
 
 export const name = "df-code-mode"
 export const inject = ["tools", "vds", "ontology"]
@@ -69,7 +69,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       includeCodeBaseline?: boolean
       requirementDoc?: string
     }>({
-      name: "code.taskPackage",
+      name: "code_taskPackage",
       description: "组装开发任务包：必须提供 requirementDoc 并验证需求模型；baseline=publishVersion + 实体卡 + 代码基线 + 用户手改。组装期 stale 实体阻断（ONT_ENTITY_STALE）",
       parameters: objSchema(
         {
@@ -123,12 +123,12 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       baseline?: number
       requirementDoc?: string
     }>({
-      name: "code.scaffold",
+      name: "code_scaffold",
       description: "按模板键落代码骨架（确定性渲染：@segment/@entity/@publish 锚定 + computation kind 分段）；LLM 只填实现",
       parameters: objSchema({ templateId: str, engine: str, targetTable: str, metricId: str, baseline: num, requirementDoc: str }, ["templateId", "engine", "targetTable"]),
       execute: async (args) => {
         const root = workspaceForCurrentCall(config)
-        if (hasDataForgeRuntime() && !args.requirementDoc) throw new Error("E_REQUIREMENT_MODEL_REQUIRED: code.scaffold 需要已验证的 requirementDoc")
+        if (hasDataForgeRuntime() && !args.requirementDoc) throw new Error("E_REQUIREMENT_MODEL_REQUIRED: code_scaffold 需要已验证的 requirementDoc")
         if (args.requirementDoc) {
           const verified = loadVerifiedRequirementModel({ workspace: root, docPath: args.requirementDoc })
           if (!verified.ok) throw new Error(`${verified.code}: ${verified.message}`)
@@ -180,25 +180,25 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     // ── 沙箱（02 §3.3）────────────────────────────────────────────
     defineTool<{ file: string }>({
-      name: "sandbox.sqlDryrun",
+      name: "sandbox_sqlDryrun",
       description: "SQL dry-run（方言按 sql/{engine}/ 目录解析）；引擎 CLI 缺失时降级静态 lint 并标注 verified=false（未验证）",
       parameters: objSchema({ file: str }, ["file"]),
       execute: (args) => ok(sqlDryrun(store, cfg.workspaceRoot, args.file)),
     }),
     defineTool<{ file: string; fixtureId: string }>({
-      name: "sandbox.runTest",
+      name: "sandbox_runTest",
       description: "样例数据执行（fixture 位于 sandbox/fixtures/{fixtureId}.csv），输出行数/校验结果",
       parameters: objSchema({ file: str, fixtureId: str }, ["file", "fixtureId"]),
       execute: (args) => ok(runTest(store, cfg.workspaceRoot, args.file, args.fixtureId)),
     }),
     defineTool<{ dqFile: string; ruleId: string; fixtureId?: string }>({
-      name: "sandbox.runDqRule",
+      name: "sandbox_runDqRule",
       description: "执行质检规则样例（@rule 段），输出违规计数",
       parameters: objSchema({ dqFile: str, ruleId: str, fixtureId: str }, ["dqFile", "ruleId"]),
       execute: (args) => ok(runDqRule(store, cfg.workspaceRoot, args.dqFile, args.ruleId, args.fixtureId)),
     }),
     defineTool<{ file: string }>({
-      name: "code.engineOf",
+      name: "code_engineOf",
       description: "代码文件引擎归属（sql/{engine}/… 目录权威）",
       parameters: objSchema({ file: str }, ["file"]),
       concurrencySafe: true,

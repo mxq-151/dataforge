@@ -76,7 +76,7 @@ function readSandboxFile(store: VdsStore, root: string, file: string): string {
 }
 
 /**
- * sandbox.sqlDryrun：当前只做确定性静态 lint。
+ * sandbox_sqlDryrun：当前只做确定性静态 lint。
  * 尚未接入真实引擎方言执行，因此无论宿主机是否安装 CLI，都不能标记 verified=true。
  */
 export function sqlDryrun(store: VdsStore, root: string, file: string): SandboxResult {
@@ -91,7 +91,7 @@ export function sqlDryrun(store: VdsStore, root: string, file: string): SandboxR
   }
 }
 
-/** sandbox.runTest：样例执行（fixture 位于 sandbox/fixtures/）。无运行时时降级为 fixture 存在性 + lint。 */
+/** sandbox_runTest：样例执行（fixture 位于 sandbox/fixtures/）。无运行时时降级为 fixture 存在性 + lint。 */
 export function runTest(store: VdsStore, root: string, file: string, fixtureId: string): SandboxResult {
   const fixture = resolveInsideWorkspace(root, `sandbox/fixtures/${fixtureId}.csv`)
   if (!fs.existsSync(fixture)) {
@@ -107,7 +107,7 @@ export function runTest(store: VdsStore, root: string, file: string, fixtureId: 
   }
 }
 
-/** sandbox.runDqRule：@rule 段样例评估；fixture 可用时做确定性规则评估（NOT_NULL/RANGE）。 */
+/** sandbox_runDqRule：@rule 段样例评估；fixture 可用时做确定性规则评估（NOT_NULL/RANGE）。 */
 export function runDqRule(store: VdsStore, root: string, dqFile: string, ruleId: string, fixtureId?: string): SandboxResult {
   const content = readSandboxFile(store, root, dqFile)
   const parsed = store.parse(dqFile, content)

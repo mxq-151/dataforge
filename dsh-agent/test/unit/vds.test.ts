@@ -365,31 +365,31 @@ describe("df-vds 插件壳", () => {
     const host: TestHost = createHost()
     apply(host, { workspaceRoot: root })
     const expected = [
-      "vds.readOutline",
-      "vds.readBlock",
-      "vds.searchBlocks",
-      "vds.patchLines",
-      "vds.insertModule",
-      "vds.insertFence",
-      "vds.commitVersion",
-      "vds.getUserEdits",
-      "vds.codeOutline",
-      "vds.readCodeRange",
-      "vds.searchCode",
-      "vds.patchCode",
-      "vds.newCodeFile",
-      "vds.commitCodeVersion",
+      "vds_readOutline",
+      "vds_readBlock",
+      "vds_searchBlocks",
+      "vds_patchLines",
+      "vds_insertModule",
+      "vds_insertFence",
+      "vds_commitVersion",
+      "vds_getUserEdits",
+      "vds_codeOutline",
+      "vds_readCodeRange",
+      "vds_searchCode",
+      "vds_patchCode",
+      "vds_newCodeFile",
+      "vds_commitCodeVersion",
     ]
     for (const tool of expected) expect(host.toolsByName.has(tool)).toBe(true)
 
     const artifact = writeDoc()
-    const outline = (await host.call("vds.readOutline", { artifact })) as { ok: boolean; data?: { version: number } }
+    const outline = (await host.call("vds_readOutline", { artifact })) as { ok: boolean; data?: { version: number } }
     expect(outline.ok).toBe(true)
     expect(outline.data?.version).toBe(1)
 
     // patch → commit → 事件流
     const hit = store0(host).searchBlocks(artifact, "尾段")[0]!
-    await host.call("vds.patchLines", {
+    await host.call("vds_patchLines", {
       patches: [
         patchOf({
           blockId: hit.blockId,
@@ -400,7 +400,7 @@ describe("df-vds 插件壳", () => {
         }),
       ],
     })
-    await host.call("vds.commitVersion", { artifact })
+    await host.call("vds_commitVersion", { artifact })
     const types = host.events.map((e) => e.type)
     expect(types).toContain(Events.vdsBlockPatched)
     expect(types).toContain(Events.vdsVersionCommitted)

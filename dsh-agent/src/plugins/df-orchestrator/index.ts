@@ -36,14 +36,14 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 
   const tools = [
     defineTool<{ publishVersion: number; previousPublishVersion?: number }>({
-      name: "orchestrator.impactAnalysis",
+      name: "orchestrator_impactAnalysis",
       description: "发布 diff 影响分析：变更实体 × 代码侧 @entity 锚定段 → code 任务包清单（不入队）",
       parameters: objSchema({ publishVersion: num, previousPublishVersion: num }, ["publishVersion"]),
       concurrencySafe: true,
       execute: async (args) => ok(await impactAnalysis(store, gateway.client, { ...args, workspaceRoot: cfg.workspaceRoot })),
     }),
     defineTool<{ publishVersion: number; previousPublishVersion?: number }>({
-      name: "orchestrator.enqueueCodeTasks",
+      name: "orchestrator_enqueueCodeTasks",
       description: "影响分析 → code 任务包入队（.vds/queue/code-tasks/，人工确认后由 code run 消费）",
       parameters: objSchema({ publishVersion: num, previousPublishVersion: num }, ["publishVersion"]),
       execute: async (args) => {
@@ -54,14 +54,14 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       },
     }),
     defineTool<Record<string, never>>({
-      name: "orchestrator.queuedTasks",
+      name: "orchestrator_queuedTasks",
       description: "读取待消费的 code 任务包队列",
       parameters: objSchema({}, []),
       concurrencySafe: true,
       execute: () => ok(dequeueCodeTasks(cfg.workspaceRoot)),
     }),
     defineTool<{ gaps: GapItem[] }>({
-      name: "orchestrator.reflowOpenQuestions",
+      name: "orchestrator_reflowOpenQuestions",
       // 仅 docs 会话可触发 OpenQuestion 机器直提；注册层与执行层双重限制。
       description: "code 缺口清单 → OpenQuestion 机器直提回流 docs（接缝 2；免审批，open → answered → closed）",
       parameters: objSchema({ gaps: arrayOf({ type: "object" }) }, ["gaps"]),
@@ -73,17 +73,17 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       },
     }),
   ]
-  const sharedReadOnly = ["orchestrator.queuedTasks"]
+  const sharedReadOnly = ["orchestrator_queuedTasks"]
   registerTools(ctx, tools.filter(tool => sharedReadOnly.includes(tool.name)))
-  registerTools(ctx, tools.filter(tool => tool.name === "orchestrator.impactAnalysis"), {
+  registerTools(ctx, tools.filter(tool => tool.name === "orchestrator_impactAnalysis"), {
     when: async activation => isDocsAgent(activation) || isCodeAgent(activation),
     requiresMode: "docs-or-code",
   })
-  registerTools(ctx, tools.filter(tool => tool.name === "orchestrator.enqueueCodeTasks"), {
+  registerTools(ctx, tools.filter(tool => tool.name === "orchestrator_enqueueCodeTasks"), {
     when: isCodeAgent,
     requiresMode: "code",
   })
-  registerTools(ctx, tools.filter(tool => tool.name === "orchestrator.reflowOpenQuestions"), { when: isDocsAgent, requiresMode: "docs" })
+  registerTools(ctx, tools.filter(tool => tool.name === "orchestrator_reflowOpenQuestions"), { when: isDocsAgent, requiresMode: "docs" })
 }
 
 function ok(data: unknown) {

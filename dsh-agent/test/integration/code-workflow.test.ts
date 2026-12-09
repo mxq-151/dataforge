@@ -122,7 +122,7 @@ describe("UC3 只读约束", () => {
     applyCompiler(codeHost, config)
     applyCodeMode(codeHost, config)
     // 全部工具注册时未带 agent 上下文——检查 when 条件拒绝 docs agent 工具
-    const forbidden = ["vds.readOutline", "vds.readBlock", "vds.searchBlocks", "vds.insertFence", "ontology.createDraft", "ontology.commitMachineAsset"]
+    const forbidden = ["vds_readOutline", "vds_readBlock", "vds_searchBlocks", "vds_insertFence", "ontology_createDraft", "ontology_commitMachineAsset"]
     for (const name of forbidden) {
       const tool = codeHost.toolsByName.get(name)
       expect(tool, name).toBeTruthy()
@@ -133,14 +133,14 @@ describe("UC3 只读约束", () => {
       void tool
     }
     // 直接构造 when 判定（与注册时一致）已在 df-vds/gateway 单测覆盖；此处验证 docs 工具在 code agent 下不可见的白名单集合
-    expect(["vds.codeOutline", "code.taskPackage", "sandbox.sqlDryrun"].every((n) => codeHost.toolsByName.has(n))).toBe(true)
+    expect(["vds_codeOutline", "code_taskPackage", "sandbox_sqlDryrun"].every((n) => codeHost.toolsByName.has(n))).toBe(true)
   })
 })
 
 describe("W1 新指标全链路", () => {
   it("任务包 → 骨架 → patchCode 填充 → dry-run → DQ 样例 → commitCodeVersion", async () => {
     // ① 任务包（结构化实体卡）
-    const pack = (await host.call("code.taskPackage", { task: "新指标 metric_gmv 接入 dwd_order 产出链路" })) as {
+    const pack = (await host.call("code_taskPackage", { task: "新指标 metric_gmv 接入 dwd_order 产出链路" })) as {
       ok: boolean
       data?: { baseline: { publishVersion: number }; entities: { metrics: unknown[]; tables: unknown[] }; engine?: string }
     }
@@ -150,7 +150,7 @@ describe("W1 新指标全链路", () => {
     expect(pack.data?.engine).toBe("hive")
 
     // ② 骨架（确定性渲染：agg 段 + 清洗按 executionOrder 展开）
-    const scaffold = (await host.call("code.scaffold", { templateId: "etl-dwd-hive-sql", engine: "hive", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
+    const scaffold = (await host.call("code_scaffold", { templateId: "etl-dwd-hive-sql", engine: "hive", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
       ok: boolean
       data?: { file: string }
     }
@@ -158,49 +158,49 @@ describe("W1 新指标全链路", () => {
     const file = scaffold.data!.file!
     expect(file).toBe("sql/hive/dwd/dwd_order_etl.sql")
 
-    const outline = (await host.call("vds.codeOutline", { file })) as { ok: boolean; data?: { segments: Array<{ segmentId: string; lineStart: number; lineEnd: number }>; filePublish?: number } }
+    const outline = (await host.call("vds_codeOutline", { file })) as { ok: boolean; data?: { segments: Array<{ segmentId: string; lineStart: number; lineEnd: number }>; filePublish?: number } }
     expect(outline.data?.filePublish).toBe(12)
     const segIds = outline.data!.segments.map((s) => s.segmentId)
     expect(segIds).toEqual(["header", "params", "main", "dq"])
 
     // ③ patchCode 填充 main 段实现（行级）
     const main = outline.data!.segments.find((s) => s.segmentId === "main")!
-    const lines = ((await host.call("vds.readCodeRange", { file, range: [main.lineStart, main.lineEnd] })) as { data?: { lines: string[] } }).data!.lines
+    const lines = ((await host.call("vds_readCodeRange", { file, range: [main.lineStart, main.lineEnd] })) as { data?: { lines: string[] } }).data!.lines
     const todoLine = main.lineStart + lines.findIndex((l) => l.includes("TODO 口径核对"))
-    const target = ((await host.call("vds.readCodeRange", { file, range: [todoLine, todoLine] })) as { data?: { lines: string[] } }).data!.lines[0]!
+    const target = ((await host.call("vds_readCodeRange", { file, range: [todoLine, todoLine] })) as { data?: { lines: string[] } }).data!.lines[0]!
     const crypto = await import("node:crypto")
     const fp = "sha256:" + crypto.createHash("sha256").update(target, "utf8").digest("hex")
-    const patched = await host.call("vds.patchCode", {
+    const patched = await host.call("vds_patchCode", {
       file,
       patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: todoLine, lineEnd: todoLine, oldFingerprint: fp, newContent: ["       sum(pay_amt) AS metric_value,"] }],
     })
     expect(patched).toMatchObject({ ok: true })
 
     // ④ dry-run（引擎 CLI 缺失 → 静态 lint 降级 + 未验证标注）
-    const dryrun = ((await host.call("sandbox.sqlDryrun", { file })) as { ok: boolean; data?: { verified: boolean; warning?: string } }).data!
+    const dryrun = ((await host.call("sandbox_sqlDryrun", { file })) as { ok: boolean; data?: { verified: boolean; warning?: string } }).data!
     expect(dryrun.verified).toBe(false)
     expect(dryrun.warning).toContain("未验证")
 
     // ⑤ DQ 样例
-    await host.call("sandbox.runDqRule", { dqFile: file, ruleId: "qr_amt_nn" })
-    const dq = ((await host.call("sandbox.runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as {
+    await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn" })
+    const dq = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as {
       data?: { verified?: boolean; metrics?: { violations?: number } }
     }).data!
     expect(dq.verified).toBe(true)
 
     // ⑥ 版本提交
-    const committed = (await host.call("vds.commitCodeVersion", { file })) as { ok: boolean; data?: { version: number } }
+    const committed = (await host.call("vds_commitCodeVersion", { file })) as { ok: boolean; data?: { version: number } }
     expect(committed.data?.version).toBe(2)
   })
 
   it("首次任务包固定发布版本后，显式参数不能切换基线", async () => {
-    const overridden = await host.call("code.taskPackage", { task: "切换版本", publishVersion: 99 })
+    const overridden = await host.call("code_taskPackage", { task: "切换版本", publishVersion: 99 })
     expect(overridden).toMatchObject({ ok: false, error: { code: "E_PUBLISH_VERSION_PINNED" } })
-    const scaffoldOverride = await host.call("code.scaffold", {
+    const scaffoldOverride = await host.call("code_scaffold", {
       templateId: "etl-dwd-hive-sql", engine: "hive", targetTable: "dwd_order", baseline: 99,
     })
     expect(scaffoldOverride).toMatchObject({ ok: false, error: { code: "E_PUBLISH_VERSION_PINNED" } })
-    const same = await host.call("code.taskPackage", { task: "同一版本", publishVersion: 12 }) as {
+    const same = await host.call("code_taskPackage", { task: "同一版本", publishVersion: 12 }) as {
       ok: boolean; data?: { baseline: { publishVersion: number } }
     }
     expect(same.ok).toBe(true)
@@ -209,7 +209,7 @@ describe("W1 新指标全链路", () => {
 
   it("fixture 可用时 runDqRule 确定性评估 NOT_NULL", async () => {
     const file = "sql/hive/dwd/dwd_order_etl.sql"
-    const dq = ((await host.call("sandbox.runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as { data?: { metrics?: { violations?: number } } }).data!
+    const dq = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as { data?: { metrics?: { violations?: number } } }).data!
     expect(dq.metrics?.violations).toBe(1)
   })
 })
@@ -222,24 +222,24 @@ describe("W5 缺陷修复", () => {
     const insertAt = lines.length
     fs.writeFileSync(path.join(root, file), [...lines, "SELECT COUNT( FROM x"].join("\n"), "utf8")
     let round = 0
-    let result = (await host.call("sandbox.sqlDryrun", { file })) as { ok: boolean; errors: Array<{ docLine?: number; message: string }> }
+    let result = (await host.call("sandbox_sqlDryrun", { file })) as { ok: boolean; errors: Array<{ docLine?: number; message: string }> }
     while (!result.ok && round < 3) {
       round += 1
       const errLine = result.errors[0]?.docLine ?? insertAt + 1
-      const badLine = ((await host.call("vds.readCodeRange", { file, range: [errLine, errLine] })) as { data?: { lines: string[] } }).data!.lines[0]!
+      const badLine = ((await host.call("vds_readCodeRange", { file, range: [errLine, errLine] })) as { data?: { lines: string[] } }).data!.lines[0]!
       const fp = "sha256:" + (await import("node:crypto")).createHash("sha256").update(badLine, "utf8").digest("hex")
-      await host.call("vds.patchCode", {
+      await host.call("vds_patchCode", {
         file,
         patches: [{ blockId: `${file}#C0#main`, op: "delete", lineStart: errLine, lineEnd: errLine, oldFingerprint: fp }],
       })
       // delete 会导致索引重放与文件不一致（块锚定未重算）——此处直接删行后重跑
-      result = (await host.call("sandbox.sqlDryrun", { file })) as typeof result
+      result = (await host.call("sandbox_sqlDryrun", { file })) as typeof result
       if (!result.ok && result.errors.length === 0) break
       if (result.ok) break
       // delete 锚定失配时（文件已改）直接物理修复兜底
       const content = fs.readFileSync(path.join(root, file), "utf8")
       if (content.includes("SELECT COUNT( FROM x")) fs.writeFileSync(path.join(root, file), content.replace("SELECT COUNT( FROM x\n", "").replace("SELECT COUNT( FROM x", ""), "utf8")
-      result = (await host.call("sandbox.sqlDryrun", { file })) as typeof result
+      result = (await host.call("sandbox_sqlDryrun", { file })) as typeof result
     }
     expect(result.ok).toBe(true)
     expect(round).toBeLessThanOrEqual(3)
@@ -297,22 +297,22 @@ describe("DataForge requirementDoc 输入门禁", () => {
     fs.writeFileSync(absolute, finalDocument, "utf8")
     writeRequirementModel(root, docPath, model)
 
-    const omitted = await host.call("code.taskPackage", { task: "省略需求" }, codeAgent) as { error?: { message?: string } }
+    const omitted = await host.call("code_taskPackage", { task: "省略需求" }, codeAgent) as { error?: { message?: string } }
     expect(omitted).toMatchObject({ ok: false })
     expect(omitted.error?.message).toContain("E_REQUIREMENT_MODEL_REQUIRED")
 
-    const valid = await host.call("code.taskPackage", { task: "需求输入", requirementDoc: docPath }, codeAgent) as {
+    const valid = await host.call("code_taskPackage", { task: "需求输入", requirementDoc: docPath }, codeAgent) as {
       ok: boolean; data?: { requirementModel?: { schemaVersion: string }; baseline: { publishVersion: number } }
     }
     expect(valid.ok).toBe(true)
     expect(valid.data?.requirementModel?.schemaVersion).toBe("requirement-model/v1")
     expect(valid.data?.baseline.publishVersion).toBe(12)
 
-    const missing = await host.call("code.taskPackage", { task: "缺失", requirementDoc: "requirement-docs/NONE/NONE_开发需求.md" }, codeAgent)
+    const missing = await host.call("code_taskPackage", { task: "缺失", requirementDoc: "requirement-docs/NONE/NONE_开发需求.md" }, codeAgent)
     expect(missing).toMatchObject({ ok: false })
 
     fs.appendFileSync(absolute, "\n外部修改")
-    const stale = await host.call("code.taskPackage", { task: "过期", requirementDoc: docPath }, codeAgent)
+    const stale = await host.call("code_taskPackage", { task: "过期", requirementDoc: docPath }, codeAgent)
     expect(stale).toMatchObject({ ok: false })
     fs.writeFileSync(absolute, finalDocument, "utf8")
 
@@ -320,7 +320,7 @@ describe("DataForge requirementDoc 输入门禁", () => {
     const raw = JSON.parse(fs.readFileSync(modelPath, "utf8"))
     raw.indicators.push({ code: "X", name: "X", fields: {} })
     fs.writeFileSync(modelPath, JSON.stringify(raw), "utf8")
-    const tampered = await host.call("code.taskPackage", { task: "篡改", requirementDoc: docPath }, codeAgent)
+    const tampered = await host.call("code_taskPackage", { task: "篡改", requirementDoc: docPath }, codeAgent)
     expect(tampered).toMatchObject({ ok: false })
   })
 })
@@ -329,27 +329,27 @@ describe("W6 stale 阻断", () => {
   it("stale 实体 → 组装失败 ONT_ENTITY_STALE", async () => {
     ensureAnchor("metric_gmv")
     storeStale("metric_gmv", true)
-    const outcome = await host.call("code.taskPackage", { task: "t", metricId: "metric_gmv" })
+    const outcome = await host.call("code_taskPackage", { task: "t", metricId: "metric_gmv" })
     expect(outcome).toMatchObject({ ok: false, error: { code: "ONT_ENTITY_STALE" } })
     storeStale("metric_gmv", false)
-    const okPack = await host.call("code.taskPackage", { task: "t", metricId: "metric_gmv" })
+    const okPack = await host.call("code_taskPackage", { task: "t", metricId: "metric_gmv" })
     expect(okPack).toMatchObject({ ok: true })
   })
 })
 
 describe("UC8 多引擎落位", () => {
   it("同一目标表 hive/doris 渲染 DDL 与作业 SQL，PySpark 落 spark-app/src/main/python/", async () => {
-    const ddlHive = (await host.call("compile.renderDdl", { tableId: "dwd_order", engine: "hive" })) as { ok: boolean; data?: { ddl: string } }
+    const ddlHive = (await host.call("compile_renderDdl", { tableId: "dwd_order", engine: "hive" })) as { ok: boolean; data?: { ddl: string } }
     expect(ddlHive.ok).toBe(true)
     expect(ddlHive.data!.ddl).toContain("PARTITIONED BY")
-    const ddlDoris = (await host.call("compile.renderDdl", { tableId: "dwd_order", engine: "doris" })) as { ok: boolean; data?: { ddl: string } }
+    const ddlDoris = (await host.call("compile_renderDdl", { tableId: "dwd_order", engine: "doris" })) as { ok: boolean; data?: { ddl: string } }
     expect(ddlDoris.data!.ddl).toContain("DISTRIBUTED BY HASH")
 
-    const py = (await host.call("code.scaffold", { templateId: "etl-dwd-spark-python", engine: "spark", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
+    const py = (await host.call("code_scaffold", { templateId: "etl-dwd-spark-python", engine: "spark", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
       data?: { file: string }
     }
     expect(py.data!.file).toBe("spark-app/src/main/python/com/dataforge/dwd/order_etl.py")
-    const dorisEtl = (await host.call("code.scaffold", { templateId: "etl-dwd-doris-sql", engine: "doris", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
+    const dorisEtl = (await host.call("code_scaffold", { templateId: "etl-dwd-doris-sql", engine: "doris", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
       data?: { file: string }
     }
     expect(dorisEtl.data!.file).toBe("sql/doris/dwd/dwd_order_etl.sql")

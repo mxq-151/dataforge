@@ -54,7 +54,7 @@ afterEach(() => {
 })
 
 async function scaffold(): Promise<string> {
-  const result = await host.call("docs.scaffold", { kind: "requirement", domain: "ORDER" }, agent) as { ok: boolean; data: { artifact: string } }
+  const result = await host.call("docs_scaffold", { kind: "requirement", domain: "ORDER" }, agent) as { ok: boolean; data: { artifact: string } }
   if (!result.ok) console.log('SCAFFOLD_ERROR', JSON.stringify(result))
   expect(result.ok).toBe(true)
   return result.data.artifact
@@ -63,7 +63,7 @@ async function scaffold(): Promise<string> {
 describe("docs requirement-model 闭环", () => {
   it("scaffold + upsert 五类条目后通过严格校验和现有提交映射", async () => {
     const docPath = await scaffold()
-    const upserted = await host.call("docs.requirementModel", {
+    const upserted = await host.call("docs_requirementModel", {
       operation: "upsert", docPath,
       changes: [
         { collection: "indicators", items: [metric] },
@@ -87,11 +87,11 @@ describe("docs requirement-model 闭环", () => {
     expect(mapped.qualityRules).toHaveLength(1)
 
     const firstHash = verified.documentHash
-    const again = await host.call("docs.requirementModel", { operation: "upsert", docPath, changes: [] }, agent)
+    const again = await host.call("docs_requirementModel", { operation: "upsert", docPath, changes: [] }, agent)
     expect(again).toMatchObject({ ok: true })
     expect(loadVerifiedRequirementModel({ workspace: root, docPath }).documentHash).toBe(firstHash)
 
-    const updated = await host.call("docs.requirementModel", {
+    const updated = await host.call("docs_requirementModel", {
       operation: "upsert", docPath, collection: "indicators",
       items: [{ ...metric, fields: { ...metric.fields, unit: "千元" } }],
     }, agent)
@@ -103,11 +103,11 @@ describe("docs requirement-model 闭环", () => {
 
   it("removed 条目保留 changeStatus 并进入现有提交/删除影响门禁", async () => {
     const docPath = await scaffold()
-    await host.call("docs.requirementModel", {
+    await host.call("docs_requirementModel", {
       operation: "upsert", docPath,
       changes: [{ collection: "indicators", items: [metric] }],
     }, agent)
-    const removed = await host.call("docs.requirementModel", {
+    const removed = await host.call("docs_requirementModel", {
       operation: "upsert", docPath,
       collection: "indicators",
       items: [{ ...metric, changeStatus: "removed" }],
@@ -138,7 +138,7 @@ describe("docs requirement-model 闭环", () => {
     expect(missing.code).toBe("E_REQUIREMENT_MODEL_REQUIRED")
 
     const docPath = await scaffold()
-    await host.call("docs.requirementModel", {
+    await host.call("docs_requirementModel", {
       operation: "upsert", docPath,
       changes: [{ collection: "indicators", items: [metric] }],
     }, agent)
@@ -149,7 +149,7 @@ describe("docs requirement-model 闭环", () => {
     fs.appendFileSync(documentPath, "\n外部修改\n")
     const stale = loadVerifiedRequirementModel({ workspace: root, docPath })
     expect(["E_REQUIREMENT_MODEL_STALE", "E_REQUIREMENT_MODEL_DOC_HASH"]).toContain(stale.code)
-    const blockedUpsert = await host.call("docs.requirementModel", {
+    const blockedUpsert = await host.call("docs_requirementModel", {
       operation: "upsert", docPath, collection: "indicators", items: [metric],
     }, agent)
     expect(blockedUpsert).toMatchObject({ ok: true, data: { ok: false, code: stale.code } })
@@ -165,14 +165,14 @@ describe("docs requirement-model 闭环", () => {
     fs.writeFileSync(modelPath, originalModelRaw, "utf8")
 
     // 恢复合法模型后，缺少清洗/质检必要字段的记录预检仍不得通过。
-    await host.call("docs.requirementModel", {
+    await host.call("docs_requirementModel", {
       operation: "upsert", docPath,
       changes: [
         { collection: "indicators", items: [metric] },
         { collection: "cleaningRules", items: [{ code: "C_BAD", fields: {} }] },
       ],
     }, agent)
-    const finalize = await host.call("docs.requirementModel", { operation: "finalize", docPath }, agent) as { ok: boolean; data?: { passed: boolean; preflight: { ok: boolean; issues: unknown[] } } }
+    const finalize = await host.call("docs_requirementModel", { operation: "finalize", docPath }, agent) as { ok: boolean; data?: { passed: boolean; preflight: { ok: boolean; issues: unknown[] } } }
     expect(finalize.ok).toBe(true)
     expect(finalize.data?.passed).toBe(false)
     expect(finalize.data?.preflight.ok).toBe(false)

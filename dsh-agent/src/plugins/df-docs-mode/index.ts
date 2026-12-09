@@ -34,14 +34,14 @@ const DOCS_SYSTEM_PROMPT = `# 角色
 你是数据仓库设计文档作者（docs-agent）。产出人可读的需求/设计 markdown 文档；协议正确性由确定性管线保证，不要手工构造协议 JSON。
 
 # 行级纪律
-1. 任何修改前先 vds.readOutline 定位 → vds.readBlock 读必要块 → vds.patchLines 行级修改；禁止整块重写超过必要行区间；
+1. 任何修改前先 vds_readOutline 定位 → vds_readBlock 读必要块 → vds_patchLines 行级修改；禁止整块重写超过必要行区间；
 2. 全文档内容永不整体读取；上下文中只保留 outline + 必要块 + diff。
 
 # 围栏纪律
-3. 深结构（computation/清洗规则树/建表声明）一律 struct.draft 生成（生成即合法），不手写 YAML；修复场景才允许手写后经 compile.validateLocal 把关。
+3. 深结构（computation/清洗规则树/建表声明）一律 struct_draft 生成（生成即合法），不手写 YAML；修复场景才允许手写后经 compile_validateLocal 把关。
 
 # 校验反馈
-4. compile.extractToEntities + ontology.validate 返回的违规按 entityId→blockId→docLine 定位，只修错误行；error 修正循环上限 ${MAX_FIX_ROUNDS} 轮，超限终止并输出失败报告；
+4. compile_extractToEntities + ontology_validate 返回的违规按 entityId→blockId→docLine 定位，只修错误行；error 修正循环上限 ${MAX_FIX_ROUNDS} 轮，超限终止并输出失败报告；
 5. warn 按 01 §8 处置矩阵处理：可补字段/显式确认/落 OpenQuestion（R-C6/R-M9 必须转人工），不静默忽略。
 
 # 升版纪律
@@ -52,10 +52,10 @@ const DOCS_SYSTEM_PROMPT = `# 角色
 8. 不覆盖 provenance=user 的行（VDS_USER_LINE_PROTECTED 时给出显式理由并请求用户放行）。
 
 # 提交纪律
-9. run 收尾：回执锚定（提交回执 ontologyVersion 写回）→ vds.commitVersion 一次提交全部 patch。
+9. run 收尾：回执锚定（提交回执 ontologyVersion 写回）→ vds_commitVersion 一次提交全部 patch。
 
 # PTC 批量纪律（P6）
-10. 当 run_code 可用时：多块修改优先在单个 run_code 程序内编排 vds.patchLines / vds.patchBatch / struct.draftMany 调用（一次模型轮次完成全部行级写入，逐条仍走行锚定协议与 provenance 保护）；不可用时用 vds.patchBatch 单轮批量替代，避免逐块多轮往返。`
+10. 当 run_code 可用时：多块修改优先在单个 run_code 程序内编排 vds_patchLines / vds_patchBatch / struct_draftMany 调用（一次模型轮次完成全部行级写入，逐条仍走行锚定协议与 provenance 保护）；不可用时用 vds_patchBatch 单轮批量替代，避免逐块多轮往返。`
 
 export const name = "df-docs-mode"
 export const inject = ["tools", "vds", "ontology", "compile"]
@@ -80,7 +80,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 
   const tools = [
     defineTool<{ kind: "requirement" | "design"; domain: string; seq?: string; version?: string; date?: string }>({
-      name: "docs.scaffold",
+      name: "docs_scaffold",
       description: "按骨架模板创建需求文档（REQ M0-M4）或设计文档（DW N0-N6），并入版本链 v1（platform 基线）",
       parameters: objSchema({ kind: { type: "string", enum: ["requirement", "design"] }, domain: str, seq: str, version: num, date: str }, ["kind", "domain"]),
       execute: (args) => {
@@ -121,7 +121,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       },
     }),
     defineTool<{ artifacts?: string[]; includeSchemaCards?: boolean; budgets?: { outline?: number; schemaCards?: number } }>({
-      name: "docs.contextPack",
+      name: "docs_contextPack",
       description: "run 启动注入包：目标文档 outline（≤1.2K tok）+ 用户手改 diff + schema 卡片（≤2K tok）+ 破坏块修复任务。全文档不进上下文",
       parameters: objSchema({ artifacts: { type: "array", items: str }, includeSchemaCards: { type: "boolean" }, budgets: { type: "object" } }, []),
       concurrencySafe: true,
@@ -140,7 +140,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         ),
     }),
     defineTool<{ artifact: string; module?: string }>({
-      name: "docs.checkLocal",
+      name: "docs_checkLocal",
       description: "run 内本地校验（schema + formula + 分层闭合），不发远端；返回违规清单带块定位",
       parameters: objSchema({ artifact: str, module: str }, ["artifact"]),
       concurrencySafe: true,
@@ -154,7 +154,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       changes?: Array<{ collection: ModelCollection; items: RequirementModelItem[] }>
       openQuestions?: RequirementModel["openQuestions"]
     }>({
-      name: "docs.requirementModel",
+      name: "docs_requirementModel",
       description: "维护并校验结构化需求模型。validate 严格检查 hash/投影/记录映射；upsert 按稳定 code 批量更新并重新投影；finalize 额外执行提交前预检。禁止绕过本工具修改第 5/6/7/9 章托管表格。",
       parameters: objSchema({
         operation: { type: "string", enum: ["validate", "upsert", "finalize", "rebuild"] },
@@ -223,7 +223,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       },
     }),
     defineTool<{ round: number; violations: Array<{ level: string; [key: string]: unknown }> }>({
-      name: "docs.fixLoopGate",
+      name: "docs_fixLoopGate",
       description: "修正循环门禁（确定性）：error 清零放行；超 4 轮输出失败报告终止",
       parameters: objSchema({ round: num, violations: { type: "array", items: { type: "object" } } }, ["round", "violations"]),
       execute: (args) => {
