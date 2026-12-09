@@ -37,7 +37,8 @@ unset ELECTRON_FORCE_IS_PACKAGED ICUBE_ELECTRON_PATH ELECTRON_RUN_AS_NODE 2>/dev
 BUILD_STAMP="$ROOT/electron-app/lib/.build-stamp"
 BUILD_INPUTS=(
   "$ROOT/theia-ext/src"
-  "$ROOT/dsh-kit"
+  "$ROOT/dsh-agent/src"
+  "$ROOT/dsh-agent/scripts"
   "$ROOT/assets"
   "$ROOT/theia-ext/package.json"
   "$ROOT/theia-ext/tsconfig.json"
@@ -48,20 +49,28 @@ BUILD_INPUTS=(
   "$ROOT/electron-app/gen-esbuild.electron.mjs"
   "$ROOT/package.json"
   "$ROOT/package-lock.json"
-  "$ROOT/scripts/build-agents-core.mjs"
   "$ROOT/scripts/build-dsh-plugins.mjs"
 )
 
 need_build=0
+missing_plugins=()
+for plugin in df-vds df-ontology-gateway df-protocol-compiler df-diff-watcher df-orchestrator df-analyzer df-docs-mode df-code-mode df-presets; do
+  if [ ! -f "$ROOT/resources/dsh-plugins/$plugin/index.mjs" ] \
+    || [ ! -f "$ROOT/resources/dsh-plugins/$plugin/package.json" ]; then
+    missing_plugins+=("$plugin")
+  fi
+done
+
 if [ "${DATAFORGE_FORCE_BUILD:-0}" = "1" ]; then
   need_build=1
 elif [ ! -f "$BUILD_STAMP" ] \
   || [ ! -f "$ROOT/theia-ext/lib/node/agent/backend.js" ] \
   || [ ! -f "$ROOT/electron-app/lib/backend/electron-main.js" ] \
   || [ ! -d "$ROOT/electron-app/lib/frontend" ] \
-  || [ ! -f "$ROOT/resources/agent-core/index.mjs" ] \
-  || [ ! -f "$ROOT/resources/dsh-plugins/dataforge-tools/index.mjs" ] \
-  || [ ! -f "$ROOT/resources/dsh-plugins/dataforge-docs/index.mjs" ]; then
+  || [ "${#missing_plugins[@]}" -gt 0 ]; then
+  if [ "${#missing_plugins[@]}" -gt 0 ]; then
+    echo "缺少 dsh 插件产物: ${missing_plugins[*]}；将重新构建。"
+  fi
   need_build=1
 elif [ -n "$(find "${BUILD_INPUTS[@]}" -type f -newer "$BUILD_STAMP" -print -quit 2>/dev/null)" ]; then
   need_build=1

@@ -33,30 +33,14 @@ import { SidecarSupervisor as DefaultSupervisor } from '../supervisor.js';
 import type { TranscriptStore } from '../store.js';
 import { buildDshPlan, createDshSpec, DSH_ENGINE_ID, resolveDshPlugins, toDshProvider } from '../engines/dsh-spec.js';
 import { resolveTaskProfile } from '../../../common/agent/tasks.js';
+import {
+  DATAFORGE_SESSION_CONTEXT_VERSION,
+  resolveDshAgentMode,
+  sessionContextFileName,
+  type DshAgentMode,
+  type DshSessionContext
+} from '../../../common/agent/dsh-session-context.js';
 import { DshContextBridge } from '../../dsh/context-bridge.js';
-import { loadDshRunRuntime, type DshRunRuntime } from '../dsh-run-runtime.js';
-
-class DshRunLockError extends Error {
-  readonly code = 'E_RUN_LOCKED';
-}
-
-interface PreparedDocsRun {
-  runtime: DshRunRuntime;
-  turnId: string;
-  acpSessionId: string;
-  ownerId: string;
-  heartbeat: NodeJS.Timeout;
-}
-
-/** 走可信信封 + 运行锁的 coded agent。 */
-const CODED_AGENT_IDS = new Set(['docs-agent', 'data-agent', 'onto-agent', 'code-agent', 'task-agent']);
-const TASK_PROFILE_BY_AGENT: Record<string, string> = {
-  'docs-agent': 'req-doc',
-  'data-agent': 'qa',
-  'code-agent': 'dw-dev',
-  'onto-agent': 'ontology',
-  'task-agent': 'diag'
-};
 
 /**
  * 元问题模式下各 agent 的简短身份说明。
@@ -64,10 +48,7 @@ const TASK_PROFILE_BY_AGENT: Record<string, string> = {
  */
 const AGENT_CHAT_IDENTITY: Record<string, string> = {
   'docs-agent': '负责开发需求/设计文档的编排：探索数据、组织 9 章需求文档，再交给设计与审查环节',
-  'code-agent': '负责数仓编码：读取已确认的开发需求/设计文档，生成 SQL 脚本与 Spark/Flink 作业',
-  'onto-agent': '负责本体建模：按实体类、属性、关系三个阶段生成并校验 ModelSpec 草稿',
-  'task-agent': '负责数据任务诊断：根据任务名/applicationId/实例 ID 定位引擎并分析失败或性能问题',
-  'data-agent': '负责问数：把自然语言问题解析为只读 SQL，查询数据源并解释结果'
+  'code-agent': '负责数仓编码：读取已确认的开发需求/设计文档与结构化需求模型，生成 SQL 脚本与 Spark/Flink 作业'
 };
 
 
@@ -158,27 +139,20 @@ export class DshAdapter implements AgentEngine {
   >();
   private readonly contextBridge = new DshContextBridge();
   private bridgeEventUnsubscribe?: () => void;
-  private runRuntime?: DshRunRuntime;
-  private readonly preparedDocs = new Map<string, PreparedDocsRun>();
+  private startPromise?: Promise<EngineStatus>;
 
-  constructor(options: { store: TranscriptStore; supervisor?: SidecarSupervisor; runRuntime?: DshRunRuntime }) {
+  constructor(options: { store: TranscriptStore; supervisor?: SidecarSupervisor }) {
     this.store = options.store;
     this.supervisor = options.supervisor ?? new DefaultSupervisor();
-    this.runRuntime = options.runRuntime;
   }
 
-  /** token 刷新只改内存；下一次 beginDocsTurn 会写入 bridge 的新上下文。 */
+  /** token 刷新只改内存；下一轮 prompt 会写入 bridge 的新上下文。 */
   updateBackendContext(backend: { host?: string; authToken?: string }): void {
     if (!this.config) return;
     this.config = {
       ...this.config,
       backend: { ...(this.config.backend ?? {}), ...backend }
     };
-  }
-
-  private async requireRunRuntime(): Promise<DshRunRuntime> {
-    if (!this.runRuntime) this.runRuntime = await loadDshRunRuntime();
-    return this.runRuntime;
   }
 
   subscribe(listener: (event: AgentEvent) => void): () => void {
@@ -197,9 +171,13 @@ export class DshAdapter implements AgentEngine {
   }
 
   async start(config: EngineRuntimeConfig): Promise<EngineStatus> {
-    if (this.started && this.status().state === 'ready') {
-      return this.status();
-    }
+    if (this.started && this.status().state === 'ready') return this.status();
+    if (this.startPromise) return this.startPromise;
+    this.startPromise = this.startInternal(config).finally(() => { this.startPromise = undefined; });
+    return this.startPromise;
+  }
+
+  private async startInternal(config: EngineRuntimeConfig): Promise<EngineStatus> {
     this.config = config;
     const plugins = resolveDshPlugins();
     await this.contextBridge.ensureStarted();
@@ -229,7 +207,12 @@ export class DshAdapter implements AgentEngine {
     this.bridgeEventUnsubscribe?.();
     this.bridgeEventUnsubscribe = this.contextBridge.onEvent(event => this.onDataForgePluginEvent(event));
     client.onExit((code, signal) => {
+      if (this.client !== client) return;
       this.started = false;
+      this.client = undefined;
+      // 非正常退出同样使旧进程的 ACP id 失效；不能只在显式 stop() 清理。
+      this.byEngineSession.clear();
+      this.permissions.clear();
       this.emit({
         type: 'engine.error',
         error: {
@@ -272,6 +255,10 @@ export class DshAdapter implements AgentEngine {
     this.bridgeEventUnsubscribe?.();
     this.bridgeEventUnsubscribe = undefined;
     await this.contextBridge.stop();
+    // ACP session id 只对当前 dsh 进程有效。清空进程内映射，下一轮必须
+    // 先尝试 resume；resume 失败时新建，不能把旧 id 直接发给重启后的进程。
+    this.byEngineSession.clear();
+    this.permissions.clear();
     for (const session of this.sessions.values()) {
       session.status = 'idle';
     }
@@ -303,10 +290,13 @@ export class DshAdapter implements AgentEngine {
   }
 
   private async requireClient(): Promise<AcpClient> {
-    if (!this.client || !this.started) {
-      throw new Error('dsh 引擎未启动');
+    if (this.client && this.started) return this.client;
+    if (this.config) {
+      // 崩溃后 supervisor 可能已自动拉起新进程；这里重新绑定 ACP 并 initialize。
+      await this.start(this.config);
+      if (this.client && this.started) return this.client;
     }
-    return this.client;
+    throw new Error('dsh 引擎未启动');
   }
 
   async createSession(input: CreateSessionInput): Promise<AgentSession> {
@@ -373,12 +363,6 @@ export class DshAdapter implements AgentEngine {
     }
     this.sessions.delete(id);
     this.store.deleteSession(id);
-    try {
-      const runtime = await this.requireRunRuntime();
-      runtime.deleteSessionData(id);
-    } catch (error) {
-      console.warn('[dsh-adapter] 清理 coded agent 会话数据失败（忽略）', error);
-    }
     this.emit({ type: 'session.deleted', sessionId: id });
   }
 
@@ -387,13 +371,7 @@ export class DshAdapter implements AgentEngine {
   }
 
   async prompt(sessionId: string, input: PromptInput & { suppressTranscript?: boolean }): Promise<PromptResult> {
-    const client = await this.requireClient();
-    // 元问题模式：携带 agent 身份，但只注入身份说明，不进入 coded agent 工作流。
-    const chatMode = input.chat === true;
-    const codedAgent = !chatMode && input.agent && CODED_AGENT_IDS.has(input.agent) ? input.agent : undefined;
-    // coded agents 使用可信信封与运行锁；其余 agent 仍走通用 DSH 会话。
-    const docsMode = codedAgent !== undefined;
-    const runtime = docsMode ? await this.requireRunRuntime() : undefined;
+    let client = await this.requireClient();
     const session = this.store.getSession(sessionId);
     if (!session) {
       throw new Error(`会话不存在: ${sessionId}`);
@@ -401,40 +379,8 @@ export class DshAdapter implements AgentEngine {
     if (session.status === 'busy') {
       throw new Error('当前会话仍在执行中，请等待或先中断');
     }
-    if (docsMode && runtime) {
-      const ownerId = `dsh-adapter:${process.pid}:${randomUUID()}`;
-      const now = new Date().toISOString();
-      const turnId = `turn_${randomUUID()}`;
-      const acquired = runtime.acquireRunLock({
-        dataforgeSessionId: sessionId,
-        turnId,
-        engine: 'dsh',
-        ownerId,
-        startedAt: now,
-        heartbeatAt: now,
-        writeOccurred: false,
-        childCount: 0
-      });
-      if (!acquired.acquired) {
-        const error = new DshRunLockError(`另一个执行器正在运行（engine=${acquired.current?.engine ?? 'unknown'}），请等待或先中断`);
-        (error as Error & { code?: string }).code = 'E_RUN_LOCKED';
-        throw error;
-      }
-      const heartbeat = setInterval(() => {
-        if (!runtime.renewRunLock(sessionId, turnId, ownerId)) {
-          // 锁被抢占/清理后停止心跳；工具活动更新也会因 owner 不匹配而失败。
-          clearInterval(heartbeat);
-        }
-      }, 15_000);
-      heartbeat.unref?.();
-      this.preparedDocs.set(sessionId, {
-        runtime,
-        turnId,
-        acpSessionId: '',
-        ownerId,
-        heartbeat
-      });
-    }
+    const turnId = `turn_${randomUUID()}`;
+    const mode = resolveDshAgentMode(input);
 
     const text = input.text || (input.parts ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n');
     const now = Date.now();
@@ -471,7 +417,6 @@ export class DshAdapter implements AgentEngine {
 
     const run: RunState = { assistant };
     this.runs.set(sessionId, run);
-    let docsTurnId: string | undefined;
 
     try {
       const acpSessionId = await this.ensureAcpSession(session);
@@ -486,14 +431,30 @@ export class DshAdapter implements AgentEngine {
           console.warn('[dsh-adapter] 切换模型失败，沿用当前模型', error);
         }
       }
-      docsTurnId = codedAgent
-        ? await this.beginDocsTurn(session, input, acpSessionId, this.preparedDocs.get(sessionId), codedAgent)
-        : undefined;
-      if (!docsTurnId) this.writeTaskContext(session, input, acpSessionId);
-      await client.request('session/prompt', {
-        sessionId: acpSessionId,
-        prompt: [{ type: 'text', text }]
-      });
+      this.writeSessionContext(session, input, acpSessionId, turnId, mode);
+      // ensureAcpSession 期间进程可能再次退出；不能继续使用函数开头的旧 client。
+      if (this.client !== client || !this.started) {
+        client = await this.requireClient();
+      }
+      try {
+        await client.request('session/prompt', {
+          sessionId: acpSessionId,
+          prompt: [{ type: 'text', text }]
+        });
+      } catch (error) {
+        if (this.client === client && this.started) throw error;
+        // 进程代际已变化：重建 ACP 会话绑定后只重试一次，避免重复执行成功请求。
+        // 只有传输层在写出前失败时才应重试；无法判断是否已受理时直接交给下一轮。
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/dsh (?:客户端未启动|进程已退出|客户端已释放)/.test(message)) throw error;
+        client = await this.requireClient();
+        const recoveredAcpId = await this.ensureAcpSession(session);
+        this.writeSessionContext(session, input, recoveredAcpId, turnId, mode);
+        await client.request('session/prompt', {
+          sessionId: recoveredAcpId,
+          prompt: [{ type: 'text', text }]
+        });
+      }
 
       if (run.text) {
         run.text.text = run.text.text;
@@ -519,59 +480,6 @@ export class DshAdapter implements AgentEngine {
         };
         assistant.parts.push(step);
         this.emit({ type: 'part.updated', part: clone(step) });
-      }
-      const prepared = this.preparedDocs.get(sessionId);
-      const docsOutcome = docsTurnId
-        ? this.contextBridge.getOutcome(sessionId, docsTurnId) ??
-          (prepared ? prepared.runtime.getOutcome(sessionId, docsTurnId) : null)
-        : null;
-      if (docsTurnId && !run.aborted) {
-        if (!docsOutcome) {
-          throw new Error('E_OUTCOME_MISSING: DSH 未回报 docs 业务结果，不能视为已完成');
-        }
-        if (docsOutcome.status === 'needs_input') {
-          const textPart: AgentPart & { type: 'text' } = run.text ?? {
-            type: 'text', id: newId('prt'), sessionId, messageId: assistant.id, text: ''
-          };
-          run.text = textPart;
-          textPart.text = docsOutcome.question ?? '需要补充信息后才能继续。';
-          assistant.parts = assistant.parts.filter(part => part.type !== 'text');
-          assistant.parts.push(textPart);
-          this.emit({ type: 'part.updated', part: clone(textPart) });
-        }
-        if (docsOutcome.status === 'blocked' || docsOutcome.status === 'failed') {
-          const textPart: AgentPart & { type: 'text' } = run.text ?? {
-            type: 'text', id: newId('prt'), sessionId, messageId: assistant.id, text: ''
-          };
-          run.text = textPart;
-          textPart.text = [textPart.text, docsOutcome.message ?? docsOutcome.errorCode ?? '流程已阻断']
-            .filter(Boolean).join('\n');
-          this.emit({ type: 'part.updated', part: clone(textPart) });
-          assistant.status = 'error';
-          assistant.completedAt = Date.now();
-          this.emit({ type: 'message.updated', message: clone(assistant) });
-          session.status = 'idle';
-          session.updatedAt = Date.now();
-          this.store.upsertSession(session);
-          this.runs.delete(sessionId);
-          return {
-            messageId: assistant.id,
-            status: 'error',
-            error: { code: docsOutcome.errorCode ?? 'DSH_DOCS_BLOCKED', message: docsOutcome.message ?? 'docs 流程未完成' }
-          };
-        }
-        if (docsOutcome.output) {
-          const textPart: AgentPart & { type: 'text' } = run.text ?? {
-            type: 'text', id: newId('prt'), sessionId, messageId: assistant.id, text: ''
-          };
-          run.text = textPart;
-          textPart.text = typeof docsOutcome.output === 'string'
-            ? docsOutcome.output
-            : JSON.stringify(docsOutcome.output, null, 2);
-          assistant.parts = assistant.parts.filter(part => part.type !== 'text');
-          assistant.parts.push(textPart);
-          this.emit({ type: 'part.updated', part: clone(textPart) });
-        }
       }
       assistant.status = run.aborted ? 'aborted' : 'completed';
       assistant.completedAt = Date.now();
@@ -611,120 +519,61 @@ export class DshAdapter implements AgentEngine {
         error: { code: 'DSH_PROMPT_FAILED', message }
       } as PromptResult;
     } finally {
-      const prepared = this.preparedDocs.get(sessionId);
-      if (prepared) {
-        clearInterval(prepared.heartbeat);
-        prepared.runtime.releaseRunLock(sessionId, prepared.turnId, prepared.ownerId);
-        this.preparedDocs.delete(sessionId);
-      }
-      if (docsTurnId) this.contextBridge.clearRunContext(sessionId, docsTurnId);
+      this.contextBridge.clearRunContext(sessionId, turnId);
     }
   }
 
-  /** coded-agent 使用 schemaVersion=2 的可信信封，不把凭据写入文件。 */
-  private async beginDocsTurn(
+  /** 写入 v3 会话绑定和本轮后端上下文；凭据只进内存桥，不进 JSON 文件。 */
+  private writeSessionContext(
     session: AgentSession,
     input: PromptInput,
     acpSessionId: string,
-    prepared: PreparedDocsRun | undefined,
-    agentId: string,
-  ): Promise<string> {
-    if (!this.dshHome) throw new Error('DSH home 未初始化');
-    if (!prepared) throw new Error('E_RUN_LOCK_MISSING: docs turn 未取得运行锁');
-    const turnId = prepared.turnId;
-    prepared.acpSessionId = acpSessionId;
-    const previousBinding = prepared.runtime.getRootBinding(session.id);
-    if (previousBinding && previousBinding.dshAgentSessionId !== acpSessionId) {
-      prepared.runtime.rebindRootSession(session.id, acpSessionId, acpSessionId, turnId);
-    }
+    turnId: string,
+    mode: DshAgentMode,
+  ): void {
+    if (!this.dshHome || !acpSessionId) throw new Error('E_SESSION_CONTEXT: dsh home 或 ACP session id 缺失');
     const backend = input.backend ?? this.config?.backend;
     this.contextBridge.setRunContext(session.id, turnId, {
       ...(backend?.host ? { apiHost: backend.host } : {}),
       ...(backend?.authToken ? { authToken: backend.authToken } : {}),
       identity: input.identity ?? this.config?.identity
     });
-    const inferredRecoveryRetry = /再修复一次|再试一次|授权重试|恢复重试/.test(input.text);
-    const runInput = {
-      ...(input.input && typeof input.input === 'object' ? input.input : {}),
-      ...(inferredRecoveryRetry ? { recoveryRetry: true, explicitRecoveryRetry: true } : {}),
-      ...(!input.input ? { requestText: input.text } : {})
-    };
-    const envelope = {
-      schemaVersion: 2,
-      taskProfile: TASK_PROFILE_BY_AGENT[agentId] ?? 'generic',
-      agentId,
-      dataforgeSessionId: session.id,
-      turnId,
-      workspace: session.directory,
-      requestText: input.text,
-      runInput,
-      identity: {
-        hostKey: input.identity?.hostKey ?? this.config?.identity?.hostKey ?? backend?.host ?? 'local',
-        tenantId: input.identity?.tenantId ?? this.config?.identity?.tenantId ?? 'tenant-local',
-        ...(input.identity?.userKey ?? this.config?.identity?.userKey
-          ? { userKey: input.identity?.userKey ?? this.config?.identity?.userKey }
-          : {}),
-        projectCode: input.identity?.projectCode ?? this.config?.identity?.projectCode,
-        projectRoot: input.identity?.projectRoot ?? this.config?.identity?.projectRoot ?? session.directory,
-        directory: session.directory
-      },
-      bridgeUrl: this.contextBridge.url,
-      lockOwnerId: prepared.ownerId,
-      ...(input.noResume !== undefined ? { noResume: input.noResume } : {})
-    };
-    const dir = path.join(this.dshHome, 'dataforge-tasks');
-    fs.mkdirSync(dir, { recursive: true });
-    const target = path.join(dir, `${acpSessionId}.json`);
-    const temp = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify(envelope, null, 2)}\n`);
-    fs.renameSync(temp, target);
-    return turnId;
-  }
 
-  /** 任务简报写给 dataforge-tools 插件（systemPrompt.section 读取）。 */
-  private writeTaskContext(session: AgentSession, input: PromptInput, acpSessionId: string): void {
-    if (!this.dshHome || !acpSessionId) {
-      return;
-    }
     const metadataTask = session.metadata?.taskProfile;
     const taskId = input.taskProfile ?? (typeof metadataTask === 'string' ? metadataTask : undefined) ?? 'generic';
     const profile = resolveTaskProfile(taskId);
-    // 元问题：带 agent 身份但不进入该 agent 的工作流。
-    const chatAgent = input.chat === true ? input.agent : undefined;
-    const chatIdentity = chatAgent ? AGENT_CHAT_IDENTITY[chatAgent] : undefined;
-    const dir = path.join(this.dshHome, 'dataforge-tasks');
-    fs.mkdirSync(dir, { recursive: true });
-    const context = [
-      `工作目录: ${session.directory}`,
-      `会话标题: ${session.title || '未命名'}`,
-      `任务: ${chatIdentity ? `通用对话（${chatAgent}）` : profile.label}`,
-      ...(chatIdentity ? [`当前智能体: ${chatAgent}`] : [])
-    ].join('\n');
-    const systemPrompt = chatIdentity
+    const chatIdentity = input.chat === true && input.agent ? input.agent : undefined;
+    const identity = chatIdentity ? AGENT_CHAT_IDENTITY[chatIdentity] : undefined;
+    // 诊断/分析等固定入口不是 docs/code 业务轮次：用引擎无关提示模板，
+    // 但不给对应模式的工具与工作流提示。
+    const standaloneProfile = !chatIdentity && (profile.id === 'diag' || profile.id === 'analysis')
+      ? profile
+      : undefined;
+    const taskPrompt = chatIdentity
       ? [
-          `你是 DataForge 的 ${chatAgent}，${chatIdentity}。`,
+          `你是 DataForge 的 ${chatIdentity}，${identity ?? '负责协助用户完成当前任务'}。`,
           '当前用户在询问你的身份或能力，不是业务任务：只做简洁、具体的介绍，',
-          '不要调用任何工具，不要启动文档/编码/建模/诊断/问数工作流。'
+          '不要调用任何业务工具，不要启动文档/编码/建模/诊断/问数工作流。'
         ].join('\n')
-      : profile.systemPrompt;
-    // 原子写：插件每个模型 step 都会读这个文件，半截 JSON 会让当步工具集为空。
-    const target = path.join(dir, `${acpSessionId}.json`);
-    const temp = `${target}.${process.pid}.tmp`;
-    fs.writeFileSync(
-      temp,
-      `${JSON.stringify(
-        {
-          taskProfile: chatIdentity ? 'generic' : profile.id,
-          label: chatIdentity ? `通用对话（${chatAgent}）` : profile.label,
-          systemPrompt,
-          outputContract: chatIdentity ? undefined : profile.outputContract,
-          dataTools: chatIdentity ? [] : profile.dataTools,
-          context
-        },
-        null,
-        2
-      )}\n`
-    );
+      : standaloneProfile?.systemPrompt;
+    const context: DshSessionContext = {
+      schemaVersion: DATAFORGE_SESSION_CONTEXT_VERSION,
+      acpSessionId,
+      dataforgeSessionId: session.id,
+      turnId,
+      mode,
+      workspace: session.directory,
+      taskProfile: chatIdentity ? 'generic' : profile.id,
+      bridgeUrl: this.contextBridge.url,
+      ...(taskPrompt ? { taskPrompt } : {}),
+      ...(standaloneProfile?.outputContract ? { outputContract: standaloneProfile.outputContract } : {})
+    };
+
+    const dir = path.join(this.dshHome, 'dataforge-session-contexts');
+    fs.mkdirSync(dir, { recursive: true });
+    const target = path.join(dir, sessionContextFileName(acpSessionId));
+    const temp = `${target}.${process.pid}.${turnId}.tmp`;
+    fs.writeFileSync(temp, `${JSON.stringify(context, null, 2)}\n`, { mode: 0o600 });
     fs.renameSync(temp, target);
   }
 

@@ -13,7 +13,7 @@
 | Theia 扩展（产品主体） | `theia-ext/` | `@dataforge/dev-assistant`：登录门禁、活动栏、各业务模块、dsh 控制端口、Maven 编译服务 |
 | 桌面端应用 | `electron-app/` | Theia electron target，打包成 dmg / zip |
 | 浏览器端应用 | `browser-app/` | 同一套扩展跑在浏览器里，用于快速验证 UI |
-| dsh-kit（智能体运行时） | `dsh-kit/` | 五个智能体的状态机、工具与公共库；DSH 插件与 agents-core 源码，构建后产物在 `resources/` |
+| dsh-agent（智能体运行时） | `dsh-agent/` | docs/code/analyze 九个 DSH 插件、VDS、本体网关、协议编译、需求模型与测试；构建后产物在 `resources/dsh-plugins/` |
 | 本地 sidecar | `scripts/dsh` | dsh 启动 wrapper（打包后落到 `Resources/binaries/dsh`）+ 协议桥，监听 `127.0.0.1:4096` |
 | 业务后端 | 外部 | `dataforge-server`（默认 `http://localhost:8082`，JWT 鉴权），本仓库不含 |
 
@@ -61,8 +61,8 @@ dataforge-new/
 │   ├── plugins/                # 下载的 VS Code 扩展（gitignore）
 │   └── resources/binaries/     # dsh 启动 wrapper（打包产物）
 ├── browser-app/                # 浏览器端 Theia 应用
-├── dsh-kit/                    # 智能体源码（agents-core：状态机 + 工具 + 公共库）与 DSH 插件
-├── resources/                  # 套件构建产物（agents/：五智能体 agent + 工具插件）
+├── dsh-agent/                  # 智能体领域库、9 个 DSH 插件与 vitest 测试
+├── resources/                  # 本地构建产物（dsh-plugins/：9 个 DSH 插件，不入库）
 ├── scripts/                    # start-electron.sh / start.sh / 构建与物化脚本
 ├── build/                      # 应用图标（icns / ico / png）
 └── assets/task-icons/          # 调度画布的任务类型图标
@@ -135,13 +135,13 @@ theia-ext/src/node/dsh/bridge.ts   ← opencode v2 形状 ↔ ACP 形状互译�
 
 - 4098 网关：会话是唯一事实源（`~/.dataforge/agent-transcripts.json`），引擎按 `POST /agent/engine` 按需启动；切换失败自动回滚，旧引擎会话只读。
 - 工作目录：开发助手固定项目根；数据探索每个会话一个 `individual/{timestamp}/` 目录。会话按目录隔离，SSE 也按目录过滤。
-- 任务类型在归一化链路上映射成 **TaskProfile**（`browser/dataforge/agent/taskRouting.ts`），由 `dataforge-tools` 插件（`dsh-kit/index.ts`）注入 system prompt + 工具白名单，不再依赖 `agent` / `command`。
+- 任务类型在归一化链路上映射成 **TaskProfile**（`browser/dataforge/agent/taskRouting.ts`）。ACP 每轮写入不含凭据的 v3 会话绑定（模式、工作区、DataForge 会话/轮次、上下文桥地址），dsh-agent 按 ACP session id 解析；后端 JWT 只经本机内存上下文桥按轮获取。
 - 能力差异显式声明（`ClientCapabilities`）：dsh 下压缩、回退、文件审查、todo、提问入口禁用或隐藏，不假装支持。
 - 登录后不再预启动 4096 sidecar；诊断 / 本体建模进入模块时才拉起，登录少等 2-5 秒、少一个常驻进程。
 - 模型凭据来自设置页：`apiKey` → `DEEPSEEK_API_KEY`，`baseUrl` → `DEEPSEEK_BASE_URL`（自动归一化为 Anthropic 端点），`model` → patch 里的 `model`。
 - 工具审批：设置页 `auto` 自动放行，`accept` 转成逐个确认，`reject` 全部拒绝。
 
-**当前边界**：AgentKit 的业务工具没有迁移到 dsh；本体建模改用 `dataforge-tools` 插件（`dsh-kit/index.ts`）的原生工具（`df_ontology_*`）复用原有后端客户端；问数由 `data-agent` 承担，不再单独注册 `df_qa_*` 工具。
+**当前边界**：开发助手保留“需求/设计文档”“数仓编码”“通用对话”；数据探索和日志诊断使用通用分析，不再调用旧 `data-agent`/`task-agent` 专用工具。三阶段本体自动建模 Agent 尚未迁入，工作台保留从表生成初稿、手工编辑、校验和保存。新 docs 通过 `docs.requirementModel` 生成并投影现有 `requirement-model/v1`，经稳定 ID、documentHash、投影一致性和需求记录预检后才进入原有定稿/提交链路；code 任务必须提供已验证的需求文档模型并固定发布基线。
 
 ---
 
@@ -151,14 +151,15 @@ theia-ext/src/node/dsh/bridge.ts   ← opencode v2 形状 ↔ ACP 形状互译�
 
 | 命令 | 作用 |
 |---|---|
-| `npm run build` | 构建 `theia-ext` + `electron-app`（含 `prebuild` 的五智能体套件构建） |
+| `npm run build` | 构建 `theia-ext` + `electron-app`（含 `prebuild` 的 9 个 dsh-agent 插件） |
 | `npm run build:web` | 构建 `theia-ext` + `browser-app` |
 | `npm run start` / `start:web` | 桌面端 / 浏览器端启动脚本（自带构建与依赖检查） |
-| `npm run build:agents-core` | 把 `dsh-kit/agents` 编译成 `resources/agent-core/index.mjs`（代码智能体库） |
+| `npm run build:dsh-plugins` | 构建 `dsh-agent/` 的 9 个插件并复制到 `resources/dsh-plugins/` |
+| `npm run typecheck:dsh-agent` | 新智能体运行时 TypeScript 检查 |
 | `npm run lint` / `lint:fix` | ESLint（`theia-ext/src/**`） |
 | `npm run format` / `format:check` | Prettier |
 | `npm test` | 扩展单测（esbuild 打包后用 `node --test` 跑） |
-| `npm run test:dsh-kit` | dsh-kit 单测（vitest） |
+| `npm run test:dsh-agent` | dsh-agent 单测与 mock 集成测试（构建后运行；真实后端默认跳过） |
 | `npm run ci` | lint + 构建两端 + 两套测试 |
 
 `electron-app/`：
@@ -175,7 +176,7 @@ theia-ext/src/node/dsh/bridge.ts   ← opencode v2 形状 ↔ ACP 形状互译�
 ## 7. 发布打包
 
 ```bash
-npm run build:agents-core                  # 保证 resources/agent-core 是最新代码智能体库
+npm run build:dsh-plugins                  # 保证 resources/dsh-plugins 是最新智能体插件
 npm run build:prod --prefix electron-app   # 生产 bundle（lib/）
 npx electron-builder --mac --arm64 --config.directories.output=dist-mac
 ```
@@ -236,7 +237,7 @@ npm 的 peer 解析问题，加 `--legacy-peer-deps` 重装。
 如果要换版本，改 `electron-app/package.json` 的 `theiaPlugins` 后重新 `download:plugins`（旧目录不会自动清理；注意 Theia 是按扩展 id 去重的）。
 
 **智能体改了没生效**
-`dsh-kit/agents/` 是源码，运行期读的是 `resources/agent-core/index.mjs`。改完跑 `npm run build:agents-core`；opencode 适配器会在下一次 prompt 时重新加载代码智能体库。
+`dsh-agent/src/` 是源码，运行期读的是 `resources/dsh-plugins/df-*/index.mjs`。改完跑 `npm run build:dsh-plugins` 并重启 dsh；启动脚本会根据 `dsh-agent/src` 的更新时间自动重建。会话工作区或模式绑定异常时，新建会话可重新建立 v3 绑定。
 
 ---
 

@@ -1,0 +1,53 @@
+/**
+ * DataForge → dsh 插件的 ACP 会话绑定（线协议 v3）。
+ *
+ * 上下文文件只保存非机密路由信息；后端 JWT 仅通过带能力 token 的本机
+ * Context Bridge 按 DataForge session + turn 读取。Theia 与 dsh-agent 共用
+ * 此类型和纯函数，避免两侧字段漂移。
+ */
+export const DATAFORGE_SESSION_CONTEXT_VERSION = 3;
+
+/** DataForge 只保留 docs/code 两种模式，用户必须显式选择其一。 */
+export type DshAgentMode = 'docs' | 'code';
+
+export interface DshSessionContext {
+  schemaVersion: typeof DATAFORGE_SESSION_CONTEXT_VERSION;
+  acpSessionId: string;
+  dataforgeSessionId: string;
+  turnId: string;
+  mode: DshAgentMode;
+  workspace: string;
+  taskProfile: string;
+  bridgeUrl: string;
+  /** 仅元问题身份说明或 diag/analysis 专用提示；docs/code 业务提示由对应模式插件提供。 */
+  taskPrompt?: string;
+  outputContract?: string;
+}
+
+export interface DshModeInput {
+  agent?: string;
+  taskProfile?: string;
+}
+
+/**
+ * 会话模式判定：docs/code 之外没有第三种模式。
+ * 当前轮次的 taskProfile 优先于 agent 身份，避免 agent 与 profile 不一致时落错模式；
+ * 元问题跟随当前 agent 的模式（默认 docs），但不会拿到业务工作流工具与提示。
+ */
+export function resolveDshAgentMode(input: DshModeInput): DshAgentMode {
+  if (
+    input.taskProfile === 'dw-dev' ||
+    input.taskProfile === 'diag' ||
+    input.taskProfile === 'analysis' ||
+    input.agent === 'code-agent'
+  ) {
+    return 'code';
+  }
+  if (input.taskProfile === 'req-doc' || input.agent === 'docs-agent') return 'docs';
+  return 'docs';
+}
+
+/** ACP id 只作为编码后的文件名；文件内仍保存原始 id 供一致性校验。 */
+export function sessionContextFileName(acpSessionId: string): string {
+  return `s-${encodeURIComponent(acpSessionId)}.json`;
+}

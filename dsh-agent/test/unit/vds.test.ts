@@ -1,0 +1,415 @@
+/** VDS 单测：patch 协议 / 版本链 / provenance / 用户行保护 / insert 落位 / 代码侧。 */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { VdsStore } from "../../src/core/vds/store"
+import { fingerprint } from "../../src/core/vds/fingerprint"
+import { apply } from "../../src/plugins/df-vds"
+import { ErrCodes } from "../../src/shared/errors"
+import { Events } from "../../src/shared/events"
+import { createHost, type TestHost } from "../support/host"
+import { workspaceLayout } from "../../src/sdk/workspace"
+import type { Patch } from "../../src/shared/model"
+
+let root: string
+
+const DOC = `# 需求文档
+
+## M1 背景
+
+业务背景段落。
+
+## M2 指标
+
+| entityId | name | desc |
+|---|---|---|
+| metric_gmv | 成交总额 | 订单成交 |
+
+\`\`\`df-entity CleaningVersion cleanver_v1
+rules:
+  - trim
+\`\`\`
+
+尾段。
+`
+
+function newStore(): VdsStore {
+  return new VdsStore({ layout: workspaceLayout(root) })
+}
+
+function writeDoc(content = DOC): string {
+  const artifact = "docs/DOC.v1.md"
+  fs.mkdirSync(path.join(root, "docs"), { recursive: true })
+  fs.writeFileSync(path.join(root, artifact), content, "utf8")
+  return artifact
+}
+
+function patchOf(partial: Partial<Patch> & Pick<Patch, "blockId" | "op" | "lineStart" | "lineEnd">): Patch {
+  return partial
+}
+
+beforeEach(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "vds-test-"))
+})
+
+afterEach(() => {
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+describe("块解析与 outline", () => {
+  it("解析模块/围栏/表格行/prose 块并生成 outline", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    const outline = store.outline(artifact)
+    expect(outline.modules.map((m) => m.moduleId)).toEqual(["M1", "M2"])
+    const m2 = outline.modules[1]!
+    expect(m2.blocks.some((b) => b.type === "table-row" && b.entityId === "metric_gmv")).toBe(true)
+    const fence = outline.modules[1]!.blocks.find((b) => b.type === "fence")
+    expect(fence?.entityType).toBe("CleaningVersion")
+    expect(fence?.entityId).toBe("cleanver_v1")
+    expect(outline.version).toBe(1)
+  })
+})
+
+describe("行锚定 patch 协议", () => {
+  it("replace：指纹+上下文校验通过后应用", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    const fence = store.searchBlocks(artifact, "df-entity CleaningVersion")[0]!
+    expect(fence).toBeTruthy()
+    const block = store.readBlock(fence.blockId)
+    const patch = patchOf({
+      blockId: fence.blockId,
+      op: "replace",
+      lineStart: block.lineStart + 1,
+      lineEnd: block.lineStart + 2,
+      oldFingerprint: fingerprint(block.lines[1]!),
+      contextBefore: block.lines[0],
+      contextAfter: block.lines[3],
+      newContent: ["rules:", "  - lower", "  - trim"],
+    })
+    const outcomes = store.patchLines([patch], { runId: "run-1" })
+    expect(outcomes[0]?.applied).toBe(true)
+    const after = store.readBlock(fence.blockId)
+    expect(after.lines.join("\n")).toContain("lower")
+  })
+
+  it("指纹失配 → VDS_ANCHOR_MISMATCH 并回传当前内容", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    const hit = store.searchBlocks(artifact, "df-entity")[0]!
+    const block = store.readBlock(hit.blockId)
+    try {
+      store.patchLines([
+        patchOf({
+          blockId: hit.blockId,
+          op: "replace",
+          lineStart: block.lineStart + 1,
+          lineEnd: block.lineStart + 1,
+          oldFingerprint: "sha256:deadbeef",
+        }),
+      ])
+      expect.unreachable()
+    } catch (error) {
+      const err = error as { code: string; details?: { currentContent?: string[]; currentRange?: [number, number] } }
+      expect(err.code).toBe(ErrCodes.VDS_ANCHOR_MISMATCH)
+      expect(err.details?.currentContent?.length).toBe(block.lines.length)
+      expect(err.details?.currentRange).toEqual([block.lineStart, block.lineEnd])
+    }
+  })
+
+  it("批量 patch：坐标以应用前状态为基准，降序应用互不干扰", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    const hits = store.searchBlocks(artifact, "metric_gmv|cleanver_v1")
+    expect(hits.length).toBe(2)
+    const patches = hits.map((hit) =>
+      patchOf({
+        blockId: hit.blockId,
+        op: "delete",
+        lineStart: hit.docLine,
+        lineEnd: hit.docLine,
+        oldFingerprint: fingerprint(store.readBlock(hit.blockId).lines[0]!),
+      }),
+    )
+    const outcomes = store.patchLines(patches, { runId: "run-1" })
+    expect(outcomes.every((o) => o.applied)).toBe(true)
+    const text = store.readArtifact(artifact)
+    expect(text).not.toContain("metric_gmv")
+    expect(text).not.toContain("cleanver_v1")
+  })
+
+  it("上下文失配拒绝", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    const hit = store.searchBlocks(artifact, "metric_gmv")[0]!
+    expect(() =>
+      store.patchLines([
+        patchOf({
+          blockId: hit.blockId,
+          op: "delete",
+          lineStart: hit.docLine,
+          lineEnd: hit.docLine,
+          oldFingerprint: fingerprint(store.readBlock(hit.blockId).lines[0]!),
+          contextAfter: "不存在的下一行",
+        }),
+      ]),
+    ).toThrowError(/contextAfter/)
+  })
+})
+
+describe("provenance 与用户行保护", () => {
+  it("commitVersion 原子化暂存 patch；provenance 重放正确", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    const hit = store.searchBlocks(artifact, "尾段")[0]!
+    store.patchLines(
+      [
+        patchOf({
+          blockId: hit.blockId,
+          op: "replace",
+          lineStart: hit.docLine,
+          lineEnd: hit.docLine,
+          oldFingerprint: fingerprint(store.readBlock(hit.blockId).lines[0]!),
+          newContent: ["尾段修订。", "新增一行。"],
+        }),
+      ],
+      { runId: "run-1" },
+    )
+    const node = store.commitVersion(artifact, { author: "agent", runId: "run-1", requirementId: "REQ-1" })
+    expect(node.version).toBe(2)
+    expect(node.parent).toBe(1)
+    expect(node.patches.length).toBe(1)
+    expect(node.entitiesCommitted).toEqual([])
+
+    const prov = store.provenance(artifact)
+    const agentSegs = prov.filter((p) => p.author === "agent" && p.version === 2)
+    expect(agentSegs.map((p) => [p.lineStart, p.lineEnd])).toContainEqual([hit.docLine, hit.docLine + 1])
+    // v2 之后暂存区清空
+    expect(store.stagingOf(artifact)).toBeUndefined()
+    expect(store.commitVersion.bind(store, artifact, {})).toThrowError(/无暂存/)
+  })
+
+  it("user 行：无理由 → OVERRIDE_NEEDS_REASON；有理由仍拒绝 USER_LINE_PROTECTED", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    const hit = store.searchBlocks(artifact, "业务背景段落")[0]!
+    const lines = store.readArtifact(artifact).split("\n")
+    const lineStart = hit.docLine
+    // 模拟 watcher 提交 user 版本
+    const edited = [...lines.slice(0, lineStart - 1), "业务背景（用户改过）。", ...lines.slice(lineStart)].join("\n")
+    fs.writeFileSync(path.join(root, artifact), edited, "utf8")
+    const result = store.commitUserEdit(artifact, lines.join("\n"))
+    expect(result.changed).toBe(true)
+    expect(result.version?.author).toBe("user")
+
+    const readBack = store.readBlock(hit.blockId)
+    const userLine = readBack.lineStart + (lineStart - readBack.lineStart)
+    const fingerprintOf = (n: number) => fingerprint(store.readArtifact(artifact).split("\n")[n - 1]!)
+
+    // 无理由
+    try {
+      store.patchLines([patchOf({ blockId: hit.blockId, op: "delete", lineStart: userLine, lineEnd: userLine, oldFingerprint: fingerprintOf(userLine) })])
+      expect.unreachable()
+    } catch (error) {
+      expect((error as { code: string }).code).toBe(ErrCodes.VDS_OVERRIDE_NEEDS_REASON)
+    }
+    // 有理由仍拒绝
+    try {
+      store.patchLines([
+        patchOf({ blockId: hit.blockId, op: "delete", lineStart: userLine, lineEnd: userLine, oldFingerprint: fingerprintOf(userLine), overrideReason: "口径调整" }),
+      ])
+      expect.unreachable()
+    } catch (error) {
+      expect((error as { code: string }).code).toBe(ErrCodes.VDS_USER_LINE_PROTECTED)
+    }
+    // getUserEdits 可见
+    const edits = store.getUserEdits(artifact, 1)
+    expect(edits.length).toBe(1)
+    expect(edits[0]!.patches.length).toBeGreaterThan(0)
+  })
+
+  it("commitVersion 拒绝 author=user", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    expect(() => store.commitVersion(artifact, { author: "user" })).toThrowError(/watcher/)
+  })
+})
+
+describe("insertModule / insertFence", () => {
+  it("插入模块与围栏，块 ID 稳定可寻址", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    store.insertModule(artifact, { moduleId: "M3", title: "质检", contentLines: ["内容行。"] }, { runId: "run-1" })
+    const { blockId } = store.insertFence(
+      artifact,
+      { module: "M3", entityType: "QualityRule", entityId: "qr_amt_not_null", yamlLines: ["rule: not_null"] },
+      { runId: "run-1" },
+    )
+    expect(blockId).toContain("#M3#fence-")
+    const fence = store.readBlock(blockId)
+    expect(fence.lines.join("\n")).toContain("not_null")
+    const outline = store.outline(artifact)
+    expect(outline.modules.map((m) => m.moduleId)).toEqual(["M1", "M2", "M3"])
+    const node = store.commitVersion(artifact, { author: "agent" })
+    expect(node.blocksChanged.length).toBeGreaterThan(0)
+  })
+})
+
+describe("watcher 路径", () => {
+  it("结构破坏检测：围栏未闭合 → broken 不落版本", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    const prev = store.readArtifact(artifact)
+    const broken = prev.replace("```", "``")
+    fs.writeFileSync(path.join(root, artifact), broken, "utf8")
+    const result = store.commitUserEdit(artifact, prev)
+    expect(result.broken?.docLine).toBeGreaterThan(0)
+    expect(result.version).toBeUndefined()
+    expect(store.latestVersion(artifact)?.version).toBe(1)
+  })
+
+  it("冻结期 patch 拒绝 VDS_ARTIFACT_FROZEN", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    store.freeze(artifact)
+    const hit = store.searchBlocks(artifact, "尾段")[0]!
+    try {
+      store.patchLines([
+        patchOf({
+          blockId: hit.blockId,
+          op: "delete",
+          lineStart: hit.docLine,
+          lineEnd: hit.docLine,
+          oldFingerprint: fingerprint(store.readBlock(hit.blockId).lines[0]!),
+        }),
+      ])
+      expect.unreachable()
+    } catch (error) {
+      expect((error as { code: string }).code).toBe(ErrCodes.VDS_ARTIFACT_FROZEN)
+    }
+  })
+})
+
+describe("代码侧", () => {
+  const SQL = `-- @segment header
+-- @publish: 12
+-- @entity: dwd_order
+
+-- @segment main
+SELECT pay_amt FROM dwd_order;
+`
+
+  it("codeOutline / patchCode / commitCodeVersion", () => {
+    const store = newStore()
+    const file = "sql/hive/dwd/dwd_order_etl.sql"
+    fs.mkdirSync(path.join(root, "sql/hive/dwd"), { recursive: true })
+    fs.writeFileSync(path.join(root, file), SQL, "utf8")
+    const outline = store.codeOutline(file)
+    expect(outline.broken).toBeUndefined()
+    expect(outline.filePublish).toBe(12)
+    expect(outline.segments.map((s) => s.blockId.split("#")[2])).toEqual(["header", "main"])
+
+    const main = outline.segments[1]!
+    store.patchCode(
+      file,
+      [
+        patchOf({
+          blockId: main.blockId,
+          op: "replace",
+          lineStart: main.lineStart + 1,
+          lineEnd: main.lineEnd,
+          oldFingerprint: fingerprint(store.readBlock(main.blockId).lines[1]!),
+          newContent: ["SELECT pay_amt, order_id FROM dwd_order WHERE dt = '${bizdate}';"],
+        }),
+      ],
+      { runId: "run-code" },
+    )
+    const node = store.commitVersion(file, { author: "agent", runId: "run-code" })
+    expect(node.version).toBe(2)
+    expect(store.readArtifact(file)).toContain("bizdate")
+  })
+
+  it("newCodeFile 直接入链", () => {
+    const store = newStore()
+    const file = "sql/doris/dws/dws_x_agg.sql"
+    const node = store.newCodeFile(file, SQL, { runId: "r" })
+    expect(node.version).toBe(1)
+    expect(store.codeOutline(file).segments.length).toBe(2)
+  })
+})
+
+describe("索引后端", () => {
+  it("node:sqlite 可用时构造 SqliteIndexStore 且版本读写正常", async () => {
+    const builtin = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule?.("node:sqlite") as
+      | { DatabaseSync?: unknown }
+      | undefined
+    if (typeof builtin?.DatabaseSync !== "function") return // 环境无 node:sqlite 则跳过
+    const { SqliteIndexStore } = await import("../../src/core/vds/index-store")
+    const file = path.join(root, "index.db")
+    const store = new SqliteIndexStore(file, (f) => new (builtin.DatabaseSync as new (file: string) => never)(f) as never)
+    store.appendVersion({ artifact: "a.md", version: 1, parent: 0, author: "platform", patches: [], blocksChanged: [], entitiesCommitted: [], contentHash: "x", timestamp: "t" })
+    expect(store.latestVersion("a.md")?.version).toBe(1)
+    store.freeze("a.md")
+    expect(store.isFrozen("a.md")).toBe(true)
+    store.replaceAnchors("a.md", [{ entityId: "e1", entityType: "Metric", artifact: "a.md", blockId: "b1", stale: false }])
+    expect(store.listAnchors({ entityId: "e1" })[0]?.blockId).toBe("b1")
+    store.markStale("e1", true)
+    expect(store.listAnchors({ entityId: "e1" })[0]?.stale).toBe(true)
+  })
+})
+
+describe("df-vds 插件壳", () => {
+  it("注册全部 vds.* 工具且事件经 ctx.emit 广播", async () => {
+    const host: TestHost = createHost()
+    apply(host, { workspaceRoot: root })
+    const expected = [
+      "vds.readOutline",
+      "vds.readBlock",
+      "vds.searchBlocks",
+      "vds.patchLines",
+      "vds.insertModule",
+      "vds.insertFence",
+      "vds.commitVersion",
+      "vds.getUserEdits",
+      "vds.codeOutline",
+      "vds.readCodeRange",
+      "vds.searchCode",
+      "vds.patchCode",
+      "vds.newCodeFile",
+      "vds.commitCodeVersion",
+    ]
+    for (const tool of expected) expect(host.toolsByName.has(tool)).toBe(true)
+
+    const artifact = writeDoc()
+    const outline = (await host.call("vds.readOutline", { artifact })) as { ok: boolean; data?: { version: number } }
+    expect(outline.ok).toBe(true)
+    expect(outline.data?.version).toBe(1)
+
+    // patch → commit → 事件流
+    const hit = store0(host).searchBlocks(artifact, "尾段")[0]!
+    await host.call("vds.patchLines", {
+      patches: [
+        patchOf({
+          blockId: hit.blockId,
+          op: "delete",
+          lineStart: hit.docLine,
+          lineEnd: hit.docLine,
+          oldFingerprint: fingerprint(store0(host).readBlock(hit.blockId).lines[0]!),
+        }),
+      ],
+    })
+    await host.call("vds.commitVersion", { artifact })
+    const types = host.events.map((e) => e.type)
+    expect(types).toContain(Events.vdsBlockPatched)
+    expect(types).toContain(Events.vdsVersionCommitted)
+    // events.jsonl 落盘
+    const log = fs.readFileSync(path.join(root, ".vds/events.jsonl"), "utf8")
+    expect(log).toContain(Events.vdsVersionCommitted)
+  })
+})
+
+function store0(ctx: unknown): VdsStore {
+  return (ctx as Record<string, unknown>).vds as VdsStore
+}

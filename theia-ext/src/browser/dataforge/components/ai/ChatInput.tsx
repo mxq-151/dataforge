@@ -296,17 +296,11 @@ const ChatInput: React.FC<ChatInputProps> = ({
           title={taskTypeLocked ? '当前诊断已固定任务类型' : '任务类型'}
         >
           {moduleId === 'data-explore' ? (
-            <>
-              <option value={AGENTKIT_TASK_IDS.DATA}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DATA].label}</option>
-              <option value={AGENTKIT_TASK_IDS.TASK}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.TASK].label}</option>
-            </>
+            <option value={AGENTKIT_TASK_IDS.CODE}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.CODE].label}</option>
           ) : (
             <>
               <option value={AGENTKIT_TASK_IDS.DOCS}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DOCS].label}</option>
               <option value={AGENTKIT_TASK_IDS.CODE}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.CODE].label}</option>
-              <option value={AGENTKIT_TASK_IDS.ONTO}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.ONTO].label}</option>
-              <option value={AGENTKIT_TASK_IDS.TASK}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.TASK].label}</option>
-              <option value={AGENTKIT_TASK_IDS.DATA}>{AGENTKIT_TASKS[AGENTKIT_TASK_IDS.DATA].label}</option>
             </>
           )}
         </select>

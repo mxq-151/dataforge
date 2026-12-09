@@ -1,26 +1,17 @@
 /**
- * 业务本体建模 Agent 调用适配层（前端驱动）。
+ * 本体三阶段自动建模的兼容入口。
  *
- * 建模逻辑全部在 agentkit `ontology-modeler` 里（后端不参与阶段划分）：
- * - 三个阶段固定为「实体类 → 属性 → 关系」，每次只处理一个阶段；
- * - 阶段内的 unit 规划（实体按表分组、属性按实体分组、关系按外键连通分量分组）→ `onto-stage-plan`；
- * - 阶段上下文（实体阶段只给表级信息、属性阶段只给实体字段、关系阶段只给外键约束）→ `onto-stage-context`；
- * - 阶段结果合并（属性回填、关系追加）→ `onto-merge-model`；
- * - 提交前自检 → `onto-check-model`。
- *
- * 本文件只做三件事：把 ddlDigest/当前模型序列化给 `onto-modeler`、用 JSON Schema 约束
- * 结构化输出、把结果交给工作台的归一化函数。这里不写提示词规则、不划 unit、不做合并。
+ * 旧 onto-agent 专用流程已下线；当前仅保留阶段规划与历史结果提取，
+ * 自动生成入口明确返回不可用，不创建 ACP 会话。从表初稿、手工编辑、
+ * 校验和保存由 ModelingWorkspace 及现有后端接口继续提供。
  */
 
-import { AgentClient, toEngineConfig } from '../agent/client';
-import { getAuthToken } from '../api';
+import type { AgentClient } from '../agent/client';
 import { readAgentConfig } from './agent-config';
-import { emptyModelSpec, normalizeModelSpec } from '../views/ontology-modeling/ontologyModelSpec';
-import { mkdir } from '../bridge/fs';
-import { buildModelingWorkspace } from '../utils/modelingWorkspace';
 import type { DdlContext, ModelSpec } from '../api/ontologyModeling';
 
-export const ONTOLOGY_MODELING_AGENT = 'onto-agent';
+export const ONTOLOGY_AUTO_MODELING_UNAVAILABLE =
+  '专用自动建模尚未接入，可使用从表生成初稿或手工编辑。';
 
 /** 人类建模顺序的三个阶段。 */
 export type OntologyModelingStage = 'entities' | 'attributes' | 'relations';
@@ -276,26 +267,6 @@ export const MODEL_SPEC_SCHEMA = {
     }
   }
 } as const;
-
-let gatewayPromise: Promise<AgentClient> | null = null;
-
-async function getGateway(): Promise<AgentClient> {
-  if (!gatewayPromise) {
-    gatewayPromise = (async () => {
-      const config = readAgentConfig();
-      const client = new AgentClient({
-        baseUrl: config.agentGatewayUrl || 'http://127.0.0.1:4098',
-        token: (await getAuthToken()) ?? undefined
-      });
-      await client.switchEngine(await toEngineConfig(config, 'dsh'));
-      return client;
-    })();
-    gatewayPromise.catch(() => {
-      gatewayPromise = null;
-    });
-  }
-  return gatewayPromise;
-}
 
 const errorText = (error: unknown): string => {
   if (error instanceof Error) {
@@ -567,107 +538,9 @@ function looksLikeModelSpec(value: unknown): value is Record<string, unknown> {
   return Array.isArray(record.entities) && Array.isArray(record.relations);
 }
 
-/** 一次 DSH 会话：投递 payload，等待本轮结束后提取模型 JSON。 */
-async function runAgent(options: AgentRunOptions): Promise<unknown> {
-  const client = await getGateway();
-  const created = await client.createSession({
-    title: options.title,
-    directory: options.workspaceDirectory,
-    engine: 'dsh',
-    agent: ONTOLOGY_MODELING_AGENT
-  });
-  const sessionId = created.id;
-  if (!sessionId) {
-    throw new Error('创建建模会话失败：网关未返回 sessionId');
-  }
-
-  const runStage = (options.payload.stage as OntologyModelingStage) ?? 'entities';
-  const startedAt = Date.now();
-  let heartbeat: ReturnType<typeof setInterval> | undefined;
-  let unsubscribe: (() => void) | undefined;
-  let succeeded = false;
-  let timedOut = false;
-  if (options.onLog) {
-    unsubscribe = subscribeRunLogs(client, sessionId, options.onLog, runStage);
-    heartbeat = setInterval(() => {
-      const seconds = Math.round((Date.now() - startedAt) / 1000);
-      options.onLog?.({
-        level: 'info',
-        stage: runStage,
-        text: `模型生成中… 已等待 ${seconds} 秒`,
-        detail: '长上下文/推理模型可能较慢；若持续无工具事件，可停止后重试'
-      });
-    }, 15_000);
-  }
-  try {
-    const result = await withTimeout(
-      client.prompt(sessionId, {
-        text: JSON.stringify(options.payload),
-        agent: ONTOLOGY_MODELING_AGENT,
-        input: options.payload
-      }),
-      options.timeoutMs,
-      () => {
-        timedOut = true;
-        void client.interrupt(sessionId).catch(() => undefined);
-      }
-    );
-    if (result.status === 'error') {
-      throw new Error(`建模 agent 调用失败：${result.error?.message ?? '未知错误'}`);
-    }
-    // DSH 适配器把完整终态 output 写入最后一条助手消息。优先使用它，
-    // 避免从被裁剪的工具日志中提取到“前 5 个实体”的不完整模型。
-    const messages = await client.getMessages(sessionId, { limit: 200 });
-    const finalParts = [...messages].reverse()
-      .filter(message => message.role === 'assistant')
-      .flatMap(message => [...(message.parts ?? [])].reverse());
-    const finalTextPart = finalParts.find(part =>
-      part.type === 'text'
-      && 'text' in part
-      && typeof (part as { text?: unknown }).text === 'string'
-      && ((part as { text: string }).text).includes('"model"')
-    ) as { text?: string } | undefined;
-    const finalText = finalTextPart?.text;
-    let structured: unknown = null;
-    if (finalText) {
-      try {
-        const outcome = JSON.parse(finalText) as { model?: unknown; status?: string };
-        if (looksLikeModelSpec(outcome.model)) structured = outcome.model;
-      } catch {
-        // 终态文本可能是其他提示；继续走历史消息提取兜底。
-      }
-    }
-    structured ??= extractModelResult(messages);
-    if (!structured) {
-      throw new Error('建模 agent 已结束但未返回完整 ModelSpec；请检查 DSH 终态回执中的 output.model 是否存在');
-    }
-    options.onLog?.({
-      level: 'success',
-      stage: runStage,
-      text: `模型返回结果，耗时 ${Math.round((Date.now() - startedAt) / 1000)} 秒`
-    });
-    succeeded = true;
-    return structured;
-  } catch (error) {
-    if (timedOut) {
-      throw new Error(`建模超时（${Math.round(options.timeoutMs / 1000)} 秒），请稍后重试`);
-    }
-    throw error;
-  } finally {
-    if (heartbeat) clearInterval(heartbeat);
-    unsubscribe?.();
-    if (succeeded) {
-      void client.deleteSession(sessionId).catch(() => undefined);
-    } else {
-      // 失败/超时先中止并保留现场，避免与消息落库竞争。
-      void client.interrupt(sessionId).catch(() => undefined);
-      options.onLog?.({
-        level: 'warn',
-        stage: runStage,
-        text: `已保留本次会话 ${sessionId} 便于排查（未立即删除，避免与落库竞争）`
-      });
-    }
-  }
+/** 旧自动建模执行入口已下线；保留内部签名以避免任何隐式网关调用。 */
+async function runAgent(_options: AgentRunOptions): Promise<unknown> {
+  throw new Error(ONTOLOGY_AUTO_MODELING_UNAVAILABLE);
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout: () => void): Promise<T> {
@@ -726,44 +599,7 @@ export async function planOntologyModelingBatches(context: DdlContext): Promise<
   };
 }
 
-/** 执行一个建模阶段。Agent 通过 ddlDigest 按需加载上下文，返回合并后的完整 ModelSpec。 */
-export async function runOntologyModeling(params: OntologyModelingRunParams): Promise<OntologyModelingRunResult> {
-  const ddlDigest = params.ddlDigest?.trim();
-  if (!ddlDigest) {
-    throw new Error('缺少建模会话的 DDL 指纹，无法按阶段加载表上下文');
-  }
-  const modelKey = params.modelKey?.trim();
-  if (!modelKey) {
-    throw new Error('缺少 model_key，无法定位智能体建模工作空间');
-  }
-  const workspaceDirectory = await buildModelingWorkspace(modelKey, params.userName);
-  try {
-    await mkdir(workspaceDirectory, { recursive: true });
-  } catch (error) {
-    // 目录创建失败不直接阻断：opencode 侧仍可能创建；但必须把真实路径带入日志便于排查。
-    params.onLog?.({
-      level: 'warn',
-      text: `建模工作空间创建失败：${workspaceDirectory}`,
-      detail: error instanceof Error ? error.message : String(error)
-    });
-  }
-  const stageLabel = STAGE_META.find(meta => meta.stage === params.stage)?.domainName ?? params.stage;
-  const raw = await runAgent({
-    title: `业务本体建模 · ${stageLabel} ${params.databaseName ?? ''}`.trim(),
-    workspaceDirectory,
-    payload: {
-      task: 'model',
-      stage: params.stage,
-      modelKey,
-      ddlDigest,
-      ...(params.databaseName ? { databaseName: params.databaseName } : {}),
-      ...(params.datasourceId !== undefined ? { datasourceId: params.datasourceId } : {}),
-      currentModel: params.currentModel ?? emptyModelSpec(),
-      ...(params.instruction?.trim() ? { instruction: params.instruction.trim() } : {})
-    },
-    schema: MODEL_SPEC_SCHEMA,
-    timeoutMs: resolveStageTimeoutMs(params.stage, params.timeoutMs),
-    onLog: params.onLog
-  });
-  return { model: normalizeModelSpec(raw), raw };
+/** 自动建模尚未接入；在任何工作区或网关操作之前明确失败。 */
+export async function runOntologyModeling(_params: OntologyModelingRunParams): Promise<OntologyModelingRunResult> {
+  throw new Error(ONTOLOGY_AUTO_MODELING_UNAVAILABLE);
 }

@@ -370,7 +370,6 @@ async function startDshInternal(config: AgentConfig): Promise<AgentStatus> {
     ...(info.apiKey ? { DEEPSEEK_API_KEY: info.apiKey } : {}),
     ...(info.baseUrl ? { DEEPSEEK_BASE_URL: info.baseUrl } : {}),
     ...(config.backendHost ? { DATAFORGE_API_HOST: config.backendHost } : {}),
-    ...(config.authToken ? { DATAFORGE_AUTH_TOKEN: config.authToken } : {}),
     ...(config.marquezApiUrl ? { MARQUEZ_API_URL: config.marquezApiUrl } : {})
   };
 

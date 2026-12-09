@@ -77,6 +77,7 @@ function baseRecord(item: RequirementModelItem): ProposalRecord {
     ...(item.name ?? item.fields.name ? { name: item.name ?? item.fields.name } : {}),
     ...(item.assetId ? { assetId: item.assetId } : {}),
     ...(item.proposedId ? { proposedId: item.proposedId, status: 'proposed' } : {}),
+    ...(item.changeStatus ? { changeStatus: item.changeStatus } : {}),
     ...(item.extra ?? {}),
   };
 }

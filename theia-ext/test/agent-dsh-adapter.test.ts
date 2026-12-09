@@ -10,6 +10,7 @@ import type { AgentEvent } from '../src/common/agent/domain.js';
 import type { EngineRuntimeConfig } from '../src/common/agent/engine.js';
 import { DshAdapter } from '../src/node/agent/adapters/dsh.js';
 import { TranscriptStore } from '../src/node/agent/store.js';
+import { DATAFORGE_DSH_PLUGIN_IDS } from '../src/node/agent/engines/dsh-spec.js';
 
 const MOCK_ACP = String.raw`
 const readline = require('node:readline');
@@ -22,14 +23,22 @@ rl.on('line', line => {
   try { msg = JSON.parse(line); } catch { return; }
   const id = msg.id;
   if (msg.method === 'initialize') return reply(id, { serverInfo: { name: 'mock-acp', version: '1' } });
-  if (msg.method === 'session/new') return reply(id, { sessionId: 'acp-' + (++seq), configOptions: [] });
-  if (msg.method === 'session/resume') return reply(id, {});
+  if (msg.method === 'session/new') return reply(id, { sessionId: (process.env.MOCK_ACP_SESSION_PREFIX || 'acp-') + (++seq), configOptions: [] });
+  if (msg.method === 'session/resume') {
+    if (process.env.MOCK_ACP_FAIL_RESUME) {
+      send({ jsonrpc: '2.0', id, error: { code: -32602, message: 'unknown ACP session' } });
+      return;
+    }
+    return reply(id, {});
+  }
   if (msg.method === 'session/set_config_option') {
     if (process.env.MOCK_ACP_LOG) require('node:fs').appendFileSync(process.env.MOCK_ACP_LOG, JSON.stringify(msg.params) + '\n');
     return reply(id, { configOptions: [] });
   }
   if (msg.method === 'session/close' || msg.method === 'session/cancel') return reply(id, {});
   if (msg.method === 'session/prompt') {
+    if (process.env.MOCK_ACP_PROMPT_LOG) require('node:fs').appendFileSync(process.env.MOCK_ACP_PROMPT_LOG, JSON.stringify(msg.params) + '\n');
+    if (process.env.MOCK_ACP_EXIT_ON_PROMPT) process.exit(137);
     const sessionId = msg.params.sessionId;
     send({ jsonrpc: '2.0', id: 'perm-1', method: 'session/request_permission', params: {
       sessionId, toolCall: { toolCallId: 'call-1' },
@@ -61,7 +70,7 @@ rl.on('line', line => {
 });
 `;
 
-function writeMock(configLogPath?: string): { script: string; wrapper: string } {
+function writeMock(configLogPath?: string, options: { failResume?: boolean; sessionPrefix?: string; promptLogPath?: string; exitOnPrompt?: boolean } = {}): { script: string; wrapper: string } {
   const base = path.join(
     os.tmpdir(),
     `dataforge-dsh-adapter-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -70,8 +79,14 @@ function writeMock(configLogPath?: string): { script: string; wrapper: string } 
   const script = path.join(base, 'mock-acp.cjs');
   fs.writeFileSync(script, MOCK_ACP);
   const wrapper = path.join(base, 'dsh-mock.sh');
-  const envPrefix = configLogPath ? `MOCK_ACP_LOG="${configLogPath}" ` : '';
-  fs.writeFileSync(wrapper, `#!/bin/sh\n${envPrefix}exec "${process.execPath}" "${script}" "$@"\n`);
+  const envPrefix = [
+    configLogPath ? `MOCK_ACP_LOG="${configLogPath}"` : '',
+    options.failResume ? 'MOCK_ACP_FAIL_RESUME=1' : '',
+    options.sessionPrefix ? `MOCK_ACP_SESSION_PREFIX="${options.sessionPrefix}"` : '',
+    options.promptLogPath ? `MOCK_ACP_PROMPT_LOG="${options.promptLogPath}"` : '',
+    options.exitOnPrompt ? 'MOCK_ACP_EXIT_ON_PROMPT=1' : '',
+  ].filter(Boolean).join(' ');
+  fs.writeFileSync(wrapper, `#!/bin/sh\n${envPrefix}${envPrefix ? ' ' : ''}exec "${process.execPath}" "${script}" "$@"\n`);
   fs.chmodSync(wrapper, 0o755);
   return { script, wrapper };
 }
@@ -87,6 +102,15 @@ function runtime(binPath: string, home: string, permissionMode: 'auto' | 'ask' =
 }
 
 test('DshAdapter：会话、流式文本、工具、usage、切模型、停止', async () => {
+  // 适配器单测使用 mock ACP，不应依赖开发机是否构建过真实 dsh 插件。
+  const previousResources = process.env.DATAFORGE_RESOURCES_DIR;
+  const emptyResources = fs.mkdtempSync(path.join(os.tmpdir(), 'df-empty-resources-'));
+  for (const id of DATAFORGE_DSH_PLUGIN_IDS) {
+    const dir = path.join(emptyResources, 'dsh-plugins', id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'index.mjs'), 'export const apply = () => {};\n');
+  }
+  process.env.DATAFORGE_RESOURCES_DIR = emptyResources;
   const { wrapper } = writeMock();
   const root = path.join(os.tmpdir(), `dataforge-dsh-adapter-run-${process.pid}-${Date.now()}`);
   const home = path.join(root, 'home');
@@ -132,6 +156,9 @@ test('DshAdapter：会话、流式文本、工具、usage、切模型、停止',
   } finally {
     await adapter.stop();
     store.flush();
+    if (previousResources === undefined) delete process.env.DATAFORGE_RESOURCES_DIR;
+    else process.env.DATAFORGE_RESOURCES_DIR = previousResources;
+    fs.rmSync(emptyResources, { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -248,6 +275,90 @@ test('DshAdapter：prompt 带新模型时真正切引擎模型（provider 归一
   }
 });
 
+test('DshAdapter：stop 后重启清空 ACP 映射；resume 失败时新建会话', async () => {
+  // 第二次启动使用 resume 必失败的 mock，模拟引擎进程已丢失旧会话。
+  const previousResources = process.env.DATAFORGE_RESOURCES_DIR;
+  const emptyResources = fs.mkdtempSync(path.join(os.tmpdir(), 'df-restart-resources-'));
+  for (const id of DATAFORGE_DSH_PLUGIN_IDS) {
+    const dir = path.join(emptyResources, 'dsh-plugins', id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'index.mjs'), 'export const apply = () => {};\n');
+  }
+  process.env.DATAFORGE_RESOURCES_DIR = emptyResources;
+  const root = path.join(os.tmpdir(), `dataforge-dsh-restart-${process.pid}-${Date.now()}`);
+  const home = path.join(root, 'home');
+  const workspace = path.join(root, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  const store = new TranscriptStore(path.join(root, 'store.json'));
+  const adapter = new DshAdapter({ store });
+  try {
+    await adapter.start(runtime(writeMock().wrapper, home));
+    const session = await adapter.createSession({ title: 'restart', directory: workspace });
+    assert.equal((await adapter.prompt(session.id, { text: '第一轮' })).status, 'completed');
+    const oldAcpId = session.engineSessionId!;
+    assert.ok((adapter as any).byEngineSession.has(oldAcpId));
+
+    await adapter.stop();
+    assert.equal((adapter as any).byEngineSession.size, 0);
+
+    await adapter.start(runtime(writeMock(undefined, { failResume: true, sessionPrefix: 'acp-restart-' }).wrapper, home));
+    const resumed = await adapter.prompt(session.id, { text: '重启后一轮' });
+    assert.equal(resumed.status, 'completed');
+    const refreshed = await adapter.getSession(session.id);
+    assert.ok(refreshed?.engineSessionId, '应在 resume 失败后建立新 ACP 会话');
+    assert.notEqual(refreshed.engineSessionId, oldAcpId);
+    assert.ok((adapter as any).byEngineSession.has(refreshed.engineSessionId));
+  } finally {
+    await adapter.stop();
+    store.flush();
+    if (previousResources === undefined) delete process.env.DATAFORGE_RESOURCES_DIR;
+    else process.env.DATAFORGE_RESOURCES_DIR = previousResources;
+    fs.rmSync(emptyResources, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('DshAdapter：进程崩溃清空旧 ACP 映射，重启后先 resume 而非直接 prompt', async () => {
+  const previousResources = process.env.DATAFORGE_RESOURCES_DIR;
+  const emptyResources = fs.mkdtempSync(path.join(os.tmpdir(), 'df-crash-resources-'));
+  for (const id of DATAFORGE_DSH_PLUGIN_IDS) {
+    const dir = path.join(emptyResources, 'dsh-plugins', id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'index.mjs'), 'export const apply = () => {};\n');
+  }
+  process.env.DATAFORGE_RESOURCES_DIR = emptyResources;
+  const root = path.join(os.tmpdir(), `dataforge-dsh-crash-${process.pid}-${Date.now()}`);
+  const home = path.join(root, 'home');
+  const workspace = path.join(root, 'workspace');
+  const promptLog = path.join(root, 'prompts.jsonl');
+  fs.mkdirSync(workspace, { recursive: true });
+  const store = new TranscriptStore(path.join(root, 'store.json'));
+  const adapter = new DshAdapter({ store });
+  try {
+    await adapter.start(runtime(writeMock(undefined, { promptLogPath: promptLog, exitOnPrompt: true }).wrapper, home));
+    const session = await adapter.createSession({ title: 'crash', directory: workspace });
+    const crashed = await adapter.prompt(session.id, { text: '导致崩溃' });
+    assert.equal(crashed.status, 'error');
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal((adapter as any).byEngineSession.size, 0);
+
+    await adapter.start(runtime(writeMock(undefined, { promptLogPath: promptLog, failResume: true, sessionPrefix: 'acp-new-' }).wrapper, home));
+    const recovered = await adapter.prompt(session.id, { text: '恢复后一轮' });
+    assert.equal(recovered.status, 'completed');
+    const prompts = fs.readFileSync(promptLog, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+    assert.ok(prompts.length >= 2);
+    assert.notEqual(prompts.at(-1).sessionId, prompts[0].sessionId);
+    assert.ok(prompts.at(-1).sessionId.startsWith('acp-new-'));
+  } finally {
+    await adapter.stop();
+    store.flush();
+    if (previousResources === undefined) delete process.env.DATAFORGE_RESOURCES_DIR;
+    else process.env.DATAFORGE_RESOURCES_DIR = previousResources;
+    fs.rmSync(emptyResources, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('DshAdapter：插件子工具事件保留 dispatch/child 关联并更新同一记录', async () => {
   const root = path.join(os.tmpdir(), `dataforge-dsh-plugin-events-${process.pid}-${Date.now()}`);
   const home = path.join(root, 'home');
@@ -323,14 +434,97 @@ test('DshAdapter：chat 模式只注入 agent 身份，不写可信信封、不�
     });
     assert.equal(result.status, 'completed');
 
-    const taskFile = path.join(home, 'dataforge-tasks', `${session.engineSessionId}.json`);
+    const taskFile = path.join(home, 'dataforge-session-contexts', `s-${encodeURIComponent(session.engineSessionId!)}.json`);
     const task = JSON.parse(fs.readFileSync(taskFile, 'utf8'));
+    assert.equal(task.schemaVersion, 3);
+    assert.equal(task.mode, 'docs');
     assert.equal(task.taskProfile, 'generic');
-    assert.deepEqual(task.dataTools, []);
-    assert.match(task.systemPrompt, /docs-agent/);
-    assert.doesNotMatch(task.systemPrompt, /docs-dispatch/);
-    // chat 模式不能留下 schemaVersion=2 的可信信封（否则插件会启用工作流工具）。
-    assert.equal(task.schemaVersion, undefined);
+    assert.match(task.taskPrompt, /docs-agent/);
+    assert.doesNotMatch(task.taskPrompt, /docs-dispatch/);
+  } finally {
+    await adapter.stop();
+    store.flush();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('DshAdapter：v3 会话上下文按 ACP 会话隔离模式，且不落盘 token', async () => {
+  const { wrapper } = writeMock();
+  const root = path.join(os.tmpdir(), `dataforge-dsh-context-${process.pid}-${Date.now()}`);
+  const home = path.join(root, 'home');
+  const workspace = path.join(root, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  const store = new TranscriptStore(path.join(root, 'store.json'));
+  const adapter = new DshAdapter({ store });
+
+  try {
+    await adapter.start(runtime(wrapper, home));
+    const cases = [
+      { agent: 'docs-agent', taskProfile: 'req-doc', expected: 'docs' },
+      { agent: 'code-agent', taskProfile: 'dw-dev', expected: 'code' },
+      { taskProfile: 'diag', expected: 'code' },
+      { taskProfile: 'analysis', expected: 'code' },
+      { agent: 'docs-agent', taskProfile: 'generic', chat: true, expected: 'docs' }
+    ] as const;
+    const turnIds: string[] = [];
+
+    for (let index = 0; index < cases.length; index += 1) {
+      const item = cases[index];
+      const directory = path.join(workspace, `project-${index}`);
+      fs.mkdirSync(directory, { recursive: true });
+      const session = await adapter.createSession({ title: item.expected, directory });
+      const result = await adapter.prompt(session.id, {
+        text: `第 ${index} 轮`,
+        agent: 'agent' in item ? item.agent : undefined,
+        taskProfile: item.taskProfile,
+        chat: 'chat' in item ? item.chat : undefined,
+        backend: { host: 'http://backend.test', authToken: `secret-token-${index}` }
+      });
+      assert.equal(result.status, 'completed');
+
+      const acpSessionId = session.engineSessionId!;
+      const contextPath = path.join(home, 'dataforge-session-contexts', `s-${encodeURIComponent(acpSessionId)}.json`);
+      const raw = fs.readFileSync(contextPath, 'utf8');
+      const context = JSON.parse(raw);
+      assert.equal(context.schemaVersion, 3);
+      assert.equal(context.acpSessionId, acpSessionId);
+      assert.equal(context.dataforgeSessionId, session.id);
+      assert.equal(context.mode, item.expected);
+      assert.equal(context.workspace, directory);
+      assert.ok(context.turnId.startsWith('turn_'));
+      assert.ok(context.bridgeUrl.startsWith('http://127.0.0.1:'));
+      assert.doesNotMatch(raw, /secret-token|authToken|lockOwnerId/);
+      assert.equal(fs.statSync(contextPath).mode & 0o077, 0);
+      turnIds.push(context.turnId);
+
+      if (item.taskProfile === 'diag') {
+        assert.match(context.taskPrompt, /数据任务诊断专家/);
+        assert.match(context.outputContract, /现象、证据、根因假设/);
+      }
+      if (item.taskProfile === 'analysis') {
+        assert.match(context.taskPrompt, /数据分析师/);
+        assert.match(context.outputContract, /结论、支撑数字/);
+      }
+
+      if (index === 0) {
+        const firstTurnId = context.turnId;
+        (adapter as any).byEngineSession.delete(acpSessionId);
+        const resumed = await adapter.prompt(session.id, {
+          text: 'resume 后一轮',
+          agent: 'docs-agent',
+          taskProfile: 'req-doc',
+          backend: { host: 'http://backend.test', authToken: 'new-secret-token' }
+        });
+        assert.equal(resumed.status, 'completed');
+        const refreshed = JSON.parse(fs.readFileSync(contextPath, 'utf8'));
+        assert.equal(refreshed.mode, 'docs');
+        assert.equal(refreshed.workspace, directory);
+        assert.notEqual(refreshed.turnId, firstTurnId);
+        assert.doesNotMatch(fs.readFileSync(contextPath, 'utf8'), /new-secret-token/);
+      }
+    }
+
+    assert.equal(new Set(turnIds).size, cases.length);
   } finally {
     await adapter.stop();
     store.flush();

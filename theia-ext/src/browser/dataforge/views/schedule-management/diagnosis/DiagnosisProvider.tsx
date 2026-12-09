@@ -3,8 +3,8 @@
  *
  * 交互形态：日志区域右键 → 选「性能分析 / 错误分析」→ 弹出悬浮对话框。
  * 浮层内不另写会话渲染，直接复用 AIPanel，并给它挂一个独立的
- * 统一走 DSH 网关：taskType 固定为 AGENTKIT_DIAG，打开时
- * 自动连接、新建诊断会话并把构造好的提示词发出去。
+ * 统一走 DSH 网关：使用 code 模式与日志分析提示，打开时
+ * 自动连接、新建诊断会话并把构造好的提示词发出去；不调用 task-agent。
  *
  * 关闭浮层只卸载本 Provider，不触碰日志页面与任务实例状态；重复打开时
  * 用递增的 seq 作为 key 重建 Provider，因此每次都是新的诊断会话。
@@ -206,7 +206,7 @@ function DiagnosisBootstrap({
   );
 }
 
-/** 使用统一网关的 opencode 引擎；自动固定任务类型并发送首条提示词。 */
+/** 使用统一 DSH 网关；固定数仓编码模式，并发送首条日志分析提示词。 */
 function DiagnosisSession({
   request,
   config,
@@ -223,9 +223,9 @@ function DiagnosisSession({
     moduleId: SCHEDULE_DIAGNOSIS_MODULE_ID,
     projectId,
     directory: workspaceDir ?? null,
-    defaultTaskType: AGENTKIT_TASK_IDS.TASK,
+    defaultTaskType: AGENTKIT_TASK_IDS.CODE,
     engine: 'dsh',
-    agent: 'task-agent'
+    fixedTaskProfile: 'diag'
   });
 
   const sentRef = useRef(false);
@@ -244,7 +244,7 @@ function DiagnosisSession({
   const sendMessageRef = useRef(backend.sendMessage);
   sendMessageRef.current = backend.sendMessage;
   useEffect(() => {
-    if (!backend.connected || backend.taskType !== AGENTKIT_TASK_IDS.TASK) return;
+    if (!backend.connected || backend.taskType !== AGENTKIT_TASK_IDS.CODE) return;
     if (sentRef.current) return;
     sentRef.current = true;
     void sendMessageRef.current(prompt);
@@ -256,7 +256,7 @@ function DiagnosisSession({
       llmModels={config.llmModels}
       moduleId={SCHEDULE_DIAGNOSIS_MODULE_ID}
       projectId={String(request.task.id)}
-      pinnedTaskType={AGENTKIT_TASK_IDS.TASK}
+      pinnedTaskType={AGENTKIT_TASK_IDS.CODE}
       embedded
     />
   );

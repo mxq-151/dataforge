@@ -6,13 +6,14 @@
   "workspaces": [
     "theia-ext",
     "browser-app",
-    "electron-app"
+    "electron-app",
+    "dsh-agent"
   ],
   "scripts": {
     "build": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix electron-app",
-    "prebuild": "npm run build:agents-core && npm run build:dsh-plugins",
-    "build:agents-core": "node scripts/build-agents-core.mjs",
+    "prebuild": "npm run build:dsh-plugins",
     "build:dsh-plugins": "node scripts/build-dsh-plugins.mjs",
+    "typecheck:dsh-agent": "npm run typecheck --prefix dsh-agent",
     "start": "bash scripts/start-electron.sh",
     "build:web": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix browser-app",
     "start:web": "bash scripts/start.sh",
@@ -21,8 +22,8 @@
     "format": "prettier --write \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
     "test": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm test --prefix theia-ext",
-    "test:dsh-kit": "vitest run --config vitest.dsh-kit.config.mts",
-    "ci": "npm run lint && npm run build && npm run build --prefix browser-app && npm test && npm run test:dsh-kit"
+    "test:dsh-agent": "npm test --prefix dsh-agent",
+    "ci": "npm run lint && npm run typecheck:dsh-agent && npm run build && npm run build --prefix browser-app && npm test && npm run test:dsh-agent"
   },
   "dependencies": {
     "monaco-editor": "0.54.0"

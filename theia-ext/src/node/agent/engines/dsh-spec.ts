@@ -302,9 +302,9 @@ export function buildDshPlan(
         ...(model.apiKey ? { DEEPSEEK_API_KEY: model.apiKey } : {}),
         ...(model.baseUrl ? { DEEPSEEK_BASE_URL: model.baseUrl } : {}),
         ...(config.backend?.host ? { DATAFORGE_API_HOST: config.backend.host } : {}),
-        ...(config.backend?.authToken ? { DATAFORGE_AUTH_TOKEN: config.backend.authToken } : {}),
         ...(config.backend?.marquezApiUrl ? { MARQUEZ_API_URL: config.backend.marquezApiUrl } : {}),
-        ...runtimeEnv
+        ...runtimeEnv,
+        DATAFORGE_DSH_SESSION_CONTEXT_DIR: path.join(dshHome, 'dataforge-session-contexts')
       }
     },
     dshHome,
@@ -318,7 +318,20 @@ export function buildDshPlan(
   };
 }
 
-/** 查找随包/仓库内的 dsh 插件产物。 */
+/** 插件按服务依赖顺序挂载；preset 仅为独立 dsh UI 注册，不依赖 ACP preset 组合。 */
+export const DATAFORGE_DSH_PLUGIN_IDS = [
+  'df-vds',
+  'df-ontology-gateway',
+  'df-protocol-compiler',
+  'df-diff-watcher',
+  'df-orchestrator',
+  'df-analyzer',
+  'df-docs-mode',
+  'df-code-mode',
+  'df-presets'
+] as const;
+
+/** 查找随包/仓库内的 dsh 插件产物；找到资源根后必须齐全，避免静默以残缺能力启动。 */
 export function resolveDshPlugins(): DshPluginMount[] {
   const repo = repoRoot();
   const roots = [
@@ -327,18 +340,22 @@ export function resolveDshPlugins(): DshPluginMount[] {
     process.resourcesPath ?? ''
   ].filter((dir): dir is string => !!dir);
   for (const root of roots) {
+    const pluginRoot = path.join(root, 'dsh-plugins');
+    if (!fs.existsSync(pluginRoot)) continue;
     const plugins: DshPluginMount[] = [];
-    const toolsDir = path.join(root, 'dsh-plugins', 'dataforge-tools');
-    if (fs.existsSync(path.join(toolsDir, 'index.mjs'))) {
-      plugins.push({ id: 'dataforge-tools', sourceDir: toolsDir });
+    const missing: string[] = [];
+    for (const id of DATAFORGE_DSH_PLUGIN_IDS) {
+      const sourceDir = path.join(pluginRoot, id);
+      if (fs.existsSync(path.join(sourceDir, 'index.mjs'))) plugins.push({ id, sourceDir });
+      else missing.push(id);
     }
-    const docsDir = path.join(root, 'dsh-plugins', 'dataforge-docs');
-    if (fs.existsSync(path.join(docsDir, 'index.mjs'))) {
-      plugins.push({ id: 'dataforge-docs', sourceDir: docsDir });
+    if (plugins.length === 0) continue;
+    if (missing.length > 0) {
+      throw new Error(`E_DSH_PLUGINS_INCOMPLETE: ${pluginRoot} 缺少 ${missing.join(', ')}；请先运行 npm run build:dsh-plugins`);
     }
-    if (plugins.length > 0) return plugins;
+    return plugins;
   }
-  return [];
+  throw new Error('E_DSH_PLUGINS_UNAVAILABLE: 未找到 resources/dsh-plugins；请先运行 npm run build:dsh-plugins');
 }
 
 export function createDshSpec(

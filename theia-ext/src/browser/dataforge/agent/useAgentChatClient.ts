@@ -18,7 +18,7 @@ import { getApiHost, getAuthToken } from '../api';
 
 import { resolveAgentIdentity } from './identity';
 import { taskProfileFor } from './taskRouting';
-import { normalizeTaskType, resolveAgentKitTask } from './task-routing';
+import { isMetaChat, normalizeTaskType, resolveSupportedAgent } from './task-routing';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';
 import type { LogEntry, MessageEntry, ModalRequest, Part, Session } from '../types/agent-backend';
 
@@ -45,11 +45,16 @@ function upsertViewPart(parts: Part[], next: Part): Part[] {
 }
 
 function loadTaskType(moduleId: string, fallback: string): string {
+  const storageKey = `${TASK_TYPE_STORAGE_PREFIX}${moduleId}`;
   try {
-    const stored = localStorage.getItem(`${TASK_TYPE_STORAGE_PREFIX}${moduleId}`);
-    return normalizeTaskType(stored, fallback);
+    const stored = localStorage.getItem(storageKey);
+    const normalized = normalizeTaskType(stored, fallback);
+    if (stored !== normalized) {
+      localStorage.setItem(storageKey, normalized);
+    }
+    return normalized;
   } catch {
-    return fallback;
+    return normalizeTaskType(null, fallback);
   }
 }
 
@@ -67,16 +72,18 @@ export interface UseAgentChatClientOptions {
   projectId: string;
   /** 固定工作目录（项目根）。为 null 时仍能对话，但会话不归属任何目录。 */
   directory: string | null | undefined;
-  /** 默认任务类型（AGENTKIT_TASK_IDS.*） */
+  /** 默认任务类型（AGENTKIT_TASK_IDS.*）；旧持久化 ID 会安全归一化。 */
   defaultTaskType: string;
-  /** 目标引擎；五个业务任务通过 opencode 的 agent 预设执行。 */
+  /** 目标引擎；docs/code 使用受支持的 DSH 专用模式。 */
   engine?: 'dsh';
-  /** 新建 opencode 会话时使用的 agent 预设；未指定时按当前任务类型落到 AgentKit primary agent。 */
+  /** 调用方显式指定的 agent；仅 docs/code 受支持，其他值不会发送。 */
   agent?: string;
+  /** 诊断等固定入口可使用引擎无关提示模板，但仍运行在 DSH code 模式。 */
+  fixedTaskProfile?: TaskProfileId;
 }
 
 export function useAgentChatClient(options: UseAgentChatClientOptions): AgentChatBackend {
-  const { config, moduleId, projectId, directory, defaultTaskType, engine = 'dsh', agent } = options;
+  const { config, moduleId, projectId, directory, defaultTaskType, engine = 'dsh', agent, fixedTaskProfile } = options;
   const gatewayUrl = config.agentGatewayUrl || 'http://127.0.0.1:4098';
 
   const client = useMemo(() => new AgentClient({ baseUrl: gatewayUrl }), [gatewayUrl]);
@@ -103,7 +110,12 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
       return { providerID: model.providerID, modelID: model.modelID };
     });
   }, []);
-  const [taskType, setTaskTypeState] = useState<string>(() => loadTaskType(moduleId, defaultTaskType));
+  const [taskType, setTaskTypeState] = useState<string>(() =>
+    // 固定入口（如诊断）不能被 localStorage 里的旧任务类型带偏。
+    fixedTaskProfile
+      ? normalizeTaskType(defaultTaskType, defaultTaskType)
+      : loadTaskType(moduleId, defaultTaskType)
+  );
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [contextUsage, setContextUsage] = useState<ContextUsage>({
     input: 0,
@@ -334,8 +346,11 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
     return () => client.disconnect();
   }, [addLog, client, inDirectory, notifyPart]);
 
-  /** 按任务类型 + 输入性质解析本轮任务简报 */
-  const resolveProfile = useCallback((text: string): TaskProfileId => taskProfileFor(taskTypeRef.current, text), []);
+  /** 固定入口保留提示模板；普通入口按任务类型 + 输入性质解析。 */
+  const resolveProfile = useCallback(
+    (text: string): TaskProfileId => fixedTaskProfile ?? taskProfileFor(taskTypeRef.current, text),
+    [fixedTaskProfile]
+  );
 
   const sendMessage = useCallback(
     async (line: string): Promise<void> => {
@@ -346,12 +361,10 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
       setError(null);
       try {
         const profile = resolveProfile(text);
-        const taskDef = resolveAgentKitTask(taskTypeRef.current);
-        // 元问题也携带所选 agent：DSH 只注入身份说明，不启动工作流。
-        // 这样切换任务类型后，“who are you”也能体现不同 agent 的职责。
-        const kitAgent = agent ?? taskDef?.agent;
-        const chatMode = profile === 'generic';
-        // 所有 coded agent 统一跑 DSH。
+        // 只允许 docs/code 显式发送受支持的 agent；元问题/诊断不带业务身份。
+        const kitAgent = resolveSupportedAgent(taskTypeRef.current, agent);
+        const chatMode = !fixedTaskProfile && (profile === 'generic' || isMetaChat(text));
+        // 所有模式统一跑 DSH；diag/analysis 等提示模板由 code 模式的轮次提示承载。
         const targetEngine: 'dsh' = 'dsh';
         let sessionId = currentSessionRef.current;
         if (sessionId && currentEngineRef.current !== targetEngine) {
@@ -430,7 +443,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
         setBusy(false);
       }
     },
-    [activeModel, agent, addLog, busy, client, engine, projectId, refreshSessions, resolveProfile, selectSession, taskTypeRef]
+    [activeModel, agent, addLog, busy, client, engine, fixedTaskProfile, projectId, refreshSessions, resolveProfile, selectSession, taskTypeRef]
   );
 
   const newSession = useCallback(async (): Promise<void> => {
@@ -474,10 +487,11 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
 
   const setTaskType = useCallback(
     (next: string) => {
-      setTaskTypeState(next);
-      saveTaskType(moduleId, next);
+      const normalized = normalizeTaskType(next, defaultTaskType);
+      setTaskTypeState(normalized);
+      saveTaskType(moduleId, normalized);
     },
-    [moduleId]
+    [defaultTaskType, moduleId]
   );
 
   useEffect(() => {

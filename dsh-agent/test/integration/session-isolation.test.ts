@@ -1,0 +1,343 @@
+import fs from "node:fs"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
+import os from "node:os"
+import path from "node:path"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { createHost } from "../support/host"
+import { apply as applyVds } from "../../src/plugins/df-vds"
+import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
+import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
+import { apply as applyDocs } from "../../src/plugins/df-docs-mode"
+import { apply as applyCode } from "../../src/plugins/df-code-mode"
+import { sessionContextFileName, type DshSessionContext } from "../../../theia-ext/src/common/agent/dsh-session-context"
+
+let root: string
+let contextDir: string
+let previousBridgeUrl: string | undefined
+let previousContextDir: string | undefined
+let previousBridgeToken: string | undefined
+let bridgeServer: http.Server
+let ontologyServer: http.Server
+let bridgeUrl = "http://127.0.0.1:1"
+let ontologyUrl = ""
+const ontologyAuth: string[] = []
+
+function agent(id: string, cwd: string) {
+  return { id, session: { id, header: { id, cwd } } }
+}
+
+function bind(id: string, mode: "docs" | "code", workspace: string, turnId = "turn-1", taskProfile?: string) {
+  const value: DshSessionContext = {
+    schemaVersion: 3,
+    acpSessionId: id,
+    dataforgeSessionId: `df-${id}`,
+    turnId,
+    mode,
+    workspace,
+    taskProfile: taskProfile ?? (mode === "docs" ? "req-doc" : "dw-dev"),
+    bridgeUrl,
+  }
+  fs.writeFileSync(path.join(contextDir, sessionContextFileName(id)), JSON.stringify(value), { mode: 0o600 })
+}
+
+beforeAll(async () => {
+  previousBridgeUrl = process.env.DATAFORGE_DSH_BRIDGE_URL
+  previousContextDir = process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR
+  previousBridgeToken = process.env.DATAFORGE_DSH_BRIDGE_TOKEN
+  process.env.DATAFORGE_DSH_BRIDGE_TOKEN = "capability-token"
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "df-session-isolation-"))
+  contextDir = path.join(root, "contexts")
+  fs.mkdirSync(contextDir, { recursive: true })
+  process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR = contextDir
+  bridgeServer = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1")
+    if (req.headers.authorization !== "Bearer capability-token") {
+      res.writeHead(401).end(); return
+    }
+    const dfSession = url.searchParams.get("dataforgeSessionId") ?? ""
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({ apiHost: ontologyUrl, authToken: `token-for-${dfSession}` }))
+  })
+  await new Promise<void>(resolve => bridgeServer.listen(0, "127.0.0.1", () => {
+    bridgeUrl = `http://127.0.0.1:${(bridgeServer.address() as AddressInfo).port}`
+    resolve()
+  }))
+  process.env.DATAFORGE_DSH_BRIDGE_URL = bridgeUrl
+
+  ontologyServer = http.createServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1")
+    if (url.pathname === "/api/ontology/v2/releases/assets") ontologyAuth.push(String(req.headers.authorization ?? ""))
+    res.writeHead(200, { "content-type": "application/json" })
+    if (url.pathname.includes("schema/latest")) {
+      res.end(JSON.stringify({ code: 0, data: { releaseVersion: "test", vocabulary: { entityClasses: [], relations: [], vocabularies: {} }, constraints: [] } }))
+      return
+    }
+    res.end(JSON.stringify({ code: 0, data: { total: 0, assets: [] } }))
+  })
+  await new Promise<void>(resolve => ontologyServer.listen(0, "127.0.0.1", () => {
+    ontologyUrl = `http://127.0.0.1:${(ontologyServer.address() as AddressInfo).port}`
+    resolve()
+  }))
+})
+
+afterAll(() => {
+  if (previousBridgeUrl === undefined) delete process.env.DATAFORGE_DSH_BRIDGE_URL
+  else process.env.DATAFORGE_DSH_BRIDGE_URL = previousBridgeUrl
+  if (previousContextDir === undefined) delete process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR
+  else process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR = previousContextDir
+  if (previousBridgeToken === undefined) delete process.env.DATAFORGE_DSH_BRIDGE_TOKEN
+  else process.env.DATAFORGE_DSH_BRIDGE_TOKEN = previousBridgeToken
+  bridgeServer?.close()
+  ontologyServer?.close()
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+describe("ACP 会话级工作区", () => {
+  it("双会话分别初始化独立 .vds，模式白名单不依赖 agent.name", async () => {
+    const docsRoot = path.join(root, "project-docs")
+    const codeRoot = path.join(root, "project-code")
+    fs.mkdirSync(docsRoot, { recursive: true })
+    fs.mkdirSync(codeRoot, { recursive: true })
+    bind("docs-a", "docs", docsRoot)
+    bind("code-b", "code", codeRoot)
+
+    const host = createHost()
+    const config = { apiHost: "http://127.0.0.1:9" }
+    applyVds(host, config)
+    applyGateway(host, config)
+    applyCompiler(host, config)
+    applyDocs(host, config)
+    applyCode(host, config)
+
+    const docsAgent = agent("docs-a", docsRoot)
+    const codeAgent = agent("code-b", codeRoot)
+    const docsVisible = await host.registrationOptions.get("vds.readOutline")?.when?.({ agent: docsAgent, signal: new AbortController().signal })
+    const codeCannotReadDocs = await host.registrationOptions.get("vds.readOutline")?.when?.({ agent: codeAgent, signal: new AbortController().signal })
+    const codeVisible = await host.registrationOptions.get("vds.codeOutline")?.when?.({ agent: codeAgent, signal: new AbortController().signal })
+    const docsCannotWriteCode = await host.registrationOptions.get("vds.patchCode")?.when?.({ agent: docsAgent, signal: new AbortController().signal })
+    expect(docsVisible).toBe(true)
+    expect(codeCannotReadDocs).toBe(false)
+    expect(codeVisible).toBe(true)
+    expect(docsCannotWriteCode).toBe(false)
+
+    const scaffolded = await host.call("docs.scaffold", { kind: "design", domain: "ORDER" }, docsAgent)
+    expect(scaffolded).toMatchObject({ ok: true })
+    const artifact = (scaffolded as { data: { artifact: string } }).data.artifact
+    expect(fs.existsSync(path.join(docsRoot, artifact))).toBe(true)
+    expect(fs.existsSync(path.join(codeRoot, artifact))).toBe(false)
+    expect(fs.existsSync(path.join(docsRoot, ".vds"))).toBe(true)
+    expect(fs.existsSync(path.join(codeRoot, ".vds"))).toBe(false)
+
+    const outline = await host.call("vds.readOutline", { artifact }, docsAgent)
+    expect(outline).toMatchObject({ ok: true })
+    const crossRead = await host.call("vds.readOutline", { artifact }, codeAgent)
+    // 工具在真实 dsh 中不可见；即使绕过 when 直接调用，也只能在 codeRoot 中查找。
+    expect(crossRead).toMatchObject({ ok: false })
+
+    const missing = await host.call("vds.readOutline", { artifact }, agent("unbound-c", path.join(root, "missing")))
+    expect(missing).toMatchObject({ ok: false, error: { code: "E_ARGS" } })
+  })
+
+  it("拒绝越界路径和 ACP cwd 不一致", async () => {
+    const workspace = path.join(root, "safe")
+    const outside = path.join(root, "outside")
+    fs.mkdirSync(workspace, { recursive: true })
+    fs.mkdirSync(outside, { recursive: true })
+    bind("safe-docs", "docs", workspace)
+    const host = createHost()
+    applyVds(host, {})
+    const docsAgent = agent("safe-docs", workspace)
+    const traversal = await host.call("vds.readOutline", { artifact: "../outside/a.md" }, docsAgent)
+    expect(traversal).toMatchObject({ ok: false, error: { code: "E_ARGS" } })
+    const wrongCwd = await host.call("vds.readOutline", { artifact: "docs/a.md" }, agent("safe-docs", outside))
+    expect(wrongCwd).toMatchObject({ ok: false })
+  })
+
+  it("绕过 when 直接执行仍按会话模式拒绝，并阻止固定 .tmp 符号链接逃逸", async () => {
+    const workspace = path.join(root, "execute-safe")
+    const outside = path.join(root, "execute-outside")
+    fs.mkdirSync(workspace, { recursive: true })
+    fs.mkdirSync(outside, { recursive: true })
+    bind("execute-docs", "docs", workspace)
+    bind("execute-code", "code", workspace)
+    bind("execute-diag", "code", workspace, "turn-diag", "diag")
+    const host = createHost()
+    const guards: Array<(exec: unknown) => unknown> = []
+    ;(host as unknown as { tools: { guard: (guard: (exec: unknown) => unknown) => void } }).tools.guard = guard => { guards.push(guard) }
+    const config = { apiHost: "http://127.0.0.1:9" }
+    applyVds(host, config)
+    applyGateway(host, config)
+    applyCompiler(host, config)
+    applyDocs(host, config)
+    applyCode(host, config)
+    const docsAgent = agent("execute-docs", workspace)
+    const codeAgent = agent("execute-code", workspace)
+    const diagAgent = agent("execute-diag", workspace)
+
+    // 即使调用方绕过工具可见性直接 dispatch，执行层也必须复查模式。
+    const docsCannotCode = await host.call("vds.newCodeFile", { file: "sql/hive/dwd/x.sql", content: "select 1" }, docsAgent)
+    expect(docsCannotCode).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    const codeCannotDocs = await host.call("docs.requirementModel", { operation: "validate", docPath: "requirement-docs/X/X_开发需求.md" }, codeAgent)
+    expect(codeCannotDocs).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+
+    // 旧实现的可预测临时文件 x.sql.tmp 不能成为写出工作区的通道。
+    const target = path.join(workspace, "sql/hive/dwd/escape.sql")
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    const outsideTemp = path.join(outside, "escaped.sql")
+    fs.writeFileSync(outsideTemp, "outside", { mode: 0o600 })
+    fs.symlinkSync(outsideTemp, `${target}.tmp`)
+    const created = await host.call("vds.newCodeFile", { file: "sql/hive/dwd/escape.sql", content: "select 1" }, codeAgent)
+    expect(created).toMatchObject({ ok: true })
+    expect(fs.readFileSync(target, "utf8")).toBe("select 1")
+    expect(fs.readFileSync(outsideTemp, "utf8")).toBe("outside")
+    expect(fs.lstatSync(`${target}.tmp`).isSymbolicLink()).toBe(true)
+    fs.unlinkSync(`${target}.tmp`)
+
+    expect(guards).toHaveLength(1)
+    const nativeWrite = guards[0]!({ name: "write", agent: codeAgent, arguments: { file_path: "/tmp/outside" } }) as string
+    expect(nativeWrite).toContain("E_TOOL_FORBIDDEN")
+    const nativeBash = guards[0]!({ name: "bash", agent: docsAgent, arguments: { command: "cat /etc/passwd" } }) as string
+    expect(nativeBash).toContain("E_TOOL_FORBIDDEN")
+    const codeReadsMarkdown = guards[0]!({ name: "read", agent: codeAgent, arguments: { file_path: "requirement-docs/X_开发需求.md" } }) as string
+    expect(codeReadsMarkdown).toContain("E_TOOL_FORBIDDEN")
+    const codeReadsSql = guards[0]!({ name: "read", agent: codeAgent, arguments: { file_path: "sql/hive/x.sql" } }) as string
+    expect(codeReadsSql).toContain("E_TOOL_FORBIDDEN")
+
+    // 文档、编码与诊断轮次的唯一文件接口都是受管工具：原生读写/执行一律拒绝。
+    for (const nativeAgent of [docsAgent, codeAgent, diagAgent]) {
+      for (const name of ["write", "read", "bash", "apply_patch", "working_directory"]) {
+        const blocked = guards[0]!({ name, agent: nativeAgent, arguments: { file_path: "notes/local.md" } }) as string
+        expect(blocked).toContain("E_TOOL_FORBIDDEN")
+      }
+    }
+  })
+
+  it("拒绝旧 general 模式会话绑定，不提供降级通道", async () => {
+    const workspace = path.join(root, "general-rejected")
+    fs.mkdirSync(workspace, { recursive: true })
+    const legacy = {
+      schemaVersion: 3,
+      acpSessionId: "legacy-general",
+      dataforgeSessionId: "df-legacy-general",
+      turnId: "legacy-turn",
+      mode: "general",
+      workspace,
+      taskProfile: "diag",
+      bridgeUrl,
+    }
+    fs.writeFileSync(path.join(contextDir, sessionContextFileName("legacy-general")), JSON.stringify(legacy), { mode: 0o600 })
+    const host = createHost()
+    applyVds(host, { apiHost: "http://127.0.0.1:9" })
+    const result = await host.call("vds.readOutline", { artifact: "docs/a.md" }, agent("legacy-general", workspace))
+    expect(result).toMatchObject({ ok: false, error: { code: "E_ARGS" } })
+    expect((result as { error: { message: string } }).error.message).toContain("E_SESSION_CONTEXT_INVALID")
+  })
+
+  it("内部 .vds 符号链接和悬空 scaffold 链接均不能写出工作区", async () => {
+    const workspace = path.join(root, "jail-safe")
+    const outside = path.join(root, "jail-outside")
+    fs.mkdirSync(workspace, { recursive: true })
+    fs.mkdirSync(outside, { recursive: true })
+    bind("jail-code", "code", workspace)
+    bind("jail-docs", "docs", workspace)
+    const host = createHost()
+    const config = { apiHost: "http://127.0.0.1:9" }
+    applyVds(host, config)
+    applyGateway(host, config)
+    applyCompiler(host, config)
+    applyDocs(host, config)
+    applyCode(host, config)
+
+    const vdsLink = path.join(workspace, ".vds")
+    fs.symlinkSync(outside, vdsLink, "dir")
+    const codeAgent = agent("jail-code", workspace)
+    const internalEscape = await host.call("vds.newCodeFile", { file: "sql/hive/dwd/x.sql", content: "select 1" }, codeAgent)
+    expect(internalEscape).toMatchObject({ ok: false, error: { code: "E_PATH_ESCAPE" } })
+    expect(fs.readdirSync(outside)).toHaveLength(0)
+    fs.unlinkSync(vdsLink)
+
+    const docsAgent = agent("jail-docs", workspace)
+    const docRelative = "requirement-docs/LINK/LINK_开发需求.md"
+    const docAbsolute = path.join(workspace, docRelative)
+    fs.mkdirSync(path.dirname(docAbsolute), { recursive: true })
+    const outsideDoc = path.join(outside, "escaped-requirement.md")
+    fs.writeFileSync(outsideDoc, "outside")
+    fs.unlinkSync(outsideDoc)
+    fs.symlinkSync(outsideDoc, docAbsolute)
+    const dangling = await host.call("docs.scaffold", { kind: "requirement", domain: "LINK" }, docsAgent)
+    expect(dangling).toMatchObject({ ok: false, error: { code: "E_PATH_ESCAPE" } })
+    expect(fs.existsSync(outsideDoc)).toBe(false)
+    expect(fs.lstatSync(docAbsolute).isSymbolicLink()).toBe(true)
+  })
+
+  it("发布 pin 按 DataForge 会话而不是 ACP id 恢复", async () => {
+    const workspace = path.join(root, "pin-stable")
+    fs.mkdirSync(workspace, { recursive: true })
+    const context: DshSessionContext = {
+      schemaVersion: 3, acpSessionId: "acp-old", dataforgeSessionId: "df-stable-session", turnId: "t1",
+      mode: "code", workspace, taskProfile: "dw-dev", bridgeUrl,
+    }
+    fs.writeFileSync(path.join(contextDir, sessionContextFileName("acp-old")), JSON.stringify(context))
+    const { runtimeFor } = await import("../../src/sdk/runtime")
+    const { runWithAgent } = await import("../../src/sdk/execution")
+    await runWithAgent(agent("acp-old", workspace), async () => {
+      runtimeFor({}).publishVersion = 12
+    })
+    context.acpSessionId = "acp-new"
+    context.turnId = "t2"
+    fs.writeFileSync(path.join(contextDir, sessionContextFileName("acp-new")), JSON.stringify(context))
+    await runWithAgent(agent("acp-new", workspace), async () => {
+      expect(runtimeFor({}).publishVersion).toBe(12)
+    })
+    const pinFiles = fs.readdirSync(path.join(workspace, ".vds/sessions"))
+    expect(pinFiles.some(name => name.includes("df-stable-session"))).toBe(true)
+  })
+
+  it("诊断轮次直接 dispatch 共享写工具也被拒绝", async () => {
+    const workspace = path.join(root, "diag-deny")
+    fs.mkdirSync(workspace, { recursive: true })
+    bind("diag-write", "code", workspace, "turn-diag", "diag")
+    const host = createHost()
+    const config = { apiHost: "http://127.0.0.1:9" }
+    applyVds(host, config)
+    applyGateway(host, config)
+    applyCompiler(host, config)
+    applyCode(host, config)
+    const { apply: applyOrchestrator } = await import("../../src/plugins/df-orchestrator")
+    const { apply: applyWatcher } = await import("../../src/plugins/df-diff-watcher")
+    applyOrchestrator(host, config)
+    applyWatcher(host, config)
+    const diag = agent("diag-write", workspace)
+    const queued = await host.call("orchestrator.enqueueCodeTasks", { publishVersion: 12 }, diag)
+    expect(queued).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    const refreshed = await host.call("watcher.refresh", {}, diag)
+    expect(refreshed).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+  })
+
+  it("不同会话的本体请求使用各自后端 token", async () => {
+    const workspaceA = path.join(root, "backend-a")
+    const workspaceB = path.join(root, "backend-b")
+    fs.mkdirSync(workspaceA, { recursive: true })
+    fs.mkdirSync(workspaceB, { recursive: true })
+    bind("backend-docs", "docs", workspaceA, "turn-a")
+    bind("backend-code", "code", workspaceB, "turn-b")
+    const host = createHost()
+    const config = { apiHost: ontologyUrl }
+    applyVds(host, config)
+    applyGateway(host, config)
+    ontologyAuth.length = 0
+
+    const docsResult = await host.call("ontology.publishedList", { entityType: "Metric" }, agent("backend-docs", workspaceA))
+    const codeResult = await host.call("ontology.publishedList", { entityType: "Metric" }, agent("backend-code", workspaceB))
+    expect(docsResult).toMatchObject({ ok: true })
+    expect(codeResult).toMatchObject({ ok: true })
+    expect(ontologyAuth).toContain("Bearer token-for-df-backend-docs")
+    expect(ontologyAuth).toContain("Bearer token-for-df-backend-code")
+    for (const id of ["backend-docs", "backend-code"]) {
+      const raw = fs.readFileSync(path.join(contextDir, sessionContextFileName(id)), "utf8")
+      expect(raw).not.toContain("token-for-df-")
+      expect(raw).not.toContain("capability-token")
+    }
+  })
+})

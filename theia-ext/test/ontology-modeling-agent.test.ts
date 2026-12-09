@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { extractModelResult } from '../src/browser/dataforge/services/ontologyModelingAgent.js';
+import { extractModelResult, runOntologyModeling } from '../src/browser/dataforge/services/ontologyModelingAgent.js';
 
 const model = { specVersion: 'model-spec/v1', entities: [], relations: [] };
 
@@ -42,4 +42,15 @@ test('extractModelResult：忽略用户消息、中间非模型对象与无效 J
     null
   );
   assert.equal(extractModelResult([{ role: 'assistant', parts: [{ type: 'text', text: 'not json' }] }]), null);
+});
+
+test('runOntologyModeling：专用自动建模不可用时在创建会话前明确拒绝', async () => {
+  await assert.rejects(
+    runOntologyModeling({
+      modelKey: 'model-test',
+      ddlDigest: 'digest-test',
+      stage: 'entities'
+    }),
+    /专用自动建模尚未接入，可使用从表生成初稿或手工编辑。/
+  );
 });

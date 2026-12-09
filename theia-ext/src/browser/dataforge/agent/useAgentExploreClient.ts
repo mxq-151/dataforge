@@ -14,16 +14,15 @@ import type { AgentUiConfig } from '../types/agent-backend';
 import type { ContextUsage, AgentChatBackend, TaskRecord } from './view-model';
 import type { DataExploreSessionService, DeSessionDir } from './data-explore-session';
 import { AgentClient, toEngineConfig } from './client';
-import { resolveAgentKitTask } from './task-routing';
+import { AGENTKIT_TASK_IDS } from './task-routing';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';
 import type { MessageEntry, ModalRequest, Part } from '../types/agent-backend';
 import { joinPath } from '../utils/pathUtils';
 
-const TASK_TYPE = 'AGENTKIT_ANALYSIS';
+const TASK_TYPE = AGENTKIT_TASK_IDS.CODE;
 const TASK_PROFILE = 'analysis';
-// 2026-12 起默认引擎为 dsh；数据探索使用通用 analysis 会话。
+// 数据探索固定跑 code 模式的 analysis profile：不发送编码 agent，也不提供编码写面工具。
 const ENGINE = 'dsh' as const;
-const ANALYSIS_AGENT = resolveAgentKitTask(TASK_TYPE)?.agent;
 const DIR_MAP_KEY = 'dataforge_agentexplore_sessiondirs';
 
 function loadDirMap(): Record<string, string> {
@@ -328,8 +327,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
             title: text.slice(0, 80),
             directory,
             taskProfile: TASK_PROFILE,
-            engine: ENGINE,
-            agent: ANALYSIS_AGENT
+            engine: ENGINE
           });
           sessionId = created.id;
           dirMapRef.current[sessionId] = directory;
@@ -363,7 +361,6 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
         const result = await client.prompt(sessionId, {
           text,
           taskProfile: TASK_PROFILE,
-          ...(ANALYSIS_AGENT ? { agent: ANALYSIS_AGENT } : {}),
           ...(activeModel ? { model: { provider: activeModel.providerID, id: activeModel.modelID } } : {})
         });
         if (result.status === 'error') {

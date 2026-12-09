@@ -5,22 +5,37 @@
  * 产品契约，与具体引擎无关。
  */
 
-export const AGENTKIT_TASK_IDS = {
-  DOCS: 'AGENT_DOCS',
-  CODE: 'AGENT_CODE',
-  ONTO: 'AGENT_ONTO',
-  TASK: 'AGENT_TASK',
-  DATA: 'AGENT_DATA',
-} as const;
+interface AgentKitTaskIdMap {
+  readonly DOCS: 'AGENT_DOCS';
+  readonly CODE: 'AGENT_CODE';
+  /** @deprecated 旧专用任务已下线；兼容引用指向 DOCS。 */
+  readonly ONTO: 'AGENT_DOCS';
+  /** @deprecated 旧专用任务已下线；兼容引用指向 DOCS。 */
+  readonly TASK: 'AGENT_DOCS';
+  /** @deprecated 旧专用任务已下线；兼容引用指向 DOCS。 */
+  readonly DATA: 'AGENT_DOCS';
+}
 
-export type AgentKitTaskId = (typeof AGENTKIT_TASK_IDS)[keyof typeof AGENTKIT_TASK_IDS];
+export const AGENTKIT_TASK_IDS = Object.defineProperties(
+  {
+    DOCS: 'AGENT_DOCS',
+    CODE: 'AGENT_CODE',
+  },
+  {
+    ONTO: { value: 'AGENT_DOCS' },
+    TASK: { value: 'AGENT_DOCS' },
+    DATA: { value: 'AGENT_DOCS' },
+  },
+) as AgentKitTaskIdMap;
+
+export type AgentKitTaskId = 'AGENT_DOCS' | 'AGENT_CODE';
 
 export interface AgentKitTaskDef {
   id: AgentKitTaskId;
   /** 下拉框展示名 */
   label: string;
-  /** 对应 DSH coded agent ID */
-  agent: 'docs-agent' | 'code-agent' | 'onto-agent' | 'task-agent' | 'data-agent';
+  /** 用户必须选中一种业务模式；两种模式都显式发送 agent。 */
+  agent: 'docs-agent' | 'code-agent';
   /** 输入框占位提示 */
   inputHint: string;
   /**
@@ -36,7 +51,7 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     id: AGENTKIT_TASK_IDS.DOCS,
     label: '开发需求/设计文档',
     agent: 'docs-agent',
-    inputHint: '输入业务名称或需求描述；docs-agent 会探索数据并生成 9 章开发需求文档',
+    inputHint: '输入业务名称或需求描述；docs 模式会探索数据并生成 9 章开发需求文档',
     inputKind: 'businessName',
     artifactSuffix: '_开发需求.md',
   },
@@ -47,44 +62,58 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     inputHint: '输入已生成的开发需求文档路径，例如 requirement-docs/销售渠道/销售渠道_开发需求.md',
     inputKind: 'businessName',
   },
-  [AGENTKIT_TASK_IDS.ONTO]: {
-    id: AGENTKIT_TASK_IDS.ONTO,
-    label: '本体建模',
-    agent: 'onto-agent',
-    inputHint: '输入建模指令；完整三阶段建模请在「本体建模」工作台中选择 DDL 上下文后执行',
-    inputKind: 'freeform',
-  },
-  [AGENTKIT_TASK_IDS.TASK]: {
-    id: AGENTKIT_TASK_IDS.TASK,
-    label: '任务诊断',
-    agent: 'task-agent',
-    inputHint: '输入任务实例 ID / applicationId / jobId，或一段现象描述（例如：订单同步任务今天比平时慢 3 倍）',
-    inputKind: 'freeform',
-  },
-  [AGENTKIT_TASK_IDS.DATA]: {
-    id: AGENTKIT_TASK_IDS.DATA,
-    label: '问数',
-    agent: 'data-agent',
-    inputHint: '输入数据/指标问题，例如：最近 30 天各区域销售额',
-    inputKind: 'freeform',
-  },
 };
 
-/** 判断任务类型是否为内置智能体任务；旧任务类型返回 undefined。 */
+/** 已下线专用任务的持久化 ID；只用于兼容解析，统一落到 docs。 */
+const LEGACY_TASK_TYPE_ALIASES: Record<string, AgentKitTaskId> = {
+  AGENT_ONTO: AGENTKIT_TASK_IDS.DOCS,
+  AGENT_TASK: AGENTKIT_TASK_IDS.DOCS,
+  AGENT_DATA: AGENTKIT_TASK_IDS.DOCS,
+  AGENTKIT_ONTO: AGENTKIT_TASK_IDS.DOCS,
+  AGENTKIT_TASK: AGENTKIT_TASK_IDS.DOCS,
+  AGENTKIT_DATA: AGENTKIT_TASK_IDS.DOCS,
+  AGENTKIT_ANALYSIS: AGENTKIT_TASK_IDS.DOCS,
+  'onto-agent': AGENTKIT_TASK_IDS.DOCS,
+  'task-agent': AGENTKIT_TASK_IDS.DOCS,
+  'data-agent': AGENTKIT_TASK_IDS.DOCS,
+};
+
+function canonicalTaskId(value: string | null | undefined): AgentKitTaskId | undefined {
+  const normalized = value?.trim();
+  if (!normalized) return undefined;
+  if (Object.prototype.hasOwnProperty.call(AGENTKIT_TASKS, normalized)) {
+    return normalized as AgentKitTaskId;
+  }
+  if (Object.prototype.hasOwnProperty.call(LEGACY_TASK_TYPE_ALIASES, normalized)) {
+    return LEGACY_TASK_TYPE_ALIASES[normalized];
+  }
+  return undefined;
+}
+
+/** 判断任务类型是否受支持；旧专用 ID 归一化为 docs 定义。 */
 export function resolveAgentKitTask(taskType: string | null | undefined): AgentKitTaskDef | undefined {
-  if (!taskType) return undefined;
-  return AGENTKIT_TASKS[taskType as AgentKitTaskId];
+  const canonical = canonicalTaskId(taskType);
+  return canonical ? AGENTKIT_TASKS[canonical] : undefined;
+}
+
+/** 只向 DSH 发送受支持的 docs/code agent；旧专用 agent 名称返回 undefined。 */
+export function resolveSupportedAgent(
+  taskType: string | null | undefined,
+  explicitAgent?: string,
+): 'docs-agent' | 'code-agent' | undefined {
+  const task = resolveAgentKitTask(taskType);
+  const candidate = explicitAgent ?? task?.agent;
+  return candidate === 'docs-agent' || candidate === 'code-agent' ? candidate : undefined;
 }
 
 /**
  * 归一化持久化的任务类型。
  *
- * 旧版本可能把已下线的任务 ID（如 AGENTKIT_REQ_DOC 或 opencode 时代的值）写进
- * localStorage。直接使用会让 resolveAgentKitTask 返回 undefined，后续所有输入
- * 都落到 generic 简报，用户看到的就是“切换任务类型不起作用”。非法值回退默认任务。
+ * ONTO/TASK/DATA/ANALYSIS 等旧 ID 统一落到 docs，历史会话和消息本身不删除。
+ * 其他无法识别的值回退到调用方默认任务；默认值也非法时使用 docs。
  */
 export function normalizeTaskType(value: string | null | undefined, fallback: string): string {
-  return value && resolveAgentKitTask(value) ? value : fallback;
+  return canonicalTaskId(value) ?? canonicalTaskId(fallback) ?? AGENTKIT_TASK_IDS.DOCS;
 }
 
 export type AgentKitPreflightResult = { ok: true; args: string } | { ok: false; message: string };

@@ -4,7 +4,7 @@
  * 只做三件事，便于单测覆盖：
  * 1. 从 appIds 字段 / 日志正文里解析 Spark applicationId；
  * 2. 判定日志区域是否应该弹出诊断菜单（加载中、空日志、缺少任务实例标识都不给入口）；
- * 3. 按「性能分析 / 错误分析」两个方向构造传给任务智能诊断 agent 的提示词。
+ * 3. 按「性能分析 / 错误分析」两个方向构造传给通用 DSH 对话的日志分析提示词。
  *
  * 不依赖 React，也不发起任何请求。
  */
@@ -64,7 +64,7 @@ export interface LogMenuState {
   show: boolean;
   /** 允许弹出但分析项不可用时的原因（菜单项置灰展示） */
   disabledReason?: string;
-  /** 允许弹出时的提示（例如没有 applicationId，将走 DS 任务实例日志） */
+  /** 允许弹出时的提示（例如未识别到 applicationId） */
   note?: string;
   applicationId?: string;
   applicationIdSource?: ApplicationIdSource;
@@ -74,8 +74,7 @@ export interface LogMenuState {
  * 判定日志区域的右键菜单状态。
  *
  * - 缺少任务实例标识 / 日志加载中 / 空日志：整块不弹菜单（不拦截浏览器默认菜单）；
- * - 有日志但没有 applicationId：菜单仍可用，走 DS 任务实例日志（taskInstanceId 是
- *   DS log.task 的后端 ref.jobId），并给出提示。
+ * - 有日志但没有 applicationId：菜单仍可用，仅基于当前已提供的日志做通用分析。
  */
 export function resolveLogMenuState(opts: {
   taskInstanceId: number | null | undefined;
@@ -94,7 +93,7 @@ export function resolveLogMenuState(opts: {
   if (!match) {
     return {
       show: true,
-      note: '未找到 applicationId，将使用 DS 任务实例日志定位'
+      note: '未找到 applicationId；分析仅使用当前已提供的日志'
     };
   }
 
@@ -123,8 +122,8 @@ const MODE_FOCUS: Record<DiagnosisMode, string> = {
 /**
  * 构造发起诊断的提示词。
  *
- * 只带结构化上下文与当前日志范围，不内联整段日志正文：诊断 agent 通过
- * applicationId 自行取证据，避免把大段日志塞进会话上下文。
+ * 只带结构化上下文与当前日志范围，不内联整段日志正文。通用 DSH 不能据此
+ * 自行读取调度系统；界面已有日志由用户在会话中补充，或另行提供必要证据。
  */
 export function buildDiagnosisPrompt(input: DiagnosisPromptInput): string {
   const { mode, task, applicationId, applicationIdSource, logLineCount } = input;
@@ -132,7 +131,7 @@ export function buildDiagnosisPrompt(input: DiagnosisPromptInput): string {
   const sourceText = applicationIdSource === 'appIds' ? '任务实例 appIds 字段' : applicationIdSource === 'log' ? '日志正文' : null;
   const applicationText = applicationId
     ? `${applicationId}${sourceText ? `（来源：${sourceText}）` : ''}`
-    : '未提供（将使用 DS 任务实例日志作为调度侧证据）';
+    : '未提供';
 
   return [
     `${label}请求：请对下面这个调度任务实例做${label}。`,
@@ -150,9 +149,10 @@ export function buildDiagnosisPrompt(input: DiagnosisPromptInput): string {
     `- 重试次数：${task.retryTimes}`,
     `- Worker 组：${task.workerGroup || '-'}`,
     `- applicationId：${applicationText}`,
-    `- 日志范围：界面当前展示的完整日志，共 ${logLineCount} 行`,
+    `- 界面日志范围：当前展示的完整日志，共 ${logLineCount} 行（本轮未自动附带正文）`,
     '',
     `分析方向：${MODE_FOCUS[mode]}`,
-    '请按任务智能诊断流程定位根因；证据不足时明确列出缺口，不要臆测。'
+    '请基于用户提供的日志与上述上下文进行通用分析；当前未附日志正文，且不能直接调用调度系统或读取 applicationId 对应日志。',
+    '请先依据上述上下文分析；需要日志正文、指标或其他证据时，明确请用户补充。证据不足时列出缺口，不要臆测或声称已读取未提供的日志。'
   ].join('\n');
 }

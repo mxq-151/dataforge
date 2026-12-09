@@ -1,44 +1,37 @@
 /**
- * 构建 dsh 原生插件：
- * - dsh-kit/index.ts → resources/dsh-plugins/dataforge-tools
- * - dsh-kit/agents/docs-agent/index.ts → resources/dsh-plugins/dataforge-docs
- *
- * @deepseek-ai/dsh-tools 必须 external：运行时从 profile 目录解析。
+ * 构建 DataForge 的 dsh 原生插件：dsh-agent/src/plugins/df-* →
+ * resources/dsh-plugins/df-*。领域库与公共需求模型一起打入各 ESM bundle。
  */
-import { build } from 'esbuild';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const plugins = [
-  { id: 'dataforge-tools', entry: 'dsh-kit/index.ts', external: ['@deepseek-ai/dsh-tools'] },
-  // docs 插件不依赖任何 DSH npm 导入：使用原始 ToolDefinition 和消息对象。
-  { id: 'dataforge-docs', entry: 'dsh-kit/agents/docs-agent/index.ts', external: [] }
-];
+const agentRoot = path.join(root, 'dsh-agent');
+const sourcePlugins = path.join(agentRoot, 'dist', 'plugins');
+const outputRoot = path.join(root, 'resources', 'dsh-plugins');
 
-for (const plugin of plugins) {
-  const source = path.join(root, plugin.entry);
-  const outDir = path.join(root, 'resources', 'dsh-plugins', plugin.id);
-  if (!fs.existsSync(source)) {
-    console.warn(`[dsh-plugins] 跳过：未找到 ${source}`);
-    continue;
+const result = spawnSync(process.execPath, [path.join(agentRoot, 'scripts', 'build.mjs')], {
+  cwd: agentRoot,
+  stdio: 'inherit',
+  env: process.env
+});
+if (result.status !== 0) process.exit(result.status ?? 1);
+
+const ids = fs.readdirSync(path.join(agentRoot, 'src', 'plugins'))
+  .filter(id => fs.existsSync(path.join(agentRoot, 'src', 'plugins', id, 'index.ts')))
+  .sort();
+fs.rmSync(outputRoot, { recursive: true, force: true });
+fs.mkdirSync(outputRoot, { recursive: true });
+
+for (const id of ids) {
+  const source = path.join(sourcePlugins, id);
+  const target = path.join(outputRoot, id);
+  if (!fs.existsSync(path.join(source, 'index.mjs'))) {
+    throw new Error(`[dsh-plugins] 缺少构建产物：${path.join(source, 'index.mjs')}`);
   }
-
-  fs.mkdirSync(outDir, { recursive: true });
-  await build({
-    entryPoints: [source],
-    outfile: path.join(outDir, 'index.mjs'),
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    target: 'node22',
-    external: plugin.external,
-    logLevel: 'info'
-  });
-  fs.writeFileSync(
-    path.join(outDir, 'package.json'),
-    `${JSON.stringify({ name: plugin.id, version: '0.1.0', private: true, type: 'module' }, null, 2)}\n`
-  );
-  console.log(`[dsh-plugins] 已生成 ${outDir}`);
+  fs.cpSync(source, target, { recursive: true });
+  console.log(`[dsh-plugins] 已生成 ${target}`);
 }
+console.log(`[dsh-plugins] 共 ${ids.length} 个插件`);

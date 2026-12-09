@@ -2,7 +2,7 @@
  * 需求文档 → 需求记录五类条目。
  *
  * 该模块是 agent docs-submit 与 Theia 手动提交共用的唯一 Markdown 字段解析实现：
- * - 只做字符串/表格解析，不依赖 Node API、dsh-kit 或网络；
+ * - 只做字符串/表格解析，不依赖 Node API、dsh-agent 或网络；
  * - 输出 indicators / cleaningRules / qualityRules / acceptanceItems / deliveryObjects，
  *   不生成 metric / cleaning / governance 三通道信封；
  * - 稳定指标编码与 ruleCode 原样保留；rulesetCode 只在缺失时按来源表稳定派生；

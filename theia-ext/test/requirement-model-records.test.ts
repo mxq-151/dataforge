@@ -64,6 +64,37 @@ describe('requirement model records', () => {
     assert.equal(mapped.deliveryObjects[0].code, 'DO-1');
   });
 
+  it('removed 条目不会被 mapper 丢弃，workflow 在 removal-impact 处停止且不上线', async () => {
+    const removedModel = model();
+    removedModel.indicators[0].changeStatus = 'removed';
+    const mapped = mapRequirementModelRecords(removedModel);
+    assert.equal(mapped.indicators.length, 1);
+    assert.equal(mapped.indicators[0].changeStatus, 'removed');
+
+    const api = gateway();
+    api.gateway.removalImpact = async () => {
+      api.calls.push('removalImpact');
+      return {
+        removedCount: 1,
+        assets: [],
+        deletable: false,
+        confirmationRequired: true,
+        confirmationToken: 'removal-token'
+      };
+    };
+    const result = await submitRequirementRecordWorkflow({
+      filePath: 'docs/sales/sales_开发需求.md',
+      document: 'model-projection-not-needed-for-dto',
+      requirementModel: removedModel,
+      gateway: api.gateway as never
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.message, /删除影响/);
+    assert.ok(api.calls.includes('removalImpact'));
+    assert.ok(!api.calls.includes('publish'));
+    assert.ok(!api.calls.includes('submitProposals'));
+  });
+
   it('workflow 使用模型五类条目，且不调用 Markdown 预检阻断', async () => {
     const api = gateway();
     const result = await submitRequirementRecordWorkflow({
