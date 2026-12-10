@@ -50,9 +50,11 @@ test('ensureDshProfile：复制全部插件并生成存在的 file:// 入口', (
       profile: 'dataforge-test',
       provider: 'deepseek-official',
       model: 'deepseek-flash',
+      reasoningEffort: 'high',
       plugins
     });
     const patch = fs.readFileSync(patchPath, 'utf8');
+    assert.match(patch, /id: acp[\s\S]*model: deepseek-flash[\s\S]*reasoningEffort: high/);
     for (const id of DATAFORGE_DSH_PLUGIN_IDS) {
       const mounted = path.join(profileDir, 'plugins', id, 'index.mjs');
       assert.ok(fs.existsSync(mounted), `${id} 应被复制`);

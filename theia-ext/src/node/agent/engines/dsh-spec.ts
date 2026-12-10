@@ -122,16 +122,19 @@ function resolveModel(config: EngineRuntimeConfig): {
   provider: string;
   uiProvider: string;
   model: string;
+  reasoningEffort: 'off' | 'low' | 'high' | 'max';
   apiKey?: string;
   baseUrl?: string;
 } {
   const model = config.model.id?.trim() || 'deepseek-flash';
   const uiProvider = config.model.provider?.trim() || 'deepseek';
   const provider = toDshProvider(uiProvider);
+  const reasoningEffort = config.model.reasoningEffort ?? 'high';
   return {
     provider,
     uiProvider,
     model,
+    reasoningEffort,
     apiKey: config.model.apiKey,
     baseUrl: normalizeDshBaseUrl(config.model.baseUrl)
   };
@@ -161,6 +164,8 @@ export function ensureDshProfile(options: {
   profile: string;
   provider: string;
   model: string;
+  /** ACP 新建会话的默认思考强度；UI 配置缺省为 high。 */
+  reasoningEffort?: 'off' | 'low' | 'high' | 'max';
   plugins?: DshPluginMount[];
 }): { patchPath: string; profileDir: string } {
   const profileDir = path.join(options.dshHome, 'profiles', options.profile);
@@ -200,6 +205,7 @@ export function ensureDshProfile(options: {
     '  config:',
     `    provider: ${options.provider}`,
     `    model: ${options.model}`,
+    `    reasoningEffort: ${options.reasoningEffort ?? 'high'}`,
     '- id: session-title-llm',
     '  disabled: true',
     '- id: hmr',
@@ -286,6 +292,7 @@ export function buildDshPlan(
     profile,
     provider: model.provider,
     model: model.model,
+    reasoningEffort: model.reasoningEffort,
     plugins
   });
   const cwd = config.cwd?.trim() || path.join(os.homedir(), '.dataforge');
