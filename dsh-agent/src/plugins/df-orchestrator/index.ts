@@ -1,10 +1,10 @@
 /** df-orchestrator 插件壳：发布→code 任务编排 + 缺口回流（00 §10 接缝 1/2，确定性无 LLM）。 */
-import { dequeueCodeTasks, enqueueCodeTasks, impactAnalysis, reflowOpenQuestions, type GapItem } from "../../core/orchestrator/seam"
+import { dequeueCodeTasks, enqueueCodeTasks, impactAnalysis } from "../../core/orchestrator/seam"
 import { arrayOf, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import { publishEvent } from "../../sdk/event-log"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { sessionConfig, sessionEventLog, sessionGateway, sessionStore } from "../../sdk/runtime"
-import { canExecuteDocs, isCodeAgent, isDocsAgent } from "../../sdk/mode"
+import { isCodeAgent, isDocsAgent } from "../../sdk/mode"
 
 export const name = "df-orchestrator"
 export const inject = ["tools", "vds", "ontology"]
@@ -60,18 +60,6 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       concurrencySafe: true,
       execute: () => ok(dequeueCodeTasks(cfg.workspaceRoot)),
     }),
-    defineTool<{ gaps: GapItem[] }>({
-      name: "orchestrator_reflowOpenQuestions",
-      // 仅 docs 会话可触发 OpenQuestion 机器直提；注册层与执行层双重限制。
-      description: "code 缺口清单 → OpenQuestion 机器直提回流 docs（接缝 2；免审批，open → answered → closed）",
-      parameters: objSchema({ gaps: arrayOf({ type: "object" }) }, ["gaps"]),
-      execute: async (args, exec) => {
-        if (!canExecuteDocs(exec.agent)) throw new Error("E_TOOL_FORBIDDEN: 只有 docs 会话可回流 OpenQuestion")
-        const created = await reflowOpenQuestions(gateway.client, args.gaps)
-        publishEvent(ctx, log, { type: "ontology.committed", assetId: created[0]?.entityId ?? "", assetVersion: 0, count: created.length })
-        return ok({ created: created.map((e) => e.entityId) })
-      },
-    }),
   ]
   const sharedReadOnly = ["orchestrator_queuedTasks"]
   registerTools(ctx, tools.filter(tool => sharedReadOnly.includes(tool.name)))
@@ -83,7 +71,6 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     when: isCodeAgent,
     requiresMode: "code",
   })
-  registerTools(ctx, tools.filter(tool => tool.name === "orchestrator_reflowOpenQuestions"), { when: isDocsAgent, requiresMode: "docs" })
 }
 
 function ok(data: unknown) {

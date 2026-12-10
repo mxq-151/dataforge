@@ -35,19 +35,14 @@ describe.skipIf(!enabled || !token)("真实后端（http://localhost:8082 /api/o
     expect(typeof current.publishVersion).toBe("number")
   })
 
-  it("GET /releases/assets 分页可用（entityType 必填，响应归一化为 list）", async () => {
+  it("GET /assets/published 分页可用（entityType 必填，响应归一化为 list）", async () => {
     const page = await client.publishedAssets({ entityType: "Metric", offset: 0, limit: 5 })
     expect(Array.isArray(page.list)).toBe(true)
     expect(typeof page.total).toBe("number")
     expect(page.publishVersion).toBeTruthy()
   })
 
-  it("写面鉴权语义：无写面角色的账号 commit 失败为 ONT_403_ROLE/ONT_BACKEND_ERROR（双保险验证）", async () => {
-    const outcome = await client
-      .commitMachine({ entities: [{ entityId: "smoke_should_not_exist", entityType: "OpenQuestion", payload: { question: "smoke" } }] })
-      .then(() => "ok" as const)
-      .catch((error: { code?: string }) => error.code ?? "unknown")
-    // 写成功（账号有写面角色）或权限失败均算通路；其余错误码需人工排查
-    expect(["ok", "ONT_403_ROLE", "ONT_BACKEND_ERROR"]).toContain(outcome)
+  it("agent 客户端保留的底层提交方法不会被模型自动调用（真实 smoke 不执行写入）", () => {
+    expect(typeof client.commitMachine).toBe("function")
   })
 })

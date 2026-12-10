@@ -36,7 +36,7 @@ function memoryIo(files: Record<string, string>): DeliveryMapIo {
   };
 }
 
-function handoffV3Of(requirement: Record<string, unknown>): string {
+function handoffV3Of(designDoc: Record<string, unknown>): string {
   return JSON.stringify({
     version: 3,
     kit: 'req-doc',
@@ -53,7 +53,7 @@ function handoffV3Of(requirement: Record<string, unknown>): string {
       specHash: 'sha256:spec',
       docPath: DOC_PATH,
       docHash: 'sha256:doc',
-      ...requirement
+      ...designDoc
     },
     binding: { publishVersionRef: 'run', contentHash: 'sha256:content', schemaRelease: 'v1.22', assetCount: 11 },
     coverage: {},
@@ -92,7 +92,7 @@ function metricOf(overrides: Record<string, unknown> = {}) {
 }
 
 describe('交付映射查看器：handoff v3 单文档指针', () => {
-  test('读取 requirement 的 deliveryMapPath 与 businessName，输出关键列', async () => {
+  test('读取 handoff.requirement 协议块中的 deliveryMapPath 与 businessName，输出关键列', async () => {
     const files: Record<string, string> = {
       [`${PROCS_DIR}/index.json`]: JSON.stringify({ projectRoot: PROJECT_ROOT, projectCode: 'test_project' }),
       [HANDOFF]: handoffV3Of({

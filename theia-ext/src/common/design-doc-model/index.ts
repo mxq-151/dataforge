@@ -5,3 +5,5 @@ export * from './schema';
 export * from './path';
 export * from './projector';
 export * from './verify';
+export * from './proposal';
+export * from './record-gate';

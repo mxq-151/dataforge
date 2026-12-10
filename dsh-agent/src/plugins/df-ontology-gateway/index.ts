@@ -1,16 +1,16 @@
 /** df-ontology-gateway 插件壳：OntologyGatewayService + ontology.* 工具（00 §6、§10）。
  *
- * 权限双保险（00 §11）：工具层按 agent 模式白名单暴露——写面工具（validate/createDraft/
- * commitMachineAsset）仅在 docs 模式 agent 注册（when 条件）；code 模式只有只读面 +
- * 复合工具。approve/publish 无模型入口。
+ * 权限双保险（00 §11）：工具层按 agent 模式白名单暴露——validate 仅在 docs 模式
+ * agent 注册（when 条件）；code 模式只有只读面 + 复合工具。agent 不自动写入本体，
+ * 草稿/机器资产写入只由用户在 Theia 右键「回写本体」后执行；approve/publish 无模型入口。
  */
 import { OntologyClient, type SchemaReleaseVO } from "../../core/gateway/client"
 import { lineageOf, metricDevKit, qualityKit, tableSchema } from "../../core/gateway/composite"
-import { assertSubmittable, checkReferences, submitOrchestrated, validateOrchestrated } from "../../core/gateway/orchestrate"
+import { checkReferences, validateOrchestrated } from "../../core/gateway/orchestrate"
 import { compileSchemas, loadSchemas, persistSchemas } from "../../core/gateway/schema-sync"
 import type { EntityCommit } from "../../shared/model"
 import { arrayOf, bool, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
-import { EventLog, publishEvent } from "../../sdk/event-log"
+import { EventLog } from "../../sdk/event-log"
 import type { DshContext, DshPlugin, ToolRegistrationOptions } from "../../sdk/types"
 import { isDocsAgent } from "../../sdk/mode"
 import { sessionEventLog, sessionGateway, sessionStore } from "../../sdk/runtime"
@@ -108,43 +108,12 @@ function buildTools(service: OntologyGateway) {
   const writeTools = [
     defineTool<{ entities: EntityCommit[] }>({
       name: "ontology_validate",
-      description: "建议性校验：拓扑排序后单次批量 validation，违规带 entityId→blockId→docLine 定位",
+      description: "建议性校验：拓扑排序后单次批量 validation，违规带 entityId→blockId→docLine 定位；不写入本体",
       parameters: objSchema({ entities: arrayOf({ type: "object" }) }, ["entities"]),
       execute: async (args) => {
         const refs = await checkReferences(service.store, client, args.entities, service.cacheDir)
         const outcome = await validateOrchestrated(service.store, client, args.entities)
         return ok({ ...outcome, missingReferences: refs })
-      },
-    }),
-    defineTool<{ entities: EntityCommit[]; requirementId?: string }>({
-      name: "ontology_createDraft",
-      description: "语义资产建草稿（validate 无 error 才可调用；回执写回 entity_anchor）",
-      parameters: objSchema({ entities: arrayOf({ type: "object" }), requirementId: str }, ["entities"]),
-      execute: async (args) => {
-        const outcome = await validateOrchestrated(service.store, client, args.entities)
-        assertSubmittable(outcome)
-        const submitted = await submitOrchestrated(service.store, client, args.entities, {
-          requirementId: args.requirementId,
-          onEvent: (type, payload) => publishEvent(service.ctx, service.log, { type, ...payload }),
-        })
-        publishEvent(service.ctx, service.log, { type: "ontology.draft.created", count: submitted.drafts.length })
-        return ok(submitted)
-      },
-    }),
-    defineTool<{ entities: EntityCommit[]; requirementId?: string }>({
-      name: "ontology_commitMachineAsset",
-      description: "机器确定性资产直提（SourceEntity/SourceField/LineageEdge/DataTask/OpenQuestion）",
-      parameters: objSchema({ entities: arrayOf({ type: "object" }), requirementId: str }, ["entities"]),
-      execute: async (args) => {
-        const machineOnly = args.entities.filter((e) => ["SourceEntity", "SourceField", "LineageEdge", "DataTask", "OpenQuestion"].includes(e.entityType))
-        const submitted = await submitOrchestrated(service.store, client, machineOnly, {
-          requirementId: args.requirementId,
-          onEvent: (type, payload) => publishEvent(service.ctx, service.log, { type, ...payload }),
-        })
-        for (const receipt of submitted.committed) {
-          publishEvent(service.ctx, service.log, { type: "ontology.committed", assetId: receipt.assetId, assetVersion: receipt.assetVersion })
-        }
-        return ok(submitted)
       },
     }),
   ]

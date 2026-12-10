@@ -12,7 +12,7 @@ import {
 } from './markdown';
 import {
   REFERENCE_COLUMN_ALIASES,
-  REQUIREMENT_FIELDS,
+  DOC_FIELDS,
   fieldsForKind,
   kindForChapter,
 } from './dictionary';
@@ -35,7 +35,7 @@ function classifyTable(
 ): TableClassification {
   const columns: Record<string, number> = {};
   const matched: FieldDefinition[] = [];
-  for (const definition of kind ? fieldsForKind(kind) : REQUIREMENT_FIELDS) {
+  for (const definition of kind ? fieldsForKind(kind) : DOC_FIELDS) {
     const index = findColumn(table.header, definition.aliases);
     if (index < 0 || Object.prototype.hasOwnProperty.call(columns, definition.key)) continue;
     columns[definition.key] = index;
@@ -59,7 +59,7 @@ function classifyTable(
   );
 
   if (!kind) {
-    return { role: 'unknown', columns, hasItemIdentity, hasDefinitionFields, reason: 'chapter-without-requirement-kind' };
+    return { role: 'unknown', columns, hasItemIdentity, hasDefinitionFields, reason: 'chapter-without-doc-kind' };
   }
   if (hasDefinitionFields) {
     return {

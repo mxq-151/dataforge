@@ -59,7 +59,7 @@ interface HandoffDomain {
   tableCount?: unknown;
 }
 
-interface HandoffRequirement {
+interface HandoffDesignDoc {
   businessName?: unknown;
   domainCodes?: unknown;
   docPath?: unknown;
@@ -223,11 +223,12 @@ export async function loadDeliveryMapView(input: {
     };
   }
   const version = Number(handoff.version);
-  const requirement = asRecord(handoff.requirement);
+  // handoff.requirement 是既有持久化键；内部统一称 designDoc。
+  const designDoc = asRecord(handoff.requirement);
 
   // v3：单文档单一交付映射，指针在 requirement 块内。
-  if (version >= 3 && requirement) {
-    return loadDeliveryMapV3(handoff as HandoffFile, requirement as HandoffRequirement, io);
+  if (version >= 3 && designDoc) {
+    return loadDeliveryMapV3(handoff as HandoffFile, designDoc as HandoffDesignDoc, io);
   }
 
   // v2 及更早按主题域指针读取（旧包兼容）。
@@ -296,16 +297,16 @@ function asRecord(value: unknown): Record<string, unknown> | null {
  */
 async function loadDeliveryMapV3(
   handoff: HandoffFile,
-  requirement: HandoffRequirement,
+  designDoc: HandoffDesignDoc,
   io: DeliveryMapIo
 ): Promise<DeliveryMapView> {
   const runId = textOf(handoff.runId);
-  const businessName = textOf(requirement.businessName);
-  const domainCodes = Array.isArray(requirement.domainCodes)
-    ? (requirement.domainCodes as unknown[]).map(textOf).filter(Boolean)
+  const businessName = textOf(designDoc.businessName);
+  const domainCodes = Array.isArray(designDoc.domainCodes)
+    ? (designDoc.domainCodes as unknown[]).map(textOf).filter(Boolean)
     : [];
-  const deliveryPath = textOf(requirement.deliveryMapPath);
-  const docPath = textOf(requirement.docPath);
+  const deliveryPath = textOf(designDoc.deliveryMapPath);
+  const docPath = textOf(designDoc.docPath);
   const name = businessName || '数仓设计文档';
   const code = domainCodes.join('、');
   const dir = deliveryPath ? baseName(parentDir(deliveryPath)) : docPath ? baseName(parentDir(docPath)) : '';

@@ -122,11 +122,13 @@ describe("UC3 只读约束", () => {
     applyCompiler(codeHost, config)
     applyCodeMode(codeHost, config)
     // 全部工具注册时未带 agent 上下文——检查 when 条件拒绝 docs agent 工具
-    const forbidden = ["vds_readOutline", "vds_readBlock", "vds_searchBlocks", "vds_insertFence", "ontology_createDraft", "ontology_commitMachineAsset"]
+    const forbidden = ["vds_readOutline", "vds_readBlock", "vds_searchBlocks", "vds_insertFence"]
     for (const name of forbidden) {
       const tool = codeHost.toolsByName.get(name)
       expect(tool, name).toBeTruthy()
     }
+    expect(codeHost.toolsByName.has("ontology_createDraft")).toBe(false)
+    expect(codeHost.toolsByName.has("ontology_commitMachineAsset")).toBe(false)
     // 模拟 code agent 上下文注册：当 when 存在时直接断言其行为
     for (const [name, tool] of codeHost.toolsByName) {
       void name

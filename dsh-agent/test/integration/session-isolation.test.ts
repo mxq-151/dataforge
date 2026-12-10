@@ -67,7 +67,9 @@ beforeAll(async () => {
 
   ontologyServer = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1")
-    if (url.pathname === "/api/ontology/v2/releases/assets") ontologyAuth.push(String(req.headers.authorization ?? ""))
+    if (url.pathname === "/api/ontology/v2/assets/published" || url.pathname === "/api/ontology/v2/releases/assets") {
+      ontologyAuth.push(String(req.headers.authorization ?? ""))
+    }
     res.writeHead(200, { "content-type": "application/json" })
     if (url.pathname.includes("schema/latest")) {
       res.end(JSON.stringify({ code: 0, data: { releaseVersion: "test", vocabulary: { entityClasses: [], relations: [], vocabularies: {} }, constraints: [] } }))

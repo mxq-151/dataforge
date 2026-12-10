@@ -1,6 +1,6 @@
 /**
  * 工作区本体资产 API：当前头列表/详情、草稿写入、审批与墓碑删除。
- * 这里包含草稿，不等同于 `/releases/assets` 的不可变已发布快照。
+ * 这里包含草稿，不等同于 `/assets/published` 的不可变已发布快照。
  */
 import { resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
@@ -13,6 +13,8 @@ export interface WorkspaceAssetSummary {
   entityType: string;
   assetVersion: number;
   state: 'draft' | 'published' | string;
+  /** /head 直接返回 AssetCurrentEntity 时使用数值状态：0=草稿，1=已审批。 */
+  assetState?: number;
   contentHash: string | null;
   deleteTag: number;
   publishVersion: number;
@@ -33,6 +35,26 @@ export interface WorkspaceAssetPage {
 export interface WorkspaceAssetDetail extends WorkspaceAssetSummary {
   payload: Record<string, unknown>;
   relations: Record<string, unknown> | null;
+}
+
+export interface BatchDeletedAsset {
+  assetId: string;
+  entityType: string;
+  assetVersion: number;
+  contentHash: string | null;
+  publishVersion: number;
+  publishedAt?: string | null;
+}
+
+export interface BatchDeletedPage {
+  publishVersion: number;
+  batchId: string;
+  records: BatchDeletedAsset[];
+  total: number;
+  offset: number;
+  size: number;
+  current?: number;
+  pages?: number;
 }
 
 export interface AssetWriteOutcome {
@@ -71,6 +93,47 @@ export const workspaceAssetsApi = {
     });
   },
 
+  /** 批次当前活跃资产；batchId 由项目名 + 设计文档文件名组成。 */
+  async listBatch(params: {
+    batchId: string;
+    entityType?: string;
+    offset?: number;
+    limit?: number;
+    includePayload?: boolean;
+  }): Promise<ApiResult<WorkspaceAssetPage>> {
+    return resultRequest<WorkspaceAssetPage>(`${BASE}/batch`, {
+      method: 'GET',
+      cache: 'no-store',
+      params: {
+        batchId: params.batchId,
+        ...(params.entityType ? { entityType: params.entityType } : {}),
+        offset: String(params.offset ?? 0),
+        limit: String(params.limit ?? 200),
+        includePayload: String(params.includePayload ?? false)
+      }
+    });
+  },
+
+  /** 发布版中属于该批次、当前已无活跃头（删除墓碑或缺失）的资产。 */
+  async listBatchDeleted(params: {
+    batchId: string;
+    publishVersion?: number;
+    offset?: number;
+    limit?: number;
+  }): Promise<ApiResult<BatchDeletedPage>> {
+    return resultRequest<BatchDeletedPage>(`${BASE}/batch/deleted`, {
+      method: 'GET',
+      cache: 'no-store',
+      suppressError: true,
+      params: {
+        batchId: params.batchId,
+        ...(params.publishVersion !== undefined ? { publishVersion: String(params.publishVersion) } : {}),
+        offset: String(params.offset ?? 0),
+        limit: String(params.limit ?? 200)
+      }
+    });
+  },
+
   async detail(assetId: string): Promise<ApiResult<WorkspaceAssetDetail>> {
     return resultRequest<WorkspaceAssetDetail>(`${BASE}/detail`, {
       method: 'GET',
@@ -87,21 +150,33 @@ export const workspaceAssetsApi = {
     });
   },
 
-  async createDraft(assetId: string, entityType: string, content: AssetContent): Promise<ApiResult<AssetWriteOutcome>> {
-    return resultRequest<AssetWriteOutcome>(`${BASE}/drafts`, jsonInit('POST', { assetId, entityType, content }));
+  async createDraft(
+    assetId: string,
+    entityType: string,
+    content: AssetContent,
+    batchId?: string
+  ): Promise<ApiResult<AssetWriteOutcome>> {
+    return resultRequest<AssetWriteOutcome>(`${BASE}/drafts`, jsonInit('POST', {
+      assetId,
+      entityType,
+      content,
+      ...(batchId ? { batchId } : {})
+    }));
   },
 
   async updateDraft(
     assetId: string,
     assetVersion: number,
     content: AssetContent,
-    expectedContentHash?: string | null
+    expectedContentHash?: string | null,
+    batchId?: string
   ): Promise<ApiResult<AssetWriteOutcome>> {
     return resultRequest<AssetWriteOutcome>(
       `${BASE}/drafts/${assetId.split('/').map(encodeURIComponent).join('/')}/${assetVersion}`,
       jsonInit('PUT', {
         content,
-        ...(expectedContentHash ? { expectedContentHash } : {})
+        ...(expectedContentHash ? { expectedContentHash } : {}),
+        ...(batchId ? { batchId } : {})
       })
     );
   },

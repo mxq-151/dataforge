@@ -38,7 +38,7 @@ export interface StagedEdit {
 export interface VersionMetaInput {
   author?: VersionAuthor
   runId?: string
-  requirementId?: string
+  designDocId?: string
   entitiesCommitted?: string[]
   overrideApprovedBy?: string
 }
@@ -66,7 +66,7 @@ export interface BlockMatch {
 export interface UserEditSummary {
   version: number
   timestamp: string
-  requirementId?: string
+  designDocId?: string
   patches: Patch[]
 }
 
@@ -250,7 +250,7 @@ export class VdsStore {
       parent: 0,
       author: meta?.author ?? "agent",
       runId: meta?.runId,
-      requirementId: meta?.requirementId,
+      designDocId: meta?.designDocId,
       patches: [],
       blocksChanged: [],
       entitiesCommitted: meta?.entitiesCommitted ?? [],
@@ -484,7 +484,7 @@ export class VdsStore {
       parent: this.index.latestVersion(artifact)?.version ?? 0,
       author: meta.author ?? "agent",
       runId: meta.runId ?? staged.runId,
-      requirementId: meta.requirementId,
+      designDocId: meta.designDocId,
       patches: staged.patches,
       blocksChanged: unique(staged.blocksChanged),
       entitiesCommitted: meta.entitiesCommitted ?? [],
@@ -579,7 +579,7 @@ export class VdsStore {
     return this.index
       .listVersions(artifact)
       .filter((v) => v.version > sinceVersion && v.author === "user")
-      .map((v) => ({ version: v.version, timestamp: v.timestamp, requirementId: v.requirementId, patches: v.patches }))
+      .map((v) => ({ version: v.version, timestamp: v.timestamp, designDocId: v.designDocId, patches: v.patches }))
   }
 
   // ── provenance（版本链重放）──────────────────────────────────────

@@ -82,7 +82,6 @@ export interface GraphValidationVO {
   resultState?: "ok" | "violations" | "unknown" | string
   violations?: Array<Record<string, unknown>>
   ruleViolations?: Array<Record<string, unknown>>
-  requirements?: string[]
   notCovered?: string[]
 }
 
@@ -95,6 +94,14 @@ export interface OntologyClientOptions {
 }
 
 type Envelope<T> = { code?: number | string; message?: string; msg?: string; data?: T }
+
+/** /assets/published 的 entityType 必填；未指定时覆盖常用本体类型。 */
+const DEFAULT_PUBLISHED_ENTITY_TYPES = [
+  "BusinessDomain", "BusinessTerm", "BusinessEntity", "BusinessRelation",
+  "SourceEntity", "SourceField", "Dimension", "DimensionLevel", "DimensionValueMap",
+  "CleaningRule", "CleaningVersion", "Metric", "QualityRule", "LineageEdge",
+  "DataTask", "DeliveryObject", "AcceptanceItem", "BusinessGoal", "OpenQuestion",
+].join(",")
 
 export class OntologyClient {
   private readonly apiHost: string
@@ -178,17 +185,28 @@ export class OntologyClient {
     return this.request("/ontology/v2/assets/head", { query: { assetId } })
   }
 
-  publishedAssets(opts: { entityType?: string; publishVersion?: number; offset?: number; limit?: number; includePayload?: boolean }): Promise<{ total: number; publishVersion?: number; entityType?: string; list: OntologyEntityVO[] }> {
-    // 真实后端：entityType 必填；data 形如 {publishVersion, entityType, total, assets:[...]}
-    // 兼容 mock/旧形 {list|rows}
-    return this.request<Record<string, unknown>>("/ontology/v2/releases/assets", {
-      query: { entityType: opts.entityType, publishVersion: opts.publishVersion, offset: opts.offset, limit: opts.limit, includePayload: opts.includePayload },
-    }).then((data) => ({
+  async publishedAssets(opts: { entityType?: string; publishVersion?: number; offset?: number; limit?: number; includePayload?: boolean }): Promise<{ total: number; publishVersion?: number; entityType?: string; list: OntologyEntityVO[] }> {
+    const query = {
+      entityType: opts.entityType ?? DEFAULT_PUBLISHED_ENTITY_TYPES,
+      publishVersion: opts.publishVersion,
+      offset: opts.offset,
+      limit: opts.limit,
+      includePayload: opts.includePayload,
+    }
+    let data: Record<string, unknown>
+    try {
+      data = await this.request<Record<string, unknown>>("/ontology/v2/assets/published", { query })
+    } catch (error) {
+      // 旧后端兼容：仅 404 时回退到已下线前的 /releases/assets。
+      if (!(error instanceof ToolFailure) || (error.details as { httpStatus?: number } | undefined)?.httpStatus !== 404) throw error
+      data = await this.request<Record<string, unknown>>("/ontology/v2/releases/assets", { query })
+    }
+    return {
       total: Number(data["total"] ?? 0),
       publishVersion: data["publishVersion"] as number | undefined,
       entityType: data["entityType"] as string | undefined,
-      list: ((data["assets"] ?? data["list"] ?? data["rows"] ?? []) as Record<string, unknown>[]).map(normalizeEntity),
-    }))
+      list: ((data["records"] ?? data["assets"] ?? data["list"] ?? data["rows"] ?? []) as Record<string, unknown>[]).map(normalizeEntity),
+    }
   }
 
   sparql(query: string): Promise<SparqlResultVO> {
@@ -205,16 +223,42 @@ export class OntologyClient {
     return this.request<GraphValidationVO>("/ontology/v2/graph/validation", { method: "POST", body: { mode: "payload", entities } })
   }
 
-  createDraft(input: { entityType: string; assetId: string; payload: Record<string, unknown>; relations?: Record<string, string | string[]>; publishVersion?: number }): Promise<AssetReceipt> {
-    return this.request<AssetReceipt>("/ontology/v2/assets/drafts", { method: "POST", body: input })
+  createDraft(input: { entityType: string; assetId: string; payload: Record<string, unknown>; relations?: Record<string, string | string[]>; batchId?: string }): Promise<AssetReceipt> {
+    const { entityType, assetId, payload, relations, batchId } = input
+    return this.request<AssetReceipt>("/ontology/v2/assets/drafts", {
+      method: "POST",
+      body: { assetId, entityType, content: { payload, relations: relations ?? {} }, ...(batchId ? { batchId } : {}) },
+    })
   }
 
-  updateDraft(assetId: string, assetVersion: number, input: { payload: Record<string, unknown>; relations?: Record<string, string | string[]>; expectedContentHash: string }): Promise<AssetReceipt> {
-    return this.request<AssetReceipt>(`/ontology/v2/assets/drafts/${encodeURIComponent(assetId)}/${assetVersion}`, { method: "PUT", body: input })
+  updateDraft(assetId: string, assetVersion: number, input: { payload: Record<string, unknown>; relations?: Record<string, string | string[]>; expectedContentHash: string; batchId?: string }): Promise<AssetReceipt> {
+    const { payload, relations, expectedContentHash, batchId } = input
+    return this.request<AssetReceipt>(`/ontology/v2/assets/drafts/${encodeURIComponent(assetId)}/${assetVersion}`, {
+      method: "PUT",
+      body: {
+        content: { payload, relations: relations ?? {} },
+        expectedContentHash,
+        ...(batchId ? { batchId } : {}),
+      },
+    })
   }
 
-  commitMachine(input: { releaseVersion?: string; entities: EntityCommit[] }): Promise<Array<AssetReceipt & { entityId: string }>> {
-    return this.request("/ontology/v2/assets/commit", { method: "POST", body: input })
+  /** 当前后端 /commit 为单资源写入；保留批量兼容签名，按拓扑顺序逐条提交。 */
+  async commitMachine(input: { releaseVersion?: string; entities: EntityCommit[]; batchId?: string }): Promise<Array<AssetReceipt & { entityId: string }>> {
+    const out: Array<AssetReceipt & { entityId: string }> = []
+    for (const entity of input.entities) {
+      const receipt = await this.request<AssetReceipt>("/ontology/v2/assets/commit", {
+        method: "POST",
+        body: {
+          assetId: entity.entityId,
+          entityType: entity.entityType,
+          content: { payload: entity.payload, relations: entity.relations ?? {} },
+          ...(input.batchId ? { batchId: input.batchId } : {}),
+        },
+      })
+      out.push({ ...receipt, entityId: entity.entityId })
+    }
+    return out
   }
 
   /** 引用检查远端兜底：返回实际存在的 entityId 集合。 */

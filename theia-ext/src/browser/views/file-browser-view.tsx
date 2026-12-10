@@ -8,6 +8,9 @@ import { chainLabelSegments, isPackageDir } from '../dataforge/explorer/package-
 import type { ChainLabelSegment } from '../dataforge/explorer/package-label';
 import { renameFieldError, renameSelectionOf, renameValueOf } from '../dataforge/explorer/inline-rename';
 import { packageRenameFieldError } from '../dataforge/explorer/package-rename';
+import type { AssetsProposalPreview, AssetsProposalResult } from '../dataforge/assets/assets-proposal-service';
+import { designDocModelPathForDoc } from '../../common/design-doc-model/path';
+import { toRelativePath } from '../dataforge/utils/pathUtils';
 import {
   TREE_DRAG_MIME,
   decodeTreeDragPayload,
@@ -43,6 +46,10 @@ export interface FileBrowserViewProps {
   onSubmitSchedule?: (node: FsNode) => void;
   /** 右键节点：编译 Java / Scala 源程序 */
   onCompile?: (node: FsNode) => void;
+  /** 右键设计文档：读取模型并生成提案预览（不写资产） */
+  onPreviewAssets?: (node: FsNode) => Promise<AssetsProposalPreview | { ok: false; error: string }>;
+  /** 用户确认后：写入本批次草稿并处理 removed 墓碑 */
+  onSubmitAssets?: (node: FsNode, confirmedStaleAssetIds: string[]) => Promise<AssetsProposalResult>;
   /** 只读查看 req-doc 的交付映射（按 handoff.json v2 的域指针） */
   onOpenDeliveryMap?: () => void;
   /** 新建文件 / 文件夹 / 包（parentDir 为父目录绝对路径） */
@@ -428,6 +435,7 @@ function TreeNode({
 type DialogState =
   | { kind: 'new-file' | 'new-folder'; parentDir: string }
   | { kind: 'new-package'; parentDir: string; language: SourceLanguage }
+  | { kind: 'assets'; node: FsNode; preview: AssetsProposalPreview }
   | { kind: 'delete'; node: FsNode }
   | { kind: 'move' | 'copy-to'; node: FsNode; targetDir: string };
 
@@ -445,6 +453,8 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
   onOpenDir,
   onSubmitSchedule,
   onCompile,
+  onPreviewAssets,
+  onSubmitAssets,
   onOpenDeliveryMap,
   onCreateEntry,
   onCreatePackage,
@@ -762,6 +772,26 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
       return currentDir || rootPath;
     }
     return node.type === 'folder' ? node.path : parentOf(node.path, rootPath);
+  };
+
+  const prepareAssets = async (node: FsNode): Promise<void> => {
+    if (!onPreviewAssets) {
+      showNotice('error', '当前环境不支持回写本体');
+      return;
+    }
+    setBusy(true);
+    try {
+      const preview = await onPreviewAssets(node);
+      if (!preview.ok) {
+        showNotice('error', preview.error);
+        return;
+      }
+      setDialog({ kind: 'assets', node, preview });
+    } catch (error) {
+      showNotice('error', error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const runOperation = async (operation: () => Promise<FileOpResult>, successFallback: string): Promise<FileOpResult> => {
@@ -1237,6 +1267,20 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
             删除
           </button>
           <div className="df-tree-menu__separator" />
+          {menuNode && menuNode.type === 'file' && designDocModelPathForDoc(toRelativePath(menuNode.path, rootPath)) && (
+            <button
+              className="df-tree-menu__item"
+              disabled={busy || !onPreviewAssets || !onSubmitAssets}
+              title="将当前结构化设计条目写为本体草稿；不自动审批或发布"
+              onClick={() => {
+                const node = menuNode;
+                setMenu(undefined);
+                void prepareAssets(node);
+              }}
+            >
+              回写本体
+            </button>
+          )}
           {menuNode && menuNode.type === 'file' && (
             <button
               className="df-tree-menu__item"
@@ -1300,6 +1344,39 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
               const revealDir = dialog.kind === 'new-folder' ? (result.path ?? dialog.parentDir) : dialog.parentDir;
               await reloadAll(dirChainOf(revealDir, rootPath));
             }
+            return result;
+          }}
+        />
+      )}
+
+      {dialog?.kind === 'assets' && (
+        <ConfirmDialog
+          title="回写本体"
+          confirmText={dialog.preview.removals + dialog.preview.stale > 0 ? `写入 ${dialog.preview.writes} 项并删除 ${dialog.preview.removals + dialog.preview.stale} 项` : `写入 ${dialog.preview.writes} 项草稿`}
+          message={
+            <div>
+              <div>将当前设计文档的指标、清洗、质检、验收与交付对象写入本体。</div>
+              <div className="df-fs-dialog__hint">batchId：<code>{dialog.preview.batchId}</code></div>
+              <div className="df-fs-dialog__hint">
+                共 {dialog.preview.total} 项：写入/更新 {dialog.preview.writes} 项，removed 删除 {dialog.preview.removals} 项；
+                另有批次内已消失资产 {dialog.preview.stale} 项将一并删除。
+                写入后仅生成草稿，需在「知识库 → 资产审批」中人工审批，不会自动发布。
+              </div>
+              {(dialog.preview.removals > 0 || dialog.preview.stale > 0) && (
+                <div className="df-fs-dialog__warning">
+                  removed 条目和批次内已消失资产会执行删除（写墓碑）；请确认这些资产确实应从本批次移除。
+                </div>
+              )}
+              {dialog.preview.warning && <div className="df-fs-dialog__warning">{dialog.preview.warning}</div>}
+            </div>
+          }
+          onCancel={closePicker}
+          onConfirm={async () => {
+            const result = await runOperation(
+              () => onSubmitAssets?.(dialog.node, dialog.preview.staleAssetIds) ?? Promise.resolve({ ok: false, error: '当前环境不支持回写本体' }),
+              '回写本体已写入'
+            );
+            if (result.ok) setDialog(undefined);
             return result;
           }}
         />

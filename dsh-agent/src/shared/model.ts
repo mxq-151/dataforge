@@ -82,7 +82,7 @@ export type VersionAuthor = "agent" | "user" | "platform"
 export interface VersionMeta {
   author: VersionAuthor
   runId?: string
-  requirementId?: string
+  designDocId?: string
   /** 用户放行的 provenance 覆盖记录。 */
   overrideApprovedBy?: string
 }
@@ -93,7 +93,7 @@ export interface VersionNode {
   parent: number
   author: VersionAuthor
   runId?: string
-  requirementId?: string
+  designDocId?: string
   patches: Patch[]
   blocksChanged: string[]
   entitiesCommitted: string[]

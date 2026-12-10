@@ -74,7 +74,7 @@ describe('ontology v2 contracts', () => {
     await ontology.listPublishVersions(10);
     assert.equal(last().url, `${HOST}/api/ontology/v2/releases?limit=10`);
     await ontology.listPublishedAssets({ entityType: 'Metric', publishVersion: 8, offset: 0, limit: 100 });
-    assert.equal(last().url, `${HOST}/api/ontology/v2/releases/assets?entityType=Metric&offset=0&limit=100&publishVersion=8`);
+    assert.equal(last().url, `${HOST}/api/ontology/v2/assets/published?entityType=Metric&offset=0&limit=100&publishVersion=8`);
     await ontology.getLatestSchemaRelease();
     assert.equal(last().url, `${HOST}/api/ontology/v2/releases/schema/latest`);
     await ontology.publish();
@@ -120,6 +120,17 @@ describe('ontology v2 contracts', () => {
     assert.equal(last().url, `${HOST}/api/ontology/v2/assets?entityType=Metric&includeDeleted=false&offset=0&limit=50`);
     await assets.detail('metric:dw/gmv');
     assert.equal(last().url, `${HOST}/api/ontology/v2/assets/detail?assetId=metric%3Adw%2Fgmv`);
+    await assets.createDraft('metric:dw/gmv', 'Metric', { payload: { code: 'gmv' }, relations: {} }, 'project_olist_数仓设计.md');
+    assert.equal(last().url, `${HOST}/api/ontology/v2/assets/drafts`);
+    assert.deepEqual(body(), {
+      assetId: 'metric:dw/gmv', entityType: 'Metric',
+      content: { payload: { code: 'gmv' }, relations: {} }, batchId: 'project_olist_数仓设计.md',
+    });
+    await assets.updateDraft('metric:dw/gmv', 3, { payload: { code: 'gmv' }, relations: {} }, 'hash-1', 'project_olist_数仓设计.md');
+    assert.equal(last().url, `${HOST}/api/ontology/v2/assets/drafts/metric%3Adw/gmv/3`);
+    assert.equal(body().batchId, 'project_olist_数仓设计.md');
+    await assets.listBatchDeleted({ batchId: 'project_olist_数仓设计.md', limit: 500 });
+    assert.equal(last().url, `${HOST}/api/ontology/v2/assets/batch/deleted?batchId=project_olist_%E6%95%B0%E4%BB%93%E8%AE%BE%E8%AE%A1.md&offset=0&limit=500`);
     await assets.approve('metric:dw/gmv', 3);
     assert.equal(last().url, `${HOST}/api/ontology/v2/assets/approvals`);
     assert.deepEqual(body(), { assetId: 'metric:dw/gmv', assetVersion: 3 });

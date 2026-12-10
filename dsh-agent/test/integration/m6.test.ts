@@ -6,7 +6,7 @@ import path from "node:path"
 import type { AddressInfo } from "node:net"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { computeMetrics, compareReports } from "../../src/core/analyzer/metrics"
-import { enqueueCodeTasks, dequeueCodeTasks, reflowOpenQuestions } from "../../src/core/orchestrator/seam"
+import { enqueueCodeTasks, dequeueCodeTasks } from "../../src/core/orchestrator/seam"
 import { OntologyClient } from "../../src/core/gateway/client"
 import { createHost, type TestHost } from "../support/host"
 import { apply as applyVds } from "../../src/plugins/df-vds"
@@ -122,11 +122,8 @@ describe("编排接缝", () => {
     expect(queue2.data!.some((t) => t.baseline.publishVersion === 14)).toBe(true)
   })
 
-  it("缺口清单 → OpenQuestion 机器直提", async () => {
-    const reflowed = (await host.call("orchestrator_reflowOpenQuestions", {
-      gaps: [{ entityId: "dwd_order", missingField: "partitionKeys", reason: "缺分区字段，无法实现增量过滤" }],
-    })) as { data?: { created: string[] } }
-    expect(reflowed.data?.created[0]).toMatch(/^oq_code_gap_/)
+  it("agent 不再提供 OpenQuestion 自动直提工具", async () => {
+    expect(host.toolsByName.has("orchestrator_reflowOpenQuestions")).toBe(false)
   })
 
   it("dequeueCodeTasks/enqueueCodeTasks 原子写", () => {

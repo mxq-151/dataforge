@@ -70,14 +70,14 @@ function buildTools(store: VdsStore, ctx: DshContext, log: EventLog) {
       parameters: objSchema({ artifact: str, module: str, entityType: str, entityId: str, yamlLines: arrayOf(str) }, ["artifact", "module", "entityType", "entityId", "yamlLines"]),
       execute: (args, exec) => ok(store.insertFence(args.artifact, args, { runId: runIdOf(exec) })),
     }),
-    defineTool<{ artifact: string; author?: VersionAuthor; requirementId?: string; entitiesCommitted?: string[]; overrideApprovedBy?: string }>({
+    defineTool<{ artifact: string; author?: VersionAuthor; designDocId?: string; entitiesCommitted?: string[]; overrideApprovedBy?: string }>({
       name: "vds_commitVersion",
       description: "run 末提交：把本次运行全部暂存 patch 原子化为一个版本节点（author=user 禁入）",
       parameters: objSchema(
         {
           artifact: str,
           author: { type: "string", enum: ["agent", "platform"] },
-          requirementId: str,
+          designDocId: str,
           entitiesCommitted: arrayOf(str),
           overrideApprovedBy: str,
         },
@@ -129,10 +129,10 @@ function buildTools(store: VdsStore, ctx: DshContext, log: EventLog) {
       parameters: objSchema({ file: str, content: str }, ["file", "content"]),
       execute: (args, exec) => ok(store.newCodeFile(args.file, args.content, { runId: runIdOf(exec), author: "agent" })),
     }),
-    defineTool<{ file: string; requirementId?: string; entitiesCommitted?: string[] }>({
+    defineTool<{ file: string; designDocId?: string; entitiesCommitted?: string[] }>({
       name: "vds_commitCodeVersion",
       description: "run 末提交代码文件暂存 patch 为一个版本",
-      parameters: objSchema({ file: str, requirementId: str, entitiesCommitted: arrayOf(str) }, ["file"]),
+      parameters: objSchema({ file: str, designDocId: str, entitiesCommitted: arrayOf(str) }, ["file"]),
       execute: (args) => ok(store.commitVersion(args.file, args)),
     }),
     // ── PTC 批量编排（00 P6：多块修改单轮收敛；无 PTC 时本工具即为降级的单次批量入口）──

@@ -31,7 +31,7 @@ const CLEANING = 'cleaning' as const;
 const QUALITY = 'quality' as const;
 const DESIGN = 'design' as const;
 
-export const REQUIREMENT_FIELDS: DocFieldDefinition[] = [
+export const DOC_FIELDS: DocFieldDefinition[] = [
   // 第 5 章：13 项定义字段。
   field(METRIC, 'code', '指标编码', ['指标编码', '编码'], 'code', true),
   field(METRIC, 'name', '指标名称', ['指标名称', '名称'], 'name', true),
@@ -125,7 +125,7 @@ export const LANDING_COLUMN_ALIASES = [
 ];
 
 export function fieldsForKind(kind: DocItemKind): DocFieldDefinition[] {
-  return REQUIREMENT_FIELDS.filter(item => item.kind === kind);
+  return DOC_FIELDS.filter(item => item.kind === kind);
 }
 
 export function kindForChapter(chapter: number): DocItemKind | undefined {

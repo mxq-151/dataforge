@@ -35,6 +35,13 @@ export function isDesignDocRelativePath(value: string): boolean {
   return DESIGN_DOC_NAME_PATTERN.test(normalized) && isSafeRelativePath(normalized);
 }
 
+/** 编辑器可能传入绝对路径；只识别末尾符合 docs/<域>/<域>_数仓设计.md 的位置。 */
+export function isDesignDocLocation(value: string): boolean {
+  const normalized = normalizeModelRelativePath(value);
+  const match = /(?:^|\/)(docs\/[^/]+\/[^/]+_数仓设计\.md)$/.exec(normalized);
+  return Boolean(match && isSafeRelativePath(match[1]));
+}
+
 /** docs/{domain}/{domain}_数仓设计.md → 结构化模型路径推导。 */
 export function designDocModelPathForDoc(docPath: string): DesignDocPathInfo | null {
   const normalized = normalizeModelRelativePath(docPath);

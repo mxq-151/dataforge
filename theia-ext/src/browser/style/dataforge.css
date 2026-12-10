@@ -1797,7 +1797,7 @@ body.df-macos-titlebar #df-titlebar {
   color: #9cdcfe;
 }
 
-/* 底栏的交付映射入口：只读查看，不写 requirement-docs */
+/* 底栏的交付映射入口：只读查看，不写设计文档 */
 .df-explorer__footer-btn {
   border: 1px solid var(--df-border);
   background: transparent;

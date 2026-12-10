@@ -177,7 +177,7 @@ describe("provenance 与用户行保护", () => {
       ],
       { runId: "run-1" },
     )
-    const node = store.commitVersion(artifact, { author: "agent", runId: "run-1", requirementId: "REQ-1" })
+    const node = store.commitVersion(artifact, { author: "agent", runId: "run-1", designDocId: "REQ-1" })
     expect(node.version).toBe(2)
     expect(node.parent).toBe(1)
     expect(node.patches.length).toBe(1)

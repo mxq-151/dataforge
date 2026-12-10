@@ -59,8 +59,8 @@ beforeAll(async () => {
         return env({ assetId: (body as { assetId: string }).assetId, assetVersion: 3, contentHash: "sha256:draft" })
       }
       if (path === "/api/ontology/v2/assets/commit") {
-        const entities = (body as { entities: EntityCommit[] }).entities
-        return env(entities.map((e) => ({ entityId: e.entityId, assetId: e.entityId, assetVersion: 1, contentHash: "sha256:c" })))
+        const request = body as { assetId: string; entityType: string; content: unknown; batchId?: string }
+        return env({ assetId: request.assetId, assetVersion: 1, contentHash: "sha256:c" })
       }
       if (path === "/api/ontology/v2/graph/exists") {
         const ids = (body as { entityIds: string[] }).entityIds
@@ -168,14 +168,18 @@ describe("提交编排", () => {
     const draftCalls = capture.calls.filter((c) => c.path === "/api/ontology/v2/assets/drafts")
     expect(draftCalls.length).toBe(2)
     expect((draftCalls[0]?.body as Record<string, unknown>)["entityType"]).toBeTruthy()
+    expect((draftCalls[0]?.body as Record<string, unknown>)["content"]).toBeTruthy()
     // 回执写回 entity_anchor（ontologyVersion 前移、stale 清除）
     const anchor = store.anchors({ entityId: "metric_gmv" })[0]
     expect(anchor?.ontologyVersion).toBe(3)
     // 拓扑序：SourceEntity 先于 SourceField 先于 Metric
-    const commitOrder = capture.calls
-      .filter((c) => c.path === "/api/ontology/v2/assets/commit")
-      .map((c) => ((c.body as { entities: EntityCommit[] }).entities[0]?.entityType))
+    const commitCalls = capture.calls.filter((c) => c.path === "/api/ontology/v2/assets/commit")
+    const commitOrder = commitCalls.map((c) => (c.body as { entityType: string }).entityType)
     expect(commitOrder).toEqual(["SourceEntity", "SourceField"])
+    expect((commitCalls[0]?.body as { content: unknown }).content).toEqual({
+      payload: (entities[1] as EntityCommit).payload,
+      relations: {},
+    })
   })
 })
 

@@ -1,0 +1,392 @@
+/**
+ * 设计文档 → 本体资产写入计划（手动「回写本体」专用）。
+ *
+ * 纯函数层不访问网络、不依赖 Node API。agent 不直接调用这里；Theia 在用户明确
+ * 点击「回写本体」后才执行计划。所有资产 ID 只取模型显式绑定，或按文档路径 +
+ * 条目编码稳定生成，绝不使用随机数。
+ */
+import type { DesignDocItem, DesignDocModel } from './types';
+
+export const DESIGN_DOC_PROPOSAL_COLLECTIONS = [
+  'indicators',
+  'cleaningRules',
+  'qualityRules',
+  'acceptanceItems',
+  'deliveryObjects',
+] as const;
+
+export type DesignDocProposalCollection = typeof DESIGN_DOC_PROPOSAL_COLLECTIONS[number];
+
+export interface ProposalAssetContent {
+  payload: Record<string, unknown>;
+  relations: Record<string, unknown>;
+}
+
+export interface ProposalAsset {
+  collection: DesignDocProposalCollection;
+  entityType: 'Metric' | 'CleaningRule' | 'QualityRule' | 'AcceptanceItem' | 'DeliveryObject';
+  assetId: string;
+  code: string;
+  removed: boolean;
+  content: ProposalAssetContent;
+}
+
+export interface DesignDocProposalPlan {
+  batchId: string;
+  assets: ProposalAsset[];
+  /** 需要在写入后核对删除影响的批次；removed 条目包含在内。 */
+  removed: ProposalAsset[];
+}
+
+const ENTITY_TYPES = {
+  indicators: 'Metric',
+  cleaningRules: 'CleaningRule',
+  qualityRules: 'QualityRule',
+  acceptanceItems: 'AcceptanceItem',
+  deliveryObjects: 'DeliveryObject',
+} as const;
+
+const ID_PREFIX = {
+  indicators: 'metric',
+  cleaningRules: 'cleaning',
+  qualityRules: 'quality',
+  acceptanceItems: 'acceptance',
+  deliveryObjects: 'out',
+} as const;
+
+function text(value: unknown): string {
+  return value === undefined || value === null ? '' : String(value).trim();
+}
+
+function list(value: unknown): string[] {
+  const raw = text(value);
+  if (!raw) return [];
+  if (raw.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) return [...new Set(parsed.map(text).filter(Boolean))];
+    } catch {
+      // 按普通分隔文本处理，保留原始值供结构门禁报告。
+    }
+  }
+  return [...new Set(raw.split(/[\n、,，;；]+/).map(item => item.replace(/^[`"']+|[`"']+$/g, '')).filter(Boolean))];
+}
+
+function stableHash(value: string): string {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/** 批次 ID = 项目名称 + "_" + 设计文档文件名（含 .md）。 */
+export function designDocBatchId(projectName: string, docFileName: string): string {
+  const project = text(projectName);
+  const file = text(docFileName).split(/[\\/]/).pop() ?? '';
+  if (!project) throw new Error('缺少当前项目名称，无法生成 batchId');
+  if (!file) throw new Error('缺少设计文档文件名，无法生成 batchId');
+  const batchId = `${project}_${file}`;
+  if (batchId.length > 512) throw new Error('batchId 超过后端 512 字符上限，请缩短项目名称或文件名');
+  return batchId;
+}
+
+/** 取条目自身的稳定资产 ID；来源/目标字段里的 ID 不能冒充本条身份。 */
+export function explicitProposalAssetId(item: DesignDocItem): string {
+  return text(item.assetId) || text(item.proposedId);
+}
+
+/** 文档路径 + 条目编码生成稳定身份；同一文档重复提交不会产生新资产。 */
+export function generatedProposalAssetId(
+  collection: DesignDocProposalCollection,
+  docPath: string,
+  item: DesignDocItem,
+): string {
+  const docToken = stableHash(docPath.replace(/\\/g, '/'));
+  const code = text(item.code) || 'ITEM';
+  return `${ID_PREFIX[collection]}:${docToken}/${code}`;
+}
+
+export function resolveProposalAssetId(
+  collection: DesignDocProposalCollection,
+  docPath: string,
+  item: DesignDocItem,
+): string {
+  return explicitProposalAssetId(item) || generatedProposalAssetId(collection, docPath, item);
+}
+
+function typedIds(values: unknown): string[] {
+  return list(values).filter(value => value.includes(':'));
+}
+
+function codeToAssetId(
+  model: DesignDocModel,
+  collection: DesignDocProposalCollection,
+  docPath: string,
+): Map<string, string> {
+  const result = new Map<string, string>();
+  for (const item of model[collection]) {
+    result.set(item.code, resolveProposalAssetId(collection, docPath, item));
+  }
+  return result;
+}
+
+function resolveCodes(value: unknown, ids: Map<string, string>): string[] {
+  const out = new Set<string>();
+  for (const token of list(value)) {
+    if (token.includes(':')) out.add(token);
+    const id = ids.get(token);
+    if (id) out.add(id);
+  }
+  return [...out];
+}
+
+function parseJsonObject(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, unknown>;
+  const raw = text(value);
+  if (!raw.startsWith('{')) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+function additivity(value: string): string | undefined {
+  if (!value) return undefined;
+  if (/semi|半可加/.test(value)) return 'semi_additive';
+  if (/non|非可加|不可加/.test(value)) return 'non_additive';
+  if (/additive|可加/.test(value)) return 'additive';
+  return value;
+}
+
+function metricAsset(item: DesignDocItem): ProposalAssetContent {
+  const fields = item.fields;
+  const sourceAssetIds = typedIds(fields.sourceAssetId);
+  const dimensions = typedIds(fields.drill ?? fields.dimensions);
+  const caliber = fields.caliber ?? fields.meaning;
+  const fn = caliber.match(/\b(SUM|COUNT|AVG|MAX|MIN)\s*\(/i)?.[1]?.toLowerCase();
+  const computation: Record<string, unknown> = fields.computation
+    ? parseJsonObject(fields.computation)
+    : {
+        kind: fn ? 'agg' : 'expr',
+        ...(fn ? { fn } : {}),
+        ...(caliber ? { formula: caliber } : {}),
+        ...(fields.filter ? { nullHandling: fields.filter } : {}),
+      };
+  const payload: Record<string, unknown> = {
+    code: item.code,
+    name: item.name || fields.name || item.code,
+    ...(fields.meaning ? { definition: fields.meaning, meaning: fields.meaning } : {}),
+    ...(fields.domain ? { domainCode: fields.domain, domain: fields.domain } : {}),
+    ...(caliber ? { caliber } : {}),
+    ...(fields.grain ? { grain: fields.grain } : {}),
+    ...(fields.unit ? { unit: fields.unit } : {}),
+    ...(fields.precision ? { precision: fields.precision } : {}),
+    ...(fields.owner ? { owner: fields.owner } : {}),
+    ...(fields.refresh ? { refresh: fields.refresh } : {}),
+    ...(additivity(fields.additivity) ? { additivity: additivity(fields.additivity) } : {}),
+    ...(fields.sourceTable || fields.source ? { sourceTable: fields.sourceTable || fields.source } : {}),
+    ...(fields.time || fields.timeDimension ? { timeBinding: { eventTimeField: fields.time || fields.timeDimension } } : {}),
+    computation,
+    sourceOfTruth: 'req-doc@dsh',
+  };
+  const relations: Record<string, unknown> = {
+    ...(sourceAssetIds.length ? { fromField: sourceAssetIds } : {}),
+    ...(dimensions.length ? { sliceableBy: dimensions } : {}),
+  };
+  return { payload, relations };
+}
+
+const CLEANING_ACTION_ALIASES: Record<string, string> = {
+  trim: 'normalize-format',
+  filter: 'filter-rows',
+  'filter-invalid': 'filter-rows',
+  'drop-duplicate': 'dedupe',
+  deduplicate: 'dedupe',
+};
+
+function cleaningAsset(item: DesignDocItem): ProposalAssetContent {
+  const fields = item.fields;
+  const rawAction = text(fields.action ?? fields.phase).toLowerCase();
+  const action = CLEANING_ACTION_ALIASES[rawAction] ?? rawAction;
+  const params = parseJsonObject(fields.params);
+  if (fields.expression && params.expression === undefined) params.expression = fields.expression;
+  if (fields.exception && params.exceptionHandling === undefined) params.exceptionHandling = fields.exception;
+  if (fields.priority && params.priority === undefined) params.priority = fields.priority;
+  if (fields.version && params.effectiveVersion === undefined) params.effectiveVersion = fields.version;
+  const target: Record<string, unknown> = {
+    ...(fields.targetTable ? { table: fields.targetTable } : {}),
+    ...(fields.target ? { ref: fields.target } : {}),
+    ...(fields.targetFields || fields.sourceFields ? { fields: list(fields.targetFields || fields.sourceFields) } : {}),
+    ...(fields.targetLevel ? { level: fields.targetLevel } : {}),
+  };
+  const targetAssetIds = typedIds(fields.targetAssetId);
+  if (targetAssetIds.length) target.assetIds = targetAssetIds;
+  const executionOrder = Number(fields.executionOrder ?? 1);
+  const payload: Record<string, unknown> = {
+    ruleCode: item.code,
+    name: item.name || fields.name || item.code,
+    action,
+    phase: action === 'fill-missing'
+      ? (fields.targetLevel === 'field' ? 'fill-missing-nonkey' : 'fill-missing-key')
+      : action,
+    executionOrder: Number.isFinite(executionOrder) ? executionOrder : 1,
+    idempotency: fields.idempotency || 'idempotent',
+    status: 'active',
+    target,
+    params,
+    ...(fields.sourceTable || fields.source ? { sourceTable: fields.sourceTable || fields.source } : {}),
+    ...(fields.scope ? { scope: fields.scope } : {}),
+    ...(fields.materialization ? { materialization: fields.materialization } : {}),
+    ...(fields.rulesetCode ? { rulesetCode: fields.rulesetCode } : {}),
+    ...(fields.cleaningVersion || fields.version ? { cleaningVersion: fields.cleaningVersion || fields.version } : {}),
+    ...(fields.owner ? { owner: fields.owner } : {}),
+  };
+  return {
+    payload,
+    relations: targetAssetIds.length ? { targetsField: targetAssetIds } : {},
+  };
+}
+
+const QUALITY_TYPE_ALIASES: Record<string, string> = {
+  IS_NOT_NULL: 'NOT_NULL',
+  UNIQUE: 'PRIMARY_KEY_UNIQUE',
+  RANGE: 'VALUE_RANGE',
+};
+
+const REMEDIATION_ACTIONS: Record<string, string> = {
+  阻断: 'reject',
+  拒绝: 'reject',
+  阻断写入: 'reject',
+  隔离: 'quarantine',
+  填充: 'default-fill',
+  标准化: 'standardize',
+  保留: 'mark-and-keep',
+  告警: 'mark-and-keep',
+  警告: 'mark-and-keep',
+};
+
+function qualityAsset(item: DesignDocItem): ProposalAssetContent {
+  const fields = item.fields;
+  const rawType = text(fields.type ?? fields.ruleType).toUpperCase();
+  const ruleType = QUALITY_TYPE_ALIASES[rawType] ?? rawType;
+  const rawHandling = text(fields.handling ?? fields.remediation);
+  const action = REMEDIATION_ACTIONS[rawHandling] ?? (rawHandling.toLowerCase() || 'reject');
+  const targetRef = fields.target ?? '';
+  const targetAssetId = typedIds(fields.targetAssetId)[0];
+  const targetKind = fields.targetKind || (/^metric:/i.test(targetRef) ? 'Metric' : 'SourceField');
+  const payload: Record<string, unknown> = {
+    code: item.code,
+    name: item.name || fields.name || item.code,
+    ruleType,
+    severity: fields.severity || 'P1',
+    ...(fields.expression ? { expression: fields.expression } : {}),
+    ...(fields.threshold ? { threshold: fields.threshold } : {}),
+    ...(fields.owner ? { owner: fields.owner } : {}),
+    remediation: {
+      action,
+      scope: 'row',
+      trigger: fields.trigger === 'periodic' ? 'periodic' : 'on-load',
+    },
+  };
+  const relations: Record<string, unknown> = {
+    on: targetAssetId ? [targetAssetId] : [],
+  };
+  // 非资产 ID 的物理表.字段引用保留在 targets 中，供审批人核对；不能伪装成 IRI。
+  if (!targetAssetId && targetRef) {
+    payload.targets = [{ kind: targetKind, ref: targetRef }];
+  }
+  return { payload, relations };
+}
+
+function deliveryAsset(
+  item: DesignDocItem,
+  metricIds: Map<string, string>,
+): ProposalAssetContent {
+  const fields = item.fields;
+  const materializes = resolveCodes(fields.materializes ?? fields.metrics, metricIds);
+  const payload: Record<string, unknown> = {
+    code: item.code,
+    name: item.name || fields.name || item.code,
+    ...(fields.description || fields.meaning ? { description: fields.description || fields.meaning } : {}),
+    ...(fields.grain ? { grain: fields.grain } : {}),
+    ...(fields.owner ? { owner: fields.owner } : {}),
+  };
+  return {
+    payload,
+    ...(materializes.length ? { relations: { materializes } } : { relations: {} }),
+  };
+}
+
+function acceptanceAsset(
+  item: DesignDocItem,
+  deliveryIds: Map<string, string>,
+  metricIds: Map<string, string>,
+): ProposalAssetContent {
+  const fields = item.fields;
+  const criterion = fields.criteria ?? fields.criterion ?? fields.acceptanceCriteria ?? fields.definition ?? item.name ?? item.code;
+  const priority = /^P[012]$/i.test(fields.priority ?? fields.severity)
+    ? (fields.priority ?? fields.severity).toUpperCase()
+    : 'P1';
+  const accepts = resolveCodes(fields.accepts ?? fields.deliveryObjectIds ?? fields.deliveryIds, deliveryIds);
+  const covers = resolveCodes(fields.covers ?? fields.metricIds ?? fields.coveredMetricIds, metricIds);
+  return {
+    payload: {
+      itemRef: item.code,
+      criterion,
+      target: fields.target || `设计文档条目 ${item.code} 的交付结果`,
+      priority,
+      ...(fields.verification || fields.method ? { verification: fields.verification || fields.method } : {}),
+      ...(fields.owner ? { owner: fields.owner } : {}),
+      status: 'active',
+    },
+    relations: {
+      ...(accepts.length ? { accepts } : {}),
+      ...(covers.length ? { covers } : {}),
+    },
+  };
+}
+
+/** 生成手动写入计划；removed 条目只生成删除计划，不生成内容写入。 */
+export function buildDesignDocProposalPlan(input: {
+  model: DesignDocModel;
+  docPath: string;
+  projectName: string;
+}): DesignDocProposalPlan {
+  const docPath = input.docPath.replace(/\\/g, '/');
+  const fileName = docPath.split('/').pop() ?? docPath;
+  const batchId = designDocBatchId(input.projectName, fileName);
+  const metricIds = codeToAssetId(input.model, 'indicators', docPath);
+  const deliveryIds = new Map<string, string>();
+  for (const item of input.model.deliveryObjects) {
+    deliveryIds.set(item.code, resolveProposalAssetId('deliveryObjects', docPath, item));
+  }
+
+  const assets: ProposalAsset[] = [];
+  for (const collection of DESIGN_DOC_PROPOSAL_COLLECTIONS) {
+    input.model[collection].forEach((item, index) => {
+      const removed = item.changeStatus === 'removed';
+      const assetId = resolveProposalAssetId(collection, docPath, item);
+      let content: ProposalAssetContent;
+      switch (collection) {
+        case 'indicators': content = metricAsset(item); break;
+        case 'cleaningRules': content = cleaningAsset(item); break;
+        case 'qualityRules': content = qualityAsset(item); break;
+        case 'deliveryObjects': content = deliveryAsset(item, metricIds); break;
+        case 'acceptanceItems': content = acceptanceAsset(item, deliveryIds, metricIds); break;
+      }
+      assets.push({
+        collection,
+        entityType: ENTITY_TYPES[collection],
+        assetId,
+        code: item.code || `#${index + 1}`,
+        removed,
+        content,
+      });
+    });
+  }
+  return { batchId, assets, removed: assets.filter(asset => asset.removed) };
+}

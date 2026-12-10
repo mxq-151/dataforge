@@ -23,6 +23,13 @@ export interface VersionRecord extends Omit<VersionNode, "patches"> {
   patches: Patch[]
 }
 
+/** 旧版本链使用 requirementId；读取时归一化为 designDocId，新写入不再使用旧键。 */
+function normalizeVersionRecord(record: VersionRecord & { requirementId?: string }): VersionRecord {
+  if (!record.designDocId && record.requirementId) record.designDocId = record.requirementId
+  delete record.requirementId
+  return record
+}
+
 export interface IndexStore {
   appendVersion(node: VersionRecord): void
   listVersions(artifact: string): VersionRecord[]
@@ -67,12 +74,12 @@ export class JsonIndexStore implements IndexStore {
   }
 
   listVersions(artifact: string): VersionRecord[] {
-    return this.root.versions[artifact] ?? []
+    return (this.root.versions[artifact] ?? []).map(normalizeVersionRecord)
   }
 
   latestVersion(artifact: string): VersionRecord | undefined {
     const list = this.root.versions[artifact]
-    return list && list.length > 0 ? list[list.length - 1] : undefined
+    return list && list.length > 0 ? normalizeVersionRecord(list[list.length - 1]) : undefined
   }
 
   replaceAnchors(artifact: string, anchors: EntityAnchorRecord[]): void {
@@ -161,12 +168,12 @@ export class SqliteIndexStore implements IndexStore {
 
   listVersions(artifact: string): VersionRecord[] {
     const rows = this.db.prepare("SELECT data FROM versions WHERE artifact = ? ORDER BY version").all(artifact) as Array<{ data: string }>
-    return rows.map((row) => JSON.parse(row.data) as VersionRecord)
+    return rows.map((row) => normalizeVersionRecord(JSON.parse(row.data) as VersionRecord & { requirementId?: string }))
   }
 
   latestVersion(artifact: string): VersionRecord | undefined {
     const row = this.db.prepare("SELECT data FROM versions WHERE artifact = ? ORDER BY version DESC LIMIT 1").get(artifact) as { data: string } | undefined
-    return row ? (JSON.parse(row.data) as VersionRecord) : undefined
+    return row ? normalizeVersionRecord(JSON.parse(row.data) as VersionRecord & { requirementId?: string }) : undefined
   }
 
   replaceAnchors(artifact: string, anchors: EntityAnchorRecord[]): void {

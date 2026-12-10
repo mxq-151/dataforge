@@ -29,6 +29,7 @@ import { SIDE_ENTRIES } from './widget-ids';
 import { ScheduleSubmitService } from './dataforge/schedule/schedule-submit-service';
 import { EditorActionsService } from './dataforge/editor/editor-actions-service';
 import { CompileActionsService } from './dataforge/compile/compile-actions-service';
+import { AssetsProposalService } from './dataforge/assets/assets-proposal-service';
 import { EditorContextMenuContribution } from './dataforge/editor/editor-context-menu-contribution';
 import { EditorTabMenuContribution, EditorTabRenameService } from './dataforge/editor/editor-tab-menu-contribution';
 import { MarkdownDocumentService } from './dataforge/editor/markdown-document-service';
@@ -42,6 +43,8 @@ export default new ContainerModule(bind => {
   bind(ScheduleSubmitService).toSelf().inSingletonScope();
   bind(EditorActionsService).toSelf().inSingletonScope();
   bind(CompileActionsService).toSelf().inSingletonScope();
+  // 手动回写本体：仅用户右键确认后写资产草稿；agent 无自动写入入口。
+  bind(AssetsProposalService).toSelf().inSingletonScope();
   // 重命名：文件树与编辑器标签共用（脏编辑器拦截 / 标签跟随 / cwd 收敛）
   bind(FileRenameService).toSelf().inSingletonScope();
   bind(EditorTabRenameService).toSelf().inSingletonScope();

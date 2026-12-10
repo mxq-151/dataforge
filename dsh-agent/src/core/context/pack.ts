@@ -20,7 +20,7 @@ export function clampByTokens(text: string, maxTokens: number): string {
 
 export interface ContextPackInput {
   artifacts?: string[]
-  requirementId?: string
+  designDocId?: string
   /** 各预算（token）。 */
   budgets?: { outline?: number; schemaCards?: number }
 }

@@ -599,7 +599,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
                   {!collapsed && group.rows.map(row => {
                     const title = rowTitle(kind, row);
                     const subtitle = rowSubtitle(kind, row);
-                    const className = `ontology-panel__node ontology-panel__node--requirement ${
+                    const className = `ontology-panel__node ontology-panel__node--asset ${
                       selectedId === row.assetId ? 'ontology-panel__node--active' : ''
                     }`;
                     return (
@@ -609,7 +609,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
                         onClick={() => setSelectedId(row.assetId)}
                         title={row.assetId}
                       >
-                        <KindIcon size={11} className="ontology-panel__icon ontology-panel__icon--requirement" />
+                        <KindIcon size={11} className="ontology-panel__icon ontology-panel__icon--asset" />
                         <span className="ontology-panel__node-label">{title}</span>
                         {subtitle && <span className="ontology-panel__type">{subtitle}</span>}
                       </div>

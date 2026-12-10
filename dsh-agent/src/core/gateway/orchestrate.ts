@@ -126,7 +126,7 @@ export async function submitOrchestrated(
   store: VdsStore,
   client: OntologyClient,
   entities: EntityCommit[],
-  opts?: { requirementId?: string; releaseVersion?: string; onEvent?: (type: string, payload: Record<string, unknown>) => void },
+  opts?: { designDocId?: string; releaseVersion?: string; onEvent?: (type: string, payload: Record<string, unknown>) => void },
 ): Promise<SubmitOutcome> {
   const outcome: SubmitOutcome = { drafts: [], committed: [], failed: [] }
   // 回执写回 entity_anchor（按 artifact 汇总一次性落索引）

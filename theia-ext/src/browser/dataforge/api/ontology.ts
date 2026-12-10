@@ -2,7 +2,7 @@
  * 本体（ontology）API：库表资源读取与发布状态。
  *
  * 后端契约（camelCase，2026-12-08 对接文档）：
- * - 已发布资源：`/api/ontology/v2/releases/assets`（entityType 支持逗号分隔多类型 + offset/limit，
+ * - 已发布资源：`/api/ontology/v2/assets/published`（entityType 支持逗号分隔多类型 + offset/limit，
  *   includePayload 直接带回 `{ payload, relations }` 内容）；
  * - 全局发布：`/api/ontology/v2/releases/current|pending|precheck|versions`，执行发布为
  *   `POST /api/ontology/v2/releases`，投影重试为 `POST /releases/{version}/projection`；
@@ -139,9 +139,11 @@ export interface PublishedAssetVO {
 /** 已发布资源清单（GET /v2/publish/assets）。entityType 回显请求的逗号分隔串。 */
 export interface PublishedAssetsVO {
   publishVersion: number;
-  entityType: string;
+  entityType?: string;
   total: number;
+  /** 兼容旧版返回；当前后端原始列表字段为 records，API 层统一映射到 assets。 */
   assets: PublishedAssetVO[];
+  records?: PublishedAssetVO[];
 }
 
 export interface ListPublishedAssetsParams {
@@ -270,7 +272,7 @@ export const ontologyApi = {
    * 列表页无需再逐条取详情。尚无发布版本时后端返回 404（E_PUBLISH_VERSION_NOT_FOUND）。
    */
   async listPublishedAssets(params: ListPublishedAssetsParams): Promise<ApiResult<PublishedAssetsVO>> {
-    return resultRequest<PublishedAssetsVO>(`${RELEASES_BASE}/assets`, {
+    const res = await resultRequest<PublishedAssetsVO & { records?: PublishedAssetVO[]; list?: PublishedAssetVO[] }>(`${API_BASE_V2}/assets/published`, {
       method: 'GET',
       cache: 'no-store',
       params: {
@@ -281,6 +283,9 @@ export const ontologyApi = {
         ...(params.includePayload !== undefined ? { includePayload: String(params.includePayload) } : {})
       }
     });
+    const data = res.data ?? { publishVersion: 0, total: 0, assets: [] };
+    const assets = data.records ?? data.assets ?? data.list ?? [];
+    return { ...res, data: { ...data, assets, records: assets } };
   },
 
   /** 最新 Ontology 词表/SHACL 发布包（不是业务动态 Schema）。 */

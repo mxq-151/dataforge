@@ -698,20 +698,20 @@
 
 /* ---------- 需求侧实体（目标/场景/指标/维度/质量规则/验收项/问题） ---------- */
 
-.ontology-panel__node--requirement {
+.ontology-panel__node--asset {
   padding-left: 22px;
   color: #d0c8a8;
 }
 
-.ontology-panel__node--requirement .ontology-panel__node-label {
+.ontology-panel__node--asset .ontology-panel__node-label {
   font-weight: 500;
 }
 
-.ontology-panel__icon--requirement {
+.ontology-panel__icon--asset {
   color: #dca046;
 }
 
-.ontology-panel__node--requirement.ontology-panel__node--active .ontology-panel__icon--requirement {
+.ontology-panel__node--asset.ontology-panel__node--active .ontology-panel__icon--asset {
   color: #ffffff;
 }
 
@@ -823,7 +823,7 @@
   color: #e8e8e8;
 }
 
-.ontology-panel__node--requirement {
+.ontology-panel__node--asset {
   padding-left: 34px;
 }
 

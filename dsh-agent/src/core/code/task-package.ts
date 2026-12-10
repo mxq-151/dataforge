@@ -64,7 +64,7 @@ const CODE_DIRS = ["sql", "ddl", "spark-app", "flink-app"]
 
 async function fetchAllPublished(client: OntologyClient, entityType: string, publishVersion?: number): Promise<OntologyEntityVO[]> {
   const out: OntologyEntityVO[] = []
-  const limit = 200
+  const limit = 100
   for (let offset = 0; ; offset += limit) {
     const page = await client.publishedAssets({ entityType, publishVersion, offset, limit, includePayload: true })
     const rows = page.list

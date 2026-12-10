@@ -74,6 +74,7 @@ interface TelemetryLogResponse {
   error?: {
     code?: string;
     message?: string;
+    /** 后端 telemetry 错误字段名固定为 requirements。 */
     requirements?: { kind?: string; key?: string; description?: string }[];
   } | null;
   meta?: {
@@ -136,8 +137,8 @@ function refsOf(params: LogQueryParams, serviceType: string): Record<string, str
 function degradationMessage(response: TelemetryLogResponse): string {
   const code = response.error?.code ? `${response.error.code}: ` : '';
   const message = response.error?.message || '上游日志源不可用';
-  const requirements = (response.error?.requirements ?? []).map(item => item.description || item.key || '').filter(Boolean);
-  return `日志暂不可用: ${code}${message}${requirements.length > 0 ? `（${requirements.join('；')}）` : ''}`;
+  const missingRequirements = (response.error?.requirements ?? []).map(item => item.description || item.key || '').filter(Boolean);
+  return `日志暂不可用: ${code}${message}${missingRequirements.length > 0 ? `（${missingRequirements.join('；')}）` : ''}`;
 }
 
 /** 统一检索：内部走 telemetry v1，返回原 LogQueryResultVO 形状。 */

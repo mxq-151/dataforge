@@ -12,6 +12,9 @@ import { MarkdownDocumentService } from './markdown-document-service';
 import type { MarkdownDocumentWidget } from './markdown-document-widget';
 import { isMarkdownDocument } from './markdown-path';
 import { CompileActionsService, isCompilableSource } from '../compile/compile-actions-service';
+import { AssetsProposalService } from '../assets/assets-proposal-service';
+import { AssetsProposalDialog } from '../assets/assets-proposal-dialog';
+import { isDesignDocLocation } from '../../../common/design-doc-model/path';
 
 interface MenuEntry {
   label?: string;
@@ -84,8 +87,8 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
   @inject(MarkdownDocumentService)
   protected readonly markdown: MarkdownDocumentService;
 
-  @inject(DataforgeService)
-  protected readonly dataforge: DataforgeService;
+  @inject(AssetsProposalService)
+  protected readonly assetsProposal: AssetsProposalService;
 
   @inject(MessageService)
   protected readonly messages: MessageService;
@@ -170,6 +173,9 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
         run: () => void this.markdown.open(path, 'preview')
       });
     }
+    if (isDesignDocLocation(path)) {
+      entries.push({ label: '回写本体', run: () => this.openAssetsDialog(path) });
+    }
     entries.push({
       label: '重命名文件',
       shortcut: '⇧F6',
@@ -207,6 +213,10 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
       label: editing ? '切换到效果预览' : '切换到编辑',
       run: () => void widget.open(editing ? 'preview' : 'edit')
     });
+    if (isDesignDocLocation(path)) {
+      entries.push({ label: '回写本体' }, { separator: true });
+      entries[entries.length - 2].run = () => this.openAssetsDialog(path);
+    }
     entries.push({
       label: '保存',
       shortcut: '⌘S',
@@ -214,6 +224,30 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
       run: () => void widget.save()
     });
     return entries;
+  }
+
+  protected openAssetsDialog(path: string): void {
+    void (async () => {
+      const preview = await this.assetsProposal.preview(path);
+      if (!preview.ok) {
+        await this.messages.warn(preview.error);
+        return;
+      }
+      showOverlay(close => (
+        <AssetsProposalDialog
+          preview={preview}
+          onCancel={close}
+          onConfirm={async () => {
+            const result = await this.assetsProposal.submit(path, preview.staleAssetIds);
+            if (result.ok) {
+              close();
+              await this.messages.info(result.message ?? '回写本体已写入');
+            }
+            return result;
+          }}
+        />
+      ));
+    })();
   }
 
   /** 通过 Monaco 控件执行真实编辑器动作 */

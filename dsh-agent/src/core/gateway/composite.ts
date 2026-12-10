@@ -6,7 +6,7 @@ import type { OntologyClient, OntologyEntityVO } from "./client"
 
 async function fetchAll(client: OntologyClient, entityType: string, opts?: { publishVersion?: number; includePayload?: boolean }): Promise<OntologyEntityVO[]> {
   const out: OntologyEntityVO[] = []
-  const limit = 200
+  const limit = 100
   for (let offset = 0; ; offset += limit) {
     const page = await client.publishedAssets({ entityType, publishVersion: opts?.publishVersion, offset, limit, includePayload: opts?.includePayload ?? true })
     const rows = page.list

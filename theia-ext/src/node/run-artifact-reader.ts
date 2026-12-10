@@ -175,12 +175,13 @@ export function readDeliveryMapView(input: {
       };
     };
     const runId = textOf(handoff.runId) || handoffRow.run_id || '';
-    const requirement = handoff.requirement ?? {};
-    const businessName = textOf(requirement.businessName) || '数仓设计文档';
-    const domainCodes = Array.isArray(requirement.domainCodes)
-      ? requirement.domainCodes.map(textOf).filter(Boolean)
+    // handoff.json 的 requirement 是既有外部持久化键，保持读取兼容。
+    const designDoc = handoff.requirement ?? {};
+    const businessName = textOf(designDoc.businessName) || '数仓设计文档';
+    const domainCodes = Array.isArray(designDoc.domainCodes)
+      ? designDoc.domainCodes.map(textOf).filter(Boolean)
       : [];
-    const docPath = textOf(requirement.docPath);
+    const docPath = textOf(designDoc.docPath);
     const dir = docPath ? path.basename(path.dirname(docPath)) : '';
     const name = businessName;
     const codeText = domainCodes.join('、');

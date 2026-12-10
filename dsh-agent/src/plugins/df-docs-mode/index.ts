@@ -1,7 +1,7 @@
 /** df-docs-mode 插件壳：docs 工具组 + 系统提示词（01 §9）+ 上下文注入器（01 §4）。
  *
- * 本体写面（validate/createDraft/commitMachineAsset）由 df-ontology-gateway 按
- * docs 模式白名单注册；本插件提供 docs 特有的确定性编排工具。
+ * 建议性本体校验（validate）由 df-ontology-gateway 按 docs 模式白名单注册；
+ * agent 不自动写入本体，手动回写本体由 Theia 右键入口执行。本插件提供 docs 特有的确定性编排工具。
  */
 import { fixLoopDecision, MAX_FIX_ROUNDS, type FixLoopState } from "../../core/context/fix-loop"
 import { buildContextPack } from "../../core/context/pack"
@@ -82,7 +82,7 @@ const DOCS_SYSTEM_PROMPT = `# 角色
 8. 不覆盖 provenance=user 的行（VDS_USER_LINE_PROTECTED 时给出显式理由并请求用户放行）。
 
 # 提交纪律
-9. run 收尾：回执锚定（提交回执 ontologyVersion 写回）→ vds_commitVersion 一次提交全部 patch。
+9. run 收尾：vds_commitVersion 一次提交全部 patch。不要调用或尝试寻找本体草稿/直提工具；本体写入由用户在文档右键「回写本体」手动执行。
 
 # PTC 批量纪律（P6）
 10. 当 run_code 可用时：多块修改优先在单个 run_code 程序内编排 vds_patchLines / vds_patchBatch / struct_draftMany 调用（一次模型轮次完成全部行级写入，逐条仍走行锚定协议与 provenance 保护）；不可用时用 vds_patchBatch 单轮批量替代，避免逐块多轮往返。`

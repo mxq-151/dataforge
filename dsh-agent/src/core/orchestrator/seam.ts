@@ -120,7 +120,7 @@ export function dequeueCodeTasks(root: string): CodeTaskItem[] {
 export async function reflowOpenQuestions(
   client: OntologyClient,
   gaps: GapItem[],
-  opts?: { requirementId?: string },
+  opts?: { designDocId?: string },
 ): Promise<EntityCommit[]> {
   if (gaps.length === 0) return []
   const ts = new Date().toISOString().slice(0, 10).replaceAll("-", "")
@@ -147,7 +147,7 @@ export async function reflowOpenQuestions(
 
 async function fetchAll(client: OntologyClient, publishVersion: number): Promise<OntologyEntityVO[]> {
   const out: OntologyEntityVO[] = []
-  const limit = 200
+  const limit = 100
   for (let offset = 0; ; offset += limit) {
     const page = await client.publishedAssets({ publishVersion, offset, limit, includePayload: true })
     const rows = page.list
