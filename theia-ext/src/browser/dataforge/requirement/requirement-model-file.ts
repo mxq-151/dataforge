@@ -48,18 +48,33 @@ export async function loadBrowserRequirementModel(input: {
   const documentHash = await sha256(input.document);
   let raw: unknown;
   try {
-    const modelPath = input.docUri.replace(/[^/]+_开发需求\.md$/, `${pathInfo.domain}_需求模型.json`);
-    if (input.readText) {
-      raw = JSON.parse(await input.readText(modelPath));
-    } else if (input.files) {
-      const modelUri = input.resolveUri ? input.resolveUri(modelPath) : modelPath;
-      const content = await input.files.read(modelUri.startsWith('file://') || modelUri.startsWith('/')
-        ? URI.fromFilePath(modelUri)
-        : new URI(modelUri));
-      raw = JSON.parse(content.value);
-    } else {
-      throw new Error('未提供需求模型文件读取能力');
+    const candidates = [
+      pathInfo.modelPath,
+      `docs/${pathInfo.domain}/${pathInfo.domain}_需求模型.json`,
+      `requirement-docs/${pathInfo.domain}/${pathInfo.domain}_需求模型.json`,
+    ];
+    let lastError: unknown;
+    let loaded = false;
+    for (const modelPath of candidates) {
+      try {
+        if (input.readText) {
+          raw = JSON.parse(await input.readText(modelPath));
+        } else if (input.files) {
+          const modelUri = input.resolveUri ? input.resolveUri(modelPath) : modelPath;
+          const content = await input.files.read(modelUri.startsWith('file://') || modelUri.startsWith('/')
+            ? URI.fromFilePath(modelUri)
+            : new URI(modelUri));
+          raw = JSON.parse(content.value);
+        } else {
+          throw new Error('未提供需求模型文件读取能力');
+        }
+        loaded = true;
+        break;
+      } catch (error) {
+        lastError = error;
+      }
     }
+    if (!loaded) throw lastError ?? new Error('需求模型不存在');
   } catch (error) {
     const notFound = /not found|ENOENT|404|不存在/i.test(error instanceof Error ? error.message : String(error));
     return {

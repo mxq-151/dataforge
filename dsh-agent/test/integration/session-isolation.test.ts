@@ -258,7 +258,7 @@ describe("ACP 会话级工作区", () => {
     fs.unlinkSync(vdsLink)
 
     const docsAgent = agent("jail-docs", workspace)
-    const docRelative = "requirement-docs/LINK/LINK_开发需求.md"
+    const docRelative = "docs/LINK/LINK_数仓设计.md"
     const docAbsolute = path.join(workspace, docRelative)
     fs.mkdirSync(path.dirname(docAbsolute), { recursive: true })
     const outsideDoc = path.join(outside, "escaped-requirement.md")

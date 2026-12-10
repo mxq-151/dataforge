@@ -1290,7 +1290,7 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
               title={
                 isRequirementDocPath(menuNode.name)
                   ? '保存为需求记录，校验上线后登记待审批提案'
-                  : '只有「{域}_开发需求.md」可以提交需求提案'
+                  : '只有「{域}_数仓设计.md」（历史 {域}_开发需求.md）可以提交需求提案'
               }
               onClick={() => {
                 const node = menuNode;

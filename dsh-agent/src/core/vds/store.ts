@@ -26,6 +26,8 @@ import { diffLines, diffToPatches } from "./line-diff"
 import { CODE_MODULE, parseCode, segmentStructureBroken, type ParsedCode } from "./parse-code"
 import { parseDoc } from "./parse-doc"
 import { openIndexStore, type EntityAnchorRecord, type IndexStore, type VersionRecord } from "./index-store"
+import { isMergedRequirementDocument, MERGED_DOCUMENT_PARTS } from "../../../../theia-ext/src/common/requirement-model"
+import { rebaseAgentRequirementModel, sha256Text } from "../requirement-model/store"
 
 export interface StagedEdit {
   runId?: string
@@ -274,26 +276,41 @@ export class VdsStore {
     const blockById = new Map(parsed.blocks.map((b) => [b.blockId, b]))
     const prov = this.lineAuthors(artifact, lines.length)
 
-    // 现有需求模型第 5/6/7/9 章由 docs_requirementModel 确定性投影；
+    // 现有需求文档的托管章节由 docs_requirementModel 确定性投影；
     // 行级工具不能绕过 hash/投影校验直接改写托管表格或验收/交付块。
-    if (/^(?:requirement-docs|docs)\/[^/]+\/[^/]+_开发需求\.md$/.test(artifact)) {
-      const managedChapters = new Map<number, { start: number; end: number }>()
-      const headings = [...content.matchAll(/^##\s+(\d+)\./gm)]
-      for (let index = 0; index < headings.length; index += 1) {
-        const no = Number(headings[index]?.[1])
-        if (![5, 6, 7, 9].includes(no)) continue
-        const startLine = content.slice(0, headings[index]!.index).split("\n").length
-        const endIndex = headings[index + 1]?.index ?? content.length
-        const endLine = content.slice(0, endIndex).split("\n").length
-        managedChapters.set(no, { start: startLine, end: endLine })
+    if (/^(?:requirement-docs|docs)\/[^/]+\/[^/]+(?:_数仓设计|_开发需求)\.md$/.test(artifact)) {
+      const managedSections = new Map<string, { start: number; end: number }>()
+      if (isMergedRequirementDocument(content)) {
+        // 单文档格式：托管 H3 小节（1.4~1.8、1.10、2.1~2.5）。
+        const managedNos = new Set(MERGED_DOCUMENT_PARTS.flatMap(part => part.sections.filter(section => section.managed).map(section => section.no)))
+        const headings = [...content.matchAll(/^###\s+(\d+)\.(\d+)\s+/gm)]
+        for (let index = 0; index < headings.length; index += 1) {
+          const no = `${headings[index]![1]}.${headings[index]![2]}`
+          if (!managedNos.has(no)) continue
+          const startLine = content.slice(0, headings[index]!.index).split("\n").length
+          const endIndex = headings[index + 1]?.index ?? content.length
+          const endLine = content.slice(0, endIndex).split("\n").length
+          managedSections.set(no, { start: startLine, end: endLine })
+        }
+      } else {
+        // 旧 9 章格式：托管第 5/6/7/9 章。
+        const headings = [...content.matchAll(/^##\s+(\d+)\./gm)]
+        for (let index = 0; index < headings.length; index += 1) {
+          const no = String(Number(headings[index]?.[1]))
+          if (![5, 6, 7, 9].map(String).includes(no)) continue
+          const startLine = content.slice(0, headings[index]!.index).split("\n").length
+          const endIndex = headings[index + 1]?.index ?? content.length
+          const endLine = content.slice(0, endIndex).split("\n").length
+          managedSections.set(no, { start: startLine, end: endLine })
+        }
       }
       for (const patch of patches) {
         const start = patch.lineStart
         const end = patch.op === "insert" ? Math.max(patch.lineStart, 1) : patch.lineEnd
-        for (const [chapter, range] of managedChapters) {
+        for (const [section, range] of managedSections) {
           if (start <= range.end && end >= range.start) {
-            throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `第 ${chapter} 章由结构化需求模型托管，禁止行级 patch；请使用 docs_requirementModel upsert`, {
-              details: { artifact, chapter, lineStart: start, lineEnd: end },
+            throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `第 ${section} 节由结构化需求模型托管，禁止行级 patch；请使用 docs_requirementModel upsert`, {
+              details: { artifact, section, lineStart: start, lineEnd: end },
             })
           }
         }
@@ -326,6 +343,7 @@ export class VdsStore {
 
     const nextContent = lines.join("\n")
     this.writeFileAtomic(this.abs(artifact), nextContent)
+    this.rebaseRequirementModelAfterAgentWrite(artifact, content)
 
     // 3. 入 run 暂存区（保持调用顺序），commitVersion 时落版本
     const staged = this.staging.get(artifact) ?? { runId: ctx?.runId, patches: [], blocksChanged: [] }
@@ -430,11 +448,22 @@ export class VdsStore {
       lines.splice(patch.lineStart - 1, 0, ...(patch.newContent ?? []))
     }
     this.writeFileAtomic(this.abs(artifact), lines.join("\n"))
+    this.rebaseRequirementModelAfterAgentWrite(artifact, content)
     const staged = this.staging.get(artifact) ?? { runId: ctx?.runId, patches: [], blocksChanged: [] }
     this.staging.set(artifact, staged)
     staged.patches.push(...patches)
     staged.blocksChanged.push(...blocksChanged)
     for (const patch of patches) this.emit(Events.vdsBlockPatched, { artifact, blockId: patch.blockId, op: patch.op })
+  }
+
+  /** 受管 Agent 写作后推进需求模型全文基线；不满足条件时保持 stale 让后续校验拦截。 */
+  private rebaseRequirementModelAfterAgentWrite(artifact: string, reviewedContent: string): void {
+    if (!/^(?:requirement-docs|docs)\/[^/]+\/[^/]+(?:_数仓设计|_开发需求)\.md$/.test(artifact)) return
+    rebaseAgentRequirementModel({
+      workspace: this.root,
+      docPath: artifact,
+      reviewedDocumentHash: sha256Text(reviewedContent),
+    })
   }
 
   // ── 版本提交 ─────────────────────────────────────────────────────

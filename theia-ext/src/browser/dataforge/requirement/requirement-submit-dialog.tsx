@@ -10,7 +10,7 @@ import { requirementTitleError } from './requirement-doc';
 export interface RequirementSubmitDialogProps {
   /** 需求文档绝对路径 */
   docPath: string;
-  /** 项目根：仅用于把文档路径显示成 requirement-docs/… 的相对形式 */
+  /** 项目根：仅用于把文档路径显示成工作区相对形式 */
   rootPath: string;
   initialTitle: string;
   onConfirm: (title: string) => Promise<FileOpResult>;

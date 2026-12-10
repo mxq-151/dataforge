@@ -43,7 +43,7 @@ export interface AgentKitTaskDef {
    * 不再影响命令模板选择。
    */
   inputKind: 'businessName' | 'freeform';
-  artifactSuffix?: '_开发需求.md';
+  artifactSuffix?: '_数仓设计.md' | '_开发需求.md';
 }
 
 export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
@@ -51,15 +51,15 @@ export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
     id: AGENTKIT_TASK_IDS.DOCS,
     label: '开发需求/设计文档',
     agent: 'docs-agent',
-    inputHint: '输入业务名称或需求描述；docs 模式会探索数据并生成 9 章开发需求文档',
+    inputHint: '输入业务名称或需求描述；docs 模式会探索数据并生成单文档（分析需求 + 数仓设计）',
     inputKind: 'businessName',
-    artifactSuffix: '_开发需求.md',
+    artifactSuffix: '_数仓设计.md',
   },
   [AGENTKIT_TASK_IDS.CODE]: {
     id: AGENTKIT_TASK_IDS.CODE,
     label: '数仓编码',
     agent: 'code-agent',
-    inputHint: '输入已生成的开发需求文档路径，例如 requirement-docs/销售渠道/销售渠道_开发需求.md',
+    inputHint: '输入已生成的文档路径，例如 docs/销售渠道/销售渠道_数仓设计.md',
     inputKind: 'businessName',
   },
 };
@@ -145,7 +145,7 @@ export async function validateAgentKitTaskInput(
   return { ok: true, args: value };
 }
 
-/** 读取 requirement-docs 下已生成文档的主题域目录；只供输入提示使用。 */
+/** 读取 docs（兼容历史 requirement-docs）下已生成文档的主题域目录；只供输入提示使用。 */
 export async function listRequirementDomains(workspacePath: string | undefined): Promise<string[]> {
   if (!workspacePath) return [];
   try {
@@ -153,20 +153,26 @@ export async function listRequirementDomains(workspacePath: string | undefined):
       window as unknown as { dataforge?: { fs?: (op: string, args: Record<string, unknown>) => Promise<unknown> } }
     ).dataforge;
     if (typeof bridge?.fs !== 'function') return [];
-    const root = `${workspacePath.replace(/[\\/]+$/, '')}/requirement-docs`;
-    const entries = await bridge.fs('readDir', { path: root });
-    const names = Array.isArray(entries)
-      ? (entries as DirEntry[]).filter((entry) => entry.isDirectory !== false).map((entry) => entry.name)
-      : [];
-    const domains: string[] = [];
-    for (const name of names) {
-      const children = await bridge.fs('readDir', { path: `${root}/${name}` });
-      const files = Array.isArray(children) ? (children as DirEntry[]) : [];
-      if (files.some((entry) => entry.isFile !== false && /_开发需求\.md$/.test(entry.name))) {
-        domains.push(name);
+    const domains = new Set<string>();
+    for (const directory of ['docs', 'requirement-docs']) {
+      try {
+        const root = `${workspacePath.replace(/[\\/]+$/, '')}/${directory}`;
+        const entries = await bridge.fs('readDir', { path: root });
+        const names = Array.isArray(entries)
+          ? (entries as DirEntry[]).filter((entry) => entry.isDirectory !== false).map((entry) => entry.name)
+          : [];
+        for (const name of names) {
+          const children = await bridge.fs('readDir', { path: `${root}/${name}` });
+          const files = Array.isArray(children) ? (children as DirEntry[]) : [];
+          if (files.some((entry) => entry.isFile !== false && /(?:_数仓设计|_开发需求)\.md$/.test(entry.name))) {
+            domains.add(name);
+          }
+        }
+      } catch {
+        // 新目录或历史目录不存在时继续扫描另一个。
       }
     }
-    return domains;
+    return [...domains];
   } catch {
     return [];
   }

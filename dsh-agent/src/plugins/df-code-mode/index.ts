@@ -24,7 +24,7 @@ const CODE_SYSTEM_PROMPT = `# 角色
 
 # 锚定纪律
 1. 新增实现必须写 @entity 注释；修改既有段保持段结构（@segment/@entity/@publish/@rule 跨语言一致）；
-2. 开发基准 = 任务包 baseline 发布快照（@publish），禁止依据工作区头；code_taskPackage 与 code_scaffold 必须传工作区相对 requirementDoc（requirement-docs/*_开发需求.md），由平台验证需求模型，禁止绕过。
+2. 开发基准 = 任务包 baseline 发布快照（@publish），禁止依据工作区头；code_taskPackage 与 code_scaffold 必须传工作区相对 requirementDoc（docs/*_数仓设计.md，兼容 *_开发需求.md 与 requirement-docs 历史路径），由平台验证需求模型，禁止绕过。
 
 # 行级纪律
 3. 先 vds_codeOutline 定位段 → vds_readCodeRange（±10 行）→ vds_patchCode 行级修改；全文件重写禁止；
@@ -70,7 +70,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       requirementDoc?: string
     }>({
       name: "code_taskPackage",
-      description: "组装开发任务包：必须提供 requirementDoc 并验证需求模型；baseline=publishVersion + 实体卡 + 代码基线 + 用户手改。组装期 stale 实体阻断（ONT_ENTITY_STALE）",
+      description: "组装开发任务包：必须提供 requirementDoc 并验证需求模型；引用需求模型 design 段（分层 + 交付对象→物理表映射）作为开发基线；baseline=publishVersion + 实体卡 + 代码基线 + 用户手改。组装期 stale 实体阻断（ONT_ENTITY_STALE）",
       parameters: objSchema(
         {
           task: str,
@@ -87,7 +87,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       execute: async (args, exec) => {
         const root = workspaceForCurrentCall(config)
         if (hasDataForgeRuntime() && !args.requirementDoc) {
-          throw new Error("E_REQUIREMENT_MODEL_REQUIRED: code 任务必须提供工作区相对 requirement-docs/*_开发需求.md 路径")
+          throw new Error("E_REQUIREMENT_MODEL_REQUIRED: code 任务必须提供工作区相对 docs/*_数仓设计.md 路径（兼容 *_开发需求.md 与 requirement-docs）")
         }
         const verified = args.requirementDoc
           ? loadVerifiedRequirementModel({ workspace: root, docPath: args.requirementDoc })
@@ -112,7 +112,16 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           currentPublishVersion: publishVersion,
         })
         runtime.publishVersion = pack.baseline.publishVersion
-        return ok({ ...pack, requirementModel: verified?.model })
+        const modelDesign = verified?.model?.design
+        const hasDeliveries = (verified?.model?.deliveryObjects ?? []).some(item => item.changeStatus !== "removed")
+        if (verified?.ok && hasDeliveries && !(modelDesign?.tableMappings?.length)) {
+          throw new Error("E_DESIGN_MISSING: 需求模型有交付对象但缺少 design.tableMappings；请先在 docs 轮执行 docs_requirementModel operation=design 定义分层与物理表映射")
+        }
+        return ok({
+          ...pack,
+          requirementModel: verified?.model,
+          design: modelDesign,
+        })
       },
     }),
     defineTool<{
@@ -147,7 +156,11 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           currentPublishVersion: publishVersion,
         })
         runtime.publishVersion = pack.baseline.publishVersion
-        const metric = pack.entities.metrics.find((m) => !args.metricId || m.entityId === args.metricId)
+        // 未显式指定 metricId 时，DWD 明细任务不应任意绑定第一个指标，
+        // 否则模板会把“平均评分”等无关口径写进订单明细骨架。
+        const metric = args.metricId
+          ? pack.entities.metrics.find((m) => m.entityId === args.metricId)
+          : undefined
         const skeleton = renderSkeleton(
           {
             templateId: args.templateId,

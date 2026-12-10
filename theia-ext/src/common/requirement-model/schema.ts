@@ -25,6 +25,27 @@ export const requirementOpenQuestionSchema = z.object({
   affects: z.array(z.string()).optional(),
 }).passthrough();
 
+export const requirementDesignLayerSchema = z.object({
+  code: z.string().trim().min(1).max(32),
+  purpose: z.string().optional(),
+}).passthrough();
+
+export const requirementDesignTableMappingSchema = z.object({
+  code: z.string().trim().min(1).max(160),
+  deliveryCode: z.string().trim().min(1),
+  layer: z.string().trim().min(1).max(32),
+  table: z.string().trim().min(1).max(160),
+  engine: z.string().optional(),
+  grain: z.string().optional(),
+  materializes: z.array(z.string().trim().min(1)).default([]),
+  sources: z.array(z.string().trim().min(1)).optional(),
+}).passthrough();
+
+export const requirementDesignSchema = z.object({
+  layers: z.array(requirementDesignLayerSchema).default([]),
+  tableMappings: z.array(requirementDesignTableMappingSchema).default([]),
+}).passthrough();
+
 export const requirementModelSchema = z.object({
   schemaVersion: z.literal(REQUIREMENT_MODEL_SCHEMA_VERSION),
   documentHash: hashSchema,
@@ -34,6 +55,7 @@ export const requirementModelSchema = z.object({
   acceptanceItems: z.array(requirementModelItemSchema).default([]),
   deliveryObjects: z.array(requirementModelItemSchema).default([]),
   openQuestions: z.array(requirementOpenQuestionSchema).default([]),
+  design: requirementDesignSchema.optional(),
   extra: z.record(z.string(), z.unknown()).optional(),
 }).passthrough();
 

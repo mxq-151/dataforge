@@ -440,7 +440,7 @@ export class DshAdapter implements AgentEngine {
         await client.request('session/prompt', {
           sessionId: acpSessionId,
           prompt: [{ type: 'text', text }]
-        });
+        }, 15 * 60_000);
       } catch (error) {
         if (this.client === client && this.started) throw error;
         // 进程代际已变化：重建 ACP 会话绑定后只重试一次，避免重复执行成功请求。
@@ -453,7 +453,7 @@ export class DshAdapter implements AgentEngine {
         await client.request('session/prompt', {
           sessionId: recoveredAcpId,
           prompt: [{ type: 'text', text }]
-        });
+        }, 15 * 60_000);
       }
 
       if (run.text) {

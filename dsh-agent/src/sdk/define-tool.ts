@@ -57,6 +57,17 @@ const OUTPUT_SCHEMA = {
   required: ["ok"],
 } as const
 
+/**
+ * dsh 要求工具返回值本身是 lossless JSON，而不只是 render 后的文本合法。
+ * 后端 VO 常有可选字段 undefined；直接返回会在 dsh 边界触发
+ * INVALID_TOOL_OUTPUT。这里与 renderText 的 JSON 序列化语义保持一致，
+ * 一次性清洗 undefined / NaN / Infinity / -0 等非 lossless 值。
+ */
+function toLosslessJson(value: unknown): unknown {
+  const text = JSON.stringify(value)
+  return text === undefined ? null : JSON.parse(text)
+}
+
 function renderText(args: unknown, value: unknown): Array<{ type: string; text?: string }> {
   return [{ type: "text", text: JSON.stringify(value) }]
 }
@@ -72,16 +83,17 @@ export function defineTool<A>(spec: ToolSpec<A>): DshToolDefinition {
     async execute(rawArgs: unknown, exec: ToolRunContext): Promise<unknown> {
       try {
         enforceExecutionMode(spec.name, spec.requiresMode, exec)
-        return await runWithAgent(exec.agent, async () => spec.execute(rawArgs as never, exec))
+        const output = await runWithAgent(exec.agent, async () => spec.execute(rawArgs as never, exec))
+        return toLosslessJson(output)
       } catch (error) {
         const err = error as { code?: string; message?: string; docLine?: number; details?: unknown }
         if (err && typeof err === "object" && err.code && err.message) {
-          return { ok: false, error: { code: err.code, message: err.message, docLine: err.docLine, details: err.details } }
+          return toLosslessJson({ ok: false, error: { code: err.code, message: err.message, docLine: err.docLine, details: err.details } })
         }
-        return {
+        return toLosslessJson({
           ok: false,
           error: { code: "E_INTERNAL", message: error instanceof Error ? error.message : String(error) },
-        }
+        })
       }
     },
   }

@@ -8,6 +8,23 @@
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import type { AssetReceipt, EntityCommit, Violation } from "../../shared/model"
 
+/** 发布资产 VO 兼容：assetId→entityId，{payload:{payload,relations}}→扁平 payload/relations。 */
+function normalizeEntity(raw: Record<string, unknown>): OntologyEntityVO {
+  const envelope = raw.payload && typeof raw.payload === "object" && !Array.isArray(raw.payload)
+    ? raw.payload as Record<string, unknown>
+    : {}
+  const nestedPayload = envelope.payload && typeof envelope.payload === "object"
+    ? envelope.payload as Record<string, unknown>
+    : undefined
+  const entityId = String(raw.entityId ?? raw.assetId ?? raw.id ?? "")
+  return {
+    ...(raw as unknown as OntologyEntityVO),
+    entityId,
+    payload: (nestedPayload ?? (raw.payload as Record<string, unknown> | undefined) ?? null),
+    relations: (envelope.relations ?? raw.relations ?? null) as OntologyEntityVO["relations"],
+  }
+}
+
 // ── 响应 VO（对齐 dsh-kit 与后端实际字段）────────────────────────────
 
 export interface SchemaEntityClassVO {
@@ -170,7 +187,7 @@ export class OntologyClient {
       total: Number(data["total"] ?? 0),
       publishVersion: data["publishVersion"] as number | undefined,
       entityType: data["entityType"] as string | undefined,
-      list: ((data["assets"] ?? data["list"] ?? data["rows"] ?? []) as OntologyEntityVO[]),
+      list: ((data["assets"] ?? data["list"] ?? data["rows"] ?? []) as Record<string, unknown>[]).map(normalizeEntity),
     }))
   }
 

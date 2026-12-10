@@ -189,6 +189,29 @@ describe("schema 同步", () => {
     expect(fs.existsSync(path.join(root, ".schema-cache/current.json"))).toBe(true)
   })
 
+  it("发布列表 assetId + 嵌套 payload 归一化为 entityId + 扁平字段", async () => {
+    const client = new OntologyClient({
+      apiHost: baseUrl,
+      fetchImpl: (async () => new Response(JSON.stringify({
+        code: 0,
+        data: {
+          total: 1,
+          assets: [{
+            assetId: "table:hive/olist_ods/olist_orders",
+            entityType: "SourceEntity",
+            payload: { payload: { table: "olist_orders", engine: "hive" }, relations: { hasField: ["f1"] } },
+          }],
+        },
+      }), { status: 200 })) as typeof fetch,
+    })
+    const page = await client.publishedAssets({ entityType: "SourceEntity", includePayload: true })
+    expect(page.list[0]).toMatchObject({
+      entityId: "table:hive/olist_ods/olist_orders",
+      payload: { table: "olist_orders", engine: "hive" },
+      relations: { hasField: ["f1"] },
+    })
+  })
+
   it("401 → ONT_403_ROLE", async () => {
     const client = new OntologyClient({ apiHost: baseUrl, fetchImpl: (async () => new Response(JSON.stringify({ code: 401, message: "未登录" }), { status: 401 })) as typeof fetch })
     await expect(client.schemaLatest()).rejects.toMatchObject({ code: "ONT_403_ROLE" })

@@ -117,6 +117,15 @@ describe("UC4 手改感知（文档侧）", () => {
   })
 })
 
+describe("watcher 异常边界", () => {
+  it("目录事件与已删除路径直接忽略，不抛 E_PATH_ESCAPE", () => {
+    fs.mkdirSync(path.join(root, "docs/olist"), { recursive: true })
+    expect(() => watcher.processChange("docs/olist")).not.toThrow()
+    expect(() => watcher.processChange("docs/olist/missing.md")).not.toThrow()
+    expect(events.some(e => e.type === "watcher.scan.error")).toBe(false)
+  })
+})
+
 describe("UC5 破坏修复", () => {
   it("围栏闭合被删 → watcher.block.broken，不落版本", () => {
     const broken = DOC.replace("```", "``")

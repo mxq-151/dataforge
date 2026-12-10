@@ -276,7 +276,7 @@ describe("DataForge requirementDoc 输入门禁", () => {
 
   it("有效模型可组包；省略/缺失/过期/投影篡改均拒绝", async () => {
     const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
-    const docPath = "requirement-docs/ORDER/ORDER_开发需求.md"
+    const docPath = "docs/ORDER/ORDER_开发需求.md"
     const absolute = path.join(root, docPath)
     fs.mkdirSync(path.dirname(absolute), { recursive: true })
     const base = [
@@ -291,6 +291,7 @@ describe("DataForge requirementDoc 输入门禁", () => {
       "## 9. 验收与交付", "", "（由结构化需求模型投影）",
     ].join("\n\n")
     let model = emptyRequirementModel()
+    model.indicators = [{ code: "M_ORDER_COUNT", name: "订单量", proposedId: "metric:order_count", fields: { caliber: "COUNT(DISTINCT order_id)", sourceTable: "olist_orders", unit: "单" } }]
     const document = projectRequirementModel(model, base)
     model = normalizeRequirementModel(model, { documentHash: sha256Text(document) })
     const finalDocument = projectRequirementModel(model, document)
@@ -302,11 +303,15 @@ describe("DataForge requirementDoc 输入门禁", () => {
     expect(omitted.error?.message).toContain("E_REQUIREMENT_MODEL_REQUIRED")
 
     const valid = await host.call("code_taskPackage", { task: "需求输入", requirementDoc: docPath }, codeAgent) as {
-      ok: boolean; data?: { requirementModel?: { schemaVersion: string }; baseline: { publishVersion: number } }
+      ok: boolean; data?: { requirementModel?: { schemaVersion: string }; baseline: { publishVersion: number }; design?: unknown }
     }
+    if (!valid.ok) console.log('VALID_TASKPACK_ERROR', JSON.stringify(valid))
     expect(valid.ok).toBe(true)
     expect(valid.data?.requirementModel?.schemaVersion).toBe("requirement-model/v1")
     expect(valid.data?.baseline.publishVersion).toBe(12)
+    // 不再生成第二份设计文档；无交付对象时 design 段可为空
+    expect(fs.existsSync(path.join(root, "docs/ORDER/ORDER_数仓设计.md"))).toBe(false)
+    expect(valid.data?.design).toBeUndefined()
 
     const missing = await host.call("code_taskPackage", { task: "缺失", requirementDoc: "requirement-docs/NONE/NONE_开发需求.md" }, codeAgent)
     expect(missing).toMatchObject({ ok: false })
@@ -316,7 +321,7 @@ describe("DataForge requirementDoc 输入门禁", () => {
     expect(stale).toMatchObject({ ok: false })
     fs.writeFileSync(absolute, finalDocument, "utf8")
 
-    const modelPath = path.join(root, "docs/ORDER/ORDER_需求模型.json")
+    const modelPath = path.join(root, ".vds/requirement-models/ORDER.json")
     const raw = JSON.parse(fs.readFileSync(modelPath, "utf8"))
     raw.indicators.push({ code: "X", name: "X", fields: {} })
     fs.writeFileSync(modelPath, JSON.stringify(raw), "utf8")

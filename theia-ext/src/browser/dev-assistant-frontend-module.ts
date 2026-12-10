@@ -43,7 +43,7 @@ export default new ContainerModule(bind => {
   bind(ScheduleSubmitService).toSelf().inSingletonScope();
   bind(EditorActionsService).toSelf().inSingletonScope();
   bind(CompileActionsService).toSelf().inSingletonScope();
-  // 需求提案：文件浏览器右键把 *_开发需求.md 保存为需求记录，校验上线后提交 proposed 条目
+  // 需求提案：文件浏览器右键把 *_数仓设计.md（历史 *_开发需求.md）保存为需求记录，校验上线后提交 proposed 条目
   bind(RequirementProposalService).toSelf().inSingletonScope();
   // 重命名：文件树与编辑器标签共用（脏编辑器拦截 / 标签跟随 / cwd 收敛）
   bind(FileRenameService).toSelf().inSingletonScope();

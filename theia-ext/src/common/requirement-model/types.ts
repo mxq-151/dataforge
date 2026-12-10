@@ -39,6 +39,39 @@ export interface RequirementOpenQuestion {
   affects?: string[];
 }
 
+/**
+ * 数仓设计段（设计侧契约）。
+ *
+ * 分层选型与“业务交付对象 → 物理表”映射只在这里定义；需求侧的
+ * deliveryObjects 只保留业务语义（粒度/指标构成），不携带物理字段。
+ */
+export interface RequirementDesignLayer {
+  /** 层码，取值限定 ods/dwd/dws/ads/dim/dqc/tmp。 */
+  code: string;
+  /** 该层职责一句话，如“主题汇总宽表”。 */
+  purpose?: string;
+}
+
+export interface RequirementDesignTableMapping {
+  code: string;
+  /** 对应 deliveryObjects.code。 */
+  deliveryCode: string;
+  layer: string;
+  /** 不带层前缀的物理表名，如 dwd_order_detail。 */
+  table: string;
+  engine?: string;
+  grain?: string;
+  /** 物化的指标 code 清单。 */
+  materializes: string[];
+  /** 来源资产/表（血缘上游）。 */
+  sources?: string[];
+}
+
+export interface RequirementDesign {
+  layers: RequirementDesignLayer[];
+  tableMappings: RequirementDesignTableMapping[];
+}
+
 export interface RequirementModel {
   schemaVersion: typeof REQUIREMENT_MODEL_SCHEMA_VERSION;
   /** 投影后的完整 Markdown sha256（不带 sha256: 前缀）。 */
@@ -49,6 +82,8 @@ export interface RequirementModel {
   acceptanceItems: RequirementModelItem[];
   deliveryObjects: RequirementModelItem[];
   openQuestions: RequirementOpenQuestion[];
+  /** 数仓设计段；旧模型读取时自动从 deliveryObjects 物理字段迁移。 */
+  design?: RequirementDesign;
   extra?: Record<string, unknown>;
 }
 

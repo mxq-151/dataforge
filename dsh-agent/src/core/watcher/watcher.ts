@@ -8,7 +8,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { fingerprint } from "../vds/fingerprint"
 import type { PlatformEvent, VdsStore } from "../vds/store"
-import { assertSafeWorkspaceFile, listWorkspaceFiles } from "../../sdk/session-context"
+import { assertSafeWorkspaceFile, listWorkspaceFiles, resolveInsideWorkspace } from "../../sdk/session-context"
 
 const WATCHED_DIRS = ["docs", "sql", "ddl", "spark-app", "flink-app"]
 
@@ -63,7 +63,7 @@ export class DiffWatcher {
         const watcher = fs.watch(abs, { recursive: true }, (_event, filename) => {
           if (!filename) return
           const rel = `${dir}/${filename.toString().replaceAll(path.sep, "/")}`
-          if (!this.isWatchedFile(rel)) return
+          if (!this.isWatchedFile(rel) || !this.isRegularFile(rel)) return
           this.pending.add(rel)
           this.scheduleFlush()
         })
@@ -126,8 +126,29 @@ export class DiffWatcher {
     this.debounceTimer = setTimeout(() => {
       const files = [...this.pending]
       this.pending.clear()
-      for (const file of files) this.processChange(file)
+      for (const file of files) {
+        try {
+          this.processChange(file)
+        } catch (error) {
+          // fs.watch 可能先报目录/临时文件/已删除路径；异步回调里的异常若逃逸，
+          // 会成为 uncaughtException 并终止整个 dsh 进程。单文件失败只记事件。
+          this.emit("watcher.scan.error", {
+            artifact: file,
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
+      }
     }, this.debounceMs)
+  }
+
+  private isRegularFile(rel: string): boolean {
+    try {
+      const absolute = path.join(this.root, rel)
+      return fs.lstatSync(absolute).isFile() && !fs.lstatSync(absolute).isSymbolicLink()
+    } catch {
+      // 原子替换的瞬时窗口或删除事件：交给周期扫描按当前磁盘状态兜底。
+      return false
+    }
   }
 
   /** 全量哈希快照（run 启动兜底，防 watcher 漏报）。
@@ -173,8 +194,14 @@ export class DiffWatcher {
 
   /** 处理一次外部变更（冻结 → diff → user 版本 / broken → 解冻）。 */
   processChange(artifact: string): void {
-    const abs = assertSafeWorkspaceFile(this.root, artifact)
-    if (!fs.existsSync(abs)) return
+    const abs = resolveInsideWorkspace(this.root, artifact)
+    // 新建/删除目录都会产生 watch 事件；目录不是文档产物，不能按普通文件读取。
+    try {
+      const stat = fs.lstatSync(abs)
+      if (!stat.isFile() || stat.isSymbolicLink()) return
+    } catch {
+      return
+    }
     const hash = fingerprint(fs.readFileSync(abs, "utf8"))
     const prev = this.hashes.get(artifact)
     if (prev === hash) return

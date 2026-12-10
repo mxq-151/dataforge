@@ -44,7 +44,7 @@ export class RequirementProposalService {
    */
   async draftTitle(path: string): Promise<{ ok: true; title: string } | { ok: false; error: string }> {
     if (!isRequirementDocPath(path)) {
-      return { ok: false, error: '只有「{域}_开发需求.md」可以提交需求提案' };
+      return { ok: false, error: '只有「{域}_数仓设计.md」（历史 {域}_开发需求.md）可以提交需求提案' };
     }
     const dirty = this.dirtyReason(path);
     if (dirty) {
@@ -61,7 +61,7 @@ export class RequirementProposalService {
   /** 提交需求提案：标题经用户在弹窗里确认后再落库（创建后不可编辑）。 */
   async submit(path: string, title: string): Promise<FileOpResult> {
     if (!isRequirementDocPath(path)) {
-      return { ok: false, error: '只有「{域}_开发需求.md」可以提交需求提案' };
+      return { ok: false, error: '只有「{域}_数仓设计.md」（历史 {域}_开发需求.md）可以提交需求提案' };
     }
     const invalid = requirementTitleError(title);
     if (invalid) {

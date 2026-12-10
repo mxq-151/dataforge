@@ -217,9 +217,9 @@ function severityOf(value: string): string {
   const raw = text(value);
   const upper = raw.toUpperCase();
   if (/^P[0-2]$/.test(upper)) return upper;
-  if (/阻断|错误|严重|CRITICAL|ERROR/.test(raw)) return 'P0';
-  if (/告警|警告|WARN/.test(raw)) return 'P1';
-  if (/提示|INFO/.test(raw)) return 'P2';
+  if (/阻断|错误|严重|高|CRITICAL|ERROR/.test(raw)) return 'P0';
+  if (/告警|警告|中|WARN/.test(raw)) return 'P1';
+  if (/提示|低|INFO/.test(raw)) return 'P2';
   return raw;
 }
 
@@ -229,7 +229,13 @@ function qualityRecord(item: RequirementModelItem): ProposalRecord {
   const target = text(fields.target ?? record.target);
   const targetAssetId = listOf(fields.targetAssetId)
     .find(id => /^(?:table|field|metric|bentity|bdomain|sourceentity|sourcefield):/i.test(id));
-  const targetKind = text(fields.targetKind)
+  const rawTargetKind = text(fields.targetKind);
+  const targetKind = ({
+    '字段': 'SourceField', '列': 'SourceField', field: 'SourceField', sourcefield: 'SourceField',
+    '表': 'SourceEntity', table: 'SourceEntity', sourceentity: 'SourceEntity',
+    '指标': 'Metric', metric: 'Metric',
+  } as Record<string, string>)[rawTargetKind.toLowerCase()]
+    || rawTargetKind
     || (/^metric:/i.test(target) ? 'Metric' : /\.[A-Za-z_][\w]*$/i.test(target) ? 'SourceField' : 'SourceEntity');
   return {
     ...record,

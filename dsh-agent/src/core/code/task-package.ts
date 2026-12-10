@@ -42,6 +42,20 @@ export interface TaskPackage {
   transitionalEntities: string[]
   /** 引擎权威值（目标表 SourceEntity.payload.engine；缺失时 undefined → 任务包显式标注）。 */
   engine?: string
+  /** 数仓设计段（来自需求模型 design；分层与物理表映射的唯一权威）。 */
+  design?: {
+    layers: Array<{ code: string; purpose?: string }>
+    tableMappings: Array<{
+      code: string
+      deliveryCode: string
+      layer: string
+      table: string
+      engine?: string
+      grain?: string
+      materializes: string[]
+      sources?: string[]
+    }>
+  }
   warnings: string[]
 }
 
@@ -146,10 +160,14 @@ export async function buildTaskPackage(
     entities: {
       metrics: focusMetrics,
       tables: focusTables,
-      fields: fields.filter((f) => tableIds.has(f.entityId.split("/")[0] ?? "")),
+      fields: fields.filter((f) => [...tableIds].some(tableId => f.entityId.startsWith(`${tableId}/`))),
       cleaning: cleaning.filter((c) => usedCleaningIds.has(c.entityId)),
       dimensions: dimensions.filter((d) => usedDimIds.has(d.entityId)),
-      qualityRules: qualityRules.filter((q) => toList(q.relations?.["on"]).some((on) => tableIds.has(on) || on.startsWith("dwd_") || on.startsWith("dws_"))),
+      qualityRules: qualityRules.filter((q) => toList(q.relations?.["on"]).some((on) =>
+        tableIds.has(on) ||
+        [...tableIds].some(tableId => on.startsWith(`${tableId}/`)) ||
+        on.startsWith("dwd_") || on.startsWith("dws_"),
+      )),
       lineage: lineage.filter((e) => tableIds.has(upstream(e)) || tableIds.has(downstream(e))),
     },
     userEdits: [],

@@ -6,14 +6,19 @@ import {
   REQUIREMENT_MODEL_SCHEMA_VERSION,
   requirementModelSchema,
   verifyRequirementModel,
+  verifyRequirementProjection,
   type RequirementModel,
   type RequirementModelIssue,
   type RequirementModelItem,
   type RequirementCollection,
 } from "../../../../theia-ext/src/common/requirement-model"
-import { requirementModelPathForDoc } from "../../../../theia-ext/src/common/requirement-model/path"
+import {
+  legacyRequirementModelRelativePath,
+  requirementModelPathForDoc,
+} from "../../../../theia-ext/src/common/requirement-model/path"
 import { resolveInsideWorkspace } from "../../sdk/session-context"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
+import { migrateLegacyDeliveryToDesign, normalizeModelItemInput } from "./mapping"
 
 const COLLECTIONS: RequirementCollection[] = ["indicators", "cleaningRules", "qualityRules", "acceptanceItems", "deliveryObjects"]
 
@@ -61,7 +66,8 @@ export function normalizeRequirementModel(input: unknown, options: { documentHas
   const model = { ...raw, documentHash: options.documentHash.replace(/^sha256:/, "") } as RequirementModel
   for (const collection of COLLECTIONS) {
     const before = new Map((previous?.[collection] ?? []).map(item => [item.code.toUpperCase(), item]))
-    model[collection] = raw[collection].map(item => {
+    model[collection] = raw[collection].map(rawItem => {
+      const item = normalizeModelItemInput(rawItem)
       const old = before.get(item.code.toUpperCase())
       const contentHash = itemContentHash(item)
       return {
@@ -74,7 +80,7 @@ export function normalizeRequirementModel(input: unknown, options: { documentHas
       } as never
     }) as never
   }
-  return model
+  return migrateLegacyDeliveryToDesign(model)
 }
 
 export function modelPathForDocument(docPath: string): string {
@@ -83,13 +89,34 @@ export function modelPathForDocument(docPath: string): string {
   return info.modelPath
 }
 
+function legacyModelPathsForDocument(docPath: string): string[] {
+  const info = requirementModelPathForDoc(docPath)
+  if (!info) return []
+  return [
+    legacyRequirementModelRelativePath(info.domain),
+    `requirement-docs/${info.domain}/${info.domain}_需求模型.json`,
+  ]
+}
+
 export function readRequirementModel(workspace: string, docPath: string): RequirementModel | null {
   const modelPath = modelPathForDocument(docPath)
   try {
-    const absolute = resolveInsideWorkspace(workspace, modelPath)
-    return requirementModelSchema.parse(JSON.parse(fs.readFileSync(absolute, "utf8"))) as RequirementModel
+    let text: string | undefined
+    for (const candidate of [modelPath, ...legacyModelPathsForDocument(docPath)]) {
+      try {
+        text = fs.readFileSync(resolveInsideWorkspace(workspace, candidate), "utf8")
+        break
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") throw error
+      }
+    }
+    if (text === undefined) return null
+    const parsed = requirementModelSchema.parse(JSON.parse(text)) as RequirementModel
+    for (const collection of COLLECTIONS) {
+      parsed[collection] = parsed[collection].map(item => normalizeModelItemInput(item)) as never
+    }
+    return migrateLegacyDeliveryToDesign(parsed)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException)?.code === "ENOENT") return null
     if (error instanceof RequirementModelError) throw error
     throw new RequirementModelError("E_REQUIREMENT_MODEL_INVALID", `需求模型格式非法：${error instanceof Error ? error.message : String(error)}`)
   }
@@ -154,6 +181,49 @@ export function loadVerifiedRequirementModel(input: { workspace: string; docPath
     }
   }
   return { ok: true, issues: [], model, modelPath, document, documentHash }
+}
+
+/**
+ * Agent 通过受管 VDS 工具修改非托管章节后，让模型基线跟随当前全文。
+ *
+ * 这不是对外部 hash 漂移的放行：只由 vds_* 写入口调用，并且要求模型可解析、
+ * 写入前全文 hash 正是模型审查基线、托管章节投影仍逐字一致。返回是否完成同步。
+ */
+export function rebaseAgentRequirementModel(input: {
+  workspace: string
+  docPath: string
+  /** 本次受管 Agent 写入前的全文；必须与模型审查基线完全一致。 */
+  reviewedDocumentHash: string
+}): boolean {
+  const { workspace, docPath, reviewedDocumentHash } = input
+  let model: RequirementModel | null
+  try {
+    model = readRequirementModel(workspace, docPath)
+    if (!model || model.schemaVersion !== REQUIREMENT_MODEL_SCHEMA_VERSION) return false
+  } catch {
+    return false
+  }
+
+  try {
+    const modelHash = normalizeStoredHash(model.documentHash)
+    if (modelHash !== normalizeStoredHash(reviewedDocumentHash)) return false
+
+    const document = fs.readFileSync(resolveInsideWorkspace(workspace, docPath), "utf8")
+    if (verifyRequirementProjection(model, document).length > 0) return false
+
+    const documentHash = sha256Text(document)
+    if (modelHash === documentHash) return true
+    const rebased = normalizeRequirementModel(model, { documentHash, previous: model })
+    writeRequirementModel(workspace, docPath, rebased)
+    return true
+  } catch {
+    // 同步只是避免 Agent 写作被旧 hash 锁死；失败时保留旧基线，由严格校验报错。
+    return false
+  }
+}
+
+function normalizeStoredHash(value: string | undefined): string {
+  return String(value ?? "").replace(/^sha256:/, "").toLowerCase()
 }
 
 export function writeRequirementModel(workspace: string, docPath: string, model: RequirementModel): string {

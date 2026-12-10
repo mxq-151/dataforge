@@ -1,18 +1,20 @@
 /**
  * 需求文档判定、标题解析与需求状态文案（纯逻辑，零 React / 零网络）。
  *
- * 约定路径：requirement-docs/{域}/{域}_开发需求.md——req-doc 3.1 起每域只产出一份 9 章合并文档。
- * 文件浏览器右键「需求提案」只对 `*_开发需求.md` 开放；提交时的默认标题取正文一级标题
- * （真实文档形如 `# 客户域 开发需求`），没有一级标题时退回文件名。
+ * 默认路径：docs/{域}/{域}_数仓设计.md（单文档 = 分析需求 + 数仓设计）；
+ * 历史 {域}_开发需求.md 与 requirement-docs 路径继续兼容。
+ * 文件浏览器右键「需求提案」对两种后缀都开放；提交时的默认标题取正文一级标题，
+ * 没有一级标题时退回文件名。
  *
  * 单独成模块的原因：菜单判定（React 视图）、提交服务（注入 FileService / 网络层）与单测
  * 都只依赖这段判断，不必把 Monaco / fetch 拖进各自的依赖图。
  */
 
-/** 需求文档文件名主干后缀 */
-const REQUIREMENT_DOC_STEM_SUFFIX = '_开发需求';
-/** 需求文档文件名后缀（判定时大小写不敏感） */
-const REQUIREMENT_DOC_SUFFIX = `${REQUIREMENT_DOC_STEM_SUFFIX}.md`;
+/** 需求文档文件名主干后缀（首个为当前规范，其余为历史兼容） */
+const REQUIREMENT_DOC_STEM_SUFFIXES = [
+  { suffix: '_数仓设计', label: '数仓设计' },
+  { suffix: '_开发需求', label: '开发需求' }
+] as const;
 /** 需求标题长度上限：与后端列宽/输入校验保持一致 */
 export const MAX_REQUIREMENT_TITLE_LENGTH = 200;
 
@@ -23,17 +25,23 @@ export function baseNameOf(path: string): string {
   return index >= 0 ? clean.slice(index + 1) : clean;
 }
 
-/** 是否为开发需求文档：`{域}_开发需求.md`（大小写不敏感） */
+/** 是否为需求文档：`{域}_数仓设计.md` 或历史 `{域}_开发需求.md`（大小写不敏感） */
 export function isRequirementDocPath(path: string): boolean {
-  return baseNameOf(path).toLowerCase().endsWith(REQUIREMENT_DOC_SUFFIX.toLowerCase());
+  return matchedSuffix(baseNameOf(path)) !== undefined;
 }
 
-/** 文件名退回的默认标题：`客户域_开发需求.md` → `客户域 开发需求` */
+function matchedSuffix(name: string): typeof REQUIREMENT_DOC_STEM_SUFFIXES[number] | undefined {
+  const lower = name.toLowerCase();
+  return REQUIREMENT_DOC_STEM_SUFFIXES.find(item => lower.endsWith(`${item.suffix}.md`.toLowerCase()));
+}
+
+/** 文件名退回的默认标题：`客户域_数仓设计.md` → `客户域 数仓设计` */
 export function fallbackRequirementTitle(path: string): string {
   const name = baseNameOf(path);
   const stem = name.replace(/\.md$/i, '');
-  if (isRequirementDocPath(path) && stem.toLowerCase().endsWith(REQUIREMENT_DOC_STEM_SUFFIX)) {
-    return `${stem.slice(0, stem.length - REQUIREMENT_DOC_STEM_SUFFIX.length)} 开发需求`.trim();
+  const matched = matchedSuffix(name);
+  if (matched && stem.endsWith(matched.suffix)) {
+    return `${stem.slice(0, stem.length - matched.suffix.length)} ${matched.label}`.trim();
   }
   return stem || name;
 }
