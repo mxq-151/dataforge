@@ -158,7 +158,7 @@ describe("W1 新指标全链路", () => {
     }
     expect(scaffold.ok).toBe(true)
     const file = scaffold.data!.file!
-    expect(file).toBe("sql/hive/dwd/dwd_order_etl.sql")
+    expect(file).toBe("sql/hive/dwd/dwd_order.sql")
 
     const outline = (await host.call("vds_codeOutline", { file })) as { ok: boolean; data?: { segments: Array<{ segmentId: string; lineStart: number; lineEnd: number }>; filePublish?: number } }
     expect(outline.data?.filePublish).toBe(12)
@@ -210,7 +210,7 @@ describe("W1 新指标全链路", () => {
   })
 
   it("fixture 可用时 runDqRule 确定性评估 NOT_NULL", async () => {
-    const file = "sql/hive/dwd/dwd_order_etl.sql"
+    const file = "sql/hive/dwd/dwd_order.sql"
     const dq = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as { data?: { metrics?: { violations?: number } } }).data!
     expect(dq.metrics?.violations).toBe(1)
   })
@@ -218,7 +218,7 @@ describe("W1 新指标全链路", () => {
 
 describe("W5 缺陷修复", () => {
   it("注入静态错误 → dry-run 带行号 → patchCode 修复 → dry-run 通过（≤3 轮）", async () => {
-    const file = "sql/hive/dwd/dwd_order_etl.sql"
+    const file = "sql/hive/dwd/dwd_order.sql"
     // 注入错误：加一行未闭合括号
     const lines = fs.readFileSync(path.join(root, file), "utf8").split("\n")
     const insertAt = lines.length
@@ -359,7 +359,7 @@ describe("UC8 多引擎落位", () => {
     const dorisEtl = (await host.call("code_scaffold", { templateId: "etl-dwd-doris-sql", engine: "doris", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
       data?: { file: string }
     }
-    expect(dorisEtl.data!.file).toBe("sql/doris/dwd/dwd_order_etl.sql")
+    expect(dorisEtl.data!.file).toBe("sql/doris/dwd/dwd_order.sql")
   })
 })
 
@@ -380,6 +380,6 @@ function storeStale(entityId: string, stale: boolean): void {
 function ensureAnchor(entityId: string): void {
   const store = (host as unknown as Record<string, unknown>).vds as import("../../src/core/vds/store").VdsStore
   if (store.anchors({ entityId }).length === 0) {
-    store.setAnchors("sql/hive/dwd/dwd_order_etl.sql", [{ entityId, entityType: "Metric", artifact: "sql/hive/dwd/dwd_order_etl.sql", blockId: `${entityId}` }])
+    store.setAnchors("sql/hive/dwd/dwd_order.sql", [{ entityId, entityType: "Metric", artifact: "sql/hive/dwd/dwd_order.sql", blockId: `${entityId}` }])
   }
 }

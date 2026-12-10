@@ -57,6 +57,10 @@ function resolveFile(templateId: string, engine: Engine, tableId: string): strin
   if (templateId.includes("flink-python")) return `flink-app/src/main/python/com/dataforge/${layer}/${domain}_${purpose}.py`
   if (templateId.includes("flink-java")) return `flink-app/src/main/java/com/dataforge/${layer}/${capitalize(domain)}${capitalize(purpose)}.java`
   if (templateId.startsWith("dq-job")) return sqlArtifactPath(layout, engine, "dqc", domain, "dqc")
+  // 一个目标表对应一个独立作业文件；不能只按“层_域_用途”命名，
+  // 否则同一订单域的 detail/review/delivery 会错误复用同一个 SQL 文件。
+  const safeTable = tableId.replace(/[^A-Za-z0-9_.-]/g, "_")
+  if (safeTable.startsWith(`${layer}_`)) return `sql/${engine}/${layer}/${safeTable}.sql`
   return sqlArtifactPath(layout, engine, layer, domain, purpose)
 }
 
