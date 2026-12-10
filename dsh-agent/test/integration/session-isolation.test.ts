@@ -178,7 +178,7 @@ describe("ACP 会话级工作区", () => {
     // 即使调用方绕过工具可见性直接 dispatch，执行层也必须复查模式。
     const docsCannotCode = await host.call("vds_newCodeFile", { file: "sql/hive/dwd/x.sql", content: "select 1" }, docsAgent)
     expect(docsCannotCode).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
-    const codeCannotDocs = await host.call("docs_requirementModel", { operation: "validate", docPath: "requirement-docs/X/X_开发需求.md" }, codeAgent)
+    const codeCannotDocs = await host.call("docs_designDoc", { operation: "validate", docPath: "docs/X/X_数仓设计.md" }, codeAgent)
     expect(codeCannotDocs).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
 
     // 旧实现的可预测临时文件 x.sql.tmp 不能成为写出工作区的通道。
@@ -199,7 +199,7 @@ describe("ACP 会话级工作区", () => {
     expect(nativeWrite).toContain("E_TOOL_FORBIDDEN")
     const nativeBash = guards[0]!({ name: "bash", agent: docsAgent, arguments: { command: "cat /etc/passwd" } }) as string
     expect(nativeBash).toContain("E_TOOL_FORBIDDEN")
-    const codeReadsMarkdown = guards[0]!({ name: "read", agent: codeAgent, arguments: { file_path: "requirement-docs/X_开发需求.md" } }) as string
+    const codeReadsMarkdown = guards[0]!({ name: "read", agent: codeAgent, arguments: { file_path: "docs/X/X_数仓设计.md" } }) as string
     expect(codeReadsMarkdown).toContain("E_TOOL_FORBIDDEN")
     const codeReadsSql = guards[0]!({ name: "read", agent: codeAgent, arguments: { file_path: "sql/hive/x.sql" } }) as string
     expect(codeReadsSql).toContain("E_TOOL_FORBIDDEN")
@@ -261,11 +261,11 @@ describe("ACP 会话级工作区", () => {
     const docRelative = "docs/LINK/LINK_数仓设计.md"
     const docAbsolute = path.join(workspace, docRelative)
     fs.mkdirSync(path.dirname(docAbsolute), { recursive: true })
-    const outsideDoc = path.join(outside, "escaped-requirement.md")
+    const outsideDoc = path.join(outside, "escaped-design.md")
     fs.writeFileSync(outsideDoc, "outside")
     fs.unlinkSync(outsideDoc)
     fs.symlinkSync(outsideDoc, docAbsolute)
-    const dangling = await host.call("docs_scaffold", { kind: "requirement", domain: "LINK" }, docsAgent)
+    const dangling = await host.call("docs_scaffold", { kind: "design", domain: "LINK" }, docsAgent)
     expect(dangling).toMatchObject({ ok: false, error: { code: "E_PATH_ESCAPE" } })
     expect(fs.existsSync(outsideDoc)).toBe(false)
     expect(fs.lstatSync(docAbsolute).isSymbolicLink()).toBe(true)

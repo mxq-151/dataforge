@@ -13,8 +13,8 @@ import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
 import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyCodeMode } from "../../src/plugins/df-code-mode"
 import { staticLint } from "../../src/core/code/sandbox"
-import { emptyRequirementModel, normalizeRequirementModel, sha256Text, writeRequirementModel } from "../../src/core/requirement-model/store"
-import { projectRequirementModel } from "../../../theia-ext/src/common/requirement-model"
+import { emptyDesignDocModel, normalizeDesignDocModel, sha256Text, writeDesignDocModel } from "../../src/core/design-doc-model/store"
+import { projectDesignDocModel } from "../../../theia-ext/src/common/design-doc-model"
 
 let root: string
 let host: TestHost
@@ -246,12 +246,12 @@ describe("W5 缺陷修复", () => {
   })
 })
 
-describe("DataForge requirementDoc 输入门禁", () => {
+describe("DataForge designDoc 输入门禁", () => {
   const previousRuntime = process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR
   const previousBridge = process.env.DATAFORGE_DSH_BRIDGE_URL
   const previousToken = process.env.DATAFORGE_DSH_BRIDGE_TOKEN
   let contextDir = ""
-  const acpId = "code-requirement-gate"
+  const acpId = "code-design-doc-gate"
 
   beforeAll(() => {
     contextDir = path.join(root, "dataforge-contexts")
@@ -260,7 +260,7 @@ describe("DataForge requirementDoc 输入门禁", () => {
     process.env.DATAFORGE_DSH_BRIDGE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     process.env.DATAFORGE_DSH_BRIDGE_TOKEN = "capability"
     fs.writeFileSync(path.join(contextDir, `s-${encodeURIComponent(acpId)}.json`), JSON.stringify({
-      schemaVersion: 3, acpSessionId: acpId, dataforgeSessionId: "df-code-requirement", turnId: "turn-1",
+      schemaVersion: 3, acpSessionId: acpId, dataforgeSessionId: "df-code-design-doc", turnId: "turn-1",
       mode: "code", workspace: root, taskProfile: "dw-dev", bridgeUrl: process.env.DATAFORGE_DSH_BRIDGE_URL,
     }))
   })
@@ -276,7 +276,7 @@ describe("DataForge requirementDoc 输入门禁", () => {
 
   it("有效模型可组包；省略/缺失/过期/投影篡改均拒绝", async () => {
     const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
-    const docPath = "docs/ORDER/ORDER_开发需求.md"
+    const docPath = "docs/ORDER/ORDER_数仓设计.md"
     const absolute = path.join(root, docPath)
     fs.mkdirSync(path.dirname(absolute), { recursive: true })
     const base = [
@@ -284,48 +284,48 @@ describe("DataForge requirementDoc 输入门禁", () => {
       "## 2. 背景与目标", "", "（待补充）",
       "## 3. 范围与边界", "", "（待补充）",
       "## 4. 数据源与指标体系", "", "（待补充）",
-      "## 5. 指标定义", "", "（由结构化需求模型投影）",
-      "## 6. 数据清洗规则", "", "（由结构化需求模型投影）",
-      "## 7. 数据质量规则", "", "（由结构化需求模型投影）",
+      "## 5. 指标定义", "", "（由结构化设计文档模型投影）",
+      "## 6. 数据清洗规则", "", "（由结构化设计文档模型投影）",
+      "## 7. 数据质量规则", "", "（由结构化设计文档模型投影）",
       "## 8. 时效、口径与假设", "", "（待补充）",
-      "## 9. 验收与交付", "", "（由结构化需求模型投影）",
+      "## 9. 验收与交付", "", "（由结构化设计文档模型投影）",
     ].join("\n\n")
-    let model = emptyRequirementModel()
+    let model = emptyDesignDocModel()
     model.indicators = [{ code: "M_ORDER_COUNT", name: "订单量", proposedId: "metric:order_count", fields: { caliber: "COUNT(DISTINCT order_id)", sourceTable: "olist_orders", unit: "单" } }]
-    const document = projectRequirementModel(model, base)
-    model = normalizeRequirementModel(model, { documentHash: sha256Text(document) })
-    const finalDocument = projectRequirementModel(model, document)
+    const document = projectDesignDocModel(model, base)
+    model = normalizeDesignDocModel(model, { documentHash: sha256Text(document) })
+    const finalDocument = projectDesignDocModel(model, document)
     fs.writeFileSync(absolute, finalDocument, "utf8")
-    writeRequirementModel(root, docPath, model)
+    writeDesignDocModel(root, docPath, model)
 
-    const omitted = await host.call("code_taskPackage", { task: "省略需求" }, codeAgent) as { error?: { message?: string } }
+    const omitted = await host.call("code_taskPackage", { task: "省略文档" }, codeAgent) as { error?: { message?: string } }
     expect(omitted).toMatchObject({ ok: false })
-    expect(omitted.error?.message).toContain("E_REQUIREMENT_MODEL_REQUIRED")
+    expect(omitted.error?.message).toContain("E_DESIGN_DOC_REQUIRED")
 
-    const valid = await host.call("code_taskPackage", { task: "需求输入", requirementDoc: docPath }, codeAgent) as {
-      ok: boolean; data?: { requirementModel?: { schemaVersion: string }; baseline: { publishVersion: number }; design?: unknown }
+    const valid = await host.call("code_taskPackage", { task: "文档输入", designDoc: docPath }, codeAgent) as {
+      ok: boolean; data?: { designDocModel?: { schemaVersion: string }; baseline: { publishVersion: number }; design?: unknown }
     }
     if (!valid.ok) console.log('VALID_TASKPACK_ERROR', JSON.stringify(valid))
     expect(valid.ok).toBe(true)
-    expect(valid.data?.requirementModel?.schemaVersion).toBe("requirement-model/v1")
+    expect(valid.data?.designDocModel?.schemaVersion).toBe("design-doc/v1")
     expect(valid.data?.baseline.publishVersion).toBe(12)
-    // 不再生成第二份设计文档；无交付对象时 design 段可为空
-    expect(fs.existsSync(path.join(root, "docs/ORDER/ORDER_数仓设计.md"))).toBe(false)
+    // 不再生成第二份设计文档；输入文档即唯一落盘产物，无交付对象时 design 段可为空
+    expect(fs.existsSync(path.join(root, "docs/ORDER/ORDER_数仓设计.md"))).toBe(true)
     expect(valid.data?.design).toBeUndefined()
 
-    const missing = await host.call("code_taskPackage", { task: "缺失", requirementDoc: "requirement-docs/NONE/NONE_开发需求.md" }, codeAgent)
+    const missing = await host.call("code_taskPackage", { task: "缺失", designDoc: "docs/NONE/NONE_数仓设计.md" }, codeAgent)
     expect(missing).toMatchObject({ ok: false })
 
     fs.appendFileSync(absolute, "\n外部修改")
-    const stale = await host.call("code_taskPackage", { task: "过期", requirementDoc: docPath }, codeAgent)
+    const stale = await host.call("code_taskPackage", { task: "过期", designDoc: docPath }, codeAgent)
     expect(stale).toMatchObject({ ok: false })
     fs.writeFileSync(absolute, finalDocument, "utf8")
 
-    const modelPath = path.join(root, ".vds/requirement-models/ORDER.json")
+    const modelPath = path.join(root, ".vds/design-docs/ORDER.json")
     const raw = JSON.parse(fs.readFileSync(modelPath, "utf8"))
     raw.indicators.push({ code: "X", name: "X", fields: {} })
     fs.writeFileSync(modelPath, JSON.stringify(raw), "utf8")
-    const tampered = await host.call("code_taskPackage", { task: "篡改", requirementDoc: docPath }, codeAgent)
+    const tampered = await host.call("code_taskPackage", { task: "篡改", designDoc: docPath }, codeAgent)
     expect(tampered).toMatchObject({ ok: false })
   })
 })

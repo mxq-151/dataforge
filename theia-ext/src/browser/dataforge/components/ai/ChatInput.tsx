@@ -13,7 +13,7 @@ import useAutoCompleteData, { AutoCompleteItem } from '../../hooks/useAutoComple
 import {
   AGENTKIT_TASK_IDS,
   AGENTKIT_TASKS,
-  listRequirementDomains,
+  listDesignDocDomains,
   resolveAgentKitTask,
   routeTaskInput,
   validateAgentKitTaskInput
@@ -194,11 +194,11 @@ const ChatInput: React.FC<ChatInputProps> = ({
       // 明显是提问/寒暄：不套命令模板、也不做产物校验，按普通对话发出去，
       // 由编排器自己的「对话分诊」回答（否则「你是谁」会被当成业务名称去查文档）。
       let route = routeTaskInput(agentKitTask, trimmed);
-      // 数仓开发的裸域名要按 docs（兼容 requirement-docs）下真实存在的目录判定；
+      // 数仓开发的裸域名要按 docs 下真实存在的目录判定；
       // 路径 / --req / 开发意图在无目录信息时已经能判成命令，只有裸域名需要再查一次。
       if (!route.command && agentKitTask.id === AGENTKIT_TASK_IDS.CODE) {
         route = routeTaskInput(agentKitTask, trimmed, {
-          requirementDomains: await listRequirementDomains(workspacePath)
+          designDocDomains: await listDesignDocDomains(workspacePath)
         });
       }
       if (!route.command) {

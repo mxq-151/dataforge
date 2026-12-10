@@ -8,10 +8,10 @@
  * 兼容旧 9 章格式：旧文档仍按原逻辑投影，设计轮可一次性升级为两部分结构。
  * 投影是幂等的：同模型重复生成得到完全相同的文本。
  */
-import { DOC_CHAPTERS } from '../requirement-document/outline';
-import { fieldsForKind, type RequirementFieldDefinition } from '../requirement-document/dictionary';
-import type { RequirementKind } from '../requirement-document/types';
-import type { RequirementModel, RequirementModelItem } from './types';
+import { DOC_CHAPTERS } from '../document-domain/outline';
+import { fieldsForKind, type DocFieldDefinition } from '../document-domain/dictionary';
+import type { DocItemKind } from '../document-domain/types';
+import type { DesignDocModel, DesignDocItem } from './types';
 import { defaultLayerPurpose, WAREHOUSE_LAYER_DEFINITIONS, WAREHOUSE_LAYER_ORDER } from './layers';
 import {
   MERGED_DOCUMENT_INTRO,
@@ -21,8 +21,8 @@ import {
   type MergedDocumentSection,
 } from './outline';
 
-export const MODEL_BLOCK_START = '<!-- DATAFORGE_REQUIREMENT_MODEL_START -->';
-export const MODEL_BLOCK_END = '<!-- DATAFORGE_REQUIREMENT_MODEL_END -->';
+export const MODEL_BLOCK_START = '<!-- DATAFORGE_DESIGN_DOC_START -->';
+export const MODEL_BLOCK_END = '<!-- DATAFORGE_DESIGN_DOC_END -->';
 
 const CHAPTER_BY_COLLECTION = {
   indicators: 5,
@@ -39,15 +39,15 @@ function escapeCell(value: string): string {
     .trim();
 }
 
-function itemLabel(item: RequirementModelItem): string {
+function itemLabel(item: DesignDocItem): string {
   return item.name || item.fields.name || item.code;
 }
 
-function activeItems(items: RequirementModelItem[]): RequirementModelItem[] {
+function activeItems(items: DesignDocItem[]): DesignDocItem[] {
   return items.filter(item => item.changeStatus !== 'removed');
 }
 
-function itemValue(item: RequirementModelItem, ...keys: string[]): string {
+function itemValue(item: DesignDocItem, ...keys: string[]): string {
   for (const key of keys) {
     const value = item.fields?.[key];
     if (value) return value;
@@ -74,7 +74,7 @@ const IDENTITY_COLUMNS: ProjectedColumn[] = [
   { key: 'status', label: '状态' },
 ];
 
-const EXTRA_COLUMNS: Record<RequirementKind, ProjectedColumn[]> = {
+const EXTRA_COLUMNS: Record<DocItemKind, ProjectedColumn[]> = {
   metric: [
     { key: 'sourceFields', label: '来源字段' },
     { key: 'refresh', label: '更新频率' },
@@ -95,7 +95,7 @@ const EXTRA_COLUMNS: Record<RequirementKind, ProjectedColumn[]> = {
   design: [],
 };
 
-function columnsFor(kind: RequirementKind): ProjectedColumn[] {
+function columnsFor(kind: DocItemKind): ProjectedColumn[] {
   const fields = fieldsForKind(kind);
   const preferred = kind === 'metric'
     ? ['code', 'name', 'meaning', 'domain', 'caliber', 'grain', 'time', 'drill', 'filter', 'source', 'unit', 'precision', 'owner']
@@ -103,7 +103,7 @@ function columnsFor(kind: RequirementKind): ProjectedColumn[] {
       ? ['code', 'name', 'phase', 'action', 'sourceTable', 'targetTable', 'sourceFields', 'targetFields', 'target', 'expression', 'exception', 'priority', 'version', 'rulesetCode', 'cleaningVersion']
       : ['code', 'name', 'type', 'target', 'severity', 'expression', 'handling', 'owner'];
   const primary = preferred.map((key) => fields.find((field) => field.key === key))
-    .filter((field): field is RequirementFieldDefinition => Boolean(field))
+    .filter((field): field is DocFieldDefinition => Boolean(field))
     .map((field) => ({ key: field.key, label: field.label }));
   const included = new Set(primary.map((column) => column.key));
   const missingRequired = fields
@@ -112,7 +112,7 @@ function columnsFor(kind: RequirementKind): ProjectedColumn[] {
   return [...primary, ...missingRequired, ...IDENTITY_COLUMNS, ...EXTRA_COLUMNS[kind]];
 }
 
-function valueFor(item: RequirementModelItem, key: string): string {
+function valueFor(item: DesignDocItem, key: string): string {
   if (key === 'code') return item.code;
   if (key === 'name') return item.name ?? item.fields.name ?? '';
   if (key === 'assetId') return item.assetId ?? '';
@@ -121,7 +121,7 @@ function valueFor(item: RequirementModelItem, key: string): string {
   return item.fields[key] ?? '';
 }
 
-function tableFor(items: RequirementModelItem[], kind: RequirementKind): string {
+function tableFor(items: DesignDocItem[], kind: DocItemKind): string {
   const columns = columnsFor(kind);
   const lines = [
     `| ${columns.map((column) => column.label).join(' | ')} |`,
@@ -135,7 +135,7 @@ function tableFor(items: RequirementModelItem[], kind: RequirementKind): string 
   return lines.join('\n');
 }
 
-function questionsBlock(model: RequirementModel): string {
+function questionsBlock(model: DesignDocModel): string {
   if (model.openQuestions.length === 0) return '';
   return tableText(
     ['问题编号', '待确认问题', '分类', '是否阻断', '影响', '状态'],
@@ -150,7 +150,7 @@ function questionsBlock(model: RequirementModel): string {
   );
 }
 
-function legacyChapterBody(model: RequirementModel, no: number): string {
+function legacyChapterBody(model: DesignDocModel, no: number): string {
   if (no === 5) return tableFor(model.indicators, 'metric');
   if (no === 6) return tableFor(model.cleaningRules, 'cleaning');
   if (no === 7) return tableFor(model.qualityRules, 'quality');
@@ -169,7 +169,7 @@ function splitChapters(document: string): Array<{ no: number; start: number; end
   });
 }
 
-function deliveryBlock(model: RequirementModel): string {
+function deliveryBlock(model: DesignDocModel): string {
   const acceptance = model.acceptanceItems.filter(item => item.changeStatus !== 'removed').map((item) =>
     `- ${item.code}：${itemLabel(item)}${item.fields.criteria ? `；验收标准=${item.fields.criteria}` : ''}`,
   );
@@ -204,7 +204,7 @@ function replaceDeliveryBlock(chapter: string, block: string): string {
 
 // ── 合并文档：第 1 部分（分析需求）────────────────────────────────
 
-function usageBlock(model: RequirementModel): string {
+function usageBlock(model: DesignDocModel): string {
   const objects = activeItems(model.deliveryObjects).map((item) => {
     const parts = [
       item.fields.grain ? `粒度=${item.fields.grain}` : '',
@@ -215,14 +215,14 @@ function usageBlock(model: RequirementModel): string {
   return ['#### 业务交付对象', '', ...(objects.length ? objects : ['- 暂无'])].join('\n');
 }
 
-function acceptanceBlock(model: RequirementModel): string {
+function acceptanceBlock(model: DesignDocModel): string {
   const items = activeItems(model.acceptanceItems).map((item) =>
     `- ${item.code}：${itemLabel(item)}${item.fields.criteria ? `；验收标准=${item.fields.criteria}` : ''}`,
   );
   return ['#### 验收项', '', ...(items.length ? items : ['- 暂无'])].join('\n');
 }
 
-function renderAnalysisSection(model: RequirementModel, no: string): string {
+function renderAnalysisSection(model: DesignDocModel, no: string): string {
   if (no === '1.4') return tableFor(model.indicators, 'metric');
   if (no === '1.5') return tableFor(model.cleaningRules, 'cleaning');
   if (no === '1.6') return tableFor(model.qualityRules, 'quality');
@@ -234,7 +234,7 @@ function renderAnalysisSection(model: RequirementModel, no: string): string {
 
 // ── 合并文档：第 2 部分（数仓设计）────────────────────────────────
 
-function designLayers(model: RequirementModel): Array<{ code: string; purpose?: string }> {
+function designLayers(model: DesignDocModel): Array<{ code: string; purpose?: string }> {
   const mappings = model.design?.tableMappings ?? [];
   const layers = [...(model.design?.layers ?? [])] as Array<{ code: string; purpose?: string }>;
   for (const mapping of mappings) {
@@ -247,12 +247,12 @@ function designLayers(model: RequirementModel): Array<{ code: string; purpose?: 
   });
 }
 
-function renderDesignSection(model: RequirementModel, no: string): string {
+function renderDesignSection(model: DesignDocModel, no: string): string {
   const mappings = model.design?.tableMappings ?? [];
   if (no === '2.1') {
     const layers = designLayers(model);
     if (layers.length === 0) {
-      return '（待设计轮定义：调用 docs_requirementModel operation=design 提交 layers 与 tableMappings。）';
+      return '（待设计轮定义：调用 docs_designDoc operation=design 提交 layers 与 tableMappings。）';
     }
     const countByLayer = new Map<string, number>();
     for (const mapping of mappings) countByLayer.set(mapping.layer, (countByLayer.get(mapping.layer) ?? 0) + 1);
@@ -279,7 +279,7 @@ function renderDesignSection(model: RequirementModel, no: string): string {
     const rows = metrics.flatMap((item) => {
       const matched = mappings.filter(mapping => mapping.materializes.includes(item.code));
       if (matched.length === 0) {
-        return [[item.code, itemLabel(item), '—', '未物化（待设计轮补充）', '—', '—']];
+        return [[item.code, itemLabel(item), '—', '未物化（待设计轮补充）', '—', '—', '—', '—']];
       }
       return matched.map(mapping => [
         item.code,
@@ -288,43 +288,105 @@ function renderDesignSection(model: RequirementModel, no: string): string {
         `${mapping.layer}.${mapping.table}`,
         mapping.engine ?? '—',
         mapping.grain || itemValue(item, 'grain', 'granularity') || '—',
+        mapping.expression || '—',
+        (mapping.sources ?? []).length ? (mapping.sources ?? []).join(', ') : '—',
       ]);
     });
-    return tableText(['指标编码', '指标名称', '层', '物理表', '引擎', '粒度'], rows);
+    return tableText(['指标编码', '指标名称', '层', '物理表', '引擎', '粒度', '物化表达式', '上游来源表'], rows);
   }
 
   if (no === '2.3') {
     const items = activeItems(model.cleaningRules);
     if (items.length === 0) return '（暂无清洗规则）';
+    // 设计轮提供 cleaningMappings 时按物理实现渲染；否则回退需求侧字段（旧文档兼容）。
+    const mappings = model.design?.cleaningMappings ?? [];
+    if (mappings.length === 0) {
+      return tableText(
+        ['编码', '名称', '阶段/动作', '源表', '目标表', '目标层级', '表达式', '异常处理'],
+        items.map(item => [
+          item.code,
+          itemLabel(item),
+          `${itemValue(item, 'phase')} / ${itemValue(item, 'action')}`,
+          itemValue(item, 'sourceTable', 'source'),
+          itemValue(item, 'targetTable'),
+          itemValue(item, 'targetLevel', 'targetLayer'),
+          itemValue(item, 'expression'),
+          itemValue(item, 'exception', 'exceptionHandling', 'onError'),
+        ]),
+      );
+    }
+    const byRule = new Map(mappings.map(mapping => [mapping.ruleCode, mapping]));
     return tableText(
-      ['编码', '名称', '阶段/动作', '源表', '目标表', '目标层级', '表达式', '异常处理'],
-      items.map(item => [
-        item.code,
-        itemLabel(item),
-        `${itemValue(item, 'phase')} / ${itemValue(item, 'action')}`,
-        itemValue(item, 'sourceTable', 'source'),
-        itemValue(item, 'targetTable'),
-        itemValue(item, 'targetLevel', 'targetLayer'),
-        itemValue(item, 'expression'),
-        itemValue(item, 'exception', 'exceptionHandling', 'onError'),
-      ]),
+      ['编码', '名称', '源表', '目标表', '引擎', '实现表达式', '异常处理'],
+      items.map((item) => {
+        const mapping = byRule.get(item.code);
+        if (!mapping) return [item.code, itemLabel(item), '—', '未映射（待设计轮补充）', '—', '—', '—'];
+        const target = mapping.targetTable
+          ? [mapping.targetLayer, mapping.targetTable].filter(Boolean).join('.')
+          : '';
+        return [
+          item.code,
+          itemLabel(item),
+          mapping.sourceTable || '—',
+          target || '—',
+          mapping.engine || '—',
+          mapping.expression || '—',
+          mapping.exception || '—',
+        ];
+      }),
     );
   }
 
   if (no === '2.4') {
     const items = activeItems(model.qualityRules);
     if (items.length === 0) return '（暂无质检规则）';
+    // 设计轮提供 qualityMappings 时按物理检测目标渲染；否则回退需求侧字段（旧文档兼容）。
+    const mappings = model.design?.qualityMappings ?? [];
+    if (mappings.length === 0) {
+      return tableText(
+        ['编码', '名称', '类型', '检测目标', '表达式', '严重级别', '处置'],
+        items.map(item => [
+          item.code,
+          itemLabel(item),
+          itemValue(item, 'type', 'ruleType'),
+          itemValue(item, 'target'),
+          itemValue(item, 'expression'),
+          itemValue(item, 'severity'),
+          itemValue(item, 'handling', 'remediation'),
+        ]),
+      );
+    }
+    const byRule = new Map(mappings.map(mapping => [mapping.ruleCode, mapping]));
     return tableText(
-      ['编码', '名称', '类型', '检测目标', '表达式', '严重级别', '处置'],
-      items.map(item => [
-        item.code,
-        itemLabel(item),
-        itemValue(item, 'type', 'ruleType'),
-        itemValue(item, 'target'),
-        itemValue(item, 'expression'),
-        itemValue(item, 'severity'),
-        itemValue(item, 'handling', 'remediation'),
-      ]),
+      ['编码', '名称', '类型', '检测目标', '表达式', '阈值', '严重级别', '处置', '触发'],
+      items.map((item) => {
+        const mapping = byRule.get(item.code);
+        if (!mapping) {
+          return [
+            item.code,
+            itemLabel(item),
+            itemValue(item, 'type', 'ruleType'),
+            '未映射（待设计轮补充）',
+            itemValue(item, 'expression'),
+            itemValue(item, 'threshold'),
+            itemValue(item, 'severity'),
+            itemValue(item, 'handling', 'remediation'),
+            itemValue(item, 'trigger'),
+          ];
+        }
+        const target = [mapping.targetTable, mapping.targetField].filter(Boolean).join('.');
+        return [
+          item.code,
+          itemLabel(item),
+          mapping.ruleType || itemValue(item, 'type', 'ruleType'),
+          target || '—',
+          mapping.expression || itemValue(item, 'expression'),
+          mapping.threshold || itemValue(item, 'threshold'),
+          mapping.severity || itemValue(item, 'severity'),
+          mapping.handling || itemValue(item, 'handling', 'remediation'),
+          mapping.trigger || itemValue(item, 'trigger'),
+        ];
+      }),
     );
   }
 
@@ -351,18 +413,18 @@ function renderDesignSection(model: RequirementModel, no: string): string {
   return '';
 }
 
-function renderManagedSection(model: RequirementModel, no: string): string {
+function renderManagedSection(model: DesignDocModel, no: string): string {
   return no.startsWith('2.') ? renderDesignSection(model, no) : renderAnalysisSection(model, no);
 }
 
-function sectionText(model: RequirementModel, section: MergedDocumentSection): string {
+function sectionText(model: DesignDocModel, section: MergedDocumentSection): string {
   return `### ${section.no} ${section.title}\n\n${renderManagedSection(model, section.no)}`;
 }
 
 // ── 合并文档：投影 ───────────────────────────────────────────────
 
 /** 当前文档是否采用合并两部分结构。 */
-export function isMergedRequirementDocument(document: string): boolean {
+export function isMergedDesignDoc(document: string): boolean {
   return document.includes(MERGED_DOCUMENT_MARKER)
     || (/^##[ \t]+1\.[ \t]*分析需求[ \t]*$/m.test(document) && /^##[ \t]+2\.[ \t]*数仓设计[ \t]*$/m.test(document));
 }
@@ -376,7 +438,7 @@ function splitParts(document: string): Array<{ no: number; title: string; start:
   });
 }
 
-function projectMergedPart(model: RequirementModel, partText: string, part: MergedDocumentPart): string {
+function projectMergedPart(model: DesignDocModel, partText: string, part: MergedDocumentPart): string {
   const marks = [...partText.matchAll(/^###[ \t]+(\d+)\.(\d+)[ \t]*([^\n]*)$/gm)];
   const replacements: Array<{ start: number; end: number; text: string }> = [];
   marks.forEach((match, index) => {
@@ -402,7 +464,7 @@ function projectMergedPart(model: RequirementModel, partText: string, part: Merg
   return text;
 }
 
-function renderPart(model: RequirementModel, part: MergedDocumentPart): string {
+function renderPart(model: DesignDocModel, part: MergedDocumentPart): string {
   const lines = [`## ${part.no}. ${part.title}`, ''];
   for (const section of part.sections) {
     lines.push(`### ${section.no} ${section.title}`, '', section.managed ? renderManagedSection(model, section.no) : section.placeholder, '');
@@ -414,7 +476,7 @@ function tidyDocument(output: string): string {
   return `${output.replace(/\n{4,}/g, '\n\n\n').trimEnd()}\n`;
 }
 
-function projectMergedDocument(model: RequirementModel, document: string): string {
+function projectMergedDocument(model: DesignDocModel, document: string): string {
   let output = document;
   const parts = splitParts(output);
   for (const part of [...parts].reverse()) {
@@ -432,7 +494,7 @@ function projectMergedDocument(model: RequirementModel, document: string): strin
 
 // ── 旧 9 章格式：兼容投影 ────────────────────────────────────────
 
-function projectLegacyDocument(model: RequirementModel, baseDocument: string): string {
+function projectLegacyDocument(model: DesignDocModel, baseDocument: string): string {
   const chapters = splitChapters(baseDocument);
   if (chapters.length === 0) return baseDocument;
   let output = baseDocument;
@@ -467,8 +529,8 @@ function projectLegacyDocument(model: RequirementModel, baseDocument: string): s
 }
 
 /** 以现有文档为底，替换模型托管章节；缺少固定章节时只返回原文档，由校验器报错。 */
-export function projectRequirementModel(model: RequirementModel, baseDocument: string): string {
-  if (isMergedRequirementDocument(baseDocument)) return projectMergedDocument(model, baseDocument);
+export function projectDesignDocModel(model: DesignDocModel, baseDocument: string): string {
+  if (isMergedDesignDoc(baseDocument)) return projectMergedDocument(model, baseDocument);
   return projectLegacyDocument(model, baseDocument);
 }
 
@@ -493,18 +555,18 @@ function buildMergedBase(domain: string, overrides: Record<string, string> = {})
 }
 
 /** 首次从固定大纲创建合并文档；自由章节保留占位说明，后续由写作工具完善。 */
-export function createDocumentFromRequirementModel(model: RequirementModel, domain: string): string {
-  return projectRequirementModel(model, buildMergedBase(domain));
+export function createDocumentFromDesignDocModel(model: DesignDocModel, domain: string): string {
+  return projectDesignDocModel(model, buildMergedBase(domain));
 }
 
 /** 旧 9 章文档 → 合并两部分结构：搬运自由章节正文，托管章节由模型重新投影。 */
-export function upgradeRequirementDocument(model: RequirementModel, legacyDocument: string, domain: string): string {
+export function upgradeDesignDocument(model: DesignDocModel, legacyDocument: string, domain: string): string {
   const chapters = splitChapters(legacyDocument);
   const carried = (no: number): string => {
     const body = chapters.find(chapter => chapter.no === no)?.body.trim();
     return body || '（待补充）';
   };
-  return projectRequirementModel(model, buildMergedBase(domain, {
+  return projectDesignDocModel(model, buildMergedBase(domain, {
     '1.1': carried(2),
     '1.2': carried(3),
     '1.3': carried(4),
@@ -512,7 +574,7 @@ export function upgradeRequirementDocument(model: RequirementModel, legacyDocume
   }));
 }
 
-export function collectionForChapter(no: number): keyof RequirementModel | null {
+export function collectionForChapter(no: number): keyof DesignDocModel | null {
   if (no === 5) return 'indicators';
   if (no === 6) return 'cleaningRules';
   if (no === 7) return 'qualityRules';

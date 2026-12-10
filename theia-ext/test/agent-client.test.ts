@@ -130,7 +130,7 @@ test('工具行摘要：业务名称、路径、子 Agent 与长指令收敛为�
   assert.match(summarizeToolInput('code-plan', { tables: [{}, {}], metrics: [{}] }), /2 张表/);
   assert.match(summarizeToolInput('code-dispatch', {
     agentId: 'req-reviewer', instruction: '第一行任务\n第二行不应出现在摘要'
-  }), /需求审查 · 第一行任务$/);
+  }), /设计审查 · 第一行任务$/);
   assert.equal(summarizeToolInput('bash', { command: 'echo hello' }, {}), 'echo hello');
 });
 

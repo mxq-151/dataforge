@@ -42,7 +42,7 @@ export interface TaskPackage {
   transitionalEntities: string[]
   /** 引擎权威值（目标表 SourceEntity.payload.engine；缺失时 undefined → 任务包显式标注）。 */
   engine?: string
-  /** 数仓设计段（来自需求模型 design；分层与物理表映射的唯一权威）。 */
+  /** 数仓设计段（来自设计文档模型 design；分层与物理表映射的唯一权威）。 */
   design?: {
     layers: Array<{ code: string; purpose?: string }>
     tableMappings: Array<{
@@ -53,6 +53,7 @@ export interface TaskPackage {
       engine?: string
       grain?: string
       materializes: string[]
+      expression?: string
       sources?: string[]
     }>
   }

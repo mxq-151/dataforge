@@ -13,7 +13,7 @@ const PROCS_DIR = `${PROCS}/test_project`;
 const RUN = `${PROCS_DIR}/runs/20261123T003236-99efcb`;
 const HANDOFF = `${PROCS_DIR}/req-doc/handoff.json`;
 const DOC_DIR = '销售渠道';
-const DOC_PATH = `${PROJECT_ROOT}/requirement-docs/${DOC_DIR}/${DOC_DIR}_开发需求.md`;
+const DOC_PATH = `/docs//_数仓设计.md`;
 const DELIVERY_MAP = `${RUN}/req-doc/outputs/domains/${DOC_DIR}/delivery-map.json`;
 
 /** 用文件表构造只读 IO：listDir 从路径前缀推导目录项，readText 缺失返回 null。 */
@@ -49,7 +49,7 @@ function handoffV3Of(requirement: Record<string, unknown>): string {
     requirement: {
       specId: 'REQ-test-1',
       specVersion: 1,
-      specPath: `${PROJECT_ROOT}/requirement-docs/${DOC_DIR}/requirement-spec.json`,
+      specPath: `/docs//requirement-spec.json`,
       specHash: 'sha256:spec',
       docPath: DOC_PATH,
       docHash: 'sha256:doc',
@@ -67,7 +67,7 @@ function handoffV2Of(domains: unknown[], version = 2): string {
     version,
     runId: '20261123T003236-99efcb',
     businessName: 'test_db 数据需求',
-    docDir: 'requirement-docs',
+    docDir: 'docs',
     domainMapPath: `${RUN}/req-doc/outputs/domains.json`,
     deliveryPath: null,
     domains,
@@ -158,7 +158,7 @@ describe('交付映射查看器：兼容旧 v2 按域指针', () => {
         {
           name: '销售渠道',
           code: 'domain1',
-          dir: `requirement-docs/${DOC_DIR}`,
+          dir: `docs/`,
           deliveryPath: DELIVERY_MAP,
           tableCount: 11
         }
@@ -169,7 +169,7 @@ describe('交付映射查看器：兼容旧 v2 按域指针', () => {
     const view = await loadDeliveryMapView({ projectRoot: PROJECT_ROOT, projectCode: 'test_project', io: memoryIo(files) });
     assert.equal(view.ok, true);
     assert.equal(view.businessName, 'test_db 数据需求');
-    assert.equal(view.domains[0].dir, `requirement-docs/${DOC_DIR}`);
+    assert.equal(view.domains[0].dir, `docs/`);
     assert.equal(view.domains[0].tableCount, 11);
     assert.equal(view.domains[0].metrics[0].shortName, 'sales_amt');
   });

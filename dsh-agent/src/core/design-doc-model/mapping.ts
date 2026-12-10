@@ -1,18 +1,18 @@
-/** 新协议实体 → 需求模型条目。只做确定性字段映射，不生成随机或伪造 ID。 */
+/** 新协议实体 → 设计文档模型条目。只做确定性字段映射，不生成随机或伪造 ID。 */
 import type { EntityCommit } from "../../shared/model"
 import type {
-  RequirementDesignLayer,
-  RequirementDesignTableMapping,
-  RequirementModel,
-  RequirementModelItem,
-  RequirementOpenQuestion,
-} from "../../../../theia-ext/src/common/requirement-model"
+  WarehouseDesignLayer,
+  WarehouseDesignTableMapping,
+  DesignDocModel,
+  DesignDocItem,
+  DesignDocOpenQuestion,
+} from "../../../../theia-ext/src/common/design-doc-model"
 
 export type ModelCollection = "indicators" | "cleaningRules" | "qualityRules" | "acceptanceItems" | "deliveryObjects"
 
 export interface EntityMappingResult {
-  items: Partial<Record<ModelCollection, RequirementModelItem[]>>
-  openQuestions: RequirementOpenQuestion[]
+  items: Partial<Record<ModelCollection, DesignDocItem[]>>
+  openQuestions: DesignDocOpenQuestion[]
   issues: Array<{ code: string; entityId: string; message: string }>
 }
 
@@ -47,7 +47,7 @@ const ID_PREFIX: Record<string, string> = {
   QualityRule: "quality",
 }
 
-function itemOf(entity: EntityCommit): RequirementModelItem {
+function itemOf(entity: EntityCommit): DesignDocItem {
   const payload = entity.payload ?? {}
   const code = stableCode(entity, payload)
   const prefix = ID_PREFIX[entity.entityType]
@@ -67,7 +67,7 @@ function itemOf(entity: EntityCommit): RequirementModelItem {
 }
 
 /** 同一 entityType 的确定映射；无法识别的类型进入 issues，不静默丢弃。 */
-export function mapEntitiesToRequirementModel(entities: EntityCommit[]): EntityMappingResult {
+export function mapEntitiesToDesignDocModel(entities: EntityCommit[]): EntityMappingResult {
   const result: EntityMappingResult = { items: {}, openQuestions: [], issues: [] }
   const add = (collection: ModelCollection, entity: EntityCommit) => {
     ;(result.items[collection] ??= []).push(itemOf(entity))
@@ -91,14 +91,14 @@ export function mapEntitiesToRequirementModel(entities: EntityCommit[]): EntityM
           ...(Array.isArray(entity.payload.affects) ? { affects: entity.payload.affects.map(text) } : {}),
         })
         break
-      // 表、字段、血缘等属于本体上下文，不伪装成五类需求记录。
+      // 表、字段、血缘等属于本体上下文，不伪装成五类设计文档条目。
       case "SourceEntity":
       case "SourceField":
       case "Dimension":
       case "LineageEdge":
         break
       default:
-        result.issues.push({ code: "E_REQUIREMENT_ENTITY_UNMAPPED", entityId: entity.entityId, message: `实体类型 ${entity.entityType} 没有需求记录映射` })
+        result.issues.push({ code: "E_DESIGN_DOC_ENTITY_UNMAPPED", entityId: entity.entityId, message: `实体类型 ${entity.entityType} 没有设计文档条目映射` })
     }
   }
   return result
@@ -113,7 +113,7 @@ const ITEM_IDENTITY_KEYS = new Set([
  * 模型工具同时接受 {fields:{...}} 和业务字段直接放在条目顶层的写法。
  * 投影器/记录映射只读取 fields；若不归一化，后者会显示为整行空列。
  */
-export function normalizeModelItemInput(item: RequirementModelItem | Record<string, unknown>): RequirementModelItem {
+export function normalizeModelItemInput(item: DesignDocItem | Record<string, unknown>): DesignDocItem {
   const raw = item as Record<string, unknown>
   const fields: Record<string, string> = {}
   for (const [key, value] of Object.entries(raw)) {
@@ -150,24 +150,24 @@ export function normalizeModelItemInput(item: RequirementModelItem | Record<stri
   }
 
   return {
-    ...(raw as unknown as RequirementModelItem),
+    ...(raw as unknown as DesignDocItem),
     code: String(raw.code ?? ""),
     ...(raw.name !== undefined ? { name: String(raw.name) } : {}),
     fields,
   }
 }
 
-/** deliveryObjects 中的物理字段：属数仓设计侧，读取时迁移到 design 段并从需求侧剥离。 */
+/** deliveryObjects 中的物理字段：属数仓设计侧，读取时迁移到 design 段并从业务侧剥离。 */
 const DELIVERY_PHYSICAL_KEYS = new Set(["layer", "deliveredTable", "engine", "mappingCode"])
 
 /**
  * 旧模型把 layer/engine/deliveredTable 写在 deliveryObjects.fields 里；
- * 统一迁移为 design.tableMappings + design.layers，并从需求侧剥离物理字段。
+ * 统一迁移为 design.tableMappings + design.layers，并从业务侧剥离物理字段。
  * 幂等：已有 design.tableMappings 时直接返回原模型。
  */
-export function migrateLegacyDeliveryToDesign(model: RequirementModel): RequirementModel {
+export function migrateLegacyDeliveryToDesign(model: DesignDocModel): DesignDocModel {
   if (model.design?.tableMappings?.length) return model
-  const mappings: RequirementDesignTableMapping[] = []
+  const mappings: WarehouseDesignTableMapping[] = []
   const layerCodes = new Set<string>()
   let index = 0
   for (const item of model.deliveryObjects) {
@@ -195,7 +195,7 @@ export function migrateLegacyDeliveryToDesign(model: RequirementModel): Requirem
   if (mappings.length === 0) return model
   // ods 是源数据层，任何分层规划都以它为上游起点。
   layerCodes.add("ods")
-  const layers: RequirementDesignLayer[] = [...layerCodes].map(code => ({
+  const layers: WarehouseDesignLayer[] = [...layerCodes].map(code => ({
     code,
     ...(code === "ods" ? { purpose: "贴源层：已发布源表快照" } : {}),
   }))
@@ -210,7 +210,7 @@ export function migrateLegacyDeliveryToDesign(model: RequirementModel): Requirem
   }
 }
 
-export function mergeModelItems(current: RequirementModelItem[], incoming: RequirementModelItem[]): RequirementModelItem[] {
+export function mergeModelItems(current: DesignDocItem[], incoming: DesignDocItem[]): DesignDocItem[] {
   const byCode = new Map(current.map(item => [item.code.toUpperCase(), item]))
   for (const rawItem of incoming) {
     const item = normalizeModelItemInput(rawItem)

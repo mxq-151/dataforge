@@ -12,9 +12,6 @@ import { MarkdownDocumentService } from './markdown-document-service';
 import type { MarkdownDocumentWidget } from './markdown-document-widget';
 import { isMarkdownDocument } from './markdown-path';
 import { CompileActionsService, isCompilableSource } from '../compile/compile-actions-service';
-import { RequirementProposalService } from '../requirement/requirement-proposal-service';
-import { isRequirementDocPath } from '../requirement/requirement-doc';
-import { RequirementSubmitDialog } from '../requirement/requirement-submit-dialog';
 
 interface MenuEntry {
   label?: string;
@@ -86,9 +83,6 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
 
   @inject(MarkdownDocumentService)
   protected readonly markdown: MarkdownDocumentService;
-
-  @inject(RequirementProposalService)
-  protected readonly requirementProposal: RequirementProposalService;
 
   @inject(DataforgeService)
   protected readonly dataforge: DataforgeService;
@@ -176,12 +170,6 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
         run: () => void this.markdown.open(path, 'preview')
       });
     }
-    if (isRequirementDocPath(path)) {
-      entries.push({
-        label: '需求提案',
-        run: () => this.openRequirementDialog(path)
-      });
-    }
     entries.push({
       label: '重命名文件',
       shortcut: '⇧F6',
@@ -215,9 +203,6 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
         { separator: true }
       );
     }
-    if (isRequirementDocPath(path)) {
-      entries.push({ label: '需求提案', run: () => this.openRequirementDialog(path) }, { separator: true });
-    }
     entries.push({
       label: editing ? '切换到效果预览' : '切换到编辑',
       run: () => void widget.open(editing ? 'preview' : 'edit')
@@ -229,34 +214,6 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
       run: () => void widget.save()
     });
     return entries;
-  }
-
-  /** 需求提案：取默认标题 → 确认弹窗 → 提交（弹窗挂独立 React root，编辑器/文档视图都能用） */
-  protected openRequirementDialog(path: string): void {
-    void (async () => {
-      const draft = await this.requirementProposal.draftTitle(path);
-      if (!draft.ok) {
-        await this.messages.warn(draft.error);
-        return;
-      }
-      const rootPath = this.dataforge.projectWorkspaceRoot ?? this.dataforge.workspaceRoot ?? '';
-      showOverlay(close => (
-        <RequirementSubmitDialog
-          docPath={path}
-          rootPath={rootPath}
-          initialTitle={draft.title}
-          onCancel={close}
-          onConfirm={async title => {
-            const result = await this.requirementProposal.submit(path, title);
-            if (result.ok) {
-              close();
-              await this.messages.info(result.message ?? '需求提案已提交');
-            }
-            return result;
-          }}
-        />
-      ));
-    })();
   }
 
   /** 通过 Monaco 控件执行真实编辑器动作 */

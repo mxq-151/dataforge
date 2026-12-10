@@ -14,7 +14,7 @@ import type { Patch } from "../../src/shared/model"
 
 let root: string
 
-const DOC = `# 需求文档
+const DOC = `# 设计文档
 
 ## M1 背景
 

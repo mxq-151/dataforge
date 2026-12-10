@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { preflightRequirementModel, type PreflightReferenceContext } from "../../src/core/requirement-model/preflight"
-import type { RequirementModel } from "../../../theia-ext/src/common/requirement-model"
+import { preflightDesignDocModel, type PreflightReferenceContext } from "../../src/core/design-doc-model/preflight"
+import type { DesignDocModel } from "../../../theia-ext/src/common/design-doc-model"
 
-function modelWith(overrides: Partial<RequirementModel>): RequirementModel {
+function modelWith(overrides: Partial<DesignDocModel>): DesignDocModel {
   return {
-    schemaVersion: "requirement-model/v1",
+    schemaVersion: "design-doc/v1",
     documentHash: "0".repeat(64),
     indicators: [{
       code: "M_ORD",
@@ -34,7 +34,7 @@ const context: PreflightReferenceContext = {
 
 describe("preflight 业务引用真实性校验", () => {
   it("占位维度/时间值（DIM_B/TD_A）报 error", () => {
-    const result = preflightRequirementModel(modelWith({}), context)
+    const result = preflightDesignDocModel(modelWith({}), context)
     const codes = result.issues.map(issue => issue.code)
     expect(codes).toContain("unresolved-drill-reference")
     expect(codes).toContain("unresolved-time-reference")
@@ -42,7 +42,7 @@ describe("preflight 业务引用真实性校验", () => {
   })
 
   it("解析到设计映射 dim 层与来源字段后通过", () => {
-    const result = preflightRequirementModel(modelWith({
+    const result = preflightDesignDocModel(modelWith({
       design: {
         layers: [{ code: "dim" }, { code: "ods" }],
         tableMappings: [{
@@ -67,7 +67,7 @@ describe("preflight 业务引用真实性校验", () => {
   })
 
   it("无 ground truth 时：模型内可校验的 time 仍检查，drill/来源表检查跳过", () => {
-    const result = preflightRequirementModel(modelWith({ design: undefined }))
+    const result = preflightDesignDocModel(modelWith({ design: undefined }))
     const codes = result.issues.map(issue => issue.code)
     expect(codes).toContain("unresolved-time-reference")
     expect(codes).not.toContain("unresolved-drill-reference")

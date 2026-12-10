@@ -1,0 +1,158 @@
+/**
+ * 版本化需求事实模型。
+ *
+ * `fields` 使用需求字段字典的规范 key（code 除外），值统一为可投影到
+ * Markdown 的字符串；复杂 params/extra 保留结构化 JSON。code 是稳定主键，
+ * assetId/proposedId 是身份绑定，不得随表格行序变化。
+ */
+export const DESIGN_DOC_SCHEMA_VERSION = 'design-doc/v1';
+
+export type DesignDocCollection =
+  | 'indicators'
+  | 'cleaningRules'
+  | 'qualityRules'
+  | 'acceptanceItems'
+  | 'deliveryObjects';
+
+export type DesignDocChangeStatus = 'added' | 'changed' | 'removed' | 'unchanged';
+
+export interface DesignDocItem {
+  code: string;
+  name?: string;
+  assetId?: string;
+  proposedId?: string;
+  docRef?: string;
+  /** 规范字段 key → 字符串值；params 等 JSON 单元格也保存在这里。 */
+  fields: Record<string, string>;
+  extra?: Record<string, unknown>;
+  changeStatus?: DesignDocChangeStatus;
+  /** 由 Node store 根据 code/name/fields/extra 计算。 */
+  contentHash?: string;
+}
+
+export interface DesignDocOpenQuestion {
+  code: string;
+  question: string;
+  category?: string;
+  blocking?: boolean;
+  status?: string;
+  affects?: string[];
+}
+
+/**
+ * 数仓设计段（设计侧契约）。
+ *
+ * 分层选型与“业务交付对象 → 物理表”映射只在这里定义；需求侧的
+ * deliveryObjects 只保留业务语义（粒度/指标构成），不携带物理字段。
+ */
+export interface WarehouseDesignLayer {
+  /** 层码，取值限定 ods/dwd/dws/ads/dim/dqc/tmp。 */
+  code: string;
+  /** 该层职责一句话，如“主题汇总宽表”。 */
+  purpose?: string;
+}
+
+export interface WarehouseDesignTableMapping {
+  code: string;
+  /** 对应 deliveryObjects.code。 */
+  deliveryCode: string;
+  layer: string;
+  /** 不带层前缀的物理表名，如 dwd_order_detail。 */
+  table: string;
+  engine?: string;
+  grain?: string;
+  /** 物化的指标 code 清单。 */
+  materializes: string[];
+  /** 物化表达式（SQL/字段口径），投影到设计文档 2.2。 */
+  expression?: string;
+  /** 来源资产/表（血缘上游）。 */
+  sources?: string[];
+}
+
+/** 清洗规则 → 物理实现映射（设计侧）；ruleCode 对应 cleaningRules.code。 */
+export interface WarehouseDesignCleaningMapping {
+  code: string;
+  ruleCode: string;
+  /** 源物理表（层.表 或表名）。 */
+  sourceTable?: string;
+  /** 目标物理表名（不带层前缀）。 */
+  targetTable?: string;
+  /** 目标物理层，须在 design.layers 中声明。 */
+  targetLayer?: string;
+  engine?: string;
+  /** 实现表达式（SQL 等）。 */
+  expression?: string;
+  exception?: string;
+  priority?: string;
+  version?: string;
+}
+
+/** 质检规则 → 物理检测目标映射（设计侧）；ruleCode 对应 qualityRules.code。 */
+export interface WarehouseDesignQualityMapping {
+  code: string;
+  ruleCode: string;
+  /** 检测目标物理表，如 dwd_order_detail。 */
+  targetTable?: string;
+  /** 检测字段。 */
+  targetField?: string;
+  ruleType?: string;
+  expression?: string;
+  threshold?: string;
+  severity?: string;
+  handling?: string;
+  trigger?: string;
+}
+
+export interface WarehouseDesign {
+  layers: WarehouseDesignLayer[];
+  tableMappings: WarehouseDesignTableMapping[];
+  /** 清洗规则物理实现；缺省视为未提供（第 2.3 节回退需求侧投影）。 */
+  cleaningMappings?: WarehouseDesignCleaningMapping[];
+  /** 质检规则物理检测目标；缺省视为未提供（第 2.4 节回退需求侧投影）。 */
+  qualityMappings?: WarehouseDesignQualityMapping[];
+}
+
+export interface DesignDocModel {
+  schemaVersion: typeof DESIGN_DOC_SCHEMA_VERSION;
+  /** 投影后的完整 Markdown sha256（不带 sha256: 前缀）。 */
+  documentHash: string;
+  indicators: DesignDocItem[];
+  cleaningRules: DesignDocItem[];
+  qualityRules: DesignDocItem[];
+  acceptanceItems: DesignDocItem[];
+  deliveryObjects: DesignDocItem[];
+  openQuestions: DesignDocOpenQuestion[];
+  /** 数仓设计段；旧模型读取时自动从 deliveryObjects 物理字段迁移。 */
+  design?: WarehouseDesign;
+  extra?: Record<string, unknown>;
+}
+
+export type DesignDocIssueCode =
+  | 'E_DESIGN_DOC_SHAPE'
+  | 'E_DESIGN_DOC_VERSION'
+  | 'E_DESIGN_DOC_CODE'
+  | 'E_DESIGN_DOC_DUPLICATE'
+  | 'E_DESIGN_DOC_ID_IMMUTABLE'
+  | 'E_DESIGN_DOC_DOC_HASH'
+  | 'E_DESIGN_DOC_PROJECTION_MISMATCH';
+
+export interface DesignDocIssue {
+  code: DesignDocIssueCode;
+  collection?: DesignDocCollection;
+  itemRef?: string;
+  field?: string;
+  message: string;
+}
+
+export interface DesignDocVerification {
+  ok: boolean;
+  issues: DesignDocIssue[];
+  actualDocumentHash?: string;
+  expectedDocumentHash?: string;
+}
+
+export interface DesignDocPathInfo {
+  docPath: string;
+  modelPath: string;
+  domain: string;
+}

@@ -1,5 +1,5 @@
 /**
- * 需求文档的唯一只读投影：章节 → 表格 → 表分类 → 条目行。
+ * 旧版 9 章文档的唯一只读投影：章节 → 表格 → 表分类 → 条目行。
  * 本模块不判断“能否定稿”，只保留事实和可定位的解析问题。
  */
 import {
@@ -22,16 +22,16 @@ import type {
   FieldDefinition,
   LabeledEntry,
   MarkdownTable,
-  RequirementChapterNo,
-  RequirementDocumentModel,
-  RequirementKind,
+  DocumentChapterNo,
+  DesignDocumentModel,
+  DocItemKind,
   SourcePosition,
   TableClassification,
 } from './types';
 
 function classifyTable(
   table: MarkdownTable,
-  kind: RequirementKind | undefined,
+  kind: DocItemKind | undefined,
 ): TableClassification {
   const columns: Record<string, number> = {};
   const matched: FieldDefinition[] = [];
@@ -84,7 +84,7 @@ function sourceOf(
   column?: number,
 ): SourcePosition {
   return {
-    chapter: chapterNo as RequirementChapterNo,
+    chapter: chapterNo as DocumentChapterNo,
     chapterLine,
     tableLine: table.headerLine,
     line,
@@ -99,9 +99,9 @@ const LABELED_CODE_PATTERNS: Record<number, RegExp> = {
   8: /(?:设计编码|实体编码|模型编码|编码)\s*[：:]\s*`?([A-Za-z0-9][A-Za-z0-9_.:-]*)`?/g,
 };
 
-export function parseRequirementDocument(text: string): RequirementDocumentModel {
+export function parseDocumentChapters(text: string): DesignDocumentModel {
   const parsed = parseDocument(text);
-  const classifications: RequirementDocumentModel['classifications'] = [];
+  const classifications: DesignDocumentModel['classifications'] = [];
   const entries: EntryRow[] = [];
   const labeledEntries: LabeledEntry[] = [];
   const issues: DocumentParseIssue[] = [];
@@ -111,7 +111,7 @@ export function parseRequirementDocument(text: string): RequirementDocumentModel
     if (!kind) continue;
     for (const table of chapter.tables) {
       const classification = classifyTable(table, kind);
-      table.chapter = chapter.no as RequirementChapterNo;
+      table.chapter = chapter.no as DocumentChapterNo;
       classifications.push({ table, classification });
       if (classification.role === 'unknown' && !classification.hasItemIdentity) continue;
 
@@ -158,7 +158,7 @@ export function parseRequirementDocument(text: string): RequirementDocumentModel
         });
         entries.push({
           kind,
-          chapter: chapter.no as RequirementChapterNo,
+          chapter: chapter.no as DocumentChapterNo,
           table,
           row,
           classification,
@@ -182,10 +182,10 @@ export function parseRequirementDocument(text: string): RequirementDocumentModel
       const line = chapter.line + chapter.text.slice(0, item.start).split(/\r?\n/).length - 1;
       labeledEntries.push({
         kind,
-        chapter: chapter.no as RequirementChapterNo,
+        chapter: chapter.no as DocumentChapterNo,
         code: item.code,
         fields: item.fields,
-        source: { chapter: chapter.no as RequirementChapterNo, chapterLine: chapter.line, line },
+        source: { chapter: chapter.no as DocumentChapterNo, chapterLine: chapter.line, line },
       });
     }
   }
@@ -193,10 +193,10 @@ export function parseRequirementDocument(text: string): RequirementDocumentModel
   return { parsed, classifications, entries, labeledEntries, issues };
 }
 
-export function entriesOfKind(model: RequirementDocumentModel, kind: RequirementKind): EntryRow[] {
+export function entriesOfKind(model: DesignDocumentModel, kind: DocItemKind): EntryRow[] {
   return model.entries.filter(entry => entry.kind === kind);
 }
 
-export function definitionRowsOfKind(model: RequirementDocumentModel, kind: RequirementKind): EntryRow[] {
+export function definitionRowsOfKind(model: DesignDocumentModel, kind: DocItemKind): EntryRow[] {
   return entriesOfKind(model, kind).filter(entry => entry.classification.role === 'definition');
 }

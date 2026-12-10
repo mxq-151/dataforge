@@ -47,8 +47,8 @@ import { DshContextBridge } from '../../dsh/context-bridge.js';
  * 只用于“你是谁/能做什么”这类对话，不注入工作流状态机，也不给业务工具。
  */
 const AGENT_CHAT_IDENTITY: Record<string, string> = {
-  'docs-agent': '负责开发需求/设计文档的编排：探索数据、组织 9 章需求文档，再交给设计与审查环节',
-  'code-agent': '负责数仓编码：读取已确认的开发需求/设计文档与结构化需求模型，生成 SQL 脚本与 Spark/Flink 作业'
+  'docs-agent': '负责数仓设计文档的编排：探索数据、生成单文档（分析需求 + 数仓设计），再交给编码与审查环节',
+  'code-agent': '负责数仓编码：读取已确认的数仓设计文档与结构化设计文档模型，生成 SQL 脚本与 Spark/Flink 作业'
 };
 
 

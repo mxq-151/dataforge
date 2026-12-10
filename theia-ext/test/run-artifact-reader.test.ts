@@ -43,7 +43,7 @@ test('readDeliveryMapView 从 SQLite artifacts 读取 handoff 与 delivery-map',
       requirement: {
         businessName: '交易域',
         domainCodes: ['trade'],
-        docPath: path.join(projectRoot, 'requirement-docs', '交易域', '交易域_开发需求.md'),
+        docPath: path.join(projectRoot, 'docs', '交易域', '交易域_数仓设计.md'),
       },
     }),
     null,

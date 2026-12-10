@@ -15,7 +15,7 @@ const PRESETS = [
   {
     id: "dataforge-docs",
     name: "DataForge 文档设计",
-    description: "docs-agent：需求/设计文档产出与本体草稿（vds + 网关写面 + 协议编译 + 手改感知）",
+    description: "docs-agent：数仓设计文档产出与本体草稿（vds + 网关写面 + 协议编译 + 手改感知）",
     plugins: [...SHARED_CORE, ...SHARED_RUNTIME, "df-docs-mode"],
   },
   {

@@ -55,6 +55,6 @@ export const MERGED_DOCUMENT_PARTS: MergedDocumentPart[] = [
 export const MERGED_DOCUMENT_INTRO = [
   '> 本文档合并两部分：**1. 分析需求**用业务语言描述要做什么（面向业务方评审）；',
   '> **2. 数仓设计**用技术语言描述如何实现（面向数据工程）。',
-  '> 业务条目经 docs_requirementModel upsert/finalize 维护，分层与物理表映射经',
-  '> docs_requirementModel operation=design 维护；请勿手改托管表格。',
+  '> 业务条目经 docs_designDoc upsert/finalize 维护，分层与物理表映射经',
+  '> docs_designDoc operation=design 维护；请勿手改托管表格。',
 ].join('\n')

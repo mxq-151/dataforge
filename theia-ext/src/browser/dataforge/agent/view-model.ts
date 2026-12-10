@@ -23,7 +23,7 @@ export const DEV_ASSISTANT_MODULE_ID = 'dev-assistant';
 
 /**
  * 各模块默认任务类型。
- * 开发助手默认需求文档模式；数据探索固定数仓编码模式承载 analysis profile。
+ * 开发助手默认设计文档模式；数据探索固定数仓编码模式承载 analysis profile。
  */
 export const DEFAULT_TASK_TYPE_BY_MODULE: Record<string, string> = {
   [DATA_EXPLORE_MODULE_ID]: AGENTKIT_TASK_IDS.CODE,

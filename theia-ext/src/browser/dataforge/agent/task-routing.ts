@@ -43,15 +43,15 @@ export interface AgentKitTaskDef {
    * 不再影响命令模板选择。
    */
   inputKind: 'businessName' | 'freeform';
-  artifactSuffix?: '_数仓设计.md' | '_开发需求.md';
+  artifactSuffix?: '_数仓设计.md';
 }
 
 export const AGENTKIT_TASKS: Record<AgentKitTaskId, AgentKitTaskDef> = {
   [AGENTKIT_TASK_IDS.DOCS]: {
     id: AGENTKIT_TASK_IDS.DOCS,
-    label: '开发需求/设计文档',
+    label: '数仓设计文档',
     agent: 'docs-agent',
-    inputHint: '输入业务名称或需求描述；docs 模式会探索数据并生成单文档（分析需求 + 数仓设计）',
+    inputHint: '输入业务名称；docs 模式会探索数据并生成单文档（分析需求 + 数仓设计）',
     inputKind: 'businessName',
     artifactSuffix: '_数仓设计.md',
   },
@@ -135,8 +135,8 @@ export async function validateAgentKitTaskInput(
 ): Promise<AgentKitPreflightResult> {
   const value = rawArgs.trim();
   if (!value) {
-    if (task.id === AGENTKIT_TASK_IDS.DOCS) return { ok: false, message: '请输入业务名称或需求描述' };
-    if (task.id === AGENTKIT_TASK_IDS.CODE) return { ok: false, message: '请输入开发需求文档路径' };
+    if (task.id === AGENTKIT_TASK_IDS.DOCS) return { ok: false, message: '请输入业务名称' };
+    if (task.id === AGENTKIT_TASK_IDS.CODE) return { ok: false, message: '请输入数仓设计文档路径' };
     return { ok: false, message: `请输入${task.label}的输入` };
   }
   if (task.id === AGENTKIT_TASK_IDS.CODE && (value.includes('..') || value.startsWith('/'))) {
@@ -145,8 +145,8 @@ export async function validateAgentKitTaskInput(
   return { ok: true, args: value };
 }
 
-/** 读取 docs（兼容历史 requirement-docs）下已生成文档的主题域目录；只供输入提示使用。 */
-export async function listRequirementDomains(workspacePath: string | undefined): Promise<string[]> {
+/** 读取 docs 下已生成设计文档的主题域目录；只供输入提示使用。 */
+export async function listDesignDocDomains(workspacePath: string | undefined): Promise<string[]> {
   if (!workspacePath) return [];
   try {
     const bridge = (
@@ -154,7 +154,7 @@ export async function listRequirementDomains(workspacePath: string | undefined):
     ).dataforge;
     if (typeof bridge?.fs !== 'function') return [];
     const domains = new Set<string>();
-    for (const directory of ['docs', 'requirement-docs']) {
+    for (const directory of ['docs']) {
       try {
         const root = `${workspacePath.replace(/[\\/]+$/, '')}/${directory}`;
         const entries = await bridge.fs('readDir', { path: root });
@@ -164,12 +164,12 @@ export async function listRequirementDomains(workspacePath: string | undefined):
         for (const name of names) {
           const children = await bridge.fs('readDir', { path: `${root}/${name}` });
           const files = Array.isArray(children) ? (children as DirEntry[]) : [];
-          if (files.some((entry) => entry.isFile !== false && /(?:_数仓设计|_开发需求)\.md$/.test(entry.name))) {
+          if (files.some((entry) => entry.isFile !== false && /_数仓设计\.md$/.test(entry.name))) {
             domains.add(name);
           }
         }
       } catch {
-        // 新目录或历史目录不存在时继续扫描另一个。
+        // 目录不存在时跳过。
       }
     }
     return [...domains];
@@ -217,7 +217,7 @@ export function isMetaChat(text: string): boolean {
 export function routeTaskInput(
   _task: AgentKitTaskDef,
   raw: string,
-  _options: { requirementDomains?: string[] } = {},
+  _options: { designDocDomains?: string[] } = {},
 ): TaskInputRoute {
   const text = (raw ?? '').trim();
   if (!text) return { command: true };

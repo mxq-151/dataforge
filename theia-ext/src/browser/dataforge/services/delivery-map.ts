@@ -147,7 +147,7 @@ export async function resolveProcsDir(
     }
   }
 
-  // 还没有 index.json 的项目：按默认目录名返回，让上层给出「尚未生成需求文档」的明确提示。
+  // 还没有 index.json 的项目：按默认目录名返回，让上层给出「尚未生成设计文档」的明确提示。
   if (directIndex || entries.some(entry => entry.name === dirName)) return direct;
   return null;
 }
@@ -208,7 +208,7 @@ export async function loadDeliveryMapView(input: {
   if (!procsDir) {
     return {
       ok: false,
-      message: `未找到该项目的中间产物目录：${projectRoot} 还没有生成过需求文档。`,
+      message: `未找到该项目的中间产物目录：${projectRoot} 还没有生成过数仓设计文档。`,
       domains: []
     };
   }
@@ -218,7 +218,7 @@ export async function loadDeliveryMapView(input: {
   if (!handoff) {
     return {
       ok: false,
-      message: '尚未生成需求文档：未找到 req-doc/handoff.json。请先完成一次「需求编写」。',
+      message: '尚未生成设计文档：未找到 req-doc/handoff.json。请先完成一次「数仓设计」。',
       domains: []
     };
   }
@@ -306,7 +306,7 @@ async function loadDeliveryMapV3(
     : [];
   const deliveryPath = textOf(requirement.deliveryMapPath);
   const docPath = textOf(requirement.docPath);
-  const name = businessName || '需求文档';
+  const name = businessName || '数仓设计文档';
   const code = domainCodes.join('、');
   const dir = deliveryPath ? baseName(parentDir(deliveryPath)) : docPath ? baseName(parentDir(docPath)) : '';
 

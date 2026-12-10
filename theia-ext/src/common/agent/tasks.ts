@@ -33,12 +33,12 @@ const GENERIC_PROMPT = [
 export const TASK_PROFILES: Record<TaskProfileId, TaskProfile> = {
   'req-doc': {
     id: 'req-doc',
-    label: '需求编写',
+    label: '数仓设计',
     dshSupport: 'degraded',
-    note: '当前引擎可生成需求文档文本，但不会自动写回本体。',
+    note: '当前引擎可生成数仓设计文档，但不会自动写回本体。',
     dataTools: ['df_ontology_snapshot'],
     systemPrompt: [
-      '你是数据仓库需求分析师。目标是把业务诉求整理成可实施的需求文档。',
+      '你是数据仓库设计分析师。目标是把业务诉求整理成可实施的数仓设计文档。',
       '先调用 df_ontology_snapshot 读取当前本体：发布版、可用表、字段、已有指标。只能引用返回过的表和字段。',
       '文档必须包含 9 章：1 背景与目标；2 范围与边界；3 数据源与表；4 指标定义；5 数据清洗规则；6 数据质量规则；7 数据时效；8 口径与假设；9 待确认问题。',
       '指标至少 5 个，覆盖成交金额、订单量、客单价、运费、评分；每个指标写清口径、单位、刷新频率、时间口径。',
@@ -53,9 +53,9 @@ export const TASK_PROFILES: Record<TaskProfileId, TaskProfile> = {
     note: '当前引擎可生成 DDL/SQL/代码，但不会执行契约校验与写回。',
     dataTools: ['df_ontology_snapshot'],
     systemPrompt: [
-      '你是数仓开发工程师。输入通常是主题域目录或需求文档路径。',
-      '先读取需求文档与工作区现有代码，再产出 DDL、清洗 SQL、指标 SQL 与必要的调度配置。',
-      '所有表名、字段名必须来自需求文档或 df_ontology_snapshot 返回的本体；缺字段时先说明缺口。',
+      '你是数仓开发工程师。输入通常是主题域目录或数仓设计文档路径。',
+      '先读取数仓设计文档与工作区现有代码，再产出 DDL、清洗 SQL、指标 SQL 与必要的调度配置。',
+      '所有表名、字段名必须来自数仓设计文档或 df_ontology_snapshot 返回的本体；缺字段时先说明缺口。',
       'SQL 使用清晰的分层命名，关键步骤写注释；不要编造源表。'
     ].join('\n'),
     outputContract: '输出必须包含：表设计、字段说明、加工 SQL、调度依赖、验收要点。'

@@ -4,20 +4,20 @@
  * 别名顺序按“精确语义优先、兼容旧名其次”排列；调用方不得再各自维护一份。
  * 后端 ModelSpec 的实体/关系字段不属于这里。
  */
-import type { FieldDefinition, RequirementKind } from './types';
+import type { FieldDefinition, DocItemKind } from './types';
 
-export interface RequirementFieldDefinition extends FieldDefinition {
-  kind: RequirementKind;
+export interface DocFieldDefinition extends FieldDefinition {
+  kind: DocItemKind;
 }
 
 const field = (
-  kind: RequirementKind,
+  kind: DocItemKind,
   key: string,
   label: string,
   aliases: string[],
   role: FieldDefinition['role'] = 'other',
   requiredInDefinition = false,
-): RequirementFieldDefinition => ({
+): DocFieldDefinition => ({
   kind,
   key,
   label,
@@ -31,7 +31,7 @@ const CLEANING = 'cleaning' as const;
 const QUALITY = 'quality' as const;
 const DESIGN = 'design' as const;
 
-export const REQUIREMENT_FIELDS: RequirementFieldDefinition[] = [
+export const REQUIREMENT_FIELDS: DocFieldDefinition[] = [
   // 第 5 章：13 项定义字段。
   field(METRIC, 'code', '指标编码', ['指标编码', '编码'], 'code', true),
   field(METRIC, 'name', '指标名称', ['指标名称', '名称'], 'name', true),
@@ -124,11 +124,11 @@ export const LANDING_COLUMN_ALIASES = [
   '调度依赖', '指标落位', '规则落位', '验收项', '验收标准',
 ];
 
-export function fieldsForKind(kind: RequirementKind): RequirementFieldDefinition[] {
+export function fieldsForKind(kind: DocItemKind): DocFieldDefinition[] {
   return REQUIREMENT_FIELDS.filter(item => item.kind === kind);
 }
 
-export function kindForChapter(chapter: number): RequirementKind | undefined {
+export function kindForChapter(chapter: number): DocItemKind | undefined {
   if (chapter === 5) return METRIC;
   if (chapter === 6) return CLEANING;
   if (chapter === 7) return QUALITY;

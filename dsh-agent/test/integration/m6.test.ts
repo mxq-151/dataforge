@@ -69,11 +69,12 @@ afterAll(() => {
 
 describe("analyzer", () => {
   it("事件指标统计 + A/B 对比", async () => {
+    // 单文档：scaffold 生成 docs/ORDER/ORDER_数仓设计.md，补丁写入自由章节后提交
     const scaffold = (await host.call("docs_scaffold", { kind: "design", domain: "ORDER" })) as { data?: { artifact: string } }
     const artifact = scaffold.data!.artifact
-    const hit = ((await host.call("vds_searchBlocks", { artifact, pattern: "layerCode" })) as { data?: Array<{ blockId: string; docLine: number }> }).data![0]!
+    const hit = ((await host.call("vds_searchBlocks", { artifact, pattern: "请描述业务背景" })) as { data?: Array<{ blockId: string; docLine: number }> }).data![0]!
     await host.call("vds_patchLines", {
-      patches: [{ blockId: hit.blockId, op: "insert", lineStart: hit.docLine + 2, lineEnd: hit.docLine + 1, newContent: ["| dwd_order | dwd | hive | detail | |"] }],
+      patches: [{ blockId: hit.blockId, op: "replace", lineStart: hit.docLine, lineEnd: hit.docLine, newContent: ["把订单数据接入数仓，用于成交金额与订单量统计。"] }],
     })
     await host.call("vds_commitVersion", { artifact })
 

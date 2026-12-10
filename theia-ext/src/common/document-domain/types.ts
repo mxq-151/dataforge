@@ -1,12 +1,12 @@
 /**
- * 需求文档的浏览器/Node 共用领域模型。
+ * 旧版 9 章文档的浏览器/Node 共用领域模型。
  *
  * 这里只描述 Markdown 解析结果，不包含文件 IO、历史版本、状态机或后端 DTO。
  * 所有行列位置均从 1 开始，方便校验问题直接定位到原文。
  */
 
-export type RequirementChapterNo = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
-export type RequirementKind = 'metric' | 'cleaning' | 'quality' | 'design';
+export type DocumentChapterNo = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export type DocItemKind = 'metric' | 'cleaning' | 'quality' | 'design';
 export type TableRole = 'definition' | 'reference' | 'landing' | 'unknown';
 export type FieldRole =
   | 'code'
@@ -20,7 +20,7 @@ export type FieldRole =
   | 'other';
 
 export interface SourcePosition {
-  chapter: RequirementChapterNo;
+  chapter: DocumentChapterNo;
   /** 章节标题在整篇文档中的行号。 */
   chapterLine: number;
   /** 数据行在整篇文档中的行号；章节级问题可省略。 */
@@ -50,7 +50,7 @@ export interface MarkdownTable {
   separatorLine: number;
   rows: MarkdownTableRow[];
   /** 表格所在章节；独立解析整份文本时可能为空。 */
-  chapter?: RequirementChapterNo;
+  chapter?: DocumentChapterNo;
 }
 
 export interface ChapterModel {
@@ -80,7 +80,7 @@ export interface FieldDefinition {
 
 export interface TableClassification {
   role: TableRole;
-  kind?: RequirementKind;
+  kind?: DocItemKind;
   /** 表头中实际识别出的字段 key → 0 基列号。 */
   columns: Record<string, number>;
   /** 含编码列或名称列。 */
@@ -91,8 +91,8 @@ export interface TableClassification {
 }
 
 export interface EntryRow {
-  kind: RequirementKind;
-  chapter: RequirementChapterNo;
+  kind: DocItemKind;
+  chapter: DocumentChapterNo;
   table: MarkdownTable;
   row: MarkdownTableRow;
   classification: TableClassification;
@@ -112,14 +112,14 @@ export interface DocumentParseIssue {
 }
 
 export interface LabeledEntry {
-  kind: RequirementKind;
-  chapter: RequirementChapterNo;
+  kind: DocItemKind;
+  chapter: DocumentChapterNo;
   code: string;
   fields: Record<string, string>;
   source: SourcePosition;
 }
 
-export interface RequirementDocumentModel {
+export interface DesignDocumentModel {
   parsed: ParsedDocument;
   classifications: Array<{ table: MarkdownTable; classification: TableClassification }>;
   entries: EntryRow[];

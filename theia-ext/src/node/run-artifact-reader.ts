@@ -1,5 +1,5 @@
 /**
- * 后端只读读取 req-doc 的 SQLite 产物（交付映射查看器用）。
+ * 后端只读读取数仓设计 run 的 SQLite 产物（交付映射查看器用）。
  *
  * 中间产物只写 `<procs>/<project>/procs.db` 后，前端不能再通过 FileService 读
  * handoff.json / delivery-map.json；统一由控制端口调用本模块，返回与旧查看器一致的
@@ -136,7 +136,7 @@ export function readDeliveryMapView(input: {
   if (!fs.existsSync(dbPath)) {
     return {
       ok: false,
-      message: '尚未生成需求文档：项目 SQLite 产物库不存在。请先完成一次「需求编写」。',
+      message: '尚未生成设计文档：项目 SQLite 产物库不存在。请先完成一次「数仓设计」。',
       domains: [],
     };
   }
@@ -157,7 +157,7 @@ export function readDeliveryMapView(input: {
     if (!handoffRow) {
       return {
         ok: false,
-        message: '尚未生成需求文档：SQLite 中没有 req-doc handoff 产物。请先完成一次「需求编写」。',
+        message: '尚未生成设计文档：SQLite 中没有 req-doc handoff 产物。请先完成一次「数仓设计」。',
         domains: [],
       };
     }
@@ -176,7 +176,7 @@ export function readDeliveryMapView(input: {
     };
     const runId = textOf(handoff.runId) || handoffRow.run_id || '';
     const requirement = handoff.requirement ?? {};
-    const businessName = textOf(requirement.businessName) || '需求文档';
+    const businessName = textOf(requirement.businessName) || '数仓设计文档';
     const domainCodes = Array.isArray(requirement.domainCodes)
       ? requirement.domainCodes.map(textOf).filter(Boolean)
       : [];

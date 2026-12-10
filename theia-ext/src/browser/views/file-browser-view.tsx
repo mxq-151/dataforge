@@ -3,8 +3,6 @@ import { IconChevron, IconFolder, IconFile, IconFolderOpen } from '../icons';
 import { ConfirmDialog, FileOpResult, FolderPickerDialog, PromptDialog } from './explorer-dialogs';
 import { SourceLanguage, parsePackageInput, planPackage, validatePackageSegments } from '../dataforge/explorer/package-creation';
 import { isMarkdownDocument } from '../dataforge/editor/markdown-path';
-import { isRequirementDocPath } from '../dataforge/requirement/requirement-doc';
-import { RequirementSubmitDialog } from '../dataforge/requirement/requirement-submit-dialog';
 import { MAX_COMPACT_DEPTH, compactChainOf } from '../dataforge/explorer/tree-compact';
 import { chainLabelSegments, isPackageDir } from '../dataforge/explorer/package-label';
 import type { ChainLabelSegment } from '../dataforge/explorer/package-label';
@@ -45,10 +43,6 @@ export interface FileBrowserViewProps {
   onSubmitSchedule?: (node: FsNode) => void;
   /** 右键节点：编译 Java / Scala 源程序 */
   onCompile?: (node: FsNode) => void;
-  /** 右键需求文档：「需求提案」预读标题（只读，不提交） */
-  onDraftRequirement?: (node: FsNode) => Promise<{ ok: true; title: string } | { ok: false; error: string }>;
-  /** 右键需求文档：保存/校验/上线需求记录并提交 proposed 条目 */
-  onSubmitRequirement?: (node: FsNode, title: string) => Promise<FileOpResult>;
   /** 只读查看 req-doc 的交付映射（按 handoff.json v2 的域指针） */
   onOpenDeliveryMap?: () => void;
   /** 新建文件 / 文件夹 / 包（parentDir 为父目录绝对路径） */
@@ -435,8 +429,7 @@ type DialogState =
   | { kind: 'new-file' | 'new-folder'; parentDir: string }
   | { kind: 'new-package'; parentDir: string; language: SourceLanguage }
   | { kind: 'delete'; node: FsNode }
-  | { kind: 'move' | 'copy-to'; node: FsNode; targetDir: string }
-  | { kind: 'requirement'; node: FsNode; title: string };
+  | { kind: 'move' | 'copy-to'; node: FsNode; targetDir: string };
 
 interface Notice {
   kind: 'ok' | 'error';
@@ -452,8 +445,6 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
   onOpenDir,
   onSubmitSchedule,
   onCompile,
-  onDraftRequirement,
-  onSubmitRequirement,
   onOpenDeliveryMap,
   onCreateEntry,
   onCreatePackage,
@@ -791,29 +782,6 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
       setBusy(false);
     }
   };
-
-  // ---------- 需求提案 ----------
-
-  /** 右键「需求提案」：先取默认标题（读文档首行），再打开确认弹窗；不提交任何东西 */
-  const prepareRequirement = React.useCallback(
-    async (node: FsNode): Promise<void> => {
-      if (!onDraftRequirement) {
-        showNotice('error', '当前环境不支持需求提案');
-        return;
-      }
-      try {
-        const draft = await onDraftRequirement(node);
-        if (!draft.ok) {
-          showNotice('error', draft.error);
-          return;
-        }
-        setDialog({ kind: 'requirement', node, title: draft.title });
-      } catch (err) {
-        showNotice('error', err instanceof Error ? err.message : String(err));
-      }
-    },
-    [onDraftRequirement, showNotice]
-  );
 
   // ---------- 行内重命名 ----------
 
@@ -1283,24 +1251,6 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
               编译程序
             </button>
           )}
-          {menuNode && menuNode.type === 'file' && isMarkdownDocument(menuNode.name) && (
-            <button
-              className="df-tree-menu__item"
-              disabled={busy || !onDraftRequirement || !onSubmitRequirement || !isRequirementDocPath(menuNode.name)}
-              title={
-                isRequirementDocPath(menuNode.name)
-                  ? '保存为需求记录，校验上线后登记待审批提案'
-                  : '只有「{域}_数仓设计.md」（历史 {域}_开发需求.md）可以提交需求提案'
-              }
-              onClick={() => {
-                const node = menuNode;
-                setMenu(undefined);
-                void prepareRequirement(node);
-              }}
-            >
-              需求提案
-            </button>
-          )}
           <button
             className="df-tree-menu__item"
             disabled={busy}
@@ -1456,25 +1406,6 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
             }
             // 部分移动失败时磁盘已发生变化，树下必须同步刷新
             await reloadAll([targetDir, parentOf(dialog.node.path, rootPath), result.path ? parentOf(result.path, rootPath) : '']);
-            return result;
-          }}
-        />
-      )}
-
-      {dialog?.kind === 'requirement' && (
-        <RequirementSubmitDialog
-          docPath={dialog.node.path}
-          rootPath={rootPath}
-          initialTitle={dialog.title}
-          onCancel={closePicker}
-          onConfirm={async title => {
-            const result = await runOperation(
-              () => onSubmitRequirement?.(dialog.node, title) ?? Promise.resolve({ ok: false, error: '当前环境不支持需求提案' }),
-              `已提交需求提案：${title}`
-            );
-            if (result.ok) {
-              setDialog(undefined);
-            }
             return result;
           }}
         />

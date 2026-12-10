@@ -1,6 +1,6 @@
 /**
  * 浏览器/Node 共用的最小 Markdown 解析器。
- * 仅识别需求文档使用的 `## N.` 章节与 GFM 表格，不依赖任何运行时 API。
+ * 仅识别旧版 9 章文档使用的 `## N.` 章节与 GFM 表格，不依赖任何运行时 API。
  */
 import type {
   ChapterModel,

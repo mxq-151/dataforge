@@ -1,11 +1,10 @@
-/** 定稿前需求记录预检；直接使用现有 mapper/normalizer，不放宽后端词表规则。 */
-import { mapRequirementModelRecords } from "../../../../theia-ext/src/common/requirement-submission/requirement-model-records"
-import type { RequirementModel, RequirementModelItem } from "../../../../theia-ext/src/common/requirement-model"
+/** 定稿前设计文档条目预检：结构门禁（record-gate）+ 引用真实性校验。 */
+import { designDocRecordGateIssues } from "./record-gate"
+import type { DesignDocModel, DesignDocItem } from "../../../../theia-ext/src/common/design-doc-model"
 
-export interface RequirementPreflight {
+export interface DesignDocPreflight {
   ok: boolean
   issues: PreflightIssue[]
-  candidates?: ReturnType<typeof mapRequirementModelRecords>
 }
 
 export type PreflightIssue = {
@@ -23,7 +22,7 @@ export interface PreflightReferenceContext {
   publishedDimensions?: string[]
 }
 
-function active(model: RequirementModel): RequirementModelItem[] {
+function active(model: DesignDocModel): DesignDocItem[] {
   return model.indicators.filter(item => item.changeStatus !== 'removed')
 }
 
@@ -45,9 +44,8 @@ const TIME_ABSTRACT_TOKENS = new Set(['日', '月', '周', '年', '天', '时', 
  * 设计映射、已发布资产或同条目来源字段，防止 LLM 占位值（如 DIM_B/TD_A）混入文档。
  * 没有可用 ground truth 时跳过对应检查，不凭空报错。
  */
-export function preflightRequirementModel(model: RequirementModel, context?: PreflightReferenceContext): RequirementPreflight {
-  const candidates = mapRequirementModelRecords(model)
-  const issues: PreflightIssue[] = candidates.issues.map(issue => ({
+export function preflightDesignDocModel(model: DesignDocModel, context?: PreflightReferenceContext): DesignDocPreflight {
+  const issues: PreflightIssue[] = designDocRecordGateIssues(model).map(issue => ({
     code: String(issue.code),
     ...(issue.itemType ? { itemType: String(issue.itemType) } : {}),
     ...(issue.itemRef ? { itemRef: String(issue.itemRef) } : {}),
@@ -96,5 +94,5 @@ export function preflightRequirementModel(model: RequirementModel, context?: Pre
   }
 
   const errors = issues.filter(issue => issue.severity !== 'warning')
-  return { ok: errors.length === 0, issues, candidates }
+  return { ok: errors.length === 0, issues }
 }

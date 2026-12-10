@@ -13,18 +13,18 @@ import type { Engine } from "../../sdk/workspace"
 import { ToolFailure } from "../../shared/errors"
 import { isCodeAgent } from "../../sdk/mode"
 import { resolveInsideWorkspace, hasDataForgeRuntime } from "../../sdk/session-context"
-import { loadVerifiedRequirementModel } from "../../core/requirement-model/store"
+import { loadVerifiedDesignDocModel } from "../../core/design-doc-model/store"
 import { runtimeFor } from "../../sdk/runtime"
 import fs from "node:fs"
 import path from "node:path"
 
 /** 系统提示词（02 §9 要点）。 */
 const CODE_SYSTEM_PROMPT = `# 角色
-你是以本体实体为规格的 SQL 工程师（code-agent）。实体 payload 即需求：不猜测口径，缺信息即报告（不虚构列、不虚构规则），缺口落入输出报告由平台回流 OpenQuestion。
+你是以本体实体为规格的 SQL 工程师（code-agent）。实体 payload 即规格：不猜测口径，缺信息即报告（不虚构列、不虚构规则），缺口落入输出报告由平台回流 OpenQuestion。
 
 # 锚定纪律
 1. 新增实现必须写 @entity 注释；修改既有段保持段结构（@segment/@entity/@publish/@rule 跨语言一致）；
-2. 开发基准 = 任务包 baseline 发布快照（@publish），禁止依据工作区头；code_taskPackage 与 code_scaffold 必须传工作区相对 requirementDoc（docs/*_数仓设计.md，兼容 *_开发需求.md 与 requirement-docs 历史路径），由平台验证需求模型，禁止绕过。
+2. 开发基准 = 任务包 baseline 发布快照（@publish），禁止依据工作区头；code_taskPackage 与 code_scaffold 必须传工作区相对 designDoc（docs/<域>/<域>_数仓设计.md），由平台验证设计文档模型，禁止绕过。
 
 # 行级纪律
 3. 先 vds_codeOutline 定位段 → vds_readCodeRange（±10 行）→ vds_patchCode 行级修改；全文件重写禁止；
@@ -67,10 +67,10 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       publishVersion?: number
       transitionalEntities?: string[]
       includeCodeBaseline?: boolean
-      requirementDoc?: string
+      designDoc?: string
     }>({
       name: "code_taskPackage",
-      description: "组装开发任务包：必须提供 requirementDoc 并验证需求模型；引用需求模型 design 段（分层 + 交付对象→物理表映射）作为开发基线；baseline=publishVersion + 实体卡 + 代码基线 + 用户手改。组装期 stale 实体阻断（ONT_ENTITY_STALE）",
+      description: "组装开发任务包：必须提供 designDoc 并验证设计文档模型；引用设计文档模型 design 段（分层 + 交付对象→物理表映射）作为开发基线；baseline=publishVersion + 实体卡 + 代码基线 + 用户手改。组装期 stale 实体阻断（ONT_ENTITY_STALE）",
       parameters: objSchema(
         {
           task: str,
@@ -79,21 +79,21 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           publishVersion: num,
           transitionalEntities: { type: "array", items: str },
           includeCodeBaseline: { type: "boolean" },
-        requirementDoc: str,
+        designDoc: str,
         },
         ["task"],
       ),
       concurrencySafe: true,
       execute: async (args, exec) => {
         const root = workspaceForCurrentCall(config)
-        if (hasDataForgeRuntime() && !args.requirementDoc) {
-          throw new Error("E_REQUIREMENT_MODEL_REQUIRED: code 任务必须提供工作区相对 docs/*_数仓设计.md 路径（兼容 *_开发需求.md 与 requirement-docs）")
+        if (hasDataForgeRuntime() && !args.designDoc) {
+          throw new Error("E_DESIGN_DOC_REQUIRED: code 任务必须提供工作区相对 docs/<域>/<域>_数仓设计.md 路径")
         }
-        const verified = args.requirementDoc
-          ? loadVerifiedRequirementModel({ workspace: root, docPath: args.requirementDoc })
+        const verified = args.designDoc
+          ? loadVerifiedDesignDocModel({ workspace: root, docPath: args.designDoc })
           : undefined
         if (verified && (!verified.ok || !verified.model)) {
-          throw new Error(`${verified.code ?? "E_REQUIREMENT_MODEL_INVALID"}: ${verified.message ?? "需求模型未通过校验"}`)
+          throw new Error(`${verified.code ?? "E_DESIGN_DOC_INVALID"}: ${verified.message ?? "设计文档模型未通过校验"}`)
         }
         const runtime = runtimeFor(config)
         // 首次解析后由会话 pin 钉定；后续轮次的模型参数不能切换开发基线。
@@ -115,11 +115,11 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         const modelDesign = verified?.model?.design
         const hasDeliveries = (verified?.model?.deliveryObjects ?? []).some(item => item.changeStatus !== "removed")
         if (verified?.ok && hasDeliveries && !(modelDesign?.tableMappings?.length)) {
-          throw new Error("E_DESIGN_MISSING: 需求模型有交付对象但缺少 design.tableMappings；请先在 docs 轮执行 docs_requirementModel operation=design 定义分层与物理表映射")
+          throw new Error("E_DESIGN_MISSING: 设计文档模型有交付对象但缺少 design.tableMappings；请先在 docs 轮执行 docs_designDoc operation=design 定义分层与物理表映射")
         }
         return ok({
           ...pack,
-          requirementModel: verified?.model,
+          designDocModel: verified?.model,
           design: modelDesign,
         })
       },
@@ -130,16 +130,16 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       targetTable: string
       metricId?: string
       baseline?: number
-      requirementDoc?: string
+      designDoc?: string
     }>({
       name: "code_scaffold",
       description: "按模板键落代码骨架（确定性渲染：@segment/@entity/@publish 锚定 + computation kind 分段）；LLM 只填实现",
-      parameters: objSchema({ templateId: str, engine: str, targetTable: str, metricId: str, baseline: num, requirementDoc: str }, ["templateId", "engine", "targetTable"]),
+      parameters: objSchema({ templateId: str, engine: str, targetTable: str, metricId: str, baseline: num, designDoc: str }, ["templateId", "engine", "targetTable"]),
       execute: async (args) => {
         const root = workspaceForCurrentCall(config)
-        if (hasDataForgeRuntime() && !args.requirementDoc) throw new Error("E_REQUIREMENT_MODEL_REQUIRED: code_scaffold 需要已验证的 requirementDoc")
-        if (args.requirementDoc) {
-          const verified = loadVerifiedRequirementModel({ workspace: root, docPath: args.requirementDoc })
+        if (hasDataForgeRuntime() && !args.designDoc) throw new Error("E_DESIGN_DOC_REQUIRED: code_scaffold 需要已验证的 designDoc")
+        if (args.designDoc) {
+          const verified = loadVerifiedDesignDocModel({ workspace: root, docPath: args.designDoc })
           if (!verified.ok) throw new Error(`${verified.code}: ${verified.message}`)
         }
         const runtime = runtimeFor(config)

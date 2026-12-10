@@ -38,7 +38,7 @@ const TOOL_TITLES: Record<string, string> = {
   'code-write': '写入代码',
   'code-check': '检查代码',
   'code-context': '读取开发上下文',
-  'code-load-doc': '读取需求与设计',
+  'code-load-doc': '读取设计文档',
   'code-plan-report': '生成计划报告',
   'code-plan-validate': '校验执行计划',
   'code-plan': '登记开发计划',
@@ -67,13 +67,13 @@ const TOOL_TITLES: Record<string, string> = {
 };
 
 const AGENT_LABELS: Record<string, string> = {
-  'req-writer': '需求编写',
-  'req-reviewer': '需求审查',
+  'req-writer': '设计编写',
+  'req-reviewer': '设计审查',
   'data-designer': '数据设计',
   'design-reviewer': '设计审查',
   'sql-developer': 'SQL 开发',
   'job-developer': '作业开发',
-  'docs-agent': '需求与设计编排',
+  'docs-agent': '数仓设计编排',
   'code-agent': '数仓开发编排'
 };
 
