@@ -79,3 +79,6 @@ Thumbs.db
 
 # ===== electron-app 构建产物（172MB 二进制，禁止入库；GitHub 上限 100MB） =====
 electron-app/resources/binaries/
+
+# ===== dsh 运行时生成的 bundle 补丁配置 =====
+/cordis.patch.yml
