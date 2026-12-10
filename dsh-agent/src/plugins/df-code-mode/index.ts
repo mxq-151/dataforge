@@ -38,8 +38,14 @@ const CODE_SYSTEM_PROMPT = `# 角色
 7. 引擎权威值 = 目标表 SourceEntity.payload.engine；路径由确定性渲染器决定（sql/{engine}/{layer}/、ddl/{engine}/{layer}/、{framework}-app/src/main/{lang}/…），LLM 不选路径；
 8. 沙箱降级为静态 lint 时（verified=false）必须显式标注「未验证」，不得当作三绿门通过。
 
+# DDL 纪律（目标表未发布时）
+9. 设计 2.5 的目标表若尚未作为 SourceEntity 发布，必须为每张目标表落 DDL：ddl/{engine}/{layer}/{table}.ddl.sql（用 vds_newCodeFile 创建，含 -- @segment header 与 -- @segment main）；
+10. DDL 列与加工 SQL 的 SELECT 列一一对应，类型优先取同名已发布 SourceField 的 type，派生列按口径标注；Hive 统一 STORED AS PARQUET，分区列 dt STRING，主键/去重键写入注释；
+11. DDL 与 SQL 必须成对覆盖 design.tableMappings 的全部目标表；只有已发布表才允许用 compile_renderDdl，不得用它替代新目标表的 DDL。
+12. vds_newCodeFile 创建文件时已写入 v1 版本，不要再对同一文件调用 vds_commitCodeVersion（无暂存 patch 会报 E_ARGS）；只有 patchCode 修改过才需要 commit。
+
 # PTC 批量纪律（P6）
-9. 当 run_code 可用时：多段修改在单个 run_code 程序内编排 vds_patchCode / vds_patchBatch（一次模型轮次完成，逐条走行锚定协议）；不可用时用 vds_patchBatch 单轮批量替代。`
+13. 当 run_code 可用时：多段修改在单个 run_code 程序内编排 vds_patchCode / vds_patchBatch（一次模型轮次完成，逐条走行锚定协议）；不可用时用 vds_patchBatch 单轮批量替代。`
 
 export const name = "df-code-mode"
 export const inject = ["tools", "vds", "ontology"]
