@@ -314,8 +314,10 @@ export class OntologyClient {
     try {
       data = await this.request<Record<string, unknown>>("/ontology/v2/assets/published", { query })
     } catch (error) {
-      // 旧后端兼容：仅 404 时回退到已下线前的 /releases/assets。
-      if (!(error instanceof ToolFailure) || (error.details as { httpStatus?: number } | undefined)?.httpStatus !== 404) throw error
+      // 旧后端兼容：/assets/published 在早期构建中不存在，Dispatcher 会以 404/405 拒绝；
+      // 两种状态都回退到同一读服务的旧路径 /releases/assets（支持 entityType/publishVersion/includePayload）。
+      const httpStatus = (error instanceof ToolFailure ? error.details as { httpStatus?: number } | undefined : undefined)?.httpStatus
+      if (httpStatus !== 404 && httpStatus !== 405) throw error
       data = await this.request<Record<string, unknown>>("/ontology/v2/releases/assets", { query })
     }
     return {

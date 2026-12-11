@@ -216,6 +216,28 @@ describe("schema 同步", () => {
     })
   })
 
+  it("旧后端 /assets/published 返回 405 时回退 /releases/assets", async () => {
+    const seen: string[] = []
+    const client = new OntologyClient({
+      apiHost: baseUrl,
+      fetchImpl: (async (url: string | URL) => {
+        const path = new URL(String(url)).pathname
+        seen.push(path)
+        if (path.endsWith("/assets/published")) {
+          return new Response(JSON.stringify({ code: 405, message: "请求方法不支持" }), { status: 405 })
+        }
+        return new Response(JSON.stringify({
+          code: 200,
+          data: { total: 1, publishVersion: 2, assets: [{ assetId: "table:hive/olist_ods/olist_orders", entityType: "SourceEntity", payload: { table: "olist_orders" } }] },
+        }), { status: 200 })
+      }) as typeof fetch,
+    })
+    const page = await client.publishedAssets({ entityType: "SourceEntity", includePayload: true })
+    expect(page.list[0]).toMatchObject({ entityId: "table:hive/olist_ods/olist_orders", payload: { table: "olist_orders" } })
+    expect(page.publishVersion).toBe(2)
+    expect(seen.some(p => p.endsWith("/releases/assets"))).toBe(true)
+  })
+
   it("401 → ONT_403_ROLE", async () => {
     const client = new OntologyClient({ apiHost: baseUrl, fetchImpl: (async () => new Response(JSON.stringify({ code: 401, message: "未登录" }), { status: 401 })) as typeof fetch })
     await expect(client.schemaLatest()).rejects.toMatchObject({ code: "ONT_403_ROLE" })
