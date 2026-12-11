@@ -179,7 +179,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 
   /** 解析 Hive TBLPROPERTIES：primary_key / table_type / business_domains / foreign_key.N。 */
   const ddlProperties = (ddl: string) => {
-    const body = ddl.match(/TBLPROPERTIES\s*\(([\s\S]*?)\)/i)?.[1] ?? ""
+    // 结束括号取“行首的 )”：外键值形如 'col -> db.tbl(col)'，不能用第一个 ) 收口
+    const body = ddl.match(/TBLPROPERTIES\s*\(([\s\S]*?)\n\)/i)?.[1] ?? ""
     const props: Record<string, string> = {}
     for (const match of body.matchAll(/'([^']+)'\s*=\s*'([^']*)'/g)) props[match[1]!.toLowerCase()] = match[2]!
     const foreignKeys = Object.entries(props)
