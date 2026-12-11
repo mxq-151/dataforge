@@ -25,6 +25,15 @@ export interface PreflightReferenceContext {
   artifactTables?: string[]
   /** 物理表 → 列名清单（小写）。缺表表示该表列未知，跳过字段级校验。 */
   tableFields?: Record<string, string[]>
+  /** 物理表 → DDL TBLPROPERTIES 声明（主键/表类型/业务域/外键）。 */
+  tableDdlProperties?: Record<string, {
+    primaryKey?: string
+    tableType?: string
+    businessDomains?: string[]
+    foreignKeys?: string[]
+  }>
+  /** 本体已注册业务域清单；缺省时只校验“非空”，不校验是否已注册。 */
+  registeredDomains?: string[]
 }
 
 function active(model: DesignDocModel): DesignDocItem[] {
@@ -443,6 +452,41 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     const hasCycle = segments.length >= 4 && REFRESH_CYCLES.has(segments[segments.length - 1]!)
     if (!hasCycle && mapping.layer !== 'dim') {
       report('table-name-missing-cycle', `物理表 ${name} 缺少周期段（dwd/dws/ads 必须以 d/h/w/m/y/r/f 结尾）`)
+    }
+  }
+
+  // DDL 约束声明：非 ods 目标表的建表语句必须带主键/表类型/业务域（后端 TableConstraintDdlParser 的输入）。
+  const ddlProperties = context?.tableDdlProperties
+  if (ddlProperties) {
+    const TABLE_TYPE_OF_LAYER: Record<string, string> = { dim: 'dim', dwd: 'fact', dws: 'other', ads: 'other' };
+    const registered = context?.registeredDomains;
+    for (const mapping of mappings) {
+      if (mapping.layer === 'ods') continue;
+      const declared = ddlProperties[mapping.table];
+      if (!declared) continue; // 表没有 DDL 产物：由 mapping-table-without-artifact 负责
+      const push = (code: string, message: string) =>
+        issues.push({ code, itemType: 'tableMappings', itemRef: mapping.code, severity: 'error', message });
+
+      if (!String(declared.primaryKey ?? '').trim()) {
+        push('ddl-primary-key-missing', `物理表 ${mapping.table} 的建表语句缺少 TBLPROPERTIES 'primary_key'`);
+      }
+      const tableType = String(declared.tableType ?? '').trim().toLowerCase();
+      if (!tableType) {
+        push('ddl-table-type-missing', `物理表 ${mapping.table} 缺少 TBLPROPERTIES 'table_type'`);
+      } else if (!['dim', 'fact', 'other'].includes(tableType)) {
+        push('ddl-table-type-invalid', `物理表 ${mapping.table} 的 table_type=${tableType} 非法（只允许 dim/fact/other）`);
+      } else if (TABLE_TYPE_OF_LAYER[mapping.layer] && tableType !== TABLE_TYPE_OF_LAYER[mapping.layer]) {
+        push('ddl-table-type-mismatch', `物理表 ${mapping.table} 位于 ${mapping.layer} 层，table_type 应为 ${TABLE_TYPE_OF_LAYER[mapping.layer]}，实际 ${tableType}`);
+      }
+      const domains = (declared.businessDomains ?? []).map(domain => String(domain).trim()).filter(Boolean);
+      if (domains.length === 0) {
+        push('ddl-business-domain-missing', `物理表 ${mapping.table} 缺少 TBLPROPERTIES 'business_domains'`);
+      } else if (registered && registered.length > 0) {
+        const unknown = domains.filter(domain => !registered.includes(domain));
+        if (unknown.length > 0) {
+          push('ddl-business-domain-unregistered', `物理表 ${mapping.table} 声明了未注册业务域 ${unknown.join('、')}（已注册：${registered.join('、')}）`);
+        }
+      }
     }
   }
 

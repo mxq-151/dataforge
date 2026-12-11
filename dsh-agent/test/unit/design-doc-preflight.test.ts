@@ -555,3 +555,67 @@ describe("preflight 字段级存在性", () => {
     expect(result.issues.map(item => item.code)).not.toContain("unknown-target-field")
   })
 })
+
+describe("preflight DDL 约束声明", () => {
+  const ddlOk = {
+    ads_olist_sales_overview_d: { primaryKey: "order_date,customer_state", tableType: "other", businessDomains: ["olist"] },
+    dim_olist_customer: { primaryKey: "customer_id", tableType: "dim", businessDomains: ["olist"] },
+  }
+
+  it("主键/表类型/业务域齐备且域已注册 → 无 issue", () => {
+    const result = preflightDesignDocModel(closureModel(), {
+      ...context,
+      tableDdlProperties: ddlOk,
+      registeredDomains: ["olist"],
+    })
+    expect(result.issues.map(issue => issue.code).filter(code => code.startsWith("ddl-"))).toEqual([])
+  })
+
+  it("缺 primary_key / table_type / business_domains → 各自报错", () => {
+    const result = preflightDesignDocModel(closureModel(), {
+      ...context,
+      tableDdlProperties: {
+        ads_olist_sales_overview_d: {},
+        dim_olist_customer: { primaryKey: "customer_id", tableType: "dim" },
+      },
+    })
+    const codes = result.issues.map(issue => issue.code)
+    expect(codes).toContain("ddl-primary-key-missing")
+    expect(codes).toContain("ddl-table-type-missing")
+    expect(codes).toContain("ddl-business-domain-missing")
+    expect(result.ok).toBe(false)
+  })
+
+  it("table_type 与分层不符 → ddl-table-type-mismatch", () => {
+    const result = preflightDesignDocModel(closureModel(), {
+      ...context,
+      tableDdlProperties: {
+        ...ddlOk,
+        dim_olist_customer: { primaryKey: "customer_id", tableType: "fact", businessDomains: ["olist"] },
+      },
+    })
+    const issue = result.issues.find(item => item.code === "ddl-table-type-mismatch")
+    expect(issue?.message).toContain("dim")
+    expect(issue?.message).toContain("fact")
+  })
+
+  it("业务域未注册 → ddl-business-domain-unregistered；无域清单时只校验非空", () => {
+    const unregistered = preflightDesignDocModel(closureModel(), {
+      ...context,
+      tableDdlProperties: { ...ddlOk, dim_olist_customer: { primaryKey: "customer_id", tableType: "dim", businessDomains: ["sales"] } },
+      registeredDomains: ["olist"],
+    })
+    expect(unregistered.issues.some(item => item.code === "ddl-business-domain-unregistered")).toBe(true)
+
+    const noRegistry = preflightDesignDocModel(closureModel(), {
+      ...context,
+      tableDdlProperties: { ...ddlOk, dim_olist_customer: { primaryKey: "customer_id", tableType: "dim", businessDomains: ["sales"] } },
+    })
+    expect(noRegistry.issues.some(item => item.code === "ddl-business-domain-unregistered")).toBe(false)
+  })
+
+  it("表没有 DDL 产物时跳过属性校验（由 artifact 告警负责）", () => {
+    const result = preflightDesignDocModel(closureModel(), { ...context, tableDdlProperties: {} })
+    expect(result.issues.map(issue => issue.code).filter(code => code.startsWith("ddl-"))).toEqual([])
+  })
+})

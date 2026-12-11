@@ -90,6 +90,7 @@ e. 依赖声明：指标必填 dependsOnCleaning —— 口径、过滤条件或
 · materializes 只能引用存在的指标；ads 表必须绑定交付对象且至少物化 1 个指标。
 · 表 grain 必须覆盖交付对象的业务粒度；指标行粒度必须能被上游 dwd 事实表支撑——要由更细行类型上卷时，先在 design.grainVocabulary.rollups 声明（如 明细→汇总 + 关联键列），推不出来的实体列在 entities 里补。
 · 声明的分层必须有表（ods 豁免）；声明的物理表最好有对应 DDL 产物。
+· 非 ods 目标表的建表语句必须带 TBLPROPERTIES：'primary_key'、'table_type'（dim→dim / dwd→fact / dws·ads→other）、'business_domains'（只能取本体已注册的业务域码，查不到就报错，不要编造）、'foreign_key.N'（有外键时按 col -> db.table(col) 逐条声明）。格式口径与代码模式 DDL 纪律一致，不在这里重复定义。
 【写 1.7 使用方式时】
 · 交付对象声明的承载指标必须与 2.5 物化指标一致；物理表多算的指标要显式确认。
 【收尾前】
@@ -147,8 +148,13 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
    * 仓库内 DDL 产物：表名清单 + 每张表的列清单。
    * 列清单用于字段级存在性校验（`qualityMappings.targetField` 必须真在表里）。
    */
-  const scanDdl = (root: string): { tables: string[]; tableFields: Record<string, string[]> } => {
+  const scanDdl = (root: string): {
+    tables: string[]
+    tableFields: Record<string, string[]>
+    tableDdlProperties: Record<string, ReturnType<typeof ddlProperties>>
+  } => {
     const tableFields: Record<string, string[]> = {}
+    const tableDdlProperties: Record<string, ReturnType<typeof ddlProperties>> = {}
     const walk = (dir: string, depth: number) => {
       if (depth > 4) return
       let entries: fs.Dirent[]
@@ -162,11 +168,31 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         if (entry.isDirectory()) { walk(absolute, depth + 1); continue }
         if (!entry.name.endsWith(".ddl.sql")) continue
         const table = entry.name.slice(0, -".ddl.sql".length)
-        tableFields[table] = ddlColumns(fs.readFileSync(absolute, "utf8"))
+        const text = fs.readFileSync(absolute, "utf8")
+        tableFields[table] = ddlColumns(text)
+        tableDdlProperties[table] = ddlProperties(text)
       }
     }
     for (const name of ["ddl", "sql"]) walk(path.join(root, name), 0)
-    return { tables: Object.keys(tableFields), tableFields }
+    return { tables: Object.keys(tableFields), tableFields, tableDdlProperties }
+  }
+
+  /** 解析 Hive TBLPROPERTIES：primary_key / table_type / business_domains / foreign_key.N。 */
+  const ddlProperties = (ddl: string) => {
+    const body = ddl.match(/TBLPROPERTIES\s*\(([\s\S]*?)\)/i)?.[1] ?? ""
+    const props: Record<string, string> = {}
+    for (const match of body.matchAll(/'([^']+)'\s*=\s*'([^']*)'/g)) props[match[1]!.toLowerCase()] = match[2]!
+    const foreignKeys = Object.entries(props)
+      .filter(([key]) => /^foreign_key(\.\d+)?$/.test(key))
+      .map(([, value]) => value)
+    return {
+      ...(props["primary_key"] ? { primaryKey: props["primary_key"] } : {}),
+      ...(props["table_type"] ? { tableType: props["table_type"] } : {}),
+      ...(props["business_domains"]
+        ? { businessDomains: props["business_domains"].split(",").map(item => item.trim()).filter(Boolean) }
+        : {}),
+      ...(foreignKeys.length ? { foreignKeys } : {}),
+    }
   }
 
   /** 解析 CREATE TABLE 的列名（含 PARTITIONED BY 的分区列）。 */
@@ -209,6 +235,16 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 
   const preflightReferenceContext = async (root: string, docPath: string) => {
     const artifacts = scanDdl(root)
+    // 已注册业务域：DDL 的 business_domains 只能是清单内的值；后端不可达时降级为只校验非空。
+    let registeredDomains: string[] = []
+    try {
+      const snapshot = await gateway.client.publishedAll({ entityType: "BusinessDomain", includePayload: true })
+      registeredDomains = snapshot.list
+        .map(row => String((row.payload as Record<string, unknown> | null | undefined)?.["code"] ?? (row.payload as Record<string, unknown> | null | undefined)?.["domainCode"] ?? "").trim())
+        .filter(Boolean)
+    } catch {
+      registeredDomains = []
+    }
     try {
       const pack = await buildTaskPackage(store, gateway.client, { task: `preflight ${docPath}`, workspaceRoot: root })
       return {
@@ -219,6 +255,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           .map(dimension => String((dimension.payload as Record<string, unknown> | null | undefined)?.["name"] ?? dimension.entityId.split("/").at(-1) ?? ""))
           .filter(Boolean),
         artifactTables: artifacts.tables,
+        tableDdlProperties: artifacts.tableDdlProperties,
+        ...(registeredDomains.length ? { registeredDomains } : {}),
         // 本地 DDL 列 + 已发布 SourceField 合并：后端有字段资产时以更全的一份为准。
         tableFields: mergePublishedFields(artifacts.tableFields, pack.entities.fields),
       }
