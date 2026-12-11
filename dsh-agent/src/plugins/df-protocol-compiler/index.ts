@@ -20,7 +20,7 @@ export interface CompileService {
   validateLocal(artifact: string, module?: string): { violations: ExtractResult["violations"]; errorCount: number }
 }
 
-function buildTools(service: CompileService, ctx: DshContext) {
+function buildTools(service: CompileService, gateway: import("../df-ontology-gateway").OntologyGateway) {
   return [
     defineTool<{ entityType: string; entityId: string; payload: Record<string, unknown>; relations?: Record<string, string | string[]> }>({
       name: "struct_draft",
@@ -69,7 +69,9 @@ function buildTools(service: CompileService, ctx: DshContext) {
       parameters: objSchema({ tableId: str, engine: str }, ["tableId", "engine"]),
       concurrencySafe: true,
       execute: async (args) => {
-        const gateway = (ctx as Record<string, unknown>).ontology as import("../df-ontology-gateway").OntologyGateway
+        // 用插件本地 sessionGateway（按工具调用的 Agent 上下文懒解析）而不是 Cordis 注入的
+        // ctx.ontology：跨插件服务调用会丢失 AsyncLocalStorage 中的 ACP Agent，
+        // 导致 requireSession() 报 E_AGENT_SESSION（缺 session id）。
         const snapshot = await gateway.client.publishedAssets({ entityType: "SourceEntity", includePayload: true, limit: 500 })
         const rows = snapshot.list
         const tableRow = rows.find((r) => r.entityId === args.tableId)
@@ -94,7 +96,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const service = sessionCompile(config)
   if (typeof ctx.provide === "function") ctx.provide("compile", service)
   else (ctx as Record<string, unknown>).compile = service
-  const tools = buildTools(service, ctx)
+  const tools = buildTools(service, sessionGateway(config))
   registerTools(ctx, tools.filter(tool => tool.name === "compile_renderDdl"))
   registerTools(ctx, tools.filter(tool => tool.name !== "compile_renderDdl"), { when: isDocsAgent, requiresMode: "docs" })
 }

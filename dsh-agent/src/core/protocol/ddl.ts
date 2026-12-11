@@ -44,7 +44,7 @@ export function renderDdl(table: TableEntity, fields: FieldEntity[], engine: Eng
   const uniqueKeyFields = (table.payload.uniqueKeys ?? []).find((u) => u.fields?.length)?.fields
 
   const columnLine = (f: FieldEntity): string => {
-    const column = (f.payload.column ?? f.entityId.split("/")[1] ?? "col").replace(/[^\w]/g, "_")
+    const column = (f.payload.column ?? f.entityId.slice(f.entityId.lastIndexOf("/") + 1) ?? "col").replace(/[^\w]/g, "_")
     const parts = [`  ${column}`, f.payload.type ?? "STRING"]
     const comment = f.payload.comment ?? f.payload.name
     if (comment) parts.push(`COMMENT '${escape(comment)}'`)
@@ -123,11 +123,12 @@ function escape(text: string): string {
   return text.replace(/'/g, "''").replace(/\n/g, " ")
 }
 
-/** 从字段实体集合按表分组。 */
+/** 从字段实体集合按表分组。字段 id 形如 table:hive/db/tbl/col，表 id 是去掉末段列名后的前缀。 */
 export function groupFieldsByTable(fields: FieldEntity[]): Map<string, FieldEntity[]> {
   const out = new Map<string, FieldEntity[]>()
   for (const f of fields) {
-    const tableId = f.entityId.split("/")[0] ?? f.entityId
+    const cut = f.entityId.lastIndexOf("/")
+    const tableId = cut > 0 ? f.entityId.slice(0, cut) : f.entityId
     const list = out.get(tableId) ?? []
     list.push(f)
     out.set(tableId, list)

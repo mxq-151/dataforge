@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import { renderDdl, type FieldEntity, type TableEntity } from "../../src/core/protocol/ddl"
+import { groupFieldsByTable, renderDdl, type FieldEntity, type TableEntity } from "../../src/core/protocol/ddl"
 import { extractToEntities, tableRows } from "../../src/core/protocol/extract"
 import { parseFormula, validateComputation } from "../../src/core/protocol/formula"
 import { renderFence, yamlLinesOf } from "../../src/core/protocol/render"
@@ -274,6 +274,16 @@ describe("DDL 渲染", () => {
   })
   it("空字段表报错", () => {
     expect(() => renderDdl(table, [], "hive")).toThrowError(/无 SourceField/)
+  })
+  it("按发布态实体 id（table:engine/db/tbl/col）分组到表", () => {
+    const published: FieldEntity[] = [
+      { entityId: "table:hive/olist_ods/olist_orders/order_id", payload: { column: "order_id", type: "STRING" } },
+      { entityId: "table:hive/olist_ods/olist_orders/order_status", payload: { column: "order_status", type: "STRING" } },
+      { entityId: "table:hive/olist_ods/olist_customers/customer_id", payload: { column: "customer_id", type: "STRING" } },
+    ]
+    const grouped = groupFieldsByTable(published)
+    expect(grouped.get("table:hive/olist_ods/olist_orders")?.length).toBe(2)
+    expect(grouped.get("table:hive/olist_ods/olist_customers")?.length).toBe(1)
   })
 })
 
