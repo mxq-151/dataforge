@@ -174,6 +174,20 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
     assert.equal(byCode.get('S9'), 'pending');
   });
 
+  test('data 模式：data_* 工具点亮对应阶段，执行完成后 S9 记 skipped', () => {
+    const progress = buildQaStageProgress([
+      toolPart('data_search_ontology', 'completed'),
+      toolPart('data_validate_sql', 'completed'),
+      toolPart('data_run_sql', 'completed')
+    ]);
+    const byCode = new Map(progress.map(item => [item.code, item.status]));
+    assert.equal(byCode.get('S1'), 'done');
+    assert.equal(byCode.get('S6'), 'done');
+    assert.equal(byCode.get('S7'), 'done');
+    assert.equal(byCode.get('S9'), 'skipped');
+    assert.equal(isQaToolPart(toolPart('data_run_sql', 'completed')), true);
+  });
+
   test('空 parts 不抛异常', () => {
     assert.equal(buildQaStageProgress(undefined).length, 10);
     assert.ok(buildQaStageProgress([]).every(item => item.status === 'pending'));

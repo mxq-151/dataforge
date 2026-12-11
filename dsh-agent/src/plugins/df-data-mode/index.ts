@@ -42,7 +42,17 @@ const DATA_SYSTEM_PROMPT = `# 角色
   若执行被后端拒绝，按 Ranger 权限/数据源配置排查并交还用户。
 - 同一只读问题连续 3 次 data_run_sql 因规则被拒后，工具会返回 E_REPAIR_LIMIT：停止重试，把 issues 与你的判断交给用户确认口径/关系。
 - 返回 stale=true 时必须重新检索：说明「你的检索基于 N 版，当前已 M 版」，再规划。
-- 结论里必须带：使用的 SQL、口径说明、publishVersion、本次命中的 warning。`
+- 结论里必须带：使用的 SQL、口径说明、publishVersion、本次命中的 warning。
+
+# 最终输出格式（问数卡契约）
+最终回答必须使用固定六段 markdown，标题原样输出、顺序不变；某段无内容也要保留标题并写「无」：
+## 结论
+## 口径
+## SQL
+## 数据范围
+## 假设与限制
+## 可继续追问
+结论段给出明确数值或结论；口径段说明表/字段/过滤/publishVersion；SQL 段放完整可执行 SQL（代码块）。`
 
 // ── 写场景判定（政策：写语句不再由 SQL 本体守卫拦截，改由 Ranger 鉴权）──
 const WRITE_KEYWORDS = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP"]);

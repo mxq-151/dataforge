@@ -219,11 +219,23 @@ export interface QaStageProgress extends QaStageDef {
   status: QaStageStatus;
 }
 
-const QA_TOOL_NAMES = new Set(QA_STAGES.map(stage => stage.tool));
+/** data 模式受管工具与问数阶段的对齐：data-agent 实际调用 data_*，
+ * 卡片阶段条需按等价关系点亮，否则真实问数会全部显示待执行。 */
+const QA_TOOL_ALIASES: Record<string, readonly string[]> = {
+  'qa-retrieve': ['data_search_ontology'],
+  'qa-validate': ['data_validate_sql'],
+  'qa-run': ['data_run_sql']
+};
 
-/** 当前 part 是否为问数工具调用（qa-scope ... qa-answer）。 */
+function stageToolNames(tool: string): readonly string[] {
+  return [tool, ...(QA_TOOL_ALIASES[tool] ?? [])];
+}
+
+const ALL_QA_TOOL_NAMES = new Set(QA_STAGES.flatMap(stage => stageToolNames(stage.tool)));
+
+/** 当前 part 是否为问数工具调用（qa-* 或 data 模式的等价受管工具）。 */
 export function isQaToolPart(part: Part): boolean {
-  return part.type === 'tool' && QA_TOOL_NAMES.has((part as { tool: string }).tool);
+  return part.type === 'tool' && ALL_QA_TOOL_NAMES.has((part as { tool: string }).tool);
 }
 
 /** 本轮对话是否包含问数工具调用（用于显示 live 阶段进度）。 */
@@ -238,7 +250,7 @@ interface ToolSnapshot {
 function snapshot(part: Part): ToolSnapshot | null {
   if (part.type !== 'tool') return null;
   const tool = (part as { tool?: string }).tool;
-  if (!tool || !QA_TOOL_NAMES.has(tool)) return null;
+  if (!tool || !ALL_QA_TOOL_NAMES.has(tool)) return null;
   const state = (part as { state?: { status?: string } }).state;
   return { status: state?.status ?? 'pending' };
 }
@@ -262,14 +274,16 @@ export function buildQaStageProgress(parts: readonly Part[] | null | undefined):
   }
 
   const answer = latest.get('qa-answer');
-  const pipelineDone = answer?.status === 'completed';
+  // data 模式没有 qa-answer 工具：以 data_run_sql 完成视为链路跑完（S8/S9 视为 skipped）。
+  const dataRunDone = latest.get('data_run_sql')?.status === 'completed';
+  const pipelineDone = answer?.status === 'completed' || dataRunDone;
 
   return QA_STAGES.map(stage => {
-    const item = latest.get(stage.tool);
+    const item = stageToolNames(stage.tool).map(name => latest.get(name)).find(Boolean);
     let status: QaStageStatus;
     if (stage.code === 'S9') {
       // S9 交付在 qa-answer 完成时才成立；运行中保持待执行。
-      status = !answer ? 'pending' : answer.status === 'completed' ? 'done' : answer.status === 'error' ? 'error' : 'pending';
+      status = !answer ? (pipelineDone ? 'skipped' : 'pending') : answer.status === 'completed' ? 'done' : answer.status === 'error' ? 'error' : 'pending';
     } else if (item) {
       status = mapStatus(item.status);
     } else {

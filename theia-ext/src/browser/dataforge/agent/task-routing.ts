@@ -139,8 +139,13 @@ export async function validateAgentKitTaskInput(
     if (task.id === AGENTKIT_TASK_IDS.CODE) return { ok: false, message: '请输入数仓设计文档路径' };
     return { ok: false, message: `请输入${task.label}的输入` };
   }
-  if (task.id === AGENTKIT_TASK_IDS.CODE && (value.includes('..') || value.startsWith('/'))) {
-    return { ok: false, message: '文档路径必须是工作区内的相对路径' };
+  if (task.id === AGENTKIT_TASK_IDS.CODE) {
+    // 只校验首个 token（文档路径），避免把正文里的 "INSERT ... SELECT" 之类误判成路径穿越。
+    const pathToken = value.split(/\s+/)[0] ?? '';
+    const looksLikePath = pathToken.includes('/') || /\.(md|sql)$/i.test(pathToken);
+    if (looksLikePath && (pathToken.includes('..') || pathToken.startsWith('/'))) {
+      return { ok: false, message: '文档路径必须是工作区内的相对路径' };
+    }
   }
   return { ok: true, args: value };
 }
