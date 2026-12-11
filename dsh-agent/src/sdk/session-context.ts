@@ -35,8 +35,18 @@ function validate(raw: unknown, acpSessionId: string): DshSessionContext {
   }
   if (value.acpSessionId !== acpSessionId || typeof value.dataforgeSessionId !== "string" ||
       typeof value.turnId !== "string" || typeof value.workspace !== "string" ||
-      !["docs", "code", "onto"].includes(value.mode ?? "") || typeof value.bridgeUrl !== "string") {
+      !["docs", "code", "onto", "data"].includes(value.mode ?? "") || typeof value.bridgeUrl !== "string") {
     throw new ToolFailure(ErrCodes.E_ARGS, `E_SESSION_CONTEXT_INVALID: ${acpSessionId} 的会话绑定不完整或与当前 ACP 会话不一致`)
+  }
+  // data 模式的数据源上下文由数据探索页选择框写入；形状错误必须 fail closed，
+  // 不能静默降级成“未选择数据源”而让插件误报。
+  const datasource = value.datasource
+  if (datasource !== undefined && (
+    typeof datasource !== "object" || datasource === null ||
+    typeof datasource.name !== "string" || !datasource.name.trim() ||
+    typeof datasource.engineType !== "string" || !datasource.engineType.trim()
+  )) {
+    throw new ToolFailure(ErrCodes.E_ARGS, `E_SESSION_CONTEXT_INVALID: ${acpSessionId} 的数据源上下文缺少 name/engineType`)
   }
   return value as DshSessionContext
 }

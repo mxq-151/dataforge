@@ -1,0 +1,319 @@
+/** df-data-mode：data-agent 工具链（检索/校验/执行 + 修复上限 + meta 合并 + 数据源上下文）。 */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import plugin from "../../src/plugins/df-data-mode"
+import { createHost } from "../support/host"
+
+interface Call {
+  url: string
+  method: string
+  body: unknown
+}
+
+interface TestAgent {
+  session: { header: { id: string; cwd: string } }
+}
+
+const ACP_ID = "sess-data"
+const NO_DATASOURCE_ID = "sess-no-datasource"
+const NO_ENGINE_ID = "sess-no-engine"
+
+let root: string
+let contextDir: string
+let host: ReturnType<typeof createHost>
+let calls: Call[]
+let responder: (url: URL, init: RequestInit) => unknown
+
+const originalFetch = globalThis.fetch
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })
+}
+
+function agentFor(id: string): TestAgent {
+  return { session: { header: { id, cwd: root } } }
+}
+
+/** 写入 DataForge v3 会话绑定：数据源上下文由数据探索页选择框注入。 */
+function writeContext(acpSessionId: string, datasource?: { id?: number; name: string; engineType: string }): void {
+  fs.writeFileSync(
+    path.join(contextDir, `s-${encodeURIComponent(acpSessionId)}.json`),
+    `${JSON.stringify({
+      schemaVersion: 3,
+      acpSessionId,
+      dataforgeSessionId: `df-${acpSessionId}`,
+      turnId: "turn-1",
+      mode: "data",
+      workspace: root,
+      taskProfile: "analysis",
+      bridgeUrl: "http://bridge.test",
+      ...(datasource ? { datasource } : {}),
+    }, null, 2)}\n`,
+  )
+}
+
+beforeAll(() => {
+  root = fs.mkdtempSync(path.join(os.tmpdir(), "df-data-mode-"))
+  contextDir = path.join(root, "contexts")
+  fs.mkdirSync(contextDir, { recursive: true })
+  writeContext(ACP_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" })
+  writeContext(NO_DATASOURCE_ID)
+  writeContext(NO_ENGINE_ID, { name: "dw_hive_prod", engineType: "" })
+  delete process.env.DATAFORGE_SQL_DATASOURCE
+  delete process.env.DATAFORGE_DSH_BRIDGE_URL
+  process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR = contextDir
+  process.env.DATAFORGE_DSH_BRIDGE_TOKEN = "test-bridge-token"
+  host = createHost()
+  plugin.apply(host, { workspaceRoot: root, apiHost: "http://backend.test" })
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input))
+    if (url.pathname === "/v1/run-context") {
+      return jsonResponse({ apiHost: "http://backend.test" })
+    }
+    const raw = init?.body
+    let body: unknown = undefined
+    if (typeof raw === "string") body = JSON.parse(raw)
+    else if (raw instanceof FormData) {
+      const file = raw.get("request")
+      body = file && typeof (file as Blob).text === "function"
+        ? JSON.parse(await (file as Blob).text())
+        : { formData: true }
+    }
+    calls.push({ url: url.toString(), method: init?.method ?? "GET", body })
+    return jsonResponse(responder(url, init ?? {}))
+  }) as typeof fetch
+})
+
+afterAll(() => {
+  globalThis.fetch = originalFetch
+  delete process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR
+  delete process.env.DATAFORGE_DSH_BRIDGE_TOKEN
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+beforeEach(() => {
+  calls = []
+})
+
+function callBody(index = -1) {
+  const call = calls.at(index)
+  if (!call) throw new Error("没有捕获到请求")
+  return call.body as Record<string, unknown>
+}
+
+describe("data_search_ontology", () => {
+  it("把 meta 合并进 data，钉住 publishVersion，并用 /assets/published 展开命中", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return {
+          code: 200,
+          message: "ok",
+          data: { publishVersion: 42, hits: [{ assetId: "bentity:orders", entityType: "BusinessEntity" }], total: 1 },
+          meta: {
+            publishVersion: 42,
+            currentPublishVersion: 45,
+            stale: true,
+            warnings: [{ code: "W_PUBLISH_VERSION_STALE", message: "版本落后" }],
+          },
+        }
+      }
+      if (url.pathname.endsWith("/assets/published")) {
+        return {
+          code: 200,
+          data: {
+            publishVersion: 42,
+            total: 1,
+            records: [{ assetId: "bentity:orders", entityType: "BusinessEntity", assetVersion: 3, payload: { payload: { name: "orders" }, relations: {} } }],
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+
+    const result = (await host.call("data_search_ontology", { query: "订单 金额" }, agentFor(ACP_ID))) as {
+      ok: boolean
+      data: Record<string, unknown>
+    }
+    expect(result.ok).toBe(true)
+    expect(result.data.publishVersion).toBe(42)
+    expect(result.data.currentPublishVersion).toBe(45)
+    expect(result.data.stale).toBe(true)
+    expect(String(result.data.versionNotice)).toContain("42")
+    expect((result.data.assets as Array<Record<string, unknown>>)[0]?.assetId).toBe("bentity:orders")
+
+    // 第二次检索必须携带已钉定的版本。
+    await host.call("data_search_ontology", { query: "订单 金额" }, agentFor(ACP_ID))
+    const searches = calls.filter(call => call.url.includes("/search/resources"))
+    expect((searches.at(-1)?.body as Record<string, unknown>)?.publishVersion).toBe(42)
+    const published = calls.filter(call => call.url.includes("/assets/published")).at(-1)
+    expect(published?.url).toContain("publishVersion=42")
+    expect(published?.url).toContain(`assetIds=${encodeURIComponent("bentity:orders")}`)
+  })
+})
+
+describe("data_validate_sql / data_run_sql", () => {
+  it("数据源与 datasourceId 一律取会话上下文（选择框），不接受工具参数覆盖", async () => {
+    responder = () => ({
+      code: 200,
+      message: "ok",
+      data: {
+        ok: false,
+        parseable: true,
+        publishVersion: 42,
+        mode: "enforce",
+        statements: [{ index: 0, kind: "SELECT", parseable: true, ok: false }],
+        issues: [
+          {
+            code: "R1_NO_RELATION_PATH",
+            severity: "error",
+            rule: "R1",
+            statementIndex: 0,
+            message: "orders 与 sellers 没有关系路径",
+            suggestion: "改走 orders.customer_id → customers.id",
+            sqlSnippet: "join sellers s on s.seller_id = o.seller_id",
+            assetIds: ["bentity:orders"],
+            impact: "笛卡尔放大",
+          },
+        ],
+      },
+      meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+    })
+
+    const result = (await host.call(
+      "data_validate_sql",
+      { sql: "select 1", datasource: "spoofed_source" },
+      agentFor(ACP_ID),
+    )) as { ok: boolean; data: Record<string, unknown> }
+    expect(result.ok).toBe(true)
+    expect((result.data.issues as Array<Record<string, unknown>>)[0]?.code).toBe("R1_NO_RELATION_PATH")
+    expect(result.data.publishVersion).toBe(42)
+    expect(result.data.mode).toBe("enforce")
+    // 传了 datasource 也只认上下文里的选中项。
+    expect(callBody()).toMatchObject({
+      sql: "select 1",
+      datasource: "dw_hive_prod",
+      datasourceId: 7,
+      publishVersion: 42,
+    })
+  })
+
+  it("会话没有选中数据源时明确要求先去数据源选择框选数据源", async () => {
+    responder = () => {
+      throw new Error("不应发起后端请求")
+    }
+    const missing = (await host.call("data_validate_sql", { sql: "select 1" }, agentFor(NO_DATASOURCE_ID))) as {
+      ok: boolean
+      error?: { code?: string; message?: string }
+    }
+    expect(missing.ok).toBe(false)
+    expect(missing.error?.code).toBe("E_ARGS")
+    expect(missing.error?.message).toContain("E_SQL_DATASOURCE")
+    expect(missing.error?.message).toContain("数据源选择框")
+  })
+
+  it("数据源缺 engineType 时 fail closed，不猜执行引擎", async () => {
+    responder = () => {
+      throw new Error("不应发起后端请求")
+    }
+    const missing = (await host.call("data_run_sql", { sql: "select 1" }, agentFor(NO_ENGINE_ID))) as {
+      ok: boolean
+      error?: { code?: string; message?: string }
+    }
+    expect(missing.ok).toBe(false)
+    expect(missing.error?.code).toBe("E_ARGS")
+    expect(missing.error?.message).toContain("E_SESSION_CONTEXT_INVALID")
+  })
+
+  it("校验通过后执行成功，并透传上下文引擎类型与数据源", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/sql/validate")) {
+        return {
+          code: 200,
+          message: "ok",
+          data: {
+            ok: true,
+            parseable: true,
+            publishVersion: 42,
+            mode: "enforce",
+            storageEngine: "kyuubi",
+            statements: [{ index: 0, kind: "SELECT", parseable: true, ok: true }],
+            issues: [
+              {
+                code: "R1_WEAK_RELATION_ONLY",
+                severity: "warning",
+                message: "仅有 business_inference 关系",
+              },
+            ],
+          },
+          meta: { publishVersion: 42, warnings: [{ code: "W_PUBLISH_VERSION_STALE", message: "版本落后" }] },
+        }
+      }
+      if (url.pathname.endsWith("/development/execution/execute")) {
+        return {
+          code: 200,
+          message: "ok",
+          data: { success: true, executionId: "exec_1", status: "SUCCESS", affectedRows: 3, columns: ["c"], rows: [["1"]] },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+
+    const result = (await host.call("data_run_sql", { sql: "select 1" }, agentFor(ACP_ID))) as {
+      ok: boolean
+      data: Record<string, unknown>
+    }
+    expect(result.ok).toBe(true)
+    expect(result.data.publishVersion).toBe(42)
+    expect((result.data.execution as Record<string, unknown>).executionId).toBe("exec_1")
+    expect((result.data.issues as Array<Record<string, unknown>>)[0]?.severity).toBe("warning")
+    expect((result.data.warnings as Array<Record<string, unknown>>)[0]?.code).toBe("W_PUBLISH_VERSION_STALE")
+    // 执行请求带上下文数据源 + 引擎类型（不取 validate 的 storageEngine）。
+    const execute = calls.find(call => call.url.includes("/development/execution/execute"))
+    expect(execute?.method).toBe("POST")
+    expect(execute?.body).toMatchObject({ engineType: "hive", datasources: ["dw_hive_prod"] })
+  })
+
+  it("error 级 issue 不执行；连续 3 次后第 4 次返回 E_REPAIR_LIMIT", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/sql/validate")) {
+        return {
+          code: 200,
+          message: "ok",
+          data: {
+            ok: false,
+            parseable: true,
+            publishVersion: 42,
+            mode: "enforce",
+            statements: [{ index: 0, kind: "SELECT", parseable: true, ok: false }],
+            issues: [{ code: "R1_JOIN_PAIR_MISMATCH", severity: "error", message: "join 列对不匹配" }],
+          },
+          meta: { publishVersion: 42 },
+        }
+      }
+      throw new Error(`不应执行: ${url.pathname}`)
+    }
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const rejected = (await host.call("data_run_sql", { sql: "select 1" }, agentFor(ACP_ID))) as {
+        ok: boolean
+        data: Record<string, unknown>
+        error?: { code?: string }
+      }
+      expect(rejected.ok).toBe(false)
+      expect(rejected.error?.code).toBe("E_SQL_ONTOLOGY_BLOCKED")
+      expect((rejected.data.repair as Record<string, unknown>).attempts).toBe(attempt)
+      expect((rejected.data.issues as Array<Record<string, unknown>>)[0]?.code).toBe("R1_JOIN_PAIR_MISMATCH")
+    }
+
+    const limited = (await host.call("data_run_sql", { sql: "select 1" }, agentFor(ACP_ID))) as {
+      ok: boolean
+      error?: { code?: string; message?: string }
+    }
+    expect(limited.ok).toBe(false)
+    expect(limited.error?.code).toBe("E_REPAIR_LIMIT")
+    expect(limited.error?.message).toContain("用户")
+    expect(calls.some(call => call.url.includes("/development/execution/execute"))).toBe(false)
+  })
+})

@@ -7,8 +7,18 @@
  */
 export const DATAFORGE_SESSION_CONTEXT_VERSION = 3;
 
-/** DataForge 业务模式：文档设计 / 数仓编码 / 业务本体建模。 */
-export type DshAgentMode = 'docs' | 'code' | 'onto';
+/** DataForge 业务模式：文档设计 / 数仓编码 / 业务本体建模 / 数据分析（data-agent）。 */
+export type DshAgentMode = 'docs' | 'code' | 'onto' | 'data';
+
+/** 数据探索当前选中的数据源（名称 + 执行引擎类型），随 data 模式会话上下文下发。 */
+export interface DshDatasourceContext {
+  /** 数据源记录 id，仅用于后端名称一致性校验。 */
+  id?: number;
+  /** 数据源名称：validate 的 datasource 与 /execute 的 datasources[] 同源。 */
+  name: string;
+  /** 执行引擎类型：/execute 的 engineType，与编辑器执行路径同一计算口径。 */
+  engineType: string;
+}
 
 export interface DshSessionContext {
   schemaVersion: typeof DATAFORGE_SESSION_CONTEXT_VERSION;
@@ -19,6 +29,8 @@ export interface DshSessionContext {
   workspace: string;
   taskProfile: string;
   bridgeUrl: string;
+  /** 仅 data 模式：数据探索模块数据源选择框当前选中项；未选中时缺省。 */
+  datasource?: DshDatasourceContext;
   /** 仅元问题身份说明或 diag/analysis 专用提示；docs/code 业务提示由对应模式插件提供。 */
   taskPrompt?: string;
   outputContract?: string;
@@ -30,12 +42,14 @@ export interface DshModeInput {
 }
 
 /**
- * 会话模式判定：docs/code/onto 三种业务模式。
+ * 会话模式判定：docs/code/onto/data 四种业务模式。
  * 当前轮次的 taskProfile 优先于 agent 身份，避免 agent 与 profile 不一致时落错模式；
  * 元问题跟随当前 agent 的模式（默认 docs），但不会拿到业务工作流工具与提示。
  */
 export function resolveDshAgentMode(input: DshModeInput): DshAgentMode {
   if (input.taskProfile === 'ontology' || input.agent === 'onto-agent') return 'onto';
+  // 只有 data-agent 的 analysis 轮次进入 data 模式；其余 analysis（如历史 code 入口）仍映射 code。
+  if (input.taskProfile === 'analysis' && input.agent === 'data-agent') return 'data';
   if (
     input.taskProfile === 'dw-dev' ||
     input.taskProfile === 'diag' ||

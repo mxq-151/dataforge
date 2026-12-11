@@ -18,6 +18,11 @@ export function canExecuteOnto(agent?: Parameters<typeof sessionContextForAgent>
   return isOntoAgent({ agent })
 }
 
+export function canExecuteData(agent?: Parameters<typeof sessionContextForAgent>[0]): boolean {
+  if (!agentSessionId(agent) && !hasDataForgeRuntime()) return true
+  return isDataAgent({ agent })
+}
+
 /**
  * 只有 docs 模式的业务轮次（taskProfile=req-doc）才拥有文档工具与工作流提示；
  * 元问题（generic）即使跟随 docs 模式，也不能启动文档工作流。
@@ -60,4 +65,18 @@ export function isOntoAgent(context: { agent?: Parameters<typeof sessionContextF
 export function isAnalyzeAgent(context: { agent?: Parameters<typeof sessionContextForAgent>[0] }): boolean {
   const name = context.agent?.name ?? ""
   return /(^|[-_])analyze([-_]|$)/.test(name)
+}
+
+/**
+ * data 模式：数据探索/问数（自然语言 → SQL → 本体校验 → 执行）。
+ * 与 code 模式的 analysis profile 同源，但拥有 data_* 工具；code 轮次不受影响。
+ */
+export function isDataAgent(context: { agent?: Parameters<typeof sessionContextForAgent>[0] }): boolean {
+  const bound = sessionContextForAgent(context.agent)
+  if (bound) {
+    return bound.mode === "data"
+  }
+  if (bound === null) return false
+  const name = context.agent?.name ?? ""
+  return /(^|[-_])data([-_]|$)/.test(name)
 }

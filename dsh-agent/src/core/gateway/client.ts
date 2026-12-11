@@ -93,7 +93,104 @@ export interface OntologyClientOptions {
   fetchImpl?: typeof fetch
 }
 
-type Envelope<T> = { code?: number | string; message?: string; msg?: string; data?: T }
+type Envelope<T> = { code?: number | string; message?: string; msg?: string; data?: T; meta?: OntologyMetaVO }
+
+/** 网关请求级元信息（与 /search/resources、/sql/validate 共用）。 */
+export interface OntologyMetaVO {
+  publishVersion?: number | null
+  currentPublishVersion?: number | null
+  stale?: boolean
+  warnings?: Array<{ code: string; message: string }>
+  elapsedMs?: number
+  [key: string]: unknown
+}
+
+/** 请求信封：dsh 工具信封只有 {ok,data,error}，meta 需要由 handler 合并进 data。 */
+export interface OntologyEnvelope<T> {
+  code: number
+  message?: string
+  data: T
+  meta?: OntologyMetaVO
+}
+
+// ── SQL 本体守卫（docs/sql-ontology-guard-design.md §4.7 / §4.8）────────
+
+export interface SqlOntologyIssueVO {
+  code: string
+  severity: "error" | "warning" | string
+  rule?: string
+  statementIndex?: number
+  message: string
+  suggestion?: string
+  sqlSnippet?: string
+  assetIds?: string[]
+  impact?: string
+}
+
+export interface SqlOntologyValidateVO {
+  ok: boolean
+  parseable: boolean
+  publishVersion?: number | null
+  /** 灰度开关：后端显式回传，缺省即 enforce。 */
+  mode?: "off" | "observe" | "enforce" | string
+  datasource?: string
+  storageEngine?: string
+  statements?: Array<{ index: number; kind: string; parseable: boolean; ok: boolean }>
+  issues: SqlOntologyIssueVO[]
+}
+
+export interface SqlOntologyValidateRequestVO {
+  sql: string
+  datasource: string
+  datasourceId?: number
+  publishVersion?: number
+  scene?: "explore" | "batch"
+}
+
+export interface SearchResourcesRequestVO {
+  query: string
+  publishVersion?: number
+  entityType?: string
+  limit?: number
+  offset?: number
+  filters?: Record<string, string>
+}
+
+export interface SearchHitVO {
+  assetId: string
+  assetVersion?: number
+  entityType: string
+  name?: string | null
+  score?: number | null
+}
+
+export interface SearchResourcesVO {
+  publishVersion: number
+  query?: string
+  hits: SearchHitVO[]
+  relaxed?: boolean
+  total?: number
+}
+
+/** 执行结果（success/failed/blocked 三种信封共用 data 形状）。 */
+export interface SqlExecutionVO {
+  success?: boolean
+  executionId?: string
+  status?: string
+  outputLog?: string
+  errorMessage?: string | null
+  affectedRows?: number | null
+  resultData?: string | null
+  columns?: string[]
+  rows?: string[][]
+  durationMs?: number | null
+  /** 拒绝通道附加字段（§4.8）。 */
+  errorCode?: string
+  issues?: SqlOntologyIssueVO[]
+  publishVersion?: number | null
+  datasource?: string
+  statementCount?: number
+}
 
 /** /assets/published 的 entityType 必填；未指定时覆盖常用本体类型。 */
 const DEFAULT_PUBLISHED_ENTITY_TYPES = [
@@ -116,7 +213,8 @@ export class OntologyClient {
     this.fetchImpl = opts.fetchImpl ?? fetch
   }
 
-  private async request<T>(path: string, init?: { method?: string; body?: unknown; query?: Record<string, string | number | boolean | undefined> }): Promise<T> {
+  /** 传输层：返回 HTTP 状态与已解析 JSON；仅传输失败/鉴权失败抛错。 */
+  private async send(path: string, init?: { method?: string; body?: unknown; formData?: FormData; query?: Record<string, string | number | boolean | undefined> }): Promise<{ status: number; ok: boolean; parsed: unknown }> {
     const url = new URL(`${this.apiHost}/api${path}`)
     for (const [k, v] of Object.entries(init?.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, String(v))
@@ -129,7 +227,12 @@ export class OntologyClient {
     const timer = setTimeout(() => controller.abort(), this.timeoutMs)
     let res: Response
     try {
-      res = await this.fetchImpl(url, { method: init?.method ?? "GET", headers, body: init?.body === undefined ? undefined : JSON.stringify(init.body), signal: controller.signal })
+      res = await this.fetchImpl(url, {
+        method: init?.method ?? "GET",
+        headers,
+        body: init?.formData ?? (init?.body === undefined ? undefined : JSON.stringify(init.body)),
+        signal: controller.signal,
+      })
     } catch (error) {
       const reason = controller.signal.aborted ? `请求超时（${this.timeoutMs}ms）` : `请求失败：${error instanceof Error ? error.message : String(error)}`
       throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `${reason}：${init?.method ?? "GET"} ${path}`, { details: { retryable: true } })
@@ -144,23 +247,37 @@ export class OntologyClient {
     } catch {
       parsed = null
     }
-
-    if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
       const env = (parsed ?? {}) as Envelope<unknown>
-      const message = env.message ?? env.msg ?? `HTTP ${res.status}`
-      if (res.status === 401 || res.status === 403) {
-        throw new ToolFailure(ErrCodes.ONT_403_ROLE, `${init?.method ?? "GET"} ${path} 鉴权失败：${message}`)
-      }
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `${init?.method ?? "GET"} ${path} 失败：${message}`, { details: { httpStatus: res.status, raw: parsed } })
+      throw new ToolFailure(ErrCodes.ONT_403_ROLE, `${init?.method ?? "GET"} ${path} 鉴权失败：${env.message ?? env.msg ?? `HTTP ${res.status}`}`)
     }
+    return { status: res.status, ok: res.ok, parsed }
+  }
 
+  /** 请求信封：保留 data 与 meta（§8.2），非 2xx / 业务码非 0/200 归一化为 ONT_BACKEND_ERROR。 */
+  private async requestEnvelope<T>(path: string, init?: { method?: string; body?: unknown; formData?: FormData; query?: Record<string, string | number | boolean | undefined> }): Promise<OntologyEnvelope<T>> {
+    const { status, ok, parsed } = await this.send(path, init)
+    if (!ok) {
+      const env = (parsed ?? {}) as Envelope<unknown>
+      const message = env.message ?? env.msg ?? `HTTP ${status}`
+      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `${init?.method ?? "GET"} ${path} 失败：${message}`, { details: { httpStatus: status, raw: parsed } })
+    }
     const env = (parsed ?? {}) as Envelope<T>
-    // envelope.code 非 0/200 视为业务失败
     const bizCode = typeof env.code === "number" ? env.code : typeof env.code === "string" ? Number(env.code) : 0
     if (Number.isFinite(bizCode) && bizCode !== 0 && bizCode !== 200) {
       throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `${init?.method ?? "GET"} ${path} 失败：${env.message ?? env.msg ?? `code ${env.code}`}`, { details: { raw: parsed } })
     }
-    return env.data as T
+    return {
+      code: bizCode,
+      ...(env.message !== undefined ? { message: env.message } : env.msg !== undefined ? { message: env.msg } : {}),
+      data: env.data as T,
+      ...(env.meta ? { meta: env.meta } : {}),
+    }
+  }
+
+  /** 既有调用方零改动：内部改为信封后只取 data。 */
+  private async request<T>(path: string, init?: { method?: string; body?: unknown; query?: Record<string, string | number | boolean | undefined> }): Promise<T> {
+    return (await this.requestEnvelope<T>(path, init)).data
   }
 
   // ── 读面 ─────────────────────────────────────────────────────────
@@ -206,6 +323,58 @@ export class OntologyClient {
       publishVersion: data["publishVersion"] as number | undefined,
       entityType: data["entityType"] as string | undefined,
       list: ((data["records"] ?? data["assets"] ?? data["list"] ?? data["rows"] ?? []) as Record<string, unknown>[]).map(normalizeEntity),
+    }
+  }
+
+  /**
+   * 按 assetId 集合读取已发布内容（分析读面唯一入口，§7.2）。
+   * 传 assetIds 时 entityType 可省略；内容钉在指定 publishVersion 上，不混当前头。
+   */
+  async publishedByIds(assetIds: string[], publishVersion?: number): Promise<{ publishVersion?: number; list: OntologyEntityVO[] }> {
+    const ids = assetIds.filter(Boolean).slice(0, 50)
+    const data = await this.request<Record<string, unknown>>("/ontology/v2/assets/published", {
+      query: {
+        assetIds: ids.join(","),
+        publishVersion,
+        limit: 100,
+        includePayload: true,
+      },
+    })
+    const rows = (data["records"] ?? data["assets"] ?? data["list"] ?? data["rows"] ?? []) as Record<string, unknown>[]
+    return {
+      publishVersion: data["publishVersion"] as number | undefined,
+      list: rows.map(normalizeEntity),
+    }
+  }
+
+  /** 检索本体资源并保留 meta（版本错位必须回给调用方）。 */
+  async searchResources(req: SearchResourcesRequestVO): Promise<OntologyEnvelope<SearchResourcesVO>> {
+    return this.requestEnvelope<SearchResourcesVO>("/ontology/v2/search/resources", { method: "POST", body: req })
+  }
+
+  /** SQL 本体校验：规则只在后端实现，这里只透传结果与 meta。 */
+  async validateSql(req: SqlOntologyValidateRequestVO): Promise<OntologyEnvelope<SqlOntologyValidateVO>> {
+    return this.requestEnvelope<SqlOntologyValidateVO>("/ontology/v2/sql/validate", { method: "POST", body: req })
+  }
+
+  /**
+   * 执行 SQL（同步 /execute）。拒绝通道为业务码 409，不能按普通失败归一化，
+   * 因此这里不做 code 校验，由调用方按 errorCode/issues 处理。
+   */
+  async executeSql(req: { codeContent: string; codeType: string; engineType: string; datasources?: string[]; remark?: string }): Promise<OntologyEnvelope<SqlExecutionVO>> {
+    const form = new FormData()
+    form.append("request", new Blob([JSON.stringify(req)], { type: "application/json" }), "request.json")
+    const { status, ok, parsed } = await this.send("/development/execution/execute", { method: "POST", formData: form })
+    const env = (parsed ?? {}) as Envelope<SqlExecutionVO>
+    const bizCode = typeof env.code === "number" ? env.code : typeof env.code === "string" ? Number(env.code) : 0
+    if (!ok) {
+      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST /development/execution/execute 失败：${env.message ?? env.msg ?? `HTTP ${status}`}`, { details: { httpStatus: status, raw: parsed } })
+    }
+    return {
+      code: Number.isFinite(bizCode) ? bizCode : 0,
+      ...(env.message !== undefined ? { message: env.message } : env.msg !== undefined ? { message: env.msg } : {}),
+      data: env.data as SqlExecutionVO,
+      ...(env.meta ? { meta: env.meta } : {}),
     }
   }
 

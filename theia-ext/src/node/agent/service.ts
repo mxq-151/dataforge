@@ -302,7 +302,7 @@ export class AgentService {
 
   async prompt(sessionId: string, input: PromptInput): Promise<PromptResult> {
     const { session, engine } = this.requireSession(sessionId);
-    const CODED_AGENTS = new Set(['docs-agent', 'code-agent', 'onto-agent']);
+    const CODED_AGENTS = new Set(['docs-agent', 'code-agent', 'onto-agent', 'data-agent']);
     if (input.agent && CODED_AGENTS.has(input.agent) && session.engine !== 'dsh') {
       // 旧 coded 会话不静默切到 DSH；让用户新建 DSH 会话。
       return {

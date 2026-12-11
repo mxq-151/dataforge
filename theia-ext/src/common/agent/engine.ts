@@ -15,6 +15,7 @@ import type {
   EngineKind,
   EngineStatus
 } from './domain.js';
+import type { DshDatasourceContext } from './dsh-session-context.js';
 
 export interface EngineModelConnection {
   provider: string;
@@ -76,6 +77,11 @@ export interface PromptInput {
   taskProfile?: string;
   /** coded agent ID（docs-agent / data-agent 等） */
   agent?: string;
+  /**
+   * 数据探索模块数据源选择框当前选中项。
+   * 仅 data 模式写入 dsh 会话上下文，供 data-agent 工具透传 validate/execute。
+   */
+  datasource?: DshDatasourceContext;
   /**
    * 元问题/寒暄模式：携带 agent 身份，但只注入身份说明，不启动该 agent 的工作流。
    * 没有它时，“who are you”这类输入只能落到通用 persona，切换任务类型看不出差异。

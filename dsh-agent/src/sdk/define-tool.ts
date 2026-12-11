@@ -7,7 +7,7 @@ import { ErrCodes, ToolFailure, type ToolResult } from "../shared/errors"
 import type { DshContext, DshToolDefinition, ToolRegistrationOptions, ToolRunContext } from "./types"
 import { runWithAgent } from "./execution"
 import { hasDataForgeRuntime, requireSession } from "./session-context"
-import { isCodeAgent, isDocsAgent, isOntoAgent } from "./mode"
+import { isCodeAgent, isDataAgent, isDocsAgent, isOntoAgent } from "./mode"
 
 export interface ToolSpec<A = unknown> {
   name: string
@@ -16,7 +16,7 @@ export interface ToolSpec<A = unknown> {
   /** 业务实现：返回统一信封；抛错由壳层归一化。 */
   execute(args: A, exec: ToolRunContext): Promise<ToolResult> | ToolResult
   /** 执行层权限：when 只控制可见性，这里防止绕过 when 直接 dispatch。 */
-  requiresMode?: "docs" | "code" | "onto" | "docs-or-code"
+  requiresMode?: "docs" | "code" | "onto" | "data" | "docs-or-code"
   /** 并发安全分类：默认排他（00 §10 单写者模型）。 */
   concurrencySafe?: boolean
   timeoutMs?: number
@@ -34,7 +34,9 @@ function enforceExecutionMode(name: string, mode: ToolSpec["requiresMode"], exec
       ? isCodeAgent({ agent: exec.agent })
       : mode === "onto"
         ? isOntoAgent({ agent: exec.agent })
-        : isDocsAgent({ agent: exec.agent }) || isCodeAgent({ agent: exec.agent })
+        : mode === "data"
+          ? isDataAgent({ agent: exec.agent })
+          : isDocsAgent({ agent: exec.agent }) || isCodeAgent({ agent: exec.agent })
   if (!allowed) {
     throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `E_TOOL_FORBIDDEN: 当前会话模式无权执行 ${name}（需要 ${mode}）`)
   }

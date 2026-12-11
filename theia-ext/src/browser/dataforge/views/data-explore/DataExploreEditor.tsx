@@ -1,12 +1,16 @@
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import Editor, { useMonaco } from '@monaco-editor/react';
-import { ClipboardCopy, ClipboardPaste, ClipboardX, Play, ChevronDown, Square } from 'lucide-react';
+import { AlertTriangle, ClipboardCopy, ClipboardPaste, ClipboardX, Play, ChevronDown, Square } from 'lucide-react';
 import ExecutionResultTabs from '../../features/execHistory';
 import type { ResultItem, HistoryItem, TabKey } from '../../features/execHistory';
 import TabBar from '../../components/editor/TabBar';
 import { useDataSourceCache } from '../../contexts/DataSourceContext';
 import { dataExploreService } from '../../services/data-explore-service';
 import type { CodeExecutionResult } from '../../api/codeExecution';
+import { sqlOntologyApi, resolveGuardMode } from '../../api/sqlOntology';
+import type { SqlOntologyBlockedPayload, SqlOntologyValidation } from '../../api/sqlOntology';
+import type { OntologyMeta } from '../../api/envelope';
+import SqlOntologyIssuesPanel from './SqlOntologyIssuesPanel';
 import { useSqlCompletion } from '../../hooks/useSqlCompletion';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../components/Toast';
@@ -204,6 +208,18 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   const [executionHistory, setExecutionHistory] = useState<ExecutionHistoryItem[]>([]);
   const [runningLogs, setRunningLogs] = useState('');
   const [_currentStatementIndex, setCurrentStatementIndex] = useState(-1);
+  // 本地闸口（角色/单语句限制）错误：红色条，与后端语法/本体校验分层展示。
+  const [localGateError, setLocalGateError] = useState<string | null>(null);
+  // 后端 /sql/validate 结果（语法层 W_PARSE_FAILED + 本体规则 R1~R4）。
+  const [ontologyValidation, setOntologyValidation] = useState<SqlOntologyValidation | null>(null);
+  const [ontologyMeta, setOntologyMeta] = useState<OntologyMeta | undefined>(undefined);
+  // checkPermission hook 拒绝通道（409 E_SQL_ONTOLOGY_BLOCKED），与 validate 的 issues 同构。
+  const [ontologyBlocked, setOntologyBlocked] = useState<SqlOntologyBlockedPayload | null>(null);
+  const [guardValidating, setGuardValidating] = useState(false);
+  const [guardUnavailable, setGuardUnavailable] = useState<string | null>(null);
+  // 会话内钉定发布版：首次校验取 meta.publishVersion，后续校验/详情显式携带。
+  const pinnedPublishVersionRef = useRef<number | null>(null);
+  const lastBlockedExecutionRef = useRef<string | null>(null);
   const editorRef = useRef<any>(null);
   const [cursorPosition, setCursorPosition] = useState({ line: 1, column: 1 });
   const handleExecuteRef = useRef<() => void>(() => {});
@@ -473,6 +489,17 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         }
         setQueryResults(results);
       } else if (taskSet.status !== 'IDLE') {
+        // 后端 checkPermission hook 拒绝：409 + E_SQL_ONTOLOGY_BLOCKED，issues 与 validate 同构。
+        const blockedTask = taskSet.tasks.find(t => t.result?.ontologyBlock);
+        const blocked = blockedTask?.result?.ontologyBlock;
+        if (blocked && lastBlockedExecutionRef.current !== blockedTask!.id) {
+          lastBlockedExecutionRef.current = blockedTask!.id;
+          setOntologyBlocked(blocked);
+          setOntologyValidation(null);
+          setOntologyMeta(undefined);
+          toastRef.current.warning('执行被后端本体守卫拒绝：请查看下方校验面板的规则码与建议');
+        }
+
         // 执行结束：将当前任务合并到累积历史（同个 taskSetId 只合并一次，避免 stop
         // 触发了 stopInternal + executeAllTasks 结束两次 notify 导致重复）
         if (currentItems.length > 0 && lastMergedTaskSetIdRef.current !== taskSet.id) {
@@ -565,6 +592,56 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     [canExecuteNonSelectSql]
   );
 
+  // ─── 本体校验（后端唯一规则实现，前端只消费结果）──────────────
+
+  /**
+   * 调后端 /sql/validate。数据源一律取数据源选择框当前值（datasourceName + id），
+   * 与执行、agent 会话上下文同源。只读探索场景按 §5.4 fail-open：
+   * 校验服务不可用时视为「未做本体校验」，放行并给黄色提示。
+   */
+  const runOntologyGuard = useCallback(
+    async (
+      sql: string,
+      datasourceName: string,
+      datasourceId?: number
+    ): Promise<{ validation: SqlOntologyValidation; meta?: OntologyMeta } | null> => {
+      setGuardValidating(true);
+      setGuardUnavailable(null);
+      try {
+        const res = await sqlOntologyApi.validateSql({
+          sql,
+          datasource: datasourceName,
+          ...(typeof datasourceId === 'number' ? { datasourceId } : {}),
+          ...(pinnedPublishVersionRef.current !== null
+            ? { publishVersion: pinnedPublishVersionRef.current }
+            : {})
+        });
+        setOntologyValidation(res.data);
+        setOntologyMeta(res.meta);
+        const version = res.meta?.publishVersion ?? res.data.publishVersion;
+        if (typeof version === 'number') {
+          pinnedPublishVersionRef.current = version;
+        }
+        return { validation: res.data, ...(res.meta ? { meta: res.meta } : {}) };
+      } catch (error) {
+        const status = (error as { code?: unknown }).code;
+        if (status === 404) {
+          // 无发布基线：后端 404 + E_NO_BASELINE，与“服务不可用”区分展示。
+          setGuardUnavailable('尚未发布本体基线');
+          toastRef.current.warning('尚未发布本体，本次未做本体校验（不代表通过）');
+          return null;
+        }
+        const reason = error instanceof Error ? error.message : String(error);
+        setGuardUnavailable(reason);
+        toastRef.current.warning(`本体校验未执行（按未校验处理）：${reason}`);
+        return null;
+      } finally {
+        setGuardValidating(false);
+      }
+    },
+    []
+  );
+
   // ─── 执行 / 停止 ────────────────────────────────────────────
 
   /** 获取编辑器中选区文本或全部文本 */
@@ -579,6 +656,14 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     }
     return ((activeDir && sqlContents[activeDir]) || '').trim();
   }, [sqlContents, activeDir]);
+
+  /** stale 黄条按钮：只用当前 SQL / 数据源重新校验，不执行。 */
+  const handleRevalidate = useCallback(async () => {
+    const sql = getEditorSql();
+    const datasource = dataSources.find(ds => ds.id === selectedDataSourceId);
+    if (!sql || !datasource) return;
+    await runOntologyGuard(sql, datasource.datasourceName, datasource.id);
+  }, [getEditorSql, dataSources, selectedDataSourceId, runOntologyGuard]);
 
   /** 关闭标签页 = 仅关闭该会话目录的文件标签（不删会话/目录，与任务下拉勾选取消等价） */
   const handleTabClose = useCallback(
@@ -611,18 +696,24 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     const sqlToExecute = getEditorSql();
     if (!sqlToExecute) return;
 
-    // 拆分语句
+    setLocalGateError(null);
+    setOntologyBlocked(null);
+    setGuardUnavailable(null);
+    lastBlockedExecutionRef.current = null;
+
+    // ① 本地闸口：角色/单语句限制（与后端语法、本体语义分层展示）
     const statements = parseSqlStatements(sqlToExecute);
     if (statements.length === 0) {
       toast.warning('未检测到有效的 SQL 语句');
       return;
     }
 
-    // 单条语句时进行权限校验
     if (statements.length === 1) {
       const validation = validateSingleStatement(sqlToExecute);
       if (!validation.valid) {
-        toast.warning(validation.error || 'SQL 语句校验失败');
+        const message = validation.error || 'SQL 语句校验失败';
+        setLocalGateError(message);
+        toast.warning(message);
         return;
       }
     }
@@ -632,6 +723,17 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     if (!selectedDataSource) {
       toast.warning('未选择数据源或数据源不存在，请先选择一个数据源');
       return;
+    }
+
+    // ② 后端本体校验：issues 面板按规则码分组；error 级 issue 阻止执行
+    const guard = await runOntologyGuard(sqlToExecute, selectedDataSource.datasourceName, selectedDataSource.id);
+    if (guard && !guard.validation.ok) {
+      const mode = resolveGuardMode(guard.validation);
+      // observe 观察期只提示不阻断；未知模式按 enforce 处理（不静默放行）。
+      if (mode !== 'observe') {
+        toast.warning('SQL 未通过本体校验，已阻止执行；请按 issues 面板修正后重试');
+        return;
+      }
     }
 
     const engineType = dataExploreService.resolveEngineType(selectedDataSource.datasourceType);
@@ -650,7 +752,14 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     // 清空旧查询结果，提交任务集
     setQueryResults([]);
     service.submitTaskSet(tasks, logs => setRunningLogs(logs));
-  }, [getEditorSql, selectedDataSourceId, dataSources, validateSingleStatement, toast]);
+  }, [
+    getEditorSql,
+    selectedDataSourceId,
+    dataSources,
+    validateSingleStatement,
+    runOntologyGuard,
+    toast
+  ]);
 
   /** 停止执行 */
   const handleCancelExecution = useCallback(() => {
@@ -1006,6 +1115,39 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           options={editorOptions}
         />
       </div>
+
+      {/* 三层语义之一：本地角色/单语句闸口（红色条，不属于本体校验） */}
+      {localGateError && (
+        <div className="de-editor__gate-error" role="alert">
+          <AlertTriangle size={13} />
+          <span>{localGateError}</span>
+        </div>
+      )}
+
+      {/* 校验服务不可用（只读探索 fail-open）：黄色提示“未做本体校验” */}
+      {guardUnavailable && (
+        <div className="sql-guard__banner sql-guard__banner--stale">
+          <AlertTriangle size={13} />
+          <span>本体校验未执行：{guardUnavailable}（本次按未校验处理）</span>
+          <button className="sql-guard__banner-btn" onClick={handleRevalidate} disabled={guardValidating}>
+            重试校验
+          </button>
+        </div>
+      )}
+
+      {/* 三层语义之二/三：后端语法解析 + 本体规则 issues（同一面板内按层标注） */}
+      <SqlOntologyIssuesPanel
+        validation={ontologyValidation}
+        meta={ontologyMeta}
+        blocked={ontologyBlocked}
+        validating={guardValidating}
+        onRevalidate={handleRevalidate}
+        onClose={() => {
+          setOntologyValidation(null);
+          setOntologyMeta(undefined);
+          setOntologyBlocked(null);
+        }}
+      />
 
       <ExecutionResultTabs
         isExecuting={isExecuting}

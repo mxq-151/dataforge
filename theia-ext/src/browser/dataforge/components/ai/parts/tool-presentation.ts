@@ -52,6 +52,11 @@ const TOOL_TITLES: Record<string, string> = {
   'data-validate-sql': '校验 SQL',
   'data-run-sql': '执行 SQL',
 
+  // data-agent 实际 wire 名称（下划线，与 df-data-mode 工具注册一致）
+  data_search_ontology: '检索本体资源',
+  data_validate_sql: '校验 SQL',
+  data_run_sql: '执行 SQL',
+
   'onto-load-existing': '加载已有模型',
   'onto-search-resources': '检索本体资源',
   'onto-infer': '本体关系推理',

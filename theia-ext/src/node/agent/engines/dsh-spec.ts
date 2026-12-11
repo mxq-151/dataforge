@@ -336,6 +336,7 @@ export const DATAFORGE_DSH_PLUGIN_IDS = [
   'df-docs-mode',
   'df-code-mode',
   'df-onto-mode',
+  'df-data-mode',
   'df-presets'
 ] as const;
 

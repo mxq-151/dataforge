@@ -3,11 +3,12 @@ import { injectable, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { DataforgeModuleHost } from './dataforge-module-host';
-import { DataSourceProvider } from './dataforge/contexts/DataSourceContext';
+import { DataSourceProvider, useDataSourceCache } from './dataforge/contexts/DataSourceContext';
 import { useAuth } from './dataforge/contexts/AuthContext';
 import { buildDeBaseDir, createDeSessionService } from './dataforge/agent/data-explore-session';
 import { useAgentExploreClient } from './dataforge/agent/useAgentExploreClient';
 import DataExploreView from './dataforge/views/data-explore/DataExploreView';
+import { dataExploreService } from './dataforge/services/data-explore-service';
 import type { AgentUiConfig } from './dataforge/types/agent-backend';
 import { readAgentConfig } from './dataforge/services/agent-config';
 import { getPlatformDefaultWorkspace } from './dataforge/utils/workspacePath';
@@ -120,7 +121,25 @@ const DataExploreSlot: React.FC<{ config: AgentUiConfig; deBaseDir: string | nul
     () => createDeSessionService(deBaseDir, username ?? 'user'),
     [deBaseDir, username]
   );
-  const chatBackend = useAgentExploreClient({ config, deBaseDir, username, service });
+  // 数据源选择框是唯一状态源：编辑器执行/校验与 data-agent 工具都用这一份选中项。
+  const { dataSources } = useDataSourceCache();
+  const [selectedDataSourceId, setSelectedDataSourceId] = React.useState<number | null>(null);
+  const datasource = React.useMemo(() => {
+    const selected = dataSources.find(item => item.id === selectedDataSourceId);
+    if (!selected) return undefined;
+    return {
+      id: selected.id,
+      name: selected.datasourceName,
+      engineType: dataExploreService.resolveEngineType(selected.datasourceType)
+    };
+  }, [dataSources, selectedDataSourceId]);
+  const chatBackend = useAgentExploreClient({
+    config,
+    deBaseDir,
+    username,
+    service,
+    ...(datasource ? { datasource } : {})
+  });
 
   if (chatBackend.starting && !chatBackend.connected) {
     return (
@@ -144,5 +163,13 @@ const DataExploreSlot: React.FC<{ config: AgentUiConfig; deBaseDir: string | nul
     );
   }
 
-  return <DataExploreView chatBackend={chatBackend} llmModels={config.llmModels} baseWorkspace={deBaseDir ?? undefined} />;
+  return (
+    <DataExploreView
+      chatBackend={chatBackend}
+      llmModels={config.llmModels}
+      baseWorkspace={deBaseDir ?? undefined}
+      selectedDataSourceId={selectedDataSourceId}
+      onDataSourceChange={setSelectedDataSourceId}
+    />
+  );
 };

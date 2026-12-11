@@ -1,0 +1,432 @@
+/**
+ * df-data-mode 插件：data-agent（数据探索 / 问数）工具链。
+ *
+ * 瘦客户端（设计文档 §8）：规则只在后端 SqlOntologyGuard 实现，本插件只做
+ * 「检索 → 生成 → 预检 → 执行」的编排与结果透传：
+ * - data_search_ontology：检索本体（首次取 meta.publishVersion 并钉住，详情走 /assets/published）；
+ * - data_validate_sql：只校验不执行，返回全量 issues；
+ * - data_run_sql：内置强制校验，error 级 issue 直接回灌模型，连续 3 次后交还用户。
+ *
+ * dsh 工具信封固定为 {ok, data, error}，模型看不到 meta；因此所有 handler 都把
+ * meta.publishVersion / currentPublishVersion / stale / warnings 合并进 data。
+ */
+import { registerTools, defineTool, num, objSchema, str } from "../../sdk/define-tool"
+import type { DshContext, DshPlugin } from "../../sdk/types"
+import { isDataAgent } from "../../sdk/mode"
+import { runtimeFor, sessionGateway } from "../../sdk/runtime"
+import { sessionContextForAgent } from "../../sdk/session-context"
+import { agentSessionId } from "../../sdk/execution"
+import { ErrCodes, ToolFailure } from "../../shared/errors"
+import type {
+  OntologyMetaVO,
+  SqlOntologyIssueVO,
+  SqlOntologyValidateVO,
+} from "../../core/gateway/client"
+
+const DATA_SYSTEM_PROMPT = `# 角色
+你是 DataForge 的 data-agent，负责把自然语言的数据问题变成可执行、口径可信的 SQL。
+
+# 工具链（严格按顺序）
+1. data_search_ontology：先检索本体，只引用返回过的表/字段/指标；首次返回的 publishVersion 即本会话的钉定版本，后续调用都会显式带它。
+2. 规划：确定表、字段、聚合口径与 join 路径。price（销售额净额）与 payment_value（含运费）等口径差异只能来自本体注释/属性；歧义时向用户澄清，不猜。
+3. data_validate_sql：生成后先自查（可选）。
+4. data_run_sql：内置强制校验；ok=false 时按 issues 修复后重试。
+
+# 硬约束
+- 不得编造表名、字段名、关系或枚举取值；检索不到的写入待确认问题。
+- 不得为了让校验通过而删除 join、过滤条件或改变业务含义；校验失败先改语义错误本身。
+- 数据源与执行引擎由会话上下文注入（数据探索页数据源选择框当前选中项），工具参数不接受覆盖；
+  若返回 E_SQL_DATASOURCE / E_SQL_ENGINE，提示用户先在数据源选择框选择数据源，不要自行编造名称。
+- 同一只读问题连续 3 次 data_run_sql 因规则被拒后，工具会返回 E_REPAIR_LIMIT：停止重试，把 issues 与你的判断交给用户确认口径/关系。
+- 返回 stale=true 时必须重新检索：说明「你的检索基于 N 版，当前已 M 版」，再规划。
+- 结论里必须带：使用的 SQL、口径说明、publishVersion、本次命中的 warning。`
+
+interface DataRunState {
+  turnId: string
+  /** 同一会话内连续因 error 级 issue 被拒的次数（成功执行后清零）。 */
+  consecutiveRejections: number
+  /** 会话内钉定的发布版。 */
+  pinnedPublishVersion?: number
+}
+
+const sessionStates = new Map<string, DataRunState>()
+
+const REPAIR_LIMIT = 3
+
+function stateKey(agent?: Parameters<typeof sessionContextForAgent>[0]): string {
+  const context = sessionContextForAgent(agent)
+  if (context) return `df:${context.dataforgeSessionId}`
+  return `agent:${agentSessionId(agent) ?? "local"}`
+}
+
+/** 新用户轮次（turnId 变化）清零修复计数；钉定版本属于会话级，跨轮保留。 */
+function dataState(agent?: Parameters<typeof sessionContextForAgent>[0]): DataRunState {
+  const context = sessionContextForAgent(agent)
+  const key = stateKey(agent)
+  const turnId = context?.turnId ?? "local"
+  const existing = sessionStates.get(key)
+  if (!existing || existing.turnId !== turnId) {
+    const next: DataRunState = {
+      turnId,
+      consecutiveRejections: 0,
+      ...(existing?.pinnedPublishVersion !== undefined ? { pinnedPublishVersion: existing.pinnedPublishVersion } : {}),
+    }
+    sessionStates.set(key, next)
+    return next
+  }
+  return existing
+}
+
+function ok(data: unknown) {
+  return { ok: true as const, data }
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * 数据源唯一来源：DataForge 会话上下文里由数据探索页数据源选择框写入的当前选中项。
+ * 工具参数不再接受 datasource/engineType 覆盖，也不读环境变量或从 validate 结果反取。
+ */
+function requireSessionDatasource(agent?: Parameters<typeof sessionContextForAgent>[0]): { name: string; id?: number; engineType: string } {
+  const selected = sessionContextForAgent(agent)?.datasource
+  if (!selected?.name) {
+    throw new ToolFailure(
+      ErrCodes.E_ARGS,
+      "E_SQL_DATASOURCE: 当前 data-agent 会话没有数据源上下文；请先在数据探索页的数据源选择框中选择数据源，再重新发送问题",
+    )
+  }
+  if (!selected.engineType) {
+    throw new ToolFailure(
+      ErrCodes.E_ARGS,
+      "E_SQL_ENGINE: 当前数据源缺少执行引擎类型；请先在数据探索页的数据源选择框中选择数据源（若仍失败，请检查该数据源的类型配置）",
+    )
+  }
+  return selected
+}
+
+/** meta 合并进 data：模型看不到信封 meta，必须显式暴露版本与告警。 */
+function withMeta<T extends Record<string, unknown>>(data: T, meta?: OntologyMetaVO): T {
+  if (!meta) return data
+  return {
+    ...data,
+    ...(meta.publishVersion !== undefined ? { publishVersion: meta.publishVersion } : {}),
+    ...(meta.currentPublishVersion !== undefined ? { currentPublishVersion: meta.currentPublishVersion } : {}),
+    ...(meta.stale !== undefined ? { stale: meta.stale } : {}),
+    ...(meta.warnings ? { warnings: meta.warnings } : {}),
+  }
+}
+
+/** stale 时必须显式告诉模型先重新检索（§8.3）。 */
+function staleNotice(meta?: OntologyMetaVO): string | null {
+  if (!meta?.stale) return null
+  const from = meta.publishVersion
+  const to = meta.currentPublishVersion
+  if (typeof from === "number" && typeof to === "number") {
+    return `你的检索基于 ${from} 版，当前已 ${to} 版，请重新检索后再规划`
+  }
+  return "本体已发布新版本，请重新检索后再规划"
+}
+
+function summarizeIssues(issues: SqlOntologyIssueVO[] | undefined): SqlOntologyIssueVO[] {
+  return issues ?? []
+}
+
+function assetSummary(entity: Record<string, unknown>) {
+  return {
+    assetId: entity.entityId,
+    entityType: entity.entityType,
+    ...(entity.name !== undefined ? { name: entity.name } : {}),
+    payload: entity.payload ?? null,
+    relations: entity.relations ?? null,
+  }
+}
+
+export const name = "df-data-mode"
+export const inject = ["tools"]
+
+export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
+  const systemPrompt = (typeof ctx.get === "function" ? ctx.get("systemPrompt") : (ctx as Record<string, unknown>).systemPrompt) as
+    | { section(input: { name: string; order?: number; text: string | ((context: { agent?: unknown }) => string) }): void }
+    | undefined
+  systemPrompt?.section({
+    name: "df-data-mode",
+    order: 85,
+    text: (context) => isDataAgent(context as { agent?: never }) ? DATA_SYSTEM_PROMPT : "",
+  })
+
+  const tools = [
+    defineTool<Record<string, unknown>>({
+      name: "data_search_ontology",
+      description: "检索已发布本体（表/字段/指标/关系）。首次返回的 publishVersion 会被钉定为会话版本；详情按 assetId 走 /assets/published 展开。返回命中摘要 + publishVersion + stale。",
+      parameters: objSchema(
+        {
+          query: str,
+          entityType: str,
+          limit: num,
+          publishVersion: num,
+        },
+        ["query"],
+      ),
+      concurrencySafe: true,
+      execute: async (args, exec) => {
+        const state = dataState(exec.agent)
+        const runtime = runtimeFor(config)
+        const gateway = sessionGateway(config)
+        const pinned = state.pinnedPublishVersion ?? runtime.publishVersion
+        const limit = typeof args.limit === "number" && args.limit > 0 ? Math.min(Math.trunc(args.limit), 20) : 10
+        const envelope = await gateway.client.searchResources({
+          query: String(args.query ?? ""),
+          limit,
+          ...(typeof args.entityType === "string" && args.entityType ? { entityType: args.entityType } : {}),
+          ...(pinned !== undefined ? { publishVersion: pinned } : {}),
+          ...(typeof args.publishVersion === "number" ? { publishVersion: args.publishVersion } : {}),
+        })
+        const meta = envelope.meta
+        const version = meta?.publishVersion ?? envelope.data?.publishVersion
+        if (typeof version === "number") {
+          state.pinnedPublishVersion = version
+          runtime.publishVersion = version
+        }
+        const hits = envelope.data?.hits ?? []
+        const warnings: Array<{ code: string; message: string }> = [...(meta?.warnings ?? [])]
+        let assets: ReturnType<typeof assetSummary>[] = []
+        const assetIds = hits.slice(0, 20).map((hit) => hit.assetId).filter(Boolean)
+        if (assetIds.length > 0) {
+          try {
+            const published = await gateway.client.publishedByIds(assetIds, typeof version === "number" ? version : pinned)
+            assets = published.list.map((entity) => assetSummary(entity as unknown as Record<string, unknown>))
+          } catch (error) {
+            warnings.push({ code: "W_ASSET_EXPAND_FAILED", message: `展开命中资产失败：${messageOf(error)}` })
+          }
+        }
+        const notice = staleNotice(meta)
+        return ok(
+          withMeta(
+            {
+              query: envelope.data?.query ?? args.query,
+              hits,
+              assets,
+              total: envelope.data?.total ?? hits.length,
+              relaxed: envelope.data?.relaxed === true,
+              warnings,
+              ...(notice ? { versionNotice: notice, stale: true } : {}),
+            },
+            meta,
+          ),
+        )
+      },
+    }),
+    defineTool<Record<string, unknown>>({
+      name: "data_validate_sql",
+      description: "只校验不执行：返回全量 issues（规则码/级别/片段/建议/影响）与 publishVersion/stale。数据源取当前会话上下文，无需传 datasource。",
+      parameters: objSchema(
+        {
+          sql: str,
+          publishVersion: num,
+          scene: { type: "string", enum: ["explore", "batch"] },
+        },
+        ["sql"],
+      ),
+      concurrencySafe: true,
+      execute: async (args, exec) => {
+        const state = dataState(exec.agent)
+        const runtime = runtimeFor(config)
+        const gateway = sessionGateway(config)
+        const selection = requireSessionDatasource(exec.agent)
+        const sql = String(args.sql ?? "")
+        const pinned = state.pinnedPublishVersion ?? runtime.publishVersion
+
+        const envelope = await gateway.client.validateSql({
+          sql,
+          datasource: selection.name,
+          ...(typeof selection.id === "number" ? { datasourceId: selection.id } : {}),
+          ...(pinned !== undefined ? { publishVersion: pinned } : {}),
+          ...(typeof args.publishVersion === "number" ? { publishVersion: args.publishVersion } : {}),
+          ...(args.scene === "explore" || args.scene === "batch" ? { scene: args.scene } : {}),
+        })
+        const meta = envelope.meta
+        const version = meta?.publishVersion ?? envelope.data?.publishVersion
+        if (typeof version === "number") {
+          state.pinnedPublishVersion = version
+          runtime.publishVersion = version
+        }
+        const notice = staleNotice(meta)
+        return ok(
+          withMeta(
+            {
+              ...(envelope.data ?? { ok: false, parseable: false, issues: [] }),
+              datasource: selection.name,
+              issues: summarizeIssues(envelope.data?.issues),
+              ...(notice ? { versionNotice: notice, stale: true } : {}),
+            },
+            meta,
+          ),
+        )
+      },
+    }),
+    defineTool<Record<string, unknown>>({
+      name: "data_run_sql",
+      description: "执行 SQL：内置强制本体校验（error 级 issue 不执行并回灌，连续 3 次被拒返回 E_REPAIR_LIMIT）。数据源与 engineType 取当前会话上下文。",
+      parameters: objSchema(
+        {
+          sql: str,
+          scene: { type: "string", enum: ["explore", "batch"] },
+          publishVersion: num,
+        },
+        ["sql"],
+      ),
+      execute: async (args, exec) => {
+        const state = dataState(exec.agent)
+        const runtime = runtimeFor(config)
+        const gateway = sessionGateway(config)
+        const sql = String(args.sql ?? "")
+        if (!sql.trim()) {
+          throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: sql 不能为空")
+        }
+        if (state.consecutiveRejections >= REPAIR_LIMIT) {
+          return {
+            ok: false,
+            data: {
+              issues: [],
+              repair: { attempts: state.consecutiveRejections, limit: REPAIR_LIMIT },
+            },
+            error: {
+              code: ErrCodes.E_REPAIR_LIMIT,
+              message: `已自动修复 ${REPAIR_LIMIT} 次仍未通过，请与用户确认口径/关系后再试`,
+            },
+          }
+        }
+
+        const selection = requireSessionDatasource(exec.agent)
+        const pinned = state.pinnedPublishVersion ?? runtime.publishVersion
+        let version: number | null | undefined = pinned
+        let issues: SqlOntologyIssueVO[] = []
+        let notice: string | null = null
+        let meta: OntologyMetaVO | undefined
+
+        const validation = await gateway.client.validateSql({
+          sql,
+          datasource: selection.name,
+          ...(typeof selection.id === "number" ? { datasourceId: selection.id } : {}),
+          ...(pinned !== undefined ? { publishVersion: pinned } : {}),
+          ...(typeof args.publishVersion === "number" ? { publishVersion: args.publishVersion } : {}),
+          ...(args.scene === "explore" || args.scene === "batch" ? { scene: args.scene } : {}),
+        })
+        meta = validation.meta
+        const data = validation.data as SqlOntologyValidateVO | undefined
+        if (!data) {
+          throw new ToolFailure(ErrCodes.E_SQL_GUARD_UNAVAILABLE, "E_SQL_GUARD_UNAVAILABLE: 校验服务未返回结果，按未校验处理，拒绝自动执行")
+        }
+        version = meta?.publishVersion ?? data.publishVersion
+        if (typeof version === "number") {
+          state.pinnedPublishVersion = version
+          runtime.publishVersion = version
+        }
+        issues = summarizeIssues(data.issues)
+        notice = staleNotice(meta)
+
+        if (!data.ok) {
+          state.consecutiveRejections += 1
+          const reachedLimit = state.consecutiveRejections >= REPAIR_LIMIT
+          return {
+            ok: false,
+            data: withMeta(
+              {
+                ok: false,
+                parseable: data.parseable,
+                datasource: selection.name,
+                issues,
+                publishVersion: version ?? null,
+                statementCount: data.statements?.length ?? 0,
+                repair: { attempts: state.consecutiveRejections, limit: REPAIR_LIMIT },
+                ...(reachedLimit
+                  ? { repairExhausted: true, nextAction: "停止自动重试，把 issues 交还用户确认口径/关系" }
+                  : { nextAction: "按 issues 修复后再次调用 data_run_sql" }),
+                ...(notice ? { versionNotice: notice, stale: true } : {}),
+              },
+              meta,
+            ),
+            error: {
+              code: ErrCodes.E_SQL_ONTOLOGY_BLOCKED,
+              message: `SQL 未通过本体校验（第 ${state.consecutiveRejections}/${REPAIR_LIMIT} 次）：${issues[0]?.message ?? "存在 error 级规则问题"}`,
+            },
+          }
+        }
+
+        const execution = await gateway.client.executeSql({
+          codeContent: sql,
+          codeType: "sql",
+          engineType: selection.engineType,
+          datasources: [selection.name],
+          remark: "data-agent",
+        })
+        const executionData = execution.data ?? {}
+        const blocked = executionData.errorCode === "E_SQL_ONTOLOGY_BLOCKED" || execution.code === 409
+        if (blocked) {
+          state.consecutiveRejections += 1
+          return {
+            ok: false,
+            data: withMeta(
+              {
+                ok: false,
+                datasource: selection.name,
+                engineType: selection.engineType,
+                issues: summarizeIssues(executionData.issues ?? issues),
+                publishVersion: executionData.publishVersion ?? version ?? null,
+                executionId: executionData.executionId,
+                statementCount: executionData.statementCount ?? 0,
+                repair: { attempts: state.consecutiveRejections, limit: REPAIR_LIMIT },
+              },
+              execution.meta ?? meta,
+            ),
+            error: {
+              code: ErrCodes.E_SQL_ONTOLOGY_BLOCKED,
+              message: execution.message ?? "执行被后端本体守卫拒绝（409 E_SQL_ONTOLOGY_BLOCKED）",
+            },
+          }
+        }
+
+        if (executionData.success === false || executionData.status === "FAILED") {
+          // 规则已通过、执行自身失败：不计入修复次数，交给模型按错误信息判断。
+          return ok(
+            withMeta(
+              {
+                ok: true,
+                datasource: selection.name,
+                engineType: selection.engineType,
+                issues,
+                execution: executionData,
+                errorMessage: executionData.errorMessage ?? execution.message ?? "执行失败",
+                ...(notice ? { versionNotice: notice, stale: true } : {}),
+              },
+              execution.meta ?? meta,
+            ),
+          )
+        }
+
+        state.consecutiveRejections = 0
+        return ok(
+          withMeta(
+            {
+              ok: true,
+              datasource: selection.name,
+              engineType: selection.engineType,
+              issues,
+              publishVersion: version ?? null,
+              execution: executionData,
+              ...(notice ? { versionNotice: notice, stale: true } : {}),
+            },
+            execution.meta ?? meta,
+          ),
+        )
+      },
+    }),
+  ]
+
+  registerTools(ctx, tools, { when: isDataAgent, requiresMode: "data" })
+}
+
+const plugin: DshPlugin = { name, inject, apply }
+export default plugin

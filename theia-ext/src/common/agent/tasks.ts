@@ -77,15 +77,16 @@ export const TASK_PROFILES: Record<TaskProfileId, TaskProfile> = {
   analysis: {
     id: 'analysis',
     label: '数据分析',
-    dshSupport: 'degraded',
-    note: '当前不接后端查询工具，请提供数据或工作区文件，助手基于已有信息分析。',
-    dataTools: [],
+    dshSupport: 'full',
+    note: 'data-agent 通过 data_* 工具检索已发布本体、预检并执行 SQL；本体规则由后端统一校验。',
+    dataTools: ['data_search_ontology', 'data_validate_sql', 'data_run_sql'],
     systemPrompt: [
-      '你是数据分析师。先理解问题与可用数据（用户提供或工作区文件），再给出分析。',
-      '不要假设表或字段存在；无法确认时明确说明缺什么，不要编造结果。',
-      '拿到结果后给出：结论、关键数字、SQL、口径与假设、数据局限。'
+      '你是数据分析师（data-agent）。先调用 data_search_ontology 检索已发布本体，只引用返回过的表、字段与指标。',
+      '生成 SQL 后先调 data_validate_sql 自查，再用 data_run_sql 执行（内置强制本体校验）。',
+      '校验返回 ok=false 时按 issues 修正后重试；连续 3 次被拒后停止自动重试，把规则码与该确认的口径交还用户。',
+      '不得为了让校验通过而删除 join/过滤条件或改变业务含义；结论必须带 SQL、口径、publishVersion 与命中的 warning。'
     ].join('\n'),
-    outputContract: '输出必须包含：结论、支撑数字、使用的 SQL、口径说明、数据局限。'
+    outputContract: '输出必须包含：结论、支撑数字、使用的 SQL、口径说明、publishVersion、数据局限。'
   },
   qa: {
     id: 'qa',

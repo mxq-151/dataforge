@@ -13,6 +13,7 @@ import type {
 import type { AgentUiConfig } from '../types/agent-backend';
 import type { ContextUsage, AgentChatBackend, TaskRecord } from './view-model';
 import type { DataExploreSessionService, DeSessionDir } from './data-explore-session';
+import type { DshDatasourceContext } from '../../../common/agent/dsh-session-context.js';
 import { AgentClient, toEngineConfig } from './client';
 import { AGENTKIT_TASK_IDS } from './task-routing';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';
@@ -21,7 +22,9 @@ import { joinPath } from '../utils/pathUtils';
 
 const TASK_TYPE = AGENTKIT_TASK_IDS.CODE;
 const TASK_PROFILE = 'analysis';
-// 数据探索固定跑 code 模式的 analysis profile：不发送编码 agent，也不提供编码写面工具。
+// 数据探索固定跑 data 模式的 analysis profile：显式声明 data-agent，
+// 由 df-data-mode 提供 data_search_ontology / data_validate_sql / data_run_sql。
+const TASK_AGENT = 'data-agent';
 const ENGINE = 'dsh' as const;
 const DIR_MAP_KEY = 'dataforge_agentexplore_sessiondirs';
 
@@ -56,10 +59,15 @@ export interface UseAgentExploreClientOptions {
   deBaseDir: string | null;
   username?: string;
   service?: DataExploreSessionService | null;
+  /**
+   * 数据源选择框当前选中项（名称 + engineType）。
+   * 每次 prompt 透传到 dsh 会话上下文，data-agent 工具只认这份值。
+   */
+  datasource?: DshDatasourceContext;
 }
 
 export function useAgentExploreClient(options: UseAgentExploreClientOptions): AgentChatBackend {
-  const { config, deBaseDir, username, service } = options;
+  const { config, deBaseDir, username, service, datasource } = options;
 
   const client = useMemo(
     () => new AgentClient({ baseUrl: config.agentGatewayUrl || 'http://127.0.0.1:4098' }),
@@ -105,6 +113,9 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
   const accumRef = useRef<Map<string, string>>(new Map());
   const partListenersRef = useRef<Map<string, Set<() => void>>>(new Map());
   const localUserIdsRef = useRef<Set<string>>(new Set());
+  // prompt 时读取最新选中项：避免 datasource 变化重建 sendMessage，也避免闭包读到旧值。
+  const datasourceRef = useRef<DshDatasourceContext | undefined>(datasource);
+  datasourceRef.current = datasource;
 
   const selectSession = useCallback((id: string | null) => {
     currentSessionRef.current = id;
@@ -327,6 +338,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
             title: text.slice(0, 80),
             directory,
             taskProfile: TASK_PROFILE,
+            agent: TASK_AGENT,
             engine: ENGINE
           });
           sessionId = created.id;
@@ -361,6 +373,8 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
         const result = await client.prompt(sessionId, {
           text,
           taskProfile: TASK_PROFILE,
+          agent: TASK_AGENT,
+          ...(datasourceRef.current ? { datasource: datasourceRef.current } : {}),
           ...(activeModel ? { model: { provider: activeModel.providerID, id: activeModel.modelID } } : {})
         });
         if (result.status === 'error') {

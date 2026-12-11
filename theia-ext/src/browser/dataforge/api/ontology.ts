@@ -146,6 +146,15 @@ export interface PublishedAssetsVO {
   records?: PublishedAssetVO[];
 }
 
+export interface ListPublishedAssetsByIdsParams {
+  /** 最多 50 个 assetId；传 assetIds 时 entityType 可省略（§7.2）。 */
+  assetIds: string[];
+  /** 发布版本；分析链路必须显式传递，缺省只用于首次探测。 */
+  publishVersion?: number;
+  /** 是否带回内容，默认 true。 */
+  includePayload?: boolean;
+}
+
 export interface ListPublishedAssetsParams {
   /** 资源类型，支持逗号分隔多类型（如 CleaningRule,CleaningVersion）。 */
   entityType: string;
@@ -289,6 +298,29 @@ export const ontologyApi = {
   },
 
   /** 最新 Ontology 词表/SHACL 发布包（不是业务动态 Schema）。 */
+  /**
+   * 按 assetId 集合读取已发布内容（分析读面唯一入口）。
+   *
+   * 与「检索引擎 A 版、详情读当前头」的混合读取严格区分：本方法只读指定
+   * publishVersion 的不可变发布版，不会混入工作区草稿/当前头（§7.2）。
+   */
+  async listPublishedAssetsByIds(params: ListPublishedAssetsByIdsParams): Promise<ApiResult<PublishedAssetsVO>> {
+    const assetIds = params.assetIds.filter(Boolean).slice(0, 50);
+    const res = await resultRequest<PublishedAssetsVO & { records?: PublishedAssetVO[]; list?: PublishedAssetVO[] }>(`${API_BASE_V2}/assets/published`, {
+      method: 'GET',
+      cache: 'no-store',
+      params: {
+        assetIds: assetIds.join(','),
+        limit: '100',
+        ...(params.publishVersion !== undefined ? { publishVersion: String(params.publishVersion) } : {}),
+        includePayload: String(params.includePayload ?? true)
+      }
+    });
+    const data = res.data ?? { publishVersion: 0, total: 0, assets: [] };
+    const assets = data.records ?? data.assets ?? data.list ?? [];
+    return { ...res, data: { ...data, assets, records: assets } };
+  },
+
   async getLatestSchemaRelease(): Promise<ApiResult<SchemaReleaseVO>> {
     return envelopeRequest<SchemaReleaseVO>(`${RELEASES_BASE}/schema/latest`, {
       method: 'GET',

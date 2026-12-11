@@ -13,11 +13,19 @@ interface DataExploreViewProps {
   llmModels?: LLMModelConfig[];
   /** 基础工作目录（$HOME/.dataforge/{后端host}/{登录用户名}/） */
   baseWorkspace?: string;
+  /** 数据源选择框当前选中项：状态提升到 DataExploreSlot，与 agent 会话上下文共用。 */
+  selectedDataSourceId: number | null;
+  onDataSourceChange: (id: number | null) => void;
 }
 
-const DataExploreView: React.FC<DataExploreViewProps> = ({ chatBackend, llmModels, baseWorkspace }) => {
+const DataExploreView: React.FC<DataExploreViewProps> = ({
+  chatBackend,
+  llmModels,
+  baseWorkspace,
+  selectedDataSourceId,
+  onDataSourceChange
+}) => {
   const { refresh } = useDataSourceCache();
-  const [selectedDataSourceId, setSelectedDataSourceId] = useState<number | null>(null);
   const [selectedDetailDatasourceId, setSelectedDetailDatasourceId] = useState<number | null>(null);
   const [selectedStorageEngine, setSelectedStorageEngine] = useState<string>('');
   const [selectedDatabaseName, setSelectedDatabaseName] = useState<string>('');
@@ -66,7 +74,7 @@ const DataExploreView: React.FC<DataExploreViewProps> = ({ chatBackend, llmModel
       <AIPanel chatBackend={chatBackend} llmModels={llmModels} moduleId="data-explore" projectId="__data_explore__" />
       <DataExploreEditor
         selectedDataSourceId={selectedDataSourceId}
-        onDataSourceChange={setSelectedDataSourceId}
+        onDataSourceChange={onDataSourceChange}
         lastFileChangeSeq={chatBackend.lastFileChangeSeq}
         lastFileChangePaths={chatBackend.lastFileChangePaths}
         sessionDirs={chatBackend.dataExploreDirs}

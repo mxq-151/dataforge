@@ -1,6 +1,7 @@
 import { getApiHost, getAuthToken } from './index';
 import { bearerHeader, ensureOk } from './httpCore';
 import type { ApiResponse } from './types';
+import type { SqlOntologyBlockedPayload } from './sqlOntology';
 
 export interface CodeExecutionRequest {
   codeContent?: string;
@@ -28,6 +29,11 @@ export interface CodeExecutionResult {
   startTime: string | null;
   endTime: string | null;
   durationMs: number | null;
+  /**
+   * 本体守卫在 checkPermission hook 内拒绝（409 + E_SQL_ONTOLOGY_BLOCKED）。
+   * 同步执行与异步提交都在请求线程内返回，不会产生可轮询的执行记录。
+   */
+  ontologyBlock?: SqlOntologyBlockedPayload;
 }
 
 const DATASOURCE_ENGINE_MAP: Record<string, string> = {

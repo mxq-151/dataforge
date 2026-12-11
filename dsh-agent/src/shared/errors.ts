@@ -34,6 +34,12 @@ export const ErrCodes = {
   ONT_BACKEND_ERROR: "ONT_BACKEND_ERROR",
   /** SPARQL 白名单拦截（非 SELECT/ASK 或非法图名）。 */
   ONT_SPARQL_FORBIDDEN: "ONT_SPARQL_FORBIDDEN",
+  /** SQL 本体守卫拒绝执行（409 通道，issues 与 validate 同构）。 */
+  E_SQL_ONTOLOGY_BLOCKED: "E_SQL_ONTOLOGY_BLOCKED",
+  /** 同一会话连续自动修复达到上限，交还用户（§8.4）。 */
+  E_REPAIR_LIMIT: "E_REPAIR_LIMIT",
+  /** 本体校验服务不可用。 */
+  E_SQL_GUARD_UNAVAILABLE: "E_SQL_GUARD_UNAVAILABLE",
 
   // ── protocol compiler ────────────────────────────────────────
   /** 抽取产物 schema 校验失败（带块内行号定位）。 */
