@@ -4,7 +4,7 @@ import fs from "node:fs"
 import { assertSafeWorkspaceDirectory } from "./session-context"
 
 /** 引擎权威值与层枚举（00 §4 / 03 §5.4）。 */
-export const ENGINES = ["hive", "doris", "spark", "flink"] as const
+export const ENGINES = ["hive", "doris", "starrocks", "spark", "flink", "clickhouse", "mysql", "pg"] as const
 export type Engine = (typeof ENGINES)[number]
 
 export const LAYERS = ["ods", "dwd", "dws", "ads", "dim", "dqc", "tmp"] as const

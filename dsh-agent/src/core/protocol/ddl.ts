@@ -18,6 +18,11 @@ export interface TableForeignKey {
   refColumns?: string[]
 }
 
+/** 表主键列：后端 payload.keyFields 优先，uniqueKeys 兜底。 */
+function primaryKeyColumns(table: TableEntity): string[] {
+  return table.payload.keyFields ?? table.payload.uniqueKeys?.[0]?.fields ?? []
+}
+
 export interface TableEntity {
   entityId: string
   payload: {
@@ -133,8 +138,75 @@ export function renderDdl(table: TableEntity, fields: FieldEntity[], engine: Eng
       lines.push(")")
       return `${lines.join("\n")};\n`
     }
+    case "starrocks": {
+      const pk = primaryKeyColumns(table)
+      const domains = table.payload.businessDomains ?? []
+      const lines = [
+        `CREATE TABLE ${tableName} (`,
+        columns.join(",\n"),
+        ") ENGINE=OLAP",
+      ]
+      if (pk.length) lines.push(`PRIMARY KEY (${pk.map((c) => `\`${c}\``).join(", ")})`)
+      if (partitions.length > 0) lines.push("PARTITION BY LIST (", partitions.map((p) => p.trim().split(/\s/)[0]).join(",\n"), ")")
+      const distKey = (pk[0] ?? dataFields[0]!.payload.column ?? "col").replace(/[^\w]/g, "_")
+      lines.push("DISTRIBUTED BY HASH(`" + distKey + "` ) BUCKETS 10")
+      const props = [
+        "  'replication_num' = '3'",
+        "  'in_memory' = 'false'",
+        domains.length ? `  "business_domains" = "${domains.join(",")}"` : "",
+        table.payload.tableKind ? `  "table_type" = "${table.payload.tableKind}"` : "",
+      ].filter(Boolean)
+      lines.push("PROPERTIES (\n" + props.join(",\n") + "\n)")
+      return `${lines.join("\n")};\n`
+    }
+    case "clickhouse": {
+      const pk = primaryKeyColumns(table)
+      const domains = table.payload.businessDomains ?? []
+      const lines = [
+        `CREATE TABLE ${tableName} (`,
+        columns.join(",\n"),
+        ")",
+        `ENGINE = MergeTree()`,
+      ]
+      if (pk.length) lines.push(`ORDER BY (${pk.join(", ")})`)
+      const attrs = {
+        ...(domains.length ? { business_domains: domains } : {}),
+        ...(table.payload.tableKind ? { table_type: table.payload.tableKind } : {}),
+      }
+      if (Object.keys(attrs).length) lines.push(`COMMENT '${JSON.stringify(attrs)}'`)
+      return `${lines.join("\n")};\n`
+    }
+    case "mysql": {
+      const pk = primaryKeyColumns(table)
+      const domains = table.payload.businessDomains ?? []
+      const body = [...columns]
+      if (pk.length) body.push(`PRIMARY KEY (${pk.map((c) => `\`${c}\``).join(", ")})`)
+      const attrs = {
+        ...(domains.length ? { business_domains: domains } : {}),
+        ...(table.payload.tableKind ? { table_type: table.payload.tableKind } : {}),
+      }
+      const tail = Object.keys(attrs).length ? ` COMMENT='${JSON.stringify(attrs).replace(/'/g, "''")}'` : ""
+      const lines = [`CREATE TABLE ${tableName} (`, body.join(",\n"), ")"] as string[]
+      lines.push("ENGINE=InnoDB", `DEFAULT CHARSET=utf8mb4${tail}`)
+      return `${lines.join("\n")};\n`
+    }
+    case "pg": {
+      const pk = primaryKeyColumns(table)
+      const domains = table.payload.businessDomains ?? []
+      const body = [...columns]
+      if (pk.length) body.push(`PRIMARY KEY (${pk.join(", ")})`)
+      const lines = [`CREATE TABLE ${tableName} (`, body.join(",\n"), ")"] as string[]
+      const attrs = {
+        ...(domains.length ? { business_domains: domains } : {}),
+        ...(table.payload.tableKind ? { table_type: table.payload.tableKind } : {}),
+      }
+      if (Object.keys(attrs).length) {
+        lines.push(`COMMENT ON TABLE ${tableName} IS '${JSON.stringify(attrs).replace(/'/g, "''")}'`)
+      }
+      return `${lines.join("\n")};\n`
+    }
     default:
-      throw new ToolFailure(ErrCodes.E_ARGS, `不支持的引擎: ${engine}（值域 engines: hive/doris/spark/flink）`)
+      throw new ToolFailure(ErrCodes.E_ARGS, `不支持的引擎: ${engine}（值域 engines: hive/doris/starrocks/spark/flink/clickhouse/mysql/pg）`)
   }
 }
 

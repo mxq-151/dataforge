@@ -27,6 +27,7 @@ import {
 } from "../../core/design-doc-model/store"
 import { mergeModelItems, type ModelCollection } from "../../core/design-doc-model/mapping"
 import { cleaningFingerprint } from "../../../../theia-ext/src/common/design-doc-model"
+import { formatForeignKeySpec, parseEngineConstraints } from "../../core/protocol/ddl-constraints"
 import { issueSignature, splitIssuesByBaseline, splitIssuesBySignatures } from "../../core/design-doc-model/issue-diff"
 import { preflightDesignDocModel } from "../../core/design-doc-model/preflight"
 import { designDocRelativePath } from "../../core/design-doc-model/document"
@@ -151,10 +152,10 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const scanDdl = (root: string): {
     tables: string[]
     tableFields: Record<string, string[]>
-    tableDdlProperties: Record<string, ReturnType<typeof ddlProperties>>
+    tableDdlProperties: Record<string, ReturnType<typeof ddlConstraints>>
   } => {
     const tableFields: Record<string, string[]> = {}
-    const tableDdlProperties: Record<string, ReturnType<typeof ddlProperties>> = {}
+    const tableDdlProperties: Record<string, ReturnType<typeof ddlConstraints>> = {}
     const walk = (dir: string, depth: number) => {
       if (depth > 4) return
       let entries: fs.Dirent[]
@@ -169,30 +170,28 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         if (!entry.name.endsWith(".ddl.sql")) continue
         const table = entry.name.slice(0, -".ddl.sql".length)
         const text = fs.readFileSync(absolute, "utf8")
+        // 引擎取自路径 `ddl/<engine>/<layer>/<table>.ddl.sql`；取不到时按 hive 兜底
+        const engine = path.basename(path.dirname(path.dirname(absolute))) || "hive"
         tableFields[table] = ddlColumns(text)
-        tableDdlProperties[table] = ddlProperties(text)
+        tableDdlProperties[table] = ddlConstraints(engine, text)
       }
     }
     for (const name of ["ddl", "sql"]) walk(path.join(root, name), 0)
     return { tables: Object.keys(tableFields), tableFields, tableDdlProperties }
   }
 
-  /** 解析 Hive TBLPROPERTIES：primary_key / table_type / business_domains / foreign_key.N。 */
-  const ddlProperties = (ddl: string) => {
-    // 结束括号取“行首的 )”：外键值形如 'col -> db.tbl(col)'，不能用第一个 ) 收口
-    const body = ddl.match(/TBLPROPERTIES\s*\(([\s\S]*?)\n\)/i)?.[1] ?? ""
-    const props: Record<string, string> = {}
-    for (const match of body.matchAll(/'([^']+)'\s*=\s*'([^']*)'/g)) props[match[1]!.toLowerCase()] = match[2]!
-    const foreignKeys = Object.entries(props)
-      .filter(([key]) => /^foreign_key(\.\d+)?$/.test(key))
-      .map(([, value]) => value)
+  /**
+   * 解析建表语句里的约束声明：主键/外键/业务域/表类型。
+   * 语义与引擎无关，写法按引擎（Hive TBLPROPERTIES / Doris PROPERTIES /
+   * MySQL·PG 原生约束 + COMMENT JSON / ClickHouse ORDER BY + COMMENT）解析。
+   */
+  const ddlConstraints = (engine: string, ddl: string) => {
+    const parsed = parseEngineConstraints(engine, ddl)
     return {
-      ...(props["primary_key"] ? { primaryKey: props["primary_key"] } : {}),
-      ...(props["table_type"] ? { tableType: props["table_type"] } : {}),
-      ...(props["business_domains"]
-        ? { businessDomains: props["business_domains"].split(",").map(item => item.trim()).filter(Boolean) }
-        : {}),
-      ...(foreignKeys.length ? { foreignKeys } : {}),
+      ...(parsed.primaryKey.length ? { primaryKey: parsed.primaryKey.join(",") } : {}),
+      ...(parsed.tableType ? { tableType: parsed.tableType } : {}),
+      ...(parsed.businessDomains.length ? { businessDomains: parsed.businessDomains } : {}),
+      ...(parsed.foreignKeys.length ? { foreignKeys: parsed.foreignKeys.map(formatForeignKeySpec) } : {}),
     }
   }
 
