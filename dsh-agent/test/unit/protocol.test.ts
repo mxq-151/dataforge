@@ -3,7 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
-import { groupFieldsByTable, renderDdl, type FieldEntity, type TableEntity } from "../../src/core/protocol/ddl"
+import { assertBusinessDomains, businessDomainCodes, collectRegisteredDomains, groupFieldsByTable, renderDdl, tableTypeOf, type FieldEntity, type TableEntity } from "../../src/core/protocol/ddl"
 import { extractToEntities, tableRows } from "../../src/core/protocol/extract"
 import { parseFormula, validateComputation } from "../../src/core/protocol/formula"
 import { renderFence, yamlLinesOf } from "../../src/core/protocol/render"
@@ -258,6 +258,69 @@ describe("DDL 渲染", () => {
     expect(ddl).toContain("STORED AS PARQUET")
     expect(ddl).toContain("order_id BIGINT")
     expect(ddl).not.toMatch(/\(\s*\n\s+order_id[^;]*dt STRING,\n\)/)
+  })
+  it("hive：TBLPROPERTIES 输出复合主键、多外键、业务域与表类型", () => {
+    const rich: TableEntity = {
+      entityId: "dwd_sales_order_d",
+      payload: {
+        table: "dwd_sales_order_d",
+        engine: "hive",
+        layerCode: "dwd",
+        businessDomains: ["sales", "cust"],
+        partitionKeys: ["dt"],
+        keyFields: ["order_id", "order_line_id"],
+        foreignKeys: [
+          { fields: ["user_id"], refTable: "dim_user", refDb: "dim", refColumns: ["user_id"] },
+          { columns: ["product_id"], refTable: "dim_product", refFields: ["product_id"] },
+        ],
+      },
+    }
+    const richFields: FieldEntity[] = [
+      { entityId: "dwd_sales_order_d/order_id", payload: { column: "order_id", type: "BIGINT" } },
+      { entityId: "dwd_sales_order_d/order_line_id", payload: { column: "order_line_id", type: "BIGINT" } },
+      { entityId: "dwd_sales_order_d/user_id", payload: { column: "user_id", type: "BIGINT" } },
+      { entityId: "dwd_sales_order_d/product_id", payload: { column: "product_id", type: "BIGINT" } },
+      { entityId: "dwd_sales_order_d/dt", payload: { column: "dt", type: "STRING" } },
+    ]
+    const ddl = renderDdl(rich, richFields, "hive")
+    expect(ddl).toContain("TBLPROPERTIES (")
+    expect(ddl).toContain("'primary_key' = 'order_id,order_line_id'")
+    expect(ddl).toContain("'foreign_key.1' = 'user_id -> dim.dim_user(user_id)'")
+    expect(ddl).toContain("'foreign_key.2' = 'product_id -> dim_product(product_id)'")
+    expect(ddl).toContain("'business_domains' = 'sales,cust'")
+    expect(ddl).toContain("'table_type' = 'fact'")
+    // 主键不再降级为注释
+    expect(ddl).not.toContain("-- uniqueKeys")
+  })
+  it("table_type 按层映射，已发布 tableKind 优先", () => {
+    expect(tableTypeOf({ entityId: "t", payload: { layerCode: "dwd" } })).toBe("fact")
+    expect(tableTypeOf({ entityId: "t", payload: { layerCode: "dim" } })).toBe("dim")
+    expect(tableTypeOf({ entityId: "t", payload: { layerCode: "dws" } })).toBe("other")
+    expect(tableTypeOf({ entityId: "t", payload: { layerCode: "ads" } })).toBe("other")
+    expect(tableTypeOf({ entityId: "t", payload: { layerCode: "dwd", tableKind: "dim" } })).toBe("dim")
+    expect(tableTypeOf({ entityId: "t", payload: { layerCode: "dwd", tableKind: "unknown" } })).toBe("fact")
+  })
+  it("业务域兼容 businessDomains / domainCodes / domainCode 三种 payload 写法", () => {
+    expect(businessDomainCodes({ entityId: "t", payload: { businessDomains: [" sales ", "cust", "sales", ""] } }))
+      .toEqual(["sales", "cust"])
+    expect(businessDomainCodes({ entityId: "t", payload: { domainCodes: ["cust"] } })).toEqual(["cust"])
+    expect(businessDomainCodes({ entityId: "t", payload: { domainCode: "sales" } })).toEqual(["sales"])
+  })
+  it("业务域门禁：清单为空、表未声明、域未注册均报错", () => {
+    const withDomain = (domains: string[]): TableEntity => ({ entityId: "dwd_order", payload: { businessDomains: domains } })
+    expect(() => assertBusinessDomains(withDomain(["sales"]), [])).toThrowError(/未注册任何业务域/)
+    expect(() => assertBusinessDomains(withDomain([]), [{ code: "sales" }])).toThrowError(/未声明业务域/)
+    expect(() => assertBusinessDomains(withDomain(["unknown"]), [{ code: "sales" }])).toThrowError(/未在本体注册/)
+    expect(assertBusinessDomains(withDomain(["sales"]), [{ code: "sales" }, { code: "cust" }])).toEqual(["sales"])
+  })
+  it("已注册业务域采集：只收 BusinessDomain 且按 domainCode 去重", () => {
+    const domains = collectRegisteredDomains([
+      { entityType: "BusinessDomain", payload: { domainCode: "sales", name: "交易" } },
+      { entityType: "BusinessDomain", payload: { code: "cust" } },
+      { entityType: "BusinessDomain", payload: { domainCode: "sales", name: "重复" } },
+      { entityType: "Metric", payload: { domainCode: "sales" } },
+    ])
+    expect(domains).toEqual([{ code: "sales", name: "交易" }, { code: "cust", name: "cust" }])
   })
   it("doris：UNIQUE KEY 模型 + DISTRIBUTED BY HASH", () => {
     const ddl = renderDdl(table, fields, "doris")

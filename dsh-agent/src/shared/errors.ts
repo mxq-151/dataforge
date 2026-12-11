@@ -52,6 +52,10 @@ export const ErrCodes = {
   PC_LAYER_NOT_CLOSED: "PC_LAYER_NOT_CLOSED",
   /** 围栏结构破坏（info 行非法 / 围栏未闭合）。 */
   PC_FENCE_BROKEN: "PC_FENCE_BROKEN",
+  /** 生成 DDL 前业务域清单缺失（本体无注册域 / 表未声明域）。 */
+  PC_BUSINESS_DOMAIN_MISSING: "PC_BUSINESS_DOMAIN_MISSING",
+  /** 使用了未在本体注册的 domainCode（禁止编造业务域）。 */
+  PC_BUSINESS_DOMAIN_UNREGISTERED: "PC_BUSINESS_DOMAIN_UNREGISTERED",
 
   // ── sandbox ──────────────────────────────────────────────────
   /** dry-run 编译错误（带行号）。 */

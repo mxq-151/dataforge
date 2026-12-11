@@ -34,7 +34,10 @@ const METRIC = {
   },
   relations: { usesCleaning: "cleanver_dwd_order_v3" },
 }
-const TABLE = { entityId: "dwd_order", entityType: "SourceEntity", payload: { table: "dwd_order", engine: "hive", layerCode: "dwd", partitionKeys: ["dt"], uniqueKeys: [{ fields: ["order_id"] }] } }
+const TABLE = { entityId: "dwd_order", entityType: "SourceEntity", payload: { table: "dwd_order", engine: "hive", layerCode: "dwd", businessDomains: ["order"], partitionKeys: ["dt"], uniqueKeys: [{ fields: ["order_id"] }] } }
+/** 声明了未注册业务域的目标表：renderDdl 必须在生成前拦截。 */
+const TABLE_BAD_DOMAIN = { entityId: "dwd_bad_domain", entityType: "SourceEntity", payload: { table: "dwd_bad_domain", engine: "hive", layerCode: "dwd", businessDomains: ["not_registered"] } }
+const BUSINESS_DOMAIN = { entityId: "bdomain:order", entityType: "BusinessDomain", payload: { domainCode: "order", name: "订单" } }
 const FIELD_AMT = { entityId: "dwd_order/pay_amt", entityType: "SourceField", payload: { column: "pay_amt", type: "DECIMAL(18,2)" } }
 const FIELD_OID = { entityId: "dwd_order/order_id", entityType: "SourceField", payload: { column: "order_id", type: "BIGINT" } }
 const FIELD_DT = { entityId: "dwd_order/dt", entityType: "SourceField", payload: { column: "dt", type: "STRING" } }
@@ -72,10 +75,11 @@ function startMock(): Promise<nodeHttp.Server> {
       if (p === "/api/ontology/v2/releases/assets") {
         const rowsByType: Record<string, unknown[]> = {
           Metric: [METRIC],
-          SourceEntity: [TABLE],
+          SourceEntity: [TABLE, TABLE_BAD_DOMAIN],
           SourceField: [FIELD_AMT, FIELD_OID, FIELD_DT],
           CleaningVersion: [CLEANING],
           QualityRule: [QRULE],
+          BusinessDomain: [BUSINESS_DOMAIN],
         }
         return env({ list: rowsByType[typeOf(url)] ?? [] })
       }
@@ -349,8 +353,18 @@ describe("UC8 多引擎落位", () => {
     const ddlHive = (await host.call("compile_renderDdl", { tableId: "dwd_order", engine: "hive" })) as { ok: boolean; data?: { ddl: string } }
     expect(ddlHive.ok).toBe(true)
     expect(ddlHive.data!.ddl).toContain("PARTITIONED BY")
+    expect(ddlHive.data!.ddl).toContain("'primary_key' = 'order_id'")
+    expect(ddlHive.data!.ddl).toContain("'business_domains' = 'order'")
+    expect(ddlHive.data!.ddl).toContain("'table_type' = 'fact'")
     const ddlDoris = (await host.call("compile_renderDdl", { tableId: "dwd_order", engine: "doris" })) as { ok: boolean; data?: { ddl: string } }
     expect(ddlDoris.data!.ddl).toContain("DISTRIBUTED BY HASH")
+
+    const domains = (await host.call("compile_listBusinessDomains", {})) as { ok: boolean; data?: { domains: Array<{ code: string }> } }
+    expect(domains.ok).toBe(true)
+    expect(domains.data!.domains.map((domain) => domain.code)).toEqual(["order"])
+
+    const badDomain = (await host.call("compile_renderDdl", { tableId: "dwd_bad_domain", engine: "hive" })) as { ok: boolean; error?: { code: string } }
+    expect(badDomain).toMatchObject({ ok: false, error: { code: "PC_BUSINESS_DOMAIN_UNREGISTERED" } })
 
     const py = (await host.call("code_scaffold", { templateId: "etl-dwd-spark-python", engine: "spark", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
       data?: { file: string }

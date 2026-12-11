@@ -106,6 +106,71 @@ function callBody(index = -1) {
 }
 
 describe("data_search_ontology", () => {
+  it("命中里没有指标/术语/业务域时给出 semanticHint（不声称全局缺失）", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return {
+          code: 200,
+          message: "ok",
+          data: { publishVersion: 42, hits: [{ assetId: "table:hive/olist_ods/olist_orders", entityType: "SourceEntity" }], total: 1 },
+          meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+        }
+      }
+      if (url.pathname.endsWith("/assets/published")) {
+        return {
+          code: 200,
+          data: {
+            publishVersion: 42,
+            total: 1,
+            records: [{ assetId: "table:hive/olist_ods/olist_orders", entityType: "SourceEntity", assetVersion: 1, payload: {} }],
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+
+    const result = (await host.call("data_search_ontology", { query: "订单" }, agentFor(ACP_ID))) as {
+      ok: boolean
+      data: Record<string, unknown>
+    }
+    expect(result.ok).toBe(true)
+    const hint = String(result.data.semanticHint ?? "")
+    expect(hint).toContain("未命中已发布语义资产")
+    expect(hint).toContain("口径由本次查询定义")
+  })
+
+  it("命中指标时不产生 semanticHint", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return {
+          code: 200,
+          message: "ok",
+          data: {
+            publishVersion: 42,
+            hits: [
+              { assetId: "metric:gmv", entityType: "Metric" },
+              { assetId: "term:repeat", entityType: "BusinessTerm" },
+              { assetId: "domain:trade", entityType: "BusinessDomain" },
+            ],
+            total: 3,
+          },
+          meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+        }
+      }
+      if (url.pathname.endsWith("/assets/published")) {
+        return { code: 200, data: { publishVersion: 42, total: 0, records: [] } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+
+    const result = (await host.call("data_search_ontology", { query: "GMV" }, agentFor(ACP_ID))) as {
+      ok: boolean
+      data: Record<string, unknown>
+    }
+    expect(result.ok).toBe(true)
+    expect(result.data.semanticHint).toBeUndefined()
+  })
+
   it("把 meta 合并进 data，钉住 publishVersion，并用 /assets/published 展开命中", async () => {
     responder = url => {
       if (url.pathname.endsWith("/search/resources")) {
@@ -226,6 +291,35 @@ describe("data_validate_sql / data_run_sql", () => {
     expect(missing.ok).toBe(false)
     expect(missing.error?.code).toBe("E_ARGS")
     expect(missing.error?.message).toContain("E_SESSION_CONTEXT_INVALID")
+  })
+
+  it("只读 SQL 先校验后执行（不可跳过），结果带 validation 标记", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/sql/validate")) {
+        return {
+          code: 200,
+          message: "ok",
+          data: { ok: true, parseable: true, publishVersion: 42, mode: "enforce", statements: [{ index: 0, kind: "SELECT", parseable: true, ok: true }], issues: [] },
+          meta: { publishVersion: 42 },
+        }
+      }
+      if (url.pathname.endsWith("/development/execution/execute")) {
+        return { code: 200, message: "ok", data: { success: true, executionId: "exec_1", status: "SUCCESS", affectedRows: 1, columns: ["c"], rows: [["1"]] } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+
+    const result = (await host.call("data_run_sql", { sql: "select 1" }, agentFor(ACP_ID))) as {
+      ok: boolean
+      data: Record<string, unknown>
+    }
+    expect(result.ok).toBe(true)
+    expect(result.data.validation).toMatchObject({ performed: true, ok: true, source: "data_run_sql" })
+    // 顺序：validate 必须早于 execute。
+    const validateIndex = calls.findIndex(call => call.url.includes("/sql/validate"))
+    const executeIndex = calls.findIndex(call => call.url.includes("/development/execution/execute"))
+    expect(validateIndex).toBeGreaterThanOrEqual(0)
+    expect(executeIndex).toBeGreaterThan(validateIndex)
   })
 
   it("校验通过后执行成功，并透传上下文引擎类型与数据源", async () => {

@@ -10,14 +10,22 @@
  * - meta：agent · model · duration · interrupted（用 " · " 连接）
  */
 
-import React, { useMemo, useCallback, useSyncExternalStore } from 'react';
+import React, { useMemo, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import PacedMarkdown from './PacedMarkdown';
 import { markdownComponents } from './markdownComponents';
 import { usePartsData } from './PartsDataContext';
 import QaResultCard from '../qa/QaResultCard';
-import { buildQaStageProgress, parseQaAnswerMarkdown } from '../qa/qaResult';
+import {
+  QA_SETTLE_MS,
+  buildQaStageProgress,
+  extractExecutedSql,
+  extractPinnedScope,
+  hasQaAnswerHeadings,
+  parseQaAnswerMarkdown
+} from '../qa/qaResult';
+import { extractSemanticHint, extractSqlResult } from '../qa/qaResultData';
 import type { TextPart, AssistantMessage, Message } from '../../../types/agent-backend';
 import type { MessagePartProps } from './ToolPartDisplay';
 
@@ -72,13 +80,47 @@ const TextPartDisplay: React.FC<MessagePartProps> = ({ part, message, turnParts,
 
   // 问数答案：qa-answer 的固定六段 markdown 在流式结束后渲染成结构化结果卡。
   // 仅识别「结论 + 口径」等六段标题，普通回答继续按 Markdown 渲染。
-  const qaAnswer = useMemo(() => {
-    if (streaming) return null;
-    return parseQaAnswerMarkdown(text);
+  //
+  // 兜底（验证报告 8.6 建议 3）：消息的 time.completed 依赖 turn 结束事件，
+  // 一旦该事件丢失，文本会永远停在流式 Markdown。这里用「六段标题已齐 + 文本稳定
+  // QA_SETTLE_MS」作为第二判据，保证不会出现「消息完成但卡片空白」。
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!streaming || !hasQaAnswerHeadings(text)) {
+      setSettled(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSettled(true), QA_SETTLE_MS);
+    return () => window.clearTimeout(timer);
   }, [streaming, text]);
+
+  const effectiveStreaming = streaming && !settled;
+  const qaAnswer = useMemo(() => {
+    if (effectiveStreaming) return null;
+    return parseQaAnswerMarkdown(text);
+  }, [effectiveStreaming, text]);
 
   const qaProgress = useMemo(
     () => (qaAnswer ? buildQaStageProgress(turnParts) : []),
+    [qaAnswer, turnParts]
+  );
+
+  // 结果明细：从 data_run_sql 的工具输出里取完整结果集（建议 5：TopN + 全量 + 导出）。
+  const qaResult = useMemo(
+    () => (qaAnswer ? extractSqlResult(turnParts) : null),
+    [qaAnswer, turnParts]
+  );
+  const semanticHint = useMemo(
+    () => (qaAnswer ? extractSemanticHint(turnParts) : null),
+    [qaAnswer, turnParts]
+  );
+  // S0 产物：检索真实钉定的版本；S5 产物：实际提交执行的 SQL（卡片 SQL 段与之一致）。
+  const pinned = useMemo(
+    () => (qaAnswer ? extractPinnedScope(turnParts) : null),
+    [qaAnswer, turnParts]
+  );
+  const executedSql = useMemo(
+    () => (qaAnswer ? extractExecutedSql(turnParts) : null),
     [qaAnswer, turnParts]
   );
 
@@ -117,7 +159,14 @@ const TextPartDisplay: React.FC<MessagePartProps> = ({ part, message, turnParts,
   return (
     <div className="ai-panel__text-part" data-timeline-part-id={textPart.id}>
       {qaAnswer ? (
-        <QaResultCard answer={qaAnswer} progress={qaProgress} />
+        <QaResultCard
+          answer={qaAnswer}
+          progress={qaProgress}
+          result={qaResult}
+          semanticHint={semanticHint}
+          pinned={pinned}
+          executedSql={executedSql}
+        />
       ) : streaming ? (
         <PacedMarkdown text={text} cacheKey={textPart.id} streaming={streaming} />
       ) : (

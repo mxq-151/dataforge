@@ -15,6 +15,12 @@ export interface QaAnswerSection {
   content: string;
 }
 
+/** 口径候选：主口径 / 备选口径（由模型在口径段固定输出）。 */
+export interface QaCaliberOption {
+  role: 'primary' | 'alternative';
+  text: string;
+}
+
 export interface QaAnswerCard {
   /** 六段原文（缺失的段为空字符串） */
   sections: Record<QaSectionKey, string>;
@@ -28,6 +34,10 @@ export interface QaAnswerCard {
   assumptions: string[];
   /** 可继续追问（已剥离序号/列表符号） */
   followUps: string[];
+  /** 口径候选（主口径/备选口径）；未按契约输出时为空数组 */
+  caliberOptions: QaCaliberOption[];
+  /** 结论首行的「口径选择：...」声明 */
+  caliberDeclaration?: string;
   /** 口径来源 assetId */
   metricAssetId?: string;
   queryId?: string;
@@ -52,6 +62,36 @@ const SECTION_TITLES: Array<{ key: QaSectionKey; title: string }> = [
 ];
 
 const TITLE_TO_KEY = new Map(SECTION_TITLES.map(item => [item.title, item.key] as const));
+
+const QA_TITLES = SECTION_TITLES.map(item => item.title).join('|');
+/** 六段标题：允许标题两侧被模型加粗（## **结论**）。 */
+const QA_HEADING = new RegExp(`^##\\s+\\*{0,2}(${QA_TITLES})\\*{0,2}\\s*$`, 'gm');
+/** 模型可能把「## 结论」直接接在上一句末尾（Q4 首跑即如此），解析前补齐换行。 */
+const GLUED_HEADING = new RegExp(`([^\\n])[ \\t]*(##[ \\t]*(?:${QA_TITLES})[ \\t]*(?=\\n|$))`, 'g');
+
+export function normalizeQaHeadings(text: string): string {
+  return text.replace(/\r\n?/g, '\n').replace(GLUED_HEADING, '$1\n$2');
+}
+
+interface QaHeadingMatch {
+  key: QaSectionKey;
+  title: string;
+  start: number;
+  contentStart: number;
+}
+
+function collectQaHeadings(text: string): QaHeadingMatch[] {
+  const matches: QaHeadingMatch[] = [];
+  QA_HEADING.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = QA_HEADING.exec(text))) {
+    const title = match[1];
+    const key = TITLE_TO_KEY.get(title);
+    if (!key) continue;
+    matches.push({ key, title, start: match.index, contentStart: match.index + match[0].length });
+  }
+  return matches;
+}
 
 function emptySections(): Record<QaSectionKey, string> {
   return {
@@ -93,17 +133,32 @@ function splitList(content: string): string[] {
     .filter(line => Boolean(line) && line !== '无');
 }
 
+/** 元信息值清洗：去掉模型加的加粗/反引号；版本类只接受“以数字开头”的值。 */
+function cleanMetaValue(raw: string | undefined, numeric = false): string | undefined {
+  const text = (raw ?? '').replace(/[*`]/g, '').trim();
+  if (!text) return undefined;
+  if (!numeric) return text;
+  // 模型常写「publishVersion：使用 xxx（99,441 行…）」这类散文，
+  // 直接取首个数字会把数量（99,441 → 99）当成版本号，必须只接受版本形态。
+  const normalized = text.replace(/^v(?:ersion)?\s*/i, '').replace(/^第\s*/, '');
+  const matched = normalized.match(/^(\d+)(?:\.\d+)*/);
+  if (!matched) return undefined;
+  const rest = normalized.slice(matched[0].length);
+  if (rest.startsWith(',') || rest.startsWith('，')) return undefined;
+  return matched[0];
+}
+
 /** 从「口径来源：xxx；queryId：xxx」脚注/数据范围里读取元信息。 */
 function readMeta(markdown: string): Pick<QaAnswerCard, 'metricAssetId' | 'queryId' | 'publishVersion' | 'schemaVersion'> {
   const asset = markdown.match(/口径来源[：:]\s*([^；;\n）)]+)/);
   const query = markdown.match(/queryId[：:]\s*([^；;\n）)]+)/i);
-  const publish = markdown.match(/publishVersion[：:]\s*([^；;\n）)]+)/i);
-  const schema = markdown.match(/schemaVersion[：:]\s*([^；;\n）)]+)/i);
+  const publish = markdown.match(/publishVersion[：:=]\s*([^；;\n）)]+)/i);
+  const schema = markdown.match(/schemaVersion[：:=]\s*([^；;\n）)]+)/i);
   return {
-    metricAssetId: asset?.[1]?.trim() || undefined,
-    queryId: query?.[1]?.trim() || undefined,
-    publishVersion: publish?.[1]?.trim() || undefined,
-    schemaVersion: schema?.[1]?.trim() || undefined
+    metricAssetId: cleanMetaValue(asset?.[1]),
+    queryId: cleanMetaValue(query?.[1]),
+    publishVersion: cleanMetaValue(publish?.[1], true),
+    schemaVersion: cleanMetaValue(schema?.[1])
   };
 }
 
@@ -122,28 +177,43 @@ export function parseSensitiveColumns(markdown: string): string[] {
   return [...names];
 }
 
+/** 从「口径」段解析主口径/备选口径条目（契约：- 主口径：xxx / - 备选口径：xxx）。 */
+export function parseCaliberOptions(caliber: string | null | undefined): QaCaliberOption[] {
+  if (!caliber) return [];
+  const options: QaCaliberOption[] = [];
+  for (const raw of caliber.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = raw.trim().replace(/^[-*+]\s+/, '');
+    const primary = line.match(/^主口径\s*[：:]\s*(.+)$/);
+    const alternative = line.match(/^备选口径\s*[：:]\s*(.+)$/);
+    if (primary) options.push({ role: 'primary', text: primary[1].trim() });
+    else if (alternative) options.push({ role: 'alternative', text: alternative[1].trim() });
+  }
+  return options.filter(item => Boolean(item.text) && item.text !== '无');
+}
+
+/** 结论首行的「口径选择：...」声明；用于在卡片顶部固定展示本问口径。 */
+export function parseCaliberDeclaration(conclusion: string | null | undefined): string | undefined {
+  if (!conclusion) return undefined;
+  for (const raw of conclusion.replace(/\r\n?/g, '\n').split('\n')) {
+    const line = raw.trim().replace(/^[-*+]\s+/, '').replace(/\*{1,2}/g, '');
+    if (!line) continue;
+    const match = line.match(/^口径选择\s*[：:]\s*(.+)$/);
+    if (match?.[1]?.trim()) return match[1].trim();
+    // 只检查第一段有内容的行，避免误抓正文中的偶然表述。
+    break;
+  }
+  return undefined;
+}
+
 /**
  * 解析 qa-answer 的固定六段 markdown。
  * 不是六段答案（标题不足或缺少结论/口径）时返回 null，交回普通 Markdown 渲染。
  */
 export function parseQaAnswerMarkdown(markdown: string | null | undefined): QaAnswerCard | null {
   if (!markdown || !markdown.trim()) return null;
-  const text = markdown.replace(/\r\n?/g, '\n');
+  const text = normalizeQaHeadings(markdown);
 
-  const heading = /^##\s+(结论|口径|SQL|数据范围|假设与限制|可继续追问)\s*$/gm;
-  const matches: Array<{ key: QaSectionKey; title: string; start: number; contentStart: number }> = [];
-  let match: RegExpExecArray | null;
-  while ((match = heading.exec(text))) {
-    const title = match[1];
-    const key = TITLE_TO_KEY.get(title);
-    if (!key) continue;
-    matches.push({
-      key,
-      title,
-      start: match.index,
-      contentStart: match.index + match[0].length
-    });
-  }
+  const matches = collectQaHeadings(text);
 
   if (matches.length < 4) return null;
   const keys = new Set(matches.map(item => item.key));
@@ -178,6 +248,8 @@ export function parseQaAnswerMarkdown(markdown: string | null | undefined): QaAn
     dataRange: sections.range,
     assumptions: splitList(sections.assumptions),
     followUps: splitList(sections.followUps),
+    caliberOptions: parseCaliberOptions(sections.caliber),
+    caliberDeclaration: parseCaliberDeclaration(sections.conclusion),
     metricAssetId: meta.metricAssetId,
     queryId: meta.queryId,
     publishVersion: meta.publishVersion,
@@ -187,6 +259,20 @@ export function parseQaAnswerMarkdown(markdown: string | null | undefined): QaAn
     sensitiveColumns: parseSensitiveColumns(text),
     disclaimer: disclaimer || undefined
   };
+}
+
+/**
+ * 文本是否已包含问数六段骨架（结论 + 口径 + 至少 4 段）。
+ *
+ * 只做便宜的标题扫描，供流式兜底使用：即使消息完成事件丢失，只要六段已经写完，
+ * 就能在文本稳定后进入卡片解析，避免「消息完成但卡片空白」。
+ */
+export function hasQaAnswerHeadings(markdown: string | null | undefined): boolean {
+  if (!markdown || !markdown.includes('##')) return false;
+  const matches = collectQaHeadings(normalizeQaHeadings(markdown));
+  if (matches.length < 4) return false;
+  const keys = new Set(matches.map(item => item.key));
+  return keys.has('conclusion') && keys.has('caliber');
 }
 
 // ── S0~S9 阶段进度 ────────────────────────────────────────────
@@ -217,15 +303,26 @@ export type QaStageStatus = 'pending' | 'running' | 'done' | 'error' | 'skipped'
 
 export interface QaStageProgress extends QaStageDef {
   status: QaStageStatus;
+  /** 真实产物摘要（S0 钉版版本、S5 执行语句数），仅作为 tooltip/说明展示。 */
+  detail?: string;
 }
 
 /** data 模式受管工具与问数阶段的对齐：data-agent 实际调用 data_*，
  * 卡片阶段条需按等价关系点亮，否则真实问数会全部显示待执行。 */
 const QA_TOOL_ALIASES: Record<string, readonly string[]> = {
+  // S0 需要检索结果里的 publishVersion 才算完成，只认 data_search_ontology 的 meta。
+  'qa-scope': ['data_search_ontology'],
   'qa-retrieve': ['data_search_ontology'],
-  'qa-validate': ['data_validate_sql'],
+  // data 模式没有独立的 qa-validate：data_run_sql 在执行前内置强制本体校验，
+  // 因此它同时是 S6 的校验证据。模型跳过 data_validate_sql 时阶段条也不会缺口。
+  'qa-validate': ['data_validate_sql', 'data_run_sql'],
+  // S5 只认 data_run_sql 入参里的实际执行 SQL，不按工具名直接点亮。
+  'qa-sql': ['data_run_sql'],
   'qa-run': ['data_run_sql']
 };
+
+/** 依赖真实产物才能点亮的阶段：工具名存在但产物缺失时保持未完成。 */
+const EVIDENCE_GATED_STAGES = new Set<QaStageCode>(['S0', 'S5']);
 
 function stageToolNames(tool: string): readonly string[] {
   return [tool, ...(QA_TOOL_ALIASES[tool] ?? [])];
@@ -244,15 +341,90 @@ export function hasQaToolParts(parts: readonly Part[] | null | undefined): boole
 }
 
 interface ToolSnapshot {
+  tool: string;
   status: string;
+  index: number;
+  input: Record<string, unknown>;
+  output?: string;
 }
 
-function snapshot(part: Part): ToolSnapshot | null {
+function snapshot(part: Part, index: number): ToolSnapshot | null {
   if (part.type !== 'tool') return null;
   const tool = (part as { tool?: string }).tool;
   if (!tool || !ALL_QA_TOOL_NAMES.has(tool)) return null;
-  const state = (part as { state?: { status?: string } }).state;
-  return { status: state?.status ?? 'pending' };
+  const state = (part as {
+    state?: { status?: string; input?: Record<string, unknown>; output?: unknown };
+  }).state;
+  return {
+    tool,
+    status: state?.status ?? 'pending',
+    index,
+    input: state?.input ?? {},
+    output: typeof state?.output === 'string' ? state.output : undefined
+  };
+}
+
+interface QaEvidence {
+  ready: boolean;
+  detail: string;
+  /** 产物里的钉版版本（S0 用于卡片 meta 兜底）。 */
+  publishVersion?: number;
+  datasource?: string;
+}
+
+function parseOutputData(output: string | undefined): Record<string, unknown> | null {
+  if (!output) return null;
+  try {
+    const parsed = JSON.parse(output) as { data?: unknown };
+    const data = parsed?.data;
+    return data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizedPublishVersion(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** S0 钉版预检：只认 data_search_ontology 返回 meta 里的 publishVersion。 */
+function scopeEvidence(item: ToolSnapshot): QaEvidence {
+  const data = parseOutputData(item.output);
+  const version = normalizedPublishVersion(data?.publishVersion);
+  if (version === null) {
+    return { ready: false, detail: '检索结果缺少 publishVersion（未钉版）' };
+  }
+  const datasource = typeof data?.datasource === 'string' && data.datasource ? data.datasource : undefined;
+  return {
+    ready: true,
+    detail: `publishVersion=${version}${datasource ? ` · ${datasource}` : ''}`,
+    publishVersion: version,
+    datasource
+  };
+}
+
+function countStatements(sql: string): number {
+  return sql
+    .split(';')
+    .map(segment => segment.trim())
+    .filter(Boolean).length;
+}
+
+function firstSqlLine(sql: string): string {
+  const line = sql.split('\n').map(item => item.trim()).find(Boolean) ?? '';
+  return line.length > 60 ? `${line.slice(0, 60)}…` : line;
+}
+
+/** S5 SQL 生成：只认 data_run_sql 入参里实际提交的 SQL。 */
+function sqlEvidence(item: ToolSnapshot): QaEvidence {
+  const sql = typeof item.input.sql === 'string' ? item.input.sql.trim() : '';
+  if (!sql) return { ready: false, detail: '缺少实际执行 SQL' };
+  const statements = Math.max(countStatements(sql), 1);
+  return { ready: true, detail: `${statements} 条语句 · ${firstSqlLine(sql)}` };
+}
+
+function evidenceOf(stage: QaStageCode, item: ToolSnapshot): QaEvidence {
+  return stage === 'S0' ? scopeEvidence(item) : sqlEvidence(item);
 }
 
 function mapStatus(status: string): QaStageStatus {
@@ -265,13 +437,15 @@ function mapStatus(status: string): QaStageStatus {
 /**
  * 从同一轮对话的 parts 里汇总 S0~S9 进度。
  * 找不到对应工具时：qa-answer 已完成（整条链路跑完）视为 skipped，否则视为 pending。
+ * S0/S5 额外要求真实产物（检索 meta 的 publishVersion / 执行入参的 SQL），
+ * 产物缺失时即使工具调用过也保持未完成，不假设。
  */
 export function buildQaStageProgress(parts: readonly Part[] | null | undefined): QaStageProgress[] {
   const latest = new Map<string, ToolSnapshot>();
-  for (const part of parts ?? []) {
-    const item = snapshot(part);
+  (parts ?? []).forEach((part, index) => {
+    const item = snapshot(part, index);
     if (item) latest.set((part as { tool: string }).tool, item);
-  }
+  });
 
   const answer = latest.get('qa-answer');
   // data 模式没有 qa-answer 工具：以 data_run_sql 完成视为链路跑完（S8/S9 视为 skipped）。
@@ -279,21 +453,92 @@ export function buildQaStageProgress(parts: readonly Part[] | null | undefined):
   const pipelineDone = answer?.status === 'completed' || dataRunDone;
 
   return QA_STAGES.map(stage => {
-    const item = stageToolNames(stage.tool).map(name => latest.get(name)).find(Boolean);
+    const candidates = stageToolNames(stage.tool)
+      .map(name => latest.get(name))
+      .filter((item): item is ToolSnapshot => Boolean(item))
+      .sort((left, right) => right.index - left.index);
+    const item = candidates[0];
     let status: QaStageStatus;
+    let detail: string | undefined;
     if (stage.code === 'S9') {
       // S9 交付在 qa-answer 完成时才成立；运行中保持待执行。
       status = !answer ? (pipelineDone ? 'skipped' : 'pending') : answer.status === 'completed' ? 'done' : answer.status === 'error' ? 'error' : 'pending';
-    } else if (item) {
-      status = mapStatus(item.status);
-    } else {
+    } else if (!item) {
       status = pipelineDone ? 'skipped' : 'pending';
+    } else if (EVIDENCE_GATED_STAGES.has(stage.code) && item.tool !== stage.tool) {
+      // 仅对 data 模式的等价工具做产物校验：qa-scope / qa-sql 本身就是阶段产物。
+      const evidence = evidenceOf(stage.code, item);
+      detail = evidence.detail;
+      // 产物缺失 → 未完成（即使整条链路已跑完也记 skipped，而不是 done）。
+      status = item.status === 'completed' ? (evidence.ready ? 'done' : 'skipped') : mapStatus(item.status);
+    } else {
+      status = mapStatus(item.status);
     }
-    return { ...stage, status };
+    return { ...stage, status, ...(detail ? { detail } : {}) };
   });
+}
+
+export interface QaPinnedScope {
+  publishVersion: number;
+  datasource?: string;
+}
+
+/** 本轮检索真实钉定的版本（S0 产物）；没有检索或 meta 缺版本时返回 null。 */
+export function extractPinnedScope(parts: readonly Part[] | null | undefined): QaPinnedScope | null {
+  let pinned: QaPinnedScope | null = null;
+  (parts ?? []).forEach((part, index) => {
+    const item = snapshot(part, index);
+    if (!item || (part as { tool?: string }).tool !== 'data_search_ontology') return;
+    if (item.status !== 'completed') return;
+    const evidence = scopeEvidence(item);
+    if (!evidence.ready || evidence.publishVersion === undefined) return;
+    pinned = {
+      publishVersion: evidence.publishVersion,
+      ...(evidence.datasource ? { datasource: evidence.datasource } : {})
+    };
+  });
+  return pinned;
+}
+
+export interface QaExecutedSql {
+  sql: string;
+  statementCount: number;
+}
+
+/** 本轮最后一次真正提交执行的 SQL（data_run_sql 入参），用于与卡片 SQL 段保持一致。 */
+export function extractExecutedSql(parts: readonly Part[] | null | undefined): QaExecutedSql | null {
+  let executed: QaExecutedSql | null = null;
+  (parts ?? []).forEach((part, index) => {
+    const item = snapshot(part, index);
+    if (!item) return;
+    const tool = (part as { tool?: string }).tool;
+    if (tool !== 'data_run_sql' && tool !== 'qa-run') return;
+    if (item.status !== 'completed') return;
+    const evidence = sqlEvidence(item);
+    if (!evidence.ready) return;
+    executed = {
+      sql: String(item.input.sql).trim(),
+      statementCount: Math.max(countStatements(String(item.input.sql)), 1)
+    };
+  });
+  return executed;
 }
 
 /** 供标题/空态快速判断：文本是否是 qa-answer 的六段答案。 */
 export function isQaAnswerMarkdown(markdown: string | null | undefined): boolean {
   return parseQaAnswerMarkdown(markdown) !== null;
+}
+
+/** 流式兜底阈值：文本含六段骨架且超过该时长没有新增字符，就按完成态解析卡片。 */
+export const QA_SETTLE_MS = 1200;
+
+/**
+ * 「消息完成但卡片空白」的兜底判定。
+ *
+ * 消息的 `time.completed` 依赖 turn 结束事件；一旦该事件丢失，文本会一直停留在
+ * 流式 Markdown。这里用「六段标题已齐 + 文本稳定」作为第二判据，让卡片照常渲染。
+ */
+export function shouldParseQaSettled(text: string | null | undefined, stableMs: number): boolean {
+  if (!text) return false;
+  return stableMs >= QA_SETTLE_MS && hasQaAnswerHeadings(text);
 }

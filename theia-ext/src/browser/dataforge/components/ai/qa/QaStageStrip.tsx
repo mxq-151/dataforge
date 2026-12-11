@@ -31,7 +31,7 @@ const QaStageStrip: React.FC<{ progress: QaStageProgress[] }> = ({ progress }) =
         <span
           key={stage.code}
           className={`qa-result-card__stage qa-result-card__stage--${stage.status}`}
-          title={`${stage.code} ${stage.label} · ${STATUS_TEXT[stage.status]}`}
+          title={`${stage.code} ${stage.label} · ${STATUS_TEXT[stage.status]}${stage.detail ? ` · ${stage.detail}` : ''}`}
         >
           <span className="qa-result-card__stage-code">{stage.code}</span>
           <span className="qa-result-card__stage-icon">{STATUS_ICON[stage.status]}</span>

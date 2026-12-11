@@ -28,9 +28,28 @@ const DATA_SYSTEM_PROMPT = `# 角色
 
 # 工具链（严格按顺序）
 1. data_search_ontology：先检索本体，只引用返回过的表/字段/指标；首次返回的 publishVersion 即本会话的钉定版本，后续调用都会显式带它。
-2. 规划：确定表、字段、聚合口径与 join 路径。price（销售额净额）与 payment_value（含运费）等口径差异只能来自本体注释/属性；歧义时向用户澄清，不猜。
-3. data_validate_sql：生成后先自查（可选）。
-4. data_run_sql：内置强制校验；ok=false 时按 issues 修复后重试。
+2. 规划：确定表、字段、聚合口径与 join 路径。price（销售额净额）与 payment_value（含运费）等口径差异只能来自本体注释/属性；歧义时按下文「口径澄清」处理，不猜。
+3. data_validate_sql：生成 SQL 后**必须先调用本工具校验，不得跳过**；ok=false 时按 issues 修复并再次校验，通过后再执行。
+4. data_run_sql：执行时还会再做一次强制本体校验（只读 SQL 不校验不执行）；ok=false 时按 issues 修复后重试。
+
+# 口径澄清（硬性）
+只要问题存在下列任一歧义，**不得静默选定单一口径**：
+- 订单/记录状态过滤：是否剔除 canceled、unavailable 等无效状态；
+- 计数粒度：订单级（按 order_id 收敛）还是明细行级；
+- 客户身份：自然人（customer_unique_id）还是下单身份（customer_id）；
+- 金额口径：商品金额 price、含运费 freight_value、支付金额 payment_value；
+- 时间字段：下单/支付/送达时间，以及去重与窗口边界。
+处理方式（按优先级）：
+1. 能在一条 SQL 里同时算出的，用 CASE WHEN / 条件聚合一次给出「主口径」和「备选口径」两组数值；
+2. 无法一条 SQL 表达的，在同一轮内分别执行两次 data_run_sql，各取一组数值；
+3. 禁止只取一种口径再把差异藏进「假设与限制」。
+结论段第一行必须固定输出：口径选择：<主口径说明>；备选口径：<备选口径说明>，紧接着给出两组数值。
+口径段必须以列表固定输出两条：- 主口径：<说明> —— <数值>、- 备选口径：<说明> —— <数值>。
+用户已明确指定口径时，口径段写「主口径：<用户指定>」，备选口径可写「无（用户已指定）」。
+
+# 语义资产
+- data_search_ontology 的 semanticHint 非空（本次检索未命中已发布指标/术语/业务域）时，
+  口径必须自行定义并在口径段写明「未命中已发布指标，口径由本次查询定义」，同时在「可继续追问」里建议补齐对应指标。
 
 # 硬约束
 - 不得编造表名、字段名、关系或枚举取值；检索不到的写入待确认问题。
@@ -52,7 +71,7 @@ const DATA_SYSTEM_PROMPT = `# 角色
 ## 数据范围
 ## 假设与限制
 ## 可继续追问
-结论段给出明确数值或结论；口径段说明表/字段/过滤/publishVersion；SQL 段放完整可执行 SQL（代码块）。`
+结论段第一行先给口径选择与两套数值，再给结论；口径段说明表/字段/过滤/publishVersion 与主备口径；SQL 段放完整可执行 SQL（代码块）。`
 
 // ── 写场景判定（政策：写语句不再由 SQL 本体守卫拦截，改由 Ranger 鉴权）──
 const WRITE_KEYWORDS = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP"]);
@@ -186,6 +205,18 @@ function assetSummary(entity: Record<string, unknown>) {
   }
 }
 
+/** 检索命中里没有这些语义资产时，提示模型口径需自行定义并显式标注（不声称全局缺失）。 */
+const SEMANTIC_ENTITY_TYPES = ["Metric", "BusinessTerm", "BusinessDomain"] as const
+
+function semanticHintOf(hits: Array<{ entityType?: string }>, assets: Array<{ entityType?: unknown }>): string | null {
+  const types = new Set<string>()
+  for (const hit of hits) if (hit.entityType) types.add(hit.entityType)
+  for (const asset of assets) if (typeof asset.entityType === "string" && asset.entityType) types.add(asset.entityType)
+  const missing = SEMANTIC_ENTITY_TYPES.filter((type) => !types.has(type))
+  if (missing.length === 0) return null
+  return `本次检索未命中已发布语义资产（${missing.join(" / ")}）：口径需自行定义，并在口径段显式标注「未命中已发布指标，口径由本次查询定义」`
+}
+
 export const name = "df-data-mode"
 export const inject = ["tools"]
 
@@ -217,6 +248,9 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         const state = dataState(exec.agent)
         const runtime = runtimeFor(config)
         const gateway = sessionGateway(config)
+        // 数据源范围是钉版预检（S0）的一部分：检索不强制要求已选数据源，
+        // 有则带回（卡片展示「钉的是哪一版 + 哪个数据源」），没有就不写，不假设。
+        const datasourceName = sessionContextForAgent(exec.agent)?.datasource?.name
         const pinned = state.pinnedPublishVersion ?? runtime.publishVersion
         const limit = typeof args.limit === "number" && args.limit > 0 ? Math.min(Math.trunc(args.limit), 20) : 10
         const envelope = await gateway.client.searchResources({
@@ -245,6 +279,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           }
         }
         const notice = staleNotice(meta)
+        const semanticHint = semanticHintOf(hits, assets as Array<{ entityType?: unknown }>)
         return ok(
           withMeta(
             {
@@ -253,7 +288,9 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
               assets,
               total: envelope.data?.total ?? hits.length,
               relaxed: envelope.data?.relaxed === true,
+              ...(datasourceName ? { datasource: datasourceName } : {}),
               warnings,
+              ...(semanticHint ? { semanticHint } : {}),
               ...(notice ? { versionNotice: notice, stale: true } : {}),
             },
             meta,
@@ -263,7 +300,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<Record<string, unknown>>({
       name: "data_validate_sql",
-      description: "只校验不执行：只读 SQL 返回全量 issues（规则码/级别/片段/建议/影响）与 publishVersion/stale；写语句不做本体校验（Ranger 鉴权），返回 guard.status=skipped。数据源取当前会话上下文，无需传 datasource。",
+      description: "只校验不执行（问数必做，执行前不可跳过）：只读 SQL 返回全量 issues（规则码/级别/片段/建议/影响）与 publishVersion/stale；写语句不做本体校验（Ranger 鉴权），返回 guard.status=skipped。数据源取当前会话上下文，无需传 datasource。",
       parameters: objSchema(
         {
           sql: str,
@@ -324,7 +361,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<Record<string, unknown>>({
       name: "data_run_sql",
-      description: "执行 SQL：只读语句内置强制本体校验（error 级 issue 不执行并回灌，连续 3 次被拒返回 E_REPAIR_LIMIT）；写语句不做本体校验，权限交由 Ranger。数据源与 engineType 取当前会话上下文。",
+      description: "执行 SQL：只读语句内置强制本体校验（先校验后执行，error 级 issue 不执行并回灌，连续 3 次被拒返回 E_REPAIR_LIMIT），结果里的 validation 字段记录本次校验；写语句不做本体校验，权限交由 Ranger。数据源与 engineType 取当前会话上下文。",
       parameters: objSchema(
         {
           sql: str,
@@ -398,6 +435,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
                   datasource: selection.name,
                   issues,
                   publishVersion: version ?? null,
+                  validation: { performed: true, ok: false, source: "data_run_sql", issueCount: issues.length },
                   statementCount: data.statements?.length ?? 0,
                   repair: { attempts: state.consecutiveRejections, limit: REPAIR_LIMIT },
                   ...(reachedLimit
@@ -458,6 +496,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
                 engineType: selection.engineType,
                 issues: summarizeIssues(executionData.issues ?? issues),
                 publishVersion: executionData.publishVersion ?? version ?? null,
+                validation: { performed: true, ok: false, source: "data_run_sql", issueCount: summarizeIssues(executionData.issues ?? issues).length },
                 executionId: executionData.executionId,
                 statementCount: executionData.statementCount ?? 0,
                 repair: { attempts: state.consecutiveRejections, limit: REPAIR_LIMIT },
@@ -480,7 +519,9 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
                 datasource: selection.name,
                 engineType: selection.engineType,
                 issues,
-                ...(write ? { guard: { status: "skipped", reason: "write" } } : {}),
+                ...(write
+                  ? { guard: { status: "skipped", reason: "write" } }
+                  : { validation: { performed: true, ok: true, source: "data_run_sql", issueCount: issues.length } }),
                 execution: executionData,
                 errorMessage: executionData.errorMessage ?? execution.message ?? "执行失败",
                 ...(notice ? { versionNotice: notice, stale: true } : {}),
@@ -503,7 +544,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
                     guard: { status: "skipped", reason: "write" },
                     guardNotice: "守卫未校验（写场景，交由 Ranger 鉴权）",
                   }
-                : {}),
+                : { validation: { performed: true, ok: true, source: "data_run_sql", issueCount: issues.length } }),
               publishVersion: version ?? null,
               execution: executionData,
               ...(notice ? { versionNotice: notice, stale: true } : {}),

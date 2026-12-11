@@ -10,11 +10,16 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   buildQaStageProgress,
+  extractExecutedSql,
+  extractPinnedScope,
+  hasQaAnswerHeadings,
   hasQaToolParts,
   isQaAnswerMarkdown,
   isQaToolPart,
+  parseCaliberOptions,
   parseQaAnswerMarkdown,
   parseSensitiveColumns,
+  shouldParseQaSettled,
   stripCodeFence
 } from '../src/browser/dataforge/components/ai/qa/qaResult';
 
@@ -56,8 +61,25 @@ const ANSWER_MARKDOWN = [
   '（口径来源：metric-sales-gmv；queryId：run-qa-q1）'
 ].join('\n');
 
-function toolPart(tool: string, status: string): any {
-  return { type: 'tool', tool, state: { status, input: {}, output: status === 'completed' ? '{}' : undefined } };
+function toolPart(
+  tool: string,
+  status: string,
+  extra?: { input?: Record<string, unknown>; output?: string }
+): any {
+  return {
+    type: 'tool',
+    tool,
+    state: {
+      status,
+      input: extra?.input ?? {},
+      output: extra?.output ?? (status === 'completed' ? '{}' : undefined)
+    }
+  };
+}
+
+/** data_search_ontology 的真实输出形态：ok + data（publishVersion / datasource 由后端 meta 合入）。 */
+function searchOutput(data: Record<string, unknown>): string {
+  return JSON.stringify({ ok: true, data });
 }
 
 describe('parseQaAnswerMarkdown：固定六段答案', () => {
@@ -94,6 +116,79 @@ describe('parseQaAnswerMarkdown：固定六段答案', () => {
     const answer = parseQaAnswerMarkdown(ANSWER_MARKDOWN.replace('（已截断）', '').replace('200 行', '12 行'));
     assert.ok(answer);
     assert.equal(answer.truncated, false);
+  });
+
+  test('标题被模型粘在上一句末尾时仍能解析（Q4 首跑回归）', () => {
+    const glued = [
+      '我先检索本体，确认三张表以及字段命名。本体已返回 publishVersion=2（stale=false）。',
+      '执行成功（279 行）。我再跑一个按状态的汇总口径，便于在结论给了明确数值。## 结论',
+      '',
+      '共 279 组。',
+      '## 口径',
+      '- 主口径：不含取消单 —— 96,478 单',
+      '- 备选口径：含全部状态 —— 98,666 单',
+      '## SQL',
+      '```sql',
+      'SELECT 1',
+      '```',
+      '## 数据范围',
+      '行数：279',
+      '## 假设与限制',
+      '- 无',
+      '## 可继续追问',
+      '- 无'
+    ].join('\n');
+    const answer = parseQaAnswerMarkdown(glued);
+    assert.ok(answer, '粘连标题应被补行后解析成六段答案');
+    assert.match(answer.conclusion, /共 279 组/);
+    assert.equal(answer.caliberOptions.length, 2);
+    assert.equal(answer.caliberOptions[1].role, 'alternative');
+    assert.equal(hasQaAnswerHeadings(glued), true);
+  });
+
+  test('标题两侧加粗也能解析', () => {
+    const bold = ANSWER_MARKDOWN.replace('## 结论', '## **结论**').replace('## 口径', '## **口径**');
+    assert.ok(parseQaAnswerMarkdown(bold));
+  });
+
+  test('口径声明与主/备口径条目可被解析（建议 2）', () => {
+    const withCaliber = [
+      '## 结论',
+      '口径选择：剔除 canceled/unavailable；备选口径：含全部订单',
+      '主口径复购率 1.79%，备选口径复购率 1.82%。',
+      '',
+      '## 口径',
+      '- 主口径：剔除 canceled/unavailable —— 活跃客户 94,990',
+      '- 备选口径：含全部状态 —— 活跃客户 96,096',
+      '- 表：olist_ods.olist_orders',
+      '',
+      '## SQL',
+      '```sql',
+      'SELECT 1',
+      '```',
+      '',
+      '## 数据范围',
+      '行数：24',
+      '',
+      '## 假设与限制',
+      '- 无',
+      '',
+      '## 可继续追问',
+      '- 无'
+    ].join('\n');
+    const answer = parseQaAnswerMarkdown(withCaliber);
+    assert.ok(answer);
+    assert.equal(answer.caliberDeclaration, '剔除 canceled/unavailable；备选口径：含全部订单');
+    assert.deepEqual(answer.caliberOptions.map(item => item.role), ['primary', 'alternative']);
+    assert.match(answer.caliberOptions[0].text, /94,990/);
+    assert.deepEqual(parseCaliberOptions('- 主口径：A —— 1\n- 备选口径：无'), [{ role: 'primary', text: 'A —— 1' }]);
+  });
+
+  test('六段骨架 + 文本稳定才允许兜底解析', () => {
+    assert.equal(shouldParseQaSettled(ANSWER_MARKDOWN, 0), false);
+    assert.equal(shouldParseQaSettled(ANSWER_MARKDOWN, 5000), true);
+    assert.equal(shouldParseQaSettled('## 结论\n还没写完', 5000), false);
+    assert.equal(hasQaAnswerHeadings('普通回答'), false);
   });
 });
 
@@ -188,8 +283,146 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
     assert.equal(isQaToolPart(toolPart('data_run_sql', 'completed')), true);
   });
 
+  test('模型跳过 data_validate_sql 时，data_run_sql 的内置校验同样点亮 S6（建议 1）', () => {
+    const progress = buildQaStageProgress([
+      toolPart('data_search_ontology', 'completed'),
+      toolPart('data_run_sql', 'completed')
+    ]);
+    const byCode = new Map(progress.map(item => [item.code, item.status]));
+    assert.equal(byCode.get('S6'), 'done');
+    assert.equal(byCode.get('S7'), 'done');
+  });
+
   test('空 parts 不抛异常', () => {
     assert.equal(buildQaStageProgress(undefined).length, 10);
     assert.ok(buildQaStageProgress([]).every(item => item.status === 'pending'));
+  });
+
+  test('元信息：版本号只接受版本形态，散文里的数量不当版本', () => {
+    const prose = [
+      '## 结论',
+      '共 96,096 人。',
+      '',
+      '## 口径',
+      '口径原文：customer_unique_id 去重',
+      '',
+      '## SQL',
+      '```sql',
+      'SELECT COUNT(DISTINCT customer_unique_id) FROM dw.customers',
+      '```',
+      '',
+      '## 数据范围',
+      '表/字段/过滤/publishVersion：使用 olist_customers（99,441 行，主键 customer_id）',
+      '',
+      '## 假设与限制',
+      '- 无',
+      '',
+      '## 可继续追问',
+      '1. 按州拆分'
+    ].join('\n');
+    const answer = parseQaAnswerMarkdown(prose);
+    // 散文形态读不到版本 → 交给 S0 产物（检索 meta）兜底，而不是误显示 99。
+    assert.equal(answer?.publishVersion, undefined);
+
+    const explicit = prose.replace('publishVersion：使用 olist_customers（99,441 行，主键 customer_id）', 'publishVersion=2（当前版本，stale=false）');
+    assert.equal(parseQaAnswerMarkdown(explicit)?.publishVersion, '2');
+  });
+
+  test('S0：检索 meta 带 publishVersion 才点亮，并展示钉的版本与数据源', () => {
+    const parts = [
+      toolPart('data_search_ontology', 'completed', {
+        output: searchOutput({ publishVersion: 2, datasource: 'kyuubi_datasource' })
+      }),
+      toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1' } })
+    ];
+    const progress = buildQaStageProgress(parts);
+    const s0 = progress.find(item => item.code === 'S0');
+    assert.equal(s0?.status, 'done');
+    assert.match(s0?.detail ?? '', /publishVersion=2/);
+    assert.match(s0?.detail ?? '', /kyuubi_datasource/);
+    assert.deepEqual(extractPinnedScope(parts), { publishVersion: 2, datasource: 'kyuubi_datasource' });
+  });
+
+  test('S0：检索 meta 缺 publishVersion 时保持未完成，不按工具名点亮', () => {
+    const parts = [
+      toolPart('data_search_ontology', 'completed', { output: searchOutput({ hits: [] }) }),
+      toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1' } })
+    ];
+    const progress = buildQaStageProgress(parts);
+    const s0 = progress.find(item => item.code === 'S0');
+    assert.equal(s0?.status, 'skipped');
+    assert.match(s0?.detail ?? '', /缺少 publishVersion/);
+    assert.equal(extractPinnedScope(parts), null);
+  });
+
+  test('S0：检索未发生时保持未完成', () => {
+    const progress = buildQaStageProgress([toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1' } })]);
+    assert.equal(progress.find(item => item.code === 'S0')?.status, 'skipped');
+  });
+
+  test('S0：检索进行中不点亮', () => {
+    const progress = buildQaStageProgress([toolPart('data_search_ontology', 'running')]);
+    assert.equal(progress.find(item => item.code === 'S0')?.status, 'running');
+  });
+
+  test('S5：data_run_sql 入参有 SQL 才点亮，并与实际提交内容一致', () => {
+    const sql = 'WITH base AS (SELECT 1)\nSELECT * FROM base';
+    const parts = [
+      toolPart('data_search_ontology', 'completed', { output: searchOutput({ publishVersion: 2 }) }),
+      toolPart('data_run_sql', 'completed', { input: { sql } })
+    ];
+    const progress = buildQaStageProgress(parts);
+    const s5 = progress.find(item => item.code === 'S5');
+    assert.equal(s5?.status, 'done');
+    assert.match(s5?.detail ?? '', /1 条语句/);
+    assert.deepEqual(extractExecutedSql(parts), { sql, statementCount: 1 });
+  });
+
+  test('S5：多语句按实际提交内容计数', () => {
+    const parts = [
+      toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1;\nSELECT 2;\n' } })
+    ];
+    const progress = buildQaStageProgress(parts);
+    assert.match(progress.find(item => item.code === 'S5')?.detail ?? '', /2 条语句/);
+    assert.equal(extractExecutedSql(parts)?.statementCount, 2);
+  });
+
+  test('S5：执行成功但入参没有 SQL 时保持未完成', () => {
+    const parts = [toolPart('data_run_sql', 'completed', { input: {} })];
+    const progress = buildQaStageProgress(parts);
+    const s5 = progress.find(item => item.code === 'S5');
+    assert.equal(s5?.status, 'skipped');
+    assert.match(s5?.detail ?? '', /缺少实际执行 SQL/);
+    assert.equal(extractExecutedSql(parts), null);
+  });
+
+  test('S5：SQL 执行失败时记 error，不点亮', () => {
+    const parts = [toolPart('data_run_sql', 'error', { input: { sql: 'SELECT * FROM missing' } })];
+    const progress = buildQaStageProgress(parts);
+    assert.equal(progress.find(item => item.code === 'S5')?.status, 'error');
+    assert.equal(extractExecutedSql(parts), null);
+  });
+
+  test('S3/S8/S9 判定不变：data 模式仍为 skipped', () => {
+    const progress = buildQaStageProgress([
+      toolPart('data_search_ontology', 'completed', { output: searchOutput({ publishVersion: 2 }) }),
+      toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1' } })
+    ]);
+    const byCode = new Map(progress.map(item => [item.code, item.status]));
+    assert.equal(byCode.get('S3'), 'skipped');
+    assert.equal(byCode.get('S8'), 'skipped');
+    assert.equal(byCode.get('S9'), 'skipped');
+  });
+
+  test('qa-* 原生链路不受产物校验影响：S0/S5 仍按工具名点亮', () => {
+    const progress = buildQaStageProgress([
+      toolPart('qa-scope', 'completed'),
+      toolPart('qa-sql', 'completed'),
+      toolPart('qa-run', 'completed'),
+      toolPart('qa-answer', 'completed')
+    ]);
+    const byCode = new Map(progress.map(item => [item.code, item.status]));
+    assert.equal(byCode.get('S0'), 'done');
+    assert.equal(byCode.get('S5'), 'done');
   });
 });

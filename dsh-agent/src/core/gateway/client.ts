@@ -192,6 +192,18 @@ export interface SqlExecutionVO {
   statementCount?: number
 }
 
+/**
+ * /assets/published 单页硬上限：后端 AssetReadService.publishedPage 对 limit 做
+ * {@code min(limit,100)} 截断，客户端传更大值不会多拿数据（只会拿到前 100 条）。
+ */
+const PUBLISHED_PAGE_MAX = 100
+
+/** /assets/published?assetIds= 单次最多 50 个 id（后端 publishedPageByIds 硬约束）。 */
+const PUBLISHED_IDS_MAX = 50
+
+/** 翻页安全上限（500 页 × 100 = 5 万资产）；超过即判定后端未按 offset 推进，避免死循环。 */
+const PUBLISHED_MAX_PAGES = 500
+
 /** /assets/published 的 entityType 必填；未指定时覆盖常用本体类型。 */
 const DEFAULT_PUBLISHED_ENTITY_TYPES = [
   "BusinessDomain", "BusinessTerm", "BusinessEntity", "BusinessRelation",
@@ -331,9 +343,13 @@ export class OntologyClient {
   /**
    * 按 assetId 集合读取已发布内容（分析读面唯一入口，§7.2）。
    * 传 assetIds 时 entityType 可省略；内容钉在指定 publishVersion 上，不混当前头。
+   * 单次最多 50 个 id：超出部分必须先经 {@link publishedByIdsAll} 分批，禁止静默截断。
    */
   async publishedByIds(assetIds: string[], publishVersion?: number): Promise<{ publishVersion?: number; list: OntologyEntityVO[] }> {
-    const ids = assetIds.filter(Boolean).slice(0, 50)
+    const ids = [...new Set(assetIds.filter(Boolean))]
+    if (ids.length > PUBLISHED_IDS_MAX) {
+      throw new ToolFailure(ErrCodes.E_ARGS, `publishedByIds 单次最多 ${PUBLISHED_IDS_MAX} 个 assetId（收到 ${ids.length} 个），请用 publishedByIdsAll 分批读取`)
+    }
     const data = await this.request<Record<string, unknown>>("/ontology/v2/assets/published", {
       query: {
         assetIds: ids.join(","),
@@ -346,6 +362,100 @@ export class OntologyClient {
     return {
       publishVersion: data["publishVersion"] as number | undefined,
       list: rows.map(normalizeEntity),
+    }
+  }
+
+  /** 按 id 全量读取：自动按 50 个/批切分，首批复用发布版本并钉住后续批次，按 entityId 去重。 */
+  async publishedByIdsAll(assetIds: string[], publishVersion?: number): Promise<{ publishVersion?: number; list: OntologyEntityVO[] }> {
+    const ids = [...new Set(assetIds.filter(Boolean))]
+    const list: OntologyEntityVO[] = []
+    const seen = new Set<string>()
+    let version = publishVersion
+    for (let start = 0; start < ids.length; start += PUBLISHED_IDS_MAX) {
+      const batch = ids.slice(start, start + PUBLISHED_IDS_MAX)
+      const page = await this.publishedByIds(batch, version)
+      if (version === undefined) version = page.publishVersion
+      for (const row of page.list) {
+        if (!row.entityId || seen.has(row.entityId)) continue
+        seen.add(row.entityId)
+        list.push(row)
+      }
+    }
+    return { publishVersion: version, list }
+  }
+
+  /**
+   * 已发布资产全量读取（按类型翻页拼装）。
+   *
+   * <p>服务端单页上限固定 100，任何大于该值的 limit 都会被截断，因此这里主动以 100 为页长
+   * 翻页，而不是放大 limit。终止条件按优先级：</p>
+   * <ol>
+   *   <li>返回空页（末页之后）——总条数未知（total 缺省）时的唯一可靠终点；</li>
+   *   <li>服务端给出 total 时，offset ≥ total；单页上限若被下调，只要 total 准确仍能取全；</li>
+   *   <li>不足一整页且 total 缺省——旧后端（/releases/assets）不回总数时的末页判据。</li>
+   * </ol>
+   * 每页按 entityId 去重；整页都是重复（后端未按 offset 推进）或翻页超过安全上限时明确报错，
+   * 绝不把"没取到"当成"没有数据"。
+   */
+  async publishedAll(opts: { entityType?: string; publishVersion?: number; includePayload?: boolean; pageSize?: number }): Promise<{ total: number; publishVersion?: number; entityType?: string; list: OntologyEntityVO[] }> {
+    const requested = Number.isFinite(opts.pageSize) ? Math.trunc(opts.pageSize as number) : PUBLISHED_PAGE_MAX
+    const pageSize = Math.max(1, Math.min(requested, PUBLISHED_PAGE_MAX))
+    const label = opts.entityType ?? "全部实体"
+    const list: OntologyEntityVO[] = []
+    const seen = new Set<string>()
+    let offset = 0
+    let total = 0
+    let publishVersion = opts.publishVersion
+    let entityType: string | undefined
+
+    for (let pageIndex = 0; ; pageIndex += 1) {
+      if (pageIndex >= PUBLISHED_MAX_PAGES) {
+        throw new ToolFailure(
+          ErrCodes.ONT_BACKEND_ERROR,
+          `翻页读取 ${label} 超过 ${PUBLISHED_MAX_PAGES} 页仍未结束（offset=${offset}，已取 ${list.length} 条），疑似后端未按 offset 翻页`
+        )
+      }
+      const page = await this.publishedAssets({
+        entityType: opts.entityType,
+        publishVersion,
+        offset,
+        limit: pageSize,
+        includePayload: opts.includePayload,
+      })
+      // 首页钉住发布版本与实体类型，后续页复用，避免翻页途中跨版本。
+      if (publishVersion === undefined) publishVersion = page.publishVersion
+      if (entityType === undefined) entityType = page.entityType
+      if (page.total > 0) total = page.total
+      const rows = page.list
+      if (rows.length === 0) break
+
+      let added = 0
+      for (const row of rows) {
+        if (!row.entityId || seen.has(row.entityId)) continue
+        seen.add(row.entityId)
+        list.push(row)
+        added += 1
+      }
+      if (added === 0) {
+        throw new ToolFailure(
+          ErrCodes.ONT_BACKEND_ERROR,
+          `翻页读取 ${label} 无进展：offset=${offset} 返回的 ${rows.length} 条全部与已取内容重复，无法保证完整性`
+        )
+      }
+      offset += rows.length
+      if (total > 0) {
+        if (offset >= total) break
+        continue
+      }
+      // 旧后端不回总数：不足一整页视为末页。
+      if (rows.length < pageSize) break
+    }
+
+    return {
+      total: total > 0 ? total : list.length,
+      publishVersion,
+      entityType: entityType ?? opts.entityType,
+      list,
     }
   }
 
