@@ -6,6 +6,7 @@
  * 条目编码稳定生成，绝不使用随机数。
  */
 import type { DesignDocItem, DesignDocModel } from './types';
+import { normalizeQualitySeverity, normalizeQualityTrigger } from './record-gate';
 
 export const DESIGN_DOC_PROPOSAL_COLLECTIONS = [
   'indicators',
@@ -188,6 +189,9 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
     ...(fields.owner ? { owner: fields.owner } : {}),
     ...(fields.refresh ? { refresh: fields.refresh } : {}),
     ...(additivity(fields.additivity) ? { additivity: additivity(fields.additivity) } : {}),
+    // 升版纪律与依赖关系必须进本体，否则「清洗变更 → 指标升版」在本体侧无法追溯。
+    ...(fields.caliberVersion ? { caliberVersion: text(fields.caliberVersion) } : {}),
+    ...(fields.dependsOnCleaning ? { dependsOnCleaning: text(fields.dependsOnCleaning) } : {}),
     ...(fields.sourceTable || fields.source ? { sourceTable: fields.sourceTable || fields.source } : {}),
     ...(fields.time || fields.timeDimension ? { timeBinding: { eventTimeField: fields.time || fields.timeDimension } } : {}),
     computation,
@@ -243,6 +247,7 @@ function cleaningAsset(item: DesignDocItem): ProposalAssetContent {
     ...(fields.materialization ? { materialization: fields.materialization } : {}),
     ...(fields.rulesetCode ? { rulesetCode: fields.rulesetCode } : {}),
     ...(fields.cleaningVersion || fields.version ? { cleaningVersion: fields.cleaningVersion || fields.version } : {}),
+    ...(fields.predecessorCleaning ? { predecessorCleaning: text(fields.predecessorCleaning) } : {}),
     ...(fields.owner ? { owner: fields.owner } : {}),
   };
   return {
@@ -282,14 +287,14 @@ function qualityAsset(item: DesignDocItem): ProposalAssetContent {
     code: item.code,
     name: item.name || fields.name || item.code,
     ruleType,
-    severity: fields.severity || 'P1',
+    severity: normalizeQualitySeverity(text(fields.severity)) || 'P1',
     ...(fields.expression ? { expression: fields.expression } : {}),
     ...(fields.threshold ? { threshold: fields.threshold } : {}),
     ...(fields.owner ? { owner: fields.owner } : {}),
     remediation: {
       action,
       scope: 'row',
-      trigger: fields.trigger === 'periodic' ? 'periodic' : 'on-load',
+      trigger: normalizeQualityTrigger(fields.trigger) || 'on-load',
     },
   };
   const relations: Record<string, unknown> = {

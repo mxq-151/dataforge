@@ -232,13 +232,15 @@ function cleaningRecord(item: DesignDocItem, knownTables: string[]): ProposalRec
   };
 }
 
-function severityOf(value: string): string {
+/** 质检严重级别归一：P0/P1/P2 封闭词表，兼容 阻断/告警/提示、error/warn 等业务写法。 */
+export function normalizeQualitySeverity(value: string): string {
   const raw = text(value);
   const upper = raw.toUpperCase();
   if (/^P[0-2]$/.test(upper)) return upper;
-  if (/阻断|错误|严重|高|CRITICAL|ERROR/.test(raw)) return 'P0';
-  if (/告警|警告|中|WARN/.test(raw)) return 'P1';
-  if (/提示|低|INFO/.test(raw)) return 'P2';
+  // 统一按大写匹配，兼容 error/warn 这类小写写法（需求侧常见）。
+  if (/阻断|错误|严重|高|CRITICAL|ERROR|FATAL/.test(upper)) return 'P0';
+  if (/告警|警告|中|WARN/.test(upper)) return 'P1';
+  if (/提示|低|INFO|DEBUG/.test(upper)) return 'P2';
   return raw;
 }
 
@@ -264,7 +266,7 @@ function qualityRecord(item: DesignDocItem): ProposalRecord {
       kind: targetKind,
       ...(targetAssetId ? { assetId: targetAssetId } : { ref: target }),
     }],
-    severity: severityOf(text(fields.severity ?? record.severity)),
+    severity: normalizeQualitySeverity(text(fields.severity ?? record.severity)),
     ...(fields.expression ? { expression: fields.expression } : {}),
     ...(fields.threshold ? { threshold: fields.threshold } : {}),
     ...(fields.handling ?? fields.remediation

@@ -74,3 +74,83 @@ describe('design doc proposal plan', () => {
     assert.deepEqual(first.assets.map(asset => asset.assetId), second.assets.map(asset => asset.assetId));
   });
 });
+
+describe('回写 payload：词表归一与升版字段', () => {
+  const base = {
+    schemaVersion: 'design-doc/v1',
+    documentHash: 'a'.repeat(64),
+    indicators: [],
+    cleaningRules: [],
+    qualityRules: [],
+    acceptanceItems: [],
+    deliveryObjects: [],
+    openQuestions: [],
+  } as unknown as DesignDocModel;
+
+  const plan = (input: Partial<DesignDocModel>) =>
+    buildDesignDocProposalPlan({
+      model: { ...base, ...input } as DesignDocModel,
+      docPath: 'docs/olist/olist_数仓设计.md',
+      projectName: 'olist_project',
+    });
+
+  const payloadOf = (input: Partial<DesignDocModel>, entityType: string) =>
+    plan(input).assets.find(asset => asset.entityType === entityType)?.content.payload as Record<string, any>;
+
+  test('质检 trigger 业务周期词归一为 periodic，不再落成 on-load', () => {
+    for (const trigger of ['daily', 'monthly', '每月', 'periodic']) {
+      const payload = payloadOf({
+        qualityRules: [{
+          code: 'q01_order_pk_unique',
+          fields: { target: 'olist_dwd.dwd_olist_order_fact_d.order_id', ruleType: 'PRIMARY_KEY_UNIQUE', severity: 'P0', trigger },
+        }],
+      }, 'QualityRule');
+      assert.equal(payload.remediation.trigger, 'periodic', `trigger=${trigger}`);
+    }
+  });
+
+  test('质检 severity 归一为 P0/P1/P2', () => {
+    const cases: Array<[string, string]> = [['error', 'P0'], ['warn', 'P1'], ['阻断', 'P0'], ['提示', 'P2'], ['P2', 'P2']];
+    for (const [input, expected] of cases) {
+      const payload = payloadOf({
+        qualityRules: [{
+          code: 'q01_order_pk_unique',
+          fields: { target: 'olist_dwd.dwd_olist_order_fact_d.order_id', ruleType: 'PRIMARY_KEY_UNIQUE', severity: input, trigger: 'daily' },
+        }],
+      }, 'QualityRule');
+      assert.equal(payload.severity, expected, `severity=${input}`);
+    }
+  });
+
+  test('指标 payload 携带 caliberVersion 与 dependsOnCleaning', () => {
+    const payload = payloadOf({
+      indicators: [{
+        code: 'olist_m01_gmv',
+        proposedId: 'metric:olist_m01_gmv',
+        name: 'GMV',
+        fields: {
+          caliber: 'SUM(item_amount)', grain: '订单商品行', unit: 'BRL',
+          caliberVersion: 'v2', dependsOnCleaning: 'cln_amount_invalid_nullify',
+        },
+      }],
+    }, 'Metric');
+    assert.equal(payload.caliberVersion, 'v2');
+    assert.equal(payload.dependsOnCleaning, 'cln_amount_invalid_nullify');
+  });
+
+  test('清洗 payload 携带 cleaningVersion 与 predecessorCleaning', () => {
+    const payload = payloadOf({
+      cleaningRules: [{
+        code: 'cln_city_normalize',
+        proposedId: 'cleaning:cln_city_normalize',
+        name: '城市标准化',
+        fields: {
+          action: 'normalize-format', sourceTable: 'olist_customers', targetTable: 'dim_olist_customer',
+          cleaningVersion: 'v2', predecessorCleaning: 'v1',
+        },
+      }],
+    }, 'CleaningRule');
+    assert.equal(payload.cleaningVersion, 'v2');
+    assert.equal(payload.predecessorCleaning, 'v1');
+  });
+});
