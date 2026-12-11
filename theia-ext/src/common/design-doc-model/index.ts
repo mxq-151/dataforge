@@ -5,5 +5,8 @@ export * from './schema';
 export * from './path';
 export * from './projector';
 export * from './verify';
+export * from './versioning';
+export * from './grain';
+export * from './grain-support';
 export * from './proposal';
 export * from './record-gate';

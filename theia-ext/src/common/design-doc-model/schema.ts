@@ -32,7 +32,7 @@ export const warehouseDesignLayerSchema = z.object({
 
 export const warehouseDesignTableMappingSchema = z.object({
   code: z.string().trim().min(1).max(160),
-  deliveryCode: z.string().trim().min(1),
+  deliveryCode: z.string().trim().min(1).optional(),
   layer: z.string().trim().min(1).max(32),
   table: z.string().trim().min(1).max(160),
   engine: z.string().optional(),
@@ -68,11 +68,24 @@ export const warehouseDesignQualityMappingSchema = z.object({
   trigger: z.string().optional(),
 }).passthrough();
 
+export const warehouseDesignGrainVocabularySchema = z.object({
+  entities: z.array(z.object({
+    atom: z.string().trim().min(1),
+    columns: z.array(z.string().trim().min(1)),
+  }).passthrough()).optional(),
+  rollups: z.array(z.object({
+    from: z.string().trim().min(1),
+    to: z.string().trim().min(1),
+    keyColumns: z.array(z.string().trim().min(1)).default([]),
+  }).passthrough()).optional(),
+}).passthrough();
+
 export const warehouseDesignSchema = z.object({
   layers: z.array(warehouseDesignLayerSchema).default([]),
   tableMappings: z.array(warehouseDesignTableMappingSchema).default([]),
   cleaningMappings: z.array(warehouseDesignCleaningMappingSchema).default([]),
   qualityMappings: z.array(warehouseDesignQualityMappingSchema).default([]),
+  grainVocabulary: warehouseDesignGrainVocabularySchema.optional(),
 }).passthrough();
 
 export const designDocModelSchema = z.object({

@@ -1,6 +1,8 @@
 /** 模型身份、稳定 ID 与 Markdown 投影一致性校验（纯函数）。 */
 import { designDocModelSchema } from './schema';
 import { projectDesignDocModel } from './projector';
+import { designDocCleaningDependencyIssues, designDocVersionIssues } from './versioning';
+import { designDocGrainIssues } from './grain';
 import type {
   DesignDocModel,
   DesignDocIssue,
@@ -25,6 +27,19 @@ export function normalizeHash(value: string | undefined): string {
   return String(value ?? '').replace(/^sha256:/, '').toLowerCase();
 }
 
+/**
+ * 条目身份键：同一实体可以被写成不同 code（例如首轮用 C01、补写时用
+ * cln_zip_prefix_lpad 别名），code 只是文档侧稳定编码，proposedId/assetId
+ * 与 ruleCode/metricCode 才是实体身份。仅按 code 去重会漏掉这类重复。
+ */
+export function designDocItemIdentity(item: DesignDocItem): string {
+  const declared = String(item.proposedId ?? item.assetId ?? '').trim().toLowerCase();
+  if (declared) return `id:${declared}`;
+  const fields = item.fields ?? {};
+  const alias = String(fields.ruleCode ?? fields.metricCode ?? fields.qualityCode ?? '').trim().toLowerCase();
+  return alias ? `alias:${alias}` : '';
+}
+
 export function verifyDesignDocModel(input: {
   model: unknown;
   document?: string;
@@ -47,6 +62,7 @@ export function verifyDesignDocModel(input: {
 
   for (const collection of COLLECTIONS) {
     const seen = new Set<string>();
+    const identityOwner = new Map<string, string>();
     for (const item of model[collection]) {
       const code = item.code.trim();
       if (!code || !/^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(code)) {
@@ -61,6 +77,21 @@ export function verifyDesignDocModel(input: {
         }));
       }
       seen.add(key);
+      // code 不同但指向同一实体（同一 proposedId/assetId 或同一 ruleCode）同样是重复条目：
+      // 后续写入必须归并到既有编码，而不是新建第二条。
+      const identity = designDocItemIdentity(item);
+      if (identity && item.changeStatus !== 'removed') {
+        const owner = identityOwner.get(identity);
+        if (owner && owner.toUpperCase() !== key) {
+          issues.push(issue(
+            'E_DESIGN_DOC_DUPLICATE',
+            `${collection} 的 ${code} 与 ${owner} 指向同一实体（共享身份 ${identity}）；请归并到 ${owner} 并把别名放到该条目的 proposedId/ruleCode，不要再建第二条`,
+            { collection, itemRef: code, field: (item.proposedId ?? item.assetId) ? 'proposedId' : 'fields.ruleCode' },
+          ));
+        } else if (!owner) {
+          identityOwner.set(identity, item.code);
+        }
+      }
     }
 
     const previousCodes = new Set((input.previous?.[collection] ?? []).map((item) => item.code.toUpperCase()));
@@ -91,6 +122,11 @@ export function verifyDesignDocModel(input: {
       }
     }
   }
+
+  // 升版纪律：口径/实现变更必须递增版本，升到 v2+ 必须给前置版本。
+  issues.push(...designDocVersionIssues(model, input.previous ?? null));
+  issues.push(...designDocCleaningDependencyIssues(model, input.previous ?? null));
+  issues.push(...designDocGrainIssues(model));
 
   let actualDocumentHash = input.actualDocumentHash ? normalizeHash(input.actualDocumentHash) : undefined;
   if (input.document !== undefined) {

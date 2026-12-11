@@ -16,6 +16,8 @@ import { isDocsAgent } from "../../sdk/mode"
 import { resolveInsideWorkspace } from "../../sdk/session-context"
 import {
   emptyDesignDocModel,
+  readIssueBaseline,
+  writeIssueBaseline,
   loadVerifiedDesignDocModel,
   modelPathForDocument,
   normalizeDesignDocModel,
@@ -24,6 +26,8 @@ import {
   writeDesignDocModel,
 } from "../../core/design-doc-model/store"
 import { mergeModelItems, type ModelCollection } from "../../core/design-doc-model/mapping"
+import { cleaningFingerprint } from "../../../../theia-ext/src/common/design-doc-model"
+import { issueSignature, splitIssuesByBaseline, splitIssuesBySignatures } from "../../core/design-doc-model/issue-diff"
 import { preflightDesignDocModel } from "../../core/design-doc-model/preflight"
 import { designDocRelativePath } from "../../core/design-doc-model/document"
 import { projectDesignDocModel, verifyDesignDocModel, defaultLayerPurpose, createDocumentFromDesignDocModel, isMergedDesignDoc, upgradeDesignDocument, type DesignDocModel, type DesignDocItem } from "../../../../theia-ext/src/common/design-doc-model"
@@ -41,7 +45,7 @@ const DOCS_SYSTEM_PROMPT = `# 角色
 # 单文档两部分（分析需求 vs 数仓设计）
 0a. 文档固定分为两部分，表达方式必须区分：
    - 「1. 分析需求」：业务语言，面向业务方，说明要什么、为什么、怎么用；禁止出现物理分层、物理表名、引擎、字段类型等工程细节。结构化内容：
-     · 指标定义：指标编码、指标名称、业务含义、所属业务域、计算口径（业务可读描述）、统计粒度、时间口径、可下钻维度、过滤条件、数据来源（业务系统/业务表名）、单位、精度、更新频率、可加性。
+     · 指标定义：指标编码、指标名称、业务含义、所属业务域、计算口径（业务可读描述）、统计粒度、时间口径、可下钻维度、过滤条件、数据来源（业务系统/业务表名）、单位、精度、更新频率、可加性、口径版本（caliberVersion）、依赖清洗（dependsOnCleaning）。
      · 数据清洗：规则编码、规则名称、业务含义（解决什么脏数据/口径问题）、阶段、动作、来源业务对象、目标业务对象、来源字段、目标字段、规则表达式（业务可读）、异常处理、优先级、生效版本。
      · 质检规则：规则编码、规则名称、规则类型（非空/唯一/枚举/范围/一致性等）、检测目标（业务对象/字段）、规则表达式、严重级别、处理方式、触发方式、阈值。
      · 使用方式：业务交付对象、业务粒度、承载指标、使用场景；验收标准单列。
@@ -63,6 +67,36 @@ const DOCS_SYSTEM_PROMPT = `# 角色
       - ods 贴源层：已发布源表原样快照，不做加工。
    4) 校验收尾：写入后调用 docs_designDoc operation=validate 检查 hash/投影/预检，error 必须修复；收尾定稿必须用 finalize——预检存在阻断级错误时 finalize 直接失败（E_PREFLIGHT_FAILED），修复后重试直到通过；design 轮响应中的 preflight 同样按 error 处理；托管章节禁止手改；无法确定的事实落 OpenQuestion，不虚构。
 
+# 命名与版本契约（违反会被确定性门禁阻断）
+a. 条目编码 = 本体资产 ID 末段：code 必须等于 assetId/proposedId 的 slug（如 olist_m01_gmv、cln_city_normalize、q01_order_pk_unique）；交付对象/验收项/待确认问题同样用 slug 并补 <type>:<域>/<slug>，禁止再用 M01/C01/D01 这类展示短码。
+b. 物理表名 = {分层}_{业务描述}_{实体}[_{周期}]：第 1 段必须等于分层码，整体至少 3 段；周期取 d/h/w/m/y/r/f，dwd/dws/ads 必须有周期，dim 可省；ods 保留源表名。
+c. 升版纪律：指标必填 caliberVersion、清洗必填 cleaningVersion（vN / vN.M）；口径（含过滤条件）或清洗实现变化时版本必须递增，清洗升到 v2 及以上必填 predecessorCleaning。
+d. 粒度书写：指标与交付对象的 grain 必填；一律写成「维度1 × 维度2」，分隔符只能是 ×（不接受 , 、 /）；每个原子是纯维度词（2~24 字中文/字母数字/下划线），不带括号注解与主键说明；行粒度/实体粒度写成单个原子（如 订单商品行、客户）；顺序不校验。
+e. 依赖声明：指标必填 dependsOnCleaning —— 口径、过滤条件或名称直接引用到的清洗规则编码，多个用逗号分隔，无依赖填「-」。被依赖的清洗规则实现变化时，依赖它的指标必须同步递增 caliberVersion。
+
+# 提交前自检（下列规则都是确定性门禁，未通过会被阻断，不要靠猜）
+【写 1.5 数据清洗时】
+· action 只能取封闭词表：normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom。
+· params 按动作必填：map-code→mapRef+unmappedPolicy；fill-missing→strategy；normalize-type→fromType+toType+unparsablePolicy；handle-outlier→method+bounds；dedupe→keys+keep；filter-rows→predicate+keep；convert-unit→fromUnit+toUnit；repair-key→kind+orphanPolicy；derive-*→对应表达式项。dedupe/filter-rows 的目标层级不能是 field。
+【写 1.6 质检规则时】
+· ruleType 取 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY。
+· trigger 只能 on-load 或 periodic（daily/monthly/每日 等周期词会被归一为 periodic，其它值阻断）。
+· 处理方式取 reject / quarantine / default-fill / standardize / mark-and-keep 等词表；severity 用 P0 / P1 / P2。
+【写 2.2~2.4 数仓设计时】
+· 质检 targetField 必须是目标表的真实列（禁止抄源表/ODS 列名）。
+· 清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层。
+· 上游来源、清洗目标、质检目标都必须落在 tableMappings 里，或已是发布资产。
+· 非 ods 层映射必须给 expression；每条清洗/质检规则都必须有物理映射。
+· materializes 只能引用存在的指标；ads 表必须绑定交付对象且至少物化 1 个指标。
+· 表 grain 必须覆盖交付对象的业务粒度；指标行粒度必须能被上游 dwd 事实表支撑——要由更细行类型上卷时，先在 design.grainVocabulary.rollups 声明（如 明细→汇总 + 关联键列），推不出来的实体列在 entities 里补。
+· 声明的分层必须有表（ods 豁免）；声明的物理表最好有对应 DDL 产物。
+【写 1.7 使用方式时】
+· 交付对象声明的承载指标必须与 2.5 物化指标一致；物理表多算的指标要显式确认。
+【收尾前】
+· design 轮是整体替换语义：上一轮有、这一轮没提交的物理表会被移除（会有删除审计告警）。
+· blocking 的 OpenQuestion 未 resolved 时 finalize 直接失败。
+· 版本与依赖、粒度格式、表名、编码任何一项不合规，validate/finalize 都会拦下。
+
 # 行级纪律
 1. 任何修改前先 vds_readOutline 定位 → vds_readBlock 读必要块 → vds_patchLines 行级修改；禁止整块重写超过必要行区间；
 2. 全文档内容永不整体读取；上下文中只保留 outline + 必要块 + diff。
@@ -75,7 +109,7 @@ const DOCS_SYSTEM_PROMPT = `# 角色
 5. warn 按 01 §8 处置矩阵处理：可补字段/显式确认/落 OpenQuestion（R-C6/R-M9 必须转人工），不静默忽略。
 
 # 升版纪律
-6. 修改被引用实体必须同步升版字段（caliberVersion / cleaningVersion + predecessorCleaning）；引用的清洗版本 specDigest 集合变化 → caliberVersion 必须递增。
+6. 修改被引用实体必须同步升版字段（caliberVersion / cleaningVersion + predecessorCleaning）；指标声明依赖的清洗规则实现变化 → 该指标 caliberVersion 必须递增（依赖关系由 dependsOnCleaning 声明，见契约 e）。
 
 # 诚实约束
 7. 对无法确定的事实（口径歧义、源表缺失）落 OpenQuestion 实体（M4 表格），不虚构。
@@ -109,7 +143,72 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   })
 
   // 预检 ground truth：已发布表/维度快照；后端不可达时返回 undefined（降级为模型内校验）。
+  /**
+   * 仓库内 DDL 产物：表名清单 + 每张表的列清单。
+   * 列清单用于字段级存在性校验（`qualityMappings.targetField` 必须真在表里）。
+   */
+  const scanDdl = (root: string): { tables: string[]; tableFields: Record<string, string[]> } => {
+    const tableFields: Record<string, string[]> = {}
+    const walk = (dir: string, depth: number) => {
+      if (depth > 4) return
+      let entries: fs.Dirent[]
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        const absolute = path.join(dir, entry.name)
+        if (entry.isDirectory()) { walk(absolute, depth + 1); continue }
+        if (!entry.name.endsWith(".ddl.sql")) continue
+        const table = entry.name.slice(0, -".ddl.sql".length)
+        tableFields[table] = ddlColumns(fs.readFileSync(absolute, "utf8"))
+      }
+    }
+    for (const name of ["ddl", "sql"]) walk(path.join(root, name), 0)
+    return { tables: Object.keys(tableFields), tableFields }
+  }
+
+  /** 解析 CREATE TABLE 的列名（含 PARTITIONED BY 的分区列）。 */
+  const ddlColumns = (ddl: string): string[] => {
+    const columns = new Set<string>()
+    const body = ddl.match(/CREATE\s+TABLE[^(]*\(([\s\S]*?)\n\)/i)?.[1] ?? ""
+    for (const line of body.split("\n")) {
+      if (line.trimStart().startsWith("--")) continue
+      const name = line.match(/^\s+([a-z_][a-z0-9_]*)\s+[A-Za-z]/i)?.[1]
+      if (name) columns.add(name.toLowerCase())
+    }
+    const partition = ddl.match(/PARTITIONED\s+BY\s*\(([^)]*)\)/i)?.[1] ?? ""
+    for (const part of partition.split(",")) {
+      const name = part.trim().match(/^([a-z_][a-z0-9_]*)/i)?.[1]
+      if (name) columns.add(name.toLowerCase())
+    }
+    return [...columns]
+  }
+
+  /** 已发布字段资产并进列清单：entityId 形如 table:<cluster>/<db>/<table>/<field>。 */
+  const mergePublishedFields = (
+    base: Record<string, string[]>,
+    fields: Array<{ entityId: string; payload?: unknown }>,
+  ): Record<string, string[]> => {
+    const merged: Record<string, string[]> = { ...base }
+    for (const field of fields) {
+      const segments = String(field.entityId ?? "").split("/").filter(Boolean)
+      if (segments.length < 2) continue
+      const name = segments[segments.length - 1] ?? ""
+      const table = segments[segments.length - 2] ?? ""
+      if (!name || !table) continue
+      const payload = (field.payload ?? {}) as Record<string, unknown>
+      const column = String(payload["name"] ?? payload["field"] ?? payload["columnName"] ?? name).toLowerCase()
+      const list = new Set(merged[table] ?? [])
+      list.add(column)
+      merged[table] = [...list]
+    }
+    return merged
+  }
+
   const preflightReferenceContext = async (root: string, docPath: string) => {
+    const artifacts = scanDdl(root)
     try {
       const pack = await buildTaskPackage(store, gateway.client, { task: `preflight ${docPath}`, workspaceRoot: root })
       return {
@@ -119,6 +218,9 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         publishedDimensions: pack.entities.dimensions
           .map(dimension => String((dimension.payload as Record<string, unknown> | null | undefined)?.["name"] ?? dimension.entityId.split("/").at(-1) ?? ""))
           .filter(Boolean),
+        artifactTables: artifacts.tables,
+        // 本地 DDL 列 + 已发布 SourceField 合并：后端有字段资产时以更全的一份为准。
+        tableFields: mergePublishedFields(artifacts.tableFields, pack.entities.fields),
       }
     } catch {
       return undefined
@@ -185,7 +287,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       layers?: Array<{ code: string; purpose?: string }>
       tableMappings?: Array<{
         code?: string
-        deliveryCode: string
+        /** ads 层（面向应用的最终表）必填；ods/dim/dwd/dws 中间层可缺省。 */
+        deliveryCode?: string
         layer: string
         table: string
         engine?: string
@@ -220,7 +323,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       }>
     }>({
       name: "docs_designDoc",
-      description: "维护并校验结构化设计文档模型。validate 严格检查 hash/投影/记录映射并返回引用真实性预检；upsert 按稳定 code 批量更新并重新投影；finalize 是定稿门禁，预检存在阻断级错误时直接失败（E_PREFLIGHT_FAILED）；design 写入数仓设计段（分层选型 layers + 交付对象→物理表映射 tableMappings（支持 expression 物化表达式与 sources 上游来源）+ 清洗规则物理实现 cleaningMappings + 质检规则物理检测目标 qualityMappings，整体替换，layers 必须显式提交，purpose 缺省时自动回填标准分层定义）并重写同一文档的第 2 部分「数仓设计」，响应携带内联预检结果。cleaningMappings/qualityMappings 的 ruleCode 必须是设计文档模型中已有的清洗/质检规则。分层只允许在 design 轮定义；禁止绕过本工具修改文档托管章节。",
+      description: "维护并校验结构化设计文档模型。validate 严格检查 hash/投影/记录映射并返回引用真实性预检；upsert 按稳定 code 批量更新并重新投影；finalize 是定稿门禁，预检存在阻断级错误时直接失败（E_PREFLIGHT_FAILED）；design 写入数仓设计段（分层选型 layers + 交付对象→物理表映射 tableMappings（支持 expression 物化表达式与 sources 上游来源）+ 清洗规则物理实现 cleaningMappings + 质检规则物理检测目标 qualityMappings，整体替换，layers 必须显式提交，purpose 缺省时自动回填标准分层定义）并重写同一文档的第 2 部分「数仓设计」，响应携带内联预检结果。cleaningMappings/qualityMappings 的 ruleCode 必须是设计文档模型中已有的清洗/质检规则。分层只允许在 design 轮定义；禁止绕过本工具修改文档托管章节。易踩的确定性门禁：① 清洗 action 取封闭词表且 params 按动作必填（map-code→mapRef+unmappedPolicy、dedupe→keys+keep、fill-missing→strategy 等），质检 ruleType/trigger/severity 同样有封闭词表；② 质检 targetField 必须是目标表的真实列，不能抄源表/ODS 列名；③ 清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层；④ 上游来源、清洗目标、质检目标都必须落在 tableMappings 或已发布资产；⑤ 非 ods 层映射必须给 expression，且每条清洗/质检规则都要有物理映射；⑥ 表 grain 必须覆盖交付对象业务粒度，指标行粒度要能被上游 dwd 事实表支撑（需上卷时在 design.grainVocabulary.rollups 声明 from/to/keyColumns）。",
       parameters: objSchema({
         operation: { type: "string", enum: ["validate", "upsert", "finalize", "rebuild", "design"] },
         docPath: str,
@@ -241,18 +344,34 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         if (args.operation === "validate" || args.operation === "finalize") {
           if (!verified.ok || !verified.model) return ok(verified)
           const preflight = preflightDesignDocModel(verified.model, await preflightReferenceContext(root, docPath))
+          // 相对「上次校验」的增量：基线是上次 validate/finalize 落下的问题签名快照。
+          const baseline = readIssueBaseline(root, docPath)
+          const issueSplit = splitIssuesBySignatures(preflight.issues, baseline ?? [])
+          const summaryWithBaseline = baseline
+            ? `相对上次校验：新增 ${issueSplit.introduced.length} 条 / 存量 ${issueSplit.preExisting.length} 条`
+            : `首次校验（无历史基线）：共 ${preflight.issues.length} 条`
           // finalize 是定稿门禁：预检存在阻断级错误时确定性失败，阻断定稿。
           if (args.operation === "finalize" && !preflight.ok) {
+            writeIssueBaseline(root, docPath, preflight.issues.map(issueSignature))
             return ok({
               ok: false,
               code: "E_PREFLIGHT_FAILED",
               message: "定稿预检未通过：引用真实性校验存在阻断级错误，修复后重新 finalize",
               issues: preflight.issues,
+              ...issueSplit,
+              issueSummary: summaryWithBaseline,
               preflight,
               passed: false,
             })
           }
-          return ok({ ...verified, preflight, passed: verified.ok && preflight.ok })
+          writeIssueBaseline(root, docPath, preflight.issues.map(issueSignature))
+          return ok({
+            ...verified,
+            preflight,
+            passed: verified.ok && preflight.ok,
+            ...issueSplit,
+            issueSummary: summaryWithBaseline,
+          })
         }
         if (args.operation === "design") {
           // 数仓设计轮：分层选型与交付对象→物理表映射只在这里定义（整体替换）。
@@ -286,7 +405,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           const declaredLayers = new Set(layers.map(layer => layer.code))
           const mappings = (args.tableMappings ?? []).map((mapping, index) => ({
             code: String(mapping.code ?? "").trim() || `TM_${String(index + 1).padStart(2, "0")}`,
-            deliveryCode: String(mapping.deliveryCode ?? "").trim(),
+            ...(String(mapping.deliveryCode ?? "").trim() ? { deliveryCode: String(mapping.deliveryCode ?? "").trim() } : {}),
             layer: String(mapping.layer ?? "").trim(),
             table: String(mapping.table ?? "").trim().replace(new RegExp(`^${String(mapping.layer ?? "").trim()}\\.`), ""),
             ...(mapping.engine ? { engine: String(mapping.engine).trim() } : {}),
@@ -294,7 +413,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             materializes: (mapping.materializes ?? []).map(value => String(value).trim()).filter(Boolean),
             ...(mapping.expression ? { expression: String(mapping.expression).trim() } : {}),
             ...(mapping.sources?.length ? { sources: mapping.sources.map(value => String(value).trim()).filter(Boolean) } : {}),
-          })).filter(mapping => mapping.deliveryCode && mapping.layer && mapping.table)
+          })).filter(mapping => mapping.layer && mapping.table)
           // 清洗/质检物理映射：ruleCode 锚定文档模型中的规则，整体替换；投影驱动 2.3/2.4。
           const cleaningMappings = (args.cleaningMappings ?? []).map((mapping, index) => {
             const targetLayer = String(mapping.targetLayer ?? "").trim()
@@ -315,11 +434,47 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           })).filter(mapping => mapping.ruleCode)
           const issues: string[] = []
           const warnings: string[] = []
+          // 整体替换语义下的删除审计：上一轮有、这一轮漏提的物理表必须显式提示，避免静默消失。
+          const previousMappings = model.design?.tableMappings ?? []
+          const nextTables = new Set(mappings.map(mapping => `${mapping.layer}.${mapping.table}`))
+          for (const previous of previousMappings) {
+            if (nextTables.has(`${previous.layer}.${previous.table}`)) continue
+            warnings.push(`表映射 ${previous.layer}.${previous.table}（${previous.code}）在本次 design 轮被移除（整体替换语义）`)
+          }
+          // 映射编码与「表 × 指标」声明必须唯一：重复会让 2.2/2.3/2.4 出现重复行。
+          const declaredMappingCodes = new Set<string>()
+          for (const [label, list] of [
+            ["tableMappings", mappings],
+            ["cleaningMappings", cleaningMappings],
+            ["qualityMappings", qualityMappings],
+          ] as const) {
+            for (const mapping of list) {
+              const key = mapping.code.toUpperCase()
+              if (declaredMappingCodes.has(`${label}:${key}`)) issues.push(`${label}: 映射编码 ${mapping.code} 重复，映射编码必须唯一`)
+              declaredMappingCodes.add(`${label}:${key}`)
+            }
+          }
+          const declaredMaterialization = new Set<string>()
           for (const mapping of mappings) {
-            if (!deliveryCodes.has(mapping.deliveryCode)) issues.push(`${mapping.code}: deliveryCode ${mapping.deliveryCode} 不在设计文档模型交付对象中`)
+            for (const metric of mapping.materializes) {
+              const key = `${mapping.layer}.${mapping.table}::${metric}`
+              if (declaredMaterialization.has(key)) {
+                issues.push(`${mapping.code}: 指标 ${metric} 在 ${mapping.layer}.${mapping.table} 的 materializes 中重复声明`)
+              }
+              declaredMaterialization.add(key)
+            }
+          }
+          for (const mapping of mappings) {
+            // ads 是面向应用的最终结果表，必须绑定业务交付对象；中间层（ods/dim/dwd/dws）不绑定。
+            if (mapping.deliveryCode) {
+              if (!deliveryCodes.has(mapping.deliveryCode)) issues.push(`${mapping.code}: deliveryCode ${mapping.deliveryCode} 不在设计文档模型交付对象中`)
+            } else if (mapping.layer === "ads") {
+              issues.push(`${mapping.code}: ads 层物理表 ${mapping.table} 必须绑定业务交付对象 deliveryCode`)
+            }
             if (!layers.some(layer => layer.code === mapping.layer)) issues.push(`${mapping.code}: 层 ${mapping.layer} 未在 layers 中声明`)
             for (const metric of mapping.materializes) {
-              if (!indicatorCodes.has(metric)) warnings.push(`${mapping.code}: materializes 引用不存在的指标 ${metric}`)
+              // 脏引用会让 2.2 静默丢掉该指标，属于设计轮就要拦下的错误。
+              if (!indicatorCodes.has(metric)) issues.push(`${mapping.code}: materializes 引用不存在的指标 ${metric}`)
             }
           }
           for (const code of deliveryCodes) {
@@ -359,7 +514,13 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           const finalVerification = verifyDesignDocModel({ model: normalized, document: finalDocument, actualDocumentHash: documentHash, previous: model })
           if (!finalVerification.ok) return ok({ ok: false, code: "E_DESIGN_INVALID", issues: finalVerification.issues, warnings })
           // 设计轮内联预检：不阻断写盘（定稿门禁在 finalize），让引用问题当场可见。
-          const preflight = preflightDesignDocModel(normalized, await preflightReferenceContext(root, docPath))
+          const referenceContext = await preflightReferenceContext(root, docPath)
+          const preflight = preflightDesignDocModel(normalized, referenceContext)
+          // 本次设计轮引入的问题 vs 改动前就存在的：基线用改动前的模型跑同一预检。
+          const designSplit = splitIssuesByBaseline(
+            preflight.issues,
+            preflightDesignDocModel(model, referenceContext).issues,
+          )
           atomicWriteFileSync(resolveInsideWorkspace(root, docPath), finalDocument, 0o644)
           writeDesignDocModel(root, docPath, normalized)
           store.ensureVersioned(docPath)
@@ -370,6 +531,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             design,
             warnings,
             preflight,
+            ...designSplit,
             preflightPassed: preflight.ok,
             document: { artifact: docPath, chars: finalDocument.length, migrated },
           })
@@ -396,8 +558,36 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           } as DesignDocModel
         }
         if (args.openQuestions) draft = { ...draft, openQuestions: args.openQuestions }
+        // 存量问题 vs 本次引入：模型校验是全量的，局部修改也常被存量问题挡住；
+        // 用「改动前的模型」跑一遍同一条校验链作为基线，把两类问题分开返回。
+        const baselineIssues = previous ? verifyDesignDocModel({ model: previous }).issues : []
+        const splitIssues = <T extends { code: unknown; itemRef?: string; field?: string; message: string }>(issues: T[]) =>
+          splitIssuesByBaseline(issues, baselineIssues as unknown as T[])
+
+        // 清洗实现一旦变化，声明依赖它的指标必须递增 caliberVersion（硬门禁在 verify 里），
+        // 这里补充「受影响指标清单」，让 agent 一轮就能改全。
+        const cleaningWarnings: string[] = []
+        const previousCleaning = new Map((previous?.cleaningRules ?? []).map(item => [item.code.toUpperCase(), item]))
+        for (const rule of draft.cleaningRules) {
+          const before = previousCleaning.get(rule.code.toUpperCase())
+          if (!before || before.changeStatus === "removed") continue
+          if (cleaningFingerprint(before) === cleaningFingerprint(rule)) continue
+          const dependents = draft.indicators
+            .filter(item => item.changeStatus !== "removed")
+            .filter(item => String(item.fields.dependsOnCleaning ?? "")
+              .split(/[,，;；、\s]+/)
+              .map(code => code.trim().toUpperCase())
+              .includes(rule.code.toUpperCase()))
+            .map(item => item.code)
+          cleaningWarnings.push(
+            `清洗规则 ${rule.code} 的实现已变更，依赖它的指标需复核 caliberVersion：${dependents.length ? dependents.join("、") : "（无指标声明该依赖）"}`,
+          )
+        }
+
         const identity = verifyDesignDocModel({ model: draft, previous })
-        if (!identity.ok) return ok({ ok: false, code: "E_DESIGN_DOC_ID_IMMUTABLE", issues: identity.issues, modelPath })
+        if (!identity.ok) {
+          return ok({ ok: false, code: "E_DESIGN_DOC_ID_IMMUTABLE", issues: identity.issues, ...splitIssues(identity.issues), modelPath })
+        }
 
         // 先归一化再投影：字段别名归一化与旧物理字段迁移会改变投影内容，
         // 必须基于归一化后的模型计算文档 hash，否则会误报“规范化前后投影不一致”。
@@ -410,7 +600,9 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           throw new ToolFailure(ErrCodes.PC_SEMANTIC_INVALID, "规范化前后设计文档模型投影不一致，拒绝写入")
         }
         const finalVerification = verifyDesignDocModel({ model: normalized, document: finalDocument, actualDocumentHash: documentHash, previous })
-        if (!finalVerification.ok) return ok({ ok: false, code: "E_DESIGN_DOC_INVALID", issues: finalVerification.issues, modelPath })
+        if (!finalVerification.ok) {
+          return ok({ ok: false, code: "E_DESIGN_DOC_INVALID", issues: finalVerification.issues, ...splitIssues(finalVerification.issues), modelPath })
+        }
 
         const absoluteDoc = resolveInsideWorkspace(root, docPath)
         atomicWriteFileSync(absoluteDoc, finalDocument, 0o644)
@@ -422,6 +614,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           modelPath,
           docHash: documentHash,
           counts: Object.fromEntries(["indicators", "cleaningRules", "qualityRules", "acceptanceItems", "deliveryObjects"].map(key => [key, normalized[key as ModelCollection].length])),
+          ...(cleaningWarnings.length ? { warnings: cleaningWarnings } : {}),
         })
       },
     }),

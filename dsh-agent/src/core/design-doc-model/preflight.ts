@@ -1,6 +1,7 @@
 /** 定稿前设计文档条目预检：结构门禁（record-gate）+ 引用真实性校验。 */
 import { designDocRecordGateIssues } from "./record-gate"
 import type { DesignDocModel, DesignDocItem } from "../../../../theia-ext/src/common/design-doc-model"
+import { designDocGrainSupportIssues } from "../../../../theia-ext/src/common/design-doc-model"
 
 export interface DesignDocPreflight {
   ok: boolean
@@ -20,10 +21,18 @@ export interface PreflightReferenceContext {
   publishedTables?: string[]
   /** 已发布 Dimension 名称。 */
   publishedDimensions?: string[]
+  /** 仓库内已有 DDL 产物的表名；为空表示无法核对，不做该项校验。 */
+  artifactTables?: string[]
+  /** 物理表 → 列名清单（小写）。缺表表示该表列未知，跳过字段级校验。 */
+  tableFields?: Record<string, string[]>
 }
 
 function active(model: DesignDocModel): DesignDocItem[] {
   return model.indicators.filter(item => item.changeStatus !== 'removed')
+}
+
+function activeDeliveries(model: DesignDocModel): DesignDocItem[] {
+  return model.deliveryObjects.filter(item => item.changeStatus !== 'removed')
 }
 
 function splitRefs(value: string | undefined): string[] {
@@ -37,7 +46,40 @@ function shortName(ref: string): string {
   return ref.includes('.') ? ref.split('.').slice(1).join('.') : ref
 }
 
+/** 物理表引用归一：hive/olist_dim/dim_customer → dim_customer；dim.dim_customer → dim_customer。 */
+function physicalRefTable(ref: string | undefined): string {
+  const value = String(ref ?? '').trim().replace(/^[`"']+|[`"']+$/g, '')
+  if (!value) return ''
+  const tail = value.replaceAll('\\', '/').split('/').filter(Boolean).at(-1) ?? value
+  return shortName(tail.replace(/\.(?:sql|ddl)$/i, ''))
+}
+
+const SEVERITY_RANK: Record<string, number> = { P0: 0, P1: 1, P2: 2 }
+
+/** 严重级别归一：P0 > P1 > P2；中文/英文别名归到同一档，无法识别返回 null（不凭空比较）。 */
+function normalizeSeverity(value: string | undefined): string | null {
+  const raw = String(value ?? '').trim()
+  if (!raw) return null
+  if (/^P[0-2]$/i.test(raw)) return raw.toUpperCase()
+  if (/阻断|错误|严重|高|CRITICAL|ERROR|BLOCK/i.test(raw)) return 'P0'
+  if (/告警|警告|中|WARN/i.test(raw)) return 'P1'
+  if (/提示|低|INFO/i.test(raw)) return 'P2'
+  return null
+}
+
+function activeQuality(model: DesignDocModel): DesignDocItem[] {
+  return model.qualityRules.filter(item => item.changeStatus !== 'removed')
+}
+
 const TIME_ABSTRACT_TOKENS = new Set(['日', '月', '周', '年', '天', '时', '分', '日/月', 'hour', 'day', 'week', 'month', 'year', 'timestamp', 'date'])
+
+/**
+ * 维度 token 的形态判定：
+ * - ASCII 标识符（region、DIM_B、dim_product）是工程命名，必须解析到 dim 层表，否则阻断；
+ * - 中文/含空格的业务维度（“客户州/城市”“品类”）是 1.4 要求的业务语言，禁止写物理表名，
+ *   机器无法与之做确定性比对，只能降级为待人工确认。
+ */
+const IDENTIFIER_DIMENSION = /^[A-Za-z_][A-Za-z0-9_.]*$/
 
 /**
  * 业务引用真实性校验：自由文本字段（下钻维度/时间维度/来源表）必须能解析到
@@ -60,14 +102,28 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     ...(context?.publishedDimensions ?? []).map(shortName),
   ].filter(Boolean))
 
+  // 没有维度 ground truth 时 drill 无法校验：不能静默跳过，必须显式说明覆盖率为 0。
+  let drillTokenCount = 0
+  let drillUncheckedIndicators = 0
+
   for (const item of active(model)) {
-    for (const drill of splitRefs(item.fields.drill ?? item.fields.drillDimensions)) {
-      if (knownDimensions.size > 0 && !knownDimensions.has(shortName(drill))) {
+    const drills = splitRefs(item.fields.drill ?? item.fields.drillDimensions)
+    drillTokenCount += drills.length
+    if (knownDimensions.size > 0) {
+      for (const drill of drills) {
+        if (knownDimensions.has(shortName(drill))) continue
+        // ASCII 标识符必须闭合到 dim 层；业务语言维度只做待确认提示。
+        const identifier = IDENTIFIER_DIMENSION.test(drill)
         issues.push({
-          code: 'unresolved-drill-reference', itemType: 'indicators', itemRef: item.code, severity: 'error',
-          message: `可下钻维度 "${drill}" 未解析到任何维度表（设计映射 dim 层或已发布 Dimension）`,
+          code: 'unresolved-drill-reference', itemType: 'indicators', itemRef: item.code,
+          severity: identifier ? 'error' : 'warning',
+          message: identifier
+            ? `可下钻维度标识符 "${drill}" 未解析到任何维度表（设计映射 dim 层或已发布 Dimension）`
+            : `可下钻维度 "${drill}" 是业务维度名，无法自动比对到维度表；请人工确认它与 dim 层的对应关系`,
         })
       }
+    } else if (drills.length > 0) {
+      drillUncheckedIndicators += 1
     }
     const time = String(item.fields.time ?? item.fields.timeDimension ?? '').trim()
     const sourceFields = String(item.fields.sourceFields ?? item.fields.sourceField ?? '')
@@ -89,6 +145,345 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
       issues.push({
         code: 'unresolved-source-table', itemType: 'indicators', itemRef: item.code, severity: 'warning',
         message: `来源表 "${sourceTable}" 未解析到设计映射或已发布资产`,
+      })
+    }
+  }
+
+  // 维度校验覆盖率：没有 dim 层/已发布维度时不能静默跳过。
+  if (knownDimensions.size === 0 && drillUncheckedIndicators > 0) {
+    issues.push({
+      code: 'missing-dimension-ground-truth', itemType: 'dimensions', severity: 'warning',
+      message: `未声明 dim 层且无已发布 Dimension：${drillUncheckedIndicators} 个指标的 ${drillTokenCount} 个可下钻维度全部未校验（补 dim 层映射后才会逐条校验）`,
+    })
+  }
+
+  // 阻断级待确认问题未解决时不得定稿：不能一边落 OpenQuestion 一边放行。
+  const RESOLVED_STATUSES = new Set(['resolved', 'closed', 'done', 'accepted', '已解决', '已关闭', '已确认']);
+  for (const question of model.openQuestions) {
+    if (!question.blocking) continue;
+    const status = String(question.status ?? 'open').trim().toLowerCase();
+    if (RESOLVED_STATUSES.has(status)) continue;
+    issues.push({
+      code: 'blocking-open-question', itemType: 'openQuestions', itemRef: question.code, severity: 'error',
+      message: `阻断级待确认问题 ${question.code} 仍未解决（status=${status || 'open'}）：${question.question.slice(0, 80)}`,
+    });
+  }
+
+  // ── 设计段闭合（P0）──────────────────────────────────────────────
+  // 2.3/2.4/2.5 引用的物理表必须真实存在于 tableMappings 或已发布资产，
+  // 否则文档第 2 部分会引用一批 2.1 里根本不存在的表。
+  const knownPhysical = new Set<string>([...mappingTables, ...(context?.publishedTables ?? []).map(shortName)].filter(Boolean))
+  // 后端不可达时没有 ground truth：降级为 warning，不凭空阻断。
+  const closureSeverity: 'error' | 'warning' = context === undefined ? 'warning' : 'error'
+  const unresolved = (code: string, itemType: string, itemRef: string, message: string) => {
+    issues.push({ code, itemType, itemRef, severity: closureSeverity, message })
+  }
+  for (const mapping of mappings) {
+    for (const source of mapping.sources ?? []) {
+      const table = physicalRefTable(source)
+      if (!table || knownPhysical.has(table)) continue
+      unresolved(
+        'unresolved-mapping-source', 'tableMappings', mapping.code,
+        `表映射 ${mapping.code} 的上游来源 "${source}" 既不在 tableMappings 也不是已发布资产（血缘断链）`,
+      )
+    }
+  }
+  for (const mapping of model.design?.cleaningMappings ?? []) {
+    const table = physicalRefTable(mapping.targetTable)
+    if (!table || knownPhysical.has(table)) continue
+    unresolved(
+      'unresolved-cleaning-target', 'cleaningMappings', mapping.ruleCode,
+      `清洗规则 ${mapping.ruleCode} 的物理目标 "${mapping.targetTable}" 既不在 tableMappings 也不是已发布资产`,
+    )
+  }
+  for (const mapping of model.design?.qualityMappings ?? []) {
+    const table = physicalRefTable(mapping.targetTable)
+    if (!table || knownPhysical.has(table)) continue
+    unresolved(
+      'unresolved-quality-target', 'qualityMappings', mapping.ruleCode,
+      `质检规则 ${mapping.ruleCode} 的检测目标 "${mapping.targetTable}" 既不在 tableMappings 也不是已发布资产`,
+    )
+  }
+
+  // 分层声明与映射表清单一致：ods 由已发布源表覆盖，其余层声明即须有表。
+  for (const layer of model.design?.layers ?? []) {
+    if (layer.code === 'ods') continue
+    if (mappings.some(mapping => mapping.layer === layer.code)) continue
+    issues.push({
+      code: 'empty-layer', itemType: 'layers', itemRef: layer.code, severity: 'warning',
+      message: `分层 ${layer.code} 已声明但没有任何物理表映射（2.1 本层表数为 0，层职责无落地）`,
+    })
+  }
+
+  // ── 映射质量（Tier 1）──────────────────────────────────────────
+  const tableLayerByName = new Map(mappings.map(mapping => [mapping.table, mapping.layer]))
+  const indicatorCodes = new Set(active(model).map(item => item.code))
+
+  // ① 清洗映射声明的目标层必须与目标表实际所在层一致（否则 2.3 会写错落点）。
+  for (const mapping of model.design?.cleaningMappings ?? []) {
+    const table = physicalRefTable(mapping.targetTable)
+    const actualLayer = table ? tableLayerByName.get(table) : undefined
+    if (!actualLayer || !mapping.targetLayer || actualLayer === mapping.targetLayer) continue
+    issues.push({
+      code: 'cleaning-target-layer-mismatch', itemType: 'cleaningMappings', itemRef: mapping.ruleCode, severity: 'error',
+      message: `清洗规则 ${mapping.ruleCode} 声明目标层 ${mapping.targetLayer}，但 ${table} 在 tableMappings 中属于 ${actualLayer} 层`,
+    })
+  }
+
+  // ② 非 ods 层映射必须有物化表达式：没有实现语句的表等于空壳（ods 是源表快照，允许为空）。
+  for (const mapping of mappings) {
+    if (mapping.layer === 'ods') continue
+    if (String(mapping.expression ?? '').trim()) continue
+    issues.push({
+      code: 'mapping-missing-expression', itemType: 'tableMappings', itemRef: mapping.code, severity: 'error',
+      message: `表映射 ${mapping.code}（${mapping.layer}.${mapping.table}）缺少物化表达式：${mapping.layer} 层必须有实现语句`,
+    })
+  }
+
+  // ③ 每条清洗/质检规则必须有物理实现映射：需求承诺不能停留在 1.5/1.6。
+  const cleaningMapped = new Set((model.design?.cleaningMappings ?? []).map(mapping => mapping.ruleCode))
+  const qualityMapped = new Set((model.design?.qualityMappings ?? []).map(mapping => mapping.ruleCode))
+  if (mappings.length > 0) {
+    for (const rule of model.cleaningRules.filter(item => item.changeStatus !== 'removed')) {
+      if (cleaningMapped.has(rule.code)) continue
+      issues.push({
+        code: 'unmapped-cleaning-rule', itemType: 'cleaningRules', itemRef: rule.code, severity: 'error',
+        message: `清洗规则 ${rule.code} 没有任何物理实现映射（2.3 显示「未映射（待设计轮补充）」）`,
+      })
+    }
+    for (const rule of activeQuality(model)) {
+      if (qualityMapped.has(rule.code)) continue
+      issues.push({
+        code: 'unmapped-quality-rule', itemType: 'qualityRules', itemRef: rule.code, severity: 'error',
+        message: `质检规则 ${rule.code} 没有任何物理检测目标映射（2.4 显示「未映射（待设计轮补充）」）`,
+      })
+    }
+  }
+
+  // ④ materializes 只能引用存在的指标：脏引用会让 2.2 静默丢掉该指标。
+  for (const mapping of mappings) {
+    for (const metric of mapping.materializes) {
+      if (indicatorCodes.has(metric)) continue
+      issues.push({
+        code: 'unknown-materialized-indicator', itemType: 'tableMappings', itemRef: mapping.code, severity: 'error',
+        message: `表映射 ${mapping.code} 的 materializes 引用了不存在的指标 ${metric}`,
+      })
+    }
+  }
+
+  // ⑤ ads 是应用层最终结果表：必须承载指标、必须绑定交付对象，同一应用多表仅提示。
+  const adsMappings = mappings.filter(mapping => mapping.layer === 'ads')
+  const adsByDelivery = new Map<string, string[]>()
+  for (const mapping of adsMappings) {
+    if (mapping.materializes.length === 0) {
+      issues.push({
+        code: 'ads-table-without-metric', itemType: 'tableMappings', itemRef: mapping.code, severity: 'error',
+        message: `ads 层表 ${mapping.table} 没有物化任何指标（应用层空表，2.5 物化指标列为空）`,
+      })
+    }
+    if (!mapping.deliveryCode) {
+      issues.push({
+        code: 'ads-table-without-delivery', itemType: 'tableMappings', itemRef: mapping.code, severity: 'error',
+        message: `ads 层表 ${mapping.table} 未绑定业务交付对象 deliveryCode`,
+      })
+      continue
+    }
+    adsByDelivery.set(mapping.deliveryCode, [...(adsByDelivery.get(mapping.deliveryCode) ?? []), mapping.table])
+  }
+  for (const [deliveryCode, tables] of adsByDelivery) {
+    if (tables.length <= 1) continue
+    issues.push({
+      code: 'shared-ads-delivery', itemType: 'tableMappings', itemRef: deliveryCode, severity: 'warning',
+      message: `交付对象 ${deliveryCode} 绑定了 ${tables.length} 张 ads 表（${tables.join('、')}）；2.5 将合并显示，需确认是否为同一应用的多个结果表`,
+    })
+  }
+
+  // 指标物化：2.2 只把缺物化渲染成「未物化（待设计轮补充）」，这里补成阻断级缺口。
+  if (mappings.length > 0) {
+    const materialized = new Set(mappings.flatMap(mapping => mapping.materializes))
+    for (const item of active(model)) {
+      if (materialized.has(item.code)) continue
+      issues.push({
+        code: 'unmaterialized-indicator', itemType: 'indicators', itemRef: item.code, severity: 'error',
+        message: `指标 ${item.code} 没有被任何物理表物化（2.2 显示「未物化（待设计轮补充）」）`,
+      })
+    }
+  }
+
+  // 设计不得降低需求（提示词 0a）：严重级别被放宽必须阻断；阈值/处置漂移报警。
+  // 指标口径（1.4 caliber ↔ 2.2 表级 SQL）无法确定性归因到单指标，不做文本比对。
+  const qualityByCode = new Map(activeQuality(model).map(item => [item.code, item]))
+  for (const mapping of model.design?.qualityMappings ?? []) {
+    const rule = qualityByCode.get(mapping.ruleCode)
+    if (!rule) continue
+    const declared = normalizeSeverity(rule.fields.severity)
+    const designed = normalizeSeverity(mapping.severity)
+    if (declared && designed && SEVERITY_RANK[designed] > SEVERITY_RANK[declared]) {
+      issues.push({
+        code: 'severity-downgraded', itemType: 'qualityMappings', itemRef: rule.code, severity: 'error',
+        message: `质检规则 ${rule.code} 的严重级别被放宽：1.6=${declared} → 2.4=${designed}`,
+      })
+    }
+    const declaredThreshold = String(rule.fields.threshold ?? '').trim()
+    const designedThreshold = String(mapping.threshold ?? '').trim()
+    if (declaredThreshold && designedThreshold && declaredThreshold !== designedThreshold) {
+      issues.push({
+        code: 'threshold-drift', itemType: 'qualityMappings', itemRef: rule.code, severity: 'warning',
+        message: `质检规则 ${rule.code} 的阈值与需求不一致：1.6=${declaredThreshold} → 2.4=${designedThreshold}`,
+      })
+    }
+    const declaredHandling = String(rule.fields.handling ?? rule.fields.remediation ?? '').trim()
+    const designedHandling = String(mapping.handling ?? '').trim()
+    if (declaredHandling && designedHandling && declaredHandling !== designedHandling) {
+      issues.push({
+        code: 'handling-drift', itemType: 'qualityMappings', itemRef: rule.code, severity: 'warning',
+        message: `质检规则 ${rule.code} 的处置动作与需求不一致：1.6=${declaredHandling} → 2.4=${designedHandling}`,
+      })
+    }
+  }
+
+  // 1.7 业务交付对象声明的承载指标 ↔ 2.5 物理物化范围对齐。
+  // 业务承诺必须有物理落点（阻断级）；物理多算或跨交付对象物化需显式确认（警告级），
+  // 否则第 1、2 部分的范围会各说各话。
+  if (mappings.length > 0) {
+    const materializedAnywhere = new Set(mappings.flatMap(mapping => mapping.materializes))
+    for (const delivery of activeDeliveries(model)) {
+      const declared = splitRefs(delivery.fields.materializes ?? delivery.fields.metrics ?? delivery.fields.indicators)
+      if (declared.length === 0) continue
+      const own = new Set(
+        mappings.filter(mapping => mapping.deliveryCode === delivery.code).flatMap(mapping => mapping.materializes),
+      )
+      for (const metric of declared) {
+        if (!materializedAnywhere.has(metric)) {
+          issues.push({
+            code: 'unmaterialized-declared-metric', itemType: 'deliveryObjects', itemRef: delivery.code, severity: 'error',
+            message: `交付对象声明承载指标 ${metric}，但 2.5 中没有任何物理表物化该指标（业务承诺未实现）`,
+          })
+        } else if (!own.has(metric)) {
+          issues.push({
+            code: 'declared-metric-materialized-elsewhere', itemType: 'deliveryObjects', itemRef: delivery.code, severity: 'warning',
+            message: `交付对象声明承载指标 ${metric}，但该交付对象自己的物理表未物化（在其它交付对象的表中物化）`,
+          })
+        }
+      }
+      for (const metric of own) {
+        if (!declared.includes(metric)) {
+          issues.push({
+            code: 'undeclared-materialized-metric', itemType: 'deliveryObjects', itemRef: delivery.code, severity: 'warning',
+            message: `物理表物化了指标 ${metric}，但 1.7 交付对象未声明承载（业务范围与物理实现不一致，需确认是否对外暴露）`,
+          })
+        }
+      }
+    }
+  }
+
+  // ── 命名契约（双编码统一 + 表名规范）──────────────────────────────
+  // 契约：条目 code 即本体 assetId/proposedId 末段（slug），文档展示与本体资产同一套编码。
+  const identityChecks: Array<[DesignDocItem[], string, string]> = [
+    [model.indicators, 'indicators', 'metric'],
+    [model.cleaningRules, 'cleaningRules', 'cleaning'],
+    [model.qualityRules, 'qualityRules', 'quality'],
+    [model.deliveryObjects, 'deliveryObjects', 'delivery'],
+    [model.acceptanceItems, 'acceptanceItems', 'acceptance'],
+  ]
+  for (const [items, collection, prefix] of identityChecks) {
+    for (const item of items) {
+      if (item.changeStatus === 'removed') continue
+      const id = String(item.assetId ?? item.proposedId ?? '').trim()
+      if (!id) {
+        issues.push({
+          code: 'missing-identity-id', itemType: collection, itemRef: item.code, severity: 'error',
+          message: `${collection} ${item.code} 缺少 assetId/proposedId：编码契约要求 code = 本体 ID 末段`,
+        })
+        continue
+      }
+      if (!new RegExp(`^${prefix}:`, 'i').test(id)) {
+        issues.push({
+          code: 'identity-prefix-mismatch', itemType: collection, itemRef: item.code, severity: 'error',
+          message: `${collection} ${item.code} 的资产 ID "${id}" 缺少 ${prefix}: 前缀`,
+        })
+        continue
+      }
+      const slug = (id.split('/').filter(Boolean).pop() ?? '').replace(/^[A-Za-z]+:/, '')
+      if (slug && slug !== item.code) {
+        issues.push({
+          code: 'code-asset-id-mismatch', itemType: collection, itemRef: item.code, severity: 'error',
+          message: `${collection} ${item.code} 与本体 ID 末段 ${slug} 不一致：契约要求文档 code 直接使用本体 slug`,
+        })
+      }
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(item.code)) {
+        issues.push({
+          code: 'code-format-invalid', itemType: collection, itemRef: item.code, severity: 'error',
+          message: `${collection} 编码 ${item.code} 不是合法 slug（允许 [A-Za-z0-9_-]）`,
+        })
+      }
+    }
+  }
+
+  // 契约：表名 = {分层}_{业务描述}_{实体}[_{周期}]，周期 ∈ {d,h,w,m,y,r,f}；ods 保留源表名。
+  const REFRESH_CYCLES = new Set(['d', 'h', 'w', 'm', 'y', 'r', 'f'])
+  for (const mapping of mappings) {
+    if (mapping.layer === 'ods') continue
+    const name = String(mapping.table)
+    const segments = name.split('_').filter(Boolean)
+    const report = (code: string, message: string) => issues.push({
+      code, itemType: 'tableMappings', itemRef: mapping.code, severity: 'error', message,
+    })
+    if (!/^[a-z0-9_]+$/.test(name)) {
+      report('table-name-invalid', `物理表 ${name} 只能用小写字母/数字/下划线`)
+      continue
+    }
+    if (segments[0] !== mapping.layer) {
+      report('table-name-layer-mismatch', `物理表 ${name} 的层前缀与映射层 ${mapping.layer} 不一致`)
+    }
+    if (segments.length < 3) {
+      report('table-name-shape', `物理表 ${name} 不符合 {分层}_{业务描述}_{实体}[_{周期}]：段数不足 3`)
+      continue
+    }
+    const hasCycle = segments.length >= 4 && REFRESH_CYCLES.has(segments[segments.length - 1]!)
+    if (!hasCycle && mapping.layer !== 'dim') {
+      report('table-name-missing-cycle', `物理表 ${name} 缺少周期段（dwd/dws/ads 必须以 d/h/w/m/y/r/f 结尾）`)
+    }
+  }
+
+  // 字段级存在性：质检检测字段必须真的在目标表的列清单里（表列未知时跳过，不凭空报错）。
+  const tableFields = context?.tableFields
+  if (tableFields) {
+    const columnsOf = (table: string): string[] => {
+      const direct = tableFields[table] ?? tableFields[table.toLowerCase()]
+      return Array.isArray(direct) ? direct : []
+    }
+    for (const mapping of model.design?.qualityMappings ?? []) {
+      const table = physicalRefTable(mapping.targetTable)
+      if (!table) continue
+      const columns = columnsOf(table)
+      if (columns.length === 0) continue
+      const known = new Set(columns.map(column => column.toLowerCase()))
+      for (const raw of splitRefs(mapping.targetField)) {
+        const field = raw.includes('.') ? raw.split('.').pop()! : raw
+        if (known.has(field.toLowerCase())) continue
+        issues.push({
+          code: 'unknown-target-field', itemType: 'qualityMappings', itemRef: mapping.ruleCode, severity: 'error',
+          message: `质检规则 ${mapping.ruleCode} 的检测字段 ${field} 不在 ${table} 的列清单中`,
+        })
+      }
+    }
+  }
+
+  // 粒度三元一致性：指标可算（A）、交付可上卷（B）、时间方向不反（C）。
+  issues.push(...designDocGrainSupportIssues(model, {
+    ...(context?.tableFields ? { tableFields: context.tableFields } : {}),
+  }));
+
+  // 文档声明的物理表要在仓库里有 DDL 产物可核对（ods 由源表发布快照覆盖）。
+  const artifactTables = context?.artifactTables ?? []
+  if (artifactTables.length > 0) {
+    const artifacts = new Set(artifactTables.map(shortName))
+    for (const mapping of mappings) {
+      if (mapping.layer === 'ods' || artifacts.has(mapping.table)) continue
+      issues.push({
+        code: 'mapping-table-without-artifact', itemType: 'tableMappings', itemRef: mapping.code, severity: 'warning',
+        message: `表映射 ${mapping.code} 声明的 ${mapping.layer}.${mapping.table} 在仓库中没有 DDL 产物，列与分区定义无法核对`,
       })
     }
   }

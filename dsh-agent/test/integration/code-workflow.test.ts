@@ -297,7 +297,7 @@ describe("DataForge designDoc 输入门禁", () => {
       "## 9. 验收与交付", "", "（由结构化设计文档模型投影）",
     ].join("\n\n")
     let model = emptyDesignDocModel()
-    model.indicators = [{ code: "M_ORDER_COUNT", name: "订单量", proposedId: "metric:order_count", fields: { caliber: "COUNT(DISTINCT order_id)", sourceTable: "olist_orders", unit: "单" } }]
+    model.indicators = [{ code: "order_count", name: "订单量", proposedId: "metric:order_count", fields: { caliber: "COUNT(DISTINCT order_id)", sourceTable: "olist_orders", unit: "单", grain: "订单", caliberVersion: "v1", dependsOnCleaning: "-" } }]
     const document = projectDesignDocModel(model, base)
     model = normalizeDesignDocModel(model, { documentHash: sha256Text(document) })
     const finalDocument = projectDesignDocModel(model, document)

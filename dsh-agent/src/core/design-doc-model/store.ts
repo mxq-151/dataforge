@@ -219,6 +219,29 @@ export function writeDesignDocModel(workspace: string, docPath: string, model: D
   return modelPath
 }
 
+/** 校验基线（上次 validate/finalize 的问题签名快照）路径：与模型同目录。 */
+export function issueBaselinePathForDocument(docPath: string): string {
+  return modelPathForDocument(docPath).replace(/\.json$/, ".issues.json");
+}
+
+/** 读上次校验的问题签名；无快照返回 null。 */
+export function readIssueBaseline(workspace: string, docPath: string): string[] | null {
+  try {
+    const text = fs.readFileSync(resolveInsideWorkspace(workspace, issueBaselinePathForDocument(docPath)), "utf8");
+    const parsed = JSON.parse(text) as { signatures?: unknown };
+    return Array.isArray(parsed.signatures) ? parsed.signatures.map(String) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 记录本次校验的问题签名，供下次区分「新增」与「存量」。 */
+export function writeIssueBaseline(workspace: string, docPath: string, signatures: string[]): void {
+  const absolute = resolveInsideWorkspace(workspace, issueBaselinePathForDocument(docPath));
+  fs.mkdirSync(path.dirname(absolute), { recursive: true });
+  atomicWriteFileSync(absolute, `${JSON.stringify({ signatures, recordedAt: new Date().toISOString() }, null, 2)}\n`, 0o600);
+}
+
 export function emptyDesignDocModel(): DesignDocModel {
   return {
     schemaVersion: DESIGN_DOC_SCHEMA_VERSION,

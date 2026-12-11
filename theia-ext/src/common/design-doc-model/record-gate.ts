@@ -67,10 +67,18 @@ function ownId(item: DesignDocItem, prefix: string): string {
     .find(value => typeof value === 'string' && new RegExp(`^${prefix}:`, 'i').test(value)) ?? '';
 }
 
+/**
+ * 资产 ID 末段稳定编码：cleaning:dw/cln_x → cln_x；
+ * cleaning:cln_x（无域名路径）→ cln_x；metric:olist_m01_gmv → olist_m01_gmv。
+ */
+function assetIdTail(id: string): string {
+  const tail = id.split('/').filter(Boolean).pop() ?? '';
+  return tail.replace(/^[A-Za-z]+:/, '');
+}
+
 /** 旧文档首列可能是 M-1；正式资产末段才是后端指标/质检稳定编码。 */
 function dtoCode(item: DesignDocItem, prefix: string): string {
-  const id = ownId(item, prefix);
-  const stablePart = id.split('/').filter(Boolean).pop();
+  const stablePart = assetIdTail(ownId(item, prefix));
   return stablePart && !/^v\d+(?:\.\d+)*$/i.test(stablePart) ? stablePart : item.code;
 }
 
@@ -197,7 +205,9 @@ function cleaningRecord(item: DesignDocItem, knownTables: string[]): ProposalRec
   for (const key of ['rulesetCode', 'cleaningVersion']) delete rawParams[key];
   return {
     ...record,
-    ruleCode: item.code,
+    // 与指标/质检对齐：后端稳定编码取 cleaning: 资产 ID 末段（cln_*），
+    // 文档首列的 C01 只是人读编号，不能当 ruleCode（否则 R-CL2 必然失败）。
+    ruleCode: dtoCode(item, 'cleaning'),
     sourceTable: resolvedSourceTable,
     target: {
       table: target.table || resolvedSourceTable,
@@ -260,7 +270,7 @@ function qualityRecord(item: DesignDocItem): ProposalRecord {
     ...(fields.handling ?? fields.remediation
       ? { remediation: fields.handling ?? fields.remediation }
       : {}),
-    ...(fields.trigger ? { trigger: fields.trigger } : {}),
+    ...(fields.trigger ? { trigger: normalizeQualityTrigger(fields.trigger) || fields.trigger } : {}),
     sourceOfTruth: DEFAULT_ASSET_SOURCE,
   };
 }
@@ -310,6 +320,23 @@ const REMEDIATION_ACTIONS: Record<string, string> = {
   告警: 'mark-and-keep', 警告: 'mark-and-keep', warn: 'mark-and-keep', alert: 'mark-and-keep',
   'purge-stale': 'purge-stale', 'rebuild-partition': 'rebuild-partition'
 };
+
+/**
+ * 触发方式封闭词表只有 on-load / periodic。
+ * 需求侧常写业务周期（daily/monthly/每日…），归一为 periodic 而不是判非法。
+ */
+const TRIGGER_ALIASES: Record<string, string> = {
+  'on-load': 'on-load', onload: 'on-load', 加载时: 'on-load', 入库时: 'on-load', 写入时: 'on-load', 同步时: 'on-load',
+  periodic: 'periodic', 周期: 'periodic', 周期性: 'periodic', 定时: 'periodic', 调度: 'periodic',
+  daily: 'periodic', weekly: 'periodic', monthly: 'periodic', quarterly: 'periodic', yearly: 'periodic',
+  每日: 'periodic', 每天: 'periodic', 每周: 'periodic', 每月: 'periodic', 每小时: 'periodic'
+};
+
+/** 触发方式归一；无法识别返回空串（交给门禁报错）。 */
+export function normalizeQualityTrigger(value: unknown): string {
+  const raw = text(value).toLowerCase();
+  return raw ? TRIGGER_ALIASES[raw] ?? '' : '';
+}
 
 const normalizeCleaningAction = (raw: string): string => {
   const value = raw.trim().toLowerCase();
@@ -397,9 +424,12 @@ export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
         message: `质检规则 ${code} 的 ruleType=${text(rule.ruleType) || '空'} 不在后端封闭词表，请改为 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE 等合法类型`,
       });
     }
-    const normalizedTrigger = text(rawRemediation.trigger || rule.trigger).toLowerCase();
-    if (normalizedTrigger && !['on-load', 'periodic'].includes(normalizedTrigger)) {
-      issues.push({ code: 'invalid-semantics', itemType: 'qualityRules', itemRef: code, message: `质检规则 ${code} 的 remediation.trigger 非法：${normalizedTrigger}` });
+    const rawTrigger = text(rawRemediation.trigger || rule.trigger);
+    if (rawTrigger && !normalizeQualityTrigger(rawTrigger)) {
+      issues.push({
+        code: 'invalid-semantics', itemType: 'qualityRules', itemRef: code,
+        message: `质检规则 ${code} 的 remediation.trigger 非法：${rawTrigger}（合法：on-load / periodic；daily、monthly、每日 等周期词会归一为 periodic）`,
+      });
     }
   }
 
@@ -449,8 +479,8 @@ export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
     }
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(code)) {
       issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗 ruleCode=${code} 必须匹配 [a-z0-9][a-z0-9_-]{0,63}，且与 cleaning: 资产 ID 末段一致` });
-    } else if (proposedId && proposedId.split('/').pop() !== code) {
-      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗 ruleCode=${code} 与资产 ID 末段 ${proposedId.split('/').pop()} 不一致（R-CL2）` });
+    } else if (proposedId && assetIdTail(proposedId) !== code) {
+      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗 ruleCode=${code} 与资产 ID 末段 ${assetIdTail(proposedId)} 不一致（R-CL2）` });
     }
     const normalizedParams = rule.params && typeof rule.params === 'object' ? rule.params as Record<string, unknown> : {};
     const missingParams = (REQUIRED_CLEANING_PARAMS[normalizedAction] ?? []).filter(key => normalizedParams[key] === undefined || normalizedParams[key] === null || normalizedParams[key] === '');

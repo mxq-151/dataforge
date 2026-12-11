@@ -7,6 +7,7 @@ import type {
   DesignDocItem,
   DesignDocOpenQuestion,
 } from "../../../../theia-ext/src/common/design-doc-model"
+import { designDocItemIdentity } from "../../../../theia-ext/src/common/design-doc-model"
 
 export type ModelCollection = "indicators" | "cleaningRules" | "qualityRules" | "acceptanceItems" | "deliveryObjects"
 
@@ -138,6 +139,10 @@ export function normalizeModelItemInput(item: DesignDocItem | Record<string, unk
     time: ["timeDimension", "timeField", "eventTimeField", "timeDim"],
     drill: ["drillDims", "drillDimensions", "dimensions", "sliceableBy"],
     refresh: ["updateFreq", "updateFrequency", "refreshFrequency"],
+    // 交付对象常用 granularity/metrics 叙述承载范围；不归一化则 1.7 投影读不到粒度与承载指标，
+    // 1.7 ↔ 2.5 的范围校验也会因缺字段而失效。
+    grain: ["granularity"],
+    materializes: ["metrics", "indicators"],
     targetKind: ["targetType", "targetKind"],
     handling: ["onError", "exceptionHandling", "remediation"],
     targetFields: ["targetField"],
@@ -211,18 +216,30 @@ export function migrateLegacyDeliveryToDesign(model: DesignDocModel): DesignDocM
 }
 
 export function mergeModelItems(current: DesignDocItem[], incoming: DesignDocItem[]): DesignDocItem[] {
-  const byCode = new Map(current.map(item => [item.code.toUpperCase(), item]))
+  /** 归并身份：优先 proposedId/assetId，其次 ruleCode/metricCode 别名，最后回落 code。 */
+  const identityOf = (item: DesignDocItem): string =>
+    designDocItemIdentity(item) || `code:${item.code.trim().toLowerCase()}`;
+  const byCode = new Map(current.map(item => [item.code.toUpperCase(), item]));
+  const codeByIdentity = new Map<string, string>();
+  for (const item of current) codeByIdentity.set(identityOf(item), item.code.toUpperCase());
   for (const rawItem of incoming) {
-    const item = normalizeModelItemInput(rawItem)
-    const previous = byCode.get(item.code.toUpperCase())
-    byCode.set(item.code.toUpperCase(), {
+    const item = normalizeModelItemInput(rawItem);
+    // 同一实体重新提交时可能换用 code 别名（C01 → cln_zip_prefix_lpad）；
+    // 只按 code 归并会把它写成第二条规则。命中已登记身份时归并到既有条目。
+    const targetCode = codeByIdentity.get(identityOf(item)) ?? item.code.toUpperCase();
+    const previous = byCode.get(targetCode);
+    const merged: DesignDocItem = {
       ...previous,
       ...item,
+      // 既有条目的文档侧稳定 code 不能被别名覆盖（否则 C01 会被改名为 cln_*）。
+      code: previous?.code ?? item.code,
       fields: { ...previous?.fields, ...item.fields },
       ...(previous?.assetId && !item.assetId ? { assetId: previous.assetId } : {}),
       ...(previous?.proposedId && !item.proposedId ? { proposedId: previous.proposedId } : {}),
       ...(previous?.docRef && !item.docRef ? { docRef: previous.docRef } : {}),
-    })
+    };
+    byCode.set(targetCode, merged);
+    codeByIdentity.set(identityOf(merged), targetCode);
   }
-  return [...byCode.values()]
+  return [...byCode.values()];
 }

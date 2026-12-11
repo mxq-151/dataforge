@@ -8,7 +8,7 @@ function model(): DesignDocModel {
     documentHash: "a".repeat(64),
     indicators: [{
       code: "M001", proposedId: "metric:dw/M001",
-      fields: { name: "销售额", caliber: "SUM(amount)", source: "orders", status: "拟新增" }
+      fields: { dependsOnCleaning: "-", name: "销售额", caliber: "SUM(amount)", source: "orders", status: "拟新增" }
     }],
     cleaningRules: [{
       code: "cln_orders_id_not_null", proposedId: "cleaning:dw/cln_orders_id_not_null",
@@ -53,6 +53,47 @@ describe("设计文档条目结构门禁", () => {
     const versioned = model()
     versioned.cleaningRules[0].proposedId = "cleaning:dw/cln_x/v1"
     expect(designDocRecordGateIssues(versioned).some(issue => issue.code === "unsupported-cleaning-version")).toBe(true)
+  })
+
+
+  it("清洗文档编号 C01 + 资产末段 cln_*：ruleCode 取资产末段，不再误报编码不一致", () => {
+    const withDocCode = model()
+    withDocCode.cleaningRules = [{
+      code: "C01",
+      name: "邮编前缀补零",
+      proposedId: "cleaning:cln_zip_prefix_lpad",
+      fields: { action: "normalize-format", sourceTable: "olist_customers", targetTable: "dim_customer" },
+    }]
+    const issues = designDocRecordGateIssues(withDocCode).filter(issue => issue.itemType === "cleaningRules")
+    expect(issues).toEqual([])
+  })
+
+  it("无域名路径的 cleaning: 资产 ID 也能取到干净末段", () => {
+    const withoutDomain = model()
+    withoutDomain.cleaningRules = [{
+      code: "cln_city_normalize",
+      name: "城市标准化",
+      proposedId: "cleaning:cln_city_normalize",
+      fields: { action: "normalize-format", sourceTable: "olist_customers", targetTable: "dim_customer" },
+    }]
+    expect(designDocRecordGateIssues(withoutDomain).filter(issue => issue.itemType === "cleaningRules")).toEqual([])
+  })
+
+  it("trigger 业务周期词（daily/monthly）归一为 periodic，不判非法", () => {
+    const daily = model()
+    daily.qualityRules[0].fields.trigger = "daily"
+    expect(designDocRecordGateIssues(daily).filter(issue => issue.itemType === "qualityRules")).toEqual([])
+
+    const monthly = model()
+    monthly.qualityRules[0].fields.trigger = "每月"
+    expect(designDocRecordGateIssues(monthly).filter(issue => issue.itemType === "qualityRules")).toEqual([])
+  })
+
+  it("trigger 无法归一（whenever）仍阻断", () => {
+    const invalid = model()
+    invalid.qualityRules[0].fields.trigger = "whenever"
+    const issues = designDocRecordGateIssues(invalid).filter(issue => issue.itemType === "qualityRules")
+    expect(issues.some(issue => issue.message.includes("trigger 非法"))).toBe(true)
   })
 
   it("空模型报 unparseable，避免把空数组误当作明确清空", () => {

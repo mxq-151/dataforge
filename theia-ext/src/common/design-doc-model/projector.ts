@@ -79,6 +79,7 @@ const EXTRA_COLUMNS: Record<DocItemKind, ProjectedColumn[]> = {
     { key: 'sourceFields', label: '来源字段' },
     { key: 'refresh', label: '更新频率' },
     { key: 'additivity', label: '可加性' },
+    { key: 'caliberVersion', label: '口径版本' },
   ],
   cleaning: [
     { key: 'targetLevel', label: '目标层级' },
@@ -206,9 +207,13 @@ function replaceDeliveryBlock(chapter: string, block: string): string {
 
 function usageBlock(model: DesignDocModel): string {
   const objects = activeItems(model.deliveryObjects).map((item) => {
+    // 粒度/承载指标/面向对象/场景都走结构化字段：写进 name 的自由文本无法被
+    // 1.7 ↔ 2.5 范围校验读取，也会和表格里的字段打架。
     const parts = [
-      item.fields.grain ? `粒度=${item.fields.grain}` : '',
+      itemValue(item, 'grain', 'granularity') ? `粒度=${itemValue(item, 'grain', 'granularity')}` : '',
       item.fields.materializes ? `承载指标=${item.fields.materializes}` : '',
+      itemValue(item, 'audience', 'consumer') ? `面向=${itemValue(item, 'audience', 'consumer')}` : '',
+      itemValue(item, 'scene', 'usage') ? `场景=${itemValue(item, 'scene', 'usage')}` : '',
     ].filter(Boolean);
     return `- ${item.code}：${itemLabel(item)}${parts.length ? `（${parts.join('；')}）` : ''}`;
   });
@@ -276,21 +281,32 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     const metrics = activeItems(model.indicators);
     if (metrics.length === 0) return '（暂无指标）';
     if (mappings.length === 0) return '（待设计轮定义）';
-    const rows = metrics.flatMap((item) => {
+    // 指标编码是本节的行主键：一个指标可能由多张物理表物化，
+    // 必须聚合成唯一一行；否则同一编码重复出现，读者无法区分
+    // 「口径被重复定义」与「一指标多表物化」。
+    const uniqueJoin = (values: Array<string | undefined>): string =>
+      [...new Set(values.map(value => String(value ?? '').trim()).filter(Boolean))].join('、');
+    const rows = metrics.map((item) => {
       const matched = mappings.filter(mapping => mapping.materializes.includes(item.code));
       if (matched.length === 0) {
-        return [[item.code, itemLabel(item), '—', '未物化（待设计轮补充）', '—', '—', '—', '—']];
+        return [item.code, itemLabel(item), '—', '未物化（待设计轮补充）', '—', '—', '—', '—'];
       }
-      return matched.map(mapping => [
+      // 物化表达式是表级 SQL：单表直接渲染，多表按物理表逐条渲染一次，不重复指标定义。
+      const expression = matched.length === 1
+        ? matched[0].expression || '—'
+        : matched
+          .map(mapping => `【${mapping.layer}.${mapping.table}】${mapping.expression || '—'}`)
+          .join('\n');
+      return [
         item.code,
         itemLabel(item),
-        mapping.layer,
-        `${mapping.layer}.${mapping.table}`,
-        mapping.engine ?? '—',
-        mapping.grain || itemValue(item, 'grain', 'granularity') || '—',
-        mapping.expression || '—',
-        (mapping.sources ?? []).length ? (mapping.sources ?? []).join(', ') : '—',
-      ]);
+        uniqueJoin(matched.map(mapping => mapping.layer)) || '—',
+        uniqueJoin(matched.map(mapping => `${mapping.layer}.${mapping.table}`)) || '—',
+        uniqueJoin(matched.map(mapping => mapping.engine)) || '—',
+        uniqueJoin(matched.map(mapping => mapping.grain || itemValue(item, 'grain', 'granularity'))) || '—',
+        expression,
+        uniqueJoin(matched.flatMap(mapping => mapping.sources ?? [])) || '—',
+      ];
     });
     return tableText(['指标编码', '指标名称', '层', '物理表', '引擎', '粒度', '物化表达式', '上游来源表'], rows);
   }
@@ -407,7 +423,28 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         materializes.length ? materializes.join(', ') : '—',
       ];
     });
-    return tableText(['交付对象', '名称', '业务粒度', '物理表', '上游来源', '物化指标'], rows);
+    const blocks = [tableText(['交付对象', '名称', '业务粒度', '物理表', '上游来源', '物化指标'], rows)];
+    // 中间层物理表（ods/dim/dwd/dws）不绑定业务交付对象，单独成表，避免只能靠伪造交付对象表达。
+    const intermediate = mappings
+      .filter(mapping => !mapping.deliveryCode)
+      .sort((left, right) => {
+        const ia = (WAREHOUSE_LAYER_ORDER as readonly string[]).indexOf(left.layer);
+        const ib = (WAREHOUSE_LAYER_ORDER as readonly string[]).indexOf(right.layer);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || left.table.localeCompare(right.table);
+      });
+    if (intermediate.length > 0) {
+      blocks.push('', '#### 中间层物理表（非交付对象）', '', tableText(
+        ['层', '物理表', '粒度', '上游来源', '物化指标'],
+        intermediate.map(mapping => [
+          mapping.layer,
+          `${mapping.layer}.${mapping.table}`,
+          mapping.grain || '—',
+          (mapping.sources ?? []).length ? (mapping.sources ?? []).join(', ') : '—',
+          (mapping.materializes ?? []).length ? (mapping.materializes ?? []).join(', ') : '—',
+        ]),
+      ));
+    }
+    return blocks.join('\n');
   }
 
   return '';

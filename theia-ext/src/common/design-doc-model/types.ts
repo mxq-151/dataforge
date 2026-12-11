@@ -54,8 +54,11 @@ export interface WarehouseDesignLayer {
 
 export interface WarehouseDesignTableMapping {
   code: string;
-  /** 对应 deliveryObjects.code。 */
-  deliveryCode: string;
+  /**
+   * 对应 deliveryObjects.code。仅 ads 层（面向应用的最终结果表）必须绑定；
+   * ods/dim/dwd/dws 属于中间层，可为空——否则只能伪造业务交付对象才能表达中间表。
+   */
+  deliveryCode?: string;
   layer: string;
   /** 不带层前缀的物理表名，如 dwd_order_detail。 */
   table: string;
@@ -103,6 +106,12 @@ export interface WarehouseDesignQualityMapping {
   trigger?: string;
 }
 
+/** 项目级粒度词典：只声明自动推导不出来的语义（行类型上卷、实体列）。 */
+export interface WarehouseDesignGrainVocabulary {
+  entities?: Array<{ atom: string; columns: string[] }>;
+  rollups?: Array<{ from: string; to: string; keyColumns: string[] }>;
+}
+
 export interface WarehouseDesign {
   layers: WarehouseDesignLayer[];
   tableMappings: WarehouseDesignTableMapping[];
@@ -110,6 +119,8 @@ export interface WarehouseDesign {
   cleaningMappings?: WarehouseDesignCleaningMapping[];
   /** 质检规则物理检测目标；缺省视为未提供（第 2.4 节回退需求侧投影）。 */
   qualityMappings?: WarehouseDesignQualityMapping[];
+  /** 粒度词典；缺省时只用 dwd/dim 单原子 grain 自动推导。 */
+  grainVocabulary?: WarehouseDesignGrainVocabulary;
 }
 
 export interface DesignDocModel {
@@ -134,7 +145,18 @@ export type DesignDocIssueCode =
   | 'E_DESIGN_DOC_DUPLICATE'
   | 'E_DESIGN_DOC_ID_IMMUTABLE'
   | 'E_DESIGN_DOC_DOC_HASH'
-  | 'E_DESIGN_DOC_PROJECTION_MISMATCH';
+  | 'E_DESIGN_DOC_PROJECTION_MISMATCH'
+  | 'E_VERSION_MISSING'
+  | 'E_VERSION_FORMAT'
+  | 'E_VERSION_NOT_BUMPED'
+  | 'E_PREDECESSOR_MISSING'
+  | 'E_CLEANING_DEPENDENCY_MISSING'
+  | 'E_CLEANING_DEPENDENCY_UNKNOWN'
+  | 'E_CALIBER_VERSION_NOT_BUMPED_FOR_CLEANING'
+  | 'E_GRAIN_INVALID'
+  | 'E_GRAIN_UNSUPPORTED_INDICATOR'
+  | 'E_GRAIN_UNSUPPORTED_DELIVERY'
+  | 'E_GRAIN_TIME_DIRECTION';
 
 export interface DesignDocIssue {
   code: DesignDocIssueCode;
