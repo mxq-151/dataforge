@@ -188,8 +188,9 @@
 
 /* ------------------------------ Markdown 正文 ------------------------------ */
 .df-md-doc__markdown {
-  max-width: 880px;
-  margin: 0 auto;
+  /* 跟随编辑框宽度铺满；只保留内边距，不再用 max-width + 居中制造两侧留白 */
+  width: 100%;
+  margin: 0;
   padding: 24px 32px 72px;
   box-sizing: border-box;
   font-size: 14px;
