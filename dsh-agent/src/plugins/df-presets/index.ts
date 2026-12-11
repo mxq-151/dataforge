@@ -25,6 +25,12 @@ const PRESETS = [
     plugins: [...SHARED_CORE, ...SHARED_RUNTIME, "df-code-mode"],
   },
   {
+    id: "dataforge-onto",
+    name: "DataForge 业务本体建模",
+    description: "onto-agent：实体类 → 属性 → 关系三阶段建模，DDL 确定性补全与自检（只读后端，不自动写库）",
+    plugins: [...SHARED_CORE, ...SHARED_RUNTIME, "df-onto-mode"],
+  },
+  {
     id: "dataforge-analyze",
     name: "DataForge 事后分析",
     description: "analyze 模式：events.jsonl + 会话日志消费、回放对比（不参与文档/代码 run）",

@@ -76,6 +76,7 @@ Thumbs.db
 
 # ===== 本地临时验证产物（E2E 截图/脚本/JSON 快照，可能含真实密钥，禁止入库） =====
 /.tmp-test/
+/.screenshots/
 
 # ===== electron-app 构建产物（172MB 二进制，禁止入库；GitHub 上限 100MB） =====
 electron-app/resources/binaries/

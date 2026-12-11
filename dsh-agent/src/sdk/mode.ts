@@ -13,6 +13,11 @@ export function canExecuteCode(agent?: Parameters<typeof sessionContextForAgent>
   return isCodeAgent({ agent })
 }
 
+export function canExecuteOnto(agent?: Parameters<typeof sessionContextForAgent>[0]): boolean {
+  if (!agentSessionId(agent) && !hasDataForgeRuntime()) return true
+  return isOntoAgent({ agent })
+}
+
 /**
  * 只有 docs 模式的业务轮次（taskProfile=req-doc）才拥有文档工具与工作流提示；
  * 元问题（generic）即使跟随 docs 模式，也不能启动文档工作流。
@@ -37,6 +42,19 @@ export function isCodeAgent(context: { agent?: Parameters<typeof sessionContextF
   if (bound === null) return false
   const name = context.agent?.name ?? ""
   return /(^|[-_])code([-_]|$)/.test(name)
+}
+
+/**
+ * 只有 onto 模式（taskProfile=ontology）才拥有三阶段建模工具与工作流提示。
+ */
+export function isOntoAgent(context: { agent?: Parameters<typeof sessionContextForAgent>[0] }): boolean {
+  const bound = sessionContextForAgent(context.agent)
+  if (bound) {
+    return bound.mode === "onto" && (bound.taskProfile === "ontology" || !bound.taskProfile)
+  }
+  if (bound === null) return false
+  const name = context.agent?.name ?? ""
+  return /(^|[-_])onto([-_]|$)/.test(name)
 }
 
 export function isAnalyzeAgent(context: { agent?: Parameters<typeof sessionContextForAgent>[0] }): boolean {

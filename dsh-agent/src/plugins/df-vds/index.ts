@@ -203,7 +203,7 @@ const TASK_PROFILE_PROMPT = {
   },
 }
 
-const MANAGED_TOOL_PREFIXES = ["df-", "vds_", "docs_", "code_", "sandbox_", "ontology_", "compile_", "struct_", "watcher_", "orchestrator_", "analyzer_"]
+const MANAGED_TOOL_PREFIXES = ["df-", "vds_", "docs_", "code_", "onto_", "sandbox_", "ontology_", "compile_", "struct_", "watcher_", "orchestrator_", "analyzer_"]
 
 function isManagedTool(name: string): boolean {
   return MANAGED_TOOL_PREFIXES.some((prefix) => name.startsWith(prefix))

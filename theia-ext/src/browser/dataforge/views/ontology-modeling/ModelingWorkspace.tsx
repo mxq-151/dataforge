@@ -30,8 +30,9 @@ import {
 } from 'lucide-react';
 import { ontologyModelingApi } from '../../api/ontologyModeling';
 import type { DdlContext, ModelSpec, ModelSpecEntity, ModelSpecRelation, BusinessOntologyRecord, ModelOverlap, ValidationIssue } from '../../api/ontologyModeling';
-import { ONTOLOGY_AUTO_MODELING_UNAVAILABLE, planOntologyModelingBatches } from '../../services/ontologyModelingAgent';
+import { planOntologyModelingBatches, runOntologyModeling } from '../../services/ontologyModelingAgent';
 import type { ModelingRunLog, OntologyModelingBatch, OntologyModelingStage } from '../../services/ontologyModelingAgent';
+import { useAuth } from '../../contexts/AuthContext';
 import { addMissingEntitiesFromContext, emptyModelSpec, normalizeModelSpec, radialLayout, uniqueRelationCount, CANVAS_RADIAL_OPTIONS } from './ontologyModelSpec';
 import ModelingCanvas from './ModelingCanvas';
 import ModelingInspector from './ModelingInspector';
@@ -141,6 +142,13 @@ const completedStagesOf = (model: ModelSpec): OntologyModelingStage[] => {
   return done;
 };
 
+/** 把已完成阶段写进 provenance.stages，随修订落库，刷新后仍能恢复进度。 */
+const markStageCompleted = (model: ModelSpec, stage: OntologyModelingStage): ModelSpec => {
+  const done = completedStagesOf(model);
+  const stages = STAGE_ORDER.filter(item => done.includes(item) || item === stage);
+  return { ...model, provenance: { ...(model.provenance ?? {}), stages } };
+};
+
 /** 已完成阶段 → 下一个待处理阶段序号（1 起；全部完成时为 total+1）。 */
 const nextStageIndex = (done: OntologyModelingStage[], total: number): number => {
   if (done.includes('relations')) {
@@ -156,6 +164,8 @@ const nextStageIndex = (done: OntologyModelingStage[], total: number): number =>
 };
 
 const ModelingWorkspace: React.FC = () => {
+  const { user } = useAuth();
+  const workspaceUser = user?.username || 'anonymous';
   const [record, setRecord] = React.useState<BusinessOntologyRecord | null>(null);
   const [records, setRecords] = React.useState<BusinessOntologyRecord[]>([]);
   const [context, setContext] = React.useState<DdlContext | null>(null);
@@ -585,22 +595,73 @@ const ModelingWorkspace: React.FC = () => {
     }
   }, [pushLog, saveRecord]);
 
-  const showAutoModelingUnavailable = React.useCallback(
-    (index = 1, plan: OntologyModelingBatch[] = batchesRef.current): void => {
-      const stage = plan[index - 1]?.stage ?? 'entities';
-      setStageError({ index, message: ONTOLOGY_AUTO_MODELING_UNAVAILABLE });
-      setNotice(ONTOLOGY_AUTO_MODELING_UNAVAILABLE);
-      setShowLogs(true);
-      pushLog({ level: 'warn', stage, text: ONTOLOGY_AUTO_MODELING_UNAVAILABLE });
-    },
-    [pushLog]
-  );
-
   const runModelForBatch = React.useCallback(
-    async (index: number, plan: OntologyModelingBatch[]): Promise<void> => {
-      showAutoModelingUnavailable(index, plan);
+    async (index: number, plan: OntologyModelingBatch[], instruction?: string): Promise<void> => {
+      const currentContext = contextRef.current;
+      if (!currentContext) {
+        return;
+      }
+      const stage = plan[index - 1]?.stage ?? 'entities';
+      const stageName = plan[index - 1]?.domainName ?? '建模';
+      const tableCount = plan[index - 1]?.tableAssetIds.length ?? currentContext.tables.length;
+      const startedAt = Date.now();
+      setStageError(null);
+      setPhase('generating');
+      setProgress(`正在生成${stageName}阶段 ${index}/${plan.length}…`);
+      setShowLogs(true);
+      pushLog({
+        level: 'info',
+        stage,
+        text: `开始第 ${index}/${plan.length} 阶段：${stageName}`,
+        detail: `共 ${tableCount} 张表，按 unit 逐个生成并合并`
+      });
+      try {
+        const result = await runOntologyModeling({
+          modelKey: recordRef.current?.modelKey ?? '',
+          userName: workspaceUser,
+          ddlDigest: currentContext.digest,
+          databaseName: currentContext.databaseName,
+          datasourceId: currentContext.datasourceId,
+          currentModel: modelRef.current,
+          stage,
+          ...(instruction ? { instruction } : {}),
+          onLog: pushLog
+        });
+        applyModel(markStageCompleted(result.model, stage));
+        setCompletedStages(prev => (prev.includes(stage) ? prev : [...prev, stage]));
+        activeBatchRef.current = index + 1;
+        setActiveBatch(index + 1);
+        const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
+        pushLog({
+          level: 'success',
+          stage,
+          text: `${stageName}阶段 ${index}/${plan.length} 完成：实体 ${result.model.entities.length} 个、关系 ${result.model.relations.length} 条`,
+          detail: `耗时 ${elapsed}s`
+        });
+        if (result.model.entities.length === 0 && result.model.relations.length === 0) {
+          pushLog({ level: 'warn', stage, text: `${stageName}阶段未产出实体或关系` });
+        }
+        try {
+          setPhase('saving');
+          setProgress('正在保存本阶段结果…');
+          pushLog({ level: 'info', stage, text: '正在保存本阶段结果…' });
+          await saveRecord(true);
+          pushLog({ level: 'success', stage, text: `本阶段结果已保存为 V${recordRef.current?.bmVersion ?? 0}` });
+        } catch (error) {
+          pushLog({ level: 'error', stage, text: `本阶段结果自动保存失败：${errorText(error)}` });
+          setNotice('本阶段结果未保存到后端，请手动保存');
+          setStageError({ index, message: `本阶段结果自动保存失败：${errorText(error)}` });
+        }
+      } catch (error) {
+        pushLog({ level: 'error', stage, text: `${stageName}阶段生成失败：${errorText(error)}` });
+        setNotice(errorText(error));
+        setStageError({ index, message: errorText(error) });
+      } finally {
+        setPhase('idle');
+        setProgress(null);
+      }
     },
-    [showAutoModelingUnavailable]
+    [applyModel, pushLog, saveRecord, workspaceUser]
   );
 
   const planBatches = React.useCallback(async (): Promise<OntologyModelingBatch[] | null> => {
@@ -660,12 +721,11 @@ const ModelingWorkspace: React.FC = () => {
       }
       const index = activeBatchRef.current || 1;
       if (index > plan.length) {
-        showAutoModelingUnavailable(plan.length, plan);
         return;
       }
       await runModelForBatch(index, plan);
     },
-    [busy, planBatches, runModelForBatch, showAutoModelingUnavailable]
+    [busy, planBatches, runModelForBatch]
   );
 
   const confirmBatch = React.useCallback(async (): Promise<void> => {
@@ -686,8 +746,10 @@ const ModelingWorkspace: React.FC = () => {
       setActiveBatch(plan.length + 1);
       return;
     }
-    showAutoModelingUnavailable(generated + 1, plan);
-  }, [ensureSaved, showAutoModelingUnavailable]);
+    activeBatchRef.current = generated + 1;
+    setActiveBatch(generated + 1);
+    await runModelForBatch(generated + 1, plan);
+  }, [ensureSaved, runModelForBatch]);
 
   const regenerateBatch = React.useCallback(async (): Promise<void> => {
     const plan = batchesRef.current;
@@ -786,12 +848,18 @@ const ModelingWorkspace: React.FC = () => {
     await openRecord(modelKey);
   }, [openRecord, saveRecord]);
 
-  const saveCheckpoint = React.useCallback(async (): Promise<void> => {
+  const saveCheckpoint = React.useCallback(async (force = false): Promise<void> => {
     if (!recordRef.current) {
       return;
     }
+    // 点击“保存”允许无变更强制提交一次，用于旧草稿归一化后的证据修复落库；
+    // 快捷键与上线前自动保存仍按 dirty 状态跳过。
+    if (force) {
+      await saveRecord(false);
+      return;
+    }
     await ensureSaved();
-  }, [ensureSaved]);
+  }, [ensureSaved, saveRecord]);
 
   const draftFromTables = React.useCallback((): void => {
     const currentContext = contextRef.current;
@@ -1090,7 +1158,7 @@ const ModelingWorkspace: React.FC = () => {
           <button
             type="button"
             className="om-btn"
-            onClick={() => void saveCheckpoint()}
+            onClick={() => void saveCheckpoint(true)}
             disabled={!record || busy || Boolean(record.mergedInto)}
             title="保存本地编辑 (Cmd/Ctrl+S)"
           >
@@ -1198,7 +1266,7 @@ const ModelingWorkspace: React.FC = () => {
                 className="om-btn om-btn--primary om-btn--small"
                 onClick={() => void confirmBatch()}
                 disabled={busy || generated < 1 || allDone}
-                title={allDone ? '历史阶段已全部完成；可继续手工编辑、校验和保存' : ONTOLOGY_AUTO_MODELING_UNAVAILABLE}
+                title={allDone ? '历史阶段已全部完成；可继续手工编辑、校验和保存' : '保存本阶段结果并继续下一阶段'}
               >
                 <CheckCircle2 size={12} /> {allDone ? '全部阶段已处理' : '确认并继续'}
               </button>
@@ -1207,7 +1275,7 @@ const ModelingWorkspace: React.FC = () => {
                 className="om-btn om-btn--small"
                 onClick={() => void regenerateBatch()}
                 disabled={busy || generated < 1}
-                title={ONTOLOGY_AUTO_MODELING_UNAVAILABLE}
+                title="按当前阶段重新调用建模 Agent 生成"
               >
                 <Sparkles size={12} /> 重新生成本阶段
               </button>
@@ -1234,8 +1302,9 @@ const ModelingWorkspace: React.FC = () => {
           {record && !busy && (
             <div className="om-result__hint" role="status">
               <span>
-                {model.entities.length === 0 ? '还没有模型结果。' : ''}
-                {ONTOLOGY_AUTO_MODELING_UNAVAILABLE}
+                {model.entities.length === 0
+                  ? '还没有模型结果。点击「Agent 生成」按 实体类 → 属性 → 关系 三阶段生成初稿，生成后可继续手工修订。'
+                  : ''}
               </span>
               <div className="om-result__hint-actions">
                 {model.entities.length === 0 && (
@@ -1243,7 +1312,7 @@ const ModelingWorkspace: React.FC = () => {
                     type="button"
                     className="om-btn om-btn--small"
                     onClick={() => void startGeneration()}
-                    title={ONTOLOGY_AUTO_MODELING_UNAVAILABLE}
+                    title="按实体类 → 属性 → 关系三阶段生成模型初稿"
                   >
                     <Sparkles size={12} /> Agent 生成
                   </button>

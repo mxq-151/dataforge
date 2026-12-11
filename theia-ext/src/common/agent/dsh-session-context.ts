@@ -7,8 +7,8 @@
  */
 export const DATAFORGE_SESSION_CONTEXT_VERSION = 3;
 
-/** DataForge 只保留 docs/code 两种模式，用户必须显式选择其一。 */
-export type DshAgentMode = 'docs' | 'code';
+/** DataForge 业务模式：文档设计 / 数仓编码 / 业务本体建模。 */
+export type DshAgentMode = 'docs' | 'code' | 'onto';
 
 export interface DshSessionContext {
   schemaVersion: typeof DATAFORGE_SESSION_CONTEXT_VERSION;
@@ -30,11 +30,12 @@ export interface DshModeInput {
 }
 
 /**
- * 会话模式判定：docs/code 之外没有第三种模式。
+ * 会话模式判定：docs/code/onto 三种业务模式。
  * 当前轮次的 taskProfile 优先于 agent 身份，避免 agent 与 profile 不一致时落错模式；
  * 元问题跟随当前 agent 的模式（默认 docs），但不会拿到业务工作流工具与提示。
  */
 export function resolveDshAgentMode(input: DshModeInput): DshAgentMode {
+  if (input.taskProfile === 'ontology' || input.agent === 'onto-agent') return 'onto';
   if (
     input.taskProfile === 'dw-dev' ||
     input.taskProfile === 'diag' ||

@@ -23,6 +23,7 @@
     "format:check": "prettier --check \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
     "test": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm test --prefix theia-ext",
     "test:dsh-agent": "npm test --prefix dsh-agent",
+    "e2e:onto": "node scripts/e2e-onto-agent.mjs",
     "ci": "npm run lint && npm run typecheck:dsh-agent && npm run build && npm run build --prefix browser-app && npm test && npm run test:dsh-agent"
   },
   "dependencies": {

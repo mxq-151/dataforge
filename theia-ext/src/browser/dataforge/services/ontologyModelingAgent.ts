@@ -1,17 +1,27 @@
 /**
- * 本体三阶段自动建模的兼容入口。
+ * 业务本体建模 Agent 调用适配层（前端驱动）。
  *
- * 旧 onto-agent 专用流程已下线；当前仅保留阶段规划与历史结果提取，
- * 自动生成入口明确返回不可用，不创建 ACP 会话。从表初稿、手工编辑、
- * 校验和保存由 ModelingWorkspace 及现有后端接口继续提供。
+ * 建模逻辑在 dsh 的 df-onto-mode 插件里（后端不参与阶段划分）：
+ * - 三个阶段固定为「实体类 → 属性 → 关系」，每次只处理一个阶段；
+ * - 阶段内的 unit 规划（实体按表分组、属性按实体分组、关系按外键连通分量分组）→ onto_stagePlan；
+ * - 阶段上下文（实体阶段只给表级信息、属性阶段只给实体字段、关系阶段只给外键约束）→ onto_stageContext；
+ * - 阶段结果合并（属性回填、关系追加）→ onto_mergeModel；
+ * - 提交前自检 → onto_checkModel，通过后 onto_finalize 落盘完整 ModelSpec。
+ *
+ * 本文件只做三件事：把 stage/modelKey/ddlDigest/当前模型写入模型工作区并启动 dsh 会话、
+ * 订阅运行日志、把终态 ModelSpec 交给工作台。
  */
 
-import type { AgentClient } from '../agent/client';
+import { AgentClient, toEngineConfig } from '../agent/client';
+import { getAuthToken } from '../api';
 import { readAgentConfig } from './agent-config';
+import { emptyModelSpec, normalizeModelSpec } from '../views/ontology-modeling/ontologyModelSpec';
+import { mkdir, readFile, writeFile } from '../bridge/fs';
+import { buildModelingWorkspace } from '../utils/modelingWorkspace';
 import type { DdlContext, ModelSpec } from '../api/ontologyModeling';
 
-export const ONTOLOGY_AUTO_MODELING_UNAVAILABLE =
-  '专用自动建模尚未接入，可使用从表生成初稿或手工编辑。';
+export const ONTOLOGY_MODELING_AGENT = 'onto-agent';
+export const ONTOLOGY_TASK_PROFILE = 'ontology';
 
 /** 人类建模顺序的三个阶段。 */
 export type OntologyModelingStage = 'entities' | 'attributes' | 'relations';
@@ -34,7 +44,7 @@ export interface OntologyModelingBatch {
   stage: OntologyModelingStage;
   /** 阶段编码，展示用。 */
   domainCode: string;
-  /** 阶段名称。 */
+  /** 阶段名称，展示用。 */
   domainName: string;
   tableAssetIds: string[];
 }
@@ -48,7 +58,7 @@ export interface OntologyModelingRunParams {
   modelKey: string;
   /** 当前登录用户名，作为工作空间的用户隔离段；为空时用 anonymous。 */
   userName?: string;
-  /** 建模会话的 DDL 指纹；Agent 只凭它按阶段加载上下文，不再传全量表字段。 */
+  /** 建模会话的 DDL 指纹；Agent 只凭它按阶段加载上下文。 */
   ddlDigest: string;
   databaseName?: string;
   datasourceId?: number;
@@ -70,204 +80,6 @@ export interface OntologyModelingRunResult {
   raw: unknown;
 }
 
-/** 供 opencode `format` 使用的 ModelSpec 输出契约（与 kit 的 agent 输出约定一致）。 */
-export const MODEL_SPEC_SCHEMA = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['specVersion', 'domains', 'entities', 'relations', 'terms', 'openQuestions'],
-  properties: {
-    specVersion: { type: 'string', enum: ['model-spec/v1'] },
-    domains: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['domainCode', 'name'],
-        properties: {
-          domainCode: { type: 'string', description: 'snake_case 业务域编码' },
-          name: { type: 'string', description: '中文业务域名' },
-          description: { type: 'string' },
-          owner: { type: 'string' }
-        }
-      }
-    },
-    entities: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['entityCode', 'name', 'entityKind', 'domainCodes', 'representedBy', 'naturalKey', 'attributes'],
-        properties: {
-          entityCode: { type: 'string', description: 'snake_case 实体编码' },
-          name: { type: 'string', description: '中文业务实体名' },
-          entityKind: { type: 'string', enum: ['master', 'event', 'reference', 'relationship'] },
-          entityNature: { type: 'string', enum: ['physical', 'derived', 'enumerated', 'role', 'abstract'] },
-          derivationKind: {
-            type: 'string',
-            enum: ['declared_fk', 'identity_merge', 'aggregation', 'time_split', 'value_enum', 'geo_rollup', 'business_inference']
-          },
-          derivationNote: { type: 'string', description: '推导口径说明，例如：按稳定业务标识跨记录归并' },
-          derivationSources: {
-            type: 'array',
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              properties: {
-                tableAssetId: { type: 'string' },
-                fieldIds: { type: 'array', items: { type: 'string' } },
-                columns: { type: 'array', items: { type: 'string' } },
-                note: { type: 'string' }
-              }
-            }
-          },
-          abstract: { type: 'boolean', description: '抽象父类，不直接实例化' },
-          subClassOf: { type: 'array', items: { type: 'string' }, description: '父概念编码' },
-          enumIndividuals: {
-            type: 'array',
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              required: ['code', 'label'],
-              properties: {
-                code: { type: 'string' },
-                label: { type: 'string' },
-                description: { type: 'string' },
-                terminal: { type: 'boolean' }
-              }
-            }
-          },
-          description: { type: 'string' },
-          grain: { type: 'string', description: '业务粒度，例如：一行/一个个体代表的业务对象' },
-          domainCodes: { type: 'array', items: { type: 'string' } },
-          representedBy: {
-            type: 'array',
-            items: { type: 'string' },
-            description: '承载表资产 id，必须来自 DdlContext'
-          },
-          naturalKey: { type: 'array', items: { type: 'string' } },
-          attributes: {
-            type: 'array',
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              required: ['attributeCode', 'name', 'sourceFieldId', 'required'],
-              properties: {
-                attributeCode: { type: 'string' },
-                name: { type: 'string' },
-                sourceFieldId: { type: 'string', description: '字段资产 id，必须来自 DdlContext' },
-                role: { type: 'string', enum: ['natural_key', 'descriptor', 'measure'] },
-                required: { type: 'boolean' },
-                valueDomain: {
-                  type: 'object',
-                  description: '可选值域；至少包含 allowedValues、allowedRange、observedRange 之一',
-                  properties: {
-                    allowedValues: {
-                      type: 'array',
-                      items: {
-                        type: 'object',
-                        required: ['code'],
-                        properties: { code: { type: 'string' }, label: { type: 'string' }, description: { type: 'string' } }
-                      }
-                    },
-                    allowedRange: { $ref: '#/$defs/valueRange' },
-                    observedRange: {
-                      allOf: [{ $ref: '#/$defs/valueRange' }],
-                      properties: { sampleSize: { type: 'integer', minimum: 0 } }
-                    },
-                    unit: { type: 'string' },
-                    source: { type: 'string', enum: ['manual_confirmed', 'agent_declared', 'ddl_declared', 'data_profile'] },
-                    confirmed: { type: 'boolean', description: '仅 manual_confirmed 来源可为 true' }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    relations: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['relationCode', 'name', 'fromEntity', 'toEntity', 'cardinality', 'optional', 'evidence'],
-        properties: {
-          relationCode: { type: 'string' },
-          name: { type: 'string' },
-          fromEntity: { type: 'string' },
-          toEntity: { type: 'string' },
-          cardinality: { type: 'string', enum: ['one_to_one', 'one_to_many', 'many_to_one', 'many_to_many'] },
-          fromRole: { type: 'string' },
-          toRole: { type: 'string' },
-          optional: { type: 'boolean' },
-          derivation: {
-            type: 'string',
-            enum: ['declared_fk', 'identity_merge', 'aggregation', 'time_split', 'value_enum', 'geo_rollup', 'business_inference']
-          },
-          derivationNote: { type: 'string' },
-          inverseOf: { type: 'string', description: '反向关系编码' },
-          domainCodes: { type: 'array', items: { type: 'string' } },
-          evidence: {
-            type: 'array',
-            items: {
-              type: 'object',
-              additionalProperties: false,
-              required: ['tableAssetId', 'fromColumns', 'toColumns'],
-              properties: {
-                tableAssetId: { type: 'string' },
-                constraintName: { type: 'string' },
-                fromColumns: { type: 'array', items: { type: 'string' } },
-                toColumns: { type: 'array', items: { type: 'string' } }
-              }
-            }
-          }
-        }
-      }
-    },
-    terms: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['termCode', 'canonicalName'],
-        properties: {
-          termCode: { type: 'string' },
-          canonicalName: { type: 'string' },
-          locale: { type: 'string' },
-          owner: { type: 'string' }
-        }
-      }
-    },
-    openQuestions: {
-      type: 'array',
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['question', 'category'],
-        properties: {
-          question: { type: 'string' },
-          category: { type: 'string' },
-          blocking: { type: 'boolean' },
-          targetRef: { type: 'string' },
-          status: { type: 'string', enum: ['open', 'answered', 'deferred'] }
-        }
-      }
-    },
-    provenance: { type: 'object', additionalProperties: true }
-  },
-  $defs: {
-    valueRange: {
-      type: 'object',
-      properties: {
-        min: { type: 'string', description: '十进制字符串' },
-        max: { type: 'string', description: '十进制字符串' },
-        includeMin: { type: 'boolean' },
-        includeMax: { type: 'boolean' }
-      }
-    }
-  }
-} as const;
-
 const errorText = (error: unknown): string => {
   if (error instanceof Error) {
     return error.message;
@@ -278,15 +90,31 @@ const errorText = (error: unknown): string => {
   return JSON.stringify(error);
 };
 
-interface AgentRunOptions {
-  title: string;
-  /** 本模型专属工作目录；opencode 的读写与事件目录都落在这里。 */
-  workspaceDirectory: string;
-  payload: Record<string, unknown>;
-  schema: Record<string, unknown>;
-  timeoutMs: number;
-  onLog?: (log: ModelingRunLog) => void;
+let gatewayPromise: Promise<AgentClient> | null = null;
+
+async function getGateway(): Promise<AgentClient> {
+  if (!gatewayPromise) {
+    gatewayPromise = (async () => {
+      const config = readAgentConfig();
+      const client = new AgentClient({
+        baseUrl: config.agentGatewayUrl || 'http://127.0.0.1:4098',
+        token: (await getAuthToken()) ?? undefined
+      });
+      await client.switchEngine(await toEngineConfig(config, 'dsh'));
+      return client;
+    })();
+    gatewayPromise.catch(() => {
+      gatewayPromise = null;
+    });
+  }
+  return gatewayPromise;
 }
+
+const STAGE_META: Array<{ stage: OntologyModelingStage; domainCode: string; domainName: string }> = [
+  { stage: 'entities', domainCode: 'entities', domainName: '实体类' },
+  { stage: 'attributes', domainCode: 'attributes', domainName: '属性' },
+  { stage: 'relations', domainCode: 'relations', domainName: '关系' }
+];
 
 const stageLabelOf = (stage: OntologyModelingStage | undefined): string =>
   STAGE_META.find(meta => meta.stage === stage)?.domainName ?? (stage || '建模');
@@ -298,7 +126,7 @@ const asRecord = (value: unknown): Record<string, unknown> | null => {
   return value as Record<string, unknown>;
 };
 
-/** 工具输出是 JSON 字符串（agentkit 统一信封），解析失败时按空对象处理。 */
+/** 工具输出是 JSON 字符串（dsh 统一信封），解析失败时按空对象处理。 */
 const parseOutput = (value: unknown): Record<string, unknown> | null => {
   if (typeof value !== 'string') {
     return asRecord(value);
@@ -340,37 +168,33 @@ function describeToolLog(
   error: unknown
 ): ModelingRunLog | null {
   const label = stageLabelOf(stage);
-  const toolLabel = tool.replace(/^onto-/, '');
+  const toolLabel = tool.replace(/^onto[-_]/, '');
   if (status === 'running') {
-    if (tool === 'onto-stage-plan') {
+    if (tool === 'onto_stagePlan') {
       return { level: 'info', stage, text: `规划${label}阶段的 unit…` };
     }
-    if (tool === 'onto-stage-context') {
+    if (tool === 'onto_stageContext') {
       const unitIndex = Number(input.unitIndex);
-      const units = Array.isArray(input.units) ? (input.units as Array<Record<string, unknown>>) : [];
-      const unit = Number.isFinite(unitIndex) && unitIndex >= 1 ? units[unitIndex - 1] : undefined;
-      const title = unit?.title ? `：${String(unit.title)}` : '';
-      const tableCount = Array.isArray(unit?.tableAssetIds) ? unit.tableAssetIds.length : 0;
       return {
         level: 'info',
         stage,
-        text: `加载第 ${Number.isFinite(unitIndex) ? unitIndex : '?'} 个 unit 上下文${title}`,
-        ...(tableCount > 0 ? { detail: `涉及 ${tableCount} 张表` } : {})
+        text: `加载第 ${Number.isFinite(unitIndex) ? unitIndex : '?'} 个 unit 上下文`,
       };
     }
-    if (tool === 'onto-merge-model') {
+    if (tool === 'onto_mergeModel') {
       return { level: 'info', stage, text: `合并本 unit 的${label}片段…` };
     }
-    if (tool === 'onto-check-model') {
+    if (tool === 'onto_checkModel') {
       return { level: 'info', stage, text: '模型自检中…' };
+    }
+    if (tool === 'onto_finalize') {
+      return { level: 'info', stage, text: '提交建模结果…' };
     }
     return null;
   }
 
   if (status === 'error') {
-    // 收口后的并行多余调用由 kit 以 ok=true/noop 返回；若旧插件仍返回状态
-    // 拒绝，也只作为提示，不计入“N 个错误”，避免误导用户以为模型失败。
-    if (/E_STATE_TOOL|E_ALREADY_PASSED|already.*finalize|只需调用 onto-finalize/i.test(errorText(error))) {
+    if (/E_STATE_TOOL|E_ALREADY_PASSED|already.*finalize|只需调用 onto_finalize/i.test(errorText(error))) {
       return { level: 'info', stage, text: `${label}阶段已自检通过，等待提交结果` };
     }
     return { level: 'error', stage, text: `${label}阶段 ${toolLabel} 执行失败：${errorText(error)}` };
@@ -379,13 +203,14 @@ function describeToolLog(
   if (status !== 'completed') {
     return null;
   }
-
-  if (output?.noop === true) {
+  // dsh 工具输出统一信封是 {ok, data}；业务字段在 data 下。
+  const data = asRecord(output?.data) ?? output;
+  if (data?.noop === true) {
     return { level: 'info', stage, text: '本阶段已自检通过，等待提交结果' };
   }
 
-  if (tool === 'onto-stage-plan') {
-    const counts = asRecord(output?.counts) ?? {};
+  if (tool === 'onto_stagePlan') {
+    const counts = asRecord(data?.counts) ?? {};
     const units = Number(counts.units ?? 0);
     const tables = Number(counts.tables ?? 0);
     const entities = Number(counts.entities ?? 0);
@@ -397,30 +222,28 @@ function describeToolLog(
     };
   }
 
-  if (tool === 'onto-stage-context') {
-    const unit = asRecord(output?.unit);
-    const title = unit?.title ? String(unit.title) : `${label} unit`;
-    const tables = Array.isArray(output?.tables) ? output?.tables.length : 0;
-    const names = tableNamesOf(output);
+  if (tool === 'onto_stageContext') {
+    const tables = Array.isArray(data?.tables) ? data?.tables.length : 0;
+    const names = tableNamesOf(data);
     if (stage === 'attributes') {
-      const entityNames = entityNamesOf(output);
+      const entityNames = entityNamesOf(data);
       return {
         level: 'success',
         stage,
-        text: `已加载 ${title}`,
+        text: '已加载 unit 上下文',
         detail: `${entityNames ? `实体：${entityNames}` : ''}${entityNames && names ? '；' : ''}${names ? `表：${names}` : ''}` || `${tables} 张表`
       };
     }
     return {
       level: 'success',
       stage,
-      text: `已加载 ${title}`,
+      text: '已加载 unit 上下文',
       detail: names ? `${tables} 张表：${names}` : `${tables} 张表`
     };
   }
 
-  if (tool === 'onto-merge-model') {
-    const counts = asRecord(output?.counts) ?? {};
+  if (tool === 'onto_mergeModel') {
+    const counts = asRecord(data?.counts) ?? {};
     return {
       level: 'success',
       stage,
@@ -428,10 +251,10 @@ function describeToolLog(
     };
   }
 
-  if (tool === 'onto-check-model') {
-    const issues = Array.isArray(output?.issues) ? (output?.issues as Array<Record<string, unknown>>) : [];
+  if (tool === 'onto_checkModel') {
+    const issues = Array.isArray(data?.issues) ? (data?.issues as Array<Record<string, unknown>>) : [];
     const blocking = issues.filter(issue => issue?.severity === 'error').length;
-    if (output?.ok === true) {
+    if (data?.passed === true) {
       return { level: 'success', stage, text: '模型自检通过' };
     }
     return {
@@ -442,13 +265,19 @@ function describeToolLog(
     };
   }
 
+  if (tool === 'onto_finalize') {
+    const counts = asRecord(data?.counts) ?? {};
+    return {
+      level: 'success',
+      stage,
+      text: `建模结果已提交：实体 ${Number(counts.entities ?? 0)} 个、关系 ${Number(counts.relations ?? 0)} 条`
+    };
+  }
+
   return null;
 }
 
-/**
- * 订阅 opencode 全局事件流，把当前会话的工具调用翻译成运行日志。
- * 只监听本会话，且对同一 callID 的状态变化去重，避免流式更新刷屏。
- */
+/** 订阅 dsh 事件流，把当前会话的工具调用翻译成运行日志。 */
 function subscribeRunLogs(
   client: AgentClient,
   sessionId: string,
@@ -460,7 +289,13 @@ function subscribeRunLogs(
     if (event.type === 'part.updated' && event.part.sessionId === sessionId && event.part.type === 'tool') {
       const part = event.part;
       const tool = part.name;
-      if (tool !== 'onto-stage-plan' && tool !== 'onto-stage-context' && tool !== 'onto-merge-model' && tool !== 'onto-check-model') {
+      if (
+        tool !== 'onto_stagePlan' &&
+        tool !== 'onto_stageContext' &&
+        tool !== 'onto_mergeModel' &&
+        tool !== 'onto_checkModel' &&
+        tool !== 'onto_finalize'
+      ) {
         return;
       }
       const status = part.status;
@@ -492,8 +327,7 @@ export function extractModelResult(messages: Array<{ role?: string; parts?: Arra
   }
   for (const text of candidates) {
     const direct = parseJsonCandidate(text);
-    const envelope = direct && typeof direct === 'object' ? direct as Record<string, unknown> : null;
-    // 业务工具失败信封即使带 model 也不能当作成功结果，必须先于解包检查。
+    const envelope = direct && typeof direct === 'object' ? (direct as Record<string, unknown>) : null;
     if (envelope?.ok === false) continue;
     const nestedCandidates = [envelope?.structured, envelope?.model, asRecord(envelope?.data)?.model];
     for (const nested of nestedCandidates) {
@@ -538,9 +372,124 @@ function looksLikeModelSpec(value: unknown): value is Record<string, unknown> {
   return Array.isArray(record.entities) && Array.isArray(record.relations);
 }
 
-/** 旧自动建模执行入口已下线；保留内部签名以避免任何隐式网关调用。 */
-async function runAgent(_options: AgentRunOptions): Promise<unknown> {
-  throw new Error(ONTOLOGY_AUTO_MODELING_UNAVAILABLE);
+const textEncoder = new TextEncoder();
+
+/** 把本轮输入写到模型工作区；dsh 工具以它为缺省参数来源。 */
+async function writeRunInput(workspaceDirectory: string, payload: Record<string, unknown>): Promise<void> {
+  const file = `${workspaceDirectory.replace(/[\\/]+$/, '')}/.vds/onto/run.json`;
+  await writeFile(file, textEncoder.encode(`${JSON.stringify(payload, null, 2)}\n`));
+}
+
+/** 读取 onto_finalize 落盘结果；runId 不匹配时视为旧文件，避免误收上一阶段/重试结果。 */
+async function readFinalResult(workspaceDirectory: string, modelKey: string, runId?: string): Promise<unknown> {
+  const safe = modelKey.replace(/[^a-zA-Z0-9_.-]/g, '_');
+  const file = `${workspaceDirectory.replace(/[\\/]+$/, '')}/.vds/onto/${safe}.model.json`;
+  try {
+    const bytes = await readFile(file);
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { model?: unknown; runId?: string };
+    if (runId && parsed.runId && parsed.runId !== runId) return null;
+    return looksLikeModelSpec(parsed?.model) ? parsed.model : null;
+  } catch {
+    return null;
+  }
+}
+
+interface AgentRunOptions {
+  title: string;
+  /** 本模型专属工作目录；dsh 会话、运行输入与结果文件都落在这里。 */
+  workspaceDirectory: string;
+  modelKey: string;
+  payload: Record<string, unknown>;
+  timeoutMs: number;
+  onLog?: (log: ModelingRunLog) => void;
+}
+
+/** 一次 DSH 会话：投递 payload，等待本轮结束后取终态模型。 */
+async function runAgent(options: AgentRunOptions): Promise<unknown> {
+  const client = await getGateway();
+  const created = await client.createSession({
+    title: options.title,
+    directory: options.workspaceDirectory,
+    engine: 'dsh',
+    agent: ONTOLOGY_MODELING_AGENT
+  });
+  const sessionId = created.id;
+  if (!sessionId) {
+    throw new Error('创建建模会话失败：网关未返回 sessionId');
+  }
+
+  const runStage = (options.payload.stage as OntologyModelingStage) ?? 'entities';
+  const startedAt = Date.now();
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  let unsubscribe: (() => void) | undefined;
+  let succeeded = false;
+  let timedOut = false;
+  if (options.onLog) {
+    unsubscribe = subscribeRunLogs(client, sessionId, options.onLog, runStage);
+    heartbeat = setInterval(() => {
+      const seconds = Math.round((Date.now() - startedAt) / 1000);
+      options.onLog?.({
+        level: 'info',
+        stage: runStage,
+        text: `模型生成中… 已等待 ${seconds} 秒`,
+        detail: '长上下文/推理模型可能较慢；若持续无工具事件，可停止后重试'
+      });
+    }, 15_000);
+  }
+  try {
+    const result = await withTimeout(
+      client.prompt(sessionId, {
+        text: JSON.stringify(options.payload),
+        agent: ONTOLOGY_MODELING_AGENT,
+        taskProfile: ONTOLOGY_TASK_PROFILE,
+        input: options.payload
+      }),
+      options.timeoutMs,
+      () => {
+        timedOut = true;
+        void client.interrupt(sessionId).catch(() => undefined);
+      }
+    );
+    if (result.status === 'error') {
+      throw new Error(`建模 agent 调用失败：${result.error?.message ?? '未知错误'}`);
+    }
+    // 优先读工具落盘的终态模型，避免从被裁剪的工具日志里提取到不完整模型。
+    const runId = typeof options.payload.runId === 'string' ? options.payload.runId : undefined;
+    let structured = await readFinalResult(options.workspaceDirectory, options.modelKey, runId);
+    if (!structured) {
+      const messages = await client.getMessages(sessionId, { limit: 200 });
+      structured = extractModelResult(messages);
+    }
+    if (!structured) {
+      throw new Error('建模 agent 已结束但未返回完整 ModelSpec；请检查 dsh 运行日志中的 onto_finalize 是否成功');
+    }
+    options.onLog?.({
+      level: 'success',
+      stage: runStage,
+      text: `模型返回结果，耗时 ${Math.round((Date.now() - startedAt) / 1000)} 秒`
+    });
+    succeeded = true;
+    return structured;
+  } catch (error) {
+    if (timedOut) {
+      throw new Error(`建模超时（${Math.round(options.timeoutMs / 1000)} 秒），请稍后重试`);
+    }
+    throw error;
+  } finally {
+    if (heartbeat) clearInterval(heartbeat);
+    unsubscribe?.();
+    if (succeeded) {
+      void client.deleteSession(sessionId).catch(() => undefined);
+    } else {
+      // 失败/超时先中止并保留现场，避免与消息落库竞争。
+      void client.interrupt(sessionId).catch(() => undefined);
+      options.onLog?.({
+        level: 'warn',
+        stage: runStage,
+        text: `已保留本次会话 ${sessionId} 便于排查（未立即删除，避免与落库竞争）`
+      });
+    }
+  }
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout: () => void): Promise<T> {
@@ -559,12 +508,6 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout:
     if (timer) clearTimeout(timer);
   }
 }
-
-const STAGE_META: Array<{ stage: OntologyModelingStage; domainCode: string; domainName: string }> = [
-  { stage: 'entities', domainCode: 'entities', domainName: '实体类' },
-  { stage: 'attributes', domainCode: 'attributes', domainName: '属性' },
-  { stage: 'relations', domainCode: 'relations', domainName: '关系' }
-];
 
 /** 各阶段默认超时：属性和实体输出大、回合多，给更长窗口；设置项 modelingTimeouts 可按阶段覆盖。 */
 const DEFAULT_STAGE_TIMEOUT_MS: Record<OntologyModelingStage, number> = {
@@ -586,7 +529,7 @@ function resolveStageTimeoutMs(stage: OntologyModelingStage, override?: number):
 
 /**
  * 规划建模阶段：固定为「实体类 → 属性 → 关系」。
- * 阶段内部的 unit 由 kit 的 onto-stage-plan 按需规划，前端不预先切表。
+ * 阶段内部的 unit 由插件的 onto_stagePlan 按需规划，前端不预先切表。
  */
 export async function planOntologyModelingBatches(context: DdlContext): Promise<OntologyModelingPlan> {
   const tableAssetIds = context.tables.map(table => table.tableAssetId);
@@ -599,7 +542,54 @@ export async function planOntologyModelingBatches(context: DdlContext): Promise<
   };
 }
 
-/** 自动建模尚未接入；在任何工作区或网关操作之前明确失败。 */
-export async function runOntologyModeling(_params: OntologyModelingRunParams): Promise<OntologyModelingRunResult> {
-  throw new Error(ONTOLOGY_AUTO_MODELING_UNAVAILABLE);
+/** 执行一个建模阶段。Agent 通过 ddlDigest 按需加载上下文，返回合并后的完整 ModelSpec。 */
+export async function runOntologyModeling(params: OntologyModelingRunParams): Promise<OntologyModelingRunResult> {
+  const ddlDigest = params.ddlDigest?.trim();
+  if (!ddlDigest) {
+    throw new Error('缺少建模会话的 DDL 指纹，无法按阶段加载表上下文');
+  }
+  const modelKey = params.modelKey?.trim();
+  if (!modelKey) {
+    throw new Error('缺少 model_key，无法定位智能体建模工作空间');
+  }
+  const workspaceDirectory = await buildModelingWorkspace(modelKey, params.userName);
+  try {
+    await mkdir(workspaceDirectory, { recursive: true });
+  } catch (error) {
+    params.onLog?.({
+      level: 'warn',
+      text: `建模工作空间创建失败：${workspaceDirectory}`,
+      detail: error instanceof Error ? error.message : String(error)
+    });
+  }
+  const payload = {
+    task: 'model',
+    stage: params.stage,
+    modelKey,
+    runId: `${params.stage}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    ddlDigest,
+    ...(params.databaseName ? { databaseName: params.databaseName } : {}),
+    ...(params.datasourceId !== undefined ? { datasourceId: params.datasourceId } : {}),
+    currentModel: params.currentModel ?? emptyModelSpec(),
+    ...(params.instruction?.trim() ? { instruction: params.instruction.trim() } : {})
+  };
+  try {
+    await writeRunInput(workspaceDirectory, payload);
+  } catch (error) {
+    params.onLog?.({
+      level: 'warn',
+      text: '建模运行输入未能写入工作区，模型需要显式传参给建模工具',
+      detail: error instanceof Error ? error.message : String(error)
+    });
+  }
+  const stageLabel = STAGE_META.find(meta => meta.stage === params.stage)?.domainName ?? params.stage;
+  const raw = await runAgent({
+    title: `业务本体建模 · ${stageLabel} ${params.databaseName ?? ''}`.trim(),
+    workspaceDirectory,
+    modelKey,
+    payload,
+    timeoutMs: resolveStageTimeoutMs(params.stage, params.timeoutMs),
+    onLog: params.onLog
+  });
+  return { model: normalizeModelSpec(raw), raw };
 }

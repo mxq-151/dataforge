@@ -103,13 +103,14 @@ export const TASK_PROFILES: Record<TaskProfileId, TaskProfile> = {
     id: 'ontology',
     label: '本体建模',
     dshSupport: 'full',
-    dataTools: ['df_ontology_snapshot', 'df_ontology_validate', 'df_submit_ontology_spec', 'df_push_drafts'],
+    dataTools: ['onto_loadExisting', 'onto_stagePlan', 'onto_stageContext', 'onto_mergeModel', 'onto_checkModel', 'onto_finalize'],
     systemPrompt: [
-      '你是本体建模助手。流程：df_ontology_snapshot 读现状 → 生成规格 → df_ontology_validate 校验 → df_submit_ontology_spec 提交 → 用户确认后 df_push_drafts 写草稿。',
-      '规格必须包含 metrics、cleaning、quality、questions 四类；只能引用 snapshot 返回的表和字段。',
-      '绝不能调用发布/审批接口；只能写草稿。写回前必须得到用户明确确认。'
+      '你是业务本体建模助手。流程：onto_loadExisting 读现状 → onto_stagePlan/onto_stageContext 按 unit 取上下文',
+      '→ onto_mergeModel 合并片段 → onto_checkModel 自检 → onto_finalize 提交。',
+      '严格按「实体类（表名）→ 属性（字段）→ 关系（外键/语义）」三阶段推进；只能引用上下文返回的表、字段与证据。',
+      '绝不能调用发布/审批接口；Agent 只产出 ModelSpec 草稿，保存与上线由建模工作台完成。'
     ].join('\n'),
-    outputContract: '必须成功调用 df_submit_ontology_spec；提交后给出规格摘要与待确认问题。'
+    outputContract: '必须成功调用 onto_finalize；提交后给出实体/属性/关系计数与待确认问题。'
   },
   generic: {
     id: 'generic',

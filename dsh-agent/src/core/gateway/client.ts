@@ -217,6 +217,18 @@ export class OntologyClient {
     return this.request("/ontology/v2/releases/precheck")
   }
 
+  // ── 业务本体建模（v2 modeling）────────────────────────────────────
+
+  /** 按 DDL 指纹读取建模表上下文；后端内存缓存过期时可能 404，调用方用记录兜底。 */
+  modelingTableContext(digest: string): Promise<Record<string, unknown>> {
+    return this.request(`/ontology/v2/modeling/table-contexts/${encodeURIComponent(digest)}`)
+  }
+
+  /** 读取建模记录（含 tableJson 与 ontologyJson）；agent 不写库，只读取当前记录做基线。 */
+  modelingRecord(modelKey: string): Promise<Record<string, unknown>> {
+    return this.request(`/ontology/v2/modeling/models/${encodeURIComponent(modelKey)}`)
+  }
+
   // ── 写面（网关内部；approve/publish 无入口）──────────────────────
 
   validate(entities: EntityCommit[]): Promise<GraphValidationVO> {

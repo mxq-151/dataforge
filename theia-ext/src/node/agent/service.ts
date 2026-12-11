@@ -222,9 +222,10 @@ export class AgentService {
   }
 
   async createSession(input: CreateSessionInput & { engine?: EngineKind }): Promise<AgentSession> {
-    // docs 只允许 DSH，不因请求里的 engine 回退到其他引擎。
+    // docs/onto 只允许 DSH，不因请求里的 engine 回退到其他引擎。
     const docsTask = input.metadata?.taskProfile === 'req-doc';
-    const kind: EngineKind | undefined = docsTask ? 'dsh' : (input.engine ?? this.active);
+    const ontoTask = input.metadata?.taskProfile === 'ontology';
+    const kind: EngineKind | undefined = docsTask || ontoTask ? 'dsh' : (input.engine ?? this.active);
     if (!kind) {
       throw new Error('尚未选择 Agent 引擎');
     }
@@ -234,7 +235,9 @@ export class AgentService {
     const engine = this.requireEngine(kind);
     const directory = input.directory || (input.metadata?.taskProfile === 'diag'
       ? path.join(os.homedir(), '.dataforge', 'diagnosis')
-      : '');
+      : input.metadata?.taskProfile === 'ontology'
+        ? path.join(os.homedir(), '.dataforge', 'ontology')
+        : '');
     if (!directory) {
       throw new Error('创建会话需要工作目录');
     }
@@ -299,7 +302,7 @@ export class AgentService {
 
   async prompt(sessionId: string, input: PromptInput): Promise<PromptResult> {
     const { session, engine } = this.requireSession(sessionId);
-    const CODED_AGENTS = new Set(['docs-agent', 'code-agent']);
+    const CODED_AGENTS = new Set(['docs-agent', 'code-agent', 'onto-agent']);
     if (input.agent && CODED_AGENTS.has(input.agent) && session.engine !== 'dsh') {
       // 旧 coded 会话不静默切到 DSH；让用户新建 DSH 会话。
       return {

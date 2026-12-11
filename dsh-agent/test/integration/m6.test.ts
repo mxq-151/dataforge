@@ -145,6 +145,6 @@ describe("presets", () => {
       },
     }
     applyPresets(presetHost as never)
-    expect(registered).toEqual(["dataforge-docs", "dataforge-code", "dataforge-analyze"])
+    expect(registered).toEqual(["dataforge-docs", "dataforge-code", "dataforge-onto", "dataforge-analyze"])
   })
 })

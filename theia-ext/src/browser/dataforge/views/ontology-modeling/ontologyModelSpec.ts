@@ -452,6 +452,23 @@ export function normalizeModelSpec(raw: unknown): ModelSpec {
     });
   }
 
+  // 旧版本自动生成的反向 declared_fk 关系可能没有 evidence。
+  // 正向关系已经持有同一约束的真实列对；复用它，避免重新保存/上线时被 V4 阻断。
+  const relationByCode = new Map(relations.map(relation => [relation.relationCode, relation]));
+  for (const relation of relations) {
+    if (relation.derivation !== 'declared_fk' || relation.evidence.length > 0 || !relation.inverseOf) {
+      continue;
+    }
+    const inverse = relationByCode.get(relation.inverseOf);
+    if (inverse?.evidence.length) {
+      relation.evidence = inverse.evidence.map(item => ({
+        ...item,
+        fromColumns: [...item.fromColumns],
+        toColumns: [...item.toColumns]
+      }));
+    }
+  }
+
   return convergeModelSpec({
     specVersion: text(root, 'specVersion') || MODEL_SPEC_VERSION,
     domains,

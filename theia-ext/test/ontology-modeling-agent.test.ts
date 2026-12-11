@@ -44,13 +44,21 @@ test('extractModelResult：忽略用户消息、中间非模型对象与无效 J
   assert.equal(extractModelResult([{ role: 'assistant', parts: [{ type: 'text', text: 'not json' }] }]), null);
 });
 
-test('runOntologyModeling：专用自动建模不可用时在创建会话前明确拒绝', async () => {
+test('runOntologyModeling：缺少 DDL 指纹或 modelKey 时在创建会话前明确拒绝', async () => {
   await assert.rejects(
     runOntologyModeling({
       modelKey: 'model-test',
+      ddlDigest: '',
+      stage: 'entities'
+    }),
+    /缺少建模会话的 DDL 指纹/
+  );
+  await assert.rejects(
+    runOntologyModeling({
+      modelKey: '',
       ddlDigest: 'digest-test',
       stage: 'entities'
     }),
-    /专用自动建模尚未接入，可使用从表生成初稿或手工编辑。/
+    /缺少 model_key/
   );
 });
