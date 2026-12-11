@@ -659,3 +659,21 @@ tbody .exec-tabs__col-idx {
   color: #6a6a6a;
   background-color: transparent;
 }
+
+/* 写场景守卫未校验标记：中性灰蓝，明确区别于 SUCCESS/校验通过 */
+.exec-tabs__guard-skip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid #3f4a55;
+  border-radius: 999px;
+  background-color: #232c33;
+  color: #9fb4c4;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.exec-tabs__guard-skip--history {
+  margin-top: 4px;
+  width: fit-content;
+}

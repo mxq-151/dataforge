@@ -250,4 +250,28 @@ describe('sql ontology display', () => {
     assert.equal(sqlOntology.layerLabel('syntax'), '语法解析');
     assert.equal(sqlOntology.layerLabel('ontology'), '本体语义');
   });
+
+  test('写场景判定：整段脚本含写语句即写（含 WITH ... INSERT），注释/字符串不误判', () => {
+    assert.equal(sqlOntology.isWriteSql('select * from orders'), false);
+    assert.equal(sqlOntology.isWriteSql('  -- insert into t\n select 1'), false);
+    assert.equal(sqlOntology.isWriteSql("select 'delete from t' as x"), false);
+    assert.equal(sqlOntology.isWriteSql('insert overwrite table t select 1'), true);
+    assert.equal(sqlOntology.isWriteSql('update t set a = 1'), true);
+    assert.equal(sqlOntology.isWriteSql('delete from t where id = 1'), true);
+    assert.equal(sqlOntology.isWriteSql('create table t as select 1'), true);
+    assert.equal(sqlOntology.isWriteSql('with x as (select 1) insert into t select * from x'), true);
+    assert.equal(sqlOntology.isWriteSql('select 1; drop table t'), true);
+  });
+
+  test('写场景跳过标记：兼容 guard 对象与布尔别名，文案与“校验通过”区分', () => {
+    const fromGuard = sqlOntology.extractSqlGuardSkip({ guard: { status: 'skipped', reason: 'write', statementIndexes: [0, 1] } });
+    assert.equal(fromGuard?.reason, 'write');
+    assert.deepEqual(fromGuard?.statementIndexes, [0, 1]);
+    assert.equal(sqlOntology.extractSqlGuardSkip({ sqlOntologySkipped: true })?.reason, 'write');
+    assert.equal(sqlOntology.extractSqlGuardSkip({ ontologyGuard: { skipped: true } })?.reason, 'write');
+    assert.equal(sqlOntology.extractSqlGuardSkip({ success: true }), null);
+    assert.match(sqlOntology.guardSkipLabel(fromGuard), /Ranger/);
+    assert.match(sqlOntology.guardSkipLabel(fromGuard), /第 1、2 条/);
+    assert.doesNotMatch(sqlOntology.guardSkipLabel(fromGuard), /通过/);
+  });
 });

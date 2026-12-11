@@ -8,7 +8,7 @@ import {
   shouldUseAsyncExecution
 } from '../../api/codeExecution';
 import type { CodeExecutionResult, CodeExecutionRequest } from '../../api/codeExecution';
-import { extractSqlOntologyBlocked } from '../../api/sqlOntology';
+import { extractSqlOntologyBlocked, extractSqlGuardSkip, isWriteSql } from '../../api/sqlOntology';
 import type { SqlOntologyBlockedPayload } from '../../api/sqlOntology';
 
 // 语句拆分实现已下沉到 api/codeExecution（异步/同步判定也需要），此处保留导出以兼容既有消费方
@@ -77,6 +77,22 @@ export class SqlOntologyBlockedError extends Error {
     this.name = 'SqlOntologyBlockedError';
     this.ontologyBlock = block;
   }
+}
+
+/** 写场景（整段脚本含写语句）：守卫不拦截，交由 Ranger 鉴权。 */
+function isWriteTask(task: TaskItem): boolean {
+  return task.definition.codeType === 'sql' && isWriteSql(task.definition.code);
+}
+
+/** 后端若回传「写语句被守卫跳过」标记，归一化后挂到结果上供 UI 区分展示。 */
+function attachGuardSkip(result: CodeExecutionResult, definition: { codeType: string; code: string }): CodeExecutionResult {
+  if (definition.codeType === 'sql') {
+    const skip = extractSqlGuardSkip(result);
+    if (skip) {
+      result.guardSkip = skip;
+    }
+  }
+  return result;
 }
 
 /** 统一识别 409 拒绝通道；命中时抛结构化错误，未命中直接返回。 */
@@ -234,7 +250,7 @@ export class TaskExecutionService {
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') break;
 
-        const ontologyBlock = (error as { ontologyBlock?: SqlOntologyBlockedPayload }).ontologyBlock;
+        const ontologyBlock = isWriteTask(task) ? undefined : (error as { ontologyBlock?: SqlOntologyBlockedPayload }).ontologyBlock;
         const message = error instanceof Error ? error.message : String(error);
         task.status = 'FAILED';
         task.result = makeFailResult(task.id, message, ontologyBlock);
@@ -308,7 +324,7 @@ export class TaskExecutionService {
       if (pollResult.logs && (!result.outputLog || pollResult.logs.length > result.outputLog.length)) {
         result.outputLog = pollResult.logs;
       }
-      return result;
+      return attachGuardSkip(result, def);
     }
 
     // ── SQL / Python 代码执行路径 ──
@@ -343,7 +359,7 @@ export class TaskExecutionService {
       if (pollResult.logs && (!result.outputLog || pollResult.logs.length > result.outputLog.length)) {
         result.outputLog = pollResult.logs;
       }
-      return result;
+      return attachGuardSkip(result, def);
     } else {
       // 同步执行
       const res = await executeCode(body, signal);
@@ -353,7 +369,7 @@ export class TaskExecutionService {
       }
       task.executionId = res.data.executionId;
       this.notify();
-      return res.data;
+      return attachGuardSkip(res.data, def);
     }
   }
 

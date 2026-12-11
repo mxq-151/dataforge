@@ -7,8 +7,8 @@ import TabBar from '../../components/editor/TabBar';
 import { useDataSourceCache } from '../../contexts/DataSourceContext';
 import { dataExploreService } from '../../services/data-explore-service';
 import type { CodeExecutionResult } from '../../api/codeExecution';
-import { sqlOntologyApi, resolveGuardMode } from '../../api/sqlOntology';
-import type { SqlOntologyBlockedPayload, SqlOntologyValidation } from '../../api/sqlOntology';
+import { sqlOntologyApi, resolveGuardMode, isWriteSql } from '../../api/sqlOntology';
+import type { SqlOntologyBlockedPayload, SqlOntologyValidation, SqlGuardSkipInfo } from '../../api/sqlOntology';
 import type { OntologyMeta } from '../../api/envelope';
 import SqlOntologyIssuesPanel from './SqlOntologyIssuesPanel';
 import { useSqlCompletion } from '../../hooks/useSqlCompletion';
@@ -34,6 +34,7 @@ interface QueryResult {
   rowCount: number;
   outputLog?: string;
   sqlSnippet?: string;
+  guardSkip?: SqlGuardSkipInfo;
 }
 
 interface ExecutionHistoryItem {
@@ -46,6 +47,7 @@ interface ExecutionHistoryItem {
   sqlSnippet: string;
   affectedRows: number | null;
   rowCount: number | null;
+  guardSkip?: SqlGuardSkipInfo;
 }
 
 interface DataExploreEditorProps {
@@ -138,7 +140,8 @@ function mapTaskToHistoryItem(task: TaskItem): ExecutionHistoryItem {
     errorMessage: task.result?.errorMessage ?? null,
     sqlSnippet: snippet.length > 100 ? snippet.slice(0, 100) + '...' : snippet,
     affectedRows: task.result?.affectedRows ?? null,
-    rowCount: task.result ? computeRowCount(task.result) : null
+    rowCount: task.result ? computeRowCount(task.result) : null,
+    ...(task.result?.guardSkip ? { guardSkip: task.result.guardSkip } : {})
   };
 }
 
@@ -156,6 +159,7 @@ interface SerializedHistoryItem {
   sqlSnippet: string;
   affectedRows: number | null;
   rowCount: number | null;
+  guardSkip?: SqlGuardSkipInfo;
 }
 
 /** 把磁盘中的原始记录还原成领域对象（ISO 字符串 → Date） */
@@ -210,6 +214,8 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   const [_currentStatementIndex, setCurrentStatementIndex] = useState(-1);
   // 本地闸口（角色/单语句限制）错误：红色条，与后端语法/本体校验分层展示。
   const [localGateError, setLocalGateError] = useState<string | null>(null);
+  // 写场景（整段脚本含写语句）：不做本体校验，权限交由 Ranger；仅作中性说明。
+  const [writeScenario, setWriteScenario] = useState(false);
   // 后端 /sql/validate 结果（语法层 W_PARSE_FAILED + 本体规则 R1~R4）。
   const [ontologyValidation, setOntologyValidation] = useState<SqlOntologyValidation | null>(null);
   const [ontologyMeta, setOntologyMeta] = useState<OntologyMeta | undefined>(undefined);
@@ -484,7 +490,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         for (const task of taskSet.tasks) {
           if (task.status === 'SUCCESS' && task.result) {
             const qr = deriveQueryResult(task);
-            if (qr) results.push(qr);
+            if (qr) results.push({ ...qr, ...(task.result.guardSkip ? { guardSkip: task.result.guardSkip } : {}) });
           }
         }
         setQueryResults(results);
@@ -725,14 +731,24 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       return;
     }
 
-    // ② 后端本体校验：issues 面板按规则码分组；error 级 issue 阻止执行
-    const guard = await runOntologyGuard(sqlToExecute, selectedDataSource.datasourceName, selectedDataSource.id);
-    if (guard && !guard.validation.ok) {
-      const mode = resolveGuardMode(guard.validation);
-      // observe 观察期只提示不阻断；未知模式按 enforce 处理（不静默放行）。
-      if (mode !== 'observe') {
-        toast.warning('SQL 未通过本体校验，已阻止执行；请按 issues 面板修正后重试');
-        return;
+    // ② 写场景不做本体校验（政策：写语句由 Ranger 在引擎侧鉴权，守卫不拦截）
+    const isWriteScenario = isWriteSql(sqlToExecute);
+    setWriteScenario(isWriteScenario);
+    if (isWriteScenario) {
+      setOntologyValidation(null);
+      setOntologyMeta(undefined);
+      setOntologyBlocked(null);
+      setGuardUnavailable(null);
+    } else {
+      // 只读：后端本体校验，issues 面板按规则码分组；error 级 issue 阻止执行
+      const guard = await runOntologyGuard(sqlToExecute, selectedDataSource.datasourceName, selectedDataSource.id);
+      if (guard && !guard.validation.ok) {
+        const mode = resolveGuardMode(guard.validation);
+        // observe 观察期只提示不阻断；未知模式按 enforce 处理（不静默放行）。
+        if (mode !== 'observe') {
+          toast.warning('SQL 未通过本体校验，已阻止执行；请按 issues 面板修正后重试');
+          return;
+        }
       }
     }
 
@@ -1124,6 +1140,13 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         </div>
       )}
 
+      {/* 写场景：不做本体校验（中性说明，非拦截提示） */}
+      {writeScenario && (
+        <div className="sql-guard__notice sql-guard__notice--syntax de-editor__write-notice">
+          写语句不做 SQL 本体校验，数据权限由 Ranger 在引擎侧控制。
+        </div>
+      )}
+
       {/* 校验服务不可用（只读探索 fail-open）：黄色提示“未做本体校验” */}
       {guardUnavailable && (
         <div className="sql-guard__banner sql-guard__banner--stale">
@@ -1161,7 +1184,8 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           rowCount: r.rowCount,
           sqlSnippet: r.sqlSnippet,
           outputLog: r.outputLog,
-          success: true
+          success: true,
+          ...(r.guardSkip ? { guardSkip: r.guardSkip } : {})
         }))}
         onClearResults={handleClearResults}
         historyItems={executionHistory.map((item): HistoryItem => ({
@@ -1173,7 +1197,8 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
           errorMessage: item.errorMessage,
           sqlSnippet: item.sqlSnippet,
           affectedRows: item.affectedRows,
-          rowCount: item.rowCount
+          rowCount: item.rowCount,
+          ...(item.guardSkip ? { guardSkip: item.guardSkip } : {})
         }))}
         onClearHistory={handleClearHistory}
         onCancelExecution={handleCancelExecution}

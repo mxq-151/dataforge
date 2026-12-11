@@ -85,6 +85,94 @@ export interface SqlOntologyDisplayState {
 
 export type SqlOntologyGuardMode = 'off' | 'observe' | 'enforce';
 
+/**
+ * 写场景关键字（与设计文档 §4.5 一致）。
+ * 政策调整后写语句不再由 SQL 本体守卫拦截，改由 Ranger 在引擎侧鉴权；
+ * 该判定只用于「是否调用 validate」与结果展示区分，不参与拦截。
+ */
+const WRITE_KEYWORDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE', 'TRUNCATE', 'CREATE', 'ALTER', 'DROP']);
+const WITH_WRITE_KEYWORDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE']);
+
+/** 去掉注释与字符串字面量，避免把 'update' 之类的值当成关键字。 */
+function stripSqlNoise(sql: string): string {
+  return sql
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/'(?:''|[^'])*'/g, "''")
+    .replace(/"(?:""|[^"])*"/g, '""')
+    .trim();
+}
+
+/**
+ * 整段脚本是否为写场景：只要有一条写语句即按写场景处理（与文档 §4.5 一致）。
+ * 支持 `WITH ... INSERT` 这类首关键字不是写的语句；不做完整 SQL 解析。
+ */
+export function isWriteSql(sql: string): boolean {
+  const cleaned = stripSqlNoise(sql);
+  if (!cleaned) return false;
+  return cleaned
+    .split(';')
+    .map(statement => statement.trim())
+    .filter(Boolean)
+    .some(statement => {
+      const tokens = (statement.match(/[A-Za-z_]+/g) ?? []).map(token => token.toUpperCase());
+      const first = tokens[0] ?? '';
+      if (WRITE_KEYWORDS.has(first)) return true;
+      if (first === 'WITH') return tokens.slice(1).some(token => WITH_WRITE_KEYWORDS.has(token));
+      return false;
+    });
+}
+
+/**
+ * 后端「写语句被守卫跳过」标记。契约尚未固定字段名，这里集中归一化：
+ * 兼容 `guard/ontologyGuard/sqlOntology` 对象与若干布尔别名；缺失返回 null。
+ */
+export interface SqlGuardSkipInfo {
+  reason: string;
+  statementIndexes?: number[];
+}
+
+export function extractSqlGuardSkip(value: unknown): SqlGuardSkipInfo | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  const candidates = [asRecord(record.guard), asRecord(record.ontologyGuard), asRecord(record.sqlOntology)];
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    const status = String(candidate.status ?? '').toLowerCase();
+    if (candidate.skipped === true || status === 'skipped' || status === 'bypassed') {
+      const indexes = Array.isArray(candidate.statementIndexes)
+        ? candidate.statementIndexes.map(item => asNumber(item)).filter((item): item is number => item !== undefined)
+        : undefined;
+      return {
+        reason: asString(candidate.reason) ?? 'write',
+        ...(indexes && indexes.length > 0 ? { statementIndexes: indexes } : {})
+      };
+    }
+  }
+  const direct = record.sqlOntologySkipped === true
+    || record.ontologySkipped === true
+    || record.guardSkipped === true
+    || record.skippedByGuard === true;
+  if (!direct) return null;
+  const indexes = Array.isArray(record.skippedStatements)
+    ? record.skippedStatements.map(item => asNumber(item)).filter((item): item is number => item !== undefined)
+    : undefined;
+  return {
+    reason: asString(record.guardSkipReason) ?? 'write',
+    ...(indexes && indexes.length > 0 ? { statementIndexes: indexes } : {})
+  };
+}
+
+/** 写场景的守卫状态文案：必须与「校验通过」明确区分。 */
+export const GUARD_SKIP_NOTICE = '守卫未校验（写场景，交由 Ranger 鉴权）';
+
+export function guardSkipLabel(info?: SqlGuardSkipInfo | null): string {
+  if (!info) return '';
+  return info.statementIndexes && info.statementIndexes.length > 0
+    ? `${GUARD_SKIP_NOTICE} · 第 ${info.statementIndexes.map(index => index + 1).join('、')} 条`
+    : GUARD_SKIP_NOTICE;
+}
+
 export interface SqlOntologyIssueGroup {
   /** 语句序号（多语句时从 0 开始）；无法归属时为 0。 */
   statementIndex: number;

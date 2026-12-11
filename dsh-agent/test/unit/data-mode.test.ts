@@ -19,6 +19,7 @@ interface TestAgent {
 const ACP_ID = "sess-data"
 const NO_DATASOURCE_ID = "sess-no-datasource"
 const NO_ENGINE_ID = "sess-no-engine"
+const WRITE_ID = "sess-write"
 
 let root: string
 let contextDir: string
@@ -61,6 +62,7 @@ beforeAll(() => {
   writeContext(ACP_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" })
   writeContext(NO_DATASOURCE_ID)
   writeContext(NO_ENGINE_ID, { name: "dw_hive_prod", engineType: "" })
+  writeContext(WRITE_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" })
   delete process.env.DATAFORGE_SQL_DATASOURCE
   delete process.env.DATAFORGE_DSH_BRIDGE_URL
   process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR = contextDir
@@ -315,5 +317,78 @@ describe("data_validate_sql / data_run_sql", () => {
     expect(limited.error?.code).toBe("E_REPAIR_LIMIT")
     expect(limited.error?.message).toContain("用户")
     expect(calls.some(call => call.url.includes("/development/execution/execute"))).toBe(false)
+  })
+})
+
+describe("写场景（不再由本体守卫拦截，交由 Ranger 鉴权）", () => {
+  it("data_validate_sql 对写语句不做后端校验，返回 guard=skipped", async () => {
+    responder = () => {
+      throw new Error("写语句不应调用 validate")
+    }
+    const result = (await host.call(
+      "data_validate_sql",
+      { sql: "insert overwrite table dwd_orders select * from ods_orders" },
+      agentFor(WRITE_ID),
+    )) as { ok: boolean; data: Record<string, unknown> }
+
+    expect(result.ok).toBe(true)
+    expect((result.data.guard as Record<string, unknown>).status).toBe("skipped")
+    expect((result.data.guard as Record<string, unknown>).reason).toBe("write")
+    expect(result.data.issues).toEqual([])
+    expect(calls.some(call => call.url.includes("/sql/validate"))).toBe(false)
+  })
+
+  it("data_run_sql 对写语句跳过 validate 直接执行，且不进入修复上限", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/development/execution/execute")) {
+        return { code: 200, message: "ok", data: { success: true, executionId: "exec_w1", status: "SUCCESS", affectedRows: 10 } }
+      }
+      throw new Error(`写语句不应调用: ${url.pathname}`)
+    }
+
+    const result = (await host.call(
+      "data_run_sql",
+      { sql: "update dwd_orders set status = 'paid' where id = 1" },
+      agentFor(WRITE_ID),
+    )) as { ok: boolean; data: Record<string, unknown> }
+
+    expect(result.ok).toBe(true)
+    expect((result.data.guard as Record<string, unknown>).status).toBe("skipped")
+    expect(String(result.data.guardNotice)).toContain("Ranger")
+    expect(calls.some(call => call.url.includes("/sql/validate"))).toBe(false)
+    const execute = calls.find(call => call.url.includes("/development/execution/execute"))
+    expect(execute?.body).toMatchObject({ engineType: "hive", datasources: ["dw_hive_prod"] })
+  })
+
+  it("写语句若仍返回 409，按执行失败交还用户且不计修复次数", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/development/execution/execute")) {
+        return {
+          code: 409,
+          message: "blocked",
+          data: {
+            errorCode: "E_SQL_ONTOLOGY_BLOCKED",
+            issues: [{ code: "R0_GUARD_UNAVAILABLE", severity: "error", message: "legacy guard" }],
+          },
+        }
+      }
+      throw new Error(`写语句不应调用: ${url.pathname}`)
+    }
+
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const rejected = (await host.call(
+        "data_run_sql",
+        { sql: "delete from dwd_orders where id = 1" },
+        agentFor(WRITE_ID),
+      )) as { ok: boolean; data: Record<string, unknown>; error?: { code?: string; message?: string } }
+
+      expect(rejected.ok).toBe(false)
+      expect(rejected.error?.code).toBe("E_SQL_ONTOLOGY_BLOCKED")
+      expect(rejected.error?.message).toContain("Ranger")
+      // 不计入只读修复循环，也不会退化成 E_REPAIR_LIMIT。
+      expect(rejected.data.repair).toBeUndefined()
+      expect((rejected.data.guard as Record<string, unknown>).status).toBe("skipped")
+    }
+    expect(calls.some(call => call.url.includes("/sql/validate"))).toBe(false)
   })
 })

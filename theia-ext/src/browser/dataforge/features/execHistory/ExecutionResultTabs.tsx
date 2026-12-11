@@ -13,6 +13,8 @@ import {
   ChartPie
 } from 'lucide-react';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
+import { guardSkipLabel } from '../../api/sqlOntology';
+import type { SqlGuardSkipInfo } from '../../api/sqlOntology';
 import ChartAnalysisModal from './ChartAnalysisModal';
 import './ExecutionResultTabs.css';
 
@@ -26,6 +28,8 @@ export interface ResultItem {
   outputLog?: string;
   errorMessage?: string;
   success: boolean;
+  /** 写场景守卫未校验（后端标记）；与「校验通过」区分展示。 */
+  guardSkip?: SqlGuardSkipInfo;
 }
 
 /** 执行历史条目 */
@@ -39,6 +43,8 @@ export interface HistoryItem {
   sqlSnippet: string;
   affectedRows: number | null;
   rowCount: number | null;
+  /** 写场景守卫未校验（后端标记）；与「校验通过」区分展示。 */
+  guardSkip?: SqlGuardSkipInfo;
 }
 
 export type TabKey = 'results' | 'history';
@@ -453,6 +459,11 @@ export default function ExecutionResultTabs({
                           {item.success ? <CheckCircle size={14} /> : <XCircle size={14} />}
                           {item.success ? 'SUCCESS' : 'FAILED'}
                         </span>
+                        {item.success && item.guardSkip && (
+                          <span className="exec-tabs__guard-skip" title={guardSkipLabel(item.guardSkip)}>
+                            {guardSkipLabel(item.guardSkip)}
+                          </span>
+                        )}
                         {item.sqlSnippet && (
                           <span className="exec-tabs__sql-snippet" title={item.sqlSnippet}>
                             {item.sqlSnippet.length > 50 ? item.sqlSnippet.slice(0, 50) + '...' : item.sqlSnippet}
@@ -542,6 +553,12 @@ export default function ExecutionResultTabs({
 
                     <div className="exec-tabs__history-body">
                       <div className="exec-tabs__history-sql">{item.sqlSnippet}</div>
+
+                      {item.success && item.guardSkip && (
+                        <div className="exec-tabs__guard-skip exec-tabs__guard-skip--history">
+                          {guardSkipLabel(item.guardSkip)}
+                        </div>
+                      )}
 
                       {(item.affectedRows !== null || item.rowCount !== null) && (
                         <div className="exec-tabs__history-stats">

@@ -37,9 +37,42 @@ const DATA_SYSTEM_PROMPT = `# 角色
 - 不得为了让校验通过而删除 join、过滤条件或改变业务含义；校验失败先改语义错误本身。
 - 数据源与执行引擎由会话上下文注入（数据探索页数据源选择框当前选中项），工具参数不接受覆盖；
   若返回 E_SQL_DATASOURCE / E_SQL_ENGINE，提示用户先在数据源选择框选择数据源，不要自行编造名称。
+- 写语句（INSERT/UPDATE/DELETE/MERGE/TRUNCATE/CREATE/ALTER/DROP）不再由 SQL 本体守卫校验或拦截，
+  权限由 Ranger 在引擎侧控制：不要为写语句等待/修复本体规则问题，也不要声称写语句"已被守卫拦截"；
+  若执行被后端拒绝，按 Ranger 权限/数据源配置排查并交还用户。
 - 同一只读问题连续 3 次 data_run_sql 因规则被拒后，工具会返回 E_REPAIR_LIMIT：停止重试，把 issues 与你的判断交给用户确认口径/关系。
 - 返回 stale=true 时必须重新检索：说明「你的检索基于 N 版，当前已 M 版」，再规划。
 - 结论里必须带：使用的 SQL、口径说明、publishVersion、本次命中的 warning。`
+
+// ── 写场景判定（政策：写语句不再由 SQL 本体守卫拦截，改由 Ranger 鉴权）──
+const WRITE_KEYWORDS = new Set(["INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "CREATE", "ALTER", "DROP"]);
+const WITH_WRITE_KEYWORDS = new Set(["INSERT", "UPDATE", "DELETE", "MERGE"]);
+
+function stripSqlNoise(sql: string): string {
+  return sql
+    .replace(/--[^\n]*/g, " ")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/'(?:''|[^'])*'/g, "''")
+    .replace(/"(?:""|[^"])*"/g, '""')
+    .trim();
+}
+
+/** 整段脚本含任一写语句即按写场景处理（与设计文档 §4.5 一致）。 */
+function isWriteSql(sql: string): boolean {
+  const cleaned = stripSqlNoise(sql);
+  if (!cleaned) return false;
+  return cleaned
+    .split(";")
+    .map((statement) => statement.trim())
+    .filter(Boolean)
+    .some((statement) => {
+      const tokens = (statement.match(/[A-Za-z_]+/g) ?? []).map((token) => token.toUpperCase());
+      const first = tokens[0] ?? "";
+      if (WRITE_KEYWORDS.has(first)) return true;
+      if (first === "WITH") return tokens.slice(1).some((token) => WITH_WRITE_KEYWORDS.has(token));
+      return false;
+    });
+}
 
 interface DataRunState {
   turnId: string
@@ -220,7 +253,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<Record<string, unknown>>({
       name: "data_validate_sql",
-      description: "只校验不执行：返回全量 issues（规则码/级别/片段/建议/影响）与 publishVersion/stale。数据源取当前会话上下文，无需传 datasource。",
+      description: "只校验不执行：只读 SQL 返回全量 issues（规则码/级别/片段/建议/影响）与 publishVersion/stale；写语句不做本体校验（Ranger 鉴权），返回 guard.status=skipped。数据源取当前会话上下文，无需传 datasource。",
       parameters: objSchema(
         {
           sql: str,
@@ -237,6 +270,19 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         const selection = requireSessionDatasource(exec.agent)
         const sql = String(args.sql ?? "")
         const pinned = state.pinnedPublishVersion ?? runtime.publishVersion
+
+        if (isWriteSql(sql)) {
+          // 写场景不进入本体守卫：不调用 validate，也不产出可修复的规则 issues。
+          return ok({
+            ok: true,
+            parseable: true,
+            datasource: selection.name,
+            publishVersion: pinned ?? null,
+            issues: [],
+            guard: { status: "skipped", reason: "write" },
+            notice: "写语句不做 SQL 本体校验（由 Ranger 在引擎侧鉴权），无需修复规则问题",
+          })
+        }
 
         const envelope = await gateway.client.validateSql({
           sql,
@@ -268,7 +314,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<Record<string, unknown>>({
       name: "data_run_sql",
-      description: "执行 SQL：内置强制本体校验（error 级 issue 不执行并回灌，连续 3 次被拒返回 E_REPAIR_LIMIT）。数据源与 engineType 取当前会话上下文。",
+      description: "执行 SQL：只读语句内置强制本体校验（error 级 issue 不执行并回灌，连续 3 次被拒返回 E_REPAIR_LIMIT）；写语句不做本体校验，权限交由 Ranger。数据源与 engineType 取当前会话上下文。",
       parameters: objSchema(
         {
           sql: str,
@@ -285,7 +331,9 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         if (!sql.trim()) {
           throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: sql 不能为空")
         }
-        if (state.consecutiveRejections >= REPAIR_LIMIT) {
+        const write = isWriteSql(sql)
+        // 修复上限只对只读校验错误生效；写语句由 Ranger 鉴权，不进入守卫修复循环。
+        if (!write && state.consecutiveRejections >= REPAIR_LIMIT) {
           return {
             ok: false,
             data: {
@@ -306,52 +354,54 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         let notice: string | null = null
         let meta: OntologyMetaVO | undefined
 
-        const validation = await gateway.client.validateSql({
-          sql,
-          datasource: selection.name,
-          ...(typeof selection.id === "number" ? { datasourceId: selection.id } : {}),
-          ...(pinned !== undefined ? { publishVersion: pinned } : {}),
-          ...(typeof args.publishVersion === "number" ? { publishVersion: args.publishVersion } : {}),
-          ...(args.scene === "explore" || args.scene === "batch" ? { scene: args.scene } : {}),
-        })
-        meta = validation.meta
-        const data = validation.data as SqlOntologyValidateVO | undefined
-        if (!data) {
-          throw new ToolFailure(ErrCodes.E_SQL_GUARD_UNAVAILABLE, "E_SQL_GUARD_UNAVAILABLE: 校验服务未返回结果，按未校验处理，拒绝自动执行")
-        }
-        version = meta?.publishVersion ?? data.publishVersion
-        if (typeof version === "number") {
-          state.pinnedPublishVersion = version
-          runtime.publishVersion = version
-        }
-        issues = summarizeIssues(data.issues)
-        notice = staleNotice(meta)
+        if (!write) {
+          const validation = await gateway.client.validateSql({
+            sql,
+            datasource: selection.name,
+            ...(typeof selection.id === "number" ? { datasourceId: selection.id } : {}),
+            ...(pinned !== undefined ? { publishVersion: pinned } : {}),
+            ...(typeof args.publishVersion === "number" ? { publishVersion: args.publishVersion } : {}),
+            ...(args.scene === "explore" || args.scene === "batch" ? { scene: args.scene } : {}),
+          })
+          meta = validation.meta
+          const data = validation.data as SqlOntologyValidateVO | undefined
+          if (!data) {
+            throw new ToolFailure(ErrCodes.E_SQL_GUARD_UNAVAILABLE, "E_SQL_GUARD_UNAVAILABLE: 校验服务未返回结果，按未校验处理，拒绝自动执行")
+          }
+          version = meta?.publishVersion ?? data.publishVersion
+          if (typeof version === "number") {
+            state.pinnedPublishVersion = version
+            runtime.publishVersion = version
+          }
+          issues = summarizeIssues(data.issues)
+          notice = staleNotice(meta)
 
-        if (!data.ok) {
-          state.consecutiveRejections += 1
-          const reachedLimit = state.consecutiveRejections >= REPAIR_LIMIT
-          return {
-            ok: false,
-            data: withMeta(
-              {
-                ok: false,
-                parseable: data.parseable,
-                datasource: selection.name,
-                issues,
-                publishVersion: version ?? null,
-                statementCount: data.statements?.length ?? 0,
-                repair: { attempts: state.consecutiveRejections, limit: REPAIR_LIMIT },
-                ...(reachedLimit
-                  ? { repairExhausted: true, nextAction: "停止自动重试，把 issues 交还用户确认口径/关系" }
-                  : { nextAction: "按 issues 修复后再次调用 data_run_sql" }),
-                ...(notice ? { versionNotice: notice, stale: true } : {}),
+          if (!data.ok) {
+            state.consecutiveRejections += 1
+            const reachedLimit = state.consecutiveRejections >= REPAIR_LIMIT
+            return {
+              ok: false,
+              data: withMeta(
+                {
+                  ok: false,
+                  parseable: data.parseable,
+                  datasource: selection.name,
+                  issues,
+                  publishVersion: version ?? null,
+                  statementCount: data.statements?.length ?? 0,
+                  repair: { attempts: state.consecutiveRejections, limit: REPAIR_LIMIT },
+                  ...(reachedLimit
+                    ? { repairExhausted: true, nextAction: "停止自动重试，把 issues 交还用户确认口径/关系" }
+                    : { nextAction: "按 issues 修复后再次调用 data_run_sql" }),
+                  ...(notice ? { versionNotice: notice, stale: true } : {}),
+                },
+                meta,
+              ),
+              error: {
+                code: ErrCodes.E_SQL_ONTOLOGY_BLOCKED,
+                message: `SQL 未通过本体校验（第 ${state.consecutiveRejections}/${REPAIR_LIMIT} 次）：${issues[0]?.message ?? "存在 error 级规则问题"}`,
               },
-              meta,
-            ),
-            error: {
-              code: ErrCodes.E_SQL_ONTOLOGY_BLOCKED,
-              message: `SQL 未通过本体校验（第 ${state.consecutiveRejections}/${REPAIR_LIMIT} 次）：${issues[0]?.message ?? "存在 error 级规则问题"}`,
-            },
+            }
           }
         }
 
@@ -365,6 +415,29 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         const executionData = execution.data ?? {}
         const blocked = executionData.errorCode === "E_SQL_ONTOLOGY_BLOCKED" || execution.code === 409
         if (blocked) {
+          if (write) {
+            // 写语句不应再由守卫拒绝；若后端仍返回 409，按执行失败交还用户，不计入修复次数。
+            return {
+              ok: false,
+              data: withMeta(
+                {
+                  ok: false,
+                  datasource: selection.name,
+                  engineType: selection.engineType,
+                  issues: summarizeIssues(executionData.issues),
+                  guard: { status: "skipped", reason: "write" },
+                  executionId: executionData.executionId,
+                  statementCount: executionData.statementCount ?? 0,
+                  nextAction: "写语句由 Ranger 在引擎侧鉴权：请检查 Ranger 权限或数据源配置，不要通过修改 SQL 反复重试",
+                },
+                execution.meta ?? meta,
+              ),
+              error: {
+                code: ErrCodes.E_SQL_ONTOLOGY_BLOCKED,
+                message: "写语句不再由 SQL 本体守卫拦截；本次执行被后端拒绝，请检查 Ranger 权限或联系管理员",
+              },
+            }
+          }
           state.consecutiveRejections += 1
           return {
             ok: false,
@@ -389,7 +462,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         }
 
         if (executionData.success === false || executionData.status === "FAILED") {
-          // 规则已通过、执行自身失败：不计入修复次数，交给模型按错误信息判断。
+          // 规则已通过（或写场景未校验）、执行自身失败：不计入修复次数，交给模型按错误信息判断。
           return ok(
             withMeta(
               {
@@ -397,6 +470,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
                 datasource: selection.name,
                 engineType: selection.engineType,
                 issues,
+                ...(write ? { guard: { status: "skipped", reason: "write" } } : {}),
                 execution: executionData,
                 errorMessage: executionData.errorMessage ?? execution.message ?? "执行失败",
                 ...(notice ? { versionNotice: notice, stale: true } : {}),
@@ -414,6 +488,12 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
               datasource: selection.name,
               engineType: selection.engineType,
               issues,
+              ...(write
+                ? {
+                    guard: { status: "skipped", reason: "write" },
+                    guardNotice: "守卫未校验（写场景，交由 Ranger 鉴权）",
+                  }
+                : {}),
               publishVersion: version ?? null,
               execution: executionData,
               ...(notice ? { versionNotice: notice, stale: true } : {}),
