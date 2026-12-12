@@ -193,7 +193,14 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
     ...(fields.caliberVersion ? { caliberVersion: text(fields.caliberVersion) } : {}),
     ...(fields.dependsOnCleaning ? { dependsOnCleaning: text(fields.dependsOnCleaning) } : {}),
     ...(fields.sourceTable || fields.source ? { sourceTable: fields.sourceTable || fields.source } : {}),
-    ...(fields.time || fields.timeDimension ? { timeBinding: { eventTimeField: fields.time || fields.timeDimension } } : {}),
+    // 业务时间口径（中文描述）不能当 eventTimeField IRI：后端 R-M10 要求 confirmed SourceField。
+    // 只有显式声明的 IRI 才写 timeBinding，业务描述留在 timeBasis。
+    ...(fields.time || fields.timeDimension
+      ? { timeBasis: text(fields.time || fields.timeDimension) }
+      : {}),
+    ...(fields.eventTimeField || fields.timeFieldItem
+      ? { timeBinding: { eventTimeField: text(fields.eventTimeField || fields.timeFieldItem) } }
+      : {}),
     computation,
     sourceOfTruth: 'req-doc@dsh',
   };
@@ -225,10 +232,26 @@ function cleaningAsset(item: DesignDocItem): ProposalAssetContent {
     ...(fields.targetTable ? { table: fields.targetTable } : {}),
     ...(fields.target ? { ref: fields.target } : {}),
     ...(fields.targetFields || fields.sourceFields ? { fields: list(fields.targetFields || fields.sourceFields) } : {}),
-    ...(fields.targetLevel ? { level: fields.targetLevel } : {}),
+    ...(fields.targetLevel
+      ? { level: text(fields.targetLevel) }
+      : fields.targetField || fields.targetFields
+        ? { level: 'field' }
+        : fields.targetTable
+          ? { level: 'table' }
+          : { level: 'row' }),
   };
   const targetAssetIds = typedIds(fields.targetAssetId);
   if (targetAssetIds.length) target.assetIds = targetAssetIds;
+  // dedupe.keep 是后端封闭词表（first/last/max-of/min-of）；需求侧常写 latest/新/最后 等别名。
+  if (action === 'dedupe') {
+    const keepAliases: Record<string, string> = {
+      latest: 'last', newest: 'last', last: 'last', 最新: 'last', 最后: 'last', 保留最后: 'last',
+      first: 'first', oldest: 'first', earliest: 'first', 最早: 'first', 保留最早: 'first',
+      'max-of': 'max-of', 'min-of': 'min-of',
+    };
+    const keep = text(params['keep']);
+    if (keep) params['keep'] = keepAliases[keep.toLowerCase()] ?? keepAliases[keep] ?? keep;
+  }
   const executionOrder = Number(fields.executionOrder ?? 1);
   const payload: Record<string, unknown> = {
     ruleCode: item.code,
