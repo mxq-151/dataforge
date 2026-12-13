@@ -9,4 +9,5 @@ export * from './versioning';
 export * from './grain';
 export * from './grain-support';
 export * from './proposal';
+export * from './rule-sql';
 export * from './record-gate';

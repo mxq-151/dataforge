@@ -53,7 +53,11 @@ export function itemContentHash(item: DesignDocItem): string {
     proposedId: item.proposedId,
     docRef: item.docRef,
     fields: item.fields,
-    extra: item.extra,
+    // 后端校验回执是技术元数据，不是业务内容；刷新回执不应把条目标记为 changed，
+    // 也不应触发口径/清洗版本递增。其余 extra 仍参与内容指纹。
+    extra: item.extra?.sqlRuleValidation
+      ? Object.fromEntries(Object.entries(item.extra).filter(([key]) => key !== "sqlRuleValidation"))
+      : item.extra,
   }))
 }
 

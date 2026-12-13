@@ -147,6 +147,80 @@ export interface SqlOntologyValidateRequestVO {
   scene?: "explore" | "batch"
 }
 
+// ── SQL → Metric/CleaningRule/QualityRule 只读提取预览 ─────────────
+
+export interface SqlRuleParseRequestVO {
+  sql: string
+  dialect?: string
+  defaultDatabase?: string
+  storageEngine?: string
+  catalogScope?: "workspace" | "published" | string
+  publishVersion?: number
+  businessInputs?: Record<string, Record<string, unknown>>
+}
+
+export interface SqlRuleRequiredInputVO {
+  path: string
+  reason: string
+}
+
+export interface SqlRuleSourceLocationVO {
+  statementIndex: number
+  line?: number
+  column?: number
+  start?: number
+  end?: number
+  statementSql?: string
+}
+
+export interface SqlRuleCandidateVO {
+  entityType: "Metric" | "CleaningRule" | "QualityRule" | string
+  code: string | null
+  name?: string | null
+  assetId?: string | null
+  status: "READY" | "NEEDS_INPUT" | "UNSUPPORTED" | string
+  confidence?: string
+  location?: SqlRuleSourceLocationVO | null
+  expressionSql?: string | null
+  payload?: Record<string, unknown> | null
+  relations?: Record<string, unknown> | null
+  evidence?: Record<string, unknown> | null
+  requiredInputs?: SqlRuleRequiredInputVO[]
+  warnings?: string[]
+  defaulted?: string[]
+}
+
+export interface SqlRuleUnmappedVO {
+  code?: string | null
+  entityType?: string | null
+  reasonCode?: string | null
+  message?: string | null
+  location?: SqlRuleSourceLocationVO | null
+  sql?: string | null
+}
+
+export interface SqlRuleDiagnosticVO {
+  code: string
+  severity: "error" | "warning" | string
+  message: string
+  location?: SqlRuleSourceLocationVO | null
+}
+
+export interface SqlRuleParseResultVO {
+  parserVersion: string
+  catalog?: {
+    scope?: string
+    publishVersion?: number | null
+    complete?: boolean
+    warning?: string | null
+    partitions?: Array<Record<string, unknown>>
+  }
+  items: SqlRuleCandidateVO[]
+  unmapped: SqlRuleUnmappedVO[]
+  diagnostics: SqlRuleDiagnosticVO[]
+  stats?: Record<string, number>
+}
+
 export interface SearchResourcesRequestVO {
   query: string
   publishVersion?: number
@@ -467,6 +541,11 @@ export class OntologyClient {
   /** SQL 本体校验：规则只在后端实现，这里只透传结果与 meta。 */
   async validateSql(req: SqlOntologyValidateRequestVO): Promise<OntologyEnvelope<SqlOntologyValidateVO>> {
     return this.requestEnvelope<SqlOntologyValidateVO>("/ontology/v2/sql/validate", { method: "POST", body: req })
+  }
+
+  /** SQL → 三类治理规则候选的只读解析与契约校验；不创建草稿、不写本体。 */
+  async parseSqlRules(req: SqlRuleParseRequestVO): Promise<SqlRuleParseResultVO> {
+    return this.request<SqlRuleParseResultVO>("/ontology/v2/sql/parse", { method: "POST", body: req })
   }
 
   /**

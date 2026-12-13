@@ -51,8 +51,15 @@ export function createHost(): TestHost {
     logger: { info() {}, warn() {}, error() {} },
     systemPrompt: {
       section(input: { name: string; order?: number; text: string | ((context: { agent?: { name?: string } }) => string) }) {
+        const agentName = input.name.includes("docs")
+          ? "docs-agent"
+          : input.name.includes("data")
+            ? "data-agent"
+            : input.name.includes("onto")
+              ? "onto-agent"
+              : "code-agent"
         const text = typeof input.text === "function"
-          ? input.text({ agent: { name: input.name.includes("docs") ? "docs-agent" : "code-agent" } })
+          ? input.text({ agent: { name: agentName } })
           : input.text
         promptSections.push({ name: input.name, text })
       },

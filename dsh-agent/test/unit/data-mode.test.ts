@@ -105,6 +105,16 @@ function callBody(index = -1) {
   return call.body as Record<string, unknown>
 }
 
+describe("data-agent 输出约束", () => {
+  it("要求比较级、合计和子集计数必须由已执行结果复核", () => {
+    const prompt = host.promptSections.map(section => section.text).join("\n")
+    expect(prompt).toContain("比较级/最高级")
+    expect(prompt).toContain("不得凭印象写反")
+    expect(prompt).toContain("合计、占比、率值、子集数量与差异拆解必须由对应结果行重算")
+    expect(prompt).toContain("若发现总量与子集矛盾，先补执行一条核对 SQL")
+  })
+})
+
 describe("data_search_ontology", () => {
   it("命中里没有指标/术语/业务域时给出 semanticHint（不声称全局缺失）", async () => {
     responder = url => {

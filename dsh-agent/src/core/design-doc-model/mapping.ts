@@ -228,12 +228,26 @@ export function mergeModelItems(current: DesignDocItem[], incoming: DesignDocIte
     // 只按 code 归并会把它写成第二条规则。命中已登记身份时归并到既有条目。
     const targetCode = codeByIdentity.get(identityOf(item)) ?? item.code.toUpperCase();
     const previous = byCode.get(targetCode);
+    // SQL 校验回执只能来自此前已落盘的旧条目，绝不能采信工具入参里的
+    // extra.sqlRuleValidation：否则调用方可以伪造 READY 回执绕过后端 parse。
+    const incomingExtra = { ...(item.extra ?? {}) };
+    delete incomingExtra.sqlRuleValidation;
     const merged: DesignDocItem = {
       ...previous,
       ...item,
       // 既有条目的文档侧稳定 code 不能被别名覆盖（否则 C01 会被改名为 cln_*）。
       code: previous?.code ?? item.code,
       fields: { ...previous?.fields, ...item.fields },
+      ...(previous || item.extra
+        ? {
+            extra: {
+              ...(item.extra ? incomingExtra : previous?.extra),
+              ...(previous?.extra?.sqlRuleValidation
+                ? { sqlRuleValidation: previous.extra.sqlRuleValidation }
+                : {}),
+            },
+          }
+        : {}),
       ...(previous?.assetId && !item.assetId ? { assetId: previous.assetId } : {}),
       ...(previous?.proposedId && !item.proposedId ? { proposedId: previous.proposedId } : {}),
       ...(previous?.docRef && !item.docRef ? { docRef: previous.docRef } : {}),

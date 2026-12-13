@@ -23,6 +23,21 @@ export interface ProposalAssetContent {
   relations: Record<string, unknown>;
 }
 
+/** 后端 /sql/parse 返回的 READY 候选；proposal 只信任本次实时解析结果。 */
+export interface ProposalRuleValidation {
+  entityType: 'Metric' | 'CleaningRule' | 'QualityRule' | string;
+  code: string | null;
+  status: string;
+  assetId?: string | null;
+  payload?: Record<string, unknown> | null;
+  relations?: Record<string, unknown> | null;
+  evidence?: Record<string, unknown> | null;
+  parserVersion?: string;
+  publishVersion?: number | null;
+  /** 本次 parse 实际发送的调用方治理输入（非后端返回），用于安全回填 sourceTable/version 等。 */
+  validatedInputs?: Record<string, unknown>;
+}
+
 export interface ProposalAsset {
   collection: DesignDocProposalCollection;
   entityType: 'Metric' | 'CleaningRule' | 'QualityRule' | 'AcceptanceItem' | 'DeliveryObject';
@@ -168,15 +183,9 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
   const sourceAssetIds = typedIds(fields.sourceAssetId);
   const dimensions = typedIds(fields.drill ?? fields.dimensions);
   const caliber = fields.caliber ?? fields.meaning;
-  const fn = caliber.match(/\b(SUM|COUNT|AVG|MAX|MIN)\s*\(/i)?.[1]?.toLowerCase();
-  const computation: Record<string, unknown> = fields.computation
-    ? parseJsonObject(fields.computation)
-    : {
-        kind: fn ? 'agg' : 'expr',
-        ...(fn ? { fn } : {}),
-        ...(caliber ? { formula: caliber } : {}),
-        ...(fields.filter ? { nullHandling: fields.filter } : {}),
-      };
+  // computation 是 SQL 已表达的实现结构，必须来自后端 READY 候选；
+  // 这里仅保留空占位，生成计划后由 validatedRuleContent 覆盖。
+  const computation: Record<string, unknown> = {};
   const payload: Record<string, unknown> = {
     code: item.code,
     name: item.name || fields.name || item.code,
@@ -202,6 +211,8 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
       ? { timeBinding: { eventTimeField: text(fields.eventTimeField || fields.timeFieldItem) } }
       : {}),
     computation,
+    // 业务口径（caliber）来自 1.4；computation/materialization 等实现字段
+    // 由后端 READY 候选统一覆盖，禁止直接信任模型 JSON。
     sourceOfTruth: 'req-doc@dsh',
   };
   const relations: Record<string, unknown> = {
@@ -223,8 +234,9 @@ function cleaningAsset(item: DesignDocItem): ProposalAssetContent {
   const fields = item.fields;
   const rawAction = text(fields.action ?? fields.phase).toLowerCase();
   const action = CLEANING_ACTION_ALIASES[rawAction] ?? rawAction;
-  const params = parseJsonObject(fields.params);
-  if (fields.expression && params.expression === undefined) params.expression = fields.expression;
+  // params 与 expression 属于规则实现，统一由后端 READY 候选覆盖；
+  // 这里只放异常处理/优先级等治理元数据，不再读取 fields.params/expression。
+  const params: Record<string, unknown> = {};
   if (fields.exception && params.exceptionHandling === undefined) params.exceptionHandling = fields.exception;
   if (fields.priority && params.priority === undefined) params.priority = fields.priority;
   if (fields.version && params.effectiveVersion === undefined) params.effectiveVersion = fields.version;
@@ -267,7 +279,6 @@ function cleaningAsset(item: DesignDocItem): ProposalAssetContent {
     params,
     ...(fields.sourceTable || fields.source ? { sourceTable: fields.sourceTable || fields.source } : {}),
     ...(fields.scope ? { scope: fields.scope } : {}),
-    ...(fields.materialization ? { materialization: fields.materialization } : {}),
     ...(fields.rulesetCode ? { rulesetCode: fields.rulesetCode } : {}),
     ...(fields.cleaningVersion || fields.version ? { cleaningVersion: fields.cleaningVersion || fields.version } : {}),
     ...(fields.predecessorCleaning ? { predecessorCleaning: text(fields.predecessorCleaning) } : {}),
@@ -311,7 +322,8 @@ function qualityAsset(item: DesignDocItem): ProposalAssetContent {
     name: item.name || fields.name || item.code,
     ruleType,
     severity: normalizeQualitySeverity(text(fields.severity)) || 'P1',
-    ...(fields.expression ? { expression: fields.expression } : {}),
+    // expression/checkSql/params 等实现内容由后端 READY 候选覆盖；
+    // fields.threshold 是治理阈值，不是可执行 SQL，保留业务值。
     ...(fields.threshold ? { threshold: fields.threshold } : {}),
     ...(fields.owner ? { owner: fields.owner } : {}),
     remediation: {
@@ -383,6 +395,8 @@ export function buildDesignDocProposalPlan(input: {
   model: DesignDocModel;
   docPath: string;
   projectName: string;
+  /** 本次实时后端解析结果，key 为规则 code（大小写不敏感）；活跃三类规则缺一不可。 */
+  ruleValidations: Record<string, ProposalRuleValidation>;
 }): DesignDocProposalPlan {
   const docPath = input.docPath.replace(/\\/g, '/');
   const fileName = docPath.split('/').pop() ?? docPath;
@@ -391,6 +405,11 @@ export function buildDesignDocProposalPlan(input: {
   const deliveryIds = new Map<string, string>();
   for (const item of input.model.deliveryObjects) {
     deliveryIds.set(item.code, resolveProposalAssetId('deliveryObjects', docPath, item));
+  }
+
+  const validations = new Map<string, ProposalRuleValidation>();
+  for (const [code, validation] of Object.entries(input.ruleValidations ?? {})) {
+    validations.set(code.toLowerCase(), validation);
   }
 
   const assets: ProposalAsset[] = [];
@@ -406,10 +425,54 @@ export function buildDesignDocProposalPlan(input: {
         case 'deliveryObjects': content = deliveryAsset(item, metricIds); break;
         case 'acceptanceItems': content = acceptanceAsset(item, deliveryIds, metricIds); break;
       }
+      if (!removed && (collection === 'indicators' || collection === 'cleaningRules' || collection === 'qualityRules')) {
+        const expectedType = collection === 'indicators' ? 'Metric' : collection === 'cleaningRules' ? 'CleaningRule' : 'QualityRule';
+        const validation = validations.get(item.code.toLowerCase());
+        if (!validation
+          || validation.status !== 'READY'
+          || validation.entityType !== expectedType
+          || String(validation.code ?? '').toLowerCase() !== item.code.toLowerCase()) {
+          throw new Error(`E_SQL_RULE_VALIDATION_REQUIRED: ${item.code} 缺少本次后端 READY 校验，拒绝生成回写计划`);
+        }
+        const generated = content;
+        // 从后端候选开始，只回填白名单中的业务/治理字段；sourceTable、target、
+        // timeBinding、computation、params、expression、materialization、fromField/on
+        // 等实现或血缘字段即使候选缺失，也不得回退到可被直接修改的模型 JSON。
+        const businessKeys = collection === 'indicators'
+          ? ['code', 'name', 'definition', 'meaning', 'domainCode', 'domain', 'caliber', 'grain', 'unit', 'precision', 'owner', 'refresh', 'additivity', 'caliberVersion', 'dependsOnCleaning', 'timeBasis', 'sourceOfTruth']
+          : collection === 'cleaningRules'
+            ? ['ruleCode', 'name', 'sourceTable', 'rulesetCode', 'cleaningVersion', 'predecessorCleaning', 'scope', 'idempotency', 'executionOrder', 'owner']
+            : ['code', 'name', 'severity', 'threshold', 'owner', 'remediation'];
+        const payload: Record<string, unknown> = { ...(validation.payload ?? {}) };
+        for (const key of businessKeys) {
+          if (payload[key] !== undefined) continue;
+          // sourceTable/rulesetCode/version/remediation 等必须优先取本次 parse 实际发送值；
+          // 只有请求未提供的版本血缘/责任人/展示阈值等才回退到生成器的业务字段。
+          const fromRequest = validation.validatedInputs?.[key];
+          if (fromRequest !== undefined && fromRequest !== '') payload[key] = fromRequest;
+          else if (generated.payload[key] !== undefined) payload[key] = generated.payload[key];
+        }
+        const relations: Record<string, unknown> = { ...(validation.relations ?? {}) };
+        if (collection === 'indicators' && generated.relations.sliceableBy !== undefined && relations.sliceableBy === undefined) {
+          // 下钻维度是业务语义；fromField 是 SQL 推导的实现血缘，只采用后端结果。
+          relations.sliceableBy = generated.relations.sliceableBy;
+        }
+        if (collection === 'indicators' && typeof validation.evidence?.expressionSql === 'string') {
+          // computationBasis 只接受后端从本轮 SQL 提取的表达式；模型同名字段不可直接信任。
+          payload.computationBasis = validation.evidence.expressionSql;
+        }
+        content = { payload, relations };
+      }
+      const validation = (collection === 'indicators' || collection === 'cleaningRules' || collection === 'qualityRules')
+        ? validations.get(item.code.toLowerCase())
+        : undefined;
       assets.push({
         collection,
         entityType: ENTITY_TYPES[collection],
-        assetId,
+        // 清洗版本的正式资产 ID 由后端解析候选给出；指标/质检沿用文档稳定身份。
+        assetId: !removed && collection === 'cleaningRules' && validation?.assetId
+          ? validation.assetId
+          : assetId,
         code: item.code || `#${index + 1}`,
         removed,
         content,

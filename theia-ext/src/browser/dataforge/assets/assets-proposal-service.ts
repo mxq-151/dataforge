@@ -21,6 +21,7 @@ import {
   type DesignDocProposalPlan,
 } from '../../../common/design-doc-model';
 import { workspaceAssetsApi } from '../api/workspaceAssets';
+import { validateProposalRules } from '../api/sqlRuleValidation';
 import { ApiError } from '../api';
 
 const asMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -269,7 +270,15 @@ export class AssetsProposalService {
     }
     const projectName = this.dataforge.selectedProject?.name?.trim();
     if (!projectName) return { ok: false, error: '缺少当前项目名称，无法生成 batchId' };
-    const plan = buildDesignDocProposalPlan({ model, docPath, projectName });
+    // 预览与确认提交都重新实时 parse：不信模型中的旧回执、computation/params/expression。
+    const validation = await validateProposalRules(model);
+    if (!validation.ok) return { ok: false, error: validation.error };
+    const plan = buildDesignDocProposalPlan({
+      model,
+      docPath,
+      projectName,
+      ruleValidations: validation.validations,
+    });
     if (plan.assets.length === 0) return { ok: false, error: '设计模型中没有可提交的条目' };
     return { ok: true, plan, docPath };
   }

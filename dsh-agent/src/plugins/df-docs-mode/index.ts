@@ -29,6 +29,22 @@ import { mergeModelItems, type ModelCollection } from "../../core/design-doc-mod
 import { cleaningFingerprint } from "../../../../theia-ext/src/common/design-doc-model"
 import { formatForeignKeySpec, parseEngineConstraints } from "../../core/protocol/ddl-constraints"
 import { issueSignature, splitIssuesByBaseline, splitIssuesBySignatures } from "../../core/design-doc-model/issue-diff"
+import {
+  activeRuleEntries,
+  currentMappingReceipt,
+  isReceiptCurrent,
+  rememberIssuedMappingReceipts,
+  ruleMappingRefs,
+  ruleSqlForItem,
+  validateRuleItems,
+  validateRuleMappings,
+  wasMappingReceiptIssued,
+  withMappingValidationReceipt,
+  withValidationReceipt,
+  type SqlRuleCollection,
+  type SqlRuleValidationIssue,
+} from "../../core/design-doc-model/sql-rule-validation"
+import { hasRuleSqlAnchor } from "../../../../theia-ext/src/common/design-doc-model/rule-sql"
 import { preflightDesignDocModel } from "../../core/design-doc-model/preflight"
 import { designDocRelativePath } from "../../core/design-doc-model/document"
 import { projectDesignDocModel, verifyDesignDocModel, defaultLayerPurpose, createDocumentFromDesignDocModel, isMergedDesignDoc, upgradeDesignDocument, type DesignDocModel, type DesignDocItem } from "../../../../theia-ext/src/common/design-doc-model"
@@ -60,7 +76,12 @@ const DOCS_SYSTEM_PROMPT = `# 角色
 0b. 生成方式（按顺序执行）：
    1) 建骨架：调用 docs_scaffold kind=design 生成单文档；两部分章节固定，不要增删或改编号。
    2) 写分析需求：先探查已发布本体与源表字段，再把指标、清洗、质检、验收与交付对象作为结构化条目，用 docs_designDoc operation=upsert 写入（1.4~1.8、1.10 节由模型自动投影）；1.1~1.3、1.9 用行级写作工具补充业务背景、数据现状、主题划分与口径假设。指标要尽量多挖，体现数据价值。
-   3) 写数仓设计：先完成分层选型，再用 docs_designDoc operation=design 提交 layers（层选型，必须显式给出）+ tableMappings（交付对象→物理表，携带物化表达式 expression 与上游来源表 sources）+ cleaningMappings（清洗规则→物理实现）+ qualityMappings（质检规则→物理检测目标），工具会重写 2.1~2.5 节，不生成第二份文档。cleaningMappings 逐条覆盖分析需求的清洗规则（ruleCode → 源表/目标表/目标层级/实现表达式）；qualityMappings 逐条覆盖质检规则（ruleCode → 物理表.字段/规则类型/表达式/阈值），ruleCode 不存在会被阻断；响应携带内联预检 preflight，存在 error 当场修复。分层评估基准：默认至少 ods/dwd/dim；各层定义与选层判据（判据不满足就不得建该层）：
+      【三类规则 SQL 后端硬门禁】新增/修改 indicators/cleaningRules/qualityRules 时，必须在每条 item.fields.validationSql 提供一段完整、可解析的 SELECT/检查 SQL，并在 SQL 前写与 item.code 完全一致的锚点；工具会调用后端 /ontology/v2/sql/parse，只有唯一匹配候选 READY、无 error/unmapped/requiredInputs 才会落盘。不要把中文口径、省略号、INSERT 脚本或多条无关规则塞进 validationSql。失败时按 itemRef + requiredInputs + diagnostic 修复 SQL/字段后重试；后端不可用同样阻断，不得跳过。
+      · 指标：-- @metric: <code> target=<SELECT输出别名> name=<中文名> additivity=additive|semi_additive|non_additive [unit=... direction=... indicatorKind=... sourceTable=...]。多输出必须写 target；COUNT(*) 改为 COUNT(具体字段)；sourceTable 仅在多表/CTE 无法唯一确定主表时显式给。
+      · 清洗：-- @cleaning: <code> action=<封闭动作> [target=<输出别名>] [rulesetCode=... cleaningVersion=v1 ...]；@rule 仅为旧别名。filter-rows 整行过滤禁止 target，锚点绑定 WHERE 谓词；字段级动作必须写 target。dedupe 的 PARTITION BY、fill-missing 的 COALESCE、normalize-type 的 CAST 等必须由 SQL 真实表达，不能只写在注释里。
+      · 质检：-- @quality: <code> type=NOT_NULL|PRIMARY_KEY_UNIQUE|VALUE_RANGE|ROW_COUNT_FLUCTUATION|ROW_COUNT_MOM|UPSTREAM_DOWNSTREAM_RECON|METRIC_CONSISTENCY。禁止在注释/businessInputs 写 sourceTable、column/fromFields；NOT_NULL/VALUE_RANGE 的 WHERE/HAVING 必须只引用一个带表别名的被检查字段，多字段拆成多条规则；PRIMARY_KEY_UNIQUE 用 GROUP BY 表达键；对账/一致性提供必要 comparison/metricRef，失败处置通过 fields.handling/trigger 或 remediation 提供。
+      · 禁止再写 fromFields，以及 SQL 已表达的聚合/JOIN/WHERE/窗口/CAST/COALESCE 结构、phase/joinPath/fanOut/主键/关联基数、rulesetCode/cleaningVersion/remediation/阈值/基线周期/metricRef/字段资产 ID 等“调用方负责或应由 SQL/库表推导”的重复信息（确为后端必填业务输入时，只能通过 fields.businessInputs 或规范允许的字段提供）。
+   3) 写数仓设计：先完成分层选型，再用 docs_designDoc operation=design 提交 layers（层选型，必须显式给出）+ tableMappings（交付对象→物理表，携带物化表达式 expression 与上游来源表 sources）+ cleaningMappings（清洗规则→物理实现）+ qualityMappings（质检规则→物理检测目标），工具会重写 2.1~2.5 节，不生成第二份文档。【物理实现一致性】新增/修改且关联指标/清洗/质检规则的 mapping，只要 expression 非空，expression 本身就必须是带对应 @metric/@cleaning/@quality 锚点的完整 SELECT/检查 SQL；后端直接解析这段实际会回写本体的 expression，不能再用另一段 validationSql 代替。没有 expression 的纯目标映射才可只给 validationSql。一行 tableMapping 物化多个指标时，需在 expression 中为每个指标提供对应锚点的独立语句，或拆成多行映射，禁止用 A 指标的 SQL 冒充 B 指标。cleaningMappings 逐条覆盖分析需求的清洗规则（ruleCode → 源表/目标表/目标层级/实现表达式）；qualityMappings 逐条覆盖质检规则（ruleCode → 物理表.字段/规则类型/表达式/阈值），ruleCode 不存在会被阻断；响应携带内联预检 preflight，存在 error 当场修复。分层评估基准：默认至少 ods/dwd/dim；各层定义与选层判据（判据不满足就不得建该层）：
       - dwd 明细层：一行 = 一次业务过程动作（下单、支付、发货、评价等）；对源表做清洗/标准化/维度退化，不做跨业务过程聚合。
       - dws 汇总层：按主题 + 常用维度组合的轻度聚合宽表；仅当 ≥2 个指标或 ≥2 个应用共享同一聚合口径时才建，否则 dwd 直接支撑 ads，不建 dws。
       - ads 应用层：面向单个应用/报表/接口的最终结果表，粒度与展示一致；不要求跨应用复用。
@@ -78,7 +99,7 @@ e. 依赖声明：指标必填 dependsOnCleaning —— 口径、过滤条件或
 # 提交前自检（下列规则都是确定性门禁，未通过会被阻断，不要靠猜）
 【写 1.5 数据清洗时】
 · action 只能取封闭词表：normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom。
-· params 按动作必填：map-code→mapRef+unmappedPolicy；fill-missing→strategy；normalize-type→fromType+toType+unparsablePolicy；handle-outlier→method+bounds；dedupe→keys+keep；filter-rows→predicate+keep；convert-unit→fromUnit+toUnit；repair-key→kind+orphanPolicy；derive-*→对应表达式项。dedupe/filter-rows 的目标层级不能是 field。
+· params 按动作必填：map-code→mapRef+unmappedPolicy；fill-missing→strategy；normalize-type→fromType+toType+unparsablePolicy；handle-outlier→method（数值阈值的 bounds 由 SQL 字面量推导；字段/时间比较无需 bounds）；dedupe→keys+keep；filter-rows→predicate+keep；convert-unit→fromUnit+toUnit；repair-key→kind+orphanPolicy；derive-*→对应表达式项。dedupe/filter-rows 的目标层级不能是 field。
 【写 1.6 质检规则时】
 · ruleType 取 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY。
 · trigger 只能 on-load 或 periodic（daily/monthly/每日 等周期词会被归一为 periodic，其它值阻断）。
@@ -265,6 +286,47 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }
   }
 
+  const ruleValidationOptions = {
+    dialect: process.env.DATAFORGE_SQL_DIALECT ?? "hive",
+    storageEngine: process.env.DATAFORGE_SQL_STORAGE_ENGINE ?? "hive",
+    catalogScope: "published" as const,
+  }
+  // 已签收 mapping 清单按工作区+文档隔离；只存不可逆 scope hash，不泄露项目路径。
+  const receiptScopeFor = (docPath: string): string => {
+    const root = workspaceForCurrentCall(config)
+    return sha256Text(`${root}\u0000${docPath.replaceAll("\\", "/")}`)
+  }
+  const validationOptions = (options: { publishVersion?: number } = {}) => ({
+    ...ruleValidationOptions,
+    ...(options.publishVersion !== undefined ? { publishVersion: options.publishVersion } : {}),
+  })
+  const validateRules = async (
+    entries: Array<{ collection: SqlRuleCollection; item: DesignDocItem; model?: DesignDocModel }>,
+    options: { reuseCurrent?: boolean; publishVersion?: number } = {},
+  ) => {
+    const result = await validateRuleItems({
+      client: gateway.client,
+      entries,
+      reuseCurrent: options.reuseCurrent ?? false,
+      options: validationOptions(options),
+    })
+    return result
+  }
+  const validateMappings = async (
+    entries: Array<{ collection: SqlRuleCollection; item: DesignDocItem; ref: ReturnType<typeof ruleMappingRefs>[number] }>,
+  ) => validateRuleMappings({ client: gateway.client, entries, options: validationOptions() })
+  const sqlRuleFailure = (
+    issues: SqlRuleValidationIssue[],
+    extra: Record<string, unknown> = {},
+  ) => ok({
+    ok: false,
+    code: "E_SQL_RULE_VALIDATION_FAILED",
+    message: `SQL 转本体后端校验未通过（${issues.length} 项）；文档与模型未写入。请按 itemRef/requiredInputs/diagnostic 修复后重试，禁止绕过。`,
+    issues,
+    passed: false,
+    ...extra,
+  })
+
   const tools = [
     defineTool<{ kind: "design"; domain: string }>({
       name: "docs_scaffold",
@@ -325,6 +387,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       layers?: Array<{ code: string; purpose?: string }>
       tableMappings?: Array<{
         code?: string
+        /** 与 expression 配套的完整规则校验 SQL；expression 自身带锚点时可省略。 */
+        validationSql?: string
         /** ads 层（面向应用的最终表）必填；ods/dim/dwd/dws 中间层可缺省。 */
         deliveryCode?: string
         layer: string
@@ -337,6 +401,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       }>
       cleaningMappings?: Array<{
         code?: string
+        validationSql?: string
         ruleCode: string
         sourceTable?: string
         targetTable?: string
@@ -349,6 +414,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       }>
       qualityMappings?: Array<{
         code?: string
+        validationSql?: string
         ruleCode: string
         targetTable?: string
         targetField?: string
@@ -361,7 +427,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       }>
     }>({
       name: "docs_designDoc",
-      description: "维护并校验结构化设计文档模型。validate 严格检查 hash/投影/记录映射并返回引用真实性预检；upsert 按稳定 code 批量更新并重新投影；finalize 是定稿门禁，预检存在阻断级错误时直接失败（E_PREFLIGHT_FAILED）；design 写入数仓设计段（分层选型 layers + 交付对象→物理表映射 tableMappings（支持 expression 物化表达式与 sources 上游来源）+ 清洗规则物理实现 cleaningMappings + 质检规则物理检测目标 qualityMappings，整体替换，layers 必须显式提交，purpose 缺省时自动回填标准分层定义）并重写同一文档的第 2 部分「数仓设计」，响应携带内联预检结果。cleaningMappings/qualityMappings 的 ruleCode 必须是设计文档模型中已有的清洗/质检规则。分层只允许在 design 轮定义；禁止绕过本工具修改文档托管章节。易踩的确定性门禁：① 清洗 action 取封闭词表且 params 按动作必填（map-code→mapRef+unmappedPolicy、dedupe→keys+keep、fill-missing→strategy 等），质检 ruleType/trigger/severity 同样有封闭词表；② 质检 targetField 必须是目标表的真实列，不能抄源表/ODS 列名；③ 清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层；④ 上游来源、清洗目标、质检目标都必须落在 tableMappings 或已发布资产；⑤ 非 ods 层映射必须给 expression，且每条清洗/质检规则都要有物理映射；⑥ 表 grain 必须覆盖交付对象业务粒度，指标行粒度要能被上游 dwd 事实表支撑（需上卷时在 design.grainVocabulary.rollups 声明 from/to/keyColumns）。",
+      description: "维护并校验结构化设计文档模型。indicators/cleaningRules/qualityRules 的新增或变化必须在 fields.validationSql 提供带匹配 @metric/@cleaning/@quality 锚点的 SELECT/检查 SQL，并先通过后端 /ontology/v2/sql/parse 的 READY/requiredInputs/diagnostics 硬门禁，否则不写文档或模型；校验回执保存在 extra.sqlRuleValidation。design 规则映射同样逐条校验：mapping.expression 非空时直接解析 expression 本身（它也是回写本体的 materialization），不得用另一段 validationSql 替代；expression 为空时才使用 validationSql；mapping 回执按规则存于 mapping.extra.sqlRuleValidationByRule[code]。validate 严格检查 hash/投影/记录映射并返回引用真实性预检，同时复核缺失/失效 SQL 回执；upsert 按稳定 code 批量更新并重新投影；finalize 是定稿门禁，SQL 校验或预检存在阻断级错误时直接失败（E_SQL_RULE_VALIDATION_FAILED/E_PREFLIGHT_FAILED）；design 写入数仓设计段（分层选型 layers + 交付对象→物理表映射 tableMappings（支持 expression 物化表达式与 sources 上游来源）+ 清洗规则物理实现 cleaningMappings + 质检规则物理检测目标 qualityMappings，整体替换，layers 必须显式提交，purpose 缺省时自动回填标准分层定义）并重写同一文档的第 2 部分「数仓设计」，响应携带内联预检结果。cleaningMappings/qualityMappings 的 ruleCode 必须是设计文档模型中已有的清洗/质检规则。分层只允许在 design 轮定义；禁止绕过本工具修改文档托管章节。易踩的确定性门禁：① 清洗 action 取封闭词表且 params 按动作必填（map-code→mapRef+unmappedPolicy、dedupe→keys+keep、fill-missing→strategy 等），质检 ruleType/trigger/severity 同样有封闭词表；② 质检 targetField 必须是目标表的真实列，不能抄源表/ODS 列名；③ 清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层；④ 上游来源、清洗目标、质检目标都必须落在 tableMappings 或已发布资产；⑤ 非 ods 层映射必须给 expression，且每条清洗/质检规则都要有物理映射；⑥ 表 grain 必须覆盖交付对象业务粒度，指标行粒度要能被上游 dwd 事实表支撑（需上卷时在 design.grainVocabulary.rollups 声明 from/to/keyColumns）。",
       parameters: objSchema({
         operation: { type: "string", enum: ["validate", "upsert", "finalize", "rebuild", "design"] },
         docPath: str,
@@ -381,7 +447,74 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         const verified = loadVerifiedDesignDocModel({ workspace: root, docPath })
         if (args.operation === "validate" || args.operation === "finalize") {
           if (!verified.ok || !verified.model) return ok(verified)
-          const preflight = preflightDesignDocModel(verified.model, await preflightReferenceContext(root, docPath))
+          const pendingRuleEntries = activeRuleEntries(verified.model).filter(entry => {
+            const source = ruleSqlForItem(entry.collection, entry.item, entry.model)
+            return !source || !isReceiptCurrent(entry.collection, entry.item, source, { ...ruleValidationOptions, model: entry.model })
+          })
+          // 已带 mapping 级回执的物理实现也要复核；历史无回执 mapping 不追溯阻断，
+          // 但一旦 design 改到它，就必须按新规范提交可解析 SQL。
+          const pendingMappingEntries = activeRuleEntries(verified.model).flatMap(entry =>
+            ruleMappingRefs(entry.model, entry.collection, entry.item.code)
+              // ① 模型里仍有回执痕迹；② 曾在工作区外签收（防止删除回执后退回历史豁免）；
+              // ③ 当前 expression/validationSql 带规则锚点。普通历史 ETL/字段表达式不追溯阻断。
+              .filter(ref => Boolean(ref.extra?.sqlRuleValidation || ref.extra?.sqlRuleValidationByRule)
+                || wasMappingReceiptIssued(ref, receiptScopeFor(docPath))
+                || hasRuleSqlAnchor(entry.collection, entry.item, ref))
+              .filter(ref => !currentMappingReceipt(entry.collection, entry.item, ref, ruleValidationOptions))
+              .map(ref => ({ collection: entry.collection, item: entry.item, ref })))
+          const sqlRules = await validateRules(pendingRuleEntries, { reuseCurrent: false })
+          const mappingRules = await validateMappings(pendingMappingEntries)
+          const allIssues = [...sqlRules.issues, ...mappingRules.issues]
+          if (allIssues.length > 0 || !sqlRules.ok || !mappingRules.ok) {
+            sqlRules.issues = allIssues
+            sqlRules.ok = false
+            if (args.operation === "finalize") {
+              return sqlRuleFailure(sqlRules.issues, { operation: args.operation, preflightPassed: false })
+            }
+            return ok({
+              ok: false,
+              code: "E_SQL_RULE_VALIDATION_FAILED",
+              message: "SQL 转本体后端校验未通过；validate 未形成可定稿结论，修复后重试。",
+              issues: sqlRules.issues,
+              passed: false,
+            })
+          }
+          rememberIssuedMappingReceipts(mappingRules.receiptsByKey, receiptScopeFor(docPath))
+          let validatedModel = pendingRuleEntries.length > 0
+            ? {
+                ...verified.model,
+                ...Object.fromEntries((["indicators", "cleaningRules", "qualityRules"] as const).map(collection => [
+                  collection,
+                  verified.model![collection].map(item => sqlRules.receipts[item.code]
+                    ? withValidationReceipt(item, sqlRules.receipts[item.code]!)
+                    : item),
+                ])),
+              } as DesignDocModel
+            : verified.model
+          if (pendingMappingEntries.length > 0) {
+            const designWithReceipts = { ...validatedModel.design! } as Record<string, unknown>
+            for (const group of ["tableMappings", "cleaningMappings", "qualityMappings"] as const) {
+              const rows = (validatedModel.design?.[group] ?? []) as unknown as Array<Record<string, unknown>>
+              designWithReceipts[group] = rows.map(row => {
+                const key = `${group}/${String(row.code ?? "")}`
+                const merged = { ...row }
+                for (const [receiptKey, receipt] of Object.entries(mappingRules.receiptsByKey)) {
+                  if (!receiptKey.startsWith(`${key}::`)) continue
+                  Object.assign(merged, withMappingValidationReceipt(merged, receipt))
+                }
+                return merged
+              })
+            }
+            validatedModel = { ...validatedModel, design: designWithReceipts } as unknown as DesignDocModel
+          }
+          if (pendingRuleEntries.length > 0 || pendingMappingEntries.length > 0) {
+            const refreshed = normalizeDesignDocModel(validatedModel, {
+              documentHash: verified.documentHash,
+              previous: verified.model,
+            })
+            writeDesignDocModel(root, docPath, refreshed)
+          }
+          const preflight = preflightDesignDocModel(validatedModel, await preflightReferenceContext(root, docPath))
           // 相对「上次校验」的增量：基线是上次 validate/finalize 落下的问题签名快照。
           const baseline = readIssueBaseline(root, docPath)
           const issueSplit = splitIssuesBySignatures(preflight.issues, baseline ?? [])
@@ -405,6 +538,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           writeIssueBaseline(root, docPath, preflight.issues.map(issueSignature))
           return ok({
             ...verified,
+            model: validatedModel,
+            sqlRuleValidation: { checked: pendingRuleEntries.length, ok: true },
             preflight,
             passed: verified.ok && preflight.ok,
             ...issueSplit,
@@ -450,6 +585,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             ...(mapping.grain ? { grain: String(mapping.grain).trim() } : {}),
             materializes: (mapping.materializes ?? []).map(value => String(value).trim()).filter(Boolean),
             ...(mapping.expression ? { expression: String(mapping.expression).trim() } : {}),
+            ...(mapping.validationSql ? { validationSql: String(mapping.validationSql).trim() } : {}),
             ...(mapping.sources?.length ? { sources: mapping.sources.map(value => String(value).trim()).filter(Boolean) } : {}),
           })).filter(mapping => mapping.layer && mapping.table)
           // 清洗/质检物理映射：ruleCode 锚定文档模型中的规则，整体替换；投影驱动 2.3/2.4。
@@ -460,7 +596,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             return {
               code: String(mapping.code ?? "").trim() || `CM_${String(index + 1).padStart(2, "0")}`,
               ruleCode: String(mapping.ruleCode ?? "").trim(),
-              ...optionalStrings(mapping as Record<string, unknown>, ["sourceTable", "engine", "expression", "exception", "priority", "version"]),
+              ...optionalStrings(mapping as Record<string, unknown>, ["sourceTable", "engine", "expression", "validationSql", "exception", "priority", "version"]),
               ...(targetTable ? { targetTable } : {}),
               ...(targetLayer ? { targetLayer } : {}),
             }
@@ -468,7 +604,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           const qualityMappings = (args.qualityMappings ?? []).map((mapping, index) => ({
             code: String(mapping.code ?? "").trim() || `QM_${String(index + 1).padStart(2, "0")}`,
             ruleCode: String(mapping.ruleCode ?? "").trim(),
-            ...optionalStrings(mapping as Record<string, unknown>, ["targetTable", "targetField", "ruleType", "expression", "threshold", "severity", "handling", "trigger"]),
+            ...optionalStrings(mapping as Record<string, unknown>, ["targetTable", "targetField", "ruleType", "expression", "validationSql", "threshold", "severity", "handling", "trigger"]),
           })).filter(mapping => mapping.ruleCode)
           const issues: string[] = []
           const warnings: string[] = []
@@ -551,6 +687,82 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           }
           const finalVerification = verifyDesignDocModel({ model: normalized, document: finalDocument, actualDocumentHash: documentHash, previous: model })
           if (!finalVerification.ok) return ok({ ok: false, code: "E_DESIGN_INVALID", issues: finalVerification.issues, warnings })
+          const changedRuleEntries = activeRuleEntries(normalized).flatMap(entry => {
+            const before = model[entry.collection].find(item => item.code === entry.item.code)
+            if (before) return []
+            return [entry]
+          })
+          const sqlRules = await validateRules(changedRuleEntries, { reuseCurrent: true })
+          if (!sqlRules.ok) return sqlRuleFailure(sqlRules.issues, { operation: "design", warnings })
+
+          // 每个新增/变化的 mapping 独立送后端解析实际落盘的 expression；
+          // expression 为空时才使用 validationSql，防止“校验 A、回写 B”。
+          const mappingEntries: Array<{ collection: SqlRuleCollection; item: DesignDocItem; ref: ReturnType<typeof ruleMappingRefs>[number] }> = []
+          const inheritedMappingReceipts = new Map<string, Record<string, unknown>>()
+          for (const entry of activeRuleEntries(normalized)) {
+            const beforeItem = model[entry.collection].find(item => item.code === entry.item.code) ?? entry.item
+            const beforeRefs = new Map(ruleMappingRefs(model, entry.collection, entry.item.code).map(ref => [ref.key, ref]))
+            for (const ref of ruleMappingRefs(normalized, entry.collection, entry.item.code)) {
+              const beforeRef = beforeRefs.get(ref.key)
+              const signature = `${ref.expression}\u0000${ref.validationSql}`
+              const beforeSignature = beforeRef ? `${beforeRef.expression}\u0000${beforeRef.validationSql}` : ""
+              if (beforeRef && signature === beforeSignature) {
+                const hadReceipt = Boolean(beforeRef.extra?.sqlRuleValidation || beforeRef.extra?.sqlRuleValidationByRule)
+                  || wasMappingReceiptIssued(beforeRef, receiptScopeFor(docPath))
+                  || hasRuleSqlAnchor(entry.collection, entry.item, beforeRef)
+                if (!hadReceipt) {
+                  // 普通历史 ETL/字段表达式从未携带规则锚点或回执：保持兼容；
+                  // 一旦改成锚定 SQL、曾签收或本次发生变化，就必须校验。
+                  continue
+                }
+                const receipt = currentMappingReceipt(entry.collection, beforeItem, beforeRef, ruleValidationOptions)
+                if (receipt) {
+                  inheritedMappingReceipts.set(ref.receiptKey, receipt as unknown as Record<string, unknown>)
+                  continue
+                }
+              }
+              mappingEntries.push({ collection: entry.collection, item: beforeItem, ref })
+            }
+          }
+          // 先继承未变化映射的有效回执；变化映射的旧回执绝不带过去。
+          const designWithInherited = { ...normalized.design! } as Record<string, unknown>
+          for (const group of ["tableMappings", "cleaningMappings", "qualityMappings"] as const) {
+            const rows = (normalized.design![group] ?? []) as unknown as Array<Record<string, unknown>>
+            designWithInherited[group] = rows.map(row => {
+              const key = `${group}/${String(row.code ?? "")}`
+              let merged = row
+              for (const [receiptKey, receipt] of inheritedMappingReceipts) {
+                if (!receiptKey.startsWith(`${key}::`)) continue
+                merged = withMappingValidationReceipt(merged, receipt as never)
+              }
+              return merged
+            })
+          }
+          normalized.design = designWithInherited as unknown as DesignDocModel["design"]
+          const mappingRules = await validateMappings(mappingEntries)
+          if (!mappingRules.ok) return sqlRuleFailure(mappingRules.issues, { operation: "design", warnings })
+          rememberIssuedMappingReceipts(mappingRules.receiptsByKey, receiptScopeFor(docPath))
+          const receiptCollections: SqlRuleCollection[] = ["indicators", "cleaningRules", "qualityRules"]
+          for (const collection of receiptCollections) {
+            normalized[collection] = normalized[collection].map(item => sqlRules.receipts[item.code]
+              ? withValidationReceipt(item, sqlRules.receipts[item.code]!)
+              : item)
+          }
+          const designWithMappingReceipts = { ...normalized.design! } as Record<string, unknown>
+          for (const group of ["tableMappings", "cleaningMappings", "qualityMappings"] as const) {
+            const rows = (normalized.design![group] ?? []) as unknown as Array<Record<string, unknown>>
+            designWithMappingReceipts[group] = rows.map(row => {
+              const key = `${group}/${String(row.code ?? "")}`
+              let merged = row
+              for (const [receiptKey, receipt] of Object.entries(mappingRules.receiptsByKey)) {
+                if (!receiptKey.startsWith(`${key}::`)) continue
+                merged = withMappingValidationReceipt(merged, receipt)
+              }
+              return merged
+            })
+          }
+          normalized.design = designWithMappingReceipts as unknown as DesignDocModel["design"]
+          // receipt 只存在模型 extra，不参与 Markdown 投影，因此无需改变 documentHash。
           // 设计轮内联预检：不阻断写盘（定稿门禁在 finalize），让引用问题当场可见。
           const referenceContext = await preflightReferenceContext(root, docPath)
           const preflight = preflightDesignDocModel(normalized, referenceContext)
@@ -627,6 +839,40 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           return ok({ ok: false, code: "E_DESIGN_DOC_ID_IMMUTABLE", issues: identity.issues, ...splitIssues(identity.issues), modelPath })
         }
 
+        // SQL 转本体硬门禁：在任何 Markdown/模型原子写之前，只校验本次新增或业务内容变化的三类条目。
+        // 无变化且 receipt 与当前 SQL/输入匹配时复用；removed 墓碑不需要可执行 SQL。
+        const touchedCollections: SqlRuleCollection[] = ["indicators", "cleaningRules", "qualityRules"]
+        const ruleEntriesToValidate: Array<{ collection: SqlRuleCollection; item: DesignDocItem; model: DesignDocModel }> = []
+        for (const collection of touchedCollections) {
+          const previousByIdentity = new Map((previous?.[collection] ?? []).map(item => [item.code.toUpperCase(), item]))
+          for (const item of draft[collection]) {
+            if (item.changeStatus === "removed") continue
+            const before = previousByIdentity.get(item.code.toUpperCase())
+            const beforeHash = before ? gateItemFingerprint(before) : ""
+            const afterHash = gateItemFingerprint(item)
+            const source = ruleSqlForItem(collection, item, draft)
+            if (before && beforeHash === afterHash && source && isReceiptCurrent(collection, before, source, { ...ruleValidationOptions, model: draft })) continue
+            // mergeModelItems 只从落盘旧条目继承 receipt；工具入参自带的 receipt 已被剥离。
+            ruleEntriesToValidate.push({ collection, item, model: draft })
+          }
+        }
+        const sqlRules = await validateRules(ruleEntriesToValidate, { reuseCurrent: true })
+        if (!sqlRules.ok) {
+          return sqlRuleFailure(sqlRules.issues, {
+            operation: args.operation,
+            introduced: sqlRules.issues.filter(issue => !previous || !previous[issue.collection].some(item => item.code === issue.itemRef)),
+            modelPath,
+          })
+        }
+        for (const collection of touchedCollections) {
+          draft = {
+            ...draft,
+            [collection]: draft[collection].map(item => sqlRules.receipts[item.code]
+              ? withValidationReceipt(item, sqlRules.receipts[item.code]!)
+              : item),
+          } as DesignDocModel
+        }
+
         // 先归一化再投影：字段别名归一化与旧物理字段迁移会改变投影内容，
         // 必须基于归一化后的模型计算文档 hash，否则会误报“规范化前后投影不一致”。
         let normalized = normalizeDesignDocModel(draft, { documentHash: sha256Text(verified.document), previous })
@@ -672,6 +918,19 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 
 function ok(data: unknown) {
   return { ok: true as const, data }
+}
+
+/** 判断业务内容是否变化；后端回执/校验时间变化本身不触发重新解析。 */
+function gateItemFingerprint(item: DesignDocItem): string {
+  return JSON.stringify({
+    code: item.code,
+    name: item.name,
+    assetId: item.assetId,
+    proposedId: item.proposedId,
+    docRef: item.docRef,
+    fields: item.fields,
+    extra: Object.fromEntries(Object.entries(item.extra ?? {}).filter(([key]) => key !== "sqlRuleValidation")),
+  })
 }
 
 /** 提取指定字符串字段并 trim，空值丢弃。 */

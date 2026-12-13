@@ -1,7 +1,8 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import nodeHttp from "node:http"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { createHost, type TestHost } from "../support/host"
 import { apply as applyVds } from "../../src/plugins/df-vds"
 import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
@@ -10,13 +11,59 @@ import { apply as applyDocs } from "../../src/plugins/df-docs-mode"
 import { emptyDesignDocModel, loadVerifiedDesignDocModel, normalizeDesignDocModel, sha256Text, writeDesignDocModel } from "../../src/core/design-doc-model/store"
 import { projectDesignDocModel } from "../../../theia-ext/src/common/design-doc-model"
 import { designDocRecordGateIssues } from "../../src/core/design-doc-model/record-gate"
+import { isReceiptCurrent, ruleImplementationSql, ruleSqlForItem, sqlRuleContentHash } from "../../src/core/design-doc-model/sql-rule-validation"
 import { mapEntitiesToDesignDocModel } from "../../src/core/design-doc-model/mapping"
 import type { DesignDocItem } from "../../../theia-ext/src/common/design-doc-model"
 
 let root: string
 let host: TestHost
-const config = { apiHost: "http://127.0.0.1:9" }
+let parseServer: nodeHttp.Server | null = null
+let parsePort = 0
+let parseRequests: Array<Record<string, unknown>>
+let parseResponder: (body: Record<string, unknown>, request: Record<string, unknown>) => Record<string, unknown>
 const agent = { name: "docs-agent" }
+const readyCandidate = (code: string, entityType: string) => ({
+  entityType, code, name: code, status: "READY", confidence: "EXPLICIT",
+  requiredInputs: [], warnings: [], defaulted: [], payload: { code }, relations: {}, evidence: {},
+})
+
+beforeAll(async () => {
+  process.env.DF_SQL_RULE_RECEIPT_SECRET = "test-only-receipt-secret-not-for-production"
+  process.env.DF_SQL_RULE_RECEIPT_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "df-receipt-state-"))
+  parseRequests = []
+  parseResponder = body => ({
+    parserVersion: "sql-ontology-v1",
+    catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
+    items: [readyCandidate(String(body.code ?? "unknown"), String(body.entityType ?? "Metric"))],
+    unmapped: [], diagnostics: [], stats: {},
+  })
+  parseServer = nodeHttp.createServer((req, res) => {
+    if (req.url !== "/api/ontology/v2/sql/parse" || req.method !== "POST") {
+      res.writeHead(404).end(JSON.stringify({ code: 404, message: "not found" }))
+      return
+    }
+    let raw = ""
+    req.on("data", chunk => { raw += chunk })
+    req.on("end", () => {
+      const request = JSON.parse(raw || "{}") as Record<string, unknown>
+      parseRequests.push(request)
+      const sql = String(request.sql ?? "")
+      const code = sql.match(/@(?:metric|cleaning|quality):?\s*([A-Za-z0-9_.-]+)/i)?.[1] ?? "unknown"
+      const entityType = /@quality/i.test(sql) ? "QualityRule" : /@cleaning|@rule/i.test(sql) ? "CleaningRule" : "Metric"
+      const response = parseResponder({ code, entityType }, request)
+      res.writeHead(200, { "Content-Type": "application/json" })
+      res.end(JSON.stringify({ code: 200, message: "ok", data: response }))
+    })
+  })
+  await new Promise<void>(resolve => parseServer!.listen(0, "127.0.0.1", resolve))
+  parsePort = (parseServer.address() as { port: number }).port
+})
+
+afterAll(async () => {
+  if (!parseServer) return
+  await new Promise<void>((resolve, reject) => parseServer!.close(error => error ? reject(error) : resolve()))
+  parseServer = null
+})
 
 const metric: DesignDocItem = {
   code: "M_GMV",
@@ -27,23 +74,41 @@ const metric: DesignDocItem = {
     grain: "订单", time: "pay_time", drill: "区域", filter: "pay_status='PAID'",
     source: "dwd_order", unit: "元", precision: "2", owner: "data", sourceTable: "dwd_order",
     refresh: "daily", additivity: "additive", caliberVersion: "v1",
+    validationSql: "-- @metric: M_GMV target=gmv name=成交总额 additivity=additive\nSELECT SUM(pay_amt) AS gmv FROM ods_order",
   },
 }
 const cleaning: DesignDocItem = {
   code: "c_dedupe", name: "订单去重",
   proposedId: "cleaning:v1/c_dedupe",
-  fields: { name: "订单去重", phase: "dwd", action: "dedupe", target: "dwd_order", expression: "row_number=1", exception: "保留最新", priority: "10", version: "v1", sourceTable: "ods_order", targetTable: "dwd_order", sourceFields: "order_id", targetFields: "order_id", targetLevel: "row", params: JSON.stringify({ keys: ["order_id"], keep: "latest" }), cleaningVersion: "v1" },
+  fields: { name: "订单去重", phase: "dwd", action: "dedupe", target: "dwd_order", expression: "row_number=1", exception: "保留最新", priority: "10", version: "v1", sourceTable: "ods_order", targetTable: "dwd_order", sourceFields: "order_id", targetFields: "order_id", targetLevel: "row", params: JSON.stringify({ keys: ["order_id"], keep: "latest" }), cleaningVersion: "v1", rulesetCode: "rs_order", validationSql: "-- @cleaning: c_dedupe action=dedupe rulesetCode=rs_order cleaningVersion=v1\nSELECT order_id, ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY pay_time DESC) AS rn FROM ods_order" },
 }
 const quality: DesignDocItem = {
   code: "Q_PAY_NOT_NULL", name: "支付金额非空",
   proposedId: "quality:Q_PAY_NOT_NULL",
-  fields: { name: "支付金额非空", type: "NOT_NULL", target: "dwd_order.pay_amt", severity: "P0", expression: "pay_amt IS NOT NULL", handling: "reject", owner: "data", targetKind: "SourceField", trigger: "on-load" },
+  fields: { name: "支付金额非空", type: "NOT_NULL", target: "dwd_order.pay_amt", severity: "P0", expression: "pay_amt IS NOT NULL", handling: "reject", owner: "data", targetKind: "SourceField", trigger: "on-load", validationSql: "-- @quality: Q_PAY_NOT_NULL type=NOT_NULL\nSELECT COUNT(*) AS abnormal_cnt FROM dwd_order o WHERE o.pay_amt IS NULL" },
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  if (!parseServer) {
+    parseServer = nodeHttp.createServer((req, res) => {
+      let raw = ""
+      req.on("data", chunk => { raw += chunk })
+      req.on("end", () => {
+        const request = JSON.parse(raw || "{}") as Record<string, unknown>
+        parseRequests.push(request)
+        const sql = String(request.sql ?? "")
+        const code = sql.match(/@(?:metric|cleaning|quality):?\s*([A-Za-z0-9_.-]+)/i)?.[1] ?? "unknown"
+        const entityType = /@quality/i.test(sql) ? "QualityRule" : /@cleaning|@rule/i.test(sql) ? "CleaningRule" : "Metric"
+        const response = parseResponder({ code, entityType }, request)
+        res.writeHead(200, { "Content-Type": "application/json" })
+        res.end(JSON.stringify({ code: 200, message: "ok", data: response }))
+      })
+    })
+    await new Promise<void>(resolve => parseServer!.listen(parsePort, "127.0.0.1", resolve))
+  }
   root = fs.mkdtempSync(path.join(os.tmpdir(), "df-req-model-workflow-"))
   host = createHost()
-  const workspaceConfig = { ...config, workspaceRoot: root }
+  const workspaceConfig = { apiHost: `http://127.0.0.1:${parsePort}`, workspaceRoot: root }
   applyVds(host, workspaceConfig)
   applyGateway(host, workspaceConfig)
   applyCompiler(host, workspaceConfig)
@@ -52,6 +117,13 @@ beforeEach(() => {
 
 afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
+  parseRequests.length = 0
+  parseResponder = body => ({
+    parserVersion: "sql-ontology-v1",
+    catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
+    items: [readyCandidate(String(body.code ?? "unknown"), String(body.entityType ?? "Metric"))],
+    unmapped: [], diagnostics: [], stats: {},
+  })
 })
 
 async function scaffold(): Promise<string> {
@@ -134,6 +206,7 @@ describe("docs design-doc 闭环", () => {
           target: "olist_orders.order_id",
           severity: "P0",
           expression: "order_id IS NOT NULL",
+          validationSql: "-- @quality: Q_TOP_LEVEL type=NOT_NULL\nSELECT COUNT(*) AS abnormal_cnt FROM olist_orders o WHERE o.order_id IS NULL",
           handling: "reject",
         }],
       }],
@@ -182,7 +255,7 @@ describe("docs design-doc 闭环", () => {
         { code: "dim", purpose: "维度" },
       ],
       tableMappings: [
-        { deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d", engine: "hive", materializes: ["M_GMV"] },
+        { deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d", engine: "hive", materializes: ["M_GMV"], expression: metric.fields.validationSql },
       ],
     }, agent) as { ok: boolean; data: { ok: boolean; design: { layers: unknown[]; tableMappings: unknown[] }; document: { artifact: string; migrated: boolean } } }
     expect(designed.data.ok).toBe(true)
@@ -219,7 +292,7 @@ describe("docs design-doc 闭环", () => {
       operation: "design", docPath,
       layers: [{ code: "ods" }, { code: "dwd" }, { code: "dws" }, { code: "ads" }, { code: "dim" }],
       tableMappings: [
-        { deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d", materializes: ["M_GMV"] },
+        { deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d", materializes: ["M_GMV"], expression: metric.fields.validationSql },
       ],
     }, agent) as { ok: boolean; data: { ok: boolean; design: { layers: Array<{ code: string; purpose?: string }> } } }
     expect(designed.data.ok).toBe(true)
@@ -248,13 +321,16 @@ describe("docs design-doc 闭环", () => {
           code: "c_fillna",
           name: "金额空值补零",
           proposedId: "cleaning:v1/c_fillna",
-          fields: { ...cleaning.fields, name: "金额空值补零" },
+          fields: {
+            ...cleaning.fields,
+            name: "金额空值补零",
+            validationSql: cleaning.fields.validationSql.replace("c_dedupe", "c_fillna"),
+          },
         }] },
         { collection: "qualityRules", items: [quality] },
         { collection: "deliveryObjects", items: [{ code: "DLV_ORDER", name: "订单明细交付", proposedId: "delivery:olist/DLV_ORDER", fields: { grain: "订单明细行" } }] },
       ],
     }, agent)
-
     // 未知 ruleCode 阻断
     const invalid = await host.call("docs_designDoc", {
       operation: "design", docPath,
@@ -286,7 +362,8 @@ describe("docs design-doc 闭环", () => {
         targetLayer: "dwd",
         targetTable: "dwd.dwd_olist_order_dedupe_d",
         engine: "hive",
-        expression: "row_number() over(partition by order_id) = 1",
+        expression: cleaning.fields.validationSql,
+        validationSql: cleaning.fields.validationSql,
       }],
       qualityMappings: [{
         ruleCode: "Q_PAY_NOT_NULL",
@@ -296,6 +373,8 @@ describe("docs design-doc 闭环", () => {
         severity: "P0",
         handling: "reject",
         trigger: "on-load",
+        validationSql: quality.fields.validationSql,
+        expression: quality.fields.validationSql,
       }],
     }, agent) as { ok: boolean; data: { ok: boolean; warnings?: string[]; design?: { cleaningMappings?: unknown[]; qualityMappings?: unknown[] } } }
     expect(designed.data.ok).toBe(true)
@@ -306,7 +385,7 @@ describe("docs design-doc 闭环", () => {
     // 2.3/2.4 按物理实现渲染；目标表层前缀规范化不重复
     expect(text).toContain("dwd.dwd_olist_order_dedupe_d")
     expect(text).toContain("dwd_olist_order_dedupe_d.pay_amt")
-    expect(text).toContain("row_number() over(partition by order_id) = 1")
+    expect(text).toContain("ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY pay_time DESC) AS rn")
     expect(text).toContain("未映射（待设计轮补充）")
     // 物理映射不出现在第 1 部分「分析需求」
     expect(text.slice(0, text.indexOf("## 2. 数仓设计"))).not.toContain("dwd.dwd_olist_order_dedupe_d")
@@ -323,7 +402,7 @@ describe("docs design-doc 闭环", () => {
       ...metric,
       code: "M_REGION_GMV",
       proposedId: "metric:M_REGION_GMV",
-      fields: { ...metric.fields, drill: "dim_olist_region" },
+      fields: { ...metric.fields, drill: "dim_olist_region", validationSql: metric.fields.validationSql.replace("M_GMV", "M_REGION_GMV") },
     }
     await host.call("docs_designDoc", {
       operation: "upsert", docPath,
@@ -349,7 +428,7 @@ describe("docs design-doc 闭环", () => {
     const tableMappingsBase = [
       {
         deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d",
-        materializes: ["M_REGION_GMV"], expression: "SUM(ods_order_pay.pay_amt)", sources: ["ods.ods_order_pay"],
+        materializes: ["M_REGION_GMV"], expression: metricRegion.fields.validationSql, validationSql: metricRegion.fields.validationSql, sources: ["ods.ods_order_pay"],
       },
     ]
     const designed1 = await host.call("docs_designDoc", {
@@ -402,7 +481,7 @@ describe("docs design-doc 闭环", () => {
     const designPart = text.slice(text.indexOf("## 2. 数仓设计"))
     expect(designPart).toContain("物化表达式")
     expect(designPart).toContain("上游来源表")
-    expect(designPart).toContain("SUM(ods_order_pay.pay_amt)")
+    expect(designPart).toContain("SELECT SUM(pay_amt) AS gmv FROM ods_order")
     expect(designPart).toContain("ods.ods_order_pay")
   })
 
@@ -495,7 +574,7 @@ describe("docs design-doc 闭环", () => {
       layers: [{ code: "ods" }, { code: "dwd" }],
       tableMappings: [{
         deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d",
-        materializes: ["M_GMV"], expression: "INSERT ...", sources: ["ods.ods_order_pay"],
+        materializes: ["M_GMV"], expression: metric.fields.validationSql, sources: ["ods.ods_order_pay"],
       }],
     }, agent) as { data: { ok: boolean; introduced?: unknown[]; preExisting?: unknown[]; summary?: string } }
     expect(designed.data.ok).toBe(true)
@@ -530,7 +609,7 @@ describe("docs design-doc 闭环", () => {
       operation: "design", docPath,
       layers: [{ code: "dwd" }],
       tableMappings: [
-        { deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d", materializes: ["M_GMV"], expression: "INSERT ... detail" },
+        { deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d", materializes: ["M_GMV"], expression: metric.fields.validationSql },
         { deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_order_extra", materializes: [], expression: "INSERT ... extra" },
       ],
     }, agent) as { data: { ok: boolean } }
@@ -541,7 +620,7 @@ describe("docs design-doc 闭环", () => {
       operation: "design", docPath,
       layers: [{ code: "dwd" }],
       tableMappings: [
-        { deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d", materializes: ["M_GMV"], expression: "INSERT ... detail" },
+        { deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d", materializes: ["M_GMV"], expression: metric.fields.validationSql },
       ],
     }, agent) as { data: { ok: boolean; warnings?: string[] } }
     expect(second.data.ok).toBe(true)
@@ -576,7 +655,7 @@ describe("docs design-doc 闭环", () => {
     const designed = await host.call("docs_designDoc", {
       operation: "design", docPath,
       layers: [{ code: "dwd" }, { code: "dim" }],
-      tableMappings: [{ deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d", materializes: ["M_GMV"] }],
+      tableMappings: [{ deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d", materializes: ["M_GMV"], expression: metric.fields.validationSql }],
     }, agent) as { ok: boolean; data: { ok: boolean; document?: { migrated: boolean }; code?: string; issues?: unknown } }
     if (!designed.data.ok) console.log('LEGACY_DESIGN_ERROR', JSON.stringify(designed))
     expect(designed.data.ok).toBe(true)
@@ -648,6 +727,311 @@ describe("docs design-doc 闭环", () => {
     expect(loadVerifiedDesignDocModel({ workspace: root, docPath }).ok).toBe(true)
   })
 
+  it("SQL 后端校验失败时不落盘，修复后写入；finalize 对失效回执同样阻断", async () => {
+    const docPath = await scaffold()
+    const documentPath = path.join(root, docPath)
+    const modelPath = path.join(root, ".vds/design-docs/ORDER.json")
+    const beforeDocument = fs.readFileSync(documentPath, "utf8")
+    const beforeModel = fs.readFileSync(modelPath, "utf8")
+    expect(fs.existsSync(modelPath)).toBe(true)
+
+    parseResponder = () => ({
+      parserVersion: "sql-ontology-v1",
+      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
+      items: [{
+        ...readyCandidate("M_GMV", "Metric"), status: "NEEDS_INPUT",
+        requiredInputs: [{ path: "additivity", reason: "additivity 必填" }],
+      }],
+      unmapped: [], diagnostics: [], stats: {},
+    })
+    const rejected = await host.call("docs_designDoc", {
+      operation: "upsert", docPath, collection: "indicators", items: [metric],
+    }, agent) as { ok: boolean; data: { ok: boolean; code: string; issues: Array<{ itemRef: string; requiredInputs?: unknown[] }> } }
+    expect(rejected.data.ok).toBe(false)
+    expect(rejected.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
+    expect(rejected.data.issues[0]).toMatchObject({ itemRef: "M_GMV", field: "additivity" })
+    expect(rejected.data.issues[0]?.requiredInputs).toHaveLength(1)
+    expect(fs.readFileSync(documentPath, "utf8")).toBe(beforeDocument)
+    expect(fs.readFileSync(modelPath, "utf8")).toBe(beforeModel)
+
+    parseResponder = body => ({
+      parserVersion: "sql-ontology-v1",
+      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
+      items: [readyCandidate(String(body.code), String(body.entityType))],
+      unmapped: [], diagnostics: [], stats: {},
+    })
+    const accepted = await host.call("docs_designDoc", {
+      operation: "upsert", docPath, collection: "indicators", items: [metric],
+    }, agent) as { ok: boolean; data: { ok: boolean } }
+    expect(accepted.data.ok).toBe(true)
+    const saved = loadVerifiedDesignDocModel({ workspace: root, docPath })
+    const receipt = saved.model?.indicators[0]?.extra?.sqlRuleValidation as { contentHash: string; parserVersion: string }
+    expect(receipt.contentHash).toMatch(/^[a-f0-9]{64}$/)
+    expect(receipt.parserVersion).toBe("sql-ontology-v1")
+    const callsAfterAccepted = parseRequests.length
+
+    await host.call("docs_designDoc", {
+      operation: "upsert", docPath, collection: "indicators", items: [metric],
+    }, agent)
+    expect(parseRequests.length, "未变化且回执有效时应复用，不重复请求后端").toBe(callsAfterAccepted)
+
+    // 篡改模型中的 SQL 但保留旧 hash/投影会先被既有完整性门禁挡住；
+    // 这里通过受管 upsert 修改 SQL，使内容 hash/投影合法但回执失效。
+    const changedSql = metric.fields.validationSql.replace("SUM(pay_amt)", "SUM(pay_amt + freight_value)")
+    parseResponder = () => ({
+      parserVersion: "sql-ontology-v1",
+      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
+      items: [], unmapped: [], diagnostics: [{ code: "SQL_PARSE_ERROR", severity: "error", message: "模拟解析失败" }], stats: {},
+    })
+    const tampered = await host.call("docs_designDoc", {
+      operation: "upsert", docPath, collection: "indicators",
+      items: [{ ...metric, fields: { ...metric.fields, validationSql: changedSql, caliberVersion: "v2" } }],
+    }, agent) as { data: { ok: boolean; code: string } }
+    expect(tampered.data.ok).toBe(false)
+    expect(tampered.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
+    expect(parseRequests.length).toBeGreaterThan(callsAfterAccepted)
+
+    // 恢复可解析的新 SQL 并写入，然后模拟后端不可用；finalize 必须 fail closed。
+    parseResponder = body => ({
+      parserVersion: "sql-ontology-v1",
+      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
+      items: [readyCandidate(String(body.code), String(body.entityType))],
+      unmapped: [], diagnostics: [], stats: {},
+    })
+    const repaired = await host.call("docs_designDoc", {
+      operation: "upsert", docPath, collection: "indicators",
+      items: [{ ...metric, fields: { ...metric.fields, validationSql: changedSql, caliberVersion: "v2" } }],
+    }, agent) as { data: { ok: boolean } }
+    expect(repaired.data.ok).toBe(true)
+    const modelRaw = JSON.parse(fs.readFileSync(modelPath, "utf8"))
+    delete modelRaw.indicators[0].extra.sqlRuleValidation
+    fs.writeFileSync(modelPath, JSON.stringify(modelRaw), "utf8")
+    await new Promise<void>((resolve, reject) => parseServer!.close(error => error ? reject(error) : resolve()))
+    parseServer = null
+    const finalize = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as { data: { ok: boolean; code: string; issues: Array<{ code: string }> } }
+    expect(finalize.data.ok).toBe(false)
+    expect(finalize.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
+    expect(finalize.data.issues[0]?.code).toBe("E_SQL_RULE_VALIDATION_UNAVAILABLE")
+  })
+
+  it("工具入参伪造/跨集合复制的 READY 回执不能绕过后端校验", async () => {
+    const docPath = await scaffold()
+    const modelPath = path.join(root, ".vds/design-docs/ORDER.json")
+    const documentPath = path.join(root, docPath)
+    const beforeDocument = fs.readFileSync(documentPath, "utf8")
+    const beforeModel = fs.readFileSync(modelPath, "utf8")
+    const forged = {
+      schemaVersion: "sql-rule-validation/v1",
+      parserVersion: "forged",
+      contentHash: "a".repeat(64),
+      validatedAt: "2026-01-01T00:00:00.000Z",
+      catalogScope: "published",
+      candidate: { entityType: "Metric", code: "M_GMV", status: "READY" },
+    }
+    parseResponder = body => ({
+      parserVersion: "sql-ontology-v1",
+      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
+      items: [{ ...readyCandidate(String(body.code), String(body.entityType)), status: "NEEDS_INPUT" }],
+      unmapped: [], diagnostics: [], stats: {},
+    })
+    const forgedNew = await host.call("docs_designDoc", {
+      operation: "upsert", docPath, collection: "indicators",
+      items: [{ ...metric, extra: { sqlRuleValidation: forged } }],
+    }, agent) as { data: { ok: boolean; code: string; issues: Array<{ code: string }> } }
+    expect(forgedNew.data.ok).toBe(false)
+    expect(forgedNew.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
+    expect(forgedNew.data.issues[0]?.code).toBe("E_SQL_RULE_NEEDS_INPUT")
+    expect(parseRequests.length).toBeGreaterThan(0)
+    expect(fs.readFileSync(documentPath, "utf8")).toBe(beforeDocument)
+    expect(fs.readFileSync(modelPath, "utf8")).toBe(beforeModel)
+
+    // 先正常写入一条规则，再模拟调用方提交「内容未变但夹带伪造 receipt」。
+    parseResponder = body => ({
+      parserVersion: "sql-ontology-v1",
+      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
+      items: [readyCandidate(String(body.code), String(body.entityType))],
+      unmapped: [], diagnostics: [], stats: {},
+    })
+    const accepted = await host.call("docs_designDoc", {
+      operation: "upsert", docPath, collection: "indicators", items: [metric],
+    }, agent) as { data: { ok: boolean } }
+    expect(accepted.data.ok).toBe(true)
+    const stored = JSON.parse(fs.readFileSync(modelPath, "utf8"))
+    const genuineReceipt = stored.indicators[0].extra.sqlRuleValidation
+    expect(genuineReceipt.parserVersion).toBe("sql-ontology-v1")
+
+    parseRequests.length = 0
+    const replayForged = await host.call("docs_designDoc", {
+      operation: "upsert", docPath, collection: "indicators",
+      items: [{ ...metric, extra: { sqlRuleValidation: forged } }],
+    }, agent) as { data: { ok: boolean } }
+    expect(replayForged.data.ok).toBe(true)
+    expect(parseRequests.length, "真实旧回执仍可复用时不应重复 parse").toBe(0)
+    const afterReplay = JSON.parse(fs.readFileSync(modelPath, "utf8"))
+    expect(afterReplay.indicators[0].extra.sqlRuleValidation).toEqual(genuineReceipt)
+
+    // 跨集合复制的 receipt 即使 SQL 文本相同，也不能被指标条目复用。
+    const savedBeforeCrossType = loadVerifiedDesignDocModel({ workspace: root, docPath })
+    const current = savedBeforeCrossType.model!.indicators[0]!
+    const source = ruleSqlForItem("indicators", current, savedBeforeCrossType.model!)!
+    const crossTypeReceipt = {
+      ...genuineReceipt,
+      contentHash: genuineReceipt.contentHash,
+      candidate: { ...genuineReceipt.candidate, entityType: "QualityRule" },
+    }
+    expect(isReceiptCurrent("indicators", { ...current, extra: { sqlRuleValidation: crossTypeReceipt } }, source, { model: savedBeforeCrossType.model })).toBe(false)
+    const expectedHash = sqlRuleContentHash({
+      collection: "indicators", code: current.code, sql: source.sql,
+      businessInputs: source.businessInputs[current.code] as Record<string, unknown>,
+      dialect: "hive", storageEngine: "hive",
+      implementationSql: ruleImplementationSql(savedBeforeCrossType.model, "indicators", current.code),
+    })
+    expect(genuineReceipt.contentHash).toBe(expectedHash)
+  })
+
+  it("design 仅修改物理 mapping.expression 也必须重新校验，finalize 不复用旧回执", async () => {
+    const docPath = await scaffold()
+    await host.call("docs_designDoc", {
+      operation: "upsert", docPath,
+      changes: [
+        { collection: "indicators", items: [metric] },
+        { collection: "deliveryObjects", items: [{ code: "DLV_ORDER", name: "订单交付", proposedId: "delivery:olist/DLV_ORDER", fields: { grain: "订单", materializes: "M_GMV" } }] },
+      ],
+    }, agent)
+    const baseMapping = {
+      deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_order",
+      materializes: ["M_GMV"], expression: metric.fields.validationSql,
+    }
+    const firstDesign = await host.call("docs_designDoc", {
+      operation: "design", docPath, layers: [{ code: "dwd" }], tableMappings: [baseMapping],
+    }, agent) as { data: { ok: boolean } }
+    expect(firstDesign.data.ok).toBe(true)
+    const isMetricSql = (body: Record<string, unknown>) => String(body.sql ?? "").trim() === metric.fields.validationSql.trim()
+    const mappingLevelMetricParses = () => parseRequests
+      .filter(isMetricSql)
+      .filter(body => Object.keys((body.businessInputs ?? {}) as Record<string, unknown>).length === 1)
+      .length
+    expect(mappingLevelMetricParses(), "首次 design 应产生 mapping 级解析").toBeGreaterThan(0)
+    if (process.env.DF_DEBUG_MAP) {
+      const savedFirst = loadVerifiedDesignDocModel({ workspace: root, docPath })
+      console.log("DEBUG_FIRST_MAPPING", JSON.stringify(savedFirst.model?.design?.tableMappings?.[0], null, 2))
+    }
+
+    parseRequests.length = 0
+    const unchangedDesign = await host.call("docs_designDoc", {
+      operation: "design", docPath, layers: [{ code: "dwd" }], tableMappings: [baseMapping],
+    }, agent) as { data: { ok: boolean; sqlRuleValidation?: { checked?: number } } }
+    expect(unchangedDesign.data.ok).toBe(true)
+    // 未变化 mapping 的有效回执必须跨整体替换继承；规则级旧 SQL 也不应重 parse。
+    expect(mappingLevelMetricParses(), "mapping 未变化且回执有效时不应重复 parse").toBe(0)
+    expect(parseRequests.filter(isMetricSql).length, "规则级 M_GMV 不应重复 parse").toBe(0)
+
+    parseResponder = () => ({
+      parserVersion: "sql-ontology-v1",
+      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
+      items: [], unmapped: [],
+      diagnostics: [{ code: "SQL_PARSE_ERROR", severity: "error", message: "mapping 实现已变化，模拟失败" }],
+      stats: {},
+    })
+    const changedSql = metric.fields.validationSql.replace("SUM(pay_amt)", "SUM(pay_amt + freight_value)")
+    const changedMapping = await host.call("docs_designDoc", {
+      operation: "design", docPath, layers: [{ code: "dwd" }],
+      // 只改 expression、保留旧 validationSql：必须 parse 新 expression，旧 SQL 不能作为替身。
+      tableMappings: [{ ...baseMapping, expression: changedSql }],
+    }, agent) as { data: { ok: boolean; code: string; issues: Array<{ field?: string }> } }
+    expect(changedMapping.data.ok).toBe(false)
+    expect(changedMapping.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
+    expect(changedMapping.data.issues[0]?.field).toContain("tableMappings/")
+    const requestsForChangedMapping = parseRequests.filter(body => String(body.sql ?? "").includes("SUM(pay_amt + freight_value)"))
+    expect(requestsForChangedMapping.length).toBeGreaterThan(0)
+    expect(parseRequests.filter(isMetricSql).length, "仅 mapping 变化时不应重 parse 规则级旧 SQL").toBe(0)
+    const saved = loadVerifiedDesignDocModel({ workspace: root, docPath })
+    expect(saved.model?.design?.tableMappings?.[0]?.expression).toBe(metric.fields.validationSql)
+
+    // 伪造 mapping 回执不能通过 finalize 的 HMAC/内容复核。
+    const modelPath = path.join(root, ".vds/design-docs/ORDER.json")
+    const raw = JSON.parse(fs.readFileSync(modelPath, "utf8"))
+    const mapping = raw.design.tableMappings[0]
+    const genuine = mapping.extra.sqlRuleValidationByRule.M_GMV
+    mapping.extra.sqlRuleValidationByRule.M_GMV = { ...genuine, contentHash: "a".repeat(64) }
+    fs.writeFileSync(modelPath, JSON.stringify(raw, null, 2))
+    const forgedFinalize = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as {
+      data: { ok: boolean; code?: string; issues?: Array<{ itemRef?: string }> }
+    }
+    expect(forgedFinalize.data.ok).toBe(false)
+    expect(forgedFinalize.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
+    expect(forgedFinalize.data.issues?.some(issue => issue.itemRef === "M_GMV")).toBe(true)
+  })
+
+  it("删除已签收 mapping 的全部回执后，finalize 必须重新校验而不是按历史映射豁免", async () => {
+    const docPath = await scaffold()
+    await host.call("docs_designDoc", {
+      operation: "upsert", docPath,
+      changes: [
+        { collection: "indicators", items: [metric] },
+        { collection: "deliveryObjects", items: [{ code: "DLV_ORDER", name: "订单交付", proposedId: "delivery:olist/DLV_ORDER", fields: { grain: "订单", materializes: "M_GMV" } }] },
+      ],
+    }, agent)
+    const mapping = {
+      deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_order",
+      materializes: ["M_GMV"], expression: metric.fields.validationSql,
+    }
+    const designed = await host.call("docs_designDoc", {
+      operation: "design", docPath, layers: [{ code: "dwd" }], tableMappings: [mapping],
+    }, agent) as { data: { ok: boolean } }
+    expect(designed.data.ok).toBe(true)
+
+    const modelPath = path.join(root, ".vds/design-docs/ORDER.json")
+    const raw = JSON.parse(fs.readFileSync(modelPath, "utf8"))
+    delete raw.design.tableMappings[0].extra
+    fs.writeFileSync(modelPath, JSON.stringify(raw, null, 2))
+
+    parseRequests.length = 0
+    const validated = await host.call("docs_designDoc", { operation: "validate", docPath }, agent) as {
+      data: { ok: boolean; code?: string; sqlRuleValidation?: { checked: number } }
+    }
+    expect(validated.data.ok, JSON.stringify(validated.data)).toBe(true)
+    expect(validated.data.code).not.toBe("E_SQL_RULE_VALIDATION_FAILED")
+    expect(parseRequests.some(body => String(body.sql ?? "").trim() === metric.fields.validationSql.trim())).toBe(true)
+    const saved = loadVerifiedDesignDocModel({ workspace: root, docPath })
+    const savedMapping = saved.model?.design?.tableMappings?.[0] as unknown as {
+      extra?: { sqlRuleValidationByRule?: Record<string, unknown> }
+    }
+    expect(savedMapping?.extra?.sqlRuleValidationByRule?.M_GMV).toBeTruthy()
+  })
+
+  it("同一 tableMapping 物化多个指标时回执按规则隔离，不互相覆盖", async () => {
+    const docPath = await scaffold()
+    const metric2: DesignDocItem = {
+      ...metric,
+      code: "M_ORDERS",
+      proposedId: "metric:M_ORDERS",
+      fields: {
+        ...metric.fields,
+        validationSql: "-- @metric: M_ORDERS target=cnt name=订单数 additivity=additive\nSELECT COUNT(order_id) AS cnt FROM ods_order",
+      },
+    }
+    await host.call("docs_designDoc", {
+      operation: "upsert", docPath,
+      changes: [
+        { collection: "indicators", items: [metric, metric2] },
+        { collection: "deliveryObjects", items: [{ code: "DLV_ORDER", name: "订单交付", proposedId: "delivery:olist/DLV_ORDER", fields: { grain: "订单", materializes: "M_GMV,M_ORDERS" } }] },
+      ],
+    }, agent)
+    const sql = "-- @metric: M_GMV target=gmv name=成交总额 additivity=additive\nSELECT SUM(pay_amt) AS gmv FROM ods_order"
+    const designed = await host.call("docs_designDoc", {
+      operation: "design", docPath, layers: [{ code: "dwd" }],
+      tableMappings: [{
+        code: "TM_MULTI", deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_order",
+        materializes: ["M_GMV", "M_ORDERS"], expression: sql,
+      }],
+    }, agent) as { data: { ok: boolean } }
+    // 一段 SQL 只有 M_GMV 锚点，不能伪装成 M_ORDERS 的实现；必须明确阻断而不是只保留最后一个回执。
+    expect(designed.data.ok).toBe(false)
+    const saved = loadVerifiedDesignDocModel({ workspace: root, docPath })
+    expect(saved.model?.design?.tableMappings).toBeUndefined()
+  })
+
   it("缺失、hash 过期、投影篡改和记录不完整均阻断", async () => {
     const missingPath = "docs/NONE/NONE_数仓设计.md"
     fs.mkdirSync(path.join(root, "docs/NONE"), { recursive: true })
@@ -682,15 +1066,22 @@ describe("docs design-doc 闭环", () => {
     expect(tampered.ok).toBe(false)
     fs.writeFileSync(modelPath, originalModelRaw, "utf8")
 
-    // 恢复合法模型后，缺少清洗/质检必要字段的记录预检仍不得通过。
+    // 恢复合法模型后，缺少清洗必要业务字段的记录预检仍不得通过；
+    // 给 C_BAD 可解析 SQL，让它越过新增 SQL 门禁并到达既有记录预检。
     await host.call("docs_designDoc", {
       operation: "upsert", docPath,
       changes: [
         { collection: "indicators", items: [metric] },
-        { collection: "cleaningRules", items: [{ code: "C_BAD", proposedId: "cleaning:olist/C_BAD", fields: { cleaningVersion: "v1" } }] },
+        { collection: "cleaningRules", items: [{
+          code: "C_BAD", proposedId: "cleaning:olist/C_BAD",
+          fields: {
+            cleaningVersion: "v1", rulesetCode: "rs_bad", action: "filter-rows",
+            validationSql: "-- @cleaning: C_BAD action=filter-rows rulesetCode=rs_bad cleaningVersion=v1\nSELECT order_id FROM ods_order o WHERE o.order_id IS NOT NULL",
+          },
+        }] },
       ],
     }, agent)
-    const finalize = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as { ok: boolean; data?: { passed: boolean; preflight: { ok: boolean; issues: unknown[] } } }
+    const finalize = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as { ok: boolean; data?: { ok: boolean; code?: string; passed: boolean; preflight: { ok: boolean; issues: unknown[] } } }
     expect(finalize.ok).toBe(true)
     expect(finalize.data?.passed).toBe(false)
     expect(finalize.data?.preflight.ok).toBe(false)

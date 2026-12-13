@@ -368,7 +368,8 @@ const REQUIRED_CLEANING_PARAMS: Record<string, string[]> = {
   'normalize-type': ['fromType', 'toType', 'unparsablePolicy'],
   'map-code': ['mapRef', 'unmappedPolicy'],
   'convert-unit': ['fromUnit', 'toUnit'],
-  'handle-outlier': ['method', 'bounds'],
+  // bounds 只适用于可量化阈值；字段/时间先后比较由 SQL 谓词表达，后端校验为权威。
+  'handle-outlier': ['method'],
   'filter-rows': ['predicate', 'keep'],
   'repair-key': ['kind', 'orphanPolicy'],
   'fill-missing': ['strategy'],
