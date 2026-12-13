@@ -308,6 +308,10 @@ describe("docs design-doc 闭环", () => {
     expect(text).toContain("职责定义")
     expect(text).toContain("选层判据")
     expect(text).toContain("≥2 个指标或 ≥2 个应用共享同一聚合口径")
+    expect(text).toContain("通用设计与覆盖原则")
+    expect(text).toContain("可加性与防放大")
+    expect(text).toContain("首单月 cohort")
+    expect(text).toContain("共享汇总必须明确行粒度、唯一键、可加维度")
   })
 
   it("design 轮写入清洗/质检物理映射，2.3/2.4 按物理实现渲染并阻断未知规则", async () => {

@@ -47,10 +47,14 @@ import {
 import { hasRuleSqlAnchor } from "../../../../theia-ext/src/common/design-doc-model/rule-sql"
 import { preflightDesignDocModel } from "../../core/design-doc-model/preflight"
 import { designDocRelativePath } from "../../core/design-doc-model/document"
-import { projectDesignDocModel, verifyDesignDocModel, defaultLayerPurpose, createDocumentFromDesignDocModel, isMergedDesignDoc, upgradeDesignDocument, type DesignDocModel, type DesignDocItem } from "../../../../theia-ext/src/common/design-doc-model"
+import { projectDesignDocModel, verifyDesignDocModel, defaultLayerPurpose, WAREHOUSE_DESIGN_PRINCIPLES, createDocumentFromDesignDocModel, isMergedDesignDoc, upgradeDesignDocument, type DesignDocModel, type DesignDocItem } from "../../../../theia-ext/src/common/design-doc-model"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
 import fs from "node:fs"
 import path from "node:path"
+
+const WAREHOUSE_DESIGN_PRINCIPLE_PROMPT = WAREHOUSE_DESIGN_PRINCIPLES
+  .map((principle, index) => `      ${index + 1}) ${principle}`)
+  .join("\n")
 
 /** 系统提示词（01 §9 要点）。 */
 const DOCS_SYSTEM_PROMPT = `# 角色
@@ -87,6 +91,9 @@ const DOCS_SYSTEM_PROMPT = `# 角色
       - ads 应用层：面向单个应用/报表/接口的最终结果表，粒度与展示一致；不要求跨应用复用。
       - dim 维度层：一致性维度（地理、产品、用户等主数据），被多个事实表共享引用。
       - ods 贴源层：已发布源表原样快照，不做加工。
+      【通用数仓设计原则——每次 design 都必须执行，不能因当前看板或单条 SQL 绕过】
+${WAREHOUSE_DESIGN_PRINCIPLE_PROMPT}
+      提交 design 前完成一次“分析场景/验收问题 → 粒度 → 维度/指标 → 目标表”的覆盖走查：公共 DWS 若无法正确支撑已声明的共享场景，优先调整其粒度、键或原子度量，不得在每个 ADS/查询中重复补丁式重算；确需 DWD/ODS 明细或原始字段的场景，必须能指出汇总层缺少的具体粒度/字段，而不是默认不用 DWS。无法在本轮确定的取舍写入 OpenQuestion 或设计说明，不得虚构已覆盖。
    4) 校验收尾：写入后调用 docs_designDoc operation=validate 检查 hash/投影/预检，error 必须修复；收尾定稿必须用 finalize——预检存在阻断级错误时 finalize 直接失败（E_PREFLIGHT_FAILED），修复后重试直到通过；design 轮响应中的 preflight 同样按 error 处理；托管章节禁止手改；无法确定的事实落 OpenQuestion，不虚构。
 
 # 命名与版本契约（违反会被确定性门禁阻断）

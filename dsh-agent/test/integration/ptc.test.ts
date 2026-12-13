@@ -94,4 +94,16 @@ describe("PTC 提示词段", () => {
     expect(section?.text).toContain("run_code")
     expect(section?.text).toContain("vds_patchBatch")
   })
+
+  it("docs 模式系统提示词包含通用数仓设计原则与覆盖走查", () => {
+    const prompt = host.promptSections.find((s) => s.name === "df-docs-mode")?.text ?? ""
+    expect(prompt).toContain("通用数仓设计原则")
+    expect(prompt).toContain("需求与覆盖先行")
+    expect(prompt).toContain("粒度先行")
+    expect(prompt).toContain("可加性与防放大")
+    expect(prompt).toContain("口径一致与可重算")
+    expect(prompt).toContain("期间活跃/复购与首次发生队列")
+    expect(prompt).toContain("对账与覆盖走查")
+    expect(prompt).toContain("分析场景/验收问题 → 粒度 → 维度/指标 → 目标表")
+  })
 })

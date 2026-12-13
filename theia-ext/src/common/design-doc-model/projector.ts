@@ -12,7 +12,7 @@ import { DOC_CHAPTERS } from '../document-domain/outline';
 import { fieldsForKind, type DocFieldDefinition } from '../document-domain/dictionary';
 import type { DocItemKind } from '../document-domain/types';
 import type { DesignDocModel, DesignDocItem } from './types';
-import { defaultLayerPurpose, WAREHOUSE_LAYER_DEFINITIONS, WAREHOUSE_LAYER_ORDER } from './layers';
+import { defaultLayerPurpose, WAREHOUSE_DESIGN_PRINCIPLES, WAREHOUSE_LAYER_DEFINITIONS, WAREHOUSE_LAYER_ORDER } from './layers';
 import {
   MERGED_DOCUMENT_INTRO,
   MERGED_DOCUMENT_MARKER,
@@ -274,6 +274,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       .filter(layer => (WAREHOUSE_LAYER_DEFINITIONS[layer.code]?.criteria.length ?? 0) > 0)
       .map(layer => `- **${layer.code}**：${WAREHOUSE_LAYER_DEFINITIONS[layer.code]!.criteria.join('；')}`);
     if (criteria.length) lines.push('', '选层判据（判据不满足不应建该层）：', '', ...criteria);
+    lines.push('', '通用设计与覆盖原则：', '', ...WAREHOUSE_DESIGN_PRINCIPLES.map((principle, index) => `${index + 1}. ${principle}`));
     return lines.join('\n');
   }
 
