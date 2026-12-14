@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { preflightDesignDocModel, type PreflightReferenceContext } from "../../src/core/design-doc-model/preflight"
-import type { DesignDocModel } from "../../../theia-ext/src/common/design-doc-model"
+import type { DesignDocModel } from "@dataforge/contracts"
 
 function modelWith(overrides: Partial<DesignDocModel>): DesignDocModel {
   return {

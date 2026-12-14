@@ -136,6 +136,12 @@ export interface SqlOntologyIssueVO {
   impact?: string
 }
 
+export interface SqlGuardMarkerVO {
+  status?: "skipped" | string
+  reason?: "write" | string
+  statementIndexes?: number[]
+}
+
 export interface SqlOntologyValidateVO {
   ok: boolean
   parseable: boolean
@@ -146,6 +152,8 @@ export interface SqlOntologyValidateVO {
   storageEngine?: string
   statements?: Array<{ index: number; kind: string; parseable: boolean; ok: boolean }>
   issues: SqlOntologyIssueVO[]
+  /** 写场景等显式跳过标记；缺失表示后端未声明跳过，不能由 agent 本地猜测。 */
+  guard?: SqlGuardMarkerVO | null
 }
 
 export interface SqlOntologyValidateRequestVO {
@@ -156,16 +164,79 @@ export interface SqlOntologyValidateRequestVO {
   scene?: "explore" | "batch"
 }
 
+export type SqlObjectiveStatus =
+  | "candidate"
+  | "unchecked"
+  | "definition_found"
+  | "source_complete"
+  | "partial"
+  | "unsupported"
+  | "unknown"
+  | "suspended"
+  | string
+
+export interface SqlObjectiveRequestVO {
+  objectiveId: string
+  targetRaw: string
+  targetConceptId?: string
+  targetAssetId?: string
+  status: SqlObjectiveStatus
+  sourceTurnId: string
+  userMessageEvidence?: string
+  publishVersion?: number
+  policyId?: string
+}
+
+export interface SqlObjectiveContextVO {
+  mode: "objectives" | "general_query"
+  objectives: SqlObjectiveRequestVO[]
+  /** 当前 SQL 明确关联的目标；agent 不根据 SQL 内容自行推断，缺省由后端判定。 */
+  sqlObjectiveIds?: string[]
+}
+
 export interface SqlMetricIntentRequestVO {
   sql: string
-  targetMetrics: string[]
+  datasource: string
+  publishVersion: number
+  turnId: string
   purpose?: "source-coverage-probe" | string
-  datasource?: string
+  objectiveContext: SqlObjectiveContextVO
+}
+
+export interface SqlSemanticEvidenceVO {
+  ruleOrigin?: string
+  objectiveId?: string
+  targetConceptId?: string
+  targetAssetId?: string
+  policyId?: string
+  policyVersion?: number | string
+  publishVersion?: number
+  queryBlockId?: string
+  parentQueryBlockId?: string
+  role?: string
+  structuralRoles?: string[]
+  fieldId?: string
+  tableId?: string
+  value?: unknown
+  valueCode?: string
+  bindingId?: string
+  conceptId?: string
+  dimensionConceptIds?: string[]
+  missingRequirements?: unknown[]
+  [key: string]: unknown
 }
 
 export interface SqlMetricIntentVO {
-  decision: "allow" | "block" | "parse_error" | string
+  decision: "allow" | "block" | "review" | "parse_error" | string
   reason: string
+  publishVersion?: number
+  objectiveId?: string
+  policyId?: string
+  semanticEvidence?: SqlSemanticEvidenceVO | SqlSemanticEvidenceVO[] | Record<string, unknown>
+  unresolvedReferences?: unknown[]
+  missingConcepts?: unknown[]
+  objectiveContext?: Record<string, unknown>
+  ruleOrigin?: string
   targetMetrics?: string[]
   tables?: string[]
   columns?: string[]
@@ -178,6 +249,7 @@ export interface SqlMetricIntentVO {
   joins?: string[]
   proxySignals?: string[]
   statements?: Array<{ index: number; kind: string; readOnly: boolean; parseable: boolean; parseError?: string | null }>
+  [key: string]: unknown
 }
 
 // ── SQL → Metric/CleaningRule/QualityRule 只读提取预览 ─────────────
@@ -346,6 +418,7 @@ export interface SqlExecutionVO {
   /** 拒绝通道附加字段（§4.8）。 */
   errorCode?: string
   issues?: SqlOntologyIssueVO[]
+  guard?: SqlGuardMarkerVO | null
   publishVersion?: number | null
   datasource?: string
   statementCount?: number

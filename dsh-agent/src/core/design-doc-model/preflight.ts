@@ -1,7 +1,7 @@
 /** 定稿前设计文档条目预检：结构门禁（record-gate）+ 引用真实性校验。 */
 import { designDocRecordGateIssues } from "./record-gate"
-import type { DesignDocModel, DesignDocItem } from "../../../../theia-ext/src/common/design-doc-model"
-import { designDocGrainSupportIssues } from "../../../../theia-ext/src/common/design-doc-model"
+import type { DesignDocModel, DesignDocItem } from "@dataforge/contracts"
+import { designDocGrainSupportIssues } from "@dataforge/contracts"
 
 export interface DesignDocPreflight {
   ok: boolean

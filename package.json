@@ -7,7 +7,8 @@
     "theia-ext",
     "browser-app",
     "electron-app",
-    "dsh-agent"
+    "dsh-agent",
+    "contracts"
   ],
   "scripts": {
     "build": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix electron-app",

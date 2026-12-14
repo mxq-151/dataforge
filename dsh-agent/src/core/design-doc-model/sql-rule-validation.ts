@@ -10,7 +10,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import type { OntologyClient, SqlRuleCandidateVO, SqlRuleParseResultVO, SqlRuleRequiredInputVO } from "../gateway/client"
-import type { DesignDocItem, DesignDocModel } from "../../../../theia-ext/src/common/design-doc-model"
+import type { DesignDocItem, DesignDocModel } from "@dataforge/contracts"
 import {
   SQL_RULE_ANCHOR as ANCHOR,
   SQL_RULE_ENTITY_TYPE as ENTITY_TYPE,
@@ -24,7 +24,7 @@ import {
   type RuleMappingRef,
   type RuleSource,
   type SqlRuleCollection,
-} from "../../../../theia-ext/src/common/design-doc-model/rule-sql"
+} from "@dataforge/contracts/design-doc-model/rule-sql"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
 import { sha256Text } from "./store"
 
@@ -34,8 +34,8 @@ export {
   ruleImplementationSql,
   ruleMappingRefs,
   ruleSqlForItem,
-} from "../../../../theia-ext/src/common/design-doc-model/rule-sql"
-export type { RuleMappingRef, RuleSource, SqlRuleCollection } from "../../../../theia-ext/src/common/design-doc-model/rule-sql"
+} from "@dataforge/contracts/design-doc-model/rule-sql"
+export type { RuleMappingRef, RuleSource, SqlRuleCollection } from "@dataforge/contracts/design-doc-model/rule-sql"
 export type SqlRuleDialect = "hive" | "spark" | "mysql" | "postgresql" | "doris" | "starrocks" | string
 
 export interface SqlRuleValidationIssue {

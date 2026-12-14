@@ -15,7 +15,7 @@ import type {
   EngineKind,
   EngineStatus
 } from './domain.js';
-import type { DshDatasourceContext } from './dsh-session-context.js';
+import type { DshDatasourceContext } from '@dataforge/contracts/agent/dsh-session-context';
 
 export interface EngineModelConnection {
   provider: string;

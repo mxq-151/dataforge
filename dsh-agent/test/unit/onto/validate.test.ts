@@ -68,7 +68,7 @@ const validModel: ModelSpec = {
       evidence: [{ tableAssetId: "table:fact_order", fromColumns: ["customer_id"], toColumns: ["customer_id"] }],
     },
   ],
-  terms: [],
+  concepts: [],
   openQuestions: [],
 }
 
@@ -400,7 +400,7 @@ describe("checkModelSpec", () => {
         },
       ],
       relations: [],
-      terms: [],
+      concepts: [],
       openQuestions: [],
     }
     const codes = checkModelSpec(coverageContext, physicalOnly).issues.map((issue) => issue.code)
@@ -431,7 +431,7 @@ describe("checkModelSpec", () => {
       domains: [],
       entities: [],
       relations: [],
-      terms: [],
+      concepts: [],
       openQuestions: [],
     }
     const unscoped = checkModelSpec(scopedContext, empty).issues.map((issue) => issue.code)

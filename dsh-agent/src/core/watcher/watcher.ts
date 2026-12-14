@@ -8,7 +8,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { fingerprint } from "../vds/fingerprint"
 import type { PlatformEvent, VdsStore } from "../vds/store"
-import { assertSafeWorkspaceFile, listWorkspaceFiles, resolveInsideWorkspace } from "../../sdk/session-context"
+import { assertSafeWorkspaceFile, listWorkspaceFiles, resolveInsideWorkspace } from "../../shared/workspace-paths"
 
 const WATCHED_DIRS = ["docs", "sql", "ddl", "spark-app", "flink-app"]
 

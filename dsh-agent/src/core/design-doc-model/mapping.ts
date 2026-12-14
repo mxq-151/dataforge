@@ -6,8 +6,8 @@ import type {
   DesignDocModel,
   DesignDocItem,
   DesignDocOpenQuestion,
-} from "../../../../theia-ext/src/common/design-doc-model"
-import { designDocItemIdentity } from "../../../../theia-ext/src/common/design-doc-model"
+} from "@dataforge/contracts"
+import { designDocItemIdentity } from "@dataforge/contracts"
 
 export type ModelCollection = "indicators" | "cleaningRules" | "qualityRules" | "acceptanceItems" | "deliveryObjects"
 

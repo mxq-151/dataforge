@@ -13,8 +13,7 @@ import type { Patch } from "../../shared/model"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { arrayOf, defineTool, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
-import { sessionCompile, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../sdk/runtime"
-import { isDocsAgent } from "../../sdk/mode"
+import { sessionCompile, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../runtime/session-runtime"
 import type { Engine } from "../../sdk/workspace"
 
 export interface CompileService {
@@ -201,8 +200,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   else (ctx as Record<string, unknown>).compile = service
   const tools = buildTools(service, sessionGateway(config))
   const ddlTools = ["compile_renderDdl", "compile_listBusinessDomains"]
-  registerTools(ctx, tools.filter(tool => ddlTools.includes(tool.name)))
-  registerTools(ctx, tools.filter(tool => !ddlTools.includes(tool.name)), { when: isDocsAgent, requiresMode: "docs" })
+  registerTools(ctx, tools.filter(tool => ddlTools.includes(tool.name)), { requiresMode: "docs-or-code" })
+  registerTools(ctx, tools.filter(tool => !ddlTools.includes(tool.name)), { requiresMode: "docs" })
 }
 
 function ok(data: unknown) {

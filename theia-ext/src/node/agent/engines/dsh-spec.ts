@@ -1,7 +1,6 @@
 /**
- * dsh 引擎的启动规格：命令解析、profile/patch 生成、环境注入、handshake 就绪。
- *
- * 这段逻辑最终会取代 dsh-manager；P1 先让 DshAdapter 独立使用，避免动现有 UI 链路。
+ * dsh 引擎的唯一启动规格：命令解析、模型归一化、DSH_HOME、profile/patch 生成、
+ * 插件挂载、环境注入与 handshake 就绪。DshAdapter 经 AgentService 使用这里的实现。
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -256,7 +255,13 @@ function resolveDshCommand(config: EngineRuntimeConfig): { command: string; base
       const candidate = path.join(root, name);
       try {
         if (fs.statSync(candidate).isFile()) {
-          return { command: candidate, baseArgs: [], env: {} };
+          return {
+            command: candidate,
+            baseArgs: [],
+            // scripts/dsh 是 shell wrapper；显式 appPath 必须传给它，
+            // 否则 wrapper 只看 DATAFORGE_DSH_APP/挂载卷，配置会被静默忽略。
+            env: app ? { DATAFORGE_DSH_APP: app } : {},
+          };
         }
       } catch {
         // 继续

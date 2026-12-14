@@ -9,36 +9,47 @@ import { runWithAgent } from "./execution"
 import { hasDataForgeRuntime, requireSession } from "./session-context"
 import { isCodeAgent, isDataAgent, isDocsAgent, isOntoAgent } from "./mode"
 
+export type ToolModePolicy = "docs" | "code" | "onto" | "data" | "docs-or-code" | "non-data" | "local-only"
+
 export interface ToolSpec<A = unknown> {
   name: string
   description: string
   parameters: Record<string, unknown>
   /** 业务实现：返回统一信封；抛错由壳层归一化。 */
   execute(args: A, exec: ToolRunContext): Promise<ToolResult> | ToolResult
-  /** 执行层权限：when 只控制可见性，这里防止绕过 when 直接 dispatch。 */
-  requiresMode?: "docs" | "code" | "onto" | "data" | "docs-or-code"
   /** 并发安全分类：默认排他（00 §10 单写者模型）。 */
   concurrencySafe?: boolean
   timeoutMs?: number
 }
 
-function enforceExecutionMode(name: string, mode: ToolSpec["requiresMode"], exec: ToolRunContext): void {
-  if (!mode) return
+function modeAllowed(mode: ToolModePolicy, agent: ToolRunContext["agent"]): boolean {
+  switch (mode) {
+    case "docs": return isDocsAgent({ agent })
+    case "code": return isCodeAgent({ agent })
+    case "onto": return isOntoAgent({ agent })
+    case "data": return isDataAgent({ agent })
+    case "docs-or-code": return isDocsAgent({ agent }) || isCodeAgent({ agent })
+    case "non-data": return !isDataAgent({ agent })
+    case "local-only": return false
+  }
+}
+
+function enforceExecutionMode(name: string, mode: ToolModePolicy, exec: ToolRunContext): void {
   // 独立测试/CLI 没有 ACP 身份时保留本地宿主兼容；DataForge 运行时一律按绑定判定。
   if (!hasDataForgeRuntime() && !exec.agent?.session?.header?.id && !exec.agent?.session?.id && !exec.agent?.id) return
   // 缺失/损坏绑定先报确定性会话错误，不能被合并成“模式不匹配”。
   if (hasDataForgeRuntime()) requireSession(exec.agent)
-  const allowed = mode === "docs"
-    ? isDocsAgent({ agent: exec.agent })
-    : mode === "code"
-      ? isCodeAgent({ agent: exec.agent })
-      : mode === "onto"
-        ? isOntoAgent({ agent: exec.agent })
-        : mode === "data"
-          ? isDataAgent({ agent: exec.agent })
-          : isDocsAgent({ agent: exec.agent }) || isCodeAgent({ agent: exec.agent })
-  if (!allowed) {
+  if (!modeAllowed(mode, exec.agent)) {
     throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `E_TOOL_FORBIDDEN: 当前会话模式无权执行 ${name}（需要 ${mode}）`)
+  }
+}
+
+/** 可见性与执行层共用同一策略，避免 when 与 requiresMode 两处声明漂移。 */
+export function whenMode(mode: ToolModePolicy): NonNullable<ToolRegistrationOptions["when"]> {
+  return ({ agent }) => {
+    const candidate = agent as ToolRunContext["agent"]
+    if (!hasDataForgeRuntime() && !candidate?.session?.header?.id && !candidate?.session?.id && !candidate?.id) return true
+    return modeAllowed(mode, candidate)
   }
 }
 
@@ -86,7 +97,6 @@ export function defineTool<A>(spec: ToolSpec<A>): DshToolDefinition {
     isConcurrencySafe: spec.concurrencySafe ? () => true : undefined,
     async execute(rawArgs: unknown, exec: ToolRunContext): Promise<unknown> {
       try {
-        enforceExecutionMode(spec.name, spec.requiresMode, exec)
         const output = await runWithAgent(exec.agent, async () => spec.execute(rawArgs as never, exec))
         return toLosslessJson(output)
       } catch (error) {
@@ -107,27 +117,25 @@ export function defineTool<A>(spec: ToolSpec<A>): DshToolDefinition {
 export function registerTools(
   ctx: DshContext,
   tools: DshToolDefinition[],
-  options?: { when?: ToolRegistrationOptions["when"]; requiresMode?: ToolSpec<unknown>["requiresMode"] },
+  options: { requiresMode: ToolModePolicy },
 ): void {
+  const mode = options.requiresMode
+  const when = whenMode(mode)
   for (const tool of tools) {
-    let definition = tool
-    if (options?.requiresMode) {
-      const execute = tool.execute
-      const mode = options.requiresMode
-      definition = {
-        ...tool,
-        async execute(args: unknown, exec: ToolRunContext) {
-          try {
-            enforceExecutionMode(tool.name, mode, exec)
-          } catch (error) {
-            const failure = error as { code?: string; message?: string }
-            return { ok: false, error: { code: failure.code ?? ErrCodes.E_TOOL_FORBIDDEN, message: failure.message ?? String(error) } }
-          }
-          return execute(args, exec)
-        },
-      }
+    const execute = tool.execute
+    const definition: DshToolDefinition = {
+      ...tool,
+      async execute(args: unknown, exec: ToolRunContext) {
+        try {
+          enforceExecutionMode(tool.name, mode, exec)
+        } catch (error) {
+          const failure = error as { code?: string; message?: string }
+          return { ok: false, error: { code: failure.code ?? ErrCodes.E_TOOL_FORBIDDEN, message: failure.message ?? String(error) } }
+        }
+        return execute(args, exec)
+      },
     }
-    ctx.tools.register(definition, options?.when ? { when: options.when } : undefined)
+    ctx.tools.register(definition, { when })
   }
 }
 

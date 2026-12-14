@@ -19,7 +19,7 @@ import {
   buildDesignDocProposalPlan,
   type DesignDocModel,
   type DesignDocProposalPlan,
-} from '../../../common/design-doc-model';
+} from '@dataforge/contracts';
 import { workspaceAssetsApi } from '../api/workspaceAssets';
 import { validateProposalRules } from '../api/sqlRuleValidation';
 import { ApiError } from '../api';

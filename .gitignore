@@ -5,6 +5,7 @@ node_modules/
 # ===== 构建产物 =====
 # theia-ext TypeScript 编译输出
 /theia-ext/lib/
+/contracts/lib/
 *.tsbuildinfo
 # theia-ext 单测的 esbuild 临时产物
 /theia-ext/.test-dist/

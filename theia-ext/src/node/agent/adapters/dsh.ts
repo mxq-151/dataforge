@@ -5,8 +5,6 @@
  * - 事件映射为应用领域模型；历史由 TranscriptStore 持久化。
  */
 import { randomUUID } from 'node:crypto';
-import * as fs from 'node:fs';
-import * as path from 'node:path';
 import type {
   AgentEvent,
   AgentMessage,
@@ -32,27 +30,9 @@ import type { SidecarSupervisor } from '../supervisor.js';
 import { SidecarSupervisor as DefaultSupervisor } from '../supervisor.js';
 import type { TranscriptStore } from '../store.js';
 import { buildDshPlan, createDshSpec, DSH_ENGINE_ID, resolveDshPlugins, toDshProvider } from '../engines/dsh-spec.js';
-import { resolveTaskProfile } from '../../../common/agent/tasks.js';
-import {
-  DATAFORGE_SESSION_CONTEXT_VERSION,
-  resolveDshAgentMode,
-  sessionContextFileName,
-  type DshAgentMode,
-  type DshSessionContext
-} from '../../../common/agent/dsh-session-context.js';
+import { resolveDshAgentMode, type DshAgentMode } from '@dataforge/contracts/agent/dsh-session-context';
 import { DshContextBridge } from '../../dsh/context-bridge.js';
-
-/**
- * 元问题模式下各 agent 的简短身份说明。
- * 只用于“你是谁/能做什么”这类对话，不注入工作流状态机，也不给业务工具。
- */
-const AGENT_CHAT_IDENTITY: Record<string, string> = {
-  'docs-agent': '负责数仓设计文档的编排：探索数据、生成单文档（分析需求 + 数仓设计），再交给编码与审查环节',
-  'code-agent': '负责数仓编码：读取已确认的数仓设计文档与结构化设计文档模型，生成 SQL 脚本与 Spark/Flink 作业',
-  'onto-agent': '负责业务本体建模：按实体类 → 属性 → 关系三阶段从表结构与字段语义生成业务本体 ModelSpec 草稿',
-  'data-agent': '负责数据分析：检索已发布本体、生成并预检 SQL、执行后解读结果并说明口径与风险'
-};
-
+import { removeDshSessionContext, writeDshSessionContext } from './session-context-writer.js';
 
 interface RunState {
   assistant: AgentMessage;
@@ -361,6 +341,7 @@ export class DshAdapter implements AgentEngine {
       } catch (error) {
         console.warn('[dsh-adapter] 关闭 ACP 会话失败（忽略）', error);
       }
+      removeDshSessionContext(this.dshHome, session.engineSessionId);
       this.byEngineSession.delete(session.engineSessionId);
     }
     this.sessions.delete(id);
@@ -525,7 +506,7 @@ export class DshAdapter implements AgentEngine {
     }
   }
 
-  /** 写入 v3 会话绑定和本轮后端上下文；凭据只进内存桥，不进 JSON 文件。 */
+  /** 适配器只提供当前会话、输入与运行配置；上下文构造和落盘由独立模块负责。 */
   private writeSessionContext(
     session: AgentSession,
     input: PromptInput,
@@ -533,54 +514,16 @@ export class DshAdapter implements AgentEngine {
     turnId: string,
     mode: DshAgentMode,
   ): void {
-    if (!this.dshHome || !acpSessionId) throw new Error('E_SESSION_CONTEXT: dsh home 或 ACP session id 缺失');
-    const backend = input.backend ?? this.config?.backend;
-    this.contextBridge.setRunContext(session.id, turnId, {
-      ...(backend?.host ? { apiHost: backend.host } : {}),
-      ...(backend?.authToken ? { authToken: backend.authToken } : {}),
-      identity: input.identity ?? this.config?.identity
-    });
-
-    const metadataTask = session.metadata?.taskProfile;
-    const taskId = input.taskProfile ?? (typeof metadataTask === 'string' ? metadataTask : undefined) ?? 'generic';
-    const profile = resolveTaskProfile(taskId);
-    const chatIdentity = input.chat === true && input.agent ? input.agent : undefined;
-    const identity = chatIdentity ? AGENT_CHAT_IDENTITY[chatIdentity] : undefined;
-    // 诊断/分析等固定入口不是 docs/code 业务轮次：用引擎无关提示模板，
-    // 但不给对应模式的工具与工作流提示。data 模式的提示由 df-data-mode 插件提供。
-    const standaloneProfile = !chatIdentity && (profile.id === 'diag' || (profile.id === 'analysis' && mode !== 'data'))
-      ? profile
-      : undefined;
-    const taskPrompt = chatIdentity
-      ? [
-          `你是 DataForge 的 ${chatIdentity}，${identity ?? '负责协助用户完成当前任务'}。`,
-          '当前用户在询问你的身份或能力，不是业务任务：只做简洁、具体的介绍，',
-          '不要调用任何业务工具，不要启动文档/编码/建模/诊断/问数工作流。'
-        ].join('\n')
-      : standaloneProfile?.systemPrompt;
-    const context: DshSessionContext = {
-      schemaVersion: DATAFORGE_SESSION_CONTEXT_VERSION,
+    writeDshSessionContext(this.contextBridge, {
+      dshHome: this.dshHome,
+      session,
+      input,
       acpSessionId,
-      dataforgeSessionId: session.id,
       turnId,
       mode,
-      workspace: session.directory,
-      taskProfile: chatIdentity ? 'generic' : profile.id,
-      bridgeUrl: this.contextBridge.url,
-      // 数据探索当前选中的数据源：由 DataExploreWidget 从数据源选择框状态透传，
-      // data-agent 的 validate/execute 只认这份上下文，不再接受工具参数覆盖。
-      ...(mode === 'data' && input.datasource ? { datasource: input.datasource } : {}),
-      ...(mode === 'data' && input.publishVersion !== undefined ? { publishVersion: input.publishVersion } : {}),
-      ...(taskPrompt ? { taskPrompt } : {}),
-      ...(standaloneProfile?.outputContract ? { outputContract: standaloneProfile.outputContract } : {})
-    };
-
-    const dir = path.join(this.dshHome, 'dataforge-session-contexts');
-    fs.mkdirSync(dir, { recursive: true });
-    const target = path.join(dir, sessionContextFileName(acpSessionId));
-    const temp = `${target}.${process.pid}.${turnId}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify(context, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(temp, target);
+      backend: input.backend ?? this.config?.backend,
+      identity: input.identity ?? this.config?.identity
+    });
   }
 
   private async ensureAcpSession(session: AgentSession): Promise<string> {

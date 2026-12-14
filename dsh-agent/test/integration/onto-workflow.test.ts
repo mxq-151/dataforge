@@ -106,7 +106,7 @@ const EMPTY_MODEL: ModelSpec = {
   domains: [],
   entities: [],
   relations: [],
-  terms: [],
+  concepts: [],
   openQuestions: [],
 }
 

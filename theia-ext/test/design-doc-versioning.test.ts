@@ -6,7 +6,7 @@ import {
   designDocVersionIssues,
   type DesignDocItem,
   type DesignDocModel,
-} from '../src/common/design-doc-model';
+} from '@dataforge/contracts';
 
 function indicator(overrides: Partial<DesignDocItem> = {}, fields: Record<string, string> = {}): DesignDocItem {
   return {

@@ -247,11 +247,19 @@ export interface ModelSpecRelation {
   inverseOf?: string
 }
 
-export interface ModelSpecTerm {
-  termCode: string
+export interface ModelSpecConcept {
+  namespace: string
+  code: string
   canonicalName: string
+  conceptKind: string
+  definition?: string
   locale?: string
   owner?: string
+  domainCodes?: string[]
+  aliases?: unknown[]
+  broader?: string[]
+  equivalent?: string[]
+  related?: string[]
 }
 
 export interface ModelOpenQuestion {
@@ -267,7 +275,7 @@ export interface ModelSpec {
   domains: ModelSpecDomain[]
   entities: ModelSpecEntity[]
   relations: ModelSpecRelation[]
-  terms: ModelSpecTerm[]
+  concepts: ModelSpecConcept[]
   openQuestions: ModelOpenQuestion[]
   provenance?: Record<string, unknown>
 }
@@ -332,7 +340,7 @@ export const emptyModelSpec = (): ModelSpec => ({
   domains: [],
   entities: [],
   relations: [],
-  terms: [],
+  concepts: [],
   openQuestions: [],
 })
 
@@ -552,18 +560,22 @@ export function normalizeModelSpec(raw: unknown): ModelSpec {
     })
   }
 
-  const terms: ModelSpecTerm[] = []
-  const termCodes = new Set<string>()
-  for (const item of asArray(root.terms)) {
+  const concepts: ModelSpecConcept[] = []
+  const codes = new Set<string>()
+  for (const item of asArray(root.concepts)) {
     const node = asObject(item)
-    const termCode = text(node, "termCode")
-    if (!termCode || termCodes.has(termCode)) continue
-    termCodes.add(termCode)
+    const code = text(node, "code")
+    if (!code || codes.has(code)) continue
+    codes.add(code)
     const locale = text(node, "locale")
     const owner = text(node, "owner")
-    terms.push({
-      termCode,
-      canonicalName: text(node, "canonicalName") || termCode,
+    const namespace = text(node, "namespace") || "shared"
+    const conceptKind = text(node, "conceptKind") || "other"
+    concepts.push({
+      namespace,
+      code,
+      canonicalName: text(node, "canonicalName") || code,
+      conceptKind,
       ...(locale ? { locale } : {}),
       ...(owner ? { owner } : {}),
     })
@@ -594,7 +606,7 @@ export function normalizeModelSpec(raw: unknown): ModelSpec {
     domains,
     entities,
     relations,
-    terms,
+    concepts,
     openQuestions,
     ...(root.provenance && typeof root.provenance === "object" && !Array.isArray(root.provenance)
       ? { provenance: root.provenance as Record<string, unknown> }

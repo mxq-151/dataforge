@@ -19,14 +19,14 @@ import type {
   VersionNode,
 } from "../../shared/model"
 import type { WorkspaceLayout } from "../../sdk/workspace"
-import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile, listWorkspaceFiles, resolveInsideWorkspace } from "../../sdk/session-context"
+import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile, listWorkspaceFiles, resolveInsideWorkspace } from "../../shared/workspace-paths"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
 import { fingerprint } from "./fingerprint"
 import { diffLines, diffToPatches } from "./line-diff"
 import { CODE_MODULE, parseCode, segmentStructureBroken, type ParsedCode } from "./parse-code"
 import { parseDoc } from "./parse-doc"
 import { openIndexStore, type EntityAnchorRecord, type IndexStore, type VersionRecord } from "./index-store"
-import { isMergedDesignDoc, MERGED_DOCUMENT_PARTS } from "../../../../theia-ext/src/common/design-doc-model"
+import { isMergedDesignDoc, MERGED_DOCUMENT_PARTS } from "@dataforge/contracts"
 import { rebaseAgentDesignDocModel, sha256Text } from "../design-doc-model/store"
 
 export interface StagedEdit {

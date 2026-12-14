@@ -3,7 +3,7 @@ import { compareReports, computeMetrics, defaultEventLogPath, forkPlan, readEven
 import { defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import { EventLog } from "../../sdk/event-log"
 import type { DshContext, DshPlugin } from "../../sdk/types"
-import { sessionEventLog } from "../../sdk/runtime"
+import { sessionEventLog } from "../../runtime/session-runtime"
 
 export const name = "df-analyzer"
 export const inject = ["tools", "vds"]
@@ -43,7 +43,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         return ok({ plan: forkPlan(args.baseRunId, args.replacements), comparison: compareReports(before, after) })
       },
     }),
-  ])
+  ], { requiresMode: "local-only" })
 }
 
 function ok(data: unknown) {

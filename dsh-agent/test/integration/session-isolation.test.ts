@@ -10,7 +10,7 @@ import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
 import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyDocs } from "../../src/plugins/df-docs-mode"
 import { apply as applyCode } from "../../src/plugins/df-code-mode"
-import { sessionContextFileName, type DshSessionContext } from "../../../theia-ext/src/common/agent/dsh-session-context"
+import { sessionContextFileName, type DshSessionContext } from "@dataforge/contracts/agent/dsh-session-context"
 
 let root: string
 let contextDir: string
@@ -281,7 +281,7 @@ describe("ACP 会话级工作区", () => {
       mode: "code", workspace, taskProfile: "dw-dev", bridgeUrl,
     }
     fs.writeFileSync(path.join(contextDir, sessionContextFileName("acp-old")), JSON.stringify(context))
-    const { runtimeFor } = await import("../../src/sdk/runtime")
+    const { runtimeFor } = await import("../../src/runtime/session-runtime")
     const { runWithAgent } = await import("../../src/sdk/execution")
     await runWithAgent(agent("acp-old", workspace), async () => {
       runtimeFor({}).publishVersion = 12
@@ -294,6 +294,55 @@ describe("ACP 会话级工作区", () => {
     })
     const pinFiles = fs.readdirSync(path.join(workspace, ".vds/sessions"))
     expect(pinFiles.some(name => name.includes("df-stable-session"))).toBe(true)
+  })
+
+  it("会话释放回调移除运行时且重复释放幂等，不删除工作区数据", async () => {
+    const workspace = path.join(root, "release-session")
+    fs.mkdirSync(workspace, { recursive: true })
+    bind("release-acp", "code", workspace)
+    const { runtimeFor } = await import("../../src/runtime/session-runtime")
+    const { runWithAgent } = await import("../../src/sdk/execution")
+    const { releaseSession } = await import("../../src/sdk/session-lifecycle")
+    let previous: { publishVersion?: number } | undefined
+    await runWithAgent(agent("release-acp", workspace), async () => {
+      previous = runtimeFor({})
+      previous.publishVersion = 19
+    })
+    releaseSession({ acpSessionId: "release-acp", dataforgeSessionId: "df-release-acp" })
+    await runWithAgent(agent("release-acp", workspace), async () => {
+      expect(runtimeFor({})).not.toBe(previous)
+    })
+    // 回调只清内存状态；绑定文件由 Theia 删除 ACP 会话时移除，工作区文件不受影响。
+    expect(fs.existsSync(path.join(contextDir, sessionContextFileName("release-acp")))).toBe(true)
+    fs.rmSync(path.join(contextDir, sessionContextFileName("release-acp")))
+    const { requireSession } = await import("../../src/sdk/session-context")
+    await expect(runWithAgent(agent("release-acp", workspace), async () => requireSession()))
+      .rejects.toThrow("E_SESSION_CONTEXT_MISSING")
+    expect(() => releaseSession({ acpSessionId: "release-acp", dataforgeSessionId: "df-release-acp" })).not.toThrow()
+  })
+
+  it("绑定文件缺失时按最后已知 DF id 释放运行时，而不是只清 ACP key", async () => {
+    const workspace = path.join(root, "release-df-runtime")
+    fs.mkdirSync(workspace, { recursive: true })
+    bind("release-df", "code", workspace)
+    const { runtimeFor } = await import("../../src/runtime/session-runtime")
+    const { runWithAgent } = await import("../../src/sdk/execution")
+    const { requireSession } = await import("../../src/sdk/session-context")
+    let previous: { publishVersion?: number } | undefined
+    await runWithAgent(agent("release-df", workspace), async () => {
+      previous = runtimeFor({})
+      previous.publishVersion = 23
+    })
+    fs.rmSync(path.join(contextDir, sessionContextFileName("release-df")))
+    await expect(runWithAgent(agent("release-df", workspace), async () => requireSession()))
+      .rejects.toThrow("E_SESSION_CONTEXT_MISSING")
+    // 重新绑定同一 DF 会话后必须创建新 runtime；publishVersion=23 可从工作区
+    // 持久化 pin 恢复，这是既有设计，不代表旧 runtime 对象仍被复用。
+    bind("release-df", "code", workspace)
+    await runWithAgent(agent("release-df", workspace), async () => {
+      expect(runtimeFor({})).not.toBe(previous)
+      expect(runtimeFor({}).publishVersion).toBe(23)
+    })
   })
 
   it("诊断轮次直接 dispatch 共享写工具也被拒绝", async () => {

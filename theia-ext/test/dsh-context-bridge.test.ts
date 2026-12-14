@@ -30,7 +30,7 @@ test('context bridge rejects wrong token and serves scoped context', async () =>
   }
 });
 
-test('context bridge stores outcome and emits events', async () => {
+test('context bridge emits events and no longer keeps unused outcomes', async () => {
   const bridge = new DshContextBridge();
   const events: Record<string, unknown>[] = [];
   bridge.onEvent(event => events.push(event));
@@ -40,20 +40,12 @@ test('context bridge stores outcome and emits events', async () => {
       authorization: `Bearer ${bridge.capabilityToken}`,
       'content-type': 'application/json'
     };
-    const outcome = {
-      dataforgeSessionId: 's1',
-      turnId: 't1',
-      status: 'blocked',
-      state: 'blocked',
-      message: 'review failed'
-    };
-    const put = await fetch(`${bridge.url}/v1/outcome`, {
+    const putOutcome = await fetch(`${bridge.url}/v1/outcome`, {
       method: 'PUT',
       headers,
-      body: JSON.stringify(outcome)
+      body: JSON.stringify({ dataforgeSessionId: 's1', turnId: 't1', status: 'blocked' })
     });
-    assert.equal(put.status, 204);
-    assert.deepEqual(bridge.getOutcome('s1', 't1'), outcome);
+    assert.equal(putOutcome.status, 404);
 
     const post = await fetch(`${bridge.url}/v1/events`, {
       method: 'POST',

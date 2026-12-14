@@ -5,7 +5,7 @@ import { arrayOf, defineTool, lineRange, num, objSchema, registerTools, str } fr
 import { EventLog, publishEvent } from "../../sdk/event-log"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { canExecuteCode, canExecuteDocs, isCodeAgent, isDocsAgent } from "../../sdk/mode"
-import { sessionConfig, sessionEventLog, sessionStore, setRuntimeEventContext } from "../../sdk/runtime"
+import { sessionConfig, sessionEventLog, sessionStore, setRuntimeEventContext } from "../../runtime/session-runtime"
 import { hasDataForgeRuntime, requireSession, sessionContextForAgent } from "../../sdk/session-context"
 
 const patchSchema = {
@@ -249,21 +249,17 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const all = buildTools(store, ctx, log)
   // patchBatch 为共享工具，但执行层会再按 artifact/file 类型复查模式。
   registerTools(ctx, all.filter((t) => !DOCS_ONLY_TOOLS.has(t.name) && !CODE_ONLY_TOOLS.has(t.name)), {
-    when: async (activation) => {
-      const agent = activation.agent as never
-      return isDocsAgent({ agent }) || isCodeAgent({ agent })
-    },
     requiresMode: "docs-or-code",
   })
   registerTools(
     ctx,
     all.filter((t) => DOCS_ONLY_TOOLS.has(t.name)),
-    { when: isDocsAgent, requiresMode: "docs" },
+    { requiresMode: "docs" },
   )
   registerTools(
     ctx,
     all.filter((t) => CODE_ONLY_TOOLS.has(t.name)),
-    { when: isCodeAgent, requiresMode: "code" },
+    { requiresMode: "code" },
   )
 }
 

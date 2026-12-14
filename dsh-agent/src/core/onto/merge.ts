@@ -18,7 +18,7 @@ import {
   type ModelSpecDomain,
   type ModelSpecEntity,
   type ModelSpecRelation,
-  type ModelSpecTerm,
+  type ModelSpecConcept,
   type ModelOpenQuestion,
 } from "./model-spec"
 
@@ -66,20 +66,24 @@ const mergeDomains = (base: ModelSpecDomain[], fragment: ModelSpecDomain[]): Mod
   return [...byCode.values()]
 }
 
-const mergeTerms = (base: ModelSpecTerm[], fragment: ModelSpecTerm[]): ModelSpecTerm[] => {
-  const byCode = new Map<string, ModelSpecTerm>(
-    base.map((term) => [term.termCode, { ...term }] as const),
+const conceptKey = (concept: ModelSpecConcept): string => `${concept.namespace}.${concept.code}`
+
+const mergeConcepts = (base: ModelSpecConcept[], fragment: ModelSpecConcept[]): ModelSpecConcept[] => {
+  const byKey = new Map<string, ModelSpecConcept>(
+    base.map((concept) => [conceptKey(concept), { ...concept }] as const),
   )
-  for (const term of fragment) {
-    const existing = byCode.get(term.termCode)
+  for (const concept of fragment) {
+    const key = conceptKey(concept)
+    const existing = byKey.get(key)
     if (!existing) {
-      byCode.set(term.termCode, { ...term })
+      byKey.set(key, { ...concept })
       continue
     }
-    if (!existing.locale && term.locale) existing.locale = term.locale
-    if (!existing.owner && term.owner) existing.owner = term.owner
+    if (!existing.locale && concept.locale) existing.locale = concept.locale
+    if (!existing.owner && concept.owner) existing.owner = concept.owner
+    if (!existing.definition && concept.definition) existing.definition = concept.definition
   }
-  return [...byCode.values()]
+  return [...byKey.values()]
 }
 
 /**
@@ -194,7 +198,7 @@ export function mergeModelSpec(base: ModelSpec, fragment: ModelSpec, options: Me
       specVersion: current.specVersion || incoming.specVersion,
       domains: mergeDomains(current.domains, incoming.domains),
       entities,
-      terms: mergeTerms(current.terms, incoming.terms),
+      concepts: mergeConcepts(current.concepts, incoming.concepts),
       relations,
       openQuestions: mergeQuestions(current.openQuestions, incoming.openQuestions),
       ...mergeProvenance(current, incoming),
@@ -224,7 +228,7 @@ export function mergeModelSpec(base: ModelSpec, fragment: ModelSpec, options: Me
     specVersion: current.specVersion || incoming.specVersion,
     domains: mergeDomains(current.domains, incoming.domains),
     entities,
-    terms: mergeTerms(current.terms, incoming.terms),
+    concepts: mergeConcepts(current.concepts, incoming.concepts),
     relations,
     openQuestions: mergeQuestions(current.openQuestions, incoming.openQuestions),
     ...mergeProvenance(current, incoming),

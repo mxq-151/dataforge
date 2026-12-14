@@ -95,7 +95,7 @@ const model: ModelSpec = {
     },
   ],
   relations: [],
-  terms: [],
+  concepts: [],
   openQuestions: [],
 }
 

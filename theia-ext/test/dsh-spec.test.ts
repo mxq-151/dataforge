@@ -5,7 +5,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   DATAFORGE_DSH_PLUGIN_IDS,
+  buildDshPlan,
   ensureDshProfile,
+  modelContextWindow,
+  normalizeDshBaseUrl,
   resolveDshPlugins
 } from '../src/node/agent/engines/dsh-spec.js';
 
@@ -67,4 +70,44 @@ test('ensureDshProfile：复制全部插件并生成存在的 file:// 入口', (
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('buildDshPlan：显式 appPath 传递给 scripts/dsh wrapper', () => {
+  const root = temporaryRoot();
+  const previousResources = process.env.DATAFORGE_RESOURCES_DIR;
+  const previousBin = process.env.DATAFORGE_DSH_BIN;
+  try {
+    const appPath = path.join(root, 'DeepSeek Harness.app', 'Contents');
+    fs.mkdirSync(path.join(appPath, 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(appPath, 'MacOS', 'DeepSeek Harness'), '');
+    const dshHome = path.join(root, 'home');
+    const plan = buildDshPlan({
+      engine: 'dsh',
+      model: { provider: 'deepseek', id: 'deepseek-flash' },
+      cwd: root,
+      permissionMode: 'auto',
+      engines: { dsh: { home: dshHome, appPath } },
+    });
+    assert.ok(plan);
+    assert.equal(plan.launch.env.DATAFORGE_DSH_APP, appPath);
+  } finally {
+    if (previousResources === undefined) delete process.env.DATAFORGE_RESOURCES_DIR;
+    else process.env.DATAFORGE_RESOURCES_DIR = previousResources;
+    if (previousBin === undefined) delete process.env.DATAFORGE_DSH_BIN;
+    else process.env.DATAFORGE_DSH_BIN = previousBin;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('dsh 模型路由：Base URL 归一化与中国区模型窗口', () => {
+  assert.equal(normalizeDshBaseUrl(''), undefined);
+  assert.equal(normalizeDshBaseUrl('api.deepseek.com/v1'), 'https://api.deepseek.com/anthropic');
+  assert.equal(normalizeDshBaseUrl('https://api.deepseek.com'), 'https://api.deepseek.com/anthropic');
+  assert.equal(normalizeDshBaseUrl('https://api.deepseek.com/v1'), 'https://api.deepseek.com/anthropic');
+  assert.equal(normalizeDshBaseUrl('https://api.deepseek.com/anthropic/v1'), 'https://api.deepseek.com/anthropic');
+  assert.equal(normalizeDshBaseUrl('https://gateway.example.com/anthropic/v1/'), 'https://gateway.example.com/anthropic');
+  assert.equal(normalizeDshBaseUrl('https://gateway.example.com/v1/chat/completions'), 'https://gateway.example.com');
+  assert.equal(modelContextWindow('deepseek-flash'), 1_000_000);
+  assert.equal(modelContextWindow('deepseek-v4-pro'), 1_000_000);
+  assert.equal(modelContextWindow('deepseek-chat'), 128_000);
 });

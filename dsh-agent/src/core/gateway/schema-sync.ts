@@ -12,7 +12,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { canonicalJson } from "../vds/fingerprint"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
-import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile } from "../../sdk/session-context"
+import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile } from "../../shared/workspace-paths"
 import type { SchemaEntityClassVO, SchemaReleaseVO } from "./client"
 
 export interface EntitySchemaCard {

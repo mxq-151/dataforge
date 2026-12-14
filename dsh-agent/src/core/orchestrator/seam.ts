@@ -9,7 +9,7 @@ import type { EntityCommit } from "../../shared/model"
 import type { OntologyClient, OntologyEntityVO } from "../gateway/client"
 import { VdsStore } from "../vds/store"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
-import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile, resolveInsideWorkspace } from "../../sdk/session-context"
+import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile, resolveInsideWorkspace } from "../../shared/workspace-paths"
 
 export interface CodeTaskItem {
   taskId: string

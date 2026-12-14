@@ -4,6 +4,7 @@ import path from "node:path"
 export default defineConfig({
   resolve: {
     alias: {
+      "@dataforge/contracts": path.resolve(import.meta.dirname, "../contracts/src"),
       "@": path.resolve(import.meta.dirname, "src"),
     },
   },

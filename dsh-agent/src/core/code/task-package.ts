@@ -4,7 +4,7 @@ import path from "node:path"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import type { VdsStore } from "../vds/store"
 import type { OntologyClient, OntologyEntityVO } from "../gateway/client"
-import { listWorkspaceFiles } from "../../sdk/session-context"
+import { listWorkspaceFiles } from "../../shared/workspace-paths"
 
 export interface TaskPackageInput {
   task: string

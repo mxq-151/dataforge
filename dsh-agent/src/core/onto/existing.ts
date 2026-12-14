@@ -74,13 +74,13 @@ export async function loadExistingOntology(
   }
 
   const domains: OntoExistingSnapshot["domains"] = []
-  const terms: OntoExistingSnapshot["terms"] = []
+  const concepts: OntoExistingSnapshot["concepts"] = []
   const entities: NonNullable<OntoExistingSnapshot["entities"]> = []
 
   if (publishVersion) {
     try {
       const published = await client.publishedAssets({
-        entityType: "BusinessEntity,BusinessDomain,BusinessTerm",
+        entityType: "BusinessEntity,BusinessDomain,Concept",
         publishVersion,
         offset: 0,
         limit,
@@ -91,9 +91,9 @@ export async function loadExistingOntology(
         if (asset.entityType === "BusinessDomain") {
           const code = String(payload.domainCode ?? payload.code ?? "").trim()
           if (code) domains.push({ code, name: String(payload.name ?? code) })
-        } else if (asset.entityType === "BusinessTerm") {
-          const code = String(payload.termCode ?? payload.code ?? "").trim()
-          if (code) terms.push({ code, name: String(payload.canonicalName ?? payload.name ?? code) })
+        } else if (asset.entityType === "Concept") {
+          const code = String(payload.code ?? "").trim()
+          if (code) concepts.push({ code, name: String(payload.canonicalName ?? payload.name ?? code) })
         } else if (asset.entityType === "BusinessEntity") {
           const code = String(payload.entityCode ?? payload.code ?? asset.entityId.split("/").at(-1) ?? "").trim()
           if (!code) continue
@@ -139,7 +139,7 @@ export async function loadExistingOntology(
       available,
       ...(publishVersion ? { publishVersion } : {}),
       domains: [...new Map(domains.map(domain => [domain.code, domain])).values()],
-      terms,
+      concepts,
       ...(entities.length > 0 ? { entities } : {}),
       draft,
       warnings,

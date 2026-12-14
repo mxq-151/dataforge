@@ -2,8 +2,9 @@
 import fs from "node:fs"
 import path from "node:path"
 import { agentSessionId, currentAgent, type AgentLike } from "./execution"
-import { DATAFORGE_SESSION_CONTEXT_VERSION, type DshSessionContext } from "../../../theia-ext/src/common/agent/dsh-session-context"
+import { DATAFORGE_SESSION_CONTEXT_VERSION, sessionContextFileName, type DshSessionContext } from "@dataforge/contracts/agent/dsh-session-context"
 import { ToolFailure, ErrCodes } from "../shared/errors"
+import { onSessionRelease, releaseSession } from "./session-lifecycle"
 
 export interface ResolvedSession {
   context: DshSessionContext
@@ -13,6 +14,26 @@ export interface ResolvedSession {
 const CONTEXT_DIR = "dataforge-session-contexts"
 const cache = new Map<string, { mtimeMs: number; context: DshSessionContext }>()
 const runContextCache = new Map<string, { expiresAt: number; value: BackendRunContext }>()
+
+onSessionRelease(({ acpSessionId, dataforgeSessionId }) => {
+  if (acpSessionId) cache.delete(acpSessionId)
+  if (dataforgeSessionId) {
+    for (const key of runContextCache.keys()) {
+      if (key.startsWith(`${dataforgeSessionId}:`)) runContextCache.delete(key)
+    }
+  }
+})
+
+/** 删除 ACP 会话绑定；只清理 dsh-home 中的临时上下文，不触碰工作区文档。 */
+export function deleteSessionContext(acpSessionId: string): void {
+  if (!acpSessionId) return
+  cache.delete(acpSessionId)
+  try {
+    fs.unlinkSync(path.join(contextHome(), sessionContextFileName(acpSessionId)))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
+  }
+}
 
 export interface BackendRunContext {
   apiHost?: string
@@ -95,8 +116,16 @@ export function requireSession(agent?: AgentLike): ResolvedSession {
   if (!acpSessionId) {
     throw new ToolFailure(ErrCodes.E_ARGS, "E_AGENT_SESSION: 当前工具调用缺少 ACP session id")
   }
+  const cached = cache.get(acpSessionId)?.context
   const context = readSessionContext(acpSessionId)
   if (!context) {
+    // Theia 删除 ACP 会话时会删除绑定文件；跨进程无法直接调用插件内回调。
+    // 若同一 ACP 已写入新绑定（resume/重建），readSessionContext 会返回新值，
+    // 只有确实缺失时才按最后已知的 DF id 清理，避免误伤新会话。
+    releaseSession({
+      acpSessionId,
+      ...(cached?.dataforgeSessionId ? { dataforgeSessionId: cached.dataforgeSessionId } : {}),
+    })
     throw new ToolFailure(ErrCodes.E_ARGS, `E_SESSION_CONTEXT_MISSING: ${acpSessionId} 尚未绑定 DataForge 工作区，请新建会话后重试`)
   }
   const cwd = actual?.session?.header?.cwd
@@ -165,109 +194,4 @@ export async function backendForCurrentSession(config?: Record<string, unknown>,
     ...(authToken ? { authToken } : {}),
     publishVersion: typeof publishRaw === "number" ? publishRaw : typeof publishRaw === "string" && publishRaw ? Number(publishRaw) : undefined,
   }
-}
-
-/** 内部状态目录：每个已存在组件都必须是工作区内真实目录，拒绝任何符号链接。 */
-export function assertSafeWorkspaceDirectory(root: string, relativePath: string): string {
-  const absolute = resolveInsideWorkspace(root, relativePath)
-  const realRoot = fs.realpathSync(root)
-  const relParts = path.relative(path.resolve(root), absolute).split(path.sep).filter(Boolean)
-  let cursor = realRoot
-  for (const part of relParts) {
-    cursor = path.join(cursor, part)
-    let stat: fs.Stats
-    try {
-      stat = fs.lstatSync(cursor)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") break
-      throw error
-    }
-    if (stat.isSymbolicLink() || !stat.isDirectory()) {
-      throw new ToolFailure(ErrCodes.E_PATH_ESCAPE, `E_PATH_ESCAPE: 工作区内部目录包含符号链接或非目录组件：${relativePath}`)
-    }
-    const real = fs.realpathSync(cursor)
-    const rel = path.relative(realRoot, real)
-    if (rel.startsWith("..") || path.isAbsolute(rel)) {
-      throw new ToolFailure(ErrCodes.E_PATH_ESCAPE, `E_PATH_ESCAPE: 工作区目录指向外部：${relativePath}`)
-    }
-  }
-  return absolute
-}
-
-/** 内部普通文件：父目录必须安全，目标若已存在则不能是符号链接或非普通文件。 */
-export function assertSafeWorkspaceFile(root: string, relativePath: string): string {
-  const absolute = resolveInsideWorkspace(root, relativePath)
-  const rel = path.relative(path.resolve(root), absolute)
-  const parent = path.dirname(rel)
-  if (parent && parent !== ".") assertSafeWorkspaceDirectory(root, parent)
-  let stat: fs.Stats | undefined
-  try { stat = fs.lstatSync(absolute) } catch { stat = undefined }
-  if (stat?.isSymbolicLink() || (stat && !stat.isFile())) {
-    throw new ToolFailure(ErrCodes.E_PATH_ESCAPE, `E_PATH_ESCAPE: 工作区文件不允许符号链接或非普通文件：${relativePath}`)
-  }
-  return absolute
-}
-
-/** 安全递归列出工作区文件：任何符号链接、非普通文件或父目录逃逸都 fail closed。 */
-export function listWorkspaceFiles(root: string, relativeDir: string): string[] {
-  const directory = assertSafeWorkspaceDirectory(root, relativeDir)
-  const realRoot = fs.realpathSync(root)
-  const output: string[] = []
-  const walk = (absoluteDir: string, relative: string): void => {
-    for (const entry of fs.readdirSync(absoluteDir, { withFileTypes: true })) {
-      const childRel = relative ? `${relative}/${entry.name}` : entry.name
-      const childAbs = path.join(absoluteDir, entry.name)
-      const stat = fs.lstatSync(childAbs)
-      if (stat.isSymbolicLink()) {
-        throw new ToolFailure(ErrCodes.E_PATH_ESCAPE, `E_PATH_ESCAPE: 工作区扫描拒绝符号链接：${childRel}`)
-      }
-      if (stat.isDirectory()) {
-        assertSafeWorkspaceDirectory(realRoot, childRel)
-        walk(childAbs, childRel)
-      } else if (stat.isFile()) {
-        assertSafeWorkspaceFile(realRoot, childRel)
-        output.push(childAbs)
-      }
-    }
-  }
-  walk(directory, relativeDir)
-  return output
-}
-
-export function resolveInsideWorkspace(root: string, relativePath: string): string {
-  if (typeof relativePath !== "string" || !relativePath || relativePath.includes("\0")) {
-    throw new ToolFailure(ErrCodes.E_ARGS, "E_PATH_INVALID: 文件路径不能为空或包含 NUL")
-  }
-  const normalized = relativePath.replaceAll("\\", "/")
-  if (path.isAbsolute(normalized) || /^[A-Za-z]:\//.test(normalized) || normalized.split("/").includes("..")) {
-    throw new ToolFailure(ErrCodes.E_ARGS, `E_PATH_TRAVERSAL: 只允许工作区内相对路径：${relativePath}`)
-  }
-  const absolute = path.resolve(root, normalized)
-  const relative = path.relative(path.resolve(root), absolute)
-  if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) {
-    throw new ToolFailure(ErrCodes.E_ARGS, `E_PATH_TRAVERSAL: 路径越过工作区：${relativePath}`)
-  }
-  const realRoot = fs.realpathSync(root)
-  let cursor = absolute
-  const missing: string[] = []
-  while (true) {
-    let stat: fs.Stats | undefined
-    try { stat = fs.lstatSync(cursor) } catch { stat = undefined }
-    // existsSync 会把悬空符号链接当成“不存在”；这里必须识别并拒绝。
-    if (stat?.isSymbolicLink()) {
-      throw new ToolFailure(ErrCodes.E_PATH_ESCAPE, `E_PATH_ESCAPE: 路径包含悬空或外部符号链接：${relativePath}`)
-    }
-    if (stat) break
-    const parent = path.dirname(cursor)
-    if (parent === cursor) break
-    missing.unshift(path.basename(cursor))
-    cursor = parent
-  }
-  const realParent = fs.realpathSync(cursor)
-  const realTarget = path.resolve(realParent, ...missing)
-  const realRelative = path.relative(realRoot, realTarget)
-  if (realRelative.startsWith("..") || path.isAbsolute(realRelative)) {
-    throw new ToolFailure(ErrCodes.E_ARGS, `E_PATH_ESCAPE: 符号链接目标越过工作区：${relativePath}`)
-  }
-  return absolute
 }

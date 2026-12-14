@@ -14,19 +14,6 @@ export interface DshRunContext {
   identity?: Record<string, unknown>;
 }
 
-export interface DshBridgeOutcome {
-  dataforgeSessionId: string;
-  turnId: string;
-  status: string;
-  state?: string;
-  output?: unknown;
-  question?: string;
-  errorCode?: string;
-  message?: string;
-  unresolvedIssues?: unknown[];
-  [key: string]: unknown;
-}
-
 interface ContextEntry {
   context: DshRunContext;
   expiresAt: number;
@@ -40,7 +27,6 @@ export class DshContextBridge {
   private port = 0;
   private readonly token = randomBytes(32).toString('base64url');
   private readonly contexts = new Map<string, ContextEntry>();
-  private readonly outcomes = new Map<string, DshBridgeOutcome>();
   private readonly listeners = new Set<(event: Record<string, unknown>) => void>();
 
   get url(): string {
@@ -101,14 +87,6 @@ export class DshContextBridge {
     this.contexts.delete(this.key(dataforgeSessionId, turnId));
   }
 
-  getOutcome(dataforgeSessionId: string, turnId: string): DshBridgeOutcome | null {
-    return this.outcomes.get(this.key(dataforgeSessionId, turnId)) ?? null;
-  }
-
-  clearOutcome(dataforgeSessionId: string, turnId: string): void {
-    this.outcomes.delete(this.key(dataforgeSessionId, turnId));
-  }
-
   private key(sessionId: string, turnId: string): string {
     return `${sessionId}:${turnId}`;
   }
@@ -156,24 +134,6 @@ export class DshContextBridge {
           }
         }
         this.json(res, 204, null);
-        return;
-      }
-      if (req.method === 'PUT' && url.pathname === '/v1/outcome') {
-        const body = (await this.readBody(req)) as DshBridgeOutcome;
-        if (!body || typeof body.dataforgeSessionId !== 'string' || typeof body.turnId !== 'string') {
-          this.json(res, 400, { error: 'invalid outcome' });
-          return;
-        }
-        this.outcomes.set(this.key(body.dataforgeSessionId, body.turnId), body);
-        this.json(res, 204, null);
-        return;
-      }
-      if (req.method === 'GET' && url.pathname === '/v1/outcome') {
-        const sessionId = url.searchParams.get('dataforgeSessionId') ?? '';
-        const turnId = url.searchParams.get('turnId') ?? '';
-        const outcome = this.outcomes.get(this.key(sessionId, turnId));
-        if (!outcome) this.json(res, 404, { error: 'outcome not found' });
-        else this.json(res, 200, outcome);
         return;
       }
       this.json(res, 404, { error: 'not found' });

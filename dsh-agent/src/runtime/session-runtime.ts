@@ -6,19 +6,19 @@ import { OntologyClient } from "../core/gateway/client"
 import { compileSchemas, loadSchemas, persistSchemas, type CompiledSchemaSet } from "../core/gateway/schema-sync"
 import { extractToEntities, loadLayerCodes, type ExtractResult } from "../core/protocol/extract"
 import { DiffWatcher } from "../core/watcher/watcher"
-import { EventLog, publishEvent } from "./event-log"
-import type { DshContext } from "./types"
-import { currentAgent } from "./execution"
+import { EventLog, publishEvent } from "../sdk/event-log"
+import type { DshContext } from "../sdk/types"
+import { currentAgent } from "../sdk/execution"
+import { onSessionRelease } from "../sdk/session-lifecycle"
 import {
-  assertSafeWorkspaceDirectory,
-  assertSafeWorkspaceFile,
   backendForCurrentSession,
   hasDataForgeRuntime,
   requireSession,
   resolveWorkspaceForAgent,
   type BackendRunContext,
-} from "./session-context"
-import { ensureWorkspace, workspaceLayout, type PlatformConfig, type WorkspaceLayout } from "./workspace"
+} from "../sdk/session-context"
+import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile } from "../shared/workspace-paths"
+import { ensureWorkspace, workspaceLayout, type PlatformConfig, type WorkspaceLayout } from "../sdk/workspace"
 import { atomicWriteFileSync } from "../shared/atomic-file"
 
 interface RuntimeEntry {
@@ -27,6 +27,26 @@ interface RuntimeEntry {
 
 const runtimes = new Map<string, RuntimeEntry>()
 let eventContext: DshContext | undefined
+
+onSessionRelease(({ acpSessionId, dataforgeSessionId }) => {
+  const keys = new Set<string>()
+  if (dataforgeSessionId) keys.add(`df:${dataforgeSessionId}`)
+  if (acpSessionId) keys.add(`acp:${acpSessionId}`)
+  for (const key of keys) {
+    const entry = runtimes.get(key)
+    if (!entry) continue
+    entry.runtime.stop()
+    runtimes.delete(key)
+  }
+})
+
+/** 进程/插件卸载时停止全部 watcher；不删除工作区中的任何持久化数据。 */
+export function disposeAllSessionRuntimes(): void {
+  for (const [key, entry] of runtimes) {
+    entry.runtime.stop()
+    runtimes.delete(key)
+  }
+}
 
 export class SessionRuntime {
   readonly root: string

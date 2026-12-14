@@ -15,8 +15,8 @@ import {
   type DesignDocItem,
   type DesignDocModel,
   type SqlRuleCollection,
-} from '../../../common/design-doc-model';
-import type { ProposalRuleValidation } from '../../../common/design-doc-model/proposal';
+} from '@dataforge/contracts';
+import type { ProposalRuleValidation } from '@dataforge/contracts/design-doc-model/proposal';
 
 interface ParseCandidate extends ProposalRuleValidation {
   requiredInputs?: Array<{ path?: string; reason?: string }>;

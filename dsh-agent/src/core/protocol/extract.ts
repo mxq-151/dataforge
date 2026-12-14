@@ -10,7 +10,7 @@ import type { Block, EntityCommit, Violation } from "../../shared/model"
 import type { VdsStore } from "../vds/store"
 import { validateComputation } from "./formula"
 import { specDigest } from "./spec-digest"
-import { assertSafeWorkspaceFile } from "../../sdk/session-context"
+import { assertSafeWorkspaceFile } from "../../shared/workspace-paths"
 
 export interface ExtractOptions {
   artifact: string

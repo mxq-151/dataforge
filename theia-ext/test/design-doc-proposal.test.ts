@@ -6,7 +6,7 @@ import {
   ruleBusinessInputs,
   type DesignDocModel,
   type ProposalRuleValidation,
-} from '../src/common/design-doc-model';
+} from '@dataforge/contracts';
 
 function validationsFor(model: DesignDocModel): Record<string, ProposalRuleValidation> {
   const result: Record<string, ProposalRuleValidation> = {};

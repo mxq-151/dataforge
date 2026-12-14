@@ -35,7 +35,7 @@ const base: ModelSpec = {
       evidence: [{ tableAssetId: "table:fact_order", fromColumns: ["region_id"], toColumns: ["region_id"] }],
     },
   ],
-  terms: [],
+  concepts: [],
   openQuestions: [],
 }
 
@@ -80,7 +80,7 @@ const fragment: ModelSpec = {
       evidence: [{ tableAssetId: "table:fact_order", fromColumns: ["creator_region_id"], toColumns: ["region_id"] }],
     },
   ],
-  terms: [],
+  concepts: [],
   openQuestions: [{ question: "region 口径待确认", category: "caliber" }],
 }
 
@@ -147,7 +147,7 @@ describe("mergeModelSpec 阶段合并", () => {
         evidence: [],
       },
     ],
-    terms: [],
+    concepts: [],
     openQuestions: [],
   }
 
@@ -167,7 +167,7 @@ describe("mergeModelSpec 阶段合并", () => {
         },
       ],
       relations: [{ relationCode: "stale", name: "陈旧关系", fromEntity: "order", toEntity: "customer", cardinality: "many_to_one", evidence: [] }],
-      terms: [],
+      concepts: [],
       openQuestions: [],
     }, { stage: "entities" })
     const order = merged.entities.find((entity) => entity.entityCode === "order")!
@@ -208,7 +208,7 @@ describe("mergeModelSpec 阶段合并", () => {
         },
       ],
       relations: [],
-      terms: [],
+      concepts: [],
       openQuestions: [],
     }, { stage: "attributes" })
     const order = merged.entities.find((entity) => entity.entityCode === "order")!
@@ -245,7 +245,7 @@ describe("mergeModelSpec 阶段合并", () => {
           evidence: [],
         },
       ],
-      terms: [],
+      concepts: [],
       openQuestions: [],
     }, { stage: "relations" })
     expect(merged.relations.map((relation) => relation.relationCode)).toEqual([
@@ -274,7 +274,7 @@ describe("mergeModelSpec 契约收敛", () => {
         },
       ],
       relations: [],
-      terms: [],
+      concepts: [],
       openQuestions: [],
     }
     const merged = mergeModelSpec(physical, {
@@ -299,7 +299,7 @@ describe("mergeModelSpec 契约收敛", () => {
         },
       ],
       relations: [],
-      terms: [],
+      concepts: [],
       openQuestions: [],
     }, { stage: "attributes" })
     const fulfillment = merged.entities.find((entity) => entity.entityCode === "order_fulfillment")!
@@ -310,7 +310,7 @@ describe("mergeModelSpec 契约收敛", () => {
 
   it("派生概念缺少推导来源时兜底丢弃复制列", () => {
     const merged = mergeModelSpec(
-      { specVersion: "model-spec/v1", domains: [], entities: [], relations: [], terms: [], openQuestions: [] },
+      { specVersion: "model-spec/v1", domains: [], entities: [], relations: [], concepts: [], openQuestions: [] },
       {
         specVersion: "model-spec/v1",
         domains: [],
@@ -331,7 +331,7 @@ describe("mergeModelSpec 契约收敛", () => {
           },
         ],
         relations: [],
-        terms: [],
+        concepts: [],
         openQuestions: [],
       },
       { stage: "attributes" },
@@ -348,7 +348,7 @@ describe("mergeModelSpec 契约收敛", () => {
         domains: [],
         entities: [],
         relations: [],
-        terms: [],
+        concepts: [],
         openQuestions: [],
       },
       {
@@ -374,7 +374,7 @@ describe("mergeModelSpec 契约收敛", () => {
             ],
           },
         ],
-        terms: [],
+        concepts: [],
         openQuestions: [],
       },
       { stage: "relations" },

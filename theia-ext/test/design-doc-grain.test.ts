@@ -8,7 +8,7 @@ import {
   grainTextIssues,
   parseGrain,
   type DesignDocModel,
-} from '../src/common/design-doc-model';
+} from '@dataforge/contracts';
 
 const codes = (issues: Array<{ code: string; field?: string }>) => issues.map(issue => issue.field ?? issue.code);
 

@@ -9,7 +9,7 @@ import type { ChainLabelSegment } from '../dataforge/explorer/package-label';
 import { renameFieldError, renameSelectionOf, renameValueOf } from '../dataforge/explorer/inline-rename';
 import { packageRenameFieldError } from '../dataforge/explorer/package-rename';
 import type { AssetsProposalPreview, AssetsProposalResult } from '../dataforge/assets/assets-proposal-service';
-import { designDocModelPathForDoc } from '../../common/design-doc-model/path';
+import { designDocModelPathForDoc } from '@dataforge/contracts/design-doc-model/path';
 import { toRelativePath } from '../dataforge/utils/pathUtils';
 import {
   TREE_DRAG_MIME,

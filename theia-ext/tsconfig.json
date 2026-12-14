@@ -19,7 +19,12 @@
     "emitDecoratorMetadata": true,
     "resolveJsonModule": true,
     "outDir": "lib",
-    "rootDir": "src"
+    "rootDir": "src",
+    "paths": {
+      "@dataforge/contracts": ["../contracts/src/index.ts"],
+      "@dataforge/contracts/*": ["../contracts/src/*"]
+    }
   },
-  "include": ["src", "src/**/*.json"]
+  "include": ["src", "src/**/*.json"],
+  "references": [{ "path": "../contracts" }]
 }

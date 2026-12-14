@@ -1,7 +1,6 @@
 /**
- * P3：把归一化 Agent 网关挂到 Theia 后端（默认 127.0.0.1:4098）。
- *
- * 与旧 4096 桥并行运行；P5 前端切换后再收敛端口。
+ * 把归一化 Agent 网关挂到 Theia 后端（默认 127.0.0.1:4098）。
+ * AgentService 统一负责引擎停止与进程退出清理。
  */
 import type { BackendApplicationContribution } from '@theia/core/lib/node/backend-application';
 import * as os from 'node:os';

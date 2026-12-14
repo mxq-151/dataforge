@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { designDocRecordGateIssues } from "../../src/core/design-doc-model/record-gate"
-import { DESIGN_DOC_SCHEMA_VERSION, type DesignDocModel } from "../../../theia-ext/src/common/design-doc-model"
+import { DESIGN_DOC_SCHEMA_VERSION, type DesignDocModel } from "@dataforge/contracts"
 
 function model(): DesignDocModel {
   return {

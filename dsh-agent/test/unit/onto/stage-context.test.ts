@@ -60,7 +60,7 @@ const currentModel: ModelSpec = {
     },
   ],
   relations: [],
-  terms: [],
+  concepts: [],
   openQuestions: [],
 }
 

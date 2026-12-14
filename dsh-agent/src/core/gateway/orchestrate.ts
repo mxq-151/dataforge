@@ -1,7 +1,7 @@
 /** 校验/提交编排（00 §6.4–§6.6）：拓扑排序 → 批量校验 → 违规定位 → 草稿/直提分路 → 回执锚定。 */
 import path from "node:path"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
-import { listWorkspaceFiles } from "../../sdk/session-context"
+import { listWorkspaceFiles } from "../../shared/workspace-paths"
 import type { AssetReceipt, EntityCommit, Violation } from "../../shared/model"
 import type { VdsStore } from "../vds/store"
 import type { EntityAnchorRecord } from "../vds/index-store"

@@ -2,7 +2,7 @@
  * 预算纪律：run 内任何时刻文档内容只出现「outline + 必要块 + diff」，全文档永不整体进上下文。
  */
 import path from "node:path"
-import { listWorkspaceFiles } from "../../sdk/session-context"
+import { listWorkspaceFiles } from "../../shared/workspace-paths"
 import type { CompiledSchemaSet } from "../gateway/schema-sync"
 import type { EventLog } from "../../sdk/event-log"
 import type { VdsStore } from "../vds/store"

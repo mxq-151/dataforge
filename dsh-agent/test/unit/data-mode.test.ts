@@ -4,6 +4,10 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import plugin from "../../src/plugins/df-data-mode"
+import { runtimeFor } from "../../src/runtime/session-runtime"
+import { runWithAgent } from "../../src/sdk/execution"
+import { dataState } from "../../src/plugins/df-data-mode/state"
+import { releaseSession } from "../../src/sdk/session-lifecycle"
 import { createHost } from "../support/host"
 
 interface Call {
@@ -12,8 +16,22 @@ interface Call {
   body: unknown
 }
 
+interface TestUserEvent {
+  type: "user/message"
+  seq: number
+  data: {
+    id: string
+    role: "user"
+    source: { kind: string }
+    content: Array<{ type: "text"; text: string }>
+  }
+}
+
 interface TestAgent {
-  session: { header: { id: string; cwd: string } }
+  session: {
+    header: { id: string; cwd: string }
+    snapshotEvents: () => TestUserEvent[]
+  }
 }
 
 const ACP_ID = "sess-data"
@@ -22,6 +40,9 @@ const NO_ENGINE_ID = "sess-no-engine"
 const WRITE_ID = "sess-write"
 const GATE_PARSE_ID = "sess-gate-parse"
 const GATE_DOWN_ID = "sess-gate-down"
+const WRITE_GATE_ID = "sess-write-gate"
+const WRITE_MISSING_GUARD_ID = "sess-write-missing-guard"
+const LOCKED_META_ID = "sess-locked-meta"
 
 let root: string
 let contextDir: string
@@ -35,8 +56,67 @@ function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })
 }
 
+const userMessages = new Map<string, Array<{ id: string; text: string; kind?: string }>>()
+
 function agentFor(id: string): TestAgent {
-  return { session: { header: { id, cwd: root } } }
+  const messages = userMessages.get(id) ?? [{ id: `${id}-m1`, text: "请分析当前数据问题" }]
+  return {
+    session: {
+      header: { id, cwd: root },
+      snapshotEvents: () => messages.map((message, seq) => ({
+        type: "user/message",
+        seq,
+        data: {
+          id: message.id,
+          role: "user",
+          source: { kind: message.kind ?? "user" },
+          content: [{ type: "text", text: message.text }],
+        },
+      })),
+    },
+  }
+}
+
+function setUserMessages(id: string, texts: string[]): void {
+  userMessages.set(id, texts.map((text, index) => ({ id: `${id}-m${index + 1}`, text })))
+}
+
+function appendUserMessage(id: string, text: string): void {
+  const messages = userMessages.get(id) ?? []
+  messages.push({ id: `${id}-m${messages.length + 1}`, text })
+  userMessages.set(id, messages)
+}
+
+function advanceTurn(id: string, text?: string): void {
+  if (text) appendUserMessage(id, text)
+  const contextPath = path.join(contextDir, `s-${encodeURIComponent(id)}.json`)
+  const context = JSON.parse(fs.readFileSync(contextPath, "utf8")) as { turnId: string }
+  const match = /^turn-(\d+)$/.exec(context.turnId)
+  const next = match ? Number(match[1]) + 1 : Date.now()
+  fs.writeFileSync(contextPath, JSON.stringify({ ...context, turnId: `turn-${next}` }))
+}
+
+function objectiveRequest(index?: number): Record<string, unknown> {
+  const call = index === undefined
+    ? [...calls].reverse().find(item => item.url.includes("/sql/analyze-intent"))
+    : calls.at(index)
+  if (!call) throw new Error("没有捕获到 analyze-intent 请求")
+  const body = call.body as Record<string, unknown>
+  expect(body.objectiveContext).toBeDefined()
+  expect(body.publishVersion).toBe(42)
+  expect(body.turnId).toMatch(/^turn-/)
+  expect(body).not.toHaveProperty("targetMetrics")
+  return body
+}
+
+function activeObjectiveRows(index?: number): Array<Record<string, unknown>> {
+  const call = index === undefined
+    ? [...calls].reverse().find(item => item.url.includes("/sql/analyze-intent"))
+    : calls.at(index)
+  if (!call?.body || typeof call.body !== "object") return []
+  const body = call.body as Record<string, unknown>
+  const context = body.objectiveContext as { objectives?: Array<Record<string, unknown>> } | undefined
+  return context?.objectives ?? []
 }
 
 /** 写入 DataForge v3 会话绑定：数据源上下文由数据探索页选择框注入。 */
@@ -65,9 +145,12 @@ beforeAll(() => {
   writeContext(ACP_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" }, 42)
   writeContext(NO_DATASOURCE_ID)
   writeContext(NO_ENGINE_ID, { name: "dw_hive_prod", engineType: "" })
-  writeContext(WRITE_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" })
+  writeContext(WRITE_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" }, 42)
   writeContext(GATE_PARSE_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" }, 42)
   writeContext(GATE_DOWN_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" }, 42)
+  writeContext(WRITE_GATE_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" }, 42)
+  writeContext(WRITE_MISSING_GUARD_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" }, 42)
+  writeContext(LOCKED_META_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" }, 77)
   delete process.env.DATAFORGE_SQL_DATASOURCE
   delete process.env.DATAFORGE_DSH_BRIDGE_URL
   process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR = contextDir
@@ -89,7 +172,17 @@ beforeAll(() => {
         : { formData: true }
     }
     calls.push({ url: url.toString(), method: init?.method ?? "GET", body })
-    return jsonResponse(responder(url, init ?? {}))
+    try {
+      return jsonResponse(responder(url, init ?? {}))
+    } catch (error) {
+      // 既有通用 SQL 测试只关心 validate/execute；未单独声明 analyze 时给默认 allow。
+      // 已声明 analyze 的测试若发生断言失败，不在此吞掉。
+      const message = error instanceof Error ? error.message : String(error)
+      if (url.pathname.endsWith("/sql/analyze-intent") && /unexpected path|未预期请求/.test(message)) {
+        return jsonResponse({ code: 200, data: { decision: "allow", reason: "independent_query" } })
+      }
+      throw error
+    }
   }) as typeof fetch
 })
 
@@ -102,6 +195,16 @@ afterAll(() => {
 
 beforeEach(() => {
   calls = []
+  userMessages.clear()
+  for (const id of [ACP_ID, NO_DATASOURCE_ID, NO_ENGINE_ID, GATE_PARSE_ID, GATE_DOWN_ID, WRITE_GATE_ID, WRITE_MISSING_GUARD_ID, WRITE_ID, LOCKED_META_ID]) {
+    setUserMessages(id, [id === ACP_ID ? "请分析退货率与独立数据问题" : "请核查当前数据目标"])
+    const contextPath = path.join(contextDir, `s-${encodeURIComponent(id)}.json`)
+    if (fs.existsSync(contextPath)) {
+      const context = JSON.parse(fs.readFileSync(contextPath, "utf8"))
+      fs.writeFileSync(contextPath, `${JSON.stringify({ ...context, turnId: "turn-1" }, null, 2)}\n`)
+    }
+    releaseSession({ acpSessionId: id, dataforgeSessionId: `df-${id}` })
+  }
 })
 
 function callBody(index = -1) {
@@ -152,7 +255,7 @@ describe("data_search_ontology", () => {
     const hint = String(result.data.semanticHint ?? "")
     expect(hint).toContain("未命中已发布 Metric")
     expect(hint).toContain("口径由本次查询定义")
-    expect(result.data.semanticCoverage).toMatchObject({ metric: false, businessTerm: false, businessDomain: false })
+    expect(result.data.semanticCoverage).toMatchObject({ metric: false, concept: false, businessDomain: false })
   })
 
   it("命中指标时不产生 semanticHint", async () => {
@@ -165,7 +268,7 @@ describe("data_search_ontology", () => {
             publishVersion: 42,
             hits: [
               { assetId: "metric:gmv", entityType: "Metric" },
-              { assetId: "term:repeat", entityType: "BusinessTerm" },
+              { assetId: "concept:shared.repeat", entityType: "Concept" },
               { assetId: "domain:trade", entityType: "BusinessDomain" },
             ],
             total: 3,
@@ -187,7 +290,7 @@ describe("data_search_ontology", () => {
     expect(result.data.semanticHint).toBeUndefined()
   })
 
-  it('只缺术语/业务域时明确已命中 Metric，不再误报“未命中已发布指标”', async () => {
+  it('只缺 Concept/业务域时明确已命中 Metric，不再误报“未命中已发布指标”', async () => {
     responder = url => {
       if (url.pathname.endsWith('/search/resources')) {
         return {
@@ -206,7 +309,7 @@ describe("data_search_ontology", () => {
     };
     const coverage = result.data.semanticCoverage as Record<string, unknown>;
     expect(coverage.metric).toBe(true);
-    expect(coverage.businessTerm).toBe(false);
+    expect(coverage.concept).toBe(false);
     expect(coverage.businessDomain).toBe(false);
     expect(String(result.data.semanticHint)).toContain('已命中已发布 Metric');
     expect(String(result.data.semanticHint)).toContain('不得声称「未命中已发布指标」');
@@ -258,6 +361,38 @@ describe("data_search_ontology", () => {
     const published = calls.filter(call => call.url.includes("/assets/published")).at(-1)
     expect(published?.url).toContain("publishVersion=42")
     expect(published?.url).toContain(`assetIds=${encodeURIComponent("bentity:orders")}`)
+  })
+
+  it("显式会话锁定 77 时，连续检索的请求与 state/runtime 钉版均不被 meta 99 覆盖", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return {
+          code: 200,
+          data: { publishVersion: 99, hits: [], total: 0 },
+          meta: { publishVersion: 99, currentPublishVersion: 99, stale: false },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+
+    const agent = agentFor(LOCKED_META_ID)
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const result = await host.call("data_search_ontology", { query: "locked" }, agent) as { ok: boolean }
+      expect(result.ok).toBe(true)
+    }
+
+    const searches = calls.filter(call => call.url.includes("/search/resources"))
+    expect(searches).toHaveLength(2)
+    for (const search of searches) {
+      expect((search.body as Record<string, unknown>).publishVersion).toBe(77)
+    }
+
+    await runWithAgent(agent, async () => {
+      const state = dataState(agent)
+      const runtime = runtimeFor({ workspaceRoot: root, apiHost: "http://backend.test" })
+      expect(state.pinnedPublishVersion).toBe(77)
+      expect(runtime.publishVersion).not.toBe(99)
+    })
   })
 })
 
@@ -511,9 +646,9 @@ describe("UNSUPPORTED_METRIC 门禁", () => {
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const result = await host.call("data_check_metric_support", {
-      targetMetric: "olist_m06_cancel_rate", missingSources: ["取消"],
+      action: "add", targetMetric: "olist_m06_cancel_rate", missingSources: ["取消"], evidenceText: "退货率",
     }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
-    expect(result.data.decision).toBe("supported")
+    expect(result.data.decision).toBe("definition_found")
     expect(calls.filter(c => c.url.includes("/search/resources"))).toHaveLength(1)
   })
 
@@ -527,9 +662,21 @@ describe("UNSUPPORTED_METRIC 门禁", () => {
         }
       }
       if (url.pathname.endsWith("/sql/analyze-intent")) {
-        const request = calls.at(-1)?.body as { sql: string; purpose?: string; targetMetrics?: string[]; datasource?: string }
+        const request = calls.at(-1)?.body as {
+          sql: string
+          purpose?: string
+          datasource?: string
+          publishVersion: number
+          turnId: string
+          objectiveContext: { mode: string; objectives: Array<{ objectiveId: string; status: string }> }
+        }
         const sql = request.sql.toLowerCase()
-        expect(request.targetMetrics).toContain("return_rate")
+        if (request.objectiveContext.mode !== "general_query") {
+          expect(request.objectiveContext.objectives.map(item => item.status)).toContain("unsupported")
+        }
+        expect(request.publishVersion).toBe(42)
+        expect(request.turnId).toBe("turn-1")
+        expect(request).not.toHaveProperty("targetMetrics")
         expect(request.datasource).toBe("dw_hive_prod")
         if (sql.includes("return_rate")) {
           return {
@@ -565,7 +712,7 @@ describe("UNSUPPORTED_METRIC 门禁", () => {
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const check = await host.call("data_check_metric_support", {
-      targetMetric: "return_rate", missingSources: ["退货", "退款", "return", "refund"],
+      action: "add", targetMetric: "return_rate", missingSources: ["退货", "退款", "return", "refund"], evidenceText: "退货率",
     }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
     expect(check.data.decision).toBe("unsupported")
     expect(check.data.code).toBe("UNSUPPORTED_METRIC")
@@ -594,19 +741,34 @@ describe("UNSUPPORTED_METRIC 门禁", () => {
     const intentCall = calls.filter(c => c.url.includes("/sql/analyze-intent")).at(-1)
     expect(intentCall?.body).toMatchObject({ purpose: "source-coverage-probe", datasource: "dw_hive_prod" })
 
+    await host.call("data_check_metric_support", {
+      action: "general_query", evidenceText: "独立数据问题",
+    }, agentFor(ACP_ID))
     const independent = await host.call("data_run_sql", {
       sql: "SELECT customer_state, COUNT(*) AS cnt FROM orders GROUP BY customer_state",
     }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
-    expect(independent.ok).toBe(true)
+    expect(independent, JSON.stringify(independent)).toMatchObject({ ok: true })
+    expect(objectiveRequest().objectiveContext).toMatchObject({ mode: "general_query", objectives: [] })
 
-    // 新用户轮次清空 unsupported 缺口，避免影响后续问题。
-    const contextPath = path.join(contextDir, `s-${encodeURIComponent(ACP_ID)}.json`)
-    const context = JSON.parse(fs.readFileSync(contextPath, "utf8"))
-    fs.writeFileSync(contextPath, JSON.stringify({ ...context, turnId: "turn-2" }))
+    // 新用户轮次保留 unsupported 档案，但不自动激活；缺少本轮登记时由后端要求上下文。
+    advanceTurn(ACP_ID, "继续分析")
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "review", reason: "objective_context_required" } }
+      }
+      throw new Error(`未预期请求: ${url.pathname}`)
+    }
     const nextTurn = await host.call("data_validate_sql", {
       sql: "SELECT category, return_rate FROM returns",
     }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
-    expect(nextTurn.ok).toBe(true)
+    expect(nextTurn.ok).toBe(false)
+    expect(nextTurn.data.code).toBe("OBJECTIVE_CONTEXT_REQUIRED")
+    expect(activeObjectiveRows()).toEqual([])
+    await runWithAgent(agentFor(ACP_ID), async () => {
+      const state = dataState(agentFor(ACP_ID))
+      expect(state.objectives.get("objective:return_rate")?.status).toBe("suspended")
+      expect(state.objectives.get("objective:return_rate")?.sourceAssessment?.status).toBe("unsupported")
+    })
   })
 
   it("后端无法解析 SQL 时返回待审查，不进入 validate/execute", async () => {
@@ -630,7 +792,7 @@ describe("UNSUPPORTED_METRIC 门禁", () => {
       throw new Error(`unexpected path ${url.pathname}`)
     }
     await host.call("data_check_metric_support", {
-      targetMetric: "return_rate", missingSources: ["退货", "refund"],
+      action: "add", targetMetric: "return_rate", missingSources: ["退货", "refund"], evidenceText: "当前数据目标",
     }, agentFor(GATE_PARSE_ID))
     const result = await host.call("data_validate_sql", {
       sql: "SELECT broken syntax FROM t",
@@ -639,6 +801,78 @@ describe("UNSUPPORTED_METRIC 门禁", () => {
     expect(result.ok).toBe(false)
     expect(result).toMatchObject({ data: { code: "SQL_INTENT_REVIEW_REQUIRED" } })
     expect(calls.some(c => c.url.includes("/sql/validate"))).toBe(false)
+  })
+
+  it("已登记无来源指标时，not_readonly 交给 validate 的 skippedWrite，不误报指标违规", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return { code: 200, data: { hits: [] }, meta: { publishVersion: 42 } }
+      }
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return {
+          code: 200,
+          data: {
+            decision: "block",
+            reason: "not_readonly",
+            statements: [{ index: 0, kind: "INSERT", readOnly: false, parseable: true }],
+          },
+        }
+      }
+      if (url.pathname.endsWith("/sql/validate")) {
+        return {
+          code: 200,
+          data: { ok: true, parseable: true, issues: [], guard: { status: "skipped", reason: "write" } },
+          meta: { publishVersion: 42 },
+        }
+      }
+      throw new Error(`未预期请求: ${url.pathname}`)
+    }
+    await host.call("data_check_metric_support", {
+      action: "add", targetMetric: "return_rate", missingSources: ["退货", "refund"], evidenceText: "当前数据目标",
+    }, agentFor(WRITE_GATE_ID))
+
+    const result = await host.call("data_validate_sql", {
+      sql: "insert overwrite table orders select * from returns",
+    }, agentFor(WRITE_GATE_ID)) as { ok: boolean; data: Record<string, unknown> }
+
+    expect(result.ok).toBe(true)
+    expect(result.data.code).toBeUndefined()
+    expect(result.data.guard).toMatchObject({ status: "skipped", reason: "write" })
+    expect(calls.filter(call => call.url.includes("/sql/validate"))).toHaveLength(1)
+  })
+
+  it("意图判定写场景但 validate 缺少 skippedWrite 时失败关闭", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return { code: 200, data: { hits: [] }, meta: { publishVersion: 42 } }
+      }
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return {
+          code: 200,
+          data: {
+            decision: "block",
+            reason: "not_readonly",
+            statements: [{ index: 0, kind: "INSERT", readOnly: false, parseable: true }],
+          },
+        }
+      }
+      if (url.pathname.endsWith("/sql/validate")) {
+        return { code: 200, data: { ok: true, parseable: true, issues: [] }, meta: { publishVersion: 42 } }
+      }
+      throw new Error(`未预期请求: ${url.pathname}`)
+    }
+    await host.call("data_check_metric_support", {
+      action: "add", targetMetric: "return_rate", missingSources: ["退货", "refund"], evidenceText: "当前数据目标",
+    }, agentFor(WRITE_MISSING_GUARD_ID))
+
+    const result = await host.call("data_run_sql", {
+      sql: "insert overwrite table orders select * from returns",
+    }, agentFor(WRITE_MISSING_GUARD_ID)) as { ok: boolean; error?: { code?: string; message?: string } }
+
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe("E_SQL_GUARD_UNAVAILABLE")
+    expect(result.error?.message).toContain("skippedWrite")
+    expect(calls.some(call => call.url.includes("/development/execution/execute"))).toBe(false)
   })
 
   it("意图分析服务不可用时失败关闭并明确提示，不静默退回正则放行", async () => {
@@ -656,7 +890,7 @@ describe("UNSUPPORTED_METRIC 门禁", () => {
       throw new Error(`unexpected path ${url.pathname}`)
     }
     await host.call("data_check_metric_support", {
-      targetMetric: "return_rate", missingSources: ["退货", "refund"],
+      action: "add", targetMetric: "return_rate", missingSources: ["退货", "refund"], evidenceText: "当前数据目标",
     }, agentFor(GATE_DOWN_ID))
     const result = await host.call("data_run_sql", {
       sql: "SELECT customer_state, COUNT(*) FROM orders GROUP BY customer_state",
@@ -671,7 +905,11 @@ describe("UNSUPPORTED_METRIC 门禁", () => {
 
 describe("data_validate_sql / data_run_sql", () => {
   it("数据源与 datasourceId 一律取会话上下文（选择框），不接受工具参数覆盖", async () => {
-    responder = () => ({
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "allow", reason: "independent_query" } }
+      }
+      return {
       code: 200,
       message: "ok",
       data: {
@@ -694,8 +932,9 @@ describe("data_validate_sql / data_run_sql", () => {
           },
         ],
       },
-      meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
-    })
+        meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+      }
+    }
 
     const result = (await host.call(
       "data_validate_sql",
@@ -822,6 +1061,9 @@ describe("data_validate_sql / data_run_sql", () => {
 
   it("error 级 issue 不执行；连续 3 次后第 4 次返回 E_REPAIR_LIMIT", async () => {
     responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "allow", reason: "independent_query" } }
+      }
       if (url.pathname.endsWith("/sql/validate")) {
         return {
           code: 200,
@@ -863,10 +1105,25 @@ describe("data_validate_sql / data_run_sql", () => {
   })
 })
 
-describe("写场景（不再由本体守卫拦截，交由 Ranger 鉴权）", () => {
-  it("data_validate_sql 对写语句不做后端校验，返回 guard=skipped", async () => {
-    responder = () => {
-      throw new Error("写语句不应调用 validate")
+describe("写场景（后端 AST/守卫显式标记跳过，交由 Ranger 鉴权）", () => {
+  const skippedWriteValidation = {
+    code: 200,
+    data: {
+      ok: true,
+      parseable: true,
+      issues: [],
+      guard: { status: "skipped", reason: "write", statementIndexes: [0] },
+    },
+    meta: { publishVersion: 42 },
+  }
+
+  it("data_validate_sql 仍调用后端 validate，并透传权威 guard=skippedWrite", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "block", reason: "not_readonly", statements: [{ index: 0, kind: "INSERT", readOnly: false, parseable: true }] } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) return skippedWriteValidation
+      throw new Error(`未预期请求: ${url.pathname}`)
     }
     const result = (await host.call(
       "data_validate_sql",
@@ -874,19 +1131,24 @@ describe("写场景（不再由本体守卫拦截，交由 Ranger 鉴权）", ()
       agentFor(WRITE_ID),
     )) as { ok: boolean; data: Record<string, unknown> }
 
-    expect(result.ok).toBe(true)
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true })
     expect((result.data.guard as Record<string, unknown>).status).toBe("skipped")
     expect((result.data.guard as Record<string, unknown>).reason).toBe("write")
     expect(result.data.issues).toEqual([])
-    expect(calls.some(call => call.url.includes("/sql/validate"))).toBe(false)
+    expect(calls.filter(call => call.url.includes("/sql/validate"))).toHaveLength(1)
+    expect(calls.filter(call => call.url.includes("/sql/analyze-intent"))).toHaveLength(1)
   })
 
-  it("data_run_sql 对写语句跳过 validate 直接执行，且不进入修复上限", async () => {
+  it("data_run_sql 以后端 skippedWrite 为准跳过本体修复循环，再执行", async () => {
     responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "block", reason: "not_readonly", statements: [{ index: 0, kind: "UPDATE", readOnly: false, parseable: true }] } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) return skippedWriteValidation
       if (url.pathname.endsWith("/development/execution/execute")) {
         return { code: 200, message: "ok", data: { success: true, executionId: "exec_w1", status: "SUCCESS", affectedRows: 10 } }
       }
-      throw new Error(`写语句不应调用: ${url.pathname}`)
+      throw new Error(`未预期请求: ${url.pathname}`)
     }
 
     const result = (await host.call(
@@ -898,13 +1160,17 @@ describe("写场景（不再由本体守卫拦截，交由 Ranger 鉴权）", ()
     expect(result.ok).toBe(true)
     expect((result.data.guard as Record<string, unknown>).status).toBe("skipped")
     expect(String(result.data.guardNotice)).toContain("Ranger")
-    expect(calls.some(call => call.url.includes("/sql/validate"))).toBe(false)
+    expect(calls.filter(call => call.url.includes("/sql/validate"))).toHaveLength(1)
     const execute = calls.find(call => call.url.includes("/development/execution/execute"))
     expect(execute?.body).toMatchObject({ engineType: "hive", datasources: ["dw_hive_prod"] })
   })
 
   it("写语句若仍返回 409，按执行失败交还用户且不计修复次数", async () => {
     responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "block", reason: "not_readonly", statements: [{ index: 0, kind: "DELETE", readOnly: false, parseable: true }] } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) return skippedWriteValidation
       if (url.pathname.endsWith("/development/execution/execute")) {
         return {
           code: 409,
@@ -915,7 +1181,7 @@ describe("写场景（不再由本体守卫拦截，交由 Ranger 鉴权）", ()
           },
         }
       }
-      throw new Error(`写语句不应调用: ${url.pathname}`)
+      throw new Error(`未预期请求: ${url.pathname}`)
     }
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -932,6 +1198,283 @@ describe("写场景（不再由本体守卫拦截，交由 Ranger 鉴权）", ()
       expect(rejected.data.repair).toBeUndefined()
       expect((rejected.data.guard as Record<string, unknown>).status).toBe("skipped")
     }
+    expect(calls.filter(call => call.url.includes("/sql/validate"))).toHaveLength(4)
+  })
+})
+
+interface ToolCallResult {
+  ok: boolean
+  data: Record<string, unknown>
+  error?: { code?: string; message?: string }
+}
+
+function supportSearchResponder(url: URL): unknown {
+  if (url.pathname.endsWith("/search/resources")) {
+    return { code: 200, data: { hits: [] }, meta: { publishVersion: 42 } }
+  }
+  if (url.pathname.endsWith("/sql/analyze-intent")) {
+    return { code: 200, data: { decision: "allow", reason: "independent_query" } }
+  }
+  throw new Error(`unexpected path ${url.pathname}`)
+}
+
+async function registerObjective(
+  target: string,
+  evidenceText: string,
+  extra: Record<string, unknown> = {},
+  id = ACP_ID,
+): Promise<ToolCallResult> {
+  return await host.call("data_check_metric_support", {
+    action: "add",
+    targetMetric: target,
+    missingSources: ["退货", "refund"],
+    evidenceText,
+    ...extra,
+  }, agentFor(id)) as ToolCallResult
+}
+
+describe("多目标会话状态与防伪造证据", () => {
+  it("跨 turn 保留并继续/切换/并存目标，记录来源与激活审计，general_query 挂起旧目标", async () => {
+    setUserMessages(ACP_ID, ["我要看退货率和取消率"])
+    responder = supportSearchResponder
+    const returned = await registerObjective("return_rate", "退货率")
+    const cancelled = await registerObjective("cancel_rate", "取消率")
+    expect(returned.data.decision).toBe("unsupported")
+    expect(cancelled.data.decision).toBe("unsupported")
+    const returnId = String((returned.data.objective as Record<string, unknown>).objectiveId)
+    const cancelId = String((cancelled.data.objective as Record<string, unknown>).objectiveId)
+    expect(returnId).not.toBe(cancelId)
+    const registeredContext = (cancelled.data.objectiveContext as { objectives: Array<Record<string, unknown>> }).objectives
+    expect(registeredContext).toHaveLength(2)
+    expect(registeredContext.map(row => row.userMessageEvidence)).toEqual(["退货率", "取消率"])
+
+    advanceTurn(ACP_ID, "那继续退货率")
+    const continued = await host.call("data_check_metric_support", {
+      action: "continue", objectiveId: returnId, evidenceText: "继续退货率",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(continued.ok).toBe(true)
+    expect(continued.data.decision).toBe("unsupported")
+    expect((continued.data.objective as Record<string, unknown>).sourceTurnId).toBe("turn-1")
+    expect((continued.data.objective as Record<string, unknown>).userMessageEvidence).toBe("退货率")
+    expect(((continued.data.objectiveContext as { objectives: Array<Record<string, unknown>> }).objectives).map(row => row.objectiveId)).toEqual([returnId])
+
+    advanceTurn(ACP_ID, "改问取消率")
+    const switched = await host.call("data_check_metric_support", {
+      action: "switch", objectiveId: returnId, targetMetric: "cancel_rate", evidenceText: "改问取消率",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(switched.ok).toBe(true)
+    expect(((switched.data.objectiveContext as { objectives: Array<Record<string, unknown>> }).objectives).map(row => row.objectiveId)).toEqual([cancelId])
+    await runWithAgent(agentFor(ACP_ID), async () => {
+      const state = dataState(agentFor(ACP_ID))
+      expect(state.objectives.get(returnId)?.status).toBe("suspended")
+      expect(state.objectives.get(returnId)?.suspendedFromStatus).toBe("unsupported")
+      expect(state.objectives.get(cancelId)?.status).toBe("unsupported")
+    })
+
+    advanceTurn(ACP_ID, "顺便也看退货率和取消率")
+    const addedAgain = await host.call("data_check_metric_support", {
+      action: "add", targetMetric: "return_rate", evidenceText: "退货率",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(addedAgain.ok).toBe(true)
+    const continuedCancel = await host.call("data_check_metric_support", {
+      action: "continue", objectiveId: cancelId, evidenceText: "顺便也看退货率和取消率",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(continuedCancel.ok).toBe(true)
+    expect(((continuedCancel.data.objectiveContext as { objectives: Array<Record<string, unknown>> }).objectives).map(row => row.objectiveId).sort()).toEqual([cancelId, returnId].sort())
+
+    await host.call("data_check_metric_support", {
+      action: "general_query", evidenceText: "顺便也看退货率和取消率",
+    }, agentFor(ACP_ID))
+    // 同一轮显式 general_query 结束本轮目标模式；历史档案仍保留。
+    await runWithAgent(agentFor(ACP_ID), async () => {
+      const state = dataState(agentFor(ACP_ID))
+      expect(state.turnMode).toBe("general_query")
+      expect(state.objectives.get(returnId)?.activationHistory.map(item => item.action)).toEqual(["add", "continue", "add"])
+      expect(state.objectives.get(cancelId)?.activationHistory.map(item => item.action)).toEqual(["add", "switch", "continue"])
+      expect(state.objectives.get(returnId)?.sourceAssessment?.publishVersion).toBe(42)
+      expect(state.objectives.get(returnId)?.sourceAssessment?.missingSources).toContain("refund")
+    })
+  })
+
+  it("伪造 evidence、仅传 objectiveId/purpose 或在 switch 中引用历史消息均不能改变 active 目标", async () => {
+    setUserMessages(ACP_ID, ["请分析退货率"])
+    responder = supportSearchResponder
+    const returned = await registerObjective("return_rate", "退货率")
+    const returnId = String((returned.data.objective as Record<string, unknown>).objectiveId)
+
+    const forged = await host.call("data_check_metric_support", {
+      action: "switch", objectiveId: returnId, targetMetric: "cancel_rate", evidenceText: "用户要求改问取消率",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(forged.ok).toBe(false)
+    expect(forged.data.code).toBe("OBJECTIVE_EVIDENCE_NOT_FOUND")
+    expect(forged.data.needsClarification).toBe(true)
+    const unchangedContext = (returned.data.objectiveContext as { objectives: Array<Record<string, unknown>> }).objectives
+    expect(unchangedContext.map(row => row.objectiveId)).toEqual([returnId])
+
+    const idOnly = await host.call("data_check_metric_support", {
+      action: "continue", objectiveId: returnId, evidenceText: "不存在的原话", purpose: "source-coverage-probe",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(idOnly.ok).toBe(false)
+    expect(idOnly.data.code).toBe("OBJECTIVE_EVIDENCE_NOT_FOUND")
+
+    advanceTurn(ACP_ID, "继续")
+    const historicalSwitch = await host.call("data_check_metric_support", {
+      action: "switch", objectiveId: returnId, targetMetric: "cancel_rate", evidenceText: "退货率",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(historicalSwitch.ok).toBe(false)
+    expect(historicalSwitch.data.code).toBe("OBJECTIVE_EVIDENCE_NOT_FOUND")
+    expect(activeObjectiveRows()).toEqual([])
+
+    // 即使工具参数声称 coverage，也不会自行激活或切换目标。
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "review", reason: "objective_context_required" } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const analyze = await host.call("data_validate_sql", {
+      sql: "SELECT order_status, COUNT(*) FROM orders GROUP BY order_status", purpose: "source-coverage-probe",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(analyze, JSON.stringify(analyze)).toMatchObject({ ok: false, data: { code: "OBJECTIVE_CONTEXT_REQUIRED" } })
+    expect(objectiveRequest().purpose).toBe("source-coverage-probe")
+  })
+
+  it("没有可靠用户消息事件时返回澄清，不接受模型提供的原文", async () => {
+    const agent = agentFor(ACP_ID)
+    const noEventsAgent = { session: { header: agent.session.header } }
+    const result = await host.call("data_check_metric_support", {
+      action: "general_query", evidenceText: "任意伪造原话",
+    }, noEventsAgent) as ToolCallResult
+    expect(result.ok).toBe(false)
+    expect(result.data.code).toBe("USER_MESSAGE_EVIDENCE_UNAVAILABLE")
+    await runWithAgent(agent, async () => {
+      const state = dataState(agent)
+      expect(state.turnMode).toBeUndefined()
+      expect(state.generalQuery).toBeUndefined()
+    })
+  })
+
+  it("合成 agent.inject 上下文不是用户证据", async () => {
+    userMessages.set(ACP_ID, [{ id: "inject-1", text: "用户改问取消率", kind: "agent.inject" }])
+    responder = supportSearchResponder
+    const result = await registerObjective("cancel_rate", "取消率")
+    expect(result.ok).toBe(false)
+    expect(result.data.code).toBe("CURRENT_USER_MESSAGE_UNAVAILABLE")
+  })
+
+  it("重新核查 unknown 保留已有 unsupported 状态、版本和来源证据", async () => {
+    setUserMessages(ACP_ID, ["请分析退货率"])
+    responder = supportSearchResponder
+    const unsupported = await registerObjective("return_rate", "退货率")
+    const objective = unsupported.data.objective as Record<string, unknown>
+    const originalAssessment = objective.sourceAssessment as Record<string, unknown>
+    const returnId = String(objective.objectiveId)
+
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return { code: 500, message: "search unavailable", data: null }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    advanceTurn(ACP_ID, "再查一次退货率")
+    const rechecked = await host.call("data_check_metric_support", {
+      action: "continue", objectiveId: returnId, evidenceText: "再查一次退货率", recheck: true,
+      missingSources: ["退货", "refund"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(rechecked.ok).toBe(true)
+    expect(rechecked.data.decision).toBe("unsupported")
+    expect(rechecked.data.preservedUnsupported).toBe(true)
+    expect((rechecked.data.objective as Record<string, unknown>).status).toBe("unsupported")
+    expect((rechecked.data.objective as Record<string, unknown>).sourceAssessment).toMatchObject(originalAssessment)
+  })
+})
+
+describe("每次 validate/run 强制 objectiveContext", () => {
+  it("从未调用 metric_support 且 gaps 为空时，validate 和 run 仍发送空目标并接受后端 context_required review", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "review", reason: "objective_context_required" } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) {
+        return { code: 200, data: { ok: true, parseable: true, issues: [] } }
+      }
+      if (url.pathname.endsWith("/development/execution/execute")) {
+        return { code: 200, data: { success: true } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+
+    const validated = await host.call("data_validate_sql", {
+      sql: "SELECT 1",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(validated.ok).toBe(false)
+    expect(validated.data.code).toBe("OBJECTIVE_CONTEXT_REQUIRED")
+    expect(activeObjectiveRows()).toEqual([])
+    expect(objectiveRequest().objectiveContext).toEqual({ mode: "objectives", objectives: [] })
+
+    const executed = await host.call("data_run_sql", {
+      sql: "SELECT 1",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(executed.ok).toBe(false)
+    expect(executed.data.code).toBe("OBJECTIVE_CONTEXT_REQUIRED")
+    const intents = calls.filter(call => call.url.includes("/sql/analyze-intent"))
+    expect(intents).toHaveLength(2)
+    for (const call of intents) {
+      expect(call.body).toMatchObject({
+        publishVersion: 42,
+        turnId: "turn-1",
+        datasource: "dw_hive_prod",
+        objectiveContext: { mode: "objectives", objectives: [] },
+      })
+      expect(call.body).not.toHaveProperty("targetMetrics")
+    }
     expect(calls.some(call => call.url.includes("/sql/validate"))).toBe(false)
+    expect(calls.some(call => call.url.includes("/development/execution/execute"))).toBe(false)
+  })
+
+  it("objective_unchecked 与 unresolved 分别返回精确的待审查码，不本地放行", async () => {
+    for (const [reason, code] of [
+      ["objective_unchecked:return_rate", "OBJECTIVE_UNCHECKED_REVIEW_REQUIRED"],
+      ["unresolved:unqualified_column", "SQL_INTENT_UNRESOLVED_REFERENCE"],
+    ] as const) {
+      responder = url => {
+        if (url.pathname.endsWith("/sql/analyze-intent")) {
+          return { code: 200, data: { decision: "review", reason } }
+        }
+        throw new Error(`unexpected path ${url.pathname}`)
+      }
+      const result = await host.call("data_run_sql", {
+        sql: "SELECT status FROM orders",
+      }, agentFor(ACP_ID)) as ToolCallResult
+      expect(result.ok).toBe(false)
+      expect(result.data.code).toBe(code)
+    }
+  })
+
+  it("review 保留 semanticEvidence、unresolvedReferences 与 missingConcepts", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return {
+          code: 200,
+          data: {
+            decision: "review",
+            reason: "ambiguous:multiple_concept_bindings",
+            objectiveId: "objective:return_rate",
+            semanticEvidence: { queryBlockId: "select-1", role: "candidate_measure", bindingId: "binding-1" },
+            unresolvedReferences: [{ column: "status", reason: "ambiguous" }],
+            missingConcepts: [{ targetRaw: "退货率" }],
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_validate_sql", {
+      sql: "SELECT status FROM orders",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(false)
+    expect(result.data.code).toBe("SQL_INTENT_AMBIGUOUS")
+    expect(result.data.semanticEvidence).toMatchObject({ queryBlockId: "select-1", bindingId: "binding-1" })
+    expect(result.data.unresolvedReferences).toHaveLength(1)
+    expect(result.data.missingConcepts).toHaveLength(1)
   })
 })

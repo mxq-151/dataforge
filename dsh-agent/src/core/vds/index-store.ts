@@ -7,7 +7,7 @@ import fs from "node:fs"
 import path from "node:path"
 import type { Patch, VersionNode } from "../../shared/model"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
-import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile } from "../../sdk/session-context"
+import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile } from "../../shared/workspace-paths"
 
 export interface EntityAnchorRecord {
   entityId: string

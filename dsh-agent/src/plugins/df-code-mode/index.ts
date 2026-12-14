@@ -8,13 +8,14 @@ import { renderSkeleton } from "../../core/code/templates"
 import { buildTaskPackage } from "../../core/code/task-package"
 import { defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
-import { sessionConfig, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../sdk/runtime"
+import { sessionConfig, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../runtime/session-runtime"
 import type { Engine } from "../../sdk/workspace"
 import { ToolFailure } from "../../shared/errors"
 import { isCodeAgent } from "../../sdk/mode"
-import { resolveInsideWorkspace, hasDataForgeRuntime } from "../../sdk/session-context"
+import { hasDataForgeRuntime } from "../../sdk/session-context"
+import { resolveInsideWorkspace } from "../../shared/workspace-paths"
 import { loadVerifiedDesignDocModel } from "../../core/design-doc-model/store"
-import { runtimeFor } from "../../sdk/runtime"
+import { runtimeFor } from "../../runtime/session-runtime"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -226,7 +227,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       execute: (args) => ok({ file: args.file, engine: engineOf(args.file) }),
     }),
   ]
-  registerTools(ctx, tools, { when: isCodeAgent, requiresMode: "code" })
+  registerTools(ctx, tools, { requiresMode: "code" })
 }
 
 function ok(data: unknown) {

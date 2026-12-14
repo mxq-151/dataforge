@@ -6,7 +6,7 @@ import {
   verifyDesignDocModel,
   type DesignDocItem,
   type DesignDocModel,
-} from "../../../theia-ext/src/common/design-doc-model"
+} from "@dataforge/contracts"
 
 /** 首轮写入：文档侧稳定编码 C01，实体身份是 proposedId + ruleCode 别名。 */
 const canonicalRule: DesignDocItem = {

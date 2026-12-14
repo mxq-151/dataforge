@@ -24,7 +24,7 @@ export interface OntoExistingSnapshot {
   available: boolean
   publishVersion?: number
   domains: Array<{ code: string; name: string; description?: string }>
-  terms: Array<{ code: string; name: string }>
+  concepts: Array<{ code: string; name: string }>
   /** 已发布业务实体摘要，供 Agent 复用已有概念而不是重复造实体。 */
   entities?: Array<{ code: string; name: string; representedBy: string[] }>
   draft: {
@@ -89,7 +89,7 @@ export function modelCounts(model: ModelSpec): Record<string, number> {
     entities: model.entities.length,
     attributes: model.entities.reduce((total, entity) => total + entity.attributes.length, 0),
     relations: model.relations.length,
-    terms: model.terms.length,
+    concepts: model.concepts.length,
     openQuestions: model.openQuestions.length,
   }
 }

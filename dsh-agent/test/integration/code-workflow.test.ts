@@ -14,7 +14,7 @@ import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyCodeMode } from "../../src/plugins/df-code-mode"
 import { staticLint } from "../../src/core/code/sandbox"
 import { emptyDesignDocModel, normalizeDesignDocModel, sha256Text, writeDesignDocModel } from "../../src/core/design-doc-model/store"
-import { projectDesignDocModel } from "../../../theia-ext/src/common/design-doc-model"
+import { projectDesignDocModel } from "@dataforge/contracts"
 
 let root: string
 let host: TestHost

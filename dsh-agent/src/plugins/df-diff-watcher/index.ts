@@ -1,8 +1,7 @@
 /** df-diff-watcher 插件壳：WatcherService + watcher_* 工具 + 冻结协调（00 §8、§10）。 */
 import { defineTool, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
-import { sessionStore, sessionWatcher } from "../../sdk/runtime"
-import { isCodeAgent, isDocsAgent } from "../../sdk/mode"
+import { sessionStore, sessionWatcher } from "../../runtime/session-runtime"
 
 export const name = "df-diff-watcher"
 export const inject = ["tools", "vds"]
@@ -22,7 +21,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       concurrencySafe: true,
       execute: () => ok(watcher.status()),
     }),
-  ])
+  ], { requiresMode: "docs-or-code" })
   registerTools(ctx, [
     defineTool<{ artifact?: string }>({
       name: "watcher_refresh",
@@ -36,10 +35,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         return ok({ changed: watcher.refreshAll() })
       },
     }),
-  ], {
-    when: async activation => isDocsAgent(activation) || isCodeAgent(activation),
-    requiresMode: "docs-or-code",
-  })
+  ], { requiresMode: "docs-or-code" })
 }
 
 function ok(data: unknown) {

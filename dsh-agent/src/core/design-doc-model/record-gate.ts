@@ -6,4 +6,4 @@ export {
   DEFAULT_CLEANING_VERSION,
   type GateIssue,
   type GateIssueCode,
-} from "../../../../theia-ext/src/common/design-doc-model/record-gate"
+} from "@dataforge/contracts/design-doc-model/record-gate"

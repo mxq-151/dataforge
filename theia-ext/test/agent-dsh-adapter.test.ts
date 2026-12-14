@@ -6,11 +6,23 @@ import { test } from 'node:test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { AgentEvent } from '../src/common/agent/domain.js';
-import type { EngineRuntimeConfig } from '../src/common/agent/engine.js';
+import type { AgentEvent, AgentSession } from '../src/common/agent/domain.js';
+import type { EngineRuntimeConfig, PromptInput } from '../src/common/agent/engine.js';
 import { DshAdapter } from '../src/node/agent/adapters/dsh.js';
 import { TranscriptStore } from '../src/node/agent/store.js';
 import { DATAFORGE_DSH_PLUGIN_IDS } from '../src/node/agent/engines/dsh-spec.js';
+import { resolveTaskProfile, TASK_PROFILES } from '../src/common/agent/tasks.js';
+import {
+  buildDshSessionContext,
+  removeDshSessionContext,
+  writeDshSessionContext,
+  type DshRunContextBridge
+} from '../src/node/agent/adapters/session-context-writer.js';
+import {
+  DATAFORGE_SESSION_CONTEXT_VERSION,
+  sessionContextFileName,
+  type DshAgentMode
+} from '@dataforge/contracts/agent/dsh-session-context';
 
 const MOCK_ACP = String.raw`
 const readline = require('node:readline');
@@ -101,7 +113,21 @@ function runtime(binPath: string, home: string, permissionMode: 'auto' | 'ask' =
   };
 }
 
-test('DshAdapter：会话、流式文本、工具、usage、切模型、停止', async () => {
+function contextSession(metadata?: Record<string, unknown>): AgentSession {
+  return {
+    id: 'ses-context-test',
+    engine: 'dsh',
+    engineSessionId: 'acp-context-test',
+    title: 'context',
+    directory: '/tmp/dataforge-workspace',
+    createdAt: 1,
+    updatedAt: 1,
+    status: 'idle',
+    metadata
+  };
+}
+
+test('DshAdapter：会话、流式文本、工具、usage、切模型、删除清理、停止', async () => {
   // 适配器单测使用 mock ACP，不应依赖开发机是否构建过真实 dsh 插件。
   const previousResources = process.env.DATAFORGE_RESOURCES_DIR;
   const emptyResources = fs.mkdtempSync(path.join(os.tmpdir(), 'df-empty-resources-'));
@@ -153,6 +179,17 @@ test('DshAdapter：会话、流式文本、工具、usage、切模型、停止',
 
     await adapter.setModel(session.id, { provider: 'deepseek', id: 'deepseek-v4-pro' });
     assert.equal((await adapter.getSession(session.id))?.model?.id, 'deepseek-v4-pro');
+
+    const acpSessionId = session.engineSessionId!;
+    const contextPath = path.join(
+      home,
+      'dataforge-session-contexts',
+      sessionContextFileName(acpSessionId)
+    );
+    assert.equal(fs.existsSync(contextPath), true);
+    await adapter.deleteSession(session.id);
+    assert.equal(fs.existsSync(contextPath), false);
+    await adapter.deleteSession(session.id);
   } finally {
     await adapter.stop();
     store.flush();
@@ -448,6 +485,177 @@ test('DshAdapter：chat 模式只注入 agent 身份，不写可信信封、不�
   }
 });
 
+test('session-context-writer：纯构造保留 v3、chat/独立 profile 与 data 字段边界', () => {
+  const session = contextSession({ taskProfile: 'req-doc' });
+  const build = (input: Partial<PromptInput>, mode: DshAgentMode, activeSession = session) =>
+    buildDshSessionContext({
+      session: activeSession,
+      input: { text: '', ...input },
+      acpSessionId: 'acp-context-test',
+      turnId: 'turn_1',
+      mode,
+      bridgeUrl: 'http://127.0.0.1:43119'
+    });
+
+  const docs = build({}, 'docs');
+  assert.deepEqual(docs, {
+    schemaVersion: DATAFORGE_SESSION_CONTEXT_VERSION,
+    acpSessionId: 'acp-context-test',
+    dataforgeSessionId: session.id,
+    turnId: 'turn_1',
+    mode: 'docs',
+    workspace: session.directory,
+    taskProfile: 'req-doc',
+    bridgeUrl: 'http://127.0.0.1:43119'
+  });
+  assert.equal(docs.taskPrompt, undefined);
+  assert.equal(docs.outputContract, undefined);
+
+  const fallback = build(
+    { taskProfile: 'unknown' },
+    'docs',
+    contextSession({ taskProfile: 'dw-dev' })
+  );
+  assert.equal(fallback.taskProfile, 'generic');
+
+  const chat = build({ chat: true, agent: 'docs-agent', taskProfile: 'req-doc' }, 'docs');
+  assert.equal(chat.taskProfile, 'generic');
+  assert.match(chat.taskPrompt ?? '', /你是 DataForge 的 docs-agent/);
+  assert.match(chat.taskPrompt ?? '', /不要调用任何业务工具/);
+  assert.equal(chat.outputContract, undefined);
+
+  const diag = build({ taskProfile: 'diag' }, 'code');
+  assert.match(diag.taskPrompt ?? '', /数据任务诊断专家/);
+  assert.match(diag.outputContract ?? '', /现象、证据、根因假设/);
+
+  const datasource = { id: 7, name: 'dw_select', engineType: 'spark' };
+  const dataInput: Partial<PromptInput> = {
+    taskProfile: 'analysis',
+    agent: 'data-agent',
+    datasource,
+    publishVersion: 23,
+    backend: { host: 'http://backend.test', authToken: 'must-not-persist' },
+    identity: { userKey: 'user-secret', tenantId: 'tenant-secret' }
+  };
+  const data = build(dataInput, 'data');
+  assert.equal(data.taskProfile, 'analysis');
+  assert.deepEqual(data.datasource, datasource);
+  assert.equal(data.publishVersion, 23);
+  assert.equal(data.taskPrompt, undefined);
+  assert.equal(data.outputContract, undefined);
+  for (const field of ['backend', 'authToken', 'identity', 'text', 'agent', 'chat']) {
+    assert.equal(Object.hasOwn(data, field), false, `上下文不应包含 ${field}`);
+  }
+  assert.doesNotMatch(JSON.stringify(data), /must-not-persist|user-secret|tenant-secret/);
+
+  const nonDataAnalysis = build(dataInput, 'code');
+  assert.match(nonDataAnalysis.taskPrompt ?? '', /数据分析助手/);
+  assert.match(nonDataAnalysis.outputContract ?? '', /结论、支撑证据/);
+  assert.equal(nonDataAnalysis.datasource, undefined);
+  assert.equal(nonDataAnalysis.publishVersion, undefined);
+});
+
+test('session-context-writer：原子写 0600 文件，凭证只进 bridge，删除可重复', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'df-session-context-writer-'));
+  const dshHome = path.join(root, 'home');
+  const session = contextSession();
+  const setContexts: Array<{ sessionId: string; turnId: string; context: unknown }> = [];
+  const bridge: DshRunContextBridge = {
+    url: 'http://127.0.0.1:43119',
+    setRunContext(sessionId, turnId, context) {
+      setContexts.push({ sessionId, turnId, context: structuredClone(context) });
+    }
+  };
+  const identity = { userKey: 'user-secret', tenantId: 'tenant-secret' };
+  const backend = { host: 'http://backend.test', authToken: 'secret-token' };
+  const target = path.join(
+    dshHome,
+    'dataforge-session-contexts',
+    sessionContextFileName('acp-context-test')
+  );
+
+  try {
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, 'old-context', { mode: 0o644 });
+
+    const written = writeDshSessionContext(bridge, {
+      dshHome,
+      session,
+      input: {
+        text: '',
+        backend,
+        identity,
+        datasource: { name: 'dw_select', engineType: 'spark' },
+        publishVersion: 11
+      },
+      acpSessionId: 'acp-context-test',
+      turnId: 'turn_atomic',
+      mode: 'data',
+      backend,
+      identity
+    });
+
+    const raw = fs.readFileSync(target, 'utf8');
+    assert.deepEqual(JSON.parse(raw), written);
+    assert.equal(fs.statSync(target).mode & 0o077, 0);
+    assert.doesNotMatch(raw, /secret-token|user-secret|tenant-secret|authToken/);
+    assert.deepEqual(setContexts, [{
+      sessionId: session.id,
+      turnId: 'turn_atomic',
+      context: { apiHost: backend.host, authToken: backend.authToken, identity }
+    }]);
+    assert.deepEqual(
+      fs.readdirSync(path.dirname(target)).filter(name => name.endsWith('.tmp')),
+      [],
+      'rename 后不应遗留临时文件'
+    );
+
+    removeDshSessionContext(dshHome, 'acp-context-test');
+    assert.equal(fs.existsSync(target), false);
+    assert.doesNotThrow(() => removeDshSessionContext(dshHome, 'acp-context-test'));
+    assert.doesNotThrow(() => removeDshSessionContext(undefined, 'acp-context-test'));
+
+    assert.throws(
+      () => writeDshSessionContext(bridge, {
+        dshHome: undefined,
+        session,
+        input: { text: '' },
+        acpSessionId: 'acp-context-test',
+        turnId: 'turn_missing_home',
+        mode: 'docs'
+      }),
+      /E_SESSION_CONTEXT/
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('TaskProfile：保留既有 ID 与 diag/独立 analysis 提示，移除业务工具白名单和旧工作流', () => {
+  assert.deepEqual(Object.keys(TASK_PROFILES).sort(), [
+    'analysis', 'diag', 'dw-dev', 'generic', 'ontology', 'qa', 'req-doc'
+  ]);
+  for (const profile of Object.values(TASK_PROFILES)) {
+    assert.equal('dataTools' in profile, false);
+    assert.equal('dshSupport' in profile, false);
+    assert.equal('note' in profile, false);
+  }
+  assert.equal(resolveTaskProfile('req-doc').id, 'req-doc');
+  assert.equal(resolveTaskProfile('dw-dev').id, 'dw-dev');
+  assert.equal(resolveTaskProfile('ontology').id, 'ontology');
+  assert.equal(resolveTaskProfile('unknown').id, 'generic');
+  assert.match(TASK_PROFILES.diag.systemPrompt ?? '', /数据任务诊断专家/);
+  assert.match(TASK_PROFILES.analysis.systemPrompt ?? '', /数据分析助手/);
+  assert.match(TASK_PROFILES.generic.systemPrompt ?? '', /DataForge/);
+  for (const id of ['req-doc', 'dw-dev', 'qa', 'ontology'] as const) {
+    assert.equal(TASK_PROFILES[id].systemPrompt, undefined);
+    assert.equal(TASK_PROFILES[id].outputContract, undefined);
+  }
+  const serialized = JSON.stringify(TASK_PROFILES);
+  assert.doesNotMatch(serialized, /9 个二级标题|至少 5 个指标/);
+  assert.doesNotMatch(serialized, /data_search_ontology|data_validate_sql|onto_finalize/);
+});
+
 test('DshAdapter：v3 会话上下文按 ACP 会话隔离模式，且不落盘 token', async () => {
   const { wrapper } = writeMock();
   const root = path.join(os.tmpdir(), `dataforge-dsh-context-${process.pid}-${Date.now()}`);
@@ -464,6 +672,14 @@ test('DshAdapter：v3 会话上下文按 ACP 会话隔离模式，且不落盘 t
       { agent: 'code-agent', taskProfile: 'dw-dev', expected: 'code' },
       { taskProfile: 'diag', expected: 'code' },
       { taskProfile: 'analysis', expected: 'code' },
+      {
+        agent: 'data-agent',
+        taskProfile: 'analysis',
+        expected: 'data',
+        datasource: { id: 7, name: 'dw_select', engineType: 'spark' },
+        publishVersion: 23
+      },
+      { agent: 'onto-agent', taskProfile: 'ontology', expected: 'onto' },
       { agent: 'docs-agent', taskProfile: 'generic', chat: true, expected: 'docs' }
     ] as const;
     const turnIds: string[] = [];
@@ -478,6 +694,8 @@ test('DshAdapter：v3 会话上下文按 ACP 会话隔离模式，且不落盘 t
         agent: 'agent' in item ? item.agent : undefined,
         taskProfile: item.taskProfile,
         chat: 'chat' in item ? item.chat : undefined,
+        datasource: 'datasource' in item && item.datasource ? { ...item.datasource } : undefined,
+        publishVersion: 'publishVersion' in item ? item.publishVersion : undefined,
         backend: { host: 'http://backend.test', authToken: `secret-token-${index}` }
       });
       assert.equal(result.status, 'completed');
@@ -500,10 +718,20 @@ test('DshAdapter：v3 会话上下文按 ACP 会话隔离模式，且不落盘 t
       if (item.taskProfile === 'diag') {
         assert.match(context.taskPrompt, /数据任务诊断专家/);
         assert.match(context.outputContract, /现象、证据、根因假设/);
-      }
-      if (item.taskProfile === 'analysis') {
-        assert.match(context.taskPrompt, /数据分析师/);
-        assert.match(context.outputContract, /结论、支撑数字/);
+      } else if (item.taskProfile === 'analysis' && item.expected === 'code') {
+        // 非 data 的历史/独立 analysis 仍由 Theia 注入通用分析提示。
+        assert.match(context.taskPrompt, /数据分析助手/);
+        assert.match(context.outputContract, /结论、支撑证据/);
+      } else if (item.taskProfile === 'analysis' && item.expected === 'data') {
+        // data 固定入口的工作流由 df-data-mode 提供，不能退回旧提示或重复注入。
+        assert.equal(context.taskPrompt, undefined);
+        assert.equal(context.outputContract, undefined);
+        assert.deepEqual(context.datasource, item.datasource);
+        assert.equal(context.publishVersion, 23);
+      } else if (item.taskProfile === 'req-doc' || item.taskProfile === 'dw-dev' || item.taskProfile === 'ontology') {
+        // docs/code/onto 的完整工作流和输出契约归对应插件。
+        assert.equal(context.taskPrompt, undefined);
+        assert.equal(context.outputContract, undefined);
       }
 
       if (index === 0) {

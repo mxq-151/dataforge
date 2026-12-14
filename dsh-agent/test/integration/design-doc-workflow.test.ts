@@ -9,11 +9,11 @@ import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
 import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyDocs } from "../../src/plugins/df-docs-mode"
 import { emptyDesignDocModel, loadVerifiedDesignDocModel, normalizeDesignDocModel, sha256Text, writeDesignDocModel } from "../../src/core/design-doc-model/store"
-import { projectDesignDocModel } from "../../../theia-ext/src/common/design-doc-model"
+import { projectDesignDocModel } from "@dataforge/contracts"
 import { designDocRecordGateIssues } from "../../src/core/design-doc-model/record-gate"
 import { isReceiptCurrent, ruleImplementationSql, ruleSqlForItem, sqlRuleContentHash } from "../../src/core/design-doc-model/sql-rule-validation"
 import { mapEntitiesToDesignDocModel } from "../../src/core/design-doc-model/mapping"
-import type { DesignDocItem } from "../../../theia-ext/src/common/design-doc-model"
+import type { DesignDocItem } from "@dataforge/contracts"
 
 let root: string
 let host: TestHost

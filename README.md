@@ -1,6 +1,6 @@
 # DataForge 开发助手（Theia 版）
 
-面向数据仓库开发者的桌面工作台：把 **需求文档 → 数仓设计 → 代码开发 → 编译 → 调度提交 → 任务诊断 → 数据分析** 串成一条链，AI 能力由 DeepSeek Harness（dsh）sidecar 提供；开发助手与数据探索走后端归一化 Agent 网关（4098），诊断与本体建模仍走 opencode v2 兼容桥（4096）。
+面向数据仓库开发者的桌面工作台：把 **需求文档 → 数仓设计 → 代码开发 → 编译 → 调度提交 → 任务诊断 → 数据分析** 串成一条链，AI 能力由 DeepSeek Harness（dsh）sidecar 提供；开发助手、数据探索、任务诊断与本体建模统一走后端归一化 Agent 网关（4098）和 ACP 主链路。
 
 技术底座是 [Eclipse Theia](https://theia-ide.org/) 1.77 + Electron 44，界面与交互对齐 VS Code。
 
@@ -14,7 +14,7 @@
 | 桌面端应用 | `electron-app/` | Theia electron target，打包成 dmg / zip |
 | 浏览器端应用 | `browser-app/` | 同一套扩展跑在浏览器里，用于快速验证 UI |
 | dsh-agent（智能体运行时） | `dsh-agent/` | docs/code/analyze 九个 DSH 插件、VDS、本体网关、协议编译、需求模型与测试；构建后产物在 `resources/dsh-plugins/` |
-| 本地 sidecar | `scripts/dsh` | dsh 启动 wrapper（打包后落到 `Resources/binaries/dsh`）+ 协议桥，监听 `127.0.0.1:4096` |
+| 本地 sidecar | `scripts/dsh` | dsh 启动 wrapper（打包后落到 `Resources/binaries/dsh`）；Theia 通过 ACP stdio 管理，不监听 4096 |
 | 业务后端 | 外部 | `dataforge-server`（默认 `http://localhost:8082`，JWT 鉴权），本仓库不含 |
 
 Theia 应用只做「壳 + 业务 UI + 本地能力（进程、文件、编译）」，所有业务数据都来自 `dataforge-server`。
@@ -54,7 +54,7 @@ Theia 应用只做「壳 + 业务 UI + 本地能力（进程、文件、编译�
 dataforge-new/
 ├── theia-ext/                  # Theia 扩展（前端 UI + Node 侧服务）
 │   ├── src/browser/            # 活动栏、各 widget、views/、api/、样式
-│   ├── src/node/               # dsh 进程管理 + 协议桥、Maven 编译、AgentKit 物化
+│   ├── src/node/               # 4098 Agent 网关/ACP 适配、Maven 编译、AgentKit 物化
 │   ├── src/electron-main/      # Electron 主进程补丁（发送守卫、插件目录）
 │   └── test/                   # node:test 单测（esbuild 打包后跑）
 ├── electron-app/               # 桌面端 Theia 应用 + electron-builder 配置
@@ -122,26 +122,19 @@ npm run start:web      # http://127.0.0.1:3100
         │  REST + SSE  · 127.0.0.1:4098（/agent/engine|sessions|events）
         ▼
 theia-ext/src/node/agent/      ← AgentService（会话/切换/回滚）+ AgentGateway
-        ├── DshAdapter      ── ACP stdio JSON-RPC ──► dsh --profile dataforge
-        └── OpencodeAdapter ── REST + SSE ─────────► opencode serve
-```
-
-```
-诊断 / 本体建模（仍用 @opencode-ai/sdk 作协议客户端）
-        │  REST + SSE  · 127.0.0.1:4096
-        ▼
-theia-ext/src/node/dsh/bridge.ts   ← opencode v2 形状 ↔ ACP 形状互译（兼容层）
+        └── DshAdapter      ── ACP stdio JSON-RPC ──► dsh --profile dataforge
 ```
 
 - 4098 网关：会话是唯一事实源（`~/.dataforge/agent-transcripts.json`），引擎按 `POST /agent/engine` 按需启动；切换失败自动回滚，旧引擎会话只读。
+- 4097 本地控制端口继续提供编译、交付读取和 token / Origin 校验；旧 `/agent/start|stop|status` 与 4096 协议桥已移除，不再维护第二套 dsh 启动和 profile 实现。
 - 工作目录：开发助手固定项目根；数据探索每个会话一个 `individual/{timestamp}/` 目录。会话按目录隔离，SSE 也按目录过滤。
 - 任务类型在归一化链路上映射成 **TaskProfile**（`browser/dataforge/agent/taskRouting.ts`）。ACP 每轮写入不含凭据的 v3 会话绑定（模式、工作区、DataForge 会话/轮次、上下文桥地址），dsh-agent 按 ACP session id 解析；后端 JWT 只经本机内存上下文桥按轮获取。
 - 能力差异显式声明（`ClientCapabilities`）：dsh 下压缩、回退、文件审查、todo、提问入口禁用或隐藏，不假装支持。
-- 登录后不再预启动 4096 sidecar；诊断 / 本体建模进入模块时才拉起，登录少等 2-5 秒、少一个常驻进程。
+- 诊断 / 本体建模复用 4098 网关和同一 dsh 进程，不再为旧 4096 桥单独启动 sidecar。
 - 模型凭据来自设置页：`apiKey` → `DEEPSEEK_API_KEY`，`baseUrl` → `DEEPSEEK_BASE_URL`（自动归一化为 Anthropic 端点），`model` → patch 里的 `model`。
 - 工具审批：设置页 `auto` 自动放行，`accept` 转成逐个确认，`reject` 全部拒绝。
 
-**当前边界**：开发助手保留“需求/设计文档”“数仓编码”“通用对话”；数据探索和日志诊断使用通用分析，不再调用旧 `data-agent`/`task-agent` 专用工具。三阶段本体自动建模 Agent 尚未迁入，工作台保留从表生成初稿、手工编辑、校验和保存。新 docs 通过 `docs_requirementModel` 生成并投影现有 `requirement-model/v1`，经稳定 ID、documentHash、投影一致性和需求记录预检后才进入原有定稿/提交链路；code 任务必须提供已验证的需求文档模型并固定发布基线。
+**当前边界**：docs/code/onto/data 的工作流、工具权限与输出契约由对应 dsh-agent 插件负责；Theia 只为日志诊断和非 data 的独立 analysis 注入少量 TaskProfile 提示。新 docs 通过 `docs_designDoc` 生成并投影 `design-doc/v1`，经稳定 ID、documentHash、投影一致性和设计记录预检后才进入定稿/回写链路；code 任务必须提供已验证的设计文档模型并固定发布基线。
 
 ---
 

@@ -2,7 +2,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import type { DshContext } from "../sdk/types"
-import { assertSafeWorkspaceDirectory } from "./session-context"
+import { assertSafeWorkspaceDirectory } from "../shared/workspace-paths"
 import { ToolFailure, ErrCodes } from "../shared/errors"
 
 export interface PlatformEvent {

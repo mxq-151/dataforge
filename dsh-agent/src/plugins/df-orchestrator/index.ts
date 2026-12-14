@@ -3,8 +3,7 @@ import { dequeueCodeTasks, enqueueCodeTasks, impactAnalysis } from "../../core/o
 import { arrayOf, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import { publishEvent } from "../../sdk/event-log"
 import type { DshContext, DshPlugin } from "../../sdk/types"
-import { sessionConfig, sessionEventLog, sessionGateway, sessionStore } from "../../sdk/runtime"
-import { isCodeAgent, isDocsAgent } from "../../sdk/mode"
+import { sessionConfig, sessionEventLog, sessionGateway, sessionStore } from "../../runtime/session-runtime"
 
 export const name = "df-orchestrator"
 export const inject = ["tools", "vds", "ontology"]
@@ -62,13 +61,11 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
   ]
   const sharedReadOnly = ["orchestrator_queuedTasks"]
-  registerTools(ctx, tools.filter(tool => sharedReadOnly.includes(tool.name)))
+  registerTools(ctx, tools.filter(tool => sharedReadOnly.includes(tool.name)), { requiresMode: "docs-or-code" })
   registerTools(ctx, tools.filter(tool => tool.name === "orchestrator_impactAnalysis"), {
-    when: async activation => isDocsAgent(activation) || isCodeAgent(activation),
     requiresMode: "docs-or-code",
   })
   registerTools(ctx, tools.filter(tool => tool.name === "orchestrator_enqueueCodeTasks"), {
-    when: isCodeAgent,
     requiresMode: "code",
   })
 }

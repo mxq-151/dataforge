@@ -5,7 +5,7 @@ import {
   createDocumentFromDesignDocModel,
   projectDesignDocModel,
   type DesignDocModel,
-} from '../src/common/design-doc-model';
+} from '@dataforge/contracts';
 
 /** 一个指标（M01）由两张 ads 表物化：2.2 曾按「指标 × 表」展开成重复行。 */
 function model(): DesignDocModel {

@@ -13,7 +13,7 @@ import type {
 import type { AgentUiConfig } from '../types/agent-backend';
 import type { ContextUsage, AgentChatBackend, TaskRecord } from './view-model';
 import type { DataExploreSessionService, DeSessionDir } from './data-explore-session';
-import type { DshDatasourceContext } from '../../../common/agent/dsh-session-context.js';
+import type { DshDatasourceContext } from '@dataforge/contracts/agent/dsh-session-context';
 import { AgentClient, toEngineConfig } from './client';
 import { AGENTKIT_TASK_IDS } from './task-routing';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';

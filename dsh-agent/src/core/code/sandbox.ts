@@ -5,7 +5,7 @@
 import fs from "node:fs"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import type { VdsStore } from "../vds/store"
-import { resolveInsideWorkspace } from "../../sdk/session-context"
+import { resolveInsideWorkspace } from "../../shared/workspace-paths"
 
 export interface SandboxIssue {
   docLine?: number

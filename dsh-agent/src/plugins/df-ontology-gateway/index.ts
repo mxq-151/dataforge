@@ -11,11 +11,8 @@ import { compileSchemas, loadSchemas, persistSchemas } from "../../core/gateway/
 import type { EntityCommit } from "../../shared/model"
 import { arrayOf, bool, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import { EventLog } from "../../sdk/event-log"
-import type { DshContext, DshPlugin, ToolRegistrationOptions } from "../../sdk/types"
-import { isDocsAgent, isDataAgent } from "../../sdk/mode"
-import { sessionEventLog, sessionGateway, sessionStore } from "../../sdk/runtime"
-
-const docsOnly: ToolRegistrationOptions["when"] = isDocsAgent
+import type { DshContext, DshPlugin } from "../../sdk/types"
+import { sessionEventLog, sessionGateway, sessionStore } from "../../runtime/session-runtime"
 
 function buildTools(service: OntologyGateway) {
   const client = new Proxy({} as OntologyGateway["client"], {
@@ -146,11 +143,9 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const { readTools, writeTools } = buildTools(service)
   // data-agent 只使用 data_search_ontology / validate / run 三件套；
   // 通用 ontology_* 面向 docs/code 开发轮次，避免绕过会话钉版读取其它发布版。
-  registerTools(ctx, readTools, {
-    when: (context) => !isDataAgent({ agent: context.agent }),
-  })
+  registerTools(ctx, readTools, { requiresMode: "non-data" })
   // 写面仅 docs 模式 agent 可见（code 模式物理无写面工具）
-  registerTools(ctx, writeTools, { when: docsOnly, requiresMode: "docs" })
+  registerTools(ctx, writeTools, { requiresMode: "docs" })
 }
 
 function ok(data: unknown) {

@@ -1,13 +1,13 @@
 /**
- * DataForge 后端扩展：dsh 控制端口。
+ * DataForge 后端扩展：本地编译与交付读取控制端口。
  *
- * 职责：把「启动 / 停止 / 查询 state」暴露成 127.0.0.1 上的本地 HTTP 接口，
- * 供 Theia 渲染进程（无 Node 能力）调用。真实配置由前端从应用内 localStorage
- * （设置页的 dataforge_opencode_config）读出后 POST 过来，后端只做参数映射与进程管理。
+ * dsh 引擎的启动、会话和生命周期由独立的 4098 AgentGatewayServer 负责；
+ * 本服务只保留仍被前端调用的 /compile/* 与 /run/delivery-map 路由，
+ * 以及 4097 端口上的 token / Origin 访问控制。
  *
  * 访问控制：
  * - 每次进程启动生成一次性 token，经同源接口 /dataforge/control-token 下发给前端；
- *   /agent/*、/compile/* 必须带 X-DataForge-Token，缺失或不匹配返回 401。
+ *   /compile/*、/run/* 必须带 X-DataForge-Token，缺失或不匹配返回 401。
  * - 控制端口优先使用 4097；若已被其它 DataForge 实例占用，则改用系统分配的空闲端口，
  *   并把实际端口与 token 一起下发，避免多个实例的请求串到别人的控制端口（token 不匹配）。
  * - Origin 只放行应用自身（Electron file:// 渲染进程为 `null`，浏览器模式为本机 origin）。
@@ -19,7 +19,6 @@ import { BackendApplicationContribution } from '@theia/core/lib/node/backend-app
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { AgentConfig, currentStatus, healthCheck, startDsh, stopDsh, SERVER_URL } from './dsh-manager';
 import { CompileRequest, compileJavaScala } from './compile-service';
 import { streamCompile } from './compile-stream';
 import { readDeliveryMapView } from './run-artifact-reader';
@@ -155,36 +154,6 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   }
   if (method === 'POST' && !isJsonContentType(req)) {
     reply(415, { ok: false, error: 'Content-Type 必须为 application/json' });
-    return;
-  }
-  if (method === 'GET' && url.startsWith('/agent/status')) {
-    const status = currentStatus();
-    if (!status.running) {
-      // 句柄不存在但端口上可能有外部实例（例如上一次未收尾的 sidecar）
-      const alive = await healthCheck();
-      reply(200, { ...status, running: alive, url: SERVER_URL });
-      return;
-    }
-    reply(200, status);
-    return;
-  }
-  if (method === 'POST' && url.startsWith('/agent/start')) {
-    const body = (await readJsonBody(req)) as { config?: AgentConfig };
-    if (!body?.config) {
-      reply(400, { ok: false, error: '缺少 config 字段' });
-      return;
-    }
-    try {
-      const status = await startDsh(body.config);
-      reply(200, { ok: true, ...status });
-    } catch (error) {
-      reply(500, { ok: false, error: error instanceof Error ? error.message : String(error) });
-    }
-    return;
-  }
-  if (method === 'POST' && url.startsWith('/agent/stop')) {
-    await stopDsh();
-    reply(200, { ok: true });
     return;
   }
   if (method === 'POST' && url.startsWith('/run/delivery-map')) {
@@ -352,7 +321,7 @@ export class AgentControlServer implements BackendApplicationContribution {
     this.server = undefined;
     controlPort = undefined;
     controlPortReady = undefined;
-    await stopDsh();
+    // dsh 由 AgentGatewayServer/AgentService 统一停止，这里只关闭本控制端口。
   }
 }
 

@@ -13,7 +13,9 @@
     "isolatedModules": true,
     "noEmit": true,
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@dataforge/contracts": ["../contracts/src/index.ts"],
+      "@dataforge/contracts/*": ["../contracts/src/*"]
     }
   },
   "include": ["src/**/*.ts", "test/**/*.ts", "scripts/**/*.mjs"],

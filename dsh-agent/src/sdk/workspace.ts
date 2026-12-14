@@ -1,7 +1,7 @@
 /** 工作区目录布局（00 文档 §4）与插件配置解析。 */
 import path from "node:path"
 import fs from "node:fs"
-import { assertSafeWorkspaceDirectory } from "./session-context"
+import { assertSafeWorkspaceDirectory } from "../shared/workspace-paths"
 
 /** 引擎权威值与层枚举（00 §4 / 03 §5.4）。 */
 export const ENGINES = ["hive", "doris", "starrocks", "spark", "flink", "clickhouse", "mysql", "pg"] as const

@@ -14,7 +14,7 @@ import { isMarkdownDocument } from './markdown-path';
 import { CompileActionsService, isCompilableSource } from '../compile/compile-actions-service';
 import { AssetsProposalService } from '../assets/assets-proposal-service';
 import { AssetsProposalDialog } from '../assets/assets-proposal-dialog';
-import { isDesignDocLocation } from '../../../common/design-doc-model/path';
+import { isDesignDocLocation } from '@dataforge/contracts/design-doc-model/path';
 
 interface MenuEntry {
   label?: string;

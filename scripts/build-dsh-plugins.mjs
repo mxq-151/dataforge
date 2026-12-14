@@ -12,6 +12,13 @@ const agentRoot = path.join(root, 'dsh-agent');
 const sourcePlugins = path.join(agentRoot, 'dist', 'plugins');
 const outputRoot = path.join(root, 'resources', 'dsh-plugins');
 
+const contractsBuild = spawnSync(process.execPath, [path.join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-b', path.join(root, 'contracts')], {
+  cwd: path.join(root, 'contracts'),
+  stdio: 'inherit',
+  env: process.env
+});
+if (contractsBuild.status !== 0) process.exit(contractsBuild.status ?? 1);
+
 const result = spawnSync(process.execPath, [path.join(agentRoot, 'scripts', 'build.mjs')], {
   cwd: agentRoot,
   stdio: 'inherit',

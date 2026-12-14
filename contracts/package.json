@@ -1,0 +1,45 @@
+{
+  "name": "@dataforge/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "DataForge 纯共享契约：设计文档模型、文档域与 ACP 会话协议",
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./agent/dsh-session-context": {
+      "types": "./lib/agent/dsh-session-context.d.ts",
+      "default": "./lib/agent/dsh-session-context.js"
+    },
+    "./design-doc-model": {
+      "types": "./lib/design-doc-model/index.d.ts",
+      "default": "./lib/design-doc-model/index.js"
+    },
+    "./design-doc-model/*": {
+      "types": "./lib/design-doc-model/*.d.ts",
+      "default": "./lib/design-doc-model/*.js"
+    },
+    "./document-domain": {
+      "types": "./lib/document-domain/index.d.ts",
+      "default": "./lib/document-domain/index.js"
+    }
+  },
+  "files": [
+    "lib",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "typescript": "~5.9.2"
+  }
+}

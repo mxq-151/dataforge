@@ -11,9 +11,9 @@ import {
   type DesignDocIssue,
   type DesignDocItem,
   type DesignDocCollection,
-} from "../../../../theia-ext/src/common/design-doc-model"
-import { designDocModelPathForDoc } from "../../../../theia-ext/src/common/design-doc-model/path"
-import { resolveInsideWorkspace } from "../../sdk/session-context"
+} from "@dataforge/contracts"
+import { designDocModelPathForDoc } from "@dataforge/contracts/design-doc-model/path"
+import { resolveInsideWorkspace } from "../../shared/workspace-paths"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
 import { migrateLegacyDeliveryToDesign, normalizeModelItemInput } from "./mapping"
 

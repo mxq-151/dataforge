@@ -36,8 +36,8 @@ import { readOntoRunInput, type OntoRunInput } from "../../core/onto/run-context
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { arrayOf, bool, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
+import { sessionGateway, workspaceForCurrentCall } from "../../runtime/session-runtime"
 import { isOntoAgent } from "../../sdk/mode"
-import { sessionGateway, workspaceForCurrentCall } from "../../sdk/runtime"
 import fs from "node:fs"
 import path from "node:path"
 
@@ -355,7 +355,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           snapshot: {
             available: false,
             domains: [],
-            terms: [],
+            concepts: [],
             draft: { available: false, reason: error instanceof Error ? error.message : String(error) },
             warnings: [`读取已有本体失败：${error instanceof Error ? error.message : String(error)}`],
           },
@@ -791,7 +791,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
   ]
 
-  registerTools(ctx, tools, { when: isOntoAgent, requiresMode: "onto" })
+  registerTools(ctx, tools, { requiresMode: "onto" })
 }
 
 const plugin: DshPlugin = { name, inject, apply }
