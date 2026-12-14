@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import plugin from "../../src/plugins/df-data-mode"
 import { runtimeFor } from "../../src/runtime/session-runtime"
 import { runWithAgent } from "../../src/sdk/execution"
-import { dataState } from "../../src/plugins/df-data-mode/state"
+import { activeObjectives, dataState } from "../../src/plugins/df-data-mode/state"
 import { releaseSession } from "../../src/sdk/session-lifecycle"
 import { createHost } from "../support/host"
 
@@ -197,7 +197,7 @@ beforeEach(() => {
   calls = []
   userMessages.clear()
   for (const id of [ACP_ID, NO_DATASOURCE_ID, NO_ENGINE_ID, GATE_PARSE_ID, GATE_DOWN_ID, WRITE_GATE_ID, WRITE_MISSING_GUARD_ID, WRITE_ID, LOCKED_META_ID]) {
-    setUserMessages(id, [id === ACP_ID ? "请分析退货率与独立数据问题" : "请核查当前数据目标"])
+    setUserMessages(id, [id === ACP_ID ? "请分析退货率 return_rate 与独立数据问题" : "请核查当前数据目标 return_rate"])
     const contextPath = path.join(contextDir, `s-${encodeURIComponent(id)}.json`)
     if (fs.existsSync(contextPath)) {
       const context = JSON.parse(fs.readFileSync(contextPath, "utf8"))
@@ -634,27 +634,104 @@ describe("data_query_graph", () => {
 })
 
 describe("UNSUPPORTED_METRIC 门禁", () => {
-  it("精确命中 Metric 时返回 supported，不登记缺口", async () => {
+  it("精确命中 Metric 只证明定义存在：fromField 完整才 source_complete，缺失或读取失败不静默放行", async () => {
+    setUserMessages(ACP_ID, ["请核查 olist_m06_cancel_rate（退货率）"])
+    const metricId = "metric:olist_m06_cancel_rate"
+    const fieldId = "table:hive/olist_dws/dws_order_d/review_cnt"
     responder = url => {
       if (url.pathname.endsWith("/search/resources")) {
         return {
           code: 200,
-          data: { hits: [{ assetId: "metric:olist_m06_cancel_rate", entityType: "Metric", name: "订单取消率" }] },
+          data: { hits: [{ assetId: metricId, entityType: "Metric", name: "订单取消率" }] },
           meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
         }
       }
+      if (url.pathname.endsWith("/assets/published")) {
+        const ids = new URL(url).searchParams.get("assetIds")?.split(",") ?? []
+        const records = ids.includes(metricId)
+          ? [{ assetId: metricId, entityType: "Metric", payload: { payload: {}, relations: { fromField: fieldId } } }]
+          : ids.includes(fieldId)
+            ? [{ assetId: fieldId, entityType: "SourceField", payload: { payload: {}, relations: {} } }]
+            : []
+        return { code: 200, data: { publishVersion: 42, records } }
+      }
       throw new Error(`unexpected path ${url.pathname}`)
     }
-    const result = await host.call("data_check_metric_support", {
-      action: "add", targetMetric: "olist_m06_cancel_rate", missingSources: ["取消"], evidenceText: "退货率",
-    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
-    expect(result.data.decision).toBe("definition_found")
-    expect(calls.filter(c => c.url.includes("/search/resources"))).toHaveLength(1)
+    const complete = await host.call("data_check_metric_support", {
+      action: "add", targetMetric: "olist_m06_cancel_rate", missingSources: ["取消"],
+      evidenceText: "olist_m06_cancel_rate",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(complete.data.decision).toBe("source_complete")
+    expect((complete.data.objective as Record<string, unknown>).status).toBe("source_complete")
+    expect(complete.data.objectiveContext).toMatchObject({
+      objectives: [{ status: "source_complete", publishVersion: 42 }],
+    })
+
+    const secondSession = GATE_PARSE_ID
+    setUserMessages(secondSession, ["请核查 missing_source"])
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return {
+          code: 200,
+          data: { hits: [{ assetId: "metric:missing_source", entityType: "Metric", name: "missing_source" }] },
+          meta: { publishVersion: 42 },
+        }
+      }
+      if (url.pathname.endsWith("/assets/published")) {
+        const ids = new URL(url).searchParams.get("assetIds")?.split(",") ?? []
+        const records = ids.includes("metric:missing_source")
+          ? [{ assetId: "metric:missing_source", entityType: "Metric", payload: { payload: {}, relations: {} } }]
+          : []
+        return { code: 200, data: { publishVersion: 42, records } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const missing = await host.call("data_check_metric_support", {
+      action: "add", targetMetric: "missing_source", missingSources: ["缺失来源"], evidenceText: "missing_source",
+    }, agentFor(secondSession)) as ToolCallResult
+    expect(missing.data.decision).toBe("partial")
+    expect(missing.data.sourceAssessment).toMatchObject({
+      status: "partial",
+      limitation: expect.stringContaining("精确 Metric 命中只证明定义存在"),
+    })
+
+    const thirdSession = GATE_DOWN_ID
+    setUserMessages(thirdSession, ["请核查 read_error"])
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return {
+          code: 200,
+          data: { hits: [{ assetId: "metric:read_error", entityType: "Metric", name: "read_error" }] },
+          meta: { publishVersion: 42 },
+        }
+      }
+      if (url.pathname.endsWith("/assets/published")) {
+        const ids = new URL(url).searchParams.get("assetIds")?.split(",") ?? []
+        if (ids.includes("metric:read_error")) {
+          return { code: 200, data: { publishVersion: 42, records: [
+            { assetId: "metric:read_error", entityType: "Metric", payload: { payload: {}, relations: { fromField: fieldId } } },
+          ] } }
+        }
+        return { code: 500, message: "published read unavailable", data: null }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const unavailable = await host.call("data_check_metric_support", {
+      action: "add", targetMetric: "read_error", missingSources: ["读取失败"], evidenceText: "read_error",
+    }, agentFor(thirdSession)) as ToolCallResult
+    expect(unavailable.data.decision).toBe("unknown")
+    expect((unavailable.data.objective as Record<string, unknown>).status).toBe("unknown")
   })
 
   it("无指标且无强相关来源时登记 unsupported，阻断目标 SQL 与取消率代理排名，允许覆盖核查和独立指标", async () => {
     responder = url => {
       if (url.pathname.endsWith("/search/resources")) {
+        const search = calls.at(-1)?.body as { query?: string; entityType?: string }
+        if (search?.query === "return_rate" && search.entityType !== "Metric") {
+          return { code: 200, data: { hits: [
+            { assetId: "concept:commerce.metric.return_rate", entityType: "Concept", name: "退货率" },
+          ] }, meta: { publishVersion: 42 } }
+        }
         return {
           code: 200,
           data: { hits: [{ assetId: "table:product_photos_qty", entityType: "SourceField", name: "product_photos_qty" }] },
@@ -741,14 +818,42 @@ describe("UNSUPPORTED_METRIC 门禁", () => {
     const intentCall = calls.filter(c => c.url.includes("/sql/analyze-intent")).at(-1)
     expect(intentCall?.body).toMatchObject({ purpose: "source-coverage-probe", datasource: "dw_hive_prod" })
 
-    await host.call("data_check_metric_support", {
+    appendUserMessage(ACP_ID, "独立数据问题")
+    const generalRegistered = await host.call("data_check_metric_support", {
       action: "general_query", evidenceText: "独立数据问题",
-    }, agentFor(ACP_ID))
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(generalRegistered, JSON.stringify(generalRegistered)).toMatchObject({ ok: true })
     const independent = await host.call("data_run_sql", {
       sql: "SELECT customer_state, COUNT(*) AS cnt FROM orders GROUP BY customer_state",
     }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
     expect(independent, JSON.stringify(independent)).toMatchObject({ ok: true })
-    expect(objectiveRequest().objectiveContext).toMatchObject({ mode: "general_query", objectives: [] })
+    expect(objectiveRequest().objectiveContext).toMatchObject({
+      mode: "general_query",
+      objectives: [{ objectiveId: "objective:return_rate", status: "suspended",
+        gateStatus: "unsupported", targetNames: expect.arrayContaining(["return_rate"]) }],
+    })
+
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: {
+          decision: "block", reason: "target_metric_reference", objectiveId: "objective:return_rate",
+          policyId: "metric-policy:return", policyVersion: 7, ruleOrigin: "ontology",
+          missingRequirements: ["return_fact: anyOf=[return]"],
+          semanticEvidence: [{ bindingId: "binding-1", bindingVersion: 3, scope: "bentity:orders" }],
+        } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const explicitOldTarget = await host.call("data_validate_sql", {
+      sql: "SELECT COUNT(*) AS return_rate FROM orders",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(explicitOldTarget.ok).toBe(false)
+    expect(explicitOldTarget.data).toMatchObject({
+      code: "UNSUPPORTED_METRIC", objectiveId: "objective:return_rate", objectiveStatus: "suspended",
+      gateStatus: "unsupported", policyVersion: 7, ruleOrigin: "ontology",
+      missingRequirements: [expect.stringContaining("return_fact")],
+      semanticIntent: { policyVersion: 7, ruleOrigin: "ontology" },
+    })
 
     // 新用户轮次保留 unsupported 档案，但不自动激活；缺少本轮登记时由后端要求上下文。
     advanceTurn(ACP_ID, "继续分析")
@@ -952,6 +1057,53 @@ describe("data_validate_sql / data_run_sql", () => {
       datasourceId: 7,
       publishVersion: 42,
     })
+  })
+
+  it("validate 成功结果保留 dimensions/filters 语义快照", async () => {
+    const dimension = { queryBlockId: "qb-1", fieldId: "field:category", role: "group_dimension",
+      semanticStatus: "resolved", concepts: ["concept:dim.category"], bindings: [{ assetId: "binding-dim" }] }
+    const filter = { queryBlockId: "qb-1", fieldId: "field:status", role: "filter",
+      operator: "IN", valueCode: "canceled", semanticStatus: "value_unmapped", concepts: [], bindings: [] }
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "allow", reason: "independent_query",
+          dimensions: [dimension], filters: [filter] } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) {
+        return { code: 200, data: { ok: true, parseable: true, publishVersion: 42, issues: [] },
+          meta: { publishVersion: 42 } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = (await host.call("data_validate_sql", { sql: "select 1" }, agentFor(ACP_ID))) as {
+      ok: boolean; data: { semanticIntent?: { dimensions?: unknown[]; filters?: unknown[] } }
+    }
+    expect(result.ok).toBe(true)
+    expect(result.data.semanticIntent?.dimensions).toEqual([dimension])
+    expect(result.data.semanticIntent?.filters).toEqual([filter])
+  })
+
+  it("run 校验失败仍保留 dimensions/filters 语义证据", async () => {
+    const dimensions = [{ column: "product_category_name", role: "group_dimension", semanticStatus: "resolved" }]
+    const filters = [{ column: "order_status", operator: "=", valueCode: "canceled", semanticStatus: "resolved" }]
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "allow", reason: "independent_query", dimensions, filters } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) {
+        return { code: 200, data: { ok: false, parseable: true, publishVersion: 42,
+          issues: [{ code: "R1", severity: "error", message: "blocked" }] },
+          meta: { publishVersion: 42 } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_run_sql", { sql: "select 1" }, agentFor(ACP_ID)) as {
+      ok: boolean; data: { semanticIntent?: { dimensions?: unknown[]; filters?: unknown[] } }
+    }
+    expect(result.ok).toBe(false)
+    expect(result.data.semanticIntent?.dimensions).toEqual(dimensions)
+    expect(result.data.semanticIntent?.filters).toEqual(filters)
+    expect(calls.some(call => call.url.includes("/development/execution/execute"))).toBe(false)
   })
 
   it("会话没有选中数据源时明确要求先去数据源选择框选数据源", async () => {
@@ -1210,7 +1362,24 @@ interface ToolCallResult {
 
 function supportSearchResponder(url: URL): unknown {
   if (url.pathname.endsWith("/search/resources")) {
-    return { code: 200, data: { hits: [] }, meta: { publishVersion: 42 } }
+    const request = calls.at(-1)?.body as { query?: string; entityType?: string } | undefined
+    const names: Record<string, string> = { return_rate: "退货率", cancel_rate: "取消率" }
+    const query = request?.query ?? ""
+    const name = names[query]
+    const hits = request?.entityType === "Metric" || !name ? [] : [{
+      assetId: `concept:commerce.metric.${query}`, entityType: "Concept", name,
+    }]
+    return { code: 200, data: { hits }, meta: { publishVersion: 42 } }
+  }
+  if (url.pathname.endsWith("/assets/published")) {
+    const names: Record<string, string> = { return_rate: "退货率", cancel_rate: "取消率" }
+    const ids = url.searchParams.get("assetIds")?.split(",") ?? []
+    return { code: 200, data: { publishVersion: 42, records: ids.flatMap(assetId => {
+      const code = assetId.split(".").at(-1) ?? ""
+      const name = names[code]
+      return name ? [{ assetId, entityType: "Concept", name,
+        payload: { canonicalName: name, aliases: [] } }] : []
+    }) } }
   }
   if (url.pathname.endsWith("/sql/analyze-intent")) {
     return { code: 200, data: { decision: "allow", reason: "independent_query" } }
@@ -1282,10 +1451,31 @@ describe("多目标会话状态与防伪造证据", () => {
     expect(continuedCancel.ok).toBe(true)
     expect(((continuedCancel.data.objectiveContext as { objectives: Array<Record<string, unknown>> }).objectives).map(row => row.objectiveId).sort()).toEqual([cancelId, returnId].sort())
 
-    await host.call("data_check_metric_support", {
+    const ambiguousGeneral = await host.call("data_check_metric_support", {
       action: "general_query", evidenceText: "顺便也看退货率和取消率",
-    }, agentFor(ACP_ID))
-    // 同一轮显式 general_query 结束本轮目标模式；历史档案仍保留。
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(ambiguousGeneral.ok).toBe(false)
+    expect(ambiguousGeneral.data.code).toBe("GENERAL_QUERY_NOT_EXPLICIT")
+    // 被拒绝的 general_query 不得改变当前目标模式。
+    await runWithAgent(agentFor(ACP_ID), async () => {
+      const state = dataState(agentFor(ACP_ID))
+      expect(state.turnMode).toBe("objectives")
+      expect(state.generalQuery).toBeUndefined()
+      expect(activeObjectives(state)).toHaveLength(2)
+    })
+
+    appendUserMessage(ACP_ID, "查询客户城市分布")
+    const independent = await host.call("data_check_metric_support", {
+      action: "general_query", evidenceText: "查询客户城市分布",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(independent.ok).toBe(true)
+    expect(independent.data.objectiveContext).toMatchObject({
+      mode: "general_query",
+      objectives: expect.arrayContaining([
+        expect.objectContaining({ objectiveId: returnId, status: "suspended", gateStatus: "unsupported" }),
+        expect.objectContaining({ objectiveId: cancelId, status: "suspended", gateStatus: "unsupported" }),
+      ]),
+    })
     await runWithAgent(agentFor(ACP_ID), async () => {
       const state = dataState(agentFor(ACP_ID))
       expect(state.turnMode).toBe("general_query")
@@ -1293,6 +1483,97 @@ describe("多目标会话状态与防伪造证据", () => {
       expect(state.objectives.get(cancelId)?.activationHistory.map(item => item.action)).toEqual(["add", "switch", "continue"])
       expect(state.objectives.get(returnId)?.sourceAssessment?.publishVersion).toBe(42)
       expect(state.objectives.get(returnId)?.sourceAssessment?.missingSources).toContain("refund")
+    })
+  })
+
+  it("无关片段不能用于 switch，继续等顺承词不能登记 general_query，且 active 目标不变", async () => {
+    setUserMessages(ACP_ID, ["请分析退货率"])
+    responder = supportSearchResponder
+    const returned = await registerObjective("return_rate", "退货率")
+    const returnId = String((returned.data.objective as Record<string, unknown>).objectiveId)
+    responder = supportSearchResponder
+
+    appendUserMessage(ACP_ID, "查询客户分布")
+    const switched = await host.call("data_check_metric_support", {
+      action: "switch", objectiveId: returnId, targetMetric: "cancel_rate", evidenceText: "客户分布",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(switched.ok).toBe(false)
+    expect(switched.data.code).toBe("OBJECTIVE_TARGET_NOT_IN_EVIDENCE")
+    await runWithAgent(agentFor(ACP_ID), async () => {
+      const state = dataState(agentFor(ACP_ID))
+      expect(state.objectives.get(returnId)?.status).toBe("unsupported")
+      expect(activeObjectives(state).map(item => item.objectiveId)).toEqual([returnId])
+    })
+
+    appendUserMessage(ACP_ID, "查询客户分布，不要看取消率")
+    const mixedEvidence = await host.call("data_check_metric_support", {
+      action: "switch", objectiveId: returnId, targetMetric: "cancel_rate", evidenceText: "查询客户分布",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(mixedEvidence.ok).toBe(false)
+    expect(mixedEvidence.data.code).toBe("OBJECTIVE_TARGET_NOT_IN_EVIDENCE")
+    await runWithAgent(agentFor(ACP_ID), async () => {
+      expect(activeObjectives(dataState(agentFor(ACP_ID)))).toHaveLength(1)
+    })
+
+    for (const [message, evidence] of [
+      ["查询客户分布，不看取消率", "查询客户分布，不看取消率"],
+      ["查询客户分布，取消率除外", "查询客户分布，取消率除外"],
+    ] as const) {
+      appendUserMessage(ACP_ID, message)
+      const excluded = await host.call("data_check_metric_support", {
+        action: "switch", objectiveId: returnId, targetMetric: "cancel_rate", evidenceText: evidence,
+      }, agentFor(ACP_ID)) as ToolCallResult
+      expect(excluded.ok).toBe(false)
+      expect(excluded.data.code).toBe("OBJECTIVE_TARGET_NOT_IN_EVIDENCE")
+      await runWithAgent(agentFor(ACP_ID), async () => {
+        expect(activeObjectives(dataState(agentFor(ACP_ID)))).toHaveLength(1)
+      })
+    }
+
+    appendUserMessage(ACP_ID, "请分析当前数据目标")
+    const oldEvidenceOnly = await host.call("data_check_metric_support", {
+      action: "continue", objectiveId: returnId, evidenceText: "当前数据目标",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(oldEvidenceOnly.ok).toBe(false)
+    expect(oldEvidenceOnly.data.code).toBe("OBJECTIVE_TARGET_NOT_IN_EVIDENCE")
+
+    await runWithAgent(agentFor(ACP_ID), async () => {
+      const state = dataState(agentFor(ACP_ID))
+      const objective = state.objectives.get(returnId)
+      if (objective) objective.targetNames = ["退货比例"]
+    })
+    appendUserMessage(ACP_ID, "退货比例")
+    const aliasGeneral = await host.call("data_check_metric_support", {
+      action: "general_query", evidenceText: "退货比例",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(aliasGeneral.ok).toBe(false)
+    expect(aliasGeneral.data.code).toBe("GENERAL_QUERY_NOT_EXPLICIT")
+
+    appendUserMessage(ACP_ID, "继续")
+    const general = await host.call("data_check_metric_support", {
+      action: "general_query", evidenceText: "继续",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(general.ok).toBe(false)
+    expect(general.data.code).toBe("GENERAL_QUERY_NOT_EXPLICIT")
+    await runWithAgent(agentFor(ACP_ID), async () => {
+      const state = dataState(agentFor(ACP_ID))
+      expect(state.turnMode).toBe("objectives")
+      expect(activeObjectives(state)).toHaveLength(1)
+    })
+  })
+
+  it("疑问、否定、转折和多目标原话不能登记 general_query", async () => {
+    setUserMessages(ACP_ID, ["我想看客户分布，但是不要看退货率"])
+    responder = supportSearchResponder
+    const result = await host.call("data_check_metric_support", {
+      action: "general_query", evidenceText: "客户分布",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(false)
+    expect(result.data.code).toBe("GENERAL_QUERY_NOT_EXPLICIT")
+    await runWithAgent(agentFor(ACP_ID), async () => {
+      const state = dataState(agentFor(ACP_ID))
+      expect(state.turnMode).toBeUndefined()
+      expect(state.generalQuery).toBeUndefined()
     })
   })
 
@@ -1381,7 +1662,7 @@ describe("多目标会话状态与防伪造证据", () => {
       action: "continue", objectiveId: returnId, evidenceText: "再查一次退货率", recheck: true,
       missingSources: ["退货", "refund"],
     }, agentFor(ACP_ID)) as ToolCallResult
-    expect(rechecked.ok).toBe(true)
+    expect(rechecked.ok, JSON.stringify(rechecked)).toBe(true)
     expect(rechecked.data.decision).toBe("unsupported")
     expect(rechecked.data.preservedUnsupported).toBe(true)
     expect((rechecked.data.objective as Record<string, unknown>).status).toBe("unsupported")

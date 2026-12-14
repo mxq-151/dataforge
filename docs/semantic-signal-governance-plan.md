@@ -1,7 +1,7 @@
 # 问数 SQL 语义信号治理方案
 
 > 日期：2026-12-14  
-> 状态：方案已按评审收敛，尚未实施  
+> 状态：后端与 data-agent 主闭环、表达式语义层及 dimensions/filters 输出已完成；R11 代码评审通过，真实环境与历史样本回放仍待补证。Theia 治理 UI 与问数卡视觉迁移不在本轮范围。
 > 适用范围：DataForge data-agent、`ontology/v2` 已发布本体、SQL 意图分析与无来源指标门禁  
 > 实施规格：[spec.md](../.trae/specs/semantic-signal-governance/spec.md) / [tasks.md](../.trae/specs/semantic-signal-governance/tasks.md)  
 > 关联文档：[问数全链路工作流程](./data-agent-qa-workflow.md)
@@ -116,6 +116,7 @@ BusinessTerm 不再作为独立资产保留。Concept 直接包含：
   "valueCode": "canceled",
   "entityAssetId": "bentity:olist_orders",
   "attributeCode": "order_status",
+  "scope": "bentity:olist_orders",
   "source": "manual_confirmed",
   "confidence": "high",
   "evidence": [
@@ -131,8 +132,9 @@ BusinessTerm 不再作为独立资产保留。Concept 直接包含：
 1. `targetType=field` 时不得有 valueCode；`targetType=value` 时必须有 valueCode。
 2. 值绑定的 valueCode 必须属于同一字段已发布的 allowedValues；没有值域时需另有已发布值域证据，否则只能作为 observe 候选。
 3. 模型推荐、血缘推断和未审核绑定最高为 observe；只有人工确认、审批并发布的绑定可参与 block。
-4. 同一字段/值在同一作用域存在多个有效 enforce 概念时，发布前报告冲突；历史已发布冲突在运行时返回 ambiguous。
+4. 同一字段/值在同一作用域存在多个有效 enforce 概念时，发布前报告冲突；历史已发布冲突在运行时返回 `ambiguous_semantic_binding`，证据保留各 bindingId、assetVersion、contentHash 和 scope。
 5. 物理字段归属必须与 BusinessEntity 的 sourceFieldId、representedBy/derivationSources 一致，禁止跨表随意绑定。
+6. 运行时优先使用 BusinessEntity 唯一归属的 scope 消歧；同一物理字段确实属于多个作用域且无法确定唯一含义时 review，不任选一个概念 block。
 
 **DimensionValueMap 删除。** 物理枚举值、维度值到业务概念的映射统一由 SemanticBinding 表达，避免两套值解析。
 
@@ -188,7 +190,9 @@ MetricIntentPolicy 是“指标目标的审查策略”，不是运行时用户�
 
 `sourceRequirements` 的多个 requirement 之间为 AND，组内 `anyOf` 为 OR。它们只表示必要来源，**不表示命中后就足以计算指标**。
 
-目标 Metric 不存在时，Policy 仍可独立存在并生效。目标名称和同义词直接来自 target Concept，不在 Policy 中重复维护。
+显式 unsupported 目标引用要 block，同样必须存在当前钉版的 enabled+enforce Policy；缺 Policy、disabled 或仅 observe 时返回 `objective_policy_missing` review，不能伪造 policyVersion。维度字段若存在同 scope 多 enforce 概念，也必须先 `ambiguous_semantic_binding`，不能任选一个概念完成替代 block。
+
+目标 Metric 不存在时，Policy 仍可独立存在并生效。目标名称和同义词直接来自 target Concept，不在 Policy 中重复维护。名称、完整 code、local code 或别名命中多个 Concept 时保持 unresolved，不任选命名空间或 Policy；唯一匹配后审计与决策都使用归一后的 Concept。targetRaw 可唯一归一却与显式 targetConceptId 冲突时，objectiveContext 无效，禁止套用另一个目标的 Policy。
 
 ## 4. AST 与语义解析
 
@@ -212,6 +216,31 @@ resolutionStatus
 - 候选计算角色：candidate_measure、candidate_numerator、ranking_measure 等；证据不足时必须带 candidate 限定。
 
 多表未限定列、复杂 CTE、派生表和别名无法追踪时返回 unresolved，不得按同名字符串猜表。注释和字符串不产生字段语义；坏 SQL 返回 parse_error，不再扫描原始 SQL 关键词冒充语义证据。
+
+表达式事实与候选资格分层维护，禁止在决策层按操作符逐案补丁：
+
+```text
+ExpressionFacts:
+  form: value_expression | predicate_expression | unknown_expression
+  predicateScope: none | where | having | join | case_when | if_condition
+                  | cast_predicate | aggregate_predicate | window_order | order | unknown
+  polarity: none | positive | negative | non_equality | disjunctive | unknown
+  valueSetEvidence: none | concrete_value | concrete_value_set | pattern | range
+                     | null_test | non_literal | unknown
+  trueBranch/falseBranch: none | one | zero | null | other_constant | unknown
+```
+
+`MeasureEligibility` 是 `candidate_measure` / `ranking_measure` 的唯一提升入口：
+
+- 未知表达式默认 `UNKNOWN`，不得仅凭 `aggregateArgument` 或 `projectionAggregate` 提升；未识别函数仍保留聚合参数事实，供 `unbound_semantic_field` 审查。
+- 只有 `polarity=positive` 且值集合为具体单值/集合的 `=`、`IN` 才可能证明正向分子。`<>`、`!=`、`NOT IN`、NOT、OR/XOR、LIKE、BETWEEN、范围比较、IS NULL 及其 NOT 变体均不具备资格；父级否定/析取向子比较传播，不能被子节点自己的 `=` 覆盖。
+- WHERE 正向过滤只有在**同一 queryBlock** 存在聚合以及分组/排序/排名时才提升；子查询不能借用外层 GROUP BY/ORDER BY。CASE、IF 首参数和 CAST 布尔表达式使用各自 predicateScope；聚合内布尔参数与 CASE/IF 的 true 分支分开处理。同一 CASE 的多个 WHEN 是备选/析取关系，统一带 `disjunctive`，不能把其中某一个状态值单独提升为分子；单 WHEN 与等价 OR 写法必须得到一致判定。
+- CAST 布尔表达式没有显式的 true=1/false=0 分支证据，不同引擎的转换语义不得由 Java 猜测；`COUNT/SUM(CAST(boolean AS ...))` 均不提升为正向候选，待有明确类型/转换契约后再扩展。
+- `COUNT(boolean_predicate)` 统计 true 与 false 的非空行，不是 true 分支计数，即使谓词为正向 `=`/`IN` 也不得作为取消率分子。CASE/IF 还必须记录 true/false 分支常量：`SUM` 只有 true=1、false=0/NULL 才是正向条件计数，`THEN 0 ELSE 1` 的反向映射不得作为 canceled 分子；`COUNT(CASE/IF THEN 1 ELSE NULL)` 因 false 行为 NULL 才等价于 true 行数，而 `COUNT(... ELSE 0)` 统计全部非空行；AVG 等其他聚合不猜测分子。非常量/未知分支不提升，必要时进入 unresolved/unbound review。
+- `IN` 的每个字面量都保留为独立值证据，不能用同一 `columnKey` 下最后一个值覆盖前面的值。`COUNT(*)` 这类没有字段参数的聚合通过查询块 `aggregateFunctions` 计入计算信号，不能因没有字段引用而漏判。
+- 表达式矩阵固定覆盖 `WHERE / CASE / IF / CAST / COUNT / WINDOW_ORDER` × `= / IN / <> / != / NOT IN / NOT / OR / LIKE / NOT LIKE / BETWEEN / NOT BETWEEN / > / >= / < / <= / IS NULL / IS NOT NULL`。每个用例同时断言 expressionFacts、candidate_measure 和最终决策；新增 SQL 形态必须先进入矩阵，不允许只补一个线上样例。
+
+普通 ORDER BY 投影别名歧义与可能隐藏筛选/度量字段的关键 unresolved/ambiguous 分开记录，避免扩大误杀。
 
 ### 4.2 OntologySemanticResolver
 
@@ -275,10 +304,12 @@ Resolver 按 `publishVersion` 批量加载并索引：
 
 以下情况若 SQL 可能服务受限目标，返回 review：
 
-- 目标尚未核查、仅 partial 或核查状态 unknown，却出现目标计算/排名信号；
-- 目标上下文缺失或 objectiveId 与用户目标无法对应；
-- 关键字段 unresolved/ambiguous；
-- SQL 解析失败，无法证明安全；
+- 目标尚未核查、仅 definition_found/partial/unknown，或 SQL 存在任意聚合/排名信号；`definition_found` 不等于来源完整；
+- 非谓词计算字段/聚合参数在发布目录中没有语义绑定（`unbound_semantic_field`），或关键 unresolved/ambiguous 与计算/排名并存；`source_complete` 只代表 fromField 存在，不豁免结构未知；
+- 目标上下文缺失、仍 active 的 unsupported 目标被错误放进 general 模式，或 objectiveId 与用户目标无法对应；
+- 空 `sqlObjectiveIds` 按全部 active 目标处理，不因调用方未列 ID 而漏掉缺 Policy/unknown 等高风险审查；
+- 关键字段 unresolved/ambiguous 且存在计算/排名信号；普通投影别名歧义不扩大为关键风险；
+- SQL 解析失败，无论 objectives 还是 general_query 均不能借“独立查询”放行；
 - 语义档案不可用，无法完成必要判断；
 - 概念存在，但 JOIN、粒度或表达式证据不足。
 
@@ -316,12 +347,31 @@ lastCheckedAt
 
 `sourceAssessment` 记录检索词、范围、候选、时间和限制。“未发现”只表示指定版本和检索范围内未发现，不证明业务世界不存在。
 
+精确命中 Metric 后还必须读取其 `fromField`（关系或 payload）并按同一 publishVersion 核查来源字段是否存在：全部存在才推进 `source_complete`，缺失为 `partial`，读取失败为 `unknown`。没有 fromField、仅命中定义或仅找到名称/ID 强相关候选，都不得标记来源完整。
+
+### 6.1.1 审计响应
+
+`analyze-intent` 响应固定保留 `ruleOrigin`、`publishVersion`、`objectiveId`、`policyId/policyVersion`、`missingRequirements`、`errors` 和 `semanticEvidence`。block/review 的字段证据包含 queryBlockId、fieldId、valueCode、bindingId/version/contentHash、scope、conceptId、匹配角色及维度证据；columnRefs 同时返回 expressionFacts（范围、极性、值集合和分支常量），便于解释为何具备或不具备候选资格。缺少 Policy 时明确返回“当前发布版缺少目标 MetricIntentPolicy”，不得用最新版策略补齐。
+
+除决策证据外，响应固定返回独立的 `dimensions[]` 与 `filters[]`：
+
+- `dimensions` 覆盖 `group_dimension`、`window_partition`、`window_order`；`filters` 覆盖 WHERE、HAVING、JOIN ON 的字段谓词。CASE/IF 内部条件只保留在 `columnRefs.expressionFacts`，不冒充行级过滤；`HAVING COUNT(*) > 1` 等无字段参数的表达式谓词以 `semanticStatus=expression_only` 输出，不伪造 fieldId/Concept。
+- 每条记录包含 queryBlockId、columnKey、原始列/限定名、tableId/fieldId、candidateTableIds、role、operator、valueCode/rawLiteral、expressionFacts、resolutionStatus、unresolvedReason、semanticStatus、concepts、完整 bindings 和 scopes。IN 的每个字面值、同一字段的多个条件及不同查询块分别保留，不按字段合并覆盖；rawLiteral 保留 `1.0` 等原始写法。外层 OR 的 `polarity=disjunctive` 与叶节点 `leafPolarity=positive/negative` 同时返回，避免丢失 NOT。
+- `semanticStatus` 区分 `resolved`（有唯一作用域候选或多个同 Concept 候选）、`unbound`（字段/值缺少 enforce 绑定）、`value_unmapped`（字段存在值级绑定但该值未映射）、`ambiguous`（同 scope 多 Concept 或跨 scope 无法唯一消歧）、`unresolved`（物理来源无法解析）和 `expression_only`。所有候选 Binding 均保留版本、contentHash 与 scope，不任选概念。
+- 该输出是同一钉版目录的只读语义投影，**不新增 Metric 可用维度、过滤合法性或必要过滤硬门禁，也不改变既有 allow/block/review**。未绑定/未映射字段是否在既有计算字段审查中被 review，仍由原决策路径决定；后续若要按 Metric 支持维度或过滤条件治理，应另立策略规则与验收矩阵。
+
+显式目标引用使用同一钉版 Concept 的 code、canonicalName/name、`status=approved` 别名，以及 agent 已核实并随 objectiveContext 发送的 `targetNames`，再合并 targetRaw/targetAssetId；不扫描其他重名 Concept，也不把普通 `userMessageEvidence` 当目标名称。
+
 ### 6.2 生命周期
 
 - 目标跨 turn 保留；继续追问时重新激活，不因 turnId 变化全部清空。
 - 用户明确改问时，旧目标对当前轮 suspended，新目标重新核查。
 - 多目标问题分别维护 active IDs，SQL 可关联一个或多个目标。
-- 无关问题显式登记 general_query，不把全部历史缺口套用到当前 SQL。
+- 无关问题必须由当前轮明确、单一的用户原话证明；含旧目标原文、已持久化正式名称/别名、Concept/Asset 标识、旧目标证据、疑问、否定、转折、顺承指代（如“继续/刚才/这个”）或多目标上下文时，不接受模型片段自动登记 general_query，而应澄清。
+- add/switch/continue 除 evidenceText 是真实原话外，还必须能由**本次 evidenceText 的肯定片段**支持目标：目标原文、稳定编码，或同一钉版 Concept/Metric 的正式名称/别名；同一条消息的其他分句不能替无关片段背书，“不看/除了/无需”等排除语境不能用于登记目标。普通用户 evidence 只证明说过这句话，不能充当目标名称；首次核实的名称/别名持久化后供后续 continue 使用，核对失败时不修改 active 集合。
+- objectives 模式至少需要一个 active 目标；只剩 suspended 历史目标时必须先 continue 或显式登记 general_query，`sqlObjectiveIds` 也只能引用 active 目标。
+- general_query 仍携带全部历史目标，状态为 `suspended`，并用 `gateStatus` 保留 suspended 前的 unsupported/unknown/partial 等门禁状态；任何 active 目标与 general 并存都判上下文无效。普通独立 SQL 不继承旧策略，但显式引用旧 unsupported 目标仍按有效 Policy block，显式引用旧未核查目标则 objective_unchecked review。
+- 同一轮追加用户消息时，最新直接消息是切换/general 登记的当前证据；较早的同轮原话仍可作为补充目标证据。
 - 重新核查 unknown 不覆盖已有 unsupported 证据。
 - 模型可以抽取候选目标，但必须提供用户消息证据；仅凭 purpose、objectiveId 或准备执行的 SQL 不能证明用户改问。
 - “那这个呢”无法唯一确定时，要求澄清，不自动切换。

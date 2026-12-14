@@ -82,6 +82,34 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined
 }
 
+/** 只允许明确、单一的独立问题；包含旧目标、否定/转折或指代疑问时交由用户澄清。 */
+function isExplicitIndependentMessage(text: string, state?: {
+  objectives: Map<string, {
+    targetRaw: string
+    userMessageEvidence?: string
+    targetConceptId?: string
+    targetAssetId?: string
+    targetNames?: string[]
+  }>
+}): boolean {
+  const normalized = text.replace(/\s+/g, "").toLowerCase()
+  if (!normalized || /[?？]|(?:那|呢|继续|追问|上面|之前|刚才|这个|那个|另外|同时|以及|还有|顺便|顺带|接着|然后|但是|不过|如果|不是|不要|不想|不看|不用|无需|不得|不能|并非|而非|代替|冒充|排除|除外|除了|除开)/.test(normalized)) {
+    return false
+  }
+  if (state) {
+    for (const objective of state.objectives.values()) {
+      const references = [objective.targetRaw, objective.targetConceptId, objective.targetAssetId,
+        ...(objective.targetNames ?? [])]
+      for (const reference of references) {
+        if (!reference) continue
+        const target = reference.replace(/\s+/g, "").toLowerCase()
+        if (target.length >= 2 && normalized.includes(target)) return false
+      }
+    }
+  }
+  return true
+}
+
 export function createMetricTools(config?: Record<string, unknown>) {
   return [
     defineTool<Record<string, unknown>>({
@@ -135,6 +163,11 @@ export function createMetricTools(config?: Record<string, unknown>) {
         if (action === "general_query") {
           const verified = verifyUserEvidence(state, { ...evidenceQuery, currentOnly: true })
           if (!verified.ok) return clarification(verified, state)
+          const independent = isExplicitIndependentMessage(verified.message.text, state)
+          if (!independent) {
+            return clarification({ ok: false, code: "GENERAL_QUERY_NOT_EXPLICIT",
+              message: "当前消息包含指标、否定、疑问或多目标上下文，不能仅凭片段登记 general_query；请明确提出与历史目标无关的独立查询。" }, state)
+          }
           suspendAllObjectives(state)
           state.turnMode = "general_query"
           state.generalQuery = {
@@ -151,7 +184,7 @@ export function createMetricTools(config?: Record<string, unknown>) {
             generalQuery: state.generalQuery,
             activeObjectiveIds: [],
             objectiveContext: buildObjectiveContext(state),
-            instruction: "已根据本轮用户原话登记独立普通查询；历史目标保留但不进入本轮 objectiveContext。后端仍对每次 SQL 做最终意图决策，agent 不自行声明 independent 放行。",
+            instruction: "已根据本轮用户原话登记独立普通查询；历史目标以 suspended+gateStatus 保留在 objectiveContext 中，显式引用旧 unsupported 目标仍会被后端检查。",
           })
         }
 
@@ -178,6 +211,11 @@ export function createMetricTools(config?: Record<string, unknown>) {
           if (target && normalizeMetricKey(target) !== objective.targetKey) {
             throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: continue 不能更换 targetMetric；更换目标请显式使用 action=switch 并提供本轮用户证据")
           }
+          const targetEvidence = await targetEvidenceFailure(state, verified.evidenceText,
+            objective.targetRaw, optionalString(args.targetConceptId), optionalString(args.targetAssetId),
+            gateway, requestedVersion(exec.agent, state, runtime), objective)
+          if (targetEvidence.failure) return targetEvidence.failure
+          objective.targetNames = targetEvidence.names
           state.turnMode = "objectives"
           state.generalQuery = undefined
           activateObjective(objective, state.turnId)
@@ -221,6 +259,9 @@ export function createMetricTools(config?: Record<string, unknown>) {
         const targetAssetId = optionalString(args.targetAssetId)
         const policyId = optionalString(args.policyId)
         const oldObjective = action === "switch" && objectiveIdArg ? requireObjective(state, objectiveIdArg) : undefined
+        const targetEvidence = await targetEvidenceFailure(state, verified.evidenceText, target,
+          targetConceptId, targetAssetId, gateway, requestedVersion(exec.agent, state, runtime))
+        if (targetEvidence.failure) return targetEvidence.failure
         if (oldObjective && oldObjective.targetKey === targetKey &&
             (!targetConceptId || targetConceptId === oldObjective.targetConceptId) &&
             (!targetAssetId || targetAssetId === oldObjective.targetAssetId)) {
@@ -262,6 +303,7 @@ export function createMetricTools(config?: Record<string, unknown>) {
         }
         if (targetConceptId) objective.targetConceptId = targetConceptId
         if (targetAssetId) objective.targetAssetId = targetAssetId
+        objective.targetNames = [...new Set([...(objective.targetNames ?? []), ...targetEvidence.names])]
         if (policyId) objective.policyId = policyId
         if (action === "switch") {
           // 所有校验完成后再结束旧目标对本轮的激活，失败请求不改变 active 目标。
@@ -319,6 +361,135 @@ export function createMetricTools(config?: Record<string, unknown>) {
       },
     }),
   ]
+}
+
+function objectiveMentionedInMessage(objective: {
+  targetRaw: string
+  targetConceptId?: string
+  targetAssetId?: string
+  targetNames?: string[]
+  userMessageEvidence?: string
+}, messageText: string, explicitTarget?: string, explicitConcept?: string, explicitAsset?: string): boolean {
+  const normalizedMessage = messageText.replace(/\s+/g, "").toLowerCase()
+  const references = [
+    explicitTarget,
+    objective.targetRaw,
+    explicitConcept,
+    objective.targetConceptId,
+    explicitAsset,
+    objective.targetAssetId,
+    ...(objective.targetNames ?? []),
+    // userMessageEvidence 只是“用户说过这句话”的证据，不是目标名称/别名，不能加入 references。
+  ]
+  return references.some(reference => {
+    if (!reference) return false
+    const normalized = reference.replace(/\s+/g, "").toLowerCase()
+    if (normalized.length < 2) return false
+    if (normalizedMessage.includes(normalized)) return true
+    // concept:...metric.return_rate / metric:foo 等稳定编码允许以最后一级 code 出现在用户原话。
+    const local = normalized.split(/[.:/]/).filter(Boolean).at(-1)
+    return !!local && local.length >= 3 && normalizedMessage.includes(local)
+  })
+}
+
+function positiveTargetEvidence(evidenceText: string): string {
+  const clauses = evidenceText
+    .split(/[，,；;。！？!?\n]|但是|不过|而非|而是/)
+    .map(clause => clause.trim())
+    .filter(Boolean)
+    .filter(clause => !/(?:不要|不想|不看|不用|无需|不是|不能|不得|并非|而非|代替|冒充|排除|除外|除了|除开)/.test(clause))
+  return clauses.join("，")
+}
+
+type TargetEvidenceResult = {
+  failure?: ReturnType<typeof clarification>
+  names: string[]
+}
+
+async function targetEvidenceFailure(state: ReturnType<typeof dataToolContext>["state"], evidenceText: string,
+                                     target: string, conceptId: string | undefined, assetId: string | undefined,
+                                     gateway: ReturnType<typeof dataToolContext>["gateway"],
+                                     pinned?: number,
+                                     existing?: SessionObjective): Promise<TargetEvidenceResult> {
+  const message = positiveTargetEvidence(evidenceText)
+  if (!message) {
+    return { failure: clarification({ ok: false, code: "OBJECTIVE_TARGET_NOT_IN_EVIDENCE",
+      message: "本次 evidenceText 是否定/排除语境，不能用于登记或切换目标；目标与 active 集合均未改变。" }, state), names: [] }
+  }
+  const initialNames = [target, conceptId, assetId, ...(existing?.targetNames ?? [])]
+    .filter((name): name is string => !!name && name.trim().length >= 2)
+  const related = existing ?? [...state.objectives.values()].find(objective =>
+    objective.targetKey === normalizeMetricKey(target)
+    || conceptId && objective.targetConceptId === conceptId
+    || assetId && objective.targetAssetId === assetId)
+  if (objectiveMentionedInMessage(related ?? { targetRaw: target }, message,
+    target, conceptId, assetId)) {
+    return { names: [...new Set(initialNames)] }
+  }
+
+  // 机器编码与用户中文名称不同，只能用同一钉版 Concept/Metric 的正式名称或别名建立对应，
+  // 不能因为 evidenceText 是真实子串就假定它支持本次 targetMetric。
+  if (typeof pinned === "number") {
+    try {
+      const verifiedNames = new Set<string>([...initialNames, ...(related?.targetNames ?? [])])
+      const rememberName = (name: unknown) => {
+        if (typeof name === "string" && name.trim().length >= 2) verifiedNames.add(name.trim())
+      }
+      const result = await gateway.client.searchResources({ query: target, limit: 20, publishVersion: pinned })
+      const hits = result.data?.hits ?? []
+      const key = normalizeMetricKey(target)
+      const normalizedTarget = target.replace(/\s+/g, "").toLowerCase()
+      const exactIdCandidates = hits.filter(hit => {
+        const id = normalizeMetricKey(hit.assetId)
+        return id === key || id.endsWith(`:${key}`) || id.endsWith(`.${key}`)
+          || conceptId === hit.assetId || assetId === hit.assetId
+      })
+      // 仅当编码/assetId 唯一时使用该资产；纯名称检索命中多个不同资产时不得任选别名。
+      const namedCandidates = hits.filter(hit => hit.name
+        && hit.name.replace(/\s+/g, "").toLowerCase() === normalizedTarget)
+      const candidates = exactIdCandidates.length === 1 ? exactIdCandidates
+        : exactIdCandidates.length > 1 || namedCandidates.length > 1 ? []
+          : namedCandidates
+      const mentioned = (name: unknown) => typeof name === "string" && name.trim().length >= 2
+        && message.replace(/\s+/g, "").includes(name.replace(/\s+/g, ""))
+      for (const hit of candidates) {
+        rememberName(hit.name)
+        if (mentioned(hit.name)) {
+          if (related) related.targetNames = [...verifiedNames]
+          return { names: [...verifiedNames] }
+        }
+      }
+      if (candidates.length > 0) {
+        const details = await gateway.client.publishedByIds(candidates.map(hit => hit.assetId), pinned)
+        for (const entity of details.list) {
+          const payload = entity.payload ?? {}
+          const names = [entity.name, payload.canonicalName, payload.name]
+          if (Array.isArray(payload.aliases)) {
+            for (const alias of payload.aliases) {
+              if (typeof alias === "string") names.push(alias)
+              else if (alias && typeof alias === "object" && typeof (alias as Record<string, unknown>).alias === "string") {
+                names.push(String((alias as Record<string, unknown>).alias))
+              }
+            }
+          }
+          names.forEach(rememberName)
+          if (names.some(mentioned)) {
+            if (related) related.targetNames = [...verifiedNames]
+            return { names: [...verifiedNames] }
+          }
+        }
+      }
+    } catch (error) {
+      if (related && objectiveMentionedInMessage(related, message, target, conceptId, assetId)) {
+        return { names: [...new Set([...initialNames, ...(related.targetNames ?? [])])] }
+      }
+      return { failure: clarification({ ok: false, code: "OBJECTIVE_TARGET_EVIDENCE_UNAVAILABLE",
+        message: `无法通过钉版本体核对目标名称/别名，未改变目标：${error instanceof Error ? error.message : String(error)}` }, state), names: [] }
+    }
+  }
+
+  return { failure: clarification({ ok: false, code: "OBJECTIVE_TARGET_NOT_IN_EVIDENCE",
+    message: `当前用户原话没有明确包含目标“${target}”或其已登记名称/编码；不能仅凭 evidenceText 证明本次 add/switch 的目标。目标与 active 集合均未改变，请向用户确认。` }, state), names: [] }
 }
 
 function normalizeMissingSources(value: unknown): string[] {
@@ -384,30 +555,60 @@ async function checkObjective(input: {
     }
 
     if (exactMetric) {
-      objective.status = "definition_found"
+      const metricDetails = await gateway.client.publishedByIds([exactMetric.assetId], publishVersion)
+      const metric = metricDetails.list.find(item => item.entityId === exactMetric.assetId)
+      const relations = metric?.relations ?? {}
+      const rawFromField = relations.fromField ?? (metric?.payload?.fromField as unknown)
+      const fromFields = (Array.isArray(rawFromField) ? rawFromField : rawFromField ? [rawFromField] : [])
+        .map(String).filter(Boolean)
+      let sourceStatus: "source_complete" | "partial" | "unknown" = fromFields.length > 0 ? "source_complete" : "partial"
+      const sourceErrors: string[] = []
+      if (fromFields.length > 0) {
+        try {
+          const fields = await gateway.client.publishedByIdsAll(fromFields, publishVersion)
+          const found = new Set(fields.list.map(item => item.entityId))
+          const missing = fromFields.filter(id => !found.has(id))
+          if (missing.length > 0) {
+            sourceStatus = "partial"
+            sourceErrors.push(`来源字段在当前发布版缺失：${missing.join(",")}`)
+          }
+        } catch (error) {
+          sourceStatus = "unknown"
+          sourceErrors.push(`来源字段核查失败：${error instanceof Error ? error.message : String(error)}`)
+        }
+      } else {
+        sourceErrors.push("Metric 没有 fromField 来源引用，不能标记 source_complete")
+      }
+      objective.status = sourceStatus
       objective.targetAssetId = exactMetric.assetId
       objective.lastCheckedAt = checkedAt
       objective.sourceAssessment = {
-        status: "definition_found",
+        status: sourceStatus,
         checkedAt,
         publishVersion,
         candidates: [],
         missingSources,
         exactMetric: { assetId: exactMetric.assetId, name: exactMetric.name ?? null },
-        scope: { limit, metricEntityType: "Metric", sources: missingSources },
-        limitation: "精确 Metric 命中只证明定义存在；仍需读取 payload、fromField 与必要来源后才能判断 source_complete。",
+        scope: { limit, metricEntityType: "Metric", sources: missingSources, fromFields },
+        limitation: sourceStatus === "source_complete"
+          ? "仅完成 fromField 存在性与基础依赖核查；分子分母、粒度、时间字段和可加性仍需按 Metric 口径验证。"
+          : "精确 Metric 命中只证明定义存在；来源字段缺失或无法核查，目标计算仍需 review。",
+        ...(sourceErrors.length > 0 ? { error: sourceErrors.join("；") } : {}),
       }
       syncUnsupportedIndex(state, objective)
       return ok(withMeta({
         ok: true,
-        decision: "definition_found",
+        decision: sourceStatus,
         targetMetric: target,
         objective: objectiveView(objective),
         activeObjectiveIds: activeObjectives(state).map(item => item.objectiveId),
         objectiveContext: buildObjectiveContext(state),
         evidence: evidenceView(verified, state),
         exactMetric: { assetId: exactMetric.assetId, name: exactMetric.name ?? null },
-        message: "已精确命中发布 Metric，状态为 definition_found，而非 source_complete；读取其 payload 口径和来源证据后再生成 SQL，不得以关键词相似的其它指标替代。",
+        sourceAssessment: objective.sourceAssessment,
+        message: sourceStatus === "source_complete"
+          ? "已精确命中 Metric 并完成 fromField 存在性核查，状态为 source_complete；仍须按其 payload 口径生成 SQL。"
+          : "已精确命中 Metric，但来源不完整或核查失败，不得视为可直接计算；目标 SQL 将进入 review。",
       }, meta, publishVersion))
     }
 

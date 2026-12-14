@@ -4,7 +4,7 @@ import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { requireSessionDatasource } from "./datasource"
 import { ok, staleNotice, summarizeIssues, withMeta } from "./presenters"
 import { observeUserMessages, rememberDiscoveredVersion, requestedVersion, REPAIR_LIMIT } from "./state"
-import { evaluateUnsupportedGate, skippedWrite, unsupportedGateFailure, writeGuard } from "./sql-guard"
+import { evaluateUnsupportedGate, semanticIntent, skippedWrite, unsupportedGateFailure, writeGuard } from "./sql-guard"
 import { dataToolContext } from "./tool-deps"
 
 export function createSqlTools(config?: Record<string, unknown>) {
@@ -71,6 +71,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
                     notice: "写语句不做 SQL 本体校验（由 Ranger 在引擎侧鉴权），无需修复规则问题",
                   }
                 : {}),
+              semanticIntent: semanticIntent(gate.intent),
               ...(notice ? { versionNotice: notice, stale: true } : {}),
             },
             meta,
@@ -147,6 +148,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
               data: withMeta({
                 issues: summarizeIssues(data.issues),
                 repair: { attempts: state.consecutiveRejections, limit: REPAIR_LIMIT },
+                semanticIntent: semanticIntent(gate.intent),
               }, meta, version),
               error: {
                 code: ErrCodes.E_REPAIR_LIMIT,
@@ -170,6 +172,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
                   validation: { performed: true, ok: false, source: "data_run_sql", issueCount: issues.length },
                   statementCount: data.statements?.length ?? 0,
                   repair: { attempts: state.consecutiveRejections, limit: REPAIR_LIMIT },
+                  semanticIntent: semanticIntent(gate.intent),
                   ...(reachedLimit
                     ? { repairExhausted: true, nextAction: "停止自动重试，把 issues 交还用户确认口径/关系" }
                     : { nextAction: "按 issues 修复后再次调用 data_run_sql" }),
@@ -209,6 +212,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
                   guard: { status: "skipped", reason: "write" },
                   executionId: executionData.executionId,
                   statementCount: executionData.statementCount ?? 0,
+                  semanticIntent: semanticIntent(gate.intent),
                   nextAction: "写语句由 Ranger 在引擎侧鉴权：请检查 Ranger 权限或数据源配置，不要通过修改 SQL 反复重试",
                 },
                 execution.meta ?? meta,
@@ -234,6 +238,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
                 executionId: executionData.executionId,
                 statementCount: executionData.statementCount ?? 0,
                 repair: { attempts: state.consecutiveRejections, limit: REPAIR_LIMIT },
+                semanticIntent: semanticIntent(gate.intent),
               },
               execution.meta ?? meta,
               version,
@@ -259,6 +264,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
                   : { validation: { performed: true, ok: true, source: "data_run_sql", issueCount: issues.length } }),
                 execution: executionData,
                 errorMessage: executionData.errorMessage ?? execution.message ?? "执行失败",
+                semanticIntent: semanticIntent(gate.intent),
                 ...(notice ? { versionNotice: notice, stale: true } : {}),
               },
               execution.meta ?? meta,
@@ -283,6 +289,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
                 : { validation: { performed: true, ok: true, source: "data_run_sql", issueCount: issues.length } }),
               publishVersion: version ?? null,
               execution: executionData,
+              semanticIntent: semanticIntent(gate.intent),
               ...(notice ? { versionNotice: notice, stale: true } : {}),
             },
             execution.meta ?? meta,

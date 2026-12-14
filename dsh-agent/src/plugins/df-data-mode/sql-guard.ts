@@ -47,21 +47,22 @@ export async function evaluateUnsupportedGate(
     return { action: "unavailable", message: "analyze-intent 未返回决策结果" }
   }
 
-  const objectives = activeObjectives(state)
+  const active = activeObjectives(state)
+  const allObjectives = [...state.objectives.values()]
   const evidenceObjectiveId = intent.semanticEvidence && !Array.isArray(intent.semanticEvidence) && typeof intent.semanticEvidence === "object"
     ? String((intent.semanticEvidence as Record<string, unknown>).objectiveId ?? "")
     : undefined
   const objectiveId = intent.objectiveId || evidenceObjectiveId
   const referencedObjective = intent.reason.startsWith("target_metric_reference:")
-    ? objectives.find(item => normalizeGateTarget(item.targetKey) === normalizeGateTarget(intent.reason.slice("target_metric_reference:".length)))
+    ? allObjectives.find(item => normalizeGateTarget(item.targetKey) === normalizeGateTarget(intent.reason.slice("target_metric_reference:".length)))
     : undefined
   const objective = objectiveId
-    // 后端显式给出 objectiveId 时必须精确对应；未知 ID 不能改挂到其它目标。
-    ? objectives.find(item => item.objectiveId === objectiveId)
+    // 后端显式给出 objectiveId 时可精确关联 suspended 历史目标；未知 ID 不能改挂到其它目标。
+    ? allObjectives.find(item => item.objectiveId === objectiveId)
     : referencedObjective
       // 兼容响应尚未补 objectiveId 的场景：只有唯一 active 目标时才可回填；
-      // 多目标不得凭猜测关联，保留 undefined 并让后端证据/审查决定。
-      ?? (objectives.length === 1 ? objectives[0] : undefined)
+      // 多目标/纯历史目标不得凭猜测关联，保留 undefined 并让后端证据/审查决定。
+      ?? (active.length === 1 ? active[0] : undefined)
 
   if (objective && intent.policyId) objective.policyId = intent.policyId
   const rawEvidence = intent.semanticEvidence && !Array.isArray(intent.semanticEvidence) && typeof intent.semanticEvidence === "object"
@@ -111,7 +112,7 @@ export function writeGuard(data?: SqlOntologyValidateVO) {
   return data?.guard ?? { status: "skipped", reason: "write" }
 }
 
-function semanticIntent(intent: SqlMetricIntentVO) {
+export function semanticIntent(intent: SqlMetricIntentVO) {
   return {
     ...intent,
     decision: intent.decision,
@@ -127,9 +128,16 @@ function semanticIntent(intent: SqlMetricIntentVO) {
     joins: intent.joins ?? [],
     proxySignals: intent.proxySignals ?? [],
     statements: intent.statements ?? [],
+    ruleOrigin: intent.ruleOrigin ?? null,
+    policyVersion: intent.policyVersion ?? null,
+    missingRequirements: intent.missingRequirements ?? [],
+    errors: intent.errors ?? [],
     semanticEvidence: intent.semanticEvidence ?? null,
     unresolvedReferences: intent.unresolvedReferences ?? [],
+    ambiguousReferences: intent.ambiguousReferences ?? [],
     missingConcepts: intent.missingConcepts ?? [],
+    dimensions: intent.dimensions ?? [],
+    filters: intent.filters ?? [],
   }
 }
 
@@ -138,6 +146,7 @@ function reviewCode(reason: string): string {
   if (normalized.includes("objective_context_required")) return "OBJECTIVE_CONTEXT_REQUIRED"
   if (normalized.includes("objective_unchecked")) return "OBJECTIVE_UNCHECKED_REVIEW_REQUIRED"
   if (normalized.includes("ambiguous")) return "SQL_INTENT_AMBIGUOUS"
+  if (normalized.includes("unbound_semantic_field")) return "SQL_INTENT_UNBOUND_SEMANTIC_FIELD"
   if (normalized.includes("unresolved")) return "SQL_INTENT_UNRESOLVED_REFERENCE"
   if (normalized.includes("parse_error")) return "SQL_INTENT_PARSE_ERROR"
   if (normalized.includes("resolver_unavailable")) return "SQL_INTENT_ANALYSIS_UNAVAILABLE"
@@ -157,6 +166,8 @@ function objectiveDetails(objective: SessionObjective | undefined, pinned?: numb
     sourceTurnId: objective.sourceTurnId,
     userMessageEvidence: objective.userMessageEvidence,
     ...(objective.policyId ? { policyId: objective.policyId } : {}),
+    ...(objective.policyVersion !== undefined ? { policyVersion: objective.policyVersion } : {}),
+    gateStatus: objective.status === "suspended" ? objective.suspendedFromStatus : undefined,
     publishVersion: pinned ?? objective.publishVersion ?? gap.publishVersion ?? intentVersionFallback(objective),
     sourceAssessment: objective.sourceAssessment ?? null,
   }
@@ -171,6 +182,7 @@ export function unsupportedGateFailure(outcome: Exclude<UnsupportedGateOutcome, 
   if (outcome.action === "block") {
     const { objective, intent } = outcome
     const unsupported = objective?.status === "unsupported"
+      || objective?.suspendedFromStatus === "unsupported"
     const gap = objective ? objectiveGap(objective) : undefined
     return {
       ok: false as const,
@@ -180,11 +192,15 @@ export function unsupportedGateFailure(outcome: Exclude<UnsupportedGateOutcome, 
         ...objectiveDetails(objective, pinned),
         ...(intent.objectiveId ? { backendObjectiveId: intent.objectiveId } : {}),
         ...(intent.policyId ? { policyId: intent.policyId } : {}),
+        ...(intent.policyVersion !== undefined ? { policyVersion: intent.policyVersion } : {}),
+        ...(intent.missingRequirements ? { missingRequirements: intent.missingRequirements } : {}),
         publishVersion: pinned ?? objective?.publishVersion ?? null,
         reason: intent.reason,
         ruleOrigin: intent.ruleOrigin ?? null,
         semanticIntent: semanticIntent(intent),
         semanticEvidence: intent.semanticEvidence ?? null,
+        dimensions: intent.dimensions ?? [],
+        filters: intent.filters ?? [],
         unresolvedReferences: intent.unresolvedReferences ?? [],
         missingConcepts: intent.missingConcepts ?? [],
         instruction: intent.reason.startsWith("coverage_probe")
@@ -209,9 +225,16 @@ export function unsupportedGateFailure(outcome: Exclude<UnsupportedGateOutcome, 
         reason: intent.reason,
         ...objectiveDetails(objective, pinned),
         publishVersion: pinned ?? objective?.publishVersion ?? null,
+        ...(intent.policyId ? { policyId: intent.policyId } : {}),
+        ...(intent.policyVersion !== undefined ? { policyVersion: intent.policyVersion } : {}),
+        ...(intent.missingRequirements ? { missingRequirements: intent.missingRequirements } : {}),
+        ruleOrigin: intent.ruleOrigin ?? null,
         semanticIntent: semanticIntent(intent),
         semanticEvidence: intent.semanticEvidence ?? null,
+        dimensions: intent.dimensions ?? [],
+        filters: intent.filters ?? [],
         unresolvedReferences: intent.unresolvedReferences ?? [],
+        ambiguousReferences: intent.ambiguousReferences ?? [],
         missingConcepts: intent.missingConcepts ?? [],
         statements: intent.statements ?? [],
         instruction: code === "OBJECTIVE_CONTEXT_REQUIRED"

@@ -52,6 +52,8 @@ export interface SessionObjective {
   targetKey: string
   targetConceptId?: string
   targetAssetId?: string
+  /** 已由用户原话或钉版资产核实、可用于后续 continue 对应的正式名称/别名。 */
+  targetNames?: string[]
   status: ObjectiveStatus
   /** suspended 前的核查状态，继续原目标时恢复，避免丢失 unsupported 证据。 */
   suspendedFromStatus?: ObjectiveStatus
@@ -300,9 +302,12 @@ export function observeUserMessages(agent: AgentLike | undefined, state: DataRun
   )
   const latestNew = newMessages.at(-1)
   let current = previousCurrent?.turnId === state.turnId ? previousCurrent : undefined
-  if (!current) {
-    if (latestNew) current = latestNew
-    else if (state.lastObservedMessageSeq === undefined && extracted.length > 0) current = extracted.at(-1)
+  if (latestNew) {
+    // 同一 DataForge turn 内用户追加消息时，最新直接消息才是 general_query/switch 的当前证据；
+    //  earlier 消息若已标记同一 turnId，仍可作为 add/continue 的补充证据。
+    current = latestNew
+  } else if (!current && state.lastObservedMessageSeq === undefined && extracted.length > 0) {
+    current = extracted.at(-1)
   }
   if (current) {
     current.turnId = state.turnId
@@ -354,9 +359,13 @@ export function verifyUserEvidence(state: DataRunState, query: EvidenceQuery): E
     if (!state.currentUserMessage) {
       return { ok: false, code: "CURRENT_USER_MESSAGE_UNAVAILABLE", message: "未读取到本轮用户原始消息，不能据此新增、切换或登记 general_query；请要求用户明确复述问题。" }
     }
-    candidates = candidates.filter(message =>
-      message.turnId === state.turnId || message.messageId === state.currentUserMessage?.messageId,
-    )
+    const currentMessageId = state.currentUserMessage.messageId
+    const inCurrent = candidates.filter(message => message.messageId === currentMessageId)
+    // 最新消息包含 evidenceText 时它是最明确的当前证据；否则仍允许引用本 turn 较早的补充消息。
+    candidates = inCurrent.length > 0
+      ? inCurrent
+      : candidates.filter(message => message.turnId === state.turnId
+          || message.messageId === currentMessageId)
   }
   if (query.evidenceMessageId) {
     candidates = candidates.filter(message => message.messageId === query.evidenceMessageId)
@@ -424,15 +433,17 @@ export function buildObjectiveContext(state: DataRunState): {
   objectives: SqlObjectiveRequestVO[]
 } {
   const generalQuery = state.turnMode === "general_query" && state.generalQuery?.turnId === state.turnId
-  if (generalQuery) return { mode: "general_query", objectives: [] }
+  const selected = generalQuery ? [...state.objectives.values()] : activeObjectives(state)
   return {
-    mode: "objectives",
-    objectives: activeObjectives(state).map(objective => ({
+    mode: generalQuery ? "general_query" : "objectives",
+    objectives: selected.map(objective => ({
       objectiveId: objective.objectiveId,
       targetRaw: objective.targetRaw,
       ...(objective.targetConceptId ? { targetConceptId: objective.targetConceptId } : {}),
       ...(objective.targetAssetId ? { targetAssetId: objective.targetAssetId } : {}),
-      status: objective.status,
+      ...(objective.targetNames?.length ? { targetNames: objective.targetNames } : {}),
+      status: generalQuery ? "suspended" : objective.status,
+      ...(generalQuery && objective.suspendedFromStatus ? { gateStatus: objective.suspendedFromStatus } : {}),
       sourceTurnId: objective.sourceTurnId,
       userMessageEvidence: objective.userMessageEvidence,
       ...(objective.publishVersion !== undefined ? { publishVersion: objective.publishVersion } : {}),

@@ -180,7 +180,11 @@ export interface SqlObjectiveRequestVO {
   targetRaw: string
   targetConceptId?: string
   targetAssetId?: string
+  /** 已核实的钉版正式名称/别名；不得放入普通用户消息短语。 */
+  targetNames?: string[]
   status: SqlObjectiveStatus
+  /** suspended 前的门禁/核查状态；历史 unsupported 目标仍需接受显式引用检查。 */
+  gateStatus?: SqlObjectiveStatus
   sourceTurnId: string
   userMessageEvidence?: string
   publishVersion?: number
@@ -226,15 +230,85 @@ export interface SqlSemanticEvidenceVO {
   [key: string]: unknown
 }
 
+export interface SqlExpressionFactsVO {
+  form?: "value_expression" | "predicate_expression" | "unknown_expression" | string
+  predicateScope?: string
+  polarity?: "none" | "positive" | "negative" | "non_equality" | "disjunctive" | "unknown" | string
+  valueSetEvidence?: "none" | "concrete_value" | "concrete_value_set" | "pattern" | "range"
+    | "null_test" | "non_literal" | "unknown" | string
+  trueBranch?: "none" | "one" | "zero" | "null" | "other_constant" | "unknown" | string
+  falseBranch?: "none" | "one" | "zero" | "null" | "other_constant" | "unknown" | string
+  operator?: string | null
+  /** 保留外层 OR/DISJUNCTIVE 时，叶节点自身的 positive/negative 极性。 */
+  leafPolarity?: "positive" | "negative" | "non_equality" | "disjunctive" | "unknown" | string
+}
+
+export interface SqlQueryColumnRefVO {
+  queryBlockId?: string
+  columnKey?: string
+  column?: string
+  fieldId?: string
+  valueCode?: string
+  structuralRoles?: string[]
+  aggregateArgument?: boolean
+  aggregateFunction?: string | null
+  caseContext?: boolean
+  windowFunction?: string | null
+  resolutionStatus?: string
+  expressionFacts?: SqlExpressionFactsVO
+  [key: string]: unknown
+}
+
+export interface SqlSemanticBindingVO {
+  assetId?: string
+  conceptId?: string
+  targetType?: "field" | "value" | string
+  targetFieldId?: string
+  valueCode?: string | null
+  scope?: string | null
+  enforcementLevel?: string
+  enabled?: boolean
+  assetVersion?: number
+  contentHash?: string
+  [key: string]: unknown
+}
+
+export interface SqlQuerySemanticUsageVO {
+  queryBlockId?: string
+  columnKey?: string
+  column?: string
+  rawQualifiedName?: string
+  tableId?: string | null
+  fieldId?: string | null
+  candidateTableIds?: string[]
+  role?: "group_dimension" | "window_partition" | "window_order"
+    | "filter" | "having" | "join_key" | string
+  operator?: string | null
+  valueCode?: string | null
+  rawLiteral?: string | null
+  expressionFacts?: SqlExpressionFactsVO
+  resolutionStatus?: "resolved" | "unresolved" | "ambiguous" | string
+  unresolvedReason?: string | null
+  semanticStatus?: "resolved" | "unbound" | "value_unmapped" | "ambiguous" | "unresolved" | string
+  concepts?: string[]
+  bindings?: SqlSemanticBindingVO[]
+  scopes?: string[]
+}
+
 export interface SqlMetricIntentVO {
   decision: "allow" | "block" | "review" | "parse_error" | string
   reason: string
   publishVersion?: number
   objectiveId?: string
   policyId?: string
+  policyVersion?: number
+  explanation?: string | null
+  errors?: string[]
   semanticEvidence?: SqlSemanticEvidenceVO | SqlSemanticEvidenceVO[] | Record<string, unknown>
   unresolvedReferences?: unknown[]
+  ambiguousReferences?: unknown[]
   missingConcepts?: unknown[]
+  missingRequirements?: string[]
   objectiveContext?: Record<string, unknown>
   ruleOrigin?: string
   targetMetrics?: string[]
@@ -249,6 +323,9 @@ export interface SqlMetricIntentVO {
   joins?: string[]
   proxySignals?: string[]
   statements?: Array<{ index: number; kind: string; readOnly: boolean; parseable: boolean; parseError?: string | null }>
+  columnRefs?: SqlQueryColumnRefVO[]
+  dimensions?: SqlQuerySemanticUsageVO[]
+  filters?: SqlQuerySemanticUsageVO[]
   [key: string]: unknown
 }
 
