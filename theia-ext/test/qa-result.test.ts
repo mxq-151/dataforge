@@ -283,6 +283,20 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
     assert.equal(isQaToolPart(toolPart('data_run_sql', 'completed')), true);
   });
 
+  test('data_reason_ontology 点亮 S3 推理阶段，但不能代替检索完成 S0 钉版', () => {
+    const progress = buildQaStageProgress([
+      toolPart('data_reason_ontology', 'completed', {
+        input: { intent: 'metric-lineage', seeds: ['metric:m17'] },
+        output: JSON.stringify({ ok: true, data: { publishVersion: 2, inferences: [] } })
+      }),
+      toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1' } })
+    ]);
+    const byCode = new Map(progress.map(item => [item.code, item.status]));
+    assert.equal(byCode.get('S3'), 'done');
+    assert.equal(byCode.get('S0'), 'skipped');
+    assert.equal(isQaToolPart(toolPart('data_reason_ontology', 'completed')), true);
+  });
+
   test('模型跳过 data_validate_sql 时，data_run_sql 的内置校验同样点亮 S6（建议 1）', () => {
     const progress = buildQaStageProgress([
       toolPart('data_search_ontology', 'completed'),

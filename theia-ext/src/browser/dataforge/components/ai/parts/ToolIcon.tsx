@@ -44,6 +44,7 @@ const ICONS: Record<string, React.ComponentType<{ size?: number | string; stroke
   data_run_sql: Database,
   data_validate_sql: ShieldCheck,
   data_search_ontology: Search,
+  data_reason_ontology: Network,
   data_query_targets: Database,
   data_semantic_context: Database,
   onto_infer: Network,

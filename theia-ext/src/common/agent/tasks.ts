@@ -79,9 +79,10 @@ export const TASK_PROFILES: Record<TaskProfileId, TaskProfile> = {
     label: '数据分析',
     dshSupport: 'full',
     note: 'data-agent 通过 data_* 工具检索已发布本体、预检并执行 SQL；本体规则由后端统一校验。',
-    dataTools: ['data_search_ontology', 'data_validate_sql', 'data_run_sql'],
+    dataTools: ['data_search_ontology', 'data_reason_ontology', 'data_validate_sql', 'data_run_sql'],
     systemPrompt: [
       '你是数据分析师（data-agent）。先调用 data_search_ontology 检索已发布本体，只引用返回过的表、字段与指标。',
+      '涉及多表 join、指标血缘、清洗/质检影响面或枚举消歧时，可用 data_reason_ontology 获取带 basis 的本体推理证据；join-path 仅用于两表直连（返回已确认主外键的物理连接条件），三表及以上链路改用 relation-path；推理边不是可直接执行的 SQL 或数值结论。',
       '生成 SQL 后先调 data_validate_sql 自查，再用 data_run_sql 执行（内置强制本体校验）。',
       '校验返回 ok=false 时按 issues 修正后重试；连续 3 次被拒后停止自动重试，把规则码与该确认的口径交还用户。',
       '不得为了让校验通过而删除 join/过滤条件或改变业务含义；结论必须带 SQL、口径、publishVersion 与命中的 warning。'

@@ -10,7 +10,7 @@
  * dsh 工具信封固定为 {ok, data, error}，模型看不到 meta；因此所有 handler 都把
  * meta.publishVersion / currentPublishVersion / stale / warnings 合并进 data。
  */
-import { registerTools, defineTool, num, objSchema, str } from "../../sdk/define-tool"
+import { registerTools, defineTool, arrayOf, num, objSchema, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { isDataAgent } from "../../sdk/mode"
 import { runtimeFor, sessionGateway } from "../../sdk/runtime"
@@ -19,6 +19,7 @@ import { agentSessionId } from "../../sdk/execution"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import type {
   OntologyMetaVO,
+  ReasoningCapabilitiesVO,
   SqlOntologyIssueVO,
   SqlOntologyValidateVO,
 } from "../../core/gateway/client"
@@ -29,6 +30,8 @@ const DATA_SYSTEM_PROMPT = `# 角色
 # 工具链（严格按顺序）
 1. data_search_ontology：先检索本体，只引用返回过的表/字段/指标；首次返回的 publishVersion 即本会话的钉定版本，后续调用都会显式带它。
 2. 规划：确定表、字段、聚合口径与 join 路径。price（销售额净额）与 payment_value（含运费）等口径差异只能来自本体注释/属性；歧义时按下文「口径澄清」处理，不猜。
+   涉及多表 join、指标来源/清洗依赖、质检影响面、类层级或枚举字面值消歧时，先调用 data_reason_ontology 获取 Jena 推理证据；意图选择：join-path 仅用于两表直连（seeds[0] 为起点、只带 1 个终点，depth=1，只取同时含起终点的 basis 结果），需要三表及以上链路时改用 relation-path 逐段确认后拼接；指标来源用 metric-lineage；评估「谁引用/依赖某表或字段」用 impact-analysis（返回入边）；枚举字面值用 value-resolution。join-path 只走业务 Schema 已确认主外键，explanation 含物理连接条件。
+   推理结果是图关系证据，不是可直接执行的 SQL，也不证明数值口径或 join 基数；必须结合资产 payload、字段注释并经 SQL 校验后才能执行。unknownSeeds 非空时不得假设这些种子存在。
 3. data_validate_sql：生成 SQL 后**必须先调用本工具校验，不得跳过**；ok=false 时按 issues 修复并再次校验，通过后再执行。
 4. data_run_sql：执行时还会再做一次强制本体校验（只读 SQL 不校验不执行）；ok=false 时按 issues 修复后重试。
 
@@ -130,10 +133,13 @@ function dataState(agent?: Parameters<typeof sessionContextForAgent>[0]): DataRu
   const turnId = context?.turnId ?? "local"
   const existing = sessionStates.get(key)
   if (!existing || existing.turnId !== turnId) {
+    const contextVersion = context?.publishVersion
     const next: DataRunState = {
       turnId,
       consecutiveRejections: 0,
-      ...(existing?.pinnedPublishVersion !== undefined ? { pinnedPublishVersion: existing.pinnedPublishVersion } : {}),
+      ...(contextVersion !== undefined
+        ? { pinnedPublishVersion: contextVersion }
+        : existing?.pinnedPublishVersion !== undefined ? { pinnedPublishVersion: existing.pinnedPublishVersion } : {}),
     }
     sessionStates.set(key, next)
     return next
@@ -197,6 +203,13 @@ function summarizeIssues(issues: SqlOntologyIssueVO[] | undefined): SqlOntologyI
   return issues ?? []
 }
 
+const REASONING_INTENTS = new Set([
+  "relation-path", "impact-analysis", "metric-lineage", "join-path",
+  "constraint-closure", "class-hierarchy", "value-resolution",
+])
+
+
+
 function assetSummary(entity: Record<string, unknown>) {
   return {
     assetId: entity.entityId,
@@ -223,6 +236,8 @@ export const name = "df-data-mode"
 export const inject = ["tools"]
 
 export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
+  // 能力缓存限定在插件实例内，避免测试宿主/后端切换后复用旧声明。
+  let reasoningCapabilitiesPromise: Promise<ReasoningCapabilitiesVO> | undefined
   const systemPrompt = (typeof ctx.get === "function" ? ctx.get("systemPrompt") : (ctx as Record<string, unknown>).systemPrompt) as
     | { section(input: { name: string; order?: number; text: string | ((context: { agent?: unknown }) => string) }): void }
     | undefined
@@ -253,14 +268,17 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         // 数据源范围是钉版预检（S0）的一部分：检索不强制要求已选数据源，
         // 有则带回（卡片展示「钉的是哪一版 + 哪个数据源」），没有就不写，不假设。
         const datasourceName = sessionContextForAgent(exec.agent)?.datasource?.name
+        const lockedVersion = sessionContextForAgent(exec.agent)?.publishVersion
         const pinned = state.pinnedPublishVersion ?? runtime.publishVersion
+        const requestedVersion = lockedVersion
+          ?? (pinned !== undefined ? pinned : undefined)
+          ?? (typeof args.publishVersion === "number" ? args.publishVersion : undefined)
         const limit = typeof args.limit === "number" && args.limit > 0 ? Math.min(Math.trunc(args.limit), 20) : 10
         const envelope = await gateway.client.searchResources({
           query: String(args.query ?? ""),
           limit,
           ...(typeof args.entityType === "string" && args.entityType ? { entityType: args.entityType } : {}),
-          ...(pinned !== undefined ? { publishVersion: pinned } : {}),
-          ...(typeof args.publishVersion === "number" ? { publishVersion: args.publishVersion } : {}),
+          ...(requestedVersion !== undefined ? { publishVersion: requestedVersion } : {}),
         })
         const meta = envelope.meta
         const version = meta?.publishVersion ?? envelope.data?.publishVersion
@@ -301,6 +319,126 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       },
     }),
     defineTool<Record<string, unknown>>({
+      name: "data_reason_ontology",
+      description: "在会话钉定的发布版上执行只读本体推理（Jena/GraphDB）：relation-path 关系路径（多表链路）、impact-analysis 影响面（返回指向种子的入边，即谁引用/依赖种子）、metric-lineage 指标血缘（出边）、join-path 仅用于两表直连（只走已确认主外键，explanation 含物理连接条件；seeds[0] 起点 + 1 个终点，depth=1）、constraint-closure 约束闭合、class-hierarchy 类层级、value-resolution 枚举消歧。返回 subject/predicate/object、confidence、rule、basis 和 explanation；不接受 SPARQL，不修改本体。推理边不是可直接执行的 join 或数值结论，SQL 仍须校验。",
+      parameters: objSchema(
+        {
+          intent: { type: "string", enum: [...REASONING_INTENTS] },
+          seeds: { ...arrayOf(str), description: "已发布 assetId；constraint-closure 可省略，其它意图必填；join-path 仅取 seeds[0] 起点 + 1 个终点，多表链路请改用 relation-path，数量受后端上限约束" },
+          relations: { ...arrayOf(str), description: "可选关系本地名白名单，如 fromField、usesCleaning、on；空数组表示使用意图默认关系" },
+          depth: { type: "integer", minimum: 1, maximum: 2, description: "1 或 2；实际上限以 capabilities.maxDepth 为准" },
+          limit: { type: "integer", minimum: 1, maximum: 200 },
+          minConfidence: { type: "number", minimum: 0, maximum: 1 },
+          publishVersion: { ...num, description: "兼容保留；会话钉版优先，传入其它版本不会换版" },
+        },
+        ["intent"],
+      ),
+      execute: async (args, exec) => {
+        const state = dataState(exec.agent)
+        const runtime = runtimeFor(config)
+        const gateway = sessionGateway(config)
+        const lockedVersion = sessionContextForAgent(exec.agent)?.publishVersion
+        const pinned = lockedVersion ?? state.pinnedPublishVersion ?? runtime.publishVersion
+        if (typeof pinned !== "number") {
+          throw new ToolFailure(
+            ErrCodes.E_ARGS,
+            "E_ARGS: 尚未确定本体发布版；请先调用 data_search_ontology 完成钉版，再执行推理",
+          )
+        }
+
+        const intent = String(args.intent ?? "")
+        if (!REASONING_INTENTS.has(intent)) {
+          throw new ToolFailure(ErrCodes.E_ARGS, `E_ARGS: 不支持的推理意图 ${intent}`)
+        }
+        const seeds = Array.isArray(args.seeds)
+          ? [...new Set(args.seeds.filter((s): s is string => typeof s === "string" && !!s.trim()).map(s => s.trim()))]
+          : []
+        if (intent !== "constraint-closure" && seeds.length === 0) {
+          throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: seeds 不能为空（constraint-closure 除外）")
+        }
+        const relations = Array.isArray(args.relations)
+          ? args.relations.filter((s): s is string => typeof s === "string" && !!s.trim()).map(s => s.trim())
+          : []
+
+        if (!reasoningCapabilitiesPromise) {
+          reasoningCapabilitiesPromise = gateway.client.reasoningCapabilities().catch(error => {
+            // 后端暂时不支持/不可达时允许后续调用重新探测，不永久缓存失败。
+            reasoningCapabilitiesPromise = undefined
+            throw error
+          })
+        }
+        let capabilities = await reasoningCapabilitiesPromise
+        if (!capabilities.intents.includes(intent)) {
+          // 后端可能已升级并新增意图：缓存不含所请求意图时重新探测一次，避免用陈旧声明误判为不支持。
+          reasoningCapabilitiesPromise = gateway.client.reasoningCapabilities().catch(error => {
+            reasoningCapabilitiesPromise = undefined
+            throw error
+          })
+          capabilities = await reasoningCapabilitiesPromise
+        }
+        if (!capabilities.intents.includes(intent)) {
+          return ok({
+            supported: false,
+            capabilities,
+            intent,
+            publishVersion: pinned,
+            message: `当前推理引擎不支持意图 ${intent}；请使用 data_search_ontology 返回的资产证据，不要声称已完成本体推理`,
+          })
+        }
+
+        const requestedDepth = Number(args.depth ?? 1)
+        const maxDepth = Math.max(1, Math.min(2, capabilities.maxDepth || 1))
+        const depth = Math.max(1, Math.min(Number.isFinite(requestedDepth) ? Math.trunc(requestedDepth) : 1, maxDepth))
+        const requestedLimit = Number(args.limit ?? 50)
+        const maxLimit = Math.max(1, capabilities.maxLimit || 200)
+        const limit = Math.max(1, Math.min(Number.isFinite(requestedLimit) ? Math.trunc(requestedLimit) : 50, maxLimit))
+        const parsedConfidence = Number(args.minConfidence)
+        const minConfidence = args.minConfidence === undefined || !Number.isFinite(parsedConfidence)
+          ? undefined
+          : Math.max(0, Math.min(1, parsedConfidence))
+
+        const envelope = await gateway.client.inferReasoning({
+          publishVersion: pinned,
+          intent,
+          seeds,
+          relations,
+          depth,
+          limit,
+          ...(minConfidence !== undefined ? { minConfidence } : {}),
+        })
+        const meta = envelope.meta
+        const data = envelope.data
+        const version = meta?.publishVersion ?? pinned
+        if (typeof version === "number") {
+          state.pinnedPublishVersion = version
+          runtime.publishVersion = version
+        }
+        const inferences = data?.inferences ?? []
+        return ok(withMeta({
+          ok: true,
+          supported: true,
+          intent,
+          engine: capabilities.engine,
+          reasoner: capabilities.reasoner,
+          profile: capabilities.profile,
+          depth,
+          limit,
+          seeds,
+          relations,
+          inferences,
+          inferenceCount: inferences.length,
+          truncated: data?.truncated ?? false,
+          unsupported: data?.unsupported ?? [],
+          unknownSeeds: data?.unknownSeeds ?? [],
+          scannedTriples: data?.scannedTriples ?? 0,
+          evidenceNotice: "推理边来自发布图；basis 是证据路径。它不替代字段注释、SQL 校验和实际执行结果，也不证明 join 基数或指标数值口径。",
+          ...(inferences.length === 0 ? { emptyNotice: "未推出关系；unknownSeeds/unsupported 仅表示种子或关系无法使用，不能据此断言业务上不存在关系" } : {}),
+          ...(data?.unknownSeeds?.length ? { nextAction: "部分种子不在该发布版图谱中；请改用 data_search_ontology 返回的完整 assetId，不要猜测实体" } : {}),
+          ...(meta?.stale ? { versionNotice: staleNotice(meta), stale: true } : {}),
+        }, meta))
+      },
+    }),
+    defineTool<Record<string, unknown>>({
       name: "data_validate_sql",
       description: "只校验不执行（问数必做，执行前不可跳过）：只读 SQL 返回全量 issues（规则码/级别/片段/建议/影响）与 publishVersion/stale；写语句不做本体校验（Ranger 鉴权），返回 guard.status=skipped。数据源取当前会话上下文，无需传 datasource。",
       parameters: objSchema(
@@ -318,7 +456,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         const gateway = sessionGateway(config)
         const selection = requireSessionDatasource(exec.agent)
         const sql = String(args.sql ?? "")
-        const pinned = state.pinnedPublishVersion ?? runtime.publishVersion
+        const lockedVersion = sessionContextForAgent(exec.agent)?.publishVersion
+        const pinned = lockedVersion ?? state.pinnedPublishVersion ?? runtime.publishVersion
 
         if (isWriteSql(sql)) {
           // 写场景不进入本体守卫：不调用 validate，也不产出可修复的规则 issues。
@@ -338,7 +477,6 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           datasource: selection.name,
           ...(typeof selection.id === "number" ? { datasourceId: selection.id } : {}),
           ...(pinned !== undefined ? { publishVersion: pinned } : {}),
-          ...(typeof args.publishVersion === "number" ? { publishVersion: args.publishVersion } : {}),
           ...(args.scene === "explore" || args.scene === "batch" ? { scene: args.scene } : {}),
         })
         const meta = envelope.meta
@@ -397,7 +535,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         }
 
         const selection = requireSessionDatasource(exec.agent)
-        const pinned = state.pinnedPublishVersion ?? runtime.publishVersion
+        const lockedVersion = sessionContextForAgent(exec.agent)?.publishVersion
+        const pinned = lockedVersion ?? state.pinnedPublishVersion ?? runtime.publishVersion
         let version: number | null | undefined = pinned
         let issues: SqlOntologyIssueVO[] = []
         let notice: string | null = null
@@ -409,7 +548,6 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             datasource: selection.name,
             ...(typeof selection.id === "number" ? { datasourceId: selection.id } : {}),
             ...(pinned !== undefined ? { publishVersion: pinned } : {}),
-            ...(typeof args.publishVersion === "number" ? { publishVersion: args.publishVersion } : {}),
             ...(args.scene === "explore" || args.scene === "batch" ? { scene: args.scene } : {}),
           })
           meta = validation.meta

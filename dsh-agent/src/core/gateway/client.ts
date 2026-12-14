@@ -246,6 +246,58 @@ export interface SearchResourcesVO {
   total?: number
 }
 
+// ── 本体推理（/ontology/v2/reasoning，只读）────────────────────────
+
+export type ReasoningIntentVO =
+  | "relation-path"
+  | "impact-analysis"
+  | "metric-lineage"
+  | "join-path"
+  | "constraint-closure"
+  | "class-hierarchy"
+  | "value-resolution"
+  | string
+
+export interface ReasoningCapabilitiesVO {
+  engine: string
+  reasoner: string
+  profile: string
+  intents: ReasoningIntentVO[]
+  maxDepth: number
+  maxLimit: number
+}
+
+export interface ReasoningInferenceVO {
+  subject: string
+  predicate: string
+  object: string
+  subjectType?: string | null
+  objectType?: string | null
+  confidence: number
+  origin?: string | null
+  rule?: string | null
+  basis: string[]
+  explanation?: string | null
+}
+
+export interface ReasoningResultVO {
+  inferences: ReasoningInferenceVO[]
+  truncated: boolean
+  unsupported: string[]
+  unknownSeeds: string[]
+  scannedTriples: number
+}
+
+export interface ReasoningRequestVO {
+  publishVersion: number
+  intent: ReasoningIntentVO
+  seeds?: string[]
+  relations?: string[]
+  depth?: number
+  limit?: number
+  minConfidence?: number
+}
+
 /** 执行结果（success/failed/blocked 三种信封共用 data 形状）。 */
 export interface SqlExecutionVO {
   success?: boolean
@@ -541,6 +593,19 @@ export class OntologyClient {
   /** SQL 本体校验：规则只在后端实现，这里只透传结果与 meta。 */
   async validateSql(req: SqlOntologyValidateRequestVO): Promise<OntologyEnvelope<SqlOntologyValidateVO>> {
     return this.requestEnvelope<SqlOntologyValidateVO>("/ontology/v2/sql/validate", { method: "POST", body: req })
+  }
+
+  /** 当前发布存储的推理引擎能力；调用方只对声明支持的意图发请求。 */
+  async reasoningCapabilities(): Promise<ReasoningCapabilitiesVO> {
+    return this.request<ReasoningCapabilitiesVO>("/ontology/v2/reasoning/capabilities")
+  }
+
+  /** 在不可变发布版上执行受控意图推理；不接受任意 SPARQL，也不回写本体。 */
+  async inferReasoning(req: ReasoningRequestVO): Promise<OntologyEnvelope<ReasoningResultVO>> {
+    return this.requestEnvelope<ReasoningResultVO>("/ontology/v2/reasoning/inferences", {
+      method: "POST",
+      body: req,
+    })
   }
 
   /** SQL → 三类治理规则候选的只读解析与契约校验；不创建草稿、不写本体。 */

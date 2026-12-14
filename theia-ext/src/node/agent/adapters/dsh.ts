@@ -570,6 +570,7 @@ export class DshAdapter implements AgentEngine {
       // 数据探索当前选中的数据源：由 DataExploreWidget 从数据源选择框状态透传，
       // data-agent 的 validate/execute 只认这份上下文，不再接受工具参数覆盖。
       ...(mode === 'data' && input.datasource ? { datasource: input.datasource } : {}),
+      ...(mode === 'data' && input.publishVersion !== undefined ? { publishVersion: input.publishVersion } : {}),
       ...(taskPrompt ? { taskPrompt } : {}),
       ...(standaloneProfile?.outputContract ? { outputContract: standaloneProfile.outputContract } : {})
     };

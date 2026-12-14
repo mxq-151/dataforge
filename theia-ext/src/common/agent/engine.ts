@@ -77,6 +77,8 @@ export interface PromptInput {
   taskProfile?: string;
   /** coded agent ID（docs-agent / data-agent 等） */
   agent?: string;
+  /** 可选：固定本轮 data-agent 使用的已发布本体版本（A/B 实验/复现）。 */
+  publishVersion?: number;
   /**
    * 数据探索模块数据源选择框当前选中项。
    * 仅 data 模式写入 dsh 会话上下文，供 data-agent 工具透传 validate/execute。

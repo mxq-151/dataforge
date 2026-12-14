@@ -38,7 +38,7 @@ function agentFor(id: string): TestAgent {
 }
 
 /** 写入 DataForge v3 会话绑定：数据源上下文由数据探索页选择框注入。 */
-function writeContext(acpSessionId: string, datasource?: { id?: number; name: string; engineType: string }): void {
+function writeContext(acpSessionId: string, datasource?: { id?: number; name: string; engineType: string }, publishVersion?: number): void {
   fs.writeFileSync(
     path.join(contextDir, `s-${encodeURIComponent(acpSessionId)}.json`),
     `${JSON.stringify({
@@ -51,6 +51,7 @@ function writeContext(acpSessionId: string, datasource?: { id?: number; name: st
       taskProfile: "analysis",
       bridgeUrl: "http://bridge.test",
       ...(datasource ? { datasource } : {}),
+      ...(publishVersion !== undefined ? { publishVersion } : {}),
     }, null, 2)}\n`,
   )
 }
@@ -59,7 +60,7 @@ beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "df-data-mode-"))
   contextDir = path.join(root, "contexts")
   fs.mkdirSync(contextDir, { recursive: true })
-  writeContext(ACP_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" })
+  writeContext(ACP_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" }, 42)
   writeContext(NO_DATASOURCE_ID)
   writeContext(NO_ENGINE_ID, { name: "dw_hive_prod", engineType: "" })
   writeContext(WRITE_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" })
@@ -227,6 +228,144 @@ describe("data_search_ontology", () => {
     const published = calls.filter(call => call.url.includes("/assets/published")).at(-1)
     expect(published?.url).toContain("publishVersion=42")
     expect(published?.url).toContain(`assetIds=${encodeURIComponent("bentity:orders")}`)
+  })
+})
+
+describe("data_reason_ontology", () => {
+  it("使用会话钉版调用推理，收敛 depth/limit，并原样返回 basis 与 unknownSeeds", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/reasoning/capabilities")) {
+        return {
+          code: 200,
+          data: {
+            engine: "jena-tdb2", reasoner: "OWLFBRuleReasoner", profile: "owl",
+            intents: ["relation-path", "metric-lineage", "impact-analysis"],
+            maxDepth: 2, maxLimit: 200,
+          },
+        }
+      }
+      if (url.pathname.endsWith("/reasoning/inferences")) {
+        return {
+          code: 200,
+          data: {
+            inferences: [{
+              subject: "metric:m17", predicate: "fromField",
+              object: "table:hive/dws/review_cnt", subjectType: "Metric", objectType: "SourceField",
+              confidence: 1, origin: "rule", rule: "RELATION_PATH",
+              basis: ["metric:m17", "table:hive/dws/review_cnt"],
+              explanation: "m17 → review_cnt",
+            }],
+            truncated: false, unsupported: [], unknownSeeds: ["metric:missing"], scannedTriples: 3187,
+          },
+          meta: { publishVersion: 42, currentPublishVersion: 45, stale: true },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+
+    const result = await host.call("data_reason_ontology", {
+      intent: "metric-lineage",
+      seeds: ["metric:m17", " metric:m17 "],
+      depth: 9,
+      limit: 9999,
+      minConfidence: 2,
+      publishVersion: 20,
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+
+    expect(result.ok).toBe(true)
+    const inferCall = calls.find(call => call.url.includes("/reasoning/inferences"))
+    expect(inferCall?.method).toBe("POST")
+    expect(inferCall?.body).toMatchObject({
+      publishVersion: 42,
+      intent: "metric-lineage",
+      seeds: ["metric:m17"],
+      depth: 2,
+      limit: 200,
+      minConfidence: 1,
+    })
+    expect(result.data.inferenceCount).toBe(1)
+    expect(result.data.unknownSeeds).toEqual(["metric:missing"])
+    expect(result.data.publishVersion).toBe(42)
+    expect(result.data.stale).toBe(true)
+    expect(String(result.data.evidenceNotice)).toContain("不证明 join 基数")
+  })
+
+  it("join-path 保留 seeds 顺序（seeds[0] 起点），并透传物理连接条件", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/reasoning/capabilities")) {
+        return {
+          code: 200,
+          data: {
+            engine: "jena-tdb2", reasoner: "OWLFBRuleReasoner", profile: "owl",
+            intents: ["relation-path", "metric-lineage", "impact-analysis", "join-path"],
+            maxDepth: 2, maxLimit: 200,
+          },
+        }
+      }
+      if (url.pathname.endsWith("/reasoning/inferences")) {
+        return {
+          code: 200,
+          data: {
+            inferences: [{
+              subject: "bentity:olist_orders", predicate: "fk_olist_orders_olist_customers_customer_id",
+              object: "bentity:olist_customers", subjectType: "BusinessEntity", objectType: "BusinessEntity",
+              confidence: 1, origin: "rule", rule: "JOIN_PATH",
+              basis: ["bentity:olist_orders", "bentity:olist_customers"],
+              explanation: "实体 olist_orders 经 fk join olist_customers：hive.olist_ods.olist_orders.customer_id = hive.olist_ods.olist_customers.customer_id",
+            }],
+            truncated: false, unsupported: [], unknownSeeds: [], scannedTriples: 3187,
+          },
+          meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_reason_ontology", {
+      intent: "join-path",
+      seeds: ["bentity:olist_orders", "bentity:olist_customers"],
+      depth: 1, limit: 20,
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+
+    expect(result.ok).toBe(true)
+    expect(result.data.inferenceCount).toBe(1)
+    const inferCall = calls.find(call => call.url.includes("/reasoning/inferences"))
+    expect((inferCall?.body as Record<string, unknown>).seeds).toEqual(["bentity:olist_orders", "bentity:olist_customers"])
+    const first = (result.data.inferences as Array<Record<string, unknown>>)[0]
+    expect(first.rule).toBe("JOIN_PATH")
+    expect(String(first.explanation)).toContain("olist_orders.customer_id = hive.olist_ods.olist_customers.customer_id")
+    expect(String(result.data.evidenceNotice)).toContain("不证明 join 基数")
+  })
+
+  it("拒绝空 seeds 和非法意图；后端不支持意图时明确返回 supported=false", async () => {
+    const empty = await host.call("data_reason_ontology", {
+      intent: "metric-lineage", seeds: [],
+    }, agentFor(ACP_ID)) as { ok: boolean; error?: { message?: string } }
+    expect(empty.ok).toBe(false)
+    expect(empty.error?.message).toContain("seeds 不能为空")
+
+    const invalid = await host.call("data_reason_ontology", {
+      intent: "sparql", seeds: ["metric:m17"],
+    }, agentFor(ACP_ID)) as { ok: boolean; error?: { message?: string } }
+    expect(invalid.ok).toBe(false)
+    expect(invalid.error?.message).toContain("不支持的推理意图")
+
+    responder = url => {
+      if (url.pathname.endsWith("/reasoning/capabilities")) {
+        return {
+          code: 200,
+          data: { engine: "none", reasoner: "none", profile: "rdfs", intents: ["relation-path"], maxDepth: 1, maxLimit: 50 },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    // class-hierarchy is absent from the capabilities used by the previous
+    // test, so this also works when the per-plugin capability cache is warm.
+    const result = await host.call("data_reason_ontology", {
+      intent: "class-hierarchy", seeds: ["metric:m17"],
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+    expect(result.ok).toBe(true)
+    expect(result.data.supported).toBe(false)
+    expect(calls.some(call => call.url.includes("/reasoning/inferences"))).toBe(false)
   })
 })
 

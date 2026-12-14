@@ -31,6 +31,8 @@ export interface DshSessionContext {
   bridgeUrl: string;
   /** 仅 data 模式：数据探索模块数据源选择框当前选中项；未选中时缺省。 */
   datasource?: DshDatasourceContext;
+  /** 仅 data 模式：调用方显式固定的发布版本（实验/回放），缺省走检索钉版。 */
+  publishVersion?: number;
   /** 仅元问题身份说明或 diag/analysis 专用提示；docs/code 业务提示由对应模式插件提供。 */
   taskPrompt?: string;
   outputContract?: string;
