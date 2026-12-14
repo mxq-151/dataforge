@@ -312,9 +312,9 @@ export interface QaStageProgress extends QaStageDef {
 const QA_TOOL_ALIASES: Record<string, readonly string[]> = {
   // S0 需要检索结果里的 publishVersion 才算完成，只认 data_search_ontology 的 meta。
   'qa-scope': ['data_search_ontology'],
-  'qa-retrieve': ['data_search_ontology', 'data_reason_ontology'],
-  // Jena/GraphDB 推理证据对应 S3；它是可选增强，不替代 SQL 校验和执行。
-  'qa-reason': ['data_reason_ontology'],
+  'qa-retrieve': ['data_search_ontology', 'data_reason_ontology', 'data_query_graph'],
+  // Jena/GraphDB 推理与受控图查询对应 S3；它是可选增强，不替代 SQL 校验和执行。
+  'qa-reason': ['data_reason_ontology', 'data_query_graph'],
   // data 模式没有独立的 qa-validate：data_run_sql 在执行前内置强制本体校验，
   // 因此它同时是 S6 的校验证据。模型跳过 data_validate_sql 时阶段条也不会缺口。
   'qa-validate': ['data_validate_sql', 'data_run_sql'],

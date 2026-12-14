@@ -297,6 +297,19 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
     assert.equal(isQaToolPart(toolPart('data_reason_ontology', 'completed')), true);
   });
 
+  test('data_query_graph 也可点亮 S3 图核查阶段', () => {
+    const progress = buildQaStageProgress([
+      toolPart('data_query_graph', 'completed', {
+        input: { template: 'source-existence-check', keywords: ['退货'] },
+        output: JSON.stringify({ ok: true, data: { publishVersion: 2, rows: [] } })
+      }),
+      toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1' } })
+    ]);
+    const byCode = new Map(progress.map(item => [item.code, item.status]));
+    assert.equal(byCode.get('S3'), 'done');
+    assert.equal(isQaToolPart(toolPart('data_query_graph', 'completed')), true);
+  });
+
   test('模型跳过 data_validate_sql 时，data_run_sql 的内置校验同样点亮 S6（建议 1）', () => {
     const progress = buildQaStageProgress([
       toolPart('data_search_ontology', 'completed'),

@@ -20,6 +20,8 @@ const ACP_ID = "sess-data"
 const NO_DATASOURCE_ID = "sess-no-datasource"
 const NO_ENGINE_ID = "sess-no-engine"
 const WRITE_ID = "sess-write"
+const GATE_PARSE_ID = "sess-gate-parse"
+const GATE_DOWN_ID = "sess-gate-down"
 
 let root: string
 let contextDir: string
@@ -64,6 +66,8 @@ beforeAll(() => {
   writeContext(NO_DATASOURCE_ID)
   writeContext(NO_ENGINE_ID, { name: "dw_hive_prod", engineType: "" })
   writeContext(WRITE_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" })
+  writeContext(GATE_PARSE_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" }, 42)
+  writeContext(GATE_DOWN_ID, { id: 7, name: "dw_hive_prod", engineType: "hive" }, 42)
   delete process.env.DATAFORGE_SQL_DATASOURCE
   delete process.env.DATAFORGE_DSH_BRIDGE_URL
   process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR = contextDir
@@ -146,8 +150,9 @@ describe("data_search_ontology", () => {
     }
     expect(result.ok).toBe(true)
     const hint = String(result.data.semanticHint ?? "")
-    expect(hint).toContain("未命中已发布语义资产")
+    expect(hint).toContain("未命中已发布 Metric")
     expect(hint).toContain("口径由本次查询定义")
+    expect(result.data.semanticCoverage).toMatchObject({ metric: false, businessTerm: false, businessDomain: false })
   })
 
   it("命中指标时不产生 semanticHint", async () => {
@@ -180,6 +185,31 @@ describe("data_search_ontology", () => {
     }
     expect(result.ok).toBe(true)
     expect(result.data.semanticHint).toBeUndefined()
+  })
+
+  it('只缺术语/业务域时明确已命中 Metric，不再误报“未命中已发布指标”', async () => {
+    responder = url => {
+      if (url.pathname.endsWith('/search/resources')) {
+        return {
+          code: 200,
+          data: { publishVersion: 42, hits: [{ assetId: 'metric:m17', entityType: 'Metric', name: '平均评分' }], total: 1 },
+          meta: { publishVersion: 42, currentPublishVersion: 42, stale: false }
+        };
+      }
+      if (url.pathname.endsWith('/assets/published')) {
+        return { code: 200, data: { publishVersion: 42, total: 0, records: [] } };
+      }
+      throw new Error(`unexpected path ${url.pathname}`);
+    };
+    const result = await host.call('data_search_ontology', { query: 'm17' }, agentFor(ACP_ID)) as {
+      ok: boolean; data: Record<string, unknown>;
+    };
+    const coverage = result.data.semanticCoverage as Record<string, unknown>;
+    expect(coverage.metric).toBe(true);
+    expect(coverage.businessTerm).toBe(false);
+    expect(coverage.businessDomain).toBe(false);
+    expect(String(result.data.semanticHint)).toContain('已命中已发布 Metric');
+    expect(String(result.data.semanticHint)).toContain('不得声称「未命中已发布指标」');
   })
 
   it("把 meta 合并进 data，钉住 publishVersion，并用 /assets/published 展开命中", async () => {
@@ -366,6 +396,276 @@ describe("data_reason_ontology", () => {
     expect(result.ok).toBe(true)
     expect(result.data.supported).toBe(false)
     expect(calls.some(call => call.url.includes("/reasoning/inferences"))).toBe(false)
+  })
+})
+
+describe("data_query_graph", () => {
+  it("source-existence-check 参数化关键词并强制会话版本，返回图证据与空结果边界", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/graph/sparql")) {
+        return {
+          code: 200,
+          data: { kind: "select", columns: ["assetId", "type", "name"], rows: [], truncated: false },
+          meta: { publishVersion: 42, currentPublishVersion: 45, stale: true },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_query_graph", {
+      template: "source-existence-check",
+      keywords: ["退货", "return\" OR *"],
+      entityTypes: ["SourceEntity", "Metric"],
+      limit: 10,
+      timeoutMs: 120000,
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+
+    expect(result.ok).toBe(true)
+    const call = calls.find(c => c.url.includes("/graph/sparql"))
+    const body = call?.body as Record<string, unknown>
+    expect(body.publishVersion).toBe(42)
+    expect(body.limit).toBe(10)
+    expect(body.timeoutMs).toBe(60000)
+    const query = String(body.query)
+    expect(query).toContain('VALUES ?type { "SourceEntity" "Metric" }')
+    expect(query).toContain('return\\" OR *')
+    expect(query).not.toContain('return" OR *')
+    expect(result.data.rowCount).toBe(0)
+    expect(result.data.stale).toBe(true)
+    expect(String(result.data.emptyNotice)).toContain("不要把空结果直接解释为业务上不存在")
+  })
+
+  it("join-edges-between 要求恰好两个 seeds；reverse-dependency-count 生成聚合模板", async () => {
+    const bad = await host.call("data_query_graph", {
+      template: "join-edges-between", seeds: ["bentity:olist_orders"],
+    }, agentFor(ACP_ID)) as { ok: boolean; error?: { message?: string } }
+    expect(bad.ok).toBe(false)
+    expect(bad.error?.message).toContain("恰好两个 seeds")
+
+    responder = url => {
+      if (url.pathname.endsWith("/graph/sparql")) {
+        return {
+          code: 200,
+          data: {
+            kind: "select", columns: ["sourceType", "relationName", "cnt"],
+            rows: [{ sourceType: "Metric", relationName: "fromField", cnt: "2" }], truncated: false,
+          },
+          meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_query_graph", {
+      template: "reverse-dependency-count",
+      seeds: ["table:hive/olist_dws/dws_olist_order_d/review_cnt"],
+      relations: ["fromField"],
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+    expect(result.ok).toBe(true)
+    const body = calls.find(c => c.url.includes("/graph/sparql"))?.body as Record<string, unknown>
+    expect(String(body.query)).toContain("GROUP BY ?sourceType ?relationName")
+    expect(String(body.query)).toContain('VALUES ?targetId { "table:hive/olist_dws/dws_olist_order_d/review_cnt" }')
+  })
+
+  it("join-edges-between 生成可执行的关系查询，且不使用会被后端 FROM 正则误判的 ?from 变量", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/graph/sparql")) {
+        return {
+          code: 200,
+          data: { kind: "select", columns: ["relationId"], rows: [], truncated: false },
+          meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    await host.call("data_query_graph", {
+      template: "join-edges-between",
+      seeds: ["bentity:olist_orders", "bentity:olist_customers"],
+    }, agentFor(ACP_ID))
+    const body = calls.find(c => c.url.includes("/graph/sparql"))?.body as Record<string, unknown>
+    const query = String(body.query)
+    expect(query).toContain("df:fromEntity ?fromNode")
+    expect(query).not.toMatch(/\?from\b/)
+    expect(query).toContain("BusinessEntity/olist_orders")
+    expect(query).toContain("BusinessEntity/olist_customers")
+  })
+
+  it("拒绝任意 query 和未审核模板", async () => {
+    const result = await host.call("data_query_graph", {
+      template: "raw-sparql", query: "SELECT * WHERE { ?s ?p ?o }",
+    }, agentFor(ACP_ID)) as { ok: boolean; error?: { message?: string } }
+    expect(result.ok).toBe(false)
+    expect(result.error?.message).toContain("不支持的图查询模板")
+    expect(calls.some(c => c.url.includes("/graph/sparql"))).toBe(false)
+  })
+})
+
+describe("UNSUPPORTED_METRIC 门禁", () => {
+  it("精确命中 Metric 时返回 supported，不登记缺口", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return {
+          code: 200,
+          data: { hits: [{ assetId: "metric:olist_m06_cancel_rate", entityType: "Metric", name: "订单取消率" }] },
+          meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_check_metric_support", {
+      targetMetric: "olist_m06_cancel_rate", missingSources: ["取消"],
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+    expect(result.data.decision).toBe("supported")
+    expect(calls.filter(c => c.url.includes("/search/resources"))).toHaveLength(1)
+  })
+
+  it("无指标且无强相关来源时登记 unsupported，阻断目标 SQL 与取消率代理排名，允许覆盖核查和独立指标", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return {
+          code: 200,
+          data: { hits: [{ assetId: "table:product_photos_qty", entityType: "SourceField", name: "product_photos_qty" }] },
+          meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+        }
+      }
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        const request = calls.at(-1)?.body as { sql: string; purpose?: string; targetMetrics?: string[]; datasource?: string }
+        const sql = request.sql.toLowerCase()
+        expect(request.targetMetrics).toContain("return_rate")
+        expect(request.datasource).toBe("dw_hive_prod")
+        if (sql.includes("return_rate")) {
+          return {
+            code: 200,
+            data: {
+              decision: "block", reason: "target_metric_reference:return_rate",
+              columns: ["return_rate"], aliases: ["return_rate"], proxySignals: [],
+            },
+          }
+        }
+        if (sql.includes("product_category_name") && sql.includes("order_status")) {
+          return {
+            code: 200,
+            data: {
+              decision: "block",
+              reason: request.purpose === "source-coverage-probe"
+                ? "coverage_probe_contains_target_or_proxy_ranking"
+                : "possible_proxy_ranking:cancel_status+category+group_or_rank",
+              columns: ["product_category_name", "order_status"],
+              groupBy: true, ordered: true,
+              proxySignals: ["cancel_or_invalid_status", "product_category_dimension", "group_or_ranking"],
+            },
+          }
+        }
+        return { code: 200, data: { decision: "allow", reason: "independent_query" } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) {
+        return { code: 200, data: { ok: true, parseable: true, issues: [] }, meta: { publishVersion: 42 } }
+      }
+      if (url.pathname.endsWith("/development/execution/execute")) {
+        return { code: 200, data: { success: true, columns: ["cnt"], rows: [["1"]] } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const check = await host.call("data_check_metric_support", {
+      targetMetric: "return_rate", missingSources: ["退货", "退款", "return", "refund"],
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+    expect(check.data.decision).toBe("unsupported")
+    expect(check.data.code).toBe("UNSUPPORTED_METRIC")
+
+    const targetSql = await host.call("data_validate_sql", {
+      sql: "SELECT category, return_rate FROM returns",
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown>; error?: { message: string } }
+    expect(targetSql.ok).toBe(false)
+    expect(targetSql.data.code).toBe("UNSUPPORTED_METRIC")
+
+    const proxySql = `SELECT product_category_name, COUNT(*) AS cancel_rate
+      FROM order_items JOIN orders USING(order_id)
+      WHERE order_status='canceled' GROUP BY product_category_name ORDER BY cancel_rate DESC`
+    const proxy = await host.call("data_run_sql", { sql: proxySql }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+    expect(proxy.ok).toBe(false)
+    expect(proxy.data.code).toBe("UNSUPPORTED_METRIC")
+    expect(proxy.data.reason).toContain("possible_proxy_ranking")
+    expect((proxy.data.semanticIntent as Record<string, unknown>).columns).toContain("order_status")
+    expect(calls.some(c => c.url.includes("/development/execution/execute"))).toBe(false)
+
+    const probe = await host.call("data_run_sql", {
+      sql: "SELECT order_status, COUNT(*) AS cnt FROM orders GROUP BY order_status",
+      purpose: "source-coverage-probe",
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+    expect(probe.ok).toBe(true)
+    const intentCall = calls.filter(c => c.url.includes("/sql/analyze-intent")).at(-1)
+    expect(intentCall?.body).toMatchObject({ purpose: "source-coverage-probe", datasource: "dw_hive_prod" })
+
+    const independent = await host.call("data_run_sql", {
+      sql: "SELECT customer_state, COUNT(*) AS cnt FROM orders GROUP BY customer_state",
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+    expect(independent.ok).toBe(true)
+
+    // 新用户轮次清空 unsupported 缺口，避免影响后续问题。
+    const contextPath = path.join(contextDir, `s-${encodeURIComponent(ACP_ID)}.json`)
+    const context = JSON.parse(fs.readFileSync(contextPath, "utf8"))
+    fs.writeFileSync(contextPath, JSON.stringify({ ...context, turnId: "turn-2" }))
+    const nextTurn = await host.call("data_validate_sql", {
+      sql: "SELECT category, return_rate FROM returns",
+    }, agentFor(ACP_ID)) as { ok: boolean; data: Record<string, unknown> }
+    expect(nextTurn.ok).toBe(true)
+  })
+
+  it("后端无法解析 SQL 时返回待审查，不进入 validate/execute", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return {
+          code: 200,
+          data: { hits: [] },
+          meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+        }
+      }
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return {
+          code: 200,
+          data: {
+            decision: "parse_error", reason: "sql_parse_failed_requires_review",
+            statements: [{ index: 0, kind: "SELECT", parseable: false, readOnly: true }],
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    await host.call("data_check_metric_support", {
+      targetMetric: "return_rate", missingSources: ["退货", "refund"],
+    }, agentFor(GATE_PARSE_ID))
+    const result = await host.call("data_validate_sql", {
+      sql: "SELECT broken syntax FROM t",
+    }, agentFor(GATE_PARSE_ID)) as { ok: boolean; data: Record<string, unknown> }
+
+    expect(result.ok).toBe(false)
+    expect(result).toMatchObject({ data: { code: "SQL_INTENT_REVIEW_REQUIRED" } })
+    expect(calls.some(c => c.url.includes("/sql/validate"))).toBe(false)
+  })
+
+  it("意图分析服务不可用时失败关闭并明确提示，不静默退回正则放行", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/search/resources")) {
+        return {
+          code: 200,
+          data: { hits: [] },
+          meta: { publishVersion: 42, currentPublishVersion: 42, stale: false },
+        }
+      }
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 500, message: "analyzer unavailable", data: null }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    await host.call("data_check_metric_support", {
+      targetMetric: "return_rate", missingSources: ["退货", "refund"],
+    }, agentFor(GATE_DOWN_ID))
+    const result = await host.call("data_run_sql", {
+      sql: "SELECT customer_state, COUNT(*) FROM orders GROUP BY customer_state",
+    }, agentFor(GATE_DOWN_ID)) as { ok: boolean; data: Record<string, unknown>; error?: { code: string } }
+
+    expect(result.ok).toBe(false)
+    expect(result.data.code).toBe("SQL_INTENT_ANALYSIS_UNAVAILABLE")
+    expect(result.error?.code).toBe("E_SQL_GUARD_UNAVAILABLE")
+    expect(calls.some(c => c.url.includes("/development/execution/execute"))).toBe(false)
   })
 })
 

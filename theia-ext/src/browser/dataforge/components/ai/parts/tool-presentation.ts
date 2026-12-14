@@ -55,6 +55,8 @@ const TOOL_TITLES: Record<string, string> = {
   // data-agent 实际 wire 名称（下划线，与 df-data-mode 工具注册一致）
   data_search_ontology: '检索本体资源',
   data_reason_ontology: '本体推理',
+  data_query_graph: '图查询核查',
+  data_check_metric_support: '指标来源核查',
   data_validate_sql: '校验 SQL',
   data_run_sql: '执行 SQL',
 

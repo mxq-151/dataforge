@@ -77,6 +77,15 @@ export interface SparqlResultVO {
   truncated: boolean
 }
 
+export interface SparqlQueryRequestVO {
+  query: string
+  publishVersion?: number
+  /** 后端上限 5000；data-agent 默认使用更小值。 */
+  limit?: number
+  /** 后端上限 60000ms。 */
+  timeoutMs?: number
+}
+
 export interface GraphValidationVO {
   mode?: string | null
   resultState?: "ok" | "violations" | "unknown" | string
@@ -145,6 +154,30 @@ export interface SqlOntologyValidateRequestVO {
   datasourceId?: number
   publishVersion?: number
   scene?: "explore" | "batch"
+}
+
+export interface SqlMetricIntentRequestVO {
+  sql: string
+  targetMetrics: string[]
+  purpose?: "source-coverage-probe" | string
+  datasource?: string
+}
+
+export interface SqlMetricIntentVO {
+  decision: "allow" | "block" | "parse_error" | string
+  reason: string
+  targetMetrics?: string[]
+  tables?: string[]
+  columns?: string[]
+  aliases?: string[]
+  groupBy?: boolean
+  ordered?: boolean
+  ranked?: boolean
+  aggregates?: string[]
+  windowFunctions?: string[]
+  joins?: string[]
+  proxySignals?: string[]
+  statements?: Array<{ index: number; kind: string; readOnly: boolean; parseable: boolean; parseError?: string | null }>
 }
 
 // ── SQL → Metric/CleaningRule/QualityRule 只读提取预览 ─────────────
@@ -595,6 +628,11 @@ export class OntologyClient {
     return this.requestEnvelope<SqlOntologyValidateVO>("/ontology/v2/sql/validate", { method: "POST", body: req })
   }
 
+  /** 无来源指标门禁的 AST 语义分类；只返回事实与建议，不执行 SQL。 */
+  async analyzeSqlIntent(req: SqlMetricIntentRequestVO): Promise<SqlMetricIntentVO> {
+    return this.request<SqlMetricIntentVO>("/ontology/v2/sql/analyze-intent", { method: "POST", body: req })
+  }
+
   /** 当前发布存储的推理引擎能力；调用方只对声明支持的意图发请求。 */
   async reasoningCapabilities(): Promise<ReasoningCapabilitiesVO> {
     return this.request<ReasoningCapabilitiesVO>("/ontology/v2/reasoning/capabilities")
@@ -634,8 +672,16 @@ export class OntologyClient {
     }
   }
 
-  sparql(query: string): Promise<SparqlResultVO> {
-    return this.request<SparqlResultVO>("/ontology/v2/graph/sparql", { method: "POST", body: { query } })
+  sparql(req: SparqlQueryRequestVO): Promise<OntologyEnvelope<SparqlResultVO>> {
+    return this.requestEnvelope<SparqlResultVO>("/ontology/v2/graph/sparql", {
+      method: "POST",
+      body: {
+        query: req.query,
+        ...(req.publishVersion !== undefined ? { publishVersion: req.publishVersion } : {}),
+        ...(req.limit !== undefined ? { limit: req.limit } : {}),
+        ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+      },
+    })
   }
 
   precheck(): Promise<Record<string, unknown>> {
@@ -717,17 +763,28 @@ export class OntologyClient {
     return out
   }
 
-  /** SPARQL 白名单（00 §6.1：只读 SELECT/ASK）。 */
-  sparqlSafe(query: string): Promise<SparqlResultVO> {
+  /** SPARQL 白名单（00 §6.1：只读 SELECT/ASK），保留 meta 供 data-agent 钉版核验。 */
+  sparqlSafeEnvelope(req: SparqlQueryRequestVO | string): Promise<OntologyEnvelope<SparqlResultVO>> {
+    const normalized = typeof req === "string" ? { query: req } : req
+    const query = normalized.query
     const trimmed = query.replace(/^\s+|\s+$/g, "")
-    const head = trimmed.slice(0, 16).toUpperCase()
-    if (!/^SELECT|^ASK/.test(head)) {
+    // PREFIX 头之后的查询类型也要检查，不能只看整个字符串开头。
+    const withoutPrefixes = trimmed.replace(/^(?:\s*PREFIX\s+\S+\s+<[^>]*>\s*)+/i, "")
+    const head = withoutPrefixes.slice(0, 32).toUpperCase()
+    if (!/^(SELECT|ASK)\b/.test(head)) {
       throw new ToolFailure(ErrCodes.ONT_SPARQL_FORBIDDEN, "SPARQL 仅允许 SELECT / ASK 只读查询")
     }
-    if (/INSERT|DELETE|DROP|LOAD|CLEAR|CREATE|CONSTRUCT|UPDATE/i.test(trimmed.slice(0, 64))) {
-      throw new ToolFailure(ErrCodes.ONT_SPARQL_FORBIDDEN, "SPARQL 查询包含被禁止的关键字")
+    if (/\b(INSERT|DELETE|DROP|LOAD|CLEAR|CREATE|CONSTRUCT|UPDATE|SERVICE|FROM)\b/i.test(withoutPrefixes)) {
+      throw new ToolFailure(ErrCodes.ONT_SPARQL_FORBIDDEN, "SPARQL 查询包含被禁止的更新、SERVICE 或 FROM 关键字")
     }
-    return this.sparql(query)
+    const limit = normalized.limit === undefined ? undefined : Math.max(1, Math.min(5000, Math.trunc(normalized.limit)))
+    const timeoutMs = normalized.timeoutMs === undefined ? undefined : Math.max(1000, Math.min(60000, Math.trunc(normalized.timeoutMs)))
+    return this.sparql({ ...normalized, limit, timeoutMs })
+  }
+
+  /** 兼容只需要 data 的既有调用方。 */
+  async sparqlSafe(req: SparqlQueryRequestVO | string): Promise<SparqlResultVO> {
+    return (await this.sparqlSafeEnvelope(req)).data
   }
 }
 
