@@ -5,6 +5,7 @@ import { requireSessionDatasource } from "./datasource"
 import { ok, staleNotice, summarizeIssues, withMeta } from "./presenters"
 import { observeUserMessages, rememberDiscoveredVersion, requestedVersion, REPAIR_LIMIT } from "./state"
 import { evaluateUnsupportedGate, semanticIntent, skippedWrite, unsupportedGateFailure, writeGuard } from "./sql-guard"
+import { executionBindingFields, registerProbeForExecution, type ClosedLoopBinding } from "./closure"
 import { dataToolContext } from "./tool-deps"
 
 export function createSqlTools(config?: Record<string, unknown>) {
@@ -35,6 +36,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
         const gate = await evaluateUnsupportedGate(
           gateway, state, sql, selection.name, pinned,
           typeof args.purpose === "string" ? args.purpose : undefined,
+          exec.agent,
         )
         if (gate.action === "block" || gate.action === "review" || gate.action === "unavailable") {
           return unsupportedGateFailure(gate, pinned)
@@ -106,6 +108,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
         const gate = await evaluateUnsupportedGate(
           gateway, state, sql, selection.name, pinned,
           typeof args.purpose === "string" ? args.purpose : undefined,
+          exec.agent,
         )
         if (gate.action === "block" || gate.action === "review" || gate.action === "unavailable") {
           return unsupportedGateFailure(gate, pinned)
@@ -189,12 +192,31 @@ export function createSqlTools(config?: Record<string, unknown>) {
           }
         }
 
+        let closedLoop: ClosedLoopBinding | undefined = gate.binding
+        let probeId: string | undefined
+        const probePurpose = typeof args.purpose === "string" && args.purpose === "source-coverage-probe"
+          ? args.purpose : undefined
+        if (probePurpose && !write) {
+          const probe = await registerProbeForExecution({
+            client: gateway.client,
+            state,
+            agent: exec.agent,
+            datasource: selection.name,
+            publishVersion: pinned,
+            sql,
+            purpose: probePurpose,
+          })
+          probeId = probe.probeId
+          closedLoop = probe.binding
+        }
         const execution = await gateway.client.executeSql({
           codeContent: sql,
           codeType: "sql",
           engineType: selection.engineType,
           datasources: [selection.name],
           remark: "data-agent",
+          ...(closedLoop ? executionBindingFields(closedLoop, gate.intent) : {}),
+          ...(probeId ? { probeId, ...(probePurpose ? { purpose: probePurpose } : {}) } : {}),
         })
         const executionData = execution.data ?? {}
         const blocked = executionData.errorCode === "E_SQL_ONTOLOGY_BLOCKED" || execution.code === 409

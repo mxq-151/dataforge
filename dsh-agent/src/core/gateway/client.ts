@@ -198,6 +198,17 @@ export interface SqlObjectiveContextVO {
   sqlObjectiveIds?: string[]
 }
 
+export interface SqlObjectiveBindingVO {
+  objectiveId: string
+  objectiveRevision?: number | null
+  planId?: string | null
+  planVersion?: number | null
+  planHash?: string | null
+  /** 空数组表示绑定全部语句。 */
+  statementIndexes?: number[]
+  analysisId?: string | null
+}
+
 export interface SqlMetricIntentRequestVO {
   sql: string
   datasource: string
@@ -205,6 +216,16 @@ export interface SqlMetricIntentRequestVO {
   turnId: string
   purpose?: "source-coverage-probe" | string
   objectiveContext: SqlObjectiveContextVO
+  /** v1.27 服务端权威会话与计划绑定（由 data-agent 的闭环会话同步层填充）。 */
+  sessionContextId?: string
+  objectiveRevision?: number
+  planId?: string
+  planVersion?: number
+  planHash?: string
+  attemptId?: string
+  parentAttemptId?: string
+  probePlanId?: string
+  objectiveBindings?: SqlObjectiveBindingVO[]
 }
 
 export interface SqlSemanticEvidenceVO {
@@ -298,7 +319,15 @@ export interface SqlQuerySemanticUsageVO {
 export interface SqlMetricIntentVO {
   decision: "allow" | "block" | "review" | "parse_error" | string
   reason: string
+  analysisId?: string
+  effectiveAction?: "execute" | "warn_execute" | "repair" | "clarify" | "block" | "observe" | string
   publishVersion?: number
+  currentPublishVersion?: number
+  stale?: boolean
+  degraded?: boolean
+  truncated?: boolean
+  complete?: boolean
+  warnings?: string[]
   objectiveId?: string
   policyId?: string
   policyVersion?: number
@@ -326,7 +355,183 @@ export interface SqlMetricIntentVO {
   columnRefs?: SqlQueryColumnRefVO[]
   dimensions?: SqlQuerySemanticUsageVO[]
   filters?: SqlQuerySemanticUsageVO[]
+  closure?: {
+    analysisId?: string
+    effectiveAction?: string
+    requirementResults?: Array<Record<string, unknown>>
+    planChecks?: Array<Record<string, unknown>>
+    objectiveResults?: Array<Record<string, unknown>>
+    objectiveBindings?: SqlObjectiveBindingVO[]
+    warnings?: string[]
+    [key: string]: unknown
+  } | null
   [key: string]: unknown
+}
+
+// ── 闭环会话/目标/计划/澄清/来源推荐/语义包/探查（v1.27）──────────────
+
+export interface QuerySessionVO {
+  sessionContextId: string
+  sessionId?: string
+  turnId?: string | null
+  publishVersion: number
+  datasource?: string | null
+  mode: "objectives" | "general_query" | string
+  status?: string
+  expiresAt?: string | null
+  [key: string]: unknown
+}
+
+export interface QueryObjectiveVO {
+  objectiveId: string
+  objectiveRevision: number
+  sessionContextId?: string
+  targetRaw?: string
+  targetConceptId?: string | null
+  targetAssetId?: string | null
+  metricId?: string | null
+  status: string
+  gateStatus?: string | null
+  policyId?: string | null
+  publishVersion?: number
+  sourceTurnId?: string
+  userMessageEvidence?: string
+  evidenceRefsJson?: string | null
+  confirmationJson?: string | null
+  [key: string]: unknown
+}
+
+export interface SemanticPlanVO {
+  planId: string
+  planVersion: number
+  planHash: string
+  status: string
+  objectiveId?: string
+  objectiveRevision?: number
+  publishVersion?: number
+  confirmationBasis?: string | null
+  planJson?: string
+  [key: string]: unknown
+}
+
+export interface QueryClarificationVO {
+  clarificationId: string
+  sessionContextId?: string
+  session_context_id?: string
+  turnId?: string | null
+  sourceType?: string | null
+  sourceAnalysisId?: string | null
+  questionCode?: string | null
+  term?: string | null
+  ambiguityType?: string | null
+  optionsJson?: string | null
+  status: string
+  answerJson?: string | null
+  objectiveId?: string | null
+  objectiveRevision?: number | null
+  planId?: string | null
+  planVersion?: number | null
+  planHash?: string | null
+  expiresAt?: string | null
+  createdAt?: string | null
+  [key: string]: unknown
+}
+
+export interface SemanticNormalizationRequestVO {
+  publishVersion?: number
+  text?: string
+  terms?: string[]
+  sessionContextId?: string
+  limit?: number
+  filters?: Record<string, string>
+  includeResourceCandidates?: boolean | null
+}
+
+export interface SemanticNormalizationResponseVO {
+  publishVersion: number
+  currentPublishVersion?: number
+  stale?: boolean
+  normalizedText?: string
+  concepts: Array<Record<string, unknown>>
+  candidateMetrics: Array<Record<string, unknown>>
+  dimensions: Array<Record<string, unknown>>
+  scope?: Record<string, unknown> | null
+  bindings: Array<Record<string, unknown>>
+  literalCandidates: unknown[]
+  ambiguities: Array<Record<string, unknown>>
+  unknownTerms: string[]
+  resourceCandidates: Array<Record<string, unknown>>
+  warnings: string[]
+  complete: boolean
+  [key: string]: unknown
+}
+
+export interface SourceRecommendationVO {
+  publishVersion: number
+  recommendations: Array<Record<string, unknown>>
+  ambiguities: Array<Record<string, unknown>>
+  warnings: string[]
+  complete: boolean
+  truncated: boolean
+}
+
+export interface SemanticPackageVO {
+  publishVersion: number
+  objectiveIds: string[]
+  planHash?: string | null
+  confirmed: boolean
+  planValid: boolean
+  concepts: Array<Record<string, unknown>>
+  metrics: Array<Record<string, unknown>>
+  bindings: Array<Record<string, unknown>>
+  sourceRecommendations: Array<Record<string, unknown>>
+  requiredFilters?: unknown
+  dimensions?: unknown
+  timeSemantics?: unknown
+  joinPaths?: unknown[]
+  policies?: Array<Record<string, unknown>>
+  valueMappings?: Array<Record<string, unknown>>
+  evidenceRefs?: string[]
+  truncated: boolean
+  warnings: string[]
+  ambiguities?: Array<Record<string, unknown>>
+  reasoning?: Array<Record<string, unknown>>
+}
+
+export interface CoverageProbeVO {
+  probeId: string
+  status: string
+  purpose?: string
+  sqlHash?: string
+  objectiveId?: string
+  objectiveRevision?: number
+  planId?: string | null
+  planVersion?: number | null
+  planHash?: string | null
+  publishVersion?: number
+  timeoutMs?: number
+  maxRows?: number
+  expiresAt?: string | null
+  [key: string]: unknown
+}
+
+export interface SqlExecutionRequestVO {
+  codeContent: string
+  codeType: string
+  engineType: string
+  datasources?: string[]
+  remark?: string
+  sessionContextId?: string
+  publishVersion?: number
+  objectiveRevision?: number | null
+  planId?: string | null
+  planVersion?: number | null
+  planHash?: string | null
+  attemptId?: string | null
+  turnId?: string
+  sqlHash?: string
+  probeId?: string
+  purpose?: string
 }
 
 // ── SQL → Metric/CleaningRule/QualityRule 只读提取预览 ─────────────
@@ -783,6 +988,157 @@ export class OntologyClient {
     return this.request<SqlMetricIntentVO>("/ontology/v2/sql/analyze-intent", { method: "POST", body: req })
   }
 
+  // ── 闭环会话/目标/计划（/ontology/v2/sqlguard/**）─────────────────
+
+  createQuerySession(req: Record<string, unknown>): Promise<QuerySessionVO> {
+    return this.request<QuerySessionVO>("/ontology/v2/sqlguard/sessions", { method: "POST", body: req })
+  }
+
+  getQuerySession(contextId: string): Promise<QuerySessionVO> {
+    return this.request<QuerySessionVO>(`/ontology/v2/sqlguard/sessions/${encodeURIComponent(contextId)}`)
+  }
+
+  switchQuerySessionPublishVersion(contextId: string, publishVersion: number, reason: string): Promise<QuerySessionVO> {
+    return this.request<QuerySessionVO>(`/ontology/v2/sqlguard/sessions/${encodeURIComponent(contextId)}/publish-version`, {
+      method: "POST", body: { publishVersion, reason },
+    })
+  }
+
+  listQueryObjectives(contextId: string): Promise<QueryObjectiveVO[]> {
+    return this.request<QueryObjectiveVO[]>(`/ontology/v2/sqlguard/sessions/${encodeURIComponent(contextId)}/objectives`)
+  }
+
+  submitQueryObjective(contextId: string, req: Record<string, unknown>): Promise<QueryObjectiveVO> {
+    return this.request<QueryObjectiveVO>(`/ontology/v2/sqlguard/sessions/${encodeURIComponent(contextId)}/objectives`, {
+      method: "POST", body: req,
+    })
+  }
+
+  transitionQueryObjective(contextId: string, objectiveId: string, req: Record<string, unknown>): Promise<QueryObjectiveVO> {
+    return this.request<QueryObjectiveVO>(
+      `/ontology/v2/sqlguard/sessions/${encodeURIComponent(contextId)}/objectives/${encodeURIComponent(objectiveId)}/transitions`,
+      { method: "POST", body: req },
+    )
+  }
+
+  confirmQueryObjective(contextId: string, objectiveId: string, req: Record<string, string>): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>(
+      `/ontology/v2/sqlguard/sessions/${encodeURIComponent(contextId)}/objectives/${encodeURIComponent(objectiveId)}/confirmations`,
+      { method: "POST", body: req },
+    )
+  }
+
+  switchQuerySessionMode(contextId: string, req: { mode: string; reason: string; idempotencyKey?: string }): Promise<QuerySessionVO> {
+    return this.request<QuerySessionVO>(`/ontology/v2/sqlguard/sessions/${encodeURIComponent(contextId)}/mode`, {
+      method: "POST", body: req,
+    })
+  }
+
+  getQueryObjectiveRevision(contextId: string, objectiveId: string, revision: number): Promise<QueryObjectiveVO> {
+    return this.request<QueryObjectiveVO>(
+      `/ontology/v2/sqlguard/sessions/${encodeURIComponent(contextId)}/objectives/${encodeURIComponent(objectiveId)}/revisions/${revision}`,
+    )
+  }
+
+  createSemanticPlan(contextId: string, plan: Record<string, unknown>): Promise<SemanticPlanVO> {
+    return this.request<SemanticPlanVO>(`/ontology/v2/sqlguard/plans/${encodeURIComponent(contextId)}`, {
+      method: "POST", body: plan,
+    })
+  }
+
+  getSemanticPlan(contextId: string, planId: string, version: number): Promise<SemanticPlanVO> {
+    return this.request<SemanticPlanVO>(
+      `/ontology/v2/sqlguard/plans/${encodeURIComponent(contextId)}/${encodeURIComponent(planId)}`,
+      { query: { version } },
+    )
+  }
+
+  confirmSemanticPlan(contextId: string, planId: string, version: number, req: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>(
+      `/ontology/v2/sqlguard/plans/${encodeURIComponent(contextId)}/${encodeURIComponent(planId)}/${version}/confirmations`,
+      { method: "POST", body: req },
+    )
+  }
+
+  // ── 澄清状态机（/ontology/v2/sqlguard/clarifications）───────────────
+
+  createClarification(contextId: string, req: Record<string, unknown>): Promise<QueryClarificationVO> {
+    return this.request<QueryClarificationVO>(
+      `/ontology/v2/sqlguard/sessions/${encodeURIComponent(contextId)}/clarifications`,
+      { method: "POST", body: req },
+    )
+  }
+
+  listClarifications(contextId: string, status?: string, limit?: number): Promise<QueryClarificationVO[]> {
+    return this.request<QueryClarificationVO[]>(
+      `/ontology/v2/sqlguard/sessions/${encodeURIComponent(contextId)}/clarifications`,
+      { query: { status, limit } },
+    )
+  }
+
+  getClarification(clarificationId: string): Promise<QueryClarificationVO> {
+    return this.request<QueryClarificationVO>(
+      `/ontology/v2/sqlguard/clarifications/${encodeURIComponent(clarificationId)}`,
+    )
+  }
+
+  answerClarification(clarificationId: string, req: Record<string, unknown>): Promise<QueryClarificationVO> {
+    return this.request<QueryClarificationVO>(
+      `/ontology/v2/sqlguard/clarifications/${encodeURIComponent(clarificationId)}/answers`,
+      { method: "POST", body: req },
+    )
+  }
+
+  // ── 来源推荐与最小语义包（/ontology/v2/semantic/**）─────────────────
+
+  sourceRecommendations(req: Record<string, unknown>): Promise<OntologyEnvelope<SourceRecommendationVO>> {
+    return this.requestEnvelope<SourceRecommendationVO>("/ontology/v2/semantic/source-recommendations", {
+      method: "POST", body: req,
+    })
+  }
+
+  semanticPackage(req: Record<string, unknown>): Promise<OntologyEnvelope<SemanticPackageVO>> {
+    return this.requestEnvelope<SemanticPackageVO>("/ontology/v2/semantic/packages", {
+      method: "POST", body: req,
+    })
+  }
+
+  semanticNormalize(req: SemanticNormalizationRequestVO | Record<string, unknown>): Promise<OntologyEnvelope<SemanticNormalizationResponseVO>> {
+    return this.requestEnvelope<SemanticNormalizationResponseVO>("/ontology/v2/semantic/normalize", {
+      method: "POST", body: req,
+    })
+  }
+
+  // ── 覆盖探查与审计统计 ─────────────────────────────────────────────
+
+  registerCoverageProbe(contextId: string, req: Record<string, unknown>): Promise<CoverageProbeVO> {
+    return this.request<CoverageProbeVO>(
+      `/ontology/v2/sqlguard/probes/${encodeURIComponent(contextId)}`,
+      { method: "POST", body: req },
+    )
+  }
+
+  reportCoverageProbeResult(probeId: string, req: Record<string, unknown>): Promise<CoverageProbeVO> {
+    return this.request<CoverageProbeVO>(
+      `/ontology/v2/sqlguard/probes/${encodeURIComponent(probeId)}/result`,
+      { method: "POST", body: req },
+    )
+  }
+
+  queryStatisticsOverview(query?: Record<string, string | number | undefined>): Promise<Record<string, unknown>> {
+    return this.request<Record<string, unknown>>("/ontology/v2/sqlguard/statistics/overview", { query })
+  }
+
+  queryGapCandidates(query?: Record<string, string | number | undefined>): Promise<Array<Record<string, unknown>>> {
+    return this.request<Array<Record<string, unknown>>>("/ontology/v2/sqlguard/statistics/gaps", { query })
+  }
+
+  queryExecutionAudit(executionId: string): Promise<Array<Record<string, unknown>>> {
+    return this.request<Array<Record<string, unknown>>>(
+      `/ontology/v2/sqlguard/executions/${encodeURIComponent(executionId)}`,
+    )
+  }
+
   /** 当前发布存储的推理引擎能力；调用方只对声明支持的意图发请求。 */
   async reasoningCapabilities(): Promise<ReasoningCapabilitiesVO> {
     return this.request<ReasoningCapabilitiesVO>("/ontology/v2/reasoning/capabilities")
@@ -805,7 +1161,7 @@ export class OntologyClient {
    * 执行 SQL（同步 /execute）。拒绝通道为业务码 409，不能按普通失败归一化，
    * 因此这里不做 code 校验，由调用方按 errorCode/issues 处理。
    */
-  async executeSql(req: { codeContent: string; codeType: string; engineType: string; datasources?: string[]; remark?: string }): Promise<OntologyEnvelope<SqlExecutionVO>> {
+  async executeSql(req: SqlExecutionRequestVO): Promise<OntologyEnvelope<SqlExecutionVO>> {
     const form = new FormData()
     form.append("request", new Blob([JSON.stringify(req)], { type: "application/json" }), "request.json")
     const { status, ok, parsed } = await this.send("/development/execution/execute", { method: "POST", formData: form })

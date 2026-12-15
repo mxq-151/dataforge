@@ -14,7 +14,55 @@ let contextDir: string
 let host: ReturnType<typeof createHost>
 let calls: Array<{ url: string; body: unknown }>
 let responder: (url: URL) => unknown
+let closureObjectives: Map<string, { revision: number; status: string; gateStatus?: string }>
+let closurePlanSeq: number
 const originalFetch = globalThis.fetch
+
+function defaultClosedLoop(url: URL, method: string, body: Record<string, unknown>): unknown | undefined {
+  const path = url.pathname
+  if (!path.startsWith("/api/ontology/v2/sqlguard/")) return undefined
+  const segments = path.slice("/api/ontology/v2/sqlguard/".length).split("/").filter(Boolean)
+  if (segments[0] === "sessions" && segments.length === 1 && method === "POST") {
+    return { code: 200, data: { sessionContextId: "ctx-review-1", sessionId: body.sessionId, turnId: body.turnId,
+      publishVersion: body.publishVersion, datasource: body.datasource, mode: "objectives", status: "active" } }
+  }
+  if (segments[0] === "sessions" && segments[2] === "mode" && method === "POST") {
+    return { code: 200, data: { sessionContextId: segments[1], mode: body.mode, status: "active" } }
+  }
+  if (segments[0] === "sessions" && segments[2] === "objectives" && segments.length === 3 && method === "POST") {
+    const key = `${segments[1]}|${String(body.objectiveId)}`
+    if (!closureObjectives.has(key)) closureObjectives.set(key, { revision: 1, status: "candidate" })
+    const row = closureObjectives.get(key) as { revision: number; status: string }
+    return { code: 200, data: { objectiveId: body.objectiveId, objectiveRevision: row.revision,
+      status: row.status, sessionContextId: segments[1] } }
+  }
+  if (segments[0] === "sessions" && segments[2] === "objectives" && segments[4] === "transitions" && method === "POST") {
+    const key = `${segments[1]}|${segments[3]}`
+    const current = closureObjectives.get(key) ?? { revision: 1, status: "candidate" }
+    const next = { revision: Number(body.objectiveRevision) + 1, status: String(body.toStatus),
+      ...(String(body.toStatus) === "suspended" ? { gateStatus: current.status } : {}) }
+    closureObjectives.set(key, next)
+    return { code: 200, data: { objectiveId: segments[3], objectiveRevision: next.revision,
+      status: next.status, sessionContextId: segments[1] } }
+  }
+  if (segments[0] === "sessions" && segments[2] === "objectives" && segments[4] === "confirmations" && method === "POST") {
+    return { code: 200, data: { transitionType: "user_confirmed", confirmationId: body.confirmationId,
+      objectiveRevision: Number(body.objectiveRevision) } }
+  }
+  if (segments[0] === "plans" && segments.length === 2 && method === "POST") {
+    closurePlanSeq += 1
+    return { code: 200, data: { planId: `plan-review-${closurePlanSeq}`, planVersion: 1,
+      planHash: `hash-review-${closurePlanSeq}`, status: "draft", objectiveId: body.objectiveId,
+      objectiveRevision: body.objectiveRevision, publishVersion: body.publishVersion } }
+  }
+  if (segments[0] === "plans" && segments[4] === "confirmations" && method === "POST") {
+    return { code: 200, data: { confirmationId: "pc-review", status: "active" } }
+  }
+  if (segments[0] === "probes" && segments.length === 2 && method === "POST") {
+    return { code: 200, data: { probeId: "probe-review-1", status: "registered" } }
+  }
+  return undefined
+}
 const previousBridgeToken = process.env.DATAFORGE_DSH_BRIDGE_TOKEN
 const previousContextDir = process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR
 
@@ -57,6 +105,10 @@ beforeAll(() => {
     if (typeof init?.body === "string") body = JSON.parse(init.body)
     else if (init?.body instanceof FormData) body = JSON.parse(await (init.body.get("request") as Blob).text())
     calls.push({ url: url.toString(), body })
+    const method = init?.method ?? "GET"
+    const bodyRecord = body && typeof body === "object" ? body as Record<string, unknown> : {}
+    const closedLoop = defaultClosedLoop(url, method, bodyRecord)
+    if (closedLoop !== undefined) return response(closedLoop)
     return response(responder(url))
   }) as typeof fetch
 })
@@ -72,6 +124,8 @@ afterAll(() => {
 
 beforeEach(() => {
   calls = []
+  closureObjectives = new Map()
+  closurePlanSeq = 0
   writeContext()
 })
 

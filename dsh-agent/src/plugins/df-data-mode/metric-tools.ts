@@ -137,7 +137,7 @@ export function createMetricTools(config?: Record<string, unknown>) {
           targetConceptId: str,
           targetAssetId: str,
           policyId: str,
-          missingSources: { ...arrayOf(str), description: "缺失来源及其同义词，如 [\"退货\",\"退款\",\"return\",\"refund\"]；提供后执行来源检索" },
+          missingSources: { ...arrayOf(str), description: "缺失来源关键词及同义词（如目标指标名称、常见中英文别名或缩写）；提供后执行来源检索" },
           recheck: { type: "boolean", description: "continue 时显式要求重新核查；unknown 不会覆盖已有 unsupported" },
           limit: { type: "integer", minimum: 1, maximum: 50 },
         },

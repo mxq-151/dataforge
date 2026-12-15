@@ -1,6 +1,8 @@
 import type { SqlMetricIntentVO, SqlOntologyValidateVO } from "../../core/gateway/client"
+import type { AgentLike } from "../../sdk/execution"
 import type { OntologyGateway } from "../df-ontology-gateway"
 import { ErrCodes } from "../../shared/errors"
+import { analyzeBindingFields, ensureClosedLoopBinding, type ClosedLoopBinding } from "./closure"
 import { messageOf } from "./presenters"
 import {
   activeObjectives,
@@ -12,11 +14,35 @@ import {
 } from "./state"
 
 export type UnsupportedGateOutcome =
-  | { action: "allow"; intent: SqlMetricIntentVO }
-  | { action: "write"; intent: SqlMetricIntentVO }
+  | { action: "allow"; intent: SqlMetricIntentVO; binding?: ClosedLoopBinding }
+  | { action: "write"; intent: SqlMetricIntentVO; binding?: ClosedLoopBinding }
   | { action: "block"; objective?: SessionObjective; intent: SqlMetricIntentVO }
   | { action: "review"; objective?: SessionObjective; intent: SqlMetricIntentVO }
   | { action: "unavailable"; message: string; intent?: SqlMetricIntentVO }
+
+function objectiveContextRequired(message: string): UnsupportedGateOutcome {
+  return {
+    action: "review",
+    intent: {
+      decision: "review",
+      reason: "objective_context_required",
+      errors: [message],
+    },
+  }
+}
+
+function backendFailureReason(message: string): string | undefined {
+  const lower = message.toLowerCase()
+  if (lower.includes("objectives 会话没有目标") || lower.includes("objective_context_required")
+      || lower.includes("objective_bindings_required")) {
+    return "objective_context_required"
+  }
+  for (const token of ["semantic_plan_required", "plan_not_confirmed", "plan_confirmation_required",
+    "plan_confirmation_record_invalid", "query_context_conflict"]) {
+    if (lower.includes(token)) return token
+  }
+  return undefined
+}
 
 /**
  * 每次 validate/run 都由后端分析意图，包括没有任何历史目标的 SQL。
@@ -29,7 +55,22 @@ export async function evaluateUnsupportedGate(
   datasource: string,
   publishVersion: number,
   purpose?: string,
+  agent?: AgentLike,
 ): Promise<UnsupportedGateOutcome> {
+  let binding: ClosedLoopBinding
+  try {
+    binding = await ensureClosedLoopBinding({
+      client: gateway.client,
+      state,
+      agent,
+      datasource,
+      publishVersion,
+      sql,
+      purpose,
+    })
+  } catch (error) {
+    return { action: "unavailable", message: `闭环会话/目标/计划同步失败：${messageOf(error)}` }
+  }
   let intent: SqlMetricIntentVO
   try {
     intent = await gateway.client.analyzeSqlIntent({
@@ -39,9 +80,18 @@ export async function evaluateUnsupportedGate(
       turnId: state.turnId,
       objectiveContext: buildObjectiveContext(state),
       ...(purpose === "source-coverage-probe" ? { purpose } : {}),
+      ...analyzeBindingFields(binding),
     })
   } catch (error) {
-    return { action: "unavailable", message: messageOf(error) }
+    const message = messageOf(error)
+    const reason = backendFailureReason(message)
+    if (reason) {
+      return {
+        action: "review",
+        intent: { decision: "review", reason, errors: [message] },
+      }
+    }
+    return { action: "unavailable", message }
   }
   if (!intent || typeof intent !== "object") {
     return { action: "unavailable", message: "analyze-intent 未返回决策结果" }
@@ -85,7 +135,7 @@ export async function evaluateUnsupportedGate(
     // 写场景与目标指标无关：交给通用 /validate 的权威 skippedWrite 标记处置，
     // 不能把 not_readonly 误报成某个缺失指标，也不能在本地直接放行。
     if (intent.reason === "not_readonly" || intent.statements?.some(item => item.readOnly === false)) {
-      return { action: "write", intent }
+      return { action: "write", intent, binding }
     }
     return { action: "block", ...(objective ? { objective } : {}), intent }
   }
@@ -95,7 +145,7 @@ export async function evaluateUnsupportedGate(
     }
     return { action: "review", ...(objective ? { objective } : {}), intent }
   }
-  if (intent.decision === "allow") return { action: "allow", intent }
+  if (intent.decision === "allow") return { action: "allow", intent, binding }
   return {
     action: "review",
     ...(objective ? { objective } : {}),
@@ -218,6 +268,18 @@ export function unsupportedGateFailure(outcome: Exclude<UnsupportedGateOutcome, 
   if (outcome.action === "review") {
     const { intent, objective } = outcome
     const code = reviewCode(intent.reason)
+    const effectiveAction = intent.closure?.effectiveAction ?? intent.effectiveAction ?? null
+    const analysisId = intent.analysisId ?? intent.closure?.analysisId ?? null
+    const ambiguous = Array.isArray(intent.ambiguousReferences) && intent.ambiguousReferences.length > 0
+    const unresolved = Array.isArray(intent.unresolvedReferences) && intent.unresolvedReferences.length > 0
+    const nonClarifiable = code === "OBJECTIVE_CONTEXT_REQUIRED"
+      || code === "SQL_INTENT_PARSE_ERROR"
+      || code === "SQL_INTENT_ANALYSIS_UNAVAILABLE"
+    const clarificationRequired = !nonClarifiable && (
+      effectiveAction === "clarify" || effectiveAction === "repair"
+      || ambiguous || unresolved
+      || /ambiguous|unresolved|missing_concept|fanout|objective_unchecked|plan_|source_missing|source_unknown|requirement/i.test(intent.reason ?? "")
+    )
     return {
       ok: false as const,
       data: {
@@ -225,6 +287,8 @@ export function unsupportedGateFailure(outcome: Exclude<UnsupportedGateOutcome, 
         reason: intent.reason,
         ...objectiveDetails(objective, pinned),
         publishVersion: pinned ?? objective?.publishVersion ?? null,
+        ...(analysisId ? { analysisId } : {}),
+        ...(effectiveAction ? { effectiveAction } : {}),
         ...(intent.policyId ? { policyId: intent.policyId } : {}),
         ...(intent.policyVersion !== undefined ? { policyVersion: intent.policyVersion } : {}),
         ...(intent.missingRequirements ? { missingRequirements: intent.missingRequirements } : {}),
@@ -237,9 +301,13 @@ export function unsupportedGateFailure(outcome: Exclude<UnsupportedGateOutcome, 
         ambiguousReferences: intent.ambiguousReferences ?? [],
         missingConcepts: intent.missingConcepts ?? [],
         statements: intent.statements ?? [],
+        clarificationRequired,
+        ...(clarificationRequired ? { nextAction: "clarify" } : {}),
         instruction: code === "OBJECTIVE_CONTEXT_REQUIRED"
           ? "当前轮缺少经用户原话确认的目标上下文。请先向用户确认其目标；若用户明确提出无关独立问题，必须用 data_check_metric_support(action=general_query, evidenceText=本轮原话) 登记。不得由 agent 自行声明 independent 绕过。"
-          : "SQL 或目标上下文需要审查，不能确认其可安全服务当前目标。不得反复改写 SQL 绕过；请补充用户目标证据、澄清歧义或简化为可解析查询。",
+          : clarificationRequired
+            ? "当前 review 需要向用户澄清：调用 data_clarification(action=create, sourceType=\"intent\", sourceAnalysisId=analysisId, questionCode=..., options=[...]) 把歧义候选保存为服务端澄清问题，并向用户展示问题与候选；不得静默选择候选或反复改写 SQL 绕过。用户下一轮回答后先调用 data_clarification(action=answer) 恢复并应用答案，再重新规划/校验 SQL。"
+            : "SQL 或目标上下文需要审查，不能确认其可安全服务当前目标。不得反复改写 SQL 绕过；请补充用户目标证据、澄清歧义或简化为可解析查询。",
       },
       error: {
         code: ErrCodes.E_SQL_ONTOLOGY_BLOCKED,

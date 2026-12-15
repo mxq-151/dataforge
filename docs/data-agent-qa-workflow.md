@@ -183,11 +183,15 @@ sequenceDiagram
 `resolveDshAgentMode` 仅在 `analysis + data-agent` 时映射为 `data`。`df-data-mode` 向模型注册系统提示和以下工具：
 
 1. `data_search_ontology`
-2. `data_reason_ontology`
-3. `data_query_graph`
-4. `data_check_metric_support`
-5. `data_validate_sql`
-6. `data_run_sql`
+2. `data_normalize_semantics`
+3. `data_recommend_sources`
+4. `data_semantic_package`
+5. `data_clarification`
+6. `data_reason_ontology`
+7. `data_query_graph`
+8. `data_check_metric_support`
+9. `data_validate_sql`
+10. `data_run_sql`
 
 系统提示规定的主顺序是：
 
@@ -206,9 +210,9 @@ sequenceDiagram
 - 只能引用工具返回过的表、字段、指标和关系；
 - 推理边不是可直接执行的 SQL，也不证明 JOIN 基数或数值口径；
 - 空图结果不能被解释为“业务世界绝对不存在”；
-- 不得用取消率等相邻指标冒充退货率等缺失指标；
+- 不得用含义相近但不等价的其他指标或字段冒充缺失指标；
 - 数字必须来自本轮执行结果或可复算汇总；
-- 有状态、计数粒度、客户身份、金额和时间口径歧义时必须声明主/备口径。
+- 有范围/状态、计数/聚合粒度、主体身份、度量与时间口径歧义时必须声明主/备口径。
 
 **这里没有独立的“问题分类器”把自然语言硬编码映射成推理意图。** 意图选择是模型基于问题语义、工具描述和已检索证据完成的工具调用决策。
 
@@ -751,3 +755,53 @@ GET http://127.0.0.1:4098/agent/sessions/{sessionId}/messages?limit=100
 5. **目标切换缺少结构化协议**：用户明确改问独立指标时，需要更可靠的会话目标状态，而不是只信任模型声明。
 6. **覆盖核查规则仍需细化**：要区分合理的行数/键基数/时间范围统计与借覆盖核查输出指标或品类分布。
 7. **工具描述存在个别不一致**：`value-resolution` 的 seeds 实际是字面值，后续应修正 Schema 说明。
+
+## 16. 闭环会话对接（v1.27，2026-12-15）
+
+对照 `dataforge-server/docs/nl2sql-semantic-query-closed-loop.md`，data-agent 已从“把本地 objectiveContext 直接交给 analyze-intent”改为服务端权威会话/目标/计划闭环：
+
+### 16.1 自动会话与绑定（`df-data-mode/closure.ts`）
+
+tools 在每次 `data_validate_sql`/`data_run_sql` 的 `analyze-intent` 之前懒加载同步闭环绑定：
+
+1. `POST /ontology/v2/sqlguard/sessions`：每个 turn 创建服务端查询会话（固定 `turnId/publishVersion/datasource`，`sessionId` 取 DataForge 会话 ID），后续同一 turn 复用 `sessionContextId`；换 turn、换版或换数据源会重建。
+2. `POST /sessions/{contextId}/objectives` + `/objectives/{id}/transitions`：把本地跨轮目标按用户原话证据登记为 candidate，并按本地核查状态（`definition_found/unchecked/partial/unknown/unsupported/suspended/source_complete`）沿服务端状态机同步修订；挂起目标先推进到挂起前状态再置 `suspended`，保留 `gateStatus` 供显式引用检查。
+3. 用户确认证据：在进入 `source_complete` 以及确认计划前，使用已通过 `verifyUserEvidence` 校验的用户原话生成确定性 `confirmationId`，调用 `/objectives/{id}/confirmations` 写入服务端 `user_confirmed` 记录；Agent 不自行编造确认记录或修改用户原话。
+4. 计划：按目标生成最小 semanticPlan（objectiveId/objectiveRevision/publishVersion/metric + 用户原话 origin + 证据引用），`POST /plans/{contextId}` 创建 draft，再用上述确认记录 `POST /plans/{contextId}/{planId}/{version}/confirmations` 绑定精确 `planHash` 确认；同一目标修订复用已确认计划。
+5. 请求透传：`analyze-intent` 携带 `sessionContextId`、`attemptId`、单目标顶层 `objectiveRevision/planId/planVersion/planHash` 或多目标 `objectiveBindings[]`；执行 `/development/execution/execute` 携带同一会话/目标/计划/`attemptId/sqlHash/turnId/publishVersion`。多语句/多目标按后端聚合分析语义不携带顶层目标/计划字段，避免 `plan_hash_mismatch`。
+6. `general_query`：先把历史目标同步到服务端（含 suspended），再 `POST /sessions/{contextId}/mode` 切换到 `general_query`；不绑定目标/计划。
+7. 覆盖探查：`data_run_sql(purpose=source-coverage-probe)` 在通用校验通过后调用 `POST /sqlguard/probes/{contextId}` 登记 probeId，并把同一绑定与 `probeId` 交给执行服务自动回写终态。
+8. 后端 `objectives 会话没有目标` 等冲突映射为 `OBJECTIVE_CONTEXT_REQUIRED` 失败关闭；闭环同步失败返回 `SQL_INTENT_ANALYSIS_UNAVAILABLE`，不降级执行。
+
+### 16.2 网关客户端新增
+
+`src/core/gateway/client.ts` 已增加会话/目标/转移/确认/模式、计划创建/查询/确认、澄清创建/列表/详情/回答、`semantic/normalize`、来源推荐 `semantic/source-recommendations`、最小语义包 `semantic/packages`、探查登记/结果回传、统计 overview/gaps 与执行审计查询的类型与方法；`SqlMetricIntentRequestVO` 与执行请求补充闭环字段。
+
+### 16.3 服务端兼容调整
+
+- `SqlIntentAnalysisService`：`metric.*` 的 `unverifiable` 是 AST 无法证明 Metric 概念/版本的已知边界，不再单独把计划查询降级为 `plan_unverifiable`（mismatched/missing 与其他计划项 unverifiable 仍 review）；`purpose=source-coverage-probe` 跳过业务计划维度/指标比较（仍校验计划绑定已确认），使覆盖探查可执行。
+- 对应后端回归：`ProbePlanCompatibilityTest`。
+
+### 16.4 语义归一与来源推荐工具（本轮补充）
+
+`df-data-mode` 已把两项目录级能力注册为 data-agent 工具，均使用会话钉定版本，并在有数据源上下文时复用/幂等创建本轮服务端查询会话（`sessionContextId` 供服务端恢复 active 目标与校验版本/数据源一致性，后续 `data_validate_sql`/`data_run_sql` 复用同一会话）：
+
+- `data_normalize_semantics` → `POST /ontology/v2/semantic/normalize`：只读轻量归一，把 `text`/`terms` 匹配为 Concept、Metric、维度、SemanticBinding、业务域/实体 scope、枚举字面量与资源候选；返回 `ambiguities`、`unknownTerms`、`resourceCandidates`、`complete`，并合并 `meta` 的 `publishVersion`/`currentPublishVersion`/`stale`/warnings。`stale=true` 时返回 `versionNotice` 要求重新检索；`complete=false`、存在歧义或未识别术语时附 `incompleteNotice`/`ambiguityNotice`/`unknownNotice`，明确不得按返回顺序任选或声称全部识别。不创建目标、计划或草稿。
+- `data_recommend_sources` → `POST /ontology/v2/semantic/source-recommendations`：按 `targetConceptId`/`metricId`（也可由 `objectiveId` 或唯一 active 目标推导）与可选 `dimensionConceptIds`/`timeConceptIds`/`filterConceptIds`/`scope` 获取固定版本确定性来源排序，透传 `recommendations`（含 coverageStatus/blockingReasons/warnings/assetVersion/contentHash）、`ambiguities`、`complete`/`truncated`；`ambiguities`/`blockingReasons`/`complete=false` 附 `ambiguityNotice`/`incompleteNotice`，`truncated=true` 附 `truncationNotice`，均明确不得静默选择 rank=1。推荐不表示 `source_complete`，不替代 SQL 预检的逐语句来源组与 Policy 校验。服务端 `SemanticPackageController` 已为其补充 `meta`（`publishVersion/currentPublishVersion/stale/warnings`），工具按 `stale` 输出 `versionNotice`。
+- `data_semantic_package` → `POST /ontology/v2/semantic/packages`：按本会话目标与已确认语义计划生成固定版本裁剪的最小语义包（Concept/Metric/绑定、来源推荐、必需过滤/维度/时间语义/join 路径、Policy、值映射、证据引用、歧义与按需推理审计）。工具先经闭环同步确保本轮会话/目标/确认计划存在，再自动绑定 `sessionContextId` 与单目标已确认计划的 `planId/planVersion/planHash`（模型参数不接受 planId/planHash）；支持 `objectiveIds`（省略取当前 active 目标）、`includeReasoning`、`reasoningIntents`（join-path/value-resolution/class-hierarchy/metric-lineage/impact-analysis）、`maxPerSection`、`depth`、`limit`。`confirmed=false`/`planValid=false` 返回 `planNotice`（仅草稿参考，不能作为执行依据），`truncated=true` 返回 `truncationNotice`，存在歧义返回 `ambiguityNotice`，推理未执行返回 `reasoningNotice`；无 active 目标或未在数据源上下文时失败关闭。
+- 三个工具在 `theia-ext` 中分别展示为「语义归一」「来源推荐」「最小语义包」，并已补充图标映射；Prompt 在规划步骤引导按需调用及上述歧义/截断/阻塞约束。
+
+### 16.5 多轮澄清与 review/clarify 跨轮恢复（本轮补充）
+
+`df-data-mode` 注册 `data_clarification` 工具（`clarification-tools.ts`），对接后端 `POST/GET /ontology/v2/sqlguard/sessions/{contextId}/clarifications`、`GET /clarifications/{id}`、`POST /clarifications/{id}/answers`：
+
+- `action=create`：校验 `sourceType`（normalization/intent/plan/probe/fanout）、`questionCode`、非空且 id 唯一的 `options`（≤20），自动经闭环同步确保本轮会话/目标/确认计划存在，派生目标的 `objectiveId/objectiveRevision` 与已确认计划的 `planId/planVersion/planHash`（模型不能自报这些字段），生成确定性幂等键创建服务端问题；结果保存到跨 turn 的 `pendingClarifications` 并返回解析后的候选与 `nextAction`（不得替用户选择或把第一项当默认答案）。
+- `action=list`：按当前会话与待回答澄清所属历史会话查询服务端问题（默认 `status=open`），合并服务端状态并清理已回答/失效的本地待回答项。
+- `action=answer`：支持显式 `clarificationId + optionIds/freeText`，也支持跨轮恢复——省略 `clarificationId` 时在上一轮待回答澄清中按用户本轮回复与候选 `id/label/title/name/valueCode/code` 做确定性匹配；单选命中多个候选或跨多个问题命中时返回 `E_CLARIFICATION_AMBIGUOUS`，不自动选择；未命中任何候选且只有一个待回答问题时，将用户原文作为 `freeText` 提交。提交时自动带 `expectedObjectiveRevision/expectedPlanHash` 与内容幂等键，单选目标 Concept 候选设置 `createNewObjectiveRevision=true`。
+- 回答成功后会解析服务端 `answerJson`：同步 `appliedConceptId/appliedAssetId/appliedMetricId` 到本地目标（目标变化时重置为 `unchecked`、清空旧核查档案并删除当前会话后端目标绑定，确保下次闭环同步生成新修订）、在 `planChangeRequired` 时清空旧计划绑定、重新激活对应目标并给出需重新归一/确认计划/校验 SQL 的 `nextAction`；`freeText` 回答标记 `requiresRenormalization=true` 并要求调用 `data_normalize_semantics` 重新归一；目标修订变化时把同目标其他待回答澄清标为失效。过期/取消/已回答/stale 错误会清理本地待回答项并失败关闭。
+- `review/clarify` 接入：`sql-guard` 的 review 响应补充 `effectiveAction`、`analysisId`、`clarificationRequired` 与 `nextAction=clarify`（对歧义/未解析/目标未核查/计划或来源问题等可澄清 review）；Prompt 要求此时调用 `data_clarification(action=create, sourceType="intent", sourceAnalysisId=analysisId, ...)` 保存候选并向用户展示，下一轮先调用 `data_clarification(action=answer)` 恢复并应用答案后再重新规划/校验。`theia-ext` 展示名为「澄清问题」。
+
+### 16.6 尚未对接/下一步
+
+- 前端/宿主尚未提供独立的“查看并确认计划”交互；当前以已验证的用户原话作为确认证据自动完成目标与最小计划确认，后续可替换为显式用户确认步骤。
+- 真实后端联调尚未执行（需要登录 token 与包含 v1.27 闭环迁移的 dataforge-server 实例）。

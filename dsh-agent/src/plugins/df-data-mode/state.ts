@@ -93,6 +93,57 @@ export interface GeneralQueryRegistration {
   registeredAt: string
 }
 
+/** 跨 turn 保留的待回答澄清：保存服务端 clarificationId、会话与选项，供下一轮恢复回答。 */
+export interface PendingClarification {
+  clarificationId: string
+  sessionContextId: string
+  turnId: string
+  sourceType?: string
+  sourceAnalysisId?: string | null
+  questionCode?: string | null
+  term?: string | null
+  ambiguityType?: string | null
+  options: Array<Record<string, unknown>>
+  multiSelect: boolean
+  objectiveId?: string | null
+  objectiveRevision?: number | null
+  planId?: string | null
+  planVersion?: number | null
+  planHash?: string | null
+  expiresAt?: string | null
+  createdAt?: string | null
+}
+
+export interface BackendObjectiveState {
+  objectiveId: string
+  /** 服务端当前目标修订；每次 transition 自增。 */
+  revision: number
+  status: string
+  gateStatus?: string
+  /** 当前修订绑定的已确认计划。 */
+  planId?: string
+  planVersion?: number
+  planHash?: string
+  planStatus?: string
+  planRevision?: number
+  /** 已在该 objectiveRevision 上写入 user_confirmed 记录。 */
+  confirmedRevisions: number[]
+}
+
+/**
+ * 当前 turn 对应的服务端权威查询会话（sessionContextId）。
+ * 后端会话固定绑定 turnId/publishVersion/datasource，因此新 turn 或换版/换数据源时重建。
+ */
+export interface BackendClosureState {
+  turnId: string
+  publishVersion: number
+  datasource: string
+  sessionId: string
+  contextId: string
+  mode: "objectives" | "general_query"
+  objectives: Map<string, BackendObjectiveState>
+}
+
 export interface DataRunState {
   turnId: string
   /** 同一会话内连续因 error 级 issue 被拒的次数（成功执行后清零）。 */
@@ -101,6 +152,8 @@ export interface DataRunState {
   pinnedPublishVersion?: number
   /** 跨 turn 保留的目标记录；是否参与本轮分析由 activatedTurnId/status 决定。 */
   objectives: Map<string, SessionObjective>
+  /** 当前 turn 的后端闭环会话绑定（懒加载；不跨 turn 复用）。 */
+  backend?: BackendClosureState
   /** 从 dsh 会话事件流读取的直接用户消息，作为唯一可校验证据来源。 */
   userMessages: UserMessageRecord[]
   currentUserMessage?: UserMessageRecord
@@ -109,6 +162,8 @@ export interface DataRunState {
   userMessageSource: "session-events" | "unavailable"
   turnMode?: "objectives" | "general_query"
   generalQuery?: GeneralQueryRegistration
+  /** 待回答澄清；跨 turn 保留，供 review/clarify 用户回答后恢复（按 id 去重，最多保留最近若干条）。 */
+  pendingClarifications: PendingClarification[]
   /**
    * @deprecated 仅保留 unsupported 目标的诊断索引；SQL 门禁不再依据它决定是否调用分析。
    * 新代码请使用 objectives。
@@ -161,6 +216,10 @@ export function rememberDiscoveredVersion(
     state.pinnedPublishVersion = version
     runtime.publishVersion = version
   }
+  if (state.backend && typeof version === "number" && state.backend.publishVersion !== version) {
+    // 服务端会话固定发布版；换版必须重新创建会话与目标/计划绑定。
+    state.backend = undefined
+  }
   return version
 }
 
@@ -180,6 +239,7 @@ function blankState(turnId: string, contextVersion?: number): DataRunState {
     turnId,
     consecutiveRejections: 0,
     objectives: new Map(),
+    pendingClarifications: [],
     userMessages: [],
     userMessageSource: "unavailable",
     unsupportedMetrics: new Map(),
@@ -205,6 +265,8 @@ export function dataState(agent?: AgentLike): DataRunState {
     existing.currentUserMessage = undefined
     existing.turnMode = undefined
     existing.generalQuery = undefined
+    // 后端查询会话固定绑定 turnId：新 turn 必须重新建立会话/目标/计划绑定。
+    existing.backend = undefined
     if (context?.publishVersion !== undefined) existing.pinnedPublishVersion = context.publishVersion
   }
   return existing

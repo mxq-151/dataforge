@@ -49,6 +49,68 @@ let contextDir: string
 let host: ReturnType<typeof createHost>
 let calls: Call[]
 let responder: (url: URL, init: RequestInit) => unknown
+/** 闭环会话默认桩：记录后端权威会话/目标/计划状态，供 analyze-intent 绑定；测试可用 closedLoopResponder 覆盖。 */
+let closureObjectives: Map<string, { revision: number; status: string; gateStatus?: string }>
+let closurePlanSeq: number
+let closedLoopResponder: ((url: URL, init: RequestInit, body: unknown) => unknown | undefined) | undefined
+
+function defaultClosedLoopResponse(url: URL, method: string, body: Record<string, unknown>): unknown | undefined {
+  const path = url.pathname
+  if (!path.startsWith("/api/ontology/v2/sqlguard/")) return undefined
+  const segments = path.slice("/api/ontology/v2/sqlguard/".length).split("/").filter(Boolean)
+  if (segments[0] === "sessions" && segments.length === 1 && method === "POST") {
+    return { code: 200, data: { sessionContextId: `ctx-test-${closurePlanSeq + 1}`, sessionId: body.sessionId, turnId: body.turnId,
+      publishVersion: body.publishVersion, datasource: body.datasource, mode: "objectives", status: "active" } }
+  }
+  if (segments[0] === "sessions" && segments.length === 2 && method === "GET") {
+    return { code: 200, data: { sessionContextId: segments[1], mode: "objectives", status: "active" } }
+  }
+  if (segments[0] === "sessions" && segments[2] === "mode" && method === "POST") {
+    return { code: 200, data: { sessionContextId: segments[1], mode: body.mode, status: "active" } }
+  }
+  if (segments[0] === "sessions" && segments[2] === "objectives" && segments.length === 3 && method === "POST") {
+    const contextId = segments[1]
+    const objectiveId = String(body.objectiveId)
+    const key = `${contextId}|${objectiveId}`
+    if (!closureObjectives.has(key)) closureObjectives.set(key, { revision: 1, status: "candidate" })
+    const row = closureObjectives.get(key) as { revision: number; status: string; gateStatus?: string }
+    return { code: 200, data: { objectiveId, objectiveRevision: row.revision, status: row.status,
+      sessionContextId: contextId, ...(row.gateStatus ? { gateStatus: row.gateStatus } : {}),
+      targetRaw: body.targetRaw, targetConceptId: body.targetConceptId, targetAssetId: body.targetAssetId } }
+  }
+  if (segments[0] === "sessions" && segments[2] === "objectives" && segments[4] === "transitions" && method === "POST") {
+    const contextId = segments[1]
+    const objectiveId = segments[3]
+    const key = `${contextId}|${objectiveId}`
+    const current = closureObjectives.get(key) ?? { revision: 1, status: "candidate" }
+    const next = { revision: Number(body.objectiveRevision) + 1, status: String(body.toStatus),
+      ...(String(body.toStatus) === "suspended" ? { gateStatus: current.status } : {}) }
+    closureObjectives.set(key, next)
+    return { code: 200, data: { objectiveId, objectiveRevision: next.revision, status: next.status,
+      sessionContextId: contextId, ...(next.gateStatus ? { gateStatus: next.gateStatus } : {}) } }
+  }
+  if (segments[0] === "sessions" && segments[2] === "objectives" && segments[4] === "confirmations" && method === "POST") {
+    return { code: 200, data: { transitionType: "user_confirmed", confirmationId: body.confirmationId,
+      objectiveRevision: Number(body.objectiveRevision), objectiveId: segments[3] } }
+  }
+  if (segments[0] === "plans" && segments.length === 2 && method === "POST") {
+    closurePlanSeq += 1
+    return { code: 200, data: { planId: `plan-test-${closurePlanSeq}`, planVersion: 1,
+      planHash: `hash-test-${closurePlanSeq}`, status: "draft", objectiveId: body.objectiveId,
+      objectiveRevision: body.objectiveRevision, publishVersion: body.publishVersion } }
+  }
+  if (segments[0] === "plans" && segments[4] === "confirmations" && method === "POST") {
+    return { code: 200, data: { confirmationId: `pc-test-${closurePlanSeq}`, status: "active",
+      planId: segments[1], planVersion: Number(segments[2]) } }
+  }
+  if (segments[0] === "probes" && segments.length === 2 && method === "POST") {
+    return { code: 200, data: { probeId: `probe-test-${closurePlanSeq + 1}`, status: "registered",
+      purpose: body.purpose, sqlHash: "hash", objectiveId: body.objectiveId,
+      objectiveRevision: body.objectiveRevision, planId: body.planId, planVersion: body.planVersion,
+      planHash: body.planHash, publishVersion: 42 } }
+  }
+  return undefined
+}
 
 const originalFetch = globalThis.fetch
 
@@ -172,6 +234,12 @@ beforeAll(() => {
         : { formData: true }
     }
     calls.push({ url: url.toString(), method: init?.method ?? "GET", body })
+    const method = init?.method ?? "GET"
+    const bodyRecord = body && typeof body === "object" ? body as Record<string, unknown> : {}
+    const customClosedLoop = closedLoopResponder?.(url, init ?? {}, body)
+    if (customClosedLoop !== undefined) return jsonResponse(customClosedLoop)
+    const closedLoop = defaultClosedLoopResponse(url, method, bodyRecord)
+    if (closedLoop !== undefined) return jsonResponse(closedLoop)
     try {
       return jsonResponse(responder(url, init ?? {}))
     } catch (error) {
@@ -195,6 +263,9 @@ afterAll(() => {
 
 beforeEach(() => {
   calls = []
+  closureObjectives = new Map()
+  closurePlanSeq = 0
+  closedLoopResponder = undefined
   userMessages.clear()
   for (const id of [ACP_ID, NO_DATASOURCE_ID, NO_ENGINE_ID, GATE_PARSE_ID, GATE_DOWN_ID, WRITE_GATE_ID, WRITE_MISSING_GUARD_ID, WRITE_ID, LOCKED_META_ID]) {
     setUserMessages(id, [id === ACP_ID ? "请分析退货率 return_rate 与独立数据问题" : "请核查当前数据目标 return_rate"])
@@ -220,6 +291,24 @@ describe("data-agent 输出约束", () => {
     expect(prompt).toContain("不得凭印象写反")
     expect(prompt).toContain("合计、占比、率值、子集数量与差异拆解必须由对应结果行重算")
     expect(prompt).toContain("若发现总量与子集矛盾，先补执行一条核对 SQL")
+  })
+
+  it("系统提示保持通用问数约束，不写死具体业务/数据集术语", () => {
+    const prompt = host.promptSections.map(section => section.text).join("\n")
+    for (const term of [
+      "退货率", "取消率", "毛利率", "库存周转", "ROI", "GMV",
+      "payment_value", "freight_value", "customer_unique_id", "order_id", "olist",
+      "canceled", "unavailable",
+    ]) {
+      expect(prompt, term).not.toContain(term)
+    }
+    expect(prompt).toContain("范围与状态过滤")
+    expect(prompt).toContain("计数/聚合粒度")
+    expect(prompt).toContain("主体身份")
+    expect(prompt).toContain("度量口径")
+    expect(prompt).toContain("时间与窗口")
+    const metricTool = host.toolsByName.get("data_check_metric_support")
+    expect(JSON.stringify(metricTool?.parameters)).not.toMatch(/退货|退款|refund/)
   })
 })
 
@@ -1729,6 +1818,8 @@ describe("每次 validate/run 强制 objectiveContext", () => {
       }, agentFor(ACP_ID)) as ToolCallResult
       expect(result.ok).toBe(false)
       expect(result.data.code).toBe(code)
+      expect(result.data.clarificationRequired, reason).toBe(true)
+      expect(result.data.nextAction, reason).toBe("clarify")
     }
   })
 
@@ -1754,8 +1845,946 @@ describe("每次 validate/run 强制 objectiveContext", () => {
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(result.ok).toBe(false)
     expect(result.data.code).toBe("SQL_INTENT_AMBIGUOUS")
+    expect(result.data.clarificationRequired).toBe(true)
+    expect(result.data.nextAction).toBe("clarify")
+    expect(String(result.data.instruction)).toContain("data_clarification(action=create")
     expect(result.data.semanticEvidence).toMatchObject({ queryBlockId: "select-1", bindingId: "binding-1" })
     expect(result.data.unresolvedReferences).toHaveLength(1)
     expect(result.data.missingConcepts).toHaveLength(1)
+  })
+})
+
+describe("data-agent 闭环会话对接（v1.27）", () => {
+  it("validate 自动建立服务端会话、同步目标状态并绑定已确认计划，analyze 携带完整闭环字段", async () => {
+    setUserMessages(ACP_ID, ["请分析退货率"])
+    responder = supportSearchResponder
+    const reg = await registerObjective("return_rate", "退货率")
+    expect(reg.data.decision).toBe("unsupported")
+    const objectiveId = String((reg.data.objective as Record<string, unknown>).objectiveId)
+    // 闭环会话在真正预检前保持懒加载；metric_support 只改本地核查档案。
+    expect(calls.some(call => call.url.includes("/sqlguard/sessions"))).toBe(false)
+
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "block", reason: "target_metric_reference:return_rate" } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) {
+        return { code: 200, data: { ok: true, parseable: true, issues: [] }, meta: { publishVersion: 42 } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_validate_sql", {
+      sql: "SELECT return_rate FROM returns",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(false)
+    expect(result.data.code).toBe("UNSUPPORTED_METRIC")
+
+    const analyze = calls.find(call => call.url.endsWith("/sql/analyze-intent"))
+    expect(analyze?.body).toMatchObject({
+      sessionContextId: expect.stringContaining("ctx-test-"),
+      attemptId: expect.stringMatching(/^turn-1-a-/),
+      objectiveRevision: 2,
+      planId: expect.stringContaining("plan-test-"),
+      planVersion: 1,
+      planHash: expect.stringContaining("hash-test-"),
+    })
+    expect(analyze?.body).not.toHaveProperty("objectiveBindings")
+
+    const transition = calls.find(call => call.url.includes(`/objectives/${encodeURIComponent(objectiveId)}/transitions`))
+    expect(transition?.body).toMatchObject({ toStatus: "unsupported", objectiveRevision: 1 })
+    const objectiveConfirm = calls.find(call => call.url.includes(`/objectives/${encodeURIComponent(objectiveId)}/confirmations`))
+    expect(objectiveConfirm?.body).toMatchObject({
+      confirmationId: expect.stringMatching(/^agent-uc-/),
+      objectiveRevision: "2",
+    })
+    const planCreate = calls.find(call => /\/sqlguard\/plans\/[^/]+$/.test(call.url) && call.method === "POST")
+    expect(planCreate?.body).toMatchObject({
+      objectiveId,
+      objectiveRevision: 2,
+      publishVersion: 42,
+      metric: { conceptId: "return_rate", origin: "user_explicit" },
+    })
+    const planConfirm = calls.find(call => call.url.includes("/plans/") && call.url.includes("/confirmations"))
+    expect(planConfirm?.body).toMatchObject({
+      expectedPlanHash: expect.stringContaining("hash-test-"),
+      confirmationId: expect.stringMatching(/^agent-uc-/),
+      confirmedObjectiveRevisions: ["2"],
+    })
+  })
+
+  it("多目标走 objectiveBindings，执行请求按聚合分析不携带顶层计划字段", async () => {
+    setUserMessages(ACP_ID, ["我要看退货率和取消率"])
+    responder = supportSearchResponder
+    await registerObjective("return_rate", "退货率")
+    await registerObjective("cancel_rate", "取消率")
+
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "allow", reason: "independent_query",
+          statements: [{ index: 0, kind: "SELECT", readOnly: true, parseable: true }] } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) {
+        return { code: 200, data: { ok: true, parseable: true, issues: [] }, meta: { publishVersion: 42 } }
+      }
+      if (url.pathname.endsWith("/development/execution/execute")) {
+        return { code: 200, data: { success: true, executionId: "exec_multi", columns: ["cnt"], rows: [["1"]] } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_run_sql", {
+      sql: "SELECT COUNT(*) AS cnt FROM orders",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true })
+
+    const analyze = calls.find(call => call.url.endsWith("/sql/analyze-intent"))
+    const intentBody = analyze?.body as Record<string, unknown>
+    expect(Array.isArray(intentBody.objectiveBindings)).toBe(true)
+    expect(intentBody.objectiveBindings as unknown[]).toHaveLength(2)
+    expect(intentBody).not.toHaveProperty("planId")
+    expect(intentBody).not.toHaveProperty("objectiveRevision")
+    expect((intentBody.objectiveBindings as Array<Record<string, unknown>>)[0]).toMatchObject({
+      objectiveRevision: 2,
+      planId: expect.stringContaining("plan-test-"),
+      planVersion: 1,
+      planHash: expect.stringContaining("hash-test-"),
+      statementIndexes: [],
+    })
+
+    const execute = calls.find(call => call.url.endsWith("/development/execution/execute"))
+    expect(execute?.body).toMatchObject({
+      sessionContextId: intentBody.sessionContextId,
+      attemptId: intentBody.attemptId,
+      turnId: "turn-1",
+      publishVersion: 42,
+      sqlHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+    })
+    expect(execute?.body).not.toHaveProperty("planId")
+    expect(execute?.body).not.toHaveProperty("objectiveRevision")
+  })
+
+  it("general_query 切换后端会话模式且不绑定目标/计划", async () => {
+    setUserMessages(ACP_ID, ["请分析退货率"])
+    responder = supportSearchResponder
+    const reg = await registerObjective("return_rate", "退货率")
+    expect(reg.data.decision).toBe("unsupported")
+
+    appendUserMessage(ACP_ID, "查询客户城市分布")
+    const general = await host.call("data_check_metric_support", {
+      action: "general_query", evidenceText: "查询客户城市分布",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(general.ok).toBe(true)
+
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "allow", reason: "independent_query" } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) {
+        return { code: 200, data: { ok: true, parseable: true, issues: [] }, meta: { publishVersion: 42 } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_validate_sql", {
+      sql: "SELECT city, COUNT(*) FROM customers GROUP BY city",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(true)
+
+    const modeCall = calls.find(call => /\/sessions\/[^/]+\/mode$/.test(call.url))
+    expect(modeCall?.body).toMatchObject({ mode: "general_query", reason: "查询客户城市分布" })
+    const analyze = calls.find(call => call.url.endsWith("/sql/analyze-intent"))
+    const intentBody = analyze?.body as Record<string, unknown>
+    expect(intentBody.sessionContextId).toEqual(expect.stringContaining("ctx-test-"))
+    expect(intentBody).not.toHaveProperty("planId")
+    expect(intentBody).not.toHaveProperty("objectiveBindings")
+  })
+
+  it("后端 objectives 会话无目标时映射为 objective_context_required 而非静默放行", async () => {
+    setUserMessages(ACP_ID, ["SELECT 1"])
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 409, message: "query_context_conflict: objectives 会话没有目标" }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_validate_sql", { sql: "SELECT 1" }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(false)
+    expect(result.data.code).toBe("OBJECTIVE_CONTEXT_REQUIRED")
+    expect(calls.some(call => call.url.includes("/sql/validate"))).toBe(false)
+  })
+
+  it("探查 run_sql 登记 probeId 并在执行请求中携带同一会话/目标/计划与 attempt", async () => {
+    setUserMessages(ACP_ID, ["请分析退货率"])
+    responder = supportSearchResponder
+    const reg = await registerObjective("return_rate", "退货率")
+    const objectiveId = String((reg.data.objective as Record<string, unknown>).objectiveId)
+
+    responder = url => {
+      if (url.pathname.endsWith("/sql/analyze-intent")) {
+        return { code: 200, data: { decision: "allow", reason: "coverage_probe",
+          statements: [{ index: 0, kind: "SELECT", readOnly: true, parseable: true }] } }
+      }
+      if (url.pathname.endsWith("/sql/validate")) {
+        return { code: 200, data: { ok: true, parseable: true, issues: [] }, meta: { publishVersion: 42 } }
+      }
+      if (url.pathname.endsWith("/development/execution/execute")) {
+        return { code: 200, data: { success: true, executionId: "exec_probe" } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_run_sql", {
+      sql: "SELECT COUNT(*) AS cnt FROM orders",
+      purpose: "source-coverage-probe",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result, JSON.stringify(result)).toMatchObject({ ok: true })
+
+    const probeCall = calls.find(call => /\/sqlguard\/probes\/[^/]+$/.test(call.url) && call.method === "POST")
+    expect(probeCall?.body).toMatchObject({
+      objectiveId,
+      purpose: "source-coverage-probe",
+      planHash: expect.stringContaining("hash-test-"),
+    })
+    const execute = calls.find(call => call.url.endsWith("/development/execution/execute"))
+    expect(execute?.body).toMatchObject({
+      probeId: expect.stringContaining("probe-test-"),
+      purpose: "source-coverage-probe",
+      sessionContextId: expect.stringContaining("ctx-test-"),
+      attemptId: expect.stringMatching(/^turn-1-a-/),
+      planId: expect.stringContaining("plan-test-"),
+      planHash: expect.stringContaining("hash-test-"),
+    })
+  })
+})
+
+describe("语义归一与来源推荐工具", () => {
+  it("data_normalize_semantics 透传固定版本、会话与参数，并显式暴露 stale/complete=false/unknownTerms", async () => {
+    setUserMessages(ACP_ID, ["上个月华东地区已支付订单的 GMV Top 10"])
+    responder = url => {
+      if (url.pathname.endsWith("/semantic/normalize")) {
+        return {
+          code: 200,
+          message: "ok",
+          data: {
+            publishVersion: 42,
+            currentPublishVersion: 43,
+            stale: true,
+            normalizedText: "上个月华东地区已支付订单的 gmv top 10",
+            concepts: [{ conceptId: "concept:trade.gmv", conceptKind: "metric" }],
+            candidateMetrics: [{ metricId: "metric:dw/gmv", conceptId: "concept:trade.gmv" }],
+            dimensions: [],
+            scope: { domainIds: ["bdomain:trade"] },
+            bindings: [],
+            literalCandidates: ["华东"],
+            ambiguities: [],
+            unknownTerms: ["华东大区"],
+            resourceCandidates: [],
+            warnings: ["resource_search_failed: timeout"],
+            complete: false,
+          },
+          meta: {
+            publishVersion: 42,
+            currentPublishVersion: 43,
+            stale: true,
+            warnings: [{ code: "W_SEMANTIC_NORMALIZATION", message: "resource_search_failed: timeout" }],
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_normalize_semantics", {
+      text: "上个月华东地区已支付订单的 GMV Top 10",
+      terms: ["GMV", "华东", "已支付"],
+      limit: 20,
+      filters: { layers: "dwd,dws" },
+      includeResourceCandidates: true,
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    const normalizeCall = calls.find(call => call.url.endsWith("/semantic/normalize"))
+    expect(normalizeCall?.body).toMatchObject({
+      publishVersion: 42,
+      sessionContextId: expect.stringContaining("ctx-test-"),
+      text: "上个月华东地区已支付订单的 GMV Top 10",
+      terms: ["GMV", "华东", "已支付"],
+      limit: 20,
+      filters: { layers: "dwd,dws" },
+      includeResourceCandidates: true,
+    })
+    expect(calls.filter(call => /\/sqlguard\/sessions$/.test(call.url) && call.method === "POST")).toHaveLength(1)
+    expect(result.data.complete).toBe(false)
+    expect(result.data.ambiguities).toEqual([])
+    expect(result.data.unknownTerms).toEqual(["华东大区"])
+    expect(result.data.stale).toBe(true)
+    expect(String(result.data.versionNotice)).toContain("42")
+    expect(String(result.data.versionNotice)).toContain("43")
+    expect(String(result.data.incompleteNotice)).toContain("complete=false")
+    expect(String(result.data.evidenceNotice)).toContain("不代表目标已确认或来源完整")
+    expect(result.data.warnings).toEqual([
+      { code: "W_SEMANTIC_NORMALIZATION", message: "resource_search_failed: timeout" },
+    ])
+  })
+
+  it("data_normalize_semantics 校验 text/terms 与长度限制，参数错误不发请求", async () => {
+    setUserMessages(ACP_ID, ["请分析 GMV"])
+    responder = () => {
+      throw new Error("不应发起后端请求")
+    }
+    const empty = await host.call("data_normalize_semantics", {}, agentFor(ACP_ID)) as ToolCallResult
+    expect(empty.ok).toBe(false)
+    expect(empty.error?.code).toBe("E_ARGS")
+    expect(empty.error?.message).toContain("text 与 terms 至少提供一个")
+    const tooMany = await host.call("data_normalize_semantics", {
+      terms: Array.from({ length: 65 }, (_, index) => `term-${index}`),
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(tooMany.ok).toBe(false)
+    expect(tooMany.error?.code).toBe("E_ARGS")
+    const tooLong = await host.call("data_normalize_semantics", {
+      terms: ["x".repeat(201)],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(tooLong.ok).toBe(false)
+    expect(tooLong.error?.code).toBe("E_ARGS")
+    expect(calls.some(call => call.url.endsWith("/semantic/normalize"))).toBe(false)
+  })
+
+  it("data_recommend_sources 透传目标/维度/scope 并保留 ambiguity、截断与阻塞信息", async () => {
+    setUserMessages(ACP_ID, ["请分析 GMV 按地区"])
+    responder = url => {
+      if (url.pathname.endsWith("/semantic/source-recommendations")) {
+        return {
+          code: 200,
+          message: "ok",
+          data: {
+            publishVersion: 42,
+            recommendations: [
+              {
+                rank: 1, sourceType: "metric", assetId: "metric:dw/gmv", tableId: null,
+                fieldIds: ["table:dw/orders/paid_amount"], matchReasons: ["固定发布版明确指定的 Metric"],
+                evidenceRefs: ["metric:dw/gmv"], coverageStatus: "declared",
+                policyIds: ["policy:gmv"], requirementIds: ["req:1"], grain: null,
+                missingConcepts: [], blockingReasons: [], warnings: [],
+                freshness: null, assetVersion: 3, contentHash: "hash-metric",
+              },
+              {
+                rank: 2, sourceType: "table", assetId: "table:dw/dws_gmv_daily", tableId: "table:dw/dws_gmv_daily",
+                fieldIds: [], matchReasons: ["字段绑定覆盖目标: concept:gmv"],
+                evidenceRefs: [], coverageStatus: "partial", policyIds: [], requirementIds: [],
+                grain: "day", missingConcepts: ["concept:region"],
+                blockingReasons: ["missing_required_concepts:concept:region"],
+                warnings: ["no_policy_authority: 缺少 Policy/业务确认"],
+                freshness: null, assetVersion: 1, contentHash: "hash-table",
+              },
+            ],
+            ambiguities: [{
+              type: "source", target: "concept:gmv", candidateIds: ["table:a", "table:b"],
+              message: "存在多个可覆盖必要口径的物理实现，不能自动取第一项",
+            }],
+            warnings: ["recommendations_truncated: 仅返回前 5 个候选"],
+            complete: false,
+            truncated: true,
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_recommend_sources", {
+      metricId: "metric:dw/gmv",
+      dimensionConceptIds: ["concept:region"],
+      scope: "scope:order",
+      limit: 5,
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    const recommendCall = calls.find(call => call.url.endsWith("/semantic/source-recommendations"))
+    expect(recommendCall?.body).toMatchObject({
+      publishVersion: 42,
+      sessionContextId: expect.stringContaining("ctx-test-"),
+      metricId: "metric:dw/gmv",
+      dimensionConceptIds: ["concept:region"],
+      scope: "scope:order",
+      datasource: "dw_hive_prod",
+      limit: 5,
+    })
+    expect(recommendCall?.body).not.toHaveProperty("targetConceptId")
+    expect(result.data.complete).toBe(false)
+    expect(result.data.truncated).toBe(true)
+    expect(result.data.recommendations as unknown[]).toHaveLength(2)
+    expect(result.data.ambiguities as unknown[]).toHaveLength(1)
+    expect(String(result.data.ambiguityNotice)).toContain("不能静默选择 rank=1")
+    expect(String(result.data.truncationNotice)).toContain("truncated=true")
+    expect(String(result.data.incompleteNotice)).toContain("complete=false")
+    expect(String(result.data.evidenceNotice)).toContain("不代表 source_complete")
+    expect(result.data.warnings).toEqual([
+      { code: "W_SOURCE_RECOMMENDATION", message: "recommendations_truncated: 仅返回前 5 个候选" },
+    ])
+  })
+
+  it("data_recommend_sources 可由唯一 active 目标推导 metricId/targetConceptId，无目标时拒绝", async () => {
+    setUserMessages(ACP_ID, ["请分析 gmv"])
+    const missing = await host.call("data_recommend_sources", {}, agentFor(ACP_ID)) as ToolCallResult
+    expect(missing.ok).toBe(false)
+    expect(missing.error?.code).toBe("E_ARGS")
+
+    const registered = await host.call("data_check_metric_support", {
+      action: "add",
+      targetMetric: "gmv",
+      evidenceText: "gmv",
+      targetConceptId: "concept:gmv",
+      targetAssetId: "metric:dw/gmv",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(registered.ok, JSON.stringify(registered)).toBe(true)
+
+    responder = url => {
+      if (url.pathname.endsWith("/semantic/source-recommendations")) {
+        return { code: 200, data: { publishVersion: 42, recommendations: [], ambiguities: [], warnings: [], complete: true, truncated: false } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_recommend_sources", { limit: 3 }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    const recommendCall = calls.find(call => call.url.endsWith("/semantic/source-recommendations"))
+    expect(recommendCall?.body).toMatchObject({
+      publishVersion: 42,
+      metricId: "metric:dw/gmv",
+      targetConceptId: "concept:gmv",
+      limit: 3,
+    })
+    expect(String(result.data.emptyNotice)).toContain("未返回来源候选")
+    expect(result.data.complete).toBe(true)
+  })
+
+  it("归一与来源推荐复用同一轮闭环会话；系统提示包含两个新工具及其约束", async () => {
+    setUserMessages(ACP_ID, ["请分析 GMV"])
+    responder = url => {
+      if (url.pathname.endsWith("/semantic/normalize")) {
+        return {
+          code: 200,
+          data: {
+            publishVersion: 42, concepts: [], candidateMetrics: [], dimensions: [],
+            scope: null, bindings: [], literalCandidates: [], ambiguities: [],
+            unknownTerms: [], resourceCandidates: [], warnings: [], complete: true,
+          },
+        }
+      }
+      if (url.pathname.endsWith("/semantic/source-recommendations")) {
+        return { code: 200, data: { publishVersion: 42, recommendations: [], ambiguities: [], warnings: [], complete: true, truncated: false } }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    await host.call("data_normalize_semantics", { text: "GMV" }, agentFor(ACP_ID))
+    await host.call("data_recommend_sources", { targetConceptId: "concept:gmv" }, agentFor(ACP_ID))
+    const sessionPosts = calls.filter(call => /\/sqlguard\/sessions$/.test(call.url) && call.method === "POST")
+    expect(sessionPosts).toHaveLength(1)
+    const normalizeBody = calls.find(call => call.url.endsWith("/semantic/normalize"))?.body as Record<string, unknown>
+    const recommendBody = calls.find(call => call.url.endsWith("/semantic/source-recommendations"))?.body as Record<string, unknown>
+    expect(recommendBody.sessionContextId).toBe(normalizeBody.sessionContextId)
+
+    const prompt = host.promptSections.map(section => section.text).join("\n")
+    expect(prompt).toContain("data_normalize_semantics")
+    expect(prompt).toContain("data_recommend_sources")
+    expect(prompt).toContain("不得按返回顺序任选")
+    expect(prompt).toContain("不代表 source_complete")
+    expect(prompt).toContain("data_semantic_package")
+    expect(prompt).toContain("confirmed=false 或 planValid=false")
+  })
+})
+
+describe("最小语义包工具", () => {
+  it("data_semantic_package 自动同步目标/确认计划并绑定 planId/planHash，透传参数与限制提示", async () => {
+    setUserMessages(ACP_ID, ["请分析 gmv"])
+    const registered = await host.call("data_check_metric_support", {
+      action: "add",
+      targetMetric: "gmv",
+      evidenceText: "gmv",
+      targetConceptId: "concept:gmv",
+      targetAssetId: "metric:dw/gmv",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(registered.ok, JSON.stringify(registered)).toBe(true)
+    const objectiveId = String((registered.data.objective as Record<string, unknown>).objectiveId)
+
+    responder = url => {
+      if (url.pathname.endsWith("/semantic/packages")) {
+        return {
+          code: 200,
+          message: "ok",
+          data: {
+            publishVersion: 42,
+            objectiveIds: [objectiveId],
+            planHash: "hash-test-1",
+            confirmed: true,
+            planValid: true,
+            concepts: [{ conceptId: "concept:gmv" }],
+            metrics: [{ metricId: "metric:dw/gmv", conceptId: "concept:gmv" }],
+            bindings: [],
+            sourceRecommendations: [],
+            requiredFilters: [],
+            dimensions: [],
+            timeSemantics: null,
+            joinPaths: [],
+            policies: [],
+            valueMappings: [],
+            evidenceRefs: ["concept:concept:gmv"],
+            truncated: true,
+            warnings: ["policy_payload_truncated"],
+            ambiguities: [{
+              type: "scope", target: "concept:gmv", candidateIds: ["scope:a", "scope:b"],
+              message: "存在多个 scope",
+            }],
+            reasoning: [{
+              intent: "join-path", depth: 2, limit: 5, called: true,
+              truncated: false, complete: true, resultCount: 1,
+              evidenceRefs: ["basis:1"], warnings: [],
+            }],
+          },
+          meta: {
+            publishVersion: 42,
+            currentPublishVersion: 42,
+            stale: false,
+            warnings: [{ code: "W_SEMANTIC_PACKAGE", message: "policy_payload_truncated" }],
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_semantic_package", {
+      includeReasoning: true,
+      reasoningIntents: ["join-path"],
+      maxPerSection: 30,
+      depth: 2,
+      limit: 5,
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+
+    const packageCall = calls.find(call => call.url.endsWith("/semantic/packages"))
+    expect(packageCall?.body).toMatchObject({
+      publishVersion: 42,
+      sessionContextId: expect.stringContaining("ctx-test-"),
+      objectiveIds: [objectiveId],
+      planId: expect.stringContaining("plan-test-"),
+      planVersion: 1,
+      planHash: expect.stringContaining("hash-test-"),
+      includeReasoning: true,
+      reasoningIntents: ["join-path"],
+      maxPerSection: 30,
+      datasource: "dw_hive_prod",
+      depth: 2,
+      limit: 5,
+    })
+    expect(calls.filter(call => /\/sqlguard\/sessions$/.test(call.url) && call.method === "POST")).toHaveLength(1)
+
+    expect(result.data.confirmed).toBe(true)
+    expect(result.data.planValid).toBe(true)
+    expect(result.data.truncated).toBe(true)
+    expect(result.data.planNotice).toBeUndefined()
+    expect(String(result.data.truncationNotice)).toContain("truncated=true")
+    expect(String(result.data.ambiguityNotice)).toContain("必须向用户澄清或并列展示")
+    expect(String(result.data.evidenceNotice)).toContain("不证明来源完整")
+    expect(result.data.warnings).toEqual([
+      { code: "W_SEMANTIC_PACKAGE", message: "policy_payload_truncated" },
+    ])
+    expect(result.data.reasoning as unknown[]).toHaveLength(1)
+  })
+
+  it("confirmed/planValid 为 false 或推理降级时给出明确草稿/降级提示", async () => {
+    setUserMessages(ACP_ID, ["请分析 gmv"])
+    const registered = await host.call("data_check_metric_support", {
+      action: "add",
+      targetMetric: "gmv",
+      evidenceText: "gmv",
+      targetConceptId: "concept:gmv",
+      targetAssetId: "metric:dw/gmv",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    const objectiveId = String((registered.data.objective as Record<string, unknown>).objectiveId)
+
+    responder = url => {
+      if (url.pathname.endsWith("/semantic/packages")) {
+        return {
+          code: 200,
+          data: {
+            publishVersion: 42,
+            objectiveIds: [objectiveId],
+            planHash: null,
+            confirmed: false,
+            planValid: false,
+            concepts: [],
+            metrics: [],
+            bindings: [],
+            sourceRecommendations: [],
+            requiredFilters: [],
+            dimensions: [],
+            timeSemantics: null,
+            joinPaths: [],
+            policies: [],
+            valueMappings: [],
+            evidenceRefs: [],
+            truncated: false,
+            warnings: ["plan_confirmation_missing"],
+            ambiguities: [],
+            reasoning: [{
+              intent: "join-path", depth: 1, limit: 10, called: false,
+              truncated: false, complete: false, resultCount: 0,
+              evidenceRefs: [], warnings: ["reasoning_unavailable"],
+            }],
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_semantic_package", {}, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    expect(result.data.confirmed).toBe(false)
+    expect(result.data.planValid).toBe(false)
+    expect(String(result.data.planNotice)).toContain("不能作为执行依据")
+    expect(String(result.data.reasoningNotice)).toContain("不得声称已完成相关推理结论")
+    expect(result.data.ambiguityNotice).toBeUndefined()
+  })
+
+  it("多目标语义包携带 objectiveIds 但不绑定单一计划；参数校验拒绝伪造目标与非法推理意图", async () => {
+    setUserMessages(ACP_ID, ["请分析 metric_a 和 metric_b"])
+    const first = await host.call("data_check_metric_support", {
+      action: "add",
+      targetMetric: "metric_a",
+      evidenceText: "metric_a",
+      targetConceptId: "concept:a",
+      targetAssetId: "metric:dw/a",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    const second = await host.call("data_check_metric_support", {
+      action: "add",
+      targetMetric: "metric_b",
+      evidenceText: "metric_b",
+      targetConceptId: "concept:b",
+      targetAssetId: "metric:dw/b",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    const idA = String((first.data.objective as Record<string, unknown>).objectiveId)
+    const idB = String((second.data.objective as Record<string, unknown>).objectiveId)
+
+    responder = url => {
+      if (url.pathname.endsWith("/semantic/packages")) {
+        return {
+          code: 200,
+          data: {
+            publishVersion: 42, objectiveIds: [idA, idB], planHash: null,
+            confirmed: false, planValid: false,
+            concepts: [], metrics: [], bindings: [], sourceRecommendations: [],
+            requiredFilters: [], dimensions: [], timeSemantics: null, joinPaths: [],
+            policies: [], valueMappings: [], evidenceRefs: [],
+            truncated: false, warnings: ["plan_not_bound"], ambiguities: [], reasoning: [],
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_semantic_package", {
+      objectiveIds: [idA, idB],
+      includeReasoning: false,
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    const packageCall = calls.find(call => call.url.endsWith("/semantic/packages"))
+    const packageBody = packageCall?.body as Record<string, unknown>
+    expect(packageBody.objectiveIds).toEqual([idA, idB])
+    expect(packageBody).not.toHaveProperty("planId")
+    expect(packageBody).not.toHaveProperty("planVersion")
+    expect(packageBody).not.toHaveProperty("planHash")
+    expect(packageBody.includeReasoning).toBe(false)
+
+    const unknownObjective = await host.call("data_semantic_package", {
+      objectiveIds: ["objective:forged"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(unknownObjective.ok).toBe(false)
+    expect(unknownObjective.error?.code).toBe("E_ARGS")
+    const badIntent = await host.call("data_semantic_package", {
+      reasoningIntents: ["not-an-intent"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(badIntent.ok).toBe(false)
+    expect(badIntent.error?.code).toBe("E_ARGS")
+    const conflict = await host.call("data_semantic_package", {
+      includeReasoning: false,
+      reasoningIntents: ["join-path"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(conflict.ok).toBe(false)
+    expect(conflict.error?.code).toBe("E_ARGS")
+  })
+
+  it("无 active 目标且未显式指定 objectiveIds 时失败关闭，不调用语义包接口", async () => {
+    setUserMessages(ACP_ID, ["请随便看看"])
+    responder = url => {
+      throw new Error(`不应发起请求: ${url.pathname}`)
+    }
+    const result = await host.call("data_semantic_package", {}, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(false)
+    expect(result.error?.code).toBe("E_ARGS")
+    expect(result.error?.message).toContain("没有 active 目标")
+    expect(calls.some(call => call.url.endsWith("/semantic/packages"))).toBe(false)
+  })
+})
+
+describe("澄清状态机工具（WP4）", () => {
+  const clarificationOptions = [
+    { id: "concept:new", label: "口径A", conceptId: "concept:new" },
+    { id: "concept:old", label: "口径B", conceptId: "concept:old" },
+  ]
+
+  function clarificationRow(objectiveId: string, overrides: Record<string, unknown> = {}) {
+    return {
+      clarificationId: "clr-1",
+      sessionContextId: "ctx-test-1",
+      turnId: "turn-1",
+      sourceType: "normalization",
+      sourceAnalysisId: "analysis-1",
+      objectiveId,
+      objectiveRevision: 2,
+      planId: "plan-test-1",
+      planVersion: 1,
+      planHash: "hash-test-1",
+      questionCode: "term_ambiguous",
+      term: "gmv",
+      ambiguityType: "concept",
+      optionsJson: JSON.stringify({ options: clarificationOptions, multiSelect: false }),
+      status: "open",
+      expiresAt: "2099-01-01T00:00:00",
+      createdAt: "2026-12-15T15:00:00",
+      ...overrides,
+    }
+  }
+
+  async function registerGmvObjective(): Promise<string> {
+    setUserMessages(ACP_ID, ["请分析 gmv"])
+    const registered = await host.call("data_check_metric_support", {
+      action: "add",
+      targetMetric: "gmv",
+      evidenceText: "gmv",
+      targetConceptId: "concept:gmv",
+      targetAssetId: "metric:dw/gmv",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(registered.ok, JSON.stringify(registered)).toBe(true)
+    return String((registered.data.objective as Record<string, unknown>).objectiveId)
+  }
+
+  it("create 自动绑定会话/目标/确认计划并保存候选；list 解析候选与状态", async () => {
+    const objectiveId = await registerGmvObjective()
+    const row = clarificationRow(objectiveId)
+    responder = (url, init) => {
+      if (url.pathname.endsWith("/sessions/ctx-test-1/clarifications")) {
+        if ((init.method ?? "GET") === "POST") return { code: 200, data: row }
+        return { code: 200, data: [row] }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const created = await host.call("data_clarification", {
+      action: "create",
+      sourceType: "normalization",
+      sourceAnalysisId: "analysis-1",
+      questionCode: "term_ambiguous",
+      term: "gmv",
+      ambiguityType: "concept",
+      options: clarificationOptions,
+      multiSelect: false,
+      ttlHours: 12,
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(created.ok, JSON.stringify(created)).toBe(true)
+    const createCall = calls.find(call =>
+      /\/sessions\/[^/]+\/clarifications$/.test(call.url) && call.method === "POST")
+    expect(createCall?.body).toMatchObject({
+      turnId: "turn-1",
+      sourceType: "normalization",
+      sourceAnalysisId: "analysis-1",
+      objectiveId,
+      objectiveRevision: 2,
+      planId: "plan-test-1",
+      planVersion: 1,
+      planHash: "hash-test-1",
+      questionCode: "term_ambiguous",
+      term: "gmv",
+      ambiguityType: "concept",
+      options: clarificationOptions,
+      multiSelect: false,
+      ttlHours: 12,
+      idempotencyKey: expect.stringContaining("data-agent-clarify:"),
+    })
+    expect(created.data.clarification).toMatchObject({
+      clarificationId: "clr-1",
+      status: "open",
+      options: clarificationOptions,
+      multiSelect: false,
+    })
+    expect(created.data.pendingCount).toBe(1)
+    expect(String(created.data.nextAction)).toContain("不得替用户选择")
+
+    const listed = await host.call("data_clarification", {
+      action: "list", status: "open",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(listed.ok, JSON.stringify(listed)).toBe(true)
+    expect(listed.data.clarifications as unknown[]).toHaveLength(1)
+    expect((listed.data.clarifications as Array<Record<string, unknown>>)[0]).toMatchObject({
+      clarificationId: "clr-1",
+      options: clarificationOptions,
+    })
+    expect(listed.data.warnings).toEqual([])
+  })
+
+  it("跨 turn 自动匹配用户回复的候选并应用答案，更新本地目标并清理待回答状态", async () => {
+    const objectiveId = await registerGmvObjective()
+    const row = clarificationRow(objectiveId)
+    responder = (url, init) => {
+      if (/\/sessions\/[^/]+\/clarifications$/.test(url.pathname) && (init.method ?? "GET") === "POST") {
+        return { code: 200, data: row }
+      }
+      if (url.pathname.endsWith("/clarifications/clr-1")) {
+        return { code: 200, data: { ...row, status: "open" } }
+      }
+      if (url.pathname.endsWith("/clarifications/clr-1/answers")) {
+        return {
+          code: 200,
+          data: {
+            ...row,
+            status: "answered",
+            objectiveRevision: 3,
+            answerJson: JSON.stringify({
+              optionIds: ["concept:new"],
+              freeText: null,
+              requiresRenormalization: false,
+              appliedConceptId: "concept:new",
+              appliedAssetId: "metric:dw/gmv_new",
+              appliedMetricId: "metric:dw/gmv_new",
+              appliedObjectiveRevision: 3,
+              planChangeRequired: true,
+              answeredAt: "2026-12-15T15:05:00",
+            }),
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const created = await host.call("data_clarification", {
+      action: "create",
+      sourceType: "normalization",
+      questionCode: "term_ambiguous",
+      term: "gmv",
+      ambiguityType: "concept",
+      options: clarificationOptions,
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(created.ok, JSON.stringify(created)).toBe(true)
+
+    advanceTurn(ACP_ID, "选口径A")
+    const answered = await host.call("data_clarification", {
+      action: "answer",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(answered.ok, JSON.stringify(answered)).toBe(true)
+    const answerCall = calls.find(call => call.url.endsWith("/clarifications/clr-1/answers"))
+    expect(answerCall?.body).toMatchObject({
+      optionIds: ["concept:new"],
+      expectedObjectiveRevision: 2,
+      expectedPlanHash: "hash-test-1",
+      createNewObjectiveRevision: true,
+      idempotencyKey: expect.stringContaining("data-agent-answer:clr-1:"),
+    })
+    expect(answerCall?.body).not.toHaveProperty("freeText")
+    expect(answered.data.recovered).toBe(true)
+    expect(answered.data.applied).toMatchObject({
+      objectiveId,
+      objectiveRevision: 3,
+      conceptId: "concept:new",
+      assetId: "metric:dw/gmv_new",
+      metricId: "metric:dw/gmv_new",
+      planChangeRequired: true,
+      requiresRenormalization: false,
+    })
+    expect(answered.data.objective).toMatchObject({
+      objectiveId,
+      targetConceptId: "concept:new",
+      targetAssetId: "metric:dw/gmv_new",
+      status: "unchecked",
+      activatedTurnId: "turn-2",
+    })
+    expect(answered.data.pendingCount).toBe(0)
+    expect(String(answered.data.nextAction)).toContain("重新完成目标核查")
+
+    const again = await host.call("data_clarification", {
+      action: "answer",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(again.ok).toBe(false)
+    expect(again.error?.code).toBe("E_ARGS")
+    expect(again.error?.message).toContain("E_CLARIFICATION_NOT_FOUND")
+  })
+
+  it("用户回复未命中候选且只有一个待回答问题时以 freeText 提交并要求重新归一", async () => {
+    const objectiveId = await registerGmvObjective()
+    const row = clarificationRow(objectiveId)
+    responder = (url, init) => {
+      if (/\/sessions\/[^/]+\/clarifications$/.test(url.pathname) && (init.method ?? "GET") === "POST") {
+        return { code: 200, data: row }
+      }
+      if (url.pathname.endsWith("/clarifications/clr-1")) {
+        return { code: 200, data: { ...row, status: "open" } }
+      }
+      if (url.pathname.endsWith("/clarifications/clr-1/answers")) {
+        return {
+          code: 200,
+          data: {
+            ...row,
+            status: "answered",
+            answerJson: JSON.stringify({
+              optionIds: [],
+              freeText: "我补充说明一下口径",
+              requiresRenormalization: true,
+              appliedConceptId: null,
+              appliedAssetId: null,
+              appliedMetricId: null,
+              appliedObjectiveRevision: null,
+              planChangeRequired: true,
+              answeredAt: "2026-12-15T15:05:00",
+            }),
+          },
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    await host.call("data_clarification", {
+      action: "create",
+      sourceType: "normalization",
+      questionCode: "term_ambiguous",
+      term: "gmv",
+      ambiguityType: "concept",
+      options: clarificationOptions,
+    }, agentFor(ACP_ID))
+
+    advanceTurn(ACP_ID, "我补充说明一下口径")
+    const result = await host.call("data_clarification", {
+      action: "answer",
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    const answerCall = calls.find(call => call.url.endsWith("/clarifications/clr-1/answers"))
+    expect(answerCall?.body).toMatchObject({ freeText: "我补充说明一下口径" })
+    expect(answerCall?.body).not.toHaveProperty("optionIds")
+    expect(answerCall?.body).not.toHaveProperty("createNewObjectiveRevision")
+    expect(result.data.answer).toMatchObject({
+      requiresRenormalization: true,
+      freeText: "我补充说明一下口径",
+    })
+    expect(result.data.applied).toMatchObject({ conceptId: null, requiresRenormalization: true })
+    expect(String(result.data.nextAction)).toContain("data_normalize_semantics")
+    expect(result.data.objective).toMatchObject({
+      objectiveId,
+      targetConceptId: "concept:gmv",
+      targetAssetId: "metric:dw/gmv",
+    })
+  })
+
+  it("创建参数与 review 引导校验：非法来源/缺问题码/空候选/重复候选被拒，系统提示包含澄清恢复规则", async () => {
+    setUserMessages(ACP_ID, ["请分析 gmv"])
+    const invalidCases: Array<Record<string, unknown>> = [
+      { action: "create", sourceType: "unknown", questionCode: "q1", options: clarificationOptions },
+      { action: "create", sourceType: "normalization", questionCode: "", options: clarificationOptions },
+      { action: "create", sourceType: "normalization", questionCode: "q1", options: [] },
+      { action: "create", sourceType: "normalization", questionCode: "q1", options: [{ id: "a" }, { id: "a" }] },
+      { action: "unknown" },
+    ]
+    for (const args of invalidCases) {
+      const result = await host.call("data_clarification", args, agentFor(ACP_ID)) as ToolCallResult
+      expect(result.ok, JSON.stringify(args)).toBe(false)
+      expect(result.error?.code).toBe("E_ARGS")
+    }
+    expect(calls.some(call => /\/clarifications$/.test(call.url))).toBe(false)
+
+    const prompt = host.promptSections.map(section => section.text).join("\n")
+    expect(prompt).toContain("data_clarification(action=create)")
+    expect(prompt).toContain("data_clarification(action=answer)")
+    expect(prompt).toContain("clarificationRequired=true")
+    expect(prompt).toContain("stale/expired")
   })
 })
