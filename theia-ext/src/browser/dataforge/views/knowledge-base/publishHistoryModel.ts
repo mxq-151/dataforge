@@ -31,7 +31,7 @@ export const RESOURCE_TYPES: ResourceTypeInfo[] = [
   { entityType: 'SourceField', label: '字段' },
   { entityType: 'Metric', label: '指标' },
   { entityType: 'Dimension', label: '维度' },
-  { entityType: 'BusinessTerm', label: '业务术语' },
+  { entityType: 'Concept', label: '业务概念' },
   { entityType: 'BusinessEntity', label: '业务实体' },
   { entityType: 'BusinessRelation', label: '业务关系' },
   { entityType: 'CleaningRule', label: '清洗规则' },
@@ -461,12 +461,15 @@ export function resolveDomainsFor(
   if (!kind) {
     return [];
   }
-  const domainCode = toRow(
+  const row = toRow(
     kind,
     { assetId, entityType, state: 'published', assetVersion: 0 },
-    detail as AssetDetailVO | undefined
-  ).domainCode;
-  return domainCode ? [domainCode] : [];
+    detail as AssetDetailVO | undefined,
+    undefined,
+    { allowAmbiguousFourSegmentTable: true }
+  );
+  // 发布历史的域筛选保留“一资产可属多域”：返回全部关联表的域，而不是主表域。
+  return row.domainCodes;
 }
 
 /** 域展开下单个资源条目（域归属已在装载阶段解析好；空数组 = 未分类）。 */

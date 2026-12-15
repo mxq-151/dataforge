@@ -13,7 +13,7 @@ import './AssetApprovalTab.css';
 const ENTITY_TYPES = [
   'BusinessEntity',
   'BusinessRelation',
-  'BusinessTerm',
+  'Concept',
   'BusinessDomain',
   'Metric',
   'CleaningRule',

@@ -71,6 +71,22 @@
   border-color: #4a4a4a;
 }
 
+/* ── 左树表分组：db.table 较长，优先把空间留给表名 ── */
+.ontology-asset-tab__table-group {
+  min-width: 0;
+}
+
+.ontology-asset-tab__table-group .ontology-panel__count {
+  flex-shrink: 0;
+}
+
+/* ── 来源表徽章 ── */
+.ontology-panel__badge--table {
+  font-family: Menlo, Monaco, 'Courier New', monospace;
+  color: #9cdcfe;
+  border-color: rgba(110, 163, 216, 0.45);
+}
+
 /* ── 左树底部统计行 ── */
 .ontology-asset-tab__tree-footer {
   flex-shrink: 0;

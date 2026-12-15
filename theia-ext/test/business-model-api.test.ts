@@ -157,32 +157,26 @@ describe('businessModelApi', () => {
     assert.equal('targets' in businessModelApi, false);
   });
 
-  test('术语列表从 /v2/assets 读：展开详情、映射关系域，并在客户端筛选/分页', async () => {
+  test('术语列表读取 v1.27 Concept：完整 namespace.code、别名、域与客户端筛选/分页', async () => {
     responder = assetsResponder([
       assetFixture(
-        'term:t_credit',
-        'BusinessTerm',
+        'concept:olist.t_credit',
+        'Concept',
         {
-          termCode: 't_credit',
-          canonicalName: '信用额度',
-          locale: 'zh-CN',
-          definition: '客户可用额度',
-          status: 'active',
-          owner: '张数',
+          namespace: 'olist', code: 't_credit', conceptKind: 'other',
+          canonicalName: '信用额度', locale: 'zh-CN', definition: '客户可用额度',
+          status: 'published', owner: '张数',
           aliases: [{ aliasId: 'a1', alias: '授信额度', locale: 'zh-CN', source: 'manual', status: 'approved' }],
           ambiguityFlag: false
         },
         { inBusinessDomain: 'bdomain:customer' }
       ),
       assetFixture(
-        'term:t_risk',
-        'BusinessTerm',
+        'concept:olist.t_risk',
+        'Concept',
         {
-          termCode: 't_risk',
-          canonicalName: '风险敞口',
-          locale: 'zh-CN',
-          status: 'draft',
-          owner: '李风控',
+          namespace: 'olist', code: 't_risk', conceptKind: 'other',
+          canonicalName: '风险敞口', locale: 'zh-CN', status: 'draft', owner: '李风控',
           ambiguityFlag: true
         },
         { inBusinessDomain: 'bdomain:risk' },
@@ -192,61 +186,57 @@ describe('businessModelApi', () => {
 
     const all = await businessModelApi.pageTerms({ size: 200 });
     assert.equal(all.data.total, 2);
-    assert.equal(all.data.records[0].termCode, 't_credit');
+    assert.equal(all.data.records[0].termCode, 'olist.t_credit');
     assert.equal(all.data.records[0].domainCode, 'customer');
     assert.equal(all.data.records[1].status, 'draft');
     assert.equal(all.data.records[1].ambiguityFlag, true);
-    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessTerm&includeDeleted=false&offset=0&limit=500'));
+    assert.ok(called('/api/ontology/v2/assets?entityType=Concept&includeDeleted=false&offset=0&limit=500'));
     assert.equal(called('/api/ontology/v1/business-terms'), false, '不应再调用 v1 术语列表');
 
     assert.deepEqual(
       (await businessModelApi.pageTerms({ keyword: '授信' })).data.records.map(record => record.termCode),
-      ['t_credit'],
+      ['olist.t_credit'],
       '关键词应命中别名'
     );
     assert.deepEqual(
       (await businessModelApi.pageTerms({ domainCode: 'customer' })).data.records.map(record => record.termCode),
-      ['t_credit']
+      ['olist.t_credit']
     );
     assert.deepEqual(
       (await businessModelApi.pageTerms({ status: 'active' })).data.records.map(record => record.termCode),
-      ['t_credit']
+      ['olist.t_credit']
     );
     assert.deepEqual(
       (await businessModelApi.pageTerms({ ambiguityFlag: 'true' })).data.records.map(record => record.termCode),
-      ['t_risk']
+      ['olist.t_risk']
     );
     const secondPage = await businessModelApi.pageTerms({ current: 2, size: 1 });
-    assert.deepEqual(secondPage.data.records.map(record => record.termCode), ['t_risk']);
+    assert.deepEqual(secondPage.data.records.map(record => record.termCode), ['olist.t_risk']);
     assert.equal(secondPage.data.pages, 2);
   });
 
-  test('术语详情从 /v2/assets?assetId= 读，映射别名与内容摘要', async () => {
+  test('术语详情按 concept:{namespace}.{code} 读取，映射别名与内容摘要', async () => {
     responder = assetsResponder([
       assetFixture(
-        'term:t_credit',
-        'BusinessTerm',
+        'concept:olist.t_credit',
+        'Concept',
         {
-          termCode: 't_credit',
-          canonicalName: '信用额度',
-          locale: 'zh-CN',
-          status: 'active',
-          owner: '张数',
-          aliases: [{ aliasId: 'a1', alias: '授信额度', locale: 'zh-CN', source: 'manual', status: 'approved' }],
-          denotations: [{ targetType: 'metric', targetRef: 'metric:warehouse.credit_limit' }]
+          namespace: 'olist', code: 't_credit', conceptKind: 'other',
+          canonicalName: '信用额度', locale: 'zh-CN', status: 'published', owner: '张数',
+          aliases: [{ aliasId: 'a1', alias: '授信额度', locale: 'zh-CN', source: 'manual', status: 'approved' }]
         },
         { inBusinessDomain: 'bdomain:customer' }
       )
     ]);
 
-    const detail = await businessModelApi.termDetail('t_credit');
+    const detail = await businessModelApi.termDetail('olist.t_credit');
 
-    assert.ok(called('/api/ontology/v2/assets/detail?assetId=term%3At_credit'));
-    assert.equal(detail.data.id, 'term:t_credit');
+    assert.ok(called('/api/ontology/v2/assets/detail?assetId=concept%3Aolist.t_credit'));
+    assert.equal(detail.data.id, 'concept:olist.t_credit');
+    assert.equal(detail.data.termCode, 'olist.t_credit');
     assert.equal(detail.data.domainCode, 'customer');
     assert.equal(detail.data.aliases[0].id, 'a1');
     assert.equal(detail.data.aliases[0].alias, '授信额度');
-    assert.equal(detail.data.denotations[0].targetRef, 'metric:warehouse.credit_limit');
     assert.equal(detail.data.payloadDigest, 'h');
     assert.deepEqual(detail.data.warnings, []);
   });

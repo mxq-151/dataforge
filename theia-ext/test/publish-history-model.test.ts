@@ -201,7 +201,7 @@ describe('资源类型清单', () => {
       'SourceField',
       'Metric',
       'Dimension',
-      'BusinessTerm',
+      'Concept',
       'BusinessEntity',
       'BusinessRelation',
       'CleaningRule',

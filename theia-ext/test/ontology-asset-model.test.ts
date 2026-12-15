@@ -1,25 +1,33 @@
 /**
  * 本体资产页签模型层（ontologyAssetModel）单测。
  *
- * 核心是「按域划分」的归属链路：资产 → 关系（字段/表引用）→ 父表 →
- * 表名规范解析业务域（utils/tableConvention）；关系缺失回退 payload 表名字段；
- * 全部解析不出归未分类。另覆盖行标题/副标题的回退次序。
+ * 核心是「按主来源表分组」的归属链路：sourceTable → 关系/计算口径/目标字段 →
+ * 清洗资产路径；新身份字段必须结合已发布表目录识别，不能按段数猜测。
+ * 每条资产只归一个主表，跨表引用保留在 tableIds；另覆盖业务域辅助解析、
+ * 表分组排序、搜索文本与行标题/副标题回退次序。
  */
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   KIND_CONFIG,
   UNCLASSIFIED_KEY,
+  UNLINKED_TABLE_KEY,
   buildTableDetails,
   collectPublishedAssets,
+  createTableDirectory,
   domainsOfTableIds,
   fieldOrdinal,
+  groupRowsByTable,
   leafOf,
   parentTableId,
   resolveParentTableId,
+  resolveBareTableName,
+  resolveTableRef,
+  rowSearchText,
   relList,
   rowSubtitle,
   rowTitle,
+  tableLayerOfLabel,
   toRow,
   toRowFromPublished,
   type OntologyAssetKind
@@ -64,99 +72,321 @@ describe('assetId 工具', () => {
   });
 });
 
-describe('toRow 域归属', () => {
-  test('指标：fromField → 父表 → 业务域 sales', () => {
+describe('toRow 主表归属与业务域', () => {
+  const NEW_ORDER = 'table:hive/olist_dwd/dwd_olist_order_fact_d';
+  const NEW_ORDER_FIELD = `${NEW_ORDER}/order_id`;
+  const NEW_ITEM = 'table:hive/olist_dwd/dwd_olist_order_item_fact_d';
+  const NEW_ITEM_FIELD = `${NEW_ITEM}/order_id`;
+  const NEW_CUSTOMER = 'table:hive/olist_ods/olist_customers';
+  const NEW_CUSTOMER_FIELD = `${NEW_CUSTOMER}/customer_unique_id`;
+  const directory = createTableDirectory([TABLE, TABLE2, NEW_ORDER, NEW_ITEM, NEW_CUSTOMER]);
+
+  function summary(assetId: string, entityType: string) {
+    return { assetId, entityType, state: 'published', assetVersion: 1 };
+  }
+
+  test('指标：fromField → 精确父表，业务域仅作辅助信息', () => {
     const row = toRow(
       'metric',
-      { assetId: 'metric:gmv', entityType: 'Metric', state: 'published', assetVersion: 2 },
-      detailOf('metric:gmv', { name: '成交总额', code: 'GMV', unit: '元' }, { fromField: [FIELD], timeField: [FIELD] })
+      summary('metric:gmv', 'Metric'),
+      detailOf('metric:gmv', { name: '成交总额', code: 'GMV', unit: '元' }, { fromField: [FIELD], timeField: [FIELD] }),
+      directory
     );
+    assert.equal(row.tableId, TABLE);
+    assert.equal(row.tableKey, TABLE);
+    assert.equal(row.tableLabel, 'dw.dwd_sales_order_d');
+    assert.deepEqual(row.tableIds, [TABLE]);
     assert.equal(row.domainCode, 'sales');
     assert.deepEqual(row.domainCodes, ['sales']);
-    assert.deepEqual(row.tableIds, [TABLE]);
   });
 
-  test('指标：关系缺失回退 payload.sourceTable', () => {
+  test('指标：sourceTable 裸表名可映射到已发布表，且优先于关系', () => {
+    const payment = 'table:hive/olist_dwd/dwd_payment_trade_d';
+    const dir = createTableDirectory([...directory.ids, payment]);
     const row = toRow(
       'metric',
-      { assetId: 'metric:rate', entityType: 'Metric', state: 'published', assetVersion: 1 },
-      detailOf('metric:rate', { name: '支付成功率', sourceTable: 'dw.dwd_payment_trade_d' }, {})
+      summary('metric:rate', 'Metric'),
+      detailOf('metric:rate', { sourceTable: 'dwd_payment_trade_d' }, { fromField: [FIELD] }),
+      dir
     );
+    assert.equal(row.tableId, payment);
+    assert.equal(row.tableLabel, 'olist_dwd.dwd_payment_trade_d');
+    assert.deepEqual(row.tableIds, [payment, TABLE]);
     assert.equal(row.domainCode, 'payment');
-    assert.deepEqual(row.tableIds, []);
   });
 
-  test('指标：payload 内层包裹形态（payload.payload / payload.relations）也能解出', () => {
+  test('sourceTable 指向未发布表：保留显式 db.table 独立成组，但不伪造 tableId', () => {
+    const row = toRow(
+      'metric',
+      summary('metric:rate', 'Metric'),
+      detailOf('metric:rate', { sourceTable: 'dw.dwd_payment_trade_d' }, {}),
+      directory
+    );
+    assert.equal(row.tableId, null);
+    assert.equal(row.tableKey, 'name:dw.dwd_payment_trade_d');
+    assert.equal(row.tableLabel, 'dw.dwd_payment_trade_d');
+    assert.equal(row.domainCode, 'payment');
+  });
+
+  test('payload 内层包裹形态（payload.payload / payload.relations）也能解出', () => {
     const wrapped = detailOf('metric:nested', {}, {});
     (wrapped as unknown as Record<string, unknown>).payload = {
       payload: { name: '净成交额' },
       relations: { fromField: [FIELD] }
     };
-    const row = toRow(
-      'metric',
-      { assetId: 'metric:nested', entityType: 'Metric', state: 'published', assetVersion: 1 },
-      wrapped
-    );
+    const row = toRow('metric', summary('metric:nested', 'Metric'), wrapped, directory);
+    assert.equal(row.tableId, TABLE);
     assert.equal(row.domainCode, 'sales');
   });
 
-  test('清洗规则：targetsField → 父表', () => {
-    const row = toRow(
-      'cleaning',
-      { assetId: 'cleaning:r1', entityType: 'CleaningRule', state: 'published', assetVersion: 1 },
-      detailOf('cleaning:r1', { ruleCode: 'R1' }, { targetsField: [FIELD2] })
+  test('新三段表身份：不能把 hive/db/field 误判成表，必须由表目录识别', () => {
+    const withoutDirectory = toRow(
+      'quality',
+      summary('quality:q1', 'QualityRule'),
+      detailOf('quality:q1', {}, { on: [NEW_ORDER_FIELD] })
     );
-    assert.equal(row.domainCode, 'customer');
+    assert.equal(withoutDirectory.tableId, null);
+    assert.equal(withoutDirectory.tableKey, UNLINKED_TABLE_KEY);
+
+    const row = toRow(
+      'quality',
+      summary('quality:q1', 'QualityRule'),
+      detailOf('quality:q1', {}, { on: [NEW_ORDER_FIELD] }),
+      directory
+    );
+    assert.equal(row.tableId, NEW_ORDER);
+    assert.equal(row.tableLabel, 'olist_dwd.dwd_olist_order_fact_d');
   });
 
-  test('清洗版本：appliesToField 与 payload.sourceTable（资产 id 形态）', () => {
+  test('清洗规则：targetsField → 父表；不再产生 unique/city 这类伪分组', () => {
     const row = toRow(
       'cleaning',
-      { assetId: 'cleaningversion:v1', entityType: 'CleaningVersion', state: 'published', assetVersion: 1 },
+      summary('cleaning:r1', 'CleaningRule'),
+      detailOf('cleaning:r1', { ruleCode: 'R1' }, { targetsField: [NEW_CUSTOMER_FIELD] }),
+      directory
+    );
+    assert.equal(row.tableId, NEW_CUSTOMER);
+    assert.equal(row.tableLabel, 'olist_ods.olist_customers');
+    assert.equal(row.domainCode, null);
+  });
+
+  test('清洗版本：sourceTable 是主表，appliesToField 的其他表保留在 tableIds', () => {
+    const row = toRow(
+      'cleaning',
+      summary('cleaningversion:v1', 'CleaningVersion'),
       detailOf(
         'cleaningversion:v1',
         { sourceTable: TABLE2, rulesetCode: 'RS1' },
         { appliesToField: [FIELD] }
-      )
+      ),
+      directory
     );
-    // 主域取关系展开的第一个（sales），sourceTable 的 customer 保留在 domainCodes
-    assert.equal(row.domainCode, 'sales');
+    assert.equal(row.tableId, TABLE2);
+    assert.deepEqual(row.tableIds, [TABLE2, TABLE]);
+    assert.deepEqual(row.domainCodes, ['customer', 'sales']);
+  });
+
+  test('质检规则：sourceTable 优先于 on 中的维度表，跨表只归主表一次', () => {
+    const row = toRow(
+      'quality',
+      summary('quality:q9', 'QualityRule'),
+      detailOf(
+        'quality:q9',
+        { sourceTable: 'dwd_olist_order_item_fact_d' },
+        { on: ['table:hive/olist_dim/dim_olist_product', NEW_ITEM] }
+      ),
+      directory
+    );
+    assert.equal(row.tableId, NEW_ITEM);
+    assert.deepEqual(row.tableIds, [NEW_ITEM]);
+  });
+
+  test('质检无 sourceTable 时按 on 的顺序确定主表，全部 on 表保留', () => {
+    const row = toRow(
+      'quality',
+      summary('quality:q1', 'QualityRule'),
+      detailOf('quality:q1', { ruleType: 'not_null' }, { on: [TABLE, FIELD2] }),
+      directory
+    );
+    assert.equal(row.tableId, TABLE);
+    assert.deepEqual(row.tableIds, [TABLE, TABLE2]);
     assert.deepEqual(row.domainCodes, ['sales', 'customer']);
   });
 
-  test('质检规则：on 可混指表与字段', () => {
+  test('计算口径 JSON 字符串中的 fromField 可作为关系缺失时的兜底', () => {
     const row = toRow(
-      'quality',
-      { assetId: 'qualityrule:q1', entityType: 'QualityRule', state: 'published', assetVersion: 1 },
-      detailOf('qualityrule:q1', { ruleType: 'not_null', severity: 'P1' }, { on: [TABLE, FIELD2] })
+      'metric',
+      summary('metric:m', 'Metric'),
+      detailOf(
+        'metric:m',
+        { computation: JSON.stringify({ kind: 'agg', fromField: [NEW_ORDER_FIELD] }) },
+        {}
+      ),
+      directory
     );
-    assert.equal(row.domainCode, 'sales');
-    assert.deepEqual(row.domainCodes, ['sales', 'customer']);
+    assert.equal(row.tableId, NEW_ORDER);
   });
 
-  test('详情缺失：域为 null（未分类），标题退回 assetId 末段', () => {
+  test('清洗行级规则无 targetsField：target.fields 与 assetId 路径都能归属', () => {
+    const byTarget = toRow(
+      'cleaning',
+      summary('cleaning:hive/olist_ods/olist_orders/rs/v4/cln_x', 'CleaningRule'),
+      detailOf('cleaning:r', { target: JSON.stringify({ fields: [NEW_CUSTOMER_FIELD], level: 'field' }) }, {}),
+      directory
+    );
+    assert.equal(byTarget.tableId, NEW_CUSTOMER);
+
+    const byPath = toRow(
+      'cleaning',
+      summary('cleaning:hive/olist_ods/olist_customers/rs_olist/v4/cln_row_dedup', 'CleaningRule'),
+      detailOf('cleaning:r', { target: { fields: [], level: 'row' } }, { targetsField: [] }),
+      directory
+    );
+    assert.equal(byPath.tableId, NEW_CUSTOMER);
+  });
+
+  test('质检 keyColumns 可在 on 缺失时提供字段证据', () => {
     const row = toRow(
       'quality',
-      { assetId: 'qualityrule:orphan', entityType: 'QualityRule', state: 'published', assetVersion: 1 },
-      undefined
+      summary('quality:q2', 'QualityRule'),
+      detailOf('quality:q2', { keyColumns: [NEW_ITEM_FIELD] }, { on: [] }),
+      directory
     );
+    assert.equal(row.tableId, NEW_ITEM);
+  });
+
+  test('详情缺失：归未关联表，标题退回 assetId 末段', () => {
+    const row = toRow(
+      'quality',
+      summary('qualityrule:orphan', 'QualityRule'),
+      undefined,
+      directory
+    );
+    assert.equal(row.tableId, null);
+    assert.equal(row.tableKey, UNLINKED_TABLE_KEY);
+    assert.equal(row.tableLabel, null);
     assert.equal(row.domainCode, null);
     assert.equal(rowTitle('quality', row), 'orphan');
     assert.equal(rowSubtitle('quality', row), '');
   });
 
-  test('表名不符合规范：归未分类', () => {
+  test('表真实存在但名称不规范：仍按表分组，业务域为空而不是未关联', () => {
+    const custom = 'table:hive/olist_ods/olist_orders';
+    const row = toRow(
+      'quality',
+      summary('quality:x', 'QualityRule'),
+      detailOf('quality:x', {}, { on: [`${custom}/order_id`] }),
+      createTableDirectory([custom])
+    );
+    assert.equal(row.tableId, custom);
+    assert.equal(row.domainCode, null);
+    assert.equal(groupRowsByTable([row])[0].label, 'olist_ods.olist_orders');
+  });
+
+  test('表业务域声明优先于表名规范，并清理 bdomain 前缀', () => {
+    const table = 'table:hive/olist_dws/dws_olist_customer_m';
+    const publishedTable = {
+      assetId: table,
+      assetVersion: 1,
+      entityType: 'SourceEntity',
+      contentHash: null,
+      publishedAt: null,
+      payload: {
+        payload: { table: 'dws_olist_customer_m', db: 'olist_dws', businessDomains: ['customer'] },
+        relations: { belongsToBusinessDomain: ['bdomain:order'] }
+      }
+    };
+    const dir = createTableDirectory([publishedTable]);
     const row = toRow(
       'metric',
-      { assetId: 'metric:x', entityType: 'Metric', state: 'published', assetVersion: 1 },
-      detailOf('metric:x', {}, { fromField: ['table:cluster/catalog/dw/date_dim/d'] })
+      summary('metric:m', 'Metric'),
+      detailOf('metric:m', { sourceTable: 'dws_olist_customer_m' }, {}),
+      dir
     );
-    assert.equal(row.domainCode, null);
+    assert.equal(row.tableId, table);
+    assert.deepEqual(row.domainCodes, ['customer', 'order']);
+  });
+
+  test('显式 db.table 不跨库兜底；同名裸表有歧义时不猜', () => {
+    const one = 'table:hive/db1/same_table';
+    const two = 'table:hive/db2/same_table';
+    const dir = createTableDirectory([one, two]);
+    assert.equal(resolveBareTableName('db1.same_table', dir), one);
+    assert.equal(resolveBareTableName('other.same_table', dir), null);
+    assert.equal(resolveBareTableName('same_table', dir), null);
+  });
+
+  test('旧字段 ID 即使不在目录中，也只有至少 5 段才按结构取父表', () => {
+    assert.equal(resolveTableRef(FIELD, createTableDirectory()), TABLE);
+    assert.equal(
+      resolveTableRef('table:hive/olist_ads/ads_sales/gmv', createTableDirectory()),
+      null
+    );
+  });
+});
+
+describe('按表分组与搜索', () => {
+  const tableA = 'table:hive/olist_ads/ads_olist_sales_overview_d';
+  const tableD = 'table:hive/olist_dwd/dwd_olist_order_fact_d';
+  function row(assetId: string, tableId: string | null, label: string | null, title: string) {
+    return {
+      assetId,
+      entityType: 'Metric',
+      state: 'published',
+      assetVersion: 1,
+      payload: { name: title },
+      relations: {},
+      tableId,
+      tableKey: tableId ?? UNLINKED_TABLE_KEY,
+      tableLabel: label,
+      tableIds: tableId ? [tableId] : [],
+      domainCode: null,
+      domainCodes: []
+    };
+  }
+
+  test('分层兼容表名前缀与 olist_ods 这类库名前缀', () => {
+    assert.equal(tableLayerOfLabel('olist_dwd.dwd_orders_d'), 'dwd');
+    assert.equal(tableLayerOfLabel('olist_ods.olist_orders'), 'ods');
+    assert.equal(tableLayerOfLabel('dwd_orders_d'), 'dwd');
+    assert.equal(tableLayerOfLabel('olist_orders'), null);
+  });
+
+  test('分层排序 ODS→DIM→DWD→DWS→ADS，未关联表最后，组内不复制资产', () => {
+    const ods = row('metric:o', 'table:hive/olist_ods/olist_orders', 'olist_ods.olist_orders', 'O');
+    const ads = row('metric:a', tableA, 'olist_ads.ads_olist_sales_overview_d', 'A');
+    const dwd = row('metric:b', tableD, 'olist_dwd.dwd_olist_order_fact_d', 'B');
+    const orphan = row('metric:c', null, null, 'C');
+    const groups = groupRowsByTable([ads, orphan, dwd, ods, { ...ads, assetId: 'metric:a2' }]);
+    assert.deepEqual(groups.map(group => group.key), [
+      'table:hive/olist_ods/olist_orders',
+      tableD,
+      tableA,
+      UNLINKED_TABLE_KEY
+    ]);
+    assert.deepEqual(groups.map(group => group.rows.length), [1, 1, 2, 1]);
+    assert.equal(groups[3].label, '未关联表');
+  });
+
+  test('搜索文本包含主表名和全部关联表 ID，搜表名可命中整组', () => {
+    const item = row('metric:a', tableA, 'olist_ads.ads_olist_sales_overview_d', '成交总额');
+    assert.ok(rowSearchText('metric', item).includes('ads_olist_sales_overview_d'));
+    assert.ok(rowSearchText('metric', item).includes('olist_ads'));
+    assert.ok(rowSearchText('metric', item).includes('成交总额'));
   });
 });
 
 describe('行标题 / 副标题', () => {
-  const base = { state: 'published', assetVersion: 1, domainCode: null, domainCodes: [], tableIds: [] };
+  const base = {
+    state: 'published',
+    assetVersion: 1,
+    tableId: null,
+    tableKey: UNLINKED_TABLE_KEY,
+    tableLabel: null,
+    domainCode: null,
+    domainCodes: [],
+    tableIds: []
+  };
 
   test('指标优先 name，其次 code', () => {
     const noName = { assetId: 'metric:gmv', entityType: 'Metric', payload: { code: 'GMV' }, relations: {}, ...base };
@@ -192,6 +422,7 @@ describe('页签配置', () => {
     const kinds: OntologyAssetKind[] = ['metric', 'cleaning', 'quality'];
     assert.equal(Object.keys(KIND_CONFIG).length, kinds.length);
     assert.equal(UNCLASSIFIED_KEY, '__unclassified__');
+    assert.equal(UNLINKED_TABLE_KEY, '__unlinked_table__');
   });
 });
 
@@ -213,7 +444,7 @@ describe('toRowFromPublished（/publish/assets 行 → 行）', () => {
     };
   }
 
-  test('包裹形态解出：标题取内层 payload.name，域取内层 relations.fromField', () => {
+  test('包裹形态解出：标题取内层 payload.name，主表取内层 relations.fromField', () => {
     const row = toRowFromPublished(
       'metric',
       publishedOf('metric:gmv', 'Metric', {
@@ -225,6 +456,7 @@ describe('toRowFromPublished（/publish/assets 行 → 行）', () => {
     assert.equal(row.assetVersion, 2);
     assert.equal(rowTitle('metric', row), '成交总额');
     assert.equal(rowSubtitle('metric', row), 'GMV');
+    assert.equal(row.tableId, TABLE);
     assert.equal(row.domainCode, 'sales');
     assert.deepEqual(row.tableIds, [TABLE]);
   });
@@ -235,12 +467,14 @@ describe('toRowFromPublished（/publish/assets 行 → 行）', () => {
       publishedOf('cleaning:r1', 'CleaningRule', { ruleCode: 'R1', action: 'dedupe' })
     );
     assert.equal(rowTitle('cleaning', row), 'R1');
+    assert.equal(row.tableKey, UNLINKED_TABLE_KEY);
     assert.equal(row.domainCode, null);
   });
 
-  test('payload 为 null（includePayload=false 引用行）→ 未分类 + assetId 末段标题', () => {
+  test('payload 为 null（includePayload=false 引用行）→ 未关联表 + assetId 末段标题', () => {
     const row = toRowFromPublished('quality', publishedOf('qualityrule:q1', 'QualityRule', null));
     assert.equal(row.state, 'published');
+    assert.equal(row.tableKey, UNLINKED_TABLE_KEY);
     assert.equal(row.domainCode, null);
     assert.equal(rowTitle('quality', row), 'q1');
     assert.deepEqual(row.payload, {});
@@ -248,26 +482,31 @@ describe('toRowFromPublished（/publish/assets 行 → 行）', () => {
   });
 
   test('清洗页签两类实体（Rule/Version）都能建行', () => {
+    const directory = createTableDirectory([TABLE, TABLE2]);
     const rule = toRowFromPublished(
       'cleaning',
       publishedOf('cleaning:r1', 'CleaningRule', {
         payload: { ruleCode: 'R1' },
         relations: { targetsField: [FIELD] }
-      })
+      }),
+      directory
     );
     const version = toRowFromPublished(
       'cleaning',
       publishedOf('cleaningversion:v1', 'CleaningVersion', {
         payload: { cleaningVersion: 'v2026.1', rulesetCode: 'RS1', sourceTable: 'dw.dwd_payment_trade_d' },
         relations: { appliesToField: [FIELD2] }
-      })
+      }),
+      directory
     );
     assert.equal(rowTitle('cleaning', rule), 'R1');
+    assert.equal(rule.tableId, TABLE);
     assert.equal(rule.domainCode, 'sales');
     assert.equal(rowTitle('cleaning', version), 'v2026.1');
-    // 主域取关系展开序（customer），sourceTable 的 payment 保留在 domainCodes
-    assert.equal(version.domainCode, 'customer');
-    assert.ok(version.domainCodes.includes('payment'));
+    // sourceTable 是主表（未发布但显式声明），关系中的 customer 表仍保留。
+    assert.equal(version.tableKey, 'name:dw.dwd_payment_trade_d');
+    assert.equal(version.domainCode, 'payment');
+    assert.ok(version.domainCodes.includes('customer'));
   });
 });
 

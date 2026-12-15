@@ -426,7 +426,13 @@ export interface BusinessAssetSource {
 
 const toTermVO = (asset: BusinessAssetSource): BusinessTermVO => {
   const { payload, relations } = contentOf(asset);
-  const termCode = textOf(payload, 'termCode') || codeOfAsset(asset.assetId, 'term:');
+  // v1.27 起 BusinessTerm 已由 Concept 取代。Concept 的稳定身份是
+  // concept:{namespace}.{code}，列表/详情统一使用完整 namespace.code，
+  // 不能只取 code，否则不同 namespace 的同名概念会在编辑/审批时串数据。
+  const termCode = textOf(payload, 'termCode')
+    || (textOf(payload, 'namespace') && textOf(payload, 'code')
+      ? `${textOf(payload, 'namespace')}.${textOf(payload, 'code')}`
+      : codeOfAsset(asset.assetId, 'concept:'));
   const domainRelation = relationValues(relations, 'inBusinessDomain')[0];
   return {
     id: asset.assetId,
@@ -644,7 +650,7 @@ const withTermDomains = (payload: BusinessTermSavePayload): Record<string, unkno
 export const businessModelApi = {
   // ---------- 业务术语 ----------
   async pageTerms(params: TermPageParams): Promise<ApiResult<PageResult<BusinessTermSummaryVO>>> {
-    const terms = (await loadAssetDetails('BusinessTerm')).map(toTermVO);
+    const terms = (await loadAssetDetails('Concept')).map(toTermVO);
     const filtered = terms.filter(
       term =>
         matchesKeyword(
@@ -652,7 +658,8 @@ export const businessModelApi = {
           params.keyword
         ) &&
         (!params.domainCode || term.domainCode === params.domainCode) &&
-        (!params.status || term.status === params.status) &&
+        (!params.status || term.status === params.status
+          || (params.status === 'active' && term.status === 'published')) &&
         (!params.locale || term.locale === params.locale) &&
         (params.ambiguityFlag === undefined || String(term.ambiguityFlag) === params.ambiguityFlag)
     );
@@ -661,7 +668,8 @@ export const businessModelApi = {
   },
 
   async termDetail(code: string): Promise<ApiResult<BusinessTermVO>> {
-    return okResult(toTermVO(await getBusinessAssetDetail(`term:${code}`)));
+    const conceptId = code.startsWith('concept:') ? code : `concept:${code}`;
+    return okResult(toTermVO(await getBusinessAssetDetail(conceptId)));
   },
 
   async createTerm(payload: BusinessTermSavePayload): Promise<ApiResult<AssetWriteOutcomeVO>> {

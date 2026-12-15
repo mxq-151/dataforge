@@ -13,18 +13,19 @@
  * 这三类来自需求记录的 indicators/cleaningRules/qualityRules；proposed 条目经
  * 提案审批物化到工作区，再执行全局发布后进入发布版，这里只读展示。
  *
- * ── 按域划分 ────────────────────────────────────────────────
- * 域口径与「资产概况」盘点的 byDomain 同源：资产经关系挂到具体库表（字段引用取父表），
- * 再用表名规范 `{分层}_{业务域}_{实体}_{周期}`（utils/tableConvention，对齐后端
- * TableNameConventionParser）解析业务域；解析不出业务域的归入「未分类」。
- * 业务建模域（BusinessDomain）只用于给域码补中文名，读取失败静默降级为只显示域码。
+ * ── 按表分组 ────────────────────────────────────────────────
+ * 左树以资产的主归属表为分组：优先 payload.sourceTable，其次 relations /
+ * computation / target / keyColumns 中的字段或表引用，最后用清洗 assetId 路径。
+ * 字段父表通过已发布 SourceEntity 清单精确匹配，不能按 ID 段数猜测；
+ * 跨表规则只在主表下出现一次，其他关联表仍在详情中展示。没有真实表证据的
+ * 资产归「未关联表」。业务域仅作为详情徽章，不再用于左树分组。
  *
  * ── 布局 ────────────────────────────────────────────────────
- * 与「数据资产」一致：左侧域分组树 + 右侧详情。清单按 offset/limit 分页累加
+ * 与「数据资产」一致：左侧表分组树 + 右侧详情。清单按 offset/limit 分页累加
  * （collectPublishedAssets，超出页数上限显式提示截断）。
  */
 
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Activity,
   AlertCircle,
@@ -33,7 +34,6 @@ import {
   Search,
   ShieldCheck,
   SprayCan,
-  Layers,
   Table2,
   Hash
 } from 'lucide-react';
@@ -43,18 +43,22 @@ import { ApiError } from '../../api';
 import { parseTableName, layerLabel, refreshCycleLabel } from '../../utils/tableConvention';
 import {
   KIND_CONFIG,
-  UNCLASSIFIED_KEY,
+  UNLINKED_TABLE_KEY,
   collectPublishedAssets,
   contentOf,
+  createTableDirectory,
+  groupRowsByTable,
   leafOf,
-  parentTableId,
   relList,
+  resolveTableRef,
+  rowSearchText,
   rowSubtitle,
   rowTitle,
   textOf,
   toRowFromPublished,
   type AssetRow,
-  type OntologyAssetKind
+  type OntologyAssetKind,
+  type TableDirectory
 } from './ontologyAssetModel';
 
 type JsonObject = Record<string, unknown>;
@@ -84,13 +88,13 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
   const [rows, setRows] = useState<AssetRow[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  /** 折叠的域分组 key（与数据资产页签的库分组折叠一致）。 */
-  const [collapsedDomains, setCollapsedDomains] = useState<Set<string>>(new Set());
-  /** 业务建模域码 → 中文名（读取失败静默降级为只显示域码）。 */
+  /** 折叠的主表分组 key（搜索时强制展开）。 */
+  const [collapsedTables, setCollapsedTables] = useState<Set<string>>(new Set());
+  /** 已发布表目录：精确判定字段父表，并给左树/详情提供 db.table 名称。 */
+  const [tableDirectory, setTableDirectory] = useState<TableDirectory>(() => createTableDirectory());
+  /** 业务建模域码 → 中文名（仅详情徽章使用，读取失败静默降级）。 */
   const [domainNames, setDomainNames] = useState<Record<string, string>>({});
   const [publishState, setPublishState] = useState<PublishVersionVO | null>(null);
-
-  const rowsRef = useRef<AssetRow[]>([]);
 
   const loadPublishState = useCallback(async () => {
     try {
@@ -106,7 +110,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
     }
   }, []);
 
-  /** 业务域中文名映射（best-effort）：发布版 BusinessDomain 行给「按域划分」的域码补业务名。 */
+  /** 业务域中文名映射（best-effort）：仅用于详情徽章，读取失败时降级为域码。 */
   const loadDomainNames = useCallback(async () => {
     try {
       const res = await ontologyApi.listPublishedAssets({
@@ -131,12 +135,42 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
     }
   }, []);
 
+  /**
+   * 装载已发布表目录（best-effort）：字段 ID 的父表判定必须以真实 SourceEntity
+   * 为准。表目录读取失败不阻断规则列表，此时仅保留明确的 sourceTable/表 ID 证据。
+   */
+  const loadTableDirectory = useCallback(async (): Promise<TableDirectory> => {
+    try {
+      const result = await collectPublishedAssets<PublishedAssetVO>(async (offset, limit) => {
+        const res = await ontologyApi.listPublishedAssets({
+          entityType: 'SourceEntity',
+          offset,
+          limit,
+          includePayload: true
+        });
+        if (res.code !== 200 || !res.data) {
+          throw new Error(`库表清单读取失败: HTTP ${res.code}`);
+        }
+        return { assets: res.data.assets ?? [], total: res.data.total ?? 0 };
+      }, { pageSize: PAGE_SIZE, maxPages: MAX_PAGES });
+      const directory = createTableDirectory(result.rows);
+      setTableDirectory(directory);
+      return directory;
+    } catch (error) {
+      console.warn('已发布库表目录读取失败，按显式来源表兜底:', error);
+      const empty = createTableDirectory();
+      setTableDirectory(empty);
+      return empty;
+    }
+  }, []);
+
   const loadRows = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
     setTruncated(false);
     setTotalCount(0);
     try {
+      const directory = await loadTableDirectory();
       // 一个页签一次清单请求：entityType 逗号合并（清洗页签为 CleaningRule,CleaningVersion），
       // 内容随清单行带回，无需逐条取详情。
       const result = await collectPublishedAssets<PublishedAssetVO>(async (offset, limit) => {
@@ -151,9 +185,8 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
         }
         return { assets: res.data.assets ?? [], total: res.data.total ?? 0 };
       }, { pageSize: PAGE_SIZE, maxPages: MAX_PAGES });
-      const built = result.rows.map(asset => toRowFromPublished(kind, asset));
-      built.sort((a, b) => rowTitle(kind, a).localeCompare(rowTitle(kind, b)));
-      rowsRef.current = built;
+      const built = result.rows.map(asset => toRowFromPublished(kind, asset, directory));
+      built.sort((a, b) => rowTitle(kind, a).localeCompare(rowTitle(kind, b), 'zh-CN'));
       setRows(built);
       setTotalCount(result.total);
       setTruncated(result.truncated);
@@ -167,13 +200,12 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
           ? '本体还没有发布版本：先在「数据资产」页签发布本体，三类资产才会进入发布版'
           : `${config.label}清单读取失败：${error instanceof Error ? error.message : '后端不可达或未授权'}`;
       setErrorMessage(message);
-      rowsRef.current = [];
       setRows([]);
       setTotalCount(0);
     } finally {
       setLoading(false);
     }
-  }, [config, kind]);
+  }, [config, kind, loadTableDirectory]);
 
   useEffect(() => {
     loadRows();
@@ -182,41 +214,19 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
   }, [loadRows, loadPublishState, loadDomainNames]);
 
   // ---------- 派生结构 ----------
-  /** 域分组：命名域在前（按域码排序），未分类固定最后。 */
-  const grouped = useMemo(() => {
-    const map = new Map<string, AssetRow[]>();
-    for (const row of rows) {
-      const key = row.domainCode ?? UNCLASSIFIED_KEY;
-      if (!map.has(key)) {
-        map.set(key, []);
-      }
-      map.get(key)!.push(row);
-    }
-    const keys = [...map.keys()].sort((a, b) => {
-      if (a === UNCLASSIFIED_KEY) {
-        return 1;
-      }
-      if (b === UNCLASSIFIED_KEY) {
-        return -1;
-      }
-      return a.localeCompare(b);
-    });
-    return keys.map(key => ({ key, rows: map.get(key)! }));
-  }, [rows]);
+  /** 主表分组：ods → dim → dwd → dws → ads → 其他，未关联表最后。 */
+  const grouped = useMemo(() => groupRowsByTable(rows), [rows]);
 
   const keyword = search.trim().toLowerCase();
   const visibleGroups = useMemo(() => {
     if (!keyword) {
       return grouped;
     }
-    const hit = (row: AssetRow) => {
-      const haystack = [rowTitle(kind, row), rowSubtitle(kind, row), row.assetId]
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(keyword);
-    };
     return grouped
-      .map(group => ({ key: group.key, rows: group.rows.filter(hit) }))
+      .map(group => ({
+        ...group,
+        rows: group.rows.filter(row => rowSearchText(kind, row).includes(keyword))
+      }))
       .filter(group => group.rows.length > 0);
   }, [grouped, keyword, kind]);
 
@@ -230,8 +240,8 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
     [rows, selectedId]
   );
 
-  const toggleDomain = (key: string) => {
-    setCollapsedDomains(prev => {
+  const toggleTable = (key: string) => {
+    setCollapsedTables(prev => {
       const next = new Set(prev);
       if (next.has(key)) {
         next.delete(key);
@@ -244,9 +254,6 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
 
   const domainLabel = useCallback(
     (code: string): string => {
-      if (code === UNCLASSIFIED_KEY) {
-        return '未分类';
-      }
       const name = domainNames[code];
       return name ? `${name}（${code}）` : code;
     },
@@ -274,15 +281,18 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
 
   /**
    * 关系引用 chip：字段引用（父表 + 末段）显示「表.列」，表/其他资产显示末段。
-   * 悬停提示给出表名规范解析结果（分层/业务域/周期），与左树域口径可互相印证。
+   * 父表由已发布表目录精确识别；未识别的 table: 引用不按段数臆测。
    */
   const refChip = (ref: string, key: React.Key) => {
-    const parentId = parentTableId(ref);
+    const parentId = resolveTableRef(ref, tableDirectory);
     const isField = parentId !== null && parentId !== ref;
     const tableLeaf = parentId ? leafOf(parentId) : '';
     const label = isField ? `${tableLeaf}.${leafOf(ref)}` : leafOf(ref);
     const parsed = tableLeaf ? parseTableName(tableLeaf) : parseTableName(ref);
     const titleParts = [ref];
+    if (parentId) {
+      titleParts.unshift(tableDirectory.labels.get(parentId) ?? parentId);
+    }
     if (parsed.layerCode) {
       titleParts.push(`分层 ${parsed.layerCode}（${layerLabel(parsed.layerCode)}）`);
     }
@@ -365,9 +375,18 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
   const detailBody = (row: AssetRow): React.ReactNode => {
     const { payload, relations } = row;
     const domainBadgeLabel = row.domainCode
-      ? `业务域 ${domainNames[row.domainCode] ? `${domainNames[row.domainCode]}（${row.domainCode}）` : row.domainCode}`
-      : '业务域未分类';
-    const domainExtra = row.domainCodes.length > 1 ? `（涉及 ${row.domainCodes.join('、')}）` : '';
+      ? `业务域 ${domainLabel(row.domainCode)}`
+      : '';
+    const otherDomains = row.domainCodes.filter(code => code !== row.domainCode);
+    const domainExtra = otherDomains.length > 0
+      ? `；另涉及 ${otherDomains.map(domainLabel).join('、')}`
+      : '';
+    const tableBadge = row.tableLabel
+      ? badge(`来源表 ${row.tableLabel}`, 'ontology-panel__badge--table')
+      : badge('未关联表', 'ontology-panel__badge--table');
+    const domainBadge = domainBadgeLabel
+      ? badge(domainBadgeLabel + domainExtra, 'ontology-panel__badge--domain')
+      : null;
 
     if (kind === 'metric') {
       const comp = computation(payload);
@@ -375,7 +394,8 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
         <>
           <div className="ontology-panel__badges">
             {badge(STATUS_LABEL[row.state] || row.state, `ontology-panel__badge--status-${row.state}`)}
-            {badge(domainBadgeLabel + domainExtra, 'ontology-panel__badge--domain')}
+            {tableBadge}
+            {domainBadge}
             {textOf(payload, 'code') && badge(textOf(payload, 'code'), 'ontology-panel__badge--type')}
             {textOf(payload, 'unit') && badge(`单位 ${textOf(payload, 'unit')}`)}
             {textOf(payload, 'refresh') && badge(`刷新 ${textOf(payload, 'refresh')}`)}
@@ -415,7 +435,8 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
         <>
           <div className="ontology-panel__badges">
             {badge(STATUS_LABEL[row.state] || row.state, `ontology-panel__badge--status-${row.state}`)}
-            {badge(domainBadgeLabel + domainExtra, 'ontology-panel__badge--domain')}
+            {tableBadge}
+            {domainBadge}
             {textOf(payload, 'rulesetCode') && badge(`规则集 ${textOf(payload, 'rulesetCode')}`)}
             {textOf(payload, 'scope') && badge(`范围 ${textOf(payload, 'scope')}`)}
             {textOf(payload, 'materialization') && badge(`物化 ${textOf(payload, 'materialization')}`)}
@@ -448,7 +469,8 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
         <>
           <div className="ontology-panel__badges">
             {badge(STATUS_LABEL[row.state] || row.state, `ontology-panel__badge--status-${row.state}`)}
-            {badge(domainBadgeLabel + domainExtra, 'ontology-panel__badge--domain')}
+            {tableBadge}
+            {domainBadge}
             {textOf(payload, 'action') && badge(`action ${textOf(payload, 'action')}`, 'ontology-panel__badge--type')}
             {textOf(payload, 'phase') && badge(`phase ${textOf(payload, 'phase')}`)}
             {textOf(payload, 'executionOrder') && badge(`执行序 ${textOf(payload, 'executionOrder')}`)}
@@ -474,7 +496,8 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
       <>
         <div className="ontology-panel__badges">
           {badge(STATUS_LABEL[row.state] || row.state, `ontology-panel__badge--status-${row.state}`)}
-          {badge(domainBadgeLabel + domainExtra, 'ontology-panel__badge--domain')}
+          {tableBadge}
+          {domainBadge}
           {textOf(payload, 'ruleType') && badge(`类型 ${textOf(payload, 'ruleType')}`, 'ontology-panel__badge--type')}
           {textOf(payload, 'severity') && badge(`严重度 ${textOf(payload, 'severity')}`)}
           {textOf(payload, 'priority') && badge(`优先级 ${textOf(payload, 'priority')}`)}
@@ -500,7 +523,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
       <div className="ontology-panel__release">
         <span
           className="ontology-panel__release-item"
-          title={`已发布${config.label}（${config.entityTypes.join(' / ')}），按业务域分组展示`}
+          title={`已发布${config.label}（${config.entityTypes.join(' / ')}），按主来源表分组展示`}
         >
           <Activity size={12} />
           {config.label} {rows.length}
@@ -525,10 +548,10 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
         )}
         <span
           className="ontology-panel__release-item"
-          title="域口径：资产 → 关联表 → 表名规范 {分层}_{业务域}_{实体}_{周期} 的业务域段，与资产概况盘点的 byDomain 同源"
+          title="每条资产只归入一个主表：sourceTable 优先，其次计算/作用字段；跨表关联保留在详情中，无法确认来源的归入未关联表"
         >
-          <Layers size={12} />
-          按域划分
+          <Table2 size={12} />
+          按表分组
         </span>
         <span className="ontology-panel__release-spacer" />
         <button
@@ -582,17 +605,21 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
               <div className="ontology-panel__empty">没有匹配「{search.trim()}」的{config.label}</div>
             )}
             {!loading && visibleGroups.map(group => {
-              const collapsed = collapsedDomains.has(group.key) && !keyword;
+              const collapsed = collapsedTables.has(group.key) && !keyword;
+              const isUnlinked = group.key === UNLINKED_TABLE_KEY;
+              const groupTitle = isUnlinked
+                ? '没有可确认的来源表：可在详情查看原始关系与资产标识'
+                : `点击${collapsed ? '展开' : '折叠'}表 ${group.label}${group.layerCode ? `（${layerLabel(group.layerCode)}）` : ''}`;
               return (
                 <div key={group.key} className="ontology-panel__req-group">
                   <div
-                    className="ontology-panel__group-subtitle"
-                    onClick={() => toggleDomain(group.key)}
-                    title={`点击${collapsed ? '展开' : '折叠'}业务域 ${domainLabel(group.key)}`}
+                    className="ontology-panel__group-subtitle ontology-asset-tab__table-group"
+                    onClick={() => toggleTable(group.key)}
+                    title={groupTitle}
                   >
-                    <KindIcon size={11} className="ontology-panel__icon ontology-panel__icon--domain" />
+                    <Table2 size={12} className="ontology-panel__icon" />
                     <span className="ontology-panel__node-label">
-                      {domainLabel(group.key)}
+                      {group.label}
                     </span>
                     <span className="ontology-panel__count">{group.rows.length}</span>
                   </div>
@@ -622,15 +649,15 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
           {!loading && rows.length > 0 && (
             <div className="ontology-asset-tab__tree-footer">
               {visibleCount === rows.length
-                ? `共 ${rows.length} 条 · ${grouped.length} 个域`
-                : `匹配 ${visibleCount}/${rows.length} 条 · ${visibleGroups.length} 个域`}
+                ? `共 ${rows.length} 条 · ${grouped.length} 张表`
+                : `匹配 ${visibleCount}/${rows.length} 条 · ${visibleGroups.length} 张表`}
             </div>
           )}
         </div>
 
         <div className="ontology-panel__detail">
           {!selectedRow && (
-            <div className="ontology-panel__detail-empty">从左侧按域选择{config.label}查看详情</div>
+            <div className="ontology-panel__detail-empty">从左侧按表选择{config.label}查看详情</div>
           )}
           {selectedRow && (
             <div className="ontology-panel__detail-body">
