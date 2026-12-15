@@ -79,6 +79,8 @@ export interface PromptInput {
   agent?: string;
   /** 可选：固定本轮 data-agent 使用的已发布本体版本（A/B 实验/复现）。 */
   publishVersion?: number;
+  /** 仅用于受控 A/B 评测；缺省为普通完整本体能力。 */
+  experimentArm?: 'schema_only';
   /**
    * 数据探索模块数据源选择框当前选中项。
    * 仅 data 模式写入 dsh 会话上下文，供 data-agent 工具透传 validate/execute。

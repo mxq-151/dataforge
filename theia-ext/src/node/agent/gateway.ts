@@ -286,6 +286,7 @@ export class AgentGateway {
         taskProfile: body.taskProfile,
         agent: body.agent,
         publishVersion: typeof body.publishVersion === 'number' ? body.publishVersion : undefined,
+        experimentArm: body.experimentArm === 'schema_only' ? 'schema_only' : undefined,
         // 数据探索页数据源选择框当前值；dsh 适配器仅在 data 模式写入会话上下文。
         datasource: body.datasource,
         chat: body.chat === true,

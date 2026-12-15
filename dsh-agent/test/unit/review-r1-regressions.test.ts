@@ -5,6 +5,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import plugin from "../../src/plugins/df-data-mode"
 import { dataState } from "../../src/plugins/df-data-mode/state"
 import { runWithAgent } from "../../src/sdk/execution"
+import { releaseSession } from "../../src/sdk/session-lifecycle"
 import { createHost } from "../support/host"
 
 const ACP = "review-r1-acp"
@@ -126,24 +127,35 @@ beforeEach(() => {
   calls = []
   closureObjectives = new Map()
   closurePlanSeq = 0
+  // prepare 状态/目标档案按会话缓存；不释放会残留到下一个用例。
+  releaseSession({ dataforgeSessionId: DF })
   writeContext()
 })
 
 describe("Review R1 修复回归", () => {
-  it("锁定 77 时即使 meta=99，响应版本和后续请求仍固定 77", async () => {
+  it("锁定 77 时即使 prepare 响应 99，后续请求仍固定 77", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/search/resources")) {
-        return { code: 200, data: { hits: [], publishVersion: 99 }, meta: { publishVersion: 99, currentPublishVersion: 100 } }
+      if (url.pathname.endsWith("/sql/prepare")) {
+        return { code: 200, data: { sessionContextId: "ctx-pin-1", sessionId: "df-sess-data",
+          turnId: "turn-1", publishVersion: 99, datasource: "dw_hive_prod", mode: "objectives",
+          status: "ready",
+          targets: [{ objectiveId: "objective:x", objectiveRevision: 1, targetRaw: "订单量",
+            status: "source_complete", planId: "plan-p", planVersion: 1, planHash: "hash-p",
+            planStatus: "confirmed", decision: "ready" }],
+          sources: [], warnings: [] } }
       }
       throw new Error(`unexpected ${url.pathname}`)
     }
-    const first = await host.call("data_search_ontology", { query: "orders" }, agent()) as { data: Record<string, unknown> }
-    const second = await host.call("data_search_ontology", { query: "orders" }, agent()) as { data: Record<string, unknown> }
+    const first = await host.call("data_prepare_query", { question: "查订单", targets: ["订单量"] }, agent()) as { ok: boolean; data: Record<string, unknown> }
+    const second = await host.call("data_prepare_query", { question: "查订单", targets: ["订单量"] }, agent()) as { ok: boolean; data: Record<string, unknown> }
     expect(first, JSON.stringify(first)).toMatchObject({ ok: true })
-    expect(first.data.publishVersion).toBe(77)
-    expect(first.data.currentPublishVersion).toBe(100)
-    expect(second.data.publishVersion).toBe(77)
-    expect(calls.filter(call => call.url.includes("/search/resources")).every(call => (call.body as Record<string, unknown>).publishVersion === 77)).toBe(true)
+    expect(second.ok).toBe(true)
+    // 会话锁定的 77 不被响应中的 99 改写，后续请求继续钉 77。
+    expect(calls.filter(call => call.url.endsWith("/sql/prepare"))
+      .every(call => (call.body as Record<string, unknown>).publishVersion === 77)).toBe(true)
+    await runWithAgent(agent(), async () => {
+      expect(dataState(agent()).pinnedPublishVersion).toBe(77)
+    })
   })
 
   it("intent block/review 的顶层与 objective 版本保持 pinned，原始证据不被改写", async () => {
@@ -178,7 +190,7 @@ describe("Review R1 修复回归", () => {
       }
       throw new Error(`unexpected ${url.pathname}`)
     }
-    const blocked = await host.call("data_validate_sql", { sql: "select return_rate from t" }, agent()) as {
+    const blocked = await host.call("data_run_sql", { sql: "select return_rate from t" }, agent()) as {
       ok: boolean
       data: Record<string, unknown>
     }

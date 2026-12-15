@@ -304,7 +304,7 @@ export function unsupportedGateFailure(outcome: Exclude<UnsupportedGateOutcome, 
         clarificationRequired,
         ...(clarificationRequired ? { nextAction: "clarify" } : {}),
         instruction: code === "OBJECTIVE_CONTEXT_REQUIRED"
-          ? "当前轮缺少经用户原话确认的目标上下文。请先向用户确认其目标；若用户明确提出无关独立问题，必须用 data_check_metric_support(action=general_query, evidenceText=本轮原话) 登记。不得由 agent 自行声明 independent 绕过。"
+          ? "当前轮缺少经用户原话确认的目标上下文。请先向用户确认其目标，并用 data_prepare_query 以目标原文登记（targets 传用户原话中的目标）；若用户明确提出无关独立问题，同样用 data_prepare_query 以该问题目标登记。不得由 agent 自行声明 independent 绕过。"
           : clarificationRequired
             ? "当前 review 需要向用户澄清：调用 data_clarification(action=create, sourceType=\"intent\", sourceAnalysisId=analysisId, questionCode=..., options=[...]) 把歧义候选保存为服务端澄清问题，并向用户展示问题与候选；不得静默选择候选或反复改写 SQL 绕过。用户下一轮回答后先调用 data_clarification(action=answer) 恢复并应用答案，再重新规划/校验 SQL。"
             : "SQL 或目标上下文需要审查，不能确认其可安全服务当前目标。不得反复改写 SQL 绕过；请补充用户目标证据、澄清歧义或简化为可解析查询。",

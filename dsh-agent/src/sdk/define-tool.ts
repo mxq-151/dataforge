@@ -117,17 +117,27 @@ export function defineTool<A>(spec: ToolSpec<A>): DshToolDefinition {
 export function registerTools(
   ctx: DshContext,
   tools: DshToolDefinition[],
-  options: { requiresMode: ToolModePolicy },
+  options: {
+    requiresMode: ToolModePolicy;
+    /** 额外可见性/执行条件；与模式条件取 AND，用于受控实验隔离。 */
+    when?: (agent: ToolRunContext["agent"], toolName: string) => boolean;
+  },
 ): void {
   const mode = options.requiresMode
-  const when = whenMode(mode)
+  const modeWhen = whenMode(mode)
   for (const tool of tools) {
+    const when: NonNullable<ToolRegistrationOptions["when"]> = (context) =>
+      modeWhen(context) && (options.when?.(context.agent, tool.name) ?? true)
     const execute = tool.execute
     const definition: DshToolDefinition = {
       ...tool,
       async execute(args: unknown, exec: ToolRunContext) {
         try {
           enforceExecutionMode(tool.name, mode, exec)
+          if (!(options.when?.(exec.agent, tool.name) ?? true)) {
+            throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN,
+              `E_TOOL_FORBIDDEN: 当前受控实验分组无权执行 ${tool.name}`)
+          }
         } catch (error) {
           const failure = error as { code?: string; message?: string }
           return { ok: false, error: { code: failure.code ?? ErrCodes.E_TOOL_FORBIDDEN, message: failure.message ?? String(error) } }

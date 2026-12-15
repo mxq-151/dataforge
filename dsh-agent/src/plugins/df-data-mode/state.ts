@@ -144,6 +144,33 @@ export interface BackendClosureState {
   objectives: Map<string, BackendObjectiveState>
 }
 
+export interface PreparedTargetState {
+  objectiveId: string
+  objectiveRevision: number
+  targetRaw: string
+  status: string
+  metricId?: string | null
+  conceptId?: string | null
+  metricName?: string | null
+  fromFields?: string[]
+  planId: string
+  planVersion: number
+  planHash: string
+  planStatus: string
+  decision: string
+  warnings?: string[]
+}
+
+export interface PreparedQueryState {
+  turnId: string
+  publishVersion: number
+  datasource: string
+  sessionContextId: string
+  status: string
+  evidenceText: string
+  targets: PreparedTargetState[]
+}
+
 export interface DataRunState {
   turnId: string
   /** 同一会话内连续因 error 级 issue 被拒的次数（成功执行后清零）。 */
@@ -154,6 +181,8 @@ export interface DataRunState {
   objectives: Map<string, SessionObjective>
   /** 当前 turn 的后端闭环会话绑定（懒加载；不跨 turn 复用）。 */
   backend?: BackendClosureState
+  /** data_prepare_query 的一次准备结果；仅当 turn/publishVersion/datasource 一致时复用。 */
+  prepared?: PreparedQueryState
   /** 从 dsh 会话事件流读取的直接用户消息，作为唯一可校验证据来源。 */
   userMessages: UserMessageRecord[]
   currentUserMessage?: UserMessageRecord
@@ -267,6 +296,7 @@ export function dataState(agent?: AgentLike): DataRunState {
     existing.generalQuery = undefined
     // 后端查询会话固定绑定 turnId：新 turn 必须重新建立会话/目标/计划绑定。
     existing.backend = undefined
+    existing.prepared = undefined
     if (context?.publishVersion !== undefined) existing.pinnedPublishVersion = context.publishVersion
   }
   return existing

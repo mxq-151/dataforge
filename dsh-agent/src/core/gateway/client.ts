@@ -515,6 +515,71 @@ export interface CoverageProbeVO {
   [key: string]: unknown
 }
 
+export interface PrepareTargetVO {
+  objectiveId: string
+  objectiveRevision: number
+  targetRaw: string
+  status: string
+  metricId?: string | null
+  conceptId?: string | null
+  metricName?: string | null
+  fromFields?: string[]
+  caliber?: string | null
+  filters?: string | null
+  timeWindow?: string | null
+  timeZone?: string | null
+  grain?: string | null
+  planId: string
+  planVersion: number
+  planHash: string
+  planStatus: string
+  decision: string
+  warnings?: string[]
+  /** partial/unsupported 目标的候选已发布指标（名称相似度 Top-3），供一次改名重试。 */
+  candidates?: Array<{ metricId: string; name: string; score: number }>
+}
+
+export interface PrepareSourceBriefVO {
+  objectiveId: string
+  warnings?: string[]
+  recommendations?: Array<{
+    rank: number
+    sourceType?: string
+    assetId?: string
+    tableId?: string | null
+    fieldIds?: string[]
+    coverageStatus?: string
+    policyIds?: string[]
+    grain?: string | null
+    blockingReasons?: string[]
+    warnings?: string[]
+  }>
+  ambiguities?: string[]
+  complete?: boolean
+  truncated?: boolean
+}
+
+export interface PrepareTableBriefVO {
+  tableId: string
+  sqlName?: string
+  name: string
+  fields?: Array<{ name?: string; type?: string | null; comment?: string | null }>
+}
+
+export interface PrepareQueryResponseVO {
+  sessionContextId: string
+  sessionId: string
+  turnId: string
+  publishVersion: number
+  datasource: string
+  mode: string
+  status: string
+  targets: PrepareTargetVO[]
+  sources: PrepareSourceBriefVO[]
+  tables?: PrepareTableBriefVO[]
+  warnings?: string[]
+}
+
 export interface SqlExecutionRequestVO {
   codeContent: string
   codeType: string
@@ -986,6 +1051,20 @@ export class OntologyClient {
   /** 无来源指标门禁的 AST 语义分类；只返回事实与建议，不执行 SQL。 */
   async analyzeSqlIntent(req: SqlMetricIntentRequestVO): Promise<SqlMetricIntentVO> {
     return this.request<SqlMetricIntentVO>("/ontology/v2/sql/analyze-intent", { method: "POST", body: req })
+  }
+
+  /** 一次准备：服务端事务完成会话/目标/来源/计划，返回紧凑 brief。 */
+  prepareQuery(req: {
+    sessionId: string
+    turnId: string
+    evidenceText: string
+    publishVersion: number
+    datasource: string
+    targets: Array<{ targetRaw: string; targetConceptId?: string; targetAssetId?: string }>
+    purpose?: string
+    idempotencyKey?: string
+  }): Promise<PrepareQueryResponseVO> {
+    return this.request<PrepareQueryResponseVO>("/ontology/v2/sql/prepare", { method: "POST", body: req })
   }
 
   // ── 闭环会话/目标/计划（/ontology/v2/sqlguard/**）─────────────────

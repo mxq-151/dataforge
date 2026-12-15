@@ -326,7 +326,8 @@ async function syncObjective(
 
 function buildPlanJson(objective: SessionObjective, revision: number, publishVersion: number): Record<string, unknown> {
   const metric: Record<string, unknown> = { origin: "user_explicit" }
-  if (objective.targetAssetId) metric.metricId = objective.targetAssetId
+  // 只有已发布 Metric 资产才能写入 metricId；字段级派生目标不能冒充 metric 计划。
+  if (objective.targetAssetId?.startsWith("metric:")) metric.metricId = objective.targetAssetId
   if (objective.targetConceptId) metric.conceptId = objective.targetConceptId
   if (!metric.metricId && !metric.conceptId) {
     // 未命中 Metric 的 unsupported 目标仍需最小计划承载服务端目标绑定；不伪造指标定义。

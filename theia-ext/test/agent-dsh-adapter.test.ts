@@ -534,6 +534,7 @@ test('session-context-writer：纯构造保留 v3、chat/独立 profile 与 data
     agent: 'data-agent',
     datasource,
     publishVersion: 23,
+    experimentArm: 'schema_only' as const,
     backend: { host: 'http://backend.test', authToken: 'must-not-persist' },
     identity: { userKey: 'user-secret', tenantId: 'tenant-secret' }
   };
@@ -541,6 +542,7 @@ test('session-context-writer：纯构造保留 v3、chat/独立 profile 与 data
   assert.equal(data.taskProfile, 'analysis');
   assert.deepEqual(data.datasource, datasource);
   assert.equal(data.publishVersion, 23);
+  assert.equal(data.experimentArm, 'schema_only');
   assert.equal(data.taskPrompt, undefined);
   assert.equal(data.outputContract, undefined);
   for (const field of ['backend', 'authToken', 'identity', 'text', 'agent', 'chat']) {
@@ -553,6 +555,7 @@ test('session-context-writer：纯构造保留 v3、chat/独立 profile 与 data
   assert.match(nonDataAnalysis.outputContract ?? '', /结论、支撑证据/);
   assert.equal(nonDataAnalysis.datasource, undefined);
   assert.equal(nonDataAnalysis.publishVersion, undefined);
+  assert.equal(nonDataAnalysis.experimentArm, undefined);
 });
 
 test('session-context-writer：原子写 0600 文件，凭证只进 bridge，删除可重复', () => {

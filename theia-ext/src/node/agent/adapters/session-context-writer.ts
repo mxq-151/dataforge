@@ -30,7 +30,7 @@ const AGENT_CHAT_IDENTITY: Record<string, string> = {
 
 interface SessionContextBinding {
   session: Pick<AgentSession, 'id' | 'directory' | 'metadata'>;
-  input: Pick<PromptInput, 'taskProfile' | 'agent' | 'chat' | 'datasource' | 'publishVersion'>;
+  input: Pick<PromptInput, 'taskProfile' | 'agent' | 'chat' | 'datasource' | 'publishVersion' | 'experimentArm'>;
   acpSessionId: string;
   turnId: string;
   mode: DshAgentMode;
@@ -85,6 +85,7 @@ export function buildDshSessionContext(options: BuildDshSessionContextOptions): 
     // data-agent 的 validate/execute 只认这份上下文，不再接受工具参数覆盖。
     ...(mode === 'data' && input.datasource ? { datasource: input.datasource } : {}),
     ...(mode === 'data' && input.publishVersion !== undefined ? { publishVersion: input.publishVersion } : {}),
+    ...(mode === 'data' && input.experimentArm === 'schema_only' ? { experimentArm: 'schema_only' as const } : {}),
     ...(taskPrompt ? { taskPrompt } : {}),
     ...(standaloneProfile?.outputContract ? { outputContract: standaloneProfile.outputContract } : {})
   };

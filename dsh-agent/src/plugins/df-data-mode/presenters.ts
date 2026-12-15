@@ -80,7 +80,7 @@ export function semanticCoverageOf(hits: Array<{ entityType?: string }>, assets:
 export function semanticHintOf(coverage: SemanticCoverage): string | null {
   if (coverage.missing.length === 0) return null
   if (!coverage.metric) {
-    return "本次检索未命中已发布 Metric：如问题确需指标口径，可换用指标编码/名称再检索或调用 data_check_metric_support；若使用表字段自行计算，必须在口径段明确「未命中已发布指标，口径由本次查询定义」。Concept/BusinessDomain 未命中不代表 Metric 不存在。"
+    return "本次检索未命中已发布 Metric：如问题确需指标口径，可换用指标编码/名称再检索；若使用表字段自行计算，必须在口径段明确「未命中已发布指标，口径由本次查询定义」。Concept/BusinessDomain 未命中不代表 Metric 不存在。"
   }
   return `本次已命中已发布 Metric；未命中 ${coverage.missing.join(" / ")}。不得声称「未命中已发布指标」；只有 Concept/BusinessDomain 可标注未命中，指标定义优先采用已返回的 Metric payload。`
 }

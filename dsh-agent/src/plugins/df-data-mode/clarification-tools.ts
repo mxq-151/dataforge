@@ -257,7 +257,7 @@ async function handleCreate(input: ClarificationToolInput, runtime: ReturnType<t
 
   const pinned = requestedVersion(agent, state, runtime, typeof args.publishVersion === "number" ? args.publishVersion : undefined)
   if (typeof pinned !== "number") {
-    throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: 尚未确定本体发布版；请先调用 data_search_ontology 完成钉版，再创建澄清问题")
+    throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: 会话未绑定本体发布版；请确认数据源选择或由会话上下文提供 publishVersion 后再创建澄清问题")
   }
   const datasource = sessionContextForAgent(agent)?.datasource?.name?.trim()
   if (!datasource) {
@@ -669,7 +669,7 @@ async function handleAnswer(input: ClarificationToolInput) {
       : {}),
     pendingCount: openPending(state).length,
     nextAction: requiresRenormalization
-      ? "用户以补充文本回答：请将该 freeText 作为 data_normalize_semantics 的输入重新归一，再按候选重新规划/校验，不得把自由文本直接当标准口径。"
+      ? "用户以补充文本回答：请将该 freeText 作为目标原文重新 data_prepare_query 更新口径，再按候选重新生成并校验 SQL，不得把自由文本直接当标准口径。"
       : (targetChanged || planChangeRequired)
         ? "澄清已应用并更新目标/计划状态：请重新完成目标核查、计划确认与 SQL 预检/校验，不得复用旧计划或直接执行未重新校验的 SQL。"
         : "澄清已应用：请结合所选候选继续规划并重新校验 SQL，不得直接执行未重新校验的 SQL。",

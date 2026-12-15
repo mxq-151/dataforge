@@ -33,6 +33,8 @@ export interface DshSessionContext {
   datasource?: DshDatasourceContext;
   /** 仅 data 模式：调用方显式固定的发布版本（实验/回放），缺省走检索钉版。 */
   publishVersion?: number;
+  /** 仅用于受控评测：schema_only 只暴露物理表字段与 SQL 执行，不注册本体语义工具。 */
+  experimentArm?: 'schema_only';
   /** 仅元问题身份说明或 diag/analysis 专用提示；docs/code 业务提示由对应模式插件提供。 */
   taskPrompt?: string;
   outputContract?: string;

@@ -4,84 +4,12 @@ import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { requireSessionDatasource } from "./datasource"
 import { ok, staleNotice, summarizeIssues, withMeta } from "./presenters"
 import { observeUserMessages, rememberDiscoveredVersion, requestedVersion, REPAIR_LIMIT } from "./state"
-import { evaluateUnsupportedGate, semanticIntent, skippedWrite, unsupportedGateFailure, writeGuard } from "./sql-guard"
+import { evaluateUnsupportedGate, semanticIntent, skippedWrite, unsupportedGateFailure } from "./sql-guard"
 import { executionBindingFields, registerProbeForExecution, type ClosedLoopBinding } from "./closure"
 import { dataToolContext } from "./tool-deps"
 
 export function createSqlTools(config?: Record<string, unknown>) {
   return [
-    defineTool<Record<string, unknown>>({
-      name: "data_validate_sql",
-      description: "只校验不执行（问数必做，执行前不可跳过）：只读 SQL 返回全量 issues（规则码/级别/片段/建议/影响）与 publishVersion/stale；写语句不做本体校验（Ranger 鉴权），返回 guard.status=skipped。数据源取当前会话上下文，无需传 datasource。",
-      parameters: objSchema(
-        {
-          sql: str,
-          publishVersion: num,
-          scene: { type: "string", enum: ["explore", "batch"] },
-          purpose: { type: "string", enum: ["source-coverage-probe"], description: "仅在 UNSUPPORTED_METRIC 后核查数据覆盖时显式传入；不得用于目标指标计算或代理排名" },
-        },
-        ["sql"],
-      ),
-      concurrencySafe: true,
-      execute: async (args, exec) => {
-        const { state, runtime, gateway } = dataToolContext(config, exec.agent)
-        observeUserMessages(exec.agent, state)
-        const selection = requireSessionDatasource(exec.agent)
-        const sql = String(args.sql ?? "")
-        const pinned = requestedVersion(exec.agent, state, runtime)
-        if (typeof pinned !== "number") {
-          throw new ToolFailure(ErrCodes.E_ARGS, "E_SQL_INTENT_VERSION_REQUIRED: 尚未确定本体发布版；请先调用 data_search_ontology 完成钉版，不能跳过 analyze-intent")
-        }
-
-        const gate = await evaluateUnsupportedGate(
-          gateway, state, sql, selection.name, pinned,
-          typeof args.purpose === "string" ? args.purpose : undefined,
-          exec.agent,
-        )
-        if (gate.action === "block" || gate.action === "review" || gate.action === "unavailable") {
-          return unsupportedGateFailure(gate, pinned)
-        }
-
-        // 不再由本地关键字决定是否调用 validate；写场景也由后端返回 skippedWrite。
-        const envelope = await gateway.client.validateSql({
-          sql,
-          datasource: selection.name,
-          ...(typeof selection.id === "number" ? { datasourceId: selection.id } : {}),
-          ...(pinned !== undefined ? { publishVersion: pinned } : {}),
-          ...(args.scene === "explore" || args.scene === "batch" ? { scene: args.scene } : {}),
-        })
-        const meta = envelope.meta
-        const data = envelope.data
-        const version = rememberDiscoveredVersion(exec.agent, state, runtime, meta?.publishVersion ?? data?.publishVersion, pinned)
-        const notice = staleNotice(meta, version)
-        const write = skippedWrite(data) || gate.action === "write"
-        if (gate.action === "write" && !skippedWrite(data)) {
-          throw new ToolFailure(
-            ErrCodes.E_SQL_GUARD_UNAVAILABLE,
-            "E_SQL_GUARD_INCOMPLETE: 意图分析判定为写场景，但通用校验未返回 skippedWrite；不能把该结果当作已校验或已放行",
-          )
-        }
-        return ok(
-          withMeta(
-            {
-              ...(data ?? { ok: false, parseable: false, issues: [] }),
-              datasource: selection.name,
-              issues: summarizeIssues(data?.issues),
-              ...(write
-                ? {
-                    guard: writeGuard(data),
-                    notice: "写语句不做 SQL 本体校验（由 Ranger 在引擎侧鉴权），无需修复规则问题",
-                  }
-                : {}),
-              semanticIntent: semanticIntent(gate.intent),
-              ...(notice ? { versionNotice: notice, stale: true } : {}),
-            },
-            meta,
-            version,
-          ),
-        )
-      },
-    }),
     defineTool<Record<string, unknown>>({
       name: "data_run_sql",
       description: "执行 SQL：只读语句内置强制本体校验（先校验后执行，error 级 issue 不执行并回灌，连续 3 次被拒返回 E_REPAIR_LIMIT），结果里的 validation 字段记录本次校验；写语句不做本体校验，权限交由 Ranger。数据源与 engineType 取当前会话上下文。",
@@ -103,7 +31,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
         const selection = requireSessionDatasource(exec.agent)
         const pinned = requestedVersion(exec.agent, state, runtime)
         if (typeof pinned !== "number") {
-          throw new ToolFailure(ErrCodes.E_ARGS, "E_SQL_INTENT_VERSION_REQUIRED: 尚未确定本体发布版；请先调用 data_search_ontology 完成钉版，不能跳过 analyze-intent")
+          throw new ToolFailure(ErrCodes.E_ARGS, "E_SQL_INTENT_VERSION_REQUIRED: 会话未绑定本体发布版；请确认数据源选择或由会话上下文提供 publishVersion")
         }
         const gate = await evaluateUnsupportedGate(
           gateway, state, sql, selection.name, pinned,
