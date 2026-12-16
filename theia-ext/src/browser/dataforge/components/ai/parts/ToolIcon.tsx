@@ -43,6 +43,7 @@ const ICONS: Record<string, React.ComponentType<{ size?: number | string; stroke
   df_ontology_validate: ShieldCheck,
   data_run_sql: Database,
   data_validate_sql: ShieldCheck,
+  data_resolve_metrics: Search,
   data_search_ontology: Search,
   data_normalize_semantics: Sparkles,
   data_recommend_sources: Database,

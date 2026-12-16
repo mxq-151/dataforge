@@ -310,16 +310,17 @@ export interface QaStageProgress extends QaStageDef {
 /** data 模式受管工具与问数阶段的对齐：data-agent 实际调用 data_*，
  * 卡片阶段条需按等价关系点亮，否则真实问数会全部显示待执行。 */
 const QA_TOOL_ALIASES: Record<string, readonly string[]> = {
-  // S0 需要检索结果里的 publishVersion 才算完成，只认 data_search_ontology 的 meta。
-  'qa-scope': ['data_search_ontology'],
-  'qa-retrieve': ['data_search_ontology', 'data_reason_ontology', 'data_query_graph'],
+  // S0 需要解析结果里的 publishVersion 才算完成：新工作流为 data_resolve_metrics，兼容旧 data_search_ontology。
+  'qa-scope': ['data_resolve_metrics', 'data_search_ontology'],
+  'qa-retrieve': ['data_resolve_metrics', 'data_search_ontology', 'data_reason_ontology', 'data_query_graph'],
+  // 指标锁定由候选解析完成；校验也会再次绑定指标/清洗规则契约。
+  'qa-resolve': ['data_resolve_metrics', 'data_validate_sql'],
   // Jena/GraphDB 推理与受控图查询对应 S3；它是可选增强，不替代 SQL 校验和执行。
   'qa-reason': ['data_reason_ontology', 'data_query_graph'],
-  // data 模式没有独立的 qa-validate：data_run_sql 在执行前内置强制本体校验，
-  // 因此它同时是 S6 的校验证据。模型跳过 data_validate_sql 时阶段条也不会缺口。
+  // data 模式的 /sql/validate 是执行前唯一校验门禁；data_run_sql 结果附带校验摘要。
   'qa-validate': ['data_validate_sql', 'data_run_sql'],
-  // S5 只认 data_run_sql 入参里的实际执行 SQL，不按工具名直接点亮。
-  'qa-sql': ['data_run_sql'],
+  // S5 只认校验/执行入参里的实际 SQL，不按工具名直接点亮。
+  'qa-sql': ['data_validate_sql', 'data_run_sql'],
   'qa-run': ['data_run_sql']
 };
 
@@ -389,7 +390,7 @@ function normalizedPublishVersion(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-/** S0 钉版预检：只认 data_search_ontology 返回 meta 里的 publishVersion。 */
+/** S0 钉版预检：只认 data_resolve_metrics（或旧 data_search_ontology）返回的 publishVersion。 */
 function scopeEvidence(item: ToolSnapshot): QaEvidence {
   const data = parseOutputData(item.output);
   const version = normalizedPublishVersion(data?.publishVersion);
@@ -417,7 +418,7 @@ function firstSqlLine(sql: string): string {
   return line.length > 60 ? `${line.slice(0, 60)}…` : line;
 }
 
-/** S5 SQL 生成：只认 data_run_sql 入参里实际提交的 SQL。 */
+/** S5 SQL 生成：只认 data_validate_sql/data_run_sql 入参里实际提交的 SQL。 */
 function sqlEvidence(item: ToolSnapshot): QaEvidence {
   const sql = typeof item.input.sql === 'string' ? item.input.sql.trim() : '';
   if (!sql) return { ready: false, detail: '缺少实际执行 SQL' };
@@ -490,7 +491,8 @@ export function extractPinnedScope(parts: readonly Part[] | null | undefined): Q
   let pinned: QaPinnedScope | null = null;
   (parts ?? []).forEach((part, index) => {
     const item = snapshot(part, index);
-    if (!item || (part as { tool?: string }).tool !== 'data_search_ontology') return;
+    const tool = (part as { tool?: string }).tool;
+    if (!item || (tool !== 'data_resolve_metrics' && tool !== 'data_search_ontology')) return;
     if (item.status !== 'completed') return;
     const evidence = scopeEvidence(item);
     if (!evidence.ready || evidence.publishVersion === undefined) return;

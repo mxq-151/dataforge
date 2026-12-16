@@ -48,15 +48,15 @@ describe("schema-only 实验隔离", () => {
     expect(isSchemaOnlyExperiment(caller as never)).toBe(true)
     expect(host.registrationOptions.get("data_schema_catalog")?.when?.({ agent: caller, signal: new AbortController().signal })).toBe(true)
     expect(host.registrationOptions.get("data_run_sql")?.when?.({ agent: caller, signal: new AbortController().signal })).toBe(true)
-    for (const name of ["data_prepare_query", "data_query_run", "data_clarification"]) {
+    for (const name of ["data_resolve_metrics", "data_validate_sql"]) {
       expect(host.registrationOptions.get(name)?.when?.({ agent: caller, signal: new AbortController().signal }), name).toBe(false)
     }
   })
 
   it("直接 dispatch 本体问数工具也在执行层被拒绝", async () => {
     for (const [name, args] of [
-      ["data_prepare_query", { question: "orders", targets: ["订单量"] }],
-      ["data_query_run", { queryHandle: "ctx-x", sql: "SELECT 1" }],
+      ["data_resolve_metrics", { question: "orders" }],
+      ["data_validate_sql", { sql: "SELECT 1" }],
     ] as const) {
       const result = await host.call(name, args, caller) as { ok: boolean; error?: { code: string; message?: string } }
       expect(result.ok, name).toBe(false)

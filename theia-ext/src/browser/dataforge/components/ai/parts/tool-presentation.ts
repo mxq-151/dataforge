@@ -53,6 +53,7 @@ const TOOL_TITLES: Record<string, string> = {
   'data-run-sql': '执行 SQL',
 
   // data-agent 实际 wire 名称（下划线，与 df-data-mode 工具注册一致）
+  data_resolve_metrics: '检索指标与清洗规则',
   data_search_ontology: '检索本体资源',
   data_normalize_semantics: '语义归一',
   data_recommend_sources: '来源推荐',
