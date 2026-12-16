@@ -7,7 +7,7 @@
  * - 规范校验：产出与 preflight 同构的问题清单，供 validate/finalize/design 阻断。
  *
  * 统一书写约定：
- * - 物理表引用一律写「层.表」（如 dwd.dwd_olist_order_fact_d），不写 hive/db 路径或 table: IRI；
+ * - 物理表引用一律写「库.表」（如 dwd.dwd_olist_order_fact_d），不写 hive/db 路径或 table: IRI；
  * - 字段列表只写列名，用「、」分隔（所属表由独立「检测表」列表达）；
  * - 清单类单元格用「、」分隔，缺失用「—」；
  * - 枚举类字段归一为封闭词表值，非法值由校验阻断。
@@ -60,7 +60,7 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('purpose', '职责定义', '该层职责一句话，缺省回填标准定义'),
       col('criteria', '选层判据', '标准选层判据，用「；」分隔'),
       col('tableCount', '本层表数', 'tableMappings 中属于该层的物理表数量'),
-      col('tables', '本层物理表', '「层.表」列表，用「、」分隔；无表写「—」'),
+      col('tables', '本层物理表', '「库.表」列表，用「、」分隔；无表写「—」'),
     ],
     rowRule: '一层一行，按 ods→dwd→dws→ads→dim→dqc→tmp 排序；只列已声明分层。',
   },
@@ -69,14 +69,14 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
     section: '2.2',
     title: '指标定义',
     columns: [
-      col('metricCode', '指标编码', '与 1.4 指标编码完全一致，一行只写一个指标编码'),
-      col('metricName', '指标名称', '与 1.4 指标名称完全一致，一行只写一个指标名称'),
-      col('layers', '物化分层', '目标表所属分层（单值）'),
-      col('engine', '引擎', '目标表引擎（单值）；未声明写「—」'),
-      col('targetTable', '目标表', '指标定义写入的目标物理表「层.表」（单值）；不是指标 SQL 的上游来源表，同一指标多表物化拆成多行'),
-      col('expression', '物化表达式', '该指标在该目标表上的物化表达式：带当前指标 @metric 锚点的完整可解析 SELECT（-- @metric: <指标编码> target=<输出别名> name=<中文名> additivity=<additive|semi_additive|non_additive>）；多输出必须写 target，COUNT(*) 改为 COUNT(具体字段)，禁止 INSERT/中文口径/省略号；FROM/JOIN 必须引用上游来源表，禁止把目标表自身作为来源'),
+      col('metricCode', '指标编码', '与 1.4 指标编码完全一致；一个指标编码一行，禁止把多个指标编码合并在同一行'),
+      col('metricName', '指标名称', '与 1.4 指标名称完全一致'),
+      col('layers', '物化分层', '该指标物化目标表所属分层（多个用「、」去重，按 2.1 分层顺序）；未声明写「—」'),
+      col('engine', '引擎', '目标表引擎（多个用「、」去重）；未声明写「—」'),
+      col('targetTable', '目标表', '该指标物化的全部目标物理表「库.表」列表，用「、」分隔并按 2.1 分层顺序与表名排序；不是指标 SQL 的上游来源表'),
+      col('expression', '物化表达式', '该指标的物化表达式（只写一份，多个目标表共用）：带当前指标 @metric 锚点的完整可解析 SELECT（-- @metric: <指标编码> target=<输出别名> name=<中文名> additivity=<additive|semi_additive|non_additive> indicatorKind=<atomic|derived|composite>）；同一指标编码在多个目标表物化时表达式必须完全相同（不一致会阻断）；indicatorKind 按真实计算方式填写（atomic=直接对来源字段做单一聚合，derived/composite=通过其他指标复合计算），禁止全部写成 derived；多输出必须写 target，COUNT(*) 改为 COUNT(具体字段)，禁止 INSERT/中文口径/省略号；FROM/JOIN 必须引用上游来源表，禁止把目标表自身作为来源'),
     ],
-    rowRule: '一个（指标编码 × 目标表）一行，按 2.1 分层顺序与表名排序，同一目标表内按 1.4 指标顺序；每行只允许一个指标编码，禁止把多个指标编码合并在同一行。只列出物化了该指标的目标表，仅作为指标上游来源的 ods/dwd/dim 等表不列入。物化表达式只渲染当前指标对应的 @metric 语句；目标表是指标定义写入的目标物理表，不能与表达式 FROM/JOIN 的来源表相同（目标表为来源的校验会阻断）。后端 /ontology/v2/sql/parse 按 @metric 锚点解析为 Metric 候选；未物化指标不占行，由预检缺口阻断。',
+    rowRule: '一个指标编码一行，按 1.4 指标顺序；同一指标可写入多个目标表，在「目标表」列用「、」列出并按 2.1 分层顺序与表名排序，物化表达式列只写一份且各目标表必须完全相同；只列出物化了该指标的目标表，仅作为指标上游来源的 ods/dwd/dim 等表不列入。物化表达式只渲染当前指标对应的 @metric 语句；目标表是指标定义写入的目标物理表，不能与表达式 FROM/JOIN 的来源表相同（目标表为来源的校验会阻断）。后端 /ontology/v2/sql/parse 按 @metric 锚点解析为 Metric 候选；未物化指标不占行，由预检缺口阻断。',
   },
   {
     id: 'cleaning',
@@ -86,7 +86,7 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('ruleCode', '规则编码', '与 1.5 规则编码完全一致'),
       col('ruleName', '规则名称', '与 1.5 规则名称一致'),
       col('action', '动作', '清洗动作封闭词表（normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom），必须与 @cleaning 锚点的 action 一致'),
-      col('targetTable', '目标表', '「层.表」，目标表须在 tableMappings 中；未映射写「未映射（待设计轮补充）」'),
+      col('targetTable', '目标表', '「库.表」，目标表须在 tableMappings 中；未映射写「未映射（待设计轮补充）」'),
       col('targetLevel', '目标层级', 'row / table / field；filter-rows 必须为 row，字段级动作必须为 field'),
       col('expression', '实现表达式', '带 -- @cleaning: <规则编码> action=<动作> [target=<输出别名>] 锚点的完整可解析 SELECT；action 必须取封闭词表；filter-rows 整行过滤禁止 target，字段级动作必须写 target；dedupe 的 PARTITION BY、fill-missing 的 COALESCE、normalize-type 的 CAST 必须由 SQL 真实表达，不能只写注释；SQL 已表达的 predicate/params/phase 等不要重复写进注释；缺省回退规则校验 SQL'),
       col('exception', '异常处理', '异常/失败处置策略；未声明写「—」'),
@@ -130,6 +130,15 @@ export function isDesignLayerCode(value: unknown): boolean {
   return LAYER_CODES.has(String(value ?? '').trim().toLowerCase());
 }
 
+const CANONICAL_TABLE_REF_PATTERN = /^[a-z][a-z0-9_]*\.[a-z0-9_]+$/;
+
+/** 是否为规范「库.表」引用：库必须是合法分层码，表名只能是小写字母/数字/下划线。 */
+export function isCanonicalTableReference(value: unknown): boolean {
+  const text = cleanRefText(value);
+  if (!CANONICAL_TABLE_REF_PATTERN.test(text)) return false;
+  return isDesignLayerCode(text.slice(0, text.indexOf('.')));
+}
+
 /** 条目展示名称：分析需求与数仓设计共用同一取值规则（name 优先，其次 fields.name，最后 code）。 */
 export function designDocItemDisplayName(item: DesignDocItem): string {
   return String(item.name ?? '').trim()
@@ -156,19 +165,19 @@ export function normalizeMetricFreshness(raw: unknown): string {
 }
 
 export interface ParsedTableReference {
-  /** 不带层前缀的物理表名（小写）。 */
+  /** 不带库前缀的物理表名（小写）。 */
   table: string;
   layer: string;
-  /** 规范写法「层.表」；层未知时退化为表名。 */
+  /** 规范写法「库.表」；库未知时退化为表名。 */
   canonical: string;
   /** 原始文本是否已经是规范写法（用于校验非规范引用）。 */
   canonicalInput: boolean;
 }
 
 /**
- * 解析物理表引用：兼容 `层.表`、`hive/olist_dwd/dwd_x`、`table:cluster/db.dwd_x`、
- * `db.dwd_x`、纯表名等写法；归一为「层.表」。
- * 层来源优先级：模型表映射（ground truth）→ 显式层前缀 → 调用方兜底层 → 路径库名段。
+ * 解析物理表引用：兼容 `库.表`、`hive/olist_dwd/dwd_x`、`table:cluster/db.dwd_x`、
+ * `db.dwd_x`、纯表名等写法；归一为「库.表」。
+ * 库来源优先级：模型表映射（ground truth）→ 显式库前缀 → 调用方兜底库 → 路径库名段。
  */
 export function parseTableReference(
   raw: unknown,
@@ -208,7 +217,7 @@ export function parseTableReference(
   return { table, layer, canonical, canonicalInput: original === canonical };
 }
 
-/** 提取不带层前缀的物理表名（设计轮入库前剥离路径/IRI/层前缀）。 */
+/** 提取不带库前缀的物理表名（设计轮入库前剥离路径/IRI/库前缀）。 */
 export function normalizeDesignTableName(raw: unknown): string {
   const parsed = parseTableReference(raw);
   return parsed?.table ?? cleanRefText(raw).toLowerCase();
@@ -225,7 +234,7 @@ export function buildTableLayerIndex(model: DesignDocModel | undefined): Map<str
   return index;
 }
 
-/** 规范物理表引用「层.表」。 */
+/** 规范物理表引用「库.表」。 */
 export function canonicalTableRef(layer: string | undefined, table: string | undefined): string {
   const bare = normalizeDesignTableName(table);
   if (!bare) return '';
@@ -299,6 +308,14 @@ const FIELD_LEVEL_ACTIONS = new Set([
   'fill-missing', 'derive-field', 'derive-aggregate', 'derive-window',
 ]);
 
+/** 派生字段类清洗动作：属于技术层面实现，不进入「分析需求」1.5 数据清洗表。 */
+const DERIVED_CLEANING_ACTIONS = new Set(['derive-field', 'derive-aggregate', 'derive-window']);
+
+export function isDerivedCleaningRule(item: DesignDocItem): boolean {
+  const fields = item.fields ?? {};
+  return DERIVED_CLEANING_ACTIONS.has(normalizeCleaningAction(fields.action ?? fields.phase));
+}
+
 /** 清洗规则的目标层级（row/table/field）：优先显式声明，其次按动作与目标字段推导。 */
 export function resolveCleaningTargetLevel(item: DesignDocItem): string {
   const fields = item.fields ?? {};
@@ -358,6 +375,16 @@ const QUALITY_FORBIDDEN_ANCHOR_ATTRIBUTES = [
 
 function sqlWithoutComments(sql: string): string {
   return sql.replace(/--[^\n\r]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+/**
+ * 指标是否为复合计算：物化 SQL 组合了两个及以上聚合（SUM/COUNT/AVG/MIN/MAX）。
+ * 单一聚合视为直接对来源字段度量的原子指标；组合多个聚合（比值、加减乘除等）
+ * 视为通过其他指标/度量复合计算得到的派生/复合指标。
+ */
+function isCompositeMetricExpression(statement: string): boolean {
+  const aggregates = sqlWithoutComments(statement).match(/\b(?:SUM|COUNT|AVG|MIN|MAX)\s*\(/gi) ?? [];
+  return aggregates.length >= 2;
 }
 
 /** 后端 SQL 转本体只解析查询/检查 SQL：去除注释后必须以 SELECT/WITH 开头。 */
@@ -421,6 +448,13 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
         `指标 ${item.code} 的数据时效 "${freshnessRaw}" 非法（只允许：${METRIC_FRESHNESS_VALUES.join(' / ')}）`,
       );
     }
+    const indicatorKindRaw = String(item.fields?.indicatorKind ?? '').trim().toLowerCase();
+    if (indicatorKindRaw && !METRIC_INDICATOR_KINDS.has(indicatorKindRaw)) {
+      push(
+        'error', 'metric-indicator-kind-invalid', 'indicators', item.code,
+        `指标 ${item.code} 的 indicatorKind=${indicatorKindRaw} 非法（只允许 atomic / derived / composite）`,
+      );
+    }
   }
   const design = model.design;
   if (!design) return issues;
@@ -443,17 +477,56 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     model.indicators.filter(item => item.changeStatus !== 'removed').map(item => [item.code, item]),
   );
   const tableMappings = design.tableMappings ?? [];
+  const metricExpressionSeen = new Map<string, { code: string; table: string; statement: string }>();
   for (const mapping of tableMappings) {
     const layer = String(mapping.layer ?? '').trim().toLowerCase();
-    if (declaredLayers.size > 0 && layer && !declaredLayers.has(layer)) {
+    if (!layer) {
+      push(
+        'error', 'mapping-layer-missing', 'tableMappings', mapping.code,
+        `表映射 ${mapping.code} 缺少分层/库声明，无法生成规范「库.表」引用`,
+      );
+    } else if (!isDesignLayerCode(layer)) {
+      push(
+        'error', 'invalid-mapping-layer', 'tableMappings', mapping.code,
+        `表映射 ${mapping.code} 的库前缀 ${layer} 非法（只允许 ${WAREHOUSE_LAYER_ORDER.join('/')}）`,
+      );
+    } else if (declaredLayers.size > 0 && !declaredLayers.has(layer)) {
       push(
         'error', 'mapping-layer-undeclared', 'tableMappings', mapping.code,
         `表映射 ${mapping.code} 声明的层 ${layer} 未在 layers 中声明`,
       );
     }
+    const rawTable = String(mapping.table ?? '').trim();
+    const bareTable = normalizeDesignTableName(rawTable);
+    if (rawTable && bareTable && bareTable !== cleanRefText(rawTable).toLowerCase()) {
+      push(
+        'warning', 'noncanonical-table-ref', 'tableMappings', mapping.code,
+        `表映射 ${mapping.code} 的表名 "${rawTable}" 不是规范写法：库由分层列表达，table 列只写不带库前缀的表名 ${bareTable}`,
+      );
+    }
+    const targetRef = canonicalTableRef(layer, rawTable);
+    if (layer && rawTable && !isCanonicalTableReference(targetRef)) {
+      push(
+        'error', 'invalid-table-ref-format', 'tableMappings', mapping.code,
+        `表映射 ${mapping.code} 的物理表引用 "${targetRef}" 不是规范「库.表」格式（库=合法分层码，表=小写字母/数字/下划线）`,
+      );
+    }
     for (const source of mapping.sources ?? []) {
       const parsed = parseTableReference(source, layerIndex, 'ods');
-      if (parsed && !parsed.canonicalInput) {
+      if (!parsed) {
+        push(
+          'error', 'invalid-table-ref-format', 'tableMappings', mapping.code,
+          `表映射 ${mapping.code} 的上游来源 "${source}" 无法解析为「库.表」格式`,
+        );
+        continue;
+      }
+      if (!isCanonicalTableReference(parsed.canonical)) {
+        push(
+          'error', 'invalid-table-ref-format', 'tableMappings', mapping.code,
+          `表映射 ${mapping.code} 的上游来源 "${source}" 不是规范「库.表」格式（库=合法分层码，表=小写字母/数字/下划线）`,
+        );
+      }
+      if (!parsed.canonicalInput) {
         push(
           'warning', 'noncanonical-table-ref', 'tableMappings', mapping.code,
           `表映射 ${mapping.code} 的上游来源 "${source}" 不是规范写法，应写为「${parsed.canonical}」`,
@@ -483,6 +556,17 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
           continue;
         }
         const attributes = anchor.attributes;
+        const metricStatement = extractRuleStatement(expression, 'indicators', metric) || expression;
+        const tableRef = canonicalTableRef(mapping.layer, mapping.table);
+        const seenExpression = metricExpressionSeen.get(metric);
+        if (!seenExpression) {
+          metricExpressionSeen.set(metric, { code: mapping.code, table: tableRef, statement: metricStatement.trim() });
+        } else if (seenExpression.statement !== metricStatement.trim()) {
+          push(
+            'error', 'metric-expression-mismatch', 'tableMappings', mapping.code,
+            `表映射 ${mapping.code}（${tableRef}）中指标 ${metric} 的物化表达式与 ${seenExpression.code}（${seenExpression.table}）不一致：同一个指标编码在多个目标表的物化表达式必须完全相同`,
+          );
+        }
         const anchorName = String(attributes.name ?? '').trim();
         if (!anchorName) {
           push(
@@ -524,6 +608,28 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
             `指标 ${metric} 的 @metric 锚点 indicatorKind=${indicatorKind} 非法（只允许 atomic / derived / composite）`,
           );
         }
+        const fieldIndicatorKind = String(indicator.fields?.indicatorKind ?? '').trim().toLowerCase();
+        if (indicatorKind && fieldIndicatorKind && indicatorKind !== fieldIndicatorKind) {
+          push(
+            'error', 'metric-indicator-kind-mismatch', 'tableMappings', mapping.code,
+            `指标 ${metric} 的 @metric 锚点 indicatorKind=${indicatorKind} 与指标定义 fields.indicatorKind=${fieldIndicatorKind} 不一致`,
+          );
+        }
+        const effectiveIndicatorKind = indicatorKind || fieldIndicatorKind;
+        if (effectiveIndicatorKind && METRIC_INDICATOR_KINDS.has(effectiveIndicatorKind)) {
+          const composite = isCompositeMetricExpression(metricStatement);
+          if (effectiveIndicatorKind === 'atomic' && composite) {
+            push(
+              'error', 'metric-indicator-kind-mismatch', 'tableMappings', mapping.code,
+              `指标 ${metric} 声明 indicatorKind=atomic，但物化表达式组合了多个聚合/度量计算；通过其他指标复合计算得到的指标应声明 derived 或 composite`,
+            );
+          } else if (effectiveIndicatorKind !== 'atomic' && !composite) {
+            push(
+              'error', 'metric-indicator-kind-mismatch', 'tableMappings', mapping.code,
+              `指标 ${metric} 声明 indicatorKind=${effectiveIndicatorKind}，但物化表达式仅为单一聚合、未通过其他指标复合计算，应声明 atomic`,
+            );
+          }
+        }
         if (attributes.fromfields !== undefined) {
           push(
             'error', 'metric-anchor-forbidden-field', 'tableMappings', mapping.code,
@@ -531,7 +637,6 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
           );
         }
         const targetTableName = normalizeDesignTableName(mapping.table).toLowerCase();
-        const metricStatement = extractRuleStatement(expression, 'indicators', metric) || expression;
         const offendingSource = extractSqlSourceTables(metricStatement)
           .find(sourceRef => (sourceRef.split('.').pop() ?? '') === targetTableName);
         if (offendingSource && targetTableName) {
@@ -588,7 +693,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     } else if (normalizeDesignTableName(targetTableRaw) !== targetTableRaw.replace(/^[`"']+|[`"']+$/g, '').toLowerCase()) {
       push(
         'warning', 'noncanonical-table-ref', 'cleaningMappings', ruleCode,
-        `清洗规则 ${ruleCode} 的目标表 "${targetTableRaw}" 不是规范写法，应只写不带层前缀的表名 ${normalizeDesignTableName(targetTableRaw)}`,
+        `清洗规则 ${ruleCode} 的目标表 "${targetTableRaw}" 不是规范写法，应只写不带库前缀的表名 ${normalizeDesignTableName(targetTableRaw)}`,
       );
     }
     const targetLayer = String(mapping.targetLayer ?? '').trim().toLowerCase();
@@ -597,14 +702,36 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
         'error', 'cleaning-target-layer-missing', 'cleaningMappings', ruleCode,
         `清洗规则 ${ruleCode} 的物理实现映射缺少目标层 targetLayer`,
       );
+    } else if (!isDesignLayerCode(targetLayer)) {
+      push(
+        'error', 'invalid-mapping-layer', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的目标层库前缀 ${targetLayer} 非法（只允许 ${WAREHOUSE_LAYER_ORDER.join('/')}）`,
+      );
     } else if (declaredLayers.size > 0 && !declaredLayers.has(targetLayer)) {
       push(
         'error', 'cleaning-target-layer-undeclared', 'cleaningMappings', ruleCode,
         `清洗规则 ${ruleCode} 的目标层 ${targetLayer} 未在 layers 中声明`,
       );
     }
+    const cleaningTargetRef = canonicalTableRef(targetLayer, targetTableRaw ? normalizeDesignTableName(targetTableRaw) : '');
+    if (targetLayer && targetTableRaw && !isCanonicalTableReference(cleaningTargetRef)) {
+      push(
+        'error', 'invalid-table-ref-format', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的物理目标 "${cleaningTargetRef}" 不是规范「库.表」格式（库=合法分层码，表=小写字母/数字/下划线）`,
+      );
+    }
     if (mapping.sourceTable) {
       const rawSource = String(mapping.sourceTable).trim();
+      const sourceTokens = rawSource.split(/[,\uFF0C\u3001;\uFF1B\n]+/).map(token => token.trim()).filter(token => token && !/^[-—–]+$/.test(token));
+      for (const token of sourceTokens) {
+        const parsed = parseTableReference(token, layerIndex, 'ods');
+        if (!parsed || !isCanonicalTableReference(parsed.canonical)) {
+          push(
+            'error', 'invalid-table-ref-format', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 的来源表 "${token}" 不是规范「库.表」格式（库=合法分层码，表=小写字母/数字/下划线）`,
+          );
+        }
+      }
       const canonicalList = normalizeTableReferenceList(rawSource, layerIndex, 'ods').join(DESIGN_LIST_SEPARATOR);
       if (rawSource && canonicalList && rawSource !== canonicalList) {
         push(
@@ -747,7 +874,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     } else if (normalizeDesignTableName(targetTableRaw) !== targetTableRaw.replace(/^[`"']+|[`"']+$/g, '').toLowerCase()) {
       push(
         'warning', 'noncanonical-table-ref', 'qualityMappings', ruleCode,
-        `质检规则 ${ruleCode} 的检测表 "${targetTableRaw}" 不是规范写法，应写为「${normalizeTableReference(targetTableRaw, layerIndex, 'ods')}」`,
+        `质检规则 ${ruleCode} 的检测表 "${targetTableRaw}" 不是规范写法，应只写不带库前缀的表名 ${normalizeDesignTableName(targetTableRaw)}`,
       );
     }
     if (mapping.targetField) {

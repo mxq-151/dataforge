@@ -34,7 +34,7 @@ function model(): DesignDocModel {
         {
           code: 'TM02', deliveryCode: 'D01', layer: 'ads', table: 'ads_category_month', engine: 'hive',
           grain: '下单月', materializes: ['M01'],
-          expression: '-- @metric: M01 target=value name="交易总额（GMV）" additivity=additive\nSELECT ... FROM dws_trade_day GROUP BY month',
+          expression: '-- @metric: M01 target=value name="交易总额（GMV）" additivity=additive\nSELECT ... FROM dws_trade_day;',
           sources: ['hive/olist_dws/dws_trade_day'],
         },
         {
@@ -85,6 +85,51 @@ describe('设计文档 1.4~1.6 分析需求表头', () => {
     assert.ok(!body.includes('proposedId'), body);
   });
 
+  test('1.5 数据清洗不展示派生字段类规则，派生规则仅在 2.3 数仓设计呈现', () => {
+    const withRules = model();
+    withRules.cleaningRules = [
+      {
+        code: 'cln_city', name: '城市名标准化',
+        fields: {
+          action: 'normalize-format', meaning: '城市名大小写不一致', target: '客户城市',
+          expression: '转小写并去除首尾空格', phase: '标准化', priority: 'P1', cleaningVersion: 'v1',
+        },
+      },
+      {
+        code: 'cln_order_amount', name: '派生订单金额',
+        fields: {
+          action: 'derive-field', meaning: '用单价乘数量派生订单金额', target: '订单',
+          expression: '金额=单价×数量', phase: '派生', priority: 'P1', cleaningVersion: 'v1',
+        },
+      },
+      {
+        code: 'cln_customer_total', name: '派生客户累计消费',
+        fields: {
+          action: 'derive-aggregate', meaning: '按客户汇总累计消费', target: '客户',
+          expression: '累计消费=SUM(订单金额)', phase: '派生', priority: 'P1', cleaningVersion: 'v1',
+        },
+      },
+      {
+        code: 'cln_order_rank', name: '派生订单排名',
+        fields: {
+          action: 'derive-window', meaning: '按客户对订单金额排名', target: '订单',
+          expression: 'ROW_NUMBER 排序', phase: '派生', priority: 'P1', cleaningVersion: 'v1',
+        },
+      },
+    ];
+    const doc = projectDesignDocModel(withRules, createDocumentFromDesignDocModel(withRules, 'DW'));
+    const analysis = section(doc, '1.5');
+    assert.ok(analysis.includes('城市名标准化'), analysis);
+    assert.ok(analysis.includes('城市名大小写不一致'), analysis);
+    assert.ok(!analysis.includes('派生订单金额'), analysis);
+    assert.ok(!analysis.includes('派生客户累计消费'), analysis);
+    assert.ok(!analysis.includes('派生订单排名'), analysis);
+    const design = section(doc, '2.3');
+    assert.ok(design.includes('| cln_order_amount | 派生订单金额 | derive-field |'), design);
+    assert.ok(design.includes('| cln_customer_total | 派生客户累计消费 | derive-aggregate |'), design);
+    assert.ok(design.includes('| cln_order_rank | 派生订单排名 | derive-window |'), design);
+  });
+
   test('数据清洗与质检规则使用业务描述列头，实现列留给 2.3/2.4', () => {
     const withRules = model();
     withRules.cleaningRules = [{
@@ -122,35 +167,47 @@ describe('设计文档 1.4~1.6 分析需求表头', () => {
 });
 
 describe('设计文档 2.2 指标定义投影', () => {
-  test('一行一个指标编码 × 目标表，列头固定且每行只出现一个指标编码', () => {
+  test('一个指标编码一行，多目标表合并在同一行列出', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const body = section(doc, '2.2');
     assert.ok(body.includes('| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 |'), body);
     const rows = tableRows(body).slice(1);
-    assert.equal(rows.length, 3, body);
+    assert.equal(rows.length, 2, body);
     const codes = rows.map(line => line.split('|')[1]!.trim());
-    assert.deepEqual(codes, ['M01', 'M01', 'M02']);
-    for (const row of rows) {
-      assert.ok(!row.split('|')[1]!.includes('、'), row);
-      assert.ok(!row.split('|')[5]!.includes('、'), row);
-      assert.ok(row.split('|')[3]!.trim() === 'ads' && row.split('|')[4]!.trim() === 'hive', row);
-    }
+    assert.deepEqual(codes, ['M01', 'M02']);
+    const m01 = rows.find(line => line.startsWith('| M01 |'))!;
+    assert.ok(m01.includes('| ads | hive | ads.ads_category_month、ads.ads_sales_overview_day |'), m01);
+    assert.ok(m01.includes('-- @metric: M01 '), m01);
+    assert.ok(!m01.includes('@metric: M02'), m01);
+    const m02 = rows.find(line => line.startsWith('| M02 |'))!;
+    assert.ok(m02.includes('| ads | hive | ads.ads_sales_overview_day |'), m02);
     assert.ok(!body.includes('dim.dim_olist_region'), body);
   });
 
-  test('同一 targetTable 的多个指标拆成多行，每行表达式只取当前指标锚点语句', () => {
+  test('跨分层多目标表按分层顺序合并列出分层与目标表，表达式只写一份', () => {
+    const withDws = model();
+    withDws.design!.layers = [{ code: 'dws', purpose: '汇总层' }, { code: 'ads', purpose: '应用层' }];
+    withDws.design!.tableMappings.push({
+      code: 'TM04', deliveryCode: 'D01', layer: 'dws', table: 'dws_sales_day', engine: 'hive',
+      grain: '下单日', materializes: ['M01'],
+      expression: '-- @metric: M01 target=value name="交易总额（GMV）" additivity=additive\nSELECT ... FROM dws_trade_day;',
+      sources: ['hive/olist_dws/dws_trade_day'],
+    });
+    const doc = projectDesignDocModel(withDws, createDocumentFromDesignDocModel(withDws, 'DW'));
+    const m01 = tableRows(section(doc, '2.2')).slice(1).find(line => line.startsWith('| M01 |'))!;
+    assert.ok(m01.includes('| dws、ads | hive | dws.dws_sales_day、ads.ads_category_month、ads.ads_sales_overview_day |'), m01);
+    assert.ok(m01.includes('-- @metric: M01 '), m01);
+  });
+
+  test('同一目标表物化多个指标时各占一行，表达式只取当前指标锚点语句', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
-    const body = section(doc, '2.2');
-    const rows = tableRows(body).slice(1);
-    const category = rows.find(line => line.includes('| ads.ads_category_month |'))!;
-    assert.ok(category.startsWith('| M01 | 交易总额（GMV） | ads | hive | ads.ads_category_month | -- @metric: M01 '), category);
-    assert.ok(category.includes('GROUP BY month'), category);
-    const overview = rows.filter(line => line.includes('| ads.ads_sales_overview_day |'));
-    assert.equal(overview.length, 2, body);
-    assert.ok(overview[0]!.startsWith('| M01 | 交易总额（GMV） | ads | hive | ads.ads_sales_overview_day | -- @metric: M01 '), overview[0]);
-    assert.ok(!overview[0]!.includes('@metric: M02'), overview[0]);
-    assert.ok(overview[1]!.startsWith('| M02 | 商品销售额 | ads | hive | ads.ads_sales_overview_day | -- @metric: M02 '), overview[1]);
-    assert.ok(!overview[1]!.includes('@metric: M01'), overview[1]);
+    const rows = tableRows(section(doc, '2.2')).slice(1);
+    const m01 = rows.find(line => line.startsWith('| M01 |'))!;
+    const m02 = rows.find(line => line.startsWith('| M02 |'))!;
+    assert.ok(m01.includes('-- @metric: M01 target=value'), m01);
+    assert.ok(!m01.includes('@metric: M02'), m01);
+    assert.ok(m02.includes('-- @metric: M02 target=value'), m02);
+    assert.ok(!m02.includes('@metric: M01'), m02);
   });
 
   test('未物化指标不单独占行，由预检缺口阻断', () => {
@@ -162,7 +219,7 @@ describe('设计文档 2.2 指标定义投影', () => {
 });
 
 describe('设计文档 2.3 数据清洗投影', () => {
-  test('列头固定，物理引用归一为 层.表，动作/目标层级按规范输出', () => {
+  test('列头固定，物理引用归一为 库.表，动作/目标层级按规范输出', () => {
     const withCleaning = model();
     withCleaning.cleaningRules = [
       {

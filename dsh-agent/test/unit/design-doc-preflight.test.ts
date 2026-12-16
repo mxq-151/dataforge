@@ -673,6 +673,34 @@ describe("preflight 数仓设计表格规范校验", () => {
     expect(preflightDesignDocModel(ghost, context).issues.map(issue => issue.code)).toContain("unknown-quality-rule")
   })
 
+  it("库.表 引用格式校验：缺失/非法库前缀或非法表名/来源表阻断，非规范可归一写法仅 warning", () => {
+    const missingLayer = closureModel()
+    missingLayer.design!.tableMappings[0]!.layer = ""
+    expect(preflightDesignDocModel(missingLayer, context).issues.map(issue => issue.code)).toContain("mapping-layer-missing")
+
+    const invalidLayer = closureModel()
+    invalidLayer.design!.tableMappings.push({ code: "TM09", layer: "mid", table: "mid_order_d", materializes: [], expression: "INSERT ..." })
+    expect(preflightDesignDocModel(invalidLayer, context).issues.map(issue => issue.code)).toContain("invalid-mapping-layer")
+
+    const prefixedTable = closureModel()
+    prefixedTable.design!.tableMappings[0]!.table = "dws.ads_olist_sales_overview_d"
+    const prefixedResult = preflightDesignDocModel(prefixedTable, context)
+    expect(prefixedResult.issues.map(issue => issue.code)).toContain("noncanonical-table-ref")
+    expect(prefixedResult.issues.filter(issue => issue.severity !== "warning" && issue.code === "noncanonical-table-ref")).toEqual([])
+
+    const badTable = closureModel()
+    badTable.design!.tableMappings[0]!.table = "ads bad-name"
+    expect(preflightDesignDocModel(badTable, context).issues.map(issue => issue.code)).toContain("invalid-table-ref-format")
+
+    const badSource = closureModel()
+    badSource.design!.cleaningMappings![0].sourceTable = "???"
+    expect(preflightDesignDocModel(badSource, context).issues.map(issue => issue.code)).toContain("invalid-table-ref-format")
+
+    const badCleaningTarget = closureModel()
+    badCleaningTarget.design!.cleaningMappings![0].targetTable = "bad target"
+    expect(preflightDesignDocModel(badCleaningTarget, context).issues.map(issue => issue.code)).toContain("invalid-table-ref-format")
+  })
+
   it("模型内残留 hive 路径/裸来源表 → 仅 warning，不阻断（投影会归一）", () => {
     const model = closureModel()
     model.design!.tableMappings[0]!.sources = ["hive/olist_ods/olist_order_items"]
@@ -784,6 +812,57 @@ describe("preflight 数仓设计表格规范校验", () => {
     const badAdditivity = closureModel()
     badAdditivity.design!.tableMappings[0]!.expression = "-- @metric: M01 target=value name=M01 additivity=maybe\nSELECT SUM(order_payment_value) AS value FROM olist_orders"
     expect(preflightDesignDocModel(badAdditivity, context).issues.map(issue => issue.code)).toContain("metric-anchor-additivity-invalid")
+  })
+
+  it("2.2 指标 indicatorKind 必须与计算形态一致：单一聚合=atomic，多聚合复合=derived/composite", () => {
+    const wrongDerived = closureModel()
+    wrongDerived.design!.tableMappings[0]!.expression =
+      "-- @metric: M01 target=value name=M01 additivity=additive indicatorKind=derived\nSELECT SUM(order_payment_value) AS value FROM olist_orders"
+    expect(preflightDesignDocModel(wrongDerived, context).issues.map(issue => issue.code)).toContain("metric-indicator-kind-mismatch")
+
+    const wrongAtomic = closureModel()
+    wrongAtomic.design!.tableMappings[0]!.expression =
+      "-- @metric: M01 target=value name=M01 additivity=additive indicatorKind=atomic\nSELECT SUM(order_payment_value) / NULLIF(COUNT(DISTINCT order_id), 0) AS value FROM olist_orders"
+    expect(preflightDesignDocModel(wrongAtomic, context).issues.map(issue => issue.code)).toContain("metric-indicator-kind-mismatch")
+
+    const correctDerived = closureModel()
+    correctDerived.design!.tableMappings[0]!.expression =
+      "-- @metric: M01 target=value name=M01 additivity=additive indicatorKind=derived\nSELECT SUM(order_payment_value) / NULLIF(COUNT(DISTINCT order_id), 0) AS value FROM olist_orders"
+    expect(preflightDesignDocModel(correctDerived, context).issues.map(issue => issue.code)).not.toContain("metric-indicator-kind-mismatch")
+
+    const correctAtomic = closureModel()
+    correctAtomic.design!.tableMappings[0]!.expression =
+      "-- @metric: M01 target=value name=M01 additivity=additive indicatorKind=atomic\nSELECT SUM(order_payment_value) AS value FROM olist_orders"
+    expect(preflightDesignDocModel(correctAtomic, context).issues.map(issue => issue.code)).not.toContain("metric-indicator-kind-mismatch")
+
+    const fieldMismatch = closureModel()
+    fieldMismatch.indicators[0]!.fields.indicatorKind = "derived"
+    fieldMismatch.design!.tableMappings[0]!.expression =
+      "-- @metric: M01 target=value name=M01 additivity=additive indicatorKind=atomic\nSELECT SUM(order_payment_value) AS value FROM olist_orders"
+    expect(preflightDesignDocModel(fieldMismatch, context).issues.map(issue => issue.code)).toContain("metric-indicator-kind-mismatch")
+  })
+
+  it("2.2 同一指标编码可物化到多个目标表，但物化表达式必须完全相同", () => {
+    const same = closureModel()
+    same.design!.tableMappings.push({
+      code: "TM03", deliveryCode: "D01", layer: "ads", table: "ads_olist_sales_detail_d",
+      materializes: ["M01"],
+      expression: same.design!.tableMappings[0]!.expression!,
+      sources: ["dim.dim_olist_customer"],
+    })
+    expect(preflightDesignDocModel(same, context).issues.map(issue => issue.code)).not.toContain("metric-expression-mismatch")
+
+    const different = closureModel()
+    different.design!.tableMappings.push({
+      code: "TM03", deliveryCode: "D01", layer: "ads", table: "ads_olist_sales_detail_d",
+      materializes: ["M01"],
+      expression: "-- @metric: M01 target=value name=M01 additivity=additive\nSELECT SUM(order_payment_value) AS value FROM olist_customers",
+      sources: ["dim.dim_olist_customer"],
+    })
+    const issue = preflightDesignDocModel(different, context).issues.find(item => item.code === "metric-expression-mismatch")
+    expect(issue).toBeDefined()
+    expect(issue?.itemRef).toBe("TM03")
+    expect(issue?.message).toContain("M01")
   })
 
   it("2.3 清洗表达式校验 action 必填/词表与动作结构（filter-rows/dedupe/fill-missing/normalize-type）", () => {

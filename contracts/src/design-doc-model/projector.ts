@@ -18,6 +18,7 @@ import {
   WAREHOUSE_DESIGN_TABLE_SPECS,
   buildTableLayerIndex,
   canonicalTableRef,
+  isDerivedCleaningRule,
   normalizeDesignTableName,
   normalizeMetricFreshness,
   resolveCleaningTargetLevel,
@@ -190,9 +191,14 @@ function questionsBlock(model: DesignDocModel): string {
   );
 }
 
+/** 1.5 分析需求只呈现业务清洗规则：派生字段类清洗属于技术实现，仅在 2.3 数仓设计呈现。 */
+function analysisCleaningItems(items: DesignDocItem[]): DesignDocItem[] {
+  return items.filter(item => !isDerivedCleaningRule(item));
+}
+
 function legacyChapterBody(model: DesignDocModel, no: number): string {
   if (no === 5) return tableFor(model.indicators, 'metric');
-  if (no === 6) return tableFor(model.cleaningRules, 'cleaning');
+  if (no === 6) return tableFor(analysisCleaningItems(model.cleaningRules), 'cleaning');
   if (no === 7) return tableFor(model.qualityRules, 'quality');
   return '';
 }
@@ -268,7 +274,7 @@ function acceptanceBlock(model: DesignDocModel): string {
 
 function renderAnalysisSection(model: DesignDocModel, no: string): string {
   if (no === '1.4') return tableFor(model.indicators, 'metric');
-  if (no === '1.5') return tableFor(model.cleaningRules, 'cleaning');
+  if (no === '1.5') return tableFor(analysisCleaningItems(model.cleaningRules), 'cleaning');
   if (no === '1.6') return tableFor(model.qualityRules, 'quality');
   if (no === '1.7') return usageBlock(model);
   if (no === '1.8') return acceptanceBlock(model);
@@ -335,30 +341,28 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
   if (no === '2.2') {
     const metrics = activeItems(model.indicators);
     if (mappings.length === 0) return '（待设计轮定义）';
-    const indicatorByCode = new Map(metrics.map(item => [item.code, item]));
-    const indicatorOrder = new Map(metrics.map((item, index) => [item.code, index]));
-    // 一行一个「指标编码 × 目标表」：目标表是指标定义写入目标，不列仅作为来源的中间表。
-    const rows = mappings
-      .map((mapping) => ({
-        mapping,
-        materialized: [...new Set(mapping.materializes ?? [])]
-          .filter(code => indicatorByCode.has(code))
-          .sort((a, b) => (indicatorOrder.get(a) ?? Number.MAX_SAFE_INTEGER) - (indicatorOrder.get(b) ?? Number.MAX_SAFE_INTEGER) || a.localeCompare(b)),
-      }))
-      .filter(({ materialized }) => materialized.length > 0)
-      .sort((left, right) => compareDesignMappings(left.mapping, right.mapping))
-      .flatMap(({ mapping, materialized }) => materialized.map((code) => {
-        const rawExpression = String(mapping.expression ?? '').trim();
-        const expression = extractRuleStatement(rawExpression, 'indicators', code) || rawExpression || DESIGN_EMPTY_CELL;
-        return [
-          code,
-          itemLabel(indicatorByCode.get(code)!),
-          mapping.layer || DESIGN_EMPTY_CELL,
-          mapping.engine?.trim() || DESIGN_EMPTY_CELL,
-          canonicalTableRef(mapping.layer, mapping.table) || DESIGN_EMPTY_CELL,
-          expression,
-        ];
-      }));
+    // 一个指标编码一行：多个目标表合并在同一行的目标表列，表达式只写一份。
+    const rows = metrics.flatMap((indicator) => {
+      const matched = mappings
+        .filter(mapping => (mapping.materializes ?? []).includes(indicator.code))
+        .sort(compareDesignMappings);
+      if (matched.length === 0) return [];
+      const layers = [...new Set(matched.map(mapping => String(mapping.layer ?? '').trim()).filter(Boolean))];
+      const engines = [...new Set(matched.map(mapping => String(mapping.engine ?? '').trim()).filter(Boolean))];
+      const tables = [...new Set(matched.map(mapping => canonicalTableRef(mapping.layer, mapping.table)).filter(Boolean))];
+      const rawExpression = matched
+        .map(mapping => String(mapping.expression ?? '').trim())
+        .find(expression => expression) ?? '';
+      const expression = extractRuleStatement(rawExpression, 'indicators', indicator.code) || rawExpression || DESIGN_EMPTY_CELL;
+      return [[
+        indicator.code,
+        itemLabel(indicator),
+        layers.length ? layers.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
+        engines.length ? engines.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
+        tables.length ? tables.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
+        expression,
+      ]];
+    });
     return tableText(specHeaders('metrics'), rows);
   }
 

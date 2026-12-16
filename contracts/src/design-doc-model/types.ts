@@ -76,7 +76,7 @@ export interface WarehouseDesignTableMapping {
 export interface WarehouseDesignCleaningMapping {
   code: string;
   ruleCode: string;
-  /** 源物理表（层.表 或表名）。 */
+  /** 源物理表（库.表 或表名）。 */
   sourceTable?: string;
   /** 目标物理表名（不带层前缀）。 */
   targetTable?: string;
