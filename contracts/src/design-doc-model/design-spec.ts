@@ -1,0 +1,885 @@
+/**
+ * 数仓设计（第 2 部分「数仓设计」）受控表格规范。
+ *
+ * 本模块是第 2 部分各表格的唯一权威定义：
+ * - 每个表格的列头、列顺序与每列书写规则（docs-agent 提示词、投影器共用）；
+ * - 物理表/字段引用与封闭词表的归一化（设计轮入库、投影、预检共用）；
+ * - 规范校验：产出与 preflight 同构的问题清单，供 validate/finalize/design 阻断。
+ *
+ * 统一书写约定：
+ * - 物理表引用一律写「层.表」（如 dwd.dwd_olist_order_fact_d），不写 hive/db 路径或 table: IRI；
+ * - 字段列表只写列名，用「、」分隔（所属表由独立「检测表」列表达）；
+ * - 清单类单元格用「、」分隔，缺失用「—」；
+ * - 枚举类字段归一为封闭词表值，非法值由校验阻断。
+ */
+import type { DesignDocItem, DesignDocModel, WarehouseDesignQualityMapping } from './types';
+import { WAREHOUSE_LAYER_ORDER } from './layers';
+import {
+  normalizeCleaningAction,
+  normalizeQualityHandling,
+  normalizeQualityRuleType,
+  normalizeQualitySeverity,
+  normalizeQualityTrigger,
+} from './record-gate';
+import { extractRuleStatement, extractSqlSourceTables, findMatchingAnchor, hasMatchingAnchor, parseRuleObject } from './rule-sql';
+
+export interface DesignTableColumnSpec {
+  key: string;
+  label: string;
+  /** 该列必须非空（或由规则回退得到有效值）。 */
+  required: boolean;
+  /** 书写规则（用于提示词与文档）。 */
+  rule: string;
+}
+
+export interface DesignTableSpec {
+  /** 规范标识，同时用作表的稳定锚点。 */
+  id: string;
+  section: string;
+  title: string;
+  columns: DesignTableColumnSpec[];
+  /** 行级书写规则：一行代表什么、排序与占位。 */
+  rowRule: string;
+}
+
+export const DESIGN_LIST_SEPARATOR = '、';
+export const DESIGN_EMPTY_CELL = '—';
+
+const col = (key: string, label: string, rule: string, required = true): DesignTableColumnSpec => ({
+  key, label, rule, required,
+});
+
+export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
+  {
+    id: 'layers',
+    section: '2.1',
+    title: '数仓分层',
+    columns: [
+      col('layer', '层编码', 'ods/dwd/dws/ads/dim/dqc/tmp 之一'),
+      col('name', '层名称', '标准分层名称'),
+      col('purpose', '职责定义', '该层职责一句话，缺省回填标准定义'),
+      col('criteria', '选层判据', '标准选层判据，用「；」分隔'),
+      col('tableCount', '本层表数', 'tableMappings 中属于该层的物理表数量'),
+      col('tables', '本层物理表', '「层.表」列表，用「、」分隔；无表写「—」'),
+    ],
+    rowRule: '一层一行，按 ods→dwd→dws→ads→dim→dqc→tmp 排序；只列已声明分层。',
+  },
+  {
+    id: 'metrics',
+    section: '2.2',
+    title: '指标定义',
+    columns: [
+      col('metricCode', '指标编码', '与 1.4 指标编码完全一致，一行只写一个指标编码'),
+      col('metricName', '指标名称', '与 1.4 指标名称完全一致，一行只写一个指标名称'),
+      col('layers', '物化分层', '目标表所属分层（单值）'),
+      col('engine', '引擎', '目标表引擎（单值）；未声明写「—」'),
+      col('targetTable', '目标表', '指标定义写入的目标物理表「层.表」（单值）；不是指标 SQL 的上游来源表，同一指标多表物化拆成多行'),
+      col('expression', '物化表达式', '该指标在该目标表上的物化表达式：带当前指标 @metric 锚点的完整可解析 SELECT（-- @metric: <指标编码> target=<输出别名> name=<中文名> additivity=<additive|semi_additive|non_additive>）；多输出必须写 target，COUNT(*) 改为 COUNT(具体字段)，禁止 INSERT/中文口径/省略号；FROM/JOIN 必须引用上游来源表，禁止把目标表自身作为来源'),
+    ],
+    rowRule: '一个（指标编码 × 目标表）一行，按 2.1 分层顺序与表名排序，同一目标表内按 1.4 指标顺序；每行只允许一个指标编码，禁止把多个指标编码合并在同一行。只列出物化了该指标的目标表，仅作为指标上游来源的 ods/dwd/dim 等表不列入。物化表达式只渲染当前指标对应的 @metric 语句；目标表是指标定义写入的目标物理表，不能与表达式 FROM/JOIN 的来源表相同（目标表为来源的校验会阻断）。后端 /ontology/v2/sql/parse 按 @metric 锚点解析为 Metric 候选；未物化指标不占行，由预检缺口阻断。',
+  },
+  {
+    id: 'cleaning',
+    section: '2.3',
+    title: '数据清洗',
+    columns: [
+      col('ruleCode', '规则编码', '与 1.5 规则编码完全一致'),
+      col('ruleName', '规则名称', '与 1.5 规则名称一致'),
+      col('action', '动作', '清洗动作封闭词表（normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom），必须与 @cleaning 锚点的 action 一致'),
+      col('targetTable', '目标表', '「层.表」，目标表须在 tableMappings 中；未映射写「未映射（待设计轮补充）」'),
+      col('targetLevel', '目标层级', 'row / table / field；filter-rows 必须为 row，字段级动作必须为 field'),
+      col('expression', '实现表达式', '带 -- @cleaning: <规则编码> action=<动作> [target=<输出别名>] 锚点的完整可解析 SELECT；action 必须取封闭词表；filter-rows 整行过滤禁止 target，字段级动作必须写 target；dedupe 的 PARTITION BY、fill-missing 的 COALESCE、normalize-type 的 CAST 必须由 SQL 真实表达，不能只写注释；SQL 已表达的 predicate/params/phase 等不要重复写进注释；缺省回退规则校验 SQL'),
+      col('exception', '异常处理', '异常/失败处置策略；未声明写「—」'),
+    ],
+    rowRule: '一条清洗规则一行，按 1.5 条目顺序；同一 ruleCode 只允许一条物理实现映射；实现 SQL 必须能被后端 /ontology/v2/sql/parse 解析为对应 CleaningRule 的 READY 候选。',
+  },
+  {
+    id: 'quality',
+    section: '2.4',
+    title: '质检规则',
+    columns: [
+      col('ruleCode', '规则编码', '与 1.6 规则编码完全一致'),
+      col('ruleName', '规则名称', '与 1.6 规则名称一致'),
+      col('ruleType', '规则类型', 'NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY，必须与 @quality 锚点的 type 一致'),
+      col('expression', '实现表达式', '带 -- @quality: <规则编码> type=<规则类型> 锚点的完整可解析 SELECT 检查语句（COUNT(*) 统计异常行数）；检测表/字段由 SQL 推导：WHERE/HAVING 唯一被检查字段且 NOT_NULL/VALUE_RANGE 只能有一个字段（多字段必须拆成多条规则），禁止在注释/businessInputs 写 sourceTable/column/fromFields；type 必须与规则类型列一致；处理方式/触发/阈值是治理输入，不写进 SQL 注释；缺省回退规则校验 SQL'),
+      col('threshold', '阈值', '与 1.6 一致；未声明写「—」'),
+      col('severity', '严重级别', 'P0 / P1 / P2，不得低于 1.6'),
+      col('handling', '处置动作', 'reject / quarantine / default-fill / standardize / mark-and-keep 等处置词表'),
+      col('trigger', '触发方式', 'on-load / periodic'),
+    ],
+    rowRule: '一条质检规则一行，按 1.6 条目顺序；同一 ruleCode 只允许一条物理检测目标映射；实现 SQL 必须能被后端 /ontology/v2/sql/parse 解析为对应 QualityRule 的 READY 候选。',
+  },
+];
+
+/** 生成注入 docs-agent 提示词的规范摘要（与投影器共用同一份定义）。 */
+export function warehouseDesignTableSpecPrompt(): string {
+  return WAREHOUSE_DESIGN_TABLE_SPECS.map(spec =>
+    `      · ${spec.section}「${spec.title}」表头：${spec.columns.map(column => column.label).join(' | ')}；行写法：${spec.rowRule} 列格式：${spec.columns.map(column => `${column.label}=${column.rule}`).join('；')}`,
+  ).join('\n');
+}
+
+// ── 引用与词表归一 ───────────────────────────────────────────────
+
+const LAYER_CODES = new Set<string>(WAREHOUSE_LAYER_ORDER);
+
+function cleanRefText(raw: unknown): string {
+  return String(raw ?? '').trim().replace(/^[`"']+|[`"']+$/g, '');
+}
+
+export function isDesignLayerCode(value: unknown): boolean {
+  return LAYER_CODES.has(String(value ?? '').trim().toLowerCase());
+}
+
+/** 条目展示名称：分析需求与数仓设计共用同一取值规则（name 优先，其次 fields.name，最后 code）。 */
+export function designDocItemDisplayName(item: DesignDocItem): string {
+  return String(item.name ?? '').trim()
+    || String(item.fields?.name ?? '').trim()
+    || String(item.code ?? '').trim();
+}
+
+export const METRIC_FRESHNESS_VALUES = ['实时', '分钟', '小时', '天', '周', '月', '年'] as const;
+
+/** 指标数据时效归一：只接受 实时/分钟/小时/天/周/月/年；无法识别返回空串。 */
+export function normalizeMetricFreshness(raw: unknown): string {
+  const value = String(raw ?? '').trim();
+  if (!value) return '';
+  if ((METRIC_FRESHNESS_VALUES as readonly string[]).includes(value)) return value;
+  const lower = value.toLowerCase();
+  if (/实时|real-?time|stream/.test(lower)) return '实时';
+  if (/分钟|minute|\bmin\b/.test(lower)) return '分钟';
+  if (/小时|hour|\bhr\b/.test(lower)) return '小时';
+  if (/天|日|daily|\bday\b|t\+1/.test(lower)) return '天';
+  if (/周|week/.test(lower)) return '周';
+  if (/月|month/.test(lower)) return '月';
+  if (/年|year|annual/.test(lower)) return '年';
+  return '';
+}
+
+export interface ParsedTableReference {
+  /** 不带层前缀的物理表名（小写）。 */
+  table: string;
+  layer: string;
+  /** 规范写法「层.表」；层未知时退化为表名。 */
+  canonical: string;
+  /** 原始文本是否已经是规范写法（用于校验非规范引用）。 */
+  canonicalInput: boolean;
+}
+
+/**
+ * 解析物理表引用：兼容 `层.表`、`hive/olist_dwd/dwd_x`、`table:cluster/db.dwd_x`、
+ * `db.dwd_x`、纯表名等写法；归一为「层.表」。
+ * 层来源优先级：模型表映射（ground truth）→ 显式层前缀 → 调用方兜底层 → 路径库名段。
+ */
+export function parseTableReference(
+  raw: unknown,
+  layerIndex?: Map<string, string>,
+  fallbackLayer = '',
+): ParsedTableReference | null {
+  const original = cleanRefText(raw);
+  if (!original) return null;
+  let value = original.replace(/^(?:table|sourceentity|sourcefield|field):/i, '').trim();
+  let explicitLayer = '';
+  const layerPrefixed = value.match(/^(ods|dwd|dws|ads|dim|dqc|tmp)\.([A-Za-z0-9_]+)$/i);
+  if (layerPrefixed) {
+    explicitLayer = layerPrefixed[1]!.toLowerCase();
+    value = layerPrefixed[2]!;
+  }
+  const segments = value.replace(/\\/g, '/').split('/').filter(Boolean);
+  let tail = segments.at(-1) ?? value;
+  tail = tail.replace(/\.(?:sql|ddl)$/i, '').trim().replace(/^[`"']+|[`"']+$/g, '');
+  if (tail.includes('.')) tail = tail.split('.').filter(Boolean).at(-1) ?? tail;
+  const table = tail.toLowerCase();
+  if (!table) return null;
+  let pathLayer = '';
+  for (const segment of segments.slice(0, -1)) {
+    const match = segment.toLowerCase().match(/(?:^|_)(ods|dwd|dws|ads|dim|dqc|tmp)$/);
+    if (match) {
+      pathLayer = match[1]!;
+      break;
+    }
+  }
+  const namePrefix = table.split('_')[0] ?? '';
+  const layer = layerIndex?.get(table)
+    || (LAYER_CODES.has(explicitLayer) ? explicitLayer : '')
+    || pathLayer
+    || (LAYER_CODES.has(namePrefix) ? namePrefix : '')
+    || (LAYER_CODES.has(fallbackLayer) ? fallbackLayer : '');
+  const canonical = layer ? `${layer}.${table}` : table;
+  return { table, layer, canonical, canonicalInput: original === canonical };
+}
+
+/** 提取不带层前缀的物理表名（设计轮入库前剥离路径/IRI/层前缀）。 */
+export function normalizeDesignTableName(raw: unknown): string {
+  const parsed = parseTableReference(raw);
+  return parsed?.table ?? cleanRefText(raw).toLowerCase();
+}
+
+/** 物理表 → 层索引（以 tableMappings 为准）。 */
+export function buildTableLayerIndex(model: DesignDocModel | undefined): Map<string, string> {
+  const index = new Map<string, string>();
+  for (const mapping of model?.design?.tableMappings ?? []) {
+    const table = normalizeDesignTableName(mapping.table);
+    const layer = String(mapping.layer ?? '').trim().toLowerCase();
+    if (table && layer && !index.has(table)) index.set(table, layer);
+  }
+  return index;
+}
+
+/** 规范物理表引用「层.表」。 */
+export function canonicalTableRef(layer: string | undefined, table: string | undefined): string {
+  const bare = normalizeDesignTableName(table);
+  if (!bare) return '';
+  const normalizedLayer = String(layer ?? '').trim().toLowerCase();
+  return normalizedLayer ? `${normalizedLayer}.${bare}` : bare;
+}
+
+export function normalizeTableReference(
+  raw: unknown,
+  layerIndex?: Map<string, string>,
+  fallbackLayer = '',
+): string {
+  return parseTableReference(raw, layerIndex, fallbackLayer)?.canonical ?? '';
+}
+
+/** 物理表引用列表归一：支持数组或分隔字符串；去重保序。 */
+export function normalizeTableReferenceList(
+  raw: unknown,
+  layerIndex?: Map<string, string>,
+  fallbackLayer = '',
+): string[] {
+  if (raw === undefined || raw === null) return [];
+  const tokens = Array.isArray(raw)
+    ? raw.map(value => String(value ?? '').trim())
+    : String(raw).split(/[,\uFF0C\u3001;\uFF1B\n]+/).map(value => value.trim());
+  const out: string[] = [];
+  for (const token of tokens) {
+    if (!token || /^[-—–]+$/.test(token)) continue;
+    const canonical = normalizeTableReference(token, layerIndex, fallbackLayer);
+    if (canonical && !out.includes(canonical)) out.push(canonical);
+  }
+  return out;
+}
+
+/** 检测字段列归一：剥掉表/路径前缀，输出小写列名数组（去重保序）。 */
+export function normalizeColumnNames(raw: unknown): string[] {
+  if (raw === undefined || raw === null) return [];
+  const text = String(raw).trim();
+  if (!text || /^[-—–]+$/.test(text)) return [];
+  let tokens: string[];
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      tokens = Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      tokens = text.split(/[,\uFF0C\u3001;\uFF1B\s]+/);
+    }
+  } else {
+    tokens = text.split(/[,\uFF0C\u3001;\uFF1B\s]+/);
+  }
+  const out: string[] = [];
+  for (const token of tokens) {
+    let value = String(token ?? '').trim().replace(/^[`"']+|[`"']+$/g, '');
+    if (!value || /^[-—–]+$/.test(value)) continue;
+    value = value.replace(/^(?:field|sourcefield):/i, '');
+    value = value.replaceAll('\\', '/').split('/').filter(Boolean).at(-1) ?? value;
+    if (value.includes('.')) value = value.split('.').filter(Boolean).at(-1) ?? value;
+    value = value.replace(/^[`"']+|[`"']+$/g, '').toLowerCase();
+    if (value && !/^[-—–]+$/.test(value) && !out.includes(value)) out.push(value);
+  }
+  return out;
+}
+
+export function formatDesignList(values: Array<string | undefined>): string {
+  return [...new Set(values.map(value => String(value ?? '').trim()).filter(Boolean))].join(DESIGN_LIST_SEPARATOR);
+}
+
+const CLEANING_TARGET_LEVELS = new Set(['row', 'table', 'field']);
+const FIELD_LEVEL_ACTIONS = new Set([
+  'normalize-type', 'normalize-format', 'map-code', 'convert-unit', 'repair-key',
+  'fill-missing', 'derive-field', 'derive-aggregate', 'derive-window',
+]);
+
+/** 清洗规则的目标层级（row/table/field）：优先显式声明，其次按动作与目标字段推导。 */
+export function resolveCleaningTargetLevel(item: DesignDocItem): string {
+  const fields = item.fields ?? {};
+  const explicit = String(fields.targetLevel ?? '').trim().toLowerCase();
+  if (CLEANING_TARGET_LEVELS.has(explicit)) return explicit;
+  const action = normalizeCleaningAction(fields.action ?? fields.phase);
+  if (action === 'dedupe') return 'table';
+  if (action === 'filter-rows') return 'row';
+  if (normalizeColumnNames(fields.targetFields ?? fields.targetField).length > 0) return 'field';
+  if (FIELD_LEVEL_ACTIONS.has(action)) return 'field';
+  return 'row';
+}
+
+export interface ResolvedQualityDesignFields {
+  ruleTypeRaw: string;
+  ruleType: string;
+  severityRaw: string;
+  severity: string;
+  handlingRaw: string;
+  handling: string;
+  triggerRaw: string;
+  trigger: string;
+}
+
+/** 2.4 质检规则各列的有效值：mapping 覆盖 1.6，再归一为规范词表。 */
+export function resolveQualityDesignFields(
+  item: DesignDocItem,
+  mapping?: WarehouseDesignQualityMapping,
+): ResolvedQualityDesignFields {
+  const fields = item.fields ?? {};
+  const text = (value: unknown): string => String(value ?? '').trim();
+  const ruleTypeRaw = text(mapping?.ruleType) || text(fields.type ?? fields.ruleType);
+  const ruleType = normalizeQualityRuleType(ruleTypeRaw) || ruleTypeRaw;
+  const severityRaw = text(mapping?.severity) || text(fields.severity);
+  const normalizedSeverity = normalizeQualitySeverity(severityRaw);
+  const severity = /^P[0-2]$/.test(normalizedSeverity) ? normalizedSeverity : severityRaw;
+  const handlingRaw = text(mapping?.handling) || text(fields.handling ?? fields.remediation);
+  const handling = normalizeQualityHandling(handlingRaw) || handlingRaw;
+  const triggerRaw = text(mapping?.trigger) || text(fields.trigger);
+  const trigger = normalizeQualityTrigger(triggerRaw) || triggerRaw || 'on-load';
+  return { ruleTypeRaw, ruleType, severityRaw, severity, handlingRaw, handling, triggerRaw, trigger };
+}
+
+const SINGLE_FIELD_QUALITY_TYPES = new Set(['NOT_NULL', 'VALUE_RANGE']);
+const METRIC_ADDITIVITIES = new Set(['additive', 'semi_additive', 'non_additive']);
+const METRIC_DIRECTIONS = new Set(['higher_better', 'lower_better', 'neutral', 'target_range']);
+const METRIC_INDICATOR_KINDS = new Set(['atomic', 'derived', 'composite']);
+const CLEANING_CLOSED_ACTIONS = new Set([
+  'normalize-type', 'normalize-format', 'map-code', 'convert-unit', 'handle-outlier', 'filter-rows',
+  'repair-key', 'fill-missing', 'dedupe', 'derive-field', 'derive-aggregate', 'derive-window', 'custom',
+]);
+const QUALITY_FORBIDDEN_ANCHOR_ATTRIBUTES = [
+  'sourcetable', 'column', 'fromfields',
+  'remediation', 'threshold', 'warnthreshold', 'errorthreshold', 'expectedvalue',
+  'baselinedays', 'perioddays', 'metricref',
+] as const;
+
+function sqlWithoutComments(sql: string): string {
+  return sql.replace(/--[^\n\r]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+}
+
+/** 后端 SQL 转本体只解析查询/检查 SQL：去除注释后必须以 SELECT/WITH 开头。 */
+function looksLikeQuerySql(sql: string): boolean {
+  const body = sqlWithoutComments(sql).trim();
+  if (!body) return false;
+  return /^(?:SELECT|WITH)\b/i.test(body);
+}
+
+// ── 规范校验（preflight 同构）───────────────────────────────────
+
+export interface WarehouseDesignSpecIssue {
+  code: string;
+  itemType: string;
+  itemRef: string;
+  severity: 'error' | 'warning';
+  message: string;
+}
+
+/**
+ * 对模型 design 段做表格规范校验：
+ * - 错误：非法分层、未声明分层、映射缺失、重复映射、封闭词表非法；
+ * - 警告：模型内仍保留非规范引用（路径/IRI/带前缀字段），投影时会归一，建议 design 轮重写为规范值。
+ */
+export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
+  const issues: WarehouseDesignSpecIssue[] = [];
+  const push = (
+    severity: WarehouseDesignSpecIssue['severity'],
+    code: string,
+    itemType: string,
+    itemRef: string,
+    message: string,
+  ) => {
+    issues.push({ code, severity, itemType, itemRef, message });
+  };
+  // 分析需求与数仓设计名称一致性（名称是两部分的业务对齐键）：
+  // 条目名称与 fields.name 在回写/解析时可能分别进入不同侧，必须一致。
+  for (const [collection, items] of [
+    ['indicators', model.indicators],
+    ['cleaningRules', model.cleaningRules],
+    ['qualityRules', model.qualityRules],
+  ] as const) {
+    for (const item of items) {
+      if (item.changeStatus === 'removed') continue;
+      const declaredName = String(item.name ?? '').trim();
+      const fieldName = String(item.fields?.name ?? '').trim();
+      if (declaredName && fieldName && declaredName !== fieldName) {
+        push(
+          'error', 'item-name-mismatch', collection, item.code,
+          `${item.code} 的名称不一致：条目名称 "${declaredName}" 与 fields.name "${fieldName}" 不同；分析需求与数仓设计必须使用同一名称`,
+        );
+      }
+    }
+  }
+  for (const item of model.indicators) {
+    if (item.changeStatus === 'removed') continue;
+    const freshnessRaw = String(item.fields?.refresh ?? item.fields?.updateFrequency ?? '').trim();
+    if (freshnessRaw && !normalizeMetricFreshness(freshnessRaw)) {
+      push(
+        'error', 'invalid-metric-freshness', 'indicators', item.code,
+        `指标 ${item.code} 的数据时效 "${freshnessRaw}" 非法（只允许：${METRIC_FRESHNESS_VALUES.join(' / ')}）`,
+      );
+    }
+  }
+  const design = model.design;
+  if (!design) return issues;
+
+  const declaredLayers = new Set<string>();
+  for (const layer of design.layers ?? []) {
+    const code = String(layer.code ?? '').trim().toLowerCase();
+    if (!code) continue;
+    if (!isDesignLayerCode(code)) {
+      push('error', 'unknown-design-layer', 'layers', code, `未知分层 ${code}；合法分层：${WAREHOUSE_LAYER_ORDER.join('/')}`);
+    }
+    if (declaredLayers.has(code)) {
+      push('error', 'duplicate-design-layer', 'layers', code, `分层 ${code} 重复声明`);
+    }
+    declaredLayers.add(code);
+  }
+
+  const layerIndex = buildTableLayerIndex(model);
+  const activeIndicators = new Map(
+    model.indicators.filter(item => item.changeStatus !== 'removed').map(item => [item.code, item]),
+  );
+  const tableMappings = design.tableMappings ?? [];
+  for (const mapping of tableMappings) {
+    const layer = String(mapping.layer ?? '').trim().toLowerCase();
+    if (declaredLayers.size > 0 && layer && !declaredLayers.has(layer)) {
+      push(
+        'error', 'mapping-layer-undeclared', 'tableMappings', mapping.code,
+        `表映射 ${mapping.code} 声明的层 ${layer} 未在 layers 中声明`,
+      );
+    }
+    for (const source of mapping.sources ?? []) {
+      const parsed = parseTableReference(source, layerIndex, 'ods');
+      if (parsed && !parsed.canonicalInput) {
+        push(
+          'warning', 'noncanonical-table-ref', 'tableMappings', mapping.code,
+          `表映射 ${mapping.code} 的上游来源 "${source}" 不是规范写法，应写为「${parsed.canonical}」`,
+        );
+      }
+    }
+    // 关联指标的物化 SQL 会被后端 /ontology/v2/sql/parse 解析成 Metric 候选：
+    // 必须为每个物化指标提供匹配的 @metric 锚点、完整 SELECT，且不得用 COUNT(*)。
+    const expression = String(mapping.expression ?? '').trim();
+    const targetMetrics = mapping.materializes ?? [];
+    if (expression && targetMetrics.length > 0) {
+      if (!looksLikeQuerySql(expression)) {
+        push(
+          'error', 'metric-expression-not-query', 'tableMappings', mapping.code,
+          `表映射 ${mapping.code} 的物化表达式不是后端可解析的规则 SQL：请改用完整 SELECT（含每个指标的 -- @metric 锚点），不要写 INSERT/UPDATE/DELETE/DDL 脚本或中文口径`,
+        );
+      }
+      for (const metric of targetMetrics) {
+        const indicator = activeIndicators.get(metric);
+        if (!indicator) continue;
+        const anchor = findMatchingAnchor(expression, 'indicators', metric);
+        if (!anchor) {
+          push(
+            'error', 'metric-expression-anchor-missing', 'tableMappings', mapping.code,
+            `表映射 ${mapping.code} 物化了指标 ${metric}，但物化表达式缺少匹配的锚点 -- @metric: ${metric} target=<输出别名> name=<中文名> additivity=<additive|semi_additive|non_additive>`,
+          );
+          continue;
+        }
+        const attributes = anchor.attributes;
+        const anchorName = String(attributes.name ?? '').trim();
+        if (!anchorName) {
+          push(
+            'error', 'metric-anchor-name-missing', 'tableMappings', mapping.code,
+            `指标 ${metric} 的 @metric 锚点缺少必填 name=<中文名>`,
+          );
+        } else {
+          const analysisName = designDocItemDisplayName(indicator);
+          if (analysisName && anchorName !== analysisName) {
+            push(
+              'error', 'metric-anchor-name-mismatch', 'tableMappings', mapping.code,
+              `指标 ${metric} 的 @metric 锚点 name="${anchorName}" 与 1.4 指标名称 / 2.2 展示名称 "${analysisName}" 不一致`,
+            );
+          }
+        }
+        const additivityRaw = String(attributes.additivity ?? '').trim().toLowerCase();
+        if (!additivityRaw) {
+          push(
+            'error', 'metric-anchor-additivity-missing', 'tableMappings', mapping.code,
+            `指标 ${metric} 的 @metric 锚点缺少必填 additivity=<additive|semi_additive|non_additive>`,
+          );
+        } else if (!METRIC_ADDITIVITIES.has(additivityRaw)) {
+          push(
+            'error', 'metric-anchor-additivity-invalid', 'tableMappings', mapping.code,
+            `指标 ${metric} 的 @metric 锚点 additivity=${additivityRaw} 非法（只允许 additive / semi_additive / non_additive）`,
+          );
+        }
+        const direction = String(attributes.direction ?? '').trim().toLowerCase();
+        if (direction && !METRIC_DIRECTIONS.has(direction)) {
+          push(
+            'error', 'metric-anchor-direction-invalid', 'tableMappings', mapping.code,
+            `指标 ${metric} 的 @metric 锚点 direction=${direction} 非法（只允许 higher_better / lower_better / neutral / target_range）`,
+          );
+        }
+        const indicatorKind = String(attributes.indicatorkind ?? '').trim().toLowerCase();
+        if (indicatorKind && !METRIC_INDICATOR_KINDS.has(indicatorKind)) {
+          push(
+            'error', 'metric-anchor-indicator-kind-invalid', 'tableMappings', mapping.code,
+            `指标 ${metric} 的 @metric 锚点 indicatorKind=${indicatorKind} 非法（只允许 atomic / derived / composite）`,
+          );
+        }
+        if (attributes.fromfields !== undefined) {
+          push(
+            'error', 'metric-anchor-forbidden-field', 'tableMappings', mapping.code,
+            `指标 ${metric} 的 @metric 锚点不得写 fromFields：来源字段由 SQL 推导`,
+          );
+        }
+        const targetTableName = normalizeDesignTableName(mapping.table).toLowerCase();
+        const metricStatement = extractRuleStatement(expression, 'indicators', metric) || expression;
+        const offendingSource = extractSqlSourceTables(metricStatement)
+          .find(sourceRef => (sourceRef.split('.').pop() ?? '') === targetTableName);
+        if (offendingSource && targetTableName) {
+          push(
+            'error', 'metric-target-table-used-as-source', 'tableMappings', mapping.code,
+            `表映射 ${mapping.code} 的目标表 ${mapping.layer}.${mapping.table} 不能作为指标 ${metric} 物化表达式的来源表（${offendingSource}）：目标表是指标定义写入的表，不是取数来源，请把 FROM/JOIN 改为上游来源表`,
+          );
+        }
+      }
+      if (/\bCOUNT\s*\(\s*\*\s*\)/i.test(sqlWithoutComments(expression))) {
+        push(
+          'error', 'metric-sql-count-star', 'tableMappings', mapping.code,
+          `表映射 ${mapping.code} 的物化表达式使用了 COUNT(*)：后端 SQL 转本体要求指标改为 COUNT(具体字段)`,
+        );
+      }
+    }
+  }
+
+  const activeCleaning = new Map(
+    model.cleaningRules.filter(item => item.changeStatus !== 'removed').map(item => [item.code, item]),
+  );
+  const seenCleaning = new Set<string>();
+  for (const mapping of design.cleaningMappings ?? []) {
+    const ruleCode = String(mapping.ruleCode ?? '').trim();
+    const key = ruleCode.toLowerCase();
+    if (seenCleaning.has(key)) {
+      push(
+        'error', 'duplicate-cleaning-mapping', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 存在多条物理实现映射（2.3 一条规则只允许一行）`,
+      );
+    }
+    seenCleaning.add(key);
+    const rule = activeCleaning.get(ruleCode);
+    if (!rule) {
+      push(
+        'error', 'unknown-cleaning-rule', 'cleaningMappings', ruleCode,
+        `清洗映射 ${mapping.code} 的 ruleCode ${ruleCode} 不在设计文档模型的清洗规则中`,
+      );
+    } else {
+      const rawLevel = String(rule.fields?.targetLevel ?? '').trim().toLowerCase();
+      if (rawLevel && !CLEANING_TARGET_LEVELS.has(rawLevel) && !isDesignLayerCode(rawLevel)) {
+        push(
+          'error', 'invalid-cleaning-target-level', 'cleaningRules', rule.code,
+          `清洗规则 ${rule.code} 的目标层级 ${rawLevel} 非法（只允许 row / table / field）`,
+        );
+      }
+    }
+    const targetTableRaw = String(mapping.targetTable ?? '').trim();
+    if (!targetTableRaw) {
+      push(
+        'error', 'cleaning-target-missing', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的物理实现映射缺少目标表 targetTable`,
+      );
+    } else if (normalizeDesignTableName(targetTableRaw) !== targetTableRaw.replace(/^[`"']+|[`"']+$/g, '').toLowerCase()) {
+      push(
+        'warning', 'noncanonical-table-ref', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的目标表 "${targetTableRaw}" 不是规范写法，应只写不带层前缀的表名 ${normalizeDesignTableName(targetTableRaw)}`,
+      );
+    }
+    const targetLayer = String(mapping.targetLayer ?? '').trim().toLowerCase();
+    if (!targetLayer) {
+      push(
+        'error', 'cleaning-target-layer-missing', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的物理实现映射缺少目标层 targetLayer`,
+      );
+    } else if (declaredLayers.size > 0 && !declaredLayers.has(targetLayer)) {
+      push(
+        'error', 'cleaning-target-layer-undeclared', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 的目标层 ${targetLayer} 未在 layers 中声明`,
+      );
+    }
+    if (mapping.sourceTable) {
+      const rawSource = String(mapping.sourceTable).trim();
+      const canonicalList = normalizeTableReferenceList(rawSource, layerIndex, 'ods').join(DESIGN_LIST_SEPARATOR);
+      if (rawSource && canonicalList && rawSource !== canonicalList) {
+        push(
+          'warning', 'noncanonical-table-ref', 'cleaningMappings', ruleCode,
+          `清洗规则 ${ruleCode} 的来源表 "${rawSource}" 不是规范写法，应写为「${canonicalList}」`,
+        );
+      }
+    }
+    // 2.3 实现表达式会被后端解析为 CleaningRule：锚点 code/action/target 必须自洽。
+    const mappingValidationSql = String((mapping as unknown as Record<string, unknown>).validationSql ?? '').trim();
+    const ruleValidationSql = String(rule?.fields?.validationSql ?? '').trim();
+    const effectiveSql = String(mapping.expression ?? '').trim() || mappingValidationSql || ruleValidationSql;
+    if (!effectiveSql) {
+      push(
+        'error', 'cleaning-expression-missing', 'cleaningMappings', ruleCode,
+        `清洗规则 ${ruleCode} 缺少可实现表达式：请提供带 -- @cleaning: ${ruleCode} action=<动作> 锚点的完整 SELECT（expression 或 validationSql）`,
+      );
+    } else {
+      if (!looksLikeQuerySql(effectiveSql)) {
+        push(
+          'error', 'cleaning-expression-not-query', 'cleaningMappings', ruleCode,
+          `清洗规则 ${ruleCode} 的实现表达式不是后端可解析的规则 SQL：请提供完整 SELECT/检查语句，不要写 INSERT/UPDATE/DDL 脚本或中文口径`,
+        );
+      }
+      const anchor = findMatchingAnchor(effectiveSql, 'cleaningRules', ruleCode);
+      if (!anchor) {
+        push(
+          'error', 'cleaning-expression-anchor-missing', 'cleaningMappings', ruleCode,
+          `清洗规则 ${ruleCode} 的实现表达式缺少匹配锚点 -- @cleaning: ${ruleCode} action=<动作> [target=<输出别名>]（@rule 为旧别名）`,
+        );
+      } else {
+        const anchorActionRaw = String(anchor.attributes.action ?? '').trim();
+        const anchorAction = normalizeCleaningAction(anchorActionRaw) || anchorActionRaw;
+        const ruleActionRaw = String(rule?.fields?.action ?? rule?.fields?.phase ?? '').trim();
+        const ruleAction = normalizeCleaningAction(ruleActionRaw) || ruleActionRaw;
+        if (!anchorAction) {
+          push(
+            'error', 'cleaning-anchor-action-missing', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 的 @cleaning 锚点缺少必填 action=<封闭动作>；有歧义的 SQL 无法唯一解析`,
+          );
+        } else if (!CLEANING_CLOSED_ACTIONS.has(anchorAction)) {
+          push(
+            'error', 'cleaning-anchor-action-invalid', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 的 @cleaning 锚点 action=${anchorAction} 不在封闭词表（normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom）`,
+          );
+        } else if (ruleAction && anchorAction !== ruleAction) {
+          push(
+            'error', 'cleaning-anchor-action-mismatch', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 的锚点 action=${anchorAction} 与 1.5 动作 ${ruleAction} 不一致`,
+          );
+        }
+        const action = anchorAction || ruleAction;
+        if (action === 'filter-rows' && anchor.attributes.target) {
+          push(
+            'error', 'cleaning-filter-rows-target-forbidden', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 为 filter-rows 整行过滤：锚点禁止写 target，应直接绑定 WHERE 谓词`,
+          );
+        }
+        if (FIELD_LEVEL_ACTIONS.has(action) && !anchor.attributes.target) {
+          push(
+            'error', 'cleaning-anchor-target-missing', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 为字段级动作 ${action}：@cleaning 锚点必须写 target=<输出字段别名>`,
+          );
+        }
+        if (anchor.attributes.fromfields !== undefined) {
+          push(
+            'error', 'cleaning-anchor-forbidden-field', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 的 @cleaning 锚点不得写已移除的 fromFields：字段来源由 SQL 推导`,
+          );
+        }
+        if (rule && anchor.attributes.name !== undefined) {
+          const anchorName = String(anchor.attributes.name).trim();
+          const analysisName = designDocItemDisplayName(rule);
+          if (anchorName && analysisName && anchorName !== analysisName) {
+            push(
+              'error', 'cleaning-anchor-name-mismatch', 'cleaningMappings', ruleCode,
+              `清洗规则 ${ruleCode} 的 @cleaning 锚点 name="${anchorName}" 与 1.5 规则名称 / 2.3 展示名称 "${analysisName}" 不一致`,
+            );
+          }
+        }
+        const body = sqlWithoutComments(effectiveSql);
+        if (action === 'filter-rows' && !/\bWHERE\b/i.test(body)) {
+          push(
+            'error', 'cleaning-sql-predicate-missing', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 为 filter-rows：SQL 必须用 WHERE 谓词表达整行过滤条件`,
+          );
+        }
+        if (action === 'dedupe' && !/\bOVER\s*\([\s\S]*\bPARTITION\s+BY\b/i.test(body)) {
+          push(
+            'error', 'cleaning-sql-dedupe-partition-missing', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 为 dedupe：SQL 必须用窗口函数 PARTITION BY 真实表达去重键，不能只写在注释里`,
+          );
+        }
+        if (action === 'fill-missing'
+          && !/\b(?:COALESCE|NVL|IFNULL)\s*\(/i.test(body)
+          && !/\bCASE\s+WHEN\b/i.test(body)) {
+          push(
+            'error', 'cleaning-sql-fill-missing-expression-missing', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 为 fill-missing：SQL 必须用 COALESCE/NVL/IFNULL 或 CASE 真实表达空值填充，不能只写在注释里`,
+          );
+        }
+        if (action === 'normalize-type' && !/\b(?:CAST|TRY_CAST)\s*\(/i.test(body)) {
+          push(
+            'error', 'cleaning-sql-cast-missing', 'cleaningMappings', ruleCode,
+            `清洗规则 ${ruleCode} 为 normalize-type：SQL 必须用 CAST/TRY_CAST 真实表达类型转换，不能只写在注释里`,
+          );
+        }
+      }
+    }
+  }
+
+  const activeQuality = new Map(
+    model.qualityRules.filter(item => item.changeStatus !== 'removed').map(item => [item.code, item]),
+  );
+  const seenQuality = new Set<string>();
+  for (const mapping of design.qualityMappings ?? []) {
+    const ruleCode = String(mapping.ruleCode ?? '').trim();
+    const key = ruleCode.toLowerCase();
+    if (seenQuality.has(key)) {
+      push(
+        'error', 'duplicate-quality-mapping', 'qualityMappings', ruleCode,
+        `质检规则 ${ruleCode} 存在多条物理检测目标映射（2.4 一条规则只允许一行）`,
+      );
+    }
+    seenQuality.add(key);
+    const rule = activeQuality.get(ruleCode);
+    if (!rule) {
+      push(
+        'error', 'unknown-quality-rule', 'qualityMappings', ruleCode,
+        `质检映射 ${mapping.code} 的 ruleCode ${ruleCode} 不在设计文档模型的质检规则中`,
+      );
+      continue;
+    }
+    const targetTableRaw = String(mapping.targetTable ?? '').trim();
+    if (!targetTableRaw) {
+      push(
+        'error', 'quality-target-missing', 'qualityMappings', ruleCode,
+        `质检规则 ${ruleCode} 的物理检测目标映射缺少目标表 targetTable`,
+      );
+    } else if (normalizeDesignTableName(targetTableRaw) !== targetTableRaw.replace(/^[`"']+|[`"']+$/g, '').toLowerCase()) {
+      push(
+        'warning', 'noncanonical-table-ref', 'qualityMappings', ruleCode,
+        `质检规则 ${ruleCode} 的检测表 "${targetTableRaw}" 不是规范写法，应写为「${normalizeTableReference(targetTableRaw, layerIndex, 'ods')}」`,
+      );
+    }
+    if (mapping.targetField) {
+      const rawField = String(mapping.targetField).trim();
+      const canonicalField = normalizeColumnNames(rawField).join(DESIGN_LIST_SEPARATOR);
+      if (rawField && rawField !== canonicalField) {
+        push(
+          'warning', 'noncanonical-column-ref', 'qualityMappings', ruleCode,
+          `质检规则 ${ruleCode} 的检测字段 "${rawField}" 不是规范写法，应只写列名：${canonicalField || '—'}`,
+        );
+      }
+    }
+    const resolved = resolveQualityDesignFields(rule, mapping);
+    const normalizedType = normalizeQualityRuleType(resolved.ruleTypeRaw);
+    const fieldColumns = normalizeColumnNames(mapping.targetField);
+    if (SINGLE_FIELD_QUALITY_TYPES.has(normalizedType)) {
+      if (fieldColumns.length > 1) {
+        push(
+          'error', 'quality-multi-field-not-allowed', 'qualityMappings', ruleCode,
+          `质检规则 ${ruleCode} 为 ${normalizedType}：检测字段只能有一个（当前 ${fieldColumns.join('、')}），多字段必须拆成多条规则`,
+        );
+      } else if (fieldColumns.length === 0) {
+        push(
+          'error', 'quality-target-field-missing', 'qualityMappings', ruleCode,
+          `质检规则 ${ruleCode} 为 ${normalizedType}：必须声明唯一检测字段 targetField（由 @quality SQL 的 WHERE/HAVING 谓词推导）`,
+        );
+      }
+    }
+    if (String(rule.fields?.fromFields ?? '').trim()) {
+      push(
+        'error', 'quality-forbidden-field', 'qualityRules', ruleCode,
+        `质检规则 ${ruleCode} 不得再写 fromFields（已移除，字段来源由 SQL 推导）`,
+      );
+    }
+    for (const sourceKey of ['businessInputs', 'parserInputs']) {
+      const structuredInputs = parseRuleObject(rule.fields?.[sourceKey]);
+      if (!structuredInputs) continue;
+      for (const forbidden of ['sourceTable', 'column', 'fromFields']) {
+        const value = structuredInputs[forbidden];
+        if (value === undefined || value === null || value === '') continue;
+        if (Array.isArray(value) && value.length === 0) continue;
+        push(
+          'error', 'quality-business-input-forbidden', 'qualityRules', ruleCode,
+          `质检规则 ${ruleCode} 的 ${sourceKey} 不得写 ${forbidden}：由 @quality SQL 的谓词唯一字段与主表自动推导，禁止调用方覆盖`,
+        );
+      }
+    }
+    // 2.4 实现表达式会被后端解析为 QualityRule：锚点 type、单字段谓词与禁止项必须自洽。
+    const mappingValidationSql = String((mapping as unknown as Record<string, unknown>).validationSql ?? '').trim();
+    const ruleValidationSql = String(rule.fields?.validationSql ?? '').trim();
+    const effectiveSql = String(mapping.expression ?? '').trim() || mappingValidationSql || ruleValidationSql;
+    if (!effectiveSql) {
+      push(
+        'error', 'quality-expression-missing', 'qualityMappings', ruleCode,
+        `质检规则 ${ruleCode} 缺少实现表达式：请提供带 -- @quality: ${ruleCode} type=<规则类型> 锚点的完整 SELECT 检查 SQL（expression 或 validationSql）`,
+      );
+    } else {
+      if (!looksLikeQuerySql(effectiveSql)) {
+        push(
+          'error', 'quality-expression-not-query', 'qualityMappings', ruleCode,
+          `质检规则 ${ruleCode} 的实现表达式不是后端可解析的规则 SQL：请提供完整 SELECT 检查语句，不要写 INSERT/UPDATE/DDL 脚本或中文口径`,
+        );
+      }
+      const anchor = findMatchingAnchor(effectiveSql, 'qualityRules', ruleCode);
+      if (!anchor) {
+        push(
+          'error', 'quality-expression-anchor-missing', 'qualityMappings', ruleCode,
+          `质检规则 ${ruleCode} 的实现表达式缺少匹配锚点 -- @quality: ${ruleCode} type=<规则类型>`,
+        );
+      } else {
+        const anchorTypeRaw = String(anchor.attributes.type ?? '').trim();
+        const normalizedAnchorType = normalizeQualityRuleType(anchorTypeRaw);
+        if (!anchorTypeRaw) {
+          push(
+            'error', 'quality-anchor-type-missing', 'qualityMappings', ruleCode,
+            `质检规则 ${ruleCode} 的 @quality 锚点缺少必填 type=<规则类型>`,
+          );
+        } else if (!normalizedAnchorType) {
+          push(
+            'error', 'quality-anchor-type-invalid', 'qualityMappings', ruleCode,
+            `质检规则 ${ruleCode} 的 @quality 锚点 type=${anchorTypeRaw} 不在封闭词表`,
+          );
+        } else if (normalizedType && normalizedAnchorType !== normalizedType) {
+          push(
+            'error', 'quality-anchor-type-mismatch', 'qualityMappings', ruleCode,
+            `质检规则 ${ruleCode} 的锚点 type=${normalizedAnchorType} 与 2.4 规则类型 ${normalizedType} 不一致`,
+          );
+        }
+        for (const forbidden of QUALITY_FORBIDDEN_ANCHOR_ATTRIBUTES) {
+          if (anchor.attributes[forbidden] !== undefined) {
+            push(
+              'error', 'quality-anchor-forbidden-field', 'qualityMappings', ruleCode,
+              `质检规则 ${ruleCode} 的 @quality 锚点不得写 ${forbidden}：检测表/字段与治理信息不由 SQL 注释提供`,
+            );
+          }
+        }
+        if (anchor.attributes.name !== undefined) {
+          const anchorName = String(anchor.attributes.name).trim();
+          const analysisName = designDocItemDisplayName(rule);
+          if (anchorName && analysisName && anchorName !== analysisName) {
+            push(
+              'error', 'quality-anchor-name-mismatch', 'qualityMappings', ruleCode,
+              `质检规则 ${ruleCode} 的 @quality 锚点 name="${anchorName}" 与 1.6 规则名称 / 2.4 展示名称 "${analysisName}" 不一致`,
+            );
+          }
+        }
+      }
+    }
+    if (!normalizedType) {
+      push(
+        'error', 'invalid-quality-rule-type', 'qualityMappings', ruleCode,
+        `质检规则 ${ruleCode} 的规则类型 "${resolved.ruleTypeRaw || '<空>'}" 不在封闭词表：NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY`,
+      );
+    }
+    if (!resolved.severityRaw || !/^P[0-2]$/.test(normalizeQualitySeverity(resolved.severityRaw))) {
+      push(
+        'error', 'invalid-quality-severity', 'qualityMappings', ruleCode,
+        `质检规则 ${ruleCode} 的严重级别 "${resolved.severityRaw || '<空>'}" 非法（只允许 P0 / P1 / P2）`,
+      );
+    }
+    if (!resolved.handling || !normalizeQualityHandling(resolved.handlingRaw)) {
+      push(
+        'error', 'invalid-quality-handling', 'qualityMappings', ruleCode,
+        `质检规则 ${ruleCode} 的处置动作 "${resolved.handlingRaw || '<空>'}" 不在处置词表（reject / quarantine / default-fill / standardize / mark-and-keep 等）`,
+      );
+    }
+    if (resolved.triggerRaw && !normalizeQualityTrigger(resolved.triggerRaw)) {
+      push(
+        'error', 'invalid-quality-trigger', 'qualityMappings', ruleCode,
+        `质检规则 ${ruleCode} 的触发方式 "${resolved.triggerRaw}" 非法（只允许 on-load / periodic；daily、monthly、每日 等周期词归一为 periodic）`,
+      );
+    }
+  }
+  return issues;
+}

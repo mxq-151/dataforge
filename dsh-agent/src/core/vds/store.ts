@@ -281,7 +281,7 @@ export class VdsStore {
     if (/^docs\/[^/]+\/[^/]+_数仓设计\.md$/.test(artifact)) {
       const managedSections = new Map<string, { start: number; end: number }>()
       if (isMergedDesignDoc(content)) {
-        // 单文档格式：托管 H3 小节（1.4~1.8、1.10、2.1~2.5）。
+        // 单文档格式：托管 H3 小节（1.4~1.8、1.10、2.1~2.4）。
         const managedNos = new Set(MERGED_DOCUMENT_PARTS.flatMap(part => part.sections.filter(section => section.managed).map(section => section.no)))
         const headings = [...content.matchAll(/^###\s+(\d+)\.(\d+)\s+/gm)]
         for (let index = 0; index < headings.length; index += 1) {

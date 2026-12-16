@@ -267,7 +267,7 @@ describe("docs design-doc 闭环", () => {
 
     const text = fs.readFileSync(path.join(root, docPath), "utf8")
     expect(text).toContain("### 2.1 数仓分层")
-    expect(text).toContain("### 2.5 交付对象与血缘")
+    expect(text).not.toContain("### 2.5")
     // 物理表只出现在第 2 部分「数仓设计」
     expect(text.indexOf("## 2. 数仓设计")).toBeLessThan(text.indexOf("dwd.dwd_olist_order_detail_d"))
     expect(text.slice(0, text.indexOf("## 2. 数仓设计"))).not.toContain("dwd.dwd_olist_order_detail_d")
@@ -386,9 +386,9 @@ describe("docs design-doc 闭环", () => {
     expect((designed.data.warnings ?? []).join()).toContain("c_fillna")
 
     const text = fs.readFileSync(path.join(root, docPath), "utf8")
-    // 2.3/2.4 按物理实现渲染；目标表层前缀规范化不重复
+    // 2.3/2.4 按物理实现渲染；目标表层前缀规范化不重复，2.4 不再输出检测表/检测字段列
     expect(text).toContain("dwd.dwd_olist_order_dedupe_d")
-    expect(text).toContain("dwd_olist_order_dedupe_d.pay_amt")
+    expect(text).toContain("| Q_PAY_NOT_NULL | 支付金额非空 | NOT_NULL | -- @quality: Q_PAY_NOT_NULL type=NOT_NULL")
     expect(text).toContain("ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY pay_time DESC) AS rn")
     expect(text).toContain("未映射（待设计轮补充）")
     // 物理映射不出现在第 1 部分「分析需求」
@@ -480,13 +480,74 @@ describe("docs design-doc 闭环", () => {
     expect(finalize2.data?.ok).toBe(true)
     expect(finalize2.data?.passed).toBe(true)
 
-    // 2.2 渲染物化表达式与上游来源表
+    // 2.2 渲染物化表达式与目标表，文档不再包含 2.5 交付对象与血缘
     const text = fs.readFileSync(path.join(root, docPath), "utf8")
     const designPart = text.slice(text.indexOf("## 2. 数仓设计"))
     expect(designPart).toContain("物化表达式")
-    expect(designPart).toContain("上游来源表")
+    expect(designPart).toContain("目标表")
     expect(designPart).toContain("SELECT SUM(pay_amt) AS gmv FROM ods_order")
-    expect(designPart).toContain("ods.ods_order_pay")
+    expect(designPart).not.toContain("交付对象与血缘")
+  })
+
+  it("design 轮归一物理引用/字段/词表并按规范投影第 2 部分", async () => {
+    const docPath = await scaffold()
+    await host.call("docs_designDoc", {
+      operation: "upsert", docPath,
+      changes: [
+        { collection: "indicators", items: [metric] },
+        { collection: "cleaningRules", items: [cleaning] },
+        { collection: "qualityRules", items: [quality] },
+        { collection: "deliveryObjects", items: [{ code: "DLV_ORDER", name: "订单明细交付", proposedId: "delivery:olist/DLV_ORDER", fields: { grain: "订单明细行", materializes: "M_GMV" } }] },
+      ],
+    }, agent)
+    const designed = await host.call("docs_designDoc", {
+      operation: "design", docPath,
+      layers: [{ code: "ods" }, { code: "dwd" }],
+      tableMappings: [{
+        deliveryCode: "DLV_ORDER", layer: "dwd", table: "hive/olist_dwd/dwd_olist_order_detail_d",
+        engine: "hive", grain: "订单明细行", materializes: ["M_GMV"], expression: metric.fields.validationSql,
+        sources: ["hive/olist_ods/olist_order_items", "ods.ods_order"],
+      }],
+      cleaningMappings: [{
+        ruleCode: "c_dedupe", sourceTable: "hive/olist_ods/olist_orders",
+        targetLayer: "dwd", targetTable: "dwd.dwd_olist_order_detail_d",
+        expression: cleaning.fields.validationSql, validationSql: cleaning.fields.validationSql,
+      }],
+      qualityMappings: [{
+        ruleCode: "Q_PAY_NOT_NULL", targetTable: "hive/olist_dwd/dwd_olist_order_detail_d",
+        targetField: "dwd_olist_order_detail_d.pay_amt",
+        ruleType: "not_null", severity: "error", handling: "阻断", trigger: "daily",
+        expression: quality.fields.validationSql, validationSql: quality.fields.validationSql,
+      }],
+    }, agent) as { data: { ok: boolean; preflightPassed?: boolean } }
+    expect(designed.data.ok).toBe(true)
+    expect(designed.data.preflightPassed).toBe(true)
+
+    const verified = loadVerifiedDesignDocModel({ workspace: root, docPath })
+    expect(verified.ok).toBe(true)
+    expect(verified.model?.design?.tableMappings?.[0]).toMatchObject({
+      layer: "dwd",
+      table: "dwd_olist_order_detail_d",
+      sources: ["ods.olist_order_items", "ods.ods_order"],
+    })
+    expect(verified.model?.design?.cleaningMappings?.[0]).toMatchObject({
+      sourceTable: "ods.olist_orders", targetLayer: "dwd", targetTable: "dwd_olist_order_detail_d",
+    })
+    expect(verified.model?.design?.qualityMappings?.[0]).toMatchObject({
+      targetTable: "dwd_olist_order_detail_d",
+      targetField: "pay_amt",
+      ruleType: "NOT_NULL", severity: "P0", handling: "reject", trigger: "periodic",
+    })
+
+    const text = fs.readFileSync(path.join(root, docPath), "utf8")
+    // 2.2~2.4 固定列头
+    expect(text).toContain("| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 |")
+    expect(text).not.toContain("指标粒度")
+    expect(text).toContain("| 规则编码 | 规则名称 | 动作 | 目标表 | 目标层级 | 实现表达式 | 异常处理 |")
+    expect(text).toContain("| 规则编码 | 规则名称 | 规则类型 | 实现表达式 | 阈值 | 严重级别 | 处置动作 | 触发方式 |")
+    // 文档只出现规范物理引用，不出现原始路径
+    expect(text).toContain("dwd.dwd_olist_order_detail_d")
+    expect(text).not.toContain("hive/olist_")
   })
 
   it("改口径不升版被阻断；清洗实现变更时提示复核指标口径版本", async () => {
@@ -1010,8 +1071,10 @@ describe("docs design-doc 闭环", () => {
       ...metric,
       code: "M_ORDERS",
       proposedId: "metric:M_ORDERS",
+      name: "订单数",
       fields: {
         ...metric.fields,
+        name: "订单数",
         validationSql: "-- @metric: M_ORDERS target=cnt name=订单数 additivity=additive\nSELECT COUNT(order_id) AS cnt FROM ods_order",
       },
     }

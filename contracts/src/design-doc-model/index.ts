@@ -11,3 +11,4 @@ export * from './grain-support';
 export * from './proposal';
 export * from './rule-sql';
 export * from './record-gate';
+export * from './design-spec';

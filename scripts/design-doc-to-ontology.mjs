@@ -1,0 +1,549 @@
+#!/usr/bin/env node
+/**
+ * 解析数仓设计文档第 2 部分「指标定义(2.2) / 数据清洗(2.3) / 质检规则(2.4)」
+ * 三张受控表，将每条 SQL 经后端 /ontology/v2/sql/parse 校验为 READY 候选后，
+ * 写入后端本体资产（Metric / CleaningRule / QualityRule）。
+ *
+ * 用法：
+ *   node scripts/design-doc-to-ontology.mjs \
+ *     --doc <数仓设计.md> [--model <olist.json>] [--host http://localhost:8082] \
+ *     [--project test_project] [--scope published] [--dry-run]
+ *
+ * 说明：
+ * - 规则编码、名称、表达式 SQL 及 2.3/2.4 指定的动作/类型/阈值/严重级别/处置/触发
+ *   全部从文档表格解析，文档是解析与写入的驱动来源；
+ * - 文档表格未展示的治理输入（清洗版本/规则集、质检对账角色 comparison 等）从同项目
+ *   结构化模型补充，保证后端解析与资产身份稳定；
+ * - 后端不可用或任一规则非 READY 时 fail closed，不写入任何资产。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import smCrypto from 'sm-crypto';
+
+const { sm2, sm4 } = smCrypto;
+
+function parseArgs(argv) {
+  const args = {};
+  for (let i = 2; i < argv.length; i += 1) {
+    const key = argv[i];
+    if (!key.startsWith('--')) continue;
+    const name = key.slice(2);
+    if (name === 'dry-run') { args.dryRun = true; continue; }
+    const value = argv[i + 1];
+    if (value === undefined || value.startsWith('--')) { args[name] = true; continue; }
+    args[name] = value;
+    i += 1;
+  }
+  return args;
+}
+
+const args = parseArgs(process.argv);
+const DEFAULT_DOC = path.join(os.homedir(), '.dataforge/localhost_8082/warehouse/test_project/docs/olist/olist_数仓设计.md');
+const docPath = path.resolve(args.doc || DEFAULT_DOC);
+const modelPath = args.model
+  ? path.resolve(args.model)
+  : path.resolve(path.dirname(docPath), '../../.vds/design-docs', `${path.basename(path.dirname(docPath))}.json`);
+const host = (args.host || process.env.DF_HOST || 'http://localhost:8082').replace(/\/$/, '');
+const scope = args.scope || 'published';
+const batchId = args.batchId || `${args.project || inferProjectName(docPath)}_${path.basename(docPath)}`;
+
+function inferProjectName(doc) {
+  const parts = doc.replaceAll('\\', '/').split('/');
+  const warehouseIndex = parts.lastIndexOf('warehouse');
+  return (warehouseIndex >= 0 && parts[warehouseIndex + 1]) ? parts[warehouseIndex + 1] : 'test_project';
+}
+
+// ── 登录 / API（与 df-api.mjs 同协议）────────────────────────────
+const TOKEN_FILE = path.join(os.tmpdir(), `df-design-doc-ontology-token-${crypto.createHash('sha1').update(host).digest('hex')}.txt`);
+const hex = n => crypto.randomBytes(n).toString('hex');
+
+async function login() {
+  const username = process.env.DF_USERNAME || 'admin';
+  const password = process.env.DF_PASSWORD || '123456';
+  const pkRes = await fetch(`${host}/api/system/auth/public-key`).then(r => r.json());
+  const pk = pkRes.data;
+  const publicKey = pk.publicKey.length === 128 ? `04${pk.publicKey}` : pk.publicKey;
+  const k = hex(16);
+  const iv = hex(16);
+  const plain = JSON.stringify({ password, timestamp: Date.now(), nonce: hex(16) });
+  const ciphertext = sm4.encrypt(plain, k, { mode: 'cbc', iv });
+  const keyBytes = [];
+  for (let i = 0; i < k.length; i += 2) keyBytes.push(parseInt(k.slice(i, i + 2), 16));
+  const encryptedKey = `04${sm2.doEncrypt(keyBytes, publicKey, 1)}`;
+  const res = await fetch(`${host}/api/system/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, mode: pk.mode, encryptedKey, iv, ciphertext }),
+  }).then(r => r.json());
+  if (!res.data?.token) throw new Error(`login failed: ${JSON.stringify(res).slice(0, 300)}`);
+  fs.writeFileSync(TOKEN_FILE, res.data.token, { mode: 0o600 });
+  return res.data.token;
+}
+
+async function api(method, apiPath, body, options = {}) {
+  let token = fs.existsSync(TOKEN_FILE) ? fs.readFileSync(TOKEN_FILE, 'utf8').trim() : '';
+  if (!token) token = await login();
+  const url = apiPath.startsWith('http') ? apiPath : `${host}/api${apiPath}`;
+  const response = await fetch(url, {
+    method,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  if (response.status === 401 && !options.retried) {
+    await login();
+    return api(method, apiPath, body, { ...options, retried: true });
+  }
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { parsed = text; }
+  if (!response.ok || (parsed && typeof parsed === 'object' && parsed.code && parsed.code !== 200)) {
+    throw new Error(`${method} ${apiPath} -> ${response.status}: ${text.slice(0, 600)}`);
+  }
+  return parsed;
+}
+
+// ── Markdown 受控表解析 ──────────────────────────────────────────
+function splitTableRow(line) {
+  const text = line.trim();
+  const cells = [];
+  let current = '';
+  let escaped = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (escaped) { current += ch; escaped = false; continue; }
+    if (ch === '\\') { escaped = true; current += ch; continue; }
+    if (ch === '|') { cells.push(current); current = ''; continue; }
+    current += ch;
+  }
+  cells.push(current);
+  if (cells[0].trim() === '') cells.shift();
+  if (cells.length && cells[cells.length - 1].trim() === '') cells.pop();
+  return cells;
+}
+
+function decodeCell(cell) {
+  return String(cell ?? '')
+    .replaceAll('\\|', '|')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .trim();
+}
+
+function parseSectionTable(doc, sectionNo) {
+  const lines = doc.split(/\r?\n/);
+  const heading = new RegExp(`^###\\s+${sectionNo.replace('.', '\\.')}\\s+`);
+  let start = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (heading.test(lines[i])) { start = i + 1; break; }
+  }
+  if (start < 0) throw new Error(`文档缺少 ### ${sectionNo} 章节`);
+  let end = lines.length;
+  for (let i = start; i < lines.length; i += 1) {
+    if (/^#{2,3}\s+/.test(lines[i])) { end = i; break; }
+  }
+  const tableLines = lines.slice(start, end).filter(line => line.trim().startsWith('|'));
+  if (tableLines.length < 2) throw new Error(`### ${sectionNo} 未找到受控表格`);
+  const header = splitTableRow(tableLines[0]).map(decodeCell);
+  const rows = [];
+  for (const line of tableLines.slice(1)) {
+    const cells = splitTableRow(line).map(decodeCell);
+    if (cells.every(cell => /^-+$/.test(cell.replace(/\s/g, '')))) continue;
+    const row = {};
+    header.forEach((label, index) => { row[label] = cells[index] ?? ''; });
+    rows.push(row);
+  }
+  return { header, rows };
+}
+
+function extractMetricStatement(code, rawExpression) {
+  const escapedCode = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const directAnchor = new RegExp(`--\\s*@metric\\s*:\\s*${escapedCode}\\b`, 'i');
+  // 兼容旧版 2.2 的【层.表】前缀分块格式（同表多指标合并在一个表达式单元格）。
+  const blocks = rawExpression.split(/(?=【[^】]+】)/).map(block => block.trim()).filter(Boolean);
+  for (const block of blocks) {
+    const sql = block.replace(/^【[^】]+】\s*/, '').trim();
+    if (directAnchor.test(sql)) {
+      const anchors = [...sql.matchAll(/--\s*@metric\s*:[^\r\n]*/gi)];
+      const matched = anchors.find(match => directAnchor.test(match[0]));
+      if (!matched) continue;
+      const start = matched.index ?? 0;
+      const next = anchors.find(match => (match.index ?? 0) > start);
+      const end = next?.index ?? sql.length;
+      return sql.slice(start, end).replace(/[;\s]+$/, '').trim();
+    }
+  }
+  return blocks.length === 1 ? blocks[0] : '';
+}
+
+function parseAnchorAttributes(sql) {
+  const attrs = {};
+  const line = sql.split(/\r?\n/).find(text => /--\s*@(metric|cleaning|rule|quality)\b/i.test(text));
+  if (!line || !line.includes('=')) return attrs;
+  const pattern = /([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(?:"((?:\\.|[^"])*)"|'((?:\\.|[^'])*)'|(\S+))/g;
+  for (const match of line.matchAll(pattern)) {
+    attrs[match[1].toLowerCase()] = (match[2] ?? match[3] ?? match[4] ?? '').replace(/\\"/g, '"').replace(/\\'/g, "'");
+  }
+  return attrs;
+}
+
+// ── 与前端一致的 businessInputs 白名单/归一 ───────────────────────
+const RULE_INPUT_KEYS = {
+  Metric: ['name', 'additivity', 'unit', 'direction', 'indicatorKind', 'refresh', 'caliberVersion', 'caliberEffectiveFrom', 'caliberEffectiveTo', 'recomputePath', 'sourceTable', 'usesCleaning', 'sliceableBy'],
+  CleaningRule: ['name', 'action', 'targetLevel', 'phase', 'rulesetCode', 'cleaningVersion', 'sourceTable', 'executionOrder', 'idempotency', 'status', 'referenceSets', 'mapRef', 'unmappedPolicy', 'method'],
+  QualityRule: ['name', 'type', 'ruleType', 'baselineDays', 'periodDays', 'metricRef', 'warnThreshold', 'errorThreshold', 'expectedValue', 'aggMode'],
+};
+const ENTITY_OF_COLLECTION = { indicators: 'Metric', cleaningRules: 'CleaningRule', qualityRules: 'QualityRule' };
+const COLLECTION_OF_SECTION = { '2.2': 'indicators', '2.3': 'cleaningRules', '2.4': 'qualityRules' };
+
+function parseJsonObject(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value;
+  if (typeof value !== 'string' || !value.trim().startsWith('{')) return {};
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function normalizeQualityTrigger(value) {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (!raw) return '';
+  if (raw === 'on-load' || raw === 'onload' || /加载时|入库时|写入时|同步时/.test(raw)) return 'on-load';
+  if (raw === 'periodic' || /周期|定时|调度|daily|weekly|monthly|quarterly|yearly|每日|每天|每周|每月|每小时/.test(raw)) return 'periodic';
+  return '';
+}
+
+function normalizeQualityHandling(value) {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (['reject', 'quarantine', 'default-fill', 'standardize', 'mark-and-keep', 'purge-stale', 'rebuild-partition'].includes(raw)) return raw;
+  const aliases = { 阻断: 'reject', 拒绝: 'reject', 隔离: 'quarantine', 填充: 'default-fill', 标准化: 'standardize', 保留: 'mark-and-keep', 告警: 'mark-and-keep', 警告: 'mark-and-keep' };
+  return aliases[raw] || raw;
+}
+
+function buildBusinessInputs(collection, modelItem, row, sql) {
+  const entityType = ENTITY_OF_COLLECTION[collection];
+  const fields = modelItem?.fields ?? {};
+  const base = parseJsonObject(fields.businessInputs) || parseJsonObject(fields.parserInputs);
+  const attrs = parseAnchorAttributes(sql);
+  const source = {
+    ...fields,
+    ...base,
+    ...attrs,
+    name: row['指标名称'] || row['规则名称'] || base.name || fields.name || row['指标编码'] || row['规则编码'],
+  };
+  if (collection === 'indicators') {
+    source.additivity = attrs.additivity || fields.additivity || base.additivity;
+    source.direction = attrs.direction || fields.direction || base.direction;
+    source.indicatorKind = attrs.indicatorKind || attrs.indicatorkind || fields.indicatorKind || base.indicatorKind;
+    source.unit = attrs.unit || fields.unit || base.unit;
+    // 单表 SQL 由后端从 FROM 推导主表；显式 sourceTable 必须来自锚点，避免旧模型主表与当前设计 SQL 冲突。
+    if (attrs.sourceTable) source.sourceTable = attrs.sourceTable;
+    else delete source.sourceTable;
+  } else if (collection === 'cleaningRules') {
+    source.action = row['动作'] || source.action;
+    source.targetLevel = row['目标层级'] || source.targetLevel || fields.targetLevel;
+    source.rulesetCode = base.rulesetCode || fields.rulesetCode;
+    source.cleaningVersion = base.cleaningVersion || fields.cleaningVersion || fields.version;
+    source.phase = base.phase || fields.phase;
+    const cleaningSourceTable = base.sourceTable || '';
+    if (cleaningSourceTable && sql.toLowerCase().includes(String(cleaningSourceTable).toLowerCase())) {
+      source.sourceTable = cleaningSourceTable;
+    } else {
+      delete source.sourceTable;
+    }
+  } else {
+    source.type = row['规则类型'] || source.type || fields.type || fields.ruleType;
+    source.ruleType = row['规则类型'] || source.ruleType || fields.ruleType || fields.type;
+  }
+  const input = {};
+  for (const key of RULE_INPUT_KEYS[entityType]) {
+    const value = structuredCloneSafe(source[key]);
+    if (value !== undefined && value !== '' && value !== null) input[key] = value;
+  }
+  if (collection === 'qualityRules') {
+    const remediationRaw = parseJsonObject(base.remediation) || {};
+    const action = normalizeQualityHandling(row['处置动作'] || fields.handling || base.handling || remediationRaw.action || 'mark-and-keep');
+    const trigger = normalizeQualityTrigger(row['触发方式'] || fields.trigger || remediationRaw.trigger || 'on-load') || 'on-load';
+    const scope = remediationRaw.scope || (fields.targetKind === '表' || row['目标类型'] === '表' ? 'row' : 'field');
+    input.remediation = { action, scope, trigger };
+    const comparisonRaw = parseJsonObject(base.comparison) || parseJsonObject(fields.comparison);
+    if (comparisonRaw && typeof comparisonRaw === 'object') {
+      const comparison = {};
+      for (const side of ['left', 'right']) {
+        const role = comparisonRaw[side]?.role;
+        if (role !== undefined && role !== '') comparison[side] = { role };
+      }
+      if (Object.keys(comparison).length > 0) input.comparison = comparison;
+    }
+  }
+  return input;
+}
+
+function structuredCloneSafe(value) {
+  if (value && typeof value === 'object') {
+    try { return JSON.parse(JSON.stringify(value)); } catch { return undefined; }
+  }
+  return value;
+}
+
+function modelItemByCode(model, collection, code) {
+  const items = model?.[collection] ?? [];
+  return items.find(item => String(item.code ?? '').toLowerCase() === code.toLowerCase());
+}
+
+function splitListCell(cell) {
+  const text = String(cell ?? '').trim();
+  if (!text || text === '—' || text === '-') return [];
+  return text.split('、').map(item => item.trim()).filter(item => item && item !== '—');
+}
+
+function modelItems(doc, model) {
+  const sections = {
+    '2.2': parseSectionTable(doc, '2.2'),
+    '2.3': parseSectionTable(doc, '2.3'),
+    '2.4': parseSectionTable(doc, '2.4'),
+  };
+  const entries = [];
+  for (const [sectionNo, collection] of Object.entries(COLLECTION_OF_SECTION)) {
+    if (sectionNo === '2.2') {
+      // 新版 2.2：一个 targetTable 一行，指标编码/名称为列表，表达式含该表全部指标锚定 SQL。
+      const seenMetricCodes = new Set();
+      for (const row of sections[sectionNo].rows) {
+        const codes = splitListCell(row['指标编码']);
+        if (codes.length === 0) continue;
+        const names = splitListCell(row['指标名称']);
+        const rawExpression = row['物化表达式'] || '';
+        codes.forEach((code, index) => {
+          const dedupeKey = code.toLowerCase();
+          if (seenMetricCodes.has(dedupeKey)) return;
+          seenMetricCodes.add(dedupeKey);
+          const sql = extractMetricStatement(code, rawExpression);
+          entries.push({
+            sectionNo,
+            collection,
+            entityType: ENTITY_OF_COLLECTION[collection],
+            code,
+            name: names[index] || names[0] || '',
+            row: { ...row, '指标编码': code, '指标名称': names[index] || names[0] || '' },
+            sql,
+            modelItem: modelItemByCode(model, collection, code),
+          });
+        });
+      }
+      continue;
+    }
+    for (const row of sections[sectionNo].rows) {
+      const code = row['规则编码'];
+      if (!code) continue;
+      const sql = row['实现表达式'] || '';
+      entries.push({
+        sectionNo,
+        collection,
+        entityType: ENTITY_OF_COLLECTION[collection],
+        code,
+        name: row['规则名称'] || '',
+        row,
+        sql,
+        modelItem: modelItemByCode(model, collection, code),
+      });
+    }
+  }
+  return entries;
+}
+
+function validateCandidate(entry, parsed) {
+  const data = parsed?.data ?? {};
+  const candidates = (data.items ?? []).filter(item =>
+    String(item.code ?? '').toLowerCase() === entry.code.toLowerCase() && item.entityType === entry.entityType);
+  const issues = [];
+  if (candidates.length !== 1) {
+    issues.push(`后端未返回唯一 ${entry.entityType} 候选（实际 ${candidates.length} 个）`);
+  }
+  for (const candidate of candidates) {
+    if (candidate.status !== 'READY') issues.push(`状态 ${candidate.status}，requiredInputs=${JSON.stringify(candidate.requiredInputs ?? [])}`);
+    if ((candidate.requiredInputs ?? []).length > 0) issues.push(`存在未满足 requiredInputs: ${JSON.stringify(candidate.requiredInputs)}`);
+  }
+  for (const diagnostic of data.diagnostics ?? []) {
+    if (String(diagnostic.severity).toLowerCase() !== 'error') continue;
+    issues.push(`诊断 ${diagnostic.code}: ${diagnostic.message}`);
+  }
+  for (const unmapped of data.unmapped ?? []) {
+    if (unmapped.code && String(unmapped.code).toLowerCase() !== entry.code.toLowerCase()) continue;
+    if (unmapped.entityType && unmapped.entityType !== entry.entityType) continue;
+    issues.push(`未映射 ${unmapped.reasonCode || ''}: ${unmapped.message || ''}`);
+  }
+  return { candidate: candidates.length === 1 ? candidates[0] : undefined, issues };
+}
+
+function assetIdFor(entry, candidate) {
+  const item = entry.modelItem;
+  if (entry.collection === 'cleaningRules') {
+    return candidate.assetId || item?.assetId || item?.proposedId || `cleaning:${entry.code}`;
+  }
+  return item?.assetId || item?.proposedId || `${entry.entityType === 'Metric' ? 'metric' : 'quality'}:${entry.code}`;
+}
+
+function contentFor(entry, candidate, businessInputs) {
+  const fields = entry.modelItem?.fields ?? {};
+  const payload = { ...(candidate.payload ?? {}) };
+  const relations = { ...(candidate.relations ?? {}) };
+  const row = entry.row;
+  if (entry.collection === 'indicators') {
+    const definition = fields.meaning || fields.businessMeaning || fields.definition || '';
+    payload.code = entry.code;
+    payload.name = entry.name || payload.name || candidate.name || entry.code;
+    if (definition) {
+      payload.definition = payload.definition ?? definition;
+      payload.meaning = payload.meaning ?? definition;
+    }
+    const mergeFields = [
+      ['domainCode', fields.domain], ['domain', fields.domain],
+      ['caliber', fields.caliber], ['grain', fields.grain],
+      ['unit', fields.unit], ['precision', fields.precision], ['owner', fields.owner],
+      ['refresh', fields.refresh], ['additivity', fields.additivity],
+      ['caliberVersion', fields.caliberVersion], ['dependsOnCleaning', fields.dependsOnCleaning],
+    ];
+    for (const [key, value] of mergeFields) {
+      if (payload[key] === undefined && value !== undefined && value !== '') payload[key] = value;
+    }
+    const timeBasis = fields.time || fields.timeDimension || fields.timeBasis;
+    if (payload.timeBasis === undefined && timeBasis) payload.timeBasis = timeBasis;
+    const sourceTable = fields.sourceTable || fields.source || businessInputs.sourceTable;
+    if (payload.sourceTable === undefined && sourceTable) payload.sourceTable = sourceTable;
+    if (typeof candidate.evidence?.expressionSql === 'string') payload.computationBasis = candidate.evidence.expressionSql;
+    payload.sourceOfTruth = payload.sourceOfTruth || 'req-doc@dsh';
+  } else if (entry.collection === 'cleaningRules') {
+    payload.ruleCode = entry.code;
+    payload.name = entry.name || payload.name || candidate.name || entry.code;
+    payload.action = row['动作'] || payload.action;
+    payload.phase = payload.phase || fields.phase || businessInputs.phase;
+    payload.executionOrder = payload.executionOrder ?? fields.executionOrder;
+    payload.idempotency = payload.idempotency ?? fields.idempotency;
+    payload.status = payload.status || fields.status || 'active';
+    payload.sourceTable = payload.sourceTable ?? businessInputs.sourceTable ?? fields.sourceTable;
+    payload.scope = payload.scope ?? fields.scope ?? businessInputs.scope;
+    payload.rulesetCode = payload.rulesetCode ?? fields.rulesetCode ?? businessInputs.rulesetCode;
+    payload.cleaningVersion = payload.cleaningVersion ?? fields.cleaningVersion ?? fields.version ?? businessInputs.cleaningVersion;
+    if (payload.predecessorCleaning === undefined && fields.predecessorCleaning) payload.predecessorCleaning = fields.predecessorCleaning;
+    if (payload.owner === undefined && fields.owner) payload.owner = fields.owner;
+  } else {
+    payload.code = entry.code;
+    payload.name = entry.name || payload.name || candidate.name || entry.code;
+    payload.ruleType = row['规则类型'] || payload.ruleType || fields.type;
+    payload.severity = row['严重级别'] || payload.severity || fields.severity;
+    payload.threshold = row['阈值'] || payload.threshold || fields.threshold;
+    if (fields.owner && payload.owner === undefined) payload.owner = fields.owner;
+    const remediation = { ...(payload.remediation ?? {}) };
+    remediation.action = normalizeQualityHandling(row['处置动作'] || remediation.action || fields.handling) || 'mark-and-keep';
+    remediation.trigger = normalizeQualityTrigger(row['触发方式'] || remediation.trigger || fields.trigger) || 'on-load';
+    remediation.scope = remediation.scope || 'row';
+    payload.remediation = remediation;
+    if (fields.expression && payload.description === undefined) payload.description = fields.expression;
+  }
+  return { payload: dropUndefined(payload), relations: dropUndefined(relations) };
+}
+
+function dropUndefined(value) {
+  if (Array.isArray(value)) return value.map(dropUndefined);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (item !== undefined) out[key] = dropUndefined(item);
+    }
+    return out;
+  }
+  return value;
+}
+
+async function main() {
+  const doc = fs.readFileSync(docPath, 'utf8');
+  const model = fs.existsSync(modelPath) ? JSON.parse(fs.readFileSync(modelPath, 'utf8')) : undefined;
+  const entries = modelItems(doc, model);
+  console.log(`doc=${docPath}`);
+  console.log(`model=${fs.existsSync(modelPath) ? modelPath : '(missing, 仅用文档字段)'}`);
+  console.log(`parsed rules: total=${entries.length} metrics=${entries.filter(e => e.collection === 'indicators').length} cleaning=${entries.filter(e => e.collection === 'cleaningRules').length} quality=${entries.filter(e => e.collection === 'qualityRules').length} batchId=${batchId}`);
+
+  const failures = [];
+  const accepted = [];
+  for (const entry of entries) {
+    if (!entry.sql) {
+      failures.push({ code: entry.code, collection: entry.collection, error: '表达式为空或缺少匹配锚点' });
+      continue;
+    }
+    const businessInputs = buildBusinessInputs(entry.collection, entry.modelItem, entry.row, entry.sql);
+    let parsed;
+    try {
+      parsed = await api('POST', '/ontology/v2/sql/parse', {
+        sql: entry.sql,
+        dialect: 'hive',
+        storageEngine: 'hive',
+        catalogScope: scope,
+        businessInputs: { [entry.code]: businessInputs },
+      });
+    } catch (error) {
+      failures.push({ code: entry.code, collection: entry.collection, error: `parse 请求失败: ${error.message}` });
+      continue;
+    }
+    const { candidate, issues } = validateCandidate(entry, parsed);
+    if (issues.length > 0 || !candidate) {
+      failures.push({ code: entry.code, collection: entry.collection, error: issues.join('；') });
+      continue;
+    }
+    const assetId = assetIdFor(entry, candidate);
+    const content = contentFor(entry, candidate, businessInputs);
+    accepted.push({ entry, candidate, assetId, content });
+  }
+
+  if (failures.length > 0) {
+    console.error('PARSE_VALIDATION_FAILED', failures.length);
+    for (const failure of failures) console.error(`  ${failure.collection}/${failure.code}: ${failure.error}`);
+    process.exit(2);
+  }
+  console.log(`parse READY: ${accepted.length}/${entries.length}`);
+  const byCollection = accepted.reduce((acc, item) => {
+    const key = item.entry.collection;
+    acc[key] = (acc[key] ?? 0) + 1;
+    return acc;
+  }, {});
+  console.log('by collection', byCollection);
+
+  if (args.dryRun) {
+    for (const item of accepted.slice(0, 8)) {
+      console.log(`  DRY ${item.entry.entityType} ${item.assetId} name=${item.content.payload.name} keys=${Object.keys(item.content.payload).join(',')}`);
+    }
+    console.log('dry-run: no assets written');
+    return;
+  }
+
+  const written = {};
+  const commitFailures = [];
+  for (const item of accepted) {
+    try {
+      await api('POST', '/ontology/v2/assets/commit', {
+        assetId: item.assetId,
+        entityType: item.entry.entityType,
+        content: item.content,
+        batchId,
+      });
+      written[item.entry.entityType] = (written[item.entry.entityType] ?? 0) + 1;
+      if (written[item.entry.entityType] % 10 === 0) console.log('committed', item.entry.entityType, written[item.entry.entityType]);
+    } catch (error) {
+      commitFailures.push({ code: item.entry.code, entityType: item.entry.entityType, assetId: item.assetId, error: error.message });
+    }
+  }
+  console.log('written', written, 'failures', commitFailures.length);
+  if (commitFailures.length > 0) {
+    for (const failure of commitFailures.slice(0, 12)) console.error('  COMMIT_FAIL', failure.entityType, failure.assetId, failure.error.slice(0, 400));
+    process.exit(3);
+  }
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

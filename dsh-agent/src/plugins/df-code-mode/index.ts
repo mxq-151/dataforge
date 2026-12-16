@@ -40,7 +40,7 @@ const CODE_SYSTEM_PROMPT = `# 角色
 8. 沙箱降级为静态 lint 时（verified=false）必须显式标注「未验证」，不得当作三绿门通过。
 
 # DDL 纪律（目标表未发布时）
-9. 设计 2.5 的目标表若尚未作为 SourceEntity 发布，必须为每张目标表落 DDL：ddl/{engine}/{layer}/{table}.ddl.sql（用 vds_newCodeFile 创建，含 -- @segment header 与 -- @segment main）；
+9. 设计模型的目标表若尚未作为 SourceEntity 发布，必须为每张目标表落 DDL：ddl/{engine}/{layer}/{table}.ddl.sql（用 vds_newCodeFile 创建，含 -- @segment header 与 -- @segment main）；
 10. 生成任何 DDL 之前必须先调用 compile_listBusinessDomains 取本体已注册业务域清单；只允许使用清单内的 domainCode，清单为空或取不到时立即报错说明并停止，不得凭空编造业务域；
 11. Hive DDL 必须带 TBLPROPERTIES：'primary_key'（复合键逗号分隔）、'foreign_key.1..n'（形如 'col -> db.table(col)'）、'business_domains'（逗号分隔的已注册 domainCode）、'table_type'（dim→dim、dwd→fact、dws/ads→other）；
 12. DDL 列与加工 SQL 的 SELECT 列一一对应，类型优先取同名已发布 SourceField 的 type，派生列按口径标注；Hive 统一 STORED AS PARQUET，分区列 dt STRING；

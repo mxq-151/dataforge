@@ -1,7 +1,7 @@
 /** 定稿前设计文档条目预检：结构门禁（record-gate）+ 引用真实性校验。 */
 import { designDocRecordGateIssues } from "./record-gate"
 import type { DesignDocModel, DesignDocItem } from "@dataforge/contracts"
-import { designDocGrainSupportIssues } from "@dataforge/contracts"
+import { designDocGrainSupportIssues, normalizeTableReferenceList, warehouseDesignSpecIssues } from "@dataforge/contracts"
 
 export interface DesignDocPreflight {
   ok: boolean
@@ -102,6 +102,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     ...(issue.itemRef ? { itemRef: String(issue.itemRef) } : {}),
     message: issue.message,
   }))
+  issues.push(...warehouseDesignSpecIssues(model))
 
   const mappings = model.design?.tableMappings ?? []
   const mappingTables = mappings.map(mapping => mapping.table)
@@ -179,7 +180,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
   }
 
   // ── 设计段闭合（P0）──────────────────────────────────────────────
-  // 2.3/2.4/2.5 引用的物理表必须真实存在于 tableMappings 或已发布资产，
+  // 2.3/2.4 与表映射引用的物理表必须真实存在于 tableMappings 或已发布资产，
   // 否则文档第 2 部分会引用一批 2.1 里根本不存在的表。
   const knownPhysical = new Set<string>([...mappingTables, ...(context?.publishedTables ?? []).map(shortName)].filter(Boolean))
   // 后端不可达时没有 ground truth：降级为 warning，不凭空阻断。
@@ -194,6 +195,16 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
       unresolved(
         'unresolved-mapping-source', 'tableMappings', mapping.code,
         `表映射 ${mapping.code} 的上游来源 "${source}" 既不在 tableMappings 也不是已发布资产（血缘断链）`,
+      )
+    }
+  }
+  for (const mapping of model.design?.cleaningMappings ?? []) {
+    for (const source of normalizeTableReferenceList(mapping.sourceTable, undefined, 'ods')) {
+      const table = physicalRefTable(source)
+      if (!table || knownPhysical.has(table)) continue
+      unresolved(
+        'unresolved-cleaning-source', 'cleaningMappings', mapping.ruleCode,
+        `清洗规则 ${mapping.ruleCode} 的来源表 "${mapping.sourceTable}" 既不在 tableMappings 也不是已发布资产`,
       )
     }
   }
@@ -287,7 +298,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     if (mapping.materializes.length === 0) {
       issues.push({
         code: 'ads-table-without-metric', itemType: 'tableMappings', itemRef: mapping.code, severity: 'error',
-        message: `ads 层表 ${mapping.table} 没有物化任何指标（应用层空表，2.5 物化指标列为空）`,
+        message: `ads 层表 ${mapping.table} 没有物化任何指标（应用层空表）`,
       })
     }
     if (!mapping.deliveryCode) {
@@ -303,18 +314,18 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     if (tables.length <= 1) continue
     issues.push({
       code: 'shared-ads-delivery', itemType: 'tableMappings', itemRef: deliveryCode, severity: 'warning',
-      message: `交付对象 ${deliveryCode} 绑定了 ${tables.length} 张 ads 表（${tables.join('、')}）；2.5 将合并显示，需确认是否为同一应用的多个结果表`,
+      message: `交付对象 ${deliveryCode} 绑定了 ${tables.length} 张 ads 表（${tables.join('、')}）；需确认是否为同一应用的多个结果表`,
     })
   }
 
-  // 指标物化：2.2 只把缺物化渲染成「未物化（待设计轮补充）」，这里补成阻断级缺口。
+  // 指标物化：2.2 按 targetTable 逐行展示，未物化指标不占行，这里补成阻断级缺口。
   if (mappings.length > 0) {
     const materialized = new Set(mappings.flatMap(mapping => mapping.materializes))
     for (const item of active(model)) {
       if (materialized.has(item.code)) continue
       issues.push({
         code: 'unmaterialized-indicator', itemType: 'indicators', itemRef: item.code, severity: 'error',
-        message: `指标 ${item.code} 没有被任何物理表物化（2.2 显示「未物化（待设计轮补充）」）`,
+        message: `指标 ${item.code} 没有被任何物理表物化（请在 tableMappings 中补充物化该指标的目标表）`,
       })
     }
   }
@@ -351,7 +362,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     }
   }
 
-  // 1.7 业务交付对象声明的承载指标 ↔ 2.5 物理物化范围对齐。
+  // 1.7 业务交付对象声明的承载指标 ↔ 物理表物化范围对齐。
   // 业务承诺必须有物理落点（阻断级）；物理多算或跨交付对象物化需显式确认（警告级），
   // 否则第 1、2 部分的范围会各说各话。
   if (mappings.length > 0) {
@@ -366,7 +377,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
         if (!materializedAnywhere.has(metric)) {
           issues.push({
             code: 'unmaterialized-declared-metric', itemType: 'deliveryObjects', itemRef: delivery.code, severity: 'error',
-            message: `交付对象声明承载指标 ${metric}，但 2.5 中没有任何物理表物化该指标（业务承诺未实现）`,
+            message: `交付对象声明承载指标 ${metric}，但物理表映射中没有任何物理表物化该指标（业务承诺未实现）`,
           })
         } else if (!own.has(metric)) {
           issues.push({

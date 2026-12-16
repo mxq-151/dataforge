@@ -340,13 +340,26 @@ export function normalizeQualityTrigger(value: unknown): string {
   return raw ? TRIGGER_ALIASES[raw] ?? '' : '';
 }
 
-const normalizeCleaningAction = (raw: string): string => {
-  const value = raw.trim().toLowerCase();
+/** 质检规则类型归一；无法识别返回空串（交给门禁报错）。 */
+export function normalizeQualityRuleType(value: unknown): string {
+  const raw = text(value).toUpperCase().replace(/\s+/g, '_');
+  return QUALITY_TYPES[raw] ?? '';
+}
+
+/** 质检处置动作归一；无法识别返回空串（交给门禁报错）。 */
+export function normalizeQualityHandling(value: unknown): string {
+  const raw = text(value).toLowerCase();
+  return REMEDIATION_ACTIONS[raw] ?? '';
+}
+
+/** 清洗动作归一；无法识别返回空串（交给门禁报错）。 */
+export function normalizeCleaningAction(raw: unknown): string {
+  const value = text(raw).trim().toLowerCase();
   if (value === 'trim') return 'normalize-format';
   if (value === 'filter' || value === 'filter-invalid') return 'filter-rows';
   if (value === 'deduplicate' || value === 'drop-duplicate') return 'dedupe';
   return value;
-};
+}
 
 /** 只取条目自身绑定；source.assetIds/target.assetIds 是上游或目标资源，不能充当本条 ID。 */
 const explicitAssetId = (item: ProposalRecord, prefix: string): string => {

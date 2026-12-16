@@ -46,7 +46,25 @@ import {
 import { hasRuleSqlAnchor } from "@dataforge/contracts/design-doc-model/rule-sql"
 import { preflightDesignDocModel } from "../../core/design-doc-model/preflight"
 import { designDocRelativePath } from "../../core/design-doc-model/document"
-import { projectDesignDocModel, verifyDesignDocModel, defaultLayerPurpose, WAREHOUSE_DESIGN_PRINCIPLES, createDocumentFromDesignDocModel, isMergedDesignDoc, upgradeDesignDocument, type DesignDocModel, type DesignDocItem } from "@dataforge/contracts"
+import {
+  projectDesignDocModel,
+  verifyDesignDocModel,
+  defaultLayerPurpose,
+  WAREHOUSE_DESIGN_PRINCIPLES,
+  createDocumentFromDesignDocModel,
+  isMergedDesignDoc,
+  upgradeDesignDocument,
+  warehouseDesignTableSpecPrompt,
+  normalizeDesignTableName,
+  normalizeTableReferenceList,
+  normalizeColumnNames,
+  normalizeQualityRuleType,
+  normalizeQualitySeverity,
+  normalizeQualityTrigger,
+  normalizeQualityHandling,
+  type DesignDocModel,
+  type DesignDocItem,
+} from "@dataforge/contracts"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
 import fs from "node:fs"
 import path from "node:path"
@@ -54,6 +72,8 @@ import path from "node:path"
 const WAREHOUSE_DESIGN_PRINCIPLE_PROMPT = WAREHOUSE_DESIGN_PRINCIPLES
   .map((principle, index) => `      ${index + 1}) ${principle}`)
   .join("\n")
+
+const WAREHOUSE_DESIGN_TABLE_SPEC_PROMPT = warehouseDesignTableSpecPrompt()
 
 /** 系统提示词（01 §9 要点）。 */
 const DOCS_SYSTEM_PROMPT = `# 角色
@@ -65,16 +85,15 @@ const DOCS_SYSTEM_PROMPT = `# 角色
 # 单文档两部分（分析需求 vs 数仓设计）
 0a. 文档固定分为两部分，表达方式必须区分：
    - 「1. 分析需求」：业务语言，面向业务方，说明要什么、为什么、怎么用；禁止出现物理分层、物理表名、引擎、字段类型等工程细节。结构化内容：
-     · 指标定义：指标编码、指标名称、业务含义、所属业务域、计算口径（业务可读描述）、统计粒度、时间口径、可下钻维度、过滤条件、数据来源（业务系统/业务表名）、单位、精度、更新频率、可加性、口径版本（caliberVersion）、依赖清洗（dependsOnCleaning）。
-     · 数据清洗：规则编码、规则名称、业务含义（解决什么脏数据/口径问题）、阶段、动作、来源业务对象、目标业务对象、来源字段、目标字段、规则表达式（业务可读）、异常处理、优先级、生效版本。
-     · 质检规则：规则编码、规则名称、规则类型（非空/唯一/枚举/范围/一致性等）、检测目标（业务对象/字段）、规则表达式、严重级别、处理方式、触发方式、阈值。
+     · 指标定义（1.4）：表格列固定为 指标名称、业务含义、所属业务域、计算口径、分析维度、过滤条件、数据时效、单位与精度、负责人；不展示指标编码，名称必须与 2.2 指标定义保持一致。数据时效（fields.refresh）只允许 实时/分钟/小时/天/周/月/年。全部用自然业务语言描述，禁止写物理表名、引擎、SQL、字段级实现或资产 ID。
+     · 数据清洗（1.5）：表格列固定为 规则名称、业务含义（解决什么脏数据/口径问题，写入 fields.meaning）、清洗对象（业务对象/字段）、清洗规则说明（业务可读描述）、执行时机、优先级、生效版本；不展示规则编码，名称必须与 2.3 数据清洗保持一致。物理实现、动作词表、目标表、异常处理留给 2.3，禁止在 1.5 重复写。
+     · 质检规则（1.6）：表格列固定为 规则名称、业务含义（写入 fields.meaning）、质检对象（业务对象/字段）、检查方式（非空/唯一/范围/一致性等自然语言）、检查说明（业务可读描述）、严重级别、负责人；不展示规则编码，名称必须与 2.4 质检规则保持一致。SQL 实现、规则类型编码、阈值、触发方式、处置动作留给 2.4，禁止在 1.6 重复写。
      · 使用方式：业务交付对象、业务粒度、承载指标、使用场景；验收标准单列。
    - 「2. 数仓设计」：技术语言，面向数据工程，写清物理实现，并逐条对应第 1 部分。结构化内容：
      · 数仓分层：层编码、层名称、职责定义、选层判据、本层表清单。
-     · 指标定义：指标编码 → 物理表（层.表）、引擎、物化表达式（SQL/字段口径）、粒度、上游来源表。必须逐条回溯分析需求中的指标，不得新增未出现在分析需求中的指标或口径。
-     · 数据清洗：规则编码 → 源表（层.表）、目标表（层.表）、目标层级、实现表达式/参数、异常处理、优先级、版本。必须覆盖分析需求中的每条清洗规则，不得遗漏或私自改变清洗目标。
-     · 质检规则：规则编码 → 检测目标（物理表.字段）、规则类型、实现表达式、阈值、严重级别、处置动作、触发时机。必须与分析需求的质检规则一一对应，不得放宽严重级别或删除规则。
-     · 交付对象与血缘：交付对象 → 物理表、上游来源、物化指标。
+     · 指标定义（2.2）：指标编码、指标名称、物化分层、引擎、目标表、物化表达式；一行一个「指标编码 × 目标表」，每行只写一个指标编码，禁止多个指标编码合并在同一行；按 2.1 分层顺序与表名排序，同表内按 1.4 指标顺序。目标表是指标定义写入的目标物理表，不是指标的上游来源表，仅作为来源、不物化指标的表不列入；物化表达式只写当前指标对应的 @metric 语句，FROM/JOIN 必须引用上游来源表，禁止把目标表自身当来源。必须逐条回溯分析需求中的指标，不得新增未出现在分析需求中的指标或口径。
+     · 数据清洗（2.3）：规则编码、规则名称、动作、目标表、目标层级、实现表达式、异常处理。必须覆盖分析需求中的每条清洗规则，不得遗漏或私自改变清洗目标。
+     · 质检规则（2.4）：规则编码、规则名称、规则类型、实现表达式、阈值、严重级别、处置动作、触发方式。必须与分析需求的质检规则一一对应，不得放宽严重级别或删除规则。
      设计无法满足分析需求时（缺源表/缺字段/口径不可实现），必须明确报告缺口并阻断，不得静默降低要求。
 0b. 生成方式（按顺序执行）：
    1) 建骨架：调用 docs_scaffold kind=design 生成单文档；两部分章节固定，不要增删或改编号。
@@ -84,7 +103,7 @@ const DOCS_SYSTEM_PROMPT = `# 角色
       · 清洗：-- @cleaning: <code> action=<封闭动作> [target=<输出别名>] [rulesetCode=... cleaningVersion=v1 ...]；@rule 仅为旧别名。filter-rows 整行过滤禁止 target，锚点绑定 WHERE 谓词；字段级动作必须写 target。dedupe 的 PARTITION BY、fill-missing 的 COALESCE、normalize-type 的 CAST 等必须由 SQL 真实表达，不能只写在注释里。
       · 质检：-- @quality: <code> type=NOT_NULL|PRIMARY_KEY_UNIQUE|VALUE_RANGE|ROW_COUNT_FLUCTUATION|ROW_COUNT_MOM|UPSTREAM_DOWNSTREAM_RECON|METRIC_CONSISTENCY。禁止在注释/businessInputs 写 sourceTable、column/fromFields；NOT_NULL/VALUE_RANGE 的 WHERE/HAVING 必须只引用一个带表别名的被检查字段，多字段拆成多条规则；PRIMARY_KEY_UNIQUE 用 GROUP BY 表达键；对账/一致性提供必要 comparison/metricRef，失败处置通过 fields.handling/trigger 或 remediation 提供。
       · 禁止再写 fromFields，以及 SQL 已表达的聚合/JOIN/WHERE/窗口/CAST/COALESCE 结构、phase/joinPath/fanOut/主键/关联基数、rulesetCode/cleaningVersion/remediation/阈值/基线周期/metricRef/字段资产 ID 等“调用方负责或应由 SQL/库表推导”的重复信息（确为后端必填业务输入时，只能通过 fields.businessInputs 或规范允许的字段提供）。
-   3) 写数仓设计：先完成分层选型，再用 docs_designDoc operation=design 提交 layers（层选型，必须显式给出）+ tableMappings（交付对象→物理表，携带物化表达式 expression 与上游来源表 sources）+ cleaningMappings（清洗规则→物理实现）+ qualityMappings（质检规则→物理检测目标），工具会重写 2.1~2.5 节，不生成第二份文档。【物理实现一致性】新增/修改且关联指标/清洗/质检规则的 mapping，只要 expression 非空，expression 本身就必须是带对应 @metric/@cleaning/@quality 锚点的完整 SELECT/检查 SQL；后端直接解析这段实际会回写本体的 expression，不能再用另一段 validationSql 代替。没有 expression 的纯目标映射才可只给 validationSql。一行 tableMapping 物化多个指标时，需在 expression 中为每个指标提供对应锚点的独立语句，或拆成多行映射，禁止用 A 指标的 SQL 冒充 B 指标。cleaningMappings 逐条覆盖分析需求的清洗规则（ruleCode → 源表/目标表/目标层级/实现表达式）；qualityMappings 逐条覆盖质检规则（ruleCode → 物理表.字段/规则类型/表达式/阈值），ruleCode 不存在会被阻断；响应携带内联预检 preflight，存在 error 当场修复。分层评估基准：默认至少 ods/dwd/dim；各层定义与选层判据（判据不满足就不得建该层）：
+   3) 写数仓设计：先完成分层选型，再用 docs_designDoc operation=design 提交 layers（层选型，必须显式给出）+ tableMappings（交付对象→物理表，携带物化表达式 expression 与上游来源表 sources）+ cleaningMappings（清洗规则→物理实现）+ qualityMappings（质检规则→物理检测目标），工具会重写 2.1~2.4 节，不生成第二份文档。【物理实现一致性】新增/修改且关联指标/清洗/质检规则的 mapping，只要 expression 非空，expression 本身就必须是带对应 @metric/@cleaning/@quality 锚点的完整 SELECT/检查 SQL；后端直接解析这段实际会回写本体的 expression，不能再用另一段 validationSql 代替。没有 expression 的纯目标映射才可只给 validationSql。一行 tableMapping 物化多个指标时，需在 expression 中为每个指标提供对应锚点的独立语句，或拆成多行映射，禁止用 A 指标的 SQL 冒充 B 指标。cleaningMappings 逐条覆盖分析需求的清洗规则（ruleCode → 源表/目标表/目标层级/实现表达式）；qualityMappings 逐条覆盖质检规则（ruleCode → 物理表.字段/规则类型/表达式/阈值），ruleCode 不存在会被阻断；响应携带内联预检 preflight，存在 error 当场修复。分层评估基准：默认至少 ods/dwd/dim；各层定义与选层判据（判据不满足就不得建该层）：
       - dwd 明细层：一行 = 一次业务过程动作（下单、支付、发货、评价等）；对源表做清洗/标准化/维度退化，不做跨业务过程聚合。
       - dws 汇总层：按主题 + 常用维度组合的轻度聚合宽表；仅当 ≥2 个指标或 ≥2 个应用共享同一聚合口径时才建，否则 dwd 直接支撑 ads，不建 dws。
       - ads 应用层：面向单个应用/报表/接口的最终结果表，粒度与展示一致；不要求跨应用复用。
@@ -104,15 +123,20 @@ e. 依赖声明：指标必填 dependsOnCleaning —— 口径、过滤条件或
 
 # 提交前自检（下列规则都是确定性门禁，未通过会被阻断，不要靠猜）
 【写 1.5 数据清洗时】
+· fields.meaning 用自然语言说明解决什么脏数据/口径问题；fields.expression 写业务可读的清洗规则说明（不要写 SQL，SQL 放 2.3 实现表达式）。
 · action 只能取封闭词表：normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom。
 · params 按动作必填：map-code→mapRef+unmappedPolicy；fill-missing→strategy；normalize-type→fromType+toType+unparsablePolicy；handle-outlier→method（数值阈值的 bounds 由 SQL 字面量推导；字段/时间比较无需 bounds）；dedupe→keys+keep；filter-rows→predicate+keep；convert-unit→fromUnit+toUnit；repair-key→kind+orphanPolicy；derive-*→对应表达式项。dedupe/filter-rows 的目标层级不能是 field。
 【写 1.6 质检规则时】
+· fields.meaning 用自然语言说明规则目的；fields.expression 写业务可读的检查说明（不要写 SQL，SQL 放 2.4 实现表达式）；fields.target 写业务对象/字段。
 · ruleType 取 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY。
 · trigger 只能 on-load 或 periodic（daily/monthly/每日 等周期词会被归一为 periodic，其它值阻断）。
 · 处理方式取 reject / quarantine / default-fill / standardize / mark-and-keep 等词表；severity 用 P0 / P1 / P2。
 【写 2.2~2.4 数仓设计时】
-· 质检 targetField 必须是目标表的真实列（禁止抄源表/ODS 列名）。
-· 清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层。
+· 第 2 部分各表列头与行写法由投影器按固定规范生成，禁止手改托管表格；提交 design 的数据必须符合下列表格规范（规范校验会阻断）：
+${WAREHOUSE_DESIGN_TABLE_SPEC_PROMPT}
+· 物理表引用一律写「层.表」（如 dwd.dwd_olist_order_fact_d），禁止写入 hive/cluster/db 路径、table: IRI 或表名前缀重复（层由列表达时表名不带层前缀）；字段列表只写列名，多个用「、」分隔。
+· 质检 ruleType 取封闭词表 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY；severity 取 P0/P1/P2；handling 取 reject / quarantine / default-fill / standardize / mark-and-keep 等处置词表；trigger 取 on-load / periodic（daily/monthly/每日 等周期词归一为 periodic，其它值阻断）。
+· 清洗/质检同一条 ruleCode 只允许一条物理映射；清洗 targetTable 必填且 targetLayer 必须等于目标表在 tableMappings 中的实际层；质检 targetTable 必填且 targetField 必须是目标表的真实列（禁止抄源表/ODS 列名）。
 · 上游来源、清洗目标、质检目标都必须落在 tableMappings 里，或已是发布资产。
 · 非 ods 层映射必须给 expression；每条清洗/质检规则都必须有物理映射。
 · materializes 只能引用存在的指标；ads 表必须绑定交付对象且至少物化 1 个指标。
@@ -120,7 +144,7 @@ e. 依赖声明：指标必填 dependsOnCleaning —— 口径、过滤条件或
 · 声明的分层必须有表（ods 豁免）；声明的物理表最好有对应 DDL 产物。
 · 非 ods 目标表的建表语句必须带 TBLPROPERTIES：'primary_key'、'table_type'（dim→dim / dwd→fact / dws·ads→other）、'business_domains'（只能取本体已注册的业务域码，查不到就报错，不要编造）、'foreign_key.N'（有外键时按 col -> db.table(col) 逐条声明）。格式口径与代码模式 DDL 纪律一致，不在这里重复定义。
 【写 1.7 使用方式时】
-· 交付对象声明的承载指标必须与 2.5 物化指标一致；物理表多算的指标要显式确认。
+· 交付对象声明的承载指标必须与物理表物化范围一致；物理表多算的指标要显式确认。
 【收尾前】
 · design 轮是整体替换语义：上一轮有、这一轮没提交的物理表会被移除（会有删除审计告警）。
 · blocking 的 OpenQuestion 未 resolved 时 finalize 直接失败。
@@ -233,7 +257,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         atomicWriteFileSync(abs, finalContent, 0o644)
         writeDesignDocModel(root, artifact, model)
         store.ensureVersioned(artifact)
-        return ok({ artifact, modelPath: modelPathForDocument(artifact), parts: 2, sections: 15 })
+        return ok({ artifact, modelPath: modelPathForDocument(artifact), parts: 2, sections: 14 })
       },
     }),
     defineTool<{ artifacts?: string[]; includeSchemaCards?: boolean; budgets?: { outline?: number; schemaCards?: number } }>({
@@ -461,36 +485,64 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           const cleaningRuleCodes = new Set(activeCleaningRules.map(item => item.code))
           const qualityRuleCodes = new Set(activeQualityRules.map(item => item.code))
           const declaredLayers = new Set(layers.map(layer => layer.code))
-          const mappings = (args.tableMappings ?? []).map((mapping, index) => ({
+          const rawMappings = (args.tableMappings ?? []).map((mapping, index) => ({
             code: String(mapping.code ?? "").trim() || `TM_${String(index + 1).padStart(2, "0")}`,
             ...(String(mapping.deliveryCode ?? "").trim() ? { deliveryCode: String(mapping.deliveryCode ?? "").trim() } : {}),
-            layer: String(mapping.layer ?? "").trim(),
-            table: String(mapping.table ?? "").trim().replace(new RegExp(`^${String(mapping.layer ?? "").trim()}\\.`), ""),
+            layer: String(mapping.layer ?? "").trim().toLowerCase(),
+            table: normalizeDesignTableName(mapping.table),
             ...(mapping.engine ? { engine: String(mapping.engine).trim() } : {}),
             ...(mapping.grain ? { grain: String(mapping.grain).trim() } : {}),
             materializes: (mapping.materializes ?? []).map(value => String(value).trim()).filter(Boolean),
             ...(mapping.expression ? { expression: String(mapping.expression).trim() } : {}),
             ...(mapping.validationSql ? { validationSql: String(mapping.validationSql).trim() } : {}),
-            ...(mapping.sources?.length ? { sources: mapping.sources.map(value => String(value).trim()).filter(Boolean) } : {}),
+            sources: (mapping.sources ?? []).map(value => String(value).trim()).filter(Boolean),
           })).filter(mapping => mapping.layer && mapping.table)
+          const mappingLayerIndex = new Map<string, string>()
+          for (const mapping of rawMappings) {
+            if (!mappingLayerIndex.has(mapping.table)) mappingLayerIndex.set(mapping.table, mapping.layer)
+          }
+          const mappings = rawMappings.map(mapping => ({
+            ...mapping,
+            sources: normalizeTableReferenceList(mapping.sources, mappingLayerIndex, "ods"),
+          }))
           // 清洗/质检物理映射：ruleCode 锚定文档模型中的规则，整体替换；投影驱动 2.3/2.4。
           const cleaningMappings = (args.cleaningMappings ?? []).map((mapping, index) => {
-            const targetLayer = String(mapping.targetLayer ?? "").trim()
-            let targetTable = String(mapping.targetTable ?? "").trim()
-            if (targetLayer && targetTable) targetTable = targetTable.replace(new RegExp(`^${targetLayer}\\.`), "")
+            const targetTable = normalizeDesignTableName(mapping.targetTable)
+            const targetLayer = String(mapping.targetLayer ?? "").trim().toLowerCase()
+              || (targetTable ? mappingLayerIndex.get(targetTable) ?? "" : "")
+            const sourceTable = normalizeTableReferenceList(mapping.sourceTable, mappingLayerIndex, "ods").join("、")
             return {
               code: String(mapping.code ?? "").trim() || `CM_${String(index + 1).padStart(2, "0")}`,
               ruleCode: String(mapping.ruleCode ?? "").trim(),
-              ...optionalStrings(mapping as Record<string, unknown>, ["sourceTable", "engine", "expression", "validationSql", "exception", "priority", "version"]),
+              ...(sourceTable ? { sourceTable } : {}),
               ...(targetTable ? { targetTable } : {}),
               ...(targetLayer ? { targetLayer } : {}),
+              ...optionalStrings(mapping as Record<string, unknown>, ["engine", "expression", "validationSql", "exception", "priority", "version"]),
             }
           }).filter(mapping => mapping.ruleCode)
-          const qualityMappings = (args.qualityMappings ?? []).map((mapping, index) => ({
-            code: String(mapping.code ?? "").trim() || `QM_${String(index + 1).padStart(2, "0")}`,
-            ruleCode: String(mapping.ruleCode ?? "").trim(),
-            ...optionalStrings(mapping as Record<string, unknown>, ["targetTable", "targetField", "ruleType", "expression", "validationSql", "threshold", "severity", "handling", "trigger"]),
-          })).filter(mapping => mapping.ruleCode)
+          const qualityMappings = (args.qualityMappings ?? []).map((mapping, index) => {
+            const rawType = String(mapping.ruleType ?? "").trim()
+            const rawSeverity = String(mapping.severity ?? "").trim()
+            const rawTrigger = String(mapping.trigger ?? "").trim()
+            const rawHandling = String(mapping.handling ?? "").trim()
+            const ruleType = rawType ? (normalizeQualityRuleType(rawType) || rawType) : ""
+            const severity = rawSeverity ? (normalizeQualitySeverity(rawSeverity) || rawSeverity) : ""
+            const trigger = rawTrigger ? (normalizeQualityTrigger(rawTrigger) || rawTrigger) : ""
+            const handling = rawHandling ? (normalizeQualityHandling(rawHandling) || rawHandling) : ""
+            const targetTable = normalizeDesignTableName(mapping.targetTable) || String(mapping.targetTable ?? "").trim()
+            const targetField = normalizeColumnNames(mapping.targetField).join("、")
+            return {
+              code: String(mapping.code ?? "").trim() || `QM_${String(index + 1).padStart(2, "0")}`,
+              ruleCode: String(mapping.ruleCode ?? "").trim(),
+              ...(targetTable ? { targetTable } : {}),
+              ...(targetField ? { targetField } : {}),
+              ...(ruleType ? { ruleType } : {}),
+              ...(severity ? { severity } : {}),
+              ...(handling ? { handling } : {}),
+              ...(trigger ? { trigger } : {}),
+              ...optionalStrings(mapping as Record<string, unknown>, ["expression", "validationSql", "threshold"]),
+            }
+          }).filter(mapping => mapping.ruleCode)
           const issues: string[] = []
           const warnings: string[] = []
           // 整体替换语义下的删除审计：上一轮有、这一轮漏提的物理表必须显式提示，避免静默消失。

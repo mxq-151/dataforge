@@ -276,34 +276,124 @@ export function ruleMappingRefs(
     });
 }
 
-export function hasMatchingAnchor(sql: string, collection: SqlRuleCollection, code: string): boolean {
-  const expected = SQL_RULE_ANCHOR[collection];
+export interface RuleAnchor {
+  kind: 'metric' | 'cleaning' | 'quality';
+  code: string;
+  /** 锚点附加属性（key 统一小写；JSON 锚点中的对象/数组序列化为 JSON 字符串）。 */
+  attributes: Record<string, string>;
+}
+
+/** 解析 SQL 中的全部规则锚点及其附加属性；@rule 归一为 cleaning。 */
+export function parseRuleAnchors(sql: string): RuleAnchor[] {
+  const anchors: RuleAnchor[] = [];
   const pattern = /--\s*@(metric|cleaning|rule|quality)\b([^\n\r]*)|\/\*\s*@(metric|cleaning|rule|quality)\b([\s\S]*?)\*\//gi;
   for (const match of sql.matchAll(pattern)) {
     const rawKind = (match[1] ?? match[3] ?? '').toLowerCase();
-    const kind = rawKind === 'rule' ? 'cleaning' : rawKind;
-    if (kind !== expected) continue;
+    const kind = (rawKind === 'rule' ? 'cleaning' : rawKind) as RuleAnchor['kind'];
+    if (kind !== 'metric' && kind !== 'cleaning' && kind !== 'quality') continue;
     let rest = (match[2] ?? match[4] ?? '').trim();
     if (rest.startsWith(':')) rest = rest.slice(1).trim();
-    let anchorCode = '';
+    let code = '';
+    const attributes: Record<string, string> = {};
     if (rest.startsWith('{')) {
       try {
         const json = JSON.parse(rest) as Record<string, unknown>;
-        anchorCode = ruleText(json.code);
+        code = ruleText(json.code);
+        for (const [key, value] of Object.entries(json)) {
+          if (key.toLowerCase() === 'code' || value === undefined || value === null) continue;
+          attributes[key.toLowerCase()] = typeof value === 'object' ? JSON.stringify(value) : String(value);
+        }
       } catch {
-        return false;
+        continue;
       }
     } else {
-      const explicit = rest.match(/\bcode\s*=\s*(?:"((?:\\.|[^"])*)"|'([^']*)'|(\S+))/i);
+      const explicit = rest.match(/^code\s*=\s*(?:"((?:\\.|[^"])*)"|'((?:\\.|[^'])*)'|(\S+))/i);
+      let consumed = 0;
       if (explicit) {
-        anchorCode = ruleText(explicit[1] ?? explicit[2] ?? explicit[3]).replace(/["']$/g, '');
+        code = ruleText(explicit[1] ?? explicit[2] ?? explicit[3]).replace(/["']$/g, '');
+        consumed = explicit[0].length;
       } else {
-        anchorCode = rest.split(/\s+/)[0]?.replace(/^[:：,]+|[:：,]+$/g, '') ?? '';
+        const head = rest.match(/^(\S+)/);
+        if (!head) continue;
+        code = head[1]!.replace(/^[:：,]+|[:：,]+$/g, '');
+        consumed = head[0].length;
+      }
+      const attrPattern = /([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(?:"((?:\\.|[^"])*)"|'((?:\\.|[^'])*)'|(\S+))/g;
+      for (const attr of rest.slice(consumed).matchAll(attrPattern)) {
+        const key = attr[1]!.toLowerCase();
+        const value = (attr[2] ?? attr[3] ?? attr[4] ?? '').replace(/\\"/g, '"').replace(/\\'/g, "'");
+        attributes[key] = value;
       }
     }
-    if (anchorCode.toLowerCase() === code.toLowerCase()) return true;
+    if (!code) continue;
+    anchors.push({ kind, code, attributes });
   }
-  return false;
+  return anchors;
+}
+
+export function hasMatchingAnchor(sql: string, collection: SqlRuleCollection, code: string): boolean {
+  const expected = SQL_RULE_ANCHOR[collection];
+  return parseRuleAnchors(sql)
+    .some(anchor => anchor.kind === expected && anchor.code.toLowerCase() === code.toLowerCase());
+}
+
+/** 取与指定规则 code/类型匹配的第一个锚点。 */
+export function findMatchingAnchor(
+  sql: string,
+  collection: SqlRuleCollection,
+  code: string,
+): RuleAnchor | undefined {
+  const expected = SQL_RULE_ANCHOR[collection];
+  return parseRuleAnchors(sql)
+    .find(anchor => anchor.kind === expected && anchor.code.toLowerCase() === code.toLowerCase());
+}
+
+/**
+ * 提取 SQL 的 FROM/JOIN 物理表引用（去除注释与字符串字面量，跳过 CTE 别名）。
+ * 仅做表引用一致性校验用，不承担 SQL 语义/血缘推导职责。
+ */
+export function extractSqlSourceTables(sql: string): string[] {
+  let text = String(sql ?? '');
+  text = text
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/--[^\n\r]*/g, ' ')
+    .replace(/'(?:''|\\'|[^'])*'/g, "''")
+    .replace(/"(?:""|\\"|[^"])*"/g, '""');
+  const cteNames = new Set<string>();
+  for (const match of text.matchAll(/\b(?:with|,)\s*([A-Za-z_][\w$]*)\s+as\s*\(/gi)) {
+    cteNames.add(match[1]!.toLowerCase());
+  }
+  const refs = new Set<string>();
+  const pattern = /\b(?:from|join)\s+(?:only\s+)?([`A-Za-z_][\w$`]*(?:\.[`A-Za-z_][\w$`]*){0,2})/gi;
+  for (const match of text.matchAll(pattern)) {
+    const raw = match[1]!.replace(/`/g, '').toLowerCase();
+    const table = raw.split('.').pop() ?? '';
+    if (!table || cteNames.has(table)) continue;
+    refs.add(raw);
+  }
+  return [...refs];
+}
+
+/**
+ * 从多规则脚本中切出指定规则的「锚点 + 语句」片段；找不到返回空串。
+ * 用于一行 tableMapping 物化多个指标时，只展示当前指标对应的 SQL。
+ */
+export function extractRuleStatement(
+  sql: string,
+  collection: SqlRuleCollection,
+  code: string,
+): string {
+  const pattern = /--\s*@(metric|cleaning|rule|quality)\b([^\n\r]*)|\/\*\s*@(metric|cleaning|rule|quality)\b([\s\S]*?)\*\//gi;
+  const matches = [...sql.matchAll(pattern)];
+  for (let index = 0; index < matches.length; index += 1) {
+    const match = matches[index]!;
+    const anchor = parseRuleAnchors(match[0])[0];
+    if (!anchor || anchor.kind !== SQL_RULE_ANCHOR[collection] || anchor.code.toLowerCase() !== code.toLowerCase()) continue;
+    const start = match.index ?? 0;
+    const end = index + 1 < matches.length ? (matches[index + 1]!.index ?? sql.length) : sql.length;
+    return sql.slice(start, end).replace(/[;\s]+$/, '').trim();
+  }
+  return '';
 }
 
 /**

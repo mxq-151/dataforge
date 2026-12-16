@@ -28,7 +28,7 @@ function modelWith(overrides: Partial<DesignDocModel>): DesignDocModel {
 }
 
 const context: PreflightReferenceContext = {
-  publishedTables: ["olist_orders", "olist_order_items"],
+  publishedTables: ["olist_orders", "olist_order_items", "olist_customers"],
   publishedDimensions: ["dim_olist_geolocation", "dim_olist_product"],
 }
 
@@ -47,7 +47,7 @@ describe("preflight 业务引用真实性校验", () => {
         layers: [{ code: "dim" }, { code: "ods" }],
         tableMappings: [{
           code: "TM_01", deliveryCode: "DLV_X", layer: "dim", table: "dim_olist_product", materializes: ["M_ORD"],
-          expression: "INSERT OVERWRITE TABLE dim_olist_product SELECT ...",
+          expression: "-- @metric: M_ORD target=value name=订单量 additivity=additive\nSELECT COUNT(DISTINCT order_id) AS value FROM olist_orders",
         }],
       },
       indicators: [{
@@ -97,6 +97,9 @@ function scopeModel(input: {
     proposedId: `metric:${code}`,
     fields: { dependsOnCleaning: "-", caliber: "SUM(x)", sourceTable: "olist_orders", sourceFields: "olist_orders.order_id", time: "日", drill: "dim.dim_olist_product" },
   }))
+  const metricSql = (codes: string[]) => codes
+    .map(code => `-- @metric: ${code} target=value name=${code} additivity=additive\nSELECT SUM(x) AS value FROM olist_orders`)
+    .join("\n")
   const deliveryFields: Record<string, string> = { grain: "下单日" }
   deliveryFields[input.fieldKey ?? "materializes"] = input.declared
   return {
@@ -118,12 +121,12 @@ function scopeModel(input: {
       tableMappings: [
         {
           code: "TM01", deliveryCode: "D01", layer: "ads", table: "ads_olist_sales_overview_d",
-          materializes: input.own, expression: "INSERT OVERWRITE TABLE ads_olist_sales_overview_d SELECT ...",
+          materializes: input.own, expression: metricSql(input.own),
         },
         ...(input.other?.length
           ? [{
               code: "TM02", deliveryCode: "D02", layer: "ads", table: "ads_olist_category_m",
-              materializes: input.other, expression: "INSERT OVERWRITE TABLE ads_olist_category_m SELECT ...",
+              materializes: input.other, expression: metricSql(input.other),
             }]
           : []),
         { code: "TM03", deliveryCode: "D01", layer: "dim", table: "dim_olist_product", materializes: [], expression: "INSERT OVERWRITE TABLE dim_olist_product SELECT ..." },
@@ -196,6 +199,11 @@ function closureModel(overrides: {
     threshold: "0 行",
     ...overrides.qualityFields,
   }
+  const metricDefaultCodes = (overrides.indicators ?? [{ code: "M01" }]).map(item => item.code)
+  const materialized = overrides.materialized ?? metricDefaultCodes
+  const metricSql = (codes: string[]) => codes
+    .map(code => `-- @metric: ${code} target=value name=${code} additivity=additive\nSELECT SUM(order_payment_value) AS value FROM olist_orders`)
+    .join("\n")
   return {
     schemaVersion: "design-doc/v1",
     documentHash: "0".repeat(64),
@@ -222,7 +230,7 @@ function closureModel(overrides: {
     acceptanceItems: [],
     deliveryObjects: [{
       code: "D01", name: "销售总览", proposedId: "delivery:olist/D01",
-      fields: { grain: "下单日", materializes: (overrides.materialized ?? (overrides.indicators ?? [{ code: "M01" }]).map(item => item.code)).join(",") },
+      fields: { grain: "下单日", materializes: materialized.join(",") },
     }],
     openQuestions: [],
     design: {
@@ -230,8 +238,8 @@ function closureModel(overrides: {
       tableMappings: [
         {
           code: "TM01", deliveryCode: "D01", layer: "ads", table: "ads_olist_sales_overview_d",
-          materializes: overrides.materialized ?? (overrides.indicators ?? [{ code: "M01" }]).map(item => item.code),
-          expression: "INSERT OVERWRITE TABLE ads_olist_sales_overview_d SELECT ...",
+          materializes: materialized,
+          expression: metricSql(materialized),
           sources: overrides.sources ?? ["dim.dim_olist_customer"],
         },
         {
@@ -242,10 +250,12 @@ function closureModel(overrides: {
       cleaningMappings: [{
         code: "CM01", ruleCode: "cln_city", sourceTable: "olist_customers",
         targetLayer: "dim", targetTable: overrides.cleaningTarget ?? "dim_olist_customer",
+        expression: "-- @cleaning: cln_city action=normalize-format target=customer_city\nSELECT LOWER(TRIM(customer_city)) AS customer_city FROM olist_customers",
       }],
       qualityMappings: [{
         code: "QM01", ruleCode: "q01", targetTable: overrides.qualityTarget ?? "dim_olist_customer",
         targetField: "customer_unique_id", severity: "P0", handling: "reject", threshold: "0 行",
+        expression: "-- @quality: q01 type=NOT_NULL\nSELECT COUNT(*) AS abnormal_cnt FROM dim_olist_customer c WHERE c.customer_unique_id IS NULL",
         ...overrides.qualityMapping,
       }],
     },
@@ -421,7 +431,7 @@ describe("preflight Tier 1 映射质量", () => {
     const model = closureModel()
     model.design!.tableMappings.push({
       code: "TM10", deliveryCode: "D01", layer: "ads", table: "ads_olist_sales_detail_d",
-      materializes: ["M01"], expression: "INSERT OVERWRITE TABLE ads_olist_sales_detail_d SELECT ...",
+      materializes: ["M01"], expression: "-- @metric: M01 target=value name=M01 additivity=additive\nSELECT SUM(order_payment_value) AS value FROM olist_orders",
     })
     const result = preflightDesignDocModel(model, context)
     const issue = result.issues.find(item => item.code === "shared-ads-delivery")
@@ -455,6 +465,7 @@ describe("preflight Tier 2 静默风险", () => {
 
   it("声明的物理表缺 DDL 产物 → warning；ods 豁免", () => {
     const model = closureModel()
+    model.design!.layers.push({ code: "dwd" })
     model.design!.tableMappings.push({ code: "TM09", layer: "dwd", table: "dwd_olist_order_fact_d", materializes: [], expression: "INSERT ..." })
     const result = preflightDesignDocModel(model, { ...context, artifactTables: ["dim_olist_customer", "ads_olist_sales_overview_d"] })
     const issues = result.issues.filter(item => item.code === "mapping-table-without-artifact")
@@ -534,13 +545,16 @@ describe("preflight 字段级存在性", () => {
 
   it("多字段（逗号分隔）逐个校验，存在即放行", () => {
     const model = closureModel()
+    model.qualityRules[0]!.fields.type = "PRIMARY_KEY_UNIQUE"
+    model.design!.qualityMappings![0].ruleType = "PRIMARY_KEY_UNIQUE"
+    model.design!.qualityMappings![0].expression = "-- @quality: q01 type=PRIMARY_KEY_UNIQUE\nSELECT COUNT(*) AS abnormal_cnt FROM dim_olist_customer c GROUP BY c.customer_unique_id HAVING COUNT(*) > 1"
     model.design!.qualityMappings![0].targetField = "customer_unique_id, dim_olist_customer.customer_city"
     const result = preflightDesignDocModel(model, {
       ...context,
       tableFields: { dim_olist_customer: ["customer_unique_id", "customer_city"] },
     })
     expect(result.issues.map(item => item.code)).not.toContain("unknown-target-field")
-    expect(result.ok).toBe(true)
+    expect(result.ok, JSON.stringify(result.issues)).toBe(true)
   })
 
   it("目标表列未知时跳过字段校验（不凭空报错）", () => {
@@ -617,5 +631,242 @@ describe("preflight DDL 约束声明", () => {
   it("表没有 DDL 产物时跳过属性校验（由 artifact 告警负责）", () => {
     const result = preflightDesignDocModel(closureModel(), { ...context, tableDdlProperties: {} })
     expect(result.issues.map(issue => issue.code).filter(code => code.startsWith("ddl-"))).toEqual([])
+  })
+})
+
+describe("preflight 数仓设计表格规范校验", () => {
+  it("2.4 质检映射 ruleType/severity/handling/trigger 非法 → 各自阻断", () => {
+    const model = closureModel({
+      qualityMapping: {
+        ruleType: "ENUM_MEMBERSHIP",
+        severity: "urgent",
+        handling: "whatever",
+        trigger: "whenever",
+      },
+    })
+    const result = preflightDesignDocModel(model, context)
+    const codes = result.issues.map(issue => issue.code)
+    expect(codes).toContain("invalid-quality-rule-type")
+    expect(codes).toContain("invalid-quality-severity")
+    expect(codes).toContain("invalid-quality-handling")
+    expect(codes).toContain("invalid-quality-trigger")
+    expect(result.ok).toBe(false)
+  })
+
+  it("2.3/2.4 缺少必填目标或出现重复 ruleCode 映射 → 阻断", () => {
+    const missing = closureModel()
+    delete missing.design!.cleaningMappings![0].targetLayer
+    delete missing.design!.qualityMappings![0].targetTable
+    const missingCodes = preflightDesignDocModel(missing, context).issues.map(issue => issue.code)
+    expect(missingCodes).toContain("cleaning-target-layer-missing")
+    expect(missingCodes).toContain("quality-target-missing")
+
+    const duplicated = closureModel()
+    duplicated.design!.cleaningMappings!.push({ ...duplicated.design!.cleaningMappings![0], code: "CM02" })
+    duplicated.design!.qualityMappings!.push({ ...duplicated.design!.qualityMappings![0], code: "QM02" })
+    const duplicatedCodes = preflightDesignDocModel(duplicated, context).issues.map(issue => issue.code)
+    expect(duplicatedCodes).toContain("duplicate-cleaning-mapping")
+    expect(duplicatedCodes).toContain("duplicate-quality-mapping")
+
+    const ghost = closureModel()
+    ghost.design!.qualityMappings![0].ruleCode = "q_ghost"
+    expect(preflightDesignDocModel(ghost, context).issues.map(issue => issue.code)).toContain("unknown-quality-rule")
+  })
+
+  it("模型内残留 hive 路径/裸来源表 → 仅 warning，不阻断（投影会归一）", () => {
+    const model = closureModel()
+    model.design!.tableMappings[0]!.sources = ["hive/olist_ods/olist_order_items"]
+    model.design!.cleaningMappings![0].sourceTable = "olist_customers"
+    model.design!.qualityMappings![0].targetField = "dim_olist_customer.customer_unique_id"
+    const result = preflightDesignDocModel(model, context)
+    const warnings = result.issues.filter(issue => issue.code === "noncanonical-table-ref" || issue.code === "noncanonical-column-ref")
+    expect(warnings.length).toBeGreaterThanOrEqual(3)
+    expect(warnings.every(issue => issue.severity === "warning")).toBe(true)
+    expect(result.issues.filter(issue => issue.severity !== "warning")).toEqual([])
+    expect(result.ok).toBe(true)
+  })
+
+  it("清洗来源表既不在 tableMappings 也不是已发布资产 → 阻断", () => {
+    const model = closureModel()
+    model.design!.cleaningMappings![0].sourceTable = "olist_unknown_source"
+    const issue = preflightDesignDocModel(model, context).issues.find(item => item.code === "unresolved-cleaning-source")
+    expect(issue?.severity).toBe("error")
+    expect(issue?.message).toContain("olist_unknown_source")
+  })
+
+  it("映射层未在 layers 声明 / 未知分层 → 阻断", () => {
+    const undeclared = closureModel()
+    undeclared.design!.tableMappings.push({ code: "TM09", layer: "dwd", table: "dwd_olist_order_fact_d", materializes: [], expression: "INSERT ..." })
+    expect(preflightDesignDocModel(undeclared, context).issues.map(issue => issue.code)).toContain("mapping-layer-undeclared")
+
+    const unknownLayer = closureModel()
+    unknownLayer.design!.layers.push({ code: "mid" })
+    expect(preflightDesignDocModel(unknownLayer, context).issues.map(issue => issue.code)).toContain("unknown-design-layer")
+  })
+
+  it("2.2 指标物化 SQL 必须带 @metric 锚点、为 SELECT 且禁止 COUNT(*)", () => {
+    const writeSql = closureModel()
+    writeSql.design!.tableMappings[0]!.expression = "INSERT OVERWRITE TABLE ads_olist_sales_overview_d SELECT ..."
+    const writeCodes = preflightDesignDocModel(writeSql, context).issues.map(issue => issue.code)
+    expect(writeCodes).toContain("metric-expression-not-query")
+    expect(writeCodes).toContain("metric-expression-anchor-missing")
+
+    const countStar = closureModel()
+    countStar.design!.tableMappings[0]!.expression = "-- @metric: M01 target=value name=M01 additivity=additive\nSELECT COUNT(*) AS value FROM olist_orders"
+    expect(preflightDesignDocModel(countStar, context).issues.map(issue => issue.code)).toContain("metric-sql-count-star")
+  })
+
+  it("2.2 物化表达式不得把目标表自身当作来源表", () => {
+    const sameTable = closureModel()
+    sameTable.design!.tableMappings[0]!.expression = "-- @metric: M01 target=value name=M01 additivity=additive\nSELECT SUM(order_payment_value) AS value FROM olist_ads.ads_olist_sales_overview_d"
+    const issues = preflightDesignDocModel(sameTable, context).issues
+    expect(issues.map(issue => issue.code)).toContain("metric-target-table-used-as-source")
+    expect(issues.find(issue => issue.code === "metric-target-table-used-as-source")?.message).toContain("ads_olist_sales_overview_d")
+
+    const otherTable = closureModel()
+    otherTable.design!.tableMappings[0]!.expression = "-- @metric: M01 target=value name=M01 additivity=additive\nSELECT SUM(order_payment_value) AS value FROM olist_orders"
+    expect(preflightDesignDocModel(otherTable, context).issues.map(issue => issue.code)).not.toContain("metric-target-table-used-as-source")
+  })
+
+  it("2.3 清洗 SQL 锚点 action 必须与 1.5 一致，filter-rows 禁止 target，字段动作必须写 target", () => {
+    const mismatched = closureModel()
+    mismatched.cleaningRules[0]!.fields.action = "filter-rows"
+    const codes = preflightDesignDocModel(mismatched, context).issues.map(issue => issue.code)
+    expect(codes).toContain("cleaning-anchor-action-mismatch")
+
+    const filterRows = closureModel()
+    filterRows.cleaningRules[0]!.fields.action = "filter-rows"
+    filterRows.design!.cleaningMappings![0].expression = "-- @cleaning: cln_city action=filter-rows target=customer_city\nSELECT customer_city FROM olist_customers WHERE customer_city IS NOT NULL"
+    expect(preflightDesignDocModel(filterRows, context).issues.map(issue => issue.code)).toContain("cleaning-filter-rows-target-forbidden")
+
+    const noTarget = closureModel()
+    noTarget.design!.cleaningMappings![0].expression = "-- @cleaning: cln_city action=normalize-format\nSELECT LOWER(TRIM(customer_city)) FROM olist_customers"
+    expect(preflightDesignDocModel(noTarget, context).issues.map(issue => issue.code)).toContain("cleaning-anchor-target-missing")
+
+    const noAnchor = closureModel()
+    noAnchor.design!.cleaningMappings![0].expression = "SELECT LOWER(TRIM(customer_city)) FROM olist_customers"
+    expect(preflightDesignDocModel(noAnchor, context).issues.map(issue => issue.code)).toContain("cleaning-expression-anchor-missing")
+  })
+
+  it("2.4 质检 SQL 锚点 type 必须与规则类型一致，禁止注释/businessInputs 写 sourceTable/column/fromFields", () => {
+    const mismatch = closureModel({
+      qualityMapping: {
+        expression: "-- @quality: q01 type=VALUE_RANGE column=customer_unique_id sourceTable=dim_olist_customer\nSELECT COUNT(*) FROM dim_olist_customer c WHERE c.customer_unique_id IS NULL",
+      },
+    })
+    const mismatchCodes = preflightDesignDocModel(mismatch, context).issues.map(issue => issue.code)
+    expect(mismatchCodes).toContain("quality-anchor-type-mismatch")
+    expect(mismatchCodes.filter(code => code === "quality-anchor-forbidden-field").length).toBe(2)
+
+    const forbiddenInput = closureModel()
+    forbiddenInput.qualityRules[0]!.fields.businessInputs = JSON.stringify({ sourceTable: "dim_olist_customer", column: "customer_unique_id" })
+    expect(preflightDesignDocModel(forbiddenInput, context).issues.map(issue => issue.code)).toContain("quality-business-input-forbidden")
+  })
+
+  it("2.4 NOT_NULL/VALUE_RANGE 只允许单个检测字段，多字段阻断", () => {
+    const model = closureModel()
+    model.design!.qualityMappings![0].targetField = "customer_unique_id, customer_city"
+    const codes = preflightDesignDocModel(model, context).issues.map(issue => issue.code)
+    expect(codes).toContain("quality-multi-field-not-allowed")
+    expect(preflightDesignDocModel(model, context).ok).toBe(false)
+  })
+
+  it("2.2 指标表达式校验 @metric 必填属性与词表（name/additivity/direction/indicatorKind）", () => {
+    const model = closureModel()
+    model.design!.tableMappings[0]!.expression = "-- @metric: M01 target=value direction=sideways indicatorKind=guess fromFields=order_id\nSELECT SUM(order_payment_value) AS value FROM olist_orders"
+    const codes = preflightDesignDocModel(model, context).issues.map(issue => issue.code)
+    expect(codes).toContain("metric-anchor-name-missing")
+    expect(codes).toContain("metric-anchor-additivity-missing")
+    expect(codes).toContain("metric-anchor-direction-invalid")
+    expect(codes).toContain("metric-anchor-indicator-kind-invalid")
+    expect(codes).toContain("metric-anchor-forbidden-field")
+
+    const badAdditivity = closureModel()
+    badAdditivity.design!.tableMappings[0]!.expression = "-- @metric: M01 target=value name=M01 additivity=maybe\nSELECT SUM(order_payment_value) AS value FROM olist_orders"
+    expect(preflightDesignDocModel(badAdditivity, context).issues.map(issue => issue.code)).toContain("metric-anchor-additivity-invalid")
+  })
+
+  it("2.3 清洗表达式校验 action 必填/词表与动作结构（filter-rows/dedupe/fill-missing/normalize-type）", () => {
+    const missingAction = closureModel()
+    missingAction.design!.cleaningMappings![0].expression = "-- @cleaning: cln_city target=customer_city\nSELECT LOWER(TRIM(customer_city)) AS customer_city FROM olist_customers"
+    expect(preflightDesignDocModel(missingAction, context).issues.map(issue => issue.code)).toContain("cleaning-anchor-action-missing")
+
+    const invalidAction = closureModel()
+    invalidAction.design!.cleaningMappings![0].expression = "-- @cleaning: cln_city action=magic target=customer_city\nSELECT 1"
+    expect(preflightDesignDocModel(invalidAction, context).issues.map(issue => issue.code)).toContain("cleaning-anchor-action-invalid")
+
+    const dedupe = closureModel()
+    dedupe.cleaningRules[0]!.fields.action = "dedupe"
+    dedupe.design!.cleaningMappings![0].expression = "-- @cleaning: cln_city action=dedupe\nSELECT customer_id FROM olist_customers GROUP BY customer_id"
+    expect(preflightDesignDocModel(dedupe, context).issues.map(issue => issue.code)).toContain("cleaning-sql-dedupe-partition-missing")
+
+    const fillMissing = closureModel()
+    fillMissing.cleaningRules[0]!.fields.action = "fill-missing"
+    fillMissing.design!.cleaningMappings![0].expression = "-- @cleaning: cln_city action=fill-missing target=customer_city\nSELECT customer_city FROM olist_customers"
+    expect(preflightDesignDocModel(fillMissing, context).issues.map(issue => issue.code)).toContain("cleaning-sql-fill-missing-expression-missing")
+
+    const normalizeType = closureModel()
+    normalizeType.cleaningRules[0]!.fields.action = "normalize-type"
+    normalizeType.design!.cleaningMappings![0].expression = "-- @cleaning: cln_city action=normalize-type target=customer_city\nSELECT customer_city FROM olist_customers"
+    expect(preflightDesignDocModel(normalizeType, context).issues.map(issue => issue.code)).toContain("cleaning-sql-cast-missing")
+
+    const filterRowsNoWhere = closureModel()
+    filterRowsNoWhere.cleaningRules[0]!.fields.action = "filter-rows"
+    filterRowsNoWhere.design!.cleaningMappings![0].expression = "-- @cleaning: cln_city action=filter-rows\nSELECT customer_city FROM olist_customers"
+    expect(preflightDesignDocModel(filterRowsNoWhere, context).issues.map(issue => issue.code)).toContain("cleaning-sql-predicate-missing")
+  })
+
+  it("分析需求与数仓设计名称保持一致：条目/字段/规则锚点名称不一致阻断", () => {
+    const itemMismatch = closureModel()
+    itemMismatch.indicators[0]!.name = "订单总额"
+    itemMismatch.indicators[0]!.fields.name = "GMV"
+    expect(preflightDesignDocModel(itemMismatch, context).issues.map(issue => issue.code)).toContain("item-name-mismatch")
+
+    const metricMismatch = closureModel()
+    metricMismatch.indicators[0]!.name = "订单总额"
+    metricMismatch.indicators[0]!.fields.name = "订单总额"
+    metricMismatch.design!.tableMappings[0]!.expression = "-- @metric: M01 target=value name=GMV additivity=additive\nSELECT SUM(order_payment_value) AS value FROM olist_orders"
+    expect(preflightDesignDocModel(metricMismatch, context).issues.map(issue => issue.code)).toContain("metric-anchor-name-mismatch")
+
+    const cleaningMismatch = closureModel()
+    cleaningMismatch.design!.cleaningMappings![0].expression = "-- @cleaning: cln_city action=normalize-format target=customer_city name=城市名标准化\nSELECT LOWER(TRIM(customer_city)) AS customer_city FROM olist_customers"
+    expect(preflightDesignDocModel(cleaningMismatch, context).issues.map(issue => issue.code)).toContain("cleaning-anchor-name-mismatch")
+
+    const qualityMismatch = closureModel()
+    qualityMismatch.design!.qualityMappings![0].expression = "-- @quality: q01 type=NOT_NULL name=客户主键唯一\nSELECT COUNT(*) AS abnormal_cnt FROM dim_olist_customer c WHERE c.customer_unique_id IS NULL"
+    expect(preflightDesignDocModel(qualityMismatch, context).issues.map(issue => issue.code)).toContain("quality-anchor-name-mismatch")
+  })
+
+  it("指标数据时效按 实时/分钟/小时/天/周/月/年 归一，非法值阻断", () => {
+    const valid = closureModel()
+    valid.indicators[0]!.fields.refresh = "每日"
+    expect(preflightDesignDocModel(valid, context).issues.map(issue => issue.code)).not.toContain("invalid-metric-freshness")
+
+    const invalid = closureModel()
+    invalid.indicators[0]!.fields.refresh = "随时"
+    expect(preflightDesignDocModel(invalid, context).issues.map(issue => issue.code)).toContain("invalid-metric-freshness")
+  })
+
+  it("2.4 质检表达式校验 type 必填、治理属性禁止写入注释、必须为 SELECT", () => {
+    const missingType = closureModel({
+      qualityMapping: {
+        expression: "-- @quality: q01\nSELECT COUNT(*) AS abnormal_cnt FROM dim_olist_customer c WHERE c.customer_unique_id IS NULL",
+      },
+    })
+    expect(preflightDesignDocModel(missingType, context).issues.map(issue => issue.code)).toContain("quality-anchor-type-missing")
+
+    const forbidden = closureModel({
+      qualityMapping: {
+        expression: "-- @quality: q01 type=NOT_NULL remediation=reject threshold=0 metricRef=metric:x\nSELECT COUNT(*) AS abnormal_cnt FROM dim_olist_customer c WHERE c.customer_unique_id IS NULL",
+      },
+    })
+    expect(preflightDesignDocModel(forbidden, context).issues.filter(issue => issue.code === "quality-anchor-forbidden-field").length).toBe(3)
+
+    const notQuery = closureModel({
+      qualityMapping: {
+        expression: "-- @quality: q01 type=NOT_NULL\n客户标识不能为空",
+      },
+    })
+    expect(preflightDesignDocModel(notQuery, context).issues.map(issue => issue.code)).toContain("quality-expression-not-query")
   })
 })
