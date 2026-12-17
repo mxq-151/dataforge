@@ -7,9 +7,9 @@ import { ErrCodes, ToolFailure, type ToolResult } from "../shared/errors"
 import type { DshContext, DshToolDefinition, ToolRegistrationOptions, ToolRunContext } from "./types"
 import { runWithAgent } from "./execution"
 import { hasDataForgeRuntime, requireSession } from "./session-context"
-import { isCodeAgent, isDataAgent, isDocsAgent, isOntoAgent } from "./mode"
+import { isCodeAgent, isDataAgent, isDocsAgent } from "./mode"
 
-export type ToolModePolicy = "docs" | "code" | "onto" | "data" | "docs-or-code" | "non-data" | "local-only"
+export type ToolModePolicy = "docs" | "code" | "data" | "docs-or-code" | "non-data" | "local-only"
 
 export interface ToolSpec<A = unknown> {
   name: string
@@ -26,7 +26,6 @@ function modeAllowed(mode: ToolModePolicy, agent: ToolRunContext["agent"]): bool
   switch (mode) {
     case "docs": return isDocsAgent({ agent })
     case "code": return isCodeAgent({ agent })
-    case "onto": return isOntoAgent({ agent })
     case "data": return isDataAgent({ agent })
     case "docs-or-code": return isDocsAgent({ agent }) || isCodeAgent({ agent })
     case "non-data": return !isDataAgent({ agent })

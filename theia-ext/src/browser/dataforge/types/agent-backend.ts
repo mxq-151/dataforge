@@ -144,8 +144,6 @@ export interface AgentUiConfig {
   marquezApiUrl: string;
   /** OpenLineage Transport URL */
   openlineageTransportUrl: string;
-  /** 本体建模各阶段超时（秒）；缺省使用内置默认值 */
-  modelingTimeouts?: Partial<Record<'entities' | 'attributes' | 'relations', number>>;
   /** 最大轮次 */
   maxTurns: number;
   /** 是否以沙箱模式运行 AI 助手（默认开启；限制文件系统写范围与进程执行，模型 API 网络不受影响） */
@@ -278,7 +276,6 @@ export const DEFAULT_CONFIG: AgentUiConfig = {
   dolphinSchedulerToken: '',
   marquezApiUrl: '',
   openlineageTransportUrl: '',
-  modelingTimeouts: {},
   maxTurns: 20,
   enableSandbox: true,
   agentGatewayUrl: 'http://127.0.0.1:4098',

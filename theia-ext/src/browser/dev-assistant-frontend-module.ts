@@ -14,7 +14,6 @@ import { ChatWidget } from './chat-widget';
 import { FileBrowserWidget } from './file-browser-widget';
 import { OutputWidget } from './output-widget';
 import { KnowledgeBaseWidget } from './knowledge-base-widget';
-import { OntologyModelingWidget } from './ontology-modeling-widget';
 import { SystemManagementWidget } from './system-management-widget';
 import { DataIntegrationWidget } from './data-integration-widget';
 import { DataLineageWidget } from './data-lineage-widget';
@@ -97,16 +96,6 @@ export default new ContainerModule(bind => {
     .toDynamicValue(ctx => ({
       id: KnowledgeBaseWidget.ID,
       createWidget: () => ctx.container.get(KnowledgeBaseWidget)
-    }))
-    .inSingletonScope();
-
-
-  // 本体建模：真实 dataforge 模块（views/ontology-modeling）挂到主区
-  bind(OntologyModelingWidget).toSelf();
-  bind(WidgetFactory)
-    .toDynamicValue(ctx => ({
-      id: OntologyModelingWidget.ID,
-      createWidget: () => ctx.container.get(OntologyModelingWidget)
     }))
     .inSingletonScope();
 
@@ -197,7 +186,6 @@ export default new ContainerModule(bind => {
 
     if (
       entry.id === 'dataforge.widget.knowledge' ||
-      entry.id === 'dataforge.widget.ontology-modeling' ||
       entry.id === 'dataforge.widget.system' ||
       entry.id === 'dataforge.widget.integration' ||
       entry.id === 'dataforge.widget.lineage' ||

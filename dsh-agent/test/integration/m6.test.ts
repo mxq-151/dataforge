@@ -135,7 +135,7 @@ describe("编排接缝", () => {
 })
 
 describe("presets", () => {
-  it("docs/code/analyze 三 preset 注册（agentPresets 服务桩）", () => {
+  it("docs/code/analyze preset 注册（agentPresets 服务桩）", () => {
     const registered: string[] = []
     const presetHost = createHost() as unknown as Record<string, unknown>
     presetHost.agentPresets = {
@@ -145,6 +145,6 @@ describe("presets", () => {
       },
     }
     applyPresets(presetHost as never)
-    expect(registered).toEqual(["dataforge-docs", "dataforge-code", "dataforge-onto", "dataforge-analyze"])
+    expect(registered).toEqual(["dataforge-docs", "dataforge-code", "dataforge-analyze"])
   })
 })

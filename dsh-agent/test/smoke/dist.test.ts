@@ -22,9 +22,9 @@ function stubHost(): ReturnType<typeof createHost> & Record<string, unknown> {
 }
 
 describe("构建产物加载冒烟", () => {
-  it("dist/plugins 下存在全部 11 个插件产物", () => {
+  it("dist/plugins 下存在全部 10 个插件产物", () => {
     expect(PLUGIN_IDS.sort()).toEqual(
-      ["df-analyzer", "df-code-mode", "df-data-mode", "df-diff-watcher", "df-docs-mode", "df-onto-mode", "df-ontology-gateway", "df-orchestrator", "df-presets", "df-protocol-compiler", "df-vds"].sort(),
+      ["df-analyzer", "df-code-mode", "df-data-mode", "df-diff-watcher", "df-docs-mode", "df-ontology-gateway", "df-orchestrator", "df-presets", "df-protocol-compiler", "df-vds"].sort(),
     )
   })
 

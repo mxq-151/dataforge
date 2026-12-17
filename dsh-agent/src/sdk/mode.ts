@@ -13,11 +13,6 @@ export function canExecuteCode(agent?: Parameters<typeof sessionContextForAgent>
   return isCodeAgent({ agent })
 }
 
-export function canExecuteOnto(agent?: Parameters<typeof sessionContextForAgent>[0]): boolean {
-  if (!agentSessionId(agent) && !hasDataForgeRuntime()) return true
-  return isOntoAgent({ agent })
-}
-
 export function canExecuteData(agent?: Parameters<typeof sessionContextForAgent>[0]): boolean {
   if (!agentSessionId(agent) && !hasDataForgeRuntime()) return true
   return isDataAgent({ agent })
@@ -47,19 +42,6 @@ export function isCodeAgent(context: { agent?: Parameters<typeof sessionContextF
   if (bound === null) return false
   const name = context.agent?.name ?? ""
   return /(^|[-_])code([-_]|$)/.test(name)
-}
-
-/**
- * 只有 onto 模式（taskProfile=ontology）才拥有三阶段建模工具与工作流提示。
- */
-export function isOntoAgent(context: { agent?: Parameters<typeof sessionContextForAgent>[0] }): boolean {
-  const bound = sessionContextForAgent(context.agent)
-  if (bound) {
-    return bound.mode === "onto" && (bound.taskProfile === "ontology" || !bound.taskProfile)
-  }
-  if (bound === null) return false
-  const name = context.agent?.name ?? ""
-  return /(^|[-_])onto([-_]|$)/.test(name)
 }
 
 export function isAnalyzeAgent(context: { agent?: Parameters<typeof sessionContextForAgent>[0] }): boolean {

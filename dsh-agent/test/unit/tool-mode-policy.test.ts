@@ -11,7 +11,6 @@ import { apply as gateway } from "../../src/plugins/df-ontology-gateway"
 import { apply as compiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as docs } from "../../src/plugins/df-docs-mode"
 import { apply as code } from "../../src/plugins/df-code-mode"
-import { apply as onto } from "../../src/plugins/df-onto-mode"
 import { apply as data } from "../../src/plugins/df-data-mode"
 import { apply as orchestrator } from "../../src/plugins/df-orchestrator"
 import { apply as watcher } from "../../src/plugins/df-diff-watcher"
@@ -23,7 +22,7 @@ let host: ReturnType<typeof createHost>
 const previousContextDir = process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR
 const previousBridgeUrl = process.env.DATAFORGE_DSH_BRIDGE_URL
 
-function agent(mode: "docs" | "code" | "onto" | "data") {
+function agent(mode: "docs" | "code" | "data") {
   const id = `policy-${mode}`
   return { id, name: `${mode}-agent`, session: { id, header: { id, cwd: root } } }
 }
@@ -34,7 +33,7 @@ beforeAll(() => {
   fs.mkdirSync(contextDir, { recursive: true })
   process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR = contextDir
   delete process.env.DATAFORGE_DSH_BRIDGE_URL
-  for (const mode of ["docs", "code", "onto", "data"] as const) {
+  for (const mode of ["docs", "code", "data"] as const) {
     const id = `policy-${mode}`
     fs.writeFileSync(path.join(contextDir, sessionContextFileName(id)), JSON.stringify({
       schemaVersion: 3,
@@ -43,19 +42,19 @@ beforeAll(() => {
       turnId: "turn-1",
       mode,
       workspace: root,
-      taskProfile: mode === "docs" ? "req-doc" : mode === "code" ? "dw-dev" : mode === "onto" ? "ontology" : "analysis",
+      taskProfile: mode === "docs" ? "req-doc" : mode === "code" ? "dw-dev" : "analysis",
       bridgeUrl: "http://127.0.0.1:1",
     }), { mode: 0o600 })
   }
   host = createHost()
   const config = { workspaceRoot: root, apiHost: "http://127.0.0.1:1" }
-  for (const apply of [vds, gateway, compiler, docs, code, onto, data, orchestrator, watcher, analyzer]) {
+  for (const apply of [vds, gateway, compiler, docs, code, data, orchestrator, watcher, analyzer]) {
     apply(host, config)
   }
 })
 
 afterAll(() => {
-  for (const mode of ["docs", "code", "onto", "data"] as const) {
+  for (const mode of ["docs", "code", "data"] as const) {
     releaseSession({ acpSessionId: `policy-${mode}`, dataforgeSessionId: `df-policy-${mode}` })
   }
   disposeAllSessionRuntimes()
@@ -78,14 +77,11 @@ describe("全工具模式授权矩阵", () => {
     const cases: Array<[string, Record<string, unknown>, ReturnType<typeof agent>]> = [
       ["ontology_publishedList", {}, agent("data")],
       ["compile_renderDdl", { tableId: "t", engine: "hive" }, agent("data")],
-      ["compile_listBusinessDomains", {}, agent("onto")],
       ["watcher_status", {}, agent("data")],
       ["orchestrator_enqueueCodeTasks", { publishVersion: 1 }, agent("docs")],
       ["data_resolve_metrics", { question: "orders" }, agent("docs")],
-      ["onto_getTaskInput", { runId: "run-1", taskId: "blueprint" }, agent("docs")],
       ["docs_scaffold", { kind: "design", domain: "x" }, agent("code")],
       ["code_taskPackage", { task: "x" }, agent("data")],
-      ["vds_readOutline", { artifact: "docs/x.md" }, agent("onto")],
       ["analyzer_metrics", {}, agent("docs")],
     ]
     for (const [name, args, caller] of cases) {

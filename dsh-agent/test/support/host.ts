@@ -55,9 +55,7 @@ export function createHost(): TestHost {
           ? "docs-agent"
           : input.name.includes("data")
             ? "data-agent"
-            : input.name.includes("onto")
-              ? "onto-agent"
-              : "code-agent"
+            : "code-agent"
         const text = typeof input.text === "function"
           ? input.text({ agent: { name: agentName } })
           : input.text

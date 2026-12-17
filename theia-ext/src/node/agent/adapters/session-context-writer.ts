@@ -24,7 +24,6 @@ import type { DshRunContext } from '../../dsh/context-bridge.js';
 const AGENT_CHAT_IDENTITY: Record<string, string> = {
   'docs-agent': '负责数仓设计文档的编排：探索数据、生成单文档（分析需求 + 数仓设计），再交给编码与审查环节',
   'code-agent': '负责数仓编码：读取已确认的数仓设计文档与结构化设计文档模型，生成 SQL 脚本与 Spark/Flink 作业',
-  'onto-agent': '负责业务本体建模：按实体类 → 属性 → 关系三阶段从表结构与字段语义生成业务本体 ModelSpec 草稿',
   'data-agent': '负责数据分析：检索已发布本体、生成并预检 SQL、执行后解读结果并说明口径与风险'
 };
 
@@ -59,7 +58,7 @@ export function buildDshSessionContext(options: BuildDshSessionContextOptions): 
   const profile = resolveTaskProfile(taskId);
   const chatIdentity = input.chat === true && input.agent ? input.agent : undefined;
   const identity = chatIdentity ? AGENT_CHAT_IDENTITY[chatIdentity] : undefined;
-  // 只有 diag 与非 data 的 analysis 由 Theia 注入独立提示；docs/code/onto/data
+  // 只有 diag 与非 data 的 analysis 由 Theia 注入独立提示；docs/code/data
   // 的工具、工作流和输出契约均由对应插件提供，避免维护第二份 TaskProfile。
   const standaloneProfile = !chatIdentity && (profile.id === 'diag' || (profile.id === 'analysis' && mode !== 'data'))
     ? profile

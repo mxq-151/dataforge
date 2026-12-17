@@ -210,7 +210,6 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
     'dataforge.widget.data-explore': 'data_explore',
     'dataforge.widget.integration': 'data_integration',
     'dataforge.widget.knowledge': 'knowledge_base',
-    'dataforge.widget.ontology-modeling': 'knowledge_base',
     'dataforge.widget.files': 'file_browser',
     'dataforge.widget.schedule': 'schedule_management',
     'dataforge.widget.lineage': 'data_lineage',

@@ -1,13 +1,13 @@
 /**
  * 引擎无关的任务身份与少量 Theia 独立提示。
  *
- * docs/code/onto/data 的工作流、工具权限和输出契约由对应 dsh-agent 插件负责；
+ * docs/code/data 的工作流、工具权限和输出契约由对应 dsh-agent 插件负责；
  * 这里的 systemPrompt/outputContract 只供 DshAdapter 仍直接注入的 diag、
  * 非 data analysis 等独立入口使用。profile ID 同时用于模式路由和历史会话，
- * 因此保留 req-doc、dw-dev、qa、ontology 等既有 ID。
+ * 因此保留 req-doc、dw-dev、qa 等既有 ID。
  */
 
-export type TaskProfileId = 'req-doc' | 'dw-dev' | 'diag' | 'analysis' | 'qa' | 'ontology' | 'generic';
+export type TaskProfileId = 'req-doc' | 'dw-dev' | 'diag' | 'analysis' | 'qa' | 'generic';
 
 export interface TaskProfile {
   id: TaskProfileId;
@@ -59,10 +59,6 @@ export const TASK_PROFILES: Record<TaskProfileId, TaskProfile> = {
   qa: {
     id: 'qa',
     label: '问数'
-  },
-  ontology: {
-    id: 'ontology',
-    label: '本体建模'
   },
   generic: {
     id: 'generic',

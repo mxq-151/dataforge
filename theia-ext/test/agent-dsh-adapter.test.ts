@@ -636,7 +636,7 @@ test('session-context-writer：原子写 0600 文件，凭证只进 bridge，删
 
 test('TaskProfile：保留既有 ID 与 diag/独立 analysis 提示，移除业务工具白名单和旧工作流', () => {
   assert.deepEqual(Object.keys(TASK_PROFILES).sort(), [
-    'analysis', 'diag', 'dw-dev', 'generic', 'ontology', 'qa', 'req-doc'
+    'analysis', 'diag', 'dw-dev', 'generic', 'qa', 'req-doc'
   ]);
   for (const profile of Object.values(TASK_PROFILES)) {
     assert.equal('dataTools' in profile, false);
@@ -645,12 +645,13 @@ test('TaskProfile：保留既有 ID 与 diag/独立 analysis 提示，移除业�
   }
   assert.equal(resolveTaskProfile('req-doc').id, 'req-doc');
   assert.equal(resolveTaskProfile('dw-dev').id, 'dw-dev');
-  assert.equal(resolveTaskProfile('ontology').id, 'ontology');
+  // 已下线的 ontology profile 归一到 generic。
+  assert.equal(resolveTaskProfile('ontology').id, 'generic');
   assert.equal(resolveTaskProfile('unknown').id, 'generic');
   assert.match(TASK_PROFILES.diag.systemPrompt ?? '', /数据任务诊断专家/);
   assert.match(TASK_PROFILES.analysis.systemPrompt ?? '', /数据分析助手/);
   assert.match(TASK_PROFILES.generic.systemPrompt ?? '', /DataForge/);
-  for (const id of ['req-doc', 'dw-dev', 'qa', 'ontology'] as const) {
+  for (const id of ['req-doc', 'dw-dev', 'qa'] as const) {
     assert.equal(TASK_PROFILES[id].systemPrompt, undefined);
     assert.equal(TASK_PROFILES[id].outputContract, undefined);
   }
@@ -682,7 +683,8 @@ test('DshAdapter：v3 会话上下文按 ACP 会话隔离模式，且不落盘 t
         datasource: { id: 7, name: 'dw_select', engineType: 'spark' },
         publishVersion: 23
       },
-      { agent: 'onto-agent', taskProfile: 'ontology', expected: 'onto' },
+      // 已下线的 onto-agent / ontology profile 统一归一到 docs 模式。
+      { agent: 'onto-agent', taskProfile: 'ontology', expected: 'docs' },
       { agent: 'docs-agent', taskProfile: 'generic', chat: true, expected: 'docs' }
     ] as const;
     const turnIds: string[] = [];
@@ -731,8 +733,8 @@ test('DshAdapter：v3 会话上下文按 ACP 会话隔离模式，且不落盘 t
         assert.equal(context.outputContract, undefined);
         assert.deepEqual(context.datasource, item.datasource);
         assert.equal(context.publishVersion, 23);
-      } else if (item.taskProfile === 'req-doc' || item.taskProfile === 'dw-dev' || item.taskProfile === 'ontology') {
-        // docs/code/onto 的完整工作流和输出契约归对应插件。
+      } else if (item.taskProfile === 'req-doc' || item.taskProfile === 'dw-dev') {
+        // docs/code 的完整工作流和输出契约归对应插件。
         assert.equal(context.taskPrompt, undefined);
         assert.equal(context.outputContract, undefined);
       }
