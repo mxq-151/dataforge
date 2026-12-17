@@ -3,10 +3,11 @@ import path from "node:path"
 
 export default defineConfig({
   resolve: {
-    alias: {
-      "@dataforge/contracts": path.resolve(import.meta.dirname, "../contracts/src"),
-      "@": path.resolve(import.meta.dirname, "src"),
-    },
+    alias: [
+      { find: /^@dataforge\/contracts\/(.*)$/, replacement: `${path.resolve(import.meta.dirname, "../contracts/src")}/$1` },
+      { find: /^@dataforge\/contracts$/, replacement: path.resolve(import.meta.dirname, "../contracts/src/index.ts") },
+      { find: /^@\/(.*)$/, replacement: `${path.resolve(import.meta.dirname, "src")}/$1` },
+    ],
   },
   test: {
     include: ["test/**/*.test.ts"],

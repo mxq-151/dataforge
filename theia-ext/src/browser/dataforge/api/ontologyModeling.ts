@@ -1,230 +1,56 @@
 /**
- * 业务本体建模（Modeling Session）API。
+ * 业务本体建模（Modeling）API v2。
  *
- * 后端契约见 dataforge-server `ModelingController`：
- * - `/api/ontology/v2/modeling/**` 只返回外层 `Result<T>`，因此统一走 `resultRequest`；
- * - 建模输入只接受平台已创建、元数据已同步的表（先 POST table-contexts，再打开模型记录）；
- * - Agent 只产出 ModelSpec 草稿；记录上线会物化并自动审批资产，但不等于全局发布。
+ * 模型契约来自共享包 @dataforge/contracts/ontology；后端契约沿用
+ * /api/ontology/v2/modeling/**，记录 ontologyJson 存储 BusinessModel v2。
  */
 
 import { resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
 import type { RequestOptions } from './index';
+import type {
+  BusinessModel,
+  Blueprint,
+  DdlContext,
+  DdlContextColumn,
+  DdlContextConstraint,
+  DdlContextDomain,
+  DdlContextEntityRef,
+  DdlContextReferencedTable,
+  DdlContextTable,
+  OntologyIssue
+} from '@dataforge/contracts/ontology';
+
+export type {
+  Aggregation,
+  Additivity,
+  Attribute,
+  AttributeRole,
+  AttributeSemanticType,
+  BindingType,
+  BusinessModel,
+  Blueprint,
+  BlueprintTableDisposition,
+  BusinessModel as ModelSpec,
+  DdlContext,
+  DdlContextColumn,
+  DdlContextConstraint,
+  DdlContextDomain,
+  DdlContextEntityRef,
+  DdlContextReferencedTable,
+  DdlContextTable,
+  Cardinality,
+  Domain,
+  Entity,
+  EntityKind,
+  Evidence,
+  OpenQuestion,
+  Relation,
+  RelationKind,
+  TableMapping
+} from '@dataforge/contracts/ontology';
 
 const API_BASE = '/api/ontology/v2/modeling';
-
-// ---------------------------------------------------------------------------
-// DDL 上下文
-// ---------------------------------------------------------------------------
-
-export interface DdlContextColumn {
-  name: string;
-  type: string;
-  comment?: string | null;
-  nullable: boolean;
-  primaryKey: boolean;
-  fieldAssetId: string;
-}
-
-export interface DdlContextConstraint {
-  type: string;
-  name: string;
-  columns: string[];
-  refTable?: string | null;
-  refColumns?: string[];
-  confidence?: string | null;
-}
-
-export interface DdlContextEntityRef {
-  entityCode: string;
-  name: string;
-  entityKind?: string | null;
-  domainCodes?: string[];
-}
-
-export interface DdlContextTable {
-  tableAssetId: string;
-  sourceAssetVersion?: number | null;
-  databaseName: string;
-  tableName: string;
-  tableComment?: string | null;
-  tableKind?: string | null;
-  businessDomains?: string[];
-  columns: DdlContextColumn[];
-  constraints: DdlContextConstraint[];
-  existingEntities: DdlContextEntityRef[];
-  normalizedDdl?: string | null;
-}
-
-export interface DdlContextReferencedTable {
-  tableAssetId: string;
-  tableName: string;
-  existingEntities: DdlContextEntityRef[];
-}
-
-export interface DdlContextDomain {
-  domainCode: string;
-  name: string;
-}
-
-export interface DdlContext {
-  digest: string;
-  datasourceId: number;
-  databaseName: string;
-  tables: DdlContextTable[];
-  referencedTables: DdlContextReferencedTable[];
-  existingDomains: DdlContextDomain[];
-}
-
-// ---------------------------------------------------------------------------
-// ModelSpec（Agent 与人工编辑共用契约）
-// ---------------------------------------------------------------------------
-
-export type EntityKind = 'master' | 'event' | 'reference' | 'relationship';
-export type Cardinality = 'one_to_one' | 'one_to_many' | 'many_to_one' | 'many_to_many';
-export type AttributeRole = 'natural_key' | 'descriptor' | 'measure';
-
-/** 概念推导方式，与 agentkit model-spec 保持一致。 */
-export type DerivationKind =
-  | 'declared_fk'
-  | 'identity_merge'
-  | 'aggregation'
-  | 'time_split'
-  | 'value_enum'
-  | 'geo_rollup'
-  | 'business_inference';
-
-/** 概念本质：物理实体 / 派生概念 / 枚举概念 / 角色 / 抽象父类。 */
-export type EntityNature = 'physical' | 'derived' | 'enumerated' | 'role' | 'abstract';
-
-export interface ModelSpecDomain {
-  domainCode: string;
-  name: string;
-  description?: string;
-  owner?: string;
-}
-
-export interface ValueDomainAllowedValue {
-  code: string;
-  label?: string;
-  description?: string;
-}
-
-export interface ValueDomainRange {
-  /** 后端要求十进制字符串，不能传 JSON number。 */
-  min?: string;
-  max?: string;
-  includeMin?: boolean;
-  includeMax?: boolean;
-}
-
-export interface ValueDomainObservedRange extends ValueDomainRange {
-  sampleSize?: number;
-}
-
-export interface ModelSpecValueDomain {
-  allowedValues?: ValueDomainAllowedValue[];
-  allowedRange?: ValueDomainRange;
-  /** 数据画像观测事实，不是业务允许上限，也不参与允许值校验。 */
-  observedRange?: ValueDomainObservedRange;
-  unit?: string;
-  source?: 'manual_confirmed' | 'agent_declared' | 'ddl_declared' | 'data_profile' | string;
-  confirmed?: boolean;
-}
-
-export interface ModelSpecAttribute {
-  attributeCode: string;
-  name: string;
-  sourceFieldId?: string;
-  role?: AttributeRole | null;
-  required?: boolean;
-  valueDomain?: ModelSpecValueDomain;
-  [key: string]: unknown;
-}
-
-/** 派生概念的来源证据。 */
-export interface ModelSpecDerivationSource {
-  tableAssetId?: string;
-  fieldIds?: string[];
-  columns?: string[];
-  note?: string;
-}
-
-/** 枚举概念中的一个个体。 */
-export interface ModelSpecEnumIndividual {
-  code: string;
-  label: string;
-  description?: string;
-  terminal?: boolean;
-}
-
-export interface ModelSpecEntity {
-  entityCode: string;
-  name: string;
-  entityKind?: EntityKind;
-  description?: string;
-  grain?: string;
-  domainCodes: string[];
-  representedBy: string[];
-  naturalKey: string[];
-  attributes: ModelSpecAttribute[];
-  entityNature?: EntityNature;
-  derivationKind?: DerivationKind;
-  derivationNote?: string;
-  derivationSources?: ModelSpecDerivationSource[];
-  abstract?: boolean;
-  subClassOf?: string[];
-  enumIndividuals?: ModelSpecEnumIndividual[];
-}
-
-export interface ModelSpecEvidence {
-  tableAssetId: string;
-  constraintName?: string;
-  fromColumns: string[];
-  toColumns: string[];
-}
-
-export interface ModelSpecRelation {
-  relationCode: string;
-  name: string;
-  fromEntity: string;
-  toEntity: string;
-  cardinality: Cardinality;
-  fromRole?: string;
-  toRole?: string;
-  optional?: boolean;
-  confidence?: string;
-  domainCodes?: string[];
-  evidence: ModelSpecEvidence[];
-  derivation?: DerivationKind;
-  derivationNote?: string;
-  inverseOf?: string;
-}
-
-export interface ModelSpecTerm {
-  termCode: string;
-  canonicalName: string;
-  locale?: string;
-  owner?: string;
-}
-
-export interface ModelOpenQuestion {
-  question: string;
-  category: string;
-  blocking?: boolean;
-  targetRef?: string;
-  status?: 'open' | 'answered' | 'deferred';
-}
-
-export interface ModelSpec {
-  specVersion: string;
-  domains: ModelSpecDomain[];
-  entities: ModelSpecEntity[];
-  relations: ModelSpecRelation[];
-  terms: ModelSpecTerm[];
-  openQuestions: ModelOpenQuestion[];
-  provenance?: Record<string, unknown>;
-}
 
 // ---------------------------------------------------------------------------
 // 会话与修订
@@ -233,9 +59,10 @@ export interface ModelSpec {
 export interface ValidationIssue {
   code: string;
   severity: 'error' | 'warning' | 'conflict' | string;
-  path: string;
+  path?: string;
   message: string;
   entityCode?: string | null;
+  relationCode?: string | null;
 }
 
 export interface ModelValidation {
@@ -243,11 +70,7 @@ export interface ModelValidation {
   issues: ValidationIssue[];
 }
 
-// ---------------------------------------------------------------------------
-// 建模记录（table_md5 + bm_version + bm_status）：保存/上线
-// ---------------------------------------------------------------------------
-
-/** 画布节点位置只存展示信息，不写入 ModelSpec。 */
+/** 画布节点位置只存展示信息，不写入 BusinessModel。 */
 export interface ModelingLayout {
   positions: Record<string, { x: number; y: number }>;
 }
@@ -261,68 +84,27 @@ export interface ModelOverlap {
   tableCount: number;
 }
 
-export type ModelMergeConflictType = 'ENTITY' | 'RELATION' | 'TERM';
-export type ModelMergeAction = 'KEEP_TARGET' | 'KEEP_SOURCE' | 'RENAME';
-
-export interface ModelMergeConflict {
-  type: ModelMergeConflictType;
-  code: string;
-  name?: string | null;
-  target: unknown;
-  source: unknown;
-  suggestedCode: string;
-}
-
-export interface ModelMergePreview {
-  targetModelKey: string;
-  targetModelName: string;
-  targetVersion: number;
-  targetStatus: number;
-  sourceModelKey: string;
-  sourceModelName: string;
-  sourceVersion: number;
-  sourceStatus: number;
-  sourceFromDraft: boolean;
-  targetHasDraft: boolean;
-  mergeable: boolean;
-  conflicts: ModelMergeConflict[];
-  targetTables: string[];
-  sourceTables: string[];
-  warnings: string[];
-}
-
-export interface ModelMergeResolution {
-  type: ModelMergeConflictType;
-  code: string;
-  action: ModelMergeAction;
-  newCode?: string;
-}
-
 export interface BusinessOntologyRecord {
-  /** 稳定建模身份：首次建模生成，后续迭代/表集合变化都沿用。 */
   modelKey: string;
-  /** 模型展示名：用户创建时填写，可随草稿修改，不参与身份。 */
   modelName: string;
-  /** 当前表集合快照，只用于关联与漂移比对。 */
   tableMd5: string;
   bmVersion: number;
-  /** 0=草稿（可覆盖），1=已上线（不可变）。 */
-  bmStatus: 0 | 1 | number;
+  /** 0=草稿（可覆盖），1=已上线（不可变），2=已归档。 */
+  bmStatus: 0 | 1 | 2 | number;
+  /** 模型正文 schemaVersion；旧 v1 记录只读、不支持编辑/校验/上线。 */
+  schemaVersion?: string;
+  modelStatus?: 'draft' | 'online' | 'archived' | string;
   title: string;
   databaseName?: string | null;
   tableNames: string[];
   tableCount: number;
   layoutJson?: ModelingLayout | Record<string, unknown> | null;
-  ontologyJson?: ModelSpec | null;
+  ontologyJson?: BusinessModel | null;
   contentMd5: string;
   tableJson: DdlContext;
-  /** 与最新上线版本的 content_md5 不同，说明涉及的表/字段已漂移。 */
   schemaChanged: boolean;
-  /** 是否存在已上线版本；合并目标默认要求 true。 */
   hasOnline?: boolean;
-  /** 最早上线版本时间，用于「创建最早且已有上线版本」默认目标。 */
   onlineSince?: string | null;
-  /** 非空表示已合并到目标模型，源模型只读。 */
   mergedInto?: string | null;
   createdBy?: number | null;
   createdAt?: string | null;
@@ -332,7 +114,6 @@ export interface BusinessOntologyRecord {
 
 export interface BusinessOntologySaveResult {
   record: BusinessOntologyRecord;
-  /** false 表示内容无变化、后端未写库。 */
   changed: boolean;
 }
 
@@ -345,7 +126,7 @@ export interface BusinessOntologyDraftPayload {
   modelKey: string;
   modelName?: string;
   tableJson: DdlContext;
-  ontologyJson: ModelSpec;
+  ontologyJson: BusinessModel;
   layoutJson: ModelingLayout;
   expectedVersion?: number;
 }
@@ -370,22 +151,14 @@ export const ontologyModelingApi = {
     });
   },
 
-  // -------------------------------------------------------------------------
-  // 建模记录：table_md5 身份 + 版本 + 草稿/上线
-  // 模型记录统一走 /modeling/models/**；旧 /sessions/** 与 /business-ontology/** 已下线。
-  // -------------------------------------------------------------------------
-
-  /** 打开或创建：table_md5 已存在时返回现有记录，不覆盖。 */
-  async openRecord(payload: { modelName?: string; tableJson: DdlContext; ontologyJson: ModelSpec; layoutJson: ModelingLayout }): Promise<ApiResult<BusinessOntologySaveResult>> {
+  async openRecord(payload: { modelName?: string; tableJson: DdlContext; ontologyJson: BusinessModel; layoutJson: ModelingLayout; createV2?: boolean }): Promise<ApiResult<BusinessOntologySaveResult>> {
     return resultRequest<BusinessOntologySaveResult>(`${RECORD_BASE}/open`, jsonInit('POST', payload));
   },
 
-  /** 表重合检测：只返回可合并的模型与重合表，不执行合并。 */
   async checkOverlaps(payload: { tableJson: unknown; excludeModelKey?: string }): Promise<ApiResult<ModelOverlap[]>> {
     return resultRequest<ModelOverlap[]>(`${RECORD_BASE}/overlaps`, jsonInit('POST', payload));
   },
 
-  /** 保存草稿：无变更时 changed=false。 */
   async saveDraft(payload: BusinessOntologyDraftPayload): Promise<ApiResult<BusinessOntologySaveResult>> {
     return resultRequest<BusinessOntologySaveResult>(`${RECORD_BASE}/drafts`, jsonInit('POST', payload));
   },
@@ -413,11 +186,15 @@ export const ontologyModelingApi = {
     return resultRequest<ModelValidation>(`${RECORD_BASE}/${encodeURIComponent(modelKey)}/validation`, jsonInit('POST'));
   },
 
-  /** 上线：后端先校验表存在性与模型，再把 ontology_json 物化到 assets_info/assets_history。 */
   async publishRecord(modelKey: string, expectedVersion?: number): Promise<ApiResult<BusinessOntologyRecord>> {
     const query = expectedVersion === undefined ? '' : `?expectedVersion=${encodeURIComponent(String(expectedVersion))}`;
     return resultRequest<BusinessOntologyRecord>(`${RECORD_BASE}/${encodeURIComponent(modelKey)}/publish${query}`, jsonInit('POST'));
+  },
+
+  async archiveRecord(modelKey: string): Promise<ApiResult<BusinessOntologyRecord>> {
+    return resultRequest<BusinessOntologyRecord>(`${RECORD_BASE}/${encodeURIComponent(modelKey)}/archive`, jsonInit('POST'));
   }
 };
 
+export type { OntologyIssue };
 export default ontologyModelingApi;

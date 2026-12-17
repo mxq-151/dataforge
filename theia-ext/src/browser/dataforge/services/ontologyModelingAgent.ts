@@ -1,94 +1,150 @@
 /**
- * 业务本体建模 Agent 调用适配层（前端驱动）。
+ * 业务本体建模 v2 前端控制器。
  *
- * 建模逻辑在 dsh 的 df-onto-mode 插件里（后端不参与阶段划分）：
- * - 三个阶段固定为「实体类 → 属性 → 关系」，每次只处理一个阶段；
- * - 阶段内的 unit 规划（实体按表分组、属性按实体分组、关系按外键连通分量分组）→ onto_stagePlan；
- * - 阶段上下文（实体阶段只给表级信息、属性阶段只给实体字段、关系阶段只给外键约束）→ onto_stageContext；
- * - 阶段结果合并（属性回填、关系追加）→ onto_mergeModel；
- * - 提交前自检 → onto_checkModel，通过后 onto_finalize 落盘完整 ModelSpec。
- *
- * 本文件只做三件事：把 stage/modelKey/ddlDigest/当前模型写入模型工作区并启动 dsh 会话、
- * 订阅运行日志、把终态 ModelSpec 交给工作台。
+ * 确定性步骤（事实抽取、蓝图校验、单元规划、合并、补丁应用、最终校验）在浏览器端
+ * 通过 @dataforge/contracts/ontology 执行；LLM 只通过 dsh 会话完成受限任务：
+ * 全局蓝图 → 单元细化 → 语义校对。每次运行使用独立 runs/<runId>/ 目录，
+ * 成功后才原子切换 current.json。
  */
 
 import { AgentClient, toEngineConfig } from '../agent/client';
 import { getAuthToken } from '../api';
 import { readAgentConfig } from './agent-config';
-import { emptyModelSpec, normalizeModelSpec } from '../views/ontology-modeling/ontologyModelSpec';
-import { mkdir, readFile, writeFile } from '../bridge/fs';
+import { mkdir, readFile, rename, writeFile } from '../bridge/fs';
 import { buildModelingWorkspace } from '../utils/modelingWorkspace';
-import type { DdlContext, ModelSpec } from '../api/ontologyModeling';
+import {
+  applyDataProfileResults,
+  applySemanticPatch,
+  buildBlueprintTaskInput,
+  buildReconcileTaskInput,
+  buildUnitTaskInput,
+  compileModel,
+  createTaskRecord,
+  emptyRunState,
+  extractFactBase,
+  makeEmptyPatch,
+  planDataProfileQueries,
+  planUnits,
+  taskFileKey,
+  taskInputFilePayload,
+  validateBlueprint,
+  validateModel,
+  WORKSPACE_SCHEMA_VERSION
+} from '@dataforge/contracts/ontology';
+import type {
+  Blueprint,
+  BlueprintAmendment,
+  BuildReport,
+  BusinessModel,
+  DataProfileSummary,
+  DdlContext,
+  FactBase,
+  OntologyIssue,
+  ReconciliationPatch,
+  RunState,
+  TaskRecord,
+  UnitOutput,
+  ValidationResult
+} from '@dataforge/contracts/ontology';
+import { runDataProfileQueries } from './dataProfileRunner';
 
 export const ONTOLOGY_MODELING_AGENT = 'onto-agent';
 export const ONTOLOGY_TASK_PROFILE = 'ontology';
 
-/** 人类建模顺序的三个阶段。 */
-export type OntologyModelingStage = 'entities' | 'attributes' | 'relations';
-
-/** 运行日志级别。 */
 export type ModelingLogLevel = 'info' | 'success' | 'warn' | 'error';
 
-/** 建模过程中回传给界面的运行日志（当前阶段 / 正在处理的 unit、表、实体 / 错误）。 */
 export interface ModelingRunLog {
   level: ModelingLogLevel;
-  /** 缺省表示与阶段无关的会话级日志。 */
-  stage?: OntologyModelingStage;
+  stage?: string;
   text: string;
   detail?: string;
 }
 
-/** 已规划的建模阶段；沿用批次的外形便于工作台顺序推进。 */
-export interface OntologyModelingBatch {
-  index: number;
-  stage: OntologyModelingStage;
-  /** 阶段编码，展示用。 */
-  domainCode: string;
-  /** 阶段名称，展示用。 */
-  domainName: string;
-  tableAssetIds: string[];
-}
-
-export interface OntologyModelingPlan {
-  batches: OntologyModelingBatch[];
+export interface OntologyModelingOptions {
+  /** auto（默认）：仅当存在阻断问题/冲突/修订建议时运行语义校对；true 总是运行；false 不运行。 */
+  enableReconciliation?: boolean | 'auto';
+  /** auto（默认）：编译后对开放问题执行只读数据画像查询；false 关闭；true 同 auto。 */
+  enableDataProfile?: boolean | 'auto';
+  maxProfileQueries?: number;
+  dataProfileTimeoutMs?: number;
+  dataProfileConcurrency?: number;
+  maxUnitConcurrency?: number;
+  maxColumnsPerUnit?: number;
+  blueprintTimeoutMs?: number;
+  unitTimeoutMs?: number;
+  reconcileTimeoutMs?: number;
+  /** 测试熔断用：整体超时（毫秒），缺省不设整体上限。 */
+  totalTimeoutMs?: number;
 }
 
 export interface OntologyModelingRunParams {
-  /** 稳定模型身份；用于隔离工作空间并读取/校验当前建模记录。 */
   modelKey: string;
-  /** 当前登录用户名，作为工作空间的用户隔离段；为空时用 anonymous。 */
   userName?: string;
-  /** 建模会话的 DDL 指纹；Agent 只凭它按阶段加载上下文。 */
-  ddlDigest: string;
+  context: DdlContext;
+  ddlDigest?: string;
   databaseName?: string;
-  datasourceId?: number;
-  /** 截至上一阶段已确认的模型；实体阶段不传。 */
-  currentModel?: ModelSpec;
-  /** 当前阶段：实体类 → 属性 → 关系。 */
-  stage: OntologyModelingStage;
-  /** 用户在对话框里补充的建模目标/约束。 */
   instruction?: string;
-  /** 本阶段超时（毫秒）；缺省按阶段默认值，也可在设置 config.modelingTimeouts 中按阶段覆盖。 */
-  timeoutMs?: number;
-  /** 建模过程运行日志回调：阶段、unit、表/实体、错误都会通过它实时回传。 */
+  runId?: string;
   onLog?: (log: ModelingRunLog) => void;
+  /** 蓝图生成并通过确定性校验后回调：返回用户确认/编辑后的蓝图，取消则返回 null。 */
+  confirmBlueprint?: (blueprint: Blueprint, validation: ValidationResult) => Promise<Blueprint | null>;
+  options?: OntologyModelingOptions;
+  signal?: AbortSignal;
 }
 
 export interface OntologyModelingRunResult {
-  model: ModelSpec;
-  /** Agent 返回的原始结构化结果，保存修订时可写入 agentMeta。 */
-  raw: unknown;
+  runId: string;
+  model: BusinessModel;
+  blueprint: Blueprint;
+  report: BuildReport;
 }
 
+export class OntologyPipelineError extends Error {
+  code: string;
+  issues?: OntologyIssue[];
+  constructor(code: string, message: string, issues?: OntologyIssue[]) {
+    super(message);
+    this.code = code;
+    this.issues = issues;
+  }
+}
+
+const encoder = new TextEncoder();
+
 const errorText = (error: unknown): string => {
-  if (error instanceof Error) {
-    return error.message;
-  }
-  if (error && typeof error === 'object' && 'message' in error) {
-    return String((error as { message: unknown }).message);
-  }
+  if (error instanceof Error) return error.message;
+  if (error && typeof error === 'object' && 'message' in error) return String((error as { message: unknown }).message);
   return JSON.stringify(error);
 };
+
+function joinPath(...parts: string[]): string {
+  return parts.join('/').replace(/\/+/g, '/');
+}
+
+async function ensureDir(dir: string): Promise<void> {
+  try {
+    await mkdir(dir, { recursive: true });
+  } catch {
+    // 已存在忽略
+  }
+}
+
+async function writeJson(file: string, value: unknown): Promise<void> {
+  const dir = file.slice(0, file.lastIndexOf('/'));
+  if (dir) await ensureDir(dir);
+  const tmp = `${file}.${Date.now()}.tmp`;
+  await writeFile(tmp, encoder.encode(`${JSON.stringify(value, null, 2)}\n`));
+  await rename(tmp, file);
+}
+
+async function readJson<T>(file: string): Promise<T | null> {
+  try {
+    const bytes = await readFile(file);
+    return JSON.parse(new TextDecoder().decode(bytes)) as T;
+  } catch {
+    return null;
+  }
+}
 
 let gatewayPromise: Promise<AgentClient> | null = null;
 
@@ -103,393 +159,9 @@ async function getGateway(): Promise<AgentClient> {
       await client.switchEngine(await toEngineConfig(config, 'dsh'));
       return client;
     })();
-    gatewayPromise.catch(() => {
-      gatewayPromise = null;
-    });
+    gatewayPromise.catch(() => { gatewayPromise = null; });
   }
   return gatewayPromise;
-}
-
-const STAGE_META: Array<{ stage: OntologyModelingStage; domainCode: string; domainName: string }> = [
-  { stage: 'entities', domainCode: 'entities', domainName: '实体类' },
-  { stage: 'attributes', domainCode: 'attributes', domainName: '属性' },
-  { stage: 'relations', domainCode: 'relations', domainName: '关系' }
-];
-
-const stageLabelOf = (stage: OntologyModelingStage | undefined): string =>
-  STAGE_META.find(meta => meta.stage === stage)?.domainName ?? (stage || '建模');
-
-const asRecord = (value: unknown): Record<string, unknown> | null => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return null;
-  }
-  return value as Record<string, unknown>;
-};
-
-/** 工具输出是 JSON 字符串（dsh 统一信封），解析失败时按空对象处理。 */
-const parseOutput = (value: unknown): Record<string, unknown> | null => {
-  if (typeof value !== 'string') {
-    return asRecord(value);
-  }
-  try {
-    return asRecord(JSON.parse(value));
-  } catch {
-    return null;
-  }
-};
-
-const tableNamesOf = (bundle: Record<string, unknown> | null, limit = 6): string => {
-  const tables = Array.isArray(bundle?.tables) ? (bundle?.tables as Array<Record<string, unknown>>) : [];
-  const names = tables.map(table => String(table?.tableName ?? '').trim()).filter(Boolean);
-  if (names.length === 0) {
-    return '';
-  }
-  const shown = names.slice(0, limit).join('、');
-  return names.length > limit ? `${shown} 等 ${names.length} 张` : shown;
-};
-
-const entityNamesOf = (bundle: Record<string, unknown> | null, limit = 6): string => {
-  const entities = Array.isArray(bundle?.entities) ? (bundle?.entities as Array<Record<string, unknown>>) : [];
-  const names = entities.map(entity => String(entity?.name ?? entity?.entityCode ?? '').trim()).filter(Boolean);
-  if (names.length === 0) {
-    return '';
-  }
-  const shown = names.slice(0, limit).join('、');
-  return names.length > limit ? `${shown} 等 ${names.length} 个` : shown;
-};
-
-/** 把工具状态翻译成一条人类可读的运行日志。 */
-function describeToolLog(
-  tool: string,
-  status: string,
-  stage: OntologyModelingStage,
-  input: Record<string, unknown>,
-  output: Record<string, unknown> | null,
-  error: unknown
-): ModelingRunLog | null {
-  const label = stageLabelOf(stage);
-  const toolLabel = tool.replace(/^onto[-_]/, '');
-  if (status === 'running') {
-    if (tool === 'onto_stagePlan') {
-      return { level: 'info', stage, text: `规划${label}阶段的 unit…` };
-    }
-    if (tool === 'onto_stageContext') {
-      const unitIndex = Number(input.unitIndex);
-      return {
-        level: 'info',
-        stage,
-        text: `加载第 ${Number.isFinite(unitIndex) ? unitIndex : '?'} 个 unit 上下文`,
-      };
-    }
-    if (tool === 'onto_mergeModel') {
-      return { level: 'info', stage, text: `合并本 unit 的${label}片段…` };
-    }
-    if (tool === 'onto_checkModel') {
-      return { level: 'info', stage, text: '模型自检中…' };
-    }
-    if (tool === 'onto_finalize') {
-      return { level: 'info', stage, text: '提交建模结果…' };
-    }
-    return null;
-  }
-
-  if (status === 'error') {
-    if (/E_STATE_TOOL|E_ALREADY_PASSED|already.*finalize|只需调用 onto_finalize/i.test(errorText(error))) {
-      return { level: 'info', stage, text: `${label}阶段已自检通过，等待提交结果` };
-    }
-    return { level: 'error', stage, text: `${label}阶段 ${toolLabel} 执行失败：${errorText(error)}` };
-  }
-
-  if (status !== 'completed') {
-    return null;
-  }
-  // dsh 工具输出统一信封是 {ok, data}；业务字段在 data 下。
-  const data = asRecord(output?.data) ?? output;
-  if (data?.noop === true) {
-    return { level: 'info', stage, text: '本阶段已自检通过，等待提交结果' };
-  }
-
-  if (tool === 'onto_stagePlan') {
-    const counts = asRecord(data?.counts) ?? {};
-    const units = Number(counts.units ?? 0);
-    const tables = Number(counts.tables ?? 0);
-    const entities = Number(counts.entities ?? 0);
-    return {
-      level: 'success',
-      stage,
-      text: `阶段规划完成：${units} 个 unit`,
-      detail: `${tables} 张表${entities > 0 ? `、${entities} 个实体` : ''}`
-    };
-  }
-
-  if (tool === 'onto_stageContext') {
-    const tables = Array.isArray(data?.tables) ? data?.tables.length : 0;
-    const names = tableNamesOf(data);
-    if (stage === 'attributes') {
-      const entityNames = entityNamesOf(data);
-      return {
-        level: 'success',
-        stage,
-        text: '已加载 unit 上下文',
-        detail: `${entityNames ? `实体：${entityNames}` : ''}${entityNames && names ? '；' : ''}${names ? `表：${names}` : ''}` || `${tables} 张表`
-      };
-    }
-    return {
-      level: 'success',
-      stage,
-      text: '已加载 unit 上下文',
-      detail: names ? `${tables} 张表：${names}` : `${tables} 张表`
-    };
-  }
-
-  if (tool === 'onto_mergeModel') {
-    const counts = asRecord(data?.counts) ?? {};
-    return {
-      level: 'success',
-      stage,
-      text: `合并完成：实体 ${Number(counts.entities ?? 0)} 个、关系 ${Number(counts.relations ?? 0)} 条`
-    };
-  }
-
-  if (tool === 'onto_checkModel') {
-    const issues = Array.isArray(data?.issues) ? (data?.issues as Array<Record<string, unknown>>) : [];
-    const blocking = issues.filter(issue => issue?.severity === 'error').length;
-    if (data?.passed === true) {
-      return { level: 'success', stage, text: '模型自检通过' };
-    }
-    return {
-      level: 'warn',
-      stage,
-      text: `模型自检发现 ${issues.length} 个问题`,
-      ...(blocking > 0 ? { detail: `${blocking} 个阻断问题，仍需修正后重试` } : {})
-    };
-  }
-
-  if (tool === 'onto_finalize') {
-    const counts = asRecord(data?.counts) ?? {};
-    return {
-      level: 'success',
-      stage,
-      text: `建模结果已提交：实体 ${Number(counts.entities ?? 0)} 个、关系 ${Number(counts.relations ?? 0)} 条`
-    };
-  }
-
-  return null;
-}
-
-/** 订阅 dsh 事件流，把当前会话的工具调用翻译成运行日志。 */
-function subscribeRunLogs(
-  client: AgentClient,
-  sessionId: string,
-  onLog: (log: ModelingRunLog) => void,
-  stage: OntologyModelingStage
-): () => void {
-  const seen = new Set<string>();
-  client.connect(event => {
-    if (event.type === 'part.updated' && event.part.sessionId === sessionId && event.part.type === 'tool') {
-      const part = event.part;
-      const tool = part.name;
-      if (
-        tool !== 'onto_stagePlan' &&
-        tool !== 'onto_stageContext' &&
-        tool !== 'onto_mergeModel' &&
-        tool !== 'onto_checkModel' &&
-        tool !== 'onto_finalize'
-      ) {
-        return;
-      }
-      const status = part.status;
-      const dedupeKey = `${part.callId}:${status}`;
-      if (seen.has(dedupeKey)) return;
-      seen.add(dedupeKey);
-      const input = part.input ?? {};
-      const eventStage = STAGE_META.some(meta => meta.stage === input.stage) ? (input.stage as OntologyModelingStage) : stage;
-      const log = describeToolLog(tool, status, eventStage, input, parseOutput(part.output), part.error);
-      if (log) onLog(log);
-      return;
-    }
-    if (event.type === 'engine.error') {
-      onLog({ level: 'error', stage, text: `模型调用异常：${event.error.message}` });
-    }
-  });
-  return () => client.disconnect();
-}
-
-/** 从最终 assistant 文本或工具输出中提取模型 JSON；不把任意中间对象当成 ModelSpec。 */
-export function extractModelResult(messages: Array<{ role?: string; parts?: Array<{ type?: string; text?: string; output?: string }> }>): unknown {
-  const candidates: string[] = [];
-  for (const message of [...messages].reverse()) {
-    if (message.role !== 'assistant') continue;
-    for (const part of [...(message.parts ?? [])].reverse()) {
-      if (part?.type === 'text' && part.text) candidates.push(part.text);
-      if (part?.type === 'tool' && part.output) candidates.push(part.output);
-    }
-  }
-  for (const text of candidates) {
-    const direct = parseJsonCandidate(text);
-    const envelope = direct && typeof direct === 'object' ? (direct as Record<string, unknown>) : null;
-    if (envelope?.ok === false) continue;
-    const nestedCandidates = [envelope?.structured, envelope?.model, asRecord(envelope?.data)?.model];
-    for (const nested of nestedCandidates) {
-      if (looksLikeModelSpec(nested)) return nested;
-    }
-    if (looksLikeModelSpec(direct)) return direct;
-  }
-  return null;
-}
-
-function parseJsonCandidate(text: string): unknown {
-  const trimmed = text.trim();
-  if (!trimmed) return null;
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    // 继续尝试代码围栏或首个完整对象。
-  }
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(trimmed);
-  if (fenced?.[1]) {
-    try {
-      return JSON.parse(fenced[1].trim());
-    } catch {
-      // ignore
-    }
-  }
-  const start = trimmed.indexOf('{');
-  const end = trimmed.lastIndexOf('}');
-  if (start >= 0 && end > start) {
-    try {
-      return JSON.parse(trimmed.slice(start, end + 1));
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
-function looksLikeModelSpec(value: unknown): value is Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const record = value as Record<string, unknown>;
-  return Array.isArray(record.entities) && Array.isArray(record.relations);
-}
-
-const textEncoder = new TextEncoder();
-
-/** 把本轮输入写到模型工作区；dsh 工具以它为缺省参数来源。 */
-async function writeRunInput(workspaceDirectory: string, payload: Record<string, unknown>): Promise<void> {
-  const file = `${workspaceDirectory.replace(/[\\/]+$/, '')}/.vds/onto/run.json`;
-  await writeFile(file, textEncoder.encode(`${JSON.stringify(payload, null, 2)}\n`));
-}
-
-/** 读取 onto_finalize 落盘结果；runId 不匹配时视为旧文件，避免误收上一阶段/重试结果。 */
-async function readFinalResult(workspaceDirectory: string, modelKey: string, runId?: string): Promise<unknown> {
-  const safe = modelKey.replace(/[^a-zA-Z0-9_.-]/g, '_');
-  const file = `${workspaceDirectory.replace(/[\\/]+$/, '')}/.vds/onto/${safe}.model.json`;
-  try {
-    const bytes = await readFile(file);
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as { model?: unknown; runId?: string };
-    if (runId && parsed.runId && parsed.runId !== runId) return null;
-    return looksLikeModelSpec(parsed?.model) ? parsed.model : null;
-  } catch {
-    return null;
-  }
-}
-
-interface AgentRunOptions {
-  title: string;
-  /** 本模型专属工作目录；dsh 会话、运行输入与结果文件都落在这里。 */
-  workspaceDirectory: string;
-  modelKey: string;
-  payload: Record<string, unknown>;
-  timeoutMs: number;
-  onLog?: (log: ModelingRunLog) => void;
-}
-
-/** 一次 DSH 会话：投递 payload，等待本轮结束后取终态模型。 */
-async function runAgent(options: AgentRunOptions): Promise<unknown> {
-  const client = await getGateway();
-  const created = await client.createSession({
-    title: options.title,
-    directory: options.workspaceDirectory,
-    engine: 'dsh',
-    agent: ONTOLOGY_MODELING_AGENT
-  });
-  const sessionId = created.id;
-  if (!sessionId) {
-    throw new Error('创建建模会话失败：网关未返回 sessionId');
-  }
-
-  const runStage = (options.payload.stage as OntologyModelingStage) ?? 'entities';
-  const startedAt = Date.now();
-  let heartbeat: ReturnType<typeof setInterval> | undefined;
-  let unsubscribe: (() => void) | undefined;
-  let succeeded = false;
-  let timedOut = false;
-  if (options.onLog) {
-    unsubscribe = subscribeRunLogs(client, sessionId, options.onLog, runStage);
-    heartbeat = setInterval(() => {
-      const seconds = Math.round((Date.now() - startedAt) / 1000);
-      options.onLog?.({
-        level: 'info',
-        stage: runStage,
-        text: `模型生成中… 已等待 ${seconds} 秒`,
-        detail: '长上下文/推理模型可能较慢；若持续无工具事件，可停止后重试'
-      });
-    }, 15_000);
-  }
-  try {
-    const result = await withTimeout(
-      client.prompt(sessionId, {
-        text: JSON.stringify(options.payload),
-        agent: ONTOLOGY_MODELING_AGENT,
-        taskProfile: ONTOLOGY_TASK_PROFILE,
-        input: options.payload
-      }),
-      options.timeoutMs,
-      () => {
-        timedOut = true;
-        void client.interrupt(sessionId).catch(() => undefined);
-      }
-    );
-    if (result.status === 'error') {
-      throw new Error(`建模 agent 调用失败：${result.error?.message ?? '未知错误'}`);
-    }
-    // 优先读工具落盘的终态模型，避免从被裁剪的工具日志里提取到不完整模型。
-    const runId = typeof options.payload.runId === 'string' ? options.payload.runId : undefined;
-    let structured = await readFinalResult(options.workspaceDirectory, options.modelKey, runId);
-    if (!structured) {
-      const messages = await client.getMessages(sessionId, { limit: 200 });
-      structured = extractModelResult(messages);
-    }
-    if (!structured) {
-      throw new Error('建模 agent 已结束但未返回完整 ModelSpec；请检查 dsh 运行日志中的 onto_finalize 是否成功');
-    }
-    options.onLog?.({
-      level: 'success',
-      stage: runStage,
-      text: `模型返回结果，耗时 ${Math.round((Date.now() - startedAt) / 1000)} 秒`
-    });
-    succeeded = true;
-    return structured;
-  } catch (error) {
-    if (timedOut) {
-      throw new Error(`建模超时（${Math.round(options.timeoutMs / 1000)} 秒），请稍后重试`);
-    }
-    throw error;
-  } finally {
-    if (heartbeat) clearInterval(heartbeat);
-    unsubscribe?.();
-    if (succeeded) {
-      void client.deleteSession(sessionId).catch(() => undefined);
-    } else {
-      // 失败/超时先中止并保留现场，避免与消息落库竞争。
-      void client.interrupt(sessionId).catch(() => undefined);
-      options.onLog?.({
-        level: 'warn',
-        stage: runStage,
-        text: `已保留本次会话 ${sessionId} 便于排查（未立即删除，避免与落库竞争）`
-      });
-    }
-  }
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout: () => void): Promise<T> {
@@ -509,87 +181,549 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout:
   }
 }
 
-/** 各阶段默认超时：属性和实体输出大、回合多，给更长窗口；设置项 modelingTimeouts 可按阶段覆盖。 */
-const DEFAULT_STAGE_TIMEOUT_MS: Record<OntologyModelingStage, number> = {
-  entities: 600_000,
-  attributes: 900_000,
-  relations: 600_000
-};
-
-function resolveStageTimeoutMs(stage: OntologyModelingStage, override?: number): number {
-  if (typeof override === 'number' && Number.isFinite(override) && override > 0) {
-    return Math.round(override);
-  }
-  const configured = readAgentConfig().modelingTimeouts?.[stage];
-  if (typeof configured === 'number' && Number.isFinite(configured) && configured > 0) {
-    return Math.round(configured * 1000);
-  }
-  return DEFAULT_STAGE_TIMEOUT_MS[stage];
+function sleep(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-/**
- * 规划建模阶段：固定为「实体类 → 属性 → 关系」。
- * 阶段内部的 unit 由插件的 onto_stagePlan 按需规划，前端不预先切表。
- */
-export async function planOntologyModelingBatches(context: DdlContext): Promise<OntologyModelingPlan> {
-  const tableAssetIds = context.tables.map(table => table.tableAssetId);
-  return {
-    batches: STAGE_META.map((meta, index) => ({
-      index: index + 1,
-      ...meta,
-      tableAssetIds
-    }))
-  };
+interface TaskRunContext {
+  client: AgentClient;
+  workspaceDirectory: string;
+  runRoot: string;
+  runId: string;
+  taskRecord: TaskRecord;
+  taskFile: string;
+  outputFile: string;
+  prompt: string;
+  timeoutMs: number;
+  onLog?: (log: ModelingRunLog) => void;
+  signal?: AbortSignal;
 }
 
-/** 执行一个建模阶段。Agent 通过 ddlDigest 按需加载上下文，返回合并后的完整 ModelSpec。 */
-export async function runOntologyModeling(params: OntologyModelingRunParams): Promise<OntologyModelingRunResult> {
-  const ddlDigest = params.ddlDigest?.trim();
-  if (!ddlDigest) {
-    throw new Error('缺少建模会话的 DDL 指纹，无法按阶段加载表上下文');
-  }
-  const modelKey = params.modelKey?.trim();
-  if (!modelKey) {
-    throw new Error('缺少 model_key，无法定位智能体建模工作空间');
-  }
-  const workspaceDirectory = await buildModelingWorkspace(modelKey, params.userName);
+async function runTaskSession(args: TaskRunContext): Promise<unknown> {
+  const { client, workspaceDirectory, runId, taskRecord, outputFile, timeoutMs } = args;
+  let sessionId: string | undefined;
   try {
-    await mkdir(workspaceDirectory, { recursive: true });
-  } catch (error) {
-    params.onLog?.({
-      level: 'warn',
-      text: `建模工作空间创建失败：${workspaceDirectory}`,
-      detail: error instanceof Error ? error.message : String(error)
+    const created = await client.createSession({
+      title: `业务本体建模 v2 · ${taskRecord.taskId}`,
+      directory: workspaceDirectory,
+      engine: 'dsh',
+      agent: ONTOLOGY_MODELING_AGENT
     });
+    sessionId = created.id;
+    if (!sessionId) throw new Error('创建建模会话失败：网关未返回 sessionId');
+    const result = await withTimeout(
+      client.prompt(sessionId, {
+        text: args.prompt,
+        agent: ONTOLOGY_MODELING_AGENT,
+        taskProfile: ONTOLOGY_TASK_PROFILE,
+        input: { task: 'onto-v2', runId, taskId: taskRecord.taskId, taskType: taskRecord.taskType }
+      }),
+      timeoutMs,
+      () => { void client.interrupt(sessionId!).catch(() => undefined); }
+    );
+    if (result?.status === 'error') {
+      throw new Error(`建模任务 ${taskRecord.taskId} 调用失败：${result.error?.message ?? '未知错误'}`);
+    }
+    // 等待工具落盘（个别引擎 prompt 返回时工具结果可能刚 flush）
+    for (let i = 0; i < 10; i += 1) {
+      const output = await readJson<unknown>(outputFile);
+      if (output !== null) return output;
+      await sleep(250);
+    }
+    throw new Error(`建模任务 ${taskRecord.taskId} 已完成但未提交合法结果`);
+  } finally {
+    if (sessionId) {
+      void client.deleteSession(sessionId).catch(() => undefined);
+    }
   }
-  const payload = {
-    task: 'model',
-    stage: params.stage,
-    modelKey,
-    runId: `${params.stage}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
-    ddlDigest,
-    ...(params.databaseName ? { databaseName: params.databaseName } : {}),
-    ...(params.datasourceId !== undefined ? { datasourceId: params.datasourceId } : {}),
-    currentModel: params.currentModel ?? emptyModelSpec(),
-    ...(params.instruction?.trim() ? { instruction: params.instruction.trim() } : {})
-  };
-  try {
-    await writeRunInput(workspaceDirectory, payload);
-  } catch (error) {
-    params.onLog?.({
-      level: 'warn',
-      text: '建模运行输入未能写入工作区，模型需要显式传参给建模工具',
-      detail: error instanceof Error ? error.message : String(error)
-    });
-  }
-  const stageLabel = STAGE_META.find(meta => meta.stage === params.stage)?.domainName ?? params.stage;
-  const raw = await runAgent({
-    title: `业务本体建模 · ${stageLabel} ${params.databaseName ?? ''}`.trim(),
-    workspaceDirectory,
-    modelKey,
-    payload,
-    timeoutMs: resolveStageTimeoutMs(params.stage, params.timeoutMs),
-    onLog: params.onLog
+}
+
+function taskPrompt(runId: string, taskId: string, taskType: string, input: unknown): string {
+  const tool = taskType === 'unit' ? 'onto_submitUnit' : taskType === 'reconcile' ? 'onto_submitReconciliation' : 'onto_submitBlueprint';
+  // 输入直接内联到提示词，省去一次 onto_getTaskInput 往返与重复 system/tool 上下文（同时避免大工具结果 spill）
+  return `${JSON.stringify({ task: 'onto-v2', runId, taskId, taskType, input })}\n\n以上为你的任务输入（input 内含 outputContract）。请直接生成结果并调用 ${tool} 提交 payload（runId/taskId/payload）。不要调用 onto_getTaskInput/bash/read/grep。若提交返回 accepted:false，按 issues 修正并在同一会话重新提交（最多 3 次）；成功后直接结束。`;
+}
+
+async function runTaskWithRetries(args: {
+  client: AgentClient;
+  workspaceDirectory: string;
+  runRoot: string;
+  runId: string;
+  taskId: string;
+  taskType: TaskRecord['taskType'];
+  blueprintRevision: number;
+  input: unknown;
+  timeoutMs: number;
+  maxAttempts: number;
+  onLog?: (log: ModelingRunLog) => void;
+  signal?: AbortSignal;
+  stage: string;
+}): Promise<unknown> {
+  const taskRecord = createTaskRecord({
+    taskId: args.taskId,
+    taskType: args.taskType,
+    runId: args.runId,
+    blueprintRevision: args.blueprintRevision,
+    ...(args.taskId.startsWith('unit:') ? { unitId: args.taskId.slice(5) } : {}),
+    input: args.input
   });
-  return { model: normalizeModelSpec(raw), raw };
+  const taskFile = joinPath(args.runRoot, 'tasks', `${taskFileKey(args.taskId)}.json`);
+  const outputFile = joinPath(args.runRoot, 'tasks', `${taskFileKey(args.taskId)}.output.json`);
+  // 清理旧输出，避免误读上一轮结果
+  try {
+    const existing = await readJson(outputFile);
+    if (existing !== null) {
+      // 通过写入临时标记覆盖：直接重命名一个新文件前先删除旧文件（bridge 无 unlink 时用空写 + 忽略）
+      const { remove } = await import('../bridge/fs');
+      await remove(outputFile);
+    }
+  } catch {
+    // ignore
+  }
+  await writeJson(taskFile, taskInputFilePayload(taskRecord, args.input));
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= args.maxAttempts; attempt += 1) {
+    if (args.signal?.aborted) throw new OntologyPipelineError('E_RUN_CANCELLED', '建模已取消');
+    args.onLog?.({
+      level: 'info',
+      stage: args.stage,
+      text: `执行任务 ${args.taskId}${attempt > 1 ? `（第 ${attempt} 次尝试）` : ''}`
+    });
+    try {
+      taskRecord.attempts = attempt;
+      const output = await runTaskSession({
+        client: args.client,
+        workspaceDirectory: args.workspaceDirectory,
+        runRoot: args.runRoot,
+        runId: args.runId,
+        taskRecord,
+        taskFile,
+        outputFile,
+        prompt: taskPrompt(args.runId, args.taskId, args.taskType, args.input),
+        timeoutMs: args.timeoutMs,
+        onLog: args.onLog,
+        signal: args.signal
+      });
+      return output;
+    } catch (error) {
+      lastError = error;
+      const message = errorText(error);
+      const timedOut = /timeout/i.test(message);
+      args.onLog?.({
+        level: 'warn',
+        stage: args.stage,
+        text: `任务 ${args.taskId} 第 ${attempt} 次执行失败`,
+        detail: timedOut ? `超时（${Math.round(args.timeoutMs / 1000)} 秒）` : message.slice(0, 500)
+      });
+      if (attempt >= args.maxAttempts) break;
+      await sleep(500);
+    }
+  }
+  const message = errorText(lastError);
+  const code = /timeout/i.test(message) ? 'E_TASK_TIMEOUT' : args.taskType === 'unit' ? 'E_UNIT_FAILED' : args.taskType === 'blueprint' ? 'E_BLUEPRINT_INVALID' : 'E_TASK_FAILED';
+  throw new OntologyPipelineError(code, `任务 ${args.taskId} 执行失败：${message}`);
 }
+
+async function runWithConcurrency<T, R>(items: T[], limit: number, worker: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, async () => {
+    for (;;) {
+      const index = cursor;
+      cursor += 1;
+      if (index >= items.length) return;
+      results[index] = await worker(items[index], index);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+function failedValidation(error: unknown): ValidationResult {
+  const issues = (error instanceof OntologyPipelineError && error.issues) || [];
+  return {
+    ok: false,
+    issues,
+    summary: {
+      errors: issues.filter(item => item.severity === 'error').length,
+      warnings: issues.filter(item => item.severity === 'warning').length,
+      conflicts: issues.filter(item => item.severity === 'conflict').length
+    }
+  };
+}
+
+export async function runOntologyModelingV2(params: OntologyModelingRunParams): Promise<OntologyModelingRunResult> {
+  const log = (entry: ModelingRunLog): void => params.onLog?.(entry);
+  const modelKey = params.modelKey?.trim();
+  if (!modelKey) throw new Error('缺少 model_key，无法定位智能体建模工作空间');
+  const context = params.context;
+  if (!context || !Array.isArray(context.tables) || context.tables.length === 0) {
+    throw new Error('缺少 DDL 上下文或选定表为空，无法开始建模');
+  }
+  const options = params.options ?? {};
+  const runId = params.runId?.trim() || `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const workspaceDirectory = await buildModelingWorkspace(modelKey, params.userName);
+  const ontoRoot = joinPath(workspaceDirectory, '.vds', 'onto');
+  const runRoot = joinPath(ontoRoot, 'runs', runId);
+  await ensureDir(joinPath(runRoot, 'tasks'));
+  await ensureDir(joinPath(runRoot, 'units'));
+
+  const startedAt = Date.now();
+  const checkBudget = (): void => {
+    if (params.signal?.aborted) throw new OntologyPipelineError('E_RUN_CANCELLED', '建模已取消');
+    if (options.totalTimeoutMs && Date.now() - startedAt > options.totalTimeoutMs) {
+      throw new OntologyPipelineError('E_TASK_TIMEOUT', `建模整体超时（${Math.round(options.totalTimeoutMs / 1000)} 秒）`);
+    }
+  };
+
+  const ddlDigest = params.ddlDigest?.trim() || context.digest || '';
+  const runState: RunState = emptyRunState(runId, modelKey, ddlDigest);
+  const writeRunState = async (patch: Partial<RunState>): Promise<void> => {
+    Object.assign(runState, patch, { updatedAt: new Date().toISOString() });
+    await writeJson(joinPath(runRoot, 'run-state.json'), runState);
+  };
+  await writeJson(joinPath(runRoot, 'run.json'), {
+    runId,
+    modelKey,
+    ddlDigest,
+    databaseName: params.databaseName || context.databaseName || '',
+    selectedTableIds: context.tables.map(table => table.tableAssetId),
+    createdAt: new Date().toISOString()
+  });
+  await writeJson(joinPath(runRoot, 'ddl-context.json'), context);
+  await writeRunState({ status: 'facts_running' });
+
+  // Phase 0
+  const facts: FactBase = extractFactBase(context);
+  await writeJson(joinPath(runRoot, 'facts.json'), facts);
+  await writeRunState({ status: 'facts_ready' });
+  log({
+    level: 'success',
+    stage: 'facts',
+    text: `事实抽取完成：${facts.tables.length} 张表、${facts.relationCandidates.length} 条声明外键候选、${facts.catalog.reduce((sum, item) => sum + item.columnCount, 0)} 列`
+  });
+
+  const client = await getGateway();
+
+  // Phase 1: blueprint
+  checkBudget();
+  await writeRunState({ status: 'blueprint_running', blueprintRevision: 1 });
+  const blueprintInput = buildBlueprintTaskInput(facts, context, params.instruction);
+  const rawBlueprint = await runTaskWithRetries({
+    client,
+    workspaceDirectory,
+    runRoot,
+    runId,
+    taskId: 'blueprint',
+    taskType: 'blueprint',
+    blueprintRevision: 1,
+    input: blueprintInput,
+    timeoutMs: options.blueprintTimeoutMs ?? 180_000,
+    maxAttempts: 3,
+    onLog: log,
+    signal: params.signal,
+    stage: 'blueprint'
+  });
+  const draftBlueprint = rawBlueprint as Blueprint;
+  const blueprintValidation = validateBlueprint(draftBlueprint, context, { facts });
+  if (!blueprintValidation.ok) {
+    throw new OntologyPipelineError('E_BLUEPRINT_INVALID', '蓝图确定性校验未通过', blueprintValidation.issues);
+  }
+  await writeRunState({ status: 'awaiting_confirmation' });
+  log({ level: 'success', stage: 'blueprint', text: `全局蓝图生成完成：${draftBlueprint.entities.length} 个实体、${draftBlueprint.tableDispositions.length} 张表已处置、${draftBlueprint.relations.length} 条关系骨架` });
+
+  // 人工确认节点
+  let confirmedBlueprint: Blueprint = draftBlueprint;
+  if (params.confirmBlueprint) {
+    const confirmed = await params.confirmBlueprint(draftBlueprint, blueprintValidation);
+    if (!confirmed) {
+      await writeRunState({ status: 'cancelled' });
+      throw new OntologyPipelineError('E_RUN_CANCELLED', '用户取消蓝图确认');
+    }
+    const recheck = validateBlueprint({ ...confirmed, schemaVersion: 'blueprint/v2', revision: Math.max(1, confirmed.revision || 1) }, context, { facts });
+    if (!recheck.ok) {
+      throw new OntologyPipelineError('E_BLUEPRINT_INVALID', '确认后的蓝图校验未通过', recheck.issues);
+    }
+    confirmedBlueprint = { ...confirmed, schemaVersion: 'blueprint/v2', status: 'confirmed', revision: Math.max(1, confirmed.revision || 1) };
+  } else {
+    confirmedBlueprint = { ...draftBlueprint, status: 'confirmed' };
+  }
+  await writeJson(joinPath(runRoot, 'blueprint.json'), confirmedBlueprint);
+  await writeRunState({ status: 'blueprint_confirmed', blueprintRevision: confirmedBlueprint.revision });
+  log({ level: 'info', stage: 'blueprint_confirm', text: '蓝图已确认，开始按实体连通组细化' });
+
+  // Phase 2: units
+  checkBudget();
+  const plan = planUnits(confirmedBlueprint, context, facts, {
+    runId,
+    maxColumnsPerUnit: options.maxColumnsPerUnit ?? 200,
+    instruction: params.instruction
+  });
+  log({
+    level: 'info',
+    stage: 'unit',
+    text: `单元规划完成：${plan.units.length} 个单元`,
+    detail: plan.units.map(unit => unit.unitId).join('、')
+  });
+  await writeRunState({ status: 'units_running' });
+  const concurrency = Math.max(1, Math.min(8, options.maxUnitConcurrency ?? 4));
+  const unitOutputs: UnitOutput[] = await runWithConcurrency(plan.units, concurrency, async (unit) => {
+    checkBudget();
+    const unitTaskId = `unit:${unit.unitId}`;
+    const input = buildUnitTaskInput(unit.input);
+    await writeJson(joinPath(runRoot, 'units', unit.unitId, 'input.json'), input);
+    log({ level: 'info', stage: 'unit', text: `开始细化单元 ${unit.unitId}（${unit.entityCodes.join('、')}）` });
+    const output = await runTaskWithRetries({
+      client,
+      workspaceDirectory,
+      runRoot,
+      runId,
+      taskId: unitTaskId,
+      taskType: 'unit',
+      blueprintRevision: confirmedBlueprint.revision,
+      input,
+      timeoutMs: options.unitTimeoutMs ?? 120_000,
+      maxAttempts: 3,
+      onLog: log,
+      signal: params.signal,
+      stage: 'unit'
+    });
+    await writeJson(joinPath(runRoot, 'units', unit.unitId, 'output.json'), output);
+    const record = output as UnitOutput;
+    log({
+      level: 'success',
+      stage: 'unit',
+      text: `单元 ${unit.unitId} 完成：属性 ${record.attributes?.length ?? 0} 个、关系 ${record.relations?.length ?? 0} 条`
+    });
+    return record;
+  });
+
+  // Compile
+  checkBudget();
+  await writeRunState({ status: 'merging' });
+  const firstCompile = compileModel({
+    runId,
+    modelKey,
+    context,
+    blueprint: confirmedBlueprint,
+    facts,
+    units: unitOutputs
+  });
+  log({
+    level: firstCompile.issues.length === 0 ? 'success' : 'warn',
+    stage: 'compile',
+    text: `确定性合并完成：实体 ${firstCompile.model.entities.length} 个、属性 ${firstCompile.model.meta.stats.attributes} 个、关系 ${firstCompile.model.meta.stats.relations} 条`,
+    detail: firstCompile.issues.length > 0 ? `发现 ${firstCompile.issues.length} 个校验问题` : undefined
+  });
+
+  let finalModel = firstCompile.model;
+  let finalIssues = firstCompile.issues;
+  let dataProfileSummary: DataProfileSummary | undefined;
+  // Phase 2.5: 对开放问题优先执行只读数据画像（失败自动降级，不影响主流程）
+  const openQuestionCount = (firstCompile.model.openQuestions ?? []).filter(question => question.status === 'open').length;
+  if (options.enableDataProfile !== false && openQuestionCount > 0) {
+    checkBudget();
+    await writeRunState({ status: 'profiling' });
+    try {
+      const profilePlan = planDataProfileQueries({
+        model: firstCompile.model,
+        context,
+        facts,
+        maxQueries: options.maxProfileQueries ?? 12
+      });
+      await writeJson(joinPath(runRoot, 'data-profile-plan.json'), profilePlan);
+      if (profilePlan.queries.length === 0) {
+        log({
+          level: 'info',
+          stage: 'profile',
+          text: `数据画像：未生成可执行的只读查询（跳过 ${profilePlan.skipped.length} 个开放问题）`
+        });
+      } else {
+        log({
+          level: 'info',
+          stage: 'profile',
+          text: `数据画像：开始执行 ${profilePlan.queries.length} 条只读聚合查询`,
+          detail: profilePlan.queries.map(query => `${query.profileId}:${query.template}`).join('、')
+        });
+        const profileRun = await runDataProfileQueries({
+          context,
+          queries: profilePlan.queries,
+          datasourceId: context.datasourceId,
+          timeoutMs: options.dataProfileTimeoutMs ?? 20_000,
+          concurrency: options.dataProfileConcurrency ?? 2,
+          signal: params.signal,
+          onLog: event => {
+            log({
+              level: event.ok ? 'info' : 'warn',
+              stage: 'profile',
+              text: `画像查询 ${event.profileId}（${event.template}）${event.ok ? '完成' : '失败'}`,
+              detail: event.ok ? undefined : event.error
+            });
+          }
+        });
+        const applied = applyDataProfileResults({
+          model: firstCompile.model,
+          context,
+          facts,
+          queries: profilePlan.queries,
+          results: profileRun.results,
+          meta: {
+            ...(profileRun.datasource?.datasourceId !== undefined ? { datasourceId: profileRun.datasource.datasourceId } : {}),
+            ...(profileRun.datasource?.datasourceName ? { datasourceName: profileRun.datasource.datasourceName } : {}),
+            ...(profileRun.datasource?.databaseName || context.databaseName ? { databaseName: profileRun.datasource?.databaseName || context.databaseName } : {}),
+            executedAt: new Date().toISOString()
+          }
+        });
+        dataProfileSummary = applied.summary;
+        await writeJson(joinPath(runRoot, 'data-profile.json'), {
+          plan: profilePlan,
+          datasource: profileRun.datasource,
+          results: profileRun.results,
+          summary: applied.summary
+        });
+        const profileValidation = validateModel(applied.model, context, { facts, allowDataProfileEvidence: true });
+        const baseErrors = firstCompile.issues.filter(item => item.severity === 'error' || item.severity === 'conflict').length;
+        const newErrors = profileValidation.issues.filter(item => item.severity === 'error' || item.severity === 'conflict').length;
+        if (profileValidation.ok || newErrors <= baseErrors) {
+          finalModel = applied.model;
+          finalIssues = profileValidation.issues;
+          log({
+            level: 'success',
+            stage: 'profile',
+            text: `数据画像完成：成功 ${applied.summary.succeeded}/${applied.summary.queryCount} 条查询，解决 ${applied.summary.resolvedQuestionIds.length} 个开放问题，剩余 ${applied.summary.remainingQuestionIds.length} 个`,
+            detail: applied.summary.resolvedQuestionIds.length > 0
+              ? `已解决：${applied.summary.resolvedQuestionIds.join('、')}`
+              : undefined
+          });
+        } else {
+          log({
+            level: 'warn',
+            stage: 'profile',
+            text: '数据画像结果未通过校验，已回退为画像前模型',
+            detail: profileValidation.issues.slice(0, 5).map(item => item.message).join('; ')
+          });
+        }
+      }
+    } catch (error) {
+      log({ level: 'warn', stage: 'profile', text: '数据画像失败，跳过并继续建模', detail: errorText(error) });
+    }
+  }
+  const amendments: BlueprintAmendment[] = unitOutputs.flatMap(output => output.blueprintAmendments ?? []);
+  let patch: ReconciliationPatch = makeEmptyPatch(runId, confirmedBlueprint.revision);
+  const baseBlockingIssues = finalIssues.filter(issue => issue.severity === 'error' || issue.severity === 'conflict');
+  const needReconcile = options.enableReconciliation === true ||
+    (options.enableReconciliation !== false && (baseBlockingIssues.length > 0 || firstCompile.conflicts.length > 0 || amendments.length > 0));
+  if (!needReconcile) {
+    log({ level: 'info', stage: 'reconcile', text: '确定性校验无阻断/冲突/修订建议，跳过语义校对' });
+  }
+  const preReconcileModel = finalModel;
+  const preReconcileIssues = finalIssues;
+  if (needReconcile) {
+    checkBudget();
+    await writeRunState({ status: 'reconciling' });
+    const reconcileInput = buildReconcileTaskInput({
+      runId,
+      blueprintRevision: confirmedBlueprint.revision,
+      model: preReconcileModel,
+      blueprint: confirmedBlueprint,
+      issues: preReconcileIssues,
+      conflicts: firstCompile.conflicts,
+      amendments,
+      instruction: params.instruction
+    });
+    try {
+      const rawPatch = await runTaskWithRetries({
+        client,
+        workspaceDirectory,
+        runRoot,
+        runId,
+        taskId: 'reconcile',
+        taskType: 'reconcile',
+        blueprintRevision: confirmedBlueprint.revision,
+        input: reconcileInput,
+        timeoutMs: options.reconcileTimeoutMs ?? 120_000,
+        maxAttempts: 2,
+        onLog: log,
+        signal: params.signal,
+        stage: 'reconcile'
+      });
+      patch = rawPatch as ReconciliationPatch;
+      await writeJson(joinPath(runRoot, 'reconciliation.patch.json'), patch);
+      if (Array.isArray(patch.operations) && patch.operations.length > 0) {
+        const applied = applySemanticPatch(preReconcileModel, patch, context, { facts, amendments });
+        if (applied.applied > 0 && applied.validation.ok) {
+          finalModel = applied.model;
+          finalIssues = applied.validation.issues;
+          log({ level: 'success', stage: 'reconcile', text: `语义校对补丁已应用：${applied.applied} 项操作` });
+        } else {
+          log({ level: 'warn', stage: 'reconcile', text: '语义校对补丁未通过校验，已忽略补丁，沿用确定性合并结果', detail: applied.validation.issues.slice(0, 5).map(item => item.message).join('; ') });
+          const baseBlocking = preReconcileIssues.filter(item => item.severity === 'error' || item.severity === 'conflict');
+          // 补丁整体拒绝；若画像/确定性合并结果本身已合法，则保留基模型继续后续编译（不因可选语义优化失败阻断）
+          finalModel = preReconcileModel;
+          finalIssues = baseBlocking.length > 0
+            ? [...preReconcileIssues, ...applied.validation.issues.filter(item => item.severity === 'error')]
+            : preReconcileIssues.filter(item => item.severity === 'warning');
+        }
+      } else {
+        log({ level: 'info', stage: 'reconcile', text: '语义校对无需修正' });
+      }
+    } catch (error) {
+      log({ level: 'warn', stage: 'reconcile', text: '语义校对失败，沿用确定性合并结果', detail: errorText(error) });
+    }
+  }
+
+  // Final validation & artifact
+  checkBudget();
+  await writeRunState({ status: 'validating' });
+  const blocking = finalIssues.filter(item => item.severity === 'error' || item.severity === 'conflict');
+  if (blocking.length > 0) {
+    const validation = validateModel(finalModel, context, { facts });
+    finalIssues = [...finalIssues, ...validation.issues];
+    const errors = finalIssues.filter(item => item.severity === 'error' || item.severity === 'conflict');
+    if (errors.length > 0) {
+      await writeRunState({
+        status: 'failed',
+        errors: [{
+          code: 'E_MODEL_INVALID',
+          message: `最终校验未通过：${errors.length} 个阻断问题`,
+          stage: 'validating',
+          retryable: false,
+          detail: errors.slice(0, 20)
+        }],
+        lastError: {
+          code: 'E_MODEL_INVALID',
+          message: `最终校验未通过：${errors.length} 个阻断问题`,
+          stage: 'validating',
+          retryable: false,
+          detail: errors.slice(0, 20)
+        }
+      });
+      log({ level: 'error', stage: 'validate', text: `最终校验未通过：${errors.length} 个阻断问题`, detail: errors.slice(0, 3).map(item => item.message).join('；') });
+      throw new OntologyPipelineError('E_MODEL_INVALID', `最终校验未通过：${errors[0]?.message ?? ''}`, errors);
+    }
+  }
+  await writeJson(joinPath(runRoot, 'model.json'), finalModel);
+  const report = {
+    ...firstCompile.report,
+    validation: { ok: true, issues: finalIssues },
+    ...(dataProfileSummary ? { dataProfile: dataProfileSummary } : {}),
+    generatedAt: new Date().toISOString()
+  };
+  await writeJson(joinPath(runRoot, 'report.json'), report);
+  await writeJson(joinPath(ontoRoot, 'current.json'), {
+    pointerSchemaVersion: WORKSPACE_SCHEMA_VERSION,
+    runId,
+    modelKey,
+    committedAt: new Date().toISOString()
+  });
+  await writeRunState({ status: 'succeeded' });
+  log({
+    level: 'success',
+    stage: 'validate',
+    text: `建模完成：${finalModel.entities.length} 个实体、${finalModel.meta.stats.attributes} 个属性、${finalModel.meta.stats.relations} 条关系、${finalModel.openQuestions.length} 个开放问题`
+  });
+  return { runId, model: finalModel, blueprint: confirmedBlueprint, report };
+}
+
+// 供旧测试/调用方兼容的轻量提取函数（v2 从工作区 output 文件读取，不再从文本解析模型）
+export { failedValidation };

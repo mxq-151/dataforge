@@ -1,480 +1,484 @@
 /**
- * onto-agent 三阶段建模端到端测试（Puppeteer + Electron CDP）。
+ * 业务本体建模 v2 端到端测试（Puppeteer + Electron CDP + 真实 LLM）。
  *
- * 前置：
- *   1) dataforge-server 已启动（默认 http://localhost:8082）；
- *   2) 应用已构建（npm run build）；
- *   3) 应用已带远程调试端口启动：
- *        cd electron-app && npm run start -- --remote-debugging-port=9339
- *      默认端口 9339，可用 E2E_CDP_PORT 覆盖。
+ * 约束：每轮总耗时 ≤ ONTO_MAX_ROUND_MS（默认 300000ms=5 分钟），
+ * 估算模型费用 ≤ ONTO_MAX_COST_CNY（默认 1 元）；超限立即熔断并保留报告。
  *
- * 验证链路：新建小模型（客户/订单/订单明细）→ Agent 生成（实体类）→ 确认并继续（属性）
- * → 确认并继续（关系）→ 保存；断言画布状态栏实体/关系计数，并截图留证。
+ * 流程：
+ *   1. 登录并打开本体建模页签；
+ *   2. 复用/创建 olist_ods 9 张表的 v2 建模记录（createV2=true）；
+ *   3. 点击「Agent 生成」→ 等待全局蓝图确认弹窗 → 校验并确认蓝图；
+ *   4. 等待细化、校对、编译完成并自动保存草稿；
+ *   5. 校验后端模型记录 schemaVersion/台账/统计，输出截图与 report.json。
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn, execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const puppeteer = require('../node_modules/puppeteer-core');
 
-const CDP_PORT = Number(process.env.E2E_CDP_PORT ?? 9339);
-// 选一组有外键链路的表：订单 → 客户、支付 → 订单；不使用上一次运行已建模的表集合，
-// 否则后端按 table_md5 直接打开旧记录，不会重新走三阶段生成。
-const TABLES = (process.env.E2E_TABLES ?? 'olist_customers,olist_orders,olist_order_payments')
-  .split(',')
-  .map(item => item.trim())
-  .filter(Boolean);
-const STAGE_TIMEOUT_MS = Number(process.env.E2E_STAGE_TIMEOUT_MS ?? 600_000);
-const OUT_DIR = path.resolve(import.meta.dirname, '..', '.screenshots', 'onto-e2e', new Date().toISOString().replace(/[:.]/g, '-'));
+const ROOT = path.resolve(import.meta.dirname, '..');
+const OUT = path.join(ROOT, '.tmp-test', 'onto-e2e');
+const PROFILE = '/tmp/df-onto-e2e-profile';
+const PORT = Number(process.env.ONTO_CDP_PORT || 9335);
+const BACKEND = process.env.ONTO_BACKEND || 'http://localhost:8082';
+const MAX_ROUND_MS = Number(process.env.ONTO_MAX_ROUND_MS || 300_000);
+const MAX_COST = Number(process.env.ONTO_MAX_COST_CNY || 1);
+const MODEL = process.env.ONTO_MODEL || 'deepseek-flash';
+const REASONING = process.env.ONTO_REASONING || 'low';
 
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const log = (...args) => console.log('[e2e-onto]', ...args);
+const RUN_ID = new Date().toISOString().replace(/[:.]/g, '-');
+const RUN_DIR = path.join(OUT, RUN_ID);
+fs.mkdirSync(RUN_DIR, { recursive: true });
 
-function fail(message) {
-  throw new Error(message);
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+const log = (...args) => console.log(`[e2e-onto ${new Date().toISOString().slice(11, 19)}]`, ...args);
+const startedAt = Date.now();
+
+const report = {
+  runId: RUN_ID,
+  backend: BACKEND,
+  model: MODEL,
+  reasoning: REASONING,
+  limits: { maxRoundMs: MAX_ROUND_MS, maxCostCny: MAX_COST },
+  startedAt: new Date().toISOString(),
+  status: 'running',
+  logs: [],
+  usage: null,
+  estimatedCostCny: 0
+};
+
+let browser;
+let child;
+let testModelKey = null;
+let aborted = null;
+
+function estimateCost(tokens) {
+  const cached = Math.min(Math.max(0, tokens.cacheRead || 0), Math.max(0, tokens.input));
+  const uncached = Math.max(0, tokens.input - cached);
+  return (uncached * 2 + cached * 0.2 + Math.max(0, tokens.output + (tokens.reasoning || 0)) * 8) / 1_000_000;
 }
 
-async function connect() {
-  for (let attempt = 1; attempt <= 30; attempt += 1) {
-    try {
-      const browser = await puppeteer.connect({ browserURL: `http://127.0.0.1:${CDP_PORT}`, defaultViewport: null });
-      const pages = await browser.pages();
-      const page = pages.find(candidate => candidate.url().includes('index.html')) ?? pages[0];
-      await page.waitForSelector('body', { timeout: 15000 });
-      return { browser, page };
-    } catch (error) {
-      if (attempt === 30) throw error;
-      await sleep(1000);
+function readDshUsage(sinceMs = startedAt - 60_000) {
+  const home = path.join(process.env.HOME || '', '.dataforge', 'dsh-home');
+  const sessionsRoot = path.join(home, 'sessions');
+  const cacheDir = path.join(home, 'storages', 'session_projcache', 'sessions');
+  if (!testModelKey || !fs.existsSync(sessionsRoot) || !fs.existsSync(cacheDir)) return null;
+  const projectDirs = fs.readdirSync(sessionsRoot).filter(name => name.includes(testModelKey));
+  const ids = new Set();
+  for (const project of projectDirs) {
+    const dir = path.join(sessionsRoot, project);
+    for (const sessionId of fs.readdirSync(dir)) {
+      const sessionDir = path.join(dir, sessionId);
+      try {
+        const stat = fs.statSync(sessionDir);
+        if (stat.mtimeMs >= sinceMs) ids.add(sessionId);
+      } catch {}
     }
   }
-  throw new Error('无法连接 Electron CDP');
+  const totals = { input: 0, output: 0, reasoning: 0, cacheRead: 0 };
+  let sessionCount = 0;
+  for (const id of ids) {
+    const file = path.join(cacheDir, `${id}.json`);
+    if (!fs.existsSync(file)) continue;
+    try {
+      const cached = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const usage = cached?.record?.rows?.tokenUsage?.val?.totals;
+      if (!usage) continue;
+      sessionCount += 1;
+      totals.input += Number(usage.uncachedInputTokens || 0) + Number(usage.cacheReadTokens || 0);
+      totals.output += Number(usage.outputTokens || 0);
+      totals.cacheRead += Number(usage.cacheReadTokens || 0);
+    } catch {}
+  }
+  return { sessionCount, ...inputsNormalize(totals), cost: estimateCost(totals) };
 }
 
-async function clickTabByText(page, text) {
-  const rect = await page.evaluate(label => {
-    const tab = [...document.querySelectorAll('li.lm-TabBar-tab')]
-      .find(item => (item.textContent ?? '').trim() === label && item.getBoundingClientRect().y < 200);
-    if (!tab) return null;
-    const box = tab.getBoundingClientRect();
+function inputsNormalize(totals) {
+  return { input: totals.input, output: totals.output, reasoning: totals.reasoning, cacheRead: totals.cacheRead };
+}
+
+function waitFor(fn, { timeout = 60_000, interval = 500, label = 'condition' } = {}) {
+  const start = Date.now();
+  let lastError;
+  return (async () => {
+    while (Date.now() - start < timeout) {
+      try {
+        const value = await fn();
+        if (value) return value;
+      } catch (error) {
+        lastError = error;
+      }
+      await delay(interval);
+    }
+    throw new Error(`等待超时：${label}${lastError ? ` (${lastError.message})` : ''}`);
+  })();
+}
+
+async function clickText(page, text, selector = 'button') {
+  const clicked = await page.evaluate(({ text, selector }) => {
+    const buttons = [...document.querySelectorAll(selector)];
+    const target = buttons.find(item => !item.disabled && (item.textContent || '').replace(/\s+/g, ' ').includes(text));
+    if (!target) return false;
+    target.click();
+    return true;
+  }, { text, selector });
+  if (!clicked) throw new Error(`找不到可点击元素：${text}`);
+}
+
+async function openOntologyTab(page) {
+  const rect = await page.evaluate(() => {
+    const candidates = [...document.querySelectorAll('li')].filter(item => (item.textContent || '').trim() === '本体建模');
+    const el = candidates.find(item => {
+      const box = item.getBoundingClientRect();
+      return box.width > 0 && box.height > 0 && item.id && !item.id.includes('-hidden');
+    }) || candidates[0];
+    if (!el) return null;
+    const box = el.getBoundingClientRect();
     return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-  }, text);
-  if (!rect) fail(`找不到左侧入口：${text}`);
+  });
+  if (!rect) throw new Error('找不到本体建模页签');
   await page.mouse.click(rect.x, rect.y);
-}
-
-async function clickButtonByText(page, text, root = '.om-workbench') {
-  const clicked = await page.evaluate(({ label, scope }) => {
-    const container = document.querySelector(scope) ?? document;
-    const button = [...container.querySelectorAll('button')]
-      .find(item => (item.textContent ?? '').trim() === label && item.getClientRects().length > 0 && !item.hasAttribute('disabled'));
-    if (!button) return false;
-    button.click();
-    return true;
-  }, { label: text, scope: root });
-  if (!clicked) fail(`找不到可点击按钮：${text}`);
-}
-
-/** 按包含关系匹配按钮，用于「创建模型 / 仍要新建模型」这类会随提示切换的文案。 */
-async function clickButtonContaining(page, text, root = '.om-workbench') {
-  const clicked = await page.evaluate(({ label, scope }) => {
-    const container = document.querySelector(scope) ?? document;
-    const button = [...container.querySelectorAll('button')]
-      .find(item => (item.textContent ?? '').includes(label) && item.getClientRects().length > 0 && !item.hasAttribute('disabled'));
-    if (!button) return false;
-    button.click();
-    return true;
-  }, { label: text, scope: root });
-  if (!clicked) fail(`找不到可点击按钮（包含）：${text}`);
-}
-
-async function openModeling(page) {
-  await page.waitForFunction(() => document.body.innerText.includes('DataForge'), { timeout: 30000 });
-  // 应用重启后可能停在项目列表；先进入第一个可访问项目，再打开本体建模。
-  if (await page.$('.df-project-card')) {
-    await page.evaluate(() => document.querySelector('.df-project-card')?.dispatchEvent(new MouseEvent('click', { bubbles: true })));
-    await page.waitForFunction(() => !document.querySelector('.df-project-card'), { timeout: 30000 });
-    await sleep(800);
-  }
-  if (!(await page.$('.om-workbench'))) {
-    await clickTabByText(page, '本体建模');
-    await page.waitForSelector('.om-workbench', { timeout: 20000 });
-  }
-}
-
-async function openLauncher(page) {
-  if (!(await page.$('.om-launcher'))) {
-    await page.select('.om-select', '__new__');
-    await page.waitForSelector('.om-launcher', { timeout: 15000 });
-  }
-  await page.waitForFunction(() => document.querySelectorAll('.om-table-option').length > 0, { timeout: 30000 });
-}
-
-async function prepareNewModel(page) {
-  await openLauncher(page);
-  const nameInput = await page.$('.om-launcher input[placeholder="填写本体模型名称"]');
-  if (!nameInput) fail('找不到模型名称输入框');
-  await nameInput.click();
-  await page.keyboard.down('Meta');
-  await page.keyboard.press('A');
-  await page.keyboard.up('Meta');
-  await page.keyboard.press('Backspace');
-  await nameInput.type(`E2E 三阶段本体 ${new Date().toLocaleTimeString('zh-CN', { hour12: false })}`);
-
-  for (const table of TABLES) {
-    const selected = await page.evaluate(name => {
-      const option = [...document.querySelectorAll('.om-table-option')].find(item => (item.textContent ?? '').trim().startsWith(name));
-      const input = option?.querySelector('input[type="checkbox"]');
-      if (!input || input.checked) return Boolean(input);
-      input.click();
-      return true;
-    }, table);
-    if (!selected) fail(`找不到表选项：${table}`);
-  }
-  await sleep(400);
-  await clickButtonContaining(page, '新建模型', '.om-launcher');
-  await page.waitForFunction(() => !document.querySelector('.om-launcher'), { timeout: 60000 });
-  // 记录创建/打开完成：出现 Agent 生成 或已有模型节点。
-  await page.waitForFunction(() => {
-    const text = document.querySelector('.om-workbench')?.innerText ?? '';
-    return text.includes('Agent 生成') || /阶段\s*1\/3/.test(text) || document.querySelectorAll('.om-canvas').length > 0;
-  }, { timeout: 60000 });
-  log('新模型已打开');
-}
-
-async function waitStageDone(page, expectedGenerated) {
-  const startedAt = Date.now();
-  while (Date.now() - startedAt < STAGE_TIMEOUT_MS) {
-    const snapshot = await page.evaluate(() => ({
-      progress: document.querySelector('.om-batch__progress')?.textContent?.trim() ?? '',
-      status: document.querySelector('.om-statusbar')?.innerText ?? '',
-      stageError: document.querySelector('.om-stage-error')?.innerText ?? null,
-      logs: [...document.querySelectorAll('.om-log-entry, .om-runlog__entry')].map(item => item.textContent ?? '').slice(-8),
-      busy: !!document.querySelector('.om-spin'),
-    }));
-    if (snapshot.stageError) fail(`阶段失败：${snapshot.stageError}`);
-    if (!snapshot.busy && (snapshot.progress.includes(`已有 ${expectedGenerated} 个历史阶段结果`)
-      || (expectedGenerated === 3 && snapshot.progress.includes('历史阶段已全部处理')))) {
-      log(`阶段 ${expectedGenerated}/3 完成`, snapshot.status.replace(/\s+/g, ' ').slice(0, 160));
-      return snapshot;
-    }
-    await sleep(2000);
-  }
-  fail(`等待第 ${expectedGenerated} 阶段超时（${STAGE_TIMEOUT_MS}ms）`);
-}
-
-async function clickContinue(page) {
-  await clickButtonByText(page, '确认并继续');
-  await sleep(500);
-}
-
-async function dismissStageError(page) {
-  const clicked = await page.evaluate(() => {
-    const panel = document.querySelector('.om-stage-error');
-    if (!panel) return false;
-    const button = [...panel.querySelectorAll('button')].find(item => (item.textContent ?? '').trim() === '知道了');
-    if (!button) return false;
-    button.click();
-    return true;
-  });
-  if (clicked) await sleep(300);
-}
-
-/** 阶段执行 + 一次瞬时失败重试（模型流式输出偶发 invalid JSON 时重新生成本阶段）。 */
-async function runStage(page, expected, firstAction) {
-  try {
-    await firstAction();
-    return await waitStageDone(page, expected);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (!/invalid JSON|Internal error|stream|timeout|超时/i.test(message)) throw error;
-    log(`阶段 ${expected} 瞬时失败，重试一次：${message.slice(0, 120)}`);
-    await dismissStageError(page);
-    await clickButtonByText(page, '重新生成本阶段');
-    await sleep(800);
-    return await waitStageDone(page, expected);
-  }
-}
-
-/** 读取当前阶段进度：新模型、部分完成或全部完成。 */
-async function stageState(page) {
-  return page.evaluate(() => {
-    const progress = document.querySelector('.om-batch__progress')?.textContent ?? '';
-    const generatedMatch = /已有 (\d+) 个历史阶段结果/.exec(progress);
-    const buttons = [...document.querySelectorAll('.om-workbench button')];
-    const hasGenerate = buttons.some(item => (item.textContent ?? '').trim() === 'Agent 生成' && !item.hasAttribute('disabled'));
-    const confirm = buttons.find(item => (item.textContent ?? '').trim() === '确认并继续');
-    return {
-      progress,
-      generated: generatedMatch ? Number(generatedMatch[1]) : 0,
-      allDone: progress.includes('历史阶段已全部处理'),
-      hasGenerate,
-      canContinue: Boolean(confirm && !confirm.hasAttribute('disabled')),
-    };
-  });
-}
-
-async function saveModel(page) {
-  await clickButtonByText(page, '保存');
-  await sleep(500);
-  // 相同表集合已有其他模型时，保存前会出现重合提示；本轮是显式测试草稿，选择仍然保存。
-  const overlapConfirmed = await page.evaluate(() => {
-    const button = [...document.querySelectorAll('button')]
-      .find(item => (item.textContent ?? '').trim() === '仍然保存' && item.getClientRects().length > 0 && !item.hasAttribute('disabled'));
-    if (!button) return false;
-    button.click();
-    return true;
-  });
-  if (overlapConfirmed) log('已确认表重合提示并继续保存');
-  await page.waitForFunction(() => {
-    const dialogVisible = [...document.querySelectorAll('button')].some(item => (item.textContent ?? '').trim() === '仍然保存' && item.getClientRects().length > 0);
-    const text = document.querySelector('.om-statusbar')?.textContent ?? '';
-    return !dialogVisible && text.includes('已保存');
-  }, { timeout: 60000 });
-}
-
-/** 从当前工作区对应的浏览器 local storage / 接口状态中提取 modelKey。 */
-async function currentModelKey(page) {
-  return page.evaluate(() => {
-    const selects = [...document.querySelectorAll('.om-topbar select, .om-select')];
-    const selected = selects.map(select => select.value).find(value => value?.startsWith('mk_'));
-    return selected ?? null;
-  });
-}
-
-/** 通过页面已有登录态读取后端记录，避免在脚本中处理账号密码。 */
-async function apiRequest(page, path, options = {}) {
-  return page.evaluate(async ({ path: requestPath, method }) => {
-    const token = localStorage.getItem('auth_token');
-    const host = localStorage.getItem('dataforge_api_host') || 'http://localhost:8082';
-    const response = await fetch(`${host}${requestPath}`, {
-      method,
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    const body = await response.json();
-    return body?.data ?? body;
-  }, { path, method: options.method ?? 'GET' });
-}
-
-async function fetchSavedModel(page, modelKey) {
-  if (!modelKey) return null;
-  return apiRequest(page, `/api/ontology/v2/modeling/models/${encodeURIComponent(modelKey)}`);
-}
-
-async function validateSavedModel(page, modelKey) {
-  if (!modelKey) return null;
-  return apiRequest(page, `/api/ontology/v2/modeling/models/${encodeURIComponent(modelKey)}/validation`, { method: 'POST' });
-}
-
-/** 读取当前用户工作区中的 finalize artifact。 */
-async function readArtifactModel(page, modelKey) {
-  const userName = await page.evaluate(() => {
-    const token = localStorage.getItem('auth_token') ?? '';
-    try {
-      const payload = JSON.parse(atob(token.split('.')[1] ?? ''));
-      return typeof payload.username === 'string' ? payload.username : 'admin';
-    } catch {
-      return 'admin';
-    }
-  });
-  const file = path.join(process.env.HOME ?? '', '.dataforge', 'localhost_8082', userName,
-    'build_onto', modelKey, '.vds', 'onto', `${modelKey}.model.json`);
-  try {
-    return { file, model: JSON.parse(fs.readFileSync(file, 'utf8')).model };
-  } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error), file };
-  }
-}
-
-function canonicalJson(value) {
-  if (Array.isArray(value)) return value.map(canonicalJson);
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.keys(value).sort()
-      .map(key => [key, canonicalJson(value[key])])
-      .filter(([, item]) => item !== undefined && !(Array.isArray(item) && item.length === 0)));
-  }
-  return value;
-}
-
-function auditSavedModel(record) {
-  const model = record?.ontologyJson;
-  const context = record?.tableJson;
-  if (!model || !Array.isArray(model.entities) || !context?.tables) {
-    return { ok: false, errors: ['模型记录缺少 ontologyJson/tableJson'] };
-  }
-  const errors = [];
-  const tables = context.tables;
-  const owners = new Map();
-  for (const entity of model.entities) {
-    for (const tableId of entity.representedBy ?? []) {
-      owners.set(tableId, [...(owners.get(tableId) ?? []), entity.entityCode]);
-    }
-  }
-  let columns = 0;
-  let bound = 0;
-  for (const table of tables) {
-    const ids = owners.get(table.tableAssetId) ?? [];
-    if (ids.length !== 1) errors.push(`${table.tableName} 物理实体数=${ids.length}`);
-    const entity = model.entities.find(item => item.entityCode === ids[0]);
-    if (!entity) continue;
-    const pk = (table.constraints ?? [])
-      .filter(c => /PRIMARY[_\s-]*KEY/i.test(`${c.type ?? ''} ${c.name ?? ''}`))
-      .flatMap(c => c.columns ?? []);
-    if (pk.length > 0) {
-      const actual = [...(entity.naturalKey ?? [])].map(x => String(x).toLowerCase()).sort();
-      const expected = [...pk].map(x => x.toLowerCase()).sort();
-      if (JSON.stringify(actual) !== JSON.stringify(expected)) errors.push(`${entity.entityCode} naturalKey 不一致`);
-    }
-    for (const column of table.columns ?? []) {
-      columns += 1;
-      const matches = entity.attributes?.filter(attr => attr.sourceFieldId === column.fieldAssetId) ?? [];
-      if (matches.length === 1) bound += 1;
-      else errors.push(`${entity.entityCode}.${column.name} 绑定数=${matches.length}`);
-    }
-  }
-  for (const relation of model.relations ?? []) {
-    if (relation.derivation === 'declared_fk' && !(relation.evidence?.length > 0)) {
-      errors.push(`${relation.relationCode} 缺少外键证据`);
-    }
-  }
-  const derivedDuplicates = (model.entities ?? []).filter(entity =>
-    (entity.derivationKind === 'identity_merge' || entity.derivationKind === 'value_enum')
-    && (entity.representedBy?.length ?? 0) === 0
-    && (entity.attributes?.length ?? 0) === 0
-    && (entity.enumIndividuals?.length ?? 0) === 0);
-  if (derivedDuplicates.length > 0) {
-    errors.push(`存在 ${derivedDuplicates.length} 个空派生概念：${derivedDuplicates.map(e => e.entityCode).join(',')}`);
-  }
-  return {
-    ok: errors.length === 0,
-    errors,
-    modelKey: record.modelKey,
-    counts: {
-      entities: model.entities.length,
-      physicalEntities: (model.entities ?? []).filter(e => (e.representedBy?.length ?? 0) > 0).length,
-      attributes: (model.entities ?? []).reduce((n, e) => n + (e.attributes?.length ?? 0), 0),
-      columns,
-      boundAttributes: bound,
-      relations: (model.relations ?? []).length,
-      valueDomains: (model.entities ?? []).reduce((n, e) => n + (e.attributes ?? []).filter(a => a.valueDomain?.allowedValues?.length > 0).length, 0),
-    },
-  };
+  await page.waitForSelector('.om-workbench', { timeout: 30_000 });
 }
 
 async function main() {
-  fs.mkdirSync(OUT_DIR, { recursive: true });
-  const { browser, page } = await connect();
-  const report = { startedAt: new Date().toISOString(), tables: TABLES, stages: [], cdpPort: CDP_PORT, mode: 'fresh' };
   try {
-    await openModeling(page);
-    await page.screenshot({ path: path.join(OUT_DIR, '01-modeling-open.png') });
-    log('本体建模工作台已打开');
-
-    await prepareNewModel(page);
-    await page.screenshot({ path: path.join(OUT_DIR, '02-model-created.png') });
-
-    // 阶段 1：实体类（表名 → 实体）；若打开的是已完成/部分完成的记录，从当前进度继续。
-    const initial = await stageState(page);
-    log('初始阶段状态', JSON.stringify(initial));
-    let completed = initial.allDone ? 3 : initial.generated;
-    if (initial.allDone) {
-      report.mode = 'compat-existing';
-      log('记录已全部完成，以 compat-existing 模式归一化旧模型并重新保存（不冒充 fresh 三阶段）');
-    } else if (initial.hasGenerate) {
-      const first = await runStage(page, 1, () => clickButtonByText(page, 'Agent 生成'));
-      report.stages.push({ stage: 'entities', status: first.status });
-      await page.screenshot({ path: path.join(OUT_DIR, '03-entities-done.png') });
-      completed = 1;
-    } else if (initial.canContinue) {
-      const target = completed + 1;
-      const resumed = await runStage(page, target, () => clickContinue(page));
-      report.stages.push({ stage: ['entities', 'attributes', 'relations'][target - 1], status: resumed.status });
-      await page.screenshot({ path: path.join(OUT_DIR, `0${target + 2}-stage-${target}-done.png`) });
-      completed = target;
+    try { execSync(`pkill -f "user-data-dir=${PROFILE}" 2>/dev/null || true`); } catch {}
+    try { execSync("pkill -f 'electron-app/lib/backend/main.js' 2>/dev/null || true"); } catch {}
+    try { execSync("pkill -f 'dsh-desktop-host/lib/cli.js --profile dataforge' 2>/dev/null || true"); } catch {}
+    await delay(1200);
+    fs.rmSync(PROFILE, { recursive: true, force: true });
+    fs.mkdirSync(PROFILE, { recursive: true });
+    const desktopStorage = path.join(process.env.HOME || '', 'Library/Application Support/DataForge/Local Storage');
+    if (fs.existsSync(desktopStorage)) {
+      fs.cpSync(desktopStorage, path.join(PROFILE, 'Local Storage'), { recursive: true, force: true });
     }
 
-    // 阶段 2/3：属性（字段 → 属性）→ 关系（外键/语义 → 关系）
-    while (completed < 3) {
-      const target = completed + 1;
-      const result = await runStage(page, target, () => clickContinue(page));
-      report.stages.push({ stage: ['entities', 'attributes', 'relations'][target - 1], status: result.status });
-      await page.screenshot({ path: path.join(OUT_DIR, `0${target + 2}-stage-${target}-done.png`) });
-      completed = target;
-    }
+    const electron = path.join(ROOT, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron');
+    log('启动 Electron', { port: PORT, backend: BACKEND });
+    child = spawn(electron, [
+      '.',
+      `--user-data-dir=${PROFILE}`,
+      `--electronUserData=${PROFILE}`,
+      '--root-dir', path.join(process.env.HOME || '', '.dataforge'),
+      '--plugins=local-dir:./plugins',
+      `--remote-debugging-port=${PORT}`,
+      '--no-sandbox'
+    ], {
+      cwd: path.join(ROOT, 'electron-app'),
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    const electronLog = fs.createWriteStream(path.join(RUN_DIR, 'electron.log'));
+    child.stdout.pipe(electronLog);
+    child.stderr.pipe(electronLog);
 
-    await saveModel(page);
-    report.saved = true;
-    await page.screenshot({ path: path.join(OUT_DIR, '06-saved.png'), fullPage: false });
+    await waitFor(async () => {
+      try { return (await fetch(`http://127.0.0.1:${PORT}/json/version`)).ok; } catch { return false; }
+    }, { timeout: 90_000, label: 'Electron CDP' });
+    browser = await puppeteer.connect({ browserURL: `http://127.0.0.1:${PORT}`, defaultViewport: null });
+    const page = await waitFor(async () => {
+      const pages = await browser.pages();
+      return pages.find(item => /index\.html|localhost:\d+|about:blank|file:\/\//.test(item.url())) || pages[0];
+    }, { timeout: 60_000, label: 'Electron 页面' });
 
-    const modelKey = await currentModelKey(page);
-    const savedRecord = await fetchSavedModel(page, modelKey);
-    report.modelKey = modelKey ?? savedRecord?.modelKey ?? null;
-    if (report.mode === 'fresh' && report.stages.length !== 3) {
-      fail(`fresh 模式必须实际完成三个新阶段，实际记录 ${report.stages.length} 个`);
+    await page.evaluateOnNewDocument(({ backend, model, reasoning }) => {
+      localStorage.setItem('dataforge_api_host', backend);
+      let existing = {};
+      try { existing = JSON.parse(localStorage.getItem('dataforge_opencode_config') || '{}'); } catch {}
+      const models = Array.isArray(existing.llmModels) ? existing.llmModels.map(item => ({ ...item })) : [];
+      const matched = models.find(item => item.modelID === model);
+      if (matched) matched.reasoningEffort = reasoning;
+      else {
+        models.push({
+          id: 'e2e-flash', name: model, providerID: existing.modelProvider || 'deepseek', modelID: model,
+          apiKey: existing.apiKey || '', baseUrl: existing.baseUrl || '',
+          useResponsesApi: false, reasoningEffort: reasoning
+        });
+      }
+      localStorage.setItem('dataforge_opencode_config', JSON.stringify({
+        ...existing,
+        model,
+        modelProvider: existing.modelProvider || 'deepseek',
+        llmModels: models,
+        agentKitLlm: 'openai-compatible'
+      }));
+    }, { backend: BACKEND, model: MODEL, reasoning: REASONING });
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+    await waitFor(() => page.evaluate(() =>
+      !!document.querySelector('input[placeholder="用户名"]') ||
+      !!document.getElementById('shell-tab-dataforge.widget.ontology-modeling')), { timeout: 60_000, label: '登录页或工作台' });
+    if (await page.evaluate(() => !!document.querySelector('input[placeholder="用户名"]'))) {
+      await page.type('input[placeholder="用户名"]', 'admin');
+      await page.type('input[placeholder="密码"]', '123456');
+      await clickText(page, '登录');
     }
-    report.quality = auditSavedModel(savedRecord);
-    if (!report.quality.ok) fail(`模型结构审计失败：${report.quality.errors.slice(0, 8).join('；')}`);
-    const artifact = await readArtifactModel(page, report.modelKey);
-    if (artifact.model && savedRecord?.ontologyJson) {
-      report.artifact = { file: artifact.file, matchesSavedModel: JSON.stringify(canonicalJson(artifact.model)) === JSON.stringify(canonicalJson(savedRecord.ontologyJson)) };
-      if (!report.artifact.matchesSavedModel) fail('finalize artifact 与后端保存的 ModelSpec 全文不一致');
-    } else if (report.mode === 'fresh') {
-      fail(`fresh 模式无法读取 finalize artifact：${artifact.error ?? 'unknown'}`);
-    } else {
-      report.artifact = { file: artifact.file, available: false, reason: artifact.error };
+    await waitFor(() => page.evaluate(() =>
+      !!document.getElementById('shell-tab-dataforge.widget.ontology-modeling') ||
+      document.body.innerText.includes('本体建模')), { timeout: 60_000, label: '登录后页面' });
+    await delay(3000);
+
+    await openOntologyTab(page);
+
+    // 通过已有记录获取 olist_ods 的 DDL 上下文，并显式创建 v2 记录（幂等）
+    const recordsResp = await page.evaluate(async ({ backend }) => {
+      const token = localStorage.getItem('auth_token');
+      const r = await fetch(`${backend}/api/ontology/v2/modeling/models?offset=0&limit=50`, { headers: { Authorization: `Bearer ${token}` } });
+      return r.json();
+    }, { backend: BACKEND });
+    const records = recordsResp?.data?.records || [];
+    const olistRecord = records.find(item => /olist_ods/i.test(item.tableJson?.databaseName || '') && (item.tableJson?.tables?.length || 0) >= 9)
+      || records.find(item => /olist/i.test(item.title || item.modelName || ''));
+    let tableJson = olistRecord?.tableJson;
+    if (!tableJson || (tableJson.tables?.length || 0) !== 9) {
+      const snapshotFile = path.join(ROOT, '.tmp-test', 'last-ddl-context.json');
+      if (!fs.existsSync(snapshotFile)) throw new Error('后端未找到 olist_ods 记录，且缺少 .tmp-test/last-ddl-context.json 快照');
+      const raw = JSON.parse(fs.readFileSync(snapshotFile, 'utf8'));
+      tableJson = raw.data ?? raw;
+      log('使用 olist_ods 9 表 DDL 上下文快照创建测试记录', {
+        databaseName: tableJson.databaseName,
+        tables: tableJson.tables?.length,
+        digest: tableJson.digest
+      });
     }
-    const validation = await validateSavedModel(page, report.modelKey);
-    report.validation = validation;
-    const validationIssues = validation?.issues ?? [];
-    const validationErrors = validationIssues.filter(issue => String(issue.severity).toLowerCase() === 'error');
-    const validationConflicts = validationIssues.filter(issue => String(issue.severity).toLowerCase() === 'conflict');
-    report.validationSummary = {
-      errors: validationErrors.length,
-      conflicts: validationConflicts.length,
-      warnings: validationIssues.filter(issue => !['error', 'conflict'].includes(String(issue.severity).toLowerCase())).length,
+    if (!tableJson?.tables || tableJson.tables.length !== 9) {
+      throw new Error(`olist 记录表数量不是 9：${tableJson?.tables?.length ?? 0}`);
+    }
+    const openResult = await page.evaluate(async ({ backend, tableJson }) => {
+      const token = localStorage.getItem('auth_token');
+      const empty = {
+        schemaVersion: 'business-model/v2',
+        meta: {
+          modelKey: '', blueprintRevision: 1,
+          stats: { tables: 0, columns: 0, ignoredTables: 0, ignoredColumns: 0, entities: 0, attributes: 0, relations: 0, openQuestions: 0 },
+          relationLedger: { ignoredCandidates: [], openQuestionCandidates: [] },
+          tableLedger: { carrierOverrides: [] }
+        },
+        domains: [], entities: [], relations: [], tableMappings: [], openQuestions: []
+      };
+      const r = await fetch(`${backend}/api/ontology/v2/modeling/models/open`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ modelName: `E2E olist v2 ${new Date().toISOString()}`, tableJson, ontologyJson: empty, layoutJson: { positions: {} }, createV2: true })
+      });
+      return r.json();
+    }, { backend: BACKEND, tableJson });
+    if (openResult?.code !== 0 && openResult?.code !== 200) {
+      throw new Error(`创建/打开 v2 建模记录失败：${JSON.stringify(openResult).slice(0, 400)}`);
+    }
+    const modelKey = openResult?.data?.record?.modelKey;
+    if (!modelKey) throw new Error('后端未返回 modelKey');
+    testModelKey = modelKey;
+    report.modelKey = modelKey;
+    log('v2 建模记录就绪', { modelKey, schemaVersion: openResult.data.record.schemaVersion || openResult.data.record.ontologyJson?.schemaVersion });
+    await page.evaluate(key => localStorage.setItem('ontology-modeling:last-record', key), modelKey);
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 60_000 }).catch(() => {});
+    await delay(1500);
+    await openOntologyTab(page);
+    await waitFor(() => page.evaluate(() => document.body.innerText.includes('9 张表')), { timeout: 45_000, label: 'v2 模型记录加载（9 张表）' });
+    await delay(800);
+
+    const roundStarted = Date.now();
+    await clickText(page, 'Agent 生成');
+    log('已点击 Agent 生成，等待全局蓝图确认');
+    await page.waitForSelector('.om-modal__content textarea', { timeout: 120_000 });
+    await delay(500);
+    await page.screenshot({ path: path.join(RUN_DIR, '01-blueprint.png') }).catch(() => {});
+    const blueprintText = await page.$eval('.om-modal__content textarea', el => el.value);
+    const blueprint = JSON.parse(blueprintText);
+    report.blueprint = {
+      entities: blueprint.entities?.length ?? 0,
+      tableDispositions: blueprint.tableDispositions?.length ?? 0,
+      relations: blueprint.relations?.length ?? 0
     };
-    if (validationErrors.length > 0) {
-      fail(`后端校验存在 ${validationErrors.length} 个 error：${validationErrors.slice(0, 5).map(issue => `${issue.code ?? ''} ${issue.message ?? ''}`).join('；')}`);
+    log('蓝图已生成', report.blueprint);
+    await clickText(page, '校验并确认蓝图');
+    log('已确认蓝图，开始细化与编译');
+
+    // 轮询 JSON DOM 状态 + 费用/时间熔断
+    let finished = false;
+    let lastProgress = '';
+    while (Date.now() - roundStarted < MAX_ROUND_MS) {
+      const snap = await page.evaluate(() => ({
+        text: document.body.innerText,
+        progress: document.querySelector('.om-statusbar')?.textContent || '',
+        modalOpen: !!document.querySelector('.om-modal__content textarea'),
+        stats: [...document.querySelectorAll('.om-result > div:first-child > div')].map(el => el.textContent || '').join(' | ')
+      }));
+      if (snap.progress && snap.progress !== lastProgress) {
+        lastProgress = snap.progress;
+        log('进度', snap.progress.slice(0, 160));
+      }
+      const usage = readDshUsage(roundStarted - 5000);
+      if (usage) {
+        report.usage = usage;
+        report.estimatedCostCny = usage.cost;
+        if (usage.cost >= MAX_COST) {
+          aborted = `cost-budget-${usage.cost.toFixed(3)}`;
+          log('触发费用熔断', { cost: usage.cost, usage });
+          break;
+        }
+      }
+      const saved = await page.evaluate(async ({ backend, modelKey }) => {
+        const token = localStorage.getItem('auth_token');
+        const r = await fetch(`${backend}/api/ontology/v2/modeling/models/${encodeURIComponent(modelKey)}`, {
+          headers: { Authorization: `Bearer ${token}` }
+        });
+        const j = await r.json();
+        const model = j?.data?.ontologyJson;
+        return Boolean(model && model.schemaVersion === 'business-model/v2' && (model.entities?.length || 0) > 0);
+      }, { backend: BACKEND, modelKey });
+      if (saved && !snap.modalOpen) {
+        // 确认日志显示完成或等待短暂写入
+        if (/生成完成并已保存草稿|建模完成/.test(snap.text)) {
+          finished = true;
+          break;
+        }
+      }
+      if (/建模失败：/.test(snap.text)) {
+        aborted = 'pipeline-error';
+        break;
+      }
+      await delay(2000);
     }
-    if (validationConflicts.length > 0) {
-      log(`后端提示 ${validationConflicts.length} 个已有资产冲突（不计为结构 error），详见 report.json`);
+    const elapsedMs = Date.now() - roundStarted;
+    report.elapsedMs = elapsedMs;
+    report.elapsedSeconds = Math.round(elapsedMs / 1000) / 1; // seconds with decimal preserved below
+    report.elapsed = Math.round(elapsedMs / 1000);
+    if (!aborted && elapsedMs > MAX_ROUND_MS) aborted = `time-budget-${Math.round(elapsedMs / 1000)}s`;
+    if (aborted && aborted === 'pipeline-error') {
+      const pageText = await page.evaluate(() => document.querySelector('.om-stage-error')?.textContent || document.body.innerText.slice(-2000));
+      report.errorText = pageText.slice(0, 2000);
+    }
+    await page.screenshot({ path: path.join(RUN_DIR, '02-final.png') }).catch(() => {});
+    // 图视图验收：恢复原图形画布，应渲染出实体节点与关系连线（默认图视图）
+    try {
+      await waitFor(() => page.evaluate(() => {
+        const nodes = document.querySelectorAll('.om-canvas .react-flow__node');
+        const canvas = document.querySelector('.om-canvas');
+        if (!canvas || nodes.length === 0) return false;
+        const rect = canvas.getBoundingClientRect();
+        const first = nodes[0].getBoundingClientRect();
+        return rect.height > 100 && first.width > 80 && first.height > 40;
+      }), { timeout: 15_000, label: '图视图节点渲染' });
+      const graphStats = await page.evaluate(() => {
+        const canvas = document.querySelector('.om-canvas');
+        const rect = canvas?.getBoundingClientRect();
+        const nodes = [...document.querySelectorAll('.om-canvas .react-flow__node')];
+        return {
+          nodes: nodes.length,
+          edges: document.querySelectorAll('.om-canvas .react-flow__edge').length,
+          hasCanvas: !!canvas,
+          canvasHeight: rect ? Math.round(rect.height) : 0,
+          nodeWidth: nodes[0] ? Math.round(nodes[0].getBoundingClientRect().width) : 0
+        };
+      });
+      report.graph = graphStats;
+      await page.screenshot({ path: path.join(RUN_DIR, '03-graph.png') }).catch(() => {});
+    } catch (error) {
+      report.graphError = error instanceof Error ? error.message : String(error);
     }
 
-    const final = await page.evaluate(() => ({
-      statusbar: document.querySelector('.om-statusbar')?.innerText ?? '',
-      topbar: document.querySelector('.om-topbar')?.innerText ?? '',
-      entityCount: document.querySelectorAll('.om-canvas__node, .om-node').length,
-      stageError: document.querySelector('.om-stage-error')?.innerText ?? null,
-    }));
-    report.final = final;
-    const entityMatch = /(\d+)\s*实体/.exec(final.statusbar);
-    const entityCount = entityMatch ? Number(entityMatch[1]) : 0;
-    if (entityCount < TABLES.length) fail(`实体数量异常：${final.statusbar}`);
-    const relationMatch = /(\d+)\s*组关系/.exec(final.statusbar);
-    const relationGroups = relationMatch ? Number(relationMatch[1]) : 0;
-    const selectedTableNames = new Set((savedRecord?.tableJson?.tables ?? [])
-      .map(table => String(table.tableName ?? '').split('.').pop().toLowerCase()));
-    const expectedFk = (savedRecord?.tableJson?.tables ?? []).reduce((total, table) =>
-      total + (table.constraints ?? []).filter(c => {
-        const refName = String(c.refTable ?? '').split('.').pop().toLowerCase();
-        return refName && selectedTableNames.has(refName);
-      }).length, 0);
-    // 无外键/无可信语义候选的表允许 0 关系；有声明外键时至少应产生对应关系组。
-    if (expectedFk > 0 && relationGroups < 1) fail(`存在 ${expectedFk} 条外键但关系阶段为 0：${final.statusbar}`);
-    if (final.stageError) fail(`存在阶段错误：${final.stageError}`);
-    log('E2E 通过', final.statusbar.replace(/\s+/g, ' ').slice(0, 220));
-    report.passed = true;
+    // 从后端读取最终记录做质量/台账校验
+    const finalResp = await page.evaluate(async ({ backend, modelKey }) => {
+      const token = localStorage.getItem('auth_token');
+      const [record, validation] = await Promise.all([
+        fetch(`${backend}/api/ontology/v2/modeling/models/${encodeURIComponent(modelKey)}`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json()),
+        fetch(`${backend}/api/ontology/v2/modeling/models/${encodeURIComponent(modelKey)}/validation`, { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).then(r => r.json())
+      ]);
+      return { record, validation };
+    }, { backend: BACKEND, modelKey });
+    fs.writeFileSync(path.join(RUN_DIR, 'final-record.json'), JSON.stringify(finalResp, null, 2));
+    const record = finalResp?.record?.data;
+    const model = record?.ontologyJson;
+    const validation = finalResp?.validation?.data;
+    if (model) {
+      const boundColumns = (model.tableMappings || []).reduce((sum, m) => sum + (m.columnBindings?.length || 0) + (m.ignoredColumns?.length || 0), 0);
+      const totalColumns = (record.tableJson?.tables || []).reduce((sum, t) => sum + (t.columns?.length || 0), 0);
+      const allEvidence = [
+        ...(model.entities || []).flatMap(e => e.evidence || []),
+        ...(model.entities || []).flatMap(e => (e.attributes || []).flatMap(a => a.evidence || [])),
+        ...(model.relations || []).flatMap(r => r.evidence || []),
+        ...(model.openQuestions || []).flatMap(q => q.evidence || [])
+      ];
+      const dataProfileEvidenceCount = allEvidence.filter(e => e?.type === 'data_profile').length;
+      const openQuestionList = model.openQuestions || [];
+      const openQuestionsWithProfileEvidence = openQuestionList.filter(q => (q.evidence || []).some(e => e?.type === 'data_profile')).length;
+      const openQuestionRemainingList = openQuestionList.filter(q => q.status === 'open');
+      const allRemainingHaveProfileEvidence = openQuestionRemainingList.every(q => (q.evidence || []).some(e => e?.type === 'data_profile'));
+      report.quality = {
+        schemaVersion: model.schemaVersion,
+        domains: model.domains?.length || 0,
+        entities: model.entities?.length || 0,
+        attributes: model.meta?.stats?.attributes ?? (model.entities || []).reduce((sum, e) => sum + (e.attributes?.length || 0), 0),
+        relations: model.relations?.length || 0,
+        tableMappings: model.tableMappings?.length || 0,
+        tablesInContext: record.tableJson?.tables?.length || 0,
+        columnsInContext: totalColumns,
+        nonIgnoredTableColumnsHandled: boundColumns,
+        openQuestions: openQuestionList.length,
+        openQuestionsResolved: openQuestionList.filter(q => q.status === 'resolved').length,
+        openQuestionsRemaining: openQuestionRemainingList.length,
+        openQuestionsWithRecommendation: openQuestionList.filter(q => Boolean(q.recommendation)).length,
+        openQuestionsWithProfileEvidence,
+        allRemainingHaveProfileEvidence,
+        dataProfileEvidenceCount,
+        scoreAttributes: (model.entities || []).flatMap(e => e.attributes || []).filter(a => a.semanticType === 'score').length,
+        validationOk: validation?.ok,
+        validationErrors: (validation?.issues || []).filter(i => i.severity === 'error' || i.severity === 'conflict').length
+      };
+      report.validationIssues = (validation?.issues || []).slice(0, 20);
+    }
+    report.status = aborted ? 'aborted' : (finished ? 'completed' : 'incomplete');
+    report.abortedReason = aborted;
+    // 数据画像验收：无开放问题，或确有 data_profile 证据，且事实型问题已解决或所有剩余问题均已带数据画像证据（均为口径型）
+    const dataProfileOk = (report.quality?.openQuestions ?? 0) === 0 ||
+      ((report.quality?.dataProfileEvidenceCount ?? 0) >= 1 &&
+        ((report.quality?.openQuestionsResolved ?? 0) >= 1 || report.quality?.allRemainingHaveProfileEvidence === true));
+    const ok = report.status === 'completed' &&
+      report.quality?.schemaVersion === 'business-model/v2' &&
+      report.quality?.tableMappings === 9 &&
+      report.quality?.tablesInContext === 9 &&
+      report.quality?.columnsInContext === report.quality?.nonIgnoredTableColumnsHandled &&
+      report.quality?.validationOk === true &&
+      (report.quality?.validationErrors ?? 1) === 0 &&
+      dataProfileOk &&
+      report.graph?.hasCanvas === true &&
+      report.graph?.nodes === 9 &&
+      (report.graph?.canvasHeight ?? 0) > 100 &&
+      (report.graph?.nodeWidth ?? 0) > 80 &&
+      (report.estimatedCostCny || 0) <= MAX_COST &&
+      elapsedMs <= MAX_ROUND_MS;
+    report.ok = ok;
+    fs.writeFileSync(path.join(RUN_DIR, 'report.json'), JSON.stringify(report, null, 2));
+    log('E2E 结束', {
+      status: report.status,
+      ok,
+      elapsedMs,
+      costCny: report.estimatedCostCny,
+      quality: report.quality,
+      runDir: RUN_DIR
+    });
+    if (!ok) process.exitCode = 1;
   } catch (error) {
-    report.passed = false;
-    report.error = error instanceof Error ? error.message : String(error);
-    await page.screenshot({ path: path.join(OUT_DIR, 'error.png') }).catch(() => undefined);
-    console.error('[e2e-onto] 失败:', report.error);
+    report.status = 'failed';
+    report.error = error instanceof Error ? error.stack || error.message : String(error);
+    report.elapsedMs = Date.now() - startedAt;
+    fs.writeFileSync(path.join(RUN_DIR, 'report.json'), JSON.stringify(report, null, 2));
+    console.error('E2E_FAILED', error.message);
     process.exitCode = 1;
   } finally {
-    report.finishedAt = new Date().toISOString();
-    fs.writeFileSync(path.join(OUT_DIR, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
-    console.log('[e2e-onto] 报告:', path.join(OUT_DIR, 'report.json'));
-    await browser.disconnect();
+    try { browser?.disconnect(); } catch {}
+    try { if (child?.pid) process.kill(-child.pid, 'SIGTERM'); } catch {}
+    try { execSync(`pkill -f "remote-debugging-port=${PORT}" 2>/dev/null || true`); } catch {}
+    try { execSync("pkill -f 'electron-app/lib/backend/main.js' 2>/dev/null || true"); } catch {}
+    try { execSync("pkill -f 'dsh-desktop-host/lib/cli.js --profile dataforge' 2>/dev/null || true"); } catch {}
+    await delay(800);
+    try { fs.rmSync(PROFILE, { recursive: true, force: true }); } catch {}
+    setTimeout(() => process.exit(process.exitCode || 0), 300);
   }
 }
 

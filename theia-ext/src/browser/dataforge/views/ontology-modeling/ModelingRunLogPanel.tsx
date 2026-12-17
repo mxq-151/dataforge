@@ -23,9 +23,14 @@ interface ModelingRunLogPanelProps {
 }
 
 const STAGE_LABEL: Record<string, string> = {
-  entities: '实体类',
-  attributes: '属性',
-  relations: '关系'
+  facts: '事实抽取',
+  blueprint: '全局蓝图',
+  blueprint_confirm: '蓝图确认',
+  unit: '单元细化',
+  compile: '合并编译',
+  reconcile: '语义校对',
+  validate: '校验',
+  pipeline: '流水线'
 };
 
 const LEVEL_META = {

@@ -32,7 +32,11 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { Pencil } from 'lucide-react';
-import type { ModelSpec, ModelSpecEntity, ValidationIssue } from '../../api/ontologyModeling';
+import type { ValidationIssue } from '../../api/ontologyModeling';
+import type {
+  CanvasEntity as ModelSpecEntity,
+  CanvasModel as ModelSpec
+} from './modelingGraphAdapter';
 import {
   ENTITY_NODE_HEIGHT,
   ENTITY_NODE_WIDTH,
@@ -46,7 +50,7 @@ import {
   isDerivedEntity,
   relationDerivation,
   uniqueRelationPairs
-} from './ontologyModelSpec';
+} from './modelingGraphAdapter';
 import { routeEdge } from './ontologyEdgeRouting';
 
 export interface EntityNodeData extends Record<string, unknown> {
@@ -266,7 +270,7 @@ export interface ModelingCanvasProps {
 
 const entityIssueCount = (issues: ValidationIssue[], model: ModelSpec, entityCode: string): number => {
   const index = model.entities.findIndex(entity => entity.entityCode === entityCode);
-  return issues.filter(issue => issue.entityCode === entityCode || issue.path.startsWith(`/entities/${index}/`)).length;
+  return issues.filter(issue => issue.entityCode === entityCode || (issue.path ?? '').startsWith(`/entities/${index}/`)).length;
 };
 
 const leafOf = (assetId: string): string => assetId.split('/').pop() || assetId;
@@ -466,7 +470,7 @@ const ModelingCanvas: React.FC<ModelingCanvasProps> = ({
         return [];
       }
       const index = model.relations.findIndex(item => item.relationCode === relation.relationCode);
-      const conflict = issues.some(issue => issue.severity === 'error' && issue.path.startsWith(`/relations/${index}/`));
+      const conflict = issues.some(issue => issue.severity === 'error' && (issue.path ?? '').startsWith(`/relations/${index}/`));
       const derivation = relationDerivation(relation);
       const meta = derivationMeta(derivation);
       const selected =

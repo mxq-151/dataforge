@@ -9,7 +9,6 @@ let responder: (url: string) => unknown;
 let ontology: typeof import('../src/browser/dataforge/api/ontology').ontologyApi;
 let modeling: typeof import('../src/browser/dataforge/api/ontologyModeling').ontologyModelingApi;
 let assets: typeof import('../src/browser/dataforge/api/workspaceAssets').workspaceAssetsApi;
-let normalizeValueDomain: typeof import('../src/browser/dataforge/views/ontology-modeling/ontologyModelSpec').normalizeValueDomain;
 let validateReadOnlySparql: typeof import('../src/browser/dataforge/views/knowledge-base/KnowledgeExplorerTab').validateReadOnlySparql;
 let projectionReady: typeof import('../src/browser/dataforge/views/knowledge-base/PublishHistoryTab').projectionReady;
 let projectionFailure: typeof import('../src/browser/dataforge/views/knowledge-base/PublishHistoryTab').projectionFailure;
@@ -47,7 +46,6 @@ describe('ontology v2 contracts', () => {
     ontology = (await import('../src/browser/dataforge/api/ontology')).ontologyApi;
     modeling = (await import('../src/browser/dataforge/api/ontologyModeling')).ontologyModelingApi;
     assets = (await import('../src/browser/dataforge/api/workspaceAssets')).workspaceAssetsApi;
-    normalizeValueDomain = (await import('../src/browser/dataforge/views/ontology-modeling/ontologyModelSpec')).normalizeValueDomain;
     validateReadOnlySparql = (await import('../src/browser/dataforge/views/knowledge-base/KnowledgeExplorerTab')).validateReadOnlySparql;
     const publishPanel = await import('../src/browser/dataforge/views/knowledge-base/PublishHistoryTab');
     projectionReady = publishPanel.projectionReady;
@@ -161,25 +159,3 @@ describe('projection state', () => {
   });
 });
 
-describe('valueDomain normalization', () => {
-  test('数字边界转十进制字符串，允许范围与观测范围保持分离', () => {
-    const domain = normalizeValueDomain({
-      allowedValues: [{ code: 'created', label: '已创建' }],
-      allowedRange: { min: 0, max: 1000, includeMin: true },
-      observedRange: { min: '0', max: '409.68', sampleSize: 1000 },
-      unit: 'BRL',
-      source: 'manual_confirmed',
-      confirmed: true
-    });
-    assert.equal(domain?.allowedRange?.min, '0');
-    assert.equal(domain?.allowedRange?.max, '1000');
-    assert.equal(domain?.observedRange?.max, '409.68');
-    assert.equal(domain?.observedRange?.sampleSize, 1000);
-    assert.equal(domain?.confirmed, true);
-  });
-
-  test('非人工确认不能保留 confirmed=true，空对象不产生值域', () => {
-    assert.equal(normalizeValueDomain({ source: 'agent_declared', confirmed: true })?.confirmed, undefined);
-    assert.equal(normalizeValueDomain({ allowedValues: [], allowedRange: {}, observedRange: {} }), undefined);
-  });
-});

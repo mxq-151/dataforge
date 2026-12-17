@@ -26,6 +26,10 @@
     "./document-domain": {
       "types": "./lib/document-domain/index.d.ts",
       "default": "./lib/document-domain/index.js"
+    },
+    "./ontology": {
+      "types": "./lib/ontology/index.d.ts",
+      "default": "./lib/ontology/index.js"
     }
   },
   "files": [

@@ -1,89 +1,99 @@
 /**
- * 本体建模工作台：模型结果区（画布 + 检查器）。
+ * 本体建模工作台 v2：BusinessModel v2 的生成、蓝图确认、展示、校验与保存。
  *
- * 数据流：ModelSpec 是唯一编辑对象；画布/检查器都读写它。
- * - 专用三阶段自动建模尚未接入；保留从表生成初稿、手工编辑和历史阶段记录；
- * - 所有编辑先入撤销栈，自动写本地草稿，保存后成为后端修订；
- * - 校验/记录上线作用在「已保存修订」上，因此执行前会自动保存；上线不等于全局发布。
+ * 数据流：
+ * - 建模记录 ontologyJson 存储 BusinessModel v2（后端 v2 校验/归档）；
+ * - Agent 生成由 services/ontologyModelingAgent 驱动（事实抽取 → 蓝图 → 人工确认 → 单元细化 → 校对 → 编译）；
+ * - 本组件负责蓝图确认编辑、运行日志、模型结构可视化、手动 JSON 编辑、保存/校验/上线。
  */
 
 import React from 'react';
 import {
-  AlertCircle,
   AlertTriangle,
-  BookOpen,
   CheckCircle2,
   ChevronDown,
-  GitBranch,
   Loader2,
-  PanelRight,
-  PenLine,
-  Plus,
+  Play,
   Save,
   ScrollText,
   ShieldCheck,
   Sparkles,
-  Table2,
-  TableProperties,
-  Undo2,
-  Redo2
+  UploadCloud
 } from 'lucide-react';
 import { ontologyModelingApi } from '../../api/ontologyModeling';
-import type { DdlContext, ModelSpec, ModelSpecEntity, ModelSpecRelation, BusinessOntologyRecord, ModelOverlap, ValidationIssue } from '../../api/ontologyModeling';
-import { planOntologyModelingBatches, runOntologyModeling } from '../../services/ontologyModelingAgent';
-import type { ModelingRunLog, OntologyModelingBatch, OntologyModelingStage } from '../../services/ontologyModelingAgent';
+import type {
+  Blueprint,
+  BusinessModel,
+  BusinessOntologyRecord,
+  DdlContext,
+  ModelOverlap,
+  ValidationIssue
+} from '../../api/ontologyModeling';
+import { runOntologyModelingV2 } from '../../services/ontologyModelingAgent';
+import type { ModelingRunLog } from '../../services/ontologyModelingAgent';
 import { useAuth } from '../../contexts/AuthContext';
-import { addMissingEntitiesFromContext, emptyModelSpec, normalizeModelSpec, radialLayout, uniqueRelationCount, CANVAS_RADIAL_OPTIONS } from './ontologyModelSpec';
-import ModelingCanvas from './ModelingCanvas';
-import ModelingInspector from './ModelingInspector';
-import ModelingRelationTable from './ModelingRelationTable';
-import ModelingReportView from './ModelingReportView';
+import {
+  cardinalityLabel,
+  emptyModelSpec,
+  entityDomainName,
+  entityKindLabel,
+  formatAttributeMeta,
+  isBusinessModelV2,
+  normalizeModelSpec,
+  roleLabel,
+  semanticTypeLabel,
+  tableRoleLabel
+} from './ontologyModelSpec';
 import ModelingRunLogPanel from './ModelingRunLogPanel';
+import ModelingCanvas from './ModelingCanvas';
+import {
+  CANVAS_RADIAL_OPTIONS,
+  domainColor,
+  entityKindLabel as canvasEntityKindLabel,
+  primaryDomainOf,
+  radialLayout,
+  toCanvasModel
+} from './modelingGraphAdapter';
 import type { ModelingLogEntry } from './ModelingRunLogPanel';
 import SessionLauncher from './SessionLauncher';
 import type { SessionCreatePayload } from './SessionLauncher';
-import { EntityEditorModal, RelationEditorModal } from './ModelingEditModal';
+import { extractFactBase, validateBlueprint } from '@dataforge/contracts/ontology';
 import './OntologyModelingPanel.css';
 
-type Phase = 'idle' | 'creating' | 'planning' | 'generating' | 'saving' | 'validating' | 'applying' | 'approving' | 'publishing';
-type Selection = { kind: 'entity' | 'relation'; code: string } | null;
-
-const DRAFT_PREFIX = 'ontology-modeling:draft:';
 const LAST_RECORD_KEY = 'ontology-modeling:last-record';
+const DRAFT_PREFIX = 'ontology-modeling:v2:draft:';
+
+type Phase = 'idle' | 'creating' | 'generating' | 'saving' | 'validating' | 'publishing';
 
 const nowTime = (): string => new Date().toLocaleTimeString('zh-CN', { hour12: false });
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
-/** bm_status：0=草稿（可覆盖），1=已上线（不可变）。 */
-const bmStatusLabel = (status: number): string => (status === 1 ? '已上线' : '草稿');
-const bmStatusClass = (status: number): string => (status === 1 ? 'published' : 'draft');
+const statusLabel = (record: BusinessOntologyRecord): string => {
+  const status = record.modelStatus ?? (record.bmStatus === 2 ? 'archived' : record.bmStatus === 1 ? 'online' : 'draft');
+  return status === 'online' ? '已上线' : status === 'archived' ? '已归档' : '草稿';
+};
 
 interface StoredDraft {
-  model: ModelSpec;
+  model: BusinessModel;
   savedAt: string;
 }
 
 const readDraft = (modelKey: string): StoredDraft | null => {
   try {
     const raw = window.localStorage.getItem(`${DRAFT_PREFIX}${modelKey}`);
-    if (!raw) {
-      return null;
-    }
+    if (!raw) return null;
     const parsed = JSON.parse(raw) as StoredDraft;
-    if (!parsed || typeof parsed !== 'object' || !parsed.model) {
-      return null;
-    }
+    if (!parsed?.model) return null;
     return { model: normalizeModelSpec(parsed.model), savedAt: parsed.savedAt || nowTime() };
   } catch {
     return null;
   }
 };
 
-const writeDraft = (modelKey: string, model: ModelSpec): void => {
+const writeDraft = (modelKey: string, model: BusinessModel): void => {
   try {
     window.localStorage.setItem(`${DRAFT_PREFIX}${modelKey}`, JSON.stringify({ model, savedAt: nowTime() }));
   } catch {
-    // 本地存储不可用时只影响刷新恢复，不阻断编辑
+    // 本地存储不可用只影响刷新恢复
   }
 };
 
@@ -91,284 +101,63 @@ const clearDraft = (modelKey: string): void => {
   try {
     window.localStorage.removeItem(`${DRAFT_PREFIX}${modelKey}`);
   } catch {
-    // 忽略
+    // ignore
   }
 };
 
-type StoredPositions = Record<string, { x: number; y: number }>;
-
-const isStoredPoint = (value: unknown): value is { x: number; y: number } =>
-  typeof value === 'object' &&
-  value !== null &&
-  typeof (value as { x?: unknown }).x === 'number' &&
-  typeof (value as { y?: unknown }).y === 'number';
-
-/** 从记录的 layout_json 还原手动节点位置；自动布局结果不入库。 */
-const parseLayout = (layoutJson: unknown): StoredPositions => {
-  if (!layoutJson || typeof layoutJson !== 'object') {
-    return {};
-  }
-  const positionsNode = (layoutJson as { positions?: unknown }).positions;
-  if (!positionsNode || typeof positionsNode !== 'object') {
-    return {};
-  }
-  const positions: StoredPositions = {};
-  Object.entries(positionsNode as Record<string, unknown>).forEach(([code, value]) => {
-    if (isStoredPoint(value)) {
-      positions[code] = { x: value.x, y: value.y };
-    }
-  });
-  return positions;
-};
-
-const STAGE_ORDER: OntologyModelingStage[] = ['entities', 'attributes', 'relations'];
-
-/** 从模型推断已完成阶段：优先读 provenance.stages，旧模型按内容兜底。 */
-const completedStagesOf = (model: ModelSpec): OntologyModelingStage[] => {
-  const declared = (model.provenance as { stages?: unknown } | undefined)?.stages;
-  if (Array.isArray(declared)) {
-    return STAGE_ORDER.filter(stage => declared.includes(stage));
-  }
-  const done: OntologyModelingStage[] = [];
-  if (model.entities.length > 0) {
-    done.push('entities');
-  }
-  if (model.entities.some(entity => entity.attributes.length > 0 || (entity.enumIndividuals?.length ?? 0) > 0)) {
-    done.push('attributes');
-  }
-  if (model.relations.length > 0) {
-    done.push('relations');
-  }
-  return done;
-};
-
-/** 把已完成阶段写进 provenance.stages，随修订落库，刷新后仍能恢复进度。 */
-const markStageCompleted = (model: ModelSpec, stage: OntologyModelingStage): ModelSpec => {
-  const done = completedStagesOf(model);
-  const stages = STAGE_ORDER.filter(item => done.includes(item) || item === stage);
-  return { ...model, provenance: { ...(model.provenance ?? {}), stages } };
-};
-
-/** 已完成阶段 → 下一个待处理阶段序号（1 起；全部完成时为 total+1）。 */
-const nextStageIndex = (done: OntologyModelingStage[], total: number): number => {
-  if (done.includes('relations')) {
-    return total + 1;
-  }
-  if (done.includes('attributes')) {
-    return Math.min(3, total + 1);
-  }
-  if (done.includes('entities')) {
-    return Math.min(2, total + 1);
-  }
-  return 1;
-};
+const tableCellStyle: React.CSSProperties = { padding: '6px 8px', borderBottom: '1px solid rgba(128,128,128,0.25)', verticalAlign: 'top', textAlign: 'left' };
+const tableStyle: React.CSSProperties = { width: '100%', borderCollapse: 'collapse', fontSize: 12 };
+const cardStyle: React.CSSProperties = { border: '1px solid rgba(128,128,128,0.28)', borderRadius: 6, padding: '10px 12px', marginBottom: 10 };
+const badgeStyle: React.CSSProperties = { display: 'inline-block', padding: '1px 6px', borderRadius: 10, background: 'rgba(77,156,247,0.15)', color: '#7cb5ff', fontSize: 11, marginRight: 4 };
 
 const ModelingWorkspace: React.FC = () => {
   const { user } = useAuth();
-  const workspaceUser = user?.username || 'anonymous';
+  const userName = user?.username || 'anonymous';
   const [record, setRecord] = React.useState<BusinessOntologyRecord | null>(null);
   const [records, setRecords] = React.useState<BusinessOntologyRecord[]>([]);
   const [context, setContext] = React.useState<DdlContext | null>(null);
-  const [model, setModel] = React.useState<ModelSpec>(emptyModelSpec);
-  const [baseline, setBaseline] = React.useState<ModelSpec>(emptyModelSpec);
+  const [model, setModel] = React.useState<BusinessModel>(emptyModelSpec);
+  const [baseline, setBaseline] = React.useState<BusinessModel>(emptyModelSpec);
   const [modelName, setModelName] = React.useState('');
-  const [baselineName, setBaselineName] = React.useState('');
-  const [manualLayout, setManualLayout] = React.useState<StoredPositions>({});
-  const [baselineLayout, setBaselineLayout] = React.useState<StoredPositions>({});
-  const [selection, setSelection] = React.useState<Selection>(null);
-  const [issues, setIssues] = React.useState<ValidationIssue[]>([]);
-  const [batches, setBatches] = React.useState<OntologyModelingBatch[]>([]);
-  const [activeBatch, setActiveBatch] = React.useState(1);
+  const [layout, setLayout] = React.useState<Record<string, { x: number; y: number }>>({});
   const [phase, setPhase] = React.useState<Phase>('idle');
   const [progress, setProgress] = React.useState<string | null>(null);
-  const [launcherOpen, setLauncherOpen] = React.useState(false);
-  const [savedAt, setSavedAt] = React.useState<string | null>(null);
-  const [notice, setNotice] = React.useState<string | null>(null);
-  const [showRelations, setShowRelations] = React.useState(false);
-  const [showInspector, setShowInspector] = React.useState(true);
   const [logs, setLogs] = React.useState<ModelingLogEntry[]>([]);
   const [showLogs, setShowLogs] = React.useState(false);
-  const [completedStages, setCompletedStages] = React.useState<OntologyModelingStage[]>([]);
-  const [stageError, setStageError] = React.useState<{ index: number; message: string } | null>(null);
-  /** 节点 / 关系手动新增与编辑弹窗；code 为空表示新增。 */
-  const [entityEditor, setEntityEditor] = React.useState<{ code: string | null } | null>(null);
-  const [relationEditor, setRelationEditor] = React.useState<{ code: string | null } | null>(null);
-  /** 保存/上线前的表重合提示；只提示，不自动合并。 */
-  const [overlapPrompt, setOverlapPrompt] = React.useState<{
-    action: 'save' | 'publish';
-    overlaps: ModelOverlap[];
-  } | null>(null);
-  /** 结果区视图：可编辑画布 / 只读报告。 */
-  const [viewMode, setViewMode] = React.useState<'canvas' | 'report'>('canvas');
+  const [launcherOpen, setLauncherOpen] = React.useState(false);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const [savedAt, setSavedAt] = React.useState<string | null>(null);
+  const [issues, setIssues] = React.useState<ValidationIssue[]>([]);
+  const [instruction, setInstruction] = React.useState('');
+  const [blueprintModal, setBlueprintModal] = React.useState(false);
+  const [blueprintText, setBlueprintText] = React.useState('');
+  const [blueprintIssues, setBlueprintIssues] = React.useState<ValidationIssue[]>([]);
+  const [showModelEditor, setShowModelEditor] = React.useState(false);
+  const [modelEditorText, setModelEditorText] = React.useState('');
+  const [legacyRecord, setLegacyRecord] = React.useState(false);
+  const [viewMode, setViewMode] = React.useState<'graph' | 'detail'>('graph');
+  const [selection, setSelection] = React.useState<{ kind: 'entity' | 'relation'; code: string } | null>(null);
 
-  const rootRef = React.useRef<HTMLDivElement>(null);
-  const modelRef = React.useRef<ModelSpec>(model);
+  const recordRef = React.useRef<BusinessOntologyRecord | null>(null);
+  const contextRef = React.useRef<DdlContext | null>(null);
+  const modelRef = React.useRef<BusinessModel>(model);
   const modelNameRef = React.useRef(modelName);
-  const recordRef = React.useRef<BusinessOntologyRecord | null>(record);
-  const contextRef = React.useRef<DdlContext | null>(context);
-  const batchesRef = React.useRef<OntologyModelingBatch[]>(batches);
-  const activeBatchRef = React.useRef(activeBatch);
-  const manualLayoutRef = React.useRef<StoredPositions>(manualLayout);
-  const undoRef = React.useRef<ModelSpec[]>([]);
-  const redoRef = React.useRef<ModelSpec[]>([]);
-  const lastEditAtRef = React.useRef(0);
+  const layoutRef = React.useRef(layout);
   const logSeq = React.useRef(0);
-  const dirtyRef = React.useRef(false);
+  const blueprintResolverRef = React.useRef<((blueprint: Blueprint | null) => void) | null>(null);
+
+  modelRef.current = model;
+  modelNameRef.current = modelName;
+  layoutRef.current = layout;
+  recordRef.current = record;
+  contextRef.current = context;
 
   const busy = phase !== 'idle';
-  const modelDirty = React.useMemo(() => JSON.stringify(model) !== JSON.stringify(baseline), [model, baseline]);
-  const layoutDirty = React.useMemo(
-    () => JSON.stringify(manualLayout) !== JSON.stringify(baselineLayout),
-    [manualLayout, baselineLayout]
-  );
-  const nameDirty = modelName.trim() !== baselineName;
-  const dirty = modelDirty || layoutDirty || nameDirty;
+  const dirty = React.useMemo(() => JSON.stringify(model) !== JSON.stringify(baseline), [model, baseline]);
 
-  React.useEffect(() => {
-    modelRef.current = model;
-  }, [model]);
-  React.useEffect(() => {
-    modelNameRef.current = modelName;
-  }, [modelName]);
-  React.useEffect(() => {
-    recordRef.current = record;
-  }, [record]);
-  React.useEffect(() => {
-    contextRef.current = context;
-  }, [context]);
-  React.useEffect(() => {
-    batchesRef.current = batches;
-  }, [batches]);
-  React.useEffect(() => {
-    activeBatchRef.current = activeBatch;
-  }, [activeBatch]);
-  React.useEffect(() => {
-    manualLayoutRef.current = manualLayout;
-  }, [manualLayout]);
-  React.useEffect(() => {
-    dirtyRef.current = dirty;
-  }, [dirty]);
-
-  /**
-   * 自动布局只在没有手动位置的节点上生效。
-   * 连接结构未变时复用同一套自动坐标，避免编辑属性（含父概念）触发整图重排与连线重算。
-   */
-  const layoutStructureKey = React.useMemo(
-    () =>
-      model.entities
-        .map(entity =>
-          [
-            entity.entityCode,
-            entity.name,
-            entity.entityKind ?? '',
-            entity.entityNature ?? '',
-            entity.abstract ? '1' : '0',
-            entity.derivationKind ?? '',
-            String(entity.enumIndividuals?.length ?? 0),
-            entity.domainCodes.join(',')
-          ].join('~')
-        )
-        .join('|') +
-      '#' +
-      model.relations
-        .map(relation => `${relation.fromEntity}>${relation.toEntity}:${relation.inverseOf ?? ''}`)
-        .join('|') +
-      '#' +
-      model.domains.map(domain => domain.domainCode).join(','),
-    [model]
-  );
-
-  const autoResult = React.useMemo(
-    () => radialLayout(model, CANVAS_RADIAL_OPTIONS),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [layoutStructureKey]
-  );
-
-  const layout = React.useMemo(() => {
-    const merged: StoredPositions = {};
-    Object.keys(autoResult.positions).forEach(code => {
-      merged[code] = manualLayout[code] ?? autoResult.positions[code] ?? { x: 0, y: 0 };
-    });
-    return merged;
-  }, [autoResult, manualLayout]);
-
-  // 模型里删掉的实体不再保留手动位置
-  React.useEffect(() => {
-    setManualLayout(prev => {
-      const codes = new Set(model.entities.map(entity => entity.entityCode));
-      if (Object.keys(prev).every(code => codes.has(code))) {
-        return prev;
-      }
-      const next: StoredPositions = {};
-      Object.keys(prev).forEach(code => {
-        if (codes.has(code)) {
-          next[code] = prev[code];
-        }
-      });
-      return next;
-    });
-  }, [model]);
-
-  // 本地草稿：编辑 1.2s 后写入；保存成功后移除，避免下次打开误报「未保存草稿」
-  React.useEffect(() => {
-    if (!record) {
-      return;
-    }
-    const modelKey = record.modelKey;
-    if (!dirty) {
-      clearDraft(modelKey);
-      return;
-    }
-    const timer = window.setTimeout(() => writeDraft(modelKey, model), 1200);
-    return () => window.clearTimeout(timer);
-  }, [model, record, dirty]);
-
-  // 选中对象时自动展开检查器，避免右侧只留画布
-  React.useEffect(() => {
-    if (selection) {
-      setShowInspector(true);
-    }
-  }, [selection]);
-
-  /** 记录一条运行日志；超过 500 条时裁掉最早的，避免长时间运行无限增长。 */
   const pushLog = React.useCallback((log: ModelingRunLog): void => {
     logSeq.current += 1;
-    const entry: ModelingLogEntry = {
-      ...log,
-      id: `log${logSeq.current}`,
-      time: nowTime()
-    };
-    setLogs(prev => {
-      const next = [...prev, entry];
-      return next.length > 500 ? next.slice(next.length - 500) : next;
-    });
-  }, []);
-
-  const clearLogs = React.useCallback((): void => {
-    logSeq.current = 0;
-    setLogs([]);
-  }, []);
-
-  /** 所有模型变更的统一入口：写撤销栈、同步 ref、触发渲染。 */
-  const applyModel = React.useCallback((next: ModelSpec, history = true) => {
-    if (history) {
-      // 连续输入（改名等）合并为一步，避免逐字吃掉撤销栈
-      const now = Date.now();
-      if (now - lastEditAtRef.current > 600) {
-        undoRef.current.push(modelRef.current);
-        if (undoRef.current.length > 100) {
-          undoRef.current.shift();
-        }
-      }
-      lastEditAtRef.current = now;
-      redoRef.current = [];
-    } else {
-      undoRef.current = [];
-      redoRef.current = [];
-      lastEditAtRef.current = 0;
-    }
-    modelRef.current = next;
-    setModel(next);
+    setLogs(prev => [...prev.slice(-499), { ...log, id: `log${logSeq.current}`, time: nowTime() }]);
   }, []);
 
   const refreshRecords = React.useCallback(async () => {
@@ -376,1095 +165,751 @@ const ModelingWorkspace: React.FC = () => {
       const res = await ontologyModelingApi.listRecords({ limit: 50 });
       setRecords(res.data.records || []);
     } catch {
-      // 列表失败不影响当前建模
+      // list 失败不影响当前模型
     }
   }, []);
 
-  const resetGenerationState = (): void => {
-    batchesRef.current = [];
-    setBatches([]);
-    activeBatchRef.current = 1;
-    setActiveBatch(1);
-    setStageError(null);
-    clearLogs();
-  };
-
-  const openRecord = React.useCallback(
-    async (modelKey: string): Promise<void> => {
-      try {
-        setPhase('creating');
-        setProgress('正在打开建模记录…');
-        pushLog({ level: 'info', text: `正在打开建模记录 ${modelKey.slice(0, 10)}…` });
-        const res = await ontologyModelingApi.getRecord(modelKey);
-        const next = res.data;
-        const savedModel = normalizeModelSpec(next.ontologyJson ?? emptyModelSpec());
-        const savedLayout = parseLayout(next.layoutJson);
-        recordRef.current = next;
-        setRecord(next);
-        contextRef.current = next.tableJson;
-        setContext(next.tableJson);
-        setBaseline(savedModel);
-        setModelName(next.modelName ?? next.title);
-        setBaselineName(next.modelName ?? next.title);
-        setBaselineLayout(savedLayout);
-        setManualLayout(savedLayout);
-        setIssues([]);
-        resetGenerationState();
-        setSelection(null);
-        setEntityEditor(null);
-        setRelationEditor(null);
-        setNotice(null);
-        const draft = readDraft(modelKey);
-        applyModel(draft ? draft.model : savedModel, false);
-        setSavedAt(
-          next.updatedAt ? new Date(next.updatedAt).toLocaleTimeString('zh-CN', { hour12: false }) : null
-        );
-        try {
-          window.localStorage.setItem(LAST_RECORD_KEY, modelKey);
-        } catch {
-          // 忽略
-        }
-        // 恢复阶段进度：按已落库的 provenance.stages（旧模型按内容兜底）定位下一阶段。
-        const planned = await planOntologyModelingBatches(next.tableJson);
-        batchesRef.current = planned.batches;
-        setBatches(planned.batches);
-        const done = completedStagesOf(draft ? draft.model : savedModel);
-        setCompletedStages(done);
-        const index = Math.min(nextStageIndex(done, planned.batches.length), planned.batches.length + 1);
-        activeBatchRef.current = index;
-        setActiveBatch(index);
-        pushLog({ level: 'info', text: `「${next.title}」已打开，V${next.bmVersion} ${bmStatusLabel(next.bmStatus)}` });
-      } catch (error) {
-        pushLog({ level: 'error', text: `打开建模记录失败：${errorText(error)}` });
-      } finally {
-        setPhase('idle');
-        setProgress(null);
-      }
-    },
-    [applyModel, pushLog]
-  );
-
-  const createRecord = React.useCallback(
-    async (payload: SessionCreatePayload): Promise<void> => {
-      try {
-        setPhase('creating');
-        setProgress('正在构建设模上下文…');
-        pushLog({
-          level: 'info',
-          text: `正在构建设模上下文：${payload.databaseName}／${payload.tables.length} 张表`,
-          detail: payload.tables.slice(0, 8).join('、') + (payload.tables.length > 8 ? ` 等 ${payload.tables.length} 张` : '')
-        });
-        const contextRes = await ontologyModelingApi.buildDdlContext({
-          datasourceId: payload.datasourceId,
-          databaseName: payload.databaseName,
-          tables: payload.tables
-        });
-        const nextContext = contextRes.data;
-        pushLog({ level: 'success', text: `表上下文已加载：${nextContext.tables.length} 张表` });
-        setProgress('正在打开建模记录…');
-        const result = await ontologyModelingApi.openRecord({
-          modelName: payload.modelName,
-          tableJson: nextContext,
-          ontologyJson: emptyModelSpec(),
-          layoutJson: { positions: {} }
-        });
-        const created = result.data.record;
-        const savedModel = normalizeModelSpec(created.ontologyJson ?? emptyModelSpec());
-        const savedLayout = parseLayout(created.layoutJson);
-        contextRef.current = nextContext;
-        setContext(nextContext);
-        recordRef.current = created;
-        setRecord(created);
-        setBaseline(savedModel);
-        setModelName(created.modelName ?? created.title);
-        setBaselineName(created.modelName ?? created.title);
-        setBaselineLayout(savedLayout);
-        setManualLayout(savedLayout);
-        applyModel(savedModel, false);
-        resetGenerationState();
-        setCompletedStages([]);
-        setIssues([]);
-        setSelection(null);
-        setEntityEditor(null);
-        setRelationEditor(null);
-        setSavedAt(null);
-        setNotice(null);
-        setLauncherOpen(false);
-        pushLog({
-          level: 'success',
-          text: result.data.changed
-            ? `已创建建模记录 ${created.modelKey.slice(0, 10)}（V${created.bmVersion} 草稿）`
-            : `已存在相同表集合的建模记录，已打开 ${created.modelKey.slice(0, 10)}（V${created.bmVersion}）`
-        });
-        try {
-          window.localStorage.setItem(LAST_RECORD_KEY, created.modelKey);
-        } catch {
-          // 忽略
-        }
-        if (nextContext.tables.length > 0) {
-          const planned = await planOntologyModelingBatches(nextContext);
-          batchesRef.current = planned.batches;
-          setBatches(planned.batches);
-          const done = completedStagesOf(savedModel);
-          setCompletedStages(done);
-          const index = Math.min(nextStageIndex(done, planned.batches.length), planned.batches.length + 1);
-          activeBatchRef.current = index;
-          setActiveBatch(index);
-        }
-        await refreshRecords();
-      } catch (error) {
-        pushLog({ level: 'error', text: `创建建模记录失败：${errorText(error)}` });
-        setNotice(errorText(error));
-      } finally {
-        setPhase('idle');
-        setProgress(null);
-      }
-    },
-    [applyModel, pushLog, refreshRecords]
-  );
-
-  const findOverlaps = React.useCallback(async (): Promise<ModelOverlap[]> => {
-    const current = recordRef.current;
-    const currentContext = contextRef.current;
-    if (!current || !currentContext) {
-      return [];
-    }
+  const openRecord = React.useCallback(async (modelKey: string): Promise<void> => {
     try {
-      const res = await ontologyModelingApi.checkOverlaps({
-        tableJson: currentContext,
-        excludeModelKey: current.modelKey
-      });
-      return res.data || [];
-    } catch {
-      // 重合检测失败不阻断保存/上线，只跳过提示。
-      return [];
-    }
-  }, []);
-
-  const saveRecord = React.useCallback(async (skipOverlapCheck = false): Promise<boolean> => {
-    const current = recordRef.current;
-    const currentContext = contextRef.current;
-    if (!current || !currentContext) {
-      return false;
-    }
-    if (current.mergedInto) {
-      setNotice(`模型已合并到 ${current.mergedInto}，源模型只读`);
-      return false;
-    }
-    if (!skipOverlapCheck) {
-      const overlaps = await findOverlaps();
-      if (overlaps.length > 0) {
-        setOverlapPrompt({ action: 'save', overlaps });
-        return false;
-      }
-    }
-    const res = await ontologyModelingApi.saveDraft({
-      modelKey: current.modelKey,
-      modelName: modelNameRef.current.trim(),
-      tableJson: currentContext,
-      ontologyJson: modelRef.current,
-      layoutJson: { positions: manualLayoutRef.current },
-      expectedVersion: current.bmVersion
-    });
-    const next = res.data.record;
-    recordRef.current = next;
-    setRecord(next);
-    setBaseline(modelRef.current);
-    setBaselineName(next.modelName ?? modelNameRef.current.trim());
-    setBaselineLayout(manualLayoutRef.current);
-    setSavedAt(nowTime());
-    clearDraft(next.modelKey);
-    return true;
-  }, [findOverlaps]);
-
-  const ensureSaved = React.useCallback(async (skipOverlapCheck = false): Promise<boolean> => {
-    if (!dirtyRef.current) {
-      return true;
-    }
-    setPhase('saving');
-    setProgress('正在保存…');
-    try {
-      return await saveRecord(skipOverlapCheck);
+      setPhase('creating');
+      setProgress('正在打开建模记录…');
+      const res = await ontologyModelingApi.getRecord(modelKey);
+      const next = res.data;
+      const rawModel = next.ontologyJson ?? emptyModelSpec();
+      const legacy = Boolean(
+        (next.schemaVersion && next.schemaVersion !== 'business-model/v2') ||
+        (rawModel && typeof rawModel === 'object' && (rawModel as { schemaVersion?: string }).schemaVersion &&
+          (rawModel as { schemaVersion?: string }).schemaVersion !== 'business-model/v2')
+      );
+      setLegacyRecord(legacy);
+      const savedModel = legacy ? emptyModelSpec() : normalizeModelSpec(rawModel);
+      const positions = (next.layoutJson && typeof next.layoutJson === 'object' && 'positions' in (next.layoutJson as object))
+        ? ((next.layoutJson as { positions?: Record<string, { x: number; y: number }> }).positions ?? {})
+        : {};
+      setRecord(next);
+      setContext(next.tableJson);
+      setModelName(next.modelName ?? next.title ?? '');
+      setLayout(positions);
+      setIssues([]);
+      setNotice(legacy ? '该记录为旧版 model-spec/v1 模型，已停用编辑/校验/上线，请新建 v2 模型重新建模' : null);
+      const draft = legacy ? null : readDraft(modelKey);
+      const editable = draft ? draft.model : savedModel;
+      setModel(editable);
+      setBaseline(savedModel);
+      setSavedAt(next.updatedAt ? new Date(next.updatedAt).toLocaleTimeString('zh-CN', { hour12: false }) : null);
+      try { window.localStorage.setItem(LAST_RECORD_KEY, modelKey); } catch { /* ignore */ }
+      pushLog({ level: legacy ? 'warn' : 'success', text: legacy ? `旧版模型 ${modelKey} 只读` : `已打开「${next.title}」V${next.bmVersion} ${statusLabel(next)}` });
     } catch (error) {
-      pushLog({ level: 'error', text: `保存失败：${errorText(error)}` });
-      setNotice(errorText(error));
-      return false;
-    } finally {
-      setPhase('idle');
-      setProgress(null);
-    }
-  }, [pushLog, saveRecord]);
-
-  const runModelForBatch = React.useCallback(
-    async (index: number, plan: OntologyModelingBatch[], instruction?: string): Promise<void> => {
-      const currentContext = contextRef.current;
-      if (!currentContext) {
-        return;
-      }
-      const stage = plan[index - 1]?.stage ?? 'entities';
-      const stageName = plan[index - 1]?.domainName ?? '建模';
-      const tableCount = plan[index - 1]?.tableAssetIds.length ?? currentContext.tables.length;
-      const startedAt = Date.now();
-      setStageError(null);
-      setPhase('generating');
-      setProgress(`正在生成${stageName}阶段 ${index}/${plan.length}…`);
-      setShowLogs(true);
-      pushLog({
-        level: 'info',
-        stage,
-        text: `开始第 ${index}/${plan.length} 阶段：${stageName}`,
-        detail: `共 ${tableCount} 张表，按 unit 逐个生成并合并`
-      });
-      try {
-        const result = await runOntologyModeling({
-          modelKey: recordRef.current?.modelKey ?? '',
-          userName: workspaceUser,
-          ddlDigest: currentContext.digest,
-          databaseName: currentContext.databaseName,
-          datasourceId: currentContext.datasourceId,
-          currentModel: modelRef.current,
-          stage,
-          ...(instruction ? { instruction } : {}),
-          onLog: pushLog
-        });
-        applyModel(markStageCompleted(result.model, stage));
-        setCompletedStages(prev => (prev.includes(stage) ? prev : [...prev, stage]));
-        activeBatchRef.current = index + 1;
-        setActiveBatch(index + 1);
-        const elapsed = Math.max(1, Math.round((Date.now() - startedAt) / 1000));
-        pushLog({
-          level: 'success',
-          stage,
-          text: `${stageName}阶段 ${index}/${plan.length} 完成：实体 ${result.model.entities.length} 个、关系 ${result.model.relations.length} 条`,
-          detail: `耗时 ${elapsed}s`
-        });
-        if (result.model.entities.length === 0 && result.model.relations.length === 0) {
-          pushLog({ level: 'warn', stage, text: `${stageName}阶段未产出实体或关系` });
-        }
-        try {
-          setPhase('saving');
-          setProgress('正在保存本阶段结果…');
-          pushLog({ level: 'info', stage, text: '正在保存本阶段结果…' });
-          await saveRecord(true);
-          pushLog({ level: 'success', stage, text: `本阶段结果已保存为 V${recordRef.current?.bmVersion ?? 0}` });
-        } catch (error) {
-          pushLog({ level: 'error', stage, text: `本阶段结果自动保存失败：${errorText(error)}` });
-          setNotice('本阶段结果未保存到后端，请手动保存');
-          setStageError({ index, message: `本阶段结果自动保存失败：${errorText(error)}` });
-        }
-      } catch (error) {
-        pushLog({ level: 'error', stage, text: `${stageName}阶段生成失败：${errorText(error)}` });
-        setNotice(errorText(error));
-        setStageError({ index, message: errorText(error) });
-      } finally {
-        setPhase('idle');
-        setProgress(null);
-      }
-    },
-    [applyModel, pushLog, saveRecord, workspaceUser]
-  );
-
-  const planBatches = React.useCallback(async (): Promise<OntologyModelingBatch[] | null> => {
-    const currentContext = contextRef.current;
-    if (!currentContext) {
-      return null;
-    }
-    setPhase('planning');
-    setProgress('正在规划建模阶段…');
-    pushLog({ level: 'info', text: '正在规划建模阶段（实体类 → 属性 → 关系）…' });
-    try {
-      const planned = await planOntologyModelingBatches(currentContext);
-      batchesRef.current = planned.batches;
-      setBatches(planned.batches);
-      const done = completedStagesOf(modelRef.current);
-      setCompletedStages(done);
-      const index = Math.min(nextStageIndex(done, planned.batches.length), planned.batches.length + 1);
-      activeBatchRef.current = index;
-      setActiveBatch(index);
-      pushLog({
-        level: 'success',
-        text: `阶段规划完成：${planned.batches.map(batch => batch.domainName).join(' → ')}`,
-        detail: `共 ${currentContext.tables.length} 张表`
-      });
-      return planned.batches;
-    } catch (error) {
-      pushLog({ level: 'error', text: `阶段规划失败：${errorText(error)}` });
-      setNotice(errorText(error));
-      setStageError({ index: 1, message: `阶段规划失败：${errorText(error)}` });
-      return null;
+      setNotice(`打开建模记录失败：${errorText(error)}`);
+      pushLog({ level: 'error', text: `打开建模记录失败：${errorText(error)}` });
     } finally {
       setPhase('idle');
       setProgress(null);
     }
   }, [pushLog]);
 
-  const startGeneration = React.useCallback(
-    async (): Promise<void> => {
-      if (!recordRef.current) {
-        setLauncherOpen(true);
-        return;
-      }
-      if (busy) {
-        return;
-      }
-      if (!contextRef.current) {
-        setNotice('请先选择包含 DDL 上下文的模型记录，再使用从表生成初稿或手工编辑。');
-        return;
-      }
-      let plan = batchesRef.current;
-      if (plan.length === 0) {
-        const planned = await planBatches();
-        if (!planned) {
-          return;
-        }
-        plan = planned;
-      }
-      const index = activeBatchRef.current || 1;
-      if (index > plan.length) {
-        return;
-      }
-      await runModelForBatch(index, plan);
-    },
-    [busy, planBatches, runModelForBatch]
-  );
+  const createRecord = React.useCallback(async (payload: SessionCreatePayload): Promise<void> => {
+    try {
+      setPhase('creating');
+      setProgress('正在构建设模上下文…');
+      pushLog({ level: 'info', text: `构建设模上下文：${payload.databaseName}／${payload.tables.length} 张表` });
+      const contextRes = await ontologyModelingApi.buildDdlContext({
+        datasourceId: payload.datasourceId,
+        databaseName: payload.databaseName,
+        tables: payload.tables
+      });
+      const nextContext = contextRes.data;
+      const result = await ontologyModelingApi.openRecord({
+        modelName: payload.modelName,
+        tableJson: nextContext,
+        ontologyJson: emptyModelSpec(),
+        layoutJson: { positions: {} },
+        createV2: true
+      });
+      const created = result.data.record;
+      const raw = created.ontologyJson ?? emptyModelSpec();
+      const legacy = Boolean((raw as { schemaVersion?: string }).schemaVersion && (raw as { schemaVersion?: string }).schemaVersion !== 'business-model/v2');
+      const nextModel = legacy ? emptyModelSpec() : normalizeModelSpec(raw);
+      setRecord(created);
+      setContext(nextContext);
+      setModelName(created.modelName ?? created.title ?? payload.modelName);
+      setLayout({});
+      setModel(nextModel);
+      setBaseline(nextModel);
+      setLegacyRecord(legacy);
+      setIssues([]);
+      setNotice(legacy ? '该表集合存在旧版 v1 模型，请后端启用 v2 新建路径或更换表集合' : null);
+      setLauncherOpen(false);
+      setSavedAt(null);
+      try { window.localStorage.setItem(LAST_RECORD_KEY, created.modelKey); } catch { /* ignore */ }
+      await refreshRecords();
+      pushLog({ level: legacy ? 'warn' : 'success', text: legacy ? '打开到旧版模型，只读' : `已创建建模记录 ${created.modelKey}` });
+    } catch (error) {
+      setNotice(`创建建模记录失败：${errorText(error)}`);
+      pushLog({ level: 'error', text: `创建建模记录失败：${errorText(error)}` });
+    } finally {
+      setPhase('idle');
+      setProgress(null);
+    }
+  }, [pushLog, refreshRecords]);
 
-  const confirmBatch = React.useCallback(async (): Promise<void> => {
-    const plan = batchesRef.current;
-    if (!recordRef.current || plan.length === 0) {
-      return;
-    }
-    const generated = activeBatchRef.current - 1;
-    if (generated < 1) {
-      return;
-    }
-    const saved = await ensureSaved();
-    if (!saved) {
-      return;
-    }
-    if (generated >= plan.length) {
-      activeBatchRef.current = plan.length + 1;
-      setActiveBatch(plan.length + 1);
-      return;
-    }
-    activeBatchRef.current = generated + 1;
-    setActiveBatch(generated + 1);
-    await runModelForBatch(generated + 1, plan);
-  }, [ensureSaved, runModelForBatch]);
+  React.useEffect(() => {
+    void refreshRecords();
+    const last = window.localStorage.getItem(LAST_RECORD_KEY);
+    if (last) void openRecord(last);
+  }, [openRecord, refreshRecords]);
 
-  const regenerateBatch = React.useCallback(async (): Promise<void> => {
-    const plan = batchesRef.current;
-    if (!recordRef.current || plan.length === 0) {
-      return;
-    }
-    const index = activeBatchRef.current - 1 >= 1 ? activeBatchRef.current - 1 : 1;
-    await runModelForBatch(index, plan);
-  }, [runModelForBatch]);
+  React.useEffect(() => {
+    if (!record || legacyRecord) return;
+    const timer = window.setTimeout(() => {
+      if (dirty) writeDraft(record.modelKey, model);
+      else clearDraft(record.modelKey);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [dirty, legacyRecord, model, record]);
 
-  const validateModel = React.useCallback(async (): Promise<void> => {
+  const saveModel = React.useCallback(async (silent = false): Promise<boolean> => {
     const current = recordRef.current;
-    if (!current) {
+    const currentContext = contextRef.current;
+    if (!current || !currentContext) return false;
+    if (legacyRecord) {
+      setNotice('旧版 v1 模型只读，不能保存');
+      return false;
+    }
+    setPhase('saving');
+    setProgress('正在保存…');
+    try {
+      const res = await ontologyModelingApi.saveDraft({
+        modelKey: current.modelKey,
+        modelName: modelNameRef.current.trim() || current.title,
+        tableJson: currentContext,
+        ontologyJson: modelRef.current,
+        layoutJson: { positions: layoutRef.current },
+        expectedVersion: current.bmVersion
+      });
+      const next = res.data.record;
+      setRecord(next);
+      setBaseline(modelRef.current);
+      setSavedAt(nowTime());
+      clearDraft(next.modelKey);
+      if (!silent) pushLog({ level: 'success', text: `已保存 V${next.bmVersion}（${res.data.changed ? '已更新' : '无变更'}）` });
+      await refreshRecords();
+      return true;
+    } catch (error) {
+      setNotice(`保存失败：${errorText(error)}`);
+      pushLog({ level: 'error', text: `保存失败：${errorText(error)}` });
+      return false;
+    } finally {
+      setPhase('idle');
+      setProgress(null);
+    }
+  }, [legacyRecord, pushLog, refreshRecords]);
+
+  const startGeneration = React.useCallback(async (): Promise<void> => {
+    const current = recordRef.current;
+    const currentContext = contextRef.current;
+    if (!current || !currentContext) return;
+    if (legacyRecord) {
+      setNotice('旧版 v1 模型只读，请新建 v2 模型');
       return;
     }
-    if (!(await ensureSaved())) {
+    if (dirty) {
+      const saved = await saveModel(true);
+      if (!saved) return;
+    }
+    setPhase('generating');
+    setProgress('正在执行建模流水线…');
+    setShowLogs(true);
+    setNotice(null);
+    setIssues([]);
+    pushLog({ level: 'info', stage: 'pipeline', text: '开始业务本体建模 v2：事实抽取 → 全局蓝图 → 单元细化 → 校对编译' });
+    try {
+      const result = await runOntologyModelingV2({
+        modelKey: current.modelKey,
+        userName,
+        context: currentContext,
+        ddlDigest: currentContext.digest,
+        databaseName: currentContext.databaseName,
+        instruction: instruction.trim() || undefined,
+        onLog: log => {
+          pushLog(log);
+          if (log.text) setProgress(log.text);
+        },
+        confirmBlueprint: (blueprint) => new Promise<Blueprint | null>(resolve => {
+          blueprintResolverRef.current = resolve;
+          setBlueprintText(JSON.stringify(blueprint, null, 2));
+          const check = validateBlueprint(blueprint, currentContext, { facts: extractFactBase(currentContext) });
+          setBlueprintIssues(check.issues as unknown as ValidationIssue[]);
+          setBlueprintModal(true);
+          setProgress('等待确认全局蓝图…');
+          setPhase('idle');
+        }),
+        options: {
+          enableReconciliation: 'auto',
+          maxUnitConcurrency: 4,
+          blueprintTimeoutMs: 150_000,
+          unitTimeoutMs: 150_000,
+          reconcileTimeoutMs: 90_000
+        }
+      });
+      setModel(result.model);
+      setBaseline(result.model);
+      setViewMode('graph');
+      modelRef.current = result.model;
+      // 自动保存 v2 草稿
+      const saveRes = await ontologyModelingApi.saveDraft({
+        modelKey: current.modelKey,
+        modelName: modelNameRef.current.trim() || current.title,
+        tableJson: currentContext,
+        ontologyJson: result.model,
+        layoutJson: { positions: layoutRef.current },
+        expectedVersion: recordRef.current?.bmVersion ?? current.bmVersion
+      }).catch(() => null);
+      if (saveRes?.data?.record) {
+        setRecord(saveRes.data.record);
+        setSavedAt(nowTime());
+        await refreshRecords();
+      }
+      pushLog({ level: 'success', stage: 'pipeline', text: `生成完成并已保存草稿：实体 ${result.model.entities.length} 个、关系 ${result.model.relations.length} 条` });
+    } catch (error) {
+      const message = errorText(error);
+      if (/取消/.test(message)) {
+        pushLog({ level: 'warn', text: '已取消建模' });
+      } else {
+        setNotice(`建模失败：${message}`);
+        pushLog({ level: 'error', text: `建模失败：${message}` });
+      }
+    } finally {
+      blueprintResolverRef.current = null;
+      setPhase('idle');
+      setProgress(null);
+    }
+  }, [instruction, legacyRecord, pushLog, refreshRecords, saveModel, userName]);
+
+  const confirmBlueprint = (): void => {
+    const currentContext = contextRef.current;
+    if (!currentContext) return;
+    let parsed: Blueprint;
+    try {
+      parsed = JSON.parse(blueprintText) as Blueprint;
+    } catch (error) {
+      setBlueprintIssues([{ code: 'E_BLUEPRINT_JSON', severity: 'error', path: '/', message: `蓝图 JSON 解析失败：${errorText(error)}` }]);
       return;
+    }
+    const checked = validateBlueprint(parsed, currentContext, { facts: extractFactBase(currentContext) });
+    setBlueprintIssues(checked.issues as unknown as ValidationIssue[]);
+    if (!checked.ok) return;
+    setBlueprintModal(false);
+    setPhase('generating');
+    const resolve = blueprintResolverRef.current;
+    blueprintResolverRef.current = null;
+    resolve?.({ ...parsed, status: 'confirmed' });
+  };
+
+  const cancelBlueprint = (): void => {
+    setBlueprintModal(false);
+    const resolve = blueprintResolverRef.current;
+    blueprintResolverRef.current = null;
+    resolve?.(null);
+  };
+
+  const validateCurrent = React.useCallback(async (): Promise<void> => {
+    if (!recordRef.current || !contextRef.current) return;
+    if (dirty) {
+      const saved = await saveModel(true);
+      if (!saved) return;
     }
     setPhase('validating');
     setProgress('正在校验模型…');
     try {
-      const res = await ontologyModelingApi.validateRecord(current.modelKey);
-      setIssues(res.data.issues ?? []);
+      const res = await ontologyModelingApi.validateRecord(recordRef.current.modelKey);
+      setIssues((res.data.issues ?? []) as ValidationIssue[]);
+      const errors = (res.data.issues ?? []).filter(issue => issue.severity === 'error' || issue.severity === 'conflict').length;
+      pushLog({ level: res.data.ok ? 'success' : 'warn', text: res.data.ok ? '模型校验通过' : `模型校验发现 ${errors} 个阻断问题` });
     } catch (error) {
+      setNotice(`校验失败：${errorText(error)}`);
       pushLog({ level: 'error', text: `校验失败：${errorText(error)}` });
     } finally {
       setPhase('idle');
       setProgress(null);
     }
-  }, [ensureSaved, pushLog]);
+  }, [pushLog, saveModel]);
 
-  /** 上线：先自动保存本地编辑（无变更跳过），再把 ontology_json 物化到 assets_info/assets_history。 */
-  const publishModel = React.useCallback(async (skipOverlapCheck = false): Promise<void> => {
-    if (!recordRef.current) {
+  const publishCurrent = React.useCallback(async (): Promise<void> => {
+    if (!recordRef.current) return;
+    if (legacyRecord) {
+      setNotice('旧版 v1 模型不可上线');
       return;
     }
-    if (recordRef.current.mergedInto) {
-      setNotice(`模型已合并到 ${recordRef.current.mergedInto}，源模型只读`);
-      return;
-    }
-    if (!skipOverlapCheck) {
-      const overlaps = await findOverlaps();
-      if (overlaps.length > 0) {
-        setOverlapPrompt({ action: 'publish', overlaps });
-        return;
-      }
-    }
-    if (!(await ensureSaved(true))) {
-      return;
-    }
-    const latest = recordRef.current;
-    if (!latest) {
-      return;
+    if (dirty) {
+      const saved = await saveModel(true);
+      if (!saved) return;
     }
     setPhase('publishing');
-    setProgress('正在上线…');
+    setProgress('正在上线模型…');
     try {
-      const res = await ontologyModelingApi.publishRecord(latest.modelKey, latest.bmVersion);
-      const next = res.data;
-      recordRef.current = next;
-      setRecord(next);
-      setBaseline(modelRef.current);
-      setBaselineName(next.modelName ?? modelNameRef.current.trim());
-      setBaselineLayout(manualLayoutRef.current);
-      setSavedAt(nowTime());
-      setNotice(`模型 V${next.bmVersion} 已上线，实体/关系/术语已物化并自动审批；还需到「知识库 → 发布中心」执行全局发布。`);
-      pushLog({ level: 'success', text: `已上线 V${next.bmVersion}（资产已物化并自动审批；全局发布请到发布中心）` });
+      const res = await ontologyModelingApi.publishRecord(recordRef.current.modelKey, recordRef.current.bmVersion);
+      setRecord(res.data);
       await refreshRecords();
+      pushLog({ level: 'success', text: `模型已上线 V${res.data.bmVersion}` });
+      setNotice(null);
     } catch (error) {
+      setNotice(`上线失败：${errorText(error)}`);
       pushLog({ level: 'error', text: `上线失败：${errorText(error)}` });
-      setNotice(errorText(error));
     } finally {
       setPhase('idle');
       setProgress(null);
     }
-  }, [ensureSaved, findOverlaps, pushLog, refreshRecords]);
+  }, [legacyRecord, pushLog, refreshRecords, saveModel]);
 
-  const resolveOverlapPrompt = React.useCallback(async (action: 'save' | 'publish'): Promise<void> => {
-    setOverlapPrompt(null);
-    if (action === 'save') {
-      await saveRecord(true);
-    } else {
-      await publishModel(true);
+  const applyModelEditor = (): void => {
+    try {
+      const parsed = JSON.parse(modelEditorText);
+      const next = normalizeModelSpec(parsed);
+      setModel(next);
+      setShowModelEditor(false);
+      setNotice(null);
+    } catch (error) {
+      setNotice(`模型 JSON 解析失败：${errorText(error)}`);
     }
-  }, [publishModel, saveRecord]);
+  };
 
-  const openOverlapModel = React.useCallback(async (modelKey: string): Promise<void> => {
-    setOverlapPrompt(null);
-    setLauncherOpen(false);
-    if (recordRef.current && dirtyRef.current) {
-      const saved = await saveRecord(true);
-      if (!saved) {
-        return;
-      }
-    }
-    await openRecord(modelKey);
-  }, [openRecord, saveRecord]);
-
-  const saveCheckpoint = React.useCallback(async (force = false): Promise<void> => {
-    if (!recordRef.current) {
+  const handleSelectRecord = (value: string): void => {
+    if (value === '__new__') {
+      setLauncherOpen(true);
       return;
     }
-    // 点击“保存”允许无变更强制提交一次，用于旧草稿归一化后的证据修复落库；
-    // 快捷键与上线前自动保存仍按 dirty 状态跳过。
-    if (force) {
-      await saveRecord(false);
-      return;
-    }
-    await ensureSaved();
-  }, [ensureSaved, saveRecord]);
+    if (value) void openRecord(value);
+  };
 
-  const draftFromTables = React.useCallback((): void => {
-    const currentContext = contextRef.current;
-    if (!currentContext) {
-      return;
-    }
-    const next =
-      modelRef.current.entities.length === 0
-        ? addMissingEntitiesFromContext(emptyModelSpec(), currentContext)
-        : addMissingEntitiesFromContext(modelRef.current, currentContext);
-    applyModel(next);
-  }, [applyModel]);
-
-  const undo = React.useCallback((): void => {
-    const previous = undoRef.current.pop();
-    if (!previous) {
-      return;
-    }
-    redoRef.current.push(modelRef.current);
-    modelRef.current = previous;
-    lastEditAtRef.current = 0;
-    setModel(previous);
-  }, []);
-
-  const redo = React.useCallback((): void => {
-    const next = redoRef.current.pop();
-    if (!next) {
-      return;
-    }
-    undoRef.current.push(modelRef.current);
-    modelRef.current = next;
-    lastEditAtRef.current = 0;
-    setModel(next);
-  }, []);
-
-  const deleteEntity = React.useCallback(
-    (entityCode: string): void => {
-      const entity = modelRef.current.entities.find(item => item.entityCode === entityCode);
-      if (!entity) {
-        return;
-      }
-      const relations = modelRef.current.relations.filter(
-        relation => relation.fromEntity === entityCode || relation.toEntity === entityCode
-      );
-      const confirmed = window.confirm(`删除实体「${entity.name || entityCode}」？将同时删除 ${relations.length} 条相关关系，可撤销。`);
-      if (!confirmed) {
-        return;
-      }
-      applyModel({
-        ...modelRef.current,
-        entities: modelRef.current.entities.filter(item => item.entityCode !== entityCode),
-        relations: modelRef.current.relations.filter(relation => relation.fromEntity !== entityCode && relation.toEntity !== entityCode)
-      });
-      setSelection(null);
-    },
-    [applyModel]
-  );
-
-  const deleteRelation = React.useCallback(
-    (relationCode: string): void => {
-      applyModel({
-        ...modelRef.current,
-        relations: modelRef.current.relations.filter(relation => relation.relationCode !== relationCode)
-      });
-      setSelection(null);
-    },
-    [applyModel]
-  );
-
-  const createRelation = React.useCallback(
-    (fromEntity: string, toEntity: string): void => {
-      const current = modelRef.current;
-      const existing = new Set(current.relations.map(relation => relation.relationCode));
-      let code = `${fromEntity}_ref_${toEntity}`;
-      let index = 2;
-      while (existing.has(code)) {
-        code = `${fromEntity}_ref_${toEntity}_${index}`;
-        index += 1;
-      }
-      const from = current.entities.find(entity => entity.entityCode === fromEntity);
-      const to = current.entities.find(entity => entity.entityCode === toEntity);
-      applyModel({
-        ...current,
-        relations: [
-          ...current.relations,
-          {
-            relationCode: code,
-            name: `${from?.name ?? fromEntity} 关联 ${to?.name ?? toEntity}`,
-            fromEntity,
-            toEntity,
-            cardinality: 'many_to_one',
-            optional: false,
-            evidence: []
-          }
-        ]
-      });
-      setSelection({ kind: 'relation', code });
-    },
-    [applyModel]
-  );
-
-  const openEntityEditor = React.useCallback((code?: string): void => setEntityEditor({ code: code ?? null }), []);
-  const openRelationEditor = React.useCallback((code?: string): void => setRelationEditor({ code: code ?? null }), []);
-
-  const saveEntity = React.useCallback(
-    (next: ModelSpecEntity): void => {
-      const editingCode = entityEditor?.code ?? null;
-      const current = modelRef.current;
-      if (editingCode != null) {
-        applyModel({
-          ...current,
-          entities: current.entities.map(entity => (entity.entityCode === editingCode ? next : entity))
-        });
-      } else {
-        applyModel({ ...current, entities: [...current.entities, next] });
-      }
-      setSelection({ kind: 'entity', code: next.entityCode });
-      setEntityEditor(null);
-    },
-    [applyModel, entityEditor]
-  );
-
-  const saveRelation = React.useCallback(
-    (next: ModelSpecRelation): void => {
-      const editingCode = relationEditor?.code ?? null;
-      const current = modelRef.current;
-      if (editingCode != null) {
-        applyModel({
-          ...current,
-          relations: current.relations.map(relation => (relation.relationCode === editingCode ? next : relation))
-        });
-      } else {
-        applyModel({ ...current, relations: [...current.relations, next] });
-      }
-      setSelection({ kind: 'relation', code: next.relationCode });
-      setRelationEditor(null);
-    },
-    [applyModel, relationEditor]
-  );
-
-  // 快捷键：保存检查点 / 撤销 / 重做（输入框内保留原生行为）
-  React.useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      const root = rootRef.current;
-      if (!root || root.getClientRects().length === 0) {
-        return;
-      }
-      const meta = event.metaKey || event.ctrlKey;
-      if (!meta) {
-        return;
-      }
-      if (event.key.toLowerCase() === 's') {
-        event.preventDefault();
-        void saveCheckpoint();
-        return;
-      }
-      const target = event.target as HTMLElement | null;
-      const editing =
-        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
-      if (editing) {
-        return;
-      }
-      if (event.key.toLowerCase() === 'z') {
-        event.preventDefault();
-        if (event.shiftKey) {
-          redo();
-        } else {
-          undo();
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [redo, saveCheckpoint, undo]);
-
-  // 启动：恢复上次建模记录，并加载记录列表
-  React.useEffect(() => {
-    let alive = true;
-    void (async () => {
-      await refreshRecords();
-      let last: string | null = null;
-      try {
-        last = window.localStorage.getItem(LAST_RECORD_KEY);
-      } catch {
-        last = null;
-      }
-      if (alive && last) {
-        await openRecord(last);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-    // 只在挂载时执行一次
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const total = batches.length;
-  const generated = Math.max(0, activeBatch - 1);
-  const allDone = total > 0 && generated >= total;
-  const currentBatchIndex = Math.min(Math.max(activeBatch, 1), Math.max(total, 1));
-  const currentBatch = batches[currentBatchIndex - 1];
-  const stageProgress = React.useMemo(
-    () => ({
-      entities: completedStages.includes('entities'),
-      attributes: completedStages.includes('attributes'),
-      relations: completedStages.includes('relations')
-    }),
-    [completedStages]
-  );
-  const errorCount = issues.filter(issue => issue.severity === 'error' || issue.severity === 'conflict').length;
-  const relationGroups = uniqueRelationCount(model);
-  const individualCount = model.entities.reduce((sum, entity) => sum + (entity.enumIndividuals?.length ?? 0), 0);
-  const selectionLabel = selection ? (selection.kind === 'entity' ? `实体 ${selection.code}` : `关系 ${selection.code}`) : '未选中';
-  const statusText =
-    notice ||
-    (record ? `已选 ${selectionLabel} · ${dirty ? '未保存 · 已本地备份' : '已保存'}${savedAt ? ` · ${savedAt}` : ''}` : '尚未创建建模记录');
+  const stats = model.meta?.stats;
+  const openQuestions = model.openQuestions ?? [];
+  const tableMappings = model.tableMappings ?? [];
+  const canvasModel = React.useMemo(() => toCanvasModel(model), [model]);
+  const autoLayout = React.useMemo(() => radialLayout(canvasModel, CANVAS_RADIAL_OPTIONS), [canvasModel]);
+  const mergedLayout = React.useMemo(() => ({ ...autoLayout.positions, ...layout }), [autoLayout.positions, layout]);
 
   return (
-    <div className="om-workbench" ref={rootRef}>
-      <header className="om-topbar">
-        <div className="om-topbar__identity">
-          <span className="om-topbar__logo">本体建模</span>
-          {record ? (
-            <input
-              className="om-topbar__name-input"
-              value={modelName}
-              title={`${record.title}（模型名称，保存后生效）`}
-              onChange={event => setModelName(event.target.value)}
-              disabled={busy}
-            />
-          ) : (
-            <span className="om-topbar__title om-topbar__title--muted">未选择模型</span>
-          )}
-          {record && <span className="om-topbar__title om-topbar__title--muted">{record.title}</span>}
-          {record && <span className={`om-status om-status--${bmStatusClass(record.bmStatus)}`}>{bmStatusLabel(record.bmStatus)}</span>}
-          {record?.mergedInto && (
-            <span className="om-status om-status--merged" title={`已合并到 ${record.mergedInto}`}>已合并</span>
-          )}
-          {record && (
-            <span className="om-topbar__save">
-              {dirty ? '未保存 · 已本地备份' : `已保存${savedAt ? ` ${savedAt}` : ''}`}
-              {record.bmVersion > 0 ? ` · V${record.bmVersion}` : ''}
-            </span>
-          )}
-        </div>
-
-        <div className="om-topbar__actions">
-          <div className="om-session-select">
-            <select
-              className="om-select"
-              value={record ? record.modelKey : ''}
-              onChange={event => {
-                const value = event.target.value;
-                if (value === '__new__') {
-                  setLauncherOpen(true);
-                  return;
-                }
-                if (value) {
-                  void openRecord(value);
-                }
-              }}
-              disabled={busy}
-            >
-              <option value="" disabled>
-                选择已有模型…
+    <div className="om-workbench">
+      <div className="om-topbar">
+        <div className="om-topbar__title">
+          <span className="om-topbar__logo">本体</span>
+          <select
+            className="om-select om-session-select"
+            value={record?.modelKey ?? ''}
+            onChange={event => handleSelectRecord(event.target.value)}
+            disabled={busy}
+          >
+            <option value="">选择建模记录…</option>
+            {records.map(item => (
+              <option key={item.modelKey} value={item.modelKey}>
+                {item.modelName || item.title} · V{item.bmVersion} · {statusLabel(item)}{item.schemaVersion && item.schemaVersion !== 'business-model/v2' ? ' · 旧版' : ''}
               </option>
-              <option value="__new__">＋ 新建模型…</option>
-              {records.map(item => (
-                <option key={item.modelKey} value={item.modelKey}>
-                  {item.modelName || item.title} · V{item.bmVersion} {bmStatusLabel(item.bmStatus)}
-                  {item.mergedInto ? ' · 已合并' : ''}
-                </option>
-              ))}
-            </select>
-            <ChevronDown size={12} className="om-session-select__icon" />
-          </div>
-          <span className={`om-pending ${issues.length > 0 ? 'om-pending--warn' : 'om-pending--ok'}`}>
-            {errorCount > 0 ? `阻断 ${errorCount}` : issues.length > 0 ? `待处理 ${issues.length}` : '无待处理'}
-          </span>
-
-          <button
-            type="button"
-            className={`om-btn ${viewMode === 'report' ? 'om-btn--active' : ''}`}
-            onClick={() => setViewMode(current => (current === 'canvas' ? 'report' : 'canvas'))}
-            disabled={!record || busy}
-            title={viewMode === 'report' ? '返回可编辑画布' : '查看完整业务本体报告'}
-          >
-            {viewMode === 'report' ? <PenLine size={13} /> : <BookOpen size={13} />}
-            {viewMode === 'report' ? '返回编辑' : '报告视图'}
+            ))}
+            <option value="__new__">＋ 选择表并新建会话</option>
+          </select>
+          <input
+            className="om-topbar__name-input"
+            value={modelName}
+            placeholder="模型名称"
+            onChange={event => setModelName(event.target.value)}
+            disabled={busy || !record}
+          />
+        </div>
+        <div className="om-topbar__actions">
+          <button type="button" className="om-btn om-btn--primary" onClick={() => { setLauncherOpen(true); }} disabled={busy}>
+            新建模型
           </button>
-
-          <button type="button" className="om-btn" onClick={() => void validateModel()} disabled={!record || busy}>
-            <ShieldCheck size={13} /> 校验
+          <button type="button" className="om-btn om-btn--primary" onClick={() => void startGeneration()} disabled={busy || !record || legacyRecord}>
+            {phase === 'generating' ? <Loader2 size={13} className="om-spin" /> : <Sparkles size={13} />} Agent 生成
           </button>
-          <button
-            type="button"
-            className="om-btn"
-            onClick={() => void saveCheckpoint(true)}
-            disabled={!record || busy || Boolean(record.mergedInto)}
-            title="保存本地编辑 (Cmd/Ctrl+S)"
-          >
+          <button type="button" className="om-btn" onClick={() => void saveModel()} disabled={busy || !record || legacyRecord}>
             <Save size={13} /> 保存
           </button>
-          <button type="button" className="om-btn om-btn--primary" onClick={() => void publishModel()}
-            disabled={!record || busy || Boolean(record.mergedInto)}>
-            <CheckCircle2 size={13} /> 上线
+          <button type="button" className="om-btn" onClick={() => void validateCurrent()} disabled={busy || !record || legacyRecord}>
+            <ShieldCheck size={13} /> 校验
+          </button>
+          <button type="button" className="om-btn" onClick={() => void publishCurrent()} disabled={busy || !record || legacyRecord}>
+            <UploadCloud size={13} /> 上线
+          </button>
+          <button type="button" className="om-icon-btn" title="运行日志" onClick={() => setShowLogs(prev => !prev)}>
+            <ScrollText size={14} />
           </button>
         </div>
-      </header>
+      </div>
 
-      <div className="om-main">
-        {viewMode === 'report' ? (
-          <ModelingReportView
-            model={model}
-            title={record?.modelName || record?.title}
-            layout={layout}
-            centerCode={autoResult.centerCode}
-          />
-        ) : (
-        <>
-        <section className="om-result">
-          <div className="om-result__toolbar">
-            <span className="om-result__title">业务建模结果</span>
-            <div className="om-result__tools">
-              <button
-                type="button"
-                className={`om-btn om-btn--small ${showLogs ? 'om-btn--active' : ''}`}
-                title="展开/收起运行日志"
-                onClick={() => setShowLogs(value => !value)}
-              >
-                <ScrollText size={12} /> 运行日志 {logs.length}
-              </button>
-              <button
-                type="button"
-                className={`om-btn om-btn--small ${showRelations ? 'om-btn--active' : ''}`}
-                title="展开/收起关系明细表（反向关系已合并）"
-                onClick={() => setShowRelations(value => !value)}
-              >
-                <TableProperties size={12} /> 关系表 {stageProgress.relations ? relationGroups : '待生成'}
-              </button>
-              <button
-                type="button"
-                className="om-btn om-btn--small"
-                title="手动添加节点"
-                onClick={() => openEntityEditor()}
-                disabled={!record || busy}
-              >
-                <Plus size={12} /> 添加节点
-              </button>
-              <button
-                type="button"
-                className="om-btn om-btn--small"
-                title={model.entities.length < 2 ? '至少需要两个节点才能添加关系' : '手动添加关系'}
-                onClick={() => openRelationEditor()}
-                disabled={!record || busy || model.entities.length < 2}
-              >
-                <GitBranch size={12} /> 添加关系
-              </button>
-              <button
-                type="button"
-                className={`om-icon-btn ${showInspector ? 'om-icon-btn--active' : ''}`}
-                title={showInspector ? '收起检查器' : '展开检查器'}
-                onClick={() => setShowInspector(value => !value)}
-              >
-                <PanelRight size={14} />
-              </button>
-              <button type="button" className="om-icon-btn" title="撤销 (Cmd/Ctrl+Z)" onClick={undo}>
-                <Undo2 size={14} />
-              </button>
-              <button type="button" className="om-icon-btn" title="重做 (Shift+Cmd/Ctrl+Z)" onClick={redo}>
-                <Redo2 size={14} />
-              </button>
-              <button type="button" className="om-icon-btn" title="按承载表补齐实体" onClick={draftFromTables} disabled={!context}>
-                <Table2 size={14} />
-              </button>
-            </div>
-          </div>
+      {record && (
+        <div className="om-result__toolbar" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '6px 12px' }}>
+          <span className="om-statusbar">记录 {record.modelKey} · V{record.bmVersion} · {statusLabel(record)}</span>
+          {context && <span>{context.tables.length} 张表</span>}
+          {dirty && <span style={{ color: '#f0b429' }}>未保存</span>}
+          {savedAt && !dirty && <span>已保存 {savedAt}</span>}
+          {legacyRecord && <span style={{ color: '#f0659b' }}>旧版 v1 模型只读</span>}
+          <button type="button" className={`om-btn om-btn--small${viewMode === 'graph' ? ' om-btn--primary' : ''}`} onClick={() => setViewMode('graph')}>图视图</button>
+          <button type="button" className={`om-btn om-btn--small${viewMode === 'detail' ? ' om-btn--primary' : ''}`} onClick={() => setViewMode('detail')}>明细视图</button>
+          <button type="button" className="om-btn om-btn--small" onClick={() => { setModelEditorText(JSON.stringify(model, null, 2)); setShowModelEditor(prev => !prev); }} disabled={busy || legacyRecord}>
+            {showModelEditor ? '收起模型 JSON' : '查看/编辑模型 JSON'}
+          </button>
+          <button type="button" className="om-btn om-btn--small" onClick={() => void refreshRecords()} disabled={busy}>刷新记录</button>
+        </div>
+      )}
 
-          {(total > 0 || busy) && (
-            <div className="om-batch">
-              <span className="om-batch__title">
-                {total > 0 ? `阶段 ${busy ? currentBatchIndex : Math.min(generated, total)}/${total}` : '阶段 ?'}
-              </span>
-              {currentBatch && (
-                <span className="om-batch__meta">
-                  {currentBatch.domainName || '建模阶段'} · {currentBatch.tableAssetIds.length} 张表 · 历史阶段规划
-                </span>
-              )}
-              <span className="om-batch__progress">
-                {busy ? (
-                  <>
-                    <Loader2 size={12} className="om-spin" /> {progress || '处理中…'}
-                  </>
-                ) : allDone ? (
-                  '历史阶段已全部处理'
-                ) : (
-                  `已有 ${generated} 个历史阶段结果`
-                )}
-              </span>
-              <span className="om-batch__spacer" />
-              <button
-                type="button"
-                className="om-btn om-btn--primary om-btn--small"
-                onClick={() => void confirmBatch()}
-                disabled={busy || generated < 1 || allDone}
-                title={allDone ? '历史阶段已全部完成；可继续手工编辑、校验和保存' : '保存本阶段结果并继续下一阶段'}
-              >
-                <CheckCircle2 size={12} /> {allDone ? '全部阶段已处理' : '确认并继续'}
-              </button>
-              <button
-                type="button"
-                className="om-btn om-btn--small"
-                onClick={() => void regenerateBatch()}
-                disabled={busy || generated < 1}
-                title="按当前阶段重新调用建模 Agent 生成"
-              >
-                <Sparkles size={12} /> 重新生成本阶段
-              </button>
+      <div className="om-main" style={{ display: 'flex', gap: 12, padding: 12, overflow: 'auto' }}>
+        <div className="om-result" style={{ flex: 1, minWidth: 0 }}>
+          {!record && (
+            <div className="om-pending" style={{ padding: 24 }}>
+              <Sparkles size={16} /> 尚未打开建模记录：请选择已有记录，或点击「新建模型」选择表创建。
             </div>
           )}
-
-          {stageError && (
-            <div className="om-stage-error" role="alert">
-              <AlertCircle size={13} />
-              <span>{stageError.message}</span>
-              <button
-                type="button"
-                className="om-btn om-btn--small"
-                onClick={() => setStageError(null)}
-              >
-                知道了
-              </button>
-              <button type="button" className="om-icon-btn" title="关闭" onClick={() => setStageError(null)}>
-                ×
-              </button>
+          {record && legacyRecord && (
+            <div className="om-stage-error" role="alert" style={{ marginBottom: 10 }}>
+              <AlertTriangle size={14} /> 该记录为旧版 model-spec/v1，已停用校验/上线与 Agent 生成。请点击「新建模型」选择相同表集合重建 v2 模型。
             </div>
           )}
-
-          {record && !busy && (
-            <div className="om-result__hint" role="status">
-              <span>
-                {model.entities.length === 0
-                  ? '还没有模型结果。点击「Agent 生成」按 实体类 → 属性 → 关系 三阶段生成初稿，生成后可继续手工修订。'
-                  : ''}
-              </span>
-              <div className="om-result__hint-actions">
-                {model.entities.length === 0 && (
-                  <button
-                    type="button"
-                    className="om-btn om-btn--small"
-                    onClick={() => void startGeneration()}
-                    title="按实体类 → 属性 → 关系三阶段生成模型初稿"
-                  >
-                    <Sparkles size={12} /> Agent 生成
-                  </button>
-                )}
-                <button type="button" className="om-btn om-btn--primary om-btn--small" onClick={draftFromTables} disabled={!context}>
-                  <Plus size={12} /> {model.entities.length === 0 ? '从表生成初稿' : '从表补齐实体'}
-                </button>
+          {record && !legacyRecord && (
+            <>
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                {[
+                  ['实体', stats?.entities ?? model.entities.length],
+                  ['属性', stats?.attributes ?? 0],
+                  ['关系', stats?.relations ?? model.relations.length],
+                  ['表', stats?.tables ?? context?.tables.length ?? 0],
+                  ['忽略表', stats?.ignoredTables ?? 0],
+                  ['忽略列', stats?.ignoredColumns ?? 0],
+                  ['开放问题', openQuestions.length]
+                ].map(([label, value]) => (
+                  <div key={String(label)} style={{ ...cardStyle, marginBottom: 0, minWidth: 92, textAlign: 'center' }}>
+                    <div style={{ fontSize: 20, fontWeight: 600 }}>{value}</div>
+                    <div style={{ fontSize: 11, opacity: 0.7 }}>{label}</div>
+                  </div>
+                ))}
               </div>
-            </div>
+              <div style={{ marginBottom: 10 }}>
+                <textarea
+                  value={instruction}
+                  onChange={event => setInstruction(event.target.value)}
+                  placeholder="可选：补充建模目标/约束（例如重点业务域、别名约定、需要忽略的临时表）"
+                  style={{ width: '100%', minHeight: 52, padding: 8, borderRadius: 6, background: 'transparent', color: 'inherit', border: '1px solid rgba(128,128,128,0.3)' }}
+                  disabled={busy || legacyRecord}
+                />
+              </div>
+              {notice && <div className="om-stage-error" role="alert" style={{ marginBottom: 10 }}>{notice}</div>}
+              {progress && phase !== 'idle' && (
+                <div className="om-batch__progress" style={{ marginBottom: 8 }}>
+                  {phase === 'generating' ? <Loader2 size={12} className="om-spin" /> : null} {progress}
+                </div>
+              )}
+
+              {showModelEditor && (
+                <div style={cardStyle}>
+                  <div style={{ marginBottom: 6, fontWeight: 600 }}>模型 JSON（BusinessModel v2）</div>
+                  <textarea
+                    value={modelEditorText}
+                    onChange={event => setModelEditorText(event.target.value)}
+                    style={{ width: '100%', minHeight: 260, fontFamily: 'monospace', fontSize: 12, padding: 8, background: 'transparent', color: 'inherit' }}
+                    disabled={busy || legacyRecord}
+                  />
+                  <div style={{ marginTop: 6, display: 'flex', gap: 8 }}>
+                    <button type="button" className="om-btn om-btn--primary" onClick={applyModelEditor}>应用到画布</button>
+                    <button type="button" className="om-btn" onClick={() => setShowModelEditor(false)}>取消</button>
+                  </div>
+                </div>
+              )}
+
+              {viewMode === 'graph' && (
+                <div style={{ marginBottom: 12 }}>
+                  <div style={{ height: 'min(62vh, 640px)', minHeight: 460, border: '1px solid rgba(128,128,128,0.28)', borderRadius: 8, overflow: 'hidden' }}>
+                    <ModelingCanvas
+                      model={canvasModel}
+                      layout={mergedLayout}
+                      selection={selection}
+                      issues={issues}
+                      onSelect={setSelection}
+                      onMoveEntity={(entityCode, position) => setLayout(prev => ({ ...prev, [entityCode]: position }))}
+                      onCreateRelation={() => undefined}
+                      onEditEntity={() => {
+                        setModelEditorText(JSON.stringify(modelRef.current, null, 2));
+                        setShowModelEditor(true);
+                      }}
+                      onEditRelation={() => {
+                        setModelEditorText(JSON.stringify(modelRef.current, null, 2));
+                        setShowModelEditor(true);
+                      }}
+                      centerCode={autoLayout.centerCode}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginTop: 8, fontSize: 12, opacity: 0.9 }}>
+                    {canvasModel.domains.map((domain, index) => {
+                      const count = canvasModel.entities.filter(entity => primaryDomainOf(entity) === domain.domainCode).length;
+                      return (
+                        <span key={domain.domainCode} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          <i style={{ width: 10, height: 10, borderRadius: 2, background: domainColor(index), display: 'inline-block' }} />
+                          {domain.name}（{count}）
+                        </span>
+                      );
+                    })}
+                    {selection && (
+                      <span style={{ marginLeft: 'auto', color: '#7cb5ff' }}>
+                        已选：{selection.kind === 'entity'
+                          ? `${model.entities.find(entity => entity.code === selection.code)?.name ?? selection.code}（${canvasEntityKindLabel(canvasModel.entities.find(entity => entity.entityCode === selection.code)?.entityKind)}）`
+                          : `${model.relations.find(relation => relation.code === selection.code)?.name ?? selection.code}`}
+                        （双击节点/连线或点击铅笔可编辑 JSON；拖拽节点可调整位置）
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: viewMode === 'detail' ? 'block' : 'none' }}>
+              <section style={{ marginBottom: 16 }}>
+                <h3 style={{ margin: '0 0 8px' }}>实体与属性</h3>
+                {model.entities.length === 0 && <div style={{ opacity: 0.7 }}>尚未生成模型。点击右上角「Agent 生成」开始。</div>}
+                {model.entities.map(entity => (
+                  <div key={entity.code} style={cardStyle}>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                      <strong>{entity.name}</strong>
+                      <code>{entity.code}</code>
+                      <span style={badgeStyle}>{entityKindLabel(entity.kind)}</span>
+                      <span style={badgeStyle}>{entityDomainName(model, entity)}</span>
+                      <span style={{ fontSize: 11, opacity: 0.75 }}>粒度：{entity.grain || '-'}</span>
+                    </div>
+                    {entity.definition && <div style={{ fontSize: 12, marginTop: 4 }}>{entity.definition}</div>}
+                    {entity.identityAttributes?.length ? <div style={{ fontSize: 11, marginTop: 4 }}>业务标识：{entity.identityAttributes.join('、')}</div> : null}
+                    {entity.caveats?.length ? <div style={{ fontSize: 11, marginTop: 4, color: '#f0b429' }}>注意：{entity.caveats.join('；')}</div> : null}
+                    <div style={{ overflowX: 'auto', marginTop: 6 }}>
+                      <table style={tableStyle}>
+                        <thead>
+                          <tr>
+                            {['属性', '编码', '角色', '语义类型', '单位/聚合/可加性', '值域', '定义/注意事项'].map(head => (
+                              <th key={head} style={{ ...tableCellStyle, opacity: 0.7, fontWeight: 600 }}>{head}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {entity.attributes.map(attribute => (
+                            <tr key={attribute.code}>
+                              <td style={tableCellStyle}>{attribute.name}{attribute.derived ? ' *' : ''}</td>
+                              <td style={tableCellStyle}><code>{attribute.code}</code></td>
+                              <td style={tableCellStyle}>{roleLabel(attribute.role)}</td>
+                              <td style={tableCellStyle}>{semanticTypeLabel(attribute.semanticType)}</td>
+                              <td style={tableCellStyle}>{formatAttributeMeta(attribute)}</td>
+                              <td style={tableCellStyle}>
+                                {attribute.valueDomain?.values?.length
+                                  ? attribute.valueDomain.values.map(item => `${item.code}${item.label ? `(${item.label})` : ''}`).join('、')
+                                  : attribute.valueDomain?.range
+                                    ? `${attribute.valueDomain.range.min ?? ''}~${attribute.valueDomain.range.max ?? ''}`
+                                    : '-'}
+                              </td>
+                              <td style={tableCellStyle}>
+                                {[attribute.definition, ...(attribute.caveats ?? []).map(item => `注意：${item}`)].filter(Boolean).join('；') || '-'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    {entity.evidence?.length ? (
+                      <div style={{ fontSize: 11, opacity: 0.65, marginTop: 4 }}>
+                        证据：{entity.evidence.map(item => item.quote || item.note || item.type).slice(0, 3).join(' | ')}
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </section>
+
+              <section style={{ marginBottom: 16 }}>
+                <h3 style={{ margin: '0 0 8px' }}>关系</h3>
+                {model.relations.length === 0 ? <div style={{ opacity: 0.7 }}>暂无关系</div> : (
+                  <table style={tableStyle}>
+                    <thead>
+                      <tr>
+                        {['关系', '起点 → 终点', '类型', '基数', '可选', '角色', '物理绑定'].map(head => (
+                          <th key={head} style={{ ...tableCellStyle, opacity: 0.7 }}>{head}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {model.relations.map(relation => (
+                        <tr key={relation.code}>
+                          <td style={tableCellStyle}><strong>{relation.name}</strong><div><code>{relation.code}</code></div></td>
+                          <td style={tableCellStyle}>{relation.fromEntity} → {relation.toEntity}</td>
+                          <td style={tableCellStyle}>{relation.kind}</td>
+                          <td style={tableCellStyle}>{cardinalityLabel(relation.cardinality)}</td>
+                          <td style={tableCellStyle}>{relation.optional ? '可空' : '必填'}</td>
+                          <td style={tableCellStyle}>{relation.fromRole || '-'} / {relation.toRole || '-'}</td>
+                          <td style={tableCellStyle}>
+                            {relation.bindings.length === 0 ? '-' : relation.bindings.map(binding =>
+                              `${binding.fromTableAssetId.split('/').pop()}.${binding.fromColumns.join(',')} → ${binding.toTableAssetId.split('/').pop()}.${binding.toColumns.join(',')} [${binding.type}]`
+                            ).join('；')}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </section>
+
+              <section style={{ marginBottom: 16 }}>
+                <h3 style={{ margin: '0 0 8px' }}>表映射与台账</h3>
+                {tableMappings.length === 0 ? <div style={{ opacity: 0.7 }}>暂无表映射</div> : (
+                  <table style={tableStyle}>
+                    <thead>
+                      <tr>
+                        {['表', '处置', '实体', '行粒度', '绑定列 / 忽略列', '忽略原因/证据'].map(head => (
+                          <th key={head} style={{ ...tableCellStyle, opacity: 0.7 }}>{head}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {tableMappings.map(mapping => (
+                        <tr key={mapping.tableAssetId}>
+                          <td style={tableCellStyle}><code>{mapping.tableName}</code></td>
+                          <td style={tableCellStyle}>{tableRoleLabel(mapping.role)}</td>
+                          <td style={tableCellStyle}>{mapping.entityCodes.join('、') || '-'}</td>
+                          <td style={tableCellStyle}>{mapping.rowGrain || '-'}</td>
+                          <td style={tableCellStyle}>
+                            {mapping.role === 'ignored' ? '整表忽略' : `${mapping.columnBindings.length} / ${mapping.ignoredColumns.length}`}
+                            {mapping.ignoredColumns.length > 0 && (
+                              <div style={{ fontSize: 11, opacity: 0.75 }}>
+                                {mapping.ignoredColumns.map(item => `${item.column}(${item.reason})`).join('、')}
+                              </div>
+                            )}
+                          </td>
+                          <td style={tableCellStyle}>
+                            {mapping.ignoredReason ? `${mapping.ignoredReason}${mapping.ignoredNote ? `：${mapping.ignoredNote}` : ''}` : '-'}
+                            {mapping.evidence?.length ? <div style={{ fontSize: 11, opacity: 0.65 }}>证据 {mapping.evidence.length} 条</div> : null}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </section>
+
+              {openQuestions.length > 0 && (
+                <section style={{ marginBottom: 16 }}>
+                  <h3 style={{ margin: '0 0 8px' }}>开放问题（{openQuestions.length}，已解决 {openQuestions.filter(question => question.status === 'resolved').length}）</h3>
+                  <table style={tableStyle}>
+                    <thead><tr>{['ID', '问题', '分类', '阻断', '状态', '解决说明 / 建议', '数据画像证据'].map(head => <th key={head} style={{ ...tableCellStyle, opacity: 0.7 }}>{head}</th>)}</tr></thead>
+                    <tbody>
+                      {openQuestions.map(question => {
+                        const profileEvidence = (question.evidence ?? []).filter(item => item.type === 'data_profile' && item.dataProfile);
+                        return (
+                          <tr key={question.id}>
+                            <td style={tableCellStyle}><code>{question.id}</code></td>
+                            <td style={tableCellStyle}>{question.question}</td>
+                            <td style={tableCellStyle}>{question.category}</td>
+                            <td style={tableCellStyle}>{question.blocking ? '是' : '否'}</td>
+                            <td style={tableCellStyle}>{question.status}</td>
+                            <td style={tableCellStyle}>
+                              {question.resolution || question.acceptedRisk?.reason || '-'}
+                              {question.recommendation && (
+                                <div style={{ marginTop: 4, padding: '4px 6px', borderRadius: 4, background: 'rgba(77,156,247,0.1)', color: '#7cb5ff' }}>
+                                  数据建议：{question.recommendation}
+                                </div>
+                              )}
+                            </td>
+                            <td style={tableCellStyle}>
+                              {profileEvidence.length === 0 ? '-' : profileEvidence.map((item, index) => (
+                                <div key={`${item.dataProfile?.profileId ?? index}`} style={{ fontSize: 11, marginBottom: 2 }}>
+                                  <span style={badgeStyle}>{item.dataProfile?.template ?? 'data_profile'}</span>
+                                  {item.note || (item.dataProfile?.sql ? `${item.dataProfile.sql.slice(0, 80)}…` : '')}
+                                </div>
+                              ))}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </section>
+              )}
+
+              {issues.length > 0 && (
+                <section style={{ marginBottom: 16 }}>
+                  <h3 style={{ margin: '0 0 8px' }}>校验问题（{issues.length}）</h3>
+                  <table style={tableStyle}>
+                    <thead><tr>{['级别', '编码', '位置', '信息'].map(head => <th key={head} style={{ ...tableCellStyle, opacity: 0.7 }}>{head}</th>)}</tr></thead>
+                    <tbody>
+                      {issues.map((issue, index) => (
+                        <tr key={`${issue.code}-${index}`}>
+                          <td style={tableCellStyle}>{issue.severity}</td>
+                          <td style={tableCellStyle}><code>{issue.code}</code></td>
+                          <td style={tableCellStyle}>{issue.path || '-'}</td>
+                          <td style={tableCellStyle}>{issue.message}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </section>
+              )}
+              </div>
+            </>
           )}
+        </div>
 
-          <div className="om-result__body">
-            <ModelingCanvas
-              model={model}
-              layout={layout}
-              selection={selection}
-              issues={issues}
-              onSelect={setSelection}
-              onMoveEntity={(entityCode, position) => setManualLayout(prev => ({ ...prev, [entityCode]: position }))}
-              onCreateRelation={createRelation}
-              onEditEntity={openEntityEditor}
-              onEditRelation={openRelationEditor}
-              centerCode={autoResult.centerCode}
-            />
-            {showInspector && (
-              <ModelingInspector
-                model={model}
-                context={context}
-                selection={selection}
-                issues={issues}
-                stageProgress={stageProgress}
-                onChange={next => applyModel(next)}
-                onSelect={setSelection}
-                onEditEntity={openEntityEditor}
-                onEditRelation={openRelationEditor}
-                onDeleteEntity={deleteEntity}
-                onDeleteRelation={deleteRelation}
-              />
-            )}
-          </div>
-
-          {showLogs && (
+        {showLogs && (
+          <div style={{ width: 430, maxWidth: '40vw', flexShrink: 0 }}>
             <ModelingRunLogPanel
               logs={logs}
-              busy={busy}
+              busy={phase !== 'idle'}
               progress={progress}
-              onClear={clearLogs}
+              onClear={() => setLogs([])}
               onClose={() => setShowLogs(false)}
             />
-          )}
-
-          {showRelations && (
-            <ModelingRelationTable
-              model={model}
-              selection={selection}
-              onSelect={setSelection}
-              onEditRelation={openRelationEditor}
-              onClose={() => setShowRelations(false)}
-            />
-          )}
-        </section>
-        </>
+          </div>
         )}
       </div>
 
-      <footer className="om-statusbar">
-        <span>{statusText}</span>
-        <span className="om-statusbar__right">
-          <span>
-            {model.entities.length} 实体 · {stageProgress.relations ? `${relationGroups} 组关系（${model.relations.length} 条）` : '关系待生成'} ·{' '}
-            {model.domains.length} 域{individualCount > 0 ? ` · ${individualCount} 枚举个体` : ''}
-          </span>
-          <span className={errorCount > 0 ? 'om-statusbar__error' : ''}>{errorCount > 0 ? `${errorCount} 个阻断问题` : '校验无阻断'}</span>
-          <span>Cmd/Ctrl+S 保存 · Cmd/Ctrl+Z 撤销</span>
-        </span>
-      </footer>
-
       {launcherOpen && (
-        <div className="om-modal" role="dialog" aria-modal="true">
-          <div className="om-modal__mask" onClick={() => !busy && setLauncherOpen(false)} />
-          <div className="om-modal__content">
-            <SessionLauncher busy={phase === 'creating'} onCreate={createRecord}
-              onOpenModel={modelKey => void openOverlapModel(modelKey)}
-              onClose={() => setLauncherOpen(false)} />
+        <div className="om-modal__mask" onClick={() => { if (!busy) setLauncherOpen(false); }}>
+          <div className="om-modal__content" onClick={event => event.stopPropagation()}>
+            <SessionLauncher
+              busy={busy}
+              onCreate={createRecord}
+              onOpenModel={key => { setLauncherOpen(false); void openRecord(key); }}
+              onClose={() => setLauncherOpen(false)}
+            />
           </div>
         </div>
       )}
 
-      {overlapPrompt && (
-        <div className="om-modal" role="dialog" aria-modal="true">
-          <div className="om-modal__mask" onClick={() => setOverlapPrompt(null)} />
-          <div className="om-modal__content">
-            <div className="om-overlap-modal">
-              <div className="om-overlap-modal__head">
-                <AlertTriangle size={15} />
-                <span>{overlapPrompt.action === 'publish' ? '上线前' : '保存前'}检测到表重合</span>
+      {blueprintModal && (
+        <div className="om-modal__mask">
+          <div className="om-modal__content" style={{ maxWidth: '88vw', width: 1000 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <strong>确认全局蓝图（可编辑 JSON 后确认；确认后冻结并开始细化）</strong>
+            </div>
+            {blueprintIssues.length > 0 && (
+              <div style={{ maxHeight: 120, overflow: 'auto', marginBottom: 8, fontSize: 12, color: '#f0b429' }}>
+                {blueprintIssues.map((issue, index) => (
+                  <div key={index}>{issue.code} {issue.path || ''}：{issue.message}</div>
+                ))}
               </div>
-              <div className="om-overlap__hint">
-                以下模型使用了相同的表，建议合并到已有模型继续迭代。当前只做提示，不会自动合并。
-              </div>
-              {overlapPrompt.overlaps.map(item => (
-                <div className="om-overlap__item" key={item.modelKey}>
-                  <div className="om-overlap__model">
-                    <span>{item.modelName}</span>
-                    <span className="om-overlap__meta">V{item.bmVersion} · {item.tableCount} 张重合表</span>
-                  </div>
-                  <div className="om-overlap__tables">{item.tables.join('、')}</div>
-                  <div className="om-overlap__actions">
-                    <button type="button" className="om-btn om-btn--small"
-                      onClick={() => void openOverlapModel(item.modelKey)}>
-                      打开该模型
-                    </button>
-                  </div>
-                </div>
-              ))}
-              <div className="om-overlap-modal__actions">
-                <button type="button" className="om-btn" onClick={() => setOverlapPrompt(null)}>取消</button>
-                <button type="button" className="om-btn om-btn--primary"
-                  onClick={() => void resolveOverlapPrompt(overlapPrompt.action)}>
-                  仍然{overlapPrompt.action === 'publish' ? '上线' : '保存'}
-                </button>
-              </div>
+            )}
+            <textarea
+              value={blueprintText}
+              onChange={event => setBlueprintText(event.target.value)}
+              spellCheck={false}
+              style={{ width: '100%', height: '56vh', fontFamily: 'monospace', fontSize: 12, padding: 8, background: 'transparent', color: 'inherit' }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 8 }}>
+              <button type="button" className="om-btn" onClick={cancelBlueprint}>取消建模</button>
+              <button type="button" className="om-btn om-btn--primary" onClick={confirmBlueprint}>
+                <CheckCircle2 size={13} /> 校验并确认蓝图
+              </button>
             </div>
           </div>
         </div>
       )}
-
-      {entityEditor && (
-        <EntityEditorModal
-          model={model}
-          entity={
-            entityEditor.code ? model.entities.find(entity => entity.entityCode === entityEditor.code) : undefined
-          }
-          onClose={() => setEntityEditor(null)}
-          onSave={saveEntity}
-        />
-      )}
-
-      {relationEditor && (
-        <RelationEditorModal
-          model={model}
-          relation={
-            relationEditor.code
-              ? model.relations.find(relation => relation.relationCode === relationEditor.code)
-              : undefined
-          }
-          onClose={() => setRelationEditor(null)}
-          onSave={saveRelation}
-        />
+      {busy && (
+        <div className="om-statusbar" style={{ position: 'fixed', right: 16, bottom: 12, zIndex: 20, display: 'flex', gap: 8, alignItems: 'center' }}>
+          <Loader2 size={12} className="om-spin" /> {progress || '处理中…'}
+        </div>
       )}
     </div>
   );
 };
 
 export default ModelingWorkspace;
+void ChevronDown; void Play;

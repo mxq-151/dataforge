@@ -82,7 +82,7 @@ describe("全工具模式授权矩阵", () => {
       ["watcher_status", {}, agent("data")],
       ["orchestrator_enqueueCodeTasks", { publishVersion: 1 }, agent("docs")],
       ["data_resolve_metrics", { question: "orders" }, agent("docs")],
-      ["onto_loadExisting", {}, agent("docs")],
+      ["onto_getTaskInput", { runId: "run-1", taskId: "blueprint" }, agent("docs")],
       ["docs_scaffold", { kind: "design", domain: "x" }, agent("code")],
       ["code_taskPackage", { task: "x" }, agent("data")],
       ["vds_readOutline", { artifact: "docs/x.md" }, agent("onto")],
