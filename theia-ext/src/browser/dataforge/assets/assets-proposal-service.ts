@@ -118,6 +118,7 @@ export class AssetsProposalService {
         if (plan.assets.some(asset => asset.assetId === assetId)) continue;
         const head = await workspaceAssetsApi.head(assetId);
         if (head.data.deleteTag === 1) continue;
+        if (head.data.entityType === 'SourceField') continue;
         if (head.data.state === 'draft' || head.data.assetState === 0) {
           skippedDrafts += 1;
           continue;
@@ -140,6 +141,11 @@ export class AssetsProposalService {
           }
           await workspaceAssetsApi.remove(asset.assetId, head.data.assetVersion);
           deleted += 1;
+          continue;
+        }
+        if (asset.relationPatch) {
+          await this.writeRelationPatch(asset.assetId, asset.relationPatch, plan.batchId);
+          written += 1;
           continue;
         }
         await this.writeDraft(asset.assetId, asset.entityType, asset.content, plan.batchId);
@@ -195,12 +201,47 @@ export class AssetsProposalService {
       const batch = await workspaceAssetsApi.listBatch({ batchId: plan.batchId, offset, limit: 200 });
       const records = batch.data?.records ?? [];
       for (const asset of records) {
+        // SourceField 是本体既有的外部资产，design 文档只合并关系补丁，绝不能作为批次残留被删除。
+        if (asset.entityType === 'SourceField') continue;
+        if (!asset.entityType && /^table:[^/]+\/[^/]+\/[^/]+\/[^/]+$/.test(asset.assetId ?? '')) continue;
         if (asset.deleteTag !== 1 && !plannedIds.has(asset.assetId)) stale.push(asset.assetId);
       }
       if (records.length === 0 || offset + records.length >= (batch.data?.total ?? records.length)) break;
       offset += records.length;
     }
     return stale;
+  }
+
+  /**
+   * 仅合并既有 SourceField 资产的 relations 补丁（usesValueDomain / parentField）：
+   * 读取当前头 payload 与既有 relations 后原样保留、只覆盖补丁键，不覆盖字段其它内容。
+   */
+  protected async writeRelationPatch(
+    assetId: string,
+    patch: Record<string, unknown>,
+    batchId: string,
+  ): Promise<void> {
+    let detail: {
+      entityType: string;
+      deleteTag: number;
+      payload?: Record<string, unknown> | null;
+      relations?: Record<string, unknown> | null;
+    };
+    try {
+      detail = (await workspaceAssetsApi.detail(assetId)).data;
+    } catch (error) {
+      throw new Error(`读取字段资产失败，无法写入关系补丁：${asMessage(error)}`);
+    }
+    if (!detail || detail.deleteTag === 1) {
+      throw new Error(`字段资产 ${assetId} 不存在或已删除，无法写入关系补丁；请先发布对应 SourceField`);
+    }
+    const existingRelations = detail.relations && typeof detail.relations === 'object'
+      ? detail.relations
+      : {};
+    await this.writeDraft(assetId, detail.entityType || 'SourceField', {
+      payload: detail.payload ?? {},
+      relations: { ...existingRelations, ...patch },
+    }, batchId);
   }
 
   protected async writeDraft(

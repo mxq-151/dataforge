@@ -225,7 +225,7 @@ function normalizeQualityHandling(value) {
   return aliases[raw] || raw;
 }
 
-function buildBusinessInputs(collection, modelItem, row, sql) {
+function buildBusinessInputs(collection, modelItem, row, sql, model, code) {
   const entityType = ENTITY_OF_COLLECTION[collection];
   const fields = modelItem?.fields ?? {};
   const base = parseJsonObject(fields.businessInputs) || parseJsonObject(fields.parserInputs);
@@ -244,15 +244,21 @@ function buildBusinessInputs(collection, modelItem, row, sql) {
     // 单表 SQL 由后端从 FROM 推导主表；显式 sourceTable 必须来自锚点，避免旧模型主表与当前设计 SQL 冲突。
     if (attrs.sourceTable) source.sourceTable = attrs.sourceTable;
     else delete source.sourceTable;
+    // v1.29 指标下钻维度约束：来自设计模型的 design.metricDrills（整体替换唯一权威）。
+    const drill = (model?.design?.metricDrills ?? []).find(entry =>
+      String(entry.metricCode ?? '').toLowerCase() === String(code ?? modelItem?.code ?? '').toLowerCase());
+    if (drill && Array.isArray(drill.sliceableBy) && drill.sliceableBy.length > 0) source.sliceableBy = drill.sliceableBy;
+    else delete source.sliceableBy;
   } else if (collection === 'cleaningRules') {
     source.action = row['动作'] || source.action;
     source.targetLevel = row['目标层级'] || source.targetLevel || fields.targetLevel;
     source.rulesetCode = base.rulesetCode || fields.rulesetCode;
     source.cleaningVersion = base.cleaningVersion || fields.cleaningVersion || fields.version;
     source.phase = base.phase || fields.phase;
-    const cleaningSourceTable = base.sourceTable || '';
-    if (cleaningSourceTable && sql.toLowerCase().includes(String(cleaningSourceTable).toLowerCase())) {
-      source.sourceTable = cleaningSourceTable;
+    const cleaningSourceTable = base.sourceTable || fields.sourceTable || '';
+    const canonicalSourceTable = canonicalSourceTableId(model, cleaningSourceTable);
+    if (canonicalSourceTable && sql.toLowerCase().includes(String(canonicalSourceTable.split('/').pop()).toLowerCase())) {
+      source.sourceTable = canonicalSourceTable;
     } else {
       delete source.sourceTable;
     }
@@ -289,6 +295,27 @@ function structuredCloneSafe(value) {
     try { return JSON.parse(JSON.stringify(value)); } catch { return undefined; }
   }
   return value;
+}
+
+/**
+ * 清洗规则 businessInputs.sourceTable 归一为 SourceEntity canonical ID
+ * `table:{engine}/{db}/{table}`：设计模型常写短表名/层前缀，直接传给后端会让
+ * payload.sourceTable 与字段 canonical 表不一致，发布时触发 R-CL34。
+ */
+function canonicalSourceTableId(model, raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  if (/^table:[^/]+\/[^/]+\/[^/]+$/.test(text)) return text;
+  const bare = text.replace(/^(ods|dwd|dws|ads|dim)\./i, '').split('.').pop();
+  if (!bare) return '';
+  const mapping = (model?.design?.tableMappings ?? []).find(
+    entry => String(entry.table ?? '').toLowerCase() === String(bare).toLowerCase());
+  if (!mapping) return '';
+  const engine = String(mapping.engine ?? 'hive').trim().toLowerCase() || 'hive';
+  const database = String(mapping.database ?? mapping.layer ?? '').trim().toLowerCase();
+  const table = String(mapping.table ?? '').trim().toLowerCase();
+  if (!database || !table) return '';
+  return `table:${engine}/${database}/${table}`;
 }
 
 function modelItemByCode(model, collection, code) {
@@ -500,7 +527,7 @@ async function main() {
       failures.push({ code: entry.code, collection: entry.collection, error: '表达式为空或缺少匹配锚点' });
       continue;
     }
-    const businessInputs = buildBusinessInputs(entry.collection, entry.modelItem, entry.row, entry.sql);
+    const businessInputs = buildBusinessInputs(entry.collection, entry.modelItem, entry.row, entry.sql, model, entry.code);
     let parsed;
     try {
       parsed = await api('POST', '/ontology/v2/sql/parse', {
@@ -567,13 +594,100 @@ async function main() {
     process.exit(3);
   }
 
-  // 清洗版本资产：按规则 assetId 前缀（cleaning:hive/库/表/规则集/版本）分组聚合，
-  // 作为 CleaningVersion 一并提交（v1.28 必填 sourceTable/rulesetCode/cleaningVersion/specDigest/scope/materialization/status）。
-  const versionFailures = await commitCleaningVersions(accepted, batchId, model?.documentHash);
-  if (versionFailures.length > 0) {
-    for (const failure of versionFailures) console.error('  CLEANING_VERSION_FAIL', failure.assetId, failure.error.slice(0, 400));
-    process.exit(4);
+  // v1.29 已移除 CleaningVersion 实体：清洗版本信息由 CleaningRule 自身 payload 承载，
+  // 不再提交独立的 CleaningVersion 资产（保留旧函数仅供历史环境兼容）。
+
+  // v1.29：共享 ValueDomain 资产 + SourceField 关系补丁（usesValueDomain / parentField）。
+  const v129Failures = await commitValueDomainsAndFieldRelations(model, batchId);
+  if (v129Failures.length > 0) {
+    for (const failure of v129Failures) console.error('  V129_ASSET_FAIL', failure.assetId, failure.error.slice(0, 400));
+    process.exit(5);
   }
+}
+
+function normalizeValueDomainName(raw) {
+  return String(raw ?? '').normalize('NFC').trim().toLowerCase();
+}
+
+async function commitValueDomainsAndFieldRelations(model, batchId) {
+  const failures = [];
+  const valueDomains = model?.design?.valueDomains ?? [];
+  const fieldRelations = new Map();
+  for (const valueDomain of valueDomains) {
+    const name = String(valueDomain?.name ?? '').trim();
+    if (!name) continue;
+    const values = (valueDomain.values ?? []).map((value) => {
+      const code = String(value?.code ?? '').trim();
+      if (!code) return undefined;
+      const label = String(value?.label ?? '').trim();
+      const description = String(value?.description ?? '').trim();
+      const aliases = (value?.aliases ?? []).map(alias => String(alias ?? '').trim()).filter(Boolean);
+      return {
+        code,
+        ...(label ? { label } : {}),
+        ...(description ? { description } : {}),
+        ...(aliases.length ? { aliases } : {}),
+        ...(typeof value?.ordinal === 'number' && Number.isInteger(value.ordinal) ? { ordinal: value.ordinal } : {}),
+        ...(String(value?.parentCode ?? '').trim() ? { parentCode: String(value.parentCode).trim() } : {}),
+      };
+    }).filter(Boolean);
+    const label = String(valueDomain.label ?? '').trim();
+    const remark = String(valueDomain.remark ?? '').trim();
+    const assetId = `valuedomain:${normalizeValueDomainName(name)}`;
+    const payload = {
+      name,
+      ...(label ? { label } : {}),
+      valueType: String(valueDomain.valueType ?? '').trim(),
+      values,
+      ...(remark ? { remark } : {}),
+    };
+    try {
+      await api('POST', '/ontology/v2/assets/commit', {
+        assetId,
+        entityType: 'ValueDomain',
+        content: { payload, relations: {} },
+        batchId,
+      });
+      console.log('committed ValueDomain', assetId, `values=${values.length}`);
+    } catch (error) {
+      failures.push({ assetId, error: error.message });
+    }
+    for (const fieldRef of valueDomain.usedBy ?? []) {
+      const field = String(fieldRef ?? '').trim();
+      if (!field) continue;
+      const patch = fieldRelations.get(field) ?? {};
+      if (patch.usesValueDomain === undefined) patch.usesValueDomain = assetId;
+      fieldRelations.set(field, patch);
+    }
+  }
+  for (const hierarchy of model?.design?.fieldHierarchies ?? []) {
+    const child = String(hierarchy?.child ?? '').trim();
+    const parent = String(hierarchy?.parent ?? '').trim();
+    if (!child || !parent) continue;
+    const patch = fieldRelations.get(child) ?? {};
+    if (patch.parentField === undefined) patch.parentField = parent;
+    fieldRelations.set(child, patch);
+  }
+  for (const [fieldId, patch] of fieldRelations) {
+    try {
+      const detailRes = await api('GET', `/ontology/v2/assets/detail?assetId=${encodeURIComponent(fieldId)}`);
+      const detail = detailRes?.data ?? detailRes;
+      const existingRelations = detail?.relations && typeof detail.relations === 'object' ? detail.relations : {};
+      await api('POST', '/ontology/v2/assets/commit', {
+        assetId: fieldId,
+        entityType: 'SourceField',
+        content: {
+          payload: detail?.payload ?? {},
+          relations: { ...existingRelations, ...patch },
+        },
+        batchId,
+      });
+      console.log('committed SourceField relations', fieldId, JSON.stringify(patch));
+    } catch (error) {
+      failures.push({ assetId: fieldId, error: error.message });
+    }
+  }
+  return failures;
 }
 
 /** 从清洗规则 assetId 提取版本资产 ID：cleaning:hive/库/表/规则集/版本/规则 → cleaning:hive/库/表/规则集/版本。 */

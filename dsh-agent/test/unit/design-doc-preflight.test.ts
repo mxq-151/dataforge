@@ -16,6 +16,7 @@ function modelWith(overrides: Partial<DesignDocModel>): DesignDocModel {
         sourceFields: "olist_orders.order_id, olist_orders.order_purchase_timestamp",
         time: "TD_A",
         drill: "DIM_B",
+        remark: "订单量口径备注",
       },
     }],
     cleaningRules: [],
@@ -49,6 +50,10 @@ describe("preflight 业务引用真实性校验", () => {
           code: "TM_01", deliveryCode: "DLV_X", layer: "dim", table: "dim_olist_product", materializes: ["M_ORD"],
           expression: "-- @metric: M_ORD target=value name=订单量 additivity=additive\nSELECT COUNT(DISTINCT order_id) AS value FROM olist_orders",
         }],
+        metricDrills: [{
+          metricCode: "M_ORD",
+          sliceableBy: ["table:hive/dim/dim_olist_geolocation/geolocation_state"],
+        }],
       },
       indicators: [{
         code: "M_ORD",
@@ -60,6 +65,7 @@ describe("preflight 业务引用真实性校验", () => {
           sourceFields: "olist_orders.order_purchase_timestamp",
           time: "order_purchase_timestamp（日/月）",
           drill: "dim.dim_olist_geolocation, dim_olist_product",
+          remark: "订单量口径备注",
         },
       }],
     }), context)
@@ -95,7 +101,7 @@ function scopeModel(input: {
     code,
     name: code,
     proposedId: `metric:${code}`,
-    fields: { dependsOnCleaning: "-", caliber: "SUM(x)", sourceTable: "olist_orders", sourceFields: "olist_orders.order_id", time: "日", drill: "dim.dim_olist_product" },
+    fields: { dependsOnCleaning: "-", caliber: "SUM(x)", sourceTable: "olist_orders", sourceFields: "olist_orders.order_id", time: "日", drill: "dim.dim_olist_product", remark: "口径说明" },
   }))
   const metricSql = (codes: string[]) => codes
     .map(code => `-- @metric: ${code} target=value name=${code} additivity=additive\nSELECT SUM(x) AS value FROM olist_orders`)
@@ -131,6 +137,10 @@ function scopeModel(input: {
           : []),
         { code: "TM03", deliveryCode: "D01", layer: "dim", table: "dim_olist_product", materializes: [], expression: "INSERT OVERWRITE TABLE dim_olist_product SELECT ..." },
       ],
+      metricDrills: [...referenced].map(code => ({
+        metricCode: code,
+        sliceableBy: ["table:hive/dim/dim_olist_product/product_category_name"],
+      })),
     },
   }
 }
@@ -197,6 +207,7 @@ function closureModel(overrides: {
     handling: "reject",
     trigger: "on-load",
     threshold: "0 行",
+    remark: "质检规则备注",
     ...overrides.qualityFields,
   }
   const metricDefaultCodes = (overrides.indicators ?? [{ code: "M01" }]).map(item => item.code)
@@ -217,11 +228,12 @@ function closureModel(overrides: {
         sourceFields: "olist_orders.order_id",
         time: "日",
         drill: "dim.dim_olist_customer",
+        remark: "指标备注",
       },
     })),
     cleaningRules: [{
       code: "cln_city", name: "城市标准化", proposedId: "cleaning:dw/cln_city",
-      fields: { action: "normalize-format", sourceTable: "olist_customers", targetTable: "客户维" },
+      fields: { action: "normalize-format", sourceTable: "olist_customers", targetTable: "客户维", remark: "清洗规则备注" },
     }],
     qualityRules: [{
       code: "q01", name: "客户唯一", proposedId: "quality:q01",
@@ -258,6 +270,10 @@ function closureModel(overrides: {
         expression: "-- @quality: q01 type=NOT_NULL\nSELECT COUNT(*) AS abnormal_cnt FROM dim_olist_customer c WHERE c.customer_unique_id IS NULL",
         ...overrides.qualityMapping,
       }],
+      metricDrills: metricDefaultCodes.map(code => ({
+        metricCode: code,
+        sliceableBy: ["table:hive/dim/dim_olist_customer/customer_state"],
+      })),
     },
   }
 }
@@ -947,5 +963,253 @@ describe("preflight 数仓设计表格规范校验", () => {
       },
     })
     expect(preflightDesignDocModel(notQuery, context).issues.map(issue => issue.code)).toContain("quality-expression-not-query")
+  })
+})
+
+const FIELD_STATE = "table:hive/dim/dim_olist_customer/customer_state"
+const FIELD_CITY = "table:hive/dim/dim_olist_customer/customer_city"
+const FIELD_ZIP = "table:hive/dim/dim_olist_customer/customer_zip"
+const FIELD_STATUS = "table:hive/dwd/dwd_olist_order_fact_d/order_status"
+
+function advancedContext(sourceFields: NonNullable<PreflightReferenceContext["sourceFields"]>): PreflightReferenceContext {
+  return { ...context, sourceFields }
+}
+
+describe("preflight v1.29 指标下钻维度约束（无序 sliceableBy）", () => {
+  it("sliceableBy 字段均已发布时通过（不要求顺序）", () => {
+    const model = closureModel()
+    model.design!.metricDrills = [{
+      metricCode: "M01",
+      sliceableBy: [FIELD_CITY, FIELD_STATE],
+    }]
+    const result = preflightDesignDocModel(model, advancedContext({
+      [FIELD_STATE]: { type: "varchar(32)" },
+      [FIELD_CITY]: { type: "varchar(32)" },
+    }))
+    expect(result.ok, JSON.stringify(result.issues)).toBe(true)
+  })
+
+  it("1.4 有分析维度但缺 sliceableBy 严格阻断", () => {
+    const model = closureModel()
+    delete model.design!.metricDrills
+    const result = preflightDesignDocModel(model, context)
+    expect(result.issues.map(issue => issue.code)).toContain("metric-drill-missing")
+    expect(result.ok).toBe(false)
+  })
+
+  it("sliceableBy 引用未发布 confirmed 字段 → error", () => {
+    const model = closureModel()
+    model.design!.metricDrills = [{
+      metricCode: "M01",
+      sliceableBy: [FIELD_STATE],
+    }]
+    const result = preflightDesignDocModel(model, advancedContext({}))
+    const codes = result.issues.map(issue => issue.code)
+    expect(codes).toContain("unresolved-drill-field")
+    expect(result.ok).toBe(false)
+  })
+
+  it("sliceableBy 非 canonical/重复/空数组校验", () => {
+    const badRef = closureModel()
+    badRef.design!.metricDrills = [{
+      metricCode: "M01",
+      sliceableBy: ["dim.dim_olist_region.region_code"],
+    }]
+    expect(preflightDesignDocModel(badRef, context).issues.map(issue => issue.code)).toContain("invalid-source-field-ref")
+
+    const duplicate = closureModel()
+    duplicate.design!.metricDrills = [{
+      metricCode: "M01",
+      sliceableBy: [FIELD_STATE, FIELD_STATE],
+    }]
+    expect(preflightDesignDocModel(duplicate, advancedContext({ [FIELD_STATE]: { type: "varchar(32)" } })).issues.map(issue => issue.code)).toContain("duplicate-sliceable-by")
+
+    const empty = closureModel()
+    empty.design!.metricDrills = [{ metricCode: "M01", sliceableBy: [] }]
+    const emptyCodes = preflightDesignDocModel(empty, context).issues.map(issue => issue.code)
+    expect(emptyCodes).toContain("invalid-sliceable-by")
+    expect(emptyCodes).toContain("metric-drill-missing")
+  })
+})
+
+describe("preflight v1.29 ValueDomain 与字段层级", () => {
+  const baseFields = (): NonNullable<PreflightReferenceContext["sourceFields"]> => ({
+    [FIELD_STATE]: { type: "varchar(32)" },
+    [FIELD_CITY]: { type: "varchar(32)" },
+    [FIELD_STATUS]: { type: "varchar(32)", constraints: { declared: { maxLength: 16 } } },
+  })
+
+  it("共享值域结构合法且引用字段类型/约束兼容时通过", () => {
+    const model = closureModel()
+    model.design!.valueDomains = [{
+      name: "order_status",
+      label: "订单状态",
+      valueType: "string",
+      values: [
+        { code: "INIT", label: "待支付", aliases: ["未支付"], ordinal: 10 },
+        { code: "PAID", label: "已支付", aliases: ["已付款"], ordinal: 20 },
+      ],
+      usedBy: [FIELD_STATUS],
+      remark: "订单状态码表",
+    }]
+    const result = preflightDesignDocModel(model, advancedContext(baseFields()))
+    expect(result.ok, JSON.stringify(result.issues)).toBe(true)
+  })
+
+  it("值域 code/别名归一冲突、parentCode 缺失/成环、类型与约束不兼容均阻断", () => {
+    const conflict = closureModel()
+    conflict.design!.valueDomains = [{
+      name: "order_status", valueType: "string",
+      values: [{ code: "INIT", label: "未支付" }, { code: "PAID", aliases: ["未支付"] }],
+    }]
+    expect(preflightDesignDocModel(conflict, context).issues.map(issue => issue.code)).toContain("value-domain-term-conflict")
+
+    const dupNumeric = closureModel()
+    dupNumeric.design!.valueDomains = [{
+      name: "amount_level", valueType: "decimal",
+      values: [{ code: "1.0" }, { code: "1" }],
+    }]
+    expect(preflightDesignDocModel(dupNumeric, context).issues.map(issue => issue.code)).toContain("duplicate-value-domain-code")
+
+    const parent = closureModel()
+    parent.design!.valueDomains = [{
+      name: "category", valueType: "string",
+      values: [
+        { code: "A", parentCode: "B" },
+        { code: "B", parentCode: "A" },
+        { code: "C", parentCode: "MISSING" },
+      ],
+    }]
+    const parentCodes = preflightDesignDocModel(parent, context).issues.map(issue => issue.code)
+    expect(parentCodes).toContain("value-domain-parent-cycle")
+    expect(parentCodes).toContain("value-domain-parent-missing")
+
+    const incompatible = closureModel()
+    incompatible.design!.valueDomains = [{
+      name: "order_status", valueType: "string",
+      values: [{ code: "INIT" }],
+      usedBy: [FIELD_STATUS],
+    }]
+    const incompatibleIssue = preflightDesignDocModel(incompatible, advancedContext({
+      ...baseFields(),
+      [FIELD_STATUS]: { type: "decimal(18,2)" },
+    })).issues.find(issue => issue.code === "value-domain-type-incompatible")
+    expect(incompatibleIssue?.severity).toBe("error")
+
+    const tooLong = closureModel()
+    tooLong.design!.valueDomains = [{
+      name: "long_status", valueType: "string",
+      values: [{ code: "THIS_CODE_IS_TOO_LONG" }],
+      usedBy: [FIELD_STATUS],
+    }]
+    const constraintIssue = preflightDesignDocModel(tooLong, advancedContext(baseFields())).issues
+      .find(issue => issue.code === "value-domain-constraint-incompatible")
+    expect(constraintIssue?.message).toContain("maxLength=16")
+  })
+
+  it("引用字段未发布、内嵌值域互斥、同字段多值域均阻断", () => {
+    const unknownField = closureModel()
+    unknownField.design!.valueDomains = [{
+      name: "order_status", valueType: "string", values: [{ code: "INIT" }],
+      usedBy: ["table:hive/dwd/dwd_missing/order_status"],
+    }]
+    expect(preflightDesignDocModel(unknownField, advancedContext(baseFields())).issues.map(issue => issue.code)).toContain("unresolved-value-domain-field")
+
+    const inlineConflict = closureModel()
+    inlineConflict.design!.valueDomains = [{
+      name: "order_status", valueType: "string", values: [{ code: "INIT" }], usedBy: [FIELD_STATUS],
+    }]
+    expect(preflightDesignDocModel(inlineConflict, advancedContext({
+      ...baseFields(),
+      [FIELD_STATUS]: { type: "varchar(32)", inlineValueDomain: true },
+    })).issues.map(issue => issue.code)).toContain("field-value-domain-conflict")
+
+    const duplicate = closureModel()
+    duplicate.design!.valueDomains = [
+      { name: "domain_a", valueType: "string", values: [{ code: "INIT" }], usedBy: [FIELD_STATUS] },
+      { name: "domain_b", valueType: "string", values: [{ code: "PAID" }], usedBy: [FIELD_STATUS] },
+    ]
+    expect(preflightDesignDocModel(duplicate, advancedContext(baseFields())).issues.map(issue => issue.code)).toContain("duplicate-field-value-domain")
+  })
+
+  it("数据库名真实性校验：表映射 database 缺失/写错、来源表与字段库名写错均阻断", () => {
+    const baseCtx: PreflightReferenceContext = {
+      ...context,
+      tableDatabases: {
+        ads_olist_sales_overview_d: "olist_ads",
+        dim_olist_customer: "olist_dim",
+        olist_customers: "olist_ods",
+        dws_olist_order_d: "olist_dws",
+      },
+    }
+    const good = closureModel()
+    good.design!.tableMappings[0]!.database = "olist_ads"
+    good.design!.tableMappings[1]!.database = "olist_dim"
+    good.design!.tableMappings[0]!.sources = ["olist_dim.dim_olist_customer"]
+    good.design!.cleaningMappings![0]!.sourceTable = "olist_ods.olist_customers"
+    good.design!.metricDrills = [{
+      metricCode: "M01",
+      sliceableBy: ["table:hive/olist_dim/dim_olist_customer/customer_state"],
+    }]
+    expect(preflightDesignDocModel(good, baseCtx).ok, JSON.stringify(preflightDesignDocModel(good, baseCtx).issues)).toBe(true)
+
+    const missingDb = closureModel()
+    missingDb.design!.tableMappings[0]!.sources = ["olist_dim.dim_olist_customer"]
+    missingDb.design!.cleaningMappings![0]!.sourceTable = "olist_ods.olist_customers"
+    delete missingDb.design!.tableMappings[0]!.database
+    const missingCodes = preflightDesignDocModel(missingDb, baseCtx).issues.map(issue => issue.code)
+    expect(missingCodes).toContain("mapping-database-missing")
+
+    const wrongDb = closureModel()
+    wrongDb.design!.tableMappings[0]!.database = "dws"
+    wrongDb.design!.tableMappings[1]!.database = "dim"
+    wrongDb.design!.tableMappings[0]!.sources = ["dws.dws_olist_order_d"]
+    wrongDb.design!.cleaningMappings![0]!.sourceTable = "dim.dim_olist_customer"
+    wrongDb.design!.metricDrills = [{
+      metricCode: "M01",
+      sliceableBy: ["table:hive/dim/dim_olist_customer/customer_state"],
+    }]
+    const wrongIssues = preflightDesignDocModel(wrongDb, baseCtx).issues
+    expect(wrongIssues.filter(issue => issue.code === "table-database-mismatch").length).toBeGreaterThanOrEqual(3)
+    expect(wrongIssues.map(issue => issue.code)).toContain("field-database-mismatch")
+    expect(wrongIssues.find(issue => issue.code === "table-database-mismatch")?.message).toContain("olist_")
+  })
+
+  it("2.2/2.3/2.4 备注必填：缺失或「—」阻断", () => {
+    const baseline = closureModel()
+    expect(preflightDesignDocModel(baseline, context).issues.map(issue => issue.code)).not.toContain("missing-remark")
+
+    const missing = closureModel()
+    delete missing.indicators[0]!.fields.remark
+    delete missing.cleaningRules[0]!.fields.remark
+    missing.qualityRules[0]!.fields.remark = "—"
+    const issues = preflightDesignDocModel(missing, context).issues.filter(issue => issue.code === "missing-remark")
+    expect(issues.map(issue => issue.itemType).sort()).toEqual(["cleaningRules", "indicators", "qualityRules"])
+    expect(issues.every(issue => issue.severity === "error")).toBe(true)
+  })
+
+  it("字段层级自环/成环/多父/与已发布 parentField 冲突均阻断", () => {
+    const cycle = closureModel()
+    cycle.design!.fieldHierarchies = [
+      { child: FIELD_CITY, parent: FIELD_STATE },
+      { child: FIELD_STATE, parent: FIELD_CITY },
+    ]
+    const codes = preflightDesignDocModel(cycle, advancedContext(baseFields())).issues.map(issue => issue.code)
+    expect(codes).toContain("field-hierarchy-cycle")
+
+    const multiple = closureModel()
+    multiple.design!.fieldHierarchies = [
+      { child: FIELD_CITY, parent: FIELD_STATE },
+      { child: FIELD_CITY, parent: FIELD_ZIP },
+    ]
+    expect(preflightDesignDocModel(multiple, advancedContext(baseFields())).issues.map(issue => issue.code)).toContain("field-hierarchy-multiple-parent")
+
+    const conflict = closureModel()
+    conflict.design!.fieldHierarchies = [{ child: FIELD_CITY, parent: FIELD_ZIP }]
+    const conflictCode = preflightDesignDocModel(conflict, advancedContext({
+      ...baseFields(),
+      [FIELD_CITY]: { type: "varchar(32)", parentField: FIELD_STATE },
+    })).issues.find(issue => issue.code === "field-hierarchy-conflict")
+    expect(conflictCode?.severity).toBe("error")
   })
 })

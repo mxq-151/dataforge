@@ -44,6 +44,8 @@ export const DESIGN_SECTIONS: MergedDocumentSection[] = [
   { no: '2.2', title: '指标定义', managed: true, placeholder: '（待设计轮定义）' },
   { no: '2.3', title: '数据清洗', managed: true, placeholder: '（待设计轮定义）' },
   { no: '2.4', title: '质检规则', managed: true, placeholder: '（待设计轮定义）' },
+  { no: '2.5', title: '值域定义', managed: true, placeholder: '（待设计轮定义）' },
+  { no: '2.6', title: '字段层级', managed: true, placeholder: '（待设计轮定义）' },
 ]
 
 export const MERGED_DOCUMENT_PARTS: MergedDocumentPart[] = [

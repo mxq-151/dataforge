@@ -7,6 +7,7 @@
  */
 import type { DesignDocItem, DesignDocModel } from './types';
 import { normalizeQualitySeverity, normalizeQualityTrigger } from './record-gate';
+import { valueDomainAssetId } from './design-spec';
 
 export const DESIGN_DOC_PROPOSAL_COLLECTIONS = [
   'indicators',
@@ -17,6 +18,12 @@ export const DESIGN_DOC_PROPOSAL_COLLECTIONS = [
 ] as const;
 
 export type DesignDocProposalCollection = typeof DESIGN_DOC_PROPOSAL_COLLECTIONS[number];
+
+export const DESIGN_DOC_PROPOSAL_EXTRA_COLLECTIONS = ['valueDomains', 'fieldRelations'] as const;
+
+export type DesignDocProposalEntityType =
+  | 'Metric' | 'CleaningRule' | 'QualityRule' | 'AcceptanceItem' | 'DeliveryObject'
+  | 'ValueDomain' | 'SourceField';
 
 export interface ProposalAssetContent {
   payload: Record<string, unknown>;
@@ -39,12 +46,17 @@ export interface ProposalRuleValidation {
 }
 
 export interface ProposalAsset {
-  collection: DesignDocProposalCollection;
-  entityType: 'Metric' | 'CleaningRule' | 'QualityRule' | 'AcceptanceItem' | 'DeliveryObject';
+  collection: DesignDocProposalCollection | typeof DESIGN_DOC_PROPOSAL_EXTRA_COLLECTIONS[number];
+  entityType: DesignDocProposalEntityType;
   assetId: string;
   code: string;
   removed: boolean;
   content: ProposalAssetContent;
+  /**
+   * 仅合并既有资产的 relations 补丁（如 SourceField.usesValueDomain/parentField）：
+   * 回写服务必须读取当前头 payload 后合并 relations，不得覆盖既有 payload 与其他关系。
+   */
+  relationPatch?: Record<string, unknown>;
 }
 
 export interface DesignDocProposalPlan {
@@ -188,7 +200,6 @@ function remarkOf(fields: Record<string, string>): string | undefined {
 function metricAsset(item: DesignDocItem): ProposalAssetContent {
   const fields = item.fields;
   const sourceAssetIds = typedIds(fields.sourceAssetId);
-  const dimensions = typedIds(fields.drill ?? fields.dimensions);
   const caliber = fields.caliber ?? fields.meaning;
   // computation 是 SQL 已表达的实现结构，必须来自后端 READY 候选；
   // 这里仅保留空占位，生成计划后由 validatedRuleContent 覆盖。
@@ -225,7 +236,6 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
   };
   const relations: Record<string, unknown> = {
     ...(sourceAssetIds.length ? { fromField: sourceAssetIds } : {}),
-    ...(dimensions.length ? { sliceableBy: dimensions } : {}),
   };
   return { payload, relations };
 }
@@ -463,10 +473,6 @@ export function buildDesignDocProposalPlan(input: {
           else if (generated.payload[key] !== undefined) payload[key] = generated.payload[key];
         }
         const relations: Record<string, unknown> = { ...(validation.relations ?? {}) };
-        if (collection === 'indicators' && generated.relations.sliceableBy !== undefined && relations.sliceableBy === undefined) {
-          // 下钻维度是业务语义；fromField 是 SQL 推导的实现血缘，只采用后端结果。
-          relations.sliceableBy = generated.relations.sliceableBy;
-        }
         if (collection === 'indicators' && typeof validation.evidence?.expressionSql === 'string') {
           // computationBasis 只接受后端从本轮 SQL 提取的表达式；模型同名字段不可直接信任。
           payload.computationBasis = validation.evidence.expressionSql;
@@ -487,6 +493,77 @@ export function buildDesignDocProposalPlan(input: {
         removed,
         content,
       });
+    });
+  }
+
+  // 共享 ValueDomain 资产（2.5 值域定义）：由设计文档模型直接生成，payload 不含 status/source/evidence。
+  for (const valueDomain of input.model.design?.valueDomains ?? []) {
+    const name = text(valueDomain.name);
+    if (!name) continue;
+    const values = (valueDomain.values ?? [])
+      .map((value) => {
+        const code = text(value.code);
+        if (!code) return undefined;
+        const label = text(value.label);
+        const description = text(value.description);
+        const aliases = (value.aliases ?? []).map(text).filter(Boolean);
+        return {
+          code,
+          ...(label ? { label } : {}),
+          ...(description ? { description } : {}),
+          ...(aliases.length ? { aliases } : {}),
+          ...(typeof value.ordinal === 'number' && Number.isInteger(value.ordinal) ? { ordinal: value.ordinal } : {}),
+          ...(text(value.parentCode) ? { parentCode: text(value.parentCode) } : {}),
+        };
+      })
+      .filter((value): value is NonNullable<typeof value> => Boolean(value));
+    const label = text(valueDomain.label);
+    const remark = text(valueDomain.remark);
+    const payload: Record<string, unknown> = {
+      name,
+      ...(label ? { label } : {}),
+      valueType: text(valueDomain.valueType),
+      values,
+      ...(remark ? { remark } : {}),
+    };
+    assets.push({
+      collection: 'valueDomains',
+      entityType: 'ValueDomain',
+      assetId: valueDomainAssetId(name),
+      code: name,
+      removed: false,
+      content: { payload, relations: {} },
+    });
+  }
+
+  // SourceField 关系补丁：usesValueDomain / parentField 只合并 relations，不覆盖字段 payload。
+  const fieldRelations = new Map<string, Record<string, unknown>>();
+  const addFieldRelation = (fieldId: string, key: string, value: string) => {
+    if (!fieldId || !value) return;
+    const patch = fieldRelations.get(fieldId) ?? {};
+    if (patch[key] === undefined) patch[key] = value;
+    fieldRelations.set(fieldId, patch);
+  };
+  for (const valueDomain of input.model.design?.valueDomains ?? []) {
+    const name = text(valueDomain.name);
+    if (!name) continue;
+    const domainId = valueDomainAssetId(name);
+    for (const field of valueDomain.usedBy ?? []) {
+      addFieldRelation(text(field), 'usesValueDomain', domainId);
+    }
+  }
+  for (const hierarchy of input.model.design?.fieldHierarchies ?? []) {
+    addFieldRelation(text(hierarchy.child), 'parentField', text(hierarchy.parent));
+  }
+  for (const [fieldId, patch] of fieldRelations) {
+    assets.push({
+      collection: 'fieldRelations',
+      entityType: 'SourceField',
+      assetId: fieldId,
+      code: fieldId,
+      removed: false,
+      content: { payload: {}, relations: patch },
+      relationPatch: patch,
     });
   }
   return { batchId, assets, removed: assets.filter(asset => asset.removed) };

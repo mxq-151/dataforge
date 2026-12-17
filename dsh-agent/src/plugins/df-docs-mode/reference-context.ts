@@ -1,9 +1,14 @@
 /** docs 预检引用上下文：仓库 DDL 产物 + 已发布本体表、字段、维度与业务域。 */
 import fs from "node:fs"
 import path from "node:path"
+import { normalizeValueDomainName } from "@dataforge/contracts"
 import { buildTaskPackage } from "../../core/code/task-package"
-import type { OntologyClient } from "../../core/gateway/client"
-import type { PreflightReferenceContext } from "../../core/design-doc-model/preflight"
+import type { OntologyClient, OntologyEntityVO } from "../../core/gateway/client"
+import type {
+  PreflightReferenceContext,
+  PublishedSourceFieldInfo,
+  PublishedValueDomainInfo,
+} from "../../core/design-doc-model/preflight"
 import { formatForeignKeySpec, parseEngineConstraints } from "../../core/protocol/ddl-constraints"
 import type { VdsStore } from "../../core/vds/store"
 
@@ -40,16 +45,18 @@ export function ddlConstraints(engine: string, ddl: string) {
 }
 
 /**
- * 仓库内 DDL 产物：表名清单 + 每张表的列清单。
+ * 仓库内 DDL 产物：表名清单 + 每张表的列清单 + 每张表声明的真实数据库名。
  * 列清单用于字段级存在性校验（`qualityMappings.targetField` 必须真在表里）。
  */
 export function scanDdl(root: string): {
   tables: string[]
   tableFields: Record<string, string[]>
   tableDdlProperties: Record<string, ReturnType<typeof ddlConstraints>>
+  tableDatabases: Record<string, string>
 } {
   const tableFields: Record<string, string[]> = {}
   const tableDdlProperties: Record<string, ReturnType<typeof ddlConstraints>> = {}
+  const tableDatabases: Record<string, string> = {}
   const walk = (dir: string, depth: number) => {
     if (depth > 4) return
     let entries: fs.Dirent[]
@@ -68,10 +75,12 @@ export function scanDdl(root: string): {
       const engine = path.basename(path.dirname(path.dirname(absolute))) || "hive"
       tableFields[table] = ddlColumns(text)
       tableDdlProperties[table] = ddlConstraints(engine, text)
+      const match = text.match(/CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\.[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?/i)
+      if (match?.[1]) tableDatabases[table.toLowerCase()] = match[1].toLowerCase()
     }
   }
   for (const name of ["ddl", "sql"]) walk(path.join(root, name), 0)
-  return { tables: Object.keys(tableFields), tableFields, tableDdlProperties }
+  return { tables: Object.keys(tableFields), tableFields, tableDdlProperties, tableDatabases }
 }
 
 /** 已发布字段资产并进列清单：entityId 形如 table:<cluster>/<db>/<table>/<field>。 */
@@ -100,7 +109,44 @@ export interface DocsReferenceContextDependencies {
   client: OntologyClient
 }
 
-/** 预检 ground truth：已发布表/维度快照；后端不可达时返回 undefined（降级为模型内校验）。 */
+function relationText(value: unknown): string {
+  if (Array.isArray(value)) {
+    return String(value.find(item => typeof item === 'string' && item.trim()) ?? "").trim()
+  }
+  return typeof value === "string" ? value.trim() : ""
+}
+
+function sourceFieldInfoOf(field: OntologyEntityVO): PublishedSourceFieldInfo | undefined {
+  const payload = (field.payload ?? {}) as Record<string, unknown>
+  const relations = (field.relations ?? {}) as Record<string, unknown>
+  const rawConstraints = payload["constraints"] && typeof payload["constraints"] === "object"
+    ? payload["constraints"] as Record<string, unknown>
+    : undefined
+  const constraints = rawConstraints
+    ? {
+        ...(rawConstraints["physical"] && typeof rawConstraints["physical"] === "object"
+          ? { physical: rawConstraints["physical"] as Record<string, unknown> }
+          : {}),
+        ...(rawConstraints["declared"] && typeof rawConstraints["declared"] === "object"
+          ? { declared: rawConstraints["declared"] as Record<string, unknown> }
+          : {}),
+      }
+    : undefined
+  const type = String(payload["type"] ?? payload["columnType"] ?? "").trim()
+  const parentField = relationText(relations["parentField"])
+  const usesValueDomain = relationText(relations["usesValueDomain"])
+  const inlineValueDomain = Boolean(payload["valueDomain"] && typeof payload["valueDomain"] === "object")
+  if (!type && !constraints && !parentField && !usesValueDomain && !inlineValueDomain) return undefined
+  return {
+    ...(type ? { type } : {}),
+    ...(constraints && (constraints.physical || constraints.declared) ? { constraints } : {}),
+    ...(parentField ? { parentField } : {}),
+    ...(usesValueDomain ? { usesValueDomain } : {}),
+    ...(inlineValueDomain ? { inlineValueDomain: true } : {}),
+  }
+}
+
+/** 预检 ground truth：已发布表/字段/值域快照；后端不可达时返回 undefined（降级为模型内校验）。 */
 export async function preflightReferenceContext(
   { store, client }: DocsReferenceContextDependencies,
   root: string,
@@ -119,6 +165,42 @@ export async function preflightReferenceContext(
   }
   try {
     const pack = await buildTaskPackage(store, client, { task: `preflight ${docPath}`, workspaceRoot: root })
+    const sourceFields: Record<string, PublishedSourceFieldInfo> = {}
+    for (const field of pack.entities.fields) {
+      const entityId = String(field.entityId ?? "").trim()
+      if (!entityId) continue
+      const info = sourceFieldInfoOf(field)
+      if (info) sourceFields[entityId] = info
+      else sourceFields[entityId] = {}
+    }
+    const publishedValueDomains: Record<string, PublishedValueDomainInfo> = {}
+    const tableDatabases: Record<string, string> = { ...artifacts.tableDatabases }
+    for (const table of pack.entities.tables) {
+      const payload = (table.payload ?? {}) as Record<string, unknown>
+      const tableName = String(payload["table"] ?? "").trim().toLowerCase()
+      const database = String(payload["db"] ?? payload["database"] ?? "").trim().toLowerCase()
+      if (tableName && database) tableDatabases[tableName] = database
+    }
+    try {
+      const snapshot = await client.publishedAll({
+        entityType: "ValueDomain",
+        includePayload: true,
+        ...(pack.baseline?.publishVersion ? { publishVersion: pack.baseline.publishVersion } : {}),
+      })
+      for (const row of snapshot.list) {
+        const payload = (row.payload ?? {}) as Record<string, unknown>
+        const rawName = String(payload["name"] ?? row.entityId.replace(/^valuedomain:/i, "") ?? "").trim()
+        if (!rawName) continue
+        publishedValueDomains[normalizeValueDomainName(rawName)] = {
+          name: rawName,
+          ...(typeof payload["label"] === "string" ? { label: payload["label"] } : {}),
+          ...(typeof payload["valueType"] === "string" ? { valueType: payload["valueType"] } : {}),
+          ...(Array.isArray(payload["values"]) ? { values: payload["values"] } : {}),
+        }
+      }
+    } catch {
+      // 值域快照不可用时不阻断，仅跳过已发布值域冲突校验。
+    }
     return {
       publishedTables: pack.entities.tables
         .map(table => String((table.payload as Record<string, unknown> | null | undefined)?.["table"] ?? ""))
@@ -131,6 +213,9 @@ export async function preflightReferenceContext(
       ...(registeredDomains.length ? { registeredDomains } : {}),
       // 本地 DDL 列 + 已发布 SourceField 合并：后端有字段资产时以更全的一份为准。
       tableFields: mergePublishedFields(artifacts.tableFields, pack.entities.fields),
+      sourceFields,
+      tableDatabases,
+      ...(Object.keys(publishedValueDomains).length ? { publishedValueDomains } : {}),
     }
   } catch {
     return undefined

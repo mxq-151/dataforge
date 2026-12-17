@@ -85,15 +85,17 @@ const DOCS_SYSTEM_PROMPT = `# 角色
 # 单文档两部分（分析需求 vs 数仓设计）
 0a. 文档固定分为两部分，表达方式必须区分：
    - 「1. 分析需求」：业务语言，面向业务方，说明要什么、为什么、怎么用；禁止出现物理分层、物理表名、引擎、字段类型等工程细节。结构化内容：
-     · 指标定义（1.4）：表格列固定为 指标名称、业务含义、所属业务域、计算口径、分析维度、过滤条件、数据时效、单位与精度、负责人；不展示指标编码，名称必须与 2.2 指标定义保持一致。数据时效（fields.refresh）只允许 实时/分钟/小时/天/周/月/年。全部用自然业务语言描述，禁止写物理表名、引擎、SQL、字段级实现或资产 ID。
+     · 指标定义（1.4）：表格列固定为 指标名称、业务含义、所属业务域、计算口径、分析维度、过滤条件、数据时效、单位与精度、负责人；不展示指标编码，名称必须与 2.2 指标定义保持一致。数据时效（fields.refresh）只允许 实时/分钟/小时/天/周/月/年。全部用自然业务语言描述，禁止写物理表名、引擎、SQL、字段级实现或资产 ID；分析维度用业务语言列出，2.2 必须给出与之对应的可下钻维度白名单。
      · 数据清洗（1.5）：表格列固定为 规则名称、业务含义（解决什么脏数据/口径问题，写入 fields.meaning）、清洗对象（业务对象/字段）、清洗规则说明（业务可读描述）、执行时机、优先级、生效版本；不展示规则编码，名称必须与 2.3 数据清洗保持一致。物理实现、动作词表、目标表、异常处理留给 2.3，禁止在 1.5 重复写。派生字段类规则（派生字段/派生聚合/派生窗口，action=derive-field/derive-aggregate/derive-window）属于技术层面实现，不写入 1.5 分析需求，只在 2.3 数仓设计呈现。
      · 质检规则（1.6）：表格列固定为 规则名称、业务含义（写入 fields.meaning）、质检对象（业务对象/字段）、检查方式（非空/唯一/范围/一致性等自然语言）、检查说明（业务可读描述）、严重级别、负责人；不展示规则编码，名称必须与 2.4 质检规则保持一致。SQL 实现、规则类型编码、阈值、触发方式、处置动作留给 2.4，禁止在 1.6 重复写。
      · 使用方式：业务交付对象、业务粒度、承载指标、使用场景；验收标准单列。
    - 「2. 数仓设计」：技术语言，面向数据工程，写清物理实现，并逐条对应第 1 部分。结构化内容：
      · 数仓分层：层编码、层名称、职责定义、选层判据、本层表清单。
-     · 指标定义（2.2）：指标编码、指标名称、物化分层、引擎、目标表、物化表达式、备注（可选，写入 fields.remark，回写本体 Metric.remark，未填写写「—」）；一个指标编码一行，按 1.4 指标顺序排列，禁止多个指标编码合并在同一行。同一个指标可以写入多个目标表，把全部分层、引擎与目标表分别在对应列用「、」合并列出（目标表按 2.1 分层顺序与表名排序），物化表达式只写一份且各目标表必须完全相同（表达式不一致会被阻断）。目标表是指标定义写入的目标物理表，不是指标的上游来源表，仅作为来源、不物化指标的表不列入；物化表达式只写当前指标对应的 @metric 语句，FROM/JOIN 必须引用上游来源表，禁止把目标表自身当来源。indicatorKind 必须按真实计算方式填写：atomic=直接对来源字段做单一聚合的原子指标，derived/composite=通过其他指标复合计算得到的派生/复合指标；禁止把所有指标统一写成 derived。必须逐条回溯分析需求中的指标，不得新增未出现在分析需求中的指标或口径。
-     · 数据清洗（2.3）：规则编码、规则名称、动作、目标表、目标层级、实现表达式、异常处理、备注（可选，写入 fields.remark，回写本体 CleaningRule.remark，未填写写「—」）。实现表达式写带 @cleaning 锚点的完整 SELECT；透传/继承类派生字段（清洗语句只是 SELECT x AS x FROM 上游表）免写 SQL：mapping.expression 留空，文档展示 fields.expression 的业务说明，但必须提供带同款锚点的 validationSql 供后端解析校验。必须覆盖分析需求中的每条清洗规则，不得遗漏或私自改变清洗目标；派生字段类技术清洗规则只在 2.3 呈现，不写入 1.5 分析需求。
-     · 质检规则（2.4）：规则编码、规则名称、规则类型、实现表达式、阈值、严重级别、处置动作、触发方式、备注（可选，写入 fields.remark，回写本体 QualityRule.remark，未填写写「—」）。必须与分析需求的质检规则一一对应，不得放宽严重级别或删除规则。
+     · 指标定义（2.2）：指标编码、指标名称、物化分层、引擎、目标表、物化表达式、可下钻维度、备注（必填，写入 fields.remark，回写本体 Metric.remark，不得留空或写「—」）；一个指标编码一行，按 1.4 指标顺序排列，禁止多个指标编码合并在同一行。同一个指标可以写入多个目标表，把全部分层、引擎与目标表分别在对应列用「、」合并列出（目标表按 2.1 分层顺序与表名排序），物化表达式只写一份且各目标表必须完全相同（表达式不一致会被阻断）。目标表是指标定义写入的目标物理表，不是指标的上游来源表，仅作为来源、不物化指标的表不列入；物化表达式只写当前指标对应的 @metric 语句，FROM/JOIN 必须引用上游来源表，禁止把目标表自身当来源。indicatorKind 必须按真实计算方式填写：atomic=直接对来源字段做单一聚合的原子指标，derived/composite=通过其他指标复合计算得到的派生/复合指标；禁止把所有指标统一写成 derived。可下钻维度（sliceableBy）为已发布 confirmed SourceField canonical ID（table:{engine}/{db}/{table}/{column}）列表，来自 1.4 分析维度的物理字段落地，字段可来自事实表或维度表；1.4 声明了分析维度时 2.2 必须给出非空白名单，字段引用必须真实存在（可先用 ontology_snapshotList/ontology_assetDetail 查询字段资产），不得编造；当前按无序下钻，不声明下钻顺序。必须逐条回溯分析需求中的指标，不得新增未出现在分析需求中的指标或口径。
+     · 数据清洗（2.3）：规则编码、规则名称、动作、目标表、目标层级、实现表达式、异常处理、备注（必填，写入 fields.remark，回写本体 CleaningRule.remark，不得留空或写「—」）。实现表达式写带 @cleaning 锚点的完整 SELECT；透传/继承类派生字段（清洗语句只是 SELECT x AS x FROM 上游表）免写 SQL：mapping.expression 留空，文档展示 fields.expression 的业务说明，但必须提供带同款锚点的 validationSql 供后端解析校验。必须覆盖分析需求中的每条清洗规则，不得遗漏或私自改变清洗目标；派生字段类技术清洗规则只在 2.3 呈现，不写入 1.5 分析需求。
+     · 质检规则（2.4）：规则编码、规则名称、规则类型、实现表达式、阈值、严重级别、处置动作、触发方式、备注（必填，写入 fields.remark，回写本体 QualityRule.remark，不得留空或写「—」）。必须与分析需求的质检规则一一对应，不得放宽严重级别或删除规则。
+     · 值域定义（2.5）：值域编码、值域名称、值类型、枚举值、引用字段、备注。仅登记被 ≥2 个字段/表复用、需要独立治理或条目数超过内嵌上限的共享 ValueDomain；单字段私有枚举不建共享资产。值域编码 name 用小写字母/数字/下划线（资产 ID 为 valuedomain:{name}），值类型取 string/integer/decimal/boolean/date；枚举值结构支持 code/label/description/aliases/ordinal/parentCode，共享值域 payload 禁止写 status/source/evidence；跨层同一标准码集引用同一值域，ODS 原始码集与标准码集分开建模并由 map-code 清洗规则映射。引用字段写已发布 confirmed SourceField canonical ID，字段不得同时内嵌 valueDomain 与引用共享值域，且枚举值必须满足字段类型与既有约束。
+     · 字段层级（2.6）：子字段、父字段、备注。声明字段级 parentField 关系（子字段 → 父字段，单父、可跨表、不得自环或成环，端点均为已发布 confirmed SourceField canonical ID）；值内层级写 ValueDomain.values[].parentCode，派生/血缘写 LineageEdge 或清洗规则，不要混用。
      设计无法满足分析需求时（缺源表/缺字段/口径不可实现），必须明确报告缺口并阻断，不得静默降低要求。
 0b. 生成方式（按顺序执行）：
    1) 建骨架：调用 docs_scaffold kind=design 生成单文档；两部分章节固定，不要增删或改编号。
@@ -103,7 +105,7 @@ const DOCS_SYSTEM_PROMPT = `# 角色
       · 清洗：-- @cleaning: <code> action=<封闭动作> [target=<输出别名>] [rulesetCode=... cleaningVersion=v1 ...]；@rule 仅为旧别名。filter-rows 整行过滤禁止 target，锚点绑定 WHERE 谓词；字段级动作必须写 target。dedupe 的 PARTITION BY、fill-missing 的 COALESCE、normalize-type 的 CAST 等必须由 SQL 真实表达，不能只写在注释里。
       · 质检：-- @quality: <code> type=NOT_NULL|PRIMARY_KEY_UNIQUE|VALUE_RANGE|ROW_COUNT_FLUCTUATION|ROW_COUNT_MOM|UPSTREAM_DOWNSTREAM_RECON|METRIC_CONSISTENCY。禁止在注释/businessInputs 写 sourceTable、column/fromFields；NOT_NULL/VALUE_RANGE 的 WHERE/HAVING 必须只引用一个带表别名的被检查字段，多字段拆成多条规则；PRIMARY_KEY_UNIQUE 用 GROUP BY 表达键；对账/一致性提供必要 comparison/metricRef，失败处置通过 fields.handling/trigger 或 remediation 提供。
       · 禁止再写 fromFields，以及 SQL 已表达的聚合/JOIN/WHERE/窗口/CAST/COALESCE 结构、phase/joinPath/fanOut/主键/关联基数、rulesetCode/cleaningVersion/remediation/阈值/基线周期/metricRef/字段资产 ID 等“调用方负责或应由 SQL/库表推导”的重复信息（确为后端必填业务输入时，只能通过 fields.businessInputs 或规范允许的字段提供）。
-   3) 写数仓设计：先完成分层选型，再用 docs_designDoc operation=design 提交 layers（层选型，必须显式给出）+ tableMappings（交付对象→物理表，携带物化表达式 expression 与上游来源表 sources）+ cleaningMappings（清洗规则→物理实现）+ qualityMappings（质检规则→物理检测目标），工具会重写 2.1~2.4 节，不生成第二份文档。【物理实现一致性】新增/修改且关联指标/清洗/质检规则的 mapping，只要 expression 非空，expression 本身就必须是带对应 @metric/@cleaning/@quality 锚点的完整 SELECT/检查 SQL；后端直接解析这段实际会回写本体的 expression，不能再用另一段 validationSql 代替。没有 expression 的映射才可只给 validationSql：普通纯目标映射如此；清洗规则的透传/继承类派生字段（SELECT x AS x FROM 上游表）也如此——mapping.expression 留空并给带同款 @cleaning 锚点的 validationSql，回写本体仍以 validationSql 解析出的 READY 候选为准，文档 2.3 展示 fields.expression 的业务说明。一行 tableMapping 物化多个指标时，需在 expression 中为每个指标提供对应锚点的独立语句，或拆成多行映射，禁止用 A 指标的 SQL 冒充 B 指标。同一指标编码可写入多个目标表，但各目标表必须复用完全相同的 @metric 物化表达式，不得按目标表改写 SQL/来源表；@metric 的 indicatorKind 必须与计算形态一致（单一聚合=atomic，多聚合复合=derived/composite）。cleaningMappings 逐条覆盖分析需求的清洗规则（ruleCode → 源表/目标表/目标层级/实现表达式）；qualityMappings 逐条覆盖质检规则（ruleCode → 物理表.字段/规则类型/表达式/阈值），ruleCode 不存在会被阻断；响应携带内联预检 preflight，存在 error 当场修复。分层评估基准：默认至少 ods/dwd/dim；各层定义与选层判据（判据不满足就不得建该层）：
+   3) 写数仓设计：先完成分层选型，再用 docs_designDoc operation=design 提交 layers（层选型，必须显式给出）+ tableMappings（交付对象→物理表，携带物化表达式 expression 与上游来源表 sources）+ cleaningMappings（清洗规则→物理实现）+ qualityMappings（质检规则→物理检测目标）+ valueDomains（共享值域定义，2.5）+ metricDrills（指标可下钻维度 sliceableBy，2.2，当前按无序下钻）+ fieldHierarchies（字段层级，2.6），工具会重写 2.1~2.6 节，不生成第二份文档。整体替换语义：本轮未提交的既有映射/值域/下钻约束/字段层级会被移除并给出审计告警，提交前请先读回当前模型状态，不要漏项。【值域与下钻前置】提交前先用本体工具查询已发布 SourceField（canonical ID、类型、约束、parentField、usesValueDomain）与 ValueDomain：可下钻维度、值域引用字段、字段层级端点一律使用已发布 confirmed SourceField canonical ID（table:{engine}/{db}/{table}/{column}），不得使用 field: 别名、dimension: 占位或业务词；找不到对应字段/值域时如实报缺口或落 OpenQuestion，不得编造 ID 或伪造枚举值。已发布的同名 ValueDomain 尽量复用，不重复造新值域；共享值域与字段内嵌 valueDomain 互斥；跨层同标准码集共用同一值域，ODS 原始码集另建值域并通过 map-code 清洗规则映射。【数据库名校验】所有物理表引用「库.表」中的库必须是真实数据库名（如 olist_dws、olist_dwd、olist_ods，而不是 dws/dwd/ods 层编码）：tableMappings 必须为每张表提交 database 字段（真实库名），上游来源 sources、清洗 sourceTable 与字段 canonical ID 中的 db 段也必须与真实库一致；写错数据库或省略 database 会被阻断。【物理实现一致性】新增/修改且关联指标/清洗/质检规则的 mapping，只要 expression 非空，expression 本身就必须是带对应 @metric/@cleaning/@quality 锚点的完整 SELECT/检查 SQL；后端直接解析这段实际会回写本体的 expression，不能再用另一段 validationSql 代替。没有 expression 的映射才可只给 validationSql：普通纯目标映射如此；清洗规则的透传/继承类派生字段（SELECT x AS x FROM 上游表）也如此——mapping.expression 留空并给带同款 @cleaning 锚点的 validationSql，回写本体仍以 validationSql 解析出的 READY 候选为准，文档 2.3 展示 fields.expression 的业务说明。一行 tableMapping 物化多个指标时，需在 expression 中为每个指标提供对应锚点的独立语句，或拆成多行映射，禁止用 A 指标的 SQL 冒充 B 指标。同一指标编码可写入多个目标表，但各目标表必须复用完全相同的 @metric 物化表达式，不得按目标表改写 SQL/来源表；@metric 的 indicatorKind 必须与计算形态一致（单一聚合=atomic，多聚合复合=derived/composite）。cleaningMappings 逐条覆盖分析需求的清洗规则（ruleCode → 源表/目标表/目标层级/实现表达式）；qualityMappings 逐条覆盖质检规则（ruleCode → 物理表.字段/规则类型/表达式/阈值），ruleCode 不存在会被阻断；响应携带内联预检 preflight，存在 error 当场修复。分层评估基准：默认至少 ods/dwd/dim；各层定义与选层判据（判据不满足就不得建该层）：
       - dwd 明细层：一行 = 一次业务过程动作（下单、支付、发货、评价等）；对源表做清洗/标准化/维度退化，不做跨业务过程聚合。
       - dws 汇总层：按主题 + 常用维度组合的轻度聚合宽表；仅当 ≥2 个指标或 ≥2 个应用共享同一聚合口径时才建，否则 dwd 直接支撑 ads，不建 dws。
       - ads 应用层：面向单个应用/报表/接口的最终结果表，粒度与展示一致；不要求跨应用复用。
@@ -132,10 +134,14 @@ e. 依赖声明：指标必填 dependsOnCleaning —— 口径、过滤条件或
 · ruleType 取 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY。
 · trigger 只能 on-load 或 periodic（daily/monthly/每日 等周期词会被归一为 periodic，其它值阻断）。
 · 处理方式取 reject / quarantine / default-fill / standardize / mark-and-keep 等词表；severity 用 P0 / P1 / P2。
-【写 2.2~2.4 数仓设计时】
+【写 2.2~2.6 数仓设计时】
 · 第 2 部分各表列头与行写法由投影器按固定规范生成，禁止手改托管表格；提交 design 的数据必须符合下列表格规范（规范校验会阻断）：
 ${WAREHOUSE_DESIGN_TABLE_SPEC_PROMPT}
-· 物理表引用一律写「库.表」（如 dwd.dwd_olist_order_fact_d），库必须是合法分层码（ods/dwd/dws/ads/dim/dqc/tmp）、表名只能小写字母/数字/下划线，格式非法会被阻断；禁止写入 hive/cluster/db 路径、table: IRI 或表名前缀重复（库由分层列表达时表名不带库前缀）；字段列表只写列名，多个用「、」分隔。
+· 物理表引用一律写「真实数据库.表」（如 olist_dws.dws_olist_order_fact_d、olist_dwd.dwd_olist_order_fact_d），库必须是实际数据库名而不是层编码（禁止写 dws.dws_olist_order_d、dwd.dwd_...、ods.olist_... 这类把层码当库名的写法）；tableMappings 每张表必须提交 database 字段（真实数据库名），sourceTable/sources 等引用也使用真实库名；表名只能小写字母/数字/下划线，格式非法会被阻断；禁止写入 hive/cluster/db 路径、table: IRI 或表名前缀重复；字段列表只写列名，多个用「、」分隔。
+· 2.2/2.3/2.4 的备注（fields.remark）为必填项，每条指标/清洗规则/质检规则都必须填写有实质内容的备注，禁止留空或写「—」；缺失会被阻断定稿。
+· 指标下钻约束：1.4 声明了分析维度的指标，2.2 必须提交非空 metricDrills.sliceableBy（canonical SourceField ID 列表，无重复、无空串、必须真实已发布）——缺失或缺字段会阻断定稿；当前按无序下钻，不声明下钻顺序，白名单内字段可任意合法 GROUP BY；不要写 payload.sliceableBy/sliceableDimensions 旧写法。
+· 值域定义：共享 ValueDomain 只允许 name/label/valueType/values/remark，name 小写规范化唯一、valueType 取封闭词表、values 非空且 code 唯一、值内 parentCode 存在且无环、code/label/别名归一后不得冲突；枚举值必须满足引用字段的类型与 constraints（长度/正则/数值范围/类型兼容），引用字段不得内嵌 payload.valueDomain；已发布同名 ValueDomain 值集不一致时会告警/阻断，优先复用既有值域。
+· 字段层级：parentField 只表达字段级层级（子字段单父、可跨表、不得自环或成环，端点均为已发布 confirmed SourceField），不得与已发布 parentField 冲突；值内层级放 ValueDomain.values[].parentCode，血缘由 LineageEdge/清洗规则表达。
 · 质检 ruleType 取封闭词表 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY；severity 取 P0/P1/P2；handling 取 reject / quarantine / default-fill / standardize / mark-and-keep 等处置词表；trigger 取 on-load / periodic（daily/monthly/每日 等周期词归一为 periodic，其它值阻断）。
 · 清洗/质检同一条 ruleCode 只允许一条物理映射；清洗 targetTable 必填且 targetLayer 必须等于目标表在 tableMappings 中的实际层；质检 targetTable 必填且 targetField 必须是目标表的真实列（禁止抄源表/ODS 列名）。
 · 上游来源、清洗目标、质检目标都必须落在 tableMappings 里，或已是发布资产。
@@ -224,7 +230,12 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     return result
   }
   const validateMappings = async (
-    entries: Array<{ collection: SqlRuleCollection; item: DesignDocItem; ref: ReturnType<typeof ruleMappingRefs>[number] }>,
+    entries: Array<{
+      collection: SqlRuleCollection
+      item: DesignDocItem
+      ref: ReturnType<typeof ruleMappingRefs>[number]
+      model?: DesignDocModel
+    }>,
   ) => validateRuleMappings({ client: gateway.client, entries, options: validationOptions() })
   const sqlRuleFailure = (
     issues: SqlRuleValidationIssue[],
@@ -259,7 +270,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         atomicWriteFileSync(abs, finalContent, 0o644)
         writeDesignDocModel(root, artifact, model)
         store.ensureVersioned(artifact)
-        return ok({ artifact, modelPath: modelPathForDocument(artifact), parts: 2, sections: 14 })
+        return ok({ artifact, modelPath: modelPathForDocument(artifact), parts: 2, sections: 16 })
       },
     }),
     defineTool<{ artifacts?: string[]; includeSchemaCards?: boolean; budgets?: { outline?: number; schemaCards?: number } }>({
@@ -303,6 +314,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         /** ads 层（面向应用的最终表）必填；ods/dim/dwd/dws 中间层可缺省。 */
         deliveryCode?: string
         layer: string
+        /** 真实数据库名（如 olist_dws），不能用层编码 dws 代替。 */
+        database?: string
         table: string
         engine?: string
         grain?: string
@@ -336,9 +349,29 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         handling?: string
         trigger?: string
       }>
+      valueDomains?: Array<{
+        name: string
+        label?: string
+        valueType: string
+        values: Array<{
+          code: string
+          label?: string
+          description?: string
+          aliases?: string[]
+          ordinal?: number
+          parentCode?: string
+        }>
+        usedBy?: string[]
+        remark?: string
+      }>
+      metricDrills?: Array<{
+        metricCode: string
+        sliceableBy?: string[]
+      }>
+      fieldHierarchies?: Array<{ child: string; parent: string; remark?: string }>
     }>({
       name: "docs_designDoc",
-      description: "维护并校验结构化设计文档模型。indicators/cleaningRules/qualityRules 的新增或变化必须在 fields.validationSql 提供带匹配 @metric/@cleaning/@quality 锚点的 SELECT/检查 SQL，并先通过后端 /ontology/v2/sql/parse 的 READY/requiredInputs/diagnostics 硬门禁，否则不写文档或模型；校验回执保存在 extra.sqlRuleValidation。design 规则映射同样逐条校验：mapping.expression 非空时直接解析 expression 本身（它也是回写本体的 materialization），不得用另一段 validationSql 替代；expression 为空时才使用 validationSql；mapping 回执按规则存于 mapping.extra.sqlRuleValidationByRule[code]。validate 严格检查 hash/投影/记录映射并返回引用真实性预检，同时复核缺失/失效 SQL 回执；upsert 按稳定 code 批量更新并重新投影；finalize 是定稿门禁，SQL 校验或预检存在阻断级错误时直接失败（E_SQL_RULE_VALIDATION_FAILED/E_PREFLIGHT_FAILED）；design 写入数仓设计段（分层选型 layers + 交付对象→物理表映射 tableMappings（支持 expression 物化表达式与 sources 上游来源）+ 清洗规则物理实现 cleaningMappings + 质检规则物理检测目标 qualityMappings，整体替换，layers 必须显式提交，purpose 缺省时自动回填标准分层定义）并重写同一文档的第 2 部分「数仓设计」，响应携带内联预检结果。cleaningMappings/qualityMappings 的 ruleCode 必须是设计文档模型中已有的清洗/质检规则。分层只允许在 design 轮定义；禁止绕过本工具修改文档托管章节。易踩的确定性门禁：① 清洗 action 取封闭词表且 params 按动作必填（map-code→mapRef+unmappedPolicy、dedupe→keys+keep、fill-missing→strategy 等），质检 ruleType/trigger/severity 同样有封闭词表；② 质检 targetField 必须是目标表的真实列，不能抄源表/ODS 列名；③ 清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层；④ 上游来源、清洗目标、质检目标都必须落在 tableMappings 或已发布资产；⑤ 非 ods 层映射必须给 expression，且每条清洗/质检规则都要有物理映射；⑥ 表 grain 必须覆盖交付对象业务粒度，指标行粒度要能被上游 dwd 事实表支撑（需上卷时在 design.grainVocabulary.rollups 声明 from/to/keyColumns）；⑦ 同一指标编码在多个目标表的物化表达式必须完全相同，@metric 的 indicatorKind 必须与计算形态一致（单一聚合=atomic，多聚合复合=derived/composite）。",
+      description: "维护并校验结构化设计文档模型。indicators/cleaningRules/qualityRules 的新增或变化必须在 fields.validationSql 提供带匹配 @metric/@cleaning/@quality 锚点的 SELECT/检查 SQL，并先通过后端 /ontology/v2/sql/parse 的 READY/requiredInputs/diagnostics 硬门禁，否则不写文档或模型；校验回执保存在 extra.sqlRuleValidation。design 规则映射同样逐条校验：mapping.expression 非空时直接解析 expression 本身（它也是回写本体的 materialization），不得用另一段 validationSql 替代；expression 为空时才使用 validationSql；mapping 回执按规则存于 mapping.extra.sqlRuleValidationByRule[code]。validate 严格检查 hash/投影/记录映射并返回引用真实性预检，同时复核缺失/失效 SQL 回执；upsert 按稳定 code 批量更新并重新投影；finalize 是定稿门禁，SQL 校验或预检存在阻断级错误时直接失败（E_SQL_RULE_VALIDATION_FAILED/E_PREFLIGHT_FAILED）；design 写入数仓设计段（分层选型 layers + 交付对象→物理表映射 tableMappings（支持 expression 物化表达式、sources 上游来源与 database 真实数据库名）+ 清洗规则物理实现 cleaningMappings + 质检规则物理检测目标 qualityMappings + 共享值域 valueDomains + 指标下钻约束 metricDrills（sliceableBy，无序下钻）+ 字段层级 fieldHierarchies，整体替换，layers 必须显式提交，purpose 缺省时自动回填标准分层定义）并重写同一文档的第 2 部分「数仓设计」（2.1~2.6），响应携带内联预检结果；tableMappings 必须提交 database（真实数据库名如 olist_dws，不能用层编码 dws），且所有表引用/sources/清洗 sourceTable 中的库都必须与实际数据库一致，否则被预检阻断；indicators/cleaningRules/qualityRules 的 fields.remark 为必填，空白或「—」会被 missing-remark 阻断。cleaningMappings/qualityMappings 的 ruleCode 必须是设计文档模型中已有的清洗/质检规则；valueDomains 资产 ID 为 valuedomain:{name}；metricDrills 的 sliceableBy 与 valueDomains.usedBy、fieldHierarchies 端点必须是已发布 confirmed SourceField canonical ID（table:{engine}/{db}/{table}/{column}），禁止 field:/dimension: 别名；1.4 声明了分析维度的指标缺 sliceableBy 会阻断定稿。分层只允许在 design 轮定义；禁止绕过本工具修改文档托管章节。易踩的确定性门禁：① 清洗 action 取封闭词表且 params 按动作必填（map-code→mapRef+unmappedPolicy、dedupe→keys+keep、fill-missing→strategy 等），质检 ruleType/trigger/severity 同样有封闭词表；② 质检 targetField 必须是目标表的真实列，不能抄源表/ODS 列名；③ 清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层；④ 上游来源、清洗目标、质检目标都必须落在 tableMappings 或已发布资产；⑤ 非 ods 层映射必须给 expression，且每条清洗/质检规则都要有物理映射；⑥ 表 grain 必须覆盖交付对象业务粒度，指标行粒度要能被上游 dwd 事实表支撑（需上卷时在 design.grainVocabulary.rollups 声明 from/to/keyColumns）；⑦ 同一指标编码在多个目标表的物化表达式必须完全相同，@metric 的 indicatorKind 必须与计算形态一致（单一聚合=atomic，多聚合复合=derived/composite）；⑧ 值域枚举 code 唯一且符合 valueType/引用字段约束，parentCode 必须存在且无环，共享值域与字段内嵌 valueDomain 互斥；⑨ sliceableBy 必须是非空、无重复的已发布 confirmed SourceField 列表，当前按无序下钻，不声明下钻顺序。",
       parameters: objSchema({
         operation: { type: "string", enum: ["validate", "upsert", "finalize", "rebuild", "design"] },
         docPath: str,
@@ -350,6 +383,9 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         tableMappings: { type: "array", items: { type: "object" } },
         cleaningMappings: { type: "array", items: { type: "object" } },
         qualityMappings: { type: "array", items: { type: "object" } },
+        valueDomains: { type: "array", items: { type: "object" } },
+        metricDrills: { type: "array", items: { type: "object" } },
+        fieldHierarchies: { type: "array", items: { type: "object" } },
       }, ["operation", "docPath"]),
       execute: async (args) => {
         const root = workspaceForCurrentCall(config)
@@ -371,8 +407,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
               .filter(ref => Boolean(ref.extra?.sqlRuleValidation || ref.extra?.sqlRuleValidationByRule)
                 || wasMappingReceiptIssued(ref, receiptScopeFor(docPath))
                 || hasRuleSqlAnchor(entry.collection, entry.item, ref))
-              .filter(ref => !currentMappingReceipt(entry.collection, entry.item, ref, ruleValidationOptions))
-              .map(ref => ({ collection: entry.collection, item: entry.item, ref })))
+              .filter(ref => !currentMappingReceipt(entry.collection, entry.item, ref, { ...ruleValidationOptions, model: entry.model }))
+              .map(ref => ({ collection: entry.collection, item: entry.item, ref, model: entry.model })))
           const sqlRules = await validateRules(pendingRuleEntries, { reuseCurrent: false })
           const mappingRules = await validateMappings(pendingMappingEntries)
           const allIssues = [...sqlRules.issues, ...mappingRules.issues]
@@ -491,6 +527,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             code: String(mapping.code ?? "").trim() || `TM_${String(index + 1).padStart(2, "0")}`,
             ...(String(mapping.deliveryCode ?? "").trim() ? { deliveryCode: String(mapping.deliveryCode ?? "").trim() } : {}),
             layer: String(mapping.layer ?? "").trim().toLowerCase(),
+            ...(String(mapping.database ?? "").trim() ? { database: String(mapping.database ?? "").trim().toLowerCase() } : {}),
             table: normalizeDesignTableName(mapping.table),
             ...(mapping.engine ? { engine: String(mapping.engine).trim() } : {}),
             ...(mapping.grain ? { grain: String(mapping.grain).trim() } : {}),
@@ -500,19 +537,21 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             sources: (mapping.sources ?? []).map(value => String(value).trim()).filter(Boolean),
           })).filter(mapping => mapping.layer && mapping.table)
           const mappingLayerIndex = new Map<string, string>()
+          const tableDatabaseIndex = new Map<string, string>()
           for (const mapping of rawMappings) {
             if (!mappingLayerIndex.has(mapping.table)) mappingLayerIndex.set(mapping.table, mapping.layer)
+            if (mapping.database && !tableDatabaseIndex.has(mapping.table)) tableDatabaseIndex.set(mapping.table, mapping.database)
           }
           const mappings = rawMappings.map(mapping => ({
             ...mapping,
-            sources: normalizeTableReferenceList(mapping.sources, mappingLayerIndex, "ods"),
+            sources: normalizeTableReferenceList(mapping.sources, mappingLayerIndex, "ods", tableDatabaseIndex),
           }))
           // 清洗/质检物理映射：ruleCode 锚定文档模型中的规则，整体替换；投影驱动 2.3/2.4。
           const cleaningMappings = (args.cleaningMappings ?? []).map((mapping, index) => {
             const targetTable = normalizeDesignTableName(mapping.targetTable)
             const targetLayer = String(mapping.targetLayer ?? "").trim().toLowerCase()
               || (targetTable ? mappingLayerIndex.get(targetTable) ?? "" : "")
-            const sourceTable = normalizeTableReferenceList(mapping.sourceTable, mappingLayerIndex, "ods").join("、")
+            const sourceTable = normalizeTableReferenceList(mapping.sourceTable, mappingLayerIndex, "ods", tableDatabaseIndex).join("、")
             return {
               code: String(mapping.code ?? "").trim() || `CM_${String(index + 1).padStart(2, "0")}`,
               ruleCode: String(mapping.ruleCode ?? "").trim(),
@@ -545,6 +584,40 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
               ...optionalStrings(mapping as Record<string, unknown>, ["expression", "validationSql", "threshold"]),
             }
           }).filter(mapping => mapping.ruleCode)
+          const trimText = (value: unknown): string => String(value ?? "").trim()
+          // 共享值域（2.5）：整体替换；payload 只保留 name/label/valueType/values/remark。
+          const valueDomains = (args.valueDomains ?? []).map((valueDomain) => ({
+            name: trimText(valueDomain.name),
+            ...(trimText(valueDomain.label) ? { label: trimText(valueDomain.label) } : {}),
+            valueType: trimText(valueDomain.valueType),
+            values: (valueDomain.values ?? []).map((value) => ({
+              code: trimText(value.code),
+              ...(typeof value.label === "string" && value.label.trim() ? { label: value.label.trim() } : {}),
+              ...(typeof value.description === "string" && value.description.trim() ? { description: value.description.trim() } : {}),
+              ...(Array.isArray(value.aliases)
+                ? { aliases: value.aliases.map(alias => trimText(alias)).filter(Boolean) }
+                : {}),
+              ...(typeof value.ordinal === "number" && Number.isInteger(value.ordinal) ? { ordinal: value.ordinal } : {}),
+              ...(trimText(value.parentCode) ? { parentCode: trimText(value.parentCode) } : {}),
+            })),
+            ...(Array.isArray(valueDomain.usedBy)
+              ? { usedBy: valueDomain.usedBy.map(ref => trimText(ref)).filter(Boolean) }
+              : {}),
+            ...(trimText(valueDomain.remark) ? { remark: trimText(valueDomain.remark) } : {}),
+          }))
+          // 指标下钻维度约束（2.2）：sliceableBy 无序下钻白名单，整体替换。
+          const metricDrills = (args.metricDrills ?? []).map((drill) => ({
+            metricCode: trimText(drill.metricCode),
+            ...(Array.isArray(drill.sliceableBy)
+              ? { sliceableBy: drill.sliceableBy.map(ref => trimText(ref)).filter(Boolean) }
+              : {}),
+          }))
+          // 字段层级（2.6）：child → parent，整体替换。
+          const fieldHierarchies = (args.fieldHierarchies ?? []).map((hierarchy) => ({
+            child: trimText(hierarchy.child),
+            parent: trimText(hierarchy.parent),
+            ...(trimText(hierarchy.remark) ? { remark: trimText(hierarchy.remark) } : {}),
+          }))
           const issues: string[] = []
           const warnings: string[] = []
           // 整体替换语义下的删除审计：上一轮有、这一轮漏提的物理表必须显式提示，避免静默消失。
@@ -553,6 +626,31 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           for (const previous of previousMappings) {
             if (nextTables.has(`${previous.layer}.${previous.table}`)) continue
             warnings.push(`表映射 ${previous.layer}.${previous.table}（${previous.code}）在本次 design 轮被移除（整体替换语义）`)
+          }
+          const nextValueDomains = new Set(valueDomains.map(valueDomain => valueDomain.name.toLowerCase()))
+          for (const previous of model.design?.valueDomains ?? []) {
+            if (!previous.name || nextValueDomains.has(previous.name.trim().toLowerCase())) continue
+            warnings.push(`值域定义 ${previous.name} 在本次 design 轮被移除（整体替换语义）`)
+          }
+          const nextMetricDrills = new Set(metricDrills.map(drill => drill.metricCode))
+          for (const previous of model.design?.metricDrills ?? []) {
+            if (nextMetricDrills.has(previous.metricCode.trim())) continue
+            warnings.push(`指标 ${previous.metricCode} 的下钻维度约束在本次 design 轮被移除（整体替换语义）`)
+          }
+          const nextFieldHierarchies = new Set(fieldHierarchies.map(hierarchy => `${hierarchy.child}->${hierarchy.parent}`))
+          for (const previous of model.design?.fieldHierarchies ?? []) {
+            if (nextFieldHierarchies.has(`${previous.child}->${previous.parent}`)) continue
+            warnings.push(`字段层级 ${previous.child} → ${previous.parent} 在本次 design 轮被移除（整体替换语义）`)
+          }
+          for (const [index, valueDomain] of valueDomains.entries()) {
+            if (!valueDomain.name) issues.push(`valueDomains[${index}]: 值域编码 name 不能为空`)
+            if (!valueDomain.valueType) issues.push(`valueDomains[${index}]（${valueDomain.name || index + 1}）: 缺少 valueType`)
+          }
+          for (const [index, drill] of metricDrills.entries()) {
+            if (!drill.metricCode) issues.push(`metricDrills[${index}]: 缺少 metricCode`)
+          }
+          for (const [index, hierarchy] of fieldHierarchies.entries()) {
+            if (!hierarchy.child || !hierarchy.parent) issues.push(`fieldHierarchies[${index}]: 子字段 child 与父字段 parent 均不能为空`)
           }
           // 映射编码与「表 × 指标」声明必须唯一：重复会让 2.2/2.3/2.4 出现重复行。
           const declaredMappingCodes = new Set<string>()
@@ -610,7 +708,15 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           if (mappings.length === 0 && !model.design?.tableMappings?.length) {
             return ok({ ok: false, code: "E_DESIGN_MISSING", message: "tableMappings 为空：数仓分层与物理表映射是数仓设计职责，请在 design 轮提供 layers + tableMappings" })
           }
-          const design = { layers, tableMappings: mappings, cleaningMappings, qualityMappings }
+          const design = {
+            layers,
+            tableMappings: mappings,
+            cleaningMappings,
+            qualityMappings,
+            valueDomains,
+            metricDrills,
+            fieldHierarchies,
+          }
           const domain = designDocModelPathForDoc(docPath)!.domain
           // 旧 9 章文档一次性升级为单文档两部分结构（搬运自由章节，托管章节重新投影）。
           const migrated = !isMergedDesignDoc(verified.document)
@@ -626,17 +732,27 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           }
           const finalVerification = verifyDesignDocModel({ model: normalized, document: finalDocument, actualDocumentHash: documentHash, previous: model })
           if (!finalVerification.ok) return ok({ ok: false, code: "E_DESIGN_INVALID", issues: finalVerification.issues, warnings })
+          const previousDrillSignature = new Map((model.design?.metricDrills ?? []).map(drill => [drill.metricCode, JSON.stringify(drill)]))
+          const currentDrillSignature = new Map((normalized.design?.metricDrills ?? []).map(drill => [drill.metricCode, JSON.stringify(drill)]))
           const changedRuleEntries = activeRuleEntries(normalized).flatMap(entry => {
             const before = model[entry.collection].find(item => item.code === entry.item.code)
-            if (before) return []
-            return [entry]
+            if (!before) return [entry]
+            if (entry.collection === "indicators" && previousDrillSignature.get(entry.item.code) !== currentDrillSignature.get(entry.item.code)) {
+              return [entry]
+            }
+            return []
           })
           const sqlRules = await validateRules(changedRuleEntries, { reuseCurrent: true })
           if (!sqlRules.ok) return sqlRuleFailure(sqlRules.issues, { operation: "design", warnings })
 
           // 每个新增/变化的 mapping 独立送后端解析实际落盘的 expression；
           // expression 为空时才使用 validationSql，防止“校验 A、回写 B”。
-          const mappingEntries: Array<{ collection: SqlRuleCollection; item: DesignDocItem; ref: ReturnType<typeof ruleMappingRefs>[number] }> = []
+          const mappingEntries: Array<{
+            collection: SqlRuleCollection
+            item: DesignDocItem
+            ref: ReturnType<typeof ruleMappingRefs>[number]
+            model?: DesignDocModel
+          }> = []
           const inheritedMappingReceipts = new Map<string, Record<string, unknown>>()
           for (const entry of activeRuleEntries(normalized)) {
             const beforeItem = model[entry.collection].find(item => item.code === entry.item.code) ?? entry.item
@@ -654,13 +770,13 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
                   // 一旦改成锚定 SQL、曾签收或本次发生变化，就必须校验。
                   continue
                 }
-                const receipt = currentMappingReceipt(entry.collection, beforeItem, beforeRef, ruleValidationOptions)
+                const receipt = currentMappingReceipt(entry.collection, beforeItem, beforeRef, { ...ruleValidationOptions, model: normalized })
                 if (receipt) {
                   inheritedMappingReceipts.set(ref.receiptKey, receipt as unknown as Record<string, unknown>)
                   continue
                 }
               }
-              mappingEntries.push({ collection: entry.collection, item: beforeItem, ref })
+              mappingEntries.push({ collection: entry.collection, item: beforeItem, ref, model: normalized })
             }
           }
           // 先继承未变化映射的有效回执；变化映射的旧回执绝不带过去。

@@ -60,7 +60,9 @@ export interface WarehouseDesignTableMapping {
    */
   deliveryCode?: string;
   layer: string;
-  /** 不带层前缀的物理表名，如 dwd_order_detail。 */
+  /** 目标表真实数据库名，如 olist_dws；不能用层编码 dws 代替。 */
+  database?: string;
+  /** 不带库前缀的物理表名，如 dwd_order_detail。 */
   table: string;
   engine?: string;
   grain?: string;
@@ -112,6 +114,49 @@ export interface WarehouseDesignGrainVocabulary {
   rollups?: Array<{ from: string; to: string; keyColumns: string[] }>;
 }
 
+/** 共享值域（ValueDomain）枚举值条目；结构对齐本体 v1.29 payload.values[]。 */
+export interface WarehouseDesignValueDomainValue {
+  code: string;
+  label?: string;
+  description?: string;
+  aliases?: string[];
+  ordinal?: number;
+  parentCode?: string;
+}
+
+/**
+ * 共享值域（ValueDomain）设计条目：
+ * name 即本体资产 valuedomain:{name} 的身份段，values 为共享码表内容；
+ * usedBy 为引用该值域的 SourceField canonical id 列表。
+ */
+export interface WarehouseDesignValueDomain {
+  name: string;
+  label?: string;
+  valueType: string;
+  values: WarehouseDesignValueDomainValue[];
+  usedBy?: string[];
+  remark?: string;
+}
+
+export interface WarehouseDesignMetricDrillPathStep {
+  kind: string;
+  rootField?: string;
+  field?: string;
+}
+
+/** 指标下钻维度约束：relations.sliceableBy 可下钻字段白名单（当前按无序下钻）。 */
+export interface WarehouseDesignMetricDrill {
+  metricCode: string;
+  sliceableBy?: string[];
+}
+
+/** 字段级层级（parentField）：子字段 -> 父字段，均为 SourceField canonical id。 */
+export interface WarehouseDesignFieldHierarchy {
+  child: string;
+  parent: string;
+  remark?: string;
+}
+
 export interface WarehouseDesign {
   layers: WarehouseDesignLayer[];
   tableMappings: WarehouseDesignTableMapping[];
@@ -121,6 +166,12 @@ export interface WarehouseDesign {
   qualityMappings?: WarehouseDesignQualityMapping[];
   /** 粒度词典；缺省时只用 dwd/dim 单原子 grain 自动推导。 */
   grainVocabulary?: WarehouseDesignGrainVocabulary;
+  /** 共享值域定义（2.5 值域定义）。 */
+  valueDomains?: WarehouseDesignValueDomain[];
+  /** 指标下钻维度约束（2.2 可下钻维度 sliceableBy）。 */
+  metricDrills?: WarehouseDesignMetricDrill[];
+  /** 字段级层级关系（2.6 字段层级）。 */
+  fieldHierarchies?: WarehouseDesignFieldHierarchy[];
 }
 
 export interface DesignDocModel {

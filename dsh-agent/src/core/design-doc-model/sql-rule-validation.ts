@@ -302,7 +302,7 @@ export function currentMappingReceipt(
   collection: SqlRuleCollection,
   item: DesignDocItem,
   ref: RuleMappingRef,
-  context?: { dialect?: string; defaultDatabase?: string; storageEngine?: string },
+  context?: { dialect?: string; defaultDatabase?: string; storageEngine?: string; model?: DesignDocModel },
 ): SqlRuleValidationReceipt | null {
   const receipt = mappingReceipt(ref, item.code)
   if (!receipt || receipt.schemaVersion !== "sql-rule-validation/v1") return null
@@ -314,7 +314,7 @@ export function currentMappingReceipt(
   if (typeof receipt.contentHash !== "string" || !/^[a-f0-9]{64}$/.test(receipt.contentHash)) return null
   const sql = mappingImplementationSql(collection, item, ref)
   if (!sql) return null
-  const source = withRuleBusinessInputs(collection, item, sql, ref.key)
+  const source = withRuleBusinessInputs(collection, item, sql, ref.key, context?.model)
   const hash = sqlRuleContentHash({
     collection,
     code: item.code,
@@ -333,7 +333,7 @@ export function isMappingReceiptCurrent(
   collection: SqlRuleCollection,
   item: DesignDocItem,
   ref: RuleMappingRef,
-  context?: { dialect?: string; defaultDatabase?: string; storageEngine?: string },
+  context?: { dialect?: string; defaultDatabase?: string; storageEngine?: string; model?: DesignDocModel },
 ): boolean {
   return currentMappingReceipt(collection, item, ref, context) !== null
 }
@@ -559,7 +559,7 @@ export async function validateRuleItems(input: {
 /** design 物理映射级校验：每个映射的 validationSql/带锚点 expression 独立送后端。 */
 export async function validateRuleMappings(input: {
   client: Pick<OntologyClient, "parseSqlRules">
-  entries: Array<{ collection: SqlRuleCollection; item: DesignDocItem; ref: RuleMappingRef }>
+  entries: Array<{ collection: SqlRuleCollection; item: DesignDocItem; ref: RuleMappingRef; model?: DesignDocModel }>
   options?: SqlRuleValidationOptions
 }): Promise<RuleValidationResult & { receiptsByKey: Record<string, SqlRuleValidationReceipt> }> {
   const issues: SqlRuleValidationIssue[] = []
@@ -575,7 +575,7 @@ export async function validateRuleMappings(input: {
         { field: ref.key }))
       continue
     }
-    const source = { ...withRuleBusinessInputs(collection, item, sql, ref.key), implementationSql: ref.expression }
+    const source = { ...withRuleBusinessInputs(collection, item, sql, ref.key, entry.model), implementationSql: ref.expression }
     try {
       const result = await validateRuleItem({
         client: input.client,

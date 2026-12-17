@@ -121,7 +121,21 @@ export function ruleBusinessInputs(
   const input: Record<string, unknown> = {};
   for (const key of RULE_INPUT_KEYS[collection]) {
     const value = structured[key] !== undefined ? structured[key] : fields[key];
-    if (value !== undefined && value !== '' && value !== null) input[key] = value;
+    if (value === undefined || value === '' || value === null) continue;
+    // 设计文档模型 fields 值统一为字符串；sliceableBy 是结构化治理输入，
+    // 允许以 JSON 字符串保存，发送后端前还原为数组/对象。
+    if (key === 'sliceableBy' && typeof value === 'string') {
+      const trimmed = value.trim();
+      if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+        try {
+          input[key] = JSON.parse(trimmed) as unknown;
+          continue;
+        } catch {
+          // 非法 JSON 原样发送，由后端 diagnostics 给出可修复错误。
+        }
+      }
+    }
+    input[key] = value;
   }
   if (collection === 'cleaningRules') {
     if (!input.rulesetCode) input.rulesetCode = fields.rulesetCode || fields.ruleset || `rs_${item.code.toLowerCase()}`;
@@ -148,10 +162,18 @@ export function withRuleBusinessInputs(
   item: DesignDocItem,
   sql: string,
   source: string,
+  model?: DesignDocModel,
 ): RuleSource {
+  const businessInputs = ruleBusinessInputs(collection, item);
+  if (collection === 'indicators' && model?.design?.metricDrills?.length) {
+    const drill = model.design.metricDrills.find(entry => entry.metricCode === item.code);
+    if (drill && Array.isArray(drill.sliceableBy) && drill.sliceableBy.length > 0) {
+      businessInputs.sliceableBy = [...drill.sliceableBy];
+    }
+  }
   return {
     sql,
-    businessInputs: { [item.code]: ruleBusinessInputs(collection, item) },
+    businessInputs: { [item.code]: businessInputs },
     source,
   };
 }
@@ -186,13 +208,13 @@ export function ruleSqlForItem(
   ];
   for (const candidate of candidates) {
     if (candidate.value && hasMatchingAnchor(candidate.value, collection, item.code)) {
-      return withRuleBusinessInputs(collection, item, candidate.value, candidate.source);
+      return withRuleBusinessInputs(collection, item, candidate.value, candidate.source, model);
     }
   }
   // 没有锚定 SQL 时，返回第一个显式 SQL 候选，让门禁给出“缺少锚点”，
   // 而不是静默把业务口径当 SQL 跳过。
   const fallback = candidates.find(candidate => candidate.value);
-  if (fallback) return withRuleBusinessInputs(collection, item, fallback.value, fallback.source);
+  if (fallback) return withRuleBusinessInputs(collection, item, fallback.value, fallback.source, model);
   return null;
 }
 

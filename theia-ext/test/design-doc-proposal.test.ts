@@ -4,6 +4,7 @@ import {
   buildDesignDocProposalPlan,
   designDocBatchId,
   ruleBusinessInputs,
+  ruleSqlForItem,
   type DesignDocModel,
   type ProposalRuleValidation,
 } from '@dataforge/contracts';
@@ -298,5 +299,100 @@ describe('回写 payload：词表归一与升版字段', () => {
     }, 'CleaningRule');
     assert.equal(payload.cleaningVersion, 'v2');
     assert.equal(payload.predecessorCleaning, 'v1');
+  });
+});
+
+describe('v1.29 ValueDomain / 下钻约束 / 字段层级回写计划', () => {
+  const fieldState = 'table:hive/dim/dim_olist_region/customer_state';
+  const fieldCity = 'table:hive/dim/dim_olist_region/customer_city';
+  const fieldStatus = 'table:hive/dwd/dwd_olist_order_fact_d/order_status';
+
+  test('输出 ValueDomain 资产（无 status/source/evidence）与 SourceField 关系补丁', () => {
+    const input = model();
+    input.design = {
+      ...(input.design ?? { layers: [], tableMappings: [] }),
+      valueDomains: [{
+        name: 'order_status',
+        label: '订单状态',
+        valueType: 'string',
+        values: [
+          { code: 'INIT', label: '待支付', aliases: ['未支付'], ordinal: 10 },
+          { code: 'PAID', label: '已支付' },
+        ],
+        usedBy: [fieldStatus],
+        remark: '交易订单状态码表',
+      }],
+      fieldHierarchies: [{ child: fieldCity, parent: fieldState, remark: '城市归属州' }],
+    };
+    const plan = buildDesignDocProposalPlan({
+      model: input, docPath: 'docs/olist/olist_数仓设计.md', projectName: 'olist_project',
+      ruleValidations: validationsFor(input),
+    });
+    const valueDomain = plan.assets.find(asset => asset.entityType === 'ValueDomain')!;
+    assert.equal(valueDomain.assetId, 'valuedomain:order_status');
+    assert.deepEqual(valueDomain.content.payload, {
+      name: 'order_status',
+      label: '订单状态',
+      valueType: 'string',
+      values: [
+        { code: 'INIT', label: '待支付', aliases: ['未支付'], ordinal: 10 },
+        { code: 'PAID', label: '已支付' },
+      ],
+      remark: '交易订单状态码表',
+    });
+    for (const forbidden of ['status', 'source', 'evidence']) {
+      assert.equal(Object.hasOwn(valueDomain.content.payload, forbidden), false);
+    }
+    const statusPatch = plan.assets.find(asset => asset.assetId === fieldStatus)!;
+    assert.equal(statusPatch.entityType, 'SourceField');
+    assert.deepEqual(statusPatch.relationPatch, { usesValueDomain: 'valuedomain:order_status' });
+    const hierarchyPatch = plan.assets.find(asset => asset.assetId === fieldCity)!;
+    assert.deepEqual(hierarchyPatch.relationPatch, { parentField: fieldState });
+  });
+
+  test('指标回写只采用后端候选中的 relations.sliceableBy，不从 1.4 业务维度推导', () => {
+    const input = model();
+    input.indicators[0].fields.drill = '客户州、客户城市';
+    const validations = validationsFor(input);
+    validations.M_GMV = {
+      ...validations.M_GMV!,
+      payload: { computation: { kind: 'agg', fn: 'sum' } },
+      relations: { sliceableBy: [fieldState, fieldCity] },
+    };
+    const plan = buildDesignDocProposalPlan({
+      model: input, docPath: 'docs/olist/olist_数仓设计.md', projectName: 'olist_project',
+      ruleValidations: validations,
+    });
+    const metric = plan.assets.find(asset => asset.entityType === 'Metric')!;
+    assert.deepEqual(metric.content.relations.sliceableBy, [fieldState, fieldCity]);
+    assert.equal(Object.hasOwn(metric.content.payload, 'drillPaths'), false);
+  });
+
+  test('1.4 业务维度不会冒充 sliceableBy（缺候选时为未声明，不写 field 别名或业务词）', () => {
+    const input = model();
+    input.indicators[0].fields.drill = '客户州、dim.dim_olist_region';
+    const plan = buildDesignDocProposalPlan({
+      model: input, docPath: 'docs/olist/olist_数仓设计.md', projectName: 'olist_project',
+      ruleValidations: validationsFor(input),
+    });
+    const metric = plan.assets.find(asset => asset.entityType === 'Metric')!;
+    assert.equal(metric.content.relations.sliceableBy, undefined);
+  });
+
+  test('ruleBusinessInputs 优先传递 design.metricDrills 的 sliceableBy', () => {
+    const input = model();
+    input.indicators[0].fields.validationSql = '-- @metric: M_GMV target=value name=GMV additivity=additive\nSELECT SUM(price) AS value FROM dwd_order';
+    input.design = {
+      ...(input.design ?? { layers: [], tableMappings: [] }),
+      metricDrills: [{
+        metricCode: 'M_GMV',
+        sliceableBy: [fieldState],
+      }],
+    };
+    const metric = input.indicators[0];
+    const source = ruleSqlForItem('indicators', metric, input)!;
+    const businessInputs = source.businessInputs[metric.code] as Record<string, unknown>;
+    assert.deepEqual(businessInputs.sliceableBy, [fieldState]);
+    assert.equal(Object.hasOwn(businessInputs, 'drillPaths'), false);
   });
 });

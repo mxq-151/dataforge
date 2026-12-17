@@ -386,7 +386,7 @@ const PUBLISHED_MAX_PAGES = 500
 /** /assets/published 的 entityType 必填；未指定时覆盖常用本体类型。 */
 const DEFAULT_PUBLISHED_ENTITY_TYPES = [
   "BusinessDomain", "BusinessTerm", "BusinessEntity", "BusinessRelation",
-  "SourceEntity", "SourceField", "Dimension", "DimensionLevel", "DimensionValueMap",
+  "SourceEntity", "SourceField", "ValueDomain", "Dimension", "DimensionLevel", "DimensionValueMap",
   "CleaningRule", "CleaningVersion", "Metric", "QualityRule", "LineageEdge",
   "DataTask", "DeliveryObject", "AcceptanceItem", "BusinessGoal", "OpenQuestion",
 ].join(",")

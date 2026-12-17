@@ -1,7 +1,16 @@
 /** 定稿前设计文档条目预检：结构门禁（record-gate）+ 引用真实性校验。 */
 import { designDocRecordGateIssues } from "./record-gate"
 import type { DesignDocModel, DesignDocItem } from "@dataforge/contracts"
-import { designDocGrainSupportIssues, normalizeTableReferenceList, warehouseDesignSpecIssues } from "@dataforge/contracts"
+import {
+  buildTableDatabaseIndex,
+  designDocGrainSupportIssues,
+  normalizeDesignTableName,
+  normalizeTableReferenceList,
+  normalizeValueDomainName,
+  parseSourceFieldId,
+  parseTableReference,
+  warehouseDesignSpecIssues,
+} from "@dataforge/contracts"
 
 export interface DesignDocPreflight {
   ok: boolean
@@ -14,6 +23,29 @@ export type PreflightIssue = {
   itemRef?: string
   severity?: 'error' | 'warning'
   message: string
+}
+
+export interface PublishedSourceFieldInfo {
+  /** 字段物理类型（payload.type），用于 valueType 兼容性校验。 */
+  type?: string
+  /** 字段约束（payload.constraints，physical/declared）。 */
+  constraints?: {
+    physical?: Record<string, unknown>
+    declared?: Record<string, unknown>
+  }
+  /** 已发布 parentField（canonical SourceField ID）。 */
+  parentField?: string
+  /** 已发布 usesValueDomain（canonical ValueDomain ID）。 */
+  usesValueDomain?: string
+  /** 是否存在内嵌 payload.valueDomain。 */
+  inlineValueDomain?: boolean
+}
+
+export interface PublishedValueDomainInfo {
+  name?: string
+  label?: string
+  valueType?: string
+  values?: unknown[]
 }
 
 export interface PreflightReferenceContext {
@@ -34,6 +66,12 @@ export interface PreflightReferenceContext {
   }>
   /** 本体已注册业务域清单；缺省时只校验“非空”，不校验是否已注册。 */
   registeredDomains?: string[]
+  /** 物理表名（小写）→ 真实数据库名（来自已发布 SourceEntity 或仓库 DDL）。 */
+  tableDatabases?: Record<string, string>
+  /** 已发布 SourceField 元数据（canonical id → info）；缺省表示无法核对字段级引用。 */
+  sourceFields?: Record<string, PublishedSourceFieldInfo>
+  /** 已发布 ValueDomain（规范化 name → info）。 */
+  publishedValueDomains?: Record<string, PublishedValueDomainInfo>
 }
 
 function active(model: DesignDocModel): DesignDocItem[] {
@@ -81,6 +119,82 @@ function activeQuality(model: DesignDocModel): DesignDocItem[] {
 }
 
 const TIME_ABSTRACT_TOKENS = new Set(['日', '月', '周', '年', '天', '时', '分', '日/月', 'hour', 'day', 'week', 'month', 'year', 'timestamp', 'date'])
+
+// ── v1.29 字段类型/值域约束兼容性（对齐后端 ColumnTypeParser / R-F6 / R-F8） ──
+
+function classifyFieldType(rawType: string | undefined) {
+  const type = String(rawType ?? '').trim().toLowerCase()
+  if (!type) return undefined
+  const character = /^(?:string|varchar|char|text)/.test(type)
+  const integer = /^(?:int|integer|bigint|smallint|tinyint)/.test(type)
+  const numeric = /^(?:decimal|int|integer|bigint|smallint|tinyint|float|double|real|numeric|number)/.test(type)
+  const temporal = /^(?:date|timestamp|datetime)/.test(type)
+  const booleanCompatible = /^(?:bool|boolean)/.test(type) || type.replace(/\s+/g, '') === 'tinyint(1)'
+  return { character, integer, numeric, temporal, booleanCompatible }
+}
+
+function valueTypeCompatibleWithField(rawType: string | undefined, valueType: string): boolean | undefined {
+  const kind = classifyFieldType(rawType)
+  if (!kind) return undefined
+  if (kind.character) return true
+  switch (valueType) {
+    case 'string': return false
+    case 'integer': return kind.numeric && kind.integer
+    case 'decimal': return kind.numeric
+    case 'boolean': return kind.booleanCompatible
+    case 'date': return kind.temporal
+    default: return false
+  }
+}
+
+function decimalStringValue(raw: unknown): number | undefined {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : undefined
+  const text = String(raw ?? '').trim()
+  if (!/^(?:0(?:\.\d+)?|[1-9]\d*(?:\.\d+)?|-([1-9]\d*(?:\.\d+)?|0\.\d*[1-9]\d*))$/.test(text)) return undefined
+  const value = Number(text)
+  return Number.isFinite(value) ? value : undefined
+}
+
+/** 检查枚举 code 是否满足字段 effective constraints（physical ∩ declared 的有效约束）。 */
+function constraintViolationsForCode(
+  code: string,
+  valueType: string,
+  constraints: PublishedSourceFieldInfo['constraints'] | undefined,
+): string[] {
+  const out: string[] = []
+  if (!constraints) return out
+  const physical = constraints.physical ?? {}
+  const declared = constraints.declared ?? {}
+  const merged = { ...physical, ...declared }
+  const minLength = typeof merged.minLength === 'number' ? merged.minLength : undefined
+  const maxLength = typeof merged.maxLength === 'number' ? merged.maxLength : undefined
+  if (minLength !== undefined && code.length < minLength) out.push(`code "${code}" 长度小于 minLength=${minLength}`)
+  if (maxLength !== undefined && code.length > maxLength) out.push(`code "${code}" 长度超过 maxLength=${maxLength}`)
+  const pattern = typeof merged.pattern === 'string' ? merged.pattern : undefined
+  if (pattern) {
+    try {
+      if (!new RegExp(pattern).test(code)) out.push(`code "${code}" 不匹配 pattern=${pattern}`)
+    } catch {
+      // 字段自身 pattern 非法时不在预检重复报错，由后端口径校验兜底。
+    }
+  }
+  const min = decimalStringValue(merged.min)
+  const max = decimalStringValue(merged.max)
+  if (min !== undefined || max !== undefined) {
+    if (valueType !== 'integer' && valueType !== 'decimal') {
+      out.push(`valueType=${valueType} 不支持数值 min/max 约束`)
+    } else {
+      const numeric = decimalStringValue(code)
+      if (numeric === undefined) {
+        out.push(`code "${code}" 无法按数值解析`)
+      } else {
+        if (min !== undefined && numeric < min) out.push(`code "${code}" 小于 min=${String(merged.min)}`)
+        if (max !== undefined && numeric > max) out.push(`code "${code}" 超过 max=${String(merged.max)}`)
+      }
+    }
+  }
+  return out
+}
 
 /**
  * 维度 token 的形态判定：
@@ -540,6 +654,215 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
         code: 'mapping-table-without-artifact', itemType: 'tableMappings', itemRef: mapping.code, severity: 'warning',
         message: `表映射 ${mapping.code} 声明的 ${mapping.layer}.${mapping.table} 在仓库中没有 DDL 产物，列与分区定义无法核对`,
       })
+    }
+  }
+
+  // ── 数据库名真实性校验（表引用前缀必须是真实数据库，不能用层编码代称）──
+  const knownTableDatabases = new Map<string, string>()
+  for (const [rawTable, rawDb] of Object.entries(context?.tableDatabases ?? {})) {
+    const table = normalizeDesignTableName(rawTable)
+    const database = String(rawDb ?? "").trim().toLowerCase()
+    if (table && database) knownTableDatabases.set(table, database)
+  }
+  const designTableDatabases = buildTableDatabaseIndex(model)
+  const actualDatabaseOf = (table: string): string | undefined =>
+    knownTableDatabases.get(table) || designTableDatabases.get(table)
+  const checkReferenceDatabase = (
+    itemType: string,
+    itemRef: string,
+    rawRef: string,
+    label: string,
+  ): void => {
+    const parsed = parseTableReference(rawRef)
+    if (!parsed) return
+    const actual = actualDatabaseOf(parsed.table)
+    if (!actual) return
+    if (!parsed.database) {
+      issues.push({
+        code: "table-database-missing", itemType, itemRef, severity: "error",
+        message: `${label} "${rawRef}" 缺少数据库前缀：表 ${parsed.table} 的实际库为 ${actual}，请写为 ${actual}.${parsed.table}`,
+      })
+    } else if (parsed.database !== actual) {
+      issues.push({
+        code: "table-database-mismatch", itemType, itemRef, severity: "error",
+        message: `${label} "${rawRef}" 的数据库 ${parsed.database} 与实际库 ${actual} 不一致：表 ${parsed.table} 只有 ${actual} 库，请写为 ${actual}.${parsed.table}`,
+      })
+    }
+  }
+  const checkFieldDatabase = (itemType: string, itemRef: string, fieldId: string, label: string): void => {
+    const parsedField = parseSourceFieldId(fieldId)
+    if (!parsedField) return
+    const actual = actualDatabaseOf(parsedField.table)
+    if (actual && parsedField.db !== actual) {
+      issues.push({
+        code: "field-database-mismatch", itemType, itemRef, severity: "error",
+        message: `${label} ${fieldId} 的数据库 ${parsedField.db} 与实际库 ${actual} 不一致：表 ${parsedField.table} 只有 ${actual} 库`,
+      })
+    }
+  }
+  for (const mapping of mappings) {
+    const table = normalizeDesignTableName(mapping.table)
+    if (!table) continue
+    const declared = String(mapping.database ?? "").trim().toLowerCase()
+    const actual = knownTableDatabases.get(table)
+    if (actual) {
+      if (!declared) {
+        issues.push({
+          code: "mapping-database-missing", itemType: "tableMappings", itemRef: mapping.code, severity: "error",
+          message: `表映射 ${mapping.code}（${table}）缺少 database 声明：表 ${table} 的实际库为 ${actual}，不能省略或用层编码代替`,
+        })
+      } else if (declared !== actual) {
+        issues.push({
+          code: "table-database-mismatch", itemType: "tableMappings", itemRef: mapping.code, severity: "error",
+          message: `表映射 ${mapping.code}（${table}）声明 database=${declared}，但表 ${table} 的实际库为 ${actual}；请改为 ${actual}`,
+        })
+      }
+    }
+    for (const source of mapping.sources ?? []) {
+      checkReferenceDatabase("tableMappings", mapping.code, source, "表映射上游来源")
+    }
+  }
+  for (const mapping of model.design?.cleaningMappings ?? []) {
+    const sourceTokens = String(mapping.sourceTable ?? "")
+      .split(/[,\uFF0C\u3001;\uFF1B\n]+/)
+      .map(token => token.trim())
+      .filter(token => token && !/^[-—–]+$/.test(token))
+    for (const token of sourceTokens) {
+      checkReferenceDatabase("cleaningMappings", mapping.ruleCode, token, "清洗规则来源表")
+    }
+  }
+
+  // ── v1.29 值域 / 指标下钻约束 / 字段层级引用真实性 ──────────────
+  const sourceFields = context?.sourceFields
+  const hasFieldInfo = sourceFields !== undefined
+  const fieldExists = (id: string): boolean => !hasFieldInfo || Object.prototype.hasOwnProperty.call(sourceFields, id)
+  const pushAdvanced = (
+    severity: 'error' | 'warning',
+    code: string,
+    itemType: string,
+    itemRef: string,
+    message: string,
+  ) => issues.push({ code, itemType, itemRef, severity, message })
+
+  // 字段层级：端点存在性 / 与已发布 parentField 冲突 / 合并环检测
+  const publishedParentMap = new Map<string, string>()
+  for (const [fieldId, info] of Object.entries(sourceFields ?? {})) {
+    if (info.parentField) publishedParentMap.set(fieldId, info.parentField)
+  }
+  const designParentMap = new Map<string, string>()
+  for (const hierarchy of model.design?.fieldHierarchies ?? []) {
+    const child = String(hierarchy.child ?? '').trim()
+    const parent = String(hierarchy.parent ?? '').trim()
+    if (!child || !parent) continue
+    checkFieldDatabase('fieldHierarchies', child, child, '字段层级子字段')
+    checkFieldDatabase('fieldHierarchies', child, parent, '字段层级父字段')
+    designParentMap.set(child, parent)
+    if (hasFieldInfo) {
+      if (!fieldExists(child)) {
+        pushAdvanced('error', 'unresolved-field-hierarchy', 'fieldHierarchies', child, `字段层级子字段 ${child} 不是已发布 confirmed SourceField`);
+      }
+      if (!fieldExists(parent)) {
+        pushAdvanced('error', 'unresolved-field-hierarchy', 'fieldHierarchies', child, `字段层级父字段 ${parent} 不是已发布 confirmed SourceField`);
+      }
+    }
+    const publishedParent = publishedParentMap.get(child)
+    if (publishedParent && publishedParent !== parent) {
+      pushAdvanced(
+        'error', 'field-hierarchy-conflict', 'fieldHierarchies', child,
+        `字段层级 ${child} → ${parent} 与已发布 parentField ${publishedParent} 不一致`,
+      );
+    }
+  }
+  const effectiveParentMap = new Map([...publishedParentMap, ...designParentMap])
+  for (const start of designParentMap.keys()) {
+    const seen = new Set<string>()
+    let current: string | undefined = start
+    while (current) {
+      if (seen.has(current)) {
+        pushAdvanced('error', 'field-hierarchy-cycle', 'fieldHierarchies', start, `字段层级与已发布关系合并后存在环：${start}`);
+        break
+      }
+      seen.add(current)
+      current = effectiveParentMap.get(current)
+    }
+  }
+  // 指标下钻维度约束（无序）：sliceableBy 引用字段必须是已发布 confirmed SourceField
+  for (const drill of model.design?.metricDrills ?? []) {
+    const metricCode = String(drill.metricCode ?? '').trim()
+    const sliceableList = (drill.sliceableBy ?? []).map(ref => String(ref ?? '').trim()).filter(Boolean)
+    for (const field of sliceableList) {
+      checkFieldDatabase('metricDrills', metricCode, field, '可下钻维度字段')
+      if (hasFieldInfo && !fieldExists(field)) {
+        pushAdvanced(
+          'error', 'unresolved-drill-field', 'metricDrills', metricCode,
+          `指标 ${metricCode} 的 sliceableBy 字段 ${field} 不是已发布 confirmed SourceField`,
+        );
+      }
+    }
+  }
+
+  // 共享 ValueDomain：引用字段存在性/互斥/类型与约束兼容/已发布值域冲突
+  const fieldValueDomain = new Map<string, string>()
+  for (const valueDomain of model.design?.valueDomains ?? []) {
+    const name = String(valueDomain.name ?? '').trim()
+    if (!name) continue
+    const valueType = String(valueDomain.valueType ?? '').trim()
+    const normalized = normalizeValueDomainName(name)
+    const published = context?.publishedValueDomains?.[normalized]
+    if (published) {
+      const publishedCodes = Array.isArray(published.values)
+        ? published.values
+          .map(value => (value && typeof value === 'object' ? String((value as Record<string, unknown>).code ?? '').trim() : ''))
+          .filter(Boolean)
+          .sort()
+        : []
+      const designCodes = (valueDomain.values ?? []).map(value => String(value.code ?? '').trim()).filter(Boolean).sort()
+      const sameType = String(published.valueType ?? '').trim() === valueType
+      const sameCodes = publishedCodes.length === designCodes.length && publishedCodes.every((code, index) => code === designCodes[index])
+      if (!sameType || (publishedCodes.length > 0 && !sameCodes)) {
+        pushAdvanced(
+          'warning', 'published-value-domain-diff', 'valueDomains', name,
+          `值域 ${name} 与已发布 ValueDomain 的 valueType/values 不一致；请确认是否为有意的治理更新，并优先复用既有定义`,
+        );
+      }
+    }
+    for (const fieldRef of valueDomain.usedBy ?? []) {
+      const field = String(fieldRef ?? '').trim()
+      if (!field) continue
+      checkFieldDatabase('valueDomains', name, field, '值域引用字段')
+      if (hasFieldInfo && !fieldExists(field)) {
+        pushAdvanced('error', 'unresolved-value-domain-field', 'valueDomains', name, `值域 ${name} 的引用字段 ${field} 不是已发布 confirmed SourceField`);
+        continue
+      }
+      const existingDomain = fieldValueDomain.get(field)
+      if (existingDomain && existingDomain !== name) {
+        pushAdvanced('error', 'duplicate-field-value-domain', 'valueDomains', name, `字段 ${field} 同时被多个值域引用：${existingDomain} / ${name}`);
+      }
+      fieldValueDomain.set(field, name)
+      const info = sourceFields?.[field]
+      if (!info) continue
+      if (info.inlineValueDomain) {
+        pushAdvanced('error', 'field-value-domain-conflict', 'valueDomains', name, `字段 ${field} 已内嵌 payload.valueDomain，不能同时通过 usesValueDomain 引用共享值域 ${name}`);
+      }
+      if (info.usesValueDomain) {
+        const existingId = String(info.usesValueDomain).trim()
+        const existingName = normalizeValueDomainName(existingId.replace(/^valuedomain:/i, ''))
+        if (existingName !== normalized) {
+          pushAdvanced('error', 'field-value-domain-conflict', 'valueDomains', name, `字段 ${field} 已发布 usesValueDomain=${existingId}，与共享值域 ${name} 冲突`);
+        }
+      }
+      const compatible = valueTypeCompatibleWithField(info.type, valueType)
+      if (compatible === false) {
+        pushAdvanced('error', 'value-domain-type-incompatible', 'valueDomains', name, `值域 ${name} 的 valueType=${valueType} 与字段 ${field} 类型 ${info.type} 不兼容`);
+      }
+      for (const value of valueDomain.values ?? []) {
+        const code = String(value.code ?? '').trim()
+        if (!code) continue
+        const reasons = constraintViolationsForCode(code, valueType, info.constraints)
+        if (reasons.length > 0) {
+          pushAdvanced('error', 'value-domain-constraint-incompatible', 'valueDomains', name, `值域 ${name} 的枚举值不满足字段 ${field} 的约束：${reasons.join('；')}`);
+        }
+      }
     }
   }
 

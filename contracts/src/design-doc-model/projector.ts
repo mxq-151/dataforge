@@ -3,7 +3,7 @@
  *
  * 单文档两部分：
  * - 「分析需求」（第 1 部分）：业务语义，第 1.4/1.5/1.6/1.7/1.8/1.10 节由模型托管；
- * - 「数仓设计」（第 2 部分）：工程语义，2.1~2.4 全部由模型 design 段托管。
+ * - 「数仓设计」（第 2 部分）：工程语义，2.1~2.6 全部由模型 design 段托管。
  *
  * 兼容旧 9 章格式：旧文档仍按原逻辑投影，设计轮可一次性升级为两部分结构。
  * 投影是幂等的：同模型重复生成得到完全相同的文本。
@@ -16,8 +16,13 @@ import {
   DESIGN_EMPTY_CELL,
   DESIGN_LIST_SEPARATOR,
   WAREHOUSE_DESIGN_TABLE_SPECS,
+  buildTableDatabaseIndex,
   buildTableLayerIndex,
   canonicalTableRef,
+  displayFieldReference,
+  formatSliceableBy,
+  formatValueDomainUsedBy,
+  formatValueDomainValues,
   isDerivedCleaningRule,
   normalizeDesignTableName,
   normalizeMetricFreshness,
@@ -321,7 +326,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       const definition = WAREHOUSE_LAYER_DEFINITIONS[layer.code];
       const tables = mappings
         .filter(mapping => mapping.layer === layer.code)
-        .map(mapping => canonicalTableRef(mapping.layer, mapping.table))
+        .map(mapping => canonicalTableRef(mapping.database || mapping.layer, mapping.table))
         .filter(Boolean)
         .sort();
       return [
@@ -341,6 +346,8 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
   if (no === '2.2') {
     const metrics = activeItems(model.indicators);
     if (mappings.length === 0) return '（待设计轮定义）';
+    const layerIndex = buildTableLayerIndex(model);
+    const drillByMetric = new Map((model.design?.metricDrills ?? []).map(drill => [drill.metricCode, drill]));
     // 一个指标编码一行：多个目标表合并在同一行的目标表列，表达式只写一份。
     const rows = metrics.flatMap((indicator) => {
       const matched = mappings
@@ -349,11 +356,12 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       if (matched.length === 0) return [];
       const layers = [...new Set(matched.map(mapping => String(mapping.layer ?? '').trim()).filter(Boolean))];
       const engines = [...new Set(matched.map(mapping => String(mapping.engine ?? '').trim()).filter(Boolean))];
-      const tables = [...new Set(matched.map(mapping => canonicalTableRef(mapping.layer, mapping.table)).filter(Boolean))];
+      const tables = [...new Set(matched.map(mapping => canonicalTableRef(mapping.database || mapping.layer, mapping.table)).filter(Boolean))];
       const rawExpression = matched
         .map(mapping => String(mapping.expression ?? '').trim())
         .find(expression => expression) ?? '';
       const expression = extractRuleStatement(rawExpression, 'indicators', indicator.code) || rawExpression || DESIGN_EMPTY_CELL;
+      const drill = drillByMetric.get(indicator.code);
       return [[
         indicator.code,
         itemLabel(indicator),
@@ -361,6 +369,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         engines.length ? engines.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
         tables.length ? tables.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
         expression,
+        formatSliceableBy(drill?.sliceableBy, layerIndex),
         naturalCell(itemValue(indicator, 'remark')),
       ]];
     });
@@ -371,6 +380,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     const items = activeItems(model.cleaningRules);
     if (items.length === 0) return '（暂无清洗规则）';
     const layerIndex = buildTableLayerIndex(model);
+    const databaseIndex = buildTableDatabaseIndex(model);
     const byRule = new Map((model.design?.cleaningMappings ?? []).map(mapping => [mapping.ruleCode, mapping]));
     const rows = items.map((item) => {
       const mapping = byRule.get(item.code);
@@ -392,6 +402,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       const targetTable = normalizeDesignTableName(mapping.targetTable);
       const targetLayer = String(mapping.targetLayer ?? '').trim().toLowerCase()
         || (targetTable ? layerIndex.get(targetTable) ?? '' : '');
+      const targetDatabase = (targetTable ? databaseIndex.get(targetTable) : undefined) || targetLayer;
       // mapping.expression 为空（透传/继承类清洗规则，SELECT x AS x 免写）时，
       // 2.3 展示 fields.expression 的业务可读说明；validationSql 仅用于后端解析校验，不上文档。
       const expression = mapping.expression?.trim()
@@ -401,7 +412,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         item.code,
         itemLabel(item),
         action,
-        targetTable ? canonicalTableRef(targetLayer, targetTable) : DESIGN_EMPTY_CELL,
+        targetTable ? canonicalTableRef(targetDatabase, targetTable) : DESIGN_EMPTY_CELL,
         targetLevel,
         expression,
         mapping.exception?.trim() || itemValue(item, 'exception', 'exceptionHandling', 'onError') || DESIGN_EMPTY_CELL,
@@ -450,6 +461,35 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     return tableText(specHeaders('quality'), rows);
   }
 
+  if (no === '2.5') {
+    const items = model.design?.valueDomains ?? [];
+    if (items.length === 0) return '（暂无值域定义）';
+    const layerIndex = buildTableLayerIndex(model);
+    const rows = [...items]
+      .sort((left, right) => String(left.name ?? '').localeCompare(String(right.name ?? '')))
+      .map((valueDomain) => ([
+        String(valueDomain.name ?? '').trim() || DESIGN_EMPTY_CELL,
+        naturalCell(valueDomain.label),
+        String(valueDomain.valueType ?? '').trim() || DESIGN_EMPTY_CELL,
+        formatValueDomainValues(valueDomain.values ?? []),
+        formatValueDomainUsedBy(valueDomain.usedBy, layerIndex),
+        naturalCell(valueDomain.remark),
+      ]));
+    return tableText(specHeaders('valueDomains'), rows);
+  }
+
+  if (no === '2.6') {
+    const items = model.design?.fieldHierarchies ?? [];
+    if (items.length === 0) return '（暂无字段层级）';
+    const layerIndex = buildTableLayerIndex(model);
+    const rows = items.map(hierarchy => ([
+      displayFieldReference(hierarchy.child, layerIndex),
+      displayFieldReference(hierarchy.parent, layerIndex),
+      naturalCell(hierarchy.remark),
+    ]));
+    return tableText(specHeaders('fieldHierarchies'), rows);
+  }
+
   return '';
 }
 
@@ -479,7 +519,7 @@ function splitParts(document: string): Array<{ no: number; title: string; start:
 }
 
 /** 已从文档大纲移除的受控章节：旧文档重新投影时一并清理，不再保留陈旧内容。 */
-const REMOVED_MERGED_SECTIONS = new Set(['2.5']);
+const REMOVED_MERGED_SECTIONS = new Set<string>();
 
 function projectMergedPart(model: DesignDocModel, partText: string, part: MergedDocumentPart): string {
   const marks = [...partText.matchAll(/^###[ \t]+(\d+)\.(\d+)[ \t]*([^\n]*)$/gm)];

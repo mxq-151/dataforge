@@ -34,6 +34,7 @@ export const warehouseDesignTableMappingSchema = z.object({
   code: z.string().trim().min(1).max(160),
   deliveryCode: z.string().trim().min(1).optional(),
   layer: z.string().trim().min(1).max(32),
+  database: z.string().trim().min(1).max(128).optional(),
   table: z.string().trim().min(1).max(160),
   engine: z.string().optional(),
   grain: z.string().optional(),
@@ -80,12 +81,44 @@ export const warehouseDesignGrainVocabularySchema = z.object({
   }).passthrough()).optional(),
 }).passthrough();
 
+export const warehouseDesignValueDomainValueSchema = z.object({
+  code: z.string().trim().min(1).max(128),
+  label: z.string().optional(),
+  description: z.string().optional(),
+  aliases: z.array(z.string().trim().min(1)).optional(),
+  ordinal: z.number().int().optional(),
+  parentCode: z.string().optional(),
+}).strict();
+
+export const warehouseDesignValueDomainSchema = z.object({
+  name: z.string().trim().min(1).max(128),
+  label: z.string().optional(),
+  valueType: z.string().trim().min(1),
+  values: z.array(warehouseDesignValueDomainValueSchema).default([]),
+  usedBy: z.array(z.string().trim().min(1)).optional(),
+  remark: z.string().optional(),
+}).strict();
+
+export const warehouseDesignMetricDrillSchema = z.object({
+  metricCode: z.string().trim().min(1),
+  sliceableBy: z.array(z.string().trim().min(1)).optional(),
+}).strict();
+
+export const warehouseDesignFieldHierarchySchema = z.object({
+  child: z.string().trim().min(1),
+  parent: z.string().trim().min(1),
+  remark: z.string().optional(),
+}).strict();
+
 export const warehouseDesignSchema = z.object({
   layers: z.array(warehouseDesignLayerSchema).default([]),
   tableMappings: z.array(warehouseDesignTableMappingSchema).default([]),
   cleaningMappings: z.array(warehouseDesignCleaningMappingSchema).default([]),
   qualityMappings: z.array(warehouseDesignQualityMappingSchema).default([]),
   grainVocabulary: warehouseDesignGrainVocabularySchema.optional(),
+  valueDomains: z.array(warehouseDesignValueDomainSchema).default([]),
+  metricDrills: z.array(warehouseDesignMetricDrillSchema).default([]),
+  fieldHierarchies: z.array(warehouseDesignFieldHierarchySchema).default([]),
 }).passthrough();
 
 export const designDocModelSchema = z.object({

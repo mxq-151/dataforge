@@ -71,8 +71,8 @@ const metric: DesignDocItem = {
   name: "成交总额",
   fields: {
     name: "成交总额", meaning: "已支付订单金额", domain: "销售", caliber: "SUM(pay_amt)", dependsOnCleaning: "-",
-    grain: "订单", time: "pay_time", drill: "区域", filter: "pay_status='PAID'",
-    source: "dwd_order", unit: "元", precision: "2", owner: "data", sourceTable: "dwd_order",
+    grain: "订单", time: "pay_time", filter: "pay_status='PAID'",
+    source: "dwd_order", unit: "元", precision: "2", owner: "data", sourceTable: "dwd_order", remark: "成交总额指标备注",
     refresh: "daily", additivity: "additive", caliberVersion: "v1",
     validationSql: "-- @metric: M_GMV target=gmv name=成交总额 additivity=additive\nSELECT SUM(pay_amt) AS gmv FROM ods_order",
   },
@@ -80,12 +80,12 @@ const metric: DesignDocItem = {
 const cleaning: DesignDocItem = {
   code: "c_dedupe", name: "订单去重",
   proposedId: "cleaning:v1/c_dedupe",
-  fields: { name: "订单去重", phase: "dwd", action: "dedupe", target: "dwd_order", expression: "row_number=1", exception: "保留最新", priority: "10", version: "v1", sourceTable: "ods_order", targetTable: "dwd_order", sourceFields: "order_id", targetFields: "order_id", targetLevel: "row", params: JSON.stringify({ keys: ["order_id"], keep: "latest" }), cleaningVersion: "v1", rulesetCode: "rs_order", validationSql: "-- @cleaning: c_dedupe action=dedupe rulesetCode=rs_order cleaningVersion=v1\nSELECT order_id, ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY pay_time DESC) AS rn FROM ods_order" },
+  fields: { name: "订单去重", phase: "dwd", action: "dedupe", target: "dwd_order", expression: "row_number=1", exception: "保留最新", priority: "10", version: "v1", remark: "订单去重规则备注", sourceTable: "ods_order", targetTable: "dwd_order", sourceFields: "order_id", targetFields: "order_id", targetLevel: "row", params: JSON.stringify({ keys: ["order_id"], keep: "latest" }), cleaningVersion: "v1", rulesetCode: "rs_order", validationSql: "-- @cleaning: c_dedupe action=dedupe rulesetCode=rs_order cleaningVersion=v1\nSELECT order_id, ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY pay_time DESC) AS rn FROM ods_order" },
 }
 const quality: DesignDocItem = {
   code: "Q_PAY_NOT_NULL", name: "支付金额非空",
   proposedId: "quality:Q_PAY_NOT_NULL",
-  fields: { name: "支付金额非空", type: "NOT_NULL", target: "dwd_order.pay_amt", severity: "P0", expression: "pay_amt IS NOT NULL", handling: "reject", owner: "data", targetKind: "SourceField", trigger: "on-load", validationSql: "-- @quality: Q_PAY_NOT_NULL type=NOT_NULL\nSELECT COUNT(*) AS abnormal_cnt FROM dwd_order o WHERE o.pay_amt IS NULL" },
+  fields: { name: "支付金额非空", type: "NOT_NULL", target: "dwd_order.pay_amt", severity: "P0", expression: "pay_amt IS NOT NULL", handling: "reject", owner: "data", targetKind: "SourceField", trigger: "on-load", remark: "支付金额非空质检备注", validationSql: "-- @quality: Q_PAY_NOT_NULL type=NOT_NULL\nSELECT COUNT(*) AS abnormal_cnt FROM dwd_order o WHERE o.pay_amt IS NULL" },
 }
 
 beforeEach(async () => {
@@ -267,7 +267,8 @@ describe("docs design-doc 闭环", () => {
 
     const text = fs.readFileSync(path.join(root, docPath), "utf8")
     expect(text).toContain("### 2.1 数仓分层")
-    expect(text).not.toContain("### 2.5")
+    expect(text).toContain("### 2.5 值域定义")
+    expect(text).toContain("### 2.6 字段层级")
     // 物理表只出现在第 2 部分「数仓设计」
     expect(text.indexOf("## 2. 数仓设计")).toBeLessThan(text.indexOf("dwd.dwd_olist_order_detail_d"))
     expect(text.slice(0, text.indexOf("## 2. 数仓设计"))).not.toContain("dwd.dwd_olist_order_detail_d")
@@ -435,10 +436,15 @@ describe("docs design-doc 闭环", () => {
         materializes: ["M_REGION_GMV"], expression: metricRegion.fields.validationSql, validationSql: metricRegion.fields.validationSql, sources: ["ods.ods_order_pay"],
       },
     ]
+    const regionMetricDrills = [{
+      metricCode: "M_REGION_GMV",
+      sliceableBy: ["table:hive/dim/dim_olist_region/region_code"],
+    }]
     const designed1 = await host.call("docs_designDoc", {
       operation: "design", docPath,
       layers: [{ code: "ods" }, { code: "dwd" }, { code: "dim" }],
       tableMappings: tableMappingsBase,
+      metricDrills: regionMetricDrills,
     }, agent) as { ok: boolean; data: { ok: boolean; preflight?: { ok: boolean }; preflightPassed?: boolean } }
     expect(designed1.data.ok).toBe(true)
     expect(designed1.data.preflight).toBeDefined()
@@ -449,6 +455,7 @@ describe("docs design-doc 闭环", () => {
       operation: "design", docPath,
       layers: [{ code: "ods" }, { code: "dwd" }, { code: "dim" }],
       tableMappings: [...tableMappingsBase, { deliveryCode: "DLV_REGION", layer: "dim", table: "dim_olist_geo" }],
+      metricDrills: regionMetricDrills,
     }, agent) as { ok: boolean; data: { ok: boolean; preflightPassed?: boolean } }
     expect(designed2.data.ok).toBe(true)
     expect(designed2.data.preflightPassed).toBe(false)
@@ -470,6 +477,7 @@ describe("docs design-doc 闭环", () => {
         ...tableMappingsBase,
         { deliveryCode: "DLV_REGION", layer: "dim", table: "dim_olist_region", expression: "INSERT OVERWRITE TABLE dim_olist_region SELECT ..." },
       ],
+      metricDrills: regionMetricDrills,
     }, agent) as { ok: boolean; data: { ok: boolean; preflightPassed?: boolean } }
     expect(designed3.data.ok).toBe(true)
     expect(designed3.data.preflightPassed).toBe(true)
@@ -528,10 +536,10 @@ describe("docs design-doc 闭环", () => {
     expect(verified.model?.design?.tableMappings?.[0]).toMatchObject({
       layer: "dwd",
       table: "dwd_olist_order_detail_d",
-      sources: ["ods.olist_order_items", "ods.ods_order"],
+      sources: ["olist_ods.olist_order_items", "ods.ods_order"],
     })
     expect(verified.model?.design?.cleaningMappings?.[0]).toMatchObject({
-      sourceTable: "ods.olist_orders", targetLayer: "dwd", targetTable: "dwd_olist_order_detail_d",
+      sourceTable: "olist_ods.olist_orders", targetLayer: "dwd", targetTable: "dwd_olist_order_detail_d",
     })
     expect(verified.model?.design?.qualityMappings?.[0]).toMatchObject({
       targetTable: "dwd_olist_order_detail_d",
@@ -541,7 +549,7 @@ describe("docs design-doc 闭环", () => {
 
     const text = fs.readFileSync(path.join(root, docPath), "utf8")
     // 2.2~2.4 固定列头
-    expect(text).toContain("| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 | 备注 |")
+    expect(text).toContain("| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 | 可下钻维度 | 备注 |")
     expect(text).not.toContain("指标粒度")
     expect(text).toContain("| 规则编码 | 规则名称 | 动作 | 目标表 | 目标层级 | 实现表达式 | 异常处理 | 备注 |")
     expect(text).toContain("| 规则编码 | 规则名称 | 规则类型 | 实现表达式 | 阈值 | 严重级别 | 处置动作 | 触发方式 | 备注 |")
@@ -1097,6 +1105,118 @@ describe("docs design-doc 闭环", () => {
     expect(designed.data.ok).toBe(false)
     const saved = loadVerifiedDesignDocModel({ workspace: root, docPath })
     expect(saved.model?.design?.tableMappings).toBeUndefined()
+  })
+
+  it("design 轮提交 ValueDomain / metricDrills / fieldHierarchies 并透传 sliceableBy 到后端 parse", async () => {
+    const docPath = await scaffold()
+    const drilledMetric: DesignDocItem = {
+      ...metric,
+      code: "M_REGION_TOTAL",
+      proposedId: "metric:M_REGION_TOTAL",
+      fields: {
+        ...metric.fields,
+        name: "区域成交额",
+        drill: "客户州",
+        validationSql: "-- @metric: M_REGION_TOTAL target=gmv name=区域成交额 additivity=additive\nSELECT SUM(pay_amt) AS gmv FROM ods_order",
+      },
+    }
+    await host.call("docs_designDoc", {
+      operation: "upsert", docPath,
+      changes: [
+        { collection: "indicators", items: [drilledMetric] },
+        { collection: "deliveryObjects", items: [{ code: "DLV_ORDER", name: "订单交付", proposedId: "delivery:olist/DLV_ORDER", fields: { grain: "订单", materializes: "M_REGION_TOTAL" } }] },
+      ],
+    }, agent)
+    const stateField = "table:hive/dim/dim_olist_region/customer_state"
+    const cityField = "table:hive/dim/dim_olist_region/customer_city"
+    const statusField = "table:hive/dwd/dwd_olist_order_fact_d/order_status"
+    parseRequests.length = 0
+    const designed = await host.call("docs_designDoc", {
+      operation: "design", docPath,
+      layers: [{ code: "ods" }, { code: "dwd" }, { code: "dim" }],
+      tableMappings: [{
+        deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d",
+        materializes: ["M_REGION_TOTAL"], expression: drilledMetric.fields.validationSql,
+      }],
+      valueDomains: [{
+        name: "order_status",
+        label: "订单状态",
+        valueType: "string",
+        values: [
+          { code: "INIT", label: "待支付", aliases: ["未支付"], ordinal: 10 },
+          { code: "PAID", label: "已支付", ordinal: 20 },
+        ],
+        usedBy: [statusField],
+        remark: "订单状态码表",
+      }],
+      metricDrills: [{
+        metricCode: "M_REGION_TOTAL",
+        sliceableBy: [stateField, cityField],
+      }],
+      fieldHierarchies: [{ child: cityField, parent: stateField, remark: "城市归属州" }],
+    }, agent) as { data: { ok: boolean; design: Record<string, unknown> } }
+    expect(designed.data.ok).toBe(true)
+    expect(designed.data.design.valueDomains).toEqual([expect.objectContaining({ name: "order_status", valueType: "string" })])
+    expect(designed.data.design.metricDrills).toEqual([expect.objectContaining({
+      metricCode: "M_REGION_TOTAL",
+      sliceableBy: [stateField, cityField],
+    })])
+    expect(designed.data.design.fieldHierarchies).toEqual([expect.objectContaining({ child: cityField, parent: stateField })])
+
+    const metricParse = parseRequests.find(body => String(body.sql ?? "").includes("@metric: M_REGION_TOTAL"))
+    const inputs = (metricParse?.businessInputs as Record<string, Record<string, unknown>> | undefined)?.M_REGION_TOTAL
+    expect(inputs?.sliceableBy).toEqual([stateField, cityField])
+    expect(inputs?.drillPaths).toBeUndefined()
+
+    const text = fs.readFileSync(path.join(root, docPath), "utf8")
+    expect(text).toContain("### 2.5 值域定义")
+    expect(text).toContain("| order_status | 订单状态 | string |")
+    expect(text).toContain("### 2.6 字段层级")
+    expect(text).toContain("| dim.dim_olist_region.customer_city | dim.dim_olist_region.customer_state | 城市归属州 |")
+    const metricRow = text.split("\n").find(line => line.startsWith("| M_REGION_TOTAL |"))
+    expect(metricRow).toContain("dim.dim_olist_region.customer_state、dim.dim_olist_region.customer_city")
+
+    const verified = loadVerifiedDesignDocModel({ workspace: root, docPath })
+    expect(verified.ok).toBe(true)
+    expect(verified.model?.design?.valueDomains?.[0]?.usedBy).toEqual([statusField])
+  })
+
+  it("1.4 有分析维度但 2.2 缺 sliceableBy 时 finalize 阻断定稿", async () => {
+    const docPath = await scaffold()
+    const drilledMetric: DesignDocItem = {
+      ...metric,
+      code: "M_MISSING_DRILL",
+      proposedId: "metric:M_MISSING_DRILL",
+      fields: {
+        ...metric.fields,
+        name: "缺下钻指标",
+        drill: "客户州",
+        validationSql: "-- @metric: M_MISSING_DRILL target=gmv name=缺下钻指标 additivity=additive\nSELECT SUM(pay_amt) AS gmv FROM ods_order",
+      },
+    }
+    await host.call("docs_designDoc", {
+      operation: "upsert", docPath,
+      changes: [
+        { collection: "indicators", items: [drilledMetric] },
+        { collection: "deliveryObjects", items: [{ code: "DLV_ORDER", name: "订单交付", proposedId: "delivery:olist/DLV_ORDER", fields: { grain: "订单", materializes: "M_MISSING_DRILL" } }] },
+      ],
+    }, agent)
+    const designed = await host.call("docs_designDoc", {
+      operation: "design", docPath,
+      layers: [{ code: "dwd" }],
+      tableMappings: [{
+        deliveryCode: "DLV_ORDER", layer: "dwd", table: "dwd_olist_order_detail_d",
+        materializes: ["M_MISSING_DRILL"], expression: drilledMetric.fields.validationSql,
+      }],
+    }, agent) as { data: { ok: boolean; preflightPassed?: boolean } }
+    expect(designed.data.ok).toBe(true)
+    expect(designed.data.preflightPassed).toBe(false)
+    const finalized = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as {
+      data: { ok: boolean; code?: string; issues?: Array<{ code: string }> }
+    }
+    expect(finalized.data.ok).toBe(false)
+    expect(finalized.data.code).toBe("E_PREFLIGHT_FAILED")
+    expect((finalized.data.issues ?? []).map(issue => issue.code)).toContain("metric-drill-missing")
   })
 
   it("缺失、hash 过期、投影篡改和记录不完整均阻断", async () => {

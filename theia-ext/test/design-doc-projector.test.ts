@@ -170,7 +170,7 @@ describe('设计文档 2.2 指标定义投影', () => {
   test('一个指标编码一行，多目标表合并在同一行列出', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const body = section(doc, '2.2');
-    assert.ok(body.includes('| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 | 备注 |'), body);
+    assert.ok(body.includes('| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 | 可下钻维度 | 备注 |'), body);
     const rows = tableRows(body).slice(1);
     assert.equal(rows.length, 2, body);
     const codes = rows.map(line => line.split('|')[1]!.trim());
@@ -326,15 +326,86 @@ describe('设计文档 2.4 质检规则投影', () => {
   });
 });
 
-describe('设计文档 2.5 章节移除', () => {
-  test('新文档不包含 2.5 交付对象与血缘，旧文档重新投影时清理该章节', () => {
+describe('设计文档 2.5/2.6 章节', () => {
+  test('新文档包含 2.5 值域定义与 2.6 字段层级，旧 2.5 交付对象与血缘被替换', () => {
     const base = model();
     const doc = projectDesignDocModel(base, createDocumentFromDesignDocModel(base, 'DW'));
-    assert.ok(!doc.includes('### 2.5'));
+    assert.ok(doc.includes('### 2.5 值域定义'), doc);
+    assert.ok(doc.includes('### 2.6 字段层级'), doc);
     assert.ok(!doc.includes('交付对象与血缘'));
     const legacy = `${doc.trimEnd()}\n\n### 2.5 交付对象与血缘\n\n| 交付对象 | 名称 |\n| --- | --- |\n| D01 | 旧内容 |\n`;
     const reprojected = projectDesignDocModel(base, legacy);
-    assert.ok(!reprojected.includes('### 2.5'), reprojected);
+    assert.ok(reprojected.includes('### 2.5 值域定义'), reprojected);
     assert.ok(!reprojected.includes('旧内容'), reprojected);
+  });
+
+  test('tableMappings.database 渲染真实数据库名（不能用层编码代替）', () => {
+    const withDatabase = model();
+    withDatabase.design!.tableMappings = [
+      {
+        code: 'TM01', deliveryCode: 'D01', layer: 'dws', database: 'olist_dws', table: 'dws_sales_day', engine: 'hive',
+        grain: '下单日', materializes: ['M01'],
+        expression: '-- @metric: M01 target=value name="交易总额（GMV）" additivity=additive\nSELECT ... FROM olist_dwd.dwd_trade_day;',
+        sources: ['olist_dwd.dwd_trade_day'],
+      },
+      {
+        code: 'TM02', deliveryCode: 'D01', layer: 'dim', database: 'olist_dim', table: 'dim_olist_region', engine: 'hive',
+        grain: '地域', materializes: [], expression: 'INSERT OVERWRITE TABLE olist_dim.dim_olist_region SELECT ...',
+        sources: ['olist_ods.olist_geolocation'],
+      },
+    ];
+    withDatabase.design!.layers = [{ code: 'dws', purpose: '汇总层' }, { code: 'dim', purpose: '维度层' }];
+    withDatabase.design!.cleaningMappings = [{
+      code: 'CM01', ruleCode: 'cln_city', sourceTable: 'olist_ods.olist_customers',
+      targetLayer: 'dim', targetTable: 'dim_olist_region',
+      expression: '-- @cleaning: cln_city action=normalize-format target=customer_city\nSELECT LOWER(TRIM(customer_city)) AS customer_city FROM olist_ods.olist_customers',
+    }];
+    withDatabase.cleaningRules = [{ code: 'cln_city', name: '城市标准化', fields: { action: 'normalize-format', remark: '说明' } }];
+    const doc = projectDesignDocModel(withDatabase, createDocumentFromDesignDocModel(withDatabase, 'DW'));
+    const layersBody = section(doc, '2.1');
+    assert.ok(layersBody.includes('olist_dws.dws_sales_day'), layersBody);
+    assert.ok(layersBody.includes('olist_dim.dim_olist_region'), layersBody);
+    assert.ok(!layersBody.includes('| dws.dws_sales_day'), layersBody);
+    const metricRow = tableRows(section(doc, '2.2')).slice(1).find(line => line.startsWith('| M01 |'))!;
+    assert.ok(metricRow.includes('| olist_dws.dws_sales_day |'), metricRow);
+    const cleaningRow = tableRows(section(doc, '2.3')).find(line => line.startsWith('| cln_city |'))!;
+    assert.ok(cleaningRow.includes('| olist_dim.dim_olist_region |'), cleaningRow);
+  });
+
+  test('2.2 渲染无序可下钻维度，2.5 渲染值域，2.6 渲染字段层级', () => {
+    const withDrill = model();
+    withDrill.design!.metricDrills = [{
+      metricCode: 'M01',
+      sliceableBy: [
+        'table:hive/olist_dim/dim_olist_region/customer_city',
+        'table:hive/olist_dim/dim_olist_region/customer_state',
+      ],
+    }];
+    withDrill.design!.valueDomains = [{
+      name: 'order_status',
+      label: '订单状态',
+      valueType: 'string',
+      values: [
+        { code: 'INIT', label: '待支付', aliases: ['未支付'], parentCode: undefined, ordinal: 10 },
+        { code: 'PAID', label: '已支付' },
+      ],
+      usedBy: ['table:hive/olist_dwd/dwd_olist_order_fact_d/order_status'],
+      remark: '订单状态码表',
+    }];
+    withDrill.design!.fieldHierarchies = [{
+      child: 'table:hive/olist_dim/dim_olist_region/customer_city',
+      parent: 'table:hive/olist_dim/dim_olist_region/customer_state',
+      remark: '城市晋级到州',
+    }];
+    const doc = projectDesignDocModel(withDrill, createDocumentFromDesignDocModel(withDrill, 'DW'));
+    const metricRow = tableRows(section(doc, '2.2')).slice(1).find(line => line.startsWith('| M01 |'))!;
+    assert.ok(metricRow.includes('olist_dim.dim_olist_region.customer_city、olist_dim.dim_olist_region.customer_state'), metricRow);
+    assert.ok(!metricRow.includes('下钻路径'), metricRow);
+    const vdBody = section(doc, '2.5');
+    assert.ok(vdBody.includes('| 值域编码 | 值域名称 | 值类型 | 枚举值 | 引用字段 | 备注 |'), vdBody);
+    assert.ok(vdBody.includes('| order_status | 订单状态 | string | INIT=待支付（别名:未支付；序号:10）；PAID=已支付 | olist_dwd.dwd_olist_order_fact_d.order_status | 订单状态码表 |'), vdBody);
+    const hierarchyBody = section(doc, '2.6');
+    assert.ok(hierarchyBody.includes('| 子字段 | 父字段 | 备注 |'), hierarchyBody);
+    assert.ok(hierarchyBody.includes('| olist_dim.dim_olist_region.customer_city | olist_dim.dim_olist_region.customer_state | 城市晋级到州 |'), hierarchyBody);
   });
 });
