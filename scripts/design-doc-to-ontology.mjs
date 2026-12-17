@@ -340,7 +340,13 @@ function modelItems(doc, model) {
     for (const row of sections[sectionNo].rows) {
       const code = row['规则编码'];
       if (!code) continue;
-      const sql = row['实现表达式'] || '';
+      // 透传/继承类清洗规则（SELECT x AS x）在 2.3 免写 SQL，单元格为「—」；
+      // 此时回退到模型里的规则校验 SQL（fields.validationSql / cleaningMappings.validationSql）。
+      const cellSql = parseCellRuleSql(row['实现表达式'], code, collection);
+      const sql = cellSql
+        || modelItemByCode(model, collection, code)?.fields?.validationSql
+        || mappingValidationSql(model, collection, code)
+        || '';
       entries.push({
         sectionNo,
         collection,
@@ -354,6 +360,25 @@ function modelItems(doc, model) {
     }
   }
   return entries;
+}
+
+/** 单元格为「—」/空/无匹配锚点时返回空串，否则原样返回（供后续锚点校验）。 */
+function parseCellRuleSql(cell, code, collection) {
+  const text = String(cell ?? '').trim();
+  if (!text || text === '—' || text === '-') return '';
+  const anchorKind = collection === 'indicators' ? 'metric'
+    : collection === 'cleaningRules' ? 'cleaning' : 'quality';
+  if (!new RegExp(`--\\s*@${anchorKind}\\s*:\\s*${code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(text)) {
+    return '';
+  }
+  return text;
+}
+
+function mappingValidationSql(model, collection, code) {
+  const mappings = model?.design?.[collection === 'cleaningRules' ? 'cleaningMappings' : 'qualityMappings'] ?? [];
+  const mapping = mappings.find(item => String(item.ruleCode ?? '').toLowerCase() === code.toLowerCase());
+  const text = String((mapping ?? {}).validationSql ?? '').trim();
+  return text && text !== '—' && text !== '-' ? text : '';
 }
 
 function validateCandidate(entry, parsed) {
@@ -395,7 +420,6 @@ function contentFor(entry, candidate, businessInputs) {
   const row = entry.row;
   if (entry.collection === 'indicators') {
     const definition = fields.meaning || fields.businessMeaning || fields.definition || '';
-    payload.code = entry.code;
     payload.name = entry.name || payload.name || candidate.name || entry.code;
     if (definition) {
       payload.definition = payload.definition ?? definition;
@@ -418,7 +442,6 @@ function contentFor(entry, candidate, businessInputs) {
     if (typeof candidate.evidence?.expressionSql === 'string') payload.computationBasis = candidate.evidence.expressionSql;
     payload.sourceOfTruth = payload.sourceOfTruth || 'req-doc@dsh';
   } else if (entry.collection === 'cleaningRules') {
-    payload.ruleCode = entry.code;
     payload.name = entry.name || payload.name || candidate.name || entry.code;
     payload.action = row['动作'] || payload.action;
     payload.phase = payload.phase || fields.phase || businessInputs.phase;
@@ -432,7 +455,6 @@ function contentFor(entry, candidate, businessInputs) {
     if (payload.predecessorCleaning === undefined && fields.predecessorCleaning) payload.predecessorCleaning = fields.predecessorCleaning;
     if (payload.owner === undefined && fields.owner) payload.owner = fields.owner;
   } else {
-    payload.code = entry.code;
     payload.name = entry.name || payload.name || candidate.name || entry.code;
     payload.ruleType = row['规则类型'] || payload.ruleType || fields.type;
     payload.severity = row['严重级别'] || payload.severity || fields.severity;
@@ -445,6 +467,9 @@ function contentFor(entry, candidate, businessInputs) {
     payload.remediation = remediation;
     if (fields.expression && payload.description === undefined) payload.description = fields.expression;
   }
+  // 2.2/2.3/2.4 表格「备注」列：文档单元格优先，其次模型 fields.remark；空占位符「—」不写回。
+  const remark = row['备注'] || fields.remark;
+  if (payload.remark === undefined && remark && remark !== '—' && remark !== '-') payload.remark = remark;
   return { payload: dropUndefined(payload), relations: dropUndefined(relations) };
 }
 
@@ -541,6 +566,98 @@ async function main() {
     for (const failure of commitFailures.slice(0, 12)) console.error('  COMMIT_FAIL', failure.entityType, failure.assetId, failure.error.slice(0, 400));
     process.exit(3);
   }
+
+  // 清洗版本资产：按规则 assetId 前缀（cleaning:hive/库/表/规则集/版本）分组聚合，
+  // 作为 CleaningVersion 一并提交（v1.28 必填 sourceTable/rulesetCode/cleaningVersion/specDigest/scope/materialization/status）。
+  const versionFailures = await commitCleaningVersions(accepted, batchId, model?.documentHash);
+  if (versionFailures.length > 0) {
+    for (const failure of versionFailures) console.error('  CLEANING_VERSION_FAIL', failure.assetId, failure.error.slice(0, 400));
+    process.exit(4);
+  }
+}
+
+/** 从清洗规则 assetId 提取版本资产 ID：cleaning:hive/库/表/规则集/版本/规则 → cleaning:hive/库/表/规则集/版本。 */
+function cleaningVersionAssetId(ruleAssetId) {
+  const parts = String(ruleAssetId).split('/');
+  if (parts.length < 6 || !parts[0].startsWith('cleaning:')) return '';
+  return parts.slice(0, 5).join('/');
+}
+
+async function commitCleaningVersions(accepted, batchId, documentHash) {
+  const groups = new Map();
+  for (const item of accepted) {
+    if (item.entry.collection !== 'cleaningRules') continue;
+    const versionId = cleaningVersionAssetId(item.assetId);
+    if (!versionId) continue;
+    if (!groups.has(versionId)) groups.set(versionId, []);
+    groups.get(versionId).push(item);
+  }
+  const failures = [];
+  for (const [versionId, items] of groups) {
+    // cleaning:hive/{db}/{table}/rs/{v} → sourceTable = table:hive/{db}/{table}
+    // （引擎段在首段 "cleaning:hive" 内，须保留）
+    const sourceTable = 'table:' + versionId.split('/').slice(0, -2).join('/').replace(/^cleaning:/, '');
+    const rules = items.map(item => item.assetId).sort();
+    const rulesetCode = items[0].content.payload.rulesetCode
+      ?? items[0].entry.modelItem?.fields?.rulesetCode
+      ?? versionId.split('/')[3];
+    const cleaningVersion = items[0].content.payload.cleaningVersion
+      ?? items[0].entry.modelItem?.fields?.cleaningVersion
+      ?? versionId.split('/')[4];
+    const scopes = new Set(items.map(item => item.content.payload.target?.level ?? 'field'));
+    // CleaningVersion.scope 封闭词表 row/field/both：混合层级统一为 both。
+    const scope = scopes.size === 1 ? [...scopes][0] : 'both';
+    const appliesToField = [...new Set(items.flatMap(item => {
+      const fields = item.content.payload.target?.fields;
+      return Array.isArray(fields) ? fields : [];
+    }))].sort();
+    const specDigest = crypto.createHash('sha256')
+      .update(rules.map(ruleId => `${ruleId}\u0000`).join(''))
+      .digest('hex');
+    // R-CL16：map-code 的 mapRef / convert-unit 的 rateTableRef 必须在版本 referenceSets
+    // 中声明（id + version + checksum），checksum 对贡献规则的实际映射 SQL 取哈希防静默更新。
+    const refSqls = new Map();
+    for (const item of items) {
+      const ref = item.content.payload.params?.mapRef || item.content.payload.params?.rateTableRef;
+      if (!ref) continue;
+      if (!refSqls.has(ref)) refSqls.set(ref, []);
+      refSqls.get(ref).push(String(item.content.payload.rawSql ?? ''));
+    }
+    const referenceSets = [...refSqls.entries()].map(([refId, sqls]) => ({
+      id: refId,
+      checksum: 'sha256:' + crypto.createHash('sha256').update(sqls.sort().join('\u0000')).digest('hex'),
+      version: 'design-' + String(documentHash ?? '').slice(0, 12),
+    }));
+    const remark = items.map(item => item.content.payload.remark).find(value => value);
+    try {
+      await api('POST', '/ontology/v2/assets/commit', {
+        assetId: versionId,
+        entityType: 'CleaningVersion',
+        content: {
+          payload: {
+            sourceTable,
+            rulesetCode,
+            cleaningVersion,
+            scope,
+            materialization: 'logical',
+            status: 'active',
+            specDigest: `sha256:${specDigest}`,
+            ...(referenceSets.length ? { referenceSets } : {}),
+            ...(remark ? { remark } : {}),
+          },
+          relations: {
+            hasRule: rules,
+            ...(appliesToField.length ? { appliesToField } : {}),
+          },
+        },
+        batchId,
+      });
+      console.log('committed CleaningVersion', versionId, `rules=${rules.length}`);
+    } catch (error) {
+      failures.push({ assetId: versionId, error: error.message });
+    }
+  }
+  return failures;
 }
 
 main().catch((error) => {

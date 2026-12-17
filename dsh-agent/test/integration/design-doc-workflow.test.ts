@@ -541,10 +541,10 @@ describe("docs design-doc 闭环", () => {
 
     const text = fs.readFileSync(path.join(root, docPath), "utf8")
     // 2.2~2.4 固定列头
-    expect(text).toContain("| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 |")
+    expect(text).toContain("| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 | 备注 |")
     expect(text).not.toContain("指标粒度")
-    expect(text).toContain("| 规则编码 | 规则名称 | 动作 | 目标表 | 目标层级 | 实现表达式 | 异常处理 |")
-    expect(text).toContain("| 规则编码 | 规则名称 | 规则类型 | 实现表达式 | 阈值 | 严重级别 | 处置动作 | 触发方式 |")
+    expect(text).toContain("| 规则编码 | 规则名称 | 动作 | 目标表 | 目标层级 | 实现表达式 | 异常处理 | 备注 |")
+    expect(text).toContain("| 规则编码 | 规则名称 | 规则类型 | 实现表达式 | 阈值 | 严重级别 | 处置动作 | 触发方式 | 备注 |")
     // 文档只出现规范物理引用，不出现原始路径
     expect(text).toContain("dwd.dwd_olist_order_detail_d")
     expect(text).not.toContain("hive/olist_")

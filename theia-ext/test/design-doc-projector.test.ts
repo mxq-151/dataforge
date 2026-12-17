@@ -170,7 +170,7 @@ describe('设计文档 2.2 指标定义投影', () => {
   test('一个指标编码一行，多目标表合并在同一行列出', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const body = section(doc, '2.2');
-    assert.ok(body.includes('| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 |'), body);
+    assert.ok(body.includes('| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 | 备注 |'), body);
     const rows = tableRows(body).slice(1);
     assert.equal(rows.length, 2, body);
     const codes = rows.map(line => line.split('|')[1]!.trim());
@@ -182,6 +182,16 @@ describe('设计文档 2.2 指标定义投影', () => {
     const m02 = rows.find(line => line.startsWith('| M02 |'))!;
     assert.ok(m02.includes('| ads | hive | ads.ads_sales_overview_day |'), m02);
     assert.ok(!body.includes('dim.dim_olist_region'), body);
+  });
+
+  test('指标备注按规范追加在 2.2 表格最后一列', () => {
+    const withRemark = model();
+    withRemark.indicators[0].fields.remark = 'GMV 业务备注';
+    const doc = projectDesignDocModel(withRemark, createDocumentFromDesignDocModel(withRemark, 'DW'));
+    const m01 = tableRows(section(doc, '2.2')).slice(1).find(line => line.startsWith('| M01 |'))!;
+    assert.ok(m01.endsWith('| GMV 业务备注 |'), m01);
+    const m02 = tableRows(section(doc, '2.2')).slice(1).find(line => line.startsWith('| M02 |'))!;
+    assert.ok(m02.endsWith('| — |'), m02);
   });
 
   test('跨分层多目标表按分层顺序合并列出分层与目标表，表达式只写一份', () => {
@@ -219,6 +229,35 @@ describe('设计文档 2.2 指标定义投影', () => {
 });
 
 describe('设计文档 2.3 数据清洗投影', () => {
+  test('透传/继承类清洗规则免写 SQL：2.3 展示业务说明，不上 validationSql', () => {
+    const withPassthrough = model();
+    withPassthrough.cleaningRules = [
+      {
+        code: 'cln_fulfillment_is_delivered', name: '履约表签收标记继承',
+        fields: {
+          action: 'derive-field', targetLevel: 'field', targetField: 'is_delivered',
+          expression: '直接继承订单事实已派生的 is_delivered 标记，保证履约签收口径与订单事实一致',
+          validationSql: '-- @cleaning: cln_fulfillment_is_delivered action=derive-field target=is_delivered\nSELECT o.is_delivered AS is_delivered FROM dwd_olist_order_fact_d o',
+        },
+      },
+    ];
+    withPassthrough.design!.cleaningMappings = [
+      {
+        code: 'CM01', ruleCode: 'cln_fulfillment_is_delivered',
+        sourceTable: 'dwd/dwd_olist_order_fact_d',
+        targetLayer: 'dws', targetTable: 'dws_olist_fulfillment_d',
+        expression: '',
+        validationSql: '-- @cleaning: cln_fulfillment_is_delivered action=derive-field target=is_delivered\nSELECT o.is_delivered AS is_delivered FROM dwd_olist_order_fact_d o',
+      } as never,
+    ];
+    const doc = projectDesignDocModel(withPassthrough, createDocumentFromDesignDocModel(withPassthrough, 'DW'));
+    const body = section(doc, '2.3');
+    const row = tableRows(body).find(line => line.startsWith('| cln_fulfillment_is_delivered |'))!;
+    assert.ok(row.includes('| 直接继承订单事实已派生的 is_delivered 标记，保证履约签收口径与订单事实一致 |'), row);
+    assert.ok(!row.includes('SELECT o.is_delivered AS is_delivered'), row);
+    assert.ok(!body.includes('SELECT o.is_delivered AS is_delivered'), body);
+  });
+
   test('列头固定，物理引用归一为 库.表，动作/目标层级按规范输出', () => {
     const withCleaning = model();
     withCleaning.cleaningRules = [
@@ -241,7 +280,7 @@ describe('设计文档 2.3 数据清洗投影', () => {
     ];
     const doc = projectDesignDocModel(withCleaning, createDocumentFromDesignDocModel(withCleaning, 'DW'));
     const body = section(doc, '2.3');
-    assert.ok(body.includes('| 规则编码 | 规则名称 | 动作 | 目标表 | 目标层级 | 实现表达式 | 异常处理 |'), body);
+    assert.ok(body.includes('| 规则编码 | 规则名称 | 动作 | 目标表 | 目标层级 | 实现表达式 | 异常处理 | 备注 |'), body);
     const mapped = tableRows(body).find(line => line.startsWith('| cln_customer_dedupe |'))!;
     assert.ok(mapped.includes('| dedupe | ads.ads_sales_overview_day | table |'), mapped);
     assert.ok(mapped.includes('| 保留最新 |'), mapped);
@@ -270,7 +309,7 @@ describe('设计文档 2.4 质检规则投影', () => {
     ];
     const doc = projectDesignDocModel(withQuality, createDocumentFromDesignDocModel(withQuality, 'DW'));
     const body = section(doc, '2.4');
-    assert.ok(body.includes('| 规则编码 | 规则名称 | 规则类型 | 实现表达式 | 阈值 | 严重级别 | 处置动作 | 触发方式 |'), body);
+    assert.ok(body.includes('| 规则编码 | 规则名称 | 规则类型 | 实现表达式 | 阈值 | 严重级别 | 处置动作 | 触发方式 | 备注 |'), body);
     const row = tableRows(body).find(line => line.startsWith('| Q_PAY |'))!;
     assert.ok(row.includes('| VALUE_RANGE | SELECT COUNT(*) FROM dwd_olist_order_fact_d WHERE pay_amt < 0 |'), row);
     assert.ok(row.includes('| 非法行 = 0 | P0 | reject | periodic |'), row);

@@ -178,6 +178,13 @@ function additivity(value: string): string | undefined {
   return value;
 }
 
+
+/** 备注字段：去除首尾空白与表格空占位符，缺省不写入 payload。 */
+function remarkOf(fields: Record<string, string>): string | undefined {
+  const value = text(fields.remark);
+  return value && value !== '—' && value !== '-' ? value : undefined;
+}
+
 function metricAsset(item: DesignDocItem): ProposalAssetContent {
   const fields = item.fields;
   const sourceAssetIds = typedIds(fields.sourceAssetId);
@@ -196,6 +203,7 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
     ...(fields.unit ? { unit: fields.unit } : {}),
     ...(fields.precision ? { precision: fields.precision } : {}),
     ...(fields.owner ? { owner: fields.owner } : {}),
+    ...(remarkOf(fields) ? { remark: remarkOf(fields) } : {}),
     ...(fields.refresh ? { refresh: fields.refresh } : {}),
     ...(additivity(fields.additivity) ? { additivity: additivity(fields.additivity) } : {}),
     // 升版纪律与依赖关系必须进本体，否则「清洗变更 → 指标升版」在本体侧无法追溯。
@@ -283,6 +291,7 @@ function cleaningAsset(item: DesignDocItem): ProposalAssetContent {
     ...(fields.cleaningVersion || fields.version ? { cleaningVersion: fields.cleaningVersion || fields.version } : {}),
     ...(fields.predecessorCleaning ? { predecessorCleaning: text(fields.predecessorCleaning) } : {}),
     ...(fields.owner ? { owner: fields.owner } : {}),
+    ...(remarkOf(fields) ? { remark: remarkOf(fields) } : {}),
   };
   return {
     payload,
@@ -326,6 +335,7 @@ function qualityAsset(item: DesignDocItem): ProposalAssetContent {
     // fields.threshold 是治理阈值，不是可执行 SQL，保留业务值。
     ...(fields.threshold ? { threshold: fields.threshold } : {}),
     ...(fields.owner ? { owner: fields.owner } : {}),
+    ...(remarkOf(fields) ? { remark: remarkOf(fields) } : {}),
     remediation: {
       action,
       scope: 'row',
@@ -439,10 +449,10 @@ export function buildDesignDocProposalPlan(input: {
         // timeBinding、computation、params、expression、materialization、fromField/on
         // 等实现或血缘字段即使候选缺失，也不得回退到可被直接修改的模型 JSON。
         const businessKeys = collection === 'indicators'
-          ? ['code', 'name', 'definition', 'meaning', 'domainCode', 'domain', 'caliber', 'grain', 'unit', 'precision', 'owner', 'refresh', 'additivity', 'caliberVersion', 'dependsOnCleaning', 'timeBasis', 'sourceOfTruth']
+          ? ['code', 'name', 'definition', 'meaning', 'domainCode', 'domain', 'caliber', 'grain', 'unit', 'precision', 'owner', 'remark', 'refresh', 'additivity', 'caliberVersion', 'dependsOnCleaning', 'timeBasis', 'sourceOfTruth']
           : collection === 'cleaningRules'
-            ? ['ruleCode', 'name', 'sourceTable', 'rulesetCode', 'cleaningVersion', 'predecessorCleaning', 'scope', 'idempotency', 'executionOrder', 'owner']
-            : ['code', 'name', 'severity', 'threshold', 'owner', 'remediation'];
+            ? ['ruleCode', 'name', 'sourceTable', 'rulesetCode', 'cleaningVersion', 'predecessorCleaning', 'scope', 'idempotency', 'executionOrder', 'owner', 'remark']
+            : ['code', 'name', 'severity', 'threshold', 'owner', 'remark', 'remediation'];
         const payload: Record<string, unknown> = { ...(validation.payload ?? {}) };
         for (const key of businessKeys) {
           if (payload[key] !== undefined) continue;

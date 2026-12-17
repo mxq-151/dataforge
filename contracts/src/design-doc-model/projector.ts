@@ -361,6 +361,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         engines.length ? engines.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
         tables.length ? tables.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
         expression,
+        naturalCell(itemValue(indicator, 'remark')),
       ]];
     });
     return tableText(specHeaders('metrics'), rows);
@@ -385,14 +386,16 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
           targetLevel,
           DESIGN_EMPTY_CELL,
           itemValue(item, 'exception', 'exceptionHandling', 'onError') || DESIGN_EMPTY_CELL,
+          naturalCell(itemValue(item, 'remark')),
         ];
       }
       const targetTable = normalizeDesignTableName(mapping.targetTable);
       const targetLayer = String(mapping.targetLayer ?? '').trim().toLowerCase()
         || (targetTable ? layerIndex.get(targetTable) ?? '' : '');
+      // mapping.expression 为空（透传/继承类清洗规则，SELECT x AS x 免写）时，
+      // 2.3 展示 fields.expression 的业务可读说明；validationSql 仅用于后端解析校验，不上文档。
       const expression = mapping.expression?.trim()
-        || String((mapping as unknown as Record<string, unknown>).validationSql ?? '').trim()
-        || itemValue(item, 'validationSql')
+        || itemValue(item, 'expression')
         || DESIGN_EMPTY_CELL;
       return [
         item.code,
@@ -402,6 +405,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         targetLevel,
         expression,
         mapping.exception?.trim() || itemValue(item, 'exception', 'exceptionHandling', 'onError') || DESIGN_EMPTY_CELL,
+        naturalCell(itemValue(item, 'remark')),
       ];
     });
     return tableText(specHeaders('cleaning'), rows);
@@ -424,6 +428,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
           resolved.severity || DESIGN_EMPTY_CELL,
           resolved.handling || DESIGN_EMPTY_CELL,
           resolved.trigger || DESIGN_EMPTY_CELL,
+          naturalCell(itemValue(item, 'remark')),
         ];
       }
       const expression = mapping.expression?.trim()
@@ -439,6 +444,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         resolved.severity || DESIGN_EMPTY_CELL,
         resolved.handling || DESIGN_EMPTY_CELL,
         resolved.trigger || DESIGN_EMPTY_CELL,
+        naturalCell(itemValue(item, 'remark')),
       ];
     });
     return tableText(specHeaders('quality'), rows);

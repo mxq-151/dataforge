@@ -250,6 +250,40 @@ describe('回写 payload：词表归一与升版字段', () => {
     assert.throws(make({ ...validations, M_GMV: { ...validations.M_GMV!, code: 'OTHER' } }), /E_SQL_RULE_VALIDATION_REQUIRED/);
   });
 
+  test('指标/清洗/质检的 remark 进入回写 payload，空占位符不写入', () => {
+    const metric = payloadOf({
+      indicators: [{
+        code: 'olist_m01_gmv', proposedId: 'metric:olist_m01_gmv', name: 'GMV',
+        fields: { remark: '交易总额口径备注' },
+      }],
+    }, 'Metric');
+    assert.equal(metric.remark, '交易总额口径备注');
+
+    const cleaning = payloadOf({
+      cleaningRules: [{
+        code: 'cln_city_normalize', proposedId: 'cleaning:cln_city_normalize', name: '城市标准化',
+        fields: { action: 'normalize-format', remark: '城市名大小写统一备注' },
+      }],
+    }, 'CleaningRule');
+    assert.equal(cleaning.remark, '城市名大小写统一备注');
+
+    const quality = payloadOf({
+      qualityRules: [{
+        code: 'q01_order_pk_unique', proposedId: 'quality:q01_order_pk_unique', name: '订单标识唯一',
+        fields: { type: 'PRIMARY_KEY_UNIQUE', target: 'dwd_olist_order_fact_d.order_id', remark: '主键唯一性备注' },
+      }],
+    }, 'QualityRule');
+    assert.equal(quality.remark, '主键唯一性备注');
+
+    const blank = payloadOf({
+      indicators: [{
+        code: 'olist_m01_gmv', proposedId: 'metric:olist_m01_gmv', name: 'GMV',
+        fields: { remark: '—' },
+      }],
+    }, 'Metric');
+    assert.equal(Object.hasOwn(blank, 'remark'), false);
+  });
+
   test('清洗 payload 携带 cleaningVersion 与 predecessorCleaning', () => {
     const payload = payloadOf({
       cleaningRules: [{
