@@ -136,12 +136,9 @@ export async function runSchemaOnlySql(config: Record<string, unknown> | undefin
   const { gateway } = dataToolContext(config, agent)
   const selection = requireSessionDatasource(agent)
   assertSingleReadOnlySelect(sql)
-  const execution = await gateway.client.executeSql({
-    codeContent: sql,
-    codeType: "sql",
-    engineType: selection.engineType,
-    datasources: [selection.name],
-    remark: "data-agent-schema-only-ab",
+  const execution = await gateway.client.executeAgentSql({
+    sql,
+    datasource: selection.name,
   })
   return ok({
     mode: "schema_only",

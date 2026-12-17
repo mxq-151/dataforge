@@ -430,7 +430,7 @@ describe("data_validate_sql / data_run_sql（/sql/validate + 执行）", () => {
     await resolveOnce()
     responder = url => {
       if (url.pathname.endsWith("/qa-agent/v1/sql/validate")) return { body: validateResponse() }
-      if (url.pathname.endsWith("/development/execution/execute")) return { body: executionResponse() }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const validated = await host.call("data_validate_sql", {
@@ -465,12 +465,9 @@ describe("data_validate_sql / data_run_sql（/sql/validate + 执行）", () => {
       validation: { performed: true, ok: true, verdict: "PASS", source: "data_validate_sql" },
     })
     expect((ran.data?.execution as Record<string, unknown>).rows).toEqual([["10.00"]])
-    expect(lastBodyFor("/development/execution/execute")).toMatchObject({
-      codeContent: PASS_SQL,
-      codeType: "sql",
-      engineType: "hive",
-      datasources: ["dw_hive_prod"],
-      remark: "data-agent",
+    expect(lastBodyFor("/development/execution/agent/sql")).toEqual({
+      sql: PASS_SQL,
+      datasource: "dw_hive_prod",
     })
   })
 
@@ -479,7 +476,7 @@ describe("data_validate_sql / data_run_sql（/sql/validate + 执行）", () => {
     const unvalidated = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
     expect(unvalidated.ok).toBe(false)
     expect(unvalidated.error?.code).toBe("E_SQL_VALIDATION_REQUIRED")
-    expect(calls.filter(call => call.url.includes("/development/execution/execute"))).toHaveLength(0)
+    expect(calls.filter(call => call.url.includes("/development/execution/agent/sql"))).toHaveLength(0)
 
     await resolveOnce()
     responder = url => {
@@ -492,7 +489,7 @@ describe("data_validate_sql / data_run_sql（/sql/validate + 执行）", () => {
           }),
         }
       }
-      if (url.pathname.endsWith("/development/execution/execute")) return { body: executionResponse() }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const validated = await host.call("data_validate_sql", {
@@ -534,7 +531,7 @@ describe("data_validate_sql / data_run_sql（/sql/validate + 执行）", () => {
           }),
         }
       }
-      if (url.pathname.endsWith("/development/execution/execute")) return { body: executionResponse() }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const validated = await host.call("data_validate_sql", {
@@ -684,7 +681,7 @@ describe("data_validate_sql / data_run_sql（/sql/validate + 执行）", () => {
     await resolveOnce()
     responder = url => {
       if (url.pathname.endsWith("/qa-agent/v1/sql/validate")) return { body: validateResponse() }
-      if (url.pathname.endsWith("/development/execution/execute")) return { body: executionResponse() }
+      if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const validated = await host.call("data_validate_sql", {
@@ -699,9 +696,9 @@ describe("data_validate_sql / data_run_sql（/sql/validate + 执行）", () => {
     expect(body.options).toMatchObject({ strict: true })
     const ran = await host.call("data_run_sql", { sql: PASS_SQL, datasource: "spoofed", engineType: "spoofed" }, agentFor(ACP_ID)) as ToolCallResult
     expect(ran.ok).toBe(true)
-    expect(lastBodyFor("/development/execution/execute")).toMatchObject({
-      engineType: "hive",
-      datasources: ["dw_hive_prod"],
+    expect(lastBodyFor("/development/execution/agent/sql")).toEqual({
+      sql: PASS_SQL,
+      datasource: "dw_hive_prod",
     })
   })
 

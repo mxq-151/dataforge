@@ -95,7 +95,7 @@ sequenceDiagram
     end
     A->>S: data_run_sql 内置校验 + analyze-intent 门禁
     S-->>A: 校验通过或阻断原因
-    A->>E: /development/execution/execute
+    A->>E: /development/execution/agent/sql
     E-->>A: columns / rows / executionId / status
     A-->>W: 流式文本、推理与工具 part、最终六段回答
     W->>W: 投影消息、点亮 S0~S9、解析 SQL/结果并渲染问数卡
@@ -622,21 +622,18 @@ POST /ontology/v2/sql/validate
 
 ## 11. 第 7 步：SQL 执行与结果回传
 
-校验通过后，agent 通过 FormData 调用：
+校验通过后，agent 调用 Agent 专用同步执行接口：
 
 ```text
-POST /development/execution/execute
+POST /development/execution/agent/sql
 ```
 
-提交：
+提交 JSON：
 
-- `codeContent = sql`
-- `codeType = sql`
-- `engineType = 会话中的 engineType`
-- `datasources = [会话数据源名称]`
-- `remark = data-agent`
+- `sql = 当前已校验通过的 SQL`
+- `datasource = 会话数据源名称`
 
-执行结果中的 columns、rows、executionId、status、errorMessage 会原样放入工具 data，并附带：
+服务端按数据源自动解析执行引擎并同步返回执行结果。执行结果中的 columns、rows、executionId、status、errorMessage 会原样放入工具 data，并附带：
 
 - `validation.performed/ok/source/issueCount`
 - `publishVersion`

@@ -426,7 +426,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
       name: "data_run_sql",
       description: [
         "第 4 步（执行 SQL）：仅允许执行当前轮 data_validate_sql 已校验通过（PASS/PASS_WITH_WARNINGS）的同一 SQL；SQL 变化必须先重新校验。",
-        "只读 SQL；数据源与引擎类型取会话上下文。执行结果返回 columns/rows/executionId/status 等，模型只能依据真实结果作答。",
+        "只读 SQL；数据源取会话上下文，执行引擎由后端按数据源解析。执行结果返回 columns/rows/executionId/status 等，模型只能依据真实结果作答。",
       ].join("\n"),
       parameters: objSchema({ sql: str }, ["sql"]),
       concurrencySafe: true,
@@ -447,12 +447,9 @@ export function createSqlTools(config?: Record<string, unknown>) {
             "E_SQL_VALIDATION_REQUIRED: 执行前必须对当前 SQL 调用 data_validate_sql 并通过校验（PASS/PASS_WITH_WARNINGS）；SQL 修改后必须重新校验",
           )
         }
-        const execution = await gateway.client.executeSql({
-          codeContent: sql,
-          codeType: "sql",
-          engineType: selection.engineType,
-          datasources: [selection.name],
-          remark: "data-agent",
+        const execution = await gateway.client.executeAgentSql({
+          sql,
+          datasource: selection.name,
         })
         const executionData = execution.data ?? {}
         const blocked = executionData.errorCode === "E_SQL_ONTOLOGY_BLOCKED" || execution.code === 409

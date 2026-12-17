@@ -206,6 +206,6 @@ describe("Review R1 新工作流回归", () => {
     }
     expect(result.ok).toBe(false)
     expect(result.error?.code).toBe("ONT_BACKEND_ERROR")
-    expect(calls.some(call => call.url.includes("/development/execution/execute"))).toBe(false)
+    expect(calls.some(call => call.url.includes("/development/execution/agent/sql"))).toBe(false)
   })
 })

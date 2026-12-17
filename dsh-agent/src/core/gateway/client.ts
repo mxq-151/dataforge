@@ -270,12 +270,9 @@ export interface QaValidateResponseVO {
   issues?: QaValidateIssueVO[]
 }
 
-export interface SqlExecutionRequestVO {
-  codeContent: string
-  codeType: string
-  engineType: string
-  datasources?: string[]
-  remark?: string
+export interface AgentSqlExecutionRequestVO {
+  sql: string
+  datasource: string
 }
 
 // ── SQL → Metric/CleaningRule/QualityRule 只读提取预览 ─────────────
@@ -681,20 +678,23 @@ export class OntologyClient {
   }
 
   /**
-   * 执行 SQL（同步 /execute）。拒绝通道为业务码 409，不能按普通失败归一化，
-   * 因此这里不做 code 校验，由调用方按 errorCode/issues 处理。
+   * Agent 专用 SQL 同步执行（/development/execution/agent/sql）：
+   * 请求体 {sql, datasource}，由后端按数据源解析执行引擎并同步返回执行结果。
+   * 业务码 409 保留给调用方按拒绝通道处理，其余非 2xx/非 200 统一归一化为后端错误。
    */
-  async executeSql(req: SqlExecutionRequestVO): Promise<OntologyEnvelope<SqlExecutionVO>> {
-    const form = new FormData()
-    form.append("request", new Blob([JSON.stringify(req)], { type: "application/json" }), "request.json")
-    const { status, ok, parsed } = await this.send("/development/execution/execute", { method: "POST", formData: form })
+  async executeAgentSql(req: AgentSqlExecutionRequestVO): Promise<OntologyEnvelope<SqlExecutionVO>> {
+    const { status, ok, parsed } = await this.send("/development/execution/agent/sql", { method: "POST", body: req })
     const env = (parsed ?? {}) as Envelope<SqlExecutionVO>
     const bizCode = typeof env.code === "number" ? env.code : typeof env.code === "string" ? Number(env.code) : 0
+    const code = Number.isFinite(bizCode) ? bizCode : 0
     if (!ok) {
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST /development/execution/execute 失败：${env.message ?? env.msg ?? `HTTP ${status}`}`, { details: { httpStatus: status, raw: parsed } })
+      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST /development/execution/agent/sql 失败：${env.message ?? env.msg ?? `HTTP ${status}`}`, { details: { httpStatus: status, raw: parsed } })
+    }
+    if (code !== 0 && code !== 200 && code !== 409) {
+      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST /development/execution/agent/sql 失败：${env.message ?? env.msg ?? `code ${env.code}`}`, { details: { httpStatus: status, raw: parsed } })
     }
     return {
-      code: Number.isFinite(bizCode) ? bizCode : 0,
+      code,
       ...(env.message !== undefined ? { message: env.message } : env.msg !== undefined ? { message: env.msg } : {}),
       data: env.data as SqlExecutionVO,
       ...(env.meta ? { meta: env.meta } : {}),
