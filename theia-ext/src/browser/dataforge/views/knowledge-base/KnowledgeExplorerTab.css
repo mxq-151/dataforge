@@ -1,25 +1,25 @@
-/* 知识探索：紧凑浅色工作台。所有布局类使用 ke- 前缀，避免影响其他知识库页签。 */
+/* 知识探索：暗色工作台，配色与 app 的 --df-* 主题变量同源（资产管理 / 资产审批一致）。 */
 
 .ke-explorer {
-  --ke-bg: #f6f8fa;
-  --ke-surface: #ffffff;
-  --ke-surface-subtle: #f2f5f8;
-  --ke-border: #dfe5eb;
-  --ke-border-strong: #c9d3dd;
-  --ke-text: #252d35;
-  --ke-text-soft: #4f5d6a;
-  --ke-muted: #73808c;
-  --ke-primary: #0e639c;
-  --ke-primary-hover: #1177bb;
-  --ke-primary-soft: #e8f2f9;
-  --ke-danger: #b42318;
-  --ke-danger-soft: #fff2f0;
-  --ke-danger-border: #f1c7c1;
-  --ke-warning: #8a5a00;
-  --ke-warning-soft: #fff8e6;
-  --ke-warning-border: #ecd49a;
-  --ke-success: #176b49;
-  --ke-success-soft: #edf9f3;
+  --ke-bg: var(--df-bg, #1e1e1e);
+  --ke-surface: var(--df-bg-panel, #252526);
+  --ke-surface-subtle: var(--df-bg-panel-2, #2d2d2d);
+  --ke-border: var(--df-border, #3c3c3c);
+  --ke-border-strong: #4a4a4a;
+  --ke-text: var(--df-text, #cccccc);
+  --ke-text-soft: #b8c0c8;
+  --ke-muted: var(--df-text-dim, #858585);
+  --ke-primary: #3794ff;
+  --ke-primary-hover: #5cb2ff;
+  --ke-primary-soft: rgba(55, 148, 255, 0.14);
+  --ke-danger: var(--df-red, #f48771);
+  --ke-danger-soft: rgba(244, 135, 113, 0.12);
+  --ke-danger-border: rgba(244, 135, 113, 0.45);
+  --ke-warning: var(--df-orange, #e2a03f);
+  --ke-warning-soft: rgba(226, 160, 63, 0.12);
+  --ke-warning-border: rgba(226, 160, 63, 0.45);
+  --ke-success: var(--df-green, #4ec9b0);
+  --ke-success-soft: rgba(78, 201, 176, 0.12);
 
   width: 100%;
   height: 100%;
@@ -29,7 +29,7 @@
   overflow: hidden;
   background: var(--ke-bg);
   color: var(--ke-text);
-  color-scheme: light;
+  color-scheme: dark;
   font-size: 12px;
 }
 
@@ -140,7 +140,7 @@
 
 .ke__tab:hover:not(:disabled) {
   color: var(--ke-primary);
-  background: #f7fafc;
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .ke__tab--active {
@@ -243,21 +243,21 @@
 
 .ke__input::placeholder,
 .ke__textarea::placeholder {
-  color: #98a3ad;
+  color: #6f7a84;
 }
 
 .ke__input:focus,
 .ke__select:focus,
 .ke__textarea:focus {
   border-color: var(--ke-primary);
-  box-shadow: 0 0 0 2px rgba(14, 99, 156, 0.1);
+  box-shadow: 0 0 0 2px rgba(55, 148, 255, 0.18);
 }
 
 .ke__input:disabled,
 .ke__select:disabled,
 .ke__textarea:disabled {
-  background: #f1f3f5;
-  color: #8b96a0;
+  background: #2a2a2b;
+  color: #6b7480;
   cursor: not-allowed;
 }
 
@@ -286,7 +286,7 @@
   line-height: 1.45;
 }
 
-/* 覆盖可复用的 biz-model__btn 深色主题，保证本页为浅色紧凑按钮。 */
+/* 覆盖可复用的 biz-model__btn 主题，保证本页按钮与暗色工作台同源。 */
 .ke-explorer .ke__btn {
   display: inline-flex;
   align-items: center;
@@ -306,13 +306,13 @@
 }
 
 .ke-explorer .ke__btn:hover:not(:disabled) {
-  background: #eef3f7;
-  border-color: #aebdca;
+  background: var(--ke-surface-subtle);
+  border-color: #555555;
   color: var(--ke-text);
 }
 
 .ke-explorer .ke__btn:focus-visible {
-  outline: 2px solid rgba(14, 99, 156, 0.28);
+  outline: 2px solid rgba(55, 148, 255, 0.35);
   outline-offset: 1px;
 }
 
@@ -322,14 +322,14 @@
 }
 
 .ke-explorer .ke__btn--primary {
-  border-color: var(--ke-primary);
-  background: var(--ke-primary);
+  border-color: var(--df-accent, #0e639c);
+  background: var(--df-accent, #0e639c);
   color: #ffffff;
 }
 
 .ke-explorer .ke__btn--primary:hover:not(:disabled) {
-  border-color: var(--ke-primary-hover);
-  background: var(--ke-primary-hover);
+  border-color: #1f8ad9;
+  background: #1f8ad9;
   color: #ffffff;
 }
 
@@ -366,13 +366,13 @@
   padding: 24px 16px;
   border: 1px dashed var(--ke-border-strong);
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.58);
+  background: rgba(255, 255, 255, 0.03);
   color: var(--ke-muted);
   text-align: center;
 }
 
 .ke__state > svg {
-  color: #9aa8b4;
+  color: #6d7a86;
 }
 
 .ke__state--loading {
@@ -437,8 +437,8 @@
 }
 
 .ke__error .ke__btn {
-  border-color: #e2b3ac;
-  background: #ffffff;
+  border-color: var(--ke-danger-border);
+  background: transparent;
   color: var(--ke-danger);
 }
 
@@ -471,7 +471,7 @@
 }
 
 .ke__notice--ok {
-  border-color: #bfe2d2;
+  border-color: rgba(78, 201, 176, 0.4);
   background: var(--ke-success-soft);
   color: var(--ke-success);
 }
@@ -479,7 +479,7 @@
 .ke__notice code {
   padding: 1px 4px;
   border-radius: 3px;
-  background: rgba(0, 0, 0, 0.06);
+  background: rgba(255, 255, 255, 0.09);
   font-family: Menlo, Monaco, Consolas, monospace;
 }
 
@@ -497,7 +497,7 @@
   min-height: 34px;
   padding: 7px 11px;
   border-bottom: 1px solid var(--ke-border);
-  background: #fbfcfd;
+  background: var(--ke-surface-subtle);
   color: var(--ke-muted);
   font-size: 11px;
 }
@@ -521,7 +521,7 @@
   align-items: center;
   padding: 1px 7px;
   border-radius: 9px;
-  background: #eef1f4;
+  background: #333333;
   color: var(--ke-text-soft);
   font-size: 10.5px;
   white-space: nowrap;
@@ -551,7 +551,7 @@
   padding: 6px 9px;
   border-bottom: 1px solid var(--ke-border);
   background: var(--ke-surface-subtle);
-  color: #65727e;
+  color: #9d9d9d;
   font-size: 11px;
   font-weight: 600;
   text-align: left;
@@ -560,7 +560,7 @@
 
 .ke__table td {
   padding: 6px 9px;
-  border-bottom: 1px solid #edf0f3;
+  border-bottom: 1px solid #333333;
   vertical-align: top;
   line-height: 1.45;
 }
@@ -576,7 +576,7 @@
 
 .ke__hit-row:hover td,
 .ke__hit-row:focus-visible td {
-  background: #f3f8fb;
+  background: rgba(55, 148, 255, 0.1);
 }
 
 .ke__hit-row--open td {
@@ -610,7 +610,7 @@
 }
 
 .ke__type-cell {
-  color: #246b9e;
+  color: #6cb2e0;
   white-space: nowrap;
 }
 
@@ -621,7 +621,7 @@
 
 .ke__asset-cell {
   min-width: 200px;
-  color: #53616d;
+  color: #98a2ac;
   overflow-wrap: anywhere;
 }
 
@@ -635,7 +635,7 @@
 
 .ke__raw-row td {
   padding: 0;
-  background: #f8fafc;
+  background: #202021;
   border-bottom: 1px solid var(--ke-border);
 }
 
@@ -644,8 +644,8 @@
   padding: 10px 12px;
   overflow: auto;
   border: 0;
-  background: #f8fafc;
-  color: #34495a;
+  background: var(--df-bg, #1e1e1e);
+  color: #c8d3dd;
   font-family: Menlo, Monaco, Consolas, 'Courier New', monospace;
   font-size: 11px;
   line-height: 1.55;
@@ -675,7 +675,7 @@
   gap: 8px;
   padding: 7px 10px;
   border-top: 1px solid var(--ke-border);
-  background: #fbfcfd;
+  background: var(--ke-surface-subtle);
   color: var(--ke-muted);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -744,7 +744,7 @@
   gap: 3px;
   min-width: 0;
   padding: 8px 11px;
-  background: #fbfcfd;
+  background: var(--ke-surface-subtle);
 }
 
 .ke__meta-grid span {

@@ -57,9 +57,6 @@ interface CapabilityState {
 }
 
 const ENTITY_TYPES = [
-  'BusinessEntity',
-  'BusinessRelation',
-  'Concept',
   'Metric',
   'CleaningRule',
   'QualityRule',
