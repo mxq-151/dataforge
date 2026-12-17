@@ -230,24 +230,6 @@ export interface SparqlResultVO {
   truncated?: boolean;
 }
 
-export interface ReasoningCapabilityVO {
-  engine?: string;
-  profile?: string;
-  intents: string[];
-  maxDepth?: number;
-  maxLimit?: number;
-  [key: string]: unknown;
-}
-
-export interface ReasoningResultVO {
-  inferences: unknown[];
-  truncated?: boolean;
-  unsupported?: string[];
-  unknownSeeds?: string[];
-  scannedTriples?: number;
-  [key: string]: unknown;
-}
-
 export interface VectorIndexStatusVO {
   modelId?: string | null;
   ready?: boolean;
@@ -388,7 +370,7 @@ export const ontologyApi = {
     });
   },
 
-  // ---------- 发布态消费：业务 Schema / 搜索 / 图 / 推理 ----------
+  // ---------- 发布态消费：业务 Schema / 搜索 / 图 ----------
 
   async getLatestBusinessSchema(): Promise<ApiResult<BusinessSchemaVO>> {
     return resultRequest<BusinessSchemaVO>(`${RELEASES_BASE}/business-schemas/latest`, {
@@ -447,29 +429,6 @@ export const ontologyApi = {
     entities?: unknown[];
   }): Promise<ApiResult<Record<string, unknown>>> {
     return resultRequest<Record<string, unknown>>(`${API_BASE_V2}/graph/validation`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
-  },
-
-  async getReasoningCapabilities(): Promise<ApiResult<ReasoningCapabilityVO>> {
-    return resultRequest<ReasoningCapabilityVO>(`${API_BASE_V2}/reasoning/capabilities`, {
-      method: 'GET',
-      cache: 'no-store'
-    });
-  },
-
-  async infer(payload: {
-    publishVersion?: number;
-    intent: string;
-    seeds: string[];
-    relations?: string[];
-    depth?: number;
-    limit?: number;
-    minConfidence?: number;
-    [key: string]: unknown;
-  }): Promise<ApiResult<ReasoningResultVO>> {
-    return resultRequest<ReasoningResultVO>(`${API_BASE_V2}/reasoning/inferences`, {
       method: 'POST',
       body: JSON.stringify(payload)
     });

@@ -1,14 +1,13 @@
 /**
- * 知识探索：在同一个不可变发布版上执行资源搜索、只读 SPARQL、推理与业务 Schema 查看。
+ * 知识探索：在同一个不可变发布版上执行资源搜索、只读 SPARQL 与业务 Schema 查看。
  *
  * 所有发布态请求都显式携带顶部选中的 publishVersion；切换版本时清空旧结果，避免把
- * 不同版本的命中、图查询或推理结论混在一起。业务 Schema 是动态业务结构，不是 OWL 词表。
+ * 不同版本的命中或图查询结论混在一起。业务 Schema 是动态业务结构，不是 OWL 词表。
  */
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Braces,
-  BrainCircuit,
   ChevronRight,
   Database,
   LoaderCircle,
@@ -23,14 +22,13 @@ import { ontologyApi } from '../../api/ontology';
 import type {
   BusinessSchemaVO,
   PublishVersionVO,
-  ReasoningResultVO,
   SearchHit,
   SearchResultVO,
   SparqlResultVO
 } from '../../api/ontology';
 import './KnowledgeExplorerTab.css';
 
-type ExplorerTab = 'search' | 'sparql' | 'reasoning' | 'schema';
+type ExplorerTab = 'search' | 'sparql' | 'schema';
 
 interface ExplorerError {
   message: string;
@@ -49,13 +47,6 @@ interface LastSearch {
   offset: number;
 }
 
-interface CapabilityState {
-  loading: boolean;
-  intents: string[];
-  error: string | null;
-  usingFallback: boolean;
-}
-
 const ENTITY_TYPES = [
   'Metric',
   'CleaningRule',
@@ -63,14 +54,12 @@ const ENTITY_TYPES = [
   'SourceEntity'
 ] as const;
 
-const FALLBACK_INTENT = 'relation-path';
 const SEARCH_PAGE_SIZE = 20;
 const DEFAULT_SPARQL = 'SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 20';
 
 const TABS: Array<{ key: ExplorerTab; label: string; icon: React.ReactNode }> = [
   { key: 'search', label: '资源搜索', icon: <Search size={13} /> },
   { key: 'sparql', label: 'SPARQL', icon: <Waypoints size={13} /> },
-  { key: 'reasoning', label: '推理', icon: <BrainCircuit size={13} /> },
   { key: 'schema', label: '业务 Schema', icon: <Braces size={13} /> }
 ];
 
@@ -109,20 +98,6 @@ function formatTime(value?: string | null): string {
 
 function formatScore(score?: number | null): string {
   return typeof score === 'number' && Number.isFinite(score) ? score.toFixed(4) : '-';
-}
-
-function splitSeeds(value: string): string[] {
-  const seen = new Set<string>();
-  return value
-    .split(/[,，\n\r]+/)
-    .map(item => item.trim())
-    .filter(item => {
-      if (!item || seen.has(item)) {
-        return false;
-      }
-      seen.add(item);
-      return true;
-    });
 }
 
 function normalizeFilter(value: string): string {
@@ -336,23 +311,6 @@ const KnowledgeExplorerTab: React.FC = () => {
   const [sparqlError, setSparqlError] = useState<ExplorerError | null>(null);
   const sparqlSeq = useRef(0);
 
-  // 推理状态。
-  const [capabilityReload, setCapabilityReload] = useState(0);
-  const [capabilities, setCapabilities] = useState<CapabilityState>({
-    loading: true,
-    intents: [],
-    error: null,
-    usingFallback: false
-  });
-  const [intent, setIntent] = useState('');
-  const [seedsText, setSeedsText] = useState('');
-  const [depth, setDepth] = useState(1);
-  const [limit, setLimit] = useState(50);
-  const [reasoningResult, setReasoningResult] = useState<ReasoningResultVO | null>(null);
-  const [reasoningLoading, setReasoningLoading] = useState(false);
-  const [reasoningError, setReasoningError] = useState<ExplorerError | null>(null);
-  const reasoningSeq = useRef(0);
-
   // 业务 Schema 状态。
   const [schema, setSchema] = useState<BusinessSchemaVO | null>(null);
   const [schemaLoading, setSchemaLoading] = useState(false);
@@ -478,7 +436,6 @@ const KnowledgeExplorerTab: React.FC = () => {
   useLayoutEffect(() => {
     searchSeq.current += 1;
     sparqlSeq.current += 1;
-    reasoningSeq.current += 1;
     schemaSeq.current += 1;
 
     setLastSearch(null);
@@ -492,12 +449,6 @@ const KnowledgeExplorerTab: React.FC = () => {
     setSparqlLoading(false);
     setSparqlError(null);
 
-    setReasoningResult(null);
-    setReasoningLoading(false);
-    setReasoningError(null);
-    setCapabilities({ loading: true, intents: [], error: null, usingFallback: false });
-    setIntent('');
-
     setSchema(null);
     setSchemaLoading(false);
     setSchemaError(null);
@@ -505,51 +456,6 @@ const KnowledgeExplorerTab: React.FC = () => {
 
     setProjectionNotice(null);
   }, [selectedVersion]);
-
-  /** 能力清单本身不带版本，但按要求随版本切换重新装载；无版本时不发请求。 */
-  useEffect(() => {
-    let cancelled = false;
-    if (selectedVersion === null) {
-      setCapabilities({ loading: false, intents: [], error: null, usingFallback: false });
-      setIntent('');
-      return () => {
-        cancelled = true;
-      };
-    }
-
-    setCapabilities({ loading: true, intents: [], error: null, usingFallback: false });
-    setIntent('');
-
-    const loadCapabilities = async () => {
-      try {
-        const response = await ontologyApi.getReasoningCapabilities();
-        const data = unwrap(response, '推理能力清单读取失败');
-        if (cancelled) {
-          return;
-        }
-        const intents = Array.isArray(data.intents) ? data.intents.filter(Boolean) : [];
-        setCapabilities({ loading: false, intents, error: null, usingFallback: false });
-        setIntent(previous => (intents.includes(previous) ? previous : intents[0] ?? ''));
-      } catch (error) {
-        if (cancelled) {
-          return;
-        }
-        const parsed = toExplorerError(error);
-        setCapabilities({
-          loading: false,
-          intents: [FALLBACK_INTENT],
-          error: parsed.message,
-          usingFallback: true
-        });
-        setIntent(FALLBACK_INTENT);
-      }
-    };
-
-    void loadCapabilities();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedVersion, capabilityReload]);
 
   const runSearch = useCallback(
     async (criteria: SearchCriteria, offset: number) => {
@@ -686,63 +592,6 @@ const KnowledgeExplorerTab: React.FC = () => {
     },
     [selectedVersion]
   );
-
-  const runReasoning = useCallback(async () => {
-    const version = selectedVersion;
-    if (version === null) {
-      return;
-    }
-    const seeds = splitSeeds(seedsText);
-    // 与 SPARQL 相同：校验失败的新提交也必须作废旧的在途推理。
-    reasoningSeq.current += 1;
-    setReasoningLoading(false);
-    setReasoningResult(null);
-    if (!intent.trim()) {
-      setReasoningError({ code: null, message: '请选择推理 intent。' });
-      return;
-    }
-    if (seeds.length === 0) {
-      setReasoningError({ code: null, message: '请至少输入一个种子 assetId（逗号或换行分隔）。' });
-      return;
-    }
-    if (!Number.isInteger(depth) || depth < 1 || depth > 3) {
-      setReasoningError({ code: null, message: '推理深度必须为 1 到 3。' });
-      return;
-    }
-    if (!Number.isInteger(limit) || limit < 1) {
-      setReasoningError({ code: null, message: '结果上限必须是大于等于 1 的整数。' });
-      return;
-    }
-
-    const seq = ++reasoningSeq.current;
-    setReasoningLoading(true);
-    setReasoningError(null);
-    setReasoningResult(null);
-
-    try {
-      const response = await ontologyApi.infer({
-        publishVersion: version,
-        intent,
-        seeds,
-        depth,
-        limit
-      });
-      if (seq !== reasoningSeq.current || selectedVersionRef.current !== version) {
-        return;
-      }
-      const data = unwrap(response, '推理失败');
-      setReasoningResult({ ...data, inferences: Array.isArray(data.inferences) ? data.inferences : [] });
-    } catch (error) {
-      if (seq !== reasoningSeq.current || selectedVersionRef.current !== version) {
-        return;
-      }
-      setReasoningError(toExplorerError(error));
-    } finally {
-      if (seq === reasoningSeq.current && selectedVersionRef.current === version) {
-        setReasoningLoading(false);
-      }
-    }
-  }, [selectedVersion, intent, seedsText, depth, limit]);
 
   const loadSchema = useCallback(async () => {
     const version = selectedVersion;
@@ -1114,151 +963,6 @@ const KnowledgeExplorerTab: React.FC = () => {
     );
   };
 
-  const renderReasoning = () => {
-    const inferences = reasoningResult?.inferences ?? [];
-    return (
-      <div className="ke__panel">
-        <div className="ke__card ke__form">
-          <div className="ke__reasoning-grid">
-            <label className="ke__field">
-              <span>intent</span>
-              <select
-                className="ke__select"
-                value={intent}
-                disabled={capabilities.loading || capabilities.intents.length === 0}
-                onChange={event => setIntent(event.target.value)}
-              >
-                {capabilities.loading && <option value="">正在读取能力清单...</option>}
-                {!capabilities.loading && capabilities.intents.length === 0 && (
-                  <option value="">后端未返回可用 intent</option>
-                )}
-                {capabilities.intents.map(item => (
-                  <option key={item} value={item}>
-                    {item}
-                    {capabilities.usingFallback ? '（降级）' : ''}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="ke__field ke__field--depth">
-              <span>depth（1-3）</span>
-              <select
-                className="ke__select"
-                value={depth}
-                onChange={event => setDepth(Number(event.target.value))}
-              >
-                {[1, 2, 3].map(value => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="ke__field ke__field--limit">
-              <span>limit</span>
-              <input
-                className="ke__input"
-                type="number"
-                min={1}
-                step={1}
-                value={limit}
-                onChange={event => setLimit(Number(event.target.value))}
-              />
-            </label>
-          </div>
-
-          <label className="ke__field">
-            <span>seeds（发布版 assetId，逗号或换行分隔）</span>
-            <textarea
-              className="ke__textarea ke__code-input"
-              rows={3}
-              value={seedsText}
-              onChange={event => setSeedsText(event.target.value)}
-              placeholder="bentity:example, metric:example&#10;table:example"
-            />
-          </label>
-
-          {capabilities.error && (
-            <div className="ke__notice ke__notice--warn">
-              <span>
-                推理能力清单加载失败：{capabilities.error}。已暂用常见 intent{' '}
-                <code>{FALLBACK_INTENT}</code>，该选项来自前端降级，并非后端声明。
-              </span>
-              <button
-                type="button"
-                className="biz-model__btn ke__btn ke__btn--tiny"
-                onClick={() => setCapabilityReload(value => value + 1)}
-              >
-                重试清单
-              </button>
-            </div>
-          )}
-
-          <div className="ke__form-actions">
-            <button
-              type="button"
-              className="biz-model__btn ke__btn ke__btn--primary"
-              disabled={reasoningLoading || capabilities.loading || !intent}
-              onClick={() => void runReasoning()}
-            >
-              {reasoningLoading ? (
-                <LoaderCircle size={13} className="ke__spin" />
-              ) : (
-                <BrainCircuit size={13} />
-              )}
-              执行推理
-            </button>
-            <span className="ke__hint">推理结论是候选依据，不会回写本体。</span>
-          </div>
-        </div>
-
-        {reasoningLoading && <LoadingState label="正在执行推理..." />}
-        {reasoningError && (
-          <ErrorNotice
-            error={reasoningError}
-            selectedVersion={selectedVersion}
-            projectionRetrying={projectionRetrying}
-            onRetryProjection={() => void retryProjection()}
-            onRetry={() => void runReasoning()}
-          />
-        )}
-        {!reasoningLoading && !reasoningError && !reasoningResult && (
-          <EmptyState title="输入种子 assetId 后执行推理" detail="结果将以 JSON 列表展示，并标出 unsupported 与 unknownSeeds。" />
-        )}
-
-        {reasoningResult && !reasoningLoading && (
-          <section className="ke__card ke__result" aria-label="推理结果">
-            <div className="ke__result-head">
-              <strong>推理结论</strong>
-              <span>{inferences.length} 条</span>
-              {typeof reasoningResult.scannedTriples === 'number' && (
-                <span>scannedTriples: {reasoningResult.scannedTriples}</span>
-              )}
-              {reasoningResult.truncated && <span className="ke__badge ke__badge--warn">结果已截断</span>}
-            </div>
-
-            {(reasoningResult.unsupported?.length ?? 0) > 0 && (
-              <div className="ke__notice ke__notice--warn">
-                <span>unsupported：{reasoningResult.unsupported?.join('、')}</span>
-              </div>
-            )}
-            {(reasoningResult.unknownSeeds?.length ?? 0) > 0 && (
-              <div className="ke__notice ke__notice--warn">
-                <span>unknownSeeds：{reasoningResult.unknownSeeds?.join('、')}</span>
-              </div>
-            )}
-
-            {inferences.length === 0 ? (
-              <div className="ke__empty-inline">推理完成，没有返回结论。</div>
-            ) : (
-              <pre className="ke__json ke__json--inferences">{formatJson(inferences)}</pre>
-            )}
-          </section>
-        )}
-      </div>
-    );
-  };
-
   const renderSchema = () => (
     <div className="ke__panel">
       <div className="ke__card ke__schema-toolbar">
@@ -1386,7 +1090,7 @@ const KnowledgeExplorerTab: React.FC = () => {
           </span>
         )}
         <span className="ke__version-spacer" />
-        <span className="ke__version-note">搜索、SPARQL、推理与 Schema 均使用这一版本</span>
+        <span className="ke__version-note">搜索、SPARQL 与 Schema 均使用这一版本</span>
       </div>
 
       <div className="ke__tabs" role="tablist" aria-label="知识探索功能">
@@ -1439,14 +1143,13 @@ const KnowledgeExplorerTab: React.FC = () => {
           ) : (
             <EmptyState
               title="尚无可用发布版本"
-              detail="请先在「发布历史」中完成发布；有了不可变发布版后才能进行资源搜索、图查询、推理和 Schema 探索。"
+              detail="请先在「发布历史」中完成发布；有了不可变发布版后才能进行资源搜索、图查询和 Schema 探索。"
             />
           )
         ) : (
           <>
             {activeTab === 'search' && renderSearch()}
             {activeTab === 'sparql' && renderSparql()}
-            {activeTab === 'reasoning' && renderReasoning()}
             {activeTab === 'schema' && renderSchema()}
           </>
         )}

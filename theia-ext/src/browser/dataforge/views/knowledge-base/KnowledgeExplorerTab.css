@@ -196,12 +196,6 @@
   gap: 9px;
 }
 
-.ke__reasoning-grid {
-  display: grid;
-  grid-template-columns: minmax(220px, 2fr) 140px 120px;
-  gap: 9px;
-}
-
 .ke__field {
   display: flex;
   flex-direction: column;
@@ -658,11 +652,6 @@
   border-top: 1px dashed var(--ke-border);
 }
 
-.ke__json--inferences {
-  max-height: 460px;
-  border-top: 1px solid var(--ke-border);
-}
-
 .ke__json--schema {
   max-height: 560px;
   border-top: 1px solid var(--ke-border);
@@ -791,7 +780,6 @@
   }
 
   .ke__search-grid,
-  .ke__reasoning-grid,
   .ke__meta-grid {
     grid-template-columns: 1fr;
   }
