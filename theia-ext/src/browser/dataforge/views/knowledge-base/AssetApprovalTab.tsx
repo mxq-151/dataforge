@@ -11,16 +11,10 @@ import '../asset-catalog/OntologyPanel.css';
 import './AssetApprovalTab.css';
 
 const ENTITY_TYPES = [
-  'BusinessEntity',
-  'BusinessRelation',
-  'Concept',
   'BusinessDomain',
   'Metric',
   'CleaningRule',
-  'CleaningVersion',
-  'QualityRule',
-  'DeliveryObject',
-  'AcceptanceItem'
+  'QualityRule'
 ];
 
 const STATE_LABEL: Record<string, string> = {
@@ -171,17 +165,17 @@ const AssetApprovalTab: React.FC = () => {
   return (
     <div className="ontology-panel asset-approval">
       <div className="ontology-panel__header">
-        <div className="entity-relation__header-left">
+        <div className="aa-head-left">
           <h3 className="ontology-panel__title"><ShieldCheck size={14} /> 资产审批</h3>
           <span className="ontology-panel__stat">{entityType} · {total}</span>
         </div>
-        <div className="entity-relation__header-right">
-          <select className="entity-relation__select" value={entityType} onChange={event => setEntityType(event.target.value)} aria-label="资产类型">
+        <div className="aa-toolbar">
+          <select className="aa-select" value={entityType} onChange={event => setEntityType(event.target.value)} aria-label="资产类型">
             {ENTITY_TYPES.map(type => <option key={type} value={type}>{type}</option>)}
           </select>
-          <div className="entity-relation__search">
-            <Search size={12} className="entity-relation__search-icon" />
-            <input className="entity-relation__search-input" value={keyword} placeholder="筛选 assetId" onChange={event => setKeyword(event.target.value)} />
+          <div className="aa-search">
+            <Search size={12} className="aa-search__icon" />
+            <input className="aa-search__input" value={keyword} placeholder="筛选 assetId" onChange={event => setKeyword(event.target.value)} />
           </div>
           <label className="aa-check">
             <input type="checkbox" checked={includeDeleted} onChange={event => setIncludeDeleted(event.target.checked)} />

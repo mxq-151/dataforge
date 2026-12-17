@@ -5,6 +5,63 @@
   height: 100%;
 }
 
+/* 顶部工具条：标题统计在左，类型下拉 / 筛选 / 含墓碑 / 刷新在右，一行排布、窄屏可换行 */
+.aa-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.aa-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.aa-search {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.aa-search__icon {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--theia-descriptionForeground);
+  pointer-events: none;
+}
+
+.aa-search__input {
+  width: 200px;
+  padding: 5px 8px 5px 26px;
+  background: var(--theia-input-background, #3c3c3c);
+  border: 1px solid var(--theia-panel-border, #4a4a4a);
+  border-radius: 4px;
+  color: var(--theia-input-foreground, #cccccc);
+  font-size: 12px;
+}
+
+.aa-search__input:focus {
+  outline: none;
+  border-color: var(--theia-focusBorder);
+}
+
+.aa-select {
+  max-width: 220px;
+  padding: 5px 8px;
+  background: var(--theia-input-background, #3c3c3c);
+  border: 1px solid var(--theia-panel-border, #4a4a4a);
+  border-radius: 4px;
+  color: var(--theia-input-foreground, #cccccc);
+  font-size: 12px;
+}
+
 .aa-check {
   display: inline-flex;
   align-items: center;
