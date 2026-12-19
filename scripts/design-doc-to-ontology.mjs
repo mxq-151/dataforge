@@ -192,7 +192,7 @@ function parseAnchorAttributes(sql) {
 
 // ── 与前端一致的 businessInputs 白名单/归一 ───────────────────────
 const RULE_INPUT_KEYS = {
-  Metric: ['name', 'additivity', 'unit', 'direction', 'indicatorKind', 'refresh', 'caliberVersion', 'caliberEffectiveFrom', 'caliberEffectiveTo', 'recomputePath', 'sourceTable', 'usesCleaning', 'sliceableBy'],
+  Metric: ['name', 'additivity', 'unit', 'direction', 'indicatorKind', 'refresh', 'caliberVersion', 'caliberEffectiveFrom', 'caliberEffectiveTo', 'recomputePath', 'sourceTable', 'caliber', 'remark', 'drillPaths'],
   CleaningRule: ['name', 'action', 'targetLevel', 'phase', 'rulesetCode', 'cleaningVersion', 'sourceTable', 'executionOrder', 'idempotency', 'status', 'referenceSets', 'mapRef', 'unmappedPolicy', 'method'],
   QualityRule: ['name', 'type', 'ruleType', 'baselineDays', 'periodDays', 'metricRef', 'warnThreshold', 'errorThreshold', 'expectedValue', 'aggMode'],
 };
@@ -236,6 +236,9 @@ function buildBusinessInputs(collection, modelItem, row, sql, model, code) {
     ...attrs,
     name: row['指标名称'] || row['规则名称'] || base.name || fields.name || row['指标编码'] || row['规则编码'],
   };
+  let metricGrain;
+  let definition;
+  let timeBinding;
   if (collection === 'indicators') {
     source.additivity = attrs.additivity || fields.additivity || base.additivity;
     source.direction = attrs.direction || fields.direction || base.direction;
@@ -249,6 +252,15 @@ function buildBusinessInputs(collection, modelItem, row, sql, model, code) {
       String(entry.metricCode ?? '').toLowerCase() === String(code ?? modelItem?.code ?? '').toLowerCase());
     if (drill && Array.isArray(drill.sliceableBy) && drill.sliceableBy.length > 0) source.sliceableBy = drill.sliceableBy;
     else delete source.sliceableBy;
+    // v1.30：grain 取 metricGrain；不再发送 usesCleaning/requiredFilters/aliases（由回写阶段处理）。
+    metricGrain = attrs.grain || base.grain || fields.metricGrain;
+    definition = base.definition || fields.definition || fields.meaning;
+    timeBinding = buildTimeBindingInput(fields, base);
+    delete source.usesCleaning;
+    delete source.requiredFilters;
+    delete source.aliases;
+    if (definition) source.definition = definition;
+    if (timeBinding) source.timeBinding = timeBinding;
   } else if (collection === 'cleaningRules') {
     source.action = row['动作'] || source.action;
     source.targetLevel = row['目标层级'] || source.targetLevel || fields.targetLevel;
@@ -270,6 +282,14 @@ function buildBusinessInputs(collection, modelItem, row, sql, model, code) {
   for (const key of RULE_INPUT_KEYS[entityType]) {
     const value = structuredCloneSafe(source[key]);
     if (value !== undefined && value !== '' && value !== null) input[key] = value;
+  }
+  if (collection === 'indicators') {
+    if (metricGrain) input.grain = metricGrain;
+    if (definition) input.definition = definition;
+    if (timeBinding) input.timeBinding = timeBinding;
+    delete input.usesCleaning;
+    delete input.requiredFilters;
+    delete input.aliases;
   }
   if (collection === 'qualityRules') {
     const remediationRaw = parseJsonObject(base.remediation) || {};
@@ -295,6 +315,41 @@ function structuredCloneSafe(value) {
     try { return JSON.parse(JSON.stringify(value)); } catch { return undefined; }
   }
   return value;
+}
+
+function buildTimeBindingInput(fields, base) {
+  const raw = base.timeBinding ?? fields.timeBinding;
+  if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch { /* fall through */ }
+  } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    return raw;
+  }
+  const eventTimeField = String(fields.eventTimeField ?? '').trim();
+  const grain = String(fields.timeGrain ?? '').trim();
+  const timeFieldSource = String(fields.timeFieldSource ?? '').trim();
+  if (!eventTimeField && !grain && !timeFieldSource) return undefined;
+  const binding = {};
+  if (eventTimeField) binding.eventTimeField = eventTimeField;
+  if (grain) binding.grain = grain;
+  if (timeFieldSource) binding.timeFieldSource = timeFieldSource;
+  for (const [key, field] of [['eventTimeRole', 'eventTimeRole'], ['timezone', 'timezone'], ['alignment', 'alignment'], ['boundary', 'boundary']]) {
+    const value = String(fields[field] ?? '').trim();
+    if (value) binding[key] = value;
+  }
+  const requiredFilterRaw = String(fields.timeRequiredFilter ?? '').trim().toLowerCase();
+  if (requiredFilterRaw === 'true') binding.requiredFilter = true;
+  else if (requiredFilterRaw === 'false') binding.requiredFilter = false;
+  const windowRaw = String(fields.timeWindow ?? '').trim();
+  if (windowRaw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(windowRaw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) binding.window = parsed;
+    } catch { /* ignore */ }
+  }
+  return binding;
 }
 
 /**
@@ -446,24 +501,35 @@ function contentFor(entry, candidate, businessInputs) {
   const relations = { ...(candidate.relations ?? {}) };
   const row = entry.row;
   if (entry.collection === 'indicators') {
-    const definition = fields.meaning || fields.businessMeaning || fields.definition || '';
+    const definition = fields.definition || fields.meaning || fields.businessMeaning || '';
     payload.name = entry.name || payload.name || candidate.name || entry.code;
-    if (definition) {
-      payload.definition = payload.definition ?? definition;
-      payload.meaning = payload.meaning ?? definition;
-    }
+    if (definition && payload.definition === undefined) payload.definition = definition;
     const mergeFields = [
       ['domainCode', fields.domain], ['domain', fields.domain],
-      ['caliber', fields.caliber], ['grain', fields.grain],
+      ['caliber', fields.caliber], ['grain', fields.metricGrain],
       ['unit', fields.unit], ['precision', fields.precision], ['owner', fields.owner],
       ['refresh', fields.refresh], ['additivity', fields.additivity],
-      ['caliberVersion', fields.caliberVersion], ['dependsOnCleaning', fields.dependsOnCleaning],
+      ['caliberVersion', fields.caliberVersion],
     ];
     for (const [key, value] of mergeFields) {
       if (payload[key] === undefined && value !== undefined && value !== '') payload[key] = value;
     }
-    const timeBasis = fields.time || fields.timeDimension || fields.timeBasis;
-    if (payload.timeBasis === undefined && timeBasis) payload.timeBasis = timeBasis;
+    if (payload.aliases === undefined && fields.aliases) {
+      const rawAliases = String(fields.aliases).trim();
+      let aliases = [];
+      if (rawAliases.startsWith('[')) {
+        try { const parsed = JSON.parse(rawAliases); if (Array.isArray(parsed)) aliases = parsed.map(value => String(value ?? '').trim()).filter(Boolean); } catch { /* ignore */ }
+      } else {
+        aliases = rawAliases.split(/[、,，;；\n]+/).map(value => value.trim()).filter(Boolean);
+      }
+      if (aliases.length > 0) payload.aliases = [...new Set(aliases)];
+    }
+    if (payload.requiredFilters === undefined && fields.requiredFilters) {
+      try {
+        const parsed = JSON.parse(String(fields.requiredFilters));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload.requiredFilters = parsed;
+      } catch { /* ignore */ }
+    }
     const sourceTable = fields.sourceTable || fields.source || businessInputs.sourceTable;
     if (payload.sourceTable === undefined && sourceTable) payload.sourceTable = sourceTable;
     if (typeof candidate.evidence?.expressionSql === 'string') payload.computationBasis = candidate.evidence.expressionSql;

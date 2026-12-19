@@ -16,7 +16,9 @@ export const VERSION_PATTERN = /^v\d+(?:\.\d+)*$/i;
 /** 决定“指标口径是否变了”的字段；只放会影响结果值的字段，展示类字段不算。 */
 const CALIBER_KEYS = [
   'caliber', 'time', 'timeDimension', 'filter', 'grain', 'granularity',
-  'sourceTable', 'source', 'sourceFields', 'unit', 'precision', 'additivity',
+  'metricGrain', 'sourceTable', 'source', 'sourceFields', 'unit', 'precision', 'additivity',
+  'eventTimeField', 'timeGrain', 'timeFieldSource', 'eventTimeRole', 'timezone',
+  'boundary', 'alignment', 'timeRequiredFilter', 'timeWindow',
 ] as const;
 
 /** 决定“清洗实现是否变了”的字段。 */
@@ -85,10 +87,11 @@ function issue(
  * 「改了口径却没升版」与「升版缺前置版本」两类阻断。
  */
 /**
- * 指标 → 清洗规则依赖（`fields.dependsOnCleaning`，逗号分隔；`-` 表示无依赖）。
+ * 指标 → 清洗规则依赖（`fields.usesCleaning`，分隔列表；`-`/`—` 表示无依赖）。
  *
  * 硬门禁：被依赖的清洗规则实现指纹变化时，指标 caliberVersion 必须递增；
  * 依赖必须指向存在的清洗规则；未声明依赖同样阻断（无法判定影响面）。
+ * 注：该依赖是文档侧治理字段，不随 parse 发送，回写本体时写入 relations.usesCleaning。
  */
 export function designDocCleaningDependencyIssues(
   model: DesignDocModel,
@@ -105,16 +108,16 @@ export function designDocCleaningDependencyIssues(
 
   for (const item of model.indicators) {
     if (item.changeStatus === 'removed') continue;
-    const raw = String(item.fields?.dependsOnCleaning ?? '').trim();
+    const raw = String(item.fields?.usesCleaning ?? '').trim();
     if (!raw) {
       issues.push(issue(
         'E_CLEANING_DEPENDENCY_MISSING',
-        `指标 ${item.code} 未声明 dependsOnCleaning（逗号分隔的清洗规则编码；无依赖请填 "-"）`,
-        { collection: 'indicators', itemRef: item.code, field: 'fields.dependsOnCleaning' },
+        `指标 ${item.code} 未声明 usesCleaning（清洗规则编码列表，分隔符可用「、」/逗号；无依赖请填 "—"）`,
+        { collection: 'indicators', itemRef: item.code, field: 'fields.usesCleaning' },
       ));
       continue;
     }
-    if (raw === '-') continue;
+    if (/^[-—–]+$/.test(raw)) continue;
 
     const dependencies = [...new Set(raw.split(/[,，;；、\s]+/).map(code => code.trim()).filter(Boolean))];
     const changedDependencies: string[] = [];
@@ -123,7 +126,7 @@ export function designDocCleaningDependencyIssues(
         issues.push(issue(
           'E_CLEANING_DEPENDENCY_UNKNOWN',
           `指标 ${item.code} 依赖的清洗规则 ${dependency} 不存在`,
-          { collection: 'indicators', itemRef: item.code, field: 'fields.dependsOnCleaning' },
+          { collection: 'indicators', itemRef: item.code, field: 'fields.usesCleaning' },
         ));
         continue;
       }

@@ -170,7 +170,7 @@ describe('设计文档 2.2 指标定义投影', () => {
   test('一个指标编码一行，多目标表合并在同一行列出', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const body = section(doc, '2.2');
-    assert.ok(body.includes('| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 | 可下钻维度 | 备注 |'), body);
+    assert.ok(body.includes('| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 | 统计粒度 | 来源表 | 时间绑定 | 依赖清洗规则 | 指标别名 | 可下钻维度 | 备注 |'), body);
     const rows = tableRows(body).slice(1);
     assert.equal(rows.length, 2, body);
     const codes = rows.map(line => line.split('|')[1]!.trim());

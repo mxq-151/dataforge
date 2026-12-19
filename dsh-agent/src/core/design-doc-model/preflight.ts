@@ -5,6 +5,7 @@ import {
   buildTableDatabaseIndex,
   designDocGrainSupportIssues,
   normalizeDesignTableName,
+  normalizeAliasTerm,
   normalizeTableReferenceList,
   normalizeValueDomainName,
   parseSourceFieldId,
@@ -26,6 +27,12 @@ export type PreflightIssue = {
 }
 
 export interface PublishedSourceFieldInfo {
+  /** 字段名称（payload.name），用于同表字段别名/name 冲突校验。 */
+  name?: string
+  /** 字段别名（v1.30 payload.aliases），用于同表字段别名冲突校验。 */
+  aliases?: string[]
+  /** 字段备注/注释（可选，保留检索）。 */
+  remark?: string
   /** 字段物理类型（payload.type），用于 valueType 兼容性校验。 */
   type?: string
   /** 字段约束（payload.constraints，physical/declared）。 */
@@ -250,8 +257,12 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
       drillUncheckedIndicators += 1
     }
     const time = String(item.fields.time ?? item.fields.timeDimension ?? '').trim()
+    const eventTimeField = String(item.fields.eventTimeField ?? '').trim()
     const sourceFields = String(item.fields.sourceFields ?? item.fields.sourceField ?? '')
-    if (time && sourceFields) {
+    // 有结构化事件时间绑定时只对仍呈标识符形态的 fields.time（如 TD_A 占位值）做来源字段核对；
+    // 业务口径描述（中文/带括号说明）不再误判。
+    const timeLooksLikeIdentifier = /^[A-Za-z_][A-Za-z0-9_.]*$/.test(time)
+    if (time && sourceFields && (!eventTimeField || timeLooksLikeIdentifier)) {
       const sourceColumns = splitRefs(sourceFields).map(ref => ref.includes('.') ? ref.split('.').pop()! : ref)
       const normalizedTime = time.replace(/[（(].*$/, '').trim().toLowerCase()
       const resolved = sourceColumns.some(column => column.toLowerCase() === normalizedTime)
@@ -265,11 +276,20 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
       }
     }
     const sourceTable = String(item.fields.sourceTable ?? item.fields.source ?? '').trim()
+    // preflight 允许 sourceTable 指向 tableMappings 新建表或已发布 SourceEntity。
     if (sourceTable && knownTables.size > 0 && !knownTables.has(shortName(sourceTable)) && !sourceTable.startsWith('metric:')) {
       issues.push({
         code: 'unresolved-source-table', itemType: 'indicators', itemRef: item.code, severity: 'warning',
         message: `来源表 "${sourceTable}" 未解析到设计映射或已发布资产`,
       })
+    }
+    if (eventTimeField && context?.sourceFields) {
+      if (!Object.prototype.hasOwnProperty.call(context.sourceFields, eventTimeField)) {
+        issues.push({
+          code: 'unresolved-time-event-field', itemType: 'indicators', itemRef: item.code, severity: 'error',
+          message: `事件时间字段 eventTimeField "${eventTimeField}" 不是已发布 confirmed SourceField`,
+        })
+      }
     }
   }
 
@@ -797,6 +817,38 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
           'error', 'unresolved-drill-field', 'metricDrills', metricCode,
           `指标 ${metricCode} 的 sliceableBy 字段 ${field} 不是已发布 confirmed SourceField`,
         );
+      }
+    }
+  }
+
+  // 字段别名（2.7）：字段端点存在性 + 与已发布同表字段 name/别名冲突（跨实体由本地上下文校验）
+  for (const entry of model.design?.fieldAliases ?? []) {
+    const fieldId = String(entry.field ?? '').trim()
+    if (!fieldId) continue
+    checkFieldDatabase('fieldAliases', fieldId, fieldId, '字段别名字段')
+    if (hasFieldInfo && !fieldExists(fieldId)) {
+      pushAdvanced(
+        'error', 'unresolved-field-alias', 'fieldAliases', fieldId,
+        `字段别名引用的字段 ${fieldId} 不是已发布 confirmed SourceField`,
+      );
+      continue
+    }
+    if (!sourceFields) continue
+    const parentPath = fieldId.slice(0, fieldId.lastIndexOf('/')).toLowerCase()
+    for (const rawAlias of entry.aliases ?? []) {
+      const alias = normalizeAliasTerm(rawAlias)
+      if (!alias) continue
+      for (const [otherId, info] of Object.entries(sourceFields)) {
+        if (otherId === fieldId || otherId.slice(0, otherId.lastIndexOf('/')).toLowerCase() !== parentPath) continue
+        const otherName = info.name ? normalizeAliasTerm(info.name) : ''
+        const otherAliases = (info.aliases ?? []).map(item => normalizeAliasTerm(item)).filter(Boolean)
+        if (otherName === alias || otherAliases.includes(alias)) {
+          pushAdvanced(
+            'error', 'field-alias-conflict', 'fieldAliases', fieldId,
+            `字段 ${fieldId} 的别名 "${rawAlias}" 与同表字段 ${otherId} 的 name/别名冲突（同表内归一后必须唯一）`,
+          )
+          break
+        }
       }
     }
   }

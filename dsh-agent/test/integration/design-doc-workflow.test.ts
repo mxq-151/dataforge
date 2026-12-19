@@ -70,11 +70,12 @@ const metric: DesignDocItem = {
   proposedId: "metric:M_GMV",
   name: "成交总额",
   fields: {
-    name: "成交总额", meaning: "已支付订单金额", domain: "销售", caliber: "SUM(pay_amt)", dependsOnCleaning: "-",
-    grain: "订单", time: "pay_time", filter: "pay_status='PAID'",
-    source: "dwd_order", unit: "元", precision: "2", owner: "data", sourceTable: "dwd_order", remark: "成交总额指标备注",
+    name: "成交总额", meaning: "已支付订单金额", domain: "销售", caliber: "SUM(pay_amt)", usesCleaning: "—",
+    grain: "订单", metricGrain: "订单", time: "pay_time", filter: "pay_status='PAID'",
+    eventTimeField: "table:hive/olist_ods/ods_order/pay_time", timeGrain: "day", timeFieldSource: "explicit",
+    source: "ods_order", unit: "元", precision: "2", owner: "data", sourceTable: "ods_order", remark: "成交总额指标备注",
     refresh: "daily", additivity: "additive", caliberVersion: "v1",
-    validationSql: "-- @metric: M_GMV target=gmv name=成交总额 additivity=additive\nSELECT SUM(pay_amt) AS gmv FROM ods_order",
+    validationSql: "-- @metric: M_GMV target=gmv name=成交总额 additivity=additive\nSELECT SUM(pay_amt) AS gmv FROM ods_order WHERE pay_time IS NOT NULL",
   },
 }
 const cleaning: DesignDocItem = {
@@ -493,7 +494,7 @@ describe("docs design-doc 闭环", () => {
     const designPart = text.slice(text.indexOf("## 2. 数仓设计"))
     expect(designPart).toContain("物化表达式")
     expect(designPart).toContain("目标表")
-    expect(designPart).toContain("SELECT SUM(pay_amt) AS gmv FROM ods_order")
+    expect(designPart).toContain("SELECT SUM(pay_amt) AS gmv FROM ods_order WHERE pay_time IS NOT NULL")
     expect(designPart).not.toContain("交付对象与血缘")
   })
 
@@ -549,7 +550,7 @@ describe("docs design-doc 闭环", () => {
 
     const text = fs.readFileSync(path.join(root, docPath), "utf8")
     // 2.2~2.4 固定列头
-    expect(text).toContain("| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 | 可下钻维度 | 备注 |")
+    expect(text).toContain("| 指标编码 | 指标名称 | 物化分层 | 引擎 | 目标表 | 物化表达式 | 统计粒度 | 来源表 | 时间绑定 | 依赖清洗规则 | 指标别名 | 可下钻维度 | 备注 |")
     expect(text).not.toContain("指标粒度")
     expect(text).toContain("| 规则编码 | 规则名称 | 动作 | 目标表 | 目标层级 | 实现表达式 | 异常处理 | 备注 |")
     expect(text).toContain("| 规则编码 | 规则名称 | 规则类型 | 实现表达式 | 阈值 | 严重级别 | 处置动作 | 触发方式 | 备注 |")
@@ -587,7 +588,7 @@ describe("docs design-doc 闭环", () => {
     // 指标声明依赖 c_dedupe：清洗实现变更后，指标不升版必须被硬门禁拦住
     const declared = await host.call("docs_designDoc", {
       operation: "upsert", docPath, collection: "indicators",
-      items: [{ ...metric, fields: { ...metric.fields, caliberVersion: "v3", dependsOnCleaning: "c_dedupe" } }],
+      items: [{ ...metric, fields: { ...metric.fields, caliberVersion: "v3", usesCleaning: "c_dedupe" } }],
     }, agent) as { data: { ok: boolean } }
     expect(declared.data.ok).toBe(true)
 
@@ -603,7 +604,7 @@ describe("docs design-doc 闭环", () => {
     const bumpedIndicator = await host.call("docs_designDoc", {
       operation: "upsert", docPath,
       changes: [
-        { collection: "indicators", items: [{ ...metric, fields: { ...metric.fields, caliberVersion: "v4", dependsOnCleaning: "c_dedupe" } }] },
+        { collection: "indicators", items: [{ ...metric, fields: { ...metric.fields, caliberVersion: "v4", usesCleaning: "c_dedupe" } }] },
         { collection: "cleaningRules", items: [{ ...cleaning, fields: { ...cleaning.fields, expression: "row_number()=1 and order_id is not null", cleaningVersion: "v2", predecessorCleaning: "v1" } }] },
       ],
     }, agent) as { data: { ok: boolean; warnings?: string[] } }

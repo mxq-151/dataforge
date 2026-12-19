@@ -68,7 +68,7 @@ const RULE_INPUT_KEYS: Record<SqlRuleCollection, readonly string[]> = {
   indicators: [
     'name', 'additivity', 'unit', 'direction', 'indicatorKind', 'refresh',
     'caliberVersion', 'caliberEffectiveFrom', 'caliberEffectiveTo', 'recomputePath',
-    'sourceTable', 'usesCleaning', 'sliceableBy',
+    'sourceTable', 'caliber', 'remark', 'drillPaths',
   ],
   cleaningRules: [
     'name', 'action', 'targetLevel', 'phase', 'rulesetCode', 'cleaningVersion',
@@ -80,6 +80,57 @@ const RULE_INPUT_KEYS: Record<SqlRuleCollection, readonly string[]> = {
     'warnThreshold', 'errorThreshold', 'expectedValue', 'aggMode',
   ],
 };
+
+/**
+ * 从指标文档字段组装 v1.30 businessInputs.timeBinding：
+ * 支持扁平字段（eventTimeField/timeGrain/timeFieldSource/...）或 timeBinding JSON 字符串。
+ * 不在此处做契约校验（诊断由后端 /ontology/v2/sql/parse 与 design-spec 给出）。
+ */
+function metricTimeBindingInput(fields: Record<string, string>): Record<string, unknown> | undefined {
+  const text = (key: string): string => ruleText(fields[key]);
+  const raw = text('timeBinding');
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      // 非法 JSON 交回后端/design-spec 给出问题。
+    }
+  }
+  const eventTimeField = text('eventTimeField');
+  const grain = text('timeGrain');
+  const timeFieldSource = text('timeFieldSource');
+  if (!eventTimeField && !grain && !timeFieldSource) return undefined;
+  const binding: Record<string, unknown> = {};
+  if (eventTimeField) binding.eventTimeField = eventTimeField;
+  if (grain) binding.grain = grain;
+  if (timeFieldSource) binding.timeFieldSource = timeFieldSource;
+  const eventTimeRole = text('eventTimeRole');
+  if (eventTimeRole) binding.eventTimeRole = eventTimeRole;
+  const timezone = text('timezone');
+  if (timezone) binding.timezone = timezone;
+  const alignment = text('alignment');
+  if (alignment) binding.alignment = alignment;
+  const boundary = text('boundary');
+  if (boundary) binding.boundary = boundary;
+  const requiredFilterRaw = text('timeRequiredFilter');
+  if (/^true$/i.test(requiredFilterRaw)) binding.requiredFilter = true;
+  else if (/^false$/i.test(requiredFilterRaw)) binding.requiredFilter = false;
+  const windowRaw = text('timeWindow');
+  if (windowRaw) {
+    try {
+      const parsed = JSON.parse(windowRaw) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        binding.window = parsed;
+      }
+    } catch {
+      // 非法 JSON 留给后端 requiredInput 或本地 design-spec 校验。
+    }
+  }
+  return binding;
+}
 
 function sanitizeRemediation(value: unknown): Record<string, unknown> | undefined {
   const raw = parseRuleObject(value);
@@ -137,7 +188,34 @@ export function ruleBusinessInputs(
     }
     input[key] = value;
   }
-  if (collection === 'cleaningRules') {
+  if (collection === 'indicators') {
+    // v1.30：grain（业务统计粒度）只取 metricGrain，不能复用设计行粒度 fields.grain。
+    const metricGrain = ruleText(structured.grain) || ruleText(fields.metricGrain);
+    if (metricGrain) input.grain = metricGrain;
+    const definition = ruleText(structured.definition) || ruleText(fields.definition) || ruleText(fields.meaning);
+    if (definition) input.definition = definition;
+    const timeBindingRaw = structured.timeBinding ?? fields.timeBinding;
+    if (timeBindingRaw !== undefined && timeBindingRaw !== null && timeBindingRaw !== '') {
+      if (typeof timeBindingRaw === 'string') {
+        try {
+          const parsed = JSON.parse(timeBindingRaw) as unknown;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) input.timeBinding = parsed;
+        } catch {
+          input.timeBinding = timeBindingRaw;
+        }
+      } else {
+        input.timeBinding = timeBindingRaw;
+      }
+    } else {
+      const built = metricTimeBindingInput(fields);
+      if (built) input.timeBinding = built;
+    }
+    // usesCleaning / requiredFilters / aliases 不随 parse 发送：
+    // 新 CleaningRule 尚未发布（R-C1/R-M19 会判 NEEDS_INPUT）；aliases 在 LOCAL 校验返回 unverifiable。
+    delete input.usesCleaning;
+    delete input.requiredFilters;
+    delete input.aliases;
+  } else if (collection === 'cleaningRules') {
     if (!input.rulesetCode) input.rulesetCode = fields.rulesetCode || fields.ruleset || `rs_${item.code.toLowerCase()}`;
     if (!input.cleaningVersion) input.cleaningVersion = fields.cleaningVersion || fields.version || 'v1';
   } else if (collection === 'qualityRules') {

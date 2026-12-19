@@ -24,11 +24,29 @@ function text(value: unknown): string {
   return JSON.stringify(value)
 }
 
+const STRUCTURED_FIELD_KEYS = new Set([
+  "params", "usesCleaning", "aliases", "requiredFilters", "timeWindow", "timeBinding",
+  "businessInputs", "parserInputs", "comparison", "remediation",
+])
+
+/** 结构化字段统一落为字符串：usesCleaning 数组用「、」，aliases 数组用 JSON，其它对象用 JSON。 */
+function structuredFieldText(key: string, value: unknown): string {
+  if (key === "usesCleaning" && Array.isArray(value)) {
+    return [...new Set(value.map(text).filter(Boolean))].join("、")
+  }
+  if (key === "aliases" && Array.isArray(value)) {
+    return JSON.stringify(value.map(text).filter(Boolean))
+  }
+  if (value && typeof value === "object") return JSON.stringify(value)
+  return text(value)
+}
+
 function fieldsOf(payload: Record<string, unknown>): Record<string, string> {
   const fields: Record<string, string> = {}
   for (const [key, value] of Object.entries(payload)) {
-    if (value === undefined || value === null || typeof value === "object") {
-      if (key === "params" && value && typeof value === "object") fields.params = JSON.stringify(value)
+    if (value === undefined || value === null) continue
+    if (typeof value === "object") {
+      if (STRUCTURED_FIELD_KEYS.has(key)) fields[key] = structuredFieldText(key, value)
       continue
     }
     fields[key] = text(value)
@@ -120,7 +138,7 @@ export function normalizeModelItemInput(item: DesignDocItem | Record<string, unk
   for (const [key, value] of Object.entries(raw)) {
     if (ITEM_IDENTITY_KEYS.has(key) || value === undefined || value === null || value === "") continue
     if (typeof value === "object") {
-      if (key === "params") fields.params = JSON.stringify(value)
+      if (STRUCTURED_FIELD_KEYS.has(key)) fields[key] = structuredFieldText(key, value)
       continue
     }
     fields[key] = String(value)
@@ -130,13 +148,24 @@ export function normalizeModelItemInput(item: DesignDocItem | Record<string, unk
     : {}
   for (const [key, value] of Object.entries(explicitFields)) {
     if (value === undefined || value === null || value === "") continue
-    fields[key] = typeof value === "object" ? JSON.stringify(value) : String(value)
+    if (typeof value === "object") {
+      fields[key] = STRUCTURED_FIELD_KEYS.has(key)
+        ? structuredFieldText(key, value)
+        : JSON.stringify(value)
+    } else {
+      fields[key] = String(value)
+    }
+  }
+  // 旧模型迁移：dependsOnCleaning → usesCleaning（文档侧治理字段，不静默双读）。
+  if (!fields.usesCleaning && fields.dependsOnCleaning) {
+    fields.usesCleaning = fields.dependsOnCleaning
+    delete fields.dependsOnCleaning
   }
   const aliases: Record<string, string[]> = {
     type: ["ruleType", "qualityType"],
     sourceTable: ["source", "dataSource", "dataSourceTable"],
     sourceField: ["sourceFields", "sourceColumn"],
-    time: ["timeDimension", "timeField", "eventTimeField", "timeDim"],
+    time: ["timeDimension", "timeField", "timeDim"],
     drill: ["drillDims", "drillDimensions", "dimensions", "sliceableBy"],
     refresh: ["updateFreq", "updateFrequency", "refreshFrequency"],
     // 交付对象常用 granularity/metrics 叙述承载范围；不归一化则 1.7 投影读不到粒度与承载指标，

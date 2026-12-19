@@ -110,6 +110,12 @@ export const warehouseDesignFieldHierarchySchema = z.object({
   remark: z.string().optional(),
 }).strict();
 
+export const warehouseDesignFieldAliasSchema = z.object({
+  field: z.string().trim().min(1),
+  aliases: z.array(z.string().trim().min(1)).default([]),
+  remark: z.string().optional(),
+}).strict();
+
 export const warehouseDesignSchema = z.object({
   layers: z.array(warehouseDesignLayerSchema).default([]),
   tableMappings: z.array(warehouseDesignTableMappingSchema).default([]),
@@ -119,6 +125,7 @@ export const warehouseDesignSchema = z.object({
   valueDomains: z.array(warehouseDesignValueDomainSchema).default([]),
   metricDrills: z.array(warehouseDesignMetricDrillSchema).default([]),
   fieldHierarchies: z.array(warehouseDesignFieldHierarchySchema).default([]),
+  fieldAliases: z.array(warehouseDesignFieldAliasSchema).default([]),
 }).passthrough();
 
 export const designDocModelSchema = z.object({

@@ -12,8 +12,13 @@ function modelWith(overrides: Partial<DesignDocModel>): DesignDocModel {
       proposedId: "metric:M_ORD",
       fields: {
         caliber: "COUNT(DISTINCT order_id)",
+        metricGrain: "订单",
         sourceTable: "olist_orders",
         sourceFields: "olist_orders.order_id, olist_orders.order_purchase_timestamp",
+        eventTimeField: "table:hive/olist_ods/olist_orders/order_purchase_timestamp",
+        timeGrain: "day",
+        timeFieldSource: "explicit",
+        usesCleaning: "—",
         time: "TD_A",
         drill: "DIM_B",
         remark: "订单量口径备注",
@@ -48,7 +53,7 @@ describe("preflight 业务引用真实性校验", () => {
         layers: [{ code: "dim" }, { code: "ods" }],
         tableMappings: [{
           code: "TM_01", deliveryCode: "DLV_X", layer: "dim", table: "dim_olist_product", materializes: ["M_ORD"],
-          expression: "-- @metric: M_ORD target=value name=订单量 additivity=additive\nSELECT COUNT(DISTINCT order_id) AS value FROM olist_orders",
+          expression: "-- @metric: M_ORD target=value name=订单量 additivity=additive\nSELECT COUNT(DISTINCT order_id) AS value FROM olist_orders WHERE order_purchase_timestamp IS NOT NULL",
         }],
         metricDrills: [{
           metricCode: "M_ORD",
@@ -61,8 +66,13 @@ describe("preflight 业务引用真实性校验", () => {
         proposedId: "metric:M_ORD",
         fields: {
           caliber: "COUNT(DISTINCT order_id)",
+          metricGrain: "订单",
           sourceTable: "olist_orders",
           sourceFields: "olist_orders.order_purchase_timestamp",
+          eventTimeField: "table:hive/olist_ods/olist_orders/order_purchase_timestamp",
+          timeGrain: "day",
+          timeFieldSource: "explicit",
+          usesCleaning: "—",
           time: "order_purchase_timestamp（日/月）",
           drill: "dim.dim_olist_geolocation, dim_olist_product",
           remark: "订单量口径备注",
@@ -101,10 +111,15 @@ function scopeModel(input: {
     code,
     name: code,
     proposedId: `metric:${code}`,
-    fields: { dependsOnCleaning: "-", caliber: "SUM(x)", sourceTable: "olist_orders", sourceFields: "olist_orders.order_id", time: "日", drill: "dim.dim_olist_product", remark: "口径说明" },
+    fields: {
+      usesCleaning: "—", caliber: "SUM(x)", metricGrain: "订单",
+      sourceTable: "olist_orders", sourceFields: "olist_orders.order_id", time: "日", drill: "dim.dim_olist_product", remark: "口径说明",
+      eventTimeField: "table:hive/olist_ods/olist_orders/order_purchase_timestamp",
+      timeGrain: "day", timeFieldSource: "explicit",
+    },
   }))
   const metricSql = (codes: string[]) => codes
-    .map(code => `-- @metric: ${code} target=value name=${code} additivity=additive\nSELECT SUM(x) AS value FROM olist_orders`)
+    .map(code => `-- @metric: ${code} target=value name=${code} additivity=additive\nSELECT SUM(x) AS value FROM olist_orders WHERE order_purchase_timestamp IS NOT NULL`)
     .join("\n")
   const deliveryFields: Record<string, string> = { grain: "下单日" }
   deliveryFields[input.fieldKey ?? "materializes"] = input.declared
@@ -213,7 +228,7 @@ function closureModel(overrides: {
   const metricDefaultCodes = (overrides.indicators ?? [{ code: "M01" }]).map(item => item.code)
   const materialized = overrides.materialized ?? metricDefaultCodes
   const metricSql = (codes: string[]) => codes
-    .map(code => `-- @metric: ${code} target=value name=${code} additivity=additive\nSELECT SUM(order_payment_value) AS value FROM olist_orders`)
+    .map(code => `-- @metric: ${code} target=value name=${code} additivity=additive\nSELECT SUM(order_payment_value) AS value FROM olist_orders WHERE order_purchase_timestamp IS NOT NULL`)
     .join("\n")
   return {
     schemaVersion: "design-doc/v1",
@@ -223,9 +238,12 @@ function closureModel(overrides: {
       name: item.code,
       proposedId: `metric:${item.code}`,
       fields: {
-        caliber: "SUM(order_payment_value)", dependsOnCleaning: "-",
+        caliber: "SUM(order_payment_value)", usesCleaning: "—", metricGrain: "订单",
         sourceTable: "olist_orders",
         sourceFields: "olist_orders.order_id",
+        eventTimeField: "table:hive/olist_ods/olist_orders/order_purchase_timestamp",
+        timeGrain: "day",
+        timeFieldSource: "explicit",
         time: "日",
         drill: "dim.dim_olist_customer",
         remark: "指标备注",
@@ -447,7 +465,7 @@ describe("preflight Tier 1 映射质量", () => {
     const model = closureModel()
     model.design!.tableMappings.push({
       code: "TM10", deliveryCode: "D01", layer: "ads", table: "ads_olist_sales_detail_d",
-      materializes: ["M01"], expression: "-- @metric: M01 target=value name=M01 additivity=additive\nSELECT SUM(order_payment_value) AS value FROM olist_orders",
+      materializes: ["M01"], expression: "-- @metric: M01 target=value name=M01 additivity=additive\nSELECT SUM(order_payment_value) AS value FROM olist_orders WHERE order_purchase_timestamp IS NOT NULL",
     })
     const result = preflightDesignDocModel(model, context)
     const issue = result.issues.find(item => item.code === "shared-ads-delivery")
@@ -971,8 +989,16 @@ const FIELD_CITY = "table:hive/dim/dim_olist_customer/customer_city"
 const FIELD_ZIP = "table:hive/dim/dim_olist_customer/customer_zip"
 const FIELD_STATUS = "table:hive/dwd/dwd_olist_order_fact_d/order_status"
 
+const EVENT_TIME_FIELD = "table:hive/olist_ods/olist_orders/order_purchase_timestamp"
+
 function advancedContext(sourceFields: NonNullable<PreflightReferenceContext["sourceFields"]>): PreflightReferenceContext {
-  return { ...context, sourceFields }
+  return {
+    ...context,
+    sourceFields: {
+      [EVENT_TIME_FIELD]: { type: "timestamp" },
+      ...sourceFields,
+    },
+  }
 }
 
 describe("preflight v1.29 指标下钻维度约束（无序 sliceableBy）", () => {
@@ -1211,5 +1237,89 @@ describe("preflight v1.29 ValueDomain 与字段层级", () => {
       [FIELD_CITY]: { type: "varchar(32)", parentField: FIELD_STATE },
     })).issues.find(issue => issue.code === "field-hierarchy-conflict")
     expect(conflictCode?.severity).toBe("error")
+  })
+})
+
+describe("preflight v1.30 字段别名与时间绑定引用", () => {
+  const NEW_TABLE = "dwd_olist_order_d"
+  const TIME_FIELD = "table:hive/olist_dwd/dwd_olist_order_d/order_time"
+  const ALIAS_FIELD = "table:hive/dim/dim_olist_product/product_category_en"
+  const PEER_FIELD = "table:hive/dim/dim_olist_product/product_category_name"
+
+  function v130Model(overrides: {
+    sourceFields?: NonNullable<PreflightReferenceContext["sourceFields"]>
+    fieldAliases?: Array<{ field: string; aliases: string[]; remark?: string }>
+    eventTimeField?: string
+  } = {}): DesignDocModel {
+    return {
+      schemaVersion: "design-doc/v1",
+      documentHash: "0".repeat(64),
+      indicators: [{
+        code: "M01",
+        name: "GMV",
+        proposedId: "metric:olist_m01_gmv",
+        fields: {
+          remark: "GMV 备注",
+          caliber: "SUM(amount)",
+          grain: "订单",
+          metricGrain: "订单",
+          sourceTable: NEW_TABLE,
+          eventTimeField: overrides.eventTimeField ?? TIME_FIELD,
+          timeGrain: "day",
+          timeFieldSource: "explicit",
+          usesCleaning: "—",
+          caliberVersion: "v1",
+        },
+      }],
+      cleaningRules: [],
+      qualityRules: [],
+      acceptanceItems: [],
+      deliveryObjects: [],
+      openQuestions: [],
+      design: {
+        layers: [{ code: "dwd" }],
+        tableMappings: [{
+          code: "TM01",
+          layer: "dwd",
+          table: NEW_TABLE,
+          materializes: ["M01"],
+          expression: `-- @metric: M01 target=value name=GMV additivity=additive indicatorKind=atomic\nSELECT SUM(amount) AS value FROM ${NEW_TABLE} WHERE order_time IS NOT NULL`,
+        }],
+        ...(overrides.fieldAliases ? { fieldAliases: overrides.fieldAliases } : {}),
+      },
+    } as DesignDocModel
+  }
+
+  it("sourceTable 允许引用 tableMappings 新建表（未发布）；eventTimeField 须为已发布 SourceField", () => {
+    const okCtx: PreflightReferenceContext = {
+      ...context,
+      sourceFields: { [TIME_FIELD]: { type: "timestamp" } },
+    }
+    const ok = preflightDesignDocModel(v130Model(), okCtx)
+    expect(ok.issues.map(issue => issue.code)).not.toContain("unresolved-source-table")
+    expect(ok.issues.map(issue => issue.code)).not.toContain("unresolved-time-event-field")
+
+    const missingTime = preflightDesignDocModel(v130Model(), { ...context, sourceFields: {} })
+    expect(missingTime.issues.map(issue => issue.code)).toContain("unresolved-time-event-field")
+  })
+
+  it("字段别名引用不存在字段或与同表已发布字段别名冲突均阻断", () => {
+    const ctx: PreflightReferenceContext = {
+      ...context,
+      sourceFields: {
+        [TIME_FIELD]: { type: "timestamp" },
+        [ALIAS_FIELD]: { type: "varchar(64)" },
+        [PEER_FIELD]: { type: "varchar(64)", name: "商品品类", aliases: ["品类"] },
+      },
+    }
+    const unknown = preflightDesignDocModel(v130Model({
+      fieldAliases: [{ field: "table:hive/dim/dim_olist_product/missing_col", aliases: ["商品品类"] }],
+    }), ctx)
+    expect(unknown.issues.map(issue => issue.code)).toContain("unresolved-field-alias")
+
+    const conflict = preflightDesignDocModel(v130Model({
+      fieldAliases: [{ field: ALIAS_FIELD, aliases: ["品类"] }],
+    }), ctx)
+    expect(conflict.issues.map(issue => issue.code)).toContain("field-alias-conflict")
   })
 })

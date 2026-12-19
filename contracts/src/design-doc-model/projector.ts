@@ -20,6 +20,9 @@ import {
   buildTableLayerIndex,
   canonicalTableRef,
   displayFieldReference,
+  formatFieldAliases,
+  formatMetricAliases,
+  formatMetricTimeBinding,
   formatSliceableBy,
   formatValueDomainUsedBy,
   formatValueDomainValues,
@@ -28,6 +31,7 @@ import {
   normalizeMetricFreshness,
   resolveCleaningTargetLevel,
   resolveQualityDesignFields,
+  splitMetricDependencyCodes,
 } from './design-spec';
 import { normalizeCleaningAction, normalizeQualityRuleType, normalizeQualitySeverity } from './record-gate';
 import { extractRuleStatement } from './rule-sql';
@@ -362,6 +366,7 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         .find(expression => expression) ?? '';
       const expression = extractRuleStatement(rawExpression, 'indicators', indicator.code) || rawExpression || DESIGN_EMPTY_CELL;
       const drill = drillByMetric.get(indicator.code);
+      const dependencyCodes = splitMetricDependencyCodes(indicator.fields?.usesCleaning);
       return [[
         indicator.code,
         itemLabel(indicator),
@@ -369,6 +374,11 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         engines.length ? engines.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
         tables.length ? tables.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
         expression,
+        naturalCell(itemValue(indicator, 'metricGrain')),
+        naturalCell(itemValue(indicator, 'sourceTable')),
+        formatMetricTimeBinding(indicator.fields, layerIndex),
+        dependencyCodes.length ? dependencyCodes.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
+        formatMetricAliases(indicator.fields?.aliases),
         formatSliceableBy(drill?.sliceableBy, layerIndex),
         naturalCell(itemValue(indicator, 'remark')),
       ]];
@@ -488,6 +498,20 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       naturalCell(hierarchy.remark),
     ]));
     return tableText(specHeaders('fieldHierarchies'), rows);
+  }
+
+  if (no === '2.7') {
+    const items = model.design?.fieldAliases ?? [];
+    if (items.length === 0) return '（暂无字段别名）';
+    const layerIndex = buildTableLayerIndex(model);
+    const rows = [...items]
+      .sort((left, right) => String(left.field ?? '').localeCompare(String(right.field ?? '')))
+      .map(alias => ([
+        displayFieldReference(alias.field, layerIndex),
+        formatFieldAliases(alias.aliases),
+        naturalCell(alias.remark),
+      ]));
+    return tableText(specHeaders('fieldAliases'), rows);
   }
 
   return '';

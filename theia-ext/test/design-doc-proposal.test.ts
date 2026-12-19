@@ -125,18 +125,28 @@ describe('SQL parse businessInputs 白名单', () => {
     const input = ruleBusinessInputs('qualityRules', item);
     assert.deepEqual(input.remediation, { action: 'reject' });
     assert.deepEqual(input.comparison, { left: { role: 'main' }, right: { role: 'reference' } });
-    for (const key of ['params', 'predicate', 'timeBinding', 'keyColumns', 'targetFields', 'keys', 'keep', 'bounds', 'joinPath']) {
+    for (const key of ['params', 'predicate', 'keyColumns', 'targetFields', 'keys', 'keep', 'bounds', 'joinPath']) {
       assert.equal(Object.hasOwn(input, key), false, `${key} 不应发送`);
     }
     const metric = ruleBusinessInputs('indicators', {
       code: 'M1', fields: {
-        name: 'GMV', additivity: 'additive',
-        businessInputs: '{"timeBinding":{"eventTimeField":"table:evil/time"},"computation":{"fn":"max"},"sourceTable":"dwd_order"}',
+        name: 'GMV', additivity: 'additive', metricGrain: '订单',
+        eventTimeField: 'table:hive/olist_dwd/dwd_order/pay_time', timeGrain: 'day', timeFieldSource: 'explicit',
+        usesCleaning: 'cln_a', aliases: '["GMV","交易额"]',
+        businessInputs: '{"computation":{"fn":"max"},"sourceTable":"dwd_order"}',
       },
     });
     assert.equal(metric.sourceTable, 'dwd_order');
-    assert.equal(Object.hasOwn(metric, 'timeBinding'), false);
+    assert.equal(metric.grain, '订单');
+    assert.deepEqual(metric.timeBinding, {
+      eventTimeField: 'table:hive/olist_dwd/dwd_order/pay_time',
+      grain: 'day',
+      timeFieldSource: 'explicit',
+    });
     assert.equal(Object.hasOwn(metric, 'computation'), false);
+    assert.equal(Object.hasOwn(metric, 'aliases'), false);
+    assert.equal(Object.hasOwn(metric, 'usesCleaning'), false);
+    assert.equal(Object.hasOwn(metric, 'dependsOnCleaning'), false);
   });
 });
 
@@ -190,20 +200,40 @@ describe('回写 payload：词表归一与升版字段', () => {
     }
   });
 
-  test('指标 payload 携带 caliberVersion 与 dependsOnCleaning', () => {
-    const payload = payloadOf({
+  test('指标 payload 携带 caliberVersion/grain/aliases，清洗依赖写入 relations.usesCleaning', () => {
+    const input = {
       indicators: [{
         code: 'olist_m01_gmv',
         proposedId: 'metric:olist_m01_gmv',
         name: 'GMV',
         fields: {
-          caliber: 'SUM(item_amount)', grain: '订单商品行', unit: 'BRL',
-          caliberVersion: 'v2', dependsOnCleaning: 'cln_amount_invalid_nullify',
+          caliber: 'SUM(item_amount)', definition: '平台成交总额', metricGrain: '订单商品行', unit: 'BRL',
+          caliberVersion: 'v2', usesCleaning: 'cln_amount_invalid_nullify', aliases: '["GMV","交易额"]',
         },
       }],
-    }, 'Metric');
+      cleaningRules: [{
+        code: 'cln_amount_invalid_nullify',
+        proposedId: 'cleaning:dw/cln_amount_invalid_nullify',
+        fields: { name: '金额非法值处理', action: 'fill-missing', cleaningVersion: 'v2' },
+      }],
+    };
+    const model = { ...base, ...input } as DesignDocModel;
+    const plan = buildDesignDocProposalPlan({
+      model,
+      docPath: 'docs/olist/olist_数仓设计.md',
+      projectName: 'olist_project',
+      ruleValidations: validationsFor(model),
+    });
+    const metricAsset = plan.assets.find(asset => asset.entityType === 'Metric')!;
+    const payload = metricAsset.content.payload as Record<string, unknown>;
     assert.equal(payload.caliberVersion, 'v2');
-    assert.equal(payload.dependsOnCleaning, 'cln_amount_invalid_nullify');
+    assert.equal(payload.grain, '订单商品行');
+    assert.equal(payload.definition, '平台成交总额');
+    assert.deepEqual(payload.aliases, ['GMV', '交易额']);
+    assert.equal(Object.hasOwn(payload, 'meaning'), false);
+    assert.equal(Object.hasOwn(payload, 'dependsOnCleaning'), false);
+    assert.equal(Object.hasOwn(payload, 'timeBasis'), false);
+    assert.deepEqual(metricAsset.content.relations.usesCleaning, ['cleaning:dw/cln_amount_invalid_nullify']);
   });
 
   test('回写实现字段只采用后端 READY 候选，模型篡改的 materialization/expression/params 不进入 payload', () => {

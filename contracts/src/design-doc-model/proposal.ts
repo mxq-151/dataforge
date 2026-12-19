@@ -7,7 +7,7 @@
  */
 import type { DesignDocItem, DesignDocModel } from './types';
 import { normalizeQualitySeverity, normalizeQualityTrigger } from './record-gate';
-import { valueDomainAssetId } from './design-spec';
+import { parseRequiredFilters, splitAliasList, splitMetricDependencyCodes, valueDomainAssetId } from './design-spec';
 
 export const DESIGN_DOC_PROPOSAL_COLLECTIONS = [
   'indicators',
@@ -57,6 +57,11 @@ export interface ProposalAsset {
    * 回写服务必须读取当前头 payload 后合并 relations，不得覆盖既有 payload 与其他关系。
    */
   relationPatch?: Record<string, unknown>;
+  /**
+   * 仅合并既有资产的 payload 补丁（如 SourceField.aliases）：
+   * 回写服务必须读取当前头 payload 后合并指定键，不得覆盖既有 payload 其他字段。
+   */
+  payloadPatch?: Record<string, unknown>;
 }
 
 export interface DesignDocProposalPlan {
@@ -200,17 +205,19 @@ function remarkOf(fields: Record<string, string>): string | undefined {
 function metricAsset(item: DesignDocItem): ProposalAssetContent {
   const fields = item.fields;
   const sourceAssetIds = typedIds(fields.sourceAssetId);
-  const caliber = fields.caliber ?? fields.meaning;
+  const caliber = text(fields.caliber);
+  const definition = text(fields.definition) || text(fields.meaning);
+  const aliases = splitAliasList(fields.aliases);
   // computation 是 SQL 已表达的实现结构，必须来自后端 READY 候选；
   // 这里仅保留空占位，生成计划后由 validatedRuleContent 覆盖。
   const computation: Record<string, unknown> = {};
   const payload: Record<string, unknown> = {
     code: item.code,
     name: item.name || fields.name || item.code,
-    ...(fields.meaning ? { definition: fields.meaning, meaning: fields.meaning } : {}),
+    ...(definition ? { definition } : {}),
     ...(fields.domain ? { domainCode: fields.domain, domain: fields.domain } : {}),
     ...(caliber ? { caliber } : {}),
-    ...(fields.grain ? { grain: fields.grain } : {}),
+    ...(fields.metricGrain ? { grain: fields.metricGrain } : {}),
     ...(fields.unit ? { unit: fields.unit } : {}),
     ...(fields.precision ? { precision: fields.precision } : {}),
     ...(fields.owner ? { owner: fields.owner } : {}),
@@ -219,19 +226,11 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
     ...(additivity(fields.additivity) ? { additivity: additivity(fields.additivity) } : {}),
     // 升版纪律与依赖关系必须进本体，否则「清洗变更 → 指标升版」在本体侧无法追溯。
     ...(fields.caliberVersion ? { caliberVersion: text(fields.caliberVersion) } : {}),
-    ...(fields.dependsOnCleaning ? { dependsOnCleaning: text(fields.dependsOnCleaning) } : {}),
     ...(fields.sourceTable || fields.source ? { sourceTable: fields.sourceTable || fields.source } : {}),
-    // 业务时间口径（中文描述）不能当 eventTimeField IRI：后端 R-M10 要求 confirmed SourceField。
-    // 只有显式声明的 IRI 才写 timeBinding，业务描述留在 timeBasis。
-    ...(fields.time || fields.timeDimension
-      ? { timeBasis: text(fields.time || fields.timeDimension) }
-      : {}),
-    ...(fields.eventTimeField || fields.timeFieldItem
-      ? { timeBinding: { eventTimeField: text(fields.eventTimeField || fields.timeFieldItem) } }
-      : {}),
+    ...(aliases.length ? { aliases } : {}),
     computation,
-    // 业务口径（caliber）来自 1.4；computation/materialization 等实现字段
-    // 由后端 READY 候选统一覆盖，禁止直接信任模型 JSON。
+    // 业务口径（caliber/definition）来自 1.4；computation/materialization/timeBinding
+    // 等实现字段由后端 READY 候选统一覆盖，禁止直接信任模型 JSON。
     sourceOfTruth: 'req-doc@dsh',
   };
   const relations: Record<string, unknown> = {
@@ -431,6 +430,24 @@ export function buildDesignDocProposalPlan(input: {
   for (const [code, validation] of Object.entries(input.ruleValidations ?? {})) {
     validations.set(code.toLowerCase(), validation);
   }
+  // 清洗规则解析表：指标 usesCleaning / requiredFilters 必须引用与实际写入一致的 canonical assetId / ruleCode / version。
+  const cleaningAssetIdByCode = new Map<string, string>();
+  const cleaningRuleCodeByCode = new Map<string, string>();
+  const cleaningVersionByCode = new Map<string, string>();
+  for (const item of input.model.cleaningRules) {
+    if (item.changeStatus === 'removed') continue;
+    const validation = validations.get(item.code.toLowerCase());
+    const resolvedAssetId = validation?.assetId
+      ? text(validation.assetId)
+      : resolveProposalAssetId('cleaningRules', docPath, item);
+    const candidatePayload = (validation?.payload ?? {}) as Record<string, unknown>;
+    cleaningAssetIdByCode.set(item.code.toLowerCase(), resolvedAssetId);
+    cleaningRuleCodeByCode.set(item.code.toLowerCase(), text(candidatePayload.ruleCode) || item.code);
+    cleaningVersionByCode.set(
+      item.code.toLowerCase(),
+      text(candidatePayload.cleaningVersion) || text(item.fields?.cleaningVersion) || text(item.fields?.version) || 'v1',
+    );
+  }
 
   const assets: ProposalAsset[] = [];
   for (const collection of DESIGN_DOC_PROPOSAL_COLLECTIONS) {
@@ -459,7 +476,7 @@ export function buildDesignDocProposalPlan(input: {
         // timeBinding、computation、params、expression、materialization、fromField/on
         // 等实现或血缘字段即使候选缺失，也不得回退到可被直接修改的模型 JSON。
         const businessKeys = collection === 'indicators'
-          ? ['code', 'name', 'definition', 'meaning', 'domainCode', 'domain', 'caliber', 'grain', 'unit', 'precision', 'owner', 'remark', 'refresh', 'additivity', 'caliberVersion', 'dependsOnCleaning', 'timeBasis', 'sourceOfTruth']
+          ? ['code', 'name', 'definition', 'domainCode', 'domain', 'caliber', 'grain', 'unit', 'precision', 'owner', 'remark', 'refresh', 'additivity', 'caliberVersion', 'aliases', 'requiredFilters', 'sourceOfTruth']
           : collection === 'cleaningRules'
             ? ['ruleCode', 'name', 'sourceTable', 'rulesetCode', 'cleaningVersion', 'predecessorCleaning', 'scope', 'idempotency', 'executionOrder', 'owner', 'remark']
             : ['code', 'name', 'severity', 'threshold', 'owner', 'remark', 'remediation'];
@@ -476,6 +493,36 @@ export function buildDesignDocProposalPlan(input: {
         if (collection === 'indicators' && typeof validation.evidence?.expressionSql === 'string') {
           // computationBasis 只接受后端从本轮 SQL 提取的表达式；模型同名字段不可直接信任。
           payload.computationBasis = validation.evidence.expressionSql;
+        }
+        if (collection === 'indicators') {
+          const rawFilters = parseRequiredFilters(item.fields?.requiredFilters);
+          if (rawFilters) {
+            const filterCode = text(rawFilters.cleanning_code ?? rawFilters.cleaning_code);
+            const filterVersion = text(rawFilters.cleanning_version ?? rawFilters.cleaning_version);
+            const ruleCode = filterCode ? cleaningRuleCodeByCode.get(filterCode.toLowerCase()) : undefined;
+            const resolvedVersion = filterCode ? cleaningVersionByCode.get(filterCode.toLowerCase()) : undefined;
+            if (!filterCode || !ruleCode || !resolvedVersion) {
+              throw new Error(`E_REQUIRED_FILTERS_UNRESOLVED: 指标 ${item.code} 的 requiredFilters.cleanning_code=${filterCode || '<空>'} 无法解析到设计文档清洗规则`);
+            }
+            if (filterVersion && filterVersion !== resolvedVersion) {
+              throw new Error(`E_REQUIRED_FILTERS_VERSION_MISMATCH: 指标 ${item.code} 的 requiredFilters.cleanning_version=${filterVersion} 与清洗规则 ${filterCode} 的 cleaningVersion=${resolvedVersion} 不一致`);
+            }
+            payload.requiredFilters = { cleanning_code: ruleCode, cleanning_version: resolvedVersion };
+          }
+          const dependencyCodes = splitMetricDependencyCodes(item.fields?.usesCleaning);
+          const resolvedUses = dependencyCodes.map((dependency) => {
+            const resolved = cleaningAssetIdByCode.get(dependency.toLowerCase());
+            if (!resolved) {
+              throw new Error(`E_USES_CLEANING_UNRESOLVED: 指标 ${item.code} 依赖的清洗规则 ${dependency} 不存在于设计文档或已移除`);
+            }
+            return resolved;
+          });
+          const existingUses = Array.isArray(relations.usesCleaning)
+            ? relations.usesCleaning.map(value => text(value)).filter(Boolean)
+            : [];
+          const mergedUses = [...new Set([...existingUses, ...resolvedUses])];
+          if (mergedUses.length > 0) relations.usesCleaning = mergedUses;
+          else delete relations.usesCleaning;
         }
         content = { payload, relations };
       }
@@ -555,15 +602,30 @@ export function buildDesignDocProposalPlan(input: {
   for (const hierarchy of input.model.design?.fieldHierarchies ?? []) {
     addFieldRelation(text(hierarchy.child), 'parentField', text(hierarchy.parent));
   }
-  for (const [fieldId, patch] of fieldRelations) {
+  // SourceField payload 补丁：aliases（v1.30）；与 relations 补丁按同一 fieldId 合并为单一资产。
+  const fieldPayloadPatches = new Map<string, Record<string, unknown>>();
+  for (const fieldAlias of input.model.design?.fieldAliases ?? []) {
+    const fieldId = text(fieldAlias.field);
+    if (!fieldId) continue;
+    const aliases = (fieldAlias.aliases ?? []).map(text).filter(Boolean);
+    if (aliases.length === 0) continue;
+    const patch = fieldPayloadPatches.get(fieldId) ?? {};
+    patch.aliases = [...new Set(aliases)];
+    fieldPayloadPatches.set(fieldId, patch);
+  }
+  const fieldPatchIds = new Set([...fieldRelations.keys(), ...fieldPayloadPatches.keys()]);
+  for (const fieldId of fieldPatchIds) {
+    const relationsPatch = fieldRelations.get(fieldId);
+    const payloadPatch = fieldPayloadPatches.get(fieldId);
     assets.push({
       collection: 'fieldRelations',
       entityType: 'SourceField',
       assetId: fieldId,
       code: fieldId,
       removed: false,
-      content: { payload: {}, relations: patch },
-      relationPatch: patch,
+      content: { payload: payloadPatch ?? {}, relations: relationsPatch ?? {} },
+      ...(relationsPatch ? { relationPatch: relationsPatch } : {}),
+      ...(payloadPatch ? { payloadPatch } : {}),
     });
   }
   return { batchId, assets, removed: assets.filter(asset => asset.removed) };

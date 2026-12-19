@@ -120,30 +120,35 @@ function sourceOfIndicator(item: DesignDocItem): { table: string; fields: string
 function indicatorRecord(item: DesignDocItem): ProposalRecord {
   const record = baseRecord(item);
   const source = sourceOfIndicator(item);
-  const timeText = text(item.fields.time);
-  const qualifiedTime = firstQualifiedIdentifier(timeText).split('.').pop() ?? '';
-  const timeField = qualifiedTime || timeText.split(/[\s/／，,；;]/)[0] || '';
-  const caliber = text(item.fields.caliber ?? record.caliber);
+  const fields = item.fields ?? {};
+  const caliber = text(fields.caliber ?? record.caliber);
   const fn = caliber.match(/\b(SUM|COUNT|AVG|MAX|MIN)\s*\(/i)?.[1]?.toUpperCase();
+  const timeBinding: Record<string, unknown> = {
+    ...(text(fields.eventTimeField) ? { eventTimeField: text(fields.eventTimeField) } : {}),
+    ...(text(fields.timeGrain) ? { grain: text(fields.timeGrain) } : {}),
+    ...(text(fields.timeFieldSource) ? { timeFieldSource: text(fields.timeFieldSource) } : {}),
+    ...(text(fields.eventTimeRole) ? { eventTimeRole: text(fields.eventTimeRole) } : {}),
+    ...(text(fields.timezone) ? { timezone: text(fields.timezone) } : {}),
+    ...(text(fields.boundary) ? { boundary: text(fields.boundary) } : {}),
+    ...(text(fields.alignment) ? { alignment: text(fields.alignment) } : {}),
+  };
   return {
     ...record,
     code: dtoCode(item, 'metric'),
-    ...(item.fields.caliber ? { caliber: item.fields.caliber } : {}),
+    ...(fields.caliber ? { caliber: fields.caliber } : {}),
+    ...(text(fields.metricGrain) ? { grain: text(fields.metricGrain) } : {}),
+    ...(text(fields.definition) || text(fields.meaning) ? { definition: text(fields.definition) || text(fields.meaning) } : {}),
     computation: {
       kind: fn ? 'agg' : 'expr',
       ...(fn ? { fn } : {}),
       ...(caliber ? { formula: caliber } : {}),
-      ...(item.fields.filter ? { nullHandling: item.fields.filter } : {}),
+      ...(fields.filter ? { nullHandling: fields.filter } : {}),
       ...(source.fields.length ? { operands: source.fields } : {}),
     },
     source,
-    timeBinding: {
-      ...(timeField && /^[A-Za-z0-9][A-Za-z0-9_.:-]*$/.test(timeField) ? { eventTimeField: timeField } : {}),
-      ...(item.fields.grain ? { grain: item.fields.grain } : {}),
-      ...(timeText ? { timeText } : {}),
-    },
-    ...(item.fields.drill || item.fields.dimensions
-      ? { dimensions: listOf(item.fields.drill ?? item.fields.dimensions) }
+    ...(Object.keys(timeBinding).length ? { timeBinding } : {}),
+    ...(fields.drill || fields.dimensions
+      ? { dimensions: listOf(fields.drill ?? fields.dimensions) }
       : {}),
     sourceOfTruth: DEFAULT_ASSET_SOURCE,
   };

@@ -157,6 +157,15 @@ export interface WarehouseDesignFieldHierarchy {
   remark?: string;
 }
 
+/** 字段别名（SourceField.payload.aliases，v1.30）：2.7 字段别名。 */
+export interface WarehouseDesignFieldAlias {
+  /** SourceField canonical id：table:{engine}/{db}/{table}/{column}。 */
+  field: string;
+  /** 业务别名/常用说法；空数组表示不维护别名。 */
+  aliases: string[];
+  remark?: string;
+}
+
 export interface WarehouseDesign {
   layers: WarehouseDesignLayer[];
   tableMappings: WarehouseDesignTableMapping[];
@@ -172,6 +181,8 @@ export interface WarehouseDesign {
   metricDrills?: WarehouseDesignMetricDrill[];
   /** 字段级层级关系（2.6 字段层级）。 */
   fieldHierarchies?: WarehouseDesignFieldHierarchy[];
+  /** 字段别名（2.7 字段别名）。 */
+  fieldAliases?: WarehouseDesignFieldAlias[];
 }
 
 export interface DesignDocModel {

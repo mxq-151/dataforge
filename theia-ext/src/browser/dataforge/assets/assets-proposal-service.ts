@@ -143,8 +143,8 @@ export class AssetsProposalService {
           deleted += 1;
           continue;
         }
-        if (asset.relationPatch) {
-          await this.writeRelationPatch(asset.assetId, asset.relationPatch, plan.batchId);
+        if (asset.relationPatch || asset.payloadPatch) {
+          await this.writeRelationPatch(asset.assetId, asset.relationPatch ?? {}, plan.batchId, asset.payloadPatch);
           written += 1;
           continue;
         }
@@ -213,13 +213,15 @@ export class AssetsProposalService {
   }
 
   /**
-   * 仅合并既有 SourceField 资产的 relations 补丁（usesValueDomain / parentField）：
-   * 读取当前头 payload 与既有 relations 后原样保留、只覆盖补丁键，不覆盖字段其它内容。
+   * 合并既有 SourceField 资产的补丁：
+   * relations 补丁（usesValueDomain / parentField）与 payload 补丁（aliases）分别按指定键覆盖，
+   * 读取当前头 payload/relations 后原样保留其它内容，不覆盖字段其它字段。
    */
   protected async writeRelationPatch(
     assetId: string,
     patch: Record<string, unknown>,
     batchId: string,
+    payloadPatch?: Record<string, unknown>,
   ): Promise<void> {
     let detail: {
       entityType: string;
@@ -230,16 +232,19 @@ export class AssetsProposalService {
     try {
       detail = (await workspaceAssetsApi.detail(assetId)).data;
     } catch (error) {
-      throw new Error(`读取字段资产失败，无法写入关系补丁：${asMessage(error)}`);
+      throw new Error(`读取字段资产失败，无法写入补丁：${asMessage(error)}`);
     }
     if (!detail || detail.deleteTag === 1) {
-      throw new Error(`字段资产 ${assetId} 不存在或已删除，无法写入关系补丁；请先发布对应 SourceField`);
+      throw new Error(`字段资产 ${assetId} 不存在或已删除，无法写入补丁；请先发布对应 SourceField`);
     }
     const existingRelations = detail.relations && typeof detail.relations === 'object'
       ? detail.relations
       : {};
+    const existingPayload = detail.payload && typeof detail.payload === 'object'
+      ? detail.payload
+      : {};
     await this.writeDraft(assetId, detail.entityType || 'SourceField', {
-      payload: detail.payload ?? {},
+      payload: { ...existingPayload, ...(payloadPatch ?? {}) },
       relations: { ...existingRelations, ...patch },
     }, batchId);
   }

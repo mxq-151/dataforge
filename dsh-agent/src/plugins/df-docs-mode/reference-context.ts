@@ -133,11 +133,20 @@ function sourceFieldInfoOf(field: OntologyEntityVO): PublishedSourceFieldInfo | 
       }
     : undefined
   const type = String(payload["type"] ?? payload["columnType"] ?? "").trim()
+  const name = String(payload["name"] ?? "").trim()
+  const remark = String(payload["remark"] ?? payload["comment"] ?? "").trim()
+  const aliases = Array.isArray(payload["aliases"])
+    ? payload["aliases"].map(value => String(value ?? "").trim()).filter(Boolean)
+    : []
   const parentField = relationText(relations["parentField"])
   const usesValueDomain = relationText(relations["usesValueDomain"])
   const inlineValueDomain = Boolean(payload["valueDomain"] && typeof payload["valueDomain"] === "object")
-  if (!type && !constraints && !parentField && !usesValueDomain && !inlineValueDomain) return undefined
+  if (!type && !constraints && !parentField && !usesValueDomain && !inlineValueDomain
+    && !name && !remark && aliases.length === 0) return undefined
   return {
+    ...(name ? { name } : {}),
+    ...(aliases.length ? { aliases } : {}),
+    ...(remark ? { remark } : {}),
     ...(type ? { type } : {}),
     ...(constraints && (constraints.physical || constraints.declared) ? { constraints } : {}),
     ...(parentField ? { parentField } : {}),
