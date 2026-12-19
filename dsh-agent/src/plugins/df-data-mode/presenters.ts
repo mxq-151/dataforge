@@ -1,4 +1,4 @@
-import type { QaValidateIssueVO, QaValidateSuggestionVO } from "../../core/gateway/client"
+import type { SqlValidateIssueVO, SqlValidateSuggestionVO } from "../../core/gateway/client"
 
 export function ok(data: unknown) {
   return { ok: true as const, data }
@@ -21,7 +21,7 @@ function compactValue(value: unknown): unknown {
   }
 }
 
-function presentSuggestion(suggestion: QaValidateSuggestionVO): Record<string, unknown> {
+function presentSuggestion(suggestion: SqlValidateSuggestionVO): Record<string, unknown> {
   return {
     ...(suggestion.type ? { type: suggestion.type } : {}),
     ...(suggestion.action ? { action: suggestion.action } : {}),
@@ -32,7 +32,7 @@ function presentSuggestion(suggestion: QaValidateSuggestionVO): Record<string, u
 }
 
 /** 校验问题压缩为模型可据此修复的紧凑结构（保留补丁与关键证据）。 */
-export function presentValidationIssue(issue: QaValidateIssueVO): Record<string, unknown> {
+export function presentValidationIssue(issue: SqlValidateIssueVO): Record<string, unknown> {
   return {
     ...(issue.issueId ? { issueId: issue.issueId } : {}),
     ...(issue.code ? { code: issue.code } : {}),
@@ -52,7 +52,7 @@ export function presentValidationIssue(issue: QaValidateIssueVO): Record<string,
 export function presentValidationIssues(issues: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(issues)) return []
   return issues
-    .filter((item): item is QaValidateIssueVO => Boolean(item) && typeof item === "object")
+    .filter((item): item is SqlValidateIssueVO => Boolean(item) && typeof item === "object")
     .slice(0, 20)
     .map(presentValidationIssue)
 }

@@ -802,3 +802,44 @@ tools 在每次 `data_validate_sql`/`data_run_sql` 的 `analyze-intent` 之前�
 
 - 前端/宿主尚未提供独立的“查看并确认计划”交互；当前以已验证的用户原话作为确认证据自动完成目标与最小计划确认，后续可替换为显式用户确认步骤。
 - 真实后端联调尚未执行（需要登录 token 与包含 v1.27 闭环迁移的 dataforge-server 实例）。
+
+## 17. 本体图谱约束检索对接（2026-12-19）
+
+对接后端 `dataforge-server/docs/askdata-ontology-constrained-retrieval-plan.md`（query_slots 契约 + 本体图谱约束检索）及 `QaAgentController` 下线：
+
+### 17.1 接口与工具变化
+
+| 步骤 | 工具 | 后端接口 | 说明 |
+|---|---|---|---|
+| 第 1 步 | `data_resolve_metrics(query, query_slots, top_k?)` | `POST /api/ontology/v2/ask-data/search` | `query_slots` 必填（§4.2：`schema_version/intent/measure/filters/time/dimensions/confidence`）；不生成 `keywords`（服务端从槽位派生 `effectiveKeywords`）；请求带钉定 `publish_version`，缺省 `top_k=5`（1–5）。 |
+| 候选证据展开 | — | `GET /api/ontology/v2/assets/published?assetIds=...&publishVersion=...&includePayload=true` | 仅对命中 `metric`/`rule` 资产拉取完整 payload，附 `evidence`（口径/定义/计算式/时间绑定/来源表/依赖清洗；规则 action/phase/executionOrder/params/target/rawSql）与 `chain/upstream_asset_ids`；读取失败不阻断检索，附局部 warning `W_DATA_AGENT_ASSET_DETAIL_UNAVAILABLE`。 |
+| 第 3 步 | `data_validate_sql(...)` | `POST /api/ontology/v2/sql/validate` | 由 `SqlParseController` 提供，`Result<ValidateResponse>` 信封（`{code:200,data}`）；失败体 `{code,message,details}` 映射为 `E_SQL_VALIDATION_FAILED` 与受控诊断，响应体字段与旧校验契约一致。 |
+| 第 4 步 | `data_run_sql(sql)` | `POST /api/development/execution/agent/sql` | 仅允许执行本轮已通过 `data_validate_sql`（PASS/PASS_WITH_WARNINGS）的同一 SQL。 |
+
+### 17.2 严格模式与槽位解析消费
+
+- `query_slots` 缺失/非法时本地 `E_ARGS` 拒绝且不发请求；`confidence`、`time.start/end`、数组上限等按 §4.2/§4.3 校验；`keywords` 不接受（固定由槽位派生，`keywords_source=slots`）。
+- 响应 `status/deny_reason/retrieval_mode/slot_resolution/warnings/hits` 原样透传；`slot_resolution.warnings` 合并进顶层 `warnings`。
+- 严格模式（服务端 `strict-metric-gate=true`）：`status=denied` 且 `deny_reason` 以 `E_ASKDATA_NO_EXACT_METRIC` 开头时返回 `ok:true` 但候选/命中为空，`instruction` 要求向用户说明缺少精确指标，不得用语义/BM25 或相近指标替代。
+- `slot_resolution.ambiguous=true` → `instruction` 要求展示 `ambiguous_metrics` 请用户选择；`no_exact_metric=true` → 明确说明无精确指标；`unresolved_terms` → 澄清或调整 `query_slots`。
+- 候选判断以 `candidate_metrics[].evidence/chain` 为准，优先 `resolved_metric` 与 `resolved_dimensions/resolved_time_field/resolved_measure_fields`；无标准指标但命中规则时走 adhoc（全部 `candidate_cleanings[].asset_id`），并声明「未匹配标准指标，本次为按清洗规则校验的自定义查询」。
+- 真实发布数据补充：口径依赖（`usesCleaning`/`sliceableBy`/`fromField` 等）位于 `relations`，候选 `evidence` 合并 payload 字段与 relations；`cleaning_query` 时 `slot_resolution.resolved_rule` 为规则槽优先，即使语义补充返回了 `candidate_metrics`，`instruction`/提示词仍要求按 `candidate_cleanings` 走 adhoc，不把补充指标当标准口径。
+- 轮次门禁不变：同一轮最多 3 次 `data_resolve_metrics`（调整 `query_slots` 重试），校验失败进入下一轮并重置检索次数，整个流程最多 3 轮，耗尽返回 `E_REPAIR_LIMIT`；成功检索会清空本轮旧 `validation`。
+- 提示词与检索 `instruction` 硬性要求：生成 SQL 前，必须对用户问题与 `query_slots.filters/dimensions/time` 中的**每个业务限定词**逐项核对本轮 `evidence` 对应规则（口径/过滤依赖/清洗派生/时间绑定）；找到规则必须显式落实到 SQL，**不得假设整表已预先过滤或省略限定词**；evidence 未提供对应规则时必须先澄清或补查表字段元数据，不得编造规则或放行无依据 SQL。
+- 后端 `/ask-data/search` 的 `slot_resolution` 已扩展过滤词与必需谓词结构（2026-12-20）：
+  - `resolved_filters: [{term,status,predicate_id,metric_asset_id,rule_asset_id,rule_code,evidence_refs}]`（`status=BOUND|UNRESOLVED`）；
+  - `unresolved_filters: string[]` + warning `W_ASKDATA_FILTER_UNRESOLVED`；
+  - `required_predicates: [{id,scope,kind,required,required_when,matched_terms,rule_asset_id,rule_code,target_field,source_fields,expression,expected_value,evidence_refs}]`（`scope=row_filter|time_binding`）。
+  - 解析规则：`askdata-semantic-lexicon.yml` 新增 `filters` 概念（如「有效订单」→ `target_field=is_valid_order`、`rule_code_terms=[is_valid_order_derive]`），按指标来源表匹配派生规则并输出谓词；`time_binding` 按指标 timeBinding 字段匹配 `_derive` 规则输出派生表达式。
+  - 真实验证（publish_version=2）：Q1 返回 `resolved_filters=[有效订单 BOUND → cln_item_is_valid_order_derive]`，`required_predicates` 含 `pred_is_valid_order`（`CASE WHEN i.order_status NOT IN ('canceled','unavailable') THEN 1 ELSE 0 END = 1`）与 `pred_order_purchase_date_derive`（`DATE_FORMAT(i.order_purchase_ts, 'yyyy-MM-dd')`）；Q2 同 Q1；Q3 仅时间派生；Q4/Q5 denied 为空；Q6 cleaning 为空。data-agent 已消费这些字段并写入提示词/instruction。
+
+- 测试：`dsh-agent/test/unit/data-mode.test.ts`、`dsh-agent/test/unit/review-r1-regressions.test.ts` 覆盖新检索/denied/歧义/规则优先/payload+relations 展开/Result 解包/受控错误与轮次熔断；`dsh-agent/test/smoke/askdata-real-e2e.test.ts` 为真实后端端到端用例（`DF_REAL_BACKEND=1` + `DATAFORGE_AUTH_TOKEN` 时执行，默认 skip）。`dist/plugins` 与 `resources/dsh-plugins/df-data-mode` 已重建。
+
+### 17.3 真实后端端到端验证（2026-12-19，`dataforge-allinone` :8082，publish_version=2）
+
+- 登录 `POST /api/system/auth/login`（SM2/SM4 加密，admin/123456）后实测：
+  - `/api/ontology/v2/ask-data/search`：`query_slots` 必填生效（缺省 400 `E_ASKDATA_INVALID_QUERY_SLOTS`）；6 条夹具 Q1/Q2/Q3/Q6 命中（Q1/Q2/Q3 指标 `metric:olist_m10_item_qty` Tier1；Q2 `resolved_time_field=.../order_purchase_date`；Q3 `resolved_dimensions=[.../product_category_en]`；Q6 `resolved_rule=.../cln_amount_invalid_nullify`），Q4/Q5 返回 `denied + E_ASKDATA_NO_EXACT_METRIC`；`keywords_source=slots`、`effective_keywords` 由槽位派生。
+  - `/api/ontology/v2/assets/published?...&publishVersion=2&includePayload=true`：返回 `{assetId, entityType, payload:{payload,relations}}`，归一化后 `payload`/`relations` 正确展开（指标 `usesCleaning/sliceableBy/fromField`）。
+  - `/api/ontology/v2/sql/validate`：返回 `{code:200,data:{verdict,checks,issues,...}}` 信封；未按派生规则日期表达式过滤的 SQL 返回 `REVISE`（`CL_DERIVE_MISMATCH`，expected `date_format(order_purchase_ts,'yyyy-MM-dd')`），按派生规则改写后 `PASS`。
+  - `/api/development/execution/agent/sql`：校验通过后真实执行返回 `status=SUCCESS`、`columns=["item_qty"]`、`rows=[["0"]]`（当前 Hive 表无数据，执行链路正常）。
+- 真实 E2E 用例 `test/smoke/askdata-real-e2e.test.ts` 5 passed（检索证据展开 / Q2 时间 / Q3 标准维度 / Q4 denied / Q6 规则槽 / 校验失败→重检→PASS→执行）；真实联调发现并修复：`relations` 合并进 `evidence`、清洗规则主导时规则槽优先。

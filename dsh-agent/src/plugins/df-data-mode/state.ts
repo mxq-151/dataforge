@@ -4,23 +4,29 @@ import { onSessionRelease } from "../../sdk/session-lifecycle"
 import { resolveDiscoveredPublishVersion, resolveRequestedPublishVersion } from "../../sdk/publish-version"
 import type { SessionRuntime } from "../../runtime/session-runtime"
 import type {
-  QaCandidateAssetVO,
-  QaResolveHintsVO,
-  QaValidateResponseVO,
+  AskDataQuerySlotsVO,
+  SqlValidateResponseVO,
 } from "../../core/gateway/client"
 
-/** 单轮内允许的最大指标/清洗规则解析次数。 */
+/** 单轮内允许的最大问数检索（data_resolve_metrics）次数。 */
 export const MAX_RESOLVE_ATTEMPTS = 3
-/** 完整问数流程（解析 → 生成 SQL → 校验）最多允许的轮数。 */
+/** 完整问数流程（检索 → 生成 SQL → 校验）最多允许的轮数。 */
 export const MAX_WORKFLOW_ROUNDS = 3
+
+/** 本轮检索命中的候选资产引用（校验门禁只允许使用本轮检索命中过的 asset_id）。 */
+export interface CandidateRef {
+  asset_id: string
+  asset_type?: string
+}
 
 export interface ResolutionSnapshot {
   publishVersion: number
-  question: string
-  hints?: QaResolveHintsVO
-  candidateMetrics: QaCandidateAssetVO[]
-  candidateCleanings: QaCandidateAssetVO[]
-  unknownTerms: string[]
+  query: string
+  querySlots: AskDataQuerySlotsVO
+  status: string
+  denyReason?: string
+  candidateMetrics: CandidateRef[]
+  candidateCleanings: CandidateRef[]
 }
 
 export interface ValidationSnapshot {
@@ -28,7 +34,7 @@ export interface ValidationSnapshot {
   sqlHash: string
   publishVersion: number
   passed: boolean
-  response: QaValidateResponseVO
+  response: SqlValidateResponseVO
 }
 
 export interface DataRunState {

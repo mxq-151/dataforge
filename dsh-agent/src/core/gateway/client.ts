@@ -122,93 +122,195 @@ export interface OntologyEnvelope<T> {
   meta?: OntologyMetaVO
 }
 
-// ── 问数语义网关（/qa-agent/v1/**，QaAgentController）──────────────
+// ── 问数本体图谱约束检索（/ontology/v2/ask-data/search，AskDataController）──
+// 契约见 dataforge-server docs/askdata-ontology-constrained-retrieval-plan.md §4/§7。
 
-export interface QaAgentContextVO {
+/** 查询槽位（§4.2）：由 data-agent 生成，服务端做确定性校验与图谱解析。 */
+export interface AskDataQuerySlotsVO {
+  schema_version?: string
+  intent: "metric_query" | "cleaning_query" | "table_field_query" | "unknown"
+  measure?: {
+    raw: string
+    head?: string
+    object?: string
+    grain?: string
+    unit?: string
+    aggregation?: "count" | "count_distinct" | "sum" | "avg" | "ratio" | "other"
+    canonical_name?: string
+  }
+  filters?: string[]
+  time?: {
+    range_text?: string
+    start?: string
+    end?: string
+    grain?: "day" | "month" | "none"
+  } | null
+  dimensions?: string[]
+  confidence?: number
+}
+
+export interface AskDataSearchRequestVO {
+  query: string
+  query_slots: AskDataQuerySlotsVO
+  top_k?: number
+  publish_version?: number
+}
+
+export interface AskDataGraphStatsVO {
+  ms?: number
+  candidates?: number
+  status?: string
+}
+
+export interface AskDataResolvedFilterVO {
+  term?: string
+  status?: "BOUND" | "UNRESOLVED" | string
+  metric_asset_id?: string | null
+  predicate_id?: string | null
+  rule_asset_id?: string | null
+  rule_code?: string | null
+  evidence_refs?: string[]
+}
+
+export interface AskDataRequiredPredicateVO {
+  id?: string
+  scope?: "row_filter" | "time_binding" | string
+  kind?: string
+  required?: boolean
+  required_when?: "filter_term" | "always" | string
+  matched_terms?: string[]
+  rule_asset_id?: string | null
+  rule_code?: string | null
+  target_field?: string | null
+  source_fields?: string[]
+  expression?: string | null
+  expected_value?: number | null
+  evidence_refs?: string[]
+}
+
+export interface AskDataSlotResolutionVO {
+  applied?: boolean
+  graph?: AskDataGraphStatsVO | null
+  resolved_metric?: string | null
+  resolved_metric_tier?: number | null
+  ambiguous?: boolean
+  ambiguous_metrics?: string[]
+  resolved_rule?: string | null
+  resolved_dimensions?: string[]
+  resolved_time_field?: string | null
+  resolved_measure_fields?: string[]
+  unresolved_terms?: string[]
+  no_exact_metric?: boolean | null
+  effective_keywords?: string[]
+  keywords_source?: string
+  resolved_filters?: AskDataResolvedFilterVO[]
+  unresolved_filters?: string[]
+  required_predicates?: AskDataRequiredPredicateVO[]
+  warnings?: AskDataWarningVO[]
+}
+
+export interface AskDataWarningVO {
+  code: string
+  message?: string
+  [key: string]: unknown
+}
+
+export interface AskDataChainNodeVO {
+  asset_id: string
+  asset_type: string
+  layer?: string | null
+  name?: string | null
+  remark?: string | null
+  sql_expression?: string | null
+}
+
+export interface AskDataChainEdgeVO {
+  from: string
+  to: string
+  relation: string
+}
+
+export interface AskDataHitVO {
+  asset_id: string
+  asset_version?: number
+  asset_type: string
+  score?: number
+  score_detail?: Record<string, unknown>
+  retrieval_mode?: string
+  anchors?: Array<Record<string, unknown>>
+  chain?: AskDataChainNodeVO[]
+  edges?: AskDataChainEdgeVO[]
+}
+
+export interface AskDataLaneStatVO {
+  ms?: number
+  hits?: number
+  status?: string
+}
+
+export interface AskDataSearchResponseVO {
+  publish_version: number
+  query?: string
+  status: string
+  deny_reason?: string | null
+  retrieval_mode?: string
+  slot_resolution?: AskDataSlotResolutionVO | null
+  warnings?: AskDataWarningVO[]
+  hits?: AskDataHitVO[]
+  lane_stats?: Record<string, unknown>
+}
+
+// ── SQL 校验（/ontology/v2/sql/validate，SqlParseController）────────────
+
+export interface SqlCheckContextVO {
   sessionId: string
   userId?: string
   datasource: string
   attemptId?: string
 }
 
-export interface QaResolveTimeHintVO {
-  text?: string
-  from?: string
-  to?: string
-  boundary?: string
-  eventTimeRole?: string
-}
-
-export interface QaResolveHintsVO {
-  metricTerms?: string[]
-  dimensions?: string[]
-  filters?: string[]
-  time?: QaResolveTimeHintVO
-}
-
-export interface QaResolveRequestVO {
-  question: string
-  hints?: QaResolveHintsVO
-  context: QaAgentContextVO
-  publishVersion?: number
-}
-
-/** 候选资产严格只有 asset_id / sql_define / upstream_asset_ids 三个字段（snake_case 与后端契约一致）。 */
-export interface QaCandidateAssetVO {
-  asset_id: string
-  sql_define: string
-  upstream_asset_ids: string[]
-}
-
-export interface QaResolveResponseVO {
-  publishVersion: number
-  candidate_metrics: QaCandidateAssetVO[]
-  candidate_cleanings: QaCandidateAssetVO[]
-  unknownTerms: string[]
-}
-
-export interface QaValidateTargetVO {
+export interface SqlValidateTargetVO {
   metricId?: string
   processId?: string
   statementIndex?: number
   outputAlias?: string
 }
 
-export interface QaValidateTimeRangeVO {
+export interface SqlValidateTimeRangeVO {
   from?: string
   to?: string
   boundary?: string
   timezone?: string
 }
 
-export interface QaValidateRequestVO {
+export interface SqlValidateRequestVO {
   publishVersion: number
   metricAssetIds?: string[]
   cleaningAssetIds?: string[]
   processAssetId?: string
   sql: string
-  targets?: QaValidateTargetVO[]
-  context: QaAgentContextVO
-  expectations?: { timeRange?: QaValidateTimeRangeVO }
+  targets?: SqlValidateTargetVO[]
+  context: SqlCheckContextVO
+  expectations?: { timeRange?: SqlValidateTimeRangeVO }
   options?: { mode?: "metric" | "adhoc"; strict?: boolean; returnPatches?: boolean }
 }
 
-export interface QaValidatePatchVO {
+export interface SqlValidatePatchVO {
   start: number
   end: number
   replacement: string
   standalone?: boolean
 }
 
-export interface QaValidateSuggestionVO {
+export interface SqlValidateSuggestionVO {
   type?: string
   action?: string
   confidence?: string
-  patch?: QaValidatePatchVO
+  patch?: SqlValidatePatchVO
   explanation?: string
 }
 
-export interface QaValidateLocationVO {
+export interface SqlValidateLocationVO {
   line?: number
   column?: number
   start?: number
@@ -216,37 +318,37 @@ export interface QaValidateLocationVO {
   sqlFragment?: string
 }
 
-export interface QaValidateTargetRefVO {
+export interface SqlValidateTargetRefVO {
   metricId?: string
   processId?: string
   statementIndex?: number
   outputAlias?: string
 }
 
-export interface QaValidateIssueVO {
+export interface SqlValidateIssueVO {
   issueId?: string
   code?: string
   severity?: string
   blocking?: boolean
   category?: string
-  targetRef?: QaValidateTargetRefVO
-  location?: QaValidateLocationVO
+  targetRef?: SqlValidateTargetRefVO
+  location?: SqlValidateLocationVO
   message?: string
   expected?: unknown
   actual?: unknown
   evidenceRefs?: string[]
-  suggestion?: QaValidateSuggestionVO
+  suggestion?: SqlValidateSuggestionVO
 }
 
-export interface QaValidateCheckVO {
+export interface SqlValidateCheckVO {
   dimension?: string
-  targetRef?: QaValidateTargetRefVO
+  targetRef?: SqlValidateTargetRefVO
   status?: string
   summary?: string
   evidenceRefs?: string[]
 }
 
-export interface QaValidateTargetResultVO {
+export interface SqlValidateTargetResultVO {
   metricId?: string
   processId?: string
   statementIndex?: number
@@ -254,7 +356,7 @@ export interface QaValidateTargetResultVO {
   verdict?: string
 }
 
-export interface QaValidateResponseVO {
+export interface SqlValidateResponseVO {
   analysisId?: string
   publishVersion: number
   sqlHash?: string
@@ -263,11 +365,11 @@ export interface QaValidateResponseVO {
   validationScope?: string[]
   verdict: string
   summary?: { errors?: number; warnings?: number; unverifiable?: number; deterministicFixable?: number }
-  targets?: QaValidateTargetResultVO[]
+  targets?: SqlValidateTargetResultVO[]
   resolvedContracts?: { metrics?: string[]; cleaningVersions?: string[]; processes?: string[] }
   inferred?: Record<string, unknown>
-  checks?: QaValidateCheckVO[]
-  issues?: QaValidateIssueVO[]
+  checks?: SqlValidateCheckVO[]
+  issues?: SqlValidateIssueVO[]
 }
 
 export interface AgentSqlExecutionRequestVO {
@@ -638,14 +740,49 @@ export class OntologyClient {
     }
   }
 
-  // ── 问数语义网关（/qa-agent/v1/**，QaAgentController）──────────────
+  // ── 问数本体图谱约束检索（/ontology/v2/ask-data/search，AskDataController）──
 
   /**
-   * 问数语义网关：直接返回契约对象（不包 Result 信封）；受控错误带 HTTP 400/404/409
-   * 与 {code, message, details}，由调用方映射成工作流失败/澄清建议。
+   * 问数检索：直接返回契约对象（不包 Result 信封）；失败体统一
+   * `{"error":{"code","message"}}`（HTTP 400/404/409/503），由调用方映射成
+   * 受控诊断/重试或澄清建议。
    */
-  private async qaRequest<T>(path: string, body: unknown): Promise<T> {
-    const { status, ok, parsed } = await this.send(path, { method: "POST", body })
+  async searchAskData(req: AskDataSearchRequestVO): Promise<AskDataSearchResponseVO> {
+    const path = "/ontology/v2/ask-data/search"
+    const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
+    if (!ok) {
+      const body = parsed && typeof parsed === "object" ? parsed as {
+        error?: { code?: unknown; message?: unknown }
+        code?: unknown
+        message?: unknown
+      } : {}
+      const code = typeof body.error?.code === "string" ? body.error.code
+        : typeof body.code === "string" ? body.code : undefined
+      const message = typeof body.error?.message === "string" ? body.error.message
+        : typeof body.message === "string" ? body.message : `HTTP ${status}`
+      throw new ToolFailure(
+        ErrCodes.ONT_BACKEND_ERROR,
+        `POST ${path} 失败${code ? `（${code}）` : ""}：${message}`,
+        { details: { httpStatus: status, code, raw: parsed } },
+      )
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST ${path} 返回空响应`, { details: { httpStatus: status } })
+    }
+    return parsed as AskDataSearchResponseVO
+  }
+
+  // ── SQL 校验（/ontology/v2/sql/validate，SqlParseController）────────────
+
+  /**
+   * 执行前 SQL 本体契约校验（不执行 SQL）：
+   * 成功体为 `Result<ValidateResponse>`（`{code:200, message, data}`）；
+   * 失败体为 SqlKernelException 的 `{code, message, details}`（HTTP 4xx），
+   * 受控错误由调用方按 backendCode/details 映射成工作流失败或澄清建议。
+   */
+  async validateSql(req: SqlValidateRequestVO): Promise<SqlValidateResponseVO> {
+    const path = "/ontology/v2/sql/validate"
+    const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
     if (!ok) {
       const err = parsed && typeof parsed === "object" ? parsed as { code?: unknown; message?: unknown; details?: unknown } : {}
       const code = typeof err.code === "string" ? err.code : undefined
@@ -656,20 +793,19 @@ export class OntologyClient {
         { details: { httpStatus: status, code, raw: parsed, backendDetails: err.details } },
       )
     }
-    if (!parsed || typeof parsed !== "object") {
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST ${path} 返回空响应`, { details: { httpStatus: status } })
+    const env = parsed && typeof parsed === "object" ? parsed as { code?: unknown; message?: unknown; data?: unknown } : {}
+    const bizCode = typeof env.code === "number" ? env.code : typeof env.code === "string" ? Number(env.code) : 0
+    if (Number.isFinite(bizCode) && bizCode !== 0 && bizCode !== 200) {
+      throw new ToolFailure(
+        ErrCodes.ONT_BACKEND_ERROR,
+        `POST ${path} 失败（${String(env.code)}）：${typeof env.message === "string" ? env.message : "未知错误"}`,
+        { details: { httpStatus: status, code: String(env.code), raw: parsed } },
+      )
     }
-    return parsed as T
-  }
-
-  /** 目标一：指标定义及数据清洗规则发现。 */
-  async resolveMetrics(req: QaResolveRequestVO): Promise<QaResolveResponseVO> {
-    return this.qaRequest<QaResolveResponseVO>("/qa-agent/v1/metrics/resolve", req)
-  }
-
-  /** 目标二：SQL 合规校验（不执行 SQL）。 */
-  async validateQaSql(req: QaValidateRequestVO): Promise<QaValidateResponseVO> {
-    return this.qaRequest<QaValidateResponseVO>("/qa-agent/v1/sql/validate", req)
+    if (!env.data || typeof env.data !== "object") {
+      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST ${path} 返回缺少 data 对象`, { details: { httpStatus: status, raw: parsed } })
+    }
+    return env.data as SqlValidateResponseVO
   }
 
   /** SQL → 三类治理规则候选的只读解析与契约校验；不创建草稿、不写本体。 */

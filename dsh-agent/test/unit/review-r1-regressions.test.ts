@@ -11,6 +11,14 @@ const ACP = "review-r1-acp"
 const DF = `df-${ACP}`
 const METRIC_ID = "metric:trade.gmv@v4"
 const SQL = "SELECT SUM(o.pay_amount) AS gmv FROM dwd.dwd_order_fact o"
+const QUERY_SLOTS = {
+  schema_version: "v1",
+  intent: "metric_query",
+  measure: { raw: "成交总额", head: "总额" },
+  filters: [],
+  dimensions: [],
+  confidence: 0.9,
+}
 
 let root: string
 let contextDir: string
@@ -42,31 +50,94 @@ function response(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 }
 
-function resolveBody(publishVersion = 77) {
+function searchBody(publishVersion = 77) {
   return {
-    publishVersion,
-    candidate_metrics: [{ asset_id: METRIC_ID, sql_define: "SELECT SUM(pay_amount) FROM dwd_order_fact", upstream_asset_ids: [] }],
-    candidate_cleanings: [],
-    unknownTerms: [],
+    publish_version: publishVersion,
+    query: "查订单",
+    status: "ok",
+    deny_reason: null,
+    retrieval_mode: "graph",
+    slot_resolution: {
+      applied: true,
+      graph: { ms: 5, candidates: 1, status: "HIT" },
+      resolved_metric: METRIC_ID,
+      resolved_metric_tier: 1,
+      ambiguous: false,
+      ambiguous_metrics: [],
+      resolved_rule: null,
+      resolved_dimensions: [],
+      resolved_time_field: null,
+      resolved_measure_fields: [],
+      unresolved_terms: [],
+      no_exact_metric: false,
+      effective_keywords: ["成交总额"],
+      keywords_source: "slots",
+      warnings: [],
+    },
+    warnings: [],
+    hits: [{
+      asset_id: METRIC_ID,
+      asset_version: 4,
+      asset_type: "metric",
+      score: 1,
+      retrieval_mode: "graph",
+      score_detail: { graph_match: true, graph_role: "metric", graph_tier: 1, graph_confidence: 1, graph_locked: true, exact_metric: true },
+      chain: [{
+        asset_id: METRIC_ID,
+        asset_type: "metric",
+        layer: "metric",
+        name: "成交总额",
+        remark: "成交金额汇总",
+        sql_expression: "SUM(t.pay_amount)",
+      }],
+      edges: [],
+    }],
+    lane_stats: {},
+  }
+}
+
+function publishedBody() {
+  return {
+    code: 200,
+    message: "操作成功",
+    data: {
+      publishVersion: 77,
+      records: [{
+        assetId: METRIC_ID,
+        entityType: "Metric",
+        assetVersion: 4,
+        publishVersion: 77,
+        payload: {
+          payload: { name: "成交总额", computationBasis: "SUM(t.pay_amount)", sourceTable: "dwd_order_fact" },
+          relations: {},
+        },
+      }],
+    },
   }
 }
 
 function validateBody(verdict = "PASS") {
   return {
-    analysisId: "chk-r1",
-    publishVersion: 77,
-    validationMode: "metric",
-    metricCompliant: verdict === "PASS",
-    validationScope: ["structure", "metric_definition"],
-    verdict,
-    summary: { errors: verdict === "PASS" ? 0 : 1, warnings: 0, unverifiable: 0, deterministicFixable: 0 },
-    targets: [{ metricId: METRIC_ID, statementIndex: 0, outputAlias: "gmv", verdict }],
-    resolvedContracts: { metrics: [METRIC_ID], cleaningVersions: [], processes: [] },
-    inferred: { metrics: [], processes: [], cleanings: [] },
-    checks: [],
-    issues: verdict === "PASS" ? [] : [{ code: "MD_FORMULA_MISMATCH", severity: "error", blocking: true, message: "计算式不匹配" }],
+    code: 200,
+    message: "操作成功",
+    data: {
+      analysisId: "chk-r1",
+      publishVersion: 77,
+      validationMode: "metric",
+      metricCompliant: verdict === "PASS",
+      validationScope: ["structure", "metric_definition"],
+      verdict,
+      summary: { errors: verdict === "PASS" ? 0 : 1, warnings: 0, unverifiable: 0, deterministicFixable: 0 },
+      targets: [{ metricId: METRIC_ID, statementIndex: 0, outputAlias: "gmv", verdict }],
+      resolvedContracts: { metrics: [METRIC_ID], cleaningVersions: [], processes: [] },
+      inferred: { metrics: [], processes: [], cleanings: [] },
+      checks: [],
+      issues: verdict === "PASS" ? [] : [{ code: "MD_FORMULA_MISMATCH", severity: "error", blocking: true, message: "计算式不匹配" }],
+    },
   }
 }
+
+const resolveArgs = () => ({ query: "查订单", query_slots: QUERY_SLOTS })
 
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "df-review-r1-"))
@@ -101,13 +172,14 @@ beforeEach(() => {
 })
 
 describe("Review R1 新工作流回归", () => {
-  it("锁定 77 时即使 resolve 响应 99，后续请求仍固定 77", async () => {
+  it("锁定 77 时即使检索响应 99，后续请求仍固定 77", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/qa-agent/v1/metrics/resolve")) return { body: resolveBody(99) }
-      if (url.pathname.endsWith("/qa-agent/v1/sql/validate")) return { body: validateBody("PASS") }
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchBody(99) }
+      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedBody() }
+      if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: validateBody("PASS") }
       throw new Error(`unexpected ${url.pathname}`)
     }
-    const resolved = await host.call("data_resolve_metrics", { question: "查订单" }, agent()) as {
+    const resolved = await host.call("data_resolve_metrics", resolveArgs(), agent()) as {
       ok: boolean
       data?: Record<string, unknown>
     }
@@ -120,16 +192,17 @@ describe("Review R1 新工作流回归", () => {
       metricAssetIds: [METRIC_ID],
     }, agent()) as { ok: boolean }
     expect(validated.ok).toBe(true)
-    const resolveCall = calls.find(call => call.url.endsWith("/metrics/resolve"))
-    const validateCall = calls.find(call => call.url.endsWith("/sql/validate"))
-    expect((resolveCall?.body as Record<string, unknown>).publishVersion).toBe(77)
+    const resolveCall = calls.find(call => call.url.endsWith("/ontology/v2/ask-data/search"))
+    const validateCall = calls.find(call => call.url.endsWith("/ontology/v2/sql/validate"))
+    expect((resolveCall?.body as Record<string, unknown>).publish_version).toBe(77)
     expect((validateCall?.body as Record<string, unknown>).publishVersion).toBe(77)
   })
 
   it("受控 409 PROCESS_SELECTION_REQUIRED 透传候选过程并进入下一轮", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/metrics/resolve")) return { body: resolveBody(77) }
-      if (url.pathname.endsWith("/sql/validate")) {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchBody(77) }
+      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedBody() }
+      if (url.pathname.endsWith("/ontology/v2/sql/validate")) {
         return {
           status: 409,
           body: {
@@ -143,7 +216,7 @@ describe("Review R1 新工作流回归", () => {
       }
       throw new Error(`unexpected ${url.pathname}`)
     }
-    await host.call("data_resolve_metrics", { question: "查订单" }, agent())
+    await host.call("data_resolve_metrics", resolveArgs(), agent())
     const result = await host.call("data_validate_sql", {
       sql: SQL,
       metricAssetIds: [METRIC_ID],
@@ -167,12 +240,13 @@ describe("Review R1 新工作流回归", () => {
 
   it("同一轮校验连续失败 3 轮后第 4 次调用不再请求后端", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/metrics/resolve")) return { body: resolveBody(77) }
-      if (url.pathname.endsWith("/sql/validate")) return { body: validateBody("REVISE") }
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchBody(77) }
+      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedBody() }
+      if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: validateBody("REVISE") }
       throw new Error(`unexpected ${url.pathname}`)
     }
     for (let round = 1; round <= 3; round += 1) {
-      const resolved = await host.call("data_resolve_metrics", { question: "查订单" }, agent()) as { ok: boolean }
+      const resolved = await host.call("data_resolve_metrics", resolveArgs(), agent()) as { ok: boolean }
       expect(resolved.ok).toBe(true)
       const failed = await host.call("data_validate_sql", {
         sql: SQL,
@@ -186,7 +260,7 @@ describe("Review R1 新工作流回归", () => {
       }
     }
     const before = calls.length
-    const resolveAgain = await host.call("data_resolve_metrics", { question: "查订单" }, agent()) as {
+    const resolveAgain = await host.call("data_resolve_metrics", resolveArgs(), agent()) as {
       ok: boolean
       error?: { code?: string }
     }
@@ -195,12 +269,14 @@ describe("Review R1 新工作流回归", () => {
     expect(calls.slice(before)).toHaveLength(0)
   })
 
-  it("resolve 服务失败时不执行也不消耗后续执行门禁", async () => {
+  it("检索服务失败时不执行也不消耗后续执行门禁", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/metrics/resolve")) return { status: 500, body: { code: "INTERNAL_ERROR", message: "破坏" } }
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return { status: 500, body: { error: { code: "INTERNAL_ERROR", message: "破坏" } } }
+      }
       throw new Error(`unexpected ${url.pathname}`)
     }
-    const result = await host.call("data_resolve_metrics", { question: "查订单" }, agent()) as {
+    const result = await host.call("data_resolve_metrics", resolveArgs(), agent()) as {
       ok: boolean
       error?: { code?: string }
     }

@@ -1,5 +1,5 @@
 /**
- * 问数语义网关第 3 步：/qa-agent/v1/sql/validate 校验 SQL，校验通过后才允许执行。
+ * 问数流程第 3 步：POST /ontology/v2/sql/validate 校验 SQL，校验通过后才允许执行。
  *
  * 工作流约束：
  * - 必须先通过 data_resolve_metrics 取得本轮候选指标/清洗规则与发布版；
@@ -9,11 +9,11 @@
  */
 import crypto from "node:crypto"
 import type {
-  QaAgentContextVO,
-  QaValidateRequestVO,
-  QaValidateResponseVO,
-  QaValidateTargetVO,
-  QaValidateTimeRangeVO,
+  SqlCheckContextVO,
+  SqlValidateRequestVO,
+  SqlValidateResponseVO,
+  SqlValidateTargetVO,
+  SqlValidateTimeRangeVO,
 } from "../../core/gateway/client"
 import { agentSessionId } from "../../sdk/execution"
 import { sessionContextForAgent } from "../../sdk/session-context"
@@ -58,12 +58,12 @@ function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined
 }
 
-function normalizeTargets(value: unknown): QaValidateTargetVO[] | undefined {
+function normalizeTargets(value: unknown): SqlValidateTargetVO[] | undefined {
   if (value === undefined || value === null) return undefined
   if (!Array.isArray(value)) {
     throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: targets 必须是数组")
   }
-  const out: QaValidateTargetVO[] = []
+  const out: SqlValidateTargetVO[] = []
   for (const item of value) {
     if (!item || typeof item !== "object" || Array.isArray(item)) {
       throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: targets 每项必须是对象")
@@ -86,7 +86,7 @@ function normalizeTargets(value: unknown): QaValidateTargetVO[] | undefined {
   return out.length > 0 ? out : undefined
 }
 
-function normalizeTimeRange(value: unknown): QaValidateTimeRangeVO | undefined {
+function normalizeTimeRange(value: unknown): SqlValidateTimeRangeVO | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: expectations.timeRange 必须是对象")
@@ -99,7 +99,7 @@ function normalizeTimeRange(value: unknown): QaValidateTimeRangeVO | undefined {
       "E_ARGS: expectations.timeRange.boundary 仅支持 start_inclusive_end_exclusive / start_inclusive_end_inclusive",
     )
   }
-  const range: QaValidateTimeRangeVO = {
+  const range: SqlValidateTimeRangeVO = {
     ...(optionalString(raw.from) ? { from: optionalString(raw.from) } : {}),
     ...(optionalString(raw.to) ? { to: optionalString(raw.to) } : {}),
     ...(boundary ? { boundary } : {}),
@@ -108,7 +108,7 @@ function normalizeTimeRange(value: unknown): QaValidateTimeRangeVO | undefined {
   return Object.keys(range).length > 0 ? range : undefined
 }
 
-function normalizeExpectations(value: unknown): QaValidateRequestVO["expectations"] | undefined {
+function normalizeExpectations(value: unknown): SqlValidateRequestVO["expectations"] | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: expectations 必须是对象")
@@ -118,7 +118,7 @@ function normalizeExpectations(value: unknown): QaValidateRequestVO["expectation
   return timeRange ? { timeRange } : undefined
 }
 
-function buildAgentContext(agent: Parameters<typeof sessionContextForAgent>[0], datasource: string): QaAgentContextVO {
+function buildAgentContext(agent: Parameters<typeof sessionContextForAgent>[0], datasource: string): SqlCheckContextVO {
   const sessionContext = sessionContextForAgent(agent)
   const sessionId = sessionContext?.dataforgeSessionId ?? `agent:${agentSessionId(agent) ?? "local"}`
   return { sessionId, datasource }
@@ -137,7 +137,7 @@ function summarizeChecks(checks: unknown): Array<Record<string, unknown>> | unde
     }))
 }
 
-function validationPayload(response: QaValidateResponseVO): Record<string, unknown> {
+function validationPayload(response: SqlValidateResponseVO): Record<string, unknown> {
   const issues = presentValidationIssues(response.issues)
   return {
     verdict: response.verdict,
@@ -183,7 +183,7 @@ function failedValidationPayload(input: {
   errorCode?: string
   message?: string
   details?: unknown
-  response?: QaValidateResponseVO
+  response?: SqlValidateResponseVO
   round: number
   exhausted: boolean
   nextRound: number
@@ -219,7 +219,7 @@ function failedValidationPayload(input: {
           }
         : {
             nextAction:
-              "校验未通过：请从第 1 步开始，调整关键词重新调用 data_resolve_metrics 获取指标/清洗规则，再重新生成 SQL 并校验（每轮最多调用 3 次解析，整个流程最多 3 轮）。若属于必须由用户确认的歧义，请向用户澄清。",
+              "校验未通过：请从第 1 步开始，调整 query_slots 重新调用 data_resolve_metrics 获取指标/清洗规则，再重新生成 SQL 并校验（每轮最多调用 3 次检索，整个流程最多 3 轮）。若属于必须由用户确认的歧义，请向用户澄清。",
           }),
     },
     error: {
@@ -236,7 +236,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_validate_sql",
       description: [
-        "第 3 步（SQL 校验）：调用 /qa-agent/v1/sql/validate 校验生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
+        "第 3 步（SQL 校验）：调用 /ontology/v2/sql/validate 校验生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
         "必须先调用 data_resolve_metrics 获取本轮候选与 publishVersion；只能传入本轮候选返回过的 asset_id：",
         "- 指标口径查询（metric 模式）：传 metricAssetIds（从 candidate_metrics 选中的 asset_id，可多个），不要传 cleaningAssetIds；服务端会自动关联该指标契约的清洗规则。",
         "- 无标准指标的自定义查询（adhoc 模式）：传 cleaningAssetIds（本轮 candidate_cleanings 的全部 asset_id），不要传 metricAssetIds。",
@@ -347,7 +347,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
         }
         const expectations = normalizeExpectations(args.expectations)
         const publishVersion = resolution.publishVersion
-        const request: QaValidateRequestVO = {
+        const request: SqlValidateRequestVO = {
           publishVersion,
           ...(metricAssetIds.length > 0 ? { metricAssetIds } : {}),
           ...(cleaningAssetIds.length > 0 ? { cleaningAssetIds } : {}),
@@ -359,9 +359,9 @@ export function createSqlTools(config?: Record<string, unknown>) {
           options: { mode, strict: true, returnPatches: true },
         }
 
-        let response: QaValidateResponseVO
+        let response: SqlValidateResponseVO
         try {
-          response = await gateway.client.validateQaSql(request)
+          response = await gateway.client.validateSql(request)
         } catch (error) {
           const failure = error as ToolFailure
           const details = failure?.details as
