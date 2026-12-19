@@ -44,7 +44,7 @@ import {
   type SqlRuleValidationIssue,
 } from "../../core/design-doc-model/sql-rule-validation"
 import { hasRuleSqlAnchor } from "@dataforge/contracts/design-doc-model/rule-sql"
-import { preflightDesignDocModel } from "../../core/design-doc-model/preflight"
+import { preflightDesignDocModel, type CanonicalFieldsConfig } from "../../core/design-doc-model/preflight"
 import { designDocRelativePath } from "../../core/design-doc-model/document"
 import {
   projectDesignDocModel,
@@ -140,7 +140,7 @@ e. 依赖声明：指标必填 fields.usesCleaning —— 口径、过滤条件�
 ${WAREHOUSE_DESIGN_TABLE_SPEC_PROMPT}
 · 物理表引用一律写「真实数据库.表」（如 olist_dws.dws_olist_order_fact_d、olist_dwd.dwd_olist_order_fact_d），库必须是实际数据库名而不是层编码（禁止写 dws.dws_olist_order_d、dwd.dwd_...、ods.olist_... 这类把层码当库名的写法）；tableMappings 每张表必须提交 database 字段（真实数据库名），sourceTable/sources 等引用也使用真实库名；表名只能小写字母/数字/下划线，格式非法会被阻断；禁止写入 hive/cluster/db 路径、table: IRI 或表名前缀重复；字段列表只写列名，多个用「、」分隔。注意：2.2 指标的 fields.sourceTable 是 Metric.payload.sourceTable 裸表名（不带库前缀，也不写 table: IRI），与 tableMappings/sources 的「库.表」写法不同。
 · 2.2/2.3/2.4 的备注（fields.remark）为必填项，每条指标/清洗规则/质检规则都必须填写有实质内容的备注，禁止留空或写「—」；缺失会被阻断定稿。
-· 指标下钻约束：1.4 声明了分析维度的指标，2.2 必须提交非空 metricDrills.sliceableBy（canonical SourceField ID 列表，无重复、无空串、必须真实已发布）——缺失或缺字段会阻断定稿；当前按无序下钻，不声明下钻顺序，白名单内字段可任意合法 GROUP BY；维度优先标准口径字段，不选辅助/保留筛选字段；时间字段允许进白名单仅作 SQL GROUP BY，问数不作为维度槽位；不要写 payload.sliceableBy/sliceableDimensions 旧写法。
+· 指标下钻约束：1.4 声明了分析维度的指标，2.2 必须提交非空 metricDrills.sliceableBy（canonical SourceField ID 列表，无重复、无空串、必须真实已发布）——缺失或缺字段会阻断定稿；当前按无序下钻，不声明下钻顺序，白名单内字段可任意合法 GROUP BY；维度优先标准口径字段，不选辅助/保留筛选字段；preflight 会用后端 canonical-fields 配置做确定性校验：配置接口不可用或配置为空报 canonical-fields-unavailable 并阻断定稿，字段不在标准字段清单内报 non-canonical-sliceable-by 并阻断定稿（时间字段按已发布字段类型豁免）；时间字段允许进白名单仅作 SQL GROUP BY，问数不作为维度槽位；不要写 payload.sliceableBy/sliceableDimensions 旧写法。
 · 值域定义：共享 ValueDomain 只允许 name/label/valueType/values/remark，name 小写规范化唯一、valueType 取封闭词表、values 非空且 code 唯一、值内 parentCode 存在且无环、code/label/别名归一后不得冲突；枚举值必须满足引用字段的类型与 constraints（长度/正则/数值范围/类型兼容），引用字段不得内嵌 payload.valueDomain；已发布同名 ValueDomain 值集不一致时会告警/阻断，优先复用既有值域。
 · 字段层级：parentField 只表达字段级层级（子字段单父、可跨表、不得自环或成环，端点均为已发布 confirmed SourceField），不得与已发布 parentField 冲突；值内层级放 ValueDomain.values[].parentCode，血缘由 LineageEdge/清洗规则表达。
 · 字段别名（2.7）：design.fieldAliases 用 canonical SourceField ID + 字段别名列表（2–64 码点、≤20 条、同表归一唯一、不得与同表字段 name 或其他字段别名冲突）；仅标准维度字段/度量字段补充，业务维度别名写标准字段；askdata 语义词典 YAML 不由 docs-agent 生成或修改。
@@ -195,6 +195,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const compile = sessionCompile(config)
   const eventLog = sessionEventLog(config)
   if (!store || !gateway || !compile) throw new Error("[df-docs-mode] 需要 df-vds / df-ontology-gateway / df-protocol-compiler 先注册服务")
+  // canonical_fields 配置显式覆盖（测试/部署配置）；缺省时由 reference-context 调用后端 canonical-fields 接口。
+  const canonicalFields = config?.canonicalFields as CanonicalFieldsConfig | undefined
 
   // 系统提示词（dsh systemPrompt 服务；测试宿主可缺省）
   const systemPrompt = (typeof ctx.get === "function" ? ctx.get("systemPrompt") : (ctx as Record<string, unknown>).systemPrompt) as
@@ -466,7 +468,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             })
             writeDesignDocModel(root, docPath, refreshed)
           }
-          const preflight = preflightDesignDocModel(validatedModel, await preflightReferenceContext({ store, client: gateway.client }, root, docPath))
+          const preflight = preflightDesignDocModel(validatedModel, await preflightReferenceContext({ store, client: gateway.client, canonicalFields }, root, docPath))
           // 相对「上次校验」的增量：基线是上次 validate/finalize 落下的问题签名快照。
           const baseline = readIssueBaseline(root, docPath)
           const issueSplit = splitIssuesBySignatures(preflight.issues, baseline ?? [])
@@ -846,7 +848,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           normalized.design = designWithMappingReceipts as unknown as DesignDocModel["design"]
           // receipt 只存在模型 extra，不参与 Markdown 投影，因此无需改变 documentHash。
           // 设计轮内联预检：不阻断写盘（定稿门禁在 finalize），让引用问题当场可见。
-          const referenceContext = await preflightReferenceContext({ store, client: gateway.client }, root, docPath)
+          const referenceContext = await preflightReferenceContext({ store, client: gateway.client, canonicalFields }, root, docPath)
           const preflight = preflightDesignDocModel(normalized, referenceContext)
           // 本次设计轮引入的问题 vs 改动前就存在的：基线用改动前的模型跑同一预检。
           const designSplit = splitIssuesByBaseline(

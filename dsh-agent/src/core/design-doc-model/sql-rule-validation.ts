@@ -20,6 +20,7 @@ import {
   ruleImplementationSql,
   ruleMappingRefs,
   ruleSqlForItem,
+  extractRuleStatement,
   withRuleBusinessInputs,
   type RuleMappingRef,
   type RuleSource,
@@ -575,7 +576,12 @@ export async function validateRuleMappings(input: {
         { field: ref.key }))
       continue
     }
-    const source = { ...withRuleBusinessInputs(collection, item, sql, ref.key, entry.model), implementationSql: ref.expression }
+    // 指标 mapping 的 expression 可物化多个指标（多个 -- @metric 块）；后端按单条
+    // SELECT 校验，需切出当前规则对应的锚点+语句，否则多 SELECT 会触发 SQL_PARSE_ERROR。
+    const checkedSql = collection === "indicators"
+      ? (extractRuleStatement(sql, collection, item.code) || sql)
+      : sql
+    const source = { ...withRuleBusinessInputs(collection, item, checkedSql, ref.key, entry.model), implementationSql: ref.expression }
     try {
       const result = await validateRuleItem({
         client: input.client,

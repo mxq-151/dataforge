@@ -12,6 +12,7 @@ import {
   mappingImplementationSql,
   ruleMappingRefs,
   ruleSqlForItem,
+  extractRuleStatement,
   type DesignDocItem,
   type DesignDocModel,
   type SqlRuleCollection,
@@ -155,10 +156,15 @@ export async function validateProposalRules(model: DesignDocModel): Promise<Prop
       // 与 docs 门禁一致：非空 expression 本身必须带锚点；这里只处理可解析的映射。
       // 普通 INSERT/字段表达式由 ruleSqlForItem 的规则级 validationSql 兜底，不随 proposal 回写。
       if (!/--\s*@(metric|cleaning|rule|quality)\b|\/\*\s*@(metric|cleaning|rule|quality)\b/i.test(sql)) continue;
+      // 指标 mapping 的 expression 是一张表物化多个指标的脚本（多个 -- @metric 块），
+      // 后端 /sql/parse 按语句解析，必须切出当前指标的锚点+SELECT 再校验。
+      const checkedSql = entry.collection === 'indicators'
+        ? (extractRuleStatement(sql, 'indicators', entry.item.code) || sql)
+        : sql;
       jobs.push({
         collection: entry.collection,
         item: entry.item,
-        sql,
+        sql: checkedSql,
         businessInputs: source.businessInputs as Record<string, unknown>,
         kind: 'mapping',
       });

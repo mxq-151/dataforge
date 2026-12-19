@@ -409,6 +409,22 @@ function acceptanceAsset(
   };
 }
 
+/** 从 CleaningRule assetId（cleaning:{engine}/{db}/{table}/...）或 target.fields 推导 canonical sourceTable。 */
+function canonicalCleaningSourceTable(assetId: string, payload: Record<string, unknown>): string | undefined {
+  const match = /^cleaning:([^/]+)\/([^/]+)\/([^/]+)\//.exec(text(assetId));
+  if (match) return `table:${match[1]}/${match[2]}/${match[3]}`;
+  const target = payload.target && typeof payload.target === 'object' && !Array.isArray(payload.target)
+    ? payload.target as Record<string, unknown>
+    : undefined;
+  const fields = Array.isArray(target?.fields) ? target?.fields : [];
+  for (const field of fields) {
+    const raw = text(field);
+    const parts = raw.split('/');
+    if (raw.startsWith('table:') && parts.length >= 4) return parts.slice(0, -1).join('/');
+  }
+  return undefined;
+}
+
 /** 生成手动写入计划；removed 条目只生成删除计划，不生成内容写入。 */
 export function buildDesignDocProposalPlan(input: {
   model: DesignDocModel;
@@ -488,6 +504,16 @@ export function buildDesignDocProposalPlan(input: {
           const fromRequest = validation.validatedInputs?.[key];
           if (fromRequest !== undefined && fromRequest !== '') payload[key] = fromRequest;
           else if (generated.payload[key] !== undefined) payload[key] = generated.payload[key];
+        }
+        if (collection === 'cleaningRules') {
+          // R-CL34：CleaningRule.payload.sourceTable 必须是 canonical SourceTable ID
+          // （table:{engine}/{db}/{table}），与 target.fields 的表段一致；后端解析候选
+          // 的 assetId 已携带 canonical 表身份（cleaning:{engine}/{db}/{table}/...）。
+          const canonical = canonicalCleaningSourceTable(
+            !removed && collection === 'cleaningRules' && validation.assetId ? validation.assetId : assetId,
+            payload,
+          );
+          if (canonical) payload.sourceTable = canonical;
         }
         const relations: Record<string, unknown> = { ...(validation.relations ?? {}) };
         if (collection === 'indicators' && typeof validation.evidence?.expressionSql === 'string') {

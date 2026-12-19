@@ -36,6 +36,16 @@ function modelWith(overrides: Partial<DesignDocModel>): DesignDocModel {
 const context: PreflightReferenceContext = {
   publishedTables: ["olist_orders", "olist_order_items", "olist_customers"],
   publishedDimensions: ["dim_olist_geolocation", "dim_olist_product"],
+  // 后端 canonical_fields 配置快照（维度概念 → 标准字段清单）；缺省时 preflight 必须报错阻断。
+  canonicalFields: {
+    dimensions: {
+      商品品类: ["product_category_en"],
+      客户州: ["customer_state"],
+      客户城市: ["customer_city"],
+      地区州: ["geolocation_state"],
+      订单状态: ["order_status"],
+    },
+  },
 }
 
 describe("preflight 业务引用真实性校验", () => {
@@ -154,7 +164,7 @@ function scopeModel(input: {
       ],
       metricDrills: [...referenced].map(code => ({
         metricCode: code,
-        sliceableBy: ["table:hive/dim/dim_olist_product/product_category_name"],
+        sliceableBy: ["table:hive/dim/dim_olist_product/product_category_en"],
       })),
     },
   }
@@ -326,11 +336,12 @@ describe("preflight P0 设计段闭合", () => {
     expect(quality.ok).toBe(false)
   })
 
-  it("后端不可达（无 ground truth）时闭合检查降级为 warning，不阻断", () => {
+  it("后端不可达时闭合检查降级为 warning，但 canonicalFields 接口缺失直接报错阻断", () => {
     const result = preflightDesignDocModel(closureModel({ sources: ["hive/olist_dws/dws_olist_trade_d"] }))
     const issue = result.issues.find(item => item.code === "unresolved-mapping-source")
     expect(issue?.severity).toBe("warning")
-    expect(result.ok, JSON.stringify(result.issues)).toBe(true)
+    expect(result.issues.map(item => item.code)).toContain("canonical-fields-unavailable")
+    expect(result.ok).toBe(false)
   })
 
   it("声明了分层却没有任何表映射 → warning（ods 除外）", () => {
@@ -1055,6 +1066,47 @@ describe("preflight v1.29 指标下钻维度约束（无序 sliceableBy）", () 
     const emptyCodes = preflightDesignDocModel(empty, context).issues.map(issue => issue.code)
     expect(emptyCodes).toContain("invalid-sliceable-by")
     expect(emptyCodes).toContain("metric-drill-missing")
+  })
+
+  it("canonicalFields 接口未提供或配置为空 → error 阻断定稿", () => {
+    const model = closureModel()
+    model.design!.metricDrills = [{ metricCode: "M01", sliceableBy: [FIELD_STATE] }]
+
+    const noConfig = preflightDesignDocModel(model, {
+      ...context,
+      canonicalFields: undefined,
+    })
+    expect(noConfig.issues.map(issue => issue.code)).toContain("canonical-fields-unavailable")
+    expect(noConfig.issues.find(issue => issue.code === "canonical-fields-unavailable")?.severity).toBe("error")
+    expect(noConfig.ok).toBe(false)
+
+    const emptyDims = preflightDesignDocModel(model, {
+      ...context,
+      canonicalFields: { dimensions: {} },
+    })
+    expect(emptyDims.issues.map(issue => issue.code)).toContain("canonical-fields-unavailable")
+    expect(emptyDims.ok).toBe(false)
+  })
+
+  it("sliceableBy 字段不在 canonical_fields 标准字段清单 → non-canonical-sliceable-by 阻断", () => {
+    const auxiliary = "table:hive/dim/dim_olist_product/product_category_name"
+    const model = closureModel()
+    model.design!.metricDrills = [{ metricCode: "M01", sliceableBy: [auxiliary] }]
+    const result = preflightDesignDocModel(model, advancedContext({
+      [auxiliary]: { type: "varchar(64)" },
+    }))
+    expect(result.issues.map(issue => issue.code)).toContain("non-canonical-sliceable-by")
+    expect(result.ok).toBe(false)
+  })
+
+  it("时间字段允许进 sliceableBy 白名单，不参与标准维度字段 membership 判定", () => {
+    const timeField = "table:hive/dim/dim_olist_customer/created_at"
+    const model = closureModel()
+    model.design!.metricDrills = [{ metricCode: "M01", sliceableBy: [timeField] }]
+    const result = preflightDesignDocModel(model, advancedContext({
+      [timeField]: { type: "timestamp" },
+    }))
+    expect(result.issues.map(issue => issue.code)).not.toContain("non-canonical-sliceable-by")
   })
 })
 

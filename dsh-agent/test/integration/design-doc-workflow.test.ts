@@ -22,6 +22,13 @@ let parsePort = 0
 let parseRequests: Array<Record<string, unknown>>
 let parseResponder: (body: Record<string, unknown>, request: Record<string, unknown>) => Record<string, unknown>
 const agent = { name: "docs-agent" }
+const canonicalFieldsResponse = {
+  version: "v2",
+  dimensions: {
+    区域: ["region_code", "customer_state", "customer_city"],
+    商品品类: ["product_category_en"],
+  },
+}
 const readyCandidate = (code: string, entityType: string) => ({
   entityType, code, name: code, status: "READY", confidence: "EXPLICIT",
   requiredInputs: [], warnings: [], defaulted: [], payload: { code }, relations: {}, evidence: {},
@@ -38,6 +45,11 @@ beforeAll(async () => {
     unmapped: [], diagnostics: [], stats: {},
   })
   parseServer = nodeHttp.createServer((req, res) => {
+    if (req.url === "/api/ontology/v2/ask-data/canonical-fields" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" })
+      res.end(JSON.stringify(canonicalFieldsResponse))
+      return
+    }
     if (req.url !== "/api/ontology/v2/sql/parse" || req.method !== "POST") {
       res.writeHead(404).end(JSON.stringify({ code: 404, message: "not found" }))
       return

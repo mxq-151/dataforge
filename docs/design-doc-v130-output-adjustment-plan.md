@@ -25,7 +25,7 @@ docs-agent 数仓设计输出需要做两类调整：
 |---|---|---|
 | `Metric.payload.aliases`（指标别名/常用说法） | 本体 v1.30（可选） | 输出并回写：2.2「指标别名」列，模型字段 `fields.aliases`（JSON 字符串数组/「、」分隔），回写 `Metric.payload.aliases` |
 | `SourceField.payload.aliases`（字段/维度别名） | 本体 v1.30（可选） | 输出并回写：2.7「字段别名」表 + `design.fieldAliases`，回写 `SourceField.payload.aliases` |
-| `sliceableBy` 指向标准维度字段（而非辅助/保留字段） | 本体治理 + 维度词典 `canonical_fields` 落地 | `design-spec.ts` 列规则与系统提示词约束标准字段选择；preflight 确定性校验等后端 `canonical_fields` 接口（本轮不做 remark 启发式） |
+| `sliceableBy` 指向标准维度字段（而非辅助/保留字段） | 本体治理 + 维度词典 `canonical_fields` 落地 | `design-spec.ts` 列规则与系统提示词约束标准字段选择；preflight 通过 `canonicalFields` 接入点调用后端 `GET /ontology/v2/ask-data/canonical-fields` 做确定性校验，接口不可用/空配置时直接报 error 阻断（本轮不做 remark 启发式） |
 | `objects` 通用对象词（清理指标级别名） | askdata 服务端配置 `askdata-semantic-lexicon.yml` | **不输出**；指标别名由 `Metric.aliases` 承接，不再依赖 YAML 中的指标级别名（当前 v1.30 资源仍残留“商品件数/有效订单量/销量”等词，清理归属后端任务） |
 | `measureFamilies` / `timeGrains` 中文同义词 / `dimensions.terms/field_terms/canonical_fields` | askdata 服务端配置 | **不输出**；docs-agent 只使用本体词表规范值（`metricGrains`/`timeGrains`/`metricUnits`）与已发布标准字段 canonical ID |
 | YAML `v2`、词表一致性校验（R-S1） | 后端任务 | 不在 docs-agent 输出范围；docs-agent 输出值须与词表一致，避免双源漂移 |
@@ -43,7 +43,7 @@ docs-agent 数仓设计输出需要做两类调整：
 | `dependsOnCleaning` 删除；清洗依赖只认 `relations.usesCleaning` / `payload.requiredFilters`（`cleanning_code=ruleCode`） | 文档要求 `fields.dependsOnCleaning`；`proposal.ts` 仍写 `payload.dependsOnCleaning`（R-M24 error）；未映射 `relations.usesCleaning` | 文档侧改 `usesCleaning`（清洗规则 code 列表），回写转 `relations.usesCleaning` canonical ID；删除 legacy 写入 |
 | `payload.meaning` 删除；正式声明 `caliber`/`definition`/`remark` | `proposal.ts` 同时写 `definition` 与 `meaning`（R-M22 error），`caliber` 回退 `meaning` | 1.4 的 `fields.meaning` 映射为 `Metric.definition`，不再写 `meaning`；`caliber` 独立映射 |
 | `Metric.payload.aliases` / `SourceField.payload.aliases` 可选 | 未支持 | 2.2 增加「指标别名」列、新增 2.7「字段别名」表；回写 payload；**不随 `/sql/parse` businessInputs 发送 aliases**（见 §2.7） |
-| `sliceableBy` 只读 `relations.sliceableBy`；允许时间字段作为 SQL GROUP BY 白名单（问数维度槽位按 TIME 排除）；品类优先标准字段 | 已走 relations 且校验 canonical ID，提示词未说明时间字段口径与标准/辅助字段优先级 | 补充规范提示词（preflight 辅助字段校验待后端 `canonical_fields` 接口）；标准维度字段落 `SourceField.aliases` |
+| `sliceableBy` 只读 `relations.sliceableBy`；允许时间字段作为 SQL GROUP BY 白名单（问数维度槽位按 TIME 排除）；品类优先标准字段 | 已走 relations 且校验 canonical ID，提示词未说明时间字段口径与标准/辅助字段优先级 | 补充规范提示词（preflight 通过后端 `GET /ontology/v2/ask-data/canonical-fields` 做标准字段校验，接口不可用时报错阻断）；标准维度字段落 `SourceField.aliases` |
 | `fromField` 与 `computation` 显式一致；多表 expr 需 `joinPath` 根表 = `sourceTable`；`eventTimeField` 必须在 SQL 中使用 | 未做表达式主表/时间字段参与校验 | 2.2 表达式校验增加来源表、事件时间字段出现在 SQL 等确定性检查 |
 | `payload.drillPaths`、`payload.querySemantics` 保留 | docs-agent 当前无输出 | 本轮不新增，保持可选 |
 
@@ -149,7 +149,7 @@ docs-agent 数仓设计输出需要做两类调整：
 ### 2.5 语义词典/标准维度字段规则
 
 - 2.2 `sliceableBy` 规则：分析维度对应的白名单字段优先**标准口径字段**，不得选择辅助/保留筛选字段；业务维度别名写入标准字段的 `SourceField.aliases`。
-- **辅助维度字段判定（已确认）**：本轮**不做基于字段 `remark` 关键词的启发式校验**，等待后端提供 `canonical_fields` 配置接口后再在 preflight 接入确定性校验；本轮仅通过 `design-spec.ts` 列规则与 docs 系统提示词约束选择标准字段，并在 preflight 预留 `canonicalFields` 接口接入点（接口未提供时不误报、不阻断）。
+- **辅助维度字段判定（已确认）**：本轮**不做基于字段 `remark` 关键词的启发式校验**；preflight 预留 `canonicalFields` 配置接入点，并接入确定性标准字段校验（`sliceableBy` 字段必须命中后端 `canonical_fields` 配置清单，时间字段按类型豁免）。preflight 从 `GET /ontology/v2/ask-data/canonical-fields` 读取「维度概念 → 标准字段列名」配置（后端已剔除 `auxiliary_fields`）；**接口不可用、配置缺省/结构非法或标准字段清单为空时直接报 `canonical-fields-unavailable` error 阻断定稿，不再降级跳过**；同时通过 `design-spec.ts` 列规则与 docs 系统提示词约束 `sliceableBy` 选择标准字段。
 - 词表对齐：`metricGrain` ∈ `metricGrains`；`timeGrain` ∈ `timeGrains`；1.4 指标 `unit` 若输出，与 `metricUnits` 对齐（校验/提示）；`timeBinding.grain` 只能写规范英文值（day/month/...），不写中文“按月”。
 
 ### 2.6 别名规范与本地校验
@@ -225,7 +225,7 @@ docs-agent 数仓设计输出需要做两类调整：
 | `dsh-agent/src/core/design-doc-model/mapping.ts` | ① **移除** `time` 别名中的 `eventTimeField`（否则被误归一为自由文本 `fields.time`）；② `fieldsOf` 与 `normalizeModelItemInput` 对数组/对象入参归一：`usesCleaning` 数组→「、」/JSON 字符串、`aliases` 数组→JSON 字符串、`requiredFilters`/`timeWindow` 对象→JSON 字符串；③ `design.fieldAliases` 整体替换 |
 | `contracts/src/design-doc-model/record-gate.ts` | `indicatorRecord` 去掉 `timeBinding.grain = fields.grain` 的语义错配，改读 `metricGrain`/`timeGrain`/timeBinding 字段；不再拼装 `timeBasis` 等 legacy 语义；补充缺失提示（与 design-spec 不重复） |
 | `contracts/src/design-doc-model/versioning.ts` | `designDocCleaningDependencyIssues` 的字段从 `fields.dependsOnCleaning` 改为 `fields.usesCleaning`；`CALIBER_KEYS` 增加 `metricGrain`、`eventTimeField`、`timeGrain`、`timeFieldSource`、`eventTimeRole` 等（保留 `grain/time/sourceTable`），确保时间绑定/统计粒度变化触发 caliberVersion 升版检查；**旧模型迁移策略**：旧模型缺少 `usesCleaning` 时给出明确迁移提示（或在 `normalizeDesignDocModel` 将旧 `dependsOnCleaning` 映射为 `usesCleaning` 并标注迁移），不静默双读 |
-| `dsh-agent/src/core/design-doc-model/preflight.ts` | ① `sourceTable` 引用真实性（**已确认**）：preflight 允许解析到 tableMappings 中新建表或已发布 SourceEntity；与 `/sql/parse` 使用 `catalogScope=published` 的差异保留说明（parse 仍要求未发布上游表可见，否则由后端返回 requiredInput）；② `eventTimeField` 必须在 `context.sourceFields` 中存在（已发布 confirmed SourceField），字段 db 一致性沿用 `checkFieldDatabase`；③ 2.7 字段存在性/同表字段别名冲突；④ **本轮不做 `sliceableBy` 辅助字段启发式校验**，预留 `canonicalFields` 配置接口接入点（接口未提供时不误报）；⑤ 现有 `unresolved-time-reference` 仅针对自由文本 `fields.time`，不与 `eventTimeField` IRI 混判；⑥ 扩展 `PublishedSourceFieldInfo` 增加 `name/aliases`（`remark` 可选保留），由 `reference-context.ts` 的 `sourceFieldInfoOf` 读取 |
+| `dsh-agent/src/core/design-doc-model/preflight.ts` | ① `sourceTable` 引用真实性（**已确认**）：preflight 允许解析到 tableMappings 中新建表或已发布 SourceEntity；与 `/sql/parse` 使用 `catalogScope=published` 的差异保留说明（parse 仍要求未发布上游表可见，否则由后端返回 requiredInput）；② `eventTimeField` 必须在 `context.sourceFields` 中存在（已发布 confirmed SourceField），字段 db 一致性沿用 `checkFieldDatabase`；③ 2.7 字段存在性/同表字段别名冲突；④ **本轮不做 `sliceableBy` 辅助字段启发式校验**；preflight 增加 `canonicalFields` 配置接入点做确定性标准字段校验（`reference-context.ts` 调用后端 `GET /ontology/v2/ask-data/canonical-fields` 注入），接口不可用/配置缺省或为空时报 `canonical-fields-unavailable` error 阻断，字段不在配置标准字段清单内时报 `non-canonical-sliceable-by` error 阻断（时间字段按类型豁免）；⑤ 现有 `unresolved-time-reference` 仅针对自由文本 `fields.time`，不与 `eventTimeField` IRI 混判；⑥ 扩展 `PublishedSourceFieldInfo` 增加 `name/aliases`（`remark` 可选保留），由 `reference-context.ts` 的 `sourceFieldInfoOf` 读取 |
 | `dsh-agent/src/plugins/df-docs-mode/reference-context.ts` | `sourceFieldInfoOf` 增加读取字段 `name` 与 `payload.aliases`（以及可选 `remark`）信息；调整 `if (!type && ...)` 判定使仅有 name/aliases 的字段也返回信息，供 preflight 校验字段存在性与同表别名冲突；不用于辅助字段启发式判定 |
 | `dsh-agent/src/plugins/df-docs-mode/index.ts` | ① 系统提示词 `DOCS_SYSTEM_PROMPT`：0a 的 2.2 新列（含五列说明）与 2.7 字段别名表；1.4 保留 `fields.meaning` 作为业务含义（映射为 `definition` 而非 `Metric.meaning`）；`@metric` 锚点说明补充 `grain/sourceTable` 与 `timeBinding` 约束，不写 legacy 属性；明确两种 grain 区分（`grain` 设计行粒度 vs `metricGrain` 业务统计粒度）；`dependsOnCleaning` 全部改 `usesCleaning`；2.2 自检补充事件时间必须在 SQL 中、sourceTable 裸表名、时间字段进 sliceableBy 的说明；2.7 字段别名规则与标准维度字段；明确 askdata 语义词典 YAML 不由 docs-agent 生成/修改；指标别名从 1.4 业务常用说法提炼，不写通用对象词、不与其他指标 name 冲突；② `docs_designDoc` 工具描述与参数 schema：`design` operation 增加 `fieldAliases` 参数（`field/aliases/remark`）并在描述中改为 2.1~2.7；③ `design` 操作实现：构造 `fieldAliases` 整体替换、删除审计告警、写入 `design` 对象并走投影/预检；④ upsert 中依赖检测硬编码 `fields.dependsOnCleaning`（约 882 行）改为 `fields.usesCleaning`；⑤ `fieldAliases` 与 `metricDrills`/`valueDomains`/`fieldHierarchies` 的引用校验同样接入 |
 | `contracts/src/design-doc-model/layers.ts` | 可选：`WAREHOUSE_DESIGN_PRINCIPLES` 增加“时间契约先行：事件时间、时间粒度与统计粒度分开声明，且必须被物化 SQL 真实引用” |
@@ -244,14 +244,14 @@ docs-agent 数仓设计输出需要做两类调整：
 4. **aliases 的实施方式（已确认）**：按 §2.7 执行——不随 parse 发送，文档侧本地校验 R-A1，回写时写入 payload；后端 G5 做最终冲突校验（同库/name 冲突 error，跨库冲突仅 warn）。
 5. **字段别名落文档方式（已确认）**：新增 **2.7「字段别名」章节** + `design.fieldAliases`，并完成 `outline.ts`/`types.ts`/`schema.ts`/`projector.ts`/`docs_designDoc operation=design`/`proposal.ts` 全链路接入。
 6. **preflight 与 parse 的 sourceTable 可见性（已确认）**：`preflight` 允许 `sourceTable` 引用 `tableMappings` 中新建表或已发布 SourceEntity；`/sql/parse` 仍使用 `catalogScope=published`，若上游新表未发布则按后端返回的 requiredInput 处理（不改变后端 catalogScope）。
-7. **辅助维度字段判定（已确认）**：本轮**不实现**基于已发布字段 `remark` 关键词的启发式判定；等待后端提供 `canonical_fields` 配置接口后再在 preflight 接入确定性校验。本轮通过 `design-spec.ts` 列规则与 docs 系统提示词约束 `sliceableBy` 选择标准字段，preflight 预留 `canonicalFields` 配置接入点（接口未提供时不误报、不阻断）。
+7. **辅助维度字段判定（已确认）**：本轮**不实现**基于已发布字段 `remark` 关键词的启发式判定；后端已提供 `GET /ontology/v2/ask-data/canonical-fields`（返回 `{version, dimensions:{维度概念:[标准字段列名]}}`，已剔除 `auxiliary_fields`），docs preflight 通过 `OntologyClient.canonicalFields()` 拉取并注入 `canonicalFields` 做确定性标准字段校验（仍支持显式注入覆盖，用于测试/部署配置）；**接口不可用、配置缺省/结构非法或标准字段清单为空时直接报 `canonical-fields-unavailable` error 阻断定稿**，字段不在标准字段清单内报 `non-canonical-sliceable-by` error 阻断（时间字段按类型豁免）；同时通过 `design-spec.ts` 列规则与 docs 系统提示词约束 `sliceableBy` 选择标准字段。
 8. **词表同步方式（已确认）**：`metricGrains` 目前是 v1.30 固定 6 值（olist 口径）。`design-spec.ts` 先以导出常量镜像并注明与后端 `vocabulary.json` 同源；后续若支持多业务域扩展词表，再改为启动时从后端词表接口拉取或生成共享常量文件。
 
 ---
 
 ## 6. 验证与测试计划
 
-- **contracts 单测**：新增 design-spec 校验用例——metricGrain 必填/非法、sourceTable 裸表名/不在 SQL/非根表、eventTimeField 非 canonical/父表不一致/未出现在 SQL、timeFieldSource=inferred 拒绝、usesCleaning 引用未知、requiredFilters 非法、legacy 字段/锚点拒绝、指标别名/字段别名 R-A1 边界与冲突；更新列头/`warehouseDesignTableSpecPrompt` 快照。（辅助维度字段启发式校验本轮缓做，等 `canonical_fields` 接口提供后补测。）
+- **contracts 单测**：新增 design-spec 校验用例——metricGrain 必填/非法、sourceTable 裸表名/不在 SQL/非根表、eventTimeField 非 canonical/父表不一致/未出现在 SQL、timeFieldSource=inferred 拒绝、usesCleaning 引用未知、requiredFilters 非法、legacy 字段/锚点拒绝、指标别名/字段别名 R-A1 边界与冲突；更新列头/`warehouseDesignTableSpecPrompt` 快照。（不做 remark 启发式；preflight 缺 `canonicalFields` 配置时报错阻断、字段非标准字段时报错阻断、时间字段豁免的用例本轮补测；`OntologyClient.canonicalFields()` 正常解析/错误体/缺 `dimensions` 单测，以及 docs-workflow 通过 mock 后端 `/ontology/v2/ask-data/canonical-fields` 联调用例已补。）
 - **projector/proposal 单测**：2.2 输出 13 列（含指标别名）与 2.7 输出；回写 payload 不含 `meaning/dependsOnCleaning/timeBasis`，含 `grain/sourceTable/timeBinding/caliber/definition/remark/aliases`；`relations.usesCleaning` 正确解析为清洗规则 assetId；字段补丁资产按 assetId 合并 `payloadPatch` + `relationPatch`，保留既有 payload 字段。
 - **dsh-agent 集成**：用 v1.30 后端 `/ontology/v2/sql/parse` 验证带 `@metric` 的 2.2 表达式可 READY（提供 metricGrain/sourceTable/timeBinding，事件时间字段参与 SQL）；缺字段时 requiredInputs 定位正确；带 aliases 的指标 parse 仍 READY（aliases 不随 parse 发送）；validate/finalize 能阻断新契约错误。
 - **preflight 测试**：`design.fieldAliases` 字段不存在/未发布、同表别名冲突、sourceTable 可引用 tableMappings 新建表/已发布表、eventTimeField 引用真实性；`reference-context` 能返回字段 name/aliases。

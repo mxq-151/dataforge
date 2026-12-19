@@ -5,6 +5,7 @@ import { normalizeValueDomainName } from "@dataforge/contracts"
 import { buildTaskPackage } from "../../core/code/task-package"
 import type { OntologyClient, OntologyEntityVO } from "../../core/gateway/client"
 import type {
+  CanonicalFieldsConfig,
   PreflightReferenceContext,
   PublishedSourceFieldInfo,
   PublishedValueDomainInfo,
@@ -107,6 +108,11 @@ export function mergePublishedFields(
 export interface DocsReferenceContextDependencies {
   store: VdsStore
   client: OntologyClient
+  /**
+   * canonical_fields 配置快照（维度概念 → 标准字段清单）。
+   * 显式注入覆盖（测试/部署配置）；缺省时调用后端 `GET /ontology/v2/ask-data/canonical-fields`。
+   */
+  canonicalFields?: CanonicalFieldsConfig
 }
 
 function relationText(value: unknown): string {
@@ -157,11 +163,22 @@ function sourceFieldInfoOf(field: OntologyEntityVO): PublishedSourceFieldInfo | 
 
 /** 预检 ground truth：已发布表/字段/值域快照；后端不可达时返回 undefined（降级为模型内校验）。 */
 export async function preflightReferenceContext(
-  { store, client }: DocsReferenceContextDependencies,
+  { store, client, canonicalFields: injectedCanonicalFields }: DocsReferenceContextDependencies,
   root: string,
   docPath: string,
 ): Promise<PreflightReferenceContext | undefined> {
   const artifacts = scanDdl(root)
+  // 维度标准字段配置：优先使用显式注入（测试/部署配置），否则调用后端 canonical-fields 接口；
+  // 接口不可用或返回非法时不伪造空配置，交由 preflight 报 canonical-fields-unavailable 阻断。
+  let canonicalFields = injectedCanonicalFields
+  if (!canonicalFields) {
+    try {
+      const config = await client.canonicalFields()
+      canonicalFields = { dimensions: config.dimensions }
+    } catch {
+      canonicalFields = undefined
+    }
+  }
   // 已注册业务域：DDL 的 business_domains 只能是清单内的值；后端不可达时降级为只校验非空。
   let registeredDomains: string[] = []
   try {
@@ -211,6 +228,9 @@ export async function preflightReferenceContext(
       // 值域快照不可用时不阻断，仅跳过已发布值域冲突校验。
     }
     return {
+      // 维度标准字段配置：来自显式注入或后端 `GET /ontology/v2/ask-data/canonical-fields`；
+      // 接口不可用/返回非法时不注入 canonicalFields，preflight 报 canonical-fields-unavailable 并阻断定稿。
+      ...(canonicalFields ? { canonicalFields } : {}),
       publishedTables: pack.entities.tables
         .map(table => String((table.payload as Record<string, unknown> | null | undefined)?.["table"] ?? ""))
         .filter(Boolean),
@@ -227,6 +247,8 @@ export async function preflightReferenceContext(
       ...(Object.keys(publishedValueDomains).length ? { publishedValueDomains } : {}),
     }
   } catch {
-    return undefined
+    // 后端发布快照不可达：若已拿到 canonical_fields 配置（注入或 canonical-fields 接口），
+    // 仍返回最小上下文让 preflight 完成标准字段校验；其余引用真实性校验按无 ground truth 降级。
+    return canonicalFields ? { canonicalFields } : undefined
   }
 }

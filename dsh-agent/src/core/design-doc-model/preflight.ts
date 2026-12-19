@@ -55,6 +55,28 @@ export interface PublishedValueDomainInfo {
   values?: unknown[]
 }
 
+/**
+ * 后端 `canonical_fields` 配置接口（askdata 维度词典）：
+ * 维度概念 → 标准维度字段清单（按标准优先顺序）。
+ * 字段项可写物理列名（如 `product_category_en`）或 canonical SourceField ID。
+ */
+export interface CanonicalFieldsConfig {
+  dimensions: Record<string, string[]>
+}
+
+function canonicalFieldConfigUsable(config: CanonicalFieldsConfig | undefined): config is CanonicalFieldsConfig {
+  if (!config || typeof config !== 'object') return false
+  const dimensions = (config as { dimensions?: unknown }).dimensions
+  if (!dimensions || typeof dimensions !== 'object' || Array.isArray(dimensions)) return false
+  return Object.values(dimensions as Record<string, unknown>).some(fields =>
+    Array.isArray(fields) && fields.some(field => String(field ?? '').trim().length > 0))
+}
+
+function canonicalFieldColumn(value: string): string {
+  const tail = value.trim().split('/').filter(Boolean).at(-1) ?? value.trim()
+  return tail.replace(/^.*\./, '').toLowerCase()
+}
+
 export interface PreflightReferenceContext {
   /** 已发布 SourceEntity 表名（不带层前缀）。 */
   publishedTables?: string[]
@@ -79,6 +101,12 @@ export interface PreflightReferenceContext {
   sourceFields?: Record<string, PublishedSourceFieldInfo>
   /** 已发布 ValueDomain（规范化 name → info）。 */
   publishedValueDomains?: Record<string, PublishedValueDomainInfo>
+  /**
+   * 后端 canonical_fields 配置接口快照（维度概念 → 标准字段清单）。
+   * preflight 用它确定性校验 metricDrills.sliceableBy 是否指向标准维度字段；
+   * 接口未提供（缺省、结构非法或清单为空）时直接报 error 阻断定稿，不再降级跳过。
+   */
+  canonicalFields?: CanonicalFieldsConfig
 }
 
 function active(model: DesignDocModel): DesignDocItem[] {
@@ -318,7 +346,15 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
   // 否则文档第 2 部分会引用一批 2.1 里根本不存在的表。
   const knownPhysical = new Set<string>([...mappingTables, ...(context?.publishedTables ?? []).map(shortName)].filter(Boolean))
   // 后端不可达时没有 ground truth：降级为 warning，不凭空阻断。
-  const closureSeverity: 'error' | 'warning' = context === undefined ? 'warning' : 'error'
+  // 仅携带 canonicalFields 的快照（后端接口降级注入）不视为有 ground truth，保持同样的降级语义。
+  const hasGroundTruth = context !== undefined && (
+    context.publishedTables !== undefined
+    || context.publishedDimensions !== undefined
+    || context.sourceFields !== undefined
+    || context.artifactTables !== undefined
+    || context.tableFields !== undefined
+  )
+  const closureSeverity: 'error' | 'warning' = hasGroundTruth ? 'error' : 'warning'
   const unresolved = (code: string, itemType: string, itemRef: string, message: string) => {
     issues.push({ code, itemType, itemRef, severity: closureSeverity, message })
   }
@@ -806,7 +842,41 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
       current = effectiveParentMap.get(current)
     }
   }
-  // 指标下钻维度约束（无序）：sliceableBy 引用字段必须是已发布 confirmed SourceField
+  // 指标下钻维度约束（无序）：sliceableBy 引用字段必须是已发布 confirmed SourceField，
+  // 并命中后端 canonical_fields 配置的标准维度字段清单（禁止辅助/保留筛选字段）；
+  // 配置接口未提供时直接报 error 阻断定稿，不再降级跳过。
+  const canonicalConfig = context?.canonicalFields
+  const hasCanonicalConfig = canonicalFieldConfigUsable(canonicalConfig)
+  const canonicalFieldIds = new Set<string>()
+  const canonicalFieldColumns = new Set<string>()
+  if (hasCanonicalConfig) {
+    for (const fields of Object.values(canonicalConfig.dimensions)) {
+      for (const raw of fields ?? []) {
+        const value = String(raw ?? '').trim()
+        if (!value) continue
+        if (value.startsWith('table:') || value.includes('/')) {
+          canonicalFieldIds.add(value.toLowerCase())
+          if (!value.startsWith('table:')) canonicalFieldIds.add(`table:${value}`.toLowerCase())
+        } else {
+          canonicalFieldColumns.add(canonicalFieldColumn(value))
+        }
+      }
+    }
+  }
+  if (!hasCanonicalConfig) {
+    pushAdvanced(
+      'error', 'canonical-fields-unavailable', 'metricDrills', 'canonicalFields',
+      '后端 canonical_fields 配置接口未提供（preflight 上下文缺少有效 canonicalFields）：无法校验 sliceableBy 是否指向标准维度字段，已阻断定稿',
+    );
+  }
+  const isCanonicalSliceableField = (field: string): boolean => {
+    const value = field.trim()
+    if (canonicalFieldIds.has(value.toLowerCase())) return true
+    if (canonicalFieldColumns.has(canonicalFieldColumn(value))) return true
+    // 时间字段允许进白名单（仅作 SQL GROUP BY，问数不作为维度槽位），不参与标准维度字段 membership 判定。
+    const typeInfo = sourceFields?.[field]?.type
+    return typeInfo ? classifyFieldType(typeInfo)?.temporal === true : false
+  }
   for (const drill of model.design?.metricDrills ?? []) {
     const metricCode = String(drill.metricCode ?? '').trim()
     const sliceableList = (drill.sliceableBy ?? []).map(ref => String(ref ?? '').trim()).filter(Boolean)
@@ -816,6 +886,12 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
         pushAdvanced(
           'error', 'unresolved-drill-field', 'metricDrills', metricCode,
           `指标 ${metricCode} 的 sliceableBy 字段 ${field} 不是已发布 confirmed SourceField`,
+        );
+      }
+      if (hasCanonicalConfig && !isCanonicalSliceableField(field)) {
+        pushAdvanced(
+          'error', 'non-canonical-sliceable-by', 'metricDrills', metricCode,
+          `指标 ${metricCode} 的 sliceableBy 字段 ${field} 不在后端 canonical_fields 配置的标准维度字段清单中，禁止指向辅助/保留筛选字段`,
         );
       }
     }

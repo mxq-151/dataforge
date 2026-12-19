@@ -678,6 +678,50 @@ export class OntologyClient {
   }
 
   /**
+   * 维度标准字段配置（/ontology/v2/ask-data/canonical-fields）：
+   * 成功直接返回 `{version, dimensions:{维度概念:[标准字段列名]}}`（不包 Result 信封），
+   * 失败体为 `{"error":{"code","message"}}`。供 docs preflight 确定性校验 sliceableBy。
+   */
+  async canonicalFields(): Promise<{ version?: string; dimensions: Record<string, string[]> }> {
+    const path = "/ontology/v2/ask-data/canonical-fields"
+    const { status, ok, parsed } = await this.send(path, { method: "GET" })
+    if (!ok) {
+      const body = parsed && typeof parsed === "object" ? parsed as {
+        error?: { code?: unknown; message?: unknown }
+        code?: unknown
+        message?: unknown
+      } : {}
+      const code = typeof body.error?.code === "string" ? body.error.code
+        : typeof body.code === "string" ? body.code : undefined
+      const message = typeof body.error?.message === "string" ? body.error.message
+        : typeof body.message === "string" ? body.message : `HTTP ${status}`
+      throw new ToolFailure(
+        ErrCodes.ONT_BACKEND_ERROR,
+        `GET ${path} 失败${code ? `（${code}）` : ""}：${message}`,
+        { details: { httpStatus: status, code, raw: parsed } },
+      )
+    }
+    const body = parsed && typeof parsed === "object" ? parsed as { version?: unknown; dimensions?: unknown } : undefined
+    const rawDimensions = body?.dimensions
+    if (!rawDimensions || typeof rawDimensions !== "object" || Array.isArray(rawDimensions)) {
+      throw new ToolFailure(
+        ErrCodes.ONT_BACKEND_ERROR,
+        `GET ${path} 返回缺少 dimensions 对象`,
+        { details: { httpStatus: status, raw: parsed } },
+      )
+    }
+    const dimensions: Record<string, string[]> = {}
+    for (const [concept, fields] of Object.entries(rawDimensions as Record<string, unknown>)) {
+      if (!Array.isArray(fields)) continue
+      dimensions[concept] = fields.map(field => String(field ?? "").trim()).filter(Boolean)
+    }
+    return {
+      ...(typeof body?.version === "string" ? { version: body.version } : {}),
+      dimensions,
+    }
+  }
+
+  /**
    * Agent 专用 SQL 同步执行（/development/execution/agent/sql）：
    * 请求体 {sql, datasource}，由后端按数据源解析执行引擎并同步返回执行结果。
    * 业务码 409 保留给调用方按拒绝通道处理，其余非 2xx/非 200 统一归一化为后端错误。

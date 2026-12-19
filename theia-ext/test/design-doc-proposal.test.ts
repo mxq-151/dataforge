@@ -330,6 +330,22 @@ describe('回写 payload：词表归一与升版字段', () => {
     assert.equal(payload.cleaningVersion, 'v2');
     assert.equal(payload.predecessorCleaning, 'v1');
   });
+
+  test('清洗 payload.sourceTable 归一为 canonical SourceTable ID（R-CL34）', () => {
+    const input = model();
+    input.cleaningRules[0].fields.sourceTable = 'dwd_olist_order_fact_d';
+    const ruleValidations = validationsFor(input);
+    ruleValidations.c_dedupe = {
+      ...ruleValidations.c_dedupe,
+      assetId: 'cleaning:hive/olist_dwd/dwd_olist_order_fact_d/rs_olist/v1/c_dedupe',
+      validatedInputs: { sourceTable: 'dwd_olist_order_fact_d' },
+    };
+    const plan = buildDesignDocProposalPlan({
+      model: input, docPath: 'docs/olist/olist_数仓设计.md', projectName: 'p', ruleValidations,
+    });
+    const cleaning = plan.assets.find(asset => asset.collection === 'cleaningRules')!;
+    assert.equal(cleaning.content.payload.sourceTable, 'table:hive/olist_dwd/dwd_olist_order_fact_d');
+  });
 });
 
 describe('v1.29 ValueDomain / 下钻约束 / 字段层级回写计划', () => {
