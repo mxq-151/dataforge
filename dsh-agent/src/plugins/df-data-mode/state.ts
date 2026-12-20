@@ -4,12 +4,15 @@ import { onSessionRelease } from "../../sdk/session-lifecycle"
 import { resolveDiscoveredPublishVersion, resolveRequestedPublishVersion } from "../../sdk/publish-version"
 import type { SessionRuntime } from "../../runtime/session-runtime"
 import type {
+  AskDataOutcomeVO,
   AskDataQuerySlotsVO,
   SqlValidateResponseVO,
 } from "../../core/gateway/client"
 
-/** 单轮内允许的最大问数检索（data_resolve_metrics）次数。 */
+/** 单轮内允许的最大指标/清洗解析（data_resolve_metrics，非 table_field_query）次数。 */
 export const MAX_RESOLVE_ATTEMPTS = 3
+/** 单轮内允许的最大表字段元数据补查（table_field_query）次数，不消耗指标解析次数。 */
+export const MAX_METADATA_ATTEMPTS = 3
 /** 完整问数流程（检索 → 生成 SQL → 校验）最多允许的轮数。 */
 export const MAX_WORKFLOW_ROUNDS = 3
 
@@ -23,8 +26,7 @@ export interface ResolutionSnapshot {
   publishVersion: number
   query: string
   querySlots: AskDataQuerySlotsVO
-  status: string
-  denyReason?: string
+  outcome: AskDataOutcomeVO
   candidateMetrics: CandidateRef[]
   candidateCleanings: CandidateRef[]
 }
@@ -41,8 +43,10 @@ export interface DataRunState {
   turnId: string
   /** 当前完整流程轮次（1..MAX_WORKFLOW_ROUNDS）。 */
   round: number
-  /** 当前轮内 data_resolve_metrics 的调用次数。 */
+  /** 当前轮内指标/清洗解析（data_resolve_metrics，非 table_field_query）的调用次数。 */
   resolveAttempts: number
+  /** 当前轮内表字段元数据补查（table_field_query）的调用次数。 */
+  metadataAttempts: number
   /** 当前轮最近一次解析结果。 */
   resolution?: ResolutionSnapshot
   /** 当前轮最近一次通过的校验（执行门禁依据）。 */
@@ -71,6 +75,7 @@ function blankState(turnId: string, contextVersion?: number): DataRunState {
     turnId,
     round: 1,
     resolveAttempts: 0,
+    metadataAttempts: 0,
     exhausted: false,
     ...(contextVersion !== undefined ? { pinnedPublishVersion: contextVersion } : {}),
   }
@@ -90,6 +95,7 @@ export function dataState(agent?: AgentLike): DataRunState {
     existing.turnId = turnId
     existing.round = 1
     existing.resolveAttempts = 0
+    existing.metadataAttempts = 0
     existing.resolution = undefined
     existing.validation = undefined
     existing.exhausted = false
@@ -139,6 +145,7 @@ export function advanceRoundAfterValidationFailure(state: DataRunState): { exhau
   }
   state.round += 1
   state.resolveAttempts = 0
+  state.metadataAttempts = 0
   state.resolution = undefined
   state.validation = undefined
   return { exhausted: false, nextRound: state.round }

@@ -54,34 +54,46 @@ function searchBody(publishVersion = 77) {
   return {
     publish_version: publishVersion,
     query: "查订单",
-    status: "ok",
-    deny_reason: null,
-    retrieval_mode: "graph",
-    slot_resolution: {
-      applied: true,
-      graph: { ms: 5, candidates: 1, status: "HIT" },
-      resolved_metric: METRIC_ID,
-      resolved_metric_tier: 1,
-      ambiguous: false,
-      ambiguous_metrics: [],
-      resolved_rule: null,
-      resolved_dimensions: [],
-      resolved_time_field: null,
-      resolved_measure_fields: [],
-      unresolved_terms: [],
-      no_exact_metric: false,
-      effective_keywords: ["成交总额"],
-      keywords_source: "slots",
-      warnings: [],
+    outcome: { status: "ok" },
+    retrieval: {
+      mode: "graph",
+      lanes: {
+        doc: { ms: 6, hits: 1, status: "ok" },
+        rule: { ms: 5, hits: 0, status: "ok" },
+      },
     },
+    resolution: {
+      applied: true,
+      intent: "metric_query",
+      graph: { status: "HIT", ms: 5, candidates: 1 },
+      metric: {
+        status: "RESOLVED",
+        asset_id: METRIC_ID,
+        tier: 1,
+        candidates: [{ asset_id: METRIC_ID, tier: 1, score: 0.99, reason: "alias=成交总额" }],
+      },
+      dimensions: [],
+      measure_fields: [],
+      filters: [],
+      predicates: [],
+      unresolved_terms: [],
+    },
+    keywords: { effective: ["成交总额"], source: "slots" },
     warnings: [],
     hits: [{
       asset_id: METRIC_ID,
       asset_version: 4,
       asset_type: "metric",
-      score: 1,
-      retrieval_mode: "graph",
-      score_detail: { graph_match: true, graph_role: "metric", graph_tier: 1, graph_confidence: 1, graph_locked: true, exact_metric: true },
+      source: "graph",
+      role: "metric",
+      score: { final: 0.99, basis: "graph_confidence", graph_confidence: 0.99 },
+      anchors: [{
+        asset_id: METRIC_ID,
+        asset_version: 4,
+        asset_type: "metric",
+        score: 0.99,
+        source: "graph",
+      }],
       chain: [{
         asset_id: METRIC_ID,
         asset_type: "metric",
@@ -92,26 +104,13 @@ function searchBody(publishVersion = 77) {
       }],
       edges: [],
     }],
-    lane_stats: {},
-  }
-}
-
-function publishedBody() {
-  return {
-    code: 200,
-    message: "操作成功",
-    data: {
-      publishVersion: 77,
-      records: [{
-        assetId: METRIC_ID,
-        entityType: "Metric",
-        assetVersion: 4,
-        publishVersion: 77,
-        payload: {
-          payload: { name: "成交总额", computationBasis: "SUM(t.pay_amount)", sourceTable: "dwd_order_fact" },
-          relations: {},
-        },
-      }],
+    asset_definitions: {
+      [METRIC_ID]: {
+        asset_type: "metric",
+        name: "成交总额",
+        computation_basis: "SUM(t.pay_amount)",
+        source_table: "dwd_order_fact",
+      },
     },
   }
 }
@@ -175,7 +174,6 @@ describe("Review R1 新工作流回归", () => {
   it("锁定 77 时即使检索响应 99，后续请求仍固定 77", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchBody(99) }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedBody() }
       if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: validateBody("PASS") }
       throw new Error(`unexpected ${url.pathname}`)
     }
@@ -201,7 +199,6 @@ describe("Review R1 新工作流回归", () => {
   it("受控 409 PROCESS_SELECTION_REQUIRED 透传候选过程并进入下一轮", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchBody(77) }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedBody() }
       if (url.pathname.endsWith("/ontology/v2/sql/validate")) {
         return {
           status: 409,
@@ -241,7 +238,6 @@ describe("Review R1 新工作流回归", () => {
   it("同一轮校验连续失败 3 轮后第 4 次调用不再请求后端", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchBody(77) }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedBody() }
       if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: validateBody("REVISE") }
       throw new Error(`unexpected ${url.pathname}`)
     }

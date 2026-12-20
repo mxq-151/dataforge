@@ -123,7 +123,7 @@ export interface OntologyEnvelope<T> {
 }
 
 // ── 问数本体图谱约束检索（/ontology/v2/ask-data/search，AskDataController）──
-// 契约见 dataforge-server docs/askdata-ontology-constrained-retrieval-plan.md §4/§7。
+// 契约见 dataforge-server docs/askdata-search-response-contract-revision.md §3（askdata-search/v2）。
 
 /** 查询槽位（§4.2）：由 data-agent 生成，服务端做确定性校验与图谱解析。 */
 export interface AskDataQuerySlotsVO {
@@ -156,57 +156,101 @@ export interface AskDataSearchRequestVO {
   publish_version?: number
 }
 
-export interface AskDataGraphStatsVO {
-  ms?: number
-  candidates?: number
-  status?: string
+/** 结果状态与原因：status ∈ ok|denied|indexing；code 仅 denied/indexing 出现。 */
+export interface AskDataOutcomeVO {
+  status: "ok" | "denied" | "indexing" | string
+  code?: string
+  message?: string
 }
 
-export interface AskDataResolvedFilterVO {
-  term?: string
-  status?: "BOUND" | "UNRESOLVED" | string
-  metric_asset_id?: string | null
-  predicate_id?: string | null
-  rule_asset_id?: string | null
-  rule_code?: string | null
+export interface AskDataLaneStatVO {
+  ms: number
+  hits: number
+  status: "ok" | "skipped" | "failed" | "indexing" | string
+}
+
+export interface AskDataRetrievalVO {
+  mode?: "graph" | "graph+vector" | string
+  lanes: {
+    doc: AskDataLaneStatVO
+    rule: AskDataLaneStatVO
+  }
+}
+
+export interface AskDataGraphStatsVO {
+  status: string
+  ms: number
+  candidates: number
+}
+
+export interface AskDataMetricCandidateVO {
+  asset_id: string
+  tier: number
+  score: number
+  reason?: string
+}
+
+export interface AskDataMetricBindingVO {
+  status: "RESOLVED" | "AMBIGUOUS" | "NO_EXACT" | string
+  asset_id?: string
+  tier?: number
+  candidates: AskDataMetricCandidateVO[]
+}
+
+export interface AskDataAssetBindingVO {
+  asset_id: string
+  reason?: string
+}
+
+export interface AskDataTimeBindingVO {
+  asset_id: string
+  grain?: "day" | "month" | string
+  reason?: string
+}
+
+export interface AskDataFilterBindingVO {
+  term: string
+  status: "BOUND" | "UNRESOLVED" | string
+  metric_asset_id?: string
+  predicate_id?: string
+  rule_asset_id?: string
+  rule_code?: string
   evidence_refs?: string[]
 }
 
 export interface AskDataRequiredPredicateVO {
-  id?: string
-  scope?: "row_filter" | "time_binding" | string
-  kind?: string
-  required?: boolean
-  required_when?: "filter_term" | "always" | string
-  matched_terms?: string[]
-  rule_asset_id?: string | null
-  rule_code?: string | null
-  target_field?: string | null
-  source_fields?: string[]
-  expression?: string | null
-  expected_value?: number | null
-  evidence_refs?: string[]
+  id: string
+  scope: "row_filter" | "time_binding" | string
+  kind: string
+  required: boolean
+  required_when: "filter_term" | "always" | string
+  matched_terms: string[]
+  rule_asset_id: string
+  rule_code: string
+  target_field: string
+  source_fields: string[]
+  expression: string
+  expected_value: number
+  evidence_refs: string[]
 }
 
-export interface AskDataSlotResolutionVO {
-  applied?: boolean
-  graph?: AskDataGraphStatsVO | null
-  resolved_metric?: string | null
-  resolved_metric_tier?: number | null
-  ambiguous?: boolean
-  ambiguous_metrics?: string[]
-  resolved_rule?: string | null
-  resolved_dimensions?: string[]
-  resolved_time_field?: string | null
-  resolved_measure_fields?: string[]
-  unresolved_terms?: string[]
-  no_exact_metric?: boolean | null
-  effective_keywords?: string[]
-  keywords_source?: string
-  resolved_filters?: AskDataResolvedFilterVO[]
-  unresolved_filters?: string[]
-  required_predicates?: AskDataRequiredPredicateVO[]
-  warnings?: AskDataWarningVO[]
+export interface AskDataResolutionVO {
+  applied: boolean
+  intent?: "metric_query" | "cleaning_query" | "table_field_query" | "unknown" | string
+  graph: AskDataGraphStatsVO
+  metric?: AskDataMetricBindingVO
+  rule?: AskDataAssetBindingVO
+  time_field?: AskDataTimeBindingVO
+  dimensions: AskDataAssetBindingVO[]
+  measure_fields: AskDataAssetBindingVO[]
+  filters: AskDataFilterBindingVO[]
+  predicates: AskDataRequiredPredicateVO[]
+  unresolved_terms: string[]
+}
+
+export interface AskDataKeywordsVO {
+  effective: string[]
+  source: "slots" | "merged" | "request" | "none" | string
 }
 
 export interface AskDataWarningVO {
@@ -230,34 +274,169 @@ export interface AskDataChainEdgeVO {
   relation: string
 }
 
-export interface AskDataHitVO {
-  asset_id: string
-  asset_version?: number
-  asset_type: string
-  score?: number
-  score_detail?: Record<string, unknown>
-  retrieval_mode?: string
-  anchors?: Array<Record<string, unknown>>
-  chain?: AskDataChainNodeVO[]
-  edges?: AskDataChainEdgeVO[]
+export interface AskDataHitScoreVO {
+  final: number
+  basis: "graph_confidence" | "semantic_weighted" | string
+  graph_confidence?: number
+  semantic?: number
+  vector?: number
+  ontology_boost?: number
+  measure_conflict_penalty?: number
+  keyword_boost?: number
 }
 
-export interface AskDataLaneStatVO {
-  ms?: number
-  hits?: number
-  status?: string
+export interface AskDataKeywordEvidenceVO {
+  coverage: number
+  hit_count: number
+  gated: boolean
+  used: string[]
 }
+
+export interface AskDataAnchorVO {
+  asset_id: string
+  asset_version: number
+  asset_type: string
+  score: number
+  source: "graph" | "vector" | string
+}
+
+export interface AskDataHitVO {
+  asset_id: string
+  asset_version: number
+  asset_type: string
+  source: "graph" | "vector" | string
+  role: "metric" | "rule" | "time_field" | "dimension_field" | "measure_field" | "semantic" | string
+  score: AskDataHitScoreVO
+  keyword?: AskDataKeywordEvidenceVO
+  anchors: AskDataAnchorVO[]
+  chain: AskDataChainNodeVO[]
+  edges: AskDataChainEdgeVO[]
+}
+
+// 命中资产本体定义（asset_definitions，按 asset_type 判别）
+
+export interface AskDataMetricComputationVO {
+  kind?: string
+  fn?: string
+  from_fields?: string[]
+  formula?: string
+  operands?: Record<string, AskDataMetricComputationVO>
+}
+
+export interface AskDataTimeBindingDefinitionVO {
+  event_time_field?: string
+  event_time_role?: string
+  grain?: string
+  timezone?: string
+  boundary?: string
+  time_field_source?: string
+}
+
+export interface AskDataRequiredFiltersVO {
+  cleaning_code?: string
+  cleaning_version?: string
+}
+
+export interface AskDataMetricDefinitionVO {
+  asset_type: "metric"
+  name?: string
+  aliases?: string[]
+  unit?: string
+  grain?: string
+  source_table?: string
+  caliber?: string
+  definition?: string
+  remark?: string
+  indicator_kind?: string
+  additivity?: string
+  direction?: string
+  computation?: AskDataMetricComputationVO
+  computation_basis?: string
+  time_binding?: AskDataTimeBindingDefinitionVO
+  query_semantics?: Record<string, unknown>
+  required_filters?: AskDataRequiredFiltersVO
+  drill_paths?: Array<Record<string, unknown>>
+  from_fields?: string[]
+  derived_from?: string[]
+  uses_cleaning?: string[]
+  sliceable_by?: string[]
+}
+
+export interface AskDataRuleDefinitionVO {
+  asset_type: "rule"
+  sql?: string
+}
+
+export interface AskDataUniqueKeyDefinitionVO {
+  name?: string
+  fields?: string[]
+  source?: string
+  confidence?: string
+  enforced?: boolean
+}
+
+export interface AskDataForeignKeyDefinitionVO {
+  name?: string
+  fields?: string[]
+  ref_table?: string
+  ref_fields?: string[]
+}
+
+export interface AskDataTableDefinitionVO {
+  asset_type: "table"
+  table_name?: string
+  comment?: string
+  engine?: string
+  primary_key?: string[]
+  unique_keys?: AskDataUniqueKeyDefinitionVO[]
+  foreign_keys?: AskDataForeignKeyDefinitionVO[]
+}
+
+export interface AskDataEnumValueDefinitionVO {
+  code: string
+  label?: string
+  description?: string
+}
+
+export interface AskDataFieldDefinitionVO {
+  asset_type: "field"
+  field_name?: string
+  field_type?: string
+  comment?: string
+  enum_values?: AskDataEnumValueDefinitionVO[]
+  is_primary_key?: boolean
+  is_partition?: boolean
+  nullable?: boolean
+  ordinal?: number
+  referenced_table?: string
+  referenced_column?: string
+  constraints?: Record<string, unknown>
+  aliases?: string[]
+  sensitivity_level?: string
+}
+
+export interface AskDataMinimalDefinitionVO {
+  asset_type: "metric" | "rule" | "table" | "field" | string
+  [key: string]: unknown
+}
+
+export type AskDataAssetDefinitionVO =
+  | AskDataMetricDefinitionVO
+  | AskDataRuleDefinitionVO
+  | AskDataTableDefinitionVO
+  | AskDataFieldDefinitionVO
+  | AskDataMinimalDefinitionVO
 
 export interface AskDataSearchResponseVO {
   publish_version: number
   query?: string
-  status: string
-  deny_reason?: string | null
-  retrieval_mode?: string
-  slot_resolution?: AskDataSlotResolutionVO | null
-  warnings?: AskDataWarningVO[]
-  hits?: AskDataHitVO[]
-  lane_stats?: Record<string, unknown>
+  outcome: AskDataOutcomeVO
+  retrieval: AskDataRetrievalVO
+  resolution: AskDataResolutionVO
+  keywords: AskDataKeywordsVO
+  warnings: AskDataWarningVO[]
+  hits: AskDataHitVO[]
+  asset_definitions: Record<string, AskDataAssetDefinitionVO>
 }
 
 // ── SQL 校验（/ontology/v2/sql/validate，SqlParseController）────────────
@@ -752,7 +931,7 @@ export class OntologyClient {
     const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
     if (!ok) {
       const body = parsed && typeof parsed === "object" ? parsed as {
-        error?: { code?: unknown; message?: unknown }
+        error?: { code?: unknown; message?: unknown; trace_id?: unknown }
         code?: unknown
         message?: unknown
       } : {}
@@ -760,10 +939,11 @@ export class OntologyClient {
         : typeof body.code === "string" ? body.code : undefined
       const message = typeof body.error?.message === "string" ? body.error.message
         : typeof body.message === "string" ? body.message : `HTTP ${status}`
+      const traceId = typeof body.error?.trace_id === "string" ? body.error.trace_id : undefined
       throw new ToolFailure(
         ErrCodes.ONT_BACKEND_ERROR,
         `POST ${path} 失败${code ? `（${code}）` : ""}：${message}`,
-        { details: { httpStatus: status, code, raw: parsed } },
+        { details: { httpStatus: status, code, ...(traceId ? { traceId } : {}), raw: parsed } },
       )
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {

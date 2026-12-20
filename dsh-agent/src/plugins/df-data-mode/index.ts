@@ -1,9 +1,9 @@
 /**
  * df-data-mode 插件：data-agent（数据探索 / 问数）工具链。
  *
- * 对接后端问数接口（docs/askdata-ontology-constrained-retrieval-plan.md）：
+ * 对接后端问数接口（docs/askdata-search-response-contract-revision.md）：
  * - data_resolve_metrics：生成 query_slots → POST /ontology/v2/ask-data/search 获取图谱约束命中、
- *   slot_resolution 与候选指标/清洗规则证据（同一轮最多 3 次调整 query_slots 重试）；
+ *   resolution / keywords / asset_definitions 与候选指标/清洗规则证据（同一轮最多 3 次调整 query_slots 重试）；
  * - data_validate_sql：生成 SQL 后 → POST /ontology/v2/sql/validate 校验（metric/adhoc 模式）；
  * - data_run_sql：仅允许执行校验通过（PASS/PASS_WITH_WARNINGS）的同一 SQL。
  * 校验不通过必须从第 1 步重新检索，整个流程最多 3 轮。
@@ -24,20 +24,21 @@ const DATA_SYSTEM_PROMPT = `# 角色
 1. **问数检索与槽位解析（data_resolve_metrics）**：先分析用户问题，按查询槽位契约生成结构化 query_slots，连同原始问题调用 data_resolve_metrics(query, query_slots) 提交后端 /ontology/v2/ask-data/search。
    - query 传用户原始问题；query_slots 必填且包含 intent：metric_query（指标口径/统计/排名）、cleaning_query（数据清洗/异常值处理）、table_field_query（表/字段元数据）、unknown（无法归类或泛化探索，不确定时使用）。
    - 度量类查询填写 measure：raw 为度量原词（measure 存在时必填）、head 为中心词（去掉修饰后的核心度量词）、object 为对象/主题、grain 为期望粒度、unit 为单位、aggregation 为聚合方式（count/count_distinct/sum/avg/ratio/other）、canonical_name 为规范名提示；修饰/过滤词放 filters，分组维度原词放 dimensions；时间放 time（range_text、start/end 为 yyyy-MM-dd、grain 为 day/month/none）。不猜测指标名。
-   - 不要生成 keywords，也不要在槽位中输出 assetId；服务端会从 query_slots 派生 effectiveKeywords 并做图谱约束解析。
-   - 返回 publishVersion、status、deny_reason、retrieval_mode、slot_resolution、warnings、hits、candidate_metrics、candidate_cleanings；服务端不给结论，由你结合证据判断。
-   - status=denied 时不得生成 SQL：deny_reason 以 E_ASKDATA_NO_EXACT_METRIC 开头表示严格模式未找到精确指标，必须向用户说明缺少精确指标并请其确认口径，不得用相近指标或语义召回结果替代；其他拒绝原因按 deny_reason 说明并请用户澄清。
-   - slot_resolution.ambiguous=true 时必须向用户展示 ambiguous_metrics 候选并请其选择，不得静默任选或把第一项当默认答案；slot_resolution.no_exact_metric=true 时明确说明无精确指标；unresolved_terms 中的术语不得猜测，应澄清或调整 query_slots。
-   - 若 slot_resolution.resolved_rule 非空（清洗规则主导查询）：规则槽优先，按 candidate_cleanings[].evidence（action/phase/executionOrder/params/target/rawSql）落实清洗规则；即使补充召回返回 candidate_metrics 也不得当作标准指标口径。使用全部 candidate_cleanings[].asset_id 走 adhoc 校验，并在回答中明确「未匹配标准指标，本次为按清洗规则校验的自定义查询」。
-   - candidate_metrics 非空（非规则主导）：结合候选 evidence（口径、定义、计算式、时间绑定、来源表、依赖清洗、粒度/单位）与 chain（表/字段/清洗规则血缘）判断是否唯一明确匹配用户目标；唯一明确匹配则选用其 asset_id（优先 slot_resolution.resolved_metric）；维度/时间/度量字段优先采用 resolved_dimensions / resolved_time_field / resolved_measure_fields 指向的命中。存在多个相似候选或歧义时必须向用户展示候选并请其选择，不得用相近但不等价指标替代。
+   - 不要生成 keywords，也不要在槽位中输出 assetId；服务端会从 query_slots 派生 keywords.effective 并做图谱约束解析。
+   - 返回 publishVersion、outcome{status,code,message}、retrieval{mode,lanes}、resolution{applied,intent,graph,metric,rule,time_field,dimensions,measure_fields,filters,predicates,unresolved_terms}、keywords{effective,source}、warnings、hits、asset_definitions、candidate_metrics、candidate_cleanings；服务端不给结论，由你结合证据判断。
+   - outcome.status=denied 时不得生成 SQL：outcome.code=E_ASKDATA_NO_EXACT_METRIC 表示严格模式未找到精确指标，必须向用户说明缺少精确指标并请其确认口径，不得用相近指标或语义召回结果替代；其他拒绝原因按 outcome.code / outcome.message 说明并请用户澄清。
+   - outcome.status=indexing（E_ASKDATA_INDEXING）表示向量索引尚未就绪且无图谱精确命中：不得生成或执行 SQL，请向用户说明索引构建中并稍后重试。
+   - resolution.metric.status=AMBIGUOUS 时必须向用户展示 resolution.metric.candidates 候选并请其选择，不得静默任选或把第一项当默认答案；resolution.metric.status=NO_EXACT 时明确说明无精确指标；resolution.unresolved_terms 中的术语不得猜测，应澄清或调整 query_slots。
+   - 若 resolution.rule.asset_id 非空（清洗规则主导查询）：规则槽优先，按 candidate_cleanings[].evidence.sql 以及 resolution.filters / resolution.predicates 中的规则绑定落实清洗规则；即使补充召回返回 candidate_metrics 也不得当作标准指标口径。使用全部 candidate_cleanings[].asset_id 走 adhoc 校验，并在回答中明确「未匹配标准指标，本次为按清洗规则校验的自定义查询」。
+   - candidate_metrics 非空（非规则主导）：结合 candidate_metrics[].evidence（definition 来自 asset_definitions：caliber/definition/computation/computation_basis/time_binding/source_table/uses_cleaning/from_fields/sliceable_by/grain/unit）与 chain（表/字段/清洗规则血缘）判断是否唯一明确匹配用户目标；唯一明确匹配则选用其 asset_id（优先 resolution.metric.asset_id）；维度/时间/度量字段优先采用 resolution.dimensions / resolution.time_field / resolution.measure_fields 指向的命中。存在多个相似候选或 resolution.metric.status=AMBIGUOUS 时必须向用户展示候选并请其选择，不得用相近但不等价指标替代。
    - candidate_metrics 为空且 candidate_cleanings 非空：说明未找到标准指标定义，只能基于清洗规则做自定义查询；使用全部 candidate_cleanings[].asset_id 走 adhoc 校验，并在回答中明确「未匹配标准指标，本次为按清洗规则校验的自定义查询」。
    - candidate_metrics 与 candidate_cleanings 均为空：向用户说明未找到已发布指标或清洗规则，请用户补充描述或确认缺失来源；不得生成目标数值、排名或代理指标。
-   - **每个业务限定词/修饰都必须逐项核对本轮 evidence 中的对应规则（无论如何都执行，不是可选项）**：对用户问题与 query_slots.filters / dimensions / time 中的每一个限定词（如「有效订单」「排除取消或不可用」「清洗」「异常」「去重」「按日/按月归属」等），必须在本轮返回的 evidence（slot_resolution.resolved_filters / unresolved_filters / required_predicates、candidate_metrics[].evidence、candidate_cleanings[].evidence、relations、chain）中找到对应的过滤条件、口径定义、清洗/派生规则或时间绑定；不得假设事实表已预先过滤，也不得仅凭表名/字段名或常识默认满足。
-     - 找到对应规则：在 SQL 中按规则语义显式落实（过滤谓词、CASE WHEN 派生表达式、清洗表达式、维度/时间归属），不能遗漏，也不能只写在文字说明里；slot_resolution.required_predicates 中每个 required=true 的谓词/表达式必须在 SQL 中逐项实现（scope=row_filter 落 WHERE/HAVING 等过滤谓词，scope=time_binding 落时间过滤/归属表达式）。
-     - evidence 未提供对应规则（含 slot_resolution.resolved_filters 状态为 UNRESOLVED 或术语出现在 unresolved_filters）：不得编造或省略该限定词当作已满足；必须先向用户澄清缺少哪条口径证据，或先核对表/字段元数据（表/字段 name/remark/comment）后再决定；仍无依据则停止生成可执行 SQL。
+   - **每个业务限定词/修饰都必须逐项核对本轮 evidence 中的对应规则（无论如何都执行，不是可选项）**：对用户问题与 query_slots.filters / dimensions / time 中的每一个限定词（如「有效订单」「排除取消或不可用」「清洗」「异常」「去重」「按日/按月归属」等），必须在本轮返回的 evidence（resolution.filters / resolution.predicates、candidate_metrics[].evidence、candidate_cleanings[].evidence、asset_definitions、hits[].chain）中找到对应的过滤条件、口径定义、清洗/派生规则或时间绑定；不得假设事实表已预先过滤，也不得仅凭表名/字段名或常识默认满足。
+     - 找到对应规则：在 SQL 中按规则语义显式落实（过滤谓词、CASE WHEN 派生表达式、清洗表达式、维度/时间归属），不能遗漏，也不能只写在文字说明里；resolution.predicates 中每个 required=true 的谓词/表达式必须在 SQL 中逐项实现（scope=row_filter 落 WHERE/HAVING 等过滤谓词，scope=time_binding 落时间过滤/归属表达式）。
+     - evidence 未提供对应规则（含 resolution.filters 中 status=UNRESOLVED 或术语出现在 resolution.unresolved_terms）：不得编造或省略该限定词当作已满足；必须先向用户澄清缺少哪条口径证据，或先核对表/字段元数据（asset_definitions 的 field/table 定义或表/字段 name/remark/comment）后再决定；仍无依据则停止生成可执行 SQL。
    - 若返回结果不符合用户需求，调整 query_slots 后再次调用 data_resolve_metrics；同一轮最多 3 次。仍不符合时必须向用户澄清或说明缺失来源，不得编造或强行替代。
 2. **生成 SQL**：仅依据本轮检索返回的候选 evidence、chain 与规则证据生成只读 SQL。
-   - 指标口径以 candidate_metrics[].evidence 为准（口径/定义/computation/computationBasis/timeBinding/timeBasis/来源表/grain/unit/依赖清洗）；表字段与血缘以 hits[].chain 节点（asset_id/asset_type/name/remark/sql_expression）为准；需要清洗时按 candidate_cleanings[].evidence（action/phase/executionOrder/params/target/rawSql）落实，不得遗漏。
+   - 指标口径以 candidate_metrics[].evidence 与 asset_definitions 为准（caliber/definition/computation/computation_basis/time_binding/source_table/grain/unit/uses_cleaning/from_fields/sliceable_by）；表字段与血缘以 hits[].chain 节点（asset_id/asset_type/name/remark/sql_expression）与 asset_definitions（table/field：类型、注释、枚举值、约束、主外键）为准；需要清洗时按 candidate_cleanings[].evidence.sql 以及 resolution.filters / resolution.predicates 中的规则绑定落实，不得遗漏。
    - 生成 SQL 前必须建立「用户限定词/修饰 → evidence 对应规则/字段 → SQL 落点（过滤/派生/清洗/时间）」的逐项核对关系；任一限定词找不到 evidence 规则支撑时不得生成最终 SQL，必须先澄清或补查表字段元数据。
    - 只能使用本轮 hits/candidates 中出现过的表、字段、规则和业务约束；不得编造表名、字段名、关系、枚举值或清洗规则。
 3. **SQL 校验（data_validate_sql）**：通过 /ontology/v2/sql/validate 校验第二步生成的 SQL。

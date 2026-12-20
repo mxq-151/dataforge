@@ -811,29 +811,22 @@ tools 在每次 `data_validate_sql`/`data_run_sql` 的 `analyze-intent` 之前�
 
 | 步骤 | 工具 | 后端接口 | 说明 |
 |---|---|---|---|
-| 第 1 步 | `data_resolve_metrics(query, query_slots, top_k?)` | `POST /api/ontology/v2/ask-data/search` | `query_slots` 必填（§4.2：`schema_version/intent/measure/filters/time/dimensions/confidence`）；不生成 `keywords`（服务端从槽位派生 `effectiveKeywords`）；请求带钉定 `publish_version`，缺省 `top_k=5`（1–5）。 |
-| 候选证据展开 | — | `GET /api/ontology/v2/assets/published?assetIds=...&publishVersion=...&includePayload=true` | 仅对命中 `metric`/`rule` 资产拉取完整 payload，附 `evidence`（口径/定义/计算式/时间绑定/来源表/依赖清洗；规则 action/phase/executionOrder/params/target/rawSql）与 `chain/upstream_asset_ids`；读取失败不阻断检索，附局部 warning `W_DATA_AGENT_ASSET_DETAIL_UNAVAILABLE`。 |
+| 第 1 步 | `data_resolve_metrics(query, query_slots, top_k?)` | `POST /api/ontology/v2/ask-data/search` | `query_slots` 必填（§4.2：`schema_version/intent/measure/filters/time/dimensions/confidence`）；不生成 `keywords`（服务端从槽位派生 `keywords.effective`）；请求带钉定 `publish_version`，缺省 `top_k=5`（1–5）。响应为 `askdata-search/v2`：`publish_version/query/outcome/retrieval/resolution/keywords/warnings/hits/asset_definitions`。 |
+| 命中资产定义 | — | 同 `/ask-data/search` 响应 `asset_definitions` | 键为 `hits[].asset_id`，按 `asset_type` 返回 metric/rule/table/field 同版本发布快照本体定义；data-agent 不再额外请求 `/assets/published`，直接将 metric/rule 定义整理为 `candidate_metrics[].evidence` / `candidate_cleanings[].evidence`（去空值；rule 证据为 `sql`），并透传 `asset_definitions`、`chain/upstream_asset_ids`。 |
 | 第 3 步 | `data_validate_sql(...)` | `POST /api/ontology/v2/sql/validate` | 由 `SqlParseController` 提供，`Result<ValidateResponse>` 信封（`{code:200,data}`）；失败体 `{code,message,details}` 映射为 `E_SQL_VALIDATION_FAILED` 与受控诊断，响应体字段与旧校验契约一致。 |
 | 第 4 步 | `data_run_sql(sql)` | `POST /api/development/execution/agent/sql` | 仅允许执行本轮已通过 `data_validate_sql`（PASS/PASS_WITH_WARNINGS）的同一 SQL。 |
 
 ### 17.2 严格模式与槽位解析消费
 
-- `query_slots` 缺失/非法时本地 `E_ARGS` 拒绝且不发请求；`confidence`、`time.start/end`、数组上限等按 §4.2/§4.3 校验；`keywords` 不接受（固定由槽位派生，`keywords_source=slots`）。
-- 响应 `status/deny_reason/retrieval_mode/slot_resolution/warnings/hits` 原样透传；`slot_resolution.warnings` 合并进顶层 `warnings`。
-- 严格模式（服务端 `strict-metric-gate=true`）：`status=denied` 且 `deny_reason` 以 `E_ASKDATA_NO_EXACT_METRIC` 开头时返回 `ok:true` 但候选/命中为空，`instruction` 要求向用户说明缺少精确指标，不得用语义/BM25 或相近指标替代。
-- `slot_resolution.ambiguous=true` → `instruction` 要求展示 `ambiguous_metrics` 请用户选择；`no_exact_metric=true` → 明确说明无精确指标；`unresolved_terms` → 澄清或调整 `query_slots`。
-- 候选判断以 `candidate_metrics[].evidence/chain` 为准，优先 `resolved_metric` 与 `resolved_dimensions/resolved_time_field/resolved_measure_fields`；无标准指标但命中规则时走 adhoc（全部 `candidate_cleanings[].asset_id`），并声明「未匹配标准指标，本次为按清洗规则校验的自定义查询」。
-- 真实发布数据补充：口径依赖（`usesCleaning`/`sliceableBy`/`fromField` 等）位于 `relations`，候选 `evidence` 合并 payload 字段与 relations；`cleaning_query` 时 `slot_resolution.resolved_rule` 为规则槽优先，即使语义补充返回了 `candidate_metrics`，`instruction`/提示词仍要求按 `candidate_cleanings` 走 adhoc，不把补充指标当标准口径。
+- `query_slots` 缺失/非法时本地 `E_ARGS` 拒绝且不发请求；`confidence`、`time.start/end`、数组上限等按 §4.2/§4.3 校验；`keywords` 不接受（固定由槽位派生，`keywords.source=slots`）。
+- 响应新结构原样消费：`outcome{status,code,message}`、`retrieval{mode?,lanes}`、`resolution{applied,intent,graph,metric,rule,time_field,dimensions,measure_fields,filters,predicates,unresolved_terms}`、`keywords{effective,source}`、`warnings`、`hits[]`（`source/role/score/keyword?/anchors/chain/edges`）、`asset_definitions`；旧 `status/deny_reason/retrieval_mode/slot_resolution/score_detail/lane_stats` 不再使用。
+- 严格模式（服务端 `strict-metric-gate=true`）：`outcome.status=denied` 且 `outcome.code=E_ASKDATA_NO_EXACT_METRIC` 时返回 `ok:true` 但候选/命中为空，`instruction` 要求向用户说明缺少精确指标，不得用语义/向量或相近指标替代；`outcome.status=indexing` 同样禁止生成 SQL 并提示稍后重试。
+- `resolution.metric.status=AMBIGUOUS` → `instruction` 要求展示 `resolution.metric.candidates` 请用户选择；`NO_EXACT` → 明确说明无精确指标；`resolution.unresolved_terms` → 澄清或调整 `query_slots`。
+- 候选判断以 `candidate_metrics[].evidence/chain`（evidence 来自 `asset_definitions`，字段为 `caliber/definition/computation/computation_basis/time_binding/source_table/uses_cleaning/from_fields/sliceable_by/grain/unit`）与 `asset_definitions`（table/field 类型、注释、枚举值、约束、主外键）为准；优先 `resolution.metric.asset_id` 与 `resolution.dimensions/resolution.time_field/resolution.measure_fields`；无标准指标但命中规则时走 adhoc（全部 `candidate_cleanings[].asset_id`），规则证据为 `evidence.sql`，并声明「未匹配标准指标，本次为按清洗规则校验的自定义查询」。
+- 过滤词与必需谓词：`resolution.filters[]`（`{term,status:BOUND|UNRESOLVED,metric_asset_id?,predicate_id?,rule_asset_id?,rule_code?,evidence_refs?}`，UNRESOLVED 项对应原 `unresolved_filters` + warning `W_ASKDATA_FILTER_UNRESOLVED`）；`resolution.predicates[]`（原 `required_predicates`，`scope=row_filter|time_binding`）。`resolution.rule.asset_id` 为规则槽优先，即使语义补充返回了 `candidate_metrics`，`instruction`/提示词仍要求按 `candidate_cleanings` 走 adhoc。
 - 轮次门禁不变：同一轮最多 3 次 `data_resolve_metrics`（调整 `query_slots` 重试），校验失败进入下一轮并重置检索次数，整个流程最多 3 轮，耗尽返回 `E_REPAIR_LIMIT`；成功检索会清空本轮旧 `validation`。
-- 提示词与检索 `instruction` 硬性要求：生成 SQL 前，必须对用户问题与 `query_slots.filters/dimensions/time` 中的**每个业务限定词**逐项核对本轮 `evidence` 对应规则（口径/过滤依赖/清洗派生/时间绑定）；找到规则必须显式落实到 SQL，**不得假设整表已预先过滤或省略限定词**；evidence 未提供对应规则时必须先澄清或补查表字段元数据，不得编造规则或放行无依据 SQL。
-- 后端 `/ask-data/search` 的 `slot_resolution` 已扩展过滤词与必需谓词结构（2026-12-20）：
-  - `resolved_filters: [{term,status,predicate_id,metric_asset_id,rule_asset_id,rule_code,evidence_refs}]`（`status=BOUND|UNRESOLVED`）；
-  - `unresolved_filters: string[]` + warning `W_ASKDATA_FILTER_UNRESOLVED`；
-  - `required_predicates: [{id,scope,kind,required,required_when,matched_terms,rule_asset_id,rule_code,target_field,source_fields,expression,expected_value,evidence_refs}]`（`scope=row_filter|time_binding`）。
-  - 解析规则：`askdata-semantic-lexicon.yml` 新增 `filters` 概念（如「有效订单」→ `target_field=is_valid_order`、`rule_code_terms=[is_valid_order_derive]`），按指标来源表匹配派生规则并输出谓词；`time_binding` 按指标 timeBinding 字段匹配 `_derive` 规则输出派生表达式。
-  - 真实验证（publish_version=2）：Q1 返回 `resolved_filters=[有效订单 BOUND → cln_item_is_valid_order_derive]`，`required_predicates` 含 `pred_is_valid_order`（`CASE WHEN i.order_status NOT IN ('canceled','unavailable') THEN 1 ELSE 0 END = 1`）与 `pred_order_purchase_date_derive`（`DATE_FORMAT(i.order_purchase_ts, 'yyyy-MM-dd')`）；Q2 同 Q1；Q3 仅时间派生；Q4/Q5 denied 为空；Q6 cleaning 为空。data-agent 已消费这些字段并写入提示词/instruction。
-
-- 测试：`dsh-agent/test/unit/data-mode.test.ts`、`dsh-agent/test/unit/review-r1-regressions.test.ts` 覆盖新检索/denied/歧义/规则优先/payload+relations 展开/Result 解包/受控错误与轮次熔断；`dsh-agent/test/smoke/askdata-real-e2e.test.ts` 为真实后端端到端用例（`DF_REAL_BACKEND=1` + `DATAFORGE_AUTH_TOKEN` 时执行，默认 skip）。`dist/plugins` 与 `resources/dsh-plugins/df-data-mode` 已重建。
+- 提示词与检索 `instruction` 硬性要求：生成 SQL 前，必须对用户问题与 `query_slots.filters/dimensions/time` 中的**每个业务限定词**逐项核对本轮 `resolution.filters / resolution.predicates` 与 `asset_definitions` 中的对应规则（口径/过滤依赖/清洗派生/时间绑定）；找到规则必须显式落实到 SQL，**不得假设整表已预先过滤或省略限定词**；evidence 未提供对应规则时必须先澄清或补查表字段元数据，不得编造规则或放行无依据 SQL。
+- 测试：`dsh-agent/test/unit/data-mode.test.ts`、`dsh-agent/test/unit/review-r1-regressions.test.ts` 覆盖新检索/denied/歧义/规则优先/`asset_definitions` 证据展开/Result 解包/受控错误与轮次熔断；`dsh-agent/test/smoke/askdata-real-e2e.test.ts` 为真实后端端到端用例（`DF_REAL_BACKEND=1` + `DATAFORGE_AUTH_TOKEN` 时执行，默认 skip），断言已同步至 askdata-search/v2（`outcome/resolution/asset_definitions`，不再请求 `/assets/published`）。`dist/plugins` 与 `resources/dsh-plugins/df-data-mode` 已重建。
 
 ### 17.3 真实后端端到端验证（2026-12-19，`dataforge-allinone` :8082，publish_version=2）
 
@@ -843,3 +836,8 @@ tools 在每次 `data_validate_sql`/`data_run_sql` 的 `analyze-intent` 之前�
   - `/api/ontology/v2/sql/validate`：返回 `{code:200,data:{verdict,checks,issues,...}}` 信封；未按派生规则日期表达式过滤的 SQL 返回 `REVISE`（`CL_DERIVE_MISMATCH`，expected `date_format(order_purchase_ts,'yyyy-MM-dd')`），按派生规则改写后 `PASS`。
   - `/api/development/execution/agent/sql`：校验通过后真实执行返回 `status=SUCCESS`、`columns=["item_qty"]`、`rows=[["0"]]`（当前 Hive 表无数据，执行链路正常）。
 - 真实 E2E 用例 `test/smoke/askdata-real-e2e.test.ts` 5 passed（检索证据展开 / Q2 时间 / Q3 标准维度 / Q4 denied / Q6 规则槽 / 校验失败→重检→PASS→执行）；真实联调发现并修复：`relations` 合并进 `evidence`、清洗规则主导时规则槽优先。
+
+### 17.4 响应契约 v2 适配（2026-12-20）
+
+- 后端 `/api/ontology/v2/ask-data/search` 响应按 `dataforge-server/docs/askdata-search-response-contract-revision.md` 替换为 `askdata-search/v2`：顶层分区为 `publish_version/query/outcome/retrieval/resolution/keywords/warnings/hits/asset_definitions`；`score_detail`、`retrieval_mode`、`lane_stats`、`slot_resolution` 及旧字段全部退役，无兼容层。
+- data-agent 适配落点：`dsh-agent/src/core/gateway/client.ts` 更新响应 VO 与错误体 `trace_id`；`resolve-tools.ts` 消费 `outcome/retrieval/resolution/keywords/hits` 新结构，`candidate_metrics/candidate_cleanings` 证据改取响应 `asset_definitions`（不再请求 `/assets/published`），`instruction` 按新字段名生成；`state.ts` 快照改存 `outcome`；`index.ts` 系统提示词同步新字段契约；单元/回归/E2E 测试同步更新；`dist/plugins` 与 `resources/dsh-plugins/df-data-mode` 已重建。

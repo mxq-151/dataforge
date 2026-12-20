@@ -101,18 +101,16 @@ function metricHit(overrides: Record<string, unknown> = {}): Record<string, unkn
     asset_id: METRIC_ID,
     asset_version: 3,
     asset_type: "metric",
-    score: 1,
-    retrieval_mode: "graph",
-    score_detail: {
-      graph_match: true,
-      graph_role: "metric",
-      graph_tier: 1,
-      graph_confidence: 1,
-      graph_match_reason: "grain=订单商品行;unit=件;alias=商品数",
-      graph_locked: true,
-      exact_metric: true,
-      semantic_score: 1,
-    },
+    source: "graph",
+    role: "metric",
+    score: { final: 1, basis: "graph_confidence", graph_confidence: 1 },
+    anchors: [{
+      asset_id: METRIC_ID,
+      asset_version: 3,
+      asset_type: "metric",
+      score: 1,
+      source: "graph",
+    }],
     chain: [
       {
         asset_id: METRIC_ID,
@@ -151,15 +149,16 @@ function cleanHit(overrides: Record<string, unknown> = {}): Record<string, unkno
     asset_id: CLEAN_ID,
     asset_version: 2,
     asset_type: "rule",
-    score: 0.95,
-    retrieval_mode: "graph",
-    score_detail: {
-      graph_match: true,
-      graph_role: "rule",
-      graph_confidence: 0.95,
-      graph_match_reason: "cleaning_intent;amount",
-      graph_locked: true,
-    },
+    source: "graph",
+    role: "rule",
+    score: { final: 0.95, basis: "graph_confidence", graph_confidence: 0.95 },
+    anchors: [{
+      asset_id: CLEAN_ID,
+      asset_version: 2,
+      asset_type: "rule",
+      score: 0.95,
+      source: "graph",
+    }],
     chain: [
       {
         asset_id: CLEAN_ID,
@@ -183,29 +182,82 @@ function cleanHit(overrides: Record<string, unknown> = {}): Record<string, unkno
   }
 }
 
+function metricDefinition(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    asset_type: "metric",
+    name: "商品件数",
+    aliases: ["销量"],
+    unit: "件",
+    grain: "订单商品行",
+    source_table: "dws_olist_order_d",
+    caliber: "有效订单（排除取消/不可用）的商品行数量",
+    definition: "有效订单中的商品件数",
+    computation: {
+      kind: "agg",
+      fn: "count",
+      from_fields: ["table:hive/olist_dwd/dwd_olist_order_item_fact_d/order_item_id"],
+    },
+    computation_basis: "COUNT(DISTINCT t.order_item_id)",
+    time_binding: {
+      event_time_field: "table:hive/olist_dwd/dwd_olist_order_item_fact_d/order_purchase_date",
+      event_time_role: "transaction_time",
+      grain: "day",
+    },
+    required_filters: { cleaning_code: "cln_status_valid", cleaning_version: "v4" },
+    from_fields: ["table:hive/olist_dwd/dwd_olist_order_item_fact_d/order_item_id"],
+    uses_cleaning: ["cleaning:hive/olist_ods/olist_orders/rs_olist/v4/cln_status_time_consistency"],
+    sliceable_by: ["table:hive/olist_dim/dim_olist_product/product_category_en"],
+    derived_from: [],
+    remark: "有效订单商品件数",
+    ...overrides,
+  }
+}
+
+function ruleDefinition(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    asset_type: "rule",
+    sql: "CASE WHEN t.price < 0 THEN NULL ELSE t.price END",
+    ...overrides,
+  }
+}
+
 function searchResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     publish_version: 42,
     query: "2018上半年有效订单商品数怎么算",
-    status: "ok",
-    deny_reason: null,
-    retrieval_mode: "graph+vector",
-    slot_resolution: {
+    outcome: { status: "ok" },
+    retrieval: {
+      mode: "graph+vector",
+      lanes: {
+        doc: { ms: 14.2, hits: 10, status: "ok" },
+        rule: { ms: 13.8, hits: 0, status: "ok" },
+      },
+    },
+    resolution: {
       applied: true,
-      graph: { ms: 12.4, candidates: 2, status: "HIT" },
-      resolved_metric: METRIC_ID,
-      resolved_metric_tier: 1,
-      ambiguous: false,
-      ambiguous_metrics: [],
-      resolved_rule: null,
-      resolved_dimensions: [],
-      resolved_time_field: null,
-      resolved_measure_fields: ["field:hive/olist_dws/dws_olist_order_d/valid_item_qty"],
-      unresolved_terms: [],
-      no_exact_metric: false,
-      effective_keywords: ["有效订单商品数", "商品数", "商品件数", "商品", "有效订单"],
-      keywords_source: "slots",
-      resolved_filters: [{
+      intent: "metric_query",
+      graph: { status: "HIT", ms: 12.4, candidates: 2 },
+      metric: {
+        status: "RESOLVED",
+        asset_id: METRIC_ID,
+        tier: 1,
+        candidates: [{
+          asset_id: METRIC_ID,
+          tier: 1,
+          score: 0.98,
+          reason: "grain=订单商品行;unit=件;alias=商品数",
+        }],
+      },
+      time_field: {
+        asset_id: "table:hive/olist_dwd/dwd_olist_order_item_fact_d/order_purchase_date",
+        grain: "month",
+        reason: "timeBasis match;transaction_time",
+      },
+      dimensions: [],
+      measure_fields: [
+        { asset_id: "table:hive/olist_dws/dws_olist_order_d/valid_item_qty", reason: "field=valid_item_qty;comment=有效商品件数" },
+      ],
+      filters: [{
         term: "有效订单",
         status: "BOUND",
         metric_asset_id: METRIC_ID,
@@ -214,8 +266,7 @@ function searchResponse(overrides: Record<string, unknown> = {}): Record<string,
         rule_code: "cln_item_is_valid_order_derive",
         evidence_refs: ["cleaning:hive/olist_dwd/dwd_olist_order_item_fact_d/rs_olist/v1/cln_item_is_valid_order_derive#rawSql"],
       }],
-      unresolved_filters: [],
-      required_predicates: [{
+      predicates: [{
         id: "pred_is_valid_order",
         scope: "row_filter",
         kind: "derive_flag_equals",
@@ -230,68 +281,16 @@ function searchResponse(overrides: Record<string, unknown> = {}): Record<string,
         expected_value: 1,
         evidence_refs: ["cleaning:hive/olist_dwd/dwd_olist_order_item_fact_d/rs_olist/v1/cln_item_is_valid_order_derive#rawSql"],
       }],
-      warnings: [],
+      unresolved_terms: [],
     },
+    keywords: { effective: ["有效订单商品数", "商品数", "商品件数", "商品", "有效订单"], source: "slots" },
     warnings: [],
     hits: [metricHit()],
-    lane_stats: {},
-    ...overrides,
-  }
-}
-
-function publishedResponse(overrides: { records?: Array<Record<string, unknown>> } = {}): Record<string, unknown> {
-  return {
-    code: 200,
-    message: "操作成功",
-    data: {
-      publishVersion: 42,
-      records: overrides.records ?? [
-        {
-          assetId: METRIC_ID,
-          entityType: "Metric",
-          assetVersion: 3,
-          publishVersion: 42,
-          payload: {
-            payload: {
-              name: "商品件数",
-              code: "olist_m10_item_qty",
-              definition: "有效订单中的商品件数",
-              caliber: "有效订单（排除取消/不可用）的商品行数量",
-              grain: "订单商品行",
-              unit: "件",
-              computationBasis: "COUNT(DISTINCT t.order_item_id)",
-              timeBasis: "按订单下单日归属",
-              sourceTable: "dws_olist_order_d",
-              dependsOnCleaning: "cln_status_valid,cln_item_valid",
-            },
-            relations: {
-              fromField: ["field:hive/olist_dwd/dwd_olist_order_item_fact_d/order_item_id"],
-              usesCleaning: ["cleaning:hive/olist_ods/olist_orders/rs_olist/v4/cln_status_time_consistency"],
-              sliceableBy: ["field:hive/olist_dim/dim_olist_product/product_category_en"],
-            },
-          },
-        },
-        {
-          assetId: CLEAN_ID,
-          entityType: "CleaningRule",
-          assetVersion: 2,
-          publishVersion: 42,
-          payload: {
-            payload: {
-              name: "金额非法值置空",
-              ruleCode: "cln_amount_invalid_nullify",
-              action: "nullify",
-              phase: "clean-value",
-              executionOrder: 10,
-              target: { fields: ["field:hive/olist_dwd/dwd_olist_order_item_fact_d/price"] },
-              rawSql: "CASE WHEN t.price < 0 THEN NULL ELSE t.price END",
-              sourceTable: "dwd_olist_order_item_fact_d",
-            },
-            relations: {},
-          },
-        },
-      ],
+    asset_definitions: {
+      [METRIC_ID]: metricDefinition(),
+      [CLEAN_ID]: ruleDefinition(),
     },
+    ...overrides,
   }
 }
 
@@ -457,15 +456,18 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("/ontology/v2/ask-data/search")
     expect(prompt).toContain("/ontology/v2/sql/validate")
     expect(prompt).toContain("query_slots")
-    expect(prompt).toContain("slot_resolution")
+    expect(prompt).toContain("outcome.status=denied")
+    expect(prompt).toContain("outcome.code=E_ASKDATA_NO_EXACT_METRIC")
     expect(prompt).toContain("E_ASKDATA_NO_EXACT_METRIC")
+    expect(prompt).toContain("resolution.metric.status=AMBIGUOUS")
+    expect(prompt).toContain("resolution.filters")
+    expect(prompt).toContain("resolution.predicates")
+    expect(prompt).toContain("asset_definitions")
     expect(prompt).toContain("不要生成 keywords")
     expect(prompt).toContain("每个业务限定词")
     expect(prompt).toContain("无论如何都执行")
     expect(prompt).toContain("不得假设事实表已预先过滤")
     expect(prompt).toContain("不得假设整表已按要求过滤")
-    expect(prompt).toContain("required_predicates")
-    expect(prompt).toContain("unresolved_filters")
     expect(prompt).toContain("UNRESOLVED")
     expect(prompt).toContain("最多 3 轮")
     expect(prompt).not.toContain("中文关键词不超过 4 个字")
@@ -476,11 +478,10 @@ describe("data-agent 输出约束与提示词", () => {
   })
 })
 
-describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload 展开）", () => {
-  it("提交 query 与 query_slots（不传 keywords），展开候选 payload 并保存检索结论", async () => {
+describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definitions 证据）", () => {
+  it("提交 query 与 query_slots（不传 keywords），消费 outcome/retrieval/resolution/keywords/asset_definitions 并保存检索结论", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
@@ -489,19 +490,19 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload �
       ok: true,
       publishVersion: 42,
       datasource: "dw_hive_prod",
-      status: "ok",
-      deny_reason: null,
-      retrieval_mode: "graph+vector",
+      outcome: { status: "ok" },
+      retrieval: { mode: "graph+vector", lanes: { doc: { status: "ok" }, rule: { status: "ok" } } },
+      keywords: { source: "slots" },
       round: 1,
       resolveAttempt: 1,
       remainingResolveAttempts: 2,
     })
-    expect(result.data?.slot_resolution).toMatchObject({
-      resolved_metric: METRIC_ID,
-      resolved_metric_tier: 1,
-      ambiguous: false,
-      no_exact_metric: false,
-      keywords_source: "slots",
+    expect(result.data?.resolution).toMatchObject({
+      applied: true,
+      intent: "metric_query",
+      graph: { status: "HIT" },
+      metric: { status: "RESOLVED", asset_id: METRIC_ID, tier: 1 },
+      unresolved_terms: [],
     })
     expect(lastBodyFor("/ontology/v2/ask-data/search")).toEqual({
       query: "2018上半年有效订单商品数怎么算",
@@ -531,58 +532,116 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload �
     expect(candidates).toHaveLength(1)
     expect(candidates[0]).toMatchObject({
       asset_id: METRIC_ID,
+      asset_version: 3,
       asset_type: "metric",
       name: "商品件数",
-      score_detail: { graph_role: "metric", graph_tier: 1, graph_locked: true, exact_metric: true },
+      source: "graph",
+      role: "metric",
+      score: { final: 1, basis: "graph_confidence", graph_confidence: 1 },
       evidence: {
         name: "商品件数",
         grain: "订单商品行",
         unit: "件",
-        computationBasis: "COUNT(DISTINCT t.order_item_id)",
-        sourceTable: "dws_olist_order_d",
-        dependsOnCleaning: "cln_status_valid,cln_item_valid",
+        computation: { kind: "agg", fn: "count" },
+        computation_basis: "COUNT(DISTINCT t.order_item_id)",
+        source_table: "dws_olist_order_d",
+        time_binding: { event_time_field: "table:hive/olist_dwd/dwd_olist_order_item_fact_d/order_purchase_date" },
+        required_filters: { cleaning_code: "cln_status_valid", cleaning_version: "v4" },
+        uses_cleaning: ["cleaning:hive/olist_ods/olist_orders/rs_olist/v4/cln_status_time_consistency"],
+        sliceable_by: ["table:hive/olist_dim/dim_olist_product/product_category_en"],
+        from_fields: ["table:hive/olist_dwd/dwd_olist_order_item_fact_d/order_item_id"],
       },
     })
-    expect((candidates[0].evidence as Record<string, unknown>).usesCleaning).toEqual([
-      "cleaning:hive/olist_ods/olist_orders/rs_olist/v4/cln_status_time_consistency",
-    ])
-    expect((candidates[0].evidence as Record<string, unknown>).sliceableBy).toEqual([
-      "field:hive/olist_dim/dim_olist_product/product_category_en",
-    ])
+    expect((candidates[0].evidence as Record<string, unknown>).derived_from).toBeUndefined()
     expect(candidates[0].upstream_asset_ids).toContain("field:hive/olist_dws/dws_olist_order_d/valid_item_qty")
     expect((candidates[0].chain as unknown[]).length).toBe(3)
 
-    const publishedCalls = calls.filter(call => call.url.includes("/ontology/v2/assets/published"))
-    expect(publishedCalls).toHaveLength(1)
-    const publishedUrl = new URL(publishedCalls[0].url)
-    expect(publishedUrl.searchParams.get("publishVersion")).toBe("42")
-    expect(publishedUrl.searchParams.get("includePayload")).toBe("true")
-    expect(publishedUrl.searchParams.get("assetIds")).toBe(METRIC_ID)
+    const definitions = result.data?.asset_definitions as Record<string, Record<string, unknown>>
+    expect(definitions[METRIC_ID]).toMatchObject({
+      asset_type: "metric",
+      name: "商品件数",
+      source_table: "dws_olist_order_d",
+      uses_cleaning: ["cleaning:hive/olist_ods/olist_orders/rs_olist/v4/cln_status_time_consistency"],
+    })
+    expect(definitions[CLEAN_ID]).toMatchObject({
+      asset_type: "rule",
+      sql: "CASE WHEN t.price < 0 THEN NULL ELSE t.price END",
+    })
+    const hits = result.data?.hits as Array<Record<string, unknown>>
+    expect(hits[0]).toMatchObject({
+      asset_id: METRIC_ID,
+      source: "graph",
+      role: "metric",
+      score: { final: 1, basis: "graph_confidence", graph_confidence: 1 },
+      anchors: [expect.objectContaining({ asset_id: METRIC_ID, source: "graph" })],
+    })
+    expect(calls.some(call => call.url.includes("/assets/published"))).toBe(false)
     expect(String(result.data?.instruction)).toContain("candidate_metrics")
     expect(String(result.data?.instruction)).toContain("每个业务限定词")
     expect(String(result.data?.instruction)).toContain("不得假设整表已满足")
-    expect(String(result.data?.instruction)).toContain("required_predicates")
+    expect(String(result.data?.instruction)).toContain("resolution.predicates")
     expect(String(result.data?.instruction)).toContain("pred_is_valid_order")
     expect(String(result.data?.instruction)).toContain("CASE WHEN t.order_status")
   })
 
-  it("候选 payload 读取失败不阻断检索结果，返回局部 warning", async () => {
+  it("asset_definitions 缺少命中条目时保留最小证据且不额外请求后端", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) {
-        return { status: 500, body: { code: 500, message: "资产读取失败" } }
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return { body: searchResponse({ asset_definitions: {} }) }
       }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
     expect(result.ok).toBe(true)
-    expect(result.data?.warnings as Array<Record<string, unknown>>).toContainEqual(expect.objectContaining({
-      code: "W_DATA_AGENT_ASSET_DETAIL_UNAVAILABLE",
-    }))
     expect((result.data?.candidate_metrics as Array<Record<string, unknown>>)[0]).toMatchObject({
       asset_id: METRIC_ID,
       name: "商品件数",
+      evidence: {},
     })
+    expect(calls.some(call => call.url.includes("/assets/published"))).toBe(false)
+  })
+
+  it("indexing 与 UNRESOLVED 过滤词按新结构透传并生成 instruction", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return {
+          body: searchResponse({
+            outcome: { status: "indexing", code: "E_ASKDATA_INDEXING" },
+            retrieval: {
+              lanes: {
+                doc: { ms: 0, hits: 0, status: "indexing" },
+                rule: { ms: 0, hits: 0, status: "indexing" },
+              },
+            },
+            resolution: {
+              applied: true,
+              intent: "metric_query",
+              graph: { status: "NO_MATCH", ms: 0, candidates: 0 },
+              metric: { status: "NO_EXACT", candidates: [] },
+              dimensions: [],
+              measure_fields: [],
+              filters: [{ term: "有效订单", status: "UNRESOLVED" }],
+              predicates: [],
+              unresolved_terms: [],
+            },
+            hits: [],
+            asset_definitions: {},
+          }),
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(true)
+    expect(result.data?.outcome).toMatchObject({ status: "indexing", code: "E_ASKDATA_INDEXING" })
+    expect((result.data?.resolution as Record<string, unknown>).filters).toEqual([
+      { term: "有效订单", status: "UNRESOLVED" },
+    ])
+    const instruction = String(result.data?.instruction)
+    expect(instruction).toContain("E_ASKDATA_INDEXING")
+    expect(instruction).toContain("不得生成或执行 SQL")
+    expect(instruction).toContain("status=UNRESOLVED")
+    expect(instruction).toContain("有效订单")
   })
 
   it("query_slots 缺失/非法时本地拒绝且不发起请求，修正后可继续", async () => {
@@ -612,20 +671,31 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload �
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
         return {
           body: searchResponse({
-            status: "denied",
-            deny_reason: "E_ASKDATA_NO_EXACT_METRIC: measure=ROI",
-            retrieval_mode: "none",
-            hits: [],
-            slot_resolution: {
-              applied: true,
-              graph: { ms: 8, candidates: 0, status: "NO_MATCH" },
-              resolved_metric: null,
-              ambiguous: false,
-              ambiguous_metrics: [],
-              unresolved_terms: [],
-              no_exact_metric: true,
-              warnings: [],
+            outcome: { status: "denied", code: "E_ASKDATA_NO_EXACT_METRIC", message: "measure=ROI" },
+            retrieval: {
+              lanes: {
+                doc: { ms: 0, hits: 0, status: "skipped" },
+                rule: { ms: 0, hits: 0, status: "skipped" },
+              },
             },
+            resolution: {
+              applied: true,
+              intent: "metric_query",
+              graph: { status: "NO_MATCH", ms: 8, candidates: 0 },
+              metric: { status: "NO_EXACT", candidates: [] },
+              dimensions: [],
+              measure_fields: [],
+              filters: [],
+              predicates: [],
+              unresolved_terms: [],
+            },
+            keywords: { effective: ["ROI", "营销渠道"], source: "slots" },
+            warnings: [{
+              code: "W_ASKDATA_NO_EXACT_METRIC",
+              message: "无精确指标（Tier1/Tier2），严格模式拒绝: measure=ROI",
+            }],
+            hits: [],
+            asset_definitions: {},
           }),
         }
       }
@@ -645,51 +715,84 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload �
     expect(result.ok).toBe(true)
     expect(result.data).toMatchObject({
       ok: true,
-      status: "denied",
-      deny_reason: "E_ASKDATA_NO_EXACT_METRIC: measure=ROI",
-      retrieval_mode: "none",
+      outcome: { status: "denied", code: "E_ASKDATA_NO_EXACT_METRIC", message: "measure=ROI" },
+      retrieval: { lanes: { doc: { status: "skipped" }, rule: { status: "skipped" } } },
     })
+    expect((result.data?.retrieval as Record<string, unknown>).mode).toBeUndefined()
+    expect(result.data?.resolution).toMatchObject({
+      applied: true,
+      metric: { status: "NO_EXACT", candidates: [] },
+      filters: [],
+      predicates: [],
+      unresolved_terms: [],
+    })
+    expect(result.data?.warnings as Array<Record<string, unknown>>).toContainEqual(expect.objectContaining({
+      code: "W_ASKDATA_NO_EXACT_METRIC",
+    }))
     expect(result.data?.candidate_metrics).toEqual([])
     expect(result.data?.candidate_cleanings).toEqual([])
     expect(result.data?.hits).toEqual([])
     expect(String(result.data?.instruction)).toContain("E_ASKDATA_NO_EXACT_METRIC")
     expect(String(result.data?.instruction)).toContain("不得用")
-    // 无候选时不请求 payload 展开
     expect(calls.filter(call => call.url.includes("/assets/published"))).toHaveLength(0)
   })
 
   it("清洗规则主导时规则槽优先，不被补充召回的候选指标带偏", async () => {
+    const semanticMetricHit = metricHit({
+      source: "vector",
+      role: "semantic",
+      score: {
+        final: 0.76,
+        basis: "semantic_weighted",
+        semantic: 0.76,
+        vector: 0.76,
+        ontology_boost: 0,
+        measure_conflict_penalty: 0,
+        keyword_boost: 0,
+      },
+      keyword: { coverage: 0, hit_count: 0, gated: false, used: ["有效订单商品数"] },
+    })
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
         return {
           body: searchResponse({
-            hits: [cleanHit(), metricHit({ score: 0.76, retrieval_mode: "vector" })],
-            slot_resolution: {
+            hits: [cleanHit(), semanticMetricHit],
+            retrieval: {
+              mode: "graph+vector",
+              lanes: {
+                doc: { ms: 10, hits: 2, status: "ok" },
+                rule: { ms: 9, hits: 1, status: "ok" },
+              },
+            },
+            resolution: {
               applied: true,
-              graph: { ms: 9, candidates: 1, status: "HIT" },
-              resolved_metric: null,
-              resolved_metric_tier: null,
-              ambiguous: false,
-              ambiguous_metrics: [],
-              resolved_rule: CLEAN_ID,
-              resolved_dimensions: [],
-              resolved_time_field: null,
-              resolved_measure_fields: [],
+              intent: "cleaning_query",
+              graph: { status: "HIT", ms: 9, candidates: 1 },
+              rule: { asset_id: CLEAN_ID },
+              dimensions: [],
+              measure_fields: [],
+              filters: [],
+              predicates: [],
               unresolved_terms: [],
-              no_exact_metric: null,
-              keywords_source: "slots",
-              warnings: [],
             },
           }),
         }
       }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
     expect(result.ok).toBe(true)
     expect(result.data?.candidate_metrics as unknown[]).toHaveLength(1)
     expect(result.data?.candidate_cleanings as unknown[]).toHaveLength(1)
+    const cleanings = result.data?.candidate_cleanings as Array<Record<string, unknown>>
+    expect(cleanings[0].evidence).toEqual({ sql: "CASE WHEN t.price < 0 THEN NULL ELSE t.price END" })
+    const hits = result.data?.hits as Array<Record<string, unknown>>
+    expect(hits[1]).toMatchObject({
+      source: "vector",
+      role: "semantic",
+      score: { basis: "semantic_weighted", semantic: 0.76 },
+      keyword: { hit_count: 0, used: ["有效订单商品数"] },
+    })
     const instruction = String(result.data?.instruction)
     expect(instruction).toContain("清洗规则主导查询")
     expect(instruction).toContain("candidate_cleanings")
@@ -698,7 +801,7 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload �
     expect(instruction).not.toContain("唯一明确匹配")
   })
 
-  it("歧义与未识别术语透传 slot_resolution 并在 instruction 要求澄清", async () => {
+  it("歧义与未识别术语透传 resolution 并在 instruction 要求澄清", async () => {
     const secondMetric = "metric:olist_m05_valid_order_cnt"
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
@@ -708,30 +811,55 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload �
               metricHit(),
               metricHit({
                 asset_id: secondMetric,
-                score: 0.96,
-                chain: [{ asset_id: secondMetric, asset_type: "metric", layer: "metric", name: "有效订单量", sql_expression: "COUNT(DISTINCT t.order_id)" }],
+                score: { final: 0.96, basis: "graph_confidence", graph_confidence: 0.96 },
+                anchors: [{
+                  asset_id: secondMetric,
+                  asset_version: 3,
+                  asset_type: "metric",
+                  score: 0.96,
+                  source: "graph",
+                }],
+                chain: [{
+                  asset_id: secondMetric,
+                  asset_type: "metric",
+                  layer: "metric",
+                  name: "有效订单量",
+                  sql_expression: "COUNT(DISTINCT t.order_id)",
+                }],
               }),
             ],
-            slot_resolution: {
-              ...(searchResponse().slot_resolution as Record<string, unknown>),
-              ambiguous: true,
-              ambiguous_metrics: [METRIC_ID, secondMetric],
+            resolution: {
+              ...(searchResponse().resolution as Record<string, unknown>),
+              metric: {
+                status: "AMBIGUOUS",
+                asset_id: METRIC_ID,
+                tier: 1,
+                candidates: [
+                  { asset_id: METRIC_ID, tier: 1, score: 0.98, reason: "grain=订单商品行;unit=件" },
+                  { asset_id: secondMetric, tier: 1, score: 0.96, reason: "grain=订单商品行;unit=件" },
+                ],
+              },
               unresolved_terms: ["未知词"],
             },
             warnings: [{ code: "W_ASKDATA_AMBIGUOUS_METRIC", message: "存在歧义指标" }],
           }),
         }
       }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
     expect(result.ok).toBe(true)
-    expect(result.data?.slot_resolution).toMatchObject({ ambiguous: true, unresolved_terms: ["未知词"] })
+    expect(result.data?.resolution).toMatchObject({
+      metric: {
+        status: "AMBIGUOUS",
+        candidates: [{ asset_id: METRIC_ID }, { asset_id: secondMetric }],
+      },
+      unresolved_terms: ["未知词"],
+    })
     expect(result.data?.warnings as Array<Record<string, unknown>>).toContainEqual(expect.objectContaining({
       code: "W_ASKDATA_AMBIGUOUS_METRIC",
     }))
-    expect(String(result.data?.instruction)).toContain("ambiguous=true")
+    expect(String(result.data?.instruction)).toContain("AMBIGUOUS")
     expect(String(result.data?.instruction)).toContain("请其选择")
     expect(String(result.data?.instruction)).toContain("未知词")
   })
@@ -739,7 +867,6 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload �
   it("同一轮最多 3 次检索，第 4 次不再请求后端；进入下一轮后重置", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedResponse() }
       if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: failedValidateResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
@@ -767,6 +894,60 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload �
     expect(nextRound.data).toMatchObject({ round: 2, resolveAttempt: 1, remainingResolveAttempts: 2 })
   })
 
+  it("table_field_query 元数据补查不消耗指标解析次数且不覆盖主检索候选", async () => {
+    let searchCount = 0
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        searchCount += 1
+        if (searchCount === 1) return { body: searchResponse() }
+        return {
+          body: searchResponse({
+            hits: [],
+            resolution: {
+              applied: true,
+              intent: "table_field_query",
+              graph: { status: "SKIPPED", ms: 0, candidates: 0 },
+              dimensions: [],
+              measure_fields: [],
+              filters: [],
+              predicates: [],
+              unresolved_terms: [],
+            },
+            asset_definitions: {},
+          }),
+        }
+      }
+      if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: validateResponse() }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const primary = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(primary.ok).toBe(true)
+    expect(primary.data?.remainingResolveAttempts).toBe(2)
+
+    const metaSlots = {
+      schema_version: "v1",
+      intent: "table_field_query",
+      dimensions: ["商品品类"],
+      confidence: 0.9,
+    }
+    const meta1 = await host.call("data_resolve_metrics",
+      resolveArgs({ query: "查询表字段", query_slots: metaSlots }), agentFor(ACP_ID)) as ToolCallResult
+    const meta2 = await host.call("data_resolve_metrics",
+      resolveArgs({ query: "再次查询表字段", query_slots: metaSlots }), agentFor(ACP_ID)) as ToolCallResult
+    expect(meta1.ok).toBe(true)
+    expect(meta2.ok).toBe(true)
+    expect(meta2.data?.resolveAttempt).toBe(1)
+    expect(meta2.data?.remainingResolveAttempts).toBe(2)
+    expect(String(meta2.data?.instruction)).toContain("不改变本轮已锁定的候选指标")
+
+    const validated = await host.call("data_validate_sql", {
+      sql: PASS_SQL,
+      metricAssetIds: [METRIC_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(validated.ok, JSON.stringify(validated)).toBe(true)
+    expect(validated.data?.passed).toBe(true)
+  })
+
   it("首次检索回显 publish_version 后钉版并用于后续请求", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
@@ -774,12 +955,19 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload �
           body: searchResponse({
             publish_version: 55,
             hits: [],
-            slot_resolution: {
-              ...(searchResponse().slot_resolution as Record<string, unknown>),
-              resolved_metric: null,
-              no_exact_metric: false,
+            resolution: {
+              applied: true,
+              intent: "metric_query",
+              graph: { status: "NO_MATCH", ms: 3, candidates: 0 },
+              metric: { status: "NO_EXACT", candidates: [] },
+              dimensions: [],
+              measure_fields: [],
+              filters: [],
+              predicates: [],
               unresolved_terms: ["未识别词"],
             },
+            keywords: { effective: ["未识别词"], source: "slots" },
+            asset_definitions: {},
           }),
         }
       }
@@ -788,7 +976,7 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + 候选 payload �
     const first = await host.call("data_resolve_metrics", resolveArgs(), agentFor(UNPINNED_ID)) as ToolCallResult
     expect(first.ok).toBe(true)
     expect(first.data).toMatchObject({ publishVersion: 55, remainingResolveAttempts: 2 })
-    expect((first.data?.slot_resolution as Record<string, unknown>).unresolved_terms).toEqual(["未识别词"])
+    expect((first.data?.resolution as Record<string, unknown>).unresolved_terms).toEqual(["未识别词"])
     const firstCall = lastBodyFor("/ontology/v2/ask-data/search")
     expect(firstCall).not.toHaveProperty("publish_version")
 
@@ -811,7 +999,6 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
   async function resolveOnce(agent = agentFor(ACP_ID), response = searchResponse()) {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: response }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const resolved = await host.call("data_resolve_metrics", resolveArgs(), agent) as ToolCallResult
@@ -935,17 +1122,18 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
   it("adhoc 模式使用全部 candidate_cleanings，通过后可执行", async () => {
     await resolveOnce(agentFor(ACP_ID), searchResponse({
       hits: [cleanHit()],
-      slot_resolution: {
+      resolution: {
         applied: true,
-        graph: { ms: 9, candidates: 1, status: "HIT" },
-        resolved_metric: null,
-        resolved_rule: CLEAN_ID,
-        ambiguous: false,
-        ambiguous_metrics: [],
+        intent: "cleaning_query",
+        graph: { status: "HIT", ms: 9, candidates: 1 },
+        rule: { asset_id: CLEAN_ID },
+        dimensions: [],
+        measure_fields: [],
+        filters: [],
+        predicates: [],
         unresolved_terms: [],
-        no_exact_metric: false,
-        warnings: [],
       },
+      keywords: { effective: ["负数", "清洗"], source: "slots" },
     }))
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/sql/validate")) {
@@ -979,7 +1167,6 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
   it("校验未通过返回 issues 并从第 1 步重新开始；旧候选/校验失效，最多 3 轮后熔断", async () => {
     responder = (url) => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedResponse() }
       if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: failedValidateResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
@@ -1082,7 +1269,6 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
   it("会话锁定发布版优先，后续检索与校验沿用锁定版本", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse({ publish_version: 99 }) }
-      if (url.pathname.endsWith("/ontology/v2/assets/published")) return { body: publishedResponse() }
       if (url.pathname.endsWith("/ontology/v2/sql/validate")) {
         return { body: validateResponse({ publishVersion: 77 }) }
       }
@@ -1092,8 +1278,7 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
     expect(resolved.ok).toBe(true)
     expect(resolved.data?.publishVersion).toBe(77)
     expect(lastBodyFor("/ontology/v2/ask-data/search").publish_version).toBe(77)
-    const publishedUrl = new URL(calls.find(call => call.url.includes("/assets/published"))!.url)
-    expect(publishedUrl.searchParams.get("publishVersion")).toBe("77")
+    expect(calls.some(call => call.url.includes("/assets/published"))).toBe(false)
 
     const validated = await host.call("data_validate_sql", {
       sql: METRIC_SQL,
