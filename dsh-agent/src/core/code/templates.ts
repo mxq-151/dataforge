@@ -1,7 +1,9 @@
-/** 代码模板库（02 §6）：六类模板键 × 引擎 × 语言；骨架由确定性渲染器生成，LLM 只填实现。
- * 模板键 = {作业类型}-{引擎}-[{语言}]；computation kind → 段结构（agg/derived/expr 分化）。
+/** 代码模板库（02 §6）：模板键 × 引擎 × 语言；骨架由确定性渲染器生成，LLM 只填实现。
+ * 模板键 = {作业类型}-{引擎}-[{语言}]；产物协议遵循双源提取与 StorageBinding 方案：
+ * ETL SQL 使用 -- @publish / -- @entity / -- @note 头与 -- @cleaning / -- @metric-binding 锚点，
+ * 质检 SQL 落 sql/{engine}/quality/<name>.sql 并使用 -- @publish / -- @quality 锚点。
  */
-import { sqlArtifactPath, workspaceLayout, type Engine, type Layer } from "../../sdk/workspace"
+import type { Engine, Layer } from "../../sdk/workspace"
 
 export type TemplateId =
   | `etl-dwd-${Engine}-sql`
@@ -11,19 +13,51 @@ export type TemplateId =
   | `etl-dwd-spark-${"java" | "scala" | "python"}`
   | `etl-dwd-flink-${"java" | "scala" | "python"}`
 
+export interface CleaningSkeletonInput {
+  entityId: string
+  ruleCode?: string
+  name?: string
+  action?: string
+  cleaningVersion?: string
+  executionOrder?: number
+  sourceTable?: string
+  target?: { level?: string; fields?: string[] }
+  params?: Record<string, unknown>
+  remark?: string
+}
+
+export interface QualityRuleSkeletonInput {
+  entityId: string
+  ruleCode?: string
+  ruleType?: string
+  column?: string
+  sourceTable?: string
+  metricRef?: string
+  params?: Record<string, unknown>
+}
+
 export interface SkeletonInput {
   templateId: string
   baseline: number
   /** 目标表（layer_domain_table 约定）。 */
   targetTable: string
+  /** 目标表真实数据库名（design.tableMappings.database；缺省取 targetTable）。 */
+  database?: string
+  /** 目标表层码（design.tableMappings.layer；缺省按表名前缀推导）。 */
+  layer?: string
   metric?: {
     entityId: string
+    /** 指标编码（设计文档 2.2 / Metric assetId 末段）。 */
+    code?: string
     computation?: { kind?: string; fn?: string; fromField?: string[]; formula?: string; nullHandling?: string }
     sourceTable?: string
     unit?: string
+    /** 设计文档 2.2 逻辑契约（LLM 翻译实现的权威口径）。 */
+    logicalExpression?: string
+    filterPredicate?: string
   }
-  cleaning?: Array<{ entityId: string; rules?: Array<Record<string, unknown>> }>
-  qualityRules?: Array<{ entityId: string; payload?: Record<string, unknown>; ruleType?: string; column?: string }>
+  cleaning?: CleaningSkeletonInput[]
+  qualityRules?: QualityRuleSkeletonInput[]
 }
 
 export interface Skeleton {
@@ -32,16 +66,20 @@ export interface Skeleton {
   templateId: string
 }
 
-const LAYER_BY_PREFIX: Record<string, Layer> = { ods: "ods", dwd: "dwd", dws: "dws", ads: "ads", dim: "dim", dqc: "dqc" }
+const LAYER_BY_PREFIX: Record<string, Layer> = { ods: "ods", dwd: "dwd", dws: "dws", ads: "ads", dim: "dim" }
 
 function parseTable(tableId: string): { layer: Layer; domain: string } {
   const [layer, domain] = tableId.split("_")
   return { layer: LAYER_BY_PREFIX[layer ?? ""] ?? "dwd", domain: domain ?? "app" }
 }
 
+function safeTableName(tableId: string): string {
+  const bare = tableId.includes(".") ? tableId.slice(tableId.lastIndexOf(".") + 1) : tableId
+  return bare.replace(/[^A-Za-z0-9_.-]/g, "_")
+}
+
 function purposeOf(templateId: string): string {
   if (templateId.includes("dws-agg")) return "agg"
-  if (templateId.startsWith("dq-job")) return "dqc"
   if (templateId.startsWith("sync-ods")) return "sync"
   return "etl"
 }
@@ -50,44 +88,89 @@ function purposeOf(templateId: string): string {
 function resolveFile(templateId: string, engine: Engine, tableId: string): string {
   const { layer, domain } = parseTable(tableId)
   const purpose = purposeOf(templateId)
-  const layout = workspaceLayout("/workspace")
   if (templateId.includes("spark-java")) return `spark-app/src/main/java/com/dataforge/${layer}/${capitalize(domain)}${capitalize(purpose)}.java`
   if (templateId.includes("spark-scala")) return `spark-app/src/main/scala/com/dataforge/${layer}/${capitalize(domain)}${capitalize(purpose)}.scala`
   if (templateId.includes("spark-python")) return `spark-app/src/main/python/com/dataforge/${layer}/${domain}_${purpose}.py`
   if (templateId.includes("flink-python")) return `flink-app/src/main/python/com/dataforge/${layer}/${domain}_${purpose}.py`
   if (templateId.includes("flink-java")) return `flink-app/src/main/java/com/dataforge/${layer}/${capitalize(domain)}${capitalize(purpose)}.java`
-  if (templateId.startsWith("dq-job")) return sqlArtifactPath(layout, engine, "dqc", domain, "dqc")
+  // 质检 SQL 统一下沉 sql/{engine}/quality/*.sql，不再落 sql/{engine}/dqc/...
+  if (templateId.startsWith("dq-job")) return `sql/${engine}/quality/${safeTableName(tableId)}.sql`
   // 一个目标表对应一个独立作业文件；不能只按“层_域_用途”命名，
   // 否则同一订单域的 detail/review/delivery 会错误复用同一个 SQL 文件。
   const safeTable = tableId.replace(/[^A-Za-z0-9_.-]/g, "_")
   if (safeTable.startsWith(`${layer}_`)) return `sql/${engine}/${layer}/${safeTable}.sql`
-  return sqlArtifactPath(layout, engine, layer, domain, purpose)
+  return `sql/${engine}/${layer}/${layer}_${domain}_${purpose}.sql`
 }
 
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
 }
 
-/** computation kind → main 段骨架（02 §6：骨架确定性，LLM 填实现细节）。 */
+function metricCodeOf(metric: NonNullable<SkeletonInput["metric"]>): string {
+  if (metric.code) return metric.code
+  return metric.entityId.replace(/^metric:/i, "")
+}
+
+function qualifyTable(table: string, input: SkeletonInput): string {
+  return !table.includes(".") && input.database ? `${input.database}.${table}` : table
+}
+
+function qualifiedTargetOf(input: SkeletonInput): string {
+  return qualifyTable(input.targetTable, input)
+}
+
+function cleaningRuleCodeOf(rule: CleaningSkeletonInput): string {
+  return rule.ruleCode ?? rule.entityId.replace(/^cleaning:/i, "").split("/").filter(Boolean).pop() ?? rule.entityId
+}
+
+function cleaningTargetFieldOf(rule: CleaningSkeletonInput): string | undefined {
+  const field = rule.target?.fields?.[0]
+  if (field) return field.split("/").filter(Boolean).pop()
+  return undefined
+}
+
+function renderCleaningAnchors(cleaning: CleaningSkeletonInput[]): string[] {
+  const lines: string[] = []
+  if (cleaning.length === 0) return lines
+  lines.push("-- 清洗规则实现锚点（按 executionOrder；规则元数据（名称/版本/目标表/层级/params/异常/备注）以设计文档 2.3 为准）")
+  const ordered = cleaning.slice().sort((a, b) => Number(a.executionOrder ?? 0) - Number(b.executionOrder ?? 0))
+  for (const rule of ordered) {
+    const code = cleaningRuleCodeOf(rule)
+    const action = rule.action ?? "<action>"
+    const isRowFilter = action === "filter-rows"
+    const target = cleaningTargetFieldOf(rule)
+    const targetPart = isRowFilter ? "" : ` target=${target ?? "<outputAlias>"}`
+    const paramsJson = rule.params && Object.keys(rule.params).length > 0
+      ? JSON.stringify(rule.params)
+      : ""
+    // 锚点 key=value 选项遇到空白会截断；含空白时按单引号包裹，仍不可安全表达则留给 LLM 补齐。
+    const paramsPart = paramsJson
+      ? /\s/.test(paramsJson)
+        ? (paramsJson.includes("'") ? "" : ` params='${paramsJson}'`)
+        : ` params=${paramsJson}`
+      : ""
+    lines.push(`-- @cleaning: ${code} action=${action}${targetPart}${paramsPart}`)
+    lines.push(`-- TODO 在对应${isRowFilter ? "整行过滤（WHERE，禁止 target）" : "派生列"}上方保留锚点并填充实现：${rule.name ?? code}`)
+  }
+  return lines
+}
+
+/** computation kind / 2.2 逻辑契约 → main 段骨架（骨架确定性，LLM 填实现细节）。 */
 function renderMainSql(input: SkeletonInput): string[] {
   const metric = input.metric
   const kind = metric?.computation?.kind
   const source = metric?.sourceTable ?? input.targetTable
+  const metricCode = metric ? metricCodeOf(metric) : "<metricCode>"
+  const target = qualifiedTargetOf(input)
   const lines: string[] = []
-  if (input.cleaning && input.cleaning.length > 0) {
-    lines.push("-- 清洗规则按 executionOrder 顺序展开（LLM 填充各步过滤/补齐条件）")
-    for (const cv of input.cleaning) {
-      lines.push(`-- @entity: ${cv.entityId}`)
-      const rules = (cv.rules ?? []).slice().sort((a, b) => Number(a["executionOrder"] ?? 0) - Number(b["executionOrder"] ?? 0))
-      for (const rule of rules) {
-        lines.push(`-- rule ${rule["ruleCode"]} (${rule["action"]}) @ ${rule["target"]}: -- TODO 填充实现`)
-      }
-    }
-  }
+
+  lines.push(...renderCleaningAnchors(input.cleaning ?? []))
+
   if (kind === "agg") {
     const fromField = metric?.computation?.fromField?.[0] ?? "<column>"
     lines.push(
-      `INSERT OVERWRITE TABLE ${input.targetTable} PARTITION (dt = '${"${dt}"}')`,
+      `-- @metric-binding: ${metricCode} target=metric_value`,
+      `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
       "SELECT",
       `       ${metric?.computation?.fn ?? "sum"}(${fromField.split("/")[1] ?? fromField}) AS metric_value, -- TODO 口径核对`,
       `       <grain_columns>`,
@@ -97,7 +180,8 @@ function renderMainSql(input: SkeletonInput): string[] {
     )
   } else if (kind === "expr") {
     const joinPath = (metric as unknown as { computation?: { joinPath?: { joins?: Array<{ leftTable?: string; rightTable?: string }> } } })?.computation?.joinPath
-    lines.push(`-- expr 口径：formula = ${metric?.computation?.formula ?? "<formula>"}（LLM 翻译为 SQL）`)
+    const logical = metric?.logicalExpression ?? metric?.computation?.formula ?? "<逻辑表达式>"
+    lines.push(`-- 2.2 逻辑契约：逻辑表达式 = ${logical}（LLM 按设计文档 2.2 翻译为 SQL；过滤谓词 = ${metric?.filterPredicate ?? "无"}）`)
     if (metric?.computation?.nullHandling) {
       lines.push(`-- nullHandling: ${metric.computation.nullHandling}（除法保护分支必填）`)
     }
@@ -105,22 +189,115 @@ function renderMainSql(input: SkeletonInput): string[] {
       lines.push(`-- joinPath: ${joinPath.joins.map((j) => `${j.leftTable} ⋈ ${j.rightTable}`).join(", ")}（子查询展开）`)
     }
     lines.push(
-      `INSERT OVERWRITE TABLE ${input.targetTable} PARTITION (dt = '${"${dt}"}')`,
-      "SELECT -- TODO 按 formula 生成表达式",
-      "       N / D AS metric_value,",
+      `-- @metric-binding: ${metricCode} formula="<expr over target columns>"`,
+      `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
+      "SELECT -- TODO 按 2.2 逻辑表达式生成输出列与公式绑定",
+      "       N / NULLIF(D, 0) AS metric_value,",
       "       <grain_columns>",
       "FROM (SELECT ...) sub -- TODO join 子查询",
       ";",
     )
   } else if (kind === "derived") {
     lines.push(
-      `-- derived 口径：derivedFrom 引用既有指标`,
-      `INSERT OVERWRITE TABLE ${input.targetTable} PARTITION (dt = '${"${dt}"}')`,
-      "SELECT -- TODO 基于 derivedFrom 指标组合",
+      `-- @metric-binding: ${metricCode} formula="<expr over target columns>"`,
+      `-- derived 口径：基于既有指标组合（逻辑表达式 = ${metric?.logicalExpression ?? "<逻辑表达式>"}）`,
+      `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
+      "SELECT -- TODO 基于既有指标/输出列组合",
       ";",
     )
   } else {
-    lines.push(`INSERT OVERWRITE TABLE ${input.targetTable} PARTITION (dt = '${"${dt}"}')`, "SELECT -- TODO 实现清洗/加工逻辑", ";")
+    lines.push(
+      "-- TODO 若本 SELECT 输出列物化指标，请补全或保留下方 @metric-binding 锚点（单列 target=<outputAlias>；比率/复合 formula=\"<expr over target columns>\"）",
+      `-- @metric-binding: ${metricCode} target=<outputAlias>`,
+      `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
+      "SELECT -- TODO 实现清洗/加工逻辑",
+      ";",
+    )
+  }
+  return lines
+}
+
+function renderQualityCheckSql(
+  table: string,
+  rule: QualityRuleSkeletonInput,
+  ruleType: string,
+): string[] {
+  const column = rule.column ?? "<column>"
+  switch (ruleType) {
+    case "PRIMARY_KEY_UNIQUE":
+      return [
+        `-- TODO 补全 GROUP BY 唯一键列（须与规则声明的唯一键集合一致）`,
+        "SELECT <key_columns>,",
+        "       COUNT(*) AS duplicate_cnt",
+        `FROM ${table}`,
+        "GROUP BY <key_columns>",
+        "HAVING COUNT(*) > 1;",
+      ]
+    case "NOT_NULL":
+      return [
+        `SELECT COUNT(*) AS abnormal_cnt`,
+        `FROM ${table}`,
+        `WHERE ${column} IS NULL OR TRIM(${column}) = '';`,
+      ]
+    case "VALUE_RANGE":
+      return [
+        `-- TODO 按设计文档 2.4 阈值/预期补全值域/枚举异常条件`,
+        `SELECT COUNT(*) AS abnormal_cnt`,
+        `FROM ${table}`,
+        `WHERE ${column} < <lower_bound> OR ${column} > <upper_bound>;`,
+      ]
+    case "METRIC_CONSISTENCY":
+      return [
+        `-- TODO 按 2.4 指标一致性口径补全比较两侧（metricRef=${rule.metricRef ?? "<metricCode>"}）与阈值`,
+        `SELECT COUNT(*) AS abnormal_cnt`,
+        `FROM ${table} t`,
+        `WHERE <metric_consistency_condition>;`,
+      ]
+    case "UPSTREAM_DOWNSTREAM_RECON":
+      return [
+        `-- TODO 补全上下游对账两侧与差异条件`,
+        `SELECT COUNT(*) AS abnormal_cnt`,
+        `FROM ${table} t`,
+        `WHERE <reconcile_condition>;`,
+      ]
+    case "ROW_COUNT_FLUCTUATION":
+    case "ROW_COUNT_MOM":
+      return [
+        `-- TODO 按 2.4 基线/期长补全行数波动判定条件`,
+        `SELECT COUNT(*) AS abnormal_cnt`,
+        `FROM ${table}`,
+        `WHERE <row_count_condition>;`,
+      ]
+    default:
+      return [
+        `SELECT COUNT(*) AS abnormal_cnt`,
+        `FROM ${table}`,
+        `WHERE <abnormal_condition>;`,
+      ]
+  }
+}
+
+function renderDqSql(input: SkeletonInput): string[] {
+  const lines: string[] = []
+  const target = qualifiedTargetOf(input)
+  const rules = input.qualityRules ?? []
+  if (rules.length === 0) {
+    lines.push(
+      "-- @quality: <ruleCode> type=<ruleType>",
+      "-- TODO 按设计文档 2.4 规则元数据补全规则编码、ruleType、可选 metricRef 与检查 SQL",
+      "SELECT COUNT(*) AS abnormal_cnt",
+      `FROM ${target}`,
+      "WHERE <abnormal_condition>;",
+    )
+    return lines
+  }
+  for (const rule of rules) {
+    const ruleCode = rule.ruleCode ?? rule.entityId.replace(/^quality:/i, "")
+    const ruleType = (rule.ruleType ?? "NOT_NULL").toUpperCase().replace(/[-\s]+/g, "_")
+    const metricRefPart = rule.metricRef ? ` metricRef=${rule.metricRef}` : ""
+    lines.push(`-- @quality: ${ruleCode} type=${ruleType}${metricRefPart}`)
+    const source = rule.sourceTable ? qualifyTable(rule.sourceTable, input) : target
+    lines.push(...renderQualityCheckSql(source, rule, ruleType), "")
   }
   return lines
 }
@@ -128,30 +305,33 @@ function renderMainSql(input: SkeletonInput): string[] {
 /** 模板渲染（确定性骨架）。 */
 export function renderSkeleton(input: SkeletonInput, engine: Engine): Skeleton {
   const templateId = input.templateId
+  const isDq = templateId.startsWith("dq-job")
   const file = resolveFile(templateId, engine, input.targetTable)
   const comment = file.endsWith(".py") ? "#" : file.endsWith(".java") || file.endsWith(".scala") ? "//" : "--"
+  const { layer } = parseTable(input.targetTable)
+  const targetLayer = input.layer ?? layer
+  const qualifiedTarget = qualifiedTargetOf(input)
 
   const lines: string[] = [`${comment} @segment header`, `${comment} @publish: ${input.baseline}`]
-  for (const metric of input.metric ? [input.metric] : []) {
-    lines.push(`${comment} @entity: ${metric.entityId}`)
+  if (isDq) {
+    lines.push(`${comment} @note: 质检 SQL 落 sql/${engine}/quality/*.sql；规则元数据（ruleType/params/阈值/严重级别/处置）以设计文档 2.4 为准`)
+  } else {
+    lines.push(
+      `${comment} @entity: ${qualifiedTarget}（${targetLayer}）`,
+      `${comment} @note: TODO 目标表用途与口径来源（设计文档 2.2/2.3；实现锚点见主段，旧规则引用注释一律写 @note）`,
+    )
   }
-  for (const cv of input.cleaning ?? []) lines.push(`${comment} @entity: ${cv.entityId}`)
   lines.push(`${comment} 引擎: ${engine}（权威值 = 目标表 SourceEntity.payload.engine）`, `${comment} 基准发布: v${input.baseline}`, "")
 
   lines.push(`${comment} @segment params`, `${comment} 参数区：dt 等调度参数（LLM 按平台调度约定补齐）`, "", `${comment} @segment main`)
-  if (file.endsWith(".py")) {
+  if (isDq) {
+    lines.push(...renderDqSql(input), "")
+  } else if (file.endsWith(".py")) {
     lines.push(`${comment} PySpark/PyFlink 骨架（LLM 填充实现）`, `# TODO spark.sql(\"\"\")`, "def main():", "    pass", "")
   } else if (file.endsWith(".java") || file.endsWith(".scala")) {
     lines.push(`${comment} JVM 作业骨架（LLM 填充实现）`, `public class Main { /* TODO */ }`, "")
   } else {
     lines.push(...renderMainSql(input), "")
-  }
-
-  if (input.qualityRules && input.qualityRules.length > 0) {
-    lines.push(`${comment} @segment dq`)
-    for (const rule of input.qualityRules) {
-      lines.push(`${comment} @entity: ${rule.entityId}`, `${comment} @rule: ${(rule.ruleType ?? "NOT_NULL").toUpperCase()}(${rule.column ?? "<col>"})`, `${comment} CALL dqc.assert_${(rule.ruleType ?? "not_null").toLowerCase()}('${input.targetTable}', '${rule.column ?? ""}', '${"${dt}"}'); -- TODO 样例执行`, "")
-    }
   }
   return { file, content: lines.join("\n"), templateId }
 }

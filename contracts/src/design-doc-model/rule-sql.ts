@@ -6,6 +6,13 @@
  * （READY 与诊断的唯一权威是后端 /ontology/v2/sql/parse）。
  */
 import type { DesignDocItem, DesignDocModel } from './types';
+import {
+  DEFAULT_METRIC_TIMEZONE,
+  DEFAULT_TIME_ALIGNMENT,
+  parseDesignCellList,
+  parseMetricTimeBindingFields,
+  parseSourceFieldId,
+} from './design-spec';
 
 export type SqlRuleCollection = 'indicators' | 'cleaningRules' | 'qualityRules';
 
@@ -66,7 +73,7 @@ export interface RuleSource {
 
 const RULE_INPUT_KEYS: Record<SqlRuleCollection, readonly string[]> = {
   indicators: [
-    'name', 'additivity', 'unit', 'direction', 'indicatorKind', 'refresh',
+    'name', 'additivity', 'unit', 'direction', 'refresh',
     'caliberVersion', 'caliberEffectiveFrom', 'caliberEffectiveTo', 'recomputePath',
     'sourceTable', 'caliber', 'remark', 'drillPaths',
   ],
@@ -81,55 +88,193 @@ const RULE_INPUT_KEYS: Record<SqlRuleCollection, readonly string[]> = {
   ],
 };
 
-/**
- * 从指标文档字段组装 v1.30 businessInputs.timeBinding：
- * 支持扁平字段（eventTimeField/timeGrain/timeFieldSource/...）或 timeBinding JSON 字符串。
- * 不在此处做契约校验（诊断由后端 /ontology/v2/sql/parse 与 design-spec 给出）。
- */
-function metricTimeBindingInput(fields: Record<string, string>): Record<string, unknown> | undefined {
-  const text = (key: string): string => ruleText(fields[key]);
-  const raw = text('timeBinding');
-  if (raw) {
+/** 将 2.2 可下钻维度（canonical / 库.表.列）转换为后端 sliceableBy 的 canonical SourceField ID。 */
+function canonicalSliceableBy(model: DesignDocModel | undefined, item: DesignDocItem): string[] {
+  const drill = model?.design?.metricDrills?.find(entry => String(entry.metricCode ?? '').trim().toLowerCase() === item.code.toLowerCase());
+  const raw = drill?.sliceableBy?.length ? drill.sliceableBy : parseDesignCellList(item.fields?.sliceableBy);
+  const tableIndex = new Map((model?.design?.tableMappings ?? []).map(mapping => [String(mapping.table ?? '').toLowerCase(), mapping]));
+  const out: string[] = [];
+  for (const token of raw) {
+    const value = String(token ?? '').trim().replace(/`/g, '');
+    if (!value) continue;
+    let canonical = value;
+    if (!value.startsWith('table:')) {
+      const parts = value.split('.');
+      if (parts.length === 3) {
+        const [db, table, column] = parts as [string, string, string];
+        canonical = `table:hive/${db}/${table}/${column}`;
+      } else if (parts.length === 2) {
+        const [table, column] = parts as [string, string];
+        const mapping = tableIndex.get(table.toLowerCase());
+        const engine = String(mapping?.engine ?? 'hive').trim().toLowerCase() || 'hive';
+        const db = String(mapping?.database ?? mapping?.layer ?? '').trim().toLowerCase();
+        if (!db) continue;
+        canonical = `table:${engine}/${db}/${table}/${column}`;
+      } else {
+        continue;
+      }
+    }
+    if (!out.includes(canonical)) out.push(canonical);
+  }
+  return out;
+}
+
+/** 从指标字段（新协议 timeBinding 字符串或扁平字段）组装 /sql/parse 的 timeBinding 对象。 */
+function metricTimeBindingInput(
+  item: DesignDocItem,
+  model: DesignDocModel | undefined,
+): Record<string, unknown> | undefined {
+  const fields = item.fields ?? {};
+  const parsed = parseMetricTimeBindingFields(fields);
+  const binding: Record<string, unknown> = { ...parsed.binding };
+  const sourceTable = ruleText(fields.sourceTable);
+  if (!binding.eventTimeField && typeof binding.field === 'string' && binding.field) {
+    const mapping = (model?.design?.tableMappings ?? []).find(row => String(row.table ?? '').toLowerCase() === sourceTable.toLowerCase());
+    const engine = String(mapping?.engine ?? 'hive').trim().toLowerCase() || 'hive';
+    const db = String(mapping?.database ?? mapping?.layer ?? '').trim().toLowerCase();
+    if (db && sourceTable) binding.eventTimeField = `table:${engine}/${db}/${sourceTable}/${binding.field}`;
+  }
+  if (binding.grain || binding.eventTimeField || binding.field) {
+    if (!binding.timezone) binding.timezone = DEFAULT_METRIC_TIMEZONE;
+    if (!binding.alignment) binding.alignment = DEFAULT_TIME_ALIGNMENT;
+    if (typeof binding.requiredFilter !== 'boolean') binding.requiredFilter = false;
+    if (!binding.timeFieldSource) binding.timeFieldSource = 'explicit';
+  }
+  if (!binding.field && typeof binding.eventTimeField === 'string') {
+    binding.field = parseSourceFieldId(binding.eventTimeField)?.column;
+  }
+  return Object.keys(binding).length > 0 ? binding : undefined;
+}
+
+function parseJsonObjectInput(raw: string): Record<string, unknown> | undefined {
+  if (!raw) return undefined;
+  if (raw.startsWith('{')) {
     try {
       const parsed = JSON.parse(raw) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
-      }
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
     } catch {
-      // 非法 JSON 交回后端/design-spec 给出问题。
+      return undefined;
     }
   }
-  const eventTimeField = text('eventTimeField');
-  const grain = text('timeGrain');
-  const timeFieldSource = text('timeFieldSource');
-  if (!eventTimeField && !grain && !timeFieldSource) return undefined;
-  const binding: Record<string, unknown> = {};
-  if (eventTimeField) binding.eventTimeField = eventTimeField;
-  if (grain) binding.grain = grain;
-  if (timeFieldSource) binding.timeFieldSource = timeFieldSource;
-  const eventTimeRole = text('eventTimeRole');
-  if (eventTimeRole) binding.eventTimeRole = eventTimeRole;
-  const timezone = text('timezone');
-  if (timezone) binding.timezone = timezone;
-  const alignment = text('alignment');
-  if (alignment) binding.alignment = alignment;
-  const boundary = text('boundary');
-  if (boundary) binding.boundary = boundary;
-  const requiredFilterRaw = text('timeRequiredFilter');
-  if (/^true$/i.test(requiredFilterRaw)) binding.requiredFilter = true;
-  else if (/^false$/i.test(requiredFilterRaw)) binding.requiredFilter = false;
-  const windowRaw = text('timeWindow');
-  if (windowRaw) {
-    try {
-      const parsed = JSON.parse(windowRaw) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        binding.window = parsed;
-      }
-    } catch {
-      // 非法 JSON 留给后端 requiredInput 或本地 design-spec 校验。
+  const out: Record<string, unknown> = {};
+  for (const pair of raw.split(/[;；,，\n]/)) {
+    const segment = pair.trim();
+    if (!segment) continue;
+    const eq = segment.indexOf('=');
+    if (eq <= 0) return undefined;
+    let value = segment.slice(eq + 1).trim();
+    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
+      value = value.slice(1, -1);
+    }
+    out[segment.slice(0, eq).trim()] = value;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseDrillPathsInput(raw: string): unknown[] | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const JOIN_PATH_SEGMENT = /^[a-zA-Z_][\w$.]*\s+[a-zA-Z_]\w*\s+on\s+.+$/i;
+
+function referencesColumn(expression: string, column: string): boolean {
+  const escaped = column.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^A-Za-z0-9_])${escaped}(?:$|[^A-Za-z0-9_])`, 'i').test(expression);
+}
+
+function hasNonNullCondition(expression: string, column: string): boolean {
+  const escaped = column.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`(?:^|[^A-Za-z0-9_])${escaped}\\s+is\\s+not\\s+null`, 'i').test(expression)) return true;
+  if (new RegExp(`(?:^|[^A-Za-z0-9_])${escaped}\\s*(?:=|<>|!=|>=|<=|>|<)\\s*[^\\s),]+`, 'i').test(expression)) return true;
+  return new RegExp(`(?:^|[^A-Za-z0-9_])${escaped}\\s+between\\s+`, 'i').test(expression);
+}
+
+/**
+ * 由 2.2 指标字段合成内存校验 SQL（与后端 DesignDocContractParser 同构）：
+ * SELECT <逻辑表达式> AS value FROM <来源表> t [LEFT JOIN ...] [WHERE <过滤谓词>]
+ * 仅用于 /ontology/v2/sql/parse 校验，不落盘、不进入设计文档。
+ */
+export function synthesizeMetricValidationSql(
+  item: DesignDocItem,
+  model?: DesignDocModel,
+): { sql: string; businessInputs: Record<string, unknown> } | null {
+  const fields = item.fields ?? {};
+  const logicalExpression = ruleText(fields.logicalExpression);
+  const sourceTable = ruleText(fields.sourceTable);
+  if (!logicalExpression || !sourceTable) return null;
+  const code = item.code;
+  const timeBinding = metricTimeBindingInput(item, model);
+  const timeColumn = typeof timeBinding?.field === 'string' && timeBinding.field
+    ? timeBinding.field
+    : typeof timeBinding?.eventTimeField === 'string'
+      ? parseSourceFieldId(timeBinding.eventTimeField)?.column
+      : undefined;
+  const mapping = (model?.design?.tableMappings ?? []).find(row => String(row.table ?? '').toLowerCase() === sourceTable.toLowerCase());
+  const database = String(mapping?.database ?? '').trim();
+  const from = database ? `${database}.${sourceTable}` : sourceTable;
+  const lines: string[] = [
+    `-- @metric: ${code} target=value`,
+    `SELECT ${logicalExpression} AS value`,
+    `FROM ${from} t`,
+  ];
+  const joinPath = ruleText(fields.joinPath);
+  if (joinPath) {
+    for (const rawSegment of joinPath.split(/[;；]/).map(segment => segment.trim()).filter(Boolean)) {
+      const normalized = rawSegment.replace(/^(?:left|inner|right|full|cross)?\s*(?:outer\s+)?join\s+/i, '');
+      if (JOIN_PATH_SEGMENT.test(normalized)) lines.push(`LEFT JOIN ${normalized}`);
     }
   }
-  return binding;
+  let where = ruleText(fields.filterPredicate);
+  if (timeColumn) {
+    const requiredFilter = timeBinding?.requiredFilter === true;
+    const referenced = Boolean(where) && referencesColumn(where, timeColumn);
+    const nonNull = Boolean(where) && hasNonNullCondition(where, timeColumn);
+    if (requiredFilter && !nonNull) {
+      const realFilter = `t.${timeColumn} IS NOT NULL`;
+      where = where ? `(${where}) AND ${realFilter}` : realFilter;
+    } else if (!referenced) {
+      // 恒真占位仅满足 eventTimeField 参与 SQL 的校验，不写入 computation.filterSql。
+      const placeholder = `t.${timeColumn} IS NOT NULL OR t.${timeColumn} IS NULL`;
+      where = where ? `(${where}) AND (${placeholder})` : `(${placeholder})`;
+    }
+  }
+  if (where) lines.push(`WHERE ${where}`);
+  const businessInputs: Record<string, unknown> = {};
+  const put = (key: string, value: unknown) => {
+    if (value !== undefined && value !== null && value !== '') businessInputs[key] = value;
+  };
+  put('name', item.name || fields.name);
+  put('additivity', fields.additivity);
+  put('direction', fields.direction);
+  put('unit', fields.unit);
+  put('grain', fields.metricGrain);
+  put('sourceTable', sourceTable);
+  put('definition', fields.definition || fields.meaning);
+  put('caliber', fields.caliber);
+  put('remark', fields.remark);
+  put('refresh', fields.refresh);
+  put('caliberVersion', fields.caliberVersion);
+  if (fields.rounding && /^\d+$/.test(fields.rounding.trim())) {
+    businessInputs.rounding = Number(fields.rounding.trim());
+  }
+  if (ruleText(fields.filterPredicate)) businessInputs.filterSql = ruleText(fields.filterPredicate);
+  if (timeBinding) {
+    const { field: _physicalField, ...parseBinding } = timeBinding;
+    businessInputs.timeBinding = parseBinding;
+  }
+  const querySemantics = parseJsonObjectInput(ruleText(fields.querySemantics));
+  if (querySemantics) businessInputs.querySemantics = querySemantics;
+  const drillPaths = parseDrillPathsInput(ruleText(fields.drillPaths));
+  if (drillPaths) businessInputs.drillPaths = drillPaths;
+  const sliceableBy = canonicalSliceableBy(model, item);
+  if (sliceableBy.length > 0) businessInputs.sliceableBy = sliceableBy;
+  return { sql: lines.join('\n'), businessInputs };
 }
 
 function sanitizeRemediation(value: unknown): Record<string, unknown> | undefined {
@@ -189,32 +334,31 @@ export function ruleBusinessInputs(
     input[key] = value;
   }
   if (collection === 'indicators') {
-    // v1.30：grain（业务统计粒度）只取 metricGrain，不能复用设计行粒度 fields.grain。
+    // grain（业务统计粒度）只取 metricGrain，不能复用设计行粒度 fields.grain。
     const metricGrain = ruleText(structured.grain) || ruleText(fields.metricGrain);
     if (metricGrain) input.grain = metricGrain;
     const definition = ruleText(structured.definition) || ruleText(fields.definition) || ruleText(fields.meaning);
     if (definition) input.definition = definition;
-    const timeBindingRaw = structured.timeBinding ?? fields.timeBinding;
-    if (timeBindingRaw !== undefined && timeBindingRaw !== null && timeBindingRaw !== '') {
-      if (typeof timeBindingRaw === 'string') {
-        try {
-          const parsed = JSON.parse(timeBindingRaw) as unknown;
-          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) input.timeBinding = parsed;
-        } catch {
-          input.timeBinding = timeBindingRaw;
-        }
-      } else {
-        input.timeBinding = timeBindingRaw;
-      }
-    } else {
-      const built = metricTimeBindingInput(fields);
-      if (built) input.timeBinding = built;
+    const built = metricTimeBindingInput(item, undefined);
+    if (built) {
+      const { field: _physicalField, ...parseBinding } = built;
+      input.timeBinding = parseBinding;
     }
-    // usesCleaning / requiredFilters / aliases 不随 parse 发送：
-    // 新 CleaningRule 尚未发布（R-C1/R-M19 会判 NEEDS_INPUT）；aliases 在 LOCAL 校验返回 unverifiable。
+    if (ruleText(fields.rounding) && /^\d+$/.test(ruleText(fields.rounding))) {
+      input.rounding = Number(ruleText(fields.rounding));
+    }
+    const querySemantics = parseJsonObjectInput(ruleText(fields.querySemantics));
+    if (querySemantics) input.querySemantics = querySemantics;
+    const drillPaths = parseDrillPathsInput(ruleText(fields.drillPaths));
+    if (drillPaths) input.drillPaths = drillPaths;
+    const sliceableBy = canonicalSliceableBy(undefined, item);
+    if (sliceableBy.length > 0) input.sliceableBy = sliceableBy;
+    // aliases 不随 parse 发送（LOCAL 校验返回 unverifiable，由回写阶段处理）；
+    // usesCleaning/requiredFilters 由后端 SQL 推导，不设文档覆盖列。
+    delete input.aliases;
     delete input.usesCleaning;
     delete input.requiredFilters;
-    delete input.aliases;
+    delete input.indicatorKind;
   } else if (collection === 'cleaningRules') {
     if (!input.rulesetCode) input.rulesetCode = fields.rulesetCode || fields.ruleset || `rs_${item.code.toLowerCase()}`;
     if (!input.cleaningVersion) input.cleaningVersion = fields.cleaningVersion || fields.version || 'v1';
@@ -243,10 +387,15 @@ export function withRuleBusinessInputs(
   model?: DesignDocModel,
 ): RuleSource {
   const businessInputs = ruleBusinessInputs(collection, item);
-  if (collection === 'indicators' && model?.design?.metricDrills?.length) {
-    const drill = model.design.metricDrills.find(entry => entry.metricCode === item.code);
-    if (drill && Array.isArray(drill.sliceableBy) && drill.sliceableBy.length > 0) {
-      businessInputs.sliceableBy = [...drill.sliceableBy];
+  if (collection === 'indicators') {
+    const synthesized = synthesizeMetricValidationSql(item, model);
+    if (synthesized) Object.assign(businessInputs, synthesized.businessInputs);
+    const sliceableBy = canonicalSliceableBy(model, item);
+    if (sliceableBy.length > 0) businessInputs.sliceableBy = sliceableBy;
+    const timeBinding = metricTimeBindingInput(item, model);
+    if (timeBinding) {
+      const { field: _physicalField, ...parseBinding } = timeBinding;
+      businessInputs.timeBinding = parseBinding;
     }
   }
   return {
@@ -256,9 +405,17 @@ export function withRuleBusinessInputs(
   };
 }
 
+/** 条目是否需要走 /sql/parse 校验：指标恒需要（由 2.2 逻辑契约合成 SQL）；清洗/质检仅在显式提供 validationSql 时需要。 */
+export function itemRequiresSqlValidation(collection: SqlRuleCollection, item: DesignDocItem): boolean {
+  if (collection === 'indicators') return true;
+  return Boolean(ruleText(item.fields?.validationSql));
+}
+
 /**
- * 设计模型没有独立 SQL 列，历史数据常把表达式写成中文业务口径。
- * 只有带显式 @anchor 的 SQL 才是可校验实现；普通文本不能被伪装成 SQL。
+ * 取得规则的可校验 SQL：
+ * - indicators：2.2 逻辑契约（逻辑表达式/过滤谓词/来源表/关联路径/时间绑定）合成内存 SQL（含 @metric 锚点）；
+ * - cleaningRules/qualityRules：实现 SQL 已下沉到 ETL/quality SQL 锚点，不再要求文档内 SQL；
+ *   仅当条目显式提供 fields.validationSql 时继续走 /sql/parse 校验链路。
  */
 export function ruleSqlForItem(
   collection: SqlRuleCollection,
@@ -266,56 +423,29 @@ export function ruleSqlForItem(
   model?: DesignDocModel,
 ): RuleSource | null {
   const fields = item.fields ?? {};
-  const explicit = firstText(fields, [
-    'validationSql', 'parseSql', 'sqlText', 'sourceSql', 'checkSql', 'materializationSql',
-  ]);
-  const expression = firstText(fields, ['expressionSql', 'implementationSql']);
-  const mapping = collection === 'cleaningRules'
-    ? model?.design?.cleaningMappings?.find(row => row.ruleCode === item.code)
-    : collection === 'qualityRules'
-      ? model?.design?.qualityMappings?.find(row => row.ruleCode === item.code)
-      : undefined;
-  const tableMappings = collection === 'indicators'
-    ? model?.design?.tableMappings?.filter(row => row.materializes?.includes(item.code)) ?? []
-    : [];
-  const candidates = [
-    { value: explicit, source: 'fields.validationSql' },
-    { value: expression, source: 'fields.expressionSql' },
-    ...(mapping?.expression ? [{ value: mapping.expression, source: `design.${collection === 'cleaningRules' ? 'cleaningMappings' : 'qualityMappings'}.${mapping.code}.expression` }] : []),
-    ...tableMappings.map(row => ({ value: row.expression ?? '', source: `design.tableMappings.${row.code}.expression` })),
-  ];
-  for (const candidate of candidates) {
-    if (candidate.value && hasMatchingAnchor(candidate.value, collection, item.code)) {
-      return withRuleBusinessInputs(collection, item, candidate.value, candidate.source, model);
-    }
+  if (collection === 'indicators') {
+    const synthesized = synthesizeMetricValidationSql(item, model);
+    if (!synthesized) return null;
+    return {
+      sql: synthesized.sql,
+      businessInputs: { [item.code]: synthesized.businessInputs },
+      source: 'fields.logicalExpression',
+    };
   }
-  // 没有锚定 SQL 时，返回第一个显式 SQL 候选，让门禁给出“缺少锚点”，
-  // 而不是静默把业务口径当 SQL 跳过。
-  const fallback = candidates.find(candidate => candidate.value);
-  if (fallback) return withRuleBusinessInputs(collection, item, fallback.value, fallback.source, model);
-  return null;
+  const explicit = firstText(fields, [
+    'validationSql', 'parseSql', 'sqlText', 'sourceSql', 'checkSql',
+  ]);
+  if (!explicit) return null;
+  return withRuleBusinessInputs(collection, item, explicit, 'fields.validationSql', model);
 }
 
 /** 规则在 design 物理映射中的实现 SQL/挂载关系（用于规则级回执绑定）。 */
 export function ruleImplementationSql(
-  model: DesignDocModel | undefined,
-  collection: SqlRuleCollection,
-  code: string,
+  _model: DesignDocModel | undefined,
+  _collection: SqlRuleCollection,
+  _code: string,
 ): string {
-  if (!model) return '';
-  if (collection === 'indicators') {
-    return (model.design?.tableMappings ?? [])
-      .filter(row => row.materializes?.includes(code))
-      .map(row => `${row.code}\u0000${row.expression ?? ''}`)
-      .join('\n');
-  }
-  const rows = collection === 'cleaningRules'
-    ? model.design?.cleaningMappings ?? []
-    : model.design?.qualityMappings ?? [];
-  return rows
-    .filter(row => row.ruleCode === code)
-    .map(row => `${row.code}\u0000${row.expression ?? ''}`)
-    .join('\n');
+  return '';
 }
 
 export interface RuleMappingRef {
@@ -330,50 +460,13 @@ export interface RuleMappingRef {
   extra?: Record<string, unknown>;
 }
 
-/** 返回某规则在 design 中的全部物理映射（含 tableMappings 的多指标物化）。 */
+/** 新协议下设计映射不再承载规则实现 SQL，因此不存在 mapping 级校验回执。 */
 export function ruleMappingRefs(
-  model: DesignDocModel | undefined,
-  collection: SqlRuleCollection,
-  code: string,
+  _model: DesignDocModel | undefined,
+  _collection: SqlRuleCollection,
+  _code: string,
 ): RuleMappingRef[] {
-  if (!model) return [];
-  if (collection === 'indicators') {
-    return (model.design?.tableMappings ?? [])
-      .filter(row => row.materializes?.includes(code))
-      .map(row => {
-        const raw = row as unknown as Record<string, unknown>;
-        const extra = raw.extra as Record<string, unknown> | undefined;
-        return {
-          key: `tableMappings/${row.code}`,
-          receiptKey: `tableMappings/${row.code}::${code}`,
-          code: row.code,
-          layer: row.layer,
-          table: row.table,
-          expression: row.expression ?? '',
-          validationSql: ruleText(raw.validationSql) || ruleText(extra?.validationSql),
-          ...(extra ? { extra } : {}),
-        };
-      });
-  }
-  const rows = collection === 'cleaningRules'
-    ? model.design?.cleaningMappings ?? []
-    : model.design?.qualityMappings ?? [];
-  const group = collection === 'cleaningRules' ? 'cleaningMappings' : 'qualityMappings';
-  return rows
-    .filter(row => row.ruleCode === code)
-    .map(row => {
-      const raw = row as unknown as Record<string, unknown>;
-      const extra = raw.extra as Record<string, unknown> | undefined;
-      return {
-        key: `${group}/${row.code}`,
-        receiptKey: `${group}/${row.code}::${code}`,
-        code: row.code,
-        table: row.targetTable,
-        expression: row.expression ?? '',
-        validationSql: ruleText(raw.validationSql) || ruleText(extra?.validationSql),
-        ...(extra ? { extra } : {}),
-      };
-    });
+  return [];
 }
 
 export interface RuleAnchor {

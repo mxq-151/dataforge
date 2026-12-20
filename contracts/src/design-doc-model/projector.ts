@@ -29,12 +29,12 @@ import {
   isDerivedCleaningRule,
   normalizeDesignTableName,
   normalizeMetricFreshness,
+  parseDesignCellList,
+  parseTableReference,
   resolveCleaningTargetLevel,
   resolveQualityDesignFields,
-  splitMetricDependencyCodes,
 } from './design-spec';
 import { normalizeCleaningAction, normalizeQualityRuleType, normalizeQualitySeverity } from './record-gate';
-import { extractRuleStatement } from './rule-sql';
 import {
   MERGED_DOCUMENT_INTRO,
   MERGED_DOCUMENT_MARKER,
@@ -349,39 +349,37 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
 
   if (no === '2.2') {
     const metrics = activeItems(model.indicators);
-    if (mappings.length === 0) return '（待设计轮定义）';
+    if (metrics.length === 0) return '（暂无指标定义）';
     const layerIndex = buildTableLayerIndex(model);
     const drillByMetric = new Map((model.design?.metricDrills ?? []).map(drill => [drill.metricCode, drill]));
-    // 一个指标编码一行：多个目标表合并在同一行的目标表列，表达式只写一份。
-    const rows = metrics.flatMap((indicator) => {
-      const matched = mappings
-        .filter(mapping => (mapping.materializes ?? []).includes(indicator.code))
-        .sort(compareDesignMappings);
-      if (matched.length === 0) return [];
-      const layers = [...new Set(matched.map(mapping => String(mapping.layer ?? '').trim()).filter(Boolean))];
-      const engines = [...new Set(matched.map(mapping => String(mapping.engine ?? '').trim()).filter(Boolean))];
-      const tables = [...new Set(matched.map(mapping => canonicalTableRef(mapping.database || mapping.layer, mapping.table)).filter(Boolean))];
-      const rawExpression = matched
-        .map(mapping => String(mapping.expression ?? '').trim())
-        .find(expression => expression) ?? '';
-      const expression = extractRuleStatement(rawExpression, 'indicators', indicator.code) || rawExpression || DESIGN_EMPTY_CELL;
+    // 2.2 单表：业务语义 + 最小逻辑契约。
+    const rows = metrics.map((indicator) => {
       const drill = drillByMetric.get(indicator.code);
-      const dependencyCodes = splitMetricDependencyCodes(indicator.fields?.usesCleaning);
-      return [[
+      const cellSliceable = parseDesignCellList(indicator.fields?.sliceableBy);
+      const sliceableBy = drill?.sliceableBy?.length ? drill.sliceableBy : cellSliceable;
+      return [
         indicator.code,
         itemLabel(indicator),
-        layers.length ? layers.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
-        engines.length ? engines.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
-        tables.length ? tables.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
-        expression,
-        naturalCell(itemValue(indicator, 'metricGrain')),
-        naturalCell(itemValue(indicator, 'sourceTable')),
-        formatMetricTimeBinding(indicator.fields, layerIndex),
-        dependencyCodes.length ? dependencyCodes.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL,
         formatMetricAliases(indicator.fields?.aliases),
-        formatSliceableBy(drill?.sliceableBy, layerIndex),
+        naturalCell(itemValue(indicator, 'domain', 'domainCode')),
+        naturalCell(itemValue(indicator, 'definition', 'meaning', 'businessMeaning')),
+        naturalCell(itemValue(indicator, 'caliber')),
+        naturalCell(itemValue(indicator, 'unit')),
+        naturalCell(itemValue(indicator, 'metricGrain')),
+        naturalCell(itemValue(indicator, 'additivity')),
+        naturalCell(itemValue(indicator, 'direction')),
+        naturalCell(itemValue(indicator, 'rounding', 'precision')),
+        naturalCell(itemValue(indicator, 'logicalExpression')),
+        naturalCell(itemValue(indicator, 'filterPredicate')),
+        naturalCell(itemValue(indicator, 'sourceTable')),
+        naturalCell(itemValue(indicator, 'joinPath')),
+        formatMetricTimeBinding(indicator.fields, layerIndex),
+        formatSliceableBy(sliceableBy, layerIndex),
+        naturalCell(itemValue(indicator, 'querySemantics')),
+        naturalCell(itemValue(indicator, 'drillPaths')),
+        naturalCell(itemValue(indicator, 'owner')),
         naturalCell(itemValue(indicator, 'remark')),
-      ]];
+      ];
     });
     return tableText(specHeaders('metrics'), rows);
   }
@@ -396,36 +394,43 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       const mapping = byRule.get(item.code);
       const actionRaw = itemValue(item, 'action', 'phase');
       const action = normalizeCleaningAction(actionRaw) || actionRaw || DESIGN_EMPTY_CELL;
-      const targetLevel = resolveCleaningTargetLevel(item) || DESIGN_EMPTY_CELL;
-      if (!mapping) {
-        return [
-          item.code,
-          itemLabel(item),
-          action,
-          '未映射（待设计轮补充）',
-          targetLevel,
-          DESIGN_EMPTY_CELL,
-          itemValue(item, 'exception', 'exceptionHandling', 'onError') || DESIGN_EMPTY_CELL,
-          naturalCell(itemValue(item, 'remark')),
-        ];
-      }
-      const targetTable = normalizeDesignTableName(mapping.targetTable);
-      const targetLayer = String(mapping.targetLayer ?? '').trim().toLowerCase()
+      const targetLevel = String(mapping?.targetLevel ?? '').trim().toLowerCase()
+        || resolveCleaningTargetLevel(item)
+        || DESIGN_EMPTY_CELL;
+      const targetTableRaw = String(mapping?.targetTable ?? itemValue(item, 'targetTable', 'sourceTable')).trim();
+      const targetTable = targetTableRaw ? normalizeDesignTableName(targetTableRaw) : '';
+      const parsedTargetTable = targetTableRaw ? parseTableReference(targetTableRaw, layerIndex) : null;
+      const targetLayer = String(mapping?.targetLayer ?? '').trim().toLowerCase()
+        || parsedTargetTable?.layer
         || (targetTable ? layerIndex.get(targetTable) ?? '' : '');
-      const targetDatabase = (targetTable ? databaseIndex.get(targetTable) : undefined) || targetLayer;
-      // mapping.expression 为空（透传/继承类清洗规则，SELECT x AS x 免写）时，
-      // 2.3 展示 fields.expression 的业务可读说明；validationSql 仅用于后端解析校验，不上文档。
-      const expression = mapping.expression?.trim()
-        || itemValue(item, 'expression')
+      const targetDatabase = parsedTargetTable?.database
+        || (targetTable ? databaseIndex.get(targetTable) : undefined)
+        || targetLayer;
+      const targetFields = parseDesignCellList(
+        mapping?.targetFields ?? itemValue(item, 'targetFields', 'targetField'),
+      );
+      const targetFieldLevel = targetFields.length || targetLevel
+        ? `${targetFields.length ? `fields=${targetFields.join('、')}; ` : ''}level=${targetLevel}`
+        : DESIGN_EMPTY_CELL;
+      const cleaningVersion = itemValue(item, 'cleaningVersion', 'version')
+        || String(mapping?.version ?? '').trim()
+        || DESIGN_EMPTY_CELL;
+      const executionOrder = itemValue(item, 'executionOrder')
+        || String(mapping?.executionOrder ?? mapping?.priority ?? '').trim()
+        || DESIGN_EMPTY_CELL;
+      const params = itemValue(item, 'params')
+        || String(mapping?.params ?? '').trim()
         || DESIGN_EMPTY_CELL;
       return [
         item.code,
         itemLabel(item),
         action,
+        cleaningVersion,
+        executionOrder,
         targetTable ? canonicalTableRef(targetDatabase, targetTable) : DESIGN_EMPTY_CELL,
-        targetLevel,
-        expression,
-        mapping.exception?.trim() || itemValue(item, 'exception', 'exceptionHandling', 'onError') || DESIGN_EMPTY_CELL,
+        targetFieldLevel,
+        params,
+        mapping?.exception?.trim() || itemValue(item, 'exception', 'exceptionHandling', 'onError') || DESIGN_EMPTY_CELL,
         naturalCell(itemValue(item, 'remark')),
       ];
     });
@@ -439,33 +444,19 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     const rows = items.map((item) => {
       const mapping = byRule.get(item.code);
       const resolved = resolveQualityDesignFields(item, mapping);
-      if (!mapping) {
-        return [
-          item.code,
-          itemLabel(item),
-          resolved.ruleType || DESIGN_EMPTY_CELL,
-          itemValue(item, 'expression') || DESIGN_EMPTY_CELL,
-          itemValue(item, 'threshold') || DESIGN_EMPTY_CELL,
-          resolved.severity || DESIGN_EMPTY_CELL,
-          resolved.handling || DESIGN_EMPTY_CELL,
-          resolved.trigger || DESIGN_EMPTY_CELL,
-          naturalCell(itemValue(item, 'remark')),
-        ];
-      }
-      const expression = mapping.expression?.trim()
-        || String((mapping as unknown as Record<string, unknown>).validationSql ?? '').trim()
-        || itemValue(item, 'validationSql')
+      const params = itemValue(item, 'params')
+        || String(mapping?.params ?? '').trim()
         || DESIGN_EMPTY_CELL;
       return [
         item.code,
         itemLabel(item),
         resolved.ruleType || DESIGN_EMPTY_CELL,
-        expression,
-        mapping.threshold?.trim() || itemValue(item, 'threshold') || DESIGN_EMPTY_CELL,
+        params,
+        String(mapping?.threshold ?? '').trim() || itemValue(item, 'threshold') || DESIGN_EMPTY_CELL,
         resolved.severity || DESIGN_EMPTY_CELL,
         resolved.handling || DESIGN_EMPTY_CELL,
         resolved.trigger || DESIGN_EMPTY_CELL,
-        naturalCell(itemValue(item, 'remark')),
+        naturalCell(itemValue(item, 'remark', 'meaning', 'expression')),
       ];
     });
     return tableText(specHeaders('quality'), rows);

@@ -9,6 +9,7 @@ import { resultRequest } from './envelope';
 import {
   SQL_RULE_ENTITY_TYPE,
   activeRuleEntries,
+  itemRequiresSqlValidation,
   mappingImplementationSql,
   ruleMappingRefs,
   ruleSqlForItem,
@@ -135,11 +136,15 @@ export async function validateProposalRules(model: DesignDocModel): Promise<Prop
     kind: 'rule' | 'mapping';
   }> = [];
   for (const entry of entries) {
+    if (!itemRequiresSqlValidation(entry.collection, entry.item)) continue;
     const source = ruleSqlForItem(entry.collection, entry.item, entry.model);
     if (!source) {
+      const hint = entry.collection === 'indicators'
+        ? '缺少 fields.logicalExpression / fields.sourceTable 等 2.2 逻辑契约字段，无法合成校验 SQL'
+        : '缺少带匹配锚点的可执行 SQL';
       failures.push({
         code: 'E_SQL_RULE_SQL_MISSING',
-        message: `${entry.item.code}: 缺少带 @${entry.collection === 'indicators' ? 'metric' : entry.collection === 'cleaningRules' ? 'cleaning' : 'quality'} 锚点的可执行 SQL，拒绝回写`,
+        message: `${entry.item.code}: ${hint}，拒绝回写`,
       });
       continue;
     }
@@ -207,6 +212,7 @@ export async function validateProposalRules(model: DesignDocModel): Promise<Prop
 
   // 即使规则级请求失败，也不能因 mapping 请求成功而留下缺失 key；plan 层还会再次核验。
   for (const entry of entries) {
+    if (!itemRequiresSqlValidation(entry.collection, entry.item)) continue;
     if (!validations[entry.item.code] && !failures.some(row => row.message.startsWith(`${entry.item.code}:`))) {
       failures.push({ code: 'E_SQL_RULE_VALIDATION_MISSING', message: `${entry.item.code}: 未取得有效 READY 候选` });
     }

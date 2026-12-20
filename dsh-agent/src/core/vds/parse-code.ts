@@ -1,7 +1,7 @@
 /** 代码工件 segment 解析（02 文档 §5：锚定注释分块，跨语言规范）。
  *
- * 标记：`@segment`（段定界）、`@entity:`（本段实现的本体实体）、
- * `@publish:`（开发基准发布快照）、`@rule:`（DQ 规则）。
+ * 标记：`@segment`（段定界）、`@entity:`（本段实现的本体实体/目标表）、
+ * `@publish:`（开发基准发布快照）、`@quality:`（质检规则锚点，位于 sql/{engine}/quality/*.sql）。
  * 注释前缀按语言：SQL `--`、Java/Scala `//`、Python `#`。
  * 代码文件恒为单一模块 C0，blockId = `{文件路径}#C0#{段ID}`。
  */
@@ -35,7 +35,7 @@ export function commentPrefixOf(file: string): string {
 
 const ANCHOR_ENTITY = /@entity:\s*(\S+)/
 const ANCHOR_PUBLISH = /@publish:\s*(\d+)/
-const ANCHOR_RULE = /@rule:\s*(\S+)/
+const ANCHOR_QUALITY = /@quality:\s*(.+)$/
 
 export function parseCode(artifact: string, content: string): ParsedCode {
   const lines = content.split("\n")
@@ -87,7 +87,7 @@ export function parseCode(artifact: string, content: string): ParsedCode {
         current.publish = pub
         if (current.segmentId === "header") filePublish = pub
       }
-    } else if (tag === "rule" && value) current.rules.push(value)
+    } else if (tag === "quality" && value) current.rules.push(value)
   }
 
   flush(lines.length)

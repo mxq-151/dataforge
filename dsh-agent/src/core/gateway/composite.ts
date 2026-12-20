@@ -31,7 +31,7 @@ async function expandFromFields(client: OntologyClient, fromFields: string[], pu
   return { fields, tables: tables.filter((t) => tableIds.includes(t.entityId)) }
 }
 
-/** 指标开发套件：指标卡 + 操作数字段展开 + 清洗版本 + 可切维度。 */
+/** 指标开发套件：指标卡 + 操作数字段展开 + 清洗规则（CleaningRule，清洗版本在 payload.cleaningVersion）+ 可切维度。 */
 export async function metricDevKit(client: OntologyClient, metricId: string, publishVersion?: number): Promise<Record<string, unknown>> {
   const metrics = await fetchAll(client, "Metric", { publishVersion })
   const metric = requireOne(metrics, metricId)
@@ -49,14 +49,14 @@ export async function metricDevKit(client: OntologyClient, metricId: string, pub
   const relations = metric.relations ?? {}
   const usesCleaning = toList(relations["usesCleaning"])
   const sliceableBy = toList(relations["sliceableBy"])
-  const cleanings = usesCleaning.length > 0 ? (await fetchAll(client, "CleaningVersion", { publishVersion })).filter((c) => usesCleaning.includes(c.entityId)) : []
+  const cleanings = usesCleaning.length > 0 ? (await fetchAll(client, "CleaningRule", { publishVersion })).filter((c) => usesCleaning.includes(c.entityId)) : []
   const dims = sliceableBy.length > 0 ? (await fetchAll(client, "Dimension", { publishVersion })).filter((d) => sliceableBy.includes(d.entityId)) : []
 
   return {
     metric,
     operandFields: expanded.fields,
     sourceTables: expanded.tables,
-    cleaningVersions: cleanings,
+    cleaningRules: cleanings,
     dimensions: dims,
     baseline: publishVersion,
   }

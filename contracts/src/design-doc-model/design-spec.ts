@@ -30,7 +30,7 @@ import {
   normalizeQualitySeverity,
   normalizeQualityTrigger,
 } from './record-gate';
-import { extractRuleStatement, extractSqlSourceTables, findMatchingAnchor, hasMatchingAnchor, parseRuleObject } from './rule-sql';
+import { parseRuleObject } from './rule-sql';
 
 export interface DesignTableColumnSpec {
   key: string;
@@ -87,21 +87,29 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
     section: '2.2',
     title: '指标定义',
     columns: [
-      col('metricCode', '指标编码', '与 1.4 指标编码完全一致；一个指标编码一行，禁止把多个指标编码合并在同一行'),
+      col('metricCode', '指标编码', '全局唯一，[a-zA-Z0-9_]+，如 olist_m05_valid_order_cnt；一个指标编码一行'),
       col('metricName', '指标名称', '与 1.4 指标名称完全一致'),
-      col('layers', '物化分层', '该指标物化目标表所属分层（多个用「、」去重，按 2.1 分层顺序）；未声明写「—」'),
-      col('engine', '引擎', '目标表引擎（多个用「、」去重）；未声明写「—」'),
-      col('targetTable', '目标表', '该指标物化的全部目标物理表「库.表」列表，用「、」分隔并按 2.1 分层顺序与表名排序；库必须是真实数据库名（如 olist_dws），不能用层编码 dws 代替；不是指标 SQL 的上游来源表'),
-      col('expression', '物化表达式', '该指标的物化表达式（只写一份，多个目标表共用）：带当前指标 @metric 锚点的完整可解析 SELECT（-- @metric: <指标编码> target=<输出别名> name=<中文名> additivity=<additive|semi_additive|non_additive> indicatorKind=<atomic|derived|composite>）；同一指标编码在多个目标表物化时表达式必须完全相同（不一致会阻断）；indicatorKind 按真实计算方式填写（atomic=直接对来源字段做单一聚合，derived/composite=通过其他指标复合计算），禁止全部写成 derived；多输出必须写 target，COUNT(*) 改为 COUNT(具体字段)，禁止 INSERT/中文口径/省略号；FROM/JOIN 必须引用上游来源表，禁止把目标表自身作为来源；物化表达式必须真实使用事件时间字段（WHERE/JOIN/GROUP BY/投影），多表 expr 的主 FROM 表须等于来源表且等值 JOIN 键可被后端观察为 joinPath；@metric 锚点禁止写 timeBasis/timeSemantics/dependsOnCleaning/meaning/agg/alias/statGrain/sourceTableId/mainTable/fromFields 等 legacy 属性'),
+      col('aliases', '指标别名', '业务别名/常用说法列表，用「、」分隔；未声明写「—」；对齐 R-A1：单条 2–64 个 Unicode 码点、≤20 条、非空、无换行/控制字符、归一（NFKC+trim+小写）后去重、不与自身 name 相同、不与同库其它 Metric 别名或其它 Metric name 冲突；禁止对象形式 alias/name；来源 indicator.fields.aliases', false),
+      col('domain', '业务域/主题', '业务域/主题字符串（如 olist）；未声明写「—」', false),
+      col('definition', '业务定义', '业务语言定义（原 1.4/fields.meaning 合并至此）；未声明写「—」', false),
+      col('caliber', '计算口径', '指标口径说明（非公式本体）；未声明写「—」', false),
+      col('unit', '单位', '取自 metricUnits 词表；未声明写「—」', false),
       col('metricGrain', '统计粒度', '业务统计粒度 Metric.grain，只能取 订单商品行/订单/自然人客户/评价/支付/卖家 之一（后端 metricGrains 词表）；不是 1.4/表的设计行粒度（「维度1 × 维度2」）；来源 indicator.fields.metricGrain'),
-      col('sourceTable', '来源表', '指标主来源表裸表名（如 dwd_olist_order_fact_d，不带库前缀、不写 table: IRI 或 db.table）；必须出现在物化表达式的 FROM/JOIN 中（agg 所有聚合叶子父表=来源表；expr 的 joinPath 根表=来源表）；不能是目标表自身；来源 indicator.fields.sourceTable'),
-      col('timeBinding', '时间绑定', '结构化事件时间契约：eventTimeField（canonical SourceField ID，须出现在物化 SQL 的 WHERE/JOIN/GROUP BY/投影中且父表=来源表）/ timeGrain（timeGrains 规范值 minute..year，不写中文“按月”）/ timeFieldSource=explicit；可选 eventTimeRole（order/pay/ship/refund/snapshot/other）、timezone、boundary/alignment、timeRequiredFilter、timeWindow；来源 indicator.fields.eventTimeField/timeGrain/timeFieldSource 等'),
-      col('usesCleaning', '依赖清洗规则', '引用 1.5 清洗规则编码列表，用「、」分隔；无依赖写「—」；禁止再写 dependsOnCleaning；来源 indicator.fields.usesCleaning'),
-      col('aliases', '指标别名', '业务别名/常用说法列表，用「、」分隔；未声明写「—」；对齐后端 R-A1：单条 2–64 个 Unicode 码点、≤20 条、非空、无换行/控制字符、归一（NFKC+trim+小写）后资产内去重、不与自身 name 相同、不与同库其它 Metric 别名或其它 Metric name 冲突；只接受字符串数组/分隔列表，禁止对象形式 alias/name 或 relations.aliases；来源 indicator.fields.aliases', false),
-      col('sliceableBy', '可下钻维度', 'canonical SourceField ID（table:{engine}/{db}/{table}/{column}）列表，用「、」分隔；必须是非空、无重复的已发布 confirmed SourceField，可来自事实表或维度表；当前按无序下钻（不声明下钻顺序）；禁止写 field: 别名或 dimension: 占位；维度字段优先标准口径字段、不选辅助/保留筛选字段；时间字段允许进白名单（仅作 SQL GROUP BY，问数不作为维度槽位）；未声明写「—」；1.4 声明了分析维度的指标必须提供', false),
-      col('remark', '备注', '必填资源备注，写入条目 fields.remark 并回写本体 Metric.remark；不得留空或写「—」', true),
+      col('additivity', '可加性', 'additive / semi_additive / non_additive'),
+      col('direction', '指标方向', 'higher_better / lower_better / neutral / target_range；未声明写「—」', false),
+      col('rounding', '舍入精度（可选）', '非负整数（0~10，如 2）；未声明写「—」', false),
+      col('logicalExpression', '逻辑表达式', '简化表达式（基于来源表/关联表物理列或派生字段）：如 SUM(t.price) + SUM(t.freight_value)、COUNT(DISTINCT t.order_id)、100.0 * SUM(...) / NULLIF(COUNT(DISTINCT ...), 0)；不写 @metric 锚点、不写 INSERT、不写完整 SELECT；百分比指标返回 0~100'),
+      col('filterPredicate', '过滤谓词', '作用在来源表/关联表列上的布尔表达式，如 t.is_valid_order = 1 AND t.order_purchase_date IS NOT NULL；无过滤写「—」', false),
+      col('sourceTable', '来源表', '指标主来源表裸表名（如 dwd_olist_order_fact_d，不带库前缀、不写 table: IRI 或 db.table）'),
+      col('joinPath', '关联路径', '多表指标才填，格式 table alias ON left=right[ AND ...]，多段用「;」分隔；单表指标留空', false),
+      col('timeBinding', '时间绑定', '显式键值对（必须填全）：字段=<来源表物理列名>, grain=<minute|hour|day|week|month|quarter|year>, role=<order|pay|ship|refund|snapshot|other>, timezone=<IANA时区>, alignment=<start_inclusive_end_exclusive|start_inclusive_end_inclusive>, requiredFilter=<true|false>, source=explicit；不解析旧简写'),
+      col('sliceableBy', '可下钻维度', '已发布 confirmed SourceField 的「库.表.列」三段式（如 olist_dim.dim_olist_customer.customer_state）或 table:{engine}/{db}/{table}/{column} 列表，用「、」分隔；当前按无序下钻；维度优先标准口径字段、不选辅助/保留筛选字段；时间字段允许进白名单（仅作 SQL GROUP BY）；未声明写「—」；1.4 声明了分析维度的指标必须提供', false),
+      col('querySemantics', '查询语义（可选）', 'JSON 对象或 key=value（如 {"compare":"period"}）；仅在需要声明比较期/分子分母/TopN 时填写', false),
+      col('drillPaths', '下钻路径（可选）', 'JSON 数组（元素为 {name,default,steps} 对象）；无声明写「—」', false),
+      col('owner', '负责人', '业务责任人；未声明写「—」', false),
+      col('remark', '备注', '必填资源备注，写入 indicator.fields.remark 并回写本体 Metric.remark；不得留空或写「—」', true),
     ],
-    rowRule: '一个指标编码一行，按 1.4 指标顺序；同一指标可写入多个目标表，在「目标表」列用「、」列出并按 2.1 分层顺序与表名排序，物化表达式列只写一份且各目标表必须完全相同；只列出物化了该指标的目标表，仅作为指标上游来源的 ods/dwd/dim 等表不列入。物化表达式只渲染当前指标对应的 @metric 语句；目标表是指标定义写入的目标物理表，不能与表达式 FROM/JOIN 的来源表相同（目标表为来源的校验会阻断）。后端 /ontology/v2/sql/parse 按 @metric 锚点解析为 Metric 候选；未物化指标不占行，由预检缺口阻断。2.2 指标本体契约（Grain/SourceTable/TimeBinding/UsesCleaning/Aliases）由入口 indicator.fields 与 design.metricDrills 提供，禁止写 payload.sliceableBy/sliceableDimensions 等旧写法。',
+    rowRule: '一个指标编码一行，按 1.4 指标顺序；逻辑表达式/过滤谓词/来源表/关联路径/时间绑定是唯一的最小指标逻辑契约；不写旧协议的物化列、脚本锚点或子类/清洗依赖覆盖列（由后端 SQL 推导）；物理实现与物化事实由 ETL SQL 的物化绑定锚点与 StorageBinding 推导承接。',
   },
   {
     id: 'cleaning',
@@ -110,14 +118,16 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
     columns: [
       col('ruleCode', '规则编码', '与 1.5 规则编码完全一致'),
       col('ruleName', '规则名称', '与 1.5 规则名称一致'),
-      col('action', '动作', '清洗动作封闭词表（normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom），必须与 @cleaning 锚点的 action 一致'),
-      col('targetTable', '目标表', '「库.表」，库必须是目标表在 tableMappings.database 声明的真实数据库名（如 olist_dws），不能用层编码；目标表须在 tableMappings 中；未映射写「未映射（待设计轮补充）」'),
-      col('targetLevel', '目标层级', 'row / table / field；filter-rows 必须为 row，字段级动作必须为 field'),
-      col('expression', '实现表达式', '带 -- @cleaning: <规则编码> action=<动作> [target=<输出别名>] 锚点的完整可解析 SELECT；action 必须取封闭词表；filter-rows 整行过滤禁止 target，字段级动作必须写 target；dedupe 的 PARTITION BY、fill-missing 的 COALESCE、normalize-type 的 CAST 必须由 SQL 真实表达，不能只写注释；SQL 已表达的 predicate/params/phase 等不要重复写进注释；透传/继承类派生字段（SELECT x AS x FROM 上游表）免写 SQL：mapping.expression 留空（文档展示 fields.expression 的业务说明），但必须提供带同款锚点的 validationSql 供后端解析校验；缺省回退规则校验 SQL'),
-      col('exception', '异常处理', '异常/失败处置策略；未声明写「—」'),
+      col('action', '动作', '清洗动作封闭词表（normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom）'),
+      col('cleaningVersion', '清洗版本', 'vN / vN.M（如 v4），决定 CleaningRule 资产版本'),
+      col('executionOrder', '执行顺序', '非负整数；缺省按 ETL SQL 锚点顺序', false),
+      col('targetTable', '目标表', '「库.表」，库必须是目标表在 tableMappings.database 声明的真实数据库名（如 olist_dws），不能用层编码'),
+      col('targetFieldLevel', '目标字段/层级', 'fields=<字段列表>; level=<field|row|table>；filter-rows/dedupe 为 row，字段级动作为 field'),
+      col('params', '参数 params（可选）', 'JSON 对象或 key=value（如 mapRef / strategy / keys / keep 等）；未声明写「—」', false),
+      col('exception', '异常处理说明', '异常/失败处置策略；未声明写「—」', false),
       col('remark', '备注', '必填资源备注，写入条目 fields.remark 并回写本体 CleaningRule.remark；不得留空或写「—」', true),
     ],
-    rowRule: '一条清洗规则一行，按 1.5 条目顺序；同一 ruleCode 只允许一条物理实现映射；实现 SQL 必须能被后端 /ontology/v2/sql/parse 解析为对应 CleaningRule 的 READY 候选。',
+    rowRule: '一条清洗规则一行，按 1.5 条目顺序；仅保留规则元数据，不再包含实现表达式 SQL 列（实现由 ETL SQL 的 -- @cleaning: <ruleCode> [target=<字段>] 锚点与对应 SQL 校验链路承接）。',
   },
   {
     id: 'quality',
@@ -126,15 +136,15 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
     columns: [
       col('ruleCode', '规则编码', '与 1.6 规则编码完全一致'),
       col('ruleName', '规则名称', '与 1.6 规则名称一致'),
-      col('ruleType', '规则类型', 'NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY，必须与 @quality 锚点的 type 一致'),
-      col('expression', '实现表达式', '带 -- @quality: <规则编码> type=<规则类型> 锚点的完整可解析 SELECT 检查语句（COUNT(*) 统计异常行数）；检测表/字段由 SQL 推导：WHERE/HAVING 唯一被检查字段且 NOT_NULL/VALUE_RANGE 只能有一个字段（多字段必须拆成多条规则），禁止在注释/businessInputs 写 sourceTable/column/fromFields；type 必须与规则类型列一致；处理方式/触发/阈值是治理输入，不写进 SQL 注释；缺省回退规则校验 SQL'),
-      col('threshold', '阈值', '与 1.6 一致；未声明写「—」'),
+      col('ruleType', '规则类型 ruleType', 'NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY'),
+      col('params', '参数 params（可选）', 'JSON 对象或 key=value（如 keyColumns / metricRef / min / max / enum）；未声明写「—」', false),
+      col('threshold', '阈值/预期', '如「重复行数 = 0」「合规率 ≥ 99.9%」；未声明写「—」', false),
       col('severity', '严重级别', 'P0 / P1 / P2，不得低于 1.6'),
       col('handling', '处置动作', 'reject / quarantine / default-fill / standardize / mark-and-keep 等处置词表'),
       col('trigger', '触发方式', 'on-load / periodic'),
-      col('remark', '备注', '必填资源备注，写入条目 fields.remark 并回写本体 QualityRule.remark；不得留空或写「—」', true),
+      col('remark', '业务含义/备注', '必填资源备注，写入条目 fields.remark 并回写本体 QualityRule.remark；不得留空或写「—」', true),
     ],
-    rowRule: '一条质检规则一行，按 1.6 条目顺序；同一 ruleCode 只允许一条物理检测目标映射；实现 SQL 必须能被后端 /ontology/v2/sql/parse 解析为对应 QualityRule 的 READY 候选。',
+    rowRule: '一条质检规则一行，按 1.6 条目顺序；仅保留规则元数据，不再包含检查 SQL 列（质检 SQL 落 sql/hive/quality/*.sql，由 -- @quality: <ruleCode> type=<ruleType> 锚点承接）。',
   },
   {
     id: 'valueDomains',
@@ -519,37 +529,10 @@ export function resolveQualityDesignFields(
 const SINGLE_FIELD_QUALITY_TYPES = new Set(['NOT_NULL', 'VALUE_RANGE']);
 const METRIC_ADDITIVITIES = new Set(['additive', 'semi_additive', 'non_additive']);
 const METRIC_DIRECTIONS = new Set(['higher_better', 'lower_better', 'neutral', 'target_range']);
-const METRIC_INDICATOR_KINDS = new Set(['atomic', 'derived', 'composite']);
 const CLEANING_CLOSED_ACTIONS = new Set([
   'normalize-type', 'normalize-format', 'map-code', 'convert-unit', 'handle-outlier', 'filter-rows',
   'repair-key', 'fill-missing', 'dedupe', 'derive-field', 'derive-aggregate', 'derive-window', 'custom',
 ]);
-const QUALITY_FORBIDDEN_ANCHOR_ATTRIBUTES = [
-  'sourcetable', 'column', 'fromfields',
-  'remediation', 'threshold', 'warnthreshold', 'errorthreshold', 'expectedvalue',
-  'baselinedays', 'perioddays', 'metricref',
-] as const;
-
-function sqlWithoutComments(sql: string): string {
-  return sql.replace(/--[^\n\r]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
-}
-
-/**
- * 指标是否为复合计算：物化 SQL 组合了两个及以上聚合（SUM/COUNT/AVG/MIN/MAX）。
- * 单一聚合视为直接对来源字段度量的原子指标；组合多个聚合（比值、加减乘除等）
- * 视为通过其他指标/度量复合计算得到的派生/复合指标。
- */
-function isCompositeMetricExpression(statement: string): boolean {
-  const aggregates = sqlWithoutComments(statement).match(/\b(?:SUM|COUNT|AVG|MIN|MAX)\s*\(/gi) ?? [];
-  return aggregates.length >= 2;
-}
-
-/** 后端 SQL 转本体只解析查询/检查 SQL：去除注释后必须以 SELECT/WITH 开头。 */
-function looksLikeQuerySql(sql: string): boolean {
-  const body = sqlWithoutComments(sql).trim();
-  if (!body) return false;
-  return /^(?:SELECT|WITH)\b/i.test(body);
-}
 
 // ── v1.29 值域 / 指标下钻约束 / 字段层级规范校验 ────────────────────
 
@@ -609,12 +592,6 @@ export const TIME_FIELD_SOURCES = ['explicit', 'inferred', 'fallback'] as const;
 export const TIME_BINDING_ALIGNMENTS = ['start_inclusive_end_exclusive', 'start_inclusive_end_inclusive'] as const;
 export const METRIC_UNIT_VALUES = ['元', '万元', '%', '件', '次', '人', '天', '家', '页', '个', '平方英尺'] as const;
 export const TIME_WINDOW_TYPES = ['calendar', 'trailing'] as const;
-/** 仅约束后端 payload/锚点输入的 legacy 键；文档级 fields.meaning 仍作为 1.4 业务含义使用。 */
-export const METRIC_LEGACY_PAYLOAD_FIELDS = ['dependsOnCleaning', 'timeBasis', 'timeSemantics', 'agg', 'meaning'] as const;
-export const METRIC_ANCHOR_FORBIDDEN_ATTRIBUTES = [
-  'fromFields', 'timeBasis', 'timeSemantics', 'dependsOnCleaning', 'meaning', 'agg',
-  'alias', 'statGrain', 'sourceTableId', 'mainTable',
-] as const;
 export const METRIC_ALIAS_LIMITS = { minCodePoints: 2, maxCodePoints: 64, maxPerAsset: 20 } as const;
 export const FIELD_ALIAS_LIMITS = { minCodePoints: 2, maxCodePoints: 64, maxPerAsset: 20 } as const;
 
@@ -655,14 +632,55 @@ export function formatFieldAliases(aliases: readonly string[] | undefined): stri
   return values.length ? values.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL;
 }
 
-export function splitMetricDependencyCodes(raw: unknown): string[] {
+/** 单元格列表解析：支持数组/JSON 数组/「、」等分隔；「—」「-」视为空。 */
+export function parseDesignCellList(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.map(value => String(value ?? '').trim()).filter(Boolean);
   const text = String(raw ?? '').trim();
   if (!text || /^[-—–]+$/.test(text)) return [];
-  return [...new Set(text
-    .split(/[、,，;；\s]+/)
+  if (text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text) as unknown;
+      if (Array.isArray(parsed)) return parsed.map(value => String(value ?? '').trim()).filter(value => value && !/^[-—–]+$/.test(value));
+    } catch {
+      // 非法 JSON 回落分隔文本，由规范校验给出提示。
+    }
+  }
+  return text
+    .split(/[、,，;；\n]+/)
     .map(value => value.trim().replace(/^[`"']+|[`"']+$/g, ''))
-    .filter(Boolean))];
+    .filter(value => value && !/^[-—–]+$/.test(value));
 }
+
+/** 解析 2.2 时间绑定单元格的新协议键值对（与后端 DesignDocContractParser 对齐）。 */
+export function parseTimeBindingSpecString(raw: unknown): Record<string, string> {
+  const text = String(raw ?? '').trim();
+  const options: Record<string, string> = {};
+  if (!text) return options;
+  const matcher = /([a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]*)\s*=\s*([^,，;；]+)/g;
+  for (const match of text.matchAll(matcher)) {
+    const rawKey = match[1]!.trim().toLowerCase();
+    const key = (
+      rawKey === '字段' || rawKey === 'field' || rawKey === 'eventtimefield' ? 'field'
+        : rawKey === '粒度' || rawKey === 'grain' ? 'grain'
+          : rawKey === '角色' || rawKey === 'role' || rawKey === 'eventtimerole' ? 'role'
+            : rawKey === '时区' || rawKey === 'timezone' ? 'timezone'
+              : rawKey === '对齐' || rawKey === 'alignment' || rawKey === 'boundary' ? 'alignment'
+                : rawKey === '必填过滤' || rawKey === '是否必填' || rawKey === 'requiredfilter' || rawKey === 'required' ? 'requiredFilter'
+                  : rawKey === '来源' || rawKey === 'source' || rawKey === 'timefieldsource' ? 'source'
+                    : rawKey
+    );
+    let value = match[2]!.trim();
+    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
+      value = value.slice(1, -1).trim();
+    }
+    options[key] = value;
+  }
+  return options;
+}
+
+const TIME_BINDING_REQUIRED_KEYS = ['field', 'grain', 'role', 'timezone', 'alignment', 'requiredFilter', 'source'] as const;
+export const DEFAULT_METRIC_TIMEZONE = 'America/Sao_Paulo';
+export const DEFAULT_TIME_ALIGNMENT = 'start_inclusive_end_exclusive';
 
 export interface MetricTimeBindingParseResult {
   present: boolean;
@@ -670,7 +688,10 @@ export interface MetricTimeBindingParseResult {
   issues: Array<{ code: string; severity: 'error' | 'warning'; message: string }>;
 }
 
-/** 从扁平 indicator.fields 解析 v1.30 timeBinding，并给出本地契约问题。 */
+/**
+ * 解析指标时间绑定：优先新协议 `fields.timeBinding`（字段=<物理列>, grain=..., ...），
+ * 否则兼容模型内扁平字段（eventTimeField/timeGrain/timeFieldSource）。两者都输出统一 binding。
+ */
 export function parseMetricTimeBindingFields(
   fields: Record<string, string> | undefined,
 ): MetricTimeBindingParseResult {
@@ -680,21 +701,68 @@ export function parseMetricTimeBindingFields(
   const add = (code: string, message: string, severity: 'error' | 'warning' = 'error') => {
     issues.push({ code, severity, message });
   };
-
   const rawBinding = text('timeBinding');
   if (rawBinding) {
-    try {
-      const parsed = JSON.parse(rawBinding) as unknown;
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        for (const legacy of ['field', 'fieldId', 'role', 'required']) {
-          if (Object.prototype.hasOwnProperty.call(parsed, legacy)) {
-            add('metric-time-binding-legacy-key', `时间绑定含已废弃键 ${legacy}，请改用 eventTimeField/eventTimeRole/requiredFilter`);
-          }
-        }
-      }
-    } catch {
-      // 非法 JSON 不阻断，按缺失字段给出提示。
+    const options = parseTimeBindingSpecString(rawBinding);
+    const missing = TIME_BINDING_REQUIRED_KEYS.filter(key => !String(options[key] ?? '').trim());
+    if (missing.length > 0) {
+      add('metric-time-binding-missing', `时间绑定缺少显式键 ${missing.join('、')}（需填全 字段/grain/role/timezone/alignment/requiredFilter/source）`);
     }
+    const grain = String(options.grain ?? '').trim();
+    if (grain && !(METRIC_TIME_GRAINS as readonly string[]).includes(grain)) {
+      add('metric-time-grain-invalid', `时间绑定 grain=${grain} 非法（只允许 ${METRIC_TIME_GRAINS.join(' / ')}）`);
+    }
+    const role = String(options.role ?? '').trim();
+    if (role && !(EVENT_TIME_ROLES as readonly string[]).includes(role)) {
+      add('metric-time-role-invalid', `时间绑定 role=${role} 非法（只允许 ${EVENT_TIME_ROLES.join(' / ')}）`);
+    }
+    const alignment = String(options.alignment ?? '').trim();
+    if (alignment && !(TIME_BINDING_ALIGNMENTS as readonly string[]).includes(alignment)) {
+      add('metric-time-alignment-invalid', `时间绑定 alignment=${alignment} 非法（只允许 ${TIME_BINDING_ALIGNMENTS.join(' / ')}）`);
+    }
+    const timezone = String(options.timezone ?? '').trim();
+    if (timezone) {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: timezone }).format(new Date(0));
+      } catch {
+        add('metric-time-timezone-invalid', `时间绑定 timezone=${timezone} 不是合法 IANA 时区`);
+      }
+    }
+    const requiredFilterRaw = String(options.requiredFilter ?? '').trim();
+    if (requiredFilterRaw && !/^(?:true|false)$/i.test(requiredFilterRaw)) {
+      add('metric-time-required-filter-invalid', `时间绑定 requiredFilter=${requiredFilterRaw} 非法（只允许 true / false）`);
+    }
+    const bindingSource = String(options.source ?? '').trim();
+    if (bindingSource && bindingSource !== 'explicit') {
+      add('metric-time-field-source-invalid', `时间绑定 source=${bindingSource} 非法：只允许 explicit`);
+    }
+    const column = String(options.field ?? '').trim();
+    const eventTimeField = text('eventTimeField');
+    const parsedField = eventTimeField ? parseSourceFieldId(eventTimeField) : null;
+    const sourceTable = text('sourceTable');
+    if (parsedField && sourceTable && parsedField.table.toLowerCase() !== sourceTable.toLowerCase()) {
+      add('metric-time-field-table-mismatch', `eventTimeField 父表 ${parsedField.table} 与来源表 ${sourceTable} 不一致`);
+    }
+    const binding: Record<string, unknown> = {};
+    if (eventTimeField) binding.eventTimeField = eventTimeField;
+    if (column) binding.field = column;
+    if (grain) binding.grain = grain;
+    if (role) binding.eventTimeRole = role;
+    if (timezone) binding.timezone = timezone;
+    if (alignment) binding.alignment = alignment;
+    if (requiredFilterRaw && /^(?:true|false)$/i.test(requiredFilterRaw)) {
+      binding.requiredFilter = /^true$/i.test(requiredFilterRaw);
+    }
+    if (bindingSource) binding.timeFieldSource = bindingSource;
+    if (text('timeWindow')) {
+      try {
+        const parsed = JSON.parse(text('timeWindow')) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) binding.window = parsed;
+      } catch {
+        add('metric-time-binding-invalid', 'timeWindow 不是合法 JSON 对象');
+      }
+    }
+    return { present: true, binding, issues };
   }
 
   const eventTimeField = text('eventTimeField');
@@ -709,10 +777,10 @@ export function parseMetricTimeBindingFields(
   const present = Boolean(eventTimeField || timeGrain || timeFieldSource);
 
   if (!present) {
-    add('metric-time-binding-missing', '指标缺少时间绑定（eventTimeField / timeGrain / timeFieldSource=explicit）');
+    add('metric-time-binding-missing', '指标缺少时间绑定（需填 时间绑定 单元格：字段/grain/role/timezone/alignment/requiredFilter/source）');
   } else {
     if (!eventTimeField) {
-      add('metric-time-binding-missing', '缺少 eventTimeField（canonical SourceField ID）');
+      add('metric-time-binding-missing', '缺少时间绑定字段（物理列名 / eventTimeField）');
     } else if (!isCanonicalSourceFieldId(eventTimeField)) {
       add('metric-time-field-not-canonical', `eventTimeField "${eventTimeField}" 不是 canonical SourceField ID（table:{engine}/{db}/{table}/{column}）`);
     } else {
@@ -723,16 +791,14 @@ export function parseMetricTimeBindingFields(
       }
     }
     if (!timeGrain) {
-      add('metric-time-binding-missing', '缺少 timeGrain（时间粒度，取值见 timeGrains）');
+      add('metric-time-binding-missing', '缺少时间粒度 grain（取值见 timeGrains）');
     } else if (!(METRIC_TIME_GRAINS as readonly string[]).includes(timeGrain)) {
       add('metric-time-grain-invalid', `timeGrain=${timeGrain} 非法（只允许 ${METRIC_TIME_GRAINS.join(' / ')}）`);
     }
     if (!timeFieldSource) {
-      add('metric-time-binding-missing', '缺少 timeFieldSource（必须为 explicit）');
+      add('metric-time-binding-missing', '缺少 source（必须为 explicit）');
     } else if (timeFieldSource !== 'explicit') {
-      add('metric-time-field-source-invalid', `timeFieldSource=${timeFieldSource} 非法：v1.30 只允许 explicit，inferred/fallback 需人工确认后显式声明`);
-    } else if (!(TIME_FIELD_SOURCES as readonly string[]).includes(timeFieldSource)) {
-      add('metric-time-field-source-invalid', `timeFieldSource=${timeFieldSource} 不在词表 timeFieldSources`);
+      add('metric-time-field-source-invalid', `timeFieldSource=${timeFieldSource} 非法：只允许 explicit`);
     }
   }
 
@@ -781,7 +847,11 @@ export function parseMetricTimeBindingFields(
   }
 
   const binding: Record<string, unknown> = {};
-  if (eventTimeField) binding.eventTimeField = eventTimeField;
+  if (eventTimeField) {
+    binding.eventTimeField = eventTimeField;
+    const parsedField = parseSourceFieldId(eventTimeField);
+    if (parsedField) binding.field = parsedField.column;
+  }
   if (timeGrain) binding.grain = timeGrain;
   if (timeFieldSource) binding.timeFieldSource = timeFieldSource;
   if (eventTimeRole) binding.eventTimeRole = eventTimeRole;
@@ -795,69 +865,43 @@ export function parseMetricTimeBindingFields(
   return { present, binding, issues };
 }
 
+/** 2.2 时间绑定单元格渲染：新协议显式键值对，不再输出旧 `（day / role / explicit）` 简写。 */
 export function formatMetricTimeBinding(
   fields: Record<string, string> | undefined,
-  layerIndex?: Map<string, string>,
+  _layerIndex?: Map<string, string>,
 ): string {
   const source = fields ?? {};
-  const field = String(source.eventTimeField ?? '').trim();
+  const rawBinding = String(source.timeBinding ?? '').trim();
+  if (rawBinding) return rawBinding;
+  const eventTimeField = String(source.eventTimeField ?? '').trim();
   const grain = String(source.timeGrain ?? '').trim();
+  const column = parseSourceFieldId(eventTimeField)?.column
+    || String(source.timeBindingField ?? '').trim()
+    || eventTimeField;
+  if (!column && !grain) return DESIGN_EMPTY_CELL;
   const role = String(source.eventTimeRole ?? '').trim();
-  const fieldSource = String(source.timeFieldSource ?? '').trim();
-  if (!field && !grain) return DESIGN_EMPTY_CELL;
-  const displayField = field ? displayFieldReference(field, layerIndex) : '';
-  const meta = [grain, role, fieldSource].filter(Boolean);
-  if (!displayField) return meta.length ? meta.join(' / ') : DESIGN_EMPTY_CELL;
-  return meta.length ? `${displayField}（${meta.join(' / ')}）` : displayField;
-}
-
-export function parseRequiredFilters(raw: unknown): Record<string, unknown> | null {
-  const text = String(raw ?? '').trim();
-  if (!text || /^[-—–]+$/.test(text)) return null;
-  try {
-    const parsed = JSON.parse(text) as unknown;
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-  } catch {
-    // 非法 JSON 由调用方按结构错误处理。
-  }
-  return null;
-}
-
-function stripSqlStringsAndComments(sql: string): string {
-  return String(sql ?? '')
-    .replace(/\/\*[\s\S]*?\*\//g, ' ')
-    .replace(/--[^\n\r]*/g, ' ')
-    .replace(/'(?:''|\\'|[^'])*'/g, "''")
-    .replace(/"(?:""|\\"|[^"])*"/g, '""');
-}
-
-function extractSqlMainPhysicalTable(sql: string): string {
-  const text = stripSqlStringsAndComments(sql);
-  const cteNames = new Set<string>();
-  for (const match of text.matchAll(/\b(?:with|,)\s*([A-Za-z_][\w$]*)\s+as\s*\(/gi)) {
-    cteNames.add(match[1]!.toLowerCase());
-  }
-  const match = text.match(/\bfrom\s+(?:only\s+)?([`A-Za-z_][\w$`]*(?:\.[`A-Za-z_][\w$`]*){0,2})/i);
-  if (!match) return '';
-  const raw = match[1]!.replace(/`/g, '').toLowerCase();
-  const tail = raw.split('.').pop() ?? '';
-  if (!tail || cteNames.has(tail)) return '';
-  return tail;
-}
-
-function sqlContainsColumn(sql: string, column: string): boolean {
-  const body = stripSqlStringsAndComments(sql).toLowerCase();
-  const escaped = column.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?:^|[^A-Za-z0-9_$])${escaped}(?:$|[^A-Za-z0-9_$])`).test(body);
+  const timezone = String(source.timezone ?? '').trim() || DEFAULT_METRIC_TIMEZONE;
+  const alignment = String(source.alignment ?? source.boundary ?? '').trim() || DEFAULT_TIME_ALIGNMENT;
+  const requiredFilter = /^(?:true)$/i.test(String(source.timeRequiredFilter ?? '').trim()) ? 'true' : 'false';
+  const sourceValue = String(source.timeFieldSource ?? '').trim() || 'explicit';
+  return [
+    `字段=${column}`,
+    `grain=${grain}`,
+    `role=${role}`,
+    `timezone=${timezone}`,
+    `alignment=${alignment}`,
+    `requiredFilter=${requiredFilter}`,
+    `source=${sourceValue}`,
+  ].join(', ');
 }
 
 function codePointLength(value: string): number {
   return [...value].length;
 }
 
-/** v1.30 指标本体契约校验（grain/sourceTable/timeBinding/usesCleaning/requiredFilters）。 */
+const JOIN_PATH_SEGMENT_PATTERN = /^[A-Za-z_][\w$.]*\s+[A-Za-z_]\w*\s+ON\s+.+$/i;
+
+/** 2.2 指标定义（新协议单表）契约校验：逻辑表达式/过滤谓词/来源表/关联路径/时间绑定/查询语义/下钻路径。 */
 export function metricOntologySpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
   const issues: WarehouseDesignSpecIssue[] = [];
   const seen = new Set<string>();
@@ -872,19 +916,6 @@ export function metricOntologySpecIssues(model: DesignDocModel): WarehouseDesign
     seen.add(key);
     issues.push({ code, itemType: 'indicators', itemRef, severity, message });
   };
-  const activeCleaning = new Map(
-    model.cleaningRules
-      .filter(item => item.changeStatus !== 'removed')
-      .map(item => [item.code.toLowerCase(), item] as const),
-  );
-  const mappingByMetric = new Map<string, WarehouseDesignTableMapping[]>();
-  for (const mapping of model.design?.tableMappings ?? []) {
-    for (const metricCode of mapping.materializes ?? []) {
-      const list = mappingByMetric.get(metricCode) ?? [];
-      list.push(mapping);
-      mappingByMetric.set(metricCode, list);
-    }
-  }
 
   for (const indicator of model.indicators) {
     if (indicator.changeStatus === 'removed') continue;
@@ -900,17 +931,25 @@ export function metricOntologySpecIssues(model: DesignDocModel): WarehouseDesign
       add('error', 'metric-grain-invalid', code,
         `指标 ${code} 的 fields.metricGrain=${metricGrain} 非法（只允许 ${METRIC_GRAIN_VALUES.join(' / ')}）`);
     }
-    if (text('dependsOnCleaning')) {
-      add('error', 'metric-grain-legacy-field', code,
-        `指标 ${code} 的 fields.dependsOnCleaning 已废弃，请改用 fields.usesCleaning（清洗规则编码列表，无依赖写「—」）`);
+    // 开发阶段不兼容旧协议：@metric 物化表达式、indicatorKind/usesCleaning/requiredFilters 等覆盖列一律拒绝。
+    for (const legacyKey of ['indicatorKind', 'usesCleaning', 'dependsOnCleaning', 'requiredFilters', 'timeBasis', 'timeSemantics']) {
+      if (text(legacyKey)) {
+        add('error', 'legacy-metric-field', code,
+          `指标 ${code} 的 fields.${legacyKey} 已废弃：新协议不保留该覆盖列/字段，指标子类与清洗依赖由后端 SQL 推导`);
+      }
     }
-    if (text('timeBasis')) {
-      add('error', 'metric-legacy-field', code,
-        `指标 ${code} 的 fields.timeBasis 已废弃：时间过滤请使用结构化时间绑定字段（eventTimeField/timeGrain/timeFieldSource）`);
+    for (const legacyAnchor of [text('validationSql'), text('logicalExpression')]) {
+      if (/@metric\b/i.test(legacyAnchor)) {
+        add('error', 'legacy-metric-anchor', code,
+          `指标 ${code} 不得再写 @metric 锚点或物化表达式：2.2 只写逻辑表达式/过滤谓词/来源表/关联路径/时间绑定`);
+        break;
+      }
     }
-    if (text('timeSemantics')) {
-      add('error', 'metric-legacy-field', code,
-        `指标 ${code} 的 fields.timeSemantics 已废弃：请统一使用结构化时间绑定字段`);
+
+    const logicalExpression = text('logicalExpression');
+    if (!logicalExpression) {
+      add('error', 'metric-logical-expression-missing', code,
+        `指标 ${code} 缺少逻辑表达式 fields.logicalExpression（必填，如 COUNT(DISTINCT t.order_id) 或 SUM(t.price) + SUM(t.freight_value)）`);
     }
 
     const sourceTable = text('sourceTable');
@@ -922,76 +961,84 @@ export function metricOntologySpecIssues(model: DesignDocModel): WarehouseDesign
         `指标 ${code} 的 fields.sourceTable="${sourceTable}" 必须是裸表名（不带库前缀、不含 . / : 或空白）`);
     }
 
+    const joinPath = text('joinPath');
+    if (joinPath) {
+      const segments = joinPath.split(/[;；]/).map(segment => segment.trim()).filter(Boolean);
+      for (const segment of segments) {
+        const normalized = segment.replace(/^(?:left|inner|right|full|cross)?\s*(?:outer\s+)?join\s+/i, '');
+        if (!JOIN_PATH_SEGMENT_PATTERN.test(normalized)) {
+          add('error', 'metric-join-path-invalid', code,
+            `指标 ${code} 的关联路径段格式非法（需 table alias ON left=right[ AND ...]）：${segment}`);
+        }
+      }
+    }
+
     const timeBinding = parseMetricTimeBindingFields(fields);
     for (const issue of timeBinding.issues) {
       add(issue.severity, issue.code, code, `指标 ${code}：${issue.message}`);
     }
 
-    const dependencyCodes = splitMetricDependencyCodes(fields.usesCleaning);
-    const unknownDeps = dependencyCodes
-      .filter(dep => !activeCleaning.has(dep.toLowerCase()))
-      .sort();
-    if (unknownDeps.length > 0) {
-      add('error', 'metric-uses-cleaning-unknown', code,
-        `指标 ${code} 的 fields.usesCleaning 引用了不存在的清洗规则：${unknownDeps.join('、')}`);
+    const additivity = text('additivity');
+    if (additivity && !METRIC_ADDITIVITIES.has(additivity)) {
+      add('error', 'metric-additivity-invalid', code,
+        `指标 ${code} 的可加性 ${additivity} 非法（只允许 additive / semi_additive / non_additive）`);
     }
-
-    const requiredFiltersRaw = text('requiredFilters');
-    if (requiredFiltersRaw) {
-      const parsed = parseRequiredFilters(requiredFiltersRaw);
-      if (!parsed) {
-        add('error', 'metric-required-filters-invalid', code,
-          `指标 ${code} 的 fields.requiredFilters 必须是 JSON 对象 {cleanning_code, cleanning_version}`);
+    const direction = text('direction');
+    if (direction && !METRIC_DIRECTIONS.has(direction)) {
+      add('error', 'metric-direction-invalid', code,
+        `指标 ${code} 的指标方向 ${direction} 非法（只允许 higher_better / lower_better / neutral / target_range）`);
+    }
+    const roundingRaw = text('rounding');
+    if (roundingRaw) {
+      const rounding = Number(roundingRaw);
+      if (!Number.isInteger(rounding) || rounding < 0 || rounding > 10) {
+        add('error', 'metric-rounding-invalid', code,
+          `指标 ${code} 的舍入精度 ${roundingRaw} 非法（必须是 0~10 的非负整数）`);
+      }
+    }
+    const querySemanticsRaw = text('querySemantics');
+    if (querySemanticsRaw) {
+      let valid = false;
+      if (querySemanticsRaw.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(querySemanticsRaw) as unknown;
+          valid = Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+        } catch {
+          valid = false;
+        }
       } else {
-        const filterCode = String(parsed.cleanning_code ?? parsed.cleaning_code ?? '').trim();
-        const filterVersion = String(parsed.cleanning_version ?? parsed.cleaning_version ?? '').trim();
-        if (!filterCode || !filterVersion) {
-          add('error', 'metric-required-filters-invalid', code,
-            `指标 ${code} 的 fields.requiredFilters 必须同时提供 cleanning_code 与 cleanning_version`);
-        } else {
-          const rule = activeCleaning.get(filterCode.toLowerCase());
-          if (!rule) {
-            add('error', 'metric-required-filters-unknown', code,
-              `指标 ${code} 的 fields.requiredFilters.cleanning_code=${filterCode} 不在设计文档清洗规则中（只按 ruleCode 匹配）`);
-          } else {
-            const expectedVersion = String(rule.fields?.cleaningVersion ?? rule.fields?.version ?? 'v1').trim();
-            if (expectedVersion && filterVersion !== expectedVersion) {
-              add('error', 'metric-required-filters-invalid', code,
-                `指标 ${code} 的 fields.requiredFilters.cleanning_version=${filterVersion} 与清洗规则 ${rule.code} 的 cleaningVersion=${expectedVersion} 不一致`);
-            }
-          }
-        }
+        const pairs = querySemanticsRaw.split(/[;；,，\n]/).map(pair => pair.trim()).filter(Boolean);
+        valid = pairs.length > 0 && pairs.every(pair => {
+          const eq = pair.indexOf('=');
+          return eq > 0;
+        });
+      }
+      if (!valid) {
+        add('error', 'metric-query-semantics-invalid', code,
+          `指标 ${code} 的查询语义必须是 JSON 对象或 key=value：${querySemanticsRaw}`);
       }
     }
-
-    const mappings = mappingByMetric.get(code) ?? [];
-    const parsedTimeField = timeBinding.binding.eventTimeField
-      ? parseSourceFieldId(timeBinding.binding.eventTimeField)
-      : null;
-    for (const mapping of mappings) {
-      const rawExpression = String(mapping.expression ?? '').trim();
-      if (!rawExpression) continue;
-      const statement = extractRuleStatement(rawExpression, 'indicators', code) || rawExpression;
-      const body = stripSqlStringsAndComments(statement);
-      const sources = extractSqlSourceTables(statement)
-        .map(ref => (ref.split('.').pop() ?? '').toLowerCase())
-        .filter(Boolean);
-      const sourceLower = sourceTable.toLowerCase();
-      if (sourceTable && isBareMetricSourceTable(sourceTable) && sources.length > 0 && !sources.includes(sourceLower)) {
-        add('error', 'metric-source-table-not-in-sql', code,
-          `指标 ${code} 的 fields.sourceTable=${sourceTable} 未出现在物化表达式 ${mapping.code} 的 FROM/JOIN 来源表（${[...new Set(sources)].join('、')}）中`);
+    const drillPathsRaw = text('drillPaths');
+    if (drillPathsRaw) {
+      let valid = false;
+      try {
+        const parsed = JSON.parse(drillPathsRaw) as unknown;
+        valid = Array.isArray(parsed) && parsed.length > 0;
+      } catch {
+        valid = false;
       }
-      if (sourceTable && isBareMetricSourceTable(sourceTable) && sources.length > 1) {
-        const mainTable = extractSqlMainPhysicalTable(statement);
-        if (mainTable && mainTable !== sourceLower) {
-          add('error', 'metric-source-table-not-root', code,
-            `指标 ${code} 的物化表达式 ${mapping.code} 主 FROM 表为 ${mainTable}，与来源表 ${sourceTable} 不一致（expr joinPath 根表须为 sourceTable）`);
-        }
+      if (!valid) {
+        add('error', 'metric-drill-paths-invalid', code,
+          `指标 ${code} 的下钻路径必须是 JSON 数组（元素为 {name,default,steps} 对象）：${drillPathsRaw}`);
       }
-      if (parsedTimeField && !sqlContainsColumn(body, parsedTimeField.column)) {
-        add('error', 'metric-time-field-not-in-sql', code,
-          `指标 ${code} 的 eventTimeField 列 ${parsedTimeField.column} 未出现在物化表达式 ${mapping.code} 中（须在 WHERE/JOIN/GROUP BY/投影中真实使用）`);
-      }
+    }
+  }
+  // 旧协议物化表达式（含 @metric 锚点）不再允许出现在表映射中。
+  for (const mapping of model.design?.tableMappings ?? []) {
+    const raw = String((mapping as unknown as Record<string, unknown>).expression ?? '').trim();
+    if (/@metric\b/i.test(raw)) {
+      add('error', 'legacy-metric-anchor', mapping.code,
+        `表映射 ${mapping.code} 不得再写 @metric 物化表达式：2.2 指标定义只输出逻辑契约，实现由 ETL SQL 的 @metric-binding 锚点承接`);
     }
   }
   return issues;
@@ -1326,11 +1373,19 @@ export function valueDomainSpecIssues(model: DesignDocModel): WarehouseDesignSpe
   return issues;
 }
 
-/** 指标下钻维度约束规范校验（R-M12 的设计前子集：sliceableBy 无序下钻白名单）。 */
+/** 可下钻维度字段引用：canonical SourceField ID，或解析器可解析的 db.table.column / table.column。 */
+export function isSliceableFieldReference(value: unknown): boolean {
+  const text = cleanRefText(value);
+  if (!text) return false;
+  if (isCanonicalSourceFieldId(text)) return true;
+  return /^[A-Za-z_][\w]*\.[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)?$/.test(text);
+}
+
+/** 指标下钻维度约束规范校验（sliceableBy 无序下钻白名单；支持 metricDrills 与 indicator.fields.sliceableBy）。 */
 export function metricDrillSpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
   const issues: WarehouseDesignSpecIssue[] = [];
-  const add = (code: string, itemRef: string, message: string) => {
-    issues.push({ code, itemType: 'metricDrills', itemRef, severity: 'error', message });
+  const add = (code: string, itemRef: string, message: string, itemType = 'metricDrills') => {
+    issues.push({ code, itemType, itemRef, severity: 'error', message });
   };
   const activeIndicators = model.indicators.filter(item => item.changeStatus !== 'removed');
   const indicatorCodes = new Set(activeIndicators.map(item => item.code));
@@ -1356,8 +1411,8 @@ export function metricDrillSpecIssues(model: DesignDocModel): WarehouseDesignSpe
       } else {
         for (const rawField of drill.sliceableBy) {
           const field = String(rawField ?? '').trim();
-          if (!isCanonicalSourceFieldId(field)) {
-            add('invalid-source-field-ref', ref, `指标 ${metricCode} 的 sliceableBy 字段 "${rawField}" 不是 canonical SourceField ID（table:{engine}/{db}/{table}/{column}），禁止 field:/dimension: 别名`);
+          if (!isSliceableFieldReference(field)) {
+            add('invalid-source-field-ref', ref, `指标 ${metricCode} 的 sliceableBy 字段 "${rawField}" 不是可解析的字段引用（table:{engine}/{db}/{table}/{column} 或 库.表.列），禁止 field:/dimension: 别名`);
           }
           if (!field) continue;
           if (sliceable.has(field)) add('duplicate-sliceable-by', ref, `指标 ${metricCode} 的 sliceableBy 存在重复字段：${field}`);
@@ -1366,16 +1421,27 @@ export function metricDrillSpecIssues(model: DesignDocModel): WarehouseDesignSpe
       }
     }
   }
-  // 1.4 声明了分析维度 → 2.2 必须有非空 sliceableBy 白名单（严格门禁）。
   for (const item of activeIndicators) {
+    const cellRefs = parseDesignCellList(item.fields?.sliceableBy);
+    const cellSeen = new Set<string>();
+    for (const field of cellRefs) {
+      if (!isSliceableFieldReference(field)) {
+        add('invalid-source-field-ref', item.code, `指标 ${item.code} 的可下钻维度 "${field}" 不是可解析的字段引用（table:{engine}/{db}/{table}/{column} 或 库.表.列），禁止 field:/dimension: 别名`, 'indicators');
+      }
+      if (cellSeen.has(field)) {
+        add('duplicate-sliceable-by', item.code, `指标 ${item.code} 的可下钻维度存在重复字段：${field}`, 'indicators');
+      }
+      cellSeen.add(field);
+    }
+    // 1.4 声明了分析维度 → 2.2 必须有非空 sliceableBy 白名单（metricDrills 或 indicator.fields.sliceableBy）。
     const businessDrills = splitDesignRefs(
       item.fields?.drill ?? item.fields?.dimensions ?? item.fields?.drillDims ?? item.fields?.drillDimensions,
     );
     if (businessDrills.length === 0) continue;
     const drill = drills.find(entry => String(entry.metricCode ?? '').trim().toLowerCase() === item.code.toLowerCase());
-    const hasSliceable = Boolean(drill?.sliceableBy && drill.sliceableBy.map(ref => String(ref ?? '').trim()).filter(Boolean).length > 0);
-    if (!hasSliceable) {
-      add('metric-drill-missing', item.code, `指标 ${item.code} 在 1.4 声明了分析维度（${businessDrills.join('、')}），2.2 必须提交非空 sliceableBy 可下钻维度白名单`);
+    const hasMetricDrill = Boolean(drill?.sliceableBy && drill.sliceableBy.map(ref => String(ref ?? '').trim()).filter(Boolean).length > 0);
+    if (!hasMetricDrill && cellRefs.length === 0) {
+      add('metric-drill-missing', item.code, `指标 ${item.code} 在 1.4 声明了分析维度（${businessDrills.join('、')}），2.2 必须提交非空可下钻维度白名单`);
     }
   }
   return issues;
@@ -1491,13 +1557,6 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
         `指标 ${item.code} 的数据时效 "${freshnessRaw}" 非法（只允许：${METRIC_FRESHNESS_VALUES.join(' / ')}）`,
       );
     }
-    const indicatorKindRaw = String(item.fields?.indicatorKind ?? '').trim().toLowerCase();
-    if (indicatorKindRaw && !METRIC_INDICATOR_KINDS.has(indicatorKindRaw)) {
-      push(
-        'error', 'metric-indicator-kind-invalid', 'indicators', item.code,
-        `指标 ${item.code} 的 indicatorKind=${indicatorKindRaw} 非法（只允许 atomic / derived / composite）`,
-      );
-    }
   }
   const design = model.design;
   if (!design) return issues;
@@ -1519,11 +1578,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
 
   const layerIndex = buildTableLayerIndex(model);
   const tableDatabaseIndex = buildTableDatabaseIndex(model);
-  const activeIndicators = new Map(
-    model.indicators.filter(item => item.changeStatus !== 'removed').map(item => [item.code, item]),
-  );
   const tableMappings = design.tableMappings ?? [];
-  const metricExpressionSeen = new Map<string, { code: string; table: string; statement: string }>();
   for (const mapping of tableMappings) {
     const layer = String(mapping.layer ?? '').trim().toLowerCase();
     if (!layer) {
@@ -1583,145 +1638,6 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
         push(
           'warning', 'noncanonical-table-ref', 'tableMappings', mapping.code,
           `表映射 ${mapping.code} 的上游来源 "${source}" 不是规范写法，应写为「${parsed.canonical}」`,
-        );
-      }
-    }
-    // 关联指标的物化 SQL 会被后端 /ontology/v2/sql/parse 解析成 Metric 候选：
-    // 必须为每个物化指标提供匹配的 @metric 锚点、完整 SELECT，且不得用 COUNT(*)。
-    const expression = String(mapping.expression ?? '').trim();
-    const targetMetrics = mapping.materializes ?? [];
-    if (expression && targetMetrics.length > 0) {
-      if (!looksLikeQuerySql(expression)) {
-        push(
-          'error', 'metric-expression-not-query', 'tableMappings', mapping.code,
-          `表映射 ${mapping.code} 的物化表达式不是后端可解析的规则 SQL：请改用完整 SELECT（含每个指标的 -- @metric 锚点），不要写 INSERT/UPDATE/DELETE/DDL 脚本或中文口径`,
-        );
-      }
-      for (const metric of targetMetrics) {
-        const indicator = activeIndicators.get(metric);
-        if (!indicator) continue;
-        const anchor = findMatchingAnchor(expression, 'indicators', metric);
-        if (!anchor) {
-          push(
-            'error', 'metric-expression-anchor-missing', 'tableMappings', mapping.code,
-            `表映射 ${mapping.code} 物化了指标 ${metric}，但物化表达式缺少匹配的锚点 -- @metric: ${metric} target=<输出别名> name=<中文名> additivity=<additive|semi_additive|non_additive>`,
-          );
-          continue;
-        }
-        const attributes = anchor.attributes;
-        const metricStatement = extractRuleStatement(expression, 'indicators', metric) || expression;
-        const tableRef = canonicalTableRef(database || layer, mapping.table);
-        const seenExpression = metricExpressionSeen.get(metric);
-        if (!seenExpression) {
-          metricExpressionSeen.set(metric, { code: mapping.code, table: tableRef, statement: metricStatement.trim() });
-        } else if (seenExpression.statement !== metricStatement.trim()) {
-          push(
-            'error', 'metric-expression-mismatch', 'tableMappings', mapping.code,
-            `表映射 ${mapping.code}（${tableRef}）中指标 ${metric} 的物化表达式与 ${seenExpression.code}（${seenExpression.table}）不一致：同一个指标编码在多个目标表的物化表达式必须完全相同`,
-          );
-        }
-        const anchorName = String(attributes.name ?? '').trim();
-        if (!anchorName) {
-          push(
-            'error', 'metric-anchor-name-missing', 'tableMappings', mapping.code,
-            `指标 ${metric} 的 @metric 锚点缺少必填 name=<中文名>`,
-          );
-        } else {
-          const analysisName = designDocItemDisplayName(indicator);
-          if (analysisName && anchorName !== analysisName) {
-            push(
-              'error', 'metric-anchor-name-mismatch', 'tableMappings', mapping.code,
-              `指标 ${metric} 的 @metric 锚点 name="${anchorName}" 与 1.4 指标名称 / 2.2 展示名称 "${analysisName}" 不一致`,
-            );
-          }
-        }
-        const additivityRaw = String(attributes.additivity ?? '').trim().toLowerCase();
-        if (!additivityRaw) {
-          push(
-            'error', 'metric-anchor-additivity-missing', 'tableMappings', mapping.code,
-            `指标 ${metric} 的 @metric 锚点缺少必填 additivity=<additive|semi_additive|non_additive>`,
-          );
-        } else if (!METRIC_ADDITIVITIES.has(additivityRaw)) {
-          push(
-            'error', 'metric-anchor-additivity-invalid', 'tableMappings', mapping.code,
-            `指标 ${metric} 的 @metric 锚点 additivity=${additivityRaw} 非法（只允许 additive / semi_additive / non_additive）`,
-          );
-        }
-        const direction = String(attributes.direction ?? '').trim().toLowerCase();
-        if (direction && !METRIC_DIRECTIONS.has(direction)) {
-          push(
-            'error', 'metric-anchor-direction-invalid', 'tableMappings', mapping.code,
-            `指标 ${metric} 的 @metric 锚点 direction=${direction} 非法（只允许 higher_better / lower_better / neutral / target_range）`,
-          );
-        }
-        const indicatorKind = String(attributes.indicatorkind ?? '').trim().toLowerCase();
-        if (indicatorKind && !METRIC_INDICATOR_KINDS.has(indicatorKind)) {
-          push(
-            'error', 'metric-anchor-indicator-kind-invalid', 'tableMappings', mapping.code,
-            `指标 ${metric} 的 @metric 锚点 indicatorKind=${indicatorKind} 非法（只允许 atomic / derived / composite）`,
-          );
-        }
-        const fieldIndicatorKind = String(indicator.fields?.indicatorKind ?? '').trim().toLowerCase();
-        if (indicatorKind && fieldIndicatorKind && indicatorKind !== fieldIndicatorKind) {
-          push(
-            'error', 'metric-indicator-kind-mismatch', 'tableMappings', mapping.code,
-            `指标 ${metric} 的 @metric 锚点 indicatorKind=${indicatorKind} 与指标定义 fields.indicatorKind=${fieldIndicatorKind} 不一致`,
-          );
-        }
-        const effectiveIndicatorKind = indicatorKind || fieldIndicatorKind;
-        if (effectiveIndicatorKind && METRIC_INDICATOR_KINDS.has(effectiveIndicatorKind)) {
-          const composite = isCompositeMetricExpression(metricStatement);
-          if (effectiveIndicatorKind === 'atomic' && composite) {
-            push(
-              'error', 'metric-indicator-kind-mismatch', 'tableMappings', mapping.code,
-              `指标 ${metric} 声明 indicatorKind=atomic，但物化表达式组合了多个聚合/度量计算；通过其他指标复合计算得到的指标应声明 derived 或 composite`,
-            );
-          } else if (effectiveIndicatorKind !== 'atomic' && !composite) {
-            push(
-              'error', 'metric-indicator-kind-mismatch', 'tableMappings', mapping.code,
-              `指标 ${metric} 声明 indicatorKind=${effectiveIndicatorKind}，但物化表达式仅为单一聚合、未通过其他指标复合计算，应声明 atomic`,
-            );
-          }
-        }
-        for (const forbidden of METRIC_ANCHOR_FORBIDDEN_ATTRIBUTES) {
-          if (attributes[forbidden.toLowerCase()] !== undefined) {
-            push(
-              'error', 'metric-anchor-forbidden-field', 'tableMappings', mapping.code,
-              `指标 ${metric} 的 @metric 锚点不得写 ${forbidden}：属于已删除/legacy 或由 SQL 自动推导，不得在锚点声明`,
-            );
-          }
-        }
-        const anchorGrain = String(attributes.grain ?? '').trim();
-        const modelGrain = String(indicator.fields?.metricGrain ?? '').trim();
-        if (anchorGrain && modelGrain && anchorGrain !== modelGrain) {
-          push(
-            'error', 'metric-grain-anchor-mismatch', 'tableMappings', mapping.code,
-            `指标 ${metric} 的 @metric 锚点 grain=${anchorGrain} 与指标定义 fields.metricGrain=${modelGrain} 不一致`,
-          );
-        }
-        const anchorSourceTable = String(attributes.sourcetable ?? attributes.table ?? '').trim();
-        const modelSourceTable = String(indicator.fields?.sourceTable ?? '').trim();
-        if (anchorSourceTable && modelSourceTable
-          && anchorSourceTable.toLowerCase() !== modelSourceTable.toLowerCase()) {
-          push(
-            'error', 'metric-source-table-anchor-mismatch', 'tableMappings', mapping.code,
-            `指标 ${metric} 的 @metric 锚点 sourceTable=${anchorSourceTable} 与指标定义 fields.sourceTable=${modelSourceTable} 不一致`,
-          );
-        }
-        const targetTableName = normalizeDesignTableName(mapping.table).toLowerCase();
-        const offendingSource = extractSqlSourceTables(metricStatement)
-          .find(sourceRef => (sourceRef.split('.').pop() ?? '') === targetTableName);
-        if (offendingSource && targetTableName) {
-          push(
-            'error', 'metric-target-table-used-as-source', 'tableMappings', mapping.code,
-            `表映射 ${mapping.code} 的目标表 ${database || layer}.${mapping.table} 不能作为指标 ${metric} 物化表达式的来源表（${offendingSource}）：目标表是指标定义写入的表，不是取数来源，请把 FROM/JOIN 改为上游来源表`,
-          );
-        }
-      }
-      if (/\bCOUNT\s*\(\s*\*\s*\)/i.test(sqlWithoutComments(expression))) {
-        push(
-          'error', 'metric-sql-count-star', 'tableMappings', mapping.code,
-          `表映射 ${mapping.code} 的物化表达式使用了 COUNT(*)：后端 SQL 转本体要求指标改为 COUNT(具体字段)`,
         );
       }
     }
@@ -1814,107 +1730,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
         );
       }
     }
-    // 2.3 实现表达式会被后端解析为 CleaningRule：锚点 code/action/target 必须自洽。
-    const mappingValidationSql = String((mapping as unknown as Record<string, unknown>).validationSql ?? '').trim();
-    const ruleValidationSql = String(rule?.fields?.validationSql ?? '').trim();
-    const effectiveSql = String(mapping.expression ?? '').trim() || mappingValidationSql || ruleValidationSql;
-    if (!effectiveSql) {
-      push(
-        'error', 'cleaning-expression-missing', 'cleaningMappings', ruleCode,
-        `清洗规则 ${ruleCode} 缺少可实现表达式：请提供带 -- @cleaning: ${ruleCode} action=<动作> 锚点的完整 SELECT（expression 或 validationSql）`,
-      );
-    } else {
-      if (!looksLikeQuerySql(effectiveSql)) {
-        push(
-          'error', 'cleaning-expression-not-query', 'cleaningMappings', ruleCode,
-          `清洗规则 ${ruleCode} 的实现表达式不是后端可解析的规则 SQL：请提供完整 SELECT/检查语句，不要写 INSERT/UPDATE/DDL 脚本或中文口径`,
-        );
-      }
-      const anchor = findMatchingAnchor(effectiveSql, 'cleaningRules', ruleCode);
-      if (!anchor) {
-        push(
-          'error', 'cleaning-expression-anchor-missing', 'cleaningMappings', ruleCode,
-          `清洗规则 ${ruleCode} 的实现表达式缺少匹配锚点 -- @cleaning: ${ruleCode} action=<动作> [target=<输出别名>]（@rule 为旧别名）`,
-        );
-      } else {
-        const anchorActionRaw = String(anchor.attributes.action ?? '').trim();
-        const anchorAction = normalizeCleaningAction(anchorActionRaw) || anchorActionRaw;
-        const ruleActionRaw = String(rule?.fields?.action ?? rule?.fields?.phase ?? '').trim();
-        const ruleAction = normalizeCleaningAction(ruleActionRaw) || ruleActionRaw;
-        if (!anchorAction) {
-          push(
-            'error', 'cleaning-anchor-action-missing', 'cleaningMappings', ruleCode,
-            `清洗规则 ${ruleCode} 的 @cleaning 锚点缺少必填 action=<封闭动作>；有歧义的 SQL 无法唯一解析`,
-          );
-        } else if (!CLEANING_CLOSED_ACTIONS.has(anchorAction)) {
-          push(
-            'error', 'cleaning-anchor-action-invalid', 'cleaningMappings', ruleCode,
-            `清洗规则 ${ruleCode} 的 @cleaning 锚点 action=${anchorAction} 不在封闭词表（normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom）`,
-          );
-        } else if (ruleAction && anchorAction !== ruleAction) {
-          push(
-            'error', 'cleaning-anchor-action-mismatch', 'cleaningMappings', ruleCode,
-            `清洗规则 ${ruleCode} 的锚点 action=${anchorAction} 与 1.5 动作 ${ruleAction} 不一致`,
-          );
-        }
-        const action = anchorAction || ruleAction;
-        if (action === 'filter-rows' && anchor.attributes.target) {
-          push(
-            'error', 'cleaning-filter-rows-target-forbidden', 'cleaningMappings', ruleCode,
-            `清洗规则 ${ruleCode} 为 filter-rows 整行过滤：锚点禁止写 target，应直接绑定 WHERE 谓词`,
-          );
-        }
-        if (FIELD_LEVEL_ACTIONS.has(action) && !anchor.attributes.target) {
-          push(
-            'error', 'cleaning-anchor-target-missing', 'cleaningMappings', ruleCode,
-            `清洗规则 ${ruleCode} 为字段级动作 ${action}：@cleaning 锚点必须写 target=<输出字段别名>`,
-          );
-        }
-        if (anchor.attributes.fromfields !== undefined) {
-          push(
-            'error', 'cleaning-anchor-forbidden-field', 'cleaningMappings', ruleCode,
-            `清洗规则 ${ruleCode} 的 @cleaning 锚点不得写已移除的 fromFields：字段来源由 SQL 推导`,
-          );
-        }
-        if (rule && anchor.attributes.name !== undefined) {
-          const anchorName = String(anchor.attributes.name).trim();
-          const analysisName = designDocItemDisplayName(rule);
-          if (anchorName && analysisName && anchorName !== analysisName) {
-            push(
-              'error', 'cleaning-anchor-name-mismatch', 'cleaningMappings', ruleCode,
-              `清洗规则 ${ruleCode} 的 @cleaning 锚点 name="${anchorName}" 与 1.5 规则名称 / 2.3 展示名称 "${analysisName}" 不一致`,
-            );
-          }
-        }
-        const body = sqlWithoutComments(effectiveSql);
-        if (action === 'filter-rows' && !/\bWHERE\b/i.test(body)) {
-          push(
-            'error', 'cleaning-sql-predicate-missing', 'cleaningMappings', ruleCode,
-            `清洗规则 ${ruleCode} 为 filter-rows：SQL 必须用 WHERE 谓词表达整行过滤条件`,
-          );
-        }
-        if (action === 'dedupe' && !/\bOVER\s*\([\s\S]*\bPARTITION\s+BY\b/i.test(body)) {
-          push(
-            'error', 'cleaning-sql-dedupe-partition-missing', 'cleaningMappings', ruleCode,
-            `清洗规则 ${ruleCode} 为 dedupe：SQL 必须用窗口函数 PARTITION BY 真实表达去重键，不能只写在注释里`,
-          );
-        }
-        if (action === 'fill-missing'
-          && !/\b(?:COALESCE|NVL|IFNULL)\s*\(/i.test(body)
-          && !/\bCASE\s+WHEN\b/i.test(body)) {
-          push(
-            'error', 'cleaning-sql-fill-missing-expression-missing', 'cleaningMappings', ruleCode,
-            `清洗规则 ${ruleCode} 为 fill-missing：SQL 必须用 COALESCE/NVL/IFNULL 或 CASE 真实表达空值填充，不能只写在注释里`,
-          );
-        }
-        if (action === 'normalize-type' && !/\b(?:CAST|TRY_CAST)\s*\(/i.test(body)) {
-          push(
-            'error', 'cleaning-sql-cast-missing', 'cleaningMappings', ruleCode,
-            `清洗规则 ${ruleCode} 为 normalize-type：SQL 必须用 CAST/TRY_CAST 真实表达类型转换，不能只写在注释里`,
-          );
-        }
-      }
-    }
+    // 2.3 仅保留规则元数据；实现表达式 SQL 由 ETL SQL 的 @cleaning 锚点承接。
   }
 
   const activeQuality = new Map(
@@ -1996,89 +1812,44 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
         );
       }
     }
-    // 2.4 实现表达式会被后端解析为 QualityRule：锚点 type、单字段谓词与禁止项必须自洽。
-    const mappingValidationSql = String((mapping as unknown as Record<string, unknown>).validationSql ?? '').trim();
-    const ruleValidationSql = String(rule.fields?.validationSql ?? '').trim();
-    const effectiveSql = String(mapping.expression ?? '').trim() || mappingValidationSql || ruleValidationSql;
-    if (!effectiveSql) {
+    // 2.4 仅保留规则元数据；检查 SQL 由 sql/hive/quality/*.sql 的 @quality 锚点承接。
+  }
+  // 质检规则词表校验覆盖所有活跃规则（不依赖是否存在 qualityMappings）。
+  for (const rule of activeQuality.values()) {
+    const resolved = resolveQualityDesignFields(rule);
+    if (!normalizeQualityRuleType(resolved.ruleTypeRaw)) {
       push(
-        'error', 'quality-expression-missing', 'qualityMappings', ruleCode,
-        `质检规则 ${ruleCode} 缺少实现表达式：请提供带 -- @quality: ${ruleCode} type=<规则类型> 锚点的完整 SELECT 检查 SQL（expression 或 validationSql）`,
-      );
-    } else {
-      if (!looksLikeQuerySql(effectiveSql)) {
-        push(
-          'error', 'quality-expression-not-query', 'qualityMappings', ruleCode,
-          `质检规则 ${ruleCode} 的实现表达式不是后端可解析的规则 SQL：请提供完整 SELECT 检查语句，不要写 INSERT/UPDATE/DDL 脚本或中文口径`,
-        );
-      }
-      const anchor = findMatchingAnchor(effectiveSql, 'qualityRules', ruleCode);
-      if (!anchor) {
-        push(
-          'error', 'quality-expression-anchor-missing', 'qualityMappings', ruleCode,
-          `质检规则 ${ruleCode} 的实现表达式缺少匹配锚点 -- @quality: ${ruleCode} type=<规则类型>`,
-        );
-      } else {
-        const anchorTypeRaw = String(anchor.attributes.type ?? '').trim();
-        const normalizedAnchorType = normalizeQualityRuleType(anchorTypeRaw);
-        if (!anchorTypeRaw) {
-          push(
-            'error', 'quality-anchor-type-missing', 'qualityMappings', ruleCode,
-            `质检规则 ${ruleCode} 的 @quality 锚点缺少必填 type=<规则类型>`,
-          );
-        } else if (!normalizedAnchorType) {
-          push(
-            'error', 'quality-anchor-type-invalid', 'qualityMappings', ruleCode,
-            `质检规则 ${ruleCode} 的 @quality 锚点 type=${anchorTypeRaw} 不在封闭词表`,
-          );
-        } else if (normalizedType && normalizedAnchorType !== normalizedType) {
-          push(
-            'error', 'quality-anchor-type-mismatch', 'qualityMappings', ruleCode,
-            `质检规则 ${ruleCode} 的锚点 type=${normalizedAnchorType} 与 2.4 规则类型 ${normalizedType} 不一致`,
-          );
-        }
-        for (const forbidden of QUALITY_FORBIDDEN_ANCHOR_ATTRIBUTES) {
-          if (anchor.attributes[forbidden] !== undefined) {
-            push(
-              'error', 'quality-anchor-forbidden-field', 'qualityMappings', ruleCode,
-              `质检规则 ${ruleCode} 的 @quality 锚点不得写 ${forbidden}：检测表/字段与治理信息不由 SQL 注释提供`,
-            );
-          }
-        }
-        if (anchor.attributes.name !== undefined) {
-          const anchorName = String(anchor.attributes.name).trim();
-          const analysisName = designDocItemDisplayName(rule);
-          if (anchorName && analysisName && anchorName !== analysisName) {
-            push(
-              'error', 'quality-anchor-name-mismatch', 'qualityMappings', ruleCode,
-              `质检规则 ${ruleCode} 的 @quality 锚点 name="${anchorName}" 与 1.6 规则名称 / 2.4 展示名称 "${analysisName}" 不一致`,
-            );
-          }
-        }
-      }
-    }
-    if (!normalizedType) {
-      push(
-        'error', 'invalid-quality-rule-type', 'qualityMappings', ruleCode,
-        `质检规则 ${ruleCode} 的规则类型 "${resolved.ruleTypeRaw || '<空>'}" 不在封闭词表：NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY`,
+        'error', 'invalid-quality-rule-type', 'qualityRules', rule.code,
+        `质检规则 ${rule.code} 的规则类型 "${resolved.ruleTypeRaw || '<空>'}" 不在封闭词表：NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY`,
       );
     }
     if (!resolved.severityRaw || !/^P[0-2]$/.test(normalizeQualitySeverity(resolved.severityRaw))) {
       push(
-        'error', 'invalid-quality-severity', 'qualityMappings', ruleCode,
-        `质检规则 ${ruleCode} 的严重级别 "${resolved.severityRaw || '<空>'}" 非法（只允许 P0 / P1 / P2）`,
+        'error', 'invalid-quality-severity', 'qualityRules', rule.code,
+        `质检规则 ${rule.code} 的严重级别 "${resolved.severityRaw || '<空>'}" 非法（只允许 P0 / P1 / P2）`,
       );
     }
     if (!resolved.handling || !normalizeQualityHandling(resolved.handlingRaw)) {
       push(
-        'error', 'invalid-quality-handling', 'qualityMappings', ruleCode,
-        `质检规则 ${ruleCode} 的处置动作 "${resolved.handlingRaw || '<空>'}" 不在处置词表（reject / quarantine / default-fill / standardize / mark-and-keep 等）`,
+        'error', 'invalid-quality-handling', 'qualityRules', rule.code,
+        `质检规则 ${rule.code} 的处置动作 "${resolved.handlingRaw || '<空>'}" 不在处置词表（reject / quarantine / default-fill / standardize / mark-and-keep 等）`,
       );
     }
     if (resolved.triggerRaw && !normalizeQualityTrigger(resolved.triggerRaw)) {
       push(
-        'error', 'invalid-quality-trigger', 'qualityMappings', ruleCode,
-        `质检规则 ${ruleCode} 的触发方式 "${resolved.triggerRaw}" 非法（只允许 on-load / periodic；daily、monthly、每日 等周期词归一为 periodic）`,
+        'error', 'invalid-quality-trigger', 'qualityRules', rule.code,
+        `质检规则 ${rule.code} 的触发方式 "${resolved.triggerRaw}" 非法（只允许 on-load / periodic；daily、monthly、每日 等周期词归一为 periodic）`,
+      );
+    }
+  }
+  // 清洗规则动作词表校验覆盖所有活跃规则。
+  for (const rule of activeCleaning.values()) {
+    const actionRaw = String(rule.fields?.action ?? rule.fields?.phase ?? '').trim();
+    const action = normalizeCleaningAction(actionRaw) || actionRaw;
+    if (action && !CLEANING_CLOSED_ACTIONS.has(action)) {
+      push(
+        'error', 'invalid-cleaning-action', 'cleaningRules', rule.code,
+        `清洗规则 ${rule.code} 的动作 "${actionRaw}" 不在封闭词表（normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom）`,
       );
     }
   }

@@ -8,7 +8,7 @@ function model(): DesignDocModel {
     documentHash: "a".repeat(64),
     indicators: [{
       code: "M001", proposedId: "metric:dw/M001",
-      fields: { dependsOnCleaning: "-", name: "销售额", caliber: "SUM(amount)", source: "orders", status: "拟新增" }
+      fields: { name: "销售额", caliber: "SUM(amount)", logicalExpression: "SUM(t.amount)", sourceTable: "orders", status: "拟新增" }
     }],
     cleaningRules: [{
       code: "cln_orders_id_not_null", proposedId: "cleaning:dw/cln_orders_id_not_null",
@@ -45,10 +45,10 @@ describe("设计文档条目结构门禁", () => {
     expect(issues.some(issue => issue.code === "missing-stable-id" && issue.itemType === "indicators")).toBe(true)
   })
 
-  it("清洗条目缺 params 必填参数或 ID 指向版本时分别报 invalid-semantics / unsupported-cleaning-version", () => {
+  it("2.3 参数 params 可选；ID 指向版本时仍报 unsupported-cleaning-version", () => {
     const noParams = model()
     noParams.cleaningRules[0].fields.params = JSON.stringify({})
-    expect(designDocRecordGateIssues(noParams).some(issue => issue.code === "invalid-semantics")).toBe(true)
+    expect(designDocRecordGateIssues(noParams).some(issue => issue.code === "invalid-semantics")).toBe(false)
 
     const versioned = model()
     versioned.cleaningRules[0].proposedId = "cleaning:dw/cln_x/v1"

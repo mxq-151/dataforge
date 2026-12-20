@@ -2,7 +2,6 @@ import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
   DESIGN_DOC_SCHEMA_VERSION,
-  designDocCleaningDependencyIssues,
   designDocVersionIssues,
   type DesignDocItem,
   type DesignDocModel,
@@ -12,7 +11,11 @@ function indicator(overrides: Partial<DesignDocItem> = {}, fields: Record<string
   return {
     code: 'olist_m01_gmv',
     proposedId: 'metric:olist_m01_gmv',
-    fields: { caliber: 'SUM(item_amount + freight)', grain: '订单商品行', unit: 'BRL', caliberVersion: 'v1', ...fields },
+    fields: {
+      caliber: 'SUM(item_amount + freight)', logicalExpression: 'SUM(t.item_amount) + SUM(t.freight_value)',
+      filterPredicate: 't.is_valid_order = 1', sourceTable: 'dwd_olist_order_item_fact_d',
+      metricGrain: '订单商品行', grain: '订单商品行', unit: 'BRL', caliberVersion: 'v1', ...fields,
+    },
     ...overrides,
   };
 }
@@ -21,7 +24,7 @@ function cleaning(overrides: Partial<DesignDocItem> = {}, fields: Record<string,
   return {
     code: 'cln_city_normalize',
     proposedId: 'cleaning:cln_city_normalize',
-    fields: { action: 'normalize-format', expression: 'lower(trim(city))', cleaningVersion: 'v1', ...fields },
+    fields: { action: 'normalize-format', params: '{"strategy":"trim"}', targetFields: 'customer_city', targetLevel: 'field', cleaningVersion: 'v1', ...fields },
     ...overrides,
   };
 }
@@ -62,24 +65,30 @@ describe('升版纪律：版本字段必备与格式', () => {
   });
 });
 
-describe('升版纪律：改口径必须递增版本', () => {
+describe('升版纪律：改口径/逻辑契约必须递增版本', () => {
   const previous = model();
 
-  test('口径变更但版本未递增 → E_VERSION_NOT_BUMPED', () => {
-    const current = model({ indicators: [indicator({}, { caliber: 'SUM(item_amount)' })] });
-    const issues = designDocVersionIssues(current, previous);
-    assert.deepEqual(codes(issues), ['E_VERSION_NOT_BUMPED']);
-    assert.match(issues[0].message, /v1 → v1/);
+  test('逻辑表达式/过滤谓词变化但版本未递增 → E_VERSION_NOT_BUMPED', () => {
+    for (const change of [
+      { logicalExpression: 'SUM(t.item_amount)' },
+      { filterPredicate: 't.is_valid_order = 1 AND t.order_purchase_date IS NOT NULL' },
+      { sourceTable: 'dwd_olist_order_fact_d' },
+    ]) {
+      const current = model({ indicators: [indicator({}, change)] });
+      const issues = designDocVersionIssues(current, previous);
+      assert.deepEqual(codes(issues), ['E_VERSION_NOT_BUMPED'], JSON.stringify(change));
+      assert.match(issues[0]!.message, /v1 → v1/);
+    }
   });
 
   test('口径变更且升到 v2 → 通过', () => {
-    const current = model({ indicators: [indicator({}, { caliber: 'SUM(item_amount)', caliberVersion: 'v2' })] });
+    const current = model({ indicators: [indicator({}, { logicalExpression: 'SUM(t.item_amount)', caliberVersion: 'v2' })] });
     assert.deepEqual(designDocVersionIssues(current, previous), []);
   });
 
   test('版本回退且口径变更 → 阻断', () => {
-    const v2 = model({ indicators: [indicator({}, { caliberVersion: 'v2', caliber: 'SUM(a)' })] });
-    const back = model({ indicators: [indicator({}, { caliberVersion: 'v1', caliber: 'SUM(b)' })] });
+    const v2 = model({ indicators: [indicator({}, { caliberVersion: 'v2', logicalExpression: 'SUM(a)' })] });
+    const back = model({ indicators: [indicator({}, { caliberVersion: 'v1', logicalExpression: 'SUM(b)' })] });
     assert.deepEqual(codes(designDocVersionIssues(back, v2)), ['E_VERSION_NOT_BUMPED']);
   });
 
@@ -88,55 +97,16 @@ describe('升版纪律：改口径必须递增版本', () => {
     assert.deepEqual(designDocVersionIssues(current, previous), []);
   });
 
-  test('清洗实现变更未升版 → 阻断；升到 v2 需 predecessorCleaning', () => {
-    const changed = model({ cleaningRules: [cleaning({}, { expression: 'upper(trim(city))' })] });
+  test('清洗元数据变更未升版 → 阻断；升到 v2 需 predecessorCleaning', () => {
+    const changed = model({ cleaningRules: [cleaning({}, { params: '{"strategy":"upper"}' })] });
     assert.deepEqual(codes(designDocVersionIssues(changed, previous)), ['E_VERSION_NOT_BUMPED']);
 
-    const bumped = model({ cleaningRules: [cleaning({}, { expression: 'upper(trim(city))', cleaningVersion: 'v2' })] });
+    const bumped = model({ cleaningRules: [cleaning({}, { params: '{"strategy":"upper"}', cleaningVersion: 'v2' })] });
     assert.deepEqual(codes(designDocVersionIssues(bumped, previous)), ['E_PREDECESSOR_MISSING']);
 
     const withPredecessor = model({
-      cleaningRules: [cleaning({}, { expression: 'upper(trim(city))', cleaningVersion: 'v2', predecessorCleaning: 'v1' })],
+      cleaningRules: [cleaning({}, { params: '{"strategy":"upper"}', cleaningVersion: 'v2', predecessorCleaning: 'v1' })],
     });
     assert.deepEqual(designDocVersionIssues(withPredecessor, previous), []);
-  });
-});
-
-describe('指标 → 清洗依赖（usesCleaning）', () => {
-  test('未声明依赖阻断；"—" 表示无依赖', () => {
-    const missing = designDocCleaningDependencyIssues(model());
-    assert.deepEqual(codes(missing), ['E_CLEANING_DEPENDENCY_MISSING']);
-
-    const none = model({ indicators: [indicator({}, { usesCleaning: '—' })] });
-    assert.deepEqual(designDocCleaningDependencyIssues(none), []);
-  });
-
-  test('依赖指向不存在的清洗规则 → 阻断', () => {
-    const unknown = model({ indicators: [indicator({}, { usesCleaning: 'cln_ghost' })] });
-    assert.deepEqual(codes(designDocCleaningDependencyIssues(unknown)), ['E_CLEANING_DEPENDENCY_UNKNOWN']);
-  });
-
-  test('被依赖的清洗实现变更 → 指标不升版阻断，升版放行', () => {
-    const previous = model({ indicators: [indicator({}, { usesCleaning: 'cln_city_normalize' })] });
-    const changedCleaning = cleaning({}, { expression: 'upper(trim(city))', cleaningVersion: 'v2', predecessorCleaning: 'v1' });
-
-    const stale = model({
-      indicators: [indicator({}, { usesCleaning: 'cln_city_normalize' })],
-      cleaningRules: [changedCleaning],
-    });
-    const issues = designDocCleaningDependencyIssues(stale, previous);
-    assert.deepEqual(codes(issues), ['E_CALIBER_VERSION_NOT_BUMPED_FOR_CLEANING']);
-    assert.match(issues[0].message, /cln_city_normalize/);
-
-    const bumped = model({
-      indicators: [indicator({}, { usesCleaning: 'cln_city_normalize', caliberVersion: 'v2' })],
-      cleaningRules: [changedCleaning],
-    });
-    assert.deepEqual(designDocCleaningDependencyIssues(bumped, previous), []);
-  });
-
-  test('清洗未变更时不要求指标升版', () => {
-    const previous = model({ indicators: [indicator({}, { usesCleaning: 'cln_city_normalize' })] });
-    assert.deepEqual(designDocCleaningDependencyIssues(previous, previous), []);
   });
 });

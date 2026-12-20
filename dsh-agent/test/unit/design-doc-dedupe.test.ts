@@ -13,7 +13,7 @@ const canonicalRule: DesignDocItem = {
   code: "C01",
   name: "邮编前缀补零与保留前导 0",
   proposedId: "cleaning:cln_zip_prefix_lpad",
-  fields: { ruleCode: "cln_zip_prefix_lpad", action: "normalize-format", expression: "LPAD(zip, 5, '0')", cleaningVersion: "v1" },
+  fields: { ruleCode: "cln_zip_prefix_lpad", action: "normalize-format", cleaningVersion: "v1" },
 }
 
 /** 补写时同一个实体用别名当 code 再次提交（本次缺陷的真实触发形态）。 */
@@ -21,7 +21,7 @@ const aliasedRule: DesignDocItem = {
   code: "cln_zip_prefix_lpad",
   name: "邮编前缀补零与保留前导 0",
   proposedId: "cleaning:cln_zip_prefix_lpad",
-  fields: { ruleCode: "cln_zip_prefix_lpad", action: "normalize-format", expression: "LPAD(zip, 5, '0')", cleaningVersion: "v1" },
+  fields: { ruleCode: "cln_zip_prefix_lpad", action: "normalize-format", cleaningVersion: "v1" },
 }
 
 function modelWith(items: DesignDocItem[]): DesignDocModel {

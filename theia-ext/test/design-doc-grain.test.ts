@@ -23,7 +23,7 @@ function model(input: {
     indicators: [{
       code: 'olist_m01_gmv',
       proposedId: 'metric:olist_m01_gmv',
-      fields: { caliber: 'SUM(x)', grain: input.indicatorGrain ?? '订单商品行', caliberVersion: 'v1', dependsOnCleaning: '-' },
+      fields: { caliber: 'SUM(x)', grain: input.indicatorGrain ?? '订单商品行', caliberVersion: 'v1' },
     }],
     cleaningRules: [],
     qualityRules: [],
@@ -39,7 +39,6 @@ function model(input: {
       tableMappings: [{
         code: 'TM01', deliveryCode: 'dlv_sales_overview', layer: 'ads', table: 'ads_olist_sales_overview_d',
         grain: input.tableGrain ?? '下单日 × 客户州 × 品类', materializes: ['olist_m01_gmv'],
-        expression: 'INSERT ...',
       }],
     },
   };
@@ -116,7 +115,7 @@ function supportModel(input: {
     indicators: [{
       code: 'm',
       proposedId: 'metric:m',
-      fields: { caliber: 'COUNT(*)', grain: input.indicatorGrain ?? '订单', caliberVersion: 'v1', dependsOnCleaning: '-' },
+      fields: { caliber: 'COUNT(*)', grain: input.indicatorGrain ?? '订单', caliberVersion: 'v1' },
     }],
     cleaningRules: [],
     qualityRules: [],
@@ -132,20 +131,19 @@ function supportModel(input: {
       tableMappings: [
         {
           code: 'TM_F', layer: 'dwd', table: 'fact_row', grain: input.factGrain ?? '订单商品行',
-          materializes: [], expression: 'INSERT ...',
+          materializes: [],
         },
         {
           code: 'TM_O', layer: 'dwd', table: 'fact_order', grain: '订单',
-          materializes: [], expression: 'INSERT ...',
+          materializes: [],
         },
         {
           code: 'TM_D', layer: 'dim', table: 'dim_entity', grain: '客户',
-          materializes: [], expression: 'INSERT ...',
+          materializes: [],
         },
         {
           code: 'TM_A', deliveryCode: 'd', layer: 'ads', table: 'ads_result',
-          grain: input.adsGrain ?? '下单日 × 客户', materializes: ['m'],
-          expression: 'INSERT ...', sources: ['fact_row'],
+          grain: input.adsGrain ?? '下单日 × 客户', materializes: ['m'], sources: ['fact_row'],
         },
       ],
       ...(input.vocabulary ? { grainVocabulary: input.vocabulary } : {}),

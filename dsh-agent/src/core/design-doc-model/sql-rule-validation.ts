@@ -15,6 +15,7 @@ import {
   SQL_RULE_ANCHOR as ANCHOR,
   SQL_RULE_ENTITY_TYPE as ENTITY_TYPE,
   hasMatchingAnchor,
+  itemRequiresSqlValidation,
   mappingImplementationSql,
   parseRuleObject as parseObject,
   ruleImplementationSql,
@@ -32,6 +33,7 @@ import { sha256Text } from "./store"
 export {
   activeRuleEntries,
   hasMatchingAnchor,
+  itemRequiresSqlValidation,
   ruleImplementationSql,
   ruleMappingRefs,
   ruleSqlForItem,
@@ -530,8 +532,8 @@ export async function validateRuleItems(input: {
     }
     seen.set(key, entry.collection)
     const model = entry.model ?? input.model
-    // 复用判断必须使用同一模型下的 source：ruleSqlForItem 的 mapping 候选会随
-    // design 整体替换而变化，不能用旧模型挑出的 SQL 配新模型的 implementation hash。
+    // 清洗/质检 SQL 已下沉到 ETL/quality SQL 锚点：未显式提供 validationSql 时不强制 /sql/parse 校验。
+    if (!itemRequiresSqlValidation(entry.collection, entry.item)) continue
     const source = ruleSqlForItem(entry.collection, entry.item, model)
     if (input.reuseCurrent && source && isReceiptCurrent(entry.collection, entry.item, source, { ...input.options, model })) {
       receipts[entry.item.code] = receiptForItem(entry.item)!

@@ -20,7 +20,7 @@ let root: string
 let host: TestHost
 let server: nodeHttp.Server
 
-/** mock 发布快照：metric_gmv（agg）+ dwd_order + 清洗版本 + 质检规则。 */
+/** mock 发布快照：metric_gmv（agg）+ dwd_order + 清洗规则（CleaningRule，版本在 payload）+ 质检规则。 */
 const METRIC = {
   entityId: "metric_gmv",
   entityType: "Metric",
@@ -32,7 +32,12 @@ const METRIC = {
     unit: "元",
     refresh: "daily",
   },
-  relations: { usesCleaning: "cleanver_dwd_order_v3" },
+  relations: {
+    usesCleaning: [
+      "cleaning:hive/olist_dwd/dwd_order/v3/r1",
+      "cleaning:hive/olist_dwd/dwd_order/v3/r2",
+    ],
+  },
 }
 const TABLE = { entityId: "dwd_order", entityType: "SourceEntity", payload: { table: "dwd_order", engine: "hive", layerCode: "dwd", businessDomains: ["order"], partitionKeys: ["dt"], uniqueKeys: [{ fields: ["order_id"] }] } }
 /** 声明了未注册业务域的目标表：renderDdl 必须在生成前拦截。 */
@@ -42,15 +47,34 @@ const FIELD_AMT = { entityId: "dwd_order/pay_amt", entityType: "SourceField", pa
 const FIELD_OID = { entityId: "dwd_order/order_id", entityType: "SourceField", payload: { column: "order_id", type: "BIGINT" } }
 const FIELD_DT = { entityId: "dwd_order/dt", entityType: "SourceField", payload: { column: "dt", type: "STRING" } }
 const CLEANING = {
-  entityId: "cleanver_dwd_order_v3",
-  entityType: "CleaningVersion",
+  entityId: "cleaning:hive/olist_dwd/dwd_order/v3/r1",
+  entityType: "CleaningRule",
   payload: {
+    name: "用户ID补齐",
+    action: "fill-missing",
+    cleaningVersion: "v3",
+    executionOrder: 10,
     sourceTable: "dwd_order",
-    rules: [
-      { ruleCode: "r1", action: "fill-missing", executionOrder: 10, target: "dwd_order/user_id" },
-      { ruleCode: "r2", action: "dedupe", executionOrder: 20, target: "dwd_order/order_id" },
-    ],
+    target: { level: "field", fields: ["dwd_order/user_id"] },
+    params: { strategy: "constant", value: "0" },
+    remark: "示例清洗规则",
   },
+  relations: { targetsField: ["dwd_order/user_id"] },
+}
+const CLEANING_DEDUPE = {
+  entityId: "cleaning:hive/olist_dwd/dwd_order/v3/r2",
+  entityType: "CleaningRule",
+  payload: {
+    name: "订单去重",
+    action: "dedupe",
+    cleaningVersion: "v3",
+    executionOrder: 20,
+    sourceTable: "dwd_order",
+    target: { level: "row", fields: ["dwd_order/order_id"] },
+    params: { keys: ["order_id"], keep: "last" },
+    remark: "示例去重规则",
+  },
+  relations: { targetsField: ["dwd_order/order_id"] },
 }
 const QRULE = { entityId: "qr_amt_nn", entityType: "QualityRule", payload: { ruleType: "not_null", column: "pay_amt" }, relations: { on: "dwd_order" } }
 
@@ -77,7 +101,7 @@ function startMock(): Promise<nodeHttp.Server> {
           Metric: [METRIC],
           SourceEntity: [TABLE, TABLE_BAD_DOMAIN],
           SourceField: [FIELD_AMT, FIELD_OID, FIELD_DT],
-          CleaningVersion: [CLEANING],
+          CleaningRule: [CLEANING, CLEANING_DEDUPE],
           QualityRule: [QRULE],
           BusinessDomain: [BUSINESS_DOMAIN],
         }
@@ -85,7 +109,7 @@ function startMock(): Promise<nodeHttp.Server> {
       }
       if (p === "/api/ontology/v2/assets/detail") {
         const id = url.searchParams.get("assetId")
-        const all = [METRIC, TABLE, CLEANING, QRULE, FIELD_AMT, FIELD_OID, FIELD_DT]
+        const all = [METRIC, TABLE, CLEANING, CLEANING_DEDUPE, QRULE, FIELD_AMT, FIELD_OID, FIELD_DT]
         return env(all.find((a) => a.entityId === id) ?? { entityId: id })
       }
       res.writeHead(404)
@@ -148,14 +172,28 @@ describe("W1 新指标全链路", () => {
     // ① 任务包（结构化实体卡）
     const pack = (await host.call("code_taskPackage", { task: "新指标 metric_gmv 接入 dwd_order 产出链路" })) as {
       ok: boolean
-      data?: { baseline: { publishVersion: number }; entities: { metrics: unknown[]; tables: unknown[] }; engine?: string }
+      data?: {
+        baseline: { publishVersion: number }
+        entities: {
+          metrics: unknown[]
+          tables: unknown[]
+          cleaning: Array<{ entityId: string; entityType?: string; payload?: Record<string, unknown> }>
+        }
+        engine?: string
+      }
     }
     expect(pack.ok).toBe(true)
     expect(pack.data?.baseline.publishVersion).toBe(12)
     expect(pack.data?.entities.metrics.length).toBe(1)
     expect(pack.data?.engine).toBe("hive")
+    expect(pack.data?.entities.cleaning.length).toBe(2)
+    const fillMissing = pack.data!.entities.cleaning.find((c) => c.entityId === CLEANING.entityId)
+    expect(fillMissing?.entityType).toBe("CleaningRule")
+    expect(fillMissing?.payload?.["cleaningVersion"]).toBe("v3")
+    expect(fillMissing?.payload?.["action"]).toBe("fill-missing")
+    expect((fillMissing?.payload?.["target"] as { fields?: string[] })?.fields).toEqual(["dwd_order/user_id"])
 
-    // ② 骨架（确定性渲染：agg 段 + 清洗按 executionOrder 展开）
+    // ② 骨架（确定性渲染：新协议 @cleaning / @metric-binding 锚点，无旧 @rule / @segment dq）
     const scaffold = (await host.call("code_scaffold", { templateId: "etl-dwd-hive-sql", engine: "hive", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
       ok: boolean
       data?: { file: string }
@@ -163,11 +201,21 @@ describe("W1 新指标全链路", () => {
     expect(scaffold.ok).toBe(true)
     const file = scaffold.data!.file!
     expect(file).toBe("sql/hive/dwd/dwd_order.sql")
+    const etlContent = fs.readFileSync(path.join(root, file), "utf8")
+    expect(etlContent).toContain("-- @publish: 12")
+    expect(etlContent).toContain("-- @entity: dwd_order（dwd）")
+    expect(etlContent).toContain("-- @note:")
+    expect(etlContent).toContain("-- @cleaning: r1 action=fill-missing target=user_id")
+    expect(etlContent).toContain("-- @cleaning: r2 action=dedupe target=order_id")
+    expect(etlContent).toContain("-- @metric-binding: metric_gmv target=metric_value")
+    expect(etlContent).not.toMatch(/--\s*@rule\s*:/)
+    expect(etlContent).not.toContain("@segment dq")
+    expect(etlContent).not.toMatch(/--\s*@metric\s*:/)
 
     const outline = (await host.call("vds_codeOutline", { file })) as { ok: boolean; data?: { segments: Array<{ segmentId: string; lineStart: number; lineEnd: number }>; filePublish?: number } }
     expect(outline.data?.filePublish).toBe(12)
     const segIds = outline.data!.segments.map((s) => s.segmentId)
-    expect(segIds).toEqual(["header", "params", "main", "dq"])
+    expect(segIds).toEqual(["header", "params", "main"])
 
     // ③ patchCode 填充 main 段实现（行级）
     const main = outline.data!.segments.find((s) => s.segmentId === "main")!
@@ -187,12 +235,33 @@ describe("W1 新指标全链路", () => {
     expect(dryrun.verified).toBe(false)
     expect(dryrun.warning).toContain("未验证")
 
-    // ⑤ DQ 样例
-    await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn" })
-    const dq = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as {
+    // ⑤ 质检 SQL 骨架（sql/hive/quality/*.sql + @publish + @quality）+ DQ 样例
+    const dqScaffold = (await host.call("code_scaffold", { templateId: "dq-job-hive", engine: "hive", targetTable: "dwd_order" })) as {
+      ok: boolean
+      data?: { file: string }
+    }
+    expect(dqScaffold.ok).toBe(true)
+    const dqFile = dqScaffold.data!.file!
+    expect(dqFile).toBe("sql/hive/quality/dwd_order.sql")
+    const dqContent = fs.readFileSync(path.join(root, dqFile), "utf8")
+    expect(dqContent).toContain("-- @publish: 12")
+    expect(dqContent).toContain("-- @quality: qr_amt_nn type=NOT_NULL")
+    expect(dqContent).toContain("SELECT COUNT(*) AS abnormal_cnt")
+    expect(dqContent).toContain("FROM dwd_order")
+    expect(dqContent).toContain("pay_amt IS NULL")
+    expect(dqContent).not.toMatch(/--\s*@rule\s*:/)
+    expect(dqContent).not.toMatch(/--\s*@metric\s*:/)
+
+    const dqStatic = ((await host.call("sandbox_runDqRule", { dqFile, ruleId: "qr_amt_nn" })) as {
+      data?: { ok?: boolean; verified?: boolean; warning?: string }
+    }).data!
+    expect(dqStatic.ok).toBe(true)
+    expect(dqStatic.verified).toBe(false)
+    const dq = ((await host.call("sandbox_runDqRule", { dqFile, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as {
       data?: { verified?: boolean; metrics?: { violations?: number } }
     }).data!
     expect(dq.verified).toBe(true)
+    expect(dq.metrics?.violations).toBe(1)
 
     // ⑥ 版本提交
     const committed = (await host.call("vds_commitCodeVersion", { file })) as { ok: boolean; data?: { version: number } }
@@ -214,9 +283,20 @@ describe("W1 新指标全链路", () => {
   })
 
   it("fixture 可用时 runDqRule 确定性评估 NOT_NULL", async () => {
-    const file = "sql/hive/dwd/dwd_order.sql"
+    const file = "sql/hive/quality/dwd_order.sql"
     const dq = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as { data?: { metrics?: { violations?: number } } }).data!
     expect(dq.metrics?.violations).toBe(1)
+  })
+
+  it("旧 @rule 锚点文件不产出 DQ 评估结果", async () => {
+    const legacyFile = "sql/hive/quality/legacy_rule.sql"
+    fs.mkdirSync(path.join(root, "sql/hive/quality"), { recursive: true })
+    fs.writeFileSync(path.join(root, legacyFile), "-- @publish: 12\n-- @rule: NOT_NULL(pay_amt)\nSELECT COUNT(*) FROM dwd_order;\n", "utf8")
+    const dq = ((await host.call("sandbox_runDqRule", { dqFile: legacyFile, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as {
+      data?: { ok?: boolean; warning?: string }
+    }).data!
+    expect(dq.ok).toBe(false)
+    expect(dq.warning).toContain("@quality")
   })
 })
 
@@ -382,6 +462,15 @@ describe("静态 lint", () => {
     expect(staticLint("SELECT a FROM t WHERE b = 'x'").length).toBe(0)
     expect(staticLint("SELECT COUNT( FROM t").length).toBeGreaterThan(0)
     expect(staticLint("SELECT 'unclosed").some((e) => e.message.includes("单引号"))).toBe(true)
+  })
+
+  it("拒绝旧 @rule / @segment dq / 持久化 @metric 锚点，允许新协议锚点", () => {
+    expect(staticLint("-- @rule: NOT_NULL(x)\nSELECT 1").some((e) => e.message.includes("@rule"))).toBe(true)
+    expect(staticLint("-- @segment dq\nSELECT 1").some((e) => e.message.includes("@segment dq"))).toBe(true)
+    expect(staticLint("-- @metric: m target=x\nSELECT 1").some((e) => e.message.includes("@metric"))).toBe(true)
+    expect(staticLint("-- @metric-binding: m target=x\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @cleaning: cln_x action=derive-field target=x\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @quality: q_x type=NOT_NULL\nSELECT COUNT(*) FROM t").length).toBe(0)
   })
 })
 

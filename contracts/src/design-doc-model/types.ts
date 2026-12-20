@@ -68,13 +68,11 @@ export interface WarehouseDesignTableMapping {
   grain?: string;
   /** 物化的指标 code 清单。 */
   materializes: string[];
-  /** 物化表达式（SQL/字段口径），投影到设计文档 2.2。 */
-  expression?: string;
   /** 来源资产/表（血缘上游）。 */
   sources?: string[];
 }
 
-/** 清洗规则 → 物理实现映射（设计侧）；ruleCode 对应 cleaningRules.code。 */
+/** 清洗规则 → 物理目标元数据（设计侧）；ruleCode 对应 cleaningRules.code。 */
 export interface WarehouseDesignCleaningMapping {
   code: string;
   ruleCode: string;
@@ -85,14 +83,16 @@ export interface WarehouseDesignCleaningMapping {
   /** 目标物理层，须在 design.layers 中声明。 */
   targetLayer?: string;
   engine?: string;
-  /** 实现表达式（SQL 等）。 */
-  expression?: string;
+  targetFields?: string;
+  targetLevel?: string;
+  params?: string;
   exception?: string;
   priority?: string;
+  executionOrder?: string;
   version?: string;
 }
 
-/** 质检规则 → 物理检测目标映射（设计侧）；ruleCode 对应 qualityRules.code。 */
+/** 质检规则 → 物理检测目标元数据（设计侧）；ruleCode 对应 qualityRules.code。 */
 export interface WarehouseDesignQualityMapping {
   code: string;
   ruleCode: string;
@@ -101,7 +101,7 @@ export interface WarehouseDesignQualityMapping {
   /** 检测字段。 */
   targetField?: string;
   ruleType?: string;
-  expression?: string;
+  params?: string;
   threshold?: string;
   severity?: string;
   handling?: string;
@@ -212,9 +212,6 @@ export type DesignDocIssueCode =
   | 'E_VERSION_FORMAT'
   | 'E_VERSION_NOT_BUMPED'
   | 'E_PREDECESSOR_MISSING'
-  | 'E_CLEANING_DEPENDENCY_MISSING'
-  | 'E_CLEANING_DEPENDENCY_UNKNOWN'
-  | 'E_CALIBER_VERSION_NOT_BUMPED_FOR_CLEANING'
   | 'E_GRAIN_INVALID'
   | 'E_GRAIN_UNSUPPORTED_INDICATOR'
   | 'E_GRAIN_UNSUPPORTED_DELIVERY'

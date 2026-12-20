@@ -1,6 +1,7 @@
 /** code 任务包组装器（02 §4）：结构化输入包，stale 组装期阻断，transitionalEntities 白名单。 */
 import fs from "node:fs"
 import path from "node:path"
+import type { WarehouseDesign } from "@dataforge/contracts"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import type { VdsStore } from "../vds/store"
 import type { OntologyClient, OntologyEntityVO } from "../gateway/client"
@@ -42,22 +43,70 @@ export interface TaskPackage {
   transitionalEntities: string[]
   /** 引擎权威值（目标表 SourceEntity.payload.engine；缺失时 undefined → 任务包显式标注）。 */
   engine?: string
-  /** 数仓设计段（来自设计文档模型 design；分层与物理表映射的唯一权威）。 */
-  design?: {
-    layers: Array<{ code: string; purpose?: string }>
-    tableMappings: Array<{
-      code: string
-      deliveryCode: string
-      layer: string
-      table: string
-      engine?: string
-      grain?: string
-      materializes: string[]
-      expression?: string
-      sources?: string[]
-    }>
-  }
+  /** 数仓设计段（来自已验证设计文档模型 design；分层、物理表映射与规则元数据映射的唯一权威）。 */
+  design?: WarehouseDesign
   warnings: string[]
+}
+
+/** CleaningRule 实体（payload.cleaningVersion 等属性）→ 模板/骨架消费的清洗规则元数据卡片。 */
+export interface CleaningRuleMeta {
+  entityId: string
+  ruleCode: string
+  name?: string
+  action?: string
+  cleaningVersion?: string
+  executionOrder?: number
+  sourceTable?: string
+  target?: { level?: string; fields?: string[] }
+  params?: Record<string, unknown>
+  remark?: string
+}
+
+export function cleaningRuleMeta(entity: OntologyEntityVO): CleaningRuleMeta {
+  const payload = (entity.payload ?? {}) as Record<string, unknown>
+  const codeFromId = entity.entityId.replace(/^cleaning:/i, "").split("/").filter(Boolean).pop() ?? entity.entityId
+  const ruleCode = typeof payload.ruleCode === "string" && payload.ruleCode.trim()
+    ? payload.ruleCode.trim()
+    : codeFromId
+  const targetRaw = payload.target && typeof payload.target === "object"
+    ? payload.target as Record<string, unknown>
+    : undefined
+  const relationFields = entity.relations?.["targetsField"]
+  const fieldsRaw = Array.isArray(targetRaw?.fields)
+    ? targetRaw.fields.map(String)
+    : Array.isArray(relationFields)
+      ? relationFields.map(String)
+      : typeof relationFields === "string"
+        ? [relationFields]
+        : []
+  const action = typeof payload.action === "string" ? payload.action : undefined
+  const level = typeof targetRaw?.level === "string"
+    ? targetRaw.level
+    : action === "filter-rows"
+      ? "row"
+      : action === "dedupe"
+        ? "row"
+        : "field"
+  const params = payload.params && typeof payload.params === "object" && !Array.isArray(payload.params)
+    ? payload.params as Record<string, unknown>
+    : undefined
+  const executionOrder = typeof payload.executionOrder === "number"
+    ? payload.executionOrder
+    : typeof payload.executionOrder === "string" && /^\d+$/.test(payload.executionOrder)
+      ? Number(payload.executionOrder)
+      : undefined
+  return {
+    entityId: entity.entityId,
+    ruleCode,
+    ...(typeof payload.name === "string" ? { name: payload.name } : {}),
+    ...(action ? { action } : {}),
+    ...(typeof payload.cleaningVersion === "string" ? { cleaningVersion: payload.cleaningVersion } : {}),
+    ...(executionOrder !== undefined ? { executionOrder } : {}),
+    ...(typeof payload.sourceTable === "string" ? { sourceTable: payload.sourceTable } : {}),
+    target: { level, ...(fieldsRaw.length ? { fields: fieldsRaw } : {}) },
+    ...(params ? { params } : {}),
+    ...(typeof payload.remark === "string" ? { remark: payload.remark } : {}),
+  }
 }
 
 const CODE_DIRS = ["sql", "ddl", "spark-app", "flink-app"]
@@ -113,7 +162,7 @@ export async function buildTaskPackage(
     fetchAllPublished(client, "Metric", publishVersion),
     fetchAllPublished(client, "SourceEntity", publishVersion),
     fetchAllPublished(client, "SourceField", publishVersion),
-    fetchAllPublished(client, "CleaningVersion", publishVersion),
+    fetchAllPublished(client, "CleaningRule", publishVersion),
     fetchAllPublished(client, "Dimension", publishVersion),
     fetchAllPublished(client, "QualityRule", publishVersion),
     fetchAllPublished(client, "LineageEdge", publishVersion),

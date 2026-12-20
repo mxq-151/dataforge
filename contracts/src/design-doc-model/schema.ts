@@ -39,7 +39,6 @@ export const warehouseDesignTableMappingSchema = z.object({
   engine: z.string().optional(),
   grain: z.string().optional(),
   materializes: z.array(z.string().trim().min(1)).default([]),
-  expression: z.string().optional(),
   sources: z.array(z.string().trim().min(1)).optional(),
 }).passthrough();
 
@@ -50,9 +49,12 @@ export const warehouseDesignCleaningMappingSchema = z.object({
   targetTable: z.string().optional(),
   targetLayer: z.string().optional(),
   engine: z.string().optional(),
-  expression: z.string().optional(),
+  targetFields: z.string().optional(),
+  targetLevel: z.string().optional(),
+  params: z.string().optional(),
   exception: z.string().optional(),
   priority: z.string().optional(),
+  executionOrder: z.string().optional(),
   version: z.string().optional(),
 }).passthrough();
 
@@ -62,7 +64,7 @@ export const warehouseDesignQualityMappingSchema = z.object({
   targetTable: z.string().optional(),
   targetField: z.string().optional(),
   ruleType: z.string().optional(),
-  expression: z.string().optional(),
+  params: z.string().optional(),
   threshold: z.string().optional(),
   severity: z.string().optional(),
   handling: z.string().optional(),

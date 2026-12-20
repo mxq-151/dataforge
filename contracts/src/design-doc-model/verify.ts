@@ -1,7 +1,7 @@
 /** 模型身份、稳定 ID 与 Markdown 投影一致性校验（纯函数）。 */
 import { designDocModelSchema } from './schema';
 import { projectDesignDocModel } from './projector';
-import { designDocCleaningDependencyIssues, designDocVersionIssues } from './versioning';
+import { designDocVersionIssues } from './versioning';
 import { designDocGrainIssues } from './grain';
 import type {
   DesignDocModel,
@@ -125,7 +125,6 @@ export function verifyDesignDocModel(input: {
 
   // 升版纪律：口径/实现变更必须递增版本，升到 v2+ 必须给前置版本。
   issues.push(...designDocVersionIssues(model, input.previous ?? null));
-  issues.push(...designDocCleaningDependencyIssues(model, input.previous ?? null));
   issues.push(...designDocGrainIssues(model));
 
   let actualDocumentHash = input.actualDocumentHash ? normalizeHash(input.actualDocumentHash) : undefined;

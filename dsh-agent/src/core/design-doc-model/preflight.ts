@@ -420,37 +420,10 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     })
   }
 
-  // ② 非 ods 层映射必须有物化表达式：没有实现语句的表等于空壳（ods 是源表快照，允许为空）。
-  for (const mapping of mappings) {
-    if (mapping.layer === 'ods') continue
-    if (String(mapping.expression ?? '').trim()) continue
-    issues.push({
-      code: 'mapping-missing-expression', itemType: 'tableMappings', itemRef: mapping.code, severity: 'error',
-      message: `表映射 ${mapping.code}（${mapping.layer}.${mapping.table}）缺少物化表达式：${mapping.layer} 层必须有实现语句`,
-    })
-  }
+  // ② 清洗/质检/指标实现 SQL 已分别由 ETL SQL @cleaning、quality SQL @quality 与 2.2 逻辑契约承接，
+  //    不再要求 tableMappings/cleaningMappings/qualityMappings 携带实现 SQL。
 
-  // ③ 每条清洗/质检规则必须有物理实现映射：需求承诺不能停留在 1.5/1.6。
-  const cleaningMapped = new Set((model.design?.cleaningMappings ?? []).map(mapping => mapping.ruleCode))
-  const qualityMapped = new Set((model.design?.qualityMappings ?? []).map(mapping => mapping.ruleCode))
-  if (mappings.length > 0) {
-    for (const rule of model.cleaningRules.filter(item => item.changeStatus !== 'removed')) {
-      if (cleaningMapped.has(rule.code)) continue
-      issues.push({
-        code: 'unmapped-cleaning-rule', itemType: 'cleaningRules', itemRef: rule.code, severity: 'error',
-        message: `清洗规则 ${rule.code} 没有任何物理实现映射（2.3 显示「未映射（待设计轮补充）」）`,
-      })
-    }
-    for (const rule of activeQuality(model)) {
-      if (qualityMapped.has(rule.code)) continue
-      issues.push({
-        code: 'unmapped-quality-rule', itemType: 'qualityRules', itemRef: rule.code, severity: 'error',
-        message: `质检规则 ${rule.code} 没有任何物理检测目标映射（2.4 显示「未映射（待设计轮补充）」）`,
-      })
-    }
-  }
-
-  // ④ materializes 只能引用存在的指标：脏引用会让 2.2 静默丢掉该指标。
+  // ③ materializes 只能引用存在的指标（若提供）。
   for (const mapping of mappings) {
     for (const metric of mapping.materializes) {
       if (indicatorCodes.has(metric)) continue
@@ -486,18 +459,6 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
       code: 'shared-ads-delivery', itemType: 'tableMappings', itemRef: deliveryCode, severity: 'warning',
       message: `交付对象 ${deliveryCode} 绑定了 ${tables.length} 张 ads 表（${tables.join('、')}）；需确认是否为同一应用的多个结果表`,
     })
-  }
-
-  // 指标物化：2.2 按 targetTable 逐行展示，未物化指标不占行，这里补成阻断级缺口。
-  if (mappings.length > 0) {
-    const materialized = new Set(mappings.flatMap(mapping => mapping.materializes))
-    for (const item of active(model)) {
-      if (materialized.has(item.code)) continue
-      issues.push({
-        code: 'unmaterialized-indicator', itemType: 'indicators', itemRef: item.code, severity: 'error',
-        message: `指标 ${item.code} 没有被任何物理表物化（请在 tableMappings 中补充物化该指标的目标表）`,
-      })
-    }
   }
 
   // 设计不得降低需求（提示词 0a）：严重级别被放宽必须阻断；阈值/处置漂移报警。
@@ -877,23 +838,54 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     const typeInfo = sourceFields?.[field]?.type
     return typeInfo ? classifyFieldType(typeInfo)?.temporal === true : false
   }
+  const resolveFieldKey = (field: string): string => {
+    if (!sourceFields || Object.prototype.hasOwnProperty.call(sourceFields, field)) return field
+    const parts = field.split('.')
+    if (parts.length === 3) {
+      const candidate = `table:hive/${parts[0]}/${parts[1]}/${parts[2]}`
+      if (Object.prototype.hasOwnProperty.call(sourceFields, candidate)) return candidate
+    }
+    return field
+  }
+  const sliceableEntries: Array<{ itemType: string; itemRef: string; field: string }> = []
   for (const drill of model.design?.metricDrills ?? []) {
     const metricCode = String(drill.metricCode ?? '').trim()
-    const sliceableList = (drill.sliceableBy ?? []).map(ref => String(ref ?? '').trim()).filter(Boolean)
-    for (const field of sliceableList) {
-      checkFieldDatabase('metricDrills', metricCode, field, '可下钻维度字段')
-      if (hasFieldInfo && !fieldExists(field)) {
-        pushAdvanced(
-          'error', 'unresolved-drill-field', 'metricDrills', metricCode,
-          `指标 ${metricCode} 的 sliceableBy 字段 ${field} 不是已发布 confirmed SourceField`,
-        );
-      }
-      if (hasCanonicalConfig && !isCanonicalSliceableField(field)) {
-        pushAdvanced(
-          'error', 'non-canonical-sliceable-by', 'metricDrills', metricCode,
-          `指标 ${metricCode} 的 sliceableBy 字段 ${field} 不在后端 canonical_fields 配置的标准维度字段清单中，禁止指向辅助/保留筛选字段`,
-        );
-      }
+    for (const ref of drill.sliceableBy ?? []) {
+      const field = String(ref ?? '').trim()
+      if (field) sliceableEntries.push({ itemType: 'metricDrills', itemRef: metricCode, field })
+    }
+  }
+  for (const item of active(model)) {
+    const raw = String(item.fields?.sliceableBy ?? '').trim()
+    if (!raw || /^[-—–]+$/.test(raw)) continue
+    const tokens = raw.startsWith('[')
+      ? (() => {
+          try {
+            const parsed = JSON.parse(raw) as unknown
+            return Array.isArray(parsed) ? parsed.map(value => String(value ?? '').trim()).filter(Boolean) : []
+          } catch {
+            return []
+          }
+        })()
+      : raw.split(/[、,，;；\n]+/).map(value => value.trim()).filter(Boolean)
+    for (const field of tokens) {
+      sliceableEntries.push({ itemType: 'indicators', itemRef: item.code, field })
+    }
+  }
+  for (const { itemType, itemRef, field } of sliceableEntries) {
+    const resolvedField = resolveFieldKey(field)
+    checkFieldDatabase(itemType, itemRef, resolvedField, '可下钻维度字段')
+    if (hasFieldInfo && !fieldExists(resolvedField)) {
+      pushAdvanced(
+        'error', 'unresolved-drill-field', itemType, itemRef,
+        `指标 ${itemRef} 的可下钻维度字段 ${field} 不是已发布 confirmed SourceField`,
+      )
+    }
+    if (hasCanonicalConfig && !isCanonicalSliceableField(resolvedField)) {
+      pushAdvanced(
+        'error', 'non-canonical-sliceable-by', itemType, itemRef,
+        `指标 ${itemRef} 的可下钻维度字段 ${field} 不在后端 canonical_fields 配置的标准维度字段清单中，禁止指向辅助/保留筛选字段`,
+      )
     }
   }
 

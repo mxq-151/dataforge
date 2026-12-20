@@ -159,24 +159,74 @@ function parseSectionTable(doc, sectionNo) {
   return { header, rows };
 }
 
-function extractMetricStatement(code, rawExpression) {
-  const escapedCode = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const directAnchor = new RegExp(`--\\s*@metric\\s*:\\s*${escapedCode}\\b`, 'i');
-  // 兼容旧版 2.2 的【层.表】前缀分块格式（同表多指标合并在一个表达式单元格）。
-  const blocks = rawExpression.split(/(?=【[^】]+】)/).map(block => block.trim()).filter(Boolean);
-  for (const block of blocks) {
-    const sql = block.replace(/^【[^】]+】\s*/, '').trim();
-    if (directAnchor.test(sql)) {
-      const anchors = [...sql.matchAll(/--\s*@metric\s*:[^\r\n]*/gi)];
-      const matched = anchors.find(match => directAnchor.test(match[0]));
-      if (!matched) continue;
-      const start = matched.index ?? 0;
-      const next = anchors.find(match => (match.index ?? 0) > start);
-      const end = next?.index ?? sql.length;
-      return sql.slice(start, end).replace(/[;\s]+$/, '').trim();
+/** 新协议 2.2：由逻辑表达式/过滤谓词/来源表/关联路径/时间绑定合成内存校验 SQL（不落盘）。 */
+function synthesizeMetricSql(code, row) {
+  const logicalExpression = String(row['逻辑表达式'] ?? '').trim();
+  const sourceTable = String(row['来源表'] ?? '').trim();
+  if (!logicalExpression || !sourceTable) return '';
+  const lines = [
+    `-- @metric: ${code} target=value`,
+    `SELECT ${logicalExpression} AS value`,
+    `FROM ${sourceTable} t`,
+  ];
+  const joinPath = String(row['关联路径'] ?? '').trim();
+  if (joinPath && joinPath !== '—' && joinPath !== '-') {
+    for (const segment of joinPath.split(/[;；]/).map(value => value.trim()).filter(Boolean)) {
+      const normalized = segment.replace(/^(?:left|inner|right|full|cross)?\s*(?:outer\s+)?join\s+/i, '');
+      if (/^[a-zA-Z_][\w$.]*\s+[a-zA-Z_]\w*\s+on\s+.+$/i.test(normalized)) lines.push(`LEFT JOIN ${normalized}`);
     }
   }
-  return blocks.length === 1 ? blocks[0] : '';
+  const timeText = String(row['时间绑定'] ?? '').trim();
+  const timeOptions = {};
+  for (const match of timeText.matchAll(/([a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]*)\s*=\s*([^,，;；]+)/g)) {
+    const rawKey = match[1].trim().toLowerCase();
+    const key = rawKey === '字段' || rawKey === 'field' ? 'field'
+      : rawKey === '粒度' || rawKey === 'grain' ? 'grain'
+        : rawKey === '角色' || rawKey === 'role' ? 'role'
+          : rawKey === '时区' || rawKey === 'timezone' ? 'timezone'
+            : rawKey === '对齐' || rawKey === 'alignment' ? 'alignment'
+              : rawKey === '必填过滤' || rawKey === 'requiredfilter' ? 'requiredFilter'
+                : rawKey === '来源' || rawKey === 'source' ? 'source' : rawKey;
+    timeOptions[key] = match[2].trim().replace(/^['"]|['"]$/g, '');
+  }
+  const column = timeOptions.field || '';
+  let where = String(row['过滤谓词'] ?? '').trim();
+  if (where === '—' || where === '-') where = '';
+  if (column && !new RegExp(`(?:^|[^A-Za-z0-9_])${column}(?:$|[^A-Za-z0-9_])`, 'i').test(where)) {
+    const placeholder = `t.${column} IS NOT NULL OR t.${column} IS NULL`;
+    where = where ? `(${where}) AND (${placeholder})` : `(${placeholder})`;
+  }
+  if (where) lines.push(`WHERE ${where}`);
+  return lines.join('\n');
+}
+
+function parseTimeBindingCell(raw) {
+  const text = String(raw ?? '').trim();
+  const options = {};
+  for (const match of text.matchAll(/([a-zA-Z_\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]*)\s*=\s*([^,，;；]+)/g)) {
+    const rawKey = match[1].trim().toLowerCase();
+    const key = rawKey === '字段' || rawKey === 'field' ? 'field'
+      : rawKey === '粒度' || rawKey === 'grain' ? 'grain'
+        : rawKey === '角色' || rawKey === 'role' ? 'role'
+          : rawKey === '时区' || rawKey === 'timezone' ? 'timezone'
+            : rawKey === '对齐' || rawKey === 'alignment' ? 'alignment'
+              : rawKey === '必填过滤' || rawKey === 'requiredfilter' ? 'requiredFilter'
+                : rawKey === '来源' || rawKey === 'source' ? 'source' : rawKey;
+    let value = match[2].trim();
+    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
+      value = value.slice(1, -1);
+    }
+    options[key] = value;
+  }
+  const binding = {};
+  if (options.grain) binding.grain = options.grain;
+  if (options.role) binding.eventTimeRole = options.role;
+  if (options.timezone) binding.timezone = options.timezone;
+  if (options.alignment) binding.alignment = options.alignment;
+  if (/^true$/i.test(options.requiredFilter ?? '')) binding.requiredFilter = true;
+  else if (/^false$/i.test(options.requiredFilter ?? '')) binding.requiredFilter = false;
+  if (options.source) binding.timeFieldSource = options.source;
+  return Object.keys(binding).length > 0 ? binding : undefined;
 }
 
 function parseAnchorAttributes(sql) {
@@ -240,22 +290,28 @@ function buildBusinessInputs(collection, modelItem, row, sql, model, code) {
   let definition;
   let timeBinding;
   if (collection === 'indicators') {
-    source.additivity = attrs.additivity || fields.additivity || base.additivity;
-    source.direction = attrs.direction || fields.direction || base.direction;
-    source.indicatorKind = attrs.indicatorKind || attrs.indicatorkind || fields.indicatorKind || base.indicatorKind;
-    source.unit = attrs.unit || fields.unit || base.unit;
-    // 单表 SQL 由后端从 FROM 推导主表；显式 sourceTable 必须来自锚点，避免旧模型主表与当前设计 SQL 冲突。
+    source.additivity = row['可加性'] || attrs.additivity || fields.additivity || base.additivity;
+    source.direction = row['指标方向'] || attrs.direction || fields.direction || base.direction;
+    source.unit = row['单位'] || attrs.unit || fields.unit || base.unit;
+    source.caliber = row['计算口径'] || source.caliber;
+    source.definition = row['业务定义'] || source.definition;
+    source.sourceTable = row['来源表'] || source.sourceTable;
     if (attrs.sourceTable) source.sourceTable = attrs.sourceTable;
-    else delete source.sourceTable;
-    // v1.29 指标下钻维度约束：来自设计模型的 design.metricDrills（整体替换唯一权威）。
+    // 可下钻维度：优先 design.metricDrills，其次 2.2 可下钻维度列（库.表.列 → canonical SourceField ID）。
     const drill = (model?.design?.metricDrills ?? []).find(entry =>
       String(entry.metricCode ?? '').toLowerCase() === String(code ?? modelItem?.code ?? '').toLowerCase());
-    if (drill && Array.isArray(drill.sliceableBy) && drill.sliceableBy.length > 0) source.sliceableBy = drill.sliceableBy;
+    const cellSliceable = splitListCell(row['可下钻维度']);
+    const sliceable = drill && Array.isArray(drill.sliceableBy) && drill.sliceableBy.length > 0
+      ? drill.sliceableBy
+      : cellSliceable.map(token => {
+          const parts = token.split('.');
+          return parts.length === 3 ? `table:hive/${parts[0]}/${parts[1]}/${parts[2]}` : token;
+        });
+    if (sliceable.length > 0) source.sliceableBy = sliceable;
     else delete source.sliceableBy;
-    // v1.30：grain 取 metricGrain；不再发送 usesCleaning/requiredFilters/aliases（由回写阶段处理）。
-    metricGrain = attrs.grain || base.grain || fields.metricGrain;
-    definition = base.definition || fields.definition || fields.meaning;
-    timeBinding = buildTimeBindingInput(fields, base);
+    metricGrain = row['统计粒度'] || attrs.grain || base.grain || fields.metricGrain;
+    definition = row['业务定义'] || base.definition || fields.definition || fields.meaning;
+    timeBinding = parseTimeBindingCell(row['时间绑定']) || buildTimeBindingInput(fields, base);
     delete source.usesCleaning;
     delete source.requiredFilters;
     delete source.aliases;
@@ -263,9 +319,11 @@ function buildBusinessInputs(collection, modelItem, row, sql, model, code) {
     if (timeBinding) source.timeBinding = timeBinding;
   } else if (collection === 'cleaningRules') {
     source.action = row['动作'] || source.action;
-    source.targetLevel = row['目标层级'] || source.targetLevel || fields.targetLevel;
+    const levelMatch = /level\s*=\s*([a-zA-Z_]+)/i.exec(String(row['目标字段/层级'] ?? ''));
+    source.targetLevel = levelMatch?.[1] || row['目标层级'] || source.targetLevel || fields.targetLevel;
     source.rulesetCode = base.rulesetCode || fields.rulesetCode;
-    source.cleaningVersion = base.cleaningVersion || fields.cleaningVersion || fields.version;
+    source.cleaningVersion = row['清洗版本'] || base.cleaningVersion || fields.cleaningVersion || fields.version;
+    source.executionOrder = row['执行顺序'] || source.executionOrder;
     source.phase = base.phase || fields.phase;
     const cleaningSourceTable = base.sourceTable || fields.sourceTable || '';
     const canonicalSourceTable = canonicalSourceTableId(model, cleaningSourceTable);
@@ -275,8 +333,8 @@ function buildBusinessInputs(collection, modelItem, row, sql, model, code) {
       delete source.sourceTable;
     }
   } else {
-    source.type = row['规则类型'] || source.type || fields.type || fields.ruleType;
-    source.ruleType = row['规则类型'] || source.ruleType || fields.ruleType || fields.type;
+    source.type = (row['规则类型 ruleType'] || row['规则类型']) || source.type || fields.type || fields.ruleType;
+    source.ruleType = (row['规则类型 ruleType'] || row['规则类型']) || source.ruleType || fields.ruleType || fields.type;
   }
   const input = {};
   for (const key of RULE_INPUT_KEYS[entityType]) {
@@ -287,9 +345,28 @@ function buildBusinessInputs(collection, modelItem, row, sql, model, code) {
     if (metricGrain) input.grain = metricGrain;
     if (definition) input.definition = definition;
     if (timeBinding) input.timeBinding = timeBinding;
+    const filterSql = String(row['过滤谓词'] ?? '').trim();
+    if (filterSql && filterSql !== '—' && filterSql !== '-') input.filterSql = filterSql;
+    const rounding = String(row['舍入精度（可选）'] ?? '').trim();
+    if (/^\d+$/.test(rounding)) input.rounding = Number(rounding);
+    const querySemanticsRaw = String(row['查询语义（可选）'] ?? '').trim();
+    if (querySemanticsRaw && querySemanticsRaw !== '—' && querySemanticsRaw !== '-') {
+      try {
+        const parsed = JSON.parse(querySemanticsRaw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) input.querySemantics = parsed;
+      } catch { /* kv form omitted */ }
+    }
+    const drillPathsRaw = String(row['下钻路径（可选）'] ?? '').trim();
+    if (drillPathsRaw && drillPathsRaw !== '—' && drillPathsRaw !== '-') {
+      try {
+        const parsed = JSON.parse(drillPathsRaw);
+        if (Array.isArray(parsed)) input.drillPaths = parsed;
+      } catch { /* ignore */ }
+    }
     delete input.usesCleaning;
     delete input.requiredFilters;
     delete input.aliases;
+    delete input.indicatorKind;
   }
   if (collection === 'qualityRules') {
     const remediationRaw = parseJsonObject(base.remediation) || {};
@@ -393,28 +470,23 @@ function modelItems(doc, model) {
   const entries = [];
   for (const [sectionNo, collection] of Object.entries(COLLECTION_OF_SECTION)) {
     if (sectionNo === '2.2') {
-      // 新版 2.2：一个 targetTable 一行，指标编码/名称为列表，表达式含该表全部指标锚定 SQL。
+      // 新协议 2.2 单表：一项指标编码一行；由逻辑契约列合成内存 @metric 校验 SQL。
       const seenMetricCodes = new Set();
       for (const row of sections[sectionNo].rows) {
-        const codes = splitListCell(row['指标编码']);
-        if (codes.length === 0) continue;
-        const names = splitListCell(row['指标名称']);
-        const rawExpression = row['物化表达式'] || '';
-        codes.forEach((code, index) => {
-          const dedupeKey = code.toLowerCase();
-          if (seenMetricCodes.has(dedupeKey)) return;
-          seenMetricCodes.add(dedupeKey);
-          const sql = extractMetricStatement(code, rawExpression);
-          entries.push({
-            sectionNo,
-            collection,
-            entityType: ENTITY_OF_COLLECTION[collection],
-            code,
-            name: names[index] || names[0] || '',
-            row: { ...row, '指标编码': code, '指标名称': names[index] || names[0] || '' },
-            sql,
-            modelItem: modelItemByCode(model, collection, code),
-          });
+        const code = String(row['指标编码'] ?? '').trim();
+        if (!code) continue;
+        const dedupeKey = code.toLowerCase();
+        if (seenMetricCodes.has(dedupeKey)) continue;
+        seenMetricCodes.add(dedupeKey);
+        entries.push({
+          sectionNo,
+          collection,
+          entityType: ENTITY_OF_COLLECTION[collection],
+          code,
+          name: row['指标名称'] || '',
+          row,
+          sql: synthesizeMetricSql(code, row),
+          modelItem: modelItemByCode(model, collection, code),
         });
       }
       continue;
@@ -422,11 +494,9 @@ function modelItems(doc, model) {
     for (const row of sections[sectionNo].rows) {
       const code = row['规则编码'];
       if (!code) continue;
-      // 透传/继承类清洗规则（SELECT x AS x）在 2.3 免写 SQL，单元格为「—」；
-      // 此时回退到模型里的规则校验 SQL（fields.validationSql / cleaningMappings.validationSql）。
-      const cellSql = parseCellRuleSql(row['实现表达式'], code, collection);
-      const sql = cellSql
-        || modelItemByCode(model, collection, code)?.fields?.validationSql
+      // 2.3/2.4 只保留规则元数据；实现/检查 SQL 由 ETL/quality SQL 锚点承接，
+      // 本脚本仅在模型显式提供 validationSql 时继续走 /sql/parse 校验。
+      const sql = modelItemByCode(model, collection, code)?.fields?.validationSql
         || mappingValidationSql(model, collection, code)
         || '';
       entries.push({
@@ -538,7 +608,7 @@ function contentFor(entry, candidate, businessInputs) {
     payload.name = entry.name || payload.name || candidate.name || entry.code;
     payload.action = row['动作'] || payload.action;
     payload.phase = payload.phase || fields.phase || businessInputs.phase;
-    payload.executionOrder = payload.executionOrder ?? fields.executionOrder;
+    payload.executionOrder = payload.executionOrder ?? row['执行顺序'] ?? fields.executionOrder;
     payload.idempotency = payload.idempotency ?? fields.idempotency;
     payload.status = payload.status || fields.status || 'active';
     payload.sourceTable = payload.sourceTable ?? businessInputs.sourceTable ?? fields.sourceTable;
@@ -549,9 +619,9 @@ function contentFor(entry, candidate, businessInputs) {
     if (payload.owner === undefined && fields.owner) payload.owner = fields.owner;
   } else {
     payload.name = entry.name || payload.name || candidate.name || entry.code;
-    payload.ruleType = row['规则类型'] || payload.ruleType || fields.type;
+    payload.ruleType = (row['规则类型 ruleType'] || row['规则类型']) || payload.ruleType || fields.type;
     payload.severity = row['严重级别'] || payload.severity || fields.severity;
-    payload.threshold = row['阈值'] || payload.threshold || fields.threshold;
+    payload.threshold = (row['阈值/预期'] || row['阈值']) || payload.threshold || fields.threshold;
     if (fields.owner && payload.owner === undefined) payload.owner = fields.owner;
     const remediation = { ...(payload.remediation ?? {}) };
     remediation.action = normalizeQualityHandling(row['处置动作'] || remediation.action || fields.handling) || 'mark-and-keep';
@@ -590,7 +660,11 @@ async function main() {
   const accepted = [];
   for (const entry of entries) {
     if (!entry.sql) {
-      failures.push({ code: entry.code, collection: entry.collection, error: '表达式为空或缺少匹配锚点' });
+      if (entry.collection !== 'indicators') {
+        // 2.3/2.4 只保留元数据，实现 SQL 由 ETL/quality SQL 锚点承接；无模型 validationSql 时跳过资产提交。
+        continue;
+      }
+      failures.push({ code: entry.code, collection: entry.collection, error: '缺少逻辑表达式/来源表，无法合成指标校验 SQL' });
       continue;
     }
     const businessInputs = buildBusinessInputs(entry.collection, entry.modelItem, entry.row, entry.sql, model, entry.code);
@@ -622,7 +696,7 @@ async function main() {
     for (const failure of failures) console.error(`  ${failure.collection}/${failure.code}: ${failure.error}`);
     process.exit(2);
   }
-  console.log(`parse READY: ${accepted.length}/${entries.length}`);
+  console.log(`parse READY: ${accepted.length}/${entries.length}（无 validationSql 的清洗/质检元数据跳过资产提交）`);
   const byCollection = accepted.reduce((acc, item) => {
     const key = item.entry.collection;
     acc[key] = (acc[key] ?? 0) + 1;

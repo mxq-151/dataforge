@@ -121,7 +121,7 @@ function indicatorRecord(item: DesignDocItem): ProposalRecord {
   const record = baseRecord(item);
   const source = sourceOfIndicator(item);
   const fields = item.fields ?? {};
-  const caliber = text(fields.caliber ?? record.caliber);
+  const caliber = text(fields.logicalExpression ?? fields.caliber ?? record.caliber);
   const fn = caliber.match(/\b(SUM|COUNT|AVG|MAX|MIN)\s*\(/i)?.[1]?.toUpperCase();
   const timeBinding: Record<string, unknown> = {
     ...(text(fields.eventTimeField) ? { eventTimeField: text(fields.eventTimeField) } : {}),
@@ -142,7 +142,7 @@ function indicatorRecord(item: DesignDocItem): ProposalRecord {
       kind: fn ? 'agg' : 'expr',
       ...(fn ? { fn } : {}),
       ...(caliber ? { formula: caliber } : {}),
-      ...(fields.filter ? { nullHandling: fields.filter } : {}),
+      ...(fields.filterPredicate || fields.filter ? { filterSql: text(fields.filterPredicate ?? fields.filter) } : {}),
       ...(source.fields.length ? { operands: source.fields } : {}),
     },
     source,
@@ -223,7 +223,6 @@ function cleaningRecord(item: DesignDocItem, knownTables: string[]): ProposalRec
     scope: text(fields.scope) || (target.fields.length ? 'field' : 'row'),
     params: {
       ...rawParams,
-      ...(fields.expression ? { expression: fields.expression } : {}),
       ...(fields.exception ? { exceptionHandling: fields.exception } : {}),
       ...(fields.priority ? { priority: fields.priority } : {}),
       ...(fields.version ? { effectiveVersion: fields.version } : {}),
@@ -272,7 +271,6 @@ function qualityRecord(item: DesignDocItem): ProposalRecord {
       ...(targetAssetId ? { assetId: targetAssetId } : { ref: target }),
     }],
     severity: normalizeQualitySeverity(text(fields.severity ?? record.severity)),
-    ...(fields.expression ? { expression: fields.expression } : {}),
     ...(fields.threshold ? { threshold: fields.threshold } : {}),
     ...(fields.handling ?? fields.remediation
       ? { remediation: fields.handling ?? fields.remediation }
@@ -382,22 +380,6 @@ const bindingPatch = (item: ProposalRecord, assetId: string): ProposalRecord => 
   return { assetId };
 };
 
-const REQUIRED_CLEANING_PARAMS: Record<string, string[]> = {
-  'normalize-type': ['fromType', 'toType', 'unparsablePolicy'],
-  'map-code': ['mapRef', 'unmappedPolicy'],
-  'convert-unit': ['fromUnit', 'toUnit'],
-  // bounds 只适用于可量化阈值；字段/时间先后比较由 SQL 谓词表达，后端校验为权威。
-  'handle-outlier': ['method'],
-  'filter-rows': ['predicate', 'keep'],
-  'repair-key': ['kind', 'orphanPolicy'],
-  'fill-missing': ['strategy'],
-  dedupe: ['keys', 'keep'],
-  'derive-field': ['assignment'],
-  'derive-aggregate': ['aggregationExpr', 'joinKeys', 'fillIfNoMatch'],
-  'derive-window': ['windowExpr'],
-  custom: ['customActionRef']
-};
-
 /** 模型五类条目 → 结构门禁 issues；空主类条目视为 unparseable 阻断。 */
 export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
   const issues: GateIssue[] = [];
@@ -502,11 +484,6 @@ export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
       issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗 ruleCode=${code} 必须匹配 [a-z0-9][a-z0-9_-]{0,63}，且与 cleaning: 资产 ID 末段一致` });
     } else if (proposedId && assetIdTail(proposedId) !== code) {
       issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗 ruleCode=${code} 与资产 ID 末段 ${assetIdTail(proposedId)} 不一致（R-CL2）` });
-    }
-    const normalizedParams = rule.params && typeof rule.params === 'object' ? rule.params as Record<string, unknown> : {};
-    const missingParams = (REQUIRED_CLEANING_PARAMS[normalizedAction] ?? []).filter(key => normalizedParams[key] === undefined || normalizedParams[key] === null || normalizedParams[key] === '');
-    if (missingParams.length > 0) {
-      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗规则 ${code} 缺少必填参数 ${missingParams.join(', ')}；请在 1.5 数据清洗 params JSON 中补全后再上线` });
     }
   }
 

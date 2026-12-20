@@ -25,15 +25,12 @@ function text(value: unknown): string {
 }
 
 const STRUCTURED_FIELD_KEYS = new Set([
-  "params", "usesCleaning", "aliases", "requiredFilters", "timeWindow", "timeBinding",
+  "params", "aliases", "timeWindow", "timeBinding",
   "businessInputs", "parserInputs", "comparison", "remediation",
 ])
 
-/** 结构化字段统一落为字符串：usesCleaning 数组用「、」，aliases 数组用 JSON，其它对象用 JSON。 */
+/** 结构化字段统一落为字符串：aliases 数组用 JSON，其它对象用 JSON。 */
 function structuredFieldText(key: string, value: unknown): string {
-  if (key === "usesCleaning" && Array.isArray(value)) {
-    return [...new Set(value.map(text).filter(Boolean))].join("、")
-  }
   if (key === "aliases" && Array.isArray(value)) {
     return JSON.stringify(value.map(text).filter(Boolean))
   }
@@ -156,17 +153,12 @@ export function normalizeModelItemInput(item: DesignDocItem | Record<string, unk
       fields[key] = String(value)
     }
   }
-  // 旧模型迁移：dependsOnCleaning → usesCleaning（文档侧治理字段，不静默双读）。
-  if (!fields.usesCleaning && fields.dependsOnCleaning) {
-    fields.usesCleaning = fields.dependsOnCleaning
-    delete fields.dependsOnCleaning
-  }
   const aliases: Record<string, string[]> = {
     type: ["ruleType", "qualityType"],
     sourceTable: ["source", "dataSource", "dataSourceTable"],
     sourceField: ["sourceFields", "sourceColumn"],
     time: ["timeDimension", "timeField", "timeDim"],
-    drill: ["drillDims", "drillDimensions", "dimensions", "sliceableBy"],
+    drill: ["drillDims", "drillDimensions", "dimensions"],
     refresh: ["updateFreq", "updateFrequency", "refreshFrequency"],
     // 交付对象常用 granularity/metrics 叙述承载范围；不归一化则 1.7 投影读不到粒度与承载指标，
     // 1.7 ↔ 2.5 的范围校验也会因缺字段而失效。

@@ -11,6 +11,8 @@ import {
   type ProposalRuleValidation,
 } from '@dataforge/contracts';
 
+const TIME_BINDING = '字段=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit';
+
 function metric(overrides: Partial<DesignDocItem> = {}, fields: Record<string, string> = {}): DesignDocItem {
   return {
     code: 'M01',
@@ -20,14 +22,18 @@ function metric(overrides: Partial<DesignDocItem> = {}, fields: Record<string, s
       remark: 'GMV 备注',
       grain: '订单',
       metricGrain: '订单',
+      logicalExpression: 'SUM(pay_amt)',
+      filterPredicate: 'pay_status = \'PAID\'',
       sourceTable: 'dwd_order',
+      joinPath: '',
       eventTimeField: 'table:hive/olist_dwd/dwd_order/pay_time',
       timeGrain: 'day',
       timeFieldSource: 'explicit',
-      usesCleaning: '—',
-      caliberVersion: 'v1',
-      indicatorKind: 'atomic',
+      eventTimeRole: 'pay',
       additivity: 'additive',
+      direction: 'higher_better',
+      rounding: '2',
+      caliberVersion: 'v1',
       ...fields,
     },
     ...overrides,
@@ -43,7 +49,7 @@ function model(indicators?: DesignDocItem[], designOverrides: Record<string, unk
       code: 'cln_a',
       name: '金额清洗',
       proposedId: 'cleaning:dw/cln_a',
-      fields: { action: 'fill-missing', cleaningVersion: 'v2', remark: '清洗备注' },
+      fields: { action: 'fill-missing', cleaningVersion: 'v2', targetLevel: 'field', targetFields: 'pay_amt', remark: '清洗备注' },
     }],
     qualityRules: [],
     acceptanceItems: [],
@@ -58,7 +64,6 @@ function model(indicators?: DesignDocItem[], designOverrides: Record<string, unk
         table: 'dws_order_d',
         engine: 'hive',
         materializes: ['M01'],
-        expression: '-- @metric: M01 target=value name=GMV additivity=additive indicatorKind=atomic\nSELECT SUM(pay_amt) AS value FROM dwd_order WHERE pay_time IS NOT NULL',
         sources: ['olist_dwd.dwd_order'],
       }],
       ...designOverrides,
@@ -68,83 +73,72 @@ function model(indicators?: DesignDocItem[], designOverrides: Record<string, unk
 
 const specCodes = (input: DesignDocModel): string[] => warehouseDesignSpecIssues(input).map(issue => issue.code);
 
-describe('v1.30 指标本体契约校验（design-spec）', () => {
-  test('合法的 v1.30 指标无指标契约问题', () => {
+describe('2.2 指标逻辑契约校验（design-spec）', () => {
+  test('合法新协议指标无指标契约问题', () => {
     const codes = specCodes(model());
     for (const code of [
       'metric-grain-missing', 'metric-grain-invalid', 'metric-source-table-missing',
-      'metric-source-table-not-bare', 'metric-source-table-not-in-sql',
+      'metric-source-table-not-bare', 'metric-logical-expression-missing',
       'metric-time-binding-missing', 'metric-time-grain-invalid', 'metric-time-field-source-invalid',
-      'metric-time-field-not-in-sql', 'metric-time-field-table-mismatch',
-      'metric-uses-cleaning-unknown', 'metric-anchor-forbidden-field',
+      'metric-join-path-invalid', 'metric-rounding-invalid', 'metric-query-semantics-invalid',
+      'metric-drill-paths-invalid', 'legacy-metric-field', 'legacy-metric-anchor',
     ]) {
       assert.ok(!codes.includes(code), `${code} 不应出现: ${JSON.stringify(warehouseDesignSpecIssues(model()).filter(i => i.code === code))}`);
     }
   });
 
-  test('metricGrain 必填且必须是词表值', () => {
+  test('metricGrain 必填且必须是词表值；logicalExpression 必填', () => {
     assert.ok(specCodes(model([metric({}, { metricGrain: '' })])).includes('metric-grain-missing'));
     assert.ok(specCodes(model([metric({}, { metricGrain: '订单 × 品类' })])).includes('metric-grain-invalid'));
+    assert.ok(specCodes(model([metric({}, { logicalExpression: '' })])).includes('metric-logical-expression-missing'));
   });
 
-  test('依赖仍写 dependsOnCleaning 时阻断', () => {
-    const legacy = metric();
-    delete legacy.fields.metricGrain;
-    legacy.fields = { ...legacy.fields, metricGrain: '订单', dependsOnCleaning: 'cln_a' };
-    assert.ok(specCodes(model([legacy])).includes('metric-grain-legacy-field'));
-  });
-
-  test('sourceTable 必须是裸表名且出现在物化 SQL 中', () => {
+  test('sourceTable 必须是裸表名', () => {
     assert.ok(specCodes(model([metric({}, { sourceTable: 'olist_dwd.dwd_order' })])).includes('metric-source-table-not-bare'));
-    assert.ok(specCodes(model([metric({}, { sourceTable: 'tbl_missing' })])).includes('metric-source-table-not-in-sql'));
   });
 
-  test('时间绑定缺字段、非 explicit、事件时间字段未参与 SQL 均阻断', () => {
-    const missing = metric();
-    missing.fields = { ...missing.fields, eventTimeField: '', timeGrain: '', timeFieldSource: '' };
-    assert.ok(specCodes(model([missing])).includes('metric-time-binding-missing'));
+  test('时间绑定新协议显式键值对缺键/非法值阻断', () => {
+    const missingKeys = metric({}, { eventTimeField: '', timeGrain: '', timeFieldSource: '', timeBinding: '字段=pay_time, grain=day' });
+    assert.ok(specCodes(model([missingKeys])).includes('metric-time-binding-missing'));
+
+    const badGrain = metric({}, {
+      timeBinding: '字段=pay_time, grain=按月, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit',
+    });
+    assert.ok(specCodes(model([badGrain])).includes('metric-time-grain-invalid'));
 
     assert.ok(specCodes(model([metric({}, { timeFieldSource: 'inferred' })])).includes('metric-time-field-source-invalid'));
     assert.ok(specCodes(model([metric({}, { timeGrain: '按月' })])).includes('metric-time-grain-invalid'));
-    assert.ok(specCodes(model([metric({}, {
-      eventTimeField: 'table:hive/olist_dwd/dwd_order/order_date',
-    })])).includes('metric-time-field-not-in-sql'));
     assert.ok(specCodes(model([metric({}, {
       eventTimeField: 'table:hive/olist_dwd/other_table/pay_time',
     })])).includes('metric-time-field-table-mismatch'));
   });
 
-  test('usesCleaning 与 requiredFilters 引用文档内清洗规则', () => {
-    assert.ok(specCodes(model([metric({}, { usesCleaning: 'cln_ghost' })])).includes('metric-uses-cleaning-unknown'));
-    assert.ok(specCodes(model([metric({}, {
-      requiredFilters: JSON.stringify({ cleanning_code: 'cln_a', cleanning_version: 'v1' }),
-    })])).includes('metric-required-filters-invalid'));
-    assert.ok(specCodes(model([metric({}, {
-      requiredFilters: JSON.stringify({ cleanning_code: 'cln_a', cleanning_version: 'v2' }),
-    })])).includes('metric-required-filters-invalid') === false);
+  test('关联路径/舍入精度/查询语义/下钻路径格式校验', () => {
+    assert.ok(specCodes(model([metric({}, { joinPath: 'olist_dim.dim_customer c ON t.id = c.id' })])).includes('metric-join-path-invalid') === false);
+    assert.ok(specCodes(model([metric({}, { joinPath: 'bad join path' })])).includes('metric-join-path-invalid'));
+    assert.ok(specCodes(model([metric({}, { rounding: 'abc' })])).includes('metric-rounding-invalid'));
+    assert.ok(specCodes(model([metric({}, { rounding: '11' })])).includes('metric-rounding-invalid'));
+    assert.ok(specCodes(model([metric({}, { querySemantics: 'not a valid object' })])).includes('metric-query-semantics-invalid'));
+    assert.ok(specCodes(model([metric({}, { drillPaths: '{"not":"array"}' })])).includes('metric-drill-paths-invalid'));
   });
 
-  test('@metric 锚点禁止 legacy 属性且 grain/sourceTable 必须与模型一致', () => {
-    const withForbidden = model();
-    withForbidden.design!.tableMappings[0]!.expression =
-      '-- @metric: M01 target=value name=GMV additivity=additive indicatorKind=atomic timeBasis=下单日\nSELECT SUM(pay_amt) AS value FROM dwd_order WHERE pay_time IS NOT NULL';
-    assert.ok(specCodes(withForbidden).includes('metric-anchor-forbidden-field'));
+  test('旧协议覆盖列与 @metric 锚点/物化表达式一律拒绝', () => {
+    for (const legacyKey of ['indicatorKind', 'usesCleaning', 'dependsOnCleaning', 'requiredFilters']) {
+      assert.ok(specCodes(model([metric({}, { [legacyKey]: 'x' })])).includes('legacy-metric-field'), legacyKey);
+    }
+    assert.ok(specCodes(model([metric({}, { validationSql: '-- @metric: M01 target=value\nSELECT SUM(pay_amt) AS value FROM dwd_order' })])).includes('legacy-metric-anchor'));
+    assert.ok(specCodes(model([metric({}, { logicalExpression: '-- @metric: M01 target=value\nSELECT SUM(pay_amt) AS value' })])).includes('legacy-metric-anchor'));
 
-    const grainMismatch = model([metric({}, { metricGrain: '订单商品行' })]);
-    assert.ok(specCodes(grainMismatch).includes('metric-grain-anchor-mismatch') === false);
-    grainMismatch.design!.tableMappings[0]!.expression =
-      '-- @metric: M01 target=value name=GMV additivity=additive indicatorKind=atomic grain=订单\nSELECT SUM(pay_amt) AS value FROM dwd_order WHERE pay_time IS NOT NULL';
-    assert.ok(specCodes(grainMismatch).includes('metric-grain-anchor-mismatch'));
+    const legacyMapping = model();
+    (legacyMapping.design!.tableMappings[0] as unknown as Record<string, unknown>).expression = '-- @metric: M01 target=value name=GMV\nSELECT SUM(pay_amt) AS value FROM dwd_order';
+    assert.ok(specCodes(legacyMapping).includes('legacy-metric-anchor'));
   });
 });
 
-describe('v1.30 别名规范校验（design-spec）', () => {
+describe('别名规范校验（design-spec）', () => {
   test('指标别名结构、重复与 name 冲突', () => {
     assert.ok(specCodes(model([metric({}, { aliases: 'X' })])).includes('metric-alias-invalid'));
     assert.ok(specCodes(model([metric({}, { aliases: '["交易额"]' })])).includes('metric-alias-name-conflict') === false);
-    const selfName = warehouseDesignSpecIssues(model([metric({}, { aliases: '["GMV"]' })]))
-      .find(issue => issue.code === 'metric-alias-name-conflict');
-    assert.equal(selfName?.severity, 'warning');
     assert.ok(specCodes(model([metric({}, { aliases: '["交易额","交易额"]' })])).includes('metric-alias-duplicate'));
     assert.ok(specCodes(model([
       metric(),
@@ -177,10 +171,9 @@ describe('v1.30 别名规范校验（design-spec）', () => {
   });
 });
 
-describe('v1.30 2.2/2.7 投影', () => {
-  test('2.2 渲染统计粒度/来源表/时间绑定/依赖清洗规则/指标别名与 2.7 字段别名', () => {
+describe('2.2 新协议投影', () => {
+  test('2.2 渲染逻辑表达式/过滤谓词/时间绑定/指标别名与 2.7 字段别名', () => {
     const input = model([metric({}, {
-      usesCleaning: 'cln_a',
       aliases: '["GMV","交易额"]',
       eventTimeRole: 'pay',
     })], {
@@ -191,14 +184,19 @@ describe('v1.30 2.2/2.7 投影', () => {
       }],
     });
     const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'ORDER'));
+    const header = doc.split('\n').find(line => line.includes('| 指标编码 |'));
+    assert.ok(header?.includes('| 逻辑表达式 | 过滤谓词 | 来源表 | 关联路径 | 时间绑定 | 可下钻维度 |'), header);
     const m01Row = doc.split('\n').find(line => line.startsWith('| M01 |'))!;
-    assert.ok(m01Row.includes('| 订单 | dwd_order | olist_dwd.dwd_order.pay_time（day / pay / explicit） | cln_a | GMV、交易额 |'), m01Row);
+    assert.ok(m01Row.includes('| SUM(pay_amt) | pay_status = \'PAID\' | dwd_order |'), m01Row);
+    assert.ok(m01Row.includes('字段=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit'), m01Row);
+    assert.ok(m01Row.includes('| GMV、交易额 |'), m01Row);
+    assert.ok(!m01Row.includes('@metric'), m01Row);
     const aliasSection = doc.slice(doc.indexOf('### 2.7 字段别名'));
     assert.ok(aliasSection.includes('| dim.dim_product.product_category_en | 商品品类、品类 | 标准品类名 |'), aliasSection);
   });
 });
 
-describe('v1.30 回写计划', () => {
+describe('回写计划（新协议）', () => {
   const validationsFor = (input: DesignDocModel): Record<string, ProposalRuleValidation> => {
     const result: Record<string, ProposalRuleValidation> = {};
     for (const collection of ['indicators', 'cleaningRules', 'qualityRules'] as const) {
@@ -211,7 +209,7 @@ describe('v1.30 回写计划', () => {
           status: 'READY',
           assetId: collection === 'cleaningRules' ? 'cleaning:hive/olist_dwd/fill/v2/cln_a' : undefined,
           payload: collection === 'indicators'
-            ? { computation: { kind: 'agg', fn: 'sum' }, sourceTable: 'dwd_order', grain: '订单' }
+            ? { computation: { kind: 'agg', fn: 'sum', filterSql: 'pay_status = \'PAID\'' }, sourceTable: 'dwd_order', grain: '订单' }
             : collection === 'cleaningRules'
               ? { ruleCode: 'cln_a', cleaningVersion: 'v2', status: 'active' }
               : { ruleType: 'NOT_NULL' },
@@ -222,12 +220,17 @@ describe('v1.30 回写计划', () => {
     return result;
   };
 
-  test('usesCleaning 解析为 CleaningRule 候选 assetId；requiredFilters 规范化；字段别名合并 payloadPatch', () => {
+  test('指标回写业务字段与字段补丁合并；回写不再包含旧覆盖字段', () => {
     const field = 'table:hive/dim/dim_product/product_category_en';
     const input = model([metric({}, {
-      usesCleaning: 'cln_a',
-      requiredFilters: JSON.stringify({ cleanning_code: 'cln_a', cleanning_version: 'v2' }),
       aliases: '["GMV","交易额"]',
+      definition: '平台成交总额',
+      caliber: '有效订单金额之和',
+      owner: '数据组',
+      direction: 'higher_better',
+      rounding: '2',
+      querySemantics: '{"compare":"period"}',
+      drillPaths: '[{"name":"by_state","steps":[]}]',
     })], {
       valueDomains: [{
         name: 'order_status',
@@ -244,9 +247,16 @@ describe('v1.30 回写计划', () => {
       ruleValidations: validationsFor(input),
     });
     const metricAsset = plan.assets.find(asset => asset.entityType === 'Metric')!;
-    assert.deepEqual(metricAsset.content.relations.usesCleaning, ['cleaning:hive/olist_dwd/fill/v2/cln_a']);
-    assert.deepEqual(metricAsset.content.payload.requiredFilters, { cleanning_code: 'cln_a', cleanning_version: 'v2' });
     assert.deepEqual(metricAsset.content.payload.aliases, ['GMV', '交易额']);
+    assert.equal(metricAsset.content.payload.definition, '平台成交总额');
+    assert.equal(metricAsset.content.payload.caliber, '有效订单金额之和');
+    assert.equal(metricAsset.content.payload.grain, '订单');
+    assert.equal(metricAsset.content.payload.sourceTable, 'dwd_order');
+    assert.equal(Object.hasOwn(metricAsset.content.payload, 'usesCleaning'), false);
+    assert.equal(Object.hasOwn(metricAsset.content.payload, 'requiredFilters'), false);
+    assert.equal(Object.hasOwn(metricAsset.content.payload, 'indicatorKind'), false);
+    assert.equal(Object.hasOwn(metricAsset.content.payload, 'meaning'), false);
+    assert.equal(Object.hasOwn(metricAsset.content.relations, 'usesCleaning'), false);
 
     const fieldAssets = plan.assets.filter(asset => asset.entityType === 'SourceField' && asset.assetId === field);
     assert.equal(fieldAssets.length, 1, '字段 relations 与 payload 补丁应合并为单一资产');
@@ -254,13 +264,36 @@ describe('v1.30 回写计划', () => {
     assert.deepEqual(fieldAssets[0]!.content.relations, { usesValueDomain: 'valuedomain:order_status' });
   });
 
-  test('usesCleaning 指向不存在/已移除的清洗规则时拒绝生成回写计划', () => {
-    const input = model([metric({}, { usesCleaning: 'cln_ghost' })]);
+  test('清洗/质检无 validationSql 时仍可基于元数据生成回写计划；指标缺 READY 候选拒绝', () => {
+    const input = model([metric()]);
+    input.qualityRules = [{
+      code: 'q01',
+      name: '订单主键唯一',
+      proposedId: 'quality:q01',
+      fields: { type: 'PRIMARY_KEY_UNIQUE', severity: 'P0', handling: 'reject', trigger: 'periodic', params: '{"keyColumns":["order_id"]}', remark: '主键唯一' },
+    }];
+    const ruleValidations = validationsFor(input);
+    delete ruleValidations.cln_a;
+    delete ruleValidations.q01;
+    const plan = buildDesignDocProposalPlan({
+      model: input,
+      docPath: 'docs/olist/olist_数仓设计.md',
+      projectName: 'olist_project',
+      ruleValidations,
+    });
+    const cleaning = plan.assets.find(asset => asset.entityType === 'CleaningRule')!;
+    assert.equal(cleaning.content.payload.ruleCode, 'cln_a');
+    assert.equal(cleaning.content.payload.cleaningVersion, 'v2');
+    const quality = plan.assets.find(asset => asset.entityType === 'QualityRule')!;
+    assert.deepEqual(quality.content.payload.params, { keyColumns: ['order_id'] });
+
+    const missingMetric = validationsFor(input);
+    delete missingMetric.M01;
     assert.throws(() => buildDesignDocProposalPlan({
       model: input,
       docPath: 'docs/olist/olist_数仓设计.md',
       projectName: 'olist_project',
-      ruleValidations: validationsFor(input),
-    }), /E_USES_CLEANING_UNRESOLVED/);
+      ruleValidations: missingMetric,
+    }), /E_SQL_RULE_VALIDATION_REQUIRED/);
   });
 });
