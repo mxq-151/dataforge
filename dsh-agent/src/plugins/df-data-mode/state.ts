@@ -5,6 +5,7 @@ import { resolveDiscoveredPublishVersion, resolveRequestedPublishVersion } from 
 import type { SessionRuntime } from "../../runtime/session-runtime"
 import type {
   AskDataOutcomeVO,
+  AskDataPhysicalPlanVO,
   AskDataQuerySlotsVO,
   SqlValidateResponseVO,
 } from "../../core/gateway/client"
@@ -29,6 +30,8 @@ export interface ResolutionSnapshot {
   outcome: AskDataOutcomeVO
   candidateMetrics: CandidateRef[]
   candidateCleanings: CandidateRef[]
+  /** 本轮候选指标的 physical_plans 快照（按 metric asset_id 索引）。 */
+  physicalPlans?: Record<string, AskDataPhysicalPlanVO[]>
 }
 
 export interface ValidationSnapshot {

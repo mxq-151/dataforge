@@ -19,6 +19,7 @@ import type {
   AskDataHitVO,
   AskDataKeywordsVO,
   AskDataOutcomeVO,
+  AskDataPhysicalPlanVO,
   AskDataQuerySlotsVO,
   AskDataResolutionVO,
   AskDataRetrievalVO,
@@ -242,9 +243,20 @@ function chainAnchorNode(hit: AskDataHitVO): AskDataChainNodeVO | undefined {
   return chain.find(node => node.asset_id === hit.asset_id) ?? chain[0]
 }
 
+function plansForMetric(
+  physicalPlans: Record<string, unknown>,
+  metricAssetId: string,
+): AskDataPhysicalPlanVO[] {
+  const raw = physicalPlans[metricAssetId]
+  if (!Array.isArray(raw)) return []
+  return raw.filter((plan): plan is AskDataPhysicalPlanVO =>
+    Boolean(plan) && typeof plan === "object" && !Array.isArray(plan))
+}
+
 function buildCandidate(
   hit: AskDataHitVO,
   definition: AskDataAssetDefinitionVO | undefined,
+  physicalPlans: AskDataPhysicalPlanVO[] = [],
 ): Record<string, unknown> & CandidateRef {
   const anchor = chainAnchorNode(hit)
   const evidence = compactDefinition(definition)
@@ -260,6 +272,7 @@ function buildCandidate(
     evidence,
     chain: hit.chain ?? [],
     upstream_asset_ids: upstreamAssetIds(hit),
+    ...(physicalPlans.length > 0 ? { physical_plans: physicalPlans } : {}),
   }
 }
 
@@ -333,6 +346,9 @@ function buildInstruction(input: {
       parts.push(
         "请结合 candidate_metrics[].evidence（definition 来自 asset_definitions：口径/定义/computation/computation_basis/time_binding/source_table/uses_cleaning/from_fields/sliceable_by）与 chain（表/字段/清洗规则血缘）判断候选是否精确匹配用户目标：唯一明确匹配则选用其 asset_id（优先 resolution.metric.asset_id；维度/时间/度量字段优先采用 resolution.dimensions / resolution.time_field / resolution.measure_fields 指向的命中）；存在多个相似候选或 resolution.metric.status=AMBIGUOUS 时必须向用户展示候选并请其选择，不得用相近但不等价指标替代。",
       )
+      parts.push(
+        "若 candidate_metrics[].physical_plans 非空：选用物理计划时按该计划的 formula / time_field / allowed_group_by / materialized_filters / query_applicable_filters 以及 physical_table_name / fields 生成 SQL，不得猜测未返回的字段；covered_predicate_ids 中的谓词已在 DWS/ADS 物化字段中落实，不得重复施加（不要再次追加 DWD 的 order_status / is_valid_order 等过滤）；materialized_filters 仅说明已物化过滤，query_applicable_filters 中 required=true 的谓词需在 SQL 中显式应用；若所需维度/时间/过滤不在 allowed_group_by / time_field / query_applicable_filters 支持范围内，必须回退到原始 DWD 契约生成 SQL。",
+      )
     } else if (input.cleaningCount > 0) {
       parts.push(
         "未返回候选指标，但返回了相关数据清洗规则：属于无标准指标定义的自定义查询场景，必须先向用户说明「未匹配标准指标，本次为按清洗规则校验的自定义查询」，再按 candidate_cleanings 的全部 asset_id（adhoc 模式）比照 evidence.sql 编写 SQL 并提交 data_validate_sql；不得冒充标准指标口径，也不得用相近指标替代。若规则仍不符合需求，可调整 query_slots 重试或请用户确认。",
@@ -387,7 +403,8 @@ export function createResolveTools(config?: Record<string, unknown>) {
         "第 1 步（问数本体图谱约束检索）：把用户问题与结构化 query_slots 提交 POST /ontology/v2/ask-data/search，获取图谱约束命中（hits）、槽位解析结论（resolution）、关键词（keywords）与命中资产本体定义（asset_definitions），以及候选指标/清洗规则证据。",
         "query 传用户原始问题；query_slots 按契约生成（intent=metric_query|cleaning_query|table_field_query|unknown；measure={raw,head,object,grain,unit,aggregation,canonical_name}；filters；time={range_text,start,end,grain}；dimensions；confidence）。不要生成 keywords，服务端会从槽位派生 keywords.effective。",
         "严格模式：metric_query 高置信槽位找不到 Tier1/Tier2 精确指标时返回 outcome.status=denied 与 outcome.code=E_ASKDATA_NO_EXACT_METRIC，不得用近似指标替代；resolution.metric.status=AMBIGUOUS 时须向用户展示 resolution.metric.candidates 请其选择。",
-        "返回 publishVersion、outcome、retrieval、resolution、keywords、warnings、hits、asset_definitions、candidate_metrics、candidate_cleanings；不符合需求时可调整 query_slots 再次调用，指标/清洗解析同一轮最多 3 次；table_field_query 表字段元数据补查最多 3 次且不消耗该次数、不覆盖已锁定的候选指标/清洗规则。后续 data_validate_sql 固定使用该发布版。",
+        "返回 publishVersion、outcome、retrieval、resolution、keywords、warnings、hits、asset_definitions、candidate_metrics、candidate_cleanings（candidate_metrics[].physical_plans 为可用 StorageBinding 物理计划，无绑定则省略）；不符合需求时可调整 query_slots 再次调用，指标/清洗解析同一轮最多 3 次；table_field_query 表字段元数据补查最多 3 次且不消耗该次数、不覆盖已锁定的候选指标/清洗规则。后续 data_validate_sql 固定使用该发布版。",
+        "物理计划使用规则：按 physical_plans 的 formula/time_field/allowed_group_by/materialized_filters/query_applicable_filters 生成 SQL；covered_predicate_ids 中的谓词已物化，不得重复施加（不要再追加 DWD 的 order_status/is_valid_order 等过滤）；维度/时间/过滤超出计划支持范围时回退原始 DWD 契约；不得猜测未返回字段。",
       ].join("\n"),
       parameters: objSchema(
         {
@@ -560,13 +577,19 @@ export function createResolveTools(config?: Record<string, unknown>) {
         const warnings: AskDataWarningVO[] = Array.isArray(response.warnings) ? response.warnings : []
         const assetDefinitions = asRecord(response.asset_definitions) ?? {}
         const rawHits = Array.isArray(response.hits) ? response.hits : []
+        const rawPhysicalPlans = asRecord(response.physical_plans) ?? {}
 
         // 候选证据直接取自响应 asset_definitions（与 hits 同发布版快照，无需额外拉取 payload）。
         const definitionFor = (assetId: string): AskDataAssetDefinitionVO | undefined =>
           assetDefinitions[assetId] as AskDataAssetDefinitionVO | undefined
+        const candidatePhysicalPlans: Record<string, AskDataPhysicalPlanVO[]> = {}
         const candidateMetrics = rawHits
           .filter(hit => hit?.asset_type === "metric")
-          .map(hit => buildCandidate(hit, definitionFor(hit.asset_id)))
+          .map(hit => {
+            const plans = plansForMetric(rawPhysicalPlans, hit.asset_id)
+            if (plans.length > 0) candidatePhysicalPlans[hit.asset_id] = plans
+            return buildCandidate(hit, definitionFor(hit.asset_id), plans)
+          })
         const candidateCleanings = rawHits
           .filter(hit => hit?.asset_type === "rule")
           .map(hit => buildCandidate(hit, definitionFor(hit.asset_id)))
@@ -587,6 +610,9 @@ export function createResolveTools(config?: Record<string, unknown>) {
               asset_id: candidate.asset_id,
               asset_type: candidate.asset_type,
             })),
+            ...(Object.keys(candidatePhysicalPlans).length > 0
+              ? { physicalPlans: candidatePhysicalPlans }
+              : {}),
           }
           // 新的检索结果意味着旧的 SQL 校验结论不再适用。
           state.validation = undefined

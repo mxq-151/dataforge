@@ -8,6 +8,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import plugin from "../../src/plugins/df-data-mode"
+import { dataState } from "../../src/plugins/df-data-mode/state"
 import { releaseSession } from "../../src/sdk/session-lifecycle"
 import { createHost } from "../support/host"
 
@@ -555,6 +556,7 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
     expect((candidates[0].evidence as Record<string, unknown>).derived_from).toBeUndefined()
     expect(candidates[0].upstream_asset_ids).toContain("field:hive/olist_dws/dws_olist_order_d/valid_item_qty")
     expect((candidates[0].chain as unknown[]).length).toBe(3)
+    expect(candidates[0]).not.toHaveProperty("physical_plans")
 
     const definitions = result.data?.asset_definitions as Record<string, Record<string, unknown>>
     expect(definitions[METRIC_ID]).toMatchObject({
@@ -599,6 +601,90 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
       evidence: {},
     })
     expect(calls.some(call => call.url.includes("/assets/published"))).toBe(false)
+  })
+
+  it("physical_plans 透传到对应 candidate_metrics、instruction 与状态快照", async () => {
+    const secondMetric = "metric:olist_m05_valid_order_cnt"
+    const plans = [{
+      binding_id: "sb:olist:dws_olist_order_d:valid_order_cnt",
+      priority: 1,
+      physical_table: "table:hive/olist_dws/dws_olist_order_d",
+      physical_table_name: "olist_dws.dws_olist_order_d",
+      physical_field: "field:hive/olist_dws/dws_olist_order_d/valid_order_cnt",
+      formula: "SUM(valid_order_cnt)",
+      fields: [
+        "field:hive/olist_dws/dws_olist_order_d/order_purchase_date",
+        "field:hive/olist_dws/dws_olist_order_d/valid_order_cnt",
+      ],
+      formula_fields: ["field:hive/olist_dws/dws_olist_order_d/valid_order_cnt"],
+      time_field: {
+        asset_id: "field:hive/olist_dws/dws_olist_order_d/order_purchase_date",
+        column: "order_purchase_date",
+        role: "transaction_time",
+        grain: "day",
+        timezone: "UTC",
+        alignment: "day",
+        required_filter: true,
+      },
+      allowed_group_by: [{
+        asset_id: "field:hive/olist_dws/dws_olist_order_d/customer_state",
+        column: "customer_state",
+        kind: "direct",
+      }],
+      materialized_filters: [{
+        term: "有效订单",
+        predicate_id: "pred_is_valid_order",
+        rule_code: "cln_item_is_valid_order_derive",
+        cleaning_version: "v1",
+        predicate_expression: "is_valid_order = 1",
+        field_embedding_expr: "valid_order_cnt",
+        proof: "valid_order_cnt 已仅统计有效订单",
+      }],
+      query_applicable_filters: [{
+        field_asset_id: "field:hive/olist_dws/dws_olist_order_d/customer_state",
+        predicate_expression: "customer_state = 'SP'",
+        required: false,
+        note: "可下推维度过滤",
+      }],
+      covered_predicate_ids: ["pred_is_valid_order"],
+      fallback_table: "table:hive/olist_dwd/dwd_olist_order_item_fact_d",
+    }]
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return {
+          body: searchResponse({
+            hits: [
+              metricHit(),
+              metricHit({
+                asset_id: secondMetric,
+                anchors: [{
+                  asset_id: secondMetric,
+                  asset_version: 3,
+                  asset_type: "metric",
+                  score: 1,
+                  source: "graph",
+                }],
+              }),
+            ],
+            physical_plans: { [METRIC_ID]: plans },
+          }),
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    const candidates = result.data?.candidate_metrics as Array<Record<string, unknown>>
+    expect(candidates).toHaveLength(2)
+    expect(candidates[0].physical_plans).toEqual(plans)
+    expect(candidates[1]).not.toHaveProperty("physical_plans")
+    const instruction = String(result.data?.instruction)
+    expect(instruction).toContain("physical_plans")
+    expect(instruction).toContain("covered_predicate_ids")
+    expect(instruction).toContain("materialized_filters")
+    expect(instruction).toContain("query_applicable_filters")
+    expect(instruction).toContain("回退到原始 DWD 契约")
+    expect(dataState(agentFor(ACP_ID) as never).resolution?.physicalPlans?.[METRIC_ID]).toEqual(plans)
   })
 
   it("indexing 与 UNRESOLVED 过滤词按新结构透传并生成 instruction", async () => {
@@ -1077,6 +1163,55 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
       sql: PASS_SQL,
       datasource: "dw_hive_prod",
     })
+  })
+
+  it("校验响应透传 storage_binding / storage_bindings", async () => {
+    await resolveOnce()
+    const binding = {
+      bindingId: "sb:olist:dws_olist_order_d:valid_order_cnt",
+      source: "storage_binding",
+      physicalTable: "table:hive/olist_dws/dws_olist_order_d",
+      physicalField: "field:hive/olist_dws/dws_olist_order_d/valid_order_cnt",
+      formula: "SUM(valid_order_cnt)",
+      evidenceRefs: ["binding:sb:olist:dws_olist_order_d:valid_order_cnt"],
+    }
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/sql/validate")) {
+        return { body: validateResponse({ storage_binding: binding, storage_bindings: [binding] }) }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const validated = await host.call("data_validate_sql", {
+      sql: PASS_SQL,
+      metricAssetIds: [METRIC_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(validated.ok, JSON.stringify(validated)).toBe(true)
+    expect(validated.data?.storage_binding).toEqual(binding)
+    expect(validated.data?.storage_bindings).toEqual([binding])
+  })
+
+  it("校验未通过时 storage_binding 同样透传", async () => {
+    await resolveOnce()
+    const binding = {
+      bindingId: "sb:olist:dws_olist_order_d:valid_order_cnt",
+      source: "storage_binding",
+      physicalTable: "table:hive/olist_dws/dws_olist_order_d",
+      formula: "SUM(valid_order_cnt)",
+      evidenceRefs: [],
+    }
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/sql/validate")) {
+        return { body: failedValidateResponse({ storage_binding: binding }) }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const failed = await host.call("data_validate_sql", {
+      sql: METRIC_SQL,
+      metricAssetIds: [METRIC_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(failed.ok).toBe(false)
+    expect(failed.data?.storage_binding).toEqual(binding)
+    expect(failed.data).not.toHaveProperty("storage_bindings")
   })
 
   it("未校验或 SQL 修改后直接执行被拒绝；PASS_WITH_WARNINGS 可执行", async () => {

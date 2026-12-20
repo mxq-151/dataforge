@@ -152,6 +152,10 @@ function validationPayload(response: SqlValidateResponseVO): Record<string, unkn
     ...(response.resolvedContracts ? { resolvedContracts: response.resolvedContracts } : {}),
     ...(response.inferred && Object.keys(response.inferred).length > 0 ? { inferred: response.inferred } : {}),
     ...(summarizeChecks(response.checks) ? { checks: summarizeChecks(response.checks) } : {}),
+    ...(response.storage_binding ? { storage_binding: response.storage_binding } : {}),
+    ...(Array.isArray(response.storage_bindings) && response.storage_bindings.length > 0
+      ? { storage_bindings: response.storage_bindings }
+      : {}),
     issues,
   }
 }
@@ -241,7 +245,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
         "- 指标口径查询（metric 模式）：传 metricAssetIds（从 candidate_metrics 选中的 asset_id，可多个），不要传 cleaningAssetIds；服务端会自动关联该指标契约的清洗规则。",
         "- 无标准指标的自定义查询（adhoc 模式）：传 cleaningAssetIds（本轮 candidate_cleanings 的全部 asset_id），不要传 metricAssetIds。",
         "可选 processAssetId/targets/expectations（时间范围等）；校验固定使用 strict=true。",
-        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，需按 nextAction 从第 1 步重新解析并校验，整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。",
+        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，需按 nextAction 从第 1 步重新解析并校验，整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
       ].join("\n"),
       parameters: objSchema(
         {

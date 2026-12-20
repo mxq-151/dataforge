@@ -427,6 +427,59 @@ export type AskDataAssetDefinitionVO =
   | AskDataFieldDefinitionVO
   | AskDataMinimalDefinitionVO
 
+/** 物理执行计划（StorageBinding）：DWS/ADS 物化字段/公式及可用维度、时间、过滤能力。 */
+export interface AskDataPhysicalPlanTimeFieldVO {
+  asset_id?: string
+  column?: string
+  role?: string
+  grain?: string
+  timezone?: string
+  alignment?: string
+  required_filter?: boolean
+}
+
+export interface AskDataPhysicalPlanGroupByVO {
+  asset_id?: string
+  column?: string
+  kind?: string
+  derivation_expr?: string
+  metric_dimension?: string
+}
+
+export interface AskDataPhysicalPlanMaterializedFilterVO {
+  term?: string
+  predicate_id?: string
+  rule_code?: string
+  cleaning_version?: string
+  predicate_expression?: string
+  field_embedding_expr?: string
+  proof?: string
+}
+
+export interface AskDataPhysicalPlanQueryFilterVO {
+  field_asset_id?: string
+  predicate_expression?: string
+  required?: boolean
+  note?: string
+}
+
+export interface AskDataPhysicalPlanVO {
+  binding_id?: string
+  priority?: number
+  physical_table?: string
+  physical_table_name?: string
+  physical_field?: string
+  formula?: string
+  fields?: string[]
+  formula_fields?: string[]
+  time_field?: AskDataPhysicalPlanTimeFieldVO
+  allowed_group_by?: AskDataPhysicalPlanGroupByVO[]
+  materialized_filters?: AskDataPhysicalPlanMaterializedFilterVO[]
+  query_applicable_filters?: AskDataPhysicalPlanQueryFilterVO[]
+  covered_predicate_ids?: string[]
+  fallback_table?: string
+}
+
 export interface AskDataSearchResponseVO {
   publish_version: number
   query?: string
@@ -437,6 +490,8 @@ export interface AskDataSearchResponseVO {
   warnings: AskDataWarningVO[]
   hits: AskDataHitVO[]
   asset_definitions: Record<string, AskDataAssetDefinitionVO>
+  /** 按指标 asset_id 索引的物理执行计划；无绑定的指标不出现键。 */
+  physical_plans?: Record<string, AskDataPhysicalPlanVO[]>
 }
 
 // ── 问数 query-hints（/ontology/v2/ask-data/query-hints，AskDataController）──
@@ -615,6 +670,16 @@ export interface SqlValidateTargetResultVO {
   verdict?: string
 }
 
+/** 校验命中的 StorageBinding 证据（DWS/ADS 物化字段或公式）。 */
+export interface SqlStorageBindingEvidenceVO {
+  bindingId?: string
+  source?: string
+  physicalTable?: string
+  physicalField?: string
+  formula?: string
+  evidenceRefs?: string[]
+}
+
 export interface SqlValidateResponseVO {
   analysisId?: string
   publishVersion: number
@@ -629,6 +694,8 @@ export interface SqlValidateResponseVO {
   inferred?: Record<string, unknown>
   checks?: SqlValidateCheckVO[]
   issues?: SqlValidateIssueVO[]
+  storage_binding?: SqlStorageBindingEvidenceVO
+  storage_bindings?: SqlStorageBindingEvidenceVO[]
 }
 
 export interface AgentSqlExecutionRequestVO {
