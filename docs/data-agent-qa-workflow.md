@@ -841,3 +841,16 @@ tools 在每次 `data_validate_sql`/`data_run_sql` 的 `analyze-intent` 之前�
 
 - 后端 `/api/ontology/v2/ask-data/search` 响应按 `dataforge-server/docs/askdata-search-response-contract-revision.md` 替换为 `askdata-search/v2`：顶层分区为 `publish_version/query/outcome/retrieval/resolution/keywords/warnings/hits/asset_definitions`；`score_detail`、`retrieval_mode`、`lane_stats`、`slot_resolution` 及旧字段全部退役，无兼容层。
 - data-agent 适配落点：`dsh-agent/src/core/gateway/client.ts` 更新响应 VO 与错误体 `trace_id`；`resolve-tools.ts` 消费 `outcome/retrieval/resolution/keywords/hits` 新结构，`candidate_metrics/candidate_cleanings` 证据改取响应 `asset_definitions`（不再请求 `/assets/published`），`instruction` 按新字段名生成；`state.ts` 快照改存 `outcome`；`index.ts` 系统提示词同步新字段契约；单元/回归/E2E 测试同步更新；`dist/plugins` 与 `resources/dsh-plugins/df-data-mode` 已重建。
+
+### 17.5 业务术语提示方案演进（2026-12-20）
+
+- 初始实现曾提供 `GET /api/ontology/v2/ask-data/business-terms` 并在 data-agent 初始化时全量注入九类业务术语（3.5~4.2k 字符、响应 9.1KB），术语量大且与当前问题相关性低。
+- 现已按「按问题检索相关术语」方案改为 `POST /api/ontology/v2/ask-data/query-hints`（§17.6）：`business-terms` 接口、`AskDataBusinessTerms/Service`、`AskDataAssetDefinitionService.metricDefinitions`、dsh-agent `business-terms.ts` 与初始化注入逻辑已全部删除；dsh-agent 改为精简常驻提示 + 步骤 0 调用 `data_query_hints(query)`。
+
+### 17.6 query-hints 按问题检索术语接口（2026-12-20）
+
+**接口**：`POST /api/ontology/v2/ask-data/query-hints`，请求 `{query（必填，≤2000 字符）, publish_version?}`；返回 `{version, publish_version, query, intent_candidates, term_matches, suggested_slots, unresolved_terms, warnings}`。确定性词典/发布版本体匹配，不调用 LLM/embedding；`AskDataQueryHintsService` 复用 `AskDataSemanticLexicon`、`AskDataOntologyGraphService`（按发布版缓存）与 `AskDataOntologyResolver.scoreMetricForHint`（同一套 normalizeMeasure/conceptMatch/grain/unit/aggregation 打分）。
+
+**匹配与收敛规则**：归一化（NFKC）后按词典/本体词条做子串最长匹配；分类优先级 `filter > dimension > metric > time_range > time_grain > grain > measure_family > cleaning > object`，同 span 高优先级胜出、嵌套低优先级丢弃（对象嵌套在指标/度量族内保留）；同类别按 canonical/assetId 去重，类别上限 metric≤5、dimension/filter≤4、object/family/cleaning≤3、grain/time≤2，全局≤20 条，低分阈值 0.74；指标术语由直接名称/别名命中与词典度量族/残余量词短语经 `scoreMetricForHint` 打分，分差<0.05 标 `ambiguous=true` 且不填 `canonical_name` 而给出 `measure_candidates`；时间支持 `YYYY上半年/下半年/季度/年月/日期/年` 解析并归一起止日期；过滤同义词（如 负数）作为 filter 提示；`unresolved_terms` 仅在无指标/度量族命中时给出残余量词（如 ROI）；scope 拒绝/无发布版/图谱失败时降级返回词典提示并附 warnings。
+
+**真实后端验证**（`publish_version=2`）：Q1 返回 1.5KB（time_range/filter 有效订单/object 商品/metric 商品件数，suggested_slots 含对象/粒度/单位/过滤/起止日期）；Q3 1.4KB（维度商品品类、指标别名 销售量→商品件数）；Q6 1.4KB（cleaning_query 0.84 领先，filters=[负数,清洗]，measure raw=商品金额）；Q4 1.0KB（仅时间+维度，`unresolved_terms=["ROI"]`，不返回无关指标）。相比原全量 `business-terms` 9.1KB 响应显著收敛且与当前问题强相关。后端单测 `AskDataQueryHintsServiceTest`（7 项）+ `AskDataControllerTest`（query-hints 契约）通过；删除 `business-terms` 后 `AskData*Test` 共 128 项全部通过。dsh-agent 已接入：新增 `hint-tools.ts` 的 `data_query_hints` 工具（转发问题与锁定 `publish_version`、返回术语/意图/建议槽位与下一步约束并回写钉版）、`client.ts` 的 `queryHints()`、`index.ts` 精简常驻提示（步骤 0 调用 `data_query_hints`，不再注入全量术语表）；单测 `gateway-query-hints.test.ts`、`data-hints.test.ts` 与真实 E2E `data_query_hints` 用例覆盖；`dsh-agent/dist` 与 `resources/dsh-plugins` 已重建。
