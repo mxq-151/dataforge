@@ -34,7 +34,6 @@ class FakeEngine implements AgentEngine {
     subagents: true,
     fileReview: true,
     revert: true,
-    compact: true,
     modelSwitch: true,
     structuredOutput: true
   };

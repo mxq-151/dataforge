@@ -520,8 +520,8 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
     modals,
     logs,
     currentSessionId,
-    // DSH 不暴露压缩/回退/文件 diff：能力为空时界面自动隐藏对应入口。
-    capabilities: { compress: false, rollback: false, fileReview: false, todo: false, question: false },
+    // DSH 不暴露回退/文件 diff：能力为空时界面自动隐藏对应入口。
+    capabilities: { rollback: false, fileReview: false, todo: false, question: false },
     currentSessionIsSubagent: false,
     lastFileChangeSeq: 0,
     lastFileChangePaths: [],
@@ -572,20 +572,6 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
       void client.respondQuestion(requestId, [], currentSessionRef.current ?? undefined, true);
       setModals(prev => prev.filter(modal => modal.request_id !== requestId));
     },
-    compressSession: async () => {
-      if (!currentSessionRef.current) {
-        addLog('[agent] 当前引擎不支持手动压缩；上下文由引擎自动管理。', 'warn');
-        return { success: false };
-      }
-      try {
-        await client.compactSession(currentSessionRef.current);
-        return { success: true };
-      } catch (err) {
-        addLog(`[agent] 压缩失败：${err instanceof Error ? err.message : String(err)}`, 'error');
-        return { success: false };
-      }
-    },
-    compressing: false,
     clearLogs: () => setLogs([]),
     newSession,
     loadSession,

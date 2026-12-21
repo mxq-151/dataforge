@@ -166,8 +166,6 @@ export interface EngineCapabilities {
   fileReview: boolean;
   /** 会话回退 */
   revert: boolean;
-  /** 手动压缩 */
-  compact: boolean;
   /** 运行时切模型 */
   modelSwitch: boolean;
   /** 结构化输出 */

@@ -303,11 +303,6 @@ export class AgentGateway {
       this.json(req, res, 200, { ok: true });
       return;
     }
-    if (method === 'POST' && parts[3] === 'compact') {
-      await service.compact(id);
-      this.json(req, res, 200, { ok: true });
-      return;
-    }
     if (method === 'POST' && parts[3] === 'revert') {
       const body = await this.body(req);
       await service.revert(id, String(body.messageId ?? ''), body.partId);

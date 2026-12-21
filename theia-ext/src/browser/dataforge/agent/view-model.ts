@@ -47,7 +47,6 @@ export interface TaskRecord {
  * 避免「按钮点了没反应」式的假支持。
  */
 export interface ClientCapabilities {
-  compress?: boolean;
   rollback?: boolean;
   fileReview?: boolean;
   todo?: boolean;
@@ -114,8 +113,6 @@ export interface AgentChatBackend {
   sendPermissionResponse: (requestId: string, response: 'once' | 'always' | 'reject') => void;
   sendQuestionReply: (requestId: string, answers: string[][]) => void;
   sendQuestionReject: (requestId: string) => void;
-  compressSession: () => Promise<{ success: boolean }>;
-  compressing: boolean;
   clearLogs: () => void;
 
   newSession: () => Promise<void>;

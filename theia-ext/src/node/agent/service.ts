@@ -401,11 +401,6 @@ export class AgentService {
     await engine.setModel?.(sessionId, model);
   }
 
-  async compact(sessionId: string): Promise<void> {
-    const { engine } = this.requireSession(sessionId);
-    await engine.compact?.(sessionId);
-  }
-
   async revert(sessionId: string, messageId: string, partId?: string): Promise<void> {
     const { engine } = this.requireSession(sessionId);
     await engine.revert?.(sessionId, messageId, partId);

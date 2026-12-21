@@ -51,7 +51,6 @@
 
 /* 折叠后隐藏除展开按钮以外的全部内容 */
 .ai-panel-wrapper--collapsed .ai-panel__session-switcher,
-.ai-panel-wrapper--collapsed .ai-panel__compress-btn,
 .ai-panel-wrapper--collapsed .ai-panel__context-bar,
 .ai-panel-wrapper--collapsed .ai-panel__error-banner,
 .ai-panel-wrapper--collapsed .ai-panel__connect-prompt,
@@ -1636,48 +1635,6 @@
 
 .ai-panel__context-tip-line--dim {
   color: #9a9a9a;
-}
-
-/* ── 上下文压缩按钮（头部） ──────────────────────────────────── */
-.ai-panel__compress-btn {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
-  margin-left: auto;
-  margin-right: auto;
-  padding: 1px 8px;
-  border: 1px solid #3a3a3a;
-  border-radius: 8px;
-  background-color: #2d2d2d;
-  color: #ccc;
-  cursor: pointer;
-  font-size: 10px;
-  font-weight: 500;
-  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
-  white-space: nowrap;
-}
-
-.ai-panel__compress-btn:hover:not(:disabled) {
-  background-color: #3a3a3a;
-  border-color: #0078d4;
-  color: #fff;
-}
-
-.ai-panel__compress-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.ai-panel__compress-btn--loading {
-  background-color: #094771;
-  border-color: #0078d4;
-  color: #fff;
-  cursor: progress;
-}
-
-.ai-panel__compress-btn-icon--spin {
-  animation: spin 1s linear infinite;
 }
 
 /* ── 向左缩进 / 展开按钮（独立定位到面板右上角，紧邻头部右外缘） ─

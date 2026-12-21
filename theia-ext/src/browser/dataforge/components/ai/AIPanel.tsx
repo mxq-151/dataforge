@@ -11,7 +11,7 @@
  * - QuestionDock: AI 提问 inline dock
  *
  * 头部布局（从左到右）：
- *   任务历史 | 压缩按钮 | 上下文使用量
+ *   任务历史 | 上下文使用量
  *
  * 「向左缩进」按钮：独立定位到面板右上角（与头部 inline 排版并列，
  * 不挤进头部元素流，避免窄面板下挤压会话切换器）。
@@ -21,7 +21,7 @@
  */
 
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
-import { AlertCircle, Combine, ChevronLeft, ChevronRight } from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Store } from '../../bridge/store';
 import { useAuth } from '../../contexts/AuthContext';
 import type { AIPanelProps } from './types';
@@ -73,8 +73,6 @@ const AIPanel: React.FC<AIPanelProps> = ({
     sendPermissionResponse,
     sendQuestionReply,
     sendQuestionReject,
-    compressSession,
-    compressing,
     approveFileChange,
     rejectFileChange,
     approveAllFileChanges,
@@ -168,7 +166,7 @@ const AIPanel: React.FC<AIPanelProps> = ({
     setSelectedLLMId(models[0].id);
   }, [models, selectedLLMId]);
 
-  // 同步到 backend（驱动 sendMessage / compressSession 使用该模型）
+  // 同步到 backend（驱动 sendMessage 使用该模型）
   useEffect(() => {
     const selected = models.find(m => m.id === selectedLLMId) ?? null;
     if (selected) {
@@ -295,15 +293,6 @@ const AIPanel: React.FC<AIPanelProps> = ({
     };
   }, [client, messages.length, busy, listSessions]);
 
-  // 上下文压缩处理
-  const handleCompress = useCallback(async () => {
-    if (compressing) return;
-    if (!currentSessionId) {
-      return;
-    }
-    await compressSession();
-  }, [compressSession, compressing, currentSessionId]);
-
   // 拖拽调整宽度
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
@@ -338,10 +327,6 @@ const AIPanel: React.FC<AIPanelProps> = ({
     [panelWidth]
   );
 
-  // 引擎不支持手动压缩时（如 dsh），按钮禁用并给出原因，而不是点了没反应
-  const compressSupported = capabilities?.compress !== false;
-  const canCompress = !!currentSessionId && !compressing && !!connected && compressSupported;
-
   // 执行计划 / 文件变更面板状态与回调（内联时间线行用）。
   // useMemo 保持引用稳定，避免破坏 MessageTimeline 的 React.memo。
   const todoDockProps = useMemo(
@@ -373,7 +358,7 @@ const AIPanel: React.FC<AIPanelProps> = ({
       style={effectiveCollapsed ? undefined : { width: embedded ? '100%' : `${panelWidth}%` }}
     >
       <div className={`ai-panel ${isDragging ? 'ai-panel--dragging' : ''}`}>
-        {/* 头部：任务历史 + LLM 选择 + 压缩按钮 + 上下文使用量 */}
+        {/* 头部：任务历史 + LLM 选择 + 上下文使用量 */}
         <div className="ai-panel__header">
           <SessionSwitcher
             currentSessionId={currentSessionId}
@@ -387,23 +372,6 @@ const AIPanel: React.FC<AIPanelProps> = ({
             dataExploreTaskFiles={chatBackend.dataExploreTaskFiles}
             dataExploreToggleSession={chatBackend.dataExploreToggleSession}
           />
-          <button
-            className={`ai-panel__compress-btn ${compressing ? 'ai-panel__compress-btn--loading' : ''}`}
-            onClick={handleCompress}
-            disabled={!canCompress}
-            title={
-              !compressSupported
-                ? '当前引擎不支持手动压缩（上下文由引擎自动管理）'
-                : !currentSessionId
-                  ? '请先选择或新建会话'
-                  : compressing
-                    ? '正在压缩...'
-                    : '压缩上下文'
-            }
-          >
-            <Combine size={11} className={compressing ? 'ai-panel__compress-btn-icon--spin' : ''} />
-            <span>压缩</span>
-          </button>
           <ContextUsageBar usage={contextUsage} />
         </div>
 

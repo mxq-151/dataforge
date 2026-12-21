@@ -137,10 +137,6 @@ export class AgentClient {
     });
   }
 
-  compactSession(id: string): Promise<{ ok: boolean }> {
-    return this.request(`/agent/sessions/${encodeURIComponent(id)}/compact`, { method: 'POST', body: '{}' });
-  }
-
   revertSession(id: string, messageId: string, partId?: string): Promise<{ ok: boolean }> {
     return this.request(`/agent/sessions/${encodeURIComponent(id)}/revert`, {
       method: 'POST',

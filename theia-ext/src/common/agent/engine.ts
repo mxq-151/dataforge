@@ -137,7 +137,6 @@ export interface AgentEngine {
   interrupt(sessionId: string): Promise<void>;
   respondPermission(requestId: string, decision: 'once' | 'always' | 'reject'): Promise<void>;
   respondQuestion?(requestId: string, answers: string[][], cancelled?: boolean): Promise<void>;
-  compact?(sessionId: string): Promise<void>;
   revert?(sessionId: string, messageId: string, partId?: string): Promise<void>;
   setModel?(sessionId: string, model: AgentModelRef): Promise<void>;
 
@@ -152,7 +151,6 @@ export const ALL_CAPABILITIES: EngineCapabilities = {
   subagents: true,
   fileReview: true,
   revert: true,
-  compact: true,
   modelSwitch: true,
   structuredOutput: true
 };
@@ -165,7 +163,6 @@ export const DSH_CAPABILITIES: EngineCapabilities = {
   subagents: false,
   fileReview: false,
   revert: false,
-  compact: false,
   modelSwitch: true,
   structuredOutput: false
 };
