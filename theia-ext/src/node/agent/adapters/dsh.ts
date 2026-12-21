@@ -37,6 +37,7 @@ import { removeDshSessionContext, writeDshSessionContext } from './session-conte
 interface RunState {
   assistant: AgentMessage;
   text?: AgentPart & { type: 'text' };
+  /** 当前打开的思考分段：工具调用/正文开始即关闭，下一段思考另起新 part（时间线按序穿插）。 */
   reasoning?: AgentPart & { type: 'reasoning' };
   used?: number;
   contextSize?: number;
@@ -439,12 +440,12 @@ export class DshAdapter implements AgentEngine {
         }, 15 * 60_000);
       }
 
-      if (run.text) {
-        run.text.text = run.text.text;
-        this.emit({ type: 'part.updated', part: clone(run.text) });
-      }
-      if (run.reasoning) {
-        this.emit({ type: 'part.updated', part: clone(run.reasoning) });
+      // 收尾把所有文本/思考分段重新下发一次，前端以存储内容为准（覆盖流式累积）。
+      // 旧实现只下发唯一的 run.reasoning；分段后这里必须覆盖每一段。
+      for (const part of assistant.parts) {
+        if (part.type === 'text' || part.type === 'reasoning') {
+          this.emit({ type: 'part.updated', part: clone(part) });
+        }
       }
       if (run.used !== undefined) {
         const step: AgentPart = {
@@ -761,6 +762,8 @@ export class DshAdapter implements AgentEngine {
         if (!delta) {
           return;
         }
+        // 正文开始同样是思考段边界：后续思考不属于当前段。
+        run.reasoning = undefined;
         if (!run.text) {
           run.text = {
             type: 'text',
@@ -788,6 +791,10 @@ export class DshAdapter implements AgentEngine {
         if (!delta) {
           return;
         }
+        // 每个步骤（两次工具调用之间）的思考独立成一个 reasoning part：
+        // 之前只在首轮创建、全程追加，导致一轮内所有步骤的思考合并成一大块
+        // （流式与历史回放共用这份 parts，表现一致）。段指针在工具调用/正文
+        // 开始时关闭，这里遇到已关闭的段就另起新 part 追加到时间线末尾。
         if (!run.reasoning) {
           run.reasoning = {
             type: 'reasoning',
@@ -811,6 +818,9 @@ export class DshAdapter implements AgentEngine {
         return;
       }
       case 'tool_call': {
+        // 工具调用开启新步骤：关闭当前思考段，下一个 thought chunk 另起一段。
+        // ACP 事件与思考流同序，是可靠的分段边界；插件桥事件为乱序旁路，不在其上分段。
+        run.reasoning = undefined;
         const part: AgentPart = {
           type: 'tool',
           id: newId('prt'),

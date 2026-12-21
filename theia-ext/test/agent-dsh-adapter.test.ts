@@ -62,6 +62,24 @@ rl.on('line', line => {
     if (process.env.MOCK_ACP_PROMPT_LOG) require('node:fs').appendFileSync(process.env.MOCK_ACP_PROMPT_LOG, JSON.stringify(msg.params) + '\n');
     if (process.env.MOCK_ACP_EXIT_ON_PROMPT) process.exit(137);
     const sessionId = msg.params.sessionId;
+    if (process.env.MOCK_ACP_SCENARIO === 'reasoning-steps') {
+      // 多步 agent loop：思考 → 工具 → 思考 → 工具 → 正文。
+      const upd = update => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } });
+      const thought = text => upd({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text } });
+      const say = text => upd({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } });
+      thought('思考'); thought('一段');
+      upd({ sessionUpdate: 'tool_call', toolCallId: 'call-a', title: 'run_sql', rawInput: { sql: 'SELECT 1' } });
+      upd({ sessionUpdate: 'tool_call_update', toolCallId: 'call-a', status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text: 'ok-a' } }] });
+      thought('思考'); thought('二段');
+      upd({ sessionUpdate: 'tool_call', toolCallId: 'call-b', title: 'run_sql', rawInput: { sql: 'SELECT 2' } });
+      upd({ sessionUpdate: 'tool_call_update', toolCallId: 'call-b', status: 'completed',
+        content: [{ type: 'content', content: { type: 'text', text: 'ok-b' } }] });
+      say('最终'); say('回答');
+      upd({ sessionUpdate: 'usage_update', used: 42, size: 1000000 });
+      setTimeout(() => reply(id, { stopReason: 'end_turn' }), 10);
+      return;
+    }
     send({ jsonrpc: '2.0', id: 'perm-1', method: 'session/request_permission', params: {
       sessionId, toolCall: { toolCallId: 'call-1' },
       options: [{ optionId: 'allow-once', name: 'Allow', kind: 'allow_once' },
@@ -92,7 +110,7 @@ rl.on('line', line => {
 });
 `;
 
-function writeMock(configLogPath?: string, options: { failResume?: boolean; sessionPrefix?: string; promptLogPath?: string; exitOnPrompt?: boolean } = {}): { script: string; wrapper: string } {
+function writeMock(configLogPath?: string, options: { failResume?: boolean; sessionPrefix?: string; promptLogPath?: string; exitOnPrompt?: boolean; scenario?: string } = {}): { script: string; wrapper: string } {
   const base = path.join(
     os.tmpdir(),
     `dataforge-dsh-adapter-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -111,6 +129,7 @@ function writeMock(configLogPath?: string, options: { failResume?: boolean; sess
     ['MOCK_ACP_SESSION_PREFIX', options.sessionPrefix ?? ''],
     ['MOCK_ACP_PROMPT_LOG', options.promptLogPath ?? ''],
     ['MOCK_ACP_EXIT_ON_PROMPT', options.exitOnPrompt ? '1' : ''],
+    ['MOCK_ACP_SCENARIO', options.scenario ?? ''],
   ].filter(([, v]) => v !== '') as Array<[string, string]>;
   if (isWin) {
     const envSetup = envPairs.map(([k, v]) => `process.env[${JSON.stringify(k)}]=${JSON.stringify(v)};`).join('');
@@ -210,6 +229,71 @@ test('DshAdapter：会话、流式文本、工具、usage、切模型、删除�
     await adapter.deleteSession(session.id);
     assert.equal(fs.existsSync(contextPath), false);
     await adapter.deleteSession(session.id);
+  } finally {
+    await adapter.stop();
+    store.flush();
+    if (previousResources === undefined) delete process.env.DATAFORGE_RESOURCES_DIR;
+    else process.env.DATAFORGE_RESOURCES_DIR = previousResources;
+    fs.rmSync(emptyResources, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('DshAdapter：思考按工具调用分段，流式与历史回放一致', async () => {
+  // 回归：旧实现一轮只有一个 reasoning part，所有步骤的思考被追加成一大块，
+  // 且 transcript 与回放共用这份数据，历史里同样合并。现在每步独立成段。
+  const previousResources = process.env.DATAFORGE_RESOURCES_DIR;
+  const emptyResources = fs.mkdtempSync(path.join(os.tmpdir(), 'df-reasoning-resources-'));
+  for (const id of DATAFORGE_DSH_PLUGIN_IDS) {
+    const dir = path.join(emptyResources, 'dsh-plugins', id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'index.mjs'), 'export const apply = () => {};\n');
+  }
+  process.env.DATAFORGE_RESOURCES_DIR = emptyResources;
+  const { wrapper } = writeMock(undefined, { scenario: 'reasoning-steps' });
+  const root = path.join(os.tmpdir(), `dataforge-dsh-reasoning-${process.pid}-${Date.now()}`);
+  const home = path.join(root, 'home');
+  const workspace = path.join(root, 'workspace');
+  fs.mkdirSync(workspace, { recursive: true });
+  const store = new TranscriptStore(path.join(root, 'store.json'));
+  const adapter = new DshAdapter({ store });
+  const partUpdates: any[] = [];
+  adapter.subscribe(event => {
+    if (event.type === 'part.updated') partUpdates.push(event.part);
+  });
+
+  try {
+    await adapter.start(runtime(wrapper, home));
+    const session = await adapter.createSession({ title: 'reasoning', directory: workspace });
+    const result = await adapter.prompt(session.id, { text: '按日统计' });
+    assert.equal(result.status, 'completed');
+
+    // 历史回放（getMessages 即回放数据源）：每步思考独立成段并按时间序穿插。
+    const messages = await adapter.getMessages(session.id);
+    assert.equal(messages.length, 2);
+    const parts = messages[1].parts;
+    assert.deepEqual(
+      parts.map(part => part.type),
+      ['reasoning', 'tool', 'reasoning', 'tool', 'text', 'step']
+    );
+    const reasonings = parts.filter(part => part.type === 'reasoning') as Array<{ id: string; text: string }>;
+    assert.equal(reasonings.length, 2);
+    assert.notEqual(reasonings[0].id, reasonings[1].id);
+    assert.equal(reasonings[0].text, '思考一段');
+    assert.equal(reasonings[1].text, '思考二段');
+    const tools = parts.filter(part => part.type === 'tool') as any[];
+    assert.deepEqual(tools.map(tool => tool.callId), ['call-a', 'call-b']);
+    assert.equal(tools[0].status, 'completed');
+    assert.equal(tools[0].output, 'ok-a');
+
+    // 收尾 part.updated 应覆盖每一段（前端以存储文本覆盖流式累积）。
+    const finalTextById = new Map(
+      partUpdates.filter(part => part.type === 'reasoning').map(part => [part.id, part.text])
+    );
+    assert.deepEqual([...finalTextById.values()].sort(), ['思考一段', '思考二段']);
+    // 正文开始后不再有思考追加：文本 part 只有一份最终回答。
+    const textUpdates = partUpdates.filter(part => part.type === 'text');
+    assert.equal(textUpdates.at(-1)?.text, '最终回答');
   } finally {
     await adapter.stop();
     store.flush();
