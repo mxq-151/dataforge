@@ -5,6 +5,11 @@
  * 可继续追问），以及 S0~S9 阶段进度。截断与敏感列掩码单独用醒目提示，
  * 避免用户把截断结果或掩码列当成完整结论。
  *
+ * 展示层级（信息降噪）：
+ * - 首屏只保留「结论 + 口径选择 + 结果明细 + 假设与限制 + 可继续追问」；
+ * - 阶段进度折叠成一行摘要；口径说明、SQL、数据范围与技术信息收进默认折叠的
+ *   「计算依据」，避免原始技术信息淹没问题答案。
+ *
  * 另外承担验证报告 8.6 的三条产品化改进：
  * - 口径选择：把主口径/备选口径固定在卡片顶部，不再只藏在假设段；
  * - 答案自检：结论句与表格数值不一致时给出 warning（不改写原文）；
@@ -88,7 +93,7 @@ function Alerts({ answer, semanticHint }: { answer: QaAnswerCard; semanticHint?:
   }
   // 语义资产缺口（建议 6）：检索结果里没有已发布指标/术语/业务域，口径完全由模型定义。
   if (semanticHint) {
-    items.push({ key: 'semantic-gap', tone: 'warning', text: `语义资产提示：${semanticHint}` });
+    items.push({ key: 'semantic-gap', tone: 'warning', text: `口径提示：${semanticHint}` });
   }
   // 答案自检（建议 4）：结论句与表格数值不一致时提示核对，不改写原文。
   // 口径收窄类提示统一由「口径与来源」段的口径块呈现，避免重复。
@@ -142,7 +147,7 @@ function CaliberChoice({ answer }: { answer: QaAnswerCard }) {
         <div className="qa-result-card__caliber-declaration">
           <span className="qa-result-card__caliber-label">口径选择</span>
           <span className="qa-result-card__caliber-text" title={declaration}>
-            {declaration.length > 200 ? `${declaration.slice(0, 200)}…（详见「结论」与下方口径）` : declaration}
+            {declaration.length > 200 ? `${declaration.slice(0, 200)}…（完整内容见上方「结论」）` : declaration}
           </span>
         </div>
       )}
@@ -153,7 +158,7 @@ function CaliberChoice({ answer }: { answer: QaAnswerCard }) {
         </div>
       ))}
       {options.some(option => option.role === 'alternative') && (
-        <div className="qa-result-card__caliber-hint">当前引擎不支持交互式反问：如需改用备选口径，请在追问中直接指定。</div>
+        <div className="qa-result-card__caliber-hint">如需改用备选口径，请在追问中直接说明。</div>
       )}
     </div>
   );
@@ -245,29 +250,40 @@ function ResultDetail({ result }: { result: QaSqlResult }) {
 }
 
 const QaResultCard: React.FC<QaResultCardProps> = ({ answer, progress, result, semanticHint, pinned, executedSql }) => {
-  const meta = useMemo(() => {
+  const [detailsOpen, setDetailsOpen] = useState(false);
+
+  // publishVersion 优先取答案里写的；答案没写时用检索产物（S0）里的真实版本兜底。
+  const version = answer.publishVersion ?? (pinned ? String(pinned.publishVersion) : null);
+  const datasource = pinned?.datasource;
+  const contextParts: string[] = [];
+  if (version) contextParts.push(`版本 v${version}`);
+  if (datasource) contextParts.push(`数据源 ${datasource}`);
+  const context = contextParts.join(' · ');
+
+  // 技术信息只在展开「计算依据」后出现，首屏不展示内部标识。
+  const techMeta = useMemo(() => {
     const items: Array<{ key: string; label: string; value: string }> = [];
-    if (answer.queryId) items.push({ key: 'queryId', label: 'queryId', value: answer.queryId });
-    // publishVersion 优先取答案里写的；答案没写时用检索产物（S0）里的真实版本兜底。
-    const version = answer.publishVersion ?? (pinned ? String(pinned.publishVersion) : null);
-    if (version) items.push({ key: 'publishVersion', label: 'publishVersion', value: version });
-    if (pinned?.datasource) items.push({ key: 'datasource', label: '数据源', value: pinned.datasource });
-    if (answer.schemaVersion) items.push({ key: 'schemaVersion', label: 'schemaVersion', value: answer.schemaVersion });
+    if (answer.queryId) items.push({ key: 'queryId', label: '查询 ID', value: answer.queryId });
+    if (version) items.push({ key: 'publishVersion', label: '口径版本', value: version });
+    if (answer.schemaVersion) items.push({ key: 'schemaVersion', label: '口径结构版本', value: answer.schemaVersion });
     if (answer.metricAssetId) items.push({ key: 'assetId', label: '口径来源', value: answer.metricAssetId });
     return items;
-  }, [answer.queryId, answer.publishVersion, answer.schemaVersion, answer.metricAssetId, pinned]);
+  }, [answer.queryId, version, answer.schemaVersion, answer.metricAssetId]);
 
   // SQL 段与 S5 共用同一个产物：优先展示实际提交执行的 SQL，避免答案里的简写与实际执行不一致。
   const sqlText = executedSql?.sql || answer.sql;
   const sqlNote = executedSql
-    ? `来自 data_run_sql 实际执行内容${executedSql.statementCount > 1 ? `（${executedSql.statementCount} 条语句）` : ''}`
+    ? `来自实际执行内容${executedSql.statementCount > 1 ? `（${executedSql.statementCount} 条语句）` : ''}`
     : null;
+
+  const detailSummary = ['口径说明', 'SQL', '数据范围', ...(techMeta.length > 0 ? ['技术信息'] : [])].join(' · ');
 
   return (
     <div className="qa-result-card">
       <div className="qa-result-card__header">
         <span className="qa-result-card__badge">问数</span>
         <span className="qa-result-card__title">问数结果</span>
+        {context && <span className="qa-result-card__subtitle">{context}</span>}
         {answer.rowCount !== undefined && (
           <span className={`qa-result-card__rows ${answer.truncated ? 'qa-result-card__rows--truncated' : ''}`}>
             {answer.rowCount} 行{answer.truncated ? ' · 已截断' : ''}
@@ -275,79 +291,85 @@ const QaResultCard: React.FC<QaResultCardProps> = ({ answer, progress, result, s
         )}
       </div>
 
-      {meta.length > 0 && (
-        <div className="qa-result-card__meta">
-          {meta.map(item => (
-            <span key={item.key} className="qa-result-card__meta-item">
-              <span className="qa-result-card__meta-label">{item.label}</span>
-              <code className="qa-result-card__meta-value">{item.value}</code>
-            </span>
-          ))}
-        </div>
-      )}
-
-      <QaStageStrip progress={progress} />
+      <QaStageStrip progress={progress} collapsible />
       <Alerts answer={answer} semanticHint={semanticHint} />
 
-      <Section title="结论">
+      <section className="qa-result-card__answer">
+        <h4 className="qa-result-card__section-title">结论</h4>
         <QaMarkdown text={answer.conclusion || '—'} className="qa-result-card__conclusion" />
-      </Section>
+      </section>
 
-      <Section title="口径与来源">
-        <CaliberChoice answer={answer} />
-        <QaMarkdown text={answer.caliber || '—'} className="qa-result-card__text" />
-      </Section>
-
-      <Section title="SQL" action={<CopyButton text={sqlText} />}>
-        {sqlNote && <div className="qa-result-card__hint qa-result-card__hint--info">{sqlNote}</div>}
-        {sqlText ? (
-          <pre className="qa-result-card__sql">
-            <code>{sqlText}</code>
-          </pre>
-        ) : (
-          <div className="qa-result-card__text">（本次未生成 SQL）</div>
-        )}
-      </Section>
-
-      <Section title="数据范围">
-        <div className="qa-result-card__text">{answer.dataRange || '—'}</div>
-        {answer.truncated && (
-          <div className="qa-result-card__hint qa-result-card__hint--danger">
-            截断提示：该结果达到行数上限，只代表前 {answer.rowCount ?? '—'} 行。
-          </div>
-        )}
-        {answer.sensitiveColumns.length > 0 && (
-          <div className="qa-result-card__hint qa-result-card__hint--warning">
-            敏感列掩码：{answer.sensitiveColumns.join('、')}
-          </div>
-        )}
-      </Section>
+      <CaliberChoice answer={answer} />
 
       {result && result.rows.length > 0 && <ResultDetail result={result} />}
 
-      <Section title="假设与限制">
-        {answer.assumptions.length > 0 ? (
+      {answer.assumptions.length > 0 && (
+        <Section title="假设与限制">
           <ul className="qa-result-card__list">
             {answer.assumptions.map((item, index) => (
               <li key={index}>{item}</li>
             ))}
           </ul>
-        ) : (
-          <div className="qa-result-card__text">无</div>
-        )}
-      </Section>
+        </Section>
+      )}
 
-      <Section title="可继续追问">
-        {answer.followUps.length > 0 ? (
+      {answer.followUps.length > 0 && (
+        <Section title="可继续追问">
           <ul className="qa-result-card__list qa-result-card__list--follow">
             {answer.followUps.map((item, index) => (
               <li key={index}>{item}</li>
             ))}
           </ul>
-        ) : (
-          <div className="qa-result-card__text">无</div>
+        </Section>
+      )}
+
+      <div className="qa-result-card__details">
+        <button
+          type="button"
+          className="qa-result-card__details-toggle"
+          aria-expanded={detailsOpen}
+          onClick={() => setDetailsOpen(value => !value)}
+        >
+          <span className="qa-result-card__details-title">计算依据</span>
+          <span className="qa-result-card__details-summary">{detailSummary}</span>
+          <span className="qa-result-card__details-caret">{detailsOpen ? '收起' : '展开'}</span>
+        </button>
+        {detailsOpen && (
+          <div className="qa-result-card__details-body">
+            <Section title="口径与来源">
+              <QaMarkdown text={answer.caliber || '—'} className="qa-result-card__text" />
+            </Section>
+
+            <Section title="SQL" action={<CopyButton text={sqlText} />}>
+              {sqlNote && <div className="qa-result-card__hint qa-result-card__hint--info">{sqlNote}</div>}
+              {sqlText ? (
+                <pre className="qa-result-card__sql">
+                  <code>{sqlText}</code>
+                </pre>
+              ) : (
+                <div className="qa-result-card__text">本次未生成 SQL</div>
+              )}
+            </Section>
+
+            <Section title="数据范围">
+              <div className="qa-result-card__text">{answer.dataRange || '—'}</div>
+            </Section>
+
+            {techMeta.length > 0 && (
+              <Section title="技术信息">
+                <div className="qa-result-card__meta">
+                  {techMeta.map(item => (
+                    <span key={item.key} className="qa-result-card__meta-item">
+                      <span className="qa-result-card__meta-label">{item.label}</span>
+                      <code className="qa-result-card__meta-value">{item.value}</code>
+                    </span>
+                  ))}
+                </div>
+              </Section>
+            )}
+          </div>
         )}
-      </Section>
+      </div>
     </div>
   );
 };

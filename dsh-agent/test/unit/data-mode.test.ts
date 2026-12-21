@@ -437,6 +437,15 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("若发现总量与子集矛盾，先补执行一条核对 SQL")
   })
 
+  it("面向用户表达：禁止把内部错误码/工具名/技术细节写进回答，结论段只写业务语言", () => {
+    const prompt = host.promptSections.map(section => section.text).join("\n")
+    expect(prompt).toContain("# 面向用户的表达（硬性）")
+    expect(prompt).toContain("面向用户的表述（尤其是「结论」与「可继续追问」段）禁止出现内部错误码/规则码/状态键值、工具名")
+    expect(prompt).toContain("本次未得出结果 + 业务层面的原因 + 用户可以怎么做")
+    expect(prompt).toContain("结论段不写 SQL、字段名、内部错误码、工具名或重试过程")
+    expect(prompt).not.toContain("结论里必须带：使用的 SQL")
+  })
+
   it("系统提示描述图谱约束检索/query_slots/校验工作流，且不写死具体业务或数据集术语", () => {
     const prompt = host.promptSections.map(section => section.text).join("\n")
     for (const term of [
