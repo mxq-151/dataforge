@@ -12,6 +12,26 @@ import { apply as applyDocs } from "../../src/plugins/df-docs-mode"
 import { apply as applyCode } from "../../src/plugins/df-code-mode"
 import { sessionContextFileName, type DshSessionContext } from "@dataforge/contracts/agent/dsh-session-context"
 
+/**
+ * 创建符号链接；Windows 无开发者模式/管理员权限时 symlinkSync 抛 EPERM，
+ * 该平台跳过依赖符号链接的安全用例（语义在非 Windows 平台照常验证）。
+ */
+function symlinkOrSkip(
+  target: string,
+  linkPath: string,
+  type: "dir" | "file" | undefined,
+  ctx: { skip: (msg: string) => never }
+): void {
+  try {
+    fs.symlinkSync(target, linkPath, type)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EPERM") {
+      ctx.skip("Windows 需要开发者模式/管理员权限才能创建符号链接")
+    }
+    throw error
+  }
+}
+
 let root: string
 let contextDir: string
 let previousBridgeUrl: string | undefined
@@ -156,7 +176,7 @@ describe("ACP 会话级工作区", () => {
     expect(wrongCwd).toMatchObject({ ok: false })
   })
 
-  it("绕过 when 直接执行仍按会话模式拒绝，并阻止固定 .tmp 符号链接逃逸", async () => {
+  it("绕过 when 直接执行仍按会话模式拒绝，并阻止固定 .tmp 符号链接逃逸", async (ctx) => {
     const workspace = path.join(root, "execute-safe")
     const outside = path.join(root, "execute-outside")
     fs.mkdirSync(workspace, { recursive: true })
@@ -188,7 +208,7 @@ describe("ACP 会话级工作区", () => {
     fs.mkdirSync(path.dirname(target), { recursive: true })
     const outsideTemp = path.join(outside, "escaped.sql")
     fs.writeFileSync(outsideTemp, "outside", { mode: 0o600 })
-    fs.symlinkSync(outsideTemp, `${target}.tmp`)
+    symlinkOrSkip(outsideTemp, `${target}.tmp`, undefined, ctx)
     const created = await host.call("vds_newCodeFile", { file: "sql/hive/dwd/escape.sql", content: "select 1" }, codeAgent)
     expect(created).toMatchObject({ ok: true })
     expect(fs.readFileSync(target, "utf8")).toBe("select 1")
@@ -236,7 +256,7 @@ describe("ACP 会话级工作区", () => {
     expect((result as { error: { message: string } }).error.message).toContain("E_SESSION_CONTEXT_INVALID")
   })
 
-  it("内部 .vds 符号链接和悬空 scaffold 链接均不能写出工作区", async () => {
+  it("内部 .vds 符号链接和悬空 scaffold 链接均不能写出工作区", async (ctx) => {
     const workspace = path.join(root, "jail-safe")
     const outside = path.join(root, "jail-outside")
     fs.mkdirSync(workspace, { recursive: true })
@@ -252,7 +272,7 @@ describe("ACP 会话级工作区", () => {
     applyCode(host, config)
 
     const vdsLink = path.join(workspace, ".vds")
-    fs.symlinkSync(outside, vdsLink, "dir")
+    symlinkOrSkip(outside, vdsLink, "dir", ctx)
     const codeAgent = agent("jail-code", workspace)
     const internalEscape = await host.call("vds_newCodeFile", { file: "sql/hive/dwd/x.sql", content: "select 1" }, codeAgent)
     expect(internalEscape).toMatchObject({ ok: false, error: { code: "E_PATH_ESCAPE" } })

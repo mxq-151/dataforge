@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { findRepoRoot, moduleDir } from '../src/node/repo-root.js';
 
 function makeRepoLayout(root: string): void {
@@ -44,6 +45,9 @@ test('findRepoRoot：真实仓库的 bundle 目录解析到仓库根', () => {
 test('moduleDir：CJS bundle 没有 import.meta 时返回 null 而不是抛错', () => {
   // 测试本身跑在 esbuild CJS bundle 里，import.meta 被替换成空对象。
   assert.equal(moduleDir((import.meta as { url?: string }).url), null);
-  assert.equal(moduleDir('file:///tmp/fake/dir/mod.js'), '/tmp/fake/dir');
+  // 用 pathToFileURL 构造平台合法的 file URL（Windows 的 file:///tmp 无盘符会抛错）。
+  const fakeMod = path.join(process.cwd(), 'tmp', 'fake', 'dir', 'mod.js');
+  const fakeUrl = pathToFileURL(fakeMod).href;
+  assert.equal(moduleDir(fakeUrl), path.dirname(fakeMod));
   assert.equal(moduleDir(undefined), null);
 });

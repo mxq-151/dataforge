@@ -7,6 +7,7 @@ import { WidgetManager } from '@theia/core/lib/browser/widget-manager';
 import { CommandContribution, CommandRegistry } from '@theia/core/lib/common/command';
 import { MenuContribution, MenuModelRegistry, MenuPath } from '@theia/core/lib/common/menu';
 import { MessageService } from '@theia/core/lib/common/message-service';
+import { PreferenceScope, PreferenceService } from '@theia/core/lib/common/preferences';
 import { codicon } from '@theia/core/lib/browser/widgets/widget';
 import { DataforgeService } from './dataforge-service';
 import { detectApiHost, getAuthToken, setAuthToken } from './dataforge/session';
@@ -15,13 +16,14 @@ import { readAgentConfig } from './dataforge/services/agent-config';
 import { ensureAgentEngine } from './dataforge/agent/client';
 import { readSessionUser, notifyAuthChanged, AuthUser } from './dataforge/contexts/AuthContext';
 import { installTheiaFsBridge } from './dataforge/bridge/theia-fs-bridge';
+import { homeUriToPath } from './dataforge/bridge/path';
 import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { EnvVariablesServer } from '@theia/core/lib/common/env-variables';
-import { URI } from '@theia/core/lib/common/uri';
 import { hideLoginOverlay, showLoginOverlay } from './login-overlay';
 import { ConfirmDialog } from '@theia/core/lib/browser/dialogs';
 import { CHAT_WIDGET_ID, SIDE_ENTRIES } from './widget-ids';
 import { shouldHideActivityView } from './dataforge/shell/activity-views';
+import { applyElectronMenuBarPolicy } from './dataforge/shell/menu-bar-policy';
 import { TAB_TRACE_ENABLED, shellSnapshot, trace } from './dataforge-tab-trace';
 
 export namespace DataforgeCommands {
@@ -88,6 +90,9 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
   @inject(EnvVariablesServer)
   protected readonly envVariables: EnvVariablesServer;
 
+  @inject(PreferenceService)
+  protected readonly preferenceService: PreferenceService;
+
   async onStart(): Promise<void> {
     // 存储收口（一次、无条件、不依赖登录页挂载）：
     // 1) 旧后端地址/血缘地址搬进单一真源并删除旧键；2) 清除旧版「记住密码」写入的明文密码。
@@ -100,6 +105,7 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
     installTheiaFsBridge(this.fileService);
     await this.installTheiaPathBridge();
     this.installMacTitleBar();
+    await this.hideElectronMenuBar();
     this.installActivityBarNavigation();
     this.installTabDiagnostics();
     // 活动栏：每个一级入口一个 side panel widget（图标栏由 SidePanelHandler 的原生 tab bar 渲染）
@@ -343,7 +349,7 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
   protected async installTheiaPathBridge(): Promise<void> {
     try {
       const homeUri = await this.envVariables.getHomeDirUri();
-      const home = new URI(homeUri).path.toString();
+      const home = homeUriToPath(homeUri);
       const tempValue = await this.envVariables.getValue('TMPDIR');
       const temp = tempValue?.value || '/tmp';
       const target = window as unknown as { dataforge?: Record<string, unknown> };
@@ -385,6 +391,28 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
     // 等 ElectronMenuContribution 的 hideTopPanel（启动时执行）结束后再接管顶部区域
     void this.stateService.reachedState('ready').then(install);
     window.setTimeout(install, 1500);
+  }
+
+  /**
+   * 清掉 Windows / Linux 桌面端标题区里的应用菜单栏（File / Edit / Selection ...）。
+   *
+   * 自定义标题栏（window.titleBarStyle=custom）下 Theia 会把主菜单渲染进 top panel；
+   * macOS 走系统菜单栏所以窗口内看不到，Windows / Linux 会一直挂在标题区左侧。
+   * 这里以会话级偏好 `window.menuBarVisibility=hidden` 在运行时隐藏（不落盘、优先级最高），
+   * Theia 的 ElectronMenuContribution / BrowserMenuBarContribution 收到偏好变更后会同时
+   * 隐藏 Lumino 菜单与原生菜单栏，标题文字和窗口控制按钮保持可用。
+   */
+  protected async hideElectronMenuBar(): Promise<void> {
+    const hasElectronBridge = !!(window as unknown as { electronTheiaCore?: unknown }).electronTheiaCore;
+    const applied = await applyElectronMenuBarPolicy(
+      this.preferenceService,
+      PreferenceScope.Session,
+      hasElectronBridge,
+      navigator.userAgent
+    );
+    if (applied) {
+      console.log('[dataforge] 已隐藏桌面端菜单栏（window.menuBarVisibility=hidden）');
+    }
   }
 
   protected installActivityBarNavigation(): void {

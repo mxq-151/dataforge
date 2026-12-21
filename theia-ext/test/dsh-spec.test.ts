@@ -41,7 +41,9 @@ test('resolveDshPlugins：按依赖顺序返回 9 个插件，残缺资源明确
   }
 });
 
-test('ensureDshProfile：复制全部插件并生成存在的 file:// 入口', () => {
+test('ensureDshProfile：复制全部插件并生成存在的 file:// 入口', (ctx) => {
+  // file:// 插件入口的断言基于 POSIX 路径；Windows 盘符/反斜杠编码不同，跳过该平台断言。
+  if (process.platform === 'win32') ctx.skip('file:// 插件入口断言为 POSIX 路径语义');
   const root = temporaryRoot();
   try {
     const sourceRoot = path.join(root, 'resources', 'dsh-plugins');
@@ -75,7 +77,10 @@ test('ensureDshProfile：复制全部插件并生成存在的 file:// 入口', (
   }
 });
 
-test('buildDshPlan：显式 appPath 传递给 scripts/dsh wrapper', () => {
+test('buildDshPlan：显式 appPath 传递给 scripts/dsh wrapper', (ctx) => {
+  // 该用例构造 macOS .app/Contents 布局（MacOS/DeepSeek Harness），Windows 上
+  // 引擎走 .exe 直启路径，不认该布局；此断言仅对 macOS 有意义。
+  if (process.platform === 'win32') ctx.skip('macOS .app 布局断言');
   const root = temporaryRoot();
   const previousResources = process.env.DATAFORGE_RESOURCES_DIR;
   const previousBin = process.env.DATAFORGE_DSH_BIN;

@@ -11,23 +11,30 @@
     "contracts"
   ],
   "scripts": {
-    "build": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix electron-app",
+    "build": "node scripts/run-npm.mjs run build --prefix theia-ext && node scripts/run-npm.mjs run build --prefix electron-app",
     "prebuild": "npm run build:dsh-plugins",
     "postbuild": "bash scripts/clean-build-artifacts.sh --auto --apply --yes",
     "build:dsh-plugins": "node scripts/build-dsh-plugins.mjs",
+    "build:ffmpeg-native": "node scripts/build-ffmpeg-native.mjs",
+    "postinstall": "node scripts/build-ffmpeg-native.mjs && node scripts/build-win-ca-certs.mjs",
     "typecheck:dsh-agent": "npm run typecheck --prefix dsh-agent",
     "start": "bash scripts/start-electron.sh",
-    "build:web": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix theia-ext && PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm run build --prefix browser-app",
+    "build:web": "node scripts/run-npm.mjs run build --prefix theia-ext && node scripts/run-npm.mjs run build --prefix browser-app",
     "start:web": "bash scripts/start.sh",
     "lint": "eslint \"theia-ext/src/**/*.{ts,tsx}\"",
     "lint:fix": "eslint \"theia-ext/src/**/*.{ts,tsx}\" --fix",
     "format": "prettier --write \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
     "format:check": "prettier --check \"theia-ext/{src,test}/**/*.{ts,tsx}\"",
-    "test": "PATH=\"${DATAFORGE_NODE22_BIN:-$HOME/.local/node22/bin}:$PATH\" npm test --prefix theia-ext",
+    "test": "node scripts/run-npm.mjs test --prefix theia-ext",
     "test:dsh-agent": "npm test --prefix dsh-agent",
     "ci": "npm run lint && npm run typecheck:dsh-agent && npm run build && npm run build --prefix browser-app && npm test && npm run test:dsh-agent"
   },
+  "optionalDependencies": {
+    "@parcel/watcher-win32-x64": "2.6.0",
+    "@vscode/ripgrep-win32-x64": "1.18.0"
+  },
   "dependencies": {
+    "inversify": "^6.2.2",
     "monaco-editor": "0.54.0"
   },
   "devDependencies": {

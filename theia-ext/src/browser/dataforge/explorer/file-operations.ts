@@ -63,20 +63,28 @@ export const DEFAULT_IMPORT_LIMITS: ImportLimits = {
 /** 去掉路径末尾的分隔符（根路径 `/` 保留） */
 export const stripPath = (path: string): string => (path.length > 1 ? path.replace(/[/\\]+$/, '') : path);
 
-export const joinPath = (dir: string, name: string): string => `${stripPath(dir)}/${name}`;
+export const joinPath = (dir: string, name: string): string => {
+  const sep = typeof process !== 'undefined' && process.platform === 'win32' ? '\\' : '/';
+  return `${stripPath(dir)}${sep}${name}`;
+};
 
-export const nameOf = (path: string): string => stripPath(path).split('/').pop() ?? path;
+export const nameOf = (path: string): string => stripPath(path).split(/[/\\]/).pop() ?? path;
 
 export const parentOf = (path: string): string => {
   const stripped = stripPath(path);
-  const idx = stripped.lastIndexOf('/');
+  const idx = Math.max(stripped.lastIndexOf('/'), stripped.lastIndexOf('\\'));
   return idx > 0 ? stripped.slice(0, idx) : '/';
 };
 
 export const isSameOrInside = (path: string, dir: string): boolean => {
   const target = stripPath(path);
   const base = stripPath(dir);
-  return target === base || target.startsWith(`${base}/`);
+  if (target === base) return true;
+  // 同时支持 POSIX 与 Windows 分隔符：Windows 路径形如 C:\root\workspace\src，
+  // 只拼 `${base}/` 会把合法子路径误判为越界。
+  if (!target.startsWith(base)) return false;
+  const next = target.charAt(base.length);
+  return next === '/' || next === '\\';
 };
 
 /** 名称合法性：跨平台保守校验，真正的落盘错误仍由 FileService 如实返回 */

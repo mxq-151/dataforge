@@ -17,10 +17,11 @@
  * 工具链：本机没有系统级 mvn，使用独立解压的 Apache Maven
  * （~/.dataforge/toolchain/apache-maven-3.9.16，可用 MAVEN_HOME 覆盖），不改系统环境。
  */
+import { existsSync } from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { packageOfSource } from '../common/package-name.js';
 import {
   PackageType,
@@ -478,10 +479,48 @@ export async function compileJavaScala(req: CompileRequest, onOutput?: (chunk: s
     entries
   };
 }
-/** JDK 工具（jdeps / jar）：优先 JAVA_HOME，缺省用 PATH */
+/**
+ * JDK 工具（jdeps / jar）：显式 JAVA_HOME / DATAFORGE_JDK17_HOME → PATH 中 java 所属的 java.home
+ * → 兜底用 PATH 裸名。
+ * Windows 的 Oracle javapath 只提供 java/javac，没有 jdeps/jar；JAVA_HOME 未设置时必须从
+ * `java -XshowSettings:properties` 反查 java.home，否则 jdeps 永远 ENOENT、类裁剪被静默跳过。
+ */
+let cachedJavaHome: string | undefined | null;
+
+function resolveJavaHome(): string | undefined {
+  if (cachedJavaHome !== undefined) {
+    return cachedJavaHome ?? undefined;
+  }
+  const exe = process.platform === 'win32' ? 'java.exe' : 'java';
+  for (const home of [process.env.JAVA_HOME, process.env.DATAFORGE_JDK17_HOME]) {
+    const trimmed = home?.trim();
+    if (trimmed && existsSync(path.join(trimmed, 'bin', exe))) {
+      cachedJavaHome = trimmed;
+      return trimmed;
+    }
+  }
+  try {
+    const probe = spawnSync('java', ['-XshowSettings:properties', '-version'], { encoding: 'utf8' });
+    const text = `${probe.stdout ?? ''}${probe.stderr ?? ''}`;
+    const home = text.match(/^\s*java\.home\s*=\s*(.+)$/m)?.[1]?.trim();
+    if (home && existsSync(path.join(home, 'bin', exe))) {
+      cachedJavaHome = home;
+      return home;
+    }
+  } catch {
+    // 无 java：退回 PATH 裸名
+  }
+  cachedJavaHome = null;
+  return undefined;
+}
+
 const jdkTool = (name: 'jdeps' | 'jar'): string => {
-  const home = process.env.JAVA_HOME;
-  return home ? path.join(home, 'bin', name) : name;
+  const home = resolveJavaHome();
+  if (!home) {
+    return name;
+  }
+  const tool = path.join(home, 'bin', process.platform === 'win32' ? `${name}.exe` : name);
+  return existsSync(tool) ? tool : name;
 };
 
 interface CommandResult {

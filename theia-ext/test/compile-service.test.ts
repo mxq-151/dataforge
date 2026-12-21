@@ -7,14 +7,39 @@
  */
 import { after, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
-import { promises as fs } from 'node:fs';
+import { promises as fs, existsSync } from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { compileJavaScala, extractClassName, extractPackageName } from '../src/node/compile-service';
 import { buildPomXml, parsePomDependencies, pomJavaRelease, resolveMavenBinary } from '../src/node/maven-build';
 
 const roots: string[] = [];
+
+// 定位 JDK 的 jar 工具：JAVA_HOME / DATAFORGE_JDK17_HOME → PATH 中 java 的 java.home → PATH 里的 jar。
+// Windows 的 Oracle javapath 只有 java/javac，没有 jar，裸名 'jar' 会 ENOENT。
+function resolveJarBinary(): string {
+  const exe = process.platform === 'win32' ? 'jar.exe' : 'jar';
+  const homes = [process.env.JAVA_HOME, process.env.DATAFORGE_JDK17_HOME].filter(Boolean) as string[];
+  for (const home of homes) {
+    const candidate = path.join(home, 'bin', exe);
+    if (existsSync(candidate)) return candidate;
+  }
+  const probe = spawnSync('java', ['-XshowSettings:properties', '-version'], { encoding: 'utf8' });
+  const text = `${probe.stdout ?? ''}${probe.stderr ?? ''}`;
+  const javaHome = text.match(/^\s*java\.home\s*=\s*(.+)$/m)?.[1]?.trim();
+  if (javaHome) {
+    const candidate = path.join(javaHome, 'bin', exe);
+    if (existsSync(candidate)) return candidate;
+  }
+  return 'jar';
+}
+
+const JAR_BINARY = resolveJarBinary();
+
+function listJarEntries(jarPath: string): string[] {
+  return execFileSync(JAR_BINARY, ['tf', jarPath], { encoding: 'utf8' }).split(/\r?\n/);
+}
 
 async function tempRoot(): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'df-maven-test-'));
@@ -121,7 +146,7 @@ describe('Maven 模块整编', () => {
     assert.deepEqual(result.missing, []);
     assert.equal((await fs.stat(result.jarPath)).isFile(), true);
 
-    const entries: string[] = execFileSync('jar', ['tf', result.jarPath], { encoding: 'utf8' }).split('\n');
+    const entries: string[] = listJarEntries(result.jarPath);
     assert.ok(entries.includes('demo/app/Main.class'), 'jar 应包含入口类');
     assert.ok(entries.includes('demo/lib/Util.class'), 'jar 应包含跨包依赖类');
     assert.ok(entries.includes('demo/app/Helper.class'), 'jar 应包含同包依赖类');
@@ -152,7 +177,7 @@ describe('Maven 模块整编', () => {
       buildRoot: await tempRoot()
     });
     assert.equal(result.success, true, result.error);
-    const entries: string[] = execFileSync('jar', ['tf', result.jarPath], { encoding: 'utf8' }).split('\n');
+    const entries: string[] = listJarEntries(result.jarPath);
     assert.ok(entries.includes('demo/spi/ProviderImpl.class'), 'services 点名的实现类应保留');
     assert.ok(entries.includes('META-INF/services/demo.spi.Provider'), 'services 文件本身应保留');
     assert.ok(!entries.includes('demo/util/Unused.class'), '未被引用且不在 services 里的类仍被裁剪');
@@ -190,7 +215,7 @@ describe('Maven 模块整编', () => {
       buildRoot: await tempRoot()
     });
     assert.equal(result.success, true, result.error);
-    const entries: string[] = execFileSync('jar', ['tf', result.jarPath], { encoding: 'utf8' }).split('\n');
+    const entries: string[] = listJarEntries(result.jarPath);
     assert.ok(entries.includes('demo/Lone.class'));
     assert.ok(!entries.some(item => item.startsWith('demo/app/')), '散落文件不应带上别的类');
   });
@@ -314,7 +339,7 @@ describe('真实 Maven 编译与薄 jar', () => {
     assert.equal(result.mainClass, 'demo.app.Main');
     assert.equal((await fs.stat(result.jarPath)).isFile(), true);
 
-    const entries = execFileSync('jar', ['tf', result.jarPath], { encoding: 'utf8' }).split('\n');
+    const entries = listJarEntries(result.jarPath);
     assert.ok(entries.includes('demo/app/Main.class'), 'jar 应包含入口类');
     assert.ok(entries.includes('demo/lib/Util.class'), '入口引用的跨包类应保留');
     assert.ok(entries.includes('demo/app/Helper.class'), '入口引用的同包类应保留');
@@ -370,7 +395,7 @@ describe('真实 Maven 编译与薄 jar', () => {
       ['demo.batch.JobA', 'demo.batch.JobB']
     );
 
-    const entries: string[] = execFileSync('jar', ['tf', result.jarPath], { encoding: 'utf8' }).split('\n');
+    const entries: string[] = listJarEntries(result.jarPath);
     assert.ok(entries.includes('demo/batch/JobA.class'), '同一个 jar 应包含第一个程序');
     assert.ok(entries.includes('demo/batch/JobB.class'), '同一个 jar 应包含第二个程序');
   });
@@ -397,7 +422,7 @@ describe('真实 Maven 编译与薄 jar', () => {
       buildRoot: await tempRoot()
     });
     assert.equal(thin.success, true, thin.error);
-    const thinEntries: string[] = execFileSync('jar', ['tf', thin.jarPath], { encoding: 'utf8' }).split('\n');
+    const thinEntries: string[] = listJarEntries(thin.jarPath);
     assert.ok(
       !thinEntries.some(item => item.startsWith('org/apache/commons/lang3/')),
       'thin jar 不应包含第三方依赖类'
@@ -413,7 +438,7 @@ describe('真实 Maven 编译与薄 jar', () => {
       buildRoot: await tempRoot()
     });
     assert.equal(fat.success, true, fat.error);
-    const fatEntries: string[] = execFileSync('jar', ['tf', fat.jarPath], { encoding: 'utf8' }).split('\n');
+    const fatEntries: string[] = listJarEntries(fat.jarPath);
     assert.ok(fatEntries.includes('org/apache/commons/lang3/StringUtils.class'), '被引用的第三方类应打进 jar');
     assert.ok(fatEntries.includes('demo/Fat.class'), 'fat jar 也应包含项目 class');
     assert.ok(!fatEntries.some(item => item.startsWith('org/apache/commons/io/')), '入口未引用的依赖不应进入 jar');

@@ -371,21 +371,13 @@ export class SidecarSupervisor {
     }
     const grace = record.spec.shutdown?.graceMs ?? 3000;
     const signal = record.spec.shutdown?.signal ?? 'SIGTERM';
-    try {
-      child.kill(signal);
-    } catch {
-      // 已退出
-    }
+    try { child.kill(signal); } catch { /* 已退出 */ }
     const deadline = Date.now() + grace;
     while (child.exitCode === null && Date.now() < deadline) {
       await sleep(100);
     }
     if (child.exitCode === null) {
-      try {
-        child.kill('SIGKILL');
-      } catch {
-        // 已退出
-      }
+      try { child.kill('SIGKILL'); } catch { /* 已退出 */ }
     }
     record.child = undefined;
     record.status = { ...record.status, state: 'stopped', pid: undefined };

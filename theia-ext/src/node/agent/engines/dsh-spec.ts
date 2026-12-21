@@ -309,6 +309,11 @@ function resolveDshCommand(config: EngineRuntimeConfig): { command: string; base
         env: { ELECTRON_RUN_AS_NODE: '1' }
       };
     }
+    // 直接指定 Node 脚本（.js/.cjs/.mjs）且无 Harness app：用当前 Node 执行，
+    // 跨平台一致且 Windows 下不经过 cmd.exe 批处理通道（避免孙进程残留）。
+    if (/\.(js|cjs|mjs)$/i.test(bin)) {
+      return { command: process.execPath, baseArgs: [bin], env: {} };
+    }
     return { command: bin, baseArgs: [], env: {} };
   }
 

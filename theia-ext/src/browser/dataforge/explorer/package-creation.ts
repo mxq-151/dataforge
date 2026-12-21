@@ -96,6 +96,13 @@ const normalize = (input: string): string => {
   return unified.length > 1 ? unified.replace(/\/+$/, '') : unified;
 };
 
+/**
+ * 输出给调用方的路径用平台原生分隔符：模块内部统一用 '/'，但 Windows 上
+ * 调用方（及测试）期望 path.join 风格的 '\\'。仅作用于返回值，不影响内部匹配。
+ */
+const toNative = (input: string): string =>
+  typeof process !== 'undefined' && process.platform === 'win32' ? input.replace(/\//g, '\\') : input;
+
 const parentDirOf = (path: string): string => {
   const index = path.lastIndexOf('/');
   return index > 0 ? path.slice(0, index) : '/';
@@ -118,7 +125,7 @@ export function sourceRootOf(dirPath: string): SourceRootInfo | undefined {
     const match = SOURCE_ROOT_PATTERN.exec(cursor);
     if (match) {
       return {
-        path: cursor,
+        path: toNative(cursor),
         language: match[2] as SourceLanguage,
         app: baseNameOf(match[1]) || undefined
       };
@@ -169,7 +176,7 @@ export function appDirOf(dirPath: string): AppDirInfo | undefined {
 
 /** 同级的另一种语言源码根（java ⇄ scala） */
 export function switchSourceLanguage(sourceRoot: string, language: SourceLanguage): string {
-  return normalize(sourceRoot).replace(/\/src\/main\/(java|scala)$/, `/src/main/${language}`);
+  return toNative(normalize(sourceRoot).replace(/\/src\/main\/(java|scala)$/, `/src/main/${language}`));
 }
 
 /** 用户输入 → 包名分段：点号与斜杠都接受，忽略首尾多余的点 */
@@ -250,7 +257,8 @@ export function planPackage(options: PlanPackageOptions): PlanPackageResult {
     const app = appDirOf(anchor);
     sourceRoot = app ? `${app.path}/src/main/${options.language}` : `${root}/spark-app/src/main/${options.language}`;
   }
-  if (!isSameOrInside(sourceRoot, root)) {
+  // sourceRoot 可能来自 toNative 后的 '\\' 风格路径，比较前统一 normalize 为 '/'。
+  if (!isSameOrInside(normalize(sourceRoot), root)) {
     return { ok: false, error: `包目录必须位于项目根内：${sourceRoot}` };
   }
 
@@ -281,8 +289,8 @@ export function planPackage(options: PlanPackageOptions): PlanPackageResult {
     plan: {
       language: options.language,
       packageName: effective.join('.'),
-      dirPath: `${sourceRoot}/${effective.join('/')}`,
-      sourceRoot,
+      dirPath: toNative(`${sourceRoot}/${effective.join('/')}`),
+      sourceRoot: toNative(sourceRoot),
       prefix,
       segments: effective
     }

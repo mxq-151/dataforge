@@ -24,9 +24,19 @@ import {
   type DshAgentMode
 } from '@dataforge/contracts/agent/dsh-session-context';
 
+/** 断言文件仅属主可读写。Windows 的 stat().mode 无 Unix group/other 语义（恒为 066），跳过。 */
+function assertPrivateMode(file: string): void {
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(file).mode & 0o077, 0);
+  }
+}
+
 const MOCK_ACP = String.raw`
 const readline = require('node:readline');
 const rl = readline.createInterface({ input: process.stdin });
+// stdin 关闭（supervisor stop）时立即退出，避免 Windows 上 cmd.exe 批处理
+// 孙进程残留、持有 stdio 管道导致 node --test 宿主不退出。
+rl.on('close', () => process.exit(0));
 let seq = 0;
 function send(message) { process.stdout.write(JSON.stringify(message) + '\n'); }
 function reply(id, result) { send({ jsonrpc: '2.0', id, result }); }
@@ -90,16 +100,26 @@ function writeMock(configLogPath?: string, options: { failResume?: boolean; sess
   fs.mkdirSync(base, { recursive: true });
   const script = path.join(base, 'mock-acp.cjs');
   fs.writeFileSync(script, MOCK_ACP);
-  const wrapper = path.join(base, 'dsh-mock.sh');
-  const envPrefix = [
-    configLogPath ? `MOCK_ACP_LOG="${configLogPath}"` : '',
-    options.failResume ? 'MOCK_ACP_FAIL_RESUME=1' : '',
-    options.sessionPrefix ? `MOCK_ACP_SESSION_PREFIX="${options.sessionPrefix}"` : '',
-    options.promptLogPath ? `MOCK_ACP_PROMPT_LOG="${options.promptLogPath}"` : '',
-    options.exitOnPrompt ? 'MOCK_ACP_EXIT_ON_PROMPT=1' : '',
-  ].filter(Boolean).join(' ');
-  fs.writeFileSync(wrapper, `#!/bin/sh\n${envPrefix}${envPrefix ? ' ' : ''}exec "${process.execPath}" "${script}" "$@"\n`);
-  fs.chmodSync(wrapper, 0o755);
+  const isWin = process.platform === 'win32';
+  // Windows 下生成 .cjs bootstrap（内部设置 env 后 require mock 脚本）：
+  // resolveDshCommand 对 .cjs 用 process.execPath 直接执行，不经过 cmd.exe
+  // 批处理通道，避免孙进程残留导致 node --test 宿主不退出。Unix 保持 .sh。
+  const wrapper = path.join(base, isWin ? 'dsh-mock.cjs' : 'dsh-mock.sh');
+  const envPairs: Array<[string, string]> = [
+    ['MOCK_ACP_LOG', configLogPath ?? ''],
+    ['MOCK_ACP_FAIL_RESUME', options.failResume ? '1' : ''],
+    ['MOCK_ACP_SESSION_PREFIX', options.sessionPrefix ?? ''],
+    ['MOCK_ACP_PROMPT_LOG', options.promptLogPath ?? ''],
+    ['MOCK_ACP_EXIT_ON_PROMPT', options.exitOnPrompt ? '1' : ''],
+  ].filter(([, v]) => v !== '') as Array<[string, string]>;
+  if (isWin) {
+    const envSetup = envPairs.map(([k, v]) => `process.env[${JSON.stringify(k)}]=${JSON.stringify(v)};`).join('');
+    fs.writeFileSync(wrapper, `${envSetup}require(${JSON.stringify(script)});\n`);
+  } else {
+    const envPrefix = envPairs.map(([k, v]) => `${k}="${v}"`).join(' ');
+    fs.writeFileSync(wrapper, `#!/bin/sh\n${envPrefix}${envPrefix ? ' ' : ''}exec "${process.execPath}" "${script}" "$@"\n`);
+    fs.chmodSync(wrapper, 0o755);
+  }
   return { script, wrapper };
 }
 
@@ -600,7 +620,7 @@ test('session-context-writer：原子写 0600 文件，凭证只进 bridge，删
 
     const raw = fs.readFileSync(target, 'utf8');
     assert.deepEqual(JSON.parse(raw), written);
-    assert.equal(fs.statSync(target).mode & 0o077, 0);
+    assertPrivateMode(target);
     assert.doesNotMatch(raw, /secret-token|user-secret|tenant-secret|authToken/);
     assert.deepEqual(setContexts, [{
       sessionId: session.id,
@@ -717,7 +737,7 @@ test('DshAdapter：v3 会话上下文按 ACP 会话隔离模式，且不落盘 t
       assert.ok(context.turnId.startsWith('turn_'));
       assert.ok(context.bridgeUrl.startsWith('http://127.0.0.1:'));
       assert.doesNotMatch(raw, /secret-token|authToken|lockOwnerId/);
-      assert.equal(fs.statSync(contextPath).mode & 0o077, 0);
+      assertPrivateMode(contextPath);
       turnIds.push(context.turnId);
 
       if (item.taskProfile === 'diag') {

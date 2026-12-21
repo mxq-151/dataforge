@@ -21,7 +21,7 @@ import type {
   PromptInput,
   PromptResult
 } from '../src/common/agent/engine.js';
-import { AgentService } from '../src/node/agent/service.js';
+import { AgentService, normalizeSessionDirectory } from '../src/node/agent/service.js';
 import { AgentGateway } from '../src/node/agent/gateway.js';
 import { TranscriptStore } from '../src/node/agent/store.js';
 
@@ -401,6 +401,33 @@ test('AgentService：诊断会话缺省目录回退到 ~/.dataforge/diagnosis', 
     assert.ok(fs.existsSync(session.directory), '默认诊断目录必须真实创建');
   } finally {
     await service.stop();
+  }
+});
+
+test('AgentService：Windows 前导斜杠盘符目录自动归一化并递归创建（回归 C:\\c:\\... ENOENT）', async () => {
+  const input = '/c:/Users/57803/.dataforge/admin/individual';
+  const normalized = normalizeSessionDirectory(input);
+  if (process.platform === 'win32') {
+    assert.equal(normalized, 'C:/Users/57803/.dataforge/admin/individual');
+  } else {
+    assert.equal(normalized, input);
+  }
+  if (process.platform !== 'win32') {
+    return;
+  }
+
+  const { service } = buildService();
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'df-agent-winpath-'));
+  const nested = path.join(base, 'admin', 'individual');
+  const msysStyle = `/${nested[0].toLowerCase()}:${nested.slice(2).replace(/\\/g, '/')}`;
+  try {
+    await service.start(config('dsh'));
+    const session = await service.createSession({ title: 'win', directory: msysStyle });
+    assert.equal(session.directory, `${nested[0].toUpperCase()}:${nested.slice(2).replace(/\\/g, '/')}`);
+    assert.ok(fs.existsSync(session.directory), '多级会话目录必须自动创建');
+  } finally {
+    await service.stop();
+    fs.rmSync(base, { recursive: true, force: true });
   }
 });
 

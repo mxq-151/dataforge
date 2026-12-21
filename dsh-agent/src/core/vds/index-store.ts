@@ -43,6 +43,9 @@ export interface IndexStore {
   freeze(artifact: string): void
   unfreeze(artifact: string): void
   isFrozen(artifact: string): boolean
+
+  /** 释放底层资源（SQLite 连接等）。Windows 上删除 .db 前必须先关闭连接。 */
+  close(): void
 }
 
 // ── JSON 实现 ─────────────────────────────────────────────────────
@@ -114,6 +117,10 @@ export class JsonIndexStore implements IndexStore {
   isFrozen(artifact: string): boolean {
     return this.root.frozen.includes(artifact)
   }
+
+  close(): void {
+    // JSON 后端无持有句柄，无需释放。
+  }
 }
 
 // ── SQLite 实现（node:sqlite，WAL）────────────────────────────────
@@ -128,14 +135,32 @@ interface SqliteDatabase {
   exec(sql: string): void
   prepare(sql: string): SqliteStatement
   pragma?(source: string, options?: { simple?: boolean }): unknown
+  close?(): void
+}
+
+/**
+ * 进程内所有打开的 SQLite store 注册表。
+ * Windows 上删除 .db 文件前必须关闭底层连接（Unix 允许删除已打开的文件，
+ * Windows 不允许），测试 teardown 通过 closeAllIndexStores() 统一释放。
+ */
+const OPEN_STORES = new Set<SqliteIndexStore>()
+
+/** 关闭所有尚未关闭的 SQLite 索引连接（供测试 teardown / 进程退出清理）。 */
+export function closeAllIndexStores(): void {
+  for (const store of OPEN_STORES) {
+    try { store.close() } catch { /* 忽略已关闭的连接 */ }
+  }
+  OPEN_STORES.clear()
 }
 
 export class SqliteIndexStore implements IndexStore {
   private db: SqliteDatabase
+  private closed = false
 
   constructor(filePath: string, openDatabase: (file: string) => SqliteDatabase) {
     fs.mkdirSync(path.dirname(filePath), { recursive: true })
     this.db = openDatabase(filePath)
+    OPEN_STORES.add(this)
     // node:sqlite 各版本 API 有差异：优先 pragma()，否则退回 exec("PRAGMA …")
     if (typeof this.db.pragma === "function") this.db.pragma("journal_mode = WAL")
     else this.db.exec("PRAGMA journal_mode = WAL;")
@@ -221,6 +246,13 @@ export class SqliteIndexStore implements IndexStore {
 
   isFrozen(artifact: string): boolean {
     return this.db.prepare("SELECT 1 AS x FROM frozen WHERE artifact = ?").get(artifact) !== undefined
+  }
+
+  close(): void {
+    if (this.closed) return
+    this.closed = true
+    try { this.db.close?.() } catch { /* 已关闭 */ }
+    OPEN_STORES.delete(this)
   }
 }
 

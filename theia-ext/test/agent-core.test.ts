@@ -90,7 +90,8 @@ test('supervisor：immediate 就绪、主动停止、日志脱敏', async () => 
   assert.ok(status.pid);
   assert.equal(supervisor.handle('mock-immediate')?.child.exitCode, null);
 
-  await new Promise(resolve => setTimeout(resolve, 200));
+  // Windows 上进程启动与 stdout 刷新较慢，放宽等待窗口避免日志尚未到达的竞态。
+  await new Promise(resolve => setTimeout(resolve, 600));
   const logs = supervisor.logs('mock-immediate').join('\n');
   assert.ok(logs.includes('sk-***'), logs);
   assert.ok(logs.includes('Bearer ***'), logs);

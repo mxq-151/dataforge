@@ -221,6 +221,8 @@ export class AcpClient {
         this.pending.delete(id);
         reject(new Error(`ACP 请求超时: ${method}`));
       }, timeoutMs);
+      // 超时定时器不应阻止进程退出（例如测试/短生命周期进程里未收到响应的请求）。
+      timer.unref?.();
       this.pending.set(id, { resolve, reject, timer });
       this.write({ jsonrpc: '2.0', id, method, params });
     });

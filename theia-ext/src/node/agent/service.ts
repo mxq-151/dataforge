@@ -35,6 +35,19 @@ export interface AgentServiceStatus {
   switching: boolean;
 }
 
+/**
+ * Windows 下归一化会话工作目录：
+ * 客户端/历史数据可能传来 `/c:/Users/...`（Theia URI.path 风格，盘符前多一个 `/`），
+ * Node 的 fs.mkdirSync 会把它解析成 `C:\c:\Users\...` 并抛 ENOENT。
+ * 这里去掉盘符前的 `/`；其它平台与正常路径原样返回。
+ */
+export function normalizeSessionDirectory(directory: string): string {
+  if (process.platform !== 'win32') return directory;
+  const msysDrive = /^\/([A-Za-z]):(?=\/|$)/.exec(directory);
+  if (!msysDrive) return directory;
+  return `${msysDrive[1].toUpperCase()}:${directory.slice(msysDrive[0].length)}`;
+}
+
 export class AgentService {
   readonly store: TranscriptStore;
   readonly bus: AgentEventBus;
@@ -232,9 +245,10 @@ export class AgentService {
       await this.ensureDocsEngine();
     }
     const engine = this.requireEngine(kind);
-    const directory = input.directory || (input.metadata?.taskProfile === 'diag'
+    const rawDirectory = input.directory || (input.metadata?.taskProfile === 'diag'
       ? path.join(os.homedir(), '.dataforge', 'diagnosis')
       : '');
+    const directory = rawDirectory ? normalizeSessionDirectory(rawDirectory) : '';
     if (!directory) {
       throw new Error('创建会话需要工作目录');
     }

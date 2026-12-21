@@ -379,7 +379,8 @@ export function resolveMavenBinary(mavenHome?: string): { command: string; home?
   ].filter(Boolean) as string[];
 
   for (const home of candidates) {
-    const bin = path.join(home, 'bin', 'mvn');
+    // Windows 上 Maven 入口是 mvn.cmd（批处理），spawn 无扩展名会 ENOENT。
+    const bin = path.join(home, 'bin', process.platform === 'win32' ? 'mvn.cmd' : 'mvn');
     if (fs.existsSync(bin)) {
       return { command: bin, home };
     }
@@ -420,7 +421,12 @@ export async function runMavenPackage(
   onOutput?.(`$ ${command}\n`);
 
   const result = await new Promise<{ code: number | null; stdout: string; stderr: string; spawnError?: string }>(resolve => {
-    const child = spawn(found.command, args, { cwd: buildDir, env });
+    // Windows 上 mvn.cmd 是批处理，Node ≥20.12 需 shell:true 才能 spawn（否则 EINVAL）。
+    const child = spawn(found.command, args, {
+      cwd: buildDir,
+      env,
+      shell: process.platform === 'win32'
+    });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => {
