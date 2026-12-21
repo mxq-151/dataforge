@@ -54,30 +54,45 @@ buildDependenciesFromSource: false
 # 无证书打包时给 macOS 产物做 ad-hoc 签名（密封 bundle 资源），
 # 否则拷到别的 Mac 会被 Gatekeeper 判为「已损坏」；见 afterPack.js 头部说明
 afterPack: ./afterPack.js
+# 所有产物（dmg/zip）落盘后自动清理中间 .app 并注销其 LaunchServices 注册，
+# 避免构建目录里的 .app 在 Launchpad 里产生多个 DataForge 图标；交付物不受影响。
+afterAllArtifactBuild: ./afterArtifactBuild.js
 
 mac:
   category: public.app-category.developer-tools
   icon: ../build/icon.icns
   # 只出宿主架构（arm64）：lib/backend/native 与 lib/prebuilds 里的原生绑定是按宿主架构
   # electron-rebuild 出来的，交叉出 x64 会带着 arm64 的 .node，运行期加载失败。
+  # 只出 dmg：macOS 标准安装包，不再同时产 zip（避免 release 里堆积多个安装包）。
   target:
     - target: dmg
-      arch: [arm64]
-    - target: zip
       arch: [arm64]
   hardenedRuntime: false
   gatekeeperAssess: false
 
 win:
   icon: ../build/icon.ico
+  # 只出 nsis 安装包：与 mac 一致，避免 exe + zip 两个产物堆积。
   target:
     - target: nsis
       arch: [x64]
-    - target: zip
-      arch: [x64]
-  # 非 Windows 宿主机没有 wine 时，rcedit 改 exe 图标/版本信息会失败；
-  # 这里关掉签名与 exe 资源改写，先保证安装包能产出。Windows 上原生出包可去掉该项。
-  signAndEditExecutable: false
+  # 只跳过代码签名（无 Developer ID 证书），保留 exe 图标/版本信息的资源改写。
+  # electron-builder 26 用纯 JS 的 resedit 改 PE 资源，不依赖 wine/rcedit，
+  # 在 macOS 上也能把 build/icon.ico 烧进 DataForge.exe（否则显示 Electron/Theia 默认图标）。
+  signExecutable: false
+  # 内置免安装的 DeepSeek Harness runtime（从官方 win-x64 安装包解包）。
+  # 随 DataForge 一起安装，用户无需再单独装 Harness；dsh.cmd wrapper 用它自带的
+  # ELECTRON_RUN_AS_NODE 方式启动 dsh Desktop Host CLI。
+  extraResources:
+    - from: ./harness-runtime
+      to: harness-runtime
+      filter:
+        - '**/*'
+        - '!**/.DS_Store'
+    - from: ../scripts
+      to: binaries
+      filter:
+        - 'dsh.cmd'
 
 nsis:
   oneClick: false

@@ -42,6 +42,10 @@ function electronAppContents(configured?: string): string | undefined {
   if (process.env.DATAFORGE_DSH_APP?.trim()) {
     return process.env.DATAFORGE_DSH_APP.trim();
   }
+  // Windows：安装包内置 Harness（<resources>/harness-runtime）即 app 根。
+  if (process.platform === 'win32') {
+    return windowsHarnessRoot(process.resourcesPath, repoRoot());
+  }
   try {
     for (const entry of fs.readdirSync('/Volumes')) {
       if (!/^DeepSeek Harness/.test(entry)) {
@@ -73,6 +77,81 @@ function findOnPath(name: string): string | null {
     }
   }
   return null;
+}
+
+/** Harness 桌面端可执行文件名（macOS 在 .app/Contents/MacOS，Windows 解包在根目录）。 */
+const WINDOWS_HARNESS_EXE = 'DeepSeek Harness.exe';
+/** cli.js 在 Harness 包内的相对路径（Windows 下 Resources 大小写不敏感）。 */
+const HARNESS_CLI_SUFFIX = path.join(
+  'Resources',
+  'app.asar',
+  'dsh',
+  'node_modules',
+  '@deepseek-ai',
+  'dsh-desktop-host',
+  'lib',
+  'cli.js'
+);
+
+function harnessExePath(appDir: string, platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? path.join(appDir, WINDOWS_HARNESS_EXE) : path.join(appDir, 'MacOS', 'DeepSeek Harness');
+}
+
+/** Windows 内置 Harness 根目录探测：安装布局 <resources>/harness-runtime，仓库开发布局 electron-app/harness-runtime。 */
+export function windowsHarnessRoot(resourcesPath?: string, repo?: string | null): string | undefined {
+  const candidates = [
+    resourcesPath ? path.join(resourcesPath, 'harness-runtime') : '',
+    repo ? path.join(repo, 'electron-app', 'harness-runtime') : ''
+  ].filter((dir): dir is string => !!dir);
+  for (const dir of candidates) {
+    try {
+      if (fs.existsSync(path.join(dir, WINDOWS_HARNESS_EXE)) && fs.existsSync(path.join(dir, 'Resources', 'app.asar'))) {
+        return dir;
+      }
+    } catch {
+      // 忽略不可访问目录
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Windows 直接启动内置 Harness 的 launch（不经过任何 .cmd）。
+ *
+ * 为什么绕开 dsh.cmd：
+ * 1) Node ≥ 20.12/18.20（CVE-2024-27980 修复）在 shell:false 下 spawn 批处理会同步抛 EINVAL；
+ * 2) cmd.exe 按 OEM 代码页（中文系统 GBK）逐字节解析批处理，UTF-8 中文注释会被误读成命令。
+ * 直接以 ELECTRON_RUN_AS_NODE=1 启动 Harness exe，与官方 dsh.cmd 语义同构，两个坑同时绕开。
+ * cli.js 在 app.asar 内，RUN_AS_NODE 模式下 Electron 的 fs 补丁可读 asar（官方 dsh.cmd 即如此）。
+ * 纯函数便于测试；app.asar 内路径在 asar 外部 fs.exists 不可见，故只校验 exe 与 app.asar 文件本体。
+ */
+export function windowsHarnessLaunch(options: {
+  platform?: NodeJS.Platform;
+  app?: string;
+  resourcesPath?: string;
+  repo?: string | null;
+}): { command: string; baseArgs: string[]; env: Record<string, string> } | null {
+  if ((options.platform ?? process.platform) !== 'win32') {
+    return null;
+  }
+  const root =
+    options.app?.trim() || windowsHarnessRoot(options.resourcesPath, options.repo ?? null);
+  if (!root) {
+    return null;
+  }
+  const exe = path.join(root, WINDOWS_HARNESS_EXE);
+  try {
+    if (!fs.existsSync(exe) || !fs.existsSync(path.join(root, 'Resources', 'app.asar'))) {
+      return null;
+    }
+  } catch {
+    return null;
+  }
+  return {
+    command: exe,
+    baseArgs: ['--expose-internals', path.join(root, HARNESS_CLI_SUFFIX)],
+    env: { ELECTRON_RUN_AS_NODE: '1' }
+  };
 }
 
 export function normalizeDshBaseUrl(raw: string | undefined): string | undefined {
@@ -220,27 +299,23 @@ export function ensureDshProfile(options: {
 function resolveDshCommand(config: EngineRuntimeConfig): { command: string; baseArgs: string[]; env: Record<string, string> } | null {
   const override = config.engines?.dsh;
   const app = electronAppContents(override?.appPath);
-  const cliSuffix = path.join(
-    'Resources',
-    'app.asar',
-    'dsh',
-    'node_modules',
-    '@deepseek-ai',
-    'dsh-desktop-host',
-    'lib',
-    'cli.js'
-  );
 
   const bin = override?.binPath?.trim() || process.env.DATAFORGE_DSH_BIN?.trim();
   if (bin && fs.existsSync(bin)) {
     if (bin.endsWith('.js') && app) {
       return {
-        command: path.join(app, 'MacOS', 'DeepSeek Harness'),
+        command: harnessExePath(app),
         baseArgs: ['--expose-internals', bin],
         env: { ELECTRON_RUN_AS_NODE: '1' }
       };
     }
     return { command: bin, baseArgs: [], env: {} };
+  }
+
+  // Windows：优先直接启动内置 Harness exe，绝不返回 .cmd（EINVAL + GBK 两类故障，见 windowsHarnessLaunch）。
+  const windowsDirect = windowsHarnessLaunch({ app });
+  if (windowsDirect) {
+    return windowsDirect;
   }
 
   const repo = repoRoot();
@@ -250,8 +325,9 @@ function resolveDshCommand(config: EngineRuntimeConfig): { command: string; base
     repo ? path.join(repo, 'resources', 'binaries') : '',
     path.join(process.resourcesPath ?? '', 'binaries')
   ].filter((dir): dir is string => !!dir);
+  // win32 只接受真正的 .exe：dsh.cmd 经 supervisor 的批处理通道也起得来，但直启 Harness 更稳（少一层 cmd.exe）。
   for (const root of roots) {
-    for (const name of process.platform === 'win32' ? ['dsh.cmd', 'dsh.exe'] : ['dsh']) {
+    for (const name of process.platform === 'win32' ? ['dsh.exe'] : ['dsh']) {
       const candidate = path.join(root, name);
       try {
         if (fs.statSync(candidate).isFile()) {
@@ -271,11 +347,12 @@ function resolveDshCommand(config: EngineRuntimeConfig): { command: string; base
 
   if (app && fs.existsSync(path.join(app, 'Resources', 'app.asar'))) {
     return {
-      command: path.join(app, 'MacOS', 'DeepSeek Harness'),
-      baseArgs: ['--expose-internals', path.join(app, cliSuffix)],
+      command: harnessExePath(app),
+      baseArgs: ['--expose-internals', path.join(app, HARNESS_CLI_SUFFIX)],
       env: { ELECTRON_RUN_AS_NODE: '1' }
     };
   }
+  // PATH 兜底允许 dsh.cmd（独立安装的 Harness），由 supervisor 的批处理通道启动。
   const onPath = findOnPath(process.platform === 'win32' ? 'dsh.cmd' : 'dsh');
   return onPath ? { command: onPath, baseArgs: [], env: {} } : null;
 }

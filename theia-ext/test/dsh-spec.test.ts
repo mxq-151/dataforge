@@ -9,8 +9,11 @@ import {
   ensureDshProfile,
   modelContextWindow,
   normalizeDshBaseUrl,
-  resolveDshPlugins
+  resolveDshPlugins,
+  windowsHarnessLaunch,
+  windowsHarnessRoot
 } from '../src/node/agent/engines/dsh-spec.js';
+import { buildWindowsBatchSpawn } from '../src/node/agent/supervisor.js';
 
 function temporaryRoot(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), `df-dsh-spec-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`));
@@ -110,4 +113,65 @@ test('dsh 模型路由：Base URL 归一化与中国区模型窗口', () => {
   assert.equal(modelContextWindow('deepseek-flash'), 1_000_000);
   assert.equal(modelContextWindow('deepseek-v4-pro'), 1_000_000);
   assert.equal(modelContextWindow('deepseek-chat'), 128_000);
+});
+
+test('windowsHarnessLaunch：安装布局直接返回 Harness exe，不经任何 .cmd', () => {
+  const root = temporaryRoot();
+  try {
+    fs.writeFileSync(path.join(root, 'DeepSeek Harness.exe'), 'exe');
+    fs.mkdirSync(path.join(root, 'resources'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'resources', 'app.asar'), 'asar');
+
+    // 显式 app 根
+    const launch = windowsHarnessLaunch({ platform: 'win32', app: root });
+    assert.ok(launch);
+    assert.equal(launch.command, path.join(root, 'DeepSeek Harness.exe'));
+    assert.equal(launch.baseArgs[0], '--expose-internals');
+    assert.match(launch.baseArgs[1], /app\.asar[\\/]dsh[\\/]node_modules[\\/]@deepseek-ai[\\/]dsh-desktop-host[\\/]lib[\\/]cli\.js$/);
+    assert.equal(launch.env.ELECTRON_RUN_AS_NODE, '1');
+
+    // resourcesPath 自动探测（安装布局：<安装>/resources/harness-runtime）
+    const installRes = path.join(root, 'install-resources');
+    fs.mkdirSync(path.join(installRes, 'harness-runtime', 'resources'), { recursive: true });
+    fs.writeFileSync(path.join(installRes, 'harness-runtime', 'DeepSeek Harness.exe'), 'exe');
+    fs.writeFileSync(path.join(installRes, 'harness-runtime', 'resources', 'app.asar'), 'asar');
+    const detected = windowsHarnessLaunch({ platform: 'win32', resourcesPath: installRes, repo: null });
+    assert.ok(detected);
+    assert.equal(detected.command, path.join(installRes, 'harness-runtime', 'DeepSeek Harness.exe'));
+
+    // windowsHarnessRoot 同步验证开发布局
+    const repo = temporaryRoot();
+    try {
+      const devRoot = path.join(repo, 'electron-app', 'harness-runtime');
+      fs.mkdirSync(path.join(devRoot, 'resources'), { recursive: true });
+      fs.writeFileSync(path.join(devRoot, 'DeepSeek Harness.exe'), 'exe');
+      fs.writeFileSync(path.join(devRoot, 'resources', 'app.asar'), 'asar');
+      assert.equal(windowsHarnessRoot(undefined, repo), devRoot);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+
+    // exe 缺失 → null
+    fs.rmSync(path.join(root, 'DeepSeek Harness.exe'));
+    assert.equal(windowsHarnessLaunch({ platform: 'win32', app: root }), null);
+
+    // 非 Windows 平台 → null
+    assert.equal(windowsHarnessLaunch({ platform: 'darwin', app: root }), null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('buildWindowsBatchSpawn：.cmd 经 cmd.exe /s /c 且参数逐个加引号', () => {
+  const batch = buildWindowsBatchSpawn('C:\\app\\d sh.cmd', ['--patch', 'C:\\data dir\\a b.patch.yml'], 'win32');
+  assert.ok(batch);
+  assert.equal(batch.file, process.env.comspec || 'cmd.exe');
+  assert.deepEqual(batch.args.slice(0, 3), ['/d', '/s', '/c']);
+  const line = batch.args[3] ?? '';
+  assert.match(line, /^".*"$/);
+  assert.match(line, /"C:\\app\\d sh\.cmd" --patch "C:\\data dir\\a b\.patch\.yml""$/);
+
+  // 普通 exe 不走批处理通道；非 Windows 平台同样返回 null
+  assert.equal(buildWindowsBatchSpawn('C:\\app\\dsh.exe', [], 'win32'), null);
+  assert.equal(buildWindowsBatchSpawn('C:\\app\\dsh.cmd', [], 'darwin'), null);
 });

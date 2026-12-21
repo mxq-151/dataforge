@@ -1,0 +1,7 @@
+# 换行符纪律（跨平台构建脚本，防止换机器 checkout 时脚本坏掉）
+# bash 脚本必须 LF：Windows 上检出为 CRLF 会让 bash 报 '\r: command not found'
+*.sh text eol=lf
+# cmd/PowerShell 脚本必须 CRLF：cmd.exe 对 LF-only 文件的括号块/if 块解析不可靠
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf

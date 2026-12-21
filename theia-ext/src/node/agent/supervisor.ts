@@ -81,6 +81,35 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+const WINDOWS_BATCH_RE = /\.(cmd|bat)$/i;
+
+/**
+ * Windows 批处理（.cmd/.bat）的启动参数构造。
+ *
+ * Node ≥ 20.12/18.20（CVE-2024-27980 修复）在 shell:false 下 spawn 批处理会同步抛 EINVAL；
+ * 必须经 cmd.exe 启动。这里复刻 Node shell:true 的 `cmd.exe /d /s /c "<整行>"` 机制
+ * （windowsVerbatimArguments + 首尾整体引号），但对每个参数按 cmd.exe 规则补引号——
+ * Node 原生 shell:true 不给参数加引号，含空格的路径会被拆散。
+ * 局限：cmd.exe 会展开 %VAR%，参数中的裸 % 无法完全转义（与官方 dsh.cmd 的 %* 行为一致）。
+ * 纯函数便于测试；返回 null 表示非批处理，走普通 spawn。
+ */
+export function buildWindowsBatchSpawn(
+  command: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform
+): { file: string; args: string[] } | null {
+  if (platform !== 'win32' || !WINDOWS_BATCH_RE.test(command)) {
+    return null;
+  }
+  const quote = (value: string): string =>
+    value === '' || /[\s"]/.test(value) ? `"${value.replace(/"/g, '\\"')}"` : value;
+  const cmdline = [command, ...args].map(quote).join(' ');
+  return {
+    file: process.env.comspec || 'cmd.exe',
+    args: ['/d', '/s', '/c', `"${cmdline}"`]
+  };
+}
+
 export class SidecarSupervisor {
   private readonly records = new Map<string, SidecarRecord>();
   private readonly exitListeners = new Map<string, Set<(code: number | null, signal: string | null) => void>>();
@@ -123,13 +152,22 @@ export class SidecarSupervisor {
       throw new Error(`${spec.id}: 未找到可执行文件`);
     }
 
-    const child = spawn(launch.command, launch.args, {
-      cwd: launch.cwd,
-      env: { ...(process.env as Record<string, string | undefined>), ...launch.env },
-      shell: false,
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe']
-    });
+    const batch = buildWindowsBatchSpawn(launch.command, launch.args);
+    const child = batch
+      ? spawn(batch.file, batch.args, {
+          cwd: launch.cwd,
+          env: { ...(process.env as Record<string, string | undefined>), ...launch.env },
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+          stdio: ['pipe', 'pipe', 'pipe']
+        })
+      : spawn(launch.command, launch.args, {
+          cwd: launch.cwd,
+          env: { ...(process.env as Record<string, string | undefined>), ...launch.env },
+          shell: false,
+          windowsHide: true,
+          stdio: ['pipe', 'pipe', 'pipe']
+        });
     record.child = child;
     record.status = {
       id: spec.id,

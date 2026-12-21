@@ -18,6 +18,10 @@ node_modules/
 /electron-app/dist*/
 /electron-app/release/
 dist-mac/
+# 内置 DeepSeek Harness runtime（从官方 win-x64 安装包解包，1.1G，不入库）
+/electron-app/harness-runtime/
+# Windows x64 原生模块（由 scripts/fetch-win-native.sh 下载，打包时替换 macOS 版，不入库）
+/electron-app/win-native/
 .trae/
 .probe/
 
