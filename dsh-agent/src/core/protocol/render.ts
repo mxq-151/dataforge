@@ -28,8 +28,3 @@ export function renderFence(entity: EntityCommit): string[] {
   }
   return [`\`\`\`df-entity ${entity.entityType} ${entity.entityId}`, ...yamlLinesOf(payload), "\`\`\`"]
 }
-
-/** 表格行 → markdown 行（表清单 / 规则清单回写用）。 */
-export function renderTableRow(headers: string[], cells: Record<string, unknown>): string {
-  return `| ${headers.map((h) => String(cells[h] ?? "")).join(" | ")} |`
-}

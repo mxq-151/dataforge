@@ -6,9 +6,9 @@
 import { fixLoopDecision, MAX_FIX_ROUNDS, type FixLoopState } from "../../core/context/fix-loop"
 import { buildContextPack } from "../../core/context/pack"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
-import { bool, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
+import { defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
-import { sessionConfig, sessionCompile, sessionEventLog, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../runtime/session-runtime"
+import { sessionCompile, sessionEventLog, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../runtime/session-runtime"
 import { LAYERS } from "../../sdk/workspace"
 import { designDocModelPathForDoc } from "@dataforge/contracts/design-doc-model/path"
 import { isDocsAgent } from "../../sdk/mode"
@@ -20,7 +20,6 @@ import {
   loadVerifiedDesignDocModel,
   modelPathForDocument,
   normalizeDesignDocModel,
-  readDesignDocModel,
   sha256Text,
   writeDesignDocModel,
 } from "../../core/design-doc-model/store"
@@ -183,7 +182,6 @@ export const name = "df-docs-mode"
 export const inject = ["tools", "vds", "ontology", "compile"]
 
 export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
-  const cfg = sessionConfig(config)
   const store = sessionStore(config)
   const gateway = sessionGateway(config)
   const compile = sessionCompile(config)

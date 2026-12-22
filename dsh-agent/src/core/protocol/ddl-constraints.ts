@@ -33,14 +33,6 @@ export interface EngineConstraints {
   source: 'tblproperties' | 'properties' | 'native' | 'comment-json' | 'none'
 }
 
-export const EMPTY_CONSTRAINTS: EngineConstraints = {
-  primaryKey: [],
-  foreignKeys: [],
-  businessDomains: [],
-  tableType: '',
-  source: 'none',
-}
-
 /** 业务域/表类型的 JSON 载体（mysql/pg/clickhouse 的 COMMENT 用）。 */
 export interface ExtendedAttributes {
   business_domains?: string[]
@@ -86,10 +78,6 @@ export function parsePropertyBlock(text: string): Record<string, string> {
 /** 从 PROPERTIES(...) / TBLPROPERTIES(...) / WITH(...) 中取属性块正文。 */
 function propertyBody(ddl: string, keyword: RegExp): string {
   return ddl.match(keyword)?.[1] ?? ''
-}
-
-function blockBody(ddl: string): string {
-  return ddl.match(/CREATE\s+TABLE[^(]*\(([\s\S]*?)\n\)/i)?.[1] ?? ''
 }
 
 function tableComment(ddl: string): string {

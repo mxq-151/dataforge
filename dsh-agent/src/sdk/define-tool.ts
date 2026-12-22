@@ -82,7 +82,7 @@ function toLosslessJson(value: unknown): unknown {
   return text === undefined ? null : JSON.parse(text)
 }
 
-function renderText(args: unknown, value: unknown): Array<{ type: string; text?: string }> {
+function renderText(_args: unknown, value: unknown): Array<{ type: string; text?: string }> {
   return [{ type: "text", text: JSON.stringify(value) }]
 }
 

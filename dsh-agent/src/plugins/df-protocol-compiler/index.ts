@@ -4,16 +4,14 @@
  * （切块 → YAML → ajv → 本地语义 → EntityCommit）；struct_draft 反方向
  * 生成即合法（对象 → YAML 围栏 patch）。
  */
-import { extractToEntities, loadLayerCodes, type ExtractResult } from "../../core/protocol/extract"
-import { validateComputation } from "../../core/protocol/formula"
+import type { ExtractResult } from "../../core/protocol/extract"
 import { renderFence } from "../../core/protocol/render"
 import { renderDdl, groupFieldsByTable, collectRegisteredDomains, assertBusinessDomains, type FieldEntity, type TableEntity } from "../../core/protocol/ddl"
 import type { OntologyClient, OntologyEntityVO } from "../../core/gateway/client"
-import type { Patch } from "../../shared/model"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { arrayOf, defineTool, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
-import { sessionCompile, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../runtime/session-runtime"
+import { sessionCompile, sessionGateway, sessionStore } from "../../runtime/session-runtime"
 import type { Engine } from "../../sdk/workspace"
 
 export interface CompileService {

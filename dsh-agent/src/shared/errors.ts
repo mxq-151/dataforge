@@ -102,25 +102,7 @@ export interface ToolResult<T = unknown> {
   error?: ToolError
 }
 
-export function ok<T>(data: T): ToolResult<T> {
-  return { ok: true, data }
-}
-
-export function fail(code: ErrCode | string, message: string, extra?: Omit<ToolError, "code" | "message">): ToolResult<never> {
-  return { ok: false, error: { code, message, ...extra } }
-}
-
-/** 工具 execute 内抛错的统一归一化（插件壳层捕获）。 */
-export function toToolResult(error: unknown): ToolResult<never> {
-  const err = error as { code?: string; message?: string; docLine?: number; details?: unknown }
-  if (err && typeof err === "object" && err.code && err.message) {
-    return { ok: false, error: { code: err.code, message: err.message, docLine: err.docLine, details: err.details } }
-  }
-  const message = error instanceof Error ? error.message : String(error)
-  return { ok: false, error: { code: ErrCodes.E_INTERNAL, message } }
-}
-
-/** 可抛出的业务错误（插件壳层经 toToolResult 归一化）。 */
+/** 可抛出的业务错误（插件工具壳层统一捕获并归一化为错误信封）。 */
 export class ToolFailure extends Error {
   readonly code: string
   readonly docLine?: number

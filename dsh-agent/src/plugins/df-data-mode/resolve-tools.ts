@@ -10,9 +10,7 @@
  * - 命中资产（metric/rule/table/field）的本体定义随响应 asset_definitions 返回，不再额外拉取 payload；
  * - 同一轮最多调用 3 次（调整 query_slots 重试），每次成功检索都会清空本轮旧校验结果。
  */
-import { agentSessionId } from "../../sdk/execution"
 import { defineTool, arrayOf, num, objSchema, str } from "../../sdk/define-tool"
-import { sessionContextForAgent } from "../../sdk/session-context"
 import type {
   AskDataAssetDefinitionVO,
   AskDataChainNodeVO,

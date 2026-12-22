@@ -13,11 +13,6 @@ export function canExecuteCode(agent?: Parameters<typeof sessionContextForAgent>
   return isCodeAgent({ agent })
 }
 
-export function canExecuteData(agent?: Parameters<typeof sessionContextForAgent>[0]): boolean {
-  if (!agentSessionId(agent) && !hasDataForgeRuntime()) return true
-  return isDataAgent({ agent })
-}
-
 /**
  * 只有 docs 模式的业务轮次（taskProfile=req-doc）才拥有文档工具与工作流提示；
  * 元问题（generic）即使跟随 docs 模式，也不能启动文档工作流。
@@ -42,11 +37,6 @@ export function isCodeAgent(context: { agent?: Parameters<typeof sessionContextF
   if (bound === null) return false
   const name = context.agent?.name ?? ""
   return /(^|[-_])code([-_]|$)/.test(name)
-}
-
-export function isAnalyzeAgent(context: { agent?: Parameters<typeof sessionContextForAgent>[0] }): boolean {
-  const name = context.agent?.name ?? ""
-  return /(^|[-_])analyze([-_]|$)/.test(name)
 }
 
 /**

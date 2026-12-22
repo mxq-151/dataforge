@@ -1,11 +1,9 @@
 /** 跨 agent 编排接缝（00 §10，确定性代码，无 LLM）：
- * 1. 发布 → code 任务：ontology.released → 发布 diff 影响分析（entity_anchor 全局检索）→ code 任务包出包入队；
- * 2. code → docs 缺口回流：结构化缺口清单 → OpenQuestion 机器直提。
+ * 发布 → code 任务：ontology.released → 发布 diff 影响分析（entity_anchor 全局检索）→ code 任务包出包入队。
  */
 import fs from "node:fs"
 import path from "node:path"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
-import type { EntityCommit } from "../../shared/model"
 import type { OntologyClient, OntologyEntityVO } from "../gateway/client"
 import { VdsStore } from "../vds/store"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
@@ -22,13 +20,6 @@ export interface CodeTaskItem {
   task: string
   transitionalEntities: string[]
   status: "queued" | "dispatched"
-}
-
-export interface GapItem {
-  entityId?: string
-  missingField?: string
-  reason: string
-  runId?: string
 }
 
 /** 影响分析：上一发布快照 vs 当前发布的实体 diff × 代码侧锚定。 */
@@ -114,35 +105,6 @@ export function dequeueCodeTasks(root: string): CodeTaskItem[] {
       return JSON.parse(fs.readFileSync(file, "utf8")) as CodeTaskItem
     })
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-}
-
-/** code 缺口清单 → OpenQuestion 实体直提回流（00 §10 接缝 2）。 */
-export async function reflowOpenQuestions(
-  client: OntologyClient,
-  gaps: GapItem[],
-  opts?: { designDocId?: string },
-): Promise<EntityCommit[]> {
-  if (gaps.length === 0) return []
-  const ts = new Date().toISOString().slice(0, 10).replaceAll("-", "")
-  const entities: EntityCommit[] = gaps.map((gap, idx) => ({
-    entityId: `oq_code_gap_${ts}_${String(idx + 1).padStart(3, "0")}`,
-    entityType: "OpenQuestion",
-    name: gap.reason.slice(0, 50),
-    payload: {
-      question: gap.reason,
-      status: "open",
-      source: "code-agent",
-      relatedEntityId: gap.entityId,
-      missingField: gap.missingField,
-      runId: gap.runId,
-    },
-  }))
-  const receipts = await client.commitMachine({ entities })
-  void opts
-  if (receipts.length !== entities.length) {
-    throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `OpenQuestion 直提回执数量不符：${receipts.length}/${entities.length}`)
-  }
-  return entities
 }
 
 async function fetchAll(client: OntologyClient, publishVersion: number): Promise<OntologyEntityVO[]> {

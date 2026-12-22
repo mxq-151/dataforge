@@ -5,7 +5,7 @@ import { listWorkspaceFiles } from "../../shared/workspace-paths"
 import type { AssetReceipt, EntityCommit, Violation } from "../../shared/model"
 import type { VdsStore } from "../vds/store"
 import type { EntityAnchorRecord } from "../vds/index-store"
-import { OntologyClient, normalizeViolations, type OntologyEntityVO } from "./client"
+import { OntologyClient, normalizeViolations } from "./client"
 
 /** 依赖序（00 §6.4 拓扑排序）。 */
 const TOPO_ORDER = [
@@ -178,19 +178,4 @@ export async function submitOrchestrated(
   }
   for (const [artifact, m] of updated) store.setAnchors(artifact, [...m.values()])
   return outcome
-}
-
-/** 读取当前头（冲突重试 / schema 摘要用）。 */
-export async function headsOf(client: OntologyClient, assetIds: string[]): Promise<Map<string, OntologyEntityVO | undefined>> {
-  const out = new Map<string, OntologyEntityVO | undefined>()
-  await Promise.all(
-    assetIds.map(async (id) => {
-      try {
-        out.set(id, await client.assetDetail(id))
-      } catch {
-        out.set(id, undefined)
-      }
-    }),
-  )
-  return out
 }

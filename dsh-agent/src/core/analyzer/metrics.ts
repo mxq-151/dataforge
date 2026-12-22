@@ -2,8 +2,6 @@
  * token 成本类指标依赖 dsh 会话日志（Trajectory），由 analyze 模式经 session-log 读取；
  * 本模块产出事件可推导的全部指标（循环效率/质量/人工干预/消耗分布）。
  */
-import fs from "node:fs"
-import path from "node:path"
 import type { EventLog, PlatformEvent } from "../../sdk/event-log"
 
 export interface AnalyzerMetrics {
@@ -113,18 +111,4 @@ export function compareReports(before: AnalyzerMetrics, after: AnalyzerMetrics):
     "humanIntervention.userEdits": row(before.humanIntervention.userEdits, after.humanIntervention.userEdits),
     "humanIntervention.brokenBlocks": row(before.humanIntervention.brokenBlocks, after.humanIntervention.brokenBlocks),
   }
-}
-
-/** 事件文件定位（analyze 模式 CLI 报告入口也可用）。 */
-export function defaultEventLogPath(workspaceRoot: string): string {
-  return path.join(workspaceRoot, ".vds", "events.jsonl")
-}
-
-export function readEventsFile(file: string): PlatformEvent[] {
-  if (!fs.existsSync(file)) return []
-  return fs
-    .readFileSync(file, "utf8")
-    .split("\n")
-    .filter((l) => l.trim() !== "")
-    .map((l) => JSON.parse(l) as PlatformEvent)
 }

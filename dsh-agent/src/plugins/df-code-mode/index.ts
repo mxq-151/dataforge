@@ -17,7 +17,6 @@ import { resolveInsideWorkspace } from "../../shared/workspace-paths"
 import { loadVerifiedDesignDocModel } from "../../core/design-doc-model/store"
 import { runtimeFor } from "../../runtime/session-runtime"
 import fs from "node:fs"
-import path from "node:path"
 
 /** 系统提示词（02 §9 要点；双源提取与 StorageBinding 方案 4.1~4.4/5.5/8 节）。 */
 const CODE_SYSTEM_PROMPT = `# 角色
@@ -257,19 +256,19 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       name: "sandbox_sqlDryrun",
       description: "SQL dry-run（方言按 sql/{engine}/ 目录解析）；引擎 CLI 缺失时降级静态 lint 并标注 verified=false（未验证）",
       parameters: objSchema({ file: str }, ["file"]),
-      execute: (args) => ok(sqlDryrun(store, cfg.workspaceRoot, args.file)),
+      execute: (args) => ok(sqlDryrun(cfg.workspaceRoot, args.file)),
     }),
     defineTool<{ file: string; fixtureId: string }>({
       name: "sandbox_runTest",
       description: "样例数据执行（fixture 位于 sandbox/fixtures/{fixtureId}.csv），输出行数/校验结果",
       parameters: objSchema({ file: str, fixtureId: str }, ["file", "fixtureId"]),
-      execute: (args) => ok(runTest(store, cfg.workspaceRoot, args.file, args.fixtureId)),
+      execute: (args) => ok(runTest(cfg.workspaceRoot, args.file, args.fixtureId)),
     }),
     defineTool<{ dqFile: string; ruleId: string; fixtureId?: string }>({
       name: "sandbox_runDqRule",
       description: "执行质检规则样例（sql/{engine}/quality/*.sql 的 @quality 锚点：ruleCode/type/metricRef + 检查 SQL），输出违规计数",
       parameters: objSchema({ dqFile: str, ruleId: str, fixtureId: str }, ["dqFile", "ruleId"]),
-      execute: (args) => ok(runDqRule(store, cfg.workspaceRoot, args.dqFile, args.ruleId, args.fixtureId)),
+      execute: (args) => ok(runDqRule(cfg.workspaceRoot, args.dqFile, args.ruleId, args.fixtureId)),
     }),
     defineTool<{ file: string }>({
       name: "code_engineOf",

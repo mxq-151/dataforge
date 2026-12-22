@@ -7,11 +7,6 @@ import type { CompiledSchemaSet } from "../gateway/schema-sync"
 import type { EventLog } from "../../sdk/event-log"
 import type { VdsStore } from "../vds/store"
 
-/** 粗略 token 估算（中文 ~1.5 char/tok，取 3 char/tok 上界）。 */
-export function estimateTokens(text: string): number {
-  return Math.ceil(text.length / 3)
-}
-
 export function clampByTokens(text: string, maxTokens: number): string {
   const maxChars = maxTokens * 3
   if (text.length <= maxChars) return text
@@ -105,9 +100,6 @@ export function buildContextPack(
           docLine: event["docLine"] as number | undefined,
           message: String(event["message"] ?? "结构破坏"),
         })
-      }
-      if (event.type === "ontology.draft.created" && event["openQuestions"] !== undefined) {
-        // 预留：OpenQuestion 事件化注入
       }
     }
   }

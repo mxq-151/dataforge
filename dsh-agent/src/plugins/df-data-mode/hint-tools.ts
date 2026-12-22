@@ -4,7 +4,7 @@
  * 建议槽位草稿（suggested_slots）；仅作生成 query_slots 的参考，不替代 data_resolve_metrics。
  */
 import type { AskDataQueryHintsResponseVO } from "../../core/gateway/client"
-import { defineTool, objSchema, str } from "../../sdk/define-tool"
+import { defineTool, objSchema } from "../../sdk/define-tool"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { ok } from "./presenters"
 import { dataToolContext } from "./tool-deps"

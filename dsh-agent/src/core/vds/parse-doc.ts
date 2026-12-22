@@ -15,17 +15,12 @@ export interface ParsedDoc {
 
 const FENCE_INFO = /^```df-entity\s+(\S+)\s+(\S+)\s*$/
 
-function makeBlockId(artifact: string, module: string, type: string, ordinal: number): string {
-  return `${artifact}#${module}#${type}-${ordinal}`
-}
-
 export function parseDoc(artifact: string, content: string): ParsedDoc {
   const lines = content.split("\n")
   const blocks: Block[] = []
   const modules: ModuleOutline[] = []
 
   let currentModule: ModuleOutline | undefined
-  let moduleStart = 0
   let counters = new Map<string, number>()
 
   const flushModule = (endLine: number) => {
@@ -36,7 +31,6 @@ export function parseDoc(artifact: string, content: string): ParsedDoc {
   }
 
   let i = 0 // 0 基游标；行号 = i + 1
-  const openBlocks: Block[] = []
 
   while (i < lines.length) {
     const lineNo = i + 1
@@ -53,7 +47,6 @@ export function parseDoc(artifact: string, content: string): ParsedDoc {
         lineEnd: lineNo,
         blocks: [],
       }
-      moduleStart = lineNo
       counters = new Map()
       i += 1
       continue
@@ -202,8 +195,6 @@ export function parseDoc(artifact: string, content: string): ParsedDoc {
   }
 
   flushModule(lines.length)
-  void openBlocks
-  void moduleStart
   return { artifact, modules, blocks }
 }
 
@@ -236,12 +227,4 @@ function entityFromTableRow(line: string): { entityId?: string; entityType?: str
     return { entityId: first }
   }
   return {}
-}
-
-/** 从表格行块中抽取行对象（协议管线映射用）。 */
-export function tableRowCells(line: string): string[] {
-  return line
-    .split("|")
-    .map((c) => c.trim())
-    .filter((c, idx, arr) => !(idx === 0 && c === "") && !(idx === arr.length - 1 && c === ""))
 }

@@ -18,7 +18,7 @@ import {
   type BackendRunContext,
 } from "../sdk/session-context"
 import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile } from "../shared/workspace-paths"
-import { ensureWorkspace, workspaceLayout, type PlatformConfig, type WorkspaceLayout } from "../sdk/workspace"
+import { ensureWorkspace, type PlatformConfig, type WorkspaceLayout } from "../sdk/workspace"
 import { atomicWriteFileSync } from "../shared/atomic-file"
 
 interface RuntimeEntry {
@@ -294,12 +294,6 @@ export function sessionWatcher(config?: Record<string, unknown>): DiffWatcher {
   })
 }
 
-export function currentSessionContext() {
-  return requireSession(currentAgent()).context
-}
-
 export function workspaceForCurrentCall(config?: Record<string, unknown>): string {
   return runtimeFor(config).root
 }
-
-export { workspaceLayout }

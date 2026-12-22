@@ -24,5 +24,3 @@ export const Events = {
   /** payload: {runId, traceRef} */
   runCompleted: "run.completed",
 } as const
-
-export type EventName = (typeof Events)[keyof typeof Events]

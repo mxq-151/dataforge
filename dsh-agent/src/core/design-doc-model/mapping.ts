@@ -1,21 +1,13 @@
 /** 新协议实体 → 设计文档模型条目。只做确定性字段映射，不生成随机或伪造 ID。 */
-import type { EntityCommit } from "../../shared/model"
 import type {
   WarehouseDesignLayer,
   WarehouseDesignTableMapping,
   DesignDocModel,
   DesignDocItem,
-  DesignDocOpenQuestion,
 } from "@dataforge/contracts"
 import { designDocItemIdentity } from "@dataforge/contracts"
 
 export type ModelCollection = "indicators" | "cleaningRules" | "qualityRules" | "acceptanceItems" | "deliveryObjects"
-
-export interface EntityMappingResult {
-  items: Partial<Record<ModelCollection, DesignDocItem[]>>
-  openQuestions: DesignDocOpenQuestion[]
-  issues: Array<{ code: string; entityId: string; message: string }>
-}
 
 function text(value: unknown): string {
   if (value === undefined || value === null) return ""
@@ -36,88 +28,6 @@ function structuredFieldText(key: string, value: unknown): string {
   }
   if (value && typeof value === "object") return JSON.stringify(value)
   return text(value)
-}
-
-function fieldsOf(payload: Record<string, unknown>): Record<string, string> {
-  const fields: Record<string, string> = {}
-  for (const [key, value] of Object.entries(payload)) {
-    if (value === undefined || value === null) continue
-    if (typeof value === "object") {
-      if (STRUCTURED_FIELD_KEYS.has(key)) fields[key] = structuredFieldText(key, value)
-      continue
-    }
-    fields[key] = text(value)
-  }
-  return fields
-}
-
-function stableCode(entity: EntityCommit, payload: Record<string, unknown>): string {
-  const raw = text(payload.code ?? payload.ruleCode ?? payload.metricCode ?? entity.entityId)
-  return raw.replace(/[^A-Za-z0-9_.:-]/g, "_").replace(/^_+|_+$/g, "")
-}
-
-const ID_PREFIX: Record<string, string> = {
-  Metric: "metric",
-  CleaningVersion: "cleaning",
-  CleaningRule: "cleaning",
-  QualityRule: "quality",
-}
-
-function itemOf(entity: EntityCommit): DesignDocItem {
-  const payload = entity.payload ?? {}
-  const code = stableCode(entity, payload)
-  const prefix = ID_PREFIX[entity.entityType]
-  // 新提交通常尚无正式 assetId；显式 proposedId 供现有记录 mapper 识别。
-  // 已带类型前缀的实体 ID 保持原样，不重复拼接。
-  const typedId = prefix
-    ? (/^(?:metric|cleaning|quality):/i.test(entity.entityId) ? entity.entityId : `${prefix}:${entity.entityId}`)
-    : entity.entityId
-  return {
-    code,
-    ...(entity.name ?? text(payload.name) ? { name: entity.name ?? text(payload.name) } : {}),
-    ...(prefix ? { proposedId: typedId } : { assetId: typedId }),
-    docRef: entity.entityId,
-    fields: fieldsOf(payload),
-    extra: { entityType: entity.entityType, ...(entity.relations ? { relations: entity.relations } : {}) },
-  }
-}
-
-/** 同一 entityType 的确定映射；无法识别的类型进入 issues，不静默丢弃。 */
-export function mapEntitiesToDesignDocModel(entities: EntityCommit[]): EntityMappingResult {
-  const result: EntityMappingResult = { items: {}, openQuestions: [], issues: [] }
-  const add = (collection: ModelCollection, entity: EntityCommit) => {
-    ;(result.items[collection] ??= []).push(itemOf(entity))
-  }
-  for (const entity of entities) {
-    switch (entity.entityType) {
-      case "Metric": add("indicators", entity); break
-      case "CleaningVersion":
-      case "CleaningRule": add("cleaningRules", entity); break
-      case "QualityRule": add("qualityRules", entity); break
-      case "AcceptanceItem": add("acceptanceItems", entity); break
-      case "DataTask":
-      case "DeliveryObject": add("deliveryObjects", entity); break
-      case "OpenQuestion":
-        result.openQuestions.push({
-          code: stableCode(entity, entity.payload),
-          question: text(entity.payload.question ?? entity.name),
-          ...(text(entity.payload.category) ? { category: text(entity.payload.category) } : {}),
-          ...(typeof entity.payload.blocking === "boolean" ? { blocking: entity.payload.blocking } : {}),
-          ...(text(entity.payload.status) ? { status: text(entity.payload.status) } : {}),
-          ...(Array.isArray(entity.payload.affects) ? { affects: entity.payload.affects.map(text) } : {}),
-        })
-        break
-      // 表、字段、血缘等属于本体上下文，不伪装成五类设计文档条目。
-      case "SourceEntity":
-      case "SourceField":
-      case "Dimension":
-      case "LineageEdge":
-        break
-      default:
-        result.issues.push({ code: "E_DESIGN_DOC_ENTITY_UNMAPPED", entityId: entity.entityId, message: `实体类型 ${entity.entityType} 没有设计文档条目映射` })
-    }
-  }
-  return result
 }
 
 const ITEM_IDENTITY_KEYS = new Set([

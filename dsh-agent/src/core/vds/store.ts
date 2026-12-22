@@ -102,11 +102,6 @@ export class VdsStore {
     this.index = openIndexStore(opts.layout.vdsDir)
   }
 
-  /** 释放底层索引连接（SQLite）。Windows 上删除工作目录前需先调用。 */
-  close(): void {
-    this.index.close()
-  }
-
   // ── 基础读取 ─────────────────────────────────────────────────────
 
   abs(artifact: string): string {

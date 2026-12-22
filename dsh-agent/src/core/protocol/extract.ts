@@ -284,7 +284,7 @@ export function extractToEntities(store: VdsStore, opts: ExtractOptions): Extrac
     const entityId = block.entityId ?? row.cells["entityId"] ?? row.cells["table"]
     if (!entityId) continue
     if (localEntities.has(entityId)) continue // 围栏为准
-    const entityType = inferTableEntityType(opts.artifact, block.module, row.cells, opts.schemas)
+    const entityType = inferTableEntityType(block.module, row.cells, opts.schemas)
     if (!entityType) continue
     const payload: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(row.cells)) {
@@ -333,7 +333,7 @@ function extractRelations(payload: Record<string, unknown>): Record<string, stri
   return out
 }
 
-function inferTableEntityType(artifact: string, module: string, cells: Record<string, string>, schemas?: ExtractOptions["schemas"]): string | undefined {
+function inferTableEntityType(module: string, cells: Record<string, string>, schemas?: ExtractOptions["schemas"]): string | undefined {
   // 按模块推断（01 §6 骨架）
   if (/N1/.test(module) && (cells["layerCode"] || cells["table"])) return "SourceEntity"
   if (/N4/.test(module) && cells["ruleType"]) return "QualityRule"

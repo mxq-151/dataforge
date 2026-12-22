@@ -61,44 +61,11 @@ export function ensureWorkspace(root: string): WorkspaceLayout {
   return layout
 }
 
-/** 代码产物落位（00 §4 引擎维度对称；LLM 不选路径）。 */
-export function sqlArtifactPath(layout: WorkspaceLayout, engine: Engine, layer: Layer, domain: string, purpose: string): string {
-  return path.join("sql", engine, layer, `${layer}_${domain}_${purpose}.sql`)
-}
-
-export function ddlArtifactPath(layout: WorkspaceLayout, engine: Engine, layer: Layer, domain: string, subject: string): string {
-  return path.join("ddl", engine, layer, `${layer}_${domain}_${subject}.ddl.sql`)
-}
-
-export function appArtifactPath(framework: "spark-app" | "flink-app", lang: "java" | "scala" | "python", groupId: string, layer: Layer, name: string): string {
-  const ext = lang === "python" ? "py" : lang
-  const rel = path.join(framework, "src", "main", lang, ...groupId.split("."), layer, `${name}.${ext}`)
-  return rel
-}
-
-/** 插件配置：patch config → 环境变量兜底。 */
+/** 插件配置。 */
 export interface PlatformConfig {
   workspaceRoot: string
   apiHost: string
   docsAuthToken?: string
   codeAuthToken?: string
   publishVersion?: number
-}
-
-export function resolveConfig(config: Record<string, unknown> | undefined): PlatformConfig {
-  const get = (key: string, env: string, fallback?: string): string | undefined => {
-    const value = config?.[key]
-    if (typeof value === "string" && value !== "") return value
-    const fromEnv = process.env[env]
-    if (fromEnv !== undefined && fromEnv !== "") return fromEnv
-    return fallback
-  }
-  const publishRaw = config?.publishVersion ?? process.env.DF_PUBLISH_VERSION
-  return {
-    workspaceRoot: get("workspaceRoot", "DF_WORKSPACE_ROOT", process.cwd())!,
-    apiHost: get("apiHost", "DATAFORGE_API_HOST", "http://localhost:8082")!,
-    docsAuthToken: get("docsAuthToken", "DF_DOCS_AGENT_TOKEN"),
-    codeAuthToken: get("codeAuthToken", "DF_CODE_AGENT_TOKEN"),
-    publishVersion: typeof publishRaw === "number" ? publishRaw : typeof publishRaw === "string" && publishRaw !== "" ? Number(publishRaw) : undefined,
-  }
 }

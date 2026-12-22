@@ -5,7 +5,6 @@
  */
 import fs from "node:fs"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
-import type { VdsStore } from "../vds/store"
 import { resolveInsideWorkspace } from "../../shared/workspace-paths"
 
 export interface SandboxIssue {
@@ -151,10 +150,9 @@ export function staticLint(content: string): SandboxIssue[] {
   return errors
 }
 
-function readSandboxFile(store: VdsStore, root: string, file: string): string {
+function readSandboxFile(root: string, file: string): string {
   const abs = resolveInsideWorkspace(root, file)
   if (!fs.existsSync(abs)) throw new ToolFailure(ErrCodes.VDS_NOT_FOUND, `文件不存在: ${file}`)
-  void store
   return fs.readFileSync(abs, "utf8")
 }
 
@@ -162,8 +160,8 @@ function readSandboxFile(store: VdsStore, root: string, file: string): string {
  * sandbox_sqlDryrun：当前只做确定性静态 lint。
  * 尚未接入真实引擎方言执行，因此无论宿主机是否安装 CLI，都不能标记 verified=true。
  */
-export function sqlDryrun(store: VdsStore, root: string, file: string): SandboxResult {
-  const content = readSandboxFile(store, root, file)
+export function sqlDryrun(root: string, file: string): SandboxResult {
+  const content = readSandboxFile(root, file)
   const engine = engineOf(file)
   const errors = staticLint(content)
   return {
@@ -175,12 +173,12 @@ export function sqlDryrun(store: VdsStore, root: string, file: string): SandboxR
 }
 
 /** sandbox_runTest：样例执行（fixture 位于 sandbox/fixtures/）。无运行时时降级为 fixture 存在性 + lint。 */
-export function runTest(store: VdsStore, root: string, file: string, fixtureId: string): SandboxResult {
+export function runTest(root: string, file: string, fixtureId: string): SandboxResult {
   const fixture = resolveInsideWorkspace(root, `sandbox/fixtures/${fixtureId}.csv`)
   if (!fs.existsSync(fixture)) {
     return { ok: false, verified: false, warning: `fixture 不存在: sandbox/fixtures/${fixtureId}.csv`, errors: [] }
   }
-  const dryrun = sqlDryrun(store, root, file)
+  const dryrun = sqlDryrun(root, file)
   const rows = fs.readFileSync(fixture, "utf8").split("\n").filter((l) => l.trim() !== "").length - 1
   return {
     ...dryrun,
@@ -338,8 +336,8 @@ function evaluateQualityFixture(
 }
 
 /** sandbox_runDqRule：解析 sql/{engine}/quality/*.sql 的 @quality 锚点；fixture 可用时做确定性规则评估。 */
-export function runDqRule(store: VdsStore, root: string, dqFile: string, ruleId: string, fixtureId?: string): SandboxResult {
-  const content = readSandboxFile(store, root, dqFile)
+export function runDqRule(root: string, dqFile: string, ruleId: string, fixtureId?: string): SandboxResult {
+  const content = readSandboxFile(root, dqFile)
   const anchors = parseQualityAnchors(content)
   const anchor = anchors.find((item) => item.ruleCode === ruleId)
     ?? anchors.find((item) => item.ruleCode.includes(ruleId))

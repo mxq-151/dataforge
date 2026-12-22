@@ -1,7 +1,6 @@
 /** df-analyzer 插件壳：AnalyzerService + analyzer_metrics/report/fork（00 §9、§10）。 */
-import { compareReports, computeMetrics, defaultEventLogPath, forkPlan, readEventsFile, type AnalyzerMetrics } from "../../core/analyzer/metrics"
-import { defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
-import { EventLog } from "../../sdk/event-log"
+import { compareReports, computeMetrics, forkPlan, type AnalyzerMetrics } from "../../core/analyzer/metrics"
+import { defineTool, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { sessionEventLog } from "../../runtime/session-runtime"
 
@@ -49,8 +48,6 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 function ok(data: unknown) {
   return { ok: true as const, data }
 }
-
-export { readEventsFile, defaultEventLogPath }
 
 const plugin: DshPlugin = { name, inject, apply }
 export default plugin

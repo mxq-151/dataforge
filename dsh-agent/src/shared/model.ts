@@ -79,14 +79,6 @@ export interface PatchOutcome {
 
 export type VersionAuthor = "agent" | "user" | "platform"
 
-export interface VersionMeta {
-  author: VersionAuthor
-  runId?: string
-  designDocId?: string
-  /** 用户放行的 provenance 覆盖记录。 */
-  overrideApprovedBy?: string
-}
-
 export interface VersionNode {
   artifact: string
   version: number

@@ -7,12 +7,12 @@
 import { OntologyClient, type SchemaReleaseVO } from "../../core/gateway/client"
 import { lineageOf, metricDevKit, qualityKit, tableSchema } from "../../core/gateway/composite"
 import { checkReferences, validateOrchestrated } from "../../core/gateway/orchestrate"
-import { compileSchemas, loadSchemas, persistSchemas } from "../../core/gateway/schema-sync"
+import { compileSchemas } from "../../core/gateway/schema-sync"
 import type { EntityCommit } from "../../shared/model"
 import { arrayOf, bool, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import { EventLog } from "../../sdk/event-log"
 import type { DshContext, DshPlugin } from "../../sdk/types"
-import { sessionEventLog, sessionGateway, sessionStore } from "../../runtime/session-runtime"
+import { sessionGateway, sessionStore } from "../../runtime/session-runtime"
 
 function buildTools(service: OntologyGateway) {
   const client = new Proxy({} as OntologyGateway["client"], {
@@ -134,7 +134,6 @@ export const inject = ["tools", "vds"]
 
 export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const store = sessionStore(config)
-  const log = sessionEventLog(config)
   const service = sessionGateway(config)
   if (!store) throw new Error("[df-ontology-gateway] 需要 df-vds 先注册 vds 服务（inject 顺序）")
   if (typeof ctx.provide === "function") ctx.provide("ontology", service)

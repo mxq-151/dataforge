@@ -2,10 +2,9 @@
 import { VdsStore } from "../../core/vds/store"
 import type { Patch, PatchOutcome, VersionAuthor } from "../../shared/model"
 import { arrayOf, defineTool, lineRange, num, objSchema, registerTools, str } from "../../sdk/define-tool"
-import { EventLog, publishEvent } from "../../sdk/event-log"
 import type { DshContext, DshPlugin } from "../../sdk/types"
-import { canExecuteCode, canExecuteDocs, isCodeAgent, isDocsAgent } from "../../sdk/mode"
-import { sessionConfig, sessionEventLog, sessionStore, setRuntimeEventContext } from "../../runtime/session-runtime"
+import { canExecuteCode, canExecuteDocs } from "../../sdk/mode"
+import { sessionEventLog, sessionStore, setRuntimeEventContext } from "../../runtime/session-runtime"
 import { hasDataForgeRuntime, requireSession, sessionContextForAgent } from "../../sdk/session-context"
 
 const patchSchema = {
@@ -24,7 +23,7 @@ const patchSchema = {
   required: ["blockId", "op", "lineStart", "lineEnd"],
 } as const
 
-function buildTools(store: VdsStore, ctx: DshContext, log: EventLog) {
+function buildTools(store: VdsStore) {
   const runIdOf = (exec: { agent?: { name?: string } }): string | undefined =>
     typeof exec.agent?.name === "string" ? exec.agent.name : undefined
 
@@ -246,7 +245,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     return `E_TOOL_FORBIDDEN: DataForge 会话仅允许受管 vds_*/df-* 工具；原生 ${name} 不可用`
   })
 
-  const all = buildTools(store, ctx, log)
+  const all = buildTools(store)
   // patchBatch 为共享工具，但执行层会再按 artifact/file 类型复查模式。
   registerTools(ctx, all.filter((t) => !DOCS_ONLY_TOOLS.has(t.name) && !CODE_ONLY_TOOLS.has(t.name)), {
     requiresMode: "docs-or-code",

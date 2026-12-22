@@ -5,14 +5,6 @@
  */
 import type { Engine, Layer } from "../../sdk/workspace"
 
-export type TemplateId =
-  | `etl-dwd-${Engine}-sql`
-  | `etl-dws-agg-${Engine}-sql`
-  | `dq-job-${Engine}`
-  | `sync-ods-${Engine}`
-  | `etl-dwd-spark-${"java" | "scala" | "python"}`
-  | `etl-dwd-flink-${"java" | "scala" | "python"}`
-
 export interface CleaningSkeletonInput {
   entityId: string
   ruleCode?: string
@@ -335,12 +327,3 @@ export function renderSkeleton(input: SkeletonInput, engine: Engine): Skeleton {
   }
   return { file, content: lines.join("\n"), templateId }
 }
-
-export const TEMPLATE_KEYS = [
-  "etl-dwd-{engine}-sql",
-  "etl-dws-agg-{engine}-sql",
-  "dq-job-{engine}",
-  "sync-ods-{engine}",
-  "etl-dwd-spark-{java|scala|python}",
-  "etl-dwd-flink-{java|scala|python}",
-] as const

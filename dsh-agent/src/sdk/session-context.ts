@@ -24,17 +24,6 @@ onSessionRelease(({ acpSessionId, dataforgeSessionId }) => {
   }
 })
 
-/** 删除 ACP 会话绑定；只清理 dsh-home 中的临时上下文，不触碰工作区文档。 */
-export function deleteSessionContext(acpSessionId: string): void {
-  if (!acpSessionId) return
-  cache.delete(acpSessionId)
-  try {
-    fs.unlinkSync(path.join(contextHome(), sessionContextFileName(acpSessionId)))
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error
-  }
-}
-
 export interface BackendRunContext {
   apiHost?: string
   authToken?: string
@@ -74,7 +63,7 @@ function validate(raw: unknown, acpSessionId: string): DshSessionContext {
 
 export function readSessionContext(acpSessionId: string): DshSessionContext | null {
   if (!acpSessionId) return null
-  const file = path.join(contextHome(), `s-${encodeURIComponent(acpSessionId)}.json`)
+  const file = path.join(contextHome(), sessionContextFileName(acpSessionId))
   let stat: fs.Stats
   try {
     stat = fs.statSync(file)

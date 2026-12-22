@@ -1,6 +1,6 @@
-/** df-orchestrator 插件壳：发布→code 任务编排 + 缺口回流（00 §10 接缝 1/2，确定性无 LLM）。 */
+/** df-orchestrator 插件壳：发布→code 任务编排（00 §10 接缝 1，确定性无 LLM）。 */
 import { dequeueCodeTasks, enqueueCodeTasks, impactAnalysis } from "../../core/orchestrator/seam"
-import { arrayOf, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
+import { defineTool, num, objSchema, registerTools } from "../../sdk/define-tool"
 import { publishEvent } from "../../sdk/event-log"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { sessionConfig, sessionEventLog, sessionGateway, sessionStore } from "../../runtime/session-runtime"

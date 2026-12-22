@@ -19,7 +19,6 @@ import {
   mappingImplementationSql,
   parseRuleObject as parseObject,
   ruleImplementationSql,
-  ruleMappingRefs,
   ruleSqlForItem,
   extractRuleStatement,
   withRuleBusinessInputs,
@@ -28,11 +27,9 @@ import {
   type SqlRuleCollection,
 } from "@dataforge/contracts/design-doc-model/rule-sql"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
-import { sha256Text } from "./store"
 
 export {
   activeRuleEntries,
-  hasMatchingAnchor,
   itemRequiresSqlValidation,
   ruleImplementationSql,
   ruleMappingRefs,
@@ -332,15 +329,6 @@ export function currentMappingReceipt(
   return receipt.contentHash === hash ? receipt : null
 }
 
-export function isMappingReceiptCurrent(
-  collection: SqlRuleCollection,
-  item: DesignDocItem,
-  ref: RuleMappingRef,
-  context?: { dialect?: string; defaultDatabase?: string; storageEngine?: string; model?: DesignDocModel },
-): boolean {
-  return currentMappingReceipt(collection, item, ref, context) !== null
-}
-
 /** mapping.extra.sqlRuleValidation 现在按规则 code 存放，兼容旧的单回执形状。 */
 export function withMappingValidationReceipt<T extends Record<string, unknown>>(
   mapping: T,
@@ -621,8 +609,4 @@ export function withValidationReceipt(
       sqlRuleValidation: receipt as unknown as Record<string, unknown>,
     },
   }
-}
-
-export function sqlRuleIssuesSignature(issues: SqlRuleValidationIssue[]): string {
-  return sha256Text(JSON.stringify(issues.map(issue => [issue.code, issue.collection, issue.itemRef, issue.field, issue.message])))
 }

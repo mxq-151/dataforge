@@ -21,7 +21,3 @@ export function currentAgent(): AgentLike | undefined {
 export function agentSessionId(agent: AgentLike | undefined): string {
   return String(agent?.session?.header?.id ?? agent?.session?.id ?? agent?.id ?? "")
 }
-
-export function agentCwd(agent: AgentLike | undefined): string | undefined {
-  return agent?.session?.header?.cwd
-}

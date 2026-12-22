@@ -33,10 +33,6 @@ export function commentPrefixOf(file: string): string {
   return "--"
 }
 
-const ANCHOR_ENTITY = /@entity:\s*(\S+)/
-const ANCHOR_PUBLISH = /@publish:\s*(\d+)/
-const ANCHOR_QUALITY = /@quality:\s*(.+)$/
-
 export function parseCode(artifact: string, content: string): ParsedCode {
   const lines = content.split("\n")
   const prefix = commentPrefixOf(artifact)
