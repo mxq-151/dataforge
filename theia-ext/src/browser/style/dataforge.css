@@ -2249,6 +2249,14 @@ body.df-macos-titlebar #df-titlebar {
   min-width: 200px;
 }
 
+/* 折叠态（向左缩进）必须豁免上面的 min-width：
+   否则 min-width: 200px 会压过 AIPanel.css 中 --collapsed 的 width: 28px，
+   窄条被撑成 200px 宽的空白区（折叠后右侧留大片空白）。
+   同优先级、写在后面即可覆盖，折叠后真正收起为 28px 竖条。 */
+.df-widget--data-explore .ai-panel-wrapper--collapsed {
+  min-width: 0;
+}
+
 .df-widget--data-explore .de-editor {
   flex: 5;
   min-width: 0;
