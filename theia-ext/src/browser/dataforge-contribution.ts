@@ -404,14 +404,27 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
    */
   protected async hideElectronMenuBar(): Promise<void> {
     const hasElectronBridge = !!(window as unknown as { electronTheiaCore?: unknown }).electronTheiaCore;
-    const applied = await applyElectronMenuBarPolicy(
-      this.preferenceService,
-      PreferenceScope.Session,
-      hasElectronBridge,
-      navigator.userAgent
-    );
-    if (applied) {
-      console.log('[dataforge] 已隐藏桌面端菜单栏（window.menuBarVisibility=hidden）');
+    if (!hasElectronBridge) {
+      return;
+    }
+    try {
+      // PreferenceServiceImpl 的 providers（含 Session）在 postConstruct 中异步初始化；
+      // Electron 下 User/Workspace provider 走远程文件系统，就绪晚于 onStart 时
+      // preferenceService.set 会抛 "Unable to write to Session Settings"，
+      // 中断整个 DataforgeContribution.onStart，导致界面退化成 Theia 原生界面。
+      await this.preferenceService.ready;
+      const applied = await applyElectronMenuBarPolicy(
+        this.preferenceService,
+        PreferenceScope.Session,
+        hasElectronBridge,
+        navigator.userAgent
+      );
+      if (applied) {
+        console.log('[dataforge] 已隐藏桌面端菜单栏（window.menuBarVisibility=hidden）');
+      }
+    } catch (error) {
+      // 隐藏菜单栏只是外观优化，失败不能阻断活动栏、登录与项目列表等初始化
+      console.warn('[dataforge] 隐藏桌面端菜单栏失败（忽略）', error);
     }
   }
 

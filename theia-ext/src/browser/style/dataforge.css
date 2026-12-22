@@ -2197,6 +2197,13 @@ body.df-macos-titlebar #df-titlebar {
   height: 100% !important;
 }
 
+/* 开发助手对话折叠（向左缩进）态：Theia 的 .lm-DockPanel-widget 默认 min-width: 100px，
+   会把左栏内容区钳制在 100px，28px 窄条右侧留下约 72px 空白（与数据探索折叠后残留
+   200px 空白同源）。折叠时豁免该最小宽度，让左栏真正收窄到「活动栏 48 + 窄条 28」。 */
+#theia-left-side-panel .df-widget--chat--collapsed {
+  min-width: 0;
+}
+
 .lm-TabBar.theia-app-main {
   display: none !important;
 }
