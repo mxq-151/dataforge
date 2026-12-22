@@ -52,6 +52,8 @@ const AIPanel: React.FC<AIPanelProps> = ({
   moduleId,
   pinnedTaskType,
   embedded,
+  allowCollapse,
+  onCollapsedChange,
   connecting
 }) => {
   const {
@@ -234,8 +236,16 @@ const AIPanel: React.FC<AIPanelProps> = ({
     });
   }, [collapsedKey]);
 
-  // 嵌入模式（Theia 侧栏）没有折叠语义：即使历史 localStorage 残留 collapsed=true 也不生效
-  const effectiveCollapsed = collapsed && !embedded;
+  // 折叠语义：独立模式默认可折叠；嵌入模式（浮层）默认没有折叠语义——
+  // 即使历史 localStorage 残留 collapsed=true 也不生效；
+  // 显式传入 allowCollapse 的嵌入宿主（开发助手侧栏）除外，折叠后由宿主收窄外部容器。
+  const collapsible = allowCollapse ?? !embedded;
+  const effectiveCollapsed = collapsed && collapsible;
+
+  // 折叠状态变化（含挂载初值）通知宿主，供其调整外部布局（如 Theia 侧栏宽度）
+  useEffect(() => {
+    onCollapsedChange?.(effectiveCollapsed);
+  }, [effectiveCollapsed, onCollapsedChange]);
 
   // ── 回滚后用户消息回显到输入框 ──
   // 仅当输入框为空时，将回滚目标用户消息的文本预填到输入框（nonce 触发 ChatInput effect）
@@ -411,8 +421,8 @@ const AIPanel: React.FC<AIPanelProps> = ({
 
         {/* 「向左缩进 / 展开」按钮：独立绝对定位到面板右上角（不挤进头部 inline 流）。
             折叠态下位置改到窄条垂直居中，作为展开面板的唯一入口。
-            嵌入模式（浮层）没有折叠语义，不渲染该按钮。 */}
-        {!embedded && (
+            浮层嵌入模式没有折叠语义不渲染；开发助手侧栏通过 allowCollapse 开启。 */}
+        {collapsible && (
           <button
             type="button"
             className="ai-panel__collapse-btn"

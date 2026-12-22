@@ -20,6 +20,8 @@ export interface AgentChatHostProps {
   workingDirectory: string;
   onLog: (entry: LogEntry) => void;
   onOpenFile?: (path: string) => void;
+  /** 折叠状态变化透传（ChatWidget 据此收窄/恢复 Theia 左栏宽度） */
+  onCollapsedChange?: (collapsed: boolean) => void;
 }
 
 function nowTime(): string {
@@ -32,7 +34,7 @@ function nowTime(): string {
  * 引擎启动、切换、会话与流式事件统一由归一化 Agent 网关负责。
  * 后端 4098 网关负责（见 src/node/agent）。这里只负责把视图模型交给 AIPanel。
  */
-export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workingDirectory, onLog, onOpenFile }) => {
+export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workingDirectory, onLog, onOpenFile, onCollapsedChange }) => {
   const [attempt, setAttempt] = React.useState(0);
   const { user } = useAuth();
   const config = React.useMemo<AgentUiConfig>(() => readAgentConfig(), []);
@@ -45,6 +47,7 @@ export const AgentChatHost: React.FC<AgentChatHostProps> = ({ project, workingDi
       workingDirectory={workingDirectory}
       onLog={onLog}
       onOpenFile={onOpenFile}
+      onCollapsedChange={onCollapsedChange}
       onRetry={() => setAttempt(value => value + 1)}
     />
   );
@@ -56,8 +59,9 @@ const AgentChatPanel: React.FC<{
   workingDirectory: string;
   onLog: (entry: LogEntry) => void;
   onOpenFile?: (path: string) => void;
+  onCollapsedChange?: (collapsed: boolean) => void;
   onRetry: () => void;
-}> = ({ config, project, workingDirectory, onLog, onOpenFile, onRetry }) => {
+}> = ({ config, project, workingDirectory, onLog, onOpenFile, onCollapsedChange, onRetry }) => {
   const chatBackend = useAgentChatClient({
     config,
     moduleId: DEV_ASSISTANT_MODULE_ID,
@@ -104,6 +108,8 @@ const AgentChatPanel: React.FC<{
       moduleId={DEV_ASSISTANT_MODULE_ID}
       projectId={project.code}
       embedded
+      allowCollapse
+      onCollapsedChange={onCollapsedChange}
       connecting={chatBackend.starting && !chatBackend.connected}
       onOpenFile={onOpenFile}
     />

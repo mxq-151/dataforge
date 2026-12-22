@@ -28,6 +28,14 @@ export interface AIPanelProps {
   pinnedTaskType?: string;
   /** 嵌入模式（浮层内使用）：占满父容器宽度，隐藏折叠与拖拽手柄 */
   embedded?: boolean;
+  /**
+   * 允许折叠（向左缩进）。默认仅独立模式（非 embedded）可折叠；
+   * 嵌入模式下需要折叠时显式传入 true（如开发助手侧栏）——
+   * 面板收起为 28px 窄条，外部容器宽度由宿主通过 onCollapsedChange 自行调整。
+   */
+  allowCollapse?: boolean;
+  /** 折叠状态变化（含挂载时的初始状态）：宿主据此收窄/恢复外部容器（如 Theia 侧栏宽度） */
+  onCollapsedChange?: (collapsed: boolean) => void;
   /** 引擎仍在连接中：面板先渲染，仅提示连接进度并禁用发送。 */
   connecting?: boolean;
 }

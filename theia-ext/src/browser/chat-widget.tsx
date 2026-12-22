@@ -6,7 +6,7 @@ import { URI } from '@theia/core/lib/common/uri';
 import { EditorManager } from '@theia/editor/lib/browser/editor-manager';
 import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { DataforgeService } from './dataforge-service';
-import { CHAT_WIDGET_ID } from './widget-ids';
+import { CHAT_WIDGET_ID, CHAT_COLLAPSED_LEFT_WIDTH, CHAT_DEFAULT_LEFT_WIDTH } from './widget-ids';
 import { ProjectInfo } from './dataforge/types/project';
 import type { LogEntry } from './mock-data';
 import { trace } from './dataforge-tab-trace';
@@ -29,6 +29,12 @@ export class ChatWidget extends ReactWidget {
   protected readonly shell: ApplicationShell;
 
   protected project: ProjectInfo | undefined;
+
+  /** AIPanel 当前折叠态（onCollapsedChange 回报，含挂载初值） */
+  protected chatCollapsed = false;
+
+  /** 折叠前记录的左栏展开宽度，展开时恢复 */
+  protected lastExpandedLeftWidth = CHAT_DEFAULT_LEFT_WIDTH;
 
   /**
    * 上一次渲染使用的对话目录（= 项目根；项目未解析完成时为 undefined）。
@@ -75,6 +81,17 @@ export class ChatWidget extends ReactWidget {
     );
     this.project = this.service.selectedProject;
     this.lastChatRoot = this.chatWorkingDirectory();
+    // 折叠态下切换左栏视图：切回开发助手重新收窄，切到其他视图恢复展开宽度。
+    // 依赖 Theia activate → currentTitle 赋值（同步触发本信号，此时 dockPanel 尚未显示）
+    // → refresh() 的顺序：此时 resize 只会写入 lastPanelSize，由 refresh 按它展开。
+    // 与 DataforgeContribution 的活动栏监听一致：应用生命周期信号，随应用退出释放。
+    this.shell.leftPanelHandler.tabBar.currentChanged.connect((_, args) => {
+      if (!this.chatCollapsed) {
+        return;
+      }
+      const currentId = args.currentTitle ? args.currentTitle.owner.id : undefined;
+      this.resizeLeftPanel(currentId === CHAT_WIDGET_ID ? CHAT_COLLAPSED_LEFT_WIDTH : this.lastExpandedLeftWidth);
+    });
     this.update();
   }
 
@@ -82,6 +99,45 @@ export class ChatWidget extends ReactWidget {
   protected appendLog = (entry: LogEntry): void => {
     this.service.appendLog(entry);
   };
+
+  /**
+   * AIPanel 折叠状态变化（含挂载初值）：
+   * 折叠 → 把 Theia 左栏收窄为「活动栏 + 对话窄条」，展开 → 恢复之前的展开宽度。
+   * 收窄仅在开发助手是左栏当前视图时执行，避免影响其他侧栏视图；
+   * 仅处理「折叠 ↔ 展开」的实际变化，挂载/重渲染时不重置用户调好的宽度。
+   */
+  protected handleChatCollapsedChange = (collapsed: boolean): void => {
+    const wasCollapsed = this.chatCollapsed;
+    this.chatCollapsed = collapsed;
+    this.service.setChatCollapsed(collapsed);
+    if (collapsed) {
+      this.captureLeftPanelWidth();
+      if (this.isChatCurrent()) {
+        this.resizeLeftPanel(CHAT_COLLAPSED_LEFT_WIDTH);
+      }
+    } else if (wasCollapsed) {
+      this.resizeLeftPanel(this.lastExpandedLeftWidth);
+    }
+  };
+
+  /** 开发助手是否为左栏当前视图 */
+  protected isChatCurrent(): boolean {
+    const current = this.shell.leftPanelHandler.tabBar.currentTitle;
+    return !!current && current.owner.id === CHAT_WIDGET_ID;
+  }
+
+  /** 记录当前左栏宽度作为展开宽度（低于折叠总宽说明已处于窄条态，忽略） */
+  protected captureLeftPanelWidth(): void {
+    const left = document.getElementById('theia-left-content-panel');
+    const width = left ? Math.round(left.getBoundingClientRect().width) : 0;
+    if (width > CHAT_COLLAPSED_LEFT_WIDTH) {
+      this.lastExpandedLeftWidth = width;
+    }
+  }
+
+  protected resizeLeftPanel(width: number): void {
+    this.shell.leftPanelHandler.resize(width);
+  }
 
   /**
    * 这里不再驱动主区导航：
@@ -144,6 +200,7 @@ export class ChatWidget extends ReactWidget {
             workingDirectory={workingDirectory}
             onLog={this.appendLog}
             onOpenFile={this.openFile}
+            onCollapsedChange={this.handleChatCollapsedChange}
           />
         </DataSourceProvider>
       </DataforgeModuleHost>

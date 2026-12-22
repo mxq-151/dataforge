@@ -40,6 +40,9 @@ export class DataforgeService {
   protected readonly chrome: ShellChrome;
   protected readonly pageNavigator: PageNavigator;
 
+  /** 开发助手对话面板折叠态（ChatWidget 回报；ShellChrome 恢复工作页时据此决定左栏宽度） */
+  protected chatPanelCollapsed = false;
+
   constructor(
     @inject(ApplicationShell) protected readonly shell: ApplicationShell,
     @inject(WidgetManager) protected readonly widgetManager: WidgetManager,
@@ -51,6 +54,7 @@ export class DataforgeService {
       getProject: () => this.currentProject,
       snap: extra => this.snap(extra),
       isCurrentNavigation: token => this.pageNavigator.isCurrentNavigation(token),
+      isChatCollapsed: () => this.chatPanelCollapsed,
       onBackToProjectList: () => {
         void this.showProjectList();
       },
@@ -100,6 +104,14 @@ export class DataforgeService {
 
   get selectedProject(): ProjectInfo | undefined {
     return this.currentProject;
+  }
+
+  isChatCollapsed(): boolean {
+    return this.chatPanelCollapsed;
+  }
+
+  setChatCollapsed(collapsed: boolean): void {
+    this.chatPanelCollapsed = collapsed;
   }
 
   appendLog(entry: LogEntry): void {

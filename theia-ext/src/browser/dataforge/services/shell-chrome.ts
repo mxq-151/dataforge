@@ -7,7 +7,7 @@ import type { WidgetManager } from '@theia/core/lib/browser/widget-manager';
 import { MessageLoop } from '@theia/core/shared/@lumino/messaging';
 import { BoxPanel, Widget } from '@theia/core/shared/@lumino/widgets';
 import type { ProjectInfo } from '../types/project';
-import { CHAT_WIDGET_ID, FILE_BROWSER_WIDGET_ID, OUTPUT_WIDGET_ID } from '../../widget-ids';
+import { CHAT_WIDGET_ID, FILE_BROWSER_WIDGET_ID, OUTPUT_WIDGET_ID, CHAT_COLLAPSED_LEFT_WIDTH } from '../../widget-ids';
 import { isMarkdownDocumentWidgetId } from '../editor/markdown-document-ids';
 import { trace } from '../../dataforge-tab-trace';
 
@@ -23,6 +23,8 @@ export interface ShellChromeHost {
   getProject(): ProjectInfo | undefined;
   snap(extra?: Record<string, unknown>): Record<string, unknown>;
   isCurrentNavigation(token: number): boolean;
+  /** 开发助手对话面板是否处于折叠（窄条）态 */
+  isChatCollapsed(): boolean;
   onBackToProjectList(): void;
   onReloadFileTree(): void;
 }
@@ -72,7 +74,10 @@ export class ShellChrome {
     const state = this.workspaceView;
     this.activateChatSidebar();
     if (state.leftExpanded) {
-      this.shell.leftPanelHandler.resize(state.leftWidth);
+      // 开发助手对话处于折叠（窄条）态时，恢复到窄条宽度而不是页面隐藏前的普通宽度，
+      // 否则会出现「宽侧栏 + 28px 窄条」的大片空白
+      const leftWidth = this.host.isChatCollapsed() ? CHAT_COLLAPSED_LEFT_WIDTH : state.leftWidth;
+      this.shell.leftPanelHandler.resize(leftWidth);
     }
 
     const output = await this.widgetManager.getOrCreateWidget(OUTPUT_WIDGET_ID);

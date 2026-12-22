@@ -11,6 +11,15 @@ export interface SideEntry {
   icon: string;
 }
 
+/** 开发助手对话折叠（向左缩进）窄条宽度，与 AIPanel.css 的 .ai-panel-wrapper--collapsed 保持一致 */
+export const CHAT_COLLAPSED_STRIP_WIDTH = 28;
+
+/** 开发助手折叠态左栏总宽 = 活动栏(48px) + 对话窄条(28px) */
+export const CHAT_COLLAPSED_LEFT_WIDTH = 48 + CHAT_COLLAPSED_STRIP_WIDTH;
+
+/** 开发助手展开态默认左栏宽度（与 ShellChrome.workspaceView.leftWidth 默认值一致） */
+export const CHAT_DEFAULT_LEFT_WIDTH = 390;
+
 /** 左侧活动栏的一级入口（除开发助手外的模块仅做占位，用于还原图标栏） */
 export const SIDE_ENTRIES: SideEntry[] = [
   { id: CHAT_WIDGET_ID, label: '开发助手', icon: 'comment-discussion' },
