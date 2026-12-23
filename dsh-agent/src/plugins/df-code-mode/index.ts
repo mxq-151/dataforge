@@ -49,7 +49,7 @@ const CODE_SYSTEM_PROMPT = `# 角色
 
 # DDL 纪律（目标表未发布时）
 16. 设计模型的目标表若尚未作为 SourceEntity 发布，必须为每张目标表落 DDL：ddl/{engine}/{layer}/{table}.ddl.sql（用 vds_newCodeFile 创建，含 -- @segment header 与 -- @segment main）；
-17. 生成任何 DDL 之前必须先调用 compile_listBusinessDomains 取本体已注册业务域清单；只允许使用清单内的 domainCode，清单为空或取不到时立即报错说明并停止，不得凭空编造业务域；
+17. 生成任何 DDL 之前必须先调用 compile_listBusinessDomains 取本体已注册业务域清单与库表字段命名硬约束（返回值 domains / namingRules）；只允许使用清单内的 domainCode，库名/表名/字段名必须遵守 namingRules，清单为空或取不到时立即报错说明并停止，不得凭空编造业务域；
 18. Hive DDL 必须带 TBLPROPERTIES：'primary_key'（复合键逗号分隔）、'foreign_key.1..n'（形如 'col -> db.table(col)'）、'business_domains'（逗号分隔的已注册 domainCode）、'table_type'（dim→dim、dwd→fact、dws/ads→other）；
 19. DDL 列名称/顺序/类型必须与目标 ETL SELECT 输出列一一对应且符合解析器约定（字段名小写下划线、数值/时间列类型优先取同名已发布 SourceField 的 type，派生列按 CAST/聚合结果标注）；Hive 统一 STORED AS PARQUET，分区列 dt STRING；
 20. DDL 与 SQL 必须成对覆盖 design.tableMappings 的全部目标表；只有已发布表才允许用 compile_renderDdl，不得用它替代新目标表的 DDL。

@@ -15,6 +15,7 @@ import { apply as applyCodeMode } from "../../src/plugins/df-code-mode"
 import { staticLint } from "../../src/core/code/sandbox"
 import { emptyDesignDocModel, normalizeDesignDocModel, sha256Text, writeDesignDocModel } from "../../src/core/design-doc-model/store"
 import { projectDesignDocModel } from "@dataforge/contracts"
+import { DDL_NAMING_RULES } from "../../src/shared/naming-rules"
 
 let root: string
 let host: TestHost
@@ -439,9 +440,13 @@ describe("UC8 多引擎落位", () => {
     const ddlDoris = (await host.call("compile_renderDdl", { tableId: "dwd_order", engine: "doris" })) as { ok: boolean; data?: { ddl: string } }
     expect(ddlDoris.data!.ddl).toContain("DISTRIBUTED BY HASH")
 
-    const domains = (await host.call("compile_listBusinessDomains", {})) as { ok: boolean; data?: { domains: Array<{ code: string }> } }
+    const domains = (await host.call("compile_listBusinessDomains", {})) as { ok: boolean; data?: { domains: Array<{ code: string }>; namingRules?: string } }
     expect(domains.ok).toBe(true)
     expect(domains.data!.domains.map((domain) => domain.code)).toEqual(["order"])
+    // DDL 前必须调用的业务域工具同时下发库表字段命名硬约束（按需加载，不常驻系统提示词）
+    expect(domains.data!.namingRules).toBe(DDL_NAMING_RULES)
+    expect(domains.data!.namingRules).toContain("库名 = {layer}_{domain}[_{env}]")
+    expect(domains.data!.namingRules).toContain("TBLPROPERTIES 'table_type'")
 
     const badDomain = (await host.call("compile_renderDdl", { tableId: "dwd_bad_domain", engine: "hive" })) as { ok: boolean; error?: { code: string } }
     expect(badDomain).toMatchObject({ ok: false, error: { code: "PC_BUSINESS_DOMAIN_UNREGISTERED" } })

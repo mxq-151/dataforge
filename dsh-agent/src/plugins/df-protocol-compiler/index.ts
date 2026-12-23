@@ -11,6 +11,7 @@ import type { OntologyClient, OntologyEntityVO } from "../../core/gateway/client
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { arrayOf, defineTool, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
+import { DDL_NAMING_RULES } from "../../shared/naming-rules"
 import { sessionCompile, sessionGateway, sessionStore } from "../../runtime/session-runtime"
 import type { Engine } from "../../sdk/workspace"
 
@@ -148,12 +149,12 @@ function buildTools(service: CompileService, gateway: import("../df-ontology-gat
     }),
     defineTool<{ publishVersion?: number }>({
       name: "compile_listBusinessDomains",
-      description: "查询本体已注册业务域清单（生成 DDL 前必须先查；只允许使用清单内的 domainCode）",
+      description: "查询本体已注册业务域清单与库表字段命名硬约束（生成 DDL 前必须先调用；只允许使用清单内的 domainCode，返回值 namingRules 为创建 DDL 时必须遵守的命名规范）",
       parameters: objSchema({ publishVersion: { type: "number" } }, []),
       concurrencySafe: true,
       execute: async (args) => {
         const { domains, publishVersion } = await fetchRegisteredDomains(args.publishVersion)
-        return ok({ domains, publishVersion })
+        return ok({ domains, publishVersion, namingRules: DDL_NAMING_RULES })
       },
     }),
     defineTool<{ tableId: string; engine: string }>({

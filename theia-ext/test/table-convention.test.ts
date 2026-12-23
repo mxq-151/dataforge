@@ -3,7 +3,7 @@
  *
  * 口径必须与后端 com.bigdata.common.metadata.TableNameConventionParser 完全一致
  * （资产管理三类本体资产页签的「按域划分」与资产概况 byDomain 共用这一域来源）：
- * - 表名 `{分层}_{业务域}_{实体}_{周期}`；
+ * - 表名 `{分层}_{业务域}_{维度}_{指标主题}_{周期}`；
  * - 分层集合 {ods,dwd,dws,ads,dim,dqc,tmp}，周期集合 {d,h,w,m,y,r,f}；
  * - 域正则 ^[a-z][a-z0-9]{1,31}$；
  * - 分组场景只看 domainCode 非空（parsed 与否不影响归属域）。
@@ -34,6 +34,15 @@ describe('表名规范解析', () => {
     assert.equal(parsed.layerCode, 'dws');
     assert.equal(parsed.domainCode, 'payment');
     assert.equal(parsed.entityDesc, 'refund_rate');
+    assert.equal(parsed.refreshCycle, 'd');
+    assert.equal(parsed.parsed, true);
+  });
+
+  test('维度段与指标主题段：dws_olist_cust_region_order_delivery_review_d', () => {
+    const parsed = parseTableName('dws_olist_cust_region_order_delivery_review_d');
+    assert.equal(parsed.layerCode, 'dws');
+    assert.equal(parsed.domainCode, 'olist');
+    assert.equal(parsed.entityDesc, 'cust_region_order_delivery_review');
     assert.equal(parsed.refreshCycle, 'd');
     assert.equal(parsed.parsed, true);
   });
