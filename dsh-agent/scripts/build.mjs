@@ -1,7 +1,7 @@
 /** 逐插件 esbuild 打包（bundle，minify 关）：dist/plugins/<id>/index.mjs。
- * 运行时依赖（cordis/cosmokit/yaml/ajv）全部打入，与 dataforge dsh-plugins 产物同构
+ * 运行时依赖（cordis/cosmokit/yaml）全部打入，与 dataforge dsh-plugins 产物同构
  * （cordis-plugin-loader 按 file://…/index.mjs 加载，入口导出 name/inject/apply）。
- * 依赖：node_modules 中的 ajv/yaml；@deepseek-ai/cordis 等仅类型引用（sdk 层消费子集），
+ * 依赖：node_modules 中的 yaml；@deepseek-ai/cordis 等仅类型引用（sdk 层消费子集），
  * 不打入运行时（插件在 dsh 进程内运行，宿主提供能力）。
  */
 import { build } from "esbuild"

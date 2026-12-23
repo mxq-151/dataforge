@@ -60,22 +60,6 @@ function startMock(): Promise<string> {
         const ids = (body as { entityIds: string[] }).entityIds
         return env({ exists: ids })
       }
-      if (p === "/api/ontology/v2/releases/schema/latest") {
-        return env({
-          releaseVersion: "v1.23",
-          vocabulary: {
-            entityClasses: [
-              { name: "Metric", label: "指标", relations: ["usesCleaning"] },
-              { name: "CleaningVersion", label: "清洗版本" },
-              { name: "SourceEntity", label: "表" },
-              { name: "SourceField", label: "字段" },
-            ],
-            relations: [],
-            vocabularies: {},
-          },
-          constraints: [],
-        })
-      }
       res.writeHead(404)
       res.end(JSON.stringify({ code: 404, message: "nf" }))
     })
@@ -94,8 +78,6 @@ beforeAll(async () => {
   applyGateway(host, config)
   applyCompiler(host, config)
   applyDocsMode(host, config)
-  // schema 同步是异步 fire-and-forget；等一轮让其落缓存
-  await new Promise((r) => setTimeout(r, 50))
 })
 
 afterAll(() => {

@@ -3,7 +3,6 @@ import path from "node:path"
 import fs from "node:fs"
 import { VdsStore } from "../core/vds/store"
 import { OntologyClient } from "../core/gateway/client"
-import { compileSchemas, loadSchemas, persistSchemas, type CompiledSchemaSet } from "../core/gateway/schema-sync"
 import { extractToEntities, loadLayerCodes, type ExtractResult } from "../core/protocol/extract"
 import { DiffWatcher } from "../core/watcher/watcher"
 import { EventLog, publishEvent } from "../sdk/event-log"
@@ -54,10 +53,8 @@ export class SessionRuntime {
   private readonly config?: Record<string, unknown>
   readonly log: EventLog
   readonly store: VdsStore
-  schemas?: CompiledSchemaSet
   private _publishVersion?: number
   watcher?: DiffWatcher
-  private schemaSync?: Promise<void>
 
   constructor(root: string, config?: Record<string, unknown>, private readonly stateKey = "workspace") {
     this.config = config
@@ -68,11 +65,6 @@ export class SessionRuntime {
       layout: this.layout,
       onEvent: (event) => publishEvent(eventContext, this.log, { type: event.type, ...event.payload }),
     })
-    try {
-      this.schemas = loadSchemas(this.layout.schemaCache)
-    } catch {
-      this.schemas = undefined
-    }
     assertSafeWorkspaceDirectory(this.root, ".vds/sessions")
     const safeKey = this.stateKey.replace(/[^A-Za-z0-9_.:-]/g, "_")
     const pinFile = assertSafeWorkspaceFile(this.root, `.vds/sessions/${safeKey}.publish.json`)
@@ -108,34 +100,13 @@ export class SessionRuntime {
     const backend = await this.backend()
     if (backend.publishVersion !== undefined) this.publishVersion = backend.publishVersion
     const client = new OntologyClient({ apiHost: backend.apiHost ?? "http://localhost:8082", authToken: backend.authToken })
-    void this.syncSchemas(client)
     return client
-  }
-
-  async syncSchemas(client?: OntologyClient): Promise<void> {
-    if (this.schemaSync) return this.schemaSync
-    this.schemaSync = (async () => {
-      try {
-        const actual = client ?? await this.client()
-        const release = await actual.schemaLatest()
-        this.schemas = compileSchemas(release)
-        persistSchemas(this.layout.schemaCache, this.schemas)
-      } catch {
-        try {
-          this.schemas = loadSchemas(this.layout.schemaCache)
-        } catch {
-          // 无缓存时由具体工具返回后端/校验问题。
-        }
-      }
-    })()
-    return this.schemaSync
   }
 
   extract(artifact: string, module?: string): ExtractResult {
     return extractToEntities(this.store, {
       artifact,
       module,
-      schemas: this.schemas,
       layerCodes: loadLayerCodes(this.layout.ontologyCache),
     })
   }
@@ -271,15 +242,12 @@ export function sessionGateway(config?: Record<string, unknown>): import("../plu
     ctx: eventContext,
     log: staticLog,
     cacheDir: ".ontology-cache",
-    schemas: undefined,
     publishVersion: undefined,
-    syncSchema: async () => runtimeFor(config).syncSchemas(),
   } as unknown as import("../plugins/df-ontology-gateway").OntologyGateway
   Object.defineProperties(gateway, {
     store: { configurable: true, enumerable: true, get() { return runtimeFor(config).store } },
     log: { configurable: true, enumerable: true, get() { return runtimeFor(config).log } },
     cacheDir: { configurable: true, enumerable: true, get() { return runtimeFor(config).layout.ontologyCache } },
-    schemas: { configurable: true, enumerable: true, get() { return runtimeFor(config).schemas } },
     publishVersion: { configurable: true, enumerable: true, get() { return runtimeFor(config).publishVersion } },
   })
   return gateway

@@ -1,7 +1,7 @@
 /** df-protocol-compiler 插件壳：CompileService + struct_draft / compile_* 工具（00 §7、§10）。
  *
  * 「本体面前没有裸文本」：LLM 产出与用户手改都经同一确定性管线
- * （切块 → YAML → ajv → 本地语义 → EntityCommit）；struct_draft 反方向
+ * （切块 → YAML → 本地语义 → EntityCommit）；struct_draft 反方向
  * 生成即合法（对象 → YAML 围栏 patch）。
  */
 import type { ExtractResult } from "../../core/protocol/extract"
@@ -108,7 +108,7 @@ function buildTools(service: CompileService, gateway: import("../df-ontology-gat
     defineTool<{ entityType: string; entityId: string; payload: Record<string, unknown>; relations?: Record<string, string | string[]> }>({
       name: "struct_draft",
       description:
-        "生成即合法的结构化草稿：对象 → 确定性 YAML 围栏 patch（写入或更新 df-entity 围栏块）。参数 schema 由 schema 同步器编译，function calling 层即受约束",
+        "生成即合法的结构化草稿：对象 → 确定性 YAML 围栏 patch（写入或更新 df-entity 围栏块）",
       parameters: objSchema(
         {
           entityType: str,
@@ -134,14 +134,14 @@ function buildTools(service: CompileService, gateway: import("../df-ontology-gat
     }),
     defineTool<{ artifact: string; module?: string }>({
       name: "compile_extractToEntities",
-      description: "文档块 → EntityCommit[]（确定性管线：YAML/表格 → schema → 本地语义 → 映射）",
+      description: "文档块 → EntityCommit[]（确定性管线：YAML/表格 → 本地语义 → 映射）",
       parameters: objSchema({ artifact: str, module: str }, ["artifact"]),
       concurrencySafe: true,
       execute: (args) => ok(service.extract(args.artifact, args.module)),
     }),
     defineTool<{ artifact: string; module?: string }>({
       name: "compile_validateLocal",
-      description: "本地校验（schema + formula + 分层闭合预检），不发远端",
+      description: "本地校验（formula + 分层闭合预检），不发远端",
       parameters: objSchema({ artifact: str, module: str }, ["artifact"]),
       concurrencySafe: true,
       execute: (args) => ok(service.validateLocal(args.artifact, args.module)),

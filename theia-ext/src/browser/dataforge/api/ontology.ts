@@ -5,13 +5,12 @@
  * - 已发布资源：`/api/ontology/v2/assets/published`（entityType 支持逗号分隔多类型 + offset/limit，
  *   includePayload 直接带回 `{ payload, relations }` 内容）；
  * - 全局发布：`/api/ontology/v2/releases/current|pending|precheck|versions`，执行发布为
- *   `POST /api/ontology/v2/releases`，投影重试为 `POST /releases/{version}/projection`；
- * - Ontology 词表/SHACL：`/api/ontology/v2/releases/schema/latest`。
+ *   `POST /api/ontology/v2/releases`，投影重试为 `POST /releases/{version}/projection`。
  * - 工作区草稿/审批读面属于 `/assets`，与本模块的不可变发布读面严格区分。
  * - 统一信封：`{ code, message, data, meta? }`，业务失败由 request 抛出 ApiError。
  */
 
-import { envelopeRequest, resultRequest } from './envelope';
+import { resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
 
 export type { OntologyMeta, OntologyError } from './envelope';
@@ -38,41 +37,6 @@ export interface AssetDetailVO {
   payload: Record<string, unknown>;
   relations: Record<string, string | string[]> | null;
   fields: AssetFieldVO[];
-}
-
-export interface SchemaReleaseVocabulary {
-  releaseVersion: string;
-  description?: string;
-  /**
-   * 实体类清单。v1.5 起含 `abstract: true` 的抽象父类（Rule / RuleContainer），
-   * 只用于关系 domain/range 的类层次，**不计入实体数**（口径与后端 entityClassCount 一致）。
-   */
-  entityClasses: Array<{ name: string; label?: string; relations?: string[]; abstract?: boolean }>;
-  /** v1.5 起 relations 允许 `domains[]`（如 hasRule 的双容器 domain），与单值 `domain` 二选一。 */
-  relations: Array<{ name: string; domain?: string; domains?: string[]; range?: string; multiValued?: boolean }>;
-  vocabularies: Record<string, unknown>;
-}
-
-export interface SchemaReleaseConstraints {
-  releaseVersion: string;
-  description?: string;
-  shapes: Array<{
-    targetClass: string;
-    properties: Array<{ path: string; required?: boolean; enum?: string[]; minCount?: number }>;
-  }>;
-}
-
-export interface SchemaReleaseVO {
-  releaseVersion: string;
-  checksumSha256: string;
-  entityClassCount: number;
-  relationCount: number;
-  status: string;
-  signature?: string;
-  signatureAlg?: string;
-  publishedAt: string;
-  vocabulary: SchemaReleaseVocabulary | null;
-  constraints: SchemaReleaseConstraints | null;
 }
 
 /** 当前/历史发布版摘要（/v2/publish/current、/v2/publish/**）。 */
@@ -194,42 +158,6 @@ export interface ProjectionResultVO {
   error?: string | null;
 }
 
-export interface BusinessSchemaVO {
-  schemaVersion?: string;
-  sourcePublishVersion?: number;
-  builderVersion?: string;
-  checksum?: string | null;
-  status?: string;
-  errorMessage?: string | null;
-  generatedAt?: string | null;
-  schema?: Record<string, unknown> | null;
-}
-
-export interface SearchHit {
-  assetId: string;
-  assetVersion?: number;
-  entityType: string;
-  name?: string | null;
-  score?: number | null;
-}
-
-export interface SearchResultVO {
-  publishVersion: number;
-  query?: string;
-  hits: SearchHit[];
-  relaxed?: boolean;
-  channels?: unknown;
-  total?: number;
-}
-
-export interface SparqlResultVO {
-  kind: 'select' | 'ask' | string;
-  columns?: string[];
-  rows?: Array<Record<string, string>>;
-  booleanValue?: boolean | null;
-  truncated?: boolean;
-}
-
 export interface VectorIndexStatusVO {
   modelId?: string | null;
   ready?: boolean;
@@ -279,7 +207,6 @@ export const ontologyApi = {
     return { ...res, data: { ...data, assets, records: assets } };
   },
 
-  /** 最新 Ontology 词表/SHACL 发布包（不是业务动态 Schema）。 */
   /**
    * 按 assetId 集合读取已发布内容（分析读面唯一入口）。
    *
@@ -301,13 +228,6 @@ export const ontologyApi = {
     const data = res.data ?? { publishVersion: 0, total: 0, assets: [] };
     const assets = data.records ?? data.assets ?? data.list ?? [];
     return { ...res, data: { ...data, assets, records: assets } };
-  },
-
-  async getLatestSchemaRelease(): Promise<ApiResult<SchemaReleaseVO>> {
-    return envelopeRequest<SchemaReleaseVO>(`${RELEASES_BASE}/schema/latest`, {
-      method: 'GET',
-      cache: 'no-store'
-    });
   },
 
   /** 当前全局发布版；尚未发布时后端可能返回 404。 */
@@ -367,70 +287,6 @@ export const ontologyApi = {
   async retryProjection(publishVersion: number): Promise<ApiResult<ProjectionResultVO>> {
     return resultRequest<ProjectionResultVO>(`${RELEASES_BASE}/${publishVersion}/projection`, {
       method: 'POST'
-    });
-  },
-
-  // ---------- 发布态消费：业务 Schema / 搜索 / 图 ----------
-
-  async getLatestBusinessSchema(): Promise<ApiResult<BusinessSchemaVO>> {
-    return resultRequest<BusinessSchemaVO>(`${RELEASES_BASE}/business-schemas/latest`, {
-      method: 'GET',
-      cache: 'no-store',
-      suppressError: true
-    });
-  },
-
-  async getBusinessSchema(publishVersion: number): Promise<ApiResult<BusinessSchemaVO>> {
-    return resultRequest<BusinessSchemaVO>(`${RELEASES_BASE}/business-schemas/${publishVersion}`, {
-      method: 'GET',
-      cache: 'no-store',
-      suppressError: true
-    });
-  },
-
-  async listBusinessSchemas(offset = 0, limit = 20): Promise<ApiResult<BusinessSchemaVO[]>> {
-    return resultRequest<BusinessSchemaVO[]>(`${RELEASES_BASE}/business-schemas`, {
-      method: 'GET',
-      cache: 'no-store',
-      params: { offset: String(offset), limit: String(limit) }
-    });
-  },
-
-  async searchResources(payload: {
-    publishVersion?: number;
-    query: string;
-    entityType?: string;
-    limit?: number;
-    offset?: number;
-    filters?: Record<string, string>;
-  }): Promise<ApiResult<SearchResultVO>> {
-    return resultRequest<SearchResultVO>(`${API_BASE_V2}/search/resources`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
-  },
-
-  async querySparql(payload: {
-    publishVersion?: number;
-    query: string;
-    limit?: number;
-    timeoutMs?: number;
-  }): Promise<ApiResult<SparqlResultVO>> {
-    return resultRequest<SparqlResultVO>(`${API_BASE_V2}/graph/sparql`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
-  },
-
-  async validateGraph(payload: {
-    publishVersion?: number;
-    entityIds?: string[];
-    entityTypes?: string[];
-    entities?: unknown[];
-  }): Promise<ApiResult<Record<string, unknown>>> {
-    return resultRequest<Record<string, unknown>>(`${API_BASE_V2}/graph/validation`, {
-      method: 'POST',
-      body: JSON.stringify(payload)
     });
   },
 

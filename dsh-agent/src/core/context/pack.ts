@@ -1,9 +1,8 @@
-/** docs 上下文注入包（01 §4）：outline + 用户手改 diff + schema 卡片 + 破坏块 + OpenQuestion。
+/** docs 上下文注入包（01 §4）：outline + 用户手改 diff + 破坏块 + OpenQuestion。
  * 预算纪律：run 内任何时刻文档内容只出现「outline + 必要块 + diff」，全文档永不整体进上下文。
  */
 import path from "node:path"
 import { listWorkspaceFiles } from "../../shared/workspace-paths"
-import type { CompiledSchemaSet } from "../gateway/schema-sync"
 import type { EventLog } from "../../sdk/event-log"
 import type { VdsStore } from "../vds/store"
 
@@ -17,7 +16,7 @@ export interface ContextPackInput {
   artifacts?: string[]
   designDocId?: string
   /** 各预算（token）。 */
-  budgets?: { outline?: number; schemaCards?: number }
+  budgets?: { outline?: number }
 }
 
 export interface ContextPack {
@@ -28,24 +27,20 @@ export interface ContextPack {
     provenance: { agentLines: number; userLines: number }
     userEdits: Array<{ version: number; timestamp: string; summary: string }>
   }>
-  schemaCards: string
   brokenBlocks: Array<{ artifact: string; blockId?: string; docLine?: number; message: string }>
   openQuestions: Array<{ entityId: string; question: string; status?: string }>
-  budget: { outlineTokens: number; schemaCardsTokens: number }
+  budget: { outlineTokens: number }
 }
 
 export function buildContextPack(
   store: VdsStore,
   opts: {
     layoutVdsDir: string
-    schemaCacheDir: string
-    schemas?: CompiledSchemaSet
     eventLog?: EventLog
   },
   input: ContextPackInput,
 ): ContextPack {
   const outlineBudget = input.budgets?.outline ?? 1200
-  const schemaBudget = input.budgets?.schemaCards ?? 2000
 
   // artifact 清单：显式指定，或扫描 docs/ 全部文档
   let artifacts = input.artifacts
@@ -58,10 +53,9 @@ export function buildContextPack(
 
   const pack: ContextPack = {
     artifacts: [],
-    schemaCards: "",
     brokenBlocks: [],
     openQuestions: [],
-    budget: { outlineTokens: outlineBudget, schemaCardsTokens: schemaBudget },
+    budget: { outlineTokens: outlineBudget },
   }
 
   for (const artifact of artifacts) {
@@ -82,12 +76,6 @@ export function buildContextPack(
     } catch {
       // artifact 不存在等：跳过
     }
-  }
-
-  // schema 摘要卡片（≤2K tok）
-  if (opts.schemas) {
-    const cards = [...opts.schemas.cards.values()].map((c) => c.summary).join("\n")
-    pack.schemaCards = clampByTokens(cards, schemaBudget)
   }
 
   // 破坏块修复任务（events.jsonl: watcher.block.broken）

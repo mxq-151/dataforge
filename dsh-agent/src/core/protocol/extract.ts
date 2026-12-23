@@ -1,9 +1,8 @@
 /** 协议转换管线（00 §7.1 ①–⑤）：切块 → YAML 解析（块内行号→文档绝对行号）→
- * JSON Schema 校验 → 本地语义校验（formula + 引用完整性 + 分层闭合预检）→ EntityCommit[]。
+ * 本地语义校验（formula + 引用完整性 + 分层闭合预检）→ EntityCommit[]。
  */
 import fs from "node:fs"
 import path from "node:path"
-import Ajv, { type ValidateFunction } from "ajv"
 import YAML from "yaml"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import type { Block, EntityCommit, Violation } from "../../shared/model"
@@ -15,8 +14,6 @@ import { assertSafeWorkspaceFile } from "../../shared/workspace-paths"
 export interface ExtractOptions {
   artifact: string
   module?: string
-  /** schema 同步器产物（缺省跳过 ajv，仅做本地语义校验）。 */
-  schemas?: import("../gateway/schema-sync").CompiledSchemaSet
   /** 已发布层码清单（R-L3 闭合预检；来自 .ontology-cache/layers/）。 */
   layerCodes?: string[]
 }
@@ -28,25 +25,6 @@ export interface ExtractResult {
   anchors: Map<string, string>
   /** entityId → 文档行号。 */
   docLines: Map<string, number>
-}
-
-const ajv = new Ajv({ strict: false, allErrors: true })
-const schemaValidators = new Map<string, ValidateFunction | undefined>()
-
-function validatorFor(entityType: string, schemas: NonNullable<ExtractOptions["schemas"]>): ValidateFunction | undefined {
-  if (!schemaValidators.has(entityType)) {
-    const card = schemas.cards.get(entityType)
-    if (!card) {
-      schemaValidators.set(entityType, undefined)
-      return undefined
-    }
-    try {
-      schemaValidators.set(entityType, ajv.compile(card.schema))
-    } catch {
-      schemaValidators.set(entityType, undefined)
-    }
-  }
-  return schemaValidators.get(entityType)
 }
 
 /** 围栏内 YAML 解析（带块内行号 → 文档绝对行号映射，00 §7.3）。 */
@@ -89,27 +67,6 @@ function parseFenceYaml(block: Block, lines: string[]): { data?: Record<string, 
       ],
     }
   }
-}
-
-/** ajv 校验错误 → 违规（带块内行定位：找 `key:` 所在行）。 */
-function schemaViolations(block: Block, entityType: string, errors: Array<{ instancePath?: string; message?: string; params?: Record<string, unknown> }>): Violation[] {
-  const innerLines: string[] = []
-  return errors.slice(0, 10).map((e) => {
-    const key = (e.instancePath ?? "").split("/").filter(Boolean)[0] ?? (e.params?.["missingProperty"] as string | undefined)
-    let docLine = block.lineStart + 1
-    if (key) {
-      const idx = innerLines.findIndex((l) => new RegExp(`^\\s*${key}:`).test(l))
-      if (idx >= 0) docLine = block.lineStart + 1 + idx
-    }
-    return {
-      entityId: block.entityId ?? "",
-      rule: ErrCodes.PC_SCHEMA_INVALID,
-      level: "error",
-      message: `${entityType}${e.instancePath ?? ""} ${e.message ?? "校验失败"}`,
-      blockId: block.blockId,
-      docLine,
-    } satisfies Violation
-  })
 }
 
 // ── 表格行块 → 行对象（表头列名 → 键）──────────────────────────────
@@ -239,20 +196,7 @@ export function extractToEntities(store: VdsStore, opts: ExtractOptions): Extrac
       }
     }
 
-    // ③ JSON Schema 校验（schema 可用时）
-    const schemas = opts.schemas
-    if (schemas) {
-      const validate = validatorFor(entityType, schemas)
-      if (validate) {
-        const candidate = { ...payload, ...(Object.keys(relations).length > 0 ? { relations } : {}) }
-        if (!validate(candidate)) {
-          result.violations.push(...schemaViolations(block, entityType, (validate.errors ?? []) as never))
-          continue
-        }
-      }
-    }
-
-    // ④ 本地语义校验（Metric.computation formula 规则）
+    // ③ 本地语义校验（Metric.computation formula 规则）
     if (entityType === "Metric" && payload["computation"] && typeof payload["computation"] === "object") {
       for (const issue of validateComputation(payload["computation"] as Record<string, unknown>)) {
         result.violations.push({
@@ -284,7 +228,7 @@ export function extractToEntities(store: VdsStore, opts: ExtractOptions): Extrac
     const entityId = block.entityId ?? row.cells["entityId"] ?? row.cells["table"]
     if (!entityId) continue
     if (localEntities.has(entityId)) continue // 围栏为准
-    const entityType = inferTableEntityType(block.module, row.cells, opts.schemas)
+    const entityType = inferTableEntityType(block.module, row.cells)
     if (!entityType) continue
     const payload: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(row.cells)) {
@@ -333,7 +277,7 @@ function extractRelations(payload: Record<string, unknown>): Record<string, stri
   return out
 }
 
-function inferTableEntityType(module: string, cells: Record<string, string>, schemas?: ExtractOptions["schemas"]): string | undefined {
+function inferTableEntityType(module: string, cells: Record<string, string>): string | undefined {
   // 按模块推断（01 §6 骨架）
   if (/N1/.test(module) && (cells["layerCode"] || cells["table"])) return "SourceEntity"
   if (/N4/.test(module) && cells["ruleType"]) return "QualityRule"
@@ -345,16 +289,6 @@ function inferTableEntityType(module: string, cells: Record<string, string>, sch
   }
   if (/M4/.test(module) && cells["question"]) return "OpenQuestion"
   if (/M2/.test(module)) return "SourceEntity" // 引用型清单（不创建，调用方按需过滤）
-  // schema 中唯一可匹配类型
-  if (schemas) {
-    const cellKeys = new Set(Object.keys(cells))
-    for (const [type, card] of schemas.cards) {
-      const props = (card.schema as { properties?: Record<string, unknown> }).properties ?? {}
-      const propKeys = new Set(Object.keys(props))
-      const hits = [...cellKeys].filter((k) => propKeys.has(k)).length
-      if (hits >= Math.max(2, Math.ceil(cellKeys.size / 2))) return type
-    }
-  }
   return undefined
 }
 

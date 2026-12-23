@@ -1,4 +1,4 @@
-/** 网关编排集成测试：mock /api/ontology/v2/* server，验证校验编排、草稿/直提分路、回执锚定、schema 同步。 */
+/** 网关编排集成测试：mock /api/ontology/v2/* server，验证校验编排、草稿/直提分路、回执锚定。 */
 import fs from "node:fs"
 import nodeHttp from "node:http"
 import os from "node:os"
@@ -6,7 +6,6 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { OntologyClient, normalizeViolations } from "../../src/core/gateway/client"
 import { assertSubmittable, checkReferences, submitOrchestrated, validateOrchestrated } from "../../src/core/gateway/orchestrate"
-import { compileSchemas, persistSchemas } from "../../src/core/gateway/schema-sync"
 import { VdsStore } from "../../src/core/vds/store"
 import type { EntityCommit } from "../../src/shared/model"
 import { workspaceLayout } from "../../src/sdk/workspace"
@@ -65,13 +64,6 @@ beforeAll(async () => {
       if (path === "/api/ontology/v2/graph/exists") {
         const ids = (body as { entityIds: string[] }).entityIds
         return env({ exists: ids.filter((id) => id !== "cleanver_x_v1") })
-      }
-      if (path === "/api/ontology/v2/releases/schema/latest") {
-        return env({
-          releaseVersion: "v1.23",
-          vocabulary: { entityClasses: [{ name: "Metric", label: "指标" }], relations: [], vocabularies: {} },
-          constraints: [],
-        })
       }
       if (method === "GET" && path.startsWith("/api/ontology/v2/assets/detail")) return env({ entityId: "metric_gmv", entityType: "Metric", payload: {} })
       return { status: 404, body: { code: 404, message: "not found" } }
@@ -183,16 +175,7 @@ describe("提交编排", () => {
   })
 })
 
-describe("schema 同步", () => {
-  it("同步 → 编译 → 落盘 → current 指针", async () => {
-    const client = new OntologyClient({ apiHost: baseUrl })
-    const release = await client.schemaLatest()
-    const compiled = compileSchemas(release)
-    const dir = persistSchemas(path.join(root, ".schema-cache"), compiled)
-    expect(fs.existsSync(path.join(dir, "schema.json"))).toBe(true)
-    expect(fs.existsSync(path.join(root, ".schema-cache/current.json"))).toBe(true)
-  })
-
+describe("发布态读面", () => {
   it("发布列表 assetId + 嵌套 payload 归一化为 entityId + 扁平字段", async () => {
     const client = new OntologyClient({
       apiHost: baseUrl,
@@ -240,7 +223,7 @@ describe("schema 同步", () => {
 
   it("401 → ONT_403_ROLE", async () => {
     const client = new OntologyClient({ apiHost: baseUrl, fetchImpl: (async () => new Response(JSON.stringify({ code: 401, message: "未登录" }), { status: 401 })) as typeof fetch })
-    await expect(client.schemaLatest()).rejects.toMatchObject({ code: "ONT_403_ROLE" })
+    await expect(client.publishCurrent()).rejects.toMatchObject({ code: "ONT_403_ROLE" })
   })
 
   it("envelope 业务失败 → ONT_BACKEND_ERROR", async () => {
@@ -248,6 +231,6 @@ describe("schema 同步", () => {
       apiHost: baseUrl,
       fetchImpl: (async () => new Response(JSON.stringify({ code: 500, message: "内部错误", data: null }), { status: 200 })) as typeof fetch,
     })
-    await expect(client.schemaLatest()).rejects.toMatchObject({ code: "ONT_BACKEND_ERROR" })
+    await expect(client.publishCurrent()).rejects.toMatchObject({ code: "ONT_BACKEND_ERROR" })
   })
 })

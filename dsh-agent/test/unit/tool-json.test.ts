@@ -5,7 +5,7 @@ import { createHost } from "../support/host"
 describe("defineTool lossless JSON 边界", () => {
   it("清除可选字段 undefined 及非有限数字，保留正常业务数据", async () => {
     const tool = defineTool<Record<string, never>>({
-      name: "ontology_schemaLatest",
+      name: "demo_tool",
       description: "test",
       parameters: objSchema({}),
       execute: async () => ({
@@ -24,7 +24,7 @@ describe("defineTool lossless JSON 边界", () => {
     })
     const host = createHost()
     host.tools.register(tool)
-    const output = await host.call("ontology_schemaLatest", {})
+    const output = await host.call("demo_tool", {})
     expect(output).toEqual({
       ok: true,
       data: {

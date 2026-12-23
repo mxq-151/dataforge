@@ -19,7 +19,7 @@ const DOC_B = `## M1\n\n段落丙。\n`
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "ptc-"))
   host = createHost()
-  const config = { workspaceRoot: root, apiHost: "http://127.0.0.1:9" } // 不可达端口 → schema 同步走缓存降级
+  const config = { workspaceRoot: root, apiHost: "http://127.0.0.1:9" } // 不可达端口 → 不触网
   applyVds(host, config)
   applyGateway(host, config)
   applyCompiler(host, config)

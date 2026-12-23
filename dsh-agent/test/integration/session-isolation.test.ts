@@ -91,10 +91,6 @@ beforeAll(async () => {
       ontologyAuth.push(String(req.headers.authorization ?? ""))
     }
     res.writeHead(200, { "content-type": "application/json" })
-    if (url.pathname.includes("schema/latest")) {
-      res.end(JSON.stringify({ code: 0, data: { releaseVersion: "test", vocabulary: { entityClasses: [], relations: [], vocabularies: {} }, constraints: [] } }))
-      return
-    }
     res.end(JSON.stringify({ code: 0, data: { total: 0, assets: [] } }))
   })
   await new Promise<void>(resolve => ontologyServer.listen(0, "127.0.0.1", () => {

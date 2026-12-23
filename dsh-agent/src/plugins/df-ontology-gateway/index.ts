@@ -4,10 +4,9 @@
  * agent 注册（when 条件）；code 模式只有只读面 + 复合工具。agent 不自动写入本体，
  * 草稿/机器资产写入只由用户在 Theia 右键「回写本体」后执行；approve/publish 无模型入口。
  */
-import { OntologyClient, type SchemaReleaseVO } from "../../core/gateway/client"
+import { OntologyClient } from "../../core/gateway/client"
 import { lineageOf, metricDevKit, qualityKit, tableSchema } from "../../core/gateway/composite"
 import { checkReferences, validateOrchestrated } from "../../core/gateway/orchestrate"
-import { compileSchemas } from "../../core/gateway/schema-sync"
 import type { EntityCommit } from "../../shared/model"
 import { arrayOf, bool, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import { EventLog } from "../../sdk/event-log"
@@ -59,17 +58,6 @@ function buildTools(service: OntologyGateway) {
       parameters: objSchema({ query: str }, ["query"]),
       concurrencySafe: true,
       execute: async (args) => ok(await client.sparqlSafe(args.query)),
-    }),
-    defineTool<Record<string, never>>({
-      name: "ontology_schemaLatest",
-      description: "当前 schema release（词表/约束摘要 + 已编译实体卡）",
-      parameters: objSchema({}, []),
-      concurrencySafe: true,
-      execute: async () =>
-        ok({
-          releaseVersion: service.schemas?.releaseVersion,
-          cards: service.schemas ? [...service.schemas.cards.values()].map((c) => ({ entityType: c.entityType, summary: c.summary })) : [],
-        }),
     }),
     // ── 复合工具（code 模式聚合展开，02 §3.1）─────────────────────
     defineTool<{ metricId: string; publishVersion?: number }>({
@@ -124,9 +112,7 @@ export interface OntologyGateway {
   ctx: DshContext
   log: EventLog
   cacheDir: string
-  schemas?: ReturnType<typeof compileSchemas>
   publishVersion?: number
-  syncSchema(): Promise<SchemaReleaseVO | undefined>
 }
 
 export const name = "df-ontology-gateway"

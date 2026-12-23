@@ -20,7 +20,6 @@ export interface WorkspaceLayout {
   sandboxFixtures: string
   sandboxScratch: string
   vdsDir: string
-  schemaCache: string
   ontologyCache: string
 }
 
@@ -36,7 +35,6 @@ export function workspaceLayout(root: string): WorkspaceLayout {
     sandboxFixtures: p("sandbox", "fixtures"),
     sandboxScratch: p("sandbox", "scratch"),
     vdsDir: p(".vds"),
-    schemaCache: p(".schema-cache"),
     ontologyCache: p(".ontology-cache"),
   }
 }
@@ -46,7 +44,7 @@ export function ensureWorkspace(root: string): WorkspaceLayout {
   fs.mkdirSync(layout.root, { recursive: true })
   const directories = [
     "docs", "ddl", "sql", "spark-app", "flink-app", "sandbox/fixtures",
-    "sandbox/scratch", ".vds", ".schema-cache", ".ontology-cache",
+    "sandbox/scratch", ".vds", ".ontology-cache",
   ]
   for (const relative of directories) {
     // 先验证已存在的每一级（尤其 .vds 等内部目录），再创建缺失尾部。

@@ -13,7 +13,7 @@
  * 2026-12 起旧 /api/ontology/v2/assets 清单/详情读面已下线，本面板整体切换到
  * /releases/assets 偏移分页读面（collectPublishedAssets 累加，超页数上限显式提示）。
  *
- * 样式与知识库「规范词表 / 形状约束」共用 OntologyPanel.css（同一套 .ontology-panel 视觉）。
+ * 样式与知识库模块共用 OntologyPanel.css（同一套 .ontology-panel 视觉）。
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';

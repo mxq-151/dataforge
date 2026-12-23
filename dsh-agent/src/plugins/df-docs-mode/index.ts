@@ -270,10 +270,10 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         return ok({ artifact, modelPath: modelPathForDocument(artifact), parts: 2, sections: 16 })
       },
     }),
-    defineTool<{ artifacts?: string[]; includeSchemaCards?: boolean; budgets?: { outline?: number; schemaCards?: number } }>({
+    defineTool<{ artifacts?: string[]; budgets?: { outline?: number } }>({
       name: "docs_contextPack",
-      description: "run 启动注入包：目标文档 outline（≤1.2K tok）+ 用户手改 diff + schema 卡片（≤2K tok）+ 破坏块修复任务。全文档不进上下文",
-      parameters: objSchema({ artifacts: { type: "array", items: str }, includeSchemaCards: { type: "boolean" }, budgets: { type: "object" } }, []),
+      description: "run 启动注入包：目标文档 outline（≤1.2K tok）+ 用户手改 diff + 破坏块修复任务。全文档不进上下文",
+      parameters: objSchema({ artifacts: { type: "array", items: str }, budgets: { type: "object" } }, []),
       concurrencySafe: true,
       execute: (args) =>
         ok(
@@ -281,8 +281,6 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             store,
             {
               layoutVdsDir: path.join(workspaceForCurrentCall(config), ".vds"),
-              schemaCacheDir: path.join(workspaceForCurrentCall(config), ".schema-cache"),
-              schemas: gateway.schemas,
               eventLog,
             },
             { artifacts: args.artifacts, budgets: args.budgets },
@@ -291,7 +289,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<{ artifact: string; module?: string }>({
       name: "docs_checkLocal",
-      description: "run 内本地校验（schema + formula + 分层闭合），不发远端；返回违规清单带块定位",
+      description: "run 内本地校验（formula + 分层闭合），不发远端；返回违规清单带块定位",
       parameters: objSchema({ artifact: str, module: str }, ["artifact"]),
       concurrencySafe: true,
       execute: (args) => ok(compile.validateLocal(args.artifact, args.module)),

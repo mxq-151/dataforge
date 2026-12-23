@@ -27,27 +27,6 @@ function normalizeEntity(raw: Record<string, unknown>): OntologyEntityVO {
 
 // ── 响应 VO（对齐 dsh-kit 与后端实际字段）────────────────────────────
 
-export interface SchemaEntityClassVO {
-  name: string
-  label?: string
-  relations?: string[]
-  abstract?: boolean
-}
-
-export interface SchemaReleaseVO {
-  releaseVersion: string
-  checksumSha256?: string | null
-  status?: string | null
-  publishedAt?: string | null
-  vocabulary?: {
-    releaseVersion?: string
-    entityClasses?: SchemaEntityClassVO[]
-    relations?: Array<{ name: string; domain?: string; domains?: string[]; range?: string; multiValued?: boolean }>
-    vocabularies?: Record<string, unknown>
-  } | null
-  constraints?: unknown
-}
-
 export interface OntologyEntityVO {
   entityId: string
   entityType: string
@@ -779,10 +758,6 @@ export class OntologyClient {
   }
 
   // ── 读面 ─────────────────────────────────────────────────────────
-
-  schemaLatest(): Promise<SchemaReleaseVO> {
-    return this.request<SchemaReleaseVO>("/ontology/v2/releases/schema/latest")
-  }
 
   publishCurrent(): Promise<PublishVersionVO> {
     return this.request<PublishVersionVO>("/ontology/v2/releases/current")

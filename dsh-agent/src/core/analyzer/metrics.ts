@@ -14,7 +14,6 @@ export interface AnalyzerMetrics {
   /** 手改/人工干预。 */
   humanIntervention: { userEdits: number; brokenBlocks: number; staleEntities: number; staleCleared: number }
   /** 质量信号。 */
-  schemaSyncs: number
   releases: number[]
   /** 事件分布（type → count），用于消耗分布定位。 */
   eventCounts: Record<string, number>
@@ -36,7 +35,6 @@ export function computeMetrics(log: EventLog, range: { from?: string; to?: strin
     blocksPatched: 0,
     ontologyWrites: { drafts: 0, commits: 0 },
     humanIntervention: { userEdits: 0, brokenBlocks: 0, staleEntities: 0, staleCleared: 0 },
-    schemaSyncs: 0,
     releases: [],
     eventCounts: counts,
   }
@@ -73,9 +71,6 @@ export function computeMetrics(log: EventLog, range: { from?: string; to?: strin
         break
       case "watcher.entity.stale.cleared":
         metrics.humanIntervention.staleCleared += 1
-        break
-      case "ontology.schema.synced":
-        metrics.schemaSyncs += 1
         break
       case "ontology.released":
         if (typeof e["publishVersion"] === "number") metrics.releases.push(e["publishVersion"])

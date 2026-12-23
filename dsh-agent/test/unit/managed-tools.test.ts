@@ -4,7 +4,7 @@ import { isManagedTool } from "../../src/plugins/df-vds"
 
 describe("DataForge 受管工具白名单", () => {
   it("放行 data 模式与既有受管前缀", () => {
-    for (const name of ["data_run_sql", "data_validate_sql", "data_resolve_metrics", "vds_readBlock", "df-x", "ontology_schemaLatest", "compile_renderDdl"]) {
+    for (const name of ["data_run_sql", "data_validate_sql", "data_resolve_metrics", "vds_readBlock", "df-x", "ontology_publishedList", "compile_renderDdl"]) {
       expect(isManagedTool(name), name).toBe(true)
     }
   })

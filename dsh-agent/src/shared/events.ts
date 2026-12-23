@@ -7,8 +7,6 @@ export const Events = {
   vdsVersionCommitted: "vds.version.committed",
   /** payload: {artifact, blockId} */
   vdsBlockPatched: "vds.block.patched",
-  /** payload: {releaseVersion} */
-  ontologySchemaSynced: "ontology.schema.synced",
   /** payload: {assetId, assetVersion} */
   ontologyDraftCreated: "ontology.draft.created",
   /** payload: {assetId, assetVersion} */

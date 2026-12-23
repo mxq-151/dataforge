@@ -1,4 +1,4 @@
-/** 协议管线单测：formula / specDigest / 抽取映射 / 反向渲染 round-trip / DDL / schema 编译。 */
+/** 协议管线单测：formula / specDigest / 抽取映射 / 反向渲染 round-trip / DDL。 */
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -8,8 +8,6 @@ import { extractToEntities, tableRows } from "../../src/core/protocol/extract"
 import { parseFormula, validateComputation } from "../../src/core/protocol/formula"
 import { renderFence, yamlLinesOf } from "../../src/core/protocol/render"
 import { specDigest } from "../../src/core/protocol/spec-digest"
-import { compileSchemas } from "../../src/core/gateway/schema-sync"
-import type { SchemaReleaseVO } from "../../src/core/gateway/client"
 import { VdsStore } from "../../src/core/vds/store"
 import { workspaceLayout } from "../../src/sdk/workspace"
 
@@ -347,45 +345,5 @@ describe("DDL 渲染", () => {
     const grouped = groupFieldsByTable(published)
     expect(grouped.get("table:hive/olist_ods/olist_orders")?.length).toBe(2)
     expect(grouped.get("table:hive/olist_ods/olist_customers")?.length).toBe(1)
-  })
-})
-
-describe("schema 同步器编译", () => {
-  const release: SchemaReleaseVO = {
-    releaseVersion: "v1.23",
-    vocabulary: {
-      entityClasses: [
-        { name: "Metric", label: "指标", relations: ["usesCleaning", "sliceableBy"] },
-        { name: "SourceEntity", label: "表" },
-      ],
-      relations: [
-        { name: "usesCleaning", domain: "Metric", range: "CleaningVersion", multiValued: true },
-        { name: "sliceableBy", domain: "Metric", range: "Dimension", multiValued: true },
-      ],
-      vocabularies: { engines: ["hive", "doris", "spark", "flink"] },
-    },
-    constraints: [{ entityType: "SourceEntity", required: ["table", "engine"] }],
-  }
-  it("每 entityType 一份 schema + computation oneOf + relations", () => {
-    const compiled = compileSchemas(release)
-    const metric = compiled.cards.get("Metric")!
-    expect(metric.schema["properties"]).toHaveProperty("computation")
-    const oneOf = (metric.schema["properties"] as Record<string, { oneOf?: unknown[] }>)["computation"]?.oneOf
-    expect(oneOf?.length).toBe(3)
-    const se = compiled.cards.get("SourceEntity")!
-    expect(se.schema["required"]).toEqual(expect.arrayContaining(["table", "engine"]))
-    expect(compiled.relationTable.get("usesCleaning")?.range).toBe("CleaningVersion")
-    expect(compiled.vocabularies["engines"]).toBeDefined()
-    expect(metric.summary).toContain("Metric")
-  })
-  it("persist/load round-trip", async () => {
-    const root = tmpRoot()
-    const { persistSchemas, loadSchemas } = await import("../../src/core/gateway/schema-sync")
-    const compiled = compileSchemas(release)
-    persistSchemas(path.join(root, ".schema-cache"), compiled)
-    const loaded = loadSchemas(path.join(root, ".schema-cache"))
-    expect(loaded?.releaseVersion).toBe("v1.23")
-    expect(loaded?.cards.get("Metric")?.schema).toEqual(compiled.cards.get("Metric")?.schema)
-    fs.rmSync(root, { recursive: true, force: true })
   })
 })
