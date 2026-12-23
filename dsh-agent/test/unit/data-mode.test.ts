@@ -57,6 +57,8 @@ const QUERY_SLOTS = {
   confidence: 0.95,
 }
 
+const QUESTION = "2018上半年有效订单的商品数是多少"
+
 let root: string
 let contextDir: string
 let host: ReturnType<typeof createHost>
@@ -468,6 +470,7 @@ function lastBodyFor(fragment: string): Record<string, unknown> {
 }
 
 const resolveArgs = (overrides: Record<string, unknown> = {}) => ({
+  question: QUESTION,
   query_slots: QUERY_SLOTS,
   ...overrides,
 })
@@ -591,15 +594,13 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("/ontology/v2/ask-data/query-hints")
     expect(prompt).not.toContain("data_resolve_assets")
     expect(prompt).not.toContain("/ontology/v2/ask-data/term-assets")
-    expect(prompt).toContain("1. **获取规范化词汇（data_query_hints）**")
-    expect(prompt).toContain("2. **筛选符合用户需求的规范化词汇**")
-    expect(prompt).toContain("3. **用筛选后的规范化词汇检索本体资产（data_resolve_metrics → /ontology/v2/ask-data/search）**")
-    expect(prompt).toContain("4. **筛选本体资产集合（必须清楚每个资产的定义）**")
-    expect(prompt).toContain("5. **获取完整表本体（data_table_context）**")
+    expect(prompt).toContain("1. **检索本体资源（data_resolve_metrics）**")
+    expect(prompt).toContain("2. **按 decision 路由（硬性）**")
+    expect(prompt).toContain("3. **读取完整表本体（data_table_context）**")
+    expect(prompt).toContain("4. **生成 SQL 并校验（data_validate_sql）**")
+    expect(prompt).toContain("5. **执行 SQL（data_run_sql）**")
     expect(prompt).toContain("/ontology/v2/ask-data/table-context")
-    expect(prompt).toContain("6. **依据完整表本体判断选表与数据层**")
-    expect(prompt).toContain("7. **生成 SQL 并校验（data_validate_sql）**")
-    expect(prompt).toContain("8. **执行 SQL（data_run_sql）**")
+    expect(prompt).not.toContain("1. **获取规范化词汇（data_query_hints）**")
     expect(prompt).toContain("data_table_context")
     expect(prompt).toContain("related_tables")
     expect(prompt).toContain("tableAssetIds 只能使用本轮 data_resolve_metrics 返回的 related_tables[].asset_id")
@@ -618,8 +619,20 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("resolution.predicates")
     expect(prompt).toContain("asset_definitions")
     expect(prompt).toContain("不要生成 keywords")
-    expect(prompt).toContain("请求体 {query_slots, top_k?, publish_version?}")
+    expect(prompt).toContain("请求体 {question, query_slots?, top_k?:10, publish_version?}")
     expect(prompt).toContain("不再传 query、keywords，query_slots 也不含 intent 字段")
+    expect(prompt).toContain("原问题≤512字")
+    expect(prompt).toContain("始终建议同时传 question")
+    expect(prompt).toContain("不要把时间表达放 filters")
+    expect(prompt).toContain("top_k 建议 10")
+    expect(prompt).toContain("data_query_hints 仅在无法确定业务词典规范词时可选调用")
+    expect(prompt).toContain("decision.mode=metric")
+    expect(prompt).toContain("decision.mode=adhoc")
+    expect(prompt).toContain("decision.mode=clarify")
+    expect(prompt).toContain("METRIC_CONDITION_UNSUPPORTED")
+    expect(prompt).toContain("AMBIGUOUS_METRIC")
+    expect(prompt).toContain("suggested_rule_asset_ids")
+    expect(prompt).toContain("按本体清洗规则/字段定义校验的自定义查询")
     expect(prompt).not.toContain("data_resolve_metrics(query, query_slots)")
     expect(prompt).not.toContain("intent=table_field_query")
     expect(prompt).toContain("每个业务限定词")
@@ -637,7 +650,7 @@ describe("data-agent 输出约束与提示词", () => {
 })
 
 describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definitions 证据）", () => {
-  it("提交 query_slots（不传 query/keywords），消费 outcome/retrieval/resolution/keywords/asset_definitions 并保存检索结论", async () => {
+  it("同时提交 question 与 query_slots（不传 query/keywords），消费 outcome/retrieval/resolution/keywords/asset_definitions 并保存检索结论", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
@@ -662,6 +675,7 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
       unresolved_terms: [],
     })
     expect(lastBodyFor("/ontology/v2/ask-data/search")).toEqual({
+      question: QUESTION,
       query_slots: {
         schema_version: "v1",
         measure: {
@@ -678,12 +692,15 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
         dimensions: [],
         confidence: 0.95,
       },
-      top_k: 5,
+      top_k: 10,
       publish_version: 42,
     })
     expect(lastBodyFor("/ontology/v2/ask-data/search")).not.toHaveProperty("query")
     expect(lastBodyFor("/ontology/v2/ask-data/search")).not.toHaveProperty("keywords")
     expect(lastBodyFor("/ontology/v2/ask-data/search").query_slots).not.toHaveProperty("intent")
+    // 旧版后端未返回 decision：输出与状态均不伪造 decision，由兜底推导生成 metric instruction。
+    expect(result.data).not.toHaveProperty("decision")
+    expect(dataState(agentFor(ACP_ID)).resolution).not.toHaveProperty("decision")
 
     // 第 5 步输入：从指标/规则/字段定义与 asset_id/chain/物理计划中提取并去重的关联表
     expect(result.data?.related_tables).toEqual([
@@ -900,12 +917,21 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
     expect(instruction).toContain("有效订单")
   })
 
-  it("query_slots 缺失/非法时本地拒绝且不发起请求，修正后可继续", async () => {
+  it("question 与 query_slots 均缺失/非法时本地拒绝且不发起请求，修正后可继续；仅传 question 也可检索", async () => {
     responder = () => ({ body: searchResponse() })
-    const missingSlots = await host.call("data_resolve_metrics", {}, agentFor(ACP_ID)) as ToolCallResult
-    expect(missingSlots.ok).toBe(false)
-    expect(missingSlots.error?.code).toBe("E_ARGS")
-    expect(missingSlots.error?.message).toContain("query_slots 必填且必须是对象")
+    const missingBoth = await host.call("data_resolve_metrics", {}, agentFor(ACP_ID)) as ToolCallResult
+    expect(missingBoth.ok).toBe(false)
+    expect(missingBoth.error?.code).toBe("E_ARGS")
+    expect(missingBoth.error?.message).toContain("必须提供 question")
+
+    const blankQuestion = await host.call("data_resolve_metrics", { question: "   " }, agentFor(ACP_ID)) as ToolCallResult
+    expect(blankQuestion.ok).toBe(false)
+    expect(blankQuestion.error?.code).toBe("E_ARGS")
+
+    const tooLongQuestion = await host.call("data_resolve_metrics", { question: "问".repeat(513) }, agentFor(ACP_ID)) as ToolCallResult
+    expect(tooLongQuestion.ok).toBe(false)
+    expect(tooLongQuestion.error?.code).toBe("E_ARGS")
+    expect(tooLongQuestion.error?.message).toContain("512")
 
     const badRange = await host.call("data_resolve_metrics", resolveArgs({
       query_slots: { ...QUERY_SLOTS, time: { start: "2018-07-01", end: "2018-01-01", grain: "none" } },
@@ -914,9 +940,39 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
     expect(badRange.error?.message).toContain("start")
     expect(calls).toHaveLength(0)
 
+    // 仅传 question：省略 query_slots 发起检索。
+    const questionOnly = await host.call("data_resolve_metrics", { question: `  ${QUESTION}  ` }, agentFor(ACP_ID)) as ToolCallResult
+    expect(questionOnly.ok, JSON.stringify(questionOnly)).toBe(true)
+    expect(lastBodyFor("/ontology/v2/ask-data/search")).toEqual({
+      question: QUESTION,
+      top_k: 10,
+      publish_version: 42,
+    })
+    expect(lastBodyFor("/ontology/v2/ask-data/search")).not.toHaveProperty("query_slots")
+
     const retried = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
     expect(retried.ok).toBe(true)
-    expect(calls.filter(call => call.url.includes("/ontology/v2/ask-data/search"))).toHaveLength(1)
+    expect(calls.filter(call => call.url.includes("/ontology/v2/ask-data/search"))).toHaveLength(2)
+  })
+
+  it("top_k 支持 1–10（缺省 10），越界本地 E_ARGS 拒绝且不发起请求", async () => {
+    responder = () => ({ body: searchResponse() })
+    const ten = await host.call("data_resolve_metrics", resolveArgs({ top_k: 10 }), agentFor(ACP_ID)) as ToolCallResult
+    expect(ten.ok, JSON.stringify(ten)).toBe(true)
+    expect(lastBodyFor("/ontology/v2/ask-data/search").top_k).toBe(10)
+
+    const defaulted = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(defaulted.ok).toBe(true)
+    expect(lastBodyFor("/ontology/v2/ask-data/search").top_k).toBe(10)
+
+    const before = calls.length
+    for (const top_k of [0, 11, 1.5]) {
+      const invalid = await host.call("data_resolve_metrics", resolveArgs({ top_k }), agentFor(ACP_ID)) as ToolCallResult
+      expect(invalid.ok).toBe(false)
+      expect(invalid.error?.code).toBe("E_ARGS")
+      expect(invalid.error?.message).toContain("top_k")
+    }
+    expect(calls.slice(before)).toHaveLength(0)
   })
 
   it("严格模式 denied（E_ASKDATA_NO_EXACT_METRIC）如实返回，不捏造候选", async () => {
@@ -1113,6 +1169,254 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
     expect(String(result.data?.instruction)).toContain("未知词")
   })
 
+  it("decision.mode=metric：解析并保存 decision，instruction 直接使用标准指标且不得改走 adhoc", async () => {
+    const decision = {
+      mode: "metric",
+      reason_code: "EXACT_METRIC",
+      reason: "问题与标准指标定义及维度/过滤/时间条件一致",
+      metric_asset_id: METRIC_ID,
+    }
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse({ decision }) }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    expect(result.data?.decision).toEqual(decision)
+    expect(dataState(agentFor(ACP_ID)).resolution?.decision).toEqual(decision)
+    const instruction = String(result.data?.instruction)
+    expect(instruction).toContain("decision.mode=metric")
+    expect(instruction).toContain("EXACT_METRIC")
+    expect(instruction).toContain(METRIC_ID)
+    expect(instruction).toContain("不得无故改走 adhoc")
+    expect(instruction).toContain("每个业务限定词")
+    expect(instruction).toContain("covered_predicate_ids")
+  })
+
+  it("decision.mode=adhoc：instruction 要求生成自定义指标 SQL；data_validate_sql 以 adhoc 模式无 id 校验", async () => {
+    const decision = {
+      mode: "adhoc",
+      reason_code: "NO_EXACT_METRIC",
+      reason: "未匹配标准指标定义，按返回的清洗规则/字段/表本体生成自定义指标 SQL",
+      suggested_metric_asset_ids: [METRIC_ID],
+      suggested_rule_asset_ids: [CLEAN_ID],
+      suggested_field_asset_ids: [DWS_FIELD_ID],
+    }
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return {
+          body: searchResponse({
+            decision,
+            hits: [cleanHit()],
+            resolution: {
+              applied: true,
+              graph: { status: "HIT", ms: 9, candidates: 1 },
+              rule: { asset_id: CLEAN_ID },
+              dimensions: [],
+              measure_fields: [],
+              filters: [],
+              predicates: [],
+              unresolved_terms: [],
+            },
+          }),
+        }
+      }
+      if (url.pathname.endsWith("/ontology/v2/sql/validate")) {
+        return {
+          body: validateResponse({
+            validationMode: "adhoc",
+            metricCompliant: false,
+            validationScope: ["structure", "cleaning_rule"],
+            targets: [{ statementIndex: 0, outputAlias: "item_qty", verdict: "PASS" }],
+          }),
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const resolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
+    expect(resolved.data?.decision).toEqual(decision)
+    expect(dataState(agentFor(ACP_ID)).resolution?.decision).toEqual(decision)
+    const instruction = String(resolved.data?.instruction)
+    expect(instruction).toContain("decision.mode=adhoc")
+    expect(instruction).toContain("NO_EXACT_METRIC")
+    expect(instruction).toContain("未匹配标准指标")
+    expect(instruction).toContain("suggested_rule_asset_ids")
+    expect(instruction).toContain("adhoc 模式")
+
+    const validated = await host.call("data_validate_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
+    expect(validated.ok, JSON.stringify(validated)).toBe(true)
+    const body = lastBodyFor("/ontology/v2/sql/validate")
+    expect(body).toMatchObject({ options: { mode: "adhoc", strict: true, returnPatches: true } })
+    expect(body).not.toHaveProperty("metricAssetIds")
+    expect(body).not.toHaveProperty("cleaningAssetIds")
+  })
+
+  it("decision.mode=adhoc + METRIC_CONDITION_UNSUPPORTED：逐项列出未满足条件并提示 metric_asset_id 仅供参考", async () => {
+    const decision = {
+      mode: "adhoc",
+      reason_code: "METRIC_CONDITION_UNSUPPORTED",
+      metric_asset_id: METRIC_ID,
+      unsupported_dimensions: ["客户州", "商品品类"],
+      unresolved_filters: ["已送达"],
+      time_grain_unsupported: true,
+    }
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse({ decision }) }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok, JSON.stringify(result)).toBe(true)
+    expect(result.data?.decision).toEqual(decision)
+    const instruction = String(result.data?.instruction)
+    expect(instruction).toContain("decision.mode=adhoc")
+    expect(instruction).toContain("METRIC_CONDITION_UNSUPPORTED")
+    expect(instruction).toContain("仅作为基础口径参考")
+    expect(instruction).toContain("客户州")
+    expect(instruction).toContain("商品品类")
+    expect(instruction).toContain("已送达")
+    expect(instruction).toContain("不支持的期望时间粒度")
+  })
+
+  it("decision.mode=clarify（AMBIGUOUS_METRIC）：展示候选请用户选择且不得生成 SQL", async () => {
+    const secondMetric = "metric:olist_m05_valid_order_cnt"
+    const decision = {
+      mode: "clarify",
+      reason_code: "AMBIGUOUS_METRIC",
+      reason: "存在多个分数接近的指标定义，需用户确认口径后再查询",
+      suggested_metric_asset_ids: [METRIC_ID, secondMetric],
+    }
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return {
+          body: searchResponse({
+            decision,
+            hits: [metricHit(), metricHit({ asset_id: secondMetric })],
+            resolution: {
+              ...(searchResponse().resolution as Record<string, unknown>),
+              metric: {
+                status: "AMBIGUOUS",
+                asset_id: METRIC_ID,
+                tier: 1,
+                candidates: [
+                  { asset_id: METRIC_ID, tier: 1, score: 0.98, reason: "grain=订单商品行;unit=件" },
+                  { asset_id: secondMetric, tier: 1, score: 0.96, reason: "grain=订单商品行;unit=件" },
+                ],
+              },
+            },
+          }),
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(true)
+    expect(result.data?.decision).toEqual(decision)
+    const instruction = String(result.data?.instruction)
+    expect(instruction).toContain("decision.mode=clarify")
+    expect(instruction).toContain("AMBIGUOUS_METRIC")
+    expect(instruction).toContain(METRIC_ID)
+    expect(instruction).toContain(secondMetric)
+    expect(instruction).toContain("请其选择")
+    expect(instruction).toContain("不得生成 SQL")
+    expect(instruction).not.toContain("唯一明确匹配")
+  })
+
+  it("decision.mode=clarify（NO_ONTOLOGY_MATCH）：列出缺失术语并请用户补充，不得生成 SQL", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return {
+          body: searchResponse({
+            decision: {
+              mode: "clarify",
+              reason_code: "NO_ONTOLOGY_MATCH",
+              reason: "未检索到可用本体资源，请补充业务口径或调整问题描述",
+              missing_terms: ["未知词", "自定义口径"],
+            },
+            hits: [],
+            resolution: {
+              applied: true,
+              graph: { status: "NO_MATCH", ms: 1, candidates: 0 },
+              metric: { status: "NO_EXACT", candidates: [] },
+              dimensions: [],
+              measure_fields: [],
+              filters: [],
+              predicates: [],
+              unresolved_terms: ["未知词"],
+            },
+            asset_definitions: {},
+          }),
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(result.ok).toBe(true)
+    const instruction = String(result.data?.instruction)
+    expect(instruction).toContain("decision.mode=clarify")
+    expect(instruction).toContain("NO_ONTOLOGY_MATCH")
+    expect(instruction).toContain("未知词")
+    expect(instruction).toContain("自定义口径")
+    expect(instruction).toContain("不得生成 SQL")
+    expect(instruction).toContain("请其补充")
+  })
+
+  it("旧版后端缺少 decision 时按 resolution/outcome 兜底推导：无候选→clarify，有候选无指标→adhoc", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return {
+          body: searchResponse({
+            hits: [],
+            resolution: {
+              applied: true,
+              graph: { status: "NO_MATCH", ms: 3, candidates: 0 },
+              metric: { status: "NO_EXACT", candidates: [] },
+              dimensions: [],
+              measure_fields: [],
+              filters: [],
+              predicates: [],
+              unresolved_terms: [],
+            },
+            asset_definitions: {},
+          }),
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const clarify = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(clarify.ok).toBe(true)
+    expect(clarify.data).not.toHaveProperty("decision")
+    expect(String(clarify.data?.instruction)).toContain("decision.mode=clarify")
+    expect(String(clarify.data?.instruction)).toContain("NO_ONTOLOGY_MATCH")
+
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return {
+          body: searchResponse({
+            hits: [cleanHit()],
+            resolution: {
+              applied: true,
+              graph: { status: "HIT", ms: 9, candidates: 1 },
+              metric: { status: "NO_EXACT", candidates: [] },
+              rule: { asset_id: CLEAN_ID },
+              dimensions: [],
+              measure_fields: [],
+              filters: [],
+              predicates: [],
+              unresolved_terms: [],
+            },
+          }),
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const adhoc = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(adhoc.ok).toBe(true)
+    expect(adhoc.data).not.toHaveProperty("decision")
+    expect(String(adhoc.data?.instruction)).toContain("decision.mode=adhoc")
+    expect(String(adhoc.data?.instruction)).toContain("CLEANING_RULE_QUERY")
+  })
+
   it("同一轮最多 3 次检索，第 4 次不再请求后端；进入下一轮后重置", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
@@ -1240,7 +1544,7 @@ describe("data_table_context（第 5 步：按关联表读取完整表本体）"
     expect((tables[0].lineage as Record<string, unknown>).upstream_tables).toEqual([
       { asset_id: DWD_TABLE_ID, database: "olist_dwd", table_name: "dwd_olist_order_item_fact_d", layer: "dwd" },
     ])
-    expect(String(context.data?.nextAction)).toContain("第 6 步")
+    expect(String(context.data?.nextAction)).toContain("decision 路由")
     expect(String(context.data?.nextAction)).toContain("quality_rules")
     expect(dataState(agentFor(ACP_ID)).tableContext?.tables).toHaveLength(2)
     expect(dataState(agentFor(ACP_ID)).tableContext?.tableAssetIds).toEqual([DWS_TABLE_ID, DWD_TABLE_ID])
@@ -1530,6 +1834,86 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
     const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
     expect(ran.ok).toBe(true)
     expect((ran.data?.validation as Record<string, unknown>).verdict).toBe("PASS")
+  })
+
+  it("adhoc 校验允许引用 data_table_context.cleaning_rules 中的规则 asset_id（decision 无 candidate_cleanings 时）", async () => {
+    responder = (url) => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return {
+          body: searchResponse({
+            decision: { mode: "adhoc", reason_code: "NO_EXACT_METRIC" },
+            hits: [metricHit()],
+          }),
+        }
+      }
+      if (url.pathname.endsWith("/ontology/v2/ask-data/table-context")) return { body: tableContextResponse() }
+      if (url.pathname.endsWith("/ontology/v2/sql/validate")) {
+        return {
+          body: validateResponse({
+            validationMode: "adhoc",
+            metricCompliant: false,
+            validationScope: ["structure", "cleaning_rule"],
+            targets: [],
+          }),
+        }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const resolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
+    expect(resolved.data?.candidate_cleanings).toEqual([])
+
+    // 未读取表本体前，表级 cleaning_rules 的 asset_id 不在白名单内。
+    const beforeContext = await host.call("data_validate_sql", {
+      sql: PASS_SQL,
+      cleaningAssetIds: [CLEAN_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(beforeContext.ok).toBe(false)
+    expect(beforeContext.error?.message).toContain("E_ASSET_NOT_FROM_RESOLVE")
+
+    const context = await host.call("data_table_context", {
+      tableAssetIds: [DWS_TABLE_ID, DWD_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(context.ok, JSON.stringify(context)).toBe(true)
+
+    const validated = await host.call("data_validate_sql", {
+      sql: PASS_SQL,
+      cleaningAssetIds: [CLEAN_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(validated.ok, JSON.stringify(validated)).toBe(true)
+    const body = lastBodyFor("/ontology/v2/sql/validate")
+    expect(body).toMatchObject({
+      cleaningAssetIds: [CLEAN_ID],
+      options: { mode: "adhoc", strict: true, returnPatches: true },
+    })
+    expect(body).not.toHaveProperty("metricAssetIds")
+  })
+
+  it("metric 校验允许 decision.suggested_metric_asset_ids 中的指标 asset_id", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+        return {
+          body: searchResponse({
+            decision: { mode: "metric", reason_code: "EXACT_METRIC", metric_asset_id: METRIC_ID, suggested_metric_asset_ids: [METRIC_ID] },
+            hits: [],
+          }),
+        }
+      }
+      if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: validateResponse() }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const resolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
+    expect(resolved.data?.candidate_metrics).toEqual([])
+    const validated = await host.call("data_validate_sql", {
+      sql: PASS_SQL,
+      metricAssetIds: [METRIC_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(validated.ok, JSON.stringify(validated)).toBe(true)
+    expect(lastBodyFor("/ontology/v2/sql/validate")).toMatchObject({
+      metricAssetIds: [METRIC_ID],
+      options: { mode: "metric", strict: true, returnPatches: true },
+    })
   })
 
   it("校验未通过返回 issues 与修复提示；保留本轮候选/表本体，可按 patch 修正 SQL 重新校验，最多 3 轮后熔断", async () => {

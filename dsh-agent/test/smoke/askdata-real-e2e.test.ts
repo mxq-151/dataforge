@@ -80,6 +80,12 @@ const Q6_SLOTS = {
   confidence: 0.96,
 }
 
+const Q1_QUESTION = "2018上半年有效订单的商品数是多少"
+const Q2_QUESTION = "2018上半年有效订单的商品数按日趋势"
+const Q3_QUESTION = "2018上半年各商品品类的商品数（按月）"
+const Q4_QUESTION = "2018上半年各营销渠道的ROI是多少"
+const Q6_QUESTION = "清洗负数商品金额后的商品金额是多少"
+
 let root: string
 let contextDir: string
 let host: ReturnType<typeof createHost>
@@ -205,6 +211,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
 
   it("Q1：query_slots 图谱检索命中 Tier1 商品件数，并从 asset_definitions 展开定义证据", async () => {
     const result = await host.call("data_resolve_metrics", {
+      question: Q1_QUESTION,
       query_slots: Q1_SLOTS,
     }, agentFor("real-q1")) as ToolCallResult
     expect(result.ok, JSON.stringify(result)).toBe(true)
@@ -212,6 +219,11 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
       ok: true,
       publishVersion: PUBLISH_VERSION,
       outcome: { status: "ok" },
+      decision: {
+        mode: "metric",
+        reason_code: "EXACT_METRIC",
+        metric_asset_id: "metric:olist_m10_item_qty",
+      },
       retrieval: { mode: expect.stringMatching(/^graph/) },
       datasource: "kyuubi_datasource",
     })
@@ -290,11 +302,12 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
       source_table: "dwd_olist_order_item_fact_d",
     })
 
-    // 真实请求契约：只传 query_slots/top_k/publish_version（不传 query/keywords，槽位不含 intent）；命中定义随检索响应返回
+    // 真实请求契约：传 question/query_slots/top_k/publish_version（不传 query/keywords，槽位不含 intent）；命中定义随检索响应返回
     const searchBody = lastCall("/ontology/v2/ask-data/search").body as Record<string, unknown>
     expect(searchBody).toMatchObject({
       publish_version: PUBLISH_VERSION,
-      top_k: 5,
+      top_k: 10,
+      question: Q1_QUESTION,
       query_slots: { schema_version: "v1" },
     })
     expect(searchBody).not.toHaveProperty("query")
@@ -312,15 +325,18 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
       score: { basis: "graph_confidence", graph_confidence: expect.any(Number) },
     })
     expect(hits.some(hit => hit.asset_id === "table:hive/olist_dws/dws_olist_order_d/valid_item_qty")).toBe(true)
+    expect(String(result.data?.instruction)).toContain("decision.mode=metric")
     expect(String(result.data?.instruction)).toContain("candidate_metrics")
     expect(String(result.data?.instruction)).toContain("resolution.predicates")
   }, 30000)
 
   it("Q2/Q3：按日查询解析 day 时间字段，品类查询提升为标准品类维度", async () => {
     const q2 = await host.call("data_resolve_metrics", {
+      question: Q2_QUESTION,
       query_slots: Q2_SLOTS,
     }, agentFor("real-q2")) as ToolCallResult
     expect(q2.ok, JSON.stringify(q2)).toBe(true)
+    expect(q2.data?.decision).toMatchObject({ mode: "metric", reason_code: "EXACT_METRIC" })
     expect(q2.data?.resolution).toMatchObject({
       metric: { status: "RESOLVED", asset_id: "metric:olist_m10_item_qty" },
       time_field: { asset_id: "table:hive/olist_dwd/dwd_olist_order_item_fact_d/order_purchase_date" },
@@ -338,9 +354,11 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     expect(q2Hits.some(hit => hit.role === "time_field")).toBe(true)
 
     const q3 = await host.call("data_resolve_metrics", {
+      question: Q3_QUESTION,
       query_slots: Q3_SLOTS,
     }, agentFor("real-q3")) as ToolCallResult
     expect(q3.ok, JSON.stringify(q3)).toBe(true)
+    expect(q3.data?.decision).toMatchObject({ mode: "metric", reason_code: "EXACT_METRIC" })
     expect(q3.data?.resolution).toMatchObject({
       metric: { status: "RESOLVED", asset_id: "metric:olist_m10_item_qty" },
       dimensions: [expect.objectContaining({ asset_id: "table:hive/olist_dim/dim_olist_product/product_category_en" })],
@@ -357,6 +375,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
 
   it("Q4：严格模式无精确指标返回 denied + E_ASKDATA_NO_EXACT_METRIC，不捏造候选", async () => {
     const result = await host.call("data_resolve_metrics", {
+      question: Q4_QUESTION,
       query_slots: Q4_SLOTS,
     }, agentFor("real-q4")) as ToolCallResult
     expect(result.ok, JSON.stringify(result)).toBe(true)
@@ -364,6 +383,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
       ok: true,
       publishVersion: PUBLISH_VERSION,
       outcome: { status: "denied", code: "E_ASKDATA_NO_EXACT_METRIC" },
+      decision: { mode: "clarify", reason_code: "NO_EXACT_METRIC" },
     })
     expect(String((result.data?.outcome as Record<string, unknown>)?.message)).toMatch(/measure=ROI/)
     expect((result.data?.retrieval as Record<string, unknown>)?.mode).toBeUndefined()
@@ -385,10 +405,12 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
 
   it("Q6：清洗查询命中规则槽，并从 asset_definitions 展开规则 sql 证据", async () => {
     const result = await host.call("data_resolve_metrics", {
+      question: Q6_QUESTION,
       query_slots: Q6_SLOTS,
     }, agentFor("real-q6")) as ToolCallResult
     expect(result.ok, JSON.stringify(result)).toBe(true)
     expect(result.data?.outcome).toMatchObject({ status: "ok" })
+    expect(result.data?.decision).toMatchObject({ mode: "adhoc", reason_code: "CLEANING_RULE_QUERY" })
     expect(result.data?.resolution).toMatchObject({
       rule: { asset_id: expect.stringContaining("cln_amount_invalid_nullify") },
     })
@@ -401,12 +423,14 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
       sql: expect.stringContaining("CASE WHEN"),
     })
     expect(String(evidence.sql)).toContain("100000")
+    expect(String(result.data?.instruction)).toContain("decision.mode=adhoc")
     expect(String(result.data?.instruction)).toContain("未匹配标准指标")
   }, 30000)
 
   it("校验失败→按修复提示修正 SQL 重新校验→PASS→真实执行 SQL", async () => {
     const agent = agentFor("real-validate")
     const resolved = await host.call("data_resolve_metrics", {
+      question: Q1_QUESTION,
       query_slots: Q1_SLOTS,
     }, agent) as ToolCallResult
     expect(resolved.ok, JSON.stringify(resolved)).toBe(true)

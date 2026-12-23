@@ -149,9 +149,28 @@ export interface AskDataQuerySlotsVO {
 }
 
 export interface AskDataSearchRequestVO {
-  query_slots: AskDataQuerySlotsVO
+  /** 原始用户问题（≤512 字符）；与 query_slots 至少提供其一。 */
+  question?: string
+  query_slots?: AskDataQuerySlotsVO
+  /** 返回命中数上限 1–10，缺省由服务端决定。 */
   top_k?: number
   publish_version?: number
+}
+
+/** 智能体决策结论（askdata-search/v2）：确定性路由 metric / adhoc / clarify。 */
+export interface AskDataDecisionVO {
+  mode: "metric" | "adhoc" | "clarify" | string
+  /** EXACT_METRIC | AMBIGUOUS_METRIC | METRIC_CONDITION_UNSUPPORTED | NO_EXACT_METRIC | CLEANING_RULE_QUERY | NO_ONTOLOGY_MATCH | SCOPE_DENIED | INDEXING | LOW_RELEVANCE | REQUEST_DENIED */
+  reason_code?: string
+  reason?: string
+  metric_asset_id?: string
+  unsupported_dimensions?: string[]
+  unresolved_filters?: string[]
+  time_grain_unsupported?: boolean
+  suggested_metric_asset_ids?: string[]
+  suggested_rule_asset_ids?: string[]
+  suggested_field_asset_ids?: string[]
+  missing_terms?: string[]
 }
 
 /** 结果状态与原因：status ∈ ok|denied|indexing；code 仅 denied/indexing 出现。 */
@@ -486,6 +505,8 @@ export interface AskDataSearchResponseVO {
   warnings: AskDataWarningVO[]
   hits: AskDataHitVO[]
   asset_definitions: Record<string, AskDataAssetDefinitionVO>
+  /** 智能体决策结论（旧版后端可能缺省）。 */
+  decision?: AskDataDecisionVO
 }
 
 // ── 问数流程第 5 步：完整表本体（/ontology/v2/ask-data/table-context，AskDataController）──

@@ -1,8 +1,9 @@
 /**
- * 第 1 步（获取规范化词汇）：把从用户问题提取的多个关键词提交
+ * 可选辅助工具（无法确定业务词典规范词时调用）：把从用户问题提取的多个关键词提交
  * `POST /ontology/v2/ask-data/query-hints`，从业务语义词典匹配规范业务词（related_words）与 warnings；
  * 只返回业务词典词条（对象/维度/过滤/度量族/粒度/时间粒度/清洗意图/同义词/时间词），
- * 不返回字段注释、字段名、表名、指标名或规则名等本体资产内容；仅作生成 query_slots 的参考，不替代 data_resolve_metrics。
+ * 不返回字段注释、字段名、表名、指标名或规则名等本体资产内容；仅作生成 query_slots 的参考，不替代 data_resolve_metrics，
+ * 也不再是必经的第 1 步。
  */
 import type { AskDataQueryHintsResponseVO } from "../../core/gateway/client"
 import { defineTool, objSchema } from "../../sdk/define-tool"
@@ -48,10 +49,10 @@ export function createHintTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_query_hints",
       description: [
-        "第 1 步（获取规范化词汇）：把从用户问题提取的关键词数组提交 POST /ontology/v2/ask-data/query-hints，获取业务语义词典命中的规范业务词汇（related_words）与 warnings。",
+        "可选辅助（仅当无法确定业务词典规范词时调用，不是必经步骤）：把从用户问题提取的关键词数组提交 POST /ontology/v2/ask-data/query-hints，获取业务语义词典命中的规范业务词汇（related_words）与 warnings。",
         "请求体 {keywords, publish_version?}：keywords 必填 1~16 个、单个 ≤64 字符，保留用户原词/别名及度量、对象、维度、过滤、时间、清洗等限定词，不要整句照搬；publish_version 由会话钉定版本自动填充。",
         "服务端只按业务词典做整词/包含匹配（最多 100 个业务词，来源于对象/维度/过滤/度量族/粒度/时间粒度/清洗意图/同义词/时间词及其同义扩展），不调用模型、不读取本体图谱或向量索引，不返回意图候选或槽位建议；不返回字段注释、字段名、表名、指标名或规则名等本体资产内容。",
-        "本工具仅作生成 query_slots 的参考：结合问题语义选用 related_words 中的度量/对象/维度/过滤/粒度/时间等业务词填写槽位（字段与指标由 data_resolve_metrics 解析与纠正）；仍必须调用 data_resolve_metrics 校验；related_words 为空或带 W_ASKDATA_QUERY_HINTS_NO_TERM_MATCH 时保留用户原词，不得编造术语或指标。",
+        "本工具仅作生成 query_slots 的参考：结合问题语义选用 related_words 中的度量/对象/维度/过滤/粒度/时间等业务词填写槽位（字段与指标由 data_resolve_metrics 解析与纠正）；仍必须调用 data_resolve_metrics（第 1 步）检索本体资源；related_words 为空或带 W_ASKDATA_QUERY_HINTS_NO_TERM_MATCH 时保留用户原词，不得编造术语或指标。",
       ].join("\n"),
       parameters: objSchema(
         {
@@ -89,8 +90,8 @@ export function createHintTools(config?: Record<string, unknown>) {
           related_words: relatedWords,
           warnings,
           nextAction: relatedWords.length > 0
-            ? "related_words 为业务语义词典命中的规范业务词（仅作候选，不含指标/规则/字段/表等资产内容）：先进入第 2 步结合问题语义筛选真正相关的业务词（剔除无关/过宽词，保留必要原词与限定词），再把筛选后的词填入第 3 步 query_slots 并调用 data_resolve_metrics 检索本体资产；不得把 related_words 当作已确认指标。"
-            : "未命中任何业务词典词（见 warnings）：进入第 2 步保留用户原词与业务限定词作为筛选后词集，按契约生成第 3 步 query_slots 并调用 data_resolve_metrics 由后端解析与纠正，不得猜测或编造术语/指标。",
+            ? "related_words 为业务语义词典命中的规范业务词（仅作候选，不含指标/规则/字段/表等资产内容）：结合问题语义筛选真正相关的业务词（剔除无关/过宽词，保留必要原词与限定词），把筛选后的词填入 query_slots 并连同原始 question 调用 data_resolve_metrics（第 1 步）检索本体资源；不得把 related_words 当作已确认指标。"
+            : "未命中任何业务词典词（见 warnings）：保留用户原词与业务限定词，按契约生成 query_slots 并连同原始 question 调用 data_resolve_metrics（第 1 步）由后端解析与纠正，不得猜测或编造术语/指标。",
         })
       },
     }),

@@ -4,6 +4,7 @@ import { onSessionRelease } from "../../sdk/session-lifecycle"
 import { resolveDiscoveredPublishVersion, resolveRequestedPublishVersion } from "../../sdk/publish-version"
 import type { SessionRuntime } from "../../runtime/session-runtime"
 import type {
+  AskDataDecisionVO,
   AskDataOutcomeVO,
   AskDataQuerySlotsVO,
   AskDataTableContextTableVO,
@@ -25,11 +26,14 @@ export interface CandidateRef {
 
 export interface ResolutionSnapshot {
   publishVersion: number
-  querySlots: AskDataQuerySlotsVO
+  /** 本轮提供的结构化槽位（仅传 question 时缺省）。 */
+  querySlots?: AskDataQuerySlotsVO
   outcome: AskDataOutcomeVO
+  /** 后端决策结论（metric / adhoc / clarify）；旧版后端可能缺省。 */
+  decision?: AskDataDecisionVO
   candidateMetrics: CandidateRef[]
   candidateCleanings: CandidateRef[]
-  /** 从本轮资产定义/血缘中提取并去重的关联表 asset_id（第 5 步表本体读取范围）。 */
+  /** 从本轮资产定义/血缘中提取并去重的关联表 asset_id（第 3 步表本体读取范围）。 */
   relatedTableIds: string[]
 }
 

@@ -133,7 +133,8 @@ function validateBody(verdict = "PASS") {
   }
 }
 
-const resolveArgs = () => ({ query_slots: QUERY_SLOTS })
+const QUESTION = "2018年成交总额是多少"
+const resolveArgs = () => ({ question: QUESTION, query_slots: QUERY_SLOTS })
 
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "df-review-r1-"))
@@ -190,6 +191,8 @@ describe("Review R1 新工作流回归", () => {
     const resolveCall = calls.find(call => call.url.endsWith("/ontology/v2/ask-data/search"))
     const validateCall = calls.find(call => call.url.endsWith("/ontology/v2/sql/validate"))
     expect((resolveCall?.body as Record<string, unknown>).publish_version).toBe(77)
+    expect((resolveCall?.body as Record<string, unknown>).question).toBe(QUESTION)
+    expect((resolveCall?.body as Record<string, unknown>).top_k).toBe(10)
     expect((validateCall?.body as Record<string, unknown>).publishVersion).toBe(77)
   })
 

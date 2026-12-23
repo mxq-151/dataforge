@@ -45,3 +45,40 @@ describe("OntologyClient.queryHints", () => {
       .rejects.toThrow(/E_ASKDATA_INVALID_KEYWORDS.*keywords 必填且不能为空/)
   })
 })
+
+describe("OntologyClient.searchAskData", () => {
+  it("POST question + query_slots + top_k 并保留响应顶层 decision", async () => {
+    const calls: Array<{ method: string; pathname: string; body: unknown }> = []
+    const decision = {
+      mode: "metric",
+      reason_code: "EXACT_METRIC",
+      metric_asset_id: "metric:demo",
+    }
+    const body = {
+      publish_version: 42,
+      outcome: { status: "ok" },
+      decision,
+      retrieval: { lanes: { doc: { ms: 1, hits: 1, status: "ok" }, rule: { ms: 1, hits: 0, status: "ok" } } },
+      resolution: { applied: true, graph: { status: "HIT", ms: 1, candidates: 1 }, dimensions: [], measure_fields: [], filters: [], predicates: [], unresolved_terms: [] },
+      keywords: { effective: ["GMV"], source: "question" },
+      warnings: [],
+      hits: [],
+      asset_definitions: {},
+    }
+    const client = clientWith({ status: 200, body }, calls)
+    const request = {
+      question: "上个月成交总额是多少",
+      query_slots: { schema_version: "v1", measure: { raw: "成交总额" } },
+      top_k: 10,
+      publish_version: 42,
+    }
+    const result = await client.searchAskData(request)
+    expect(calls).toEqual([{
+      method: "POST",
+      pathname: "/api/ontology/v2/ask-data/search",
+      body: request,
+    }])
+    expect(result.decision).toEqual(decision)
+    expect(result.keywords.source).toBe("question")
+  })
+})

@@ -95,7 +95,7 @@ beforeEach(() => {
 })
 
 describe("data_query_hints 与精简系统提示", () => {
-  it("系统提示不再包含业务术语初始化章节，而是要求生成槽位前调用 data_query_hints 获取业务词典词", () => {
+  it("系统提示将 data_query_hints 降级为可选辅助（不再作为必经第 1 步），第 1 步为 data_resolve_metrics", () => {
     const prompt = host.promptSections.map(section => section.text).join("\n")
     expect(prompt).toContain("data_query_hints")
     expect(prompt).toContain("keywords")
@@ -103,6 +103,10 @@ describe("data_query_hints 与精简系统提示", () => {
     expect(prompt).toContain("data_resolve_metrics")
     expect(prompt).toContain("业务语义词典命中的规范业务词")
     expect(prompt).toContain("不包含指标名、清洗规则名、字段名/注释、表名等本体资产信息")
+    expect(prompt).toContain("data_query_hints 仅在无法确定业务词典规范词时可选调用")
+    expect(prompt).toContain("不再作为必经第 1 步")
+    expect(prompt).toContain("1. **检索本体资源（data_resolve_metrics）**")
+    expect(prompt).not.toContain("1. **获取规范化词汇（data_query_hints）**")
     expect(prompt).not.toContain("为指标名称/清洗规则名称/字段列名")
     expect(prompt).not.toContain("初始化时已加载「业务术语参考」")
     expect(prompt).not.toContain("业务术语参考（初始化加载")
