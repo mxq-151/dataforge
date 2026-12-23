@@ -172,56 +172,35 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     }
   })
 
-  it("data_query_hints：真实接口按问题返回相关术语、意图候选与建议槽位", async () => {
+  it("data_query_hints：真实接口按关键词返回 related_words 规范词汇", async () => {
     const agent = agentFor("real-hints")
-    const q3 = await host.call("data_query_hints", {
-      query: "2018年上半年销售最多的商品品类，并给出各品类销售量",
-    }, agent) as ToolCallResult
+    const keywords = ["商品品类", "销量", "2018上半年"]
+    const q3 = await host.call("data_query_hints", { keywords }, agent) as ToolCallResult
     expect(q3.ok, JSON.stringify(q3)).toBe(true)
-    expect(q3.data).toMatchObject({ ok: true, stage: "hints", publishVersion: PUBLISH_VERSION })
-    expect((q3.data?.intent_candidates as Array<Record<string, unknown>>)[0]).toMatchObject({
-      intent: "metric_query",
-    })
-    const terms = q3.data?.term_matches as Array<Record<string, unknown>>
-    expect(terms.length).toBeLessThanOrEqual(20)
-    expect(terms.some(term => term.category === "metric"
-      && term.canonical === "商品件数"
-      && term.asset_id === "metric:olist_m10_item_qty"
-      && term.unit === "件"
-      && term.grain === "订单商品行")).toBe(true)
-    expect(terms.some(term => term.category === "dimension" && term.canonical === "商品品类")).toBe(true)
-    expect(terms.some(term => term.category === "time_range"
-      && term.canonical === "2018上半年"
-      && (term.normalized_time as Record<string, unknown>)?.start === "2018-01-01")).toBe(true)
-    expect(q3.data?.suggested_slots).toMatchObject({
-      intent: "metric_query",
-      measure: {
-        canonical_name: "商品件数",
-        object: "商品",
-        grain: "订单商品行",
-        unit: "件",
-      },
-      dimensions: ["商品品类"],
-    })
+    expect(q3.data).toMatchObject({ ok: true, stage: "hints", publishVersion: PUBLISH_VERSION, keywords })
+    const related = q3.data?.related_words as string[]
+    expect(Array.isArray(related)).toBe(true)
+    expect(related.length).toBeLessThanOrEqual(100)
+    expect(related).toContain("商品件数")
+    expect(related).toContain("product_category_en")
+    expect(q3.data?.term_matches).toBeUndefined()
+    expect(q3.data?.intent_candidates).toBeUndefined()
+    expect(q3.data?.suggested_slots).toBeUndefined()
+    expect(q3.data?.unresolved_terms).toBeUndefined()
     expect(String(q3.data?.nextAction)).toContain("data_resolve_metrics")
 
     const hintCall = lastCall("/ontology/v2/ask-data/query-hints")
     expect(hintCall.method).toBe("POST")
-    expect(hintCall.body).toMatchObject({
-      query: "2018年上半年销售最多的商品品类，并给出各品类销售量",
-      publish_version: PUBLISH_VERSION,
-    })
+    expect(hintCall.body).toMatchObject({ keywords, publish_version: PUBLISH_VERSION })
     expect(calls.some(call => call.url.includes("/business-terms"))).toBe(false)
 
     const q6 = await host.call("data_query_hints", {
-      query: "商品金额出现负数怎么清洗",
+      keywords: ["商品金额", "金额非法", "负数"],
     }, agent) as ToolCallResult
-    expect((q6.data?.intent_candidates as Array<Record<string, unknown>>)[0]).toMatchObject({
-      intent: "cleaning_query",
-    })
-    expect((q6.data?.suggested_slots as Record<string, unknown>).filters).toEqual(
-      expect.arrayContaining(["负数", "清洗"]),
-    )
+    expect(q6.ok, JSON.stringify(q6)).toBe(true)
+    const q6Words = q6.data?.related_words as string[]
+    expect(q6Words.length).toBeLessThanOrEqual(100)
+    expect(q6Words).toContain("金额非法值与精度处理")
   }, 30000)
 
   it("Q1：query_slots 图谱检索命中 Tier1 商品件数，并从 asset_definitions 展开定义证据", async () => {

@@ -1,5 +1,5 @@
 /**
- * df-data-mode: data_query_hints 工具（步骤 0 问题相关术语提示）与精简系统提示。
+ * df-data-mode: data_query_hints 工具（步骤 0 问题相关规范词汇提示）与精简系统提示。
  */
 import fs from "node:fs"
 import os from "node:os"
@@ -52,27 +52,7 @@ function writeContext(acpSessionId: string, publishVersion = 42): void {
 const HINTS_RESPONSE = {
   version: "v2",
   publish_version: 42,
-  query: "2018上半年有效订单商品数怎么算",
-  intent_candidates: [{ intent: "metric_query", score: 0.85, reasons: ["命中指标术语"] }],
-  term_matches: [{
-    category: "metric",
-    matched_text: "商品数",
-    canonical: "商品件数",
-    score: 0.87,
-    match_type: "measure_phrase_inferred",
-    slot: "measure.canonical_name",
-    asset_id: "metric:olist_m10_item_qty",
-    unit: "件",
-    grain: "订单商品行",
-  }],
-  suggested_slots: {
-    intent: "metric_query",
-    measure: { raw: "商品数", object: "商品", grain: "订单商品行", unit: "件", canonical_name: "商品件数" },
-    filters: ["有效订单"],
-    time: { range_text: "2018上半年", start: "2018-01-01", end: "2018-06-30" },
-    dimensions: [],
-  },
-  unresolved_terms: [],
+  related_words: ["交易总额（GMV）", "有效订单量", "product_category_en"],
   warnings: [],
 }
 
@@ -118,6 +98,7 @@ describe("data_query_hints 与精简系统提示", () => {
   it("系统提示不再包含业务术语初始化章节，而是要求生成槽位前调用 data_query_hints", () => {
     const prompt = host.promptSections.map(section => section.text).join("\n")
     expect(prompt).toContain("data_query_hints")
+    expect(prompt).toContain("keywords")
     expect(prompt).toContain("/ontology/v2/ask-data/query-hints")
     expect(prompt).toContain("data_resolve_metrics")
     expect(prompt).not.toContain("初始化时已加载「业务术语参考」")
@@ -125,47 +106,70 @@ describe("data_query_hints 与精简系统提示", () => {
     expect(host.toolsByName.has("data_query_hints")).toBe(true)
   })
 
-  it("提交用户问题与锁定发布版，返回术语/意图/建议槽位并附带下一步约束", async () => {
+  it("提交关键词数组与锁定发布版，返回 related_words 与下一步约束", async () => {
     const result = await host.call("data_query_hints", {
-      query: "2018上半年有效订单商品数怎么算",
+      keywords: [" GMV ", "有效订单", "GMV", "  "],
     }, agentFor(ACP_ID)) as { ok: boolean; data?: Record<string, unknown>; error?: unknown }
     expect(result.ok, JSON.stringify(result)).toBe(true)
     const hintCalls = calls.filter(call => call.url.includes("/ask-data/query-hints"))
     expect(hintCalls).toHaveLength(1)
     expect(hintCalls[0].method).toBe("POST")
     expect(hintCalls[0].url).toBe("http://backend.test/api/ontology/v2/ask-data/query-hints")
-    expect(hintCalls[0].body).toEqual({ query: "2018上半年有效订单商品数怎么算", publish_version: 42 })
+    expect(hintCalls[0].body).toEqual({ keywords: ["GMV", "有效订单"], publish_version: 42 })
     expect(result.data).toMatchObject({
       ok: true,
       stage: "hints",
       publishVersion: 42,
-      query: "2018上半年有效订单商品数怎么算",
-      term_matches: [expect.objectContaining({
-        category: "metric",
-        canonical: "商品件数",
-        asset_id: "metric:olist_m10_item_qty",
-      })],
-      intent_candidates: [expect.objectContaining({ intent: "metric_query" })],
-      suggested_slots: expect.objectContaining({ intent: "metric_query" }),
-      unresolved_terms: [],
+      keywords: ["GMV", "有效订单"],
+      related_words: ["交易总额（GMV）", "有效订单量", "product_category_en"],
       warnings: [],
     })
     expect(String(result.data?.nextAction)).toContain("data_resolve_metrics")
-    expect(String(result.data?.nextAction)).toContain("ambiguous")
+    expect(String(result.data?.nextAction)).toContain("query_slots")
   })
 
-  it("空 query 本地 E_ARGS 拒绝且不发请求；后端错误按 ONT_BACKEND_ERROR 返回", async () => {
-    const empty = await host.call("data_query_hints", { query: "   " }, agentFor(ACP_ID)) as
-      { ok: boolean; error?: { code?: string } }
-    expect(empty.ok).toBe(false)
-    expect(empty.error?.code).toBe("E_ARGS")
+  it("未命中 related_words 时提示保留原词并继续检索", async () => {
+    responder = () => ({
+      body: {
+        version: "v2",
+        publish_version: 42,
+        related_words: [],
+        warnings: [{ code: "W_ASKDATA_QUERY_HINTS_NO_TERM_MATCH", message: "未命中任何相关词汇" }],
+      },
+    })
+    const result = await host.call("data_query_hints", { keywords: ["ROI"] }, agentFor(ACP_ID)) as
+      { ok: boolean; data?: Record<string, unknown> }
+    expect(result.ok).toBe(true)
+    expect(result.data?.related_words).toEqual([])
+    expect(result.data?.warnings).toEqual([
+      { code: "W_ASKDATA_QUERY_HINTS_NO_TERM_MATCH", message: "未命中任何相关词汇" },
+    ])
+    expect(String(result.data?.nextAction)).toContain("不得猜测或编造")
+    expect(String(result.data?.nextAction)).toContain("data_resolve_metrics")
+  })
+
+  it("keywords 缺失/空/超量/超长本地 E_ARGS 拒绝且不发请求；后端错误按 ONT_BACKEND_ERROR 返回", async () => {
+    for (const args of [
+      {},
+      { keywords: [] },
+      { keywords: ["   ", ""] },
+      { keywords: "GMV" },
+      { keywords: ["GMV", 1] },
+      { keywords: Array.from({ length: 17 }, (_, i) => `kw${i}`) },
+      { keywords: ["a".repeat(65)] },
+    ]) {
+      const invalid = await host.call("data_query_hints", args, agentFor(ACP_ID)) as
+        { ok: boolean; error?: { code?: string } }
+      expect(invalid.ok).toBe(false)
+      expect(invalid.error?.code).toBe("E_ARGS")
+    }
     expect(calls).toHaveLength(0)
 
-    responder = () => ({ status: 400, body: { error: { code: "E_ASKDATA_INVALID_QUERY", message: "bad query" } } })
-    const failed = await host.call("data_query_hints", { query: "GMV" }, agentFor(ACP_ID)) as
+    responder = () => ({ status: 400, body: { error: { code: "E_ASKDATA_INVALID_KEYWORDS", message: "bad keywords" } } })
+    const failed = await host.call("data_query_hints", { keywords: ["GMV"] }, agentFor(ACP_ID)) as
       { ok: boolean; error?: { code?: string; message?: string } }
     expect(failed.ok).toBe(false)
     expect(failed.error?.code).toBe("ONT_BACKEND_ERROR")
-    expect(failed.error?.message).toContain("E_ASKDATA_INVALID_QUERY")
+    expect(failed.error?.message).toContain("E_ASKDATA_INVALID_KEYWORDS")
   })
 })

@@ -495,82 +495,17 @@ export interface AskDataSearchResponseVO {
 }
 
 // ── 问数 query-hints（/ontology/v2/ask-data/query-hints，AskDataController）──
-// 按用户问题返回相关术语命中、意图候选与建议槽位草稿；不调用模型。
+// 按传入的多个关键词递进检索（整词 → 单字 → 向量），返回检索前的规范词汇 related_words；不调用模型。
 
 export interface AskDataQueryHintsRequestVO {
-  query: string
+  keywords: string[]
   publish_version?: number
-}
-
-export interface AskDataQueryHintsIntentVO {
-  intent: string
-  score?: number
-  reasons?: string[]
-}
-
-export interface AskDataQueryHintsTimeVO {
-  range_text?: string
-  start?: string
-  end?: string
-  grain?: string
-}
-
-export interface AskDataQueryHintsTermVO {
-  category: string
-  matched_text?: string
-  canonical?: string
-  score?: number
-  match_type?: string
-  slot?: string
-  asset_id?: string
-  unit?: string
-  grain?: string
-  aggregation?: string
-  standard_fields?: string[]
-  target_field?: string
-  expected_value?: number
-  normalized_time?: AskDataQueryHintsTimeVO
-  ambiguous?: boolean
-}
-
-export interface AskDataQueryHintsMeasureVO {
-  raw?: string
-  head?: string
-  object?: string
-  grain?: string
-  unit?: string
-  aggregation?: string
-  canonical_name?: string
-}
-
-export interface AskDataQueryHintsMeasureCandidateVO {
-  asset_id: string
-  name?: string
-  unit?: string
-  grain?: string
-  score?: number
-}
-
-export interface AskDataQueryHintsSuggestedSlotsVO {
-  intent?: string
-  measure?: AskDataQueryHintsMeasureVO
-  filters?: string[]
-  time?: AskDataQueryHintsTimeVO
-  dimensions?: string[]
-  confidence?: number
-  ambiguous?: boolean
-  measure_candidates?: AskDataQueryHintsMeasureCandidateVO[]
-  note?: string
 }
 
 export interface AskDataQueryHintsResponseVO {
   version?: string
   publish_version?: number
-  query?: string
-  intent_candidates?: AskDataQueryHintsIntentVO[]
-  term_matches?: AskDataQueryHintsTermVO[]
-  suggested_slots?: AskDataQueryHintsSuggestedSlotsVO
-  unresolved_terms?: string[]
+  related_words?: string[]
   warnings?: AskDataWarningVO[]
 }
 
@@ -1181,9 +1116,9 @@ export class OntologyClient {
   }
 
   /**
-   * 问数问题相关术语提示（/ontology/v2/ask-data/query-hints）：
-   * 成功直接返回契约对象（不包 Result 信封）；publish_version 省略时由后端解析当前发布版；
-   * 错误体为 `{"error":{"code","message"}}`。
+   * 问数问题相关规范词汇提示（/ontology/v2/ask-data/query-hints）：
+   * 请求 {keywords, publish_version?}，成功直接返回契约对象（不包 Result 信封，related_words 最多 100 个）；
+   * publish_version 省略时由后端解析当前发布版；错误体为 `{"error":{"code","message"}}`。
    */
   async queryHints(req: AskDataQueryHintsRequestVO): Promise<AskDataQueryHintsResponseVO> {
     const path = "/ontology/v2/ask-data/query-hints"

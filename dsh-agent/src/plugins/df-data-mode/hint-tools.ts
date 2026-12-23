@@ -1,7 +1,7 @@
 /**
- * 步骤 0（问题相关术语提示）：把用户原始问题提交 `POST /ontology/v2/ask-data/query-hints`，
- * 获取与当前问题相关的业务术语命中（term_matches）、意图候选（intent_candidates）与
- * 建议槽位草稿（suggested_slots）；仅作生成 query_slots 的参考，不替代 data_resolve_metrics。
+ * 步骤 0（问题相关规范词汇提示）：把从用户问题提取的多个关键词提交
+ * `POST /ontology/v2/ask-data/query-hints`，获取检索前的规范词汇（related_words）与 warnings；
+ * 仅作生成 query_slots 的参考，不替代 data_resolve_metrics。
  */
 import type { AskDataQueryHintsResponseVO } from "../../core/gateway/client"
 import { defineTool, objSchema } from "../../sdk/define-tool"
@@ -10,53 +10,86 @@ import { ok } from "./presenters"
 import { dataToolContext } from "./tool-deps"
 import { rememberDiscoveredVersion, requestedVersion } from "./state"
 
-const MAX_QUERY_LENGTH = 2000
+const MAX_KEYWORDS = 16
+const MAX_KEYWORD_CODE_POINTS = 64
+
+/** 与后端一致：trim、去空、去重（保留首次出现顺序），校验数量与单项长度。 */
+function normalizeKeywords(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: keywords 必须是字符串数组")
+  }
+  const out: string[] = []
+  for (const item of value) {
+    if (typeof item !== "string") {
+      throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: keywords 数组项必须为字符串")
+    }
+    const keyword = item.trim()
+    if (!keyword) continue
+    if ([...keyword].length > MAX_KEYWORD_CODE_POINTS) {
+      throw new ToolFailure(
+        ErrCodes.E_ARGS,
+        `E_ARGS: keywords 单个关键词长度不能超过 ${MAX_KEYWORD_CODE_POINTS} 个字符`,
+      )
+    }
+    if (!out.includes(keyword)) out.push(keyword)
+  }
+  if (out.length === 0) {
+    throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: keywords 必填且不能为空")
+  }
+  if (out.length > MAX_KEYWORDS) {
+    throw new ToolFailure(ErrCodes.E_ARGS, `E_ARGS: keywords 数量不能超过 ${MAX_KEYWORDS}`)
+  }
+  return out
+}
 
 export function createHintTools(config?: Record<string, unknown>) {
   return [
     defineTool<Record<string, unknown>>({
       name: "data_query_hints",
       description: [
-        "步骤 0（问题相关术语提示）：把用户原始问题提交 POST /ontology/v2/ask-data/query-hints，获取与问题相关的术语命中（term_matches）、意图候选（intent_candidates）与建议槽位草稿（suggested_slots）。",
-        "只返回与当前问题相关的少量术语（按类别/匹配方式打分并重叠消解），不返回全量术语表；服务端确定性词典/本体匹配，不调用模型。",
-        "返回 term_matches[].category：object/metric/measure_family/grain/dimension/filter/time_grain/time_range/cleaning；metric 项带 asset_id/unit/grain/aggregation；suggested_slots.ambiguous=true 或 measure_candidates 多候选时不得静默任选。",
-        "本工具仅作生成 query_slots 的参考：生成后仍必须调用 data_resolve_metrics 校验；query_slots 与术语未覆盖时保留原词，不得编造术语或指标。",
+        "步骤 0（问题相关规范词汇提示）：把从用户问题提取的关键词数组提交 POST /ontology/v2/ask-data/query-hints，获取检索前的相关规范词汇（related_words）与 warnings。",
+        "请求体 {keywords, publish_version?}：keywords 必填 1~16 个、单个 ≤64 字符，保留用户原词/别名及度量、对象、维度、过滤、时间、清洗等限定词，不要整句照搬；publish_version 由会话钉定版本自动填充。",
+        "服务端按整词 → 单字 → 向量递进匹配发布版本体（最多 100 个规范词汇，为指标名称/清洗规则名称/字段列名），不调用模型，不返回意图候选或槽位建议。",
+        "本工具仅作生成 query_slots 的参考：结合问题语义选用 related_words 中的规范词填写槽位；仍必须调用 data_resolve_metrics 校验；related_words 为空或带 W_ASKDATA_QUERY_HINTS_NO_TERM_MATCH 时保留用户原词，不得编造术语或指标。",
       ].join("\n"),
       parameters: objSchema(
         {
-          query: { type: "string", description: "用户原始问题（必填，≤2000 字符）" },
+          keywords: {
+            type: "array",
+            items: { type: "string" },
+            minItems: 1,
+            maxItems: MAX_KEYWORDS,
+            description: "从用户问题提取的关键词数组（必填，1~16 个，每个 ≤64 字符）；保留用户原词/别名与业务限定词",
+          },
         },
-        ["query"],
+        ["keywords"],
       ),
       concurrencySafe: false,
       execute: async (args, exec) => {
         const { state, runtime, gateway } = dataToolContext(config, exec.agent)
-        const query = typeof args.query === "string" ? args.query.trim() : ""
-        if (!query) {
-          throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: query 不能为空；需要传用户原始问题")
-        }
-        if (query.length > MAX_QUERY_LENGTH) {
-          throw new ToolFailure(ErrCodes.E_ARGS, `E_ARGS: query 长度不能超过 ${MAX_QUERY_LENGTH} 字符`)
-        }
+        const keywords = normalizeKeywords(args.keywords)
         const requested = requestedVersion(exec.agent, state, runtime)
         const response: AskDataQueryHintsResponseVO = await gateway.client.queryHints({
-          query,
+          keywords,
           ...(typeof requested === "number" ? { publish_version: requested } : {}),
         })
         const responseVersion = typeof response.publish_version === "number" ? response.publish_version : requested
         const discovered = rememberDiscoveredVersion(exec.agent, state, runtime, responseVersion, requested)
         const publishVersion = typeof discovered === "number" ? discovered : responseVersion
+        const relatedWords = Array.isArray(response.related_words)
+          ? response.related_words.filter((word): word is string => typeof word === "string")
+          : []
+        const warnings = Array.isArray(response.warnings) ? response.warnings : []
         return ok({
           ok: true,
           stage: "hints",
           ...(publishVersion !== undefined ? { publishVersion } : {}),
-          query,
-          intent_candidates: Array.isArray(response.intent_candidates) ? response.intent_candidates : [],
-          term_matches: Array.isArray(response.term_matches) ? response.term_matches : [],
-          suggested_slots: response.suggested_slots ?? {},
-          unresolved_terms: Array.isArray(response.unresolved_terms) ? response.unresolved_terms : [],
-          warnings: Array.isArray(response.warnings) ? response.warnings : [],
-          nextAction: "按 term_matches / intent_candidates 生成最终 query_slots（suggested_slots 仅作草稿，ambiguous 或多候选不得静默任选）；随后调用 data_resolve_metrics 校验口径与候选。",
+          keywords,
+          related_words: relatedWords,
+          warnings,
+          nextAction: relatedWords.length > 0
+            ? "related_words 为当前发布版命中的规范词汇（仅作生成 query_slots 的参考）：结合问题语义选用其中的指标/字段/规则规范词填写槽位，保留用户原词与别名；随后调用 data_resolve_metrics 校验口径与候选，不得把 related_words 当作已确认指标。"
+            : "未命中相关规范词汇（见 warnings）：保留用户原词按契约生成 query_slots，不得猜测或编造术语/指标；随后调用 data_resolve_metrics 由后端解析与纠正。",
         })
       },
     }),
