@@ -178,10 +178,9 @@ describe("代码侧同构（02 UC5/UC6）", () => {
 describe("stale 清除闭环（00 §8.3）", () => {
   it("docs 重新校验提交 → 网关回执 stale=false + cleared 事件", async () => {
     store.markStale("metric_gmv", true)
-    // 模拟网关提交回执路径（submitOrchestrated 的锚定更新逻辑）
+    // 模拟网关提交回执：receipt 更新锚定版本并清除 stale
     const anchor = store.anchors({ entityId: "metric_gmv" })[0]!
     expect(anchor.stale).toBe(true)
-    // 直接复用 store 索引行为：receipt 更新（真实路径在 gateway 集成测试覆盖）
     store.setAnchors("docs/DOC.v1.md", [{ ...anchor, ontologyVersion: 6, stale: false }])
     expect(store.anchors({ entityId: "metric_gmv" })[0]?.stale).toBe(false)
   })

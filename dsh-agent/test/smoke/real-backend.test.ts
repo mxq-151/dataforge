@@ -22,8 +22,4 @@ describe.skipIf(!enabled || !token)("真实后端（http://localhost:8082 /api/o
     expect(typeof page.total).toBe("number")
     expect(page.publishVersion).toBeTruthy()
   })
-
-  it("agent 客户端保留的底层提交方法不会被模型自动调用（真实 smoke 不执行写入）", () => {
-    expect(typeof client.commitMachine).toBe("function")
-  })
 })

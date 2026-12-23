@@ -6,7 +6,6 @@
  * - 非 2xx 或 envelope.code 非 0 视为失败（ONT_BACKEND_ERROR）。
  */
 import { ErrCodes, ToolFailure } from "../../shared/errors"
-import type { AssetReceipt, EntityCommit } from "../../shared/model"
 
 /** 发布资产 VO 兼容：assetId→entityId，{payload:{payload,relations}}→扁平 payload/relations。 */
 function normalizeEntity(raw: Record<string, unknown>): OntologyEntityVO {
@@ -703,10 +702,6 @@ export class OntologyClient {
     return this.request<OntologyEntityVO>("/ontology/v2/assets/detail", { query: { assetId } })
   }
 
-  assetHead(assetId: string): Promise<{ assetId: string; assetVersion: number; contentHash?: string; exists?: boolean }> {
-    return this.request("/ontology/v2/assets/head", { query: { assetId } })
-  }
-
   async publishedAssets(opts: { entityType?: string; publishVersion?: number; offset?: number; limit?: number; includePayload?: boolean }): Promise<{ total: number; publishVersion?: number; entityType?: string; list: OntologyEntityVO[] }> {
     const query = {
       entityType: opts.entityType ?? DEFAULT_PUBLISHED_ENTITY_TYPES,
@@ -1021,43 +1016,5 @@ export class OntologyClient {
       ...(env.message !== undefined ? { message: env.message } : env.msg !== undefined ? { message: env.msg } : {}),
       data: env.data as SqlExecutionVO,
     }
-  }
-
-  // ── 写面（网关内部；approve/publish 无入口）──────────────────────
-
-  createDraft(input: { entityType: string; assetId: string; payload: Record<string, unknown>; relations?: Record<string, string | string[]> }): Promise<AssetReceipt> {
-    const { entityType, assetId, payload, relations } = input
-    return this.request<AssetReceipt>("/ontology/v2/assets/drafts", {
-      method: "POST",
-      body: { assetId, entityType, content: { payload, relations: relations ?? {} } },
-    })
-  }
-
-  updateDraft(assetId: string, assetVersion: number, input: { payload: Record<string, unknown>; relations?: Record<string, string | string[]>; expectedContentHash: string }): Promise<AssetReceipt> {
-    const { payload, relations, expectedContentHash } = input
-    return this.request<AssetReceipt>(`/ontology/v2/assets/drafts/${encodeURIComponent(assetId)}/${assetVersion}`, {
-      method: "PUT",
-      body: {
-        content: { payload, relations: relations ?? {} },
-        expectedContentHash,
-      },
-    })
-  }
-
-  /** 当前后端 /commit 为单资源写入；保留批量兼容签名，按拓扑顺序逐条提交。 */
-  async commitMachine(input: { entities: EntityCommit[] }): Promise<Array<AssetReceipt & { entityId: string }>> {
-    const out: Array<AssetReceipt & { entityId: string }> = []
-    for (const entity of input.entities) {
-      const receipt = await this.request<AssetReceipt>("/ontology/v2/assets/commit", {
-        method: "POST",
-        body: {
-          assetId: entity.entityId,
-          entityType: entity.entityType,
-          content: { payload: entity.payload, relations: entity.relations ?? {} },
-        },
-      })
-      out.push({ ...receipt, entityId: entity.entityId })
-    }
-    return out
   }
 }
