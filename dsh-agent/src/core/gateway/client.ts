@@ -30,25 +30,15 @@ function normalizeEntity(raw: Record<string, unknown>): OntologyEntityVO {
 export interface OntologyEntityVO {
   entityId: string
   entityType: string
-  name?: string | null
-  status?: string | null
-  revision?: number | null
-  instanceVersion?: number | null
-  updatedAt?: string | null
   payload?: Record<string, unknown> | null
   relations?: Record<string, string | string[]> | null
 }
 
-export interface PublishVersionVO {
+interface PublishVersionVO {
   publishVersion: number
-  status: string
-  assetCount: number
-  contentHash?: string | null
-  schemaRelease?: string | null
-  publishedAt?: string | null
 }
 
-export interface OntologyClientOptions {
+interface OntologyClientOptions {
   apiHost: string
   authToken?: string
   timeoutMs?: number
@@ -56,25 +46,8 @@ export interface OntologyClientOptions {
   fetchImpl?: typeof fetch
 }
 
-type Envelope<T> = { code?: number | string; message?: string; msg?: string; data?: T; meta?: OntologyMetaVO }
-
-/** 网关请求级元信息（旧信封接口兼容字段）。 */
-export interface OntologyMetaVO {
-  publishVersion?: number | null
-  currentPublishVersion?: number | null
-  stale?: boolean
-  warnings?: Array<{ code: string; message: string }>
-  elapsedMs?: number
-  [key: string]: unknown
-}
-
-/** 请求信封：dsh 工具信封只有 {ok,data,error}，meta 需要由 handler 合并进 data。 */
-export interface OntologyEnvelope<T> {
-  code: number
-  message?: string
-  data: T
-  meta?: OntologyMetaVO
-}
+type Envelope<T> = { code?: number | string; message?: string; msg?: string; data?: T }
+type ClientEnvelope<T> = { code: number; message?: string; data: T }
 
 // ── 问数关键词检索（/ontology/v2/ask-data/search，AskDataController）──
 // 契约见 dataforge-server docs/contracts/askdata-search.schema.json：
@@ -122,7 +95,7 @@ export interface AskDataWarningVO {
 
 // 命中资产本体定义（asset_definitions，按 asset_type 判别）
 
-export interface AskDataMetricComputationVO {
+interface AskDataMetricComputationVO {
   kind?: string
   fn?: string
   from_fields?: string[]
@@ -130,7 +103,7 @@ export interface AskDataMetricComputationVO {
   operands?: Record<string, AskDataMetricComputationVO>
 }
 
-export interface AskDataTimeBindingDefinitionVO {
+interface AskDataTimeBindingDefinitionVO {
   event_time_field?: string
   event_time_role?: string
   grain?: string
@@ -139,12 +112,12 @@ export interface AskDataTimeBindingDefinitionVO {
   time_field_source?: string
 }
 
-export interface AskDataRequiredFiltersVO {
+interface AskDataRequiredFiltersVO {
   cleaning_code?: string
   cleaning_version?: string
 }
 
-export interface AskDataMetricDefinitionVO {
+interface AskDataMetricDefinitionVO {
   asset_type: "metric"
   name?: string
   aliases?: string[]
@@ -169,12 +142,12 @@ export interface AskDataMetricDefinitionVO {
   sliceable_by?: string[]
 }
 
-export interface AskDataRuleDefinitionVO {
+interface AskDataRuleDefinitionVO {
   asset_type: "rule"
   sql?: string
 }
 
-export interface AskDataUniqueKeyDefinitionVO {
+interface AskDataUniqueKeyDefinitionVO {
   name?: string
   fields?: string[]
   source?: string
@@ -182,14 +155,14 @@ export interface AskDataUniqueKeyDefinitionVO {
   enforced?: boolean
 }
 
-export interface AskDataForeignKeyDefinitionVO {
+interface AskDataForeignKeyDefinitionVO {
   name?: string
   fields?: string[]
   ref_table?: string
   ref_fields?: string[]
 }
 
-export interface AskDataTableDefinitionVO {
+interface AskDataTableDefinitionVO {
   asset_type: "table"
   table_name?: string
   comment?: string
@@ -199,13 +172,13 @@ export interface AskDataTableDefinitionVO {
   foreign_keys?: AskDataForeignKeyDefinitionVO[]
 }
 
-export interface AskDataEnumValueDefinitionVO {
+interface AskDataEnumValueDefinitionVO {
   code: string
   label?: string
   description?: string
 }
 
-export interface AskDataFieldDefinitionVO {
+interface AskDataFieldDefinitionVO {
   asset_type: "field"
   field_name?: string
   field_type?: string
@@ -222,12 +195,12 @@ export interface AskDataFieldDefinitionVO {
   sensitivity_level?: string
 }
 
-export interface AskDataMinimalDefinitionVO {
+interface AskDataMinimalDefinitionVO {
   asset_type: "metric" | "rule" | "table" | "field" | string
   [key: string]: unknown
 }
 
-export type AskDataAssetDefinitionVO =
+type AskDataAssetDefinitionVO =
   | AskDataMetricDefinitionVO
   | AskDataRuleDefinitionVO
   | AskDataTableDefinitionVO
@@ -235,7 +208,7 @@ export type AskDataAssetDefinitionVO =
   | AskDataMinimalDefinitionVO
 
 /** 物理执行计划（StorageBinding）：DWS/ADS 物化字段/公式及可用维度、时间、过滤能力。 */
-export interface AskDataPhysicalPlanTimeFieldVO {
+interface AskDataPhysicalPlanTimeFieldVO {
   asset_id?: string
   column?: string
   role?: string
@@ -245,7 +218,7 @@ export interface AskDataPhysicalPlanTimeFieldVO {
   required_filter?: boolean
 }
 
-export interface AskDataPhysicalPlanGroupByVO {
+interface AskDataPhysicalPlanGroupByVO {
   asset_id?: string
   column?: string
   kind?: string
@@ -253,7 +226,7 @@ export interface AskDataPhysicalPlanGroupByVO {
   metric_dimension?: string
 }
 
-export interface AskDataPhysicalPlanMaterializedFilterVO {
+interface AskDataPhysicalPlanMaterializedFilterVO {
   term?: string
   predicate_id?: string
   rule_code?: string
@@ -263,14 +236,14 @@ export interface AskDataPhysicalPlanMaterializedFilterVO {
   proof?: string
 }
 
-export interface AskDataPhysicalPlanQueryFilterVO {
+interface AskDataPhysicalPlanQueryFilterVO {
   field_asset_id?: string
   predicate_expression?: string
   required?: boolean
   note?: string
 }
 
-export interface AskDataPhysicalPlanVO {
+interface AskDataPhysicalPlanVO {
   binding_id?: string
   priority?: number
   physical_table?: string
@@ -296,7 +269,7 @@ export interface AskDataSearchResponseVO {
 
 // ── Top 表完整本体类型（top_tables[].table 复用）──
 
-export interface AskDataTableRefVO {
+interface AskDataTableRefVO {
   asset_id: string
   database?: string
   table_name?: string
@@ -304,14 +277,14 @@ export interface AskDataTableRefVO {
   comment?: string
 }
 
-export interface AskDataTableContextFieldVO {
+interface AskDataTableContextFieldVO {
   asset_id: string
   table_asset_id?: string
   parent_field?: string
   definition?: AskDataAssetDefinitionVO
 }
 
-export interface AskDataTableContextMetricVO {
+interface AskDataTableContextMetricVO {
   asset_id: string
   name?: string
   related_by?: string[]
@@ -319,7 +292,7 @@ export interface AskDataTableContextMetricVO {
   plans_on_table?: AskDataPhysicalPlanVO[]
 }
 
-export interface AskDataTableCleaningRuleVO {
+interface AskDataTableCleaningRuleVO {
   asset_id: string
   name?: string
   rule_code?: string
@@ -342,7 +315,7 @@ export interface AskDataTableCleaningRuleVO {
   [key: string]: unknown
 }
 
-export interface AskDataTableQualityRuleVO {
+interface AskDataTableQualityRuleVO {
   asset_id: string
   name?: string
   rule_type?: string
@@ -353,7 +326,7 @@ export interface AskDataTableQualityRuleVO {
   [key: string]: unknown
 }
 
-export interface AskDataTableLineageEdgeVO {
+interface AskDataTableLineageEdgeVO {
   asset_id?: string
   lineage_code?: string
   lineage_type?: string
@@ -366,7 +339,7 @@ export interface AskDataTableLineageEdgeVO {
   [key: string]: unknown
 }
 
-export interface AskDataTableLineageVO {
+interface AskDataTableLineageVO {
   upstream_tables?: AskDataTableRefVO[]
   downstream_tables?: AskDataTableRefVO[]
   edges?: AskDataTableLineageEdgeVO[]
@@ -395,7 +368,7 @@ export interface AskDataTableContextTableVO {
 // ── 问数 query-hints（/ontology/v2/ask-data/query-hints，AskDataController）──
 // 按传入的多个关键词递进检索（整词 → 单字 → 向量），返回检索前的规范词汇 related_words；不调用模型。
 
-export interface AskDataQueryHintsRequestVO {
+interface AskDataQueryHintsRequestVO {
   keywords: string[]
   publish_version?: number
 }
@@ -442,7 +415,7 @@ export interface SqlValidateRequestVO {
   options?: { mode?: "metric" | "adhoc"; strict?: boolean; returnPatches?: boolean }
 }
 
-export interface SqlValidatePatchVO {
+interface SqlValidatePatchVO {
   start: number
   end: number
   replacement: string
@@ -457,7 +430,7 @@ export interface SqlValidateSuggestionVO {
   explanation?: string
 }
 
-export interface SqlValidateLocationVO {
+interface SqlValidateLocationVO {
   line?: number
   column?: number
   start?: number
@@ -465,7 +438,7 @@ export interface SqlValidateLocationVO {
   sqlFragment?: string
 }
 
-export interface SqlValidateTargetRefVO {
+interface SqlValidateTargetRefVO {
   metricId?: string
   processId?: string
   statementIndex?: number
@@ -487,7 +460,7 @@ export interface SqlValidateIssueVO {
   suggestion?: SqlValidateSuggestionVO
 }
 
-export interface SqlValidateCheckVO {
+interface SqlValidateCheckVO {
   dimension?: string
   targetRef?: SqlValidateTargetRefVO
   status?: string
@@ -495,7 +468,7 @@ export interface SqlValidateCheckVO {
   evidenceRefs?: string[]
 }
 
-export interface SqlValidateTargetResultVO {
+interface SqlValidateTargetResultVO {
   metricId?: string
   processId?: string
   statementIndex?: number
@@ -504,7 +477,7 @@ export interface SqlValidateTargetResultVO {
 }
 
 /** 校验命中的 StorageBinding 证据（DWS/ADS 物化字段或公式）。 */
-export interface SqlStorageBindingEvidenceVO {
+interface SqlStorageBindingEvidenceVO {
   bindingId?: string
   source?: string
   physicalTable?: string
@@ -531,16 +504,14 @@ export interface SqlValidateResponseVO {
   storage_bindings?: SqlStorageBindingEvidenceVO[]
 }
 
-export interface AgentSqlExecutionRequestVO {
+interface AgentSqlExecutionRequestVO {
   sql: string
   datasource: string
 }
 
 // ── SQL → Metric/CleaningRule/QualityRule 只读提取预览 ─────────────
 
-// ── SQL → Metric/CleaningRule/QualityRule 只读提取预览 ─────────────
-
-export interface SqlRuleParseRequestVO {
+interface SqlRuleParseRequestVO {
   sql: string
   dialect?: string
   defaultDatabase?: string
@@ -555,7 +526,7 @@ export interface SqlRuleRequiredInputVO {
   reason: string
 }
 
-export interface SqlRuleSourceLocationVO {
+interface SqlRuleSourceLocationVO {
   statementIndex: number
   line?: number
   column?: number
@@ -581,7 +552,7 @@ export interface SqlRuleCandidateVO {
   defaulted?: string[]
 }
 
-export interface SqlRuleUnmappedVO {
+interface SqlRuleUnmappedVO {
   code?: string | null
   entityType?: string | null
   reasonCode?: string | null
@@ -590,7 +561,7 @@ export interface SqlRuleUnmappedVO {
   sql?: string | null
 }
 
-export interface SqlRuleDiagnosticVO {
+interface SqlRuleDiagnosticVO {
   code: string
   severity: "error" | "warning" | string
   message: string
@@ -613,7 +584,7 @@ export interface SqlRuleParseResultVO {
 }
 
 /** 执行结果（success/failed/blocked 三种信封共用 data 形状）。 */
-export interface SqlExecutionVO {
+interface SqlExecutionVO {
   success?: boolean
   executionId?: string
   status?: string
@@ -666,7 +637,7 @@ export class OntologyClient {
   }
 
   /** 传输层：返回 HTTP 状态与已解析 JSON；仅传输失败/鉴权失败抛错。 */
-  private async send(path: string, init?: { method?: string; body?: unknown; formData?: FormData; query?: Record<string, string | number | boolean | undefined> }): Promise<{ status: number; ok: boolean; parsed: unknown }> {
+  private async send(path: string, init?: { method?: string; body?: unknown; query?: Record<string, string | number | boolean | undefined> }): Promise<{ status: number; ok: boolean; parsed: unknown }> {
     const url = new URL(`${this.apiHost}/api${path}`)
     for (const [k, v] of Object.entries(init?.query ?? {})) {
       if (v !== undefined) url.searchParams.set(k, String(v))
@@ -682,7 +653,7 @@ export class OntologyClient {
       res = await this.fetchImpl(url, {
         method: init?.method ?? "GET",
         headers,
-        body: init?.formData ?? (init?.body === undefined ? undefined : JSON.stringify(init.body)),
+        body: init?.body === undefined ? undefined : JSON.stringify(init.body),
         signal: controller.signal,
       })
     } catch (error) {
@@ -706,8 +677,8 @@ export class OntologyClient {
     return { status: res.status, ok: res.ok, parsed }
   }
 
-  /** 请求信封：保留 data 与 meta（§8.2），非 2xx / 业务码非 0/200 归一化为 ONT_BACKEND_ERROR。 */
-  private async requestEnvelope<T>(path: string, init?: { method?: string; body?: unknown; formData?: FormData; query?: Record<string, string | number | boolean | undefined> }): Promise<OntologyEnvelope<T>> {
+  /** 请求信封：非 2xx / 业务码非 0/200 归一化为 ONT_BACKEND_ERROR，成功只取 data。 */
+  private async request<T>(path: string, init?: { method?: string; body?: unknown; query?: Record<string, string | number | boolean | undefined> }): Promise<T> {
     const { status, ok, parsed } = await this.send(path, init)
     if (!ok) {
       const env = (parsed ?? {}) as Envelope<unknown>
@@ -719,17 +690,7 @@ export class OntologyClient {
     if (Number.isFinite(bizCode) && bizCode !== 0 && bizCode !== 200) {
       throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `${init?.method ?? "GET"} ${path} 失败：${env.message ?? env.msg ?? `code ${env.code}`}`, { details: { raw: parsed } })
     }
-    return {
-      code: bizCode,
-      ...(env.message !== undefined ? { message: env.message } : env.msg !== undefined ? { message: env.msg } : {}),
-      data: env.data as T,
-      ...(env.meta ? { meta: env.meta } : {}),
-    }
-  }
-
-  /** 既有调用方零改动：内部改为信封后只取 data。 */
-  private async request<T>(path: string, init?: { method?: string; body?: unknown; query?: Record<string, string | number | boolean | undefined> }): Promise<T> {
-    return (await this.requestEnvelope<T>(path, init)).data
+    return env.data as T
   }
 
   // ── 读面 ─────────────────────────────────────────────────────────
@@ -1044,7 +1005,7 @@ export class OntologyClient {
    * 请求体 {sql, datasource}，由后端按数据源解析执行引擎并同步返回执行结果。
    * 业务码 409 保留给调用方按拒绝通道处理，其余非 2xx/非 200 统一归一化为后端错误。
    */
-  async executeAgentSql(req: AgentSqlExecutionRequestVO): Promise<OntologyEnvelope<SqlExecutionVO>> {
+  async executeAgentSql(req: AgentSqlExecutionRequestVO): Promise<ClientEnvelope<SqlExecutionVO>> {
     const { status, ok, parsed } = await this.send("/development/execution/agent/sql", { method: "POST", body: req })
     const env = (parsed ?? {}) as Envelope<SqlExecutionVO>
     const bizCode = typeof env.code === "number" ? env.code : typeof env.code === "string" ? Number(env.code) : 0
@@ -1059,34 +1020,32 @@ export class OntologyClient {
       code,
       ...(env.message !== undefined ? { message: env.message } : env.msg !== undefined ? { message: env.msg } : {}),
       data: env.data as SqlExecutionVO,
-      ...(env.meta ? { meta: env.meta } : {}),
     }
   }
 
   // ── 写面（网关内部；approve/publish 无入口）──────────────────────
 
-  createDraft(input: { entityType: string; assetId: string; payload: Record<string, unknown>; relations?: Record<string, string | string[]>; batchId?: string }): Promise<AssetReceipt> {
-    const { entityType, assetId, payload, relations, batchId } = input
+  createDraft(input: { entityType: string; assetId: string; payload: Record<string, unknown>; relations?: Record<string, string | string[]> }): Promise<AssetReceipt> {
+    const { entityType, assetId, payload, relations } = input
     return this.request<AssetReceipt>("/ontology/v2/assets/drafts", {
       method: "POST",
-      body: { assetId, entityType, content: { payload, relations: relations ?? {} }, ...(batchId ? { batchId } : {}) },
+      body: { assetId, entityType, content: { payload, relations: relations ?? {} } },
     })
   }
 
-  updateDraft(assetId: string, assetVersion: number, input: { payload: Record<string, unknown>; relations?: Record<string, string | string[]>; expectedContentHash: string; batchId?: string }): Promise<AssetReceipt> {
-    const { payload, relations, expectedContentHash, batchId } = input
+  updateDraft(assetId: string, assetVersion: number, input: { payload: Record<string, unknown>; relations?: Record<string, string | string[]>; expectedContentHash: string }): Promise<AssetReceipt> {
+    const { payload, relations, expectedContentHash } = input
     return this.request<AssetReceipt>(`/ontology/v2/assets/drafts/${encodeURIComponent(assetId)}/${assetVersion}`, {
       method: "PUT",
       body: {
         content: { payload, relations: relations ?? {} },
         expectedContentHash,
-        ...(batchId ? { batchId } : {}),
       },
     })
   }
 
   /** 当前后端 /commit 为单资源写入；保留批量兼容签名，按拓扑顺序逐条提交。 */
-  async commitMachine(input: { releaseVersion?: string; entities: EntityCommit[]; batchId?: string }): Promise<Array<AssetReceipt & { entityId: string }>> {
+  async commitMachine(input: { entities: EntityCommit[] }): Promise<Array<AssetReceipt & { entityId: string }>> {
     const out: Array<AssetReceipt & { entityId: string }> = []
     for (const entity of input.entities) {
       const receipt = await this.request<AssetReceipt>("/ontology/v2/assets/commit", {
@@ -1095,7 +1054,6 @@ export class OntologyClient {
           assetId: entity.entityId,
           entityType: entity.entityType,
           content: { payload: entity.payload, relations: entity.relations ?? {} },
-          ...(input.batchId ? { batchId: input.batchId } : {}),
         },
       })
       out.push({ ...receipt, entityId: entity.entityId })

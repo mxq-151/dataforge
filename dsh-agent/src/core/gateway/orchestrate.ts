@@ -46,7 +46,7 @@ export async function submitOrchestrated(
   store: VdsStore,
   client: OntologyClient,
   entities: EntityCommit[],
-  opts?: { designDocId?: string; releaseVersion?: string; onEvent?: (type: string, payload: Record<string, unknown>) => void },
+  opts?: { onEvent?: (type: string, payload: Record<string, unknown>) => void },
 ): Promise<SubmitOutcome> {
   const outcome: SubmitOutcome = { drafts: [], committed: [], failed: [] }
   // 回执写回 entity_anchor（按 artifact 汇总一次性落索引）
@@ -65,7 +65,7 @@ export async function submitOrchestrated(
     try {
       let receipt: AssetReceipt
       if (MACHINE_DIRECT.has(entity.entityType)) {
-        const receipts = await client.commitMachine({ releaseVersion: opts?.releaseVersion, entities: [entity] })
+        const receipts = await client.commitMachine({ entities: [entity] })
         receipt = receipts[0] ?? { assetId: entity.entityId, assetVersion: 0, contentHash: "" }
         outcome.committed.push({ ...base, ...receipt })
       } else {
