@@ -4,45 +4,31 @@ import { onSessionRelease } from "../../sdk/session-lifecycle"
 import { resolveDiscoveredPublishVersion, resolveRequestedPublishVersion } from "../../sdk/publish-version"
 import type { SessionRuntime } from "../../runtime/session-runtime"
 import type {
-  AskDataDecisionVO,
-  AskDataOutcomeVO,
-  AskDataQuerySlotsVO,
-  AskDataTableContextTableVO,
+  AskDataCandidateResourceVO,
+  AskDataTimeVO,
+  AskDataTopTableVO,
   SqlValidateResponseVO,
 } from "../../core/gateway/client"
 
-/** 单轮内允许的最大问数检索与槽位解析（data_resolve_metrics）次数。 */
+/** 单轮内允许的最大问数检索（data_resolve_metrics）次数。 */
 export const MAX_RESOLVE_ATTEMPTS = 3
-/** 单轮内允许的最大完整表本体读取（data_table_context）次数。 */
-export const MAX_TABLE_CONTEXT_ATTEMPTS = 3
-/** 完整问数流程（检索 → 表本体 → 生成 SQL → 校验）最多允许的轮数。 */
+/** 完整问数流程（检索 → 生成 SQL → 校验）最多允许的轮数。 */
 export const MAX_WORKFLOW_ROUNDS = 3
-
-/** 本轮检索命中的候选资产引用（校验门禁只允许使用本轮检索命中过的 asset_id）。 */
-export interface CandidateRef {
-  asset_id: string
-  asset_type?: string
-}
 
 export interface ResolutionSnapshot {
   publishVersion: number
-  /** 本轮提供的结构化槽位（仅传 question 时缺省）。 */
-  querySlots?: AskDataQuerySlotsVO
-  outcome: AskDataOutcomeVO
-  /** 后端决策结论（metric / adhoc / clarify）；旧版后端可能缺省。 */
-  decision?: AskDataDecisionVO
-  candidateMetrics: CandidateRef[]
-  candidateCleanings: CandidateRef[]
-  /** 从本轮资产定义/血缘中提取并去重的关联表 asset_id（第 3 步表本体读取范围）。 */
-  relatedTableIds: string[]
-}
-
-/** 第 5 步 data_table_context 的完整表本体快照。 */
-export interface TableContextSnapshot {
-  publishVersion: number
-  tableAssetIds: string[]
-  tables: AskDataTableContextTableVO[]
-  missingTableIds: string[]
+  /** 本轮提交的最小粒度关键词组。 */
+  keywords: string[][]
+  /** 本轮提交的时间条件（不参与检索匹配，供生成 SQL 时使用）。 */
+  time?: AskDataTimeVO
+  /** Top 表及其完整本体（已按 boost 得分降序）。 */
+  topTables: AskDataTopTableVO[]
+  /** 候选资源（诊断命中来源）。 */
+  candidateResources: AskDataCandidateResourceVO[]
+  /** 校验门禁允许的指标 asset_id（来自 top_tables[].table.metrics 与候选资源）。 */
+  allowedMetricIds: string[]
+  /** 校验门禁允许的清洗规则 asset_id（来自 top_tables[].table.cleaning_rules 与候选资源）。 */
+  allowedCleaningIds: string[]
 }
 
 export interface ValidationSnapshot {
@@ -57,14 +43,10 @@ export interface DataRunState {
   turnId: string
   /** 当前完整流程轮次（1..MAX_WORKFLOW_ROUNDS）。 */
   round: number
-  /** 当前轮内问数检索与槽位解析（data_resolve_metrics）的调用次数。 */
+  /** 当前轮内问数检索（data_resolve_metrics）的调用次数。 */
   resolveAttempts: number
-  /** 当前轮内完整表本体读取（data_table_context）的调用次数。 */
-  tableContextAttempts: number
   /** 当前轮最近一次解析结果。 */
   resolution?: ResolutionSnapshot
-  /** 当前轮最近一次完整表本体读取结果（第 5~6 步）。 */
-  tableContext?: TableContextSnapshot
   /** 当前轮最近一次通过的校验（执行门禁依据）。 */
   validation?: ValidationSnapshot
   /** 达到最大轮数且最后一次校验仍未通过，禁止继续自动重试。 */
@@ -91,7 +73,6 @@ function blankState(turnId: string, contextVersion?: number): DataRunState {
     turnId,
     round: 1,
     resolveAttempts: 0,
-    tableContextAttempts: 0,
     exhausted: false,
     ...(contextVersion !== undefined ? { pinnedPublishVersion: contextVersion } : {}),
   }
@@ -111,9 +92,7 @@ export function dataState(agent?: AgentLike): DataRunState {
     existing.turnId = turnId
     existing.round = 1
     existing.resolveAttempts = 0
-    existing.tableContextAttempts = 0
     existing.resolution = undefined
-    existing.tableContext = undefined
     existing.validation = undefined
     existing.exhausted = false
     if (context?.publishVersion !== undefined) existing.pinnedPublishVersion = context.publishVersion
@@ -165,7 +144,6 @@ export function advanceRoundAfterValidationFailure(state: DataRunState): { exhau
   }
   state.round += 1
   state.resolveAttempts = 0
-  state.tableContextAttempts = 0
   state.validation = undefined
   return { exhausted: false, nextRound: state.round }
 }

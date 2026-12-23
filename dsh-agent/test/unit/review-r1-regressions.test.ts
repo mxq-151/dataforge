@@ -11,13 +11,8 @@ const ACP = "review-r1-acp"
 const DF = `df-${ACP}`
 const METRIC_ID = "metric:trade.gmv@v4"
 const SQL = "SELECT SUM(o.pay_amount) AS gmv FROM dwd.dwd_order_fact o"
-const QUERY_SLOTS = {
-  schema_version: "v1",
-  measure: { raw: "成交总额", head: "总额" },
-  filters: [],
-  dimensions: [],
-  confidence: 0.9,
-}
+const KEYWORDS = [["成交总额"]]
+const TOP_TABLE_ID = "table:hive/dwd/dwd_order_fact"
 
 let root: string
 let contextDir: string
@@ -52,63 +47,37 @@ function response(body: unknown, status = 200) {
 function searchBody(publishVersion = 77) {
   return {
     publish_version: publishVersion,
-    outcome: { status: "ok" },
-    retrieval: {
-      mode: "graph",
-      lanes: {
-        doc: { ms: 6, hits: 1, status: "ok" },
-        rule: { ms: 5, hits: 0, status: "ok" },
+    top_tables: [{
+      score: 2,
+      table: {
+        asset_id: TOP_TABLE_ID,
+        database: "dwd",
+        table_name: "dwd_order_fact",
+        layer: "dwd",
+        comment: "订单事实表",
+        fields: [],
+        metrics: [{
+          asset_id: METRIC_ID,
+          name: "成交总额",
+          definition: {
+            asset_type: "metric",
+            name: "成交总额",
+            computation_basis: "SUM(t.pay_amount)",
+            source_table: "dwd_order_fact",
+          },
+          plans_on_table: [],
+        }],
+        cleaning_rules: [],
+        quality_rules: [],
+        lineage: { upstream_tables: [], downstream_tables: [], edges: [] },
       },
-    },
-    resolution: {
-      applied: true,
-      graph: { status: "HIT", ms: 5, candidates: 1 },
-      metric: {
-        status: "RESOLVED",
-        asset_id: METRIC_ID,
-        tier: 1,
-        candidates: [{ asset_id: METRIC_ID, tier: 1, score: 0.99, reason: "alias=成交总额" }],
-      },
-      dimensions: [],
-      measure_fields: [],
-      filters: [],
-      predicates: [],
-      unresolved_terms: [],
-    },
-    keywords: { effective: ["成交总额"], source: "slots" },
-    warnings: [],
-    hits: [{
-      asset_id: METRIC_ID,
-      asset_version: 4,
-      asset_type: "metric",
-      source: "graph",
-      role: "metric",
-      score: { final: 0.99, basis: "graph_confidence", graph_confidence: 0.99 },
-      anchors: [{
-        asset_id: METRIC_ID,
-        asset_version: 4,
-        asset_type: "metric",
-        score: 0.99,
-        source: "graph",
-      }],
-      chain: [{
-        asset_id: METRIC_ID,
-        asset_type: "metric",
-        layer: "metric",
-        name: "成交总额",
-        remark: "成交金额汇总",
-        sql_expression: "SUM(t.pay_amount)",
-      }],
-      edges: [],
     }],
-    asset_definitions: {
-      [METRIC_ID]: {
-        asset_type: "metric",
-        name: "成交总额",
-        computation_basis: "SUM(t.pay_amount)",
-        source_table: "dwd_order_fact",
-      },
-    },
+    candidate_resources: [{
+      asset_id: METRIC_ID,
+      asset_type: "metric",
+      matched_keywords: ["成交总额"],
+    }],
+    warnings: [],
   }
 }
 
@@ -134,7 +103,7 @@ function validateBody(verdict = "PASS") {
 }
 
 const QUESTION = "2018年成交总额是多少"
-const resolveArgs = () => ({ question: QUESTION, query_slots: QUERY_SLOTS })
+const resolveArgs = () => ({ question: QUESTION, keywords: KEYWORDS, top_k_tables: 5 })
 
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "df-review-r1-"))
@@ -192,7 +161,8 @@ describe("Review R1 新工作流回归", () => {
     const validateCall = calls.find(call => call.url.endsWith("/ontology/v2/sql/validate"))
     expect((resolveCall?.body as Record<string, unknown>).publish_version).toBe(77)
     expect((resolveCall?.body as Record<string, unknown>).question).toBe(QUESTION)
-    expect((resolveCall?.body as Record<string, unknown>).top_k).toBe(10)
+    expect((resolveCall?.body as Record<string, unknown>).keywords).toEqual(KEYWORDS)
+    expect((resolveCall?.body as Record<string, unknown>).top_k_tables).toBe(5)
     expect((validateCall?.body as Record<string, unknown>).publishVersion).toBe(77)
   })
 

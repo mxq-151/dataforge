@@ -47,29 +47,33 @@ describe("OntologyClient.queryHints", () => {
 })
 
 describe("OntologyClient.searchAskData", () => {
-  it("POST question + query_slots + top_k 并保留响应顶层 decision", async () => {
+  it("POST question + keywords + time + top_k_tables 并返回 top_tables 与 candidate_resources", async () => {
     const calls: Array<{ method: string; pathname: string; body: unknown }> = []
-    const decision = {
-      mode: "metric",
-      reason_code: "EXACT_METRIC",
-      metric_asset_id: "metric:demo",
-    }
     const body = {
       publish_version: 42,
-      outcome: { status: "ok" },
-      decision,
-      retrieval: { lanes: { doc: { ms: 1, hits: 1, status: "ok" }, rule: { ms: 1, hits: 0, status: "ok" } } },
-      resolution: { applied: true, graph: { status: "HIT", ms: 1, candidates: 1 }, dimensions: [], measure_fields: [], filters: [], predicates: [], unresolved_terms: [] },
-      keywords: { effective: ["GMV"], source: "question" },
+      top_tables: [{
+        score: 3,
+        table: {
+          asset_id: "table:hive/olist_dwd/dwd_olist_order_fact_d",
+          fields: [],
+          metrics: [],
+          cleaning_rules: [],
+          lineage: {},
+        },
+      }],
+      candidate_resources: [{
+        asset_id: "metric:demo",
+        asset_type: "metric",
+        matched_keywords: ["成交总额"],
+      }],
       warnings: [],
-      hits: [],
-      asset_definitions: {},
     }
     const client = clientWith({ status: 200, body }, calls)
     const request = {
       question: "上个月成交总额是多少",
-      query_slots: { schema_version: "v1", measure: { raw: "成交总额" } },
-      top_k: 10,
+      keywords: [["成交总额"]],
+      time: { range_text: "上个月" },
+      top_k_tables: 5,
       publish_version: 42,
     }
     const result = await client.searchAskData(request)
@@ -78,7 +82,8 @@ describe("OntologyClient.searchAskData", () => {
       pathname: "/api/ontology/v2/ask-data/search",
       body: request,
     }])
-    expect(result.decision).toEqual(decision)
-    expect(result.keywords.source).toBe("question")
+    expect(result.top_tables[0].score).toBe(3)
+    expect(result.top_tables[0].table.asset_id).toBe("table:hive/olist_dwd/dwd_olist_order_fact_d")
+    expect(result.candidate_resources[0].asset_id).toBe("metric:demo")
   })
 })

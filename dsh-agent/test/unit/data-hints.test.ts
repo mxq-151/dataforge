@@ -105,7 +105,7 @@ describe("data_query_hints 与精简系统提示", () => {
     expect(prompt).toContain("不包含指标名、清洗规则名、字段名/注释、表名等本体资产信息")
     expect(prompt).toContain("data_query_hints 仅在无法确定业务词典规范词时可选调用")
     expect(prompt).toContain("不再作为必经第 1 步")
-    expect(prompt).toContain("1. **检索本体资源（data_resolve_metrics）**")
+    expect(prompt).toContain("1. **关键词检索本体资源（data_resolve_metrics）**")
     expect(prompt).not.toContain("1. **获取规范化词汇（data_query_hints）**")
     expect(prompt).not.toContain("为指标名称/清洗规则名称/字段列名")
     expect(prompt).not.toContain("初始化时已加载「业务术语参考」")
@@ -132,7 +132,7 @@ describe("data_query_hints 与精简系统提示", () => {
       warnings: [],
     })
     expect(String(result.data?.nextAction)).toContain("data_resolve_metrics")
-    expect(String(result.data?.nextAction)).toContain("query_slots")
+    expect(String(result.data?.nextAction)).toContain("keywords")
     expect(String(result.data?.nextAction)).toContain("业务语义词典命中的规范业务词")
   })
 

@@ -1,13 +1,13 @@
 /**
- * 问数流程第 4 步（data_validate_sql）/ 第 5 步（data_run_sql）：
+ * 问数流程第 3 步（data_validate_sql）/ 第 4 步（data_run_sql）：
  * POST /ontology/v2/sql/validate 校验 SQL，校验通过后才允许执行。
  *
  * 工作流约束：
- * - 必须先通过第 1 步 data_resolve_metrics 取得本轮候选指标/清洗规则/决策结论与发布版，第 3 步 data_table_context 读取完整表本体；
+ * - 必须先通过第 1 步 data_resolve_metrics 取得本轮 Top 表完整本体（字段/指标/清洗规则）与发布版；
  * - metric 模式 iff 传 metricAssetIds；否则为 adhoc 模式（cleaningAssetIds 可选，可为空；无适用规则时省略）；
- * - 校验只接受本轮解析/表本体/决策建议返回过的 asset_id，metric 模式与 adhoc 模式互斥（不可同时传两类 id）；
- * - 校验未通过时先按 issues 与 suggestion/patch 修正 SQL 后重新校验（保留本轮候选与表本体快照）；
- *   若需更换资产/口径/表本体，回到第 1~3 步重新检索并读取表本体后再重新生成 SQL；整个流程最多 3 轮；
+ * - 校验只接受本轮 Top 表完整本体/候选资源返回过的 asset_id，metric 模式与 adhoc 模式互斥（不可同时传两类 id）；
+ * - 校验未通过时先按 issues 与 suggestion/patch 修正 SQL 后重新校验（保留本轮 Top 表快照）；
+ *   若需更换资产/口径/表本体，回到第 1 步调整 keywords 重新检索后再重新生成 SQL；整个流程最多 3 轮；
  * - data_run_sql 只允许执行当前轮已通过校验的同一 SQL。
  */
 import crypto from "node:crypto"
@@ -243,24 +243,24 @@ export function createSqlTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_validate_sql",
       description: [
-        "第 4 步（SQL 校验）：调用 /ontology/v2/sql/validate 校验基于完整表本体生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
-        "必须先调用 data_resolve_metrics（第 1 步）获取本轮候选、decision 与 publishVersion，并调用 data_table_context（第 3 步）读取完整表本体；只能传入本轮候选/表本体/决策建议返回过的 asset_id：",
-        "- 指标口径查询（metric 模式，仅在 decision.mode=metric 或明确选定标准指标时）：传 metricAssetIds（本轮 candidate_metrics 或 decision.suggested_metric_asset_ids 中的 asset_id，可多个；优先 decision.metric_asset_id），不要传 cleaningAssetIds；服务端会自动关联该指标契约的清洗规则。",
-        "- 自定义指标查询（adhoc 模式，decision.mode=adhoc）：不传 metricAssetIds；传本轮 applicable 的 cleaningAssetIds（candidate_cleanings、data_table_context.cleaning_rules 中与查询表/字段相关的规则、decision.suggested_rule_asset_ids 中的 asset_id）；没有适用规则时省略 cleaningAssetIds，仍以 options.mode=adhoc 走表级校验。",
+        "第 3 步（SQL 校验）：调用 /ontology/v2/sql/validate 校验基于 Top 表完整本体生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
+        "必须先调用 data_resolve_metrics（第 1 步）获取本轮 Top 表完整本体（top_tables[].table：fields/metrics/cleaning_rules/quality_rules/lineage）与 publishVersion；只能传入本轮 top_tables[].table 或 candidate_resources 返回过的 asset_id：",
+        "- 指标口径查询（metric 模式，直接使用 top_tables[].table.metrics 中的标准指标时）：传 metricAssetIds（本轮 top_tables[].table.metrics[].asset_id，可多个），不要传 cleaningAssetIds；服务端会自动关联该指标契约的清洗规则。",
+        "- 自定义指标查询（adhoc 模式）：不传 metricAssetIds；传本轮 applicable 的 cleaningAssetIds（top_tables[].table.cleaning_rules 中与查询表/字段相关的规则 asset_id）；没有适用规则时省略 cleaningAssetIds，仍以 options.mode=adhoc 走表级校验。",
         "- metricAssetIds 与 cleaningAssetIds 互斥，不可同时传入。",
         "可选 processAssetId/targets（仅 metric 模式）/expectations（时间范围等，可传 time 槽位对应范围）；校验固定使用 strict=true。",
-        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮候选与表本体仍有效）；若需更换资产/表本体/口径则回到第 1~3 步重新检索并读取表本体，或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
+        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮 Top 表快照仍有效）；若需更换资产/表本体/口径则回到第 1 步调整 keywords 重新检索，或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
       ].join("\n"),
       parameters: objSchema(
         {
           sql: str,
           metricAssetIds: {
             ...arrayOf(str),
-            description: "metric 模式：本轮 candidate_metrics / decision.suggested_metric_asset_ids 选中的 asset_id；与 cleaningAssetIds 互斥",
+            description: "metric 模式：本轮 top_tables[].table.metrics 中选中的标准指标 asset_id；与 cleaningAssetIds 互斥",
           },
           cleaningAssetIds: {
             ...arrayOf(str),
-            description: "adhoc 模式：本轮 applicable 的清洗规则 asset_id（candidate_cleanings / table_context.cleaning_rules / decision.suggested_rule_asset_ids）；可为空（省略）；与 metricAssetIds 互斥",
+            description: "adhoc 模式：本轮 applicable 的清洗规则 asset_id（top_tables[].table.cleaning_rules）；可为空（省略）；与 metricAssetIds 互斥",
           },
           processAssetId: { type: "string", description: "可选：显式指定业务过程 asset_id（多过程候选或定向校验时）" },
           targets: {
@@ -325,24 +325,13 @@ export function createSqlTools(config?: Record<string, unknown>) {
         }
         // metric 模式 iff 传了 metricAssetIds；否则为 adhoc 模式（cleaningAssetIds 可选，可为空）。
         const mode = metricAssetIds.length > 0 ? "metric" : "adhoc"
-        const allowedMetrics = new Set([
-          ...resolution.candidateMetrics.map(candidate => candidate.asset_id),
-          ...(resolution.decision?.suggested_metric_asset_ids ?? []),
-        ])
-        const tableContextCleanings = (state.tableContext?.tables ?? [])
-          .flatMap(table => Array.isArray(table.cleaning_rules) ? table.cleaning_rules : [])
-          .map(rule => rule?.asset_id)
-          .filter((id): id is string => typeof id === "string" && id.length > 0)
-        const allowedCleanings = new Set([
-          ...resolution.candidateCleanings.map(candidate => candidate.asset_id),
-          ...tableContextCleanings,
-          ...(resolution.decision?.suggested_rule_asset_ids ?? []),
-        ])
+        const allowedMetrics = new Set(resolution.allowedMetricIds ?? [])
+        const allowedCleanings = new Set(resolution.allowedCleaningIds ?? [])
         for (const id of metricAssetIds) {
           if (!allowedMetrics.has(id)) {
             throw new ToolFailure(
               ErrCodes.E_ARGS,
-              `E_ASSET_NOT_FROM_RESOLVE: metricAssetIds 中的 ${id} 不在本轮 data_resolve_metrics 返回的 candidate_metrics 或 decision.suggested_metric_asset_ids 中；请重新解析或选择返回的候选 asset_id`,
+              `E_ASSET_NOT_FROM_RESOLVE: metricAssetIds 中的 ${id} 不在本轮 data_resolve_metrics 返回的 top_tables[].table.metrics 或 candidate_resources 中；请重新检索或选择返回的指标 asset_id`,
             )
           }
         }
@@ -350,7 +339,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
           if (!allowedCleanings.has(id)) {
             throw new ToolFailure(
               ErrCodes.E_ARGS,
-              `E_ASSET_NOT_FROM_RESOLVE: cleaningAssetIds 中的 ${id} 不在本轮 candidate_cleanings、data_table_context.cleaning_rules 或 decision.suggested_rule_asset_ids 中；请重新解析或使用本轮返回的规则 asset_id`,
+              `E_ASSET_NOT_FROM_RESOLVE: cleaningAssetIds 中的 ${id} 不在本轮 top_tables[].table.cleaning_rules 或 candidate_resources 中；请重新检索或使用本轮返回的规则 asset_id`,
             )
           }
         }

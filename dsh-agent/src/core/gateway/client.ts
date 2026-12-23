@@ -122,211 +122,48 @@ export interface OntologyEnvelope<T> {
   meta?: OntologyMetaVO
 }
 
-// ── 问数本体图谱约束检索（/ontology/v2/ask-data/search，AskDataController）──
-// 契约见 dataforge-server docs/askdata-search-response-contract-revision.md §3（askdata-search/v2）。
+// ── 问数关键词检索（/ontology/v2/ask-data/search，AskDataController）──
+// 契约见 dataforge-server docs/contracts/askdata-search.schema.json：
+// 关键词正则检索 → 候选资源 → 表 boost → Top 表完整本体。
 
-/** 查询槽位（§4.2）：由 data-agent 生成，服务端做确定性校验与图谱解析。 */
-export interface AskDataQuerySlotsVO {
-  schema_version?: string
-  measure?: {
-    raw: string
-    head?: string
-    object?: string
-    grain?: string
-    unit?: string
-    aggregation?: "count" | "count_distinct" | "sum" | "avg" | "ratio" | "other"
-    canonical_name?: string
-  }
-  filters?: string[]
-  time?: {
-    range_text?: string
-    start?: string
-    end?: string
-    grain?: "day" | "month" | "none"
-  } | null
-  dimensions?: string[]
-  confidence?: number
+/** 时间条件：不参与关键词匹配，供智能体生成 SQL 时选择时间范围与时间字段依据。 */
+export interface AskDataTimeVO {
+  range_text?: string
+  start?: string
+  end?: string
+  grain?: "day" | "month" | "none"
+  basis?: string
 }
 
 export interface AskDataSearchRequestVO {
-  /** 原始用户问题（≤512 字符）；与 query_slots 至少提供其一。 */
-  question?: string
-  query_slots?: AskDataQuerySlotsVO
-  /** 返回命中数上限 1–10，缺省由服务端决定。 */
-  top_k?: number
   publish_version?: number
+  /** 原始用户问题（≤512 字符），始终建议传。 */
+  question?: string
+  /** 最小粒度关键词组数组，如 [["评分"],["订单","占比"],["下单","时间"]]。 */
+  keywords: string[][]
+  /** 时间范围/口径（不进入 keywords）。 */
+  time?: AskDataTimeVO | null
+  /** 返回 Top 表数量上限 1–10，缺省 5。 */
+  top_k_tables?: number
 }
 
-/** 智能体决策结论（askdata-search/v2）：确定性路由 metric / adhoc / clarify。 */
-export interface AskDataDecisionVO {
-  mode: "metric" | "adhoc" | "clarify" | string
-  /** EXACT_METRIC | AMBIGUOUS_METRIC | METRIC_CONDITION_UNSUPPORTED | NO_EXACT_METRIC | CLEANING_RULE_QUERY | NO_ONTOLOGY_MATCH | SCOPE_DENIED | INDEXING | LOW_RELEVANCE | REQUEST_DENIED */
-  reason_code?: string
-  reason?: string
-  metric_asset_id?: string
-  unsupported_dimensions?: string[]
-  unresolved_filters?: string[]
-  time_grain_unsupported?: boolean
-  suggested_metric_asset_ids?: string[]
-  suggested_rule_asset_ids?: string[]
-  suggested_field_asset_ids?: string[]
-  missing_terms?: string[]
-}
-
-/** 结果状态与原因：status ∈ ok|denied|indexing；code 仅 denied/indexing 出现。 */
-export interface AskDataOutcomeVO {
-  status: "ok" | "denied" | "indexing" | string
-  code?: string
-  message?: string
-}
-
-export interface AskDataLaneStatVO {
-  ms: number
-  hits: number
-  status: "ok" | "skipped" | "failed" | "indexing" | string
-}
-
-export interface AskDataRetrievalVO {
-  mode?: "graph" | "graph+vector" | string
-  lanes: {
-    doc: AskDataLaneStatVO
-    rule: AskDataLaneStatVO
-  }
-}
-
-export interface AskDataGraphStatsVO {
-  status: string
-  ms: number
-  candidates: number
-}
-
-export interface AskDataMetricCandidateVO {
+/** 候选资源（PG 正则命中的已发布资产），用于诊断命中来源。 */
+export interface AskDataCandidateResourceVO {
   asset_id: string
-  tier: number
+  asset_type: "table" | "field" | "metric" | "rule" | string
+  matched_keywords: string[]
+}
+
+/** Top 表：boost 得分 + 完整表本体（字段/指标/清洗规则/质检规则/血缘）。 */
+export interface AskDataTopTableVO {
   score: number
-  reason?: string
-}
-
-export interface AskDataMetricBindingVO {
-  status: "RESOLVED" | "AMBIGUOUS" | "NO_EXACT" | string
-  asset_id?: string
-  tier?: number
-  candidates: AskDataMetricCandidateVO[]
-}
-
-export interface AskDataAssetBindingVO {
-  asset_id: string
-  reason?: string
-}
-
-export interface AskDataTimeBindingVO {
-  asset_id: string
-  grain?: "day" | "month" | string
-  reason?: string
-}
-
-export interface AskDataFilterBindingVO {
-  term: string
-  status: "BOUND" | "UNRESOLVED" | string
-  metric_asset_id?: string
-  predicate_id?: string
-  rule_asset_id?: string
-  rule_code?: string
-  evidence_refs?: string[]
-}
-
-export interface AskDataRequiredPredicateVO {
-  id: string
-  scope: "row_filter" | "time_binding" | string
-  kind: string
-  required: boolean
-  required_when: "filter_term" | "always" | string
-  matched_terms: string[]
-  rule_asset_id: string
-  rule_code: string
-  target_field: string
-  source_fields: string[]
-  expression: string
-  expected_value: number
-  evidence_refs: string[]
-}
-
-export interface AskDataResolutionVO {
-  applied: boolean
-  graph: AskDataGraphStatsVO
-  metric?: AskDataMetricBindingVO
-  rule?: AskDataAssetBindingVO
-  time_field?: AskDataTimeBindingVO
-  dimensions: AskDataAssetBindingVO[]
-  measure_fields: AskDataAssetBindingVO[]
-  filters: AskDataFilterBindingVO[]
-  predicates: AskDataRequiredPredicateVO[]
-  unresolved_terms: string[]
-}
-
-export interface AskDataKeywordsVO {
-  effective: string[]
-  source: "slots" | "none" | string
+  table: AskDataTableContextTableVO
 }
 
 export interface AskDataWarningVO {
   code: string
   message?: string
   [key: string]: unknown
-}
-
-export interface AskDataChainNodeVO {
-  asset_id: string
-  asset_type: string
-  layer?: string | null
-  name?: string | null
-  remark?: string | null
-  sql_expression?: string | null
-}
-
-export interface AskDataChainEdgeVO {
-  from: string
-  to: string
-  relation: string
-}
-
-export interface AskDataHitScoreVO {
-  final: number
-  basis: "graph_confidence" | "semantic_weighted" | string
-  graph_confidence?: number
-  semantic?: number
-  vector?: number
-  ontology_boost?: number
-  measure_conflict_penalty?: number
-  keyword_boost?: number
-}
-
-export interface AskDataKeywordEvidenceVO {
-  coverage: number
-  hit_count: number
-  gated: boolean
-  used: string[]
-}
-
-export interface AskDataAnchorVO {
-  asset_id: string
-  asset_version: number
-  asset_type: string
-  score: number
-  source: "graph" | "vector" | string
-}
-
-export interface AskDataHitVO {
-  asset_id: string
-  asset_version: number
-  asset_type: string
-  source: "graph" | "vector" | string
-  role: "metric" | "rule" | "time_field" | "dimension_field" | "measure_field" | "semantic" | string
-  score: AskDataHitScoreVO
-  keyword?: AskDataKeywordEvidenceVO
-  anchors: AskDataAnchorVO[]
-  chain: AskDataChainNodeVO[]
-  edges: AskDataChainEdgeVO[]
 }
 
 // 命中资产本体定义（asset_definitions，按 asset_type 判别）
@@ -498,18 +335,12 @@ export interface AskDataPhysicalPlanVO {
 
 export interface AskDataSearchResponseVO {
   publish_version: number
-  outcome: AskDataOutcomeVO
-  retrieval: AskDataRetrievalVO
-  resolution: AskDataResolutionVO
-  keywords: AskDataKeywordsVO
+  top_tables: AskDataTopTableVO[]
+  candidate_resources: AskDataCandidateResourceVO[]
   warnings: AskDataWarningVO[]
-  hits: AskDataHitVO[]
-  asset_definitions: Record<string, AskDataAssetDefinitionVO>
-  /** 智能体决策结论（旧版后端可能缺省）。 */
-  decision?: AskDataDecisionVO
 }
 
-// ── 问数流程第 5 步：完整表本体（/ontology/v2/ask-data/table-context，AskDataController）──
+// ── Top 表完整本体类型（top_tables[].table 复用）──
 
 export interface AskDataTableRefVO {
   asset_id: string
@@ -605,18 +436,6 @@ export interface AskDataTableContextTableVO {
   cleaning_rules?: AskDataTableCleaningRuleVO[]
   quality_rules?: AskDataTableQualityRuleVO[]
   lineage?: AskDataTableLineageVO
-}
-
-export interface AskDataTableContextRequestVO {
-  table_asset_ids: string[]
-  publish_version?: number
-}
-
-export interface AskDataTableContextResponseVO {
-  publish_version: number
-  tables: AskDataTableContextTableVO[]
-  missing_table_ids: string[]
-  warnings: AskDataWarningVO[]
 }
 
 // ── 问数 query-hints（/ontology/v2/ask-data/query-hints，AskDataController）──
@@ -1153,36 +972,6 @@ export class OntologyClient {
       throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST ${path} 返回空响应`, { details: { httpStatus: status } })
     }
     return parsed as AskDataSearchResponseVO
-  }
-
-  /**
-   * 问数流程第 5 步：按从本轮本体资产定义/血缘中提取并去重的表资产 ID，批量读取完整表本体
-   * （字段定义、指标定义与物化计划、清洗规则、质检规则、上下游及字段级血缘）。
-   */
-  async tableContext(req: AskDataTableContextRequestVO): Promise<AskDataTableContextResponseVO> {
-    const path = "/ontology/v2/ask-data/table-context"
-    const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
-    if (!ok) {
-      const body = parsed && typeof parsed === "object" ? parsed as {
-        error?: { code?: unknown; message?: unknown; trace_id?: unknown }
-        code?: unknown
-        message?: unknown
-      } : {}
-      const code = typeof body.error?.code === "string" ? body.error.code
-        : typeof body.code === "string" ? body.code : undefined
-      const message = typeof body.error?.message === "string" ? body.error.message
-        : typeof body.message === "string" ? body.message : `HTTP ${status}`
-      const traceId = typeof body.error?.trace_id === "string" ? body.error.trace_id : undefined
-      throw new ToolFailure(
-        ErrCodes.ONT_BACKEND_ERROR,
-        `POST ${path} 失败${code ? `（${code}）` : ""}：${message}`,
-        { details: { httpStatus: status, code, ...(traceId ? { traceId } : {}), raw: parsed } },
-      )
-    }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST ${path} 返回空响应`, { details: { httpStatus: status } })
-    }
-    return parsed as AskDataTableContextResponseVO
   }
 
   // ── SQL 校验（/ontology/v2/sql/validate，SqlParseController）────────────
