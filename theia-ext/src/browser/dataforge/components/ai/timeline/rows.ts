@@ -209,7 +209,3 @@ export function rowEquals(a: TimelineRow, b: TimelineRow): boolean {
 }
 
 // ── 类型守卫 ──────────────────────────────────────────────────
-
-export function hasUserMessageID(row: TimelineRow): row is TimelineRow & { userMessageID: string } {
-  return 'userMessageID' in row;
-}

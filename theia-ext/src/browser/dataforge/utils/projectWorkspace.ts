@@ -65,8 +65,3 @@ export async function buildProjectWorkspaceRoot(
 }
 
 /** target 是否位于 ~/.dataforge 之下（含自身） */
-export function isUnderDataforgeRoot(target: string, base: string): boolean {
-  const t = normalizePath(target).replace(/\/+$/, '');
-  const b = normalizePath(base).replace(/\/+$/, '');
-  return !!t && !!b && (t === b || t.startsWith(`${b}/`));
-}

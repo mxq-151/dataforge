@@ -156,7 +156,3 @@ export function verifyDesignDocProjection(model: DesignDocModel, currentDocument
     '当前 Markdown 与需求模型的确定性投影不一致；请使用模型工具重新生成托管章节，禁止直接改写模型托管区域',
   )];
 }
-
-export function allModelItems(model: DesignDocModel): Array<{ collection: DesignDocCollection; item: DesignDocItem }> {
-  return COLLECTIONS.flatMap((collection) => model[collection].map((item) => ({ collection, item })));
-}

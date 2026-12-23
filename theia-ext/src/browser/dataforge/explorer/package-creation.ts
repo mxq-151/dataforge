@@ -14,7 +14,6 @@ import { FileOpResult, isSameOrInside } from './file-operations';
 
 export type SourceLanguage = 'java' | 'scala';
 
-export const SOURCE_LANGUAGES: SourceLanguage[] = ['java', 'scala'];
 
 /** 编译打包的应用目录（与 projectLayout 的 APP_AREAS 保持一致） */
 const APP_DIR_NAMES = ['spark-app', 'flink-app'];

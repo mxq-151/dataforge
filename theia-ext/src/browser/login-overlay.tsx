@@ -13,9 +13,6 @@ import { LoginView } from './dataforge/views/login/LoginView';
 let container: HTMLDivElement | undefined;
 let root: Root | undefined;
 
-export function isLoginOverlayVisible(): boolean {
-  return !!container;
-}
 
 export function showLoginOverlay(onSuccess: () => void): void {
   if (container) {

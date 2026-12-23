@@ -58,10 +58,6 @@ export const pathKey = (path: string): string => {
 };
 
 /** 两个路径是否指向同一文件/目录（忽略分隔符差异；Windows 再忽略大小写） */
-export const samePath = (a?: string | null, b?: string | null): boolean => {
-  if (!a || !b) return false;
-  return pathKey(a) === pathKey(b);
-};
 
 /** fullPath 是否位于 rootPath 之下（含自身），忽略分隔符差异 */
 export const isPathUnder = (fullPath: string, rootPath: string): boolean => {
@@ -117,9 +113,6 @@ export const joinPath = (...parts: string[]): string => {
 };
 
 /** 去除路径末尾的 / 或 \ */
-export const trimTrailingSlash = (path: string): string => {
-  return path.replace(/[\\/]+$/, '');
-};
 
 /** 将后端地址（如 http://localhost:8080）转换为安全的目录名（如 localhost_8080） */
 export const hostToDirName = (host: string): string => {

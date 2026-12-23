@@ -222,9 +222,6 @@ export function isCanonicalSourceFieldId(value: unknown): boolean {
   return CANONICAL_SOURCE_FIELD_PATTERN.test(text);
 }
 
-export function isCanonicalValueDomainId(value: unknown): boolean {
-  return CANONICAL_VALUE_DOMAIN_ID_PATTERN.test(cleanRefText(value));
-}
 
 export function parseSourceFieldId(value: unknown): { engine: string; db: string; table: string; column: string } | null {
   const text = cleanRefText(value);
@@ -405,13 +402,6 @@ export function canonicalTableRef(databaseOrLayer: string | undefined, table: st
   return normalizedDb ? `${normalizedDb}.${bare}` : bare;
 }
 
-export function normalizeTableReference(
-  raw: unknown,
-  layerIndex?: Map<string, string>,
-  fallbackLayer = '',
-): string {
-  return parseTableReference(raw, layerIndex, fallbackLayer)?.canonical ?? '';
-}
 
 /** 物理表引用列表归一：支持数组或分隔字符串；去重保序；已知表库映射时补全真实库名。 */
 export function normalizeTableReferenceList(
@@ -465,9 +455,6 @@ export function normalizeColumnNames(raw: unknown): string[] {
   return out;
 }
 
-export function formatDesignList(values: Array<string | undefined>): string {
-  return [...new Set(values.map(value => String(value ?? '').trim()).filter(Boolean))].join(DESIGN_LIST_SEPARATOR);
-}
 
 const CLEANING_TARGET_LEVELS = new Set(['row', 'table', 'field']);
 const FIELD_LEVEL_ACTIONS = new Set([

@@ -176,12 +176,6 @@ export const parseFileHeader = (content: string): FileHeaderInfo | null => {
   return foundAny ? info : info.style === 'none' ? null : info;
 };
 
-export interface HeaderValidationResult {
-  valid: boolean;
-  message: string;
-  missingFields: string[];
-  packageErrors: string[];
-}
 
 function extractPackageName(code: string): string | null {
   // 连续 package 子句按嵌套拼接（与编译/调度侧同一口径）
@@ -199,78 +193,3 @@ function extractClassName(code: string, ext: string): string | null {
   }
   return null;
 }
-
-export const validateFileHeader = (
-  content: string,
-  fileName?: string,
-  relativePath?: string,
-  projectCode?: string
-): HeaderValidationResult => {
-  const missingFields: string[] = [];
-  const packageErrors: string[] = [];
-  const ext = fileName?.split('.').pop()?.toLowerCase() || '';
-  const isSql = ext === 'sql';
-  const isJavaOrScala = ext === 'java' || ext === 'scala';
-  const isPython = ext === 'py';
-
-  // 代码头规范（v2）：必须使用块注释（/* ... */）书写。检测到行注释代码头（-- // #）即视为不合规，
-  // 在进入后续字段/包校验前直接拦截并提示用户。
-  const header = parseFileHeader(content);
-  if ((isSql || isJavaOrScala || isPython) && header && header.style === 'line') {
-    packageErrors.push('代码头不符合规范：应使用块注释（/* ... */）逐行书写，当前检测到行注释（-- // #）书写');
-    return {
-      valid: false,
-      message: `文件规范校验失败: ${packageErrors.join('；')}`,
-      missingFields,
-      packageErrors
-    };
-  }
-
-  if (!isSql && !isJavaOrScala && !isPython) {
-    return { valid: true, message: '', missingFields: [], packageErrors: [] };
-  }
-
-  if (isSql) {
-    return { valid: true, message: '', missingFields: [], packageErrors: [] };
-  }
-
-  if (isJavaOrScala) {
-    const fileStem = fileName?.replace(/\.[^.]+$/, '') || '';
-
-    const declaredPackage = extractPackageName(content);
-    if (!declaredPackage) {
-      packageErrors.push('代码缺少 package 声明');
-    } else if (projectCode && relativePath) {
-      const dirPart = relativePath.includes('/') ? relativePath.substring(0, relativePath.lastIndexOf('/')).replace(/\//g, '.') : '';
-      const expectedPackagePrefix = dirPart ? `${projectCode}.${dirPart}` : projectCode;
-      if (!declaredPackage.startsWith(expectedPackagePrefix)) {
-        packageErrors.push(`包声明 "${declaredPackage}" 应以 "${expectedPackagePrefix}" 开头（项目编码.目录路径）`);
-      }
-    }
-
-    const declaredClassName = extractClassName(content, ext);
-    if (declaredClassName && fileStem && declaredClassName !== fileStem) {
-      packageErrors.push(`主程序类名 "${declaredClassName}" 与文件名 "${fileStem}" 不一致`);
-    }
-  }
-
-  if (missingFields.length > 0) {
-    return {
-      valid: false,
-      message: `代码头文件不合规，缺少必填字段: ${missingFields.join('、')}`,
-      missingFields,
-      packageErrors
-    };
-  }
-
-  if (packageErrors.length > 0) {
-    return {
-      valid: false,
-      message: `文件规范校验失败: ${packageErrors.join('；')}`,
-      missingFields,
-      packageErrors
-    };
-  }
-
-  return { valid: true, message: '', missingFields: [], packageErrors: [] };
-};

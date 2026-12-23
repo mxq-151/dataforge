@@ -123,9 +123,3 @@ export interface Violation {
   blockId?: string
   docLine?: number
 }
-
-export interface AssetReceipt {
-  assetId: string
-  assetVersion: number
-  contentHash: string
-}

@@ -103,5 +103,3 @@ export function useRangerPolicyList(toast: ToastApi) {
     policyCountByService
   };
 }
-
-export type RangerPolicyListState = ReturnType<typeof useRangerPolicyList>;

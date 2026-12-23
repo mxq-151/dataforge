@@ -361,9 +361,6 @@ export function metaWarningCodes(meta?: OntologyMeta | null): string[] {
   return (meta?.warnings ?? []).map(item => item.code);
 }
 
-export function isGuardDisabled(validation?: SqlOntologyValidation | null): boolean {
-  return resolveGuardMode(validation) === 'off';
-}
 
 export function isNoBaseline(meta?: OntologyMeta | null): boolean {
   return metaWarningCodes(meta).includes(NO_BASELINE);

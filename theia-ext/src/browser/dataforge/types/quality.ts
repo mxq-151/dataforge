@@ -61,14 +61,6 @@ export function getQualityRuleType(code: string): QualityRuleTypeMeta | undefine
   return QUALITY_RULE_TYPES.find(t => t.code === code);
 }
 
-/**
- * 按规则类型名反查编码。用于把智能体在设计文档里写的规则类型名
- * （如「主键唯一性」）映射为落库编码，是「S2 稽核规则清单一键落库」的解析依据。
- */
-export function getQualityRuleTypeByLabel(label: string): QualityRuleTypeMeta | undefined {
-  const normalized = label.trim();
-  return QUALITY_RULE_TYPES.find(t => t.label === normalized);
-}
 
 /**
  * 规则模板类别：内置（7 类之一，平台预置）与自定义（仍归属 7 类之一，差异在 SQL 模板）。
@@ -76,17 +68,9 @@ export function getQualityRuleTypeByLabel(label: string): QualityRuleTypeMeta | 
 export type QualityTemplateKind = 'builtin' | 'custom';
 
 /** 处置方式 —— 与提示词中 S2 的「处置方式」同义，取值即提示词里的「阻断下游 / 告警」 */
-export interface QualityDisposeModeMeta {
-  code: QualityDisposeMode;
-  label: string;
-}
 
 export type QualityDisposeMode = 'BLOCK' | 'ALERT';
 
-export const QUALITY_DISPOSE_MODES: readonly QualityDisposeModeMeta[] = [
-  { code: 'BLOCK', label: '阻断下游' },
-  { code: 'ALERT', label: '告警' }
-] as const;
 
 /** 比较方式，决定阈值与实际值如何比较 */
 export type QualityCompareMode = 'EQ' | 'NE' | 'GT' | 'GTE' | 'LT' | 'LTE';

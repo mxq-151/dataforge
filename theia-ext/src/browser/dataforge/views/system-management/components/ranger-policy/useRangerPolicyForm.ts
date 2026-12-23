@@ -403,5 +403,3 @@ export function useRangerPolicyForm({
     applyCustomResourceValue
   };
 }
-
-export type RangerPolicyFormApi = ReturnType<typeof useRangerPolicyForm>;

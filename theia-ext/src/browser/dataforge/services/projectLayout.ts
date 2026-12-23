@@ -21,7 +21,6 @@ export type CodeArea = (typeof CODE_AREAS)[number];
 
 /** 打包/编译框架：spark-app 与 flink-app 各自独立 Maven 工程 */
 export const APP_AREAS = ['spark-app', 'flink-app'] as const;
-export type AppArea = (typeof APP_AREAS)[number];
 export type BuildFramework = 'spark' | 'flink';
 
 /** venv 内部特征目录：出现在 python 下时一律视为环境区 */

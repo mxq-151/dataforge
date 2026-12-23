@@ -27,16 +27,6 @@ export function isSourceFilePath(path: string): boolean {
   return lower.endsWith('.java') || lower.endsWith('.scala');
 }
 
-export function languageOfSourceFile(path: string): SourceFileLanguage | undefined {
-  const lower = stripPath(path).toLowerCase();
-  if (lower.endsWith('.java')) {
-    return 'java';
-  }
-  if (lower.endsWith('.scala')) {
-    return 'scala';
-  }
-  return undefined;
-}
 
 export interface PackageRenamePlan {
   /** 旧包目录 */

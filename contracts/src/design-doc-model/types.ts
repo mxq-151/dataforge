@@ -138,11 +138,6 @@ export interface WarehouseDesignValueDomain {
   remark?: string;
 }
 
-export interface WarehouseDesignMetricDrillPathStep {
-  kind: string;
-  rootField?: string;
-  field?: string;
-}
 
 /** 指标下钻维度约束：relations.sliceableBy 可下钻字段白名单（当前按无序下钻）。 */
 export interface WarehouseDesignMetricDrill {

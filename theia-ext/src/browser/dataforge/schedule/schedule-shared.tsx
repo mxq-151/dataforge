@@ -269,24 +269,5 @@ export const EnvRadio: React.FC<{
 );
 
 /** 校验结果区（两个弹窗共用外观，内容各自计算） */
-export const ValidationBox: React.FC<{ errors: string[]; checked: boolean }> = ({ errors, checked }) => {
-  if (!checked) {
-    return null;
-  }
-  if (errors.length === 0) {
-    return <div className="df-sched__validation df-sched__validation--pass">校验通过，可以提交</div>;
-  }
-  return (
-    <div className="df-sched__validation df-sched__validation--fail">
-      <div className="df-sched__validation-title">校验未通过（{errors.length}）</div>
-      {errors.map((message, index) => (
-        <div key={index} className="df-sched__validation-item">
-          · {message}
-        </div>
-      ))}
-    </div>
-  );
-};
 
 /** 原始接口返回展示 */
-export const RawResponse: React.FC<{ text: string }> = ({ text }) => <pre className="df-sched__result">{text}</pre>;

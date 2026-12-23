@@ -210,14 +210,3 @@ export function layoutByDependency(nodes: DSWorkflowTaskNode[], edges: DSWorkflo
 }
 
 /** 任务名（净化后）→ 源文件路径：用于提交前按节点名反查代码文件 */
-export function buildTaskNameToFilePathMap(filePaths: string[], sanitize: (name: string) => string): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const filePath of filePaths) {
-    const fileName = filePath.split(/[/\\]/).pop() || filePath;
-    const taskName = sanitize(fileName.replace(/\.[^.]+$/, ''));
-    if (taskName && !map.has(taskName)) {
-      map.set(taskName, filePath);
-    }
-  }
-  return map;
-}

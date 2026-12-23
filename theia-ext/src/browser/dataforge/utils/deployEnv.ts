@@ -32,14 +32,8 @@ export const DEPLOY_ENV_OPTIONS: readonly DeployEnvOption[] = [
 export const DEFAULT_DEPLOY_ENV: DeployEnv = 'test';
 
 /** 环境取值是否合法（用于回填外部传入值时的防御） */
-export function isDeployEnv(value: unknown): value is DeployEnv {
-  return DEPLOY_ENV_OPTIONS.some(o => o.value === value);
-}
 
 /** 环境的中文名，用于提示文案 */
-export function deployEnvLabel(env: DeployEnv): string {
-  return DEPLOY_ENV_OPTIONS.find(o => o.value === env)?.label ?? env;
-}
 
 /**
  * 把环境后缀拼到工作流名称末尾：`olist_code_ods` + test → `olist_code_ods_test`。

@@ -152,8 +152,3 @@ export function scheduleTrashRetention(rootPath: string, delayMs: number = TRASH
 }
 
 /** 仅供测试：清空待执行队列与执行态 */
-export const __resetTrashRetentionSchedule = (): void => {
-  for (const timer of pending.values()) clearTimeout(timer);
-  pending.clear();
-  running.clear();
-};

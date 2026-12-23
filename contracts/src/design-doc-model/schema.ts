@@ -142,5 +142,3 @@ export const designDocModelSchema = z.object({
   design: warehouseDesignSchema.optional(),
   extra: z.record(z.string(), z.unknown()).optional(),
 }).passthrough();
-
-export type ParsedDesignDocModel = z.infer<typeof designDocModelSchema>;

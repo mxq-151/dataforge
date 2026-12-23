@@ -1,11 +1,6 @@
 import { useMemo } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 
-/**
- * 调度项目权限类型（与后端 DataAccessPermissionService 常量一致）：
- * 1=读取、2=编辑、3=删除。
- */
-export const PROJECT_PERM_READ = 1;
 export const PROJECT_PERM_EDIT = 2;
 export const PROJECT_PERM_DELETE = 3;
 

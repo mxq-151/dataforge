@@ -13,10 +13,6 @@ export const LINEAGE_JUMP_EVENT = 'dataforge:lineage-jump';
 
 let pending: LineageJumpTarget | null = null;
 
-export function requestLineageJump(target: LineageJumpTarget): void {
-  pending = target;
-  window.dispatchEvent(new CustomEvent(LINEAGE_JUMP_EVENT, { detail: target }));
-}
 
 /** 取走一次跳转目标（只消费一次，避免下次打开血缘时重复跳转） */
 export function takePendingLineageJump(): LineageJumpTarget | undefined {

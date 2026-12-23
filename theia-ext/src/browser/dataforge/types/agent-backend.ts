@@ -159,17 +159,6 @@ export interface AgentUiConfig {
 // ─── 对话记录项（旧模型，保留向后兼容） ─────────────────────────
 // @deprecated 新代码应使用 MessageEntry + SDK 原生 Part 类型
 
-export type TranscriptItemRole = 'user' | 'assistant' | 'system' | 'tool' | 'tool_result' | 'thinking' | 'log' | 'status';
-
-export interface TranscriptItem {
-  role: TranscriptItemRole;
-  text: string;
-  tool_name?: string;
-  tool_input?: string;
-  timestamp?: Date;
-  status?: 'success' | 'error' | 'running' | 'completed' | 'failed' | 'in_progress' | 'pending';
-  is_error?: boolean;
-}
 
 // ─── 权限请求 ────────────────────────────────────────────────────
 

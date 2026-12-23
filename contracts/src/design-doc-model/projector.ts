@@ -676,11 +676,5 @@ export function upgradeDesignDocument(model: DesignDocModel, legacyDocument: str
   }));
 }
 
-export function collectionForChapter(no: number): keyof DesignDocModel | null {
-  if (no === 5) return 'indicators';
-  if (no === 6) return 'cleaningRules';
-  if (no === 7) return 'qualityRules';
-  return null;
-}
 
 export { CHAPTER_BY_COLLECTION };

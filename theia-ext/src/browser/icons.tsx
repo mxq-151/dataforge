@@ -27,19 +27,6 @@ const Svg: React.FC<IconProps & { children: React.ReactNode }> = ({ size = 18, c
   </svg>
 );
 
-export const IconChat: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-  </Svg>
-);
-
-export const IconDatabase: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <ellipse cx="12" cy="5" rx="9" ry="3" />
-    <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-    <path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3" />
-  </Svg>
-);
 
 export const IconChart: React.FC<IconProps> = p => (
   <Svg {...p}>
@@ -50,21 +37,6 @@ export const IconChart: React.FC<IconProps> = p => (
   </Svg>
 );
 
-export const IconWorkflow: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <rect x="3" y="3" width="7" height="6" rx="1.5" />
-    <rect x="14" y="15" width="7" height="6" rx="1.5" />
-    <path d="M6.5 9v4a2 2 0 0 0 2 2H14" />
-    <path d="M14 12l3 3-3 3" />
-  </Svg>
-);
-
-export const IconBook: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z" />
-    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
-  </Svg>
-);
 
 export const IconFolderOpen: React.FC<IconProps> = p => (
   <Svg {...p}>
@@ -73,44 +45,6 @@ export const IconFolderOpen: React.FC<IconProps> = p => (
   </Svg>
 );
 
-export const IconCalendar: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <rect x="3" y="6" width="18" height="15" rx="2" />
-    <path d="M8 3v5M16 3v5M3 11h18" />
-  </Svg>
-);
-
-export const IconGitBranch: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <line x1="6" y1="4" x2="6" y2="15" />
-    <circle cx="6" cy="18" r="2.6" />
-    <circle cx="6" cy="4" r="2.2" />
-    <circle cx="18" cy="7" r="2.4" />
-    <path d="M18 9.4c0 4.2-3.2 5.6-6 5.9" />
-  </Svg>
-);
-
-export const IconLibrary: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <rect x="3" y="4" width="5" height="16" rx="1" />
-    <rect x="10" y="4" width="5" height="16" rx="1" />
-    <path d="M18 5.2l2.6 14.4" />
-  </Svg>
-);
-
-export const IconShield: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <path d="M12 3l8 3v6c0 4.6-3.2 7.8-8 9-4.8-1.2-8-4.4-8-9V6z" />
-    <path d="M9 12l2.2 2.2L15.5 10" />
-  </Svg>
-);
-
-export const IconSettings: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.11A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.11A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6h.09A1.7 1.7 0 0 0 10 3.05V3a2 2 0 1 1 4 0v.11a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.11a1.7 1.7 0 0 0-1.49 1z" />
-  </Svg>
-);
 
 export const IconSearch: React.FC<IconProps> = p => (
   <Svg {...p}>
@@ -140,12 +74,6 @@ export const IconArrowRight: React.FC<IconProps> = p => (
   </Svg>
 );
 
-export const IconArrowLeft: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <line x1="20" y1="12" x2="5" y2="12" />
-    <path d="M11 6l-6 6 6 6" />
-  </Svg>
-);
 
 export const IconTrash: React.FC<IconProps> = p => (
   <Svg {...p}>
@@ -173,19 +101,6 @@ export const IconFolder: React.FC<IconProps> = p => (
   </Svg>
 );
 
-export const IconSend: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <path d="M4 12l16-8-6 16-3-6z" />
-    <path d="M14 14l6-10" />
-  </Svg>
-);
-
-export const IconSparkles: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z" />
-    <path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />
-  </Svg>
-);
 
 export const IconTerminal: React.FC<IconProps> = p => (
   <Svg {...p}>
@@ -194,11 +109,6 @@ export const IconTerminal: React.FC<IconProps> = p => (
   </Svg>
 );
 
-export const IconPlay: React.FC<IconProps> = p => (
-  <Svg {...p}>
-    <path d="M7 5l12 7-12 7z" />
-  </Svg>
-);
 
 export const IconCheck: React.FC<IconProps> = p => (
   <Svg {...p}>

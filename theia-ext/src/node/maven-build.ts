@@ -335,16 +335,6 @@ export function parsePomDependencies(pomXml: string): PomDependency[] {
 }
 
 /** 读取模块的 pom.xml 并解析依赖（含 provided）；文件不存在或读取失败按「无依赖」处理 */
-export async function readPomDependencies(pomPath: string | undefined): Promise<PomDependency[]> {
-  if (!pomPath) {
-    return [];
-  }
-  try {
-    return parsePomDependencies(await fsp.readFile(pomPath, 'utf8'));
-  } catch {
-    return [];
-  }
-}
 
 /** Java 编译版本：取模块 pom 的 maven.compiler.{release,target,source}；`1.8` 归一为 `8`；缺省 undefined */
 export function pomJavaRelease(pomXml: string): string | undefined {

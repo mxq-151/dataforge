@@ -143,17 +143,6 @@ export interface AgentEngine {
   subscribe(listener: (event: AgentEvent) => void): () => void;
 }
 
-export const ALL_CAPABILITIES: EngineCapabilities = {
-  agentPresets: true,
-  commands: true,
-  questions: true,
-  todos: true,
-  subagents: true,
-  fileReview: true,
-  revert: true,
-  modelSwitch: true,
-  structuredOutput: true
-};
 
 export const DSH_CAPABILITIES: EngineCapabilities = {
   agentPresets: false,

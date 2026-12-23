@@ -66,6 +66,3 @@ export const ensureTrashIgnored = async (workDir: string): Promise<void> => {
 };
 
 /** 仅供测试：清空「已处理」缓存 */
-export const __resetTrashIgnoreCache = (): void => {
-  handled.clear();
-};

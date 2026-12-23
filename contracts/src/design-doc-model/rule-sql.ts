@@ -531,15 +531,6 @@ export function hasMatchingAnchor(sql: string, collection: SqlRuleCollection, co
 }
 
 /** 取与指定规则 code/类型匹配的第一个锚点。 */
-export function findMatchingAnchor(
-  sql: string,
-  collection: SqlRuleCollection,
-  code: string,
-): RuleAnchor | undefined {
-  const expected = SQL_RULE_ANCHOR[collection];
-  return parseRuleAnchors(sql)
-    .find(anchor => anchor.kind === expected && anchor.code.toLowerCase() === code.toLowerCase());
-}
 
 /**
  * 提取 SQL 的 FROM/JOIN 物理表引用（去除注释与字符串字面量，跳过 CTE 别名）。
