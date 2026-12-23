@@ -13,7 +13,6 @@ const METRIC_ID = "metric:trade.gmv@v4"
 const SQL = "SELECT SUM(o.pay_amount) AS gmv FROM dwd.dwd_order_fact o"
 const QUERY_SLOTS = {
   schema_version: "v1",
-  intent: "metric_query",
   measure: { raw: "成交总额", head: "总额" },
   filters: [],
   dimensions: [],
@@ -53,7 +52,6 @@ function response(body: unknown, status = 200) {
 function searchBody(publishVersion = 77) {
   return {
     publish_version: publishVersion,
-    query: "查订单",
     outcome: { status: "ok" },
     retrieval: {
       mode: "graph",
@@ -64,7 +62,6 @@ function searchBody(publishVersion = 77) {
     },
     resolution: {
       applied: true,
-      intent: "metric_query",
       graph: { status: "HIT", ms: 5, candidates: 1 },
       metric: {
         status: "RESOLVED",
@@ -136,7 +133,7 @@ function validateBody(verdict = "PASS") {
   }
 }
 
-const resolveArgs = () => ({ query: "查订单", query_slots: QUERY_SLOTS })
+const resolveArgs = () => ({ query_slots: QUERY_SLOTS })
 
 beforeAll(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "df-review-r1-"))

@@ -37,7 +37,6 @@ interface Call {
 
 const Q1_SLOTS = {
   schema_version: "v1",
-  intent: "metric_query",
   measure: {
     raw: "有效订单商品数", head: "商品数", object: "商品",
     grain: "订单商品行", unit: "件", aggregation: "count",
@@ -54,7 +53,6 @@ const Q2_SLOTS = {
 }
 const Q3_SLOTS = {
   schema_version: "v1",
-  intent: "metric_query",
   measure: {
     raw: "销售量", head: "销售量", object: "商品",
     grain: "订单商品行", unit: "件", aggregation: "count",
@@ -67,7 +65,6 @@ const Q3_SLOTS = {
 }
 const Q4_SLOTS = {
   schema_version: "v1",
-  intent: "metric_query",
   measure: { raw: "ROI", head: "ROI", object: "营销渠道", aggregation: "ratio" },
   filters: ["2018上半年"],
   time: { range_text: "2018上半年", start: "2018-01-01", end: "2018-06-30", grain: "none" },
@@ -76,7 +73,6 @@ const Q4_SLOTS = {
 }
 const Q6_SLOTS = {
   schema_version: "v1",
-  intent: "cleaning_query",
   measure: { raw: "商品金额", head: "金额", object: "商品", unit: "元", aggregation: "other" },
   filters: ["负数", "清洗"],
   time: null,
@@ -209,7 +205,6 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
 
   it("Q1：query_slots 图谱检索命中 Tier1 商品件数，并从 asset_definitions 展开定义证据", async () => {
     const result = await host.call("data_resolve_metrics", {
-      query: "2018上半年有效订单商品数怎么算",
       query_slots: Q1_SLOTS,
     }, agentFor("real-q1")) as ToolCallResult
     expect(result.ok, JSON.stringify(result)).toBe(true)
@@ -222,7 +217,6 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     })
     expect(result.data?.resolution).toMatchObject({
       applied: true,
-      intent: "metric_query",
       metric: {
         status: "RESOLVED",
         asset_id: "metric:olist_m10_item_qty",
@@ -296,15 +290,16 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
       source_table: "dwd_olist_order_item_fact_d",
     })
 
-    // 真实请求契约：query_slots 必填且不传 keywords；命中定义随检索响应返回，不再额外请求 /assets/published
+    // 真实请求契约：只传 query_slots/top_k/publish_version（不传 query/keywords，槽位不含 intent）；命中定义随检索响应返回
     const searchBody = lastCall("/ontology/v2/ask-data/search").body as Record<string, unknown>
     expect(searchBody).toMatchObject({
-      query: "2018上半年有效订单商品数怎么算",
       publish_version: PUBLISH_VERSION,
       top_k: 5,
-      query_slots: { schema_version: "v1", intent: "metric_query" },
+      query_slots: { schema_version: "v1" },
     })
+    expect(searchBody).not.toHaveProperty("query")
     expect(searchBody).not.toHaveProperty("keywords")
+    expect(searchBody.query_slots).not.toHaveProperty("intent")
     expect(calls.some(call => call.url.includes("/assets/published"))).toBe(false)
 
     // 命中按角色槽位返回：Tier1 指标 + measure_field(valid_item_qty)
@@ -323,7 +318,6 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
 
   it("Q2/Q3：按日查询解析 day 时间字段，品类查询提升为标准品类维度", async () => {
     const q2 = await host.call("data_resolve_metrics", {
-      query: "按日统计2018上半年有效订单商品数",
       query_slots: Q2_SLOTS,
     }, agentFor("real-q2")) as ToolCallResult
     expect(q2.ok, JSON.stringify(q2)).toBe(true)
@@ -344,7 +338,6 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     expect(q2Hits.some(hit => hit.role === "time_field")).toBe(true)
 
     const q3 = await host.call("data_resolve_metrics", {
-      query: "2018年上半年销售最多的商品品类，并给出各品类销售量",
       query_slots: Q3_SLOTS,
     }, agentFor("real-q3")) as ToolCallResult
     expect(q3.ok, JSON.stringify(q3)).toBe(true)
@@ -364,7 +357,6 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
 
   it("Q4：严格模式无精确指标返回 denied + E_ASKDATA_NO_EXACT_METRIC，不捏造候选", async () => {
     const result = await host.call("data_resolve_metrics", {
-      query: "计算2018年上半年各营销渠道的ROI",
       query_slots: Q4_SLOTS,
     }, agentFor("real-q4")) as ToolCallResult
     expect(result.ok, JSON.stringify(result)).toBe(true)
@@ -393,7 +385,6 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
 
   it("Q6：清洗查询命中规则槽，并从 asset_definitions 展开规则 sql 证据", async () => {
     const result = await host.call("data_resolve_metrics", {
-      query: "商品金额出现负数怎么清洗",
       query_slots: Q6_SLOTS,
     }, agentFor("real-q6")) as ToolCallResult
     expect(result.ok, JSON.stringify(result)).toBe(true)
@@ -413,10 +404,9 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     expect(String(result.data?.instruction)).toContain("未匹配标准指标")
   }, 30000)
 
-  it("校验失败→重新检索→按派生规则修正→PASS→真实执行 SQL", async () => {
+  it("校验失败→按修复提示修正 SQL 重新校验→PASS→真实执行 SQL", async () => {
     const agent = agentFor("real-validate")
     const resolved = await host.call("data_resolve_metrics", {
-      query: "2018上半年有效订单商品数怎么算",
       query_slots: Q1_SLOTS,
     }, agent) as ToolCallResult
     expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
@@ -446,21 +436,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
       options: { mode: "metric", strict: true, returnPatches: true },
     })
 
-    // 校验失败后必须从第 1 步重新检索（进入第 2 轮）。
-    const stale = await host.call("data_validate_sql", {
-      sql: PASS_SQL,
-      metricAssetIds: ["metric:olist_m10_item_qty"],
-    }, agent) as ToolCallResult
-    expect(stale.ok).toBe(false)
-    expect(stale.error?.message).toContain("E_RESOLVE_REQUIRED")
-
-    const reResolved = await host.call("data_resolve_metrics", {
-      query: "2018上半年有效订单商品数怎么算",
-      query_slots: Q1_SLOTS,
-    }, agent) as ToolCallResult
-    expect(reResolved.ok, JSON.stringify(reResolved)).toBe(true)
-    expect(reResolved.data).toMatchObject({ round: 2, resolveAttempt: 1 })
-
+    // 校验失败后保留本轮候选与表本体快照：直接按 issues/patch 修正 SQL 后重新校验（进入第 2 轮）。
     const validated = await host.call("data_validate_sql", {
       sql: PASS_SQL,
       metricAssetIds: ["metric:olist_m10_item_qty"],
@@ -472,6 +448,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
       passed: true,
       verdict: "PASS",
       publishVersion: PUBLISH_VERSION,
+      round: 2,
     })
 
     const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agent) as ToolCallResult

@@ -1,11 +1,12 @@
 /**
- * 问数本体图谱约束检索（第 1 步）：把用户问题与结构化 query_slots 提交
+ * 问数本体图谱约束检索（第 3 步）：把结构化 query_slots 提交
  * `POST /ontology/v2/ask-data/search`，获取图谱约束命中（hits）、解析结论
  * （resolution）、关键词（keywords）与命中资产本体定义（asset_definitions）。
  *
  * 契约见 dataforge-server docs/askdata-search-response-contract-revision.md（askdata-search/v2）：
- * - `query_slots` 必填，由 data-agent 按 §4.2 生成；不生成 keywords（服务端从槽位派生）；
- * - 严格模式：metric_query 高置信槽位无 Tier1/2 精确指标时后端返回 outcome.status=denied +
+ * - 请求仅 `{query_slots, top_k?, publish_version?}`：`query_slots` 必填（measure/filters/time/dimensions/confidence，无 intent）；
+ *   不传 `query`/`keywords`，服务端只从槽位派生 keywords.effective（source=slots|none）；
+ * - 严格模式：高置信度量槽位无 Tier1/2 精确指标时后端返回 outcome.status=denied +
  *   outcome.code=E_ASKDATA_NO_EXACT_METRIC，不得用近义/语义候选替代；
  * - 命中资产（metric/rule/table/field）的本体定义随响应 asset_definitions 返回，不再额外拉取 payload；
  * - 同一轮最多调用 3 次（调整 query_slots 重试），每次成功检索都会清空本轮旧校验结果。
@@ -17,7 +18,6 @@ import type {
   AskDataHitVO,
   AskDataKeywordsVO,
   AskDataOutcomeVO,
-  AskDataPhysicalPlanVO,
   AskDataQuerySlotsVO,
   AskDataResolutionVO,
   AskDataRetrievalVO,
@@ -27,9 +27,9 @@ import type {
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { requireSessionDatasource } from "./datasource"
 import { ok } from "./presenters"
+import { relatedTablesFromSearch } from "./related-tables"
 import { dataToolContext } from "./tool-deps"
 import {
-  MAX_METADATA_ATTEMPTS,
   MAX_RESOLVE_ATTEMPTS,
   MAX_WORKFLOW_ROUNDS,
   type CandidateRef,
@@ -37,14 +37,12 @@ import {
   requestedVersion,
 } from "./state"
 
-const MAX_QUERY_LENGTH = 2000
 const MAX_MEASURE_RAW = 64
 const MAX_MEASURE_HEAD = 32
 const MAX_FILTERS = 16
 const MAX_DIMENSIONS = 8
 const MAX_TERM_LENGTH = 64
 const MAX_TOP_K = 5
-const INTENTS = new Set(["metric_query", "cleaning_query", "table_field_query", "unknown"])
 const AGGREGATIONS = new Set(["count", "count_distinct", "sum", "avg", "ratio", "other"])
 const TIME_GRAINS = new Set(["day", "month", "none"])
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
@@ -110,14 +108,6 @@ function normalizeQuerySlots(value: unknown): AskDataQuerySlotsVO {
   if (schemaVersion && schemaVersion !== "v1") {
     throw new ToolFailure(ErrCodes.E_ARGS, `E_ARGS: 不支持的 query_slots.schema_version: ${schemaVersion}`)
   }
-  const intent = requiredText(root.intent, "query_slots.intent", 32)
-  if (!INTENTS.has(intent)) {
-    throw new ToolFailure(
-      ErrCodes.E_ARGS,
-      "E_ARGS: query_slots.intent 仅支持 metric_query / cleaning_query / table_field_query / unknown",
-    )
-  }
-
   let measure: AskDataQuerySlotsVO["measure"]
   if (root.measure !== undefined && root.measure !== null) {
     const rawMeasure = asRecord(root.measure)
@@ -194,7 +184,6 @@ function normalizeQuerySlots(value: unknown): AskDataQuerySlotsVO {
 
   return {
     ...(schemaVersion ? { schema_version: schemaVersion } : { schema_version: "v1" }),
-    intent: intent as AskDataQuerySlotsVO["intent"],
     ...(measure ? { measure } : {}),
     ...(filters ? { filters } : {}),
     ...(time !== null ? { time } : {}),
@@ -241,20 +230,9 @@ function chainAnchorNode(hit: AskDataHitVO): AskDataChainNodeVO | undefined {
   return chain.find(node => node.asset_id === hit.asset_id) ?? chain[0]
 }
 
-function plansForMetric(
-  physicalPlans: Record<string, unknown>,
-  metricAssetId: string,
-): AskDataPhysicalPlanVO[] {
-  const raw = physicalPlans[metricAssetId]
-  if (!Array.isArray(raw)) return []
-  return raw.filter((plan): plan is AskDataPhysicalPlanVO =>
-    Boolean(plan) && typeof plan === "object" && !Array.isArray(plan))
-}
-
 function buildCandidate(
   hit: AskDataHitVO,
   definition: AskDataAssetDefinitionVO | undefined,
-  physicalPlans: AskDataPhysicalPlanVO[] = [],
 ): Record<string, unknown> & CandidateRef {
   const anchor = chainAnchorNode(hit)
   const evidence = compactDefinition(definition)
@@ -270,7 +248,6 @@ function buildCandidate(
     evidence,
     chain: hit.chain ?? [],
     upstream_asset_ids: upstreamAssetIds(hit),
-    ...(physicalPlans.length > 0 ? { physical_plans: physicalPlans } : {}),
   }
 }
 
@@ -312,7 +289,7 @@ function buildInstruction(input: {
     const detail = [outcome.code, outcome.message].filter(Boolean).join("：")
     if (outcome.code === "E_ASKDATA_NO_EXACT_METRIC") {
       parts.push(
-        "严格模式未找到精确指标（E_ASKDATA_NO_EXACT_METRIC）：不得用语义/向量召回或相近口径指标替代，也不得编造口径或数值；请向用户说明缺少精确指标并请其补充/确认业务口径，或在本轮剩余次数内修正 query_slots（intent/measure/filters/time/dimensions）后重试。",
+        "严格模式未找到精确指标（E_ASKDATA_NO_EXACT_METRIC）：不得用语义/向量召回或相近口径指标替代，也不得编造口径或数值；请向用户说明缺少精确指标并请其补充/确认业务口径，或在本轮剩余次数内修正 query_slots（measure/filters/time/dimensions）后重试。",
       )
     } else {
       parts.push(
@@ -345,7 +322,7 @@ function buildInstruction(input: {
         "请结合 candidate_metrics[].evidence（definition 来自 asset_definitions：口径/定义/computation/computation_basis/time_binding/source_table/uses_cleaning/from_fields/sliceable_by）与 chain（表/字段/清洗规则血缘）判断候选是否精确匹配用户目标：唯一明确匹配则选用其 asset_id（优先 resolution.metric.asset_id；维度/时间/度量字段优先采用 resolution.dimensions / resolution.time_field / resolution.measure_fields 指向的命中）；存在多个相似候选或 resolution.metric.status=AMBIGUOUS 时必须向用户展示候选并请其选择，不得用相近但不等价指标替代。",
       )
       parts.push(
-        "若 candidate_metrics[].physical_plans 非空：选用物理计划时按该计划的 formula / time_field / allowed_group_by / materialized_filters / query_applicable_filters 以及 physical_table_name / fields 生成 SQL，不得猜测未返回的字段；covered_predicate_ids 中的谓词已在 DWS/ADS 物化字段中落实，不得重复施加（不要再次追加 DWD 的 order_status / is_valid_order 等过滤）；materialized_filters 仅说明已物化过滤，query_applicable_filters 中 required=true 的谓词需在 SQL 中显式应用；若所需维度/时间/过滤不在 allowed_group_by / time_field / query_applicable_filters 支持范围内，必须回退到原始 DWD 契约生成 SQL。",
+        "检索响应不返回 physical_plans，不得假设或等待索引响应中的物理计划：物理计划只能在第 5 步 data_table_context 返回的 metrics[].plans_on_table 中获取；选表后按其中的 formula / time_field / allowed_group_by / materialized_filters / query_applicable_filters 以及 physical_table_name / fields 生成 SQL，不得猜测未返回的字段；covered_predicate_ids 中的谓词已在 DWS/ADS 物化字段中落实，不得重复施加（不要再次追加 DWD 的 order_status / is_valid_order 等过滤）；materialized_filters 仅说明已物化过滤，query_applicable_filters 中 required=true 的谓词需在 SQL 中显式应用；若所需维度/时间/过滤不在 allowed_group_by / time_field / query_applicable_filters 支持范围内，必须回退到原始 DWD 契约生成 SQL。",
       )
     } else if (input.cleaningCount > 0) {
       parts.push(
@@ -398,28 +375,22 @@ export function createResolveTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_resolve_metrics",
       description: [
-        "第 1 步（问数本体图谱约束检索）：把用户问题与结构化 query_slots 提交 POST /ontology/v2/ask-data/search，获取图谱约束命中（hits）、槽位解析结论（resolution）、关键词（keywords）与命中资产本体定义（asset_definitions），以及候选指标/清洗规则证据。",
-        "query 传用户原始问题；query_slots 按契约生成（intent=metric_query|cleaning_query|table_field_query|unknown；measure={raw,head,object,grain,unit,aggregation,canonical_name}；filters；time={range_text,start,end,grain}；dimensions；confidence）。不要生成 keywords，服务端会从槽位派生 keywords.effective。",
-        "严格模式：metric_query 高置信槽位找不到 Tier1/Tier2 精确指标时返回 outcome.status=denied 与 outcome.code=E_ASKDATA_NO_EXACT_METRIC，不得用近似指标替代；resolution.metric.status=AMBIGUOUS 时须向用户展示 resolution.metric.candidates 请其选择。",
-        "返回 publishVersion、outcome、retrieval、resolution、keywords、warnings、hits、asset_definitions、candidate_metrics、candidate_cleanings（candidate_metrics[].physical_plans 为可用 StorageBinding 物理计划，无绑定则省略）；不符合需求时可调整 query_slots 再次调用，指标/清洗解析同一轮最多 3 次；table_field_query 表字段元数据补查最多 3 次且不消耗该次数、不覆盖已锁定的候选指标/清洗规则。后续 data_validate_sql 固定使用该发布版。",
-        "物理计划使用规则：按 physical_plans 的 formula/time_field/allowed_group_by/materialized_filters/query_applicable_filters 生成 SQL；covered_predicate_ids 中的谓词已物化，不得重复施加（不要再追加 DWD 的 order_status/is_valid_order 等过滤）；维度/时间/过滤超出计划支持范围时回退原始 DWD 契约；不得猜测未返回字段。",
+        "第 3 步（用筛选后的规范词检索本体资产）：把第 2 步筛选词映射写入结构化 query_slots，提交 POST /ontology/v2/ask-data/search（请求体 {query_slots, top_k?, publish_version?}；不再传 query、keywords，query_slots 也不含 intent 字段），获取三类本体资产（数据指标/清洗规则/字段）的命中（hits）、槽位解析结论（resolution）、关键词（keywords）、命中资产定义（asset_definitions）及从资产定义/ID/chain 提取并去重的关联表 related_tables（供第 5 步读取完整表本体）。",
+        "query_slots 按契约生成（measure={raw,head,object,grain,unit,aggregation,canonical_name}；filters；time={range_text,start,end,grain}；dimensions；confidence；schema_version 缺省 v1）。不要生成 keywords，服务端只从 query_slots（measure.raw/head/canonical_name/object、dimensions、非时间 filters）按序去重派生 keywords.effective（source=slots|none）。",
+        "严格模式：高置信度量槽位找不到 Tier1/Tier2 精确指标时返回 outcome.status=denied 与 outcome.code=E_ASKDATA_NO_EXACT_METRIC，不得用近似指标替代；resolution.metric.status=AMBIGUOUS 时须向用户展示 resolution.metric.candidates 请其选择。",
+        "返回 publishVersion、outcome、retrieval、resolution、keywords、warnings、hits、asset_definitions、related_tables、candidate_metrics、candidate_cleanings（检索响应不返回 physical_plans；物理计划由第 5 步 data_table_context 的 metrics[].plans_on_table 提供）；不符合需求时可调整 query_slots 再次调用，同一轮最多 3 次（每次成功检索会覆盖本轮旧候选、关联表与表本体快照并清空旧校验结论）。后续 data_validate_sql 固定使用该发布版。",
+        "物理计划使用规则（仅针对第 5 步 data_table_context 返回的 metrics[].plans_on_table）：按 formula/time_field/allowed_group_by/materialized_filters/query_applicable_filters 生成 SQL；covered_predicate_ids 中的谓词已物化，不得重复施加（不要再追加 DWD 的 order_status/is_valid_order 等过滤）；维度/时间/过滤超出计划支持范围时回退原始 DWD 契约；不得猜测未返回字段。",
       ].join("\n"),
       parameters: objSchema(
         {
-          query: { type: "string", description: "用户原始问题（必填，≤2000 字符）" },
           query_slots: {
             type: "object",
-            description: "结构化查询槽位（必填，schema v1）；服务端按槽位做图谱约束检索，未知字段忽略",
+            description: "结构化查询槽位（必填，schema v1）：只包含 schema_version/measure/filters/time/dimensions/confidence，不含 intent；服务端按槽位做图谱约束检索，未知字段忽略",
             properties: {
               schema_version: { type: "string", enum: ["v1"], description: "槽位 schema 版本，缺省 v1" },
-              intent: {
-                type: "string",
-                enum: ["metric_query", "cleaning_query", "table_field_query", "unknown"],
-                description: "查询意图：metric_query 指标口径/统计；cleaning_query 数据清洗/异常处理；table_field_query 表字段元数据；unknown 无法归类/泛化探索",
-              },
               measure: {
                 type: "object",
-                description: "度量语义槽位（metric_query/cleaning_query 建议必填；measure 存在时 raw 必填）",
+                description: "度量语义槽位（指标口径/清洗类查询建议必填；measure 存在时 raw 必填）",
                 properties: {
                   raw: { type: "string", description: "度量原词（≤64 字符）" },
                   head: { type: "string", description: "中心词，如去掉修饰后的核心度量词（≤32 字符）" },
@@ -449,23 +420,15 @@ export function createResolveTools(config?: Record<string, unknown>) {
               dimensions: { ...arrayOf(str), description: "分组维度原词，最多 8 项（如商品品类、客户州）" },
               confidence: { ...num, minimum: 0, maximum: 1, description: "槽位抽取置信度 0–1，缺省 1.0" },
             },
-            required: ["intent"],
           },
           top_k: { ...num, minimum: 1, maximum: 5, description: "返回命中数上限 1–5，缺省 5" },
         },
-        ["query", "query_slots"],
+        ["query_slots"],
       ),
       concurrencySafe: false,
       execute: async (args, exec) => {
         const { state, runtime, gateway } = dataToolContext(config, exec.agent)
         const selection = requireSessionDatasource(exec.agent)
-        const query = typeof args.query === "string" ? args.query.trim() : ""
-        if (!query) {
-          throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: query 不能为空；需要传用户原始问题")
-        }
-        if (query.length > MAX_QUERY_LENGTH) {
-          throw new ToolFailure(ErrCodes.E_ARGS, `E_ARGS: query 长度不能超过 ${MAX_QUERY_LENGTH} 字符`)
-        }
         const querySlots = normalizeQuerySlots(args.query_slots)
         const topK = normalizeTopK(args.top_k)
 
@@ -487,8 +450,7 @@ export function createResolveTools(config?: Record<string, unknown>) {
             },
           }
         }
-        const isMetadataLookup = querySlots.intent === "table_field_query"
-        if (!isMetadataLookup && state.resolveAttempts >= MAX_RESOLVE_ATTEMPTS) {
+        if (state.resolveAttempts >= MAX_RESOLVE_ATTEMPTS) {
           return {
             ok: false,
             data: {
@@ -507,38 +469,14 @@ export function createResolveTools(config?: Record<string, unknown>) {
             },
           }
         }
-        if (isMetadataLookup && state.metadataAttempts >= MAX_METADATA_ATTEMPTS) {
-          return {
-            ok: false,
-            data: {
-              ok: false,
-              stage: "resolve",
-              code: ErrCodes.E_METRIC_RESOLVE_LIMIT,
-              round: state.round,
-              attempts: state.metadataAttempts,
-              limit: MAX_METADATA_ATTEMPTS,
-              resolveExhausted: false,
-              nextAction: `本轮 table_field_query 元数据补查已达 ${MAX_METADATA_ATTEMPTS} 次上限；请使用已有字段信息与候选继续生成 SQL 并校验。`,
-            },
-            error: {
-              code: ErrCodes.E_METRIC_RESOLVE_LIMIT,
-              message: `当前轮 table_field_query 元数据补查最多 ${MAX_METADATA_ATTEMPTS} 次，已达上限`,
-            },
-          }
-        }
 
         const requested = requestedVersion(exec.agent, state, runtime)
         const response: AskDataSearchResponseVO = await gateway.client.searchAskData({
-          query,
           query_slots: querySlots,
           top_k: topK,
           ...(typeof requested === "number" ? { publish_version: requested } : {}),
         })
-        if (isMetadataLookup) {
-          state.metadataAttempts += 1
-        } else {
-          state.resolveAttempts += 1
-        }
+        state.resolveAttempts += 1
 
         const responseVersion = typeof response.publish_version === "number" ? response.publish_version : requested
         const discovered = rememberDiscoveredVersion(exec.agent, state, runtime, responseVersion, requested)
@@ -575,46 +513,38 @@ export function createResolveTools(config?: Record<string, unknown>) {
         const warnings: AskDataWarningVO[] = Array.isArray(response.warnings) ? response.warnings : []
         const assetDefinitions = asRecord(response.asset_definitions) ?? {}
         const rawHits = Array.isArray(response.hits) ? response.hits : []
-        const rawPhysicalPlans = asRecord(response.physical_plans) ?? {}
+        // 第 5 步输入：从本轮指标/规则/字段定义、asset_id 路径与 hits[].chain 提取关联表（去重）。
+        const relatedTables = relatedTablesFromSearch(response)
+        const relatedTableIds = relatedTables.map(table => table.asset_id)
 
         // 候选证据直接取自响应 asset_definitions（与 hits 同发布版快照，无需额外拉取 payload）。
         const definitionFor = (assetId: string): AskDataAssetDefinitionVO | undefined =>
           assetDefinitions[assetId] as AskDataAssetDefinitionVO | undefined
-        const candidatePhysicalPlans: Record<string, AskDataPhysicalPlanVO[]> = {}
         const candidateMetrics = rawHits
           .filter(hit => hit?.asset_type === "metric")
-          .map(hit => {
-            const plans = plansForMetric(rawPhysicalPlans, hit.asset_id)
-            if (plans.length > 0) candidatePhysicalPlans[hit.asset_id] = plans
-            return buildCandidate(hit, definitionFor(hit.asset_id), plans)
-          })
+          .map(hit => buildCandidate(hit, definitionFor(hit.asset_id)))
         const candidateCleanings = rawHits
           .filter(hit => hit?.asset_type === "rule")
           .map(hit => buildCandidate(hit, definitionFor(hit.asset_id)))
 
-        // table_field_query 只是补查表/字段元数据：不覆盖本轮已锁定的指标/清洗候选，也不清空校验结论
-        const preservePrimaryResolution = isMetadataLookup && Boolean(state.resolution)
-        if (!preservePrimaryResolution) {
-          state.resolution = {
-            publishVersion,
-            query,
-            querySlots,
-            outcome,
-            candidateMetrics: candidateMetrics.map(candidate => ({
-              asset_id: candidate.asset_id,
-              asset_type: candidate.asset_type,
-            })),
-            candidateCleanings: candidateCleanings.map(candidate => ({
-              asset_id: candidate.asset_id,
-              asset_type: candidate.asset_type,
-            })),
-            ...(Object.keys(candidatePhysicalPlans).length > 0
-              ? { physicalPlans: candidatePhysicalPlans }
-              : {}),
-          }
-          // 新的检索结果意味着旧的 SQL 校验结论不再适用。
-          state.validation = undefined
+        state.resolution = {
+          publishVersion,
+          querySlots,
+          outcome,
+          candidateMetrics: candidateMetrics.map(candidate => ({
+            asset_id: candidate.asset_id,
+            asset_type: candidate.asset_type,
+          })),
+          candidateCleanings: candidateCleanings.map(candidate => ({
+            asset_id: candidate.asset_id,
+            asset_type: candidate.asset_type,
+          })),
+          relatedTableIds,
         }
+        // 新的检索结果意味着旧的完整表本体快照与 SQL 校验结论不再适用。
+        state.tableContext = undefined
+        state.tableContextAttempts = 0
+        state.validation = undefined
 
         const remainingResolveAttempts = Math.max(0, MAX_RESOLVE_ATTEMPTS - state.resolveAttempts)
         const instruction = buildInstruction({
@@ -637,17 +567,15 @@ export function createResolveTools(config?: Record<string, unknown>) {
           warnings,
           hits: rawHits.map(presentHit),
           asset_definitions: assetDefinitions,
+          related_tables: relatedTables,
           candidate_metrics: candidateMetrics,
           candidate_cleanings: candidateCleanings,
           round: state.round,
           maxRounds: MAX_WORKFLOW_ROUNDS,
           resolveAttempt: state.resolveAttempts,
           maxResolveAttempts: MAX_RESOLVE_ATTEMPTS,
-          metadataAttempt: state.metadataAttempts,
           remainingResolveAttempts,
-          instruction: preservePrimaryResolution
-            ? `${instruction}本次为 table_field_query 表字段元数据补查，不改变本轮已锁定的候选指标/清洗规则与校验结论；data_validate_sql 仍可使用此前 data_resolve_metrics 返回的 candidate_metrics / candidate_cleanings，且未消耗指标解析次数。`
-            : instruction,
+          instruction,
         })
       },
     }),

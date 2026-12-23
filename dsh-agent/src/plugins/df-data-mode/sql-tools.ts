@@ -1,10 +1,11 @@
 /**
- * 问数流程第 3 步：POST /ontology/v2/sql/validate 校验 SQL，校验通过后才允许执行。
+ * 问数流程第 7 步：POST /ontology/v2/sql/validate 校验 SQL，校验通过后才允许执行。
  *
  * 工作流约束：
- * - 必须先通过 data_resolve_metrics 取得本轮候选指标/清洗规则与发布版；
+ * - 必须先通过第 3 步 data_resolve_metrics 取得本轮候选指标/清洗规则与发布版，第 5 步 data_table_context 读取完整表本体；
  * - 校验只接受本轮解析返回过的 asset_id，metric 模式与 adhoc 模式互斥；
- * - 校验未通过则回到第 1 步重新解析，整个“解析→生成 SQL→校验”流程最多 3 轮；
+ * - 校验未通过时先按 issues 与 suggestion/patch 修正 SQL 后重新校验（保留本轮候选与表本体快照）；
+ *   若需更换资产/口径/表本体，回到第 1~5 步重新检索并读取表本体后再重新生成 SQL；整个流程最多 3 轮；
  * - data_run_sql 只允许执行当前轮已通过校验的同一 SQL。
  */
 import crypto from "node:crypto"
@@ -223,7 +224,7 @@ function failedValidationPayload(input: {
           }
         : {
             nextAction:
-              "校验未通过：请从第 1 步开始，调整 query_slots 重新调用 data_resolve_metrics 获取指标/清洗规则，再重新生成 SQL 并校验（每轮最多调用 3 次检索，整个流程最多 3 轮）。若属于必须由用户确认的歧义，请向用户澄清。",
+              "校验未通过：先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮候选资产与表本体仍有效）；若需更换资产、表本体或口径，请从第 1~5 步重新筛选词汇、调用 data_resolve_metrics 并读取表本体后重新生成 SQL 校验；属于必须由用户判断是否改口径的歧义，请展示选项并请用户决定。整个流程最多 3 轮。",
           }),
     },
     error: {
@@ -240,12 +241,12 @@ export function createSqlTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_validate_sql",
       description: [
-        "第 3 步（SQL 校验）：调用 /ontology/v2/sql/validate 校验生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
-        "必须先调用 data_resolve_metrics 获取本轮候选与 publishVersion；只能传入本轮候选返回过的 asset_id：",
+        "第 7 步（SQL 校验）：调用 /ontology/v2/sql/validate 校验基于完整表本体生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
+        "必须先调用 data_resolve_metrics 获取本轮候选与 publishVersion，并调用 data_table_context 读取完整表本体；只能传入本轮候选返回过的 asset_id：",
         "- 指标口径查询（metric 模式）：传 metricAssetIds（从 candidate_metrics 选中的 asset_id，可多个），不要传 cleaningAssetIds；服务端会自动关联该指标契约的清洗规则。",
         "- 无标准指标的自定义查询（adhoc 模式）：传 cleaningAssetIds（本轮 candidate_cleanings 的全部 asset_id），不要传 metricAssetIds。",
         "可选 processAssetId/targets/expectations（时间范围等）；校验固定使用 strict=true。",
-        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，需按 nextAction 从第 1 步重新解析并校验，整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
+        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮候选与表本体仍有效）；若需更换资产/表本体/口径则回到第 1~5 步重新检索并读取表本体，或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
       ].join("\n"),
       parameters: objSchema(
         {
@@ -308,7 +309,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
         if (!resolution) {
           throw new ToolFailure(
             ErrCodes.E_ARGS,
-            "E_RESOLVE_REQUIRED: 当前轮尚未调用 data_resolve_metrics 获取候选指标/清洗规则；请先执行第 1 步",
+            "E_RESOLVE_REQUIRED: 当前轮尚未调用 data_resolve_metrics 获取候选指标/清洗规则；请先执行第 3 步",
           )
         }
         const metricAssetIds = stringList(args.metricAssetIds, "metricAssetIds", MAX_METRIC_IDS)
@@ -429,7 +430,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_run_sql",
       description: [
-        "第 4 步（执行 SQL）：仅允许执行当前轮 data_validate_sql 已校验通过（PASS/PASS_WITH_WARNINGS）的同一 SQL；SQL 变化必须先重新校验。",
+        "第 8 步（执行 SQL）：仅允许执行当前轮 data_validate_sql 已校验通过（PASS/PASS_WITH_WARNINGS）的同一 SQL；SQL 变化必须先重新校验。",
         "只读 SQL；数据源取会话上下文，执行引擎由后端按数据源解析。执行结果返回 columns/rows/executionId/status 等，模型只能依据真实结果作答。",
       ].join("\n"),
       parameters: objSchema({ sql: str }, ["sql"]),

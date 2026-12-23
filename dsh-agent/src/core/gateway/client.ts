@@ -128,7 +128,6 @@ export interface OntologyEnvelope<T> {
 /** 查询槽位（§4.2）：由 data-agent 生成，服务端做确定性校验与图谱解析。 */
 export interface AskDataQuerySlotsVO {
   schema_version?: string
-  intent: "metric_query" | "cleaning_query" | "table_field_query" | "unknown"
   measure?: {
     raw: string
     head?: string
@@ -150,7 +149,6 @@ export interface AskDataQuerySlotsVO {
 }
 
 export interface AskDataSearchRequestVO {
-  query: string
   query_slots: AskDataQuerySlotsVO
   top_k?: number
   publish_version?: number
@@ -236,7 +234,6 @@ export interface AskDataRequiredPredicateVO {
 
 export interface AskDataResolutionVO {
   applied: boolean
-  intent?: "metric_query" | "cleaning_query" | "table_field_query" | "unknown" | string
   graph: AskDataGraphStatsVO
   metric?: AskDataMetricBindingVO
   rule?: AskDataAssetBindingVO
@@ -250,7 +247,7 @@ export interface AskDataResolutionVO {
 
 export interface AskDataKeywordsVO {
   effective: string[]
-  source: "slots" | "merged" | "request" | "none" | string
+  source: "slots" | "none" | string
 }
 
 export interface AskDataWarningVO {
@@ -482,7 +479,6 @@ export interface AskDataPhysicalPlanVO {
 
 export interface AskDataSearchResponseVO {
   publish_version: number
-  query?: string
   outcome: AskDataOutcomeVO
   retrieval: AskDataRetrievalVO
   resolution: AskDataResolutionVO
@@ -490,8 +486,116 @@ export interface AskDataSearchResponseVO {
   warnings: AskDataWarningVO[]
   hits: AskDataHitVO[]
   asset_definitions: Record<string, AskDataAssetDefinitionVO>
-  /** 按指标 asset_id 索引的物理执行计划；无绑定的指标不出现键。 */
-  physical_plans?: Record<string, AskDataPhysicalPlanVO[]>
+}
+
+// ── 问数流程第 5 步：完整表本体（/ontology/v2/ask-data/table-context，AskDataController）──
+
+export interface AskDataTableRefVO {
+  asset_id: string
+  database?: string
+  table_name?: string
+  layer?: string
+  comment?: string
+}
+
+export interface AskDataTableContextFieldVO {
+  asset_id: string
+  table_asset_id?: string
+  parent_field?: string
+  definition?: AskDataAssetDefinitionVO
+}
+
+export interface AskDataTableContextMetricVO {
+  asset_id: string
+  name?: string
+  related_by?: string[]
+  definition?: AskDataAssetDefinitionVO
+  plans_on_table?: AskDataPhysicalPlanVO[]
+}
+
+export interface AskDataTableCleaningRuleVO {
+  asset_id: string
+  name?: string
+  rule_code?: string
+  cleaning_version?: string
+  action?: string
+  phase?: string
+  execution_order?: number
+  status?: string
+  idempotency?: string
+  target_level?: string
+  target_field_ids?: string[]
+  target_table_id?: string
+  source_table_id?: string
+  applies_table?: boolean
+  applies_field?: boolean
+  params?: Record<string, unknown>
+  raw_sql?: string
+  machine_spec?: Record<string, unknown>
+  definition?: AskDataAssetDefinitionVO
+  [key: string]: unknown
+}
+
+export interface AskDataTableQualityRuleVO {
+  asset_id: string
+  name?: string
+  rule_type?: string
+  field_id?: string
+  column?: string
+  status?: string
+  definition?: Record<string, unknown>
+  [key: string]: unknown
+}
+
+export interface AskDataTableLineageEdgeVO {
+  asset_id?: string
+  lineage_code?: string
+  lineage_type?: string
+  lineage_source?: string
+  lineage_confidence?: string
+  status?: string
+  upstream_table_id?: string
+  downstream_table_id?: string
+  column_lineages?: Array<Record<string, unknown>>
+  [key: string]: unknown
+}
+
+export interface AskDataTableLineageVO {
+  upstream_tables?: AskDataTableRefVO[]
+  downstream_tables?: AskDataTableRefVO[]
+  edges?: AskDataTableLineageEdgeVO[]
+}
+
+export interface AskDataTableContextTableVO {
+  asset_id: string
+  database?: string
+  table_name?: string
+  qualified_name?: string
+  layer?: string
+  comment?: string
+  engine?: string
+  table_kind?: string
+  uniqueness_evidence?: string
+  key_fields?: string[]
+  unique_keys?: Array<Record<string, unknown>>
+  foreign_keys?: Array<Record<string, unknown>>
+  fields?: AskDataTableContextFieldVO[]
+  metrics?: AskDataTableContextMetricVO[]
+  cleaning_rules?: AskDataTableCleaningRuleVO[]
+  quality_rules?: AskDataTableQualityRuleVO[]
+  lineage?: AskDataTableLineageVO
+}
+
+export interface AskDataTableContextRequestVO {
+  table_asset_ids: string[]
+  publish_version?: number
+}
+
+export interface AskDataTableContextResponseVO {
+  publish_version: number
+  tables: AskDataTableContextTableVO[]
+  missing_table_ids: string[]
+  warnings: AskDataWarningVO[]
 }
 
 // ── 问数 query-hints（/ontology/v2/ask-data/query-hints，AskDataController）──
@@ -1028,6 +1132,36 @@ export class OntologyClient {
       throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST ${path} 返回空响应`, { details: { httpStatus: status } })
     }
     return parsed as AskDataSearchResponseVO
+  }
+
+  /**
+   * 问数流程第 5 步：按从本轮本体资产定义/血缘中提取并去重的表资产 ID，批量读取完整表本体
+   * （字段定义、指标定义与物化计划、清洗规则、质检规则、上下游及字段级血缘）。
+   */
+  async tableContext(req: AskDataTableContextRequestVO): Promise<AskDataTableContextResponseVO> {
+    const path = "/ontology/v2/ask-data/table-context"
+    const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
+    if (!ok) {
+      const body = parsed && typeof parsed === "object" ? parsed as {
+        error?: { code?: unknown; message?: unknown; trace_id?: unknown }
+        code?: unknown
+        message?: unknown
+      } : {}
+      const code = typeof body.error?.code === "string" ? body.error.code
+        : typeof body.code === "string" ? body.code : undefined
+      const message = typeof body.error?.message === "string" ? body.error.message
+        : typeof body.message === "string" ? body.message : `HTTP ${status}`
+      const traceId = typeof body.error?.trace_id === "string" ? body.error.trace_id : undefined
+      throw new ToolFailure(
+        ErrCodes.ONT_BACKEND_ERROR,
+        `POST ${path} 失败${code ? `（${code}）` : ""}：${message}`,
+        { details: { httpStatus: status, code, ...(traceId ? { traceId } : {}), raw: parsed } },
+      )
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST ${path} 返回空响应`, { details: { httpStatus: status } })
+    }
+    return parsed as AskDataTableContextResponseVO
   }
 
   // ── SQL 校验（/ontology/v2/sql/validate，SqlParseController）────────────

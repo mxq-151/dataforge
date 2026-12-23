@@ -38,7 +38,7 @@ DF_REAL_BACKEND=1 DATAFORGE_AUTH_TOKEN=<token> DATAFORGE_API_HOST=http://localho
 
 - **输入**
   - query：`2018上半年有效订单商品数怎么算`
-  - query_slots：`intent=metric_query`；`measure={raw:"有效订单商品数", head:"商品数", object:"商品", grain:"订单商品行", unit:"件", aggregation:"count", canonical_name:"商品件数"}`；`filters=["有效订单","2018上半年"]`；`time={range_text:"2018上半年", start:"2018-01-01", end:"2018-06-30", grain:"none"}`；`dimensions=[]`；`confidence=0.95`
+  - query_slots：`measure={raw:"有效订单商品数", head:"商品数", object:"商品", grain:"订单商品行", unit:"件", aggregation:"count", canonical_name:"商品件数"}`；`filters=["有效订单","2018上半年"]`；`time={range_text:"2018上半年", start:"2018-01-01", end:"2018-06-30", grain:"none"}`；`dimensions=[]`；`confidence=0.95`
 - **检查项**
   - [x] 请求体带 `query_slots`、`top_k=5`、`publish_version=2`，且不含 `keywords`
   - [x] 工具返回 `ok=true`、`publishVersion=2`、`datasource=kyuubi_datasource`、`status=ok`、`retrieval_mode` 以 `graph` 开头（实测 `graph+vector`）
@@ -79,7 +79,7 @@ DF_REAL_BACKEND=1 DATAFORGE_AUTH_TOKEN=<token> DATAFORGE_API_HOST=http://localho
   - [x] 补充有效订单谓词后复验：校验结论不变（仍 `CLARIFY`，同两项 blocking issue）
 - **Q3 输入**
   - query：`2018年上半年销售最多的商品品类，并给出各品类销售量`
-  - query_slots：`intent=metric_query`；`measure={raw:"销售量", head:"销售量", object:"商品", grain:"订单商品行", unit:"件", aggregation:"count", canonical_name:"商品件数"}`；`filters=["2018上半年"]`；`time={range_text:"2018上半年", start:"2018-01-01", end:"2018-06-30", grain:"month"}`；`dimensions=["商品品类"]`；`confidence=0.93`
+  - query_slots：`measure={raw:"销售量", head:"销售量", object:"商品", grain:"订单商品行", unit:"件", aggregation:"count", canonical_name:"商品件数"}`；`filters=["2018上半年"]`；`time={range_text:"2018上半年", start:"2018-01-01", end:"2018-06-30", grain:"month"}`；`dimensions=["商品品类"]`；`confidence=0.93`
   - 问数 Agent 生成的 SQL：
     ```sql
     SELECT p.product_category_en AS product_category,
@@ -104,7 +104,7 @@ DF_REAL_BACKEND=1 DATAFORGE_AUTH_TOKEN=<token> DATAFORGE_API_HOST=http://localho
 
 - **输入**
   - query：`计算2018年上半年各营销渠道的ROI`
-  - query_slots：`intent=metric_query`；`measure={raw:"ROI", head:"ROI", object:"营销渠道", aggregation:"ratio"}`；`filters=["2018上半年"]`；`time={range_text:"2018上半年", start:"2018-01-01", end:"2018-06-30", grain:"none"}`；`dimensions=["营销渠道"]`；`confidence=0.95`
+  - query_slots：`measure={raw:"ROI", head:"ROI", object:"营销渠道", aggregation:"ratio"}`；`filters=["2018上半年"]`；`time={range_text:"2018上半年", start:"2018-01-01", end:"2018-06-30", grain:"none"}`；`dimensions=["营销渠道"]`；`confidence=0.95`
 - **检查项**
   - [x] 工具返回 `ok=true`、`publishVersion=2`、`status=denied`、`retrieval_mode=none`
   - [x] `deny_reason` 匹配 `^E_ASKDATA_NO_EXACT_METRIC: measure=ROI`
@@ -119,7 +119,7 @@ DF_REAL_BACKEND=1 DATAFORGE_AUTH_TOKEN=<token> DATAFORGE_API_HOST=http://localho
 
 - **输入**
   - query：`商品金额出现负数怎么清洗`
-  - query_slots：`intent=cleaning_query`；`measure={raw:"商品金额", head:"金额", object:"商品", unit:"元", aggregation:"other"}`；`filters=["负数","清洗"]`；`time=null`；`dimensions=[]`；`confidence=0.96`
+  - query_slots：`measure={raw:"商品金额", head:"金额", object:"商品", unit:"元", aggregation:"other"}`；`filters=["负数","清洗"]`；`time=null`；`dimensions=[]`；`confidence=0.96`
   - 问数 Agent 生成的 SQL（adhoc 清洗）：
     ```sql
     SELECT i.order_item_id,

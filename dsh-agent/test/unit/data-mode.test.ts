@@ -42,7 +42,6 @@ const PASS_SQL = `${METRIC_SQL} AND t.valid_item_qty IS NOT NULL`
 
 const QUERY_SLOTS = {
   schema_version: "v1",
-  intent: "metric_query",
   measure: {
     raw: "有效订单商品数",
     head: "商品数",
@@ -225,7 +224,6 @@ function ruleDefinition(overrides: Record<string, unknown> = {}): Record<string,
 function searchResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     publish_version: 42,
-    query: "2018上半年有效订单商品数怎么算",
     outcome: { status: "ok" },
     retrieval: {
       mode: "graph+vector",
@@ -236,7 +234,6 @@ function searchResponse(overrides: Record<string, unknown> = {}): Record<string,
     },
     resolution: {
       applied: true,
-      intent: "metric_query",
       graph: { status: "HIT", ms: 12.4, candidates: 2 },
       metric: {
         status: "RESOLVED",
@@ -362,6 +359,102 @@ function executionResponse(overrides: Record<string, unknown> = {}): Record<stri
   }
 }
 
+const DWS_TABLE_ID = "table:hive/olist_dws/dws_olist_order_d"
+const DWD_TABLE_ID = "table:hive/olist_dwd/dwd_olist_order_item_fact_d"
+const DWS_FIELD_ID = "field:hive/olist_dws/dws_olist_order_d/valid_item_qty"
+const DWD_FIELD_ID = "field:hive/olist_dwd/dwd_olist_order_item_fact_d/price"
+
+function tableContextResponse(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    publish_version: 42,
+    tables: [
+      {
+        asset_id: DWS_TABLE_ID,
+        database: "olist_dws",
+        table_name: "dws_olist_order_d",
+        qualified_name: "olist_dws.dws_olist_order_d",
+        layer: "dws",
+        comment: "订单汇总表",
+        engine: "hive",
+        table_kind: "other",
+        key_fields: ["order_id"],
+        unique_keys: [],
+        foreign_keys: [],
+        fields: [
+          { asset_id: DWS_FIELD_ID, table_asset_id: DWS_TABLE_ID, definition: { asset_type: "field", field_name: "valid_item_qty", field_type: "bigint", comment: "有效订单商品件数", enum_values: [], aliases: [] } },
+        ],
+        metrics: [
+          {
+            asset_id: METRIC_ID,
+            name: "商品件数",
+            related_by: ["source_table", "materialized_plan"],
+            definition: metricDefinition(),
+            plans_on_table: [
+              {
+                binding_id: "sb:olist:dws_olist_order_d:valid_item_qty",
+                priority: 10,
+                physical_table: DWS_TABLE_ID,
+                physical_table_name: "olist_dws.dws_olist_order_d",
+                physical_field: DWS_FIELD_ID,
+                formula: "SUM(valid_item_qty)",
+                fields: [DWS_FIELD_ID],
+                formula_fields: [],
+                time_field: { asset_id: "field:hive/olist_dws/dws_olist_order_d/order_purchase_date", column: "order_purchase_date", role: "transaction_time", grain: "day", required_filter: false },
+                allowed_group_by: [],
+                materialized_filters: [],
+                query_applicable_filters: [],
+                covered_predicate_ids: ["pred_is_valid_order"],
+                fallback_table: DWD_TABLE_ID,
+              },
+            ],
+          },
+        ],
+        cleaning_rules: [
+          {
+            asset_id: CLEAN_ID,
+            name: "金额非法值置空",
+            rule_code: "cln_amount_invalid_nullify",
+            cleaning_version: "v4",
+            target_field_ids: [DWD_FIELD_ID],
+            target_table_id: DWD_TABLE_ID,
+            source_table_id: DWD_TABLE_ID,
+            applies_table: true,
+            applies_field: true,
+            raw_sql: "CASE WHEN price < 0 THEN NULL ELSE price END",
+            definition: ruleDefinition(),
+          },
+        ],
+        quality_rules: [
+          { asset_id: "quality:price_range", name: "price 非负范围校验", rule_type: "range", field_id: DWD_FIELD_ID, column: "price", status: "active", definition: { min: 0 } },
+        ],
+        lineage: {
+          upstream_tables: [{ asset_id: DWD_TABLE_ID, database: "olist_dwd", table_name: "dwd_olist_order_item_fact_d", layer: "dwd" }],
+          downstream_tables: [],
+          edges: [{ asset_id: "lineage:1", upstream_table_id: DWD_TABLE_ID, downstream_table_id: DWS_TABLE_ID, column_lineages: [] }],
+        },
+      },
+      {
+        asset_id: DWD_TABLE_ID,
+        database: "olist_dwd",
+        table_name: "dwd_olist_order_item_fact_d",
+        qualified_name: "olist_dwd.dwd_olist_order_item_fact_d",
+        layer: "dwd",
+        comment: "订单商品明细事实表",
+        fields: [
+          { asset_id: DWD_FIELD_ID, table_asset_id: DWD_TABLE_ID, definition: { asset_type: "field", field_name: "price", field_type: "decimal", comment: "商品单价", enum_values: [], aliases: [] } },
+        ],
+        metrics: [],
+        cleaning_rules: [],
+        quality_rules: [],
+        lineage: { upstream_tables: [], downstream_tables: [], edges: [] },
+      },
+    ],
+    missing_table_ids: [],
+    warnings: [],
+    ...overrides,
+  }
+}
+
 function callBodiesContaining(fragment: string): Record<string, unknown>[] {
   return calls
     .filter(call => call.url.includes(fragment))
@@ -375,7 +468,6 @@ function lastBodyFor(fragment: string): Record<string, unknown> {
 }
 
 const resolveArgs = (overrides: Record<string, unknown> = {}) => ({
-  query: "2018上半年有效订单商品数怎么算",
   query_slots: QUERY_SLOTS,
   ...overrides,
 })
@@ -446,7 +538,8 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("不得为了使用更高层而省略业务限定词")
     expect(prompt).toContain("必须回退到能满足需求的下一层")
     expect(prompt).toContain("hits[].chain[].layer")
-    expect(prompt).toContain("physical_plans")
+    expect(prompt).toContain("检索响应不返回 physical_plans")
+    expect(prompt).toContain("metrics[].plans_on_table")
     expect(prompt).toContain("降层证明（硬性，必须逐项完成并留存依据，缺一不可）")
   })
 
@@ -497,9 +590,24 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("/ontology/v2/ask-data/search")
     expect(prompt).toContain("/ontology/v2/ask-data/query-hints")
     expect(prompt).not.toContain("data_resolve_assets")
-    expect(prompt).not.toContain("data_table_context")
     expect(prompt).not.toContain("/ontology/v2/ask-data/term-assets")
-    expect(prompt).not.toContain("/ontology/v2/ask-data/table-context")
+    expect(prompt).toContain("1. **获取规范化词汇（data_query_hints）**")
+    expect(prompt).toContain("2. **筛选符合用户需求的规范化词汇**")
+    expect(prompt).toContain("3. **用筛选后的规范化词汇检索本体资产（data_resolve_metrics → /ontology/v2/ask-data/search）**")
+    expect(prompt).toContain("4. **筛选本体资产集合（必须清楚每个资产的定义）**")
+    expect(prompt).toContain("5. **获取完整表本体（data_table_context）**")
+    expect(prompt).toContain("/ontology/v2/ask-data/table-context")
+    expect(prompt).toContain("6. **依据完整表本体判断选表与数据层**")
+    expect(prompt).toContain("7. **生成 SQL 并校验（data_validate_sql）**")
+    expect(prompt).toContain("8. **执行 SQL（data_run_sql）**")
+    expect(prompt).toContain("data_table_context")
+    expect(prompt).toContain("related_tables")
+    expect(prompt).toContain("tableAssetIds 只能使用本轮 data_resolve_metrics 返回的 related_tables[].asset_id")
+    expect(prompt).toContain("missing_table_ids")
+    expect(prompt).toContain("quality_rules")
+    expect(prompt).toContain("fields（全部字段定义）")
+    expect(prompt).toContain("issues 与 suggestion/patch 修改 SQL")
+    expect(prompt).toContain("由用户判断是否改口径")
     expect(prompt).toContain("/ontology/v2/sql/validate")
     expect(prompt).toContain("query_slots")
     expect(prompt).toContain("outcome.status=denied")
@@ -510,6 +618,10 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("resolution.predicates")
     expect(prompt).toContain("asset_definitions")
     expect(prompt).toContain("不要生成 keywords")
+    expect(prompt).toContain("请求体 {query_slots, top_k?, publish_version?}")
+    expect(prompt).toContain("不再传 query、keywords，query_slots 也不含 intent 字段")
+    expect(prompt).not.toContain("data_resolve_metrics(query, query_slots)")
+    expect(prompt).not.toContain("intent=table_field_query")
     expect(prompt).toContain("每个业务限定词")
     expect(prompt).toContain("无论如何都执行")
     expect(prompt).toContain("不得假设事实表已预先过滤")
@@ -525,7 +637,7 @@ describe("data-agent 输出约束与提示词", () => {
 })
 
 describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definitions 证据）", () => {
-  it("提交 query 与 query_slots（不传 keywords），消费 outcome/retrieval/resolution/keywords/asset_definitions 并保存检索结论", async () => {
+  it("提交 query_slots（不传 query/keywords），消费 outcome/retrieval/resolution/keywords/asset_definitions 并保存检索结论", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
@@ -545,16 +657,13 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
     })
     expect(result.data?.resolution).toMatchObject({
       applied: true,
-      intent: "metric_query",
       graph: { status: "HIT" },
       metric: { status: "RESOLVED", asset_id: METRIC_ID, tier: 1 },
       unresolved_terms: [],
     })
     expect(lastBodyFor("/ontology/v2/ask-data/search")).toEqual({
-      query: "2018上半年有效订单商品数怎么算",
       query_slots: {
         schema_version: "v1",
-        intent: "metric_query",
         measure: {
           raw: "有效订单商品数",
           head: "商品数",
@@ -572,7 +681,23 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
       top_k: 5,
       publish_version: 42,
     })
+    expect(lastBodyFor("/ontology/v2/ask-data/search")).not.toHaveProperty("query")
     expect(lastBodyFor("/ontology/v2/ask-data/search")).not.toHaveProperty("keywords")
+    expect(lastBodyFor("/ontology/v2/ask-data/search").query_slots).not.toHaveProperty("intent")
+
+    // 第 5 步输入：从指标/规则/字段定义与 asset_id/chain/物理计划中提取并去重的关联表
+    expect(result.data?.related_tables).toEqual([
+      { asset_id: DWS_TABLE_ID, database: "olist_dws", table_name: "dws_olist_order_d", layer: "dws" },
+      { asset_id: "table:hive/olist_dim/dim_olist_product", database: "olist_dim", table_name: "dim_olist_product", layer: "dim" },
+      { asset_id: DWD_TABLE_ID, database: "olist_dwd", table_name: "dwd_olist_order_item_fact_d", layer: "dwd" },
+      { asset_id: "table:hive/olist_ods/olist_orders", database: "olist_ods", table_name: "olist_orders", layer: "ods" },
+    ])
+    expect(dataState(agentFor(ACP_ID)).resolution?.relatedTableIds).toEqual([
+      DWS_TABLE_ID,
+      "table:hive/olist_dim/dim_olist_product",
+      DWD_TABLE_ID,
+      "table:hive/olist_ods/olist_orders",
+    ])
 
     const candidates = result.data?.candidate_metrics as Array<Record<string, unknown>>
     expect(candidates).toHaveLength(1)
@@ -648,7 +773,7 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
     expect(calls.some(call => call.url.includes("/assets/published"))).toBe(false)
   })
 
-  it("physical_plans 透传到对应 candidate_metrics、instruction 与状态快照", async () => {
+  it("检索响应不再返回 physical_plans：candidate_metrics 不透传，instruction 指向 table-context 的 plans_on_table", async () => {
     const secondMetric = "metric:olist_m05_valid_order_cnt"
     const plans = [{
       binding_id: "sb:olist:dws_olist_order_d:valid_order_cnt",
@@ -721,15 +846,16 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
     expect(result.ok, JSON.stringify(result)).toBe(true)
     const candidates = result.data?.candidate_metrics as Array<Record<string, unknown>>
     expect(candidates).toHaveLength(2)
-    expect(candidates[0].physical_plans).toEqual(plans)
+    expect(candidates[0]).not.toHaveProperty("physical_plans")
     expect(candidates[1]).not.toHaveProperty("physical_plans")
     const instruction = String(result.data?.instruction)
-    expect(instruction).toContain("physical_plans")
+    expect(instruction).toContain("检索响应不返回 physical_plans")
+    expect(instruction).toContain("plans_on_table")
     expect(instruction).toContain("covered_predicate_ids")
     expect(instruction).toContain("materialized_filters")
     expect(instruction).toContain("query_applicable_filters")
     expect(instruction).toContain("回退到原始 DWD 契约")
-    expect(dataState(agentFor(ACP_ID) as never).resolution?.physicalPlans?.[METRIC_ID]).toEqual(plans)
+    expect(dataState(agentFor(ACP_ID)).resolution).not.toHaveProperty("physicalPlans")
   })
 
   it("indexing 与 UNRESOLVED 过滤词按新结构透传并生成 instruction", async () => {
@@ -746,7 +872,6 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
             },
             resolution: {
               applied: true,
-              intent: "metric_query",
               graph: { status: "NO_MATCH", ms: 0, candidates: 0 },
               metric: { status: "NO_EXACT", candidates: [] },
               dimensions: [],
@@ -777,13 +902,10 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
 
   it("query_slots 缺失/非法时本地拒绝且不发起请求，修正后可继续", async () => {
     responder = () => ({ body: searchResponse() })
-    const missingIntent = await host.call("data_resolve_metrics", {
-      query: "统计商品数量",
-      query_slots: { measure: { raw: "商品数" } },
-    }, agentFor(ACP_ID)) as ToolCallResult
-    expect(missingIntent.ok).toBe(false)
-    expect(missingIntent.error?.code).toBe("E_ARGS")
-    expect(missingIntent.error?.message).toContain("query_slots.intent")
+    const missingSlots = await host.call("data_resolve_metrics", {}, agentFor(ACP_ID)) as ToolCallResult
+    expect(missingSlots.ok).toBe(false)
+    expect(missingSlots.error?.code).toBe("E_ARGS")
+    expect(missingSlots.error?.message).toContain("query_slots 必填且必须是对象")
 
     const badRange = await host.call("data_resolve_metrics", resolveArgs({
       query_slots: { ...QUERY_SLOTS, time: { start: "2018-07-01", end: "2018-01-01", grain: "none" } },
@@ -811,7 +933,6 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
             },
             resolution: {
               applied: true,
-              intent: "metric_query",
               graph: { status: "NO_MATCH", ms: 8, candidates: 0 },
               metric: { status: "NO_EXACT", candidates: [] },
               dimensions: [],
@@ -833,10 +954,8 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const result = await host.call("data_resolve_metrics", resolveArgs({
-      query: "计算各营销渠道的ROI",
       query_slots: {
         schema_version: "v1",
-        intent: "metric_query",
         measure: { raw: "ROI", head: "ROI", object: "营销渠道", aggregation: "ratio" },
         filters: ["2018上半年"],
         dimensions: ["营销渠道"],
@@ -897,7 +1016,6 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
             },
             resolution: {
               applied: true,
-              intent: "cleaning_query",
               graph: { status: "HIT", ms: 9, candidates: 1 },
               rule: { asset_id: CLEAN_ID },
               dimensions: [],
@@ -1025,60 +1143,6 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
     expect(nextRound.data).toMatchObject({ round: 2, resolveAttempt: 1, remainingResolveAttempts: 2 })
   })
 
-  it("table_field_query 元数据补查不消耗指标解析次数且不覆盖主检索候选", async () => {
-    let searchCount = 0
-    responder = url => {
-      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
-        searchCount += 1
-        if (searchCount === 1) return { body: searchResponse() }
-        return {
-          body: searchResponse({
-            hits: [],
-            resolution: {
-              applied: true,
-              intent: "table_field_query",
-              graph: { status: "SKIPPED", ms: 0, candidates: 0 },
-              dimensions: [],
-              measure_fields: [],
-              filters: [],
-              predicates: [],
-              unresolved_terms: [],
-            },
-            asset_definitions: {},
-          }),
-        }
-      }
-      if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: validateResponse() }
-      throw new Error(`unexpected path ${url.pathname}`)
-    }
-    const primary = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
-    expect(primary.ok).toBe(true)
-    expect(primary.data?.remainingResolveAttempts).toBe(2)
-
-    const metaSlots = {
-      schema_version: "v1",
-      intent: "table_field_query",
-      dimensions: ["商品品类"],
-      confidence: 0.9,
-    }
-    const meta1 = await host.call("data_resolve_metrics",
-      resolveArgs({ query: "查询表字段", query_slots: metaSlots }), agentFor(ACP_ID)) as ToolCallResult
-    const meta2 = await host.call("data_resolve_metrics",
-      resolveArgs({ query: "再次查询表字段", query_slots: metaSlots }), agentFor(ACP_ID)) as ToolCallResult
-    expect(meta1.ok).toBe(true)
-    expect(meta2.ok).toBe(true)
-    expect(meta2.data?.resolveAttempt).toBe(1)
-    expect(meta2.data?.remainingResolveAttempts).toBe(2)
-    expect(String(meta2.data?.instruction)).toContain("不改变本轮已锁定的候选指标")
-
-    const validated = await host.call("data_validate_sql", {
-      sql: PASS_SQL,
-      metricAssetIds: [METRIC_ID],
-    }, agentFor(ACP_ID)) as ToolCallResult
-    expect(validated.ok, JSON.stringify(validated)).toBe(true)
-    expect(validated.data?.passed).toBe(true)
-  })
-
   it("首次检索回显 publish_version 后钉版并用于后续请求", async () => {
     responder = url => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
@@ -1088,7 +1152,6 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
             hits: [],
             resolution: {
               applied: true,
-              intent: "metric_query",
               graph: { status: "NO_MATCH", ms: 3, candidates: 0 },
               metric: { status: "NO_EXACT", candidates: [] },
               dimensions: [],
@@ -1123,6 +1186,132 @@ describe("data_resolve_metrics（/ontology/v2/ask-data/search + asset_definition
     expect(result.error?.code).toBe("E_ARGS")
     expect(result.error?.message).toContain("E_SQL_DATASOURCE")
     expect(calls).toHaveLength(0)
+  })
+})
+
+describe("data_table_context（第 5 步：按关联表读取完整表本体）", () => {
+  it("读取完整表本体（字段/指标与 plans_on_table/清洗规则/质检规则/血缘），新的检索会清空旧表本体快照", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
+      if (url.pathname.endsWith("/ontology/v2/ask-data/table-context")) return { body: tableContextResponse() }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const resolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
+
+    const context = await host.call("data_table_context", {
+      tableAssetIds: [DWS_TABLE_ID, DWD_TABLE_ID, DWS_TABLE_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(context.ok, JSON.stringify(context)).toBe(true)
+    expect(lastBodyFor("/ontology/v2/ask-data/table-context")).toEqual({
+      table_asset_ids: [DWS_TABLE_ID, DWD_TABLE_ID],
+      publish_version: 42,
+    })
+    expect(context.data).toMatchObject({
+      ok: true,
+      stage: "table_context",
+      publishVersion: 42,
+      tableAssetIds: [DWS_TABLE_ID, DWD_TABLE_ID],
+      round: 1,
+      tableContextAttempt: 1,
+      maxTableContextAttempts: 3,
+      remainingTableContextAttempts: 2,
+    })
+    const tables = context.data?.tables as Array<Record<string, unknown>>
+    expect(tables).toHaveLength(2)
+    expect(tables[0]).toMatchObject({ asset_id: DWS_TABLE_ID, layer: "dws", qualified_name: "olist_dws.dws_olist_order_d" })
+    expect((tables[0].metrics as Array<Record<string, unknown>>)[0]).toMatchObject({ asset_id: METRIC_ID })
+    const plan = ((tables[0].metrics as Array<Record<string, unknown>>)[0].plans_on_table as Array<Record<string, unknown>>)[0]
+    expect(plan).toMatchObject({
+      formula: "SUM(valid_item_qty)",
+      physical_table: DWS_TABLE_ID,
+      covered_predicate_ids: ["pred_is_valid_order"],
+      fallback_table: DWD_TABLE_ID,
+    })
+    expect((tables[0].cleaning_rules as Array<Record<string, unknown>>)[0]).toMatchObject({
+      asset_id: CLEAN_ID,
+      target_table_id: DWD_TABLE_ID,
+      target_field_ids: [DWD_FIELD_ID],
+    })
+    expect((tables[0].quality_rules as Array<Record<string, unknown>>)[0]).toMatchObject({
+      asset_id: "quality:price_range",
+      column: "price",
+    })
+    expect((tables[0].lineage as Record<string, unknown>).upstream_tables).toEqual([
+      { asset_id: DWD_TABLE_ID, database: "olist_dwd", table_name: "dwd_olist_order_item_fact_d", layer: "dwd" },
+    ])
+    expect(String(context.data?.nextAction)).toContain("第 6 步")
+    expect(String(context.data?.nextAction)).toContain("quality_rules")
+    expect(dataState(agentFor(ACP_ID)).tableContext?.tables).toHaveLength(2)
+    expect(dataState(agentFor(ACP_ID)).tableContext?.tableAssetIds).toEqual([DWS_TABLE_ID, DWD_TABLE_ID])
+
+    // 新的检索结果会清空旧表本体快照与调用计数（第 5 步须按新的 related_tables 重新读取）。
+    const reResolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(reResolved.ok).toBe(true)
+    expect(dataState(agentFor(ACP_ID)).tableContext).toBeUndefined()
+    expect(dataState(agentFor(ACP_ID)).tableContextAttempts).toBe(0)
+  })
+
+  it("门禁与上限：必须先检索、表 ID 必须来自 related_tables、单轮最多 3 次", async () => {
+    responder = () => {
+      throw new Error("不应发起后端请求")
+    }
+    const noResolve = await host.call("data_table_context", { tableAssetIds: [DWS_TABLE_ID] }, agentFor(ACP_ID)) as ToolCallResult
+    expect(noResolve.ok).toBe(false)
+    expect(noResolve.error?.code).toBe("E_ARGS")
+    expect(noResolve.error?.message).toContain("E_RESOLVE_REQUIRED")
+    expect(calls).toHaveLength(0)
+
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
+      if (url.pathname.endsWith("/ontology/v2/ask-data/table-context")) return { body: tableContextResponse() }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const resolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(resolved.ok).toBe(true)
+
+    const empty = await host.call("data_table_context", { tableAssetIds: [] }, agentFor(ACP_ID)) as ToolCallResult
+    expect(empty.ok).toBe(false)
+    expect(empty.error?.code).toBe("E_ARGS")
+    expect(empty.error?.message).toContain("不能为空")
+
+    const before = calls.length
+    const forged = await host.call("data_table_context", {
+      tableAssetIds: ["table:hive/olist_ads/ads_not_returned"],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(forged.ok).toBe(false)
+    expect(forged.error?.code).toBe("E_ARGS")
+    expect(forged.error?.message).toContain("E_TABLE_NOT_FROM_RESOLVE")
+    expect(calls.slice(before)).toHaveLength(0)
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const ok = await host.call("data_table_context", { tableAssetIds: [DWS_TABLE_ID] }, agentFor(ACP_ID)) as ToolCallResult
+      expect(ok.ok, JSON.stringify(ok)).toBe(true)
+    }
+    const beforeLimit = calls.length
+    const over = await host.call("data_table_context", { tableAssetIds: [DWS_TABLE_ID] }, agentFor(ACP_ID)) as ToolCallResult
+    expect(over.ok).toBe(false)
+    expect(over.error?.code).toBe("E_TABLE_CONTEXT_LIMIT")
+    expect(over.data).toMatchObject({ code: "E_TABLE_CONTEXT_LIMIT", attempts: 3, limit: 3 })
+    expect(calls.slice(beforeLimit)).toHaveLength(0)
+  })
+
+  it("missing_table_ids 原样透传并在提示中禁止把缺失表当作可用表", async () => {
+    responder = url => {
+      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
+      if (url.pathname.endsWith("/ontology/v2/ask-data/table-context")) {
+        return { body: tableContextResponse({ missing_table_ids: [DWD_TABLE_ID] }) }
+      }
+      throw new Error(`unexpected path ${url.pathname}`)
+    }
+    const resolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
+    expect(resolved.ok).toBe(true)
+    const context = await host.call("data_table_context", { tableAssetIds: [DWS_TABLE_ID, DWD_TABLE_ID] }, agentFor(ACP_ID)) as ToolCallResult
+    expect(context.ok).toBe(true)
+    expect(context.data?.missing_table_ids).toEqual([DWD_TABLE_ID])
+    expect(String(context.data?.nextAction)).toContain("missing_table_ids")
+    expect(String(context.data?.nextAction)).toContain("不得当作可用表")
+    expect(dataState(agentFor(ACP_ID)).tableContext?.missingTableIds).toEqual([DWD_TABLE_ID])
   })
 })
 
@@ -1304,7 +1493,6 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
       hits: [cleanHit()],
       resolution: {
         applied: true,
-        intent: "cleaning_query",
         graph: { status: "HIT", ms: 9, candidates: 1 },
         rule: { asset_id: CLEAN_ID },
         dimensions: [],
@@ -1344,14 +1532,18 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
     expect((ran.data?.validation as Record<string, unknown>).verdict).toBe("PASS")
   })
 
-  it("校验未通过返回 issues 并从第 1 步重新开始；旧候选/校验失效，最多 3 轮后熔断", async () => {
+  it("校验未通过返回 issues 与修复提示；保留本轮候选/表本体，可按 patch 修正 SQL 重新校验，最多 3 轮后熔断", async () => {
     responder = (url) => {
       if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
+      if (url.pathname.endsWith("/ontology/v2/ask-data/table-context")) return { body: tableContextResponse() }
       if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: failedValidateResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const resolved = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
     expect(resolved.ok).toBe(true)
+    const context = await host.call("data_table_context", { tableAssetIds: [DWS_TABLE_ID, DWD_TABLE_ID] }, agentFor(ACP_ID)) as ToolCallResult
+    expect(context.ok, JSON.stringify(context)).toBe(true)
+
     const firstFail = await host.call("data_validate_sql", {
       sql: METRIC_SQL,
       metricAssetIds: [METRIC_ID],
@@ -1379,33 +1571,35 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
         explanation: "补全金额非法值清洗",
       },
     })
+    expect(String(firstFail.data?.nextAction)).toContain("issues 与 suggestion/patch 修正 SQL")
     expect(String(firstFail.data?.nextAction)).toContain("data_resolve_metrics")
     expect(firstFail.data?.repairExhausted).toBeUndefined()
+    // 校验失败保留本轮候选资产与表本体快照：可直接按提示修正 SQL 后重新校验，无需重新检索。
+    expect(dataState(agentFor(ACP_ID)).resolution?.relatedTableIds).toEqual([
+      DWS_TABLE_ID,
+      "table:hive/olist_dim/dim_olist_product",
+      DWD_TABLE_ID,
+      "table:hive/olist_ods/olist_orders",
+    ])
+    expect(dataState(agentFor(ACP_ID)).tableContext?.tables).toHaveLength(2)
+    expect(dataState(agentFor(ACP_ID)).validation).toBeUndefined()
 
-    // 校验失败后必须先重新检索；旧候选不可直接复用。
-    const stale = await host.call("data_validate_sql", {
-      sql: METRIC_SQL,
+    const secondFail = await host.call("data_validate_sql", {
+      sql: PASS_SQL,
       metricAssetIds: [METRIC_ID],
     }, agentFor(ACP_ID)) as ToolCallResult
-    expect(stale.ok).toBe(false)
-    expect(stale.error?.message).toContain("E_RESOLVE_REQUIRED")
+    expect(secondFail.ok).toBe(false)
+    expect(secondFail.error?.code).toBe("E_SQL_VALIDATION_FAILED")
+    expect(secondFail.data?.round).toBe(2)
 
-    // 第 2、3 轮同样失败后熔断。
-    for (const expectedRound of [2, 3]) {
-      await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID))
-      const fail = await host.call("data_validate_sql", {
-        sql: METRIC_SQL,
-        metricAssetIds: [METRIC_ID],
-      }, agentFor(ACP_ID)) as ToolCallResult
-      expect(fail.ok).toBe(false)
-      expect(fail.data?.round).toBe(expectedRound)
-      if (expectedRound === 3) {
-        expect(fail.error?.code).toBe("E_REPAIR_LIMIT")
-        expect(fail.data?.repairExhausted).toBe(true)
-      } else {
-        expect(fail.error?.code).toBe("E_SQL_VALIDATION_FAILED")
-      }
-    }
+    const thirdFail = await host.call("data_validate_sql", {
+      sql: PASS_SQL,
+      metricAssetIds: [METRIC_ID],
+    }, agentFor(ACP_ID)) as ToolCallResult
+    expect(thirdFail.ok).toBe(false)
+    expect(thirdFail.error?.code).toBe("E_REPAIR_LIMIT")
+    expect(thirdFail.data?.repairExhausted).toBe(true)
+    expect(thirdFail.data?.round).toBe(3)
 
     const before = calls.length
     const blockedResolve = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
