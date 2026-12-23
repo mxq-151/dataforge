@@ -326,8 +326,27 @@ SELECT pay_amt FROM dwd_order;
       ],
       { runId: "run-code" },
     )
-    const node = store.commitVersion(file, { author: "agent", runId: "run-code" })
+    // 未提供验证证据时提交门禁拒绝（三绿门）
+    try {
+      store.commitVersion(file, { author: "agent", runId: "run-code" })
+      expect.unreachable()
+    } catch (error) {
+      expect((error as { code: string }).code).toBe(ErrCodes.VDS_COMMIT_GATE_FAILED)
+    }
+    // @publish 失配同样拒绝
+    const contentHash = fingerprint(store.readArtifact(file))
+    store.recordVerification({ file, kind: "dryrun", ok: true, verified: true, contentHash, recordedAt: "t" })
+    store.recordVerification({ file, kind: "test", ok: true, verified: true, contentHash, rows: 1, recordedAt: "t" })
+    try {
+      store.commitVersion(file, { author: "agent", runId: "run-code", publishVersion: 13 })
+      expect.unreachable()
+    } catch (error) {
+      expect((error as { code: string }).code).toBe(ErrCodes.VDS_COMMIT_GATE_FAILED)
+    }
+    const node = store.commitVersion(file, { author: "agent", runId: "run-code", publishVersion: 12 })
     expect(node.version).toBe(2)
+    expect(node.verification?.filePublish).toBe(12)
+    expect(node.verification?.checks.map((check) => check.kind).sort()).toEqual(["dryrun", "test"])
     expect(store.readArtifact(file)).toContain("bizdate")
   })
 
@@ -337,6 +356,18 @@ SELECT pay_amt FROM dwd_order;
     const node = store.newCodeFile(file, SQL, { runId: "r" })
     expect(node.version).toBe(1)
     expect(store.codeOutline(file).segments.length).toBe(2)
+  })
+
+  it("代码通道拒绝 markdown / 非代码目录，文档通道拒绝代码工件", () => {
+    const store = newStore()
+    const doc = writeDoc()
+    expect(() => store.readCodeRange(doc, [1, 1])).toThrowError(/E_TOOL_FORBIDDEN/)
+    expect(() => store.searchCode(doc, "设计")).toThrowError(/E_TOOL_FORBIDDEN/)
+    expect(() => store.codeOutline(doc)).toThrowError(/E_TOOL_FORBIDDEN/)
+    expect(() => store.newCodeFile("docs/ORDER/ORDER_数仓设计.md", "# x")).toThrowError(/E_TOOL_FORBIDDEN/)
+    expect(() => store.newCodeFile(".vds/evil.sql", SQL)).toThrowError(/E_TOOL_FORBIDDEN/)
+    expect(() => store.newCodeFile("sandbox/fixtures/fake.csv", "a\n1")).toThrowError(/E_TOOL_FORBIDDEN/)
+    expect(fs.existsSync(path.join(root, "docs/ORDER/ORDER_数仓设计.md"))).toBe(false)
   })
 })
 

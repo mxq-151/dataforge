@@ -4,8 +4,15 @@
  * 质检规则样例解析 sql/{engine}/quality/*.sql 的 -- @quality 锚点。
  */
 import fs from "node:fs"
+import { spawnSync } from "node:child_process"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { resolveInsideWorkspace } from "../../shared/workspace-paths"
+
+/** 真实引擎执行命令（部署环境注入，如 spark-sql / hive / beeline 包装脚本）；未配置时降级为静态 lint。 */
+const ENGINE_CMD_ENV = "DATAFORGE_SANDBOX_ENGINE_CMD"
+const ENGINE_TIMEOUT_MS = 60_000
+/** 确定性样例评估支持的 DQ 规则类型；其余类型没有确定性评估器，不能给出 verified=true。 */
+const SUPPORTED_DQ_TYPES = ["NOT_NULL", "VALUE_RANGE", "PRIMARY_KEY_UNIQUE"] as const
 
 export interface SandboxIssue {
   docLine?: number
@@ -156,35 +163,146 @@ function readSandboxFile(root: string, file: string): string {
   return fs.readFileSync(abs, "utf8")
 }
 
+function engineCommand(): string | undefined {
+  const cmd = process.env[ENGINE_CMD_ENV]?.trim()
+  return cmd ? cmd : undefined
+}
+
+interface EngineRun {
+  ok: boolean
+  status: number | null
+  stdout: string
+  stderr: string
+  elapsedMs: number
+  error?: string
+}
+
+/** 调用外部引擎命令：`.js/.cjs/.mjs` 走当前 node 执行，其余直接 spawn；超时/非零退出均视为失败。 */
+function runEngine(cmd: string, args: string[]): EngineRun {
+  const started = Date.now()
+  const isNodeScript = /\.(?:c|m)?js$/i.test(cmd)
+  const result = isNodeScript
+    ? spawnSync(process.execPath, [cmd, ...args], { encoding: "utf8", timeout: ENGINE_TIMEOUT_MS, windowsHide: true })
+    : spawnSync(cmd, args, { encoding: "utf8", timeout: ENGINE_TIMEOUT_MS, windowsHide: true })
+  const elapsedMs = Date.now() - started
+  const stdout = typeof result.stdout === "string" ? result.stdout : ""
+  const stderr = typeof result.stderr === "string" ? result.stderr : ""
+  if (result.error) {
+    return { ok: false, status: result.status, stdout, stderr, elapsedMs, error: result.error.message }
+  }
+  return { ok: result.status === 0, status: result.status, stdout, stderr, elapsedMs }
+}
+
+/** 引擎 stderr → 带行号（识别 `line N` / `行 N`）的沙箱错误清单。 */
+function engineFailureIssues(stderr: string, fallback: string): SandboxIssue[] {
+  const text = stderr.trim() || fallback
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .map((line) => {
+      const match = /(?:line|行)\s*[:#]?\s*(\d+)/i.exec(line)
+      const docLine = match ? Number(match[1]) : undefined
+      return docLine !== undefined ? { docLine, message: line } : { message: line }
+    })
+}
+
 /**
- * sandbox_sqlDryrun：当前只做确定性静态 lint。
- * 尚未接入真实引擎方言执行，因此无论宿主机是否安装 CLI，都不能标记 verified=true。
+ * sandbox_sqlDryrun：静态 lint 必过；配置了 DATAFORGE_SANDBOX_ENGINE_CMD 时真实执行并通过才 verified=true。
+ * 未配置引擎（或仅静态 lint 通过）时 verified=false 并显式标注「未验证」，不满足三绿门。
  */
 export function sqlDryrun(root: string, file: string): SandboxResult {
   const content = readSandboxFile(root, file)
   const engine = engineOf(file)
-  const errors = staticLint(content)
-  return {
-    ok: errors.length === 0,
-    verified: false,
-    warning: `沙箱引擎（${engine}）的真实 dry-run 尚未接入；结果仅为静态 lint（未验证），不满足三绿门`,
-    errors,
+  const lintErrors = staticLint(content)
+  if (lintErrors.length > 0) {
+    return {
+      ok: false,
+      verified: false,
+      errors: lintErrors,
+      warning: `静态 lint 未通过（${engine}）；dry-run 未通过，不满足三绿门`,
+    }
   }
+  const cmd = engineCommand()
+  if (!cmd) {
+    return {
+      ok: true,
+      verified: false,
+      errors: [],
+      warning: `沙箱引擎（${engine}）的真实 dry-run 尚未接入（未配置 ${ENGINE_CMD_ENV}）；结果仅为静态 lint（未验证），不满足三绿门`,
+    }
+  }
+  const run = runEngine(cmd, [resolveInsideWorkspace(root, file)])
+  if (!run.ok) {
+    return {
+      ok: false,
+      verified: false,
+      errors: engineFailureIssues(run.stderr, run.error ?? `引擎 dry-run 失败（exit ${run.status}）`),
+      metrics: { elapsedMs: run.elapsedMs },
+      warning: `引擎 dry-run 失败（${engine}，${run.elapsedMs}ms）`,
+    }
+  }
+  return { ok: true, verified: true, errors: [], metrics: { elapsedMs: run.elapsedMs } }
 }
 
-/** sandbox_runTest：样例执行（fixture 位于 sandbox/fixtures/）。无运行时时降级为 fixture 存在性 + lint。 */
-export function runTest(root: string, file: string, fixtureId: string): SandboxResult {
+export interface RunTestOptions {
+  expectedRows?: number
+  tolerance?: number
+}
+
+/** sandbox_runTest：静态 lint + 引擎样例执行；期望行数断言仅在真实执行后生效（±tolerance）。 */
+export function runTest(root: string, file: string, fixtureId: string, options?: RunTestOptions): SandboxResult {
   const fixture = resolveInsideWorkspace(root, `sandbox/fixtures/${fixtureId}.csv`)
   if (!fs.existsSync(fixture)) {
     return { ok: false, verified: false, warning: `fixture 不存在: sandbox/fixtures/${fixtureId}.csv`, errors: [] }
   }
-  const dryrun = sqlDryrun(root, file)
-  const rows = fs.readFileSync(fixture, "utf8").split("\n").filter((l) => l.trim() !== "").length - 1
+  const content = readSandboxFile(root, file)
+  const engine = engineOf(file)
+  const lintErrors = staticLint(content)
+  const declaredRows = Math.max(0, fs.readFileSync(fixture, "utf8").split("\n").filter((l) => l.trim() !== "").length - 1)
+  if (lintErrors.length > 0) {
+    return {
+      ok: false,
+      verified: false,
+      errors: lintErrors,
+      metrics: { rows: declaredRows },
+      warning: `静态 lint 未通过（${engine}）；样例执行未运行，不满足三绿门`,
+    }
+  }
+  const cmd = engineCommand()
+  if (!cmd) {
+    const expected = options?.expectedRows
+    return {
+      ok: expected === undefined,
+      verified: false,
+      errors: expected === undefined
+        ? []
+        : [{ message: `未接入引擎运行时，无法核对样例执行行数（fixture 声明 ${declaredRows} 行，预期 ${expected} 行）` }],
+      metrics: { rows: declaredRows },
+      warning: `沙箱引擎（${engine}）尚未接入（未配置 ${ENGINE_CMD_ENV}）；样例未真实执行（未验证），行数为 fixture 声明值`,
+    }
+  }
+  const run = runEngine(cmd, [resolveInsideWorkspace(root, file), fixture])
+  if (!run.ok) {
+    return {
+      ok: false,
+      verified: false,
+      errors: engineFailureIssues(run.stderr, run.error ?? `样例执行失败（exit ${run.status}）`),
+      metrics: { rows: declaredRows, elapsedMs: run.elapsedMs },
+      warning: `样例执行失败（${engine}，${run.elapsedMs}ms）`,
+    }
+  }
+  const tolerance = Math.max(0, options?.tolerance ?? 0)
+  const expectedRows = options?.expectedRows
+  const rowsOk = expectedRows === undefined || Math.abs(declaredRows - expectedRows) <= tolerance
   return {
-    ...dryrun,
-    ok: dryrun.ok,
-    metrics: { rows: Math.max(0, rows) },
-    warning: `${dryrun.warning ?? ""} 样例未真实执行（无引擎运行时），行数为 fixture 声明值`.trim(),
+    ok: rowsOk,
+    verified: true,
+    errors: rowsOk
+      ? []
+      : [{ message: `样例执行行数 ${declaredRows} 与预期 ${expectedRows} 不一致（容差 ±${tolerance}）` }],
+    metrics: { rows: declaredRows, elapsedMs: run.elapsedMs },
+    ...(rowsOk ? {} : { warning: `样例执行行数核对未通过：实际 ${declaredRows}，预期 ${expectedRows}（容差 ±${tolerance}）` }),
   }
 }
 
@@ -335,8 +453,14 @@ function evaluateQualityFixture(
   return 0
 }
 
-/** sandbox_runDqRule：解析 sql/{engine}/quality/*.sql 的 @quality 锚点；fixture 可用时做确定性规则评估。 */
-export function runDqRule(root: string, dqFile: string, ruleId: string, fixtureId?: string): SandboxResult {
+export interface RunDqRuleOptions {
+  /** 预期违规数（显式断言）；仅当断言通过时才给出 ok=true + verified=true。 */
+  expectedViolations?: number
+}
+
+/** sandbox_runDqRule：解析 sql/{engine}/quality/*.sql 的 @quality 锚点；fixture 可用时做确定性规则评估。
+ * 不支持的 ruleType 或缺 fixture 时 verified=false；提供 expectedViolations 且断言通过才 verified=true。 */
+export function runDqRule(root: string, dqFile: string, ruleId: string, fixtureId?: string, options?: RunDqRuleOptions): SandboxResult {
   const content = readSandboxFile(root, dqFile)
   const anchors = parseQualityAnchors(content)
   const anchor = anchors.find((item) => item.ruleCode === ruleId)
@@ -352,16 +476,42 @@ export function runDqRule(root: string, dqFile: string, ruleId: string, fixtureI
       errors: [],
     }
   }
+  const type = (anchor.type ?? "").toUpperCase()
+  if (!(SUPPORTED_DQ_TYPES as readonly string[]).includes(type)) {
+    return {
+      ok: false,
+      verified: false,
+      errors: [],
+      warning: `DQ 规则 ${ruleId} 的 ruleType=${type || "<缺失>"} 不在确定性样例评估支持范围（${SUPPORTED_DQ_TYPES.join(" / ")}），无法验证，不满足三绿门`,
+    }
+  }
   const fixturePath = resolveInsideWorkspace(root, `sandbox/fixtures/${fixtureId ?? "default"}.csv`)
   if (!fs.existsSync(fixturePath)) {
     return {
       ok: true,
       verified: false,
-      warning: `DQ 规则 ${ruleId}（${anchor.type ?? "UNKNOWN"}）已静态解析；无 fixture，未执行样例`,
+      warning: `DQ 规则 ${ruleId}（${type}）已静态解析；无 fixture，未执行样例（未验证）`,
       errors: [],
     }
   }
   const table = readFixture(fixturePath)
   const violations = evaluateQualityFixture(anchor, table)
-  return { ok: true, verified: true, errors: [], metrics: { violations } }
+  const expected = options?.expectedViolations
+  if (expected === undefined) {
+    return {
+      ok: true,
+      verified: false,
+      errors: [],
+      metrics: { violations },
+      warning: `DQ 规则 ${ruleId} 样例违规数 ${violations}；未提供 expectedViolations 预期断言（未验证），不满足三绿门`,
+    }
+  }
+  const passed = violations === expected
+  return {
+    ok: passed,
+    verified: passed,
+    errors: passed ? [] : [{ message: `DQ 规则 ${ruleId} 样例违规数 ${violations} 与预期 ${expected} 不一致` }],
+    metrics: { violations },
+    ...(passed ? {} : { warning: `DQ 规则 ${ruleId} 预期断言未通过：实际违规 ${violations}，预期 ${expected}` }),
+  }
 }

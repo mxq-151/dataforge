@@ -91,7 +91,26 @@ export interface VersionNode {
   entitiesCommitted: string[]
   overrideApprovedBy?: string
   contentHash: string
+  /** 代码工件提交时的三绿门证据（提交门禁通过后写入，供事后审计）。 */
+  verification?: CodeVerificationEvidence
   timestamp: string
+}
+
+/** 代码提交门禁证据：随版本节点持久化。 */
+export interface CodeVerificationEvidence {
+  checkedAt: string
+  file: string
+  contentHash: string
+  filePublish?: number
+  pinnedPublishVersion?: number
+  checks: Array<{
+    kind: "dryrun" | "test" | "dq"
+    verified: boolean
+    ok: boolean
+    ruleId?: string
+    violations?: number
+    rows?: number
+  }>
 }
 
 /** 行级 provenance 标记。 */

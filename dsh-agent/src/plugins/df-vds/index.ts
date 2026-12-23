@@ -4,8 +4,10 @@ import type { Patch, PatchOutcome, VersionAuthor } from "../../shared/model"
 import { arrayOf, defineTool, lineRange, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { canExecuteCode, canExecuteDocs } from "../../sdk/mode"
-import { sessionEventLog, sessionStore, setRuntimeEventContext } from "../../runtime/session-runtime"
+import { sessionConfig, sessionEventLog, sessionStore, setRuntimeEventContext } from "../../runtime/session-runtime"
 import { hasDataForgeRuntime, requireSession, sessionContextForAgent } from "../../sdk/session-context"
+import { ToolFailure } from "../../shared/errors"
+import { isCodeArtifactPath } from "../../shared/workspace-paths"
 
 const patchSchema = {
   type: "object",
@@ -23,9 +25,14 @@ const patchSchema = {
   required: ["blockId", "op", "lineStart", "lineEnd"],
 } as const
 
-function buildTools(store: VdsStore) {
+function buildTools(store: VdsStore, config?: Record<string, unknown>) {
   const runIdOf = (exec: { agent?: { name?: string } }): string | undefined =>
     typeof exec.agent?.name === "string" ? exec.agent.name : undefined
+  const assertDocArtifact = (artifact: string): void => {
+    if (!artifact.endsWith(".md")) {
+      throw new ToolFailure("E_TOOL_FORBIDDEN", `E_TOOL_FORBIDDEN: 文档通道仅接受 markdown 文档，拒绝访问: ${artifact}`)
+    }
+  }
 
   return [
     defineTool<{ artifact: string }>({
@@ -55,7 +62,12 @@ function buildTools(store: VdsStore) {
       description:
         "行锚定批量 patch：批次坐标以应用前状态为基准，引擎按 lineStart 降序应用；指纹/上下文失配回传当前内容供重对齐；覆盖用户手改行会被拒绝",
       parameters: objSchema({ patches: arrayOf(patchSchema) }, ["patches"]),
-      execute: (args, exec) => ok(store.patchLines(args.patches, { runId: runIdOf(exec) })),
+      execute: (args, exec) => {
+        if (args.patches.length === 0) return ok([])
+        const artifact = args.patches[0]?.blockId?.slice(0, args.patches[0].blockId.indexOf("#")) ?? ""
+        assertDocArtifact(artifact)
+        return ok(store.patchLines(args.patches, { runId: runIdOf(exec) }))
+      },
     }),
     defineTool<{ artifact: string; moduleId: string; title: string; afterModule?: string; contentLines?: string[] }>({
       name: "vds_insertModule",
@@ -82,7 +94,10 @@ function buildTools(store: VdsStore) {
         },
         ["artifact"],
       ),
-      execute: (args) => ok(store.commitVersion(args.artifact, args)),
+      execute: (args) => {
+        assertDocArtifact(args.artifact)
+        return ok(store.commitVersion(args.artifact, args))
+      },
     }),
     defineTool<{ artifact: string; sinceVersion?: number }>({
       name: "vds_getUserEdits",
@@ -130,9 +145,15 @@ function buildTools(store: VdsStore) {
     }),
     defineTool<{ file: string; designDocId?: string; entitiesCommitted?: string[] }>({
       name: "vds_commitCodeVersion",
-      description: "run 末提交代码文件暂存 patch 为一个版本",
+      description: "run 末提交代码文件暂存 patch 为一个版本；强制代码提交门禁（三绿门）：@publish 必须等于会话钉定发布版本、文件锚定实体不得 stale、当前内容 hash 的 dry-run/样例执行（quality 文件为 DQ 样例）验证记录均 verified=true；未通过返回 VDS_COMMIT_GATE_FAILED",
       parameters: objSchema({ file: str, designDocId: str, entitiesCommitted: arrayOf(str) }, ["file"]),
-      execute: (args) => ok(store.commitVersion(args.file, args)),
+      execute: (args) => {
+        const pinned = (sessionConfig(config) as { publishVersion?: unknown }).publishVersion
+        return ok(store.commitVersion(args.file, {
+          ...args,
+          ...(typeof pinned === "number" ? { publishVersion: pinned } : {}),
+        }))
+      },
     }),
     // ── PTC 批量编排（00 P6：多块修改单轮收敛；无 PTC 时本工具即为降级的单次批量入口）──
     defineTool<{ groups: Array<{ artifact?: string; file?: string; patches: Patch[] }> }>({
@@ -162,9 +183,13 @@ function buildTools(store: VdsStore) {
           try {
             if (group.artifact) {
               if (!docsAllowed) throw new Error("E_TOOL_FORBIDDEN: 当前会话不能写入文档")
+              assertDocArtifact(group.artifact)
               results.push({ target, outcomes: store.patchLines(group.patches, { runId: runIdOf(exec) }) })
             } else if (group.file) {
               if (!codeAllowed) throw new Error("E_TOOL_FORBIDDEN: 当前会话不能写入代码")
+              if (!isCodeArtifactPath(group.file)) {
+                throw new ToolFailure("E_TOOL_FORBIDDEN", `E_TOOL_FORBIDDEN: 代码通道仅接受代码工件，拒绝访问: ${group.file}`)
+              }
               const blockPatches = group.patches.map((p) => ({ ...p, blockId: p.blockId.startsWith(`${group.file}#`) ? p.blockId : `${group.file}#C0#${p.blockId}` }))
               results.push({ target, outcomes: store.patchCode(group.file, blockPatches, { runId: runIdOf(exec) }) })
             } else {
@@ -245,7 +270,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     return `E_TOOL_FORBIDDEN: DataForge 会话仅允许受管 vds_*/df-* 工具；原生 ${name} 不可用`
   })
 
-  const all = buildTools(store)
+  const all = buildTools(store, config)
   // patchBatch 为共享工具，但执行层会再按 artifact/file 类型复查模式。
   registerTools(ctx, all.filter((t) => !DOCS_ONLY_TOOLS.has(t.name) && !CODE_ONLY_TOOLS.has(t.name)), {
     requiresMode: "docs-or-code",

@@ -11,6 +11,7 @@ import { Events } from "../../shared/events"
 import type {
   ArtifactOutline,
   Block,
+  CodeVerificationEvidence,
   LineProvenance,
   ModuleOutline,
   Patch,
@@ -19,13 +20,21 @@ import type {
   VersionNode,
 } from "../../shared/model"
 import type { WorkspaceLayout } from "../../sdk/workspace"
-import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile, listWorkspaceFiles, resolveInsideWorkspace } from "../../shared/workspace-paths"
+import {
+  assertSafeWorkspaceDirectory,
+  assertSafeWorkspaceFile,
+  CODE_ARTIFACT_DIRS,
+  isCodeArtifactPath,
+  listWorkspaceFiles,
+  resolveInsideWorkspace,
+} from "../../shared/workspace-paths"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
 import { fingerprint } from "./fingerprint"
 import { diffLines, diffToPatches } from "./line-diff"
 import { CODE_MODULE, parseCode, segmentStructureBroken, type ParsedCode } from "./parse-code"
 import { parseDoc } from "./parse-doc"
 import { openIndexStore, type EntityAnchorRecord, type IndexStore, type VersionRecord } from "./index-store"
+import { evaluateCodeCommitGate, type VerificationRecord } from "../code/verification"
 import { isMergedDesignDoc, MERGED_DOCUMENT_PARTS } from "@dataforge/contracts"
 import { rebaseAgentDesignDocModel, sha256Text } from "../design-doc-model/store"
 
@@ -41,6 +50,8 @@ export interface VersionMetaInput {
   designDocId?: string
   entitiesCommitted?: string[]
   overrideApprovedBy?: string
+  /** 会话钉定的发布快照版本（代码提交门禁核对 -- @publish 用）。 */
+  publishVersion?: number
 }
 
 export interface InsertModuleInput {
@@ -91,6 +102,8 @@ export class VdsStore {
   private readonly onEvent?: (event: PlatformEvent) => void
   /** artifact → run 暂存区（单 workspace 单 run 互斥；watcher 冻结期拒绝追加）。 */
   private staging = new Map<string, StagedEdit>()
+  /** 代码工件 → 沙箱验证记录（run 内证据；文件被写入/提交后失效）。 */
+  private verificationLog = new Map<string, VerificationRecord[]>()
 
   constructor(opts: VdsStoreOptions) {
     this.root = opts.layout.root
@@ -213,7 +226,18 @@ export class VdsStore {
 
   // ── 代码侧 ───────────────────────────────────────────────────────
 
+  /** 代码通道物理隔离：仅接受代码目录下的非 markdown 工件（防 md 旁路读写/伪造 fixture）。 */
+  private assertCodeArtifact(file: string): void {
+    if (this.isDoc(file) || !isCodeArtifactPath(file)) {
+      throw new ToolFailure(
+        ErrCodes.E_TOOL_FORBIDDEN,
+        `E_TOOL_FORBIDDEN: 代码通道仅接受 ${CODE_ARTIFACT_DIRS.join("/")} 下的代码工件，拒绝访问: ${file}`,
+      )
+    }
+  }
+
   codeOutline(file: string): { artifact: string; filePublish?: number; broken?: string; segments: import("./parse-code").CodeSegment[] } {
+    this.assertCodeArtifact(file)
     this.ensureVersioned(file)
     const parsed = this.parse(file, this.readArtifact(file))
     const code = parsed.code!
@@ -221,6 +245,7 @@ export class VdsStore {
   }
 
   readCodeRange(file: string, range: [number, number]): { lines: string[]; lineStart: number; lineEnd: number } {
+    this.assertCodeArtifact(file)
     this.ensureVersioned(file)
     const content = this.readArtifact(file)
     const lines = content.split("\n")
@@ -230,10 +255,12 @@ export class VdsStore {
   }
 
   searchCode(file: string, pattern: string, flags = ""): BlockMatch[] {
+    this.assertCodeArtifact(file)
     return this.searchBlocks(file, pattern, flags)
   }
 
   patchCode(file: string, patches: Patch[], ctx?: { runId?: string }): PatchOutcome[] {
+    this.assertCodeArtifact(file)
     const parsed = this.parse(file, this.readArtifact(file))
     const broken = segmentStructureBroken(parsed.code!)
     if (broken) throw new ToolFailure(ErrCodes.VDS_SEGMENT_BROKEN, broken)
@@ -241,9 +268,11 @@ export class VdsStore {
   }
 
   newCodeFile(file: string, content: string, meta?: VersionMetaInput): VersionNode {
+    this.assertCodeArtifact(file)
     const abs = this.abs(file)
     if (fs.existsSync(abs)) throw new ToolFailure(ErrCodes.E_ARGS, `代码文件已存在: ${file}`)
     this.writeFileAtomic(abs, content)
+    this.verificationLog.delete(file)
     return this.writeSnapshot(file, 1, content, {
       artifact: file,
       version: 1,
@@ -343,6 +372,8 @@ export class VdsStore {
 
     const nextContent = lines.join("\n")
     this.writeFileAtomic(this.abs(artifact), nextContent)
+    // 内容已变更：旧验证记录不再对应当前文件 hash
+    this.verificationLog.delete(artifact)
     this.rebaseDesignDocModelAfterAgentWrite(artifact, content)
 
     // 3. 入 run 暂存区（保持调用顺序），commitVersion 时落版本
@@ -448,6 +479,7 @@ export class VdsStore {
       lines.splice(patch.lineStart - 1, 0, ...(patch.newContent ?? []))
     }
     this.writeFileAtomic(this.abs(artifact), lines.join("\n"))
+    this.verificationLog.delete(artifact)
     this.rebaseDesignDocModelAfterAgentWrite(artifact, content)
     const staged = this.staging.get(artifact) ?? { runId: ctx?.runId, patches: [], blocksChanged: [] }
     this.staging.set(artifact, staged)
@@ -472,12 +504,33 @@ export class VdsStore {
     return this.staging.get(artifact)
   }
 
-  /** run 末原子版本提交：本次 run 全部暂存 patch 收敛为一个版本节点。author=user 禁入（watcher 走 commitUserEdit）。 */
+  /** 记录沙箱验证结果（代码文件当前内容证据）；同一 kind(+ruleId) 仅保留最新一条。 */
+  recordVerification(entry: VerificationRecord): void {
+    const list = this.verificationLog.get(entry.file) ?? []
+    this.verificationLog.set(entry.file, [
+      ...list.filter((item) => item.kind !== entry.kind || item.ruleId !== entry.ruleId),
+      entry,
+    ])
+  }
+
+  verificationRecords(file: string): VerificationRecord[] {
+    return [...(this.verificationLog.get(file) ?? [])]
+  }
+
+  /** run 末原子版本提交：本次 run 全部暂存 patch 收敛为一个版本节点。author=user 禁入（watcher 走 commitUserEdit）。
+   * 代码工件强制过三绿门（提交门禁）：@publish = 会话钉定版本、无 stale 锚定实体、当前内容 hash 的
+   * dry-run/样例/DQ 验证记录均 verified=true；门禁证据写入版本节点，失败返回 VDS_COMMIT_GATE_FAILED。 */
   commitVersion(artifact: string, meta: VersionMetaInput): VersionNode {
     if (meta.author === "user") throw new ToolFailure(ErrCodes.E_ARGS, "author=user 禁止经 commitVersion 提交（watcher 专用 commitUserEdit）")
     const staged = this.staging.get(artifact)
     if (!staged || staged.patches.length === 0) throw new ToolFailure(ErrCodes.E_ARGS, `无暂存 patch，无可提交版本: ${artifact}`)
     const content = this.readArtifact(artifact)
+    const isDoc = this.isDoc(artifact)
+    let verification: CodeVerificationEvidence | undefined
+    if (!isDoc) {
+      this.assertCodeArtifact(artifact)
+      verification = this.enforceCommitGate(artifact, content, meta.publishVersion)
+    }
     const node = this.writeSnapshot(artifact, (this.index.latestVersion(artifact)?.version ?? 0) + 1, content, {
       artifact,
       version: 0, // writeSnapshot 内回填
@@ -490,10 +543,39 @@ export class VdsStore {
       entitiesCommitted: meta.entitiesCommitted ?? [],
       overrideApprovedBy: meta.overrideApprovedBy,
       contentHash: fingerprint(content),
+      ...(verification ? { verification } : {}),
       timestamp: now(),
     })
     this.staging.delete(artifact)
+    if (!isDoc) this.verificationLog.delete(artifact)
     return node
+  }
+
+  /** 代码提交门禁：评估三绿门并返回证据；未通过时抛出 VDS_COMMIT_GATE_FAILED（details.issues 列出全部缺口）。 */
+  private enforceCommitGate(artifact: string, content: string, pinnedPublishVersion?: number): CodeVerificationEvidence {
+    const parsed = parseCode(artifact, content)
+    const entityIds = unique(parsed.segments.flatMap((segment) => segment.entityAnchors))
+    const staleEntities = entityIds.filter((entityId) =>
+      this.index.listAnchors({ entityId }).some((anchor) => anchor.stale === true),
+    )
+    const isQuality = /^sql\/[^/]+\/quality\//.test(artifact.replaceAll("\\", "/"))
+    const gate = evaluateCodeCommitGate({
+      file: artifact,
+      contentHash: fingerprint(content),
+      filePublish: parsed.filePublish,
+      pinnedPublishVersion,
+      records: this.verificationRecords(artifact),
+      staleEntities,
+      isQuality,
+    })
+    if (!gate.ok) {
+      throw new ToolFailure(
+        ErrCodes.VDS_COMMIT_GATE_FAILED,
+        `E_COMMIT_GATE: 代码提交门禁未通过（三绿门）：${gate.issues.map((issue) => `${issue.code}(${issue.message})`).join("；")}`,
+        { details: { file: artifact, issues: gate.issues } },
+      )
+    }
+    return gate.evidence
   }
 
   /** watcher 专用：用户手改 → 行级 diff → author=user 版本；结构破坏时返回 broken 信息不落版本。 */

@@ -16,6 +16,8 @@ export const ErrCodes = {
   VDS_OVERRIDE_NEEDS_REASON: "VDS_OVERRIDE_NEEDS_REASON",
   /** 代码文件段结构破坏（锚定注释缺失）。 */
   VDS_SEGMENT_BROKEN: "VDS_SEGMENT_BROKEN",
+  /** 代码提交门禁（三绿门）未通过：缺验证证据/@publish 失配/存在 stale 锚定实体。 */
+  VDS_COMMIT_GATE_FAILED: "VDS_COMMIT_GATE_FAILED",
 
   // ── ontology gateway ─────────────────────────────────────────
   /** 校验违规清单非空。 */

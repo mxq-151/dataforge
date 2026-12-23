@@ -5,6 +5,7 @@ import fs from "node:fs"
 import nodeHttp from "node:http"
 import os from "node:os"
 import path from "node:path"
+import { createHash } from "node:crypto"
 import type { AddressInfo } from "node:net"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createHost, type TestHost } from "../support/host"
@@ -13,6 +14,8 @@ import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
 import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyCodeMode } from "../../src/plugins/df-code-mode"
 import { staticLint } from "../../src/core/code/sandbox"
+import { fingerprint } from "../../src/core/vds/fingerprint"
+import type { VdsStore } from "../../src/core/vds/store"
 import { emptyDesignDocModel, normalizeDesignDocModel, sha256Text, writeDesignDocModel } from "../../src/core/design-doc-model/store"
 import { projectDesignDocModel } from "@dataforge/contracts"
 import { DDL_NAMING_RULES } from "../../src/shared/naming-rules"
@@ -20,6 +23,7 @@ import { DDL_NAMING_RULES } from "../../src/shared/naming-rules"
 let root: string
 let host: TestHost
 let server: nodeHttp.Server
+const previousEngineCmd = process.env.DATAFORGE_SANDBOX_ENGINE_CMD
 
 /** mock 发布快照：metric_gmv（agg）+ dwd_order + 清洗规则（CleaningRule，版本在 payload）+ 质检规则。 */
 const METRIC = {
@@ -134,9 +138,25 @@ beforeAll(async () => {
   // DQ 样例 fixture（W1/W5 之前的全局准备）
   fs.mkdirSync(path.join(root, "sandbox/fixtures"), { recursive: true })
   fs.writeFileSync(path.join(root, "sandbox/fixtures/dwd_order.csv"), "pay_amt,user_id\n10,1\nNULL,2\n", "utf8")
+  // 真实引擎执行桩：默认 exit 0；失败桩 stderr 带行号（验证错误行号回传）
+  fs.writeFileSync(path.join(root, "sandbox/fake-engine.cjs"), [
+    "const fs = require('node:fs')",
+    "const target = process.argv[2]",
+    "if (!target || !fs.existsSync(target)) { console.error('line 1: target missing'); process.exit(2) }",
+    "process.stdout.write(JSON.stringify({ ok: true }) + '\\n')",
+    "",
+  ].join("\n"), "utf8")
+  fs.writeFileSync(path.join(root, "sandbox/fake-engine-fail.cjs"), [
+    "console.error('line 3: simulated engine syntax error')",
+    "process.exit(1)",
+    "",
+  ].join("\n"), "utf8")
+  process.env.DATAFORGE_SANDBOX_ENGINE_CMD = path.join(root, "sandbox/fake-engine.cjs")
 })
 
 afterAll(() => {
+  if (previousEngineCmd === undefined) delete process.env.DATAFORGE_SANDBOX_ENGINE_CMD
+  else process.env.DATAFORGE_SANDBOX_ENGINE_CMD = previousEngineCmd
   server.close()
   fs.rmSync(root, { recursive: true, force: true })
 })
@@ -231,10 +251,16 @@ describe("W1 新指标全链路", () => {
     })
     expect(patched).toMatchObject({ ok: true })
 
-    // ④ dry-run（引擎 CLI 缺失 → 静态 lint 降级 + 未验证标注）
+    // ④ dry-run（配置引擎命令 → 真实执行通过 verified=true）+ 样例执行行数断言
     const dryrun = ((await host.call("sandbox_sqlDryrun", { file })) as { ok: boolean; data?: { verified: boolean; warning?: string } }).data!
-    expect(dryrun.verified).toBe(false)
-    expect(dryrun.warning).toContain("未验证")
+    expect(dryrun.verified).toBe(true)
+    expect(dryrun.warning).toBeUndefined()
+    const runTest = ((await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })) as {
+      data?: { ok?: boolean; verified?: boolean; metrics?: { rows?: number } }
+    }).data!
+    expect(runTest.ok).toBe(true)
+    expect(runTest.verified).toBe(true)
+    expect(runTest.metrics?.rows).toBe(2)
 
     // ⑤ 质检 SQL 骨架（sql/hive/quality/*.sql + @publish + @quality）+ DQ 样例
     const dqScaffold = (await host.call("code_scaffold", { templateId: "dq-job-hive", engine: "hive", targetTable: "dwd_order" })) as {
@@ -258,15 +284,18 @@ describe("W1 新指标全链路", () => {
     }).data!
     expect(dqStatic.ok).toBe(true)
     expect(dqStatic.verified).toBe(false)
-    const dq = ((await host.call("sandbox_runDqRule", { dqFile, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as {
-      data?: { verified?: boolean; metrics?: { violations?: number } }
+    const dq = ((await host.call("sandbox_runDqRule", { dqFile, ruleId: "qr_amt_nn", fixtureId: "dwd_order", expectedViolations: 1 })) as {
+      data?: { ok?: boolean; verified?: boolean; metrics?: { violations?: number } }
     }).data!
+    expect(dq.ok).toBe(true)
     expect(dq.verified).toBe(true)
     expect(dq.metrics?.violations).toBe(1)
 
-    // ⑥ 版本提交
-    const committed = (await host.call("vds_commitCodeVersion", { file })) as { ok: boolean; data?: { version: number } }
+    // ⑥ 版本提交（门禁校验 dryrun+test 记录与 @publish）
+    const committed = (await host.call("vds_commitCodeVersion", { file })) as { ok: boolean; data?: { version: number; verification?: { filePublish?: number; checks: Array<{ kind: string }> } } }
     expect(committed.data?.version).toBe(2)
+    expect(committed.data?.verification?.filePublish).toBe(12)
+    expect(committed.data?.verification?.checks.map((check) => check.kind).sort()).toEqual(["dryrun", "test"])
   })
 
   it("首次任务包固定发布版本后，显式参数不能切换基线", async () => {
@@ -283,10 +312,38 @@ describe("W1 新指标全链路", () => {
     expect(same.data?.baseline.publishVersion).toBe(12)
   })
 
-  it("fixture 可用时 runDqRule 确定性评估 NOT_NULL", async () => {
+  it("fixture 可用时 runDqRule 确定性评估 NOT_NULL；未传 expectedViolations 不给 verified", async () => {
     const file = "sql/hive/quality/dwd_order.sql"
-    const dq = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as { data?: { metrics?: { violations?: number } } }).data!
+    const dq = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order", expectedViolations: 1 })) as {
+      data?: { ok?: boolean; verified?: boolean; metrics?: { violations?: number } }
+    }).data!
+    expect(dq.ok).toBe(true)
+    expect(dq.verified).toBe(true)
     expect(dq.metrics?.violations).toBe(1)
+    const noAssert = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as {
+      data?: { ok?: boolean; verified?: boolean; warning?: string; metrics?: { violations?: number } }
+    }).data!
+    expect(noAssert.metrics?.violations).toBe(1)
+    expect(noAssert.verified).toBe(false)
+    expect(noAssert.warning).toContain("未验证")
+    const mismatch = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order", expectedViolations: 0 })) as {
+      data?: { ok?: boolean; verified?: boolean; errors?: unknown[] }
+    }).data!
+    expect(mismatch.ok).toBe(false)
+    expect(mismatch.verified).toBe(false)
+    expect(mismatch.errors?.length).toBeGreaterThan(0)
+  })
+
+  it("未知 ruleType 的 DQ 规则不给出 verified=true", async () => {
+    const dqFile = "sql/hive/quality/gate_unknown.sql"
+    fs.mkdirSync(path.join(root, "sql/hive/quality"), { recursive: true })
+    fs.writeFileSync(path.join(root, dqFile), "-- @publish: 12\n-- @quality: qr_gate_unknown type=UNIQUE\nSELECT COUNT(*) AS abnormal_cnt FROM dwd_order WHERE pay_amt IS NULL;\n", "utf8")
+    const result = ((await host.call("sandbox_runDqRule", { dqFile, ruleId: "qr_gate_unknown", fixtureId: "dwd_order", expectedViolations: 0 })) as {
+      data?: { ok?: boolean; verified?: boolean; warning?: string }
+    }).data!
+    expect(result.ok).toBe(false)
+    expect(result.verified).toBe(false)
+    expect(result.warning).toContain("不在确定性样例评估支持范围")
   })
 
   it("旧 @rule 锚点文件不产出 DQ 评估结果", async () => {
@@ -459,6 +516,255 @@ describe("UC8 多引擎落位", () => {
       data?: { file: string }
     }
     expect(dorisEtl.data!.file).toBe("sql/doris/dwd/dwd_order.sql")
+  })
+})
+
+function fpOf(line: string): string {
+  return "sha256:" + createHash("sha256").update(line, "utf8").digest("hex")
+}
+
+interface GateErrorResult {
+  ok: boolean
+  error?: { code: string; message?: string; details?: { issues?: Array<{ code: string; message: string }> } }
+}
+
+/** 新建带合法锚点的代码文件并入 v1，再 patch 一行制造暂存 patch（commit 后应为 v2）。 */
+async function stageNewCodeFile(file: string, publish: number): Promise<void> {
+  const content = [
+    "-- @segment header",
+    `-- @publish: ${publish}`,
+    "-- @entity: dwd_order（dwd）",
+    "",
+    "-- @segment main",
+    "SELECT 1;",
+    "",
+  ].join("\n")
+  const created = await host.call("vds_newCodeFile", { file, content }) as { ok: boolean }
+  expect(created.ok).toBe(true)
+  const patched = await host.call("vds_patchCode", {
+    file,
+    patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 6, lineEnd: 6, oldFingerprint: fpOf("SELECT 1;"), newContent: ["SELECT 2;"] }],
+  }) as { ok: boolean }
+  expect(patched.ok).toBe(true)
+}
+
+describe("代码提交门禁（三绿门强制执行）", () => {
+  beforeAll(async () => {
+    const pinned = await host.call("code_taskPackage", { task: "pin baseline", publishVersion: 12 })
+    expect(pinned).toMatchObject({ ok: true })
+  })
+
+  it("缺少沙箱验证记录时提交被拒（不写入版本，不丢暂存 patch）", async () => {
+    const file = "sql/hive/dwd/gate_unverified.sql"
+    await stageNewCodeFile(file, 12)
+    const rejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error?.code).toBe("VDS_COMMIT_GATE_FAILED")
+    const issueCodes = rejected.error?.details?.issues?.map((issue) => issue.code) ?? []
+    expect(issueCodes).toContain("VDS_GATE_DRYRUN_MISSING")
+    expect(issueCodes).toContain("VDS_GATE_TEST_MISSING")
+    const store = (host as unknown as { vds: VdsStore }).vds
+    expect(store.latestVersion(file)?.version).toBe(1)
+
+    // 补齐验证后同一暂存 patch 可正常提交
+    await host.call("sandbox_sqlDryrun", { file })
+    await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })
+    const committed = await host.call("vds_commitCodeVersion", { file }) as { ok: boolean; data?: { version: number } }
+    expect(committed.ok).toBe(true)
+    expect(committed.data?.version).toBe(2)
+  })
+
+  it("@publish 与会话钉定版本不一致时提交被拒（即使验证记录齐全）", async () => {
+    const file = "sql/hive/dwd/gate_publish.sql"
+    await stageNewCodeFile(file, 11)
+    await host.call("sandbox_sqlDryrun", { file })
+    await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })
+    const rejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error?.code).toBe("VDS_COMMIT_GATE_FAILED")
+    expect(rejected.error?.details?.issues?.map((issue) => issue.code)).toContain("VDS_GATE_PUBLISH_MISMATCH")
+  })
+
+  it("验证后再次修改文件，旧记录失效，提交被拒", async () => {
+    const file = "sql/hive/dwd/gate_reverify.sql"
+    await stageNewCodeFile(file, 12)
+    await host.call("sandbox_sqlDryrun", { file })
+    await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })
+    const patched = await host.call("vds_patchCode", {
+      file,
+      patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 6, lineEnd: 6, oldFingerprint: fpOf("SELECT 2;"), newContent: ["SELECT 3;"] }],
+    }) as { ok: boolean }
+    expect(patched.ok).toBe(true)
+    const rejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
+    expect(rejected.ok).toBe(false)
+    const issueCodes = rejected.error?.details?.issues?.map((issue) => issue.code) ?? []
+    expect(issueCodes).toContain("VDS_GATE_DRYRUN_MISSING")
+    expect(issueCodes).toContain("VDS_GATE_TEST_MISSING")
+  })
+
+  it("文件锚定实体 stale 时提交被拒", async () => {
+    const file = "sql/hive/dwd/gate_stale_entity.sql"
+    await stageNewCodeFile(file, 12)
+    await host.call("sandbox_sqlDryrun", { file })
+    await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })
+    const store = (host as unknown as { vds: VdsStore }).vds
+    store.setAnchors(file, [{ entityId: "dwd_order（dwd）", entityType: "SourceEntity", artifact: file, blockId: `${file}#C0#main`, stale: true }])
+    const rejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error?.details?.issues?.map((issue) => issue.code)).toContain("VDS_GATE_STALE")
+    store.setAnchors(file, [])
+  })
+
+  it("引擎 dry-run 失败：verified=false 并回传带行号错误，提交被拒", async () => {
+    const file = "sql/hive/dwd/gate_engine_fail.sql"
+    await stageNewCodeFile(file, 12)
+    const saved = process.env.DATAFORGE_SANDBOX_ENGINE_CMD
+    process.env.DATAFORGE_SANDBOX_ENGINE_CMD = path.join(root, "sandbox/fake-engine-fail.cjs")
+    try {
+      const dry = ((await host.call("sandbox_sqlDryrun", { file })) as {
+        data?: { ok?: boolean; verified?: boolean; errors?: Array<{ docLine?: number; message: string }> }
+      }).data!
+      expect(dry.ok).toBe(false)
+      expect(dry.verified).toBe(false)
+      expect(dry.errors?.[0]?.docLine).toBe(3)
+      expect(dry.errors?.[0]?.message).toContain("simulated engine syntax error")
+      const test = ((await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })) as {
+        data?: { ok?: boolean; verified?: boolean; errors?: Array<{ message: string }> }
+      }).data!
+      expect(test.ok).toBe(false)
+      expect(test.verified).toBe(false)
+      expect(test.errors?.[0]?.message).toContain("simulated engine syntax error")
+    } finally {
+      if (saved === undefined) delete process.env.DATAFORGE_SANDBOX_ENGINE_CMD
+      else process.env.DATAFORGE_SANDBOX_ENGINE_CMD = saved
+    }
+    const rejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
+    expect(rejected.ok).toBe(false)
+    expect(rejected.error?.details?.issues?.map((issue) => issue.code)).toContain("VDS_GATE_UNVERIFIED")
+  })
+
+  it("样例行数断言不通过：verified=true 但 ok=false，提交被拒", async () => {
+    const file = "sql/hive/dwd/gate_rows.sql"
+    await stageNewCodeFile(file, 12)
+    const test = ((await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 9 })) as {
+      data?: { ok?: boolean; verified?: boolean; errors?: Array<{ message: string }> }
+    }).data!
+    expect(test.ok).toBe(false)
+    expect(test.verified).toBe(true)
+    expect(test.errors?.[0]?.message).toContain("与预期 9 不一致")
+    await host.call("sandbox_sqlDryrun", { file })
+    const rejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
+    expect(rejected.ok).toBe(false)
+  })
+
+  it("quality 文件提交门禁走 dry-run + DQ 样例门", async () => {
+    const file = "sql/hive/quality/gate_quality.sql"
+    const content = [
+      "-- @segment header",
+      "-- @publish: 12",
+      "-- @note: 质检",
+      "-- @segment main",
+      "-- @quality: qr_amt_nn type=NOT_NULL",
+      "SELECT COUNT(*) AS abnormal_cnt",
+      "FROM dwd_order",
+      "WHERE pay_amt IS NULL;",
+      "",
+    ].join("\n")
+    const created = await host.call("vds_newCodeFile", { file, content }) as { ok: boolean }
+    expect(created.ok).toBe(true)
+    const patched = await host.call("vds_patchCode", {
+      file,
+      patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 6, lineEnd: 6, oldFingerprint: fpOf("SELECT COUNT(*) AS abnormal_cnt"), newContent: ["SELECT COUNT(1) AS abnormal_cnt"] }],
+    }) as { ok: boolean }
+    expect(patched.ok).toBe(true)
+
+    const missingDq = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
+    expect(missingDq.ok).toBe(false)
+    expect(missingDq.error?.details?.issues?.map((issue) => issue.code)).toContain("VDS_GATE_DQ_MISSING")
+
+    await host.call("sandbox_sqlDryrun", { file })
+    const noAssert = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as {
+      data?: { ok?: boolean; verified?: boolean }
+    }).data!
+    expect(noAssert.verified).toBe(false)
+    const stillRejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
+    expect(stillRejected.ok).toBe(false)
+    expect(stillRejected.error?.details?.issues?.map((issue) => issue.code)).toContain("VDS_GATE_UNVERIFIED")
+
+    await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order", expectedViolations: 1 })
+    const committed = await host.call("vds_commitCodeVersion", { file }) as { ok: boolean; data?: { version: number; verification?: { checks: Array<{ kind: string }> } } }
+    expect(committed.ok).toBe(true)
+    expect(committed.data?.version).toBe(2)
+    expect(committed.data?.verification?.checks.map((check) => check.kind).sort()).toEqual(["dq", "dryrun"])
+  })
+})
+
+describe("沙箱降级（未配置引擎命令）", () => {
+  it("仅静态 lint 通过：verified=false，不给三绿门通过", async () => {
+    const file = "sql/hive/dwd/gate_degraded.sql"
+    await stageNewCodeFile(file, 12)
+    const saved = process.env.DATAFORGE_SANDBOX_ENGINE_CMD
+    delete process.env.DATAFORGE_SANDBOX_ENGINE_CMD
+    try {
+      const dry = ((await host.call("sandbox_sqlDryrun", { file })) as {
+        data?: { ok?: boolean; verified?: boolean; warning?: string }
+      }).data!
+      expect(dry.ok).toBe(true)
+      expect(dry.verified).toBe(false)
+      expect(dry.warning).toContain("未验证")
+      const test = ((await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })) as {
+        data?: { ok?: boolean; verified?: boolean; metrics?: { rows?: number } }
+      }).data!
+      expect(test.verified).toBe(false)
+      expect(test.ok).toBe(false)
+      expect(test.metrics?.rows).toBe(2)
+    } finally {
+      if (saved !== undefined) process.env.DATAFORGE_SANDBOX_ENGINE_CMD = saved
+    }
+  })
+})
+
+describe("代码/文档通道物理隔离（执行层）", () => {
+  it("vds_readCodeRange / vds_searchCode / vds_codeOutline 拒绝 markdown 文档", async () => {
+    const doc = "docs/ORDER/ORDER_数仓设计.md"
+    fs.mkdirSync(path.join(root, "docs/ORDER"), { recursive: true })
+    fs.writeFileSync(path.join(root, doc), "# 设计\n\n## 1 背景\n内容\n", "utf8")
+    const read = await host.call("vds_readCodeRange", { file: doc, range: [1, 2] }) as { ok: boolean; error?: { code: string; message: string } }
+    expect(read.ok).toBe(false)
+    expect(read.error?.code).toBe("E_TOOL_FORBIDDEN")
+    expect(read.error?.message).toContain("代码通道")
+    const search = await host.call("vds_searchCode", { file: doc, pattern: "设计" }) as { ok: boolean; error?: { code: string } }
+    expect(search).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    const outline = await host.call("vds_codeOutline", { file: doc }) as { ok: boolean; error?: { code: string } }
+    expect(outline).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+  })
+
+  it("vds_newCodeFile 拒绝 markdown / 非代码目录（不能伪造 fixture 或写 .vds）", async () => {
+    const targets = ["docs/ORDER/ORDER_数仓设计.md", ".vds/evil.sql", "sandbox/fixtures/dwd_order.csv", "sql-ish/x.sql"]
+    for (const file of targets) {
+      const created = await host.call("vds_newCodeFile", { file, content: "-- @segment header\n-- @segment main\n" }) as { ok: boolean; error?: { code: string } }
+      expect(created, file).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    }
+    expect(fs.readFileSync(path.join(root, "sandbox/fixtures/dwd_order.csv"), "utf8")).toContain("pay_amt")
+    expect(fs.existsSync(path.join(root, ".vds/evil.sql"))).toBe(false)
+  })
+
+  it("vds_patchLines / vds_commitVersion 拒绝代码工件，vds_patchBatch 分流校验通道", async () => {
+    const codeFile = "sql/hive/dwd/dwd_order.sql"
+    const patchLines = await host.call("vds_patchLines", {
+      patches: [{ blockId: `${codeFile}#C0#main`, op: "replace", lineStart: 1, lineEnd: 1, newContent: ["x"] }],
+    }) as { ok: boolean; error?: { code: string } }
+    expect(patchLines).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    const commitDoc = await host.call("vds_commitVersion", { artifact: codeFile }) as { ok: boolean; error?: { code: string } }
+    expect(commitDoc).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    const batch = await host.call("vds_patchBatch", {
+      groups: [{
+        artifact: codeFile,
+        patches: [{ blockId: `${codeFile}#C0#main`, op: "replace", lineStart: 1, lineEnd: 1, newContent: ["x"] }],
+      }],
+    }) as { ok: boolean; data?: { results: Array<{ error?: { code: string } }> } }
+    expect(batch.ok).toBe(true)
+    expect(batch.data?.results[0]?.error?.code).toBe("E_TOOL_FORBIDDEN")
   })
 })
 

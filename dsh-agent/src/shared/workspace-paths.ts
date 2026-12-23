@@ -3,6 +3,16 @@ import fs from "node:fs"
 import path from "node:path"
 import { ToolFailure, ErrCodes } from "./errors"
 
+/** 代码工件根目录（code 通道唯一可读写的落位；与 CODE_SYSTEM_PROMPT 落位纪律一致）。 */
+export const CODE_ARTIFACT_DIRS = ["sql", "ddl", "spark-app", "flink-app"] as const
+
+/** 代码通道工件判定：必须落在代码目录下且不是 markdown 文档。 */
+export function isCodeArtifactPath(file: string): boolean {
+  const normalized = String(file ?? "").replaceAll("\\", "/").replace(/^\.\//, "")
+  if (!normalized || /\.md$/i.test(normalized)) return false
+  return CODE_ARTIFACT_DIRS.some((dir) => normalized.startsWith(`${dir}/`) && normalized.length > dir.length + 1)
+}
+
 
 export function assertSafeWorkspaceDirectory(root: string, relativePath: string): string {
   const absolute = resolveInsideWorkspace(root, relativePath)

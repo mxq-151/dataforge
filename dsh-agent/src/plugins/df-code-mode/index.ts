@@ -3,7 +3,9 @@
  * 边界（02 §1 硬约束）：markdown 文档对本模式物理不可读（df-vds 白名单）；
  * 本体只读面 + 复合工具（df-ontology-gateway 白名单）；写面端点无工具入口。
  */
-import { runDqRule, runTest, sqlDryrun, engineOf } from "../../core/code/sandbox"
+import { runDqRule, runTest, sqlDryrun, engineOf, type SandboxResult } from "../../core/code/sandbox"
+import { makeVerificationRecord, type VerificationKind } from "../../core/code/verification"
+import { fingerprint } from "../../core/vds/fingerprint"
 import { renderSkeleton } from "../../core/code/templates"
 import { buildTaskPackage, cleaningRuleMeta } from "../../core/code/task-package"
 import { defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
@@ -40,12 +42,12 @@ const CODE_SYSTEM_PROMPT = `# 角色
 11. 不覆盖 provenance=user 的代码行（VDS_USER_LINE_PROTECTED 时输出理由请求放行）。
 
 # 验证纪律（三绿门）
-12. 改动必须过三绿门才允许 vds_commitCodeVersion：dry-run 通过 + 样例执行行数一致（±阈值）+ DQ 样例违规数符合预期（DQ 规则来自 sql/{engine}/quality/*.sql 的 @quality 锚点）；
+12. 改动必须过三绿门才允许 vds_commitCodeVersion（提交门禁强制执行，未通过返回 VDS_COMMIT_GATE_FAILED，需补齐后重试）：dry-run 通过（sandbox_sqlDryrun）+ 样例执行行数一致（sandbox_runTest 传 fixtureId/expectedRows，±tolerance）+ DQ 样例违规数符合预期（sandbox_runDqRule 传 fixtureId/expectedViolations；ETL 文件需 dryrun+test，quality 文件需 dryrun+dq）；验证记录绑定当前文件内容 hash，改动后必须重跑；
 13. 沙箱错误带行号 → readCodeRange 取上下文 → patchCode 修复 → 重跑，单文件 ≤3 轮；不收敛输出失败报告终止。
 
 # 落位纪律
 14. 引擎权威值 = 目标表 SourceEntity.payload.engine；路径由确定性渲染器决定（sql/{engine}/{layer}/、sql/{engine}/quality/、ddl/{engine}/{layer}/、{framework}-app/src/main/{lang}/…），LLM 不选路径；
-15. 沙箱降级为静态 lint 时（verified=false）必须显式标注「未验证」，不得当作三绿门通过；静态 lint 会拒绝旧 -- @rule 锚点、旧 -- @segment dq 与持久化 -- @metric: 锚点。
+15. 沙箱降级为静态 lint 时（verified=false）必须显式标注「未验证」，不得当作三绿门通过（提交门禁会因缺少有效验证记录拒绝并列出缺口）；静态 lint 会拒绝旧 -- @rule 锚点、旧 -- @segment dq 与持久化 -- @metric: 锚点。
 
 # DDL 纪律（目标表未发布时）
 16. 设计模型的目标表若尚未作为 SourceEntity 发布，必须为每张目标表落 DDL：ddl/{engine}/{layer}/{table}.ddl.sql（用 vds_newCodeFile 创建，含 -- @segment header 与 -- @segment main）；
@@ -66,6 +68,26 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const store = sessionStore(config)
   const gateway = sessionGateway(config)
   if (!store || !gateway) throw new Error("[df-code-mode] 需要 df-vds / df-ontology-gateway 先注册服务")
+
+  /** 把沙箱结果落为当前会话的验证记录（内容 hash 绑定当前文件内容），供 vds_commitCodeVersion 门禁核验。 */
+  const recordSandbox = (file: string, kind: VerificationKind, result: SandboxResult, ruleId?: string): void => {
+    try {
+      const abs = resolveInsideWorkspace(workspaceForCurrentCall(config), file)
+      const contentHash = fingerprint(fs.readFileSync(abs, "utf8"))
+      store.recordVerification(makeVerificationRecord({
+        file,
+        kind,
+        contentHash,
+        ok: result.ok,
+        verified: result.verified,
+        ...(ruleId !== undefined ? { ruleId } : {}),
+        ...(result.metrics ? { metrics: result.metrics } : {}),
+        ...(result.warning ? { warning: result.warning } : {}),
+      }))
+    } catch {
+      // 文件不可读时不记录；提交门禁会因缺少有效验证记录而拒绝
+    }
+  }
 
   const systemPrompt = (typeof ctx.get === "function" ? ctx.get("systemPrompt") : (ctx as Record<string, unknown>).systemPrompt) as {
     section(input: { name: string; order?: number; text: string | ((context: { agent?: unknown }) => string) }): void
@@ -254,21 +276,38 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     // ── 沙箱（02 §3.3）────────────────────────────────────────────
     defineTool<{ file: string }>({
       name: "sandbox_sqlDryrun",
-      description: "SQL dry-run（方言按 sql/{engine}/ 目录解析）；引擎 CLI 缺失时降级静态 lint 并标注 verified=false（未验证）",
+      description: "SQL dry-run（方言按 sql/{engine}/ 目录解析）；静态 lint 必过，配置 DATAFORGE_SANDBOX_ENGINE_CMD 时真实执行通过才 verified=true，否则降级静态 lint 并标注 verified=false（未验证，不满足三绿门）。结果计入提交门禁证据",
       parameters: objSchema({ file: str }, ["file"]),
-      execute: (args) => ok(sqlDryrun(cfg.workspaceRoot, args.file)),
+      execute: (args) => {
+        const result = sqlDryrun(cfg.workspaceRoot, args.file)
+        recordSandbox(args.file, "dryrun", result)
+        return ok(result)
+      },
     }),
-    defineTool<{ file: string; fixtureId: string }>({
+    defineTool<{ file: string; fixtureId: string; expectedRows?: number; tolerance?: number }>({
       name: "sandbox_runTest",
-      description: "样例数据执行（fixture 位于 sandbox/fixtures/{fixtureId}.csv），输出行数/校验结果",
-      parameters: objSchema({ file: str, fixtureId: str }, ["file", "fixtureId"]),
-      execute: (args) => ok(runTest(cfg.workspaceRoot, args.file, args.fixtureId)),
+      description: "样例数据执行（fixture 位于 sandbox/fixtures/{fixtureId}.csv）：引擎真实执行后按 expectedRows（容差 ±tolerance，默认 0）核对行数，通过才 verified=true；未接入引擎时 verified=false 且不计入三绿门。结果计入提交门禁证据",
+      parameters: objSchema({ file: str, fixtureId: str, expectedRows: num, tolerance: num }, ["file", "fixtureId"]),
+      execute: (args) => {
+        const result = runTest(cfg.workspaceRoot, args.file, args.fixtureId, {
+          ...(typeof args.expectedRows === "number" ? { expectedRows: args.expectedRows } : {}),
+          ...(typeof args.tolerance === "number" ? { tolerance: args.tolerance } : {}),
+        })
+        recordSandbox(args.file, "test", result)
+        return ok(result)
+      },
     }),
-    defineTool<{ dqFile: string; ruleId: string; fixtureId?: string }>({
+    defineTool<{ dqFile: string; ruleId: string; fixtureId?: string; expectedViolations?: number }>({
       name: "sandbox_runDqRule",
-      description: "执行质检规则样例（sql/{engine}/quality/*.sql 的 @quality 锚点：ruleCode/type/metricRef + 检查 SQL），输出违规计数",
-      parameters: objSchema({ dqFile: str, ruleId: str, fixtureId: str }, ["dqFile", "ruleId"]),
-      execute: (args) => ok(runDqRule(cfg.workspaceRoot, args.dqFile, args.ruleId, args.fixtureId)),
+      description: "执行质检规则样例（sql/{engine}/quality/*.sql 的 @quality 锚点：ruleCode/type/metricRef + 检查 SQL）；仅有 fixture 且传入 expectedViolations 断言通过才 ok=true/verified=true（不支持的 ruleType 直接 verified=false）。结果计入提交门禁证据",
+      parameters: objSchema({ dqFile: str, ruleId: str, fixtureId: str, expectedViolations: num }, ["dqFile", "ruleId"]),
+      execute: (args) => {
+        const result = runDqRule(cfg.workspaceRoot, args.dqFile, args.ruleId, args.fixtureId, {
+          ...(typeof args.expectedViolations === "number" ? { expectedViolations: args.expectedViolations } : {}),
+        })
+        recordSandbox(args.dqFile, "dq", result, args.ruleId)
+        return ok(result)
+      },
     }),
     defineTool<{ file: string }>({
       name: "code_engineOf",
