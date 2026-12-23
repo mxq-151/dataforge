@@ -52,7 +52,7 @@ function writeContext(acpSessionId: string, publishVersion = 42): void {
 const HINTS_RESPONSE = {
   version: "v2",
   publish_version: 42,
-  related_words: ["交易总额（GMV）", "有效订单量", "product_category_en"],
+  related_words: ["交易额", "有效订单", "商品品类"],
   warnings: [],
 }
 
@@ -95,12 +95,15 @@ beforeEach(() => {
 })
 
 describe("data_query_hints 与精简系统提示", () => {
-  it("系统提示不再包含业务术语初始化章节，而是要求生成槽位前调用 data_query_hints", () => {
+  it("系统提示不再包含业务术语初始化章节，而是要求生成槽位前调用 data_query_hints 获取业务词典词", () => {
     const prompt = host.promptSections.map(section => section.text).join("\n")
     expect(prompt).toContain("data_query_hints")
     expect(prompt).toContain("keywords")
     expect(prompt).toContain("/ontology/v2/ask-data/query-hints")
     expect(prompt).toContain("data_resolve_metrics")
+    expect(prompt).toContain("业务语义词典命中的规范业务词")
+    expect(prompt).toContain("不包含指标名、清洗规则名、字段名/注释、表名等本体资产信息")
+    expect(prompt).not.toContain("为指标名称/清洗规则名称/字段列名")
     expect(prompt).not.toContain("初始化时已加载「业务术语参考」")
     expect(prompt).not.toContain("业务术语参考（初始化加载")
     expect(host.toolsByName.has("data_query_hints")).toBe(true)
@@ -121,11 +124,12 @@ describe("data_query_hints 与精简系统提示", () => {
       stage: "hints",
       publishVersion: 42,
       keywords: ["GMV", "有效订单"],
-      related_words: ["交易总额（GMV）", "有效订单量", "product_category_en"],
+      related_words: ["交易额", "有效订单", "商品品类"],
       warnings: [],
     })
     expect(String(result.data?.nextAction)).toContain("data_resolve_metrics")
     expect(String(result.data?.nextAction)).toContain("query_slots")
+    expect(String(result.data?.nextAction)).toContain("业务语义词典命中的规范业务词")
   })
 
   it("未命中 related_words 时提示保留原词并继续检索", async () => {

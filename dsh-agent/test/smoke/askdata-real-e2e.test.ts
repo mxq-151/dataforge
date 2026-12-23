@@ -181,8 +181,10 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     const related = q3.data?.related_words as string[]
     expect(Array.isArray(related)).toBe(true)
     expect(related.length).toBeLessThanOrEqual(100)
-    expect(related).toContain("商品件数")
-    expect(related).toContain("product_category_en")
+    expect(related).toContain("商品品类")
+    expect(related).toContain("品类")
+    expect(related).not.toContain("product_category_en")
+    expect(related).not.toContain("交易总额（GMV）")
     expect(q3.data?.term_matches).toBeUndefined()
     expect(q3.data?.intent_candidates).toBeUndefined()
     expect(q3.data?.suggested_slots).toBeUndefined()
@@ -200,7 +202,9 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     expect(q6.ok, JSON.stringify(q6)).toBe(true)
     const q6Words = q6.data?.related_words as string[]
     expect(q6Words.length).toBeLessThanOrEqual(100)
-    expect(q6Words).toContain("金额非法值与精度处理")
+    expect(q6Words).toContain("金额")
+    expect(q6Words).toContain("非法")
+    expect(q6Words).not.toContain("金额非法值与精度处理")
   }, 30000)
 
   it("Q1：query_slots 图谱检索命中 Tier1 商品件数，并从 asset_definitions 展开定义证据", async () => {

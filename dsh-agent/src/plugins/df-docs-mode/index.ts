@@ -115,7 +115,7 @@ ${WAREHOUSE_DESIGN_PRINCIPLE_PROMPT}
 
 # 命名与版本契约（违反会被确定性门禁阻断）
 a. 条目编码 = 本体资产 ID 末段：code 必须等于 assetId/proposedId 的 slug（如 olist_m01_gmv、cln_city_normalize、q01_order_pk_unique）；交付对象/验收项/待确认问题同样用 slug 并补 <type>:<域>/<slug>，禁止再用 M01/C01/D01 这类展示短码。
-b. 物理表名 = {分层}_{业务描述}_{实体}[_{周期}]：第 1 段必须等于分层码，整体至少 3 段；周期取 d/h/w/m/y/r/f，dwd/dws/ads 必须有周期，dim 可省；ods 保留源表名。
+b. 物理表名 = {分层}_{业务域}_{维度}_{指标主题}[_{周期}]：第 1 段必须等于分层码，第 2 段为业务域（如 olist），之后必须同时包含维度段（如 cust_region，表达分析粒度/维度）与指标主题段（如 order_delivery_review，表达核心业务过程/指标族）；dwd/dws/ads 整体至少 5 段并带周期（d/h/w/m/y/r/f），dim 可省周期（至少 3 段）；ods 保留源表名。示例：dws_olist_cust_region_order_delivery_review_d（dws + olist + cust_region + order_delivery_review + d）。
 c. 升版纪律：指标必填 caliberVersion、清洗必填 cleaningVersion（vN / vN.M）；口径（含逻辑表达式/过滤谓词/时间绑定）或清洗元数据变化时版本必须递增，清洗升到 v2 及以上必填 predecessorCleaning。
 d. 粒度书写：指标与交付对象的设计行粒度 grain 必填；一律写成「维度1 × 维度2」，分隔符只能是 ×（不接受 , 、 /）；每个原子是纯维度词（2~24 字中文/字母数字/下划线），不带括号注解与主键说明；行粒度/实体粒度写成单个原子（如 订单商品行、客户）；顺序不校验。另：指标必须单独填写 fields.metricGrain 作为本体业务统计粒度（只能取 订单商品行/订单/自然人客户/评价/支付/卖家），不得把「维度1 × 维度2」写入 metricGrain，也不得把 metricGrain 当设计 grain。
 

@@ -262,6 +262,18 @@ describe("preflight 命名/表/库/DDL 契约", () => {
     expect(preflightDesignDocModel(noCycle, context).issues.some(item => item.code === "table-name-missing-cycle")).toBe(true)
   })
 
+  it("dwd/dws/ads 表名须同时包含维度段与指标主题段（至少 5 段）", () => {
+    const missingParts = closureModel()
+    missingParts.design!.tableMappings[0]!.table = "ads_olist_sales_d"
+    expect(preflightDesignDocModel(missingParts, context).issues.some(item => item.code === "table-name-missing-dimension-or-metric")).toBe(true)
+
+    const valid = closureModel()
+    valid.design!.tableMappings[0]!.table = "ads_olist_cust_region_order_delivery_review_d"
+    const codes = preflightDesignDocModel(valid, context).issues.map(item => item.code)
+    expect(codes).not.toContain("table-name-missing-dimension-or-metric")
+    expect(codes).not.toContain("table-name-shape")
+  })
+
   it("物理表 database 缺失/写错与来源表库名不规范阻断", () => {
     const missingDb = closureModel()
     delete missingDb.design!.tableMappings[0]!.database

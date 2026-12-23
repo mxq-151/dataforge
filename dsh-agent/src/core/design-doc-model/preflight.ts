@@ -571,8 +571,9 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     }
   }
 
-  // 契约：表名 = {分层}_{业务描述}_{实体}[_{周期}]，周期 ∈ {d,h,w,m,y,r,f}；ods 保留源表名。
+  // 契约：表名 = {分层}_{业务域}_{维度}_{指标主题}[_{周期}]，周期 ∈ {d,h,w,m,y,r,f}；ods 保留源表名。
   const REFRESH_CYCLES = new Set(['d', 'h', 'w', 'm', 'y', 'r', 'f'])
+  const DIMENSION_METRIC_LAYERS = new Set(['dwd', 'dws', 'ads'])
   for (const mapping of mappings) {
     if (mapping.layer === 'ods') continue
     const name = String(mapping.table)
@@ -588,12 +589,15 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
       report('table-name-layer-mismatch', `物理表 ${name} 的层前缀与映射层 ${mapping.layer} 不一致`)
     }
     if (segments.length < 3) {
-      report('table-name-shape', `物理表 ${name} 不符合 {分层}_{业务描述}_{实体}[_{周期}]：段数不足 3`)
+      report('table-name-shape', `物理表 ${name} 不符合 {分层}_{业务域}_{维度}_{指标主题}[_{周期}]：段数不足 3`)
       continue
     }
     const hasCycle = segments.length >= 4 && REFRESH_CYCLES.has(segments[segments.length - 1]!)
     if (!hasCycle && mapping.layer !== 'dim') {
       report('table-name-missing-cycle', `物理表 ${name} 缺少周期段（dwd/dws/ads 必须以 d/h/w/m/y/r/f 结尾）`)
+    }
+    if (DIMENSION_METRIC_LAYERS.has(mapping.layer) && segments.length < 5) {
+      report('table-name-missing-dimension-or-metric', `物理表 ${name} 不符合 {分层}_{业务域}_{维度}_{指标主题}[_{周期}]：缺少维度段或指标主题段（dwd/dws/ads 至少 5 段）`)
     }
   }
 
