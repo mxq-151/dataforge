@@ -437,6 +437,18 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("若发现总量与子集矛盾，先补执行一条核对 SQL")
   })
 
+  it("要求按 ADS → DWS → DIM → DWD → ODS 的顺序优先选用数据层，且不得为高层牺牲业务口径", () => {
+    const prompt = host.promptSections.map(section => section.text).join("\n")
+    expect(prompt).toContain("# 数仓分层选用优先级（硬性）")
+    expect(prompt).toContain("ADS → DWS → DIM → DWD → ODS")
+    expect(prompt).toContain("优先使用更高层、更贴近最终结果的数据")
+    expect(prompt).toContain("不得跳过高层直接查询 DWD/ODS")
+    expect(prompt).toContain("不得为了使用更高层而省略业务限定词")
+    expect(prompt).toContain("必须回退到能满足需求的下一层")
+    expect(prompt).toContain("hits[].chain[].layer")
+    expect(prompt).toContain("physical_plans")
+  })
+
   it("面向用户表达：禁止把内部错误码/工具名/技术细节写进回答，结论段只写业务语言", () => {
     const prompt = host.promptSections.map(section => section.text).join("\n")
     expect(prompt).toContain("# 面向用户的表达（硬性）")
