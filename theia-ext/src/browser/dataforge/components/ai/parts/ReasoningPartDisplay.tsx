@@ -14,36 +14,24 @@ import ToolIcon from './ToolIcon';
 import type { ReasoningPart, AssistantMessage } from '../../../types/agent-backend';
 import type { MessagePartProps } from './ToolPartDisplay';
 import CollapsibleHeader from './CollapsibleHeader';
+import { reasoningPreview } from './reasoningPreview';
+import { isReasoningStreaming } from './reasoningActivity';
 
 const REMARK_PLUGINS = [remarkGfm];
 const NOOP_UNSUBSCRIBE = () => undefined;
 
-function cleanLine(value: string): string {
-  return value
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[*_~#]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function reasoningPreview(text: string, streaming: boolean): string {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n').map(cleanLine).filter(Boolean);
-  if (lines.length === 0) return '';
-  // 流式时优先展示最近完成的一行，避免半句话长时间停留在标题中。
-  const candidate = streaming && lines.length > 1 ? lines[lines.length - 2] : lines[lines.length - 1];
-  return (candidate ?? '').slice(0, 260);
-}
-
-const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message }) => {
+const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message, turnParts }) => {
   const reasoningPart = part as ReasoningPart;
   const { readPartText, subscribePartText } = usePartsData();
   const [expanded, setExpanded] = useState(false);
 
+  // 按分段判断运行状态：同一轮里已被后续工具调用/正文/下一段思考推进过的思考段
+  // 视为已完成，不再随整条消息未结束而一直显示“正在思考”。
   const streaming = useMemo(() => {
     if (message.role !== 'assistant') return false;
-    return typeof (message as AssistantMessage).time.completed !== 'number';
-  }, [message]);
+    const messageCompleted = typeof (message as AssistantMessage).time.completed === 'number';
+    return isReasoningStreaming(reasoningPart.id, message.id, turnParts, messageCompleted);
+  }, [message, reasoningPart.id, turnParts]);
 
   const streamID = reasoningPart.id;
   const subscribe = useCallback(
@@ -58,7 +46,9 @@ const ReasoningPartDisplay: React.FC<MessagePartProps> = ({ part, message }) => 
   const preview = useMemo(() => reasoningPreview(text, streaming), [text, streaming]);
   const label = streaming ? '正在思考' : '思考';
 
-  if (!text) return null;
+  // 流式刚开始（首个 delta 尚未到达）文本为空，也要先把这一行显示出来，
+  // 否则模型思考期间界面没有任何运行中的行，看起来像智能体没在工作。
+  if (!text && !streaming) return null;
 
   return (
     <div

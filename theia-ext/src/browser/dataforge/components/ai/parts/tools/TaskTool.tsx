@@ -108,7 +108,9 @@ const SubagentTranscript: React.FC<SubagentTranscriptProps> = ({ sessionID, runn
           <div className="ai-panel__subagent-transcript-message" key={entry.info.id}>
             {parts.map(part => {
               if (part.type === 'text') return <TextPartDisplay key={part.id} part={part} message={entry.info} />;
-              if (part.type === 'reasoning') return <ReasoningPartDisplay key={part.id} part={part} message={entry.info} />;
+              if (part.type === 'reasoning') {
+                return <ReasoningPartDisplay key={part.id} part={part} message={entry.info} turnParts={entry.parts} />;
+              }
               const state = toolState(part);
               const Renderer = ToolRegistry.render((part as ToolPart).tool) ?? GenericTool;
               return (

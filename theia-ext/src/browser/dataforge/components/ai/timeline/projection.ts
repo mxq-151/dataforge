@@ -22,9 +22,10 @@ import {
   rowEquals,
   type TimelineRow as TimelineRowType,
   type SummaryDiff,
-  type PartRef,
-  type PartGroup
-} from './rows';
+    type PartRef,
+    type PartGroup
+  } from './rows';
+import { isContentPart } from '../parts/reasoningActivity';
 
 // PartRef / PartGroup 已迁至 rows.ts（消除两文件的循环依赖），此处 re-export 保持兼容
 export type { PartRef, PartGroup };
@@ -107,6 +108,73 @@ export function renderable(part: Part, showReasoningSummaries = true): boolean {
   return part.type === 'compaction';
 }
 
+/**
+ * 流式刚开始的思考段：后端已创建 reasoning part（part.updated 的空文本），
+ * 但首个 delta 尚未到达。此时也要生成思考行显示“正在思考”，否则模型思考期间
+ * 界面没有任何运行中的行，看起来像智能体没在工作。
+ * 只放行：消息未完成、思考文本为空、且是该消息最后一个内容 part 的 reasoning。
+ */
+function isPendingReasoning(
+  part: Part,
+  message: AssistantMessage,
+  messageParts: Part[],
+  showReasoning: boolean
+): boolean {
+  if (!showReasoning || part.type !== 'reasoning') return false;
+  if (((part as { text?: string }).text ?? '').trim()) return false;
+  if (typeof message.time?.completed === 'number') return false;
+  const index = messageParts.indexOf(part);
+  if (index < 0) return false;
+  for (let i = index + 1; i < messageParts.length; i += 1) {
+    if (isContentPart(messageParts[i])) return false;
+  }
+  return true;
+}
+
+/**
+ * 是否需要在时间线末尾补一行“正在思考”占位。
+ *
+ * 引擎按 committed 消息整段下发内容：一步思考/工具结束到下一步思考提交之间，
+ * 时间线上最后一行是已完成的工具或思考，没有任何正在运行的行。此时补一行
+ * “正在思考”，避免看起来像智能体没在工作。已有运行中的工具行、思考行
+ * （含空文本占位）或正文输出时不重复显示。
+ */
+function needsThinkingRow(
+  assistantMessages: AssistantMessage[],
+  getMessageParts: (messageID: string) => Part[],
+  showReasoning: boolean
+): boolean {
+  const active = [...assistantMessages].reverse().find(message => typeof message.time?.completed !== 'number');
+  if (!active) return true;
+
+  const parts = getMessageParts(active.id);
+  for (let i = parts.length - 1; i >= 0; i -= 1) {
+    const part = parts[i];
+    if (part.type === 'tool') {
+      // 子 Agent 内部调用 / todowrite 等不渲染的工具不参与判断
+      if (!renderable(part, showReasoning)) continue;
+      const status = (part as { state?: { status?: string } }).state?.status;
+      // 工具运行中：工具行自身已有运行中提示，不再叠加“正在思考”
+      return status !== 'running' && status !== 'pending';
+    }
+    if (part.type === 'reasoning') {
+      if (!showReasoning) continue;
+      // 最后一段思考已有对应思考行（流式中或空文本占位）→ 行内自带“正在思考”
+      return false;
+    }
+    if (part.type === 'text') {
+      if (!((part as { text?: string }).text ?? '').trim()) continue;
+      return false;
+    }
+    if (part.type === 'file' || part.type === 'compaction') {
+      if (!renderable(part, showReasoning)) continue;
+      return false;
+    }
+    // step-finish / snapshot / patch / retry 等非过程 part 跳过
+  }
+  return true;
+}
+
 // ── constructMessageRows: 将一个 user message turn 展平为行 ────
 
 /** 该 turn 末尾内联展示的内容（执行计划 / 文件变更） */
@@ -147,11 +215,12 @@ export function constructMessageRows(
   const error = assistantMessages.find(m => m.error && m.error.name !== 'MessageAbortedError')?.error;
 
   // 过滤可渲染的 assistant parts
-  const assistantPartRefs = assistantMessages.flatMap((message, messageIndex) =>
-    getMessageParts(message.id)
-      .filter(part => renderable(part, showReasoning))
-      .map(part => ({ messageID: message.id, messageIndex, part }))
-  );
+  const assistantPartRefs = assistantMessages.flatMap((message, messageIndex) => {
+    const messageParts = getMessageParts(message.id);
+    return messageParts
+      .filter(part => renderable(part, showReasoning) || isPendingReasoning(part, message, messageParts, showReasoning))
+      .map(part => ({ messageID: message.id, messageIndex, part }));
+  });
 
   // 分组 assistant parts，interrupted 时在断点处插入 interrupted divider
   const assistantItems: Array<{ type: 'part'; group: PartGroup } | { type: 'interrupted' }> =
@@ -192,14 +261,18 @@ export function constructMessageRows(
     assistantGroupIndex += 1;
   });
 
-  // Thinking 行：活跃 + busy + 无错误
-  if (isActive && status === 'busy' && !error && (showReasoning ? assistantPartRefs.length === 0 : true)) {
-    const heading = assistantMessages
-      .flatMap(message => getMessageParts(message.id))
-      .map(part =>
-        part.type === 'reasoning' && (part as { text: string }).text ? reasoningHeading((part as { text: string }).text) : undefined
-      )
-      .find((value): value is string => !!value);
+  // Thinking 行：活跃 + busy + 无错误，且当前没有正在运行的过程行
+  if (isActive && status === 'busy' && !error && needsThinkingRow(assistantMessages, getMessageParts, showReasoning)) {
+    // 仅在还没有任何可见内容时才附带思考标题；等待下一步时不展示旧标题
+    const heading =
+      assistantPartRefs.length === 0
+        ? assistantMessages
+            .flatMap(message => getMessageParts(message.id))
+            .map(part =>
+              part.type === 'reasoning' && (part as { text: string }).text ? reasoningHeading((part as { text: string }).text) : undefined
+            )
+            .find((value): value is string => !!value)
+        : undefined;
 
     rows.push(TimelineRow.Thinking(userMessage.id, heading));
   }
@@ -288,7 +361,10 @@ function cleanHeading(value: string): string {
   return value
     .replace(/`([^`]+)`/g, '$1')
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/[*_~]+/g, '')
+    .replace(/(?<![\w*])\*\*(?=\S)([\s\S]*?\S)\*\*(?![\w*])/g, '$1')
+    .replace(/(?<![\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, '$1')
+    .replace(/(?<![\w_])_(?=\S)([^_\n]*?\S)_(?![\w_])/g, '$1')
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
     .trim();
 }
 
