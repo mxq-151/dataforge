@@ -6,7 +6,7 @@
  * - 非 2xx 或 envelope.code 非 0 视为失败（ONT_BACKEND_ERROR）。
  */
 import { ErrCodes, ToolFailure } from "../../shared/errors"
-import type { AssetReceipt, EntityCommit, Violation } from "../../shared/model"
+import type { AssetReceipt, EntityCommit } from "../../shared/model"
 
 /** 发布资产 VO 兼容：assetId→entityId，{payload:{payload,relations}}→扁平 payload/relations。 */
 function normalizeEntity(raw: Record<string, unknown>): OntologyEntityVO {
@@ -46,31 +46,6 @@ export interface PublishVersionVO {
   contentHash?: string | null
   schemaRelease?: string | null
   publishedAt?: string | null
-}
-
-export interface SparqlResultVO {
-  kind: "select" | "ask" | string
-  columns: string[]
-  rows: Array<Record<string, string>>
-  booleanValue?: boolean | null
-  truncated: boolean
-}
-
-export interface SparqlQueryRequestVO {
-  query: string
-  publishVersion?: number
-  /** 后端上限 5000；data-agent 默认使用更小值。 */
-  limit?: number
-  /** 后端上限 60000ms。 */
-  timeoutMs?: number
-}
-
-export interface GraphValidationVO {
-  mode?: string | null
-  resultState?: "ok" | "violations" | "unknown" | string
-  violations?: Array<Record<string, unknown>>
-  ruleViolations?: Array<Record<string, unknown>>
-  notCovered?: string[]
 }
 
 export interface OntologyClientOptions {
@@ -1088,23 +1063,7 @@ export class OntologyClient {
     }
   }
 
-  sparql(req: SparqlQueryRequestVO): Promise<OntologyEnvelope<SparqlResultVO>> {
-    return this.requestEnvelope<SparqlResultVO>("/ontology/v2/graph/sparql", {
-      method: "POST",
-      body: {
-        query: req.query,
-        ...(req.publishVersion !== undefined ? { publishVersion: req.publishVersion } : {}),
-        ...(req.limit !== undefined ? { limit: req.limit } : {}),
-        ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
-      },
-    })
-  }
-
   // ── 写面（网关内部；approve/publish 无入口）──────────────────────
-
-  validate(entities: EntityCommit[]): Promise<GraphValidationVO> {
-    return this.request<GraphValidationVO>("/ontology/v2/graph/validation", { method: "POST", body: { mode: "payload", entities } })
-  }
 
   createDraft(input: { entityType: string; assetId: string; payload: Record<string, unknown>; relations?: Record<string, string | string[]>; batchId?: string }): Promise<AssetReceipt> {
     const { entityType, assetId, payload, relations, batchId } = input
@@ -1143,61 +1102,4 @@ export class OntologyClient {
     }
     return out
   }
-
-  /** 引用检查远端兜底：返回实际存在的 entityId 集合。 */
-  async exists(entityIds: string[]): Promise<Set<string>> {
-    if (entityIds.length === 0) return new Set()
-    const out = new Set<string>()
-    const BATCH = 50
-    for (let i = 0; i < entityIds.length; i += BATCH) {
-      const batch = entityIds.slice(i, i + BATCH)
-      try {
-        const res = await this.request<{ exists?: string[]; missing?: string[] }>("/ontology/v2/graph/exists", { method: "POST", body: { entityIds: batch } })
-        for (const id of res.exists ?? []) out.add(id)
-        // 兜底端点不可用时逐个 head 检查由调用方决定；此处吞掉失败按「全部存在」放行（远端校验兜底）
-        if (!res.exists && !res.missing) batch.forEach((id) => out.add(id))
-      } catch {
-        batch.forEach((id) => out.add(id))
-      }
-    }
-    return out
-  }
-
-  /** SPARQL 白名单（00 §6.1：只读 SELECT/ASK），保留 meta 供 data-agent 钉版核验。 */
-  sparqlSafeEnvelope(req: SparqlQueryRequestVO | string): Promise<OntologyEnvelope<SparqlResultVO>> {
-    const normalized = typeof req === "string" ? { query: req } : req
-    const query = normalized.query
-    const trimmed = query.replace(/^\s+|\s+$/g, "")
-    // PREFIX 头之后的查询类型也要检查，不能只看整个字符串开头。
-    const withoutPrefixes = trimmed.replace(/^(?:\s*PREFIX\s+\S+\s+<[^>]*>\s*)+/i, "")
-    const head = withoutPrefixes.slice(0, 32).toUpperCase()
-    if (!/^(SELECT|ASK)\b/.test(head)) {
-      throw new ToolFailure(ErrCodes.ONT_SPARQL_FORBIDDEN, "SPARQL 仅允许 SELECT / ASK 只读查询")
-    }
-    if (/\b(INSERT|DELETE|DROP|LOAD|CLEAR|CREATE|CONSTRUCT|UPDATE|SERVICE|FROM)\b/i.test(withoutPrefixes)) {
-      throw new ToolFailure(ErrCodes.ONT_SPARQL_FORBIDDEN, "SPARQL 查询包含被禁止的更新、SERVICE 或 FROM 关键字")
-    }
-    const limit = normalized.limit === undefined ? undefined : Math.max(1, Math.min(5000, Math.trunc(normalized.limit)))
-    const timeoutMs = normalized.timeoutMs === undefined ? undefined : Math.max(1000, Math.min(60000, Math.trunc(normalized.timeoutMs)))
-    return this.sparql({ ...normalized, limit, timeoutMs })
-  }
-
-  /** 兼容只需要 data 的既有调用方。 */
-  async sparqlSafe(req: SparqlQueryRequestVO | string): Promise<SparqlResultVO> {
-    return (await this.sparqlSafeEnvelope(req)).data
-  }
-}
-
-/** violations 归一化（00 §6.4：{entityId, rule, level, message}）。 */
-export function normalizeViolations(vo: GraphValidationVO): Violation[] {
-  const raw = vo.violations ?? vo.ruleViolations ?? []
-  return raw.map((v) => {
-    const severity = String(v["severity"] ?? v["level"] ?? "error").toLowerCase()
-    return {
-      entityId: String(v["entityId"] ?? v["focusNode"] ?? v["assetId"] ?? ""),
-      rule: String(v["rule"] ?? v["ruleCode"] ?? v["constraint"] ?? "unknown"),
-      level: severity === "warn" || severity === "warning" || severity === "info" ? "warn" : "error",
-      message: String(v["message"] ?? v["detail"] ?? JSON.stringify(v)),
-    }
-  })
 }

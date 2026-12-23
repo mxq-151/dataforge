@@ -26,14 +26,10 @@ export const ErrCodes = {
   ONT_403_ROLE: "ONT_403_ROLE",
   /** 文档块 schemaVersion ≠ 当前 release。 */
   ONT_SCHEMA_DRIFT: "ONT_SCHEMA_DRIFT",
-  /** 前置条件不满足（如 validate 存在 error 时拒绝建草稿）。 */
-  ONT_PRECONDITION: "ONT_PRECONDITION",
   /** code 任务包内存在 stale 实体。 */
   ONT_ENTITY_STALE: "ONT_ENTITY_STALE",
   /** 远端请求失败（网络/非预期状态码）。 */
   ONT_BACKEND_ERROR: "ONT_BACKEND_ERROR",
-  /** SPARQL 白名单拦截（非 SELECT/ASK 或非法图名）。 */
-  ONT_SPARQL_FORBIDDEN: "ONT_SPARQL_FORBIDDEN",
   /** SQL 本体守卫拒绝执行（409 通道，issues 与 validate 同构）。 */
   E_SQL_ONTOLOGY_BLOCKED: "E_SQL_ONTOLOGY_BLOCKED",
   /** 同一会话连续自动修复/流程轮次达到上限，交还用户（§8.4）。 */
@@ -48,8 +44,6 @@ export const ErrCodes = {
   E_SQL_GUARD_UNAVAILABLE: "E_SQL_GUARD_UNAVAILABLE",
 
   // ── protocol compiler ────────────────────────────────────────
-  /** 抽取产物 schema 校验失败（带块内行号定位）。 */
-  PC_SCHEMA_INVALID: "PC_SCHEMA_INVALID",
   /** 本地语义校验失败（formula / 引用完整性）。 */
   PC_SEMANTIC_INVALID: "PC_SEMANTIC_INVALID",
   /** 引用了不存在的实体（幻觉实体）。 */

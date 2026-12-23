@@ -1,14 +1,12 @@
-/** df-ontology-gateway 插件壳：OntologyGatewayService + ontology.* 工具（00 §6、§10）。
+/** df-ontology-gateway 插件壳：OntologyGateway + ontology.* 只读工具（00 §6、§10）。
  *
- * 权限双保险（00 §11）：工具层按 agent 模式白名单暴露——validate 仅在 docs 模式
- * agent 注册（when 条件）；code 模式只有只读面 + 复合工具。agent 不自动写入本体，
- * 草稿/机器资产写入只由用户在 Theia 右键「回写本体」后执行；approve/publish 无模型入口。
+ * 权限双保险（00 §11）：工具层按 agent 模式白名单暴露只读面与复合工具；
+ * agent 不自动写入本体，草稿/机器资产写入只由用户在 Theia 右键「回写本体」后执行；
+ * approve/publish 无模型入口。
  */
 import { OntologyClient } from "../../core/gateway/client"
 import { lineageOf, metricDevKit, qualityKit, tableSchema } from "../../core/gateway/composite"
-import { checkReferences, validateOrchestrated } from "../../core/gateway/orchestrate"
-import type { EntityCommit } from "../../shared/model"
-import { arrayOf, bool, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
+import { bool, defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import { EventLog } from "../../sdk/event-log"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { sessionGateway, sessionStore } from "../../runtime/session-runtime"
@@ -52,13 +50,6 @@ function buildTools(service: OntologyGateway) {
       concurrencySafe: true,
       execute: async (args) => ok(await client.publishedAssets(args)),
     }),
-    defineTool<{ query: string }>({
-      name: "ontology_sparql",
-      description: "只读 SPARQL（SELECT/ASK，发布投影图；写操作被白名单拦截）",
-      parameters: objSchema({ query: str }, ["query"]),
-      concurrencySafe: true,
-      execute: async (args) => ok(await client.sparqlSafe(args.query)),
-    }),
     // ── 复合工具（code 模式聚合展开，02 §3.1）─────────────────────
     defineTool<{ metricId: string; publishVersion?: number }>({
       name: "ontology_metricDevKit",
@@ -90,20 +81,7 @@ function buildTools(service: OntologyGateway) {
     }),
   ]
 
-  const writeTools = [
-    defineTool<{ entities: EntityCommit[] }>({
-      name: "ontology_validate",
-      description: "建议性校验：拓扑排序后单次批量 validation，违规带 entityId→blockId→docLine 定位；不写入本体",
-      parameters: objSchema({ entities: arrayOf({ type: "object" }) }, ["entities"]),
-      execute: async (args) => {
-        const refs = await checkReferences(service.store, client, args.entities, service.cacheDir)
-        const outcome = await validateOrchestrated(service.store, client, args.entities)
-        return ok({ ...outcome, missingReferences: refs })
-      },
-    }),
-  ]
-
-  return { readTools, writeTools }
+  return readTools
 }
 
 export interface OntologyGateway {
@@ -111,7 +89,6 @@ export interface OntologyGateway {
   store: import("../../core/vds/store").VdsStore
   ctx: DshContext
   log: EventLog
-  cacheDir: string
   publishVersion?: number
 }
 
@@ -125,12 +102,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   if (typeof ctx.provide === "function") ctx.provide("ontology", service)
   else (ctx as Record<string, unknown>).ontology = service
 
-  const { readTools, writeTools } = buildTools(service)
-  // data-agent 只使用 data_search_ontology / validate / run 三件套；
-  // 通用 ontology_* 面向 docs/code 开发轮次，避免绕过会话钉版读取其它发布版。
-  registerTools(ctx, readTools, { requiresMode: "non-data" })
-  // 写面仅 docs 模式 agent 可见（code 模式物理无写面工具）
-  registerTools(ctx, writeTools, { requiresMode: "docs" })
+  registerTools(ctx, buildTools(service), { requiresMode: "non-data" })
 }
 
 function ok(data: unknown) {

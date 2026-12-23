@@ -241,13 +241,11 @@ export function sessionGateway(config?: Record<string, unknown>): import("../plu
     store: staticStore,
     ctx: eventContext,
     log: staticLog,
-    cacheDir: ".ontology-cache",
     publishVersion: undefined,
   } as unknown as import("../plugins/df-ontology-gateway").OntologyGateway
   Object.defineProperties(gateway, {
     store: { configurable: true, enumerable: true, get() { return runtimeFor(config).store } },
     log: { configurable: true, enumerable: true, get() { return runtimeFor(config).log } },
-    cacheDir: { configurable: true, enumerable: true, get() { return runtimeFor(config).layout.ontologyCache } },
     publishVersion: { configurable: true, enumerable: true, get() { return runtimeFor(config).publishVersion } },
   })
   return gateway

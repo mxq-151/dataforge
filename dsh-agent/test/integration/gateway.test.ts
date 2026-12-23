@@ -1,11 +1,11 @@
-/** 网关编排集成测试：mock /api/ontology/v2/* server，验证校验编排、草稿/直提分路、回执锚定。 */
+/** 网关编排集成测试：mock /api/ontology/v2/* server，验证草稿/直提分路、回执锚定。 */
 import fs from "node:fs"
 import nodeHttp from "node:http"
 import os from "node:os"
 import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
-import { OntologyClient, normalizeViolations } from "../../src/core/gateway/client"
-import { assertSubmittable, checkReferences, submitOrchestrated, validateOrchestrated } from "../../src/core/gateway/orchestrate"
+import { OntologyClient } from "../../src/core/gateway/client"
+import { submitOrchestrated } from "../../src/core/gateway/orchestrate"
 import { VdsStore } from "../../src/core/vds/store"
 import type { EntityCommit } from "../../src/shared/model"
 import { workspaceLayout } from "../../src/sdk/workspace"
@@ -47,23 +47,12 @@ beforeAll(async () => {
     calls: [],
     respond({ method, path, body }) {
       const env = (data: unknown) => ({ status: 200, body: { code: 0, message: "ok", data } })
-      if (path === "/api/ontology/v2/graph/validation") {
-        const entities = (body as { entities: EntityCommit[] }).entities
-        const violations = entities
-          .filter((e) => e.entityType === "Metric" && !(e.payload as Record<string, unknown>)["additivity"])
-          .map((e) => ({ entityId: e.entityId, rule: "R-M14", severity: "error", message: "additivity 必填" }))
-        return env({ resultState: violations.length > 0 ? "violations" : "ok", violations })
-      }
       if (path === "/api/ontology/v2/assets/drafts") {
         return env({ assetId: (body as { assetId: string }).assetId, assetVersion: 3, contentHash: "sha256:draft" })
       }
       if (path === "/api/ontology/v2/assets/commit") {
         const request = body as { assetId: string; entityType: string; content: unknown; batchId?: string }
         return env({ assetId: request.assetId, assetVersion: 1, contentHash: "sha256:c" })
-      }
-      if (path === "/api/ontology/v2/graph/exists") {
-        const ids = (body as { entityIds: string[] }).entityIds
-        return env({ exists: ids.filter((id) => id !== "cleanver_x_v1") })
       }
       if (method === "GET" && path.startsWith("/api/ontology/v2/assets/detail")) return env({ entityId: "metric_gmv", entityType: "Metric", payload: {} })
       return { status: 404, body: { code: 404, message: "not found" } }
@@ -109,41 +98,7 @@ const metric: EntityCommit = {
   relations: { usesCleaning: ["cleanver_x_v1"] },
 }
 
-describe("校验编排", () => {
-  it("单次批量 validation + 违规本地定位（entityId → blockId → docLine）", async () => {
-    const client = new OntologyClient({ apiHost: baseUrl })
-    const bad = { ...metric, payload: { name: "GMV", computation: { kind: "agg", fn: "sum", fromField: ["dwd_order/pay_amt"] } } }
-    const outcome = await validateOrchestrated(store, client, [bad])
-    expect(outcome.errorCount).toBe(1)
-    const violation = outcome.violations[0]!
-    expect(violation.rule).toBe("R-M14")
-    expect(violation.blockId).toContain("#N5#fence-1")
-    expect(violation.docLine).toBeGreaterThan(0)
-    // 只发了一次 POST validation
-    expect(capture.calls.filter((c) => c.path.includes("graph/validation")).length).toBe(1)
-  })
-
-  it("normalizeViolations 归一化 severity", () => {
-    const vs = normalizeViolations({ violations: [{ entityId: "e", rule: "r", severity: "warning", message: "w" }] })
-    expect(vs[0]?.level).toBe("warn")
-  })
-})
-
-describe("引用完整性", () => {
-  it("本地锚定未命中 → 远端 exists 兜底 → 缺失清单", async () => {
-    const client = new OntologyClient({ apiHost: baseUrl })
-    const missing = await checkReferences(store, client, [metric], path.join(root, ".ontology-cache"))
-    expect(missing).toEqual([{ entityId: "metric_gmv", ref: "cleanver_x_v1", source: "remote-missing" }])
-  })
-})
-
 describe("提交编排", () => {
-  it("error 未清零拒绝（ONT_PRECONDITION）", async () => {
-    const client = new OntologyClient({ apiHost: baseUrl })
-    const outcome = await validateOrchestrated(store, client, [{ ...metric, payload: {} }])
-    expect(() => assertSubmittable(outcome)).toThrowError(/error 级违规/)
-  })
-
   it("分路：Metric → drafts；SourceEntity/SourceField → commit；回执写回锚定", async () => {
     const client = new OntologyClient({ apiHost: baseUrl })
     const entities: EntityCommit[] = [

@@ -1,11 +1,9 @@
-/** 校验/提交编排（00 §6.4–§6.6）：拓扑排序 → 批量校验 → 违规定位 → 草稿/直提分路 → 回执锚定。 */
-import path from "node:path"
+/** 提交编排（00 §6.5/§6.6）：拓扑排序 → 草稿/直提分路 → 回执锚定。 */
 import { ErrCodes, ToolFailure } from "../../shared/errors"
-import { listWorkspaceFiles } from "../../shared/workspace-paths"
-import type { AssetReceipt, EntityCommit, Violation } from "../../shared/model"
+import type { AssetReceipt, EntityCommit } from "../../shared/model"
 import type { VdsStore } from "../vds/store"
 import type { EntityAnchorRecord } from "../vds/index-store"
-import { OntologyClient, normalizeViolations } from "./client"
+import { OntologyClient } from "./client"
 
 /** 依赖序（00 §6.4 拓扑排序）。 */
 const TOPO_ORDER = [
@@ -34,88 +32,10 @@ export function topoSort(entities: EntityCommit[]): EntityCommit[] {
   return [...entities].sort((a, b) => (rank.get(a.entityType) ?? 999) - (rank.get(b.entityType) ?? 999))
 }
 
-/** 本地定位：entityId → blockId → 文档行区间（entity_anchor 索引）。 */
-function localize(store: VdsStore, violation: Violation): Violation {
-  const anchor = store.anchors({ entityId: violation.entityId })[0]
-  if (!anchor) return violation
-  try {
-    const { block } = store.resolveBlock(anchor.blockId)
-    return { ...violation, blockId: anchor.blockId, docLine: block.lineStart }
-  } catch {
-    return { ...violation, blockId: anchor.blockId }
-  }
-}
-
-export interface ValidateOutcome {
-  resultState: string
-  violations: Violation[]
-  errorCount: number
-  warnCount: number
-}
-
-/** 校验编排：单次 POST validation（全部实体一起送）+ 违规清单本地定位。 */
-export async function validateOrchestrated(store: VdsStore, client: OntologyClient, entities: EntityCommit[]): Promise<ValidateOutcome> {
-  if (entities.length === 0) return { resultState: "ok", violations: [], errorCount: 0, warnCount: 0 }
-  const vo = await client.validate(topoSort(entities))
-  const violations = normalizeViolations(vo).map((v) => localize(store, v))
-  const errorCount = violations.filter((v) => v.level === "error").length
-  return {
-    resultState: vo.resultState ?? (errorCount > 0 ? "violations" : "ok"),
-    violations,
-    errorCount,
-    warnCount: violations.length - errorCount,
-  }
-}
-
-/** 本地引用完整性：entity_anchor ∪ .ontology-cache，缺失时远端 exists 兜底（00 §7.1 ④）。 */
-export async function checkReferences(
-  store: VdsStore,
-  client: OntologyClient,
-  entities: EntityCommit[],
-  cacheDir: string,
-): Promise<Array<{ entityId: string; ref: string; source: string }>> {
-  const known = new Set<string>(entities.map((e) => e.entityId))
-  for (const anchor of store.anchors()) known.add(anchor.entityId)
-  // .ontology-cache 实例缓存；拒绝符号链接/越界目录。
-  try {
-    const root = path.dirname(path.resolve(cacheDir))
-    for (const file of listWorkspaceFiles(root, ".ontology-cache")) known.add(path.basename(file))
-  } catch (error) {
-    if ((error as { code?: string }).code === "E_PATH_ESCAPE" || (error as { code?: string }).code === "E_PATH_INVALID") throw error
-    // 缓存目录不存在则跳过。
-  }
-  const missing: Array<{ entityId: string; ref: string; source: string }> = []
-  const refs: Array<{ entityId: string; ref: string }> = []
-  for (const entity of entities) {
-    for (const targets of Object.values(entity.relations ?? {})) {
-      for (const t of Array.isArray(targets) ? targets : [targets]) {
-        if (!known.has(t)) refs.push({ entityId: entity.entityId, ref: t })
-      }
-    }
-  }
-  if (refs.length === 0) return missing
-  const remote = await client.exists([...new Set(refs.map((r) => r.ref))])
-  for (const { entityId, ref } of refs) {
-    if (!remote.has(ref)) missing.push({ entityId, ref, source: "remote-missing" })
-  }
-  return missing
-}
-
-// ── 提交编排（00 §6.5/§6.6 覆盖矩阵）───────────────────────────────
-
 export interface SubmitOutcome {
   drafts: Array<AssetReceipt & { entityId: string; entityType: string }>
   committed: Array<AssetReceipt & { entityId: string; entityType: string }>
   failed: Array<{ entityId: string; error: { code: string; message: string } }>
-}
-
-/** 提交前提：error 违规清零（warn 按 01 §8 处置矩阵由 agent 决定）。 */
-export function assertSubmittable(validation: ValidateOutcome): void {
-  if (validation.errorCount > 0) {
-    throw new ToolFailure(ErrCodes.ONT_PRECONDITION, `存在 ${validation.errorCount} 个 error 级违规，须先进入修正循环清零`, {
-      details: { violations: validation.violations.filter((v) => v.level === "error") },
-    })
-  }
 }
 
 /**

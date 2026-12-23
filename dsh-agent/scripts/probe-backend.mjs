@@ -14,7 +14,6 @@ const ENDPOINTS = [
   "/api/ontology/v2/assets?offset=0&limit=2",
   "/api/ontology/v2/assets/published?entityType=Metric&offset=0&limit=2",
   "/api/ontology/v2/releases/precheck",
-  "/api/ontology/v2/graph/validation",
 ]
 
 function shape(value, depth = 0) {
