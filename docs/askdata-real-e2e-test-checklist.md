@@ -7,7 +7,7 @@
 
 - [x] 后端容器 `dataforge-allinone` 运行中，`http://localhost:8082` 可达
 - [x] 已完成登录鉴权（`POST /api/system/auth/login`，SM2/SM4；`admin`）
-- [x] 发布版 `publish_version=2`；`/ontology/v2/ask-data/index/status` 显示 metric 23 / field 335 / table 31 / rule 39 均为 `READY`，BM25 428 chunks
+- [x] 发布版 `publish_version=2`；`/asset-contract/ask-data/index/status` 显示 metric 23 / field 335 / table 31 / rule 39 均为 `READY`，BM25 428 chunks
 - [x] 会话上下文数据源：`{ id: 2, name: "kyuubi_datasource", engineType: "hive" }`
 - [x] `askdata.ontology-constrained.strict-metric-gate=true`（严格模式）；`askdata.query-slots.require=true`
 

@@ -41,7 +41,7 @@
 | data-agent 插件 | `dsh-agent/src/plugins/df-data-mode/index.ts` | 系统提示、工具注册、钉版、轮次状态、来源门禁、结果信封 |
 | 受控图模板 | `dsh-agent/src/plugins/df-data-mode/graph-templates.ts` | 将三种图核查需求编译为固定 SPARQL 模板 |
 | 后端网关客户端 | `dsh-agent/src/core/gateway/client.ts` | 调用本体检索、推理、图查询、SQL 校验、意图分析和执行接口 |
-| 推理 Controller | `dataforge-server/.../web/controller/reasoning/ReasoningController.java` | `GET /ontology/v2/reasoning/capabilities`、`POST /ontology/v2/reasoning/inferences` |
+| 推理 Controller | `dataforge-server/.../web/controller/reasoning/ReasoningController.java` | `GET /asset-contract/reasoning/capabilities`、`POST /asset-contract/reasoning/inferences` |
 | 推理服务 | `dataforge-server/.../reasoning/ReasoningService.java` | 参数校验、上下限、版本解析、图可读检查、结果 VO 和 meta |
 | 意图枚举 | `dataforge-server/.../reasoning/ReasoningIntent.java` | 七种封闭意图及方向语义 |
 | Jena 引擎 | `dataforge-server/.../reasoning/tdb2/JenaTdb2ReasoningEngine.java` | 按发布版装载 schema/实体/关系/业务 Schema，执行具体意图 |
@@ -537,7 +537,7 @@ Jena 依次核查：
 登记 unsupported 后，当前轮每次只读 `data_validate_sql` / `data_run_sql` 都会调用：
 
 ```http
-POST /ontology/v2/sql/analyze-intent
+POST /asset-contract/sql/analyze-intent
 ```
 
 请求包含：
@@ -589,7 +589,7 @@ POST /ontology/v2/sql/analyze-intent
 `data_validate_sql` 调用：
 
 ```http
-POST /ontology/v2/sql/validate
+POST /asset-contract/sql/validate
 ```
 
 请求主要字段：
@@ -761,7 +761,7 @@ GET http://127.0.0.1:4098/agent/sessions/{sessionId}/messages?limit=100
 
 tools 在每次 `data_validate_sql`/`data_run_sql` 的 `analyze-intent` 之前懒加载同步闭环绑定：
 
-1. `POST /ontology/v2/sqlguard/sessions`：每个 turn 创建服务端查询会话（固定 `turnId/publishVersion/datasource`，`sessionId` 取 DataForge 会话 ID），后续同一 turn 复用 `sessionContextId`；换 turn、换版或换数据源会重建。
+1. `POST /asset-contract/sqlguard/sessions`：每个 turn 创建服务端查询会话（固定 `turnId/publishVersion/datasource`，`sessionId` 取 DataForge 会话 ID），后续同一 turn 复用 `sessionContextId`；换 turn、换版或换数据源会重建。
 2. `POST /sessions/{contextId}/objectives` + `/objectives/{id}/transitions`：把本地跨轮目标按用户原话证据登记为 candidate，并按本地核查状态（`definition_found/unchecked/partial/unknown/unsupported/suspended/source_complete`）沿服务端状态机同步修订；挂起目标先推进到挂起前状态再置 `suspended`，保留 `gateStatus` 供显式引用检查。
 3. 用户确认证据：在进入 `source_complete` 以及确认计划前，使用已通过 `verifyUserEvidence` 校验的用户原话生成确定性 `confirmationId`，调用 `/objectives/{id}/confirmations` 写入服务端 `user_confirmed` 记录；Agent 不自行编造确认记录或修改用户原话。
 4. 计划：按目标生成最小 semanticPlan（objectiveId/objectiveRevision/publishVersion/metric + 用户原话 origin + 证据引用），`POST /plans/{contextId}` 创建 draft，再用上述确认记录 `POST /plans/{contextId}/{planId}/{version}/confirmations` 绑定精确 `planHash` 确认；同一目标修订复用已确认计划。
@@ -783,14 +783,14 @@ tools 在每次 `data_validate_sql`/`data_run_sql` 的 `analyze-intent` 之前�
 
 `df-data-mode` 已把两项目录级能力注册为 data-agent 工具，均使用会话钉定版本，并在有数据源上下文时复用/幂等创建本轮服务端查询会话（`sessionContextId` 供服务端恢复 active 目标与校验版本/数据源一致性，后续 `data_validate_sql`/`data_run_sql` 复用同一会话）：
 
-- `data_normalize_semantics` → `POST /ontology/v2/semantic/normalize`：只读轻量归一，把 `text`/`terms` 匹配为 Concept、Metric、维度、SemanticBinding、业务域/实体 scope、枚举字面量与资源候选；返回 `ambiguities`、`unknownTerms`、`resourceCandidates`、`complete`，并合并 `meta` 的 `publishVersion`/`currentPublishVersion`/`stale`/warnings。`stale=true` 时返回 `versionNotice` 要求重新检索；`complete=false`、存在歧义或未识别术语时附 `incompleteNotice`/`ambiguityNotice`/`unknownNotice`，明确不得按返回顺序任选或声称全部识别。不创建目标、计划或草稿。
-- `data_recommend_sources` → `POST /ontology/v2/semantic/source-recommendations`：按 `targetConceptId`/`metricId`（也可由 `objectiveId` 或唯一 active 目标推导）与可选 `dimensionConceptIds`/`timeConceptIds`/`filterConceptIds`/`scope` 获取固定版本确定性来源排序，透传 `recommendations`（含 coverageStatus/blockingReasons/warnings/assetVersion/contentHash）、`ambiguities`、`complete`/`truncated`；`ambiguities`/`blockingReasons`/`complete=false` 附 `ambiguityNotice`/`incompleteNotice`，`truncated=true` 附 `truncationNotice`，均明确不得静默选择 rank=1。推荐不表示 `source_complete`，不替代 SQL 预检的逐语句来源组与 Policy 校验。服务端 `SemanticPackageController` 已为其补充 `meta`（`publishVersion/currentPublishVersion/stale/warnings`），工具按 `stale` 输出 `versionNotice`。
-- `data_semantic_package` → `POST /ontology/v2/semantic/packages`：按本会话目标与已确认语义计划生成固定版本裁剪的最小语义包（Concept/Metric/绑定、来源推荐、必需过滤/维度/时间语义/join 路径、Policy、值映射、证据引用、歧义与按需推理审计）。工具先经闭环同步确保本轮会话/目标/确认计划存在，再自动绑定 `sessionContextId` 与单目标已确认计划的 `planId/planVersion/planHash`（模型参数不接受 planId/planHash）；支持 `objectiveIds`（省略取当前 active 目标）、`includeReasoning`、`reasoningIntents`（join-path/value-resolution/class-hierarchy/metric-lineage/impact-analysis）、`maxPerSection`、`depth`、`limit`。`confirmed=false`/`planValid=false` 返回 `planNotice`（仅草稿参考，不能作为执行依据），`truncated=true` 返回 `truncationNotice`，存在歧义返回 `ambiguityNotice`，推理未执行返回 `reasoningNotice`；无 active 目标或未在数据源上下文时失败关闭。
+- `data_normalize_semantics` → `POST /asset-contract/semantic/normalize`：只读轻量归一，把 `text`/`terms` 匹配为 Concept、Metric、维度、SemanticBinding、业务域/实体 scope、枚举字面量与资源候选；返回 `ambiguities`、`unknownTerms`、`resourceCandidates`、`complete`，并合并 `meta` 的 `publishVersion`/`currentPublishVersion`/`stale`/warnings。`stale=true` 时返回 `versionNotice` 要求重新检索；`complete=false`、存在歧义或未识别术语时附 `incompleteNotice`/`ambiguityNotice`/`unknownNotice`，明确不得按返回顺序任选或声称全部识别。不创建目标、计划或草稿。
+- `data_recommend_sources` → `POST /asset-contract/semantic/source-recommendations`：按 `targetConceptId`/`metricId`（也可由 `objectiveId` 或唯一 active 目标推导）与可选 `dimensionConceptIds`/`timeConceptIds`/`filterConceptIds`/`scope` 获取固定版本确定性来源排序，透传 `recommendations`（含 coverageStatus/blockingReasons/warnings/assetVersion/contentHash）、`ambiguities`、`complete`/`truncated`；`ambiguities`/`blockingReasons`/`complete=false` 附 `ambiguityNotice`/`incompleteNotice`，`truncated=true` 附 `truncationNotice`，均明确不得静默选择 rank=1。推荐不表示 `source_complete`，不替代 SQL 预检的逐语句来源组与 Policy 校验。服务端 `SemanticPackageController` 已为其补充 `meta`（`publishVersion/currentPublishVersion/stale/warnings`），工具按 `stale` 输出 `versionNotice`。
+- `data_semantic_package` → `POST /asset-contract/semantic/packages`：按本会话目标与已确认语义计划生成固定版本裁剪的最小语义包（Concept/Metric/绑定、来源推荐、必需过滤/维度/时间语义/join 路径、Policy、值映射、证据引用、歧义与按需推理审计）。工具先经闭环同步确保本轮会话/目标/确认计划存在，再自动绑定 `sessionContextId` 与单目标已确认计划的 `planId/planVersion/planHash`（模型参数不接受 planId/planHash）；支持 `objectiveIds`（省略取当前 active 目标）、`includeReasoning`、`reasoningIntents`（join-path/value-resolution/class-hierarchy/metric-lineage/impact-analysis）、`maxPerSection`、`depth`、`limit`。`confirmed=false`/`planValid=false` 返回 `planNotice`（仅草稿参考，不能作为执行依据），`truncated=true` 返回 `truncationNotice`，存在歧义返回 `ambiguityNotice`，推理未执行返回 `reasoningNotice`；无 active 目标或未在数据源上下文时失败关闭。
 - 三个工具在 `theia-ext` 中分别展示为「语义归一」「来源推荐」「最小语义包」，并已补充图标映射；Prompt 在规划步骤引导按需调用及上述歧义/截断/阻塞约束。
 
 ### 16.5 多轮澄清与 review/clarify 跨轮恢复（本轮补充）
 
-`df-data-mode` 注册 `data_clarification` 工具（`clarification-tools.ts`），对接后端 `POST/GET /ontology/v2/sqlguard/sessions/{contextId}/clarifications`、`GET /clarifications/{id}`、`POST /clarifications/{id}/answers`：
+`df-data-mode` 注册 `data_clarification` 工具（`clarification-tools.ts`），对接后端 `POST/GET /asset-contract/sqlguard/sessions/{contextId}/clarifications`、`GET /clarifications/{id}`、`POST /clarifications/{id}/answers`：
 
 - `action=create`：校验 `sourceType`（normalization/intent/plan/probe/fanout）、`questionCode`、非空且 id 唯一的 `options`（≤20），自动经闭环同步确保本轮会话/目标/确认计划存在，派生目标的 `objectiveId/objectiveRevision` 与已确认计划的 `planId/planVersion/planHash`（模型不能自报这些字段），生成确定性幂等键创建服务端问题；结果保存到跨 turn 的 `pendingClarifications` 并返回解析后的候选与 `nextAction`（不得替用户选择或把第一项当默认答案）。
 - `action=list`：按当前会话与待回答澄清所属历史会话查询服务端问题（默认 `status=open`），合并服务端状态并清理已回答/失效的本地待回答项。
@@ -811,13 +811,13 @@ tools 在每次 `data_validate_sql`/`data_run_sql` 的 `analyze-intent` 之前�
 
 | 步骤 | 工具 | 后端接口 | 说明 |
 |---|---|---|---|
-| 第 1 步 | `data_query_hints(keywords?)` | `POST /api/ontology/v2/ask-data/query-hints` | 从用户问题提取 1~16 个关键词，获取业务语义词典命中的规范业务词 `related_words` 与 warnings（仅业务词典词条及同义扩展，不含字段/表/指标/规则名或字段注释）。 |
+| 第 1 步 | `data_query_hints(keywords?)` | `POST /api/asset-contract/ask-data/query-hints` | 从用户问题提取 1~16 个关键词，获取业务语义词典命中的规范业务词 `related_words` 与 warnings（仅业务词典词条及同义扩展，不含字段/表/指标/规则名或字段注释）。 |
 | 第 2 步 | 模型筛选（无接口） | — | 结合问题语义从 `related_words` 筛选真正相关的业务词，剔除无关/过宽词，保留必要用户原词与限定词，按语义填入第 3 步 `query_slots` 的 `measure/filters/dimensions/time`。 |
-| 第 3 步 | `data_resolve_metrics(query_slots, top_k?)` | `POST /api/ontology/v2/ask-data/search` | 请求体仅 `{query_slots, top_k?, publish_version?}`（不再传 `query`/`keywords`）；`query_slots` 必填（§4.2：`schema_version/measure/filters/time/dimensions/confidence`，不含 `intent`）；服务端只从槽位派生 `keywords.effective`（`source=slots|none`）；请求带钉定 `publish_version`，缺省 `top_k=5`（1–5）。响应为 `askdata-search/v2`：`publish_version/outcome/retrieval/resolution/keywords/warnings/hits/asset_definitions`；检索响应不返回 `physical_plans`（物理计划由第 5 步 `table-context` 的 `metrics[].plans_on_table` 提供）；data-agent 额外输出 `related_tables`（从指标/规则/字段定义、asset_id 与 `hits[].chain` 提取并去重的关联表），并整理 `candidate_metrics[].evidence` / `candidate_cleanings[].evidence`。 |
+| 第 3 步 | `data_resolve_metrics(query_slots, top_k?)` | `POST /api/asset-contract/ask-data/search` | 请求体仅 `{query_slots, top_k?, publish_version?}`（不再传 `query`/`keywords`）；`query_slots` 必填（§4.2：`schema_version/measure/filters/time/dimensions/confidence`，不含 `intent`）；服务端只从槽位派生 `keywords.effective`（`source=slots|none`）；请求带钉定 `publish_version`，缺省 `top_k=5`（1–5）。响应为 `askdata-search/v2`：`publish_version/outcome/retrieval/resolution/keywords/warnings/hits/asset_definitions`；检索响应不返回 `physical_plans`（物理计划由第 5 步 `table-context` 的 `metrics[].plans_on_table` 提供）；data-agent 额外输出 `related_tables`（从指标/规则/字段定义、asset_id 与 `hits[].chain` 提取并去重的关联表），并整理 `candidate_metrics[].evidence` / `candidate_cleanings[].evidence`。 |
 | 第 4 步 | 模型筛选（无接口） | — | 逐个阅读第 3 步返回的指标/清洗规则/字段 `definition`（caliber/definition/computation/time_binding/source_table/from_fields/uses_cleaning/sliceable_by；rule 的 `definition.sql` 与 resolution 绑定；字段 field_name/type/comment/enum_values/constraints/aliases 及所属表），按用户需求筛选资产并确认定义；歧义展示候选请用户选择，无候选澄清。 |
-| 第 5 步 | `data_table_context(tableAssetIds)` | `POST /api/ontology/v2/ask-data/table-context` | 将选定资产关联的表从定义/asset_id/chain/`related_tables` 中提取并去重后读取完整表本体：表元数据与 `layer`、`fields` 字段定义、`metrics` 指标定义与 `plans_on_table`、`cleaning_rules`、`quality_rules`、`lineage`（上下游/血缘边/字段级血缘）；单次 1~10 张、同一轮最多 3 次；`missing_table_ids` 不得当作可用表。 |
+| 第 5 步 | `data_table_context(tableAssetIds)` | `POST /api/asset-contract/ask-data/table-context` | 将选定资产关联的表从定义/asset_id/chain/`related_tables` 中提取并去重后读取完整表本体：表元数据与 `layer`、`fields` 字段定义、`metrics` 指标定义与 `plans_on_table`、`cleaning_rules`、`quality_rules`、`lineage`（上下游/血缘边/字段级血缘）；单次 1~10 张、同一轮最多 3 次；`missing_table_ids` 不得当作可用表。 |
 | 第 6 步 | 模型判断（无接口） | — | 按完整表本体从聚合维度（`plans_on_table.allowed_group_by`）、过滤条件（`query_applicable_filters`/`materialized_filters`/字段枚举约束）、指标定义（来源表/字段/计算式/时间绑定）、清洗规则（`target_field_ids`/`raw_sql`/版本顺序）、字段来源（`fields`/主外键/`lineage`）及质检规则判断表是否满足需求；遵循 ADS→DWS→DIM→DWD→ODS 优先级与「降层证明」选层。 |
-| 第 7 步 | `data_validate_sql(...)` | `POST /api/ontology/v2/sql/validate` | 基于完整表本体与选定资产定义生成只读 SQL 并校验；`Result<ValidateResponse>` 信封（`{code:200,data}`）；失败体 `{code,message,details}` 映射为 `E_SQL_VALIDATION_FAILED` 与受控诊断；不通过先按 `issues`/`suggestion.patch` 修正 SQL 后重新校验（保留本轮候选与表本体），需换资产/表/口径则回第 1~5 步或请用户判断是否改口径。 |
+| 第 7 步 | `data_validate_sql(...)` | `POST /api/asset-contract/sql/validate` | 基于完整表本体与选定资产定义生成只读 SQL 并校验；`Result<ValidateResponse>` 信封（`{code:200,data}`）；失败体 `{code,message,details}` 映射为 `E_SQL_VALIDATION_FAILED` 与受控诊断；不通过先按 `issues`/`suggestion.patch` 修正 SQL 后重新校验（保留本轮候选与表本体），需换资产/表/口径则回第 1~5 步或请用户判断是否改口径。 |
 | 第 8 步 | `data_run_sql(sql)` | `POST /api/development/execution/agent/sql` | 仅允许执行本轮已通过 `data_validate_sql`（PASS/PASS_WITH_WARNINGS）的同一 SQL。 |
 
 ### 17.2 严格模式与槽位解析消费
@@ -835,24 +835,24 @@ tools 在每次 `data_validate_sql`/`data_run_sql` 的 `analyze-intent` 之前�
 ### 17.3 真实后端端到端验证（2026-12-19，`dataforge-allinone` :8082，publish_version=2）
 
 - 登录 `POST /api/system/auth/login`（SM2/SM4 加密，admin/123456）后实测：
-  - `/api/ontology/v2/ask-data/search`：`query_slots` 必填生效（缺省 400 `E_ASKDATA_INVALID_QUERY_SLOTS`）；6 条夹具 Q1/Q2/Q3/Q6 命中（Q1/Q2/Q3 指标 `metric:olist_m10_item_qty` Tier1；Q2 `resolved_time_field=.../order_purchase_date`；Q3 `resolved_dimensions=[.../product_category_en]`；Q6 `resolved_rule=.../cln_amount_invalid_nullify`），Q4/Q5 返回 `denied + E_ASKDATA_NO_EXACT_METRIC`；`keywords_source=slots`、`effective_keywords` 由槽位派生。
-  - `/api/ontology/v2/assets/published?...&publishVersion=2&includePayload=true`：返回 `{assetId, entityType, payload:{payload,relations}}`，归一化后 `payload`/`relations` 正确展开（指标 `usesCleaning/sliceableBy/fromField`）。
-  - `/api/ontology/v2/sql/validate`：返回 `{code:200,data:{verdict,checks,issues,...}}` 信封；未按派生规则日期表达式过滤的 SQL 返回 `REVISE`（`CL_DERIVE_MISMATCH`，expected `date_format(order_purchase_ts,'yyyy-MM-dd')`），按派生规则改写后 `PASS`。
+  - `/api/asset-contract/ask-data/search`：`query_slots` 必填生效（缺省 400 `E_ASKDATA_INVALID_QUERY_SLOTS`）；6 条夹具 Q1/Q2/Q3/Q6 命中（Q1/Q2/Q3 指标 `metric:olist_m10_item_qty` Tier1；Q2 `resolved_time_field=.../order_purchase_date`；Q3 `resolved_dimensions=[.../product_category_en]`；Q6 `resolved_rule=.../cln_amount_invalid_nullify`），Q4/Q5 返回 `denied + E_ASKDATA_NO_EXACT_METRIC`；`keywords_source=slots`、`effective_keywords` 由槽位派生。
+  - `/api/asset-contract/assets/published?...&publishVersion=2&includePayload=true`：返回 `{assetId, entityType, payload:{payload,relations}}`，归一化后 `payload`/`relations` 正确展开（指标 `usesCleaning/sliceableBy/fromField`）。
+  - `/api/asset-contract/sql/validate`：返回 `{code:200,data:{verdict,checks,issues,...}}` 信封；未按派生规则日期表达式过滤的 SQL 返回 `REVISE`（`CL_DERIVE_MISMATCH`，expected `date_format(order_purchase_ts,'yyyy-MM-dd')`），按派生规则改写后 `PASS`。
   - `/api/development/execution/agent/sql`：校验通过后真实执行返回 `status=SUCCESS`、`columns=["item_qty"]`、`rows=[["0"]]`（当前 Hive 表无数据，执行链路正常）。
 - 真实 E2E 用例 `test/smoke/askdata-real-e2e.test.ts` 5 passed（检索证据展开 / Q2 时间 / Q3 标准维度 / Q4 denied / Q6 规则槽 / 校验失败→重检→PASS→执行）；真实联调发现并修复：`relations` 合并进 `evidence`、清洗规则主导时规则槽优先。
 
 ### 17.4 响应契约 v2 适配（2026-12-20）
 
-- 后端 `/api/ontology/v2/ask-data/search` 响应按 `dataforge-server/docs/askdata-search-response-contract-revision.md` 替换为 `askdata-search/v2`：顶层分区为 `publish_version/query/outcome/retrieval/resolution/keywords/warnings/hits/asset_definitions`；`score_detail`、`retrieval_mode`、`lane_stats`、`slot_resolution` 及旧字段全部退役，无兼容层。
+- 后端 `/api/asset-contract/ask-data/search` 响应按 `dataforge-server/docs/askdata-search-response-contract-revision.md` 替换为 `askdata-search/v2`：顶层分区为 `publish_version/query/outcome/retrieval/resolution/keywords/warnings/hits/asset_definitions`；`score_detail`、`retrieval_mode`、`lane_stats`、`slot_resolution` 及旧字段全部退役，无兼容层。
 - data-agent 适配落点：`dsh-agent/src/core/gateway/client.ts` 更新响应 VO 与错误体 `trace_id`；`resolve-tools.ts` 消费 `outcome/retrieval/resolution/keywords/hits` 新结构，`candidate_metrics/candidate_cleanings` 证据改取响应 `asset_definitions`（不再请求 `/assets/published`），`instruction` 按新字段名生成；`state.ts` 快照改存 `outcome`；`index.ts` 系统提示词同步新字段契约；单元/回归/E2E 测试同步更新；`dist/plugins` 与 `resources/dsh-plugins/df-data-mode` 已重建。
 
 ### 17.5 业务术语提示方案演进（2026-12-20）
 
-- 初始实现曾提供 `GET /api/ontology/v2/ask-data/business-terms` 并在 data-agent 初始化时全量注入九类业务术语（3.5~4.2k 字符、响应 9.1KB），术语量大且与当前问题相关性低。
-- 现已按「按问题检索相关术语」方案改为 `POST /api/ontology/v2/ask-data/query-hints`（§17.6）：`business-terms` 接口、`AskDataBusinessTerms/Service`、`AskDataAssetDefinitionService.metricDefinitions`、dsh-agent `business-terms.ts` 与初始化注入逻辑已全部删除；dsh-agent 改为精简常驻提示 + 步骤 0 调用 `data_query_hints(keywords)`。
+- 初始实现曾提供 `GET /api/asset-contract/ask-data/business-terms` 并在 data-agent 初始化时全量注入九类业务术语（3.5~4.2k 字符、响应 9.1KB），术语量大且与当前问题相关性低。
+- 现已按「按问题检索相关术语」方案改为 `POST /api/asset-contract/ask-data/query-hints`（§17.6）：`business-terms` 接口、`AskDataBusinessTerms/Service`、`AskDataAssetDefinitionService.metricDefinitions`、dsh-agent `business-terms.ts` 与初始化注入逻辑已全部删除；dsh-agent 改为精简常驻提示 + 步骤 0 调用 `data_query_hints(keywords)`。
 
 ### 17.6 query-hints 多关键词递进检索相关词汇接口（2026-12-20，2026-12-23 契约变更）
 
-**接口**：`POST /api/ontology/v2/ask-data/query-hints`，请求 `{keywords（必填，1~16 个，单个 ≤64 字符，trim/去空/去重）, publish_version?}`；返回 `{version, publish_version, related_words（字符串数组，最多 100 个）, warnings}`。服务端按「整词匹配 → 单字匹配 → 向量相关检索」三层递进匹配发布版本体，返回检索前的规范词汇（指标名称/清洗规则名称/字段列名）；不调用模型，不返回意图候选、术语匹配明细或建议槽位。关键词为空/超量/超长返回 400 `E_ASKDATA_INVALID_KEYWORDS`；无命中时 `related_words=[]` 并附 `W_ASKDATA_QUERY_HINTS_NO_TERM_MATCH`；scope 拒绝/无发布版/图谱失败时降级返回空词汇并附 warnings。
+**接口**：`POST /api/asset-contract/ask-data/query-hints`，请求 `{keywords（必填，1~16 个，单个 ≤64 字符，trim/去空/去重）, publish_version?}`；返回 `{version, publish_version, related_words（字符串数组，最多 100 个）, warnings}`。服务端按「整词匹配 → 单字匹配 → 向量相关检索」三层递进匹配发布版本体，返回检索前的规范词汇（指标名称/清洗规则名称/字段列名）；不调用模型，不返回意图候选、术语匹配明细或建议槽位。关键词为空/超量/超长返回 400 `E_ASKDATA_INVALID_KEYWORDS`；无命中时 `related_words=[]` 并附 `W_ASKDATA_QUERY_HINTS_NO_TERM_MATCH`；scope 拒绝/无发布版/图谱失败时降级返回空词汇并附 warnings。
 
 **data-agent 对接**：`hint-tools.ts` 的 `data_query_hints(keywords)` 在本地校验并归一关键词（必须是字符串数组，trim、去空、去重，1~16 个，单个 ≤64 code points，不合法返回 `E_ARGS` 且不发请求），转发 `{keywords, publish_version}`（`publish_version` 取会话钉定版本并回写），返回 `related_words`、`warnings` 与下一步约束：`related_words` 仅作生成 `query_slots` 的参考；为空或带 `W_ASKDATA_QUERY_HINTS_NO_TERM_MATCH` 时保留用户原词、不得猜测或编造，继续调用 `data_resolve_metrics`。`client.ts` 更新 `AskDataQueryHintsRequestVO/ResponseVO` 并删除旧术语/意图/槽位 VO；`index.ts` 步骤 0 提示词改为先提取关键词再调用；单测 `gateway-query-hints.test.ts`、`data-hints.test.ts` 与真实 E2E `data_query_hints` 用例同步更新；`dsh-agent/dist` 与 `resources/dsh-plugins` 已重建。

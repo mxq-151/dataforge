@@ -42,7 +42,7 @@
 │ · 规则引擎 R1~R4                                             │
 │ · 数据源：已发布资产（BusinessRelation.payload.evidence /     │
 │   BusinessEntity.attributes[].valueDomain）                  │
-│ · POST /api/ontology/v2/sql/validate                        │
+│ · POST /api/asset-contract/sql/validate                        │
 │ · AbstractBaseExecutionStrategy.checkPermission 内挂 hook    │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -122,7 +122,7 @@ tableId = "table:" + normalize(storageEngine) + "/" + normalize(database) + "/" 
 
 | 事项 | 定稿口径 |
 |---|---|
-| 装载方式 | 走 `GET /api/ontology/v2/assets/published`，按 `entityType` 分页（`BusinessRelation`、`BusinessEntity`、`SourceEntity`），`includePayload=true`，**每页 `limit=100`（端点上限 100），按 `offset` 翻页直到 `total` 取完** |
+| 装载方式 | 走 `GET /api/asset-contract/assets/published`，按 `entityType` 分页（`BusinessRelation`、`BusinessEntity`、`SourceEntity`），`includePayload=true`，**每页 `limit=100`（端点上限 100），按 `offset` 翻页直到 `total` 取完** |
 | **禁止** | 禁止按 assetId 逐个调 `/assets/detail`（未钉版本，且 N+1） |
 | payload 口径 | published 返回的 `payload` 字段是**内容根** `{payload, relations}`（`AssetReadService.parseProjectionPayload`）；消费方必须与 `/assets/detail` 的 `payload`/`relations` 拆分口径一致后再读 `payload.evidence` / `relations.representedBy` |
 | 缓存 key | **`sha256(规范化SQL) + publishVersion + datasource(名称)`**；规范化 SQL = 去注释、折叠空白、统一大小写关键字之外的原文（不做语义改写） |
@@ -237,12 +237,12 @@ R1 的判定分支（互斥，按顺序命中即停）：
 | 前端 / agent | 展示"尚未发布本体，本次未做本体校验"，不得显示为通过 |
 | 判定依据 | `PublishVersionResolver` 在无 SUCCESS 版本时抛 `E_PUBLISH_VERSION_NOT_FOUND`（404）；Guard **捕获该异常**转为上述降级，不向上抛 |
 
-### 4.7 API 契约：`POST /api/ontology/v2/sql/validate`
+### 4.7 API 契约：`POST /api/asset-contract/sql/validate`
 
 **响应信封**统一为 `Result<T>`（`code` / `message` / `data` / `meta`，`meta` 为 null 时不序列化）：
 
 ```
-POST /api/ontology/v2/sql/validate
+POST /api/asset-contract/sql/validate
 请求体:
 {
   "sql": "string",                 // 必填，可多语句
@@ -398,7 +398,7 @@ context.getCodeType() == CodeType.SQL
 
 | 项 | 口径 |
 |---|---|
-| 鉴权 | 与既有 `/api/ontology/v2/**` 一致：`JwtAuthenticationFilter` + `SecurityConfig`；未登录 → `code=401`。不因新增端点放宽任何规则 |
+| 鉴权 | 与既有 `/api/asset-contract/**` 一致：`JwtAuthenticationFilter` + `SecurityConfig`；未登录 → `code=401`。不因新增端点放宽任何规则 |
 | 数据权限 | 平台侧**不做**前置数据权限（与 `AbstractBaseExecutionStrategy` 注释一致：库表读写/列可见性/脱敏统一由 Ranger 在引擎侧处理）。本端点只做语义校验，不返回任何行数据 |
 | 可校验范围 | `datasource` 必须能被 `datasourceConfigService.getDatasourceByName` 解析，否则 `code=400`；不跨数据源借用基线。注意：这是"参数可解析性"校验，不是访问权校验 |
 | 泄露边界 | issues 只含：规则码、`severity`、`statementIndex`、message、suggestion、`sqlSnippet`（≤120 字符，**仅回显调用方自己提交的 SQL 片段**）、`assetIds`（本体公开身份）、impact。**不返回**资产 payload 原文、其它租户资产、内部异常堆栈、表结构清单 |
@@ -537,9 +537,9 @@ PINNED(N) ──search/validate 返回 meta.stale=true──► STALE(N) ──�
 
 | 端点 | 现状 | 问题 |
 |---|---|---|
-| `POST /ontology/v2/search/resources` | 接受 `publishVersion`，`Result<SearchResult>` + `meta` | 正确，可钉 |
-| `GET /ontology/v2/assets/detail?assetId=` | **只接受 `assetId`**，读 `asset_current` 当前头 | 可能读到草稿/新版本 → **跨版本混读** |
-| `GET /ontology/v2/assets/published` | 接受 `publishVersion` + `includePayload`，但 `entityType` **必填** | 缺少"按 assetId 集合取"的能力 |
+| `POST /asset-contract/search/resources` | 接受 `publishVersion`，`Result<SearchResult>` + `meta` | 正确，可钉 |
+| `GET /asset-contract/assets/detail?assetId=` | **只接受 `assetId`**，读 `asset_current` 当前头 | 可能读到草稿/新版本 → **跨版本混读** |
+| `GET /asset-contract/assets/published` | 接受 `publishVersion` + `includePayload`，但 `entityType` **必填** | 缺少"按 assetId 集合取"的能力 |
 
 ### 7.2 定稿方案
 
@@ -642,7 +642,7 @@ PINNED(N) ──search/validate 返回 meta.stale=true──► STALE(N) ──�
  ① 本地闸口 validateSingleStatement()（DataExploreEditor L511–L566）
     · 去注释 → 按 ; 拆分 → 多 SELECT / 角色限制 / 首关键字检查
     · 不通过 → 直接提示，不发后端请求
- ② 后端 POST /api/ontology/v2/sql/validate（带 datasource + publishVersion）
+ ② 后端 POST /api/asset-contract/sql/validate（带 datasource + publishVersion）
     · ok=false → issues 面板（规则码/片段/建议/影响），不执行
     · parseable=false → 与 ① 的语法错误并列展示，但**来源标注不同**
     · warning → 放行 + 面板黄标

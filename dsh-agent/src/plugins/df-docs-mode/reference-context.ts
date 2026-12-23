@@ -110,7 +110,7 @@ export interface DocsReferenceContextDependencies {
   client: OntologyClient
   /**
    * canonical_fields 配置快照（维度概念 → 标准字段清单）。
-   * 显式注入覆盖（测试/部署配置）；缺省时调用后端 `GET /ontology/v2/ask-data/canonical-fields`。
+   * 显式注入覆盖（测试/部署配置）；缺省时调用后端 `GET /asset-contract/ask-data/canonical-fields`。
    */
   canonicalFields?: CanonicalFieldsConfig
 }
@@ -228,7 +228,7 @@ export async function preflightReferenceContext(
       // 值域快照不可用时不阻断，仅跳过已发布值域冲突校验。
     }
     return {
-      // 维度标准字段配置：来自显式注入或后端 `GET /ontology/v2/ask-data/canonical-fields`；
+      // 维度标准字段配置：来自显式注入或后端 `GET /asset-contract/ask-data/canonical-fields`；
       // 接口不可用/返回非法时不注入 canonicalFields，preflight 报 canonical-fields-unavailable 并阻断定稿。
       ...(canonicalFields ? { canonicalFields } : {}),
       publishedTables: pack.entities.tables

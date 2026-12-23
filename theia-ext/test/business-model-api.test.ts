@@ -3,9 +3,9 @@
  *
  * 覆盖业务术语 / 别名 / 业务域 / meta / targets 的路径、HTTP 方法、query 与请求体，
  * 以及「业务本体」页签复用的发布版行转换（toEntityVO/toRelationVO）。
- * 术语/域维护页读面走 /ontology/v2/assets 工作区当前头（offset 分页 + /assets/detail）；
- * 业务实体/关系的只读展示走 /ontology/v2/releases/assets 发布版读面；写面与别名/歧义走
- * /ontology/v2/business/**；仅 meta/targets 仍为 v1。业务错误为 HTTP 200 + body.code=400。
+ * 术语/域维护页读面走 /asset-contract/assets 工作区当前头（offset 分页 + /assets/detail）；
+ * 业务实体/关系的只读展示走 /asset-contract/releases/assets 发布版读面；写面与别名/歧义走
+ * /asset-contract/business/**；仅 meta/targets 仍为 v1。业务错误为 HTTP 200 + body.code=400。
  * fetch 使用最小桩，不依赖真实后端。
  */
 import { after, before, beforeEach, describe, test } from 'node:test';
@@ -78,7 +78,7 @@ const pageOf = (records: unknown[]) => ({ records, total: records.length, size: 
 /** /v2/assets：有 assetId 走详情，否则按 entityType 返回清单。 */
 const assetsResponder = (fixtures: AssetFixture[]) => async (url: string): Promise<Response> => {
   const parsed = new URL(url);
-  if (!parsed.pathname.endsWith('/api/ontology/v2/assets') && !parsed.pathname.endsWith('/api/ontology/v2/assets/detail')) {
+  if (!parsed.pathname.endsWith('/api/asset-contract/assets') && !parsed.pathname.endsWith('/api/asset-contract/assets/detail')) {
     return json(env(null));
   }
   const assetId = parsed.searchParams.get('assetId');
@@ -190,7 +190,7 @@ describe('businessModelApi', () => {
     assert.equal(all.data.records[0].domainCode, 'customer');
     assert.equal(all.data.records[1].status, 'draft');
     assert.equal(all.data.records[1].ambiguityFlag, true);
-    assert.ok(called('/api/ontology/v2/assets?entityType=Concept&includeDeleted=false&offset=0&limit=500'));
+    assert.ok(called('/api/asset-contract/assets?entityType=Concept&includeDeleted=false&offset=0&limit=500'));
     assert.equal(called('/api/ontology/v1/business-terms'), false, '不应再调用 v1 术语列表');
 
     assert.deepEqual(
@@ -231,7 +231,7 @@ describe('businessModelApi', () => {
 
     const detail = await businessModelApi.termDetail('olist.t_credit');
 
-    assert.ok(called('/api/ontology/v2/assets/detail?assetId=concept%3Aolist.t_credit'));
+    assert.ok(called('/api/asset-contract/assets/detail?assetId=concept%3Aolist.t_credit'));
     assert.equal(detail.data.id, 'concept:olist.t_credit');
     assert.equal(detail.data.termCode, 'olist.t_credit');
     assert.equal(detail.data.domainCode, 'customer');
@@ -250,7 +250,7 @@ describe('businessModelApi', () => {
       domainCode: 'customer',
       owner: '张数'
     });
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/terms`);
     assert.equal(lastCall().init.method, 'POST');
     const createBody = bodyOf(lastCall());
     assert.equal(createBody.termCode, 'high_credit_customer');
@@ -263,11 +263,11 @@ describe('businessModelApi', () => {
       domainCode: 'customer',
       owner: '张数'
     });
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/high_credit_customer`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/terms/high_credit_customer`);
     assert.equal(lastCall().init.method, 'PUT');
 
     await businessModelApi.retireTerm('high_credit_customer');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/high_credit_customer`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/terms/high_credit_customer`);
     assert.equal(lastCall().init.method, 'DELETE');
 
     await businessModelApi.markTermAmbiguity('high_credit_customer', {
@@ -276,13 +276,13 @@ describe('businessModelApi', () => {
     });
     assert.equal(
       lastCall().url,
-      `${HOST}/api/ontology/v2/business/terms/high_credit_customer/ambiguity`
+      `${HOST}/api/asset-contract/business/terms/high_credit_customer/ambiguity`
     );
     assert.equal(lastCall().init.method, 'PUT');
     assert.deepEqual(bodyOf(lastCall()), { ambiguityFlag: true, reason: '同名不同义' });
 
     await businessModelApi.approveTerm('high_credit_customer');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/high_credit_customer/approval`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/terms/high_credit_customer/approval`);
     assert.equal(lastCall().init.method, 'POST');
     assert.deepEqual(bodyOf(lastCall()), {});
   });
@@ -291,24 +291,24 @@ describe('businessModelApi', () => {
     responder = async () => writeOutcome('term:t_credit');
 
     await businessModelApi.addAlias('t_credit', { alias: 'VIP 客户', locale: 'zh-CN', source: 'manual' });
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/t_credit/aliases`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/terms/t_credit/aliases`);
     assert.equal(lastCall().init.method, 'POST');
     assert.deepEqual(bodyOf(lastCall()), { alias: 'VIP 客户', locale: 'zh-CN', source: 'manual' });
 
     await businessModelApi.updateAlias('t_credit', 'a1', { alias: '重点客户', locale: 'zh-CN' });
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/t_credit/aliases/a1`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/terms/t_credit/aliases/a1`);
     assert.equal(lastCall().init.method, 'PUT');
 
     await businessModelApi.retireAlias('t_credit', 'a1');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/t_credit/aliases/a1`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/terms/t_credit/aliases/a1`);
     assert.equal(lastCall().init.method, 'DELETE');
 
     await businessModelApi.markAliasAmbiguity('t_credit', 'a1', { ambiguityFlag: false });
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/t_credit/aliases/a1/ambiguity`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/terms/t_credit/aliases/a1/ambiguity`);
     assert.deepEqual(bodyOf(lastCall()), { ambiguityFlag: false });
 
     await businessModelApi.approveAlias('t_credit', 'a1');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/terms/t_credit/aliases/a1/approval`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/terms/t_credit/aliases/a1/approval`);
     assert.equal(lastCall().init.method, 'POST');
   });
 
@@ -326,10 +326,10 @@ describe('businessModelApi', () => {
     const page = await businessModelApi.pageDomains({ keyword: '客户' });
     assert.equal(page.data.total, 1);
     assert.equal(page.data.records[0].domainCode, 'customer');
-    assert.ok(called('/api/ontology/v2/assets?entityType=BusinessDomain&includeDeleted=false&offset=0&limit=500'));
+    assert.ok(called('/api/asset-contract/assets?entityType=BusinessDomain&includeDeleted=false&offset=0&limit=500'));
 
     const detail = await businessModelApi.domainDetail('customer');
-    assert.ok(called('/api/ontology/v2/assets/detail?assetId=bdomain%3Acustomer'));
+    assert.ok(called('/api/asset-contract/assets/detail?assetId=bdomain%3Acustomer'));
     assert.equal(detail.data.id, 'customer');
     assert.equal(detail.data.name, '客户域');
     assert.equal(detail.data.status, 'active');
@@ -341,21 +341,21 @@ describe('businessModelApi', () => {
 
     const payload = { domainCode: 'customer', name: '客户域', locale: 'zh-CN', owner: '张数' };
     await businessModelApi.createDomain(payload);
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/domains`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/domains`);
     assert.equal(lastCall().init.method, 'POST');
     assert.deepEqual(bodyOf(lastCall()), payload);
 
     await businessModelApi.updateDomain('customer', payload);
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/domains/customer`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/domains/customer`);
     assert.equal(lastCall().init.method, 'PUT');
 
     await businessModelApi.approveDomain('customer');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/domains/customer/approval`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/domains/customer/approval`);
     assert.equal(lastCall().init.method, 'POST');
     assert.deepEqual(bodyOf(lastCall()), {});
 
     await businessModelApi.retireDomain('customer');
-    assert.equal(lastCall().url, `${HOST}/api/ontology/v2/business/domains/customer`);
+    assert.equal(lastCall().url, `${HOST}/api/asset-contract/business/domains/customer`);
     assert.equal(lastCall().init.method, 'DELETE');
   });
 

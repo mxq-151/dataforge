@@ -107,7 +107,7 @@ async function listIds(entityType, includeDeleted = false) {
   let offset = 0;
   for (;;) {
     const page = await api('GET',
-      `/ontology/v2/assets?entityType=${encodeURIComponent(entityType)}&includeDeleted=${includeDeleted}&offset=${offset}&limit=500`);
+      `/asset-contract/assets?entityType=${encodeURIComponent(entityType)}&includeDeleted=${includeDeleted}&offset=${offset}&limit=500`);
     const records = page.data?.records ?? [];
     for (const record of records) {
       ids.push({ assetId: record.assetId, assetVersion: record.assetVersion });
@@ -119,7 +119,7 @@ async function listIds(entityType, includeDeleted = false) {
 }
 
 async function detail(assetId) {
-  const res = await api('GET', `/ontology/v2/assets/detail?assetId=${encodeURIComponent(assetId)}`);
+  const res = await api('GET', `/asset-contract/assets/detail?assetId=${encodeURIComponent(assetId)}`);
   return res.data;
 }
 
@@ -154,7 +154,7 @@ async function phaseDelete() {
     console.log(`delete ${entityType}: ${heads.length}`);
     if (args.dryRun) continue;
     for (const head of heads) {
-      await api('DELETE', `/ontology/v2/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
+      await api('DELETE', `/asset-contract/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
     }
   }
 }
@@ -195,7 +195,7 @@ async function phaseMigrate() {
       const unchanged = JSON.stringify(nextPayload) === JSON.stringify(payload);
       if (unchanged) { skipped += 1; continue; }
       if (args.dryRun) { migrated += 1; continue; }
-      await api('POST', '/ontology/v2/assets/commit', {
+      await api('POST', '/asset-contract/assets/commit', {
         assetId: head.assetId,
         entityType,
         content: { payload: nextPayload, relations: content.relations ?? {} },
@@ -223,7 +223,7 @@ async function phaseSync() {
 async function phaseLineage() {
   console.log('lineage sync...');
   if (args.dryRun) return;
-  const res = await api('POST', '/ontology/v2/lineage/sync');
+  const res = await api('POST', '/asset-contract/lineage/sync');
   console.log('lineage done:', JSON.stringify(res.data ?? {}).slice(0, 300));
 }
 
@@ -241,7 +241,7 @@ async function phasePruneLineage() {
       && keepPrefixes.some(prefix => head.assetId.startsWith(prefix));
     if (keep) continue;
     if (args.dryRun) { prunedTasks += 1; continue; }
-    await api('DELETE', `/ontology/v2/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
+    await api('DELETE', `/asset-contract/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
     prunedTasks += 1;
   }
   const edgeHeads = await listIds('LineageEdge', false);
@@ -249,7 +249,7 @@ async function phasePruneLineage() {
   for (const head of edgeHeads) {
     if (!/^lineage:ol_[0-9a-f]{24}$/.test(head.assetId)) continue;
     if (args.dryRun) { prunedEdges += 1; continue; }
-    await api('DELETE', `/ontology/v2/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
+    await api('DELETE', `/asset-contract/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
     prunedEdges += 1;
   }
   console.log(`prune-lineage: tasks deleted=${prunedTasks}/${taskHeads.length}, hash edges deleted=${prunedEdges}/${edgeHeads.length}`);
@@ -257,11 +257,11 @@ async function phasePruneLineage() {
 
 // ── Phase 5：全局发布 + 向量索引重建 ──────────────────────────────
 async function phasePublish() {
-  const precheck = await api('GET', '/ontology/v2/releases/precheck');
+  const precheck = await api('GET', '/asset-contract/releases/precheck');
   const blockers = precheck.data?.blockers ?? precheck.data?.errors ?? [];
   console.log('publish precheck:', JSON.stringify(precheck.data ?? {}).slice(0, 600));
   if (!args.dryRun) {
-    const res = await api('POST', '/ontology/v2/releases');
+    const res = await api('POST', '/asset-contract/releases');
     console.log('published:', JSON.stringify(res.data ?? {}).slice(0, 400));
   }
 }
@@ -269,7 +269,7 @@ async function phasePublish() {
 async function phaseVectors() {
   console.log('vector index rebuild...');
   if (args.dryRun) return;
-  const res = await api('POST', '/ontology/v2/indexes/vectors/rebuild', {});
+  const res = await api('POST', '/asset-contract/indexes/vectors/rebuild', {});
   console.log('vectors:', JSON.stringify(res.data ?? {}).slice(0, 300));
 }
 

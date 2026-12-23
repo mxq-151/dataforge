@@ -94,7 +94,7 @@ describe('sql ontology contracts', () => {
       publishVersion: 42
     });
 
-    assert.equal(last().url, `${HOST}/api/ontology/v2/sql/validate`);
+    assert.equal(last().url, `${HOST}/api/asset-contract/sql/validate`);
     assert.equal(last().init.method, 'POST');
     assert.deepEqual(body(), {
       sql: 'select * from orders o join sellers s on s.seller_id = o.seller_id',
@@ -163,7 +163,7 @@ describe('sql ontology contracts', () => {
     });
     assert.equal(
       last().url,
-      `${HOST}/api/ontology/v2/assets/published?assetIds=bentity%3Aorders&limit=100&publishVersion=42&includePayload=true`
+      `${HOST}/api/asset-contract/assets/published?assetIds=bentity%3Aorders&limit=100&publishVersion=42&includePayload=true`
     );
     assert.equal(result.data.assets[0]?.assetId, 'bentity:orders');
     assert.equal(result.meta, undefined);

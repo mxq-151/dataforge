@@ -1,7 +1,7 @@
 /**
  * df-data-mode：按关键词检索契约对接
- * （/ontology/v2/ask-data/search：keywords → top_tables 完整表本体 + candidate_resources；
- * 生成 SQL → /ontology/v2/sql/validate → 执行）。
+ * （/asset-contract/ask-data/search：keywords → top_tables 完整表本体 + candidate_resources；
+ * 生成 SQL → /asset-contract/sql/validate → 执行）。
  */
 import fs from "node:fs"
 import os from "node:os"
@@ -402,8 +402,8 @@ describe("data-agent 输出约束与提示词", () => {
     expect(prompt).toContain("2. **选表、核对口径并生成 SQL**")
     expect(prompt).toContain("3. **校验 SQL（data_validate_sql）**")
     expect(prompt).toContain("4. **执行 SQL（data_run_sql）**")
-    expect(prompt).toContain("/ontology/v2/ask-data/search")
-    expect(prompt).toContain("/ontology/v2/sql/validate")
+    expect(prompt).toContain("/asset-contract/ask-data/search")
+    expect(prompt).toContain("/asset-contract/sql/validate")
     expect(prompt).toContain("keywords 为关键词组数组，每组是最小词数组")
     expect(prompt).toContain("有效订单 → [\"有效\",\"订单\"]")
     expect(prompt).toContain("客户所在州 → [\"客户\",\"州\"]")
@@ -430,12 +430,12 @@ describe("data-agent 输出约束与提示词", () => {
 describe("data_resolve_metrics（关键词检索 → top_tables 完整本体）", () => {
   it("提交 question + keywords + time + top_k_tables，消费 top_tables/candidate_resources 并保存快照", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
+      if (url.pathname.endsWith("/asset-contract/ask-data/search")) return { body: searchResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const result = await host.call("data_resolve_metrics", resolveArgs(), agentFor(ACP_ID)) as ToolCallResult
     expect(result.ok, JSON.stringify(result)).toBe(true)
-    expect(lastBodyFor("/ontology/v2/ask-data/search")).toEqual({
+    expect(lastBodyFor("/asset-contract/ask-data/search")).toEqual({
       question: QUESTION,
       keywords: KEYWORDS,
       time: TIME,
@@ -513,7 +513,7 @@ describe("data_resolve_metrics（关键词检索 → top_tables 完整本体）"
       keywords: [[" 评分 ", "评分"], ["订单", "占比"], ["评分"]],
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(result.ok, JSON.stringify(result)).toBe(true)
-    const body = lastBodyFor("/ontology/v2/ask-data/search")
+    const body = lastBodyFor("/asset-contract/ask-data/search")
     expect(body).toEqual({
       keywords: [["评分"], ["订单", "占比"]],
       top_k_tables: 5,
@@ -533,7 +533,7 @@ describe("data_resolve_metrics（关键词检索 → top_tables 完整本体）"
 
   it("首次检索回显 publish_version 后钉版并用于后续请求", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) {
+      if (url.pathname.endsWith("/asset-contract/ask-data/search")) {
         return { body: searchResponse({ publish_version: 55 }) }
       }
       throw new Error(`unexpected path ${url.pathname}`)
@@ -543,7 +543,7 @@ describe("data_resolve_metrics（关键词检索 → top_tables 完整本体）"
     expect(first.data?.publishVersion).toBe(55)
     const second = await host.call("data_resolve_metrics", resolveArgs(), agentFor(UNPINNED_ID)) as ToolCallResult
     expect(second.ok).toBe(true)
-    const bodies = callBodiesContaining("/ontology/v2/ask-data/search")
+    const bodies = callBodiesContaining("/asset-contract/ask-data/search")
     expect(bodies).toHaveLength(2)
     expect(bodies[1].publish_version).toBe(55)
   })
@@ -569,10 +569,10 @@ describe("data_resolve_metrics（关键词检索 → top_tables 完整本体）"
   })
 })
 
-describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行）", () => {
+describe("data_validate_sql / data_run_sql（/asset-contract/sql/validate + 执行）", () => {
   async function resolveOnce(agent = agentFor(ACP_ID), response = searchResponse()) {
     responder = url => {
-      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: response }
+      if (url.pathname.endsWith("/asset-contract/ask-data/search")) return { body: response }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     const resolved = await host.call("data_resolve_metrics", resolveArgs(), agent) as ToolCallResult
@@ -611,7 +611,7 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
   it("metric 模式校验通过后执行 SQL，请求固定发布版/上下文/strict=true 且解包 Result 信封", async () => {
     await resolveOnce()
     responder = url => {
-      if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: validateResponse() }
+      if (url.pathname.endsWith("/asset-contract/sql/validate")) return { body: validateResponse() }
       if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
@@ -628,7 +628,7 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
       publishVersion: 42,
       round: 1,
     })
-    expect(lastBodyFor("/ontology/v2/sql/validate")).toEqual({
+    expect(lastBodyFor("/asset-contract/sql/validate")).toEqual({
       publishVersion: 42,
       metricAssetIds: [METRIC_ID],
       sql: PASS_SQL,
@@ -656,7 +656,7 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
   it("adhoc 模式可直接使用 top_tables[].table.cleaning_rules 中的规则 asset_id", async () => {
     await resolveOnce()
     responder = url => {
-      if (url.pathname.endsWith("/ontology/v2/sql/validate")) {
+      if (url.pathname.endsWith("/asset-contract/sql/validate")) {
         return {
           body: validateResponse({
             validationMode: "adhoc",
@@ -674,11 +674,11 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
       cleaningAssetIds: [CLEAN_ID],
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(validated.ok, JSON.stringify(validated)).toBe(true)
-    expect(lastBodyFor("/ontology/v2/sql/validate")).toMatchObject({
+    expect(lastBodyFor("/asset-contract/sql/validate")).toMatchObject({
       cleaningAssetIds: [CLEAN_ID],
       options: { mode: "adhoc", strict: true, returnPatches: true },
     })
-    expect(lastBodyFor("/ontology/v2/sql/validate")).not.toHaveProperty("metricAssetIds")
+    expect(lastBodyFor("/asset-contract/sql/validate")).not.toHaveProperty("metricAssetIds")
     const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
     expect(ran.ok).toBe(true)
   })
@@ -692,7 +692,7 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
 
     await resolveOnce()
     responder = url => {
-      if (url.pathname.endsWith("/ontology/v2/sql/validate")) {
+      if (url.pathname.endsWith("/asset-contract/sql/validate")) {
         return {
           body: validateResponse({
             verdict: "PASS_WITH_WARNINGS",
@@ -724,8 +724,8 @@ describe("data_validate_sql / data_run_sql（/ontology/v2/sql/validate + 执行�
 
   it("校验未通过返回 issues 与修复提示，并推进轮次；连续 3 轮后熔断", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/ontology/v2/ask-data/search")) return { body: searchResponse() }
-      if (url.pathname.endsWith("/ontology/v2/sql/validate")) return { body: failedValidateResponse() }
+      if (url.pathname.endsWith("/asset-contract/ask-data/search")) return { body: searchResponse() }
+      if (url.pathname.endsWith("/asset-contract/sql/validate")) return { body: failedValidateResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
     for (let round = 1; round <= 3; round += 1) {

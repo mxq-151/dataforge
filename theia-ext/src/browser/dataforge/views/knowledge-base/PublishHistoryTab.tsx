@@ -3,15 +3,15 @@
  *
  * ── 数据来源 ────────────────────────────────────────────────
  * - 两个页签：「待发布」与「已发布」，资源明细都用普通表格内联展示，不再使用模态框；
- * - 待发布：GET /api/ontology/v2/releases/pending，只包含已审批但尚未进入发布版的新增/修改；
- * - 预检：GET /api/ontology/v2/releases/precheck，完整展示 violations，不通过禁止直接发布；
- * - 已发布：GET /api/ontology/v2/releases（倒序，取最近 N 个发布版）供版本下拉，
- *   所选版本的资源经 GET /api/ontology/v2/releases/assets 装载（多类型逗号合并一次请求，
+ * - 待发布：GET /api/asset-contract/releases/pending，只包含已审批但尚未进入发布版的新增/修改；
+ * - 预检：GET /api/asset-contract/releases/precheck，完整展示 violations，不通过禁止直接发布；
+ * - 已发布：GET /api/asset-contract/releases（倒序，取最近 N 个发布版）供版本下拉，
+ *   所选版本的资源经 GET /api/asset-contract/releases/assets 装载（多类型逗号合并一次请求，
  *   offset 分页累加）；两种查看模式——
  *   全量：所选版本的全部资源；
  *   增量：所选版本相对上一发布版的变更（assetId 新出现=新增，contentHash 变化=修改，
  *   前端 diffPublishedAssets 纯函数计算，首个发布版全部视为新增）；
- * - 点右上角「全局发布」把已审批工作区固化为不可变发布版（POST /api/ontology/v2/releases），
+ * - 点右上角「全局发布」把已审批工作区固化为不可变发布版（POST /api/asset-contract/releases），
  *   发布后自动刷新待发布增量与版本历史；门禁拒绝（业务码 409）时原样展示违规原因；
  * - 除发布动作外，本页签对资产只读。
  */

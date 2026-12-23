@@ -2,7 +2,7 @@
  * 本体资产页签（资产管理 → 数据指标 / 清洗规则 / 质检规则）
  *
  * ── 数据来源 ────────────────────────────────────────────────
- * 三类资产统一读发布版资源清单（GET /api/ontology/v2/releases/assets）：
+ * 三类资产统一读发布版资源清单（GET /api/asset-contract/releases/assets）：
  * - 数据指标  → entityType=Metric（口径/单位/刷新/计算式，relations.fromField 指向来源字段）；
  * - 清洗规则  → entityType=CleaningRule,CleaningVersion（ruleCode/action/phase，
  *   relations.targetsField 指向作用字段；版本 sourceTable/rulesetCode + appliesToField/hasRule）；

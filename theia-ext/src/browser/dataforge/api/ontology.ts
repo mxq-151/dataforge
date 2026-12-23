@@ -2,10 +2,10 @@
  * 本体（ontology）API：库表资源读取与发布状态。
  *
  * 后端契约（camelCase，2026-12-08 对接文档）：
- * - 已发布资源：`/api/ontology/v2/assets/published`（entityType 支持逗号分隔多类型 + offset/limit，
+ * - 已发布资源：`/api/asset-contract/assets/published`（entityType 支持逗号分隔多类型 + offset/limit，
  *   includePayload 直接带回 `{ payload, relations }` 内容）；
- * - 全局发布：`/api/ontology/v2/releases/current|pending|precheck|versions`，执行发布为
- *   `POST /api/ontology/v2/releases`，投影重试为 `POST /releases/{version}/projection`。
+ * - 全局发布：`/api/asset-contract/releases/current|pending|precheck|versions`，执行发布为
+ *   `POST /api/asset-contract/releases`，投影重试为 `POST /releases/{version}/projection`。
  * - 工作区草稿/审批读面属于 `/assets`，与本模块的不可变发布读面严格区分。
  * - 统一信封：`{ code, message, data, meta? }`，业务失败由 request 抛出 ApiError。
  */
@@ -179,7 +179,7 @@ export interface LineageSyncResultVO {
   unmappedDatasets: string[];
 }
 
-const API_BASE_V2 = '/api/ontology/v2';
+const API_BASE_V2 = '/api/asset-contract';
 const RELEASES_BASE = `${API_BASE_V2}/releases`;
 
 export const ontologyApi = {

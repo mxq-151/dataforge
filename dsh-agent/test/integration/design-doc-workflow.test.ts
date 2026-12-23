@@ -44,12 +44,12 @@ beforeAll(async () => {
     unmapped: [], diagnostics: [], stats: {},
   })
   parseServer = nodeHttp.createServer((req, res) => {
-    if (req.url === "/api/ontology/v2/ask-data/canonical-fields" && req.method === "GET") {
+    if (req.url === "/api/asset-contract/ask-data/canonical-fields" && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "application/json" })
       res.end(JSON.stringify(canonicalFieldsResponse))
       return
     }
-    if (req.url !== "/api/ontology/v2/sql/parse" || req.method !== "POST") {
+    if (req.url !== "/api/asset-contract/sql/parse" || req.method !== "POST") {
       res.writeHead(404).end(JSON.stringify({ code: 404, message: "not found" }))
       return
     }
@@ -140,7 +140,7 @@ const quality: DesignDocItem = {
 beforeEach(async () => {
   if (!parseServer) {
     parseServer = nodeHttp.createServer((req, res) => {
-      if (req.url === "/api/ontology/v2/ask-data/canonical-fields" && req.method === "GET") {
+      if (req.url === "/api/asset-contract/ask-data/canonical-fields" && req.method === "GET") {
         res.writeHead(200, { "Content-Type": "application/json" })
         res.end(JSON.stringify(canonicalFieldsResponse))
         return

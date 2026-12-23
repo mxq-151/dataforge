@@ -1,4 +1,4 @@
-/** /ontology/v2/ask-data/canonical-fields 客户端：直接返回契约对象（不包 Result 信封）。 */
+/** /asset-contract/ask-data/canonical-fields 客户端：直接返回契约对象（不包 Result 信封）。 */
 import { describe, expect, it } from "vitest"
 import { OntologyClient } from "../../src/core/gateway/client"
 
@@ -27,7 +27,7 @@ describe("OntologyClient.canonicalFields", () => {
       },
     }, calls)
     const config = await client.canonicalFields()
-    expect(calls).toEqual([{ method: "GET", pathname: "/api/ontology/v2/ask-data/canonical-fields" }])
+    expect(calls).toEqual([{ method: "GET", pathname: "/api/asset-contract/ask-data/canonical-fields" }])
     expect(config).toEqual({
       version: "v2",
       dimensions: {

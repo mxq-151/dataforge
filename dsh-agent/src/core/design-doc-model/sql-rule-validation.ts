@@ -3,7 +3,7 @@
  *
  * 本地只负责从设计条目构造请求、核对候选身份并保存校验凭据；
  * SQL 能否成为合法 Metric/CleaningRule/QualityRule 由 dataforge-server 的
- * /ontology/v2/sql/parse 权威决定。任何无法证明 READY 的情况都不放行。
+ * /asset-contract/sql/parse 权威决定。任何无法证明 READY 的情况都不放行。
  */
 import crypto from "node:crypto"
 import fs from "node:fs"

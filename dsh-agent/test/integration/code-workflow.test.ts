@@ -98,10 +98,10 @@ function startMock(): Promise<nodeHttp.Server> {
         res.writeHead(200, { "Content-Type": "application/json" })
         res.end(JSON.stringify({ code: 0, message: "ok", data }))
       }
-      if (p === "/api/ontology/v2/releases/current") return env({ publishVersion: 12, status: "published", assetCount: 4 })
+      if (p === "/api/asset-contract/releases/current") return env({ publishVersion: 12, status: "published", assetCount: 4 })
       const typeOf = (u: URL) => u.searchParams.get("entityType") ?? ""
       const url = new URL(req.url ?? "", "http://x")
-      if (p === "/api/ontology/v2/releases/assets") {
+      if (p === "/api/asset-contract/releases/assets") {
         const rowsByType: Record<string, unknown[]> = {
           Metric: [METRIC],
           SourceEntity: [TABLE, TABLE_BAD_DOMAIN],
@@ -112,7 +112,7 @@ function startMock(): Promise<nodeHttp.Server> {
         }
         return env({ list: rowsByType[typeOf(url)] ?? [] })
       }
-      if (p === "/api/ontology/v2/assets/detail") {
+      if (p === "/api/asset-contract/assets/detail") {
         const id = url.searchParams.get("assetId")
         const all = [METRIC, TABLE, CLEANING, CLEANING_DEDUPE, QRULE, FIELD_AMT, FIELD_OID, FIELD_DT]
         return env(all.find((a) => a.entityId === id) ?? { entityId: id })

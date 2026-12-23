@@ -99,7 +99,7 @@ describe("data_query_hints 与精简系统提示", () => {
     const prompt = host.promptSections.map(section => section.text).join("\n")
     expect(prompt).toContain("data_query_hints")
     expect(prompt).toContain("keywords")
-    expect(prompt).toContain("/ontology/v2/ask-data/query-hints")
+    expect(prompt).toContain("/asset-contract/ask-data/query-hints")
     expect(prompt).toContain("data_resolve_metrics")
     expect(prompt).toContain("业务语义词典命中的规范业务词")
     expect(prompt).toContain("不包含指标名、清洗规则名、字段名/注释、表名等本体资产信息")
@@ -121,7 +121,7 @@ describe("data_query_hints 与精简系统提示", () => {
     const hintCalls = calls.filter(call => call.url.includes("/ask-data/query-hints"))
     expect(hintCalls).toHaveLength(1)
     expect(hintCalls[0].method).toBe("POST")
-    expect(hintCalls[0].url).toBe("http://backend.test/api/ontology/v2/ask-data/query-hints")
+    expect(hintCalls[0].url).toBe("http://backend.test/api/asset-contract/ask-data/query-hints")
     expect(hintCalls[0].body).toEqual({ keywords: ["GMV", "有效订单"], publish_version: 42 })
     expect(result.data).toMatchObject({
       ok: true,

@@ -3,7 +3,7 @@
  *
  * 浏览器「回写本体」与 dsh-agent 必须使用同一套候选 SQL、businessInputs 和
  * mapping 定位规则；本模块不访问网络、不依赖 Node API，也不判断 READY
- * （READY 与诊断的唯一权威是后端 /ontology/v2/sql/parse）。
+ * （READY 与诊断的唯一权威是后端 /asset-contract/sql/parse）。
  */
 import type { DesignDocItem, DesignDocModel } from './types';
 import {
@@ -198,7 +198,7 @@ function hasNonNullCondition(expression: string, column: string): boolean {
 /**
  * 由 2.2 指标字段合成内存校验 SQL（与后端 DesignDocContractParser 同构）：
  * SELECT <逻辑表达式> AS value FROM <来源表> t [LEFT JOIN ...] [WHERE <过滤谓词>]
- * 仅用于 /ontology/v2/sql/parse 校验，不落盘、不进入设计文档。
+ * 仅用于 /asset-contract/sql/parse 校验，不落盘、不进入设计文档。
  */
 export function synthesizeMetricValidationSql(
   item: DesignDocItem,

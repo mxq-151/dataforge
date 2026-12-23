@@ -1,4 +1,4 @@
-/** 真实后端探测：对 dataforge-server 的 /api/ontology/v2/* 端点发只读请求，
+/** 真实后端探测：对 dataforge-server 的 /api/asset-contract/* 端点发只读请求，
  * 记录状态码 / 响应形状（顶层键、类型、样例），用于固化 gateway 客户端。
  *
  * 用法：DF_REAL_BACKEND=1 node scripts/probe-backend.mjs [host]
@@ -10,10 +10,10 @@ const authHeaders = {}
 if (process.env.DF_DOCS_AGENT_TOKEN) authHeaders.Authorization = `Bearer ${process.env.DF_DOCS_AGENT_TOKEN}`
 
 const ENDPOINTS = [
-  "/api/ontology/v2/assets?entityType=Metric&offset=0&limit=2",
-  "/api/ontology/v2/assets?offset=0&limit=2",
-  "/api/ontology/v2/assets/published?entityType=Metric&offset=0&limit=2",
-  "/api/ontology/v2/releases/precheck",
+  "/api/asset-contract/assets?entityType=Metric&offset=0&limit=2",
+  "/api/asset-contract/assets?offset=0&limit=2",
+  "/api/asset-contract/assets/published?entityType=Metric&offset=0&limit=2",
+  "/api/asset-contract/releases/precheck",
 ]
 
 function shape(value, depth = 0) {

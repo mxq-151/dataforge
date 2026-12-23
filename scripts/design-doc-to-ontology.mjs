@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * 解析数仓设计文档第 2 部分「指标定义(2.2) / 数据清洗(2.3) / 质检规则(2.4)」
- * 三张受控表，将每条 SQL 经后端 /ontology/v2/sql/parse 校验为 READY 候选后，
+ * 三张受控表，将每条 SQL 经后端 /asset-contract/sql/parse 校验为 READY 候选后，
  * 写入后端本体资产（Metric / CleaningRule / QualityRule）。
  *
  * 用法：
@@ -670,7 +670,7 @@ async function main() {
     const businessInputs = buildBusinessInputs(entry.collection, entry.modelItem, entry.row, entry.sql, model, entry.code);
     let parsed;
     try {
-      parsed = await api('POST', '/ontology/v2/sql/parse', {
+      parsed = await api('POST', '/asset-contract/sql/parse', {
         sql: entry.sql,
         dialect: 'hive',
         storageEngine: 'hive',
@@ -716,7 +716,7 @@ async function main() {
   const commitFailures = [];
   for (const item of accepted) {
     try {
-      await api('POST', '/ontology/v2/assets/commit', {
+      await api('POST', '/asset-contract/assets/commit', {
         assetId: item.assetId,
         entityType: item.entry.entityType,
         content: item.content,
@@ -782,7 +782,7 @@ async function commitValueDomainsAndFieldRelations(model, batchId) {
       ...(remark ? { remark } : {}),
     };
     try {
-      await api('POST', '/ontology/v2/assets/commit', {
+      await api('POST', '/asset-contract/assets/commit', {
         assetId,
         entityType: 'ValueDomain',
         content: { payload, relations: {} },
@@ -810,10 +810,10 @@ async function commitValueDomainsAndFieldRelations(model, batchId) {
   }
   for (const [fieldId, patch] of fieldRelations) {
     try {
-      const detailRes = await api('GET', `/ontology/v2/assets/detail?assetId=${encodeURIComponent(fieldId)}`);
+      const detailRes = await api('GET', `/asset-contract/assets/detail?assetId=${encodeURIComponent(fieldId)}`);
       const detail = detailRes?.data ?? detailRes;
       const existingRelations = detail?.relations && typeof detail.relations === 'object' ? detail.relations : {};
-      await api('POST', '/ontology/v2/assets/commit', {
+      await api('POST', '/asset-contract/assets/commit', {
         assetId: fieldId,
         entityType: 'SourceField',
         content: {
@@ -884,7 +884,7 @@ async function commitCleaningVersions(accepted, batchId, documentHash) {
     }));
     const remark = items.map(item => item.content.payload.remark).find(value => value);
     try {
-      await api('POST', '/ontology/v2/assets/commit', {
+      await api('POST', '/asset-contract/assets/commit', {
         assetId: versionId,
         entityType: 'CleaningVersion',
         content: {

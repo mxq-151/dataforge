@@ -408,12 +408,12 @@ export function staleVersionNotice(meta?: OntologyMeta | null): string | null {
 }
 
 export const sqlOntologyApi = {
-  /** POST /api/ontology/v2/sql/validate：执行前本体校验（规则只在后端实现）。 */
+  /** POST /api/asset-contract/sql/validate：执行前本体校验（规则只在后端实现）。 */
   async validateSql(
     request: SqlOntologyValidateRequest,
     options: { signal?: AbortSignal } = {}
   ): Promise<ApiResult<SqlOntologyValidation> & { meta?: OntologyMeta }> {
-    const res = await resultRequest<SqlOntologyValidation>('/api/ontology/v2/sql/validate', {
+    const res = await resultRequest<SqlOntologyValidation>('/api/asset-contract/sql/validate', {
       method: 'POST',
       body: JSON.stringify(request),
       ...(options.signal ? { signal: options.signal } : {})

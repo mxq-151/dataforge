@@ -1,7 +1,7 @@
 /** dataforge-server 本体网关客户端（00 §6.1 端点总表；响应信封 {code, message, data}）。
  *
  * 形状已对 dataforge-new/dsh-kit/shared/lib/ontology.ts 与真实后端 8082 探测结果对齐：
- * - 路径前缀 /api/ontology/v2/*（context-path /api 固定）；
+ * - 路径前缀 /api/asset-contract/*（context-path /api 固定）；
  * - 鉴权 Authorization: Bearer <token>；
  * - 非 2xx 或 envelope.code 非 0 视为失败（ONT_BACKEND_ERROR）。
  */
@@ -48,7 +48,7 @@ interface OntologyClientOptions {
 type Envelope<T> = { code?: number | string; message?: string; msg?: string; data?: T }
 type ClientEnvelope<T> = { code: number; message?: string; data: T }
 
-// ── 问数关键词检索（/ontology/v2/ask-data/search，AskDataController）──
+// ── 问数关键词检索（/asset-contract/ask-data/search，AskDataController）──
 // 契约见 dataforge-server docs/contracts/askdata-search.schema.json：
 // 关键词正则检索 → 候选资源 → 表 boost → Top 表完整本体。
 
@@ -364,7 +364,7 @@ export interface AskDataTableContextTableVO {
   lineage?: AskDataTableLineageVO
 }
 
-// ── 问数 query-hints（/ontology/v2/ask-data/query-hints，AskDataController）──
+// ── 问数 query-hints（/asset-contract/ask-data/query-hints，AskDataController）──
 // 按传入的多个关键词递进检索（整词 → 单字 → 向量），返回检索前的规范词汇 related_words；不调用模型。
 
 interface AskDataQueryHintsRequestVO {
@@ -379,7 +379,7 @@ export interface AskDataQueryHintsResponseVO {
   warnings?: AskDataWarningVO[]
 }
 
-// ── SQL 校验（/ontology/v2/sql/validate，SqlParseController）────────────
+// ── SQL 校验（/asset-contract/sql/validate，SqlParseController）────────────
 
 export interface SqlCheckContextVO {
   sessionId: string
@@ -695,11 +695,11 @@ export class OntologyClient {
   // ── 读面 ─────────────────────────────────────────────────────────
 
   publishCurrent(): Promise<PublishVersionVO> {
-    return this.request<PublishVersionVO>("/ontology/v2/releases/current")
+    return this.request<PublishVersionVO>("/asset-contract/releases/current")
   }
 
   assetDetail(assetId: string): Promise<OntologyEntityVO> {
-    return this.request<OntologyEntityVO>("/ontology/v2/assets/detail", { query: { assetId } })
+    return this.request<OntologyEntityVO>("/asset-contract/assets/detail", { query: { assetId } })
   }
 
   async publishedAssets(opts: { entityType?: string; publishVersion?: number; offset?: number; limit?: number; includePayload?: boolean }): Promise<{ total: number; publishVersion?: number; entityType?: string; list: OntologyEntityVO[] }> {
@@ -712,13 +712,13 @@ export class OntologyClient {
     }
     let data: Record<string, unknown>
     try {
-      data = await this.request<Record<string, unknown>>("/ontology/v2/assets/published", { query })
+      data = await this.request<Record<string, unknown>>("/asset-contract/assets/published", { query })
     } catch (error) {
       // 旧后端兼容：/assets/published 在早期构建中不存在，Dispatcher 会以 404/405 拒绝；
       // 两种状态都回退到同一读服务的旧路径 /releases/assets（支持 entityType/publishVersion/includePayload）。
       const httpStatus = (error instanceof ToolFailure ? error.details as { httpStatus?: number } | undefined : undefined)?.httpStatus
       if (httpStatus !== 404 && httpStatus !== 405) throw error
-      data = await this.request<Record<string, unknown>>("/ontology/v2/releases/assets", { query })
+      data = await this.request<Record<string, unknown>>("/asset-contract/releases/assets", { query })
     }
     return {
       total: Number(data["total"] ?? 0),
@@ -738,7 +738,7 @@ export class OntologyClient {
     if (ids.length > PUBLISHED_IDS_MAX) {
       throw new ToolFailure(ErrCodes.E_ARGS, `publishedByIds 单次最多 ${PUBLISHED_IDS_MAX} 个 assetId（收到 ${ids.length} 个），请用 publishedByIdsAll 分批读取`)
     }
-    const data = await this.request<Record<string, unknown>>("/ontology/v2/assets/published", {
+    const data = await this.request<Record<string, unknown>>("/asset-contract/assets/published", {
       query: {
         assetIds: ids.join(","),
         publishVersion,
@@ -847,7 +847,7 @@ export class OntologyClient {
     }
   }
 
-  // ── 问数本体图谱约束检索（/ontology/v2/ask-data/search，AskDataController）──
+  // ── 问数本体图谱约束检索（/asset-contract/ask-data/search，AskDataController）──
 
   /**
    * 问数检索：直接返回契约对象（不包 Result 信封）；失败体统一
@@ -855,7 +855,7 @@ export class OntologyClient {
    * 受控诊断/重试或澄清建议。
    */
   async searchAskData(req: AskDataSearchRequestVO): Promise<AskDataSearchResponseVO> {
-    const path = "/ontology/v2/ask-data/search"
+    const path = "/asset-contract/ask-data/search"
     const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
     if (!ok) {
       const body = parsed && typeof parsed === "object" ? parsed as {
@@ -880,7 +880,7 @@ export class OntologyClient {
     return parsed as AskDataSearchResponseVO
   }
 
-  // ── SQL 校验（/ontology/v2/sql/validate，SqlParseController）────────────
+  // ── SQL 校验（/asset-contract/sql/validate，SqlParseController）────────────
 
   /**
    * 执行前 SQL 本体契约校验（不执行 SQL）：
@@ -889,7 +889,7 @@ export class OntologyClient {
    * 受控错误由调用方按 backendCode/details 映射成工作流失败或澄清建议。
    */
   async validateSql(req: SqlValidateRequestVO): Promise<SqlValidateResponseVO> {
-    const path = "/ontology/v2/sql/validate"
+    const path = "/asset-contract/sql/validate"
     const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
     if (!ok) {
       const err = parsed && typeof parsed === "object" ? parsed as { code?: unknown; message?: unknown; details?: unknown } : {}
@@ -918,16 +918,16 @@ export class OntologyClient {
 
   /** SQL → 三类治理规则候选的只读解析与契约校验；不创建草稿、不写本体。 */
   async parseSqlRules(req: SqlRuleParseRequestVO): Promise<SqlRuleParseResultVO> {
-    return this.request<SqlRuleParseResultVO>("/ontology/v2/sql/parse", { method: "POST", body: req })
+    return this.request<SqlRuleParseResultVO>("/asset-contract/sql/parse", { method: "POST", body: req })
   }
 
   /**
-   * 维度标准字段配置（/ontology/v2/ask-data/canonical-fields）：
+   * 维度标准字段配置（/asset-contract/ask-data/canonical-fields）：
    * 成功直接返回 `{version, dimensions:{维度概念:[标准字段列名]}}`（不包 Result 信封），
    * 失败体为 `{"error":{"code","message"}}`。供 docs preflight 确定性校验 sliceableBy。
    */
   async canonicalFields(): Promise<{ version?: string; dimensions: Record<string, string[]> }> {
-    const path = "/ontology/v2/ask-data/canonical-fields"
+    const path = "/asset-contract/ask-data/canonical-fields"
     const { status, ok, parsed } = await this.send(path, { method: "GET" })
     if (!ok) {
       const body = parsed && typeof parsed === "object" ? parsed as {
@@ -966,12 +966,12 @@ export class OntologyClient {
   }
 
   /**
-   * 问数问题相关规范词汇提示（/ontology/v2/ask-data/query-hints）：
+   * 问数问题相关规范词汇提示（/asset-contract/ask-data/query-hints）：
    * 请求 {keywords, publish_version?}，成功直接返回契约对象（不包 Result 信封，related_words 最多 100 个）；
    * publish_version 省略时由后端解析当前发布版；错误体为 `{"error":{"code","message"}}`。
    */
   async queryHints(req: AskDataQueryHintsRequestVO): Promise<AskDataQueryHintsResponseVO> {
-    const path = "/ontology/v2/ask-data/query-hints"
+    const path = "/asset-contract/ask-data/query-hints"
     const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
     if (!ok) {
       const body = parsed && typeof parsed === "object" ? parsed as {

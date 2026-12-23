@@ -1,4 +1,4 @@
-/** 网关客户端集成测试：mock /api/ontology/v2/* 响应，验证发布态读面与信封错误处理。 */
+/** 网关客户端集成测试：mock /api/asset-contract/* 响应，验证发布态读面与信封错误处理。 */
 import { describe, expect, it } from "vitest"
 import { OntologyClient } from "../../src/core/gateway/client"
 

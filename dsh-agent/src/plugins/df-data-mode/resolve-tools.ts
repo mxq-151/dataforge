@@ -1,6 +1,6 @@
 /**
  * 问数本体资源检索（第 1 步）：把用户问题拆成最小粒度关键词组，提交
- * `POST /ontology/v2/ask-data/search`，获取 Top 表及其完整本体（字段/指标/清洗规则/质检规则/血缘）、
+ * `POST /asset-contract/ask-data/search`，获取 Top 表及其完整本体（字段/指标/清洗规则/质检规则/血缘）、
  * 候选资源与 warnings。
  *
  * 契约见 dataforge-server docs/contracts/askdata-search.schema.json：
@@ -301,7 +301,7 @@ export function createResolveTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_resolve_metrics",
       description: [
-        "第 1 步（关键词检索本体资源 + Top 表完整本体）：把用户问题拆成最小粒度关键词组 keywords（与可选 question、time），提交 POST /ontology/v2/ask-data/search（请求体 {question?, keywords, time?, top_k_tables?, publish_version?}），返回 top_tables（得分 + 完整表本体：字段/指标及 plans_on_table/清洗规则/质检规则/血缘）、candidate_resources 与 warnings。",
+        "第 1 步（关键词检索本体资源 + Top 表完整本体）：把用户问题拆成最小粒度关键词组 keywords（与可选 question、time），提交 POST /asset-contract/ask-data/search（请求体 {question?, keywords, time?, top_k_tables?, publish_version?}），返回 top_tables（得分 + 完整表本体：字段/指标及 plans_on_table/清洗规则/质检规则/血缘）、candidate_resources 与 warnings。",
         "keywords 生成规则（必须遵守）：keywords 为关键词组数组，每组是最小词数组（每组 1–8 个最小词，最多 16 组）：单业务词如 [\"支付方式\"]、[\"评分\"]；组合业务短语拆成最小词并用邻近匹配，如 有效订单 → [\"有效\",\"订单\"]、客户所在州 → [\"客户\",\"州\"]、订单占比 → [\"订单\",\"占比\"]、下单时间 → [\"下单\",\"时间\"]；剔除时间词（2018下半年、按月等放 time）、泛词（数据/指标/查询/统计/明细/信息/表/字段等）、停用词与纯标点；单字词（如“州”）不能单独成组，必须与同组其他词组合；不要输出 query_slots，也不要输出 assetId。",
         "time 为可选时间条件 {range_text, start, end, grain, basis}：start/end 为 yyyy-MM-dd 且 start<=end，grain ∈ day/month/none；basis 记录时间口径（如“订单下单时间”）。time 不参与关键词匹配，供生成 SQL 时选择时间范围与时间字段。",
         "top_k_tables 取值 1–10（建议 5，缺省 5）；同一轮最多调用 3 次，每次成功检索会覆盖本轮旧 Top 表快照并清空旧校验结论；若结果不符合需求，可调整 keywords/time/question 后重试。",
@@ -400,7 +400,7 @@ export function createResolveTools(config?: Record<string, unknown>) {
         const discovered = rememberDiscoveredVersion(exec.agent, state, runtime, responseVersion, requested)
         const publishVersion = typeof discovered === "number" ? discovered : responseVersion
         if (typeof publishVersion !== "number") {
-          throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, "POST /ontology/v2/ask-data/search 未返回 publish_version")
+          throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, "POST /asset-contract/ask-data/search 未返回 publish_version")
         }
 
         const topTables = parseTopTables(response.top_tables)

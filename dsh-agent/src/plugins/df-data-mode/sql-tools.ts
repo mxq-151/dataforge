@@ -1,6 +1,6 @@
 /**
  * 问数流程第 3 步（data_validate_sql）/ 第 4 步（data_run_sql）：
- * POST /ontology/v2/sql/validate 校验 SQL，校验通过后才允许执行。
+ * POST /asset-contract/sql/validate 校验 SQL，校验通过后才允许执行。
  *
  * 工作流约束：
  * - 必须先通过第 1 步 data_resolve_metrics 取得本轮 Top 表完整本体（字段/指标/清洗规则）与发布版；
@@ -243,7 +243,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_validate_sql",
       description: [
-        "第 3 步（SQL 校验）：调用 /ontology/v2/sql/validate 校验基于 Top 表完整本体生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
+        "第 3 步（SQL 校验）：调用 /asset-contract/sql/validate 校验基于 Top 表完整本体生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
         "必须先调用 data_resolve_metrics（第 1 步）获取本轮 Top 表完整本体（top_tables[].table：fields/metrics/cleaning_rules/quality_rules/lineage）与 publishVersion；只能传入本轮 top_tables[].table 或 candidate_resources 返回过的 asset_id：",
         "- 指标口径查询（metric 模式，直接使用 top_tables[].table.metrics 中的标准指标时）：传 metricAssetIds（本轮 top_tables[].table.metrics[].asset_id，可多个），不要传 cleaningAssetIds；服务端会自动关联该指标契约的清洗规则。",
         "- 自定义指标查询（adhoc 模式）：不传 metricAssetIds；传本轮 applicable 的 cleaningAssetIds（top_tables[].table.cleaning_rules 中与查询表/字段相关的规则 asset_id）；没有适用规则时省略 cleaningAssetIds，仍以 options.mode=adhoc 走表级校验。",

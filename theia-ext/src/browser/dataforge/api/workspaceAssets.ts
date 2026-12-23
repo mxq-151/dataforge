@@ -6,7 +6,7 @@ import { resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
 import type { RequestOptions } from './index';
 
-const BASE = '/api/ontology/v2/assets';
+const BASE = '/api/asset-contract/assets';
 
 export interface WorkspaceAssetSummary {
   assetId: string;

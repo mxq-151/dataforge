@@ -1,4 +1,4 @@
-/** /ontology/v2/ask-data/query-hints 客户端：直接返回契约对象（不包 Result 信封）。 */
+/** /asset-contract/ask-data/query-hints 客户端：直接返回契约对象（不包 Result 信封）。 */
 import { describe, expect, it } from "vitest"
 import { OntologyClient } from "../../src/core/gateway/client"
 
@@ -30,7 +30,7 @@ describe("OntologyClient.queryHints", () => {
     const result = await client.queryHints({ keywords: ["GMV", "有效订单", "品类"], publish_version: 42 })
     expect(calls).toEqual([{
       method: "POST",
-      pathname: "/api/ontology/v2/ask-data/query-hints",
+      pathname: "/api/asset-contract/ask-data/query-hints",
       body: { keywords: ["GMV", "有效订单", "品类"], publish_version: 42 },
     }])
     expect(result).toEqual(body)
@@ -79,7 +79,7 @@ describe("OntologyClient.searchAskData", () => {
     const result = await client.searchAskData(request)
     expect(calls).toEqual([{
       method: "POST",
-      pathname: "/api/ontology/v2/ask-data/search",
+      pathname: "/api/asset-contract/ask-data/search",
       body: request,
     }])
     expect(result.top_tables[0].score).toBe(3)

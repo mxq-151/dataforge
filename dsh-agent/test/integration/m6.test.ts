@@ -31,11 +31,11 @@ beforeAll(async () => {
         res.writeHead(200, { "Content-Type": "application/json" })
         res.end(JSON.stringify({ code: 0, message: "ok", data }))
       }
-      if (p === "/api/ontology/v2/releases/assets") {
+      if (p === "/api/asset-contract/releases/assets") {
         const pv = Number(new URL(req.url ?? "", "http://x").searchParams.get("publishVersion") ?? 13)
         return env({ list: pv >= 13 ? [{ entityId: "metric_gmv", entityType: "Metric", payload: { name: "GMV" } }] : [] })
       }
-      if (p === "/api/ontology/v2/assets/commit") {
+      if (p === "/api/asset-contract/assets/commit") {
         const entities = (body_of(chunks) as { entities: unknown[] }).entities
         return env(entities.map((e) => ({ entityId: (e as { entityId: string }).entityId, assetId: (e as { entityId: string }).entityId, assetVersion: 1, contentHash: "x" })))
       }

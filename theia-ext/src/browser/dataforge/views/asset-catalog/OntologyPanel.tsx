@@ -2,15 +2,15 @@
  * 数据资产面板（资产管理 → 数据资产）
  *
  * 只读「库表资源」，清单一次拉全、详情本地组装：
- * - 清单：GET /api/ontology/v2/releases/assets?entityType=SourceEntity 分页取发布版表，
+ * - 清单：GET /api/asset-contract/releases/assets?entityType=SourceEntity 分页取发布版表，
  *   includePayload=true 内容（{ payload, relations }）随行带回；
  * - 字段：同一接口 entityType=SourceField 取发布版全部字段资产，按父表 assetId
  *   （table:{cluster}/{db}/{table}/{column} → 父段）本地分组内联到表详情——新读面
  *   不再提供按 assetId 的单表详情，字段内联由前端拼装；
- * - 发布状态：GET /api/ontology/v2/releases/current 展示当前发布版（只读）；
+ * - 发布状态：GET /api/asset-contract/releases/current 展示当前发布版（只读）；
  *   发布动作已移至知识库「发布历史」页签，本面板不再提供发布入口。
  *
- * 2026-12 起旧 /api/ontology/v2/assets 清单/详情读面已下线，本面板整体切换到
+ * 2026-12 起旧 /api/asset-contract/assets 清单/详情读面已下线，本面板整体切换到
  * /releases/assets 偏移分页读面（collectPublishedAssets 累加，超页数上限显式提示）。
  *
  * 样式与知识库模块共用 OntologyPanel.css（同一套 .ontology-panel 视觉）。

@@ -87,7 +87,7 @@ beforeAll(async () => {
 
   ontologyServer = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1")
-    if (url.pathname === "/api/ontology/v2/assets/published" || url.pathname === "/api/ontology/v2/releases/assets") {
+    if (url.pathname === "/api/asset-contract/assets/published" || url.pathname === "/api/asset-contract/releases/assets") {
       ontologyAuth.push(String(req.headers.authorization ?? ""))
     }
     res.writeHead(200, { "content-type": "application/json" })

@@ -52,7 +52,7 @@ async function parseRules(body: {
   sql: string;
   businessInputs: Record<string, Record<string, unknown>>;
 }): Promise<ParseResult> {
-  const response = await resultRequest<ParseResult>('/api/ontology/v2/sql/parse', {
+  const response = await resultRequest<ParseResult>('/api/asset-contract/sql/parse', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
