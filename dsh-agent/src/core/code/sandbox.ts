@@ -100,13 +100,94 @@ export function engineOf(file: string): string {
   return "hive"
 }
 
+/** 将块注释内容替换为等长空白（保留换行与行号），避免代码头/块注释中的括号、引号、关键词参与 lint。 */
+function maskBlockComments(content: string): { masked: string; unclosedLine?: number } {
+  const chars = content.split("")
+  let i = 0
+  let line = 1
+  while (i < content.length) {
+    const ch = content[i]
+    const next = content[i + 1]
+    if (ch === "/" && next === "*") {
+      const startLine = line
+      chars[i] = " "
+      chars[i + 1] = " "
+      i += 2
+      let closed = false
+      while (i < content.length) {
+        if (content[i] === "*" && content[i + 1] === "/") {
+          chars[i] = " "
+          chars[i + 1] = " "
+          i += 2
+          closed = true
+          break
+        }
+        if (content[i] === "\n") {
+          line += 1
+        } else {
+          chars[i] = " "
+        }
+        i += 1
+      }
+      if (!closed) return { masked: chars.join(""), unclosedLine: startLine }
+      continue
+    }
+    if (ch === "\n") line += 1
+    i += 1
+  }
+  return { masked: chars.join("") }
+}
+
+function stripLineComment(line: string): string {
+  return line.replace(/(?:--|\/\/|#).*$/, "")
+}
+
+const SUPPORTED_JOIN_HINTS = new Set([
+  "BROADCAST",
+  "BROADCASTJOIN",
+  "MAPJOIN",
+  "MERGE",
+  "SHUFFLE_MERGE",
+  "SHUFFLE_HASH",
+  "SHUFFLE_REPLICATE_NL",
+  "SKEWJOIN",
+  "STREAMTABLE",
+  "INDEX",
+  "NO_INDEX",
+  "MERGEJOIN",
+  "COALESCE",
+  "REPARTITION",
+  "REPARTITION_BY_RANGE",
+  "REBALANCE",
+])
+
 /** 引擎方言静态 lint：引号/括号配平、模板变量、语句完整性（无引擎 CLI 时的确定性降级）。 */
 export function staticLint(content: string): SandboxIssue[] {
   const errors: SandboxIssue[] = []
-  const lines = content.split("\n")
+  // Join/广播 hint 语法：只允许受支持的关键词，避免写出引擎不识别的 hint
+  for (const match of content.matchAll(/\/\*\+\s*([A-Za-z_][\w]*)\s*\(/g)) {
+    const keyword = (match[1] ?? "").toUpperCase()
+    if (!SUPPORTED_JOIN_HINTS.has(keyword)) {
+      const docLine = content.slice(0, match.index ?? 0).split("\n").length
+      errors.push({ docLine, message: `不支持的 Join/广播 hint 关键词：/*+ ${match[1]}(` })
+    }
+  }
+  const { masked, unclosedLine } = maskBlockComments(content)
+  if (unclosedLine !== undefined) errors.push({ docLine: unclosedLine, message: "块注释未闭合（缺少 */）" })
+  const lines = masked.split("\n")
   let inSingle = false
   let parenDepth = 0
   let parenStartLine = 0
+  let statementStart = 1
+  let statementText = ""
+  const checkStatement = (line: number, text: string): void => {
+    if (/\bORDER\s+BY\b/i.test(text) && !/\bLIMIT\b/i.test(text)) {
+      errors.push({
+        docLine: line,
+        message: "大表禁止无序上限的 ORDER BY（全局单 reducer）；请使用 SORT BY ... LIMIT 或补充 LIMIT",
+      })
+    }
+  }
   for (let i = 0; i < lines.length; i += 1) {
     const raw = lines[i] ?? ""
     if (/^\s*--\s*@rule\s*:/i.test(raw)) {
@@ -126,6 +207,30 @@ export function staticLint(content: string): SandboxIssue[] {
         docLine: i + 1,
         message: "持久化 SQL 不允许 -- @metric: 锚点（仅设计文档解析器内存合成允许），指标物化请使用 -- @metric-binding:",
       })
+    }
+    const codePart = stripLineComment(raw)
+    if (/(?:^|;)\s*(?:CREATE(?:\s+OR\s+REPLACE)?|ALTER|DROP)\s+(?:EXTERNAL\s+)?(?:TABLE|DATABASE|SCHEMA)\b/i.test(codePart)) {
+      errors.push({
+        docLine: i + 1,
+        message: "code-agent 不生成 DDL：禁止 CREATE/ALTER/DROP TABLE/DATABASE/SCHEMA 语句",
+      })
+    }
+    if (/\bSELECT\s+(?:DISTINCT\s+)?\*/i.test(codePart) || /\b[A-Za-z_]\w*\.\*/i.test(codePart)) {
+      errors.push({
+        docLine: i + 1,
+        message: "禁止 SELECT * / t.*：必须显式列出输出列并与目标表结构一致",
+      })
+    }
+    // 语句切分（用于 ORDER BY 无 LIMIT 检查）
+    if (!statementText.trim() && codePart.trim()) statementStart = i + 1
+    statementText += `${codePart}\n`
+    if (codePart.includes(";")) {
+      const parts = statementText.split(";")
+      for (let k = 0; k < parts.length - 1; k += 1) {
+        checkStatement(statementStart, parts[k] ?? "")
+      }
+      statementText = parts[parts.length - 1] ?? ""
+      if (statementText.trim()) statementStart = i + 1
     }
     let inComment = false
     for (let j = 0; j < raw.length; j += 1) {
@@ -149,9 +254,10 @@ export function staticLint(content: string): SandboxIssue[] {
       }
     }
     // 模板变量形态
-    const badVar = /(?<!\$\{)\$\{[^}]*$/.exec(raw)
+    const badVar = !inSingle ? /(?<!\$\{)\$\{[^}]*$/.exec(raw) : null
     if (badVar && i === lines.length - 1) errors.push({ docLine: i + 1, message: "模板变量未闭合" })
   }
+  if (statementText.trim()) checkStatement(statementStart, statementText)
   if (inSingle) errors.push({ message: "存在未闭合的单引号字符串" })
   if (parenDepth > 0) errors.push({ docLine: parenStartLine, message: `括号未闭合（起点行 ${parenStartLine}，嵌套差 ${parenDepth}）` })
   return errors

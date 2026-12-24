@@ -215,7 +215,7 @@ describe("W1 新指标全链路", () => {
     expect((fillMissing?.payload?.["target"] as { fields?: string[] })?.fields).toEqual(["dwd_order/user_id"])
 
     // ② 骨架（确定性渲染：新协议 @cleaning / @metric-binding 锚点，无旧 @rule / @segment dq）
-    const scaffold = (await host.call("code_scaffold", { templateId: "etl-dwd-hive-sql", engine: "hive", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
+    const scaffold = (await host.call("code_scaffold", { templateId: "etl-dwd-hive-sql", engine: "hive", targetTable: "dwd_order", metricId: "metric_gmv", datasource: "olist_hive_prod" })) as {
       ok: boolean
       data?: { file: string }
     }
@@ -223,6 +223,12 @@ describe("W1 新指标全链路", () => {
     const file = scaffold.data!.file!
     expect(file).toBe("sql/hive/dwd/dwd_order.sql")
     const etlContent = fs.readFileSync(path.join(root, file), "utf8")
+    expect(etlContent.startsWith("/*\n * @备注:")).toBe(true)
+    expect(etlContent).toContain(" * @引擎: hive")
+    expect(etlContent).toContain(" * @依赖: 无")
+    expect(etlContent).toContain(" * @程序参数: --dt ${dt}")
+    expect(etlContent).toContain(" * @数据源: olist_hive_prod")
+    expect(etlContent).not.toContain("@数仓")
     expect(etlContent).toContain("-- @publish: 12")
     expect(etlContent).toContain("-- @entity: dwd_order（dwd）")
     expect(etlContent).toContain("-- @note:")
@@ -263,7 +269,7 @@ describe("W1 新指标全链路", () => {
     expect(runTest.metrics?.rows).toBe(2)
 
     // ⑤ 质检 SQL 骨架（sql/hive/quality/*.sql + @publish + @quality）+ DQ 样例
-    const dqScaffold = (await host.call("code_scaffold", { templateId: "dq-job-hive", engine: "hive", targetTable: "dwd_order" })) as {
+    const dqScaffold = (await host.call("code_scaffold", { templateId: "dq-job-hive", engine: "hive", targetTable: "dwd_order", datasource: "olist_hive_prod" })) as {
       ok: boolean
       data?: { file: string }
     }
@@ -275,7 +281,7 @@ describe("W1 新指标全链路", () => {
     expect(dqContent).toContain("-- @quality: qr_amt_nn type=NOT_NULL")
     expect(dqContent).toContain("SELECT COUNT(*) AS abnormal_cnt")
     expect(dqContent).toContain("FROM dwd_order")
-    expect(dqContent).toContain("pay_amt IS NULL")
+    expect(dqContent).toContain("WHERE dt = '${dt}' AND (pay_amt IS NULL OR TRIM(pay_amt) = '')")
     expect(dqContent).not.toMatch(/--\s*@rule\s*:/)
     expect(dqContent).not.toMatch(/--\s*@metric\s*:/)
 
@@ -531,6 +537,13 @@ interface GateErrorResult {
 /** 新建带合法锚点的代码文件并入 v1，再 patch 一行制造暂存 patch（commit 后应为 v2）。 */
 async function stageNewCodeFile(file: string, publish: number): Promise<void> {
   const content = [
+    "/*",
+    " * @备注: 目标表 dwd_olist_prod.dwd_order：测试",
+    " * @引擎: hive",
+    " * @依赖: 无",
+    " * @程序参数: 无",
+    " * @数据源: olist_hive_prod",
+    " */",
     "-- @segment header",
     `-- @publish: ${publish}`,
     "-- @entity: dwd_order（dwd）",
@@ -543,7 +556,7 @@ async function stageNewCodeFile(file: string, publish: number): Promise<void> {
   expect(created.ok).toBe(true)
   const patched = await host.call("vds_patchCode", {
     file,
-    patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 6, lineEnd: 6, oldFingerprint: fpOf("SELECT 1;"), newContent: ["SELECT 2;"] }],
+    patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 13, lineEnd: 13, oldFingerprint: fpOf("SELECT 1;"), newContent: ["SELECT 2;"] }],
   }) as { ok: boolean }
   expect(patched.ok).toBe(true)
 }
@@ -592,7 +605,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
     await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })
     const patched = await host.call("vds_patchCode", {
       file,
-      patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 6, lineEnd: 6, oldFingerprint: fpOf("SELECT 2;"), newContent: ["SELECT 3;"] }],
+      patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 13, lineEnd: 13, oldFingerprint: fpOf("SELECT 2;"), newContent: ["SELECT 3;"] }],
     }) as { ok: boolean }
     expect(patched.ok).toBe(true)
     const rejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
@@ -660,6 +673,13 @@ describe("代码提交门禁（三绿门强制执行）", () => {
   it("quality 文件提交门禁走 dry-run + DQ 样例门", async () => {
     const file = "sql/hive/quality/gate_quality.sql"
     const content = [
+      "/*",
+      " * @备注: 目标表 dwd_olist_prod.dwd_order：质检",
+      " * @引擎: hive",
+      " * @依赖: 无",
+      " * @程序参数: --dt ${dt}",
+      " * @数据源: olist_hive_prod",
+      " */",
       "-- @segment header",
       "-- @publish: 12",
       "-- @note: 质检",
@@ -667,14 +687,14 @@ describe("代码提交门禁（三绿门强制执行）", () => {
       "-- @quality: qr_amt_nn type=NOT_NULL",
       "SELECT COUNT(*) AS abnormal_cnt",
       "FROM dwd_order",
-      "WHERE pay_amt IS NULL;",
+      "WHERE dt = '${dt}' AND pay_amt IS NULL;",
       "",
     ].join("\n")
     const created = await host.call("vds_newCodeFile", { file, content }) as { ok: boolean }
     expect(created.ok).toBe(true)
     const patched = await host.call("vds_patchCode", {
       file,
-      patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 6, lineEnd: 6, oldFingerprint: fpOf("SELECT COUNT(*) AS abnormal_cnt"), newContent: ["SELECT COUNT(1) AS abnormal_cnt"] }],
+      patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 13, lineEnd: 13, oldFingerprint: fpOf("SELECT COUNT(*) AS abnormal_cnt"), newContent: ["SELECT COUNT(1) AS abnormal_cnt"] }],
     }) as { ok: boolean }
     expect(patched.ok).toBe(true)
 

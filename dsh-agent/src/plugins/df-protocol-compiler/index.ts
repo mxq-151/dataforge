@@ -199,7 +199,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   else (ctx as Record<string, unknown>).compile = service
   const tools = buildTools(service, sessionGateway(config))
   const ddlTools = ["compile_renderDdl", "compile_listBusinessDomains"]
-  registerTools(ctx, tools.filter(tool => ddlTools.includes(tool.name)), { requiresMode: "docs-or-code" })
+  // code-agent 不生成 DDL：DDL 相关工具仅对 docs 模式开放
+  registerTools(ctx, tools.filter(tool => ddlTools.includes(tool.name)), { requiresMode: "docs" })
   registerTools(ctx, tools.filter(tool => !ddlTools.includes(tool.name)), { requiresMode: "docs" })
 }
 

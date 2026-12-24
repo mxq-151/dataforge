@@ -567,6 +567,7 @@ export class VdsStore {
       records: this.verificationRecords(artifact),
       staleEntities,
       isQuality,
+      content,
     })
     if (!gate.ok) {
       throw new ToolFailure(

@@ -33,17 +33,22 @@ const getSupportedLang = (filename: string): SupportedLang | null => {
  * 因此这里不做按语言裁剪，任何语言新建文件都给出完整字段，避免再次出现
  * 「SQL 有引擎、Java 没有引擎」这类漂移。
  *
- * 自 v2 起代码头统一使用块注释（/* ... *\/）逐行书写，不再支持行注释（-- // #）。
+ * 自 v2 起 SQL / Java / Scala 代码头统一使用块注释（/* ... *\/）逐行书写，不再支持行注释（-- // #）；
+ * Python 没有块注释，使用 `# @字段: ` 行注释头（解析器按旧式行注释兼容识别）。
  * 运行参数声明字段只保留 @程序参数（时间类参数以 `${变量名}` 变量描述）；
- * 历史字段 @用法 / @资源参数 / @任务参数 已废弃，不再生成、不再解析。
+ * 历史字段 @用法 / @资源参数 / @任务参数 / @数仓 已废弃，不再生成、不再解析。
  */
-const HEADER_FIELDS = ['备注', '数仓', '引擎', '依赖', '程序参数', '数据源'] as const;
+const HEADER_FIELDS = ['备注', '引擎', '依赖', '程序参数', '数据源'] as const;
 
 export const generateFileHeader = (filePath: string, _rootPath?: string): string => {
   const fileName = filePath.split(/[/\\]/).pop() || filePath;
   const lang = getSupportedLang(fileName);
 
   if (!lang) return '';
+
+  if (lang === 'python') {
+    return HEADER_FIELDS.map(field => `# @${field}: `).join('\n');
+  }
 
   const lines = ['/*', ...HEADER_FIELDS.map(field => ` * @${field}: `), ' */'];
 
@@ -54,7 +59,6 @@ export interface FileHeaderInfo {
   language: string;
   filePath: string;
   remark: string;
-  warehouse?: string;
   engine?: string;
   dependency?: string;
   /**
@@ -85,9 +89,6 @@ function parseHeaderField(key: string, value: string, info: FileHeaderInfo): voi
     case '备注':
       info.remark = value;
       break;
-    case '数仓':
-      info.warehouse = value;
-      break;
     case '引擎':
       info.engine = value;
       break;
@@ -114,7 +115,6 @@ export const parseFileHeader = (content: string): FileHeaderInfo | null => {
     language: '',
     filePath: '',
     remark: '',
-    warehouse: '',
     engine: '',
     dependency: '',
     programArgs: '',

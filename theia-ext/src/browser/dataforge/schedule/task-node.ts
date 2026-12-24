@@ -1,5 +1,7 @@
 import { DSDataSource, DSTaskType, DSWorkflowEdge, DSWorkflowTaskNode, Priority, getDefaultTaskParams } from '../types/dolphinscheduler';
 import { leafNameOf } from './name-rules';
+import { parseFileHeader } from '../utils/fileHeader';
+import { programArgsToLocalParams, programArgsToMainArgs } from '../utils/programArgs';
 
 /** 一个可提交的代码文件（服务端扫描结果） */
 export interface ScheduleFile {
@@ -48,8 +50,17 @@ export const stripFileHeader = (content: string): string => {
   for (const line of lines) {
     if (!headerEnded) {
       const trimmed = line.trim();
+      if (!trimmed) {
+        continue;
+      }
       const isComment = trimmed.startsWith('--') || trimmed.startsWith('//') || trimmed.startsWith('#');
-      if (isComment && /@\S+:/.test(trimmed)) {
+      // 剥离 v2/旧代码头字段行与 VDS 锚点/参数区注释，避免进入提交正文影响 sqlType 判定
+      const isHeaderMeta = isComment && (
+        /@\S+:/.test(trimmed) ||
+        /^(?:--|\/\/|#)\s*@(?:segment|publish|entity|note)\b/.test(trimmed) ||
+        /^(?:--|\/\/|#)\s*参数区[：:]/.test(trimmed)
+      );
+      if (isHeaderMeta) {
         continue;
       }
       headerEnded = true;
@@ -98,6 +109,7 @@ export interface TaskNodeOptions {
 export function buildTaskNode(file: ScheduleFile, content: string, index: number, options: TaskNodeOptions): DSWorkflowTaskNode {
   const taskType = file.taskType as DSTaskType;
   const params = getDefaultTaskParams(taskType);
+  const header = parseFileHeader(content);
   const body = stripFileHeader(content) || content;
   if (taskType === 'SQL') {
     if (!options.datasource) {
@@ -118,6 +130,15 @@ export function buildTaskNode(file: ScheduleFile, content: string, index: number
     params.programType = file.ext === 'java' ? 'JAVA' : 'SCALA';
   } else {
     params.rawScript = body;
+  }
+  // 代码头 @程序参数 → 调度任务参数（时间类变量映射到 DS 内置时间变量）
+  const localParams = programArgsToLocalParams(header?.programArgs);
+  if (localParams.length > 0 && Array.isArray((params as { localParams?: unknown }).localParams)) {
+    (params as { localParams: typeof localParams }).localParams = localParams;
+  }
+  if ((taskType === 'SPARK' || taskType === 'FLINK') && header?.programArgs?.trim()) {
+    const mainArgs = programArgsToMainArgs(header.programArgs);
+    if (mainArgs) (params as { mainArgs?: string }).mainArgs = mainArgs;
   }
   return {
     code: (options.codeBase ?? Date.now()) + index,

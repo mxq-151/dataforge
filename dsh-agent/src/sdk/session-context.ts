@@ -48,7 +48,7 @@ function validate(raw: unknown, acpSessionId: string): DshSessionContext {
       !["docs", "code", "data"].includes(value.mode ?? "") || typeof value.bridgeUrl !== "string") {
     throw new ToolFailure(ErrCodes.E_ARGS, `E_SESSION_CONTEXT_INVALID: ${acpSessionId} 的会话绑定不完整或与当前 ACP 会话不一致`)
   }
-  // data 模式的数据源上下文由数据探索页选择框写入；形状错误必须 fail closed，
+  // data/code 模式的数据源上下文由数据探索或编码会话写入；形状错误必须 fail closed，
   // 不能静默降级成“未选择数据源”而让插件误报。
   const datasource = value.datasource
   if (datasource !== undefined && (
@@ -57,6 +57,12 @@ function validate(raw: unknown, acpSessionId: string): DshSessionContext {
     typeof datasource.engineType !== "string" || !datasource.engineType.trim()
   )) {
     throw new ToolFailure(ErrCodes.E_ARGS, `E_SESSION_CONTEXT_INVALID: ${acpSessionId} 的数据源上下文缺少 name/engineType`)
+  }
+  if (value.projectCode !== undefined && (typeof value.projectCode !== "string" || !value.projectCode.trim())) {
+    throw new ToolFailure(ErrCodes.E_ARGS, `E_SESSION_CONTEXT_INVALID: ${acpSessionId} 的项目编码上下文非法`)
+  }
+  if (value.deployEnv !== undefined && !["prod", "test", "gray"].includes(value.deployEnv)) {
+    throw new ToolFailure(ErrCodes.E_ARGS, `E_SESSION_CONTEXT_INVALID: ${acpSessionId} 的部署环境上下文非法`)
   }
   return value as DshSessionContext
 }

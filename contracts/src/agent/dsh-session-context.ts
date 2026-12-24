@@ -29,8 +29,12 @@ export interface DshSessionContext {
   workspace: string;
   taskProfile: string;
   bridgeUrl: string;
-  /** 仅 data 模式：数据探索模块数据源选择框当前选中项；未选中时缺省。 */
+  /** 数据源上下文：data 模式用于 SQL 执行；code 模式用于代码头 @数据源（缺省时不写）。 */
   datasource?: DshDatasourceContext;
+  /** code 模式：项目编码，用于 @依赖 完整调度任务名拼接（缺省时不写）。 */
+  projectCode?: string;
+  /** code 模式：部署环境（prod/test/gray），用于 @依赖 完整调度任务名拼接（缺省时不写）。 */
+  deployEnv?: 'prod' | 'test' | 'gray';
   /** 仅 data 模式：调用方显式固定的发布版本（实验/回放），缺省走检索钉版。 */
   publishVersion?: number;
   /** 仅用于受控评测：schema_only 只暴露物理表字段与 SQL 执行，不注册语义规约工具。 */

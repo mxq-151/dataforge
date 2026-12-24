@@ -82,10 +82,12 @@ export interface PromptInput {
   /** 仅用于受控 A/B 评测；缺省为普通完整语义规约能力。 */
   experimentArm?: 'schema_only';
   /**
-   * 数据探索模块数据源选择框当前选中项。
-   * 仅 data 模式写入 dsh 会话上下文，供 data-agent 工具透传 validate/execute。
+   * 数据源上下文：data 模式由数据探索数据源选择框透传给 data-agent；
+   * code 模式用于代码头 @数据源（未提供时不写上下文，不编造）。
    */
   datasource?: DshDatasourceContext;
+  /** code 模式：部署环境，用于 @依赖 完整调度任务名拼接（缺省时不写上下文）。 */
+  deployEnv?: 'prod' | 'test' | 'gray';
   /**
    * 元问题/寒暄模式：携带 agent 身份，但只注入身份说明，不启动该 agent 的工作流。
    * 没有它时，“who are you”这类输入只能落到通用 persona，切换任务类型看不出差异。

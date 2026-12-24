@@ -11,7 +11,7 @@
  *   没有 package（批量提交时还没读正文/目录本身）时按源码目录推导，
  *   `spark-app/src/main/scala/com/dataforge/ods` → `ods`；
  * - Python：`python/` 之后的包路径，如 `python/olist/ods` → `olist_ods`；
- * - SQL：`sqls/` 之后的目录，如 `sqls/ods/daily` → `ods_daily`；
+ * - SQL：`sqls/` 或 `sql/` 之后的目录，如 `sqls/ods/daily` → `ods_daily`、`sql/hive/dwd` → `hive_dwd`；
  * - 代码区之外（如 `jobs/`）：按项目相对目录原样连接，保证旧用例/非标准目录也有名字。
  *
  * 各段在下划线拼接前单独清洗（只保留字母数字中文下划线与横线），

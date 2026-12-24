@@ -2,7 +2,7 @@
  * 项目目录结构与数仓分层规则的纯函数实现（不依赖 Theia / React，便于单测）。
  *
  * 代码区（允许提交调度）：
- * - sqls/<layer>/...
+ * - sql/<engine>/<layer>/... 与 sqls/<layer>/...（兼容旧目录）
  * - python/<env>/<layer>/...
  * - spark-app/...  与 flink-app/...
  * 环境区：
@@ -15,8 +15,8 @@ import { firstPackageOf as firstPackageOfCode, packageOfSource as packageOfSourc
 export const WAREHOUSE_LAYERS = ['ods', 'dwd', 'dws', 'dim', 'ads'] as const;
 export type WarehouseLayer = (typeof WAREHOUSE_LAYERS)[number];
 
-/** 允许提交调度的顶层目录 */
-export const CODE_AREAS = ['sqls', 'python', 'spark-app', 'flink-app'] as const;
+/** 允许提交调度的顶层目录（sql/ 为 code-agent 产物目录，sqls/ 兼容旧项目） */
+export const CODE_AREAS = ['sql', 'sqls', 'python', 'spark-app', 'flink-app'] as const;
 export type CodeArea = (typeof CODE_AREAS)[number];
 
 /** 打包/编译框架：spark-app 与 flink-app 各自独立 Maven 工程 */
@@ -60,6 +60,7 @@ export interface LayerHit {
  * 从路径中识别数仓分层目录。
  * - 只看目录段，文件名里带 ods 不算；
  * - 支持嵌套更深（sqls/ods/daily/x.sql、spark-app/src/main/java/com/dataforge/ods/job/X.java）；
+ * - `sql/{engine}/quality/{table}.sql` 无分层目录段，按目标表名前缀 `<layer>_` 推导；
  * - 大小写不敏感，反斜杠路径先规范化。
  */
 export function detectLayer(relativePath: string): LayerHit | undefined {
@@ -69,6 +70,13 @@ export function detectLayer(relativePath: string): LayerHit | undefined {
   for (let i = start; i < segments.length - 1; i++) {
     if (isLayer(segments[i])) {
       return { layer: segments[i].toLowerCase() as WarehouseLayer, index: i };
+    }
+  }
+  if (area === 'sql' && segments.length >= 4 && (segments[2] ?? '').toLowerCase() === 'quality') {
+    const fileName = segments[segments.length - 1] ?? '';
+    const match = /^(ods|dwd|dws|dim|ads)_/i.exec(fileName);
+    if (match) {
+      return { layer: match[1]!.toLowerCase() as WarehouseLayer, index: segments.length - 1 };
     }
   }
   return undefined;
@@ -113,7 +121,7 @@ export interface GateDecision {
 }
 
 export const GATE_REASON = {
-  outsideArea: '不在可提交目录（sqls/、python/、spark-app/、flink-app/）下',
+  outsideArea: '不在可提交目录（sql/、sqls/、python/、spark-app/、flink-app/）下',
   venv: '位于 python 虚拟环境目录（仅 python/<环境>/ods|dwd|dws|dim|ads 为代码区）',
   noLayer: '路径中缺少数仓分层目录（ods/dwd/dws/dim/ads）'
 } as const;

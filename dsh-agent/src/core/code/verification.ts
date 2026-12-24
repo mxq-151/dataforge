@@ -8,6 +8,7 @@
  * 降级静态 lint（verified=false）不计入三绿门；`@publish` 必须存在且等于会话钉定版本；文件锚定实体不得 stale。
  */
 import type { CodeVerificationEvidence } from "../../shared/model"
+import { validateSchedulingHeader } from "./scheduling-header"
 
 export type VerificationKind = "dryrun" | "test" | "dq"
 
@@ -42,6 +43,8 @@ export interface GateInput {
   staleEntities: string[]
   /** true = sql/{engine}/quality/*.sql（走 DQ 样例门；否则走样例执行门）。 */
   isQuality: boolean
+  /** 当前文件内容（用于调度代码头 v2 校验；缺省跳过）。 */
+  content?: string
 }
 
 export interface GateResult {
@@ -98,6 +101,27 @@ export function evaluateCodeCommitGate(input: GateInput): GateResult {
       code: "VDS_GATE_STALE",
       message: `文件锚定实体处于 stale（需回 docs-agent 重新校验/升版）：${input.staleEntities.join(", ")}`,
     })
+  }
+
+  // ②b 调度代码头 v2（SQL / Java / Scala 强制块头；Python 不在 v2 范围）
+  if (typeof input.content === "string") {
+    const normalizedFile = input.file.replaceAll("\\", "/")
+    const requireBlock = /\.(?:sql|java|scala)$/i.test(normalizedFile)
+    issues.push(...validateSchedulingHeader(input.content, normalizedFile, { requireBlock }))
+    if (/\.(?:java|scala)$/i.test(normalizedFile)) {
+      const baseName = (normalizedFile.split("/").pop() ?? "").replace(/\.[^.]+$/, "")
+      const hasEntryType = new RegExp(`\\b(?:class|object|interface|enum)\\s+${baseName}\\b`).test(input.content)
+      if (baseName && !hasEntryType) {
+        issues.push({
+          code: "VDS_GATE_ENTRY_CLASS_MISMATCH",
+          message: `入口类/对象名必须与文件名一致：${baseName}`,
+        })
+      }
+      const hasMain = /\bstatic\s+void\s+main\s*\(|\bdef\s+main\s*\(/.test(input.content)
+      if (!hasMain) {
+        issues.push({ code: "VDS_GATE_ENTRY_MAIN_MISSING", message: "JVM 入口类必须包含 main 方法" })
+      }
+    }
   }
 
   // ③ 验证证据必须对当前文件内容有效（内容 hash 一致）

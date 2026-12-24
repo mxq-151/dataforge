@@ -5,7 +5,10 @@
  * 不可提交时 taskType 为 undefined，reason 必须是具体原因，界面逐项展示。
  */
 import { ScheduleFile } from './task-node';
-import { PACKAGE_RULE_HINT, classifyCodePath, isValidDataForgePackage, packageOfSource } from '../services/projectLayout';
+import { PACKAGE_RULE_HINT, classifyCodePath, isValidDataForgePackage, layerOfPackage, packageOfSource } from '../services/projectLayout';
+import { parseFileHeader } from '../utils/fileHeader';
+
+const HEADER_ENGINES = new Set(['hive', 'spark', 'flink', 'doris', 'starrocks', 'clickhouse', 'mysql', 'pg']);
 
 export type FileTaskType = 'SQL' | 'PYTHON' | 'SHELL' | 'SPARK' | 'FLINK';
 
@@ -57,6 +60,32 @@ export function classifyScheduleFile(input: GateInput): ScheduleFile {
         ...base,
         reason: packageName ? `包名不符合规则：${packageName}（${PACKAGE_RULE_HINT}）` : `缺少 package 声明（${PACKAGE_RULE_HINT}）`
       };
+    }
+    const packageLayer = layerOfPackage(packageName);
+    if (gate.layer && packageLayer && packageLayer !== gate.layer) {
+      return {
+        ...base,
+        reason: `包名分层（${packageLayer}）与路径分层目录（${gate.layer}）不一致`
+      };
+    }
+  }
+
+  // 代码头 @引擎 与落位目录/工程一致性（仅在提供正文且声明了 @引擎 时校验）
+  if (input.code !== undefined) {
+    const engine = parseFileHeader(input.code)?.engine?.trim();
+    if (engine) {
+      if (!HEADER_ENGINES.has(engine)) {
+        return { ...base, reason: `代码头 @引擎=${engine} 非法` };
+      }
+      let expected = '';
+      if (gate.area === 'spark-app') expected = 'spark';
+      else if (gate.area === 'flink-app') expected = 'flink';
+      else if (gate.area === 'sql' && input.relativePath.replace(/\\/g, '/').startsWith('sql/')) {
+        expected = (input.relativePath.replace(/\\/g, '/').split('/')[1] ?? '').toLowerCase();
+      }
+      if (expected && engine !== expected) {
+        return { ...base, reason: `代码头 @引擎=${engine} 与落位目录/工程（期望 ${expected}）不一致` };
+      }
     }
   }
 

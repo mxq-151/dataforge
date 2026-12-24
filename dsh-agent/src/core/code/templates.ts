@@ -50,6 +50,14 @@ export interface SkeletonInput {
   }
   cleaning?: CleaningSkeletonInput[]
   qualityRules?: QualityRuleSkeletonInput[]
+  /** 调度代码头 @备注；缺省按目标表/层/用途生成。 */
+  remark?: string
+  /** 调度代码头 @数据源（调度系统已注册名称）；缺省写「无」。 */
+  datasource?: string
+  /** 调度代码头 @依赖（上游完整任务名）；空数组写「无」。 */
+  dependencies?: string[]
+  /** 调度代码头 @程序参数（如 ["--dt ${dt}"]）；缺省 ["--dt ${dt}"]。 */
+  programArgs?: string[]
 }
 
 export interface Skeleton {
@@ -61,7 +69,8 @@ export interface Skeleton {
 const LAYER_BY_PREFIX: Record<string, Layer> = { ods: "ods", dwd: "dwd", dws: "dws", ads: "ads", dim: "dim" }
 
 function parseTable(tableId: string): { layer: Layer; domain: string } {
-  const [layer, domain] = tableId.split("_")
+  const bare = tableId.includes(".") ? tableId.slice(tableId.lastIndexOf(".") + 1) : tableId
+  const [layer, domain] = bare.split("_")
   return { layer: LAYER_BY_PREFIX[layer ?? ""] ?? "dwd", domain: domain ?? "app" }
 }
 
@@ -76,26 +85,65 @@ function purposeOf(templateId: string): string {
   return "etl"
 }
 
+/** 目标表名 → JVM 入口类名：去库前缀与层前缀，转大驼峰，追加 Job。 */
+export function jvmEntryClassName(tableId: string): string {
+  const bare = tableId.includes(".") ? tableId.slice(tableId.lastIndexOf(".") + 1) : tableId
+  const body = bare.replace(/^(ods|dwd|dws|dim|ads)_/i, "")
+  return body.split("_").filter(Boolean).map(capitalize).join("") + "Job"
+}
+
 /** 引擎 × 语言 → 注释前缀与落位文件。 */
-function resolveFile(templateId: string, engine: Engine, tableId: string): string {
-  const { layer, domain } = parseTable(tableId)
+function resolveFile(templateId: string, engine: Engine, tableId: string, layerOverride?: Layer): string {
+  const parsed = parseTable(tableId)
+  const layer = layerOverride ?? parsed.layer
+  const domain = parsed.domain
   const purpose = purposeOf(templateId)
-  if (templateId.includes("spark-java")) return `spark-app/src/main/java/com/dataforge/${layer}/${capitalize(domain)}${capitalize(purpose)}.java`
-  if (templateId.includes("spark-scala")) return `spark-app/src/main/scala/com/dataforge/${layer}/${capitalize(domain)}${capitalize(purpose)}.scala`
+  const entryClass = jvmEntryClassName(tableId)
+  if (templateId.includes("spark-java")) return `spark-app/src/main/java/com/dataforge/${layer}/${domain}/job/${entryClass}.java`
+  if (templateId.includes("spark-scala")) return `spark-app/src/main/scala/com/dataforge/${layer}/${domain}/job/${entryClass}.scala`
   if (templateId.includes("spark-python")) return `spark-app/src/main/python/com/dataforge/${layer}/${domain}_${purpose}.py`
   if (templateId.includes("flink-python")) return `flink-app/src/main/python/com/dataforge/${layer}/${domain}_${purpose}.py`
-  if (templateId.includes("flink-java")) return `flink-app/src/main/java/com/dataforge/${layer}/${capitalize(domain)}${capitalize(purpose)}.java`
+  if (templateId.includes("flink-java")) return `flink-app/src/main/java/com/dataforge/${layer}/${domain}/job/${entryClass}.java`
+  if (templateId.includes("flink-scala")) return `flink-app/src/main/scala/com/dataforge/${layer}/${domain}/job/${entryClass}.scala`
   // 质检 SQL 统一下沉 sql/{engine}/quality/*.sql，不再落 sql/{engine}/dqc/...
   if (templateId.startsWith("dq-job")) return `sql/${engine}/quality/${safeTableName(tableId)}.sql`
   // 一个目标表对应一个独立作业文件；不能只按“层_域_用途”命名，
   // 否则同一订单域的 detail/review/delivery 会错误复用同一个 SQL 文件。
-  const safeTable = tableId.replace(/[^A-Za-z0-9_.-]/g, "_")
+  const safeTable = safeTableName(tableId)
   if (safeTable.startsWith(`${layer}_`)) return `sql/${engine}/${layer}/${safeTable}.sql`
   return `sql/${engine}/${layer}/${layer}_${domain}_${purpose}.sql`
 }
 
 function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+export interface SchedulingHeaderInput {
+  remark: string
+  engine: string
+  dependencies?: string[]
+  programArgs?: string[]
+  datasource?: string
+}
+
+function headerValue(value: string | undefined): string {
+  const cleaned = String(value ?? "").replace(/[\r\n\t]+/g, " ").replace(/\*\//g, "* /").trim()
+  return cleaned || "无"
+}
+
+/** 渲染 v2 调度代码头：5 字段固定顺序、无 @数仓；SQL/JVM 用块注释，Python 用 # 行注释。 */
+export function renderSchedulingHeader(input: SchedulingHeaderInput, language: "sql" | "java" | "scala" | "python"): string[] {
+  const deps = (input.dependencies ?? []).map((item) => item.trim()).filter(Boolean)
+  const args = (input.programArgs ?? ["--dt ${dt}"]).map((item) => item.trim()).filter(Boolean)
+  const fields = [
+    `@备注: ${headerValue(input.remark)}`,
+    `@引擎: ${headerValue(input.engine)}`,
+    `@依赖: ${headerValue(deps.join(","))}`,
+    `@程序参数: ${headerValue(args.join(" "))}`,
+    `@数据源: ${headerValue(input.datasource)}`,
+  ]
+  if (language === "python") return fields.map((field) => `# ${field}`)
+  return ["/*", ...fields.map((field) => ` * ${field}`), " */"]
 }
 
 function metricCodeOf(metric: NonNullable<SkeletonInput["metric"]>): string {
@@ -222,6 +270,7 @@ function renderQualityCheckSql(
         "SELECT <key_columns>,",
         "       COUNT(*) AS duplicate_cnt",
         `FROM ${table}`,
+        `WHERE dt = '${"${dt}"}'`,
         "GROUP BY <key_columns>",
         "HAVING COUNT(*) > 1;",
       ]
@@ -229,28 +278,28 @@ function renderQualityCheckSql(
       return [
         `SELECT COUNT(*) AS abnormal_cnt`,
         `FROM ${table}`,
-        `WHERE ${column} IS NULL OR TRIM(${column}) = '';`,
+        `WHERE dt = '${"${dt}"}' AND (${column} IS NULL OR TRIM(${column}) = '');`,
       ]
     case "VALUE_RANGE":
       return [
         `-- TODO 按设计文档 2.4 阈值/预期补全值域/枚举异常条件`,
         `SELECT COUNT(*) AS abnormal_cnt`,
         `FROM ${table}`,
-        `WHERE ${column} < <lower_bound> OR ${column} > <upper_bound>;`,
+        `WHERE dt = '${"${dt}"}' AND (${column} < <lower_bound> OR ${column} > <upper_bound>);`,
       ]
     case "METRIC_CONSISTENCY":
       return [
         `-- TODO 按 2.4 指标一致性口径补全比较两侧（metricRef=${rule.metricRef ?? "<metricCode>"}）与阈值`,
         `SELECT COUNT(*) AS abnormal_cnt`,
         `FROM ${table} t`,
-        `WHERE <metric_consistency_condition>;`,
+        `WHERE t.dt = '${"${dt}"}' AND <metric_consistency_condition>;`,
       ]
     case "UPSTREAM_DOWNSTREAM_RECON":
       return [
         `-- TODO 补全上下游对账两侧与差异条件`,
         `SELECT COUNT(*) AS abnormal_cnt`,
         `FROM ${table} t`,
-        `WHERE <reconcile_condition>;`,
+        `WHERE t.dt = '${"${dt}"}' AND <reconcile_condition>;`,
       ]
     case "ROW_COUNT_FLUCTUATION":
     case "ROW_COUNT_MOM":
@@ -258,13 +307,13 @@ function renderQualityCheckSql(
         `-- TODO 按 2.4 基线/期长补全行数波动判定条件`,
         `SELECT COUNT(*) AS abnormal_cnt`,
         `FROM ${table}`,
-        `WHERE <row_count_condition>;`,
+        `WHERE dt = '${"${dt}"}' AND <row_count_condition>;`,
       ]
     default:
       return [
         `SELECT COUNT(*) AS abnormal_cnt`,
         `FROM ${table}`,
-        `WHERE <abnormal_condition>;`,
+        `WHERE dt = '${"${dt}"}' AND (<abnormal_condition>);`,
       ]
   }
 }
@@ -279,7 +328,7 @@ function renderDqSql(input: SkeletonInput): string[] {
       "-- TODO 按设计文档 2.4 规则元数据补全规则编码、ruleType、可选 metricRef 与检查 SQL",
       "SELECT COUNT(*) AS abnormal_cnt",
       `FROM ${target}`,
-      "WHERE <abnormal_condition>;",
+      `WHERE dt = '${"${dt}"}' AND (<abnormal_condition>);`,
     )
     return lines
   }
@@ -294,34 +343,100 @@ function renderDqSql(input: SkeletonInput): string[] {
   return lines
 }
 
+function headerPurposeLabel(templateId: string): string {
+  const purpose = purposeOf(templateId)
+  if (purpose === "sync") return "ODS 同步"
+  if (purpose === "agg") return "汇总聚合"
+  return "明细加工"
+}
+
 /** 模板渲染（确定性骨架）。 */
 export function renderSkeleton(input: SkeletonInput, engine: Engine): Skeleton {
   const templateId = input.templateId
   const isDq = templateId.startsWith("dq-job")
-  const file = resolveFile(templateId, engine, input.targetTable)
-  const comment = file.endsWith(".py") ? "#" : file.endsWith(".java") || file.endsWith(".scala") ? "//" : "--"
-  const { layer } = parseTable(input.targetTable)
-  const targetLayer = input.layer ?? layer
+  const parsedTable = parseTable(input.targetTable)
+  const targetLayer = input.layer ?? parsedTable.layer
+  const domain = parsedTable.domain
+  const file = resolveFile(templateId, engine, input.targetTable, targetLayer as Layer)
+  const language: "sql" | "java" | "scala" | "python" = file.endsWith(".py")
+    ? "python"
+    : file.endsWith(".java")
+      ? "java"
+      : file.endsWith(".scala")
+        ? "scala"
+        : "sql"
+  const comment = language === "python" ? "#" : language === "java" || language === "scala" ? "//" : "--"
   const qualifiedTarget = qualifiedTargetOf(input)
-
-  const lines: string[] = [`${comment} @segment header`, `${comment} @publish: ${input.baseline}`]
+  const remark = input.remark
+    ?? (isDq
+      ? `目标表 ${qualifiedTarget}：质检规则检查（口径来源：设计文档 2.4）`
+      : `目标表 ${qualifiedTarget}：${headerPurposeLabel(templateId)}（口径来源：设计文档 2.2/2.3/2.4）`)
+  const lines: string[] = [
+    ...renderSchedulingHeader({
+      remark,
+      engine,
+      dependencies: input.dependencies ?? [],
+      programArgs: input.programArgs ?? ["--dt ${dt}"],
+      datasource: input.datasource,
+    }, language),
+    `${comment} @segment header`,
+    `${comment} @publish: ${input.baseline}`,
+  ]
   if (isDq) {
     lines.push(`${comment} @note: 质检 SQL 落 sql/${engine}/quality/*.sql；规则元数据（ruleType/params/阈值/严重级别/处置）以设计文档 2.4 为准`)
   } else {
     lines.push(
       `${comment} @entity: ${qualifiedTarget}（${targetLayer}）`,
-      `${comment} @note: TODO 目标表用途与口径来源（设计文档 2.2/2.3；实现锚点见主段，旧规则引用注释一律写 @note）`,
+      `${comment} @note: 目标表用途与口径来源（设计文档 2.2/2.3；实现锚点见主段，旧规则引用注释一律写 @note）`,
     )
   }
-  lines.push(`${comment} 引擎: ${engine}（权威值 = 目标表 SourceEntity.payload.engine）`, `${comment} 基准发布: v${input.baseline}`, "")
+  lines.push("")
 
-  lines.push(`${comment} @segment params`, `${comment} 参数区：dt 等调度参数（LLM 按平台调度约定补齐）`, "", `${comment} @segment main`)
+  lines.push(
+    `${comment} @segment params`,
+    `${comment} 参数区：与代码头 @程序参数 对齐（如 --dt \${dt}）；按需补引擎级 SET`,
+    "",
+    `${comment} @segment main`,
+  )
   if (isDq) {
     lines.push(...renderDqSql(input), "")
-  } else if (file.endsWith(".py")) {
+  } else if (language === "python") {
     lines.push(`${comment} PySpark/PyFlink 骨架（LLM 填充实现）`, `# TODO spark.sql(\"\"\")`, "def main():", "    pass", "")
-  } else if (file.endsWith(".java") || file.endsWith(".scala")) {
-    lines.push(`${comment} JVM 作业骨架（LLM 填充实现）`, `public class Main { /* TODO */ }`, "")
+  } else if (language === "java" || language === "scala") {
+    const entryClass = jvmEntryClassName(input.targetTable)
+    const pkg = `com.dataforge.${targetLayer}.${domain}.job`
+    if (language === "java") {
+      lines.push(
+        `package ${pkg};`,
+        "",
+        "import org.slf4j.Logger;",
+        "import org.slf4j.LoggerFactory;",
+        "",
+        `public class ${entryClass} {`,
+        `    private static final Logger LOG = LoggerFactory.getLogger(${entryClass}.class);`,
+        "",
+        "    public static void main(String[] args) throws Exception {",
+        "        // TODO 解析 @程序参数、构建执行环境、执行转换并写出",
+        "    }",
+        "}",
+        "",
+      )
+    } else {
+      lines.push(
+        `package ${pkg};`,
+        "",
+        "import org.slf4j.LoggerFactory;",
+        "",
+        `object ${entryClass} {`,
+        "  private val LOG = LoggerFactory.getLogger(getClass)",
+        "",
+        "  def main(args: Array[String]): Unit = {",
+        "    // TODO 解析 @程序参数、构建执行环境、执行转换并写出",
+        "  }",
+        "}",
+        "",
+      )
+    }
   } else {
     lines.push(...renderMainSql(input), "")
   }

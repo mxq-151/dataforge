@@ -657,9 +657,21 @@ test('session-context-writer：纯构造保留 v3、chat/独立 profile 与 data
   const nonDataAnalysis = build(dataInput, 'code');
   assert.match(nonDataAnalysis.taskPrompt ?? '', /数据分析助手/);
   assert.match(nonDataAnalysis.outputContract ?? '', /结论、支撑证据/);
-  assert.equal(nonDataAnalysis.datasource, undefined);
+  // code 模式透传 datasource 供代码头 @数据源 使用；publishVersion/experimentArm 仍只属于 data 模式
+  assert.deepEqual(nonDataAnalysis.datasource, datasource);
   assert.equal(nonDataAnalysis.publishVersion, undefined);
   assert.equal(nonDataAnalysis.experimentArm, undefined);
+
+  const codeWithContext = build({
+    taskProfile: 'dw-dev',
+    agent: 'code-agent',
+    deployEnv: 'prod',
+    identity: { projectCode: 'olist', userKey: 'user-secret' }
+  }, 'code');
+  assert.equal(codeWithContext.projectCode, 'olist');
+  assert.equal(codeWithContext.deployEnv, 'prod');
+  assert.equal(Object.hasOwn(codeWithContext, 'identity'), false);
+  assert.doesNotMatch(JSON.stringify(codeWithContext), /user-secret/);
 });
 
 test('session-context-writer：原子写 0600 文件，凭证只进 bridge，删除可重复', () => {

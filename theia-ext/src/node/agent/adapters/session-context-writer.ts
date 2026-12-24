@@ -29,7 +29,7 @@ const AGENT_CHAT_IDENTITY: Record<string, string> = {
 
 interface SessionContextBinding {
   session: Pick<AgentSession, 'id' | 'directory' | 'metadata'>;
-  input: Pick<PromptInput, 'taskProfile' | 'agent' | 'chat' | 'datasource' | 'publishVersion' | 'experimentArm'>;
+  input: Pick<PromptInput, 'taskProfile' | 'agent' | 'chat' | 'datasource' | 'publishVersion' | 'experimentArm' | 'identity' | 'deployEnv'>;
   acpSessionId: string;
   turnId: string;
   mode: DshAgentMode;
@@ -81,10 +81,13 @@ export function buildDshSessionContext(options: BuildDshSessionContextOptions): 
     taskProfile: chatIdentity ? 'generic' : profile.id,
     bridgeUrl,
     // 数据探索当前选中的数据源：由 DataExploreWidget 从数据源选择框状态透传，
-    // data-agent 的 validate/execute 只认这份上下文，不再接受工具参数覆盖。
-    ...(mode === 'data' && input.datasource ? { datasource: input.datasource } : {}),
+    // data-agent 的 validate/execute 只认这份上下文，不再接受工具参数覆盖；
+    // code 模式同样透传（仅用于代码头 @数据源，缺省时由 scaffold 写「无」并告警）。
+    ...((mode === 'data' || mode === 'code') && input.datasource ? { datasource: input.datasource } : {}),
     ...(mode === 'data' && input.publishVersion !== undefined ? { publishVersion: input.publishVersion } : {}),
     ...(mode === 'data' && input.experimentArm === 'schema_only' ? { experimentArm: 'schema_only' as const } : {}),
+    ...(mode === 'code' && input.identity?.projectCode?.trim() ? { projectCode: input.identity.projectCode.trim() } : {}),
+    ...(mode === 'code' && input.deployEnv ? { deployEnv: input.deployEnv } : {}),
     ...(taskPrompt ? { taskPrompt } : {}),
     ...(standaloneProfile?.outputContract ? { outputContract: standaloneProfile.outputContract } : {})
   };
@@ -112,9 +115,14 @@ export function writeDshSessionContext(
     identity
   });
 
+  // config.identity 兜底：桥接身份优先于 prompt 输入身份，仅 projectCode 会落到上下文
+  const mergedIdentity = identity ?? options.input.identity;
+  const mergedInput = mergedIdentity && mergedIdentity !== options.input.identity
+    ? { ...options.input, identity: mergedIdentity }
+    : options.input;
   const context = buildDshSessionContext({
     session,
-    input: options.input,
+    input: mergedInput,
     acpSessionId,
     turnId,
     mode: options.mode,

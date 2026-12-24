@@ -293,7 +293,14 @@ describe("watcher 路径", () => {
 })
 
 describe("代码侧", () => {
-  const SQL = `-- @segment header
+  const SQL = `/*
+ * @备注: 目标表 dwd_olist_prod.dwd_order：测试
+ * @引擎: hive
+ * @依赖: 无
+ * @程序参数: --bizdate \${bizdate}
+ * @数据源: olist_hive_prod
+ */
+-- @segment header
 -- @publish: 12
 -- @entity: dwd_order
 
