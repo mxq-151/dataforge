@@ -2,18 +2,18 @@
  * 数据资产面板（资产管理 → 数据资产）
  *
  * 只读「库表资源」，清单一次拉全、详情本地组装：
- * - 清单：GET /api/asset-contract/releases/assets?entityType=SourceEntity 分页取发布版表，
+ * - 清单：GET /api/semspec/releases/assets?entityType=SourceEntity 分页取发布版表，
  *   includePayload=true 内容（{ payload, relations }）随行带回；
  * - 字段：同一接口 entityType=SourceField 取发布版全部字段资产，按父表 assetId
  *   （table:{cluster}/{db}/{table}/{column} → 父段）本地分组内联到表详情——新读面
  *   不再提供按 assetId 的单表详情，字段内联由前端拼装；
- * - 发布状态：GET /api/asset-contract/releases/current 展示当前发布版（只读）；
+ * - 发布状态：GET /api/semspec/releases/current 展示当前发布版（只读）；
  *   发布动作已移至知识库「发布历史」页签，本面板不再提供发布入口。
  *
- * 2026-12 起旧 /api/asset-contract/assets 清单/详情读面已下线，本面板整体切换到
+ * 2026-12 起旧 /api/semspec/assets 清单/详情读面已下线，本面板整体切换到
  * /releases/assets 偏移分页读面（collectPublishedAssets 累加，超页数上限显式提示）。
  *
- * 样式与知识库模块共用 OntologyPanel.css（同一套 .ontology-panel 视觉）。
+ * 样式与知识库模块共用 SemspecPanel.css（同一套 .semspec-panel 视觉）。
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
@@ -30,11 +30,11 @@ import {
   ChevronDown,
   ChevronRight
 } from 'lucide-react';
-import { ontologyApi } from '../../api/ontology';
-import type { AssetDetailVO, PublishedAssetVO, PublishVersionVO } from '../../api/ontology';
+import { semspecApi } from '../../api/semspec';
+import type { AssetDetailVO, PublishedAssetVO, PublishVersionVO } from '../../api/semspec';
 import { ApiError } from '../../api';
-import { buildTableDetails, contentOf, collectPublishedAssets, leafOf } from './ontologyAssetModel';
-import './OntologyPanel.css';
+import { buildTableDetails, contentOf, collectPublishedAssets, leafOf } from './semspecAssetModel';
+import './SemspecPanel.css';
 
 /** 资产生命周期态（发布版只含已发布资产，固定 published）。 */
 const STATUS_LABEL: Record<string, string> = {
@@ -146,7 +146,7 @@ const pkColumnsOf = (payload: Record<string, unknown> | null | undefined): strin
   return Array.isArray(value) ? value.map(String) : [];
 };
 
-const OntologyPanel: React.FC = () => {
+const SemspecPanel: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [assets, setAssets] = useState<PublishedAssetVO[]>([]);
@@ -165,7 +165,7 @@ const OntologyPanel: React.FC = () => {
   /** 当前发布版：这是「智能体能不能读」的唯一判据；没有发布版时清单为空。 */
   const loadPublishState = useCallback(async () => {
     try {
-      const res = await ontologyApi.getPublishCurrent();
+      const res = await semspecApi.getPublishCurrent();
       if (res.code === 200 && res.data) {
         setPublishState(res.data);
       } else {
@@ -189,7 +189,7 @@ const OntologyPanel: React.FC = () => {
     try {
       const fetchType = (entityType: string, failLabel: string, maxPages: number) =>
         collectPublishedAssets<PublishedAssetVO>(async (offset, limit) => {
-          const res = await ontologyApi.listPublishedAssets({
+          const res = await semspecApi.listPublishedAssets({
             entityType,
             offset,
             limit,
@@ -358,10 +358,10 @@ const OntologyPanel: React.FC = () => {
   };
 
   return (
-    <div className="ontology-panel">
-      <div className="ontology-panel__release">
+    <div className="semspec-panel">
+      <div className="semspec-panel__release">
         <span
-          className="ontology-panel__release-item"
+          className="semspec-panel__release-item"
           title="读取已发布的库表资源（SourceEntity + SourceField），业务建模资源不在本页加载"
         >
           <Activity size={12} />
@@ -370,7 +370,7 @@ const OntologyPanel: React.FC = () => {
         </span>
         {publishState ? (
           <span
-            className="ontology-panel__release-item ontology-panel__release-item--snapshot"
+            className="semspec-panel__release-item semspec-panel__release-item--snapshot"
             title={`当前发布版 publishVersion=${publishState.publishVersion}，contentHash=${publishState.contentHash ?? '-'}；智能体按该版本读取`}
           >
             <Activity size={12} />
@@ -380,16 +380,16 @@ const OntologyPanel: React.FC = () => {
           </span>
         ) : (
           <span
-            className="ontology-panel__release-item ontology-panel__release-item--missing"
-            title="还没有任何成功发布版本：到知识库「发布历史」页签点「发布本体」固化当前工作区，智能体才读得到"
+            className="semspec-panel__release-item semspec-panel__release-item--missing"
+            title="还没有任何成功发布版本：到知识库「发布历史」页签点「发布语义规约」固化当前工作区，智能体才读得到"
           >
             <Activity size={12} />
             未发布：智能体读不到资产
           </span>
         )}
-        <span className="ontology-panel__release-spacer" />
+        <span className="semspec-panel__release-spacer" />
         <button
-          className="ontology-panel__btn"
+          className="semspec-panel__btn"
           onClick={() => {
             loadAssets();
             loadPublishState();
@@ -397,54 +397,54 @@ const OntologyPanel: React.FC = () => {
           disabled={loading}
           title="刷新库表清单与发布状态"
         >
-          <RefreshCw size={13} className={loading ? 'ontology-panel__spin' : ''} />
+          <RefreshCw size={13} className={loading ? 'semspec-panel__spin' : ''} />
         </button>
       </div>
 
       {errorMessage && (
-        <div className="ontology-panel__notice ontology-panel__notice--error">
+        <div className="semspec-panel__notice semspec-panel__notice--error">
           <AlertCircle size={13} />
           <span>{errorMessage}</span>
         </div>
       )}
 
       {assetTotal > assets.length && (
-        <div className="ontology-panel__notice ontology-panel__notice--warn">
+        <div className="semspec-panel__notice semspec-panel__notice--warn">
           <AlertCircle size={13} />
           <span>库表共 {assetTotal} 张，本次只加载前 {assets.length} 张；请用搜索或缩小范围后再查看</span>
         </div>
       )}
 
       {fieldsTruncated && (
-        <div className="ontology-panel__notice ontology-panel__notice--warn">
+        <div className="semspec-panel__notice semspec-panel__notice--warn">
           <AlertCircle size={13} />
           <span>字段清单超过装载上限，部分表的字段未加载；请减少发布资产后重新发布，或联系管理员清理历史版本</span>
         </div>
       )}
 
-      <div className="ontology-panel__content">
-        <div className="ontology-panel__tree">
-          <div className="ontology-panel__search">
-            <Search size={13} className="ontology-panel__search-icon" />
+      <div className="semspec-panel__content">
+        <div className="semspec-panel__tree">
+          <div className="semspec-panel__search">
+            <Search size={13} className="semspec-panel__search-icon" />
             <input
               type="text"
               placeholder="搜索库 / 表..."
               value={search}
               onChange={e => setSearch(e.target.value)}
-              className="ontology-panel__search-input"
+              className="semspec-panel__search-input"
             />
           </div>
-          <div className="ontology-panel__tree-body">
-            {loading && <div className="ontology-panel__empty">加载中...</div>}
+          <div className="semspec-panel__tree-body">
+            {loading && <div className="semspec-panel__empty">加载中...</div>}
             {!loading && tableRows.length === 0 && (
-              <div className="ontology-panel__empty">暂无已发布库表</div>
+              <div className="semspec-panel__empty">暂无已发布库表</div>
             )}
             {!loading && tableRows.length > 0 && visibleTables.length === 0 && (
-              <div className="ontology-panel__empty">没有匹配「{search.trim()}」的库表</div>
+              <div className="semspec-panel__empty">没有匹配「{search.trim()}」的库表</div>
             )}
             {!loading && visibleTables.length > 0 && (
-              <div className="ontology-panel__asset-group">
-                <div className="ontology-panel__group-title">库表 · {visibleTables.length}</div>
+              <div className="semspec-panel__asset-group">
+                <div className="semspec-panel__group-title">库表 · {visibleTables.length}</div>
                 {dbNames.map(db => {
                   const dbTables = tablesByDb.get(db) || [];
                   const visibleDbTables = keyword
@@ -456,9 +456,9 @@ const OntologyPanel: React.FC = () => {
                   const dbLabel = db === DB_UNFILED ? '未分库' : db;
                   const dbCollapsed = expandedIds.has(`db:${db}`) && !keyword;
                   return (
-                    <div key={db} className="ontology-panel__req-group">
+                    <div key={db} className="semspec-panel__req-group">
                       <div
-                        className="ontology-panel__group-subtitle"
+                        className="semspec-panel__group-subtitle"
                         onClick={() => {
                           setExpandedIds(prev => {
                             const next = new Set(prev);
@@ -473,18 +473,18 @@ const OntologyPanel: React.FC = () => {
                         }}
                         title={`点击${dbCollapsed ? '展开' : '折叠'}数据库 ${dbLabel}`}
                       >
-                        <Database size={11} className="ontology-panel__icon ontology-panel__icon--muted" />
-                        <span className="ontology-panel__node-label">{dbLabel}</span>
-                        <span className="ontology-panel__count">{visibleDbTables.length}</span>
+                        <Database size={11} className="semspec-panel__icon semspec-panel__icon--muted" />
+                        <span className="semspec-panel__node-label">{dbLabel}</span>
+                        <span className="semspec-panel__count">{visibleDbTables.length}</span>
                       </div>
                       {!dbCollapsed &&
                         visibleDbTables.map(table => {
                           const detail = details[table.assetId];
                           const tableExpanded = keyword ? false : expandedIds.has(table.assetId);
                           const fields = detail?.fields ?? [];
-                          const className = `ontology-panel__node ontology-panel__node--table ${selectedId === table.assetId ? 'ontology-panel__node--active' : ''}`;
+                          const className = `semspec-panel__node semspec-panel__node--table ${selectedId === table.assetId ? 'semspec-panel__node--active' : ''}`;
                           return (
-                            <div key={table.assetId} className="ontology-panel__table-branch">
+                            <div key={table.assetId} className="semspec-panel__table-branch">
                               <div
                                 className={className}
                                 onClick={() => selectTable(table.assetId)}
@@ -492,7 +492,7 @@ const OntologyPanel: React.FC = () => {
                               >
                                 <button
                                   type="button"
-                                  className="ontology-panel__caret"
+                                  className="semspec-panel__caret"
                                   aria-label={tableExpanded ? '折叠字段' : '展开字段'}
                                   aria-expanded={tableExpanded}
                                   disabled={!!keyword}
@@ -504,9 +504,9 @@ const OntologyPanel: React.FC = () => {
                                 >
                                   {tableExpanded ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
                                 </button>
-                                <Table2 size={12} className="ontology-panel__icon" />
-                                <span className="ontology-panel__node-label">{table.table}</span>
-                                {detail && <span className="ontology-panel__count">{fields.length}</span>}
+                                <Table2 size={12} className="semspec-panel__icon" />
+                                <span className="semspec-panel__node-label">{table.table}</span>
+                                {detail && <span className="semspec-panel__count">{fields.length}</span>}
                               </div>
                               {tableExpanded &&
                                 fields.map(field => {
@@ -514,12 +514,12 @@ const OntologyPanel: React.FC = () => {
                                   return (
                                     <div
                                       key={field.assetId}
-                                      className={`ontology-panel__node ontology-panel__node--field ${selectedId === field.assetId ? 'ontology-panel__node--active' : ''}`}
+                                      className={`semspec-panel__node semspec-panel__node--field ${selectedId === field.assetId ? 'semspec-panel__node--active' : ''}`}
                                       onClick={() => setSelectedId(field.assetId)}
                                     >
-                                      <Hash size={11} className="ontology-panel__icon ontology-panel__icon--muted" />
-                                      <span className="ontology-panel__node-label">{assetLeaf(field.assetId)}</span>
-                                      <span className="ontology-panel__type">{asText(fieldPayload, 'type')}</span>
+                                      <Hash size={11} className="semspec-panel__icon semspec-panel__icon--muted" />
+                                      <span className="semspec-panel__node-label">{assetLeaf(field.assetId)}</span>
+                                      <span className="semspec-panel__type">{asText(fieldPayload, 'type')}</span>
                                     </div>
                                   );
                                 })}
@@ -534,31 +534,31 @@ const OntologyPanel: React.FC = () => {
           </div>
         </div>
 
-        <div className="ontology-panel__detail">
+        <div className="semspec-panel__detail">
           {!selectedAsset && !selectedField && (
-            <div className="ontology-panel__detail-empty">从左侧选择表 / 字段查看本体详情</div>
+            <div className="semspec-panel__detail-empty">从左侧选择表 / 字段查看语义规约详情</div>
           )}
 
           {selectedAsset && (
-            <div className="ontology-panel__detail-body">
-              <h3 className="ontology-panel__detail-title">
+            <div className="semspec-panel__detail-body">
+              <h3 className="semspec-panel__detail-title">
                 <Table2 size={15} />
                 {selectedAsset.table}
               </h3>
               {selectedDetail && (
                 <>
-                  <div className="ontology-panel__badges">
-                    <span className={`ontology-panel__badge ontology-panel__badge--status-${selectedDetail.state}`}>
+                  <div className="semspec-panel__badges">
+                    <span className={`semspec-panel__badge semspec-panel__badge--status-${selectedDetail.state}`}>
                       {STATUS_LABEL[selectedDetail.state] || selectedDetail.state}
                     </span>
-                    <span className={`ontology-panel__badge ${asText(selectedPayload, 'tableKind') === 'fact' ? 'ontology-panel__badge--fact' : 'ontology-panel__badge--dim'}`}>
+                    <span className={`semspec-panel__badge ${asText(selectedPayload, 'tableKind') === 'fact' ? 'semspec-panel__badge--fact' : 'semspec-panel__badge--dim'}`}>
                       {asText(selectedPayload, 'tableKind') === 'fact' ? '事实表' : '维度表'}
                     </span>
-                    <span className="ontology-panel__badge">{asText(selectedPayload, 'db') || selectedAsset.db}</span>
-                    <span className="ontology-panel__badge">版本 v{selectedDetail.assetVersion}</span>
+                    <span className="semspec-panel__badge">{asText(selectedPayload, 'db') || selectedAsset.db}</span>
+                    <span className="semspec-panel__badge">版本 v{selectedDetail.assetVersion}</span>
                     {pkColumnsOf(selectedPayload).length > 0 && (
                       <span
-                        className="ontology-panel__badge ontology-panel__badge--pk"
+                        className="semspec-panel__badge semspec-panel__badge--pk"
                         title="来自 DSGen 建表脚本（tpcds.sql）的 primary key 约束"
                       >
                         <KeyRound size={10} />
@@ -567,14 +567,14 @@ const OntologyPanel: React.FC = () => {
                     )}
                   </div>
                   {asText(selectedPayload, 'comment') && (
-                    <p className="ontology-panel__description">{asText(selectedPayload, 'comment')}</p>
+                    <p className="semspec-panel__description">{asText(selectedPayload, 'comment')}</p>
                   )}
                   {referencedTables.length > 0 && (
                     <>
-                      <div className="ontology-panel__section-title">
+                      <div className="semspec-panel__section-title">
                         <Link2 size={11} /> 引用维表（{referencedTables.length}）
                       </div>
-                      <div className="ontology-panel__chips">
+                      <div className="semspec-panel__chips">
                         {referencedTables.map(entry => {
                           const target = findTableRow(entry.table);
                           const fkMaps = entry.mappings.map(mapping =>
@@ -583,7 +583,7 @@ const OntologyPanel: React.FC = () => {
                           return (
                             <button
                               key={entry.table}
-                              className="ontology-panel__chip"
+                              className="semspec-panel__chip"
                               onClick={() => {
                                 if (target) {
                                   selectTable(target.assetId);
@@ -601,8 +601,8 @@ const OntologyPanel: React.FC = () => {
                       </div>
                     </>
                   )}
-                  <div className="ontology-panel__section-title">字段（{selectedTableFields.length}）</div>
-                  <table className="ontology-panel__columns">
+                  <div className="semspec-panel__section-title">字段（{selectedTableFields.length}）</div>
+                  <table className="semspec-panel__columns">
                     <thead>
                       <tr>
                         <th>#</th>
@@ -620,18 +620,18 @@ const OntologyPanel: React.FC = () => {
                         const fkLabel = fk ? (fkTarget?.table || fk.table) : '';
                         return (
                           <tr key={field.assetId} onClick={() => setSelectedId(field.assetId)}>
-                            <td className="ontology-panel__td-ordinal">{asText(fieldPayload, 'ordinal')}</td>
+                            <td className="semspec-panel__td-ordinal">{asText(fieldPayload, 'ordinal')}</td>
                             <td>
                               {asText(fieldPayload, 'isPrimaryKey') === 'true' && (
-                                <KeyRound size={10} className="ontology-panel__pk" />
+                                <KeyRound size={10} className="semspec-panel__pk" />
                               )}
                               {assetLeaf(field.assetId)}
                             </td>
-                            <td className="ontology-panel__td-type">{asText(fieldPayload, 'type')}</td>
-                            <td className="ontology-panel__td-fk">
+                            <td className="semspec-panel__td-type">{asText(fieldPayload, 'type')}</td>
+                            <td className="semspec-panel__td-fk">
                               {fk ? (
                                 <button
-                                  className="ontology-panel__fk-link"
+                                  className="semspec-panel__fk-link"
                                   onClick={e => {
                                     e.stopPropagation();
                                     jumpToTable(fk.table);
@@ -644,10 +644,10 @@ const OntologyPanel: React.FC = () => {
                                   {fkLabel}{fk.column ? `.${fk.column}` : ''}
                                 </button>
                               ) : (
-                                <span className="ontology-panel__td-none">—</span>
+                                <span className="semspec-panel__td-none">—</span>
                               )}
                             </td>
-                            <td className="ontology-panel__td-comment">{asText(fieldPayload, 'comment')}</td>
+                            <td className="semspec-panel__td-comment">{asText(fieldPayload, 'comment')}</td>
                           </tr>
                         );
                       })}
@@ -659,42 +659,42 @@ const OntologyPanel: React.FC = () => {
           )}
 
           {selectedField && (
-            <div className="ontology-panel__detail-body">
-              <h3 className="ontology-panel__detail-title">
+            <div className="semspec-panel__detail-body">
+              <h3 className="semspec-panel__detail-title">
                 <Hash size={15} />
                 {assetLeaf(selectedField.assetId)}
               </h3>
-              <div className="ontology-panel__badges">
-                <span className={`ontology-panel__badge ontology-panel__badge--status-${selectedField.state}`}>
+              <div className="semspec-panel__badges">
+                <span className={`semspec-panel__badge semspec-panel__badge--status-${selectedField.state}`}>
                   {STATUS_LABEL[selectedField.state] || selectedField.state}
                 </span>
-                <span className="ontology-panel__badge ontology-panel__badge--type">{asText(selectedFieldContent?.payload, 'type')}</span>
+                <span className="semspec-panel__badge semspec-panel__badge--type">{asText(selectedFieldContent?.payload, 'type')}</span>
                 {asText(selectedFieldContent?.payload, 'isPrimaryKey') === 'true' && (
-                  <span className="ontology-panel__badge ontology-panel__badge--pk">主键</span>
+                  <span className="semspec-panel__badge semspec-panel__badge--pk">主键</span>
                 )}
                 {fkOf(selectedFieldContent?.payload, selectedPayload) && (
-                  <span className="ontology-panel__badge ontology-panel__badge--fk">
+                  <span className="semspec-panel__badge semspec-panel__badge--fk">
                     <Link2 size={10} />
                     外键
                   </span>
                 )}
-                <span className="ontology-panel__badge">序号 {asText(selectedFieldContent?.payload, 'ordinal')}</span>
+                <span className="semspec-panel__badge">序号 {asText(selectedFieldContent?.payload, 'ordinal')}</span>
               </div>
               {asText(selectedFieldContent?.payload, 'comment') && (
-                <p className="ontology-panel__description">{asText(selectedFieldContent?.payload, 'comment')}</p>
+                <p className="semspec-panel__description">{asText(selectedFieldContent?.payload, 'comment')}</p>
               )}
               {fkOf(selectedFieldContent?.payload, selectedPayload) && (
                 <>
-                  <div className="ontology-panel__section-title">
+                  <div className="semspec-panel__section-title">
                     <Link2 size={11} /> 外键引用（join 键映射）
                   </div>
-                  <div className="ontology-panel__chips">
+                  <div className="semspec-panel__chips">
                     {(() => {
                       const fk = fkOf(selectedFieldContent?.payload, selectedPayload)!;
                       const target = findTableRow(fk.table);
                       return (
                         <button
-                          className="ontology-panel__chip"
+                          className="semspec-panel__chip"
                           onClick={() => jumpToTable(fk.table)}
                           title={fk.column
                             ? `${fk.table}.${fk.column}，点击跳转到被引用表`
@@ -709,13 +709,13 @@ const OntologyPanel: React.FC = () => {
                   </div>
                 </>
               )}
-              <div className="ontology-panel__section-title">所属表</div>
-              <div className="ontology-panel__chips">
+              <div className="semspec-panel__section-title">所属表</div>
+              <div className="semspec-panel__chips">
                 {(() => {
                   const parentId = selectedField.assetId.substring(0, selectedField.assetId.lastIndexOf('/'));
                   const parent = tableRows.find(row => row.assetId === parentId);
                   return (
-                    <button className="ontology-panel__chip" onClick={() => selectTable(parentId)}>
+                    <button className="semspec-panel__chip" onClick={() => selectTable(parentId)}>
                       <Table2 size={11} />
                       {parent?.table || assetLeaf(parentId)}
                     </button>
@@ -730,4 +730,4 @@ const OntologyPanel: React.FC = () => {
   );
 };
 
-export default OntologyPanel;
+export default SemspecPanel;

@@ -174,7 +174,7 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
       });
     }
     if (isDesignDocLocation(path)) {
-      entries.push({ label: '回写本体', run: () => this.openAssetsDialog(path) });
+      entries.push({ label: '回写语义规约', run: () => this.openAssetsDialog(path) });
     }
     entries.push({
       label: '重命名文件',
@@ -214,7 +214,7 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
       run: () => void widget.open(editing ? 'preview' : 'edit')
     });
     if (isDesignDocLocation(path)) {
-      entries.push({ label: '回写本体' }, { separator: true });
+      entries.push({ label: '回写语义规约' }, { separator: true });
       entries[entries.length - 2].run = () => this.openAssetsDialog(path);
     }
     entries.push({
@@ -241,7 +241,7 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
             const result = await this.assetsProposal.submit(path, preview.staleAssetIds);
             if (result.ok) {
               close();
-              await this.messages.info(result.message ?? '回写本体已写入');
+              await this.messages.info(result.message ?? '回写语义规约已写入');
             }
             return result;
           }}

@@ -181,7 +181,7 @@ describe("stale 清除闭环（00 §8.3）", () => {
     // 模拟网关提交回执：receipt 更新锚定版本并清除 stale
     const anchor = store.anchors({ entityId: "metric_gmv" })[0]!
     expect(anchor.stale).toBe(true)
-    store.setAnchors("docs/DOC.v1.md", [{ ...anchor, ontologyVersion: 6, stale: false }])
+    store.setAnchors("docs/DOC.v1.md", [{ ...anchor, semspecVersion: 6, stale: false }])
     expect(store.anchors({ entityId: "metric_gmv" })[0]?.stale).toBe(false)
   })
 })

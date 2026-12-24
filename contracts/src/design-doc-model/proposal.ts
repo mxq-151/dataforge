@@ -1,8 +1,8 @@
 /**
- * 设计文档 → 本体资产写入计划（手动「回写本体」专用）。
+ * 设计文档 → 语义规约资产写入计划（手动「回写语义规约」专用）。
  *
  * 纯函数层不访问网络、不依赖 Node API。agent 不直接调用这里；Theia 在用户明确
- * 点击「回写本体」后才执行计划。所有资产 ID 只取模型显式绑定，或按文档路径 +
+ * 点击「回写语义规约」后才执行计划。所有资产 ID 只取模型显式绑定，或按文档路径 +
  * 条目编码稳定生成，绝不使用随机数。
  */
 import type { DesignDocItem, DesignDocModel } from './types';
@@ -246,7 +246,7 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
     ...(fields.direction ? { direction: text(fields.direction) } : {}),
     ...(fields.querySemantics ? { querySemantics: fields.querySemantics } : {}),
     ...(fields.drillPaths ? { drillPaths: fields.drillPaths } : {}),
-    // 升版纪律必须进本体，否则口径变更无法追溯。
+    // 升版纪律必须进语义规约，否则口径变更无法追溯。
     ...(fields.caliberVersion ? { caliberVersion: text(fields.caliberVersion) } : {}),
     ...(aliases.length ? { aliases } : {}),
     computation,

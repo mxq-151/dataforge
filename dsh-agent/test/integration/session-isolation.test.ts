@@ -6,7 +6,7 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createHost } from "../support/host"
 import { apply as applyVds } from "../../src/plugins/df-vds"
-import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
+import { apply as applyGateway } from "../../src/plugins/df-semspec-gateway"
 import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyDocs } from "../../src/plugins/df-docs-mode"
 import { apply as applyCode } from "../../src/plugins/df-code-mode"
@@ -38,10 +38,10 @@ let previousBridgeUrl: string | undefined
 let previousContextDir: string | undefined
 let previousBridgeToken: string | undefined
 let bridgeServer: http.Server
-let ontologyServer: http.Server
+let semspecServer: http.Server
 let bridgeUrl = "http://127.0.0.1:1"
-let ontologyUrl = ""
-const ontologyAuth: string[] = []
+let semspecUrl = ""
+const semspecAuth: string[] = []
 
 function agent(id: string, cwd: string) {
   return { id, session: { id, header: { id, cwd } } }
@@ -77,7 +77,7 @@ beforeAll(async () => {
     }
     const dfSession = url.searchParams.get("dataforgeSessionId") ?? ""
     res.writeHead(200, { "content-type": "application/json" })
-    res.end(JSON.stringify({ apiHost: ontologyUrl, authToken: `token-for-${dfSession}` }))
+    res.end(JSON.stringify({ apiHost: semspecUrl, authToken: `token-for-${dfSession}` }))
   })
   await new Promise<void>(resolve => bridgeServer.listen(0, "127.0.0.1", () => {
     bridgeUrl = `http://127.0.0.1:${(bridgeServer.address() as AddressInfo).port}`
@@ -85,16 +85,16 @@ beforeAll(async () => {
   }))
   process.env.DATAFORGE_DSH_BRIDGE_URL = bridgeUrl
 
-  ontologyServer = http.createServer((req, res) => {
+  semspecServer = http.createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1")
-    if (url.pathname === "/api/asset-contract/assets/published" || url.pathname === "/api/asset-contract/releases/assets") {
-      ontologyAuth.push(String(req.headers.authorization ?? ""))
+    if (url.pathname === "/api/semspec/assets/published" || url.pathname === "/api/semspec/releases/assets") {
+      semspecAuth.push(String(req.headers.authorization ?? ""))
     }
     res.writeHead(200, { "content-type": "application/json" })
     res.end(JSON.stringify({ code: 0, data: { total: 0, assets: [] } }))
   })
-  await new Promise<void>(resolve => ontologyServer.listen(0, "127.0.0.1", () => {
-    ontologyUrl = `http://127.0.0.1:${(ontologyServer.address() as AddressInfo).port}`
+  await new Promise<void>(resolve => semspecServer.listen(0, "127.0.0.1", () => {
+    semspecUrl = `http://127.0.0.1:${(semspecServer.address() as AddressInfo).port}`
     resolve()
   }))
 })
@@ -107,7 +107,7 @@ afterAll(() => {
   if (previousBridgeToken === undefined) delete process.env.DATAFORGE_DSH_BRIDGE_TOKEN
   else process.env.DATAFORGE_DSH_BRIDGE_TOKEN = previousBridgeToken
   bridgeServer?.close()
-  ontologyServer?.close()
+  semspecServer?.close()
   fs.rmSync(root, { recursive: true, force: true })
 })
 
@@ -382,7 +382,7 @@ describe("ACP 会话级工作区", () => {
     expect(refreshed).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
   })
 
-  it("不同会话的本体请求使用各自后端 token", async () => {
+  it("不同会话的语义规约请求使用各自后端 token", async () => {
     const workspaceA = path.join(root, "backend-a")
     const workspaceB = path.join(root, "backend-b")
     fs.mkdirSync(workspaceA, { recursive: true })
@@ -390,17 +390,17 @@ describe("ACP 会话级工作区", () => {
     bind("backend-docs", "docs", workspaceA, "turn-a")
     bind("backend-code", "code", workspaceB, "turn-b")
     const host = createHost()
-    const config = { apiHost: ontologyUrl }
+    const config = { apiHost: semspecUrl }
     applyVds(host, config)
     applyGateway(host, config)
-    ontologyAuth.length = 0
+    semspecAuth.length = 0
 
-    const docsResult = await host.call("ontology_publishedList", { entityType: "Metric" }, agent("backend-docs", workspaceA))
-    const codeResult = await host.call("ontology_publishedList", { entityType: "Metric" }, agent("backend-code", workspaceB))
+    const docsResult = await host.call("semspec_publishedList", { entityType: "Metric" }, agent("backend-docs", workspaceA))
+    const codeResult = await host.call("semspec_publishedList", { entityType: "Metric" }, agent("backend-code", workspaceB))
     expect(docsResult).toMatchObject({ ok: true })
     expect(codeResult).toMatchObject({ ok: true })
-    expect(ontologyAuth).toContain("Bearer token-for-df-backend-docs")
-    expect(ontologyAuth).toContain("Bearer token-for-df-backend-code")
+    expect(semspecAuth).toContain("Bearer token-for-df-backend-docs")
+    expect(semspecAuth).toContain("Bearer token-for-df-backend-code")
     for (const id of ["backend-docs", "backend-code"]) {
       const raw = fs.readFileSync(path.join(contextDir, sessionContextFileName(id)), "utf8")
       expect(raw).not.toContain("token-for-df-")

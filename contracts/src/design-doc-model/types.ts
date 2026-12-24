@@ -114,7 +114,7 @@ export interface WarehouseDesignGrainVocabulary {
   rollups?: Array<{ from: string; to: string; keyColumns: string[] }>;
 }
 
-/** 共享值域（ValueDomain）枚举值条目；结构对齐本体 v1.29 payload.values[]。 */
+/** 共享值域（ValueDomain）枚举值条目；结构对齐语义规约 v1.29 payload.values[]。 */
 export interface WarehouseDesignValueDomainValue {
   code: string;
   label?: string;
@@ -126,7 +126,7 @@ export interface WarehouseDesignValueDomainValue {
 
 /**
  * 共享值域（ValueDomain）设计条目：
- * name 即本体资产 valuedomain:{name} 的身份段，values 为共享码表内容；
+ * name 即语义规约资产 valuedomain:{name} 的身份段，values 为共享码表内容；
  * usedBy 为引用该值域的 SourceField canonical id 列表。
  */
 export interface WarehouseDesignValueDomain {

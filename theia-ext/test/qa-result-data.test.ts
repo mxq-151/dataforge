@@ -38,7 +38,7 @@ const RUN_OUTPUT = JSON.stringify({
 describe('extractSqlResult', () => {
   test('从最后一个成功的 data_run_sql 输出里取 columns/rows', () => {
     const parts = [
-      toolPart('data_search_ontology', 'completed', '{}'),
+      toolPart('data_search_semspec', 'completed', '{}'),
       toolPart('data_run_sql', 'error', '{"ok":false}'),
       toolPart('data_run_sql', 'completed', RUN_OUTPUT)
     ];
@@ -57,12 +57,12 @@ describe('extractSqlResult', () => {
 });
 
 describe('语义资产提示', () => {
-  test('从 data_search_ontology 输出里取 semanticHint（建议 6）', () => {
+  test('从 data_search_semspec 输出里取 semanticHint（建议 6）', () => {
     const parts = [
-      toolPart('data_search_ontology', 'completed', JSON.stringify({ ok: true, data: { semanticHint: '本次检索未命中已发布语义资产（Metric）' } }))
+      toolPart('data_search_semspec', 'completed', JSON.stringify({ ok: true, data: { semanticHint: '本次检索未命中已发布语义资产（Metric）' } }))
     ];
     assert.equal(extractSemanticHint(parts as any), '本次检索未命中已发布语义资产（Metric）');
-    assert.equal(extractSemanticHint([toolPart('data_search_ontology', 'completed', '{}')] as any), null);
+    assert.equal(extractSemanticHint([toolPart('data_search_semspec', 'completed', '{}')] as any), null);
   });
 });
 

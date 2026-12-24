@@ -107,7 +107,7 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('querySemantics', '查询语义（可选）', 'JSON 对象或 key=value（如 {"compare":"period"}）；仅在需要声明比较期/分子分母/TopN 时填写', false),
       col('drillPaths', '下钻路径（可选）', 'JSON 数组（元素为 {name,default,steps} 对象）；无声明写「—」', false),
       col('owner', '负责人', '业务责任人；未声明写「—」', false),
-      col('remark', '备注', '必填资源备注，写入 indicator.fields.remark 并回写本体 Metric.remark；不得留空或写「—」', true),
+      col('remark', '备注', '必填资源备注，写入 indicator.fields.remark 并回写语义规约 Metric.remark；不得留空或写「—」', true),
     ],
     rowRule: '一个指标编码一行，按 1.4 指标顺序；逻辑表达式/过滤谓词/来源表/关联路径/时间绑定是唯一的最小指标逻辑契约；不写旧协议的物化列、脚本锚点或子类/清洗依赖覆盖列（由后端 SQL 推导）；物理实现与物化事实由 ETL SQL 的物化绑定锚点与 StorageBinding 推导承接。',
   },
@@ -125,7 +125,7 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('targetFieldLevel', '目标字段/层级', 'fields=<字段列表>; level=<field|row|table>；filter-rows/dedupe 为 row，字段级动作为 field'),
       col('params', '参数 params（可选）', 'JSON 对象或 key=value（如 mapRef / strategy / keys / keep 等）；未声明写「—」', false),
       col('exception', '异常处理说明', '异常/失败处置策略；未声明写「—」', false),
-      col('remark', '备注', '必填资源备注，写入条目 fields.remark 并回写本体 CleaningRule.remark；不得留空或写「—」', true),
+      col('remark', '备注', '必填资源备注，写入条目 fields.remark 并回写语义规约 CleaningRule.remark；不得留空或写「—」', true),
     ],
     rowRule: '一条清洗规则一行，按 1.5 条目顺序；仅保留规则元数据，不再包含实现表达式 SQL 列（实现由 ETL SQL 的 -- @cleaning: <ruleCode> [target=<字段>] 锚点与对应 SQL 校验链路承接）。',
   },
@@ -142,7 +142,7 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('severity', '严重级别', 'P0 / P1 / P2，不得低于 1.6'),
       col('handling', '处置动作', 'reject / quarantine / default-fill / standardize / mark-and-keep 等处置词表'),
       col('trigger', '触发方式', 'on-load / periodic'),
-      col('remark', '业务含义/备注', '必填资源备注，写入条目 fields.remark 并回写本体 QualityRule.remark；不得留空或写「—」', true),
+      col('remark', '业务含义/备注', '必填资源备注，写入条目 fields.remark 并回写语义规约 QualityRule.remark；不得留空或写「—」', true),
     ],
     rowRule: '一条质检规则一行，按 1.6 条目顺序；仅保留规则元数据，不再包含检查 SQL 列（质检 SQL 落 sql/hive/quality/*.sql，由 -- @quality: <ruleCode> type=<ruleType> 锚点承接）。',
   },
@@ -156,7 +156,7 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('valueType', '值类型', 'string / integer / decimal / boolean / date 之一'),
       col('values', '枚举值', '非空枚举值列表，用「；」分隔：code=label（别名/父值/序号/说明）；code 始终为字符串，唯一且符合 valueType 格式；值内层级用 parentCode=父值编码表达，必须存在且无环；同一枚举的 code/label/别名归一后不得映射到不同 code'),
       col('usedBy', '引用字段', '通过 usesValueDomain 引用该值域的 SourceField canonical ID（table:{engine}/{db}/{table}/{column}）列表，用「、」分隔；无引用写「—」', false),
-      col('remark', '备注', '可选资源备注，回写本体 ValueDomain.remark；未填写写「—」', false),
+      col('remark', '备注', '可选资源备注，回写语义规约 ValueDomain.remark；未填写写「—」', false),
     ],
     rowRule: '一个共享 ValueDomain 一行，按值域编码排序；仅约束共享码表资产自身，payload 只允许 name/label/valueType/values/remark，禁止 status/source/evidence；单字段私有枚举不得建共享值域；跨层同标准码集引用同一值域，ODS 原始码集与标准码集分别建模并由 map-code 清洗规则映射。',
   },
@@ -169,7 +169,7 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('parent', '父字段', '父字段 SourceField canonical ID；子字段单父、可跨表、不得自环或成环'),
       col('remark', '备注', '层级说明；未填写写「—」', false),
     ],
-    rowRule: '一条 parentField 层级（子字段 → 父字段）一行；只表达字段级层级，值内层级由 ValueDomain.values[].parentCode 表达，派生/血缘由 LineageEdge 表达；当前用于本体字段层级声明与后续层级分析。',
+    rowRule: '一条 parentField 层级（子字段 → 父字段）一行；只表达字段级层级，值内层级由 ValueDomain.values[].parentCode 表达，派生/血缘由 LineageEdge 表达；当前用于语义规约字段层级声明与后续层级分析。',
   },
   {
     id: 'fieldAliases',
@@ -211,7 +211,7 @@ export function isCanonicalTableReference(value: unknown): boolean {
   return CANONICAL_TABLE_REF_PATTERN.test(text);
 }
 
-// ── 本体 v1.29：SourceField / ValueDomain 引用与展示 ──────────────
+// ── 语义规约 v1.29：SourceField / ValueDomain 引用与展示 ──────────────
 
 const CANONICAL_SOURCE_FIELD_PATTERN = /^table:[^/\s%]+\/[^/\s%]+\/[^/\s%]+\/[^/\s%]+$/;
 const CANONICAL_VALUE_DOMAIN_ID_PATTERN = /^valuedomain:[^/\s%]+$/;
@@ -569,9 +569,9 @@ function splitDesignRefs(value: unknown): string[] {
     .filter(part => part && !/^[-—–]+$/.test(part));
 }
 
-// ── 本体 v1.30：Metric 契约词表与辅助函数 ────────────────────────────
+// ── 语义规约 v1.30：Metric 契约词表与辅助函数 ────────────────────────────
 
-/** 与后端 ontology/release/v1.30/vocabulary.json 同源，变更需同步。 */
+/** 与后端 semspec/release/v1.30/vocabulary.json 同源，变更需同步。 */
 export const METRIC_GRAIN_VALUES = ['订单商品行', '订单', '自然人客户', '评价', '支付', '卖家'] as const;
 export const METRIC_TIME_GRAINS = ['minute', 'hour', 'day', 'week', 'month', 'quarter', 'year'] as const;
 export const EVENT_TIME_ROLES = ['order', 'pay', 'ship', 'refund', 'snapshot', 'other'] as const;
@@ -889,7 +889,7 @@ function codePointLength(value: string): number {
 const JOIN_PATH_SEGMENT_PATTERN = /^[A-Za-z_][\w$.]*\s+[A-Za-z_]\w*\s+ON\s+.+$/i;
 
 /** 2.2 指标定义（新协议单表）契约校验：逻辑表达式/过滤谓词/来源表/关联路径/时间绑定/查询语义/下钻路径。 */
-export function metricOntologySpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
+export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
   const issues: WarehouseDesignSpecIssue[] = [];
   const seen = new Set<string>();
   const add = (
@@ -1548,7 +1548,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
   const design = model.design;
   if (!design) return issues;
   issues.push(...valueDomainSpecIssues(model), ...metricDrillSpecIssues(model), ...fieldHierarchySpecIssues(model));
-  issues.push(...metricOntologySpecIssues(model), ...aliasSpecIssues(model), ...fieldAliasSpecIssues(model));
+  issues.push(...metricSemspecSpecIssues(model), ...aliasSpecIssues(model), ...fieldAliasSpecIssues(model));
 
   const declaredLayers = new Set<string>();
   for (const layer of design.layers ?? []) {

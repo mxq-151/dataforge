@@ -308,7 +308,7 @@ describe("DDL 渲染", () => {
     const withDomain = (domains: string[]): TableEntity => ({ entityId: "dwd_order", payload: { businessDomains: domains } })
     expect(() => assertBusinessDomains(withDomain(["sales"]), [])).toThrowError(/未注册任何业务域/)
     expect(() => assertBusinessDomains(withDomain([]), [{ code: "sales" }])).toThrowError(/未声明业务域/)
-    expect(() => assertBusinessDomains(withDomain(["unknown"]), [{ code: "sales" }])).toThrowError(/未在本体注册/)
+    expect(() => assertBusinessDomains(withDomain(["unknown"]), [{ code: "sales" }])).toThrowError(/未在语义规约注册/)
     expect(assertBusinessDomains(withDomain(["sales"]), [{ code: "sales" }, { code: "cust" }])).toEqual(["sales"])
   })
   it("已注册业务域采集：只收 BusinessDomain 且按 domainCode 去重", () => {

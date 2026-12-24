@@ -54,7 +54,7 @@ BUILD_INPUTS=(
 
 need_build=0
 missing_plugins=()
-for plugin in df-vds df-ontology-gateway df-protocol-compiler df-diff-watcher df-orchestrator df-analyzer df-docs-mode df-code-mode df-presets; do
+for plugin in df-vds df-semspec-gateway df-protocol-compiler df-diff-watcher df-orchestrator df-analyzer df-docs-mode df-code-mode df-presets; do
   if [ ! -f "$ROOT/resources/dsh-plugins/$plugin/index.mjs" ] \
     || [ ! -f "$ROOT/resources/dsh-plugins/$plugin/package.json" ]; then
     missing_plugins+=("$plugin")

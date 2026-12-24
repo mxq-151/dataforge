@@ -2,7 +2,7 @@
  * 任务类型 → 引擎无关任务简报的纯函数映射。
  *
  * 只保留 docs/code 两种业务模式；元问题/寒暄回退到 generic 提示，
- * 不再映射到已下线的 ontology/diag/qa 专用工作流。
+ * 不再映射到已下线的专用工作流。
  */
 import type { TaskProfileId } from '../../../common/agent/tasks.js';
 import { AGENTKIT_TASK_IDS, resolveAgentKitTask, routeTaskInput } from './task-routing';

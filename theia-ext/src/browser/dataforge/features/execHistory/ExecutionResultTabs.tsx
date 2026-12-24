@@ -13,8 +13,8 @@ import {
   ChartPie
 } from 'lucide-react';
 import React, { useState, useCallback, useRef, useEffect } from 'react';
-import { guardSkipLabel } from '../../api/sqlOntology';
-import type { SqlGuardSkipInfo } from '../../api/sqlOntology';
+import { guardSkipLabel } from '../../api/sqlSemspec';
+import type { SqlGuardSkipInfo } from '../../api/sqlSemspec';
 import ChartAnalysisModal from './ChartAnalysisModal';
 import './ExecutionResultTabs.css';
 

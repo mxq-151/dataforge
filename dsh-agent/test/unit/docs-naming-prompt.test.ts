@@ -5,7 +5,7 @@ import path from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createHost, type TestHost } from "../support/host"
 import { apply as applyVds } from "../../src/plugins/df-vds"
-import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
+import { apply as applyGateway } from "../../src/plugins/df-semspec-gateway"
 import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyDocsMode } from "../../src/plugins/df-docs-mode"
 
@@ -40,7 +40,7 @@ function namingContractBlock(): string {
 describe("docs-agent 系统提示词命名契约（精简版）", () => {
   it("保留基础命名与版本契约 a~d", () => {
     expect(prompt).toContain("# 命名与版本契约")
-    expect(prompt).toContain("a. 条目编码 = 本体资产 ID 末段")
+    expect(prompt).toContain("a. 条目编码 = 语义规约资产 ID 末段")
     expect(prompt).toContain("{分层}_{业务域}_{维度}_{指标主题}[_{周期}]")
     expect(prompt).toContain("d/h/w/m/y/r/f")
     expect(prompt).toContain("ods 保留源表名")

@@ -4,7 +4,7 @@ import path from "node:path"
 import type { WarehouseDesign } from "@dataforge/contracts"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import type { VdsStore } from "../vds/store"
-import type { OntologyClient, OntologyEntityVO } from "../gateway/client"
+import type { SemspecClient, SemspecEntityVO } from "../gateway/client"
 import { listWorkspaceFiles } from "../../shared/workspace-paths"
 
 export interface TaskPackageInput {
@@ -30,13 +30,13 @@ export interface TaskPackage {
   task: string
   baseline: { publishVersion: number; schemaVersion?: string | null }
   entities: {
-    metrics: OntologyEntityVO[]
-    tables: OntologyEntityVO[]
-    fields: OntologyEntityVO[]
-    cleaning: OntologyEntityVO[]
-    dimensions: OntologyEntityVO[]
-    qualityRules: OntologyEntityVO[]
-    lineage: OntologyEntityVO[]
+    metrics: SemspecEntityVO[]
+    tables: SemspecEntityVO[]
+    fields: SemspecEntityVO[]
+    cleaning: SemspecEntityVO[]
+    dimensions: SemspecEntityVO[]
+    qualityRules: SemspecEntityVO[]
+    lineage: SemspecEntityVO[]
   }
   codeBaseline?: CodeBaseline
   userEdits: ReturnType<VdsStore["getUserEdits"]>
@@ -62,7 +62,7 @@ export interface CleaningRuleMeta {
   remark?: string
 }
 
-export function cleaningRuleMeta(entity: OntologyEntityVO): CleaningRuleMeta {
+export function cleaningRuleMeta(entity: SemspecEntityVO): CleaningRuleMeta {
   const payload = (entity.payload ?? {}) as Record<string, unknown>
   const codeFromId = entity.entityId.replace(/^cleaning:/i, "").split("/").filter(Boolean).pop() ?? entity.entityId
   const ruleCode = typeof payload.ruleCode === "string" && payload.ruleCode.trim()
@@ -111,8 +111,8 @@ export function cleaningRuleMeta(entity: OntologyEntityVO): CleaningRuleMeta {
 
 const CODE_DIRS = ["sql", "ddl", "spark-app", "flink-app"]
 
-async function fetchAllPublished(client: OntologyClient, entityType: string, publishVersion?: number): Promise<OntologyEntityVO[]> {
-  const out: OntologyEntityVO[] = []
+async function fetchAllPublished(client: SemspecClient, entityType: string, publishVersion?: number): Promise<SemspecEntityVO[]> {
+  const out: SemspecEntityVO[] = []
   const limit = 100
   for (let offset = 0; ; offset += limit) {
     const page = await client.publishedAssets({ entityType, publishVersion, offset, limit, includePayload: true })
@@ -150,10 +150,10 @@ export function locateCodeBaseline(store: VdsStore, root: string, entityIds: str
   }
 }
 
-/** 组装任务包：任一输入实体 stale → ONT_ENTITY_STALE 阻断（02 §7 W6）。 */
+/** 组装任务包：任一输入实体 stale → SEMSPEC_ENTITY_STALE 阻断（02 §7 W6）。 */
 export async function buildTaskPackage(
   store: VdsStore,
-  client: OntologyClient,
+  client: SemspecClient,
   opts: TaskPackageInput & { workspaceRoot: string; currentPublishVersion?: number; schemaVersion?: string | null },
 ): Promise<TaskPackage> {
   const publishVersion = opts.publishVersion ?? opts.currentPublishVersion ?? (await client.publishCurrent()).publishVersion
@@ -183,7 +183,7 @@ export async function buildTaskPackage(
   // stale 组装期阻断
   const staleEntities = [...new Set([...focusMetrics, ...focusTables, ...cleaning].filter((e) => isStale(store, e.entityId)).map((e) => e.entityId))]
   if (staleEntities.length > 0) {
-    throw new ToolFailure(ErrCodes.ONT_ENTITY_STALE, "任务包内存在 stale 实体（用户手改文档未回写），请回 docs-agent 重新校验/升版后解除", {
+    throw new ToolFailure(ErrCodes.SEMSPEC_ENTITY_STALE, "任务包内存在 stale 实体（用户手改文档未回写），请回 docs-agent 重新校验/升版后解除", {
       details: { staleEntities },
     })
   }
@@ -191,7 +191,7 @@ export async function buildTaskPackage(
   // transitionalEntities：名单内未发布实体经工作区头可见
   const transitional = (opts.transitionalEntities ?? [])
     .filter((id) => !tableIds.has(id))
-    .map((id) => ({ id, head: undefined as OntologyEntityVO | undefined }))
+    .map((id) => ({ id, head: undefined as SemspecEntityVO | undefined }))
   for (const t of transitional) {
     t.head = await client.assetDetail(t.id).catch(() => undefined)
   }
@@ -244,9 +244,9 @@ function toList(value: string | string[] | null | undefined): string[] {
   if (!value) return []
   return Array.isArray(value) ? value : [value]
 }
-function upstream(edge: OntologyEntityVO): string {
+function upstream(edge: SemspecEntityVO): string {
   return String((edge.payload ?? {})["upstreamTable"] ?? "")
 }
-function downstream(edge: OntologyEntityVO): string {
+function downstream(edge: SemspecEntityVO): string {
   return String((edge.payload ?? {})["downstreamTable"] ?? "")
 }

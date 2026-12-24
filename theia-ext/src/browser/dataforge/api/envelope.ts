@@ -1,20 +1,20 @@
 /**
- * 本体接口统一信封解码。
+ * 语义规约接口统一信封解码。
  *
- * 后端所有 ontology 接口统一返回 `Result<T>`：
- * `{ code, message, data: T, meta?: OntologyMeta }`（2026-12-02 起不再有内层信封）。
+ * 后端所有 semspec 接口统一返回 `Result<T>`：
+ * `{ code, message, data: T, meta?: SemspecMeta }`（2026-12-02 起不再有内层信封）。
  * 本模块把 `data` 与 `meta` 拆出来，向上层返回 `ApiResult<T>`。
  */
 
 import { ApiError, request } from './index';
 import type { RequestOptions } from './index';
 
-export interface OntologyError {
+export interface SemspecError {
   code: string;
   message: string;
 }
 
-export interface OntologyMeta {
+export interface SemspecMeta {
   instanceVersion?: number;
   baselineVersion?: number | null;
   releaseVersion?: string | null;
@@ -39,7 +39,7 @@ export interface ApiResult<T> {
   code: number;
   message: string;
   data: T;
-  meta?: OntologyMeta;
+  meta?: SemspecMeta;
 }
 
 /** 兼容滚动升级期间的旧内层信封；新服务端不再输出。 */
@@ -47,8 +47,8 @@ interface LegacyEnvelope<T> {
   outcome: string;
   retryable?: boolean;
   data?: T | null;
-  meta?: OntologyMeta | null;
-  error?: OntologyError | null;
+  meta?: SemspecMeta | null;
+  error?: SemspecError | null;
 }
 
 function isLegacyEnvelope<T>(value: unknown): value is LegacyEnvelope<T> {
@@ -65,7 +65,7 @@ export async function resultRequest<T>(
   path: string,
   options: RequestOptions = {}
 ): Promise<ApiResult<T>> {
-  const res = await request<{ code: number; message: string; data: T; meta?: OntologyMeta }>(path, options);
+  const res = await request<{ code: number; message: string; data: T; meta?: SemspecMeta }>(path, options);
   return { code: res.code, message: res.message, data: res.data, meta: res.meta };
 }
 

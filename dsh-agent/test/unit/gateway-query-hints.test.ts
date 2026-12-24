@@ -1,9 +1,9 @@
-/** /asset-contract/ask-data/query-hints 客户端：直接返回契约对象（不包 Result 信封）。 */
+/** /semspec/ask-data/query-hints 客户端：直接返回契约对象（不包 Result 信封）。 */
 import { describe, expect, it } from "vitest"
-import { OntologyClient } from "../../src/core/gateway/client"
+import { SemspecClient } from "../../src/core/gateway/client"
 
-function clientWith(response: { status: number; body: unknown }, calls: Array<{ method: string; pathname: string; body: unknown }>): OntologyClient {
-  return new OntologyClient({
+function clientWith(response: { status: number; body: unknown }, calls: Array<{ method: string; pathname: string; body: unknown }>): SemspecClient {
+  return new SemspecClient({
     apiHost: "http://fake",
     fetchImpl: (async (url: string | URL, init?: RequestInit) => {
       const raw = init?.body
@@ -17,7 +17,7 @@ function clientWith(response: { status: number; body: unknown }, calls: Array<{ 
   })
 }
 
-describe("OntologyClient.queryHints", () => {
+describe("SemspecClient.queryHints", () => {
   it("POST keywords 与 publish_version 并返回 related_words 规范词汇", async () => {
     const calls: Array<{ method: string; pathname: string; body: unknown }> = []
     const body = {
@@ -30,7 +30,7 @@ describe("OntologyClient.queryHints", () => {
     const result = await client.queryHints({ keywords: ["GMV", "有效订单", "品类"], publish_version: 42 })
     expect(calls).toEqual([{
       method: "POST",
-      pathname: "/api/asset-contract/ask-data/query-hints",
+      pathname: "/api/semspec/ask-data/query-hints",
       body: { keywords: ["GMV", "有效订单", "品类"], publish_version: 42 },
     }])
     expect(result).toEqual(body)
@@ -46,7 +46,7 @@ describe("OntologyClient.queryHints", () => {
   })
 })
 
-describe("OntologyClient.searchAskData", () => {
+describe("SemspecClient.searchAskData", () => {
   it("POST question + keywords + time + top_k_tables 并返回 top_tables 与 candidate_resources", async () => {
     const calls: Array<{ method: string; pathname: string; body: unknown }> = []
     const body = {
@@ -79,7 +79,7 @@ describe("OntologyClient.searchAskData", () => {
     const result = await client.searchAskData(request)
     expect(calls).toEqual([{
       method: "POST",
-      pathname: "/api/asset-contract/ask-data/search",
+      pathname: "/api/semspec/ask-data/search",
       body: request,
     }])
     expect(result.top_tables[0].score).toBe(3)

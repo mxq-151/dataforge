@@ -749,8 +749,8 @@ test('TaskProfile：保留既有 ID 与 diag/独立 analysis 提示，移除业�
   }
   assert.equal(resolveTaskProfile('req-doc').id, 'req-doc');
   assert.equal(resolveTaskProfile('dw-dev').id, 'dw-dev');
-  // 已下线的 ontology profile 归一到 generic。
-  assert.equal(resolveTaskProfile('ontology').id, 'generic');
+  // 未注册的 profile 归一到 generic。
+  assert.equal(resolveTaskProfile('legacy-profile').id, 'generic');
   assert.equal(resolveTaskProfile('unknown').id, 'generic');
   assert.match(TASK_PROFILES.diag.systemPrompt ?? '', /数据任务诊断专家/);
   assert.match(TASK_PROFILES.analysis.systemPrompt ?? '', /数据分析助手/);
@@ -761,7 +761,7 @@ test('TaskProfile：保留既有 ID 与 diag/独立 analysis 提示，移除业�
   }
   const serialized = JSON.stringify(TASK_PROFILES);
   assert.doesNotMatch(serialized, /9 个二级标题|至少 5 个指标/);
-  assert.doesNotMatch(serialized, /data_search_ontology|data_validate_sql|onto_finalize/);
+  assert.doesNotMatch(serialized, /data_search_semspec|data_validate_sql|onto_finalize/);
 });
 
 test('DshAdapter：v3 会话上下文按 ACP 会话隔离模式，且不落盘 token', async () => {
@@ -787,8 +787,8 @@ test('DshAdapter：v3 会话上下文按 ACP 会话隔离模式，且不落盘 t
         datasource: { id: 7, name: 'dw_select', engineType: 'spark' },
         publishVersion: 23
       },
-      // 已下线的 onto-agent / ontology profile 统一归一到 docs 模式。
-      { agent: 'onto-agent', taskProfile: 'ontology', expected: 'docs' },
+      // 已下线的 onto-agent 统一归一到 docs 模式。
+      { agent: 'onto-agent', taskProfile: 'legacy-profile', expected: 'docs' },
       { agent: 'docs-agent', taskProfile: 'generic', chat: true, expected: 'docs' }
     ] as const;
     const turnIds: string[] = [];

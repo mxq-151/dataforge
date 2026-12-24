@@ -692,7 +692,7 @@
   background-color: #d32f2f;
 }
 
-/* ---------- 顶栏 Tab 切换（业务术语 / 业务域 / 业务本体 / 规范词表 / 形状约束 / 发布历史，横向排列） ---------- */
+/* ---------- 顶栏 Tab 切换（业务术语 / 业务域 / 业务语义规约 / 规范词表 / 形状约束 / 发布历史，横向排列） ---------- */
 
 .knowledge-base-panel__tabs {
   display: flex;
@@ -728,8 +728,8 @@
   color: #ffffff;
 }
 
-/* 本体面板占满 header 之下的剩余空间（数据资产/发布历史等同构读面） */
-.knowledge-base-panel > .ontology-panel,
+/* 语义规约面板占满 header 之下的剩余空间（数据资产/发布历史等同构读面） */
+.knowledge-base-panel > .semspec-panel,
 .knowledge-base-panel > .publish-history {
   flex: 1;
   height: auto;

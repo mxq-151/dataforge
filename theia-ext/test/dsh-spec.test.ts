@@ -68,8 +68,8 @@ test('ensureDshProfile：复制全部插件并生成存在的 file:// 入口', (
       assert.ok(fs.existsSync(mounted), `${id} 应被复制`);
       assert.ok(patch.includes(`file://${mounted}`), `${id} 应出现在 patch`);
     }
-    assert.ok(patch.indexOf('df-vds') < patch.indexOf('df-ontology-gateway'));
-    assert.ok(patch.indexOf('df-ontology-gateway') < patch.indexOf('df-protocol-compiler'));
+    assert.ok(patch.indexOf('df-vds') < patch.indexOf('df-semspec-gateway'));
+    assert.ok(patch.indexOf('df-semspec-gateway') < patch.indexOf('df-protocol-compiler'));
     assert.ok(!patch.includes('dataforge-tools'));
     assert.ok(!patch.includes('dataforge-docs'));
   } finally {

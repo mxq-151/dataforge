@@ -2,7 +2,7 @@ import { defineTool, objSchema, str } from "../../sdk/define-tool"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { sessionContextForAgent } from "../../sdk/session-context"
 import type { AgentLike } from "../../sdk/execution"
-import type { OntologyGateway } from "../df-ontology-gateway/index"
+import type { SemspecGateway } from "../df-semspec-gateway/index"
 import { requireSessionDatasource } from "./datasource"
 import { dataToolContext } from "./tool-deps"
 import { ok } from "./presenters"
@@ -63,7 +63,7 @@ export function physicalIdentity(entity: { entityId: string; payload?: Record<st
   return null
 }
 
-async function loadCatalog(client: OntologyGateway["client"], version: number): Promise<PhysicalTable[]> {
+async function loadCatalog(client: SemspecGateway["client"], version: number): Promise<PhysicalTable[]> {
   const cached = catalogCache.get(version)
   if (cached) return cached
   const tables = new Map<string, PhysicalTable>()
@@ -106,7 +106,7 @@ async function loadCatalog(client: OntologyGateway["client"], version: number): 
     .map(table => ({ ...table, columns: table.columns.sort((a, b) => (a.ordinal ?? 9999) - (b.ordinal ?? 9999)) }))
     .sort((a, b) => `${a.database}.${a.table}`.localeCompare(`${b.database}.${b.table}`))
   if (result.length === 0) {
-    throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, "E_SCHEMA_BASELINE_EMPTY: 未读取到 olist 物理表目录")
+    throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, "E_SCHEMA_BASELINE_EMPTY: 未读取到 olist 物理表目录")
   }
   catalogCache.set(version, result)
   return result

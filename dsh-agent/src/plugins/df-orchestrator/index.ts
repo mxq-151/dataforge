@@ -6,21 +6,21 @@ import type { DshContext, DshPlugin } from "../../sdk/types"
 import { sessionConfig, sessionEventLog, sessionGateway, sessionStore } from "../../runtime/session-runtime"
 
 export const name = "df-orchestrator"
-export const inject = ["tools", "vds", "ontology"]
+export const inject = ["tools", "vds", "semspec"]
 
 export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const cfg = sessionConfig(config)
   const store = sessionStore(config)
   const gateway = sessionGateway(config)
   const log = sessionEventLog(config)
-  if (!store || !gateway) throw new Error("[df-orchestrator] 需要 df-vds / df-ontology-gateway 先注册服务")
+  if (!store || !gateway) throw new Error("[df-orchestrator] 需要 df-vds / df-semspec-gateway 先注册服务")
   if (typeof ctx.provide === "function") ctx.provide("orchestrator", {})
   else (ctx as Record<string, unknown>).orchestrator = {}
 
   // 独立测试/本地 CLI 的全局事件入口；DataForge 多会话不监听全局发布事件，
   // 避免在没有 Agent 上下文时把任务写入错误工作区。
   if (!process.env.DATAFORGE_DSH_BRIDGE_URL && !process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR) {
-    ctx.on("ontology.released", (payload: unknown) => {
+    ctx.on("semspec.released", (payload: unknown) => {
       const publishVersion = (payload as { publishVersion?: number })?.publishVersion
       if (typeof publishVersion !== "number") return
       const workspaceRoot = cfg.workspaceRoot

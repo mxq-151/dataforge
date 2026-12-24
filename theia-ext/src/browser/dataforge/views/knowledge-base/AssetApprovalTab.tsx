@@ -7,7 +7,7 @@ import { AlertCircle, CheckCircle2, RefreshCw, Search, ShieldCheck, Trash2 } fro
 import { ApiError } from '../../api';
 import { workspaceAssetsApi } from '../../api/workspaceAssets';
 import type { WorkspaceAssetDetail, WorkspaceAssetSummary } from '../../api/workspaceAssets';
-import '../asset-catalog/OntologyPanel.css';
+import '../asset-catalog/SemspecPanel.css';
 import './AssetApprovalTab.css';
 
 const ENTITY_TYPES = [
@@ -163,11 +163,11 @@ const AssetApprovalTab: React.FC = () => {
   const canDelete = selectedRow?.state === 'published' && selectedRow.deleteTag !== 1;
 
   return (
-    <div className="ontology-panel asset-approval">
-      <div className="ontology-panel__header">
+    <div className="semspec-panel asset-approval">
+      <div className="semspec-panel__header">
         <div className="aa-head-left">
-          <h3 className="ontology-panel__title"><ShieldCheck size={14} /> 资产审批</h3>
-          <span className="ontology-panel__stat">{entityType} · {total}</span>
+          <h3 className="semspec-panel__title"><ShieldCheck size={14} /> 资产审批</h3>
+          <span className="semspec-panel__stat">{entityType} · {total}</span>
         </div>
         <div className="aa-toolbar">
           <select className="aa-select" value={entityType} onChange={event => setEntityType(event.target.value)} aria-label="资产类型">
@@ -181,18 +181,18 @@ const AssetApprovalTab: React.FC = () => {
             <input type="checkbox" checked={includeDeleted} onChange={event => setIncludeDeleted(event.target.checked)} />
             含墓碑
           </label>
-          <button className="ontology-panel__btn" onClick={() => void load()} title="刷新"><RefreshCw size={13} className={loading ? 'ontology-panel__spin' : ''} /></button>
+          <button className="semspec-panel__btn" onClick={() => void load()} title="刷新"><RefreshCw size={13} className={loading ? 'semspec-panel__spin' : ''} /></button>
         </div>
       </div>
 
       <div className="aa-flow">草稿编辑 → 当前版本审批（state=published）→ 发布中心 precheck → 全局发布。审批不会自动生成 publishVersion。</div>
-      {error && <div className="ontology-panel__notice ontology-panel__notice--error"><AlertCircle size={13} /><span>{error}</span></div>}
-      {notice && <div className="ontology-panel__notice ontology-panel__notice--ok"><CheckCircle2 size={13} /><span>{notice}</span></div>}
+      {error && <div className="semspec-panel__notice semspec-panel__notice--error"><AlertCircle size={13} /><span>{error}</span></div>}
+      {notice && <div className="semspec-panel__notice semspec-panel__notice--ok"><CheckCircle2 size={13} /><span>{notice}</span></div>}
 
       <div className="aa-body">
         <div className="aa-list">
-          {loading && rows.length === 0 && <div className="ontology-panel__empty">加载中…</div>}
-          {!loading && visibleRows.length === 0 && <div className="ontology-panel__empty">当前类型没有资产；可切换类型或先在需求/建模流程中生成草稿。</div>}
+          {loading && rows.length === 0 && <div className="semspec-panel__empty">加载中…</div>}
+          {!loading && visibleRows.length === 0 && <div className="semspec-panel__empty">当前类型没有资产；可切换类型或先在需求/建模流程中生成草稿。</div>}
           {visibleRows.map(row => (
             <button
               type="button"
@@ -210,7 +210,7 @@ const AssetApprovalTab: React.FC = () => {
         </div>
 
         <div className="aa-detail">
-          {!selectedRow && <div className="ontology-panel__empty">选择左侧资产查看当前头内容</div>}
+          {!selectedRow && <div className="semspec-panel__empty">选择左侧资产查看当前头内容</div>}
           {selectedRow && (
             <>
               <div className="aa-detail__head">

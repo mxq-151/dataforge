@@ -1,9 +1,9 @@
-/** /asset-contract/ask-data/canonical-fields 客户端：直接返回契约对象（不包 Result 信封）。 */
+/** /semspec/ask-data/canonical-fields 客户端：直接返回契约对象（不包 Result 信封）。 */
 import { describe, expect, it } from "vitest"
-import { OntologyClient } from "../../src/core/gateway/client"
+import { SemspecClient } from "../../src/core/gateway/client"
 
-function clientWith(response: { status: number; body: unknown }, calls: Array<{ method: string; pathname: string }>): OntologyClient {
-  return new OntologyClient({
+function clientWith(response: { status: number; body: unknown }, calls: Array<{ method: string; pathname: string }>): SemspecClient {
+  return new SemspecClient({
     apiHost: "http://fake",
     fetchImpl: (async (url: string | URL, init?: RequestInit) => {
       const u = new URL(String(url))
@@ -13,7 +13,7 @@ function clientWith(response: { status: number; body: unknown }, calls: Array<{ 
   })
 }
 
-describe("OntologyClient.canonicalFields", () => {
+describe("SemspecClient.canonicalFields", () => {
   it("解析 {version, dimensions} 原始响应并规整字段清单", async () => {
     const calls: Array<{ method: string; pathname: string }> = []
     const client = clientWith({
@@ -27,7 +27,7 @@ describe("OntologyClient.canonicalFields", () => {
       },
     }, calls)
     const config = await client.canonicalFields()
-    expect(calls).toEqual([{ method: "GET", pathname: "/api/asset-contract/ask-data/canonical-fields" }])
+    expect(calls).toEqual([{ method: "GET", pathname: "/api/semspec/ask-data/canonical-fields" }])
     expect(config).toEqual({
       version: "v2",
       dimensions: {

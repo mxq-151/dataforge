@@ -14,13 +14,13 @@ export interface Block {
   lineStart: number
   lineEnd: number
   contentHash: string
-  /** 围栏块 / 表格行块锚定的本体实体。 */
+  /** 围栏块 / 表格行块锚定的语义规约实体。 */
   entityType?: string
   entityId?: string
   /** 围栏块 info 行声明的 schema 版本。 */
   schemaVersion?: string
-  /** 提交回执回写的本体版本。 */
-  ontologyVersion?: number
+  /** 提交回执回写的语义规约版本。 */
+  semspecVersion?: number
 }
 
 export interface ModuleOutline {

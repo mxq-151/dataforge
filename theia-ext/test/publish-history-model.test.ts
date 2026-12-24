@@ -336,7 +336,7 @@ describe('域展开：资源类型与域归属', () => {
     assert.equal(DOMAIN_DETAIL_CAP, 300);
   });
 
-  test('库表：本体域声明（payload.businessDomains）优先，一表可属多域', () => {
+  test('库表：语义规约域声明（payload.businessDomains）优先，一表可属多域', () => {
     assert.deepEqual(
       resolveDomainsFor('SourceEntity', 'table:c/cat/dw/olist_orders', {
         payload: { businessDomains: ['order', 'customer', 'logistics'] }

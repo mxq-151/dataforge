@@ -1,9 +1,9 @@
-/** docs 预检引用上下文：仓库 DDL 产物 + 已发布本体表、字段、维度与业务域。 */
+/** docs 预检引用上下文：仓库 DDL 产物 + 已发布语义规约表、字段、维度与业务域。 */
 import fs from "node:fs"
 import path from "node:path"
 import { normalizeValueDomainName } from "@dataforge/contracts"
 import { buildTaskPackage } from "../../core/code/task-package"
-import type { OntologyClient, OntologyEntityVO } from "../../core/gateway/client"
+import type { SemspecClient, SemspecEntityVO } from "../../core/gateway/client"
 import type {
   CanonicalFieldsConfig,
   PreflightReferenceContext,
@@ -107,10 +107,10 @@ export function mergePublishedFields(
 
 export interface DocsReferenceContextDependencies {
   store: VdsStore
-  client: OntologyClient
+  client: SemspecClient
   /**
    * canonical_fields 配置快照（维度概念 → 标准字段清单）。
-   * 显式注入覆盖（测试/部署配置）；缺省时调用后端 `GET /asset-contract/ask-data/canonical-fields`。
+   * 显式注入覆盖（测试/部署配置）；缺省时调用后端 `GET /semspec/ask-data/canonical-fields`。
    */
   canonicalFields?: CanonicalFieldsConfig
 }
@@ -122,7 +122,7 @@ function relationText(value: unknown): string {
   return typeof value === "string" ? value.trim() : ""
 }
 
-function sourceFieldInfoOf(field: OntologyEntityVO): PublishedSourceFieldInfo | undefined {
+function sourceFieldInfoOf(field: SemspecEntityVO): PublishedSourceFieldInfo | undefined {
   const payload = (field.payload ?? {}) as Record<string, unknown>
   const relations = (field.relations ?? {}) as Record<string, unknown>
   const rawConstraints = payload["constraints"] && typeof payload["constraints"] === "object"
@@ -228,7 +228,7 @@ export async function preflightReferenceContext(
       // 值域快照不可用时不阻断，仅跳过已发布值域冲突校验。
     }
     return {
-      // 维度标准字段配置：来自显式注入或后端 `GET /asset-contract/ask-data/canonical-fields`；
+      // 维度标准字段配置：来自显式注入或后端 `GET /semspec/ask-data/canonical-fields`；
       // 接口不可用/返回非法时不注入 canonicalFields，preflight 报 canonical-fields-unavailable 并阻断定稿。
       ...(canonicalFields ? { canonicalFields } : {}),
       publishedTables: pack.entities.tables

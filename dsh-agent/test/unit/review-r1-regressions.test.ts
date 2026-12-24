@@ -140,8 +140,8 @@ beforeEach(() => {
 describe("Review R1 新工作流回归", () => {
   it("锁定 77 时即使检索响应 99，后续请求仍固定 77", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/asset-contract/ask-data/search")) return { body: searchBody(99) }
-      if (url.pathname.endsWith("/asset-contract/sql/validate")) return { body: validateBody("PASS") }
+      if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: searchBody(99) }
+      if (url.pathname.endsWith("/semspec/sql/validate")) return { body: validateBody("PASS") }
       throw new Error(`unexpected ${url.pathname}`)
     }
     const resolved = await host.call("data_resolve_metrics", resolveArgs(), agent()) as {
@@ -157,8 +157,8 @@ describe("Review R1 新工作流回归", () => {
       metricAssetIds: [METRIC_ID],
     }, agent()) as { ok: boolean }
     expect(validated.ok).toBe(true)
-    const resolveCall = calls.find(call => call.url.endsWith("/asset-contract/ask-data/search"))
-    const validateCall = calls.find(call => call.url.endsWith("/asset-contract/sql/validate"))
+    const resolveCall = calls.find(call => call.url.endsWith("/semspec/ask-data/search"))
+    const validateCall = calls.find(call => call.url.endsWith("/semspec/sql/validate"))
     expect((resolveCall?.body as Record<string, unknown>).publish_version).toBe(77)
     expect((resolveCall?.body as Record<string, unknown>).question).toBe(QUESTION)
     expect((resolveCall?.body as Record<string, unknown>).keywords).toEqual(KEYWORDS)
@@ -168,8 +168,8 @@ describe("Review R1 新工作流回归", () => {
 
   it("受控 409 PROCESS_SELECTION_REQUIRED 透传候选过程并进入下一轮", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/asset-contract/ask-data/search")) return { body: searchBody(77) }
-      if (url.pathname.endsWith("/asset-contract/sql/validate")) {
+      if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: searchBody(77) }
+      if (url.pathname.endsWith("/semspec/sql/validate")) {
         return {
           status: 409,
           body: {
@@ -207,8 +207,8 @@ describe("Review R1 新工作流回归", () => {
 
   it("同一轮校验连续失败 3 轮后第 4 次调用不再请求后端", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/asset-contract/ask-data/search")) return { body: searchBody(77) }
-      if (url.pathname.endsWith("/asset-contract/sql/validate")) return { body: validateBody("REVISE") }
+      if (url.pathname.endsWith("/semspec/ask-data/search")) return { body: searchBody(77) }
+      if (url.pathname.endsWith("/semspec/sql/validate")) return { body: validateBody("REVISE") }
       throw new Error(`unexpected ${url.pathname}`)
     }
     for (let round = 1; round <= 3; round += 1) {
@@ -237,7 +237,7 @@ describe("Review R1 新工作流回归", () => {
 
   it("检索服务失败时不执行也不消耗后续执行门禁", async () => {
     responder = url => {
-      if (url.pathname.endsWith("/asset-contract/ask-data/search")) {
+      if (url.pathname.endsWith("/semspec/ask-data/search")) {
         return { status: 500, body: { error: { code: "INTERNAL_ERROR", message: "破坏" } } }
       }
       throw new Error(`unexpected ${url.pathname}`)
@@ -247,7 +247,7 @@ describe("Review R1 新工作流回归", () => {
       error?: { code?: string }
     }
     expect(result.ok).toBe(false)
-    expect(result.error?.code).toBe("ONT_BACKEND_ERROR")
+    expect(result.error?.code).toBe("SEMSPEC_BACKEND_ERROR")
     expect(calls.some(call => call.url.includes("/development/execution/agent/sql"))).toBe(false)
   })
 })

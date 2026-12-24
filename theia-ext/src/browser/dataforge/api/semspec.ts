@@ -1,11 +1,11 @@
 /**
- * 本体（ontology）API：库表资源读取与发布状态。
+ * 语义规约（semspec）API：库表资源读取与发布状态。
  *
  * 后端契约（camelCase，2026-12-08 对接文档）：
- * - 已发布资源：`/api/asset-contract/assets/published`（entityType 支持逗号分隔多类型 + offset/limit，
+ * - 已发布资源：`/api/semspec/assets/published`（entityType 支持逗号分隔多类型 + offset/limit，
  *   includePayload 直接带回 `{ payload, relations }` 内容）；
- * - 全局发布：`/api/asset-contract/releases/current|pending|precheck|versions`，执行发布为
- *   `POST /api/asset-contract/releases`，投影重试为 `POST /releases/{version}/projection`。
+ * - 全局发布：`/api/semspec/releases/current|pending|precheck|versions`，执行发布为
+ *   `POST /api/semspec/releases`，投影重试为 `POST /releases/{version}/projection`。
  * - 工作区草稿/审批读面属于 `/assets`，与本模块的不可变发布读面严格区分。
  * - 统一信封：`{ code, message, data, meta? }`，业务失败由 request 抛出 ApiError。
  */
@@ -13,7 +13,7 @@
 import { resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
 
-export type { OntologyMeta, OntologyError } from './envelope';
+export type { SemspecMeta, SemspecError } from './envelope';
 
 /** 表详情内联的字段资产（后端 relations.hasField 展开，无需逐字段点查）。 */
 export interface AssetFieldVO {
@@ -179,10 +179,10 @@ export interface LineageSyncResultVO {
   unmappedDatasets: string[];
 }
 
-const API_BASE_V2 = '/api/asset-contract';
+const API_BASE_V2 = '/api/semspec';
 const RELEASES_BASE = `${API_BASE_V2}/releases`;
 
-export const ontologyApi = {
+export const semspecApi = {
   /**
    * 已发布资源清单（唯一发布版读面）：按实体类型分页查询指定发布版中的资源。
    *
@@ -311,4 +311,4 @@ export const ontologyApi = {
   }
 };
 
-export default ontologyApi;
+export default semspecApi;

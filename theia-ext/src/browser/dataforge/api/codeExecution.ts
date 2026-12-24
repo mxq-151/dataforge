@@ -1,7 +1,7 @@
 import { getApiHost, getAuthToken } from './index';
 import { bearerHeader, ensureOk } from './httpCore';
 import type { ApiResponse } from './types';
-import type { SqlOntologyBlockedPayload, SqlGuardSkipInfo } from './sqlOntology';
+import type { SqlSemspecBlockedPayload, SqlGuardSkipInfo } from './sqlSemspec';
 
 export interface CodeExecutionRequest {
   codeContent?: string;
@@ -30,11 +30,11 @@ export interface CodeExecutionResult {
   endTime: string | null;
   durationMs: number | null;
   /**
-   * 本体守卫在 checkPermission hook 内拒绝（409 + E_SQL_ONTOLOGY_BLOCKED）。
+   * 语义规约守卫在 checkPermission hook 内拒绝（409 + E_SQL_SEMSPEC_BLOCKED）。
    * 同步执行与异步提交都在请求线程内返回，不会产生可轮询的执行记录。
    * 写场景不再产生该标记（改由 Ranger 鉴权）。
    */
-  ontologyBlock?: SqlOntologyBlockedPayload;
+  semspecBlock?: SqlSemspecBlockedPayload;
   /** 后端标记：本次执行含写语句，守卫未校验（交由 Ranger 鉴权）。 */
   guardSkip?: SqlGuardSkipInfo;
 }

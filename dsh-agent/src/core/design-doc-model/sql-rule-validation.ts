@@ -3,13 +3,13 @@
  *
  * 本地只负责从设计条目构造请求、核对候选身份并保存校验凭据；
  * SQL 能否成为合法 Metric/CleaningRule/QualityRule 由 dataforge-server 的
- * /asset-contract/sql/parse 权威决定。任何无法证明 READY 的情况都不放行。
+ * /semspec/sql/parse 权威决定。任何无法证明 READY 的情况都不放行。
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import type { OntologyClient, SqlRuleCandidateVO, SqlRuleParseResultVO, SqlRuleRequiredInputVO } from "../gateway/client"
+import type { SemspecClient, SqlRuleCandidateVO, SqlRuleParseResultVO, SqlRuleRequiredInputVO } from "../gateway/client"
 import type { DesignDocItem, DesignDocModel } from "@dataforge/contracts"
 import {
   SQL_RULE_ANCHOR as ANCHOR,
@@ -71,7 +71,7 @@ export interface SqlRuleValidationReceipt {
   }
   /** HMAC（密钥在工作区外），防止通过工具入参或直接改模型 JSON 伪造 READY。 */
   signature?: string
-  /** 仅保留非敏感的候选摘要，供回写本体与审计定位。 */
+  /** 仅保留非敏感的候选摘要，供回写语义规约与审计定位。 */
   payload?: Record<string, unknown>
   relations?: Record<string, unknown>
   evidence?: Record<string, unknown>
@@ -368,7 +368,7 @@ function candidateMatches(candidate: SqlRuleCandidateVO, collection: SqlRuleColl
 
 /** 校验单条规则；抛错由调用方统一转换为 E_SQL_RULE_VALIDATION_UNAVAILABLE。 */
 export async function validateRuleItem(input: {
-  client: Pick<OntologyClient, "parseSqlRules">
+  client: Pick<SemspecClient, "parseSqlRules">
   collection: SqlRuleCollection
   item: DesignDocItem
   model?: DesignDocModel
@@ -498,7 +498,7 @@ function locationOf(location: SqlRuleCandidateVO["location"]): SqlRuleValidation
 
 /** 批量校验；同批 code 全局唯一，避免后端 DUPLICATE_CODE 被拆请求绕过。 */
 export async function validateRuleItems(input: {
-  client: Pick<OntologyClient, "parseSqlRules">
+  client: Pick<SemspecClient, "parseSqlRules">
   entries: Array<{ collection: SqlRuleCollection; item: DesignDocItem; model?: DesignDocModel }>
   options?: SqlRuleValidationOptions
   /** 已有 receipt 且内容未变化时可复用；默认 false。 */
@@ -549,7 +549,7 @@ export async function validateRuleItems(input: {
 
 /** design 物理映射级校验：每个映射的 validationSql/带锚点 expression 独立送后端。 */
 export async function validateRuleMappings(input: {
-  client: Pick<OntologyClient, "parseSqlRules">
+  client: Pick<SemspecClient, "parseSqlRules">
   entries: Array<{ collection: SqlRuleCollection; item: DesignDocItem; ref: RuleMappingRef; model?: DesignDocModel }>
   options?: SqlRuleValidationOptions
 }): Promise<RuleValidationResult & { receiptsByKey: Record<string, SqlRuleValidationReceipt> }> {

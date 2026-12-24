@@ -1,13 +1,13 @@
 /**
  * 问数流程第 3 步（data_validate_sql）/ 第 4 步（data_run_sql）：
- * POST /asset-contract/sql/validate 校验 SQL，校验通过后才允许执行。
+ * POST /semspec/sql/validate 校验 SQL，校验通过后才允许执行。
  *
  * 工作流约束：
- * - 必须先通过第 1 步 data_resolve_metrics 取得本轮 Top 表完整本体（字段/指标/清洗规则）与发布版；
+ * - 必须先通过第 1 步 data_resolve_metrics 取得本轮 Top 表完整语义规约（字段/指标/清洗规则）与发布版；
  * - metric 模式 iff 传 metricAssetIds；否则为 adhoc 模式（cleaningAssetIds 可选，可为空；无适用规则时省略）；
- * - 校验只接受本轮 Top 表完整本体/候选资源返回过的 asset_id，metric 模式与 adhoc 模式互斥（不可同时传两类 id）；
+ * - 校验只接受本轮 Top 表完整语义规约/候选资源返回过的 asset_id，metric 模式与 adhoc 模式互斥（不可同时传两类 id）；
  * - 校验未通过时先按 issues 与 suggestion/patch 修正 SQL 后重新校验（保留本轮 Top 表快照）；
- *   若需更换资产/口径/表本体，回到第 1 步调整 keywords 重新检索后再重新生成 SQL；整个流程最多 3 轮；
+ *   若需更换资产/口径/表语义规约，回到第 1 步调整 keywords 重新检索后再重新生成 SQL；整个流程最多 3 轮；
  * - data_run_sql 只允许执行当前轮已通过校验的同一 SQL。
  */
 import crypto from "node:crypto"
@@ -226,7 +226,7 @@ function failedValidationPayload(input: {
           }
         : {
             nextAction:
-              "校验未通过：先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮候选资产与表本体仍有效）；若需更换资产、表本体或口径，请从第 1~3 步重新调用 data_resolve_metrics 并读取表本体后重新生成 SQL 校验；属于必须由用户判断是否改口径的歧义，请展示选项并请用户决定。整个流程最多 3 轮。",
+              "校验未通过：先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮候选资产与表语义规约仍有效）；若需更换资产、表语义规约或口径，请从第 1~3 步重新调用 data_resolve_metrics 并读取表语义规约后重新生成 SQL 校验；属于必须由用户判断是否改口径的歧义，请展示选项并请用户决定。整个流程最多 3 轮。",
           }),
     },
     error: {
@@ -243,13 +243,13 @@ export function createSqlTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_validate_sql",
       description: [
-        "第 3 步（SQL 校验）：调用 /asset-contract/sql/validate 校验基于 Top 表完整本体生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
-        "必须先调用 data_resolve_metrics（第 1 步）获取本轮 Top 表完整本体（top_tables[].table：fields/metrics/cleaning_rules/quality_rules/lineage）与 publishVersion；只能传入本轮 top_tables[].table 或 candidate_resources 返回过的 asset_id：",
+        "第 3 步（SQL 校验）：调用 /semspec/sql/validate 校验基于 Top 表完整语义规约生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
+        "必须先调用 data_resolve_metrics（第 1 步）获取本轮 Top 表完整语义规约（top_tables[].table：fields/metrics/cleaning_rules/quality_rules/lineage）与 publishVersion；只能传入本轮 top_tables[].table 或 candidate_resources 返回过的 asset_id：",
         "- 指标口径查询（metric 模式，直接使用 top_tables[].table.metrics 中的标准指标时）：传 metricAssetIds（本轮 top_tables[].table.metrics[].asset_id，可多个），不要传 cleaningAssetIds；服务端会自动关联该指标契约的清洗规则。",
         "- 自定义指标查询（adhoc 模式）：不传 metricAssetIds；传本轮 applicable 的 cleaningAssetIds（top_tables[].table.cleaning_rules 中与查询表/字段相关的规则 asset_id）；没有适用规则时省略 cleaningAssetIds，仍以 options.mode=adhoc 走表级校验。",
         "- metricAssetIds 与 cleaningAssetIds 互斥，不可同时传入。",
         "可选 processAssetId/targets（仅 metric 模式）/expectations（时间范围等，可传 time 槽位对应范围）；校验固定使用 strict=true。",
-        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮 Top 表快照仍有效）；若需更换资产/表本体/口径则回到第 1 步调整 keywords 重新检索，或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
+        "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮 Top 表快照仍有效）；若需更换资产/表语义规约/口径则回到第 1 步调整 keywords 重新检索，或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
       ].join("\n"),
       parameters: objSchema(
         {
@@ -455,7 +455,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
           datasource: selection.name,
         })
         const executionData = execution.data ?? {}
-        const blocked = executionData.errorCode === "E_SQL_ONTOLOGY_BLOCKED" || execution.code === 409
+        const blocked = executionData.errorCode === "E_SQL_SEMSPEC_BLOCKED" || execution.code === 409
         if (blocked) {
           const issues = presentValidationIssues(executionData.issues)
           return {
@@ -463,7 +463,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
             data: {
               ok: false,
               stage: "execute",
-              code: ErrCodes.E_SQL_ONTOLOGY_BLOCKED,
+              code: ErrCodes.E_SQL_SEMSPEC_BLOCKED,
               datasource: selection.name,
               engineType: selection.engineType,
               publishVersion: validation.publishVersion,
@@ -472,7 +472,7 @@ export function createSqlTools(config?: Record<string, unknown>) {
               message: execution.message ?? "执行被后端拒绝",
             },
             error: {
-              code: ErrCodes.E_SQL_ONTOLOGY_BLOCKED,
+              code: ErrCodes.E_SQL_SEMSPEC_BLOCKED,
               message: execution.message ?? "执行被后端拒绝（409）",
             },
           }

@@ -2,12 +2,12 @@
  * 业务建模（L1）API：业务术语、术语别名（同义词）、业务域，以及维护页辅助接口。
  *
  * 后端契约（2026-11-28）：
- * - 业务对象读面（术语/域维护页列表）走 `/asset-contract/assets` 工作区当前头：
+ * - 业务对象读面（术语/域维护页列表）走 `/semspec/assets` 工作区当前头：
  *   `offset/limit/includeDeleted` 分页，清单行只含版本指针；`/assets/detail?assetId=`
  *   返回完整 `{ payload, relations }`。本模块负责展开详情并映射成业务 VO。
- * - 业务实体/业务关系的只读展示走 `/asset-contract/releases/assets` 发布版读面
- *   （见知识库「业务本体」页签），VO 转换 toEntityVO/toRelationVO 保留在本模块复用。
- * - 写面（建草稿/编辑/审批/退役、术语别名、歧义）走 `/asset-contract/business/**`：
+ * - 业务实体/业务关系的只读展示走 `/semspec/releases/assets` 发布版读面
+ *   （见知识库「业务语义规约」页签），VO 转换 toEntityVO/toRelationVO 保留在本模块复用。
+ * - 写面（建草稿/编辑/审批/退役、术语别名、歧义）走 `/semspec/business/**`：
  *   审批动作是 `/approval`；路径参数是业务 code（termCode / domainCode），返回外层
  *   `Result<AssetWriteOutcome>`，没有内层信封，也不再回业务 VO。
  * 字段命名前后端均为 camelCase。domainCode 创建后不可修改，退役只能走 DELETE。
@@ -17,7 +17,7 @@
 import { envelopeRequest, resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
 
-const API_BASE_V2 = '/api/asset-contract/business';
+const API_BASE_V2 = '/api/semspec/business';
 
 export interface BusinessModelMeta {
   defaultLocale: string;
@@ -281,7 +281,7 @@ const clean = <T extends object>(payload: T): Record<string, unknown> => {
 };
 
 // ---------------------------------------------------------------------------
-// v2 工作区读面：业务对象统一从 /asset-contract/assets 当前头读取（含草稿）。
+// v2 工作区读面：业务对象统一从 /semspec/assets 当前头读取（含草稿）。
 // 清单行不含 payload，需按 assetId 展开详情；映射成业务 VO 供页面直接使用。
 // ---------------------------------------------------------------------------
 
@@ -310,7 +310,7 @@ interface AssetDetailVO {
 
 type JsonObject = Record<string, unknown>;
 
-const API_ASSETS_V2 = '/api/asset-contract/assets';
+const API_ASSETS_V2 = '/api/semspec/assets';
 const ASSET_PAGE_SIZE = 500;
 const DETAIL_CONCURRENCY = 6;
 
@@ -469,7 +469,7 @@ const toEntityAttributeVO = (raw: unknown): BusinessEntityAttributeVO => {
   };
 };
 
-/** 发布版业务实体行 → VO（知识库「业务本体」页签复用；state 缺省 published）。 */
+/** 发布版业务实体行 → VO（知识库「业务语义规约」页签复用；state 缺省 published）。 */
 export const toEntityVO = (asset: BusinessAssetSource): BusinessEntityVO => {
   const { payload, relations } = contentOf(asset);
   const entityCode = textOf(payload, 'entityCode') || codeOfAsset(asset.assetId, 'bentity:');
@@ -505,7 +505,7 @@ const toRelationEvidenceVO = (raw: unknown): BusinessRelationEvidenceVO => {
   };
 };
 
-/** 发布版业务关系行 → VO（知识库「业务本体」页签复用；state 缺省 published）。 */
+/** 发布版业务关系行 → VO（知识库「业务语义规约」页签复用；state 缺省 published）。 */
 export const toRelationVO = (asset: BusinessAssetSource): BusinessRelationVO => {
   const { payload, relations } = contentOf(asset);
   const fromRelation = relationValues(relations, 'fromEntity')[0];

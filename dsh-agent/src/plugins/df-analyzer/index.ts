@@ -16,7 +16,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   registerTools(ctx, [
     defineTool<{ from?: string; to?: string }>({
       name: "analyzer_metrics",
-      description: "指标集（00 §9.2）：版本/patch/本体写入/人工干预/事件分布（时间范围可选）",
+      description: "指标集（00 §9.2）：版本/patch/语义规约写入/人工干预/事件分布（时间范围可选）",
       parameters: objSchema({ from: str, to: str }, []),
       concurrencySafe: true,
       execute: (args) => ok(computeMetrics(log, args)),

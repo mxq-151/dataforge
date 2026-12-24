@@ -1,19 +1,19 @@
 /**
- * SQL 本体校验 issues 面板。
+ * SQL 语义规约校验 issues 面板。
  *
  * 三层语义并列且可区分（设计文档 §9.2）：
  * - 角色/单语句闸口：由编辑器本地闸口产生，展示为编辑区下方红色条（不在本面板内）；
  * - 语法（AST）：`parseable=false` / `W_PARSE_FAILED` / `R0_GUARD_UNAVAILABLE`；
- * - 本体语义：`R1…R4` 规则码，按规则码分组展示。
+ * - 语义规约：`R1…R4` 规则码，按规则码分组展示。
  *
  * 展示规范（§9.3）：规则码可点击复制、statementIndex、等宽 sqlSnippet、suggestion、
  * impact、assetIds 可打开资产抽屉；抽屉内必须带 publishVersion，走 /assets/published。
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, ExternalLink, ShieldAlert, ShieldCheck, X } from 'lucide-react';
-import { ontologyApi } from '../../api/ontology';
-import type { PublishedAssetVO } from '../../api/ontology';
-import type { OntologyMeta } from '../../api/envelope';
+import { semspecApi } from '../../api/semspec';
+import type { PublishedAssetVO } from '../../api/semspec';
+import type { SemspecMeta } from '../../api/envelope';
 import {
   displaySeverity,
   groupIssuesByStatement,
@@ -22,19 +22,19 @@ import {
   layerLabel,
   resolveGuardMode,
   staleVersionNotice,
-  summarizeSqlOntology
-} from '../../api/sqlOntology';
+  summarizeSqlSemspec
+} from '../../api/sqlSemspec';
 import type {
-  SqlOntologyBlockedPayload,
-  SqlOntologyIssue,
-  SqlOntologyValidation
-} from '../../api/sqlOntology';
-import './SqlOntologyIssuesPanel.css';
+  SqlSemspecBlockedPayload,
+  SqlSemspecIssue,
+  SqlSemspecValidation
+} from '../../api/sqlSemspec';
+import './SqlSemspecIssuesPanel.css';
 
-export interface SqlOntologyIssuesPanelProps {
-  validation: SqlOntologyValidation | null;
-  meta?: OntologyMeta;
-  blocked?: SqlOntologyBlockedPayload | null;
+export interface SqlSemspecIssuesPanelProps {
+  validation: SqlSemspecValidation | null;
+  meta?: SemspecMeta;
+  blocked?: SqlSemspecBlockedPayload | null;
   validating?: boolean;
   /** 重新校验（stale 黄条按钮）。 */
   onRevalidate?: () => void;
@@ -60,7 +60,7 @@ function AssetDrawer({ state, onClose }: { state: AssetDrawerState; onClose: () 
     setLoading(true);
     setError(null);
     setAsset(null);
-    ontologyApi
+    semspecApi
       .listPublishedAssetsByIds({
         assetIds: [state.assetId],
         ...(state.publishVersion !== null ? { publishVersion: state.publishVersion } : {}),
@@ -118,7 +118,7 @@ function IssueCard({
   mode,
   onOpenAsset
 }: {
-  issue: SqlOntologyIssue;
+  issue: SqlSemspecIssue;
   mode: ReturnType<typeof resolveGuardMode>;
   onOpenAsset: (assetId: string) => void;
 }) {
@@ -167,7 +167,7 @@ function IssueCard({
   );
 }
 
-const SqlOntologyIssuesPanel: React.FC<SqlOntologyIssuesPanelProps> = ({
+const SqlSemspecIssuesPanel: React.FC<SqlSemspecIssuesPanelProps> = ({
   validation,
   meta,
   blocked,
@@ -187,7 +187,7 @@ const SqlOntologyIssuesPanel: React.FC<SqlOntologyIssuesPanelProps> = ({
   const mode = resolveGuardMode(validation);
   const summary = useMemo(
     () =>
-      summarizeSqlOntology({
+      summarizeSqlSemspec({
         validation: validation ?? {
           ok: true,
           parseable: true,
@@ -251,18 +251,18 @@ const SqlOntologyIssuesPanel: React.FC<SqlOntologyIssuesPanelProps> = ({
       {!collapsed && (
         <div className="sql-guard__body">
           {guardDisabled && (
-            <div className="sql-guard__notice">本体校验总开关已关闭：本次未做本体校验，结果按未校验处理。</div>
+            <div className="sql-guard__notice">语义规约校验总开关已关闭：本次未做语义规约校验，结果按未校验处理。</div>
           )}
           {noBaseline && (
-            <div className="sql-guard__notice">尚未发布本体，本次未做本体校验（不代表通过）。</div>
+            <div className="sql-guard__notice">尚未发布语义规约，本次未做语义规约校验（不代表通过）。</div>
           )}
           {validation && !validation.parseable && (
             <div className="sql-guard__notice sql-guard__notice--syntax">
-              语法解析失败：该问题来自 AST 解析层（W_PARSE_FAILED），与角色闸口/本体规则不是同一层。
+              语法解析失败：该问题来自 AST 解析层（W_PARSE_FAILED），与角色闸口/语义规约规则不是同一层。
             </div>
           )}
           {!validation && blocked && (
-            <div className="sql-guard__notice">执行请求被后端本体守卫拒绝（409 E_SQL_ONTOLOGY_BLOCKED）。</div>
+            <div className="sql-guard__notice">执行请求被后端语义规约守卫拒绝（409 E_SQL_SEMSPEC_BLOCKED）。</div>
           )}
           {groups.length === 0 && !guardDisabled && !noBaseline && (
             <div className="sql-guard__muted">未发现规则问题。</div>
@@ -290,4 +290,4 @@ const SqlOntologyIssuesPanel: React.FC<SqlOntologyIssuesPanelProps> = ({
   );
 };
 
-export default SqlOntologyIssuesPanel;
+export default SqlSemspecIssuesPanel;

@@ -658,7 +658,7 @@
   background-color: #2a2d2e !important;
 }
 
-/* 写场景中性说明：不做 SQL 本体校验，权限由 Ranger 控制（非拦截提示） */
+/* 写场景中性说明：不做 SQL 语义规约校验，权限由 Ranger 控制（非拦截提示） */
 .de-editor__write-notice {
   flex-shrink: 0;
   margin: 0;

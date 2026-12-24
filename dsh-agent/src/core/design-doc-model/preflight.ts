@@ -93,7 +93,7 @@ export interface PreflightReferenceContext {
     businessDomains?: string[]
     foreignKeys?: string[]
   }>
-  /** 本体已注册业务域清单；缺省时只校验“非空”，不校验是否已注册。 */
+  /** 语义规约已注册业务域清单；缺省时只校验“非空”，不校验是否已注册。 */
   registeredDomains?: string[]
   /** 物理表名（小写）→ 真实数据库名（来自已发布 SourceEntity 或仓库 DDL）。 */
   tableDatabases?: Record<string, string>
@@ -529,7 +529,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
   }
 
   // ── 命名契约（双编码统一 + 表名规范）──────────────────────────────
-  // 契约：条目 code 即本体 assetId/proposedId 末段（slug），文档展示与本体资产同一套编码。
+  // 契约：条目 code 即语义规约 assetId/proposedId 末段（slug），文档展示与语义规约资产同一套编码。
   const identityChecks: Array<[DesignDocItem[], string, string]> = [
     [model.indicators, 'indicators', 'metric'],
     [model.cleaningRules, 'cleaningRules', 'cleaning'],
@@ -544,7 +544,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
       if (!id) {
         issues.push({
           code: 'missing-identity-id', itemType: collection, itemRef: item.code, severity: 'error',
-          message: `${collection} ${item.code} 缺少 assetId/proposedId：编码契约要求 code = 本体 ID 末段`,
+          message: `${collection} ${item.code} 缺少 assetId/proposedId：编码契约要求 code = 语义规约 ID 末段`,
         })
         continue
       }
@@ -559,7 +559,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
       if (slug && slug !== item.code) {
         issues.push({
           code: 'code-asset-id-mismatch', itemType: collection, itemRef: item.code, severity: 'error',
-          message: `${collection} ${item.code} 与本体 ID 末段 ${slug} 不一致：契约要求文档 code 直接使用本体 slug`,
+          message: `${collection} ${item.code} 与语义规约 ID 末段 ${slug} 不一致：契约要求文档 code 直接使用语义规约 slug`,
         })
       }
       if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(item.code)) {

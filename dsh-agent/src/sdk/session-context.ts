@@ -143,7 +143,7 @@ export async function fetchBackendRunContext(context: DshSessionContext): Promis
   const cached = runContextCache.get(key)
   if (cached && cached.expiresAt > Date.now()) return cached.value
   const bridgeToken = process.env.DATAFORGE_DSH_BRIDGE_TOKEN
-  if (!bridgeToken) throw new ToolFailure(ErrCodes.ONT_403_ROLE, "E_CONTEXT_BRIDGE_AUTH: 缺少 DataForge 上下文桥能力 token")
+  if (!bridgeToken) throw new ToolFailure(ErrCodes.SEMSPEC_403_ROLE, "E_CONTEXT_BRIDGE_AUTH: 缺少 DataForge 上下文桥能力 token")
   const url = new URL("/v1/run-context", context.bridgeUrl)
   url.searchParams.set("dataforgeSessionId", context.dataforgeSessionId)
   url.searchParams.set("turnId", context.turnId)
@@ -152,7 +152,7 @@ export async function fetchBackendRunContext(context: DshSessionContext): Promis
     signal: AbortSignal.timeout(10_000),
   })
   if (!response.ok) {
-    throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `E_CONTEXT_BRIDGE: 读取本轮后端上下文失败（HTTP ${response.status}）`)
+    throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `E_CONTEXT_BRIDGE: 读取本轮后端上下文失败（HTTP ${response.status}）`)
   }
   const value = await response.json() as BackendRunContext
   runContextCache.set(key, { value, expiresAt: Date.now() + 60 * 60_000 })

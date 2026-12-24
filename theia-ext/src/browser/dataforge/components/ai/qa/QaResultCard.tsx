@@ -34,7 +34,7 @@ export interface QaResultCardProps {
   progress: QaStageProgress[];
   /** 本轮 data_run_sql 的完整结果；没有时省略明细段 */
   result?: QaSqlResult | null;
-  /** data_search_ontology 的语义资产提示（未命中已发布指标/术语/业务域） */
+  /** data_search_semspec 的语义资产提示（未命中已发布指标/术语/业务域） */
   semanticHint?: string | null;
   /** 本轮检索真实钉定的版本（S0 产物）；答案里没写 publishVersion 时用它兜底展示 */
   pinned?: QaPinnedScope | null;

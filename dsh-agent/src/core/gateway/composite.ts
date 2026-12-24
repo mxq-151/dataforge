@@ -2,10 +2,10 @@
  * 聚合展开 = 发布快照行内 payload；computation.operands 的 fromField 做字段路径展开导航。
  */
 import { ErrCodes, ToolFailure } from "../../shared/errors"
-import type { OntologyClient, OntologyEntityVO } from "./client"
+import type { SemspecClient, SemspecEntityVO } from "./client"
 
-async function fetchAll(client: OntologyClient, entityType: string, opts?: { publishVersion?: number; includePayload?: boolean }): Promise<OntologyEntityVO[]> {
-  const out: OntologyEntityVO[] = []
+async function fetchAll(client: SemspecClient, entityType: string, opts?: { publishVersion?: number; includePayload?: boolean }): Promise<SemspecEntityVO[]> {
+  const out: SemspecEntityVO[] = []
   const limit = 100
   for (let offset = 0; ; offset += limit) {
     const page = await client.publishedAssets({ entityType, publishVersion: opts?.publishVersion, offset, limit, includePayload: opts?.includePayload ?? true })
@@ -16,14 +16,14 @@ async function fetchAll(client: OntologyClient, entityType: string, opts?: { pub
   return out
 }
 
-function requireOne(rows: OntologyEntityVO[], entityId: string): OntologyEntityVO {
+function requireOne(rows: SemspecEntityVO[], entityId: string): SemspecEntityVO {
   const hit = rows.find((r) => r.entityId === entityId)
   if (!hit) throw new ToolFailure(ErrCodes.VDS_NOT_FOUND, `发布快照中不存在实体: ${entityId}`)
   return hit
 }
 
 /** fromField（{表}/{列}）展开：字段类型 + 表清单。 */
-async function expandFromFields(client: OntologyClient, fromFields: string[], publishVersion?: number): Promise<{ fields: OntologyEntityVO[]; tables: OntologyEntityVO[] }> {
+async function expandFromFields(client: SemspecClient, fromFields: string[], publishVersion?: number): Promise<{ fields: SemspecEntityVO[]; tables: SemspecEntityVO[] }> {
   const tableIds = [...new Set(fromFields.map((f) => f.split("/")[0]).filter((v): v is string => Boolean(v)))]
   const sourceFields = await fetchAll(client, "SourceField", { publishVersion })
   const tables = await fetchAll(client, "SourceEntity", { publishVersion })
@@ -32,7 +32,7 @@ async function expandFromFields(client: OntologyClient, fromFields: string[], pu
 }
 
 /** 指标开发套件：指标卡 + 操作数字段展开 + 清洗规则（CleaningRule，清洗版本在 payload.cleaningVersion）+ 可切维度。 */
-export async function metricDevKit(client: OntologyClient, metricId: string, publishVersion?: number): Promise<Record<string, unknown>> {
+export async function metricDevKit(client: SemspecClient, metricId: string, publishVersion?: number): Promise<Record<string, unknown>> {
   const metrics = await fetchAll(client, "Metric", { publishVersion })
   const metric = requireOne(metrics, metricId)
   const payload = metric.payload ?? {}
@@ -63,7 +63,7 @@ export async function metricDevKit(client: OntologyClient, metricId: string, pub
 }
 
 /** 表 schema 套件：表卡 + 字段清单（分区列标注）。 */
-export async function tableSchema(client: OntologyClient, tableId: string, publishVersion?: number): Promise<Record<string, unknown>> {
+export async function tableSchema(client: SemspecClient, tableId: string, publishVersion?: number): Promise<Record<string, unknown>> {
   const tables = await fetchAll(client, "SourceEntity", { publishVersion })
   const table = requireOne(tables, tableId)
   const fields = (await fetchAll(client, "SourceField", { publishVersion })).filter((f) => f.entityId.startsWith(`${tableId}/`))
@@ -77,14 +77,14 @@ export async function tableSchema(client: OntologyClient, tableId: string, publi
 }
 
 /** 质检套件：某表（或全部）QualityRule 清单 + remediation。 */
-export async function qualityKit(client: OntologyClient, tableId?: string, publishVersion?: number): Promise<Record<string, unknown>> {
+export async function qualityKit(client: SemspecClient, tableId?: string, publishVersion?: number): Promise<Record<string, unknown>> {
   const rules = await fetchAll(client, "QualityRule", { publishVersion })
   const filtered = tableId ? rules.filter((r) => toList(r.relations?.["on"]).some((t) => t === tableId || t.startsWith(`${tableId}/`))) : rules
   return { rules: filtered, baseline: publishVersion }
 }
 
 /** 血缘导航：某表的上下游边 + 相邻表。 */
-export async function lineageOf(client: OntologyClient, tableId: string, publishVersion?: number): Promise<Record<string, unknown>> {
+export async function lineageOf(client: SemspecClient, tableId: string, publishVersion?: number): Promise<Record<string, unknown>> {
   const edges = await fetchAll(client, "LineageEdge", { publishVersion })
   const upstream = edges.filter((e) => downstreamOf(e) === tableId)
   const downstream = edges.filter((e) => upstreamOf(e) === tableId)
@@ -97,9 +97,9 @@ function toList(value: string | string[] | null | undefined): string[] {
   if (!value) return []
   return Array.isArray(value) ? value : [value]
 }
-function upstreamOf(edge: OntologyEntityVO): string {
+function upstreamOf(edge: SemspecEntityVO): string {
   return String((edge.payload ?? {})["upstreamTable"] ?? "")
 }
-function downstreamOf(edge: OntologyEntityVO): string {
+function downstreamOf(edge: SemspecEntityVO): string {
   return String((edge.payload ?? {})["downstreamTable"] ?? "")
 }

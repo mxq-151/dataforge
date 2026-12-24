@@ -2,7 +2,7 @@
  * 表名规范解析（tableConvention）单测。
  *
  * 口径必须与后端 com.bigdata.common.metadata.TableNameConventionParser 完全一致
- * （资产管理三类本体资产页签的「按域划分」与资产概况 byDomain 共用这一域来源）：
+ * （资产管理三类语义规约资产页签的「按域划分」与资产概况 byDomain 共用这一域来源）：
  * - 表名 `{分层}_{业务域}_{维度}_{指标主题}_{周期}`；
  * - 分层集合 {ods,dwd,dws,ads,dim,dqc,tmp}，周期集合 {d,h,w,m,y,r,f}；
  * - 域正则 ^[a-z][a-z0-9]{1,31}$；

@@ -19,21 +19,21 @@ export const ErrCodes = {
   /** 代码提交门禁（三绿门）未通过：缺验证证据/@publish 失配/存在 stale 锚定实体。 */
   VDS_COMMIT_GATE_FAILED: "VDS_COMMIT_GATE_FAILED",
 
-  // ── ontology gateway ─────────────────────────────────────────
+  // ── semspec gateway ─────────────────────────────────────────
   /** 校验违规清单非空。 */
-  ONT_400_VALIDATION: "ONT_400_VALIDATION",
+  SEMSPEC_400_VALIDATION: "SEMSPEC_400_VALIDATION",
   /** 草稿 expectedContentHash 失配。 */
-  ONT_409_HASH: "ONT_409_HASH",
+  SEMSPEC_409_HASH: "SEMSPEC_409_HASH",
   /** 服务账号角色不足。 */
-  ONT_403_ROLE: "ONT_403_ROLE",
+  SEMSPEC_403_ROLE: "SEMSPEC_403_ROLE",
   /** 文档块 schemaVersion ≠ 当前 release。 */
-  ONT_SCHEMA_DRIFT: "ONT_SCHEMA_DRIFT",
+  SEMSPEC_SCHEMA_DRIFT: "SEMSPEC_SCHEMA_DRIFT",
   /** code 任务包内存在 stale 实体。 */
-  ONT_ENTITY_STALE: "ONT_ENTITY_STALE",
+  SEMSPEC_ENTITY_STALE: "SEMSPEC_ENTITY_STALE",
   /** 远端请求失败（网络/非预期状态码）。 */
-  ONT_BACKEND_ERROR: "ONT_BACKEND_ERROR",
-  /** SQL 本体守卫拒绝执行（409 通道，issues 与 validate 同构）。 */
-  E_SQL_ONTOLOGY_BLOCKED: "E_SQL_ONTOLOGY_BLOCKED",
+  SEMSPEC_BACKEND_ERROR: "SEMSPEC_BACKEND_ERROR",
+  /** SQL 语义规约守卫拒绝执行（409 通道，issues 与 validate 同构）。 */
+  E_SQL_SEMSPEC_BLOCKED: "E_SQL_SEMSPEC_BLOCKED",
   /** 同一会话连续自动修复/流程轮次达到上限，交还用户（§8.4）。 */
   E_REPAIR_LIMIT: "E_REPAIR_LIMIT",
   /** 当前轮指标/清洗规则解析次数达到上限。 */
@@ -54,9 +54,9 @@ export const ErrCodes = {
   PC_LAYER_NOT_CLOSED: "PC_LAYER_NOT_CLOSED",
   /** 围栏结构破坏（info 行非法 / 围栏未闭合）。 */
   PC_FENCE_BROKEN: "PC_FENCE_BROKEN",
-  /** 生成 DDL 前业务域清单缺失（本体无注册域 / 表未声明域）。 */
+  /** 生成 DDL 前业务域清单缺失（语义规约无注册域 / 表未声明域）。 */
   PC_BUSINESS_DOMAIN_MISSING: "PC_BUSINESS_DOMAIN_MISSING",
-  /** 使用了未在本体注册的 domainCode（禁止编造业务域）。 */
+  /** 使用了未在语义规约注册的 domainCode（禁止编造业务域）。 */
   PC_BUSINESS_DOMAIN_UNREGISTERED: "PC_BUSINESS_DOMAIN_UNREGISTERED",
 
   // ── sandbox ──────────────────────────────────────────────────

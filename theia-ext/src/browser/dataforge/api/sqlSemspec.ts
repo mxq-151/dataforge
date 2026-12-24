@@ -1,25 +1,25 @@
 /**
- * SQL 本体守卫（SqlOntologyGuard）结果契约与展示层归一化。
+ * SQL 语义规约守卫（SqlSemspecGuard）结果契约与展示层归一化。
  *
- * 后端契约见 docs/sql-ontology-guard-design.md §4.7 / §4.8：
+ * 后端契约见 docs/sql-semspec-guard-design.md §4.7 / §4.8：
  * - validate 返回 `Result<...>`，页面拿到 `data` + `meta`（publishVersion / stale / warnings）；
- * - 拒绝通道为业务码 409 + `data.errorCode=E_SQL_ONTOLOGY_BLOCKED` + `data.issues`，
+ * - 拒绝通道为业务码 409 + `data.errorCode=E_SQL_SEMSPEC_BLOCKED` + `data.issues`，
  *   与 validate 的 issues 完全同构；同步执行与异步提交两条路径都在请求线程内返回。
  *
  * 本模块只做「解析 / 分组 / 展示口径」，不实现任何规则；规则唯一实现方在后端。
  */
 import { resultRequest } from './envelope';
-import type { ApiResult, OntologyMeta } from './envelope';
+import type { ApiResult, SemspecMeta } from './envelope';
 
-export type SqlOntologySeverity = 'error' | 'warning';
+export type SqlSemspecSeverity = 'error' | 'warning';
 
-/** 规则码层级：语法（AST 解析）与本体语义（R1~R4）必须分开展示。 */
-export type SqlOntologyLayer = 'syntax' | 'ontology';
+/** 规则码层级：语法（AST 解析）与语义规约（R1~R4）必须分开展示。 */
+export type SqlSemspecLayer = 'syntax' | 'semspec';
 
-export interface SqlOntologyIssue {
+export interface SqlSemspecIssue {
   /** 规则码，见设计文档 §5.1（如 R1_NO_RELATION_PATH）。 */
   code: string;
-  severity: SqlOntologySeverity;
+  severity: SqlSemspecSeverity;
   rule?: string;
   statementIndex?: number;
   message: string;
@@ -31,14 +31,14 @@ export interface SqlOntologyIssue {
   impact?: string;
 }
 
-export interface SqlOntologyStatement {
+export interface SqlSemspecStatement {
   index: number;
   kind: string;
   parseable: boolean;
   ok: boolean;
 }
 
-export interface SqlOntologyValidation {
+export interface SqlSemspecValidation {
   /** 无 error 级 issue 即 true；warning 不影响。 */
   ok: boolean;
   /** 与 ok 相互独立：解析失败时 false，但只读场景仍可能 ok=true。 */
@@ -46,14 +46,14 @@ export interface SqlOntologyValidation {
   /** 本次判定实际依据的发布版；无基线时为 null。 */
   publishVersion: number | null;
   /** 后端灰度开关显式回传；字段缺省时按 enforce（保守，不推断）。 */
-  mode: SqlOntologyGuardMode;
+  mode: SqlSemspecGuardMode;
   datasource?: string;
   storageEngine?: string;
-  statements: SqlOntologyStatement[];
-  issues: SqlOntologyIssue[];
+  statements: SqlSemspecStatement[];
+  issues: SqlSemspecIssue[];
 }
 
-export interface SqlOntologyValidateRequest {
+export interface SqlSemspecValidateRequest {
   /** 必填，可多语句。 */
   sql: string;
   /** 必填，数据源名称（与 /execute 的 datasources[] 同源同解析）。 */
@@ -67,9 +67,9 @@ export interface SqlOntologyValidateRequest {
 }
 
 /** 拒绝通道载荷：与 validate 的 issues 同构。 */
-export interface SqlOntologyBlockedPayload {
+export interface SqlSemspecBlockedPayload {
   errorCode: string;
-  issues: SqlOntologyIssue[];
+  issues: SqlSemspecIssue[];
   executionId?: string;
   publishVersion?: number | null;
   datasource?: string;
@@ -77,17 +77,17 @@ export interface SqlOntologyBlockedPayload {
 }
 
 /** 校验结果的最终展示口径（含 409 拒绝载荷）。 */
-export interface SqlOntologyDisplayState {
-  validation: SqlOntologyValidation;
-  meta?: OntologyMeta;
-  blocked?: SqlOntologyBlockedPayload;
+export interface SqlSemspecDisplayState {
+  validation: SqlSemspecValidation;
+  meta?: SemspecMeta;
+  blocked?: SqlSemspecBlockedPayload;
 }
 
-export type SqlOntologyGuardMode = 'off' | 'observe' | 'enforce';
+export type SqlSemspecGuardMode = 'off' | 'observe' | 'enforce';
 
 /**
  * 写场景关键字（与设计文档 §4.5 一致）。
- * 政策调整后写语句不再由 SQL 本体守卫拦截，改由 Ranger 在引擎侧鉴权；
+ * 政策调整后写语句不再由 SQL 语义规约守卫拦截，改由 Ranger 在引擎侧鉴权；
  * 该判定只用于「是否调用 validate」与结果展示区分，不参与拦截。
  */
 const WRITE_KEYWORDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE', 'TRUNCATE', 'CREATE', 'ALTER', 'DROP']);
@@ -125,7 +125,7 @@ export function isWriteSql(sql: string): boolean {
 
 /**
  * 后端「写语句被守卫跳过」标记。契约尚未固定字段名，这里集中归一化：
- * 兼容 `guard/ontologyGuard/sqlOntology` 对象与若干布尔别名；缺失返回 null。
+ * 兼容 `guard/semspecGuard/sqlSemspec` 对象与若干布尔别名；缺失返回 null。
  */
 export interface SqlGuardSkipInfo {
   reason: string;
@@ -135,7 +135,7 @@ export interface SqlGuardSkipInfo {
 export function extractSqlGuardSkip(value: unknown): SqlGuardSkipInfo | null {
   const record = asRecord(value);
   if (!record) return null;
-  const candidates = [asRecord(record.guard), asRecord(record.ontologyGuard), asRecord(record.sqlOntology)];
+  const candidates = [asRecord(record.guard), asRecord(record.semspecGuard), asRecord(record.sqlSemspec)];
   for (const candidate of candidates) {
     if (!candidate) continue;
     const status = String(candidate.status ?? '').toLowerCase();
@@ -149,8 +149,8 @@ export function extractSqlGuardSkip(value: unknown): SqlGuardSkipInfo | null {
       };
     }
   }
-  const direct = record.sqlOntologySkipped === true
-    || record.ontologySkipped === true
+  const direct = record.sqlSemspecSkipped === true
+    || record.semspecSkipped === true
     || record.guardSkipped === true
     || record.skippedByGuard === true;
   if (!direct) return null;
@@ -173,13 +173,13 @@ export function guardSkipLabel(info?: SqlGuardSkipInfo | null): string {
     : GUARD_SKIP_NOTICE;
 }
 
-export interface SqlOntologyIssueGroup {
+export interface SqlSemspecIssueGroup {
   /** 语句序号（多语句时从 0 开始）；无法归属时为 0。 */
   statementIndex: number;
-  issues: SqlOntologyIssue[];
+  issues: SqlSemspecIssue[];
 }
 
-export interface SqlOntologySummary {
+export interface SqlSemspecSummary {
   /** 当前展示口径下是否应阻止执行（observe 观察期不阻止）。 */
   blocked: boolean;
   errorCount: number;
@@ -188,7 +188,7 @@ export interface SqlOntologySummary {
   guardDisabled: boolean;
   noBaseline: boolean;
   stale: boolean;
-  /** 顶部标题：区分「本体校验」「语法解析」「未做本体校验」。 */
+  /** 顶部标题：区分「语义规约校验」「语法解析」「未做语义规约校验」。 */
   title: string;
 }
 
@@ -212,7 +212,7 @@ function asNumber(value: unknown): number | undefined {
   return undefined;
 }
 
-function normalizeSeverity(value: unknown): SqlOntologySeverity {
+function normalizeSeverity(value: unknown): SqlSemspecSeverity {
   const raw = String(value ?? '').toLowerCase();
   return raw === 'warning' || raw === 'warn' || raw === 'info' ? 'warning' : 'error';
 }
@@ -224,7 +224,7 @@ function normalizeStringArray(value: unknown): string[] | undefined {
 }
 
 /** 单条 issue 归一化；缺少规则码/消息的脏数据直接丢弃。 */
-export function normalizeSqlOntologyIssue(raw: unknown): SqlOntologyIssue | null {
+export function normalizeSqlSemspecIssue(raw: unknown): SqlSemspecIssue | null {
   const record = asRecord(raw);
   if (!record) return null;
   const code = asString(record.code) ?? asString(record.ruleCode);
@@ -245,7 +245,7 @@ export function normalizeSqlOntologyIssue(raw: unknown): SqlOntologyIssue | null
   };
 }
 
-function normalizeStatement(raw: unknown, index: number): SqlOntologyStatement | null {
+function normalizeStatement(raw: unknown, index: number): SqlSemspecStatement | null {
   const record = asRecord(raw);
   if (!record) return null;
   return {
@@ -256,22 +256,22 @@ function normalizeStatement(raw: unknown, index: number): SqlOntologyStatement |
   };
 }
 
-function normalizeGuardMode(value: unknown): SqlOntologyGuardMode {
+function normalizeGuardMode(value: unknown): SqlSemspecGuardMode {
   const raw = String(value ?? '').trim().toLowerCase();
   return raw === 'off' || raw === 'observe' || raw === 'enforce' ? raw : 'enforce';
 }
 
 /** validate 的 data 归一化；字段缺失按「未做校验」口径兜底，绝不把缺失当通过。 */
-export function normalizeSqlOntologyValidation(raw: unknown): SqlOntologyValidation {
+export function normalizeSqlSemspecValidation(raw: unknown): SqlSemspecValidation {
   const record = asRecord(raw) ?? {};
   const rawIssues = Array.isArray(record.issues) ? record.issues : [];
   const issues = rawIssues
-    .map(item => normalizeSqlOntologyIssue(item))
-    .filter((item): item is SqlOntologyIssue => !!item);
+    .map(item => normalizeSqlSemspecIssue(item))
+    .filter((item): item is SqlSemspecIssue => !!item);
   const rawStatements = Array.isArray(record.statements) ? record.statements : [];
   const statements = rawStatements
     .map((item, index) => normalizeStatement(item, index))
-    .filter((item): item is SqlOntologyStatement => !!item);
+    .filter((item): item is SqlSemspecStatement => !!item);
   const publishVersion = asNumber(record.publishVersion);
   return {
     ok: record.ok === true,
@@ -291,20 +291,20 @@ export function normalizeSqlOntologyValidation(raw: unknown): SqlOntologyValidat
  * - 传 `ApiResponse` / `ApiError.data`（`{code, message, data:{errorCode, issues}}`）；
  * - 传 `{ code: 409, data: {...} }`。
  */
-export function extractSqlOntologyBlocked(value: unknown): SqlOntologyBlockedPayload | null {
+export function extractSqlSemspecBlocked(value: unknown): SqlSemspecBlockedPayload | null {
   const record = asRecord(value);
   if (!record) return null;
   const inner = asRecord(record.data) ?? record;
   const errorCode = asString(inner.errorCode) ?? asString(record.errorCode);
   const rawIssues = Array.isArray(inner.issues) ? inner.issues : undefined;
-  if (!rawIssues && errorCode !== 'E_SQL_ONTOLOGY_BLOCKED') return null;
+  if (!rawIssues && errorCode !== 'E_SQL_SEMSPEC_BLOCKED') return null;
   const issues = (rawIssues ?? [])
-    .map(item => normalizeSqlOntologyIssue(item))
-    .filter((item): item is SqlOntologyIssue => !!item);
+    .map(item => normalizeSqlSemspecIssue(item))
+    .filter((item): item is SqlSemspecIssue => !!item);
   if (!errorCode && issues.length === 0) return null;
   const publishVersion = asNumber(inner.publishVersion);
   return {
-    errorCode: errorCode ?? 'E_SQL_ONTOLOGY_BLOCKED',
+    errorCode: errorCode ?? 'E_SQL_SEMSPEC_BLOCKED',
     issues,
     ...(asString(inner.executionId) ? { executionId: asString(inner.executionId) } : {}),
     ...(publishVersion !== undefined ? { publishVersion } : {}),
@@ -317,27 +317,27 @@ export function extractSqlOntologyBlocked(value: unknown): SqlOntologyBlockedPay
  * 灰度模式：直接消费后端显式回传的 `data.mode`（off / observe / enforce）。
  * 字段缺失或取值非法时按 enforce 保守兜底，不从告警码或 ok 与 issue 的关系反推。
  */
-export function resolveGuardMode(validation?: SqlOntologyValidation | null): SqlOntologyGuardMode {
+export function resolveGuardMode(validation?: SqlSemspecValidation | null): SqlSemspecGuardMode {
   return validation?.mode ?? 'enforce';
 }
 
 /** 观察期把所有 error 级 issue 降级为黄色参考建议（执行按钮不禁用）。 */
-export function displaySeverity(issue: SqlOntologyIssue, mode: SqlOntologyGuardMode): SqlOntologySeverity {
+export function displaySeverity(issue: SqlSemspecIssue, mode: SqlSemspecGuardMode): SqlSemspecSeverity {
   return mode === 'observe' ? 'warning' : issue.severity;
 }
 
-export function issueLayer(issue: SqlOntologyIssue): SqlOntologyLayer {
+export function issueLayer(issue: SqlSemspecIssue): SqlSemspecLayer {
   if (issue.code === PARSE_FAILED || issue.code === GUARD_UNAVAILABLE) return 'syntax';
-  return 'ontology';
+  return 'semspec';
 }
 
-export function layerLabel(layer: SqlOntologyLayer): string {
-  return layer === 'syntax' ? '语法解析' : '本体语义';
+export function layerLabel(layer: SqlSemspecLayer): string {
+  return layer === 'syntax' ? '语法解析' : '语义规约';
 }
 
 /** 按语句分组（面板顶部标「第 N 条」）；未标注 statementIndex 的归到第 1 条。 */
-export function groupIssuesByStatement(issues: SqlOntologyIssue[]): SqlOntologyIssueGroup[] {
-  const groups = new Map<number, SqlOntologyIssue[]>();
+export function groupIssuesByStatement(issues: SqlSemspecIssue[]): SqlSemspecIssueGroup[] {
+  const groups = new Map<number, SqlSemspecIssue[]>();
   for (const issue of issues) {
     const index = issue.statementIndex ?? 0;
     const list = groups.get(index) ?? [];
@@ -349,7 +349,7 @@ export function groupIssuesByStatement(issues: SqlOntologyIssue[]): SqlOntologyI
     .map(([statementIndex, items]) => ({ statementIndex, issues: items }));
 }
 
-export function isMetaStale(meta?: OntologyMeta | null): boolean {
+export function isMetaStale(meta?: SemspecMeta | null): boolean {
   if (!meta) return false;
   if (meta.stale === true) return true;
   return typeof meta.publishVersion === 'number'
@@ -357,12 +357,12 @@ export function isMetaStale(meta?: OntologyMeta | null): boolean {
     && meta.publishVersion < meta.currentPublishVersion;
 }
 
-export function metaWarningCodes(meta?: OntologyMeta | null): string[] {
+export function metaWarningCodes(meta?: SemspecMeta | null): string[] {
   return (meta?.warnings ?? []).map(item => item.code);
 }
 
 
-export function isNoBaseline(meta?: OntologyMeta | null): boolean {
+export function isNoBaseline(meta?: SemspecMeta | null): boolean {
   return metaWarningCodes(meta).includes(NO_BASELINE);
 }
 
@@ -370,7 +370,7 @@ export function isNoBaseline(meta?: OntologyMeta | null): boolean {
  * 展示汇总。blocked 只在「存在 error 级 issue 且不是 observe/off」时为 true；
  * mode 缺省按 enforce 处理（宁可拦住也不静默放行）。
  */
-export function summarizeSqlOntology(state: SqlOntologyDisplayState): SqlOntologySummary {
+export function summarizeSqlSemspec(state: SqlSemspecDisplayState): SqlSemspecSummary {
   const mode = resolveGuardMode(state.validation);
   const observe = mode === 'observe';
   const guardDisabled = mode === 'off';
@@ -380,9 +380,9 @@ export function summarizeSqlOntology(state: SqlOntologyDisplayState): SqlOntolog
   const warningCount = issues.length - errorCount;
   const stale = isMetaStale(state.meta);
   const blocked = errorCount > 0 && !observe && !guardDisabled;
-  let title = '本体校验';
-  if (guardDisabled) title = '本体校验未启用';
-  else if (noBaseline) title = '尚未发布本体，本次未做本体校验';
+  let title = '语义规约校验';
+  if (guardDisabled) title = '语义规约校验未启用';
+  else if (noBaseline) title = '尚未发布语义规约，本次未做语义规约校验';
   else if (!state.validation.parseable) title = 'SQL 解析失败（语法层）';
   return {
     blocked,
@@ -397,29 +397,29 @@ export function summarizeSqlOntology(state: SqlOntologyDisplayState): SqlOntolog
 }
 
 /** 顶部版本错位提示：stale=true 时必须重新检索/重新校验，不得继续用旧版本规划。 */
-export function staleVersionNotice(meta?: OntologyMeta | null): string | null {
+export function staleVersionNotice(meta?: SemspecMeta | null): string | null {
   if (!isMetaStale(meta)) return null;
   const from = meta?.publishVersion;
   const to = meta?.currentPublishVersion;
   if (typeof from === 'number' && typeof to === 'number') {
-    return `本体已发布新版本（${from} → ${to}），本次校验基于 ${from} 版`;
+    return `语义规约已发布新版本（${from} → ${to}），本次校验基于 ${from} 版`;
   }
-  return '本体已发布新版本，本次校验基于旧版本';
+  return '语义规约已发布新版本，本次校验基于旧版本';
 }
 
-export const sqlOntologyApi = {
-  /** POST /api/asset-contract/sql/validate：执行前本体校验（规则只在后端实现）。 */
+export const sqlSemspecApi = {
+  /** POST /api/semspec/sql/validate：执行前语义规约校验（规则只在后端实现）。 */
   async validateSql(
-    request: SqlOntologyValidateRequest,
+    request: SqlSemspecValidateRequest,
     options: { signal?: AbortSignal } = {}
-  ): Promise<ApiResult<SqlOntologyValidation> & { meta?: OntologyMeta }> {
-    const res = await resultRequest<SqlOntologyValidation>('/api/asset-contract/sql/validate', {
+  ): Promise<ApiResult<SqlSemspecValidation> & { meta?: SemspecMeta }> {
+    const res = await resultRequest<SqlSemspecValidation>('/api/semspec/sql/validate', {
       method: 'POST',
       body: JSON.stringify(request),
       ...(options.signal ? { signal: options.signal } : {})
     });
-    return { ...res, data: normalizeSqlOntologyValidation(res.data) };
+    return { ...res, data: normalizeSqlSemspecValidation(res.data) };
   }
 };
 
-export default sqlOntologyApi;
+export default sqlSemspecApi;

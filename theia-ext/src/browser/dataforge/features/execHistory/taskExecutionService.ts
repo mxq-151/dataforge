@@ -8,8 +8,8 @@ import {
   shouldUseAsyncExecution
 } from '../../api/codeExecution';
 import type { CodeExecutionResult, CodeExecutionRequest } from '../../api/codeExecution';
-import { extractSqlOntologyBlocked, extractSqlGuardSkip, isWriteSql } from '../../api/sqlOntology';
-import type { SqlOntologyBlockedPayload } from '../../api/sqlOntology';
+import { extractSqlSemspecBlocked, extractSqlGuardSkip, isWriteSql } from '../../api/sqlSemspec';
+import type { SqlSemspecBlockedPayload } from '../../api/sqlSemspec';
 
 // 语句拆分实现已下沉到 api/codeExecution（异步/同步判定也需要），此处保留导出以兼容既有消费方
 export { parseSqlStatements } from '../../api/codeExecution';
@@ -66,16 +66,16 @@ export interface TaskSet {
 type Subscriber = (taskSet: TaskSet) => void;
 
 /**
- * 本体守卫拒绝：后端业务码 409 + `data.errorCode=E_SQL_ONTOLOGY_BLOCKED`。
+ * 语义规约守卫拒绝：后端业务码 409 + `data.errorCode=E_SQL_SEMSPEC_BLOCKED`。
  * 它不是普通失败，必须把结构化 issues 带到结果层，供编辑器 issues 面板展示。
  */
-export class SqlOntologyBlockedError extends Error {
-  readonly ontologyBlock: SqlOntologyBlockedPayload;
+export class SqlSemspecBlockedError extends Error {
+  readonly semspecBlock: SqlSemspecBlockedPayload;
 
-  constructor(block: SqlOntologyBlockedPayload) {
-    super(block.issues[0]?.message ?? 'SQL 未通过本体校验，已拒绝执行');
-    this.name = 'SqlOntologyBlockedError';
-    this.ontologyBlock = block;
+  constructor(block: SqlSemspecBlockedPayload) {
+    super(block.issues[0]?.message ?? 'SQL 未通过语义规约校验，已拒绝执行');
+    this.name = 'SqlSemspecBlockedError';
+    this.semspecBlock = block;
   }
 }
 
@@ -96,10 +96,10 @@ function attachGuardSkip(result: CodeExecutionResult, definition: { codeType: st
 }
 
 /** 统一识别 409 拒绝通道；命中时抛结构化错误，未命中直接返回。 */
-function throwIfOntologyBlocked(response: unknown): void {
-  const block = extractSqlOntologyBlocked(response);
+function throwIfSemspecBlocked(response: unknown): void {
+  const block = extractSqlSemspecBlocked(response);
   if (block) {
-    throw new SqlOntologyBlockedError(block);
+    throw new SqlSemspecBlockedError(block);
   }
 }
 
@@ -250,12 +250,12 @@ export class TaskExecutionService {
       } catch (error) {
         if (error instanceof DOMException && error.name === 'AbortError') break;
 
-        const ontologyBlock = isWriteTask(task) ? undefined : (error as { ontologyBlock?: SqlOntologyBlockedPayload }).ontologyBlock;
+        const semspecBlock = isWriteTask(task) ? undefined : (error as { semspecBlock?: SqlSemspecBlockedPayload }).semspecBlock;
         const message = error instanceof Error ? error.message : String(error);
         task.status = 'FAILED';
-        task.result = makeFailResult(task.id, message, ontologyBlock);
+        task.result = makeFailResult(task.id, message, semspecBlock);
         hasFailure = true;
-        this.updateLogs(`${prefix}${ontologyBlock ? '本体校验拒绝执行' : '执行失败'}: ${message}`);
+        this.updateLogs(`${prefix}${semspecBlock ? '语义规约校验拒绝执行' : '执行失败'}: ${message}`);
         this.notify();
         break;
       }
@@ -311,7 +311,7 @@ export class TaskExecutionService {
       );
 
       if (submitRes.code !== 200 || !submitRes.data) {
-        throwIfOntologyBlocked(submitRes);
+        throwIfSemspecBlocked(submitRes);
         throw new Error(submitRes.message || '提交任务失败');
       }
 
@@ -344,7 +344,7 @@ export class TaskExecutionService {
       // 异步提交 + 轮询
       const submitRes = await submitCode(body, signal);
       if (submitRes.code !== 200 || !submitRes.data) {
-        throwIfOntologyBlocked(submitRes);
+        throwIfSemspecBlocked(submitRes);
         throw new Error(submitRes.message || '提交任务失败');
       }
 
@@ -364,7 +364,7 @@ export class TaskExecutionService {
       // 同步执行
       const res = await executeCode(body, signal);
       if (res.code !== 200 || !res.data) {
-        throwIfOntologyBlocked(res);
+        throwIfSemspecBlocked(res);
         throw new Error(res.message || '执行失败');
       }
       task.executionId = res.data.executionId;
@@ -409,7 +409,7 @@ export class TaskExecutionService {
 
 // ─── 工具函数 ────────────────────────────────────────────────
 
-function makeFailResult(execId: string, message: string, ontologyBlock?: SqlOntologyBlockedPayload): CodeExecutionResult {  return {
+function makeFailResult(execId: string, message: string, semspecBlock?: SqlSemspecBlockedPayload): CodeExecutionResult {  return {
     success: false,
     executionId: execId,
     status: 'FAILED',
@@ -420,6 +420,6 @@ function makeFailResult(execId: string, message: string, ontologyBlock?: SqlOnto
     startTime: null,
     endTime: null,
     durationMs: null,
-    ...(ontologyBlock ? { ontologyBlock } : {})
+    ...(semspecBlock ? { semspecBlock } : {})
   };
 }

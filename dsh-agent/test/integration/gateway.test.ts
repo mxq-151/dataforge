@@ -1,10 +1,10 @@
-/** 网关客户端集成测试：mock /api/asset-contract/* 响应，验证发布态读面与信封错误处理。 */
+/** 网关客户端集成测试：mock /api/semspec/* 响应，验证发布态读面与信封错误处理。 */
 import { describe, expect, it } from "vitest"
-import { OntologyClient } from "../../src/core/gateway/client"
+import { SemspecClient } from "../../src/core/gateway/client"
 
 describe("发布态读面", () => {
   it("发布列表 assetId + 嵌套 payload 归一化为 entityId + 扁平字段", async () => {
-    const client = new OntologyClient({
+    const client = new SemspecClient({
       apiHost: "http://127.0.0.1:9",
       fetchImpl: (async () => new Response(JSON.stringify({
         code: 0,
@@ -28,7 +28,7 @@ describe("发布态读面", () => {
 
   it("旧后端 /assets/published 返回 405 时回退 /releases/assets", async () => {
     const seen: string[] = []
-    const client = new OntologyClient({
+    const client = new SemspecClient({
       apiHost: "http://127.0.0.1:9",
       fetchImpl: (async (url: string | URL) => {
         const path = new URL(String(url)).pathname
@@ -48,16 +48,16 @@ describe("发布态读面", () => {
     expect(seen.some(p => p.endsWith("/releases/assets"))).toBe(true)
   })
 
-  it("401 → ONT_403_ROLE", async () => {
-    const client = new OntologyClient({ apiHost: "http://127.0.0.1:9", fetchImpl: (async () => new Response(JSON.stringify({ code: 401, message: "未登录" }), { status: 401 })) as typeof fetch })
-    await expect(client.publishCurrent()).rejects.toMatchObject({ code: "ONT_403_ROLE" })
+  it("401 → SEMSPEC_403_ROLE", async () => {
+    const client = new SemspecClient({ apiHost: "http://127.0.0.1:9", fetchImpl: (async () => new Response(JSON.stringify({ code: 401, message: "未登录" }), { status: 401 })) as typeof fetch })
+    await expect(client.publishCurrent()).rejects.toMatchObject({ code: "SEMSPEC_403_ROLE" })
   })
 
-  it("envelope 业务失败 → ONT_BACKEND_ERROR", async () => {
-    const client = new OntologyClient({
+  it("envelope 业务失败 → SEMSPEC_BACKEND_ERROR", async () => {
+    const client = new SemspecClient({
       apiHost: "http://127.0.0.1:9",
       fetchImpl: (async () => new Response(JSON.stringify({ code: 500, message: "内部错误", data: null }), { status: 200 })) as typeof fetch,
     })
-    await expect(client.publishCurrent()).rejects.toMatchObject({ code: "ONT_BACKEND_ERROR" })
+    await expect(client.publishCurrent()).rejects.toMatchObject({ code: "SEMSPEC_BACKEND_ERROR" })
   })
 })

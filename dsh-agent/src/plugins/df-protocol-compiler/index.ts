@@ -1,13 +1,13 @@
 /** df-protocol-compiler 插件壳：CompileService + struct_draft / compile_* 工具（00 §7、§10）。
  *
- * 「本体面前没有裸文本」：LLM 产出与用户手改都经同一确定性管线
+ * 「语义规约面前没有裸文本」：LLM 产出与用户手改都经同一确定性管线
  * （切块 → YAML → 本地语义 → EntityCommit）；struct_draft 反方向
  * 生成即合法（对象 → YAML 围栏 patch）。
  */
 import type { ExtractResult } from "../../core/protocol/extract"
 import { renderFence } from "../../core/protocol/render"
 import { renderDdl, groupFieldsByTable, collectRegisteredDomains, assertBusinessDomains, type FieldEntity, type TableEntity } from "../../core/protocol/ddl"
-import type { OntologyClient, OntologyEntityVO } from "../../core/gateway/client"
+import type { SemspecClient, SemspecEntityVO } from "../../core/gateway/client"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { arrayOf, defineTool, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
@@ -24,7 +24,7 @@ export interface CompileService {
  * 表资产声明的字段 id 清单（relations.hasField，后端 TableAssetSyncService 写入）。
  * 兼容单值与数组两种形态，去空、去重、保序。
  */
-export function declaredFieldIds(table: OntologyEntityVO): string[] {
+export function declaredFieldIds(table: SemspecEntityVO): string[] {
   const raw = table.relations?.["hasField"]
   const values = Array.isArray(raw) ? raw : raw ? [raw] : []
   const out: string[] = []
@@ -47,7 +47,7 @@ export function declaredFieldIds(table: OntologyEntityVO): string[] {
  *   <li>两条路径都取不到、或取到的字段少于声明数时明确报错，不静默当成"无字段"。</li>
  * </ol>
  */
-export async function fetchTableFields(client: OntologyClient, tableId: string, table: OntologyEntityVO, publishVersion?: number): Promise<FieldEntity[]> {
+export async function fetchTableFields(client: SemspecClient, tableId: string, table: SemspecEntityVO, publishVersion?: number): Promise<FieldEntity[]> {
   const declared = declaredFieldIds(table)
   let missing: string[] = []
   if (declared.length > 0) {
@@ -69,16 +69,16 @@ export async function fetchTableFields(client: OntologyClient, tableId: string, 
   }
   if (fields.length < declared.length) {
     throw new ToolFailure(
-      ErrCodes.ONT_BACKEND_ERROR,
+      ErrCodes.SEMSPEC_BACKEND_ERROR,
       `表 ${tableId} 的 hasField 声明 ${declared.length} 个字段，按 id 读取缺 ${missing.length} 个（${missing.slice(0, 5).join(", ")}${missing.length > 5 ? " 等" : ""}），全量翻页只取到 ${fields.length} 个；发布内容与关系声明不一致，拒绝按残缺字段渲染 DDL`
     )
   }
   return fields
 }
 
-function buildTools(service: CompileService, gateway: import("../df-ontology-gateway").OntologyGateway) {
+function buildTools(service: CompileService, gateway: import("../df-semspec-gateway").SemspecGateway) {
   /**
-   * 取本体已注册业务域清单。查询失败 / 清单为空都抛错：
+   * 取语义规约已注册业务域清单。查询失败 / 清单为空都抛错：
    * 业务域是 DDL 的必填声明，不能在生成侧凭空编造。
    */
   const fetchRegisteredDomains = async (publishVersion?: number) => {
@@ -99,7 +99,7 @@ function buildTools(service: CompileService, gateway: import("../df-ontology-gat
     if (domains.length === 0) {
       throw new ToolFailure(
         ErrCodes.PC_BUSINESS_DOMAIN_MISSING,
-        "本体未注册任何业务域（BusinessDomain），无法生成 DDL；请先在平台注册业务域后再生成"
+        "语义规约未注册任何业务域（BusinessDomain），无法生成 DDL；请先在平台注册业务域后再生成"
       )
     }
     return { domains, publishVersion: snapshot.publishVersion }
@@ -149,7 +149,7 @@ function buildTools(service: CompileService, gateway: import("../df-ontology-gat
     }),
     defineTool<{ publishVersion?: number }>({
       name: "compile_listBusinessDomains",
-      description: "查询本体已注册业务域清单与库表字段命名硬约束（生成 DDL 前必须先调用；只允许使用清单内的 domainCode，返回值 namingRules 为创建 DDL 时必须遵守的命名规范）",
+      description: "查询语义规约已注册业务域清单与库表字段命名硬约束（生成 DDL 前必须先调用；只允许使用清单内的 domainCode，返回值 namingRules 为创建 DDL 时必须遵守的命名规范）",
       parameters: objSchema({ publishVersion: { type: "number" } }, []),
       concurrencySafe: true,
       execute: async (args) => {
@@ -164,7 +164,7 @@ function buildTools(service: CompileService, gateway: import("../df-ontology-gat
       concurrencySafe: true,
       execute: async (args) => {
         // 用插件本地 sessionGateway（按工具调用的 Agent 上下文懒解析）而不是 Cordis 注入的
-        // ctx.ontology：跨插件服务调用会丢失 AsyncLocalStorage 中的 ACP Agent，
+        // ctx.semspec：跨插件服务调用会丢失 AsyncLocalStorage 中的 ACP Agent，
         // 导致 requireSession() 报 E_AGENT_SESSION（缺 session id）。
         // 发布快照必须全量翻页：/assets/published 单页上限 100，limit 放大无效。
         const snapshot = await gateway.client.publishedAll({ entityType: "SourceEntity", includePayload: true })
@@ -189,7 +189,7 @@ function buildTools(service: CompileService, gateway: import("../df-ontology-gat
 }
 
 export const name = "df-protocol-compiler"
-export const inject = ["tools", "vds", "ontology"]
+export const inject = ["tools", "vds", "semspec"]
 
 export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const store = sessionStore(config)

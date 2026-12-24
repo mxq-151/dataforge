@@ -99,13 +99,13 @@ describe("data_query_hints 与精简系统提示", () => {
     const prompt = host.promptSections.map(section => section.text).join("\n")
     expect(prompt).toContain("data_query_hints")
     expect(prompt).toContain("keywords")
-    expect(prompt).toContain("/asset-contract/ask-data/query-hints")
+    expect(prompt).toContain("/semspec/ask-data/query-hints")
     expect(prompt).toContain("data_resolve_metrics")
     expect(prompt).toContain("业务语义词典命中的规范业务词")
-    expect(prompt).toContain("不包含指标名、清洗规则名、字段名/注释、表名等本体资产信息")
+    expect(prompt).toContain("不包含指标名、清洗规则名、字段名/注释、表名等语义规约资产信息")
     expect(prompt).toContain("data_query_hints 仅在无法确定业务词典规范词时可选调用")
     expect(prompt).toContain("不再作为必经第 1 步")
-    expect(prompt).toContain("1. **关键词检索本体资源（data_resolve_metrics）**")
+    expect(prompt).toContain("1. **关键词检索语义规约资源（data_resolve_metrics）**")
     expect(prompt).not.toContain("1. **获取规范化词汇（data_query_hints）**")
     expect(prompt).not.toContain("为指标名称/清洗规则名称/字段列名")
     expect(prompt).not.toContain("初始化时已加载「业务术语参考」")
@@ -121,7 +121,7 @@ describe("data_query_hints 与精简系统提示", () => {
     const hintCalls = calls.filter(call => call.url.includes("/ask-data/query-hints"))
     expect(hintCalls).toHaveLength(1)
     expect(hintCalls[0].method).toBe("POST")
-    expect(hintCalls[0].url).toBe("http://backend.test/api/asset-contract/ask-data/query-hints")
+    expect(hintCalls[0].url).toBe("http://backend.test/api/semspec/ask-data/query-hints")
     expect(hintCalls[0].body).toEqual({ keywords: ["GMV", "有效订单"], publish_version: 42 })
     expect(result.data).toMatchObject({
       ok: true,
@@ -156,7 +156,7 @@ describe("data_query_hints 与精简系统提示", () => {
     expect(String(result.data?.nextAction)).toContain("data_resolve_metrics")
   })
 
-  it("keywords 缺失/空/超量/超长本地 E_ARGS 拒绝且不发请求；后端错误按 ONT_BACKEND_ERROR 返回", async () => {
+  it("keywords 缺失/空/超量/超长本地 E_ARGS 拒绝且不发请求；后端错误按 SEMSPEC_BACKEND_ERROR 返回", async () => {
     for (const args of [
       {},
       { keywords: [] },
@@ -177,7 +177,7 @@ describe("data_query_hints 与精简系统提示", () => {
     const failed = await host.call("data_query_hints", { keywords: ["GMV"] }, agentFor(ACP_ID)) as
       { ok: boolean; error?: { code?: string; message?: string } }
     expect(failed.ok).toBe(false)
-    expect(failed.error?.code).toBe("ONT_BACKEND_ERROR")
+    expect(failed.error?.code).toBe("SEMSPEC_BACKEND_ERROR")
     expect(failed.error?.message).toContain("E_ASKDATA_INVALID_KEYWORDS")
   })
 })

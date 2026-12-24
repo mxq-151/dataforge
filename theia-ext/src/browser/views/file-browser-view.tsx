@@ -776,7 +776,7 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
 
   const prepareAssets = async (node: FsNode): Promise<void> => {
     if (!onPreviewAssets) {
-      showNotice('error', '当前环境不支持回写本体');
+      showNotice('error', '当前环境不支持回写语义规约');
       return;
     }
     setBusy(true);
@@ -1271,14 +1271,14 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
             <button
               className="df-tree-menu__item"
               disabled={busy || !onPreviewAssets || !onSubmitAssets}
-              title="将当前结构化设计条目写为本体草稿；不自动审批或发布"
+              title="将当前结构化设计条目写为语义规约草稿；不自动审批或发布"
               onClick={() => {
                 const node = menuNode;
                 setMenu(undefined);
                 void prepareAssets(node);
               }}
             >
-              回写本体
+              回写语义规约
             </button>
           )}
           {menuNode && menuNode.type === 'file' && (
@@ -1351,11 +1351,11 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
 
       {dialog?.kind === 'assets' && (
         <ConfirmDialog
-          title="回写本体"
+          title="回写语义规约"
           confirmText={dialog.preview.removals + dialog.preview.stale > 0 ? `写入 ${dialog.preview.writes} 项并删除 ${dialog.preview.removals + dialog.preview.stale} 项` : `写入 ${dialog.preview.writes} 项草稿`}
           message={
             <div>
-              <div>将当前设计文档的指标、清洗、质检、验收与交付对象写入本体。</div>
+              <div>将当前设计文档的指标、清洗、质检、验收与交付对象写入语义规约。</div>
               <div className="df-fs-dialog__hint">batchId：<code>{dialog.preview.batchId}</code></div>
               <div className="df-fs-dialog__hint">
                 共 {dialog.preview.total} 项：写入/更新 {dialog.preview.writes} 项，removed 删除 {dialog.preview.removals} 项；
@@ -1373,8 +1373,8 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
           onCancel={closePicker}
           onConfirm={async () => {
             const result = await runOperation(
-              () => onSubmitAssets?.(dialog.node, dialog.preview.staleAssetIds) ?? Promise.resolve({ ok: false, error: '当前环境不支持回写本体' }),
-              '回写本体已写入'
+              () => onSubmitAssets?.(dialog.node, dialog.preview.staleAssetIds) ?? Promise.resolve({ ok: false, error: '当前环境不支持回写语义规约' }),
+              '回写语义规约已写入'
             );
             if (result.ok) setDialog(undefined);
             return result;

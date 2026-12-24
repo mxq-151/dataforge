@@ -7,10 +7,10 @@ import TabBar from '../../components/editor/TabBar';
 import { useDataSourceCache } from '../../contexts/DataSourceContext';
 import { dataExploreService } from '../../services/data-explore-service';
 import type { CodeExecutionResult } from '../../api/codeExecution';
-import { sqlOntologyApi, resolveGuardMode, isWriteSql } from '../../api/sqlOntology';
-import type { SqlOntologyBlockedPayload, SqlOntologyValidation, SqlGuardSkipInfo } from '../../api/sqlOntology';
-import type { OntologyMeta } from '../../api/envelope';
-import SqlOntologyIssuesPanel from './SqlOntologyIssuesPanel';
+import { sqlSemspecApi, resolveGuardMode, isWriteSql } from '../../api/sqlSemspec';
+import type { SqlSemspecBlockedPayload, SqlSemspecValidation, SqlGuardSkipInfo } from '../../api/sqlSemspec';
+import type { SemspecMeta } from '../../api/envelope';
+import SqlSemspecIssuesPanel from './SqlSemspecIssuesPanel';
 import { useSqlCompletion } from '../../hooks/useSqlCompletion';
 import { useAuth } from '../../contexts/AuthContext';
 import { useToast } from '../../components/Toast';
@@ -212,15 +212,15 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
   const [executionHistory, setExecutionHistory] = useState<ExecutionHistoryItem[]>([]);
   const [runningLogs, setRunningLogs] = useState('');
   const [_currentStatementIndex, setCurrentStatementIndex] = useState(-1);
-  // 本地闸口（角色/单语句限制）错误：红色条，与后端语法/本体校验分层展示。
+  // 本地闸口（角色/单语句限制）错误：红色条，与后端语法/语义规约校验分层展示。
   const [localGateError, setLocalGateError] = useState<string | null>(null);
-  // 写场景（整段脚本含写语句）：不做本体校验，权限交由 Ranger；仅作中性说明。
+  // 写场景（整段脚本含写语句）：不做语义规约校验，权限交由 Ranger；仅作中性说明。
   const [writeScenario, setWriteScenario] = useState(false);
-  // 后端 /sql/validate 结果（语法层 W_PARSE_FAILED + 本体规则 R1~R4）。
-  const [ontologyValidation, setOntologyValidation] = useState<SqlOntologyValidation | null>(null);
-  const [ontologyMeta, setOntologyMeta] = useState<OntologyMeta | undefined>(undefined);
-  // checkPermission hook 拒绝通道（409 E_SQL_ONTOLOGY_BLOCKED），与 validate 的 issues 同构。
-  const [ontologyBlocked, setOntologyBlocked] = useState<SqlOntologyBlockedPayload | null>(null);
+  // 后端 /sql/validate 结果（语法层 W_PARSE_FAILED + 语义规约规则 R1~R4）。
+  const [semspecValidation, setSemspecValidation] = useState<SqlSemspecValidation | null>(null);
+  const [semspecMeta, setSemspecMeta] = useState<SemspecMeta | undefined>(undefined);
+  // checkPermission hook 拒绝通道（409 E_SQL_SEMSPEC_BLOCKED），与 validate 的 issues 同构。
+  const [semspecBlocked, setSemspecBlocked] = useState<SqlSemspecBlockedPayload | null>(null);
   const [guardValidating, setGuardValidating] = useState(false);
   const [guardUnavailable, setGuardUnavailable] = useState<string | null>(null);
   // 会话内钉定发布版：首次校验取 meta.publishVersion，后续校验/详情显式携带。
@@ -495,15 +495,15 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         }
         setQueryResults(results);
       } else if (taskSet.status !== 'IDLE') {
-        // 后端 checkPermission hook 拒绝：409 + E_SQL_ONTOLOGY_BLOCKED，issues 与 validate 同构。
-        const blockedTask = taskSet.tasks.find(t => t.result?.ontologyBlock);
-        const blocked = blockedTask?.result?.ontologyBlock;
+        // 后端 checkPermission hook 拒绝：409 + E_SQL_SEMSPEC_BLOCKED，issues 与 validate 同构。
+        const blockedTask = taskSet.tasks.find(t => t.result?.semspecBlock);
+        const blocked = blockedTask?.result?.semspecBlock;
         if (blocked && lastBlockedExecutionRef.current !== blockedTask!.id) {
           lastBlockedExecutionRef.current = blockedTask!.id;
-          setOntologyBlocked(blocked);
-          setOntologyValidation(null);
-          setOntologyMeta(undefined);
-          toastRef.current.warning('执行被后端本体守卫拒绝：请查看下方校验面板的规则码与建议');
+          setSemspecBlocked(blocked);
+          setSemspecValidation(null);
+          setSemspecMeta(undefined);
+          toastRef.current.warning('执行被后端语义规约守卫拒绝：请查看下方校验面板的规则码与建议');
         }
 
         // 执行结束：将当前任务合并到累积历史（同个 taskSetId 只合并一次，避免 stop
@@ -598,23 +598,23 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     [canExecuteNonSelectSql]
   );
 
-  // ─── 本体校验（后端唯一规则实现，前端只消费结果）──────────────
+  // ─── 语义规约校验（后端唯一规则实现，前端只消费结果）──────────────
 
   /**
    * 调后端 /sql/validate。数据源一律取数据源选择框当前值（datasourceName + id），
    * 与执行、agent 会话上下文同源。只读探索场景按 §5.4 fail-open：
-   * 校验服务不可用时视为「未做本体校验」，放行并给黄色提示。
+   * 校验服务不可用时视为「未做语义规约校验」，放行并给黄色提示。
    */
-  const runOntologyGuard = useCallback(
+  const runSemspecGuard = useCallback(
     async (
       sql: string,
       datasourceName: string,
       datasourceId?: number
-    ): Promise<{ validation: SqlOntologyValidation; meta?: OntologyMeta } | null> => {
+    ): Promise<{ validation: SqlSemspecValidation; meta?: SemspecMeta } | null> => {
       setGuardValidating(true);
       setGuardUnavailable(null);
       try {
-        const res = await sqlOntologyApi.validateSql({
+        const res = await sqlSemspecApi.validateSql({
           sql,
           datasource: datasourceName,
           ...(typeof datasourceId === 'number' ? { datasourceId } : {}),
@@ -622,8 +622,8 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
             ? { publishVersion: pinnedPublishVersionRef.current }
             : {})
         });
-        setOntologyValidation(res.data);
-        setOntologyMeta(res.meta);
+        setSemspecValidation(res.data);
+        setSemspecMeta(res.meta);
         const version = res.meta?.publishVersion ?? res.data.publishVersion;
         if (typeof version === 'number') {
           pinnedPublishVersionRef.current = version;
@@ -633,13 +633,13 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         const status = (error as { code?: unknown }).code;
         if (status === 404) {
           // 无发布基线：后端 404 + E_NO_BASELINE，与“服务不可用”区分展示。
-          setGuardUnavailable('尚未发布本体基线');
-          toastRef.current.warning('尚未发布本体，本次未做本体校验（不代表通过）');
+          setGuardUnavailable('尚未发布语义规约基线');
+          toastRef.current.warning('尚未发布语义规约，本次未做语义规约校验（不代表通过）');
           return null;
         }
         const reason = error instanceof Error ? error.message : String(error);
         setGuardUnavailable(reason);
-        toastRef.current.warning(`本体校验未执行（按未校验处理）：${reason}`);
+        toastRef.current.warning(`语义规约校验未执行（按未校验处理）：${reason}`);
         return null;
       } finally {
         setGuardValidating(false);
@@ -668,8 +668,8 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     const sql = getEditorSql();
     const datasource = dataSources.find(ds => ds.id === selectedDataSourceId);
     if (!sql || !datasource) return;
-    await runOntologyGuard(sql, datasource.datasourceName, datasource.id);
-  }, [getEditorSql, dataSources, selectedDataSourceId, runOntologyGuard]);
+    await runSemspecGuard(sql, datasource.datasourceName, datasource.id);
+  }, [getEditorSql, dataSources, selectedDataSourceId, runSemspecGuard]);
 
   /** 关闭标签页 = 仅关闭该会话目录的文件标签（不删会话/目录，与任务下拉勾选取消等价） */
   const handleTabClose = useCallback(
@@ -703,11 +703,11 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     if (!sqlToExecute) return;
 
     setLocalGateError(null);
-    setOntologyBlocked(null);
+    setSemspecBlocked(null);
     setGuardUnavailable(null);
     lastBlockedExecutionRef.current = null;
 
-    // ① 本地闸口：角色/单语句限制（与后端语法、本体语义分层展示）
+    // ① 本地闸口：角色/单语句限制（与后端语法、语义规约分层展示）
     const statements = parseSqlStatements(sqlToExecute);
     if (statements.length === 0) {
       toast.warning('未检测到有效的 SQL 语句');
@@ -731,22 +731,22 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
       return;
     }
 
-    // ② 写场景不做本体校验（政策：写语句由 Ranger 在引擎侧鉴权，守卫不拦截）
+    // ② 写场景不做语义规约校验（政策：写语句由 Ranger 在引擎侧鉴权，守卫不拦截）
     const isWriteScenario = isWriteSql(sqlToExecute);
     setWriteScenario(isWriteScenario);
     if (isWriteScenario) {
-      setOntologyValidation(null);
-      setOntologyMeta(undefined);
-      setOntologyBlocked(null);
+      setSemspecValidation(null);
+      setSemspecMeta(undefined);
+      setSemspecBlocked(null);
       setGuardUnavailable(null);
     } else {
-      // 只读：后端本体校验，issues 面板按规则码分组；error 级 issue 阻止执行
-      const guard = await runOntologyGuard(sqlToExecute, selectedDataSource.datasourceName, selectedDataSource.id);
+      // 只读：后端语义规约校验，issues 面板按规则码分组；error 级 issue 阻止执行
+      const guard = await runSemspecGuard(sqlToExecute, selectedDataSource.datasourceName, selectedDataSource.id);
       if (guard && !guard.validation.ok) {
         const mode = resolveGuardMode(guard.validation);
         // observe 观察期只提示不阻断；未知模式按 enforce 处理（不静默放行）。
         if (mode !== 'observe') {
-          toast.warning('SQL 未通过本体校验，已阻止执行；请按 issues 面板修正后重试');
+          toast.warning('SQL 未通过语义规约校验，已阻止执行；请按 issues 面板修正后重试');
           return;
         }
       }
@@ -773,7 +773,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
     selectedDataSourceId,
     dataSources,
     validateSingleStatement,
-    runOntologyGuard,
+    runSemspecGuard,
     toast
   ]);
 
@@ -1132,7 +1132,7 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         />
       </div>
 
-      {/* 三层语义之一：本地角色/单语句闸口（红色条，不属于本体校验） */}
+      {/* 三层语义之一：本地角色/单语句闸口（红色条，不属于语义规约校验） */}
       {localGateError && (
         <div className="de-editor__gate-error" role="alert">
           <AlertTriangle size={13} />
@@ -1140,35 +1140,35 @@ const DataExploreEditor: React.FC<DataExploreEditorProps> = ({
         </div>
       )}
 
-      {/* 写场景：不做本体校验（中性说明，非拦截提示） */}
+      {/* 写场景：不做语义规约校验（中性说明，非拦截提示） */}
       {writeScenario && (
         <div className="sql-guard__notice sql-guard__notice--syntax de-editor__write-notice">
-          写语句不做 SQL 本体校验，数据权限由 Ranger 在引擎侧控制。
+          写语句不做 SQL 语义规约校验，数据权限由 Ranger 在引擎侧控制。
         </div>
       )}
 
-      {/* 校验服务不可用（只读探索 fail-open）：黄色提示“未做本体校验” */}
+      {/* 校验服务不可用（只读探索 fail-open）：黄色提示“未做语义规约校验” */}
       {guardUnavailable && (
         <div className="sql-guard__banner sql-guard__banner--stale">
           <AlertTriangle size={13} />
-          <span>本体校验未执行：{guardUnavailable}（本次按未校验处理）</span>
+          <span>语义规约校验未执行：{guardUnavailable}（本次按未校验处理）</span>
           <button className="sql-guard__banner-btn" onClick={handleRevalidate} disabled={guardValidating}>
             重试校验
           </button>
         </div>
       )}
 
-      {/* 三层语义之二/三：后端语法解析 + 本体规则 issues（同一面板内按层标注） */}
-      <SqlOntologyIssuesPanel
-        validation={ontologyValidation}
-        meta={ontologyMeta}
-        blocked={ontologyBlocked}
+      {/* 三层语义之二/三：后端语法解析 + 语义规约规则 issues（同一面板内按层标注） */}
+      <SqlSemspecIssuesPanel
+        validation={semspecValidation}
+        meta={semspecMeta}
+        blocked={semspecBlocked}
         validating={guardValidating}
         onRevalidate={handleRevalidate}
         onClose={() => {
-          setOntologyValidation(null);
-          setOntologyMeta(undefined);
-          setOntologyBlocked(null);
+          setSemspecValidation(null);
+          setSemspecMeta(undefined);
+          setSemspecBlocked(null);
         }}
       />
 

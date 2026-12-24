@@ -227,7 +227,7 @@ const TASK_PROFILE_PROMPT = {
   },
 }
 
-const MANAGED_TOOL_PREFIXES = ["df-", "vds_", "docs_", "code_", "onto_", "data_", "sandbox_", "ontology_", "compile_", "struct_", "watcher_", "orchestrator_", "analyzer_"]
+const MANAGED_TOOL_PREFIXES = ["df-", "vds_", "docs_", "code_", "onto_", "data_", "sandbox_", "semspec_", "compile_", "struct_", "watcher_", "orchestrator_", "analyzer_"]
 
 /** data_* 为 df-data-mode 注册的受管工具（data-agent/data 模式），与 vds 前缀、df 前缀同等放行；
  * 其执行层仍由 requiresMode="data" 复查，不会泄漏到 docs/code/onto 会话。 */

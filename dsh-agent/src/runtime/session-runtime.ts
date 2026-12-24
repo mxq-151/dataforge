@@ -2,7 +2,7 @@
 import path from "node:path"
 import fs from "node:fs"
 import { VdsStore } from "../core/vds/store"
-import { OntologyClient } from "../core/gateway/client"
+import { SemspecClient } from "../core/gateway/client"
 import { extractToEntities, loadLayerCodes, type ExtractResult } from "../core/protocol/extract"
 import { DiffWatcher } from "../core/watcher/watcher"
 import { EventLog, publishEvent } from "../sdk/event-log"
@@ -96,10 +96,10 @@ export class SessionRuntime {
     return backendForCurrentSession(this.config)
   }
 
-  async client(): Promise<OntologyClient> {
+  async client(): Promise<SemspecClient> {
     const backend = await this.backend()
     if (backend.publishVersion !== undefined) this.publishVersion = backend.publishVersion
-    const client = new OntologyClient({ apiHost: backend.apiHost ?? "http://localhost:8082", authToken: backend.authToken })
+    const client = new SemspecClient({ apiHost: backend.apiHost ?? "http://localhost:8082", authToken: backend.authToken })
     return client
   }
 
@@ -107,7 +107,7 @@ export class SessionRuntime {
     return extractToEntities(this.store, {
       artifact,
       module,
-      layerCodes: loadLayerCodes(this.layout.ontologyCache),
+      layerCodes: loadLayerCodes(this.layout.semspecCache),
     })
   }
 
@@ -222,17 +222,17 @@ export function sessionCompile(config?: Record<string, unknown>): import("../plu
   })
 }
 
-export function sessionGateway(config?: Record<string, unknown>): import("../plugins/df-ontology-gateway").OntologyGateway {
+export function sessionGateway(config?: Record<string, unknown>): import("../plugins/df-semspec-gateway").SemspecGateway {
   const client = dynamicProxy((property) => {
     if (typeof property === "symbol") return undefined
     return async (...args: unknown[]) => {
       const runtime = runtimeFor(config)
       const actual = await runtime.client()
       const method = (actual as unknown as Record<string, unknown>)[property]
-      if (typeof method !== "function") throw new Error(`OntologyClient.${String(property)} 不存在`)
+      if (typeof method !== "function") throw new Error(`SemspecClient.${String(property)} 不存在`)
       return (method as (...callArgs: unknown[]) => unknown).apply(actual, args)
     }
-  }) as import("../core/gateway/client").OntologyClient
+  }) as import("../core/gateway/client").SemspecClient
   const staticLog = new EventLog(path.join(process.env.DSH_HOME ?? process.cwd(), "dataforge-plugin-events.jsonl"))
   const staticStore = {} as VdsStore
   // 普通对象 + 方法内延迟解析，避免 Cordis 追踪 Proxy 的任意属性时触发会话解析。
@@ -242,7 +242,7 @@ export function sessionGateway(config?: Record<string, unknown>): import("../plu
     ctx: eventContext,
     log: staticLog,
     publishVersion: undefined,
-  } as unknown as import("../plugins/df-ontology-gateway").OntologyGateway
+  } as unknown as import("../plugins/df-semspec-gateway").SemspecGateway
   Object.defineProperties(gateway, {
     store: { configurable: true, enumerable: true, get() { return runtimeFor(config).store } },
     log: { configurable: true, enumerable: true, get() { return runtimeFor(config).log } },

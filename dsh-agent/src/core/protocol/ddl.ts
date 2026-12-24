@@ -234,7 +234,7 @@ export function businessDomainCodes(table: TableEntity): string[] {
   return out
 }
 
-/** 分层码 → 本体 tableKinds 词表（fact/dim/other）。 */
+/** 分层码 → 语义规约 tableKinds 词表（fact/dim/other）。 */
 export const TABLE_TYPE_BY_LAYER: Record<string, "fact" | "dim" | "other"> = {
   dim: "dim",
   dwd: "fact",
@@ -285,7 +285,7 @@ export function renderHiveTblProperties(table: TableEntity): string {
   return `TBLPROPERTIES (\n${lines.join("\n")}\n)`
 }
 
-/** 本体已注册业务域（BusinessDomain 资产）。 */
+/** 语义规约已注册业务域（BusinessDomain 资产）。 */
 export interface RegisteredBusinessDomain {
   code: string
   name?: string
@@ -308,16 +308,16 @@ export function collectRegisteredDomains(
 }
 
 /**
- * 生成 DDL 前的业务域门禁：只允许使用本体已注册的 domainCode。
+ * 生成 DDL 前的业务域门禁：只允许使用语义规约已注册的 domainCode。
  *
- * <p>清单为空、表未声明域、域未注册都直接报错——业务域是本体归属关系的来源，
+ * <p>清单为空、表未声明域、域未注册都直接报错——业务域是语义规约归属关系的来源，
  * 不能在生成侧凭空编造。</p>
  */
 export function assertBusinessDomains(table: TableEntity, registered: RegisteredBusinessDomain[]): string[] {
   if (registered.length === 0) {
     throw new ToolFailure(
       ErrCodes.PC_BUSINESS_DOMAIN_MISSING,
-      "本体未注册任何业务域（BusinessDomain），无法生成 DDL；请先在平台注册业务域后再生成"
+      "语义规约未注册任何业务域（BusinessDomain），无法生成 DDL；请先在平台注册业务域后再生成"
     )
   }
   const declared = businessDomainCodes(table)
@@ -332,7 +332,7 @@ export function assertBusinessDomains(table: TableEntity, registered: Registered
   if (unknown.length > 0) {
     throw new ToolFailure(
       ErrCodes.PC_BUSINESS_DOMAIN_UNREGISTERED,
-      `业务域未在本体注册：${unknown.join(", ")}；只允许使用已注册域（${[...known].join(", ")}），不得凭空编造业务域`
+      `业务域未在语义规约注册：${unknown.join(", ")}；只允许使用已注册域（${[...known].join(", ")}），不得凭空编造业务域`
     )
   }
   return declared

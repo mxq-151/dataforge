@@ -1,5 +1,5 @@
 /**
- * 本体资产页签的纯模型层（数据指标 / 清洗规则 / 质检规则共用）。
+ * 语义规约资产页签的纯模型层（数据指标 / 清洗规则 / 质检规则共用）。
  *
  * 只放无 React/CSS 依赖的装载与派生逻辑，供页签组件与单测共用：
  * - 清单条目（/publish/assets 行，内容随清单带回）或摘要+详情 → AssetRow
@@ -11,11 +11,11 @@
  * - 业务域只保留为详情辅助徽章：由关联表名规范或表声明解析，不参与左树分组。
  */
 
-import type { AssetDetailVO, AssetFieldVO, PublishedAssetVO } from '../../api/ontology';
+import type { AssetDetailVO, AssetFieldVO, PublishedAssetVO } from '../../api/semspec';
 import { parseTableName, TABLE_LAYERS } from '../../utils/tableConvention';
 
 /** 页签种类：数据指标 / 清洗规则 / 质检规则。 */
-export type OntologyAssetKind = 'metric' | 'cleaning' | 'quality';
+export type SemspecAssetKind = 'metric' | 'cleaning' | 'quality';
 
 type JsonObject = Record<string, unknown>;
 
@@ -27,7 +27,7 @@ export const UNLINKED_TABLE_KEY = '__unlinked_table__';
 
 /** 每类页签装载的实体类型与展示元数据。 */
 export const KIND_CONFIG: Record<
-  OntologyAssetKind,
+  SemspecAssetKind,
   { label: string; entityTypes: string[]; emptyText: string; searchPlaceholder: string }
 > = {
   metric: {
@@ -492,7 +492,7 @@ export function targetTableRefs(payload: JsonObject): string[] {
 }
 
 /** 各类资产用于主表归属的关系键（按优先级排列）。 */
-export function domainRelationKeys(kind: OntologyAssetKind, entityType: string): string[] {
+export function domainRelationKeys(kind: SemspecAssetKind, entityType: string): string[] {
   if (kind === 'metric') {
     return ['fromField', 'timeField'];
   }
@@ -504,7 +504,7 @@ export function domainRelationKeys(kind: OntologyAssetKind, entityType: string):
 }
 
 /** payload 里显式声明的来源表；三类资产都可能有（质检为后期补齐的冗余证据）。 */
-export function payloadTableHints(_kind: OntologyAssetKind, payload: JsonObject): string[] {
+export function payloadTableHints(_kind: SemspecAssetKind, payload: JsonObject): string[] {
   const hint = textOf(payload, 'sourceTable');
   return hint ? [hint] : [];
 }
@@ -585,7 +585,7 @@ export interface ToRowOptions {
 }
 
 export function toRow(
-  kind: OntologyAssetKind,
+  kind: SemspecAssetKind,
   summary: AssetSummaryLike,
   detail?: AssetContentLike,
   tableInput?: TableDirectoryInput,
@@ -762,7 +762,7 @@ export function groupRowsByTable(rows: AssetRow[]): AssetTableGroup[] {
 }
 
 /** 搜索文本：标题/副标题/资产 ID + 主表名，使搜表名能整组命中。 */
-export function rowSearchText(kind: OntologyAssetKind, row: AssetRow): string {
+export function rowSearchText(kind: SemspecAssetKind, row: AssetRow): string {
   return [
     rowTitle(kind, row),
     rowSubtitle(kind, row),
@@ -775,7 +775,7 @@ export function rowSearchText(kind: OntologyAssetKind, row: AssetRow): string {
 }
 
 /** 节点主标题：指标名/规则编码/版本号，缺失时退回 assetId 末段。 */
-export function rowTitle(kind: OntologyAssetKind, row: AssetRow): string {
+export function rowTitle(kind: SemspecAssetKind, row: AssetRow): string {
   const { payload } = row;
   if (kind === 'metric') {
     return textOf(payload, 'name') || textOf(payload, 'code') || leafOf(row.assetId);
@@ -797,7 +797,7 @@ export function rowTitle(kind: OntologyAssetKind, row: AssetRow): string {
 }
 
 /** 节点副标题（右侧灰字）：编码/单位/动作/严重度等一眼可辨的字段。 */
-export function rowSubtitle(kind: OntologyAssetKind, row: AssetRow): string {
+export function rowSubtitle(kind: SemspecAssetKind, row: AssetRow): string {
   const { payload } = row;
   if (kind === 'metric') {
     return [textOf(payload, 'code'), textOf(payload, 'unit')].filter(Boolean).join(' · ');
@@ -818,7 +818,7 @@ export function rowSubtitle(kind: OntologyAssetKind, row: AssetRow): string {
  * includePayload=false 的引用行 payload 为 null，等价无详情（归入未关联表）。
  */
 export function toRowFromPublished(
-  kind: OntologyAssetKind,
+  kind: SemspecAssetKind,
   asset: PublishedAssetVO,
   tableInput?: TableDirectoryInput
 ): AssetRow {
@@ -855,7 +855,7 @@ export interface CollectResult<T> {
 /**
  * offset/limit 分页累加器（对齐 /publish/assets 的 offset 语义）：
  * 逐页取数，直到取满 total / 出现空页 / 达到 maxPages 页。fetchPage 由调用方注入
- * （组件里包 ontologyApi.listPublishedAssets），本函数不触网，流程可单测。
+ * （组件里包 semspecApi.listPublishedAssets），本函数不触网，流程可单测。
  */
 export async function collectPublishedAssets<T>(
   fetchPage: (offset: number, limit: number) => Promise<{ assets: T[]; total: number }>,

@@ -1,5 +1,5 @@
 /**
- * 设计文档「回写本体」前的三类规则实时后端校验。
+ * 设计文档「回写语义规约」前的三类规则实时后端校验。
  *
  * 与 dsh-agent 共用纯 SQL 选择/businessInputs 构造；本模块只负责浏览器请求，
  * READY、diagnostics、unmapped 与 requiredInputs 的判定与 docs 门禁保持一致：
@@ -52,7 +52,7 @@ async function parseRules(body: {
   sql: string;
   businessInputs: Record<string, Record<string, unknown>>;
 }): Promise<ParseResult> {
-  const response = await resultRequest<ParseResult>('/api/asset-contract/sql/parse', {
+  const response = await resultRequest<ParseResult>('/api/semspec/sql/parse', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -220,7 +220,7 @@ export async function validateProposalRules(model: DesignDocModel): Promise<Prop
   if (failures.length > 0) {
     return {
       ok: false,
-      error: `SQL 转本体后端校验未通过，已阻止生成回写计划：\n${failures.slice(0, 20).map(row => `- [${row.code}] ${row.message}`).join('\n')}${failures.length > 20 ? `\n…另有 ${failures.length - 20} 项` : ''}`,
+      error: `SQL 转语义规约后端校验未通过，已阻止生成回写计划：\n${failures.slice(0, 20).map(row => `- [${row.code}] ${row.message}`).join('\n')}${failures.length > 20 ? `\n…另有 ${failures.length - 20} 项` : ''}`,
       failures,
     };
   }

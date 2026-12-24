@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
  * 解析数仓设计文档第 2 部分「指标定义(2.2) / 数据清洗(2.3) / 质检规则(2.4)」
- * 三张受控表，将每条 SQL 经后端 /asset-contract/sql/parse 校验为 READY 候选后，
- * 写入后端本体资产（Metric / CleaningRule / QualityRule）。
+ * 三张受控表，将每条 SQL 经后端 /semspec/sql/parse 校验为 READY 候选后，
+ * 写入后端语义规约资产（Metric / CleaningRule / QualityRule）。
  *
  * 用法：
- *   node scripts/design-doc-to-ontology.mjs \
+ *   node scripts/design-doc-to-semspec.mjs \
  *     --doc <数仓设计.md> [--model <olist.json>] [--host http://localhost:8082] \
  *     [--project test_project] [--scope published] [--dry-run]
  *
@@ -56,7 +56,7 @@ function inferProjectName(doc) {
 }
 
 // ── 登录 / API（与 df-api.mjs 同协议）────────────────────────────
-const TOKEN_FILE = path.join(os.tmpdir(), `df-design-doc-ontology-token-${crypto.createHash('sha1').update(host).digest('hex')}.txt`);
+const TOKEN_FILE = path.join(os.tmpdir(), `df-design-doc-semspec-token-${crypto.createHash('sha1').update(host).digest('hex')}.txt`);
 const hex = n => crypto.randomBytes(n).toString('hex');
 
 async function login() {
@@ -670,7 +670,7 @@ async function main() {
     const businessInputs = buildBusinessInputs(entry.collection, entry.modelItem, entry.row, entry.sql, model, entry.code);
     let parsed;
     try {
-      parsed = await api('POST', '/asset-contract/sql/parse', {
+      parsed = await api('POST', '/semspec/sql/parse', {
         sql: entry.sql,
         dialect: 'hive',
         storageEngine: 'hive',
@@ -716,7 +716,7 @@ async function main() {
   const commitFailures = [];
   for (const item of accepted) {
     try {
-      await api('POST', '/asset-contract/assets/commit', {
+      await api('POST', '/semspec/assets/commit', {
         assetId: item.assetId,
         entityType: item.entry.entityType,
         content: item.content,
@@ -782,7 +782,7 @@ async function commitValueDomainsAndFieldRelations(model, batchId) {
       ...(remark ? { remark } : {}),
     };
     try {
-      await api('POST', '/asset-contract/assets/commit', {
+      await api('POST', '/semspec/assets/commit', {
         assetId,
         entityType: 'ValueDomain',
         content: { payload, relations: {} },
@@ -810,10 +810,10 @@ async function commitValueDomainsAndFieldRelations(model, batchId) {
   }
   for (const [fieldId, patch] of fieldRelations) {
     try {
-      const detailRes = await api('GET', `/asset-contract/assets/detail?assetId=${encodeURIComponent(fieldId)}`);
+      const detailRes = await api('GET', `/semspec/assets/detail?assetId=${encodeURIComponent(fieldId)}`);
       const detail = detailRes?.data ?? detailRes;
       const existingRelations = detail?.relations && typeof detail.relations === 'object' ? detail.relations : {};
-      await api('POST', '/asset-contract/assets/commit', {
+      await api('POST', '/semspec/assets/commit', {
         assetId: fieldId,
         entityType: 'SourceField',
         content: {
@@ -884,7 +884,7 @@ async function commitCleaningVersions(accepted, batchId, documentHash) {
     }));
     const remark = items.map(item => item.content.payload.remark).find(value => value);
     try {
-      await api('POST', '/asset-contract/assets/commit', {
+      await api('POST', '/semspec/assets/commit', {
         assetId: versionId,
         entityType: 'CleaningVersion',
         content: {

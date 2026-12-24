@@ -24,7 +24,7 @@ import type { DshRunContext } from '../../dsh/context-bridge.js';
 const AGENT_CHAT_IDENTITY: Record<string, string> = {
   'docs-agent': '负责数仓设计文档的编排：探索数据、生成单文档（分析需求 + 数仓设计），再交给编码与审查环节',
   'code-agent': '负责数仓编码：读取已确认的数仓设计文档与结构化设计文档模型，生成 SQL 脚本与 Spark/Flink 作业',
-  'data-agent': '负责数据分析：检索已发布本体、生成并预检 SQL、执行后解读结果并说明口径与风险'
+  'data-agent': '负责数据分析：检索已发布语义规约、生成并预检 SQL、执行后解读结果并说明口径与风险'
 };
 
 interface SessionContextBinding {

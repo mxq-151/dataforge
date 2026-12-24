@@ -1,5 +1,5 @@
 /**
- * 本体资产页签模型层（ontologyAssetModel）单测。
+ * 语义规约资产页签模型层（semspecAssetModel）单测。
  *
  * 核心是「按主来源表分组」的归属链路：sourceTable → 关系/计算口径/目标字段 →
  * 清洗资产路径；新身份字段必须结合已发布表目录识别，不能按段数猜测。
@@ -30,8 +30,8 @@ import {
   tableLayerOfLabel,
   toRow,
   toRowFromPublished,
-  type OntologyAssetKind
-} from '../src/browser/dataforge/views/asset-catalog/ontologyAssetModel';
+  type SemspecAssetKind
+} from '../src/browser/dataforge/views/asset-catalog/semspecAssetModel';
 
 const TABLE = 'table:cluster/catalog/dw/dwd_sales_order_d';
 const FIELD = `${TABLE}/order_id`;
@@ -419,7 +419,7 @@ describe('页签配置', () => {
     assert.deepEqual(KIND_CONFIG.metric.entityTypes, ['Metric']);
     assert.deepEqual(KIND_CONFIG.cleaning.entityTypes, ['CleaningRule', 'CleaningVersion']);
     assert.deepEqual(KIND_CONFIG.quality.entityTypes, ['QualityRule']);
-    const kinds: OntologyAssetKind[] = ['metric', 'cleaning', 'quality'];
+    const kinds: SemspecAssetKind[] = ['metric', 'cleaning', 'quality'];
     assert.equal(Object.keys(KIND_CONFIG).length, kinds.length);
     assert.equal(UNCLASSIFIED_KEY, '__unclassified__');
     assert.equal(UNLINKED_TABLE_KEY, '__unlinked_table__');

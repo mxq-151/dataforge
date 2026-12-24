@@ -8,11 +8,11 @@ export const Events = {
   /** payload: {artifact, blockId} */
   vdsBlockPatched: "vds.block.patched",
   /** payload: {assetId, assetVersion} */
-  ontologyDraftCreated: "ontology.draft.created",
+  semspecDraftCreated: "semspec.draft.created",
   /** payload: {assetId, assetVersion} */
-  ontologyCommitted: "ontology.committed",
+  semspecCommitted: "semspec.committed",
   /** 全局发布定版；跨 agent 编排触发器。payload: {publishVersion} */
-  ontologyReleased: "ontology.released",
+  semspecReleased: "semspec.released",
   /** payload: {blockId, docLine} */
   watcherBlockBroken: "watcher.block.broken",
   /** payload: {entityId} */

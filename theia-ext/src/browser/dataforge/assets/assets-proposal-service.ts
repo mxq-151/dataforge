@@ -1,7 +1,7 @@
 /**
- * 手动「回写本体」：设计文档 → 本体草稿/删除墓碑。
+ * 手动「回写语义规约」：设计文档 → 语义规约草稿/删除墓碑。
  *
- * agent 不自动写入本体。只有用户在文件树/编辑器右键确认后才调用本服务；
+ * agent 不自动写入语义规约。只有用户在文件树/编辑器右键确认后才调用本服务；
  * 写入的是待审批草稿（或 removed 条目的删除墓碑），不执行审批和全局发布。
  */
 import { injectable, inject } from '@theia/core/shared/inversify';
@@ -113,7 +113,7 @@ export class AssetsProposalService {
       if (files.length === 0) {
         return { ok: false, error: '工作区未找到 docs/**/*.md、sql/hive/**/*.sql 或 ddl/hive/**/*.sql' };
       }
-      // 只上传语料快照；后端解析设计文档/ETL SQL/DDL 并直接写入本体资产草稿与 StorageBinding 语料。
+      // 只上传语料快照；后端解析设计文档/ETL SQL/DDL 并直接写入语义规约资产草稿与 StorageBinding 语料。
       const uploaded = await storageBindingCorpusApi.upload({ files, designDocPath: loaded.docPath, batchId });
       return {
         ok: true,
@@ -121,11 +121,11 @@ export class AssetsProposalService {
         batchId,
         written: 0,
         deleted: 0,
-        message: `语料快照 ${uploaded.data?.snapshotId ?? ''} 已上传，后端已解析语料并生成本体资产草稿；`
+        message: `语料快照 ${uploaded.data?.snapshotId ?? ''} 已上传，后端已解析语料并生成语义规约资产草稿；`
           + '请到「知识库 → 资产审批」审批后执行全局发布。',
       };
     } catch (error) {
-      return { ok: false, error: `语料上传/本体解析失败，未写入本体：${asMessage(error)}` };
+      return { ok: false, error: `语料上传/语义规约解析失败，未写入语义规约：${asMessage(error)}` };
     }
   }
 
@@ -176,7 +176,7 @@ export class AssetsProposalService {
       const batch = await workspaceAssetsApi.listBatch({ batchId: plan.batchId, offset, limit: 200 });
       const records = batch.data?.records ?? [];
       for (const asset of records) {
-        // SourceField 是本体既有的外部资产，design 文档只合并关系补丁，绝不能作为批次残留被删除。
+        // SourceField 是语义规约既有的外部资产，design 文档只合并关系补丁，绝不能作为批次残留被删除。
         if (asset.entityType === 'SourceField') continue;
         if (!asset.entityType && /^table:[^/]+\/[^/]+\/[^/]+\/[^/]+$/.test(asset.assetId ?? '')) continue;
         if (asset.deleteTag !== 1 && !plannedIds.has(asset.assetId)) stale.push(asset.assetId);
@@ -205,7 +205,7 @@ export class AssetsProposalService {
 
     const pathInfo = designDocModelPathForDoc(docPath);
     if (!pathInfo) {
-      return { ok: false, error: '只有 docs/<域>/<域>_数仓设计.md 可以提交回写本体' };
+      return { ok: false, error: '只有 docs/<域>/<域>_数仓设计.md 可以提交回写语义规约' };
     }
     let model: DesignDocModel;
     try {
@@ -239,7 +239,7 @@ export class AssetsProposalService {
     const { model, docPath } = loaded;
     const projectName = this.dataforge.selectedProject?.name?.trim();
     if (!projectName) return { ok: false, error: '缺少当前项目名称，无法生成 batchId' };
-    // 预览仍做只读校验以展示数量；真正的本体解析与草稿写入在后端上传接口完成。
+    // 预览仍做只读校验以展示数量；真正的语义规约解析与草稿写入在后端上传接口完成。
     const validation = await validateProposalRules(model);
     if (!validation.ok) return { ok: false, error: validation.error };
     const plan = buildDesignDocProposalPlan({
@@ -259,7 +259,7 @@ export class AssetsProposalService {
     }
     const docPath = toRelativePath(path, root);
     if (!designDocModelPathForDoc(docPath)) {
-      return { ok: false, error: '只有 docs/<域>/<域>_数仓设计.md 可以提交回写本体' };
+      return { ok: false, error: '只有 docs/<域>/<域>_数仓设计.md 可以提交回写语义规约' };
     }
     return { ok: true, docPath };
   }
@@ -281,7 +281,7 @@ export class AssetsProposalService {
     });
     const dirtyInDocument = this.markdownService.dirtyPaths().some(dirty => dirty.replace(/[/\\]+$/, '') === target);
     if (dirtyInEditor || dirtyInDocument) {
-      return `${getBaseName(path)} 有未保存的修改，请先保存再提交回写本体`;
+      return `${getBaseName(path)} 有未保存的修改，请先保存再提交回写语义规约`;
     }
     return undefined;
   }

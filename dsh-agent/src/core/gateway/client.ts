@@ -1,14 +1,14 @@
-/** dataforge-server 本体网关客户端（00 §6.1 端点总表；响应信封 {code, message, data}）。
+/** dataforge-server 语义规约网关客户端（00 §6.1 端点总表；响应信封 {code, message, data}）。
  *
- * 形状已对 dataforge-new/dsh-kit/shared/lib/ontology.ts 与真实后端 8082 探测结果对齐：
- * - 路径前缀 /api/asset-contract/*（context-path /api 固定）；
+ * 形状已对 dataforge-new/dsh-kit/shared/lib/semspec.ts 与真实后端 8082 探测结果对齐：
+ * - 路径前缀 /api/semspec/*（context-path /api 固定）；
  * - 鉴权 Authorization: Bearer <token>；
- * - 非 2xx 或 envelope.code 非 0 视为失败（ONT_BACKEND_ERROR）。
+ * - 非 2xx 或 envelope.code 非 0 视为失败（SEMSPEC_BACKEND_ERROR）。
  */
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 
 /** 发布资产 VO 兼容：assetId→entityId，{payload:{payload,relations}}→扁平 payload/relations。 */
-function normalizeEntity(raw: Record<string, unknown>): OntologyEntityVO {
+function normalizeEntity(raw: Record<string, unknown>): SemspecEntityVO {
   const envelope = raw.payload && typeof raw.payload === "object" && !Array.isArray(raw.payload)
     ? raw.payload as Record<string, unknown>
     : {}
@@ -17,16 +17,16 @@ function normalizeEntity(raw: Record<string, unknown>): OntologyEntityVO {
     : undefined
   const entityId = String(raw.entityId ?? raw.assetId ?? raw.id ?? "")
   return {
-    ...(raw as unknown as OntologyEntityVO),
+    ...(raw as unknown as SemspecEntityVO),
     entityId,
     payload: (nestedPayload ?? (raw.payload as Record<string, unknown> | undefined) ?? null),
-    relations: (envelope.relations ?? raw.relations ?? null) as OntologyEntityVO["relations"],
+    relations: (envelope.relations ?? raw.relations ?? null) as SemspecEntityVO["relations"],
   }
 }
 
 // ── 响应 VO（对齐 dsh-kit 与后端实际字段）────────────────────────────
 
-export interface OntologyEntityVO {
+export interface SemspecEntityVO {
   entityId: string
   entityType: string
   payload?: Record<string, unknown> | null
@@ -37,7 +37,7 @@ interface PublishVersionVO {
   publishVersion: number
 }
 
-interface OntologyClientOptions {
+interface SemspecClientOptions {
   apiHost: string
   authToken?: string
   timeoutMs?: number
@@ -48,9 +48,9 @@ interface OntologyClientOptions {
 type Envelope<T> = { code?: number | string; message?: string; msg?: string; data?: T }
 type ClientEnvelope<T> = { code: number; message?: string; data: T }
 
-// ── 问数关键词检索（/asset-contract/ask-data/search，AskDataController）──
+// ── 问数关键词检索（/semspec/ask-data/search，AskDataController）──
 // 契约见 dataforge-server docs/contracts/askdata-search.schema.json：
-// 关键词正则检索 → 候选资源 → 表 boost → Top 表完整本体。
+// 关键词正则检索 → 候选资源 → 表 boost → Top 表完整语义规约。
 
 /** 时间条件：不参与关键词匹配，供智能体生成 SQL 时选择时间范围与时间字段依据。 */
 export interface AskDataTimeVO {
@@ -80,7 +80,7 @@ export interface AskDataCandidateResourceVO {
   matched_keywords: string[]
 }
 
-/** Top 表：boost 得分 + 完整表本体（字段/指标/清洗规则/质检规则/血缘）。 */
+/** Top 表：boost 得分 + 完整表语义规约（字段/指标/清洗规则/质检规则/血缘）。 */
 export interface AskDataTopTableVO {
   score: number
   table: AskDataTableContextTableVO
@@ -92,7 +92,7 @@ export interface AskDataWarningVO {
   [key: string]: unknown
 }
 
-// 命中资产本体定义（asset_definitions，按 asset_type 判别）
+// 命中资产语义规约定义（asset_definitions，按 asset_type 判别）
 
 interface AskDataMetricComputationVO {
   kind?: string
@@ -266,7 +266,7 @@ export interface AskDataSearchResponseVO {
   warnings: AskDataWarningVO[]
 }
 
-// ── Top 表完整本体类型（top_tables[].table 复用）──
+// ── Top 表完整语义规约类型（top_tables[].table 复用）──
 
 interface AskDataTableRefVO {
   asset_id: string
@@ -364,7 +364,7 @@ export interface AskDataTableContextTableVO {
   lineage?: AskDataTableLineageVO
 }
 
-// ── 问数 query-hints（/asset-contract/ask-data/query-hints，AskDataController）──
+// ── 问数 query-hints（/semspec/ask-data/query-hints，AskDataController）──
 // 按传入的多个关键词递进检索（整词 → 单字 → 向量），返回检索前的规范词汇 related_words；不调用模型。
 
 interface AskDataQueryHintsRequestVO {
@@ -379,7 +379,7 @@ export interface AskDataQueryHintsResponseVO {
   warnings?: AskDataWarningVO[]
 }
 
-// ── SQL 校验（/asset-contract/sql/validate，SqlParseController）────────────
+// ── SQL 校验（/semspec/sql/validate，SqlParseController）────────────
 
 export interface SqlCheckContextVO {
   sessionId: string
@@ -614,7 +614,7 @@ const PUBLISHED_IDS_MAX = 50
 /** 翻页安全上限（500 页 × 100 = 5 万资产）；超过即判定后端未按 offset 推进，避免死循环。 */
 const PUBLISHED_MAX_PAGES = 500
 
-/** /assets/published 的 entityType 必填；未指定时覆盖常用本体类型。 */
+/** /assets/published 的 entityType 必填；未指定时覆盖常用语义规约类型。 */
 const DEFAULT_PUBLISHED_ENTITY_TYPES = [
   "BusinessDomain", "BusinessTerm", "BusinessEntity", "BusinessRelation",
   "SourceEntity", "SourceField", "ValueDomain", "Dimension", "DimensionLevel", "DimensionValueMap",
@@ -622,13 +622,13 @@ const DEFAULT_PUBLISHED_ENTITY_TYPES = [
   "DataTask", "DeliveryObject", "AcceptanceItem", "BusinessGoal", "OpenQuestion",
 ].join(",")
 
-export class OntologyClient {
+export class SemspecClient {
   private readonly apiHost: string
   private readonly authToken?: string
   private readonly timeoutMs: number
   private readonly fetchImpl: typeof fetch
 
-  constructor(opts: OntologyClientOptions) {
+  constructor(opts: SemspecClientOptions) {
     this.apiHost = opts.apiHost.replace(/\/$/, "")
     this.authToken = opts.authToken
     this.timeoutMs = opts.timeoutMs ?? 15000
@@ -657,7 +657,7 @@ export class OntologyClient {
       })
     } catch (error) {
       const reason = controller.signal.aborted ? `请求超时（${this.timeoutMs}ms）` : `请求失败：${error instanceof Error ? error.message : String(error)}`
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `${reason}：${init?.method ?? "GET"} ${path}`, { details: { retryable: true } })
+      throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `${reason}：${init?.method ?? "GET"} ${path}`, { details: { retryable: true } })
     } finally {
       clearTimeout(timer)
     }
@@ -671,23 +671,23 @@ export class OntologyClient {
     }
     if (res.status === 401 || res.status === 403) {
       const env = (parsed ?? {}) as Envelope<unknown>
-      throw new ToolFailure(ErrCodes.ONT_403_ROLE, `${init?.method ?? "GET"} ${path} 鉴权失败：${env.message ?? env.msg ?? `HTTP ${res.status}`}`)
+      throw new ToolFailure(ErrCodes.SEMSPEC_403_ROLE, `${init?.method ?? "GET"} ${path} 鉴权失败：${env.message ?? env.msg ?? `HTTP ${res.status}`}`)
     }
     return { status: res.status, ok: res.ok, parsed }
   }
 
-  /** 请求信封：非 2xx / 业务码非 0/200 归一化为 ONT_BACKEND_ERROR，成功只取 data。 */
+  /** 请求信封：非 2xx / 业务码非 0/200 归一化为 SEMSPEC_BACKEND_ERROR，成功只取 data。 */
   private async request<T>(path: string, init?: { method?: string; body?: unknown; query?: Record<string, string | number | boolean | undefined> }): Promise<T> {
     const { status, ok, parsed } = await this.send(path, init)
     if (!ok) {
       const env = (parsed ?? {}) as Envelope<unknown>
       const message = env.message ?? env.msg ?? `HTTP ${status}`
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `${init?.method ?? "GET"} ${path} 失败：${message}`, { details: { httpStatus: status, raw: parsed } })
+      throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `${init?.method ?? "GET"} ${path} 失败：${message}`, { details: { httpStatus: status, raw: parsed } })
     }
     const env = (parsed ?? {}) as Envelope<T>
     const bizCode = typeof env.code === "number" ? env.code : typeof env.code === "string" ? Number(env.code) : 0
     if (Number.isFinite(bizCode) && bizCode !== 0 && bizCode !== 200) {
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `${init?.method ?? "GET"} ${path} 失败：${env.message ?? env.msg ?? `code ${env.code}`}`, { details: { raw: parsed } })
+      throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `${init?.method ?? "GET"} ${path} 失败：${env.message ?? env.msg ?? `code ${env.code}`}`, { details: { raw: parsed } })
     }
     return env.data as T
   }
@@ -695,14 +695,14 @@ export class OntologyClient {
   // ── 读面 ─────────────────────────────────────────────────────────
 
   publishCurrent(): Promise<PublishVersionVO> {
-    return this.request<PublishVersionVO>("/asset-contract/releases/current")
+    return this.request<PublishVersionVO>("/semspec/releases/current")
   }
 
-  assetDetail(assetId: string): Promise<OntologyEntityVO> {
-    return this.request<OntologyEntityVO>("/asset-contract/assets/detail", { query: { assetId } })
+  assetDetail(assetId: string): Promise<SemspecEntityVO> {
+    return this.request<SemspecEntityVO>("/semspec/assets/detail", { query: { assetId } })
   }
 
-  async publishedAssets(opts: { entityType?: string; publishVersion?: number; offset?: number; limit?: number; includePayload?: boolean }): Promise<{ total: number; publishVersion?: number; entityType?: string; list: OntologyEntityVO[] }> {
+  async publishedAssets(opts: { entityType?: string; publishVersion?: number; offset?: number; limit?: number; includePayload?: boolean }): Promise<{ total: number; publishVersion?: number; entityType?: string; list: SemspecEntityVO[] }> {
     const query = {
       entityType: opts.entityType ?? DEFAULT_PUBLISHED_ENTITY_TYPES,
       publishVersion: opts.publishVersion,
@@ -712,13 +712,13 @@ export class OntologyClient {
     }
     let data: Record<string, unknown>
     try {
-      data = await this.request<Record<string, unknown>>("/asset-contract/assets/published", { query })
+      data = await this.request<Record<string, unknown>>("/semspec/assets/published", { query })
     } catch (error) {
       // 旧后端兼容：/assets/published 在早期构建中不存在，Dispatcher 会以 404/405 拒绝；
       // 两种状态都回退到同一读服务的旧路径 /releases/assets（支持 entityType/publishVersion/includePayload）。
       const httpStatus = (error instanceof ToolFailure ? error.details as { httpStatus?: number } | undefined : undefined)?.httpStatus
       if (httpStatus !== 404 && httpStatus !== 405) throw error
-      data = await this.request<Record<string, unknown>>("/asset-contract/releases/assets", { query })
+      data = await this.request<Record<string, unknown>>("/semspec/releases/assets", { query })
     }
     return {
       total: Number(data["total"] ?? 0),
@@ -733,12 +733,12 @@ export class OntologyClient {
    * 传 assetIds 时 entityType 可省略；内容钉在指定 publishVersion 上，不混当前头。
    * 单次最多 50 个 id：超出部分必须先经 {@link publishedByIdsAll} 分批，禁止静默截断。
    */
-  async publishedByIds(assetIds: string[], publishVersion?: number): Promise<{ publishVersion?: number; list: OntologyEntityVO[] }> {
+  async publishedByIds(assetIds: string[], publishVersion?: number): Promise<{ publishVersion?: number; list: SemspecEntityVO[] }> {
     const ids = [...new Set(assetIds.filter(Boolean))]
     if (ids.length > PUBLISHED_IDS_MAX) {
       throw new ToolFailure(ErrCodes.E_ARGS, `publishedByIds 单次最多 ${PUBLISHED_IDS_MAX} 个 assetId（收到 ${ids.length} 个），请用 publishedByIdsAll 分批读取`)
     }
-    const data = await this.request<Record<string, unknown>>("/asset-contract/assets/published", {
+    const data = await this.request<Record<string, unknown>>("/semspec/assets/published", {
       query: {
         assetIds: ids.join(","),
         publishVersion,
@@ -754,9 +754,9 @@ export class OntologyClient {
   }
 
   /** 按 id 全量读取：自动按 50 个/批切分，首批复用发布版本并钉住后续批次，按 entityId 去重。 */
-  async publishedByIdsAll(assetIds: string[], publishVersion?: number): Promise<{ publishVersion?: number; list: OntologyEntityVO[] }> {
+  async publishedByIdsAll(assetIds: string[], publishVersion?: number): Promise<{ publishVersion?: number; list: SemspecEntityVO[] }> {
     const ids = [...new Set(assetIds.filter(Boolean))]
-    const list: OntologyEntityVO[] = []
+    const list: SemspecEntityVO[] = []
     const seen = new Set<string>()
     let version = publishVersion
     for (let start = 0; start < ids.length; start += PUBLISHED_IDS_MAX) {
@@ -785,11 +785,11 @@ export class OntologyClient {
    * 每页按 entityId 去重；整页都是重复（后端未按 offset 推进）或翻页超过安全上限时明确报错，
    * 绝不把"没取到"当成"没有数据"。
    */
-  async publishedAll(opts: { entityType?: string; publishVersion?: number; includePayload?: boolean; pageSize?: number }): Promise<{ total: number; publishVersion?: number; entityType?: string; list: OntologyEntityVO[] }> {
+  async publishedAll(opts: { entityType?: string; publishVersion?: number; includePayload?: boolean; pageSize?: number }): Promise<{ total: number; publishVersion?: number; entityType?: string; list: SemspecEntityVO[] }> {
     const requested = Number.isFinite(opts.pageSize) ? Math.trunc(opts.pageSize as number) : PUBLISHED_PAGE_MAX
     const pageSize = Math.max(1, Math.min(requested, PUBLISHED_PAGE_MAX))
     const label = opts.entityType ?? "全部实体"
-    const list: OntologyEntityVO[] = []
+    const list: SemspecEntityVO[] = []
     const seen = new Set<string>()
     let offset = 0
     let total = 0
@@ -799,7 +799,7 @@ export class OntologyClient {
     for (let pageIndex = 0; ; pageIndex += 1) {
       if (pageIndex >= PUBLISHED_MAX_PAGES) {
         throw new ToolFailure(
-          ErrCodes.ONT_BACKEND_ERROR,
+          ErrCodes.SEMSPEC_BACKEND_ERROR,
           `翻页读取 ${label} 超过 ${PUBLISHED_MAX_PAGES} 页仍未结束（offset=${offset}，已取 ${list.length} 条），疑似后端未按 offset 翻页`
         )
       }
@@ -826,7 +826,7 @@ export class OntologyClient {
       }
       if (added === 0) {
         throw new ToolFailure(
-          ErrCodes.ONT_BACKEND_ERROR,
+          ErrCodes.SEMSPEC_BACKEND_ERROR,
           `翻页读取 ${label} 无进展：offset=${offset} 返回的 ${rows.length} 条全部与已取内容重复，无法保证完整性`
         )
       }
@@ -847,7 +847,7 @@ export class OntologyClient {
     }
   }
 
-  // ── 问数本体图谱约束检索（/asset-contract/ask-data/search，AskDataController）──
+  // ── 问数语义规约图谱约束检索（/semspec/ask-data/search，AskDataController）──
 
   /**
    * 问数检索：直接返回契约对象（不包 Result 信封）；失败体统一
@@ -855,7 +855,7 @@ export class OntologyClient {
    * 受控诊断/重试或澄清建议。
    */
   async searchAskData(req: AskDataSearchRequestVO): Promise<AskDataSearchResponseVO> {
-    const path = "/asset-contract/ask-data/search"
+    const path = "/semspec/ask-data/search"
     const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
     if (!ok) {
       const body = parsed && typeof parsed === "object" ? parsed as {
@@ -869,34 +869,34 @@ export class OntologyClient {
         : typeof body.message === "string" ? body.message : `HTTP ${status}`
       const traceId = typeof body.error?.trace_id === "string" ? body.error.trace_id : undefined
       throw new ToolFailure(
-        ErrCodes.ONT_BACKEND_ERROR,
+        ErrCodes.SEMSPEC_BACKEND_ERROR,
         `POST ${path} 失败${code ? `（${code}）` : ""}：${message}`,
         { details: { httpStatus: status, code, ...(traceId ? { traceId } : {}), raw: parsed } },
       )
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST ${path} 返回空响应`, { details: { httpStatus: status } })
+      throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `POST ${path} 返回空响应`, { details: { httpStatus: status } })
     }
     return parsed as AskDataSearchResponseVO
   }
 
-  // ── SQL 校验（/asset-contract/sql/validate，SqlParseController）────────────
+  // ── SQL 校验（/semspec/sql/validate，SqlParseController）────────────
 
   /**
-   * 执行前 SQL 本体契约校验（不执行 SQL）：
+   * 执行前 SQL 语义规约契约校验（不执行 SQL）：
    * 成功体为 `Result<ValidateResponse>`（`{code:200, message, data}`）；
    * 失败体为 SqlKernelException 的 `{code, message, details}`（HTTP 4xx），
    * 受控错误由调用方按 backendCode/details 映射成工作流失败或澄清建议。
    */
   async validateSql(req: SqlValidateRequestVO): Promise<SqlValidateResponseVO> {
-    const path = "/asset-contract/sql/validate"
+    const path = "/semspec/sql/validate"
     const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
     if (!ok) {
       const err = parsed && typeof parsed === "object" ? parsed as { code?: unknown; message?: unknown; details?: unknown } : {}
       const code = typeof err.code === "string" ? err.code : undefined
       const message = typeof err.message === "string" ? err.message : `HTTP ${status}`
       throw new ToolFailure(
-        ErrCodes.ONT_BACKEND_ERROR,
+        ErrCodes.SEMSPEC_BACKEND_ERROR,
         `POST ${path} 失败${code ? `（${code}）` : ""}：${message}`,
         { details: { httpStatus: status, code, raw: parsed, backendDetails: err.details } },
       )
@@ -905,29 +905,29 @@ export class OntologyClient {
     const bizCode = typeof env.code === "number" ? env.code : typeof env.code === "string" ? Number(env.code) : 0
     if (Number.isFinite(bizCode) && bizCode !== 0 && bizCode !== 200) {
       throw new ToolFailure(
-        ErrCodes.ONT_BACKEND_ERROR,
+        ErrCodes.SEMSPEC_BACKEND_ERROR,
         `POST ${path} 失败（${String(env.code)}）：${typeof env.message === "string" ? env.message : "未知错误"}`,
         { details: { httpStatus: status, code: String(env.code), raw: parsed } },
       )
     }
     if (!env.data || typeof env.data !== "object") {
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST ${path} 返回缺少 data 对象`, { details: { httpStatus: status, raw: parsed } })
+      throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `POST ${path} 返回缺少 data 对象`, { details: { httpStatus: status, raw: parsed } })
     }
     return env.data as SqlValidateResponseVO
   }
 
-  /** SQL → 三类治理规则候选的只读解析与契约校验；不创建草稿、不写本体。 */
+  /** SQL → 三类治理规则候选的只读解析与契约校验；不创建草稿、不写语义规约。 */
   async parseSqlRules(req: SqlRuleParseRequestVO): Promise<SqlRuleParseResultVO> {
-    return this.request<SqlRuleParseResultVO>("/asset-contract/sql/parse", { method: "POST", body: req })
+    return this.request<SqlRuleParseResultVO>("/semspec/sql/parse", { method: "POST", body: req })
   }
 
   /**
-   * 维度标准字段配置（/asset-contract/ask-data/canonical-fields）：
+   * 维度标准字段配置（/semspec/ask-data/canonical-fields）：
    * 成功直接返回 `{version, dimensions:{维度概念:[标准字段列名]}}`（不包 Result 信封），
    * 失败体为 `{"error":{"code","message"}}`。供 docs preflight 确定性校验 sliceableBy。
    */
   async canonicalFields(): Promise<{ version?: string; dimensions: Record<string, string[]> }> {
-    const path = "/asset-contract/ask-data/canonical-fields"
+    const path = "/semspec/ask-data/canonical-fields"
     const { status, ok, parsed } = await this.send(path, { method: "GET" })
     if (!ok) {
       const body = parsed && typeof parsed === "object" ? parsed as {
@@ -940,7 +940,7 @@ export class OntologyClient {
       const message = typeof body.error?.message === "string" ? body.error.message
         : typeof body.message === "string" ? body.message : `HTTP ${status}`
       throw new ToolFailure(
-        ErrCodes.ONT_BACKEND_ERROR,
+        ErrCodes.SEMSPEC_BACKEND_ERROR,
         `GET ${path} 失败${code ? `（${code}）` : ""}：${message}`,
         { details: { httpStatus: status, code, raw: parsed } },
       )
@@ -949,7 +949,7 @@ export class OntologyClient {
     const rawDimensions = body?.dimensions
     if (!rawDimensions || typeof rawDimensions !== "object" || Array.isArray(rawDimensions)) {
       throw new ToolFailure(
-        ErrCodes.ONT_BACKEND_ERROR,
+        ErrCodes.SEMSPEC_BACKEND_ERROR,
         `GET ${path} 返回缺少 dimensions 对象`,
         { details: { httpStatus: status, raw: parsed } },
       )
@@ -966,12 +966,12 @@ export class OntologyClient {
   }
 
   /**
-   * 问数问题相关规范词汇提示（/asset-contract/ask-data/query-hints）：
+   * 问数问题相关规范词汇提示（/semspec/ask-data/query-hints）：
    * 请求 {keywords, publish_version?}，成功直接返回契约对象（不包 Result 信封，related_words 最多 100 个）；
    * publish_version 省略时由后端解析当前发布版；错误体为 `{"error":{"code","message"}}`。
    */
   async queryHints(req: AskDataQueryHintsRequestVO): Promise<AskDataQueryHintsResponseVO> {
-    const path = "/asset-contract/ask-data/query-hints"
+    const path = "/semspec/ask-data/query-hints"
     const { status, ok, parsed } = await this.send(path, { method: "POST", body: req })
     if (!ok) {
       const body = parsed && typeof parsed === "object" ? parsed as {
@@ -984,13 +984,13 @@ export class OntologyClient {
       const message = typeof body.error?.message === "string" ? body.error.message
         : typeof body.message === "string" ? body.message : `HTTP ${status}`
       throw new ToolFailure(
-        ErrCodes.ONT_BACKEND_ERROR,
+        ErrCodes.SEMSPEC_BACKEND_ERROR,
         `POST ${path} 失败${code ? `（${code}）` : ""}：${message}`,
         { details: { httpStatus: status, code, raw: parsed } },
       )
     }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST ${path} 返回缺少 query-hints 对象`, { details: { httpStatus: status } })
+      throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `POST ${path} 返回缺少 query-hints 对象`, { details: { httpStatus: status } })
     }
     return parsed as AskDataQueryHintsResponseVO
   }
@@ -1006,10 +1006,10 @@ export class OntologyClient {
     const bizCode = typeof env.code === "number" ? env.code : typeof env.code === "string" ? Number(env.code) : 0
     const code = Number.isFinite(bizCode) ? bizCode : 0
     if (!ok) {
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST /development/execution/agent/sql 失败：${env.message ?? env.msg ?? `HTTP ${status}`}`, { details: { httpStatus: status, raw: parsed } })
+      throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `POST /development/execution/agent/sql 失败：${env.message ?? env.msg ?? `HTTP ${status}`}`, { details: { httpStatus: status, raw: parsed } })
     }
     if (code !== 0 && code !== 200 && code !== 409) {
-      throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, `POST /development/execution/agent/sql 失败：${env.message ?? env.msg ?? `code ${env.code}`}`, { details: { httpStatus: status, raw: parsed } })
+      throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `POST /development/execution/agent/sql 失败：${env.message ?? env.msg ?? `code ${env.code}`}`, { details: { httpStatus: status, raw: parsed } })
     }
     return {
       code,

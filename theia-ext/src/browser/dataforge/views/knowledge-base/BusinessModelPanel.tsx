@@ -98,7 +98,7 @@ const Field: React.FC<FieldProps> = ({ label, required, hint, children }) => (
 
 /**
  * 负责人候选：系统里「绑定了租户」的用户。
- * 交互上选的是用户，但本体 owner 落库的是该用户所属租户的 tenantCode（同一租户只保留一条）。
+ * 交互上选的是用户，但语义规约 owner 落库的是该用户所属租户的 tenantCode（同一租户只保留一条）。
  */
 interface OwnerOption {
   userId: number;
@@ -138,7 +138,7 @@ const ownerFieldHint = (options: OwnerOption[], error?: string | null): string =
       ? `用户列表读取失败：${error}`
       : '系统里还没有绑定租户的用户，请先在「系统管理 → 用户/租户」创建';
   }
-  return '选系统用户，本体里落库的是该用户所属租户编码（tenantCode）';
+  return '选系统用户，语义规约里落库的是该用户所属租户编码（tenantCode）';
 };
 
 interface OwnerSelectProps {
@@ -1193,7 +1193,7 @@ const BusinessModelPanel: React.FC<BusinessModelPanelProps> = ({ kind }) => {
 
   /**
    * 业务域负责人候选：只列「已绑定用户」的启用租户。
-   * 选人是为了少输错，真正落库的是 tenantCode（本体侧按租户归属统计）。
+   * 选人是为了少输错，真正落库的是 tenantCode（语义规约侧按租户归属统计）。
    */
   useEffect(() => {
     tenantApi

@@ -87,7 +87,7 @@ export function extractSqlResult(parts: readonly Part[] | null | undefined): QaS
 }
 
 /**
- * 取 data_search_ontology 返回的语义资产提示（semanticHint）。
+ * 取 data_search_semspec 返回的语义资产提示（semanticHint）。
  *
  * 后端在命中里没有 Metric/BusinessTerm/BusinessDomain 时给出该提示，
  * 卡片据此提示「口径由模型定义」，比按阶段状态猜测更准确。
@@ -96,7 +96,7 @@ export function extractSemanticHint(parts: readonly Part[] | null | undefined): 
   let hint: string | null = null;
   for (const part of parts ?? []) {
     if (part.type !== 'tool') continue;
-    if ((part as { tool?: string }).tool !== 'data_search_ontology') continue;
+    if ((part as { tool?: string }).tool !== 'data_search_semspec') continue;
     const state = (part as { state?: { status?: string; output?: string } }).state;
     if (!state || state.status !== 'completed' || !state.output) continue;
     try {

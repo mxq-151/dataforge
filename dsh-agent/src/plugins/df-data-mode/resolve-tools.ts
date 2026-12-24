@@ -1,6 +1,6 @@
 /**
- * 问数本体资源检索（第 1 步）：把用户问题拆成最小粒度关键词组，提交
- * `POST /asset-contract/ask-data/search`，获取 Top 表及其完整本体（字段/指标/清洗规则/质检规则/血缘）、
+ * 问数语义规约资源检索（第 1 步）：把用户问题拆成最小粒度关键词组，提交
+ * `POST /semspec/ask-data/search`，获取 Top 表及其完整语义规约（字段/指标/清洗规则/质检规则/血缘）、
  * 候选资源与 warnings。
  *
  * 契约见 dataforge-server docs/contracts/askdata-search.schema.json：
@@ -8,8 +8,8 @@
  * - keywords 为关键词组数组，每组是最小词数组（如 [["评分"],["订单","占比"],["下单","时间"]]）；
  *   时间词放 time，不进入 keywords；单字词必须与同组其他词组合；
  * - 响应 `{publish_version, top_tables[{score, table}], candidate_resources[], warnings[]}`，
- *   top_tables[].table 已是完整表本体，可直接据此选表并生成 SQL；
- * - 同一轮最多调用 3 次（调整 keywords/question/time 重试），每次成功检索都会清空本轮旧表本体与校验结果。
+ *   top_tables[].table 已是完整表语义规约，可直接据此选表并生成 SQL；
+ * - 同一轮最多调用 3 次（调整 keywords/question/time 重试），每次成功检索都会清空本轮旧表语义规约与校验结果。
  */
 import { defineTool, arrayOf, num, objSchema, str } from "../../sdk/define-tool"
 import type {
@@ -266,10 +266,10 @@ function buildInstruction(input: {
       .map((item, index) => `${index + 1}) score=${item.score}，table=${tableLabel(item.table)}`)
       .join("；")
     parts.push(
-      `已返回 ${topTables.length} 张 Top 表（按 boost 得分降序）：${tableSummaries}。每张表的 table 对象已是完整表本体，包含 fields（全部字段）、metrics（指标定义；metrics[].plans_on_table 为该指标在此表上的物化物理计划，含 physical_table/physical_field/formula/time_field/allowed_group_by/materialized_filters/query_applicable_filters/covered_predicate_ids/fallback_table）、cleaning_rules（清洗规则）、quality_rules（质检规则）、lineage（上下游表/血缘边/字段级血缘），可直接据此选表并生成 SQL。`,
+      `已返回 ${topTables.length} 张 Top 表（按 boost 得分降序）：${tableSummaries}。每张表的 table 对象已是完整表语义规约，包含 fields（全部字段）、metrics（指标定义；metrics[].plans_on_table 为该指标在此表上的物化物理计划，含 physical_table/physical_field/formula/time_field/allowed_group_by/materialized_filters/query_applicable_filters/covered_predicate_ids/fallback_table）、cleaning_rules（清洗规则）、quality_rules（质检规则）、lineage（上下游表/血缘边/字段级血缘），可直接据此选表并生成 SQL。`,
     )
     parts.push(
-      `候选资源 candidate_resources 共 ${candidateResources.length} 条，用于诊断命中来源；命中依据为 keywords 最小词邻近匹配与同义词扩展，最终选表与口径以 top_tables[].table 完整本体为准。`,
+      `候选资源 candidate_resources 共 ${candidateResources.length} 条，用于诊断命中来源；命中依据为 keywords 最小词邻近匹配与同义词扩展，最终选表与口径以 top_tables[].table 完整语义规约为准。`,
     )
     if (time) {
       const range = time.range_text ?? [time.start, time.end].filter(Boolean).join("~")
@@ -301,11 +301,11 @@ export function createResolveTools(config?: Record<string, unknown>) {
     defineTool<Record<string, unknown>>({
       name: "data_resolve_metrics",
       description: [
-        "第 1 步（关键词检索本体资源 + Top 表完整本体）：把用户问题拆成最小粒度关键词组 keywords（与可选 question、time），提交 POST /asset-contract/ask-data/search（请求体 {question?, keywords, time?, top_k_tables?, publish_version?}），返回 top_tables（得分 + 完整表本体：字段/指标及 plans_on_table/清洗规则/质检规则/血缘）、candidate_resources 与 warnings。",
+        "第 1 步（关键词检索语义规约资源 + Top 表完整语义规约）：把用户问题拆成最小粒度关键词组 keywords（与可选 question、time），提交 POST /semspec/ask-data/search（请求体 {question?, keywords, time?, top_k_tables?, publish_version?}），返回 top_tables（得分 + 完整表语义规约：字段/指标及 plans_on_table/清洗规则/质检规则/血缘）、candidate_resources 与 warnings。",
         "keywords 生成规则（必须遵守）：keywords 为关键词组数组，每组是最小词数组（每组 1–8 个最小词，最多 16 组）：单业务词如 [\"支付方式\"]、[\"评分\"]；组合业务短语拆成最小词并用邻近匹配，如 有效订单 → [\"有效\",\"订单\"]、客户所在州 → [\"客户\",\"州\"]、订单占比 → [\"订单\",\"占比\"]、下单时间 → [\"下单\",\"时间\"]；剔除时间词（2018下半年、按月等放 time）、泛词（数据/指标/查询/统计/明细/信息/表/字段等）、停用词与纯标点；单字词（如“州”）不能单独成组，必须与同组其他词组合；不要输出 query_slots，也不要输出 assetId。",
         "time 为可选时间条件 {range_text, start, end, grain, basis}：start/end 为 yyyy-MM-dd 且 start<=end，grain ∈ day/month/none；basis 记录时间口径（如“订单下单时间”）。time 不参与关键词匹配，供生成 SQL 时选择时间范围与时间字段。",
         "top_k_tables 取值 1–10（建议 5，缺省 5）；同一轮最多调用 3 次，每次成功检索会覆盖本轮旧 Top 表快照并清空旧校验结论；若结果不符合需求，可调整 keywords/time/question 后重试。",
-        "响应 top_tables[].table 已是完整表本体，可直接用于选表、口径核对与 SQL 生成；metrics[].plans_on_table 是后端返回的该指标在表上的物化物理计划（physical_table/physical_field/formula/time_field/allowed_group_by/materialized_filters/query_applicable_filters/covered_predicate_ids/fallback_table），用于生成 SQL 与判断维度/时间/过滤支持范围。",
+        "响应 top_tables[].table 已是完整表语义规约，可直接用于选表、口径核对与 SQL 生成；metrics[].plans_on_table 是后端返回的该指标在表上的物化物理计划（physical_table/physical_field/formula/time_field/allowed_group_by/materialized_filters/query_applicable_filters/covered_predicate_ids/fallback_table），用于生成 SQL 与判断维度/时间/过滤支持范围。",
         "后续 data_validate_sql：使用 top_tables[].table.metrics 中的标准指标时传 metricAssetIds（且不传 cleaningAssetIds）；自定义指标时传 applicable 的 cleaningAssetIds（来自 top_tables[].table.cleaning_rules）或不传。",
       ].join("\n"),
       parameters: objSchema(
@@ -400,7 +400,7 @@ export function createResolveTools(config?: Record<string, unknown>) {
         const discovered = rememberDiscoveredVersion(exec.agent, state, runtime, responseVersion, requested)
         const publishVersion = typeof discovered === "number" ? discovered : responseVersion
         if (typeof publishVersion !== "number") {
-          throw new ToolFailure(ErrCodes.ONT_BACKEND_ERROR, "POST /asset-contract/ask-data/search 未返回 publish_version")
+          throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, "POST /semspec/ask-data/search 未返回 publish_version")
         }
 
         const topTables = parseTopTables(response.top_tables)

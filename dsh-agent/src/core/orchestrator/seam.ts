@@ -1,10 +1,10 @@
 /** 跨 agent 编排接缝（00 §10，确定性代码，无 LLM）：
- * 发布 → code 任务：ontology.released → 发布 diff 影响分析（entity_anchor 全局检索）→ code 任务包出包入队。
+ * 发布 → code 任务：semspec.released → 发布 diff 影响分析（entity_anchor 全局检索）→ code 任务包出包入队。
  */
 import fs from "node:fs"
 import path from "node:path"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
-import type { OntologyClient, OntologyEntityVO } from "../gateway/client"
+import type { SemspecClient, SemspecEntityVO } from "../gateway/client"
 import { VdsStore } from "../vds/store"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
 import { assertSafeWorkspaceDirectory, assertSafeWorkspaceFile, resolveInsideWorkspace } from "../../shared/workspace-paths"
@@ -25,7 +25,7 @@ export interface CodeTaskItem {
 /** 影响分析：上一发布快照 vs 当前发布的实体 diff × 代码侧锚定。 */
 export async function impactAnalysis(
   store: VdsStore,
-  client: OntologyClient,
+  client: SemspecClient,
   opts: { publishVersion: number; previousPublishVersion?: number; workspaceRoot: string },
 ): Promise<CodeTaskItem[]> {
   const current = await fetchAll(client, opts.publishVersion)
@@ -107,8 +107,8 @@ export function dequeueCodeTasks(root: string): CodeTaskItem[] {
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 
-async function fetchAll(client: OntologyClient, publishVersion: number): Promise<OntologyEntityVO[]> {
-  const out: OntologyEntityVO[] = []
+async function fetchAll(client: SemspecClient, publishVersion: number): Promise<SemspecEntityVO[]> {
+  const out: SemspecEntityVO[] = []
   const limit = 100
   for (let offset = 0; ; offset += limit) {
     const page = await client.publishedAssets({ publishVersion, offset, limit, includePayload: true })

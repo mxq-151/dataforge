@@ -2,8 +2,8 @@
  * data-agent 真实后端端到端联调（默认 skip）：
  * 仅当 DF_REAL_BACKEND=1 且 DATAFORGE_AUTH_TOKEN（或 DF_DOCS_AGENT_TOKEN）存在时执行。
  *
- * 走真实 /api/asset-contract/ask-data/search（askdata-search/v2：query_slots 图谱约束检索 +
- * asset_definitions 命中定义）→ /api/asset-contract/sql/validate（Result 信封）→
+ * 走真实 /api/semspec/ask-data/search（askdata-search/v2：query_slots 图谱约束检索 +
+ * asset_definitions 命中定义）→ /api/semspec/sql/validate（Result 信封）→
  * /api/development/execution/agent/sql（真实 SQL 执行）。
  *
  * 用法：
@@ -193,7 +193,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     expect(q3.data?.unresolved_terms).toBeUndefined()
     expect(String(q3.data?.nextAction)).toContain("data_resolve_metrics")
 
-    const hintCall = lastCall("/asset-contract/ask-data/query-hints")
+    const hintCall = lastCall("/semspec/ask-data/query-hints")
     expect(hintCall.method).toBe("POST")
     expect(hintCall.body).toMatchObject({ keywords, publish_version: PUBLISH_VERSION })
     expect(calls.some(call => call.url.includes("/business-terms"))).toBe(false)
@@ -303,7 +303,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     })
 
     // 真实请求契约：传 question/query_slots/top_k/publish_version（不传 query/keywords，槽位不含 intent）；命中定义随检索响应返回
-    const searchBody = lastCall("/asset-contract/ask-data/search").body as Record<string, unknown>
+    const searchBody = lastCall("/semspec/ask-data/search").body as Record<string, unknown>
     expect(searchBody).toMatchObject({
       publish_version: PUBLISH_VERSION,
       top_k: 10,
@@ -452,7 +452,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     expect(issues.some(issue => issue.code === "CL_DERIVE_MISMATCH")).toBe(true)
     expect(JSON.stringify(issues)).toContain("cln_item_purchase_date_derive")
     // 真实 /sql/validate 以 Result 信封返回；请求体固定 publishVersion/context/strict
-    const validateBody = lastCall("/asset-contract/sql/validate").body as Record<string, unknown>
+    const validateBody = lastCall("/semspec/sql/validate").body as Record<string, unknown>
     expect(validateBody).toMatchObject({
       publishVersion: PUBLISH_VERSION,
       metricAssetIds: ["metric:olist_m10_item_qty"],
@@ -460,7 +460,7 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
       options: { mode: "metric", strict: true, returnPatches: true },
     })
 
-    // 校验失败后保留本轮候选与表本体快照：直接按 issues/patch 修正 SQL 后重新校验（进入第 2 轮）。
+    // 校验失败后保留本轮候选与表语义规约快照：直接按 issues/patch 修正 SQL 后重新校验（进入第 2 轮）。
     const validated = await host.call("data_validate_sql", {
       sql: PASS_SQL,
       metricAssetIds: ["metric:olist_m10_item_qty"],

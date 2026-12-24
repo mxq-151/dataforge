@@ -1,5 +1,5 @@
 /**
- * 本体发布历史页签的纯模型层（知识库 → 发布历史）。
+ * 语义规约发布历史页签的纯模型层（知识库 → 发布历史）。
  *
  * 只放无 React/CSS 依赖的类型配置与派生逻辑，供页签组件与单测共用：
  * - 资源类型清单：模态框按此顺序逐类型读资产、分组展示；
@@ -7,8 +7,8 @@
  * - 类型分组：把逐类型装载结果收成模态框区块（总数 + 截断标记）。
  */
 
-import type { AssetDetailVO, PendingAssetVO, PublishedAssetVO } from '../../api/ontology';
-import { contentOf, leafOf, parentTableId, toRow, type OntologyAssetKind } from '../asset-catalog/ontologyAssetModel';
+import type { AssetDetailVO, PendingAssetVO, PublishedAssetVO } from '../../api/semspec';
+import { contentOf, leafOf, parentTableId, toRow, type SemspecAssetKind } from '../asset-catalog/semspecAssetModel';
 import { parseTableName } from '../../utils/tableConvention';
 
 /** 已发布资源表格按此清单的顺序分类型展示（同时是 /publish/assets 的 entityType 合并串）。 */
@@ -347,7 +347,7 @@ export function diffPublishedAssets(
   return result;
 }
 
-/** 生命周态徽章文案（与数据资产 / 本体资产页签一致）。 */
+/** 生命周态徽章文案（与数据资产 / 语义规约资产页签一致）。 */
 export const PUBLISH_STATE_LABEL: Record<string, string> = {
   published: '已发布',
   deleted: '已删除',
@@ -405,10 +405,10 @@ export const DOMAIN_DETAIL_CAP = 300;
 
 /**
  * 从资产内容（清单 payload 或详情 payload，均兼容 {payload,relations} 信封）读
- * SourceEntity 的本体域声明 payload.businessDomains（数组或逗号分隔串）。
+ * SourceEntity 的语义规约域声明 payload.businessDomains（数组或逗号分隔串）。
  *
  * 这是域归属的第一来源：建表语句 TBLPROPERTIES 声明 business_domains →
- * 元数据同步 → 本体 payload.businessDomains / belongsToBusinessDomain 关系。
+ * 元数据同步 → 语义规约 payload.businessDomains / belongsToBusinessDomain 关系。
  * 读不到（未声明）返回空数组，调用方回落表名规范解析。
  */
 export function declaredDomainsOf(content?: unknown): string[] {
@@ -430,7 +430,7 @@ export function declaredDomainsOf(content?: unknown): string[] {
 
 /**
  * 单资产 → 业务域码列表（一表可属多域）：
- * - 库表：优先本体域声明（payload.businessDomains，来自建表语句 business_domains 声明），
+ * - 库表：优先语义规约域声明（payload.businessDomains，来自建表语句 business_domains 声明），
  *   未声明时回落表名规范解析（`{分层}_{域}_{实体}_{周期}`，第 2 段即域）；
  * - 指标/清洗/质检：关系字段引用 → 父表 → 表名解析，payload.sourceTable 兜底（toRow 内部实现）；
  * - 解析不出返回空数组（未分类）。
@@ -450,7 +450,7 @@ export function resolveDomainsFor(
     const parsed = parseTableName(leafOf(assetId)).domainCode;
     return parsed ? [parsed] : [];
   }
-  const kind: OntologyAssetKind | null =
+  const kind: SemspecAssetKind | null =
     entityType === 'Metric'
       ? 'metric'
       : entityType === 'QualityRule'

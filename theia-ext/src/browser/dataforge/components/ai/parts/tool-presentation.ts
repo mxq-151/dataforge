@@ -27,8 +27,8 @@ const TOOL_TITLES: Record<string, string> = {
   'ddl-write': '写入 DDL',
   'docs-design-validate': '校验设计模型',
   'docs-discover-context': '检索业务资源',
-  'docs-ontology-infer': '本体关系推理',
-  'docs-ontology-relations': '查询本体关系',
+  'docs-semspec-infer': '语义规约关系推理',
+  'docs-semspec-relations': '查询语义规约关系',
   'docs-read': '读取文档',
   'docs-submit': '提交阶段结果',
   'docs-validate': '校验文档',
@@ -54,29 +54,29 @@ const TOOL_TITLES: Record<string, string> = {
 
   // data-agent 实际 wire 名称（下划线，与 df-data-mode 工具注册一致）
   data_resolve_metrics: '检索指标与清洗规则',
-  data_search_ontology: '检索本体资源',
+  data_search_semspec: '检索语义规约资源',
   data_normalize_semantics: '语义归一',
   data_recommend_sources: '来源推荐',
   data_semantic_package: '最小语义包',
   data_clarification: '澄清问题',
-  data_reason_ontology: '本体推理',
+  data_reason_semspec: '语义规约推理',
   data_query_graph: '图查询核查',
   data_check_metric_support: '指标来源核查',
   data_validate_sql: '校验 SQL',
   data_run_sql: '执行 SQL',
 
   'onto-load-existing': '加载已有模型',
-  'onto-search-resources': '检索本体资源',
-  'onto-infer': '本体关系推理',
+  'onto-search-resources': '检索语义规约资源',
+  'onto-infer': '语义规约关系推理',
   'onto-stage-plan': '规划建模阶段',
   'onto-stage-context': '获取阶段上下文',
-  'onto-merge-model': '合并本体模型',
-  'onto-check-model': '校验本体模型',
+  'onto-merge-model': '合并语义规约模型',
+  'onto-check-model': '校验语义规约模型',
 
-  df_ontology_snapshot: '获取本体快照',
-  df_ontology_validate: '校验本体模型',
-  df_submit_ontology_spec: '提交本体模型',
-  df_push_drafts: '回写本体草稿'
+  df_semspec_snapshot: '获取语义规约快照',
+  df_semspec_validate: '校验语义规约模型',
+  df_submit_semspec_spec: '提交语义规约模型',
+  df_push_drafts: '回写语义规约草稿'
 };
 
 const AGENT_LABELS: Record<string, string> = {

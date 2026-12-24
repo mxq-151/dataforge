@@ -2,7 +2,7 @@
  * 放大 limit 不会多拿数据。这里验证全量翻页、末页判定与按 id 分批取全。
  */
 import { describe, expect, it } from "vitest"
-import { OntologyClient } from "../../src/core/gateway/client"
+import { SemspecClient } from "../../src/core/gateway/client"
 
 interface PageCall {
   assetIds?: string
@@ -15,7 +15,7 @@ interface PageCall {
 /** 按 offset/limit 切片的假后端：records 全量数据，total 可控（缺省时不下发 total）。 */
 function makeClient(records: Array<Record<string, unknown>>, opts: { total?: boolean; pageCap?: number } = {}) {
   const calls: PageCall[] = []
-  const client = new OntologyClient({
+  const client = new SemspecClient({
     apiHost: "http://fake",
     fetchImpl: (async (url: string | URL) => {
       const u = new URL(String(url))
@@ -115,7 +115,7 @@ describe("publishedAll 翻页拉全量", () => {
   it("整页都重复（后端忽略 offset）→ 明确报错，不静默当成已取全", async () => {
     const rows = fieldRows(100, "t")
     let served = 0
-    const client = new OntologyClient({
+    const client = new SemspecClient({
       apiHost: "http://fake",
       fetchImpl: (async () => {
         served += 1
@@ -126,14 +126,14 @@ describe("publishedAll 翻页拉全量", () => {
       }) as typeof fetch,
     })
     await expect(client.publishedAll({ entityType: "SourceField" })).rejects.toMatchObject({
-      code: "ONT_BACKEND_ERROR",
+      code: "SEMSPEC_BACKEND_ERROR",
       message: expect.stringContaining("无进展"),
     })
   })
 
-  it("翻页中途后端失败 → 抛 ONT_BACKEND_ERROR（不吞成空字段）", async () => {
+  it("翻页中途后端失败 → 抛 SEMSPEC_BACKEND_ERROR（不吞成空字段）", async () => {
     let served = 0
-    const client = new OntologyClient({
+    const client = new SemspecClient({
       apiHost: "http://fake",
       fetchImpl: (async () => {
         served += 1
@@ -146,7 +146,7 @@ describe("publishedAll 翻页拉全量", () => {
         return new Response(JSON.stringify({ code: 500, message: "内部错误" }), { status: 500 })
       }) as typeof fetch,
     })
-    await expect(client.publishedAll({ entityType: "SourceField" })).rejects.toMatchObject({ code: "ONT_BACKEND_ERROR" })
+    await expect(client.publishedAll({ entityType: "SourceField" })).rejects.toMatchObject({ code: "SEMSPEC_BACKEND_ERROR" })
   })
 })
 

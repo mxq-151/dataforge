@@ -1,4 +1,4 @@
-/** SQL 本体守卫结果契约：validate / 409 issues 解析 / 面板展示口径。 */
+/** SQL 语义规约守卫结果契约：validate / 409 issues 解析 / 面板展示口径。 */
 import { after, before, beforeEach, describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 
@@ -7,8 +7,8 @@ const PROBE = '/api/system/auth/info';
 let calls: Array<{ url: string; init: RequestInit }> = [];
 let responder: (url: string) => unknown;
 
-let sqlOntology: typeof import('../src/browser/dataforge/api/sqlOntology');
-let ontology: typeof import('../src/browser/dataforge/api/ontology').ontologyApi;
+let sqlSemspec: typeof import('../src/browser/dataforge/api/sqlSemspec');
+let semspec: typeof import('../src/browser/dataforge/api/semspec').semspecApi;
 
 const storage = new Map<string, string>();
 const localStorageStub = {
@@ -20,7 +20,7 @@ const localStorageStub = {
   get length() { return storage.size; }
 };
 
-describe('sql ontology contracts', () => {
+describe('sql semspec contracts', () => {
   const originalFetch = globalThis.fetch;
   const originalWindow = (globalThis as Record<string, unknown>).window;
 
@@ -40,8 +40,8 @@ describe('sql ontology contracts', () => {
       clearTimeout,
       location: { search: '' }
     };
-    sqlOntology = await import('../src/browser/dataforge/api/sqlOntology');
-    ontology = (await import('../src/browser/dataforge/api/ontology')).ontologyApi;
+    sqlSemspec = await import('../src/browser/dataforge/api/sqlSemspec');
+    semspec = (await import('../src/browser/dataforge/api/semspec')).semspecApi;
   });
 
   after(() => {
@@ -71,7 +71,7 @@ describe('sql ontology contracts', () => {
           severity: 'error',
           rule: 'R1',
           statementIndex: 0,
-          message: 'orders 与 sellers 在本体中没有关系路径',
+          message: 'orders 与 sellers 在语义规约中没有关系路径',
           suggestion: '改走 orders.customer_id → customers.id',
           sqlSnippet: 'join sellers s on s.seller_id = o.seller_id',
           assetIds: ['bentity:orders', 'bentity:sellers'],
@@ -87,14 +87,14 @@ describe('sql ontology contracts', () => {
       }
     });
 
-    const result = await sqlOntology.sqlOntologyApi.validateSql({
+    const result = await sqlSemspec.sqlSemspecApi.validateSql({
       sql: 'select * from orders o join sellers s on s.seller_id = o.seller_id',
       datasource: 'dw_hive_prod',
       datasourceId: 7,
       publishVersion: 42
     });
 
-    assert.equal(last().url, `${HOST}/api/asset-contract/sql/validate`);
+    assert.equal(last().url, `${HOST}/api/semspec/sql/validate`);
     assert.equal(last().init.method, 'POST');
     assert.deepEqual(body(), {
       sql: 'select * from orders o join sellers s on s.seller_id = o.seller_id',
@@ -110,15 +110,15 @@ describe('sql ontology contracts', () => {
   });
 
   test('缺少字段的 data 按“未通过/未解析”兜底，不把缺失当通过', async () => {
-    const normalized = sqlOntology.normalizeSqlOntologyValidation({});
+    const normalized = sqlSemspec.normalizeSqlSemspecValidation({});
     assert.equal(normalized.ok, false);
     assert.equal(normalized.parseable, false);
     assert.equal(normalized.publishVersion, null);
     assert.deepEqual(normalized.issues, []);
     // mode 缺省按 enforce 保守兜底（不做任何推断）。
     assert.equal(normalized.mode, 'enforce');
-    assert.equal(sqlOntology.resolveGuardMode(normalized), 'enforce');
-    const dirty = sqlOntology.normalizeSqlOntologyValidation({
+    assert.equal(sqlSemspec.resolveGuardMode(normalized), 'enforce');
+    const dirty = sqlSemspec.normalizeSqlSemspecValidation({
       ok: true,
       mode: 'observe',
       issues: [{ code: 'R2_ENUM_INVALID', severity: 'ERROR', message: '枚举非法' }, { message: '缺 code 的脏数据' }]
@@ -126,25 +126,25 @@ describe('sql ontology contracts', () => {
     assert.equal(dirty.issues.length, 1);
     assert.equal(dirty.issues[0]?.severity, 'error');
     assert.equal(dirty.mode, 'observe');
-    assert.equal(sqlOntology.normalizeSqlOntologyValidation({ mode: 'bogus' }).mode, 'enforce');
+    assert.equal(sqlSemspec.normalizeSqlSemspecValidation({ mode: 'bogus' }).mode, 'enforce');
   });
 
   test('409 拒绝载荷可从 ApiResponse / ApiError.data / data 三种入参提取', async () => {
     const payload = {
-      errorCode: 'E_SQL_ONTOLOGY_BLOCKED',
+      errorCode: 'E_SQL_SEMSPEC_BLOCKED',
       issues: [{ code: 'R1_JOIN_PAIR_MISMATCH', severity: 'error', statementIndex: 1, message: 'join 列对不匹配' }],
       executionId: 'exec_9',
       publishVersion: 42,
       datasource: 'dw_hive_prod',
       statementCount: 2
     };
-    const fromResponse = sqlOntology.extractSqlOntologyBlocked({ code: 409, message: '拒绝', data: payload });
-    assert.equal(fromResponse?.errorCode, 'E_SQL_ONTOLOGY_BLOCKED');
+    const fromResponse = sqlSemspec.extractSqlSemspecBlocked({ code: 409, message: '拒绝', data: payload });
+    assert.equal(fromResponse?.errorCode, 'E_SQL_SEMSPEC_BLOCKED');
     assert.equal(fromResponse?.issues[0]?.statementIndex, 1);
     assert.equal(fromResponse?.executionId, 'exec_9');
     assert.equal(fromResponse?.statementCount, 2);
-    assert.equal(sqlOntology.extractSqlOntologyBlocked(payload)?.publishVersion, 42);
-    assert.equal(sqlOntology.extractSqlOntologyBlocked({ code: 500, message: '失败', data: null }), null);
+    assert.equal(sqlSemspec.extractSqlSemspecBlocked(payload)?.publishVersion, 42);
+    assert.equal(sqlSemspec.extractSqlSemspecBlocked({ code: 500, message: '失败', data: null }), null);
   });
 
   test('资产详情按 assetId 集合走 /assets/published 且钉 publishVersion', async () => {
@@ -157,20 +157,20 @@ describe('sql ontology contracts', () => {
         records: [{ assetId: 'bentity:orders', entityType: 'BusinessEntity', assetVersion: 3, payload: { payload: { name: 'orders' }, relations: {} } }]
       }
     });
-    const result = await ontology.listPublishedAssetsByIds({
+    const result = await semspec.listPublishedAssetsByIds({
       assetIds: ['bentity:orders'],
       publishVersion: 42
     });
     assert.equal(
       last().url,
-      `${HOST}/api/asset-contract/assets/published?assetIds=bentity%3Aorders&limit=100&publishVersion=42&includePayload=true`
+      `${HOST}/api/semspec/assets/published?assetIds=bentity%3Aorders&limit=100&publishVersion=42&includePayload=true`
     );
     assert.equal(result.data.assets[0]?.assetId, 'bentity:orders');
     assert.equal(result.meta, undefined);
   });
 });
 
-describe('sql ontology display', () => {
+describe('sql semspec display', () => {
   const baseIssue = {
     code: 'R1_NO_RELATION_PATH',
     severity: 'error' as const,
@@ -190,7 +190,7 @@ describe('sql ontology display', () => {
   };
 
   test('按语句分组，未标注 statementIndex 归到第 1 条', () => {
-    const groups = sqlOntology.groupIssuesByStatement([
+    const groups = sqlSemspec.groupIssuesByStatement([
       { ...baseIssue, statementIndex: 1 },
       { ...baseIssue },
       { ...baseIssue, statementIndex: 0 }
@@ -200,20 +200,20 @@ describe('sql ontology display', () => {
   });
 
   test('enforce 下 error 阻断；observe 观察期降级为黄色建议且不禁用执行', () => {
-    const enforce = sqlOntology.summarizeSqlOntology({ validation });
+    const enforce = sqlSemspec.summarizeSqlSemspec({ validation });
     assert.equal(enforce.blocked, true);
     assert.equal(enforce.errorCount, 2);
     assert.equal(enforce.warningCount, 1);
 
     // mode 只消费后端显式回传的 data.mode；ok=true 不再反推 observe。
-    const observe = sqlOntology.summarizeSqlOntology({
+    const observe = sqlSemspec.summarizeSqlSemspec({
       validation: { ...validation, ok: true, mode: 'observe' }
     });
     assert.equal(observe.blocked, false);
     assert.equal(observe.observe, true);
-    assert.equal(sqlOntology.displaySeverity(baseIssue, 'observe'), 'warning');
+    assert.equal(sqlSemspec.displaySeverity(baseIssue, 'observe'), 'warning');
 
-    const noMode = sqlOntology.summarizeSqlOntology({
+    const noMode = sqlSemspec.summarizeSqlSemspec({
       validation: { ...validation, ok: true, mode: 'enforce' }
     });
     assert.equal(noMode.observe, false);
@@ -221,57 +221,57 @@ describe('sql ontology display', () => {
   });
 
   test('总开关关闭 / 无发布基线 / stale 的提示口径', () => {
-    const disabled = sqlOntology.summarizeSqlOntology({
+    const disabled = sqlSemspec.summarizeSqlSemspec({
       validation: { ...validation, ok: true, issues: [], mode: 'off' }
     });
     assert.equal(disabled.blocked, false);
     assert.equal(disabled.guardDisabled, true);
     assert.match(disabled.title, /未启用/);
 
-    const noBaseline = sqlOntology.summarizeSqlOntology({
+    const noBaseline = sqlSemspec.summarizeSqlSemspec({
       validation: { ...validation, ok: true, issues: [], publishVersion: null },
       meta: { warnings: [{ code: 'E_NO_BASELINE', message: '无基线' }] }
     });
     assert.equal(noBaseline.noBaseline, true);
     assert.equal(noBaseline.blocked, false);
-    assert.match(noBaseline.title, /尚未发布本体/);
+    assert.match(noBaseline.title, /尚未发布语义规约/);
 
     assert.equal(
-      sqlOntology.staleVersionNotice({ publishVersion: 42, currentPublishVersion: 45, stale: true }),
-      '本体已发布新版本（42 → 45），本次校验基于 42 版'
+      sqlSemspec.staleVersionNotice({ publishVersion: 42, currentPublishVersion: 45, stale: true }),
+      '语义规约已发布新版本（42 → 45），本次校验基于 42 版'
     );
-    assert.equal(sqlOntology.staleVersionNotice({ publishVersion: 42, currentPublishVersion: 42 }), null);
+    assert.equal(sqlSemspec.staleVersionNotice({ publishVersion: 42, currentPublishVersion: 42 }), null);
   });
 
-  test('语法问题与本体问题分层标注', () => {
-    assert.equal(sqlOntology.issueLayer({ code: 'W_PARSE_FAILED', severity: 'warning', message: '' }), 'syntax');
-    assert.equal(sqlOntology.issueLayer({ code: 'R0_GUARD_UNAVAILABLE', severity: 'error', message: '' }), 'syntax');
-    assert.equal(sqlOntology.issueLayer({ code: 'R3_OPTIONAL_FK_INNER_JOIN', severity: 'warning', message: '' }), 'ontology');
-    assert.equal(sqlOntology.layerLabel('syntax'), '语法解析');
-    assert.equal(sqlOntology.layerLabel('ontology'), '本体语义');
+  test('语法问题与语义规约问题分层标注', () => {
+    assert.equal(sqlSemspec.issueLayer({ code: 'W_PARSE_FAILED', severity: 'warning', message: '' }), 'syntax');
+    assert.equal(sqlSemspec.issueLayer({ code: 'R0_GUARD_UNAVAILABLE', severity: 'error', message: '' }), 'syntax');
+    assert.equal(sqlSemspec.issueLayer({ code: 'R3_OPTIONAL_FK_INNER_JOIN', severity: 'warning', message: '' }), 'semspec');
+    assert.equal(sqlSemspec.layerLabel('syntax'), '语法解析');
+    assert.equal(sqlSemspec.layerLabel('semspec'), '语义规约');
   });
 
   test('写场景判定：整段脚本含写语句即写（含 WITH ... INSERT），注释/字符串不误判', () => {
-    assert.equal(sqlOntology.isWriteSql('select * from orders'), false);
-    assert.equal(sqlOntology.isWriteSql('  -- insert into t\n select 1'), false);
-    assert.equal(sqlOntology.isWriteSql("select 'delete from t' as x"), false);
-    assert.equal(sqlOntology.isWriteSql('insert overwrite table t select 1'), true);
-    assert.equal(sqlOntology.isWriteSql('update t set a = 1'), true);
-    assert.equal(sqlOntology.isWriteSql('delete from t where id = 1'), true);
-    assert.equal(sqlOntology.isWriteSql('create table t as select 1'), true);
-    assert.equal(sqlOntology.isWriteSql('with x as (select 1) insert into t select * from x'), true);
-    assert.equal(sqlOntology.isWriteSql('select 1; drop table t'), true);
+    assert.equal(sqlSemspec.isWriteSql('select * from orders'), false);
+    assert.equal(sqlSemspec.isWriteSql('  -- insert into t\n select 1'), false);
+    assert.equal(sqlSemspec.isWriteSql("select 'delete from t' as x"), false);
+    assert.equal(sqlSemspec.isWriteSql('insert overwrite table t select 1'), true);
+    assert.equal(sqlSemspec.isWriteSql('update t set a = 1'), true);
+    assert.equal(sqlSemspec.isWriteSql('delete from t where id = 1'), true);
+    assert.equal(sqlSemspec.isWriteSql('create table t as select 1'), true);
+    assert.equal(sqlSemspec.isWriteSql('with x as (select 1) insert into t select * from x'), true);
+    assert.equal(sqlSemspec.isWriteSql('select 1; drop table t'), true);
   });
 
   test('写场景跳过标记：兼容 guard 对象与布尔别名，文案与“校验通过”区分', () => {
-    const fromGuard = sqlOntology.extractSqlGuardSkip({ guard: { status: 'skipped', reason: 'write', statementIndexes: [0, 1] } });
+    const fromGuard = sqlSemspec.extractSqlGuardSkip({ guard: { status: 'skipped', reason: 'write', statementIndexes: [0, 1] } });
     assert.equal(fromGuard?.reason, 'write');
     assert.deepEqual(fromGuard?.statementIndexes, [0, 1]);
-    assert.equal(sqlOntology.extractSqlGuardSkip({ sqlOntologySkipped: true })?.reason, 'write');
-    assert.equal(sqlOntology.extractSqlGuardSkip({ ontologyGuard: { skipped: true } })?.reason, 'write');
-    assert.equal(sqlOntology.extractSqlGuardSkip({ success: true }), null);
-    assert.match(sqlOntology.guardSkipLabel(fromGuard), /Ranger/);
-    assert.match(sqlOntology.guardSkipLabel(fromGuard), /第 1、2 条/);
-    assert.doesNotMatch(sqlOntology.guardSkipLabel(fromGuard), /通过/);
+    assert.equal(sqlSemspec.extractSqlGuardSkip({ sqlSemspecSkipped: true })?.reason, 'write');
+    assert.equal(sqlSemspec.extractSqlGuardSkip({ semspecGuard: { skipped: true } })?.reason, 'write');
+    assert.equal(sqlSemspec.extractSqlGuardSkip({ success: true }), null);
+    assert.match(sqlSemspec.guardSkipLabel(fromGuard), /Ranger/);
+    assert.match(sqlSemspec.guardSkipLabel(fromGuard), /第 1、2 条/);
+    assert.doesNotMatch(sqlSemspec.guardSkipLabel(fromGuard), /通过/);
   });
 });

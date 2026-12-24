@@ -14,7 +14,7 @@ export interface EntityAnchorRecord {
   entityType: string
   artifact: string
   blockId: string
-  ontologyVersion?: number
+  semspecVersion?: number
   schemaVersion?: string
   stale?: boolean
 }
@@ -176,7 +176,7 @@ export class SqliteIndexStore implements IndexStore {
         entity_type TEXT NOT NULL,
         artifact TEXT NOT NULL,
         block_id TEXT NOT NULL,
-        ontology_version INTEGER,
+        semspec_version INTEGER,
         schema_version TEXT,
         stale INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (entity_id, artifact, block_id)
@@ -204,12 +204,12 @@ export class SqliteIndexStore implements IndexStore {
   replaceAnchors(artifact: string, anchors: EntityAnchorRecord[]): void {
     const del = this.db.prepare("DELETE FROM anchors WHERE artifact = ?")
     const ins = this.db.prepare(
-      "INSERT OR REPLACE INTO anchors (entity_id, entity_type, artifact, block_id, ontology_version, schema_version, stale) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO anchors (entity_id, entity_type, artifact, block_id, semspec_version, schema_version, stale) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     this.db.exec("BEGIN")
     try {
       del.run(artifact)
-      for (const a of anchors) ins.run(a.entityId, a.entityType, a.artifact, a.blockId, a.ontologyVersion ?? null, a.schemaVersion ?? null, a.stale ? 1 : 0)
+      for (const a of anchors) ins.run(a.entityId, a.entityType, a.artifact, a.blockId, a.semspecVersion ?? null, a.schemaVersion ?? null, a.stale ? 1 : 0)
       this.db.exec("COMMIT")
     } catch (error) {
       this.db.exec("ROLLBACK")
@@ -226,7 +226,7 @@ export class SqliteIndexStore implements IndexStore {
       entityType: String(row.entity_type),
       artifact: String(row.artifact),
       blockId: String(row.block_id),
-      ontologyVersion: row.ontology_version === null ? undefined : Number(row.ontology_version),
+      semspecVersion: row.semspec_version === null ? undefined : Number(row.semspec_version),
       schemaVersion: row.schema_version === null ? undefined : String(row.schema_version),
       stale: Number(row.stale) === 1,
     }))

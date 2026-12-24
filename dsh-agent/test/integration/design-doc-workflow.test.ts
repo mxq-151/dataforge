@@ -5,7 +5,7 @@ import nodeHttp from "node:http"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { createHost, type TestHost } from "../support/host"
 import { apply as applyVds } from "../../src/plugins/df-vds"
-import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
+import { apply as applyGateway } from "../../src/plugins/df-semspec-gateway"
 import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyDocs } from "../../src/plugins/df-docs-mode"
 import { emptyDesignDocModel, loadVerifiedDesignDocModel, normalizeDesignDocModel, sha256Text, writeDesignDocModel } from "../../src/core/design-doc-model/store"
@@ -38,18 +38,18 @@ beforeAll(async () => {
   process.env.DF_SQL_RULE_RECEIPT_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "df-receipt-state-"))
   parseRequests = []
   parseResponder = body => ({
-    parserVersion: "sql-ontology-v1",
+    parserVersion: "sql-semspec-v1",
     catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
     items: [readyCandidate(String(body.code ?? "unknown"), String(body.entityType ?? "Metric"))],
     unmapped: [], diagnostics: [], stats: {},
   })
   parseServer = nodeHttp.createServer((req, res) => {
-    if (req.url === "/api/asset-contract/ask-data/canonical-fields" && req.method === "GET") {
+    if (req.url === "/api/semspec/ask-data/canonical-fields" && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "application/json" })
       res.end(JSON.stringify(canonicalFieldsResponse))
       return
     }
-    if (req.url !== "/api/asset-contract/sql/parse" || req.method !== "POST") {
+    if (req.url !== "/api/semspec/sql/parse" || req.method !== "POST") {
       res.writeHead(404).end(JSON.stringify({ code: 404, message: "not found" }))
       return
     }
@@ -140,7 +140,7 @@ const quality: DesignDocItem = {
 beforeEach(async () => {
   if (!parseServer) {
     parseServer = nodeHttp.createServer((req, res) => {
-      if (req.url === "/api/asset-contract/ask-data/canonical-fields" && req.method === "GET") {
+      if (req.url === "/api/semspec/ask-data/canonical-fields" && req.method === "GET") {
         res.writeHead(200, { "Content-Type": "application/json" })
         res.end(JSON.stringify(canonicalFieldsResponse))
         return
@@ -173,7 +173,7 @@ afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
   parseRequests.length = 0
   parseResponder = body => ({
-    parserVersion: "sql-ontology-v1",
+    parserVersion: "sql-semspec-v1",
     catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
     items: [readyCandidate(String(body.code ?? "unknown"), String(body.entityType ?? "Metric"))],
     unmapped: [], diagnostics: [], stats: {},
@@ -385,7 +385,7 @@ describe("docs 新协议 design-doc 闭环", () => {
     const beforeModel = fs.readFileSync(modelPath, "utf8")
 
     parseResponder = () => ({
-      parserVersion: "sql-ontology-v1",
+      parserVersion: "sql-semspec-v1",
       catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
       items: [{ ...readyCandidate("olist_m01_gmv", "Metric"), status: "NEEDS_INPUT", requiredInputs: [{ path: "additivity", reason: "additivity 必填" }] }],
       unmapped: [], diagnostics: [], stats: {},
@@ -400,7 +400,7 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(fs.readFileSync(modelPath, "utf8")).toBe(beforeModel)
 
     parseResponder = body => ({
-      parserVersion: "sql-ontology-v1",
+      parserVersion: "sql-semspec-v1",
       catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
       items: [readyCandidate(String(body.code), String(body.entityType))],
       unmapped: [], diagnostics: [], stats: {},
@@ -420,7 +420,7 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(parseRequests.length, "未变化且回执有效时应复用").toBe(callsAfterAccepted)
 
     parseResponder = () => ({
-      parserVersion: "sql-ontology-v1",
+      parserVersion: "sql-semspec-v1",
       catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
       items: [], unmapped: [], diagnostics: [{ code: "SQL_PARSE_ERROR", severity: "error", message: "模拟解析失败" }], stats: {},
     })
@@ -432,7 +432,7 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(tampered.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
 
     parseResponder = body => ({
-      parserVersion: "sql-ontology-v1",
+      parserVersion: "sql-semspec-v1",
       catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
       items: [readyCandidate(String(body.code), String(body.entityType))],
       unmapped: [], diagnostics: [], stats: {},
@@ -465,7 +465,7 @@ describe("docs 新协议 design-doc 闭环", () => {
       candidate: { entityType: "Metric", code: "olist_m01_gmv", status: "READY" },
     }
     parseResponder = body => ({
-      parserVersion: "sql-ontology-v1",
+      parserVersion: "sql-semspec-v1",
       catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
       items: [{ ...readyCandidate(String(body.code), String(body.entityType)), status: "NEEDS_INPUT" }],
       unmapped: [], diagnostics: [], stats: {},
@@ -478,7 +478,7 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(forgedNew.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
 
     parseResponder = body => ({
-      parserVersion: "sql-ontology-v1",
+      parserVersion: "sql-semspec-v1",
       catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
       items: [readyCandidate(String(body.code), String(body.entityType))],
       unmapped: [], diagnostics: [], stats: {},
@@ -489,7 +489,7 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(accepted.data.ok).toBe(true)
     const stored = JSON.parse(fs.readFileSync(modelPath, "utf8"))
     const genuineReceipt = stored.indicators[0].extra.sqlRuleValidation
-    expect(genuineReceipt.parserVersion).toBe("sql-ontology-v1")
+    expect(genuineReceipt.parserVersion).toBe("sql-semspec-v1")
 
     parseRequests.length = 0
     const replayForged = await host.call("docs_designDoc", {

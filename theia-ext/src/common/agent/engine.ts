@@ -77,9 +77,9 @@ export interface PromptInput {
   taskProfile?: string;
   /** coded agent ID（docs-agent / data-agent 等） */
   agent?: string;
-  /** 可选：固定本轮 data-agent 使用的已发布本体版本（A/B 实验/复现）。 */
+  /** 可选：固定本轮 data-agent 使用的已发布语义规约版本（A/B 实验/复现）。 */
   publishVersion?: number;
-  /** 仅用于受控 A/B 评测；缺省为普通完整本体能力。 */
+  /** 仅用于受控 A/B 评测；缺省为普通完整语义规约能力。 */
   experimentArm?: 'schema_only';
   /**
    * 数据探索模块数据源选择框当前选中项。

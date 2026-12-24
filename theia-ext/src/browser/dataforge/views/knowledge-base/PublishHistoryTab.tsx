@@ -3,31 +3,31 @@
  *
  * ── 数据来源 ────────────────────────────────────────────────
  * - 两个页签：「待发布」与「已发布」，资源明细都用普通表格内联展示，不再使用模态框；
- * - 待发布：GET /api/asset-contract/releases/pending，只包含已审批但尚未进入发布版的新增/修改；
- * - 预检：GET /api/asset-contract/releases/precheck，完整展示 violations，不通过禁止直接发布；
- * - 已发布：GET /api/asset-contract/releases（倒序，取最近 N 个发布版）供版本下拉，
- *   所选版本的资源经 GET /api/asset-contract/releases/assets 装载（多类型逗号合并一次请求，
+ * - 待发布：GET /api/semspec/releases/pending，只包含已审批但尚未进入发布版的新增/修改；
+ * - 预检：GET /api/semspec/releases/precheck，完整展示 violations，不通过禁止直接发布；
+ * - 已发布：GET /api/semspec/releases（倒序，取最近 N 个发布版）供版本下拉，
+ *   所选版本的资源经 GET /api/semspec/releases/assets 装载（多类型逗号合并一次请求，
  *   offset 分页累加）；两种查看模式——
  *   全量：所选版本的全部资源；
  *   增量：所选版本相对上一发布版的变更（assetId 新出现=新增，contentHash 变化=修改，
  *   前端 diffPublishedAssets 纯函数计算，首个发布版全部视为新增）；
- * - 点右上角「全局发布」把已审批工作区固化为不可变发布版（POST /api/asset-contract/releases），
+ * - 点右上角「全局发布」把已审批工作区固化为不可变发布版（POST /api/semspec/releases），
  *   发布后自动刷新待发布增量与版本历史；门禁拒绝（业务码 409）时原样展示违规原因；
  * - 除发布动作外，本页签对资产只读。
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AlertCircle, History, RotateCw, UploadCloud } from 'lucide-react';
-import { ontologyApi } from '../../api/ontology';
+import { semspecApi } from '../../api/semspec';
 import type {
   PublishedAssetVO,
   PublishPendingVO,
   PublishPrecheckVO,
   PublishVersionVO,
   PublishViolation
-} from '../../api/ontology';
+} from '../../api/semspec';
 import { ApiError } from '../../api';
-import { collectPublishedAssets } from '../asset-catalog/ontologyAssetModel';
+import { collectPublishedAssets } from '../asset-catalog/semspecAssetModel';
 import {
   buildDeltaSections,
   buildPendingSections,
@@ -122,7 +122,7 @@ const PublishHistoryTab: React.FC = () => {
     setPendingLoading(true);
     setPendingError(null);
     try {
-      const res = await ontologyApi.getPublishPending();
+      const res = await semspecApi.getPublishPending();
       if (res.code !== 200 || !res.data) {
         throw new Error(`HTTP ${res.code}`);
       }
@@ -142,7 +142,7 @@ const PublishHistoryTab: React.FC = () => {
     setLoading(true);
     setErrorMessage(null);
     try {
-      const res = await ontologyApi.listPublishVersions(PUBLISH_VERSION_LIMIT);
+      const res = await semspecApi.listPublishVersions(PUBLISH_VERSION_LIMIT);
       if (res.code !== 200 || !res.data) {
         throw new Error(`发布历史读取失败: HTTP ${res.code}`);
       }
@@ -159,7 +159,7 @@ const PublishHistoryTab: React.FC = () => {
       console.error('发布历史读取失败:', error);
       const message =
         error instanceof Error && /E_PUBLISH_VERSION_NOT_FOUND|尚无发布版本/.test(error.message)
-          ? '本体还没有发布版本：点右上角「发布本体」固化当前工作区，这里才会出现发布记录'
+          ? '语义规约还没有发布版本：点右上角「发布语义规约」固化当前工作区，这里才会出现发布记录'
           : `发布历史读取失败：${error instanceof Error ? error.message : '后端不可达或未授权'}`;
       setErrorMessage(message);
       setVersions([]);
@@ -172,7 +172,7 @@ const PublishHistoryTab: React.FC = () => {
     setPrecheckLoading(true);
     setPrecheckError(null);
     try {
-      const res = await ontologyApi.getPublishPrecheck();
+      const res = await semspecApi.getPublishPrecheck();
       setPrecheck(res.data);
     } catch (error) {
       setPrecheck(null);
@@ -184,7 +184,7 @@ const PublishHistoryTab: React.FC = () => {
 
   const loadCurrent = useCallback(async () => {
     try {
-      const res = await ontologyApi.getPublishCurrent();
+      const res = await semspecApi.getPublishCurrent();
       setCurrentVersion(res.data ?? null);
     } catch (error) {
       if (!(error instanceof ApiError && error.code === 404)) {
@@ -214,7 +214,7 @@ const PublishHistoryTab: React.FC = () => {
     }));
     try {
       const result = await collectPublishedAssets<PublishedAssetVO>(async (offset, limit) => {
-        const res = await ontologyApi.listPublishedAssets({
+        const res = await semspecApi.listPublishedAssets({
           entityType: RESOURCE_TYPES.map(type => type.entityType).join(','),
           publishVersion,
           offset,
@@ -286,7 +286,7 @@ const PublishHistoryTab: React.FC = () => {
   }, [selectedVersion, previousVersionOf, loadVersionResources]);
 
   /**
-   * 发布本体：把当前工作区固化成不可变发布版，发布成功后重建待发布增量与版本历史。
+   * 发布语义规约：把当前工作区固化成不可变发布版，发布成功后重建待发布增量与版本历史。
    *
    * 门禁拒绝时后端返回业务码 409，违规列表在 ApiError.data，原样展示，不做成功兜底。
    */
@@ -299,7 +299,7 @@ const PublishHistoryTab: React.FC = () => {
     setPublishNotice(null);
     setGateViolations([]);
     try {
-      const res = await ontologyApi.publish();
+      const res = await semspecApi.publish();
       const vo = res.data;
       if (res.code !== 200 || !vo) {
         setPublishNotice({ kind: 'error', text: `发布失败: HTTP ${res.code}` });
@@ -348,7 +348,7 @@ const PublishHistoryTab: React.FC = () => {
     setProjectionBusy(true);
     setPublishNotice(null);
     try {
-      const res = await ontologyApi.retryProjection(version);
+      const res = await semspecApi.retryProjection(version);
       const failure = projectionFailure(res.data);
       setPublishNotice(failure
         ? { kind: 'error', text: `v${version} 投影失败：${failure}；数据库发布仍保留，可修复后重试` }
@@ -527,7 +527,7 @@ const PublishHistoryTab: React.FC = () => {
       return <div className="publish-history__empty">发布历史装载中...</div>;
     }
     if (versions.length === 0) {
-      return <div className="publish-history__empty">还没有发布记录：发布本体后这里会记录每次发布</div>;
+      return <div className="publish-history__empty">还没有发布记录：发布语义规约后这里会记录每次发布</div>;
     }
     const rows = resourceMode === 'full' ? fullRows : deltaRows;
     return (
@@ -659,7 +659,7 @@ const PublishHistoryTab: React.FC = () => {
       <div className="publish-history__bar">
         <span className="publish-history__bar-title">
           <History size={13} />
-          本体发布历史
+          语义规约发布历史
         </span>
         <span className="publish-history__bar-note">
           待发布只展示新增/修改的资源；已发布页按版本查看，支持全量与增量（相对上一发布版）两种模式

@@ -77,7 +77,7 @@ function toolPart(
   };
 }
 
-/** data_search_ontology 的真实输出形态：ok + data（publishVersion / datasource 由后端 meta 合入）。 */
+/** data_search_semspec 的真实输出形态：ok + data（publishVersion / datasource 由后端 meta 合入）。 */
 function searchOutput(data: Record<string, unknown>): string {
   return JSON.stringify({ ok: true, data });
 }
@@ -120,7 +120,7 @@ describe('parseQaAnswerMarkdown：固定六段答案', () => {
 
   test('标题被模型粘在上一句末尾时仍能解析（Q4 首跑回归）', () => {
     const glued = [
-      '我先检索本体，确认三张表以及字段命名。本体已返回 publishVersion=2（stale=false）。',
+      '我先检索语义规约，确认三张表以及字段命名。语义规约已返回 publishVersion=2（stale=false）。',
       '执行成功（279 行）。我再跑一个按状态的汇总口径，便于在结论给了明确数值。## 结论',
       '',
       '共 279 组。',
@@ -271,7 +271,7 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
 
   test('data 模式：data_* 工具点亮对应阶段，执行完成后 S9 记 skipped', () => {
     const progress = buildQaStageProgress([
-      toolPart('data_search_ontology', 'completed'),
+      toolPart('data_search_semspec', 'completed'),
       toolPart('data_validate_sql', 'completed'),
       toolPart('data_run_sql', 'completed')
     ]);
@@ -283,9 +283,9 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
     assert.equal(isQaToolPart(toolPart('data_run_sql', 'completed')), true);
   });
 
-  test('data_reason_ontology 点亮 S3 推理阶段，但不能代替检索完成 S0 钉版', () => {
+  test('data_reason_semspec 点亮 S3 推理阶段，但不能代替检索完成 S0 钉版', () => {
     const progress = buildQaStageProgress([
-      toolPart('data_reason_ontology', 'completed', {
+      toolPart('data_reason_semspec', 'completed', {
         input: { intent: 'metric-lineage', seeds: ['metric:m17'] },
         output: JSON.stringify({ ok: true, data: { publishVersion: 2, inferences: [] } })
       }),
@@ -294,7 +294,7 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
     const byCode = new Map(progress.map(item => [item.code, item.status]));
     assert.equal(byCode.get('S3'), 'done');
     assert.equal(byCode.get('S0'), 'skipped');
-    assert.equal(isQaToolPart(toolPart('data_reason_ontology', 'completed')), true);
+    assert.equal(isQaToolPart(toolPart('data_reason_semspec', 'completed')), true);
   });
 
   test('data_query_graph 也可点亮 S3 图核查阶段', () => {
@@ -312,7 +312,7 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
 
   test('模型跳过 data_validate_sql 时，data_run_sql 的内置校验同样点亮 S6（建议 1）', () => {
     const progress = buildQaStageProgress([
-      toolPart('data_search_ontology', 'completed'),
+      toolPart('data_search_semspec', 'completed'),
       toolPart('data_run_sql', 'completed')
     ]);
     const byCode = new Map(progress.map(item => [item.code, item.status]));
@@ -357,7 +357,7 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
 
   test('S0：检索 meta 带 publishVersion 才点亮，并展示钉的版本与数据源', () => {
     const parts = [
-      toolPart('data_search_ontology', 'completed', {
+      toolPart('data_search_semspec', 'completed', {
         output: searchOutput({ publishVersion: 2, datasource: 'kyuubi_datasource' })
       }),
       toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1' } })
@@ -372,7 +372,7 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
 
   test('S0：检索 meta 缺 publishVersion 时保持未完成，不按工具名点亮', () => {
     const parts = [
-      toolPart('data_search_ontology', 'completed', { output: searchOutput({ hits: [] }) }),
+      toolPart('data_search_semspec', 'completed', { output: searchOutput({ hits: [] }) }),
       toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1' } })
     ];
     const progress = buildQaStageProgress(parts);
@@ -388,14 +388,14 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
   });
 
   test('S0：检索进行中不点亮', () => {
-    const progress = buildQaStageProgress([toolPart('data_search_ontology', 'running')]);
+    const progress = buildQaStageProgress([toolPart('data_search_semspec', 'running')]);
     assert.equal(progress.find(item => item.code === 'S0')?.status, 'running');
   });
 
   test('S5：data_run_sql 入参有 SQL 才点亮，并与实际提交内容一致', () => {
     const sql = 'WITH base AS (SELECT 1)\nSELECT * FROM base';
     const parts = [
-      toolPart('data_search_ontology', 'completed', { output: searchOutput({ publishVersion: 2 }) }),
+      toolPart('data_search_semspec', 'completed', { output: searchOutput({ publishVersion: 2 }) }),
       toolPart('data_run_sql', 'completed', { input: { sql } })
     ];
     const progress = buildQaStageProgress(parts);
@@ -432,7 +432,7 @@ describe('buildQaStageProgress：S0~S9 阶段进度', () => {
 
   test('S3/S8/S9 判定不变：data 模式仍为 skipped', () => {
     const progress = buildQaStageProgress([
-      toolPart('data_search_ontology', 'completed', { output: searchOutput({ publishVersion: 2 }) }),
+      toolPart('data_search_semspec', 'completed', { output: searchOutput({ publishVersion: 2 }) }),
       toolPart('data_run_sql', 'completed', { input: { sql: 'SELECT 1' } })
     ]);
     const byCode = new Map(progress.map(item => [item.code, item.status]));

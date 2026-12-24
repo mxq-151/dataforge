@@ -1,20 +1,20 @@
 /**
- * 本体资产页签（数据指标 / 清洗规则 / 质检规则）补充样式。
+ * 语义规约资产页签（数据指标 / 清洗规则 / 质检规则）补充样式。
  *
- * 布局骨架（左右分栏、树节点、徽章、chip、表格）全部复用 OntologyPanel.css 的
- * .ontology-panel__*，这里只补三类资产详情特有的：键值信息格 / JSON 代码块 /
+ * 布局骨架（左右分栏、树节点、徽章、chip、表格）全部复用 SemspecPanel.css 的
+ * .semspec-panel__*，这里只补三类资产详情特有的：键值信息格 / JSON 代码块 /
  * 静态 chip（不可点击）/ 左树底部统计行。配色沿用同一套暗色工作台基准。
  */
 
 /* ── 键值信息格 ── */
-.ontology-asset-tab__info {
+.semspec-asset-tab__info {
   display: flex;
   flex-direction: column;
   gap: 4px;
   margin-bottom: 8px;
 }
 
-.ontology-asset-tab__info-row {
+.semspec-asset-tab__info-row {
   display: flex;
   align-items: baseline;
   gap: 10px;
@@ -25,7 +25,7 @@
   line-height: 1.6;
 }
 
-.ontology-asset-tab__info-key {
+.semspec-asset-tab__info-key {
   flex-shrink: 0;
   min-width: 150px;
   font-family: Menlo, Monaco, 'Courier New', monospace;
@@ -34,7 +34,7 @@
   word-break: break-all;
 }
 
-.ontology-asset-tab__info-value {
+.semspec-asset-tab__info-value {
   flex: 1;
   min-width: 0;
   color: #cccccc;
@@ -43,7 +43,7 @@
 }
 
 /* ── JSON 代码块（params / operands 等结构化参数） ── */
-.ontology-asset-tab__code {
+.semspec-asset-tab__code {
   margin: 0 0 12px;
   padding: 8px 10px;
   background-color: #1e1e1e;
@@ -60,35 +60,35 @@
 }
 
 /* ── 静态 chip：关系引用只展示不跳转，去手型 ── */
-.ontology-asset-tab__chip--static {
+.semspec-asset-tab__chip--static {
   cursor: default;
   font-family: Menlo, Monaco, 'Courier New', monospace;
   font-size: 11px;
 }
 
-.ontology-asset-tab__chip--static:hover {
+.semspec-asset-tab__chip--static:hover {
   background-color: #333333;
   border-color: #4a4a4a;
 }
 
 /* ── 左树表分组：db.table 较长，优先把空间留给表名 ── */
-.ontology-asset-tab__table-group {
+.semspec-asset-tab__table-group {
   min-width: 0;
 }
 
-.ontology-asset-tab__table-group .ontology-panel__count {
+.semspec-asset-tab__table-group .semspec-panel__count {
   flex-shrink: 0;
 }
 
 /* ── 来源表徽章 ── */
-.ontology-panel__badge--table {
+.semspec-panel__badge--table {
   font-family: Menlo, Monaco, 'Courier New', monospace;
   color: #9cdcfe;
   border-color: rgba(110, 163, 216, 0.45);
 }
 
 /* ── 左树底部统计行 ── */
-.ontology-asset-tab__tree-footer {
+.semspec-asset-tab__tree-footer {
   flex-shrink: 0;
   padding: 6px 12px;
   border-top: 1px solid #333333;

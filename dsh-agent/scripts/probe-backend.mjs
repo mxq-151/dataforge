@@ -1,4 +1,4 @@
-/** 真实后端探测：对 dataforge-server 的 /api/asset-contract/* 端点发只读请求，
+/** 真实后端探测：对 dataforge-server 的 /api/semspec/* 端点发只读请求，
  * 记录状态码 / 响应形状（顶层键、类型、样例），用于固化 gateway 客户端。
  *
  * 用法：DF_REAL_BACKEND=1 node scripts/probe-backend.mjs [host]
@@ -10,10 +10,10 @@ const authHeaders = {}
 if (process.env.DF_DOCS_AGENT_TOKEN) authHeaders.Authorization = `Bearer ${process.env.DF_DOCS_AGENT_TOKEN}`
 
 const ENDPOINTS = [
-  "/api/asset-contract/assets?entityType=Metric&offset=0&limit=2",
-  "/api/asset-contract/assets?offset=0&limit=2",
-  "/api/asset-contract/assets/published?entityType=Metric&offset=0&limit=2",
-  "/api/asset-contract/releases/precheck",
+  "/api/semspec/assets?entityType=Metric&offset=0&limit=2",
+  "/api/semspec/assets?offset=0&limit=2",
+  "/api/semspec/assets/published?entityType=Metric&offset=0&limit=2",
+  "/api/semspec/releases/precheck",
 ]
 
 function shape(value, depth = 0) {
@@ -45,8 +45,8 @@ async function probe(pathname) {
     console.log(`\n=== ${pathname} → ${res.status} ${res.headers.get("content-type") ?? ""}`)
     console.log(JSON.stringify(shape(body), null, 2).slice(0, 4000))
     if (res.status === 404) {
-      // 尝试无 /api 前缀与 /ontology 直连两种变体
-      for (const variant of [pathname.replace("/api", ""), pathname.replace("/api/ontology", "/ontology")]) {
+      // 尝试无 /api 前缀与 /semspec 直连两种变体
+      for (const variant of [pathname.replace("/api", ""), pathname.replace("/api/semspec", "/semspec")]) {
         const r2 = await fetch(`${host}${variant}`, { headers: authHeaders })
         console.log(`  variant ${variant} → ${r2.status}`)
       }

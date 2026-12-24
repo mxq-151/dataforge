@@ -10,7 +10,7 @@ import type { AddressInfo } from "node:net"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createHost, type TestHost } from "../support/host"
 import { apply as applyVds } from "../../src/plugins/df-vds"
-import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
+import { apply as applyGateway } from "../../src/plugins/df-semspec-gateway"
 import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyCodeMode } from "../../src/plugins/df-code-mode"
 import { staticLint } from "../../src/core/code/sandbox"
@@ -98,10 +98,10 @@ function startMock(): Promise<nodeHttp.Server> {
         res.writeHead(200, { "Content-Type": "application/json" })
         res.end(JSON.stringify({ code: 0, message: "ok", data }))
       }
-      if (p === "/api/asset-contract/releases/current") return env({ publishVersion: 12, status: "published", assetCount: 4 })
+      if (p === "/api/semspec/releases/current") return env({ publishVersion: 12, status: "published", assetCount: 4 })
       const typeOf = (u: URL) => u.searchParams.get("entityType") ?? ""
       const url = new URL(req.url ?? "", "http://x")
-      if (p === "/api/asset-contract/releases/assets") {
+      if (p === "/api/semspec/releases/assets") {
         const rowsByType: Record<string, unknown[]> = {
           Metric: [METRIC],
           SourceEntity: [TABLE, TABLE_BAD_DOMAIN],
@@ -112,7 +112,7 @@ function startMock(): Promise<nodeHttp.Server> {
         }
         return env({ list: rowsByType[typeOf(url)] ?? [] })
       }
-      if (p === "/api/asset-contract/assets/detail") {
+      if (p === "/api/semspec/assets/detail") {
         const id = url.searchParams.get("assetId")
         const all = [METRIC, TABLE, CLEANING, CLEANING_DEDUPE, QRULE, FIELD_AMT, FIELD_OID, FIELD_DT]
         return env(all.find((a) => a.entityId === id) ?? { entityId: id })
@@ -162,7 +162,7 @@ afterAll(() => {
 })
 
 describe("UC3 只读约束", () => {
-  it("code 模式物理无 markdown 读工具、无本体写面工具", async () => {
+  it("code 模式物理无 markdown 读工具、无语义规约写面工具", async () => {
     const codeHost = createHost()
     const port = (server.address() as AddressInfo).port
     const config = { workspaceRoot: root, apiHost: `http://127.0.0.1:${port}`, codeAuthToken: "t" }
@@ -176,8 +176,8 @@ describe("UC3 只读约束", () => {
       const tool = codeHost.toolsByName.get(name)
       expect(tool, name).toBeTruthy()
     }
-    expect(codeHost.toolsByName.has("ontology_createDraft")).toBe(false)
-    expect(codeHost.toolsByName.has("ontology_commitMachineAsset")).toBe(false)
+    expect(codeHost.toolsByName.has("semspec_createDraft")).toBe(false)
+    expect(codeHost.toolsByName.has("semspec_commitMachineAsset")).toBe(false)
     // 模拟 code agent 上下文注册：当 when 存在时直接断言其行为
     for (const [name, tool] of codeHost.toolsByName) {
       void name
@@ -475,11 +475,11 @@ describe("DataForge designDoc 输入门禁", () => {
 })
 
 describe("W6 stale 阻断", () => {
-  it("stale 实体 → 组装失败 ONT_ENTITY_STALE", async () => {
+  it("stale 实体 → 组装失败 SEMSPEC_ENTITY_STALE", async () => {
     ensureAnchor("metric_gmv")
     storeStale("metric_gmv", true)
     const outcome = await host.call("code_taskPackage", { task: "t", metricId: "metric_gmv" })
-    expect(outcome).toMatchObject({ ok: false, error: { code: "ONT_ENTITY_STALE" } })
+    expect(outcome).toMatchObject({ ok: false, error: { code: "SEMSPEC_ENTITY_STALE" } })
     storeStale("metric_gmv", false)
     const okPack = await host.call("code_taskPackage", { task: "t", metricId: "metric_gmv" })
     expect(okPack).toMatchObject({ ok: true })

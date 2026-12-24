@@ -2,14 +2,14 @@
  * 其余环境 skip。只做只读验证（发布快照/当前发布版本），不做写操作。
  */
 import { describe, expect, it } from "vitest"
-import { OntologyClient } from "../../src/core/gateway/client"
+import { SemspecClient } from "../../src/core/gateway/client"
 
 const enabled = process.env.DF_REAL_BACKEND === "1"
 const token = process.env.DATAFORGE_AUTH_TOKEN ?? process.env.DF_DOCS_AGENT_TOKEN
 const host = process.env.DATAFORGE_API_HOST ?? "http://localhost:8082"
 
-describe.skipIf(!enabled || !token)("真实后端（http://localhost:8082 /api/asset-contract）", () => {
-  const client = new OntologyClient({ apiHost: host, authToken: token })
+describe.skipIf(!enabled || !token)("真实后端（http://localhost:8082 /api/semspec）", () => {
+  const client = new SemspecClient({ apiHost: host, authToken: token })
 
   it("GET /releases/current 可达", async () => {
     const current = await client.publishCurrent()

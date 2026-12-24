@@ -10,7 +10,7 @@ export interface AnalyzerMetrics {
   patches: number
   blocksPatched: number
   /** 校验往返（draft.created + committed 次数近似；精确值由 dsh 会话日志补齐）。 */
-  ontologyWrites: { drafts: number; commits: number }
+  semspecWrites: { drafts: number; commits: number }
   /** 手改/人工干预。 */
   humanIntervention: { userEdits: number; brokenBlocks: number; staleEntities: number; staleCleared: number }
   /** 质量信号。 */
@@ -33,7 +33,7 @@ export function computeMetrics(log: EventLog, range: { from?: string; to?: strin
     versions: { total: 0, agent: 0, user: 0, platform: 0 },
     patches: 0,
     blocksPatched: 0,
-    ontologyWrites: { drafts: 0, commits: 0 },
+    semspecWrites: { drafts: 0, commits: 0 },
     humanIntervention: { userEdits: 0, brokenBlocks: 0, staleEntities: 0, staleCleared: 0 },
     releases: [],
     eventCounts: counts,
@@ -54,11 +54,11 @@ export function computeMetrics(log: EventLog, range: { from?: string; to?: strin
         metrics.patches += 1
         if (typeof e["blockId"] === "string") patchedBlocks.add(e["blockId"])
         break
-      case "ontology.draft.created":
-        metrics.ontologyWrites.drafts += Number(e["count"] ?? 1)
+      case "semspec.draft.created":
+        metrics.semspecWrites.drafts += Number(e["count"] ?? 1)
         break
-      case "ontology.committed":
-        metrics.ontologyWrites.commits += 1
+      case "semspec.committed":
+        metrics.semspecWrites.commits += 1
         break
       case "watcher.artifact.edit":
         metrics.humanIntervention.userEdits += 1
@@ -72,7 +72,7 @@ export function computeMetrics(log: EventLog, range: { from?: string; to?: strin
       case "watcher.entity.stale.cleared":
         metrics.humanIntervention.staleCleared += 1
         break
-      case "ontology.released":
+      case "semspec.released":
         if (typeof e["publishVersion"] === "number") metrics.releases.push(e["publishVersion"])
         break
     }
@@ -102,7 +102,7 @@ export function compareReports(before: AnalyzerMetrics, after: AnalyzerMetrics):
   return {
     "versions.total": row(before.versions.total, after.versions.total),
     "patches": row(before.patches, after.patches),
-    "ontologyWrites.drafts": row(before.ontologyWrites.drafts, after.ontologyWrites.drafts),
+    "semspecWrites.drafts": row(before.semspecWrites.drafts, after.semspecWrites.drafts),
     "humanIntervention.userEdits": row(before.humanIntervention.userEdits, after.humanIntervention.userEdits),
     "humanIntervention.brokenBlocks": row(before.humanIntervention.brokenBlocks, after.humanIntervention.brokenBlocks),
   }

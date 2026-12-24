@@ -415,7 +415,7 @@ export function buildDshPlan(
 /** 插件按服务依赖顺序挂载；preset 仅为独立 dsh UI 注册，不依赖 ACP preset 组合。 */
 export const DATAFORGE_DSH_PLUGIN_IDS = [
   'df-vds',
-  'df-ontology-gateway',
+  'df-semspec-gateway',
   'df-protocol-compiler',
   'df-diff-watcher',
   'df-orchestrator',

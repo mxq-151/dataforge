@@ -7,7 +7,7 @@ import { sessionContextFileName } from "@dataforge/contracts/agent/dsh-session-c
 import { releaseSession } from "../../src/sdk/session-lifecycle"
 import { disposeAllSessionRuntimes } from "../../src/runtime/session-runtime"
 import { apply as vds } from "../../src/plugins/df-vds"
-import { apply as gateway } from "../../src/plugins/df-ontology-gateway"
+import { apply as gateway } from "../../src/plugins/df-semspec-gateway"
 import { apply as compiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as docs } from "../../src/plugins/df-docs-mode"
 import { apply as code } from "../../src/plugins/df-code-mode"
@@ -75,7 +75,7 @@ describe("全工具模式授权矩阵", () => {
 
   it("跨模式直接 dispatch 在执行层被拒绝", async () => {
     const cases: Array<[string, Record<string, unknown>, ReturnType<typeof agent>]> = [
-      ["ontology_publishedList", {}, agent("data")],
+      ["semspec_publishedList", {}, agent("data")],
       ["compile_renderDdl", { tableId: "t", engine: "hive" }, agent("data")],
       ["watcher_status", {}, agent("data")],
       ["orchestrator_enqueueCodeTasks", { publishVersion: 1 }, agent("docs")],

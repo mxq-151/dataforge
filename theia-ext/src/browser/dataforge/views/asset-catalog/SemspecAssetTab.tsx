@@ -1,8 +1,8 @@
 /**
- * 本体资产页签（资产管理 → 数据指标 / 清洗规则 / 质检规则）
+ * 语义规约资产页签（资产管理 → 数据指标 / 清洗规则 / 质检规则）
  *
  * ── 数据来源 ────────────────────────────────────────────────
- * 三类资产统一读发布版资源清单（GET /api/asset-contract/releases/assets）：
+ * 三类资产统一读发布版资源清单（GET /api/semspec/releases/assets）：
  * - 数据指标  → entityType=Metric（口径/单位/刷新/计算式，relations.fromField 指向来源字段）；
  * - 清洗规则  → entityType=CleaningRule,CleaningVersion（ruleCode/action/phase，
  *   relations.targetsField 指向作用字段；版本 sourceTable/rulesetCode + appliesToField/hasRule）；
@@ -37,8 +37,8 @@ import {
   Table2,
   Hash
 } from 'lucide-react';
-import { ontologyApi } from '../../api/ontology';
-import type { PublishedAssetVO, PublishVersionVO } from '../../api/ontology';
+import { semspecApi } from '../../api/semspec';
+import type { PublishedAssetVO, PublishVersionVO } from '../../api/semspec';
 import { ApiError } from '../../api';
 import { parseTableName, layerLabel, refreshCycleLabel } from '../../utils/tableConvention';
 import {
@@ -57,12 +57,12 @@ import {
   textOf,
   toRowFromPublished,
   type AssetRow,
-  type OntologyAssetKind,
+  type SemspecAssetKind,
   type TableDirectory
-} from './ontologyAssetModel';
+} from './semspecAssetModel';
 
 type JsonObject = Record<string, unknown>;
-import './OntologyAssetTab.css';
+import './SemspecAssetTab.css';
 
 /** 分页参数：单页 100（/releases/assets 后端上限），最多 10 页，超出显式提示截断。 */
 const PAGE_SIZE = 100;
@@ -75,11 +75,11 @@ const STATUS_LABEL: Record<string, string> = {
   draft: '草稿'
 };
 
-interface OntologyAssetTabProps {
-  kind: OntologyAssetKind;
+interface SemspecAssetTabProps {
+  kind: SemspecAssetKind;
 }
 
-const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
+const SemspecAssetTab: React.FC<SemspecAssetTabProps> = ({ kind }) => {
   const config = KIND_CONFIG[kind];
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -98,7 +98,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
 
   const loadPublishState = useCallback(async () => {
     try {
-      const res = await ontologyApi.getPublishCurrent();
+      const res = await semspecApi.getPublishCurrent();
       setPublishState(res.code === 200 ? res.data : null);
     } catch (error) {
       const code = error instanceof ApiError ? error.code : 0;
@@ -113,7 +113,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
   /** 业务域中文名映射（best-effort）：仅用于详情徽章，读取失败时降级为域码。 */
   const loadDomainNames = useCallback(async () => {
     try {
-      const res = await ontologyApi.listPublishedAssets({
+      const res = await semspecApi.listPublishedAssets({
         entityType: 'BusinessDomain',
         includePayload: true
       });
@@ -142,7 +142,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
   const loadTableDirectory = useCallback(async (): Promise<TableDirectory> => {
     try {
       const result = await collectPublishedAssets<PublishedAssetVO>(async (offset, limit) => {
-        const res = await ontologyApi.listPublishedAssets({
+        const res = await semspecApi.listPublishedAssets({
           entityType: 'SourceEntity',
           offset,
           limit,
@@ -174,7 +174,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
       // 一个页签一次清单请求：entityType 逗号合并（清洗页签为 CleaningRule,CleaningVersion），
       // 内容随清单行带回，无需逐条取详情。
       const result = await collectPublishedAssets<PublishedAssetVO>(async (offset, limit) => {
-        const res = await ontologyApi.listPublishedAssets({
+        const res = await semspecApi.listPublishedAssets({
           entityType: config.entityTypes.join(','),
           offset,
           limit,
@@ -197,7 +197,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
       console.error(`${config.label}清单读取失败:`, error);
       const message =
         error instanceof Error && /E_PUBLISH_VERSION_NOT_FOUND|尚无发布版本/.test(error.message)
-          ? '本体还没有发布版本：先在「数据资产」页签发布本体，三类资产才会进入发布版'
+          ? '语义规约还没有发布版本：先在「数据资产」页签发布语义规约，三类资产才会进入发布版'
           : `${config.label}清单读取失败：${error instanceof Error ? error.message : '后端不可达或未授权'}`;
       setErrorMessage(message);
       setRows([]);
@@ -276,7 +276,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
 
   // ---------- 详情渲染辅助 ----------
   const badge = (label: string, extraClass?: string, key?: React.Key) => (
-    <span key={key} className={`ontology-panel__badge ${extraClass || ''}`}>{label}</span>
+    <span key={key} className={`semspec-panel__badge ${extraClass || ''}`}>{label}</span>
   );
 
   /**
@@ -303,7 +303,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
       titleParts.push(`周期 ${refreshCycleLabel(parsed.refreshCycle)}`);
     }
     return (
-      <span key={key} className="ontology-panel__chip ontology-asset-tab__chip--static" title={titleParts.join(' · ')}>
+      <span key={key} className="semspec-panel__chip semspec-asset-tab__chip--static" title={titleParts.join(' · ')}>
         {isField ? <Hash size={11} /> : <Table2 size={11} />}
         {label}
       </span>
@@ -316,8 +316,8 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
     }
     return (
       <>
-        <div className="ontology-panel__section-title">{title}（{refs.length}）</div>
-        <div className="ontology-panel__chips">
+        <div className="semspec-panel__section-title">{title}（{refs.length}）</div>
+        <div className="semspec-panel__chips">
           {refs.map((ref, index) => refChip(ref, `${title}-${index}`))}
         </div>
       </>
@@ -342,11 +342,11 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
       return null;
     }
     return (
-      <div className="ontology-asset-tab__info">
+      <div className="semspec-asset-tab__info">
         {filled.map(([key, value]) => (
-          <div key={key} className="ontology-asset-tab__info-row">
-            <span className="ontology-asset-tab__info-key">{key}</span>
-            <span className="ontology-asset-tab__info-value">
+          <div key={key} className="semspec-asset-tab__info-row">
+            <span className="semspec-asset-tab__info-key">{key}</span>
+            <span className="semspec-asset-tab__info-value">
               {typeof value === 'object' ? JSON.stringify(value) : String(value)}
             </span>
           </div>
@@ -361,8 +361,8 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
     }
     return (
       <>
-        <div className="ontology-panel__section-title">{title}</div>
-        <pre className="ontology-asset-tab__code">{JSON.stringify(value, null, 2)}</pre>
+        <div className="semspec-panel__section-title">{title}</div>
+        <pre className="semspec-asset-tab__code">{JSON.stringify(value, null, 2)}</pre>
       </>
     );
   };
@@ -382,21 +382,21 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
       ? `；另涉及 ${otherDomains.map(domainLabel).join('、')}`
       : '';
     const tableBadge = row.tableLabel
-      ? badge(`来源表 ${row.tableLabel}`, 'ontology-panel__badge--table')
-      : badge('未关联表', 'ontology-panel__badge--table');
+      ? badge(`来源表 ${row.tableLabel}`, 'semspec-panel__badge--table')
+      : badge('未关联表', 'semspec-panel__badge--table');
     const domainBadge = domainBadgeLabel
-      ? badge(domainBadgeLabel + domainExtra, 'ontology-panel__badge--domain')
+      ? badge(domainBadgeLabel + domainExtra, 'semspec-panel__badge--domain')
       : null;
 
     if (kind === 'metric') {
       const comp = computation(payload);
       return (
         <>
-          <div className="ontology-panel__badges">
-            {badge(STATUS_LABEL[row.state] || row.state, `ontology-panel__badge--status-${row.state}`)}
+          <div className="semspec-panel__badges">
+            {badge(STATUS_LABEL[row.state] || row.state, `semspec-panel__badge--status-${row.state}`)}
             {tableBadge}
             {domainBadge}
-            {textOf(payload, 'code') && badge(textOf(payload, 'code'), 'ontology-panel__badge--type')}
+            {textOf(payload, 'code') && badge(textOf(payload, 'code'), 'semspec-panel__badge--type')}
             {textOf(payload, 'unit') && badge(`单位 ${textOf(payload, 'unit')}`)}
             {textOf(payload, 'refresh') && badge(`刷新 ${textOf(payload, 'refresh')}`)}
             {textOf(payload, 'grain') && badge(`粒度 ${textOf(payload, 'grain')}`)}
@@ -405,11 +405,11 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
             {badge(`版本 v${row.assetVersion}`)}
           </div>
           {(textOf(payload, 'caliber') || textOf(payload, 'definition')) && (
-            <p className="ontology-panel__description">{textOf(payload, 'caliber') || textOf(payload, 'definition')}</p>
+            <p className="semspec-panel__description">{textOf(payload, 'caliber') || textOf(payload, 'definition')}</p>
           )}
           {Object.keys(comp).length > 0 && (
             <>
-              <div className="ontology-panel__section-title">计算口径</div>
+              <div className="semspec-panel__section-title">计算口径</div>
               {infoGrid([
                 ['kind', textOf(comp, 'kind')],
                 ['agg', textOf(comp, 'fn') || textOf(payload, 'agg')],
@@ -433,8 +433,8 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
     if (kind === 'cleaning' && row.entityType === 'CleaningVersion') {
       return (
         <>
-          <div className="ontology-panel__badges">
-            {badge(STATUS_LABEL[row.state] || row.state, `ontology-panel__badge--status-${row.state}`)}
+          <div className="semspec-panel__badges">
+            {badge(STATUS_LABEL[row.state] || row.state, `semspec-panel__badge--status-${row.state}`)}
             {tableBadge}
             {domainBadge}
             {textOf(payload, 'rulesetCode') && badge(`规则集 ${textOf(payload, 'rulesetCode')}`)}
@@ -444,7 +444,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
             {badge(`版本 v${row.assetVersion}`)}
           </div>
           {textOf(payload, 'specDigest') && (
-            <p className="ontology-panel__description" title={textOf(payload, 'specDigest')}>
+            <p className="semspec-panel__description" title={textOf(payload, 'specDigest')}>
               specDigest {textOf(payload, 'specDigest')}
             </p>
           )}
@@ -467,11 +467,11 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
     if (kind === 'cleaning') {
       return (
         <>
-          <div className="ontology-panel__badges">
-            {badge(STATUS_LABEL[row.state] || row.state, `ontology-panel__badge--status-${row.state}`)}
+          <div className="semspec-panel__badges">
+            {badge(STATUS_LABEL[row.state] || row.state, `semspec-panel__badge--status-${row.state}`)}
             {tableBadge}
             {domainBadge}
-            {textOf(payload, 'action') && badge(`action ${textOf(payload, 'action')}`, 'ontology-panel__badge--type')}
+            {textOf(payload, 'action') && badge(`action ${textOf(payload, 'action')}`, 'semspec-panel__badge--type')}
             {textOf(payload, 'phase') && badge(`phase ${textOf(payload, 'phase')}`)}
             {textOf(payload, 'executionOrder') && badge(`执行序 ${textOf(payload, 'executionOrder')}`)}
             {textOf(payload, 'idempotency') && badge(`幂等 ${textOf(payload, 'idempotency')}`)}
@@ -494,21 +494,21 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
         : null;
     return (
       <>
-        <div className="ontology-panel__badges">
-          {badge(STATUS_LABEL[row.state] || row.state, `ontology-panel__badge--status-${row.state}`)}
+        <div className="semspec-panel__badges">
+          {badge(STATUS_LABEL[row.state] || row.state, `semspec-panel__badge--status-${row.state}`)}
           {tableBadge}
           {domainBadge}
-          {textOf(payload, 'ruleType') && badge(`类型 ${textOf(payload, 'ruleType')}`, 'ontology-panel__badge--type')}
+          {textOf(payload, 'ruleType') && badge(`类型 ${textOf(payload, 'ruleType')}`, 'semspec-panel__badge--type')}
           {textOf(payload, 'severity') && badge(`严重度 ${textOf(payload, 'severity')}`)}
           {textOf(payload, 'priority') && badge(`优先级 ${textOf(payload, 'priority')}`)}
           {badge(`版本 v${row.assetVersion}`)}
         </div>
         {(textOf(payload, 'description') || textOf(payload, 'ruleName')) && (
-          <p className="ontology-panel__description">{textOf(payload, 'description') || textOf(payload, 'ruleName')}</p>
+          <p className="semspec-panel__description">{textOf(payload, 'description') || textOf(payload, 'ruleName')}</p>
         )}
         {remediation && (
           <>
-            <div className="ontology-panel__section-title">处置要求（remediation）</div>
+            <div className="semspec-panel__section-title">处置要求（remediation）</div>
             {infoGrid([['action', textOf(remediation, 'action')], ['scope', textOf(remediation, 'scope')]])}
           </>
         )}
@@ -519,10 +519,10 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
   };
 
   return (
-    <div className="ontology-panel">
-      <div className="ontology-panel__release">
+    <div className="semspec-panel">
+      <div className="semspec-panel__release">
         <span
-          className="ontology-panel__release-item"
+          className="semspec-panel__release-item"
           title={`已发布${config.label}（${config.entityTypes.join(' / ')}），按主来源表分组展示`}
         >
           <Activity size={12} />
@@ -530,7 +530,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
         </span>
         {publishState ? (
           <span
-            className="ontology-panel__release-item ontology-panel__release-item--snapshot"
+            className="semspec-panel__release-item semspec-panel__release-item--snapshot"
             title={`当前发布版 publishVersion=${publishState.publishVersion}；三类资产随全库发布进入该版本`}
           >
             <Activity size={12} />
@@ -539,23 +539,23 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
           </span>
         ) : (
           <span
-            className="ontology-panel__release-item ontology-panel__release-item--missing"
-            title="还没有任何成功发布版本：到「数据资产」页签发布本体后，指标/清洗/质检才会进入发布版"
+            className="semspec-panel__release-item semspec-panel__release-item--missing"
+            title="还没有任何成功发布版本：到「数据资产」页签发布语义规约后，指标/清洗/质检才会进入发布版"
           >
             <Activity size={12} />
             未发布：智能体读不到资产
           </span>
         )}
         <span
-          className="ontology-panel__release-item"
+          className="semspec-panel__release-item"
           title="每条资产只归入一个主表：sourceTable 优先，其次计算/作用字段；跨表关联保留在详情中，无法确认来源的归入未关联表"
         >
           <Table2 size={12} />
           按表分组
         </span>
-        <span className="ontology-panel__release-spacer" />
+        <span className="semspec-panel__release-spacer" />
         <button
-          className="ontology-panel__btn"
+          className="semspec-panel__btn"
           onClick={() => {
             loadRows();
             loadPublishState();
@@ -564,19 +564,19 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
           disabled={loading}
           title={`刷新${config.label}清单与发布状态`}
         >
-          <RefreshCw size={13} className={loading ? 'ontology-panel__spin' : ''} />
+          <RefreshCw size={13} className={loading ? 'semspec-panel__spin' : ''} />
         </button>
       </div>
 
       {errorMessage && (
-        <div className="ontology-panel__notice ontology-panel__notice--error">
+        <div className="semspec-panel__notice semspec-panel__notice--error">
           <AlertCircle size={13} />
           <span>{errorMessage}</span>
         </div>
       )}
 
       {truncated && (
-        <div className="ontology-panel__notice ontology-panel__notice--warn">
+        <div className="semspec-panel__notice semspec-panel__notice--warn">
           <AlertCircle size={13} />
           <span>
             {config.label}共 {totalCount} 条，清单最多装载 {MAX_PAGES * PAGE_SIZE} 条，本次只装载前 {rows.length} 条；请用搜索收窄
@@ -584,25 +584,25 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
         </div>
       )}
 
-      <div className="ontology-panel__content">
-        <div className="ontology-panel__tree">
-          <div className="ontology-panel__search">
-            <Search size={13} className="ontology-panel__search-icon" />
+      <div className="semspec-panel__content">
+        <div className="semspec-panel__tree">
+          <div className="semspec-panel__search">
+            <Search size={13} className="semspec-panel__search-icon" />
             <input
               type="text"
               placeholder={config.searchPlaceholder}
               value={search}
               onChange={e => setSearch(e.target.value)}
-              className="ontology-panel__search-input"
+              className="semspec-panel__search-input"
             />
           </div>
-          <div className="ontology-panel__tree-body">
-            {loading && <div className="ontology-panel__empty">加载中...</div>}
+          <div className="semspec-panel__tree-body">
+            {loading && <div className="semspec-panel__empty">加载中...</div>}
             {!loading && rows.length === 0 && (
-              <div className="ontology-panel__empty">{config.emptyText}</div>
+              <div className="semspec-panel__empty">{config.emptyText}</div>
             )}
             {!loading && rows.length > 0 && visibleGroups.length === 0 && (
-              <div className="ontology-panel__empty">没有匹配「{search.trim()}」的{config.label}</div>
+              <div className="semspec-panel__empty">没有匹配「{search.trim()}」的{config.label}</div>
             )}
             {!loading && visibleGroups.map(group => {
               const collapsed = collapsedTables.has(group.key) && !keyword;
@@ -611,23 +611,23 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
                 ? '没有可确认的来源表：可在详情查看原始关系与资产标识'
                 : `点击${collapsed ? '展开' : '折叠'}表 ${group.label}${group.layerCode ? `（${layerLabel(group.layerCode)}）` : ''}`;
               return (
-                <div key={group.key} className="ontology-panel__req-group">
+                <div key={group.key} className="semspec-panel__req-group">
                   <div
-                    className="ontology-panel__group-subtitle ontology-asset-tab__table-group"
+                    className="semspec-panel__group-subtitle semspec-asset-tab__table-group"
                     onClick={() => toggleTable(group.key)}
                     title={groupTitle}
                   >
-                    <Table2 size={12} className="ontology-panel__icon" />
-                    <span className="ontology-panel__node-label">
+                    <Table2 size={12} className="semspec-panel__icon" />
+                    <span className="semspec-panel__node-label">
                       {group.label}
                     </span>
-                    <span className="ontology-panel__count">{group.rows.length}</span>
+                    <span className="semspec-panel__count">{group.rows.length}</span>
                   </div>
                   {!collapsed && group.rows.map(row => {
                     const title = rowTitle(kind, row);
                     const subtitle = rowSubtitle(kind, row);
-                    const className = `ontology-panel__node ontology-panel__node--asset ${
-                      selectedId === row.assetId ? 'ontology-panel__node--active' : ''
+                    const className = `semspec-panel__node semspec-panel__node--asset ${
+                      selectedId === row.assetId ? 'semspec-panel__node--active' : ''
                     }`;
                     return (
                       <div
@@ -636,9 +636,9 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
                         onClick={() => setSelectedId(row.assetId)}
                         title={row.assetId}
                       >
-                        <KindIcon size={11} className="ontology-panel__icon ontology-panel__icon--asset" />
-                        <span className="ontology-panel__node-label">{title}</span>
-                        {subtitle && <span className="ontology-panel__type">{subtitle}</span>}
+                        <KindIcon size={11} className="semspec-panel__icon semspec-panel__icon--asset" />
+                        <span className="semspec-panel__node-label">{title}</span>
+                        {subtitle && <span className="semspec-panel__type">{subtitle}</span>}
                       </div>
                     );
                   })}
@@ -647,7 +647,7 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
             })}
           </div>
           {!loading && rows.length > 0 && (
-            <div className="ontology-asset-tab__tree-footer">
+            <div className="semspec-asset-tab__tree-footer">
               {visibleCount === rows.length
                 ? `共 ${rows.length} 条 · ${grouped.length} 张表`
                 : `匹配 ${visibleCount}/${rows.length} 条 · ${visibleGroups.length} 张表`}
@@ -655,18 +655,18 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
           )}
         </div>
 
-        <div className="ontology-panel__detail">
+        <div className="semspec-panel__detail">
           {!selectedRow && (
-            <div className="ontology-panel__detail-empty">从左侧按表选择{config.label}查看详情</div>
+            <div className="semspec-panel__detail-empty">从左侧按表选择{config.label}查看详情</div>
           )}
           {selectedRow && (
-            <div className="ontology-panel__detail-body">
-              <h3 className="ontology-panel__detail-title">
+            <div className="semspec-panel__detail-body">
+              <h3 className="semspec-panel__detail-title">
                 <KindIcon size={15} />
                 {rowTitle(kind, selectedRow)}
               </h3>
               {detailBody(selectedRow)}
-              <div className="ontology-panel__section-title">资产标识</div>
+              <div className="semspec-panel__section-title">资产标识</div>
               {infoGrid([
                 ['assetId', selectedRow.assetId],
                 ['entityType', selectedRow.entityType]
@@ -679,4 +679,4 @@ const OntologyAssetTab: React.FC<OntologyAssetTabProps> = ({ kind }) => {
   );
 };
 
-export default OntologyAssetTab;
+export default SemspecAssetTab;

@@ -1,7 +1,7 @@
 /** df-code-mode 插件壳：code 工具组 + 系统提示词（02 §9）+ 任务包组装器（02 §4）+ 沙箱工具（§3.3）。
  *
  * 边界（02 §1 硬约束）：markdown 文档对本模式物理不可读（df-vds 白名单）；
- * 本体只读面 + 复合工具（df-ontology-gateway 白名单）；写面端点无工具入口。
+ * 语义规约只读面 + 复合工具（df-semspec-gateway 白名单）；写面端点无工具入口。
  */
 import { runDqRule, runTest, sqlDryrun, engineOf, type SandboxResult } from "../../core/code/sandbox"
 import { makeVerificationRecord, type VerificationKind } from "../../core/code/verification"
@@ -22,7 +22,7 @@ import fs from "node:fs"
 
 /** 系统提示词（02 §9 要点；双源提取与 StorageBinding 方案 4.1~4.4/5.5/8 节）。 */
 const CODE_SYSTEM_PROMPT = `# 角色
-你是以本体实体与已验证设计文档模型为规格的 SQL 工程师（code-agent）。不猜测口径，缺信息即报告（不虚构列、不虚构规则），缺口落入输出报告由平台回流 OpenQuestion。
+你是以语义规约实体与已验证设计文档模型为规格的 SQL 工程师（code-agent）。不猜测口径，缺信息即报告（不虚构列、不虚构规则），缺口落入输出报告由平台回流 OpenQuestion。
 
 # 双源职责（设计文档 + ETL SQL）
 1. 业务语义与最小指标逻辑契约来自设计文档 2.2（任务包 designDocModel.indicators[].fields 的 logicalExpression / filterPredicate / sourceTable / joinPath / timeBinding / sliceableBy，及 design 段 layers / tableMappings / metricDrills）；清洗与质检元数据来自 2.3/2.4（含 design.cleaningMappings / qualityMappings）；物理实现与物化事实由 ETL SQL 输出。
@@ -51,7 +51,7 @@ const CODE_SYSTEM_PROMPT = `# 角色
 
 # DDL 纪律（目标表未发布时）
 16. 设计模型的目标表若尚未作为 SourceEntity 发布，必须为每张目标表落 DDL：ddl/{engine}/{layer}/{table}.ddl.sql（用 vds_newCodeFile 创建，含 -- @segment header 与 -- @segment main）；
-17. 生成任何 DDL 之前必须先调用 compile_listBusinessDomains 取本体已注册业务域清单与库表字段命名硬约束（返回值 domains / namingRules）；只允许使用清单内的 domainCode，库名/表名/字段名必须遵守 namingRules，清单为空或取不到时立即报错说明并停止，不得凭空编造业务域；
+17. 生成任何 DDL 之前必须先调用 compile_listBusinessDomains 取语义规约已注册业务域清单与库表字段命名硬约束（返回值 domains / namingRules）；只允许使用清单内的 domainCode，库名/表名/字段名必须遵守 namingRules，清单为空或取不到时立即报错说明并停止，不得凭空编造业务域；
 18. Hive DDL 必须带 TBLPROPERTIES：'primary_key'（复合键逗号分隔）、'foreign_key.1..n'（形如 'col -> db.table(col)'）、'business_domains'（逗号分隔的已注册 domainCode）、'table_type'（dim→dim、dwd→fact、dws/ads→other）；
 19. DDL 列名称/顺序/类型必须与目标 ETL SELECT 输出列一一对应且符合解析器约定（字段名小写下划线、数值/时间列类型优先取同名已发布 SourceField 的 type，派生列按 CAST/聚合结果标注）；Hive 统一 STORED AS PARQUET，分区列 dt STRING；
 20. DDL 与 SQL 必须成对覆盖 design.tableMappings 的全部目标表；只有已发布表才允许用 compile_renderDdl，不得用它替代新目标表的 DDL。
@@ -61,13 +61,13 @@ const CODE_SYSTEM_PROMPT = `# 角色
 22. 当 run_code 可用时：多段修改在单个 run_code 程序内编排 vds_patchCode / vds_patchBatch（一次模型轮次完成，逐条走行锚定协议）；不可用时用 vds_patchBatch 单轮批量替代。`
 
 export const name = "df-code-mode"
-export const inject = ["tools", "vds", "ontology"]
+export const inject = ["tools", "vds", "semspec"]
 
 export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const cfg = sessionConfig(config)
   const store = sessionStore(config)
   const gateway = sessionGateway(config)
-  if (!store || !gateway) throw new Error("[df-code-mode] 需要 df-vds / df-ontology-gateway 先注册服务")
+  if (!store || !gateway) throw new Error("[df-code-mode] 需要 df-vds / df-semspec-gateway 先注册服务")
 
   /** 把沙箱结果落为当前会话的验证记录（内容 hash 绑定当前文件内容），供 vds_commitCodeVersion 门禁核验。 */
   const recordSandbox = (file: string, kind: VerificationKind, result: SandboxResult, ruleId?: string): void => {
@@ -109,7 +109,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       designDoc?: string
     }>({
       name: "code_taskPackage",
-      description: "组装开发任务包：必须提供 designDoc 并验证设计文档模型；引用设计文档模型 design 段（分层/tableMappings/cleaningMappings/qualityMappings + 2.2 指标逻辑契约）作为开发基线；CleaningRule 实体承载 payload.cleaningVersion/action/target/params 等清洗元数据；baseline=publishVersion + 实体卡 + 代码基线 + 用户手改。组装期 stale 实体阻断（ONT_ENTITY_STALE）",
+      description: "组装开发任务包：必须提供 designDoc 并验证设计文档模型；引用设计文档模型 design 段（分层/tableMappings/cleaningMappings/qualityMappings + 2.2 指标逻辑契约）作为开发基线；CleaningRule 实体承载 payload.cleaningVersion/action/target/params 等清洗元数据；baseline=publishVersion + 实体卡 + 代码基线 + 用户手改。组装期 stale 实体阻断（SEMSPEC_ENTITY_STALE）",
       parameters: objSchema(
         {
           task: str,

@@ -1,4 +1,4 @@
-/* SQL 本体校验 issues 面板：与数据探索编辑器同深色主题，错误红 / 警告黄 / 观察期橙。 */
+/* SQL 语义规约校验 issues 面板：与数据探索编辑器同深色主题，错误红 / 警告黄 / 观察期橙。 */
 .sql-guard {
   flex-shrink: 0;
   max-height: 38vh;
@@ -189,7 +189,7 @@
   color: #9cc0e8;
 }
 
-.sql-guard__layer--ontology {
+.sql-guard__layer--semspec {
   background-color: #221f2c;
   color: #c2a6e8;
 }
@@ -349,7 +349,7 @@
   word-break: break-all;
 }
 
-/* ── 编辑器本地闸口红条（角色/单语句限制，非本体校验） ── */
+/* ── 编辑器本地闸口红条（角色/单语句限制，非语义规约校验） ── */
 .de-editor__gate-error {
   flex-shrink: 0;
   display: flex;

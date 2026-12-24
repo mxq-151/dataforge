@@ -40,7 +40,7 @@ export function isCodeAgent(context: { agent?: Parameters<typeof sessionContextF
 }
 
 /**
- * data 模式：数据探索/问数（自然语言 → SQL → 本体校验 → 执行）。
+ * data 模式：数据探索/问数（自然语言 → SQL → 语义规约校验 → 执行）。
  * 与 code 模式的 analysis profile 同源，但拥有 data_* 工具；code 轮次不受影响。
  */
 export function isDataAgent(context: { agent?: Parameters<typeof sessionContextForAgent>[0] }): boolean {

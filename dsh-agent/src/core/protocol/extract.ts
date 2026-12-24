@@ -14,7 +14,7 @@ import { assertSafeWorkspaceFile } from "../../shared/workspace-paths"
 export interface ExtractOptions {
   artifact: string
   module?: string
-  /** 已发布层码清单（R-L3 闭合预检；来自 .ontology-cache/layers/）。 */
+  /** 已发布层码清单（R-L3 闭合预检；来自 .semspec-cache/layers/）。 */
   layerCodes?: string[]
 }
 
@@ -307,10 +307,10 @@ function str(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined
 }
 
-/** 已发布层码清单（.ontology-cache/layers/*.json 的层码索引）。 */
-export function loadLayerCodes(ontologyCacheDir: string): string[] | undefined {
-  const root = path.dirname(path.resolve(ontologyCacheDir))
-  const file = assertSafeWorkspaceFile(root, ".ontology-cache/layers.json")
+/** 已发布层码清单（.semspec-cache/layers/*.json 的层码索引）。 */
+export function loadLayerCodes(semspecCacheDir: string): string[] | undefined {
+  const root = path.dirname(path.resolve(semspecCacheDir))
+  const file = assertSafeWorkspaceFile(root, ".semspec-cache/layers.json")
   if (!fs.existsSync(file)) return undefined
   try {
     const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { layerCodes?: string[] } | string[]

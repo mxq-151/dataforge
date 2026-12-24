@@ -21,7 +21,7 @@ export interface ResolutionSnapshot {
   keywords: string[][]
   /** 本轮提交的时间条件（不参与检索匹配，供生成 SQL 时使用）。 */
   time?: AskDataTimeVO
-  /** Top 表及其完整本体（已按 boost 得分降序）。 */
+  /** Top 表及其完整语义规约（已按 boost 得分降序）。 */
   topTables: AskDataTopTableVO[]
   /** 候选资源（诊断命中来源）。 */
   candidateResources: AskDataCandidateResourceVO[]
@@ -133,7 +133,7 @@ export function rememberDiscoveredVersion(
 }
 
 /**
- * 校验未通过：进入下一轮，保留本轮候选与表本体快照（允许按 issues/patch 修正 SQL 后重新校验；
+ * 校验未通过：进入下一轮，保留本轮候选与表语义规约快照（允许按 issues/patch 修正 SQL 后重新校验；
  * 若需更换口径/资产/表，可再调用 data_resolve_metrics 重新检索并刷新快照）；达到上限则标记耗尽。
  */
 export function advanceRoundAfterValidationFailure(state: DataRunState): { exhausted: boolean; nextRound: number } {

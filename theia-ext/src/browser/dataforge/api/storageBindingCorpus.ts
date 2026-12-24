@@ -34,7 +34,7 @@ export const storageBindingCorpusApi = {
       body: JSON.stringify(input)
     };
     return resultRequest<StorageBindingCorpusSnapshotMeta>(
-      '/api/asset-contract/storage-binding/corpus', init);
+      '/api/semspec/binding/corpus', init);
   }
 };
 

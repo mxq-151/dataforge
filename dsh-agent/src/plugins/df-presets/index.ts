@@ -8,14 +8,14 @@ interface PresetRegistry {
   register(definition: { id: string; name?: string; description?: string; plugins: Array<{ name: string; config?: Record<string, unknown> }> }): Promise<unknown>
 }
 
-const SHARED_CORE = ["df-vds", "df-ontology-gateway", "df-protocol-compiler"]
+const SHARED_CORE = ["df-vds", "df-semspec-gateway", "df-protocol-compiler"]
 const SHARED_RUNTIME = ["df-diff-watcher", "df-orchestrator"]
 
 const PRESETS = [
   {
     id: "dataforge-docs",
     name: "DataForge 文档设计",
-    description: "docs-agent：数仓设计文档产出与本体草稿（vds + 网关写面 + 协议编译 + 手改感知）",
+    description: "docs-agent：数仓设计文档产出与语义规约草稿（vds + 网关写面 + 协议编译 + 手改感知）",
     plugins: [...SHARED_CORE, ...SHARED_RUNTIME, "df-docs-mode"],
   },
   {

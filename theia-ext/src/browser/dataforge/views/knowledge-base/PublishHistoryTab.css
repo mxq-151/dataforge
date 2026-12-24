@@ -74,7 +74,7 @@
   cursor: not-allowed;
 }
 
-/* 发布本体：本页签唯一写操作入口，沿用知识库蓝色主按钮 */
+/* 发布语义规约：本页签唯一写操作入口，沿用知识库蓝色主按钮 */
 .publish-history__publish {
   display: inline-flex;
   align-items: center;

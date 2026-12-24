@@ -1,12 +1,12 @@
 /**
- * 工作区本体资产 API：当前头列表/详情、草稿写入、审批与墓碑删除。
+ * 工作区语义规约资产 API：当前头列表/详情、草稿写入、审批与墓碑删除。
  * 这里包含草稿，不等同于 `/assets/published` 的不可变已发布快照。
  */
 import { resultRequest } from './envelope';
 import type { ApiResult } from './envelope';
 import type { RequestOptions } from './index';
 
-const BASE = '/api/asset-contract/assets';
+const BASE = '/api/semspec/assets';
 
 export interface WorkspaceAssetSummary {
   assetId: string;

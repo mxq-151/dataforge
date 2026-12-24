@@ -9,7 +9,7 @@ import { computeMetrics, compareReports } from "../../src/core/analyzer/metrics"
 import { enqueueCodeTasks, dequeueCodeTasks } from "../../src/core/orchestrator/seam"
 import { createHost, type TestHost } from "../support/host"
 import { apply as applyVds } from "../../src/plugins/df-vds"
-import { apply as applyGateway } from "../../src/plugins/df-ontology-gateway"
+import { apply as applyGateway } from "../../src/plugins/df-semspec-gateway"
 import { apply as applyCompiler } from "../../src/plugins/df-protocol-compiler"
 import { apply as applyDocsMode } from "../../src/plugins/df-docs-mode"
 import { apply as applyAnalyzer } from "../../src/plugins/df-analyzer"
@@ -31,11 +31,11 @@ beforeAll(async () => {
         res.writeHead(200, { "Content-Type": "application/json" })
         res.end(JSON.stringify({ code: 0, message: "ok", data }))
       }
-      if (p === "/api/asset-contract/releases/assets") {
+      if (p === "/api/semspec/releases/assets") {
         const pv = Number(new URL(req.url ?? "", "http://x").searchParams.get("publishVersion") ?? 13)
         return env({ list: pv >= 13 ? [{ entityId: "metric_gmv", entityType: "Metric", payload: { name: "GMV" } }] : [] })
       }
-      if (p === "/api/asset-contract/assets/commit") {
+      if (p === "/api/semspec/assets/commit") {
         const entities = (body_of(chunks) as { entities: unknown[] }).entities
         return env(entities.map((e) => ({ entityId: (e as { entityId: string }).entityId, assetId: (e as { entityId: string }).entityId, assetVersion: 1, contentHash: "x" })))
       }
@@ -115,7 +115,7 @@ describe("编排接缝", () => {
     expect(queue.data?.length).toBeGreaterThan(0)
 
     // released 事件触发入队（监听路径）：新基线任务入队
-    host.emit(Events.ontologyReleased, { publishVersion: 14 })
+    host.emit(Events.semspecReleased, { publishVersion: 14 })
     await new Promise((r) => setTimeout(r, 100))
     const queue2 = (await host.call("orchestrator_queuedTasks", {})) as { data?: Array<{ taskId: string; baseline: { publishVersion: number } }> }
     expect(queue2.data!.some((t) => t.baseline.publishVersion === 14)).toBe(true)

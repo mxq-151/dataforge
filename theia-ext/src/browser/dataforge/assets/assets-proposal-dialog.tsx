@@ -1,4 +1,4 @@
-/** 编辑器右键「回写本体」确认框；与文件树共用同一手动写入服务。 */
+/** 编辑器右键「回写语义规约」确认框；与文件树共用同一手动写入服务。 */
 import * as React from '@theia/core/shared/react';
 import type { AssetsProposalPreview, AssetsProposalResult } from './assets-proposal-service';
 
@@ -29,12 +29,12 @@ export const AssetsProposalDialog: React.FC<AssetsProposalDialogProps> = ({ prev
     <div className="df-modal-overlay" onMouseDown={() => { if (!busy) onCancel(); }}>
       <div className="df-modal df-fs-dialog" onMouseDown={event => event.stopPropagation()}>
         <div className="df-modal__header">
-          <h3>回写本体</h3>
+          <h3>回写语义规约</h3>
           <button className="df-modal__close" onClick={onCancel} disabled={busy}>×</button>
         </div>
         <div className="df-modal__body">
           <div className="df-fs-dialog__message">
-            将当前设计文档的 {preview.total} 项条目写入本体：写入/更新 {preview.writes} 项，removed 删除 {preview.removals} 项，
+            将当前设计文档的 {preview.total} 项条目写入语义规约：写入/更新 {preview.writes} 项，removed 删除 {preview.removals} 项，
             批次内已消失资产删除 {preview.stale} 项。
           </div>
           <div className="df-fs-dialog__hint">batchId：<code>{preview.batchId}</code></div>

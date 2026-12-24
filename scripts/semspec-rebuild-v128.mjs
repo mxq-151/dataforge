@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 按本体 v1.28 新规范重建 docker 环境中的本体资产。
+ * 按语义规约 v1.28 新规范重建 docker 环境中的语义规约资产。
  *
  * 背景：v1.28 统一九类资源为 name/remark 并移除 code/ruleCode/entityCode/relationCode/
  * canonicalName 等编码属性，删除 MetricIntentPolicy。存量资产按旧模型写入，需要：
@@ -15,10 +15,10 @@
  *   6. verify   按类型统计并抽查 payload 是否符合新规范。
  *
  * 规则资产（Metric/CleaningRule/QualityRule/CleaningVersion）的重建由
- * scripts/design-doc-to-ontology.mjs 按数仓设计文档完成，在本脚本 delete 之后执行。
+ * scripts/design-doc-to-semspec.mjs 按数仓设计文档完成，在本脚本 delete 之后执行。
  *
  * 用法：
- *   node scripts/ontology-rebuild-v128.mjs --host http://localhost:8082 \
+ *   node scripts/semspec-rebuild-v128.mjs --host http://localhost:8082 \
  *     [--datasource-id 2] [--phases delete,migrate,sync,lineage,publish,vectors,verify] [--dry-run]
  */
 import fs from 'node:fs';
@@ -49,8 +49,8 @@ const datasourceId = args['datasource-id'] || process.env.DF_DATASOURCE_ID || ''
 const phases = String(args.phases || 'delete,migrate,sync,lineage,publish,vectors,verify')
   .split(',').map(item => item.trim()).filter(Boolean);
 
-// ── 登录 / API（与 design-doc-to-ontology.mjs 同协议）──────────────
-const TOKEN_FILE = path.join(os.tmpdir(), `df-design-doc-ontology-token-${crypto.createHash('sha1').update(host).digest('hex')}.txt`);
+// ── 登录 / API（与 design-doc-to-semspec.mjs 同协议）──────────────
+const TOKEN_FILE = path.join(os.tmpdir(), `df-design-doc-semspec-token-${crypto.createHash('sha1').update(host).digest('hex')}.txt`);
 const hex = n => crypto.randomBytes(n).toString('hex');
 
 async function login() {
@@ -107,7 +107,7 @@ async function listIds(entityType, includeDeleted = false) {
   let offset = 0;
   for (;;) {
     const page = await api('GET',
-      `/asset-contract/assets?entityType=${encodeURIComponent(entityType)}&includeDeleted=${includeDeleted}&offset=${offset}&limit=500`);
+      `/semspec/assets?entityType=${encodeURIComponent(entityType)}&includeDeleted=${includeDeleted}&offset=${offset}&limit=500`);
     const records = page.data?.records ?? [];
     for (const record of records) {
       ids.push({ assetId: record.assetId, assetVersion: record.assetVersion });
@@ -119,7 +119,7 @@ async function listIds(entityType, includeDeleted = false) {
 }
 
 async function detail(assetId) {
-  const res = await api('GET', `/asset-contract/assets/detail?assetId=${encodeURIComponent(assetId)}`);
+  const res = await api('GET', `/semspec/assets/detail?assetId=${encodeURIComponent(assetId)}`);
   return res.data;
 }
 
@@ -128,7 +128,7 @@ async function backupAll(entityTypes) {
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const outDir = path.resolve(import.meta.dirname, '..', '.tmp');
   fs.mkdirSync(outDir, { recursive: true });
-  const outFile = path.join(outDir, `ontology-backup-${stamp}.json`);
+  const outFile = path.join(outDir, `semspec-backup-${stamp}.json`);
   const dump = { generatedAt: new Date().toISOString(), host, types: {} };
   for (const entityType of entityTypes) {
     const heads = await listIds(entityType, false);
@@ -154,7 +154,7 @@ async function phaseDelete() {
     console.log(`delete ${entityType}: ${heads.length}`);
     if (args.dryRun) continue;
     for (const head of heads) {
-      await api('DELETE', `/asset-contract/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
+      await api('DELETE', `/semspec/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
     }
   }
 }
@@ -195,11 +195,11 @@ async function phaseMigrate() {
       const unchanged = JSON.stringify(nextPayload) === JSON.stringify(payload);
       if (unchanged) { skipped += 1; continue; }
       if (args.dryRun) { migrated += 1; continue; }
-      await api('POST', '/asset-contract/assets/commit', {
+      await api('POST', '/semspec/assets/commit', {
         assetId: head.assetId,
         entityType,
         content: { payload: nextPayload, relations: content.relations ?? {} },
-        batchId: 'ontology_rebuild_v128',
+        batchId: 'semspec_rebuild_v128',
       });
       migrated += 1;
     }
@@ -223,7 +223,7 @@ async function phaseSync() {
 async function phaseLineage() {
   console.log('lineage sync...');
   if (args.dryRun) return;
-  const res = await api('POST', '/asset-contract/lineage/sync');
+  const res = await api('POST', '/semspec/lineage/sync');
   console.log('lineage done:', JSON.stringify(res.data ?? {}).slice(0, 300));
 }
 
@@ -241,7 +241,7 @@ async function phasePruneLineage() {
       && keepPrefixes.some(prefix => head.assetId.startsWith(prefix));
     if (keep) continue;
     if (args.dryRun) { prunedTasks += 1; continue; }
-    await api('DELETE', `/asset-contract/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
+    await api('DELETE', `/semspec/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
     prunedTasks += 1;
   }
   const edgeHeads = await listIds('LineageEdge', false);
@@ -249,7 +249,7 @@ async function phasePruneLineage() {
   for (const head of edgeHeads) {
     if (!/^lineage:ol_[0-9a-f]{24}$/.test(head.assetId)) continue;
     if (args.dryRun) { prunedEdges += 1; continue; }
-    await api('DELETE', `/asset-contract/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
+    await api('DELETE', `/semspec/assets/${head.assetId}?expectedAssetVersion=${head.assetVersion}`);
     prunedEdges += 1;
   }
   console.log(`prune-lineage: tasks deleted=${prunedTasks}/${taskHeads.length}, hash edges deleted=${prunedEdges}/${edgeHeads.length}`);
@@ -257,11 +257,11 @@ async function phasePruneLineage() {
 
 // ── Phase 5：全局发布 + 向量索引重建 ──────────────────────────────
 async function phasePublish() {
-  const precheck = await api('GET', '/asset-contract/releases/precheck');
+  const precheck = await api('GET', '/semspec/releases/precheck');
   const blockers = precheck.data?.blockers ?? precheck.data?.errors ?? [];
   console.log('publish precheck:', JSON.stringify(precheck.data ?? {}).slice(0, 600));
   if (!args.dryRun) {
-    const res = await api('POST', '/asset-contract/releases');
+    const res = await api('POST', '/semspec/releases');
     console.log('published:', JSON.stringify(res.data ?? {}).slice(0, 400));
   }
 }
@@ -269,7 +269,7 @@ async function phasePublish() {
 async function phaseVectors() {
   console.log('vector index rebuild...');
   if (args.dryRun) return;
-  const res = await api('POST', '/asset-contract/indexes/vectors/rebuild', {});
+  const res = await api('POST', '/semspec/indexes/vectors/rebuild', {});
   console.log('vectors:', JSON.stringify(res.data ?? {}).slice(0, 300));
 }
 
