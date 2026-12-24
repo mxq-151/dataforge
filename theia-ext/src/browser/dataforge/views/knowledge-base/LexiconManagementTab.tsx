@@ -13,7 +13,7 @@
  *
  * 审批只让资产进入待发布，生效必须前往「发布历史（发布中心）」执行全局发布。
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -21,6 +21,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  GripVertical,
   History,
   ListChecks,
   Plus,
@@ -156,115 +157,337 @@ const TermsEditor: React.FC<TermsEditorProps> = ({ terms, disabled, invalid, onC
 };
 
 // ---------------------------------------------------------------------------
-// 标准字段有序列表编辑：添加（回车/按钮）、上下移动、移除、重复提示
+// 字段优先级 / 归类编辑：紧凑标签流，拖拽调整主字段顺序，拖拽在主字段与辅助字段间移动
 // ---------------------------------------------------------------------------
 
-interface CanonicalFieldsEditorProps {
-  fields: string[];
-  disabled?: boolean;
-  onChange: (next: string[]) => void;
+type FieldBucket = 'main' | 'aux';
+
+interface DropTarget {
+  list: FieldBucket;
+  index: number;
 }
 
-const CanonicalFieldsEditor: React.FC<CanonicalFieldsEditorProps> = ({ fields, disabled, onChange }) => {
-  const [draft, setDraft] = useState('');
-  const [hint, setHint] = useState<string | null>(null);
+interface DragItem {
+  name: string;
+  list: FieldBucket;
+}
 
-  const commit = (): void => {
+interface FieldPriorityEditorProps {
+  canonicalFields: string[];
+  auxiliaryFields: string[];
+  disabled?: boolean;
+  adding: boolean;
+  onAddEnd: () => void;
+  onChange: (canonicalFields: string[], auxiliaryFields: string[]) => void;
+}
+
+const fieldKey = (value: string): string => value.trim().toLowerCase();
+
+const FieldPriorityEditor: React.FC<FieldPriorityEditorProps> = ({
+  canonicalFields,
+  auxiliaryFields,
+  disabled,
+  adding,
+  onAddEnd,
+  onChange
+}) => {
+  const [newName, setNewName] = useState('');
+  const [hint, setHint] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<DragItem | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  const draggingRef = useRef<DragItem | null>(null);
+  const dropTargetRef = useRef<DropTarget | null>(null);
+  const cancelAddRef = useRef(false);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
+
+  const auxKeys = useMemo(() => new Set(auxiliaryFields.map(fieldKey)), [auxiliaryFields]);
+  const mainFields = useMemo(
+    () => canonicalFields.filter(field => !auxKeys.has(fieldKey(field))),
+    [canonicalFields, auxKeys]
+  );
+  const auxFields = useMemo(
+    () => canonicalFields.filter(field => auxKeys.has(fieldKey(field))),
+    [canonicalFields, auxKeys]
+  );
+  const totalFields = mainFields.length + auxFields.length;
+  const latestRef = useRef({ mainFields, auxFields, disabled, onChange });
+  latestRef.current = { mainFields, auxFields, disabled, onChange };
+
+  useEffect(() => () => {
+    dragCleanupRef.current?.();
+  }, []);
+
+  useEffect(() => {
+    if (adding) {
+      setNewName('');
+      setHint(null);
+      cancelAddRef.current = false;
+    }
+  }, [adding]);
+
+  const commitNewField = (): void => {
     if (disabled) {
       return;
     }
-    const raw = draft.trim();
+    const raw = newName.trim();
     if (!raw) {
-      setDraft('');
+      onAddEnd();
       return;
     }
-    const key = raw.toLowerCase();
-    if (fields.some(field => field.trim().toLowerCase() === key)) {
+    const key = fieldKey(raw);
+    if (canonicalFields.some(field => fieldKey(field) === key)) {
       setHint(`字段「${raw}」已存在，未重复添加`);
-      setDraft('');
+      setNewName('');
       return;
     }
-    onChange([...fields, raw]);
-    setDraft('');
+    onChange([...canonicalFields, raw], auxiliaryFields);
+    setNewName('');
     setHint(null);
+    onAddEnd();
   };
 
-  const move = (index: number, delta: number): void => {
-    const target = index + delta;
-    if (target < 0 || target >= fields.length) {
+  const removeFieldByName = (name: string): void => {
+    const key = fieldKey(name);
+    onChange(
+      canonicalFields.filter(field => fieldKey(field) !== key),
+      auxiliaryFields.filter(field => fieldKey(field) !== key)
+    );
+  };
+
+  const updateDropTarget = (target: DropTarget | null): void => {
+    if (
+      dropTargetRef.current?.list === target?.list
+      && dropTargetRef.current?.index === target?.index
+    ) {
       return;
     }
-    const next = [...fields];
-    [next[index], next[target]] = [next[target], next[index]];
-    onChange(next);
+    dropTargetRef.current = target;
+    setDropTarget(target);
   };
+
+  const applyDrop = (
+    drag: DragItem,
+    target: DropTarget,
+    mainFieldsNow: string[],
+    auxFieldsNow: string[],
+    applyChange: (canonicalFields: string[], auxiliaryFields: string[]) => void
+  ): void => {
+    const key = fieldKey(drag.name);
+    const nextMain = mainFieldsNow.filter(field => fieldKey(field) !== key);
+    const nextAux = auxFieldsNow.filter(field => fieldKey(field) !== key);
+    let insertIndex = target.index;
+    if (drag.list === target.list) {
+      const sourceList = drag.list === 'main' ? mainFieldsNow : auxFieldsNow;
+      const sourceIndex = sourceList.findIndex(field => fieldKey(field) === key);
+      if (sourceIndex >= 0 && sourceIndex < insertIndex) {
+        insertIndex -= 1;
+      }
+    }
+    if (target.list === 'main') {
+      const at = Math.max(0, Math.min(insertIndex, nextMain.length));
+      nextMain.splice(at, 0, drag.name);
+    } else {
+      const at = Math.max(0, Math.min(insertIndex, nextAux.length));
+      nextAux.splice(at, 0, drag.name);
+    }
+    applyChange([...nextMain, ...nextAux], nextAux);
+  };
+
+  const computeDropTarget = (clientX: number, clientY: number): DropTarget | null => {
+    const root = editorRef.current;
+    if (!root) {
+      return null;
+    }
+    const groups = Array.from(root.querySelectorAll<HTMLElement>('[data-field-group]'));
+    for (const group of groups) {
+      const groupRect = group.getBoundingClientRect();
+      if (clientX < groupRect.left || clientX > groupRect.right
+        || clientY < groupRect.top || clientY > groupRect.bottom) {
+        continue;
+      }
+      const bucket = group.dataset.fieldGroup as FieldBucket;
+      const fallback = bucket === 'main' ? latestRef.current.mainFields.length : latestRef.current.auxFields.length;
+      const chips = Array.from(group.querySelectorAll<HTMLElement>('[data-drag-list]'));
+      let index = fallback;
+      for (const chip of chips) {
+        const rect = chip.getBoundingClientRect();
+        const chipIndex = Number(chip.dataset.dragIndex);
+        if (clientY < rect.top) {
+          index = chipIndex;
+          break;
+        }
+        if (clientY <= rect.bottom && clientX < rect.left + rect.width / 2) {
+          index = chipIndex;
+          break;
+        }
+      }
+      return { list: bucket, index };
+    }
+    return null;
+  };
+
+  const beginPointerDrag = (event: React.PointerEvent<HTMLDivElement>, name: string, list: FieldBucket): void => {
+    if (disabled || event.button !== 0) {
+      return;
+    }
+    if ((event.target as HTMLElement).closest('button')) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const item: DragItem = { name, list };
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let active = false;
+    draggingRef.current = item;
+    setDragging(item);
+    updateDropTarget(null);
+
+    const handleMove = (moveEvent: PointerEvent): void => {
+      if (!active) {
+        if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 4) {
+          return;
+        }
+        active = true;
+      }
+      moveEvent.preventDefault();
+      updateDropTarget(computeDropTarget(moveEvent.clientX, moveEvent.clientY));
+    };
+
+    const handleUp = (): void => {
+      const target = dropTargetRef.current;
+      const latest = latestRef.current;
+      if (active && target && !latest.disabled) {
+        applyDrop(item, target, latest.mainFields, latest.auxFields, latest.onChange);
+      }
+      cleanup();
+    };
+
+    const handleCancel = (): void => {
+      cleanup();
+    };
+
+    const cleanup = (): void => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleCancel);
+      dragCleanupRef.current = null;
+      draggingRef.current = null;
+      setDragging(null);
+      updateDropTarget(null);
+    };
+
+    dragCleanupRef.current?.();
+    dragCleanupRef.current = cleanup;
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleCancel);
+  };
+
+  const renderChip = (name: string, list: FieldBucket, index: number): React.ReactNode => {
+    const isDragging = dragging?.name === name && dragging.list === list;
+    const dropBefore = dropTarget?.list === list && dropTarget.index === index;
+    const dropAfter = dropTarget?.list === list && dropTarget.index === index + 1;
+    return (
+      <div
+        key={`${list}-${name}-${index}`}
+        className={`lex-field-chip ${list === 'aux' ? 'lex-field-chip--aux' : ''} ${isDragging ? 'lex-field-chip--dragging' : ''} ${dropBefore ? 'lex-field-chip--drop-before' : ''} ${dropAfter ? 'lex-field-chip--drop-after' : ''}`}
+        data-drag-list={list}
+        data-drag-index={index}
+        title={disabled ? undefined : '拖拽调整顺序，或拖到另一组'}
+        onPointerDown={event => beginPointerDrag(event, name, list)}
+      >
+        {!disabled && <GripVertical size={11} className="lex-drag-handle" />}
+        {list === 'main' && <span className="lex-field-pill__order">{index + 1}</span>}
+        <span className="lex-field-pill__name">{name}</span>
+        {!disabled && (
+          <button
+            type="button"
+            className="lex-mini-btn lex-mini-btn--danger"
+            title="移除字段"
+            onClick={() => removeFieldByName(name)}
+          >
+            <X size={10} />
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  const mainDropActive = dropTarget?.list === 'main';
+  const auxDropActive = dropTarget?.list === 'aux';
 
   return (
-    <div className="lex-canonical">
-      {fields.length === 0 && <div className="lex-empty-inline">尚未添加标准字段。</div>}
-      <div className="lex-field-pills">
-        {fields.map((field, index) => (
-          <span key={`${field}-${index}`} className="lex-field-pill">
-            <span className="lex-field-pill__order">{index + 1}</span>
-            <span className="lex-field-pill__name">{field}</span>
-            {!disabled && (
-              <span className="lex-field-pill__ops">
-                <button
-                  type="button"
-                  className="lex-mini-btn"
-                  title="上移（提高优先级）"
-                  disabled={index === 0}
-                  onClick={() => move(index, -1)}
-                >
-                  <ChevronUp size={11} />
-                </button>
-                <button
-                  type="button"
-                  className="lex-mini-btn"
-                  title="下移"
-                  disabled={index === fields.length - 1}
-                  onClick={() => move(index, 1)}
-                >
-                  <ChevronDown size={11} />
-                </button>
-                <button
-                  type="button"
-                  className="lex-mini-btn lex-mini-btn--danger"
-                  title="移除字段"
-                  onClick={() => onChange(fields.filter((_, i) => i !== index))}
-                >
-                  <X size={11} />
-                </button>
-              </span>
-            )}
-          </span>
-        ))}
+    <div className="lex-priority-editor" ref={editorRef}>
+      <div
+        className={`lex-field-group ${mainDropActive ? 'lex-field-group--active' : ''}`}
+        data-field-group="main"
+      >
+        <div className="lex-subhead">主字段 · 靠前优先级更高（拖拽排序，可拖到辅助字段）</div>
+        <div className="lex-field-chips">
+          {mainFields.map((name, index) => renderChip(name, 'main', index))}
+          {adding && !disabled && (
+            <span className="lex-field-chip lex-field-chip--input">
+              <input
+                className="lex-field-chip__input"
+                value={newName}
+                autoFocus
+                placeholder="输入字段名，回车确认"
+                onChange={event => {
+                  setNewName(event.target.value);
+                  if (hint) {
+                    setHint(null);
+                  }
+                }}
+                onKeyDown={event => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    commitNewField();
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault();
+                    cancelAddRef.current = true;
+                    onAddEnd();
+                  }
+                }}
+                onBlur={() => {
+                  if (cancelAddRef.current) {
+                    cancelAddRef.current = false;
+                    return;
+                  }
+                  commitNewField();
+                }}
+              />
+            </span>
+          )}
+          {mainFields.length === 0 && !(adding && !disabled) && (
+            <span className="lex-field-chips__empty">
+              {dragging?.list === 'aux' ? '拖到这里设为主字段' : '暂无主字段，点击上方「添加字段」'}
+            </span>
+          )}
+        </div>
       </div>
-      {!disabled && (
-        <div className="lex-canonical__add">
-          <input
-            className="lex-input lex-input--sm"
-            value={draft}
-            placeholder="输入标准字段名，回车或点击添加"
-            onChange={event => {
-              setDraft(event.target.value);
-              if (hint) {
-                setHint(null);
-              }
-            }}
-            onKeyDown={event => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                commit();
-              }
-            }}
-          />
-          <button type="button" className="lex-btn lex-btn--sm" onClick={commit}>
-            <Plus size={12} /> 添加字段
-          </button>
+      {totalFields > 0 && mainFields.length === 0 && (
+        <div className="lex-inline-warning">
+          <AlertTriangle size={12} />
+          <span>主字段不能为空，请至少保留或拖回一个主字段供问数匹配。</span>
         </div>
       )}
       {hint && <div className="lex-terms__hint">{hint}</div>}
+      <div
+        className={`lex-field-group lex-field-group--aux ${auxDropActive ? 'lex-field-group--active' : ''}`}
+        data-field-group="aux"
+      >
+        <div className="lex-subhead lex-subhead--aux">辅助字段 · 不参与问数匹配（把主字段拖到这里）</div>
+        <div className="lex-field-chips">
+          {auxFields.map((name, index) => renderChip(name, 'aux', index))}
+          {auxFields.length === 0 && (
+            <span className="lex-field-chips__empty">
+              {dragging?.list === 'main' ? '松手放到这里作为辅助字段' : '暂无辅助字段，可从主字段拖入'}
+            </span>
+          )}
+        </div>
+      </div>
     </div>
   );
 };
@@ -307,6 +530,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
   const [newDomain, setNewDomain] = useState('');
   const [domainError, setDomainError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
+  const [addingFieldIndex, setAddingFieldIndex] = useState<number | null>(null);
 
   const load = useCallback(async (domain: string, showSpinner = true): Promise<void> => {
     if (showSpinner) {
@@ -455,6 +679,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
   };
 
   const addField = (): void => {
+    setAddingFieldIndex(null);
     applyContent(prev => ({
       ...prev,
       fields: [...(prev.fields ?? []), { concept: '', canonicalFields: [], auxiliaryFields: [] }]
@@ -462,6 +687,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
   };
 
   const removeField = (index: number): void => {
+    setAddingFieldIndex(current => (current === index ? null : current));
     applyContent(prev => ({
       ...prev,
       fields: (prev.fields ?? []).filter((_, i) => i !== index)
@@ -481,8 +707,12 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     });
   };
 
-  const setFieldCanonical = (index: number, canonicalFields: string[]): void => {
-    const canonicalKeys = new Set(canonicalFields.map(field => field.trim().toLowerCase()));
+  const setFieldFields = (
+    index: number,
+    canonicalFields: string[],
+    auxiliaryFields: string[]
+  ): void => {
+    const canonicalKeys = new Set(canonicalFields.map(field => fieldKey(field)));
     applyContent(prev => ({
       ...prev,
       fields: (prev.fields ?? []).map((field, i) => {
@@ -492,27 +722,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
         return {
           ...field,
           canonicalFields,
-          auxiliaryFields: (field.auxiliaryFields ?? []).filter(aux => canonicalKeys.has(aux.trim().toLowerCase()))
-        };
-      })
-    }));
-  };
-
-  const toggleFieldAuxiliary = (index: number, fieldName: string): void => {
-    const key = fieldName.trim().toLowerCase();
-    applyContent(prev => ({
-      ...prev,
-      fields: (prev.fields ?? []).map((field, i) => {
-        if (i !== index) {
-          return field;
-        }
-        const current = field.auxiliaryFields ?? [];
-        const exists = current.some(aux => aux.trim().toLowerCase() === key);
-        return {
-          ...field,
-          auxiliaryFields: exists
-            ? current.filter(aux => aux.trim().toLowerCase() !== key)
-            : [...current, fieldName]
+          auxiliaryFields: auxiliaryFields.filter(aux => canonicalKeys.has(fieldKey(aux)))
         };
       })
     }));
@@ -1304,7 +1514,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
               <h3 className="lex-section__title">字段名映射</h3>
               <span className="lex-section__count">{content.fields.length} 个概念</span>
               <span className="lex-section__hint">
-                业务概念 / 维度 → 标准字段名（有序）与辅助字段子集；剔除辅助字段后的标准字段清单供问数匹配使用。
+                把业务概念（中文名）对应到实际字段：主字段靠前优先级更高，拖拽即可调整顺序或拖入辅助字段。
               </span>
             </div>
             <div className="lex-section__tools">
@@ -1330,10 +1540,6 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
             const serverConceptWarning = rowViolations.some(
               item => item.path === `fields[${index}].concept` && item.code === 'W_LEXICON_CONCEPT_WITHOUT_SYNONYMS'
             );
-            const auxiliaryKeys = new Set((field.auxiliaryFields ?? []).map(aux => aux.trim().toLowerCase()));
-            const standardFields = (field.canonicalFields ?? []).filter(
-              canonical => !auxiliaryKeys.has(canonical.trim().toLowerCase())
-            );
             return (
               <div
                 key={index}
@@ -1347,9 +1553,18 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
                     list="lex-concept-options"
                     value={field.concept}
                     disabled={editDisabled}
-                    placeholder="业务概念 / 维度（可从同义词标准词选择，也可手工输入）"
+                    placeholder="业务概念中文名（如：商品品类，可从同义词标准词选择）"
                     onChange={event => updateField(index, { concept: event.target.value })}
                   />
+                  <button
+                    type="button"
+                    className="lex-btn lex-btn--sm"
+                    disabled={editDisabled || addingFieldIndex === index}
+                    title="在主字段中添加一个字段"
+                    onClick={() => setAddingFieldIndex(current => (current === index ? null : index))}
+                  >
+                    <Plus size={12} /> 添加字段
+                  </button>
                   <div className="lex-field-card__ops">
                     <button
                       type="button"
@@ -1386,56 +1601,16 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
                     <span>概念「{field.concept.trim()}」未出现在任何同义词组的标准词中（不阻断保存）</span>
                   </div>
                 )}
-                <div className="lex-field-card__grid">
-                  <div className="lex-field-card__col">
-                    <div className="lex-subhead">标准字段名（有序，靠前优先级更高）</div>
-                    <CanonicalFieldsEditor
-                      fields={field.canonicalFields ?? []}
-                      disabled={editDisabled}
-                      onChange={next => setFieldCanonical(index, next)}
-                    />
-                  </div>
-                  <div className="lex-field-card__col">
-                    <div className="lex-subhead">辅助字段（从标准字段中勾选）</div>
-                    {(field.canonicalFields ?? []).length === 0 ? (
-                      <div className="lex-empty-inline">请先在左侧添加标准字段。</div>
-                    ) : (
-                      <div className="lex-aux-list">
-                        {(field.canonicalFields ?? []).map((canonical, canonicalIndex) => {
-                          const checked = auxiliaryKeys.has(canonical.trim().toLowerCase());
-                          return (
-                            <label
-                              key={`${canonical}-${canonicalIndex}`}
-                              className={`lex-aux-item ${checked ? 'lex-aux-item--checked' : ''}`}
-                            >
-                              <input
-                                type="checkbox"
-                                checked={checked}
-                                disabled={editDisabled}
-                                onChange={() => toggleFieldAuxiliary(index, canonical)}
-                              />
-                              <span>{canonical}</span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    )}
-                    <div className="lex-subhead lex-subhead--preview">标准维度字段清单（只读预览）</div>
-                    {standardFields.length === 0 ? (
-                      <div className="lex-inline-warning">
-                        <AlertTriangle size={12} />
-                        <span>剔除辅助字段后的标准维度字段清单为空，至少保留一个非辅助字段。</span>
-                      </div>
-                    ) : (
-                      <div className="lex-preview">
-                        {standardFields.map((standard, standardIndex) => (
-                          <span key={`${standard}-${standardIndex}`} className="lex-chip lex-chip--standard">
-                            {standard}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
+                <div className="lex-field-card__body">
+                  <FieldPriorityEditor
+                    canonicalFields={field.canonicalFields ?? []}
+                    auxiliaryFields={field.auxiliaryFields ?? []}
+                    disabled={editDisabled}
+                    adding={addingFieldIndex === index}
+                    onAddEnd={() => setAddingFieldIndex(current => (current === index ? null : current))}
+                    onChange={(canonicalFields, auxiliaryFields) =>
+                      setFieldFields(index, canonicalFields, auxiliaryFields)}
+                  />
                 </div>
                 {rowViolations.length > 0 && (
                   <div className="lex-field-card__violations">
