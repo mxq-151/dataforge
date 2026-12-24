@@ -728,9 +728,10 @@
   color: #ffffff;
 }
 
-/* 语义规约面板占满 header 之下的剩余空间（数据资产/发布历史等同构读面） */
+/* 语义规约面板占满 header 之下的剩余空间（数据资产/发布历史/术语词典等同构读面） */
 .knowledge-base-panel > .semspec-panel,
-.knowledge-base-panel > .publish-history {
+.knowledge-base-panel > .publish-history,
+.knowledge-base-panel > .lexicon-tab {
   flex: 1;
   height: auto;
   min-height: 0;

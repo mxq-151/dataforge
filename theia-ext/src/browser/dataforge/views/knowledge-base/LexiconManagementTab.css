@@ -1,0 +1,1350 @@
+/**
+ * 知识库「术语词典」页签与版本历史对话框样式。
+ * 配色沿用知识库同一套暗色工作台基准（#1e1e1e / #252526 / #2a2d2e / #3c3c3c / #cccccc / #0e639c）。
+ */
+
+/* ── 页签根：占满知识库 header 之下的剩余空间 ── */
+.lexicon-tab {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: #252526;
+  color: #cccccc;
+  overflow: hidden;
+}
+
+/* ── 顶部状态栏 ── */
+.lexicon-tab__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px 16px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-bottom: 1px solid #3c3c3c;
+  flex-shrink: 0;
+}
+
+.lexicon-tab__status {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lexicon-tab__heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  color: #4fc1ff;
+}
+
+.lexicon-tab__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.lexicon-tab__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  font-size: 11.5px;
+  color: #9d9d9d;
+}
+
+.lexicon-tab__meta b {
+  color: #d4d4d4;
+  font-weight: 500;
+}
+
+.lexicon-tab__meta .lex-meta-ok {
+  color: #4ec9b0;
+}
+
+.lexicon-tab__meta .lex-meta-warn {
+  color: #dca046;
+}
+
+.lexicon-tab__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+/* ── 按钮 ── */
+.lex-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid #4a4a4a;
+  background-color: #3c3c3c;
+  color: #cccccc;
+  border-radius: 4px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+
+.lex-btn:hover:not(:disabled) {
+  background-color: #4a4a4a;
+}
+
+.lex-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lex-btn--primary {
+  background-color: #0e639c;
+  border-color: #0e639c;
+  color: #ffffff;
+}
+
+.lex-btn--primary:hover:not(:disabled) {
+  background-color: #1177bb;
+  border-color: #1177bb;
+}
+
+.lex-btn--sm {
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
+.lex-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #4a4a4a;
+  background-color: transparent;
+  color: #9d9d9d;
+  border-radius: 4px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.lex-icon-btn:hover:not(:disabled) {
+  color: #ffffff;
+  background-color: #3c3c3c;
+}
+
+.lex-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lex-icon-btn--sm {
+  width: 22px;
+  height: 22px;
+  border-color: transparent;
+}
+
+.lex-icon-btn--sm:hover:not(:disabled) {
+  background-color: #3c3c3c;
+}
+
+.lex-icon-btn--danger:hover:not(:disabled) {
+  color: #f48771;
+}
+
+.lex-link-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #4fc1ff;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.lex-link-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.lex-link-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lex-spin {
+  animation: lex-spin 0.9s linear infinite;
+}
+
+@keyframes lex-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ── 徽标 ── */
+.lex-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 9px;
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.lex-badge--draft {
+  background-color: rgba(220, 160, 70, 0.16);
+  color: #dca046;
+}
+
+.lex-badge--approved {
+  background-color: rgba(79, 193, 255, 0.16);
+  color: #4fc1ff;
+}
+
+.lex-badge--published {
+  background-color: rgba(78, 201, 176, 0.16);
+  color: #4ec9b0;
+}
+
+.lex-badge--dirty {
+  background-color: rgba(220, 160, 70, 0.22);
+  color: #e2b163;
+}
+
+/* ── 提示条 ── */
+.lex-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 16px 0;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+.lex-notice--ok {
+  background-color: rgba(78, 201, 176, 0.12);
+  color: #4ec9b0;
+}
+
+.lex-notice--error {
+  background-color: rgba(244, 135, 113, 0.12);
+  color: #f48771;
+}
+
+.lex-notice__action {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+/* ── 校验结果面板 ── */
+.lex-violations {
+  margin: 8px 16px 0;
+  border: 1px solid rgba(244, 135, 113, 0.35);
+  border-radius: 5px;
+  background-color: rgba(244, 135, 113, 0.06);
+  flex-shrink: 0;
+  max-height: 180px;
+  overflow: auto;
+}
+
+.lex-violations__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  color: #f48771;
+  font-size: 12px;
+  border-bottom: 1px solid rgba(244, 135, 113, 0.2);
+}
+
+.lex-violations__list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.lex-violation {
+  display: grid;
+  grid-template-columns: 34px minmax(90px, 180px) minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #cccccc;
+  font-size: 11.5px;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lex-violation:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+.lex-violation__sev {
+  font-weight: 600;
+}
+
+.lex-violation--error .lex-violation__sev {
+  color: #f48771;
+}
+
+.lex-violation--warning .lex-violation__sev {
+  color: #dca046;
+}
+
+.lex-violation__path {
+  font-family: var(--theia-code-font-family, monospace);
+  color: #9d9d9d;
+  word-break: break-all;
+}
+
+.lex-violation__message {
+  color: #d4d4d4;
+  word-break: break-word;
+}
+
+.lex-violation__code {
+  font-family: var(--theia-code-font-family, monospace);
+  font-size: 10.5px;
+  color: #7a7a7a;
+  white-space: nowrap;
+}
+
+/* ── 主内容区 ── */
+.lexicon-tab__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lex-section {
+  border: 1px solid #3c3c3c;
+  border-radius: 6px;
+  background-color: #1f1f1f;
+  padding: 10px 12px 12px;
+}
+
+.lex-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.lex-section__title-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.lex-section__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.lex-section__count {
+  font-size: 11px;
+  color: #4fc1ff;
+  background-color: rgba(79, 193, 255, 0.12);
+  border-radius: 9px;
+  padding: 1px 7px;
+  white-space: nowrap;
+}
+
+.lex-section__hint {
+  font-size: 11px;
+  color: #858585;
+  line-height: 1.5;
+}
+
+.lex-section__tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.lex-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.lex-search__icon {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #858585;
+  pointer-events: none;
+}
+
+/* ── 输入框 ── */
+.lex-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 5px 8px;
+  background-color: #3c3c3c;
+  border: 1px solid #4a4a4a;
+  border-radius: 4px;
+  color: #cccccc;
+  font-size: 12px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s;
+}
+
+.lex-input:focus {
+  border-color: #0e639c;
+}
+
+.lex-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lex-input::placeholder {
+  color: #858585;
+}
+
+.lex-input--sm {
+  padding: 3px 7px;
+  font-size: 11.5px;
+}
+
+.lex-input--search {
+  width: 210px;
+  padding-left: 26px;
+}
+
+.lex-input--error {
+  border-color: #f48771;
+}
+
+.lex-empty-inline {
+  padding: 8px 2px;
+  color: #858585;
+  font-size: 12px;
+}
+
+.lex-inline-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 5px;
+  color: #dca046;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+/* ── 同义词表 ── */
+.lex-syn-table {
+  border: 1px solid #3c3c3c;
+  border-radius: 5px;
+  overflow-x: auto;
+  background-color: #252526;
+}
+
+.lex-syn-head,
+.lex-syn-row {
+  display: grid;
+  grid-template-columns: 48px minmax(150px, 220px) minmax(220px, 1fr) 84px;
+  gap: 0 10px;
+  align-items: start;
+  min-width: 640px;
+  padding: 7px 10px;
+}
+
+.lex-syn-head {
+  color: #9d9d9d;
+  font-size: 11px;
+  background-color: #2a2d2e;
+  border-bottom: 1px solid #3c3c3c;
+  align-items: center;
+}
+
+.lex-syn-row {
+  border-bottom: 1px solid #333333;
+  transition: background-color 0.15s;
+}
+
+.lex-syn-row:last-child {
+  border-bottom: none;
+}
+
+.lex-syn-row:hover {
+  background-color: rgba(255, 255, 255, 0.025);
+}
+
+.lex-syn-cell {
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+}
+
+.lex-syn-cell--index {
+  align-items: center;
+  min-height: 30px;
+}
+
+.lex-syn-cell--ops {
+  align-items: center;
+  gap: 1px;
+  min-height: 30px;
+}
+
+.lex-index-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background-color: #333333;
+  color: #9d9d9d;
+  font-size: 10.5px;
+  font-family: var(--theia-code-font-family, monospace);
+  flex-shrink: 0;
+}
+
+.lex-syn-row__violations {
+  grid-column: 1 / -1;
+}
+
+/* ── 同义词标签输入 ── */
+.lex-terms {
+  width: 100%;
+  min-width: 0;
+}
+
+.lex-terms__box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  box-sizing: border-box;
+  padding: 3px 6px;
+  background-color: #3c3c3c;
+  border: 1px solid #4a4a4a;
+  border-radius: 4px;
+  transition: border-color 0.15s;
+}
+
+.lex-terms__box:focus-within {
+  border-color: #0e639c;
+}
+
+.lex-terms__box--error {
+  border-color: #f48771;
+}
+
+.lex-terms__box--disabled {
+  opacity: 0.55;
+}
+
+.lex-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background-color: rgba(14, 99, 156, 0.35);
+  border: 1px solid rgba(79, 193, 255, 0.3);
+  color: #d7ecff;
+  font-size: 11.5px;
+  line-height: 18px;
+  max-width: 100%;
+  word-break: break-all;
+}
+
+.lex-tag__remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #a9c8e0;
+  cursor: pointer;
+}
+
+.lex-tag__remove:hover {
+  color: #ffffff;
+}
+
+.lex-terms__input {
+  flex: 1;
+  min-width: 110px;
+  height: 20px;
+  padding: 0 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #cccccc;
+  font-size: 12px;
+  font-family: inherit;
+}
+
+.lex-terms__input::placeholder {
+  color: #858585;
+}
+
+.lex-terms__hint {
+  margin-top: 3px;
+  color: #dca046;
+  font-size: 11px;
+}
+
+/* ── 字段名映射 ── */
+.lex-field-card {
+  border: 1px solid #3c3c3c;
+  border-radius: 5px;
+  background-color: #252526;
+  padding: 9px 11px;
+  margin-bottom: 8px;
+}
+
+.lex-field-card:last-child {
+  margin-bottom: 0;
+}
+
+.lex-field-card__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lex-field-card__concept {
+  flex: 1;
+  min-width: 0;
+}
+
+.lex-field-card__ops {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.lex-field-card__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 10px 16px;
+  margin-top: 8px;
+}
+
+.lex-field-card__col {
+  min-width: 0;
+}
+
+.lex-subhead {
+  margin-bottom: 5px;
+  font-size: 11px;
+  color: #9d9d9d;
+}
+
+.lex-subhead--preview {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #3c3c3c;
+}
+
+.lex-row--error {
+  box-shadow: inset 2px 0 0 #f48771;
+}
+
+.lex-row--warn {
+  box-shadow: inset 2px 0 0 #dca046;
+}
+
+.lex-flash {
+  animation: lex-flash 1.4s ease-out;
+}
+
+@keyframes lex-flash {
+  0% { background-color: rgba(79, 193, 255, 0.24); }
+  100% { background-color: transparent; }
+}
+
+/* 标准字段有序列表 */
+.lex-field-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lex-field-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 3px 1px 4px;
+  border: 1px solid #4a4a4a;
+  border-radius: 4px;
+  background-color: #333333;
+  font-size: 11.5px;
+  line-height: 20px;
+  color: #d4d4d4;
+}
+
+.lex-field-pill__order {
+  color: #858585;
+  font-size: 10px;
+  font-family: var(--theia-code-font-family, monospace);
+}
+
+.lex-field-pill__name {
+  font-family: var(--theia-code-font-family, monospace);
+}
+
+.lex-field-pill__ops {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  margin-left: 2px;
+}
+
+.lex-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: transparent;
+  color: #9d9d9d;
+  cursor: pointer;
+}
+
+.lex-mini-btn:hover:not(:disabled) {
+  background-color: #4a4a4a;
+  color: #ffffff;
+}
+
+.lex-mini-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.lex-mini-btn--danger:hover:not(:disabled) {
+  color: #f48771;
+}
+
+.lex-canonical__add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.lex-canonical__add .lex-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 辅助字段勾选 */
+.lex-aux-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.lex-aux-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid #4a4a4a;
+  border-radius: 4px;
+  background-color: #333333;
+  color: #cccccc;
+  font-size: 11.5px;
+  line-height: 20px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.lex-aux-item input {
+  margin: 0;
+  accent-color: #0e639c;
+  cursor: pointer;
+}
+
+.lex-aux-item--checked {
+  border-color: #0e639c;
+  background-color: rgba(14, 99, 156, 0.28);
+  color: #d7ecff;
+}
+
+.lex-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lex-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 9px;
+  font-size: 11px;
+  line-height: 18px;
+  background-color: #3c3c3c;
+  color: #cccccc;
+  word-break: break-all;
+}
+
+.lex-chip--standard {
+  background-color: rgba(79, 193, 255, 0.14);
+  color: #9fdcff;
+  font-family: var(--theia-code-font-family, monospace);
+}
+
+.lex-chip--add {
+  background-color: rgba(78, 201, 176, 0.16);
+  color: #4ec9b0;
+}
+
+.lex-chip--remove {
+  background-color: rgba(244, 135, 113, 0.16);
+  color: #f48771;
+}
+
+/* 行内违规提示 */
+.lex-row-violations {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.lex-row-violation--error {
+  color: #f48771;
+}
+
+.lex-row-violation--warning {
+  color: #dca046;
+}
+
+.lex-field-card__violations {
+  margin-top: 4px;
+}
+
+/* ── 空状态 / 加载状态 ── */
+.lexicon-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 24px;
+  text-align: center;
+  color: #9d9d9d;
+}
+
+.lexicon-empty__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.lexicon-empty__desc {
+  max-width: 540px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: #9d9d9d;
+}
+
+.lexicon-empty__meta {
+  font-size: 11px;
+  color: #777777;
+  font-family: var(--theia-code-font-family, monospace);
+}
+
+.lexicon-empty .lex-notice {
+  margin: 0;
+}
+
+/* ── 版本历史对话框 ── */
+.lex-modal__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+.lex-modal {
+  width: min(1060px, 94vw);
+  height: min(80vh, 780px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: #252526;
+  border: 1px solid #3c3c3c;
+  border-radius: 8px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+  color: #cccccc;
+}
+
+.lex-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-bottom: 1px solid #3c3c3c;
+  flex-shrink: 0;
+}
+
+.lex-modal__title-wrap {
+  min-width: 0;
+}
+
+.lex-modal__title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.lex-modal__subtitle {
+  margin-top: 3px;
+  font-size: 11px;
+  color: #858585;
+  font-family: var(--theia-code-font-family, monospace);
+  word-break: break-all;
+}
+
+.lex-modal__body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+}
+
+.lex-modal__list {
+  border-right: 1px solid #3c3c3c;
+  overflow: auto;
+  padding: 6px;
+  background-color: #1f1f1f;
+}
+
+.lex-version-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 7px 9px;
+  margin-bottom: 3px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #cccccc;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lex-version-row:hover {
+  background-color: #2a2d2e;
+}
+
+.lex-version-row--active {
+  background-color: rgba(14, 99, 156, 0.32);
+  box-shadow: inset 2px 0 #0e639c;
+}
+
+.lex-version-row__top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.lex-version-row__ver {
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  font-family: var(--theia-code-font-family, monospace);
+}
+
+.lex-version-row__meta {
+  font-size: 10.5px;
+  color: #858585;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.lex-modal__more {
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px;
+  border: 1px dashed #4a4a4a;
+  border-radius: 4px;
+  background: transparent;
+  color: #9d9d9d;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.lex-modal__more:hover:not(:disabled) {
+  background-color: #2a2d2e;
+  color: #ffffff;
+}
+
+.lex-modal__more:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.lex-modal__detail {
+  overflow: auto;
+  padding: 12px 14px;
+  min-width: 0;
+}
+
+.lex-version-detail__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #3c3c3c;
+}
+
+.lex-version-detail__ver {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: #ffffff;
+  font-family: var(--theia-code-font-family, monospace);
+}
+
+.lex-version-detail__meta {
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: #9d9d9d;
+  word-break: break-all;
+}
+
+.lex-compare-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin: 10px 0 8px;
+}
+
+.lex-compare-bar__label {
+  font-size: 11.5px;
+  color: #9d9d9d;
+}
+
+.lex-seg {
+  padding: 4px 9px;
+  border: 1px solid #4a4a4a;
+  border-radius: 4px;
+  background-color: #2d2d30;
+  color: #9d9d9d;
+  font-size: 11.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.lex-seg:hover:not(:disabled) {
+  color: #ffffff;
+  background-color: #3c3c3c;
+}
+
+.lex-seg--active {
+  background-color: #0e639c;
+  border-color: #0e639c;
+  color: #ffffff;
+}
+
+.lex-seg:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lex-inline-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+  color: #f48771;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lex-empty-hint {
+  padding: 18px 8px;
+  text-align: center;
+  color: #858585;
+  font-size: 12px;
+}
+
+/* 结构化 diff */
+.lex-diff__summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 9px;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  background-color: #1f1f1f;
+  font-size: 11.5px;
+}
+
+.lex-diff__range {
+  color: #9d9d9d;
+  font-family: var(--theia-code-font-family, monospace);
+}
+
+.lex-diff__count {
+  color: #9d9d9d;
+}
+
+.lex-diff__count--added {
+  color: #4ec9b0;
+}
+
+.lex-diff__count--modified {
+  color: #dca046;
+}
+
+.lex-diff__count--removed {
+  color: #f48771;
+}
+
+.lex-diff__summary .lex-link-btn {
+  margin-left: auto;
+}
+
+.lex-diff__section {
+  margin-top: 12px;
+}
+
+.lex-diff__section-title {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.lex-diff__section-title span {
+  font-size: 11px;
+  font-weight: 400;
+  color: #858585;
+}
+
+.lex-diff-item {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border: 1px solid #3c3c3c;
+  border-radius: 5px;
+  background-color: #1f1f1f;
+}
+
+.lex-diff-item--added {
+  box-shadow: inset 2px 0 0 #4ec9b0;
+}
+
+.lex-diff-item--removed {
+  box-shadow: inset 2px 0 0 #f48771;
+}
+
+.lex-diff-item--modified {
+  box-shadow: inset 2px 0 0 #dca046;
+}
+
+.lex-diff-item__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lex-diff-item__name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #e0e0e0;
+  word-break: break-all;
+}
+
+.lex-diff-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.lex-diff-badge--added {
+  background-color: rgba(78, 201, 176, 0.16);
+  color: #4ec9b0;
+}
+
+.lex-diff-badge--removed {
+  background-color: rgba(244, 135, 113, 0.16);
+  color: #f48771;
+}
+
+.lex-diff-badge--modified {
+  background-color: rgba(220, 160, 70, 0.18);
+  color: #dca046;
+}
+
+.lex-diff-badge--unchanged {
+  background-color: rgba(255, 255, 255, 0.08);
+  color: #9d9d9d;
+}
+
+.lex-diff-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 5px;
+}
+
+.lex-diff-note {
+  margin-top: 5px;
+  font-size: 11.5px;
+  color: #858585;
+}
+
+.lex-diff-field__snapshot {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.lex-diff-field__snapshot-label {
+  flex-shrink: 0;
+  width: 30px;
+  color: #9d9d9d;
+}
+
+.lex-diff-field__snapshot-value {
+  color: #d4d4d4;
+  word-break: break-all;
+  font-family: var(--theia-code-font-family, monospace);
+}
+
+.lex-diff__unchanged {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px dashed #3c3c3c;
+  border-radius: 4px;
+  background-color: #1f1f1f;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.lex-diff-unchanged-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+}
+
+.lex-diff-unchanged-row__terms {
+  color: #858585;
+  word-break: break-all;
+}
+
+/* ── 响应式 ── */
+@media (max-width: 980px) {
+  .lex-field-card__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .lex-modal__body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(120px, 30%) minmax(0, 1fr);
+  }
+
+  .lex-modal__list {
+    border-right: none;
+    border-bottom: 1px solid #3c3c3c;
+  }
+}
+
+@media (max-width: 720px) {
+  .lexicon-tab__actions {
+    justify-content: flex-start;
+  }
+
+  .lex-input--search {
+    width: 170px;
+  }
+
+  .lex-violation {
+    grid-template-columns: 34px minmax(0, 1fr);
+  }
+
+  .lex-violation__message {
+    grid-column: 2;
+  }
+
+  .lex-violation__code {
+    display: none;
+  }
+}
