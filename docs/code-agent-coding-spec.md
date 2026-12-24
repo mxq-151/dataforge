@@ -204,16 +204,16 @@ spark-app/src/main/scala/com/dataforge/dwd/olist/
 | 字段 | 必填 | 取值规则 | 示例 |
 |---|---|---|---|
 | `@备注` | 是 | 单行说明目标表、用途与口径来源；不含换行/控制字符；不得以 `@` 或注释符开头 | `目标表 dwd_olist_prod.dwd_olist_order_detail_d：有效订单明细事实（口径来源：设计文档 2.2/2.3）` |
-| `@引擎` | 是 | 封闭枚举：`hive` / `spark` / `flink` / `doris` / `starrocks` / `clickhouse` / `mysql` / `pg`；必须与落位目录 `sql/{engine}`、工程目录、目标表 `SourceEntity.payload.engine` 一致；`spark-app→spark`、`flink-app→flink`；当前仅作一致性声明，尚未强制校验 | `hive` |
+| `@引擎` | 是 | 封闭枚举：`hive` / `spark` / `flink` / `doris` / `starrocks` / `clickhouse` / `mysql` / `pg`；必须与落位目录 `sql/{engine}`、工程目录、目标表 `SourceEntity.payload.engine` 一致；`spark-app→spark`、`flink-app→flink`；提交调度闸门（`schedule/gate.ts`）与提交门禁会校验与落位目录/工程一致 | `hive` |
 | `@依赖` | 是 | 前置任务列表，格式 `{调度项目名或项目编码}.{完整任务名}`，逗号分隔；无依赖写 `无`。完整任务名按 `{项目编码}_{中段}_{环境}_{类名或SQL文件名}`；跨项目必须带 `{调度项目}.` 前缀；依赖必须真实存在且无环；优先由上游表来源（`tableMappings.sources` / 血缘）推导 | `olist_project.olist_ods_daily_prod_ods_olist_order_sync` |
-| `@程序参数` | 是 | 运行期参数声明，`--key value` 列表；时间类参数写 `--dt ${dt}`，变量名与 SQL/代码引用完全一致；所有 `${变量}` 必须声明，禁止声明未使用的 `${变量}`；固定常量参数可写（如 `--mode overwrite`）；禁止写死业务日期；无参数写 `无`。**当前平台尚未自动将声明映射到调度 `mainArgs` / 内置时间变量（如 `$[yyyyMMdd]`），需在调度任务参数中人工对应（待实现）** | `--dt ${dt} --env ${env}` |
+| `@程序参数` | 是 | 运行期参数声明，`--key value` 列表；时间类参数写 `--dt ${dt}`，变量名与 SQL/代码引用完全一致；所有 `${变量}` 必须声明，禁止声明未使用的 `${变量}`；固定常量参数可写（如 `--mode overwrite`）；禁止写死业务日期；无参数写 `无`。提交调度时平台将 `--dt ${dt}` / `--hr ${hr}` 映射为调度内置时间变量（`$[yyyyMMdd]` / `$[HH]`）并写入 Spark/Flink `mainArgs` 或 SQL `localParams`；无法映射的变量保留 `${变量}` 并给出提示，需在调度任务参数中人工对齐 | `--dt ${dt} --env ${env}` |
 | `@数据源` | SQL 必填；Java/Scala 无外部直连写 `无` | 调度系统中已注册的**数据源名称**（与 DS 数据源 name 完全一致），不能写类型/ID/连接串；**名称不得包含空白字符**（调度侧按非空白串匹配）；SQL 任务必须能据此自动选中数据源 | `olist_hive_prod` |
 
 补充：
 
 - 依赖只描述真实上游任务：DWD 依赖 ODS 同步任务，DWS/ADS 依赖 DWD/DWS；不得自依赖或成环。
 - `@程序参数` 声明的变量必须覆盖全文所有 `${...}`（含 `${dt}`、`${hr}`、`${env}` 等）；不得出现未声明变量，也不得声明未使用的 `${变量}`。SQL 中的 `${dt}` 由调度侧变量替换；Java/Scala 的 `--dt ${dt}` 表示同名运行参数，由 `main` 解析实参获取。
-- **任务类型以落位/扩展名闸门为准**：`.sql → SQL`、`spark-app → SPARK`、`flink-app → FLINK`；`@引擎` 仅作一致性声明（当前未参与任务类型判定）；`@数据源` 用于调度弹窗自动选源。两者不应被当作已自动生效的强校验。
+- **任务类型以落位/扩展名闸门为准**：`.sql → SQL`、`spark-app → SPARK`、`flink-app → FLINK`；`@引擎` 不参与任务类型判定，但会在提交调度闸门校验与落位目录/工程一致；`@数据源` 用于调度弹窗自动选源。
 
 ### 4.3 与 VDS 锚点共存
 

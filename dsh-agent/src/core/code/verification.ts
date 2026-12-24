@@ -77,6 +77,24 @@ export function makeVerificationRecord(input: {
   }
 }
 
+/** JVM 源码声明的 package（连续 package 子句按嵌套拼接，与编译/调度口径一致）。 */
+function declaredPackageOf(content: string): string {
+  return [...content.matchAll(/^\s*package\s+([A-Za-z_][\w.]*)\s*;?/gm)].map((match) => match[1] ?? "").filter(Boolean).join(".")
+}
+
+/** 从相对路径的 `src/main/{java,scala}` 之后目录推导期望 package（不含文件名）。 */
+function expectedPackageFromFile(file: string): string {
+  const segments = file.replaceAll("\\", "/").split("/").filter(Boolean)
+  const srcIndex = segments.findIndex(
+    (segment, index) =>
+      segment === "src" &&
+      (segments[index + 1] ?? "") === "main" &&
+      ["java", "scala"].includes(segments[index + 2] ?? ""),
+  )
+  if (srcIndex < 0) return ""
+  return segments.slice(srcIndex + 3, -1).join(".").toLowerCase()
+}
+
 function latestOf(records: VerificationRecord[], predicate: (record: VerificationRecord) => boolean): VerificationRecord | undefined {
   const matched = records.filter(predicate)
   return matched.length > 0 ? matched[matched.length - 1] : undefined
@@ -117,9 +135,19 @@ export function evaluateCodeCommitGate(input: GateInput): GateResult {
           message: `入口类/对象名必须与文件名一致：${baseName}`,
         })
       }
-      const hasMain = /\bstatic\s+void\s+main\s*\(|\bdef\s+main\s*\(/.test(input.content)
-      if (!hasMain) {
+      const declaredPackage = declaredPackageOf(input.content)
+      const expectedPackage = expectedPackageFromFile(normalizedFile)
+      if (declaredPackage && expectedPackage && declaredPackage.toLowerCase() !== expectedPackage) {
+        issues.push({
+          code: "VDS_GATE_PACKAGE_PATH_MISMATCH",
+          message: `package（${declaredPackage}）必须与源码目录（${expectedPackage}）一致`,
+        })
+      }
+      const mainCount = [...input.content.matchAll(/\bstatic\s+void\s+main\s*\(|\bdef\s+main\s*\(/g)].length
+      if (mainCount === 0) {
         issues.push({ code: "VDS_GATE_ENTRY_MAIN_MISSING", message: "JVM 入口类必须包含 main 方法" })
+      } else if (mainCount > 1) {
+        issues.push({ code: "VDS_GATE_ENTRY_MAIN_MULTIPLE", message: "一个调度任务只允许一个入口 main 方法" })
       }
     }
   }

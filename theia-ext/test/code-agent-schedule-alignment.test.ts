@@ -7,7 +7,7 @@ import { generateFileHeader, parseFileHeader } from '../src/browser/dataforge/ut
 import { classifyScheduleFile } from '../src/browser/dataforge/schedule/gate';
 import { scheduleScopeOf } from '../src/browser/dataforge/schedule/name-rules';
 import { detectSqlType, buildTaskNode, stripFileHeader } from '../src/browser/dataforge/schedule/task-node';
-import { programArgsToLocalParams, programArgsToMainArgs } from '../src/browser/dataforge/utils/programArgs';
+import { programArgsToLocalParams, programArgsToMainArgs, unresolvedProgramVariables } from '../src/browser/dataforge/utils/programArgs';
 
 describe('代码头生成 v2（去除 @数仓）', () => {
   test('SQL 块注释头 5 字段且顺序固定，无 @数仓', () => {
@@ -61,8 +61,67 @@ describe('sql/ 目录调度闸门与命名', () => {
     };
     assert.equal(classifyScheduleFile(file).taskType, 'SQL');
     assert.equal(scheduleScopeOf({ dirPath: 'sql/hive/quality' }), 'hive_quality');
-    const bad = { ...file, name: 'order.sql', path: '/p/sql/hive/quality/order.sql', relativePath: 'sql/hive/quality/order.sql' };
-    assert.equal(classifyScheduleFile(bad).taskType, undefined);
+    const bad = { ...file, name: 'badname.sql', path: '/p/sql/hive/quality/badname.sql', relativePath: 'sql/hive/quality/badname.sql' };
+    const rejected = classifyScheduleFile(bad);
+    assert.equal(rejected.taskType, undefined);
+    assert.match(rejected.reason ?? '', /分层前缀/);
+  });
+
+  test('包名与源码目录不一致时拦截（同分层不同子包）', () => {
+    const result = classifyScheduleFile({
+      path: '/p/spark-app/src/main/java/com/dataforge/dwd/olist/job/Job.java',
+      relativePath: 'spark-app/src/main/java/com/dataforge/dwd/olist/job/Job.java',
+      name: 'Job.java',
+      ext: 'java',
+      size: 1,
+      code: 'package com.dataforge.dwd.other.job;\npublic class Job {}\n'
+    });
+    assert.equal(result.taskType, undefined);
+    assert.match(result.reason ?? '', /包名（com\.dataforge\.dwd\.other\.job）与源码目录（com\.dataforge\.dwd\.olist\.job）不一致/);
+  });
+
+  test('spark-app / flink-app 的 @引擎 必须与工程一致，非法枚举被拦截', () => {
+    const header = (engine: string) => [
+      '/*',
+      ' * @备注: 目标表 dwd_olist_prod.dwd_order：明细',
+      ` * @引擎: ${engine}`,
+      ' * @依赖: 无',
+      ' * @程序参数: --dt ${dt}',
+      ' * @数据源: 无',
+      ' */'
+    ].join('\n');
+    const spark = classifyScheduleFile({
+      path: '/p/spark-app/src/main/java/com/dataforge/dwd/olist/job/Job.java',
+      relativePath: 'spark-app/src/main/java/com/dataforge/dwd/olist/job/Job.java',
+      name: 'Job.java',
+      ext: 'java',
+      size: 1,
+      code: `${header('flink')}\npackage com.dataforge.dwd.olist.job;`
+    });
+    assert.equal(spark.taskType, undefined);
+    assert.match(spark.reason ?? '', /@引擎=flink 与落位目录\/工程（期望 spark）不一致/);
+
+    const flink = classifyScheduleFile({
+      path: '/p/flink-app/src/main/scala/com/dataforge/dwd/olist/job/Job.scala',
+      relativePath: 'flink-app/src/main/scala/com/dataforge/dwd/olist/job/Job.scala',
+      name: 'Job.scala',
+      ext: 'scala',
+      size: 1,
+      code: `${header('spark')}\npackage com.dataforge.dwd.olist.job`
+    });
+    assert.equal(flink.taskType, undefined);
+    assert.match(flink.reason ?? '', /@引擎=spark 与落位目录\/工程（期望 flink）不一致/);
+
+    const illegal = classifyScheduleFile({
+      path: '/p/spark-app/src/main/scala/com/dataforge/dwd/olist/job/Job.scala',
+      relativePath: 'spark-app/src/main/scala/com/dataforge/dwd/olist/job/Job.scala',
+      name: 'Job.scala',
+      ext: 'scala',
+      size: 1,
+      code: `${header('oracle')}\npackage com.dataforge.dwd.olist.job`
+    });
+    assert.equal(illegal.taskType, undefined);
+    assert.match(illegal.reason ?? '', /@引擎=oracle 非法/);
   });
 
   test('包名分层与路径分层不一致时拦截', () => {
@@ -103,11 +162,12 @@ describe('sql/ 目录调度闸门与命名', () => {
 });
 
 describe('@程序参数 消费与代码头剥离', () => {
-  test('@程序参数 映射为 localParams / mainArgs', () => {
+  test('@程序参数 映射为 localParams / mainArgs，并列出未映射变量', () => {
     assert.deepEqual(programArgsToLocalParams('--dt ${dt} --env prod'), [
       { prop: 'dt', direct: 'IN', type: 'VARCHAR', value: '$[yyyyMMdd]' }
     ]);
     assert.equal(programArgsToMainArgs('--dt ${dt} --env prod'), '--dt $[yyyyMMdd] --env prod');
+    assert.deepEqual(unresolvedProgramVariables('--dt ${dt} --env ${env} --hr ${hr}'), ['env']);
   });
 
   test('Spark 任务 @程序参数 写入 mainArgs（内置时间变量映射）', () => {

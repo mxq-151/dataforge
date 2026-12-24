@@ -169,6 +169,28 @@ function cleaningTargetFieldOf(rule: CleaningSkeletonInput): string | undefined 
   return undefined
 }
 
+/** 清洗锚点行（模板与增量计划共用，保证锚点文本一致）。 */
+export function renderCleaningAnchorLine(input: {
+  code: string
+  action?: string
+  targetField?: string
+  params?: Record<string, unknown>
+}): string {
+  const action = input.action ?? "<action>"
+  const isRowFilter = action === "filter-rows"
+  const targetPart = isRowFilter ? "" : ` target=${input.targetField ?? "<outputAlias>"}`
+  const paramsJson = input.params && Object.keys(input.params).length > 0
+    ? JSON.stringify(input.params)
+    : ""
+  // 锚点 key=value 选项遇到空白会截断；含空白时按单引号包裹，仍不可安全表达则留给 LLM 补齐。
+  const paramsPart = paramsJson
+    ? /\s/.test(paramsJson)
+      ? (paramsJson.includes("'") ? "" : ` params='${paramsJson}'`)
+      : ` params=${paramsJson}`
+    : ""
+  return `-- @cleaning: ${input.code} action=${action}${targetPart}${paramsPart}`
+}
+
 function renderCleaningAnchors(cleaning: CleaningSkeletonInput[]): string[] {
   const lines: string[] = []
   if (cleaning.length === 0) return lines
@@ -179,17 +201,12 @@ function renderCleaningAnchors(cleaning: CleaningSkeletonInput[]): string[] {
     const action = rule.action ?? "<action>"
     const isRowFilter = action === "filter-rows"
     const target = cleaningTargetFieldOf(rule)
-    const targetPart = isRowFilter ? "" : ` target=${target ?? "<outputAlias>"}`
-    const paramsJson = rule.params && Object.keys(rule.params).length > 0
-      ? JSON.stringify(rule.params)
-      : ""
-    // 锚点 key=value 选项遇到空白会截断；含空白时按单引号包裹，仍不可安全表达则留给 LLM 补齐。
-    const paramsPart = paramsJson
-      ? /\s/.test(paramsJson)
-        ? (paramsJson.includes("'") ? "" : ` params='${paramsJson}'`)
-        : ` params=${paramsJson}`
-      : ""
-    lines.push(`-- @cleaning: ${code} action=${action}${targetPart}${paramsPart}`)
+    lines.push(renderCleaningAnchorLine({
+      code,
+      action: rule.action,
+      targetField: target,
+      params: rule.params,
+    }))
     lines.push(`-- TODO 在对应${isRowFilter ? "整行过滤（WHERE，禁止 target）" : "派生列"}上方保留锚点并填充实现：${rule.name ?? code}`)
   }
   return lines

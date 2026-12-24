@@ -19,6 +19,7 @@ import type { VdsStore } from "../../src/core/vds/store"
 import { emptyDesignDocModel, normalizeDesignDocModel, sha256Text, writeDesignDocModel } from "../../src/core/design-doc-model/store"
 import { projectDesignDocModel } from "@dataforge/contracts"
 import { DDL_NAMING_RULES } from "../../src/shared/naming-rules"
+import { sessionContextFileName } from "@dataforge/contracts/agent/dsh-session-context"
 
 let root: string
 let host: TestHost
@@ -47,6 +48,8 @@ const METRIC = {
 const TABLE = { entityId: "dwd_order", entityType: "SourceEntity", payload: { table: "dwd_order", engine: "hive", layerCode: "dwd", businessDomains: ["order"], partitionKeys: ["dt"], uniqueKeys: [{ fields: ["order_id"] }] } }
 /** 声明了未注册业务域的目标表：renderDdl 必须在生成前拦截。 */
 const TABLE_BAD_DOMAIN = { entityId: "dwd_bad_domain", entityType: "SourceEntity", payload: { table: "dwd_bad_domain", engine: "hive", layerCode: "dwd", businessDomains: ["not_registered"] } }
+/** 目标表 payload.engine 缺失：code_scaffold 不得编造引擎，须报 E_ENGINE_REQUIRED。 */
+const TABLE_NO_ENGINE = { entityId: "dwd_no_engine", entityType: "SourceEntity", payload: { table: "dwd_no_engine", layerCode: "dwd", businessDomains: ["order"] } }
 const BUSINESS_DOMAIN = { entityId: "bdomain:order", entityType: "BusinessDomain", payload: { domainCode: "order", name: "订单" } }
 const FIELD_AMT = { entityId: "dwd_order/pay_amt", entityType: "SourceField", payload: { column: "pay_amt", type: "DECIMAL(18,2)" } }
 const FIELD_OID = { entityId: "dwd_order/order_id", entityType: "SourceField", payload: { column: "order_id", type: "BIGINT" } }
@@ -104,7 +107,7 @@ function startMock(): Promise<nodeHttp.Server> {
       if (p === "/api/semspec/releases/assets") {
         const rowsByType: Record<string, unknown[]> = {
           Metric: [METRIC],
-          SourceEntity: [TABLE, TABLE_BAD_DOMAIN],
+          SourceEntity: [TABLE, TABLE_BAD_DOMAIN, TABLE_NO_ENGINE],
           SourceField: [FIELD_AMT, FIELD_OID, FIELD_DT],
           CleaningRule: [CLEANING, CLEANING_DEDUPE],
           QualityRule: [QRULE],
@@ -114,7 +117,7 @@ function startMock(): Promise<nodeHttp.Server> {
       }
       if (p === "/api/semspec/assets/detail") {
         const id = url.searchParams.get("assetId")
-        const all = [METRIC, TABLE, CLEANING, CLEANING_DEDUPE, QRULE, FIELD_AMT, FIELD_OID, FIELD_DT]
+        const all = [METRIC, TABLE, TABLE_NO_ENGINE, CLEANING, CLEANING_DEDUPE, QRULE, FIELD_AMT, FIELD_OID, FIELD_DT]
         return env(all.find((a) => a.entityId === id) ?? { entityId: id })
       }
       res.writeHead(404)
@@ -201,12 +204,19 @@ describe("W1 新指标全链路", () => {
           cleaning: Array<{ entityId: string; entityType?: string; payload?: Record<string, unknown> }>
         }
         engine?: string
+        delta?: { hasChanges: boolean; metrics: Array<{ code: string; status: string }> }
+        engineGuidance?: { engine: string; variants: string[]; rules: string }
       }
     }
     expect(pack.ok).toBe(true)
     expect(pack.data?.baseline.publishVersion).toBe(12)
     expect(pack.data?.entities.metrics.length).toBe(1)
     expect(pack.data?.engine).toBe("hive")
+    expect(pack.data?.delta?.hasChanges).toBe(false)
+    expect(pack.data?.engineGuidance?.engine).toBe("hive")
+    expect(pack.data?.engineGuidance?.variants).toEqual(["sql"])
+    expect(pack.data?.engineGuidance?.rules).toContain("hive.merge.mapfiles=true")
+    expect(pack.data?.engineGuidance?.rules).not.toContain("spark.sql.adaptive.enabled")
     expect(pack.data?.entities.cleaning.length).toBe(2)
     const fillMissing = pack.data!.entities.cleaning.find((c) => c.entityId === CLEANING.entityId)
     expect(fillMissing?.entityType).toBe("CleaningRule")
@@ -217,9 +227,12 @@ describe("W1 新指标全链路", () => {
     // ② 骨架（确定性渲染：新协议 @cleaning / @metric-binding 锚点，无旧 @rule / @segment dq）
     const scaffold = (await host.call("code_scaffold", { templateId: "etl-dwd-hive-sql", engine: "hive", targetTable: "dwd_order", metricId: "metric_gmv", datasource: "olist_hive_prod" })) as {
       ok: boolean
-      data?: { file: string }
+      data?: { file: string; engineGuidance?: { engine: string; variants: string[]; rules: string } }
     }
     expect(scaffold.ok).toBe(true)
+    expect(scaffold.data?.engineGuidance?.engine).toBe("hive")
+    expect(scaffold.data?.engineGuidance?.variants).toEqual(["sql"])
+    expect(scaffold.data?.engineGuidance?.rules).toContain("MAPJOIN(dim)")
     const file = scaffold.data!.file!
     expect(file).toBe("sql/hive/dwd/dwd_order.sql")
     const etlContent = fs.readFileSync(path.join(root, file), "utf8")
@@ -271,9 +284,10 @@ describe("W1 新指标全链路", () => {
     // ⑤ 质检 SQL 骨架（sql/hive/quality/*.sql + @publish + @quality）+ DQ 样例
     const dqScaffold = (await host.call("code_scaffold", { templateId: "dq-job-hive", engine: "hive", targetTable: "dwd_order", datasource: "olist_hive_prod" })) as {
       ok: boolean
-      data?: { file: string }
+      data?: { file: string; engineGuidance?: { engine: string; variants: string[] } }
     }
     expect(dqScaffold.ok).toBe(true)
+    expect(dqScaffold.data?.engineGuidance).toMatchObject({ engine: "hive", variants: ["sql"] })
     const dqFile = dqScaffold.data!.file!
     expect(dqFile).toBe("sql/hive/quality/dwd_order.sql")
     const dqContent = fs.readFileSync(path.join(root, dqFile), "utf8")
@@ -412,6 +426,8 @@ describe("DataForge designDoc 输入门禁", () => {
     fs.writeFileSync(path.join(contextDir, `s-${encodeURIComponent(acpId)}.json`), JSON.stringify({
       schemaVersion: 3, acpSessionId: acpId, dataforgeSessionId: "df-code-design-doc", turnId: "turn-1",
       mode: "code", workspace: root, taskProfile: "dw-dev", bridgeUrl: process.env.DATAFORGE_DSH_BRIDGE_URL,
+      datasource: { id: 9, name: "ctx_hive_prod", engineType: "hive" },
+      projectCode: "ctxproj", deployEnv: "prod",
     }))
   })
 
@@ -453,12 +469,22 @@ describe("DataForge designDoc 输入门禁", () => {
     expect(omitted.error?.message).toContain("E_DESIGN_DOC_REQUIRED")
 
     const valid = await host.call("code_taskPackage", { task: "文档输入", designDoc: docPath }, codeAgent) as {
-      ok: boolean; data?: { designDocModel?: { schemaVersion: string }; baseline: { publishVersion: number }; design?: unknown }
+      ok: boolean
+      data?: {
+        designDocModel?: { schemaVersion: string }
+        baseline: { publishVersion: number }
+        design?: unknown
+        delta?: { hasChanges: boolean; metrics: Array<{ code: string; status: string }> }
+        engineGuidance?: { engine: string; variants: string[]; rules: string }
+      }
     }
     if (!valid.ok) console.log('VALID_TASKPACK_ERROR', JSON.stringify(valid))
     expect(valid.ok).toBe(true)
     expect(valid.data?.designDocModel?.schemaVersion).toBe("design-doc/v1")
     expect(valid.data?.baseline.publishVersion).toBe(12)
+    expect(valid.data?.delta?.hasChanges).toBe(true)
+    expect(valid.data?.delta?.metrics).toEqual(expect.arrayContaining([expect.objectContaining({ code: "order_count", status: "added" })]))
+    expect(valid.data?.engineGuidance?.engine).toBe("hive")
     // 不再生成第二份设计文档；输入文档即唯一落盘产物，无交付对象时 design 段可为空
     expect(fs.existsSync(path.join(root, "docs/ORDER/ORDER_数仓设计.md"))).toBe(true)
     expect(valid.data?.design).toBeUndefined()
@@ -472,11 +498,95 @@ describe("DataForge designDoc 输入门禁", () => {
     fs.writeFileSync(absolute, finalDocument, "utf8")
 
     const modelPath = path.join(root, ".vds/design-docs/ORDER.json")
-    const raw = JSON.parse(fs.readFileSync(modelPath, "utf8"))
+    const originalModel = fs.readFileSync(modelPath, "utf8")
+    const raw = JSON.parse(originalModel)
     raw.indicators.push({ code: "X", name: "X", fields: {} })
     fs.writeFileSync(modelPath, JSON.stringify(raw), "utf8")
     const tampered = await host.call("code_taskPackage", { task: "篡改", designDoc: docPath }, codeAgent)
     expect(tampered).toMatchObject({ ok: false })
+    fs.writeFileSync(modelPath, originalModel, "utf8")
+  })
+
+  it("code_scaffold：args.datasource 空白回退会话数据源；引擎缺失报 E_ENGINE_REQUIRED", async () => {
+    const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
+    const docPath = "docs/ORDER/ORDER_数仓设计.md"
+    const scaffold = await host.call("code_scaffold", {
+      templateId: "etl-dwd-hive-sql",
+      engine: "hive",
+      targetTable: "dwd_ctx_order",
+      designDoc: docPath,
+      datasource: "   ",
+    }, codeAgent) as { ok: boolean; data?: { file?: string; warnings?: string[] }; error?: { code?: string } }
+    expect(scaffold.ok).toBe(true)
+    expect(scaffold.data?.file).toBe("sql/hive/dwd/dwd_ctx_order.sql")
+    expect(scaffold.data?.warnings).toBeUndefined()
+    const content = fs.readFileSync(path.join(root, scaffold.data!.file!), "utf8")
+    expect(content).toContain(" * @引擎: hive")
+    expect(content).toContain(" * @数据源: ctx_hive_prod")
+
+    const noEngine = await host.call("code_scaffold", {
+      templateId: "etl-dwd-hive-sql",
+      engine: "",
+      targetTable: "dwd_no_engine",
+      designDoc: docPath,
+      datasource: "ctx_hive_prod",
+    }, codeAgent) as { ok: boolean; error?: { code?: string } }
+    expect(noEngine).toMatchObject({ ok: false, error: { code: "E_ENGINE_REQUIRED" } })
+
+    // 指定引擎与目标表实体引擎不一致 → E_ENGINE_MISMATCH
+    const engineMismatch = await host.call("code_scaffold", {
+      templateId: "etl-dwd-hive-sql",
+      engine: "spark",
+      targetTable: "dwd_order",
+      designDoc: docPath,
+      datasource: "ctx_hive_prod",
+    }, codeAgent) as { ok: boolean; error?: { code?: string } }
+    expect(engineMismatch).toMatchObject({ ok: false, error: { code: "E_ENGINE_MISMATCH" } })
+  })
+
+  it("code_scaffold：design.tableMappings.engine 与目标表 payload.engine 不一致报 E_ENGINE_MISMATCH", async () => {
+    const codeAgent = { id: acpId, session: { id: acpId, header: { id: acpId, cwd: root } } }
+    const domain = "ENGINE"
+    const docPath = `docs/${domain}/${domain}_数仓设计.md`
+    const absolute = path.join(root, docPath)
+    fs.mkdirSync(path.dirname(absolute), { recursive: true })
+    const base = [
+      "## 1. 文档信息", "", `业务域：${domain}`,
+      "## 2. 背景与目标", "", "（待补充）",
+      "## 3. 范围与边界", "", "（待补充）",
+      "## 4. 数据源与指标体系", "", "（待补充）",
+      "## 5. 指标定义", "", "（由结构化设计文档模型投影）",
+      "## 6. 数据清洗规则", "", "（由结构化设计文档模型投影）",
+      "## 7. 数据质量规则", "", "（由结构化设计文档模型投影）",
+      "## 8. 时效、口径与假设", "", "（待补充）",
+      "## 9. 验收与交付", "", "（由结构化设计文档模型投影）",
+    ].join("\n\n")
+    let model = emptyDesignDocModel()
+    model.design = {
+      layers: [{ code: "dwd" }],
+      tableMappings: [{
+        code: "DLV_ORDER",
+        layer: "dwd",
+        database: "dwd_olist_prod",
+        table: "dwd_order",
+        engine: "spark",
+        materializes: [],
+      }],
+    }
+    const document = projectDesignDocModel(model, base)
+    model = normalizeDesignDocModel(model, { documentHash: sha256Text(document) })
+    const finalDocument = projectDesignDocModel(model, document)
+    fs.writeFileSync(absolute, finalDocument, "utf8")
+    writeDesignDocModel(root, docPath, model)
+
+    const conflict = await host.call("code_scaffold", {
+      templateId: "etl-dwd-hive-sql",
+      engine: "hive",
+      targetTable: "dwd_order",
+      designDoc: docPath,
+      datasource: "ctx_hive_prod",
+    }, codeAgent) as { ok: boolean; error?: { code?: string; message?: string } }
+    expect(conflict).toMatchObject({ ok: false, error: { code: "E_ENGINE_MISMATCH" } })
   })
 })
 
@@ -493,35 +603,180 @@ describe("W6 stale 阻断", () => {
 })
 
 describe("UC8 多引擎落位", () => {
-  it("同一目标表 hive/doris 渲染 DDL 与作业 SQL，PySpark 落 spark-app/src/main/python/", async () => {
-    const ddlHive = (await host.call("compile_renderDdl", { tableId: "dwd_order", engine: "hive" })) as { ok: boolean; data?: { ddl: string } }
-    expect(ddlHive.ok).toBe(true)
-    expect(ddlHive.data!.ddl).toContain("PARTITIONED BY")
-    expect(ddlHive.data!.ddl).toContain("'primary_key' = 'order_id'")
-    expect(ddlHive.data!.ddl).toContain("'business_domains' = 'order'")
-    expect(ddlHive.data!.ddl).toContain("'table_type' = 'fact'")
-    const ddlDoris = (await host.call("compile_renderDdl", { tableId: "dwd_order", engine: "doris" })) as { ok: boolean; data?: { ddl: string } }
-    expect(ddlDoris.data!.ddl).toContain("DISTRIBUTED BY HASH")
+  it("DDL 工具仅 docs 可用（code 模式拒绝），docs 侧渲染 DDL 与命名规则", async () => {
+    const previousContextDir = process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR
+    const previousBridgeUrl = process.env.DATAFORGE_DSH_BRIDGE_URL
+    const previousBridgeToken = process.env.DATAFORGE_DSH_BRIDGE_TOKEN
+    const contextDir = path.join(root, "uc8-contexts")
+    const docsAgent = { id: "uc8-docs", name: "docs-agent" }
+    const codeAgent = { id: "uc8-code", name: "code-agent" }
+    const ddlPath = path.join(contextDir, sessionContextFileName("uc8-docs"))
+    const codePath = path.join(contextDir, sessionContextFileName("uc8-code"))
+    const bridgeUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    fs.mkdirSync(contextDir, { recursive: true })
+    const contextOf = (acpSessionId: string, mode: "docs" | "code", taskProfile: string) => JSON.stringify({
+      schemaVersion: 3, acpSessionId, dataforgeSessionId: `df-${acpSessionId}`, turnId: "turn-uc8",
+      mode, workspace: root, taskProfile, bridgeUrl,
+    })
+    fs.writeFileSync(ddlPath, contextOf("uc8-docs", "docs", "req-doc"), "utf8")
+    fs.writeFileSync(codePath, contextOf("uc8-code", "code", "dw-dev"), "utf8")
+    process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR = contextDir
+    process.env.DATAFORGE_DSH_BRIDGE_URL = bridgeUrl
+    process.env.DATAFORGE_DSH_BRIDGE_TOKEN = "capability"
+    try {
+      // code-agent 不生成 DDL：compile_renderDdl / compile_listBusinessDomains 仅 docs 模式可用
+      const deniedDdl = (await host.call("compile_renderDdl", { tableId: "dwd_order", engine: "hive" }, codeAgent)) as { ok: boolean; error?: { code?: string } }
+      expect(deniedDdl).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+      const deniedDomains = (await host.call("compile_listBusinessDomains", {}, codeAgent)) as { ok: boolean; error?: { code?: string } }
+      expect(deniedDomains).toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
 
-    const domains = (await host.call("compile_listBusinessDomains", {})) as { ok: boolean; data?: { domains: Array<{ code: string }>; namingRules?: string } }
-    expect(domains.ok).toBe(true)
-    expect(domains.data!.domains.map((domain) => domain.code)).toEqual(["order"])
-    // DDL 前必须调用的业务域工具同时下发库表字段命名硬约束（按需加载，不常驻系统提示词）
-    expect(domains.data!.namingRules).toBe(DDL_NAMING_RULES)
-    expect(domains.data!.namingRules).toContain("库名 = {layer}_{domain}[_{env}]")
-    expect(domains.data!.namingRules).toContain("TBLPROPERTIES 'table_type'")
+      const ddlHive = (await host.call("compile_renderDdl", { tableId: "dwd_order", engine: "hive" }, docsAgent)) as { ok: boolean; data?: { ddl: string } }
+      expect(ddlHive.ok).toBe(true)
+      expect(ddlHive.data!.ddl).toContain("PARTITIONED BY")
+      expect(ddlHive.data!.ddl).toContain("'primary_key' = 'order_id'")
+      expect(ddlHive.data!.ddl).toContain("'business_domains' = 'order'")
+      expect(ddlHive.data!.ddl).toContain("'table_type' = 'fact'")
+      const ddlDoris = (await host.call("compile_renderDdl", { tableId: "dwd_order", engine: "doris" }, docsAgent)) as { ok: boolean; data?: { ddl: string } }
+      expect(ddlDoris.data!.ddl).toContain("DISTRIBUTED BY HASH")
 
-    const badDomain = (await host.call("compile_renderDdl", { tableId: "dwd_bad_domain", engine: "hive" })) as { ok: boolean; error?: { code: string } }
-    expect(badDomain).toMatchObject({ ok: false, error: { code: "PC_BUSINESS_DOMAIN_UNREGISTERED" } })
+      const domains = (await host.call("compile_listBusinessDomains", {}, docsAgent)) as { ok: boolean; data?: { domains: Array<{ code: string }>; namingRules?: string } }
+      expect(domains.ok).toBe(true)
+      expect(domains.data!.domains.map((domain) => domain.code)).toEqual(["order"])
+      // DDL 前必须调用的业务域工具同时下发库表字段命名硬约束（按需加载，不常驻系统提示词）
+      expect(domains.data!.namingRules).toBe(DDL_NAMING_RULES)
+      expect(domains.data!.namingRules).toContain("库名 = {layer}_{domain}[_{env}]")
+      expect(domains.data!.namingRules).toContain("TBLPROPERTIES 'table_type'")
+
+      const badDomain = (await host.call("compile_renderDdl", { tableId: "dwd_bad_domain", engine: "hive" }, docsAgent)) as { ok: boolean; error?: { code: string } }
+      expect(badDomain).toMatchObject({ ok: false, error: { code: "PC_BUSINESS_DOMAIN_UNREGISTERED" } })
+    } finally {
+      if (previousContextDir === undefined) delete process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR
+      else process.env.DATAFORGE_DSH_SESSION_CONTEXT_DIR = previousContextDir
+      if (previousBridgeUrl === undefined) delete process.env.DATAFORGE_DSH_BRIDGE_URL
+      else process.env.DATAFORGE_DSH_BRIDGE_URL = previousBridgeUrl
+      if (previousBridgeToken === undefined) delete process.env.DATAFORGE_DSH_BRIDGE_TOKEN
+      else process.env.DATAFORGE_DSH_BRIDGE_TOKEN = previousBridgeToken
+    }
 
     const py = (await host.call("code_scaffold", { templateId: "etl-dwd-spark-python", engine: "spark", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
       data?: { file: string }
     }
     expect(py.data!.file).toBe("spark-app/src/main/python/com/dataforge/dwd/order_etl.py")
     const dorisEtl = (await host.call("code_scaffold", { templateId: "etl-dwd-doris-sql", engine: "doris", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
-      data?: { file: string }
+      data?: { file: string; engineGuidance?: { engine: string; variants: string[]; rules: string } }
     }
     expect(dorisEtl.data!.file).toBe("sql/doris/dwd/dwd_order.sql")
+    expect(dorisEtl.data?.engineGuidance?.engine).toBe("doris")
+    expect(dorisEtl.data?.engineGuidance?.variants).toEqual(["sql"])
+    expect(dorisEtl.data?.engineGuidance?.rules).toContain("不套用 Hive/Spark")
+    expect(dorisEtl.data?.engineGuidance?.rules).not.toContain("hive.merge.mapfiles")
+
+    const sparkJava = (await host.call("code_scaffold", { templateId: "etl-dwd-spark-java", engine: "spark", targetTable: "dwd_order" })) as {
+      data?: { file: string; engineGuidance?: { engine: string; variants: string[]; rules: string } }
+    }
+    expect(sparkJava.data!.file).toBe("spark-app/src/main/java/com/dataforge/dwd/order/job/OrderJob.java")
+    expect(sparkJava.data?.engineGuidance).toMatchObject({ engine: "spark", variants: ["jvm"] })
+    expect(sparkJava.data?.engineGuidance?.rules).toContain("SparkSession.builder()")
+    expect(sparkJava.data?.engineGuidance?.rules).not.toContain("hive.merge.mapfiles")
+  })
+})
+
+describe("增量开发：任务包 delta 与脚手架 incrementalPlan", () => {
+  it("既有 ETL / 质检文件再次 scaffold 返回 incrementalPlan（upToDate=true）", async () => {
+    const etl = (await host.call("code_scaffold", {
+      templateId: "etl-dwd-hive-sql",
+      engine: "hive",
+      targetTable: "dwd_order",
+      metricId: "metric_gmv",
+      datasource: "olist_hive_prod",
+    })) as {
+      ok: boolean
+      data?: {
+        existed?: boolean
+        engineGuidance?: { engine: string; variants: string[] }
+        incrementalPlan?: {
+          upToDate: boolean
+          expected: { metricBindings: string[]; cleaningRules: string[]; qualityRules: string[] }
+          present: { metricBindings: string[]; cleaningRules: string[]; qualityRules: string[] }
+          missing: { metricBindings: string[]; cleaningRules: string[]; qualityRules: string[] }
+          actions: unknown[]
+        }
+      }
+    }
+    expect(etl.ok).toBe(true)
+    expect(etl.data?.existed).toBe(true)
+    expect(etl.data?.engineGuidance).toMatchObject({ engine: "hive", variants: ["sql"] })
+    expect(etl.data?.incrementalPlan?.upToDate).toBe(true)
+    expect(etl.data?.incrementalPlan?.expected.metricBindings).toEqual(["metric_gmv"])
+    expect(etl.data?.incrementalPlan?.expected.cleaningRules.sort()).toEqual(["r1", "r2"])
+    expect(etl.data?.incrementalPlan?.present.metricBindings).toEqual(["metric_gmv"])
+    expect(etl.data?.incrementalPlan?.actions).toEqual([])
+
+    const dq = (await host.call("code_scaffold", {
+      templateId: "dq-job-hive",
+      engine: "hive",
+      targetTable: "dwd_order",
+      datasource: "olist_hive_prod",
+    })) as {
+      ok: boolean
+      data?: { existed?: boolean; incrementalPlan?: { upToDate: boolean; expected: { qualityRules: string[] }; missing: { qualityRules: string[] } } }
+    }
+    expect(dq.ok).toBe(true)
+    expect(dq.data?.existed).toBe(true)
+    expect(dq.data?.incrementalPlan?.upToDate).toBe(true)
+    expect(dq.data?.incrementalPlan?.expected.qualityRules).toEqual(["qr_amt_nn"])
+    expect(dq.data?.incrementalPlan?.missing.qualityRules).toEqual([])
+  })
+
+  it("既有 ETL 文件缺少新增锚点时 incrementalPlan 给出缺失项、锚点文本与插入行", async () => {
+    const file = "sql/hive/dwd/dwd_inc_demo.sql"
+    const content = [
+      "/*",
+      " * @备注: 目标表 dwd_inc_demo：增量测试",
+      " * @引擎: hive",
+      " * @依赖: 无",
+      " * @程序参数: --dt ${dt}",
+      " * @数据源: olist_hive_prod",
+      " */",
+      "-- @segment header",
+      "-- @publish: 12",
+      "-- @entity: dwd_inc_demo（dwd）",
+      "",
+      "-- @segment main",
+      "INSERT OVERWRITE TABLE dwd_inc_demo PARTITION (dt = '${dt}')",
+      "SELECT 1;",
+      "",
+    ].join("\n")
+    const created = await host.call("vds_newCodeFile", { file, content }) as { ok: boolean }
+    expect(created.ok).toBe(true)
+
+    const plan = (await host.call("code_scaffold", {
+      templateId: "etl-dwd-hive-sql",
+      engine: "hive",
+      targetTable: "dwd_inc_demo",
+      metricId: "metric_gmv",
+      datasource: "olist_hive_prod",
+    })) as {
+      ok: boolean
+      data?: {
+        existed?: boolean
+        incrementalPlan?: {
+          upToDate: boolean
+          missing: { metricBindings: string[]; cleaningRules: string[] }
+          actions: Array<{ kind: string; code: string; anchor: string; insertBeforeLine: number }>
+        }
+      }
+    }
+    expect(plan.ok).toBe(true)
+    expect(plan.data?.existed).toBe(true)
+    expect(plan.data?.incrementalPlan?.upToDate).toBe(false)
+    expect(plan.data?.incrementalPlan?.missing.metricBindings).toEqual(["metric_gmv"])
+    expect(plan.data?.incrementalPlan?.missing.cleaningRules.sort()).toEqual(["r1", "r2"])
+    const actions = plan.data?.incrementalPlan?.actions ?? []
+    expect(actions.map((action) => action.kind)).toEqual(["cleaning", "cleaning", "metric-binding"])
+    expect(actions[2]?.code).toBe("metric_gmv")
+    expect(actions[2]?.anchor).toBe("-- @metric-binding: metric_gmv target=<outputAlias>")
+    expect(actions.every((action) => action.insertBeforeLine === 13)).toBe(true)
   })
 })
 
@@ -557,6 +812,26 @@ async function stageNewCodeFile(file: string, publish: number): Promise<void> {
   const patched = await host.call("vds_patchCode", {
     file,
     patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 13, lineEnd: 13, oldFingerprint: fpOf("SELECT 1;"), newContent: ["SELECT 2;"] }],
+  }) as { ok: boolean }
+  expect(patched.ok).toBe(true)
+}
+
+/** 新建指定内容的代码文件并 patch 一行制造暂存 patch（保留任意代码头用于提交门禁用例）。 */
+async function stageCustomCodeFile(file: string, lines: string[]): Promise<void> {
+  const created = await host.call("vds_newCodeFile", { file, content: lines.join("\n") }) as { ok: boolean }
+  expect(created.ok).toBe(true)
+  const selectIndex = lines.findIndex((line) => line.trim() === "SELECT 1;")
+  expect(selectIndex).toBeGreaterThanOrEqual(0)
+  const patched = await host.call("vds_patchCode", {
+    file,
+    patches: [{
+      blockId: `${file}#C0#main`,
+      op: "replace",
+      lineStart: selectIndex + 1,
+      lineEnd: selectIndex + 1,
+      oldFingerprint: fpOf("SELECT 1;"),
+      newContent: ["SELECT 2;"],
+    }],
   }) as { ok: boolean }
   expect(patched.ok).toBe(true)
 }
@@ -716,6 +991,116 @@ describe("代码提交门禁（三绿门强制执行）", () => {
     expect(committed.ok).toBe(true)
     expect(committed.data?.version).toBe(2)
     expect(committed.data?.verification?.checks.map((check) => check.kind).sort()).toEqual(["dq", "dryrun"])
+  })
+
+  it("调度代码头缺失/@数仓/顺序错/变量未声明/引擎不匹配均被提交门禁拦截", async () => {
+    const header = (overrides?: { extra?: string; engine?: string; dependency?: string; args?: string; datasource?: string }) => [
+      "/*",
+      ...(overrides?.extra ? [` * ${overrides.extra}`] : []),
+      " * @备注: 目标表 dwd_olist_prod.dwd_order：测试",
+      ` * @引擎: ${overrides?.engine ?? "hive"}`,
+      ` * @依赖: ${overrides?.dependency ?? "无"}`,
+      ` * @程序参数: ${overrides?.args ?? "无"}`,
+      ` * @数据源: ${overrides?.datasource ?? "olist_hive_prod"}`,
+      " */",
+    ]
+    const headerLines = (options?: Parameters<typeof header>[0]) => [
+      ...header(options),
+      "-- @segment header",
+      "-- @publish: 12",
+      "-- @entity: dwd_order（dwd）",
+      "",
+      "-- @segment main",
+      "SELECT 1;",
+    ]
+    const cases: Array<{ file: string; lines: string[]; issue: string }> = [
+      {
+        file: "sql/hive/dwd/gate_header_missing.sql",
+        lines: [
+          "-- @segment header",
+          "-- @publish: 12",
+          "-- @entity: dwd_order（dwd）",
+          "",
+          "-- @segment main",
+          "SELECT 1;",
+        ],
+        issue: "VDS_GATE_HEADER_MISSING",
+      },
+      {
+        file: "sql/hive/dwd/gate_header_legacy.sql",
+        lines: [
+          "-- @备注: 目标表 dwd_olist_prod.dwd_order：测试",
+          "-- @引擎: hive",
+          "-- @依赖: 无",
+          "-- @程序参数: 无",
+          "-- @数据源: olist_hive_prod",
+          "-- @segment header",
+          "-- @publish: 12",
+          "-- @entity: dwd_order（dwd）",
+          "",
+          "-- @segment main",
+          "SELECT 1;",
+        ],
+        issue: "VDS_GATE_HEADER_LEGACY",
+      },
+      {
+        file: "sql/hive/dwd/gate_header_cang.sql",
+        lines: headerLines({ extra: "@数仓: olist" }),
+        issue: "VDS_GATE_HEADER_FORBIDDEN_FIELD",
+      },
+      {
+        file: "sql/hive/dwd/gate_header_order.sql",
+        lines: [
+          "/*",
+          " * @备注: 目标表 dwd_olist_prod.dwd_order：测试",
+          " * @依赖: 无",
+          " * @引擎: hive",
+          " * @程序参数: 无",
+          " * @数据源: olist_hive_prod",
+          " */",
+          "-- @segment header",
+          "-- @publish: 12",
+          "-- @entity: dwd_order（dwd）",
+          "",
+          "-- @segment main",
+          "SELECT 1;",
+        ],
+        issue: "VDS_GATE_HEADER_ORDER",
+      },
+      {
+        file: "sql/hive/dwd/gate_header_var.sql",
+        lines: [
+          ...header({ args: "--dt ${dt}" }),
+          "-- @segment header",
+          "-- @publish: 12",
+          "-- @entity: dwd_order（dwd）",
+          "",
+          "-- @segment main",
+          "SELECT 1;",
+          "WHERE dt = '${bizdate}';",
+        ],
+        issue: "VDS_GATE_HEADER_VAR_UNDECLARED",
+      },
+      {
+        file: "sql/spark/dwd/gate_header_engine.sql",
+        lines: headerLines({ engine: "hive" }),
+        issue: "VDS_GATE_HEADER_ENGINE_MISMATCH",
+      },
+    ]
+
+    for (const item of cases) {
+      await stageCustomCodeFile(item.file, item.lines)
+      const dry = ((await host.call("sandbox_sqlDryrun", { file: item.file })) as { data?: { verified?: boolean } }).data!
+      expect(dry.verified, item.file).toBe(true)
+      const test = ((await host.call("sandbox_runTest", { file: item.file, fixtureId: "dwd_order", expectedRows: 2 })) as {
+        data?: { verified?: boolean }
+      }).data!
+      expect(test.verified, item.file).toBe(true)
+      const rejected = await host.call("vds_commitCodeVersion", { file: item.file }) as GateErrorResult
+      expect(rejected.ok, item.file).toBe(false)
+      expect(rejected.error?.code, item.file).toBe("VDS_COMMIT_GATE_FAILED")
+      expect(rejected.error?.details?.issues?.map((issue) => issue.code), item.file).toContain(item.issue)
+    }
   })
 })
 

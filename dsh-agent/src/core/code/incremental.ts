@@ -1,0 +1,187 @@
+/**
+ * 已有代码文件的增量计划：对比设计/任务包期望的锚点与文件内已有锚点，
+ * 输出缺失的 @cleaning / @metric-binding / @quality 锚点及建议插入行，
+ * 供 code_scaffold 返回给模型，避免新增指标/清洗/质检规则时重写整个文件。
+ */
+import { parseCode } from "../vds/parse-code"
+import { renderCleaningAnchorLine } from "./templates"
+
+export interface IncrementalExpectedCleaning {
+  code: string
+  action?: string
+  targetField?: string
+  params?: Record<string, unknown>
+  executionOrder?: number
+}
+
+export interface IncrementalExpectedQuality {
+  code: string
+  type?: string
+  metricRef?: string
+}
+
+export interface IncrementalAction {
+  kind: "cleaning" | "metric-binding" | "quality"
+  code: string
+  /** 建议插入的锚点文本（占位符需按设计补齐）。 */
+  anchor: string
+  /** vds_patchCode insert 的建议行号（插入到该行之前；lineEnd = insertBeforeLine - 1）。 */
+  insertBeforeLine: number
+  hint: string
+}
+
+export interface IncrementalPlan {
+  file: string
+  artifactKind: "etl" | "quality"
+  expected: { metricBindings: string[]; cleaningRules: string[]; qualityRules: string[] }
+  present: { metricBindings: string[]; cleaningRules: string[]; qualityRules: string[] }
+  missing: { metricBindings: string[]; cleaningRules: string[]; qualityRules: string[] }
+  actions: IncrementalAction[]
+  upToDate: boolean
+  note?: string
+}
+
+function commentPrefixOf(file: string): string {
+  if (/\.(?:java|scala)$/i.test(file)) return "//"
+  if (/\.py$/i.test(file)) return "#"
+  return "--"
+}
+
+function unique(values: string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const value of values) {
+    const text = String(value ?? "").trim()
+    if (!text) continue
+    const key = text.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(text)
+  }
+  return out
+}
+
+function presentAnchors(content: string, tag: string): string[] {
+  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const pattern = new RegExp(`^\\s*(?:--|\\/\\/|#)\\s*@${escaped}\\s*:\\s*([^\\s]+)`, "gm")
+  const out: string[] = []
+  for (const match of content.matchAll(pattern)) {
+    const code = String(match[1] ?? "").trim().replace(/[:：,]+$/g, "")
+    if (code) out.push(code)
+  }
+  return unique(out)
+}
+
+function missingOf(expected: string[], present: string[]): string[] {
+  const presentSet = new Set(present.map((item) => item.toLowerCase()))
+  return expected.filter((item) => !presentSet.has(item.toLowerCase()))
+}
+
+export function buildIncrementalPlan(input: {
+  file: string
+  content: string
+  artifactKind: "etl" | "quality"
+  metrics?: Array<{ code: string }>
+  cleaning?: IncrementalExpectedCleaning[]
+  quality?: IncrementalExpectedQuality[]
+}): IncrementalPlan {
+  const prefix = commentPrefixOf(input.file)
+  const expectedMetrics = unique((input.metrics ?? []).map((item) => item.code))
+  const expectedCleaningInputs = [...(input.cleaning ?? [])]
+    .filter((item) => String(item.code ?? "").trim())
+    .sort((a, b) => Number(a.executionOrder ?? 0) - Number(b.executionOrder ?? 0))
+  const expectedCleaning = unique(expectedCleaningInputs.map((item) => item.code))
+  const expectedQuality = unique((input.quality ?? []).map((item) => item.code))
+
+  const present = {
+    metricBindings: presentAnchors(input.content, "metric-binding"),
+    cleaningRules: presentAnchors(input.content, "cleaning"),
+    qualityRules: presentAnchors(input.content, "quality"),
+  }
+  const missing = {
+    metricBindings: missingOf(expectedMetrics, present.metricBindings),
+    cleaningRules: missingOf(expectedCleaning, present.cleaningRules),
+    qualityRules: missingOf(expectedQuality, present.qualityRules),
+  }
+
+  const lines = input.content.split(/\r?\n/)
+  const parsed = parseCode(input.file, input.content)
+  const main = parsed.segments.find((segment) => segment.segmentId === "main")
+
+  let defaultInsertLine = 1
+  if (input.artifactKind === "quality") {
+    defaultInsertLine = (main?.lineEnd ?? lines.length) + 1
+  } else if (main) {
+    const start = main.lineStart - 1
+    const end = Math.min(main.lineEnd, lines.length)
+    let insertBefore = main.lineStart + 1
+    for (let i = start; i < end; i += 1) {
+      if (/^\s*INSERT\s+(?:OVERWRITE|INTO)\b/i.test(lines[i] ?? "")) {
+        insertBefore = i + 1
+        break
+      }
+    }
+    defaultInsertLine = insertBefore
+  }
+
+  const actions: IncrementalAction[] = []
+  if (input.artifactKind === "etl") {
+    for (const rule of expectedCleaningInputs) {
+      if (!missing.cleaningRules.some((code) => code.toLowerCase() === rule.code.toLowerCase())) continue
+      actions.push({
+        kind: "cleaning",
+        code: rule.code,
+        anchor: renderCleaningAnchorLine({
+          code: rule.code,
+          action: rule.action,
+          targetField: rule.targetField,
+          params: rule.params,
+        }),
+        insertBeforeLine: defaultInsertLine,
+        hint: "在 main 段对应派生列/过滤语句上方补锚点并实现（未定位到具体列时默认 INSERT 前）；保留已有清洗锚点与实现",
+      })
+    }
+    for (const code of missing.metricBindings) {
+      actions.push({
+        kind: "metric-binding",
+        code,
+        anchor: `${prefix} @metric-binding: ${code} target=<outputAlias>`,
+        insertBeforeLine: defaultInsertLine,
+        hint: "在目标 SELECT 项上方补指标绑定锚点：单列写 target=<outputAlias>，比率/复合公式写 formula=\"<expr over target columns>\"；保留已有指标绑定",
+      })
+    }
+  } else {
+    for (const rule of input.quality ?? []) {
+      if (!missing.qualityRules.some((code) => code.toLowerCase() === String(rule.code ?? "").trim().toLowerCase())) continue
+      const metricRef = rule.metricRef ? ` metricRef=${rule.metricRef}` : ""
+      actions.push({
+        kind: "quality",
+        code: rule.code,
+        anchor: `${prefix} @quality: ${rule.code} type=${rule.type ?? "<ruleType>"}${metricRef}`,
+        insertBeforeLine: defaultInsertLine,
+        hint: "在 main 段末尾追加该规则块（锚点 + 完整可解析 SELECT 检查语句），保留已有 @quality 规则块",
+      })
+    }
+  }
+
+  const note = actions.length > 1
+    ? "多个 actions 可能共享同一 insertBeforeLine：请按 actions 逆序应用 vds_patchCode，或单次 patch 按期望顺序一次性插入；插入后重跑 sandbox 验证。"
+    : actions.length > 0
+      ? "仅插入缺失锚点与对应实现，保留未变更锚点与 user 手改行；修改后重跑 sandbox 验证。"
+      : undefined
+
+  return {
+    file: input.file,
+    artifactKind: input.artifactKind,
+    expected: {
+      metricBindings: expectedMetrics,
+      cleaningRules: expectedCleaning,
+      qualityRules: expectedQuality,
+    },
+    present,
+    missing,
+    actions,
+    upToDate: actions.length === 0,
+    ...(note ? { note } : {}),
+  }
+}

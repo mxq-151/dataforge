@@ -5,7 +5,7 @@
  * 不可提交时 taskType 为 undefined，reason 必须是具体原因，界面逐项展示。
  */
 import { ScheduleFile } from './task-node';
-import { PACKAGE_RULE_HINT, classifyCodePath, isValidDataForgePackage, layerOfPackage, packageOfSource } from '../services/projectLayout';
+import { PACKAGE_RULE_HINT, classifyCodePath, isValidDataForgePackage, layerOfPackage, packageOfSource, pathSegments } from '../services/projectLayout';
 import { parseFileHeader } from '../utils/fileHeader';
 
 const HEADER_ENGINES = new Set(['hive', 'spark', 'flink', 'doris', 'starrocks', 'clickhouse', 'mysql', 'pg']);
@@ -23,6 +23,19 @@ export const SUBMITTABLE_EXT: Record<string, FileTaskType> = {
 };
 
 export const SUPPORTED_EXT_REASON = '仅支持 .sql / .py / .sh / .bash / .java / .scala';
+
+/** 源码路径中 `src/main/{java,scala}` 之后的目录 → 期望 package（Java/Scala 包路径与目录一致）。 */
+function expectedPackageOfSourcePath(relativePath: string): string {
+  const segments = pathSegments(relativePath);
+  const srcIndex = segments.findIndex(
+    (segment, index) =>
+      segment.toLowerCase() === 'src' &&
+      (segments[index + 1] ?? '').toLowerCase() === 'main' &&
+      ['java', 'scala'].includes((segments[index + 2] ?? '').toLowerCase())
+  );
+  if (srcIndex < 0) return '';
+  return segments.slice(srcIndex + 3, -1).join('.').toLowerCase();
+}
 
 export interface GateInput {
   path: string;
@@ -66,6 +79,13 @@ export function classifyScheduleFile(input: GateInput): ScheduleFile {
       return {
         ...base,
         reason: `包名分层（${packageLayer}）与路径分层目录（${gate.layer}）不一致`
+      };
+    }
+    const expectedPackage = expectedPackageOfSourcePath(input.relativePath);
+    if (expectedPackage && packageName.trim().toLowerCase() !== expectedPackage) {
+      return {
+        ...base,
+        reason: `包名（${packageName}）与源码目录（${expectedPackage}）不一致`
       };
     }
   }

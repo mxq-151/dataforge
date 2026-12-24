@@ -19,6 +19,7 @@ import {
   parseDependencyHeader
 } from './workflow-dependencies';
 import { parseFileHeader } from '../utils/fileHeader';
+import { unresolvedProgramVariables } from '../utils/programArgs';
 import { findNonProdDatabases, prodDatabaseViolationMessage } from '../utils/prodDatabaseGuard';
 import { PROD_SCHEDULE_ROLE_DENIED_MESSAGE, SCHEDULE_ROLE_DENIED_MESSAGE } from '../utils/roleAccess';
 
@@ -41,6 +42,8 @@ export interface ScheduleGraph {
   edges: DSWorkflowEdge[];
   preview: TaskNodePreview[];
   unresolved: UnresolvedDependency[];
+  /** @程序参数 中无法映射到调度内置时间变量的变量（保留 ${变量}，需人工对齐调度任务参数） */
+  programArgWarnings: UnresolvedDependency[];
   cycle: string[] | null;
   /** 文件绝对路径 → 任务名 */
   taskNameByPath: Map<string, string>;
@@ -93,6 +96,7 @@ export async function buildScheduleGraph(options: BuildGraphOptions): Promise<Sc
   /** 末段（类名 / sql 文件名）→ 节点：兼容代码头 @依赖 只写作业名的旧口径 */
   const nodeByLeaf = new Map<string, DSWorkflowTaskNode>();
   const depsByTask = new Map<string, ReturnType<typeof parseDependencyHeader>>();
+  const programArgWarnings: UnresolvedDependency[] = [];
 
   /** 任务命名的中段：Java/Scala 取 package（去 groupId），其余按 sql/python 目录 */
   const scopeOf = (file: ScheduleFile, text: string): string =>
@@ -130,7 +134,15 @@ export async function buildScheduleGraph(options: BuildGraphOptions): Promise<Sc
     if (!nodeByLeaf.has(leafKey)) {
       nodeByLeaf.set(leafKey, node);
     }
-    depsByTask.set(taskName, parseDependencyHeader(parseFileHeader(text)?.dependency));
+    const header = parseFileHeader(text);
+    depsByTask.set(taskName, parseDependencyHeader(header?.dependency));
+    for (const variable of unresolvedProgramVariables(header?.programArgs)) {
+      programArgWarnings.push({
+        from: taskName,
+        label: `\${${variable}}`,
+        reason: '未映射到调度内置时间变量，请在调度任务参数中人工对齐'
+      });
+    }
   });
 
   const edges: DSWorkflowEdge[] = [];
@@ -241,6 +253,7 @@ export async function buildScheduleGraph(options: BuildGraphOptions): Promise<Sc
       };
     }),
     unresolved,
+    programArgWarnings,
     cycle,
     taskNameByPath,
     taskNameByRelativePath

@@ -77,6 +77,8 @@ describe("全工具模式授权矩阵", () => {
     const cases: Array<[string, Record<string, unknown>, ReturnType<typeof agent>]> = [
       ["semspec_publishedList", {}, agent("data")],
       ["compile_renderDdl", { tableId: "t", engine: "hive" }, agent("data")],
+      ["compile_renderDdl", { tableId: "t", engine: "hive" }, agent("code")],
+      ["compile_listBusinessDomains", {}, agent("code")],
       ["watcher_status", {}, agent("data")],
       ["orchestrator_enqueueCodeTasks", { publishVersion: 1 }, agent("docs")],
       ["data_resolve_metrics", { question: "orders" }, agent("docs")],

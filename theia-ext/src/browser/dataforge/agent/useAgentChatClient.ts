@@ -78,12 +78,14 @@ export interface UseAgentChatClientOptions {
   engine?: 'dsh';
   /** 调用方显式指定的 agent；仅 docs/code 受支持，其他值不会发送。 */
   agent?: string;
+  /** code 模式部署环境（用于 @依赖 完整任务名）；未提供时不写上下文，由 scaffold 返回 warning。 */
+  deployEnv?: 'prod' | 'test' | 'gray';
   /** 诊断等固定入口可使用引擎无关提示模板，但仍运行在 DSH code 模式。 */
   fixedTaskProfile?: TaskProfileId;
 }
 
 export function useAgentChatClient(options: UseAgentChatClientOptions): AgentChatBackend {
-  const { config, moduleId, projectId, directory, defaultTaskType, engine = 'dsh', agent, fixedTaskProfile } = options;
+  const { config, moduleId, projectId, directory, defaultTaskType, engine = 'dsh', agent, fixedTaskProfile, deployEnv } = options;
   const gatewayUrl = config.agentGatewayUrl || 'http://127.0.0.1:4098';
 
   const client = useMemo(() => new AgentClient({ baseUrl: gatewayUrl }), [gatewayUrl]);
@@ -425,6 +427,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
           taskProfile: resolveProfile(text),
           ...(kitAgent ? { agent: kitAgent } : {}),
           ...(chatMode ? { chat: true } : {}),
+          ...(deployEnv ? { deployEnv } : {}),
           ...(activeModel ? { model: { provider: activeModel.providerID, id: activeModel.modelID } } : {}),
           // token 可能在引擎启动后刷新；每轮带给后端，仅存内存，不进入会话记录。
           backend: { host: getApiHost() || undefined, authToken: authToken ?? undefined },
@@ -443,7 +446,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
         setBusy(false);
       }
     },
-    [activeModel, agent, addLog, busy, client, engine, fixedTaskProfile, projectId, refreshSessions, resolveProfile, selectSession, taskTypeRef]
+    [activeModel, agent, addLog, busy, client, deployEnv, engine, fixedTaskProfile, projectId, refreshSessions, resolveProfile, selectSession, taskTypeRef]
   );
 
   const newSession = useCallback(async (): Promise<void> => {

@@ -609,6 +609,7 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
   );
 
   const unresolved: UnresolvedDependency[] = graph?.unresolved ?? [];
+  const programArgWarnings: UnresolvedDependency[] = graph?.programArgWarnings ?? [];
   const dependentNodes = graph?.nodes.filter(node => node.taskType === 'DEPENDENT') ?? [];
   const nodeCount = graph ? graph.nodes.length : submittable.length;
 
@@ -732,6 +733,19 @@ export const FolderScheduleDialog: React.FC<FolderScheduleDialogProps> = ({
                     .map(item => `${item.label}（被 ${item.from} 依赖）`)
                     .join('；')}
                   {unresolved.length > 5 ? ` 等 ${unresolved.length} 项` : ''}
+                </span>
+              </div>
+            )}
+            {programArgWarnings.length > 0 && (
+              <div className="df-sched__notice df-sched__notice--info">
+                <Info size={14} />
+                <span>
+                  以下 @程序参数 变量未映射到调度内置时间变量，已按原变量名保留，请在调度任务参数中人工对齐：
+                  {programArgWarnings
+                    .slice(0, 5)
+                    .map(item => `${item.label}（${item.from}）`)
+                    .join('；')}
+                  {programArgWarnings.length > 5 ? ` 等 ${programArgWarnings.length} 项` : ''}
                 </span>
               </div>
             )}

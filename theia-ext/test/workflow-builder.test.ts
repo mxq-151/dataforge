@@ -118,6 +118,26 @@ describe('任务节点与本地依赖', () => {
     assert.match(graph.unresolved[0].reason, /同文件夹内没有同名任务文件/);
   });
 
+  test('@程序参数 未映射变量输出提示（dt/hr 映射内置时间变量不提示）', async () => {
+    const sql = file('sql/hive/dwd/dwd_order.sql', 'SQL', 'sql');
+    const content = [
+      '/*',
+      ' * @备注: 测试',
+      ' * @引擎: hive',
+      ' * @依赖: 无',
+      ' * @程序参数: --dt ${dt} --env ${env}',
+      ' * @数据源: 无',
+      ' */',
+      'SELECT 1;'
+    ].join('\n');
+    const graph = await buildScheduleGraph(graphOptions([sql], new Map([[sql.path, content]])));
+    assert.equal(graph.programArgWarnings.length, 1);
+    assert.equal(graph.programArgWarnings[0].from, graph.nodes[0].name);
+    assert.equal(graph.programArgWarnings[0].label, '${env}');
+    assert.match(graph.programArgWarnings[0].reason, /人工对齐/);
+    assert.equal(graph.unresolved.length, 0);
+  });
+
   test('双向依赖被检测为环，且不做分层布局', async () => {
     const a = file('jobs/a.py');
     const b = file('jobs/b.py');

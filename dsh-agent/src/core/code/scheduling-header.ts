@@ -60,7 +60,8 @@ export function parseSchedulingHeader(content: string): ParsedSchedulingHeader {
     if (!closed && result.present) result.unknownFields.push("__unclosed_block__")
     return result
   }
-  // 旧式行注释头（仅兼容识别）
+  // 旧式行注释头（仅兼容识别；只认调度代码头字段，避免把 VDS 锚点 -- @publish/-- @entity 误判为旧代码头）
+  const legacyKeys = new Set<string>([...SCHEDULING_HEADER_FIELDS, ...FORBIDDEN_HEADER_FIELDS])
   for (; i < lines.length; i += 1) {
     const trimmed = (lines[i] ?? "").trim()
     if (!trimmed) continue
@@ -68,7 +69,7 @@ export function parseSchedulingHeader(content: string): ParsedSchedulingHeader {
     const match = /^(?:--|\/\/|#)\s*@([^\s:：]+)\s*[:：]\s*(.*)$/.exec(trimmed)
     if (!match) continue
     const key = normalizeKey(match[1] ?? "")
-    if (!key) continue
+    if (!key || !legacyKeys.has(key)) continue
     result.present = true
     result.style = "line"
     result.order.push(key)
@@ -117,6 +118,12 @@ export function validateSchedulingHeader(
   const parsed = parseSchedulingHeader(content)
   if (parsed.style !== "block") {
     if (options?.requireBlock) {
+      if (parsed.style === "line") {
+        return [{
+          code: "VDS_GATE_HEADER_LEGACY",
+          message: "检测到旧式行注释代码头，请迁移为顶部 /* ... */ 块代码头（v2 规范 5 字段：@备注/@引擎/@依赖/@程序参数/@数据源，禁止 @数仓）",
+        }]
+      }
       return [{
         code: "VDS_GATE_HEADER_MISSING",
         message: "缺少顶部 /* ... */ 块代码头（v2 规范 5 字段：@备注/@引擎/@依赖/@程序参数/@数据源，禁止 @数仓）",

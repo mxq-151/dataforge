@@ -750,6 +750,33 @@ test('session-context-writer：原子写 0600 文件，凭证只进 bridge，删
   }
 });
 
+test('session-context-writer：config.identity 兜底写入 projectCode，不落盘 identity/userKey', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'df-session-context-config-identity-'));
+  const dshHome = path.join(root, 'home');
+  const session = contextSession({ taskProfile: 'dw-dev' });
+  const bridge: DshRunContextBridge = {
+    url: 'http://127.0.0.1:43119',
+    setRunContext() {}
+  };
+  try {
+    const written = writeDshSessionContext(bridge, {
+      dshHome,
+      session,
+      input: { text: '', deployEnv: 'gray' },
+      acpSessionId: 'acp-config-identity',
+      turnId: 'turn_1',
+      mode: 'code',
+      identity: { projectCode: 'olist', userKey: 'user-secret', tenantId: 'tenant-secret' }
+    });
+    assert.equal(written.projectCode, 'olist');
+    assert.equal(written.deployEnv, 'gray');
+    assert.equal(Object.hasOwn(written, 'identity'), false);
+    assert.doesNotMatch(JSON.stringify(written), /user-secret|tenant-secret/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('TaskProfile：保留既有 ID 与 diag/独立 analysis 提示，移除业务工具白名单和旧工作流', () => {
   assert.deepEqual(Object.keys(TASK_PROFILES).sort(), [
     'analysis', 'diag', 'dw-dev', 'generic', 'qa', 'req-doc'

@@ -123,7 +123,8 @@ export interface GateDecision {
 export const GATE_REASON = {
   outsideArea: '不在可提交目录（sql/、sqls/、python/、spark-app/、flink-app/）下',
   venv: '位于 python 虚拟环境目录（仅 python/<环境>/ods|dwd|dws|dim|ads 为代码区）',
-  noLayer: '路径中缺少数仓分层目录（ods/dwd/dws/dim/ads）'
+  noLayer: '路径中缺少数仓分层目录（ods/dwd/dws/dim/ads）',
+  qualityNoLayer: '质检 SQL 文件名必须以分层前缀（ods_/dwd_/dws_/dim_/ads_）开头，无法推导数仓分层'
 } as const;
 
 /**
@@ -140,7 +141,9 @@ export function classifyCodePath(relativePath: string): GateDecision {
   }
   const hit = detectLayer(relativePath);
   if (!hit) {
-    return { submittable: false, area, reason: GATE_REASON.noLayer };
+    const segments = pathSegments(relativePath);
+    const isQualitySql = area === 'sql' && segments.length >= 4 && (segments[2] ?? '').toLowerCase() === 'quality';
+    return { submittable: false, area, reason: isQualitySql ? GATE_REASON.qualityNoLayer : GATE_REASON.noLayer };
   }
   return { submittable: true, area, layer: hit.layer };
 }

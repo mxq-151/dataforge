@@ -289,6 +289,8 @@ export class AgentGateway {
         experimentArm: body.experimentArm === 'schema_only' ? 'schema_only' : undefined,
         // 数据探索页数据源选择框当前值；dsh 适配器仅在 data 模式写入会话上下文。
         datasource: body.datasource,
+        // code 模式部署环境：用于 @依赖 完整调度任务名拼接（缺省时不写上下文）
+        deployEnv: body.deployEnv === 'prod' || body.deployEnv === 'test' || body.deployEnv === 'gray' ? body.deployEnv : undefined,
         chat: body.chat === true,
         input: body.input,
         backend: body.backend,

@@ -147,15 +147,32 @@ describe("scheduling-header.ts 解析与校验", () => {
     expect(validateSchedulingHeader(valid, "sql/spark/dwd/dwd_order.sql").map((issue) => issue.code)).toContain("VDS_GATE_HEADER_ENGINE_MISMATCH")
   })
 
-  it("旧行注释头不触发块代码头校验（兼容旧文件）", () => {
-    const legacy = "-- @publish: 12\n-- @segment main\nSELECT 1;"
+  it("旧行注释头不触发块代码头校验（兼容旧文件）；仅 VDS 锚点不误判为旧代码头", () => {
+    const legacy = [
+      "-- @备注: x",
+      "-- @引擎: hive",
+      "-- @依赖: 无",
+      "-- @程序参数: 无",
+      "-- @数据源: olist_hive_prod",
+      "-- @publish: 12",
+      "-- @segment main",
+      "SELECT 1;",
+    ].join("\n")
     expect(parseSchedulingHeader(legacy).style).toBe("line")
     expect(validateSchedulingHeader(legacy)).toEqual([])
+    const anchorsOnly = "-- @publish: 12\n-- @segment main\nSELECT 1;"
+    expect(parseSchedulingHeader(anchorsOnly).style).toBe("none")
   })
 
-  it("强制块头、未使用变量、空白依赖与 SQL @数据源 必填", () => {
+  it("强制块头、旧行头迁移提示、空字段、未使用变量、空白依赖与 SQL @数据源 必填", () => {
     expect(validateSchedulingHeader("-- @segment main\nSELECT 1;", "sql/hive/dwd/x.sql", { requireBlock: true })
       .map((issue) => issue.code)).toContain("VDS_GATE_HEADER_MISSING")
+    const legacy = "-- @备注: x\n-- @引擎: hive\n-- @依赖: 无\n-- @程序参数: --dt ${dt}\n-- @数据源: olist_hive_prod\nSELECT 1;"
+    const legacyIssues = validateSchedulingHeader(legacy, "sql/hive/dwd/x.sql", { requireBlock: true })
+    expect(legacyIssues.map((issue) => issue.code)).toContain("VDS_GATE_HEADER_LEGACY")
+    expect(legacyIssues[0]?.message).toContain("迁移")
+    const emptyField = valid.replace(" * @引擎: hive", " * @引擎: ")
+    expect(validateSchedulingHeader(emptyField).map((issue) => issue.code)).toContain("VDS_GATE_HEADER_EMPTY_FIELD")
     const unused = valid.replace("WHERE dt = '${dt}'", "WHERE dt = '20260101'")
     expect(validateSchedulingHeader(unused).map((issue) => issue.code)).toContain("VDS_GATE_HEADER_VAR_UNUSED")
     const blankDep = valid.replace(" * @依赖: 无", " * @依赖: olist task")
@@ -206,6 +223,50 @@ describe("scheduling-header.ts 解析与校验", () => {
     })
     expect(jvmGate.issues.map((issue) => issue.code)).toContain("VDS_GATE_ENTRY_CLASS_MISMATCH")
   })
+
+  it("提交门禁拦截 package 与目录不一致与 main 不唯一", () => {
+    const header = [
+      "/*",
+      " * @备注: 目标表 dwd_olist_prod.dwd_order：测试",
+      " * @引擎: spark",
+      " * @依赖: 无",
+      " * @程序参数: 无",
+      " * @数据源: 无",
+      " */",
+      "package com.dataforge.dwd.other.job;",
+      "public class Other {",
+      "    public static void main(String[] args) {}",
+      "}",
+    ].join("\n")
+    const records = [
+      { file: "spark-app/src/main/java/com/dataforge/dwd/olist/job/Other.java", kind: "dryrun" as const, ok: true, verified: true, contentHash: "h", recordedAt: "t" },
+      { file: "spark-app/src/main/java/com/dataforge/dwd/olist/job/Other.java", kind: "test" as const, ok: true, verified: true, contentHash: "h", recordedAt: "t" },
+    ]
+    const packageMismatch = evaluateCodeCommitGate({
+      file: "spark-app/src/main/java/com/dataforge/dwd/olist/job/Other.java",
+      contentHash: "h",
+      filePublish: 12,
+      records,
+      staleEntities: [],
+      isQuality: false,
+      content: header,
+    })
+    expect(packageMismatch.issues.map((issue) => issue.code)).toContain("VDS_GATE_PACKAGE_PATH_MISMATCH")
+
+    const multiMain = evaluateCodeCommitGate({
+      file: "spark-app/src/main/java/com/dataforge/dwd/olist/job/Other.java",
+      contentHash: "h",
+      filePublish: 12,
+      records,
+      staleEntities: [],
+      isQuality: false,
+      content: header.replace("package com.dataforge.dwd.other.job;", "package com.dataforge.dwd.olist.job;").replace(
+        "    public static void main(String[] args) {}\n}",
+        "    public static void main(String[] args) {}\n    public static void main(String[] args, int x) {}\n}",
+      ),
+    })
+    expect(multiMain.issues.map((issue) => issue.code)).toContain("VDS_GATE_ENTRY_MAIN_MULTIPLE")
+  })
 })
 
 describe("staticLint 块注释与 DDL 禁止", () => {
@@ -229,6 +290,7 @@ describe("staticLint 块注释与 DDL 禁止", () => {
     const commented = "/*\n * CREATE TABLE x (a INT) SELECT * FROM y ORDER BY a\n */\nSELECT a FROM y;"
     expect(staticLint(commented)).toEqual([])
     expect(staticLint("SELECT * FROM y;").some((issue) => issue.message.includes("SELECT *"))).toBe(true)
+    expect(staticLint("SELECT t.* FROM y t;").some((issue) => issue.message.includes("SELECT *"))).toBe(true)
     expect(staticLint("SELECT a FROM y ORDER BY a;").some((issue) => issue.message.includes("ORDER BY"))).toBe(true)
     expect(staticLint("SELECT a FROM y ORDER BY a LIMIT 10;")).toEqual([])
   })
@@ -253,8 +315,55 @@ describe("deriveDependencies", () => {
     expect(noContext.dependencies).toEqual([])
     expect(noContext.unresolved).toEqual(["dwd_order"])
     expect(noContext.reason).toContain("项目编码")
+    expect(noContext.reason).toContain("deployEnv（部署环境）")
+    const noEnv = deriveDependencies({ workspaceRoot: root, upstreamTables: ["dwd_order"], projectCode: "olist" })
+    expect(noEnv.reason).toContain("deployEnv（部署环境）")
+    expect(noEnv.reason).not.toContain("projectCode（项目编码）")
     const selfDep = deriveDependencies({ workspaceRoot: root, upstreamTables: ["dwd_order"], targetTable: "dwd_order", projectCode: "olist", deployEnv: "prod" })
     expect(selfDep.dependencies).toEqual([])
     expect(selfDep.unresolved).toEqual([])
+  })
+
+  it("匹配 Java/Scala @entity（按 package 拼中段）、sqls 扫描与无法拼名归入 unresolved", () => {
+    const root = fs.mkdtempSync(path.join(tmp, "dep-jvm-"))
+    fs.mkdirSync(path.join(root, "spark-app/src/main/scala/com/dataforge/ods/olist/job"), { recursive: true })
+    fs.writeFileSync(
+      path.join(root, "spark-app/src/main/scala/com/dataforge/ods/olist/job/OrdersJob.scala"),
+      "// @entity: ods_olist_orders（ods）\npackage com.dataforge.ods.olist.job\nobject OrdersJob {}\n",
+      "utf8",
+    )
+    fs.mkdirSync(path.join(root, "sqls/dim"), { recursive: true })
+    fs.writeFileSync(path.join(root, "sqls/dim/dim_customer.sql"), "-- @entity: dim_customer（dim）\nSELECT 1;\n", "utf8")
+    // 无 package 的 Java 产物匹配到上游，但拼不出完整任务名 → 归入 unresolved
+    fs.mkdirSync(path.join(root, "spark-app/src/main/java/com/dataforge/dwd"), { recursive: true })
+    fs.writeFileSync(
+      path.join(root, "spark-app/src/main/java/com/dataforge/dwd/Bad.java"),
+      "// @entity: dwd_bad\npublic class Bad {}\n",
+      "utf8",
+    )
+    const result = deriveDependencies({
+      workspaceRoot: root,
+      upstreamTables: ["ods_olist_orders", "dim_customer", "dwd_bad"],
+      projectCode: "olist",
+      deployEnv: "prod",
+    })
+    expect(result.dependencies.sort()).toEqual([
+      "olist.olist_dim_prod_dim_customer",
+      "olist.olist_ods_olist_job_prod_OrdersJob",
+    ])
+    expect(result.unresolved).toEqual(["dwd_bad"])
+  })
+
+  it("同名表跨目录产物全部匹配（hive/doris）", () => {
+    const root = fs.mkdtempSync(path.join(tmp, "dep-same-"))
+    for (const engine of ["hive", "doris"]) {
+      fs.mkdirSync(path.join(root, `sql/${engine}/dwd`), { recursive: true })
+      fs.writeFileSync(path.join(root, `sql/${engine}/dwd/dwd_order.sql`), "-- @entity: dwd_order（dwd）\nSELECT 1;\n", "utf8")
+    }
+    const result = deriveDependencies({ workspaceRoot: root, upstreamTables: ["dwd_order"], projectCode: "olist", deployEnv: "prod" })
+    expect(result.dependencies.sort()).toEqual([
+      "olist.olist_doris_dwd_prod_dwd_order",
+      "olist.olist_hive_dwd_prod_dwd_order",
+    ])
   })
 })
