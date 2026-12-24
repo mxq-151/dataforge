@@ -1,0 +1,262 @@
+/**
+ * 知识库「SQL 校验」页签样式。
+ * 配色沿用知识库同一套暗色工作台基准（#1e1e1e / #252526 / #3c3c3c / #cccccc / #0e639c）。
+ */
+
+/* ── 页签根：占满知识库 header 之下的剩余空间 ── */
+.sql-validation-tab {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: #1e1e1e;
+  color: #cccccc;
+  overflow: hidden;
+}
+
+/* ── 顶栏（标题 + 说明 + 刷新数据源） ── */
+.sql-validation-tab__bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid #3c3c3c;
+  flex-shrink: 0;
+}
+
+.sql-validation-tab__bar-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.sql-validation-tab__bar-note {
+  font-size: 11.5px;
+  color: #7a7a7a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sql-validation-tab__bar-spacer {
+  flex: 1;
+}
+
+.sql-validation-tab__icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  background-color: transparent;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  color: #858585;
+  cursor: pointer;
+}
+
+.sql-validation-tab__icon-btn:hover:not(:disabled) {
+  color: #ffffff;
+  border-color: #4c4c4c;
+  background-color: #2a2d2e;
+}
+
+.sql-validation-tab__icon-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sql-validation-tab__spin {
+  animation: sql-validation-spin 0.9s linear infinite;
+}
+
+@keyframes sql-validation-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ── 表单区：数据源选择 + SQL 输入 + 结果结论 ── */
+.sql-validation-tab__form {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+  overflow: auto;
+}
+
+.sql-validation-tab__controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.sql-validation-tab__label {
+  font-size: 12px;
+  color: #9d9d9d;
+  flex-shrink: 0;
+}
+
+.sql-validation-tab__select {
+  height: 28px;
+  min-width: 180px;
+  max-width: 320px;
+  padding: 0 8px;
+  background-color: #3c3c3c;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  color: #cccccc;
+  font-size: 12px;
+  outline: none;
+}
+
+.sql-validation-tab__select:focus {
+  border-color: #0e639c;
+}
+
+.sql-validation-tab__select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sql-validation-tab__ds-error {
+  font-size: 11.5px;
+  color: #f08a8a;
+}
+
+.sql-validation-tab__spacer {
+  flex: 1;
+}
+
+.sql-validation-tab__submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  flex-shrink: 0;
+  background-color: #0e639c;
+  border: 1px solid #0e639c;
+  border-radius: 4px;
+  color: #ffffff;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sql-validation-tab__submit:hover:not(:disabled) {
+  background-color: #1177bb;
+  border-color: #1177bb;
+}
+
+.sql-validation-tab__submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.sql-validation-tab__editor {
+  flex: 1;
+  min-height: 160px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  background-color: #252526;
+  border: 1px solid #3c3c3c;
+  border-radius: 4px;
+  color: #d4d4d4;
+  font-size: 13px;
+  line-height: 1.6;
+  font-family: 'JetBrains Mono', 'Fira Code', Menlo, Monaco, Consolas, monospace;
+  resize: vertical;
+  outline: none;
+}
+
+.sql-validation-tab__editor:focus {
+  border-color: #0e639c;
+  box-shadow: 0 0 0 2px rgba(14, 99, 156, 0.2);
+}
+
+.sql-validation-tab__editor::placeholder {
+  color: #858585;
+}
+
+.sql-validation-tab__hint {
+  font-size: 11.5px;
+  color: #7a7a7a;
+  flex-shrink: 0;
+}
+
+.sql-validation-tab__notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  background-color: rgba(244, 67, 54, 0.1);
+  border: 1px solid #7a2b2b;
+  color: #f08a8a;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+/* ── 结果结论条：通过绿 / 未通过红 / 观察期黄 / 未校验灰 ── */
+.sql-validation-tab__result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid #3c3c3c;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.sql-validation-tab__result--pass {
+  border-color: #2f6f5e;
+  background-color: rgba(78, 201, 176, 0.08);
+  color: #7fd6bf;
+}
+
+.sql-validation-tab__result--fail {
+  border-color: #7a2b2b;
+  background-color: rgba(244, 67, 54, 0.1);
+  color: #f08a8a;
+}
+
+.sql-validation-tab__result--warn {
+  border-color: #5a4c1f;
+  background-color: rgba(231, 185, 90, 0.08);
+  color: #e7c66a;
+}
+
+.sql-validation-tab__result--neutral {
+  border-color: #3c3c3c;
+  background-color: #252526;
+  color: #b0b0b0;
+}
+
+.sql-validation-tab__result-label {
+  font-weight: 600;
+}
+
+.sql-validation-tab__result-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-left: auto;
+  font-size: 11px;
+  color: #9d9d9d;
+  font-weight: 400;
+}
