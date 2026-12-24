@@ -4,8 +4,9 @@
  *
  * 工作流约束：
  * - 必须先通过第 1 步 data_resolve_metrics 取得本轮 Top 表完整语义规约（字段/指标/清洗规则）与发布版；
- * - metric 模式 iff 传 metricAssetIds；否则为 adhoc 模式（cleaningAssetIds 可选，可为空；无适用规则时省略）；
- * - 校验只接受本轮 Top 表完整语义规约/候选资源返回过的 asset_id，metric 模式与 adhoc 模式互斥（不可同时传两类 id）；
+ * - 校验请求只提交 publishVersion、sql、dialect（来自会话数据源 engineType）、context、可选 expectations 与 options；
+ *   指标/清洗规则/业务过程由服务端按 SQL 表达式自动推断与收集，不再传 metricAssetIds/cleaningAssetIds/processAssetId/targets；
+ * - expectations.timeRange 传时间范围；expectations.parameters 传 SQL 运行期变量绑定值（键为变量名，值为标量或标量数组）；
  * - 校验未通过时先按 issues 与 suggestion/patch 修正 SQL 后重新校验（保留本轮 Top 表快照）；
  *   若需更换资产/口径/表语义规约，回到第 1 步调整 keywords 重新检索后再重新生成 SQL；整个流程最多 3 轮；
  * - data_run_sql 只允许执行当前轮已通过校验的同一 SQL。
@@ -15,12 +16,11 @@ import type {
   SqlCheckContextVO,
   SqlValidateRequestVO,
   SqlValidateResponseVO,
-  SqlValidateTargetVO,
   SqlValidateTimeRangeVO,
 } from "../../core/gateway/client"
 import { agentSessionId } from "../../sdk/execution"
 import { sessionContextForAgent } from "../../sdk/session-context"
-import { arrayOf, defineTool, objSchema, str } from "../../sdk/define-tool"
+import { defineTool, objSchema, str } from "../../sdk/define-tool"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { requireSessionDatasource } from "./datasource"
 import { ok, presentValidationIssues } from "./presenters"
@@ -31,62 +31,35 @@ import {
   type DataRunState,
 } from "./state"
 
-const MAX_METRIC_IDS = 20
-const MAX_CLEANING_IDS = 500
+const VALIDATE_DIALECT_ALIASES: Record<string, string> = {
+  hive: "hive",
+  "hive-sql": "hive",
+  kyuubi: "hive",
+  spark: "spark",
+  "spark-sql": "spark",
+  "spark-hive": "spark",
+  flink: "flink",
+  doris: "doris",
+  mysql: "mysql",
+  postgresql: "postgresql",
+  postgres: "postgresql",
+  pg: "postgresql",
+  oracle: "oracle",
+  ora: "oracle",
+}
 
 function sha256(value: string): string {
   return crypto.createHash("sha256").update(value, "utf8").digest("hex")
-}
-
-function stringList(value: unknown, field: string, maxItems: number): string[] {
-  if (value === undefined || value === null) return []
-  if (!Array.isArray(value)) {
-    throw new ToolFailure(ErrCodes.E_ARGS, `E_ARGS: ${field} 必须是字符串数组`)
-  }
-  const out: string[] = []
-  for (const item of value) {
-    if (typeof item !== "string") {
-      throw new ToolFailure(ErrCodes.E_ARGS, `E_ARGS: ${field} 必须是字符串数组`)
-    }
-    const trimmed = item.trim()
-    if (trimmed && !out.includes(trimmed)) out.push(trimmed)
-  }
-  if (out.length > maxItems) {
-    throw new ToolFailure(ErrCodes.E_ARGS, `E_ARGS: ${field} 最多 ${maxItems} 项`)
-  }
-  return out
 }
 
 function optionalString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value.trim() : undefined
 }
 
-function normalizeTargets(value: unknown): SqlValidateTargetVO[] | undefined {
-  if (value === undefined || value === null) return undefined
-  if (!Array.isArray(value)) {
-    throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: targets 必须是数组")
-  }
-  const out: SqlValidateTargetVO[] = []
-  for (const item of value) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: targets 每项必须是对象")
-    }
-    const raw = item as Record<string, unknown>
-    const metricId = optionalString(raw.metricId)
-    if (!metricId) {
-      throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: targets[].metricId 必填")
-    }
-    const statementIndex = Number(raw.statementIndex)
-    out.push({
-      metricId,
-      ...(optionalString(raw.processId) ? { processId: optionalString(raw.processId) } : {}),
-      ...(Number.isFinite(statementIndex) && statementIndex >= 0
-        ? { statementIndex: Math.trunc(statementIndex) }
-        : {}),
-      ...(optionalString(raw.outputAlias) ? { outputAlias: optionalString(raw.outputAlias) } : {}),
-    })
-  }
-  return out.length > 0 ? out : undefined
+/** 会话数据源 engineType → /sql/validate 的 dialect；不在后端支持列表时不传，由后端按 context.datasource 解析。 */
+function resolveValidateDialect(engineType: string): string | undefined {
+  const normalized = engineType.trim().toLowerCase().replace(/_/g, "-")
+  return VALIDATE_DIALECT_ALIASES[normalized]
 }
 
 function normalizeTimeRange(value: unknown): SqlValidateTimeRangeVO | undefined {
@@ -111,6 +84,31 @@ function normalizeTimeRange(value: unknown): SqlValidateTimeRangeVO | undefined 
   return Object.keys(range).length > 0 ? range : undefined
 }
 
+function normalizeParameters(value: unknown): Record<string, unknown> | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: expectations.parameters 必须是对象")
+  }
+  const out: Record<string, unknown> = {}
+  for (const [rawName, rawValue] of Object.entries(value as Record<string, unknown>)) {
+    const name = rawName.trim()
+    if (!name) {
+      throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: expectations.parameters 的键不能为空")
+    }
+    const scalar = rawValue === null || ["string", "number", "boolean"].includes(typeof rawValue)
+    const scalarList = Array.isArray(rawValue) && rawValue.every(item =>
+      item === null || ["string", "number", "boolean"].includes(typeof item))
+    if (!scalar && !scalarList) {
+      throw new ToolFailure(
+        ErrCodes.E_ARGS,
+        `E_ARGS: expectations.parameters.${name} 仅支持标量或标量数组`,
+      )
+    }
+    out[name] = rawValue
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 function normalizeExpectations(value: unknown): SqlValidateRequestVO["expectations"] | undefined {
   if (value === undefined || value === null) return undefined
   if (typeof value !== "object" || Array.isArray(value)) {
@@ -118,7 +116,12 @@ function normalizeExpectations(value: unknown): SqlValidateRequestVO["expectatio
   }
   const raw = value as Record<string, unknown>
   const timeRange = normalizeTimeRange(raw.timeRange)
-  return timeRange ? { timeRange } : undefined
+  const parameters = normalizeParameters(raw.parameters)
+  if (!timeRange && !parameters) return undefined
+  return {
+    ...(timeRange ? { timeRange } : {}),
+    ...(parameters ? { parameters } : {}),
+  }
 }
 
 function buildAgentContext(agent: Parameters<typeof sessionContextForAgent>[0], datasource: string): SqlCheckContextVO {
@@ -244,41 +247,18 @@ export function createSqlTools(config?: Record<string, unknown>) {
       name: "data_validate_sql",
       description: [
         "第 3 步（SQL 校验）：调用 /semspec/sql/validate 校验基于 Top 表完整语义规约生成的只读 SQL；校验通过（PASS/PASS_WITH_WARNINGS）后才可调用 data_run_sql 执行。",
-        "必须先调用 data_resolve_metrics（第 1 步）获取本轮 Top 表完整语义规约（top_tables[].table：fields/metrics/cleaning_rules/quality_rules/lineage）与 publishVersion；只能传入本轮 top_tables[].table 或 candidate_resources 返回过的 asset_id：",
-        "- 指标口径查询（metric 模式，直接使用 top_tables[].table.metrics 中的标准指标时）：传 metricAssetIds（本轮 top_tables[].table.metrics[].asset_id，可多个），不要传 cleaningAssetIds；服务端会自动关联该指标契约的清洗规则。",
-        "- 自定义指标查询（adhoc 模式）：不传 metricAssetIds；传本轮 applicable 的 cleaningAssetIds（top_tables[].table.cleaning_rules 中与查询表/字段相关的规则 asset_id）；没有适用规则时省略 cleaningAssetIds，仍以 options.mode=adhoc 走表级校验。",
-        "- metricAssetIds 与 cleaningAssetIds 互斥，不可同时传入。",
-        "可选 processAssetId/targets（仅 metric 模式）/expectations（时间范围等，可传 time 槽位对应范围）；校验固定使用 strict=true。",
+        "必须先调用 data_resolve_metrics（第 1 步）获取本轮 Top 表完整语义规约（top_tables[].table：fields/metrics/cleaning_rules/quality_rules/lineage）与 publishVersion；SQL 只能使用本轮 top_tables[].table 与 candidate_resources 返回过的表、字段、指标、清洗规则与约束。",
+        "校验不再手动指定指标/清洗规则/业务过程等资产 ID：服务端按 SQL 表达式自动推断命中的标准指标（命中时自动关联该指标契约的清洗规则与业务过程校验）；未命中标准指标时自动按自定义查询收集适用的清洗规则与字段约束校验。",
+        "可选 expectations：timeRange（时间范围，可传 time 槽位对应范围）；parameters（SQL 使用运行期变量时按键名绑定值，值为标量或标量数组）。",
+        "SQL 建议使用具体字面量；若使用运行期变量（如 ${start_time}），变量只能出现在值位并通过 expectations.parameters 绑定同名值，位于表名/列名/片段等位置或未绑定时可能返回 CLARIFY/UNVERIFIABLE。",
         "返回 verdict 与 issues（含 suggestion/patch）：PASS 或 PASS_WITH_WARNINGS 才可继续执行；REVISE/CLARIFY/UNVERIFIABLE 或受控错误表示不通过，先按 issues 与 suggestion/patch 修正 SQL 后重新调用 data_validate_sql（本轮 Top 表快照仍有效）；若需更换资产/表语义规约/口径则回到第 1 步调整 keywords 重新检索，或请用户判断是否改口径；整个流程最多 3 轮；达到上限返回 E_REPAIR_LIMIT。命中 StorageBinding 时还会返回 storage_binding / storage_bindings（bindingId/source/physicalTable/physicalField/formula/evidenceRefs）。",
       ].join("\n"),
       parameters: objSchema(
         {
           sql: str,
-          metricAssetIds: {
-            ...arrayOf(str),
-            description: "metric 模式：本轮 top_tables[].table.metrics 中选中的标准指标 asset_id；与 cleaningAssetIds 互斥",
-          },
-          cleaningAssetIds: {
-            ...arrayOf(str),
-            description: "adhoc 模式：本轮 applicable 的清洗规则 asset_id（top_tables[].table.cleaning_rules）；可为空（省略）；与 metricAssetIds 互斥",
-          },
-          processAssetId: { type: "string", description: "可选：显式指定业务过程 asset_id（多过程候选或定向校验时）" },
-          targets: {
-            ...arrayOf({
-              type: "object",
-              properties: {
-                metricId: { type: "string" },
-                processId: { type: "string" },
-                statementIndex: { type: "number", minimum: 0 },
-                outputAlias: { type: "string" },
-              },
-              required: ["metricId"],
-            }),
-            description: "可选：仅 metric 模式；显式绑定语句/输出列到指标，输出多列时建议指定 outputAlias",
-          },
           expectations: {
             type: "object",
-            description: "可选：期望口径（当前支持 timeRange）",
+            description: "可选：期望口径（timeRange 时间范围；parameters 运行期变量绑定值）",
             properties: {
               timeRange: {
                 type: "object",
@@ -291,6 +271,11 @@ export function createSqlTools(config?: Record<string, unknown>) {
                   },
                   timezone: { type: "string", description: "IANA 时区" },
                 },
+              },
+              parameters: {
+                type: "object",
+                description: "可选：SQL 运行期变量绑定值，键为变量名（如 start_time），值为标量或标量数组",
+                additionalProperties: true,
               },
             },
           },
@@ -312,54 +297,19 @@ export function createSqlTools(config?: Record<string, unknown>) {
         if (!resolution) {
           throw new ToolFailure(
             ErrCodes.E_ARGS,
-            "E_RESOLVE_REQUIRED: 当前轮尚未调用 data_resolve_metrics 获取候选指标/清洗规则；请先执行第 1 步",
+            "E_RESOLVE_REQUIRED: 当前轮尚未调用 data_resolve_metrics 获取表语义规约与发布版；请先执行第 1 步",
           )
-        }
-        const metricAssetIds = stringList(args.metricAssetIds, "metricAssetIds", MAX_METRIC_IDS)
-        const cleaningAssetIds = stringList(args.cleaningAssetIds, "cleaningAssetIds", MAX_CLEANING_IDS)
-        if (metricAssetIds.length > 0 && cleaningAssetIds.length > 0) {
-          throw new ToolFailure(
-            ErrCodes.E_ARGS,
-            "E_ARGS: metricAssetIds 与 cleaningAssetIds 互斥；metric 模式不可传 cleaningAssetIds，adhoc 模式不可传 metricAssetIds",
-          )
-        }
-        // metric 模式 iff 传了 metricAssetIds；否则为 adhoc 模式（cleaningAssetIds 可选，可为空）。
-        const mode = metricAssetIds.length > 0 ? "metric" : "adhoc"
-        const allowedMetrics = new Set(resolution.allowedMetricIds ?? [])
-        const allowedCleanings = new Set(resolution.allowedCleaningIds ?? [])
-        for (const id of metricAssetIds) {
-          if (!allowedMetrics.has(id)) {
-            throw new ToolFailure(
-              ErrCodes.E_ARGS,
-              `E_ASSET_NOT_FROM_RESOLVE: metricAssetIds 中的 ${id} 不在本轮 data_resolve_metrics 返回的 top_tables[].table.metrics 或 candidate_resources 中；请重新检索或选择返回的指标 asset_id`,
-            )
-          }
-        }
-        for (const id of cleaningAssetIds) {
-          if (!allowedCleanings.has(id)) {
-            throw new ToolFailure(
-              ErrCodes.E_ARGS,
-              `E_ASSET_NOT_FROM_RESOLVE: cleaningAssetIds 中的 ${id} 不在本轮 top_tables[].table.cleaning_rules 或 candidate_resources 中；请重新检索或使用本轮返回的规则 asset_id`,
-            )
-          }
-        }
-        const processAssetId = optionalString(args.processAssetId)
-        const targets = normalizeTargets(args.targets)
-        if (targets && mode === "adhoc") {
-          throw new ToolFailure(ErrCodes.E_ARGS, "E_ARGS: adhoc 模式不允许传 targets，请省略 targets")
         }
         const expectations = normalizeExpectations(args.expectations)
         const publishVersion = resolution.publishVersion
+        const dialect = resolveValidateDialect(selection.engineType)
         const request: SqlValidateRequestVO = {
           publishVersion,
-          ...(metricAssetIds.length > 0 ? { metricAssetIds } : {}),
-          ...(cleaningAssetIds.length > 0 ? { cleaningAssetIds } : {}),
-          ...(processAssetId ? { processAssetId } : {}),
           sql,
-          ...(targets ? { targets } : {}),
+          ...(dialect ? { dialect } : {}),
           context: buildAgentContext(exec.agent, selection.name),
           ...(expectations ? { expectations } : {}),
-          options: { mode, strict: true, returnPatches: true },
+          options: { strict: true, returnPatches: true },
         }
 
         let response: SqlValidateResponseVO

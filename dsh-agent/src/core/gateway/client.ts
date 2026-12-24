@@ -388,13 +388,6 @@ export interface SqlCheckContextVO {
   attemptId?: string
 }
 
-export interface SqlValidateTargetVO {
-  metricId?: string
-  processId?: string
-  statementIndex?: number
-  outputAlias?: string
-}
-
 export interface SqlValidateTimeRangeVO {
   from?: string
   to?: string
@@ -402,16 +395,27 @@ export interface SqlValidateTimeRangeVO {
   timezone?: string
 }
 
+export interface SqlValidateExpectationsVO {
+  timeRange?: SqlValidateTimeRangeVO
+  /** 运行期变量/参数绑定值（键为变量名，值为标量或标量数组）。 */
+  parameters?: Record<string, unknown>
+}
+
+export interface SqlValidateOptionsVO {
+  strict?: boolean
+  returnPatches?: boolean
+  templateVariablesEnabled?: boolean
+  variableSyntaxes?: string[]
+}
+
 export interface SqlValidateRequestVO {
   publishVersion: number
-  metricAssetIds?: string[]
-  cleaningAssetIds?: string[]
-  processAssetId?: string
   sql: string
-  targets?: SqlValidateTargetVO[]
+  dialect?: string
+  storageEngine?: string
   context: SqlCheckContextVO
-  expectations?: { timeRange?: SqlValidateTimeRangeVO }
-  options?: { mode?: "metric" | "adhoc"; strict?: boolean; returnPatches?: boolean }
+  expectations?: SqlValidateExpectationsVO
+  options?: SqlValidateOptionsVO
 }
 
 interface SqlValidatePatchVO {

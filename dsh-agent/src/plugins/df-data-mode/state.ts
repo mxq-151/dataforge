@@ -25,10 +25,6 @@ export interface ResolutionSnapshot {
   topTables: AskDataTopTableVO[]
   /** 候选资源（诊断命中来源）。 */
   candidateResources: AskDataCandidateResourceVO[]
-  /** 校验门禁允许的指标 asset_id（来自 top_tables[].table.metrics 与候选资源）。 */
-  allowedMetricIds: string[]
-  /** 校验门禁允许的清洗规则 asset_id（来自 top_tables[].table.cleaning_rules 与候选资源）。 */
-  allowedCleaningIds: string[]
 }
 
 export interface ValidationSnapshot {

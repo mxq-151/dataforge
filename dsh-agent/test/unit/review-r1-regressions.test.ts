@@ -154,7 +154,6 @@ describe("Review R1 新工作流回归", () => {
 
     const validated = await host.call("data_validate_sql", {
       sql: SQL,
-      metricAssetIds: [METRIC_ID],
     }, agent()) as { ok: boolean }
     expect(validated.ok).toBe(true)
     const resolveCall = calls.find(call => call.url.endsWith("/semspec/ask-data/search"))
@@ -186,7 +185,6 @@ describe("Review R1 新工作流回归", () => {
     await host.call("data_resolve_metrics", resolveArgs(), agent())
     const result = await host.call("data_validate_sql", {
       sql: SQL,
-      metricAssetIds: [METRIC_ID],
     }, agent()) as {
       ok: boolean
       data?: Record<string, unknown>
@@ -216,7 +214,6 @@ describe("Review R1 新工作流回归", () => {
       expect(resolved.ok).toBe(true)
       const failed = await host.call("data_validate_sql", {
         sql: SQL,
-        metricAssetIds: [METRIC_ID],
       }, agent()) as { ok: boolean; data?: Record<string, unknown>; error?: { code?: string } }
       expect(failed.ok).toBe(false)
       expect(failed.data?.round).toBe(round)

@@ -200,40 +200,6 @@ function parseWarnings(value: unknown): AskDataWarningVO[] {
   return out
 }
 
-function collectAllowedMetricIds(
-  topTables: AskDataTopTableVO[],
-  candidateResources: AskDataCandidateResourceVO[],
-): string[] {
-  const ids = new Set<string>()
-  for (const item of topTables) {
-    const metrics = Array.isArray(item.table.metrics) ? item.table.metrics : []
-    for (const metric of metrics) {
-      if (metric && typeof metric.asset_id === "string" && metric.asset_id) ids.add(metric.asset_id)
-    }
-  }
-  for (const resource of candidateResources) {
-    if (resource.asset_type === "metric" && resource.asset_id) ids.add(resource.asset_id)
-  }
-  return [...ids]
-}
-
-function collectAllowedCleaningIds(
-  topTables: AskDataTopTableVO[],
-  candidateResources: AskDataCandidateResourceVO[],
-): string[] {
-  const ids = new Set<string>()
-  for (const item of topTables) {
-    const rules = Array.isArray(item.table.cleaning_rules) ? item.table.cleaning_rules : []
-    for (const rule of rules) {
-      if (rule && typeof rule.asset_id === "string" && rule.asset_id) ids.add(rule.asset_id)
-    }
-  }
-  for (const resource of candidateResources) {
-    if (resource.asset_type === "rule" && resource.asset_id) ids.add(resource.asset_id)
-  }
-  return [...ids]
-}
-
 function tableLabel(table: AskDataTableContextTableVO): string {
   const qualified = table.qualified_name
     || (table.database && table.table_name ? `${table.database}.${table.table_name}` : table.table_name)
@@ -282,7 +248,7 @@ function buildInstruction(input: {
       "生成 SQL 前，请对用户问题中的每个业务限定词（如有效订单、排除取消、清洗、去重、时间归属等）在 top_tables[].table 的 fields / metrics（口径、time_binding、plans_on_table）/ cleaning_rules / quality_rules / lineage 中逐项核对并在 SQL 中显式落实；找不到依据时不得编造或省略，应先澄清或调整 keywords 重试。",
     )
     parts.push(
-      "校验模式选择：若本次查询可直接使用 top_tables[].table.metrics 中的标准指标，data_validate_sql 传 metricAssetIds=[该指标 asset_id] 且不传 cleaningAssetIds；否则按自定义指标查询，不传 metricAssetIds，按需传 top_tables[].table.cleaning_rules 中适用规则的 cleaningAssetIds；只能使用本轮返回过的 asset_id。",
+      "校验说明：data_validate_sql 只需提交 SQL 与可选 expectations（时间范围、运行期变量绑定参数等），不要传指标/清洗规则/业务过程等资产 ID；服务端按 SQL 表达式自动推断命中的标准指标并自动关联清洗规则与业务过程，未命中标准指标时自动按自定义查询收集适用的清洗规则校验。",
     )
     parts.push(
       "选层仍按 ADS → DWS → DIM → DWD → ODS 优先级；高层无法满足时必须完成降层证明并优先使用能覆盖口径与维度/时间/过滤的层。",
@@ -306,7 +272,7 @@ export function createResolveTools(config?: Record<string, unknown>) {
         "time 为可选时间条件 {range_text, start, end, grain, basis}：start/end 为 yyyy-MM-dd 且 start<=end，grain ∈ day/month/none；basis 记录时间口径（如“订单下单时间”）。time 不参与关键词匹配，供生成 SQL 时选择时间范围与时间字段。",
         "top_k_tables 取值 1–10（建议 5，缺省 5）；同一轮最多调用 3 次，每次成功检索会覆盖本轮旧 Top 表快照并清空旧校验结论；若结果不符合需求，可调整 keywords/time/question 后重试。",
         "响应 top_tables[].table 已是完整表语义规约，可直接用于选表、口径核对与 SQL 生成；metrics[].plans_on_table 是后端返回的该指标在表上的物化物理计划（physical_table/physical_field/formula/time_field/allowed_group_by/materialized_filters/query_applicable_filters/covered_predicate_ids/fallback_table），用于生成 SQL 与判断维度/时间/过滤支持范围。",
-        "后续 data_validate_sql：使用 top_tables[].table.metrics 中的标准指标时传 metricAssetIds（且不传 cleaningAssetIds）；自定义指标时传 applicable 的 cleaningAssetIds（来自 top_tables[].table.cleaning_rules）或不传。",
+        "后续 data_validate_sql：只需传 sql 与可选 expectations；服务端按 SQL 表达式自动推断标准指标并自动收集适用清洗规则，无需传指标/清洗规则等资产 ID。",
       ].join("\n"),
       parameters: objSchema(
         {
@@ -406,8 +372,6 @@ export function createResolveTools(config?: Record<string, unknown>) {
         const topTables = parseTopTables(response.top_tables)
         const candidateResources = parseCandidateResources(response.candidate_resources)
         const warnings = parseWarnings(response.warnings)
-        const allowedMetricIds = collectAllowedMetricIds(topTables, candidateResources)
-        const allowedCleaningIds = collectAllowedCleaningIds(topTables, candidateResources)
 
         state.resolution = {
           publishVersion,
@@ -415,8 +379,6 @@ export function createResolveTools(config?: Record<string, unknown>) {
           ...(time ? { time } : {}),
           topTables,
           candidateResources,
-          allowedMetricIds,
-          allowedCleaningIds,
         }
         // 新的检索结果意味着旧的 SQL 校验结论不再适用。
         state.validation = undefined

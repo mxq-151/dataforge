@@ -437,7 +437,6 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
 
     const failed = await host.call("data_validate_sql", {
       sql: BAD_SQL,
-      metricAssetIds: ["metric:olist_m10_item_qty"],
     }, agent) as ToolCallResult
     expect(failed.ok).toBe(false)
     expect(failed.error?.code).toBe("E_SQL_VALIDATION_FAILED")
@@ -451,19 +450,19 @@ describe.skipIf(!enabled || !token)("真实后端端到端：data-agent 问数�
     const issues = failed.data?.issues as Array<Record<string, unknown>>
     expect(issues.some(issue => issue.code === "CL_DERIVE_MISMATCH")).toBe(true)
     expect(JSON.stringify(issues)).toContain("cln_item_purchase_date_derive")
-    // 真实 /sql/validate 以 Result 信封返回；请求体固定 publishVersion/context/strict
+    // 真实 /sql/validate 以 Result 信封返回；请求体固定 publishVersion/方言/context/strict，不再传资产 ID
     const validateBody = lastCall("/semspec/sql/validate").body as Record<string, unknown>
     expect(validateBody).toMatchObject({
       publishVersion: PUBLISH_VERSION,
-      metricAssetIds: ["metric:olist_m10_item_qty"],
+      dialect: "hive",
       context: { sessionId: "df-real-validate", datasource: "kyuubi_datasource" },
-      options: { mode: "metric", strict: true, returnPatches: true },
+      options: { strict: true, returnPatches: true },
     })
+    expect(validateBody).not.toHaveProperty("metricAssetIds")
 
     // 校验失败后保留本轮候选与表语义规约快照：直接按 issues/patch 修正 SQL 后重新校验（进入第 2 轮）。
     const validated = await host.call("data_validate_sql", {
       sql: PASS_SQL,
-      metricAssetIds: ["metric:olist_m10_item_qty"],
     }, agent) as ToolCallResult
     expect(validated.ok, JSON.stringify(validated)).toBe(true)
     expect(validated.data).toMatchObject({

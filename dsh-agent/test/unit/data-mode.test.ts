@@ -475,8 +475,6 @@ describe("data_resolve_metrics（关键词检索 → top_tables 完整语义规�
     expect(snapshot?.publishVersion).toBe(42)
     expect(snapshot?.keywords).toEqual(KEYWORDS)
     expect(snapshot?.time).toEqual(TIME)
-    expect(snapshot?.allowedMetricIds).toContain(METRIC_ID)
-    expect(snapshot?.allowedCleaningIds).toContain(CLEAN_ID)
   })
 
   it("keywords 必填且按最小词组契约校验：非法输入本地 E_ARGS 拒绝且不发起请求", async () => {
@@ -579,36 +577,35 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
     expect(resolved.ok, JSON.stringify(resolved)).toBe(true)
   }
 
-  it("校验前必须先检索；资产必须来自本轮 Top 表/候选资源；metric 与 cleaning 互斥", async () => {
+  it("校验前必须先检索；请求不传资产 ID，按会话数据源下发方言并固定上下文/strict=true", async () => {
     responder = () => ({ body: validateResponse() })
     const noResolve = await host.call("data_validate_sql", {
       sql: PASS_SQL,
-      metricAssetIds: [METRIC_ID],
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(noResolve.ok).toBe(false)
     expect(noResolve.error?.message).toContain("E_RESOLVE_REQUIRED")
     expect(calls).toHaveLength(0)
 
     await resolveOnce()
-    const before = calls.length
-    const forged = await host.call("data_validate_sql", {
+    responder = () => ({ body: validateResponse() })
+    const validated = await host.call("data_validate_sql", {
       sql: PASS_SQL,
-      metricAssetIds: ["metric:not-in-resolve"],
     }, agentFor(ACP_ID)) as ToolCallResult
-    expect(forged.ok).toBe(false)
-    expect(forged.error?.message).toContain("E_ASSET_NOT_FROM_RESOLVE")
-    expect(calls.slice(before)).toHaveLength(0)
-
-    const mixed = await host.call("data_validate_sql", {
+    expect(validated.ok, JSON.stringify(validated)).toBe(true)
+    const body = lastBodyFor("/semspec/sql/validate")
+    expect(body).toEqual({
+      publishVersion: 42,
       sql: PASS_SQL,
-      metricAssetIds: [METRIC_ID],
-      cleaningAssetIds: [CLEAN_ID],
-    }, agentFor(ACP_ID)) as ToolCallResult
-    expect(mixed.ok).toBe(false)
-    expect(mixed.error?.message).toContain("互斥")
+      dialect: "hive",
+      context: { sessionId: `df-${ACP_ID}`, datasource: "dw_hive_prod" },
+      options: { strict: true, returnPatches: true },
+    })
+    for (const removed of ["metricAssetIds", "cleaningAssetIds", "processAssetId", "targets"]) {
+      expect(body).not.toHaveProperty(removed)
+    }
   })
 
-  it("metric 模式校验通过后执行 SQL，请求固定发布版/上下文/strict=true 且解包 Result 信封", async () => {
+  it("校验通过后执行 SQL，请求固定发布版/方言/上下文/strict=true 且解包 Result 信封", async () => {
     await resolveOnce()
     responder = url => {
       if (url.pathname.endsWith("/semspec/sql/validate")) return { body: validateResponse() }
@@ -617,7 +614,6 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
     }
     const validated = await host.call("data_validate_sql", {
       sql: PASS_SQL,
-      metricAssetIds: [METRIC_ID],
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(validated.ok, JSON.stringify(validated)).toBe(true)
     expect(validated.data).toMatchObject({
@@ -630,10 +626,10 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
     })
     expect(lastBodyFor("/semspec/sql/validate")).toEqual({
       publishVersion: 42,
-      metricAssetIds: [METRIC_ID],
       sql: PASS_SQL,
+      dialect: "hive",
       context: { sessionId: `df-${ACP_ID}`, datasource: "dw_hive_prod" },
-      options: { mode: "metric", strict: true, returnPatches: true },
+      options: { strict: true, returnPatches: true },
     })
 
     const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
@@ -653,7 +649,7 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
     })
   })
 
-  it("adhoc 模式可直接使用 top_tables[].table.cleaning_rules 中的规则 asset_id", async () => {
+  it("expectations.timeRange 与 parameters 透传；非法 parameters 本地 E_ARGS 拒绝且不发起请求", async () => {
     await resolveOnce()
     responder = url => {
       if (url.pathname.endsWith("/semspec/sql/validate")) {
@@ -669,14 +665,42 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
       if (url.pathname.endsWith("/development/execution/agent/sql")) return { body: executionResponse() }
       throw new Error(`unexpected path ${url.pathname}`)
     }
+    const before = calls.length
+    for (const parameters of [[], "x", { rate: { nested: 1 } }, { "": "x" }]) {
+      const invalid = await host.call("data_validate_sql", {
+        sql: PASS_SQL,
+        expectations: { parameters },
+      }, agentFor(ACP_ID)) as ToolCallResult
+      expect(invalid.ok, JSON.stringify(parameters)).toBe(false)
+      expect(invalid.error?.code).toBe("E_ARGS")
+    }
+    expect(calls.slice(before)).toHaveLength(0)
+
     const validated = await host.call("data_validate_sql", {
       sql: PASS_SQL,
-      cleaningAssetIds: [CLEAN_ID],
+      expectations: {
+        timeRange: {
+          from: "2018-01-01",
+          to: "2018-07-01",
+          boundary: "start_inclusive_end_exclusive",
+          timezone: "Asia/Shanghai",
+        },
+        parameters: { start_time: "2018-01-01", regions: ["华东", "华北"] },
+      },
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(validated.ok, JSON.stringify(validated)).toBe(true)
     expect(lastBodyFor("/semspec/sql/validate")).toMatchObject({
-      cleaningAssetIds: [CLEAN_ID],
-      options: { mode: "adhoc", strict: true, returnPatches: true },
+      dialect: "hive",
+      expectations: {
+        timeRange: {
+          from: "2018-01-01",
+          to: "2018-07-01",
+          boundary: "start_inclusive_end_exclusive",
+          timezone: "Asia/Shanghai",
+        },
+        parameters: { start_time: "2018-01-01", regions: ["华东", "华北"] },
+      },
+      options: { strict: true, returnPatches: true },
     })
     expect(lastBodyFor("/semspec/sql/validate")).not.toHaveProperty("metricAssetIds")
     const ran = await host.call("data_run_sql", { sql: PASS_SQL }, agentFor(ACP_ID)) as ToolCallResult
@@ -706,7 +730,6 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
     }
     const validated = await host.call("data_validate_sql", {
       sql: PASS_SQL,
-      metricAssetIds: [METRIC_ID],
     }, agentFor(ACP_ID)) as ToolCallResult
     expect(validated.data?.passed).toBe(true)
     expect((validated.data?.issues as unknown[]).length).toBe(1)
@@ -733,7 +756,6 @@ describe("data_validate_sql / data_run_sql（/semspec/sql/validate + 执行）",
       expect(resolved.ok).toBe(true)
       const failed = await host.call("data_validate_sql", {
         sql: METRIC_SQL,
-        metricAssetIds: [METRIC_ID],
       }, agentFor(ACP_ID)) as ToolCallResult
       expect(failed.ok).toBe(false)
       expect(failed.error?.code).toBe(round === 3 ? "E_REPAIR_LIMIT" : "E_SQL_VALIDATION_FAILED")

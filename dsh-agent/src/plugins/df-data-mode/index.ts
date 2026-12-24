@@ -7,7 +7,7 @@
  *    返回 top_tables（boost 得分 + 完整表语义规约：字段/指标及 plans_on_table/清洗规则/质检规则/血缘）、
  *    candidate_resources 与 warnings；
  * 2) 直接依据 top_tables[].table 完整语义规约选表、核对口径并生成 SQL；
- * 3) data_validate_sql → POST /semspec/sql/validate 校验（metric 或 adhoc 模式），失败按 issues/patch 修正；
+ * 3) data_validate_sql → POST /semspec/sql/validate 校验（服务端按 SQL 自动推断指标/清洗规则），失败按 issues/patch 修正；
  * 4) data_run_sql 执行当前轮校验通过的同一只读 SQL。整个流程最多 3 轮。
  * data_query_hints 仅作为无法确定业务词典规范词时的可选辅助；data_schema_catalog 的 schema-only 实验分组保持独立隔离。
  */
@@ -43,8 +43,9 @@ const DATA_SYSTEM_PROMPT = `# 角色
    - 若 top_tables 为空或均无法满足需求，不得编造或强行替代；可调整 keywords 重试（同一轮最多 3 次），仍不行则向用户说明缺失来源或请其澄清。
 3. **校验 SQL（data_validate_sql）**：仅依据本轮 top_tables[].table 完整语义规约与用户问题/time 生成只读 SQL，调用 data_validate_sql 提交 /semspec/sql/validate 校验。
    - SQL 只能使用本轮 top_tables[].table 与 candidate_resources 返回过的表、字段、清洗规则、指标口径与业务约束；不得编造表名、字段名、关系、枚举值或规则；清洗规则、派生表达式、字段约束（非空/取值范围/枚举/分区裁剪）、质检约束与时间绑定必须逐项显式落实；plans_on_table 的 covered_predicate_ids 已物化的过滤不得重复施加，query_applicable_filters 中 required=true 的谓词仍须显式应用。
-   - metric 模式（直接使用 top_tables[].table.metrics 中的标准指标）：传 metricAssetIds=[选定标准指标 asset_id]，不传 cleaningAssetIds（服务端自动关联指标契约的清洗规则）。
-   - adhoc 模式（自定义指标查询，不使用标准指标）：不传 metricAssetIds；传本轮 applicable 的 cleaningAssetIds（top_tables[].table.cleaning_rules 中与查询表/字段相关的规则 asset_id；没有则省略），可传 expectations.timeRange 对应 time 范围。只能传本轮返回过的 asset_id。
+   - 校验只需传 sql 与可选 expectations（timeRange 对应 time 槽位范围；SQL 使用运行期变量时在 parameters 中按变量名绑定值，值为标量或标量数组）；不要传指标/清洗规则/业务过程等资产 ID。
+   - 服务端按 SQL 表达式自动推断是否命中标准指标（命中时自动关联指标契约的清洗规则与业务过程校验）；未命中标准指标时自动按自定义查询收集适用的清洗规则与字段约束校验。
+   - SQL 建议直接写具体字面量；如使用运行期变量（如 \${start_time}），变量只能出现在值位并通过 expectations.parameters 绑定同名值，否则可能返回 CLARIFY/UNVERIFIABLE。
    - verdict 为 PASS 或 PASS_WITH_WARNINGS 才表示校验通过；PASS_WITH_WARNINGS 可执行但需在回答中说明非阻断风险。
    - verdict 为 REVISE、CLARIFY、UNVERIFIABLE 或返回受控错误时不得执行 SQL：先按 issues 与 suggestion/patch 修改 SQL（不改业务含义、不删过滤/清洗/join）后重新调用 data_validate_sql，最多 3 轮；若需更换资产、表或口径，则回到第 1 步调整 keywords 重新检索并重新生成 SQL；属于必须由用户判断是否改口径的歧义时，用业务语言展示选项并请用户决定。达到上限工具返回 E_REPAIR_LIMIT，必须停止自动重试并把 issues 与候选口径交还用户确认，不暴露错误码、工具名或校验码。
 4. **执行 SQL（data_run_sql）**：校验通过后调用 data_run_sql(sql) 执行。
