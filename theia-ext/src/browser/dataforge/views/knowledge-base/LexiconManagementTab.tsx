@@ -306,6 +306,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
   const [activeDomain, setActiveDomain] = useState<string>(DEFAULT_LEXICON_DOMAIN);
   const [newDomain, setNewDomain] = useState('');
   const [domainError, setDomainError] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
 
   const load = useCallback(async (domain: string, showSpinner = true): Promise<void> => {
     if (showSpinner) {
@@ -653,12 +654,12 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     }
   };
 
-  const handleSwitchDomain = (nextDomain: string): void => {
+  const handleSwitchDomain = (nextDomain: string): boolean => {
     if (nextDomain === activeDomain || busy) {
-      return;
+      return false;
     }
     if (dirty && !window.confirm('当前有未保存修改，切换业务域将丢弃这些修改，是否继续？')) {
-      return;
+      return false;
     }
     setActiveDomain(nextDomain);
     setNewDomain('');
@@ -666,6 +667,16 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     setNotice(null);
     setError(null);
     setViolations([]);
+    return true;
+  };
+
+  const closeCreateDialog = (): void => {
+    if (busy) {
+      return;
+    }
+    setCreateOpen(false);
+    setNewDomain('');
+    setDomainError(null);
   };
 
   const handleCreateDomain = async (): Promise<void> => {
@@ -678,6 +689,9 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
       return;
     }
     if (Array.from(new Set([DEFAULT_LEXICON_DOMAIN, ...domains])).includes(domain)) {
+      setCreateOpen(false);
+      setNewDomain('');
+      setDomainError(null);
       handleSwitchDomain(domain);
       return;
     }
@@ -689,15 +703,25 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     setError(null);
     setNotice(null);
     try {
-      const payload = emptyLexiconContent(meta?.contractVersion, domain);
-      const res = await lexiconApi.saveDraft(payload, null);
+      // 新业务域通过内置默认种子创建首份草稿（空内容无法通过后端词典校验）
+      const res = await lexiconApi.importDefault(domain);
       setNotice(`已创建业务域「${domain}」的词典草稿 V${res.data.assetVersion}（${res.data.assetId}）`);
       setNewDomain('');
+      setCreateOpen(false);
       setActiveDomain(domain);
       const domainsRes = await lexiconApi.domains();
       setDomains(domainsRes.data ?? []);
     } catch (err) {
-      setDomainError(describeError(err));
+      // 409：后端已存在该业务域词典（列表尚未刷新），直接切换过去
+      if (err instanceof ApiError && err.code === 409) {
+        setNewDomain('');
+        setCreateOpen(false);
+        const domainsRes = await lexiconApi.domains();
+        setDomains(domainsRes.data ?? []);
+        handleSwitchDomain(domain);
+      } else {
+        setDomainError(describeError(err));
+      }
     } finally {
       setBusyAction(null);
     }
@@ -800,61 +824,135 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
 
   // ------------------------------ 渲染 ------------------------------
 
-  const domainBar = (
-    <div className="lex-domain-bar">
-      <div className="lex-domain-bar__left">
-        <span className="lex-domain-bar__label">业务域</span>
-        <div className="lex-domain-bar__tabs">
-          {domainOptions.map(domain => (
-            <button
-              key={domain}
-              type="button"
-              className={`lex-domain-chip ${domain === activeDomain ? 'lex-domain-chip--active' : ''}`}
-              disabled={busy}
-              title={domain === DEFAULT_LEXICON_DOMAIN
-                ? '默认域：参与问数检索与全局发布'
-                : '业务域词典：知识库沉淀，不参与问数检索'}
-              onClick={() => handleSwitchDomain(domain)}
-            >
-              {domain}
-              {domain === DEFAULT_LEXICON_DOMAIN && <span className="lex-domain-chip__hint">问数</span>}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div className="lex-domain-bar__create">
-        <input
-          className="lex-input lex-input--sm lex-domain-bar__input"
-          value={newDomain}
+  const domainControls = (
+    <>
+      <span className="lex-domain-bar__label">业务域</span>
+      <div className="lex-select-wrap">
+        <select
+          className="lex-select"
+          value={activeDomain}
           disabled={busy}
-          placeholder="输入业务域编码创建字典"
-          aria-label="新建业务域编码"
+          aria-label="业务域"
+          title="选择业务域（common 参与问数检索，其余业务域用于知识库沉淀）"
           onChange={event => {
-            setNewDomain(event.target.value);
-            if (domainError) {
-              setDomainError(null);
+            if (!handleSwitchDomain(event.target.value)) {
+              event.target.value = activeDomain;
             }
           }}
-          onKeyDown={event => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              void handleCreateDomain();
-            }
-          }}
-        />
-        <button
-          type="button"
-          className="lex-btn lex-btn--sm lex-btn--primary"
-          disabled={busy}
-          onClick={() => void handleCreateDomain()}
         >
-          {busyAction === 'create-domain' ? <RefreshCw size={12} className="lex-spin" /> : <Plus size={12} />}
-          创建字典
-        </button>
-        {domainError && <span className="lex-domain-bar__error">{domainError}</span>}
+          {domainOptions.map(domain => (
+            <option key={domain} value={domain}>
+              {domain === DEFAULT_LEXICON_DOMAIN ? `${domain}（问数）` : domain}
+            </option>
+          ))}
+        </select>
+        <ChevronDown size={12} className="lex-select__arrow" />
       </div>
+      <button
+        type="button"
+        className="lex-btn lex-btn--sm lex-btn--primary"
+        disabled={busy}
+        title="创建新的业务域术语字典"
+        onClick={() => {
+          setNewDomain('');
+          setDomainError(null);
+          setCreateOpen(true);
+        }}
+      >
+        {busyAction === 'create-domain' ? <RefreshCw size={12} className="lex-spin" /> : <Plus size={12} />}
+        创建字典
+      </button>
+    </>
+  );
+
+  const domainBar = (
+    <div className="lex-header">
+      <div className="lex-header__domain">{domainControls}</div>
     </div>
   );
+
+  const createDialog = createOpen ? (
+    <div
+      className="lex-modal__overlay"
+      onMouseDown={event => {
+        if (event.target === event.currentTarget) {
+          closeCreateDialog();
+        }
+      }}
+    >
+      <div className="lex-modal lex-modal--sm" role="dialog" aria-modal="true" aria-label="创建术语字典">
+        <div className="lex-modal__header">
+          <div className="lex-modal__title-wrap">
+            <div className="lex-modal__title"><Plus size={14} /> 创建术语字典</div>
+            <div className="lex-modal__subtitle">资产 ID = lexicon:&lt;业务域编码&gt;，将从默认种子创建首份草稿</div>
+          </div>
+          <button
+            type="button"
+            className="lex-icon-btn lex-icon-btn--sm"
+            title="关闭"
+            aria-label="关闭"
+            disabled={busyAction === 'create-domain'}
+            onClick={closeCreateDialog}
+          >
+            <X size={14} />
+          </button>
+        </div>
+        <div className="lex-create-dialog__body">
+          <label className="lex-create-dialog__label" htmlFor="lex-create-domain-input">业务域编码</label>
+          <input
+            id="lex-create-domain-input"
+            className={`lex-input ${domainError ? 'lex-input--error' : ''}`}
+            value={newDomain}
+            autoFocus
+            disabled={busyAction === 'create-domain'}
+            placeholder="例如 marketing、supply_chain"
+            onChange={event => {
+              setNewDomain(event.target.value);
+              if (domainError) {
+                setDomainError(null);
+              }
+            }}
+            onKeyDown={event => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void handleCreateDomain();
+              } else if (event.key === 'Escape') {
+                closeCreateDialog();
+              }
+            }}
+          />
+          {domainError && (
+            <div className="lex-create-dialog__error">
+              <AlertCircle size={12} />
+              <span>{domainError}</span>
+            </div>
+          )}
+          <div className="lex-create-dialog__hint">
+            仅 common 域参与问数检索，其他业务域用于知识库沉淀；编码不能包含冒号、斜杠或空白，最长 64 个字符。
+          </div>
+        </div>
+        <div className="lex-create-dialog__footer">
+          <button
+            type="button"
+            className="lex-btn"
+            disabled={busyAction === 'create-domain'}
+            onClick={closeCreateDialog}
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            className="lex-btn lex-btn--primary"
+            disabled={busyAction === 'create-domain'}
+            onClick={() => void handleCreateDomain()}
+          >
+            {busyAction === 'create-domain' ? <RefreshCw size={13} className="lex-spin" /> : <Plus size={13} />}
+            创建
+          </button>
+        </div>
+      </div>
+    </div>
+  ) : null;
 
   if (initialLoading) {
     return (
@@ -903,6 +1001,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     return (
       <div className="lexicon-tab">
         {domainBar}
+        {createDialog}
         <div className="lexicon-empty">
           <BookOpen size={26} />
           <div className="lexicon-empty__title">业务域「{activeDomain}」尚未初始化术语词典</div>
@@ -956,9 +1055,10 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
 
   return (
     <div className="lexicon-tab">
-      {domainBar}
+      {createDialog}
       <div id="lexicon-top-anchor" />
-      <div className="lexicon-tab__top">
+      <div className="lex-header">
+        <div className="lex-header__domain">{domainControls}</div>
         <div className="lexicon-tab__status">
           <div className="lexicon-tab__heading">
             <BookOpen size={14} />
