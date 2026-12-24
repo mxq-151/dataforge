@@ -1,17 +1,15 @@
 import React, { useState } from 'react';
-import { BookOpen, Building2, History, ClipboardCheck, ShieldCheck } from 'lucide-react';
-import BusinessModelPanel from './BusinessModelPanel';
+import { BookOpen, History, ClipboardCheck, ShieldCheck } from 'lucide-react';
 import PublishHistoryTab from './PublishHistoryTab';
 import AssetApprovalTab from './AssetApprovalTab';
 import LexiconManagementTab from './LexiconManagementTab';
 import SqlValidationTab from './SqlValidationTab';
 import './KnowledgeBasePanel.css';
 
-/** 知识库页签：业务域 / 术语词典 / 资产审批 / 发布历史 / SQL 校验，横向排列在标题右侧。 */
-type KnowledgeTab = 'domain' | 'lexicon' | 'approvals' | 'publish' | 'sql';
+/** 知识库页签：术语词典 / 资产审批 / 发布历史 / SQL 校验，横向排列在标题右侧。 */
+type KnowledgeTab = 'lexicon' | 'approvals' | 'publish' | 'sql';
 
 const TABS: Array<{ key: KnowledgeTab; label: string; icon: React.ReactNode }> = [
-  { key: 'domain', label: '业务域', icon: <Building2 size={14} /> },
   { key: 'lexicon', label: '术语词典', icon: <BookOpen size={14} /> },
   { key: 'approvals', label: '资产审批', icon: <ClipboardCheck size={14} /> },
   { key: 'publish', label: '发布历史', icon: <History size={14} /> },
@@ -19,7 +17,7 @@ const TABS: Array<{ key: KnowledgeTab; label: string; icon: React.ReactNode }> =
 ];
 
 const KnowledgeBasePanel: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<KnowledgeTab>('domain');
+  const [activeTab, setActiveTab] = useState<KnowledgeTab>('lexicon');
   const [lexiconDirty, setLexiconDirty] = useState(false);
 
   const switchTab = (key: KnowledgeTab): void => {
@@ -56,7 +54,6 @@ const KnowledgeBasePanel: React.FC = () => {
         </div>
       </div>
 
-      {activeTab === 'domain' && <BusinessModelPanel kind="domain" />}
       {activeTab === 'lexicon' && (
         <LexiconManagementTab
           onOpenPublish={() => switchTab('publish')}
