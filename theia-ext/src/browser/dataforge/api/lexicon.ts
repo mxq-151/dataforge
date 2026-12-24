@@ -1,11 +1,13 @@
 /**
- * 问数语义词典（术语词典）管理 API：/api/semspec/lexicon/**
+ * 语义词典（术语词典）管理 API：/api/semspec/lexicon/**
  *
  * 后端契约（LexiconController）：
+ * - 按业务域管理，资产 ID 统一为 `lexicon:<businessDomain>`；`common` 为默认域，
+ *   且仅 `common` 域词典参与问数检索（路径2），其余业务域用于知识库沉淀；
  * - 管理面统一返回 `Result<T>`（`{ code, message, data, meta? }`）；
- * - meta / head / versions / published 为只读；
+ * - `domains` / meta / head / versions / published 为只读；
  * - draft/validate（试校验，不落库）、draft（PUT 整份文档 + expectedContentHash CAS）、
- *   approve（草稿 0 → 1 进入待发布）、import-default（仅未初始化时从内置种子创建首份草稿）；
+ *   approve（草稿 0 → 1 进入待发布）、import-default（未初始化时从内置种子创建首份草稿）；
  * - 校验失败：业务码 400，`data` 为 violations 数组；CAS/版本冲突：业务码 409；
  * - 未初始化时 head 返回业务码 404；生效必须走既有全局发布 `/api/semspec/releases`。
  */
@@ -16,6 +18,15 @@ import type { ApiResult } from './envelope';
 import type { RequestOptions } from './index';
 
 const BASE = '/api/semspec/lexicon';
+
+/** 默认业务域：参与问数检索的唯一业务域。 */
+export const DEFAULT_LEXICON_DOMAIN = 'common';
+
+/** 非默认业务域才传 businessDomain 查询参数（后端缺省 common）。 */
+const domainParam = (domain: string): Record<string, string> => {
+  const trimmed = (domain ?? '').trim();
+  return trimmed && trimmed !== DEFAULT_LEXICON_DOMAIN ? { businessDomain: trimmed } : {};
+};
 
 /** 同义词组：标准词/分组名 + 同义词、别名列表（数组顺序即匹配优先级）。 */
 export interface LexiconSynonymGroup {
@@ -30,7 +41,7 @@ export interface LexiconFieldMapping {
   auxiliaryFields: string[];
 }
 
-/** 词典内容：两张表 + 契约版本 + 业务域（词典固定 common）。 */
+/** 词典内容：两张表 + 契约版本 + 业务域（对应资产 ID lexicon:<businessDomain>）。 */
 export interface LexiconContent {
   businessDomain: string;
   lexiconVersion: string;
@@ -119,22 +130,34 @@ const getInit = (suppressError = false): RequestOptions => ({
   ...(suppressError ? { suppressError: true } : {})
 });
 
-const jsonInit = (method: string, body?: unknown, suppressError = false): RequestOptions => ({
+const jsonInit = (method: string, body?: unknown, suppressError = false, params?: Record<string, string>): RequestOptions => ({
   method,
   headers: { 'Content-Type': 'application/json' },
   ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  ...(params ? { params } : {}),
   ...(suppressError ? { suppressError: true } : {})
 });
 
 export const lexiconApi = {
+  /** 已创建词典的业务域列表（按字典序，来自当前工作区头）。 */
+  async domains(): Promise<ApiResult<string[]>> {
+    return resultRequest<string[]>(`${BASE}/domains`, getInit(true));
+  },
+
   /** 元信息：契约版本、资产 id、是否已初始化、最近发布版及是否引用词典。 */
-  async meta(): Promise<ApiResult<LexiconMeta>> {
-    return resultRequest<LexiconMeta>(`${BASE}/meta`, getInit(true));
+  async meta(domain = DEFAULT_LEXICON_DOMAIN): Promise<ApiResult<LexiconMeta>> {
+    return resultRequest<LexiconMeta>(`${BASE}/meta`, {
+      ...getInit(true),
+      params: domainParam(domain)
+    });
   },
 
   /** 当前工作区头；未初始化时后端返回业务码 404，由页面转为空状态。 */
-  async head(): Promise<ApiResult<LexiconHead>> {
-    return resultRequest<LexiconHead>(`${BASE}/head`, getInit(true));
+  async head(domain = DEFAULT_LEXICON_DOMAIN): Promise<ApiResult<LexiconHead>> {
+    return resultRequest<LexiconHead>(`${BASE}/head`, {
+      ...getInit(true),
+      params: domainParam(domain)
+    });
   },
 
   /** 试校验（不落库）。 */
@@ -151,39 +174,58 @@ export const lexiconApi = {
   },
 
   /** 审批当前草稿：asset_state 0 → 1（进入待发布，尚未生效）。 */
-  async approve(assetVersion: number, expectedContentHash?: string | null): Promise<ApiResult<LexiconDraftOutcome>> {
+  async approve(
+    assetVersion: number,
+    expectedContentHash?: string | null,
+    domain = DEFAULT_LEXICON_DOMAIN
+  ): Promise<ApiResult<LexiconDraftOutcome>> {
     return resultRequest<LexiconDraftOutcome>(`${BASE}/approve`, jsonInit('POST', {
       assetVersion,
       ...(expectedContentHash ? { expectedContentHash } : {})
-    }));
+    }, false, domainParam(domain)));
   },
 
   /** 版本历史分页（倒序）。 */
-  async versions(offset = 0, limit = 20): Promise<ApiResult<LexiconVersionSummary[]>> {
+  async versions(
+    offset = 0,
+    limit = 20,
+    domain = DEFAULT_LEXICON_DOMAIN
+  ): Promise<ApiResult<LexiconVersionSummary[]>> {
     return resultRequest<LexiconVersionSummary[]>(`${BASE}/versions`, {
       ...getInit(),
-      params: { offset: String(offset), limit: String(limit) }
+      params: { offset: String(offset), limit: String(limit), ...domainParam(domain) }
     });
   },
 
   /** 指定资产版本的完整内容（版本对比与回滚重建草稿）。 */
-  async versionDetail(assetVersion: number): Promise<ApiResult<LexiconVersionDetail>> {
-    return resultRequest<LexiconVersionDetail>(`${BASE}/versions/${encodeURIComponent(String(assetVersion))}`, getInit());
+  async versionDetail(
+    assetVersion: number,
+    domain = DEFAULT_LEXICON_DOMAIN
+  ): Promise<ApiResult<LexiconVersionDetail>> {
+    return resultRequest<LexiconVersionDetail>(`${BASE}/versions/${encodeURIComponent(String(assetVersion))}`, {
+      ...getInit(),
+      params: domainParam(domain)
+    });
   },
 
   /** 指定发布版冻结的词典内容；publishVersion 缺省取最近成功发布。 */
-  async published(publishVersion?: number | null): Promise<ApiResult<LexiconPublished>> {
+  async published(
+    publishVersion?: number | null,
+    domain = DEFAULT_LEXICON_DOMAIN
+  ): Promise<ApiResult<LexiconPublished>> {
     return resultRequest<LexiconPublished>(`${BASE}/published`, {
       ...getInit(),
       params: {
-        ...(publishVersion !== undefined && publishVersion !== null ? { publishVersion: String(publishVersion) } : {})
+        ...(publishVersion !== undefined && publishVersion !== null ? { publishVersion: String(publishVersion) } : {}),
+        ...domainParam(domain)
       }
     });
   },
 
   /** 首次初始化：从内置默认种子创建首份草稿；已初始化时后端返回 409。 */
-  async importDefault(): Promise<ApiResult<LexiconDraftOutcome>> {
-    return resultRequest<LexiconDraftOutcome>(`${BASE}/import-default`, jsonInit('POST'));
+  async importDefault(domain = DEFAULT_LEXICON_DOMAIN): Promise<ApiResult<LexiconDraftOutcome>> {
+    return resultRequest<LexiconDraftOutcome>(`${BASE}/import-default`,
+      jsonInit('POST', undefined, false, domainParam(domain)));
   }
 };
 

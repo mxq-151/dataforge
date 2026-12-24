@@ -92,7 +92,7 @@ describe('lexiconApi', () => {
   test('meta：GET /api/semspec/lexicon/meta 读取契约版本与初始化状态', async () => {
     responder = async () => success({
       contractVersion: 'v2',
-      assetId: 'lexicon:askdata-semantic-lexicon',
+      assetId: 'lexicon:common',
       initialized: false,
       latestPublishVersion: null,
       latestPublishAssetVersion: null
@@ -121,7 +121,7 @@ describe('lexiconApi', () => {
 
   test('head：返回当前头与 latestPublish', async () => {
     responder = async () => success({
-      assetId: 'lexicon:askdata-semantic-lexicon',
+      assetId: 'lexicon:common',
       assetVersion: 2,
       businessDomain: 'common',
       state: 'draft',
@@ -156,7 +156,7 @@ describe('lexiconApi', () => {
 
   test('saveDraft：PUT /draft，携带 content 与 expectedContentHash；无指纹时不传该键', async () => {
     responder = async () => success({
-      assetId: 'lexicon:askdata-semantic-lexicon',
+      assetId: 'lexicon:common',
       assetVersion: 3,
       contentHash: 'hash-3',
       created: true
@@ -176,7 +176,7 @@ describe('lexiconApi', () => {
 
   test('approve：POST /approve，请求体为 assetVersion + expectedContentHash', async () => {
     responder = async () => success({
-      assetId: 'lexicon:askdata-semantic-lexicon',
+      assetId: 'lexicon:common',
       assetVersion: 2,
       contentHash: 'hash-2',
       created: false
@@ -240,7 +240,7 @@ describe('lexiconApi', () => {
 
   test('importDefault：POST /import-default', async () => {
     responder = async () => success({
-      assetId: 'lexicon:askdata-semantic-lexicon',
+      assetId: 'lexicon:common',
       assetVersion: 1,
       contentHash: 'hash-1',
       created: true
@@ -250,6 +250,34 @@ describe('lexiconApi', () => {
     const call = lastCall();
     assert.equal(call.url, `${HOST}/api/semspec/lexicon/import-default`);
     assert.equal(call.init.method, 'POST');
+  });
+
+  test('domains：GET /domains，列出已创建业务域', async () => {
+    responder = async () => success(['common', 'olist']);
+    const res = await lexiconApi.domains();
+    assert.deepEqual(res.data, ['common', 'olist']);
+    const call = lastCall();
+    assert.equal(call.url, `${HOST}/api/semspec/lexicon/domains`);
+    assert.equal(call.init.method, 'GET');
+  });
+
+  test('非默认业务域：各接口携带 businessDomain 查询参数', async () => {
+    responder = async () => success({});
+    await lexiconApi.meta('olist');
+    assert.equal(lastCall().url, `${HOST}/api/semspec/lexicon/meta?businessDomain=olist`);
+    await lexiconApi.head('olist');
+    assert.equal(lastCall().url, `${HOST}/api/semspec/lexicon/head?businessDomain=olist`);
+    await lexiconApi.approve(2, 'hash-2', 'olist');
+    assert.equal(lastCall().url, `${HOST}/api/semspec/lexicon/approve?businessDomain=olist`);
+    assert.deepEqual(bodyOf(lastCall()), { assetVersion: 2, expectedContentHash: 'hash-2' });
+    await lexiconApi.versions(10, 20, 'olist');
+    assert.equal(lastCall().url, `${HOST}/api/semspec/lexicon/versions?offset=10&limit=20&businessDomain=olist`);
+    await lexiconApi.versionDetail(3, 'olist');
+    assert.equal(lastCall().url, `${HOST}/api/semspec/lexicon/versions/3?businessDomain=olist`);
+    await lexiconApi.published(5, 'olist');
+    assert.equal(lastCall().url, `${HOST}/api/semspec/lexicon/published?publishVersion=5&businessDomain=olist`);
+    await lexiconApi.importDefault('olist');
+    assert.equal(lastCall().url, `${HOST}/api/semspec/lexicon/import-default?businessDomain=olist`);
   });
 
   test('业务码 400 + violations：extractLexiconViolations 提取结构化违规列表', async () => {

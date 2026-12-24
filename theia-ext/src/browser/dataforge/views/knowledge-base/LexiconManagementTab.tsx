@@ -2,7 +2,9 @@
  * 知识库「术语词典」页签：问数语义词典（/api/semspec/lexicon/**）可视化管理。
  *
  * 页面结构（对应后端两张表模型）：
- * - 顶部状态栏：当前头版本、业务域（固定 common）、状态、内容指纹、更新人/时间、发布状态，
+ * - 业务域栏：选择已创建业务域或输入编码创建字典（ID = lexicon:<businessDomain>）；
+ *   仅 common 域参与问数检索，其余业务域用于知识库沉淀；
+ * - 顶部状态栏：当前头版本、业务域、状态、内容指纹、更新人/时间、发布状态，
  *   以及校验 / 保存草稿（已审批或已发布时为创建新草稿）/ 审批 / 版本历史 / 去发布 / 刷新；
  * - 同义词表：标准词/分组名 + 同义词标签列表，支持过滤定位、新增/删除、上下移动（数组顺序即优先级）；
  * - 字段名映射：概念（可取自同义词标准词）+ 标准字段有序列表 + 辅助字段勾选，实时预览标准维度字段清单；
@@ -31,7 +33,7 @@ import {
   X
 } from 'lucide-react';
 import { ApiError } from '../../api';
-import { extractLexiconViolations, lexiconApi } from '../../api/lexicon';
+import { DEFAULT_LEXICON_DOMAIN, extractLexiconViolations, lexiconApi } from '../../api/lexicon';
 import type {
   LexiconContent,
   LexiconFieldMapping,
@@ -48,6 +50,7 @@ import {
   formatLexiconTime,
   hasErrorViolations,
   lexiconContentSignature,
+  normalizeLexiconDomain,
   parseViolationTarget,
   violationsForIndex
 } from './lexiconModel';
@@ -60,7 +63,7 @@ interface LexiconManagementTabProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-type BusyAction = 'refresh' | 'validate' | 'save' | 'approve' | 'import' | null;
+type BusyAction = 'refresh' | 'validate' | 'save' | 'approve' | 'import' | 'create-domain' | null;
 
 const describeError = (error: unknown): string => {
   if (error instanceof ApiError) {
@@ -299,8 +302,12 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
   const [permissionDenied, setPermissionDenied] = useState(false);
   const [synonymFilter, setSynonymFilter] = useState('');
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [domains, setDomains] = useState<string[]>([]);
+  const [activeDomain, setActiveDomain] = useState<string>(DEFAULT_LEXICON_DOMAIN);
+  const [newDomain, setNewDomain] = useState('');
+  const [domainError, setDomainError] = useState<string | null>(null);
 
-  const load = useCallback(async (showSpinner = true): Promise<void> => {
+  const load = useCallback(async (domain: string, showSpinner = true): Promise<void> => {
     if (showSpinner) {
       setInitialLoading(true);
     }
@@ -308,7 +315,10 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     setConflict(false);
     setPermissionDenied(false);
     try {
-      const metaRes = await lexiconApi.meta();
+      const domainsRes = await lexiconApi.domains();
+      const nextDomains = domainsRes.data ?? [];
+      setDomains(nextDomains);
+      const metaRes = await lexiconApi.meta(domain);
       const nextMeta = metaRes.data;
       setMeta(nextMeta);
       if (!nextMeta || !nextMeta.initialized) {
@@ -320,10 +330,12 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
         return;
       }
       try {
-        const headRes = await lexiconApi.head();
+        const headRes = await lexiconApi.head(domain);
         const nextHead = headRes.data;
         setHead(nextHead);
-        const cloned = cloneLexiconContent(nextHead.content ?? emptyLexiconContent(nextMeta.contractVersion));
+        const cloned = cloneLexiconContent(
+          nextHead.content ?? emptyLexiconContent(nextMeta.contractVersion, domain)
+        );
         setContent(cloned);
         setSavedSignature(lexiconContentSignature(cloned));
         setInitialized(true);
@@ -358,8 +370,8 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
   }, []);
 
   useEffect(() => {
-    void load(true);
-  }, [load]);
+    void load(activeDomain, true);
+  }, [load, activeDomain]);
 
   const dirty = useMemo(
     () => Boolean(content && head) && lexiconContentSignature(content) !== savedSignature,
@@ -516,7 +528,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     setNotice(null);
     setConflict(false);
     try {
-      const payload = buildLexiconPayload(content, meta?.contractVersion);
+      const payload = buildLexiconPayload({ ...content, businessDomain: activeDomain }, meta?.contractVersion);
       const res = await lexiconApi.validate(payload);
       const nextViolations = res.data?.violations ?? [];
       setViolations(nextViolations);
@@ -544,7 +556,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     setNotice(null);
     setConflict(false);
     try {
-      const payload = buildLexiconPayload(content, meta.contractVersion);
+      const payload = buildLexiconPayload({ ...content, businessDomain: activeDomain }, meta.contractVersion);
       const check = await lexiconApi.validate(payload);
       const nextViolations = check.data?.violations ?? [];
       setViolations(nextViolations);
@@ -555,7 +567,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
       const res = await lexiconApi.saveDraft(payload, head?.contentHash ?? undefined);
       const outcome = res.data;
       setNotice(`草稿已保存：V${outcome.assetVersion}${outcome.created ? '（已创建草稿）' : ''}`);
-      await load(false);
+      await load(activeDomain, false);
     } catch (err) {
       if (err instanceof ApiError && err.code === 409) {
         setConflict(true);
@@ -589,9 +601,9 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     setNotice(null);
     setConflict(false);
     try {
-      const res = await lexiconApi.approve(head.assetVersion, head.contentHash ?? undefined);
+      const res = await lexiconApi.approve(head.assetVersion, head.contentHash ?? undefined, activeDomain);
       setNotice(`V${res.data.assetVersion} 已审批，已进入待发布；请前往发布中心完成全局发布。`);
-      await load(false);
+      await load(activeDomain, false);
     } catch (err) {
       if (err instanceof ApiError && err.code === 409) {
         setConflict(true);
@@ -608,16 +620,16 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     if (busy) {
       return;
     }
-    if (!window.confirm('确认从内置默认配置初始化术语词典？将创建 V1 草稿，后续仍需校对、审批并发布。')) {
+    if (!window.confirm(`确认在业务域「${activeDomain}」从内置默认配置初始化术语词典？将创建 V1 草稿，后续仍需校对、审批并发布。`)) {
       return;
     }
     setBusyAction('import');
     setError(null);
     setNotice(null);
     try {
-      const res = await lexiconApi.importDefault();
+      const res = await lexiconApi.importDefault(activeDomain);
       setNotice(`已从默认配置创建草稿 V${res.data.assetVersion}，请校对后保存、审批并发布`);
-      await load(false);
+      await load(activeDomain, false);
     } catch (err) {
       setError(describeError(err));
     } finally {
@@ -635,7 +647,57 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
     setBusyAction('refresh');
     setNotice(null);
     try {
-      await load(false);
+      await load(activeDomain, false);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSwitchDomain = (nextDomain: string): void => {
+    if (nextDomain === activeDomain || busy) {
+      return;
+    }
+    if (dirty && !window.confirm('当前有未保存修改，切换业务域将丢弃这些修改，是否继续？')) {
+      return;
+    }
+    setActiveDomain(nextDomain);
+    setNewDomain('');
+    setDomainError(null);
+    setNotice(null);
+    setError(null);
+    setViolations([]);
+  };
+
+  const handleCreateDomain = async (): Promise<void> => {
+    if (busy) {
+      return;
+    }
+    const { domain, error: domainValidationError } = normalizeLexiconDomain(newDomain);
+    if (!domain || domainValidationError) {
+      setDomainError(domainValidationError);
+      return;
+    }
+    if (Array.from(new Set([DEFAULT_LEXICON_DOMAIN, ...domains])).includes(domain)) {
+      handleSwitchDomain(domain);
+      return;
+    }
+    if (dirty && !window.confirm('当前有未保存修改，创建业务域将丢弃这些修改，是否继续？')) {
+      return;
+    }
+    setBusyAction('create-domain');
+    setDomainError(null);
+    setError(null);
+    setNotice(null);
+    try {
+      const payload = emptyLexiconContent(meta?.contractVersion, domain);
+      const res = await lexiconApi.saveDraft(payload, null);
+      setNotice(`已创建业务域「${domain}」的词典草稿 V${res.data.assetVersion}（${res.data.assetId}）`);
+      setNewDomain('');
+      setActiveDomain(domain);
+      const domainsRes = await lexiconApi.domains();
+      setDomains(domainsRes.data ?? []);
+    } catch (err) {
+      setDomainError(describeError(err));
     } finally {
       setBusyAction(null);
     }
@@ -676,6 +738,13 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
   };
 
   // ------------------------------ 派生数据 ------------------------------
+
+  const domainOptions = useMemo(
+    () => Array.from(new Set([DEFAULT_LEXICON_DOMAIN, ...domains])).sort((a, b) =>
+      a === DEFAULT_LEXICON_DOMAIN ? -1 : b === DEFAULT_LEXICON_DOMAIN ? 1 : a.localeCompare(b)
+    ),
+    [domains]
+  );
 
   const synonymNameKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -731,6 +800,62 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
 
   // ------------------------------ 渲染 ------------------------------
 
+  const domainBar = (
+    <div className="lex-domain-bar">
+      <div className="lex-domain-bar__left">
+        <span className="lex-domain-bar__label">业务域</span>
+        <div className="lex-domain-bar__tabs">
+          {domainOptions.map(domain => (
+            <button
+              key={domain}
+              type="button"
+              className={`lex-domain-chip ${domain === activeDomain ? 'lex-domain-chip--active' : ''}`}
+              disabled={busy}
+              title={domain === DEFAULT_LEXICON_DOMAIN
+                ? '默认域：参与问数检索与全局发布'
+                : '业务域词典：知识库沉淀，不参与问数检索'}
+              onClick={() => handleSwitchDomain(domain)}
+            >
+              {domain}
+              {domain === DEFAULT_LEXICON_DOMAIN && <span className="lex-domain-chip__hint">问数</span>}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="lex-domain-bar__create">
+        <input
+          className="lex-input lex-input--sm lex-domain-bar__input"
+          value={newDomain}
+          disabled={busy}
+          placeholder="输入业务域编码创建字典"
+          aria-label="新建业务域编码"
+          onChange={event => {
+            setNewDomain(event.target.value);
+            if (domainError) {
+              setDomainError(null);
+            }
+          }}
+          onKeyDown={event => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              void handleCreateDomain();
+            }
+          }}
+        />
+        <button
+          type="button"
+          className="lex-btn lex-btn--sm lex-btn--primary"
+          disabled={busy}
+          onClick={() => void handleCreateDomain()}
+        >
+          {busyAction === 'create-domain' ? <RefreshCw size={12} className="lex-spin" /> : <Plus size={12} />}
+          创建字典
+        </button>
+        {domainError && <span className="lex-domain-bar__error">{domainError}</span>}
+      </div>
+    </div>
+  );
+
   if (initialLoading) {
     return (
       <div className="lexicon-tab">
@@ -751,7 +876,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
           <div className="lexicon-empty__desc">
             {error ?? '当前角色无权访问术语词典管理（需要「超级管理员」或「运维工程师」角色）'}
           </div>
-          <button type="button" className="lex-btn" onClick={() => void load(true)}>
+          <button type="button" className="lex-btn" onClick={() => void load(activeDomain, true)}>
             <RefreshCw size={13} /> 重试
           </button>
         </div>
@@ -766,7 +891,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
           <AlertCircle size={24} />
           <div className="lexicon-empty__title">术语词典加载失败</div>
           <div className="lexicon-empty__desc">{error}</div>
-          <button type="button" className="lex-btn" onClick={() => void load(true)}>
+          <button type="button" className="lex-btn" onClick={() => void load(activeDomain, true)}>
             <RefreshCw size={13} /> 重试
           </button>
         </div>
@@ -777,12 +902,16 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
   if (!initialized) {
     return (
       <div className="lexicon-tab">
+        {domainBar}
         <div className="lexicon-empty">
           <BookOpen size={26} />
-          <div className="lexicon-empty__title">尚未初始化术语词典</div>
+          <div className="lexicon-empty__title">业务域「{activeDomain}」尚未初始化术语词典</div>
           <div className="lexicon-empty__desc">
-            术语词典用于问数检索的同义词扩展、问题兜底拆词与业务词提示。
-            首次使用请从内置默认配置创建首份草稿，校对后保存、审批，再前往发布中心执行全局发布。
+            术语词典按业务域管理（资产 ID = lexicon:{activeDomain}）。
+            {activeDomain === DEFAULT_LEXICON_DOMAIN
+              ? ' common 域词典用于问数检索的同义词扩展、问题兜底拆词与业务词提示；'
+              : ' 该业务域词典用于知识库沉淀，不参与问数检索；'}
+            可从内置默认配置创建首份草稿，或在上方输入业务域编码创建空白字典。
           </div>
           {meta && (
             <div className="lexicon-empty__meta">契约版本 {meta.contractVersion} · 资产 {meta.assetId}</div>
@@ -817,7 +946,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
         <div className="lexicon-empty">
           <AlertCircle size={24} />
           <div className="lexicon-empty__title">术语词典数据不可用</div>
-          <button type="button" className="lex-btn" onClick={() => void load(true)}>
+          <button type="button" className="lex-btn" onClick={() => void load(activeDomain, true)}>
             <RefreshCw size={13} /> 重试
           </button>
         </div>
@@ -827,6 +956,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
 
   return (
     <div className="lexicon-tab">
+      {domainBar}
       <div id="lexicon-top-anchor" />
       <div className="lexicon-tab__top">
         <div className="lexicon-tab__status">
@@ -1221,6 +1351,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
       {versionsOpen && (
         <LexiconVersionsDialog
           assetId={head.assetId}
+          businessDomain={activeDomain}
           headVersion={head.assetVersion}
           currentContent={content}
           onClose={() => setVersionsOpen(false)}

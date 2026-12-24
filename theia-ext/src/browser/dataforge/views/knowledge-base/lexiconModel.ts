@@ -6,6 +6,7 @@
  *
  * 不依赖 React 与 DOM，便于单测覆盖（test/lexicon-model.test.ts）。
  */
+import { DEFAULT_LEXICON_DOMAIN } from '../../api/lexicon';
 import type {
   LexiconContent,
   LexiconFieldMapping,
@@ -75,13 +76,31 @@ function keySetEqual(left: string[], right: string[]): boolean {
   return true;
 }
 
-export function emptyLexiconContent(contractVersion = 'v2'): LexiconContent {
+export function emptyLexiconContent(
+  contractVersion = 'v2',
+  businessDomain = DEFAULT_LEXICON_DOMAIN
+): LexiconContent {
   return {
-    businessDomain: 'common',
+    businessDomain: trimText(businessDomain) || DEFAULT_LEXICON_DOMAIN,
     lexiconVersion: contractVersion,
     synonyms: [],
     fields: []
   };
+}
+
+/** 校验新建业务域编码（与后端 lexicon:<domain> 规则对齐）。 */
+export function normalizeLexiconDomain(raw: string): { domain: string | null; error: string | null } {
+  const domain = trimText(raw);
+  if (!domain) {
+    return { domain: null, error: '请输入业务域编码' };
+  }
+  if (domain.length > 64) {
+    return { domain: null, error: '业务域编码不能超过 64 个字符' };
+  }
+  if (/[:\s/\\]/.test(domain)) {
+    return { domain: null, error: '业务域编码不能包含冒号、斜杠或空白' };
+  }
+  return { domain, error: null };
 }
 
 export function cloneLexiconContent(content: LexiconContent | null | undefined): LexiconContent {

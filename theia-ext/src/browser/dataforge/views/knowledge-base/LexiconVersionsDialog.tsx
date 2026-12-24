@@ -26,6 +26,7 @@ const PAGE_SIZE = 20;
 
 interface LexiconVersionsDialogProps {
   assetId: string;
+  businessDomain: string;
   headVersion: number;
   currentContent: LexiconContent;
   onClose: () => void;
@@ -221,6 +222,7 @@ const LexiconDiffView: React.FC<LexiconDiffViewProps> = ({
 
 const LexiconVersionsDialog: React.FC<LexiconVersionsDialogProps> = ({
   assetId,
+  businessDomain,
   headVersion,
   currentContent,
   onClose,
@@ -254,7 +256,7 @@ const LexiconVersionsDialog: React.FC<LexiconVersionsDialogProps> = ({
     setLoading(true);
     setListError(null);
     try {
-      const res = await lexiconApi.versions(0, PAGE_SIZE);
+      const res = await lexiconApi.versions(0, PAGE_SIZE, businessDomain);
       const list = res.data ?? [];
       setVersions(list);
       setHasMore(list.length >= PAGE_SIZE);
@@ -269,7 +271,7 @@ const LexiconVersionsDialog: React.FC<LexiconVersionsDialogProps> = ({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [businessDomain]);
 
   useEffect(() => {
     void loadFirstPage();
@@ -279,7 +281,7 @@ const LexiconVersionsDialog: React.FC<LexiconVersionsDialogProps> = ({
     setLoadingMore(true);
     setListError(null);
     try {
-      const res = await lexiconApi.versions(versions.length, PAGE_SIZE);
+      const res = await lexiconApi.versions(versions.length, PAGE_SIZE, businessDomain);
       const page = res.data ?? [];
       setVersions(prev => {
         const seen = new Set(prev.map(version => version.assetVersion));
@@ -305,7 +307,7 @@ const LexiconVersionsDialog: React.FC<LexiconVersionsDialogProps> = ({
     setPreviousDetail(null);
     setCompareMode('current');
     setShowUnchanged(false);
-    void lexiconApi.versionDetail(selectedVersion)
+    void lexiconApi.versionDetail(selectedVersion, businessDomain)
       .then(res => {
         if (alive) {
           setDetail(res.data);
@@ -325,7 +327,7 @@ const LexiconVersionsDialog: React.FC<LexiconVersionsDialogProps> = ({
     return () => {
       alive = false;
     };
-  }, [selectedVersion]);
+  }, [selectedVersion, businessDomain]);
 
   const previousVersion = useMemo(() => {
     if (selectedVersion === null || selectedVersion <= 1) {
@@ -347,7 +349,7 @@ const LexiconVersionsDialog: React.FC<LexiconVersionsDialogProps> = ({
     }
     let alive = true;
     setPreviousLoading(true);
-    void lexiconApi.versionDetail(previousVersion)
+    void lexiconApi.versionDetail(previousVersion, businessDomain)
       .then(res => {
         if (alive) {
           setPreviousDetail(res.data);
@@ -367,7 +369,7 @@ const LexiconVersionsDialog: React.FC<LexiconVersionsDialogProps> = ({
     return () => {
       alive = false;
     };
-  }, [compareMode, detail, previousVersion, previousDetail]);
+  }, [compareMode, detail, previousVersion, previousDetail, businessDomain]);
 
   const diff = useMemo(() => {
     if (!detail) {
