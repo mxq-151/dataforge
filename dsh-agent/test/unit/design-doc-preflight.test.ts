@@ -482,3 +482,192 @@ describe("preflight 2.5/2.6/2.7 引用真实性", () => {
     expect(result.issues.map(item => item.code)).toContain("value-domain-type-incompatible")
   })
 })
+
+describe("preflight P2：多来源来源表展开与窗口字段关联", () => {
+  function withSource(fields: Record<string, string>) {
+    const model = closureModel()
+    const indicator = model.indicators[0]!
+    indicator.fields = { ...indicator.fields, ...fields }
+    return model
+  }
+
+  it("多来源 sourceTable 每个 db.table 都解析到设计映射/已发布资产时无 unresolved-source-table", () => {
+    const model = withSource({
+      sourceTable: "UNION_ALL(olist_ods.olist_orders, olist_ods.olist_order_items)",
+      sourceSpec: JSON.stringify({
+        combine: "UNION_ALL",
+        sources: [{ table: "olist_ods.olist_orders" }, { table: "olist_ods.olist_order_items" }],
+      }),
+    })
+    const result = preflightDesignDocModel(model, context)
+    expect(result.issues.filter(item => item.code === "unresolved-source-table")).toEqual([])
+  })
+
+  it("多来源来源表中任一未解析表只对该表报 unresolved-source-table", () => {
+    const model = withSource({
+      sourceTable: "UNION_ALL(olist_ods.olist_orders, olist_ods.olist_missing)",
+      sourceSpec: JSON.stringify({
+        combine: "UNION_ALL",
+        sources: [{ table: "olist_ods.olist_orders" }, { table: "olist_ods.olist_missing" }],
+      }),
+    })
+    const result = preflightDesignDocModel(model, context)
+    const unresolved = result.issues.filter(item => item.code === "unresolved-source-table")
+    expect(unresolved).toHaveLength(1)
+    expect(unresolved[0]!.message).toContain('来源表 "olist_ods.olist_missing"')
+    expect(unresolved[0]!.message).toContain("UNION_ALL")
+  })
+
+  it("窗口派生校验窗口字段与来源表列清单关联：合法字段通过，缺失列阻断", () => {
+    const model = withSource({
+      sourceTable: "olist_ods.olist_orders",
+      derivation: "WINDOW",
+      windowSpec: JSON.stringify({
+        partitionBy: ["customer_id"],
+        orderBy: ["order_date DESC"],
+        frame: "ROWS BETWEEN 6 PRECEDING AND CURRENT ROW",
+      }),
+    })
+    const ctx: PreflightReferenceContext = {
+      ...context,
+      tableFields: { olist_orders: ["order_id", "customer_id", "order_date", "pay_amt"] },
+    }
+    const valid = preflightDesignDocModel(model, ctx)
+    expect(valid.issues.filter(item => item.code === "unresolved-window-field")).toEqual([])
+
+    model.indicators[0]!.fields.windowSpec = JSON.stringify({
+      partitionBy: ["customer_id"],
+      orderBy: ["missing_date DESC"],
+    })
+    const invalid = preflightDesignDocModel(model, ctx)
+    const issue = invalid.issues.find(item => item.code === "unresolved-window-field")
+    expect(issue?.severity).toBe("error")
+    expect(issue?.message).toContain("missing_date")
+    expect(invalid.ok).toBe(false)
+  })
+
+  it("窗口规格结构非法经 design-spec 在 preflight 中阻断", () => {
+    const model = withSource({
+      sourceTable: "olist_ods.olist_orders",
+      derivation: "WINDOW",
+      windowSpec: JSON.stringify({ frame: "BETWEEN 6 PRECEDING AND CURRENT ROW" }),
+    })
+    const result = preflightDesignDocModel(model, context)
+    expect(result.issues.map(item => item.code)).toContain("metric-window-spec-invalid")
+    expect(result.ok).toBe(false)
+  })
+})
+
+describe("preflight P2：来源表元数据子语法、sourceSpec 一致性与 backendCode", () => {
+  function withSource(fields: Record<string, string>) {
+    const model = closureModel()
+    const indicator = model.indicators[0]!
+    indicator.fields = { ...indicator.fields, ...fields }
+    return model
+  }
+
+  it("多来源条目带 branchFilter/timeField/drillableFields 时解析成功；timeField 与 drillableFields 经列清单校验", () => {
+    const model = withSource({
+      sourceTable: "UNION_ALL(olist_ods.olist_orders{timeField=order_date;branchFilter=status='paid,refunded';drillableFields=olist_dim.dim_olist_customer.customer_state}, olist_ods.olist_order_items{timeField=order_date})",
+      sourceSpec: JSON.stringify({
+        combine: "UNION_ALL",
+        sources: [
+          {
+            table: "olist_ods.olist_orders",
+            branchFilter: "status='paid,refunded'",
+            timeField: "order_date",
+            drillableFields: ["olist_dim.dim_olist_customer.customer_state"],
+          },
+          { table: "olist_ods.olist_order_items", timeField: "order_date" },
+        ],
+      }),
+    })
+    const ctx: PreflightReferenceContext = {
+      ...context,
+      tableFields: {
+        olist_orders: ["order_id", "order_date", "status"],
+        olist_order_items: ["order_id", "order_date"],
+      },
+    }
+    const valid = preflightDesignDocModel(model, ctx)
+    expect(valid.issues.filter(item => [
+      "unresolved-source-table", "unresolved-time-event-field", "unresolved-drill-field",
+      "metric-source-table-invalid", "metric-source-spec-invalid",
+    ].includes(item.code))).toEqual([])
+
+    model.indicators[0]!.fields.sourceTable = "UNION_ALL(olist_ods.olist_orders{timeField=missing_time;drillableFields=olist_ods.olist_orders.missing_col}, olist_ods.olist_order_items)"
+    model.indicators[0]!.fields.sourceSpec = JSON.stringify({
+      combine: "UNION_ALL",
+      sources: [
+        {
+          table: "olist_ods.olist_orders",
+          timeField: "missing_time",
+          drillableFields: ["olist_ods.olist_orders.missing_col"],
+        },
+        { table: "olist_ods.olist_order_items" },
+      ],
+    })
+    const invalid = preflightDesignDocModel(model, ctx)
+    const timeIssue = invalid.issues.find(item => item.code === "unresolved-time-event-field" && item.message.includes("missing_time"))
+    expect(timeIssue?.severity).toBe("error")
+    expect(timeIssue?.backendCode).toBe("METRIC_TIME_FIELD_NOT_FOUND")
+    const drillIssue = invalid.issues.find(item => item.code === "unresolved-drill-field" && item.message.includes("missing_col"))
+    expect(drillIssue?.severity).toBe("error")
+    expect(drillIssue?.backendCode).toBe("DESIGN_FIELD_NOT_FOUND")
+    expect(invalid.ok).toBe(false)
+  })
+
+  it("来源表单元格与 sourceSpec 元数据不一致时阻断（含 branchFilter/timeField/drillableFields）", () => {
+    const model = withSource({
+      sourceTable: "UNION_ALL(olist_ods.olist_orders{timeField=order_date}, olist_ods.olist_order_items)",
+      sourceSpec: JSON.stringify({
+        combine: "UNION_ALL",
+        sources: [{ table: "olist_ods.olist_orders" }, { table: "olist_ods.olist_order_items" }],
+      }),
+    })
+    const result = preflightDesignDocModel(model, context)
+    const issue = result.issues.find(item => item.code === "metric-source-table-invalid")
+    expect(issue?.severity).toBe("error")
+    expect(issue?.message).toContain("sourceSpec")
+    expect(issue?.backendCode).toBe("DESIGN_METRIC_MISSING")
+    expect(result.ok).toBe(false)
+  })
+
+  it("来源表元数据非法（未知键/空值/重复键/空列表）报 metric-source-table-invalid 并附示例", () => {
+    for (const sourceTable of [
+      "olist_ods.olist_orders{unknownKey=1}",
+      "olist_ods.olist_orders{timeField=}",
+      "olist_ods.olist_orders{timeField=order_date;timeField=pay_date}",
+      "olist_ods.olist_orders{drillableFields=}",
+      "UNION_ALL(olist_ods.olist_orders{, olist_ods.olist_order_items)",
+    ]) {
+      const result = preflightDesignDocModel(withSource({ sourceTable }), context)
+      const issue = result.issues.find(item => item.code === "metric-source-table-invalid")
+      expect(issue, sourceTable).toBeTruthy()
+      expect(issue?.backendCode).toBe("DESIGN_METRIC_MISSING")
+      expect(issue?.message).toContain("UNION_ALL(db.t1{timeField=order_date;branchFilter=status='paid';drillableFields=dim.city|dim.state}, db.t2)")
+      expect(result.ok).toBe(false)
+    }
+  })
+
+  it("preflight 产生的 issue 携带 backendCode（design-spec 与 preflight 自身均覆盖）", () => {
+    const windowModel = withSource({
+      sourceTable: "olist_ods.olist_orders",
+      derivation: "WINDOW",
+      windowSpec: JSON.stringify({ frame: "BETWEEN 6 PRECEDING AND CURRENT ROW" }),
+    })
+    const windowResult = preflightDesignDocModel(windowModel, context)
+    expect(windowResult.issues.find(item => item.code === "metric-window-spec-invalid")?.backendCode).toBe("DESIGN_WINDOW_SPEC_INVALID")
+
+    const unresolvedModel = withSource({
+      sourceTable: "UNION_ALL(olist_ods.olist_orders, olist_ods.olist_missing)",
+      sourceSpec: JSON.stringify({
+        combine: "UNION_ALL",
+        sources: [{ table: "olist_ods.olist_orders" }, { table: "olist_ods.olist_missing" }],
+      }),
+    })
+    const unresolvedResult = preflightDesignDocModel(unresolvedModel, context)
+    const sourceIssue = unresolvedResult.issues.find(item => item.code === "unresolved-source-table")
+    expect(sourceIssue?.backendCode).toBe("DEPENDENCY_MISSING_DDL")
+  })
+})

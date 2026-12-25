@@ -1,7 +1,7 @@
 import React, { memo } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import type { NodeData, DatasetData, JobData, ColumnLineageNodeData } from '../../types/marquez';
-import { Database, Cog, FileText } from 'lucide-react';
+import type { NodeData, DatasetData, JobData, ColumnLineageNodeData, MetricLineageNodeData } from '../../types/marquez';
+import { Database, Cog, FileText, Gauge } from 'lucide-react';
 
 function isDatasetData(data: NodeData): data is DatasetData {
   return 'physicalName' in data;
@@ -15,7 +15,14 @@ function isColumnLineageData(data: NodeData): data is ColumnLineageNodeData {
   return 'fieldType' in data;
 }
 
+function isMetricLineageData(data: NodeData): data is MetricLineageNodeData {
+  return 'derivation' in data && 'combine' in data;
+}
+
 function getNodeLabel(data: NodeData): string {
+  if (isMetricLineageData(data)) {
+    return data.label || data.code;
+  }
   if (isColumnLineageData(data)) {
     return `${data.dataset}.${data.field}`;
   }
@@ -29,6 +36,11 @@ function getNodeLabel(data: NodeData): string {
 }
 
 function getNodeDescription(data: NodeData): string {
+  if (isMetricLineageData(data)) {
+    const badge = data.derivation === 'WINDOW' ? 'derivation=WINDOW' : `derivation=${data.derivation}`;
+    const combine = data.combine && data.combine !== 'SINGLE' ? ` · ${data.combine}` : '';
+    return data.windowSummary ? `${badge}${combine} · ${data.windowSummary}` : `${badge}${combine}`;
+  }
   if (isColumnLineageData(data)) {
     return `${data.fieldType}`;
   }
@@ -127,10 +139,39 @@ const FieldNode = memo(({ data, selected }: NodeProps) => {
 });
 FieldNode.displayName = 'FieldNode';
 
+export const MetricNode = memo(({ data, selected }: NodeProps) => {
+  const nodeData = (data as unknown as LineageNodeData).nodeData;
+  const label = getNodeLabel(nodeData);
+  const desc = getNodeDescription(nodeData);
+  const isWindow = isMetricLineageData(nodeData) && nodeData.derivation === 'WINDOW';
+
+  return (
+    <div className={`lineage-node lineage-node--metric ${isWindow ? 'lineage-node--window' : ''} ${selected ? 'lineage-node--selected' : ''}`}>
+      <Handle type="target" position={Position.Left} className="lineage-handle lineage-handle--target" />
+      <div className="lineage-node__icon">
+        <Gauge size={14} />
+      </div>
+      <div className="lineage-node__content">
+        <div className="lineage-node__label" title={label}>
+          {label}
+        </div>
+        {desc && (
+          <div className="lineage-node__desc" title={desc}>
+            {desc}
+          </div>
+        )}
+      </div>
+      <Handle type="source" position={Position.Right} className="lineage-handle lineage-handle--source" />
+    </div>
+  );
+});
+MetricNode.displayName = 'MetricNode';
+
 export const nodeTypes = {
   dataset: DatasetNode,
   job: JobNode,
-  field: FieldNode
+  field: FieldNode,
+  metric: MetricNode
 };
 
 export { DatasetNode, JobNode, FieldNode };

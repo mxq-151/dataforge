@@ -100,14 +100,14 @@ describe("代码落盘前规范校验（VdsStore）", () => {
 
   it("newCodeFile 拒绝不符合规范的 SQL 且不写盘", () => {
     const file = "sql/hive/dwd/bad.sql"
-    expect(() => store.newCodeFile(file, baseLines("SELECT * FROM t;").join("\n"))).toThrowError(/E_CODE_SPEC_INVALID/)
+    expect(() => store.newCodeFile(file, baseLines("SELECT a FROM t ORDER BY a;").join("\n"))).toThrowError(/E_CODE_SPEC_INVALID/)
     expect(fs.existsSync(path.join(root, file))).toBe(false)
   })
 
   it("patchCode 拒绝引入新规范违规，允许修复既有违规", () => {
     const file = "sql/hive/dwd/fix.sql"
-    const lines = baseLines("SELECT * FROM t;")
-    // 带既有违规（SELECT *）的文件允许通过脚手架豁免路径创建
+    const lines = baseLines("SELECT a FROM t ORDER BY a;")
+    // 带既有违规（ORDER BY 无 LIMIT）的文件允许通过脚手架豁免路径创建
     store.newCodeFile(file, lines.join("\n"), { skipSpecValidation: true })
     // 修复既有违规：允许，且不引入新问题
     expect(() => store.patchCode(file, [{
@@ -115,7 +115,7 @@ describe("代码落盘前规范校验（VdsStore）", () => {
       op: "replace",
       lineStart: 13,
       lineEnd: 13,
-      oldFingerprint: fingerprint("SELECT * FROM t;"),
+      oldFingerprint: fingerprint("SELECT a FROM t ORDER BY a;"),
       newContent: ["SELECT a FROM t;"],
     }])).not.toThrow()
     expect(fs.readFileSync(path.join(root, file), "utf8")).toContain("SELECT a FROM t;")
@@ -133,16 +133,16 @@ describe("代码落盘前规范校验（VdsStore）", () => {
 
   it("commitVersion 门禁包含规范校验（VDS_GATE_SPEC_INVALID）", () => {
     const file = "sql/hive/dwd/gate.sql"
-    const lines = baseLines("SELECT * FROM t;")
+    const lines = baseLines("SELECT a FROM t ORDER BY a;")
     store.newCodeFile(file, lines.join("\n"), { skipSpecValidation: true })
-    // 仅修改 main 段行制造暂存 patch（不新增违规：SELECT * 为既有问题）
+    // 仅修改 main 段行制造暂存 patch（不新增违规：ORDER BY 无 LIMIT 为既有规范问题）
     store.patchCode(file, [{
       blockId: `${file}#C0#main`,
       op: "replace",
       lineStart: 13,
       lineEnd: 13,
-      oldFingerprint: fingerprint("SELECT * FROM t;"),
-      newContent: ["SELECT * FROM t; -- staged"],
+      oldFingerprint: fingerprint("SELECT a FROM t ORDER BY a;"),
+      newContent: ["SELECT a FROM t ORDER BY a; -- staged"],
     }])
     const content = fs.readFileSync(path.join(root, file), "utf8")
     const contentHash = fingerprint(content)

@@ -1,10 +1,15 @@
 /** 定稿前设计文档条目预检：结构门禁（record-gate）+ 引用真实性校验。 */
 import { designDocRecordGateIssues } from "./record-gate"
-import type { DesignDocModel, DesignDocItem } from "@dataforge/contracts"
+import type { DesignDocModel, DesignDocItem, MetricSourceRef } from "@dataforge/contracts"
 import {
+  backendCodeForLocalIssue,
+  mapBackendDiagnosticsToLocalIssues,
+  type BackendDiagnosticLike,
   buildTableDatabaseIndex,
   designDocGrainSupportIssues,
+  formatMetricSourceTable,
   isDesignFieldReference,
+  metricWindowSpecColumns,
   normalizeDesignTableName,
   normalizeAliasTerm,
   normalizeTableReferenceList,
@@ -12,6 +17,8 @@ import {
   parseSourceFieldId,
   parseTableReference,
   parseValueDomainReferenceTable,
+  resolveMetricDerivation,
+  resolveMetricSourceSpec,
   toCanonicalSourceFieldId,
   warehouseDesignSpecIssues,
 } from "@dataforge/contracts"
@@ -23,10 +30,28 @@ export interface DesignDocPreflight {
 
 export type PreflightIssue = {
   code: string
+  /** 对应的后端诊断码；本地 issue code 有映射时填充（见 contracts diagnostic-codes）。 */
+  backendCode?: string
   itemType?: string
   itemRef?: string
   severity?: 'error' | 'warning'
   message: string
+}
+
+/**
+ * docs-agent 可调用的后端诊断适配入口（corpus dry-run / SQL parse diagnostics）：
+ * 将后端诊断转换为 preflight issue 结构（code 映射为本地规范码，backendCode 保留原码）。
+ */
+export function mapBackendDiagnosticsToPreflightIssues(
+  diagnostics: readonly BackendDiagnosticLike[] | null | undefined,
+): PreflightIssue[] {
+  return mapBackendDiagnosticsToLocalIssues(diagnostics).map(issue => ({
+    code: issue.code,
+    ...(issue.backendCode ? { backendCode: issue.backendCode } : {}),
+    ...(issue.severity ? { severity: issue.severity } : {}),
+    ...(issue.relatedCode ? { itemRef: issue.relatedCode } : {}),
+    message: issue.message,
+  }))
 }
 
 export interface PublishedSourceFieldInfo {
@@ -306,13 +331,91 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
         })
       }
     }
-    const sourceTable = String(item.fields.sourceTable ?? item.fields.source ?? '').trim()
-    // preflight 允许 sourceTable 指向 tableMappings 新建表或已发布 SourceEntity。
-    if (sourceTable && knownTables.size > 0 && !knownTables.has(shortName(sourceTable)) && !sourceTable.startsWith('metric:')) {
-      issues.push({
-        code: 'unresolved-source-table', itemType: 'indicators', itemRef: item.code, severity: 'warning',
-        message: `来源表 "${sourceTable}" 未解析到设计映射或已发布资产`,
-      })
+    const metricFields = item.fields ?? {}
+    const sourceResolution = resolveMetricSourceSpec(metricFields)
+    const rawSourceTable = String(metricFields.sourceTable ?? metricFields.source ?? '').trim()
+    // sourceTable 单元格与 fields.sourceSpec 必须一致（含 branchFilter/timeField/drillableFields 元数据）。
+    for (const message of sourceResolution.consistencyErrors) {
+      const fullMessage = `指标 ${item.code} 的 ${message}`
+      if (!issues.some(issue => issue.code === 'metric-source-table-invalid' && issue.itemRef === item.code && issue.message === fullMessage)) {
+        issues.push({
+          code: 'metric-source-table-invalid', itemType: 'indicators', itemRef: item.code, severity: 'error',
+          message: fullMessage,
+        })
+      }
+    }
+    const sourceRefs: MetricSourceRef[] = sourceResolution.spec?.sources
+      ?? (rawSourceTable ? [{ table: rawSourceTable }] : [])
+    const sourceTables = sourceRefs.map(ref => ref.table)
+    // preflight 允许来源表指向 tableMappings 新建表或已发布 SourceEntity；多来源逐表展开校验。
+    if (knownTables.size > 0) {
+      for (const table of sourceTables) {
+        if (table.startsWith('metric:')) continue
+        if (knownTables.has(shortName(table))) continue
+        issues.push({
+          code: 'unresolved-source-table', itemType: 'indicators', itemRef: item.code, severity: 'warning',
+          message: `来源表 "${table}" 未解析到设计映射或已发布资产${sourceTables.length > 1 ? `（多来源 ${formatMetricSourceTable(sourceResolution.spec)}）` : ''}`,
+        })
+      }
+    }
+    // 2.2 来源表条目元数据：timeField / drillableFields 字段存在性（表列清单已知时校验）。
+    const tableColumnsOf = (table: string): Set<string> | undefined => {
+      if (!context?.tableFields) return undefined
+      const bare = normalizeDesignTableName(table)
+      const raw = String(table ?? '').trim()
+      const columns = context.tableFields[bare]
+        ?? context.tableFields[bare.toLowerCase()]
+        ?? context.tableFields[raw]
+        ?? context.tableFields[raw.toLowerCase()]
+      if (!Array.isArray(columns) || columns.length === 0) return undefined
+      return new Set(columns.map(column => String(column).toLowerCase()))
+    }
+    for (const ref of sourceRefs) {
+      if (ref.timeField) {
+        const columns = tableColumnsOf(ref.table)
+        if (columns && !columns.has(ref.timeField.toLowerCase())) {
+          issues.push({
+            code: 'unresolved-time-event-field', itemType: 'indicators', itemRef: item.code, severity: 'error',
+            message: `指标 ${item.code} 来源表 ${ref.table} 的 timeField "${ref.timeField}" 不在该表列清单中`,
+          })
+        }
+      }
+      for (const field of ref.drillableFields ?? []) {
+        const parts = String(field ?? '').trim().split('.')
+        if (parts.length !== 3) continue // 格式非法由 design-spec 报 metric-source-table-invalid / metric-source-spec-invalid
+        const [database, table, column] = parts as [string, string, string]
+        const columns = tableColumnsOf(`${database}.${table}`) ?? tableColumnsOf(table)
+        if (columns && !columns.has(column.toLowerCase())) {
+          issues.push({
+            code: 'unresolved-drill-field', itemType: 'indicators', itemRef: item.code, severity: 'error',
+            message: `指标 ${item.code} 来源表 ${ref.table} 的 drillableFields 字段 "${field}" 不在表 ${database}.${table} 的列清单中`,
+          })
+        }
+      }
+    }
+    // 窗口派生：结构校验由 design-spec 承担；这里补来源字段关联校验（窗口字段须存在于来源表列清单）。
+    const derivationResolution = resolveMetricDerivation(metricFields)
+    if (derivationResolution.derivation === 'WINDOW' && derivationResolution.windowSpec && context?.tableFields) {
+      const sourceTableNames = sourceTables
+        .map(table => normalizeDesignTableName(table))
+        .filter(Boolean)
+      const knownColumns = new Set<string>()
+      let hasKnownColumns = false
+      for (const table of sourceTableNames) {
+        const columns = context.tableFields[table] ?? context.tableFields[table.toLowerCase()]
+        if (!Array.isArray(columns) || columns.length === 0) continue
+        hasKnownColumns = true
+        for (const column of columns) knownColumns.add(String(column).toLowerCase())
+      }
+      if (hasKnownColumns) {
+        for (const column of metricWindowSpecColumns(derivationResolution.windowSpec)) {
+          if (knownColumns.has(column)) continue
+          issues.push({
+            code: 'unresolved-window-field', itemType: 'indicators', itemRef: item.code, severity: 'error',
+            message: `窗口规格字段 "${column}" 不在来源表（${sourceTableNames.join('、')}）的列清单中`,
+          })
+        }
+      }
     }
     if (eventTimeField && context?.sourceFields) {
       if (!Object.prototype.hasOwnProperty.call(context.sourceFields, eventTimeField)) {
@@ -1037,6 +1140,11 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     }
   }
 
-  const errors = issues.filter(issue => issue.severity !== 'warning')
-  return { ok: errors.length === 0, issues }
+  const mappedIssues = issues.map(issue => {
+    if (issue.backendCode) return issue
+    const backendCode = backendCodeForLocalIssue(issue.code)
+    return backendCode ? { ...issue, backendCode } : issue
+  })
+  const errors = mappedIssues.filter(issue => issue.severity !== 'warning')
+  return { ok: errors.length === 0, issues: mappedIssues }
 }

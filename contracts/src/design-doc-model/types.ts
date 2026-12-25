@@ -157,6 +157,71 @@ export interface WarehouseDesignMetricDrill {
   sliceableBy?: string[];
 }
 
+/** 2.2 多来源指标组合方式：单表默认 SINGLE；多来源使用 UNION_ALL / UNION_DISTINCT / FULL_OUTER。 */
+export type MetricSourceCombine = 'SINGLE' | 'UNION_ALL' | 'UNION_DISTINCT' | 'FULL_OUTER';
+export const METRIC_SOURCE_COMBINES: readonly MetricSourceCombine[] = [
+  'SINGLE', 'UNION_ALL', 'UNION_DISTINCT', 'FULL_OUTER',
+];
+
+export interface MetricSourceRef {
+  /** 全限定物理表「库.表」。 */
+  table: string;
+  /** 非空原始过滤表达式文本（2.2 来源表条目 `{branchFilter=...}`）。 */
+  branchFilter?: string;
+  /** 列名标识符 `[A-Za-z_][A-Za-z0-9_]*`（`{timeField=...}`）。 */
+  timeField?: string;
+  /** `|` 分隔的「db.table.column」全限定可下钻字段列表（`{drillableFields=...}`）。 */
+  drillableFields?: string[];
+}
+
+export interface MetricSourceSpec {
+  combine: MetricSourceCombine;
+  sources: MetricSourceRef[];
+}
+
+/** 指标派生方式：SINGLE_AGG（默认）或 WINDOW（窗口派生）。 */
+export type MetricDerivation = 'SINGLE_AGG' | 'WINDOW';
+export const METRIC_DERIVATIONS: readonly MetricDerivation[] = ['SINGLE_AGG', 'WINDOW'];
+
+export interface MetricWindowSpec {
+  partitionBy?: string[];
+  orderBy?: string[];
+  frame?: string;
+}
+
+/** 指标血缘图投影节点/边（前端血缘图适配层共用）。 */
+export type MetricLineageNodeKind = 'metric' | 'source_table' | 'target_table';
+
+export interface MetricLineageNode {
+  id: string;
+  kind: MetricLineageNodeKind;
+  label: string;
+  /** kind=metric 时的指标编码。 */
+  code?: string;
+  /** kind=source_table/target_table 时的「库.表」。 */
+  table?: string;
+  combine?: MetricSourceCombine;
+  derivation?: MetricDerivation;
+  windowSpec?: MetricWindowSpec;
+  /** 窗口规格摘要（derivation=WINDOW 时的简洁展示文本）。 */
+  windowSummary?: string;
+  sourceTables?: string[];
+}
+
+export interface MetricLineageEdge {
+  id: string;
+  source: string;
+  target: string;
+  kind: 'source_to_metric' | 'metric_to_target';
+  combine?: MetricSourceCombine;
+  label?: string;
+}
+
+export interface MetricLineageGraph {
+  nodes: MetricLineageNode[];
+  edges: MetricLineageEdge[];
+}
+
 /** 字段级层级（parentField）：子字段 -> 父字段，均为 SourceField canonical id。 */
 export interface WarehouseDesignFieldHierarchy {
   child: string;
@@ -226,6 +291,8 @@ export type DesignDocIssueCode =
 
 export interface DesignDocIssue {
   code: DesignDocIssueCode;
+  /** 对应的后端诊断码；本地 issue code 有映射时填充（见 diagnostic-codes.ts）。 */
+  backendCode?: string;
   collection?: DesignDocCollection;
   itemRef?: string;
   field?: string;

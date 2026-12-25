@@ -1,4 +1,4 @@
-export type NodeType = 'DATASET' | 'DATASET_FIELD' | 'JOB' | 'RUN';
+export type NodeType = 'DATASET' | 'DATASET_FIELD' | 'JOB' | 'RUN' | 'METRIC';
 
 export interface DatasetId {
   namespace: string;
@@ -66,11 +66,25 @@ export interface ColumnLineageNodeData {
   inputFields: ColumnLineageInputField[];
 }
 
-export type NodeData = DatasetData | JobData | ColumnLineageNodeData;
+/** 指标血缘节点（设计模型 2.2 投影）：来源表 → 指标 → 目标表。 */
+export interface MetricLineageNodeData {
+  kind: 'metric';
+  code: string;
+  label: string;
+  combine: string;
+  derivation: 'SINGLE_AGG' | 'WINDOW';
+  windowSummary?: string;
+  windowSpec?: Record<string, unknown>;
+  sourceTables?: string[];
+}
+
+export type NodeData = DatasetData | JobData | ColumnLineageNodeData | MetricLineageNodeData;
 
 export interface Edge {
   origin: string;
   destination: string;
+  /** 可选边标签（指标血缘边标注 SINGLE / UNION_ALL / UNION_DISTINCT / FULL_OUTER 等）。 */
+  label?: string;
 }
 
 export interface LineageNode {

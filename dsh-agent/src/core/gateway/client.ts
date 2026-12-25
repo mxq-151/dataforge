@@ -514,6 +514,40 @@ interface AgentSqlExecutionRequestVO {
 
 // ── SQL → Metric/CleaningRule/QualityRule 只读提取预览 ─────────────
 
+interface CorpusDryRunFileVO {
+  path: string
+  content: string
+}
+
+export interface CorpusDryRunRequestVO {
+  files: CorpusDryRunFileVO[]
+  designDocPath?: string
+  batchId?: string
+}
+
+export interface CorpusDryRunDiagnosticVO {
+  code: string
+  severity: string
+  message: string
+  location?: {
+    filePath?: string
+    statementIndex?: number
+    line?: number
+    column?: number
+  } | null
+  relatedCode?: string | null
+  suggestion?: string | null
+}
+
+export interface CorpusDryRunResponseVO {
+  parserVersion: string
+  snapshotHash: string
+  status: string
+  diagnostics: CorpusDryRunDiagnosticVO[]
+  stats?: Record<string, number>
+  resolvedEngine?: string | null
+}
+
 interface SqlRuleParseRequestVO {
   sql: string
   dialect?: string
@@ -923,6 +957,11 @@ export class SemspecClient {
   /** SQL → 三类治理规则候选的只读解析与契约校验；不创建草稿、不写语义规约。 */
   async parseSqlRules(req: SqlRuleParseRequestVO): Promise<SqlRuleParseResultVO> {
     return this.request<SqlRuleParseResultVO>("/semspec/sql/parse", { method: "POST", body: req })
+  }
+
+  /** 语料 dry-run 预检：与回写共用后端语料解析器，不落快照、不写草稿。 */
+  async dryRunCorpus(req: CorpusDryRunRequestVO): Promise<CorpusDryRunResponseVO> {
+    return this.request<CorpusDryRunResponseVO>("/semspec/binding/corpus/dry-run", { method: "POST", body: req })
   }
 
   /**

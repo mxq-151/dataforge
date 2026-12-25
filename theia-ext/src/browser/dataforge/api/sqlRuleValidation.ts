@@ -7,6 +7,7 @@
  */
 import { resultRequest } from './envelope';
 import {
+  mapBackendDiagnosticsToLocalIssues,
   SQL_RULE_ENTITY_TYPE,
   activeRuleEntries,
   itemRequiresSqlValidation,
@@ -39,6 +40,8 @@ interface ParseResult {
 
 export interface ProposalValidationFailure {
   code: string;
+  /** 后端诊断原始 code（本地 code 由诊断码映射得到时保留）。 */
+  backendCode?: string;
   message: string;
 }
 
@@ -99,10 +102,11 @@ function evaluate(
       message: `${item.code}: ${required.path ?? 'requiredInput'}: ${required.reason ?? ''}`,
     });
   }
-  for (const diagnostic of result.diagnostics ?? []) {
-    if (String(diagnostic.severity).toLowerCase() !== 'error') continue;
+  for (const diagnostic of mapBackendDiagnosticsToLocalIssues(result.diagnostics ?? [])) {
+    if (diagnostic.severity !== 'error') continue;
     failures.push({
       code: diagnostic.code || 'E_SQL_RULE_DIAGNOSTIC',
+      ...(diagnostic.backendCode ? { backendCode: diagnostic.backendCode } : {}),
       message: `${item.code}: ${diagnostic.message}`,
     });
   }

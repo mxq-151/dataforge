@@ -26,6 +26,7 @@ import {
   type RuleSource,
   type SqlRuleCollection,
 } from "@dataforge/contracts/design-doc-model/rule-sql"
+import { mapBackendDiagnosticsToLocalIssues } from "@dataforge/contracts"
 import { atomicWriteFileSync } from "../../shared/atomic-file"
 
 export {
@@ -40,6 +41,8 @@ export type SqlRuleDialect = "hive" | "spark" | "mysql" | "postgresql" | "doris"
 
 export interface SqlRuleValidationIssue {
   code: string
+  /** 后端诊断原始 code（本地 code 由诊断码映射得到时保留）。 */
+  backendCode?: string
   collection: SqlRuleCollection
   itemRef: string
   field?: string
@@ -432,10 +435,20 @@ export async function validateRuleItem(input: {
       }
     }
   }
-  for (const diagnostic of result.diagnostics ?? []) {
-    if (String(diagnostic.severity).toLowerCase() !== "error") continue
-    issues.push(issueFor(collection, item, diagnostic.code || "E_SQL_RULE_DIAGNOSTIC",
-      `${item.code}: ${diagnostic.message}`, { location: locationOf(diagnostic.location) }))
+  for (const diagnostic of mapBackendDiagnosticsToLocalIssues(result.diagnostics ?? [])) {
+    if (diagnostic.severity !== "error") continue
+    const mappedCode = diagnostic.code || "E_SQL_RULE_DIAGNOSTIC"
+    issues.push(issueFor(collection, item, mappedCode,
+      `${item.code}: ${diagnostic.message}`, {
+        ...(diagnostic.backendCode ? { backendCode: diagnostic.backendCode } : {}),
+        ...(diagnostic.location ? {
+          location: {
+            ...(diagnostic.location.statementIndex !== undefined ? { statementIndex: diagnostic.location.statementIndex } : {}),
+            ...(diagnostic.location.line !== undefined ? { line: diagnostic.location.line } : {}),
+            ...(diagnostic.location.column !== undefined ? { column: diagnostic.location.column } : {}),
+          },
+        } : {}),
+      }))
   }
   for (const unmapped of result.unmapped ?? []) {
     if (unmapped.code && unmapped.code.toLowerCase() !== item.code.toLowerCase()) continue

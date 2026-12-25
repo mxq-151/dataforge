@@ -10,7 +10,7 @@
 
 ## 1. 通用约定
 
-1. **一表一文件**：一个目标表对应一个 ETL SQL 文件；质检 SQL 文件按需（有质检规则时）生成；禁止同表多文件、同文件多目标表。调度侧一个目标表对应一个 ETL 任务（quality 文件可按需作为独立任务）。**不生成 DDL（`CREATE` / `ALTER` / `DROP`）文件**。
+1. **一表一文件**：一个目标表对应一个 ETL SQL 文件；质检 SQL 文件按需（有质检规则时）生成；禁止同表多文件；同文件多语句目标表必须落在 `@entity` 主目标表集合内（否则 `ETL_ENTITY_TARGET_MISMATCH`）。调度侧一个目标表对应一个 ETL 任务（quality 文件可按需作为独立任务）。**不生成 DDL（`CREATE` / `ALTER` / `DROP`）文件**。
 2. **落位确定性**：ETL `sql/{engine}/{layer}/{table}.sql`、质检 `sql/{engine}/quality/{table}.sql`、`spark-app/src/main/{java|scala}/...`、`flink-app/src/main/{java|scala}/...`；由渲染器决定，LLM 与人工不得手改路径。
 3. **引擎一致**：`@引擎` = 目录 `sql/{engine}` / 工程目录 = 目标表 `SourceEntity.payload.engine`；Java/Scala 仅 `spark-app → spark`、`flink-app → flink`。
 4. **命名**：库名必须是 `design.tableMappings.database` 中的真实库名（形如 `{layer}_{domain}[_{env}]`，生产库以 `_prod` 结尾，如 `dwd_olist_prod`），禁止用层编码（`dwd`/`dws` 等）当库名；表名/字段名 snake_case，禁止类型/周期后缀（`_fact`/`_dim`/`_di`/`_df`/`_agg`/`_snap`），类型只通过元数据体现；禁止拼音混英文、保留字、无意义编号。
@@ -26,7 +26,7 @@
 ### 2.1 文件结构与语句规范
 
 - 锚点顺序：`-- @segment header`（`-- @publish`、`-- @entity`、`-- @note`）→ `-- @segment params` → `-- @segment main`；文件最顶部为调度代码头块注释（见第 4 节）。
-- `main` 段中每个 ETL 文件只允许**一个** `INSERT OVERWRITE TABLE <库.表> PARTITION (dt = '${dt}')` 及一条查询；同一文件不得包含多条 INSERT、多个目标表或任何建表/改表语句。
+- `main` 段中每个 ETL 文件允许**单条或多条** `INSERT OVERWRITE / INSERT INTO ... SELECT`（每条仍是单条 SELECT）；`INSERT OVERWRITE` → write_mode=OVERWRITE，`INSERT INTO` → APPEND；同一目标表允许多条 `INSERT INTO`（APPEND），但禁止多条 `INSERT OVERWRITE` 或 `OVERWRITE`/`INSERT INTO` 混用（后端报 `DEPENDENCY_MULTIPLE_PRODUCERS`）；多语句目标表必须位于 `@entity` 主目标表集合内（否则 `ETL_ENTITY_TARGET_MISMATCH`）；同一文件不得包含任何建表/改表 DDL 或 `UPDATE`/`DELETE`/`MERGE`/`TRUNCATE` 写操作。
 - **显式列清单**：`INSERT` 的 `SELECT` 必须逐列列出，禁止 `SELECT *` 或 `t.*`；列顺序、列名、类型必须与目标表结构（设计模型/已发布表 schema）完全一致；表达式必须使用语义化别名 `AS <目标列名>`。
 - **分区裁剪**：每个取数分支必须带分区条件（如 `WHERE dt = '${dt}'`；全量快照维表除外，但需设计文档声明口径）。禁止无分区条件的全表扫描。
 - **谓词下推**：过滤条件尽量下沉到子查询或 `ON`（左连接中对右表的过滤必须写在 `ON`，写入 `WHERE` 会把左连接变成内连接）；禁止在分区列/关联键上套函数或隐式类型转换（如 `CAST(order_id AS STRING) = ...`、`substr(dt, 1, 6)`）。
@@ -270,7 +270,7 @@ Java / Scala 示例：
 |---|---|
 | 代码头 | 块注释在最顶部（Python 不适用此规范）；5 字段齐全且顺序正确；**无 `@数仓`**；无行注释头替代块头 |
 | 调度属性 | `@引擎`/路径/表引擎一致；`@数据源` 为已注册精确名称且无空白（SQL 必填）；`@依赖` 无环且指向真实上游完整任务名；`@程序参数` 覆盖全部 `${}` 且无多余变量声明，调度任务参数已人工对应 |
-| 文件结构 | 一表一 ETL SQL（质检 SQL 按需）；**不生成任何 DDL 语句/文件**；每文件唯一 `INSERT OVERWRITE` 目标表；显式列清单无 `SELECT *`；分区过滤 `dt = '${dt}'` |
+| 文件结构 | 一表一 ETL SQL（质检 SQL 按需）；**不生成任何 DDL 语句/文件**；允许单文件多语句 `INSERT OVERWRITE`/`INSERT INTO`（同目标多 APPEND 允许，多 OVERWRITE 或混用禁止；多语句目标须在 `@entity` 内）；显式列清单无 `SELECT *`；分区过滤 `dt = '${dt}'` |
 | Join | 仅小维表（≤ 100MB）使用 `MAPJOIN` / `BROADCAST`；大表或大小未知不写广播 hint；`FULL OUTER` 不广播；关联键同类型且无函数包裹；无笛卡尔积 |
 | 小文件 | Spark 开 AQE + 合理 `shuffle.partitions`；Hive 开 merge 参数并控制 reducer；静态单分区用 `pmod(abs(hash(...)), N)` 控文件数、动态多分区才用 `DISTRIBUTE BY dt`；无大表 `ORDER BY` 无 LIMIT、无 `repartition(1)` / `COALESCE(1)`；单分区文件数 ≤ 64、单文件 128MB ~ 512MB |
 | 质检 SQL | 只读、带 `dt = '${dt}'` 过滤且 OR 条件整体加括号；输出 `abnormal_cnt`（`PRIMARY_KEY_UNIQUE` 允许 `duplicate_cnt`）；`ruleCode/type/metricRef` 与设计 2.4 一致；无 `SET` |

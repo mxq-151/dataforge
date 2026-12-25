@@ -12,12 +12,16 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { Lineage, NodeType } from '../../types/marquez';
+import type { MetricLineageGraph } from '@dataforge/contracts';
 import { nodeTypes } from './LineageNodes';
 import { shouldHideNode } from './lineageFilter';
+import { metricLineageToMarquezLineage } from './metricLineageAdapter';
 import { Database } from 'lucide-react';
 
 interface LineageGraphProps {
   lineage: Lineage | null;
+  /** 设计文档指标血缘（来源表 → 指标 → 目标表）；传入时优先于 Marquez 血缘渲染。 */
+  metricLineage?: MetricLineageGraph | null;
   onNodeClick?: (nodeId: string, nodeType: NodeType) => void;
 }
 
@@ -35,6 +39,8 @@ function getNodeType(type: NodeType): string {
       return 'field';
     case 'RUN':
       return 'job';
+    case 'METRIC':
+      return 'metric';
     default:
       return 'dataset';
   }
@@ -178,6 +184,7 @@ function computeLayout(rawGraph: Lineage['graph']): { nodes: Node[]; edges: Edge
         source: sourceId,
         target: targetId,
         animated: true,
+        ...(edge.label ? { label: edge.label, labelStyle: { fill: '#e0e0e0', fontSize: 10 }, labelBgStyle: { fill: '#2d2d2d' } } : {}),
         markerEnd: {
           type: MarkerType.ArrowClosed,
           width: 16,
@@ -192,14 +199,18 @@ function computeLayout(rawGraph: Lineage['graph']): { nodes: Node[]; edges: Edge
   return { nodes: rfNodes, edges: rfEdges };
 }
 
-const LineageGraph: React.FC<LineageGraphProps> = ({ lineage, onNodeClick }) => {
+const LineageGraph: React.FC<LineageGraphProps> = ({ lineage, metricLineage, onNodeClick }) => {
+  const effectiveLineage = useMemo(
+    () => (metricLineage ? metricLineageToMarquezLineage(metricLineage) : lineage),
+    [lineage, metricLineage]
+  );
   const { initialNodes, initialEdges } = useMemo(() => {
-    if (!lineage || !lineage.graph || lineage.graph.length === 0) {
+    if (!effectiveLineage || !effectiveLineage.graph || effectiveLineage.graph.length === 0) {
       return { initialNodes: [], initialEdges: [] };
     }
-    const result = computeLayout(lineage.graph);
+    const result = computeLayout(effectiveLineage.graph);
     return { initialNodes: result.nodes, initialEdges: result.edges };
-  }, [lineage]);
+  }, [effectiveLineage]);
 
   const [nodes, , onNodesChange] = useNodesState(initialNodes);
   const [edges, , onEdgesChange] = useEdgesState(initialEdges);
@@ -213,7 +224,7 @@ const LineageGraph: React.FC<LineageGraphProps> = ({ lineage, onNodeClick }) => 
     [onNodeClick]
   );
 
-  if (!lineage || !lineage.graph || lineage.graph.length === 0) {
+  if (!effectiveLineage || !effectiveLineage.graph || effectiveLineage.graph.length === 0) {
     return (
       <div className="lineage-graph__empty">
         <Database size={48} strokeWidth={1} />

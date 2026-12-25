@@ -26,6 +26,29 @@ export interface StorageBindingCorpusSnapshotMeta {
   createdAt: string;
 }
 
+export interface StorageBindingCorpusDryRunDiagnostic {
+  code: string;
+  severity: string;
+  message: string;
+  location?: {
+    filePath?: string;
+    statementIndex?: number;
+    line?: number;
+    column?: number;
+  } | null;
+  relatedCode?: string | null;
+  suggestion?: string | null;
+}
+
+export interface StorageBindingCorpusDryRunResult {
+  parserVersion: string;
+  snapshotHash: string;
+  status: string;
+  diagnostics: StorageBindingCorpusDryRunDiagnostic[];
+  stats: Record<string, number>;
+  resolvedEngine?: string | null;
+}
+
 export const storageBindingCorpusApi = {
   async upload(input: StorageBindingCorpusUploadRequest): Promise<ApiResult<StorageBindingCorpusSnapshotMeta>> {
     const init: RequestOptions = {
@@ -35,6 +58,16 @@ export const storageBindingCorpusApi = {
     };
     return resultRequest<StorageBindingCorpusSnapshotMeta>(
       '/api/semspec/binding/corpus', init);
+  },
+  /** 语料 dry-run 预检：与回写共用后端语料解析器，不落快照、不写草稿。 */
+  async dryRun(input: StorageBindingCorpusUploadRequest): Promise<ApiResult<StorageBindingCorpusDryRunResult>> {
+    const init: RequestOptions = {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input)
+    };
+    return resultRequest<StorageBindingCorpusDryRunResult>(
+      '/api/semspec/binding/corpus/dry-run', init);
   }
 };
 

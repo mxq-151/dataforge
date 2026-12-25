@@ -9,7 +9,9 @@ import type { DesignDocItem, DesignDocModel } from './types';
 import { normalizeQualitySeverity, normalizeQualityTrigger } from './record-gate';
 import {
   mergeMetricDefinition,
+  parseMetricSourceSpecField,
   parseValueDomainReferenceTable,
+  resolveMetricDerivation,
   resolveQualityAcceptance,
   splitAliasList,
   toCanonicalSourceFieldId,
@@ -232,6 +234,9 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
   const sourceAssetIds = typedIds(fields.sourceAssetId);
   const mergedDefinition = mergeMetricDefinition(fields);
   const aliases = splitAliasList(fields.aliases);
+  const sourceSpec = parseMetricSourceSpecField(fields.sourceSpec).spec;
+  const multiSource = Boolean(sourceSpec && (sourceSpec.combine !== 'SINGLE' || sourceSpec.sources.length > 1));
+  const derivation = resolveMetricDerivation(fields);
   // computation 是 SQL 已表达的实现结构，必须来自后端 READY 候选；
   // 这里仅保留空占位，生成计划后由 validatedRuleContent 覆盖。
   const computation: Record<string, unknown> = {};
@@ -255,6 +260,10 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
     // 升版纪律必须进语义规约，否则口径变更无法追溯。
     ...(fields.caliberVersion ? { caliberVersion: text(fields.caliberVersion) } : {}),
     ...(aliases.length ? { aliases } : {}),
+    // 多来源 / 窗口派生才写扩展键；单来源普通聚合保持旧 payload 不变。
+    ...(multiSource && sourceSpec ? { sourceSpec } : {}),
+    ...(derivation.derivation === 'WINDOW' ? { derivation: 'WINDOW' } : {}),
+    ...(derivation.derivation === 'WINDOW' && derivation.windowSpec ? { windowSpec: derivation.windowSpec } : {}),
     computation,
     // 业务口径（definition 合并文本）来自设计文档；computation/sourceTable/timeBinding
     // 等逻辑契约字段由后端 READY 候选（本轮合成 SQL 解析结果）覆盖，禁止直接信任模型 JSON。
@@ -527,7 +536,7 @@ export function buildDesignDocProposalPlan(input: {
           // timeBinding、computation、params、fromField/on
           // 等逻辑契约/实现或血缘字段即使候选缺失，也不得回退到可被直接修改的模型 JSON。
           const businessKeys = collection === 'indicators'
-            ? ['code', 'name', 'definition', 'domainCode', 'domain', 'caliber', 'grain', 'unit', 'precision', 'rounding', 'roundingScale', 'direction', 'querySemantics', 'drillPaths', 'owner', 'remark', 'refresh', 'additivity', 'caliberVersion', 'aliases', 'sourceOfTruth']
+            ? ['code', 'name', 'definition', 'domainCode', 'domain', 'caliber', 'grain', 'unit', 'precision', 'rounding', 'roundingScale', 'direction', 'querySemantics', 'drillPaths', 'owner', 'remark', 'refresh', 'additivity', 'caliberVersion', 'aliases', 'sourceSpec', 'derivation', 'windowSpec', 'sourceOfTruth']
             : collection === 'cleaningRules'
               ? ['ruleCode', 'name', 'sourceTable', 'rulesetCode', 'cleaningVersion', 'predecessorCleaning', 'scope', 'idempotency', 'executionOrder', 'owner', 'remark']
               : ['code', 'name', 'severity', 'threshold', 'params', 'owner', 'remark', 'remediation'];

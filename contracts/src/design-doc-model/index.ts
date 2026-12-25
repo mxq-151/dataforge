@@ -12,3 +12,5 @@ export * from './proposal';
 export * from './rule-sql';
 export * from './record-gate';
 export * from './design-spec';
+export * from './diagnostic-codes';
+export * from './metric-lineage';

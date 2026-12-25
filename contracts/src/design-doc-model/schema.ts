@@ -4,6 +4,59 @@ import { DESIGN_DOC_SCHEMA_VERSION } from './types';
 
 const hashSchema = z.string().regex(/^(?:sha256:)?[a-fA-F0-9]{64}$/, '必须是 sha256 十六进制摘要');
 
+const metricSourceTablePattern = /^[a-z][a-z0-9_]*\.[a-z0-9_]+$/;
+const metricSourceTimeFieldPattern = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const metricSourceDrillableFieldPattern = /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/;
+
+export const metricSourceRefSchema = z.object({
+  table: z.string().trim().regex(metricSourceTablePattern, '必须是规范「库.表」（真实数据库名）'),
+  branchFilter: z.string().trim().min(1, 'branchFilter 必须是非空原始过滤表达式').optional(),
+  timeField: z.string().trim().regex(metricSourceTimeFieldPattern, 'timeField 必须是列名标识符 [A-Za-z_][A-Za-z0-9_]*').optional(),
+  drillableFields: z.array(
+    z.string().trim().regex(metricSourceDrillableFieldPattern, 'drillableFields 元素必须是「库.表.列」三段式全限定字段'),
+  ).min(1, 'drillableFields 必须是非空列表').optional(),
+}).strict();
+
+export const metricSourceSpecSchema = z.object({
+  combine: z.enum(['SINGLE', 'UNION_ALL', 'UNION_DISTINCT', 'FULL_OUTER']),
+  sources: z.array(metricSourceRefSchema).min(1),
+}).strict().superRefine((spec, context) => {
+  if (spec.combine === 'SINGLE' && spec.sources.length > 1) {
+    context.addIssue({
+      code: 'custom',
+      message: 'sourceSpec.combine=SINGLE 只允许 1 个来源表',
+      path: ['sources'],
+    });
+  }
+  if (spec.combine !== 'SINGLE' && spec.sources.length < 2) {
+    context.addIssue({
+      code: 'custom',
+      message: `sourceSpec.combine=${spec.combine} 至少需要 2 个来源表`,
+      path: ['sources'],
+    });
+  }
+  const seen = new Set<string>();
+  for (const source of spec.sources) {
+    const key = source.table.toLowerCase();
+    if (seen.has(key)) {
+      context.addIssue({
+        code: 'custom',
+        message: `sourceSpec.sources 存在重复来源表 ${source.table}`,
+        path: ['sources'],
+      });
+    }
+    seen.add(key);
+  }
+});
+
+export const metricDerivationSchema = z.enum(['SINGLE_AGG', 'WINDOW']);
+
+export const metricWindowSpecSchema = z.object({
+  partitionBy: z.array(z.string().trim().min(1)).optional(),
+  orderBy: z.array(z.string().trim().min(1)).optional(),
+  frame: z.string().trim().min(1).optional(),
+}).strict();
+
 export const designDocItemSchema = z.object({
   code: z.string().trim().min(1).max(160),
   name: z.string().optional(),

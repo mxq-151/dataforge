@@ -23,7 +23,9 @@ import {
   canonicalTableRef,
   formatFieldAliases,
   formatMetricAliases,
+  formatMetricSourceTable,
   formatMetricTimeBinding,
+  formatMetricWindowSpec,
   formatSliceableBy,
   formatValueDomainUsedBy,
   formatValueDomainValues,
@@ -31,12 +33,15 @@ import {
   isCanonicalTableReference,
   isDerivedCleaningRule,
   mergeMetricDefinition,
+  metricIndicatorUsesExtendedColumns,
   normalizeDesignTableName,
   normalizeMetricFreshness,
   normalizeTableReferenceList,
   parseDesignCellList,
   parseTableReference,
   resolveCleaningTargetLevel,
+  resolveMetricDerivation,
+  resolveMetricSourceSpec,
   resolveQualityAcceptance,
   resolveQualityDesignFields,
 } from './design-spec';
@@ -116,6 +121,10 @@ const QUALITY_TYPE_LABELS: Record<string, string> = {
   ROW_COUNT_MOM: '行数环比校验',
   UPSTREAM_DOWNSTREAM_RECON: '上下游对账',
   METRIC_CONSISTENCY: '指标一致性校验',
+  VALUE_DOMAIN_CONFORM: '值域一致性校验',
+  UNIQUE_KEY: '唯一键校验',
+  FOREIGN_KEY: '外键校验',
+  REGEX_FORMAT: '正则格式校验',
 };
 
 /**
@@ -316,8 +325,35 @@ function designLayers(model: DesignDocModel): Array<{ code: string; purpose?: st
   });
 }
 
-function specHeaders(id: string): string[] {
-  return WAREHOUSE_DESIGN_TABLE_SPECS.find(spec => spec.id === id)?.columns.map(column => column.label) ?? [];
+function specHeaders(id: string, includeExtensions = false): string[] {
+  const spec = WAREHOUSE_DESIGN_TABLE_SPECS.find(item => item.id === id);
+  if (!spec) return [];
+  const columns = [...spec.columns, ...(includeExtensions ? (spec.extensionColumns ?? []) : [])];
+  return columns.map(column => column.label);
+}
+
+/** 2.2 来源表单元格：优先按 sourceSpec / 多来源语法规范化（保留 branchFilter/timeField/drillableFields 元数据），单表保持既有库名补全逻辑。 */
+function metricSourceTableCell(fields: Record<string, string> | undefined, databaseIndex: Map<string, string>): string {
+  const source = fields ?? {};
+  const resolution = resolveMetricSourceSpec(source);
+  if (resolution.spec) {
+    const canonicalSources = resolution.spec.sources.map((ref) => {
+      const table = isCanonicalTableReference(ref.table)
+        ? ref.table
+        : (() => {
+            const bare = normalizeDesignTableName(ref.table);
+            return bare && databaseIndex.get(bare) ? `${databaseIndex.get(bare)}.${bare}` : ref.table;
+          })();
+      return { ...ref, table };
+    });
+    return formatMetricSourceTable({ ...resolution.spec, sources: canonicalSources });
+  }
+  const rawSourceTable = String(source.sourceTable ?? '').trim();
+  if (!rawSourceTable) return '';
+  const sourceBare = normalizeDesignTableName(rawSourceTable);
+  return isCanonicalTableReference(rawSourceTable)
+    ? rawSourceTable
+    : (sourceBare && databaseIndex.get(sourceBare) ? `${databaseIndex.get(sourceBare)}.${sourceBare}` : rawSourceTable);
 }
 
 function compareDesignMappings(
@@ -363,19 +399,16 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     const layerIndex = buildTableLayerIndex(model);
     const databaseIndex = buildTableDatabaseIndex(model);
     const drillByMetric = new Map((model.design?.metricDrills ?? []).map(drill => [drill.metricCode, drill]));
-    // 2.2 单表（16 列）：业务/治理元数据；技术表达式/时间语义由 ETL SQL 锚点承载。
+    // 全部指标为单来源 SINGLE_AGG 时保持旧 16 列；存在多来源 sourceSpec 或窗口派生时扩展为 18 列（与后端兼容）。
+    const extended = metrics.some(metricIndicatorUsesExtendedColumns);
     const rows = metrics.map((indicator) => {
       const drill = drillByMetric.get(indicator.code);
       const cellSliceable = parseDesignCellList(indicator.fields?.sliceableBy);
       const sliceableBy = drill?.sliceableBy?.length ? drill.sliceableBy : cellSliceable;
-      const rawSourceTable = itemValue(indicator, 'sourceTable');
-      const sourceBare = normalizeDesignTableName(rawSourceTable);
-      const sourceTable = isCanonicalTableReference(rawSourceTable)
-        ? rawSourceTable
-        : (sourceBare && databaseIndex.get(sourceBare) ? `${databaseIndex.get(sourceBare)}.${sourceBare}` : rawSourceTable);
+      const sourceTable = metricSourceTableCell(indicator.fields, databaseIndex);
       const rawTargets = itemValue(indicator, 'targetTable', 'targetTables');
       const targetTables = normalizeTableReferenceList(rawTargets, layerIndex, '', databaseIndex);
-      return [
+      const row = [
         backendCell(indicator.code),
         backendCell(itemLabel(indicator)),
         formatMetricAliases(indicator.fields?.aliases),
@@ -393,8 +426,21 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
         backendCell(itemValue(indicator, 'owner')),
         backendCell(itemValue(indicator, 'remark')),
       ];
+      if (extended) {
+        const derivation = resolveMetricDerivation(indicator.fields);
+        const derivationCell = derivation.rawInvalid
+          ? derivation.rawInvalid.toUpperCase()
+          : derivation.derivation;
+        const windowCell = derivation.derivation === 'WINDOW'
+          ? (derivation.windowSpec
+              ? formatMetricWindowSpec(derivation.windowSpec)
+              : String(indicator.fields?.windowSpec ?? '').trim())
+          : '';
+        row.push(backendCell(derivationCell), backendCell(windowCell));
+      }
+      return row;
     });
-    return tableText(specHeaders('metrics'), rows);
+    return tableText(specHeaders('metrics', extended), rows);
   }
 
   if (no === '2.3') {

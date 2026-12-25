@@ -601,6 +601,14 @@
   border-left: 3px solid #9b7ed8;
 }
 
+.lineage-node--metric {
+  border-left: 3px solid #5aa9ff;
+}
+
+.lineage-node--metric.lineage-node--window {
+  border-left-color: #ffb454;
+}
+
 .lineage-node__icon {
   display: flex;
   align-items: center;
@@ -618,6 +626,14 @@
 
 .lineage-node--field .lineage-node__icon {
   color: #9b7ed8;
+}
+
+.lineage-node--metric .lineage-node__icon {
+  color: #5aa9ff;
+}
+
+.lineage-node--metric.lineage-node--window .lineage-node__icon {
+  color: #ffb454;
 }
 
 .lineage-node__content {

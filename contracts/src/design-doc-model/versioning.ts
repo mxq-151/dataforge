@@ -16,7 +16,8 @@ export const VERSION_PATTERN = /^v\d+(?:\.\d+)*$/i;
 /** 决定“指标口径是否变了”的字段；只放会影响结果值的字段，展示类字段不算。 */
 const CALIBER_KEYS = [
   'definition', 'caliber', 'logicalExpression', 'filterPredicate', 'joinPath', 'timeBinding',
-  'metricGrain', 'sourceTable', 'targetTable', 'unit', 'precision', 'rounding', 'additivity', 'direction',
+  'metricGrain', 'sourceTable', 'sourceSpec', 'targetTable', 'unit', 'precision', 'rounding',
+  'additivity', 'direction', 'derivation', 'windowSpec',
   'querySemantics', 'drillPaths', 'sliceableBy',
   'eventTimeField', 'timeGrain', 'timeFieldSource', 'eventTimeRole', 'timezone',
   'boundary', 'alignment', 'timeRequiredFilter', 'timeWindow',

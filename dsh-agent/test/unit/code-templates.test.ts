@@ -291,11 +291,11 @@ describe("staticLint 块注释与 DDL 禁止", () => {
     expect(staticLint("SELECT 1;")).toEqual([])
   })
 
-  it("块注释内 DDL/SELECT * 不误报；正文禁止 SELECT * 与无 LIMIT 的 ORDER BY", () => {
+  it("块注释内 DDL 不误报；SELECT * 交由后端按 DDL 展开，正文仍禁止无 LIMIT 的 ORDER BY", () => {
     const commented = "/*\n * CREATE TABLE x (a INT) SELECT * FROM y ORDER BY a\n */\nSELECT a FROM y;"
     expect(staticLint(commented)).toEqual([])
-    expect(staticLint("SELECT * FROM y;").some((issue) => issue.message.includes("SELECT *"))).toBe(true)
-    expect(staticLint("SELECT t.* FROM y t;").some((issue) => issue.message.includes("SELECT *"))).toBe(true)
+    expect(staticLint("SELECT * FROM y;")).toEqual([])
+    expect(staticLint("SELECT t.* FROM y t;")).toEqual([])
     expect(staticLint("SELECT a FROM y ORDER BY a;").some((issue) => issue.message.includes("ORDER BY"))).toBe(true)
     expect(staticLint("SELECT a FROM y ORDER BY a LIMIT 10;")).toEqual([])
   })
@@ -500,5 +500,85 @@ describe("deriveDependencies", () => {
       "olist.olist_doris_dwd_prod_dwd_order",
       "olist.olist_hive_dwd_prod_dwd_order",
     ])
+  })
+})
+
+describe("staticLint 多语句 ETL 写模式与目标校验（P2）", () => {
+  const header = [
+    "-- @segment header",
+    "-- @publish: 1",
+    "-- @entity: olist_dwd.dwd_order",
+    "-- @layer: dwd",
+  ].join("\n")
+
+  it("同文件多条 INSERT INTO（APPEND）同一目标表且目标在 @entity 内时允许", () => {
+    const sql = [
+      header,
+      "INSERT INTO olist_dwd.dwd_order PARTITION (dt = '${dt}')",
+      "SELECT order_id FROM olist_ods.olist_orders WHERE dt = '${dt}';",
+      "INSERT INTO TABLE olist_dwd.dwd_order PARTITION (dt = '${dt}')",
+      "SELECT order_id FROM olist_ods.olist_order_items WHERE dt = '${dt}';",
+    ].join("\n")
+    expect(staticLint(sql)).toEqual([])
+  })
+
+  it("多条 INSERT OVERWRITE 或 OVERWRITE/INSERT INTO 混用同一目标表报 DEPENDENCY_MULTIPLE_PRODUCERS", () => {
+    const twoOverwrite = [
+      header,
+      "INSERT OVERWRITE TABLE olist_dwd.dwd_order PARTITION (dt = '${dt}')",
+      "SELECT order_id FROM olist_ods.olist_orders WHERE dt = '${dt}';",
+      "INSERT OVERWRITE TABLE olist_dwd.dwd_order PARTITION (dt = '${dt}')",
+      "SELECT order_id FROM olist_ods.olist_order_items WHERE dt = '${dt}';",
+    ].join("\n")
+    const overwriteIssues = staticLint(twoOverwrite)
+    expect(overwriteIssues.some(issue => issue.message.includes("DEPENDENCY_MULTIPLE_PRODUCERS"))).toBe(true)
+
+    const mixed = [
+      header,
+      "INSERT OVERWRITE TABLE olist_dwd.dwd_order PARTITION (dt = '${dt}')",
+      "SELECT order_id FROM olist_ods.olist_orders WHERE dt = '${dt}';",
+      "INSERT INTO olist_dwd.dwd_order PARTITION (dt = '${dt}')",
+      "SELECT order_id FROM olist_ods.olist_order_items WHERE dt = '${dt}';",
+    ].join("\n")
+    expect(staticLint(mixed).some(issue => issue.message.includes("DEPENDENCY_MULTIPLE_PRODUCERS"))).toBe(true)
+  })
+
+  it("多语句目标表不在 @entity 主目标表集合内报 ETL_ENTITY_TARGET_MISMATCH；多 @entity 声明允许", () => {
+    const mismatch = [
+      header,
+      "INSERT INTO olist_dwd.dwd_order PARTITION (dt = '${dt}')",
+      "SELECT order_id FROM olist_ods.olist_orders WHERE dt = '${dt}';",
+      "INSERT INTO olist_dwd.dwd_other PARTITION (dt = '${dt}')",
+      "SELECT order_id FROM olist_ods.olist_order_items WHERE dt = '${dt}';",
+    ].join("\n")
+    const issues = staticLint(mismatch)
+    expect(issues.some(issue => issue.message.includes("ETL_ENTITY_TARGET_MISMATCH") && issue.message.includes("olist_dwd.dwd_other"))).toBe(true)
+
+    const multiEntity = [
+      "-- @segment header",
+      "-- @publish: 1",
+      "-- @entity: olist_dwd.dwd_order",
+      "-- @entity: olist_dwd.dwd_other",
+      "-- @layer: dwd",
+      "INSERT INTO olist_dwd.dwd_order PARTITION (dt = '${dt}')",
+      "SELECT order_id FROM olist_ods.olist_orders WHERE dt = '${dt}';",
+      "INSERT INTO olist_dwd.dwd_other PARTITION (dt = '${dt}')",
+      "SELECT order_id FROM olist_ods.olist_order_items WHERE dt = '${dt}';",
+    ].join("\n")
+    expect(staticLint(multiEntity).some(issue => issue.message.includes("ETL_ENTITY_TARGET_MISMATCH"))).toBe(false)
+  })
+
+  it("禁止混入 UPDATE/DELETE/MERGE/TRUNCATE 等 DML 写操作与 DDL", () => {
+    for (const writeSql of [
+      "UPDATE olist_dwd.dwd_order SET order_id = 'x' WHERE dt = '${dt}';",
+      "DELETE FROM olist_dwd.dwd_order WHERE dt = '${dt}';",
+      "MERGE INTO olist_dwd.dwd_order t USING src s ON t.id = s.id;",
+      "TRUNCATE TABLE olist_dwd.dwd_order;",
+    ]) {
+      const sql = [header, "INSERT INTO olist_dwd.dwd_order SELECT order_id FROM olist_ods.olist_orders WHERE dt = '${dt}';", writeSql].join("\n")
+      expect(staticLint(sql).some(issue => issue.message.includes("禁止写操作")), writeSql).toBe(true)
+    }
+    const ddl = [header, "INSERT INTO olist_dwd.dwd_order SELECT order_id FROM olist_ods.olist_orders;", "CREATE TABLE olist_dwd.dwd_x (id STRING);"].join("\n")
+    expect(staticLint(ddl).some(issue => issue.message.includes("不生成 DDL"))).toBe(true)
   })
 })

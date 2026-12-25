@@ -3,6 +3,7 @@ import * as assert from 'node:assert/strict';
 import {
   DESIGN_DOC_SCHEMA_VERSION,
   createDocumentFromDesignDocModel,
+  designDocModelSchema,
   projectDesignDocModel,
   type DesignDocModel,
 } from '@dataforge/contracts';
@@ -357,5 +358,116 @@ describe('设计文档后端解析对齐规范（merged-v2）', () => {
     assert.ok(migrated.includes('### 1.6 时效、口径与假设'), migrated);
     assert.ok(migrated.includes('时效口径正文'), migrated);
     assert.ok(migrated.includes('业务背景正文'), migrated);
+  });
+});
+
+describe('设计文档 2.2 P2 可选 18 列投影（多来源 sourceSpec / 窗口派生）', () => {
+  function extendedModel(): DesignDocModel {
+    const input = model();
+    input.indicators[0]!.fields.sourceTable = 'UNION_ALL(olist_dwd.dwd_olist_order_item_fact_d, olist_dwd.dwd_olist_order_fact_d)';
+    input.indicators[0]!.fields.sourceSpec = JSON.stringify({
+      combine: 'UNION_ALL',
+      sources: [
+        { table: 'olist_dwd.dwd_olist_order_item_fact_d' },
+        { table: 'olist_dwd.dwd_olist_order_fact_d' },
+      ],
+    });
+    input.indicators[1]!.fields.derivation = 'WINDOW';
+    input.indicators[1]!.fields.windowSpec = JSON.stringify({
+      partitionBy: ['customer_id'],
+      orderBy: ['order_date DESC'],
+      frame: 'ROWS BETWEEN 6 PRECEDING AND CURRENT ROW',
+    });
+    return input;
+  }
+
+  test('存在多来源或窗口派生时在「备注」后追加 派生方式/窗口规格 两列并渲染多来源语法与窗口 JSON', () => {
+    const input = extendedModel();
+    const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'DW'));
+    const body = section(doc, '2.2');
+    assert.ok(body.includes('| 指标编码 | 指标名称 | 指标别名 | 业务域/主题 | 业务定义 | 单位 | 统计粒度 | 来源表 | 目标表 | 可加性 | 指标方向 | 舍入精度 | 可下钻维度 | 下钻路径 | 负责人 | 备注 | 派生方式 | 窗口规格 |'), body);
+    const rows = tableRows(body).slice(1);
+    assert.equal(rows.length, 3, body);
+    const m01 = rows.find(line => line.startsWith('| olist_m01_gmv |'))!;
+    assert.ok(m01.includes('UNION_ALL(olist_dwd.dwd_olist_order_item_fact_d, olist_dwd.dwd_olist_order_fact_d)'), m01);
+    assert.ok(m01.endsWith('| GMV 业务备注 | SINGLE_AGG |  |'), m01);
+    const m02 = rows.find(line => line.startsWith('| olist_m02_item_revenue |'))!;
+    assert.ok(m02.endsWith('| 商品销售额备注 | WINDOW | {"partitionBy":["customer_id"],"orderBy":["order_date DESC"],"frame":"ROWS BETWEEN 6 PRECEDING AND CURRENT ROW"} |'), m02);
+    const m03 = rows.find(line => line.startsWith('| olist_m03_freight_amt |'))!;
+    assert.ok(m03.endsWith('| 运费收入备注 | SINGLE_AGG |  |'), m03);
+    // 再次投影应幂等往返
+    assert.equal(projectDesignDocModel(input, doc), doc);
+  });
+
+  test('仅 fields.sourceSpec 的多来源指标也输出 18 列并按 sourceSpec.sources 渲染来源表', () => {
+    const input = model();
+    delete input.indicators[0]!.fields.sourceTable;
+    input.indicators[0]!.fields.sourceSpec = JSON.stringify({
+      combine: 'FULL_OUTER',
+      sources: [{ table: 'olist_dwd.dwd_olist_order_fact_d' }, { table: 'olist_dwd.dwd_olist_refund_fact_d' }],
+    });
+    const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'DW'));
+    const body = section(doc, '2.2');
+    assert.ok(body.includes('| 备注 | 派生方式 | 窗口规格 |'), body);
+    const m01 = tableRows(body).slice(1).find(line => line.startsWith('| olist_m01_gmv |'))!;
+    assert.ok(m01.includes('FULL_OUTER(olist_dwd.dwd_olist_order_fact_d, olist_dwd.dwd_olist_refund_fact_d)'), m01);
+    assert.ok(m01.endsWith('| SINGLE_AGG |  |'), m01);
+  });
+
+  test('单来源 SINGLE_AGG（含仅单来源 sourceSpec）仍保持 16 列，mock 字段可被 schema 解析', () => {
+    const input = model();
+    input.indicators[0]!.fields.sourceSpec = JSON.stringify({
+      combine: 'SINGLE',
+      sources: [{ table: 'olist_dwd.dwd_olist_order_item_fact_d' }],
+    });
+    assert.equal(designDocModelSchema.safeParse(input).success, true);
+    const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'DW'));
+    const body = section(doc, '2.2');
+    assert.ok(body.includes('| 负责人 | 备注 |'), body);
+    assert.ok(!body.includes('派生方式'), body);
+    assert.ok(!body.includes('窗口规格'), body);
+  });
+
+  test('多来源来源表元数据（branchFilter/timeField/drillableFields）在 18 列投影中正确输出并可往返', () => {
+    const input = model();
+    const sources = [
+      {
+        table: 'olist_dwd.dwd_olist_order_item_fact_d',
+        timeField: 'order_date',
+        branchFilter: "status='paid,refunded'",
+        drillableFields: ['olist_dim.dim_olist_customer.customer_state'],
+      },
+      {
+        table: 'olist_dwd.dwd_olist_order_fact_d',
+        timeField: 'order_date',
+      },
+    ];
+    input.indicators[0]!.fields.sourceTable = "UNION_ALL(olist_dwd.dwd_olist_order_item_fact_d{timeField=order_date;branchFilter=status='paid,refunded';drillableFields=olist_dim.dim_olist_customer.customer_state}, olist_dwd.dwd_olist_order_fact_d{timeField=order_date})";
+    input.indicators[0]!.fields.sourceSpec = JSON.stringify({ combine: 'UNION_ALL', sources });
+    assert.equal(designDocModelSchema.safeParse(input).success, true);
+    const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'DW'));
+    const body = section(doc, '2.2');
+    assert.ok(body.includes('| 备注 | 派生方式 | 窗口规格 |'), body);
+    const m01 = tableRows(body).slice(1).find(line => line.startsWith('| olist_m01_gmv |'))!;
+    assert.ok(
+      m01.includes("UNION_ALL(olist_dwd.dwd_olist_order_item_fact_d{timeField=order_date;branchFilter=status='paid,refunded';drillableFields=olist_dim.dim_olist_customer.customer_state}, olist_dwd.dwd_olist_order_fact_d{timeField=order_date})"),
+      m01,
+    );
+    assert.ok(m01.endsWith('| GMV 业务备注 | SINGLE_AGG |  |'), m01);
+    // 再次投影应幂等往返
+    assert.equal(projectDesignDocModel(input, doc), doc);
+  });
+
+  test('单来源带元数据仍保持 16 列并在来源表单元格输出 db.table{opts}', () => {
+    const input = model();
+    delete input.indicators[0]!.fields.sourceSpec;
+    input.indicators[0]!.fields.sourceTable = "olist_dwd.dwd_olist_order_item_fact_d{timeField=order_date;branchFilter=status='paid'}";
+    const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'DW'));
+    const body = section(doc, '2.2');
+    assert.ok(body.includes('| 负责人 | 备注 |'), body);
+    assert.ok(!body.includes('派生方式'), body);
+    const m01 = tableRows(body).slice(1).find(line => line.startsWith('| olist_m01_gmv |'))!;
+    assert.ok(m01.includes("olist_dwd.dwd_olist_order_item_fact_d{timeField=order_date;branchFilter=status='paid'}"), m01);
+    assert.equal(projectDesignDocModel(input, doc), doc);
   });
 });

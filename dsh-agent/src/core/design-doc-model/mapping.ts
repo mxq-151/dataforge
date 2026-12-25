@@ -17,7 +17,7 @@ function text(value: unknown): string {
 }
 
 const STRUCTURED_FIELD_KEYS = new Set([
-  "params", "aliases", "timeWindow", "timeBinding",
+  "params", "aliases", "timeWindow", "timeBinding", "sourceSpec", "windowSpec",
   "businessInputs", "parserInputs", "comparison", "remediation",
 ])
 

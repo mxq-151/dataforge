@@ -17,6 +17,11 @@
 import type {
   DesignDocItem,
   DesignDocModel,
+  MetricDerivation,
+  MetricSourceCombine,
+  MetricSourceRef,
+  MetricSourceSpec,
+  MetricWindowSpec,
   WarehouseDesignFieldHierarchy,
   WarehouseDesignMetricDrill,
   WarehouseDesignQualityMapping,
@@ -24,6 +29,7 @@ import type {
   WarehouseDesignValueDomain,
   WarehouseDesignValueDomainValue,
 } from './types';
+import { METRIC_DERIVATIONS, METRIC_SOURCE_COMBINES } from './types';
 import { WAREHOUSE_LAYER_ORDER } from './layers';
 import {
   normalizeCleaningAction,
@@ -33,6 +39,7 @@ import {
   normalizeQualityTrigger,
 } from './record-gate';
 import { parseRuleObject } from './rule-sql';
+import { backendCodeForLocalIssue } from './diagnostic-codes';
 
 export interface DesignTableColumnSpec {
   key: string;
@@ -49,6 +56,8 @@ export interface DesignTableSpec {
   section: string;
   title: string;
   columns: DesignTableColumnSpec[];
+  /** 可选扩展列（仅当模型使用扩展语义时输出；如 2.2 的 派生方式/窗口规格）。 */
+  extensionColumns?: DesignTableColumnSpec[];
   /** 行级书写规则：一行代表什么、排序与占位。 */
   rowRule: string;
 }
@@ -68,6 +77,10 @@ export const DESIGN_EMPTY_CELL = '—';
  * 未声明时必须留空，禁止写「—」（会被当作字面值或触发解析错误）。
  */
 export const DESIGN_BACKEND_EMPTY_CELL = '';
+/** 2.2 多来源来源表示例（错误信息统一附带，兼容既有断言）。 */
+export const METRIC_SOURCE_TABLE_EXAMPLE = 'UNION_ALL(db.t1, db.t2)';
+/** 2.2 来源表条目元数据子语法示例（错误信息统一附带）。 */
+export const METRIC_SOURCE_TABLE_METADATA_EXAMPLE = "UNION_ALL(db.t1{timeField=order_date;branchFilter=status='paid';drillableFields=dim.city|dim.state}, db.t2)";
 
 export const VALUE_DOMAIN_VALUE_TYPES = ['string', 'integer', 'decimal', 'boolean', 'date'] as const;
 export const VALUE_DOMAIN_LIMITS = {
@@ -109,7 +122,7 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('definition', '业务定义', '业务语言定义（必填），合并原计算口径要点：说明统计对象、业务边界、分子/分母、过滤范围、时间窗口、单位/舍入；禁止写 SQL/字段级技术表达式；技术计算由 ETL SQL @metric + @metric-time 承载'),
       col('unit', '单位', '取自 metricUnits 词表：元/万元/%/件/次/人/天/家/页/个/平方英尺/期/分 之一'),
       col('metricGrain', '统计粒度', '只能取 订单商品行/订单/自然人客户/评价/支付/卖家 之一（后端 metricGrains 词表）；不是交付对象的设计行粒度（「维度1 × 维度2」）'),
-      col('sourceTable', '来源表', '只写主来源表一张，格式「库.表」（真实数据库名如 olist_dwd.dwd_olist_order_fact_d）；不要求列全部关联表，关联关系由 ETL SQL FROM/JOIN 与 @metric 表达式血缘表达'),
+      col('sourceTable', '来源表', `单来源写主来源表一张「库.表」（真实数据库名如 olist_dwd.dwd_olist_order_fact_d），可附加元数据 db.table{branchFilter=非空原始过滤表达式;timeField=列名标识符;drillableFields=db.table.column|db.table.column}；多来源指标写 UNION_ALL(db.t1, db.t2) / UNION_DISTINCT(db.t1, db.t2) / FULL_OUTER(db.t1, db.t2)（至少 2 个 库.表 全限定且不重复，每项可带 {opts}；示例 ${METRIC_SOURCE_TABLE_METADATA_EXAMPLE}）`),
       col('targetTable', '目标表', '物化目标表「库.表」，可多个用「、」分隔；条件必填：来源表为 ods/dwd 层时必填且至少一个目标表属于 dws/ads 层；来源表为 dws/ads/dim 时可选，填写则须为 dws/ads 层；目标表须在 tableMappings 中声明并物化该指标；未声明留空', false),
       col('additivity', '可加性', 'additive / semi_additive / non_additive'),
       col('direction', '指标方向', 'higher_better / lower_better / neutral / target_range；未声明留空', false),
@@ -119,7 +132,11 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
       col('owner', '负责人', '业务责任人；未声明留空', false),
       col('remark', '备注', '必填治理备注，不得留空或写「—」', true),
     ],
-    rowRule: '一个指标编码一行，按分析需求指标顺序；2.2 只承载业务/治理元数据（业务定义合并口径要点、来源表主表、目标表条件必填、可下钻维度），不写逻辑表达式/过滤谓词/关联路径/时间绑定/查询语义/计算口径列；技术表达式/时间语义/可下钻维度锚点由 ETL SQL 的 @metric/@metric-time/@metric-drillable/@metric-drill-paths 承载。2.2 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
+    extensionColumns: [
+      col('derivation', '派生方式', 'SINGLE_AGG（留空默认）或 WINDOW；仅当存在多来源或窗口派生指标时输出这两列', false),
+      col('windowSpec', '窗口规格', '派生方式=WINDOW 时必填：JSON 对象字符串，仅允许 partitionBy / orderBy / frame 三键；orderBy 元素为 col 或 col ASC/DESC；frame 以 ROWS|RANGE|GROUPS 开头；至少一项非空。示例：{"partitionBy":["customer_id"],"orderBy":["order_date DESC"],"frame":"ROWS BETWEEN 6 PRECEDING AND CURRENT ROW"}', false),
+    ],
+    rowRule: '一个指标编码一行，按分析需求指标顺序；2.2 只承载业务/治理元数据（业务定义合并口径要点、来源表主表/多来源、目标表条件必填、可下钻维度），不写逻辑表达式/过滤谓词/关联路径/时间绑定/查询语义/计算口径列；技术表达式/时间语义/可下钻维度锚点由 ETL SQL 的 @metric/@metric-time/@metric-drillable/@metric-drill-paths 承载。仅当存在多来源 sourceSpec 或窗口派生指标时在「备注」后追加 派生方式、窗口规格 两列（共 18 列，与后端兼容）；全部指标为单来源 SINGLE_AGG 时保持 16 列。2.2 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'cleaning',
@@ -195,9 +212,13 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
 
 /** 生成注入 docs-agent 提示词的规范摘要（与投影器共用同一份定义）。 */
 export function warehouseDesignTableSpecPrompt(): string {
-  return WAREHOUSE_DESIGN_TABLE_SPECS.map(spec =>
-    `      · ${spec.section}「${spec.title}」表头：${spec.columns.map(column => column.label).join(' | ')}；行写法：${spec.rowRule} 列格式：${spec.columns.map(column => `${column.label}=${column.rule}`).join('；')}`,
-  ).join('\n');
+  return WAREHOUSE_DESIGN_TABLE_SPECS.map((spec) => {
+    const optional = spec.extensionColumns?.length
+      ? `（可选扩展列：${spec.extensionColumns.map(column => column.label).join(' | ')}；${spec.extensionColumns.map(column => `${column.label}=${column.rule}`).join('；')}）`
+      : '';
+    const columns = [...spec.columns, ...(spec.extensionColumns ?? [])];
+    return `      · ${spec.section}「${spec.title}」表头：${spec.columns.map(column => column.label).join(' | ')}${optional}；行写法：${spec.rowRule} 列格式：${columns.map(column => `${column.label}=${column.rule}`).join('；')}`;
+  }).join('\n');
 }
 
 // ── 引用与词表归一 ───────────────────────────────────────────────
@@ -700,6 +721,584 @@ export function isBareMetricSourceTable(value: unknown): boolean {
   return /^[A-Za-z_][A-Za-z0-9_$]*$/.test(text);
 }
 
+// ── 2.2 多来源指标（sourceSpec）与窗口派生（derivation/windowSpec）解析与校验 ──
+
+const METRIC_SOURCE_COMBINE_FUNCTIONS: Record<string, MetricSourceCombine> = {
+  UNION_ALL: 'UNION_ALL',
+  UNION_DISTINCT: 'UNION_DISTINCT',
+  FULL_OUTER: 'FULL_OUTER',
+};
+export const METRIC_SOURCE_REFERENCE_KEYS = ['branchFilter', 'timeField', 'drillableFields'] as const;
+export const METRIC_WINDOW_SPEC_KEYS = ['partitionBy', 'orderBy', 'frame'] as const;
+export const METRIC_WINDOW_SPEC_EXAMPLE = '{"partitionBy":["customer_id"],"orderBy":["order_date DESC"],"frame":"ROWS BETWEEN 6 PRECEDING AND CURRENT ROW"}';
+const WINDOW_FIELD_PATTERN = /^(?:`[^`]+`|[A-Za-z_][A-Za-z0-9_.$]*)$/;
+const WINDOW_ORDER_FIELD_PATTERN = /^(?:`[^`]+`|[A-Za-z_][A-Za-z0-9_.$]*)(?:\s+(?:ASC|DESC))?$/i;
+const WINDOW_FRAME_PATTERN = /^(?:ROWS|RANGE|GROUPS)\b/i;
+const METRIC_SOURCE_TIME_FIELD_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+function metricSourceSyntaxHint(combine?: string): string {
+  const head = combine
+    ? `${combine}(db.t1, db.t2)`
+    : 'db.table 或 UNION_ALL(db.t1, db.t2) / UNION_DISTINCT(db.t1, db.t2) / FULL_OUTER(db.t1, db.t2)';
+  return `示例 ${head}（带元数据示例 ${METRIC_SOURCE_TABLE_METADATA_EXAMPLE}）`;
+}
+
+/**
+ * 顶层分隔符切分：尊重 {}、() 与单/双/反引号字符串，禁止简单 split 破坏
+ * branchFilter 等原始表达式（如 status='paid,refunded' 或 IF(a,b,c)）。
+ */
+function splitTopLevelSourceText(raw: string, delimiters: string): { parts: string[]; error?: string } {
+  const parts: string[] = [];
+  let current = '';
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let quote: string | null = null;
+  for (let index = 0; index < raw.length; index += 1) {
+    const ch = raw[index]!;
+    if (quote) {
+      current += ch;
+      if (ch === '\\' && index + 1 < raw.length) {
+        current += raw[index + 1]!;
+        index += 1;
+        continue;
+      }
+      if (ch === quote) {
+        if (raw[index + 1] === quote) {
+          current += raw[index + 1]!;
+          index += 1;
+          continue;
+        }
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === '`') {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === '}') {
+      braceDepth -= 1;
+      if (braceDepth < 0) return { parts, error: '花括号不匹配' };
+      current += ch;
+      continue;
+    }
+    if (ch === '(') {
+      parenDepth += 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ')') {
+      parenDepth -= 1;
+      if (parenDepth < 0) return { parts, error: '括号不匹配' };
+      current += ch;
+      continue;
+    }
+    if (delimiters.includes(ch) && braceDepth === 0 && parenDepth === 0) {
+      parts.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  if (quote) return { parts, error: '引号未闭合' };
+  if (braceDepth !== 0) return { parts, error: '花括号不匹配' };
+  if (parenDepth !== 0) return { parts, error: '括号不匹配' };
+  parts.push(current);
+  return { parts };
+}
+
+function parseSourceDrillableFields(value: string, label: string): { fields?: string[]; errors: string[] } {
+  const errors: string[] = [];
+  const rawTokens = value.split('|').map(token => token.trim());
+  if (rawTokens.length === 0 || rawTokens.some(token => !token)) {
+    return { errors: [`${label} drillableFields 必须是非空的「db.table.column」列表（| 分隔），不允许空元素；${metricSourceSyntaxHint()}`] };
+  }
+  const fields: string[] = [];
+  for (const field of rawTokens) {
+    if (!isThreePartFieldReference(field)) {
+      errors.push(`${label} drillableFields 元素 "${field}" 必须是「库.表.列」三段式全限定字段；${metricSourceSyntaxHint()}`);
+      continue;
+    }
+    if (!fields.includes(field)) fields.push(field);
+  }
+  if (errors.length > 0) return { errors };
+  if (fields.length === 0) {
+    return { errors: [`${label} drillableFields 列表不能为空；${metricSourceSyntaxHint()}`] };
+  }
+  return { fields, errors: [] };
+}
+
+/** 解析单个来源表条目：`db.table` 或 `db.table{branchFilter=...;timeField=...;drillableFields=...}`。 */
+export function parseMetricSourceRefToken(tokenRaw: string, label = '来源表'): { ref?: MetricSourceRef; errors: string[] } {
+  const token = String(tokenRaw ?? '').trim();
+  if (!token) {
+    return { errors: [`${label}条目为空；${metricSourceSyntaxHint()}`] };
+  }
+  const braceIndex = token.indexOf('{');
+  let tableText = token;
+  let optionsText: string | undefined;
+  if (braceIndex >= 0) {
+    const closeIndex = token.lastIndexOf('}');
+    if (closeIndex < braceIndex || token.slice(closeIndex + 1).trim()) {
+      return { errors: [`${label}条目 "${token}" 的元数据花括号格式非法（应为 db.table{key=value;key=value}）；${metricSourceSyntaxHint()}`] };
+    }
+    tableText = token.slice(0, braceIndex).trim();
+    optionsText = token.slice(braceIndex + 1, closeIndex).trim();
+    if (braceIndex !== token.indexOf('{') || token.indexOf('{', braceIndex + 1) >= 0) {
+      return { errors: [`${label}条目 "${token}" 不允许嵌套花括号；${metricSourceSyntaxHint()}`] };
+    }
+  } else if (token.includes('}')) {
+    return { errors: [`${label}条目 "${token}" 存在未匹配的「}」；${metricSourceSyntaxHint()}`] };
+  }
+  if (!isCanonicalTableReference(tableText)) {
+    return { errors: [`${label} "${tableText || '<空>'}" 不是规范「库.表」（真实数据库名）；${metricSourceSyntaxHint()}`] };
+  }
+  const ref: MetricSourceRef = { table: tableText };
+  if (optionsText === undefined) return { ref, errors: [] };
+  if (!optionsText) {
+    return { errors: [`${label} ${tableText} 的元数据 {...} 不能为空；仅允许 branchFilter / timeField / drillableFields；${metricSourceSyntaxHint()}`] };
+  }
+  const errors: string[] = [];
+  const split = splitTopLevelSourceText(optionsText, ';；');
+  if (split.error) {
+    return { errors: [`${label} ${tableText} 的元数据格式非法（${split.error}）；${metricSourceSyntaxHint()}`] };
+  }
+  const seenKeys = new Set<string>();
+  for (const rawOption of split.parts) {
+    const option = rawOption.trim();
+    const optionLabel = `${label} ${tableText}`;
+    if (!option) {
+      errors.push(`${optionLabel} 的元数据存在空选项（禁止连续分号或空值）；${metricSourceSyntaxHint()}`);
+      continue;
+    }
+    const eqIndex = option.indexOf('=');
+    if (eqIndex <= 0) {
+      errors.push(`${optionLabel} 的元数据项 "${option}" 必须为 key=value；${metricSourceSyntaxHint()}`);
+      continue;
+    }
+    const key = option.slice(0, eqIndex).trim();
+    const value = option.slice(eqIndex + 1).trim();
+    if (!(METRIC_SOURCE_REFERENCE_KEYS as readonly string[]).includes(key)) {
+      errors.push(`${optionLabel} 的元数据键 "${key}" 非法：只允许 branchFilter / timeField / drillableFields；${metricSourceSyntaxHint()}`);
+      continue;
+    }
+    if (seenKeys.has(key)) {
+      errors.push(`${optionLabel} 的元数据键 "${key}" 重复声明；${metricSourceSyntaxHint()}`);
+      continue;
+    }
+    seenKeys.add(key);
+    if (!value) {
+      errors.push(`${optionLabel} 的元数据 ${key} 不能为空；${metricSourceSyntaxHint()}`);
+      continue;
+    }
+    if (key === 'branchFilter') {
+      ref.branchFilter = value;
+    } else if (key === 'timeField') {
+      if (!METRIC_SOURCE_TIME_FIELD_PATTERN.test(value)) {
+        errors.push(`${optionLabel} 的 timeField "${value}" 非法：必须是列名标识符 [A-Za-z_][A-Za-z0-9_]*；${metricSourceSyntaxHint()}`);
+      } else {
+        ref.timeField = value;
+      }
+    } else if (key === 'drillableFields') {
+      const parsed = parseSourceDrillableFields(value, optionLabel);
+      if (parsed.errors.length > 0) errors.push(...parsed.errors);
+      else if (parsed.fields) ref.drillableFields = parsed.fields;
+    }
+  }
+  if (errors.length > 0) return { errors };
+  return { ref, errors: [] };
+}
+
+/** 解析 2.2「来源表」单元格：单表 db.table / db.table{opts}（SINGLE）或 UNION_ALL/UNION_DISTINCT/FULL_OUTER(...)。 */
+export function validateMetricSourceTable(raw: unknown): MetricSourceParseResult {
+  const text = cleanRefText(raw);
+  if (!text) return { errors: [] };
+  const fnMatch = /^([A-Za-z][A-Za-z0-9_]*)\s*\(([\s\S]*)\)$/.exec(text);
+  if (fnMatch) {
+    const fn = fnMatch[1]!.toUpperCase();
+    const combine = METRIC_SOURCE_COMBINE_FUNCTIONS[fn];
+    if (!combine) {
+      return {
+        errors: [`来源表多来源组合 ${fnMatch[1]} 非法：只允许 UNION_ALL / UNION_DISTINCT / FULL_OUTER，示例 ${METRIC_SOURCE_TABLE_EXAMPLE}（带元数据示例 ${METRIC_SOURCE_TABLE_METADATA_EXAMPLE}）`],
+      };
+    }
+    const split = splitTopLevelSourceText(fnMatch[2]!, ',，');
+    if (split.error) {
+      return {
+        errors: [`来源表 ${text} 参数切分失败（${split.error}）；${metricSourceSyntaxHint(combine)}`],
+      };
+    }
+    const tokens = split.parts.map(token => token.trim());
+    if (tokens.every(token => !token)) {
+      return { errors: [`来源表 ${text} 至少需要 2 个「库.表」全限定来源表；${metricSourceSyntaxHint(combine)}`] };
+    }
+    const errors: string[] = [];
+    const seen = new Set<string>();
+    const sources: MetricSourceRef[] = [];
+    for (const token of tokens) {
+      if (!token) {
+        errors.push(`来源表 ${text} 的 ${combine} 存在空来源表条目；${metricSourceSyntaxHint(combine)}`);
+        continue;
+      }
+      const parsed = parseMetricSourceRefToken(token, `来源表 ${combine} 的`);
+      if (parsed.errors.length > 0) {
+        errors.push(...parsed.errors);
+        continue;
+      }
+      const ref = parsed.ref!;
+      const duplicateKey = ref.table.toLowerCase();
+      if (seen.has(duplicateKey)) {
+        errors.push(`来源表 ${text} 存在重复来源表 ${ref.table}（至少 2 个不同「库.表」全限定且不重复，如 ${METRIC_SOURCE_TABLE_EXAMPLE}；带元数据示例 ${METRIC_SOURCE_TABLE_METADATA_EXAMPLE}）`);
+        continue;
+      }
+      seen.add(duplicateKey);
+      sources.push(ref);
+    }
+    if (tokens.length < 2) {
+      errors.push(`来源表 ${text} 至少需要 2 个「库.表」全限定来源表；${metricSourceSyntaxHint(combine)}`);
+    }
+    if (errors.length > 0) return { errors };
+    return { spec: { combine, sources }, errors: [] };
+  }
+  const parsedSingle = parseMetricSourceRefToken(text, '来源表');
+  if (parsedSingle.errors.length > 0) return { errors: parsedSingle.errors };
+  return { spec: { combine: 'SINGLE', sources: [parsedSingle.ref!] }, errors: [] };
+}
+
+/** 解析模型字段 fields.sourceSpec（JSON 字符串或对象）。 */
+export function parseMetricSourceSpecField(raw: unknown): MetricSourceParseResult {
+  if (raw === undefined || raw === null) return { errors: [] };
+  if (typeof raw === 'string' && !raw.trim()) return { errors: [] };
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw) as unknown;
+    } catch {
+      return {
+        errors: [`sourceSpec 不是合法 JSON 对象，示例 {"combine":"UNION_ALL","sources":[{"table":"db.t1"},{"table":"db.t2"}]}`],
+      };
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { errors: ['sourceSpec 必须是对象 {combine, sources}（sources 元素为 {table, branchFilter?, timeField?, drillableFields?}）'] };
+  }
+  const record = value as Record<string, unknown>;
+  const unknownTopKeys = Object.keys(record).filter(key => key !== 'combine' && key !== 'sources');
+  if (unknownTopKeys.length > 0) {
+    return { errors: [`sourceSpec 包含未知键 ${unknownTopKeys.join('、')}：只允许 combine / sources；${metricSourceSyntaxHint()}`] };
+  }
+  const combineRaw = String(record.combine ?? '').trim().toUpperCase();
+  if (!(METRIC_SOURCE_COMBINES as readonly string[]).includes(combineRaw)) {
+    return { errors: [`sourceSpec.combine=${combineRaw || '<空>'} 非法（只允许 ${METRIC_SOURCE_COMBINES.join(' / ')}）`] };
+  }
+  const combine = combineRaw as MetricSourceCombine;
+  const rawSources = record.sources;
+  if (!Array.isArray(rawSources) || rawSources.length === 0) {
+    return { errors: ['sourceSpec.sources 必须是非空数组（元素为 {table}，table 写规范「库.表」）'] };
+  }
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  const sources: MetricSourceRef[] = [];
+  for (const [index, item] of rawSources.entries()) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      errors.push(`sourceSpec.sources[${index}] 必须是对象 {table, branchFilter?, timeField?, drillableFields?}；${metricSourceSyntaxHint()}`);
+      continue;
+    }
+    const row = item as Record<string, unknown>;
+    const unknownKeys = Object.keys(row).filter(key => !['table', ...METRIC_SOURCE_REFERENCE_KEYS].includes(key));
+    if (unknownKeys.length > 0) {
+      errors.push(`sourceSpec.sources[${index}] 包含未知键 ${unknownKeys.join('、')}：只允许 table / branchFilter / timeField / drillableFields；${metricSourceSyntaxHint()}`);
+      continue;
+    }
+    const table = cleanRefText(row.table);
+    if (!isCanonicalTableReference(table)) {
+      errors.push(`sourceSpec.sources[${index}].table="${table || '<空>'}" 必须是规范「库.表」（真实数据库名）；${metricSourceSyntaxHint()}`);
+      continue;
+    }
+    const duplicateKey = table.toLowerCase();
+    if (seen.has(duplicateKey)) {
+      errors.push(`sourceSpec.sources 存在重复来源表 ${table}；${metricSourceSyntaxHint()}`);
+      continue;
+    }
+    seen.add(duplicateKey);
+    const ref: MetricSourceRef = { table };
+    if (row.branchFilter !== undefined) {
+      if (typeof row.branchFilter !== 'string' || !row.branchFilter.trim()) {
+        errors.push(`sourceSpec.sources[${index}].branchFilter 必须是非空原始过滤表达式文本；${metricSourceSyntaxHint()}`);
+      } else {
+        ref.branchFilter = row.branchFilter.trim();
+      }
+    }
+    if (row.timeField !== undefined) {
+      if (typeof row.timeField !== 'string' || !METRIC_SOURCE_TIME_FIELD_PATTERN.test(row.timeField.trim())) {
+        errors.push(`sourceSpec.sources[${index}].timeField 必须是列名标识符 [A-Za-z_][A-Za-z0-9_]*；${metricSourceSyntaxHint()}`);
+      } else {
+        ref.timeField = row.timeField.trim();
+      }
+    }
+    if (row.drillableFields !== undefined) {
+      if (!Array.isArray(row.drillableFields) || row.drillableFields.length === 0
+        || row.drillableFields.some(field => typeof field !== 'string' || !field.trim())) {
+        errors.push(`sourceSpec.sources[${index}].drillableFields 必须是非空字符串数组（每项为「db.table.column」三段式）；${metricSourceSyntaxHint()}`);
+      } else {
+        const fields: string[] = [];
+        for (const rawField of row.drillableFields) {
+          const field = String(rawField).trim();
+          if (!isThreePartFieldReference(field)) {
+            errors.push(`sourceSpec.sources[${index}].drillableFields 元素 "${field}" 必须是「库.表.列」三段式全限定字段；${metricSourceSyntaxHint()}`);
+            continue;
+          }
+          if (!fields.includes(field)) fields.push(field);
+        }
+        if (fields.length > 0) ref.drillableFields = fields;
+      }
+    }
+    sources.push(ref);
+  }
+  if (errors.length > 0) return { errors };
+  if (combine !== 'SINGLE' && sources.length < 2) {
+    errors.push(`sourceSpec.combine=${combine} 至少需要 2 个来源表，示例 ${combine}(db.t1, db.t2)`);
+  }
+  if (combine === 'SINGLE' && sources.length > 1) {
+    errors.push('sourceSpec.combine=SINGLE 只允许 1 个来源表；多来源请用 UNION_ALL / UNION_DISTINCT / FULL_OUTER');
+  }
+  if (errors.length > 0) return { errors };
+  return { spec: { combine, sources }, errors: [] };
+}
+
+export interface MetricSourceParseResult {
+  spec?: MetricSourceSpec;
+  errors: string[];
+}
+
+export interface MetricSourceResolution extends MetricSourceParseResult {
+  sourceTableErrors: string[];
+  sourceSpecErrors: string[];
+  consistencyErrors: string[];
+}
+
+function sameMetricSourceRef(left: MetricSourceRef, right: MetricSourceRef): boolean {
+  return left.table.toLowerCase() === right.table.toLowerCase()
+    && String(left.branchFilter ?? '') === String(right.branchFilter ?? '')
+    && String(left.timeField ?? '') === String(right.timeField ?? '')
+    && (left.drillableFields ?? []).join('|') === (right.drillableFields ?? []).join('|');
+}
+
+function sameMetricSourceSpec(left: MetricSourceSpec, right: MetricSourceSpec): boolean {
+  if (left.combine !== right.combine) return false;
+  if (left.sources.length !== right.sources.length) return false;
+  return left.sources.every((ref, index) => sameMetricSourceRef(ref, right.sources[index]!));
+}
+
+/** 合并解析 fields.sourceTable 与 fields.sourceSpec，并做一致性校验（含 branchFilter/timeField/drillableFields）。 */
+export function resolveMetricSourceSpec(fields: Record<string, string> | undefined): MetricSourceResolution {
+  const source = fields ?? {};
+  const tableRaw = String(source.sourceTable ?? source.source ?? '').trim();
+  const specRaw = source.sourceSpec;
+  const tableResult = validateMetricSourceTable(tableRaw);
+  const specResult = parseMetricSourceSpecField(specRaw);
+  const consistencyErrors: string[] = [];
+  if (tableResult.spec && specResult.spec && !sameMetricSourceSpec(tableResult.spec, specResult.spec)) {
+    consistencyErrors.push(
+      `fields.sourceTable 与 fields.sourceSpec 不一致：sourceTable=${tableRaw}，sourceSpec=${formatMetricSourceTable(specResult.spec)}`,
+    );
+  }
+  const spec = specResult.spec ?? tableResult.spec;
+  return {
+    ...(spec ? { spec } : {}),
+    sourceTableErrors: tableResult.errors,
+    sourceSpecErrors: specResult.errors,
+    consistencyErrors,
+    errors: [...tableResult.errors, ...specResult.errors, ...consistencyErrors],
+  };
+}
+
+/** 渲染单个来源表条目（含可选的 branchFilter / timeField / drillableFields 元数据，键序固定保证往返稳定）。 */
+export function formatMetricSourceRef(ref: MetricSourceRef): string {
+  const options: string[] = [];
+  if (ref.timeField) options.push(`timeField=${ref.timeField}`);
+  if (ref.branchFilter) options.push(`branchFilter=${ref.branchFilter}`);
+  if (ref.drillableFields?.length) options.push(`drillableFields=${ref.drillableFields.join('|')}`);
+  return options.length > 0 ? `${ref.table}{${options.join(';')}}` : ref.table;
+}
+
+/** 渲染 2.2「来源表」单元格：单表输出 db.table[opts]，多来源输出 COMBINE(db.t1[opts], db.t2[opts])。 */
+export function formatMetricSourceTable(spec: MetricSourceSpec | undefined): string {
+  if (!spec || spec.sources.length === 0) return '';
+  if (spec.combine === 'SINGLE') return formatMetricSourceRef(spec.sources[0]!);
+  return `${spec.combine}(${spec.sources.map(formatMetricSourceRef).join(', ')})`;
+}
+
+/** 指标是否使用多来源组合（非 SINGLE 或多于一张表）。 */
+export function isMultiSourceMetricSpec(spec: MetricSourceSpec | undefined): boolean {
+  return Boolean(spec && (spec.combine !== 'SINGLE' || spec.sources.length > 1));
+}
+
+/** 派生方式归一：空串返回空（默认 SINGLE_AGG），非法值返回空串由校验报错。 */
+export function normalizeMetricDerivation(raw: unknown): MetricDerivation | '' {
+  const text = String(raw ?? '').trim().toUpperCase();
+  if (!text) return '';
+  return (METRIC_DERIVATIONS as readonly string[]).includes(text) ? text as MetricDerivation : '';
+}
+
+/** 解析窗口规格：仅允许 partitionBy / orderBy / frame 三键，orderBy 支持 col 或 col ASC/DESC，frame 以 ROWS|RANGE|GROUPS 开头，至少一项非空。 */
+export function parseMetricWindowSpecField(raw: unknown): { spec?: MetricWindowSpec; errors: string[] } {
+  if (raw === undefined || raw === null) return { errors: [] };
+  if (typeof raw === 'string' && !raw.trim()) return { errors: [] };
+  let value: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      value = JSON.parse(raw) as unknown;
+    } catch {
+      return { errors: [`窗口规格不是合法 JSON 对象，示例 ${METRIC_WINDOW_SPEC_EXAMPLE}`] };
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { errors: [`窗口规格必须是 JSON 对象（仅允许 partitionBy / orderBy / frame 三键），示例 ${METRIC_WINDOW_SPEC_EXAMPLE}`] };
+  }
+  const record = value as Record<string, unknown>;
+  const errors: string[] = [];
+  const unknownKeys = Object.keys(record).filter(key => !(METRIC_WINDOW_SPEC_KEYS as readonly string[]).includes(key));
+  if (unknownKeys.length > 0) {
+    errors.push(`窗口规格包含非法键 ${unknownKeys.join('、')}：仅允许 partitionBy / orderBy / frame 三键，示例 ${METRIC_WINDOW_SPEC_EXAMPLE}`);
+  }
+  const parseArray = (key: 'partitionBy' | 'orderBy', pattern: RegExp): string[] | undefined => {
+    const valueForKey = record[key];
+    if (valueForKey === undefined) return undefined;
+    if (!Array.isArray(valueForKey) || valueForKey.length === 0) {
+      errors.push(`窗口规格 ${key} 必须是非空字符串数组`);
+      return undefined;
+    }
+    const out: string[] = [];
+    for (const item of valueForKey) {
+      const text = typeof item === 'string' ? item.trim() : '';
+      if (!text) {
+        errors.push(`窗口规格 ${key} 元素必须是非空字符串`);
+        continue;
+      }
+      if (!pattern.test(text)) {
+        errors.push(key === 'orderBy'
+          ? `窗口规格 orderBy 元素 "${text}" 非法（只能是 col 或 col ASC/DESC，如 order_date DESC）`
+          : `窗口规格 partitionBy 元素 "${text}" 非法（只能是列名，如 customer_id）`);
+        continue;
+      }
+      if (!out.includes(text)) out.push(text);
+    }
+    return out;
+  };
+  const partitionBy = parseArray('partitionBy', WINDOW_FIELD_PATTERN);
+  const orderBy = parseArray('orderBy', WINDOW_ORDER_FIELD_PATTERN);
+  let frame: string | undefined;
+  if (record.frame !== undefined) {
+    const text = typeof record.frame === 'string' ? record.frame.trim() : '';
+    if (!text) {
+      errors.push('窗口规格 frame 必须是非空字符串');
+    } else if (!WINDOW_FRAME_PATTERN.test(text)) {
+      errors.push(`窗口规格 frame "${text}" 非法：必须以 ROWS / RANGE / GROUPS 开头，如 ROWS BETWEEN 6 PRECEDING AND CURRENT ROW`);
+    } else {
+      frame = text;
+    }
+  }
+  const hasAny = Boolean(partitionBy?.length || orderBy?.length || frame);
+  if (!hasAny) {
+    errors.push(`窗口规格 partitionBy / orderBy / frame 至少一项非空，示例 ${METRIC_WINDOW_SPEC_EXAMPLE}`);
+  }
+  if (errors.length > 0) return { errors };
+  return {
+    spec: {
+      ...(partitionBy?.length ? { partitionBy } : {}),
+      ...(orderBy?.length ? { orderBy } : {}),
+      ...(frame ? { frame } : {}),
+    },
+    errors: [],
+  };
+}
+
+export interface MetricDerivationResolution {
+  derivation: MetricDerivation;
+  rawInvalid?: string;
+  windowSpec?: MetricWindowSpec;
+  errors: string[];
+}
+
+/** 解析并校验 派生方式 + 窗口规格 的字段组合。 */
+export function resolveMetricDerivation(fields: Record<string, string> | undefined): MetricDerivationResolution {
+  const source = fields ?? {};
+  const rawDerivation = String(source.derivation ?? '').trim();
+  const normalized = normalizeMetricDerivation(rawDerivation);
+  const rawWindow = String(source.windowSpec ?? '').trim();
+  const windowResult = parseMetricWindowSpecField(source.windowSpec);
+  const errors: string[] = [];
+  let derivation: MetricDerivation = normalized || (rawWindow ? 'WINDOW' : 'SINGLE_AGG');
+  if (rawDerivation && !normalized) {
+    errors.push(`派生方式 "${rawDerivation}" 非法（只允许 SINGLE_AGG / WINDOW，留空默认 SINGLE_AGG）`);
+    derivation = 'SINGLE_AGG';
+  }
+  if (windowResult.errors.length > 0) errors.push(...windowResult.errors);
+  if (rawWindow && derivation !== 'WINDOW') {
+    errors.push('填写了窗口规格但派生方式不是 WINDOW：请将派生方式设为 WINDOW，或清空窗口规格');
+  }
+  if (normalized === 'WINDOW' && !rawWindow) {
+    errors.push(`派生方式=WINDOW 时必须填写窗口规格 JSON（仅允许 partitionBy / orderBy / frame 三键，示例 ${METRIC_WINDOW_SPEC_EXAMPLE}）`);
+  }
+  return {
+    derivation,
+    ...(rawDerivation && !normalized ? { rawInvalid: rawDerivation } : {}),
+    ...(windowResult.spec ? { windowSpec: windowResult.spec } : {}),
+    errors,
+  };
+}
+
+/** 渲染窗口规格 JSON（规范键序 partitionBy → orderBy → frame，紧凑格式）。 */
+export function formatMetricWindowSpec(spec: MetricWindowSpec | undefined): string {
+  if (!spec) return '';
+  const out: Record<string, unknown> = {};
+  if (spec.partitionBy?.length) out.partitionBy = spec.partitionBy;
+  if (spec.orderBy?.length) out.orderBy = spec.orderBy;
+  if (spec.frame) out.frame = spec.frame;
+  return Object.keys(out).length > 0 ? JSON.stringify(out) : '';
+}
+
+/** 窗口规格列引用（去 ASC/DESC 与表前缀），供 preflight 做来源字段关联校验。 */
+export function metricWindowSpecColumns(spec: MetricWindowSpec | undefined): string[] {
+  if (!spec) return [];
+  const out: string[] = [];
+  const push = (raw: string) => {
+    const column = raw.trim()
+      .replace(/\s+(?:ASC|DESC)$/i, '')
+      .replace(/^.*\./, '')
+      .replace(/^`|`$/g, '')
+      .toLowerCase();
+    if (column && !out.includes(column)) out.push(column);
+  };
+  for (const item of spec.partitionBy ?? []) push(item);
+  for (const item of spec.orderBy ?? []) push(item);
+  return out;
+}
+
+/** 指标是否使用窗口派生（derivation=WINDOW 或填写了窗口规格）。 */
+export function metricIndicatorUsesWindowDerivation(fields: Record<string, string> | undefined): boolean {
+  const source = fields ?? {};
+  return normalizeMetricDerivation(source.derivation) === 'WINDOW' || Boolean(String(source.windowSpec ?? '').trim());
+}
+
+/** 指标是否需要 2.2 的 18 列扩展投影（多来源 sourceSpec 或窗口派生）。 */
+export function metricIndicatorUsesExtendedColumns(item: DesignDocItem): boolean {
+  const fields = item.fields ?? {};
+  const resolution = resolveMetricSourceSpec(fields);
+  if (isMultiSourceMetricSpec(resolution.spec)) return true;
+  if (!resolution.spec && Boolean(String(fields.sourceSpec ?? '').trim())) return true;
+  const rawTable = String(fields.sourceTable ?? fields.source ?? '').trim();
+  if (/^(?:UNION_ALL|UNION_DISTINCT|FULL_OUTER)\s*\(/i.test(rawTable)) return true;
+  return metricIndicatorUsesWindowDerivation(fields);
+}
+
 export function normalizeAliasTerm(raw: unknown): string {
   return String(raw ?? '').normalize('NFKC').trim().toLowerCase();
 }
@@ -797,7 +1396,7 @@ export function parseMetricTimeBindingFields(
   const text = (key: string): string => String(source[key] ?? '').trim();
   const issues: MetricTimeBindingParseResult['issues'] = [];
   const add = (code: string, message: string, severity: 'error' | 'warning' = 'error') => {
-    issues.push({ code, severity, message });
+    issues.push({ code, ...issueBackendCodeFields(code), severity, message });
   };
   const rawBinding = text('timeBinding');
   if (rawBinding) {
@@ -993,6 +1592,11 @@ export function formatMetricTimeBinding(
   ].join(', ');
 }
 
+function issueBackendCodeFields(code: string): { backendCode?: string } {
+  const backendCode = backendCodeForLocalIssue(code);
+  return backendCode ? { backendCode } : {};
+}
+
 function codePointLength(value: string): number {
   return [...value].length;
 }
@@ -1033,7 +1637,7 @@ export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignS
     const key = `${severity}|${code}|${itemRef}|${message}`;
     if (seen.has(key)) return;
     seen.add(key);
-    issues.push({ code, itemType: 'indicators', itemRef, severity, message });
+    issues.push({ code, ...issueBackendCodeFields(code), itemType: 'indicators', itemRef, severity, message });
   };
   const layerIndex = buildTableLayerIndex(model);
   const tableMappings = model.design?.tableMappings ?? [];
@@ -1089,21 +1693,41 @@ export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignS
     }
 
     const sourceTable = text('sourceTable');
-    if (!sourceTable) {
+    const sourceSpecRaw = text('sourceSpec');
+    const sourceResolution = resolveMetricSourceSpec(fields);
+    if (!sourceTable && !sourceSpecRaw) {
       add('error', 'metric-source-table-missing', code,
-        `指标 ${code} 缺少来源表 fields.sourceTable（必填，格式 库.表，只写主来源表一张）`);
-    } else if (!isCanonicalTableReference(sourceTable)) {
-      add('error', 'metric-source-table-invalid', code,
-        `指标 ${code} 的 fields.sourceTable="${sourceTable}" 必须是规范「库.表」（真实数据库名，如 olist_dwd.dwd_olist_order_fact_d）`);
+        `指标 ${code} 缺少来源表 fields.sourceTable（必填，格式 库.表[opts]；多来源写 ${METRIC_SOURCE_TABLE_EXAMPLE}，带元数据示例 ${METRIC_SOURCE_TABLE_METADATA_EXAMPLE}，或填 fields.sourceSpec）`);
+    }
+    for (const message of sourceResolution.sourceTableErrors) {
+      add('error', 'metric-source-table-invalid', code, `指标 ${code} 的 ${message}`);
+    }
+    for (const message of sourceResolution.sourceSpecErrors) {
+      add('error', 'metric-source-spec-invalid', code, `指标 ${code} 的 ${message}`);
+    }
+    for (const message of sourceResolution.consistencyErrors) {
+      add('error', 'metric-source-table-invalid', code, `指标 ${code} 的 ${message}`);
+    }
+    const sourceTables = sourceResolution.spec?.sources.map(ref => ref.table)
+      ?? (sourceTable ? [sourceTable] : []);
+
+    // 派生方式与窗口规格：SINGLE_AGG（留空默认）或 WINDOW + 三键窗口规格 JSON。
+    const derivationResolution = resolveMetricDerivation(fields);
+    for (const message of derivationResolution.errors) {
+      const errorCode = message.startsWith('派生方式 "') ? 'metric-derivation-invalid' : 'metric-window-spec-invalid';
+      add('error', errorCode, code, `指标 ${code} 的 ${message}`);
     }
 
     // 目标表条件必填：来源表为 ods/dwd 时必填且至少一个目标表属于 dws/ads；来源表为 dws/ads/dim 时可选但填写须为 dws/ads。
-    const sourceLayer = sourceTable ? resolveTableLayer(sourceTable, layerIndex) : '';
+    const sourceLayers = sourceTables
+      .map(table => resolveTableLayer(table, layerIndex))
+      .filter(Boolean);
+    const sourceLayerLabel = sourceLayers.join('/') || '未知';
     const targets = parseDesignCellList(fields.targetTable ?? fields.targetTables);
-    const sourceNeedsTarget = sourceLayer === 'ods' || sourceLayer === 'dwd';
+    const sourceNeedsTarget = sourceLayers.some(layer => layer === 'ods' || layer === 'dwd');
     if (sourceNeedsTarget && targets.length === 0) {
       add('error', 'METRIC_TARGET_TABLE_REQUIRED', code,
-        `指标 ${code} 的来源表 ${sourceTable} 属于 ${sourceLayer} 层：目标表必填且至少一个目标表属于 dws/ads 层`);
+        `指标 ${code} 的来源表 ${sourceTable || formatMetricSourceTable(sourceResolution.spec)} 属于 ${sourceLayerLabel} 层：目标表必填且至少一个目标表属于 dws/ads 层`);
     }
     const targetLayers: string[] = [];
     for (const target of targets) {
@@ -1129,7 +1753,7 @@ export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignS
     }
     if (sourceNeedsTarget && targets.length > 0 && !targetLayers.some(layer => layer === 'dws' || layer === 'ads')) {
       add('error', 'METRIC_TARGET_TABLE_REQUIRED', code,
-        `指标 ${code} 的来源表 ${sourceTable} 属于 ${sourceLayer} 层：至少一个目标表必须属于 dws/ads 层`);
+        `指标 ${code} 的来源表 ${sourceTable || formatMetricSourceTable(sourceResolution.spec)} 属于 ${sourceLayerLabel} 层：至少一个目标表必须属于 dws/ads 层`);
     }
 
     // 可下钻维度：2.2 列或 @metric-drillable 至少一处非空；文档模型内对应 indicator.fields.sliceableBy / metricDrills。
@@ -1286,7 +1910,7 @@ export function aliasSpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue
   for (const indicator of activeIndicators) {
     const code = indicator.code;
     const add = (issueCode: string, message: string, severity: 'error' | 'warning' = 'error') => {
-      issues.push({ code: issueCode, itemType: 'indicators', itemRef: code, severity, message });
+      issues.push({ code: issueCode, ...issueBackendCodeFields(issueCode), itemType: 'indicators', itemRef: code, severity, message });
     };
     if (String(indicator.fields?.alias ?? '').trim()) {
       add('metric-alias-invalid', `指标 ${code} 不得使用旧键 alias/relations.aliases，请改用 fields.aliases 字符串数组`);
@@ -1326,7 +1950,7 @@ export function fieldAliasSpecIssues(model: DesignDocModel): WarehouseDesignSpec
     const rawField = String(entry.field ?? '').trim();
     const ref = rawField || `#${index + 1}`;
     const add = (code: string, message: string, severity: 'error' | 'warning' = 'error') => {
-      issues.push({ code, itemType: 'fieldAliases', itemRef: ref, severity, message });
+      issues.push({ code, ...issueBackendCodeFields(code), itemType: 'fieldAliases', itemRef: ref, severity, message });
     };
     const canonicalField = toCanonicalSourceFieldId(rawField);
     if (!isDesignFieldReference(rawField)) {
@@ -1366,7 +1990,7 @@ export function fieldAliasSpecIssues(model: DesignDocModel): WarehouseDesignSpec
 export function valueDomainSpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
   const issues: WarehouseDesignSpecIssue[] = [];
   const add = (code: string, itemRef: string, message: string) => {
-    issues.push({ code, itemType: 'valueDomains', itemRef, severity: 'error', message });
+    issues.push({ code, ...issueBackendCodeFields(code), itemType: 'valueDomains', itemRef, severity: 'error', message });
   };
   const seenNames = new Map<string, string>();
   for (const [index, valueDomain] of (model.design?.valueDomains ?? []).entries()) {
@@ -1589,7 +2213,7 @@ export function isSliceableFieldReference(value: unknown): boolean {
 export function metricDrillSpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
   const issues: WarehouseDesignSpecIssue[] = [];
   const add = (code: string, itemRef: string, message: string, itemType = 'metricDrills') => {
-    issues.push({ code, itemType, itemRef, severity: 'error', message });
+    issues.push({ code, ...issueBackendCodeFields(code), itemType, itemRef, severity: 'error', message });
   };
   const activeIndicators = model.indicators.filter(item => item.changeStatus !== 'removed');
   const indicatorCodes = new Set(activeIndicators.map(item => item.code));
@@ -1655,7 +2279,7 @@ export function metricDrillSpecIssues(model: DesignDocModel): WarehouseDesignSpe
 export function fieldHierarchySpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
   const issues: WarehouseDesignSpecIssue[] = [];
   const add = (code: string, itemRef: string, message: string) => {
-    issues.push({ code, itemType: 'fieldHierarchies', itemRef, severity: 'error', message });
+    issues.push({ code, ...issueBackendCodeFields(code), itemType: 'fieldHierarchies', itemRef, severity: 'error', message });
   };
   const childParent = new Map<string, string>();
   for (const [index, hierarchy] of (model.design?.fieldHierarchies ?? []).entries()) {
@@ -1705,6 +2329,8 @@ export function fieldHierarchySpecIssues(model: DesignDocModel): WarehouseDesign
 
 export interface WarehouseDesignSpecIssue {
   code: string;
+  /** 对应的后端诊断码；本地 issue code 有映射时填充（见 diagnostic-codes.ts）。 */
+  backendCode?: string;
   itemType: string;
   itemRef: string;
   severity: 'error' | 'warning';
@@ -1729,7 +2355,7 @@ export function resolveQualityAcceptance(item: DesignDocItem, mapping?: Warehous
 export function designRuleColumnSpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
   const issues: WarehouseDesignSpecIssue[] = [];
   const push = (code: string, itemType: string, itemRef: string, message: string) => {
-    issues.push({ code, itemType, itemRef, severity: 'error', message });
+    issues.push({ code, ...issueBackendCodeFields(code), itemType, itemRef, severity: 'error', message });
   };
   const activeIndicators = model.indicators.filter(item => item.changeStatus !== 'removed');
   const indicatorCodes = new Set(activeIndicators.map(item => item.code));
@@ -1814,7 +2440,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     itemRef: string,
     message: string,
   ) => {
-    issues.push({ code, severity, itemType, itemRef, message });
+    issues.push({ code, ...issueBackendCodeFields(code), severity, itemType, itemRef, message });
   };
   // 分析需求与数仓设计名称一致性（名称是两部分的业务对齐键）：
   // 条目名称与 fields.name 在回写/解析时可能分别进入不同侧，必须一致。
@@ -2116,7 +2742,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
     if (!normalizeQualityRuleType(resolved.ruleTypeRaw)) {
       push(
         'error', 'invalid-quality-rule-type', 'qualityRules', rule.code,
-        `质检规则 ${rule.code} 的规则类型 "${resolved.ruleTypeRaw || '<空>'}" 不在封闭词表：NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY`,
+        `质检规则 ${rule.code} 的规则类型 "${resolved.ruleTypeRaw || '<空>'}" 不在封闭词表：NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY / VALUE_DOMAIN_CONFORM / UNIQUE_KEY / FOREIGN_KEY / REGEX_FORMAT`,
       );
     }
     if (!resolved.severityRaw || !/^P[0-2]$/.test(normalizeQualitySeverity(resolved.severityRaw))) {

@@ -1,10 +1,19 @@
 import { describe, test } from 'node:test';
 import * as assert from 'node:assert/strict';
 import {
+  BACKEND_TO_LOCAL_CODE,
   DESIGN_DOC_SCHEMA_VERSION,
+  LOCAL_TO_BACKEND_CODE,
+  backendCodeForLocalIssue,
   buildDesignDocProposalPlan,
   createDocumentFromDesignDocModel,
+  formatMetricSourceTable,
+  mapBackendDiagnosticsToLocalIssues,
+  parseMetricSourceSpecField,
   projectDesignDocModel,
+  resolveLocalIssueCode,
+  resolveMetricSourceSpec,
+  validateMetricSourceTable,
   warehouseDesignSpecIssues,
   type DesignDocItem,
   type DesignDocModel,
@@ -480,5 +489,242 @@ describe('回写计划（新规范）', () => {
       projectName: 'olist_project',
       ruleValidations: missingMetric,
     }), /E_SQL_RULE_VALIDATION_REQUIRED/);
+  });
+});
+
+describe('2.2 P2：多来源 sourceTable/sourceSpec 与窗口派生校验', () => {
+  const srcSpec = (sources: string[], combine = 'UNION_ALL') => JSON.stringify({
+    combine,
+    sources: sources.map(table => ({ table })),
+  });
+
+  test('多来源来源表语法合法；单表旧格式保持合法', () => {
+    for (const sourceTable of [
+      'UNION_ALL(olist_dwd.dwd_order, olist_dwd.dwd_refund)',
+      'UNION_DISTINCT(olist_dwd.dwd_order, olist_dwd.dwd_refund)',
+      'FULL_OUTER(olist_dwd.dwd_order, olist_dwd.dwd_refund)',
+      'olist_dwd.dwd_order',
+    ]) {
+      const codes = specCodes(model([metric({}, { sourceTable })]));
+      assert.ok(!codes.includes('metric-source-table-invalid'), `${sourceTable}: ${JSON.stringify(codes)}`);
+      assert.ok(!codes.includes('metric-source-table-missing'), sourceTable);
+    }
+  });
+
+  test('多来源来源表非法：少于 2 张/未知组合/非全限定/重复，错误信息给出示例', () => {
+    const cases = [
+      'UNION_ALL(olist_dwd.dwd_order)',
+      'UNION(olist_dwd.dwd_order, olist_dwd.dwd_refund)',
+      'UNION_ALL(olist_dwd.dwd_order, dwd_refund)',
+      'UNION_ALL(olist_dwd.dwd_order, olist_dwd.dwd_order)',
+    ];
+    for (const sourceTable of cases) {
+      const issues = warehouseDesignSpecIssues(model([metric({}, { sourceTable })]));
+      const issue = issues.find(item => item.code === 'metric-source-table-invalid');
+      assert.ok(issue, sourceTable);
+      assert.ok(issue!.message.includes('UNION_ALL(db.t1, db.t2)'), issue!.message);
+    }
+  });
+
+  test('fields.sourceSpec 可结构化表达多来源，且与 sourceTable 必须一致', () => {
+    const specOnly = metric({}, {
+      sourceTable: '',
+      sourceSpec: srcSpec(['olist_dwd.dwd_order', 'olist_dwd.dwd_refund']),
+    });
+    const specOnlyCodes = specCodes(model([specOnly]));
+    assert.ok(!specOnlyCodes.includes('metric-source-table-missing'), JSON.stringify(specOnlyCodes));
+    assert.ok(!specOnlyCodes.includes('metric-source-spec-invalid'));
+    assert.ok(!specOnlyCodes.includes('metric-source-table-invalid'));
+
+    const mismatch = metric({}, {
+      sourceTable: 'olist_dwd.dwd_order',
+      sourceSpec: srcSpec(['olist_dwd.dwd_order', 'olist_dwd.dwd_refund']),
+    });
+    const mismatchIssues = warehouseDesignSpecIssues(model([mismatch]));
+    assert.ok(mismatchIssues.some(item => item.code === 'metric-source-table-invalid' && item.message.includes('sourceSpec')));
+  });
+
+  test('sourceSpec JSON 非法/不合法组合被阻断', () => {
+    const badJson = metric({}, { sourceTable: '', sourceSpec: '{"combine":' });
+    assert.ok(specCodes(model([badJson])).includes('metric-source-spec-invalid'));
+    const badCombine = metric({}, { sourceTable: '', sourceSpec: srcSpec(['olist_dwd.dwd_order', 'olist_dwd.dwd_refund'], 'UNION') });
+    assert.ok(specCodes(model([badCombine])).includes('metric-source-spec-invalid'));
+    const singleTwo = metric({}, { sourceTable: '', sourceSpec: srcSpec(['olist_dwd.dwd_order', 'olist_dwd.dwd_refund'], 'SINGLE') });
+    assert.ok(specCodes(model([singleTwo])).includes('metric-source-spec-invalid'));
+  });
+
+  test('窗口派生：合法三键窗口规格通过；非法结构/JSON/键/orderBy/frame 均报 metric-window-spec-invalid 并给示例', () => {
+    const valid = metric({}, {
+      derivation: 'WINDOW',
+      windowSpec: JSON.stringify({
+        partitionBy: ['customer_id'],
+        orderBy: ['order_date DESC'],
+        frame: 'ROWS BETWEEN 6 PRECEDING AND CURRENT ROW',
+      }),
+    });
+    assert.ok(!specCodes(model([valid])).includes('metric-window-spec-invalid'));
+
+    const invalidSpecs = [
+      '{bad json',
+      '[]',
+      '{"partitionBy":["customer_id"],"orderBy":["order_date DESC"],"unknownKey":"x"}',
+      '{"orderBy":["order_date UP"]}',
+      '{"frame":"BETWEEN 6 PRECEDING AND CURRENT ROW"}',
+      '{}',
+      '{"partitionBy":[]}',
+    ];
+    for (const windowSpec of invalidSpecs) {
+      const issues = warehouseDesignSpecIssues(model([metric({}, { derivation: 'WINDOW', windowSpec })]));
+      const issue = issues.find(item => item.code === 'metric-window-spec-invalid');
+      assert.ok(issue, `${windowSpec}`);
+    }
+    const invalidExample = warehouseDesignSpecIssues(model([metric({}, { derivation: 'WINDOW', windowSpec: '{"frame":"BETWEEN 1 AND 2"}' })]))
+      .find(item => item.code === 'metric-window-spec-invalid');
+    assert.ok(invalidExample!.message.includes('ROWS BETWEEN 6 PRECEDING AND CURRENT ROW'), invalidExample!.message);
+  });
+
+  test('派生方式与窗口规格组合校验：WINDOW 缺少规格 / 非法派生方式 / SINGLE_AGG 带窗口规格', () => {
+    assert.ok(specCodes(model([metric({}, { derivation: 'WINDOW' })])).includes('metric-window-spec-invalid'));
+    assert.ok(specCodes(model([metric({}, { derivation: 'ROLLING' })])).includes('metric-derivation-invalid'));
+    assert.ok(specCodes(model([metric({}, {
+      derivation: 'SINGLE_AGG',
+      windowSpec: JSON.stringify({ partitionBy: ['customer_id'] }),
+    })])).includes('metric-window-spec-invalid'));
+    // 派生方式留空 + 窗口规格：隐含 WINDOW，合法
+    assert.ok(!specCodes(model([metric({}, {
+      windowSpec: JSON.stringify({ partitionBy: ['customer_id'] }),
+    })])).includes('metric-window-spec-invalid'));
+  });
+});
+
+describe('2.2 P2：来源表元数据子语法（branchFilter/timeField/drillableFields）', () => {
+  const metadataCell = "UNION_ALL(db.t1{timeField=order_date;branchFilter=status='paid,refunded';drillableFields=dim.city.city_code|dim.state.state_code}, db.t2)";
+
+  test('解析 → 格式化 → 再解析往返元数据不丢失，顶层逗号尊重引号/花括号/括号', () => {
+    const parsed = validateMetricSourceTable(metadataCell);
+    assert.deepEqual(parsed.errors, []);
+    assert.equal(parsed.spec!.combine, 'UNION_ALL');
+    assert.equal(parsed.spec!.sources[0]!.table, 'db.t1');
+    assert.equal(parsed.spec!.sources[0]!.timeField, 'order_date');
+    assert.equal(parsed.spec!.sources[0]!.branchFilter, "status='paid,refunded'");
+    assert.deepEqual(parsed.spec!.sources[0]!.drillableFields, ['dim.city.city_code', 'dim.state.state_code']);
+    assert.equal(parsed.spec!.sources[1]!.table, 'db.t2');
+
+    const formatted = formatMetricSourceTable(parsed.spec);
+    assert.equal(formatted, "UNION_ALL(db.t1{timeField=order_date;branchFilter=status='paid,refunded';drillableFields=dim.city.city_code|dim.state.state_code}, db.t2)");
+    const reparsed = validateMetricSourceTable(formatted);
+    assert.deepEqual(reparsed.errors, []);
+    assert.deepEqual(reparsed.spec, parsed.spec);
+  });
+
+  test('单来源 db.table{opts} 与含函数括号/引号的 branchFilter 解析格式化往返', () => {
+    const parsed = validateMetricSourceTable("olist_dwd.dwd_order{timeField=order_date;branchFilter=IF(status='paid',amount,0)>0;drillableFields=olist_dim.dim_customer.customer_state}");
+    assert.deepEqual(parsed.errors, []);
+    assert.equal(parsed.spec!.combine, 'SINGLE');
+    assert.equal(parsed.spec!.sources[0]!.branchFilter, "IF(status='paid',amount,0)>0");
+    const formatted = formatMetricSourceTable(parsed.spec);
+    assert.deepEqual(validateMetricSourceTable(formatted).spec, parsed.spec);
+  });
+
+  test('元数据空值/非法格式/未知键/重复键/空列表报错并附示例', () => {
+    const badCells = [
+      'db.t1{timeField=}',
+      'db.t1{timeField=order-date}',
+      'db.t1{unknownKey=1}',
+      'db.t1{timeField=order_date;timeField=pay_date}',
+      'db.t1{drillableFields=}',
+      'db.t1{drillableFields=city}',
+      'db.t1{branchFilter=}',
+      'db.t1{}',
+      'UNION_ALL(db.t1{branchFilter=}, db.t2)',
+      'UNION_ALL(db.t1, )',
+      'UNION_ALL(db.t1{timeField=order_date}, db.t1{timeField=pay_date})',
+    ];
+    for (const sourceTable of badCells) {
+      const parsed = validateMetricSourceTable(sourceTable);
+      assert.ok(parsed.errors.length > 0, sourceTable);
+      assert.ok(parsed.errors.join('；').includes("UNION_ALL(db.t1{timeField=order_date;branchFilter=status='paid';drillableFields=dim.city|dim.state}, db.t2)"), sourceTable);
+      const issues = warehouseDesignSpecIssues(model([metric({}, { sourceTable })]));
+      const issue = issues.find(item => item.code === 'metric-source-table-invalid');
+      assert.ok(issue, `${sourceTable}: ${JSON.stringify(issues.map(item => item.code))}`);
+      assert.equal(issue!.backendCode, 'DESIGN_METRIC_MISSING');
+    }
+  });
+
+  test('sourceSpec 元数据校验（timeField/drillableFields/未知键）与 sourceTable 单元格一致性', () => {
+    const spec = {
+      combine: 'UNION_ALL',
+      sources: [
+        {
+          table: 'olist_dwd.dwd_order',
+          timeField: 'order_date',
+          branchFilter: "status='paid'",
+          drillableFields: ['olist_dim.dim_customer.customer_state'],
+        },
+        { table: 'olist_dwd.dwd_refund' },
+      ],
+    };
+    const fields = { sourceTable: formatMetricSourceTable(spec as never), sourceSpec: JSON.stringify(spec) };
+    const consistent = resolveMetricSourceSpec(fields);
+    assert.deepEqual(consistent.consistencyErrors, []);
+    assert.deepEqual(consistent.spec, spec);
+
+    const mismatchCell = resolveMetricSourceSpec({
+      sourceTable: 'UNION_ALL(olist_dwd.dwd_order, olist_dwd.dwd_refund)',
+      sourceSpec: JSON.stringify(spec),
+    });
+    assert.equal(mismatchCell.consistencyErrors.length, 1);
+    assert.ok(mismatchCell.consistencyErrors[0]!.includes('sourceSpec'));
+
+    const mismatchMetadata = resolveMetricSourceSpec({
+      sourceTable: formatMetricSourceTable(spec as never).replace("timeField=order_date;", ''),
+      sourceSpec: JSON.stringify(spec),
+    });
+    assert.equal(mismatchMetadata.consistencyErrors.length, 1);
+    assert.ok(mismatchMetadata.consistencyErrors[0]!.includes('sourceSpec'));
+
+    for (const badSource of [
+      { table: 'db.t1', timeField: 'order-date' },
+      { table: 'db.t1', timeField: '' },
+      { table: 'db.t1', branchFilter: '' },
+      { table: 'db.t1', drillableFields: [] },
+      { table: 'db.t1', drillableFields: ['city'] },
+      { table: 'db.t1', unknownKey: 'x' },
+    ]) {
+      const parsed = parseMetricSourceSpecField(JSON.stringify({ combine: 'SINGLE', sources: [badSource] }));
+      assert.ok(parsed.errors.length > 0, JSON.stringify(badSource));
+      assert.ok(parsed.errors.join('；').includes("UNION_ALL(db.t1{timeField=order_date;branchFilter=status='paid';drillableFields=dim.city|dim.state}, db.t2)"), JSON.stringify(badSource));
+    }
+  });
+
+  test('design-spec issue 携带 backendCode；诊断码双向映射 helper 与转换函数可用', () => {
+    const sourceIssue = warehouseDesignSpecIssues(model([metric({}, { sourceTable: 'UNION_ALL(db.t1{unknown=1}, db.t2)' })]))
+      .find(item => item.code === 'metric-source-table-invalid');
+    assert.equal(sourceIssue?.backendCode, 'DESIGN_METRIC_MISSING');
+    const windowIssue = warehouseDesignSpecIssues(model([metric({}, { derivation: 'WINDOW' })]))
+      .find(item => item.code === 'metric-window-spec-invalid');
+    assert.equal(windowIssue?.backendCode, 'DESIGN_WINDOW_SPEC_INVALID');
+
+    assert.equal(LOCAL_TO_BACKEND_CODE['metric-source-table-invalid'], 'DESIGN_METRIC_MISSING');
+    assert.equal(LOCAL_TO_BACKEND_CODE['metric-window-spec-invalid'], 'DESIGN_WINDOW_SPEC_INVALID');
+    assert.equal(LOCAL_TO_BACKEND_CODE['metric-derivation-invalid'], 'DESIGN_WINDOW_SPEC_INVALID');
+    assert.equal(LOCAL_TO_BACKEND_CODE['design-column-mismatch'], 'DESIGN_COLUMN_MISMATCH');
+    assert.equal(LOCAL_TO_BACKEND_CODE['unresolved-source-table'], 'DEPENDENCY_MISSING_DDL');
+    assert.equal(LOCAL_TO_BACKEND_CODE['unresolved-time-event-field'], 'METRIC_TIME_FIELD_NOT_FOUND');
+    assert.equal(LOCAL_TO_BACKEND_CODE['unresolved-time-reference'], 'METRIC_TIME_FIELD_IS_PARTITION');
+    assert.equal(BACKEND_TO_LOCAL_CODE['DESIGN_METRIC_MISSING'], 'metric-source-table-invalid');
+    assert.equal(backendCodeForLocalIssue('metric-source-table-invalid'), 'DESIGN_METRIC_MISSING');
+    assert.equal(backendCodeForLocalIssue('not-a-local-code'), undefined);
+    assert.equal(resolveLocalIssueCode('DESIGN_WINDOW_SPEC_INVALID'), 'metric-window-spec-invalid');
+    assert.equal(resolveLocalIssueCode('UNKNOWN_BACKEND_CODE'), undefined);
+
+    const mapped = mapBackendDiagnosticsToLocalIssues([
+      { code: 'DESIGN_WINDOW_SPEC_INVALID', severity: 'error', message: '窗口规格非法' },
+      { code: 'UNKNOWN_BACKEND_CODE', severity: 'warning', message: '未知诊断' },
+    ]);
+    assert.deepEqual(mapped.map(item => [item.code, item.backendCode, item.severity]), [
+      ['metric-window-spec-invalid', 'DESIGN_WINDOW_SPEC_INVALID', 'error'],
+      ['UNKNOWN_BACKEND_CODE', 'UNKNOWN_BACKEND_CODE', 'warning'],
+    ]);
   });
 });

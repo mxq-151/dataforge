@@ -676,15 +676,18 @@ dw_batch_id
 
 > 与方案文档《数仓设计文档内容规范统一方案》及 `contracts/src/design-doc-model/design-spec.ts` 保持同源；2.2–2.7 每节只允许一张表，可选单元格未声明留空，禁止写「—」「-」「无」。
 
-### 9.1 2.2 指标定义（固定 16 列）
+### 9.1 2.2 指标定义（固定 16 列；可选扩展为 18 列）
 
 ```text
 指标编码 | 指标名称 | 指标别名 | 业务域/主题 | 业务定义 | 单位 | 统计粒度 | 来源表 | 目标表 | 可加性 | 指标方向 | 舍入精度 | 可下钻维度 | 下钻路径 | 负责人 | 备注
 ```
 
+> 可选扩展（18 列，与后端兼容）：仅当存在多来源 sourceSpec 或窗口派生指标时，在「备注」后追加 `派生方式 | 窗口规格` 两列；全部指标为单来源 `SINGLE_AGG` 时保持 16 列。
+
 - 指标编码 `^[a-z][a-z0-9_]*$`，与 ETL SQL `-- @metric:` 编码一致。
 - 业务定义必填，合并原「计算口径」要点（统计对象/业务边界/分子分母/过滤范围/时间窗口/单位/舍入），禁止写 SQL/字段级技术表达式；不再输出「计算口径」「逻辑表达式」「过滤谓词」「关联路径」「时间绑定」「查询语义」列。
-- 来源表只写主来源表一张「库.表」（真实数据库名，如 `olist_dwd.dwd_olist_order_fact_d`）；不要求列全部关联表，关联由 ETL SQL FROM/JOIN 与 `@metric` 表达式血缘表达。
+- 来源表单来源写主来源表一张「库.表」（真实数据库名，如 `olist_dwd.dwd_olist_order_fact_d`），可追加元数据 `db.table{branchFilter=非空原始过滤表达式;timeField=列名标识符;drillableFields=db.table.column|db.table.column}`；多来源指标写 `UNION_ALL(db.t1, db.t2)` / `UNION_DISTINCT(db.t1, db.t2)` / `FULL_OUTER(db.t1, db.t2)`（至少 2 个「库.表」全限定且不重复，条目以顶层逗号分隔并尊重 `{}` 与引号；每项可带 `{opts}`，键严格 `branchFilter` / `timeField` / `drillableFields`，空值/非法格式/未知键/重复键/空列表报 `metric-source-table-invalid`（映射 `DESIGN_METRIC_MISSING`），示例 `UNION_ALL(db.t1{timeField=order_date;branchFilter=status='paid';drillableFields=dim.city|dim.state}, db.t2)`）；模型字段 `fields.sourceSpec` 可同义表达 `{combine, sources:[{table, branchFilter?, timeField?, drillableFields?}]}`，且必须与 `fields.sourceTable` 单元格（含元数据）完全一致；单来源普通聚合不写 `sourceSpec` 以保持旧 payload 不变。`timeField`/`drillableFields` 由 preflight 结合来源表列清单校验存在性。
+- 窗口派生指标：`派生方式` 取 `SINGLE_AGG`（留空默认）或 `WINDOW`；`窗口规格` 为 JSON 对象字符串，仅允许 `partitionBy` / `orderBy` / `frame` 三键，`orderBy` 元素支持 `col` 或 `col ASC/DESC`，`frame` 须以 `ROWS|RANGE|GROUPS` 开头，至少一项非空；示例 `{"partitionBy":["customer_id"],"orderBy":["order_date DESC"],"frame":"ROWS BETWEEN 6 PRECEDING AND CURRENT ROW"}`；格式错误报 `DESIGN_WINDOW_SPEC_INVALID`。其他列数报 `DESIGN_COLUMN_MISMATCH`。
 - 目标表条件必填：来源表为 ods/dwd 层时必填且至少一个目标表属于 dws/ads 层；来源表为 dws/ads/dim 时可选，填写则须为 dws/ads 层；目标表须在 `tableMappings` 中声明并物化该指标。
 - 单位取自 `metricUnits` 词表（含本规范补入的 `期`、`分`）；统计粒度取 `订单商品行/订单/自然人客户/评价/支付/卖家`；可加性必填。
 - 可下钻维度写「库.表.列」列表，与 ETL SQL `-- @metric-drillable:` 至少一处非空；下钻路径为 JSON 数组，与 `-- @metric-drill-paths:` 一致；备注必填。
@@ -758,13 +761,14 @@ SELECT
 ```
 
 - ETL/DDL 文件头必须同时有独立的 `-- @entity: <db.table>` 与 `-- @layer: <layer>`；`@entity` 尾随括号 `（<layer>）` 会被扫描器丢弃，不能替代 `@layer`。
+- 多语句 ETL：单 ETL 文件允许多条 `INSERT OVERWRITE / INSERT INTO ... SELECT`（每条仍是单 SELECT）；`INSERT OVERWRITE` → write_mode=OVERWRITE，`INSERT INTO` → APPEND；同一目标表允许多条 APPEND，但多条 OVERWRITE 或 OVERWRITE/INSERT INTO 混用报 `DEPENDENCY_MULTIPLE_PRODUCERS`；多语句目标表必须落在 `@entity` 主目标表集合内，否则报 `ETL_ENTITY_TARGET_MISMATCH`；ETL 中禁止 DDL 与 `UPDATE`/`DELETE`/`MERGE`/`TRUNCATE` 写操作。
 - **「紧邻」的确定性定义（后端 `DefaultAnchorScanner`）**：列形式锚点（`@metric` 含其块内子锚点、`@metric-use`）的下一行必须是非空、非注释的 SELECT 输出项，且位于最终 SELECT（`paren depth = 0`，不得在 CTE/子查询内）。锚点行与输出项之间出现空行、`--` 注释、其他锚点或其他行，均报 `ANCHOR_PLACEMENT_INVALID`。列形式锚点放在文件头（首条 SQL 语句之前）同样报 `ANCHOR_PLACEMENT_INVALID`。
 - `@metric` 列形式必须紧邻最终 SELECT 输出项；其块内子锚点只能是紧跟 `@metric` 行的 `@metric-time` / `@metric-drillable` / `@metric-drill-paths`（不得在 `@metric` 前、不得空行隔开、不得移到 `INSERT` 前；孤立子锚点报 `ANCHOR_PLACEMENT_INVALID: 必须位于 @metric 锚点块内`），块内子锚点之后直接接输出项。每个 `@metric` 块必须带 `@metric-time` 且 6 键齐全。
 - 组件形式 `@metric: <metricCode> numerator=<col> denominator=<col>` 必须位于文件头，紧跟 `@metric-time`（及可选 `@metric-drillable`）；组件形式 `@metric-use: <metricCode> numerator=<col> denominator=<col>` 同置文件头。
 - `@metric-use` 列形式**不是** `@metric` 块成员：必须单独放在所绑定输出列的正上一行，不得插在 `@metric` 与其输出列之间，也不得与 `@metric` / `@metric-time` / `@metric-drillable` 堆叠在同一列上方。
 - **同列互斥**：已用 `@metric` 定义的输出列由直通投影自动继承物化，不得再写 `@metric-use column=<同一列>`（会触发重复绑定或位置错误）；`@metric-use` 仅用于把已在其他文件/列定义的指标显式绑定到本表输出列，`column` 必须等于该输出列别名且表达式须与指标定义等价（`METRIC_USE_EQUIVALENCE_UNPROVEN` 会拒绝绑定）。同一列只能有一条单列绑定。
 - `@metric-drillable` 字段为 `库.表.列`，与 2.2 可下钻维度一致且至少一处非空。
-- 旧 `-- @metric-binding:` 已标记 legacy，不再生成；静态 lint 会拒绝旧 `@rule`、旧 `@segment dq`、旧 `@metric-binding` 与 DDL 语句。
+- 旧 `-- @metric-binding:` 已标记 legacy，不再生成；静态 lint 会拒绝旧 `@rule`、旧 `@segment dq`、旧 `@metric-binding`、DDL 与 DML 写操作，并校验多语句 ETL 写模式（同目标多 OVERWRITE/混用报 `DEPENDENCY_MULTIPLE_PRODUCERS`，目标越出 `@entity` 报 `ETL_ENTITY_TARGET_MISMATCH`）。
 - 质检 SQL 锚点 `-- @quality: <ruleCode> type=<ruleType> target=<db.table> [fields=<col,...>] [metricRef=<metricCode>]` 必须在文件头（首个 SQL 语句之前），只允许 `type/target/fields/metricRef` 四键，`target` 必须为 `库.表` 且出现在 FROM/JOIN；质检 SQL 只读且必须带 `dt = '${dt}'` 过滤。
 
 常见 `ANCHOR_PLACEMENT_INVALID` 反例（均会被语料解析拒绝）：

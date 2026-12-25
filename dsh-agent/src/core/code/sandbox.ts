@@ -191,6 +191,13 @@ export function staticLint(content: string): SandboxIssue[] {
   let statementStart = 1
   let statementText = ""
   const checkStatement = (line: number, text: string): void => {
+    const trimmed = text.trim()
+    if (/^(?:UPDATE|DELETE|MERGE|TRUNCATE)\b/i.test(trimmed)) {
+      errors.push({
+        docLine: line,
+        message: "ETL/质检 SQL 禁止写操作：禁止 UPDATE/DELETE/MERGE/TRUNCATE；ETL 仅允许 INSERT OVERWRITE / INSERT INTO ... SELECT",
+      })
+    }
     if (/\bORDER\s+BY\b/i.test(text) && !/\bLIMIT\b/i.test(text)) {
       errors.push({
         docLine: line,
@@ -203,6 +210,9 @@ export function staticLint(content: string): SandboxIssue[] {
   let hasQualityAnchor = false
   let hasEntityAnchor = false
   let hasLayerAnchor = false
+  // 多语句 ETL：允许单文件多条 INSERT OVERWRITE / INSERT INTO ... SELECT；收集写入模式与目标用于校验。
+  const entityTargets = new Set<string>()
+  const insertStatements: Array<{ line: number; mode: "OVERWRITE" | "INTO"; target: string }> = []
   // 指标锚点位置协议（与后端 DefaultAnchorScanner 对齐）：
   // 列形式 @metric / @metric-use 必须紧邻最终 SELECT 输出项；块内子锚点必须紧跟 @metric 行。
   const isBlankOrSqlComment = (line: string | undefined): boolean => {
@@ -379,7 +389,12 @@ export function staticLint(content: string): SandboxIssue[] {
         errors.push({ docLine: i + 1, message: `@cleaning action=${options["action"]} 的 target 必须为 row` })
       }
     }
-    if (/^\s*--\s*@entity\s*:/i.test(raw)) hasEntityAnchor = true
+    if (/^\s*--\s*@entity\s*:/i.test(raw)) {
+      hasEntityAnchor = true
+      const entityRest = raw.replace(/^\s*--\s*@entity\s*:\s*/i, "").trim()
+      const entityToken = (entityRest.split(/[\s（(]/)[0] ?? "").replace(/[`"']/g, "").toLowerCase()
+      if (entityToken) entityTargets.add(entityToken)
+    }
     if (/^\s*--\s*@layer\s*:/i.test(raw)) hasLayerAnchor = true
     const codePart = stripLineComment(raw)
     if (/(?:^|;)\s*(?:CREATE(?:\s+OR\s+REPLACE)?|ALTER|DROP)\s+(?:EXTERNAL\s+)?(?:TABLE|DATABASE|SCHEMA)\b/i.test(codePart)) {
@@ -388,12 +403,12 @@ export function staticLint(content: string): SandboxIssue[] {
         message: "code-agent 不生成 DDL：禁止 CREATE/ALTER/DROP TABLE/DATABASE/SCHEMA 语句",
       })
     }
-    if (/\bSELECT\s+(?:DISTINCT\s+)?\*/i.test(codePart) || /\b[A-Za-z_]\w*\.\*/i.test(codePart)) {
-      errors.push({
-        docLine: i + 1,
-        message: "禁止 SELECT * / t.*：必须显式列出输出列并与目标表结构一致",
-      })
+    for (const match of codePart.matchAll(/\bINSERT\s+(OVERWRITE|INTO)\s+(?:TABLE\s+)?([A-Za-z_`][A-Za-z0-9_.$`]*)/gi)) {
+      const mode = (match[1] ?? "").toUpperCase() === "OVERWRITE" ? "OVERWRITE" : "INTO"
+      const target = (match[2] ?? "").replace(/[`"']/g, "")
+      if (target) insertStatements.push({ line: i + 1, mode, target })
     }
+    // SELECT * / t.* 由后端按 DDL 业务列顺序展开，不再静态禁止；列顺序/列名仍由语料解析校验。
     // 语句切分（用于 ORDER BY 无 LIMIT 检查）
     if (!statementText.trim() && codePart.trim()) statementStart = i + 1
     statementText += `${codePart}\n`
@@ -436,6 +451,49 @@ export function staticLint(content: string): SandboxIssue[] {
   }
   if (hasEntityAnchor && !hasLayerAnchor) {
     errors.push({ message: "ETL 文件头缺少独立 -- @layer: <ods|dim|dwd|dws|ads|dqc|tmp> 锚点（@entity 尾随括号（<layer>）会被扫描器丢弃，不能替代 @layer）" })
+  }
+  // 多语句 ETL 写模式校验（对齐后端）：INSERT OVERWRITE→OVERWRITE，INSERT INTO→APPEND；
+  // 同目标多 APPEND 允许；多条 OVERWRITE 或 OVERWRITE/APPEND 混用报 DEPENDENCY_MULTIPLE_PRODUCERS；
+  // 多语句目标须在 @entity 主目标表集合内，否则报 ETL_ENTITY_TARGET_MISMATCH。
+  const tableRefKey = (value: string): string => value.trim().replace(/[`"']/g, "").toLowerCase()
+  const sameTargetTable = (left: string, right: string): boolean => {
+    if (left === right) return true
+    const bare = (value: string): string => (value.includes(".") ? value.slice(value.lastIndexOf(".") + 1) : value)
+    return bare(left) === bare(right)
+  }
+  const insertTargets = new Map<string, { target: string; overwriteLines: number[]; appendLines: number[] }>()
+  for (const insert of insertStatements) {
+    const key = tableRefKey(insert.target)
+    if (!key) continue
+    const entry = insertTargets.get(key) ?? { target: insert.target, overwriteLines: [], appendLines: [] }
+    if (insert.mode === "OVERWRITE") entry.overwriteLines.push(insert.line)
+    else entry.appendLines.push(insert.line)
+    insertTargets.set(key, entry)
+  }
+  for (const entry of insertTargets.values()) {
+    if (entry.overwriteLines.length > 1) {
+      errors.push({
+        docLine: entry.overwriteLines[1],
+        message: `DEPENDENCY_MULTIPLE_PRODUCERS: 同一目标表 ${entry.target} 存在多条 INSERT OVERWRITE（第 ${entry.overwriteLines.join("、")} 行）；同目标允许多条 INSERT INTO（APPEND），但多条 OVERWRITE 或 OVERWRITE/INSERT INTO 混用会被拒绝`,
+      })
+    } else if (entry.overwriteLines.length === 1 && entry.appendLines.length > 0) {
+      errors.push({
+        docLine: entry.appendLines[0],
+        message: `DEPENDENCY_MULTIPLE_PRODUCERS: 同一目标表 ${entry.target} 混用 INSERT OVERWRITE（第 ${entry.overwriteLines[0]} 行）与 INSERT INTO（第 ${entry.appendLines.join("、")} 行）；同目标只允许多条 INSERT INTO（APPEND）`,
+      })
+    }
+  }
+  if (insertStatements.length > 1 && entityTargets.size > 0) {
+    for (const insert of insertStatements) {
+      const key = tableRefKey(insert.target)
+      if (!key) continue
+      const matched = [...entityTargets].some(entity => sameTargetTable(entity, key))
+      if (matched) continue
+      errors.push({
+        docLine: insert.line,
+        message: `ETL_ENTITY_TARGET_MISMATCH: 多语句 ETL 目标表 ${insert.target} 不在 @entity 主目标表集合（${[...entityTargets].join("、")}）内`,
+      })
+    }
   }
   if (inSingle) errors.push({ message: "存在未闭合的单引号字符串" })
   if (parenDepth > 0) errors.push({ docLine: parenStartLine, message: `括号未闭合（起点行 ${parenStartLine}，嵌套差 ${parenDepth}）` })
