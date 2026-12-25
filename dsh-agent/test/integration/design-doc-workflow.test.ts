@@ -426,6 +426,29 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(after.model?.qualityRules.find(item => item.code === "Q_TOP_LEVEL")?.fields.type).toBe("NOT_NULL")
   })
 
+  it("validate/finalize 返回摘要，不回传整份 model/document（控制 token 体积）", async () => {
+    const docPath = await scaffold()
+    const upserted = await host.call("docs_designDoc", {
+      operation: "upsert", docPath,
+      changes: [
+        { collection: "indicators", items: [metric] },
+        { collection: "cleaningRules", items: [cleaning] },
+        { collection: "qualityRules", items: [quality] },
+      ],
+    }, agent) as { data?: { ok: boolean } }
+    expect(upserted.data?.ok).toBe(true)
+
+    const validated = await host.call("docs_designDoc", { operation: "validate", docPath }, agent) as {
+      data?: { ok: boolean; model?: unknown; document?: unknown; counts?: Record<string, number>; preflight?: unknown }
+    }
+    expect(validated.data?.ok).toBe(true)
+    expect(validated.data?.model).toBeUndefined()
+    expect(validated.data?.document).toBeUndefined()
+    expect(validated.data?.counts).toMatchObject({ indicators: 1, cleaningRules: 1, qualityRules: 1 })
+    expect(validated.data?.preflight).toBeDefined()
+    expect(JSON.stringify(validated).length).toBeLessThan(20000)
+  })
+
   it("旧 9 章文档在设计轮自动升级为单文档两部分", async () => {
     const docPath = "docs/LEGACY9/LEGACY9_数仓设计.md"
     const absolute = path.join(root, docPath)

@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
+  DATAFORGE_DISABLED_NATIVE_TOOL_PLUGINS,
   DATAFORGE_DSH_PLUGIN_IDS,
   buildDshPlan,
   ensureDshProfile,
@@ -63,6 +64,13 @@ test('ensureDshProfile：复制全部插件并生成存在的 file:// 入口', (
     });
     const patch = fs.readFileSync(patchPath, 'utf8');
     assert.match(patch, /id: acp[\s\S]*model: deepseek-flash[\s\S]*reasoningEffort: high/);
+    // 原生工具目录裁剪：所有无用原生工具插件行被禁用（降低每步 tools schema 固定 token）。
+    for (const rowId of DATAFORGE_DISABLED_NATIVE_TOOL_PLUGINS) {
+      assert.match(patch, new RegExp(`- id: ${rowId}\\n  disabled: true`), `${rowId} 应被禁用`);
+    }
+    for (const rowId of ['tool-bash', 'tool-pwsh', 'tool-jobs', 'tool-fs', 'tool-fs-search', 'tool-workflow', 'tool-web', 'tool-subagent', 'tool-subagent-fork']) {
+      assert.ok((DATAFORGE_DISABLED_NATIVE_TOOL_PLUGINS as readonly string[]).includes(rowId), `${rowId} 应在裁剪清单中`);
+    }
     for (const id of DATAFORGE_DSH_PLUGIN_IDS) {
       const mounted = path.join(profileDir, 'plugins', id, 'index.mjs');
       assert.ok(fs.existsSync(mounted), `${id} 应被复制`);

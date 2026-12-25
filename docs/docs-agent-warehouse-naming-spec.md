@@ -593,7 +593,7 @@ customer / user / buyer（同一客户实体只能选 customer；buyer 仅表角
 | 规范对象 | docs-agent 落点 | 校验 / 门禁 |
 |---|---|---|
 | 库名 | `tableMappings[].database`、`sources`、`cleaningMappings.sourceTable`、2.2 `sourceTable`/`targetTable`、2.5 `引用表` | 必须是真实库名（如 `olist_dws`），禁止层编码；`database` 非法会被预检拦截 |
-| 表名 | `tableMappings[].table`（裸表名）、DDL 产物 `ddl/<engine>/<域>_<层>.sql`（或旧式 `<table>.ddl.sql`） | `table-name-invalid` / `table-name-layer-mismatch` / `table-name-shape` / `table-name-missing-cycle` / `table-name-missing-dimension-or-metric` |
+| 表名 | `tableMappings[].table`（裸表名）、DDL 产物 `ddl/<engine>/<表名>.sql`（一表一文件、文件名=表名、文件头带 `-- @entity`/`-- @layer`；旧式 `<table>.ddl.sql` 仅兼容读取） | `table-name-invalid` / `table-name-layer-mismatch` / `table-name-shape` / `table-name-missing-cycle` / `table-name-missing-dimension-or-metric` |
 | 表分层与类型 | `tableMappings[].layer`、DDL `TBLPROPERTIES` | `ddl-table-type-missing/invalid/mismatch`、`ddl-primary-key-missing`、`ddl-business-domain-missing/unregistered`、`ddl-foreign-key-*` |
 | 字段名 | 2.2 可下钻维度、2.5 引用字段、2.6 子/父字段、2.7 字段（统一「库.表.列」三段式）；ETL/质检锚点中的列名/输出别名 | 字段必须真实存在于目标表（`tableFields` 列清单）；2.2/2.6/2.7 不接受 canonical ID 或裸列名 |
 | 条目编码 | 2.2 指标编码、2.3 清洗规则编码、2.4 质检规则编码、2.5 值域编码 | 统一 `^[a-z][a-z0-9_]*$`，与 `@metric` / `@cleaning` / `@quality` 锚点编码一致 |
@@ -731,24 +731,67 @@ dw_batch_id
 
 ### 9.6 ETL / 质检 SQL 锚点协议
 
+文件头（首条 SQL 语句之前）：
+
 ```sql
 -- @publish: <n>
 -- @entity: <db.table>
 -- @layer: <ods|dim|dwd|dws|ads|dqc|tmp>
 -- @note: <说明>
--- @metric: <metricCode>
+-- @metric: <metricCode> numerator=<numerator_col> denominator=<denominator_col>
 -- @metric-time: field=<列>, grain=<minute|hour|day|week|month|quarter|year>, role=<order|pay|ship|refund|snapshot|other>, timezone=<IANA>, alignment=<start_inclusive_end_exclusive|start_inclusive_end_inclusive>, required_filter=<true|false>
 -- @metric-drillable: <db.table.col>,<db.table.col>
--- @metric-drill-paths: [{"name":"...","default":true,"steps":[...]}]
--- @metric-use: <metricCode> column=<outputAlias>
--- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>]
+-- @metric-use: <metricCode> numerator=<numerator_col> denominator=<denominator_col>
+```
+
+最终 SELECT 内（列形式，锚点下一行必须直接是输出项）：
+
+```sql
+SELECT
+  -- @metric: <metricCode>
+  -- @metric-time: field=<列>, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false
+  -- @metric-drillable: <db.table.col>
+  SUM(x) AS <outputAlias>,
+  -- @metric-use: <metricCode> column=<outputAlias>
+  <expr> AS <outputAlias>,
+  ...
 ```
 
 - ETL/DDL 文件头必须同时有独立的 `-- @entity: <db.table>` 与 `-- @layer: <layer>`；`@entity` 尾随括号 `（<layer>）` 会被扫描器丢弃，不能替代 `@layer`。
-- `@metric` 列形式必须紧邻最终 SELECT 输出项；组件形式（`numerator=`/`denominator=`）位于文件头；每个 `@metric` 块必须带 `@metric-time` 且 6 键齐全。
-- `@metric-drillable` 字段为 `库.表.列`，与 2.2 可下钻维度一致且至少一处非空；`@metric-use` 用于物化绑定（列形式 `column=<outputAlias>`，组件形式 `numerator=<col> denominator=<col>`）。
+- **「紧邻」的确定性定义（后端 `DefaultAnchorScanner`）**：列形式锚点（`@metric` 含其块内子锚点、`@metric-use`）的下一行必须是非空、非注释的 SELECT 输出项，且位于最终 SELECT（`paren depth = 0`，不得在 CTE/子查询内）。锚点行与输出项之间出现空行、`--` 注释、其他锚点或其他行，均报 `ANCHOR_PLACEMENT_INVALID`。列形式锚点放在文件头（首条 SQL 语句之前）同样报 `ANCHOR_PLACEMENT_INVALID`。
+- `@metric` 列形式必须紧邻最终 SELECT 输出项；其块内子锚点只能是紧跟 `@metric` 行的 `@metric-time` / `@metric-drillable` / `@metric-drill-paths`（不得在 `@metric` 前、不得空行隔开、不得移到 `INSERT` 前；孤立子锚点报 `ANCHOR_PLACEMENT_INVALID: 必须位于 @metric 锚点块内`），块内子锚点之后直接接输出项。每个 `@metric` 块必须带 `@metric-time` 且 6 键齐全。
+- 组件形式 `@metric: <metricCode> numerator=<col> denominator=<col>` 必须位于文件头，紧跟 `@metric-time`（及可选 `@metric-drillable`）；组件形式 `@metric-use: <metricCode> numerator=<col> denominator=<col>` 同置文件头。
+- `@metric-use` 列形式**不是** `@metric` 块成员：必须单独放在所绑定输出列的正上一行，不得插在 `@metric` 与其输出列之间，也不得与 `@metric` / `@metric-time` / `@metric-drillable` 堆叠在同一列上方。
+- **同列互斥**：已用 `@metric` 定义的输出列由直通投影自动继承物化，不得再写 `@metric-use column=<同一列>`（会触发重复绑定或位置错误）；`@metric-use` 仅用于把已在其他文件/列定义的指标显式绑定到本表输出列，`column` 必须等于该输出列别名且表达式须与指标定义等价（`METRIC_USE_EQUIVALENCE_UNPROVEN` 会拒绝绑定）。同一列只能有一条单列绑定。
+- `@metric-drillable` 字段为 `库.表.列`，与 2.2 可下钻维度一致且至少一处非空。
 - 旧 `-- @metric-binding:` 已标记 legacy，不再生成；静态 lint 会拒绝旧 `@rule`、旧 `@segment dq`、旧 `@metric-binding` 与 DDL 语句。
 - 质检 SQL 锚点 `-- @quality: <ruleCode> type=<ruleType> target=<db.table> [fields=<col,...>] [metricRef=<metricCode>]` 必须在文件头（首个 SQL 语句之前），只允许 `type/target/fields/metricRef` 四键，`target` 必须为 `库.表` 且出现在 FROM/JOIN；质检 SQL 只读且必须带 `dt = '${dt}'` 过滤。
+
+常见 `ANCHOR_PLACEMENT_INVALID` 反例（均会被语料解析拒绝）：
+
+```sql
+-- ✗ 反例 1：@metric 与输出列之间隔着 @metric-use（同列双锚点，@metric-use 也隔断了 @metric）
+SELECT
+  -- @metric: m1
+  -- @metric-time: ...
+  -- @metric-drillable: ...
+  -- @metric-use: m1 column=c1
+  expr AS c1,
+
+-- ✗ 反例 2：@metric-use 与输出列之间有空行或其他注释
+SELECT
+  -- @metric-use: m2 column=c2
+
+  expr AS c2,
+
+-- ✗ 反例 3：@metric-time/@metric-drillable 放在 @metric 之前或 INSERT 前（成为孤立子锚点）
+-- @metric-time: ...
+-- @metric: m3
+INSERT OVERWRITE TABLE ...
+SELECT
+  -- @metric-drillable: ...
+  expr AS c3
+```
 
 ---
 

@@ -236,6 +236,29 @@ const PERSONA = [
   'You run on {{model}} via DeepSeek Harness.'
 ].join(' ');
 
+/**
+ * 裁剪 DataForge 会话用不到的原生工具插件行：这些工具已被 DataForge guard 拒绝，
+ * 但 schema 仍会在每次模型请求的 tools 中携带（实测约 20.6KB/请求），禁用可显著降低固定 token 开销。
+ * DataForge 的读取/查找/列举统一由受管 workspace_list/workspace_read/workspace_search 提供。
+ */
+export const DATAFORGE_DISABLED_NATIVE_TOOL_PLUGINS = [
+  'tool-working-directory',
+  'tool-bash',
+  'tool-pwsh',
+  'tool-jobs',
+  'tool-fs',
+  'tool-fs-search',
+  'tool-skill',
+  'tool-todo',
+  'tool-goal',
+  'tool-subagent',
+  'tool-subagent-fork',
+  'tool-subagent-control',
+  'tool-agent-team',
+  'tool-workflow',
+  'tool-web'
+] as const;
+
 /** 生成可写 profile；patch 的 config 是整体替换，必须重述字段。 */
 export function ensureDshProfile(options: {
   dshHome: string;
@@ -274,6 +297,7 @@ export function ensureDshProfile(options: {
     insert.push('    - id: ' + plugin.id, '      name: ' + JSON.stringify(`file://${path.join(target, 'index.mjs')}`));
   }
 
+  const disabledRows = DATAFORGE_DISABLED_NATIVE_TOOL_PLUGINS.flatMap(id => [`- id: ${id}`, '  disabled: true']);
   const patch = [
     '- id: system-prompt',
     '  config:',
@@ -288,6 +312,7 @@ export function ensureDshProfile(options: {
     '  disabled: true',
     '- id: hmr',
     '  disabled: true',
+    ...disabledRows,
     ...(insert.length > 0 ? ['- insert:', ...insert] : []),
     ''
   ].join('\n');

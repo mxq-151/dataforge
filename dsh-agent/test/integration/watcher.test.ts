@@ -117,6 +117,50 @@ describe("UC4 手改感知（文档侧）", () => {
   })
 })
 
+describe("受管写入不应误记为用户手改", () => {
+  it("agent patchCode 落盘不生成 author=user 版本，后续 patch 不被 provenance 拦截", async () => {
+    const file = "sql/hive/dwd/dwd_order_etl.sql"
+    const { createHash } = await import("node:crypto")
+    const hashOf = (line: string) => "sha256:" + createHash("sha256").update(line, "utf8").digest("hex")
+    store.patchCode(file, [
+      {
+        blockId: `${file}#C0#main`,
+        op: "replace",
+        lineStart: 6,
+        lineEnd: 6,
+        oldFingerprint: hashOf("SELECT pay_amt FROM dwd_order;"),
+        newContent: ["SELECT pay_amt, order_id FROM dwd_order;"],
+      },
+    ])
+    // 等待 fs.watch / 轮询兜底处理完这次文件变化
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    watcher.refresh(file)
+    const versions = store.index.listVersions(file)
+    expect(versions.filter((v) => v.author === "user")).toEqual([])
+    expect(versions).toHaveLength(1)
+    expect(store.provenance(file).some((segment) => segment.author === "user")).toBe(false)
+
+    // 同一文件再次 patch 不应因为“用户手改”被拒绝
+    expect(() => store.patchCode(file, [{
+      blockId: `${file}#C0#main`,
+      op: "replace",
+      lineStart: 6,
+      lineEnd: 6,
+      oldFingerprint: hashOf("SELECT pay_amt, order_id FROM dwd_order;"),
+      newContent: ["SELECT pay_amt, order_id FROM dwd_order WHERE dt = '${dt}';"],
+    }])).not.toThrow()
+  })
+
+  it("平台直写（noteSelfWrite）不被 watcher 记成用户版本", () => {
+    const file = "docs/DOC.v1.md"
+    const edited = DOC.replace("additivity: additive", "additivity: non_additive")
+    store.noteSelfWrite(file, edited)
+    fs.writeFileSync(path.join(root, file), edited, "utf8")
+    watcher.refresh(file)
+    expect(store.index.listVersions(file).filter((v) => v.author === "user")).toEqual([])
+  })
+})
+
 describe("watcher 异常边界", () => {
   it("目录事件与已删除路径直接忽略，不抛 E_PATH_ESCAPE", () => {
     fs.mkdirSync(path.join(root, "docs/olist"), { recursive: true })

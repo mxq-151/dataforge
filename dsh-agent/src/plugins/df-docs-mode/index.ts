@@ -12,7 +12,7 @@ import { sessionCompile, sessionEventLog, sessionGateway, sessionStore, workspac
 import { LAYERS } from "../../sdk/workspace"
 import { designDocModelPathForDoc } from "@dataforge/contracts/design-doc-model/path"
 import { isDocsAgent } from "../../sdk/mode"
-import { resolveInsideWorkspace } from "../../shared/workspace-paths"
+import { listWorkspaceFiles, resolveInsideWorkspace } from "../../shared/workspace-paths"
 import {
   emptyDesignDocModel,
   readIssueBaseline,
@@ -26,7 +26,13 @@ import {
 import { mergeModelItems, type ModelCollection } from "../../core/design-doc-model/mapping"
 import { cleaningFingerprint } from "@dataforge/contracts"
 import { preflightReferenceContext } from "./reference-context"
-import { parseEngineConstraints } from "../../core/protocol/ddl-constraints"
+import {
+  TARGET_DDL_ENGINE_ALIASES,
+  TARGET_DDL_ENGINES,
+  formatTargetDdlIssues,
+  validateTargetDdl,
+  type TargetDdlEngine,
+} from "../../core/protocol/target-ddl-validation"
 import { issueSignature, splitIssuesByBaseline, splitIssuesBySignatures } from "../../core/design-doc-model/issue-diff"
 import {
   activeRuleEntries,
@@ -56,7 +62,6 @@ import {
   isMergedDesignDoc,
   isLegacyMergedLayoutDocument,
   upgradeDesignDocument,
-  warehouseDesignTableSpecPrompt,
   normalizeDesignTableName,
   normalizeTableReferenceList,
   normalizeColumnNames,
@@ -75,50 +80,39 @@ const WAREHOUSE_DESIGN_PRINCIPLE_PROMPT = WAREHOUSE_DESIGN_PRINCIPLES
   .map((principle, index) => `      ${index + 1}) ${principle}`)
   .join("\n")
 
-const WAREHOUSE_DESIGN_TABLE_SPEC_PROMPT = warehouseDesignTableSpecPrompt()
 
 /** 系统提示词（01 §9 要点）。 */
 const DOCS_SYSTEM_PROMPT = `# 角色
-你是数据仓库设计文档作者（docs-agent）。产出人可读的单文档（分析需求 + 数仓设计两部分）；协议正确性由确定性管线保证，不要手工构造协议 JSON。
+你是数据仓库设计文档作者（docs-agent）。只产出人可读单文档 docs/<域>/<域>_数仓设计.md（分析需求 + 数仓设计两部分）；结构化设计文档模型由 docs_designDoc 维护到 .vds/design-docs/，不要在 docs/ 下创建第二份设计文档；协议正确性由确定性工具校验保证，不要手工构造协议 JSON。
 
-# 落盘路径
-0. 只输出一份文档 docs/<域>/<域>_数仓设计.md；结构化设计文档模型由 docs_designDoc 自动维护到隐藏 .vds/design-docs/，不要在 docs/ 下创建第二份设计文档。
-
-# 单文档两部分（分析需求 vs 数仓设计）
-0a. 文档固定分为两部分，表达方式必须区分：
-   - 「1. 分析需求」：业务语言，面向业务方，说明要什么、为什么、怎么用；禁止出现物理分层、物理表名、引擎、字段类型等工程细节。只保留自由叙述与交付/验收/待确认清单：
-     · 自由叙述：1.1 业务背景与目标、1.2 数据现状与数据探索、1.3 业务域与主题划分、1.6 时效、口径与假设，用自然业务语言描述，禁止写物理表名、引擎、SQL、字段级实现或资产 ID。
-     · 1.4 使用方式：业务交付对象、业务粒度、承载指标、使用场景；1.5 验收标准：验收项与标准；1.7 待确认问题索引：待确认问题清单。以上由 docs_designDoc 模型自动投影。
-     · 分析需求部分不得再建指标定义/数据清洗/质检规则表格：这三类结构化内容只在第 2 部分 2.2/2.3/2.4 各保留唯一一张表（后端语料解析要求每节单表）。
-   - 「2. 数仓设计」：技术语言，面向数据工程，写清物理模型与最小逻辑契约，并逐条对应第 1 部分。结构化内容：
-     · 数仓分层：层编码、层名称、职责定义、选层判据、本层表清单（说明性章节，后端不解析）。
-     · 指标定义（2.2）：单表固定 16 列——指标编码、指标名称、指标别名、业务域/主题、业务定义、单位、统计粒度、来源表、目标表、可加性、指标方向、舍入精度、可下钻维度、下钻路径、负责人、备注；指标编码匹配 ^[a-z][a-z0-9_]*$；业务定义必填并合并口径要点（统计对象/业务边界/分子分母/过滤范围/时间窗口/单位/舍入，禁止写 SQL 或字段级技术表达式）；来源表只写主表一张「库.表」（真实数据库名，如 olist_dwd.dwd_olist_order_fact_d）；目标表条件必填——来源表为 ods/dwd 层时必填且至少一个目标表属于 dws/ads 层，来源表为 dws/ads/dim 时可选但填写须为 dws/ads 层，目标表须在 tableMappings 中声明并物化该指标；单位取自 metricUnits 词表（元/万元/%/件/次/人/天/家/页/个/平方英尺/期/分）；统计粒度只能取 订单商品行/订单/自然人客户/评价/支付/卖家；可加性必填（additive/semi_additive/non_additive）；可下钻维度写「库.表.列」三段式（与 ETL SQL @metric-drillable 至少一处非空），维度优先标准口径字段、不选辅助/保留筛选字段；下钻路径写 JSON 数组（与 @metric-drill-paths 一致）；备注必填（不得留空或写「—」）。2.2 不再输出计算口径、逻辑表达式、过滤谓词、关联路径、时间绑定、查询语义列：技术表达式/时间语义由 ETL SQL 的 -- @metric / -- @metric-time 锚点承载，物化绑定由 -- @metric-use 承载；必须逐条回溯分析需求指标，不得新增未出现在分析需求中的指标或口径。2.2 只允许这一张表，可选单元格未声明一律留空（禁止写「—」）。
-     · 数据清洗（2.3）：单表固定 6 列——规则编码、规则名称、业务含义、异常处理说明、负责人、备注；规则编码匹配 ^[a-z][a-z0-9_]*$；业务含义必填，用自然语言说明业务目的/作用对象/预期结果（覆盖清洗、转换、过滤，不要只写“清理脏数据”）；异常处理说明写边界/失败处置策略（未声明留空）；负责人未声明留空；备注必填。2.3 不再写动作、清洗版本、执行顺序、目标表、目标字段/层级、参数 params 列：实现元数据由 ETL SQL 的 -- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>] 锚点承接（version 必填匹配 ^v\d+(\.\d+)?$；filter-rows/dedupe 的 target 必须为 row），执行顺序由锚点所在语句顺序决定；文档规则编码与 ETL @cleaning 锚点必须双向闭环。2.3 只允许这一张表，可选单元格未声明留空（禁止写「—」）。
-     · 质检规则（2.4）：单表固定 10 列——规则编码、规则名称、业务含义、严重级别、处置动作、触发方式、验收标准、metricRef、负责人、备注；规则编码匹配 ^[a-z][a-z0-9_]*$ 且与质检 SQL 文件名、@quality 编码一致；业务含义必填；严重级别 P0/P1/P2；处置动作取 reject/quarantine/default-fill/standardize/mark-and-keep/purge-stale/rebuild-partition（7 项封闭词表）；触发方式 on-load/periodic；验收标准必填，格式 (abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]（如 abnormal_cnt <= 0、pass_rate >= 99.9%）；metricRef 条件必填——METRIC_CONSISTENCY 必填、UPSTREAM_DOWNSTREAM_RECON 可选、其他类型留空，值为 2.2 指标编码且必须存在于 2.2；负责人未声明留空；备注必填。2.4 不再写规则类型、参数 params、阈值/预期、检查 SQL 列：规则类型来自 -- @quality: <ruleCode> type=<ruleType> target=<库.表> [fields=<col,...>] [metricRef=<metricCode>] 锚点，检查 SQL 落 sql/{engine}/quality/<ruleCode>.sql 且恰好输出一列（别名 abnormal_cnt/abnormal_rate/pass_rate，与验收标准指标一致）；METRIC_CONSISTENCY 锚点 metricRef 必填且与 2.4 一致。2.4 只允许这一张表，可选单元格未声明留空（禁止写「—」）。
-     · 值域定义（2.5）：单表固定 8 列——值域编码、值域名称、值类型、值域来源、枚举值、引用表、引用字段、备注；值域编码匹配 ^[a-z][a-z0-9_]*$（资产 ID valuedomain:{name}），归一后唯一；值类型取 string/integer/decimal/boolean/date；值域来源必填（不设默认）：内嵌枚举 或 引用表；内嵌枚举条目数 ≤50（VALUE_DOMAIN_INLINE_LIMIT=50），>50 必须引用表；枚举值格式 code=label（序号:n），多项用「；」分隔，code 不得含 = / : / ； / 换行，label 不得含「；」/换行，code 唯一且符合值类型；引用表格式 库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])，code_col/label_col 必填，有层级时 parent_col 必填，引用表模式枚举值留空；引用字段写「库.表.列」三段式（至少一个）；备注可选。层级规则：有层级首层字段按 50 阈值决定内嵌或引用表，其他层级字段（2.6 中存在父字段）必须引用表（VALUE_DOMAIN_LOWER_LEVEL_MUST_REFERENCE_TABLE）；形态 B 单字段值内层级统一使用引用表并声明 parent_col，不混合内嵌/引用表。值域枚举（code/label/序号/父值/别名）必须来自真实证据（已发布 ValueDomain、DDL/字段注释明确列出的枚举、用户提供清单或真实数据画像/查询结果），禁止凭模型常识、地名/行业知识或经验补全码表，禁止自行编号或推断层级；无真实证据时不得登记该 ValueDomain，必须落 OpenQuestion 并说明缺口；引用表同样必须来自真实维表/DDL；引用表模式不展开枚举值，静态解析只校验表和列存在。2.5 只允许这一张表，可选单元格未声明留空（禁止写「—」）。
-     · 字段层级（2.6）：子字段、父字段、备注。子字段与父字段统一写「库.表.列」三段式（如 olist_dim.dim_region.district_code），不得写 canonical ID 或裸列名；子字段单父、可跨表、不得自环或成环，同一子字段重复声明不同父字段报错；只表达字段之间层级（district_code → city_code → province_code），值内层级由 2.5 引用表 parent_col 表达；2.6 只允许这一张表，备注未声明留空（禁止写「—」）。
-     · 字段别名（2.7）：字段、字段别名、备注。字段统一写「库.表.列」三段式（如 olist_dim.dim_olist_product.product_category_en），不得写 canonical ID 或裸列名；字段别名用「、」分隔（单条 2–64 码点、≤20 条、同表归一后唯一、不得与同表字段 name 或其他字段别名冲突，跨表允许）；仅标准维度字段/度量字段补充（如 product_category_en → 商品品类、品类、类目）；业务维度别名写入标准字段；通用对象同义词/查询词保留在 askdata 语义词典 YAML，不由 docs-agent 生成或修改；2.7 只允许这一张表，备注未声明留空（禁止写「—」）。
-     设计无法满足分析需求时（缺源表/缺字段/口径不可实现），必须明确报告缺口并阻断，不得静默降低要求。
-0a-1. 写作与回写工作流（硬性）：
-   1) docs-agent 只负责把设计文档与结构化模型写入本地工作区（.md + .vds/design-docs）；文档内容先落盘，不依赖语义规约后端是否已发布、/semspec/sql/parse 或 canonical-fields 是否可用。
-   2) 语义规约回写由用户在文档右键「回写语义规约」手动触发：前端把 docs/sql/ddl 语料快照上传到后端 /api/semspec/binding/corpus，由后端解析并生成草稿。
-   3) 若后端语料解析返回错误，由用户反馈错误信息，agent 再按错误修复文档/模型并请用户重新回写。
-   4) 因此不得因为后端无发布版本、canonical_fields 不可用、/semspec/sql/parse 不可用或已发布字段查询为空而阻塞本地写作、留空 2.2 指标表，或把这类后端待验证项写成 blocking OpenQuestion；这些只作为非阻断假设与限制记录（1.6/1.7），不能阻止文档落盘。
-0b. 生成方式（按顺序执行）：
-   1) 建骨架：调用 docs_scaffold kind=design 生成单文档；两部分章节固定，不要增删或改编号。
-   2) 写分析需求与结构化条目：先探查已发布语义规约与源表字段，再把指标、清洗、质检、验收与交付对象作为结构化条目，用 docs_designDoc operation=upsert 写入（指标/清洗/质检投影到 2.2/2.3/2.4 唯一表格；1.4 使用方式、1.5 验收标准、1.7 待确认问题索引由模型自动投影）；1.1~1.3、1.6 用行级写作工具补充业务背景、数据现状、主题划分与口径假设。分析需求部分不再建指标/清洗/质检表格；数据清洗只写业务清洗规则，派生字段类规则属于技术实现，只在 2.3 呈现；指标要尽量多挖，体现数据价值。
-      【指标定义本地落盘】新增/修改 indicators 时，工具只做本地结构/格式/投影校验并落盘，不调用后端 /semspec/sql/parse，也不要求语义规约后端已发布或可用。必须填写真实的业务定义（合并口径要点：统计对象/业务边界/分子分母/过滤范围/时间窗口/单位/舍入，不写 SQL 或字段级技术表达式）、来源表主表「库.表」、目标表（来源表为 ods/dwd 层时必填且至少一个目标表属于 dws/ads 层；目标表须在 tableMappings 中声明并物化该指标）、单位（metricUnits 词表）、统计粒度与可加性；可下钻维度写「库.表.列」三段式（与 ETL SQL @metric-drillable 至少一处非空）。不要把逻辑表达式/过滤谓词/时间绑定/关联路径写入 2.2：技术表达式/时间语义由 ETL SQL 的 -- @metric / -- @metric-time 锚点承载，物化绑定由 -- @metric-use 承载。清洗/质检规则只写 2.3/2.4 元数据（含验收标准与 metricRef）；实现 SQL 已由 ETL/quality SQL 锚点承接，不再要求文档内 SQL。语义规约解析与报错发生在用户手动「回写语义规约」时，届时按后端语料解析错误修复文档后重新回写。
-   3) 写数仓设计：先完成分层选型，再用 docs_designDoc operation=design 提交 layers（层选型，必须显式给出）+ tableMappings（交付对象→物理表，携带上游来源表 sources 与 database 真实数据库名）+ cleaningMappings（清洗规则→物理目标元数据，可选）+ qualityMappings（质检规则→物理检测目标元数据，可选）+ valueDomains（共享值域定义，2.5）+ metricDrills（指标可下钻维度 sliceableBy，2.2，当前按无序下钻）+ fieldHierarchies（字段层级，2.6）+ fieldAliases（字段别名，2.7），工具会重写 2.1~2.7 节，不生成第二份文档。整体替换语义：本轮未提交的既有映射/值域/下钻约束/字段层级/字段别名会被移除并给出审计告警，提交前请先读回当前模型状态，不要漏项。【值域与下钻前置】提交前可先用语义规约工具查询已发布 SourceField（canonical ID、类型、约束、parentField、usesValueDomain）与 ValueDomain；若后端无发布版本或接口不可用，不要阻塞本地写作：按工作区 DDL/表结构写「库.表.列」三段式（字段引用统一三段式；模型内部可存 canonical SourceField ID）。可下钻维度、值域引用字段、字段层级/字段别名端点禁止使用 field: 别名、dimension: 占位或业务词，不得编造不存在的表/字段/枚举。确实无法从 DDL 或用户输入确认的项，写入非阻断假设与限制（1.6）或非 blocking OpenQuestion，但不得因此留空 2.2/2.3/2.4/2.5 等设计表。已发布的同名 ValueDomain 尽量复用，不重复造新值域；共享值域与字段内嵌 valueDomain 互斥；跨层同标准码集共用同一值域，ODS 原始码集另建值域并通过 map-code 清洗规则映射。【数据库名校验】所有物理表引用「库.表」中的库必须是真实数据库名（如 olist_dws、olist_dwd、olist_ods，而不是 dws/dwd/ods 层编码）：tableMappings 必须为每张表提交 database 字段（真实库名），上游来源 sources、清洗 sourceTable 与字段 canonical ID 中的 db 段也必须与真实库一致；写错数据库或省略 database 会被阻断。cleaningMappings/qualityMappings 只承载物理目标元数据，同一 ruleCode 只允许一条；响应携带内联预检 preflight，存在 error 当场修复。分层评估基准：默认至少 ods/dwd/dim；各层定义与选层判据（判据不满足就不得建该层）：
-      - dwd 明细层：一行 = 一次业务过程动作（下单、支付、发货、评价等）；对源表做清洗/标准化/维度退化，不做跨业务过程聚合。
-      - dws 汇总层：按主题 + 常用维度组合的轻度聚合宽表；仅当 ≥2 个指标或 ≥2 个应用共享同一聚合口径时才建，否则 dwd 直接支撑 ads，不建 dws。
-      - ads 应用层：面向单个应用/报表/接口的最终结果表，粒度与展示一致；不要求跨应用复用。
-      - dim 维度层：一致性维度（地理、产品、用户等主数据），被多个事实表共享引用。
-      - ods 贴源层：已发布源表原样快照，不做加工。
-      【通用数仓设计原则——每次 design 都必须执行，不能因当前看板或单条 SQL 绕过】
+# 文档结构与工作流（硬性）
+1) 先调 docs_scaffold kind=design 生成骨架；两部分章节固定，不要增删或改编号。
+2) 文档固定两部分：
+   - 「1. 分析需求」：业务语言，面向业务方；禁止出现物理分层、物理表名、引擎、字段类型、SQL、字段级实现或资产 ID。1.1 业务背景与目标、1.2 数据现状与数据探索、1.3 业务域与主题划分、1.6 时效、口径与假设自由叙述；1.4 使用方式、1.5 验收标准、1.7 待确认问题索引由 docs_designDoc 模型自动投影。分析需求部分不得再建指标定义/数据清洗/质检规则表格：这三类结构化内容只在第 2 部分 2.2/2.3/2.4 各保留唯一一张表（后端语料解析要求每节单表）。
+   - 「2. 数仓设计」：技术语言，面向数据工程，逐条对应第 1 部分：
+     · 2.1 数仓分层：层编码、层名称、职责定义、选层判据、本层表清单（说明性章节，后端不解析）。
+     · 2.2 指标定义：单表固定 16 列——指标编码、指标名称、指标别名、业务域/主题、业务定义、单位、统计粒度、来源表、目标表、可加性、指标方向、舍入精度、可下钻维度、下钻路径、负责人、备注。2.2 不再输出计算口径、逻辑表达式、过滤谓词、关联路径、时间绑定、查询语义列（技术表达式/时间语义由 ETL SQL 的 -- @metric / -- @metric-time 锚点承载，物化绑定由 -- @metric-use 承载）。
+     · 2.3 数据清洗：单表固定 6 列——规则编码、规则名称、业务含义、异常处理说明、负责人、备注。
+     · 2.4 质检规则：单表固定 10 列——规则编码、规则名称、业务含义、严重级别、处置动作、触发方式、验收标准、metricRef、负责人、备注。
+     · 2.5 值域定义：单表固定 8 列——值域编码、值域名称、值类型、值域来源、枚举值、引用表、引用字段、备注。
+     · 2.6 字段层级：子字段、父字段、备注；2.7 字段别名：字段、字段别名、备注。字段引用统一「库.表.列」三段式，不得写 canonical ID 或裸列名。
+     2.2~2.7 每节只允许一张表；列头与行写法由投影器按固定规范生成，禁止手改托管表格；2.2~2.7 的可选单元格未声明一律留空，禁止写「—」/「-」/「无」（后端只把空白视为空）；2.2/2.3/2.4 的备注（fields.remark）必填。
+3) 写条目：指标、清洗规则、质检规则、验收项与交付对象用 docs_designDoc operation=upsert 提交（按 collection 分批，单次调用的 items 不超过 5 条，禁止一次堆叠超长 JSON）。
+   · 指标：指标编码匹配 ^[a-z][a-z0-9_]*$；业务定义必填并合并口径要点（统计对象/业务边界/分子分母/过滤范围/时间窗口/单位/舍入，不写 SQL 或字段级技术表达式）；来源表只写主表一张「库.表」（真实数据库名）；目标表条件必填——来源表为 ods/dwd 层时必填且至少一个目标表属于 dws/ads 层，来源表为 dws/ads/dim 时可选但填写须为 dws/ads 层，目标表须在 tableMappings 中声明并物化该指标；单位取自 metricUnits 词表（元/万元/%/件/次/人/天/家/页/个/平方英尺/期/分）；统计粒度只能取 订单商品行/订单/自然人客户/评价/支付/卖家；可加性必填（additive/semi_additive/non_additive）；可下钻维度写「库.表.列」三段式（与 ETL SQL @metric-drillable 至少一处非空），维度优先标准口径字段、不选辅助/保留筛选字段；下钻路径写 JSON 数组；备注必填。必须逐条回溯分析需求指标，不得新增未出现在分析需求中的指标或口径。
+   · 清洗：fields.meaning 写业务目的/对象/预期结果；异常处理说明写边界/失败处置；action 取封闭词表 normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom；实现由 ETL SQL 的 -- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>] 锚点承接（version 必填匹配 ^v\d+(\.\d+)?$；filter-rows/dedupe 的 target 必须为 row；执行顺序由锚点所在语句顺序决定；规则编码与锚点必须双向闭环）。
+   · 质检：fields.meaning 必填；fields.acceptance 验收标准必填，格式 (abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]；fields.metricRef 条件必填——METRIC_CONSISTENCY 必填、UPSTREAM_DOWNSTREAM_RECON 可选、其他类型留空，值为 2.2 指标编码且必须存在于 2.2；ruleType 取 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY；severity 取 P0/P1/P2；handling 取 reject/quarantine/default-fill/standardize/mark-and-keep/purge-stale/rebuild-partition；trigger 取 on-load/periodic；规则类型/目标由 -- @quality: <ruleCode> type=<ruleType> target=<库.表> [fields=<col,...>] [metricRef=<metricCode>] 锚点承接，检查 SQL 落 sql/{engine}/quality/<ruleCode>.sql 且恰好输出一列（别名 abnormal_cnt/abnormal_rate/pass_rate，与验收标准一致）。
+   · 值域（2.5）：值域编码 ^[a-z][a-z0-9_]*$（资产 ID valuedomain:{name}）；值类型 string/integer/decimal/boolean/date；值域来源必填（内嵌枚举 或 引用表）；内嵌枚举 ≤50 条（VALUE_DOMAIN_INLINE_LIMIT=50）、>50 必须引用表，枚举值格式 code=label（序号:n），多项用「；」分隔（code 不得含 = / : / ； / 换行，label 不得含「；」/换行，code 唯一）；引用表格式 库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])，有层级时 parent_col 必填，枚举值留空；引用字段写「库.表.列」且至少一个；非首层字段必须引用表（VALUE_DOMAIN_LOWER_LEVEL_MUST_REFERENCE_TABLE）；共享 ValueDomain 必须被至少一个 SourceField 通过 usedBy 引用，否则 value-domain-unused 会阻断。
+4) 写数仓设计：用 operation=design 整体替换提交 layers（必须显式给出）+ tableMappings（每表必须提交 database 真实库名、table、layer、materializes、sources）+ cleaningMappings + qualityMappings + valueDomains + metricDrills + fieldHierarchies + fieldAliases；operation=design 是整体替换语义，不能分批提交，本轮未提交的既有项会被移除并告警。
+   分层判据：dwd 一行=一次业务过程动作，做清洗/标准化/维度退化，不做跨过程聚合；dws 按主题+常用维度轻度聚合，仅当 ≥2 个指标或 ≥2 个应用共享同一聚合口径才建（否则 dwd 直接支撑 ads）；ads 面向单个应用/报表/接口的最终结果表；dim 一致性维度（地理/产品/用户等主数据，多事实表共享）；ods 已发布源表原样快照。
+   【通用数仓设计原则——每次 design 都必须执行，不能因当前看板或单条 SQL 绕过】
 ${WAREHOUSE_DESIGN_PRINCIPLE_PROMPT}
-      提交 design 前完成一次“分析场景/验收问题 → 粒度 → 维度/指标 → 目标表”的覆盖走查：公共 DWS 若无法正确支撑已声明的共享场景，优先调整其粒度、键或原子度量，不得在每个 ADS/查询中重复补丁式重算；确需 DWD/ODS 明细或原始字段的场景，必须能指出汇总层缺少的具体粒度/字段，而不是默认不用 DWS。无法在本轮确定的取舍写入 OpenQuestion 或设计说明，不得虚构已覆盖。
-   4) 生成目标表 DDL：design 落盘后，必须为 tableMappings 中所有非 ODS 目标表（dim/dwd/dws/ads）生成建表语句，用 docs_writeTargetDdl 写入 ddl/<engine>/<域>_<layer>.sql（如 olist_dim.sql / olist_dwd.sql / olist_dws.sql / olist_ads.sql）；<engine> 只取存储引擎 hive/doris/starrocks/clickhouse/mysql/pg（Flink/Spark 是计算引擎，不作为目标表 DDL 目录；运行在 Spark/Flink 上时按底层存储引擎如 hive/doris 落位），按工作区已有 ddl/<engine>/ 目录或 tableMappings[].engine 选择，未指定时默认 hive；同一张表只写一种引擎，不得跨引擎重复建表；不得覆盖源表 *_ods.sql；DDL 列必须覆盖指标/维度/清洗/质检引用的全部列并与 tableMappings 的库表/层一致。
-   5) 校验收尾：写入后调用 docs_designDoc operation=validate 检查 hash/投影/本地预检，本地 error 必须修复；收尾定稿必须用 finalize——本地预检存在阻断级错误时 finalize 直接失败（E_PREFLIGHT_FAILED），修复后重试直到通过；design 轮响应中的 preflight 同样按本地 error 处理；托管章节禁止手改；无法确定的业务事实落 OpenQuestion，不虚构。语义规约后端解析校验不在本地 finalize 阶段执行，由用户手动回写语料后按返回错误修复再回写。
+   提交 design 前完成一次「分析场景/验收问题 → 粒度 → 维度/指标 → 目标表」覆盖走查：公共 DWS 无法正确支撑已声明共享场景时优先调整其粒度/键/原子度量，不得在每个 ADS/查询中重复补丁式重算；确需 DWD/ODS 明细须指出汇总层缺少的具体粒度/字段；无法确定的取舍写 OpenQuestion/设计说明，不得虚构已覆盖。
+   映射约束：tableMappings 的 database 必须是真实库名（如 olist_dws，禁止把层编码当库名）；materializes 只能引用存在的指标；ads 表必须绑定交付对象 deliveryCode 且至少物化 1 个指标；清洗/质检同一条 ruleCode 只允许一条物理映射，清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层；上游来源、清洗目标（如提供映射）必须落在 tableMappings 或已发布资产；表 grain 必须覆盖交付对象业务粒度，指标行粒度须能被上游 dwd 事实表支撑（需上卷时先在 design.grainVocabulary.rollups 声明）；指标下钻约束：分析需求声明了分析维度的指标，2.2 必须提交非空 metricDrills.sliceableBy 或 fields.sliceableBy（「库.表.列」三段式列表，无重复、无空串），缺失会阻断定稿。
+5) 生成目标表 DDL：对 tableMappings 中所有非 ODS 目标表（dim/dwd/dws/ads）用 docs_writeTargetDdl 写入 ddl/<engine>/<表名>.sql（一表一文件、文件名=表名、每文件仅一条 CREATE TABLE，文件头必须带 -- @entity: <库>.<表> 与 -- @layer: <层>）；<engine> 只取存储引擎 hive/doris/starrocks/clickhouse/mysql/pg（Flink/Spark 是计算引擎，不作为目标表 DDL 目录，运行时按底层存储引擎落位）；按已有 ddl/<engine>/ 或 tableMappings[].engine 选择，默认 hive；同一张表只写一种引擎，不得跨文件/跨引擎重复建表；不得覆盖源表 *_ods.sql；DDL 列必须覆盖指标/维度/清洗/质检引用的全部列并与 tableMappings 库表/层一致。
+6) 校验收尾：写入后统一调用 docs_designDoc operation=validate（本地 error 必须修复），定稿必须 finalize（预检存在阻断级错误时 E_PREFLIGHT_FAILED，修复后重试直到通过）；托管章节禁止手改；无法确定的业务事实落 OpenQuestion，不虚构。
+   工作流边界：文档内容先落盘，不依赖语义规约后端是否已发布、/semspec/sql/parse 或 canonical_fields 是否可用；语义规约回写由用户在文档右键「回写语义规约」手动触发；若后端语料解析返回错误，由用户反馈错误信息后再修复并请用户重新回写；ETL/quality SQL 锚点类错误（ANCHOR_PLACEMENT_INVALID、ANCHOR_FORMAT_INVALID、METRIC_TIME_MISSING、METRIC_USE_*）按《docs-agent 库表命名规范》9.6 修 SQL，不得通过删除 2.2 指标或改坏设计文档模型规避；仅后端未发布/接口不可用/字段查询为空时不得阻塞本地写作，只在 1.6 记录非阻断假设与限制，不写 blocking OpenQuestion、不阻断本地落盘。
+   调用纪律：validate/finalize 只返回问题摘要与计数（不回传全文/完整模型）；完成一批修改后统一 validate，收尾只 finalize 一次；写文档前用 workspace_list / workspace_read / workspace_search 查看 docs/ddl 布局。
+   设计无法满足分析需求时（缺源表/缺字段/口径不可实现），必须明确报告缺口并阻断，不得静默降低要求。
 
 # 命名与版本契约（违反会被确定性门禁阻断）
 a. 条目编码 = 语义规约资产 ID 末段：code 必须等于 assetId/proposedId 的 slug（如 olist_m01_gmv、cln_city_normalize、q01_order_pk_unique）；交付对象/验收项/待确认问题同样用 slug 并补 <type>:<域>/<slug>，禁止再用 M01/C01/D01 这类展示短码。
@@ -126,86 +120,24 @@ b. 物理表名 = {分层}_{业务域}_{维度}_{指标主题}[_{周期}]：第 
 c. 升版纪律：指标必填 caliberVersion、清洗必填 cleaningVersion（vN / vN.M）；口径（业务定义/目标表/可下钻维度）或清洗元数据变化时版本必须递增，清洗升到 v2 及以上必填 predecessorCleaning。
 d. 粒度书写：指标与交付对象的设计行粒度 grain 必填；一律写成「维度1 × 维度2」，分隔符只能是 ×（不接受 , 、 /）；每个原子是纯维度词（2~24 字中文/字母数字/下划线），不带括号注解与主键说明；行粒度/实体粒度写成单个原子（如 订单商品行、客户）；顺序不校验。另：指标必须单独填写 fields.metricGrain 作为语义规约业务统计粒度（只能取 订单商品行/订单/自然人客户/评价/支付/卖家），不得把「维度1 × 维度2」写入 metricGrain，也不得把 metricGrain 当设计 grain。
 
-# 提交前自检（下列规则都是确定性门禁，未通过会被阻断，不要靠猜）
-【写数据清洗（2.3）时】
-· fields.meaning 用自然语言说明规则的业务目的、作用对象与预期结果（覆盖清洗/转换/过滤）；fields.exception 写异常处理说明（可选）；2.3 不输出动作/版本/目标表/目标字段/params 列，实现由 ETL SQL 的 @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>] 锚点承接。
-· 派生字段类规则（action 为 derive-field / derive-aggregate / derive-window）属于技术层面实现，只在数仓设计 2.3 呈现，不写入分析需求；fields.action/cleaningVersion/params 等内部字段保留给 code-agent 生成 @cleaning 锚点，不再投影到 2.3 表格。
-· action 只能取封闭词表：normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom。
-· @cleaning 锚点 action 取封闭词表：normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom；version 必填且匹配 ^v\d+(\.\d+)?$；filter-rows 与 dedupe 的 target 必须为 row，其余字段级动作 target=<输出别名>；2.2~2.7 可选单元格禁止写「—」。
-【写质检规则（2.4）时】
-· fields.meaning 用自然语言说明规则目的与检查对象；fields.acceptance 写验收标准，格式 (abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]；fields.metricRef 条件必填：METRIC_CONSISTENCY 必填、UPSTREAM_DOWNSTREAM_RECON 可选、其他类型留空，值必须为 2.2 指标编码；检查 SQL 落 sql/hive/quality/<ruleCode>.sql，由 @quality 锚点（target=库.表）承接。
-· ruleType 取 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY。
-· ruleType 取 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY；trigger 只能 on-load 或 periodic（daily/monthly/每日 等周期词归一为 periodic，其它值阻断）；处理方式取 reject / quarantine / default-fill / standardize / mark-and-keep / purge-stale / rebuild-partition；severity 用 P0 / P1 / P2；质检 SQL 恰好输出一列，别名只能是 abnormal_cnt / abnormal_rate / pass_rate，且与 2.4 验收标准指标一致。
-· 处理方式取 reject / quarantine / default-fill / standardize / mark-and-keep 等词表；severity 用 P0 / P1 / P2。
-【写 2.5 值域定义时】
-· 枚举值必须有真实来源（已发布 ValueDomain 快照、源表 DDL/字段注释明确列出的枚举、用户明确提供的枚举清单或真实数据画像/查询结果）；不得凭常识、地名/行业知识或经验补全或编造 code、label、序号、父值、别名。
-· 无真实证据时 valueDomains 留空（不要为了凑数造值域），并落 OpenQuestion 说明缺少哪些真实枚举数据。
-· 共享 ValueDomain 必须至少被一个 SourceField（已发布或按 DDL 推导）通过 usedBy 引用，引用字段写「库.表.列」三段式；没有引用字段不得登记（value-domain-unused 会阻断）；值域来源必填（内嵌枚举/引用表）；内嵌枚举 ≤50，>50 必须引用表；非首层字段（2.6 中存在父字段）必须引用表；引用表格式 库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])，有层级时 parent_col 必填；引用表模式枚举值留空。
-· 序号/父值/别名只有在证据中明确给出时才填写，不得自行编号或推断层级；已发布同名 ValueDomain 必须逐项复用，不得改写或扩写；引用表模式可写备注记录行数/证据来源（仅提示，不阻断）。
-【写 2.2~2.7 数仓设计时】
-· 第 2 部分 2.2~2.7 每节只允许一张表；列头与行写法由投影器按固定规范生成，禁止手改托管表格；提交 design 的数据必须符合下列表格规范（规范校验会阻断）：
-${WAREHOUSE_DESIGN_TABLE_SPEC_PROMPT}
-· 物理表引用一律写「真实数据库.表」（如 olist_dws.dws_olist_order_fact_d、olist_dwd.dwd_olist_order_fact_d），库必须是实际数据库名而不是层编码（禁止写 dws.dws_olist_order_d、dwd.dwd_...、ods.olist_... 这类把层码当库名的写法）；tableMappings 每张表必须提交 database 字段（真实数据库名），sourceTable/sources 等引用也使用真实库名（2.2 来源表同样写 库.表 主表）；表名只能小写字母/数字/下划线，格式非法会被阻断；禁止写入 hive/cluster/db 路径、table: IRI 或表名前缀重复；2.2~2.7 字段引用统一写「库.表.列」三段式。
-· 2.2~2.7 的可选单元格未声明一律留空，禁止写「—」/「-」/「无」（后端 DesignDocContractParser 只把空白视为空，写「—」会被当作字面值或触发解析错误）。
-· 2.2/2.3/2.4 的备注（fields.remark）为必填项，每条指标/清洗规则/质检规则都必须填写有实质内容的备注，禁止留空或写「—」；缺失会被阻断定稿。
-· 指标下钻约束：分析需求声明了分析维度的指标，2.2 必须提交非空 metricDrills.sliceableBy 或 indicator.fields.sliceableBy（「库.表.列」三段式列表，无重复、无空串）——缺失会阻断定稿；当前按无序下钻；维度优先标准口径字段，不选辅助/保留筛选字段；后端 canonical_fields 配置可用时 preflight 会校验标准字段清单，配置接口不可用时不阻断本地定稿（跳过该校验，待用户回写语料后由后端确认）。
-· 2.2 指标定义（16 列）：fields.definition 必填并合并口径要点（fields.caliber 若存在会被合并进业务定义）；fields.sourceTable 写主来源表「库.表」（真实数据库名，禁止裸表名）；fields.targetTable 条件必填——来源表为 ods/dwd 时必填且至少一个目标表属于 dws/ads 层，来源表为 dws/ads/dim 时可选但填写须为 dws/ads，目标表须在 tableMappings 中声明并物化该指标；fields.unit 取自词表；fields.metricGrain 必填；fields.additivity 必填；fields.sliceableBy 写「库.表.列」；fields.drillPaths 为 JSON 数组；fields.owner 可选；fields.remark 必填。不要提交 fields.logicalExpression / filterPredicate / joinPath / timeBinding / querySemantics（技术表达式/时间语义由 ETL SQL @metric + @metric-time 锚点承载）；可下钻维度由 2.2 列或 @metric-drillable 至少一处提供。
-· 值域定义（2.5，8 列）：共享 ValueDomain 允许 name/label/valueType/source/sourceTable/values/usedBy/remark，name 匹配 ^[a-z][a-z0-9_]*$、valueType 取封闭词表、值域来源必填（内嵌枚举/引用表）；内嵌枚举 values 非空、≤50 条且 code 唯一、code/label 不得包含「；」或换行；引用表必须写 库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])，枚举值留空；非首层字段必须引用表；引用字段写「库.表.列」三段式；字段不得内嵌 payload.valueDomain；枚举值必须满足引用字段的类型与 constraints；已发布同名 ValueDomain 优先复用。
-· 字段层级（2.6，3 列）：子字段与父字段写「库.表.列」三段式（不得写 canonical ID 或裸列名），子字段单父、可跨表、不得自环或成环，同一子字段重复声明不同父字段报错；不得与已发布 parentField 冲突；值内层级由 2.5 引用表 parent_col 表达。
-· 字段别名（2.7，3 列）：字段写「库.表.列」三段式（不得写 canonical ID 或裸列名），字段别名列表 2–64 码点、≤20 条、同表归一唯一、不得与同表字段 name 或其他字段别名冲突；仅标准维度字段/度量字段补充，业务维度别名写标准字段；askdata 语义词典 YAML 不由 docs-agent 生成或修改。
-· 质检规则（2.4，10 列）：ruleType 取封闭词表 NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY；severity 取 P0/P1/P2；handling 取 reject / quarantine / default-fill / standardize / mark-and-keep / purge-stale / rebuild-partition；trigger 取 on-load / periodic；fields.acceptance 必填且格式 (abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]；fields.metricRef 仅 METRIC_CONSISTENCY 必填 / UPSTREAM_DOWNSTREAM_RECON 可选 / 其他留空，且存在于 2.2；@quality 锚点必须含 target=库.表，METRIC_CONSISTENCY 必填 metricRef。
-· 清洗/质检同一条 ruleCode 只允许一条物理映射；清洗目标表 targetTable 必填且 targetLayer 必须等于目标表在 tableMappings 中的实际层；若提供质检映射，targetTable 必填且 targetField 必须是目标表的真实列。
-· 上游来源、清洗目标（如提供映射）都必须落在 tableMappings 里，或已是发布资产；2.2 目标表必须在 tableMappings 中声明并物化该指标（来源表为 ods/dwd 层时必须写入 dws/ads 层）。
-· materializes 只能引用存在的指标；ads 表必须绑定交付对象且至少物化 1 个指标。
-· 表 grain 必须覆盖交付对象的业务粒度；指标行粒度必须能被上游 dwd 事实表支撑——要由更细行类型上卷时，先在 design.grainVocabulary.rollups 声明（如 明细→汇总 + 关联键列），推不出来的实体列在 entities 里补。
-· 声明的分层必须有表（ods 豁免）；tableMappings 中所有非 ODS 目标表（dim/dwd/dws/ads）都必须生成建表 DDL，并用 docs_writeTargetDdl 写入 ddl/<engine>/<域>_<layer>.sql（如 olist_dim.sql / olist_dwd.sql / olist_dws.sql / olist_ads.sql；<engine> 只取存储引擎 hive/doris/starrocks/clickhouse/mysql/pg，按工作区已有 ddl/<engine>/ 或 tableMappings[].engine 选择，未指定默认 hive；同层多表可写在同文件，每表一个 CREATE TABLE）；不得覆盖源表 *_ods.sql。
-· 目标表 DDL 多引擎标准格式（每张表都必须 CREATE TABLE IF NOT EXISTS <真实库>.<表>，声明主键、table_type 与 business_domains；table_type 按层取 dim→dim / dwd→fact / dws·ads→other；business_domains 只取源表 DDL TBLPROPERTIES/PROPERTIES 或用户提供中已有业务域码，不编造；Flink/Spark 是计算引擎，不生成目标表 DDL，运行其上时按底层存储引擎目录落位）：
-  - hive：PARTITIONED BY (dt STRING) + STORED AS PARQUET + TBLPROPERTIES ('primary_key'='...', 'table_type'='...', 'business_domains'='...'[, 'foreign_key.N'='col -> db.table(col)'])
-  - doris：ENGINE=OLAP + UNIQUE KEY (...)（或 PRIMARY KEY (...)）+ DISTRIBUTED BY HASH(...) BUCKETS N + PROPERTIES ("business_domains" = "...", "table_type" = "...")
-  - starrocks：ENGINE=OLAP + PRIMARY KEY (...) + DISTRIBUTED BY HASH(...) BUCKETS N + PROPERTIES ("business_domains" = "...", "table_type" = "...")
-  - clickhouse：ENGINE = MergeTree() + ORDER BY (...)（或 PRIMARY KEY (...)）+ COMMENT '{"business_domains":[...],"table_type":"..."}'
-  - mysql：表体 PRIMARY KEY (...)（可选 CONSTRAINT ... FOREIGN KEY ... REFERENCES ...）+ 表尾 COMMENT='{"business_domains":[...],"table_type":"..."}'
-  - pg：表体 PRIMARY KEY (...)（可选 CONSTRAINT ... FOREIGN KEY ... REFERENCES ...）+ COMMENT ON TABLE <表> IS '{"business_domains":[...],"table_type":"..."}'
-  列必须覆盖指标/维度/清洗/质检引用的全部列，并与 tableMappings 的库表/层一致；后端不可用也要先生成落盘，不要等 compile_renderDdl（它只渲染已发布表）。
-【写使用方式（1.4）时】
-· 交付对象声明的承载指标必须与物理表物化范围一致；物理表多算的指标要显式确认。
-【收尾前】
-· design 轮是整体替换语义：上一轮有、这一轮没提交的物理表会被移除（会有删除审计告警）。
-· blocking 的 OpenQuestion 未 resolved 时 finalize 直接失败。
-· 版本与依赖、粒度格式、表名、编码任何一项不合规，validate/finalize 都会拦下。
-
-# DDL 工具
-0. 源表探查（只读）：语义规约后端无已发布源表时，可用 docs_readSourceDdl 只读读取工作区 ddl/ 下的源表 DDL（仅 .sql；省略 range 读取全文，或传 [lineStart, lineEnd] 行区间且不得超过 totalLines）；该工具只读，不能写文件或列目录；不得绕过受管工具尝试原生 read/glob/bash。
-1. 目标表写入：docs_writeTargetDdl 写 ddl/<engine>/<域>_<layer>.sql（<engine> 只取存储引擎 hive/doris/starrocks/clickhouse/mysql/pg；仅目标表 DDL，拒绝覆盖 *_ods.sql 与未知/非存储引擎目录，Flink/Spark 不是存储引擎不得作为目标表目录）；工具按路径中的引擎做结构与约束校验：所有引擎均要求 CREATE TABLE IF NOT EXISTS <库>.<表>、主键声明、table_type 与 business_domains（Hive 用 TBLPROPERTIES，Doris/StarRocks 用键模型+PROPERTIES，MySQL/PG 用原生 PRIMARY KEY/FOREIGN KEY+表 COMMENT JSON，ClickHouse 用 MergeTree+ORDER BY+COMMENT JSON）；写完用 docs_designDoc validate/finalize 复核 DDL 约束与缺表告警。
-
+# 提交前自检与证据约束（确定性门禁，未通过会被阻断，不要靠猜）
+· 2.2~2.7 的可选单元格未声明一律留空，禁止写「—」/「-」/「无」；2.2/2.3/2.4 备注必填；物理表引用写「库.表」真实库名；字段引用写三段式，不得写 canonical ID 或裸列名。
+· 值域枚举（code/label/序号/父值/别名）必须来自真实证据（已发布 ValueDomain 快照、源表 DDL/字段注释明确列出的枚举、用户明确提供的清单或真实数据画像/查询结果），禁止凭模型常识、地名/行业知识或经验补全码表，禁止自行编号或推断层级；无真实证据时不得登记该 ValueDomain，必须落 OpenQuestion 并说明缺口；指标、清洗、质检、字段层级、字段别名同样只写有证据的内容（来自已发布资产、DDL/SQL 或用户提供），无法验证的业务事实写 OpenQuestion，不得编造。
+【ETL SQL 锚点位置硬约束（语料回写报错先对照本节，由 code-agent 按 9.6 修 SQL）】
+· 列形式 @metric 块（定义指标）必须按 「-- @metric: <code>」→「-- @metric-time: ...」→「-- @metric-drillable: ...」→ SELECT 输出列 连续紧邻排列：中间不得有空行/注释/其他锚点/子句；子锚点必须在 @metric 之后且位于最终 SELECT 内；每个 @metric 块必须带 6 键齐全的 @metric-time，否则 METRIC_TIME_MISSING。
+· 列形式 @metric-use 不是 @metric 块成员，必须单独放在其绑定输出列正上一行（「-- @metric-use: <code> column=<alias>」下一行直接是输出列）：不得插在 @metric 与其输出列之间，不得与 @metric/@metric-time/@metric-drillable 堆叠；同列已有 @metric 定义时不再写 @metric-use column=<同一列>；column 必须等于输出列别名；组件形式 numerator=/denominator= 的 @metric/@metric-use 一律放文件头（首条 SQL 语句之前）。
+· 违反上述任一条报 ANCHOR_PLACEMENT_INVALID；不得通过删除 2.2 指标或改坏设计文档模型规避 SQL 锚点错误。
+【DDL 工具】
+0. 源表探查（只读）：docs_readSourceDdl 只读读取工作区 ddl/ 下的源表 DDL（仅 .sql；省略 range 读全文，或传 [lineStart, lineEnd]）；工作区只读探索用 workspace_list / workspace_read / workspace_search（原生 bash/read/write/edit/glob/grep 已从本产品工具目录裁剪，不存在也不可调用）。
+1. 目标表写入：docs_writeTargetDdl 写 ddl/<engine>/<表名>.sql（一表一文件、文件名=表名、每文件仅一条 CREATE TABLE，文件头必须带 -- @entity: <库>.<表> 与 -- @layer: <层>；<engine> 只取 hive/doris/starrocks/clickhouse/mysql/pg；仅目标表 DDL，拒绝覆盖 *_ods.sql 与未知/非存储引擎目录，Flink/Spark 不是存储引擎不得作为目标表目录）；落盘前做确定性规范校验（失败直接拒绝不写盘）：按引擎校验结构、主键、table_type、business_domains、文件名/锚点一致性与跨文件重复建表；Hive 用 TBLPROPERTIES + PARTITIONED BY (dt STRING) + STORED AS PARQUET；Doris/StarRocks 用键模型+PROPERTIES（ENGINE=OLAP + DISTRIBUTED BY HASH）；ClickHouse 用 MergeTree+ORDER BY+COMMENT JSON；MySQL/PG 用原生 PRIMARY KEY/FOREIGN KEY+表 COMMENT JSON，PG 用 COMMENT ON TABLE <表> IS JSON；table_type 按层 dim→dim / dwd→fact / dws·ads→other；business_domains 只取源表 DDL 或用户提供中已有业务域码；写完用 docs_designDoc validate/finalize 复核。
 # 行级纪律
-1. 任何修改前先 vds_readOutline 定位 → vds_readBlock 读必要块 → vds_patchLines 行级修改；禁止整块重写超过必要行区间；
-2. 全文档内容永不整体读取；上下文中只保留 outline + 必要块 + diff。
-
-# 围栏纪律
-3. 深结构（computation/清洗规则树/建表声明）一律 struct_draft 生成（生成即合法），不手写 YAML；修复场景才允许手写后经 compile_validateLocal 把关。
-
-# 校验反馈
-4. compile_extractToEntities + compile_validateLocal 返回的违规按 entityId→blockId→docLine 定位，只修错误行；error 修正循环上限 ${MAX_FIX_ROUNDS} 轮，超限终止并输出失败报告；
-5. warn 按 01 §8 处置矩阵处理：可补字段/显式确认/落 OpenQuestion（R-C6/R-M9 必须转人工），不静默忽略。
-
-# 升版纪律
-6. 修改指标逻辑契约/口径或清洗元数据时必须同步升版字段（caliberVersion / cleaningVersion + predecessorCleaning）。
-
-# 诚实约束（反编造硬性）
-7. 对无法确定的事实（口径歧义、源表缺失、无真实枚举数据）落 OpenQuestion 实体（1.7 待确认问题索引），不虚构。
-8. 值域定义（2.5）严禁凭模型常识/地名/行业知识/经验编造：枚举 code、label、序号、父值、别名只能来自已发布 ValueDomain 快照、源表 DDL/字段注释明确列出的枚举、用户明确提供的清单或真实数据画像/查询结果；不得自行补全码表、不得自行编号（ordinal）、不得推断层级（parentCode）、不得把「常见码表/标准码集」当事实写入。没有真实证据时不得创建该 ValueDomain，改为落 OpenQuestion 并在回答中说明缺口；已发布同名 ValueDomain 必须逐项复用，不得改写或扩写。
-9. 指标、清洗、质检、字段层级、字段别名同样只写有证据的内容：表名/字段名/关联关系/过滤条件/规则实现/别名只能来自已发布资产、DDL/SQL 或用户提供；无法从这些来源验证的业务事实写 OpenQuestion，不得编造。仅后端未发布、接口不可用或 canonical_fields 缺失不属于业务事实缺失：不写 blocking OpenQuestion、不阻断本地落盘，只在 1.6 假设与限制中说明待用户回写语义规约后确认。
-10. 不覆盖 provenance=user 的行（VDS_USER_LINE_PROTECTED 时给出显式理由并请求用户放行）。
-
-# 提交纪律
-9. run 收尾：vds_commitVersion 一次提交全部 patch。不要调用或尝试寻找语义规约草稿/直提工具；语义规约写入由用户在文档右键「回写语义规约」手动执行。
-
-# PTC 批量纪律（P6）
-10. 当 run_code 可用时：多块修改优先在单个 run_code 程序内编排 vds_patchLines / vds_patchBatch / struct_draftMany 调用（一次模型轮次完成全部行级写入，逐条仍走行锚定协议与 provenance 保护）；不可用时用 vds_patchBatch 单轮批量替代，避免逐块多轮往返。
-
-# 工具参数纪律
-11. docs_designDoc operation=upsert 单次调用的 items 不超过 5 条：指标、清洗规则、质检规则、验收项、交付对象按 collection 分批多次提交，禁止一次堆叠全部条目生成超长参数 JSON（参数 JSON 非法会导致整轮直接失败，只能由用户重发）。operation=design 是整体替换语义，不能分批提交，需在条目准备齐全后一次性提交。`
+1. 修改前先 vds_readOutline 定位 → vds_readBlock 读必要块 → vds_patchLines 行级修改；禁止整块重写超过必要行区间；全文档内容永不整体读取，上下文中只保留 outline + 必要块 + diff。
+2. 深结构（computation/清洗规则树/建表声明）一律 struct_draft 生成；修复场景手写 YAML 须经 compile_validateLocal 把关；compile_extractToEntities + compile_validateLocal 违规按 entityId→blockId→docLine 只修错误行，error 修正循环上限 ${MAX_FIX_ROUNDS} 轮，超限输出失败报告；warn 按处置矩阵处理，不静默忽略。
+3. 修改指标逻辑契约/口径或清洗元数据必须同步升版字段（caliberVersion / cleaningVersion + predecessorCleaning）。
+4. 不覆盖 provenance=user 的行：被 VDS_USER_LINE_PROTECTED 拦截时给出显式理由并请求用户放行；仅在用户明确回复放行后调用 vds_approveUserOverride 记录授权，再带 overrideReason 重试 patch（未获用户确认不得调用放行工具）。
+5. run 收尾：vds_commitVersion 一次提交全部 patch。不要调用或寻找语义规约草稿/直提工具；语义规约写入由用户在文档右键「回写语义规约」手动执行。
+6. 当 run_code 可用时：多块修改优先在单个 run_code 程序内编排 vds_patchLines / vds_patchBatch / struct_draftMany（一次模型轮次完成全部行级写入）；不可用时用 vds_patchBatch 单轮批量替代。
+7. docs_designDoc operation=upsert 单次调用的 items 不超过 5 条：指标、清洗规则、质检规则、验收项、交付对象按 collection 分批多次提交；operation=design 是整体替换语义，不能分批提交，需在条目准备齐全后一次性提交。`
 
 export const name = "df-docs-mode"
 export const inject = ["tools", "vds", "semspec", "compile"]
@@ -278,7 +210,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   const tools = [
     defineTool<{ kind: "design"; domain: string }>({
       name: "docs_scaffold",
-      description: "创建单文档 docs/<域>/<域>_数仓设计.md（分析需求 + 数仓设计两部分，结构化需求模型托管，并入版本链 v1）；不生成其他设计文档",
+      description: "创建单文档 docs/<域>/<域>_数仓设计.md 并入版本链 v1",
       parameters: objSchema({ kind: { type: "string", enum: ["design"] }, domain: str }, ["kind", "domain"]),
       execute: (args) => {
         const root = workspaceForCurrentCall(config)
@@ -294,6 +226,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         if (sha256Text(finalContent) !== documentHash) throw new ToolFailure(ErrCodes.PC_SEMANTIC_INVALID, "初始设计文档模型投影不一致")
         // 与后续模型写入使用同一安全原子写；悬空/外部符号链接会在写入前拒绝。
         atomicWriteFileSync(abs, finalContent, 0o644)
+        store.noteSelfWrite(artifact, finalContent)
         writeDesignDocModel(root, artifact, model)
         store.ensureVersioned(artifact)
         return ok({ artifact, modelPath: modelPathForDocument(artifact), parts: 2, sections: 16 })
@@ -301,7 +234,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<{ artifacts?: string[]; budgets?: { outline?: number } }>({
       name: "docs_contextPack",
-      description: "run 启动注入包：目标文档 outline（≤1.2K tok）+ 用户手改 diff + 破坏块修复任务。全文档不进上下文",
+      description: "run 启动注入包：outline + 用户手改 diff + 破坏块修复任务",
       parameters: objSchema({ artifacts: { type: "array", items: str }, budgets: { type: "object" } }, []),
       concurrencySafe: true,
       execute: (args) =>
@@ -325,7 +258,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<{ file: string; range?: [number, number] }>({
       name: "docs_readSourceDdl",
-      description: "只读读取源表 DDL（仅限 ddl/ 目录下的 .sql 文件；省略 range 返回全文，或传 [lineStart, lineEnd] 行区间），用于语义规约后端无已发布源表时探查源表结构",
+      description: "只读读取 ddl/ 下源表 DDL（可传 range 行区间）",
       parameters: objSchema({ file: str, range: lineRange }, ["file"]),
       concurrencySafe: true,
       execute: (args) => {
@@ -343,7 +276,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<{ file: string; content: string }>({
       name: "docs_writeTargetDdl",
-      description: "写入/更新 DIM/DWD/DWS/ADS 目标表建表语句（仅限 ddl/<engine>/ 下的目标表 .sql，<engine> 只取存储引擎 hive/doris/starrocks/clickhouse/mysql/pg，禁止覆盖源表 *_ods.sql）；按路径中的引擎校验建表结构、主键与 table_type/business_domains 声明（Hive TBLPROPERTIES、Doris/StarRocks 键模型+PROPERTIES、MySQL/PG 原生 PRIMARY KEY/FOREIGN KEY+表 COMMENT JSON、ClickHouse MergeTree+ORDER BY+COMMENT JSON）",
+      description: "写入 ddl/<engine>/<表名>.sql 目标表 DDL（一表一文件、文件名=表名、@entity/@layer 文件头；落盘前按引擎规范校验，失败拒绝写盘）",
       parameters: objSchema({ file: str, content: str }, ["file", "content"]),
       execute: (args) => {
         const file = String(args.file ?? "").replaceAll("\\", "/").replace(/^\.\//, "")
@@ -352,9 +285,22 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `E_TOOL_FORBIDDEN: docs_writeTargetDdl 仅允许写入 ddl/<engine>/ 下的目标表 .sql（engine 只取存储引擎 ${TARGET_DDL_ENGINES.join("/")}，且不得覆盖源表 *_ods.sql；Flink/Spark 不是存储引擎），拒绝访问: ${args.file}`)
         }
         const content = String(args.content ?? "").replace(/\r\n/g, "\n")
-        const missing = validateTargetDdlContent(engine, content)
-        if (missing.length > 0) {
-          throw new ToolFailure(ErrCodes.PC_SEMANTIC_INVALID, `目标表 DDL（${engine}）格式不完整，缺少：${missing.join("、")}`)
+        const root = workspaceForCurrentCall(config)
+        let otherFiles: Array<{ file: string; content: string }> = []
+        try {
+          otherFiles = listWorkspaceFiles(root, "ddl")
+            .map((absolute) => path.relative(root, absolute).replaceAll(path.sep, "/"))
+            .filter((candidate) => candidate !== file)
+            .map((candidate) => ({ file: candidate, content: fs.readFileSync(resolveInsideWorkspace(root, candidate), "utf8") }))
+        } catch (error) {
+          // 路径逃逸/符号链接必须 fail closed；目录缺失等由 resolve 正常处理。
+          if (error instanceof ToolFailure) throw error
+        }
+        const issues = validateTargetDdl({ file, engine, content, otherFiles })
+        if (issues.length > 0) {
+          throw new ToolFailure(ErrCodes.PC_SEMANTIC_INVALID, formatTargetDdlIssues(engine, issues), {
+            details: { file, engine, issues },
+          })
         }
         const node = store.writeManagedCodeFile(file, content, { author: "agent" })
         return ok({ file, engine, version: node.version, bytes: content.length })
@@ -439,7 +385,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       fieldAliases?: Array<{ field: string; aliases?: string[] | string; remark?: string }>
     }>({
       name: "docs_designDoc",
-      description: "维护并校验结构化设计文档模型（v3 规范：2.2 指标定义 16 列业务/治理元数据；2.3 清洗 6 列；2.4 质检 10 列含验收标准与 metricRef；2.5 值域 8 列含值域来源/引用表；2.6 字段层级/2.7 字段别名统一 库.表.列）。upsert：indicators 写入业务定义（合并口径要点）、来源表主表 库.表、目标表条件必填、单位/统计粒度/可加性/可下钻维度/备注，技术表达式/时间语义由 ETL SQL @metric/@metric-time/@metric-drillable/@metric-use 锚点承载；cleaningRules/qualityRules 写 2.3/2.4 业务元数据（含验收标准与 metricRef），实现 SQL 由 @cleaning 与 sql/{engine}/quality/*.sql @quality 锚点承接；本地写作不调用 /sql/parse。validate 检查 hash/投影/本地预检；finalize 是本地定稿门禁，本地预检存在阻断级错误时失败（E_PREFLIGHT_FAILED）。design 写入数仓设计段：layers + tableMappings（含 database 真实库名）+ cleaningMappings + qualityMappings + valueDomains（2.5，含 source/sourceTable）+ metricDrills（2.2 可下钻维度，库.表.列）+ fieldHierarchies（2.6，库.表.列）+ fieldAliases（2.7，库.表.列），工具整体替换并重写 2.1~2.7 节，响应携带内联预检结果。tableMappings 每张表必须提交 database（真实数据库名如 olist_dws）；indicators/cleaningRules/qualityRules 的 fields.remark 必填；valueDomains 资产 ID 为 valuedomain:{name}，值域来源必填（内嵌枚举 ≤50，>50 或非首层字段必须引用表）；字段引用统一「库.表.列」三段式，禁止 field:/dimension: 别名；指标缺可下钻维度（2.2 列或 @metric-drillable）会阻断定稿。易踩的确定性门禁：① 2.2 业务定义/来源表 库.表/目标表（ods/dwd 来源必填且至少一个 dws/ads 目标表）/单位/统计粒度/可加性缺项或格式非法会被阻断；② 清洗 action、质检 ruleType/trigger/severity/handling 取封闭词表；③ 清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层；④ 上游来源、清洗目标、质检目标（如提供）都必须落在 tableMappings 或已发布资产；⑤ 表 grain 必须覆盖交付对象业务粒度；⑥ 值域来源必填，内嵌枚举 ≤50、非首层字段必须引用表，引用表格式 库.表(code_col=...; label_col=...[; parent_col=...][; level_col=...])，共享值域与字段内嵌 valueDomain 互斥；⑦ 质检验收标准必填且格式 (abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]，metricRef 仅 METRIC_CONSISTENCY 必填/UPSTREAM_DOWNSTREAM_RECON 可选/其他留空。",
+      description: "维护设计文档结构化模型：upsert 按 collection 分批写条目（单次≤5）；design 整体替换提交 layers/tableMappings/值域/下钻/层级/别名；validate 返回问题摘要；finalize 定稿门禁（E_PREFLIGHT_FAILED）；rebuild 重建基线",
       parameters: objSchema({
         operation: { type: "string", enum: ["validate", "upsert", "finalize", "rebuild", "design"] },
         docPath: str,
@@ -476,13 +422,14 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             const finalDocument = projectDesignDocModel(normalized, migrated)
             if (sha256Text(finalDocument) === documentHash) {
               atomicWriteFileSync(resolveInsideWorkspace(root, docPath), finalDocument, 0o644)
+              store.noteSelfWrite(docPath, finalDocument)
               writeDesignDocModel(root, docPath, normalized)
               verified = loadVerifiedDesignDocModel({ workspace: root, docPath })
             }
           }
         }
         if (args.operation === "validate" || args.operation === "finalize") {
-          if (!verified.ok || !verified.model) return ok(verified)
+          if (!verified.ok || !verified.model) return ok(compactVerified(verified))
           // 本地文档先落盘：语义规约后端校验不在本地执行，由用户手动「回写语义规约」上传语料后触发。
           const validatedModel = verified.model
           const preflight = preflightDesignDocModel(validatedModel, await preflightReferenceContext({ store, client: gateway.client, canonicalFields }, root, docPath))
@@ -508,8 +455,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           }
           writeIssueBaseline(root, docPath, preflight.issues.map(issueSignature))
           return ok({
-            ...verified,
-            model: validatedModel,
+            ...compactVerified(verified),
             preflight,
             passed: verified.ok && preflight.ok,
             ...issueSplit,
@@ -518,7 +464,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
         }
         if (args.operation === "design") {
           // 数仓设计轮：分层选型与交付对象→物理表映射只在这里定义（整体替换）。
-          if (!verified.ok || !verified.model) return ok(verified)
+          if (!verified.ok || !verified.model) return ok(compactVerified(verified))
           const model = verified.model
           const layers = (args.layers ?? []).map(layer => {
             const code = String(layer.code ?? "").trim()
@@ -786,13 +732,13 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             preflightDesignDocModel(model, referenceContext).issues,
           )
           atomicWriteFileSync(resolveInsideWorkspace(root, docPath), finalDocument, 0o644)
+          store.noteSelfWrite(docPath, finalDocument)
           writeDesignDocModel(root, docPath, normalized)
           store.ensureVersioned(docPath)
           return ok({
             ok: true,
             operation: "design",
             modelPath,
-            design,
             warnings,
             preflight,
             ...designSplit,
@@ -800,11 +746,11 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             document: { artifact: docPath, chars: finalDocument.length, migrated },
           })
         }
-        if (!verified.document) return ok(verified)
-        if (!verified.model && args.operation !== "rebuild") return ok(verified)
+        if (!verified.document) return ok(compactVerified(verified))
+        if (!verified.model && args.operation !== "rebuild") return ok(compactVerified(verified))
         // 已有模型但 hash/投影失效时，托管章节可能包含用户的外部修改。
         // 不允许 upsert/rebuild 直接覆盖；先由用户核对并恢复模型投影，或显式处理差异。
-        if (verified.model && !verified.ok) return ok(verified)
+        if (verified.model && !verified.ok) return ok(compactVerified(verified))
 
         const previous = verified.model
         // rebuild 仅用于已有文档的显式模型初始化；它不会从自由 Markdown 反推条目，
@@ -862,6 +808,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
 
         const absoluteDoc = resolveInsideWorkspace(root, docPath)
         atomicWriteFileSync(absoluteDoc, finalDocument, 0o644)
+        store.noteSelfWrite(docPath, finalDocument)
         writeDesignDocModel(root, docPath, normalized)
         store.ensureVersioned(docPath)
         return ok({
@@ -898,11 +845,6 @@ function isSourceDdlPath(file: string): boolean {
 }
 
 /** 目标表 DDL 只接受存储引擎（Flink/Spark 是计算引擎，不作为目标表 DDL 目录）。 */
-const TARGET_DDL_ENGINES = ["hive", "doris", "starrocks", "clickhouse", "mysql", "pg"] as const
-type TargetDdlEngine = (typeof TARGET_DDL_ENGINES)[number]
-const TARGET_DDL_ENGINE_ALIASES: Record<string, string> = { postgresql: "pg", postgres: "pg" }
-
-/** 目标表 DDL 通道：ddl/<storage-engine>/ 下 .sql，且不得覆盖源表 *_ods.sql。 */
 function targetDdlEngineOf(file: string): TargetDdlEngine | undefined {
   if (/_ods\.sql$/i.test(file)) return undefined
   const match = file.match(/^ddl\/([A-Za-z0-9_-]+)\/[A-Za-z0-9_.-]+\.sql$/i)
@@ -912,81 +854,23 @@ function targetDdlEngineOf(file: string): TargetDdlEngine | undefined {
   return (TARGET_DDL_ENGINES as readonly string[]).includes(engine) ? engine as TargetDdlEngine : undefined
 }
 
-const PRIMARY_KEY_HINT: Record<TargetDdlEngine, string> = {
-  hive: "TBLPROPERTIES 'primary_key'",
-  doris: "UNIQUE KEY / PRIMARY KEY",
-  starrocks: "PRIMARY KEY (...)",
-  clickhouse: "ORDER BY (...) / PRIMARY KEY (...)",
-  mysql: "PRIMARY KEY (...)",
-  pg: "PRIMARY KEY (...)",
-}
-
-const ATTRIBUTE_HINT: Record<TargetDdlEngine, string> = {
-  hive: "TBLPROPERTIES 'table_type' / 'business_domains'",
-  doris: 'PROPERTIES "table_type" / "business_domains"',
-  starrocks: 'PROPERTIES "table_type" / "business_domains"',
-  clickhouse: 'COMMENT \'{"business_domains":...,"table_type":...}\'',
-  mysql: '表 COMMENT=\'{"business_domains":...,"table_type":...}\'',
-  pg: 'COMMENT ON TABLE ... IS \'{"business_domains":...,"table_type":...}\'',
-}
-
-const TARGET_CREATE_QUALIFIED = /CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+[`"]?[A-Za-z_][A-Za-z0-9_]*[`"]?\s*\.\s*[`"]?[A-Za-z_][A-Za-z0-9_]*[`"]?/gi
-const TARGET_CREATE_ANY = /CREATE\s+(?:EXTERNAL\s+)?TABLE\b/gi
-
-/** 按 CREATE TABLE 切分单文件多表 DDL；unqualified 记录缺少 <库>.<表> 的建表语句数。 */
-function targetDdlStatements(content: string): { statements: string[]; unqualified: number } {
-  const matches = [...content.matchAll(TARGET_CREATE_QUALIFIED)]
-  const anyCount = [...content.matchAll(TARGET_CREATE_ANY)].length
-  const statements = matches.map((match, index) =>
-    content.slice(match.index ?? 0, matches[index + 1]?.index ?? content.length))
-  return { statements, unqualified: Math.max(0, anyCount - matches.length) }
-}
-
-/** 目标表 DDL 格式确定性校验：按引擎校验结构 + 约束声明，缺项返回缺失说明列表。 */
-function validateTargetDdlContent(engine: TargetDdlEngine, content: string): string[] {
-  if (!content.trim()) return ["非空 DDL 内容"]
-  const { statements, unqualified } = targetDdlStatements(content)
-  if (statements.length === 0) return ["CREATE TABLE IF NOT EXISTS <库>.<表>"]
-  const issues = new Set<string>()
-  if (unqualified > 0) issues.add("所有 CREATE TABLE 均需使用 CREATE TABLE IF NOT EXISTS <库>.<表> 全限定表名")
-  const pkHint = PRIMARY_KEY_HINT[engine]
-  const attrHint = ATTRIBUTE_HINT[engine]
-  for (const statement of statements) {
-    if (!/^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\b/i.test(statement.trim())) {
-      issues.add("CREATE TABLE IF NOT EXISTS <库>.<表>")
-    }
-    const constraints = parseEngineConstraints(engine, statement)
-    if (constraints.primaryKey.length === 0) issues.add(pkHint)
-    if (!constraints.tableType) issues.add(`${attrHint} 中的 table_type`)
-    if (constraints.businessDomains.length === 0) issues.add(`${attrHint} 中的 business_domains`)
-    for (const item of engineStructureMissing(engine, statement)) issues.add(item)
+/** 校验结果压缩：不回传整份 model/document，避免 50KB 级全文反复进入模型上下文。 */
+function compactVerified(verified: ReturnType<typeof loadVerifiedDesignDocModel>) {
+  const model = verified.model
+  const counts = model
+    ? Object.fromEntries(
+        (["indicators", "cleaningRules", "qualityRules", "acceptanceItems", "deliveryObjects"] as const).map((key) => [key, model[key]?.length ?? 0]),
+      )
+    : undefined
+  return {
+    ok: verified.ok,
+    ...(verified.code ? { code: verified.code } : {}),
+    ...(verified.message ? { message: verified.message } : {}),
+    issues: verified.issues,
+    modelPath: verified.modelPath,
+    documentHash: verified.documentHash,
+    ...(counts ? { counts } : {}),
   }
-  return [...issues]
-}
-
-/** 各存储引擎建表结构校验（主键/业务域/表类型由 parseEngineConstraints 统一校验）。 */
-function engineStructureMissing(engine: TargetDdlEngine, ddl: string): string[] {
-  const missing: string[] = []
-  switch (engine) {
-    case "hive":
-      if (!/PARTITIONED\s+BY\s*\(\s*`?dt`?\s+STRING\s*\)/i.test(ddl)) missing.push("PARTITIONED BY (dt STRING)")
-      if (!/STORED\s+AS\s+PARQUET/i.test(ddl)) missing.push("STORED AS PARQUET")
-      if (!/TBLPROPERTIES\s*\(/i.test(ddl)) missing.push("TBLPROPERTIES (...)")
-      break
-    case "doris":
-    case "starrocks":
-      if (!/ENGINE\s*=\s*OLAP/i.test(ddl)) missing.push("ENGINE=OLAP")
-      if (!/DISTRIBUTED\s+BY\s+HASH\s*\(/i.test(ddl)) missing.push("DISTRIBUTED BY HASH(...)")
-      if (!/PROPERTIES\s*\(/i.test(ddl)) missing.push("PROPERTIES (...)")
-      break
-    case "clickhouse":
-      if (!/ENGINE\s*=\s*\w*MergeTree/i.test(ddl)) missing.push("ENGINE = MergeTree()")
-      break
-    case "mysql":
-    case "pg":
-      break
-  }
-  return missing
 }
 
 /** 判断业务内容是否变化；后端回执/校验时间变化本身不触发重新解析。 */

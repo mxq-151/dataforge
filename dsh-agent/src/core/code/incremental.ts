@@ -152,7 +152,7 @@ export function buildIncrementalPlan(input: {
         code,
         anchor: `${prefix} @metric: ${code}`,
         insertBeforeLine: defaultInsertLine,
-        hint: "在最终 SELECT 输出项上方补 -- @metric: <metricCode> 与 -- @metric-use: <metricCode> column=<outputAlias>，并补齐 -- @metric-time:（field/grain/role/timezone/alignment/required_filter 6 键）与 -- @metric-drillable: <db.table.col>；组件形式（numerator=/denominator=）放文件头；保留已有指标锚点",
+        hint: "在最终 SELECT 输出项上方补合法 @metric 块并紧邻输出列：-- @metric: <metricCode> → -- @metric-time:（field/grain/role/timezone/alignment/required_filter 6 键齐全）→ -- @metric-drillable: <db.table.col> → 输出列 expr AS <outputAlias>，锚点与输出列之间不得有空行/注释/其他锚点；同列不再写 @metric-use（@metric 直通自动物化）；仅当把其他文件/列已定义的指标绑定到本列时才写 -- @metric-use: <metricCode> column=<outputAlias> 并单独紧邻该输出列正上一行；组件形式（numerator=/denominator=）放文件头。注意：insertBeforeLine 只是缺失指标在 INSERT 前的默认占位，列形式 @metric 块不得插在 INSERT 前（会报 ANCHOR_PLACEMENT_INVALID），必须按实际输出列定位到最终 SELECT 的输出项正上方（必要时补输出列）；保留已有指标锚点",
       })
     }
   } else {

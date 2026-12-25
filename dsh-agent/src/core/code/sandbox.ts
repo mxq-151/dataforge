@@ -203,8 +203,96 @@ export function staticLint(content: string): SandboxIssue[] {
   let hasQualityAnchor = false
   let hasEntityAnchor = false
   let hasLayerAnchor = false
+  // 指标锚点位置协议（与后端 DefaultAnchorScanner 对齐）：
+  // 列形式 @metric / @metric-use 必须紧邻最终 SELECT 输出项；块内子锚点必须紧跟 @metric 行。
+  const isBlankOrSqlComment = (line: string | undefined): boolean => {
+    const trimmed = (line ?? "").trim()
+    return trimmed === "" || trimmed.startsWith("--")
+  }
+  const METRIC_BLOCK_MEMBER = /^\s*--\s*@(?:metric-time|metric-drillable|metric-drill-paths)\s*:/i
+  const CLAUSE_LIKE = /^\s*(?:INSERT|SELECT|FROM|WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|LIMIT|UNION|WITH|JOIN|LEFT\b|RIGHT\b|INNER\b|OUTER\b|FULL\b|CROSS\b|ON\b|PARTITION\b|DISTRIBUTE\b|SORT\b|CLUSTER\b|SET\b|USE\b|VALUES\b|CREATE\b|ALTER\b|DROP\b|SET\b)/i
+  const hasComponentKeys = (rest: string): boolean => /\b(?:numerator|denominator)\s*=/.test(rest)
+  const outputAliasOf = (line: string | undefined): string | undefined => {
+    if (!line) return undefined
+    const match = /(?:^|\s)AS\s+[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\s*,?\s*$/i.exec(line)
+    return match?.[1]
+  }
+  const metricDefinedAliases = new Set<string>()
+  const firstSqlLine = lines.findIndex((line) => !isBlankOrSqlComment(line))
+  let metricBlockOpen = false
   for (let i = 0; i < lines.length; i += 1) {
     const raw = lines[i] ?? ""
+    const metricAnchorRest = /^\s*--\s*@metric\s*:\s*(.*)$/i.exec(raw)?.[1] ?? null
+    const metricUseRest = /^\s*--\s*@metric-use\s*:\s*(.*)$/i.exec(raw)?.[1] ?? null
+    const isMetricMember = METRIC_BLOCK_MEMBER.test(raw)
+    if (metricAnchorRest !== null) {
+      metricBlockOpen = true
+    } else if (isMetricMember) {
+      if (!metricBlockOpen) {
+        errors.push({
+          docLine: i + 1,
+          message: "@metric-time / @metric-drillable / @metric-drill-paths 必须位于 @metric 锚点块内：紧跟 -- @metric: 行，中间不能有空行或注释",
+        })
+      }
+    } else {
+      metricBlockOpen = false
+    }
+    let metricBlockEnd = i + 1
+    let hasMetricTime = false
+    if (metricAnchorRest !== null) {
+      // @metric 块成员：紧跟在 @metric 之后的子锚点行，中间不得有空行/注释。
+      let j = i + 1
+      while (j < lines.length && METRIC_BLOCK_MEMBER.test(lines[j] ?? "")) {
+        if (/^\s*--\s*@metric-time\s*:/i.test(lines[j] ?? "")) hasMetricTime = true
+        j += 1
+      }
+      metricBlockEnd = j
+      if (!hasMetricTime) {
+        errors.push({ docLine: i + 1, message: "@metric 缺少 @metric-time 时间语义声明（METRIC_TIME_MISSING）：每个 @metric 块必须紧跟 -- @metric-time: 6 键齐全" })
+      }
+    }
+    if (metricAnchorRest !== null && !hasComponentKeys(metricAnchorRest)) {
+      // @metric 列形式：跳过紧随的块内子锚点后，下一行必须直接是 SELECT 输出项。
+      const j = metricBlockEnd
+      const itemLine = lines[j]
+      if (firstSqlLine >= 0 && i < firstSqlLine) {
+        errors.push({ docLine: i + 1, message: "@metric 列形式必须紧邻最终 SELECT 输出项（不得位于文件头/首个 SQL 语句之前）" })
+      } else if (j >= lines.length || isBlankOrSqlComment(itemLine)) {
+        errors.push({ docLine: i + 1, message: "@metric 列形式必须紧邻 SELECT 输出项（@metric 块后必须直接是输出列，中间不能有空行、注释或其他锚点）" })
+      } else if (CLAUSE_LIKE.test(itemLine ?? "")) {
+        errors.push({ docLine: i + 1, message: "@metric 列形式必须紧邻最终 SELECT 输出项（块后一行不能是子句）" })
+      } else {
+        const alias = outputAliasOf(itemLine)
+        if (alias) metricDefinedAliases.add(alias.toLowerCase())
+      }
+    }
+    if (metricUseRest !== null && !hasComponentKeys(metricUseRest)) {
+      // @metric-use 列形式：不是 @metric 块成员，下一行必须直接是所绑定的 SELECT 输出项。
+      const itemLine = lines[i + 1]
+      if (firstSqlLine >= 0 && i < firstSqlLine) {
+        errors.push({ docLine: i + 1, message: "@metric-use 列形式必须紧邻最终 SELECT 输出项（不得位于文件头/首个 SQL 语句之前）" })
+      } else if (i + 1 >= lines.length || isBlankOrSqlComment(itemLine)) {
+        errors.push({ docLine: i + 1, message: "@metric-use 列形式必须紧邻 SELECT 输出项（下一行必须直接是输出列，不能有空行、注释、其他锚点或 @metric 块）" })
+      } else if (CLAUSE_LIKE.test(itemLine ?? "")) {
+        errors.push({ docLine: i + 1, message: "@metric-use 列形式必须紧邻 SELECT 输出项（下一行不能是子句）" })
+      } else {
+        const actualAlias = outputAliasOf(itemLine)
+        const declaredColumn = /\bcolumn\s*=\s*[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?/i.exec(metricUseRest)?.[1]
+        if (declaredColumn && actualAlias && declaredColumn.toLowerCase() !== actualAlias.toLowerCase()) {
+          errors.push({
+            docLine: i + 1,
+            message: `@metric-use column=${declaredColumn} 必须等于所紧邻输出列的别名 ${actualAlias}`,
+          })
+        }
+        const boundAlias = (declaredColumn ?? actualAlias ?? "").toLowerCase()
+        if (boundAlias && metricDefinedAliases.has(boundAlias)) {
+          errors.push({
+            docLine: i + 1,
+            message: `同列已有 @metric 定义时不得再写 @metric-use column=${declaredColumn ?? actualAlias}：直通列由 @metric 自动继承物化`,
+          })
+        }
+      }
+    }
     if (/^\s*--\s*@rule\s*:/i.test(raw)) {
       errors.push({
         docLine: i + 1,

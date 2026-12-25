@@ -86,6 +86,8 @@ describe("全工具模式授权矩阵", () => {
       ["docs_readSourceDdl", { file: "ddl/hive/olist_ods.sql" }, agent("code")],
       ["docs_writeTargetDdl", { file: "ddl/hive/olist_dwd.sql", content: "x" }, agent("code")],
       ["code_taskPackage", { task: "x" }, agent("data")],
+      ["code_readDesignDoc", { designDoc: "docs/X/X_数仓设计.md" }, agent("docs")],
+      ["code_readDesignDoc", { designDoc: "docs/X/X_数仓设计.md" }, agent("data")],
       ["analyzer_metrics", {}, agent("docs")],
     ]
     for (const [name, args, caller] of cases) {

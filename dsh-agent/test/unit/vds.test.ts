@@ -230,6 +230,32 @@ describe("provenance 与用户行保护", () => {
     expect(edits[0]!.patches.length).toBeGreaterThan(0)
   })
 
+  it("用户放行后可覆盖 user 行，并在版本元数据记录 overrideApprovedBy", () => {
+    const store = newStore()
+    const artifact = writeDoc()
+    const hit = store.searchBlocks(artifact, "业务背景段落")[0]!
+    const lines = store.readArtifact(artifact).split("\n")
+    const lineStart = hit.docLine
+    const edited = [...lines.slice(0, lineStart - 1), "业务背景（用户改过）。", ...lines.slice(lineStart)].join("\n")
+    fs.writeFileSync(path.join(root, artifact), edited, "utf8")
+    store.commitUserEdit(artifact, lines.join("\n"))
+    const userLine = store.readBlock(hit.blockId).lineStart
+    const fingerprintOf = (n: number) => fingerprint(store.readArtifact(artifact).split("\n")[n - 1]!)
+    // 未放行仍拒绝
+    expect(() => store.patchLines([
+      patchOf({ blockId: hit.blockId, op: "replace", lineStart: userLine, lineEnd: userLine, oldFingerprint: fingerprintOf(userLine), newContent: ["已修订。"], overrideReason: "口径调整" }),
+    ])).toThrowError(/VDS_USER_LINE_PROTECTED/)
+    // 记录用户放行后允许覆盖，并在提交版本中落 overrideApprovedBy
+    const approval = store.approveUserLineOverride(artifact, { approvedBy: "user", reason: "用户确认放行" })
+    expect(approval.approvedBy).toBe("user")
+    store.patchLines([
+      patchOf({ blockId: hit.blockId, op: "replace", lineStart: userLine, lineEnd: userLine, oldFingerprint: fingerprintOf(userLine), newContent: ["已修订。"], overrideReason: "口径调整" }),
+    ])
+    const node = store.commitVersion(artifact, { author: "agent" })
+    expect(node.overrideApprovedBy).toBe("user")
+    expect(store.provenance(artifact).some((segment) => segment.author === "agent" && segment.lineStart <= userLine && userLine <= segment.lineEnd)).toBe(true)
+  })
+
   it("commitVersion 拒绝 author=user", () => {
     const store = newStore()
     const artifact = writeDoc()
@@ -303,6 +329,7 @@ describe("代码侧", () => {
 -- @segment header
 -- @publish: 12
 -- @entity: dwd_order
+-- @layer: dwd
 
 -- @segment main
 SELECT pay_amt FROM dwd_order;

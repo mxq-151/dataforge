@@ -165,7 +165,7 @@ afterAll(() => {
 })
 
 describe("UC3 只读约束", () => {
-  it("code 模式物理无 markdown 读工具、无语义规约写面工具", async () => {
+  it("code 模式仅开放设计文档只读工具，无 docs 通道 markdown 读写工具与语义规约写面工具", async () => {
     const codeHost = createHost()
     const port = (server.address() as AddressInfo).port
     const config = { workspaceRoot: root, apiHost: `http://127.0.0.1:${port}`, codeAuthToken: "t" }
@@ -187,7 +187,7 @@ describe("UC3 只读约束", () => {
       void tool
     }
     // 直接构造 when 判定（与注册时一致）已在 df-vds/gateway 单测覆盖；此处验证 docs 工具在 code agent 下不可见的白名单集合
-    expect(["vds_codeOutline", "code_taskPackage", "sandbox_sqlDryrun"].every((n) => codeHost.toolsByName.has(n))).toBe(true)
+    expect(["vds_codeOutline", "code_taskPackage", "code_readDesignDoc", "sandbox_sqlDryrun"].every((n) => codeHost.toolsByName.has(n))).toBe(true)
   })
 })
 
@@ -251,7 +251,9 @@ describe("W1 新指标全链路", () => {
     expect(etlContent).toContain("-- @metric: metric_gmv")
     expect(etlContent).toContain("-- @metric-time: field=<column>, grain=day, role=other, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false")
     expect(etlContent).toContain("-- @metric-drillable:")
-    expect(etlContent).toContain("-- @metric-use: metric_gmv column=metric_value")
+    // 列形式 @metric 块（@metric → @metric-time → @metric-drillable）紧邻输出列；同列不再生成 @metric-use。
+    expect(etlContent).toMatch(/-- @metric: metric_gmv\n\s+-- @metric-time: [^\n]+\n\s+-- @metric-drillable: [^\n]+\n\s+sum\(pay_amt\) AS metric_value,/)
+    expect(etlContent).not.toContain("-- @metric-use: metric_gmv column=metric_value")
     expect(etlContent).not.toContain("@metric-binding")
     expect(etlContent).not.toMatch(/--\s*@rule\s*:/)
     expect(etlContent).not.toContain("@segment dq")
@@ -1194,7 +1196,7 @@ describe("静态 lint", () => {
     expect(staticLint("-- @rule: NOT_NULL(x)\nSELECT 1").some((e) => e.message.includes("@rule"))).toBe(true)
     expect(staticLint("-- @segment dq\nSELECT 1").some((e) => e.message.includes("@segment dq"))).toBe(true)
     expect(staticLint("-- @metric-binding: m target=x\nSELECT 1").some((e) => e.message.includes("@metric-binding"))).toBe(true)
-    expect(staticLint("-- @metric: m\n-- @metric-time: field=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @metric: m numerator=a denominator=b\n-- @metric-time: field=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").length).toBe(0)
     expect(staticLint("-- @metric-time: field=pay_time, grain=按月, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").some((e) => e.message.includes("grain"))).toBe(true)
     expect(staticLint("-- @cleaning: cln_x action=derive-field version=v2 target=x\nSELECT 1").length).toBe(0)
     expect(staticLint("-- @cleaning: cln_x action=derive-field target=x\nSELECT 1").some((e) => e.message.includes("version"))).toBe(true)

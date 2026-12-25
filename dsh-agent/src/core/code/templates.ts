@@ -240,13 +240,13 @@ function renderMetricTimeLine(time?: MetricTimeSkeletonInput): string {
   return `-- @metric-time: field=${field}, grain=${grain}, role=${role}, timezone=${timezone}, alignment=${alignment}, required_filter=${requiredFilter}`
 }
 
-function renderMetricHeaderAnchors(metric: NonNullable<SkeletonInput["metric"]>, metricCode: string): string[] {
+/** @metric 块内子锚点（@metric-time / @metric-drillable）：必须紧跟 @metric 行，之后直接接 SELECT 输出项。 */
+function renderMetricBlockMemberLines(metric: NonNullable<SkeletonInput["metric"]>, indent: string): string[] {
   const drillable = (metric.drillable ?? []).map((item) => item.trim()).filter(Boolean)
-  const lines = [
-    renderMetricTimeLine(metric.metricTime),
-    `-- @metric-drillable: ${drillable.length > 0 ? drillable.join(",") : "<db.table.col>"}`,
+  return [
+    `${indent}${renderMetricTimeLine(metric.metricTime)}`,
+    `${indent}-- @metric-drillable: ${drillable.length > 0 ? drillable.join(",") : "<db.table.col>"}`,
   ]
-  return lines
 }
 
 /** computation kind / 2.2 业务定义 → main 段骨架（骨架确定性，LLM 填实现细节）。 */
@@ -264,11 +264,11 @@ function renderMainSql(input: SkeletonInput): string[] {
   if (kind === "agg") {
     const fromField = metric?.computation?.fromField?.[0] ?? "<column>"
     lines.push(
-      ...renderMetricHeaderAnchors(metric!, metricCode),
       `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
       "SELECT",
+      // 锚点协议：@metric 块（@metric + 子锚点）紧邻最终 SELECT 输出项；中间不得有空行、注释或其他锚点。
       `       -- @metric: ${metricCode}`,
-      `       -- @metric-use: ${metricCode} column=${outputAlias}`,
+      ...renderMetricBlockMemberLines(metric!, "       "),
       `       ${metric?.computation?.fn ?? "sum"}(${fromField.split("/")[1] ?? fromField}) AS ${outputAlias}, -- TODO 口径核对`,
       `       <grain_columns>`,
       `FROM ${source}`,
@@ -278,7 +278,13 @@ function renderMainSql(input: SkeletonInput): string[] {
   } else if (kind === "expr") {
     const joinPath = (metric as unknown as { computation?: { joinPath?: { joins?: Array<{ leftTable?: string; rightTable?: string }> } } })?.computation?.joinPath
     const formula = metric?.computation?.formula ?? metric?.definition ?? "<业务定义>"
-    lines.push(`-- 2.2 业务定义：${formula}（LLM 按设计文档 2.2 业务定义翻译为 SQL）`)
+    // 组件形式必须位于文件头：@metric 组件锚点 → 紧跟子锚点 → @metric-use 组件锚点 → 其余注释与语句。
+    lines.push(
+      `-- @metric: ${metricCode} numerator=<numerator_col> denominator=<denominator_col>`,
+      ...renderMetricBlockMemberLines(metric!, ""),
+      `-- @metric-use: ${metricCode} numerator=<numerator_col> denominator=<denominator_col>`,
+      `-- 2.2 业务定义：${formula}（LLM 按设计文档 2.2 业务定义翻译为 SQL）`,
+    )
     if (metric?.computation?.nullHandling) {
       lines.push(`-- nullHandling: ${metric.computation.nullHandling}（除法保护分支必填）`)
     }
@@ -286,9 +292,6 @@ function renderMainSql(input: SkeletonInput): string[] {
       lines.push(`-- joinPath: ${joinPath.joins.map((j) => `${j.leftTable} ⋈ ${j.rightTable}`).join(", ")}（子查询展开）`)
     }
     lines.push(
-      ...renderMetricHeaderAnchors(metric!, metricCode),
-      `-- @metric: ${metricCode} numerator=<numerator_col> denominator=<denominator_col>`,
-      `-- @metric-use: ${metricCode} numerator=<numerator_col> denominator=<denominator_col>`,
       `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
       "SELECT -- TODO 按 2.2 业务定义生成输出列与组件指标",
       "       N / NULLIF(D, 0) AS metric_value,",
@@ -298,23 +301,21 @@ function renderMainSql(input: SkeletonInput): string[] {
     )
   } else if (kind === "derived") {
     lines.push(
-      ...renderMetricHeaderAnchors(metric!, metricCode),
       `-- derived 口径：基于既有指标组合（业务定义 = ${metric?.definition ?? "<业务定义>"}）`,
       `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
-      "SELECT -- TODO 基于既有指标/输出列组合",
+      "SELECT",
       `       -- @metric: ${metricCode}`,
-      `       -- @metric-use: ${metricCode} column=${outputAlias}`,
+      ...renderMetricBlockMemberLines(metric!, "       "),
+      `       <expr> AS ${outputAlias}, -- TODO 基于既有指标/输出列组合`,
       ";",
     )
   } else {
     lines.push(
-      "-- TODO 若本 SELECT 输出列物化指标，请保留下方 @metric + @metric-time + @metric-drillable + @metric-use 锚点",
-      renderMetricTimeLine(metric?.metricTime),
-      "-- @metric-drillable: <db.table.col>",
       `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
-      "SELECT -- TODO 实现清洗/加工逻辑",
+      "SELECT",
       `       -- @metric: ${metricCode}`,
-      `       -- @metric-use: ${metricCode} column=<outputAlias>`,
+      ...renderMetricBlockMemberLines(metric ?? { entityId: metricCode }, "       "),
+      `       <expr> AS ${outputAlias}, -- TODO 实现清洗/加工逻辑`,
       ";",
     )
   }

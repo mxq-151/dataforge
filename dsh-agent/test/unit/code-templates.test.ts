@@ -334,9 +334,39 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
     expect(skeleton.content).toContain("-- @metric: olist_m01_gmv")
     expect(skeleton.content).toContain("-- @metric-time: field=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false")
     expect(skeleton.content).toContain("-- @metric-drillable: olist_dim.dim_olist_customer.customer_state")
-    expect(skeleton.content).toContain("-- @metric-use: olist_m01_gmv column=metric_value")
+    // 列形式 @metric 块必须紧邻输出列：@metric → @metric-time → @metric-drillable → 输出项；同列不再写 @metric-use。
+    expect(skeleton.content).toMatch(/-- @metric: olist_m01_gmv\n\s+-- @metric-time: [^\n]+\n\s+-- @metric-drillable: olist_dim\.dim_olist_customer\.customer_state\n\s+sum\(pay_amt\) AS metric_value,/)
+    expect(skeleton.content).not.toContain("-- @metric-use: olist_m01_gmv column=metric_value")
     expect(skeleton.content).not.toContain("@metric-binding")
     expect(staticLint(skeleton.content)).toEqual([])
+  })
+
+  it("组件形式骨架将 @metric 组件锚点与子锚点、@metric-use 按文件头顺序渲染", () => {
+    const skeleton = renderSkeleton({
+      templateId: "etl-dws-hive-sql",
+      baseline: 12,
+      targetTable: "dws_olist_trade_d",
+      database: "olist_dws",
+      layer: "dws",
+      metric: {
+        entityId: "metric:olist_m07_aov",
+        code: "olist_m07_aov",
+        computation: { kind: "expr", formula: "gmv / valid_order_cnt" },
+        sourceTable: "dws_olist_trade_d",
+        metricTime: { field: "order_date", grain: "day", role: "order" },
+        drillable: ["olist_dim.dim_olist_customer.customer_state"],
+      },
+    }, "hive")
+    const metricIdx = skeleton.content.indexOf("-- @metric: olist_m07_aov numerator=<numerator_col> denominator=<denominator_col>")
+    const timeIdx = skeleton.content.indexOf("-- @metric-time:", metricIdx)
+    const drillIdx = skeleton.content.indexOf("-- @metric-drillable: olist_dim.dim_olist_customer.customer_state", metricIdx)
+    const useIdx = skeleton.content.indexOf("-- @metric-use: olist_m07_aov numerator=<numerator_col> denominator=<denominator_col>", metricIdx)
+    const insertIdx = skeleton.content.indexOf("INSERT OVERWRITE TABLE")
+    expect(metricIdx).toBeGreaterThanOrEqual(0)
+    expect(timeIdx).toBeGreaterThan(metricIdx)
+    expect(drillIdx).toBeGreaterThan(timeIdx)
+    expect(useIdx).toBeGreaterThan(drillIdx)
+    expect(insertIdx).toBeGreaterThan(useIdx)
   })
 
   it("质检骨架 @quality 含 target 与 METRIC_CONSISTENCY metricRef", () => {
@@ -355,8 +385,9 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
   })
 
   it("staticLint 校验 @metric-time grain / @cleaning version / @quality target 与 ETL @entity+@layer", () => {
-    expect(staticLint("-- @metric-time: field=pay_time, grain=minute, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").length).toBe(0)
-    expect(staticLint("-- @metric-time: field=pay_time, grain=second, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").some((issue) => issue.message.includes("grain"))).toBe(true)
+    const componentHeader = "-- @metric: m_rate numerator=a denominator=b\n"
+    expect(staticLint(`${componentHeader}-- @metric-time: field=pay_time, grain=minute, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1`).length).toBe(0)
+    expect(staticLint(`${componentHeader}-- @metric-time: field=pay_time, grain=second, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1`).some((issue) => issue.message.includes("grain"))).toBe(true)
     expect(staticLint("-- @cleaning: c action=dedupe version=v1.2 target=row\nSELECT 1").length).toBe(0)
     expect(staticLint("-- @cleaning: c action=dedupe version=1 target=row\nSELECT 1").some((issue) => issue.message.includes("version"))).toBe(true)
     expect(staticLint("-- @quality: q type=NOT_NULL target=olist_dwd.dwd_order\nSELECT 1").length).toBe(0)
@@ -364,6 +395,46 @@ describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric
     expect(staticLint("-- @segment header\n-- @publish: 1\n-- @entity: olist_dwd.dwd_order\n-- @layer: dwd\nSELECT 1").length).toBe(0)
     expect(staticLint("-- @segment header\n-- @publish: 1\n-- @entity: olist_dwd.dwd_order（dwd）\nSELECT 1").some((issue) => issue.message.includes("@layer"))).toBe(true)
     expect(staticLint("-- @metric-binding: m target=x\nSELECT 1").some((issue) => issue.message.includes("legacy"))).toBe(true)
+  })
+
+  it("staticLint 校验列形式 @metric / @metric-use 紧邻 SELECT 输出项（ANCHOR_PLACEMENT_INVALID 前移）", () => {
+    const time = "-- @metric-time: field=pay_time, grain=day, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false"
+    const drillable = "-- @metric-drillable: olist_dwd.dwd_order.pay_time"
+    const valid = [
+      "INSERT OVERWRITE TABLE olist_dwd.dwd_order PARTITION (dt = '${dt}')",
+      "SELECT",
+      "  -- @metric: m_gmv",
+      `  ${time}`,
+      `  ${drillable}`,
+      "  SUM(pay_amt) AS gmv,",
+      "  -- @metric-use: m_other column=other_amt",
+      "  SUM(other_amt) AS other_amt",
+      "FROM olist_dwd.dwd_order",
+      "WHERE dt = '${dt}';",
+    ].join("\n")
+    expect(staticLint(valid)).toEqual([])
+
+    // @metric-use 与输出列之间有空行 → 报错
+    const useWithBlank = valid.replace("  -- @metric-use: m_other column=other_amt\n", "  -- @metric-use: m_other column=other_amt\n\n")
+    expect(staticLint(useWithBlank).some((issue) => issue.message.includes("@metric-use 列形式必须紧邻"))).toBe(true)
+
+    // @metric 与 @metric-use 同列堆叠：@metric 块被其他锚点隔断
+    const stacked = [
+      "SELECT",
+      "  -- @metric: m1",
+      `  ${time}`,
+      "  -- @metric-use: m1 column=c1",
+      "  SUM(x) AS c1",
+      "FROM t;",
+    ].join("\n")
+    expect(staticLint(stacked).some((issue) => issue.message.includes("@metric 列形式必须紧邻"))).toBe(true)
+
+    // 列形式锚点位于文件头（首个 SQL 之前）→ 报错
+    const inHeader = ["-- @metric-use: m1 column=c1", "SELECT", "  SUM(x) AS c1", "FROM t;"].join("\n")
+    expect(staticLint(inHeader).some((issue) => issue.message.includes("@metric-use 列形式必须紧邻"))).toBe(true)
+
+    // 孤立 @metric-time（不在 @metric 块内）→ 报错
+    expect(staticLint(`${time}\nSELECT 1`).some((issue) => issue.message.includes("必须位于 @metric 锚点块内"))).toBe(true)
   })
 })
 

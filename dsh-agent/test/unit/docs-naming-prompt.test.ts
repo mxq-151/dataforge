@@ -74,8 +74,14 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
   it("包含源表 DDL 只读探查、多引擎目标表 DDL 写入与 docs_designDoc 分批纪律", () => {
     expect(prompt).toContain("docs_readSourceDdl")
     expect(prompt).toContain("docs_writeTargetDdl")
-    expect(prompt).toContain("ddl/<engine>/<域>_<layer>.sql")
+    expect(prompt).toContain("ddl/<engine>/<表名>.sql")
+    expect(prompt).toContain("一表一文件")
+    expect(prompt).toContain("文件名=表名")
+    expect(prompt).toContain("-- @entity: <库>.<表> 与 -- @layer: <层>")
     expect(prompt).toContain("不得覆盖源表 *_ods.sql")
+    expect(prompt).toContain("workspace_list")
+    expect(prompt).toContain("workspace_read")
+    expect(prompt).toContain("workspace_search")
     expect(prompt).toContain("items 不超过 5 条")
     expect(prompt).toContain("operation=design 是整体替换语义，不能分批提交")
     // 多引擎 DDL 标准：只列存储引擎，Flink/Spark 明确为计算引擎
@@ -121,6 +127,14 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
     expect(prompt).toContain("无真实证据时不得登记该 ValueDomain")
     expect(prompt).toContain("value-domain-unused 会阻断")
     expect(prompt).toContain("指标、清洗、质检、字段层级、字段别名同样只写有证据的内容")
+  })
+
+  it("包含 ETL SQL 锚点位置硬约束与语料回写修复边界", () => {
+    expect(prompt).toContain("【ETL SQL 锚点位置硬约束")
+    expect(prompt).toContain("列形式 @metric-use 不是 @metric 块成员")
+    expect(prompt).toContain("同列已有 @metric 定义时不再写 @metric-use column=<同一列>")
+    expect(prompt).toContain("ANCHOR_PLACEMENT_INVALID")
+    expect(prompt).toContain("不得通过删除 2.2 指标或改坏设计文档模型规避 SQL 锚点错误")
   })
 
   it("包含文档先落盘、用户手动回写语料的工作流约束", () => {

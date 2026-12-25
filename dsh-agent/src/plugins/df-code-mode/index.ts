@@ -12,11 +12,12 @@ import { buildTaskPackage, cleaningRuleMeta } from "../../core/code/task-package
 import { COMMON_CODE_PROMPT, buildEngineGuidance, resolveEngineVariant } from "../../core/code/engine-specs"
 import { buildDesignDelta } from "../../core/code/delta"
 import { buildIncrementalPlan, type IncrementalExpectedCleaning, type IncrementalExpectedQuality } from "../../core/code/incremental"
-import { defineTool, num, objSchema, registerTools, str } from "../../sdk/define-tool"
+import { defineTool, lineRange, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { sessionConfig, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../runtime/session-runtime"
 import type { Engine } from "../../sdk/workspace"
-import { ToolFailure } from "../../shared/errors"
+import { ErrCodes, ToolFailure } from "../../shared/errors"
+import { designDocModelPathForDoc } from "@dataforge/contracts/design-doc-model/path"
 import { isCodeAgent } from "../../sdk/mode"
 import { hasDataForgeRuntime, sessionContextForAgent } from "../../sdk/session-context"
 import { resolveInsideWorkspace } from "../../shared/workspace-paths"
@@ -76,7 +77,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       designDoc?: string
     }>({
       name: "code_taskPackage",
-      description: "组装开发任务包：必须提供 designDoc 并验证设计文档模型；引用设计文档模型 design 段（分层/tableMappings/cleaningMappings/qualityMappings + 2.2 指标逻辑契约）作为开发基线；CleaningRule 实体承载 payload.cleaningVersion/action/target/params 等清洗元数据；baseline=publishVersion + 实体卡 + 代码基线 + 用户手改。返回 delta（设计模型新增/变更/移除的指标/清洗/质检/交付对象/受影响目标表，用于增量开发）与 engineGuidance（按目标表权威引擎动态注入的引擎专属规范片段）。组装期 stale 实体阻断（SEMSPEC_ENTITY_STALE）",
+      description: "组装开发任务包：校验 designDoc，返回 baseline、实体卡、代码基线、用户手改、delta 与 engineGuidance；stale 实体阻断",
       parameters: objSchema(
         {
           task: str,
@@ -157,7 +158,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       datasource?: string
     }>({
       name: "code_scaffold",
-      description: "按模板键落代码骨架（确定性渲染：顶部输出 v2 调度代码头（@备注/@引擎/@依赖/@程序参数/@数据源，不含 @数仓），随后 @publish/@entity 锚点；JVM 按目标表落 com/dataforge/{layer}/{domain}/job/{TablePascal}Job 并含 package/main；ETL SQL main 段含 @cleaning 与 @metric-binding 锚点占位；dq-job-{engine} 落 sql/{engine}/quality/{targetTable}.sql，包含 dt 分区过滤的 @quality 检查 SQL 骨架；不生成 DDL）；既存文件不覆盖，返回 incrementalPlan（期望/已有/缺失的 @cleaning/@metric-binding/@quality 锚点、建议锚点文本与插入行、actions 与 upToDate）；返回 engineGuidance（按当前模板变体 SQL/JVM/Python 与权威引擎注入的引擎专属规范）；LLM 只填实现/按 incrementalPlan 增量补锚点",
+      description: "按模板键落代码骨架（新文件落 v1，含 v2 调度代码头与 @cleaning/@metric/@quality 占位；既有文件不覆盖，返回 incrementalPlan 与 engineGuidance）",
       parameters: objSchema({ templateId: str, engine: str, targetTable: str, metricId: str, baseline: num, designDoc: str, datasource: str }, ["templateId", "engine", "targetTable"]),
       execute: async (args, exec) => {
         const root = workspaceForCurrentCall(config)
@@ -418,7 +419,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             ...(scaffoldWarnings.length > 0 ? { warnings: scaffoldWarnings } : {}),
           })
         }
-        store.newCodeFile(skeleton.file, skeleton.content, { author: "agent" })
+        // 脚手架为确定性模板（含 TODO/占位），由后续 patchCode 与提交门禁执行落盘前规范校验。
+        store.newCodeFile(skeleton.file, skeleton.content, { author: "agent", skipSpecValidation: true })
         return ok({
           file: skeleton.file,
           existed: false,
@@ -432,7 +434,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     // ── 沙箱（02 §3.3）────────────────────────────────────────────
     defineTool<{ file: string }>({
       name: "sandbox_sqlDryrun",
-      description: "SQL dry-run（方言按 sql/{engine}/ 目录解析）；静态 lint 必过，配置 DATAFORGE_SANDBOX_ENGINE_CMD 时真实执行通过才 verified=true，否则降级静态 lint 并标注 verified=false（未验证，不满足三绿门）。结果计入提交门禁证据",
+      description: "SQL dry-run（静态 lint + 可选引擎执行）；结果计入提交门禁证据",
       parameters: objSchema({ file: str }, ["file"]),
       execute: (args) => {
         const result = sqlDryrun(cfg.workspaceRoot, args.file)
@@ -442,7 +444,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<{ file: string; fixtureId: string; expectedRows?: number; tolerance?: number }>({
       name: "sandbox_runTest",
-      description: "样例数据执行（fixture 位于 sandbox/fixtures/{fixtureId}.csv）：引擎真实执行后按 expectedRows（容差 ±tolerance，默认 0）核对行数，通过才 verified=true；未接入引擎时 verified=false 且不计入三绿门。结果计入提交门禁证据",
+      description: "样例执行核对行数（fixtureId/expectedRows±tolerance）；结果计入提交门禁证据",
       parameters: objSchema({ file: str, fixtureId: str, expectedRows: num, tolerance: num }, ["file", "fixtureId"]),
       execute: (args) => {
         const result = runTest(cfg.workspaceRoot, args.file, args.fixtureId, {
@@ -455,7 +457,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<{ dqFile: string; ruleId: string; fixtureId?: string; expectedViolations?: number }>({
       name: "sandbox_runDqRule",
-      description: "执行质检规则样例（sql/{engine}/quality/*.sql 的 @quality 锚点：ruleCode/type/metricRef + 检查 SQL）；仅有 fixture 且传入 expectedViolations 断言通过才 ok=true/verified=true（不支持的 ruleType 直接 verified=false）。结果计入提交门禁证据",
+      description: "质检规则样例执行（fixtureId/expectedViolations 断言）；结果计入提交门禁证据",
       parameters: objSchema({ dqFile: str, ruleId: str, fixtureId: str, expectedViolations: num }, ["dqFile", "ruleId"]),
       execute: (args) => {
         const result = runDqRule(cfg.workspaceRoot, args.dqFile, args.ruleId, args.fixtureId, {
@@ -471,6 +473,24 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       parameters: objSchema({ file: str }, ["file"]),
       concurrencySafe: true,
       execute: (args) => ok({ file: args.file, engine: engineOf(args.file) }),
+    }),
+    defineTool<{ designDoc: string; range?: [number, number] }>({
+      name: "code_readDesignDoc",
+      description: "只读读取 docs/<域>/<域>_数仓设计.md（可传 range 行区间）",
+      parameters: objSchema({ designDoc: str, range: lineRange }, ["designDoc"]),
+      concurrencySafe: true,
+      execute: (args) => {
+        const file = String(args.designDoc ?? "").replaceAll("\\", "/").replace(/^\.\//, "")
+        if (!designDocModelPathForDoc(file)) {
+          throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `E_TOOL_FORBIDDEN: code_readDesignDoc 仅允许读取 docs/<域>/<域>_数仓设计.md，拒绝访问: ${args.designDoc}`)
+        }
+        const lines = store.readArtifact(file).split("\n")
+        const [s, e] = args.range ?? [1, lines.length]
+        if (s < 1 || e < s || e > lines.length) {
+          throw new ToolFailure(ErrCodes.VDS_BAD_RANGE, `行区间非法: [${s}, ${e}]，文件共 ${lines.length} 行`)
+        }
+        return ok({ file, totalLines: lines.length, lineStart: s, lineEnd: e, lines: lines.slice(s - 1, e) })
+      },
     }),
   ]
   registerTools(ctx, tools, { requiresMode: "code" })

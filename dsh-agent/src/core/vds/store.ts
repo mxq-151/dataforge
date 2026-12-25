@@ -35,6 +35,7 @@ import { CODE_MODULE, parseCode, segmentStructureBroken, type ParsedCode } from 
 import { parseDoc } from "./parse-doc"
 import { openIndexStore, type EntityAnchorRecord, type IndexStore, type VersionRecord } from "./index-store"
 import { evaluateCodeCommitGate, type VerificationRecord } from "../code/verification"
+import { staticLint, type SandboxIssue } from "../code/sandbox"
 import { isMergedDesignDoc, MERGED_DOCUMENT_PARTS } from "@dataforge/contracts"
 import { rebaseAgentDesignDocModel, sha256Text } from "../design-doc-model/store"
 
@@ -42,6 +43,20 @@ export interface StagedEdit {
   runId?: string
   patches: Patch[]
   blocksChanged: string[]
+  /** 本次 run 覆盖 user 行时记录的放行来源。 */
+  overrideApprovedBy?: string
+}
+
+export interface OverrideApproval {
+  approvedBy: string
+  reason: string
+  approvedAt: string
+}
+
+export interface PatchContext {
+  runId?: string
+  /** 落盘前对合并后全文做确定性校验；抛错则本次 patch 不写盘。 */
+  validateContent?: (nextContent: string) => void
 }
 
 export interface VersionMetaInput {
@@ -52,6 +67,8 @@ export interface VersionMetaInput {
   overrideApprovedBy?: string
   /** 会话钉定的发布快照版本（代码提交门禁核对 -- @publish 用）。 */
   publishVersion?: number
+  /** 脚手架模板占位内容豁免落盘前规范校验（仅 code_scaffold 内部使用；提交门禁仍强制校验）。 */
+  skipSpecValidation?: boolean
 }
 
 export interface InsertModuleInput {
@@ -104,6 +121,13 @@ export class VdsStore {
   private staging = new Map<string, StagedEdit>()
   /** 代码工件 → 沙箱验证记录（run 内证据；文件被写入/提交后失效）。 */
   private verificationLog = new Map<string, VerificationRecord[]>()
+  /**
+   * 受管写入（agent/平台自身）产生的文件内容指纹。
+   * watcher 据此识别自有写入，避免把 agent patch 误判成用户手改生成 author=user 版本。
+   */
+  private selfWrites = new Map<string, Set<string>>()
+  /** 用户在对话中明确放行后记录的覆盖授权（按 artifact，run 内有效）。 */
+  private overrideApprovals = new Map<string, OverrideApproval>()
 
   constructor(opts: VdsStoreOptions) {
     this.root = opts.layout.root
@@ -261,16 +285,59 @@ export class VdsStore {
 
   patchCode(file: string, patches: Patch[], ctx?: { runId?: string }): PatchOutcome[] {
     this.assertCodeArtifact(file)
-    const parsed = this.parse(file, this.readArtifact(file))
+    const content = this.readArtifact(file)
+    const parsed = this.parse(file, content)
     const broken = segmentStructureBroken(parsed.code!)
     if (broken) throw new ToolFailure(ErrCodes.VDS_SEGMENT_BROKEN, broken)
-    return this.patchLines(patches, ctx)
+    // 落盘前规范校验：禁止引入新的规范违规；已有违规允许在修复过程中逐步消除。
+    const baselineCounts = new Map<string, number>()
+    for (const issue of codeSpecIssues(file, content)) {
+      const key = specIssueKey(issue)
+      baselineCounts.set(key, (baselineCounts.get(key) ?? 0) + 1)
+    }
+    return this.patchLines(patches, {
+      ...ctx,
+      validateContent: (nextContent) => {
+        const seen = new Map<string, number>()
+        const introduced = codeSpecIssues(file, nextContent).filter((issue) => {
+          const key = specIssueKey(issue)
+          const count = (seen.get(key) ?? 0) + 1
+          seen.set(key, count)
+          return count > (baselineCounts.get(key) ?? 0)
+        })
+        if (introduced.length > 0) {
+          throw new ToolFailure(
+            ErrCodes.PC_SEMANTIC_INVALID,
+            formatCodeSpecFailure(file, introduced),
+            { docLine: introduced[0]?.docLine, details: { file, issues: introduced } },
+          )
+        }
+      },
+    })
   }
 
   newCodeFile(file: string, content: string, meta?: VersionMetaInput): VersionNode {
     this.assertCodeArtifact(file)
+    if (!meta?.skipSpecValidation) this.assertCodeSpec(file, content)
+    return this.createCodeFile(file, content, meta)
+  }
+
+  /** 落盘前代码规范校验（只针对 sql/{engine}/ 下的 SQL 工件；DDL 由 docs_writeTargetDdl 的专用校验负责）。 */
+  private assertCodeSpec(file: string, content: string): void {
+    const issues = codeSpecIssues(file, content)
+    if (issues.length > 0) {
+      throw new ToolFailure(
+        ErrCodes.PC_SEMANTIC_INVALID,
+        formatCodeSpecFailure(file, issues),
+        { docLine: issues[0]?.docLine, details: { file, issues } },
+      )
+    }
+  }
+
+  private createCodeFile(file: string, content: string, meta?: VersionMetaInput): VersionNode {
     const abs = this.abs(file)
     if (fs.existsSync(abs)) throw new ToolFailure(ErrCodes.E_ARGS, `代码文件已存在: ${file}`)
+    this.noteSelfWrite(file, content)
     this.writeFileAtomic(abs, content)
     this.verificationLog.delete(file)
     return this.writeSnapshot(file, 1, content, {
@@ -290,13 +357,15 @@ export class VdsStore {
 
   /**
    * docs 模式受管工具写目标表 DDL：直接落盘并追加 agent 版本节点。
-   * DDL 由 docs-agent 按设计模型生成，不经过 code-agent 的三绿提交门。
+   * DDL 由 docs-agent 按设计模型生成，不经过 code-agent 的三绿提交门；
+   * 其格式/锚点规范由 docs_writeTargetDdl 在调用前完成确定性校验。
    */
   writeManagedCodeFile(file: string, content: string, meta?: VersionMetaInput): VersionNode {
     this.assertCodeArtifact(file)
     const abs = this.abs(file)
-    if (!fs.existsSync(abs)) return this.newCodeFile(file, content, meta)
+    if (!fs.existsSync(abs)) return this.createCodeFile(file, content, meta)
     const latest = this.index.latestVersion(file)
+    this.noteSelfWrite(file, content)
     this.writeFileAtomic(abs, content)
     this.verificationLog.delete(file)
     return this.writeSnapshot(file, (latest?.version ?? 0) + 1, content, {
@@ -316,7 +385,7 @@ export class VdsStore {
 
   // ── patch 协议 ───────────────────────────────────────────────────
 
-  patchLines(patches: Patch[], ctx?: { runId?: string }): PatchOutcome[] {
+  patchLines(patches: Patch[], ctx?: PatchContext): PatchOutcome[] {
     if (patches.length === 0) return []
     const artifacts = new Set(patches.map((p) => p.blockId.slice(0, p.blockId.indexOf("#"))))
     if (artifacts.size > 1) throw new ToolFailure(ErrCodes.E_ARGS, "一次 patchLines 调用只允许单个 artifact")
@@ -374,7 +443,7 @@ export class VdsStore {
 
     // 1. 全量校验（坐标以批次应用前的文件状态为基准）
     for (const patch of patches) {
-      this.validatePatch(patch, blockById, lines, prov)
+      this.validatePatch(artifact, patch, blockById, lines, prov)
     }
 
     // 2. 按 lineStart 降序应用，消除行号位移干扰
@@ -397,6 +466,8 @@ export class VdsStore {
     }
 
     const nextContent = lines.join("\n")
+    ctx?.validateContent?.(nextContent)
+    this.noteSelfWrite(artifact, nextContent)
     this.writeFileAtomic(this.abs(artifact), nextContent)
     // 内容已变更：旧验证记录不再对应当前文件 hash
     this.verificationLog.delete(artifact)
@@ -406,6 +477,10 @@ export class VdsStore {
     const staged = this.staging.get(artifact) ?? { runId: ctx?.runId, patches: [], blocksChanged: [] }
     this.staging.set(artifact, staged)
     staged.runId = ctx?.runId ?? staged.runId
+    const approval = this.overrideApprovals.get(artifact)
+    if (approval && patches.some((patch) => patch.overrideReason && this.patchTouchesUserLines(patch, prov))) {
+      staged.overrideApprovedBy = approval.approvedBy
+    }
     staged.patches.push(...patches)
     staged.blocksChanged.push(...blocksChanged)
 
@@ -415,7 +490,7 @@ export class VdsStore {
     return patches.map((p) => ({ blockId: p.blockId, op: p.op, applied: true }))
   }
 
-  private validatePatch(patch: Patch, blockById: Map<string, Block>, lines: string[], prov: { author: VersionAuthor }[]): void {
+  private validatePatch(artifact: string, patch: Patch, blockById: Map<string, Block>, lines: string[], prov: { author: VersionAuthor }[]): void {
     const block = blockById.get(patch.blockId)
     if (!block) throw new ToolFailure(ErrCodes.VDS_NOT_FOUND, `块不存在: ${patch.blockId}`)
 
@@ -444,19 +519,45 @@ export class VdsStore {
       throw anchorMismatch(patch, block, lines, `contextAfter 失配 @${Math.max(patch.lineEnd, lineStart)}`)
     }
 
-    // provenance 保护：覆盖 user 行需显式理由，且给出理由仍拒绝（等用户放行后由平台记录 overrideApprovedBy）
+    // provenance 保护：覆盖 user 行需显式理由 + 用户放行授权；仅给理由仍拒绝。
     if (op !== "insert") {
       for (let i = lineStart; i <= lineEnd; i += 1) {
         if (prov[i - 1]?.author === "user") {
           if (!patch.overrideReason) {
             throw new ToolFailure(ErrCodes.VDS_OVERRIDE_NEEDS_REASON, `覆盖 user 行需在输出中给出显式理由并请求用户放行 @${i}`)
           }
-          throw new ToolFailure(ErrCodes.VDS_USER_LINE_PROTECTED, `行 @${i} 为用户手改（provenance=user），需用户放行后才可覆盖`, {
-            details: { blockId: patch.blockId, overrideReason: patch.overrideReason, docLine: i },
-          })
+          const approval = this.overrideApprovals.get(artifact)
+          if (!approval) {
+            throw new ToolFailure(ErrCodes.VDS_USER_LINE_PROTECTED, `VDS_USER_LINE_PROTECTED: 行 @${i} 为用户手改（provenance=user），需用户放行后才可覆盖`, {
+              details: { blockId: patch.blockId, overrideReason: patch.overrideReason, docLine: i, needsUserApproval: true },
+            })
+          }
         }
       }
     }
+  }
+
+  /** 用户明确回复放行后记录覆盖授权；供随后带 overrideReason 的 patch 使用。 */
+  approveUserLineOverride(artifact: string, input: { approvedBy?: string; reason: string }): OverrideApproval {
+    const reason = String(input.reason ?? "").trim()
+    if (!reason) throw new ToolFailure(ErrCodes.E_ARGS, "放行必须提供显式理由 reason")
+    const absolute = this.abs(artifact)
+    if (!fs.existsSync(absolute)) throw new ToolFailure(ErrCodes.VDS_NOT_FOUND, `artifact 不存在: ${artifact}`)
+    const approval: OverrideApproval = {
+      approvedBy: String(input.approvedBy ?? "user").trim() || "user",
+      reason,
+      approvedAt: now(),
+    }
+    this.overrideApprovals.set(artifact, approval)
+    return approval
+  }
+
+  private patchTouchesUserLines(patch: Patch, prov: { author: VersionAuthor }[]): boolean {
+    if (patch.op === "insert") return false
+    for (let i = patch.lineStart; i <= patch.lineEnd; i += 1) {
+      if (prov[i - 1]?.author === "user") return true
+    }
+    return false
   }
 
   // ── insertModule / insertFence（模板落位，内部 insert patch 管线）──
@@ -504,7 +605,9 @@ export class VdsStore {
       blocksChanged.push(changedId)
       lines.splice(patch.lineStart - 1, 0, ...(patch.newContent ?? []))
     }
-    this.writeFileAtomic(this.abs(artifact), lines.join("\n"))
+    const nextContent = lines.join("\n")
+    this.noteSelfWrite(artifact, nextContent)
+    this.writeFileAtomic(this.abs(artifact), nextContent)
     this.verificationLog.delete(artifact)
     this.rebaseDesignDocModelAfterAgentWrite(artifact, content)
     const staged = this.staging.get(artifact) ?? { runId: ctx?.runId, patches: [], blocksChanged: [] }
@@ -567,12 +670,13 @@ export class VdsStore {
       patches: staged.patches,
       blocksChanged: unique(staged.blocksChanged),
       entitiesCommitted: meta.entitiesCommitted ?? [],
-      overrideApprovedBy: meta.overrideApprovedBy,
+      overrideApprovedBy: meta.overrideApprovedBy ?? staged.overrideApprovedBy,
       contentHash: fingerprint(content),
       ...(verification ? { verification } : {}),
       timestamp: now(),
     })
     this.staging.delete(artifact)
+    this.overrideApprovals.delete(artifact)
     if (!isDoc) this.verificationLog.delete(artifact)
     return node
   }
@@ -595,14 +699,42 @@ export class VdsStore {
       isQuality,
       content,
     })
-    if (!gate.ok) {
+    const specIssues = codeSpecIssues(artifact, content)
+    if (!gate.ok || specIssues.length > 0) {
+      const issues = [
+        ...gate.issues,
+        ...specIssues.map((issue) => ({ code: "VDS_GATE_SPEC_INVALID", message: `${issue.docLine ? `@${issue.docLine} ` : ""}${issue.message}` })),
+      ]
       throw new ToolFailure(
         ErrCodes.VDS_COMMIT_GATE_FAILED,
-        `E_COMMIT_GATE: 代码提交门禁未通过（三绿门）：${gate.issues.map((issue) => `${issue.code}(${issue.message})`).join("；")}`,
-        { details: { file: artifact, issues: gate.issues } },
+        `E_COMMIT_GATE: 代码提交门禁未通过（三绿门/规范校验）：${issues.map((issue) => `${issue.code}(${issue.message})`).join("；")}`,
+        { details: { file: artifact, issues } },
       )
     }
     return gate.evidence
+  }
+
+  // ── 受管写入指纹（watcher 自有写入抑制）────────────────────────
+
+  /** 记录平台/agent 自身写入产生的全文指纹，供 watcher 识别并跳过 user 版本。 */
+  noteSelfWrite(artifact: string, content: string): void {
+    const hash = fingerprint(content)
+    const hashes = this.selfWrites.get(artifact) ?? new Set<string>()
+    hashes.add(hash)
+    if (hashes.size > 32) {
+      const oldest = hashes.values().next().value
+      if (oldest !== undefined) hashes.delete(oldest)
+    }
+    this.selfWrites.set(artifact, hashes)
+  }
+
+  /** watcher 处理变更时调用：命中自有写入指纹则消费并返回 true（不是用户手改）。 */
+  consumeSelfWrite(artifact: string, contentHash: string): boolean {
+    const hashes = this.selfWrites.get(artifact)
+    if (!hashes?.has(contentHash)) return false
+    hashes.delete(contentHash)
+    if (hashes.size === 0) this.selfWrites.delete(artifact)
+    return true
   }
 
   /** watcher 专用：用户手改 → 行级 diff → author=user 版本；结构破坏时返回 broken 信息不落版本。 */
@@ -843,6 +975,26 @@ function anchorMismatch(patch: Patch, block: Block, lines: string[], message: st
 
 function unique(values: string[]): string[] {
   return [...new Set(values)]
+}
+
+/** 代码规范校验范围：sql/{engine}/ 下的 SQL 工件（DDL 由 docs_writeTargetDdl 专用校验负责）。 */
+function codeSpecIssues(file: string, content: string): SandboxIssue[] {
+  const normalized = file.replaceAll("\\", "/")
+  if (!/^sql\/[^/]+\/.+\.sql$/i.test(normalized)) return []
+  return staticLint(content)
+}
+
+function specIssueKey(issue: SandboxIssue): string {
+  return issue.message
+}
+
+function formatCodeSpecFailure(file: string, issues: SandboxIssue[]): string {
+  const head = issues
+    .slice(0, 8)
+    .map((issue) => `${issue.docLine ? `@${issue.docLine} ` : ""}${issue.message}`)
+    .join("；")
+  const more = issues.length > 8 ? `；另有 ${issues.length - 8} 项` : ""
+  return `E_CODE_SPEC_INVALID: ${file} 未通过代码规范校验（${issues.length} 项）：${head}${more}`
 }
 
 function now(): string {

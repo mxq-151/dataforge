@@ -205,6 +205,12 @@ export class DiffWatcher {
     const hash = fingerprint(fs.readFileSync(abs, "utf8"))
     const prev = this.hashes.get(artifact)
     if (prev === hash) return
+    // agent/平台受管写入也会触发文件监听；命中自有写入指纹时只同步快照，
+    // 不得记成 author=user 版本（否则后续 patch 会被误判为覆盖用户手改）。
+    if (this.store.consumeSelfWrite(artifact, hash)) {
+      this.hashes.set(artifact, hash)
+      return
+    }
 
     this.emit("watcher.artifact.edit", { artifact })
     this.store.freeze(artifact)

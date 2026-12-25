@@ -164,5 +164,5 @@ export const lineRange = {
   items: { type: "number" },
   minItems: 2,
   maxItems: 2,
-  description: "闭区间 [lineStart, lineEnd]，1 基绝对行号",
+  description: "闭区间 [start, end]，1 基行号",
 } as const
