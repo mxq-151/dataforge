@@ -40,17 +40,43 @@ export interface DataExploreSessionService {
 
 export function createDeSessionService(baseDir: string | null, username: string): DataExploreSessionService {
   const fileName = `user_${username || 'user'}.sql`;
+
+  /**
+   * 数据探索个人目录（<home>/.dataforge/<username>/individual）缺失时自动创建（mkdir -p）。
+   * 不能假设 backend 或用户已提前建好：目录不存在时 listDirs 会报
+   * "Unable to resolve nonexistent file 'individual'"，会话列表和 SQL 标签全部为空。
+   */
+  const ensureBaseDir = async (): Promise<boolean> => {
+    if (!baseDir) {
+      return false;
+    }
+    try {
+      const api = await initFileSystemAPI();
+      if (!(await api.exists(baseDir))) {
+        await api.createDir(baseDir);
+      }
+      return true;
+    } catch (err) {
+      console.warn('[dataExploreSessionService] 创建个人目录失败:', baseDir, err);
+      return false;
+    }
+  };
+
   return {
     baseDir,
     async listDirs() {
-      if (!baseDir) return [];
+      // 首次进入模块时个人目录可能尚不存在：先补建再扫描，避免读目录报错
+      const root = baseDir;
+      if (!root || !(await ensureBaseDir())) {
+        return [];
+      }
       try {
         const api = await initFileSystemAPI();
-        const entries = await api.readDir(baseDir);
+        const entries = await api.readDir(root);
         const list: DeSessionDir[] = [];
         for (const e of entries) {
           if (!e.isDirectory || !e.name || !/^\d+$/.test(e.name)) continue;
-          const dir = joinPath(baseDir, e.name);
+          const dir = joinPath(root, e.name);
           list.push({ dir, filePath: joinPath(dir, fileName) });
         }
         return list.sort((a, b) => b.dir.localeCompare(a.dir));
@@ -59,8 +85,12 @@ export function createDeSessionService(baseDir: string | null, username: string)
       }
     },
     async createDir() {
-      if (!baseDir) return null;
-      const dir = joinPath(baseDir, String(Date.now()));
+      // 父级个人目录尚未创建时也一并补齐，保证会话目录落在 individual/ 下
+      const root = baseDir;
+      if (!root || !(await ensureBaseDir())) {
+        return null;
+      }
+      const dir = joinPath(root, String(Date.now()));
       const filePath = joinPath(dir, fileName);
       try {
         const api = await initFileSystemAPI();
