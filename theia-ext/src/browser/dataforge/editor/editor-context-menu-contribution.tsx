@@ -208,6 +208,9 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
         { label: '查找', shortcut: '⌘F', run: action('actions.find') },
         { separator: true }
       );
+    } else {
+      // 预览是渲染后的 DOM，Monaco 的查找用不上：走文档视图自带的预览内查找
+      entries.push({ label: '查找', shortcut: '⌘F', run: () => widget.openSearch() }, { separator: true });
     }
     entries.push({
       label: editing ? '切换到效果预览' : '切换到编辑',

@@ -36,3 +36,24 @@ describe('Markdown 效果预览宽度', () => {
     assert.match(ruleBody('.df-md-doc__markdown'), /padding:\s*24px 32px 72px\s*;/);
   });
 });
+
+/**
+ * 回归点：多列表格曾被压进容器宽度，长文本列被挤成每行 1~2 个字，
+ * 单行撑成很高的长柱，短列反而被拉宽。
+ */
+describe('Markdown 表格列宽与行高', () => {
+  test('宽表格按内容展开并横向滚动，不再压缩到面板宽度', () => {
+    const table = ruleBody('.df-md-doc__markdown table');
+    assert.match(table, /width:\s*max-content\s*;/);
+    assert.match(table, /min-width:\s*100%\s*;/);
+    assert.match(table, /table-layout:\s*auto\s*;/);
+    assert.match(ruleBody('.df-md-doc__table-wrap'), /overflow-x:\s*auto\s*;/);
+  });
+
+  test('单元格有列宽上限，长文本在格内折行', () => {
+    const body = ruleBody('.df-md-doc__markdown th,\n.df-md-doc__markdown td');
+    assert.match(body, /max-width:\s*340px\s*;/);
+    assert.match(body, /overflow-wrap:\s*break-word\s*;/);
+    assert.match(body, /word-break:\s*normal\s*;/);
+  });
+});

@@ -124,6 +124,101 @@
   color: #ffffff;
 }
 
+/* ------------------------------ 预览内查找条 ------------------------------ */
+.df-md-doc__find {
+  position: absolute;
+  top: 10px;
+  right: 18px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 24px);
+  padding: 4px 6px;
+  border: 1px solid var(--df-border);
+  border-radius: 6px;
+  background: var(--df-bg-panel);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.df-md-doc__find-input {
+  flex: 0 1 190px;
+  width: 190px;
+  min-width: 64px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--df-border);
+  border-radius: 4px;
+  background: var(--df-bg);
+  color: var(--df-text);
+  font-size: 12px;
+  outline: none;
+}
+
+.df-md-doc__find-input:focus {
+  border-color: var(--df-accent);
+}
+
+.df-md-doc__find-input::placeholder {
+  color: var(--df-text-dim);
+}
+
+.df-md-doc__find-count {
+  min-width: 44px;
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--df-text-dim);
+}
+
+.df-md-doc__find-count--empty {
+  color: var(--df-orange);
+}
+
+.df-md-doc__find-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--df-text-dim);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.df-md-doc__find-btn:hover:not(:disabled) {
+  background: var(--df-bg-active);
+  color: var(--df-text-strong);
+}
+
+.df-md-doc__find-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.df-md-doc__find-case {
+  width: auto;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.df-md-doc__find-btn--active,
+.df-md-doc__find-btn--active:hover:not(:disabled) {
+  background: var(--df-accent);
+  color: #ffffff;
+}
+
 /* ------------------------------ 内容区 ------------------------------ */
 .df-md-doc__body {
   position: relative;
@@ -368,16 +463,23 @@
   white-space: pre;
 }
 
-/* 表格：窄面板下横向滚动，不撑破布局 */
+/* 表格：列宽按内容自适应，单列封顶后换行；表格超宽时横向滚动。
+ * 不把表格压进容器宽度：多列表格会把长文本列挤成每行 1~2 个字，
+ * 单行被撑成很高的长柱，短列反而被拉宽。 */
 .df-md-doc__table-wrap {
   margin: 0 0 16px;
+  max-width: 100%;
   overflow-x: auto;
 }
 
 .df-md-doc__markdown table {
   border-collapse: collapse;
+  /* max-content：每列先按自身内容取宽，宽表格宁可横向滚动也不压缩列；
+   * min-width：短表格仍然铺满正文宽度 */
+  width: max-content;
   min-width: 100%;
   font-size: 13px;
+  table-layout: auto;
 }
 
 .df-md-doc__markdown th,
@@ -386,6 +488,11 @@
   border: 1px solid var(--df-border);
   text-align: left;
   vertical-align: top;
+  /* 单列宽度上限：长文本列在 ~340px 内换行，行高可控；
+   * 长 token（URL、公式）在格内折行，不把列无限拉宽 */
+  max-width: 340px;
+  overflow-wrap: break-word;
+  word-break: normal;
 }
 
 .df-md-doc__markdown th {
@@ -438,4 +545,14 @@
 
 .df-md-doc__markdown del {
   color: var(--df-text-dim);
+}
+
+/* 预览内查找命中：用 CSS Custom Highlight API 上色，不改正文 DOM */
+::highlight(df-md-find) {
+  background-color: rgba(226, 160, 63, 0.32);
+}
+
+::highlight(df-md-find-current) {
+  background-color: #e2a03f;
+  color: #1e1e1e;
 }

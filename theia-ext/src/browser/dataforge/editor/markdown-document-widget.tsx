@@ -25,6 +25,12 @@ import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markd
 import remarkGfm from 'remark-gfm';
 import { isMarkdownDocument } from './markdown-path';
 import { MARKDOWN_DOCUMENT_WIDGET_ID } from './markdown-document-ids';
+import {
+  applyPreviewHighlights,
+  clearPreviewHighlights,
+  findPreviewRanges,
+  revealPreviewRange
+} from './markdown-find';
 import './markdown-document.css';
 
 export type MarkdownDocumentMode = 'preview' | 'edit';
@@ -94,6 +100,8 @@ interface MarkdownDocumentViewProps {
   loading: boolean;
   error?: string;
   dirty: boolean;
+  /** 每次在外部触发「查找」（⌘F / 右键菜单）时递增，用来打开预览内查找条 */
+  findToken: number;
   onMode: (mode: MarkdownDocumentMode) => void;
   onSave: () => void;
   onReload: () => void;
@@ -111,6 +119,7 @@ const MarkdownDocumentView: React.FC<MarkdownDocumentViewProps> = props => {
     loading,
     error,
     dirty,
+    findToken,
     onMode,
     onSave,
     onReload,
@@ -120,7 +129,17 @@ const MarkdownDocumentView: React.FC<MarkdownDocumentViewProps> = props => {
   } = props;
   const editHost = React.useRef<HTMLDivElement>(null);
   const previewPane = React.useRef<HTMLDivElement>(null);
+  const articleRef = React.useRef<HTMLElement>(null);
+  const findInputRef = React.useRef<HTMLInputElement>(null);
+  const findRangesRef = React.useRef<Range[]>([]);
   const previewScroll = React.useRef(0);
+
+  // 预览内查找状态：findToken 外部触发打开，其余由查找条自身维护
+  const [findOpen, setFindOpen] = React.useState(false);
+  const [findQuery, setFindQuery] = React.useState('');
+  const [findCase, setFindCase] = React.useState(false);
+  const [findActive, setFindActive] = React.useState(0);
+  const [findTotal, setFindTotal] = React.useState(0);
 
   // 预览面板常驻：切走前记住滚动位置，切回来时在绘制前恢复，长文档不会跳回顶部
   const switchMode = (next: MarkdownDocumentMode): void => {
@@ -142,6 +161,79 @@ const MarkdownDocumentView: React.FC<MarkdownDocumentViewProps> = props => {
       onEditorHost(editHost.current);
     }
   }, [mode, loading, onEditorHost]);
+
+  // 外部触发「查找」（⌘F / 右键菜单）：只在预览模式打开查找条。
+  // lastFindToken 记住已消费的触发，避免从编辑模式切回预览时把上次的查找又弹出来
+  const lastFindToken = React.useRef(findToken);
+  React.useEffect(() => {
+    if (findToken === lastFindToken.current || mode !== 'preview' || loading) {
+      return;
+    }
+    lastFindToken.current = findToken;
+    setFindOpen(true);
+  }, [findToken, mode, loading]);
+
+  // 切到编辑模式时收起查找条，把 ⌘F 让回给内嵌 Monaco 的查找
+  React.useEffect(() => {
+    if (mode !== 'preview') {
+      setFindOpen(false);
+    }
+  }, [mode]);
+
+  // 打开查找条或再次按 ⌘F：聚焦并全选已有查询词
+  React.useEffect(() => {
+    if (!findOpen) {
+      return;
+    }
+    const input = findInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  }, [findOpen, findToken]);
+
+  // 查询词 / 大小写 / 正文变化：重建全部命中，高亮并定位到第一个。
+  // 用 layout effect：正文刷新后先清掉旧的 Range 高亮，避免绘制出一帧错位高亮
+  React.useLayoutEffect(() => {
+    if (!findOpen || mode !== 'preview' || loading || !findQuery) {
+      findRangesRef.current = [];
+      clearPreviewHighlights();
+      setFindTotal(0);
+      setFindActive(0);
+      return;
+    }
+    const article = articleRef.current;
+    if (!article) {
+      findRangesRef.current = [];
+      clearPreviewHighlights();
+      setFindTotal(0);
+      return;
+    }
+    const ranges = findPreviewRanges(article, findQuery, findCase);
+    findRangesRef.current = ranges;
+    setFindTotal(ranges.length);
+    setFindActive(0);
+    applyPreviewHighlights(ranges, 0);
+    if (ranges.length > 0) {
+      revealPreviewRange(ranges[0], previewPane.current);
+    }
+    return () => clearPreviewHighlights();
+  }, [findOpen, findQuery, findCase, mode, loading, text]);
+
+  // 上一个 / 下一个：只切换当前命中并滚动到它
+  React.useLayoutEffect(() => {
+    if (!findOpen || mode !== 'preview' || loading) {
+      return;
+    }
+    const ranges = findRangesRef.current;
+    if (ranges.length === 0) {
+      clearPreviewHighlights();
+      return;
+    }
+    const index = Math.min(Math.max(findActive, 0), ranges.length - 1);
+    applyPreviewHighlights(ranges, index);
+    revealPreviewRange(ranges[index], previewPane.current);
+  }, [findActive, findTotal, findOpen, mode, loading]);
 
   const components = React.useMemo<Components>(
     () => ({
@@ -212,6 +304,104 @@ const MarkdownDocumentView: React.FC<MarkdownDocumentViewProps> = props => {
     [resolveUrl]
   );
 
+  // 查找状态变化（输入、切换当前命中）只重绘本组件外壳；正文元素复用，
+  // 保证已算好的命中 Range 仍指向同一批文本节点
+  const renderedMarkdown = React.useMemo(
+    () => (
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={transformUrl}>
+        {text}
+      </ReactMarkdown>
+    ),
+    [text, components, transformUrl]
+  );
+
+  const stepFind = (delta: number): void => {
+    const count = findRangesRef.current.length;
+    if (count === 0) {
+      return;
+    }
+    setFindActive(prev => (prev + delta + count) % count);
+  };
+
+  const closeFind = (): void => {
+    setFindOpen(false);
+    findInputRef.current?.blur();
+  };
+
+  const findBar = findOpen && mode === 'preview' && !loading ? (
+    <div className="df-md-doc__find" role="search" aria-label="在预览中查找">
+      <input
+        ref={findInputRef}
+        className="df-md-doc__find-input"
+        type="text"
+        value={findQuery}
+        placeholder="在预览中查找"
+        aria-label="查找内容"
+        spellCheck={false}
+        autoComplete="off"
+        onChange={event => setFindQuery(event.target.value)}
+        onKeyDown={event => {
+          // 输入法组合中的 Enter/Escape 交给 IME，不触发跳转/关闭
+          if (event.nativeEvent.isComposing) {
+            return;
+          }
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            stepFind(event.shiftKey ? -1 : 1);
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeFind();
+          }
+        }}
+      />
+      <span
+        className={`df-md-doc__find-count${findQuery && findTotal === 0 ? ' df-md-doc__find-count--empty' : ''}`}
+        aria-live="polite"
+      >
+        {findQuery ? (findTotal > 0 ? `${Math.min(findActive + 1, findTotal)}/${findTotal}` : '无结果') : ''}
+      </span>
+      <button
+        type="button"
+        className={`df-md-doc__find-btn df-md-doc__find-case${findCase ? ' df-md-doc__find-btn--active' : ''}`}
+        aria-pressed={findCase}
+        title="区分大小写"
+        onClick={() => setFindCase(value => !value)}
+      >
+        Aa
+      </button>
+      <button
+        type="button"
+        className="df-md-doc__find-btn"
+        disabled={findTotal === 0}
+        title="上一个（⇧Enter）"
+        aria-label="上一个匹配"
+        onClick={() => stepFind(-1)}
+      >
+        ↑
+      </button>
+      <button
+        type="button"
+        className="df-md-doc__find-btn"
+        disabled={findTotal === 0}
+        title="下一个（Enter）"
+        aria-label="下一个匹配"
+        onClick={() => stepFind(1)}
+      >
+        ↓
+      </button>
+      <button
+        type="button"
+        className="df-md-doc__find-btn"
+        title="关闭（Esc）"
+        aria-label="关闭查找"
+        onClick={closeFind}
+      >
+        ×
+      </button>
+    </div>
+  ) : null;
+
   return (
     <div className="df-md-doc__root">
       <div className="df-md-doc__toolbar">
@@ -269,10 +459,8 @@ const MarkdownDocumentView: React.FC<MarkdownDocumentViewProps> = props => {
               style={{ display: mode === 'preview' ? 'block' : 'none' }}
             >
               {text.trim() ? (
-                <article className="df-md-doc__markdown">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={transformUrl}>
-                    {text}
-                  </ReactMarkdown>
+                <article ref={articleRef} className="df-md-doc__markdown">
+                  {renderedMarkdown}
                 </article>
               ) : (
                 <div className="df-md-doc__hint">（空文档，切到「编辑」开始写）</div>
@@ -285,13 +473,14 @@ const MarkdownDocumentView: React.FC<MarkdownDocumentViewProps> = props => {
             />
           </>
         )}
+        {findBar}
       </div>
 
       <div className="df-md-doc__footer">
         <span className="df-md-doc__footer-path" title={filePath}>
           {filePath}
         </span>
-        <span className="df-md-doc__footer-hint">⌘S 保存 · ⌘⇧V 切换预览/编辑</span>
+        <span className="df-md-doc__footer-hint">⌘S 保存 · ⌘F 查找 · ⌘⇧V 切换预览/编辑</span>
       </div>
     </div>
   );
@@ -310,6 +499,8 @@ export class MarkdownDocumentWidget extends ReactWidget {
   protected text = '';
   protected loading = true;
   protected error: string | undefined;
+  /** 预览内查找的外部触发计数：每次 ⌘F / 右键「查找」递增并重渲染 */
+  protected findToken = 0;
 
   protected editor: MonacoEditor | undefined;
   protected editorHost: HTMLElement | undefined;
@@ -580,12 +771,31 @@ export class MarkdownDocumentWidget extends ReactWidget {
     await this.load();
   }
 
-  /** 当前标签处于激活状态时，⌘⇧V 在同一视图内切换预览/编辑 */
+  /** 预览模式打开查找条（⌘F / 右键菜单「查找」共用入口） */
+  openSearch(): void {
+    if (this.mode !== 'preview') {
+      return;
+    }
+    this.findToken += 1;
+    this.update();
+  }
+
+  /** 当前标签处于激活状态时：⌘F 预览内查找，⌘⇧V 在同一视图内切换预览/编辑 */
   protected onKeyDown = (event: KeyboardEvent): void => {
     if (this.isDisposed || this.options.shell.currentWidget !== this) {
       return;
     }
-    if (event.key.toLowerCase() !== 'v' || !(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) {
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'f') {
+      // 编辑模式的 ⌘F 让 Monaco 自己处理；预览模式接管，避免触发无意义的页内查找
+      if (this.mode === 'preview') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.openSearch();
+      }
+      return;
+    }
+    if (event.key.toLowerCase() !== 'v' || !mod || !event.shiftKey || event.altKey) {
       return;
     }
     event.preventDefault();
@@ -620,6 +830,7 @@ export class MarkdownDocumentWidget extends ReactWidget {
         loading={this.loading}
         error={this.error}
         dirty={this.isDirty()}
+        findToken={this.findToken}
         onMode={this.onModeChange}
         onSave={this.onSaveClick}
         onReload={this.onReloadClick}
@@ -632,6 +843,7 @@ export class MarkdownDocumentWidget extends ReactWidget {
 
   override dispose(): void {
     document.removeEventListener('keydown', this.onKeyDown, true);
+    clearPreviewHighlights();
     this.toDispose.dispose();
     this.resizeObserver?.disconnect();
     this.resizeObserver = undefined;
