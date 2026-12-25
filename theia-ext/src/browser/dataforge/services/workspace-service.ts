@@ -2,6 +2,8 @@
  * 工作区根目录：当前项目工作区根目录 / 项目根目录、目录解析、文件树刷新事件。
  */
 import { Emitter, Event } from '@theia/core/lib/common/event';
+import { URI } from '@theia/core/lib/common/uri';
+import type { FileService } from '@theia/filesystem/lib/browser/file-service';
 import type { ProjectInfo } from '../types/project';
 import { readAgentConfig } from './agent-config';
 import { buildProjectWorkspaceRoot } from '../utils/projectWorkspace';
@@ -20,6 +22,8 @@ export class WorkspaceService {
   readonly onDidChangeWorkspaceRoot: Event<string | undefined> = this.workspaceRootEmitter.event;
   /** latest-wins：连续切项目时只允许最后一次解析结果落盘/广播 */
   protected workspaceResolveToken = 0;
+
+  constructor(protected readonly fileService: FileService) {}
 
   get workspaceRoot(): string | undefined {
     return this.workspaceRootValue;
@@ -45,7 +49,7 @@ export class WorkspaceService {
   }
 
   /**
-   * 解析项目根目录（不创建/补齐任何目录，目录由用户或仓库自身提供）。
+   * 解析项目根目录；目录不存在时自动创建（含缺失的父级目录）。
    * 字段来源：backendHost=getApiHost()，仓库地址=设置页 gitRepoUrl/gitRepoDirName，
    * projectCode=项目列表接口的 projectCode（ProjectInfo.code）。
    */
@@ -56,9 +60,27 @@ export class WorkspaceService {
     if (token !== this.workspaceResolveToken) {
       return root;
     }
+    await this.ensureProjectDirectory(root);
+    if (token !== this.workspaceResolveToken) {
+      return root;
+    }
     this.projectWorkspaceRootValue = root;
     this.setWorkspaceRoot(root);
     return root;
+  }
+
+  /** 项目目录不存在时按缺失的父级逐级创建（FileService.createFolder 内部递归 mkdirp） */
+  protected async ensureProjectDirectory(root: string): Promise<void> {
+    const uri = URI.fromFilePath(root);
+    try {
+      if (await this.fileService.exists(uri)) {
+        return;
+      }
+      await this.fileService.createFolder(uri, { fromUserGesture: false });
+    } catch (error) {
+      // 创建失败不阻断进入项目：文件浏览器会按原样报出目录读取失败，便于定位权限等问题
+      console.warn(`[workspace] 自动创建项目目录失败：${root}`, error);
+    }
   }
 
   reloadFileTree(): void {

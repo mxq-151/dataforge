@@ -2,6 +2,7 @@ import * as React from '@theia/core/shared/react';
 import { injectable, inject, postConstruct } from '@theia/core/shared/inversify';
 import { ReactWidget } from '@theia/core/lib/browser/widgets/react-widget';
 import { codicon, Message } from '@theia/core/lib/browser/widgets/widget';
+import type { Widget } from '@theia/core/lib/browser/widgets/widget';
 import { trace } from './dataforge-tab-trace';
 import { URI } from '@theia/core/lib/common/uri';
 import { BinaryBuffer } from '@theia/core/lib/common/buffer';
@@ -105,9 +106,7 @@ export class FileBrowserWidget extends ReactWidget {
   protected project: ProjectInfo | undefined;
 
   /** 交付映射弹层状态：只读，数据来自 req-doc/handoff.json v2 */
-  protected deliveryMap:
-    | { open: false }
-    | { open: true; loading: boolean; view?: DeliveryMapView; error?: string } = { open: false };
+  protected deliveryMap: { open: false } | { open: true; loading: boolean; view?: DeliveryMapView; error?: string } = { open: false };
 
   /** 工作页 header 刷新按钮触发的重新加载序号 */
   protected reloadSeq = 0;
@@ -169,12 +168,24 @@ export class FileBrowserWidget extends ReactWidget {
     void this.scheduleService.open(node.type === 'folder' ? 'folder' : 'file', node.path);
   };
 
-  /** 通过 Theia FileService 读取真实目录（屏蔽 .metals / .bloop 等运行期产物目录） */
+  /** 通过 Theia FileService 读取真实目录（屏蔽语言服务 / 工作区缓存 / sandbox / 旧版 etl 等内部目录） */
   protected readDir = async (path: string): Promise<FsNode[]> => {
-    const stat = await this.fileService.resolve(URI.fromFilePath(path));
+    const uri = URI.fromFilePath(path);
+    const root = this.root();
+    const normalize = (value: string): string => stripSlash(value).replace(/\\/g, '/').toLowerCase();
+    const atRoot = !!root && normalize(path) === normalize(root);
+    // 项目根目录被外部删除后刷新：自动重建，避免停在 "Unable to resolve nonexistent file"
+    if (atRoot && !(await this.fileService.exists(uri))) {
+      try {
+        await this.fileService.createFolder(uri, { fromUserGesture: false });
+      } catch {
+        // 创建失败继续走常规读取，由下方 resolve 抛出可读错误
+      }
+    }
+    const stat = await this.fileService.resolve(uri);
     const children = stat.children ?? [];
     return children
-      .filter(child => !isHiddenEntry(child.name, child.isDirectory))
+      .filter(child => !isHiddenEntry(child.name, child.isDirectory, atRoot))
       .map(
         child =>
           ({
@@ -204,24 +215,37 @@ export class FileBrowserWidget extends ReactWidget {
       return;
     }
     const uri = URI.fromFilePath(path);
-    const editors = this.editorManager.all;
-    const current = this.shell.currentWidget;
-    // Markdown 文档和编辑器同组共存：从文档标签里点开源码时，作为同组标签打开而不是再分一栏
-    const currentIsDocument = !!current && isMarkdownDocumentWidgetId(current.id);
-    const currentIsEditor = !!current && (editors.indexOf(current as never) !== -1 || currentIsDocument);
-
-    if (editors.length === 0 && !currentIsDocument) {
+    const groupHost = this.documentGroupHost();
+    if (!groupHost) {
       // 主区当前只有文件浏览器：分栏到右侧打开，目录树保持可见
       void this.editorManager.open(uri, { mode: 'activate', widgetOptions: { mode: 'split-right' } });
-    } else if (currentIsEditor) {
-      // 已经在编辑器/文档分组里：直接开新标签，不再产生新的分栏
-      void this.editorManager.open(uri, { mode: 'activate' });
-    } else {
-      // 当前焦点在目录树上：先切到已有编辑器分组，再打开，避免覆盖目录树
-      void this.shell.activateWidget(editors[0].id);
-      window.setTimeout(() => void this.editorManager.open(uri, { mode: 'activate' }), 150);
+      return;
     }
+    // Markdown 文档与编辑器同组共存：无论当前焦点在目录树还是文档标签上，
+    // 都作为同组标签打开，不再因为已有文档分组而额外分栏（避免把已加宽的文档挤成窄列）
+    void this.editorManager.open(uri, {
+      mode: 'activate',
+      widgetOptions: { area: 'main', ref: groupHost, mode: 'tab-after' }
+    });
   };
+
+  /** 已有编辑器 / Markdown 文档所在分组的宿主 widget，用于把新文件并成同组标签 */
+  protected documentGroupHost(): Widget | undefined {
+    const current = this.shell.currentWidget;
+    const editors = this.editorManager.all;
+    if (current && (isMarkdownDocumentWidgetId(current.id) || editors.includes(current as never))) {
+      return current;
+    }
+    const currentEditor = this.editorManager.currentEditor;
+    if (currentEditor?.isAttached) {
+      return currentEditor;
+    }
+    const attachedEditor = editors.find(editor => editor.isAttached);
+    if (attachedEditor) {
+      return attachedEditor;
+    }
+    return this.markdownService.attachedWidget();
+  }
 
   // ============================== 文件操作 ==============================
 

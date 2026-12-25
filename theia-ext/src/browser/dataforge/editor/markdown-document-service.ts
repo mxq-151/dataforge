@@ -95,6 +95,11 @@ export class MarkdownDocumentService {
     return widget;
   }
 
+  /** 已打开且仍挂载的 Markdown 文档（用于把新打开的文件并入同一编辑器分组） */
+  attachedWidget(): MarkdownDocumentWidget | undefined {
+    return [...this.widgets.values()].find(widget => widget.isAttached && !widget.isDisposed);
+  }
+
   /** 已打开编辑器/文档所在的标签，用作插入参照；没有则返回 undefined（需要新分栏） */
   protected documentGroupReference(): Widget | undefined {
     const current = this.shell.currentWidget;
@@ -108,7 +113,7 @@ export class MarkdownDocumentService {
     if (editors.length > 0) {
       return editors[0];
     }
-    return [...this.widgets.values()].find(widget => widget.isAttached && !widget.isDisposed);
+    return this.attachedWidget();
   }
 
   protected isDocumentWidget(widget: Widget): boolean {
@@ -120,9 +125,7 @@ export class MarkdownDocumentService {
 
   /** 有未保存修改的文档路径：文件浏览器删除/移动前据此拦截 */
   dirtyPaths(): string[] {
-    return [...this.widgets.entries()]
-      .filter(([, widget]) => !widget.isDisposed && widget.isDirty())
-      .map(([path]) => path);
+    return [...this.widgets.entries()].filter(([, widget]) => !widget.isDisposed && widget.isDirty()).map(([path]) => path);
   }
 
   /**

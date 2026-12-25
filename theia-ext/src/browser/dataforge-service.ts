@@ -14,6 +14,7 @@ import { injectable, inject } from '@theia/core/shared/inversify';
 import { ApplicationShell } from '@theia/core/lib/browser/shell/application-shell';
 import { WidgetManager } from '@theia/core/lib/browser/widget-manager';
 import { EditorManager } from '@theia/editor/lib/browser/editor-manager';
+import { FileService } from '@theia/filesystem/lib/browser/file-service';
 import { Emitter, Event } from '@theia/core/lib/common/event';
 import { LogEntry } from './mock-data';
 import { ProjectInfo } from './dataforge/types/project';
@@ -46,9 +47,10 @@ export class DataforgeService {
   constructor(
     @inject(ApplicationShell) protected readonly shell: ApplicationShell,
     @inject(WidgetManager) protected readonly widgetManager: WidgetManager,
-    @inject(EditorManager) protected readonly editorManager: EditorManager
+    @inject(EditorManager) protected readonly editorManager: EditorManager,
+    @inject(FileService) protected readonly fileService: FileService
   ) {
-    this.workspace = new WorkspaceService();
+    this.workspace = new WorkspaceService(this.fileService);
     this.outputTasks = new OutputTaskService(this.shell, this.widgetManager);
     this.chrome = new ShellChrome(this.shell, this.widgetManager, {
       getProject: () => this.currentProject,

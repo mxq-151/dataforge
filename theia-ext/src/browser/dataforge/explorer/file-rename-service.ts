@@ -34,8 +34,22 @@ interface EditorRef {
   path: string;
 }
 
-/** import 扫描时跳过的目录：构建产物与工具缓存 */
-const SKIP_SCAN_DIRS = new Set(['target', 'node_modules', '.git', '.idea', '.gradle', '.metals', '.bloop', 'dist', 'out']);
+/** import 扫描时跳过的目录：构建产物与工具 / 工作区缓存 */
+const SKIP_SCAN_DIRS = new Set([
+  'target',
+  'node_modules',
+  '.git',
+  '.idea',
+  '.gradle',
+  'dist',
+  'out',
+  '.metals',
+  '.bloop',
+  '.vds',
+  '.semspec-cache',
+  '.schema-cache',
+  '.ontology-cache'
+]);
 
 /** 单次包改名最多扫多少个源文件（防御超大仓库把主线程卡住） */
 const MAX_SCAN_FILES = 2000;
