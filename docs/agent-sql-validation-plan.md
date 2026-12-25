@@ -1,11 +1,12 @@
-# code-agent 落盘前校验与后端语料预检方案
+# docs-agent / code-agent SQL 校验与后端语料预检方案
 
-> 目标：把本轮 `test_project` 修复中暴露出的后端语料解析错误前移到 code-agent 的**写入/提交阶段**拦截，避免“代码落盘成功、点击回写语义规约才报错”。
+> 目标：把本轮 `test_project` 修复中暴露出的后端语料解析错误前移到 docs-agent / code-agent 的**文档/代码落盘与提交阶段**拦截，避免“文档或代码落盘成功、点击回写语义规约才报错”。
 >
 > 范围：
 > 1. `dsh-agent` local staticLint 补齐低成本、确定的规范规则；
 > 2. `dataforge-server` 增加**不落库**的语料预检入口（与回写共用同一解析器）；
-> 3. code-agent 提交/最终确认前调用预检，并把完整诊断反馈给 agent 修复循环。
+> 3. code-agent 提交/最终确认前调用预检，并把完整诊断反馈给 agent 修复循环；
+> 4. docs-agent 补齐 2.2 指标契约与 DDL/SQL 的一致性校验（来源表/目标表关系、显式物化、组件分子分母、字段与时间语义、单位/舍入/百分比等）。
 
 ---
 
@@ -306,10 +307,66 @@ public Result<CorpusPrecheckResponse> precheck(@RequestBody(required = false) Up
   - `METRIC_SOURCE_TABLE_MISMATCH` → “检查 2.2 来源表与表达式血缘表是否一致；组件指标来源表需等于承载表”；
 - token 预算控制：默认最多返回例如 60 条明细 + 其余按 code 计数，agent 可指定 `filePath` 获取该文件全部诊断。
 
-### 5.4 docs-agent 联动（可选但建议）
+### 5.4 docs-agent 设计文档契约校验补齐（2.2 指标契约）
 
-- docs-agent 更新 2.2/2.3/2.4 或 SQL 实现时，可调用同一 `sandbox_corpusPrecheck`（或由 `sql-rule-validation.ts` 增加 corpus 预检回执），避免文档改动造成回写失败；
-- 现有 `sql-rule-validation.ts` 调用的是 `/semspec/sql/parse`（单 SQL 链路口径），与语料回写解析器不是同一套严格规则；建议把语料预检作为 docs-agent 文档定稿前新增门禁，或推动两条链路共享解析核心（见 `sql-syntax-support-plan.md` §2）。
+现有 `dsh-agent/src/core/design-doc-model/preflight.ts` 对 2.2 指标主要只校验：来源表能被解析到 tableMappings/已发布资产（warning）、可下钻维度能解析到 dim 层、时间维度/事件时间字段与来源字段一致等；对**指标形态（列形式/组件形式）与 sourceTable/targetTable 的契约关系、目标表显式物化、组件分子分母可加聚合、DDL 字段/时间字段/单位/舍入的一致性**尚无完整校验，需要补齐。
+
+职责划分：
+- **docs-agent preflight（设计文档本地、无 SQL 解析时）**：能做的设计模型自洽校验（表映射/层/字段引用/单位词表/舍入格式/目标表声明完整性）尽量提前给 error/warning；
+- **L2 语料预检（有权威解析器/DDL+SQL 语料时）**：指标形态、来源表血缘、组件分子分母、显式物化、等价证明等必须由后端同源解析校验；docs-agent 在文档定稿前调用 `sandbox_corpusPrecheck`（或由 `sql-rule-validation.ts` 增加 corpus 预检回执）。
+
+#### 5.4.1 指标形态与 `sourceTable` / `targetTable` 的契约关系
+
+| 校验点 | 规则 | 后端对应诊断码 | 建议落地 |
+|---|---|---|---|
+| 列形式 `@metric: <code>` 定义来源表 | 列形式定义必须锚定在**最终 SELECT 输出项**，表达式含聚合（或组件比率按规则）；解析血缘得到的主物理表必须等于 2.2 `来源表` | `METRIC_SOURCE_TABLE_MISMATCH`；表达式不合法时 `METRIC_EXPR_UNSUPPORTED` | L2 语料预检（提取器权威）；docs-agent 提示/引导检查 |
+| 组件形式 `@metric: <code> numerator=... denominator=...` 来源表 | 组件形式定义位于文件头；2.2 `来源表` 必须等于**承载该组件定义的 DWS/ADS 目标表本身**（后端 `extractComponent` 用 targetEntity 与 contract.sourceTable 比对），不能仍写 DWD 源表 | `METRIC_SOURCE_TABLE_MISMATCH` | L2 语料预检；docs-agent preflight 对组件指标做来源表=承载表的引用一致性提示 |
+| 多来源/UNION 契约（如启用 `MetricSourceSpec`） | 2.2 来源表支持多来源组合时，需与 SQL 分支来源表集合/组合方式（如 UNION ALL）一致，分支来源表校验通过 | `METRIC_SOURCE_TABLE_MISMATCH` / `METRIC_UNION_NON_ADDITIVE` 等 | L2 预检；契约模型/投影器支持后再启用 docs 侧校验 |
+| 目标表层级合法 | 2.2 `目标表` 每个表必须属于 `dws/ads` 层；来源表为 `ods/dwd` 时目标表不能为空且至少一个属于 `dws/ads` | `METRIC_TARGET_TABLE_REQUIRED`、`METRIC_TARGET_LAYER_INVALID` | docs-agent preflight（设计模型 tableMappings 层信息可判定）+ L2 预检 |
+| 目标表存在性 | `目标表` 必须在 `tableMappings`/DDL `SchemaCatalog` 中声明存在 | `METRIC_TARGET_NOT_MAPPED` | docs-agent preflight（tableMappings/已发布表）+ L2（DDL 目录） |
+| 目标表显式物化 | 2.2 列出的每个目标表必须在 ETL SQL 上有**显式** `@metric` 定义或 `@metric-use` 绑定，或 `tableMappings.materializes` 声明；仅靠直通投影继承物化（INHERITED）不算显式目标映射 | `METRIC_TARGET_NOT_MAPPED`、`METRIC_ANCHOR_MISSING`、`METRIC_DEFINITION_DUPLICATE` | L2 语料预检（跨文档/SQL 文件）；docs-agent 汇总展示 |
+| 指标定义全局唯一 | 同一 `metricCode` 只能有一个被接受的 `@metric` 定义（多个承载目标表时其余用 `@metric-use`），否则拒绝相关定义 | `METRIC_DEFINITION_DUPLICATE` | L2 预检；L1/workspace 扫描可做低成本重复提示 |
+
+#### 5.4.2 组件形式 `numerator` / `denominator` 约束
+
+| 校验点 | 规则 | 后端对应诊断码 |
+|---|---|---|
+| 必填与完整 | `@metric`/`@metric-use` 组件形式必须同时提供非空 `numerator=` 与 `denominator=`，且位于文件头（`@metric-use` 组件形式同理） | `ANCHOR_FORMAT_INVALID` / `ANCHOR_PLACEMENT_INVALID` |
+| 输出列/DDL 字段存在 | `numerator`、`denominator` 必须同时是承载表 SQL 的最终输出列别名，并存在于目标表 DDL；SQL 输出列与 DDL 必须按名称/顺序一致 | `DESIGN_FIELD_NOT_FOUND`、`SQL_OUTPUT_COLUMN_MISMATCH` |
+| 只允许可加聚合 | 分子/分母对应输出列的表达式必须是可加聚合：当前后端 `ExpressionSupport.isAdditiveAggregate` 判定顶层为 `SUM`/`COUNT` 且不包含窗口函数；`AVG`、`MIN/MAX`、纯列、带窗口的聚合等不允许；`COUNT(DISTINCT)` 语义上不可跨分支相加，多来源/UNION 场景下应通过 `METRIC_UNION_NON_ADDITIVE` 拒绝（组件分子分母本身也应写成可加原子量） | `METRIC_EXPR_UNSUPPORTED`、`METRIC_UNION_NON_ADDITIVE` |
+| 组件比率指标列输出 | 目标表的比率输出列（如 `cancel_rate`）由上游 `numerator`/`denominator` 重算，不需要挂 `@metric` 列定义；其表达式应与 2.2 舍入/百分比一致（`unit=%` 时 `100.0 *`） | `METRIC_PERCENT_SCALE_MISSING`、`METRIC_ROUNDING_MISMATCH` |
+| 下游绑定组件 | `@metric-use: <code> numerator=<col> denominator=<col>` 的分子分母列名必须与定义 draft 记录的 component columns 一致，且列存在于当前表输出/DDL | 物化等价（`METRIC_USE_EQUIVALENCE_UNPROVEN`） |
+
+#### 5.4.3 指标元数据与 DDL / SQL 一致性
+
+| 校验点 | 规则 | 后端对应诊断码 |
+|---|---|---|
+| 字段客观存在 | 2.2 `来源表`、`目标表`、可下钻维度（`db.table.column` 全限定）、下钻路径 `rootField/field` 必须能在 DDL `SchemaCatalog` 中解析到对应表/列 | `DESIGN_FIELD_NOT_FOUND` |
+| 可下钻维度完整性 | 2.2 可下钻维度与 `@metric-drillable` 二选一至少有一个，且若都填写须一致；下钻路径同理 | `METRIC_DRILLABLE_MISSING`、`METRIC_METADATA_CONFLICT` |
+| 时间字段存在性 | `@metric-time.field` 不能是分区列 `dt`；必须在来源表 DDL 中存在（多来源时逐个来源表校验） | `METRIC_TIME_FIELD_IS_PARTITION`、`METRIC_TIME_FIELD_NOT_FOUND` |
+| 时间过滤约束 | `required_filter=true` 时，指标表达式或同作用域过滤条件必须包含该时间字段的非空/范围约束（如 `IS NOT NULL`、`>=/<`、`BETWEEN`、`=`），否则拒绝 | `METRIC_TIME_REQUIRED_FILTER_UNSATISFIED` |
+| 时间/可下钻元数据冲突 | 2.2 文档与锚点内容不一致（可下钻、下钻路径等） | `METRIC_METADATA_CONFLICT` |
+| 单位合法 | 2.2 单位必须非空且在 `metricUnits` 词表中；统计粒度、可加性、备注等治理字段也必填合法性校验 | `DESIGN_METRIC_MISSING`、`DESIGN_REMARK_REQUIRED` |
+| 百分比缩放 | `unit=%` 的列形式指标表达式必须显式包含 `100.0 *`；组件形式生成的比率计算自动带 `100.0 *` | `METRIC_PERCENT_SCALE_MISSING` |
+| 舍入精度一致 | 表达式 `ROUND(x, n)` 的小数位 `n` 必须等于 2.2 舍入精度（组件形式无显式 ROUND 时按组件契约/输出列规则校验） | `METRIC_ROUNDING_MISMATCH` |
+| 比率可拆分 | 列形式指标表达式若含 `/`，必须可按顶层 `/` 拆分为分子/分母（可带 `ROUND` 与 `100.0 *`）；否则应改写成可拆分表达式或组件形式 | `METRIC_RATIO_SPLIT_UNRESOLVED` |
+| 函数与表达式限制 | 指标表达式中的函数必须在函数目录中、确定性且参数个数匹配；禁止窗口/子查询/引用 CTE 聚合输出导致无法唯一展开 | `METRIC_EXPR_UNSUPPORTED` |
+| 文档编码/别名治理 | 2.2 指标编码唯一、指标名归一冲突、别名冲突等 | `DESIGN_CODE_DUPLICATE`、`DESIGN_ALIAS_CONFLICT` |
+
+#### 5.4.4 docs-agent 落地方式
+
+1. **docs-agent preflight 本地补齐**（`contracts/src/design-doc-model` + `dsh-agent/src/core/design-doc-model/preflight.ts`）：
+   - 在 `PreflightReferenceContext` 中传入/复用 tableMappings 层信息、DDL 表字段（若已有 `tableFields`）与指标形态信息（可读取当前 2.2/实现 SQL 锚点或由 `sql-rule-validation` 回执提供）；
+   - 新增 issues：`metric-source-target-layer-invalid`、`metric-target-not-mapped`、`metric-component-source-mismatch`、`metric-component-missing`、`metric-unit-invalid`、`metric-rounding-invalid`、`metric-drillable-missing/conflict` 等，尽量映射后端码并给出定位（指标编码）；
+   - 编辑器/文档保存/定稿时阻断 error；无 DDL/跨文件上下文时降级 warning 并明确“需 L2 语料预检确认”。
+2. **docs-agent 定稿前调用 L2 预检**：
+   - 在 `docs_designDoc`/文档定稿流程里组装工作区当前语料（docs + ddl + sql）调用 `sandbox_corpusPrecheck`（与 code-agent 同一后端接口），将 `METRIC_*` / `DESIGN_*` 错误映射回 2.2 对应指标行；
+   - 现有 `sql-rule-validation.ts` 仍用于单 SQL 规则回执，但语料预检作为落盘/定稿前最终门禁，避免单 SQL 解析与语料回写规则不一致漏过问题。
+3. **错误可修复提示**：
+   - `METRIC_SOURCE_TABLE_MISMATCH` → 提示列形式检查表达式血缘源表，或组件形式把 2.2 来源表改为承载 DWS/ADS 表；
+   - `METRIC_TARGET_NOT_MAPPED` → 提示目标表缺 `@metric`/`@metric-use` 显式绑定或未在 DDL/映射中声明；
+   - `METRIC_TIME_FIELD_NOT_FOUND` → 提示时间字段应为来源表 DDL 字段且不能写 `dt`；
+   - `METRIC_PERCENT_SCALE_MISSING` / `METRIC_ROUNDING_MISMATCH` → 给出 2.2 单位/舍入值要求。
 
 ---
 
@@ -338,6 +395,17 @@ public Result<CorpusPrecheckResponse> precheck(@RequestBody(required = false) Up
 - 对金标准 fixture 运行预检通过；
 - VDS 提交门禁：缺少预检回执/预检失败时 `vds_commitCodeVersion` 按配置报错；预检通过且 binding hash 一致时放行。
 
+### 6.4 docs-agent 指标契约校验测试
+
+- 构造 2.2/DDL/SQL 不一致 fixture，验证 preflight / 语料预检均在文档定稿前报错：
+  - 列形式指标 `sourceTable` 与表达式血缘主表不一致；
+  - 组件形式指标 `sourceTable` 仍写 DWD 而不是承载 DWS/ADS；
+  - 2.2 目标表属于 ods/dwd 层、不存在、或无语义显式 `@metric`/`@metric-use` 绑定；
+  - 组件 `numerator/denominator` 缺失、不是目标表输出/DDL 列、或对应表达式为 `AVG`/窗口/纯列（非可加聚合）；
+  - 可下钻维度/时间字段在 DDL 中不存在、时间字段写成 `dt`、`required_filter=true` 但表达式/过滤无时间约束；
+  - 2.2 单位为 `%` 但表达式无 `100.0 *`、`ROUND` 小数位与 2.2 舍入不一致、比率含 `/` 不可顶层拆分；
+  - 单位不在 `metricUnits` 词表、指标编码/名称/别名冲突、2.2 与 `@metric-drillable` 元数据冲突。
+
 ---
 
 ## 7. 落地顺序与验收
@@ -347,7 +415,7 @@ public Result<CorpusPrecheckResponse> precheck(@RequestBody(required = false) Up
 | Phase 1 | 扩展 `SandboxIssue`；在 `sandbox.ts` 实现 §3.2-§3.5 的确定性规则 + 函数白名单常量；补单测 | 规则单测全绿；现有 staticLint 测试不回归；错误带 code/docLine |
 | Phase 2 | 后端抽取公共解析方法，新增 `/api/semspec/binding/corpus/precheck`；补无副作用/一致性测试 | 坏语料返回全量诊断；好语料 0 错误；DB 无写入；与 upload 解析一致 |
 | Phase 3 | code-agent 接入 `sandbox_corpusPrecheck` 工具、结果压缩与修复提示；提交门禁加预检回执（可按配置灰度） | code-agent 在提交前能拦截本轮典型错误；修复循环可跑通；门禁按 hash 绑定校验 |
-| Phase 4（可选） | docs-agent 文档定稿前预检；与单 SQL 链路收敛 | docs-agent 修改 2.2/2.3/2.4 后不再产生回写阶段才发现的结构/语义错误 |
+| Phase 4 | docs-agent preflight 补齐 2.2 指标契约设计侧校验（目标表层/存在性/单位/治理字段等）；docs-agent 文档定稿前调用 `sandbox_corpusPrecheck` 覆盖 sourceTable/目标物化/组件分子分母/DDL 字段/时间/舍入/百分比等跨文档+SQL 校验；与单 SQL 链路收敛 | docs-agent 修改 2.2/2.3/2.4 后不再产生回写阶段才发现的结构/语义错误；新增 6.4 用例全绿 |
 
 验收底线：
 
