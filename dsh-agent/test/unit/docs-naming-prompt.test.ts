@@ -70,4 +70,50 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
     const spec = path.resolve(import.meta.dirname, "../../../docs/docs-agent-warehouse-naming-spec.md")
     expect(fs.existsSync(spec), spec).toBe(true)
   })
+
+  it("包含源表 DDL 只读探查、多引擎目标表 DDL 写入与 docs_designDoc 分批纪律", () => {
+    expect(prompt).toContain("docs_readSourceDdl")
+    expect(prompt).toContain("docs_writeTargetDdl")
+    expect(prompt).toContain("ddl/<engine>/<域>_<layer>.sql")
+    expect(prompt).toContain("不得覆盖源表 *_ods.sql")
+    expect(prompt).toContain("items 不超过 5 条")
+    expect(prompt).toContain("operation=design 是整体替换语义，不能分批提交")
+    // 多引擎 DDL 标准：只列存储引擎，Flink/Spark 明确为计算引擎
+    expect(prompt).toContain("hive/doris/starrocks/clickhouse/mysql/pg")
+    expect(prompt).toContain("Flink/Spark 是计算引擎")
+    expect(prompt).toContain("Hive 用 TBLPROPERTIES")
+    expect(prompt).toContain("Doris/StarRocks 用键模型+PROPERTIES")
+    expect(prompt).toContain("MySQL/PG 用原生 PRIMARY KEY/FOREIGN KEY+表 COMMENT JSON")
+    expect(prompt).toContain("ClickHouse 用 MergeTree+ORDER BY+COMMENT JSON")
+    expect(prompt).toContain("COMMENT ON TABLE <表> IS")
+  })
+
+  it("2.2 指标定义表已精简为 15 列，不再包含关联路径/过滤谓词等 ETL SQL 列", () => {
+    expect(prompt).toContain("单表固定 15 列")
+    expect(prompt).toContain("2.2 不再输出关联路径、过滤谓词、查询语义、下钻路径等 ETL SQL 细节")
+    expect(prompt).not.toContain("单表固定 21 列")
+  })
+
+  it("包含后端 DesignDocContractParser 对齐约束", () => {
+    expect(prompt).toContain("分析需求部分不得再建指标定义/数据清洗/质检规则表格")
+    expect(prompt).toContain("2.2~2.7 的可选单元格未声明一律留空")
+    expect(prompt).toContain("code=label（序号:n）")
+    expect(prompt).toContain("不得写库.表.列")
+  })
+
+  it("包含值域与设计内容的真实证据反编造约束", () => {
+    expect(prompt).toContain("值域枚举（code/label/序号/父值/别名）必须来自真实证据")
+    expect(prompt).toContain("禁止凭模型常识、地名/行业知识或经验补全码表")
+    expect(prompt).toContain("无真实证据时不得登记该 ValueDomain")
+    expect(prompt).toContain("value-domain-unused 会阻断")
+    expect(prompt).toContain("指标、清洗、质检、字段层级、字段别名同样只写有证据的内容")
+  })
+
+  it("包含文档先落盘、用户手动回写语料的工作流约束", () => {
+    expect(prompt).toContain("文档内容先落盘，不依赖语义规约后端是否已发布")
+    expect(prompt).toContain("在文档右键「回写语义规约」手动触发")
+    expect(prompt).toContain("若后端语料解析返回错误")
+    expect(prompt).toContain("不写 blocking OpenQuestion、不阻断本地落盘")
+    expect(prompt).not.toContain("指标逻辑契约后端硬门禁")
+  })
 })

@@ -456,6 +456,11 @@ export function buildDesignDocProposalPlan(input: {
   projectName: string;
   /** 本次实时后端解析结果，key 为规则 code（大小写不敏感）；活跃三类规则缺一不可。 */
   ruleValidations: Record<string, ProposalRuleValidation>;
+  /**
+   * 文档先落盘、用户手动回写语料的工作流下，预览只统计批次资产，不要求后端实时校验；
+   * 实际语料解析与错误反馈由后端 /semspec/binding/corpus 完成。
+   */
+  allowUnvalidatedRules?: boolean;
 }): DesignDocProposalPlan {
   const docPath = input.docPath.replace(/\\/g, '/');
   const fileName = docPath.split('/').pop() ?? docPath;
@@ -493,7 +498,7 @@ export function buildDesignDocProposalPlan(input: {
         // 指标始终需要本次后端 READY 校验（由 2.2 逻辑契约合成 SQL 解析）；
         // 清洗/质检实现 SQL 已下沉到 ETL/quality SQL 锚点，仅在条目显式提供 validationSql 时要求校验。
         const needsValidation = collection === 'indicators' || Boolean(text(item.fields?.validationSql));
-        if (needsValidation && !validationReady) {
+        if (needsValidation && !validationReady && !input.allowUnvalidatedRules) {
           throw new Error(`E_SQL_RULE_VALIDATION_REQUIRED: ${item.code} 缺少本次后端 READY 校验，拒绝生成回写计划`);
         }
         if (validationReady && validation) {

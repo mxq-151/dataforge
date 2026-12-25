@@ -186,11 +186,11 @@ describe("preflight 设计段闭合", () => {
     expect(quality.issues.find(item => item.code === "unresolved-quality-target")?.itemRef).toBe("q01")
   })
 
-  it("后端不可达时闭合检查降级为 warning，但 canonicalFields 缺失直接阻断", () => {
+  it("后端不可达时闭合检查与 canonicalFields 缺失均降级为 warning，不阻断本地定稿", () => {
     const result = preflightDesignDocModel(closureModel({ sources: ["hive/olist_dws/dws_olist_trade_d"] }))
     expect(result.issues.find(item => item.code === "unresolved-mapping-source")?.severity).toBe("warning")
-    expect(result.issues.map(item => item.code)).toContain("canonical-fields-unavailable")
-    expect(result.ok).toBe(false)
+    expect(result.issues.find(item => item.code === "canonical-fields-unavailable")?.severity).toBe("warning")
+    expect(result.ok).toBe(true)
   })
 
   it("声明了分层却没有任何表映射 → warning（ods 除外）", () => {
@@ -359,12 +359,12 @@ describe("preflight 2.2 指标逻辑契约与可下钻维度", () => {
     })
     expect(preflightDesignDocModel(auxiliary, context).issues.map(item => item.code)).toContain("non-canonical-sliceable-by")
 
-    const noConfig = preflightDesignDocModel(closureModel({ metricDrills: [{ metricCode: "M01", sliceableBy: ["table:hive/dim/dim_olist_customer/customer_state"] }] }), {
+    const noConfig = preflightDesignDocModel(closureModel({ metricDrills: [{ metricCode: "M01", sliceableBy: ["table:hive/olist_dim/dim_olist_customer/customer_state"] }] }), {
       ...context,
       canonicalFields: undefined,
     })
-    expect(noConfig.issues.map(item => item.code)).toContain("canonical-fields-unavailable")
-    expect(noConfig.ok).toBe(false)
+    expect(noConfig.issues.find(item => item.code === "canonical-fields-unavailable")?.severity).toBe("warning")
+    expect(noConfig.ok, JSON.stringify(noConfig.issues)).toBe(true)
   })
 })
 

@@ -21,7 +21,6 @@ import {
   type DesignDocProposalPlan,
 } from '@dataforge/contracts';
 import { workspaceAssetsApi } from '../api/workspaceAssets';
-import { validateProposalRules } from '../api/sqlRuleValidation';
 import { storageBindingCorpusApi, type StorageBindingCorpusFile } from '../api/storageBindingCorpus';
 
 const asMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -111,7 +110,7 @@ export class AssetsProposalService {
       if (!root) return { ok: false, error: '缺少当前项目工作区' };
       const files = await this.collectCorpusFiles(root);
       if (files.length === 0) {
-        return { ok: false, error: '工作区未找到 docs/**/*.md、sql/hive/**/*.sql 或 ddl/hive/**/*.sql' };
+        return { ok: false, error: '工作区未找到 docs/**/*.md、sql/{engine}/**/*.sql 或 ddl/{engine}/**/*.sql' };
       }
       // 只上传语料快照；后端解析设计文档/ETL SQL/DDL 并直接写入语义规约资产草稿与 StorageBinding 语料。
       const uploaded = await storageBindingCorpusApi.upload({ files, designDocPath: loaded.docPath, batchId });
@@ -129,7 +128,7 @@ export class AssetsProposalService {
     }
   }
 
-  /** 收集工作区中参与语料装配的文件：docs/**\/*.md、sql/hive/**\/*.sql、ddl/hive/**\/*.sql。 */
+  /** 收集工作区中参与语料装配的文件：docs/**\/*.md、sql/{engine}/**\/*.sql、ddl/{engine}/**\/*.sql。 */
   protected async collectCorpusFiles(root: string): Promise<StorageBindingCorpusFile[]> {
     const out: StorageBindingCorpusFile[] = [];
     const walk = async (dir: string, relativePrefix: string, suffix: string): Promise<void> => {
@@ -162,8 +161,11 @@ export class AssetsProposalService {
     };
     const base = root.replace(/[/\\]+$/, '');
     await walk(`${base}/docs`, 'docs', '.md');
-    await walk(`${base}/sql/hive`, 'sql/hive', '.sql');
-    await walk(`${base}/ddl/hive`, 'ddl/hive', '.sql');
+    // 只收集引擎目录下的 SQL/DDL，避免把 ddl/ 根下的说明文件或未知目录带进语料导致后端拒收
+    for (const engine of ['hive', 'spark', 'flink', 'doris', 'starrocks', 'clickhouse', 'mysql', 'pg', 'postgresql', 'oracle']) {
+      await walk(`${base}/sql/${engine}`, `sql/${engine}`, '.sql');
+      await walk(`${base}/ddl/${engine}`, `ddl/${engine}`, '.sql');
+    }
     return out;
   }
 
@@ -239,14 +241,14 @@ export class AssetsProposalService {
     const { model, docPath } = loaded;
     const projectName = this.dataforge.selectedProject?.name?.trim();
     if (!projectName) return { ok: false, error: '缺少当前项目名称，无法生成 batchId' };
-    // 预览仍做只读校验以展示数量；真正的语义规约解析与草稿写入在后端上传接口完成。
-    const validation = await validateProposalRules(model);
-    if (!validation.ok) return { ok: false, error: validation.error };
+    // 文档先落盘、用户手动回写语料：预览只做本地模型校验与数量统计，不依赖后端 /semspec/sql/parse；
+    // 真正的语料解析、语义规约校验与草稿写入在后端上传接口完成。
     const plan = buildDesignDocProposalPlan({
       model,
       docPath,
       projectName,
-      ruleValidations: validation.validations,
+      ruleValidations: {},
+      allowUnvalidatedRules: true,
     });
     if (plan.assets.length === 0) return { ok: false, error: '设计模型中没有可提交的条目' };
     return { ok: true, plan, docPath };

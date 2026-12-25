@@ -157,6 +157,155 @@ describe("ACP 会话级工作区", () => {
     expect(missing).toMatchObject({ ok: false, error: { code: "E_ARGS" } })
   })
 
+  it("docs_readSourceDdl 只读读取 ddl/ 源表 DDL，拒绝非 DDL 路径与其他模式", async () => {
+    const workspace = path.join(root, "source-ddl")
+    fs.mkdirSync(path.join(workspace, "ddl/hive"), { recursive: true })
+    fs.writeFileSync(path.join(workspace, "ddl/hive/olist_ods.sql"), "CREATE TABLE olist_orders (\n  order_id STRING\n);")
+    bind("ddl-docs", "docs", workspace)
+    bind("ddl-code", "code", workspace)
+    const host = createHost()
+    const config = { apiHost: "http://127.0.0.1:9" }
+    applyVds(host, config)
+    applyGateway(host, config)
+    applyCompiler(host, config)
+    applyDocs(host, config)
+    applyCode(host, config)
+    const docsAgent = agent("ddl-docs", workspace)
+    const codeAgent = agent("ddl-code", workspace)
+
+    const full = await host.call("docs_readSourceDdl", { file: "ddl/hive/olist_ods.sql" }, docsAgent) as {
+      ok: boolean
+      data?: { totalLines: number; lines: string[] }
+    }
+    expect(full).toMatchObject({ ok: true, data: { totalLines: 3 } })
+    expect(full.data!.lines).toEqual(["CREATE TABLE olist_orders (", "  order_id STRING", ");"])
+
+    const ranged = await host.call("docs_readSourceDdl", { file: "ddl/hive/olist_ods.sql", range: [2, 2] }, docsAgent) as {
+      ok: boolean
+      data?: { lines: string[]; lineStart: number; lineEnd: number }
+    }
+    expect(ranged).toMatchObject({ ok: true, data: { lineStart: 2, lineEnd: 2, lines: ["  order_id STRING"] } })
+
+    expect(await host.call("docs_readSourceDdl", { file: "docs/X/X_数仓设计.md" }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    expect(await host.call("docs_readSourceDdl", { file: "sql/hive/dwd/x.sql" }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    expect(await host.call("docs_readSourceDdl", { file: "ddl/../sql/hive/x.sql" }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "E_ARGS" } })
+    expect(await host.call("docs_readSourceDdl", { file: "ddl/hive/missing.sql" }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "VDS_NOT_FOUND" } })
+    expect(await host.call("docs_readSourceDdl", { file: "ddl/hive/olist_ods.sql", range: [1, 99] }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "VDS_BAD_RANGE" } })
+    expect(await host.call("docs_readSourceDdl", { file: "ddl/hive/olist_ods.sql" }, codeAgent))
+      .toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+  })
+
+  it("docs_writeTargetDdl 支持多引擎目标表 DDL，拒绝源表覆盖/非法格式/未知引擎/其他模式", async () => {
+    const workspace = path.join(root, "target-ddl")
+    fs.mkdirSync(path.join(workspace, "ddl/hive"), { recursive: true })
+    fs.writeFileSync(path.join(workspace, "ddl/hive/olist_ods.sql"), "CREATE TABLE olist_orders (\n  order_id STRING\n);")
+    bind("target-ddl-docs", "docs", workspace)
+    bind("target-ddl-code", "code", workspace)
+    const host = createHost()
+    const config = { apiHost: "http://127.0.0.1:9" }
+    applyVds(host, config)
+    applyGateway(host, config)
+    applyCompiler(host, config)
+    applyDocs(host, config)
+    applyCode(host, config)
+    const docsAgent = agent("target-ddl-docs", workspace)
+    const codeAgent = agent("target-ddl-code", workspace)
+
+    const ddl = `CREATE TABLE IF NOT EXISTS olist_dwd.dwd_olist_order_item_sales_d (
+  order_id STRING COMMENT '订单ID',
+  order_purchase_date TIMESTAMP COMMENT '下单时间',
+  price DOUBLE COMMENT '商品价格'
+)
+PARTITIONED BY (dt STRING)
+STORED AS PARQUET
+TBLPROPERTIES (
+  'primary_key'='order_id',
+  'table_type'='fact',
+  'business_domains'='order'
+);`
+    const created = await host.call("docs_writeTargetDdl", { file: "ddl/hive/olist_dwd.sql", content: ddl }, docsAgent) as {
+      ok: boolean
+      data?: { file: string; engine?: string; version: number }
+    }
+    expect(created).toMatchObject({ ok: true, data: { file: "ddl/hive/olist_dwd.sql", engine: "hive", version: 1 } })
+    expect(fs.readFileSync(path.join(workspace, "ddl/hive/olist_dwd.sql"), "utf8")).toContain("dwd_olist_order_item_sales_d")
+
+    const updated = await host.call("docs_writeTargetDdl", {
+      file: "ddl/hive/olist_dwd.sql",
+      content: ddl.replace("price DOUBLE", "price DOUBLE COMMENT '商品价格'\n  ,freight_value DOUBLE COMMENT '运费'"),
+    }, docsAgent) as { ok: boolean; data?: { version: number } }
+    expect(updated).toMatchObject({ ok: true, data: { version: 2 } })
+
+    // 多引擎目标表 DDL：doris / clickhouse / mysql / pg
+    const dorisDdl = `CREATE TABLE IF NOT EXISTS olist_dwd.dwd_olist_order_item_sales_d (
+  \`order_id\` VARCHAR(64) COMMENT '订单ID',
+  \`price\` DECIMAL(18, 2) COMMENT '商品价格'
+) ENGINE=OLAP
+UNIQUE KEY (\`order_id\`)
+DISTRIBUTED BY HASH(\`order_id\`) BUCKETS 10
+PROPERTIES (
+  "business_domains" = "order",
+  "table_type" = "fact"
+);`
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/doris/olist_dwd.sql", content: dorisDdl }, docsAgent))
+      .toMatchObject({ ok: true, data: { engine: "doris" } })
+
+    const clickhouseDdl = `CREATE TABLE IF NOT EXISTS olist_dwd.dwd_olist_order_item_sales_d (
+  order_id String,
+  price Decimal(18, 2)
+) ENGINE = MergeTree()
+ORDER BY (order_id)
+COMMENT '{"business_domains":["order"],"table_type":"fact"}';`
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/clickhouse/olist_dwd.sql", content: clickhouseDdl }, docsAgent))
+      .toMatchObject({ ok: true, data: { engine: "clickhouse" } })
+
+    const mysqlDdl = `CREATE TABLE IF NOT EXISTS olist_dwd.dwd_olist_order_item_sales_d (
+  \`order_id\` VARCHAR(64),
+  \`price\` DECIMAL(18, 2),
+  PRIMARY KEY (\`order_id\`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='{"business_domains":["order"],"table_type":"fact"}';`
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/mysql/olist_dwd.sql", content: mysqlDdl }, docsAgent))
+      .toMatchObject({ ok: true, data: { engine: "mysql" } })
+
+    const pgDdl = `CREATE TABLE IF NOT EXISTS olist_dwd.dwd_olist_order_item_sales_d (
+  order_id VARCHAR(64),
+  price DECIMAL(18, 2),
+  PRIMARY KEY (order_id)
+);
+COMMENT ON TABLE olist_dwd.dwd_olist_order_item_sales_d IS '{"business_domains":["order"],"table_type":"fact"}';`
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/pg/olist_dwd.sql", content: pgDdl }, docsAgent))
+      .toMatchObject({ ok: true, data: { engine: "pg" } })
+
+    // 引擎与内容不匹配：Doris 语法写到 hive 路径、或 Doris 缺少 DISTRIBUTED BY
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/hive/olist_dws.sql", content: dorisDdl }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "PC_SEMANTIC_INVALID" } })
+    expect(await host.call("docs_writeTargetDdl", {
+      file: "ddl/doris/olist_dws.sql",
+      content: dorisDdl.replace(/DISTRIBUTED BY HASH[^\n]*\n/i, ""),
+    }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "PC_SEMANTIC_INVALID" } })
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/hive/olist_ods.sql", content: ddl }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/hive/olist_dws.sql", content: "CREATE TABLE olist_dws.x (a STRING);" }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "PC_SEMANTIC_INVALID" } })
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/../sql/hive/x.sql", content: ddl }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/oracle/olist_dwd.sql", content: ddl }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    // Flink/Spark 是计算引擎，不是存储引擎，不作为目标表 DDL 目录
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/spark/olist_dwd.sql", content: ddl }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/flink/olist_dwd.sql", content: ddl }, docsAgent))
+      .toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+    expect(await host.call("docs_writeTargetDdl", { file: "ddl/hive/olist_dwd.sql", content: ddl }, codeAgent))
+      .toMatchObject({ ok: false, error: { code: "E_TOOL_FORBIDDEN" } })
+  })
+
   it("拒绝越界路径和 ACP cwd 不一致", async () => {
     const workspace = path.join(root, "safe")
     const outside = path.join(root, "outside")

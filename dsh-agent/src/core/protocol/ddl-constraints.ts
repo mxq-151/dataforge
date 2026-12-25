@@ -75,18 +75,51 @@ export function parsePropertyBlock(text: string): Record<string, string> {
   return props
 }
 
-/** 从 PROPERTIES(...) / TBLPROPERTIES(...) / WITH(...) 中取属性块正文。 */
+/** 从 PROPERTIES(...) / TBLPROPERTIES(...) / WITH(...) 中取属性块正文（引号内的括号不参与配对）。 */
 function propertyBody(ddl: string, keyword: RegExp): string {
-  return ddl.match(keyword)?.[1] ?? ''
+  const match = keyword.exec(ddl)
+  if (!match) return ''
+  const start = (match.index ?? 0) + match[0].length
+  let depth = 1
+  let quote = ''
+  for (let i = start; i < ddl.length; i += 1) {
+    const ch = ddl[i]!
+    if (quote) {
+      if (ch === quote) {
+        if (ddl[i + 1] === quote) {
+          i += 1
+          continue
+        }
+        quote = ''
+      }
+      continue
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === '(') depth += 1
+    else if (ch === ')') {
+      depth -= 1
+      if (depth === 0) return ddl.slice(start, i)
+    }
+  }
+  return ''
 }
 
 function tableComment(ddl: string): string {
-  // 表级 COMMENT：取列括号之后的表尾子句（mysql 的 COMMENT=、pg 的 COMMENT ON、
-  // clickhouse 的 COMMENT '...'，JSON 载体优先）
-  const tail = ddl.split(/\n\)\s*/).slice(1).join('\n)')
-  return tail.match(/COMMENT(?:\s+ON\s+TABLE\s+\S+)?\s*=?\s*'(\{[\s\S]*?\})'/)?.[1]
-    ?? tail.match(/^\s*COMMENT\s*=?\s*'([^']*)'/im)?.[1]
-    ?? ''
+  // 表级 COMMENT：mysql 的 COMMENT=、pg 的 COMMENT ON ... IS、clickhouse 的 COMMENT '...'。
+  // 只接受含 business_domains/table_type 的 JSON 载体，避免误取列级 COMMENT。
+  for (const match of ddl.matchAll(/COMMENT(?:\s+ON\s+TABLE\s+[`"\w.]+)?\s*(?:IS\s+|=)?\s*'(\{[\s\S]*?\})'/gi)) {
+    const raw = match[1] ?? ''
+    try {
+      const parsed = JSON.parse(raw) as ExtendedAttributes
+      if (parsed && typeof parsed === 'object' && ('business_domains' in parsed || 'table_type' in parsed)) return raw
+    } catch {
+      // 非 JSON 或非法 JSON，继续查找
+    }
+  }
+  return ''
 }
 
 function parseCommentJson(ddl: string): ExtendedAttributes | null {
@@ -132,11 +165,10 @@ function nativeForeignKeys(ddl: string): ForeignKeyRef[] {
  */
 export function parseEngineConstraints(engine: string, ddl: string): EngineConstraints {
   const normalizedEngine = String(engine ?? '').toLowerCase()
-  // 块结束一律取“行首的 )”：属性值里可能含 (col)，不能用第一个 ) 收口
   const props = {
-    ...parsePropertyBlock(propertyBody(ddl, /TBLPROPERTIES\s*\(([\s\S]*?)\n\)/i)),
-    ...parsePropertyBlock(propertyBody(ddl, /PROPERTIES\s*\(([\s\S]*?)\n\)/i)),
-    ...parsePropertyBlock(propertyBody(ddl, /WITH\s*\(([\s\S]*?)\n\)/i)),
+    ...parsePropertyBlock(propertyBody(ddl, /TBLPROPERTIES\s*\(/i)),
+    ...parsePropertyBlock(propertyBody(ddl, /\bPROPERTIES\s*\(/i)),
+    ...parsePropertyBlock(propertyBody(ddl, /\bWITH\s*\(/i)),
   }
   const json = parseCommentJson(ddl)
 

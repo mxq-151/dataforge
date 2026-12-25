@@ -1,11 +1,12 @@
 /**
  * 需求模型 → Markdown 受控章节投影（纯函数）。
  *
- * 单文档两部分：
- * - 「分析需求」（第 1 部分）：业务语义，第 1.4/1.5/1.6/1.7/1.8/1.10 节由模型托管；
- * - 「数仓设计」（第 2 部分）：工程语义，2.1~2.6 全部由模型 design 段托管。
+ * 单文档两部分（merged-v2，对齐后端 DesignDocContractParser）：
+ * - 「分析需求」（第 1 部分）：业务叙述与交付/验收/待确认清单，不再重复指标/清洗/质检表格；
+ * - 「数仓设计」（第 2 部分）：2.1~2.7 全部由模型 design 段托管，其中 2.2~2.7 每节唯一一张表，
+ *   列头与单元格格式严格按后端语料解析要求输出（可选单元格留空，禁止「—」）。
  *
- * 兼容旧 9 章格式：旧文档仍按原逻辑投影，设计轮可一次性升级为两部分结构。
+ * 兼容旧 9 章格式与旧 merged-v1 两部分文档：设计轮/写入时自动迁移到 merged-v2。
  * 投影是幂等的：同模型重复生成得到完全相同的文本。
  */
 import { DOC_CHAPTERS } from '../document-domain/outline';
@@ -13,13 +14,13 @@ import type { DocItemKind } from '../document-domain/types';
 import type { DesignDocModel, DesignDocItem } from './types';
 import { defaultLayerPurpose, WAREHOUSE_DESIGN_PRINCIPLES, WAREHOUSE_LAYER_DEFINITIONS, WAREHOUSE_LAYER_ORDER } from './layers';
 import {
+  DESIGN_BACKEND_EMPTY_CELL,
   DESIGN_EMPTY_CELL,
   DESIGN_LIST_SEPARATOR,
   WAREHOUSE_DESIGN_TABLE_SPECS,
   buildTableDatabaseIndex,
   buildTableLayerIndex,
   canonicalTableRef,
-  displayFieldReference,
   formatFieldAliases,
   formatMetricAliases,
   formatMetricTimeBinding,
@@ -36,6 +37,7 @@ import {
 } from './design-spec';
 import { normalizeCleaningAction, normalizeQualityRuleType, normalizeQualitySeverity } from './record-gate';
 import {
+  LEGACY_MERGED_DOCUMENT_MARKER,
   MERGED_DOCUMENT_INTRO,
   MERGED_DOCUMENT_MARKER,
   MERGED_DOCUMENT_PARTS,
@@ -93,6 +95,12 @@ interface AnalysisColumn {
 function naturalCell(value: string | undefined): string {
   const text = String(value ?? '').trim();
   return text || DESIGN_EMPTY_CELL;
+}
+
+/** 2.2~2.7 参与后端语料解析的单元格：未声明/占位符一律留空（后端只把空白视为空）。 */
+function backendCell(value: string | undefined): string {
+  const text = String(value ?? '').trim();
+  return text && !/^[-—–]+$/.test(text) ? text : DESIGN_BACKEND_EMPTY_CELL;
 }
 
 const QUALITY_TYPE_LABELS: Record<string, string> = {
@@ -200,7 +208,7 @@ function questionsBlock(model: DesignDocModel): string {
   );
 }
 
-/** 1.5 分析需求只呈现业务清洗规则：派生字段类清洗属于技术实现，仅在 2.3 数仓设计呈现。 */
+/** 旧 9 章兼容：分析需求只呈现业务清洗规则，派生字段类清洗属于技术实现，仅在 2.3 数仓设计呈现。 */
 function analysisCleaningItems(items: DesignDocItem[]): DesignDocItem[] {
   return items.filter(item => !isDerivedCleaningRule(item));
 }
@@ -282,12 +290,9 @@ function acceptanceBlock(model: DesignDocModel): string {
 }
 
 function renderAnalysisSection(model: DesignDocModel, no: string): string {
-  if (no === '1.4') return tableFor(model.indicators, 'metric');
-  if (no === '1.5') return tableFor(analysisCleaningItems(model.cleaningRules), 'cleaning');
-  if (no === '1.6') return tableFor(model.qualityRules, 'quality');
-  if (no === '1.7') return usageBlock(model);
-  if (no === '1.8') return acceptanceBlock(model);
-  if (no === '1.10') return questionsBlock(model) || '暂无待确认问题。';
+  if (no === '1.4') return usageBlock(model);
+  if (no === '1.5') return acceptanceBlock(model);
+  if (no === '1.7') return questionsBlock(model) || '暂无待确认问题。';
   return '';
 }
 
@@ -358,27 +363,21 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       const cellSliceable = parseDesignCellList(indicator.fields?.sliceableBy);
       const sliceableBy = drill?.sliceableBy?.length ? drill.sliceableBy : cellSliceable;
       return [
-        indicator.code,
-        itemLabel(indicator),
+        backendCell(indicator.code),
+        backendCell(itemLabel(indicator)),
         formatMetricAliases(indicator.fields?.aliases),
-        naturalCell(itemValue(indicator, 'domain', 'domainCode')),
-        naturalCell(itemValue(indicator, 'definition', 'meaning', 'businessMeaning')),
-        naturalCell(itemValue(indicator, 'caliber')),
-        naturalCell(itemValue(indicator, 'unit')),
-        naturalCell(itemValue(indicator, 'metricGrain')),
-        naturalCell(itemValue(indicator, 'additivity')),
-        naturalCell(itemValue(indicator, 'direction')),
-        naturalCell(itemValue(indicator, 'rounding', 'precision')),
-        naturalCell(itemValue(indicator, 'logicalExpression')),
-        naturalCell(itemValue(indicator, 'filterPredicate')),
-        naturalCell(itemValue(indicator, 'sourceTable')),
-        naturalCell(itemValue(indicator, 'joinPath')),
+        backendCell(itemValue(indicator, 'definition', 'meaning', 'businessMeaning')),
+        backendCell(itemValue(indicator, 'caliber')),
+        backendCell(itemValue(indicator, 'unit')),
+        backendCell(itemValue(indicator, 'metricGrain')),
+        backendCell(itemValue(indicator, 'additivity')),
+        backendCell(itemValue(indicator, 'direction')),
+        backendCell(itemValue(indicator, 'rounding', 'precision')),
+        backendCell(itemValue(indicator, 'logicalExpression')),
+        backendCell(itemValue(indicator, 'sourceTable')),
         formatMetricTimeBinding(indicator.fields, layerIndex),
         formatSliceableBy(sliceableBy, layerIndex),
-        naturalCell(itemValue(indicator, 'querySemantics')),
-        naturalCell(itemValue(indicator, 'drillPaths')),
-        naturalCell(itemValue(indicator, 'owner')),
-        naturalCell(itemValue(indicator, 'remark')),
+        backendCell(itemValue(indicator, 'remark')),
       ];
     });
     return tableText(specHeaders('metrics'), rows);
@@ -393,10 +392,9 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     const rows = items.map((item) => {
       const mapping = byRule.get(item.code);
       const actionRaw = itemValue(item, 'action', 'phase');
-      const action = normalizeCleaningAction(actionRaw) || actionRaw || DESIGN_EMPTY_CELL;
+      const action = normalizeCleaningAction(actionRaw) || actionRaw;
       const targetLevel = String(mapping?.targetLevel ?? '').trim().toLowerCase()
-        || resolveCleaningTargetLevel(item)
-        || DESIGN_EMPTY_CELL;
+        || resolveCleaningTargetLevel(item);
       const targetTableRaw = String(mapping?.targetTable ?? itemValue(item, 'targetTable', 'sourceTable')).trim();
       const targetTable = targetTableRaw ? normalizeDesignTableName(targetTableRaw) : '';
       const parsedTargetTable = targetTableRaw ? parseTableReference(targetTableRaw, layerIndex) : null;
@@ -411,27 +409,24 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       );
       const targetFieldLevel = targetFields.length || targetLevel
         ? `${targetFields.length ? `fields=${targetFields.join('、')}; ` : ''}level=${targetLevel}`
-        : DESIGN_EMPTY_CELL;
+        : DESIGN_BACKEND_EMPTY_CELL;
       const cleaningVersion = itemValue(item, 'cleaningVersion', 'version')
-        || String(mapping?.version ?? '').trim()
-        || DESIGN_EMPTY_CELL;
+        || String(mapping?.version ?? '').trim();
       const executionOrder = itemValue(item, 'executionOrder')
-        || String(mapping?.executionOrder ?? mapping?.priority ?? '').trim()
-        || DESIGN_EMPTY_CELL;
+        || String(mapping?.executionOrder ?? mapping?.priority ?? '').trim();
       const params = itemValue(item, 'params')
-        || String(mapping?.params ?? '').trim()
-        || DESIGN_EMPTY_CELL;
+        || String(mapping?.params ?? '').trim();
       return [
-        item.code,
-        itemLabel(item),
-        action,
-        cleaningVersion,
-        executionOrder,
-        targetTable ? canonicalTableRef(targetDatabase, targetTable) : DESIGN_EMPTY_CELL,
+        backendCell(item.code),
+        backendCell(itemLabel(item)),
+        backendCell(action),
+        backendCell(cleaningVersion),
+        backendCell(executionOrder),
+        targetTable ? canonicalTableRef(targetDatabase, targetTable) : DESIGN_BACKEND_EMPTY_CELL,
         targetFieldLevel,
-        params,
-        mapping?.exception?.trim() || itemValue(item, 'exception', 'exceptionHandling', 'onError') || DESIGN_EMPTY_CELL,
-        naturalCell(itemValue(item, 'remark')),
+        backendCell(params),
+        backendCell(mapping?.exception?.trim() || itemValue(item, 'exception', 'exceptionHandling', 'onError')),
+        backendCell(itemValue(item, 'remark')),
       ];
     });
     return tableText(specHeaders('cleaning'), rows);
@@ -445,18 +440,17 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
       const mapping = byRule.get(item.code);
       const resolved = resolveQualityDesignFields(item, mapping);
       const params = itemValue(item, 'params')
-        || String(mapping?.params ?? '').trim()
-        || DESIGN_EMPTY_CELL;
+        || String(mapping?.params ?? '').trim();
       return [
-        item.code,
-        itemLabel(item),
-        resolved.ruleType || DESIGN_EMPTY_CELL,
-        params,
-        String(mapping?.threshold ?? '').trim() || itemValue(item, 'threshold') || DESIGN_EMPTY_CELL,
-        resolved.severity || DESIGN_EMPTY_CELL,
-        resolved.handling || DESIGN_EMPTY_CELL,
-        resolved.trigger || DESIGN_EMPTY_CELL,
-        naturalCell(itemValue(item, 'remark', 'meaning', 'expression')),
+        backendCell(item.code),
+        backendCell(itemLabel(item)),
+        backendCell(resolved.ruleType),
+        backendCell(params),
+        backendCell(String(mapping?.threshold ?? '').trim() || itemValue(item, 'threshold')),
+        backendCell(resolved.severity),
+        backendCell(resolved.handling),
+        backendCell(resolved.trigger),
+        backendCell(itemValue(item, 'remark', 'meaning', 'expression')),
       ];
     });
     return tableText(specHeaders('quality'), rows);
@@ -465,16 +459,15 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
   if (no === '2.5') {
     const items = model.design?.valueDomains ?? [];
     if (items.length === 0) return '（暂无值域定义）';
-    const layerIndex = buildTableLayerIndex(model);
     const rows = [...items]
       .sort((left, right) => String(left.name ?? '').localeCompare(String(right.name ?? '')))
       .map((valueDomain) => ([
-        String(valueDomain.name ?? '').trim() || DESIGN_EMPTY_CELL,
-        naturalCell(valueDomain.label),
-        String(valueDomain.valueType ?? '').trim() || DESIGN_EMPTY_CELL,
+        backendCell(valueDomain.name),
+        backendCell(valueDomain.label),
+        backendCell(valueDomain.valueType),
         formatValueDomainValues(valueDomain.values ?? []),
-        formatValueDomainUsedBy(valueDomain.usedBy, layerIndex),
-        naturalCell(valueDomain.remark),
+        formatValueDomainUsedBy(valueDomain.usedBy),
+        backendCell(valueDomain.remark),
       ]));
     return tableText(specHeaders('valueDomains'), rows);
   }
@@ -482,11 +475,10 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
   if (no === '2.6') {
     const items = model.design?.fieldHierarchies ?? [];
     if (items.length === 0) return '（暂无字段层级）';
-    const layerIndex = buildTableLayerIndex(model);
     const rows = items.map(hierarchy => ([
-      displayFieldReference(hierarchy.child, layerIndex),
-      displayFieldReference(hierarchy.parent, layerIndex),
-      naturalCell(hierarchy.remark),
+      backendCell(hierarchy.child),
+      backendCell(hierarchy.parent),
+      backendCell(hierarchy.remark),
     ]));
     return tableText(specHeaders('fieldHierarchies'), rows);
   }
@@ -494,13 +486,12 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
   if (no === '2.7') {
     const items = model.design?.fieldAliases ?? [];
     if (items.length === 0) return '（暂无字段别名）';
-    const layerIndex = buildTableLayerIndex(model);
     const rows = [...items]
       .sort((left, right) => String(left.field ?? '').localeCompare(String(right.field ?? '')))
       .map(alias => ([
-        displayFieldReference(alias.field, layerIndex),
+        backendCell(alias.field),
         formatFieldAliases(alias.aliases),
-        naturalCell(alias.remark),
+        backendCell(alias.remark),
       ]));
     return tableText(specHeaders('fieldAliases'), rows);
   }
@@ -521,6 +512,7 @@ function sectionText(model: DesignDocModel, section: MergedDocumentSection): str
 /** 当前文档是否采用合并两部分结构。 */
 export function isMergedDesignDoc(document: string): boolean {
   return document.includes(MERGED_DOCUMENT_MARKER)
+    || document.includes(LEGACY_MERGED_DOCUMENT_MARKER)
     || (/^##[ \t]+1\.[ \t]*分析需求[ \t]*$/m.test(document) && /^##[ \t]+2\.[ \t]*数仓设计[ \t]*$/m.test(document));
 }
 
@@ -578,8 +570,51 @@ function tidyDocument(output: string): string {
   return `${output.replace(/\n{4,}/g, '\n\n\n').trimEnd()}\n`;
 }
 
+function extractSectionBodies(partText: string): Map<string, string> {
+  const bodies = new Map<string, string>();
+  const marks = [...partText.matchAll(/^###[ \t]+(\d+)\.(\d+)[ \t]*[^\n]*$/gm)];
+  marks.forEach((match, index) => {
+    const key = `${match[1]}.${match[2]}`;
+    const start = (match.index ?? 0) + match[0].length;
+    const end = index + 1 < marks.length ? marks[index + 1].index ?? partText.length : partText.length;
+    bodies.set(key, partText.slice(start, end).trim());
+  });
+  return bodies;
+}
+
+/** 旧 merged-v1 布局：Part 1 曾包含 1.4 指标定义/1.5 数据清洗/1.6 质检规则 表格与 1.10 待确认问题索引。 */
+export function isLegacyMergedLayoutDocument(document: string): boolean {
+  return /^###[ \t]+1\.4[ \t]+指标定义[ \t]*$/m.test(document)
+    || /^###[ \t]+1\.10[ \t]+待确认问题索引[ \t]*$/m.test(document);
+}
+
+/** merged-v1 → merged-v2：Part 1 只保留自由叙述与交付/验收/待确认清单，搬运原自由章节正文。 */
+function migrateLegacyMergedPart1(model: DesignDocModel, document: string): string {
+  const match = /^##[ \t]+1\.[ \t]*分析需求[ \t]*$/m.exec(document);
+  if (!match) return document;
+  const start = match.index;
+  const headingEnd = start + match[0].length;
+  const nextPart = /^##[ \t]+/m.exec(document.slice(headingEnd));
+  const end = nextPart ? headingEnd + (nextPart.index ?? 0) : document.length;
+  const bodies = extractSectionBodies(document.slice(start, end));
+  const carried = (key: string): string => bodies.get(key) || '（待补充）';
+  const part = MERGED_DOCUMENT_PARTS[0]!;
+  const sections = part.sections.map((section) => {
+    const body = section.no === '1.1' ? carried('1.1')
+      : section.no === '1.2' ? carried('1.2')
+        : section.no === '1.3' ? carried('1.3')
+          : section.no === '1.6' ? carried('1.9')
+            : section.managed ? renderManagedSection(model, section.no) : section.placeholder;
+    return `### ${section.no} ${section.title}\n\n${body}`;
+  });
+  const newPart = [`## ${part.no}. ${part.title}`, '', ...sections.flatMap(section => [section, ''])].join('\n').trimEnd();
+  const tail = document.slice(end);
+  return `${document.slice(0, start)}${newPart}${tail ? `\n\n${tail.trimStart()}` : '\n'}`;
+}
+
 function projectMergedDocument(model: DesignDocModel, document: string): string {
-  let output = document;
+  let output = document.replaceAll(LEGACY_MERGED_DOCUMENT_MARKER, MERGED_DOCUMENT_MARKER);
+  if (isLegacyMergedLayoutDocument(output)) output = migrateLegacyMergedPart1(model, output);
   const parts = splitParts(output);
   for (const part of [...parts].reverse()) {
     const definition = MERGED_DOCUMENT_PARTS.find(item => item.no === part.no);
@@ -672,7 +707,7 @@ export function upgradeDesignDocument(model: DesignDocModel, legacyDocument: str
     '1.1': carried(2),
     '1.2': carried(3),
     '1.3': carried(4),
-    '1.9': carried(8),
+    '1.6': carried(8),
   }));
 }
 

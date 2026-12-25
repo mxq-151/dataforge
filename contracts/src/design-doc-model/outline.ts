@@ -2,8 +2,9 @@
  * 合并文档结构：一份文档 =「分析需求」+「数仓设计」两部分。
  *
  * 边界：
- * - 第 1 部分「分析需求」面向业务方，只描述业务语义（指标口径、清洗含义、质检规则、使用方式）；
- * - 第 2 部分「数仓设计」面向数据工程，描述物理实现（分层、物理表、源表血缘）。
+ * - 第 1 部分「分析需求」面向业务方，只保留自由叙述与交付/验收/待确认清单，不再重复指标/清洗/质检表格；
+ * - 第 2 部分「数仓设计」面向数据工程，2.2~2.7 每节只有一张表，列头与格式对齐后端
+ *   DesignDocContractParser（语料上传后由后端重新解析 2.2~2.7 章节）。
  *
  * 两部分都由结构化需求模型托管投影；本文件只定义章节骨架与占位文案。
  */
@@ -24,19 +25,18 @@ export interface MergedDocumentPart {
   sections: MergedDocumentSection[]
 }
 
-export const MERGED_DOCUMENT_MARKER = '<!-- DATAFORGE_DOC_FORMAT: merged-v1 -->'
+export const MERGED_DOCUMENT_MARKER = '<!-- DATAFORGE_DOC_FORMAT: merged-v2 -->'
+/** 旧合并文档标记：仅用于识别并迁移到 merged-v2 布局。 */
+export const LEGACY_MERGED_DOCUMENT_MARKER = '<!-- DATAFORGE_DOC_FORMAT: merged-v1 -->'
 
 export const ANALYSIS_SECTIONS: MergedDocumentSection[] = [
   { no: '1.1', title: '业务背景与目标', managed: false, placeholder: '请描述业务背景、目标和范围边界。' },
   { no: '1.2', title: '数据现状与数据探索', managed: false, placeholder: '请列出已确认的数据源、表和字段。' },
   { no: '1.3', title: '业务域与主题划分', managed: false, placeholder: '请描述业务域与主题划分。' },
-  { no: '1.4', title: '指标定义', managed: true, placeholder: '（由结构化需求模型投影）' },
-  { no: '1.5', title: '数据清洗', managed: true, placeholder: '（由结构化需求模型投影）' },
-  { no: '1.6', title: '质检规则', managed: true, placeholder: '（由结构化需求模型投影）' },
-  { no: '1.7', title: '使用方式', managed: true, placeholder: '（由结构化需求模型投影）' },
-  { no: '1.8', title: '验收标准', managed: true, placeholder: '（由结构化需求模型投影）' },
-  { no: '1.9', title: '时效、口径与假设', managed: false, placeholder: '请说明口径假设、时效、精度和待确认事项。' },
-  { no: '1.10', title: '待确认问题索引', managed: true, placeholder: '（由结构化需求模型投影）' },
+  { no: '1.4', title: '使用方式', managed: true, placeholder: '（由结构化设计文档模型投影）' },
+  { no: '1.5', title: '验收标准', managed: true, placeholder: '（由结构化设计文档模型投影）' },
+  { no: '1.6', title: '时效、口径与假设', managed: false, placeholder: '请说明口径假设、时效、精度和待确认事项。' },
+  { no: '1.7', title: '待确认问题索引', managed: true, placeholder: '（由结构化设计文档模型投影）' },
 ]
 
 export const DESIGN_SECTIONS: MergedDocumentSection[] = [
@@ -57,6 +57,7 @@ export const MERGED_DOCUMENT_PARTS: MergedDocumentPart[] = [
 export const MERGED_DOCUMENT_INTRO = [
   '> 本文档合并两部分：**1. 分析需求**用业务语言描述要做什么（面向业务方评审）；',
   '> **2. 数仓设计**用技术语言描述如何实现（面向数据工程）。',
-  '> 业务条目经 docs_designDoc upsert/finalize 维护，分层与物理表映射经',
-  '> docs_designDoc operation=design 维护；请勿手改托管表格。',
+  '> 指标定义、数据清洗、质检规则、值域定义、字段层级、字段别名只在第 2 部分各保留唯一一张表，',
+  '> 供后端语料解析；第 1 部分不再重复建表。业务条目经 docs_designDoc upsert/finalize 维护，',
+  '> 分层与物理表映射经 docs_designDoc operation=design 维护；请勿手改托管表格。',
 ].join('\n')

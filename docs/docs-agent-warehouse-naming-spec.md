@@ -213,7 +213,7 @@ tmp_olist_order_dedup_d
 7. 枚举字段必须有字典说明或维表 / ValueDomain 关联；布尔字段用 `is_xxx` 或 `xxx_flag`，不得用 `status` 承载 0/1。
 8. 字段名与字段注释同步维护；上线字段尽量不改名，废弃先标记 `deprecated` 再下线。
 9. **例外**：ODS 贴源字段保留源系统原名（如 `order_purchase_date`、`price`）；已发布字段不改名。新增字段与 DWD 及以上层统一遵循本规范。
-10. docs-agent 在 2.2 逻辑表达式 / 过滤谓词 / 时间绑定 / 清洗目标 / 质检目标中引用的列名必须是已发布字段或目标表真实列，不得自造列名。
+10. docs-agent 在 2.2 逻辑表达式 / 时间绑定 / 清洗目标 / 质检目标中引用的列名必须是已发布字段或目标表真实列，不得自造列名。
 
 ### 3.2 推荐字段模板
 
@@ -345,7 +345,8 @@ gmv_amt_mtd
 2. 布尔标记 `is_xxx`（如 `is_first_order`、`is_deleted`）或 `xxx_flag`（如 `risk_flag`）。
 3. 枚举值统一大写 + 下划线：`PAID`、`REFUNDED`、`CANCELLED`。
 4. 枚举字段必须有 ValueDomain / 字典说明或维表关联；共享码集（≥2 个字段/表复用）沉淀为 2.5 节 ValueDomain，禁止在各层重复内嵌枚举。
-5. 禁止裸用 `status`、`type`、`flag`、`code`。
+5. 枚举 code / label / 序号 / 父值 / 别名必须来自真实证据（已发布 ValueDomain、DDL/字段注释明确列出的枚举、用户提供清单或真实数据画像/查询结果），禁止凭模型常识、地名/行业知识或经验编造、自行编号或推断层级；无真实证据不得登记共享值域，应落待确认问题。
+6. 禁止裸用 `status`、`type`、`flag`、`code`。
 
 ```text
 order_status
@@ -592,9 +593,9 @@ customer / user / buyer（同一客户实体只能选 customer；buyer 仅表角
 | 规范对象 | docs-agent 落点 | 校验 / 门禁 |
 |---|---|---|
 | 库名 | `tableMappings[].database`、`sources`、`cleaningMappings.sourceTable`、字段 canonical ID 的 `db` 段 | 必须是真实库名（如 `olist_dws`），禁止层编码；`database` 非法会被预检拦截 |
-| 表名 | `tableMappings[].table`（裸表名）、DDL 产物 `<table>.ddl.sql` | `table-name-invalid` / `table-name-layer-mismatch` / `table-name-shape` / `table-name-missing-cycle` / `table-name-missing-dimension-or-metric` |
+| 表名 | `tableMappings[].table`（裸表名）、DDL 产物 `ddl/<engine>/<域>_<层>.sql`（或旧式 `<table>.ddl.sql`） | `table-name-invalid` / `table-name-layer-mismatch` / `table-name-shape` / `table-name-missing-cycle` / `table-name-missing-dimension-or-metric` |
 | 表分层与类型 | `tableMappings[].layer`、DDL `TBLPROPERTIES` | `ddl-table-type-missing/invalid/mismatch`、`ddl-primary-key-missing`、`ddl-business-domain-missing/unregistered`、`ddl-foreign-key-*` |
-| 字段名 | 2.2 逻辑表达式 / 过滤谓词 / 时间绑定引用的列名、2.3 清洗目标字段、2.4 质检 `targetField` | 字段必须真实存在于目标表（`tableFields` 列清单） |
+| 字段名 | 2.2 逻辑表达式 / 时间绑定引用的列名、2.3 清洗目标字段、2.4 质检 `targetField` | 字段必须真实存在于目标表（`tableFields` 列清单） |
 | 共享值域编码 | 2.5 `valueDomains[].name` | 小写规范化唯一、`valuedomain:{name}`，枚举值满足字段类型与约束 |
 | 字段别名 | 2.7 `fieldAliases` 端点 | 必须为已发布 confirmed SourceField canonical ID，别名同表归一唯一 |
 

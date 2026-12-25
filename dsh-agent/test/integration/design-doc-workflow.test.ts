@@ -187,7 +187,7 @@ async function scaffold(): Promise<string> {
 }
 
 describe("docs 新协议 design-doc 闭环", () => {
-  it("scaffold + upsert 新协议条目：指标合成 SQL 走 /sql/parse，清洗/质检无 SQL 也能落盘", async () => {
+  it("scaffold + upsert 新协议条目：文档先本地落盘，不依赖后端 /sql/parse", async () => {
     const docPath = await scaffold()
     const upserted = await host.call("docs_designDoc", {
       operation: "upsert", docPath,
@@ -202,41 +202,21 @@ describe("docs 新协议 design-doc 闭环", () => {
     }, agent) as { ok: boolean; data?: { ok: boolean } }
     expect(upserted).toMatchObject({ ok: true })
     expect(upserted.data?.ok, JSON.stringify(upserted)).toBe(true)
-
-    const metricParse = parseRequests.find(body => String(body.sql ?? "").includes("@metric: olist_m01_gmv"))
-    expect(metricParse).toBeDefined()
-    expect(String(metricParse!.sql)).toContain("SELECT SUM(t.price) + SUM(t.freight_value) AS value")
-    expect(String(metricParse!.sql)).toContain("FROM dwd_olist_order_item_fact_d t")
-    expect(String(metricParse!.sql)).toContain("t.is_valid_order = 1 AND t.order_purchase_date IS NOT NULL")
-    const inputs = (metricParse!.businessInputs as Record<string, Record<string, unknown>>).olist_m01_gmv
-    expect(inputs?.grain).toBe("订单商品行")
-    expect(inputs?.sourceTable).toBe("dwd_olist_order_item_fact_d")
-    expect(inputs?.filterSql).toBe("t.is_valid_order = 1 AND t.order_purchase_date IS NOT NULL")
-    expect(inputs?.timeBinding).toMatchObject({
-      grain: "day",
-      eventTimeRole: "order",
-      timezone: "America/Sao_Paulo",
-      alignment: "start_inclusive_end_exclusive",
-      requiredFilter: false,
-      timeFieldSource: "explicit",
-    })
-    // 清洗/质检没有 validationSql：不强制请求 /sql/parse
-    expect(parseRequests.some(body => String(body.sql ?? "").includes("@cleaning"))).toBe(false)
-    expect(parseRequests.some(body => String(body.sql ?? "").includes("@quality"))).toBe(false)
+    expect(parseRequests, "本地写作不调用后端 /semspec/sql/parse").toHaveLength(0)
 
     const verified = loadVerifiedDesignDocModel({ workspace: root, docPath })
     expect(verified.ok).toBe(true)
-    expect(verified.model?.indicators[0]?.extra?.sqlRuleValidation).toBeTruthy()
+    expect(verified.model?.indicators[0]?.extra?.sqlRuleValidation).toBeUndefined()
     expect(verified.model?.indicators[0]?.fields.logicalExpression).toBe("SUM(t.price) + SUM(t.freight_value)")
     expect(designDocRecordGateIssues(verified.model!)).toEqual([])
 
     const text = fs.readFileSync(path.join(root, docPath), "utf8")
-    expect(text).toContain("| 指标编码 | 指标名称 | 指标别名 | 业务域/主题 | 业务定义 | 计算口径 | 单位 | 统计粒度 | 可加性 | 指标方向 | 舍入精度（可选） | 逻辑表达式 | 过滤谓词 | 来源表 | 关联路径 | 时间绑定 | 可下钻维度 | 查询语义（可选） | 下钻路径（可选） | 负责人 | 备注 |")
+    expect(text).toContain("| 指标编码 | 指标名称 | 指标别名 | 业务定义 | 计算口径 | 单位 | 统计粒度 | 可加性 | 指标方向 | 舍入精度（可选） | 逻辑表达式 | 来源表 | 时间绑定 | 可下钻维度 | 备注 |")
     expect(text).toContain("| 规则编码 | 规则名称 | 动作 | 清洗版本 | 执行顺序 | 目标表 | 目标字段/层级 | 参数 params（可选） | 异常处理说明 | 备注 |")
     expect(text).toContain("| 规则编码 | 规则名称 | 规则类型 ruleType | 参数 params（可选） | 阈值/预期 | 严重级别 | 处置动作 | 触发方式 | 业务含义/备注 |")
     expect(text).not.toContain("物化表达式")
     expect(text).not.toContain("实现表达式")
-    expect(text).toContain("| olist_m01_gmv | 交易总额 | GMV、交易额 | olist | 平台成交金额与运费之和 | 有效订单商品行金额+运费逐行求和 | 元 | 订单商品行 | additive | higher_better | 2 | SUM(t.price) + SUM(t.freight_value) | t.is_valid_order = 1 AND t.order_purchase_date IS NOT NULL | dwd_olist_order_item_fact_d | — | 字段=order_purchase_date, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit |")
+    expect(text).toContain("| olist_m01_gmv | 交易总额 | GMV、交易额 | 平台成交金额与运费之和 | 有效订单商品行金额+运费逐行求和 | 元 | 订单商品行 | additive | higher_better | 2 | SUM(t.price) + SUM(t.freight_value) | dwd_olist_order_item_fact_d | 字段=order_purchase_date, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit |  | 交易总额指标备注 |")
   })
 
   it("design 轮写入分层/物理表/值域/下钻/字段层级/字段别名并按新协议投影", async () => {
@@ -289,9 +269,7 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(designed.data.ok, JSON.stringify(designed)).toBe(true)
 
     const metricParse = parseRequests.find(body => String(body.sql ?? "").includes("@metric: olist_m01_gmv"))
-    const inputs = (metricParse?.businessInputs as Record<string, Record<string, unknown>> | undefined)?.olist_m01_gmv
-    expect(inputs?.sliceableBy).toEqual([stateField, cityField])
-    expect(String(metricParse?.sql)).toContain("FROM dwd_olist_order_item_fact_d t")
+    expect(metricParse, "本地设计轮不调用后端 /semspec/sql/parse").toBeUndefined()
 
     const text = fs.readFileSync(path.join(root, docPath), "utf8")
     expect(text).toContain("### 2.1 数仓分层")
@@ -300,8 +278,8 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(text).toContain("### 2.7 字段别名")
     const metricRow = text.split("\n").find(line => line.startsWith("| olist_m01_gmv |"))!
     expect(metricRow).toContain("olist_dim.dim_olist_customer.customer_state、olist_dim.dim_olist_customer.customer_city")
-    expect(text).toContain("| olist_dim.dim_olist_customer.customer_city | olist_dim.dim_olist_customer.customer_state | 城市归属州 |")
-    expect(text).toContain("| olist_dim.dim_olist_customer.customer_state | 客户州、收货州 | 地域维度 |")
+    expect(text).toContain(`| ${cityField} | ${stateField} | 城市归属州 |`)
+    expect(text).toContain(`| ${stateField} | 客户州、收货州 | 地域维度 |`)
     expect(text).toContain("| cln_order_is_valid_derive | 有效订单标记派生 | derive-field | v4 | 1 | olist_dwd.dwd_olist_order_detail_d | fields=is_valid_order; level=field |")
     expect(text).toContain("| q01_order_pk_unique | 订单标识非空且唯一 | PRIMARY_KEY_UNIQUE | {\"keyColumns\":[\"order_id\"]} | 重复行数 = 0 | P0 | reject | periodic | 订单主键唯一 |")
 
@@ -377,143 +355,30 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect((changedCleaning.data.warnings ?? []).join()).toContain("清洗规则 cln_order_is_valid_derive 的元数据已变更")
   })
 
-  it("指标 SQL 后端校验失败不落盘，修复后写入；finalize 对失效回执同样 fail closed", async () => {
+  it("文档先落盘：后端 /semspec/sql/parse 返回错误或不可用时不阻断本地 upsert/validate/finalize", async () => {
     const docPath = await scaffold()
-    const documentPath = path.join(root, docPath)
-    const modelPath = path.join(root, ".vds/design-docs/ORDER.json")
-    const beforeDocument = fs.readFileSync(documentPath, "utf8")
-    const beforeModel = fs.readFileSync(modelPath, "utf8")
-
     parseResponder = () => ({
       parserVersion: "sql-semspec-v1",
       catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
       items: [{ ...readyCandidate("olist_m01_gmv", "Metric"), status: "NEEDS_INPUT", requiredInputs: [{ path: "additivity", reason: "additivity 必填" }] }],
-      unmapped: [], diagnostics: [], stats: {},
+      unmapped: [], diagnostics: [{ code: "SQL_PARSE_ERROR", severity: "error", message: "模拟解析失败" }], stats: {},
     })
-    const rejected = await host.call("docs_designDoc", {
-      operation: "upsert", docPath, collection: "indicators", items: [metric],
-    }, agent) as { data: { ok: boolean; code: string; issues: Array<{ itemRef: string; requiredInputs?: unknown[] }> } }
-    expect(rejected.data.ok).toBe(false)
-    expect(rejected.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
-    expect(rejected.data.issues[0]).toMatchObject({ itemRef: "olist_m01_gmv", field: "additivity" })
-    expect(fs.readFileSync(documentPath, "utf8")).toBe(beforeDocument)
-    expect(fs.readFileSync(modelPath, "utf8")).toBe(beforeModel)
-
-    parseResponder = body => ({
-      parserVersion: "sql-semspec-v1",
-      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
-      items: [readyCandidate(String(body.code), String(body.entityType))],
-      unmapped: [], diagnostics: [], stats: {},
-    })
-    const accepted = await host.call("docs_designDoc", {
-      operation: "upsert", docPath, collection: "indicators", items: [metric],
+    const upserted = await host.call("docs_designDoc", {
+      operation: "upsert", docPath,
+      changes: [
+        { collection: "indicators", items: [metric] },
+        { collection: "cleaningRules", items: [cleaning] },
+        { collection: "qualityRules", items: [quality] },
+      ],
     }, agent) as { data: { ok: boolean } }
-    expect(accepted.data.ok).toBe(true)
-    const saved = loadVerifiedDesignDocModel({ workspace: root, docPath })
-    const receipt = saved.model?.indicators[0]?.extra?.sqlRuleValidation as { contentHash: string; parserVersion: string }
-    expect(receipt.contentHash).toMatch(/^[a-f0-9]{64}$/)
-    const callsAfterAccepted = parseRequests.length
-
-    await host.call("docs_designDoc", {
-      operation: "upsert", docPath, collection: "indicators", items: [metric],
-    }, agent)
-    expect(parseRequests.length, "未变化且回执有效时应复用").toBe(callsAfterAccepted)
-
-    parseResponder = () => ({
-      parserVersion: "sql-semspec-v1",
-      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
-      items: [], unmapped: [], diagnostics: [{ code: "SQL_PARSE_ERROR", severity: "error", message: "模拟解析失败" }], stats: {},
-    })
-    const tampered = await host.call("docs_designDoc", {
-      operation: "upsert", docPath, collection: "indicators",
-      items: [{ ...metric, fields: { ...metric.fields, logicalExpression: "SUM(t.price)", caliberVersion: "v2" } }],
-    }, agent) as { data: { ok: boolean; code: string } }
-    expect(tampered.data.ok).toBe(false)
-    expect(tampered.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
-
-    parseResponder = body => ({
-      parserVersion: "sql-semspec-v1",
-      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
-      items: [readyCandidate(String(body.code), String(body.entityType))],
-      unmapped: [], diagnostics: [], stats: {},
-    })
-    const repaired = await host.call("docs_designDoc", {
-      operation: "upsert", docPath, collection: "indicators",
-      items: [{ ...metric, fields: { ...metric.fields, logicalExpression: "SUM(t.price)", caliberVersion: "v2" } }],
-    }, agent) as { data: { ok: boolean } }
-    expect(repaired.data.ok).toBe(true)
-    const modelRaw = JSON.parse(fs.readFileSync(modelPath, "utf8"))
-    delete modelRaw.indicators[0].extra.sqlRuleValidation
-    fs.writeFileSync(modelPath, JSON.stringify(modelRaw), "utf8")
-    await new Promise<void>((resolve, reject) => parseServer!.close(error => error ? reject(error) : resolve()))
-    parseServer = null
-    const finalize = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as { data: { ok: boolean; code: string; issues: Array<{ code: string }> } }
-    expect(finalize.data.ok).toBe(false)
-    expect(finalize.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
-    expect(finalize.data.issues[0]?.code).toBe("E_SQL_RULE_VALIDATION_UNAVAILABLE")
-  })
-
-  it("伪造/跨集合复制的 READY 回执不能绕过后端校验", async () => {
-    const docPath = await scaffold()
-    const modelPath = path.join(root, ".vds/design-docs/ORDER.json")
-    const forged = {
-      schemaVersion: "sql-rule-validation/v1",
-      parserVersion: "forged",
-      contentHash: "a".repeat(64),
-      validatedAt: "2026-01-01T00:00:00.000Z",
-      catalogScope: "published",
-      candidate: { entityType: "Metric", code: "olist_m01_gmv", status: "READY" },
-    }
-    parseResponder = body => ({
-      parserVersion: "sql-semspec-v1",
-      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
-      items: [{ ...readyCandidate(String(body.code), String(body.entityType)), status: "NEEDS_INPUT" }],
-      unmapped: [], diagnostics: [], stats: {},
-    })
-    const forgedNew = await host.call("docs_designDoc", {
-      operation: "upsert", docPath, collection: "indicators",
-      items: [{ ...metric, extra: { sqlRuleValidation: forged } }],
-    }, agent) as { data: { ok: boolean; code: string } }
-    expect(forgedNew.data.ok).toBe(false)
-    expect(forgedNew.data.code).toBe("E_SQL_RULE_VALIDATION_FAILED")
-
-    parseResponder = body => ({
-      parserVersion: "sql-semspec-v1",
-      catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
-      items: [readyCandidate(String(body.code), String(body.entityType))],
-      unmapped: [], diagnostics: [], stats: {},
-    })
-    const accepted = await host.call("docs_designDoc", {
-      operation: "upsert", docPath, collection: "indicators", items: [metric],
-    }, agent) as { data: { ok: boolean } }
-    expect(accepted.data.ok).toBe(true)
-    const stored = JSON.parse(fs.readFileSync(modelPath, "utf8"))
-    const genuineReceipt = stored.indicators[0].extra.sqlRuleValidation
-    expect(genuineReceipt.parserVersion).toBe("sql-semspec-v1")
-
-    parseRequests.length = 0
-    const replayForged = await host.call("docs_designDoc", {
-      operation: "upsert", docPath, collection: "indicators",
-      items: [{ ...metric, extra: { sqlRuleValidation: forged } }],
-    }, agent) as { data: { ok: boolean } }
-    expect(replayForged.data.ok).toBe(true)
-    expect(parseRequests.length).toBe(0)
-
-    const savedBeforeCrossType = loadVerifiedDesignDocModel({ workspace: root, docPath })
-    const current = savedBeforeCrossType.model!.indicators[0]!
-    const source = ruleSqlForItem("indicators", current, savedBeforeCrossType.model!)!
-    const crossTypeReceipt = {
-      ...genuineReceipt,
-      candidate: { ...genuineReceipt.candidate, entityType: "QualityRule" },
-    }
-    expect(isReceiptCurrent("indicators", { ...current, extra: { sqlRuleValidation: crossTypeReceipt } }, source, { model: savedBeforeCrossType.model })).toBe(false)
-    const expectedHash = sqlRuleContentHash({
-      collection: "indicators", code: current.code, sql: source.sql,
-      businessInputs: source.businessInputs[current.code] as Record<string, unknown>,
-      dialect: "hive", storageEngine: "hive",
-      implementationSql: ruleImplementationSql(savedBeforeCrossType.model, "indicators", current.code),
-    })
-    expect(genuineReceipt.contentHash).toBe(expectedHash)
+    expect(upserted.data.ok).toBe(true)
+    expect(parseRequests, "本地写作不调用后端 /semspec/sql/parse").toHaveLength(0)
+    const validated = await host.call("docs_designDoc", { operation: "validate", docPath }, agent) as { data: { ok: boolean; passed?: boolean } }
+    expect(validated.data.ok).toBe(true)
+    const finalized = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as { data: { ok: boolean; passed?: boolean } }
+    expect(finalized.data.ok).toBe(true)
+    expect(finalized.data.passed).toBe(true)
+    expect(parseRequests).toHaveLength(0)
   })
 
   it("removed 条目保留墓碑；条目顶层业务字段归一化到 fields", async () => {
@@ -583,6 +448,43 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(text).toContain("把订单数据接入数仓。")
     expect(text).toContain("### 2.1 数仓分层")
     expect(text).not.toContain("## 5. 指标定义")
+    expect(loadVerifiedDesignDocModel({ workspace: root, docPath }).ok).toBe(true)
+  })
+
+  it("旧 merged-v1 文档在 validate 时自动迁移为 merged-v2 并刷新模型 hash", async () => {
+    const docPath = await scaffold()
+    const absolute = path.join(root, docPath)
+    const current = fs.readFileSync(absolute, "utf8")
+    const loaded = loadVerifiedDesignDocModel({ workspace: root, docPath })
+    expect(loaded.ok).toBe(true)
+    const oldPart = [
+      "## 1. 分析需求", "",
+      "### 1.1 业务背景与目标", "", "旧背景正文", "",
+      "### 1.2 数据现状与数据探索", "", "旧数据现状", "",
+      "### 1.3 业务域与主题划分", "", "旧主题", "",
+      "### 1.4 指标定义", "", "| 指标名称 | 业务含义 |", "| --- | --- |", "| GMV | 旧表 |", "",
+      "### 1.5 数据清洗", "", "| 规则名称 |", "| --- |", "",
+      "### 1.6 质检规则", "", "| 规则名称 |", "| --- |", "",
+      "### 1.7 使用方式", "", "旧使用方式", "",
+      "### 1.8 验收标准", "", "旧验收", "",
+      "### 1.9 时效、口径与假设", "", "旧口径假设正文", "",
+      "### 1.10 待确认问题索引", "", "旧待确认", "",
+    ].join("\n")
+    const part2Start = current.indexOf("## 2. 数仓设计")
+    const legacy = `${current.slice(0, current.indexOf("## 1. 分析需求"))}${oldPart}\n${current.slice(part2Start)}`
+      .replace("<!-- DATAFORGE_DOC_FORMAT: merged-v2 -->", "<!-- DATAFORGE_DOC_FORMAT: merged-v1 -->")
+    const normalized = normalizeDesignDocModel(loaded.model!, { documentHash: sha256Text(legacy), previous: loaded.model })
+    fs.writeFileSync(absolute, legacy, "utf8")
+    writeDesignDocModel(root, docPath, normalized)
+
+    const validated = await host.call("docs_designDoc", { operation: "validate", docPath }, agent) as { ok: boolean }
+    expect(validated.ok).toBe(true)
+    const migrated = fs.readFileSync(absolute, "utf8")
+    expect(migrated).toContain("merged-v2")
+    expect(migrated).not.toContain("### 1.4 指标定义")
+    expect(migrated).toContain("### 1.4 使用方式")
+    expect(migrated).toContain("旧背景正文")
+    expect(migrated).toContain("旧口径假设正文")
     expect(loadVerifiedDesignDocModel({ workspace: root, docPath }).ok).toBe(true)
   })
 })

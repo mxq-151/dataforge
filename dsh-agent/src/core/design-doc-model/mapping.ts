@@ -70,8 +70,8 @@ export function normalizeModelItemInput(item: DesignDocItem | Record<string, unk
     time: ["timeDimension", "timeField", "timeDim"],
     drill: ["drillDims", "drillDimensions", "dimensions"],
     refresh: ["updateFreq", "updateFrequency", "refreshFrequency"],
-    // 交付对象常用 granularity/metrics 叙述承载范围；不归一化则 1.7 投影读不到粒度与承载指标，
-    // 1.7 ↔ 2.5 的范围校验也会因缺字段而失效。
+    // 交付对象常用 granularity/metrics 叙述承载范围；不归一化则 1.4 投影读不到粒度与承载指标，
+    // 交付对象 ↔ 物理表物化的范围校验也会因缺字段而失效。
     grain: ["granularity"],
     materializes: ["metrics", "indicators"],
     targetKind: ["targetType", "targetKind"],

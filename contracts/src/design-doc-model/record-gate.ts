@@ -396,7 +396,7 @@ export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
     if (!explicitAssetId(item, 'metric')) {
       issues.push({
         code: 'missing-stable-id', itemType: 'indicators', itemRef: code,
-        message: `指标 ${code} 缺少资产/提议 ID；请在 1.4 指标定义填写 metric: 开头的正式 assetId 或拟新增 proposedId`,
+        message: `指标 ${code} 缺少资产/提议 ID；请在指标条目填写 metric: 开头的正式 assetId 或拟新增 proposedId`,
       });
     }
   }
@@ -406,7 +406,7 @@ export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
     if (!explicitAssetId(rule, 'quality')) {
       issues.push({
         code: 'missing-stable-id', itemType: 'qualityRules', itemRef: code,
-        message: `质检规则 ${code} 缺少资产/提议 ID；请在 1.6 质检规则填写 quality: 开头的正式 assetId 或拟新增 proposedId`,
+        message: `质检规则 ${code} 缺少资产/提议 ID；请在质检规则条目填写 quality: 开头的正式 assetId 或拟新增 proposedId`,
       });
     }
     const rawRemediation = rule.remediation && typeof rule.remediation === 'object'
@@ -442,7 +442,7 @@ export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
     if (/\/v\d+(?:\.\d+)*$/i.test(proposedId)) {
       issues.push({
         code: 'unsupported-cleaning-version', itemType: 'cleaningRules', itemRef: code,
-        message: `清洗条目 ${code} 的 ID 指向 CleaningVersion（以版本号结尾），不能作为单条 CleaningRule 直接物化；请在 1.5 数据清洗填写具体 cleaning: 规则资产 ID`,
+        message: `清洗条目 ${code} 的 ID 指向 CleaningVersion（以版本号结尾），不能作为单条 CleaningRule 直接物化；请在清洗规则条目填写具体 cleaning: 规则资产 ID`,
       });
     }
     if (code === text(rule.docRef) && !/^(?:CLN|CLEAN|RULE)[_-]/i.test(code) && !proposedId) {
@@ -454,7 +454,7 @@ export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
     if (!proposedId) {
       issues.push({
         code: 'missing-stable-id', itemType: 'cleaningRules', itemRef: code,
-        message: `清洗规则 ${code} 缺少资产/提议 ID；请在 1.5 数据清洗填写 cleaning: 开头的正式 assetId 或拟新增 proposedId`,
+        message: `清洗规则 ${code} 缺少资产/提议 ID；请在清洗规则条目填写 cleaning: 开头的正式 assetId 或拟新增 proposedId`,
       });
     }
     const normalizedAction = normalizeCleaningAction(text(rule.action));

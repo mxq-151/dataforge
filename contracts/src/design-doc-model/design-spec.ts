@@ -52,7 +52,13 @@ export interface DesignTableSpec {
 }
 
 export const DESIGN_LIST_SEPARATOR = '、';
+/** 人类可读表格的空占位符（仅用于不参与后端解析的 2.1 等章节）。 */
 export const DESIGN_EMPTY_CELL = '—';
+/**
+ * 后端 DesignDocContractParser 只把空白视为空；2.2~2.7 参与语料解析的单元格
+ * 未声明时必须留空，禁止写「—」（会被当作字面值或触发解析错误）。
+ */
+export const DESIGN_BACKEND_EMPTY_CELL = '';
 
 export const VALUE_DOMAIN_VALUE_TYPES = ['string', 'integer', 'decimal', 'boolean', 'date'] as const;
 export const VALUE_DOMAIN_LIMITS = {
@@ -88,63 +94,57 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
     title: '指标定义',
     columns: [
       col('metricCode', '指标编码', '全局唯一，[a-zA-Z0-9_]+，如 olist_m05_valid_order_cnt；一个指标编码一行'),
-      col('metricName', '指标名称', '与 1.4 指标名称完全一致'),
-      col('aliases', '指标别名', '业务别名/常用说法列表，用「、」分隔；未声明写「—」；对齐 R-A1：单条 2–64 个 Unicode 码点、≤20 条、非空、无换行/控制字符、归一（NFKC+trim+小写）后去重、不与自身 name 相同、不与同库其它 Metric 别名或其它 Metric name 冲突；禁止对象形式 alias/name；来源 indicator.fields.aliases', false),
-      col('domain', '业务域/主题', '业务域/主题字符串（如 olist）；未声明写「—」', false),
-      col('definition', '业务定义', '业务语言定义（原 1.4/fields.meaning 合并至此）；未声明写「—」', false),
-      col('caliber', '计算口径', '指标口径说明（非公式本体）；未声明写「—」', false),
-      col('unit', '单位', '取自 metricUnits 词表；未声明写「—」', false),
-      col('metricGrain', '统计粒度', '业务统计粒度 Metric.grain，只能取 订单商品行/订单/自然人客户/评价/支付/卖家 之一（后端 metricGrains 词表）；不是 1.4/表的设计行粒度（「维度1 × 维度2」）；来源 indicator.fields.metricGrain'),
+      col('metricName', '指标名称', '与指标模型 name 完全一致（指标定义唯一表格）'),
+      col('aliases', '指标别名', '业务别名/常用说法列表，用「、」分隔；未声明留空；对齐 R-A1：单条 2–64 个 Unicode 码点、≤20 条、非空、无换行/控制字符、归一（NFKC+trim+小写）后去重、不与自身 name 相同、不与同库其它 Metric 别名或其它 Metric name 冲突；禁止对象形式 alias/name；来源 indicator.fields.aliases', false),
+      col('definition', '业务定义', '业务语言定义（合并 fields.meaning）；未声明留空', false),
+      col('caliber', '计算口径', '指标口径说明（非公式本体）；未声明留空', false),
+      col('unit', '单位', '取自 metricUnits 词表；未声明留空', false),
+      col('metricGrain', '统计粒度', '业务统计粒度 Metric.grain，只能取 订单商品行/订单/自然人客户/评价/支付/卖家 之一（后端 metricGrains 词表）；不是交付对象的设计行粒度（「维度1 × 维度2」）；来源 indicator.fields.metricGrain'),
       col('additivity', '可加性', 'additive / semi_additive / non_additive'),
-      col('direction', '指标方向', 'higher_better / lower_better / neutral / target_range；未声明写「—」', false),
-      col('rounding', '舍入精度（可选）', '非负整数（0~10，如 2）；未声明写「—」', false),
-      col('logicalExpression', '逻辑表达式', '简化表达式（基于来源表/关联表物理列或派生字段）：如 SUM(t.price) + SUM(t.freight_value)、COUNT(DISTINCT t.order_id)、100.0 * SUM(...) / NULLIF(COUNT(DISTINCT ...), 0)；不写 @metric 锚点、不写 INSERT、不写完整 SELECT；百分比指标返回 0~100'),
-      col('filterPredicate', '过滤谓词', '作用在来源表/关联表列上的布尔表达式，如 t.is_valid_order = 1 AND t.order_purchase_date IS NOT NULL；无过滤写「—」', false),
-      col('sourceTable', '来源表', '指标主来源表裸表名（如 dwd_olist_order_fact_d，不带库前缀、不写 table: IRI 或 db.table）'),
-      col('joinPath', '关联路径', '多表指标才填，格式 table alias ON left=right[ AND ...]，多段用「;」分隔；单表指标留空', false),
+      col('direction', '指标方向', 'higher_better / lower_better / neutral / target_range；未声明留空', false),
+      col('rounding', '舍入精度（可选）', '非负整数（0~10，如 2）；未声明留空', false),
+      col('logicalExpression', '逻辑表达式', '简化表达式（只基于来源表物理列或派生字段）：如 SUM(t.price) + SUM(t.freight_value)、COUNT(DISTINCT t.order_id)、100.0 * SUM(...) / NULLIF(COUNT(DISTINCT ...), 0)；过滤条件用 CASE WHEN 表达，不写关联路径/过滤谓词列；不写 @metric 锚点、不写 INSERT、不写完整 SELECT；百分比指标返回 0~100'),
+      col('sourceTable', '来源表', '指标主来源表裸表名（如 dwd_olist_order_item_sales_d，不带库前缀、不写 table: IRI 或 db.table）；优先使用设计好的 DWD/DWS/ADS 单表，多表关联在 DWD/DWS ETL SQL 中完成'),
       col('timeBinding', '时间绑定', '显式键值对（必须填全）：字段=<来源表物理列名>, grain=<minute|hour|day|week|month|quarter|year>, role=<order|pay|ship|refund|snapshot|other>, timezone=<IANA时区>, alignment=<start_inclusive_end_exclusive|start_inclusive_end_inclusive>, requiredFilter=<true|false>, source=explicit；不解析旧简写'),
-      col('sliceableBy', '可下钻维度', '已发布 confirmed SourceField 的「库.表.列」三段式（如 olist_dim.dim_olist_customer.customer_state）或 table:{engine}/{db}/{table}/{column} 列表，用「、」分隔；当前按无序下钻；维度优先标准口径字段、不选辅助/保留筛选字段；时间字段允许进白名单（仅作 SQL GROUP BY）；未声明写「—」；1.4 声明了分析维度的指标必须提供', false),
-      col('querySemantics', '查询语义（可选）', 'JSON 对象或 key=value（如 {"compare":"period"}）；仅在需要声明比较期/分子分母/TopN 时填写', false),
-      col('drillPaths', '下钻路径（可选）', 'JSON 数组（元素为 {name,default,steps} 对象）；无声明写「—」', false),
-      col('owner', '负责人', '业务责任人；未声明写「—」', false),
+      col('sliceableBy', '可下钻维度', '已发布 confirmed SourceField 的「库.表.列」三段式（如 olist_dim.dim_olist_customer.customer_state）或 table:{engine}/{db}/{table}/{column} 列表，用「、」分隔；当前按无序下钻；维度优先标准口径字段、不选辅助/保留筛选字段；时间字段允许进白名单（仅作 SQL GROUP BY）；未声明留空；分析需求声明了分析维度的指标必须提供', false),
       col('remark', '备注', '必填资源备注，写入 indicator.fields.remark 并回写语义规约 Metric.remark；不得留空或写「—」', true),
     ],
-    rowRule: '一个指标编码一行，按 1.4 指标顺序；逻辑表达式/过滤谓词/来源表/关联路径/时间绑定是唯一的最小指标逻辑契约；不写旧协议的物化列、脚本锚点或子类/清洗依赖覆盖列（由后端 SQL 推导）；物理实现与物化事实由 ETL SQL 的物化绑定锚点与 StorageBinding 推导承接。',
+    rowRule: '一个指标编码一行，按分析需求指标顺序；2.2 只保留指标业务语义 + 后端必需的最小逻辑契约（逻辑表达式/来源表/时间绑定/统计粒度/可加性）；关联路径、过滤谓词、查询语义、下钻路径等 ETL SQL 细节不在设计文档重复，由 DWD/DWS ETL SQL 承接。2.2 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'cleaning',
     section: '2.3',
     title: '数据清洗',
     columns: [
-      col('ruleCode', '规则编码', '与 1.5 规则编码完全一致'),
-      col('ruleName', '规则名称', '与 1.5 规则名称一致'),
+      col('ruleCode', '规则编码', '与清洗规则模型 code 完全一致（数据清洗唯一表格）'),
+      col('ruleName', '规则名称', '与清洗规则模型 name 一致'),
       col('action', '动作', '清洗动作封闭词表（normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom）'),
       col('cleaningVersion', '清洗版本', 'vN / vN.M（如 v4），决定 CleaningRule 资产版本'),
-      col('executionOrder', '执行顺序', '非负整数；缺省按 ETL SQL 锚点顺序', false),
+      col('executionOrder', '执行顺序', '非负整数；未声明留空（禁止写「—」，后端会按非负整数解析失败）', false),
       col('targetTable', '目标表', '「库.表」，库必须是目标表在 tableMappings.database 声明的真实数据库名（如 olist_dws），不能用层编码'),
       col('targetFieldLevel', '目标字段/层级', 'fields=<字段列表>; level=<field|row|table>；filter-rows/dedupe 为 row，字段级动作为 field'),
-      col('params', '参数 params（可选）', 'JSON 对象或 key=value（如 mapRef / strategy / keys / keep 等）；未声明写「—」', false),
-      col('exception', '异常处理说明', '异常/失败处置策略；未声明写「—」', false),
+      col('params', '参数 params（可选）', 'JSON 对象或 key=value（如 mapRef / strategy / keys / keep 等）；未声明留空', false),
+      col('exception', '异常处理说明', '异常/失败处置策略；未声明留空', false),
       col('remark', '备注', '必填资源备注，写入条目 fields.remark 并回写语义规约 CleaningRule.remark；不得留空或写「—」', true),
     ],
-    rowRule: '一条清洗规则一行，按 1.5 条目顺序；仅保留规则元数据，不再包含实现表达式 SQL 列（实现由 ETL SQL 的 -- @cleaning: <ruleCode> [target=<字段>] 锚点与对应 SQL 校验链路承接）。',
+    rowRule: '一条清洗规则一行，按清洗规则模型顺序；仅保留规则元数据，不再包含实现表达式 SQL 列（实现由 ETL SQL 的 -- @cleaning: <ruleCode> [target=<字段>] 锚点与对应 SQL 校验链路承接）。2.3 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'quality',
     section: '2.4',
     title: '质检规则',
     columns: [
-      col('ruleCode', '规则编码', '与 1.6 规则编码完全一致'),
-      col('ruleName', '规则名称', '与 1.6 规则名称一致'),
+      col('ruleCode', '规则编码', '与质检规则模型 code 完全一致（质检规则唯一表格）'),
+      col('ruleName', '规则名称', '与质检规则模型 name 一致'),
       col('ruleType', '规则类型 ruleType', 'NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY'),
-      col('params', '参数 params（可选）', 'JSON 对象或 key=value（如 keyColumns / metricRef / min / max / enum）；未声明写「—」', false),
-      col('threshold', '阈值/预期', '如「重复行数 = 0」「合规率 ≥ 99.9%」；未声明写「—」', false),
-      col('severity', '严重级别', 'P0 / P1 / P2，不得低于 1.6'),
+      col('params', '参数 params（可选）', 'JSON 对象或 key=value（如 keyColumns / metricRef / min / max / enum）；未声明留空', false),
+      col('threshold', '阈值/预期', '如「重复行数 = 0」「合规率 ≥ 99.9%」；未声明留空', false),
+      col('severity', '严重级别', 'P0 / P1 / P2，不得低于需求侧声明'),
       col('handling', '处置动作', 'reject / quarantine / default-fill / standardize / mark-and-keep 等处置词表'),
       col('trigger', '触发方式', 'on-load / periodic'),
       col('remark', '业务含义/备注', '必填资源备注，写入条目 fields.remark 并回写语义规约 QualityRule.remark；不得留空或写「—」', true),
     ],
-    rowRule: '一条质检规则一行，按 1.6 条目顺序；仅保留规则元数据，不再包含检查 SQL 列（质检 SQL 落 sql/hive/quality/*.sql，由 -- @quality: <ruleCode> type=<ruleType> 锚点承接）。',
+    rowRule: '一条质检规则一行，按质检规则模型顺序；仅保留规则元数据，不再包含检查 SQL 列（质检 SQL 落 sql/hive/quality/*.sql，由 -- @quality: <ruleCode> type=<ruleType> 锚点承接）。2.4 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'valueDomains',
@@ -152,35 +152,35 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
     title: '值域定义',
     columns: [
       col('name', '值域编码', '共享 ValueDomain 的 name（资产 ID 为 valuedomain:{name}）；小写字母/数字/下划线，规范化后唯一'),
-      col('label', '值域名称', '中文/业务展示名；未声明写「—」', false),
+      col('label', '值域名称', '中文/业务展示名；未声明留空', false),
       col('valueType', '值类型', 'string / integer / decimal / boolean / date 之一'),
-      col('values', '枚举值', '非空枚举值列表，用「；」分隔：code=label（别名/父值/序号/说明）；code 始终为字符串，唯一且符合 valueType 格式；值内层级用 parentCode=父值编码表达，必须存在且无环；同一枚举的 code/label/别名归一后不得映射到不同 code'),
-      col('usedBy', '引用字段', '通过 usesValueDomain 引用该值域的 SourceField canonical ID（table:{engine}/{db}/{table}/{column}）列表，用「、」分隔；无引用写「—」', false),
-      col('remark', '备注', '可选资源备注，回写语义规约 ValueDomain.remark；未填写写「—」', false),
+      col('values', '枚举值', '非空枚举值列表，用「；」分隔：code=label（序号:n，可选）；code 始终为字符串，唯一且符合 valueType 格式；单元格内不得出现第二个「；」；后端语料解析只支持 code/label/序号，禁止写入别名/父值/说明（值内层级等扩展字段当前不进入 2.5 文档）；同一枚举的 code/label 归一后不得映射到不同 code；枚举 code/label/序号必须来自真实证据（已发布 ValueDomain、DDL/字段注释明确列出的枚举、用户明确提供的清单或真实数据画像/查询结果），禁止凭模型常识编造或自行编号'),
+      col('usedBy', '引用字段', '通过 usesValueDomain 引用该值域的 SourceField canonical ID（table:{engine}/{db}/{table}/{column}）列表，用「、」分隔；共享值域必须至少被一个已发布 confirmed SourceField 引用（usedBy 不得为空）'),
+      col('remark', '备注', '可选资源备注，回写语义规约 ValueDomain.remark；未填写留空', false),
     ],
-    rowRule: '一个共享 ValueDomain 一行，按值域编码排序；仅约束共享码表资产自身，payload 只允许 name/label/valueType/values/remark，禁止 status/source/evidence；单字段私有枚举不得建共享值域；跨层同标准码集引用同一值域，ODS 原始码集与标准码集分别建模并由 map-code 清洗规则映射。',
+    rowRule: '一个共享 ValueDomain 一行，按值域编码排序；2.5 只允许这一张表；仅约束共享码表资产自身，payload 只允许 name/label/valueType/values/remark，禁止 status/source/evidence；单字段私有枚举不得建共享值域；跨层同标准码集引用同一值域，ODS 原始码集与标准码集分别建模并由 map-code 清洗规则映射；枚举内容必须来自真实证据，无证据不得登记（落 OpenQuestion）；可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'fieldHierarchies',
     section: '2.6',
     title: '字段层级',
     columns: [
-      col('child', '子字段', '子字段 SourceField canonical ID（table:{engine}/{db}/{table}/{column}）'),
+      col('child', '子字段', '子字段 SourceField canonical ID（table:{engine}/{db}/{table}/{column}）；后端按该 ID 直接定位已发布 SourceField，禁止写库.表.列'),
       col('parent', '父字段', '父字段 SourceField canonical ID；子字段单父、可跨表、不得自环或成环'),
-      col('remark', '备注', '层级说明；未填写写「—」', false),
+      col('remark', '备注', '层级说明；未填写留空', false),
     ],
-    rowRule: '一条 parentField 层级（子字段 → 父字段）一行；只表达字段级层级，值内层级由 ValueDomain.values[].parentCode 表达，派生/血缘由 LineageEdge 表达；当前用于语义规约字段层级声明与后续层级分析。',
+    rowRule: '一条 parentField 层级（子字段 → 父字段）一行；2.6 只允许这一张表；只表达字段级层级，值内层级由 ValueDomain.values[].parentCode 表达，派生/血缘由 LineageEdge 表达；当前用于语义规约字段层级声明与后续层级分析；可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'fieldAliases',
     section: '2.7',
     title: '字段别名',
     columns: [
-      col('field', '字段', 'canonical SourceField ID（table:{engine}/{db}/{table}/{column}）；必须是已发布 confirmed SourceField'),
-      col('aliases', '字段别名', '字段业务别名/常用说法，用「、」分隔；未维护写「—」；对齐后端 R-A1：单条 2–64 个 Unicode 码点、≤20 条、非空、无换行/控制字符、归一（NFKC+trim+小写）后同表唯一；不得与同表字段 name 或其它字段别名冲突，跨表允许'),
-      col('remark', '备注', '别名用途/口径说明；未填写写「—」', false),
+      col('field', '字段', 'canonical SourceField ID（table:{engine}/{db}/{table}/{column}）；必须是已发布 confirmed SourceField；后端按该 ID 直接定位已发布 SourceField，禁止写库.表.列'),
+      col('aliases', '字段别名', '字段业务别名/常用说法，用「、」分隔；未维护留空；对齐后端 R-A1：单条 2–64 个 Unicode 码点、≤20 条、非空、无换行/控制字符、归一（NFKC+trim+小写）后同表唯一；不得与同表字段 name 或其它字段别名冲突，跨表允许'),
+      col('remark', '备注', '别名用途/口径说明；未填写留空', false),
     ],
-    rowRule: '一个字段一行，按字段 canonical ID 排序；仅标准维度字段/度量字段补充业务别名（如 product_category_en → 商品品类、品类、类目；valid_item_qty → 有效订单商品件数、有效商品件数）；业务维度别名写入标准字段，通用对象同义词/查询词保留在 askdata YAML dimensions.terms，不写入字段别名。',
+    rowRule: '一个字段一行，按字段 canonical ID 排序；2.7 只允许这一张表；仅标准维度字段/度量字段补充业务别名（如 product_category_en → 商品品类、品类、类目；valid_item_qty → 有效订单商品件数、有效商品件数）；业务维度别名写入标准字段，通用对象同义词/查询词保留在 askdata YAML dimensions.terms，不写入字段别名；可选单元格未声明留空，禁止写「—」。',
   },
 ];
 
@@ -249,31 +249,32 @@ export function valueDomainAssetId(name: string): string {
   return `valuedomain:${normalizeValueDomainName(name)}`;
 }
 
+/**
+ * 2.5 枚举值列渲染（对齐后端 DesignDocContractParser）：
+ * 条目用「；」分隔，单条仅支持 `code=label（序号:n）`；后端只解析 code/label/ordinal，
+ * aliases/description/parentCode 不进入文档枚举值单元格，避免污染 label 或触发拆分错误。
+ */
 export function formatValueDomainValues(values: readonly WarehouseDesignValueDomainValue[]): string {
   const rows = (values ?? []).map((value) => {
     const code = String(value.code ?? '').trim();
-    const label = String(value.label ?? '').trim();
-    let text = label ? `${code}=${label}` : code;
-    const extras = [
-      value.aliases?.length ? `别名:${value.aliases.join('/')}` : '',
-      value.parentCode ? `父值=${value.parentCode}` : '',
-      value.ordinal !== undefined && value.ordinal !== null ? `序号:${value.ordinal}` : '',
-      String(value.description ?? '').trim() ? `说明:${String(value.description).trim()}` : '',
-    ].filter(Boolean);
-    if (extras.length) text += `（${extras.join('；')}）`;
+    if (!code) return '';
+    const label = String(value.label ?? '').trim() || code;
+    let text = `${code}=${label}`;
+    if (value.ordinal !== undefined && value.ordinal !== null) text += `（序号:${value.ordinal}）`;
     return text;
   }).filter(Boolean);
-  return rows.join('；') || DESIGN_EMPTY_CELL;
+  return rows.join('；');
 }
 
-export function formatValueDomainUsedBy(usedBy: readonly string[] | undefined, layerIndex?: Map<string, string>): string {
-  const refs = (usedBy ?? []).map(ref => displayFieldReference(ref, layerIndex)).filter(Boolean);
-  return refs.length ? refs.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL;
+/** 2.5 引用字段：后端 writeFieldPatches 直接用该值作为 SourceField assetId，必须输出 canonical ID。 */
+export function formatValueDomainUsedBy(usedBy: readonly string[] | undefined, _layerIndex?: Map<string, string>): string {
+  const refs = (usedBy ?? []).map(ref => String(ref ?? '').trim()).filter(Boolean);
+  return refs.length ? refs.join(DESIGN_LIST_SEPARATOR) : DESIGN_BACKEND_EMPTY_CELL;
 }
 
 export function formatSliceableBy(sliceableBy: readonly string[] | undefined, layerIndex?: Map<string, string>): string {
   const refs = (sliceableBy ?? []).map(ref => displayFieldReference(ref, layerIndex)).filter(Boolean);
-  return refs.length ? refs.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL;
+  return refs.length ? refs.join(DESIGN_LIST_SEPARATOR) : DESIGN_BACKEND_EMPTY_CELL;
 }
 
 /** 条目展示名称：分析需求与数仓设计共用同一取值规则（name 优先，其次 fields.name，最后 code）。 */
@@ -462,7 +463,7 @@ const FIELD_LEVEL_ACTIONS = new Set([
   'fill-missing', 'derive-field', 'derive-aggregate', 'derive-window',
 ]);
 
-/** 派生字段类清洗动作：属于技术层面实现，不进入「分析需求」1.5 数据清洗表。 */
+/** 派生字段类清洗动作：属于技术层面实现，不进入「分析需求」章节。 */
 const DERIVED_CLEANING_ACTIONS = new Set(['derive-field', 'derive-aggregate', 'derive-window']);
 
 export function isDerivedCleaningRule(item: DesignDocItem): boolean {
@@ -494,7 +495,7 @@ export interface ResolvedQualityDesignFields {
   trigger: string;
 }
 
-/** 2.4 质检规则各列的有效值：mapping 覆盖 1.6，再归一为规范词表。 */
+/** 2.4 质检规则各列的有效值：mapping 覆盖需求侧声明，再归一为规范词表。 */
 export function resolveQualityDesignFields(
   item: DesignDocItem,
   mapping?: WarehouseDesignQualityMapping,
@@ -611,12 +612,12 @@ export function splitAliasList(raw: unknown): string[] {
 
 export function formatMetricAliases(raw: unknown): string {
   const aliases = splitAliasList(raw);
-  return aliases.length ? aliases.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL;
+  return aliases.length ? aliases.join(DESIGN_LIST_SEPARATOR) : DESIGN_BACKEND_EMPTY_CELL;
 }
 
 export function formatFieldAliases(aliases: readonly string[] | undefined): string {
   const values = (aliases ?? []).map(value => String(value ?? '').trim()).filter(Boolean);
-  return values.length ? values.join(DESIGN_LIST_SEPARATOR) : DESIGN_EMPTY_CELL;
+  return values.length ? values.join(DESIGN_LIST_SEPARATOR) : DESIGN_BACKEND_EMPTY_CELL;
 }
 
 /** 单元格列表解析：支持数组/JSON 数组/「、」等分隔；「—」「-」视为空。 */
@@ -865,7 +866,7 @@ export function formatMetricTimeBinding(
   const column = parseSourceFieldId(eventTimeField)?.column
     || String(source.timeBindingField ?? '').trim()
     || eventTimeField;
-  if (!column && !grain) return DESIGN_EMPTY_CELL;
+  if (!column && !grain) return DESIGN_BACKEND_EMPTY_CELL;
   const role = String(source.eventTimeRole ?? '').trim();
   const timezone = String(source.timezone ?? '').trim() || DEFAULT_METRIC_TIMEZONE;
   const alignment = String(source.alignment ?? source.boundary ?? '').trim() || DEFAULT_TIME_ALIGNMENT;
@@ -928,7 +929,7 @@ export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignS
     for (const legacyAnchor of [text('validationSql'), text('logicalExpression')]) {
       if (/@metric\b/i.test(legacyAnchor)) {
         add('error', 'legacy-metric-anchor', code,
-          `指标 ${code} 不得再写 @metric 锚点或物化表达式：2.2 只写逻辑表达式/过滤谓词/来源表/关联路径/时间绑定`);
+          `指标 ${code} 不得再写 @metric 锚点或物化表达式：2.2 只写逻辑表达式/来源表/时间绑定等最小逻辑契约`);
         break;
       }
     }
@@ -1252,6 +1253,9 @@ export function valueDomainSpecIssues(model: DesignDocModel): WarehouseDesignSpe
       if (code.length > VALUE_DOMAIN_LIMITS.maxCodeLength) {
         add('invalid-value-domain-code', ref, `值域 ${rawName} 的 code 长度超过上限 ${VALUE_DOMAIN_LIMITS.maxCodeLength}：${code}`);
       }
+      if (/[=:：;；\r\n]/.test(code)) {
+        add('invalid-value-domain-code', ref, `值域 ${rawName} 的 code 不得包含 = / : / ； / 换行（后端按这些字符解析枚举项）：${code}`);
+      }
       if (exactCodes.has(code)) {
         add('duplicate-value-domain-code', ref, `值域 ${rawName} 的 values[].code 重复：${code}`);
       }
@@ -1272,6 +1276,9 @@ export function valueDomainSpecIssues(model: DesignDocModel): WarehouseDesignSpe
       }
       if (label !== undefined && !label.trim()) {
         add('invalid-value-domain-value-label', ref, `值域 ${rawName} 的 values[].label 不得为空白字符串：${code}`);
+      }
+      if (label !== undefined && /[;；\r\n]/.test(label)) {
+        add('invalid-value-domain-value-label', ref, `值域 ${rawName} 的 values[].label 不得包含「；」或换行（后端按「；」分隔枚举项）：${code}`);
       }
       const description = value.description === undefined ? undefined : String(value.description);
       if (description !== undefined && description.length > VALUE_DOMAIN_LIMITS.maxDescriptionLength) {
@@ -1347,6 +1354,10 @@ export function valueDomainSpecIssues(model: DesignDocModel): WarehouseDesignSpe
       }
     }
     const usedBySeen = new Set<string>();
+    const usedByList = (valueDomain.usedBy ?? []).map(fieldRef => String(fieldRef ?? '').trim()).filter(Boolean);
+    if (usedByList.length === 0) {
+      add('value-domain-unused', ref, `值域 ${rawName} 没有任何引用字段（usedBy 为空）：共享值域必须被真实已发布字段引用后才能登记，不得凭空创建码表`);
+    }
     for (const fieldRef of valueDomain.usedBy ?? []) {
       const field = String(fieldRef ?? '').trim();
       if (!isCanonicalSourceFieldId(field)) {
@@ -1420,7 +1431,7 @@ export function metricDrillSpecIssues(model: DesignDocModel): WarehouseDesignSpe
       }
       cellSeen.add(field);
     }
-    // 1.4 声明了分析维度 → 2.2 必须有非空 sliceableBy 白名单（metricDrills 或 indicator.fields.sliceableBy）。
+    // 分析需求声明了分析维度 → 2.2 必须有非空 sliceableBy 白名单（metricDrills 或 indicator.fields.sliceableBy）。
     const businessDrills = splitDesignRefs(
       item.fields?.drill ?? item.fields?.dimensions ?? item.fields?.drillDims ?? item.fields?.drillDimensions,
     );
@@ -1428,7 +1439,7 @@ export function metricDrillSpecIssues(model: DesignDocModel): WarehouseDesignSpe
     const drill = drills.find(entry => String(entry.metricCode ?? '').trim().toLowerCase() === item.code.toLowerCase());
     const hasMetricDrill = Boolean(drill?.sliceableBy && drill.sliceableBy.map(ref => String(ref ?? '').trim()).filter(Boolean).length > 0);
     if (!hasMetricDrill && cellRefs.length === 0) {
-      add('metric-drill-missing', item.code, `指标 ${item.code} 在 1.4 声明了分析维度（${businessDrills.join('、')}），2.2 必须提交非空可下钻维度白名单`);
+      add('metric-drill-missing', item.code, `指标 ${item.code} 在分析需求声明了分析维度（${businessDrills.join('、')}），2.2 必须提交非空可下钻维度白名单`);
     }
   }
   return issues;

@@ -171,6 +171,31 @@ describe('别名规范校验（design-spec）', () => {
   });
 });
 
+describe('值域枚举后端解析格式校验（design-spec）', () => {
+  test('code/label 不得包含后端分隔符', () => {
+    const badCode = model([metric()], {
+      valueDomains: [{ name: 'vd', valueType: 'string', values: [{ code: 'A:B', label: '甲' }] }],
+    });
+    assert.ok(specCodes(badCode).includes('invalid-value-domain-code'));
+    const badLabel = model([metric()], {
+      valueDomains: [{ name: 'vd', valueType: 'string', values: [{ code: 'A', label: '甲；乙' }] }],
+    });
+    assert.ok(specCodes(badLabel).includes('invalid-value-domain-value-label'));
+  });
+
+  test('共享值域必须被真实字段引用，usedBy 为空阻断', () => {
+    const field = 'table:hive/dim/dim_olist_region/customer_state';
+    const unused = model([metric()], {
+      valueDomains: [{ name: 'vd', valueType: 'string', values: [{ code: 'A', label: '甲' }] }],
+    });
+    assert.ok(specCodes(unused).includes('value-domain-unused'));
+    const used = model([metric()], {
+      valueDomains: [{ name: 'vd', valueType: 'string', values: [{ code: 'A', label: '甲' }], usedBy: [field] }],
+    });
+    assert.ok(!specCodes(used).includes('value-domain-unused'));
+  });
+});
+
 describe('2.2 新协议投影', () => {
   test('2.2 渲染逻辑表达式/过滤谓词/时间绑定/指标别名与 2.7 字段别名', () => {
     const input = model([metric({}, {
@@ -185,14 +210,16 @@ describe('2.2 新协议投影', () => {
     });
     const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'ORDER'));
     const header = doc.split('\n').find(line => line.includes('| 指标编码 |'));
-    assert.ok(header?.includes('| 逻辑表达式 | 过滤谓词 | 来源表 | 关联路径 | 时间绑定 | 可下钻维度 |'), header);
+    assert.ok(header?.includes('| 逻辑表达式 | 来源表 | 时间绑定 | 可下钻维度 |'), header);
+    assert.ok(!header?.includes('关联路径'), header);
+    assert.ok(!header?.includes('过滤谓词'), header);
     const m01Row = doc.split('\n').find(line => line.startsWith('| M01 |'))!;
-    assert.ok(m01Row.includes('| SUM(pay_amt) | pay_status = \'PAID\' | dwd_order |'), m01Row);
+    assert.ok(m01Row.includes('| SUM(pay_amt) | dwd_order |'), m01Row);
     assert.ok(m01Row.includes('字段=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit'), m01Row);
     assert.ok(m01Row.includes('| GMV、交易额 |'), m01Row);
     assert.ok(!m01Row.includes('@metric'), m01Row);
     const aliasSection = doc.slice(doc.indexOf('### 2.7 字段别名'));
-    assert.ok(aliasSection.includes('| dim.dim_product.product_category_en | 商品品类、品类 | 标准品类名 |'), aliasSection);
+    assert.ok(aliasSection.includes('| table:hive/dim/dim_product/product_category_en | 商品品类、品类 | 标准品类名 |'), aliasSection);
   });
 });
 
@@ -219,6 +246,19 @@ describe('回写计划（新协议）', () => {
     }
     return result;
   };
+
+  test('预览场景允许缺少后端实时校验（allowUnvalidatedRules）', () => {
+    const input = model();
+    const plan = buildDesignDocProposalPlan({
+      model: input,
+      docPath: 'docs/olist/olist_数仓设计.md',
+      projectName: 'olist_project',
+      ruleValidations: {},
+      allowUnvalidatedRules: true,
+    });
+    assert.ok(plan.assets.some(asset => asset.entityType === 'Metric'));
+    assert.ok(plan.assets.some(asset => asset.entityType === 'CleaningRule'));
+  });
 
   test('指标回写业务字段与字段补丁合并；回写不再包含旧覆盖字段', () => {
     const field = 'table:hive/dim/dim_product/product_category_en';

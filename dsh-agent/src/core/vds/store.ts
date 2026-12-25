@@ -288,6 +288,32 @@ export class VdsStore {
     })
   }
 
+  /**
+   * docs 模式受管工具写目标表 DDL：直接落盘并追加 agent 版本节点。
+   * DDL 由 docs-agent 按设计模型生成，不经过 code-agent 的三绿提交门。
+   */
+  writeManagedCodeFile(file: string, content: string, meta?: VersionMetaInput): VersionNode {
+    this.assertCodeArtifact(file)
+    const abs = this.abs(file)
+    if (!fs.existsSync(abs)) return this.newCodeFile(file, content, meta)
+    const latest = this.index.latestVersion(file)
+    this.writeFileAtomic(abs, content)
+    this.verificationLog.delete(file)
+    return this.writeSnapshot(file, (latest?.version ?? 0) + 1, content, {
+      artifact: file,
+      version: 0,
+      parent: latest?.version ?? 0,
+      author: meta?.author ?? "agent",
+      runId: meta?.runId,
+      designDocId: meta?.designDocId,
+      patches: [],
+      blocksChanged: [],
+      entitiesCommitted: meta?.entitiesCommitted ?? [],
+      contentHash: fingerprint(content),
+      timestamp: now(),
+    })
+  }
+
   // ── patch 协议 ───────────────────────────────────────────────────
 
   patchLines(patches: Patch[], ctx?: { runId?: string }): PatchOutcome[] {
@@ -310,7 +336,7 @@ export class VdsStore {
     if (/^docs\/[^/]+\/[^/]+_数仓设计\.md$/.test(artifact)) {
       const managedSections = new Map<string, { start: number; end: number }>()
       if (isMergedDesignDoc(content)) {
-        // 单文档格式：托管 H3 小节（1.4~1.8、1.10、2.1~2.4）。
+        // 单文档格式：托管 H3 小节（1.4/1.5/1.7、2.1~2.7）。
         const managedNos = new Set(MERGED_DOCUMENT_PARTS.flatMap(part => part.sections.filter(section => section.managed).map(section => section.no)))
         const headings = [...content.matchAll(/^###\s+(\d+)\.(\d+)\s+/gm)]
         for (let index = 0; index < headings.length; index += 1) {

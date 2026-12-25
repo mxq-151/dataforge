@@ -13,18 +13,54 @@ import type {
 import { formatForeignKeySpec, parseEngineConstraints } from "../../core/protocol/ddl-constraints"
 import type { VdsStore } from "../../core/vds/store"
 
-/** 解析 CREATE TABLE 的列名（含 PARTITIONED BY 的分区列）。 */
+/** 提取 CREATE TABLE 的列定义括号正文（支持单行/多行、引号内括号不配对）。 */
+function createTableBody(ddl: string): string {
+  const header = /CREATE\s+(?:EXTERNAL\s+)?TABLE\b[^(]*\(/i.exec(ddl)
+  if (!header) return ""
+  const start = (header.index ?? 0) + header[0].length
+  let depth = 1
+  let quote = ""
+  for (let i = start; i < ddl.length; i += 1) {
+    const ch = ddl[i]!
+    if (quote) {
+      if (ch === quote) {
+        if (ddl[i + 1] === quote) {
+          i += 1
+          continue
+        }
+        quote = ""
+      }
+      continue
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch
+      continue
+    }
+    if (ch === "(") depth += 1
+    else if (ch === ")") {
+      depth -= 1
+      if (depth === 0) return ddl.slice(start, i)
+    }
+  }
+  return ""
+}
+
+const DDL_CONSTRAINT_LINE = /^(?:PRIMARY\s+KEY|UNIQUE(?:\s+(?:KEY|INDEX))?|FOREIGN\s+KEY|CONSTRAINT|KEY\s*\(|INDEX\s*\(|FULLTEXT\s+KEY|SPATIAL\s+KEY|CHECK\s*\(|WATERMARK\s+FOR|PERIOD\s+FOR)\b/i
+
+/** 解析 CREATE TABLE 的列名（支持各引擎反引号/双引号列名，含 PARTITIONED BY 的分区列）。 */
 export function ddlColumns(ddl: string): string[] {
   const columns = new Set<string>()
-  const body = ddl.match(/CREATE\s+TABLE[^(]*\(([\s\S]*?)\n\)/i)?.[1] ?? ""
-  for (const line of body.split("\n")) {
-    if (line.trimStart().startsWith("--")) continue
-    const name = line.match(/^\s+([a-z_][a-z0-9_]*)\s+[A-Za-z]/i)?.[1]
+  const body = createTableBody(ddl)
+  for (const rawLine of body.split("\n")) {
+    const line = rawLine.trim().replace(/,$/, "")
+    if (!line || line.startsWith("--") || line.startsWith("/*")) continue
+    if (DDL_CONSTRAINT_LINE.test(line)) continue
+    const name = line.match(/^[`"\[]?([a-z_][a-z0-9_]*)[`"\]]?\s+[A-Za-z]/i)?.[1]
     if (name) columns.add(name.toLowerCase())
   }
   const partition = ddl.match(/PARTITIONED\s+BY\s*\(([^)]*)\)/i)?.[1] ?? ""
   for (const part of partition.split(",")) {
-    const name = part.trim().match(/^([a-z_][a-z0-9_]*)/i)?.[1]
+    const name = part.trim().match(/^[`"\[]?([a-z_][a-z0-9_]*)/i)?.[1]
     if (name) columns.add(name.toLowerCase())
   }
   return [...columns]
@@ -69,15 +105,35 @@ export function scanDdl(root: string): {
     for (const entry of entries) {
       const absolute = path.join(dir, entry.name)
       if (entry.isDirectory()) { walk(absolute, depth + 1); continue }
-      if (!entry.name.endsWith(".ddl.sql")) continue
-      const table = entry.name.slice(0, -".ddl.sql".length)
+      if (!/\.sql$/i.test(entry.name)) continue
       const text = fs.readFileSync(absolute, "utf8")
-      // 引擎取自路径 `ddl/<engine>/<layer>/<table>.ddl.sql`；取不到时按 hive 兜底
-      const engine = path.basename(path.dirname(path.dirname(absolute))) || "hive"
+      // 引擎取自路径 `ddl/<engine>/...` 或 `sql/<engine>/...`；取不到时按 hive 兜底。
+      const segments = path.relative(root, absolute).split(path.sep)
+      const engineSegment = segments.length >= 3 && ["ddl", "sql"].includes(segments[0] ?? "") ? segments[1] : ""
+      const engine = engineSegment && /^[a-z0-9_-]+$/i.test(engineSegment) ? engineSegment.toLowerCase() : "hive"
+      const createRe = /CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\.[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?/gi
+      const matches = [...text.matchAll(createRe)]
+      if (matches.length > 0) {
+        // 支持单文件多表 DDL（ddl/<engine>/<域>_<层>.sql 与 olist_ods.sql）。
+        for (let index = 0; index < matches.length; index += 1) {
+          const match = matches[index]!
+          const start = match.index ?? 0
+          const end = matches[index + 1]?.index ?? text.length
+          const statement = text.slice(start, end)
+          const database = String(match[1] ?? "").toLowerCase()
+          const table = String(match[2] ?? "").toLowerCase()
+          if (!table) continue
+          tableFields[table] = ddlColumns(statement)
+          tableDdlProperties[table] = ddlConstraints(engine, statement)
+          if (database) tableDatabases[table] = database
+        }
+        continue
+      }
+      if (!entry.name.endsWith(".ddl.sql")) continue
+      // 兼容旧式单表 DDL（CREATE TABLE 未写库前缀，表名取文件名）。
+      const table = entry.name.slice(0, -".ddl.sql".length).toLowerCase()
       tableFields[table] = ddlColumns(text)
       tableDdlProperties[table] = ddlConstraints(engine, text)
-      const match = text.match(/CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\.[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?/i)
-      if (match?.[1]) tableDatabases[table.toLowerCase()] = match[1].toLowerCase()
     }
   }
   for (const name of ["ddl", "sql"]) walk(path.join(root, name), 0)

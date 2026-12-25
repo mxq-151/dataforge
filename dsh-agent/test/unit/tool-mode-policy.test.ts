@@ -83,6 +83,8 @@ describe("全工具模式授权矩阵", () => {
       ["orchestrator_enqueueCodeTasks", { publishVersion: 1 }, agent("docs")],
       ["data_resolve_metrics", { question: "orders" }, agent("docs")],
       ["docs_scaffold", { kind: "design", domain: "x" }, agent("code")],
+      ["docs_readSourceDdl", { file: "ddl/hive/olist_ods.sql" }, agent("code")],
+      ["docs_writeTargetDdl", { file: "ddl/hive/olist_dwd.sql", content: "x" }, agent("code")],
       ["code_taskPackage", { task: "x" }, agent("data")],
       ["analyzer_metrics", {}, agent("docs")],
     ]

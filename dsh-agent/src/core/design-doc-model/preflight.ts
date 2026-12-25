@@ -234,7 +234,7 @@ function constraintViolationsForCode(
 /**
  * 维度 token 的形态判定：
  * - ASCII 标识符（region、DIM_B、dim_product）是工程命名，必须解析到 dim 层表，否则阻断；
- * - 中文/含空格的业务维度（“客户州/城市”“品类”）是 1.4 要求的业务语言，禁止写物理表名，
+ * - 中文/含空格的业务维度（“客户州/城市”“品类”）是分析需求要求的业务语言，禁止写物理表名，
  *   机器无法与之做确定性比对，只能降级为待人工确认。
  */
 const IDENTIFIER_DIMENSION = /^[A-Za-z_][A-Za-z0-9_.]*$/
@@ -462,7 +462,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
   }
 
   // 设计不得降低需求（提示词 0a）：严重级别被放宽必须阻断；阈值/处置漂移报警。
-  // 指标口径（1.4 caliber ↔ 2.2 表级 SQL）无法确定性归因到单指标，不做文本比对。
+  // 指标口径（需求侧 caliber ↔ 2.2 表级 SQL）无法确定性归因到单指标，不做文本比对。
   const qualityByCode = new Map(activeQuality(model).map(item => [item.code, item]))
   for (const mapping of model.design?.qualityMappings ?? []) {
     const rule = qualityByCode.get(mapping.ruleCode)
@@ -472,7 +472,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     if (declared && designed && SEVERITY_RANK[designed] > SEVERITY_RANK[declared]) {
       issues.push({
         code: 'severity-downgraded', itemType: 'qualityMappings', itemRef: rule.code, severity: 'error',
-        message: `质检规则 ${rule.code} 的严重级别被放宽：1.6=${declared} → 2.4=${designed}`,
+        message: `质检规则 ${rule.code} 的严重级别被放宽：需求侧=${declared} → 2.4=${designed}`,
       })
     }
     const declaredThreshold = String(rule.fields.threshold ?? '').trim()
@@ -480,7 +480,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     if (declaredThreshold && designedThreshold && declaredThreshold !== designedThreshold) {
       issues.push({
         code: 'threshold-drift', itemType: 'qualityMappings', itemRef: rule.code, severity: 'warning',
-        message: `质检规则 ${rule.code} 的阈值与需求不一致：1.6=${declaredThreshold} → 2.4=${designedThreshold}`,
+        message: `质检规则 ${rule.code} 的阈值与需求不一致：需求侧=${declaredThreshold} → 2.4=${designedThreshold}`,
       })
     }
     const declaredHandling = String(rule.fields.handling ?? rule.fields.remediation ?? '').trim()
@@ -488,12 +488,12 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     if (declaredHandling && designedHandling && declaredHandling !== designedHandling) {
       issues.push({
         code: 'handling-drift', itemType: 'qualityMappings', itemRef: rule.code, severity: 'warning',
-        message: `质检规则 ${rule.code} 的处置动作与需求不一致：1.6=${declaredHandling} → 2.4=${designedHandling}`,
+        message: `质检规则 ${rule.code} 的处置动作与需求不一致：需求侧=${declaredHandling} → 2.4=${designedHandling}`,
       })
     }
   }
 
-  // 1.7 业务交付对象声明的承载指标 ↔ 物理表物化范围对齐。
+  // 1.4 业务交付对象声明的承载指标 ↔ 物理表物化范围对齐。
   // 业务承诺必须有物理落点（阻断级）；物理多算或跨交付对象物化需显式确认（警告级），
   // 否则第 1、2 部分的范围会各说各话。
   if (mappings.length > 0) {
@@ -521,7 +521,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
         if (!declared.includes(metric)) {
           issues.push({
             code: 'undeclared-materialized-metric', itemType: 'deliveryObjects', itemRef: delivery.code, severity: 'warning',
-            message: `物理表物化了指标 ${metric}，但 1.7 交付对象未声明承载（业务范围与物理实现不一致，需确认是否对外暴露）`,
+            message: `物理表物化了指标 ${metric}，但 1.4 交付对象未声明承载（业务范围与物理实现不一致，需确认是否对外暴露）`,
           })
         }
       }
@@ -829,9 +829,10 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     }
   }
   if (!hasCanonicalConfig) {
+    // 文档先落盘、用户手动回写语料后再由后端解析校验：后端配置不可用不阻断本地定稿。
     pushAdvanced(
-      'error', 'canonical-fields-unavailable', 'metricDrills', 'canonicalFields',
-      '后端 canonical_fields 配置接口未提供（preflight 上下文缺少有效 canonicalFields）：无法校验 sliceableBy 是否指向标准维度字段，已阻断定稿',
+      'warning', 'canonical-fields-unavailable', 'metricDrills', 'canonicalFields',
+      '后端 canonical_fields 配置接口未提供（preflight 上下文缺少有效 canonicalFields）：跳过可下钻维度标准字段校验，待用户回写语料后由后端确认',
     );
   }
   const isCanonicalSliceableField = (field: string): boolean => {

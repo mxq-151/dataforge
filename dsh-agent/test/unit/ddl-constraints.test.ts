@@ -98,6 +98,23 @@ describe("表约束：各引擎写法 ↔ 引擎无关语义", () => {
     expect(parsed.foreignKeys).toEqual([])
   })
 
+  it("pg：原生 PK/FK 约束 + COMMENT ON TABLE IS JSON", () => {
+    const ddl = [
+      "CREATE TABLE dwd_order (",
+      "  order_id VARCHAR(64),",
+      "  customer_id VARCHAR(64),",
+      "  PRIMARY KEY (order_id),",
+      "  CONSTRAINT fk_1 FOREIGN KEY (customer_id) REFERENCES olist_dim.dim_customer (customer_id)",
+      ");",
+      `COMMENT ON TABLE dwd_order IS '{"business_domains":["order"],"table_type":"fact"}';`,
+    ].join("\n")
+    const parsed = parseEngineConstraints("pg", ddl)
+    expect(parsed.primaryKey).toEqual(["order_id"])
+    expect(parsed.foreignKeys).toEqual([{ column: "customer_id", refDb: "olist_dim", refTable: "dim_customer", refColumn: "customer_id" }])
+    expect(parsed.businessDomains).toEqual(["order"])
+    expect(parsed.tableType).toBe("fact")
+  })
+
   it("写法缺失时返回空结构并标注 source=none（交给门禁报缺失）", () => {
     const parsed = parseEngineConstraints("hive", "CREATE TABLE t (a STRING) STORED AS PARQUET;")
     expect(parsed).toEqual({ primaryKey: [], foreignKeys: [], businessDomains: [], tableType: "", source: "none" })
