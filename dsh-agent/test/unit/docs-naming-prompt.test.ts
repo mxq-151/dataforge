@@ -140,7 +140,8 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
   it("包含文档先落盘、用户手动回写语料的工作流约束", () => {
     expect(prompt).toContain("文档内容先落盘，不依赖语义规约后端是否已发布")
     expect(prompt).toContain("在文档右键「回写语义规约」手动触发")
-    expect(prompt).toContain("若后端语料解析返回错误")
+    expect(prompt).toContain("E_CORPUS_PRECHECK_FAILED")
+    expect(prompt).toContain("后端 dry-run 不可用时默认降级为 warning")
     expect(prompt).toContain("不写 blocking OpenQuestion、不阻断本地落盘")
     expect(prompt).not.toContain("指标逻辑契约后端硬门禁")
   })

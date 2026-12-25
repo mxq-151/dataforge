@@ -1081,15 +1081,15 @@ describe("代码提交门禁（三绿门强制执行）", () => {
       {
         file: "sql/hive/dwd/gate_header_var.sql",
         lines: [
-          ...header({ args: "--dt ${dt}" }),
+          ...header({ args: "--dt ${run_date}" }),
           "-- @segment header",
           "-- @publish: 12",
           "-- @entity: dwd_order",
           "-- @layer: dwd",
           "",
           "-- @segment main",
+          "-- 变量引用（未在 @程序参数 声明）：dt = '${dt}'",
           "SELECT 1;",
-          "WHERE dt = '${bizdate}';",
         ],
         issue: "VDS_GATE_HEADER_VAR_UNDECLARED",
       },
@@ -1198,11 +1198,11 @@ describe("静态 lint", () => {
     expect(staticLint("-- @metric-binding: m target=x\nSELECT 1").some((e) => e.message.includes("@metric-binding"))).toBe(true)
     expect(staticLint("-- @metric: m numerator=a denominator=b\n-- @metric-time: field=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").length).toBe(0)
     expect(staticLint("-- @metric-time: field=pay_time, grain=按月, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").some((e) => e.message.includes("grain"))).toBe(true)
-    expect(staticLint("-- @cleaning: cln_x action=derive-field version=v2 target=x\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @cleaning: cln_x action=derive-field version=v2 target=x\nCOALESCE(a, 0) AS x").length).toBe(0)
     expect(staticLint("-- @cleaning: cln_x action=derive-field target=x\nSELECT 1").some((e) => e.message.includes("version"))).toBe(true)
-    expect(staticLint("-- @cleaning: cln_x action=filter-rows version=v1 target=row\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @cleaning: cln_x action=filter-rows version=v1 target=row\nWHERE dt = '${dt}'\nSELECT 1").length).toBe(0)
     expect(staticLint("-- @cleaning: cln_x action=filter-rows version=v1 target=x\nSELECT 1").some((e) => e.message.includes("row"))).toBe(true)
-    expect(staticLint("-- @quality: q_x type=NOT_NULL target=olist_dwd.dwd_order\nSELECT COUNT(*) FROM olist_dwd.dwd_order").length).toBe(0)
+    expect(staticLint("-- @quality: q_x type=NOT_NULL target=olist_dwd.dwd_order fields=order_id\nSELECT COUNT(*) AS abnormal_cnt FROM olist_dwd.dwd_order").length).toBe(0)
     expect(staticLint("-- @quality: q_x type=NOT_NULL\nSELECT COUNT(*) FROM dwd_order").some((e) => e.message.includes("target"))).toBe(true)
     expect(staticLint("-- @quality: q_x type=METRIC_CONSISTENCY target=dwd_order\nSELECT COUNT(*) FROM dwd_order").some((e) => e.message.includes("metricRef"))).toBe(true)
     expect(staticLint("-- @segment header\n-- @publish: 1\n-- @entity: dwd_order\n-- @layer: dwd\nSELECT 1").length).toBe(0)

@@ -20,6 +20,17 @@ let parseServer: nodeHttp.Server | null = null
 let parsePort = 0
 let parseRequests: Array<Record<string, unknown>>
 let parseResponder: (body: Record<string, unknown>, request: Record<string, unknown>) => Record<string, unknown>
+let corpusRequests: Array<Record<string, unknown>>
+let corpusResponder: (request: Record<string, unknown>) => Record<string, unknown>
+let corpusUnavailable = false
+const defaultCorpusResponse = (): Record<string, unknown> => ({
+  parserVersion: "sqlparse-v3.0.0",
+  snapshotHash: "snap-1",
+  status: "OK",
+  diagnostics: [],
+  stats: {},
+  resolvedEngine: "hive",
+})
 const agent = { name: "docs-agent" }
 const canonicalFieldsResponse = {
   version: "v2",
@@ -37,6 +48,8 @@ beforeAll(async () => {
   process.env.DF_SQL_RULE_RECEIPT_SECRET = "test-only-receipt-secret-not-for-production"
   process.env.DF_SQL_RULE_RECEIPT_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "df-receipt-state-"))
   parseRequests = []
+  corpusRequests = []
+  corpusResponder = defaultCorpusResponse
   parseResponder = body => ({
     parserVersion: "sql-semspec-v1",
     catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
@@ -47,6 +60,23 @@ beforeAll(async () => {
     if (req.url === "/api/semspec/ask-data/canonical-fields" && req.method === "GET") {
       res.writeHead(200, { "Content-Type": "application/json" })
       res.end(JSON.stringify(canonicalFieldsResponse))
+      return
+    }
+    if (req.url === "/api/semspec/binding/corpus/dry-run" && req.method === "POST") {
+      let raw = ""
+      req.on("data", chunk => { raw += chunk })
+      req.on("end", () => {
+        if (corpusUnavailable) {
+          res.writeHead(503, { "Content-Type": "application/json" })
+          res.end(JSON.stringify({ code: 503, message: "corpus dry-run unavailable" }))
+          return
+        }
+        const request = JSON.parse(raw || "{}") as Record<string, unknown>
+        corpusRequests.push(request)
+        const response = corpusResponder(request)
+        res.writeHead(200, { "Content-Type": "application/json" })
+        res.end(JSON.stringify({ code: 0, message: "ok", data: response }))
+      })
       return
     }
     if (req.url !== "/api/semspec/sql/parse" || req.method !== "POST") {
@@ -148,6 +178,17 @@ beforeEach(async () => {
       req.on("data", chunk => { raw += chunk })
       req.on("end", () => {
         const request = JSON.parse(raw || "{}") as Record<string, unknown>
+        if (req.url === "/api/semspec/binding/corpus/dry-run") {
+          if (corpusUnavailable) {
+            res.writeHead(503, { "Content-Type": "application/json" })
+            res.end(JSON.stringify({ code: 503, message: "corpus dry-run unavailable" }))
+            return
+          }
+          corpusRequests.push(request)
+          res.writeHead(200, { "Content-Type": "application/json" })
+          res.end(JSON.stringify({ code: 0, message: "ok", data: corpusResponder(request) }))
+          return
+        }
         parseRequests.push(request)
         const sql = String(request.sql ?? "")
         const code = sql.match(/@(?:metric|cleaning|quality):?\s*([A-Za-z0-9_.-]+)/i)?.[1] ?? "unknown"
@@ -171,6 +212,9 @@ beforeEach(async () => {
 afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true })
   parseRequests.length = 0
+  corpusRequests.length = 0
+  corpusResponder = defaultCorpusResponse
+  corpusUnavailable = false
   parseResponder = body => ({
     parserVersion: "sql-semspec-v1",
     catalog: { scope: "published", publishVersion: 1, complete: true, partitions: [] },
@@ -523,5 +567,196 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(migrated).toContain("旧背景正文")
     expect(migrated).toContain("旧口径假设正文")
     expect(loadVerifiedDesignDocModel({ workspace: root, docPath }).ok).toBe(true)
+  })
+})
+
+describe("docs-agent 定稿语料 dry-run 预检（Phase 4）", () => {
+  type MappedIssue = {
+    code: string
+    backendCode?: string
+    severity?: string
+    itemType?: string
+    itemRef?: string
+    message: string
+    fixHint?: string
+    source?: string
+    location?: { filePath?: string; line?: number; column?: number; statementIndex?: number }
+  }
+  type DocsPrecheckSummary = {
+    available: boolean
+    ok: boolean
+    status?: string
+    parserVersion?: string
+    snapshotHash?: string
+    workspaceHash?: string
+    designDocPath?: string
+    errorCount: number
+    warningCount: number
+    totalDiagnostics: number
+    unavailableReason?: string
+    byCode?: Array<{ code: string; errorCount: number; warningCount: number; fixHint?: string }>
+  }
+  type DocsFinalizeData = {
+    ok?: boolean
+    code?: string
+    passed?: boolean
+    issues?: MappedIssue[]
+    preflight?: { ok: boolean; issues: MappedIssue[] }
+    corpusPrecheck?: DocsPrecheckSummary
+  }
+
+  async function seedValidDesignAndSql(): Promise<{ docPath: string; sqlFile: string }> {
+    const docPath = await scaffold()
+    const upserted = await host.call("docs_designDoc", {
+      operation: "upsert", docPath,
+      changes: [
+        { collection: "indicators", items: [{ ...metric, fields: { ...metric.fields, sourceTable: "olist_dwd.dwd_order_item_fact_d", targetTable: "olist_dws.dws_olist_customer_order_agg_d" } }] },
+        { collection: "cleaningRules", items: [cleaning] },
+        { collection: "qualityRules", items: [quality] },
+      ],
+    }, agent) as { data?: { ok?: boolean } }
+    expect(upserted.data?.ok, JSON.stringify(upserted)).toBe(true)
+    const designed = await host.call("docs_designDoc", {
+      operation: "design", docPath,
+      layers: [{ code: "dwd" }, { code: "dws" }],
+      tableMappings: [{ layer: "dws", database: "olist_dws", table: "dws_olist_customer_order_agg_d", engine: "hive", materializes: ["olist_m01_gmv"], sources: ["olist_dwd.dwd_order_item_fact_d"] }],
+      metricDrills: [{ metricCode: "olist_m01_gmv", sliceableBy: ["olist_dim.dim_olist_customer.customer_state"] }],
+    }, agent) as { data?: { ok?: boolean } }
+    expect(designed.data?.ok, JSON.stringify(designed)).toBe(true)
+    const sqlFile = "sql/hive/dws/dws_olist_customer_order_agg_d.sql"
+    fs.mkdirSync(path.join(root, "sql/hive/dws"), { recursive: true })
+    fs.writeFileSync(path.join(root, sqlFile), "SELECT 1;\n", "utf8")
+    return { docPath, sqlFile }
+  }
+
+  it("validate/finalize 调用 dry-run：ERROR 按 2.2/2.3/2.4/artifacts 回填并阻断 finalize；语料变更后缓存失效并放行", async () => {
+    const { docPath, sqlFile } = await seedValidDesignAndSql()
+    corpusResponder = () => ({
+      parserVersion: "sqlparse-v3.0.0",
+      snapshotHash: "snap-corpus-err",
+      status: "REJECTED",
+      resolvedEngine: "hive",
+      diagnostics: [
+        { code: "METRIC_COMPONENT_NOT_ADDITIVE", severity: "ERROR", message: "组件列不是可加聚合，不能使用组件形式", relatedCode: "olist_m01_gmv", location: { filePath: sqlFile, statementIndex: 0, line: 10, column: 1 } },
+        { code: "METRIC_PERCENT_SCALE_MISSING", severity: "ERROR", message: "unit=% 的列形式指标表达式必须显式包含 100.0 *", relatedCode: "olist_m01_gmv", location: { filePath: sqlFile, statementIndex: 0, line: 11, column: 1 } },
+        { code: "CLEANING_ON_AGGREGATE_COLUMN", severity: "ERROR", message: "禁止挂在聚合/透传/改名输出列", relatedCode: cleaning.code, location: { filePath: sqlFile, statementIndex: 0, line: 5, column: 1 } },
+        { code: "QUALITY_ACCEPTANCE_MISMATCH", severity: "ERROR", message: "质检 SQL 输出别名与 2.4 验收标准不一致", relatedCode: quality.code, location: { filePath: "sql/hive/quality/q01_order_pk_unique.sql", statementIndex: 0, line: 1, column: 1 } },
+        { code: "SQL_DT_FILTER_MISSING", severity: "ERROR", message: "物理表引用缺少 dt = '${dt}' 过滤", relatedCode: null, location: { filePath: sqlFile, statementIndex: 0, line: 2, column: 1 } },
+        { code: "METRIC_ROUNDING_MISMATCH", severity: "WARNING", message: "ROUND 小数位 1 与 2.2 舍入精度 2 不一致", relatedCode: "olist_m01_gmv", location: { filePath: sqlFile, statementIndex: 0, line: 12, column: 1 } },
+      ],
+    })
+
+    const validated = await host.call("docs_designDoc", { operation: "validate", docPath }, agent) as { data: DocsFinalizeData }
+    expect(validated.data.passed).toBe(false)
+    expect(validated.data.preflight?.ok).toBe(false)
+    const vIssues = validated.data.preflight?.issues ?? validated.data.issues ?? []
+    const componentIssue = vIssues.find(issue => issue.backendCode === "METRIC_COMPONENT_NOT_ADDITIVE")
+    expect(componentIssue).toMatchObject({
+      code: "metric-component-not-additive",
+      backendCode: "METRIC_COMPONENT_NOT_ADDITIVE",
+      severity: "error",
+      itemType: "indicators",
+      itemRef: "olist_m01_gmv",
+      source: "corpus-precheck",
+    })
+    expect(componentIssue?.fixHint).toContain("SUM/COUNT")
+    expect(componentIssue?.location).toMatchObject({ filePath: sqlFile, line: 10, column: 1, statementIndex: 0 })
+    expect(vIssues.find(issue => issue.backendCode === "METRIC_PERCENT_SCALE_MISSING")).toMatchObject({
+      code: "metric-percent-scale-missing",
+      itemType: "indicators",
+      itemRef: "olist_m01_gmv",
+    })
+    expect(vIssues.find(issue => issue.backendCode === "METRIC_PERCENT_SCALE_MISSING")?.fixHint).toContain("100.0 *")
+    expect(vIssues.find(issue => issue.backendCode === "CLEANING_ON_AGGREGATE_COLUMN")).toMatchObject({
+      code: "cleaning-on-aggregate-column",
+      itemType: "cleaningRules",
+      itemRef: cleaning.code,
+    })
+    expect(vIssues.find(issue => issue.backendCode === "QUALITY_ACCEPTANCE_MISMATCH")).toMatchObject({
+      code: "quality-acceptance-mismatch",
+      itemType: "qualityRules",
+      itemRef: quality.code,
+    })
+    expect(vIssues.find(issue => issue.backendCode === "SQL_DT_FILTER_MISSING")).toMatchObject({
+      code: "sql-dt-filter-missing",
+      itemType: "artifacts",
+      itemRef: sqlFile,
+    })
+    expect(vIssues.find(issue => issue.backendCode === "METRIC_ROUNDING_MISMATCH")).toMatchObject({
+      code: "metric-rounding-mismatch",
+      severity: "warning",
+      itemType: "indicators",
+      itemRef: "olist_m01_gmv",
+    })
+    expect(validated.data.corpusPrecheck).toMatchObject({
+      available: true,
+      ok: false,
+      status: "REJECTED",
+      parserVersion: "sqlparse-v3.0.0",
+      snapshotHash: "snap-corpus-err",
+      designDocPath: docPath,
+      errorCount: 5,
+      warningCount: 1,
+      totalDiagnostics: 6,
+    })
+    expect(validated.data.corpusPrecheck?.workspaceHash).toMatch(/^sha256:[a-f0-9]{64}$/)
+    expect(validated.data.corpusPrecheck?.byCode?.find(entry => entry.code === "METRIC_COMPONENT_NOT_ADDITIVE")).toMatchObject({ errorCount: 1 })
+
+    const finalized = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as { data: DocsFinalizeData }
+    expect(finalized.data.ok).toBe(false)
+    expect(finalized.data.code).toBe("E_CORPUS_PRECHECK_FAILED")
+    expect(finalized.data.passed).toBe(false)
+    expect((finalized.data.issues ?? []).some(issue => issue.backendCode === "METRIC_COMPONENT_NOT_ADDITIVE" && issue.itemRef === "olist_m01_gmv")).toBe(true)
+    expect(finalized.data.corpusPrecheck).toMatchObject({ available: true, ok: false, errorCount: 5, warningCount: 1 })
+
+    // 同一 workspaceHash 的 validate/finalize 命中会话缓存：只请求一次 dry-run。
+    expect(corpusRequests).toHaveLength(1)
+    const firstRequest = corpusRequests[0] as { designDocPath?: string; files: Array<{ path: string; content: string }> }
+    expect(firstRequest.designDocPath).toBe(docPath)
+    expect(firstRequest.files.some(file => file.path === sqlFile)).toBe(true)
+    expect(firstRequest.files.some(file => file.path === docPath)).toBe(true)
+
+    // 修复语料（SQL 内容变化 → workspaceHash 变化 → 缓存未命中）并重新 finalize 通过。
+    fs.writeFileSync(path.join(root, sqlFile), "SELECT 2;\n", "utf8")
+    corpusResponder = defaultCorpusResponse
+    const fixed = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as { data: DocsFinalizeData }
+    expect(fixed.data.ok, JSON.stringify(fixed)).toBe(true)
+    expect(fixed.data.passed).toBe(true)
+    expect(fixed.data.corpusPrecheck).toMatchObject({ available: true, ok: true, errorCount: 0, warningCount: 0, status: "OK" })
+    expect(corpusRequests).toHaveLength(2)
+    const second = corpusRequests[1] as { files: Array<{ path: string; content: string }> }
+    expect(second.files.find(file => file.path === sqlFile)?.content).toBe("SELECT 2;\n")
+    expect(second.files.find(file => file.path === docPath)?.content).toContain("## 2. 数仓设计")
+  })
+
+  it("dry-run 不可用默认降级 warning 不阻断；corpusPrecheckStrict 开启后阻断 finalize", async () => {
+    const { docPath } = await seedValidDesignAndSql()
+    corpusUnavailable = true
+
+    const degraded = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as { data: DocsFinalizeData }
+    expect(degraded.data.ok, JSON.stringify(degraded)).toBe(true)
+    expect(degraded.data.passed).toBe(true)
+    expect(degraded.data.corpusPrecheck).toMatchObject({ available: false, ok: true, errorCount: 0, warningCount: 0 })
+    expect(degraded.data.corpusPrecheck?.unavailableReason).toContain("dry-run")
+    const degradedIssue = (degraded.data.preflight?.issues ?? []).find(issue => issue.code === "corpus-precheck-unavailable")
+    expect(degradedIssue).toMatchObject({ severity: "warning", source: "corpus-precheck" })
+    expect(degraded.data.preflight?.ok).toBe(true)
+
+    const previous = process.env.DATAFORGE_DOCS_CORPUS_PRECHECK_STRICT
+    process.env.DATAFORGE_DOCS_CORPUS_PRECHECK_STRICT = "1"
+    try {
+      const strict = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as { data: DocsFinalizeData }
+      expect(strict.data.ok).toBe(false)
+      expect(strict.data.code).toBe("E_CORPUS_PRECHECK_FAILED")
+      expect(strict.data.passed).toBe(false)
+      expect(strict.data.corpusPrecheck).toMatchObject({ available: false, ok: false })
+      expect((strict.data.issues ?? []).find(issue => issue.code === "corpus-precheck-unavailable")).toMatchObject({
+        severity: "error",
+        source: "corpus-precheck",
+      })
+    } finally {
+      if (previous === undefined) delete process.env.DATAFORGE_DOCS_CORPUS_PRECHECK_STRICT
+      else process.env.DATAFORGE_DOCS_CORPUS_PRECHECK_STRICT = previous
+    }
   })
 })

@@ -36,6 +36,21 @@ export type PreflightIssue = {
   itemRef?: string
   severity?: 'error' | 'warning'
   message: string
+  /** 语料预检诊断的原始定位（filePath/line/column/statementIndex/startOffset/endOffset/sqlSnippet）。 */
+  location?: {
+    filePath?: string
+    statementIndex?: number
+    line?: number
+    column?: number
+    startOffset?: number
+    endOffset?: number
+    sqlSnippet?: string
+  }
+  relatedCode?: string | null
+  suggestion?: string | null
+  fixHint?: string
+  /** 问题来源：本地 preflight 或后端语料 dry-run。 */
+  source?: 'preflight' | 'corpus-precheck'
 }
 
 /**
@@ -50,7 +65,11 @@ export function mapBackendDiagnosticsToPreflightIssues(
     ...(issue.backendCode ? { backendCode: issue.backendCode } : {}),
     ...(issue.severity ? { severity: issue.severity } : {}),
     ...(issue.relatedCode ? { itemRef: issue.relatedCode } : {}),
+    ...(issue.relatedCode !== undefined && issue.relatedCode !== null ? { relatedCode: issue.relatedCode } : {}),
+    ...(issue.location ? { location: issue.location } : {}),
+    ...(issue.suggestion !== undefined && issue.suggestion !== null ? { suggestion: issue.suggestion } : {}),
     message: issue.message,
+    source: 'corpus-precheck',
   }))
 }
 

@@ -52,6 +52,11 @@ import {
 } from "../../core/design-doc-model/sql-rule-validation"
 import { hasRuleSqlAnchor } from "@dataforge/contracts/design-doc-model/rule-sql"
 import { preflightDesignDocModel, type CanonicalFieldsConfig } from "../../core/design-doc-model/preflight"
+import {
+  runDocsCorpusPrecheck,
+  summarizeDocsCorpusPrecheck,
+  type CorpusPrecheckResponse,
+} from "../../core/design-doc-model/corpus-preflight"
 import { designDocRelativePath } from "../../core/design-doc-model/document"
 import {
   projectDesignDocModel,
@@ -109,8 +114,8 @@ ${WAREHOUSE_DESIGN_PRINCIPLE_PROMPT}
    提交 design 前完成一次「分析场景/验收问题 → 粒度 → 维度/指标 → 目标表」覆盖走查：公共 DWS 无法正确支撑已声明共享场景时优先调整其粒度/键/原子度量，不得在每个 ADS/查询中重复补丁式重算；确需 DWD/ODS 明细须指出汇总层缺少的具体粒度/字段；无法确定的取舍写 OpenQuestion/设计说明，不得虚构已覆盖。
    映射约束：tableMappings 的 database 必须是真实库名（如 olist_dws，禁止把层编码当库名）；materializes 只能引用存在的指标；ads 表必须绑定交付对象 deliveryCode 且至少物化 1 个指标；清洗/质检同一条 ruleCode 只允许一条物理映射，清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层；上游来源、清洗目标（如提供映射）必须落在 tableMappings 或已发布资产；表 grain 必须覆盖交付对象业务粒度，指标行粒度须能被上游 dwd 事实表支撑（需上卷时先在 design.grainVocabulary.rollups 声明）；指标下钻约束：分析需求声明了分析维度的指标，2.2 必须提交非空 metricDrills.sliceableBy 或 fields.sliceableBy（「库.表.列」三段式列表，无重复、无空串），缺失会阻断定稿。
 5) 生成目标表 DDL：对 tableMappings 中所有非 ODS 目标表（dim/dwd/dws/ads）用 docs_writeTargetDdl 写入 ddl/<engine>/<表名>.sql（一表一文件、文件名=表名、每文件仅一条 CREATE TABLE，文件头必须带 -- @entity: <库>.<表> 与 -- @layer: <层>）；<engine> 只取存储引擎 hive/doris/starrocks/clickhouse/mysql/pg（Flink/Spark 是计算引擎，不作为目标表 DDL 目录，运行时按底层存储引擎落位）；按已有 ddl/<engine>/ 或 tableMappings[].engine 选择，默认 hive；同一张表只写一种引擎，不得跨文件/跨引擎重复建表；不得覆盖源表 *_ods.sql；DDL 列必须覆盖指标/维度/清洗/质检引用的全部列并与 tableMappings 库表/层一致。
-6) 校验收尾：写入后统一调用 docs_designDoc operation=validate（本地 error 必须修复），定稿必须 finalize（预检存在阻断级错误时 E_PREFLIGHT_FAILED，修复后重试直到通过）；托管章节禁止手改；无法确定的业务事实落 OpenQuestion，不虚构。
-   工作流边界：文档内容先落盘，不依赖语义规约后端是否已发布、/semspec/sql/parse 或 canonical_fields 是否可用；语义规约回写由用户在文档右键「回写语义规约」手动触发；若后端语料解析返回错误，由用户反馈错误信息后再修复并请用户重新回写；ETL/quality SQL 锚点类错误（ANCHOR_PLACEMENT_INVALID、ANCHOR_FORMAT_INVALID、METRIC_TIME_MISSING、METRIC_USE_*）按《docs-agent 库表命名规范》9.6 修 SQL，不得通过删除 2.2 指标或改坏设计文档模型规避；仅后端未发布/接口不可用/字段查询为空时不得阻塞本地写作，只在 1.6 记录非阻断假设与限制，不写 blocking OpenQuestion、不阻断本地落盘。
+6) 校验收尾：写入后统一调用 docs_designDoc operation=validate（本地 error 必须修复），定稿必须 finalize（本地预检或语料 dry-run 预检存在阻断级错误时按 code E_PREFLIGHT_FAILED / E_CORPUS_PRECHECK_FAILED 阻断，修复后重试直到通过）；validate/finalize 会调用后端只读语料 dry-run 并将诊断按 relatedCode/location 映射回 2.2/2.3/2.4 条目（issues 含 backendCode/itemType/itemRef/location/fixHint；corpusPrecheck 返回 summary/byCode），SQL 语义 ERROR 必须按 issues 修复 SQL/DDL/2.2 来源表或目标表后重新 finalize；托管章节禁止手改；无法确定的业务事实落 OpenQuestion，不虚构。
+   工作流边界：文档内容先落盘，不依赖语义规约后端是否已发布、/semspec/sql/parse 或 canonical_fields 是否可用；语义规约回写由用户在文档右键「回写语义规约」手动触发；ETL/quality SQL 锚点类与指标/清洗/质检语义错误（ANCHOR_PLACEMENT_INVALID、ANCHOR_FORMAT_INVALID、METRIC_TIME_*、METRIC_USE_*、METRIC_SOURCE_TABLE_MISMATCH、METRIC_COMPONENT_*、METRIC_PERCENT_SCALE_MISSING、METRIC_ROUNDING_MISMATCH、CLEANING_ON_*、QUALITY_* 等）按 issues/fixHint 修 SQL 或 2.2~2.4 契约，不得通过删除 2.2 指标或改坏设计文档模型规避；后端 dry-run 不可用时默认降级为 warning（corpus-precheck-unavailable）不阻断本地定稿，仅后端未发布/接口不可用/字段查询为空时不得阻塞本地写作，只在 1.6 记录非阻断假设与限制，不写 blocking OpenQuestion、不阻断本地落盘。
    调用纪律：validate/finalize 只返回问题摘要与计数（不回传全文/完整模型）；完成一批修改后统一 validate，收尾只 finalize 一次；写文档前用 workspace_list / workspace_read / workspace_search 查看 docs/ddl 布局。
    设计无法满足分析需求时（缺源表/缺字段/口径不可实现），必须明确报告缺口并阻断，不得静默降低要求。
 
@@ -150,6 +155,11 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
   if (!store || !gateway || !compile) throw new Error("[df-docs-mode] 需要 df-vds / df-semspec-gateway / df-protocol-compiler 先注册服务")
   // canonical_fields 配置显式覆盖（测试/部署配置）；缺省时由 reference-context 调用后端 canonical-fields 接口。
   const canonicalFields = config?.canonicalFields as CanonicalFieldsConfig | undefined
+  /** 语料 dry-run 结果按 workspaceHash 缓存（本轮会话有效；语料变更后 hash 变化自然失效）。 */
+  const corpusPrecheckCache = new Map<string, CorpusPrecheckResponse>()
+  /** 后端 dry-run 不可用时默认降级 warning（文档先落盘）；显式严格配置/环境变量时阻断定稿。 */
+  const corpusPrecheckStrict = (): boolean =>
+    config?.corpusPrecheckStrict === true || process.env.DATAFORGE_DOCS_CORPUS_PRECHECK_STRICT === "1"
 
   // 系统提示词（dsh systemPrompt 服务；测试宿主可缺省）
   const systemPrompt = (typeof ctx.get === "function" ? ctx.get("systemPrompt") : (ctx as Record<string, unknown>).systemPrompt) as
@@ -385,7 +395,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
       fieldAliases?: Array<{ field: string; aliases?: string[] | string; remark?: string }>
     }>({
       name: "docs_designDoc",
-      description: "维护设计文档结构化模型：upsert 按 collection 分批写条目（单次≤5）；design 整体替换提交 layers/tableMappings/值域/下钻/层级/别名；validate 返回问题摘要；finalize 定稿门禁（E_PREFLIGHT_FAILED）；rebuild 重建基线",
+      description: "维护设计文档结构化模型：upsert 按 collection 分批写条目（单次≤5）；design 整体替换提交 layers/tableMappings/值域/下钻/层级/别名；validate 返回问题摘要并调用语料 dry-run 预检；finalize 定稿门禁（E_PREFLIGHT_FAILED / E_CORPUS_PRECHECK_FAILED）；rebuild 重建基线",
       parameters: objSchema({
         operation: { type: "string", enum: ["validate", "upsert", "finalize", "rebuild", "design"] },
         docPath: str,
@@ -432,24 +442,44 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           if (!verified.ok || !verified.model) return ok(compactVerified(verified))
           // 本地文档先落盘：语义规约后端校验不在本地执行，由用户手动「回写语义规约」上传语料后触发。
           const validatedModel = verified.model
-          const preflight = preflightDesignDocModel(validatedModel, await preflightReferenceContext({ store, client: gateway.client, canonicalFields }, root, docPath))
+          const referenceContext = await preflightReferenceContext({ store, client: gateway.client, canonicalFields }, root, docPath)
+          const localPreflight = preflightDesignDocModel(validatedModel, referenceContext)
+          // 定稿前语料 dry-run 预检（只读不落库）：将 SQL 语义诊断按 relatedCode/位置映射回 2.2/2.3/2.4 条目。
+          // 后端不可用时默认降级 warning（不阻断本地 validate/finalize）；corpusPrecheckStrict 开启时升级为 error。
+          const corpusPrecheck = await runDocsCorpusPrecheck({
+            root,
+            client: gateway.client,
+            model: validatedModel,
+            docPath,
+            cache: corpusPrecheckCache,
+            strictUnavailable: corpusPrecheckStrict(),
+          })
+          const preflight = {
+            ok: localPreflight.ok && corpusPrecheck.ok,
+            issues: [...localPreflight.issues, ...corpusPrecheck.issues],
+          }
+          const corpusSummary = summarizeDocsCorpusPrecheck(corpusPrecheck)
           // 相对「上次校验」的增量：基线是上次 validate/finalize 落下的问题签名快照。
           const baseline = readIssueBaseline(root, docPath)
           const issueSplit = splitIssuesBySignatures(preflight.issues, baseline ?? [])
           const summaryWithBaseline = baseline
             ? `相对上次校验：新增 ${issueSplit.introduced.length} 条 / 存量 ${issueSplit.preExisting.length} 条`
             : `首次校验（无历史基线）：共 ${preflight.issues.length} 条`
-          // finalize 是定稿门禁：预检存在阻断级错误时确定性失败，阻断定稿。
+          // finalize 是定稿门禁：本地预检或语料 dry-run 存在阻断级错误时确定性失败，阻断定稿。
           if (args.operation === "finalize" && !preflight.ok) {
             writeIssueBaseline(root, docPath, preflight.issues.map(issueSignature))
+            const corpusOnlyFailure = localPreflight.ok && !corpusPrecheck.ok
             return ok({
               ok: false,
-              code: "E_PREFLIGHT_FAILED",
-              message: "定稿预检未通过：引用真实性校验存在阻断级错误，修复后重新 finalize",
+              code: corpusOnlyFailure ? "E_CORPUS_PRECHECK_FAILED" : "E_PREFLIGHT_FAILED",
+              message: corpusOnlyFailure
+                ? "定稿语料预检未通过：后端 dry-run 返回阻断级 ERROR（按 issues 修复后重新 finalize）"
+                : "定稿预检未通过：引用真实性/语料语义校验存在阻断级错误，修复后重新 finalize",
               issues: preflight.issues,
               ...issueSplit,
               issueSummary: summaryWithBaseline,
               preflight,
+              corpusPrecheck: corpusSummary,
               passed: false,
             })
           }
@@ -457,6 +487,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           return ok({
             ...compactVerified(verified),
             preflight,
+            corpusPrecheck: corpusSummary,
             passed: verified.ok && preflight.ok,
             ...issueSplit,
             issueSummary: summaryWithBaseline,

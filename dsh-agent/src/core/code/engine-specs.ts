@@ -189,6 +189,7 @@ export const COMMON_CODE_PROMPT = `# 角色
 # 验证纪律（三绿门）
 23. 改动必须过三绿门才允许 vds_commitCodeVersion（提交门禁强制执行，未通过返回 VDS_COMMIT_GATE_FAILED，需补齐后重试）：dry-run 通过（sandbox_sqlDryrun）+ 样例执行行数一致（sandbox_runTest 传 fixtureId/expectedRows，±tolerance）+ DQ 样例违规数符合预期（sandbox_runDqRule 传 fixtureId/expectedViolations；ETL 文件需 dryrun+test，quality 文件需 dryrun+dq）；验证记录绑定当前文件内容 hash，改动后必须重跑；
 24. 沙箱错误带行号 → readCodeRange 取上下文 → patchCode 修复 → 重跑，单文件 ≤3 轮；不收敛输出失败报告终止。
+24a. 语料语义预检：SQL/DDL 改动完成后调用 sandbox_corpusPrecheck（后端同源语料解析只读预检，不落库）：按 errorCount / byCode / byFile 定位并修复所有 ERROR 后重跑，可用 filePath 查看该文件全部诊断；灰度开启时提交门禁校验工作区级预检回执（缺失/失败报 VDS_GATE_CORPUS_PRECHECK_MISSING / VDS_GATE_CORPUS_PRECHECK_FAILED，语料变更后必须重跑）。
 
 # 落位纪律
 25. 引擎权威值 = 目标表 SourceEntity.payload.engine；路径由确定性渲染器决定（sql/{engine}/{layer}/、sql/{engine}/quality/、{framework}-app/src/main/{lang}/com/dataforge/{layer}/{domain}/job/），LLM 不选路径；不生成 DDL，不创建 ddl/ 文件；

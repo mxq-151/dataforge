@@ -35,6 +35,7 @@ import { CODE_MODULE, parseCode, segmentStructureBroken, type ParsedCode } from 
 import { parseDoc } from "./parse-doc"
 import { openIndexStore, type EntityAnchorRecord, type IndexStore, type VersionRecord } from "./index-store"
 import { evaluateCodeCommitGate, type VerificationRecord } from "../code/verification"
+import { computeCorpusWorkspaceHash, type CorpusPrecheckReceipt } from "../code/corpus-precheck"
 import { staticLint, type SandboxIssue } from "../code/sandbox"
 import { isMergedDesignDoc, MERGED_DOCUMENT_PARTS } from "@dataforge/contracts"
 import { rebaseAgentDesignDocModel, sha256Text } from "../design-doc-model/store"
@@ -108,6 +109,8 @@ export interface VdsStoreOptions {
   layout: WorkspaceLayout
   /** 事件出口：插件层接 ctx.emit + events.jsonl；core 内不依赖 cordis。 */
   onEvent?: (event: PlatformEvent) => void
+  /** 灰度配置：开启后 SQL/DDL 提交要求同工作区哈希且无 ERROR 的语料预检回执。 */
+  corpusPrecheckRequired?: boolean | (() => boolean)
 }
 
 const FENCE_OPEN = /^\s*```df-entity\s/
@@ -121,6 +124,9 @@ export class VdsStore {
   private staging = new Map<string, StagedEdit>()
   /** 代码工件 → 沙箱验证记录（run 内证据；文件被写入/提交后失效）。 */
   private verificationLog = new Map<string, VerificationRecord[]>()
+  /** 工作区级语料预检回执（与文件级三绿门证据分开；按 workspaceHash 绑定）。 */
+  private latestCorpusPrecheckReceipt?: CorpusPrecheckReceipt
+  private readonly corpusPrecheckRequiredValue?: boolean | (() => boolean)
   /**
    * 受管写入（agent/平台自身）产生的文件内容指纹。
    * watcher 据此识别自有写入，避免把 agent patch 误判成用户手改生成 author=user 版本。
@@ -133,6 +139,7 @@ export class VdsStore {
     this.root = opts.layout.root
     this.versionsDir = path.join(opts.layout.vdsDir, "versions")
     this.onEvent = opts.onEvent
+    this.corpusPrecheckRequiredValue = opts.corpusPrecheckRequired
     assertSafeWorkspaceDirectory(this.root, ".vds")
     assertSafeWorkspaceDirectory(this.root, ".vds/versions")
     fs.mkdirSync(this.versionsDir, { recursive: true })
@@ -646,6 +653,20 @@ export class VdsStore {
     return [...(this.verificationLog.get(file) ?? [])]
   }
 
+  /** 记录最近一次工作区语料预检回执（tool sandbox_corpusPrecheck 成功后写入）。 */
+  recordCorpusPrecheckReceipt(receipt: CorpusPrecheckReceipt): void {
+    this.latestCorpusPrecheckReceipt = { ...receipt }
+  }
+
+  corpusPrecheckReceipt(): CorpusPrecheckReceipt | undefined {
+    return this.latestCorpusPrecheckReceipt ? { ...this.latestCorpusPrecheckReceipt } : undefined
+  }
+
+  private corpusPrecheckRequired(): boolean {
+    const value = this.corpusPrecheckRequiredValue
+    return typeof value === "function" ? value() === true : value === true
+  }
+
   /** run 末原子版本提交：本次 run 全部暂存 patch 收敛为一个版本节点。author=user 禁入（watcher 走 commitUserEdit）。
    * 代码工件强制过三绿门（提交门禁）：@publish = 会话钉定版本、无 stale 锚定实体、当前内容 hash 的
    * dry-run/样例/DQ 验证记录均 verified=true；门禁证据写入版本节点，失败返回 VDS_COMMIT_GATE_FAILED。 */
@@ -689,6 +710,22 @@ export class VdsStore {
       this.index.listAnchors({ entityId }).some((anchor) => anchor.stale === true),
     )
     const isQuality = /^sql\/[^/]+\/quality\//.test(artifact.replaceAll("\\", "/"))
+    const normalizedArtifact = artifact.replaceAll("\\", "/")
+    const corpusRequired = this.corpusPrecheckRequired() && /\.sql$/i.test(normalizedArtifact)
+    let corpusPrecheck: NonNullable<Parameters<typeof evaluateCodeCommitGate>[0]["corpusPrecheck"]> | undefined
+    if (corpusRequired) {
+      let workspaceHash: string | undefined
+      try {
+        workspaceHash = computeCorpusWorkspaceHash(this.root)
+      } catch {
+        workspaceHash = undefined
+      }
+      corpusPrecheck = {
+        required: true,
+        ...(workspaceHash ? { workspaceHash } : {}),
+        receipt: this.latestCorpusPrecheckReceipt ?? null,
+      }
+    }
     const gate = evaluateCodeCommitGate({
       file: artifact,
       contentHash: fingerprint(content),
@@ -698,6 +735,7 @@ export class VdsStore {
       staleEntities,
       isQuality,
       content,
+      ...(corpusPrecheck ? { corpusPrecheck } : {}),
     })
     const specIssues = codeSpecIssues(artifact, content)
     if (!gate.ok || specIssues.length > 0) {
@@ -981,7 +1019,7 @@ function unique(values: string[]): string[] {
 function codeSpecIssues(file: string, content: string): SandboxIssue[] {
   const normalized = file.replaceAll("\\", "/")
   if (!/^sql\/[^/]+\/.+\.sql$/i.test(normalized)) return []
-  return staticLint(content)
+  return staticLint(content, normalized)
 }
 
 function specIssueKey(issue: SandboxIssue): string {

@@ -323,7 +323,7 @@ describe("代码侧", () => {
  * @备注: 目标表 dwd_olist_prod.dwd_order：测试
  * @引擎: hive
  * @依赖: 无
- * @程序参数: --bizdate \${bizdate}
+ * @程序参数: --dt \${dt}
  * @数据源: olist_hive_prod
  */
 -- @segment header
@@ -355,7 +355,7 @@ SELECT pay_amt FROM dwd_order;
           lineStart: main.lineStart + 1,
           lineEnd: main.lineEnd,
           oldFingerprint: fingerprint(store.readBlock(main.blockId).lines[1]!),
-          newContent: ["SELECT pay_amt, order_id FROM dwd_order WHERE dt = '${bizdate}';"],
+          newContent: ["SELECT pay_amt, order_id FROM dwd_order WHERE dt = '${dt}';"],
         }),
       ],
       { runId: "run-code" },
@@ -381,7 +381,7 @@ SELECT pay_amt FROM dwd_order;
     expect(node.version).toBe(2)
     expect(node.verification?.filePublish).toBe(12)
     expect(node.verification?.checks.map((check) => check.kind).sort()).toEqual(["dryrun", "test"])
-    expect(store.readArtifact(file)).toContain("bizdate")
+    expect(store.readArtifact(file)).toContain("'${dt}'")
   })
 
   it("newCodeFile 直接入链", () => {

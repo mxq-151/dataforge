@@ -8,6 +8,7 @@
  * 降级静态 lint（verified=false）不计入三绿门；`@publish` 必须存在且等于会话钉定版本；文件锚定实体不得 stale。
  */
 import type { CodeVerificationEvidence } from "../../shared/model"
+import type { CorpusPrecheckReceipt } from "./corpus-precheck"
 import { validateSchedulingHeader } from "./scheduling-header"
 
 export type VerificationKind = "dryrun" | "test" | "dq"
@@ -45,6 +46,14 @@ export interface GateInput {
   isQuality: boolean
   /** 当前文件内容（用于调度代码头 v2 校验；缺省跳过）。 */
   content?: string
+  /** 工作区语料预检门禁（配置灰度开启时要求同 workspaceHash 且无 ERROR 的回执）。 */
+  corpusPrecheck?: {
+    required: boolean
+    workspaceHash?: string
+    receipt?: CorpusPrecheckReceipt | null
+    /** 可选：期望的后端解析器版本（缺省仅校验回执自身记录的版本）。 */
+    expectedParserVersion?: string
+  }
 }
 
 export interface GateResult {
@@ -149,6 +158,37 @@ export function evaluateCodeCommitGate(input: GateInput): GateResult {
       } else if (mainCount > 1) {
         issues.push({ code: "VDS_GATE_ENTRY_MAIN_MULTIPLE", message: "一个调度任务只允许一个入口 main 方法" })
       }
+    }
+  }
+
+  // ②c 工作区语料预检回执（灰度门禁：仅当配置要求且提交语料工件时）
+  const corpus = input.corpusPrecheck
+  if (corpus?.required) {
+    const receipt = corpus.receipt
+    if (!receipt) {
+      issues.push({
+        code: "VDS_GATE_CORPUS_PRECHECK_MISSING",
+        message: "缺少工作区语料预检回执（先执行 sandbox_corpusPrecheck）",
+      })
+    } else if (
+      receipt.schemaVersion !== "corpus-precheck/v1"
+      || !corpus.workspaceHash
+      || receipt.workspaceHash !== corpus.workspaceHash
+    ) {
+      issues.push({
+        code: "VDS_GATE_CORPUS_PRECHECK_FAILED",
+        message: "语料预检回执与当前工作区语料不一致（语料已变更，请重新执行 sandbox_corpusPrecheck）",
+      })
+    } else if (receipt.status === "REJECTED" || receipt.errorCount > 0) {
+      issues.push({
+        code: "VDS_GATE_CORPUS_PRECHECK_FAILED",
+        message: `语料预检未通过（status=${receipt.status}, errorCount=${receipt.errorCount}）：修复后重新执行 sandbox_corpusPrecheck`,
+      })
+    } else if (corpus.expectedParserVersion && receipt.parserVersion !== corpus.expectedParserVersion) {
+      issues.push({
+        code: "VDS_GATE_CORPUS_PRECHECK_FAILED",
+        message: `语料预检回执 parserVersion=${receipt.parserVersion} 与期望 ${corpus.expectedParserVersion} 不一致`,
+      })
     }
   }
 

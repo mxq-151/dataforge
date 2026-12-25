@@ -64,6 +64,9 @@ export class SessionRuntime {
     this.store = new VdsStore({
       layout: this.layout,
       onEvent: (event) => publishEvent(eventContext, this.log, { type: event.type, ...event.payload }),
+      corpusPrecheckRequired: () => this.config?.corpusPrecheckRequired === true
+        || this.config?.corpusPrecheck === true
+        || process.env.DATAFORGE_CORPUS_PRECHECK_REQUIRED === "1",
     })
     assertSafeWorkspaceDirectory(this.root, ".vds/sessions")
     const safeKey = this.stateKey.replace(/[^A-Za-z0-9_.:-]/g, "_")
