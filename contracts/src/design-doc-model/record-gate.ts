@@ -399,10 +399,22 @@ export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
         message: `指标 ${code} 缺少资产/提议 ID；请在指标条目填写 metric: 开头的正式 assetId 或拟新增 proposedId`,
       });
     }
+    if (!/^[a-z][a-z0-9_]*$/.test(code)) {
+      issues.push({
+        code: 'invalid-semantics', itemType: 'indicators', itemRef: code,
+        message: `指标编码 ${code} 必须匹配 ^[a-z][a-z0-9_]*$（小写字母开头，仅小写字母/数字/下划线）`,
+      });
+    }
   }
 
   for (const rule of qualityRecords) {
     const code = text(rule.code) || text(rule.docRef);
+    if (!/^[a-z][a-z0-9_]*$/.test(code)) {
+      issues.push({
+        code: 'invalid-semantics', itemType: 'qualityRules', itemRef: code,
+        message: `质检规则编码 ${code} 必须匹配 ^[a-z][a-z0-9_]*$（小写字母开头，仅小写字母/数字/下划线）`,
+      });
+    }
     if (!explicitAssetId(rule, 'quality')) {
       issues.push({
         code: 'missing-stable-id', itemType: 'qualityRules', itemRef: code,
@@ -480,10 +492,14 @@ export function designDocRecordGateIssues(model: DesignDocModel): GateIssue[] {
     if (normalizedAction === 'filter-rows' && targetLevel === 'field') {
       issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `filter-rows 规则 ${code} 的目标层级必须为 row，不能绑定为 field` });
     }
-    if (!/^[a-z0-9][a-z0-9_-]{0,63}$/.test(code)) {
-      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗 ruleCode=${code} 必须匹配 [a-z0-9][a-z0-9_-]{0,63}，且与 cleaning: 资产 ID 末段一致` });
+    if (!/^[a-z][a-z0-9_]*$/.test(code)) {
+      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗 ruleCode=${code} 必须匹配 ^[a-z][a-z0-9_]*$，且与 cleaning: 资产 ID 末段一致` });
     } else if (proposedId && assetIdTail(proposedId) !== code) {
       issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗 ruleCode=${code} 与资产 ID 末段 ${assetIdTail(proposedId)} 不一致（R-CL2）` });
+    }
+    const cleaningVersion = text(rule.cleaningVersion ?? rule.version);
+    if (cleaningVersion && !/^v\d+(\.\d+)?$/.test(cleaningVersion)) {
+      issues.push({ code: 'invalid-semantics', itemType: 'cleaningRules', itemRef: code, message: `清洗规则 ${code} 的 cleaningVersion=${cleaningVersion} 非法（格式 vN / vN.M，如 v1、v2.1）` });
     }
   }
 

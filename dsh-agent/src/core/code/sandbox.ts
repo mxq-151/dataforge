@@ -30,18 +30,20 @@ export interface SandboxResult {
 export interface QualityRuleAnchor {
   ruleCode: string
   type?: string
+  target?: string
+  fields?: string[]
   metricRef?: string
   /** 锚点后的完整检查 SQL（统计异常行数；PRIMARY_KEY_UNIQUE 为重复键检查组）。 */
   sql: string
   line: number
 }
 
-/** 解析 sql/{engine}/quality/*.sql 中的 -- @quality: <ruleCode> type=<ruleType> [metricRef=<metricCode>] 锚点。 */
+/** 解析 sql/{engine}/quality/*.sql 中的 -- @quality: <ruleCode> type=<ruleType> target=<db.table> [fields=<col,...>] [metricRef=<metricCode>] 锚点。 */
 export function parseQualityAnchors(content: string): QualityRuleAnchor[] {
   const lines = content.split("\n")
   const anchors: QualityRuleAnchor[] = []
   const anchorLine = /^\s*--\s*@quality\s*:?\s*(.*)$/i
-  const nextAnchor = /^\s*--\s*@(?:quality|segment|metric|metric-binding|cleaning|rule)\b/i
+  const nextAnchor = /^\s*--\s*@(?:quality|segment|metric|metric-time|metric-drillable|metric-use|metric-binding|cleaning|rule|entity|layer|publish|note)\b/i
   for (let i = 0; i < lines.length; i += 1) {
     const match = anchorLine.exec(lines[i] ?? "")
     if (!match) continue
@@ -61,15 +63,20 @@ export function parseQualityAnchors(content: string): QualityRuleAnchor[] {
   return anchors
 }
 
-function parseQualityAnchorValue(restRaw: string): { ruleCode: string; type?: string; metricRef?: string } {
+function parseQualityAnchorValue(restRaw: string): { ruleCode: string; type?: string; target?: string; fields?: string[]; metricRef?: string } {
   const rest = restRaw.replace(/^:\s*/, "").trim()
   if (rest.startsWith("{")) {
     try {
       const json = JSON.parse(rest) as Record<string, unknown>
       const code = typeof json.code === "string" ? json.code : typeof json.ruleCode === "string" ? json.ruleCode : ""
+      const fields = typeof json.fields === "string"
+        ? json.fields.split(",").map((item) => item.trim()).filter(Boolean)
+        : Array.isArray(json.fields) ? json.fields.map(String).map((item) => item.trim()).filter(Boolean) : undefined
       return {
         ruleCode: code.trim(),
         ...(typeof json.type === "string" && json.type.trim() ? { type: json.type.trim().toUpperCase() } : {}),
+        ...(typeof json.target === "string" && json.target.trim() ? { target: json.target.trim() } : {}),
+        ...(fields && fields.length > 0 ? { fields } : {}),
         ...(typeof json.metricRef === "string" && json.metricRef.trim() ? { metricRef: json.metricRef.trim() } : {}),
       }
     } catch {
@@ -84,9 +91,12 @@ function parseQualityAnchorValue(restRaw: string): { ruleCode: string; type?: st
     else positional.push(token.replace(/^[:：,]+|[:：,]+$/g, ""))
   }
   const ruleCode = (options["code"] ?? positional[0] ?? "").trim()
+  const fields = options["fields"] ? options["fields"].split(",").map((item) => item.trim()).filter(Boolean) : undefined
   return {
     ruleCode,
     ...(options["type"] ? { type: options["type"].toUpperCase() } : {}),
+    ...(options["target"] ? { target: options["target"] } : {}),
+    ...(fields && fields.length > 0 ? { fields } : {}),
     ...(options["metricref"] ? { metricRef: options["metricref"] } : {}),
   }
 }
@@ -188,12 +198,17 @@ export function staticLint(content: string): SandboxIssue[] {
       })
     }
   }
+  const METRIC_TIME_GRAINS = new Set(["minute", "hour", "day", "week", "month", "quarter", "year"])
+  let hasSegmentHeader = false
+  let hasQualityAnchor = false
+  let hasEntityAnchor = false
+  let hasLayerAnchor = false
   for (let i = 0; i < lines.length; i += 1) {
     const raw = lines[i] ?? ""
     if (/^\s*--\s*@rule\s*:/i.test(raw)) {
       errors.push({
         docLine: i + 1,
-        message: "旧 @rule 锚点已废弃：质检 SQL 请下沉 sql/hive/quality/*.sql 并使用 -- @quality: <ruleCode> type=<ruleType>",
+        message: "旧 @rule 锚点已废弃：质检 SQL 请下沉 sql/hive/quality/*.sql 并使用 -- @quality: <ruleCode> type=<ruleType> target=<db.table>",
       })
     }
     if (/^\s*--\s*@segment\s+dq\b/i.test(raw)) {
@@ -202,12 +217,82 @@ export function staticLint(content: string): SandboxIssue[] {
         message: "旧 @segment dq 已移除：质检 SQL 请下沉 sql/hive/quality/*.sql 并使用 -- @quality 锚点",
       })
     }
-    if (/^\s*--\s*@metric\s*:/i.test(raw)) {
+    if (/^\s*--\s*@metric-binding\s*:/i.test(raw)) {
       errors.push({
         docLine: i + 1,
-        message: "持久化 SQL 不允许 -- @metric: 锚点（仅设计文档解析器内存合成允许），指标物化请使用 -- @metric-binding:",
+        message: "旧 -- @metric-binding: 锚点已标记 legacy：请迁移为 -- @metric: <metricCode> + -- @metric-time: + -- @metric-drillable: + -- @metric-use: <metricCode> column=<outputAlias>",
       })
     }
+    if (/^\s*--\s*@segment\s+header\b/i.test(raw)) hasSegmentHeader = true
+    if (/^\s*--\s*@quality\s*:/i.test(raw)) {
+      hasQualityAnchor = true
+      const rest = raw.replace(/^\s*--\s*@quality\s*:\s*/i, "").trim()
+      const tokens = rest.split(/\s+/).filter(Boolean)
+      const options: Record<string, string> = {}
+      for (const token of tokens) {
+        const kv = /^([A-Za-z][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(token)
+        if (kv) options[kv[1]!.toLowerCase()] = kv[2]!.replace(/^["']|["']$/g, "")
+      }
+      for (const key of Object.keys(options)) {
+        if (!["type", "target", "fields", "metricref"].includes(key)) {
+          errors.push({ docLine: i + 1, message: `@quality 锚点不允许键 ${key}（只允许 type/target/fields/metricRef）` })
+        }
+      }
+      if (!options["target"]) {
+        errors.push({ docLine: i + 1, message: "@quality 锚点缺少 target=<db.table>（必须为 库.表 且出现在 FROM/JOIN）" })
+      } else if (!/^[a-z][a-z0-9_]*\.[a-z0-9_]+$/.test(options["target"]!)) {
+        errors.push({ docLine: i + 1, message: `@quality target=${options["target"]} 必须是 库.表（真实数据库名）` })
+      }
+      const ruleType = (options["type"] ?? "").toUpperCase()
+      const metricRef = options["metricref"]
+      if (metricRef && !/^[a-z][a-z0-9_]*$/.test(metricRef)) {
+        errors.push({ docLine: i + 1, message: `@quality metricRef=${metricRef} 非法（必须是 2.2 指标编码 ^[a-z][a-z0-9_]*$）` })
+      }
+      if (ruleType === "METRIC_CONSISTENCY" && !metricRef) {
+        errors.push({ docLine: i + 1, message: "@quality METRIC_CONSISTENCY 必须填写 metricRef=<metricCode>" })
+      }
+      if (metricRef && ruleType && ruleType !== "METRIC_CONSISTENCY" && ruleType !== "UPSTREAM_DOWNSTREAM_RECON") {
+        errors.push({ docLine: i + 1, message: `@quality 类型 ${ruleType} 不允许填写 metricRef（仅 METRIC_CONSISTENCY 必填 / UPSTREAM_DOWNSTREAM_RECON 可选）` })
+      }
+    }
+    if (/^\s*--\s*@metric-time\s*:/i.test(raw)) {
+      const rest = raw.replace(/^\s*--\s*@metric-time\s*:\s*/i, "").trim()
+      const keys: Record<string, string> = {}
+      for (const part of rest.split(/[,，]\s*/)) {
+        const eq = part.indexOf("=")
+        if (eq > 0) keys[part.slice(0, eq).trim().toLowerCase()] = part.slice(eq + 1).trim()
+      }
+      const missing = ["field", "grain", "role", "timezone", "alignment", "required_filter"].filter(key => !keys[key])
+      if (missing.length > 0) {
+        errors.push({ docLine: i + 1, message: `@metric-time 缺少键 ${missing.join("/")}（6 键齐全：field/grain/role/timezone/alignment/required_filter）` })
+      }
+      if (keys["grain"] && !METRIC_TIME_GRAINS.has(keys["grain"]!)) {
+        errors.push({ docLine: i + 1, message: `@metric-time grain=${keys["grain"]} 非法（只允许 minute/hour/day/week/month/quarter/year）` })
+      }
+    }
+    if (/^\s*--\s*@cleaning\s*:/i.test(raw)) {
+      const rest = raw.replace(/^\s*--\s*@cleaning\s*:\s*/i, "").trim()
+      const tokens = rest.split(/\s+/).filter(Boolean)
+      const options: Record<string, string> = {}
+      for (const token of tokens.slice(1)) {
+        const kv = /^([A-Za-z][A-Za-z0-9_-]*)\s*=\s*(.*)$/.exec(token)
+        if (kv) options[kv[1]!.toLowerCase()] = kv[2]!.replace(/^["']|["']$/g, "")
+      }
+      if (!options["action"]) errors.push({ docLine: i + 1, message: "@cleaning 锚点缺少 action=<封闭动作>" })
+      if (!options["version"]) {
+        errors.push({ docLine: i + 1, message: "@cleaning 锚点缺少 version=<vN|vN.M>" })
+      } else if (!/^v\d+(\.\d+)?$/.test(options["version"]!)) {
+        errors.push({ docLine: i + 1, message: `@cleaning version=${options["version"]} 非法（格式 vN / vN.M，如 v1、v2.1）` })
+      }
+      if (!options["target"]) {
+        errors.push({ docLine: i + 1, message: "@cleaning 锚点缺少 target=<outputAlias|row>" })
+      }
+      if ((options["action"] === "filter-rows" || options["action"] === "dedupe") && options["target"] && options["target"] !== "row") {
+        errors.push({ docLine: i + 1, message: `@cleaning action=${options["action"]} 的 target 必须为 row` })
+      }
+    }
+    if (/^\s*--\s*@entity\s*:/i.test(raw)) hasEntityAnchor = true
+    if (/^\s*--\s*@layer\s*:/i.test(raw)) hasLayerAnchor = true
     const codePart = stripLineComment(raw)
     if (/(?:^|;)\s*(?:CREATE(?:\s+OR\s+REPLACE)?|ALTER|DROP)\s+(?:EXTERNAL\s+)?(?:TABLE|DATABASE|SCHEMA)\b/i.test(codePart)) {
       errors.push({
@@ -258,6 +343,12 @@ export function staticLint(content: string): SandboxIssue[] {
     if (badVar && i === lines.length - 1) errors.push({ docLine: i + 1, message: "模板变量未闭合" })
   }
   if (statementText.trim()) checkStatement(statementStart, statementText)
+  if (hasSegmentHeader && !hasQualityAnchor && !hasEntityAnchor) {
+    errors.push({ message: "ETL 文件头缺少 -- @entity: <db.table> 锚点" })
+  }
+  if (hasEntityAnchor && !hasLayerAnchor) {
+    errors.push({ message: "ETL 文件头缺少独立 -- @layer: <ods|dim|dwd|dws|ads|dqc|tmp> 锚点（@entity 尾随括号（<layer>）会被扫描器丢弃，不能替代 @layer）" })
+  }
   if (inSingle) errors.push({ message: "存在未闭合的单引号字符串" })
   if (parenDepth > 0) errors.push({ docLine: parenStartLine, message: `括号未闭合（起点行 ${parenStartLine}，嵌套差 ${parenDepth}）` })
   return errors

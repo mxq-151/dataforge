@@ -27,12 +27,17 @@ import {
   formatSliceableBy,
   formatValueDomainUsedBy,
   formatValueDomainValues,
+  displayFieldReference,
+  isCanonicalTableReference,
   isDerivedCleaningRule,
+  mergeMetricDefinition,
   normalizeDesignTableName,
   normalizeMetricFreshness,
+  normalizeTableReferenceList,
   parseDesignCellList,
   parseTableReference,
   resolveCleaningTargetLevel,
+  resolveQualityAcceptance,
   resolveQualityDesignFields,
 } from './design-spec';
 import { normalizeCleaningAction, normalizeQualityRuleType, normalizeQualitySeverity } from './record-gate';
@@ -356,27 +361,36 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     const metrics = activeItems(model.indicators);
     if (metrics.length === 0) return '（暂无指标定义）';
     const layerIndex = buildTableLayerIndex(model);
+    const databaseIndex = buildTableDatabaseIndex(model);
     const drillByMetric = new Map((model.design?.metricDrills ?? []).map(drill => [drill.metricCode, drill]));
-    // 2.2 单表：业务语义 + 最小逻辑契约。
+    // 2.2 单表（16 列）：业务/治理元数据；技术表达式/时间语义由 ETL SQL 锚点承载。
     const rows = metrics.map((indicator) => {
       const drill = drillByMetric.get(indicator.code);
       const cellSliceable = parseDesignCellList(indicator.fields?.sliceableBy);
       const sliceableBy = drill?.sliceableBy?.length ? drill.sliceableBy : cellSliceable;
+      const rawSourceTable = itemValue(indicator, 'sourceTable');
+      const sourceBare = normalizeDesignTableName(rawSourceTable);
+      const sourceTable = isCanonicalTableReference(rawSourceTable)
+        ? rawSourceTable
+        : (sourceBare && databaseIndex.get(sourceBare) ? `${databaseIndex.get(sourceBare)}.${sourceBare}` : rawSourceTable);
+      const rawTargets = itemValue(indicator, 'targetTable', 'targetTables');
+      const targetTables = normalizeTableReferenceList(rawTargets, layerIndex, '', databaseIndex);
       return [
         backendCell(indicator.code),
         backendCell(itemLabel(indicator)),
         formatMetricAliases(indicator.fields?.aliases),
-        backendCell(itemValue(indicator, 'definition', 'meaning', 'businessMeaning')),
-        backendCell(itemValue(indicator, 'caliber')),
+        backendCell(itemValue(indicator, 'domain', 'domainCode', 'theme', 'businessDomain')),
+        backendCell(mergeMetricDefinition(indicator.fields)),
         backendCell(itemValue(indicator, 'unit')),
         backendCell(itemValue(indicator, 'metricGrain')),
+        backendCell(sourceTable),
+        targetTables.length ? backendCell(targetTables.join(DESIGN_LIST_SEPARATOR)) : DESIGN_BACKEND_EMPTY_CELL,
         backendCell(itemValue(indicator, 'additivity')),
         backendCell(itemValue(indicator, 'direction')),
         backendCell(itemValue(indicator, 'rounding', 'precision')),
-        backendCell(itemValue(indicator, 'logicalExpression')),
-        backendCell(itemValue(indicator, 'sourceTable')),
-        formatMetricTimeBinding(indicator.fields, layerIndex),
         formatSliceableBy(sliceableBy, layerIndex),
+        backendCell(itemValue(indicator, 'drillPaths')),
+        backendCell(itemValue(indicator, 'owner')),
         backendCell(itemValue(indicator, 'remark')),
       ];
     });
@@ -386,46 +400,15 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
   if (no === '2.3') {
     const items = activeItems(model.cleaningRules);
     if (items.length === 0) return '（暂无清洗规则）';
-    const layerIndex = buildTableLayerIndex(model);
-    const databaseIndex = buildTableDatabaseIndex(model);
     const byRule = new Map((model.design?.cleaningMappings ?? []).map(mapping => [mapping.ruleCode, mapping]));
     const rows = items.map((item) => {
       const mapping = byRule.get(item.code);
-      const actionRaw = itemValue(item, 'action', 'phase');
-      const action = normalizeCleaningAction(actionRaw) || actionRaw;
-      const targetLevel = String(mapping?.targetLevel ?? '').trim().toLowerCase()
-        || resolveCleaningTargetLevel(item);
-      const targetTableRaw = String(mapping?.targetTable ?? itemValue(item, 'targetTable', 'sourceTable')).trim();
-      const targetTable = targetTableRaw ? normalizeDesignTableName(targetTableRaw) : '';
-      const parsedTargetTable = targetTableRaw ? parseTableReference(targetTableRaw, layerIndex) : null;
-      const targetLayer = String(mapping?.targetLayer ?? '').trim().toLowerCase()
-        || parsedTargetTable?.layer
-        || (targetTable ? layerIndex.get(targetTable) ?? '' : '');
-      const targetDatabase = parsedTargetTable?.database
-        || (targetTable ? databaseIndex.get(targetTable) : undefined)
-        || targetLayer;
-      const targetFields = parseDesignCellList(
-        mapping?.targetFields ?? itemValue(item, 'targetFields', 'targetField'),
-      );
-      const targetFieldLevel = targetFields.length || targetLevel
-        ? `${targetFields.length ? `fields=${targetFields.join('、')}; ` : ''}level=${targetLevel}`
-        : DESIGN_BACKEND_EMPTY_CELL;
-      const cleaningVersion = itemValue(item, 'cleaningVersion', 'version')
-        || String(mapping?.version ?? '').trim();
-      const executionOrder = itemValue(item, 'executionOrder')
-        || String(mapping?.executionOrder ?? mapping?.priority ?? '').trim();
-      const params = itemValue(item, 'params')
-        || String(mapping?.params ?? '').trim();
       return [
         backendCell(item.code),
         backendCell(itemLabel(item)),
-        backendCell(action),
-        backendCell(cleaningVersion),
-        backendCell(executionOrder),
-        targetTable ? canonicalTableRef(targetDatabase, targetTable) : DESIGN_BACKEND_EMPTY_CELL,
-        targetFieldLevel,
-        backendCell(params),
+        backendCell(itemValue(item, 'meaning', 'businessMeaning', 'description') || String(mapping?.meaning ?? '').trim()),
         backendCell(mapping?.exception?.trim() || itemValue(item, 'exception', 'exceptionHandling', 'onError')),
+        backendCell(itemValue(item, 'owner') || String(mapping?.owner ?? '').trim()),
         backendCell(itemValue(item, 'remark')),
       ];
     });
@@ -439,18 +422,17 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     const rows = items.map((item) => {
       const mapping = byRule.get(item.code);
       const resolved = resolveQualityDesignFields(item, mapping);
-      const params = itemValue(item, 'params')
-        || String(mapping?.params ?? '').trim();
       return [
         backendCell(item.code),
         backendCell(itemLabel(item)),
-        backendCell(resolved.ruleType),
-        backendCell(params),
-        backendCell(String(mapping?.threshold ?? '').trim() || itemValue(item, 'threshold')),
+        backendCell(itemValue(item, 'meaning', 'businessMeaning', 'description') || String(mapping?.meaning ?? '').trim()),
         backendCell(resolved.severity),
         backendCell(resolved.handling),
         backendCell(resolved.trigger),
-        backendCell(itemValue(item, 'remark', 'meaning', 'expression')),
+        backendCell(resolveQualityAcceptance(item, mapping)),
+        backendCell(itemValue(item, 'metricRef') || String(mapping?.metricRef ?? '').trim()),
+        backendCell(itemValue(item, 'owner') || String(mapping?.owner ?? '').trim()),
+        backendCell(itemValue(item, 'remark')),
       ];
     });
     return tableText(specHeaders('quality'), rows);
@@ -461,14 +443,21 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     if (items.length === 0) return '（暂无值域定义）';
     const rows = [...items]
       .sort((left, right) => String(left.name ?? '').localeCompare(String(right.name ?? '')))
-      .map((valueDomain) => ([
-        backendCell(valueDomain.name),
-        backendCell(valueDomain.label),
-        backendCell(valueDomain.valueType),
-        formatValueDomainValues(valueDomain.values ?? []),
-        formatValueDomainUsedBy(valueDomain.usedBy),
-        backendCell(valueDomain.remark),
-      ]));
+      .map((valueDomain) => {
+        const source = String(valueDomain.source ?? '').trim()
+          || (String(valueDomain.sourceTable ?? '').trim() ? '引用表' : (valueDomain.values?.length ? '内嵌枚举' : ''));
+        const isReference = source === '引用表';
+        return [
+          backendCell(valueDomain.name),
+          backendCell(valueDomain.label),
+          backendCell(valueDomain.valueType),
+          backendCell(source),
+          isReference ? DESIGN_BACKEND_EMPTY_CELL : formatValueDomainValues(valueDomain.values ?? []),
+          isReference ? backendCell(valueDomain.sourceTable) : DESIGN_BACKEND_EMPTY_CELL,
+          formatValueDomainUsedBy(valueDomain.usedBy),
+          backendCell(valueDomain.remark),
+        ];
+      });
     return tableText(specHeaders('valueDomains'), rows);
   }
 
@@ -476,8 +465,8 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     const items = model.design?.fieldHierarchies ?? [];
     if (items.length === 0) return '（暂无字段层级）';
     const rows = items.map(hierarchy => ([
-      backendCell(hierarchy.child),
-      backendCell(hierarchy.parent),
+      backendCell(displayFieldReference(hierarchy.child)),
+      backendCell(displayFieldReference(hierarchy.parent)),
       backendCell(hierarchy.remark),
     ]));
     return tableText(specHeaders('fieldHierarchies'), rows);
@@ -487,9 +476,9 @@ function renderDesignSection(model: DesignDocModel, no: string): string {
     const items = model.design?.fieldAliases ?? [];
     if (items.length === 0) return '（暂无字段别名）';
     const rows = [...items]
-      .sort((left, right) => String(left.field ?? '').localeCompare(String(right.field ?? '')))
+      .sort((left, right) => displayFieldReference(left.field).localeCompare(displayFieldReference(right.field)))
       .map(alias => ([
-        backendCell(alias.field),
+        backendCell(displayFieldReference(alias.field)),
         formatFieldAliases(alias.aliases),
         backendCell(alias.remark),
       ]));

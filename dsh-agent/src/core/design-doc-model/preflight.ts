@@ -4,12 +4,15 @@ import type { DesignDocModel, DesignDocItem } from "@dataforge/contracts"
 import {
   buildTableDatabaseIndex,
   designDocGrainSupportIssues,
+  isDesignFieldReference,
   normalizeDesignTableName,
   normalizeAliasTerm,
   normalizeTableReferenceList,
   normalizeValueDomainName,
   parseSourceFieldId,
   parseTableReference,
+  parseValueDomainReferenceTable,
+  toCanonicalSourceFieldId,
   warehouseDesignSpecIssues,
 } from "@dataforge/contracts"
 
@@ -562,10 +565,15 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
           message: `${collection} ${item.code} 与语义规约 ID 末段 ${slug} 不一致：契约要求文档 code 直接使用语义规约 slug`,
         })
       }
-      if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(item.code)) {
+      const codePattern = collection === 'indicators' || collection === 'cleaningRules' || collection === 'qualityRules'
+        ? /^[a-z][a-z0-9_]*$/
+        : /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+      if (!codePattern.test(item.code)) {
         issues.push({
           code: 'code-format-invalid', itemType: collection, itemRef: item.code, severity: 'error',
-          message: `${collection} 编码 ${item.code} 不是合法 slug（允许 [A-Za-z0-9_-]）`,
+          message: collection === 'indicators' || collection === 'cleaningRules' || collection === 'qualityRules'
+            ? `${collection} 编码 ${item.code} 非法：必须匹配 ^[a-z][a-z0-9_]*$`
+            : `${collection} 编码 ${item.code} 不是合法 slug（允许 [A-Za-z0-9_-]）`,
         })
       }
     }
@@ -711,7 +719,7 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     }
   }
   const checkFieldDatabase = (itemType: string, itemRef: string, fieldId: string, label: string): void => {
-    const parsedField = parseSourceFieldId(fieldId)
+    const parsedField = parseSourceFieldId(toCanonicalSourceFieldId(fieldId) || fieldId)
     if (!parsedField) return
     const actual = actualDatabaseOf(parsedField.table)
     if (actual && parsedField.db !== actual) {
@@ -756,7 +764,17 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
   // ── v1.29 值域 / 指标下钻约束 / 字段层级引用真实性 ──────────────
   const sourceFields = context?.sourceFields
   const hasFieldInfo = sourceFields !== undefined
-  const fieldExists = (id: string): boolean => !hasFieldInfo || Object.prototype.hasOwnProperty.call(sourceFields, id)
+  const resolveFieldKey = (field: string): string => {
+    const value = String(field ?? '').trim()
+    if (!sourceFields || Object.prototype.hasOwnProperty.call(sourceFields, value)) return value
+    const parts = value.split('.')
+    if (parts.length === 3) {
+      const candidate = `table:hive/${parts[0]}/${parts[1]}/${parts[2]}`
+      if (Object.prototype.hasOwnProperty.call(sourceFields, candidate)) return candidate
+    }
+    return toCanonicalSourceFieldId(value) || value
+  }
+  const fieldExists = (id: string): boolean => !hasFieldInfo || Object.prototype.hasOwnProperty.call(sourceFields, resolveFieldKey(id))
   const pushAdvanced = (
     severity: 'error' | 'warning',
     code: string,
@@ -772,25 +790,27 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
   }
   const designParentMap = new Map<string, string>()
   for (const hierarchy of model.design?.fieldHierarchies ?? []) {
-    const child = String(hierarchy.child ?? '').trim()
-    const parent = String(hierarchy.parent ?? '').trim()
-    if (!child || !parent) continue
-    checkFieldDatabase('fieldHierarchies', child, child, '字段层级子字段')
-    checkFieldDatabase('fieldHierarchies', child, parent, '字段层级父字段')
+    const childRaw = String(hierarchy.child ?? '').trim()
+    const parentRaw = String(hierarchy.parent ?? '').trim()
+    if (!childRaw || !parentRaw) continue
+    const child = resolveFieldKey(childRaw)
+    const parent = resolveFieldKey(parentRaw)
+    checkFieldDatabase('fieldHierarchies', childRaw, child, '字段层级子字段')
+    checkFieldDatabase('fieldHierarchies', childRaw, parent, '字段层级父字段')
     designParentMap.set(child, parent)
     if (hasFieldInfo) {
-      if (!fieldExists(child)) {
-        pushAdvanced('error', 'unresolved-field-hierarchy', 'fieldHierarchies', child, `字段层级子字段 ${child} 不是已发布 confirmed SourceField`);
+      if (!fieldExists(childRaw)) {
+        pushAdvanced('error', 'unresolved-field-hierarchy', 'fieldHierarchies', childRaw, `字段层级子字段 ${childRaw} 不是已发布 confirmed SourceField`);
       }
-      if (!fieldExists(parent)) {
-        pushAdvanced('error', 'unresolved-field-hierarchy', 'fieldHierarchies', child, `字段层级父字段 ${parent} 不是已发布 confirmed SourceField`);
+      if (!fieldExists(parentRaw)) {
+        pushAdvanced('error', 'unresolved-field-hierarchy', 'fieldHierarchies', childRaw, `字段层级父字段 ${parentRaw} 不是已发布 confirmed SourceField`);
       }
     }
     const publishedParent = publishedParentMap.get(child)
     if (publishedParent && publishedParent !== parent) {
       pushAdvanced(
-        'error', 'field-hierarchy-conflict', 'fieldHierarchies', child,
-        `字段层级 ${child} → ${parent} 与已发布 parentField ${publishedParent} 不一致`,
+        'error', 'field-hierarchy-conflict', 'fieldHierarchies', childRaw,
+        `字段层级 ${childRaw} → ${parentRaw} 与已发布 parentField ${publishedParent} 不一致`,
       );
     }
   }
@@ -843,15 +863,6 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     const typeInfo = sourceFields?.[field]?.type
     return typeInfo ? classifyFieldType(typeInfo)?.temporal === true : false
   }
-  const resolveFieldKey = (field: string): string => {
-    if (!sourceFields || Object.prototype.hasOwnProperty.call(sourceFields, field)) return field
-    const parts = field.split('.')
-    if (parts.length === 3) {
-      const candidate = `table:hive/${parts[0]}/${parts[1]}/${parts[2]}`
-      if (Object.prototype.hasOwnProperty.call(sourceFields, candidate)) return candidate
-    }
-    return field
-  }
   const sliceableEntries: Array<{ itemType: string; itemRef: string; field: string }> = []
   for (const drill of model.design?.metricDrills ?? []) {
     const metricCode = String(drill.metricCode ?? '').trim()
@@ -896,13 +907,17 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
 
   // 字段别名（2.7）：字段端点存在性 + 与已发布同表字段 name/别名冲突（跨实体由本地上下文校验）
   for (const entry of model.design?.fieldAliases ?? []) {
-    const fieldId = String(entry.field ?? '').trim()
-    if (!fieldId) continue
-    checkFieldDatabase('fieldAliases', fieldId, fieldId, '字段别名字段')
-    if (hasFieldInfo && !fieldExists(fieldId)) {
+    const fieldRaw = String(entry.field ?? '').trim()
+    if (!fieldRaw) continue
+    if (!isDesignFieldReference(fieldRaw)) {
+      pushAdvanced('error', 'field-alias-ref-invalid', 'fieldAliases', fieldRaw, `字段别名的 field "${fieldRaw}" 必须是「库.表.列」三段式`);
+    }
+    const fieldId = resolveFieldKey(fieldRaw)
+    checkFieldDatabase('fieldAliases', fieldRaw, fieldId, '字段别名字段')
+    if (hasFieldInfo && !fieldExists(fieldRaw)) {
       pushAdvanced(
-        'error', 'unresolved-field-alias', 'fieldAliases', fieldId,
-        `字段别名引用的字段 ${fieldId} 不是已发布 confirmed SourceField`,
+        'error', 'unresolved-field-alias', 'fieldAliases', fieldRaw,
+        `字段别名引用的字段 ${fieldRaw} 不是已发布 confirmed SourceField`,
       );
       continue
     }
@@ -917,8 +932,8 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
         const otherAliases = (info.aliases ?? []).map(item => normalizeAliasTerm(item)).filter(Boolean)
         if (otherName === alias || otherAliases.includes(alias)) {
           pushAdvanced(
-            'error', 'field-alias-conflict', 'fieldAliases', fieldId,
-            `字段 ${fieldId} 的别名 "${rawAlias}" 与同表字段 ${otherId} 的 name/别名冲突（同表内归一后必须唯一）`,
+            'error', 'field-alias-conflict', 'fieldAliases', fieldRaw,
+            `字段 ${fieldRaw} 的别名 "${rawAlias}" 与同表字段 ${otherId} 的 name/别名冲突（同表内归一后必须唯一）`,
           )
           break
         }
@@ -926,15 +941,18 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
     }
   }
 
-  // 共享 ValueDomain：引用字段存在性/互斥/类型与约束兼容/已发布值域冲突
+  // 共享 ValueDomain：引用字段存在性/互斥/类型与约束兼容/已发布值域冲突/引用表 DDL 存在性
   const fieldValueDomain = new Map<string, string>()
   for (const valueDomain of model.design?.valueDomains ?? []) {
     const name = String(valueDomain.name ?? '').trim()
     if (!name) continue
     const valueType = String(valueDomain.valueType ?? '').trim()
     const normalized = normalizeValueDomainName(name)
+    const source = String(valueDomain.source ?? '').trim()
+      || (String(valueDomain.sourceTable ?? '').trim() ? '引用表' : (valueDomain.values?.length ? '内嵌枚举' : ''))
+    const isReference = source === '引用表'
     const published = context?.publishedValueDomains?.[normalized]
-    if (published) {
+    if (published && !isReference) {
       const publishedCodes = Array.isArray(published.values)
         ? published.values
           .map(value => (value && typeof value === 'object' ? String((value as Record<string, unknown>).code ?? '').trim() : ''))
@@ -951,41 +969,69 @@ export function preflightDesignDocModel(model: DesignDocModel, context?: Preflig
         );
       }
     }
+    if (isReference) {
+      const parsedReference = parseValueDomainReferenceTable(valueDomain.sourceTable)
+      const columns = context?.tableFields
+      if (parsedReference && columns) {
+        const tableColumns = columns[parsedReference.table] ?? columns[parsedReference.table.toLowerCase()]
+        if (Array.isArray(tableColumns) && tableColumns.length > 0) {
+          const known = new Set(tableColumns.map(column => column.toLowerCase()))
+          for (const [label, column] of [
+            ['code_col', parsedReference.codeColumn],
+            ['label_col', parsedReference.labelColumn],
+            ...(parsedReference.parentColumn ? [['parent_col', parsedReference.parentColumn] as [string, string]] : []),
+            ...(parsedReference.levelColumn ? [['level_col', parsedReference.levelColumn] as [string, string]] : []),
+          ] as Array<[string, string]>) {
+            if (!known.has(column.toLowerCase())) {
+              pushAdvanced('error', 'value-domain-reference-column-missing', 'valueDomains', name,
+                `值域 ${name} 的引用表 ${parsedReference.tableRef} 缺少 ${label}=${column} 列（DDL 列清单中不存在）`)
+            }
+          }
+        } else if (context?.artifactTables && context.artifactTables.length > 0) {
+          const artifactTables = new Set(context.artifactTables.map(shortName))
+          if (!artifactTables.has(parsedReference.table)) {
+            pushAdvanced('error', 'value-domain-reference-table-missing', 'valueDomains', name,
+              `值域 ${name} 的引用表 ${parsedReference.tableRef} 在仓库 DDL 产物中不存在`)
+          }
+        }
+      }
+    }
     for (const fieldRef of valueDomain.usedBy ?? []) {
-      const field = String(fieldRef ?? '').trim()
-      if (!field) continue
-      checkFieldDatabase('valueDomains', name, field, '值域引用字段')
-      if (hasFieldInfo && !fieldExists(field)) {
-        pushAdvanced('error', 'unresolved-value-domain-field', 'valueDomains', name, `值域 ${name} 的引用字段 ${field} 不是已发布 confirmed SourceField`);
+      const fieldRaw = String(fieldRef ?? '').trim()
+      if (!fieldRaw) continue
+      const field = resolveFieldKey(fieldRaw)
+      checkFieldDatabase('valueDomains', name, fieldRaw, '值域引用字段')
+      if (hasFieldInfo && !fieldExists(fieldRaw)) {
+        pushAdvanced('error', 'unresolved-value-domain-field', 'valueDomains', name, `值域 ${name} 的引用字段 ${fieldRaw} 不是已发布 confirmed SourceField`);
         continue
       }
       const existingDomain = fieldValueDomain.get(field)
       if (existingDomain && existingDomain !== name) {
-        pushAdvanced('error', 'duplicate-field-value-domain', 'valueDomains', name, `字段 ${field} 同时被多个值域引用：${existingDomain} / ${name}`);
+        pushAdvanced('error', 'duplicate-field-value-domain', 'valueDomains', name, `字段 ${fieldRaw} 同时被多个值域引用：${existingDomain} / ${name}`);
       }
       fieldValueDomain.set(field, name)
       const info = sourceFields?.[field]
       if (!info) continue
       if (info.inlineValueDomain) {
-        pushAdvanced('error', 'field-value-domain-conflict', 'valueDomains', name, `字段 ${field} 已内嵌 payload.valueDomain，不能同时通过 usesValueDomain 引用共享值域 ${name}`);
+        pushAdvanced('error', 'field-value-domain-conflict', 'valueDomains', name, `字段 ${fieldRaw} 已内嵌 payload.valueDomain，不能同时通过 usesValueDomain 引用共享值域 ${name}`);
       }
       if (info.usesValueDomain) {
         const existingId = String(info.usesValueDomain).trim()
         const existingName = normalizeValueDomainName(existingId.replace(/^valuedomain:/i, ''))
         if (existingName !== normalized) {
-          pushAdvanced('error', 'field-value-domain-conflict', 'valueDomains', name, `字段 ${field} 已发布 usesValueDomain=${existingId}，与共享值域 ${name} 冲突`);
+          pushAdvanced('error', 'field-value-domain-conflict', 'valueDomains', name, `字段 ${fieldRaw} 已发布 usesValueDomain=${existingId}，与共享值域 ${name} 冲突`);
         }
       }
       const compatible = valueTypeCompatibleWithField(info.type, valueType)
       if (compatible === false) {
-        pushAdvanced('error', 'value-domain-type-incompatible', 'valueDomains', name, `值域 ${name} 的 valueType=${valueType} 与字段 ${field} 类型 ${info.type} 不兼容`);
+        pushAdvanced('error', 'value-domain-type-incompatible', 'valueDomains', name, `值域 ${name} 的 valueType=${valueType} 与字段 ${fieldRaw} 类型 ${info.type} 不兼容`);
       }
       for (const value of valueDomain.values ?? []) {
         const code = String(value.code ?? '').trim()
         if (!code) continue
         const reasons = constraintViolationsForCode(code, valueType, info.constraints)
         if (reasons.length > 0) {
-          pushAdvanced('error', 'value-domain-constraint-incompatible', 'valueDomains', name, `值域 ${name} 的枚举值不满足字段 ${field} 的约束：${reasons.join('；')}`);
+          pushAdvanced('error', 'value-domain-constraint-incompatible', 'valueDomains', name, `值域 ${name} 的枚举值不满足字段 ${fieldRaw} 的约束：${reasons.join('；')}`);
         }
       }
     }

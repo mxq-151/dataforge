@@ -33,7 +33,8 @@ describe("templates.ts 代码头与落位", () => {
     expect(skeleton.content).toContain(" * @数据源: olist_hive_prod")
     expect(skeleton.content).not.toContain("@数仓")
     expect(skeleton.content).toContain("-- @publish: 12")
-    expect(skeleton.content).toContain("-- @entity: dwd_olist_prod.dwd_olist_order_detail_d（dwd）")
+    expect(skeleton.content).toContain("-- @entity: dwd_olist_prod.dwd_olist_order_detail_d")
+    expect(skeleton.content).toContain("-- @layer: dwd")
   })
 
   it("带库前缀的目标表路径去库前缀，layer 覆盖同时作用于路径/package/@entity", () => {
@@ -45,7 +46,8 @@ describe("templates.ts 代码头与落位", () => {
       layer: "dwd",
     }, "hive")
     expect(etl.file).toBe("sql/hive/dwd/dwd_olist_order_detail_d.sql")
-    expect(etl.content).toContain("-- @entity: dwd_olist_prod.dwd_olist_order_detail_d（dwd）")
+    expect(etl.content).toContain("-- @entity: dwd_olist_prod.dwd_olist_order_detail_d")
+    expect(etl.content).toContain("-- @layer: dwd")
     const jvm = renderSkeleton({
       templateId: "etl-dwd-spark-java",
       baseline: 12,
@@ -54,7 +56,8 @@ describe("templates.ts 代码头与落位", () => {
     }, "spark")
     expect(jvm.file).toBe("spark-app/src/main/java/com/dataforge/dws/olist/job/OlistOrderDetailDJob.java")
     expect(jvm.content).toContain("package com.dataforge.dws.olist.job;")
-    expect(jvm.content).toContain("// @entity: dwd_olist_prod.dwd_olist_order_detail_d（dws）")
+    expect(jvm.content).toContain("// @entity: dwd_olist_prod.dwd_olist_order_detail_d")
+    expect(jvm.content).toContain("// @layer: dws")
   })
 
   it("JVM 模板按目标表落 job 包并生成 package/main（Java/Scala）", () => {
@@ -83,7 +86,7 @@ describe("templates.ts 代码头与落位", () => {
     expect(scala.content).toContain("def main(args: Array[String]): Unit")
   })
 
-  it("质检 SQL 骨架包含 dt 分区过滤、OR 条件括号与 duplicate_cnt", () => {
+  it("质检 SQL 骨架包含 @quality target、dt 分区过滤、OR 条件括号与 abnormal_cnt 单列输出", () => {
     const dq = renderSkeleton({
       templateId: "dq-job-hive",
       baseline: 12,
@@ -95,10 +98,12 @@ describe("templates.ts 代码头与落位", () => {
         { entityId: "quality:qr_pk", ruleCode: "qr_pk", ruleType: "PRIMARY_KEY_UNIQUE", column: "order_id" },
       ],
     }, "hive")
+    expect(dq.content).toContain("-- @quality: qr_amt_nn type=NOT_NULL target=dwd_olist_prod.dwd_order fields=pay_amt")
     expect(dq.content).toContain("WHERE dt = '${dt}' AND (pay_amt IS NULL OR TRIM(pay_amt) = '')")
     expect(dq.content).toContain("FROM dwd_olist_prod.dwd_order")
     expect(dq.content).toContain("WHERE dt = '${dt}'")
-    expect(dq.content).toContain("COUNT(*) AS duplicate_cnt")
+    expect(dq.content).toContain("COUNT(*) AS abnormal_cnt")
+    expect(dq.content).not.toContain("duplicate_cnt")
   })
 
   it("renderSchedulingHeader 对 Python 输出 # 行注释头", () => {
@@ -300,6 +305,65 @@ describe("staticLint 块注释与 DDL 禁止", () => {
     expect(staticLint("SELECT /*+ MAPJOIN(dim) */ a FROM fact f JOIN dim ON f.id = dim.id;")).toEqual([])
     const bad = staticLint("SELECT /*+ UNKNOWN_HINT(dim) */ a FROM fact;")
     expect(bad.some((issue) => issue.message.includes("不支持的 Join/广播 hint"))).toBe(true)
+  })
+})
+
+describe("新协议锚点（@metric / @metric-time / @metric-drillable / @metric-use / @cleaning / @quality）", () => {
+  it("ETL 骨架生成新协议指标锚点与 @cleaning version/target", () => {
+    const skeleton = renderSkeleton({
+      templateId: "etl-dwd-hive-sql",
+      baseline: 12,
+      targetTable: "dwd_olist_order_detail_d",
+      database: "olist_dwd",
+      layer: "dwd",
+      metric: {
+        entityId: "metric:olist_m01_gmv",
+        code: "olist_m01_gmv",
+        computation: { kind: "agg", fn: "sum", fromField: ["dwd_order/pay_amt"] },
+        sourceTable: "dwd_order",
+        metricTime: { field: "pay_time", grain: "day", role: "pay" },
+        drillable: ["olist_dim.dim_olist_customer.customer_state"],
+      },
+      cleaning: [
+        { entityId: "cleaning:cln_a", ruleCode: "cln_a", action: "fill-missing", cleaningVersion: "v2", target: { fields: ["order_id"] } },
+        { entityId: "cleaning:cln_d", ruleCode: "cln_d", action: "dedupe", cleaningVersion: "v3", target: { level: "row" } },
+      ],
+    }, "hive")
+    expect(skeleton.content).toContain("-- @cleaning: cln_a action=fill-missing version=v2 target=order_id")
+    expect(skeleton.content).toContain("-- @cleaning: cln_d action=dedupe version=v3 target=row")
+    expect(skeleton.content).toContain("-- @metric: olist_m01_gmv")
+    expect(skeleton.content).toContain("-- @metric-time: field=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false")
+    expect(skeleton.content).toContain("-- @metric-drillable: olist_dim.dim_olist_customer.customer_state")
+    expect(skeleton.content).toContain("-- @metric-use: olist_m01_gmv column=metric_value")
+    expect(skeleton.content).not.toContain("@metric-binding")
+    expect(staticLint(skeleton.content)).toEqual([])
+  })
+
+  it("质检骨架 @quality 含 target 与 METRIC_CONSISTENCY metricRef", () => {
+    const dq = renderSkeleton({
+      templateId: "dq-job-hive",
+      baseline: 12,
+      targetTable: "dwd_order",
+      database: "olist_dwd",
+      layer: "dwd",
+      qualityRules: [
+        { entityId: "quality:q01", ruleCode: "q01", ruleType: "METRIC_CONSISTENCY", metricRef: "olist_m01_gmv", column: "order_id" },
+      ],
+    }, "hive")
+    expect(dq.content).toContain("-- @quality: q01 type=METRIC_CONSISTENCY target=olist_dwd.dwd_order fields=order_id metricRef=olist_m01_gmv")
+    expect(staticLint(dq.content)).toEqual([])
+  })
+
+  it("staticLint 校验 @metric-time grain / @cleaning version / @quality target 与 ETL @entity+@layer", () => {
+    expect(staticLint("-- @metric-time: field=pay_time, grain=minute, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @metric-time: field=pay_time, grain=second, role=pay, timezone=UTC, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").some((issue) => issue.message.includes("grain"))).toBe(true)
+    expect(staticLint("-- @cleaning: c action=dedupe version=v1.2 target=row\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @cleaning: c action=dedupe version=1 target=row\nSELECT 1").some((issue) => issue.message.includes("version"))).toBe(true)
+    expect(staticLint("-- @quality: q type=NOT_NULL target=olist_dwd.dwd_order\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @quality: q type=NOT_NULL target=dwd_order\nSELECT 1").some((issue) => issue.message.includes("target"))).toBe(true)
+    expect(staticLint("-- @segment header\n-- @publish: 1\n-- @entity: olist_dwd.dwd_order\n-- @layer: dwd\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @segment header\n-- @publish: 1\n-- @entity: olist_dwd.dwd_order（dwd）\nSELECT 1").some((issue) => issue.message.includes("@layer"))).toBe(true)
+    expect(staticLint("-- @metric-binding: m target=x\nSELECT 1").some((issue) => issue.message.includes("legacy"))).toBe(true)
   })
 })
 

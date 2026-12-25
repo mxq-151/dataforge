@@ -87,6 +87,8 @@ export interface WarehouseDesignCleaningMapping {
   targetLevel?: string;
   params?: string;
   exception?: string;
+  meaning?: string;
+  owner?: string;
   priority?: string;
   executionOrder?: string;
   version?: string;
@@ -103,6 +105,12 @@ export interface WarehouseDesignQualityMapping {
   ruleType?: string;
   params?: string;
   threshold?: string;
+  /** 2.4 验收标准（如 abnormal_cnt <= 0）。 */
+  acceptance?: string;
+  /** 2.4 metricRef：METRIC_CONSISTENCY 必填，UPSTREAM_DOWNSTREAM_RECON 可选。 */
+  metricRef?: string;
+  meaning?: string;
+  owner?: string;
   severity?: string;
   handling?: string;
   trigger?: string;
@@ -133,6 +141,10 @@ export interface WarehouseDesignValueDomain {
   name: string;
   label?: string;
   valueType: string;
+  /** 值域来源：内嵌枚举 / 引用表（必填，不设默认）。 */
+  source?: string;
+  /** 引用表：库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])；内嵌枚举行留空。 */
+  sourceTable?: string;
   values: WarehouseDesignValueDomainValue[];
   usedBy?: string[];
   remark?: string;

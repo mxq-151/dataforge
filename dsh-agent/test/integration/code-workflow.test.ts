@@ -243,14 +243,18 @@ describe("W1 新指标全链路", () => {
     expect(etlContent).toContain(" * @数据源: olist_hive_prod")
     expect(etlContent).not.toContain("@数仓")
     expect(etlContent).toContain("-- @publish: 12")
-    expect(etlContent).toContain("-- @entity: dwd_order（dwd）")
+    expect(etlContent).toContain("-- @entity: dwd_order")
+    expect(etlContent).toContain("-- @layer: dwd")
     expect(etlContent).toContain("-- @note:")
-    expect(etlContent).toContain("-- @cleaning: r1 action=fill-missing target=user_id")
-    expect(etlContent).toContain("-- @cleaning: r2 action=dedupe target=order_id")
-    expect(etlContent).toContain("-- @metric-binding: metric_gmv target=metric_value")
+    expect(etlContent).toContain("-- @cleaning: r1 action=fill-missing version=v3 target=user_id")
+    expect(etlContent).toContain("-- @cleaning: r2 action=dedupe version=v3 target=row")
+    expect(etlContent).toContain("-- @metric: metric_gmv")
+    expect(etlContent).toContain("-- @metric-time: field=<column>, grain=day, role=other, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false")
+    expect(etlContent).toContain("-- @metric-drillable:")
+    expect(etlContent).toContain("-- @metric-use: metric_gmv column=metric_value")
+    expect(etlContent).not.toContain("@metric-binding")
     expect(etlContent).not.toMatch(/--\s*@rule\s*:/)
     expect(etlContent).not.toContain("@segment dq")
-    expect(etlContent).not.toMatch(/--\s*@metric\s*:/)
 
     const outline = (await host.call("vds_codeOutline", { file })) as { ok: boolean; data?: { segments: Array<{ segmentId: string; lineStart: number; lineEnd: number }>; filePublish?: number } }
     expect(outline.data?.filePublish).toBe(12)
@@ -292,12 +296,11 @@ describe("W1 新指标全链路", () => {
     expect(dqFile).toBe("sql/hive/quality/dwd_order.sql")
     const dqContent = fs.readFileSync(path.join(root, dqFile), "utf8")
     expect(dqContent).toContain("-- @publish: 12")
-    expect(dqContent).toContain("-- @quality: qr_amt_nn type=NOT_NULL")
+    expect(dqContent).toContain("-- @quality: qr_amt_nn type=NOT_NULL target=dwd_order fields=pay_amt")
     expect(dqContent).toContain("SELECT COUNT(*) AS abnormal_cnt")
     expect(dqContent).toContain("FROM dwd_order")
     expect(dqContent).toContain("WHERE dt = '${dt}' AND (pay_amt IS NULL OR TRIM(pay_amt) = '')")
     expect(dqContent).not.toMatch(/--\s*@rule\s*:/)
-    expect(dqContent).not.toMatch(/--\s*@metric\s*:/)
 
     const dqStatic = ((await host.call("sandbox_runDqRule", { dqFile, ruleId: "qr_amt_nn" })) as {
       data?: { ok?: boolean; verified?: boolean; warning?: string }
@@ -740,7 +743,8 @@ describe("增量开发：任务包 delta 与脚手架 incrementalPlan", () => {
       " */",
       "-- @segment header",
       "-- @publish: 12",
-      "-- @entity: dwd_inc_demo（dwd）",
+      "-- @entity: dwd_inc_demo",
+      "-- @layer: dwd",
       "",
       "-- @segment main",
       "INSERT OVERWRITE TABLE dwd_inc_demo PARTITION (dt = '${dt}')",
@@ -773,10 +777,10 @@ describe("增量开发：任务包 delta 与脚手架 incrementalPlan", () => {
     expect(plan.data?.incrementalPlan?.missing.metricBindings).toEqual(["metric_gmv"])
     expect(plan.data?.incrementalPlan?.missing.cleaningRules.sort()).toEqual(["r1", "r2"])
     const actions = plan.data?.incrementalPlan?.actions ?? []
-    expect(actions.map((action) => action.kind)).toEqual(["cleaning", "cleaning", "metric-binding"])
+    expect(actions.map((action) => action.kind)).toEqual(["cleaning", "cleaning", "metric"])
     expect(actions[2]?.code).toBe("metric_gmv")
-    expect(actions[2]?.anchor).toBe("-- @metric-binding: metric_gmv target=<outputAlias>")
-    expect(actions.every((action) => action.insertBeforeLine === 13)).toBe(true)
+    expect(actions[2]?.anchor).toBe("-- @metric: metric_gmv")
+    expect(actions.every((action) => action.insertBeforeLine === 14)).toBe(true)
   })
 })
 
@@ -801,7 +805,8 @@ async function stageNewCodeFile(file: string, publish: number): Promise<void> {
     " */",
     "-- @segment header",
     `-- @publish: ${publish}`,
-    "-- @entity: dwd_order（dwd）",
+    "-- @entity: dwd_order",
+    "-- @layer: dwd",
     "",
     "-- @segment main",
     "SELECT 1;",
@@ -811,7 +816,7 @@ async function stageNewCodeFile(file: string, publish: number): Promise<void> {
   expect(created.ok).toBe(true)
   const patched = await host.call("vds_patchCode", {
     file,
-    patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 13, lineEnd: 13, oldFingerprint: fpOf("SELECT 1;"), newContent: ["SELECT 2;"] }],
+    patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 14, lineEnd: 14, oldFingerprint: fpOf("SELECT 1;"), newContent: ["SELECT 2;"] }],
   }) as { ok: boolean }
   expect(patched.ok).toBe(true)
 }
@@ -880,7 +885,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
     await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })
     const patched = await host.call("vds_patchCode", {
       file,
-      patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 13, lineEnd: 13, oldFingerprint: fpOf("SELECT 2;"), newContent: ["SELECT 3;"] }],
+      patches: [{ blockId: `${file}#C0#main`, op: "replace", lineStart: 14, lineEnd: 14, oldFingerprint: fpOf("SELECT 2;"), newContent: ["SELECT 3;"] }],
     }) as { ok: boolean }
     expect(patched.ok).toBe(true)
     const rejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
@@ -896,7 +901,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
     await host.call("sandbox_sqlDryrun", { file })
     await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })
     const store = (host as unknown as { vds: VdsStore }).vds
-    store.setAnchors(file, [{ entityId: "dwd_order（dwd）", entityType: "SourceEntity", artifact: file, blockId: `${file}#C0#main`, stale: true }])
+    store.setAnchors(file, [{ entityId: "dwd_order", entityType: "SourceEntity", artifact: file, blockId: `${file}#C0#main`, stale: true }])
     const rejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
     expect(rejected.ok).toBe(false)
     expect(rejected.error?.details?.issues?.map((issue) => issue.code)).toContain("VDS_GATE_STALE")
@@ -959,9 +964,9 @@ describe("代码提交门禁（三绿门强制执行）", () => {
       "-- @publish: 12",
       "-- @note: 质检",
       "-- @segment main",
-      "-- @quality: qr_amt_nn type=NOT_NULL",
+      "-- @quality: qr_amt_nn type=NOT_NULL target=olist_dwd.dwd_order fields=pay_amt",
       "SELECT COUNT(*) AS abnormal_cnt",
-      "FROM dwd_order",
+      "FROM olist_dwd.dwd_order",
       "WHERE dt = '${dt}' AND pay_amt IS NULL;",
       "",
     ].join("\n")
@@ -1008,7 +1013,8 @@ describe("代码提交门禁（三绿门强制执行）", () => {
       ...header(options),
       "-- @segment header",
       "-- @publish: 12",
-      "-- @entity: dwd_order（dwd）",
+      "-- @entity: dwd_order",
+      "-- @layer: dwd",
       "",
       "-- @segment main",
       "SELECT 1;",
@@ -1019,7 +1025,8 @@ describe("代码提交门禁（三绿门强制执行）", () => {
         lines: [
           "-- @segment header",
           "-- @publish: 12",
-          "-- @entity: dwd_order（dwd）",
+          "-- @entity: dwd_order",
+          "-- @layer: dwd",
           "",
           "-- @segment main",
           "SELECT 1;",
@@ -1036,7 +1043,8 @@ describe("代码提交门禁（三绿门强制执行）", () => {
           "-- @数据源: olist_hive_prod",
           "-- @segment header",
           "-- @publish: 12",
-          "-- @entity: dwd_order（dwd）",
+          "-- @entity: dwd_order",
+          "-- @layer: dwd",
           "",
           "-- @segment main",
           "SELECT 1;",
@@ -1060,7 +1068,8 @@ describe("代码提交门禁（三绿门强制执行）", () => {
           " */",
           "-- @segment header",
           "-- @publish: 12",
-          "-- @entity: dwd_order（dwd）",
+          "-- @entity: dwd_order",
+          "-- @layer: dwd",
           "",
           "-- @segment main",
           "SELECT 1;",
@@ -1073,7 +1082,8 @@ describe("代码提交门禁（三绿门强制执行）", () => {
           ...header({ args: "--dt ${dt}" }),
           "-- @segment header",
           "-- @publish: 12",
-          "-- @entity: dwd_order（dwd）",
+          "-- @entity: dwd_order",
+          "-- @layer: dwd",
           "",
           "-- @segment main",
           "SELECT 1;",
@@ -1180,13 +1190,21 @@ describe("静态 lint", () => {
     expect(staticLint("SELECT 'unclosed").some((e) => e.message.includes("单引号"))).toBe(true)
   })
 
-  it("拒绝旧 @rule / @segment dq / 持久化 @metric 锚点，允许新协议锚点", () => {
+  it("拒绝旧 @rule / @segment dq / 旧 @metric-binding，允许新协议锚点并校验锚点协议", () => {
     expect(staticLint("-- @rule: NOT_NULL(x)\nSELECT 1").some((e) => e.message.includes("@rule"))).toBe(true)
     expect(staticLint("-- @segment dq\nSELECT 1").some((e) => e.message.includes("@segment dq"))).toBe(true)
-    expect(staticLint("-- @metric: m target=x\nSELECT 1").some((e) => e.message.includes("@metric"))).toBe(true)
-    expect(staticLint("-- @metric-binding: m target=x\nSELECT 1").length).toBe(0)
-    expect(staticLint("-- @cleaning: cln_x action=derive-field target=x\nSELECT 1").length).toBe(0)
-    expect(staticLint("-- @quality: q_x type=NOT_NULL\nSELECT COUNT(*) FROM t").length).toBe(0)
+    expect(staticLint("-- @metric-binding: m target=x\nSELECT 1").some((e) => e.message.includes("@metric-binding"))).toBe(true)
+    expect(staticLint("-- @metric: m\n-- @metric-time: field=pay_time, grain=day, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @metric-time: field=pay_time, grain=按月, role=pay, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, required_filter=false\nSELECT 1").some((e) => e.message.includes("grain"))).toBe(true)
+    expect(staticLint("-- @cleaning: cln_x action=derive-field version=v2 target=x\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @cleaning: cln_x action=derive-field target=x\nSELECT 1").some((e) => e.message.includes("version"))).toBe(true)
+    expect(staticLint("-- @cleaning: cln_x action=filter-rows version=v1 target=row\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @cleaning: cln_x action=filter-rows version=v1 target=x\nSELECT 1").some((e) => e.message.includes("row"))).toBe(true)
+    expect(staticLint("-- @quality: q_x type=NOT_NULL target=olist_dwd.dwd_order\nSELECT COUNT(*) FROM olist_dwd.dwd_order").length).toBe(0)
+    expect(staticLint("-- @quality: q_x type=NOT_NULL\nSELECT COUNT(*) FROM dwd_order").some((e) => e.message.includes("target"))).toBe(true)
+    expect(staticLint("-- @quality: q_x type=METRIC_CONSISTENCY target=dwd_order\nSELECT COUNT(*) FROM dwd_order").some((e) => e.message.includes("metricRef"))).toBe(true)
+    expect(staticLint("-- @segment header\n-- @publish: 1\n-- @entity: dwd_order\n-- @layer: dwd\nSELECT 1").length).toBe(0)
+    expect(staticLint("-- @segment header\n-- @publish: 1\n-- @entity: dwd_order（dwd）\nSELECT 1").some((e) => e.message.includes("@layer"))).toBe(true)
   })
 })
 

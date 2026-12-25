@@ -312,11 +312,25 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
                   computation: (metric.payload ?? {})["computation"] as never,
                   sourceTable: (metric.payload ?? {})["sourceTable"] as string | undefined,
                   unit: (metric.payload ?? {})["unit"] as string | undefined,
-                  ...(indicatorItem?.fields?.["logicalExpression"]
-                    ? { logicalExpression: indicatorItem.fields["logicalExpression"] }
+                  ...(indicatorItem?.fields?.["definition"] || indicatorItem?.fields?.["caliber"]
+                    ? { definition: indicatorItem.fields["definition"] || indicatorItem.fields["caliber"] }
                     : {}),
-                  ...(indicatorItem?.fields?.["filterPredicate"]
-                    ? { filterPredicate: indicatorItem.fields["filterPredicate"] }
+                  ...(indicatorItem?.fields?.["sliceableBy"]
+                    ? { drillable: String(indicatorItem.fields["sliceableBy"]).split(/[、,，;；\n]+/).map(item => item.trim()).filter(Boolean) }
+                    : {}),
+                  ...(indicatorItem?.fields?.["timeBinding"] || indicatorItem?.fields?.["eventTimeField"] || indicatorItem?.fields?.["timeGrain"]
+                    ? {
+                        metricTime: {
+                          ...(indicatorItem.fields["eventTimeField"]
+                            ? { field: String(indicatorItem.fields["eventTimeField"]).split("/").pop() }
+                            : {}),
+                          ...(indicatorItem.fields["timeGrain"] ? { grain: indicatorItem.fields["timeGrain"] } : {}),
+                          ...(indicatorItem.fields["eventTimeRole"] ? { role: indicatorItem.fields["eventTimeRole"] } : {}),
+                          ...(indicatorItem.fields["timezone"] ? { timezone: indicatorItem.fields["timezone"] } : {}),
+                          ...(indicatorItem.fields["alignment"] ? { alignment: indicatorItem.fields["alignment"] } : {}),
+                          ...(indicatorItem.fields["timeRequiredFilter"] ? { requiredFilter: /^true$/i.test(indicatorItem.fields["timeRequiredFilter"]) } : {}),
+                        },
+                      }
                     : {}),
                 }
               : undefined,
@@ -357,6 +371,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           const expectedCleaning: IncrementalExpectedCleaning[] = cleaningMetas.map((rule) => ({
             code: rule.ruleCode,
             ...(rule.action ? { action: rule.action } : {}),
+            ...(rule.cleaningVersion ? { cleaningVersion: rule.cleaningVersion } : {}),
             ...(rule.target?.fields?.[0]
               ? { targetField: rule.target.fields[0].split("/").filter(Boolean).pop() }
               : {}),
@@ -366,6 +381,8 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           const expectedQuality: IncrementalExpectedQuality[] = qualityMetas.map((rule) => ({
             code: rule.ruleCode,
             ...(rule.ruleType ? { type: rule.ruleType.toUpperCase().replace(/[-\s]+/g, "_") } : {}),
+            ...(rule.sourceTable ? { targetTable: rule.sourceTable } : {}),
+            ...(rule.column ? { column: rule.column } : {}),
             ...(rule.metricRef ? { metricRef: rule.metricRef } : {}),
           }))
           for (const mapping of modelDesign?.qualityMappings ?? []) {
@@ -373,9 +390,15 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             if (mappedTable && mappedTable !== bareTableOf(bareTarget)) continue
             const code = String(mapping.ruleCode ?? mapping.code ?? "").trim()
             if (!code || expectedQuality.some((item) => item.code.toLowerCase() === code.toLowerCase())) continue
+            const qualityItem = verified?.model?.qualityRules?.find(item => item.code === code)
             expectedQuality.push({
               code,
               ...(mapping.ruleType ? { type: String(mapping.ruleType).toUpperCase().replace(/[-\s]+/g, "_") } : {}),
+              ...(mapping.targetTable ? { targetTable: mapping.targetTable } : {}),
+              ...(mapping.targetField ? { column: String(mapping.targetField).split(/[、,，]/)[0]?.trim() } : {}),
+              ...((qualityItem?.fields?.metricRef || mapping.metricRef)
+                ? { metricRef: qualityItem?.fields?.metricRef || mapping.metricRef }
+                : {}),
             })
           }
           const incrementalPlan = buildIncrementalPlan({

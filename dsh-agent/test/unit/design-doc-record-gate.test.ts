@@ -7,8 +7,8 @@ function model(): DesignDocModel {
     schemaVersion: DESIGN_DOC_SCHEMA_VERSION,
     documentHash: "a".repeat(64),
     indicators: [{
-      code: "M001", proposedId: "metric:dw/M001",
-      fields: { name: "销售额", caliber: "SUM(amount)", logicalExpression: "SUM(t.amount)", sourceTable: "orders", status: "拟新增" }
+      code: "m001_sales", proposedId: "metric:dw/m001_sales",
+      fields: { name: "销售额", definition: "订单成交金额合计", unit: "元", metricGrain: "订单", sourceTable: "olist_dwd.dwd_order", status: "拟新增" }
     }],
     cleaningRules: [{
       code: "cln_orders_id_not_null", proposedId: "cleaning:dw/cln_orders_id_not_null",
@@ -56,16 +56,25 @@ describe("设计文档条目结构门禁", () => {
   })
 
 
-  it("清洗文档编号 C01 + 资产末段 cln_*：ruleCode 取资产末段，不再误报编码不一致", () => {
+  it("清洗规则编码统一 [a-z][a-z0-9_]* 且与 cleaning: 资产 ID 末段一致", () => {
     const withDocCode = model()
     withDocCode.cleaningRules = [{
-      code: "C01",
+      code: "cln_zip_prefix_lpad",
       name: "邮编前缀补零",
       proposedId: "cleaning:cln_zip_prefix_lpad",
       fields: { action: "normalize-format", sourceTable: "olist_customers", targetTable: "dim_customer" },
     }]
     const issues = designDocRecordGateIssues(withDocCode).filter(issue => issue.itemType === "cleaningRules")
     expect(issues).toEqual([])
+
+    const upperCode = model()
+    upperCode.cleaningRules = [{
+      code: "C01",
+      name: "邮编前缀补零",
+      proposedId: "cleaning:dw/C01",
+      fields: { action: "normalize-format", sourceTable: "olist_customers", targetTable: "dim_customer" },
+    }]
+    expect(designDocRecordGateIssues(upperCode).some(issue => issue.code === "invalid-semantics")).toBe(true)
   })
 
   it("无域名路径的 cleaning: 资产 ID 也能取到干净末段", () => {

@@ -213,7 +213,7 @@ tmp_olist_order_dedup_d
 7. 枚举字段必须有字典说明或维表 / ValueDomain 关联；布尔字段用 `is_xxx` 或 `xxx_flag`，不得用 `status` 承载 0/1。
 8. 字段名与字段注释同步维护；上线字段尽量不改名，废弃先标记 `deprecated` 再下线。
 9. **例外**：ODS 贴源字段保留源系统原名（如 `order_purchase_date`、`price`）；已发布字段不改名。新增字段与 DWD 及以上层统一遵循本规范。
-10. docs-agent 在 2.2 逻辑表达式 / 时间绑定 / 清洗目标 / 质检目标中引用的列名必须是已发布字段或目标表真实列，不得自造列名。
+10. docs-agent 在 2.2 可下钻维度 / 2.5 引用字段 / 2.6 子父字段 / 2.7 字段别名中统一写「库.表.列」三段式，在 ETL SQL 的 `@metric` / `@metric-time` / `@cleaning` 与质检 `@quality` 锚点中写列名/输出别名/裸列名；所有引用列必须是已发布字段或目标表真实列，不得自造列名。
 
 ### 3.2 推荐字段模板
 
@@ -344,7 +344,7 @@ gmv_amt_mtd
 1. 状态字段 `xxx_status`，类型字段 `xxx_type`，编码字段 `xxx_code`，层级字段 `xxx_level`。
 2. 布尔标记 `is_xxx`（如 `is_first_order`、`is_deleted`）或 `xxx_flag`（如 `risk_flag`）。
 3. 枚举值统一大写 + 下划线：`PAID`、`REFUNDED`、`CANCELLED`。
-4. 枚举字段必须有 ValueDomain / 字典说明或维表关联；共享码集（≥2 个字段/表复用）沉淀为 2.5 节 ValueDomain，禁止在各层重复内嵌枚举。
+4. 枚举字段必须有 ValueDomain / 字典说明或维表关联；共享码集（≥2 个字段/表复用）沉淀为 2.5 节 ValueDomain，禁止在各层重复内嵌枚举。2.5 值域编码统一 `^[a-z][a-z0-9_]*$`（不再允许连字符），值域来源必填（内嵌枚举 / 引用表）；内嵌枚举 ≤50 条，>50 或非首层字段必须使用引用表（`库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])`），引用表模式枚举值留空。
 5. 枚举 code / label / 序号 / 父值 / 别名必须来自真实证据（已发布 ValueDomain、DDL/字段注释明确列出的枚举、用户提供清单或真实数据画像/查询结果），禁止凭模型常识、地名/行业知识或经验编造、自行编号或推断层级；无真实证据不得登记共享值域，应落待确认问题。
 6. 禁止裸用 `status`、`type`、`flag`、`code`。
 
@@ -592,12 +592,14 @@ customer / user / buyer（同一客户实体只能选 customer；buyer 仅表角
 
 | 规范对象 | docs-agent 落点 | 校验 / 门禁 |
 |---|---|---|
-| 库名 | `tableMappings[].database`、`sources`、`cleaningMappings.sourceTable`、字段 canonical ID 的 `db` 段 | 必须是真实库名（如 `olist_dws`），禁止层编码；`database` 非法会被预检拦截 |
+| 库名 | `tableMappings[].database`、`sources`、`cleaningMappings.sourceTable`、2.2 `sourceTable`/`targetTable`、2.5 `引用表` | 必须是真实库名（如 `olist_dws`），禁止层编码；`database` 非法会被预检拦截 |
 | 表名 | `tableMappings[].table`（裸表名）、DDL 产物 `ddl/<engine>/<域>_<层>.sql`（或旧式 `<table>.ddl.sql`） | `table-name-invalid` / `table-name-layer-mismatch` / `table-name-shape` / `table-name-missing-cycle` / `table-name-missing-dimension-or-metric` |
 | 表分层与类型 | `tableMappings[].layer`、DDL `TBLPROPERTIES` | `ddl-table-type-missing/invalid/mismatch`、`ddl-primary-key-missing`、`ddl-business-domain-missing/unregistered`、`ddl-foreign-key-*` |
-| 字段名 | 2.2 逻辑表达式 / 时间绑定引用的列名、2.3 清洗目标字段、2.4 质检 `targetField` | 字段必须真实存在于目标表（`tableFields` 列清单） |
-| 共享值域编码 | 2.5 `valueDomains[].name` | 小写规范化唯一、`valuedomain:{name}`，枚举值满足字段类型与约束 |
-| 字段别名 | 2.7 `fieldAliases` 端点 | 必须为已发布 confirmed SourceField canonical ID，别名同表归一唯一 |
+| 字段名 | 2.2 可下钻维度、2.5 引用字段、2.6 子/父字段、2.7 字段（统一「库.表.列」三段式）；ETL/质检锚点中的列名/输出别名 | 字段必须真实存在于目标表（`tableFields` 列清单）；2.2/2.6/2.7 不接受 canonical ID 或裸列名 |
+| 条目编码 | 2.2 指标编码、2.3 清洗规则编码、2.4 质检规则编码、2.5 值域编码 | 统一 `^[a-z][a-z0-9_]*$`，与 `@metric` / `@cleaning` / `@quality` 锚点编码一致 |
+| 共享值域编码 | 2.5 `valueDomains[].name` | 小写规范化唯一、`valuedomain:{name}`；值域来源必填（内嵌枚举/引用表）；内嵌枚举 ≤50；非首层字段必须引用表；引用表 DDL 表/列存在性校验 |
+| 字段层级 | 2.6 `fieldHierarchies` 子/父字段 | 端点写「库.表.列」，子字段单父、可跨表、无自环/成环、不得重复声明不同父字段 |
+| 字段别名 | 2.7 `fieldAliases` 字段端点 | 字段写「库.表.列」，别名同表归一唯一、不得与同表字段 name/别名冲突 |
 
 提交前执行一次名称走查：
 
@@ -670,7 +672,87 @@ dw_batch_id
 
 ---
 
-## 九、实现与口径来源
+## 九、数仓设计文档 2.2–2.7 内容规范（v3 唯一权威口径）
+
+> 与方案文档《数仓设计文档内容规范统一方案》及 `contracts/src/design-doc-model/design-spec.ts` 保持同源；2.2–2.7 每节只允许一张表，可选单元格未声明留空，禁止写「—」「-」「无」。
+
+### 9.1 2.2 指标定义（固定 16 列）
+
+```text
+指标编码 | 指标名称 | 指标别名 | 业务域/主题 | 业务定义 | 单位 | 统计粒度 | 来源表 | 目标表 | 可加性 | 指标方向 | 舍入精度 | 可下钻维度 | 下钻路径 | 负责人 | 备注
+```
+
+- 指标编码 `^[a-z][a-z0-9_]*$`，与 ETL SQL `-- @metric:` 编码一致。
+- 业务定义必填，合并原「计算口径」要点（统计对象/业务边界/分子分母/过滤范围/时间窗口/单位/舍入），禁止写 SQL/字段级技术表达式；不再输出「计算口径」「逻辑表达式」「过滤谓词」「关联路径」「时间绑定」「查询语义」列。
+- 来源表只写主来源表一张「库.表」（真实数据库名，如 `olist_dwd.dwd_olist_order_fact_d`）；不要求列全部关联表，关联由 ETL SQL FROM/JOIN 与 `@metric` 表达式血缘表达。
+- 目标表条件必填：来源表为 ods/dwd 层时必填且至少一个目标表属于 dws/ads 层；来源表为 dws/ads/dim 时可选，填写则须为 dws/ads 层；目标表须在 `tableMappings` 中声明并物化该指标。
+- 单位取自 `metricUnits` 词表（含本规范补入的 `期`、`分`）；统计粒度取 `订单商品行/订单/自然人客户/评价/支付/卖家`；可加性必填。
+- 可下钻维度写「库.表.列」列表，与 ETL SQL `-- @metric-drillable:` 至少一处非空；下钻路径为 JSON 数组，与 `-- @metric-drill-paths:` 一致；备注必填。
+
+### 9.2 2.3 数据清洗（固定 6 列）
+
+```text
+规则编码 | 规则名称 | 业务含义 | 异常处理说明 | 负责人 | 备注
+```
+
+- 规则编码 `^[a-z][a-z0-9_]*$`，与 ETL SQL `-- @cleaning:` 编码一致且双向闭环。
+- 业务含义必填（自然语言说明业务目的/作用对象/预期结果，覆盖清洗、转换、过滤）；备注必填。
+- 不再写动作/清洗版本/执行顺序/目标表/目标字段层级/参数列；实现元数据由 ETL SQL 锚点承接：`-- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>]`（`version` 匹配 `^v\d+(\.\d+)?$`；`filter-rows`/`dedupe` 的 `target` 必须为 `row`；执行顺序由锚点所在语句顺序决定）。
+
+### 9.3 2.4 质检规则（固定 10 列）
+
+```text
+规则编码 | 规则名称 | 业务含义 | 严重级别 | 处置动作 | 触发方式 | 验收标准 | metricRef | 负责人 | 备注
+```
+
+- 规则编码 `^[a-z][a-z0-9_]*$`，与质检 SQL 文件名、`-- @quality:` 编码一致。
+- 严重级别 `P0/P1/P2`；处置动作取 `reject/quarantine/default-fill/standardize/mark-and-keep/purge-stale/rebuild-partition`；触发方式 `on-load/periodic`；备注必填。
+- 验收标准必填，格式 `(abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]`，如 `abnormal_cnt <= 0`、`pass_rate >= 99.9%`。
+- `metricRef` 条件必填：`METRIC_CONSISTENCY` 必填；`UPSTREAM_DOWNSTREAM_RECON` 可选；其他规则类型留空；值为 2.2 指标编码且必须存在于 2.2。
+- 质检 SQL 落 `sql/{engine}/quality/<ruleCode>.sql`，锚点 `-- @quality: <ruleCode> type=<ruleType> target=<库.表> [fields=<col,...>] [metricRef=<metricCode>]`（只允许 `type/target/fields/metricRef` 四键；`target` 必须出现在 FROM/JOIN；`METRIC_CONSISTENCY` 必填 `metricRef` 且与 2.4 一致；SELECT 恰好输出一列，别名只能是 `abnormal_cnt/abnormal_rate/pass_rate` 且与验收标准指标一致）。
+
+### 9.4 2.5 值域定义（固定 8 列）
+
+```text
+值域编码 | 值域名称 | 值类型 | 值域来源 | 枚举值 | 引用表 | 引用字段 | 备注
+```
+
+- 值域编码 `^[a-z][a-z0-9_]*$`（资产 ID `valuedomain:{name}`），归一后唯一；值类型 `string/integer/decimal/boolean/date`。
+- 值域来源必填（不设默认）：`内嵌枚举` 或 `引用表`。
+- 内嵌枚举：枚举值必填，`code=label（序号:n）`，多个用「；」分隔；条目数 ≤ 50（`VALUE_DOMAIN_INLINE_LIMIT = 50`），>50 报 `VALUE_DOMAIN_INLINE_TOO_MANY`；引用表列留空。
+- 引用表：`库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])`，`code_col/label_col` 必填，有层级时 `parent_col` 必填；枚举值留空；静态解析只校验表和列存在，不展开枚举值。
+- 有层级首层字段按 50 阈值决定内嵌或引用表；其他层级字段（2.6 中存在父字段）必须引用表（`VALUE_DOMAIN_LOWER_LEVEL_MUST_REFERENCE_TABLE`）；形态 B 单字段值内层级统一引用表并声明 `parent_col`，不混合内嵌/引用表。
+- 引用字段写「库.表.列」三段式（至少一个），用于建立 `usesValueDomain`。
+
+### 9.5 2.6 字段层级 / 2.7 字段别名
+
+- 2.6 固定 3 列：`子字段 | 父字段 | 备注`；子/父字段均写「库.表.列」，子字段单父、可跨表、不得自环或成环，同一子字段重复声明不同父字段报错。
+- 2.7 固定 3 列：`字段 | 字段别名 | 备注`；字段写「库.表.列」，别名用「、」分隔，单条 2–64 码点、≤20 条、同表归一唯一、不得与同表字段 name 或其他字段别名冲突。
+
+### 9.6 ETL / 质检 SQL 锚点协议
+
+```sql
+-- @publish: <n>
+-- @entity: <db.table>
+-- @layer: <ods|dim|dwd|dws|ads|dqc|tmp>
+-- @note: <说明>
+-- @metric: <metricCode>
+-- @metric-time: field=<列>, grain=<minute|hour|day|week|month|quarter|year>, role=<order|pay|ship|refund|snapshot|other>, timezone=<IANA>, alignment=<start_inclusive_end_exclusive|start_inclusive_end_inclusive>, required_filter=<true|false>
+-- @metric-drillable: <db.table.col>,<db.table.col>
+-- @metric-drill-paths: [{"name":"...","default":true,"steps":[...]}]
+-- @metric-use: <metricCode> column=<outputAlias>
+-- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>]
+```
+
+- ETL/DDL 文件头必须同时有独立的 `-- @entity: <db.table>` 与 `-- @layer: <layer>`；`@entity` 尾随括号 `（<layer>）` 会被扫描器丢弃，不能替代 `@layer`。
+- `@metric` 列形式必须紧邻最终 SELECT 输出项；组件形式（`numerator=`/`denominator=`）位于文件头；每个 `@metric` 块必须带 `@metric-time` 且 6 键齐全。
+- `@metric-drillable` 字段为 `库.表.列`，与 2.2 可下钻维度一致且至少一处非空；`@metric-use` 用于物化绑定（列形式 `column=<outputAlias>`，组件形式 `numerator=<col> denominator=<col>`）。
+- 旧 `-- @metric-binding:` 已标记 legacy，不再生成；静态 lint 会拒绝旧 `@rule`、旧 `@segment dq`、旧 `@metric-binding` 与 DDL 语句。
+- 质检 SQL 锚点 `-- @quality: <ruleCode> type=<ruleType> target=<db.table> [fields=<col,...>] [metricRef=<metricCode>]` 必须在文件头（首个 SQL 语句之前），只允许 `type/target/fields/metricRef` 四键，`target` 必须为 `库.表` 且出现在 FROM/JOIN；质检 SQL 只读且必须带 `dt = '${dt}'` 过滤。
+
+---
+
+## 十、实现与口径来源
 
 | 文件 | 作用 |
 |---|---|

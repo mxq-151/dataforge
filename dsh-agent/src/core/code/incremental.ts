@@ -1,6 +1,6 @@
 /**
  * 已有代码文件的增量计划：对比设计/任务包期望的锚点与文件内已有锚点，
- * 输出缺失的 @cleaning / @metric-binding / @quality 锚点及建议插入行，
+ * 输出缺失的 @cleaning / @metric（+@metric-time/@metric-drillable/@metric-use）/ @quality 锚点及建议插入行，
  * 供 code_scaffold 返回给模型，避免新增指标/清洗/质检规则时重写整个文件。
  */
 import { parseCode } from "../vds/parse-code"
@@ -9,6 +9,7 @@ import { renderCleaningAnchorLine } from "./templates"
 export interface IncrementalExpectedCleaning {
   code: string
   action?: string
+  cleaningVersion?: string
   targetField?: string
   params?: Record<string, unknown>
   executionOrder?: number
@@ -17,11 +18,13 @@ export interface IncrementalExpectedCleaning {
 export interface IncrementalExpectedQuality {
   code: string
   type?: string
+  targetTable?: string
+  column?: string
   metricRef?: string
 }
 
 export interface IncrementalAction {
-  kind: "cleaning" | "metric-binding" | "quality"
+  kind: "cleaning" | "metric" | "quality"
   code: string
   /** 建议插入的锚点文本（占位符需按设计补齐）。 */
   anchor: string
@@ -94,7 +97,8 @@ export function buildIncrementalPlan(input: {
   const expectedQuality = unique((input.quality ?? []).map((item) => item.code))
 
   const present = {
-    metricBindings: presentAnchors(input.content, "metric-binding"),
+    // 新协议以 -- @metric: 作为指标定义/物化锚点；旧 @metric-binding 不再计入 present（需迁移）。
+    metricBindings: presentAnchors(input.content, "metric"),
     cleaningRules: presentAnchors(input.content, "cleaning"),
     qualityRules: presentAnchors(input.content, "quality"),
   }
@@ -134,32 +138,34 @@ export function buildIncrementalPlan(input: {
         anchor: renderCleaningAnchorLine({
           code: rule.code,
           action: rule.action,
+          version: rule.cleaningVersion,
           targetField: rule.targetField,
           params: rule.params,
         }),
         insertBeforeLine: defaultInsertLine,
-        hint: "在 main 段对应派生列/过滤语句上方补锚点并实现（未定位到具体列时默认 INSERT 前）；保留已有清洗锚点与实现",
+        hint: "在 main 段对应派生列/过滤语句上方补锚点并实现（未定位到具体列时默认 INSERT 前）；filter-rows/dedupe 的 target 必须为 row；保留已有清洗锚点与实现",
       })
     }
     for (const code of missing.metricBindings) {
       actions.push({
-        kind: "metric-binding",
+        kind: "metric",
         code,
-        anchor: `${prefix} @metric-binding: ${code} target=<outputAlias>`,
+        anchor: `${prefix} @metric: ${code}`,
         insertBeforeLine: defaultInsertLine,
-        hint: "在目标 SELECT 项上方补指标绑定锚点：单列写 target=<outputAlias>，比率/复合公式写 formula=\"<expr over target columns>\"；保留已有指标绑定",
+        hint: "在最终 SELECT 输出项上方补 -- @metric: <metricCode> 与 -- @metric-use: <metricCode> column=<outputAlias>，并补齐 -- @metric-time:（field/grain/role/timezone/alignment/required_filter 6 键）与 -- @metric-drillable: <db.table.col>；组件形式（numerator=/denominator=）放文件头；保留已有指标锚点",
       })
     }
   } else {
     for (const rule of input.quality ?? []) {
       if (!missing.qualityRules.some((code) => code.toLowerCase() === String(rule.code ?? "").trim().toLowerCase())) continue
       const metricRef = rule.metricRef ? ` metricRef=${rule.metricRef}` : ""
+      const fields = rule.column ? ` fields=${rule.column}` : ""
       actions.push({
         kind: "quality",
         code: rule.code,
-        anchor: `${prefix} @quality: ${rule.code} type=${rule.type ?? "<ruleType>"}${metricRef}`,
+        anchor: `${prefix} @quality: ${rule.code} type=${rule.type ?? "<ruleType>"} target=${rule.targetTable ?? "<db.table>"}${fields}${metricRef}`,
         insertBeforeLine: defaultInsertLine,
-        hint: "在 main 段末尾追加该规则块（锚点 + 完整可解析 SELECT 检查语句），保留已有 @quality 规则块",
+        hint: "在 main 段末尾追加该规则块（锚点 + 完整可解析 SELECT 检查语句），锚点含 target=库.表 且出现在 FROM/JOIN；METRIC_CONSISTENCY 必填 metricRef；保留已有 @quality 规则块",
       })
     }
   }

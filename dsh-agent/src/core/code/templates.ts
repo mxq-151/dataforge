@@ -1,7 +1,8 @@
 /** 代码模板库（02 §6）：模板键 × 引擎 × 语言；骨架由确定性渲染器生成，LLM 只填实现。
- * 模板键 = {作业类型}-{引擎}-[{语言}]；产物协议遵循双源提取与 StorageBinding 方案：
- * ETL SQL 使用 -- @publish / -- @entity / -- @note 头与 -- @cleaning / -- @metric-binding 锚点，
- * 质检 SQL 落 sql/{engine}/quality/<name>.sql 并使用 -- @publish / -- @quality 锚点。
+ * 模板键 = {作业类型}-{引擎}-[{语言}]；产物协议遵循 v3 纯 SQL 指标定义规范：
+ * ETL SQL 使用 -- @publish / -- @entity / -- @layer / -- @note 头与 -- @cleaning / -- @metric /
+ * -- @metric-time / -- @metric-drillable / -- @metric-use 锚点；质检 SQL 落
+ * sql/{engine}/quality/<name>.sql 并使用 -- @publish / -- @quality 锚点（target=库.表）。
  */
 import type { Engine, Layer } from "../../sdk/workspace"
 
@@ -28,6 +29,15 @@ export interface QualityRuleSkeletonInput {
   params?: Record<string, unknown>
 }
 
+export interface MetricTimeSkeletonInput {
+  field?: string
+  grain?: string
+  role?: string
+  timezone?: string
+  alignment?: string
+  requiredFilter?: boolean
+}
+
 export interface SkeletonInput {
   templateId: string
   baseline: number
@@ -44,9 +54,14 @@ export interface SkeletonInput {
     computation?: { kind?: string; fn?: string; fromField?: string[]; formula?: string; nullHandling?: string }
     sourceTable?: string
     unit?: string
-    /** 设计文档 2.2 逻辑契约（LLM 翻译实现的权威口径）。 */
-    logicalExpression?: string
-    filterPredicate?: string
+    /** 设计文档 2.2 业务定义（LLM 翻译实现的权威口径）。 */
+    definition?: string
+    /** 可下钻维度（库.表.列）。 */
+    drillable?: string[]
+    /** 时间语义（@metric-time 锚点）。 */
+    metricTime?: MetricTimeSkeletonInput
+    /** 物化输出列（@metric-use column=）。 */
+    outputAlias?: string
   }
   cleaning?: CleaningSkeletonInput[]
   qualityRules?: QualityRuleSkeletonInput[]
@@ -173,12 +188,14 @@ function cleaningTargetFieldOf(rule: CleaningSkeletonInput): string | undefined 
 export function renderCleaningAnchorLine(input: {
   code: string
   action?: string
+  version?: string
   targetField?: string
   params?: Record<string, unknown>
 }): string {
   const action = input.action ?? "<action>"
-  const isRowFilter = action === "filter-rows"
-  const targetPart = isRowFilter ? "" : ` target=${input.targetField ?? "<outputAlias>"}`
+  const isRowTarget = action === "filter-rows" || action === "dedupe"
+  const target = isRowTarget ? "row" : (input.targetField ?? "<outputAlias>")
+  const version = input.version && /^v\d+(\.\d+)?$/.test(input.version) ? input.version : "v1"
   const paramsJson = input.params && Object.keys(input.params).length > 0
     ? JSON.stringify(input.params)
     : ""
@@ -188,37 +205,58 @@ export function renderCleaningAnchorLine(input: {
       ? (paramsJson.includes("'") ? "" : ` params='${paramsJson}'`)
       : ` params=${paramsJson}`
     : ""
-  return `-- @cleaning: ${input.code} action=${action}${targetPart}${paramsPart}`
+  return `-- @cleaning: ${input.code} action=${action} version=${version} target=${target}${paramsPart}`
 }
 
 function renderCleaningAnchors(cleaning: CleaningSkeletonInput[]): string[] {
   const lines: string[] = []
   if (cleaning.length === 0) return lines
-  lines.push("-- 清洗规则实现锚点（按 executionOrder；规则元数据（名称/版本/目标表/层级/params/异常/备注）以设计文档 2.3 为准）")
+  lines.push("-- 清洗规则实现锚点（按 executionOrder；规则元数据（名称/业务含义/异常处理/负责人/备注）以设计文档 2.3 为准）")
   const ordered = cleaning.slice().sort((a, b) => Number(a.executionOrder ?? 0) - Number(b.executionOrder ?? 0))
   for (const rule of ordered) {
     const code = cleaningRuleCodeOf(rule)
     const action = rule.action ?? "<action>"
-    const isRowFilter = action === "filter-rows"
+    const isRowTarget = action === "filter-rows" || action === "dedupe"
     const target = cleaningTargetFieldOf(rule)
     lines.push(renderCleaningAnchorLine({
       code,
       action: rule.action,
+      version: rule.cleaningVersion,
       targetField: target,
       params: rule.params,
     }))
-    lines.push(`-- TODO 在对应${isRowFilter ? "整行过滤（WHERE，禁止 target）" : "派生列"}上方保留锚点并填充实现：${rule.name ?? code}`)
+    lines.push(`-- TODO 在对应${isRowTarget ? "整行过滤/去重（target=row）" : "派生列"}上方保留锚点并填充实现：${rule.name ?? code}`)
   }
   return lines
 }
 
-/** computation kind / 2.2 逻辑契约 → main 段骨架（骨架确定性，LLM 填实现细节）。 */
+function renderMetricTimeLine(time?: MetricTimeSkeletonInput): string {
+  const field = time?.field?.trim() || "<column>"
+  const grain = time?.grain?.trim() || "day"
+  const role = time?.role?.trim() || "other"
+  const timezone = time?.timezone?.trim() || "America/Sao_Paulo"
+  const alignment = time?.alignment?.trim() || "start_inclusive_end_exclusive"
+  const requiredFilter = time?.requiredFilter === true ? "true" : "false"
+  return `-- @metric-time: field=${field}, grain=${grain}, role=${role}, timezone=${timezone}, alignment=${alignment}, required_filter=${requiredFilter}`
+}
+
+function renderMetricHeaderAnchors(metric: NonNullable<SkeletonInput["metric"]>, metricCode: string): string[] {
+  const drillable = (metric.drillable ?? []).map((item) => item.trim()).filter(Boolean)
+  const lines = [
+    renderMetricTimeLine(metric.metricTime),
+    `-- @metric-drillable: ${drillable.length > 0 ? drillable.join(",") : "<db.table.col>"}`,
+  ]
+  return lines
+}
+
+/** computation kind / 2.2 业务定义 → main 段骨架（骨架确定性，LLM 填实现细节）。 */
 function renderMainSql(input: SkeletonInput): string[] {
   const metric = input.metric
   const kind = metric?.computation?.kind
   const source = metric?.sourceTable ?? input.targetTable
   const metricCode = metric ? metricCodeOf(metric) : "<metricCode>"
   const target = qualifiedTargetOf(input)
+  const outputAlias = metric?.outputAlias?.trim() || "metric_value"
   const lines: string[] = []
 
   lines.push(...renderCleaningAnchors(input.cleaning ?? []))
@@ -226,10 +264,12 @@ function renderMainSql(input: SkeletonInput): string[] {
   if (kind === "agg") {
     const fromField = metric?.computation?.fromField?.[0] ?? "<column>"
     lines.push(
-      `-- @metric-binding: ${metricCode} target=metric_value`,
+      ...renderMetricHeaderAnchors(metric!, metricCode),
       `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
       "SELECT",
-      `       ${metric?.computation?.fn ?? "sum"}(${fromField.split("/")[1] ?? fromField}) AS metric_value, -- TODO 口径核对`,
+      `       -- @metric: ${metricCode}`,
+      `       -- @metric-use: ${metricCode} column=${outputAlias}`,
+      `       ${metric?.computation?.fn ?? "sum"}(${fromField.split("/")[1] ?? fromField}) AS ${outputAlias}, -- TODO 口径核对`,
       `       <grain_columns>`,
       `FROM ${source}`,
       "WHERE dt = '${dt}' -- TODO 增量条件",
@@ -237,8 +277,8 @@ function renderMainSql(input: SkeletonInput): string[] {
     )
   } else if (kind === "expr") {
     const joinPath = (metric as unknown as { computation?: { joinPath?: { joins?: Array<{ leftTable?: string; rightTable?: string }> } } })?.computation?.joinPath
-    const logical = metric?.logicalExpression ?? metric?.computation?.formula ?? "<逻辑表达式>"
-    lines.push(`-- 2.2 逻辑契约：逻辑表达式 = ${logical}（LLM 按设计文档 2.2 翻译为 SQL；过滤谓词 = ${metric?.filterPredicate ?? "无"}）`)
+    const formula = metric?.computation?.formula ?? metric?.definition ?? "<业务定义>"
+    lines.push(`-- 2.2 业务定义：${formula}（LLM 按设计文档 2.2 业务定义翻译为 SQL）`)
     if (metric?.computation?.nullHandling) {
       lines.push(`-- nullHandling: ${metric.computation.nullHandling}（除法保护分支必填）`)
     }
@@ -246,9 +286,11 @@ function renderMainSql(input: SkeletonInput): string[] {
       lines.push(`-- joinPath: ${joinPath.joins.map((j) => `${j.leftTable} ⋈ ${j.rightTable}`).join(", ")}（子查询展开）`)
     }
     lines.push(
-      `-- @metric-binding: ${metricCode} formula="<expr over target columns>"`,
+      ...renderMetricHeaderAnchors(metric!, metricCode),
+      `-- @metric: ${metricCode} numerator=<numerator_col> denominator=<denominator_col>`,
+      `-- @metric-use: ${metricCode} numerator=<numerator_col> denominator=<denominator_col>`,
       `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
-      "SELECT -- TODO 按 2.2 逻辑表达式生成输出列与公式绑定",
+      "SELECT -- TODO 按 2.2 业务定义生成输出列与组件指标",
       "       N / NULLIF(D, 0) AS metric_value,",
       "       <grain_columns>",
       "FROM (SELECT ...) sub -- TODO join 子查询",
@@ -256,18 +298,23 @@ function renderMainSql(input: SkeletonInput): string[] {
     )
   } else if (kind === "derived") {
     lines.push(
-      `-- @metric-binding: ${metricCode} formula="<expr over target columns>"`,
-      `-- derived 口径：基于既有指标组合（逻辑表达式 = ${metric?.logicalExpression ?? "<逻辑表达式>"}）`,
+      ...renderMetricHeaderAnchors(metric!, metricCode),
+      `-- derived 口径：基于既有指标组合（业务定义 = ${metric?.definition ?? "<业务定义>"}）`,
       `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
       "SELECT -- TODO 基于既有指标/输出列组合",
+      `       -- @metric: ${metricCode}`,
+      `       -- @metric-use: ${metricCode} column=${outputAlias}`,
       ";",
     )
   } else {
     lines.push(
-      "-- TODO 若本 SELECT 输出列物化指标，请补全或保留下方 @metric-binding 锚点（单列 target=<outputAlias>；比率/复合 formula=\"<expr over target columns>\"）",
-      `-- @metric-binding: ${metricCode} target=<outputAlias>`,
+      "-- TODO 若本 SELECT 输出列物化指标，请保留下方 @metric + @metric-time + @metric-drillable + @metric-use 锚点",
+      renderMetricTimeLine(metric?.metricTime),
+      "-- @metric-drillable: <db.table.col>",
       `INSERT OVERWRITE TABLE ${target} PARTITION (dt = '${"${dt}"}')`,
       "SELECT -- TODO 实现清洗/加工逻辑",
+      `       -- @metric: ${metricCode}`,
+      `       -- @metric-use: ${metricCode} column=<outputAlias>`,
       ";",
     )
   }
@@ -283,9 +330,8 @@ function renderQualityCheckSql(
   switch (ruleType) {
     case "PRIMARY_KEY_UNIQUE":
       return [
-        `-- TODO 补全 GROUP BY 唯一键列（须与规则声明的唯一键集合一致）`,
-        "SELECT <key_columns>,",
-        "       COUNT(*) AS duplicate_cnt",
+        `-- TODO 补全 GROUP BY 唯一键列（须与规则声明的唯一键集合一致）；输出别名必须与 2.4 验收标准一致（abnormal_cnt / abnormal_rate / pass_rate）`,
+        "SELECT COUNT(*) AS abnormal_cnt",
         `FROM ${table}`,
         `WHERE dt = '${"${dt}"}'`,
         "GROUP BY <key_columns>",
@@ -341,8 +387,8 @@ function renderDqSql(input: SkeletonInput): string[] {
   const rules = input.qualityRules ?? []
   if (rules.length === 0) {
     lines.push(
-      "-- @quality: <ruleCode> type=<ruleType>",
-      "-- TODO 按设计文档 2.4 规则元数据补全规则编码、ruleType、可选 metricRef 与检查 SQL",
+      `-- @quality: <ruleCode> type=<ruleType> target=${target}`,
+      "-- TODO 按设计文档 2.4 规则元数据补全规则编码、ruleType、target、可选 fields/metricRef 与检查 SQL",
       "SELECT COUNT(*) AS abnormal_cnt",
       `FROM ${target}`,
       `WHERE dt = '${"${dt}"}' AND (<abnormal_condition>);`,
@@ -352,9 +398,14 @@ function renderDqSql(input: SkeletonInput): string[] {
   for (const rule of rules) {
     const ruleCode = rule.ruleCode ?? rule.entityId.replace(/^quality:/i, "")
     const ruleType = (rule.ruleType ?? "NOT_NULL").toUpperCase().replace(/[-\s]+/g, "_")
-    const metricRefPart = rule.metricRef ? ` metricRef=${rule.metricRef}` : ""
-    lines.push(`-- @quality: ${ruleCode} type=${ruleType}${metricRefPart}`)
     const source = rule.sourceTable ? qualifyTable(rule.sourceTable, input) : target
+    const fieldsPart = rule.column ? ` fields=${rule.column}` : ""
+    const metricRefPart = ruleType === "METRIC_CONSISTENCY"
+      ? ` metricRef=${rule.metricRef ?? "<metricCode>"}`
+      : ruleType === "UPSTREAM_DOWNSTREAM_RECON" && rule.metricRef
+        ? ` metricRef=${rule.metricRef}`
+        : ""
+    lines.push(`-- @quality: ${ruleCode} type=${ruleType} target=${source}${fieldsPart}${metricRefPart}`)
     lines.push(...renderQualityCheckSql(source, rule, ruleType), "")
   }
   return lines
@@ -400,10 +451,11 @@ export function renderSkeleton(input: SkeletonInput, engine: Engine): Skeleton {
     `${comment} @publish: ${input.baseline}`,
   ]
   if (isDq) {
-    lines.push(`${comment} @note: 质检 SQL 落 sql/${engine}/quality/*.sql；规则元数据（ruleType/params/阈值/严重级别/处置）以设计文档 2.4 为准`)
+    lines.push(`${comment} @note: 质检 SQL 落 sql/${engine}/quality/<ruleCode>.sql；规则元数据（ruleType/target/metricRef/验收标准/严重级别/处置）以设计文档 2.4 为准`)
   } else {
     lines.push(
-      `${comment} @entity: ${qualifiedTarget}（${targetLayer}）`,
+      `${comment} @entity: ${qualifiedTarget}`,
+      `${comment} @layer: ${targetLayer}`,
       `${comment} @note: 目标表用途与口径来源（设计文档 2.2/2.3；实现锚点见主段，旧规则引用注释一律写 @note）`,
     )
   }

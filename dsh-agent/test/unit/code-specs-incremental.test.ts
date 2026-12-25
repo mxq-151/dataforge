@@ -142,15 +142,16 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
     " */",
     "-- @segment header",
     "-- @publish: 12",
-    "-- @entity: dwd_olist_prod.dwd_order（dwd）",
+    "-- @entity: dwd_olist_prod.dwd_order",
+    "-- @layer: dwd",
     "-- @segment main",
-    "-- @cleaning: r_old action=fill-missing target=user_id",
-    "-- @metric-binding: metric_old target=metric_value",
+    "-- @cleaning: r_old action=fill-missing version=v1 target=user_id",
+    "-- @metric: metric_old",
     "INSERT OVERWRITE TABLE dwd_olist_prod.dwd_order PARTITION (dt = '${dt}')",
     "SELECT 1;",
   ].join("\n")
 
-  it("ETL 既有文件列出缺失 cleaning/metric-binding 与 INSERT 前插入位置", () => {
+  it("ETL 既有文件列出缺失 cleaning/metric 与 INSERT 前插入位置", () => {
     const plan = buildIncrementalPlan({
       file: "sql/hive/dwd/dwd_order.sql",
       content: etlContent,
@@ -166,11 +167,11 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
     expect(plan.present.cleaningRules).toEqual(["r_old"])
     expect(plan.missing.metricBindings).toEqual(["metric_new"])
     expect(plan.missing.cleaningRules).toEqual(["r_new"])
-    expect(plan.actions.map((action) => action.kind)).toEqual(["cleaning", "metric-binding"])
-    expect(plan.actions[0]?.anchor).toBe("-- @cleaning: r_new action=fill-missing target=user_id")
-    expect(plan.actions[0]?.insertBeforeLine).toBe(14)
-    expect(plan.actions[1]?.anchor).toBe("-- @metric-binding: metric_new target=<outputAlias>")
-    expect(plan.actions[1]?.insertBeforeLine).toBe(14)
+    expect(plan.actions.map((action) => action.kind)).toEqual(["cleaning", "metric"])
+    expect(plan.actions[0]?.anchor).toBe("-- @cleaning: r_new action=fill-missing version=v1 target=user_id")
+    expect(plan.actions[0]?.insertBeforeLine).toBe(15)
+    expect(plan.actions[1]?.anchor).toBe("-- @metric: metric_new")
+    expect(plan.actions[1]?.insertBeforeLine).toBe(15)
     expect(plan.note).toContain("逆序")
   })
 
@@ -187,7 +188,7 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
     expect(plan.note).toBeUndefined()
   })
 
-  it("质检既有文件追加缺失 @quality 锚点到 main 段末尾", () => {
+  it("质检既有文件追加缺失 @quality 锚点到 main 段末尾（含 target 与 metricRef）", () => {
     const qualityContent = [
       "/*",
       " * @备注: 目标表 dwd_olist_prod.dwd_order：质检",
@@ -200,7 +201,7 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
       "-- @publish: 12",
       "-- @note: 质检",
       "-- @segment main",
-      "-- @quality: qr_old type=NOT_NULL",
+      "-- @quality: qr_old type=NOT_NULL target=dwd_olist_prod.dwd_order",
       "SELECT COUNT(*) AS abnormal_cnt FROM dwd_order WHERE dt = '${dt}' AND (pay_amt IS NULL OR TRIM(pay_amt) = '');",
     ].join("\n")
     const plan = buildIncrementalPlan({
@@ -209,7 +210,7 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
       artifactKind: "quality",
       quality: [
         { code: "qr_old", type: "NOT_NULL" },
-        { code: "qr_new", type: "VALUE_RANGE", metricRef: "metric_gmv" },
+        { code: "qr_new", type: "METRIC_CONSISTENCY", targetTable: "dwd_olist_prod.dwd_order", metricRef: "metric_gmv" },
       ],
     })
     expect(plan.upToDate).toBe(false)
@@ -218,7 +219,7 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
     expect(plan.actions[0]).toMatchObject({
       kind: "quality",
       code: "qr_new",
-      anchor: "-- @quality: qr_new type=VALUE_RANGE metricRef=metric_gmv",
+      anchor: "-- @quality: qr_new type=METRIC_CONSISTENCY target=dwd_olist_prod.dwd_order metricRef=metric_gmv",
     })
     expect(plan.actions[0]?.insertBeforeLine).toBeGreaterThan(11)
   })
@@ -233,7 +234,7 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
       " * @数据源: 无",
       " */",
       "// @segment main",
-      "// @metric-binding: metric_old target=metric_value",
+      "// @metric: metric_old",
       "package com.dataforge.dws.olist.job;",
       "public class OrderJob { public static void main(String[] args) {} }",
     ].join("\n")
@@ -244,6 +245,6 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
       metrics: [{ code: "metric_new" }],
     })
     expect(plan.missing.metricBindings).toEqual(["metric_new"])
-    expect(plan.actions[0]?.anchor).toBe("// @metric-binding: metric_new target=<outputAlias>")
+    expect(plan.actions[0]?.anchor).toBe("// @metric: metric_new")
   })
 })

@@ -6,11 +6,13 @@
  * - 物理表/字段引用与封闭词表的归一化（设计轮入库、投影、预检共用）；
  * - 规范校验：产出与 preflight 同构的问题清单，供 validate/finalize/design 阻断。
  *
- * 统一书写约定：
- * - 物理表引用一律写「库.表」（如 dwd.dwd_olist_order_fact_d），不写 hive/db 路径或 table: IRI；
- * - 字段列表只写列名，用「、」分隔（所属表由独立「检测表」列表达）；
- * - 清单类单元格用「、」分隔，缺失用「—」；
- * - 枚举类字段归一为封闭词表值，非法值由校验阻断。
+ * 统一书写约定（对齐数仓设计文档内容规范统一方案 v3）：
+ * - 2.2~2.7 只承载业务/治理元数据，指标表达式/时间语义/物化绑定由 ETL SQL 锚点承载；
+ * - 物理表引用一律写「库.表」（真实数据库名，如 olist_dwd.dwd_olist_order_fact_d），不写 hive/db 路径或 table: IRI；
+ * - 2.2~2.7 字段引用一律写「库.表.列」（三段式），不再写 canonical ID 或业务词；
+ * - 2.2~2.7 参与解析的可选单元格未声明时留空，禁止写「—」；
+ * - 条目编码统一 `^[a-z][a-z0-9_]*$`；
+ * - 清单类单元格用「、」分隔；枚举类字段归一为封闭词表值，非法值由校验阻断。
  */
 import type {
   DesignDocItem,
@@ -52,6 +54,13 @@ export interface DesignTableSpec {
 }
 
 export const DESIGN_LIST_SEPARATOR = '、';
+/** 条目编码（指标/清洗/质检/值域）统一格式。 */
+export const METRIC_CODE_PATTERN = /^[a-z][a-z0-9_]*$/;
+export const VALUE_DOMAIN_CODE_PATTERN = /^[a-z][a-z0-9_]*$/;
+/** 2.5 文档内嵌枚举阈值：≤50 内嵌枚举，>50 或非首层字段必须使用引用表。 */
+export const VALUE_DOMAIN_INLINE_LIMIT = 50;
+export const VALUE_DOMAIN_SOURCES = ['内嵌枚举', '引用表'] as const;
+export type ValueDomainSource = typeof VALUE_DOMAIN_SOURCES[number];
 /** 人类可读表格的空占位符（仅用于不参与后端解析的 2.1 等章节）。 */
 export const DESIGN_EMPTY_CELL = '—';
 /**
@@ -93,94 +102,94 @@ export const WAREHOUSE_DESIGN_TABLE_SPECS: DesignTableSpec[] = [
     section: '2.2',
     title: '指标定义',
     columns: [
-      col('metricCode', '指标编码', '全局唯一，[a-zA-Z0-9_]+，如 olist_m05_valid_order_cnt；一个指标编码一行'),
+      col('metricCode', '指标编码', '^[a-z][a-z0-9_]*$（如 olist_m05_valid_order_cnt），与 ETL SQL 的 @metric 编码一致；一个指标编码一行'),
       col('metricName', '指标名称', '与指标模型 name 完全一致（指标定义唯一表格）'),
-      col('aliases', '指标别名', '业务别名/常用说法列表，用「、」分隔；未声明留空；对齐 R-A1：单条 2–64 个 Unicode 码点、≤20 条、非空、无换行/控制字符、归一（NFKC+trim+小写）后去重、不与自身 name 相同、不与同库其它 Metric 别名或其它 Metric name 冲突；禁止对象形式 alias/name；来源 indicator.fields.aliases', false),
-      col('definition', '业务定义', '业务语言定义（合并 fields.meaning）；未声明留空', false),
-      col('caliber', '计算口径', '指标口径说明（非公式本体）；未声明留空', false),
-      col('unit', '单位', '取自 metricUnits 词表；未声明留空', false),
-      col('metricGrain', '统计粒度', '业务统计粒度 Metric.grain，只能取 订单商品行/订单/自然人客户/评价/支付/卖家 之一（后端 metricGrains 词表）；不是交付对象的设计行粒度（「维度1 × 维度2」）；来源 indicator.fields.metricGrain'),
+      col('aliases', '指标别名', '业务别名/常用说法列表，用「、」分隔；未声明留空；单条 2–64 个 Unicode 码点、≤20 条、归一后唯一、不与自身 name/其它 Metric 冲突；禁止对象形式 alias/name', false),
+      col('domain', '业务域/主题', '业务域或主题名称，如 交易、履约；未声明留空', false),
+      col('definition', '业务定义', '业务语言定义（必填），合并原计算口径要点：说明统计对象、业务边界、分子/分母、过滤范围、时间窗口、单位/舍入；禁止写 SQL/字段级技术表达式；技术计算由 ETL SQL @metric + @metric-time 承载'),
+      col('unit', '单位', '取自 metricUnits 词表：元/万元/%/件/次/人/天/家/页/个/平方英尺/期/分 之一'),
+      col('metricGrain', '统计粒度', '只能取 订单商品行/订单/自然人客户/评价/支付/卖家 之一（后端 metricGrains 词表）；不是交付对象的设计行粒度（「维度1 × 维度2」）'),
+      col('sourceTable', '来源表', '只写主来源表一张，格式「库.表」（真实数据库名如 olist_dwd.dwd_olist_order_fact_d）；不要求列全部关联表，关联关系由 ETL SQL FROM/JOIN 与 @metric 表达式血缘表达'),
+      col('targetTable', '目标表', '物化目标表「库.表」，可多个用「、」分隔；条件必填：来源表为 ods/dwd 层时必填且至少一个目标表属于 dws/ads 层；来源表为 dws/ads/dim 时可选，填写则须为 dws/ads 层；目标表须在 tableMappings 中声明并物化该指标；未声明留空', false),
       col('additivity', '可加性', 'additive / semi_additive / non_additive'),
       col('direction', '指标方向', 'higher_better / lower_better / neutral / target_range；未声明留空', false),
-      col('rounding', '舍入精度（可选）', '非负整数（0~10，如 2）；未声明留空', false),
-      col('logicalExpression', '逻辑表达式', '简化表达式（只基于来源表物理列或派生字段）：如 SUM(t.price) + SUM(t.freight_value)、COUNT(DISTINCT t.order_id)、100.0 * SUM(...) / NULLIF(COUNT(DISTINCT ...), 0)；过滤条件用 CASE WHEN 表达，不写关联路径/过滤谓词列；不写 @metric 锚点、不写 INSERT、不写完整 SELECT；百分比指标返回 0~100'),
-      col('sourceTable', '来源表', '指标主来源表裸表名（如 dwd_olist_order_item_sales_d，不带库前缀、不写 table: IRI 或 db.table）；优先使用设计好的 DWD/DWS/ADS 单表，多表关联在 DWD/DWS ETL SQL 中完成'),
-      col('timeBinding', '时间绑定', '显式键值对（必须填全）：字段=<来源表物理列名>, grain=<minute|hour|day|week|month|quarter|year>, role=<order|pay|ship|refund|snapshot|other>, timezone=<IANA时区>, alignment=<start_inclusive_end_exclusive|start_inclusive_end_inclusive>, requiredFilter=<true|false>, source=explicit；不解析旧简写'),
-      col('sliceableBy', '可下钻维度', '已发布 confirmed SourceField 的「库.表.列」三段式（如 olist_dim.dim_olist_customer.customer_state）或 table:{engine}/{db}/{table}/{column} 列表，用「、」分隔；当前按无序下钻；维度优先标准口径字段、不选辅助/保留筛选字段；时间字段允许进白名单（仅作 SQL GROUP BY）；未声明留空；分析需求声明了分析维度的指标必须提供', false),
-      col('remark', '备注', '必填资源备注，写入 indicator.fields.remark 并回写语义规约 Metric.remark；不得留空或写「—」', true),
+      col('rounding', '舍入精度', '0–10 的非负整数；未声明留空', false),
+      col('sliceableBy', '可下钻维度', '「库.表.列」列表，用「、」分隔；与 ETL SQL @metric-drillable 至少一处非空；维度优先标准口径字段、不选辅助/保留筛选字段；未声明留空', false),
+      col('drillPaths', '下钻路径', 'JSON 数组（元素为 {name, default, steps}）；与 @metric-drill-paths 一致；未声明留空', false),
+      col('owner', '负责人', '业务责任人；未声明留空', false),
+      col('remark', '备注', '必填治理备注，不得留空或写「—」', true),
     ],
-    rowRule: '一个指标编码一行，按分析需求指标顺序；2.2 只保留指标业务语义 + 后端必需的最小逻辑契约（逻辑表达式/来源表/时间绑定/统计粒度/可加性）；关联路径、过滤谓词、查询语义、下钻路径等 ETL SQL 细节不在设计文档重复，由 DWD/DWS ETL SQL 承接。2.2 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
+    rowRule: '一个指标编码一行，按分析需求指标顺序；2.2 只承载业务/治理元数据（业务定义合并口径要点、来源表主表、目标表条件必填、可下钻维度），不写逻辑表达式/过滤谓词/关联路径/时间绑定/查询语义/计算口径列；技术表达式/时间语义/可下钻维度锚点由 ETL SQL 的 @metric/@metric-time/@metric-drillable/@metric-drill-paths 承载。2.2 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'cleaning',
     section: '2.3',
     title: '数据清洗',
     columns: [
-      col('ruleCode', '规则编码', '与清洗规则模型 code 完全一致（数据清洗唯一表格）'),
-      col('ruleName', '规则名称', '与清洗规则模型 name 一致'),
-      col('action', '动作', '清洗动作封闭词表（normalize-type / normalize-format / map-code / convert-unit / handle-outlier / filter-rows / repair-key / fill-missing / dedupe / derive-field / derive-aggregate / derive-window / custom）'),
-      col('cleaningVersion', '清洗版本', 'vN / vN.M（如 v4），决定 CleaningRule 资产版本'),
-      col('executionOrder', '执行顺序', '非负整数；未声明留空（禁止写「—」，后端会按非负整数解析失败）', false),
-      col('targetTable', '目标表', '「库.表」，库必须是目标表在 tableMappings.database 声明的真实数据库名（如 olist_dws），不能用层编码'),
-      col('targetFieldLevel', '目标字段/层级', 'fields=<字段列表>; level=<field|row|table>；filter-rows/dedupe 为 row，字段级动作为 field'),
-      col('params', '参数 params（可选）', 'JSON 对象或 key=value（如 mapRef / strategy / keys / keep 等）；未声明留空', false),
-      col('exception', '异常处理说明', '异常/失败处置策略；未声明留空', false),
-      col('remark', '备注', '必填资源备注，写入条目 fields.remark 并回写语义规约 CleaningRule.remark；不得留空或写「—」', true),
+      col('ruleCode', '规则编码', '^[a-z][a-z0-9_]*$，与 ETL SQL @cleaning 锚点编码一致（数据清洗唯一表格）'),
+      col('ruleName', '规则名称', '体现加工动作与对象，如 订单时间标准化、商品品类英文映射、负金额置空、无效订单行过滤、客户最新评价去重、有效订单标记派生'),
+      col('meaning', '业务含义', '自然语言说明规则的业务目的、作用对象/范围与预期结果；覆盖数据清洗（标准化、缺失填充、异常值处理、去重、键修复）、数据转换（类型/格式/单位转换、编码映射、派生字段、聚合/窗口计算）与数据过滤（行级过滤、无效数据剔除），不要只写“清理脏数据”'),
+      col('exception', '异常处理说明', '规则执行异常/边界情况的处置策略，如空值保留、未命中映射保留原值、非法值置空、无法解析转质检清单、异常行隔离/拒绝等；未声明留空', false),
+      col('owner', '负责人', '规则业务/数据责任人；未声明留空', false),
+      col('remark', '备注', '必填治理备注，可记录规则影响范围、依赖、例外说明、证据来源或与指标口径的关联；不得留空或写「—」', true),
     ],
-    rowRule: '一条清洗规则一行，按清洗规则模型顺序；仅保留规则元数据，不再包含实现表达式 SQL 列（实现由 ETL SQL 的 -- @cleaning: <ruleCode> [target=<字段>] 锚点与对应 SQL 校验链路承接）。2.3 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
+    rowRule: '一条清洗规则一行，按清洗规则模型顺序；仅保留规则元数据（规则编码/名称/业务含义/异常处理说明/负责人/备注），实现元数据由 ETL SQL 的 -- @cleaning: <ruleCode> action=<action> version=<vN> target=<outputAlias|row> [params=<JSON>] 锚点承接；执行顺序由锚点所在语句顺序决定。2.3 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'quality',
     section: '2.4',
     title: '质检规则',
     columns: [
-      col('ruleCode', '规则编码', '与质检规则模型 code 完全一致（质检规则唯一表格）'),
+      col('ruleCode', '规则编码', '^[a-z][a-z0-9_]*$，与质检 SQL 文件名、@quality 编码一致（质检规则唯一表格）'),
       col('ruleName', '规则名称', '与质检规则模型 name 一致'),
-      col('ruleType', '规则类型 ruleType', 'NOT_NULL / PRIMARY_KEY_UNIQUE / VALUE_RANGE / ROW_COUNT_FLUCTUATION / ROW_COUNT_MOM / UPSTREAM_DOWNSTREAM_RECON / METRIC_CONSISTENCY'),
-      col('params', '参数 params（可选）', 'JSON 对象或 key=value（如 keyColumns / metricRef / min / max / enum）；未声明留空', false),
-      col('threshold', '阈值/预期', '如「重复行数 = 0」「合规率 ≥ 99.9%」；未声明留空', false),
+      col('meaning', '业务含义', '规则目的与检查对象说明'),
       col('severity', '严重级别', 'P0 / P1 / P2，不得低于需求侧声明'),
-      col('handling', '处置动作', 'reject / quarantine / default-fill / standardize / mark-and-keep 等处置词表'),
+      col('handling', '处置动作', 'reject / quarantine / default-fill / standardize / mark-and-keep / purge-stale / rebuild-partition（完整 7 项封闭词表）'),
       col('trigger', '触发方式', 'on-load / periodic'),
-      col('remark', '业务含义/备注', '必填资源备注，写入条目 fields.remark 并回写语义规约 QualityRule.remark；不得留空或写「—」', true),
+      col('acceptance', '验收标准', '格式：(abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]，如 abnormal_cnt <= 0、pass_rate >= 99.9%'),
+      col('metricRef', 'metricRef', '条件必填：METRIC_CONSISTENCY 必填；UPSTREAM_DOWNSTREAM_RECON 可选；其他规则类型留空；值为 2.2 指标编码（^[a-z][a-z0-9_]*$）且必须存在于 2.2 指标定义', false),
+      col('owner', '负责人', '业务责任人；未声明留空', false),
+      col('remark', '备注', '必填治理备注，不得留空或写「—」', true),
     ],
-    rowRule: '一条质检规则一行，按质检规则模型顺序；仅保留规则元数据，不再包含检查 SQL 列（质检 SQL 落 sql/hive/quality/*.sql，由 -- @quality: <ruleCode> type=<ruleType> 锚点承接）。2.4 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
+    rowRule: '一条质检规则一行，按质检规则模型顺序；仅保留规则元数据（含验收标准与 metricRef），不写规则类型/参数/阈值/检查 SQL 列；规则类型来自 -- @quality: <ruleCode> type=<ruleType> target=<库.表> [fields=<col,...>] [metricRef=<metricCode>] 锚点，检查 SQL 落 sql/{engine}/quality/<ruleCode>.sql。2.4 只允许这一张表，可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'valueDomains',
     section: '2.5',
     title: '值域定义',
     columns: [
-      col('name', '值域编码', '共享 ValueDomain 的 name（资产 ID 为 valuedomain:{name}）；小写字母/数字/下划线，规范化后唯一'),
+      col('name', '值域编码', '^[a-z][a-z0-9_]*$（资产 ID valuedomain:{name}），归一后唯一；不再允许连字符'),
       col('label', '值域名称', '中文/业务展示名；未声明留空', false),
       col('valueType', '值类型', 'string / integer / decimal / boolean / date 之一'),
-      col('values', '枚举值', '非空枚举值列表，用「；」分隔：code=label（序号:n，可选）；code 始终为字符串，唯一且符合 valueType 格式；单元格内不得出现第二个「；」；后端语料解析只支持 code/label/序号，禁止写入别名/父值/说明（值内层级等扩展字段当前不进入 2.5 文档）；同一枚举的 code/label 归一后不得映射到不同 code；枚举 code/label/序号必须来自真实证据（已发布 ValueDomain、DDL/字段注释明确列出的枚举、用户明确提供的清单或真实数据画像/查询结果），禁止凭模型常识编造或自行编号'),
-      col('usedBy', '引用字段', '通过 usesValueDomain 引用该值域的 SourceField canonical ID（table:{engine}/{db}/{table}/{column}）列表，用「、」分隔；共享值域必须至少被一个已发布 confirmed SourceField 引用（usedBy 不得为空）'),
-      col('remark', '备注', '可选资源备注，回写语义规约 ValueDomain.remark；未填写留空', false),
+      col('source', '值域来源', '必填（不设默认）：内嵌枚举 或 引用表'),
+      col('values', '枚举值', '仅 内嵌枚举 填写：code=label（序号:n），多个用「；」分隔；条目数 ≤50；code 不得含 = / : / ； / 换行；label 不得含「；」/换行；code 唯一且符合值类型；引用表 时留空', false),
+      col('sourceTable', '引用表', '仅 引用表 填写：库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])；code_col/label_col 必填，有层级时 parent_col 必填；枚举值 留空', false),
+      col('usedBy', '引用字段', '使用该值域的字段（usesValueDomain），「库.表.列」列表，用「、」分隔；至少一个', true),
+      col('remark', '备注', '可选资源备注；引用表模式建议在此或 1.6 记录行数/证据来源（仅提示，不阻断）；未填写留空', false),
     ],
-    rowRule: '一个共享 ValueDomain 一行，按值域编码排序；2.5 只允许这一张表；仅约束共享码表资产自身，payload 只允许 name/label/valueType/values/remark，禁止 status/source/evidence；单字段私有枚举不得建共享值域；跨层同标准码集引用同一值域，ODS 原始码集与标准码集分别建模并由 map-code 清洗规则映射；枚举内容必须来自真实证据，无证据不得登记（落 OpenQuestion）；可选单元格未声明留空，禁止写「—」。',
+    rowRule: '一个共享 ValueDomain 一行，按值域编码排序；2.5 只允许这一张表；值域来源必填（内嵌枚举/引用表），内嵌枚举 ≤50 条（VALUE_DOMAIN_INLINE_LIMIT=50），>50 或非首层字段必须引用表；有层级首层按 50 阈值、非首层必须引用表；形态 B 单字段值内层级统一引用表（parent_col）；引用表模式不展开枚举值，静态解析只校验表和列存在；可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'fieldHierarchies',
     section: '2.6',
     title: '字段层级',
     columns: [
-      col('child', '子字段', '子字段 SourceField canonical ID（table:{engine}/{db}/{table}/{column}）；后端按该 ID 直接定位已发布 SourceField，禁止写库.表.列'),
-      col('parent', '父字段', '父字段 SourceField canonical ID；子字段单父、可跨表、不得自环或成环'),
+      col('child', '子字段', '「库.表.列」三段式（如 olist_dim.dim_region.district_code），不得写 canonical ID 或裸列名'),
+      col('parent', '父字段', '「库.表.列」三段式；子字段单父、可跨表、不得自环或成环；同一子字段重复声明不同父字段报错'),
       col('remark', '备注', '层级说明；未填写留空', false),
     ],
-    rowRule: '一条 parentField 层级（子字段 → 父字段）一行；2.6 只允许这一张表；只表达字段级层级，值内层级由 ValueDomain.values[].parentCode 表达，派生/血缘由 LineageEdge 表达；当前用于语义规约字段层级声明与后续层级分析；可选单元格未声明留空，禁止写「—」。',
+    rowRule: '一条 parentField 层级（子字段 → 父字段）一行；2.6 只允许这一张表；只表达字段之间层级（如 district_code → city_code → province_code），不表达值内层级（值内层级由 2.5 引用表 parent_col 表达）；可选单元格未声明留空，禁止写「—」。',
   },
   {
     id: 'fieldAliases',
     section: '2.7',
     title: '字段别名',
     columns: [
-      col('field', '字段', 'canonical SourceField ID（table:{engine}/{db}/{table}/{column}）；必须是已发布 confirmed SourceField；后端按该 ID 直接定位已发布 SourceField，禁止写库.表.列'),
-      col('aliases', '字段别名', '字段业务别名/常用说法，用「、」分隔；未维护留空；对齐后端 R-A1：单条 2–64 个 Unicode 码点、≤20 条、非空、无换行/控制字符、归一（NFKC+trim+小写）后同表唯一；不得与同表字段 name 或其它字段别名冲突，跨表允许'),
+      col('field', '字段', '「库.表.列」三段式（如 olist_dim.dim_olist_product.product_category_en），不得写 canonical ID 或裸列名'),
+      col('aliases', '字段别名', '业务别名/常用说法，用「、」分隔；未维护留空；单条 2–64 码点、≤20 条；同表归一后唯一；不得与同表字段 name 或其它字段别名冲突；跨表允许'),
       col('remark', '备注', '别名用途/口径说明；未填写留空', false),
     ],
-    rowRule: '一个字段一行，按字段 canonical ID 排序；2.7 只允许这一张表；仅标准维度字段/度量字段补充业务别名（如 product_category_en → 商品品类、品类、类目；valid_item_qty → 有效订单商品件数、有效商品件数）；业务维度别名写入标准字段，通用对象同义词/查询词保留在 askdata YAML dimensions.terms，不写入字段别名；可选单元格未声明留空，禁止写「—」。',
+    rowRule: '一个字段一行，按字段「库.表.列」排序；2.7 只允许这一张表；仅标准维度字段/度量字段补充业务别名（如 product_category_en → 商品品类、品类、类目）；业务维度别名写入标准字段，通用对象同义词/查询词保留在 askdata 语义词典 YAML，不写入 2.7；可选单元格未声明留空，禁止写「—」。',
   },
 ];
 
@@ -233,11 +242,112 @@ export function parseSourceFieldId(value: unknown): { engine: string; db: string
   return { engine, db, table, column };
 }
 
-/** 文档展示用字段引用：渲染 canonical id 中的真实「库.表.列」（不再用层编码冒充库名）。 */
+const THREE_PART_FIELD_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** 是否为规范「库.表.列」三段式字段引用（2.2 可下钻维度 / 2.5 引用字段 / 2.6 / 2.7 统一写法）。 */
+export function isThreePartFieldReference(value: unknown): boolean {
+  return THREE_PART_FIELD_PATTERN.test(cleanRefText(value));
+}
+
+/** 文档展示用字段引用：canonical id → 真实「库.表.列」；已是三段式则原样返回。 */
 export function displayFieldReference(value: unknown, _layerIndex?: Map<string, string>): string {
   const parsed = parseSourceFieldId(value);
   if (!parsed) return cleanRefText(value);
   return `${parsed.db}.${parsed.table}.${parsed.column}`;
+}
+
+/**
+ * 字段引用归一为 canonical SourceField ID（table:{engine}/{db}/{table}/{column}）。
+ * 接受 canonical ID 或「库.表.列」三段式；engine 缺省取 hive（与本地 DDL/模型默认一致）。
+ */
+export function toCanonicalSourceFieldId(value: unknown, engine = 'hive'): string {
+  const raw = cleanRefText(value);
+  const parsed = parseSourceFieldId(raw);
+  if (parsed) return raw;
+  if (THREE_PART_FIELD_PATTERN.test(raw)) {
+    const [db, table, column] = raw.split('.');
+    return `table:${engine}/${db}/${table}/${column}`;
+  }
+  return '';
+}
+
+/** 是否为可接受的字段引用：canonical SourceField ID 或「库.表.列」三段式。 */
+export function isDesignFieldReference(value: unknown): boolean {
+  return isCanonicalSourceFieldId(value) || isThreePartFieldReference(value);
+}
+
+/** 2.2 业务定义合并口径要点：优先保留业务定义，补充计算口径中不重复的内容。 */
+export function mergeMetricDefinition(fields: Record<string, string> | undefined): string {
+  const source = fields ?? {};
+  const definition = String(source.definition ?? source.meaning ?? source.businessMeaning ?? '').trim();
+  const caliber = String(source.caliber ?? '').trim();
+  if (!definition) return caliber;
+  if (!caliber || definition.includes(caliber)) return definition;
+  if (caliber.includes(definition)) return caliber;
+  return `${definition}；口径：${caliber}`;
+}
+
+export interface ParsedValueDomainReferenceTable {
+  database: string;
+  table: string;
+  /** 规范「库.表」。 */
+  tableRef: string;
+  codeColumn: string;
+  labelColumn: string;
+  parentColumn?: string;
+  levelColumn?: string;
+}
+
+const VALUE_DOMAIN_REF_TABLE_PATTERN = /^([a-z][a-z0-9_]*\.[a-z0-9_]+)\s*\(([^)]*)\)$/;
+
+/** 解析 2.5 引用表：`库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])`。 */
+export function parseValueDomainReferenceTable(raw: unknown): ParsedValueDomainReferenceTable | null {
+  const text = cleanRefText(raw);
+  if (!text) return null;
+  const match = VALUE_DOMAIN_REF_TABLE_PATTERN.exec(text);
+  if (!match) return null;
+  const tableRef = match[1]!;
+  const [database, table] = tableRef.split('.') as [string, string];
+  const options: Record<string, string> = {};
+  for (const segment of match[2]!.split(/[;；]/).map(part => part.trim()).filter(Boolean)) {
+    const eq = segment.indexOf('=');
+    if (eq <= 0) return null;
+    const key = segment.slice(0, eq).trim().toLowerCase();
+    const value = segment.slice(eq + 1).trim().replace(/^[`"']+|[`"']+$/g, '');
+    if (!value) return null;
+    options[key] = value;
+  }
+  const codeColumn = options.code_col ?? '';
+  const labelColumn = options.label_col ?? '';
+  if (!codeColumn || !labelColumn) return null;
+  return {
+    database,
+    table,
+    tableRef,
+    codeColumn,
+    labelColumn,
+    ...(options.parent_col ? { parentColumn: options.parent_col } : {}),
+    ...(options.level_col ? { levelColumn: options.level_col } : {}),
+  };
+}
+
+/** 渲染 2.5 引用表单元格。 */
+export function formatValueDomainReferenceTable(input: {
+  database?: string;
+  table?: string;
+  tableRef?: string;
+  codeColumn?: string;
+  labelColumn?: string;
+  parentColumn?: string;
+  levelColumn?: string;
+}): string {
+  const tableRef = input.tableRef
+    || (input.database && input.table ? `${input.database}.${input.table}` : '');
+  if (!tableRef || !input.codeColumn || !input.labelColumn) return '';
+  const parts = [`code_col=${input.codeColumn}`, `label_col=${input.labelColumn}`];
+  if (input.parentColumn) parts.push(`parent_col=${input.parentColumn}`);
+  if (input.levelColumn) parts.push(`level_col=${input.levelColumn}`);
+  return `${tableRef}(${parts.join('; ')})`;
 }
 
 /** ValueDomain name 归一（与后端 EntityIdentity 的 NFC + trim + lowercase 对齐）。 */
@@ -266,9 +376,9 @@ export function formatValueDomainValues(values: readonly WarehouseDesignValueDom
   return rows.join('；');
 }
 
-/** 2.5 引用字段：后端 writeFieldPatches 直接用该值作为 SourceField assetId，必须输出 canonical ID。 */
-export function formatValueDomainUsedBy(usedBy: readonly string[] | undefined, _layerIndex?: Map<string, string>): string {
-  const refs = (usedBy ?? []).map(ref => String(ref ?? '').trim()).filter(Boolean);
+/** 2.5 引用字段：文档统一输出「库.表.列」三段式（模型内部可为 canonical ID）。 */
+export function formatValueDomainUsedBy(usedBy: readonly string[] | undefined, layerIndex?: Map<string, string>): string {
+  const refs = (usedBy ?? []).map(ref => displayFieldReference(ref, layerIndex)).filter(Boolean);
   return refs.length ? refs.join(DESIGN_LIST_SEPARATOR) : DESIGN_BACKEND_EMPTY_CELL;
 }
 
@@ -524,7 +634,7 @@ const CLEANING_CLOSED_ACTIONS = new Set([
 
 // ── v1.29 值域 / 指标下钻约束 / 字段层级规范校验 ────────────────────
 
-const VALUE_DOMAIN_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
+const VALUE_DOMAIN_NAME_PATTERN = VALUE_DOMAIN_CODE_PATTERN;
 const DECIMAL_PATTERN = /^(0(\.\d+)?|[1-9]\d*(\.\d+)?|-([1-9]\d*(\.\d+)?|0\.\d*[1-9]\d*))$/;
 const INTEGER_PATTERN = /^-?\d+$/;
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -578,7 +688,7 @@ export const METRIC_TIME_GRAINS = ['minute', 'hour', 'day', 'week', 'month', 'qu
 export const EVENT_TIME_ROLES = ['order', 'pay', 'ship', 'refund', 'snapshot', 'other'] as const;
 export const TIME_FIELD_SOURCES = ['explicit', 'inferred', 'fallback'] as const;
 export const TIME_BINDING_ALIGNMENTS = ['start_inclusive_end_exclusive', 'start_inclusive_end_inclusive'] as const;
-export const METRIC_UNIT_VALUES = ['元', '万元', '%', '件', '次', '人', '天', '家', '页', '个', '平方英尺'] as const;
+export const METRIC_UNIT_VALUES = ['元', '万元', '%', '件', '次', '人', '天', '家', '页', '个', '平方英尺', '期', '分'] as const;
 export const TIME_WINDOW_TYPES = ['calendar', 'trailing'] as const;
 export const METRIC_ALIAS_LIMITS = { minCodePoints: 2, maxCodePoints: 64, maxPerAsset: 20 } as const;
 export const FIELD_ALIAS_LIMITS = { minCodePoints: 2, maxCodePoints: 64, maxPerAsset: 20 } as const;
@@ -889,7 +999,28 @@ function codePointLength(value: string): number {
 
 const JOIN_PATH_SEGMENT_PATTERN = /^[A-Za-z_][\w$.]*\s+[A-Za-z_]\w*\s+ON\s+.+$/i;
 
-/** 2.2 指标定义（新协议单表）契约校验：逻辑表达式/过滤谓词/来源表/关联路径/时间绑定/查询语义/下钻路径。 */
+const METRIC_LEGACY_FIELDS = [
+  'indicatorKind', 'usesCleaning', 'dependsOnCleaning', 'requiredFilters', 'timeBasis', 'timeSemantics',
+  'logicalExpression', 'filterPredicate', 'joinPath', 'timeBinding', 'querySemantics',
+];
+
+/** 由表引用推断层：优先 tableMappings.layer，其次真实库名后缀（_ods/_dwd/...）或表名前缀。 */
+function resolveTableLayer(
+  rawRef: string,
+  layerIndex: Map<string, string>,
+): string {
+  const parsed = parseTableReference(rawRef, layerIndex);
+  if (!parsed) return '';
+  const mapped = layerIndex.get(parsed.table);
+  if (mapped) return mapped;
+  if (parsed.layer) return parsed.layer;
+  const dbSuffix = /_(ods|dwd|dws|ads|dim|dqc|tmp)$/.exec(parsed.database ?? '')?.[1];
+  if (dbSuffix) return dbSuffix;
+  const suffix = /_(ods|dwd|dws|ads|dim|dqc|tmp)$/.exec(parsed.table)?.[1];
+  return suffix ?? '';
+}
+
+/** 2.2 指标定义（新规范单表 16 列）契约校验：业务定义/来源表/目标表/可下钻维度等。 */
 export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
   const issues: WarehouseDesignSpecIssue[] = [];
   const seen = new Set<string>();
@@ -904,12 +1035,35 @@ export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignS
     seen.add(key);
     issues.push({ code, itemType: 'indicators', itemRef, severity, message });
   };
+  const layerIndex = buildTableLayerIndex(model);
+  const tableMappings = model.design?.tableMappings ?? [];
+  const mappingByBareTable = new Map(tableMappings.map(mapping => [normalizeDesignTableName(mapping.table), mapping]));
 
   for (const indicator of model.indicators) {
     if (indicator.changeStatus === 'removed') continue;
     const code = indicator.code;
     const fields = indicator.fields ?? {};
     const text = (key: string): string => String(fields[key] ?? '').trim();
+
+    if (!METRIC_CODE_PATTERN.test(code)) {
+      add('error', 'metric-code-invalid', code,
+        `指标编码 ${code} 非法：必须匹配 ^[a-z][a-z0-9_]*$`);
+    }
+
+    const mergedDefinition = mergeMetricDefinition(fields);
+    if (!mergedDefinition) {
+      add('error', 'metric-definition-missing', code,
+        `指标 ${code} 缺少业务定义（必填：业务语言定义并合并口径要点，禁止写 SQL/字段级技术表达式）`);
+    }
+
+    const unit = text('unit');
+    if (!unit) {
+      add('error', 'metric-unit-missing', code,
+        `指标 ${code} 缺少单位（必填，取自 metricUnits 词表：${METRIC_UNIT_VALUES.join(' / ')}）`);
+    } else if (!(METRIC_UNIT_VALUES as readonly string[]).includes(unit)) {
+      add('error', 'metric-unit-invalid', code,
+        `指标 ${code} 的单位 ${unit} 非法（只允许 ${METRIC_UNIT_VALUES.join(' / ')}）`);
+    }
 
     const metricGrain = text('metricGrain');
     if (!metricGrain) {
@@ -919,55 +1073,85 @@ export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignS
       add('error', 'metric-grain-invalid', code,
         `指标 ${code} 的 fields.metricGrain=${metricGrain} 非法（只允许 ${METRIC_GRAIN_VALUES.join(' / ')}）`);
     }
-    // 开发阶段不兼容旧协议：@metric 物化表达式、indicatorKind/usesCleaning/requiredFilters 等覆盖列一律拒绝。
-    for (const legacyKey of ['indicatorKind', 'usesCleaning', 'dependsOnCleaning', 'requiredFilters', 'timeBasis', 'timeSemantics']) {
+
+    for (const legacyKey of METRIC_LEGACY_FIELDS) {
       if (text(legacyKey)) {
         add('error', 'legacy-metric-field', code,
-          `指标 ${code} 的 fields.${legacyKey} 已废弃：新协议不保留该覆盖列/字段，指标子类与清洗依赖由后端 SQL 推导`);
+          `指标 ${code} 的 fields.${legacyKey} 已移出 2.2：技术表达式/时间语义/过滤与关联由 ETL SQL 的 @metric / @metric-time 锚点承载`);
       }
     }
-    for (const legacyAnchor of [text('validationSql'), text('logicalExpression')]) {
+    for (const legacyAnchor of [text('validationSql')]) {
       if (/@metric\b/i.test(legacyAnchor)) {
         add('error', 'legacy-metric-anchor', code,
-          `指标 ${code} 不得再写 @metric 锚点或物化表达式：2.2 只写逻辑表达式/来源表/时间绑定等最小逻辑契约`);
+          `指标 ${code} 不得在 2.2 模型字段写 @metric 锚点：指标定义由 ETL SQL 的 @metric 锚点承载`);
         break;
       }
-    }
-
-    const logicalExpression = text('logicalExpression');
-    if (!logicalExpression) {
-      add('error', 'metric-logical-expression-missing', code,
-        `指标 ${code} 缺少逻辑表达式 fields.logicalExpression（必填，如 COUNT(DISTINCT t.order_id) 或 SUM(t.price) + SUM(t.freight_value)）`);
     }
 
     const sourceTable = text('sourceTable');
     if (!sourceTable) {
       add('error', 'metric-source-table-missing', code,
-        `指标 ${code} 缺少来源表 fields.sourceTable（必填，裸表名）`);
-    } else if (!isBareMetricSourceTable(sourceTable)) {
-      add('error', 'metric-source-table-not-bare', code,
-        `指标 ${code} 的 fields.sourceTable="${sourceTable}" 必须是裸表名（不带库前缀、不含 . / : 或空白）`);
+        `指标 ${code} 缺少来源表 fields.sourceTable（必填，格式 库.表，只写主来源表一张）`);
+    } else if (!isCanonicalTableReference(sourceTable)) {
+      add('error', 'metric-source-table-invalid', code,
+        `指标 ${code} 的 fields.sourceTable="${sourceTable}" 必须是规范「库.表」（真实数据库名，如 olist_dwd.dwd_olist_order_fact_d）`);
     }
 
-    const joinPath = text('joinPath');
-    if (joinPath) {
-      const segments = joinPath.split(/[;；]/).map(segment => segment.trim()).filter(Boolean);
-      for (const segment of segments) {
-        const normalized = segment.replace(/^(?:left|inner|right|full|cross)?\s*(?:outer\s+)?join\s+/i, '');
-        if (!JOIN_PATH_SEGMENT_PATTERN.test(normalized)) {
-          add('error', 'metric-join-path-invalid', code,
-            `指标 ${code} 的关联路径段格式非法（需 table alias ON left=right[ AND ...]）：${segment}`);
-        }
+    // 目标表条件必填：来源表为 ods/dwd 时必填且至少一个目标表属于 dws/ads；来源表为 dws/ads/dim 时可选但填写须为 dws/ads。
+    const sourceLayer = sourceTable ? resolveTableLayer(sourceTable, layerIndex) : '';
+    const targets = parseDesignCellList(fields.targetTable ?? fields.targetTables);
+    const sourceNeedsTarget = sourceLayer === 'ods' || sourceLayer === 'dwd';
+    if (sourceNeedsTarget && targets.length === 0) {
+      add('error', 'METRIC_TARGET_TABLE_REQUIRED', code,
+        `指标 ${code} 的来源表 ${sourceTable} 属于 ${sourceLayer} 层：目标表必填且至少一个目标表属于 dws/ads 层`);
+    }
+    const targetLayers: string[] = [];
+    for (const target of targets) {
+      if (!isCanonicalTableReference(target)) {
+        add('error', 'METRIC_TARGET_LAYER_INVALID', code,
+          `指标 ${code} 的目标表 "${target}" 不是规范「库.表」`);
+        continue;
+      }
+      const layer = resolveTableLayer(target, layerIndex);
+      targetLayers.push(layer);
+      if (layer !== 'dws' && layer !== 'ads') {
+        add('error', 'METRIC_TARGET_LAYER_INVALID', code,
+          `指标 ${code} 的目标表 ${target} 属于 ${layer || '未知'} 层：目标表必须属于 dws/ads 层`);
+      }
+      const mapping = mappingByBareTable.get(normalizeDesignTableName(target));
+      if (!mapping) {
+        add('error', 'METRIC_TARGET_NOT_MAPPED', code,
+          `指标 ${code} 的目标表 ${target} 未在 tableMappings 中声明`);
+      } else if (!(mapping.materializes ?? []).includes(code)) {
+        add('error', 'METRIC_TARGET_NOT_MAPPED', code,
+          `指标 ${code} 的目标表 ${target} 未在 materializes 中声明物化该指标`);
+      }
+    }
+    if (sourceNeedsTarget && targets.length > 0 && !targetLayers.some(layer => layer === 'dws' || layer === 'ads')) {
+      add('error', 'METRIC_TARGET_TABLE_REQUIRED', code,
+        `指标 ${code} 的来源表 ${sourceTable} 属于 ${sourceLayer} 层：至少一个目标表必须属于 dws/ads 层`);
+    }
+
+    // 可下钻维度：2.2 列或 @metric-drillable 至少一处非空；文档模型内对应 indicator.fields.sliceableBy / metricDrills。
+    const drill = (model.design?.metricDrills ?? []).find(entry => String(entry.metricCode ?? '').trim() === code);
+    const drillRefs = [...(drill?.sliceableBy ?? []), ...parseDesignCellList(fields.sliceableBy)]
+      .map(ref => String(ref ?? '').trim()).filter(Boolean);
+    if (drillRefs.length === 0) {
+      add('error', 'metric-drill-missing', code,
+        `指标 ${code} 缺少可下钻维度：2.2 可下钻维度列或 ETL SQL @metric-drillable 至少一处非空（库.表.列）`);
+    }
+    for (const ref of drillRefs) {
+      if (!isDesignFieldReference(ref)) {
+        add('error', 'invalid-source-field-ref', code,
+          `指标 ${code} 的可下钻维度 "${ref}" 必须是「库.表.列」三段式（禁止 field:/dimension: 别名或业务词）`);
       }
     }
 
-    const timeBinding = parseMetricTimeBindingFields(fields);
-    for (const issue of timeBinding.issues) {
-      add(issue.severity, issue.code, code, `指标 ${code}：${issue.message}`);
-    }
-
     const additivity = text('additivity');
-    if (additivity && !METRIC_ADDITIVITIES.has(additivity)) {
+    if (!additivity) {
+      add('error', 'metric-additivity-missing', code,
+        `指标 ${code} 缺少可加性（必填：additive / semi_additive / non_additive）`);
+    } else if (!METRIC_ADDITIVITIES.has(additivity)) {
       add('error', 'metric-additivity-invalid', code,
         `指标 ${code} 的可加性 ${additivity} 非法（只允许 additive / semi_additive / non_additive）`);
     }
@@ -982,28 +1166,6 @@ export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignS
       if (!Number.isInteger(rounding) || rounding < 0 || rounding > 10) {
         add('error', 'metric-rounding-invalid', code,
           `指标 ${code} 的舍入精度 ${roundingRaw} 非法（必须是 0~10 的非负整数）`);
-      }
-    }
-    const querySemanticsRaw = text('querySemantics');
-    if (querySemanticsRaw) {
-      let valid = false;
-      if (querySemanticsRaw.startsWith('{')) {
-        try {
-          const parsed = JSON.parse(querySemanticsRaw) as unknown;
-          valid = Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
-        } catch {
-          valid = false;
-        }
-      } else {
-        const pairs = querySemanticsRaw.split(/[;；,，\n]/).map(pair => pair.trim()).filter(Boolean);
-        valid = pairs.length > 0 && pairs.every(pair => {
-          const eq = pair.indexOf('=');
-          return eq > 0;
-        });
-      }
-      if (!valid) {
-        add('error', 'metric-query-semantics-invalid', code,
-          `指标 ${code} 的查询语义必须是 JSON 对象或 key=value：${querySemanticsRaw}`);
       }
     }
     const drillPathsRaw = text('drillPaths');
@@ -1026,7 +1188,7 @@ export function metricSemspecSpecIssues(model: DesignDocModel): WarehouseDesignS
     const raw = String((mapping as unknown as Record<string, unknown>).expression ?? '').trim();
     if (/@metric\b/i.test(raw)) {
       add('error', 'legacy-metric-anchor', mapping.code,
-        `表映射 ${mapping.code} 不得再写 @metric 物化表达式：2.2 指标定义只输出逻辑契约，实现由 ETL SQL 的 @metric-binding 锚点承接`);
+        `表映射 ${mapping.code} 不得再写 @metric 物化表达式：指标定义由 ETL SQL 的 @metric + @metric-use 锚点承接`);
     }
   }
   return issues;
@@ -1166,14 +1328,15 @@ export function fieldAliasSpecIssues(model: DesignDocModel): WarehouseDesignSpec
     const add = (code: string, message: string, severity: 'error' | 'warning' = 'error') => {
       issues.push({ code, itemType: 'fieldAliases', itemRef: ref, severity, message });
     };
-    if (!isCanonicalSourceFieldId(rawField)) {
-      add('field-alias-ref-invalid', `字段别名的 field "${rawField || '<空>'}" 不是 canonical SourceField ID（table:{engine}/{db}/{table}/{column}）`);
-    } else if (seenFields.has(rawField.toLowerCase())) {
+    const canonicalField = toCanonicalSourceFieldId(rawField);
+    if (!isDesignFieldReference(rawField)) {
+      add('field-alias-ref-invalid', `字段别名的 field "${rawField || '<空>'}" 必须是「库.表.列」三段式（如 olist_dim.dim_olist_product.product_category_en）`);
+    } else if (seenFields.has((canonicalField || rawField).toLowerCase())) {
       add('field-alias-invalid', `字段别名存在重复字段条目：${rawField}`);
     } else {
-      seenFields.add(rawField.toLowerCase());
+      seenFields.add((canonicalField || rawField).toLowerCase());
     }
-    const parsedField = parseSourceFieldId(rawField);
+    const parsedField = parseSourceFieldId(canonicalField || rawField);
     const tableKey = parsedField ? `${parsedField.engine}/${parsedField.db}/${parsedField.table}`.toLowerCase() : '';
     const rawAliases = Array.isArray(entry.aliases) ? entry.aliases : [];
     if (entry.aliases !== undefined && !Array.isArray(entry.aliases)) {
@@ -1214,7 +1377,7 @@ export function valueDomainSpecIssues(model: DesignDocModel): WarehouseDesignSpe
       continue;
     }
     if (!VALUE_DOMAIN_NAME_PATTERN.test(rawName) || rawName.length > VALUE_DOMAIN_LIMITS.maxCodeLength) {
-      add('invalid-value-domain-name', ref, `值域编码 "${rawName}" 非法（小写字母开头，仅允许小写字母/数字/下划线/连字符，长度 ≤ ${VALUE_DOMAIN_LIMITS.maxCodeLength}，如 order_status）`);
+      add('invalid-value-domain-name', ref, `值域编码 "${rawName}" 非法（必须匹配 ^[a-z][a-z0-9_]*$，长度 ≤ ${VALUE_DOMAIN_LIMITS.maxCodeLength}，如 order_status）`);
     }
     const normalizedName = normalizeValueDomainName(rawName);
     const previousName = seenNames.get(normalizedName);
@@ -1234,11 +1397,39 @@ export function valueDomainSpecIssues(model: DesignDocModel): WarehouseDesignSpe
     if (!valueTypeValid) {
       add('invalid-value-domain-type', ref, `值域 ${rawName} 的 valueType=${valueType || '<空>'} 非法（只允许 ${VALUE_DOMAIN_VALUE_TYPES.join(' / ')}）`);
     }
+    const sourceRaw = String(valueDomain.source ?? '').trim();
+    const sourceValid = (VALUE_DOMAIN_SOURCES as readonly string[]).includes(sourceRaw);
+    if (!sourceRaw) {
+      add('value-domain-source-missing', ref, `值域 ${rawName} 缺少值域来源（必填：内嵌枚举 或 引用表）`);
+    } else if (!sourceValid) {
+      add('invalid-value-domain-source', ref, `值域 ${rawName} 的值域来源 "${sourceRaw}" 非法（只允许 内嵌枚举 / 引用表）`);
+    }
+    const sourceIsReference = sourceRaw === '引用表';
+    const sourceIsInline = sourceRaw === '内嵌枚举';
+    const referenceTableRaw = String(valueDomain.sourceTable ?? '').trim();
+    const parsedReferenceTable = sourceIsReference ? parseValueDomainReferenceTable(referenceTableRaw) : null;
+    if (sourceIsReference) {
+      if (!referenceTableRaw) {
+        add('invalid-value-domain-reference-table', ref, `值域 ${rawName} 的值域来源=引用表 时必须填写引用表：库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])`);
+      } else if (!parsedReferenceTable) {
+        add('invalid-value-domain-reference-table', ref, `值域 ${rawName} 的引用表 "${referenceTableRaw}" 格式非法（需 库.表(code_col=列; label_col=列[; parent_col=列][; level_col=列])，code_col/label_col 必填）`);
+      }
+    } else if (referenceTableRaw) {
+      add('invalid-value-domain-reference-table', ref, `值域 ${rawName} 仅在值域来源=引用表 时填写引用表，内嵌枚举应留空引用表`);
+    }
     const values = Array.isArray(valueDomain.values) ? valueDomain.values : [];
-    if (values.length === 0) {
-      add('empty-value-domain-values', ref, `值域 ${rawName} 的 values 必须是非空数组`);
-    } else if (values.length > VALUE_DOMAIN_LIMITS.maxSharedValues) {
-      add('value-domain-values-too-many', ref, `值域 ${rawName} 的 values 条目数超过上限 ${VALUE_DOMAIN_LIMITS.maxSharedValues}`);
+    if (sourceIsReference) {
+      if (values.length > 0) {
+        add('value-domain-reference-values-not-empty', ref, `值域 ${rawName} 为引用表模式，枚举值列必须留空（不展开枚举值）`);
+      }
+    } else if (sourceIsInline) {
+      if (values.length === 0) {
+        add('empty-value-domain-values', ref, `值域 ${rawName} 为内嵌枚举，values 必须是非空数组`);
+      } else if (values.length > VALUE_DOMAIN_INLINE_LIMIT) {
+        add('VALUE_DOMAIN_INLINE_TOO_MANY', ref, `值域 ${rawName} 的内嵌枚举条目数 ${values.length} 超过阈值 ${VALUE_DOMAIN_INLINE_LIMIT}，请改用引用表`);
+      }
+    } else if (values.length > VALUE_DOMAIN_INLINE_LIMIT) {
+      add('VALUE_DOMAIN_INLINE_TOO_MANY', ref, `值域 ${rawName} 的内嵌枚举条目数 ${values.length} 超过阈值 ${VALUE_DOMAIN_INLINE_LIMIT}，请改用引用表`);
     }
     const exactCodes = new Set<string>();
     const numericKeys = new Set<string>();
@@ -1358,25 +1549,40 @@ export function valueDomainSpecIssues(model: DesignDocModel): WarehouseDesignSpe
     if (usedByList.length === 0) {
       add('value-domain-unused', ref, `值域 ${rawName} 没有任何引用字段（usedBy 为空）：共享值域必须被真实已发布字段引用后才能登记，不得凭空创建码表`);
     }
+    const hierarchyChildren = new Set(
+      (model.design?.fieldHierarchies ?? [])
+        .map(hierarchy => toCanonicalSourceFieldId(hierarchy.child) || String(hierarchy.child ?? '').trim().toLowerCase())
+        .filter(Boolean),
+    );
+    if (parsedReferenceTable && parsedReferenceTable.levelColumn && !parsedReferenceTable.parentColumn) {
+      add('value-domain-parent-column-missing', ref, `值域 ${rawName} 的引用表声明了 level_col 时必须同时声明 parent_col`);
+    }
     for (const fieldRef of valueDomain.usedBy ?? []) {
       const field = String(fieldRef ?? '').trim();
-      if (!isCanonicalSourceFieldId(field)) {
-        add('invalid-source-field-ref', ref, `值域 ${rawName} 的引用字段 "${fieldRef}" 不是 canonical SourceField ID（table:{engine}/{db}/{table}/{column}）`);
-      } else if (usedBySeen.has(field)) {
+      const canonical = toCanonicalSourceFieldId(field);
+      if (!isDesignFieldReference(field)) {
+        add('invalid-source-field-ref', ref, `值域 ${rawName} 的引用字段 "${fieldRef}" 必须是「库.表.列」三段式（如 olist_dwd.dwd_olist_order_fact_d.order_status）`);
+      } else if (usedBySeen.has((canonical || field).toLowerCase())) {
         add('duplicate-source-field-ref', ref, `值域 ${rawName} 的引用字段重复：${field}`);
       }
-      usedBySeen.add(field);
+      usedBySeen.add((canonical || field).toLowerCase());
+      if (!canonical) continue;
+      const isLowerLevel = hierarchyChildren.has(canonical);
+      if (isLowerLevel) {
+        if (sourceIsInline) {
+          add('VALUE_DOMAIN_LOWER_LEVEL_MUST_REFERENCE_TABLE', ref, `值域 ${rawName} 的引用字段 ${field} 是非首层字段（在 2.6 字段层级中存在父字段），必须使用引用表而非内嵌枚举`);
+        } else if (sourceIsReference && parsedReferenceTable && !parsedReferenceTable.parentColumn) {
+          add('value-domain-parent-column-missing', ref, `值域 ${rawName} 的引用表有层级，必须声明 parent_col`);
+        }
+      }
     }
   }
   return issues;
 }
 
-/** 可下钻维度字段引用：canonical SourceField ID，或解析器可解析的 db.table.column / table.column。 */
+/** 可下钻维度字段引用：统一「库.表.列」三段式（兼容模型内部 canonical SourceField ID）。 */
 export function isSliceableFieldReference(value: unknown): boolean {
-  const text = cleanRefText(value);
-  if (!text) return false;
-  if (isCanonicalSourceFieldId(text)) return true;
-  return /^[A-Za-z_][\w]*\.[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)?$/.test(text);
+  return isDesignFieldReference(value);
 }
 
 /** 指标下钻维度约束规范校验（sliceableBy 无序下钻白名单；支持 metricDrills 与 indicator.fields.sliceableBy）。 */
@@ -1456,27 +1662,29 @@ export function fieldHierarchySpecIssues(model: DesignDocModel): WarehouseDesign
     const child = String(hierarchy.child ?? '').trim();
     const parent = String(hierarchy.parent ?? '').trim();
     const ref = child || `#${index + 1}`;
-    if (!isCanonicalSourceFieldId(child)) {
-      add('invalid-source-field-ref', ref, `字段层级子字段 "${hierarchy.child}" 不是 canonical SourceField ID（table:{engine}/{db}/{table}/{column}）`);
+    if (!isDesignFieldReference(child)) {
+      add('invalid-source-field-ref', ref, `字段层级子字段 "${hierarchy.child}" 必须是「库.表.列」三段式（如 olist_dim.dim_region.district_code）`);
     }
-    if (!isCanonicalSourceFieldId(parent)) {
-      add('invalid-source-field-ref', ref, `字段层级父字段 "${hierarchy.parent}" 不是 canonical SourceField ID（table:{engine}/{db}/{table}/{column}）`);
+    if (!isDesignFieldReference(parent)) {
+      add('invalid-source-field-ref', ref, `字段层级父字段 "${hierarchy.parent}" 必须是「库.表.列」三段式（如 olist_dim.dim_region.city_code）`);
     }
     if (!child || !parent) continue;
-    if (child === parent) {
+    const childKey = toCanonicalSourceFieldId(child) || child;
+    const parentKey = toCanonicalSourceFieldId(parent) || parent;
+    if (childKey === parentKey) {
       add('field-hierarchy-self', ref, `字段层级禁止自环：${child}`);
       continue;
     }
-    const existing = childParent.get(child);
+    const existing = childParent.get(childKey);
     if (existing !== undefined) {
-      if (existing !== parent) {
+      if (existing !== parentKey) {
         add('field-hierarchy-multiple-parent', ref, `子字段 ${child} 声明了多个父字段：${existing} / ${parent}`);
       } else {
         add('duplicate-field-hierarchy', ref, `字段层级重复：${child} → ${parent}`);
       }
       continue;
     }
-    childParent.set(child, parent);
+    childParent.set(childKey, parentKey);
   }
   for (const start of childParent.keys()) {
     const seen = new Set<string>();
@@ -1501,6 +1709,95 @@ export interface WarehouseDesignSpecIssue {
   itemRef: string;
   severity: 'error' | 'warning';
   message: string;
+}
+
+const QUALITY_ACCEPTANCE_PATTERN = /^(abnormal_cnt|abnormal_rate|pass_rate)\s*(<=|>=|=|<|>)\s*-?\d+(?:\.\d+)?%?$/;
+
+/** 2.4 验收标准：优先 acceptance，兼容旧模型 threshold/acceptanceCriteria。 */
+export function resolveQualityAcceptance(item: DesignDocItem, mapping?: WarehouseDesignQualityMapping): string {
+  const fields = item.fields ?? {};
+  const text = (value: unknown): string => String(value ?? '').trim();
+  return text(fields.acceptance)
+    || text(fields.acceptanceCriteria)
+    || text(fields.criteria)
+    || text(mapping?.acceptance)
+    || text(fields.threshold)
+    || text(mapping?.threshold);
+}
+
+/** 2.3 / 2.4 新规范列校验：编码格式、业务含义、验收标准、metricRef 条件必填与 2.2 引用。 */
+export function designRuleColumnSpecIssues(model: DesignDocModel): WarehouseDesignSpecIssue[] {
+  const issues: WarehouseDesignSpecIssue[] = [];
+  const push = (code: string, itemType: string, itemRef: string, message: string) => {
+    issues.push({ code, itemType, itemRef, severity: 'error', message });
+  };
+  const activeIndicators = model.indicators.filter(item => item.changeStatus !== 'removed');
+  const indicatorCodes = new Set(activeIndicators.map(item => item.code));
+  const qualityMappingByRule = new Map(
+    (model.design?.qualityMappings ?? []).map(mapping => [String(mapping.ruleCode ?? '').trim(), mapping]),
+  );
+  for (const rule of model.cleaningRules) {
+    if (rule.changeStatus === 'removed') continue;
+    if (!METRIC_CODE_PATTERN.test(rule.code)) {
+      push('cleaning-code-invalid', 'cleaningRules', rule.code, `清洗规则编码 ${rule.code} 非法：必须匹配 ^[a-z][a-z0-9_]*$`);
+    }
+    const meaning = String(rule.fields?.meaning ?? rule.fields?.businessMeaning ?? rule.fields?.description ?? '').trim();
+    if (!meaning) {
+      push('cleaning-meaning-missing', 'cleaningRules', rule.code, `清洗规则 ${rule.code} 缺少业务含义（2.3 业务含义必填）`);
+    }
+    const name = String(rule.name ?? rule.fields?.name ?? '').trim();
+    if (!name) {
+      push('cleaning-name-missing', 'cleaningRules', rule.code, `清洗规则 ${rule.code} 缺少规则名称（2.3 规则名称必填）`);
+    }
+  }
+  for (const rule of model.qualityRules) {
+    if (rule.changeStatus === 'removed') continue;
+    const mapping = qualityMappingByRule.get(String(rule.code ?? '').trim());
+    const fields = rule.fields ?? {};
+    if (!METRIC_CODE_PATTERN.test(rule.code)) {
+      push('quality-code-invalid', 'qualityRules', rule.code, `质检规则编码 ${rule.code} 非法：必须匹配 ^[a-z][a-z0-9_]*$`);
+    }
+    const name = String(rule.name ?? fields.name ?? '').trim();
+    if (!name) {
+      push('quality-name-missing', 'qualityRules', rule.code, `质检规则 ${rule.code} 缺少规则名称（2.4 规则名称必填）`);
+    }
+    const meaning = String(fields.meaning ?? fields.businessMeaning ?? fields.description ?? '').trim();
+    if (!meaning) {
+      push('quality-meaning-missing', 'qualityRules', rule.code, `质检规则 ${rule.code} 缺少业务含义（2.4 业务含义必填）`);
+    }
+    const acceptance = resolveQualityAcceptance(rule, mapping);
+    if (!acceptance) {
+      push('quality-acceptance-missing', 'qualityRules', rule.code,
+        `质检规则 ${rule.code} 缺少验收标准（必填，格式：(abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]，如 abnormal_cnt <= 0）`);
+    } else if (!QUALITY_ACCEPTANCE_PATTERN.test(acceptance)) {
+      push('quality-acceptance-invalid', 'qualityRules', rule.code,
+        `质检规则 ${rule.code} 的验收标准 "${acceptance}" 格式非法（需 (abnormal_cnt|abnormal_rate|pass_rate) (<=|>=|=|<|>) <数值>[%]）`);
+    }
+    const resolved = resolveQualityDesignFields(rule, mapping);
+    const ruleType = normalizeQualityRuleType(resolved.ruleTypeRaw) || resolved.ruleTypeRaw;
+    const metricRef = String(fields.metricRef ?? mapping?.metricRef ?? '').trim();
+    if (ruleType === 'METRIC_CONSISTENCY') {
+      if (!metricRef) {
+        push('quality-metric-ref-missing', 'qualityRules', rule.code,
+          `质检规则 ${rule.code} 为 METRIC_CONSISTENCY：metricRef 必填（值为 2.2 指标编码）`);
+      }
+    } else if (ruleType === 'UPSTREAM_DOWNSTREAM_RECON') {
+      // 可选
+    } else if (metricRef) {
+      push('quality-metric-ref-not-allowed', 'qualityRules', rule.code,
+        `质检规则 ${rule.code} 类型为 ${ruleType || '<空>'}：仅 METRIC_CONSISTENCY（必填）/ UPSTREAM_DOWNSTREAM_RECON（可选）允许填写 metricRef`);
+    }
+    if (metricRef) {
+      if (!METRIC_CODE_PATTERN.test(metricRef)) {
+        push('quality-metric-ref-invalid', 'qualityRules', rule.code,
+          `质检规则 ${rule.code} 的 metricRef="${metricRef}" 非法（必须是 2.2 指标编码，匹配 ^[a-z][a-z0-9_]*$）`);
+      } else if (!indicatorCodes.has(metricRef)) {
+        push('quality-metric-ref-unknown', 'qualityRules', rule.code,
+          `质检规则 ${rule.code} 的 metricRef=${metricRef} 不在 2.2 指标定义中`);
+      }
+    }
+  }
+  return issues;
 }
 
 /**
@@ -1560,6 +1857,7 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
   if (!design) return issues;
   issues.push(...valueDomainSpecIssues(model), ...metricDrillSpecIssues(model), ...fieldHierarchySpecIssues(model));
   issues.push(...metricSemspecSpecIssues(model), ...aliasSpecIssues(model), ...fieldAliasSpecIssues(model));
+  issues.push(...designRuleColumnSpecIssues(model));
 
   const declaredLayers = new Set<string>();
   for (const layer of design.layers ?? []) {

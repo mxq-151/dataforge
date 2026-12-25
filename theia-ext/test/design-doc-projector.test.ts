@@ -18,26 +18,19 @@ function model(): DesignDocModel {
         fields: {
           grain: '订单商品行',
           metricGrain: '订单商品行',
-          logicalExpression: 'SUM(t.price) + SUM(t.freight_value)',
-          filterPredicate: 't.is_valid_order = 1 AND t.order_purchase_date IS NOT NULL',
-          sourceTable: 'dwd_olist_order_item_fact_d',
-          joinPath: 'olist_dwd.dwd_olist_review_fact_d r ON t.order_id = r.order_id',
-          eventTimeField: 'table:hive/olist_dwd/dwd_olist_order_item_fact_d/order_purchase_date',
-          timeGrain: 'day',
-          timeFieldSource: 'explicit',
-          eventTimeRole: 'order',
           aliases: 'GMV、交易额',
-          domain: 'olist',
+          domain: '交易',
           definition: '平台成交金额与运费之和',
           caliber: '有效订单商品行金额+运费逐行求和',
           unit: '元',
+          sourceTable: 'olist_dwd.dwd_olist_order_item_fact_d',
+          targetTable: 'olist_dws.dws_olist_order_d',
           additivity: 'additive',
           direction: 'higher_better',
           rounding: '2',
           owner: '数据组',
           remark: 'GMV 业务备注',
-          querySemantics: '{"compare":"period"}',
-          drillPaths: '[{"name":"by_state","default":true,"steps":[{"kind":"field","field":"table:hive/olist_dim/dim_olist_customer/customer_state"}]}]',
+          drillPaths: '[{"name":"by_state","default":true,"steps":[{"kind":"field","field":"olist_dim.dim_olist_customer.customer_state"}]}]',
         },
       },
       {
@@ -45,12 +38,10 @@ function model(): DesignDocModel {
         name: '商品销售额',
         fields: {
           metricGrain: '订单商品行',
-          logicalExpression: 'SUM(t.price)',
-          sourceTable: 'dwd_olist_order_item_fact_d',
-          eventTimeField: 'table:hive/olist_dwd/dwd_olist_order_item_fact_d/order_purchase_date',
-          timeGrain: 'day',
-          timeFieldSource: 'explicit',
-          eventTimeRole: 'order',
+          definition: '商品成交金额合计',
+          unit: '元',
+          sourceTable: 'olist_dwd.dwd_olist_order_item_fact_d',
+          targetTable: 'olist_dws.dws_olist_order_d',
           additivity: 'additive',
           remark: '商品销售额备注',
         },
@@ -60,9 +51,10 @@ function model(): DesignDocModel {
         name: '运费收入',
         fields: {
           metricGrain: '订单商品行',
-          logicalExpression: 'SUM(t.freight_value)',
-          sourceTable: 'dwd_olist_order_item_fact_d',
-          timeBinding: '字段=order_purchase_date, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit',
+          definition: '有效订单运费合计',
+          unit: '元',
+          sourceTable: 'olist_dwd.dwd_olist_order_item_fact_d',
+          targetTable: 'olist_dws.dws_olist_order_d',
           additivity: 'additive',
           remark: '运费收入备注',
         },
@@ -73,6 +65,9 @@ function model(): DesignDocModel {
         code: 'cln_customer_dedupe',
         name: '客户去重',
         fields: {
+          meaning: '按客户最新记录去重，保留最近一次有效记录',
+          exception: '保留最新',
+          owner: '数据组',
           action: 'dedupe',
           cleaningVersion: 'v4',
           executionOrder: '1',
@@ -80,7 +75,6 @@ function model(): DesignDocModel {
           targetFields: 'order_id',
           targetLevel: 'row',
           params: '{"keys":["order_id"],"keep":"last"}',
-          exception: '保留最新',
           remark: '客户去重备注',
         },
       },
@@ -88,11 +82,12 @@ function model(): DesignDocModel {
         code: 'cln_city_normalize',
         name: '城市标准化',
         fields: {
+          meaning: '城市名称去空白并统一大小写',
+          exception: '异常入质检清单',
           action: 'trim',
           cleaningVersion: 'v4',
           targetLevel: 'field',
           targetFields: 'customer_city',
-          exception: '异常入质检清单',
           remark: '城市标准化备注',
         },
       },
@@ -102,13 +97,29 @@ function model(): DesignDocModel {
         code: 'q01_order_pk_unique',
         name: '订单标识非空且唯一',
         fields: {
+          meaning: '检查订单事实表 order_id 唯一',
           type: 'PRIMARY_KEY_UNIQUE',
           params: '{"keyColumns":["order_id"]}',
-          threshold: '重复行数 = 0',
+          acceptance: 'abnormal_cnt <= 0',
           severity: 'P0',
           handling: 'reject',
           trigger: 'daily',
+          owner: '数据组',
           remark: '订单主键唯一',
+        },
+      },
+      {
+        code: 'q02_valid_order_consistency',
+        name: '有效订单指标一致性',
+        fields: {
+          meaning: '有效订单标记与有效订单指标口径一致',
+          type: 'METRIC_CONSISTENCY',
+          acceptance: 'abnormal_cnt <= 0',
+          metricRef: 'olist_m01_gmv',
+          severity: 'P0',
+          handling: 'quarantine',
+          trigger: 'periodic',
+          remark: '指标一致性校验',
         },
       },
     ],
@@ -126,7 +137,7 @@ function model(): DesignDocModel {
           table: 'dws_olist_order_d',
           engine: 'hive',
           grain: '下单日',
-          materializes: ['olist_m01_gmv'],
+          materializes: ['olist_m01_gmv', 'olist_m02_item_revenue', 'olist_m03_freight_amt'],
           sources: ['olist_dwd.dwd_olist_order_item_fact_d'],
         },
       ],
@@ -141,6 +152,7 @@ function model(): DesignDocModel {
         name: 'order_status',
         label: '订单状态',
         valueType: 'string',
+        source: '内嵌枚举',
         values: [
           { code: 'INIT', label: '待支付', aliases: ['未支付'], ordinal: 10 },
           { code: 'PAID', label: '已支付' },
@@ -172,80 +184,81 @@ function tableRows(text: string): string[] {
   return text.split('\n').filter(line => line.startsWith('| ') && !line.startsWith('| ---'));
 }
 
-describe('设计文档 2.2 指标定义投影（新协议单表）', () => {
-  test('表头固定为精简后的 15 列，不再输出 ETL SQL 细节与旧物化列', () => {
+describe('设计文档 2.2 指标定义投影（16 列业务/治理元数据）', () => {
+  test('表头固定为 16 列，不再输出计算口径/逻辑表达式/时间绑定等旧列', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const body = section(doc, '2.2');
-    assert.ok(body.includes('| 指标编码 | 指标名称 | 指标别名 | 业务定义 | 计算口径 | 单位 | 统计粒度 | 可加性 | 指标方向 | 舍入精度（可选） | 逻辑表达式 | 来源表 | 时间绑定 | 可下钻维度 | 备注 |'), body);
-    assert.ok(!body.includes('物化分层'), body);
-    assert.ok(!body.includes('物化表达式'), body);
-    assert.ok(!body.includes('@metric'), body);
-    assert.ok(!body.includes('目标表'), body);
-    assert.ok(!body.includes('关联路径'), body);
-    assert.ok(!body.includes('过滤谓词'), body);
+    assert.ok(body.includes('| 指标编码 | 指标名称 | 指标别名 | 业务域/主题 | 业务定义 | 单位 | 统计粒度 | 来源表 | 目标表 | 可加性 | 指标方向 | 舍入精度 | 可下钻维度 | 下钻路径 | 负责人 | 备注 |'), body);
+    for (const legacy of ['计算口径', '逻辑表达式', '过滤谓词', '关联路径', '时间绑定', '查询语义', '物化表达式', '@metric']) {
+      assert.ok(!body.includes(legacy), `${legacy} 不应出现在 2.2:\n${body}`);
+    }
     const rows = tableRows(body).slice(1);
     assert.equal(rows.length, 3, body);
     assert.deepEqual(rows.map(line => line.split('|')[1]!.trim()), ['olist_m01_gmv', 'olist_m02_item_revenue', 'olist_m03_freight_amt']);
   });
 
-  test('渲染逻辑表达式/来源表/时间绑定/可下钻维度与业务语义，不再输出关联路径/过滤谓词', () => {
+  test('渲染业务定义（合并口径要点）/来源表主表/目标表/可下钻维度/下钻路径/负责人', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const m01 = tableRows(section(doc, '2.2')).slice(1).find(line => line.startsWith('| olist_m01_gmv |'))!;
-    assert.ok(m01.includes('| GMV、交易额 | 平台成交金额与运费之和 | 有效订单商品行金额+运费逐行求和 | 元 | 订单商品行 | additive | higher_better | 2 | SUM(t.price) + SUM(t.freight_value) | dwd_olist_order_item_fact_d |'), m01);
-    assert.ok(m01.includes('字段=order_purchase_date, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit'), m01);
+    assert.ok(m01.includes('| GMV、交易额 | 交易 | 平台成交金额与运费之和；口径：有效订单商品行金额+运费逐行求和 | 元 | 订单商品行 | olist_dwd.dwd_olist_order_item_fact_d | olist_dws.dws_olist_order_d | additive | higher_better | 2 |'), m01);
     assert.ok(m01.includes('olist_dim.dim_olist_customer.customer_state、olist_dim.dim_olist_customer.customer_city'), m01);
-    assert.ok(m01.endsWith('| GMV 业务备注 |'), m01);
-    assert.ok(!m01.includes('olist_dwd.dwd_olist_review_fact_d'), m01);
-    assert.ok(!m01.includes('t.is_valid_order'), m01);
+    assert.ok(m01.includes('[{"name":"by_state"'), m01);
+    assert.ok(m01.endsWith('| 数据组 | GMV 业务备注 |'), m01);
+    assert.ok(!m01.includes('SUM(t.price)'), m01);
+    assert.ok(!m01.includes('table:hive/'), m01);
   });
 
-  test('时间绑定支持新协议显式键值字符串，缺省列留空（禁止「—」）', () => {
+  test('可选列缺省留空（禁止「—」）', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const rows = tableRows(section(doc, '2.2')).slice(1);
-    const m03 = rows.find(line => line.startsWith('| olist_m03_freight_amt |'))!;
-    assert.ok(m03.includes('字段=order_purchase_date, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit'), m03);
     const m02 = rows.find(line => line.startsWith('| olist_m02_item_revenue |'))!;
     assert.ok(m02.endsWith('| 商品销售额备注 |'), m02);
     assert.ok(!m02.includes('—'), m02);
+    assert.ok(m02.includes('|  |  |'), m02);
   });
 });
 
 describe('设计文档 2.3/2.4 规则元数据投影', () => {
-  test('2.3 固定 10 列且不再输出实现表达式 SQL 列', () => {
+  test('2.3 固定 6 列且不再输出动作/版本/目标表/参数列', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const body = section(doc, '2.3');
-    assert.ok(body.includes('| 规则编码 | 规则名称 | 动作 | 清洗版本 | 执行顺序 | 目标表 | 目标字段/层级 | 参数 params（可选） | 异常处理说明 | 备注 |'), body);
-    assert.ok(!body.includes('实现表达式'), body);
+    assert.ok(body.includes('| 规则编码 | 规则名称 | 业务含义 | 异常处理说明 | 负责人 | 备注 |'), body);
+    for (const legacy of ['动作', '清洗版本', '执行顺序', '目标字段/层级', '参数 params', '实现表达式']) {
+      assert.ok(!body.includes(legacy), `${legacy} 不应出现在 2.3:\n${body}`);
+    }
     const row = tableRows(body).find(line => line.startsWith('| cln_customer_dedupe |'))!;
-    assert.ok(row.includes('| dedupe | v4 | 1 | olist_dwd.dwd_olist_order_fact_d | fields=order_id; level=row | {"keys":["order_id"],"keep":"last"} | 保留最新 | 客户去重备注 |'), row);
+    assert.ok(row.includes('| cln_customer_dedupe | 客户去重 | 按客户最新记录去重，保留最近一次有效记录 | 保留最新 | 数据组 | 客户去重备注 |'), row);
     const second = tableRows(body).find(line => line.startsWith('| cln_city_normalize |'))!;
-    assert.ok(second.includes('| normalize-format | v4 |  |  | fields=customer_city; level=field |  | 异常入质检清单 | 城市标准化备注 |'), second);
+    assert.ok(second.includes('| cln_city_normalize | 城市标准化 | 城市名称去空白并统一大小写 | 异常入质检清单 |  | 城市标准化备注 |'), second);
     assert.ok(!second.includes('—'), second);
   });
 
-  test('2.4 固定 9 列且不再输出检查 SQL 列', () => {
+  test('2.4 固定 10 列且不再输出规则类型/参数/阈值/检查 SQL 列', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const body = section(doc, '2.4');
-    assert.ok(body.includes('| 规则编码 | 规则名称 | 规则类型 ruleType | 参数 params（可选） | 阈值/预期 | 严重级别 | 处置动作 | 触发方式 | 业务含义/备注 |'), body);
-    assert.ok(!body.includes('检查 SQL'), body);
-    assert.ok(!body.includes('实现表达式'), body);
+    assert.ok(body.includes('| 规则编码 | 规则名称 | 业务含义 | 严重级别 | 处置动作 | 触发方式 | 验收标准 | metricRef | 负责人 | 备注 |'), body);
+    for (const legacy of ['规则类型 ruleType', '参数 params', '阈值/预期', '检查 SQL']) {
+      assert.ok(!body.includes(legacy), `${legacy} 不应出现在 2.4:\n${body}`);
+    }
     const row = tableRows(body).find(line => line.startsWith('| q01_order_pk_unique |'))!;
-    assert.ok(row.includes('| PRIMARY_KEY_UNIQUE | {"keyColumns":["order_id"]} | 重复行数 = 0 | P0 | reject | periodic | 订单主键唯一 |'), row);
+    assert.ok(row.includes('| q01_order_pk_unique | 订单标识非空且唯一 | 检查订单事实表 order_id 唯一 | P0 | reject | periodic | abnormal_cnt <= 0 |  | 数据组 | 订单主键唯一 |'), row);
+    const consistency = tableRows(body).find(line => line.startsWith('| q02_valid_order_consistency |'))!;
+    assert.ok(consistency.includes('| abnormal_cnt <= 0 | olist_m01_gmv |  | 指标一致性校验 |'), consistency);
   });
 });
 
 describe('设计文档 2.5/2.6/2.7 章节保持', () => {
-  test('2.5 值域、2.6 字段层级、2.7 字段别名结构保持', () => {
+  test('2.5 值域 8 列、2.6/2.7 字段引用统一 库.表.列', () => {
     const doc = projectDesignDocModel(model(), createDocumentFromDesignDocModel(model(), 'DW'));
     const vdBody = section(doc, '2.5');
-    assert.ok(vdBody.includes('| 值域编码 | 值域名称 | 值类型 | 枚举值 | 引用字段 | 备注 |'), vdBody);
-    assert.ok(vdBody.includes('| order_status | 订单状态 | string | INIT=待支付（序号:10）；PAID=已支付 | table:hive/olist_dwd/dwd_olist_order_fact_d/order_status | 订单状态码表 |'), vdBody);
+    assert.ok(vdBody.includes('| 值域编码 | 值域名称 | 值类型 | 值域来源 | 枚举值 | 引用表 | 引用字段 | 备注 |'), vdBody);
+    assert.ok(vdBody.includes('| order_status | 订单状态 | string | 内嵌枚举 | INIT=待支付（序号:10）；PAID=已支付 |  | olist_dwd.dwd_olist_order_fact_d.order_status | 订单状态码表 |'), vdBody);
     const hierarchyBody = section(doc, '2.6');
     assert.ok(hierarchyBody.includes('| 子字段 | 父字段 | 备注 |'), hierarchyBody);
-    assert.ok(hierarchyBody.includes('| table:hive/olist_dim/dim_olist_customer/customer_city | table:hive/olist_dim/dim_olist_customer/customer_state | 城市晋级到州 |'), hierarchyBody);
+    assert.ok(hierarchyBody.includes('| olist_dim.dim_olist_customer.customer_city | olist_dim.dim_olist_customer.customer_state | 城市晋级到州 |'), hierarchyBody);
     const aliasBody = section(doc, '2.7');
     assert.ok(aliasBody.includes('| 字段 | 字段别名 | 备注 |'), aliasBody);
-    assert.ok(aliasBody.includes('| table:hive/olist_dim/dim_olist_product/product_category_en | 商品品类、品类 | 标准品类名 |'), aliasBody);
+    assert.ok(aliasBody.includes('| olist_dim.dim_olist_product.product_category_en | 商品品类、品类 | 标准品类名 |'), aliasBody);
   });
 
   test('新文档包含 2.5 值域定义与 2.6 字段层级，旧 2.5 交付对象与血缘被替换', () => {
@@ -280,17 +293,27 @@ describe('设计文档后端解析对齐规范（merged-v2）', () => {
     }
   });
 
-  test('2.5 枚举值只输出 code=label（序号:n），忽略别名/父值/说明', () => {
+  test('2.5 引用表模式不展开枚举值；内嵌枚举只输出 code=label（序号:n）', () => {
     const input = model();
     input.design!.valueDomains = [{
       name: 'geo_state',
       label: '州与大区',
       valueType: 'string',
+      source: '内嵌枚举',
       values: [
         { code: 'reg_n', label: '北部大区', ordinal: 1 },
         { code: 'AC', label: '阿克里', parentCode: 'reg_n', aliases: ['Acre'], description: '州' },
       ],
       usedBy: ['table:hive/olist_dim/dim_olist_customer/customer_state'],
+    }, {
+      name: 'city_code',
+      label: '城市编码',
+      valueType: 'string',
+      source: '引用表',
+      sourceTable: 'olist_dim.dim_city(code_col=city_code; label_col=city_name; parent_col=province_code)',
+      values: [],
+      usedBy: ['table:hive/olist_dim/dim_region/city_code'],
+      remark: '维表约 300 行',
     }];
     const doc = projectDesignDocModel(input, createDocumentFromDesignDocModel(input, 'DW'));
     const vd = section(doc, '2.5');
@@ -298,7 +321,8 @@ describe('设计文档后端解析对齐规范（merged-v2）', () => {
     assert.ok(!vd.includes('父值='), vd);
     assert.ok(!vd.includes('别名:'), vd);
     assert.ok(!vd.includes('说明:'), vd);
-    assert.ok(vd.includes('| table:hive/olist_dim/dim_olist_customer/customer_state |'), vd);
+    assert.ok(vd.includes('| olist_dim.dim_olist_customer.customer_state |'), vd);
+    assert.ok(vd.includes('| city_code | 城市编码 | string | 引用表 |  | olist_dim.dim_city(code_col=city_code; label_col=city_name; parent_col=province_code) | olist_dim.dim_region.city_code | 维表约 300 行 |'), vd);
   });
 
   test('旧 merged-v1 两部分文档自动迁移为 merged-v2：保留自由章节，移除重复表格', () => {

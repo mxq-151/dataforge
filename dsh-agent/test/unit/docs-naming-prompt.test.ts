@@ -88,17 +88,31 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
     expect(prompt).toContain("COMMENT ON TABLE <表> IS")
   })
 
-  it("2.2 指标定义表已精简为 15 列，不再包含关联路径/过滤谓词等 ETL SQL 列", () => {
-    expect(prompt).toContain("单表固定 15 列")
-    expect(prompt).toContain("2.2 不再输出关联路径、过滤谓词、查询语义、下钻路径等 ETL SQL 细节")
-    expect(prompt).not.toContain("单表固定 21 列")
+  it("2.2 指标定义表固定 16 列，2.3 6 列，2.4 10 列，2.5 8 列", () => {
+    expect(prompt).toContain("单表固定 16 列")
+    expect(prompt).toContain("单表固定 6 列")
+    expect(prompt).toContain("单表固定 10 列")
+    expect(prompt).toContain("单表固定 8 列")
+    expect(prompt).toContain("2.2 不再输出计算口径、逻辑表达式、过滤谓词、关联路径、时间绑定、查询语义列")
+    expect(prompt).toContain("@metric-time")
+    expect(prompt).toContain("@metric-drillable")
+    expect(prompt).toContain("@metric-use")
+    expect(prompt).not.toContain("单表固定 15 列")
   })
 
-  it("包含后端 DesignDocContractParser 对齐约束", () => {
+  it("包含新规范对齐约束（业务定义合并口径/来源表主表/目标表条件必填/2.5 值域来源与 50 阈值/2.4 metricRef）", () => {
     expect(prompt).toContain("分析需求部分不得再建指标定义/数据清洗/质检规则表格")
     expect(prompt).toContain("2.2~2.7 的可选单元格未声明一律留空")
     expect(prompt).toContain("code=label（序号:n）")
-    expect(prompt).toContain("不得写库.表.列")
+    expect(prompt).toContain("不得写 canonical ID 或裸列名")
+    expect(prompt).toContain("业务定义必填并合并口径要点")
+    expect(prompt).toContain("来源表只写主表一张「库.表」")
+    expect(prompt).toContain("目标表条件必填")
+    expect(prompt).toContain("值域来源必填")
+    expect(prompt).toContain("VALUE_DOMAIN_INLINE_LIMIT=50")
+    expect(prompt).toContain("VALUE_DOMAIN_LOWER_LEVEL_MUST_REFERENCE_TABLE")
+    expect(prompt).toContain("METRIC_CONSISTENCY 必填")
+    expect(prompt).toContain("验收标准必填")
   })
 
   it("包含值域与设计内容的真实证据反编造约束", () => {

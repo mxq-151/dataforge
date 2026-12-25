@@ -131,7 +131,7 @@ export function locateCodeBaseline(store: VdsStore, root: string, entityIds: str
     const absDir = path.join(root, dir)
     if (!fs.existsSync(absDir)) continue
     for (const file of listWorkspaceFiles(root, dir)) {
-      const rel = path.relative(root, file)
+      const rel = path.relative(root, file).split(path.sep).join("/")
       try {
         const parsed = store.parse(rel, fs.readFileSync(file, "utf8"))
         const hits = parsed.code!.segments.reduce((n, seg) => n + seg.entityAnchors.filter((e) => wanted.has(e)).length, 0)

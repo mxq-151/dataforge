@@ -82,17 +82,12 @@ const metric: DesignDocItem = {
   name: "交易总额",
   fields: {
     name: "交易总额",
-    meaning: "平台成交金额与运费之和",
-    definition: "平台成交金额与运费之和",
-    domain: "olist",
-    caliber: "有效订单商品行金额+运费逐行求和",
+    definition: "平台成交金额与运费之和，按订单商品行汇总，单位元，保留 2 位小数",
+    domain: "交易",
     grain: "订单商品行",
     metricGrain: "订单商品行",
-    logicalExpression: "SUM(t.price) + SUM(t.freight_value)",
-    filterPredicate: "t.is_valid_order = 1 AND t.order_purchase_date IS NOT NULL",
-    sourceTable: "dwd_olist_order_item_fact_d",
-    joinPath: "",
-    timeBinding: "字段=order_purchase_date, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit",
+    sourceTable: "olist_ods.olist_orders",
+    targetTable: "olist_ads.ads_olist_order_report_d",
     aliases: '["GMV","交易额"]',
     unit: "元",
     additivity: "additive",
@@ -110,6 +105,7 @@ const cleaning: DesignDocItem = {
   proposedId: "cleaning:v4/cln_order_is_valid_derive",
   fields: {
     name: "有效订单标记派生",
+    meaning: "已取消与不可售订单标记为 0，其余为 1",
     action: "derive-field",
     cleaningVersion: "v4",
     executionOrder: "1",
@@ -118,6 +114,7 @@ const cleaning: DesignDocItem = {
     targetLevel: "field",
     params: '{"strategy":"flag"}',
     exception: "派生异常置空",
+    owner: "数据组",
     remark: "有效订单标记",
   },
 }
@@ -127,12 +124,14 @@ const quality: DesignDocItem = {
   proposedId: "quality:q01_order_pk_unique",
   fields: {
     name: "订单标识非空且唯一",
+    meaning: "订单事实表 order_id 唯一",
     type: "PRIMARY_KEY_UNIQUE",
     params: '{"keyColumns":["order_id"]}',
-    threshold: "重复行数 = 0",
+    acceptance: "abnormal_cnt <= 0",
     severity: "P0",
     handling: "reject",
     trigger: "periodic",
+    owner: "数据组",
     remark: "订单主键唯一",
   },
 }
@@ -207,16 +206,17 @@ describe("docs 新协议 design-doc 闭环", () => {
     const verified = loadVerifiedDesignDocModel({ workspace: root, docPath })
     expect(verified.ok).toBe(true)
     expect(verified.model?.indicators[0]?.extra?.sqlRuleValidation).toBeUndefined()
-    expect(verified.model?.indicators[0]?.fields.logicalExpression).toBe("SUM(t.price) + SUM(t.freight_value)")
+    expect(verified.model?.indicators[0]?.fields.definition).toBe("平台成交金额与运费之和，按订单商品行汇总，单位元，保留 2 位小数")
     expect(designDocRecordGateIssues(verified.model!)).toEqual([])
 
     const text = fs.readFileSync(path.join(root, docPath), "utf8")
-    expect(text).toContain("| 指标编码 | 指标名称 | 指标别名 | 业务定义 | 计算口径 | 单位 | 统计粒度 | 可加性 | 指标方向 | 舍入精度（可选） | 逻辑表达式 | 来源表 | 时间绑定 | 可下钻维度 | 备注 |")
-    expect(text).toContain("| 规则编码 | 规则名称 | 动作 | 清洗版本 | 执行顺序 | 目标表 | 目标字段/层级 | 参数 params（可选） | 异常处理说明 | 备注 |")
-    expect(text).toContain("| 规则编码 | 规则名称 | 规则类型 ruleType | 参数 params（可选） | 阈值/预期 | 严重级别 | 处置动作 | 触发方式 | 业务含义/备注 |")
+    expect(text).toContain("| 指标编码 | 指标名称 | 指标别名 | 业务域/主题 | 业务定义 | 单位 | 统计粒度 | 来源表 | 目标表 | 可加性 | 指标方向 | 舍入精度 | 可下钻维度 | 下钻路径 | 负责人 | 备注 |")
+    expect(text).toContain("| 规则编码 | 规则名称 | 业务含义 | 异常处理说明 | 负责人 | 备注 |")
+    expect(text).toContain("| 规则编码 | 规则名称 | 业务含义 | 严重级别 | 处置动作 | 触发方式 | 验收标准 | metricRef | 负责人 | 备注 |")
     expect(text).not.toContain("物化表达式")
     expect(text).not.toContain("实现表达式")
-    expect(text).toContain("| olist_m01_gmv | 交易总额 | GMV、交易额 | 平台成交金额与运费之和 | 有效订单商品行金额+运费逐行求和 | 元 | 订单商品行 | additive | higher_better | 2 | SUM(t.price) + SUM(t.freight_value) | dwd_olist_order_item_fact_d | 字段=order_purchase_date, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit |  | 交易总额指标备注 |")
+    expect(text).not.toContain("逻辑表达式")
+    expect(text).toContain("| olist_m01_gmv | 交易总额 | GMV、交易额 | 交易 | 平台成交金额与运费之和，按订单商品行汇总，单位元，保留 2 位小数 | 元 | 订单商品行 | olist_ods.olist_orders | olist_ads.ads_olist_order_report_d | additive | higher_better | 2 |  |  | 数据组 | 交易总额指标备注 |")
   })
 
   it("design 轮写入分层/物理表/值域/下钻/字段层级/字段别名并按新协议投影", async () => {
@@ -243,6 +243,7 @@ describe("docs 新协议 design-doc 闭环", () => {
       layers: [{ code: "ods" }, { code: "dwd" }, { code: "dws" }, { code: "ads" }, { code: "dim" }],
       tableMappings: [
         { deliveryCode: "DLV_ORDER", layer: "dwd", database: "olist_dwd", table: "dwd_olist_order_detail_d", engine: "hive", materializes: ["olist_m01_gmv"], sources: ["olist_ods.olist_orders"] },
+        { deliveryCode: "DLV_ORDER", layer: "ads", database: "olist_ads", table: "ads_olist_order_report_d", engine: "hive", materializes: ["olist_m01_gmv"], sources: ["olist_dwd.dwd_olist_order_detail_d"] },
         { deliveryCode: "DLV_ORDER", layer: "dim", database: "olist_dim", table: "dim_olist_customer", engine: "hive", materializes: [], sources: ["olist_ods.olist_customers"] },
       ],
       cleaningMappings: [{
@@ -251,13 +252,14 @@ describe("docs 新协议 design-doc 闭环", () => {
       }],
       qualityMappings: [{
         ruleCode: "q01_order_pk_unique", targetTable: "dwd_olist_order_detail_d", targetField: "order_id",
-        ruleType: "PRIMARY_KEY_UNIQUE", severity: "P0", handling: "reject", trigger: "periodic", threshold: "重复行数 = 0",
-        params: '{"keyColumns":["order_id"]}',
+        ruleType: "PRIMARY_KEY_UNIQUE", severity: "P0", handling: "reject", trigger: "periodic",
+        acceptance: "abnormal_cnt <= 0", params: '{"keyColumns":["order_id"]}',
       }],
       valueDomains: [{
         name: "order_status",
         label: "订单状态",
         valueType: "string",
+        source: "内嵌枚举",
         values: [{ code: "INIT", label: "待支付", aliases: ["未支付"], ordinal: 10 }, { code: "PAID", label: "已支付", ordinal: 20 }],
         usedBy: [stateField],
         remark: "订单状态码表",
@@ -278,10 +280,10 @@ describe("docs 新协议 design-doc 闭环", () => {
     expect(text).toContain("### 2.7 字段别名")
     const metricRow = text.split("\n").find(line => line.startsWith("| olist_m01_gmv |"))!
     expect(metricRow).toContain("olist_dim.dim_olist_customer.customer_state、olist_dim.dim_olist_customer.customer_city")
-    expect(text).toContain(`| ${cityField} | ${stateField} | 城市归属州 |`)
-    expect(text).toContain(`| ${stateField} | 客户州、收货州 | 地域维度 |`)
-    expect(text).toContain("| cln_order_is_valid_derive | 有效订单标记派生 | derive-field | v4 | 1 | olist_dwd.dwd_olist_order_detail_d | fields=is_valid_order; level=field |")
-    expect(text).toContain("| q01_order_pk_unique | 订单标识非空且唯一 | PRIMARY_KEY_UNIQUE | {\"keyColumns\":[\"order_id\"]} | 重复行数 = 0 | P0 | reject | periodic | 订单主键唯一 |")
+    expect(text).toContain("| olist_dim.dim_olist_customer.customer_city | olist_dim.dim_olist_customer.customer_state | 城市归属州 |")
+    expect(text).toContain("| olist_dim.dim_olist_customer.customer_state | 客户州、收货州 | 地域维度 |")
+    expect(text).toContain("| cln_order_is_valid_derive | 有效订单标记派生 | 已取消与不可售订单标记为 0，其余为 1 | 派生异常置空 | 数据组 | 有效订单标记 |")
+    expect(text).toContain("| q01_order_pk_unique | 订单标识非空且唯一 | 订单事实表 order_id 唯一 | P0 | reject | periodic | abnormal_cnt <= 0 |  | 数据组 | 订单主键唯一 |")
 
     const verified = loadVerifiedDesignDocModel({ workspace: root, docPath })
     expect(verified.ok).toBe(true)
@@ -300,8 +302,11 @@ describe("docs 新协议 design-doc 闭环", () => {
     }, agent)
     await host.call("docs_designDoc", {
       operation: "design", docPath,
-      layers: [{ code: "dwd" }, { code: "dim" }],
-      tableMappings: [{ deliveryCode: "DLV_ORDER", layer: "dwd", database: "olist_dwd", table: "dwd_olist_order_detail_d", materializes: ["olist_m01_gmv"] }],
+      layers: [{ code: "dwd" }, { code: "ads" }, { code: "dim" }],
+      tableMappings: [
+        { deliveryCode: "DLV_ORDER", layer: "dwd", database: "olist_dwd", table: "dwd_olist_order_detail_d", materializes: ["olist_m01_gmv"] },
+        { deliveryCode: "DLV_ORDER", layer: "ads", database: "olist_ads", table: "ads_olist_order_report_d", materializes: ["olist_m01_gmv"] },
+      ],
       metricDrills: [],
     }, agent)
     const finalized = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as {
@@ -313,8 +318,11 @@ describe("docs 新协议 design-doc 闭环", () => {
 
     const fixed = await host.call("docs_designDoc", {
       operation: "design", docPath,
-      layers: [{ code: "dwd" }, { code: "dim" }],
-      tableMappings: [{ deliveryCode: "DLV_ORDER", layer: "dwd", database: "olist_dwd", table: "dwd_olist_order_detail_d", materializes: ["olist_m01_gmv"] }],
+      layers: [{ code: "dwd" }, { code: "ads" }, { code: "dim" }],
+      tableMappings: [
+        { deliveryCode: "DLV_ORDER", layer: "dwd", database: "olist_dwd", table: "dwd_olist_order_detail_d", materializes: ["olist_m01_gmv"] },
+        { deliveryCode: "DLV_ORDER", layer: "ads", database: "olist_ads", table: "ads_olist_order_report_d", materializes: ["olist_m01_gmv"] },
+      ],
       metricDrills: [{ metricCode: "olist_m01_gmv", sliceableBy: ["olist_dim.dim_olist_customer.customer_state"] }],
     }, agent) as { data: { ok: boolean; preflightPassed?: boolean } }
     expect(fixed.data.ok).toBe(true)
@@ -336,14 +344,14 @@ describe("docs 新协议 design-doc 闭环", () => {
 
     const noBump = await host.call("docs_designDoc", {
       operation: "upsert", docPath, collection: "indicators",
-      items: [{ ...metric, fields: { ...metric.fields, logicalExpression: "SUM(t.price)" } }],
+      items: [{ ...metric, fields: { ...metric.fields, definition: "平台成交金额与运费之和（不含取消订单）" } }],
     }, agent) as { data: { ok: boolean; issues?: Array<{ code: string }> } }
     expect(noBump.data.ok).toBe(false)
     expect((noBump.data.issues ?? []).map(issue => issue.code)).toContain("E_VERSION_NOT_BUMPED")
 
     const bumped = await host.call("docs_designDoc", {
       operation: "upsert", docPath, collection: "indicators",
-      items: [{ ...metric, fields: { ...metric.fields, logicalExpression: "SUM(t.price)", caliberVersion: "v2" } }],
+      items: [{ ...metric, fields: { ...metric.fields, definition: "平台成交金额与运费之和（不含取消订单）", caliberVersion: "v2" } }],
     }, agent) as { data: { ok: boolean } }
     expect(bumped.data.ok).toBe(true)
 
@@ -366,13 +374,19 @@ describe("docs 新协议 design-doc 闭环", () => {
     const upserted = await host.call("docs_designDoc", {
       operation: "upsert", docPath,
       changes: [
-        { collection: "indicators", items: [metric] },
+        { collection: "indicators", items: [{ ...metric, fields: { ...metric.fields, sourceTable: "olist_dwd.dwd_order_item_fact_d", targetTable: "olist_dws.dws_olist_customer_order_agg_d" } }] },
         { collection: "cleaningRules", items: [cleaning] },
         { collection: "qualityRules", items: [quality] },
       ],
     }, agent) as { data: { ok: boolean } }
     expect(upserted.data.ok).toBe(true)
     expect(parseRequests, "本地写作不调用后端 /semspec/sql/parse").toHaveLength(0)
+    await host.call("docs_designDoc", {
+      operation: "design", docPath,
+      layers: [{ code: "dwd" }, { code: "dws" }],
+      tableMappings: [{ layer: "dws", database: "olist_dws", table: "dws_olist_customer_order_agg_d", engine: "hive", materializes: ["olist_m01_gmv"], sources: ["olist_dwd.dwd_order_item_fact_d"] }],
+      metricDrills: [{ metricCode: "olist_m01_gmv", sliceableBy: ["olist_dim.dim_olist_customer.customer_state"] }],
+    }, agent)
     const validated = await host.call("docs_designDoc", { operation: "validate", docPath }, agent) as { data: { ok: boolean; passed?: boolean } }
     expect(validated.data.ok).toBe(true)
     const finalized = await host.call("docs_designDoc", { operation: "finalize", docPath }, agent) as { data: { ok: boolean; passed?: boolean } }

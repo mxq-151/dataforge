@@ -4,18 +4,17 @@ import type { DesignDocItem, DesignDocModel } from "@dataforge/contracts"
 
 const TIME_BINDING = "字段=order_purchase_timestamp, grain=day, role=order, timezone=America/Sao_Paulo, alignment=start_inclusive_end_exclusive, requiredFilter=false, source=explicit"
 
-function metricItem(code = "M01", fields: Record<string, string> = {}): DesignDocItem {
+function metricItem(code = "m01", fields: Record<string, string> = {}): DesignDocItem {
   return {
     code,
     name: code,
     proposedId: `metric:${code}`,
     fields: {
-      caliber: "SUM(order_payment_value)",
-      logicalExpression: "SUM(t.order_payment_value)",
-      filterPredicate: "t.order_purchase_timestamp IS NOT NULL",
-      sourceTable: "olist_orders",
+      definition: "有效订单支付金额之和",
+      sourceTable: "olist_ods.olist_orders",
+      targetTable: "olist_ads.ads_olist_sales_overview_d",
+      unit: "元",
       metricGrain: "订单",
-      timeBinding: TIME_BINDING,
       additivity: "additive",
       direction: "higher_better",
       remark: "指标备注",
@@ -58,16 +57,18 @@ function closureModel(overrides: {
   cleaningFields?: Record<string, string>
 } = {}): DesignDocModel {
   const qualityFields: Record<string, string> = {
+    meaning: "客户唯一标识非空检查",
     type: "NOT_NULL",
     target: "dim_olist_customer.customer_unique_id",
     severity: "P0",
     handling: "reject",
     trigger: "on-load",
+    acceptance: "abnormal_cnt <= 0",
     threshold: "0 行",
     remark: "质检规则备注",
     ...overrides.qualityFields,
   }
-  const indicatorCodes = (overrides.indicators ?? [{ code: "M01" }]).map(item => item.code)
+  const indicatorCodes = (overrides.indicators ?? [{ code: "m01" }]).map(item => item.code)
   return {
     schemaVersion: "design-doc/v1",
     documentHash: "0".repeat(64),
@@ -77,6 +78,7 @@ function closureModel(overrides: {
       name: "城市标准化",
       proposedId: "cleaning:dw/cln_city",
       fields: {
+        meaning: "客户城市名称标准化",
         action: "normalize-format",
         cleaningVersion: "v4",
         sourceTable: "olist_customers",
@@ -221,14 +223,14 @@ describe("preflight 设计段闭合", () => {
     expect(preflightDesignDocModel(noDelivery, context).issues.some(item => item.code === "ads-table-without-delivery")).toBe(true)
 
     const unknown = closureModel()
-    unknown.design!.tableMappings[0]!.materializes.push("M99")
+    unknown.design!.tableMappings[0]!.materializes.push("m99")
     expect(preflightDesignDocModel(unknown, context).issues.some(item => item.code === "unknown-materialized-indicator")).toBe(true)
   })
 
   it("1.7 交付对象承载指标范围校验保持", () => {
-    const model = closureModel({ indicators: [{ code: "M01" }, { code: "M02" }] })
-    model.design!.tableMappings[0]!.materializes = ["M01"]
-    model.deliveryObjects[0]!.fields.materializes = "M01,M02"
+    const model = closureModel({ indicators: [{ code: "m01" }, { code: "m02" }] })
+    model.design!.tableMappings[0]!.materializes = ["m01"]
+    model.deliveryObjects[0]!.fields.materializes = "m01,m02"
     const result = preflightDesignDocModel(model, context)
     expect(result.issues.map(item => item.code)).toContain("unmaterialized-declared-metric")
   })
@@ -319,34 +321,36 @@ describe("preflight 命名/表/库/DDL 契约", () => {
   })
 })
 
-describe("preflight 2.2 指标逻辑契约与可下钻维度", () => {
-  it("2.2 新协议字段缺失/非法由 design-spec 阻断（逻辑表达式/时间绑定/关联路径）", () => {
-    const noExpr = closureModel()
-    delete noExpr.indicators[0]!.fields.logicalExpression
-    expect(preflightDesignDocModel(noExpr, context).issues.map(item => item.code)).toContain("metric-logical-expression-missing")
+describe("preflight 2.2 指标定义与可下钻维度", () => {
+  it("2.2 新规范字段缺失/非法由 design-spec 阻断（业务定义/来源表/目标表）", () => {
+    const noDefinition = closureModel()
+    noDefinition.indicators[0]!.fields.definition = ""
+    expect(preflightDesignDocModel(noDefinition, context).issues.map(item => item.code)).toContain("metric-definition-missing")
 
-    const badTime = closureModel()
-    badTime.indicators[0]!.fields.timeBinding = "字段=order_purchase_timestamp, grain=day"
-    expect(preflightDesignDocModel(badTime, context).issues.map(item => item.code)).toContain("metric-time-binding-missing")
+    const bareSource = closureModel()
+    bareSource.indicators[0]!.fields.sourceTable = "olist_orders"
+    expect(preflightDesignDocModel(bareSource, context).issues.map(item => item.code)).toContain("metric-source-table-invalid")
 
-    const badJoin = closureModel()
-    badJoin.indicators[0]!.fields.joinPath = "not-valid-join"
-    expect(preflightDesignDocModel(badJoin, context).issues.map(item => item.code)).toContain("metric-join-path-invalid")
+    const noTarget = closureModel()
+    noTarget.indicators[0]!.fields.targetTable = ""
+    expect(preflightDesignDocModel(noTarget, context).issues.map(item => item.code)).toContain("METRIC_TARGET_TABLE_REQUIRED")
   })
 
   it("旧协议字段/@metric 锚点被拒绝", () => {
-    const legacy = closureModel()
-    legacy.indicators[0]!.fields.usesCleaning = "—"
-    expect(preflightDesignDocModel(legacy, context).issues.map(item => item.code)).toContain("legacy-metric-field")
+    for (const legacyKey of ["usesCleaning", "logicalExpression", "timeBinding", "joinPath", "querySemantics"]) {
+      const legacy = closureModel()
+      legacy.indicators[0]!.fields[legacyKey] = "x"
+      expect(preflightDesignDocModel(legacy, context).issues.map(item => item.code), legacyKey).toContain("legacy-metric-field")
+    }
 
     const anchor = closureModel()
-    anchor.indicators[0]!.fields.validationSql = "-- @metric: M01 target=value\nSELECT SUM(x) AS value FROM t"
+    anchor.indicators[0]!.fields.validationSql = "-- @metric: m01 target=value\nSELECT SUM(x) AS value FROM t"
     expect(preflightDesignDocModel(anchor, context).issues.map(item => item.code)).toContain("legacy-metric-anchor")
   })
 
   it("discoverable sliceableBy 支持 3 段式与 canonical 字段；缺失/不在 canonical_fields 阻断", () => {
     const threePart = closureModel({
-      metricDrills: [{ metricCode: "M01", sliceableBy: ["olist_dim.dim_olist_customer.customer_state"] }],
+      metricDrills: [{ metricCode: "m01", sliceableBy: ["olist_dim.dim_olist_customer.customer_state"] }],
     })
     expect(preflightDesignDocModel(threePart, context).issues.filter(item => item.severity !== "warning")).toEqual([])
 
@@ -355,11 +359,11 @@ describe("preflight 2.2 指标逻辑契约与可下钻维度", () => {
     expect(preflightDesignDocModel(missing, context).issues.map(item => item.code)).toContain("metric-drill-missing")
 
     const auxiliary = closureModel({
-      metricDrills: [{ metricCode: "M01", sliceableBy: ["table:hive/dim/dim_olist_product/product_category_name"] }],
+      metricDrills: [{ metricCode: "m01", sliceableBy: ["table:hive/dim/dim_olist_product/product_category_name"] }],
     })
     expect(preflightDesignDocModel(auxiliary, context).issues.map(item => item.code)).toContain("non-canonical-sliceable-by")
 
-    const noConfig = preflightDesignDocModel(closureModel({ metricDrills: [{ metricCode: "M01", sliceableBy: ["table:hive/olist_dim/dim_olist_customer/customer_state"] }] }), {
+    const noConfig = preflightDesignDocModel(closureModel({ metricDrills: [{ metricCode: "m01", sliceableBy: ["table:hive/olist_dim/dim_olist_customer/customer_state"] }] }), {
       ...context,
       canonicalFields: undefined,
     })
@@ -372,15 +376,19 @@ describe("preflight 2.5/2.6/2.7 引用真实性", () => {
   const FIELD_STATE = "table:hive/olist_dim/dim_olist_customer/customer_state"
   const FIELD_CITY = "table:hive/olist_dim/dim_olist_customer/customer_city"
   const FIELD_STATUS = "table:hive/olist_dwd/dwd_olist_order_fact_d/order_status"
+  const FIELD_STATE_3P = "olist_dim.dim_olist_customer.customer_state"
+  const FIELD_CITY_3P = "olist_dim.dim_olist_customer.customer_city"
+  const FIELD_STATUS_3P = "olist_dwd.dwd_olist_order_fact_d.order_status"
 
   it("值域/字段层级/字段别名引用已发布字段且无冲突", () => {
     const model = closureModel({
-      metricDrills: [{ metricCode: "M01", sliceableBy: [FIELD_STATE] }],
+      metricDrills: [{ metricCode: "m01", sliceableBy: [FIELD_STATE] }],
     })
     model.design!.valueDomains = [{
       name: "order_status",
       label: "订单状态",
       valueType: "string",
+      source: "内嵌枚举",
       values: [
         { code: "INIT", label: "待支付", aliases: ["未支付"], ordinal: 10 },
         { code: "PAID", label: "已支付", aliases: ["已付款"], ordinal: 20 },
@@ -402,6 +410,53 @@ describe("preflight 2.5/2.6/2.7 引用真实性", () => {
     expect(result.issues.filter(item => item.severity !== "warning"), JSON.stringify(result.issues)).toEqual([])
   })
 
+  it("2.5/2.6/2.7 使用 库.表.列 三段式引用同样可解析到已发布字段", () => {
+    const model = closureModel({
+      metricDrills: [{ metricCode: "m01", sliceableBy: [FIELD_STATE_3P] }],
+    })
+    model.design!.valueDomains = [{
+      name: "order_status",
+      label: "订单状态",
+      valueType: "string",
+      source: "内嵌枚举",
+      values: [{ code: "INIT", label: "待支付" }],
+      usedBy: [FIELD_STATUS_3P],
+      remark: "订单状态码表",
+    }]
+    model.design!.fieldHierarchies = [{ child: FIELD_CITY_3P, parent: FIELD_STATE_3P }]
+    model.design!.fieldAliases = [{ field: FIELD_STATE_3P, aliases: ["客户州"] }]
+    const result = preflightDesignDocModel(model, {
+      ...context,
+      sourceFields: {
+        [FIELD_STATE]: { type: "varchar(32)", name: "客户州" },
+        [FIELD_CITY]: { type: "varchar(32)", name: "客户城市" },
+        [FIELD_STATUS]: { type: "varchar(32)", constraints: { declared: { maxLength: 16 } } },
+      },
+      publishedValueDomains: {},
+    })
+    expect(result.issues.filter(item => item.severity !== "warning"), JSON.stringify(result.issues)).toEqual([])
+  })
+
+  it("2.5 引用表 DDL 列存在性校验（本地有列清单时）", () => {
+    const model = closureModel()
+    model.design!.valueDomains = [{
+      name: "city_code",
+      label: "城市编码",
+      valueType: "string",
+      source: "引用表",
+      sourceTable: "olist_dim.dim_city(code_col=city_code; label_col=city_name; parent_col=province_code)",
+      values: [],
+      usedBy: [FIELD_STATE_3P],
+      remark: "维表",
+    }]
+    const result = preflightDesignDocModel(model, {
+      ...context,
+      sourceFields: { [FIELD_STATE]: { type: "varchar(32)" } },
+      tableFields: { dim_city: ["city_code", "city_name"] },
+    })
+    expect(result.issues.map(item => item.code)).toContain("value-domain-reference-column-missing")
+  })
+
   it("字段别名与同表已发布字段别名冲突阻断", () => {
     const model = closureModel()
     model.design!.fieldAliases = [{ field: FIELD_CITY, aliases: ["客户州"] }]
@@ -418,7 +473,7 @@ describe("preflight 2.5/2.6/2.7 引用真实性", () => {
   it("未发布字段/值域类型不兼容阻断", () => {
     const model = closureModel()
     model.design!.valueDomains = [{
-      name: "order_status", valueType: "string", values: [{ code: "INIT" }], usedBy: [FIELD_STATUS],
+      name: "order_status", valueType: "string", source: "内嵌枚举", values: [{ code: "INIT" }], usedBy: [FIELD_STATUS],
     }]
     const result = preflightDesignDocModel(model, {
       ...context,

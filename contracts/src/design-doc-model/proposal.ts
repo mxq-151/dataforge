@@ -7,7 +7,14 @@
  */
 import type { DesignDocItem, DesignDocModel } from './types';
 import { normalizeQualitySeverity, normalizeQualityTrigger } from './record-gate';
-import { splitAliasList, valueDomainAssetId } from './design-spec';
+import {
+  mergeMetricDefinition,
+  parseValueDomainReferenceTable,
+  resolveQualityAcceptance,
+  splitAliasList,
+  toCanonicalSourceFieldId,
+  valueDomainAssetId,
+} from './design-spec';
 
 export const DESIGN_DOC_PROPOSAL_COLLECTIONS = [
   'indicators',
@@ -223,8 +230,7 @@ function remarkOf(fields: Record<string, string>): string | undefined {
 function metricAsset(item: DesignDocItem): ProposalAssetContent {
   const fields = item.fields;
   const sourceAssetIds = typedIds(fields.sourceAssetId);
-  const caliber = text(fields.caliber);
-  const definition = text(fields.definition) || text(fields.meaning);
+  const mergedDefinition = mergeMetricDefinition(fields);
   const aliases = splitAliasList(fields.aliases);
   // computation 是 SQL 已表达的实现结构，必须来自后端 READY 候选；
   // 这里仅保留空占位，生成计划后由 validatedRuleContent 覆盖。
@@ -232,9 +238,9 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
   const payload: Record<string, unknown> = {
     code: item.code,
     name: item.name || fields.name || item.code,
-    ...(definition ? { definition } : {}),
+    // 业务定义与计算口径合并文本：definition 与 caliber 同步写合并文本，兼容下游读取。
+    ...(mergedDefinition ? { definition: mergedDefinition, caliber: mergedDefinition } : {}),
     ...(fields.domain ? { domainCode: fields.domain, domain: fields.domain } : {}),
-    ...(caliber ? { caliber } : {}),
     ...(fields.metricGrain ? { grain: fields.metricGrain } : {}),
     ...(fields.unit ? { unit: fields.unit } : {}),
     ...(fields.precision || fields.rounding ? { precision: fields.precision || fields.rounding } : {}),
@@ -244,13 +250,13 @@ function metricAsset(item: DesignDocItem): ProposalAssetContent {
     ...(fields.refresh ? { refresh: fields.refresh } : {}),
     ...(additivity(fields.additivity) ? { additivity: additivity(fields.additivity) } : {}),
     ...(fields.direction ? { direction: text(fields.direction) } : {}),
-    ...(fields.querySemantics ? { querySemantics: fields.querySemantics } : {}),
     ...(fields.drillPaths ? { drillPaths: fields.drillPaths } : {}),
+    ...(fields.targetTable ? { targetTable: fields.targetTable } : {}),
     // 升版纪律必须进语义规约，否则口径变更无法追溯。
     ...(fields.caliberVersion ? { caliberVersion: text(fields.caliberVersion) } : {}),
     ...(aliases.length ? { aliases } : {}),
     computation,
-    // 业务口径（caliber/definition）来自设计文档；computation/filter/joinPath/timeBinding/sourceTable
+    // 业务口径（definition 合并文本）来自设计文档；computation/sourceTable/timeBinding
     // 等逻辑契约字段由后端 READY 候选（本轮合成 SQL 解析结果）覆盖，禁止直接信任模型 JSON。
     sourceOfTruth: 'req-doc@dsh',
   };
@@ -308,6 +314,9 @@ function cleaningAsset(item: DesignDocItem): ProposalAssetContent {
   const payload: Record<string, unknown> = {
     ruleCode: item.code,
     name: item.name || fields.name || item.code,
+    ...(fields.meaning || fields.businessMeaning || fields.description
+      ? { meaning: text(fields.meaning ?? fields.businessMeaning ?? fields.description) }
+      : {}),
     action,
     phase: action === 'fill-missing'
       ? (fields.targetLevel === 'field' ? 'fill-missing-nonkey' : 'fill-missing-key')
@@ -323,6 +332,9 @@ function cleaningAsset(item: DesignDocItem): ProposalAssetContent {
     ...(fields.cleaningVersion || fields.version ? { cleaningVersion: fields.cleaningVersion || fields.version } : {}),
     ...(fields.predecessorCleaning ? { predecessorCleaning: text(fields.predecessorCleaning) } : {}),
     ...(fields.owner ? { owner: fields.owner } : {}),
+    ...(fields.exception || fields.exceptionHandling
+      ? { exceptionHandling: text(fields.exception ?? fields.exceptionHandling) }
+      : {}),
     ...(remarkOf(fields) ? { remark: remarkOf(fields) } : {}),
   };
   return {
@@ -359,13 +371,21 @@ function qualityAsset(item: DesignDocItem): ProposalAssetContent {
   const targetAssetId = typedIds(fields.targetAssetId)[0];
   const targetKind = fields.targetKind || (/^metric:/i.test(targetRef) ? 'Metric' : 'SourceField');
   const params = parseJsonObjectValue(fields.params);
+  const acceptance = resolveQualityAcceptance(item);
+  const metricRef = text(fields.metricRef);
+  // metricRef 落 QualityRuleAsset.params.metricRef（字符串），满足治理校验 R-Q3。
+  if (metricRef) params.metricRef = metricRef;
   const payload: Record<string, unknown> = {
     code: item.code,
     name: item.name || fields.name || item.code,
     ruleType,
     severity: normalizeQualitySeverity(text(fields.severity)) || 'P1',
-    // fields.threshold 是治理阈值，不是可执行 SQL，保留业务值；checkSql 由 quality SQL 锚点承接。
-    ...(fields.threshold ? { threshold: fields.threshold } : {}),
+    ...(fields.meaning || fields.businessMeaning || fields.description
+      ? { meaning: text(fields.meaning ?? fields.businessMeaning ?? fields.description) }
+      : {}),
+    // 验收标准（2.4 验收标准列）与治理阈值保留业务值；checkSql 由 quality SQL 锚点承接。
+    ...(acceptance ? { acceptance, threshold: acceptance } : {}),
+    ...(metricRef ? { metricRef } : {}),
     ...(Object.keys(params).length ? { params } : {}),
     ...(fields.owner ? { owner: fields.owner } : {}),
     ...(remarkOf(fields) ? { remark: remarkOf(fields) } : {}),
@@ -555,34 +575,48 @@ export function buildDesignDocProposalPlan(input: {
     });
   }
 
-  // 共享 ValueDomain 资产（2.5 值域定义）：由设计文档模型直接生成，payload 不含 status/source/evidence。
+  // 共享 ValueDomain 资产（2.5 值域定义）：由设计文档模型直接生成，payload 不含 status/evidence。
   for (const valueDomain of input.model.design?.valueDomains ?? []) {
     const name = text(valueDomain.name);
     if (!name) continue;
-    const values = (valueDomain.values ?? [])
-      .map((value) => {
-        const code = text(value.code);
-        if (!code) return undefined;
-        const label = text(value.label);
-        const description = text(value.description);
-        const aliases = (value.aliases ?? []).map(text).filter(Boolean);
-        return {
-          code,
-          ...(label ? { label } : {}),
-          ...(description ? { description } : {}),
-          ...(aliases.length ? { aliases } : {}),
-          ...(typeof value.ordinal === 'number' && Number.isInteger(value.ordinal) ? { ordinal: value.ordinal } : {}),
-          ...(text(value.parentCode) ? { parentCode: text(value.parentCode) } : {}),
-        };
-      })
-      .filter((value): value is NonNullable<typeof value> => Boolean(value));
+    const source = text(valueDomain.source)
+      || (text(valueDomain.sourceTable) ? '引用表' : (valueDomain.values?.length ? '内嵌枚举' : ''));
+    const isReference = source === '引用表';
+    const referenceTable = isReference ? parseValueDomainReferenceTable(valueDomain.sourceTable) : null;
+    const values = isReference
+      ? []
+      : (valueDomain.values ?? [])
+        .map((value) => {
+          const code = text(value.code);
+          if (!code) return undefined;
+          const label = text(value.label);
+          const description = text(value.description);
+          const aliases = (value.aliases ?? []).map(text).filter(Boolean);
+          return {
+            code,
+            ...(label ? { label } : {}),
+            ...(description ? { description } : {}),
+            ...(aliases.length ? { aliases } : {}),
+            ...(typeof value.ordinal === 'number' && Number.isInteger(value.ordinal) ? { ordinal: value.ordinal } : {}),
+            ...(text(value.parentCode) ? { parentCode: text(value.parentCode) } : {}),
+          };
+        })
+        .filter((value): value is NonNullable<typeof value> => Boolean(value));
     const label = text(valueDomain.label);
     const remark = text(valueDomain.remark);
     const payload: Record<string, unknown> = {
       name,
       ...(label ? { label } : {}),
       valueType: text(valueDomain.valueType),
+      ...(source ? { source } : {}),
       values,
+      ...(isReference ? {
+        sourceTable: referenceTable?.tableRef ?? text(valueDomain.sourceTable),
+        ...(referenceTable?.codeColumn ? { codeColumn: referenceTable.codeColumn } : {}),
+        ...(referenceTable?.labelColumn ? { labelColumn: referenceTable.labelColumn } : {}),
+        ...(referenceTable?.parentColumn ? { parentColumn: referenceTable.parentColumn } : {}),
+        ...(referenceTable?.levelColumn ? { levelColumn: referenceTable.levelColumn } : {}),
+      } : {}),
       ...(remark ? { remark } : {}),
     };
     assets.push({
@@ -598,10 +632,11 @@ export function buildDesignDocProposalPlan(input: {
   // SourceField 关系补丁：usesValueDomain / parentField 只合并 relations，不覆盖字段 payload。
   const fieldRelations = new Map<string, Record<string, unknown>>();
   const addFieldRelation = (fieldId: string, key: string, value: string) => {
-    if (!fieldId || !value) return;
-    const patch = fieldRelations.get(fieldId) ?? {};
+    const canonicalFieldId = toCanonicalSourceFieldId(fieldId) || fieldId;
+    if (!canonicalFieldId || !value) return;
+    const patch = fieldRelations.get(canonicalFieldId) ?? {};
     if (patch[key] === undefined) patch[key] = value;
-    fieldRelations.set(fieldId, patch);
+    fieldRelations.set(canonicalFieldId, patch);
   };
   for (const valueDomain of input.model.design?.valueDomains ?? []) {
     const name = text(valueDomain.name);
@@ -612,12 +647,14 @@ export function buildDesignDocProposalPlan(input: {
     }
   }
   for (const hierarchy of input.model.design?.fieldHierarchies ?? []) {
-    addFieldRelation(text(hierarchy.child), 'parentField', text(hierarchy.parent));
+    const childId = toCanonicalSourceFieldId(hierarchy.child);
+    const parentId = toCanonicalSourceFieldId(hierarchy.parent);
+    addFieldRelation(childId || text(hierarchy.child), 'parentField', parentId || text(hierarchy.parent));
   }
   // SourceField payload 补丁：aliases（v1.30）；与 relations 补丁按同一 fieldId 合并为单一资产。
   const fieldPayloadPatches = new Map<string, Record<string, unknown>>();
   for (const fieldAlias of input.model.design?.fieldAliases ?? []) {
-    const fieldId = text(fieldAlias.field);
+    const fieldId = toCanonicalSourceFieldId(fieldAlias.field) || text(fieldAlias.field);
     if (!fieldId) continue;
     const aliases = (fieldAlias.aliases ?? []).map(text).filter(Boolean);
     if (aliases.length === 0) continue;

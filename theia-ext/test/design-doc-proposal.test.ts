@@ -276,7 +276,8 @@ describe('回写 payload：新协议字段不进入旧映射', () => {
     const payload = metricAsset.content.payload as Record<string, unknown>;
     assert.equal(payload.caliberVersion, 'v2');
     assert.equal(payload.grain, '订单商品行');
-    assert.equal(payload.definition, '平台成交总额');
+    assert.equal(payload.definition, '平台成交总额；口径：有效订单金额之和');
+    assert.equal(payload.caliber, '平台成交总额；口径：有效订单金额之和');
     assert.deepEqual(payload.aliases, ['GMV', '交易额']);
     assert.equal(payload.direction, 'higher_better');
     assert.equal(payload.rounding, 2);
@@ -429,13 +430,14 @@ describe('ValueDomain / 下钻约束 / 字段层级 / 字段别名回写计划',
       name: 'order_status',
       label: '订单状态',
       valueType: 'string',
+      source: '内嵌枚举',
       values: [
         { code: 'INIT', label: '待支付', aliases: ['未支付'], ordinal: 10 },
         { code: 'PAID', label: '已支付' },
       ],
       remark: '交易订单状态码表',
     });
-    for (const forbidden of ['status', 'source', 'evidence']) {
+    for (const forbidden of ['status', 'evidence']) {
       assert.equal(Object.hasOwn(valueDomain.content.payload, forbidden), false);
     }
     const statusPatch = plan.assets.find(asset => asset.assetId === fieldStatus)!;
