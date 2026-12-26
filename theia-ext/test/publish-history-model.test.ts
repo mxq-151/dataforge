@@ -20,6 +20,7 @@ import {
   formatPublishTime,
   NAME_LIST_CAP,
   PENDING_CHANGE_LABEL,
+  PUBLISH_STATE_LABEL,
   resolveDomainsFor,
   RESOURCE_TYPES,
   summarizePayload
@@ -71,19 +72,19 @@ describe('已发布合并清单分组', () => {
       [
         publishedRow('metric:GMV', 'Metric'),
         publishedRow('metric:RATE', 'Metric'),
-        publishedRow('bdomain:sales', 'BusinessDomain')
+        publishedRow('qualityrule:q1', 'QualityRule')
       ],
       3
     );
     assert.equal(total, 3);
     assert.deepEqual(
       sections.map(section => section.entityType),
-      ['BusinessDomain', 'Metric']
+      ['Metric', 'QualityRule']
     );
-    assert.equal(sections[0].label, '业务域');
-    assert.equal(sections[1].total, 2);
-    assert.deepEqual(sections[1].entries.map(entry => entry.name), ['GMV', 'RATE']);
-    assert.ok(!sections[1].truncated);
+    assert.equal(sections[1].label, '质检规则');
+    assert.equal(sections[0].total, 2);
+    assert.deepEqual(sections[0].entries.map(entry => entry.name), ['GMV', 'RATE']);
+    assert.ok(!sections[0].truncated);
   });
 
   test('发布版行 state 固定 published，updatedAt 取 publishedAt，createdAt 置空', () => {
@@ -161,7 +162,7 @@ describe('待发布增量分组', () => {
     entityType,
     assetVersion: 1,
     changeType,
-    state: 'published',
+    state: 1,
     contentHash: null,
     updatedAt: '2026-11-29T09:40:12',
     payload: {},
@@ -178,13 +179,43 @@ describe('待发布增量分组', () => {
     ]);
     assert.deepEqual(
       sections.map(section => section.entityType),
-      ['BusinessDomain', 'SourceEntity', 'Metric']
+      ['SourceEntity', 'Metric', 'BusinessDomain']
     );
-    assert.equal(sections[0].entries[0].changeType, 'deleted');
-    assert.equal(sections[1].entries[0].name, 'olist_orders');
-    assert.equal(sections[1].entries[0].meta, 'dw · 事实表 · 12 列');
-    assert.equal(sections[2].entries[0].name, 'GMV');
-    assert.equal(sections[2].entries[0].updatedAt, '2026-11-29T09:40:12');
+    assert.equal(sections[0].entries[0].name, 'olist_orders');
+    assert.equal(sections[0].entries[0].meta, 'dw · 事实表 · 12 列');
+    assert.equal(sections[1].entries[0].name, 'GMV');
+    assert.equal(sections[1].entries[0].updatedAt, '2026-11-29T09:40:12');
+    assert.equal(sections[2].entries[0].changeType, 'deleted');
+  });
+
+  test('数字 state 映射为工作区状态：0=草稿，1=已审批（不是已发布）', () => {
+    const sections = buildPendingSections([
+      pendingAsset('metric:approved', 'Metric', 'added', { state: 1 }),
+      pendingAsset('metric:draft', 'Metric', 'modified', { state: 0 })
+    ]);
+    assert.deepEqual(sections[0].entries.map(entry => entry.state), ['approved', 'draft']);
+    assert.equal(PUBLISH_STATE_LABEL.approved, '已审批');
+    assert.equal(PUBLISH_STATE_LABEL.draft, '草稿');
+    assert.equal(PUBLISH_STATE_LABEL.published, '已发布');
+  });
+
+  test('语义词典与清单未收录类型均不丢行，未知类型按返回顺序追加', () => {
+    const sections = buildPendingSections([
+      pendingAsset('lexicon:common', 'SemanticLexicon', 'added', {
+        payload: { payload: { name: '问数语义词典' } }
+      }),
+      pendingAsset('metric:olist_avg_approval_days', 'Metric', 'added'),
+      pendingAsset('vdom:status', 'ValueDomain', 'modified')
+    ]);
+    assert.deepEqual(
+      sections.map(section => section.entityType),
+      ['SemanticLexicon', 'Metric', 'ValueDomain']
+    );
+    assert.equal(sections[0].label, '语义词典');
+    assert.equal(sections[0].entries[0].meta, '问数语义词典');
+    assert.equal(sections[2].label, 'ValueDomain');
+    assert.equal(sections.reduce((sum, section) => sum + section.total, 0), 3);
+    assert.equal(sections.reduce((sum, section) => sum + section.entries.length, 0), 3);
   });
 
   test('无待发布资产时返回空分组；变更文案齐全', () => {
@@ -194,20 +225,28 @@ describe('待发布增量分组', () => {
 });
 
 describe('资源类型清单', () => {
-  test('覆盖建模/物理/指标/清洗/质检十一类，顺序稳定', () => {
+  test('覆盖语义词典/物理/指标/清洗/质检七类，顺序稳定', () => {
     assert.deepEqual(RESOURCE_TYPES.map(t => t.entityType), [
-      'BusinessDomain',
+      'SemanticLexicon',
       'SourceEntity',
       'SourceField',
       'Metric',
-      'Dimension',
-      'Concept',
-      'BusinessEntity',
-      'BusinessRelation',
       'CleaningRule',
       'CleaningVersion',
       'QualityRule'
     ]);
+  });
+
+  test('已发布清单中未收录 entityType 追加在末尾，不静默丢行', () => {
+    const { sections } = buildResourceSections(
+      [
+        publishedRow('metric:GMV', 'Metric'),
+        publishedRow('vdom:status', 'ValueDomain')
+      ],
+      2
+    );
+    assert.deepEqual(sections.map(section => section.entityType), ['Metric', 'ValueDomain']);
+    assert.equal(sections[1].label, 'ValueDomain');
   });
 });
 

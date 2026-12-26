@@ -19,10 +19,9 @@ const ENTITY_TYPES = [
   'QualityRule'
 ];
 
-const STATE_LABEL: Record<string, string> = {
-  draft: '草稿',
-  published: '已审批',
-  deleted: '已删除'
+const STATE_LABEL: Record<number, string> = {
+  0: '草稿',
+  1: '已审批'
 };
 
 const errorText = (error: unknown): string => {
@@ -62,7 +61,7 @@ const AssetApprovalTab: React.FC = () => {
       let offset = 0;
       let totalCount = 0;
       for (;;) {
-        const res = await workspaceAssetsApi.unpublished({ entityType, offset, limit: 200 });
+        const res = await workspaceAssetsApi.unapproved({ entityType, offset, limit: 200 });
         const page = res.data;
         const batch = page.records ?? [];
         all.push(...batch);
@@ -153,7 +152,7 @@ const AssetApprovalTab: React.FC = () => {
   const needle = keyword.trim().toLowerCase();
   const visibleRows = rows.filter(row => !needle || row.assetId.toLowerCase().includes(needle));
   const selectedRow = rows.find(row => row.assetId === selectedId) ?? null;
-  const canApprove = selectedRow?.state === 'draft' && selectedRow.deleteTag !== 1;
+  const canApprove = selectedRow?.state === 0 && selectedRow.deleteTag !== 1;
   const allVisibleChecked = visibleRows.length > 0 && visibleRows.every(row => selectedSet.has(row.assetId));
   const limitReached = checkedIds.length >= MAX_BATCH_APPROVALS;
 

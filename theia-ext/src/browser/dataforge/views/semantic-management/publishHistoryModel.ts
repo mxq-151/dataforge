@@ -22,22 +22,40 @@ export interface ResourceTypeInfo {
  *
  * 新读面 GET /publish/assets 的 entityType 支持逗号分隔多类型，一个发布版的
  * 全部资源一次请求即可取回（offset 分页累加），再按行内 entityType 分组展示。
- * 覆盖发布工作区的全部业务可读资产：建模（域/术语/实体/关系）、物理（库表/字段）、
- * 指标与维度、清洗（规则/版本）与质检规则。
+ * 覆盖发布工作区的业务可读资产：语义词典、物理（库表/字段）、指标、
+ * 清洗（规则/版本）与质检规则。
  */
 export const RESOURCE_TYPES: ResourceTypeInfo[] = [
-  { entityType: 'BusinessDomain', label: '业务域' },
+  { entityType: 'SemanticLexicon', label: '语义词典' },
   { entityType: 'SourceEntity', label: '库表' },
   { entityType: 'SourceField', label: '字段' },
   { entityType: 'Metric', label: '指标' },
-  { entityType: 'Dimension', label: '维度' },
-  { entityType: 'Concept', label: '业务概念' },
-  { entityType: 'BusinessEntity', label: '业务实体' },
-  { entityType: 'BusinessRelation', label: '业务关系' },
   { entityType: 'CleaningRule', label: '清洗规则' },
   { entityType: 'CleaningVersion', label: '清洗版本' },
   { entityType: 'QualityRule', label: '质检规则' }
 ];
+
+/**
+ * 按展示清单顺序把条目按 entityType 分组；清单未收录的 entityType 按首次出现顺序追加，
+ * label 取原子类型名，避免后端新增资源类型时被静默丢弃（导致统计数量与列表行数不一致）。
+ */
+function groupByResourceType<T>(
+  items: T[],
+  entityTypeOf: (item: T) => string
+): Array<{ type: ResourceTypeInfo; hits: T[] }> {
+  const types: ResourceTypeInfo[] = [...RESOURCE_TYPES];
+  const known = new Set(types.map(type => type.entityType));
+  for (const item of items) {
+    const entityType = entityTypeOf(item);
+    if (!known.has(entityType)) {
+      known.add(entityType);
+      types.push({ entityType, label: entityType });
+    }
+  }
+  return types
+    .map(type => ({ type, hits: items.filter(item => entityTypeOf(item) === type.entityType) }))
+    .filter(group => group.hits.length > 0);
+}
 
 /** 模态框内单个类型下最多展示的资产名条数；超出截断并提示（计数仍取 total）。 */
 export const NAME_LIST_CAP = 100;
@@ -195,31 +213,27 @@ export function buildResourceSections(
   assets: PublishedAssetVO[],
   total: number
 ): { sections: ResourceSection[]; total: number } {
-  const sections: ResourceSection[] = [];
-  for (const type of RESOURCE_TYPES) {
-    const hits = assets.filter(asset => asset.entityType === type.entityType);
-    if (hits.length === 0) {
-      continue;
-    }
-    const capped = hits.slice(0, NAME_LIST_CAP);
-    sections.push({
-      entityType: type.entityType,
-      label: type.label,
-      total: hits.length,
-      entries: capped.map(asset => ({
-        assetId: asset.assetId,
-        name: displayNameOf(asset.assetId, type.entityType),
-        state: 'published',
-        createdAt: '',
-        updatedAt: asset.publishedAt ?? '',
-        meta: summarizePayload(
-          type.entityType,
-          contentOf({ payload: asset.payload ?? {}, relations: null }).payload
-        )
-      })),
-      truncated: hits.length > capped.length
+  const sections: ResourceSection[] = groupByResourceType(assets, asset => asset.entityType)
+    .map(({ type, hits }) => {
+      const capped = hits.slice(0, NAME_LIST_CAP);
+      return {
+        entityType: type.entityType,
+        label: type.label,
+        total: hits.length,
+        entries: capped.map(asset => ({
+          assetId: asset.assetId,
+          name: displayNameOf(asset.assetId, type.entityType),
+          state: 'published',
+          createdAt: '',
+          updatedAt: asset.publishedAt ?? '',
+          meta: summarizePayload(
+            type.entityType,
+            contentOf({ payload: asset.payload ?? {}, relations: null }).payload
+          )
+        })),
+        truncated: hits.length > capped.length
+      };
     });
-  }
   return { sections, total };
 }
 
@@ -230,33 +244,28 @@ export function buildResourceSections(
 export function buildDeltaSections(
   changes: Array<{ asset: PublishedAssetVO; changeType: 'added' | 'modified' }>
 ): ResourceSection[] {
-  const sections: ResourceSection[] = [];
-  for (const type of RESOURCE_TYPES) {
-    const hits = changes.filter(change => change.asset.entityType === type.entityType);
-    if (hits.length === 0) {
-      continue;
-    }
-    const capped = hits.slice(0, NAME_LIST_CAP);
-    sections.push({
-      entityType: type.entityType,
-      label: type.label,
-      total: hits.length,
-      entries: capped.map(({ asset, changeType }) => ({
-        assetId: asset.assetId,
-        name: displayNameOf(asset.assetId, type.entityType),
-        state: 'published',
-        changeType,
-        createdAt: '',
-        updatedAt: asset.publishedAt ?? '',
-        meta: summarizePayload(
-          type.entityType,
-          contentOf({ payload: asset.payload ?? {}, relations: null }).payload
-        )
-      })),
-      truncated: hits.length > capped.length
+  return groupByResourceType(changes, change => change.asset.entityType)
+    .map(({ type, hits }) => {
+      const capped = hits.slice(0, NAME_LIST_CAP);
+      return {
+        entityType: type.entityType,
+        label: type.label,
+        total: hits.length,
+        entries: capped.map(({ asset, changeType }) => ({
+          assetId: asset.assetId,
+          name: displayNameOf(asset.assetId, type.entityType),
+          state: 'published',
+          changeType,
+          createdAt: '',
+          updatedAt: asset.publishedAt ?? '',
+          meta: summarizePayload(
+            type.entityType,
+            contentOf({ payload: asset.payload ?? {}, relations: null }).payload
+          )
+        })),
+        truncated: hits.length > capped.length
+      };
     });
-  }
-  return sections;
 }
 
 /** 待发布变更类型文案（后端 publish/pending 的 changeType）。 */
@@ -265,6 +274,10 @@ export const PENDING_CHANGE_LABEL: Record<string, string> = {
   modified: '修改',
   deleted: '删除'
 };
+
+/** 后端 /releases/pending 的 state 是数字工作区状态：0=草稿，1=已审批。 */
+const pendingStateKey = (state: number | null | undefined): string =>
+  state === 1 ? 'approved' : 'draft';
 
 /** 待发布页签里单个资源类型的分组。 */
 export interface PendingSection {
@@ -287,33 +300,28 @@ export interface PendingSection {
  * 变更明细来自后端 publish/pending，不再按 scope=latest 全量装载，避免把已发布资产算进来。
  */
 export function buildPendingSections(assets: PendingAssetVO[]): PendingSection[] {
-  const sections: PendingSection[] = [];
-  for (const type of RESOURCE_TYPES) {
-    const hits = assets.filter(asset => asset.entityType === type.entityType);
-    if (hits.length === 0) {
-      continue;
-    }
-    const capped = hits.slice(0, NAME_LIST_CAP);
-    sections.push({
-      entityType: type.entityType,
-      label: type.label,
-      total: hits.length,
-      entries: capped.map(asset => ({
-        assetId: asset.assetId,
-        name: displayNameOf(asset.assetId, asset.entityType),
-        changeType: asset.changeType,
-        state: asset.state,
-        updatedAt: asset.updatedAt ?? '',
-        // 清单 payload 与详情同构（可能是 {payload,relations} 信封），统一解包后再总结
-        meta: summarizePayload(
-          asset.entityType,
-          contentOf({ payload: asset.payload ?? {}, relations: null }).payload
-        )
-      })),
-      truncated: hits.length > capped.length
+  return groupByResourceType(assets, asset => asset.entityType)
+    .map(({ type, hits }) => {
+      const capped = hits.slice(0, NAME_LIST_CAP);
+      return {
+        entityType: type.entityType,
+        label: type.label,
+        total: hits.length,
+        entries: capped.map(asset => ({
+          assetId: asset.assetId,
+          name: displayNameOf(asset.assetId, asset.entityType),
+          changeType: asset.changeType,
+          state: pendingStateKey(asset.state),
+          updatedAt: asset.updatedAt ?? '',
+          // 清单 payload 与详情同构（可能是 {payload,relations} 信封），统一解包后再总结
+          meta: summarizePayload(
+            asset.entityType,
+            contentOf({ payload: asset.payload ?? {}, relations: null }).payload
+          )
+        })),
+        truncated: hits.length > capped.length
+      };
     });
-  }
-  return sections;
 }
 
 /**
@@ -347,9 +355,10 @@ export function diffPublishedAssets(
   return result;
 }
 
-/** 生命周态徽章文案（与数据资产 / 语义规约资产页签一致）。 */
+/** 状态徽章文案：published 仅用于发布版快照，approved 用于待发布的工作区已审批资产。 */
 export const PUBLISH_STATE_LABEL: Record<string, string> = {
   published: '已发布',
+  approved: '已审批',
   deleted: '已删除',
   draft: '草稿'
 };

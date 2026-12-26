@@ -69,7 +69,8 @@ export interface PendingAssetVO {
   entityType: string;
   assetVersion: number;
   changeType: 'added' | 'modified' | 'deleted' | string;
-  state: string;
+  /** 工作区资产状态（数字，对应 asset_state）：0=草稿，1=已审批。 */
+  state: number;
   contentHash: string | null;
   updatedAt?: string | null;
   payload?: Record<string, unknown> | null;

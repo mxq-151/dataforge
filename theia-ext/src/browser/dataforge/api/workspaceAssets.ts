@@ -12,9 +12,8 @@ export interface WorkspaceAssetSummary {
   assetId: string;
   entityType: string;
   assetVersion: number;
-  state: 'draft' | 'published' | string;
-  /** /head 直接返回 AssetCurrentEntity 时使用数值状态：0=草稿，1=已审批。 */
-  assetState?: number;
+  /** 工作区资产状态（数字，对应 asset_state）：0=草稿，1=已审批。 */
+  state: number;
   contentHash: string | null;
   deleteTag: number;
   publishVersion: number;
@@ -90,14 +89,14 @@ export const workspaceAssetsApi = {
     });
   },
 
-  /** 未审批资产清单：只返回草稿（asset_state=0）且未删除的当前头。 */
-  async unpublished(params: {
+  /** 未审批资产清单：只返回未审批草稿（asset_state=0）且未删除的当前头。 */
+  async unapproved(params: {
     entityType: string;
     offset?: number;
     limit?: number;
     includePayload?: boolean;
   }): Promise<ApiResult<WorkspaceAssetPage>> {
-    return resultRequest<WorkspaceAssetPage>(`${BASE}/unpublished`, {
+    return resultRequest<WorkspaceAssetPage>(`${BASE}/unapproved`, {
       method: 'GET',
       cache: 'no-store',
       params: {
