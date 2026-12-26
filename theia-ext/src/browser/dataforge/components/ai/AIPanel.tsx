@@ -62,6 +62,8 @@ const AIPanel: React.FC<AIPanelProps> = ({
     retry,
     connected,
     error,
+    notice,
+    dismissNotice,
     modals,
     currentSessionId,
     currentSessionIsSubagent,
@@ -390,6 +392,24 @@ const AIPanel: React.FC<AIPanelProps> = ({
           <div className="ai-panel__error-banner">
             <AlertCircle size={14} />
             <span>{error}</span>
+          </div>
+        )}
+
+        {/* 非错误提示（如回滚结果摘要） */}
+        {notice && (
+          <div className="ai-panel__notice-banner" role="status">
+            <span>{notice}</span>
+            {dismissNotice && (
+              <button
+                type="button"
+                className="ai-panel__notice-close"
+                onClick={dismissNotice}
+                aria-label="关闭提示"
+                title="关闭提示"
+              >
+                ×
+              </button>
+            )}
           </div>
         )}
 

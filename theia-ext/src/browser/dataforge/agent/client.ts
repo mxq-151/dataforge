@@ -8,9 +8,15 @@ import type {
   AgentMessage,
   AgentSession,
   EngineKind,
-  EngineStatus
+  EngineStatus,
+  RevertResult
 } from '../../../common/agent/domain.js';
-import type { EngineRuntimeConfig, PromptInput, PromptResult } from '../../../common/agent/engine.js';
+import type {
+  EngineRuntimeConfig,
+  PromptInput,
+  PromptResult,
+  RevertOptions
+} from '../../../common/agent/engine.js';
 import type { AgentUiConfig } from '../types/agent-backend';
 import { getApiHost, getAuthToken } from '../api';
 
@@ -20,6 +26,19 @@ export interface AgentClientOptions {
 }
 
 export type AgentEventListener = (event: AgentEvent) => void;
+
+/** 网关协议错误：保留 HTTP 状态与稳定错误码，供界面区分「有会话执行中」等场景。 */
+export class AgentRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+    readonly detail?: string
+  ) {
+    super(message);
+    this.name = 'AgentRequestError';
+  }
+}
 
 export class AgentClient {
   readonly baseUrl: string;
@@ -53,7 +72,22 @@ export class AgentClient {
     });
     const text = await response.text();
     if (!response.ok) {
-      throw new Error(`Agent 网关 ${init.method ?? 'GET'} ${path} 失败（${response.status}）：${text.slice(0, 300)}`);
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        parsed = text ? (JSON.parse(text) as Record<string, unknown>) : null;
+      } catch {
+        parsed = null;
+      }
+      const serverMessage = typeof parsed?.error === 'string' ? parsed.error : undefined;
+      const message =
+        serverMessage ??
+        `Agent 网关 ${init.method ?? 'GET'} ${path} 失败（${response.status}）：${text.slice(0, 300)}`;
+      throw new AgentRequestError(
+        message,
+        response.status,
+        typeof parsed?.code === 'string' ? parsed.code : undefined,
+        typeof parsed?.detail === 'string' ? parsed.detail : undefined
+      );
     }
     return (text ? JSON.parse(text) : null) as T;
   }
@@ -137,10 +171,21 @@ export class AgentClient {
     });
   }
 
-  revertSession(id: string, messageId: string, partId?: string): Promise<{ ok: boolean }> {
+  revertSession(
+    id: string,
+    messageId: string,
+    optionsOrPartId?: string | RevertOptions
+  ): Promise<{ ok: boolean; result?: RevertResult }> {
+    const body: Record<string, unknown> = { messageId };
+    if (typeof optionsOrPartId === 'string') {
+      body.partId = optionsOrPartId;
+    } else if (optionsOrPartId) {
+      if (optionsOrPartId.restoreContext !== undefined) body.restoreContext = optionsOrPartId.restoreContext;
+      if (optionsOrPartId.restoreFiles !== undefined) body.restoreFiles = optionsOrPartId.restoreFiles;
+    }
     return this.request(`/agent/sessions/${encodeURIComponent(id)}/revert`, {
       method: 'POST',
-      body: JSON.stringify({ messageId, partId })
+      body: JSON.stringify(body)
     });
   }
 

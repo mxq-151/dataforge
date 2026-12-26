@@ -53,6 +53,7 @@
 .ai-panel-wrapper--collapsed .ai-panel__session-switcher,
 .ai-panel-wrapper--collapsed .ai-panel__context-bar,
 .ai-panel-wrapper--collapsed .ai-panel__error-banner,
+.ai-panel-wrapper--collapsed .ai-panel__notice-banner,
 .ai-panel-wrapper--collapsed .ai-panel__connect-prompt,
 .ai-panel-wrapper--collapsed .ai-panel__timeline,
 .ai-panel-wrapper--collapsed .ai-panel__input-region {
@@ -499,6 +500,35 @@
   color: #f85149;
   font-size: 12px;
   flex-shrink: 0;
+}
+
+.ai-panel__notice-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  background-color: #1f2d3a;
+  border-bottom: 1px solid #3b82f6;
+  color: #93c5fd;
+  font-size: 12px;
+  flex-shrink: 0;
+  word-break: break-all;
+}
+
+.ai-panel__notice-close {
+  background: transparent;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0 2px;
+  flex-shrink: 0;
+}
+
+.ai-panel__notice-close:hover {
+  color: #ffffff;
 }
 
 /* ── 消息气泡 ──────────────────────────────────────────────────── */

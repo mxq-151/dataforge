@@ -13,7 +13,8 @@ import type {
   AgentSession,
   EngineCapabilities,
   EngineKind,
-  EngineStatus
+  EngineStatus,
+  RevertResult
 } from './domain.js';
 import type { DshDatasourceContext } from '@dataforge/contracts/agent/dsh-session-context';
 
@@ -120,6 +121,12 @@ export interface HistoryQuery {
   before?: string;
 }
 
+/** 回滚选项：缺省同时回滚对话上下文与文件变更。 */
+export interface RevertOptions {
+  restoreContext?: boolean;
+  restoreFiles?: boolean;
+}
+
 export interface AgentEngine {
   readonly kind: EngineKind;
   readonly capabilities: EngineCapabilities;
@@ -139,7 +146,11 @@ export interface AgentEngine {
   interrupt(sessionId: string): Promise<void>;
   respondPermission(requestId: string, decision: 'once' | 'always' | 'reject'): Promise<void>;
   respondQuestion?(requestId: string, answers: string[][], cancelled?: boolean): Promise<void>;
-  revert?(sessionId: string, messageId: string, partId?: string): Promise<void>;
+  revert?(
+    sessionId: string,
+    messageId: string,
+    partIdOrOptions?: string | RevertOptions
+  ): Promise<RevertResult>;
   setModel?(sessionId: string, model: AgentModelRef): Promise<void>;
 
   subscribe(listener: (event: AgentEvent) => void): () => void;
@@ -153,7 +164,7 @@ export const DSH_CAPABILITIES: EngineCapabilities = {
   todos: false,
   subagents: false,
   fileReview: false,
-  revert: false,
+  revert: true,
   modelSwitch: true,
   structuredOutput: false
 };

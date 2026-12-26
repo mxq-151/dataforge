@@ -14,7 +14,8 @@ import type {
   EngineCapabilities,
   EngineKind,
   EngineStatus,
-  PermissionRequest
+  PermissionRequest,
+  RevertResult
 } from '../../../common/agent/domain.js';
 import type {
   AgentEngine,
@@ -22,9 +23,15 @@ import type {
   EngineRuntimeConfig,
   HistoryQuery,
   PromptInput,
-  PromptResult
+  PromptResult,
+  RevertOptions
 } from '../../../common/agent/engine.js';
 import { DSH_CAPABILITIES } from '../../../common/agent/engine.js';
+import { RevertCoordinator } from '../rollback/revert-coordinator.js';
+import { cleanupSessionRollback } from '../rollback/rollback-store.js';
+import { RevertError, REVERT_ERROR_CODES } from '../rollback/revert-error.js';
+import { TurnCheckpointTracker } from '../rollback/turn-checkpoints.js';
+import { WorkspaceHashCache } from '../rollback/workspace-checkpoint.js';
 import { AcpClient } from '../../dsh/acp-client.js';
 import type { SidecarSupervisor } from '../supervisor.js';
 import { SidecarSupervisor as DefaultSupervisor } from '../supervisor.js';
@@ -121,6 +128,7 @@ export class DshAdapter implements AgentEngine {
     { sessionId: string; resolve: (decision: 'once' | 'always' | 'reject') => void }
   >();
   private readonly contextBridge = new DshContextBridge();
+  private readonly hashCache = new WorkspaceHashCache();
   private bridgeEventUnsubscribe?: () => void;
   private startPromise?: Promise<EngineStatus>;
 
@@ -232,9 +240,11 @@ export class DshAdapter implements AgentEngine {
 
   async stop(): Promise<void> {
     this.started = false;
-    await this.supervisor.stop(DSH_ENGINE_ID);
-    this.client?.dispose();
+    // 主动停止前先解绑 client：否则子进程退出会触发 onExit 误发 engine.error(DSH_EXITED)。
+    const client = this.client;
     this.client = undefined;
+    await this.supervisor.stop(DSH_ENGINE_ID);
+    client?.dispose();
     this.bridgeEventUnsubscribe?.();
     this.bridgeEventUnsubscribe = undefined;
     await this.contextBridge.stop();
@@ -347,6 +357,9 @@ export class DshAdapter implements AgentEngine {
     }
     this.sessions.delete(id);
     this.store.deleteSession(id);
+    if (session.directory) {
+      cleanupSessionRollback(session.directory, id);
+    }
     this.emit({ type: 'session.deleted', sessionId: id });
   }
 
@@ -402,8 +415,25 @@ export class DshAdapter implements AgentEngine {
     const run: RunState = { assistant };
     this.runs.set(sessionId, run);
 
+    // prompt 前检查点：扫描受管产物与 .vds 状态（失败自动降级，不阻塞对话）
+    const rollbackTracker = suppressTranscript
+      ? undefined
+      : new TurnCheckpointTracker({
+          workspace: session.directory,
+          dshHome: this.dshHome,
+          dataforgeSessionId: sessionId,
+          userMessageId: user.id,
+          turnId,
+          promptText: text,
+          cache: this.hashCache
+        });
+    if (rollbackTracker) {
+      await rollbackTracker.begin(session.engineSessionId);
+    }
+
     try {
       const acpSessionId = await this.ensureAcpSession(session);
+      rollbackTracker?.bindAcpSession(acpSessionId);
       // 请求里带了模型且与当前不一致时，真正切一次引擎模型（否则只是写进消息元数据）
       if (input.model && (input.model.provider !== session.model?.provider || input.model.id !== session.model?.id)) {
         try {
@@ -433,6 +463,7 @@ export class DshAdapter implements AgentEngine {
         if (!/dsh (?:客户端未启动|进程已退出|客户端已释放)/.test(message)) throw error;
         client = await this.requireClient();
         const recoveredAcpId = await this.ensureAcpSession(session);
+        rollbackTracker?.bindAcpSession(recoveredAcpId);
         this.writeSessionContext(session, input, recoveredAcpId, turnId, mode);
         await client.request('session/prompt', {
           sessionId: recoveredAcpId,
@@ -474,7 +505,6 @@ export class DshAdapter implements AgentEngine {
       this.store.upsertSession(session);
       this.store.touchMessage(sessionId);
       this.emit({ type: 'session.status', sessionId, status: 'idle' });
-      this.runs.delete(sessionId);
       return { messageId: assistant.id, status: run.aborted ? 'aborted' : 'completed' };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -496,14 +526,91 @@ export class DshAdapter implements AgentEngine {
       this.store.upsertSession(session);
       this.store.touchMessage(sessionId);
       this.emit({ type: 'session.status', sessionId, status: 'idle' });
-      this.runs.delete(sessionId);
       return {
         messageId: assistant.id,
         status: run.aborted ? 'aborted' : 'error',
         error: { code: 'DSH_PROMPT_FAILED', message }
       } as PromptResult;
     } finally {
+      try {
+        await rollbackTracker?.finish();
+      } catch (error) {
+        console.warn('[dsh-adapter] 回滚检查点收尾失败（忽略）', error);
+      }
+      // 检查点收尾完成前保持 run 存活，避免并发的 revert 抢在 post 清单写入前执行
+      this.runs.delete(sessionId);
       this.contextBridge.clearRunContext(sessionId, turnId);
+    }
+  }
+
+  /** 回滚到指定用户消息：对话上下文与文件变更（默认同时回滚）。 */
+  async revert(
+    sessionId: string,
+    messageId: string,
+    partIdOrOptions?: string | RevertOptions
+  ): Promise<RevertResult> {
+    if (!this.config || this.status().state !== 'ready') {
+      throw new RevertError(REVERT_ERROR_CODES.FAILED, 'Agent 引擎未就绪，无法执行回滚', 409);
+    }
+    const coordinator = new RevertCoordinator({
+      store: this.store,
+      dshHome: this.dshHome,
+      hashCache: this.hashCache,
+      assertNoActiveSessions: () => this.assertNoActiveSessions(),
+      closeAcpSession: async acpSessionId => {
+        if (this.client && this.started) {
+          await this.client.request('session/close', { sessionId: acpSessionId }, 10_000);
+        }
+      },
+      stopEngine: async () => {
+        await this.stop();
+      },
+      startEngine: async () => {
+        if (!this.config) throw new Error('缺少引擎配置');
+        await this.start(this.config);
+      },
+      resumeAcpSession: async (acpSessionId, cwd) => {
+        const client = await this.requireClient();
+        await client.request('session/resume', { sessionId: acpSessionId, cwd }, 30_000);
+      },
+      applySessionState: (id, patch, activeAcpSessionId) => {
+        const current = this.store.getSession(id);
+        if (!current) return;
+        const next: AgentSession = {
+          ...current,
+          ...(patch.engineSessionId !== undefined ? { engineSessionId: patch.engineSessionId } : {}),
+          ...(patch.updatedAt !== undefined ? { updatedAt: patch.updatedAt } : {})
+        };
+        this.store.upsertSession(next);
+        this.sessions.set(id, next);
+        if (activeAcpSessionId && next.engineSessionId === activeAcpSessionId) {
+          this.byEngineSession.set(activeAcpSessionId, next);
+        }
+        this.emit({ type: 'session.updated', session: clone(next) });
+      },
+      emit: event => this.emit(event)
+    });
+    return coordinator.revert(sessionId, messageId, partIdOrOptions);
+  }
+
+  /** 回滚前置检查：任一会话 busy/retrying、存在进行中 run 或待处理权限请求都视为活跃。 */
+  private assertNoActiveSessions(): void {
+    const activeSessionIds = new Set<string>();
+    for (const session of this.store.listSessions()) {
+      if (session.status === 'busy' || session.status === 'retrying') {
+        activeSessionIds.add(session.id);
+      }
+    }
+    for (const sessionId of this.runs.keys()) activeSessionIds.add(sessionId);
+    for (const pending of this.permissions.values()) {
+      if (pending.sessionId) activeSessionIds.add(pending.sessionId);
+    }
+    if (activeSessionIds.size > 0) {
+      throw new RevertError(
+        REVERT_ERROR_CODES.ACTIVE_SESSIONS,
+        `当前有 ${activeSessionIds.size} 个会话正在执行或等待处理，请等待完成或中断后再回滚`,
+        409
+      );
     }
   }
 

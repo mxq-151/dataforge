@@ -81,6 +81,9 @@ export interface AgentChatBackend {
   ready: boolean;
   connected: boolean;
   error: string | null;
+  /** 非错误类提示（如回滚结果摘要）；由面板顶部提示条展示。 */
+  notice?: string | null;
+  dismissNotice?: () => void;
   modals: ModalRequest[];
   logs: LogEntry[];
   currentSessionId: string | null;

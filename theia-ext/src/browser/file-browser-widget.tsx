@@ -40,6 +40,7 @@ import { isMarkdownDocumentWidgetId } from './dataforge/editor/markdown-document
 import { MarkdownDocumentService } from './dataforge/editor/markdown-document-service';
 import { loadDeliveryMapFromStore, type DeliveryMapView } from './dataforge/services/delivery-map';
 import { DeliveryMapDialog } from './views/delivery-map-dialog';
+import { FILES_RESTORED_EVENT } from './dataforge/agent/rollback-summary';
 
 /** 兼容文件内既有命名 */
 const stripSlash = stripPath;
@@ -136,6 +137,13 @@ export class FileBrowserWidget extends ReactWidget {
         this.update();
       })
     );
+    // 回滚恢复磁盘文件后刷新文件树
+    const onFilesRestored = (): void => {
+      this.reloadSeq += 1;
+      this.update();
+    };
+    window.addEventListener(FILES_RESTORED_EVENT, onFilesRestored);
+    this.toDispose.push({ dispose: () => window.removeEventListener(FILES_RESTORED_EVENT, onFilesRestored) });
     this.toDispose.push(this.service.onDidChangeWorkspaceRoot(() => this.update()));
     this.project = this.service.selectedProject;
     this.update();

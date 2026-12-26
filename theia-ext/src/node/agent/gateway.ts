@@ -7,8 +7,9 @@
 import * as http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { EngineKind, SequencedAgentEvent } from '../../common/agent/domain.js';
-import type { EngineRuntimeConfig, PromptInput } from '../../common/agent/engine.js';
+import type { EngineRuntimeConfig, PromptInput, RevertOptions } from '../../common/agent/engine.js';
 import type { AgentService } from './service.js';
+import { RevertError } from './rollback/revert-error.js';
 
 export interface AgentGatewayOptions {
   service: AgentService;
@@ -307,8 +308,31 @@ export class AgentGateway {
     }
     if (method === 'POST' && parts[3] === 'revert') {
       const body = await this.body(req);
-      await service.revert(id, String(body.messageId ?? ''), body.partId);
-      this.json(req, res, 200, { ok: true });
+      const partIdOrOptions =
+        typeof body.partId === 'string' && body.partId.length > 0
+          ? (body.partId as string)
+          : typeof body.restoreContext === 'boolean' || typeof body.restoreFiles === 'boolean'
+            ? ({
+                ...(typeof body.restoreContext === 'boolean'
+                  ? { restoreContext: body.restoreContext }
+                  : {}),
+                ...(typeof body.restoreFiles === 'boolean' ? { restoreFiles: body.restoreFiles } : {})
+              } satisfies RevertOptions)
+            : undefined;
+      try {
+        const result = await service.revert(id, String(body.messageId ?? ''), partIdOrOptions);
+        this.json(req, res, 200, { ok: true, result });
+      } catch (error) {
+        if (error instanceof RevertError) {
+          this.json(req, res, error.status, {
+            error: error.message,
+            code: error.code,
+            ...(error.detail ? { detail: error.detail } : {})
+          });
+          return;
+        }
+        throw error;
+      }
       return;
     }
     if (method === 'POST' && parts[3] === 'model') {

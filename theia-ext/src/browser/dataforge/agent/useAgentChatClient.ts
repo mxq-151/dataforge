@@ -20,6 +20,7 @@ import { resolveAgentIdentity } from './identity';
 import { taskProfileFor } from './taskRouting';
 import { isMetaChat, normalizeTaskType, resolveSupportedAgent } from './task-routing';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';
+import { formatRevertSummary, notifyFilesRestored } from './rollback-summary';
 import type { LogEntry, MessageEntry, ModalRequest, Part, Session } from '../types/agent-backend';
 
 const TASK_TYPE_STORAGE_PREFIX = 'dataforge_agent_tasktype_';
@@ -95,6 +96,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
   const [connected, setConnected] = useState(false);
   const [starting, setStarting] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [modals, setModals] = useState<ModalRequest[]>([]);
@@ -221,6 +223,22 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
             setBusy(event.status === 'busy' || event.status === 'retrying');
           }
           return;
+        case 'session.reverted': {
+          if (event.sessionId !== currentSessionRef.current) {
+            return;
+          }
+          const removed = new Set(event.removedMessageIds);
+          setMessages(prev => {
+            const next = prev.filter(entry => {
+              if (!removed.has(entry.info.id)) return true;
+              for (const part of entry.parts) accumRef.current.delete(part.id);
+              return false;
+            });
+            return attachParentTurns(next);
+          });
+          void refreshSessions();
+          return;
+        }
         case 'message.created':
         case 'message.updated': {
           if (event.message.sessionId !== currentSessionRef.current) {
@@ -346,7 +364,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
     };
     client.connect(handler);
     return () => client.disconnect();
-  }, [addLog, client, inDirectory, notifyPart]);
+  }, [addLog, client, inDirectory, notifyPart, refreshSessions]);
 
   /** 固定入口保留提示模板；普通入口按任务类型 + 输入性质解析。 */
   const resolveProfile = useCallback(
@@ -454,6 +472,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
     currentEngineRef.current = engine;
     setMessages([]);
     setError(null);
+    setNotice(null);
     setModals([]);
   }, [engine, selectSession]);
 
@@ -461,6 +480,7 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
     async (sessionId: string): Promise<void> => {
       selectSession(sessionId);
       currentEngineRef.current = sessions.find(item => item.id === sessionId)?.engine ?? engine;
+      setNotice(null);
       try {
         const list = await client.getMessages(sessionId, { limit: 200 });
         setMessages(attachParentTurns(list.map(toViewMessage)));
@@ -520,11 +540,13 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
     ready: connected,
     connected,
     error,
+    notice,
+    dismissNotice: () => setNotice(null),
     modals,
     logs,
     currentSessionId,
-    // DSH 不暴露回退/文件 diff：能力为空时界面自动隐藏对应入口。
-    capabilities: { rollback: false, fileReview: false, todo: false, question: false },
+    // DSH 支持消息回滚（上下文 + 文件）；文件 diff / todo 仍未暴露。
+    capabilities: { rollback: true, fileReview: false, todo: false, question: false },
     currentSessionIsSubagent: false,
     lastFileChangeSeq: 0,
     lastFileChangePaths: [],
@@ -550,15 +572,41 @@ export function useAgentChatClient(options: UseAgentChatClientOptions): AgentCha
       }
     },
     sendRollback: async messageId => {
-      if (!currentSessionRef.current) {
-        addLog('[agent] 当前引擎不支持回退到指定消息；已保留原文与历史，可新建会话重试。', 'warn');
+      const sessionId = currentSessionRef.current;
+      if (!sessionId) {
+        addLog('[agent] 当前没有活动会话，无法回滚。', 'warn');
         return { success: false };
       }
       try {
-        await client.revertSession(currentSessionRef.current, messageId);
+        setError(null);
+        setNotice(null);
+        const response = await client.revertSession(sessionId, messageId);
+        const result = response.result;
+        if (result) {
+          // SSE 事件已负责移除消息；这里再兜底同步一次（防止事件断线漏收）
+          const removed = new Set(result.removedMessageIds);
+          if (removed.size > 0) {
+            setMessages(prev =>
+              attachParentTurns(
+                prev.filter(entry => {
+                  if (!removed.has(entry.info.id)) return true;
+                  for (const part of entry.parts) accumRef.current.delete(part.id);
+                  return false;
+                })
+              )
+            );
+          }
+          const summary = formatRevertSummary(result);
+          setNotice(summary);
+          addLog(`[agent] ${summary}`, result.warnings?.length ? 'warn' : 'info');
+          notifyFilesRestored(result.restoredFiles.map(item => item.path));
+        }
+        await refreshSessions();
         return { success: true };
       } catch (err) {
-        addLog(`[agent] 回退失败：${err instanceof Error ? err.message : String(err)}`, 'error');
+        const message = err instanceof Error ? err.message : String(err);
+        setError(`回滚失败：${message}`);
+        addLog(`[agent] 回滚失败：${message}`, 'error');
         return { success: false };
       }
     },

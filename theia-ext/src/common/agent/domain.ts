@@ -182,6 +182,24 @@ export interface EngineStatus {
   capabilities: EngineCapabilities;
 }
 
+export type RevertFileAction = 'restored' | 'deleted' | 'recreated' | 'conflict-skipped';
+
+export interface RevertRestoredFile {
+  /** 工作区相对路径（始终使用 `/` 分隔）。 */
+  path: string;
+  action: RevertFileAction;
+  reason?: string;
+}
+
+/** 回滚（对话上下文 + 文件变更）结果。 */
+export interface RevertResult {
+  ok: boolean;
+  mode: { context: boolean; files: boolean };
+  removedMessageIds: string[];
+  restoredFiles: RevertRestoredFile[];
+  warnings?: string[];
+}
+
 /** 服务端 → 客户端。seq 由 EventBus 统一分配。 */
 export type AgentEvent =
   | { type: 'snapshot'; sessions: AgentSession[] }
@@ -191,6 +209,13 @@ export type AgentEvent =
   | { type: 'session.updated'; session: AgentSession }
   | { type: 'session.deleted'; sessionId: string }
   | { type: 'session.status'; sessionId: string; status: AgentSession['status'] }
+  | {
+      type: 'session.reverted';
+      sessionId: string;
+      messageId: string;
+      removedMessageIds: string[];
+      restoredFiles?: RevertRestoredFile[];
+    }
   | { type: 'message.created'; message: AgentMessage }
   | { type: 'message.updated'; message: AgentMessage }
   | {

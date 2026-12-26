@@ -17,6 +17,7 @@ import type { DshDatasourceContext } from '@dataforge/contracts/agent/dsh-sessio
 import { AgentClient, toEngineConfig } from './client';
 import { AGENTKIT_TASK_IDS } from './task-routing';
 import { toViewMessage, toViewPart, attachParentTurns } from './projection';
+import { formatRevertSummary, notifyFilesRestored } from './rollback-summary';
 import type { MessageEntry, ModalRequest, Part } from '../types/agent-backend';
 import { joinPath } from '../utils/pathUtils';
 
@@ -79,6 +80,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
   const [connected, setConnected] = useState(false);
   const [starting, setStarting] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [sessions, setSessions] = useState<AgentSession[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [currentDirectory, setCurrentDirectory] = useState<string | null>(deBaseDir);
@@ -189,6 +191,22 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
             setBusy(event.status === 'busy' || event.status === 'retrying');
           }
           return;
+        case 'session.reverted': {
+          if (event.sessionId !== currentSessionRef.current) {
+            return;
+          }
+          const removed = new Set(event.removedMessageIds);
+          setMessages(prev => {
+            const next = prev.filter(entry => {
+              if (!removed.has(entry.info.id)) return true;
+              for (const part of entry.parts) accumRef.current.delete(part.id);
+              return false;
+            });
+            return attachParentTurns(next);
+          });
+          void refreshSessions();
+          return;
+        }
         case 'message.created':
         case 'message.updated': {
           if (event.message.sessionId !== currentSessionRef.current) {
@@ -294,7 +312,7 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
     };
     client.connect(handler);
     return () => client.disconnect();
-  }, [client, notifyPart]);
+  }, [client, notifyPart, refreshSessions]);
 
   const registerDir = useCallback((created: DeSessionDir) => {
     setDirs(prev => {
@@ -500,10 +518,12 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
     ready: connected,
     connected,
     error,
+    notice,
+    dismissNotice: () => setNotice(null),
     modals,
     logs: [],
     currentSessionId,
-    capabilities: { rollback: false, fileReview: false, todo: false, question: false },
+    capabilities: { rollback: true, fileReview: false, todo: false, question: false },
     currentSessionIsSubagent: false,
     lastFileChangeSeq: 0,
     lastFileChangePaths: [],
@@ -538,7 +558,39 @@ export function useAgentExploreClient(options: UseAgentExploreClientOptions): Ag
         await client.interrupt(currentSessionRef.current);
       }
     },
-    sendRollback: async () => ({ success: false }),
+    sendRollback: async messageId => {
+      const sessionId = currentSessionRef.current;
+      if (!sessionId) {
+        return { success: false };
+      }
+      try {
+        setError(null);
+        setNotice(null);
+        const response = await client.revertSession(sessionId, messageId);
+        const result = response.result;
+        if (result) {
+          const removed = new Set(result.removedMessageIds);
+          if (removed.size > 0) {
+            setMessages(prev =>
+              attachParentTurns(
+                prev.filter(entry => {
+                  if (!removed.has(entry.info.id)) return true;
+                  for (const part of entry.parts) accumRef.current.delete(part.id);
+                  return false;
+                })
+              )
+            );
+          }
+          setNotice(formatRevertSummary(result));
+          notifyFilesRestored(result.restoredFiles.map(item => item.path));
+        }
+        await refreshSessions();
+        return { success: true };
+      } catch (err) {
+        setError(`回滚失败：${err instanceof Error ? err.message : String(err)}`);
+        return { success: false };
+      }
+    },
     sendPermissionResponse: (requestId, response) => {
       void client.respondPermission(requestId, response, currentSessionRef.current ?? undefined);
       setModals(prev => prev.filter(modal => modal.request_id !== requestId));

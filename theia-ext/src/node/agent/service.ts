@@ -3,16 +3,24 @@
  *
  * 当前仅注册 dsh 引擎；每个会话按 store 中的 engine 路由。
  */
-import type { AgentEvent, AgentSession, EngineKind, EngineStatus } from '../../common/agent/domain.js';
+import type {
+  AgentEvent,
+  AgentSession,
+  EngineKind,
+  EngineStatus,
+  RevertResult
+} from '../../common/agent/domain.js';
 import type {
   AgentEngine,
   CreateSessionInput,
   EngineRuntimeConfig,
   HistoryQuery,
   PromptInput,
-  PromptResult
+  PromptResult,
+  RevertOptions
 } from '../../common/agent/engine.js';
 import { DshAdapter } from './adapters/dsh.js';
+import { RevertError, REVERT_ERROR_CODES } from './rollback/revert-error.js';
 import { AgentEventBus } from './event-bus.js';
 import { TranscriptStore } from './store.js';
 import * as os from 'node:os';
@@ -401,8 +409,25 @@ export class AgentService {
     await engine.setModel?.(sessionId, model);
   }
 
-  async revert(sessionId: string, messageId: string, partId?: string): Promise<void> {
-    const { engine } = this.requireSession(sessionId);
-    await engine.revert?.(sessionId, messageId, partId);
+  async revert(
+    sessionId: string,
+    messageId: string,
+    partIdOrOptions?: string | RevertOptions
+  ): Promise<RevertResult> {
+    const session = this.store.getSession(sessionId);
+    if (!session) {
+      throw new RevertError(REVERT_ERROR_CODES.SESSION_NOT_FOUND, `会话不存在: ${sessionId}`, 404);
+    }
+    if (session.readonly) {
+      throw new RevertError(REVERT_ERROR_CODES.UNAVAILABLE, '该会话所属引擎未运行，当前为只读', 409);
+    }
+    const engine = this.engines.get(session.engine);
+    if (!engine || engine.status().state !== 'ready') {
+      throw new RevertError(REVERT_ERROR_CODES.FAILED, `Agent 引擎 ${session.engine} 未启动`, 409);
+    }
+    if (!engine.revert) {
+      throw new RevertError(REVERT_ERROR_CODES.UNAVAILABLE, '当前引擎不支持回滚', 409);
+    }
+    return engine.revert(sessionId, messageId, partIdOrOptions);
   }
 }
