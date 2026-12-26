@@ -36,7 +36,7 @@ function seedWorkspace(): void {
   write("docs/olist/olist_数仓设计.md", "# 设计\n")
   write("ddl/hive/olist_dwd/dwd_order.sql", "-- ddl\n")
   write("sql/hive/dwd/dwd_order.sql", "SELECT a FROM olist_dwd.dwd_order WHERE dt = '${dt}';")
-  write("sql/hive/quality/q_order.sql", "-- @quality: q_order type=NOT_NULL target=olist_dwd.dwd_order fields=a\nSELECT COUNT(*) AS abnormal_cnt FROM olist_dwd.dwd_order WHERE dt = '${dt}' AND a IS NULL;")
+  write("sql/hive/order_quality/q_order.sql", "-- @quality: q_order type=NOT_NULL target=olist_dwd.dwd_order fields=a\nSELECT COUNT(*) AS abnormal_cnt FROM olist_dwd.dwd_order WHERE dt = '${dt}' AND a IS NULL;")
   write("functions/hive/custom_fn.sql", "-- function\n")
   write("sql/not_engine/ignored.sql", "-- should be filtered\n")
   write("ddl/notes.txt", "ignored\n")
@@ -82,7 +82,7 @@ describe("语料收集与工作区哈希", () => {
       "docs/olist/olist_数仓设计.md",
       "functions/hive/custom_fn.sql",
       "sql/hive/dwd/dwd_order.sql",
-      "sql/hive/quality/q_order.sql",
+      "sql/hive/order_quality/q_order.sql",
     ])
     expect(collection.designDocPath).toBe("docs/olist/olist_数仓设计.md")
     expect(collection.workspaceHash).toMatch(/^sha256:[a-f0-9]{64}$/)
@@ -128,8 +128,8 @@ describe("预检诊断摘要", () => {
       diagnostics: [
         { code: "SQL_UNSUPPORTED_CONSTRUCT", severity: "ERROR", message: "bad union", location: { filePath: "sql/hive/dwd/dwd_order.sql", line: 3, column: 1 } },
         { code: "CLEANING_ON_AGGREGATE_COLUMN", severity: "ERROR", message: "cleaning on aggregate", location: { filePath: "sql/hive/dwd/dwd_order.sql", line: 5, column: 1 } },
-        { code: "METRIC_EXPR_UNSUPPORTED", severity: "WARNING", message: "window ref", location: { filePath: "sql/hive/quality/q_order.sql", line: 2, column: 1 } },
-        { code: "SQL_UNSUPPORTED_CONSTRUCT", severity: "ERROR", message: "bad set op", location: { filePath: "sql/hive/quality/q_order.sql", line: 1, column: 1 } },
+        { code: "METRIC_EXPR_UNSUPPORTED", severity: "WARNING", message: "window ref", location: { filePath: "sql/hive/order_quality/q_order.sql", line: 2, column: 1 } },
+        { code: "SQL_UNSUPPORTED_CONSTRUCT", severity: "ERROR", message: "bad set op", location: { filePath: "sql/hive/order_quality/q_order.sql", line: 1, column: 1 } },
       ],
     }
     const summary = summarizeCorpusPrecheck(response, collection, { maxDetails: 2 })
@@ -153,11 +153,11 @@ describe("预检诊断摘要", () => {
     })
 
     const onlyFile = summarizeCorpusPrecheck(response, collection, {
-      filePath: "sql/hive/quality/q_order.sql",
+      filePath: "sql/hive/order_quality/q_order.sql",
       maxDetails: 500,
     })
     expect(onlyFile.details).toHaveLength(2)
-    expect(onlyFile.details.every((detail) => detail.filePath === "sql/hive/quality/q_order.sql")).toBe(true)
+    expect(onlyFile.details.every((detail) => detail.filePath === "sql/hive/order_quality/q_order.sql")).toBe(true)
     expect(onlyFile.truncated).toBe(false)
   })
 })
@@ -208,7 +208,7 @@ describe("提交门禁：语料预检回执", () => {
       layout: workspaceLayout(root),
       corpusPrecheckRequired: () => true,
     })
-    const file = "sql/hive/dwd/dwd_gate.sql"
+    const file = "sql/hive/dwd_db/dwd_gate.sql"
     const content = [
       "/*",
       " * @备注: 目标表 dwd_db.dwd_gate：测试",

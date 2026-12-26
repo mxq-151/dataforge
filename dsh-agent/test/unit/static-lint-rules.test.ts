@@ -41,19 +41,51 @@ describe("staticLint Phase 1：确定性 SQL 结构规则", () => {
       "INSERT INTO dwd_db.dwd_t SELECT a FROM ods_db.t WHERE dt = '${dt}';",
       "INSERT INTO TABLE dwd_db.dwd_t SELECT a FROM ods_db.t2 WHERE dt = '${dt}';",
     ].join("\n")
-    expect(staticLint(appendSql, "sql/hive/dwd/dwd_t.sql")).toEqual([])
+    expect(staticLint(appendSql, "sql/hive/dwd_db/dwd_t.sql")).toEqual([])
 
     const mixed = [
       header,
       "INSERT INTO dwd_db.dwd_t SELECT a FROM ods_db.t WHERE dt = '${dt}';",
       "SELECT a FROM ods_db.t2;",
     ].join("\n")
-    expect(staticLint(mixed, "sql/hive/dwd/dwd_t.sql").some((issue) => issue.code === "SQL_UNSUPPORTED_CONSTRUCT")).toBe(true)
+    expect(staticLint(mixed, "sql/hive/dwd_db/dwd_t.sql").some((issue) => issue.code === "SQL_UNSUPPORTED_CONSTRUCT")).toBe(true)
+  })
+})
+
+describe("staticLint 分层一致性（路径层 / 表名层前缀 / @layer）", () => {
+  const sql = (layer: string, entity: string) =>
+    `-- @segment header\n-- @publish: 1\n-- @entity: ${entity}\n-- @layer: ${layer}\nSELECT 1;`
+
+  it("路径库目录、文件名层前缀、@entity 表名层前缀与 @layer 一致时通过", () => {
+    expect(staticLint(sql("dwd", "olist_dwd.dwd_order_d"), "sql/hive/olist_dwd/dwd_order_d.sql")).toEqual([])
+  })
+
+  it("旧式 sql/{engine}/{layer}/ 路径不再兼容，报 SQL_PATH_MISMATCH", () => {
+    expect(codes(sql("dwd", "olist_dwd.dwd_order_d"), "sql/hive/dwd/dwd_order_d.sql")).toContain("SQL_PATH_MISMATCH")
+  })
+
+  it("新规范 sql/{engine}/{db}/<target_table>.sql：路径库目录与 @entity 数据库不一致报 SQL_PATH_MISMATCH，库分层不一致报 SQL_LAYER_MISMATCH", () => {
+    expect(codes(sql("dwd", "olist_dwd.dwd_order_d"), "sql/hive/olist_ods/dwd_order_d.sql")).toContain("SQL_PATH_MISMATCH")
+    expect(codes(sql("dwd", "olist_dws.dwd_order_d"), "sql/hive/olist_dws/dwd_order_d.sql")).toContain("SQL_LAYER_MISMATCH")
+    expect(codes(sql("dws", "olist_dwd.dws_order_d"), "sql/hive/olist_dwd/dws_order_d.sql")).toContain("SQL_LAYER_MISMATCH")
+  })
+
+  it("任一层不一致报 SQL_LAYER_MISMATCH，@layer 非法报 ANCHOR_FORMAT_INVALID", () => {
+    // @layer 与路径分层不一致
+    expect(codes(sql("dws", "olist_dwd.dws_order_d"), "sql/hive/olist_dwd/dws_order_d.sql")).toContain("SQL_LAYER_MISMATCH")
+    // @entity 表名层前缀与路径分层不一致
+    expect(codes(sql("dwd", "olist_dwd.dws_order_d"), "sql/hive/olist_dwd/dwd_order_d.sql")).toContain("SQL_LAYER_MISMATCH")
+    // 文件名层前缀与路径分层不一致
+    expect(codes(sql("dwd", "olist_dwd.dwd_order_d"), "sql/hive/olist_dwd/dws_order_d.sql")).toContain("SQL_LAYER_MISMATCH")
+    // @entity 表名层前缀与 @layer 不一致（无路径时也能校验）
+    expect(codes(sql("dwd", "olist_dwd.dws_order_d"))).toContain("SQL_LAYER_MISMATCH")
+    // @layer 非法枚举
+    expect(codes(sql("foo", "olist_dwd.dwd_order_d"), "sql/hive/olist_dwd/dwd_order_d.sql")).toContain("ANCHOR_FORMAT_INVALID")
   })
 })
 
 describe("staticLint Phase 1：质检文件与 @quality 锚点", () => {
-  const qualityPath = "sql/hive/quality/q_order.sql"
+  const qualityPath = "sql/hive/order_quality/q_order.sql"
   const validQuality = [
     "-- @quality: q_order type=NOT_NULL target=olist_dwd.dwd_order fields=order_id",
     "SELECT COUNT(*) AS abnormal_cnt",
@@ -114,7 +146,12 @@ describe("staticLint Phase 1：质检文件与 @quality 锚点", () => {
     ].join("\n")
     expect(codes(late, qualityPath)).toContain("ANCHOR_PLACEMENT_INVALID")
 
-    expect(codes(validQuality, "sql/hive/dwd/dwd_t.sql")).toContain("ANCHOR_CONTEXT_FORBIDDEN")
+    expect(codes(validQuality, "sql/hive/olist_dwd/dwd_t.sql")).toContain("ANCHOR_CONTEXT_FORBIDDEN")
+  })
+
+  it("旧式 sql/{engine}/quality/*.sql 目录不再兼容，报 SQL_PATH_MISMATCH", () => {
+    expect(codes(validQuality, "sql/hive/quality/q_order.sql")).toContain("SQL_PATH_MISMATCH")
+    expect(codes(validQuality, "sql/hive/order_quality/q_order.sql")).not.toContain("SQL_PATH_MISMATCH")
   })
 })
 
@@ -271,6 +308,6 @@ describe("staticLint Phase 1：@metric / @metric-time / @metric-drillable / @met
       timeLine,
       "SELECT COUNT(*) AS abnormal_cnt FROM db.t WHERE dt = '${dt}';",
     ].join("\n")
-    expect(codes(metricInQuality, "sql/hive/quality/q.sql")).toContain("ANCHOR_CONTEXT_FORBIDDEN")
+    expect(codes(metricInQuality, "sql/hive/order_quality/q.sql")).toContain("ANCHOR_CONTEXT_FORBIDDEN")
   })
 })

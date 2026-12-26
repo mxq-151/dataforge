@@ -22,7 +22,7 @@ describe("templates.ts 代码头与落位", () => {
       datasource: "olist_hive_prod",
       dependencies: ["olist_project.olist_ods_daily_prod_ods_olist_order_sync"],
     }, "hive")
-    expect(skeleton.file).toBe("sql/hive/dwd/dwd_olist_order_detail_d.sql")
+    expect(skeleton.file).toBe("sql/hive/dwd_olist_prod/dwd_olist_order_detail_d.sql")
     expect(skeleton.content.startsWith("/*\n * @备注:")).toBe(true)
     const order = ["@备注:", "@引擎:", "@依赖:", "@程序参数:", "@数据源:"].map((field) => skeleton.content.indexOf(field))
     expect(order.every((index) => index >= 0)).toBe(true)
@@ -37,7 +37,7 @@ describe("templates.ts 代码头与落位", () => {
     expect(skeleton.content).toContain("-- @layer: dwd")
   })
 
-  it("带库前缀的目标表路径去库前缀，layer 覆盖同时作用于路径/package/@entity", () => {
+  it("带库前缀的目标表路径去库前缀，layer 与表名层前缀一致时作用于路径/package/@entity", () => {
     const etl = renderSkeleton({
       templateId: "etl-dwd-hive-sql",
       baseline: 12,
@@ -45,19 +45,43 @@ describe("templates.ts 代码头与落位", () => {
       database: "dwd_olist_prod",
       layer: "dwd",
     }, "hive")
-    expect(etl.file).toBe("sql/hive/dwd/dwd_olist_order_detail_d.sql")
+    expect(etl.file).toBe("sql/hive/dwd_olist_prod/dwd_olist_order_detail_d.sql")
     expect(etl.content).toContain("-- @entity: dwd_olist_prod.dwd_olist_order_detail_d")
     expect(etl.content).toContain("-- @layer: dwd")
     const jvm = renderSkeleton({
       templateId: "etl-dwd-spark-java",
       baseline: 12,
-      targetTable: "dwd_olist_prod.dwd_olist_order_detail_d",
+      targetTable: "olist_dws.dws_olist_order_detail_d",
+      database: "olist_dws",
       layer: "dws",
     }, "spark")
     expect(jvm.file).toBe("spark-app/src/main/java/com/dataforge/dws/olist/job/OlistOrderDetailDJob.java")
     expect(jvm.content).toContain("package com.dataforge.dws.olist.job;")
-    expect(jvm.content).toContain("// @entity: dwd_olist_prod.dwd_olist_order_detail_d")
+    expect(jvm.content).toContain("// @entity: olist_dws.dws_olist_order_detail_d")
     expect(jvm.content).toContain("// @layer: dws")
+  })
+
+  it("layer 与表名层前缀不一致时拒绝（E_LAYER_MISMATCH）", () => {
+    const errorCodeOf = (fn: () => unknown): string | undefined => {
+      try {
+        fn()
+      } catch (error) {
+        return (error as { code?: string }).code
+      }
+      return undefined
+    }
+    expect(errorCodeOf(() => renderSkeleton({
+      templateId: "etl-dws-hive-sql",
+      baseline: 12,
+      targetTable: "dwd_olist_order_detail_d",
+      layer: "dws",
+    }, "hive"))).toBe("E_LAYER_MISMATCH")
+    expect(errorCodeOf(() => renderSkeleton({
+      templateId: "etl-dwd-spark-java",
+      baseline: 12,
+      targetTable: "dwd_olist_prod.dwd_olist_order_detail_d",
+      layer: "dws",
+    }, "spark"))).toBe("E_LAYER_MISMATCH")
   })
 
   it("JVM 模板按目标表落 job 包并生成 package/main（Java/Scala）", () => {
@@ -98,12 +122,26 @@ describe("templates.ts 代码头与落位", () => {
         { entityId: "quality:qr_pk", ruleCode: "qr_pk", ruleType: "PRIMARY_KEY_UNIQUE", column: "order_id" },
       ],
     }, "hive")
+    expect(dq.file).toBe("sql/hive/order_quality/qr_amt_nn.sql")
     expect(dq.content).toContain("-- @quality: qr_amt_nn type=NOT_NULL target=dwd_olist_prod.dwd_order fields=pay_amt")
     expect(dq.content).toContain("WHERE dt = '${dt}' AND (pay_amt IS NULL OR TRIM(pay_amt) = '')")
     expect(dq.content).toContain("FROM dwd_olist_prod.dwd_order")
     expect(dq.content).toContain("WHERE dt = '${dt}'")
     expect(dq.content).toContain("COUNT(*) AS abnormal_cnt")
     expect(dq.content).not.toContain("duplicate_cnt")
+  })
+
+  it("质检 SQL 路径为 sql/{engine}/{业务}_quality/<ruleCode>.sql", () => {
+    const dq = renderSkeleton({
+      templateId: "dq-job-spark",
+      baseline: 12,
+      targetTable: "dwd_olist_order_delivery_d",
+      layer: "dwd",
+      qualityRules: [
+        { entityId: "quality:q01_order_pk_unique", ruleCode: "q01_order_pk_unique", ruleType: "NOT_NULL", column: "order_id" },
+      ],
+    }, "spark")
+    expect(dq.file).toBe("sql/spark/olist_quality/q01_order_pk_unique.sql")
   })
 
   it("renderSchedulingHeader 对 Python 输出 # 行注释头", () => {

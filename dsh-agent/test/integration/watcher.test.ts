@@ -38,13 +38,13 @@ SELECT pay_amt FROM dwd_order;
 beforeEach(() => {
   root = fs.mkdtempSync(path.join(os.tmpdir(), "watcher-"))
   fs.mkdirSync(path.join(root, "docs"), { recursive: true })
-  fs.mkdirSync(path.join(root, "sql/hive/dwd"), { recursive: true })
+  fs.mkdirSync(path.join(root, "sql/hive/olist_dwd"), { recursive: true })
   fs.writeFileSync(path.join(root, "docs/DOC.v1.md"), DOC, "utf8")
-  fs.writeFileSync(path.join(root, "sql/hive/dwd/dwd_order_etl.sql"), SQL, "utf8")
+  fs.writeFileSync(path.join(root, "sql/hive/olist_dwd/dwd_order_etl.sql"), SQL, "utf8")
   events = []
   store = new VdsStore({ layout: workspaceLayout(root), onEvent: (e) => events.push({ type: e.type, payload: e.payload }) })
   store.ensureVersioned("docs/DOC.v1.md")
-  store.ensureVersioned("sql/hive/dwd/dwd_order_etl.sql")
+  store.ensureVersioned("sql/hive/olist_dwd/dwd_order_etl.sql")
   // 模拟 docs 侧已建立的实体锚定
   const parsed = store.parse("docs/DOC.v1.md", DOC)
   const fence = parsed.blocks.find((b) => b.type === "fence")!
@@ -119,7 +119,7 @@ describe("UC4 手改感知（文档侧）", () => {
 
 describe("受管写入不应误记为用户手改", () => {
   it("agent patchCode 落盘不生成 author=user 版本，后续 patch 不被 provenance 拦截", async () => {
-    const file = "sql/hive/dwd/dwd_order_etl.sql"
+    const file = "sql/hive/olist_dwd/dwd_order_etl.sql"
     const { createHash } = await import("node:crypto")
     const hashOf = (line: string) => "sha256:" + createHash("sha256").update(line, "utf8").digest("hex")
     store.patchCode(file, [
@@ -198,23 +198,23 @@ describe("UC5 破坏修复", () => {
 
 describe("代码侧同构（02 UC5/UC6）", () => {
   it("SQL 手改 → user 版本；@entity 锚定段 stale", () => {
-    const parsed = store.parse("sql/hive/dwd/dwd_order_etl.sql", SQL)
+    const parsed = store.parse("sql/hive/olist_dwd/dwd_order_etl.sql", SQL)
     const main = parsed.code!.segments.find((s) => s.segmentId === "main")!
-    store.setAnchors("sql/hive/dwd/dwd_order_etl.sql", [
-      { entityId: "dwd_order", entityType: "SourceEntity", artifact: "sql/hive/dwd/dwd_order_etl.sql", blockId: main.blockId },
+    store.setAnchors("sql/hive/olist_dwd/dwd_order_etl.sql", [
+      { entityId: "dwd_order", entityType: "SourceEntity", artifact: "sql/hive/olist_dwd/dwd_order_etl.sql", blockId: main.blockId },
     ])
     const edited = SQL.replace("SELECT pay_amt FROM dwd_order;", "SELECT pay_amt, user_id FROM dwd_order; -- 手改")
-    fs.writeFileSync(path.join(root, "sql/hive/dwd/dwd_order_etl.sql"), edited, "utf8")
-    watcher.refresh("sql/hive/dwd/dwd_order_etl.sql")
+    fs.writeFileSync(path.join(root, "sql/hive/olist_dwd/dwd_order_etl.sql"), edited, "utf8")
+    watcher.refresh("sql/hive/olist_dwd/dwd_order_etl.sql")
     expect(store.anchors({ entityId: "dwd_order" })[0]?.stale).toBe(true)
-    const versions = store.index.listVersions("sql/hive/dwd/dwd_order_etl.sql")
+    const versions = store.index.listVersions("sql/hive/olist_dwd/dwd_order_etl.sql")
     expect(versions[versions.length - 1]?.author).toBe("user")
   })
 
   it("段结构破坏（@segment 注释被删）→ broken 不落版本", () => {
     const broken = SQL.replaceAll("-- @segment main\n", "")
-    fs.writeFileSync(path.join(root, "sql/hive/dwd/dwd_order_etl.sql"), broken, "utf8")
-    watcher.refresh("sql/hive/dwd/dwd_order_etl.sql")
+    fs.writeFileSync(path.join(root, "sql/hive/olist_dwd/dwd_order_etl.sql"), broken, "utf8")
+    watcher.refresh("sql/hive/olist_dwd/dwd_order_etl.sql")
     expect(events.some((e) => e.type === Events.watcherBlockBroken)).toBe(true)
   })
 })

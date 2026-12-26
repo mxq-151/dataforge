@@ -81,7 +81,7 @@ describe("公共规范常驻 + 引擎片段动态注入", () => {
     expect(resolveEngineVariant("etl-dwd-hive-sql", "sql/hive/dwd/x.sql")).toBe("sql")
     expect(resolveEngineVariant("etl-dwd-spark-java", "spark-app/src/main/java/X.java")).toBe("jvm")
     expect(resolveEngineVariant("etl-dwd-spark-python", "spark-app/src/main/python/x.py")).toBe("python")
-    expect(resolveEngineVariant("dq-job-hive", "sql/hive/quality/x.sql")).toBe("sql")
+    expect(resolveEngineVariant("dq-job-hive", "sql/hive/order_quality/x.sql")).toBe("sql")
     expect(resolveEngineVariant(undefined, "flink-app/src/main/scala/X.scala")).toBe("jvm")
   })
 })
@@ -153,7 +153,7 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
 
   it("ETL 既有文件列出缺失 cleaning/metric 与 INSERT 前插入位置", () => {
     const plan = buildIncrementalPlan({
-      file: "sql/hive/dwd/dwd_order.sql",
+      file: "sql/hive/olist_dwd/dwd_order.sql",
       content: etlContent,
       artifactKind: "etl",
       metrics: [{ code: "metric_old" }, { code: "metric_new" }],
@@ -177,7 +177,7 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
 
   it("期望锚点全部存在时 upToDate=true 且无 actions", () => {
     const plan = buildIncrementalPlan({
-      file: "sql/hive/dwd/dwd_order.sql",
+      file: "sql/hive/olist_dwd/dwd_order.sql",
       content: etlContent,
       artifactKind: "etl",
       metrics: [{ code: "metric_old" }],
@@ -205,7 +205,7 @@ describe("既有文件增量计划 buildIncrementalPlan", () => {
       "SELECT COUNT(*) AS abnormal_cnt FROM dwd_order WHERE dt = '${dt}' AND (pay_amt IS NULL OR TRIM(pay_amt) = '');",
     ].join("\n")
     const plan = buildIncrementalPlan({
-      file: "sql/hive/quality/dwd_order.sql",
+      file: "sql/hive/order_quality/dwd_order.sql",
       content: qualityContent,
       artifactKind: "quality",
       quality: [

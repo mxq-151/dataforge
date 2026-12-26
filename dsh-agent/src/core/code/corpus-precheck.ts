@@ -100,6 +100,8 @@ const FIX_HINTS: Record<string, string> = {
   SQL_UNSUPPORTED_CONSTRUCT:
     "检查不支持的 SQL 构造（INTERSECT/EXCEPT、未声明 UNION、质检多语句/写操作、非 INSERT 多语句 ETL、非法占位符等）",
   SQL_READ_ONLY_VIOLATION: "质检 SQL 必须为单条只读 SELECT，移除 INSERT/UPDATE/DELETE/DDL 等写操作",
+  SQL_LAYER_MISMATCH: "SQL 路径库分层、表名层前缀（文件名/@entity 表名）与 @layer 锚点必须与 tableMappings.layer 一致（sql/{engine}/{db}/<target_table>.sql）",
+  SQL_PATH_MISMATCH: "SQL 路径库目录必须与 @entity 数据库/tableMappings.database 一致（路径为 sql/{engine}/{db}/<target_table>.sql）",
   SQL_DT_FILTER_MISSING: "每个物理表作用域按角色补齐 dt = '${dt}' 过滤（FROM 在 WHERE，LEFT JOIN 右侧在 ON，INNER JOIN 可 ON/WHERE）",
   SQL_OUTPUT_COLUMN_MISMATCH: "按目标表 DDL 业务列名称/顺序重写 SELECT 输出列（不含 dt）",
   QUALITY_TYPE_UNSUPPORTED: "使用 11 种注册质检类型；枚举值约束改用 VALUE_DOMAIN_CONFORM 并关联 2.5 值域",

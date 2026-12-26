@@ -27,6 +27,8 @@ describe("诊断码双向映射（contracts/diagnostic-codes）", () => {
     expect(LOCAL_TO_BACKEND_CODE["quality-acceptance-invalid"]).toBe("DESIGN_ACCEPTANCE_INVALID")
     expect(LOCAL_TO_BACKEND_CODE["VALUE_DOMAIN_INLINE_TOO_MANY"]).toBe("VALUE_DOMAIN_INLINE_TOO_MANY")
     expect(LOCAL_TO_BACKEND_CODE["field-hierarchy-cycle"]).toBe("DESIGN_HIERARCHY_CYCLE")
+    expect(LOCAL_TO_BACKEND_CODE["sql-layer-mismatch"]).toBe("SQL_LAYER_MISMATCH")
+    expect(LOCAL_TO_BACKEND_CODE["sql-path-mismatch"]).toBe("SQL_PATH_MISMATCH")
   })
 
   it("反向映射取主映射，覆盖关键后端码", () => {
@@ -40,6 +42,8 @@ describe("诊断码双向映射（contracts/diagnostic-codes）", () => {
     expect(BACKEND_TO_LOCAL_CODE["DESIGN_FIELD_NOT_FOUND"]).toBe("unresolved-drill-field")
     expect(BACKEND_TO_LOCAL_CODE["DESIGN_REMARK_REQUIRED"]).toBe("missing-remark")
     expect(BACKEND_TO_LOCAL_CODE["VALUE_DOMAIN_REFERENCE_TABLE_NOT_FOUND"]).toBe("value-domain-reference-table-missing")
+    expect(BACKEND_TO_LOCAL_CODE["SQL_LAYER_MISMATCH"]).toBe("sql-layer-mismatch")
+    expect(BACKEND_TO_LOCAL_CODE["SQL_PATH_MISMATCH"]).toBe("sql-path-mismatch")
   })
 
   it("helper 对未知 code 语义清晰：返回 undefined；反向主映射可往返", () => {

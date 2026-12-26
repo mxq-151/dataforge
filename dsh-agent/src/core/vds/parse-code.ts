@@ -1,7 +1,7 @@
 /** 代码工件 segment 解析（02 文档 §5：锚定注释分块，跨语言规范）。
  *
  * 标记：`@segment`（段定界）、`@entity:`（本段实现的语义规约实体/目标表）、
- * `@publish:`（开发基准发布快照）、`@quality:`（质检规则锚点，位于 sql/{engine}/quality/*.sql）。
+ * `@publish:`（开发基准发布快照）、`@quality:`（质检规则锚点，位于 sql/{engine}/{业务}_quality/*.sql）。
  * 注释前缀按语言：SQL `--`、Java/Scala `//`、Python `#`。
  * 代码文件恒为单一模块 C0，blockId = `{文件路径}#C0#{段ID}`。
  */

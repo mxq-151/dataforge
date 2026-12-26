@@ -45,7 +45,7 @@ const METRIC = {
     ],
   },
 }
-const TABLE = { entityId: "dwd_order", entityType: "SourceEntity", payload: { table: "dwd_order", engine: "hive", layerCode: "dwd", businessDomains: ["order"], partitionKeys: ["dt"], uniqueKeys: [{ fields: ["order_id"] }] } }
+const TABLE = { entityId: "dwd_order", entityType: "SourceEntity", payload: { table: "dwd_order", rawDb: "olist_dwd", engine: "hive", layerCode: "dwd", businessDomains: ["order"], partitionKeys: ["dt"], uniqueKeys: [{ fields: ["order_id"] }] } }
 /** 声明了未注册业务域的目标表：renderDdl 必须在生成前拦截。 */
 const TABLE_BAD_DOMAIN = { entityId: "dwd_bad_domain", entityType: "SourceEntity", payload: { table: "dwd_bad_domain", engine: "hive", layerCode: "dwd", businessDomains: ["not_registered"] } }
 /** 目标表 payload.engine 缺失：code_scaffold 不得编造引擎，须报 E_ENGINE_REQUIRED。 */
@@ -234,7 +234,7 @@ describe("W1 新指标全链路", () => {
     expect(scaffold.data?.engineGuidance?.variants).toEqual(["sql"])
     expect(scaffold.data?.engineGuidance?.rules).toContain("MAPJOIN(dim)")
     const file = scaffold.data!.file!
-    expect(file).toBe("sql/hive/dwd/dwd_order.sql")
+    expect(file).toBe("sql/hive/olist_dwd/dwd_order.sql")
     const etlContent = fs.readFileSync(path.join(root, file), "utf8")
     expect(etlContent.startsWith("/*\n * @备注:")).toBe(true)
     expect(etlContent).toContain(" * @引擎: hive")
@@ -243,7 +243,7 @@ describe("W1 新指标全链路", () => {
     expect(etlContent).toContain(" * @数据源: olist_hive_prod")
     expect(etlContent).not.toContain("@数仓")
     expect(etlContent).toContain("-- @publish: 12")
-    expect(etlContent).toContain("-- @entity: dwd_order")
+    expect(etlContent).toContain("-- @entity: olist_dwd.dwd_order")
     expect(etlContent).toContain("-- @layer: dwd")
     expect(etlContent).toContain("-- @note:")
     expect(etlContent).toContain("-- @cleaning: r1 action=fill-missing version=v3 target=user_id")
@@ -287,7 +287,7 @@ describe("W1 新指标全链路", () => {
     expect(runTest.verified).toBe(true)
     expect(runTest.metrics?.rows).toBe(2)
 
-    // ⑤ 质检 SQL 骨架（sql/hive/quality/*.sql + @publish + @quality）+ DQ 样例
+    // ⑤ 质检 SQL 骨架（sql/hive/order_quality/*.sql + @publish + @quality）+ DQ 样例
     const dqScaffold = (await host.call("code_scaffold", { templateId: "dq-job-hive", engine: "hive", targetTable: "dwd_order", datasource: "olist_hive_prod" })) as {
       ok: boolean
       data?: { file: string; engineGuidance?: { engine: string; variants: string[] } }
@@ -295,7 +295,7 @@ describe("W1 新指标全链路", () => {
     expect(dqScaffold.ok).toBe(true)
     expect(dqScaffold.data?.engineGuidance).toMatchObject({ engine: "hive", variants: ["sql"] })
     const dqFile = dqScaffold.data!.file!
-    expect(dqFile).toBe("sql/hive/quality/dwd_order.sql")
+    expect(dqFile).toBe("sql/hive/order_quality/qr_amt_nn.sql")
     const dqContent = fs.readFileSync(path.join(root, dqFile), "utf8")
     expect(dqContent).toContain("-- @publish: 12")
     expect(dqContent).toContain("-- @quality: qr_amt_nn type=NOT_NULL target=dwd_order fields=pay_amt")
@@ -338,7 +338,7 @@ describe("W1 新指标全链路", () => {
   })
 
   it("fixture 可用时 runDqRule 确定性评估 NOT_NULL；未传 expectedViolations 不给 verified", async () => {
-    const file = "sql/hive/quality/dwd_order.sql"
+    const file = "sql/hive/order_quality/qr_amt_nn.sql"
     const dq = ((await host.call("sandbox_runDqRule", { dqFile: file, ruleId: "qr_amt_nn", fixtureId: "dwd_order", expectedViolations: 1 })) as {
       data?: { ok?: boolean; verified?: boolean; metrics?: { violations?: number } }
     }).data!
@@ -360,8 +360,8 @@ describe("W1 新指标全链路", () => {
   })
 
   it("未知 ruleType 的 DQ 规则不给出 verified=true", async () => {
-    const dqFile = "sql/hive/quality/gate_unknown.sql"
-    fs.mkdirSync(path.join(root, "sql/hive/quality"), { recursive: true })
+    const dqFile = "sql/hive/order_quality/gate_unknown.sql"
+    fs.mkdirSync(path.join(root, "sql/hive/order_quality"), { recursive: true })
     fs.writeFileSync(path.join(root, dqFile), "-- @publish: 12\n-- @quality: qr_gate_unknown type=UNIQUE\nSELECT COUNT(*) AS abnormal_cnt FROM dwd_order WHERE pay_amt IS NULL;\n", "utf8")
     const result = ((await host.call("sandbox_runDqRule", { dqFile, ruleId: "qr_gate_unknown", fixtureId: "dwd_order", expectedViolations: 0 })) as {
       data?: { ok?: boolean; verified?: boolean; warning?: string }
@@ -372,8 +372,8 @@ describe("W1 新指标全链路", () => {
   })
 
   it("旧 @rule 锚点文件不产出 DQ 评估结果", async () => {
-    const legacyFile = "sql/hive/quality/legacy_rule.sql"
-    fs.mkdirSync(path.join(root, "sql/hive/quality"), { recursive: true })
+    const legacyFile = "sql/hive/order_quality/legacy_rule.sql"
+    fs.mkdirSync(path.join(root, "sql/hive/order_quality"), { recursive: true })
     fs.writeFileSync(path.join(root, legacyFile), "-- @publish: 12\n-- @rule: NOT_NULL(pay_amt)\nSELECT COUNT(*) FROM dwd_order;\n", "utf8")
     const dq = ((await host.call("sandbox_runDqRule", { dqFile: legacyFile, ruleId: "qr_amt_nn", fixtureId: "dwd_order" })) as {
       data?: { ok?: boolean; warning?: string }
@@ -385,7 +385,7 @@ describe("W1 新指标全链路", () => {
 
 describe("W5 缺陷修复", () => {
   it("注入静态错误 → dry-run 带行号 → patchCode 修复 → dry-run 通过（≤3 轮）", async () => {
-    const file = "sql/hive/dwd/dwd_order.sql"
+    const file = "sql/hive/olist_dwd/dwd_order.sql"
     // 注入错误：加一行未闭合括号
     const lines = fs.readFileSync(path.join(root, file), "utf8").split("\n")
     const insertAt = lines.length
@@ -518,12 +518,12 @@ describe("DataForge designDoc 输入门禁", () => {
     const scaffold = await host.call("code_scaffold", {
       templateId: "etl-dwd-hive-sql",
       engine: "hive",
-      targetTable: "dwd_ctx_order",
+      targetTable: "olist_dwd.dwd_ctx_order",
       designDoc: docPath,
       datasource: "   ",
     }, codeAgent) as { ok: boolean; data?: { file?: string; warnings?: string[] }; error?: { code?: string } }
     expect(scaffold.ok).toBe(true)
-    expect(scaffold.data?.file).toBe("sql/hive/dwd/dwd_ctx_order.sql")
+    expect(scaffold.data?.file).toBe("sql/hive/olist_dwd/dwd_ctx_order.sql")
     expect(scaffold.data?.warnings).toBeUndefined()
     const content = fs.readFileSync(path.join(root, scaffold.data!.file!), "utf8")
     expect(content).toContain(" * @引擎: hive")
@@ -572,7 +572,7 @@ describe("DataForge designDoc 输入门禁", () => {
       tableMappings: [{
         code: "DLV_ORDER",
         layer: "dwd",
-        database: "dwd_olist_prod",
+        database: "olist_dwd",
         table: "dwd_order",
         engine: "spark",
         materializes: [],
@@ -670,7 +670,7 @@ describe("UC8 多引擎落位", () => {
     const dorisEtl = (await host.call("code_scaffold", { templateId: "etl-dwd-doris-sql", engine: "doris", targetTable: "dwd_order", metricId: "metric_gmv" })) as {
       data?: { file: string; engineGuidance?: { engine: string; variants: string[]; rules: string } }
     }
-    expect(dorisEtl.data!.file).toBe("sql/doris/dwd/dwd_order.sql")
+    expect(dorisEtl.data!.file).toBe("sql/doris/olist_dwd/dwd_order.sql")
     expect(dorisEtl.data?.engineGuidance?.engine).toBe("doris")
     expect(dorisEtl.data?.engineGuidance?.variants).toEqual(["sql"])
     expect(dorisEtl.data?.engineGuidance?.rules).toContain("不套用 Hive/Spark")
@@ -734,10 +734,10 @@ describe("增量开发：任务包 delta 与脚手架 incrementalPlan", () => {
   })
 
   it("既有 ETL 文件缺少新增锚点时 incrementalPlan 给出缺失项、锚点文本与插入行", async () => {
-    const file = "sql/hive/dwd/dwd_inc_demo.sql"
+    const file = "sql/hive/olist_dwd/dwd_inc_demo.sql"
     const content = [
       "/*",
-      " * @备注: 目标表 dwd_inc_demo：增量测试",
+      " * @备注: 目标表 olist_dwd.dwd_inc_demo：增量测试",
       " * @引擎: hive",
       " * @依赖: 无",
       " * @程序参数: --dt ${dt}",
@@ -745,11 +745,11 @@ describe("增量开发：任务包 delta 与脚手架 incrementalPlan", () => {
       " */",
       "-- @segment header",
       "-- @publish: 12",
-      "-- @entity: dwd_inc_demo",
+      "-- @entity: olist_dwd.dwd_inc_demo",
       "-- @layer: dwd",
       "",
       "-- @segment main",
-      "INSERT OVERWRITE TABLE dwd_inc_demo PARTITION (dt = '${dt}')",
+      "INSERT OVERWRITE TABLE olist_dwd.dwd_inc_demo PARTITION (dt = '${dt}')",
       "SELECT 1;",
       "",
     ].join("\n")
@@ -759,7 +759,7 @@ describe("增量开发：任务包 delta 与脚手架 incrementalPlan", () => {
     const plan = (await host.call("code_scaffold", {
       templateId: "etl-dwd-hive-sql",
       engine: "hive",
-      targetTable: "dwd_inc_demo",
+      targetTable: "olist_dwd.dwd_inc_demo",
       metricId: "metric_gmv",
       datasource: "olist_hive_prod",
     })) as {
@@ -850,7 +850,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
   })
 
   it("缺少沙箱验证记录时提交被拒（不写入版本，不丢暂存 patch）", async () => {
-    const file = "sql/hive/dwd/gate_unverified.sql"
+    const file = "sql/hive/olist_dwd/gate_unverified.sql"
     await stageNewCodeFile(file, 12)
     const rejected = await host.call("vds_commitCodeVersion", { file }) as GateErrorResult
     expect(rejected.ok).toBe(false)
@@ -870,7 +870,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
   })
 
   it("@publish 与会话钉定版本不一致时提交被拒（即使验证记录齐全）", async () => {
-    const file = "sql/hive/dwd/gate_publish.sql"
+    const file = "sql/hive/olist_dwd/gate_publish.sql"
     await stageNewCodeFile(file, 11)
     await host.call("sandbox_sqlDryrun", { file })
     await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })
@@ -881,7 +881,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
   })
 
   it("验证后再次修改文件，旧记录失效，提交被拒", async () => {
-    const file = "sql/hive/dwd/gate_reverify.sql"
+    const file = "sql/hive/olist_dwd/gate_reverify.sql"
     await stageNewCodeFile(file, 12)
     await host.call("sandbox_sqlDryrun", { file })
     await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })
@@ -898,7 +898,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
   })
 
   it("文件锚定实体 stale 时提交被拒", async () => {
-    const file = "sql/hive/dwd/gate_stale_entity.sql"
+    const file = "sql/hive/olist_dwd/gate_stale_entity.sql"
     await stageNewCodeFile(file, 12)
     await host.call("sandbox_sqlDryrun", { file })
     await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 2 })
@@ -911,7 +911,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
   })
 
   it("引擎 dry-run 失败：verified=false 并回传带行号错误，提交被拒", async () => {
-    const file = "sql/hive/dwd/gate_engine_fail.sql"
+    const file = "sql/hive/olist_dwd/gate_engine_fail.sql"
     await stageNewCodeFile(file, 12)
     const saved = process.env.DATAFORGE_SANDBOX_ENGINE_CMD
     process.env.DATAFORGE_SANDBOX_ENGINE_CMD = path.join(root, "sandbox/fake-engine-fail.cjs")
@@ -939,7 +939,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
   })
 
   it("样例行数断言不通过：verified=true 但 ok=false，提交被拒", async () => {
-    const file = "sql/hive/dwd/gate_rows.sql"
+    const file = "sql/hive/olist_dwd/gate_rows.sql"
     await stageNewCodeFile(file, 12)
     const test = ((await host.call("sandbox_runTest", { file, fixtureId: "dwd_order", expectedRows: 9 })) as {
       data?: { ok?: boolean; verified?: boolean; errors?: Array<{ message: string }> }
@@ -953,7 +953,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
   })
 
   it("quality 文件提交门禁走 dry-run + DQ 样例门", async () => {
-    const file = "sql/hive/quality/gate_quality.sql"
+    const file = "sql/hive/order_quality/gate_quality.sql"
     const content = [
       "/*",
       " * @备注: 目标表 dwd_olist_prod.dwd_order：质检",
@@ -1023,7 +1023,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
     ]
     const cases: Array<{ file: string; lines: string[]; issue: string }> = [
       {
-        file: "sql/hive/dwd/gate_header_missing.sql",
+        file: "sql/hive/olist_dwd/gate_header_missing.sql",
         lines: [
           "-- @segment header",
           "-- @publish: 12",
@@ -1036,7 +1036,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
         issue: "VDS_GATE_HEADER_MISSING",
       },
       {
-        file: "sql/hive/dwd/gate_header_legacy.sql",
+        file: "sql/hive/olist_dwd/gate_header_legacy.sql",
         lines: [
           "-- @备注: 目标表 dwd_olist_prod.dwd_order：测试",
           "-- @引擎: hive",
@@ -1054,12 +1054,12 @@ describe("代码提交门禁（三绿门强制执行）", () => {
         issue: "VDS_GATE_HEADER_LEGACY",
       },
       {
-        file: "sql/hive/dwd/gate_header_cang.sql",
+        file: "sql/hive/olist_dwd/gate_header_cang.sql",
         lines: headerLines({ extra: "@数仓: olist" }),
         issue: "VDS_GATE_HEADER_FORBIDDEN_FIELD",
       },
       {
-        file: "sql/hive/dwd/gate_header_order.sql",
+        file: "sql/hive/olist_dwd/gate_header_order.sql",
         lines: [
           "/*",
           " * @备注: 目标表 dwd_olist_prod.dwd_order：测试",
@@ -1079,7 +1079,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
         issue: "VDS_GATE_HEADER_ORDER",
       },
       {
-        file: "sql/hive/dwd/gate_header_var.sql",
+        file: "sql/hive/olist_dwd/gate_header_var.sql",
         lines: [
           ...header({ args: "--dt ${run_date}" }),
           "-- @segment header",
@@ -1094,7 +1094,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
         issue: "VDS_GATE_HEADER_VAR_UNDECLARED",
       },
       {
-        file: "sql/spark/dwd/gate_header_engine.sql",
+        file: "sql/spark/olist_dwd/gate_header_engine.sql",
         lines: headerLines({ engine: "hive" }),
         issue: "VDS_GATE_HEADER_ENGINE_MISMATCH",
       },
@@ -1118,7 +1118,7 @@ describe("代码提交门禁（三绿门强制执行）", () => {
 
 describe("沙箱降级（未配置引擎命令）", () => {
   it("仅静态 lint 通过：verified=false，不给三绿门通过", async () => {
-    const file = "sql/hive/dwd/gate_degraded.sql"
+    const file = "sql/hive/olist_dwd/gate_degraded.sql"
     await stageNewCodeFile(file, 12)
     const saved = process.env.DATAFORGE_SANDBOX_ENGINE_CMD
     delete process.env.DATAFORGE_SANDBOX_ENGINE_CMD
@@ -1167,7 +1167,7 @@ describe("代码/文档通道物理隔离（执行层）", () => {
   })
 
   it("vds_patchLines / vds_commitVersion 拒绝代码工件，vds_patchBatch 分流校验通道", async () => {
-    const codeFile = "sql/hive/dwd/dwd_order.sql"
+    const codeFile = "sql/hive/olist_dwd/dwd_order.sql"
     const patchLines = await host.call("vds_patchLines", {
       patches: [{ blockId: `${codeFile}#C0#main`, op: "replace", lineStart: 1, lineEnd: 1, newContent: ["x"] }],
     }) as { ok: boolean; error?: { code: string } }
@@ -1219,6 +1219,6 @@ function storeStale(entityId: string, stale: boolean): void {
 function ensureAnchor(entityId: string): void {
   const store = (host as unknown as Record<string, unknown>).vds as import("../../src/core/vds/store").VdsStore
   if (store.anchors({ entityId }).length === 0) {
-    store.setAnchors("sql/hive/dwd/dwd_order.sql", [{ entityId, entityType: "Metric", artifact: "sql/hive/dwd/dwd_order.sql", blockId: `${entityId}` }])
+    store.setAnchors("sql/hive/olist_dwd/dwd_order.sql", [{ entityId, entityType: "Metric", artifact: "sql/hive/olist_dwd/dwd_order.sql", blockId: `${entityId}` }])
   }
 }

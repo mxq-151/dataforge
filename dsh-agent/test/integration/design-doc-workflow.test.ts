@@ -639,7 +639,7 @@ describe("docs-agent 定稿语料 dry-run 预检（Phase 4）", () => {
         { code: "METRIC_COMPONENT_NOT_ADDITIVE", severity: "ERROR", message: "组件列不是可加聚合，不能使用组件形式", relatedCode: "olist_m01_gmv", location: { filePath: sqlFile, statementIndex: 0, line: 10, column: 1 } },
         { code: "METRIC_PERCENT_SCALE_MISSING", severity: "ERROR", message: "unit=% 的列形式指标表达式必须显式包含 100.0 *", relatedCode: "olist_m01_gmv", location: { filePath: sqlFile, statementIndex: 0, line: 11, column: 1 } },
         { code: "CLEANING_ON_AGGREGATE_COLUMN", severity: "ERROR", message: "禁止挂在聚合/透传/改名输出列", relatedCode: cleaning.code, location: { filePath: sqlFile, statementIndex: 0, line: 5, column: 1 } },
-        { code: "QUALITY_ACCEPTANCE_MISMATCH", severity: "ERROR", message: "质检 SQL 输出别名与 2.4 验收标准不一致", relatedCode: quality.code, location: { filePath: "sql/hive/quality/q01_order_pk_unique.sql", statementIndex: 0, line: 1, column: 1 } },
+        { code: "QUALITY_ACCEPTANCE_MISMATCH", severity: "ERROR", message: "质检 SQL 输出别名与 2.4 验收标准不一致", relatedCode: quality.code, location: { filePath: "sql/hive/order_quality/q01_order_pk_unique.sql", statementIndex: 0, line: 1, column: 1 } },
         { code: "SQL_DT_FILTER_MISSING", severity: "ERROR", message: "物理表引用缺少 dt = '${dt}' 过滤", relatedCode: null, location: { filePath: sqlFile, statementIndex: 0, line: 2, column: 1 } },
         { code: "METRIC_ROUNDING_MISMATCH", severity: "WARNING", message: "ROUND 小数位 1 与 2.2 舍入精度 2 不一致", relatedCode: "olist_m01_gmv", location: { filePath: sqlFile, statementIndex: 0, line: 12, column: 1 } },
       ],

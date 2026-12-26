@@ -16,7 +16,7 @@ import { collectCorpusWorkspace, summarizeCorpusPrecheck } from "../../core/code
 import { arrayOf, defineTool, lineRange, num, objSchema, registerTools, str } from "../../sdk/define-tool"
 import type { DshContext, DshPlugin } from "../../sdk/types"
 import { sessionConfig, sessionGateway, sessionStore, workspaceForCurrentCall } from "../../runtime/session-runtime"
-import type { Engine } from "../../sdk/workspace"
+import { isQualitySqlPath, layerPrefixOfTable, normalizeLayerCode, type Engine } from "../../sdk/workspace"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { designDocModelPathForDoc } from "@dataforge/contracts/design-doc-model/path"
 import { isCodeAgent } from "../../sdk/mode"
@@ -198,6 +198,30 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           || mapping.code === args.targetTable
           || (mapping.database ? `${mapping.database}.${mapping.table}` === args.targetTable : false),
         )
+        // 库/分层一致性：路径库目录、表名层前缀、tableMappings.layer、@layer、@entity 必须一致。
+        const targetDbPrefix = args.targetTable.includes(".")
+          ? args.targetTable.slice(0, args.targetTable.lastIndexOf(".")).trim()
+          : undefined
+        if (targetMapping?.database && targetDbPrefix && targetMapping.database.toLowerCase() !== targetDbPrefix.toLowerCase()) {
+          throw new ToolFailure(
+            "E_DATABASE_MISMATCH",
+            `目标表 ${args.targetTable} 的库前缀（${targetDbPrefix}）与 tableMappings.database（${targetMapping.database}）不一致`,
+          )
+        }
+        const tablePrefixLayer = layerPrefixOfTable(bareTarget)
+        const mappingLayer = targetMapping?.layer === undefined ? undefined : normalizeLayerCode(targetMapping.layer)
+        if (targetMapping?.layer && !mappingLayer) {
+          throw new ToolFailure(
+            "E_LAYER_MISMATCH",
+            `目标表 ${bareTarget} 在 tableMappings 中声明 layer=${targetMapping.layer} 非法（只允许 ods/dim/dwd/dws/ads/dqc/tmp）`,
+          )
+        }
+        if (mappingLayer && tablePrefixLayer && mappingLayer !== tablePrefixLayer) {
+          throw new ToolFailure(
+            "E_LAYER_MISMATCH",
+            `目标表 ${bareTarget} 的表名层前缀（${tablePrefixLayer}）与 tableMappings.layer（${mappingLayer}）不一致；SQL 路径层目录、表名层前缀与 @layer 必须一致`,
+          )
+        }
         const metricCode = metric?.entityId.replace(/^metric:/i, "")
         const indicatorItem = metricCode
           ? verified?.model?.indicators?.find((item) => item.code === metricCode || item.proposedId === `metric:${metricCode}`)
@@ -211,6 +235,20 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             || id.split("/").pop() === bareTarget
             || id.split(":").pop() === bareTarget
         })
+        const targetEntityPayload = (targetEntity?.payload ?? {}) as Record<string, unknown>
+        const entityDatabase = String(targetEntityPayload["database"] ?? targetEntityPayload["rawDb"] ?? "").trim()
+        const resolvedDatabase = targetMapping?.database?.trim() || targetDbPrefix?.trim() || entityDatabase
+        if (resolvedDatabase) {
+          for (const candidate of [targetMapping?.database, targetDbPrefix, entityDatabase]) {
+            const value = String(candidate ?? "").trim()
+            if (value && value.toLowerCase() !== resolvedDatabase.toLowerCase()) {
+              throw new ToolFailure(
+                "E_DATABASE_MISMATCH",
+                `目标表 ${bareTarget} 的库名来源不一致（tableMappings.database=${targetMapping?.database ?? "-"}，目标表库前缀=${targetDbPrefix ?? "-"}，已发布表库=${entityDatabase || "-"}）`,
+              )
+            }
+          }
+        }
         const entityEngine = targetEntity ? String((targetEntity.payload ?? {})["engine"] ?? "").trim() : ""
         const mappingEngine = String(targetMapping?.engine ?? "").trim()
         if (mappingEngine && entityEngine && mappingEngine !== entityEngine) {
@@ -302,7 +340,9 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
             templateId: args.templateId,
             baseline: pack.baseline.publishVersion,
             targetTable: args.targetTable,
-            ...(targetMapping?.database ? { database: targetMapping.database } : {}),
+            ...(args.templateId.startsWith("dq-job")
+              ? (targetMapping?.database ? { database: targetMapping.database } : {})
+              : resolvedDatabase ? { database: resolvedDatabase } : {}),
             ...(targetMapping?.layer ? { layer: targetMapping.layer } : {}),
             ...(datasource ? { datasource } : {}),
             ...(derivedDeps.dependencies.length > 0 ? { dependencies: derivedDeps.dependencies } : {}),
@@ -353,7 +393,7 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
           // 既有文件：返回基线信息与增量计划，不覆盖（增量走 patchCode）
           const existingContent = fs.readFileSync(abs, "utf8")
           const artifactKind: "etl" | "quality" = args.templateId.startsWith("dq-job")
-            || /^sql\/[^/]+\/quality\//.test(skeleton.file.replaceAll("\\", "/"))
+            || isQualitySqlPath(skeleton.file)
             ? "quality"
             : "etl"
           const expectedMetricCodes = new Set<string>()

@@ -60,7 +60,7 @@ describe("docs-agent 语料预检诊断映射", () => {
         severity: "ERROR",
         message: "验收标准不一致",
         relatedCode: "q01",
-        location: { filePath: "sql/hive/quality/q01.sql", line: 1 },
+        location: { filePath: "sql/hive/order_quality/q01.sql", line: 1 },
       },
       {
         code: "SOME_FUTURE_BACKEND_CODE",

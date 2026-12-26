@@ -1,12 +1,13 @@
 /** 沙箱（02 §3.3/§10）：SQL dry-run / 样例执行 / DQ 规则样例。
  * 方言按文件所属引擎目录解析（sql/{engine}/…）；引擎 CLI 缺失时降级静态 lint
  * 并显式标注 verified=false + SB_UNAVAILABLE（02 §10 预案）。
- * 质检规则样例解析 sql/{engine}/quality/*.sql 的 -- @quality 锚点。
+ * 质检规则样例解析 sql/{engine}/{业务}_quality/*.sql 的 -- @quality 锚点。
  */
 import fs from "node:fs"
 import { spawnSync } from "node:child_process"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
 import { resolveInsideWorkspace } from "../../shared/workspace-paths"
+import { LAYERS, isQualityDirectoryName, isQualitySqlPath, layerOfDatabase, layerPrefixOfTable, normalizeLayerCode, sqlPathDirectoryOf, sqlPathInfoOf } from "../../sdk/workspace"
 
 /** 真实引擎执行命令（部署环境注入，如 spark-sql / hive / beeline 包装脚本）；未配置时降级为静态 lint。 */
 const ENGINE_CMD_ENV = "DATAFORGE_SANDBOX_ENGINE_CMD"
@@ -43,7 +44,7 @@ export interface QualityRuleAnchor {
   line: number
 }
 
-/** 解析 sql/{engine}/quality/*.sql 中的 -- @quality: <ruleCode> type=<ruleType> target=<db.table> [fields=<col,...>] [metricRef=<metricCode>] 锚点。 */
+/** 解析 sql/{engine}/{业务}_quality/*.sql 中的 -- @quality: <ruleCode> type=<ruleType> target=<db.table> [fields=<col,...>] [metricRef=<metricCode>] 锚点。 */
 export function parseQualityAnchors(content: string): QualityRuleAnchor[] {
   const lines = content.split("\n")
   const anchors: QualityRuleAnchor[] = []
@@ -286,7 +287,7 @@ function lineAtOffset(content: string, offset: number): number {
 function classifySqlLintKind(content: string, filePath?: string): SqlLintKind {
   const normalized = (filePath ?? "").replace(/\\/g, "/").toLowerCase()
   if (normalized) {
-    if (normalized.includes("/quality/")) return "quality"
+    if (isQualitySqlPath(normalized) || sqlPathDirectoryOf(normalized) === "quality") return "quality"
     if (normalized.startsWith("ddl/") || normalized.includes("/ddl/") || normalized.endsWith(".ddl.sql")) return "ddl"
     if (normalized.startsWith("functions/") || normalized.includes("/functions/") || normalized.endsWith(".function.sql")) {
       return "function"
@@ -594,6 +595,8 @@ export function staticLint(content: string, filePath?: string): SandboxIssue[] {
   let hasQualityAnchor = false
   let hasEntityAnchor = false
   let hasLayerAnchor = false
+  let layerAnchorValue: string | undefined
+  let layerAnchorLine: number | undefined
   // 多语句 ETL：允许单文件多条 INSERT OVERWRITE / INSERT INTO ... SELECT；收集写入模式与目标用于校验。
   const entityTargets = new Set<string>()
   const insertStatements: Array<{ line: number; mode: "OVERWRITE" | "INTO"; target: string }> = []
@@ -784,14 +787,14 @@ export function staticLint(content: string, filePath?: string): SandboxIssue[] {
       errors.push({
         code: "ANCHOR_UNKNOWN_KEY",
         docLine: i + 1,
-        message: "旧 @rule 锚点已废弃：质检 SQL 请下沉 sql/hive/quality/*.sql 并使用 -- @quality: <ruleCode> type=<ruleType> target=<db.table>",
+        message: "旧 @rule 锚点已废弃：质检 SQL 请下沉 sql/hive/{业务}_quality/*.sql 并使用 -- @quality: <ruleCode> type=<ruleType> target=<db.table>",
       })
     }
     if (/^\s*--\s*@segment\s+dq\b/i.test(raw)) {
       errors.push({
         code: "ANCHOR_UNKNOWN_KEY",
         docLine: i + 1,
-        message: "旧 @segment dq 已移除：质检 SQL 请下沉 sql/hive/quality/*.sql 并使用 -- @quality 锚点",
+        message: "旧 @segment dq 已移除：质检 SQL 请下沉 sql/hive/{业务}_quality/*.sql 并使用 -- @quality 锚点",
       })
     }
     if (/^\s*--\s*@metric-binding\s*:/i.test(raw)) {
@@ -808,7 +811,7 @@ export function staticLint(content: string, filePath?: string): SandboxIssue[] {
         errors.push({
           code: "ANCHOR_CONTEXT_FORBIDDEN",
           docLine: i + 1,
-          message: "@quality 仅允许出现在质检 SQL 文件头（sql/{engine}/quality/*.sql）",
+          message: "@quality 仅允许出现在质检 SQL 文件头（sql/{engine}/{业务}_quality/*.sql）",
         })
       }
       if (firstSqlLine >= 0 && i >= firstSqlLine) {
@@ -1049,7 +1052,12 @@ export function staticLint(content: string, filePath?: string): SandboxIssue[] {
       const entityToken = (entityRest.split(/[\s（(]/)[0] ?? "").replace(/[`"']/g, "").toLowerCase()
       if (entityToken) entityTargets.add(entityToken)
     }
-    if (/^\s*--\s*@layer\s*:/i.test(raw)) hasLayerAnchor = true
+    const layerAnchorMatch = /^\s*--\s*@layer\s*:\s*(.*)$/i.exec(raw)
+    if (layerAnchorMatch) {
+      hasLayerAnchor = true
+      layerAnchorValue = String(layerAnchorMatch[1] ?? "").trim().toLowerCase()
+      layerAnchorLine = i + 1
+    }
     const codePart = stripLineComment(raw)
     if (/(?:^|;)\s*(?:CREATE(?:\s+OR\s+REPLACE)?|ALTER|DROP)\s+(?:EXTERNAL\s+)?(?:TABLE|DATABASE|SCHEMA)\b/i.test(codePart)) {
       errors.push({
@@ -1106,6 +1114,124 @@ export function staticLint(content: string, filePath?: string): SandboxIssue[] {
   }
   if (hasEntityAnchor && !hasLayerAnchor) {
     errors.push({ code: "ANCHOR_REQUIRED_MISSING", message: "ETL 文件头缺少独立 -- @layer: <ods|dim|dwd|dws|ads|dqc|tmp> 锚点（@entity 尾随括号（<layer>）会被扫描器丢弃，不能替代 @layer）" })
+  }
+  if (lintKind === "quality") {
+    const dir = sqlPathDirectoryOf(filePath)
+    if (dir !== undefined && !isQualityDirectoryName(dir)) {
+      errors.push({
+        code: "SQL_PATH_MISMATCH",
+        message: `SQL_PATH_MISMATCH: 质检 SQL 路径必须为 sql/{engine}/{业务}_quality/<ruleCode>.sql（当前库目录：${dir}）`,
+      })
+    }
+  }
+  // 分层一致性：路径 {layer} 目录、表名层前缀（文件名/@entity 表名）、@layer 锚点必须一致。
+  if (layerAnchorValue !== undefined && !normalizeLayerCode(layerAnchorValue)) {
+    errors.push({
+      code: "ANCHOR_FORMAT_INVALID",
+      docLine: layerAnchorLine,
+      message: `@layer 非法（只允许 ${LAYERS.join("/")}）: ${layerAnchorValue}`,
+    })
+  }
+  if (lintKind === "etl" && hasEntityAnchor) {
+    const pathInfo = sqlPathInfoOf(filePath)
+    const pathLayer = pathInfo?.dbLayer
+    const declaredLayer = normalizeLayerCode(layerAnchorValue)
+    const entityRefs = [...entityTargets].map((entity) => {
+      const lastDot = entity.lastIndexOf(".")
+      const db = lastDot > 0 ? entity.slice(0, lastDot) : undefined
+      const table = lastDot > 0 ? entity.slice(lastDot + 1) : entity
+      return { entity, db, table, layer: layerPrefixOfTable(table) }
+    })
+    if (pathInfo) {
+      if (normalizeLayerCode(pathInfo.database)) {
+        errors.push({
+          code: "SQL_PATH_MISMATCH",
+          message: `SQL_PATH_MISMATCH: SQL 路径库目录不能使用层编码（${pathInfo.database}），必须为真实数据库名（路径必须为 sql/{engine}/{db}/<target_table>.sql）`,
+        })
+      }
+      for (const item of entityRefs) {
+        if (item.db && item.db !== pathInfo.database) {
+          errors.push({
+            code: "SQL_PATH_MISMATCH",
+            message: `SQL_PATH_MISMATCH: SQL 路径库目录（${pathInfo.database}）与 @entity 数据库（${item.db}）不一致（路径必须为 sql/{engine}/{db}/<target_table>.sql）`,
+          })
+        }
+      }
+    }
+    if (pathLayer && declaredLayer && declaredLayer !== pathLayer) {
+      errors.push({
+        code: "SQL_LAYER_MISMATCH",
+        docLine: layerAnchorLine,
+        message: `SQL_LAYER_MISMATCH: @layer=${declaredLayer} 与 SQL 路径分层（${pathLayer}）不一致`,
+      })
+    }
+    if (pathLayer) {
+      for (const item of entityRefs) {
+        if (item.layer && item.layer !== pathLayer) {
+          errors.push({
+            code: "SQL_LAYER_MISMATCH",
+            message: `SQL_LAYER_MISMATCH: @entity 表名 ${item.entity} 的层前缀（${item.layer}）与 SQL 路径分层（${pathLayer}）不一致`,
+          })
+        }
+      }
+    }
+    const fileStem = (filePath ?? "").replaceAll("\\", "/").split("/").pop()?.replace(/\.sql$/i, "") ?? ""
+    const fileLayer = layerPrefixOfTable(fileStem)
+    if (declaredLayer) {
+      for (const item of entityRefs) {
+        if (item.layer && item.layer !== declaredLayer) {
+          errors.push({
+            code: "SQL_LAYER_MISMATCH",
+            message: `SQL_LAYER_MISMATCH: @entity 表名 ${item.entity} 的层前缀（${item.layer}）与 @layer=${declaredLayer} 不一致`,
+          })
+        }
+      }
+      if (fileLayer && fileLayer !== declaredLayer) {
+        errors.push({
+          code: "SQL_LAYER_MISMATCH",
+          message: `SQL_LAYER_MISMATCH: SQL 文件名 ${fileStem}.sql 的层前缀（${fileLayer}）与 @layer=${declaredLayer} 不一致`,
+        })
+      }
+      if (pathLayer && fileLayer && fileLayer !== pathLayer) {
+        errors.push({
+          code: "SQL_LAYER_MISMATCH",
+          message: `SQL_LAYER_MISMATCH: SQL 文件名 ${fileStem}.sql 的层前缀（${fileLayer}）与 SQL 路径分层（${pathLayer}）不一致`,
+        })
+      }
+    } else if (pathLayer) {
+      if (fileLayer && fileLayer !== pathLayer) {
+        errors.push({
+          code: "SQL_LAYER_MISMATCH",
+          message: `SQL_LAYER_MISMATCH: SQL 文件名 ${fileStem}.sql 的层前缀（${fileLayer}）与 SQL 路径分层（${pathLayer}）不一致`,
+        })
+      }
+    }
+    // 库目录分层（olist_dwd → dwd）与 @layer / 表名层前缀的一致性
+    if (pathInfo?.database) {
+      const dbLayer = layerOfDatabase(pathInfo.database)
+      if (dbLayer) {
+        if (declaredLayer && dbLayer !== declaredLayer) {
+          errors.push({
+            code: "SQL_LAYER_MISMATCH",
+            message: `SQL_LAYER_MISMATCH: SQL 路径库分层（${dbLayer}，库目录 ${pathInfo.database}）与 @layer=${declaredLayer} 不一致`,
+          })
+        }
+        for (const item of entityRefs) {
+          if (item.layer && item.layer !== dbLayer) {
+            errors.push({
+              code: "SQL_LAYER_MISMATCH",
+              message: `SQL_LAYER_MISMATCH: @entity 表名 ${item.entity} 的层前缀（${item.layer}）与 SQL 路径库分层（${dbLayer}）不一致`,
+            })
+          }
+        }
+        if (fileLayer && fileLayer !== dbLayer) {
+          errors.push({
+            code: "SQL_LAYER_MISMATCH",
+            message: `SQL_LAYER_MISMATCH: SQL 文件名 ${fileStem}.sql 的层前缀（${fileLayer}）与 SQL 路径库分层（${dbLayer}）不一致`,
+          })
+        }
+      }
+    }
   }
   // 多语句 ETL 写模式校验（对齐后端）：INSERT OVERWRITE→OVERWRITE，INSERT INTO→APPEND；
   // 同目标多 APPEND 允许；多条 OVERWRITE 或 OVERWRITE/APPEND 混用报 DEPENDENCY_MULTIPLE_PRODUCERS；
@@ -1456,7 +1582,7 @@ export interface RunDqRuleOptions {
   expectedViolations?: number
 }
 
-/** sandbox_runDqRule：解析 sql/{engine}/quality/*.sql 的 @quality 锚点；fixture 可用时做确定性规则评估。
+/** sandbox_runDqRule：解析 sql/{engine}/{业务}_quality/*.sql 的 @quality 锚点；fixture 可用时做确定性规则评估。
  * 不支持的 ruleType 或缺 fixture 时 verified=false；提供 expectedViolations 且断言通过才 verified=true。 */
 export function runDqRule(root: string, dqFile: string, ruleId: string, fixtureId?: string, options?: RunDqRuleOptions): SandboxResult {
   const content = readSandboxFile(root, dqFile)
@@ -1469,7 +1595,7 @@ export function runDqRule(root: string, dqFile: string, ruleId: string, fixtureI
       ok: false,
       verified: false,
       warning: legacy
-        ? `未找到 @quality 锚点 ${ruleId}（检测到旧 @rule 锚点，请迁移到 sql/hive/quality/*.sql 并改写为 -- @quality: <ruleCode> type=<ruleType>）`
+        ? `未找到 @quality 锚点 ${ruleId}（检测到旧 @rule 锚点，请迁移到 sql/hive/{业务}_quality/*.sql 并改写为 -- @quality: <ruleCode> type=<ruleType>）`
         : `DQ 规则 @quality 锚点未找到: ${ruleId}`,
       errors: [],
     }

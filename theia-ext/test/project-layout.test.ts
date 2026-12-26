@@ -33,6 +33,14 @@ describe('目录结构与分层识别', () => {
     assert.deepEqual(detectLayer('spark-app\\src\\main\\java\\com\\dataforge\\DIM\\job\\DimJob.java'), { layer: 'dim', index: 6 });
   });
 
+  test('新规范 sql/<engine>/<db>/<target_table>.sql 从库目录推导分层', () => {
+    assert.deepEqual(detectLayer('sql/hive/olist_dwd/dwd_order_d.sql'), { layer: 'dwd', index: 2 });
+    assert.deepEqual(detectLayer('sql/doris/olist_dws/dws_trade_d.sql'), { layer: 'dws', index: 2 });
+    // 库目录无分层后缀时按文件名层前缀兜底
+    assert.deepEqual(detectLayer('sql/hive/olist_core/dwd_order_d.sql'), { layer: 'dwd', index: 3 });
+    assert.equal(classifyCodePath('sql/hive/olist_dwd/dwd_order_d.sql').submittable, true);
+  });
+
   test('分层拼写错误被拒绝（ad / adss / dimm）', () => {
     assert.equal(classifyCodePath('sqls/ad/x.sql').submittable, false);
     assert.equal(classifyCodePath('sqls/ad/x.sql').reason, GATE_REASON.noLayer);

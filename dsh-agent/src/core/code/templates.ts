@@ -2,9 +2,10 @@
  * 模板键 = {作业类型}-{引擎}-[{语言}]；产物协议遵循 v3 纯 SQL 指标定义规范：
  * ETL SQL 使用 -- @publish / -- @entity / -- @layer / -- @note 头与 -- @cleaning / -- @metric /
  * -- @metric-time / -- @metric-drillable / -- @metric-use 锚点；质检 SQL 落
- * sql/{engine}/quality/<name>.sql 并使用 -- @publish / -- @quality 锚点（target=库.表）。
+ * sql/{engine}/{业务}_quality/<name>.sql 并使用 -- @publish / -- @quality 锚点（target=库.表）。
  */
-import type { Engine, Layer } from "../../sdk/workspace"
+import { LAYERS, layerOfDatabase, layerPrefixOfTable, normalizeLayerCode, type Engine, type Layer } from "../../sdk/workspace"
+import { ToolFailure } from "../../shared/errors"
 
 export interface CleaningSkeletonInput {
   entityId: string
@@ -43,7 +44,7 @@ export interface SkeletonInput {
   baseline: number
   /** 目标表（layer_domain_table 约定）。 */
   targetTable: string
-  /** 目标表真实数据库名（design.tableMappings.database；缺省取 targetTable）。 */
+  /** 目标表真实数据库名（design.tableMappings.database；缺省取 targetTable 库前缀或已发布表 rawDb）。 */
   database?: string
   /** 目标表层码（design.tableMappings.layer；缺省按表名前缀推导）。 */
   layer?: string
@@ -81,12 +82,12 @@ export interface Skeleton {
   templateId: string
 }
 
-const LAYER_BY_PREFIX: Record<string, Layer> = { ods: "ods", dwd: "dwd", dws: "dws", ads: "ads", dim: "dim" }
+const LAYER_BY_PREFIX: Record<string, Layer> = { ods: "ods", dwd: "dwd", dws: "dws", ads: "ads", dim: "dim", dqc: "dqc", tmp: "tmp" }
 
 function parseTable(tableId: string): { layer: Layer; domain: string } {
   const bare = tableId.includes(".") ? tableId.slice(tableId.lastIndexOf(".") + 1) : tableId
-  const [layer, domain] = bare.split("_")
-  return { layer: LAYER_BY_PREFIX[layer ?? ""] ?? "dwd", domain: domain ?? "app" }
+  const [prefix, domain] = bare.split("_")
+  return { layer: LAYER_BY_PREFIX[prefix ?? ""] ?? "dwd", domain: domain ?? "app" }
 }
 
 function safeTableName(tableId: string): string {
@@ -108,7 +109,7 @@ export function jvmEntryClassName(tableId: string): string {
 }
 
 /** 引擎 × 语言 → 注释前缀与落位文件。 */
-function resolveFile(templateId: string, engine: Engine, tableId: string, layerOverride?: Layer): string {
+function resolveFile(templateId: string, engine: Engine, tableId: string, layerOverride?: Layer, database?: string, qualityRuleCode?: string): string {
   const parsed = parseTable(tableId)
   const layer = layerOverride ?? parsed.layer
   const domain = parsed.domain
@@ -120,13 +121,17 @@ function resolveFile(templateId: string, engine: Engine, tableId: string, layerO
   if (templateId.includes("flink-python")) return `flink-app/src/main/python/com/dataforge/${layer}/${domain}_${purpose}.py`
   if (templateId.includes("flink-java")) return `flink-app/src/main/java/com/dataforge/${layer}/${domain}/job/${entryClass}.java`
   if (templateId.includes("flink-scala")) return `flink-app/src/main/scala/com/dataforge/${layer}/${domain}/job/${entryClass}.scala`
-  // 质检 SQL 统一下沉 sql/{engine}/quality/*.sql，不再落 sql/{engine}/dqc/...
-  if (templateId.startsWith("dq-job")) return `sql/${engine}/quality/${safeTableName(tableId)}.sql`
-  // 一个目标表对应一个独立作业文件；不能只按“层_域_用途”命名，
-  // 否则同一订单域的 detail/review/delivery 会错误复用同一个 SQL 文件。
+  // 质检 SQL 统一下沉 sql/{engine}/{业务}_quality/<ruleCode>.sql（业务取目标表命名中的业务域，如 dwd_olist_* → olist_quality）。
+  if (templateId.startsWith("dq-job")) {
+    const business = (domain.replace(/[^A-Za-z0-9_-]/g, "") || "default").toLowerCase()
+    const ruleFileName = qualityRuleCode ? safeTableName(qualityRuleCode) : safeTableName(tableId)
+    return `sql/${engine}/${business}_quality/${ruleFileName}.sql`
+  }
+  // 新规范：ETL SQL 落 sql/{engine}/{db}/<目标表>.sql，一目标表一文件。
+  // 不能只按“层_域_用途”命名，否则同一订单域的 detail/review/delivery 会错误复用同一个 SQL 文件。
   const safeTable = safeTableName(tableId)
-  if (safeTable.startsWith(`${layer}_`)) return `sql/${engine}/${layer}/${safeTable}.sql`
-  return `sql/${engine}/${layer}/${layer}_${domain}_${purpose}.sql`
+  if (safeTable.startsWith(`${layer}_`)) return `sql/${engine}/${database}/${safeTable}.sql`
+  return `sql/${engine}/${database}/${layer}_${domain}_${purpose}.sql`
 }
 
 function capitalize(s: string): string {
@@ -424,9 +429,48 @@ export function renderSkeleton(input: SkeletonInput, engine: Engine): Skeleton {
   const templateId = input.templateId
   const isDq = templateId.startsWith("dq-job")
   const parsedTable = parseTable(input.targetTable)
-  const targetLayer = input.layer ?? parsedTable.layer
+  const declaredLayer = input.layer === undefined ? undefined : normalizeLayerCode(input.layer)
+  if (input.layer !== undefined && !declaredLayer) {
+    throw new ToolFailure("E_LAYER_MISMATCH", `目标表 ${input.targetTable} 的 layer=${input.layer} 非法（只允许 ${LAYERS.join("/")}）`)
+  }
+  const tablePrefixLayer = layerPrefixOfTable(input.targetTable)
+  if (!isDq && declaredLayer && tablePrefixLayer && declaredLayer !== tablePrefixLayer) {
+    throw new ToolFailure(
+      "E_LAYER_MISMATCH",
+      `目标表 ${input.targetTable} 的表名层前缀（${tablePrefixLayer}）与映射层 layer=${declaredLayer} 不一致；SQL 路径层目录、表名层前缀与 @layer 必须一致`,
+    )
+  }
+  const targetLayer = declaredLayer ?? parsedTable.layer
+  const targetTableDatabase = input.targetTable.includes(".")
+    ? input.targetTable.slice(0, input.targetTable.lastIndexOf(".")).trim()
+    : undefined
+  const declaredDatabase = input.database?.trim()
+  if (declaredDatabase && targetTableDatabase && declaredDatabase.toLowerCase() !== targetTableDatabase.toLowerCase()) {
+    throw new ToolFailure(
+      "E_DATABASE_MISMATCH",
+      `目标表 ${input.targetTable} 的库前缀（${targetTableDatabase}）与 database=${declaredDatabase} 不一致`,
+    )
+  }
+  const resolvedDatabase = declaredDatabase || targetTableDatabase
+  if (resolvedDatabase && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(resolvedDatabase)) {
+    throw new ToolFailure("E_DATABASE_INVALID", `数据库名非法（只允许 [A-Za-z_][A-Za-z0-9_]*）: ${resolvedDatabase}`)
+  }
+  const resolvedDatabaseLayer = layerOfDatabase(resolvedDatabase)
+  if (resolvedDatabaseLayer && resolvedDatabaseLayer !== targetLayer) {
+    throw new ToolFailure(
+      "E_LAYER_MISMATCH",
+      `目标表 ${input.targetTable} 的库分层（${resolvedDatabaseLayer}，database=${resolvedDatabase}）与映射层 layer=${targetLayer} 不一致`,
+    )
+  }
+  const needsSqlDatabase = !isDq && !/(?:java|scala|python)$/i.test(templateId)
+  if (needsSqlDatabase && !resolvedDatabase) {
+    throw new ToolFailure("E_DATABASE_REQUIRED", `SQL 任务 ${input.targetTable} 缺少真实库名：请提供 tableMappings.database`)
+  }
   const domain = parsedTable.domain
-  const file = resolveFile(templateId, engine, input.targetTable, targetLayer as Layer)
+  const qualityRuleCode = isDq
+    ? (input.qualityRules?.[0]?.ruleCode ?? input.qualityRules?.[0]?.entityId.replace(/^quality:/i, ""))
+    : undefined
+  const file = resolveFile(templateId, engine, input.targetTable, targetLayer as Layer, resolvedDatabase, qualityRuleCode)
   const language: "sql" | "java" | "scala" | "python" = file.endsWith(".py")
     ? "python"
     : file.endsWith(".java")
@@ -452,7 +496,7 @@ export function renderSkeleton(input: SkeletonInput, engine: Engine): Skeleton {
     `${comment} @publish: ${input.baseline}`,
   ]
   if (isDq) {
-    lines.push(`${comment} @note: 质检 SQL 落 sql/${engine}/quality/<ruleCode>.sql；规则元数据（ruleType/target/metricRef/验收标准/严重级别/处置）以设计文档 2.4 为准`)
+    lines.push(`${comment} @note: 质检 SQL 落 sql/${engine}/{业务}_quality/<ruleCode>.sql；规则元数据（ruleType/target/metricRef/验收标准/严重级别/处置）以设计文档 2.4 为准`)
   } else {
     lines.push(
       `${comment} @entity: ${qualifiedTarget}`,

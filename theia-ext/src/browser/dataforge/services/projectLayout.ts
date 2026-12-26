@@ -56,27 +56,45 @@ export interface LayerHit {
   index: number;
 }
 
+/** 质检 SQL 目录：{业务}_quality（如 olist_quality）；旧式 quality 目录不再兼容。 */
+export function isQualityDirectory(segment: string | undefined): boolean {
+  const normalized = String(segment ?? '').toLowerCase();
+  return /^[a-z0-9][a-z0-9_-]*_quality$/.test(normalized);
+}
+
 /**
  * 从路径中识别数仓分层目录。
  * - 只看目录段，文件名里带 ods 不算；
  * - 支持嵌套更深（sqls/ods/daily/x.sql、spark-app/src/main/java/com/dataforge/ods/job/X.java）；
- * - `sql/{engine}/quality/{table}.sql` 无分层目录段，按目标表名前缀 `<layer>_` 推导；
+ * - `sql/{engine}/{业务}_quality/{table}.sql` 无分层目录段，按目标表名前缀 `<layer>_` 推导；
  * - 大小写不敏感，反斜杠路径先规范化。
  */
 export function detectLayer(relativePath: string): LayerHit | undefined {
   const segments = pathSegments(relativePath);
   const area = areaOf(relativePath);
-  const start = area ? 1 : 0;
-  for (let i = start; i < segments.length - 1; i++) {
-    if (isLayer(segments[i])) {
-      return { layer: segments[i].toLowerCase() as WarehouseLayer, index: i };
+  if (area === 'sql') {
+    if (segments.length < 4) return undefined;
+    const dir = (segments[2] ?? '').toLowerCase();
+    if (!dir || isLayer(dir) || dir === 'quality') return undefined; // 旧式 layer/quality 目录不再兼容
+    if (!isQualityDirectory(dir)) {
+      // 新规范 sql/<engine>/<db>/<target_table>.sql：从库目录分层（olist_dwd → dwd）推导
+      const tokens = dir.split(/[_-]+/).filter(Boolean);
+      for (const token of [tokens[tokens.length - 1], tokens[0]]) {
+        if (isLayer(token)) return { layer: token, index: 2 };
+      }
     }
-  }
-  if (area === 'sql' && segments.length >= 4 && (segments[2] ?? '').toLowerCase() === 'quality') {
+    // 库目录无分层后缀（或 {业务}_quality 目录）时按文件名层前缀推导
     const fileName = segments[segments.length - 1] ?? '';
     const match = /^(ods|dwd|dws|dim|ads)_/i.exec(fileName);
     if (match) {
       return { layer: match[1]!.toLowerCase() as WarehouseLayer, index: segments.length - 1 };
+    }
+    return undefined;
+  }
+  const start = area ? 1 : 0;
+  for (let i = start; i < segments.length - 1; i++) {
+    if (isLayer(segments[i])) {
+      return { layer: segments[i].toLowerCase() as WarehouseLayer, index: i };
     }
   }
   return undefined;
@@ -142,7 +160,7 @@ export function classifyCodePath(relativePath: string): GateDecision {
   const hit = detectLayer(relativePath);
   if (!hit) {
     const segments = pathSegments(relativePath);
-    const isQualitySql = area === 'sql' && segments.length >= 4 && (segments[2] ?? '').toLowerCase() === 'quality';
+    const isQualitySql = area === 'sql' && segments.length >= 4 && isQualityDirectory(segments[2]);
     return { submittable: false, area, reason: isQualitySql ? GATE_REASON.qualityNoLayer : GATE_REASON.noLayer };
   }
   return { submittable: true, area, layer: hit.layer };

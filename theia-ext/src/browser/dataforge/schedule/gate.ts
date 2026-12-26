@@ -5,8 +5,9 @@
  * 不可提交时 taskType 为 undefined，reason 必须是具体原因，界面逐项展示。
  */
 import { ScheduleFile } from './task-node';
-import { PACKAGE_RULE_HINT, classifyCodePath, isValidDataForgePackage, layerOfPackage, packageOfSource, pathSegments } from '../services/projectLayout';
+import { PACKAGE_RULE_HINT, classifyCodePath, isQualityDirectory, isValidDataForgePackage, layerOfPackage, packageOfSource, pathSegments } from '../services/projectLayout';
 import { parseFileHeader } from '../utils/fileHeader';
+import { parseTableName, TABLE_LAYERS } from '../utils/tableConvention';
 
 const HEADER_ENGINES = new Set(['hive', 'spark', 'flink', 'doris', 'starrocks', 'clickhouse', 'mysql', 'pg']);
 
@@ -35,6 +36,37 @@ function expectedPackageOfSourcePath(relativePath: string): string {
   );
   if (srcIndex < 0) return '';
   return segments.slice(srcIndex + 3, -1).join('.').toLowerCase();
+}
+
+/** sql/{engine}/{业务}_quality/*.sql 质检 SQL 无分层目录与 @layer 锚点，按文件名前缀推导分层，不参与 ETL 分层一致性校验。 */
+function isQualitySqlPath(relativePath: string): boolean {
+  const segments = pathSegments(relativePath);
+  return (segments[0] ?? '').toLowerCase() === 'sql' && isQualityDirectory(segments[2]);
+}
+
+/** sql/{engine}/{db}/<target_table>.sql 的库目录（质检目录除外）。 */
+function sqlPathDatabaseOf(relativePath: string): string | undefined {
+  const segments = pathSegments(relativePath);
+  if ((segments[0] ?? '').toLowerCase() !== 'sql' || segments.length < 4) return undefined;
+  const dir = (segments[2] ?? '').toLowerCase();
+  if (!dir || isQualityDirectory(dir)) return undefined;
+  return dir;
+}
+
+/** 从 SQL VDS 锚点解析 @layer、@entity 表名层前缀与 @entity 数据库。 */
+function sqlLayerAnchorsOf(code: string): { layer?: string; entityLayer?: string; entityDb?: string } {
+  const layerMatch = /^\s*--\s*@layer\s*:\s*([^\s]+)/mi.exec(code);
+  const entityMatch = /^\s*--\s*@entity\s*:\s*([^\s（(]+)/mi.exec(code);
+  const layer = layerMatch ? layerMatch[1]!.trim().toLowerCase() : undefined;
+  const entityToken = entityMatch ? entityMatch[1]!.replace(/[`"']/g, '').toLowerCase() : undefined;
+  const entityLayer = entityToken ? parseTableName(entityToken).layerCode ?? undefined : undefined;
+  const dot = entityToken?.lastIndexOf('.') ?? -1;
+  const entityDb = dot > 0 ? entityToken!.slice(0, dot) : undefined;
+  return {
+    ...(layer ? { layer } : {}),
+    ...(entityLayer ? { entityLayer } : {}),
+    ...(entityDb ? { entityDb } : {})
+  };
 }
 
 export interface GateInput {
@@ -106,6 +138,36 @@ export function classifyScheduleFile(input: GateInput): ScheduleFile {
       if (expected && engine !== expected) {
         return { ...base, reason: `代码头 @引擎=${engine} 与落位目录/工程（期望 ${expected}）不一致` };
       }
+    }
+  }
+
+  // SQL 库/分层一致性：路径库目录与 @entity 数据库一致；库分层、表名层前缀与 @layer 一致。
+  if (input.code !== undefined && input.ext === 'sql' && (gate.area === 'sql' || gate.area === 'sqls') && !isQualitySqlPath(input.relativePath)) {
+    const { layer, entityLayer, entityDb } = sqlLayerAnchorsOf(input.code);
+    const pathDb = sqlPathDatabaseOf(input.relativePath);
+    if (pathDb && TABLE_LAYERS.has(pathDb)) {
+      return { ...base, reason: `SQL 路径库目录不能使用层编码（${pathDb}），必须为真实数据库名（sql/{engine}/{db}/<target_table>.sql）` };
+    }
+    if (pathDb && entityDb && pathDb !== entityDb) {
+      return { ...base, reason: `SQL 路径库目录（${pathDb}）与 @entity 数据库（${entityDb}）不一致` };
+    }
+    const pathLayer = gate.layer;
+    if (layer && !TABLE_LAYERS.has(layer)) {
+      return { ...base, reason: `@layer=${layer} 非法（只允许 ods/dim/dwd/dws/ads/dqc/tmp）` };
+    }
+    if (pathLayer && layer && layer !== pathLayer) {
+      return { ...base, reason: `@layer（${layer}）与路径分层（${pathLayer}）不一致` };
+    }
+    if (pathLayer && entityLayer && entityLayer !== pathLayer) {
+      return { ...base, reason: `@entity 表名层前缀（${entityLayer}）与路径分层（${pathLayer}）不一致` };
+    }
+    if (layer && entityLayer && layer !== entityLayer) {
+      return { ...base, reason: `@layer（${layer}）与 @entity 表名层前缀（${entityLayer}）不一致` };
+    }
+    const fileName = input.name.replace(/\.sql$/i, '').toLowerCase();
+    const fileLayer = parseTableName(fileName).layerCode ?? undefined;
+    if (pathLayer && fileLayer && fileLayer !== pathLayer) {
+      return { ...base, reason: `文件名层前缀（${fileLayer}）与路径分层（${pathLayer}）不一致` };
     }
   }
 

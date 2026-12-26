@@ -1,6 +1,7 @@
-/** docs 目标表 DDL 落盘前确定性规范校验（单表/锚点/文件名/引擎约束/跨文件去重）。
+/** docs 目标表 DDL 落盘前确定性规范校验（路径/单表/锚点/文件名/引擎约束/跨文件去重）。
  *
  * 规则对齐后端语料解析器（DesignDocContractParser / DDL 扫描）：
+ * - 路径固定为 ddl/{engine}/{db}/<表名>.sql，db 目录必须与 @entity/CREATE TABLE 库名一致；
  * - 一文件只允许一条 CREATE TABLE；
  * - 文件头必须有 `-- @entity: <db>.<table>` 与 `-- @layer: <layer>`；
  * - @entity 必须是 db.table，DDL 文件名必须与表名一致；
@@ -14,6 +15,26 @@ export const TARGET_DDL_ENGINES = ["hive", "doris", "starrocks", "clickhouse", "
 export type TargetDdlEngine = (typeof TARGET_DDL_ENGINES)[number]
 
 export const TARGET_DDL_ENGINE_ALIASES: Record<string, string> = { postgresql: "pg", postgres: "pg" }
+
+const TARGET_DDL_PATH = /^ddl\/([A-Za-z0-9_-]+)\/([A-Za-z_][A-Za-z0-9_]*)\/([A-Za-z0-9_.-]+)\.sql$/i
+
+export interface TargetDdlPathInfo {
+  engineSegment: string
+  db: string
+  tableFile: string
+}
+
+/** 解析目标表 DDL 路径 ddl/{engine}/{db}/<表名>.sql；不符合目录规范返回 undefined。 */
+export function parseTargetDdlPath(file: string): TargetDdlPathInfo | undefined {
+  const normalized = String(file ?? "").replaceAll("\\", "/").replace(/^\.\//, "")
+  const match = TARGET_DDL_PATH.exec(normalized)
+  if (!match) return undefined
+  return {
+    engineSegment: match[1]!,
+    db: match[2]!.toLowerCase(),
+    tableFile: match[3]!,
+  }
+}
 
 const ALLOWED_LAYERS = new Set(["ods", "dim", "dwd", "dws", "ads", "dqc", "tmp"])
 
@@ -170,9 +191,18 @@ function engineStructureMissing(engine: TargetDdlEngine, ddl: string): string[] 
 
 /** 目标表 DDL 规范校验：返回全部问题（空数组表示通过）。 */
 export function validateTargetDdl(input: ValidateTargetDdlInput): DdlSpecIssue[] {
-  const { file, engine, content } = input
+  const { engine, content } = input
+  const file = String(input.file ?? "").replaceAll("\\", "/").replace(/^\.\//, "")
   const issues: DdlSpecIssue[] = []
   if (!content.trim()) return [{ code: "SQL_SYNTAX_ERROR", message: "DDL 内容为空" }]
+
+  const pathInfo = parseTargetDdlPath(file)
+  if (!pathInfo) {
+    issues.push({
+      code: "DDL_PATH_INVALID",
+      message: "DDL 路径必须为 ddl/<engine>/<库名>/<表名>.sql（库名目录与 @entity/CREATE TABLE 库名一致）",
+    })
+  }
 
   const masked = maskSqlComments(content)
   const createMatches = [...masked.matchAll(ANY_CREATE)]
@@ -233,17 +263,31 @@ export function validateTargetDdl(input: ValidateTargetDdlInput): DdlSpecIssue[]
   }
   const db = String(qualified[1] ?? "").toLowerCase()
   const table = String(qualified[2] ?? "").toLowerCase()
-  const baseName = path.basename(file.replaceAll("\\", "/")).replace(/\.sql$/i, "")
+  const baseName = path.basename(file).replace(/\.sql$/i, "")
   if (table && baseName.toLowerCase() !== table) {
     issues.push({
       code: "DDL_ENTITY_MISMATCH",
       message: `DDL 文件名 ${baseName} 与表名 ${table} 不一致（一表一文件，文件名必须等于表名）`,
     })
   }
+  if (pathInfo && db && pathInfo.db !== db) {
+    issues.push({
+      code: "DDL_ENTITY_MISMATCH",
+      message: `DDL 所在库目录 ${pathInfo.db} 与建表语句数据库 ${db} 不一致（路径必须为 ddl/<engine>/<库名>/<表名>.sql）`,
+    })
+  }
   if (entityDb && entityTable && (entityDb !== db || entityTable !== table)) {
     issues.push({
       code: "DDL_ENTITY_MISMATCH",
       message: `@entity ${entityDb}.${entityTable} 与建表语句 ${db}.${table} 不一致`,
+    })
+  }
+  const tablePrefixLayer = table.split("_")[0] ?? ""
+  if (layer && ALLOWED_LAYERS.has(tablePrefixLayer) && layer.value.toLowerCase() !== tablePrefixLayer) {
+    issues.push({
+      code: "DDL_ENTITY_MISMATCH",
+      message: `DDL 表名 ${table} 的层前缀（${tablePrefixLayer}）与 @layer=${layer.value} 不一致`,
+      line: layer.line,
     })
   }
 
@@ -260,7 +304,7 @@ export function validateTargetDdl(input: ValidateTargetDdlInput): DdlSpecIssue[]
   // 跨文件重复建表检测（同库同名表只允许一个 DDL 文件）
   if (db && table) {
     const target = `${db}.${table}`
-    const current = file.replaceAll("\\", "/").replace(/^\.\//, "")
+    const current = file
     for (const other of input.otherFiles ?? []) {
       const otherPath = other.file.replaceAll("\\", "/").replace(/^\.\//, "")
       if (otherPath === current) continue

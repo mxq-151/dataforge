@@ -97,8 +97,8 @@ describe("analyzer", () => {
 describe("编排接缝", () => {
   it("影响分析 → 任务包入队 → 队列消费", async () => {
     // 建立代码侧锚定（模拟 code run 曾实现 metric_gmv）
-    const file = "sql/hive/dwd/dwd_order_etl.sql"
-    fs.mkdirSync(path.join(root, "sql/hive/dwd"), { recursive: true })
+    const file = "sql/hive/olist_dwd/dwd_order_etl.sql"
+    fs.mkdirSync(path.join(root, "sql/hive/olist_dwd"), { recursive: true })
     fs.writeFileSync(path.join(root, file), "-- @segment header\n-- @publish: 12\n-- @entity: metric_gmv\n\n-- @segment main\nSELECT 1;\n", "utf8")
     const store = (host as unknown as Record<string, unknown>).vds as import("../../src/core/vds/store").VdsStore
     store.ensureVersioned(file)

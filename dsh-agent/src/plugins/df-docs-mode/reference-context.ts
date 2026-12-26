@@ -114,7 +114,7 @@ export function scanDdl(root: string): {
       const createRe = /CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\.[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?/gi
       const matches = [...text.matchAll(createRe)]
       if (matches.length > 0) {
-        // 支持单文件多表 DDL（ddl/<engine>/<域>_<层>.sql 与 olist_ods.sql）。
+        // 兼容旧式单文件多表 DDL（如 ddl/<engine>/<域>_<层>.sql 与 olist_ods.sql）；新规范为一表一文件 ddl/<engine>/<库名>/<表名>.sql。
         for (let index = 0; index < matches.length; index += 1) {
           const match = matches[index]!
           const start = match.index ?? 0

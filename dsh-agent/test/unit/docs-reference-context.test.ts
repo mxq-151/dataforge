@@ -62,13 +62,13 @@ TBLPROPERTIES (
     expect(ddlConstraints("hive", "CREATE TABLE t (\n  id STRING\n)")).toEqual({})
   })
 
-  it("scanDdl 扫描 ddl/sql 产物并保留表字段与引擎约束", () => {
+  it("scanDdl 扫描 ddl/{engine}/{db}/ 与 sql 产物并保留表字段、库名与引擎约束", () => {
     const root = tempRoot()
-    const ddlDir = path.join(root, "ddl", "hive", "dwd")
+    const ddlDir = path.join(root, "ddl", "hive", "olist_dwd")
     const sqlDir = path.join(root, "sql", "mysql", "ods")
     fs.mkdirSync(ddlDir, { recursive: true })
     fs.mkdirSync(sqlDir, { recursive: true })
-    fs.writeFileSync(path.join(ddlDir, "dwd_order_d.ddl.sql"), `CREATE TABLE dwd_order_d (
+    fs.writeFileSync(path.join(ddlDir, "dwd_order_d.sql"), `CREATE TABLE olist_dwd.dwd_order_d (
   order_id STRING
 )
 TBLPROPERTIES (
@@ -88,6 +88,7 @@ TBLPROPERTIES (
       dwd_order_d: ["order_id"],
       ods_customer: ["customer_id"],
     })
+    expect(artifacts.tableDatabases.dwd_order_d).toBe("olist_dwd")
     expect(artifacts.tableDdlProperties.dwd_order_d).toMatchObject({
       primaryKey: "order_id",
       tableType: "fact",
@@ -142,13 +143,14 @@ TBLPROPERTIES (
     })
   })
 
-  it("scanDdl 支持多引擎目标表 DDL（doris / clickhouse / mysql / pg）", () => {
+  it("scanDdl 支持多引擎目标表 DDL（ddl/{engine}/{db}/：doris / clickhouse / mysql / pg）", () => {
     const root = tempRoot()
-    fs.mkdirSync(path.join(root, "ddl", "doris"), { recursive: true })
-    fs.mkdirSync(path.join(root, "ddl", "clickhouse"), { recursive: true })
-    fs.mkdirSync(path.join(root, "ddl", "mysql"), { recursive: true })
-    fs.mkdirSync(path.join(root, "ddl", "pg"), { recursive: true })
-    fs.writeFileSync(path.join(root, "ddl", "doris", "olist_dwd.sql"), `CREATE TABLE IF NOT EXISTS olist_dwd.dwd_olist_order_d (
+    const dorisDir = path.join(root, "ddl", "doris", "olist_dwd")
+    const clickhouseDir = path.join(root, "ddl", "clickhouse", "olist_dws")
+    const mysqlDir = path.join(root, "ddl", "mysql", "olist_dim")
+    const pgDir = path.join(root, "ddl", "pg", "olist_ads")
+    for (const dir of [dorisDir, clickhouseDir, mysqlDir, pgDir]) fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dorisDir, "dwd_olist_order_d.sql"), `CREATE TABLE IF NOT EXISTS olist_dwd.dwd_olist_order_d (
   \`order_id\` VARCHAR(64),
   \`price\` DECIMAL(18, 2)
 ) ENGINE=OLAP
@@ -158,16 +160,16 @@ PROPERTIES (
   "business_domains" = "order",
   "table_type" = "fact"
 );`)
-    fs.writeFileSync(path.join(root, "ddl", "clickhouse", "olist_dws.sql"), `CREATE TABLE IF NOT EXISTS olist_dws.dws_olist_trade_d (
+    fs.writeFileSync(path.join(clickhouseDir, "dws_olist_trade_d.sql"), `CREATE TABLE IF NOT EXISTS olist_dws.dws_olist_trade_d (
   order_id String
 ) ENGINE = MergeTree()
 ORDER BY (order_id)
 COMMENT '{"business_domains":["order"],"table_type":"other"}';`)
-    fs.writeFileSync(path.join(root, "ddl", "mysql", "olist_dim.sql"), `CREATE TABLE IF NOT EXISTS olist_dim.dim_olist_customer (
+    fs.writeFileSync(path.join(mysqlDir, "dim_olist_customer.sql"), `CREATE TABLE IF NOT EXISTS olist_dim.dim_olist_customer (
   \`customer_id\` VARCHAR(64),
   PRIMARY KEY (\`customer_id\`)
 ) ENGINE=InnoDB COMMENT='{"business_domains":["customer"],"table_type":"dim"}';`)
-    fs.writeFileSync(path.join(root, "ddl", "pg", "olist_ads.sql"), `CREATE TABLE IF NOT EXISTS olist_ads.ads_olist_report_d (
+    fs.writeFileSync(path.join(pgDir, "ads_olist_report_d.sql"), `CREATE TABLE IF NOT EXISTS olist_ads.ads_olist_report_d (
   order_id VARCHAR(64),
   PRIMARY KEY (order_id)
 );

@@ -75,7 +75,7 @@ describe("sandbox_corpusPrecheck 工具", () => {
       write(root, "docs/olist/olist_数仓设计.md", "# 设计\n")
       write(root, "ddl/hive/olist_dwd/dwd_order.sql", "-- ddl\n")
       write(root, "sql/hive/dwd/dwd_order.sql", "SELECT a FROM olist_dwd.dwd_order WHERE dt = '${dt}';")
-      write(root, "sql/hive/quality/q_order.sql", "-- @quality: q_order type=NOT_NULL target=olist_dwd.dwd_order fields=a\nSELECT COUNT(*) AS abnormal_cnt FROM olist_dwd.dwd_order WHERE dt = '${dt}' AND a IS NULL;")
+      write(root, "sql/hive/order_quality/q_order.sql", "-- @quality: q_order type=NOT_NULL target=olist_dwd.dwd_order fields=a\nSELECT COUNT(*) AS abnormal_cnt FROM olist_dwd.dwd_order WHERE dt = '${dt}' AND a IS NULL;")
       write(root, "functions/hive/custom_fn.sql", "-- function\n")
       write(root, "sql/not_engine/ignored.sql", "-- filtered\n")
       const host = createWorkspaceHost(root)
@@ -91,7 +91,7 @@ describe("sandbox_corpusPrecheck 工具", () => {
         diagnostics: [
           { code: "SQL_UNSUPPORTED_CONSTRUCT", severity: "ERROR", message: "bad union", location: { filePath: "sql/hive/dwd/dwd_order.sql", line: 2, column: 1, statementIndex: 0 } },
           { code: "CLEANING_ON_AGGREGATE_COLUMN", severity: "ERROR", message: "bad cleaning", location: { filePath: "sql/hive/dwd/dwd_order.sql", line: 4, column: 1 } },
-          { code: "METRIC_EXPR_UNSUPPORTED", severity: "WARNING", message: "window ref", location: { filePath: "sql/hive/quality/q_order.sql", line: 1, column: 1 } },
+          { code: "METRIC_EXPR_UNSUPPORTED", severity: "WARNING", message: "window ref", location: { filePath: "sql/hive/order_quality/q_order.sql", line: 1, column: 1 } },
         ],
       }
 

@@ -39,29 +39,36 @@ describe('代码头生成 v2（去除 @数仓）', () => {
 });
 
 describe('sql/ 目录调度闸门与命名', () => {
-  test('sql/<engine>/<layer>/ 可提交，命名中段取 engine + layer', () => {
+  test('sql/<engine>/<db>/ 可提交，命名中段取 engine + db', () => {
     const file = {
-      path: '/p/sql/hive/dwd/dwd_order.sql',
-      relativePath: 'sql/hive/dwd/dwd_order.sql',
+      path: '/p/sql/hive/olist_dwd/dwd_order.sql',
+      relativePath: 'sql/hive/olist_dwd/dwd_order.sql',
       name: 'dwd_order.sql',
       ext: 'sql',
       size: 1
     };
     assert.equal(classifyScheduleFile(file).taskType, 'SQL');
-    assert.equal(scheduleScopeOf({ dirPath: 'sql/hive/dwd' }), 'hive_dwd');
+    assert.equal(scheduleScopeOf({ dirPath: 'sql/hive/olist_dwd' }), 'hive_olist_dwd');
+    // 旧式 sql/<engine>/<layer>/ 不再兼容，不可提交
+    const legacy = { ...file, path: '/p/sql/hive/dwd/dwd_order.sql', relativePath: 'sql/hive/dwd/dwd_order.sql' };
+    const rejected = classifyScheduleFile(legacy);
+    assert.equal(rejected.taskType, undefined);
+    assert.match(rejected.reason ?? '', /缺少数仓分层目录/);
   });
 
-  test('sql/<engine>/quality/<layer>_*.sql 可提交（按文件名推导层）', () => {
+  test('sql/<engine>/<业务>_quality/<layer>_*.sql 可提交（按文件名推导层）', () => {
     const file = {
-      path: '/p/sql/hive/quality/dwd_order.sql',
-      relativePath: 'sql/hive/quality/dwd_order.sql',
+      path: '/p/sql/hive/olist_quality/dwd_order.sql',
+      relativePath: 'sql/hive/olist_quality/dwd_order.sql',
       name: 'dwd_order.sql',
       ext: 'sql',
       size: 1
     };
     assert.equal(classifyScheduleFile(file).taskType, 'SQL');
-    assert.equal(scheduleScopeOf({ dirPath: 'sql/hive/quality' }), 'hive_quality');
-    const bad = { ...file, name: 'badname.sql', path: '/p/sql/hive/quality/badname.sql', relativePath: 'sql/hive/quality/badname.sql' };
+    assert.equal(scheduleScopeOf({ dirPath: 'sql/hive/olist_quality' }), 'hive_olist_quality');
+    const oldDir = { ...file, path: '/p/sql/hive/quality/dwd_order.sql', relativePath: 'sql/hive/quality/dwd_order.sql' };
+    assert.equal(classifyScheduleFile(oldDir).taskType, undefined);
+    const bad = { ...file, name: 'badname.sql', path: '/p/sql/hive/olist_quality/badname.sql', relativePath: 'sql/hive/olist_quality/badname.sql' };
     const rejected = classifyScheduleFile(bad);
     assert.equal(rejected.taskType, undefined);
     assert.match(rejected.reason ?? '', /分层前缀/);
@@ -137,6 +144,47 @@ describe('sql/ 目录调度闸门与命名', () => {
     assert.match(result.reason ?? '', /包名分层（ods）与路径分层目录（dwd）不一致/);
   });
 
+  test('SQL 路径层、文件名层前缀、@entity 表名层前缀与 @layer 不一致时拦截', () => {
+    const sql = (layer: string, entity: string) => [
+      '-- @segment header',
+      '-- @publish: 1',
+      `-- @entity: ${entity}`,
+      `-- @layer: ${layer}`,
+      'SELECT 1;'
+    ].join('\n');
+    const base = {
+      path: '/p/sql/hive/olist_dwd/dwd_order.sql',
+      relativePath: 'sql/hive/olist_dwd/dwd_order.sql',
+      name: 'dwd_order.sql',
+      ext: 'sql',
+      size: 1
+    };
+    assert.equal(classifyScheduleFile(base).taskType, 'SQL');
+    assert.equal(classifyScheduleFile({ ...base, code: sql('dwd', 'olist_dwd.dwd_order') }).taskType, 'SQL');
+
+    const pathDbMismatch = classifyScheduleFile({ ...base, path: '/p/sql/hive/olist_ods/dwd_order.sql', relativePath: 'sql/hive/olist_ods/dwd_order.sql', code: sql('dwd', 'olist_dwd.dwd_order') });
+    assert.equal(pathDbMismatch.taskType, undefined);
+    assert.match(pathDbMismatch.reason ?? '', /SQL 路径库目录（olist_ods）与 @entity 数据库（olist_dwd）不一致/);
+
+    const layerMismatch = classifyScheduleFile({ ...base, code: sql('dws', 'olist_dwd.dwd_order') });
+    assert.equal(layerMismatch.taskType, undefined);
+    assert.match(layerMismatch.reason ?? '', /@layer（dws）与路径分层（dwd）不一致/);
+
+    const entityMismatch = classifyScheduleFile({ ...base, code: sql('dwd', 'olist_dwd.dws_order') });
+    assert.equal(entityMismatch.taskType, undefined);
+    assert.match(entityMismatch.reason ?? '', /@entity 表名层前缀（dws）与路径分层（dwd）不一致/);
+
+    const fileMismatch = classifyScheduleFile({
+      ...base,
+      path: '/p/sql/hive/olist_dwd/dws_order.sql',
+      relativePath: 'sql/hive/olist_dwd/dws_order.sql',
+      name: 'dws_order.sql',
+      code: sql('dwd', 'olist_dwd.dwd_order')
+    });
+    assert.equal(fileMismatch.taskType, undefined);
+    assert.match(fileMismatch.reason ?? '', /文件名层前缀（dws）与路径分层（dwd）不一致/);
+  });
+
   test('代码头 @引擎 与落位目录不一致时拦截', () => {
     const code = [
       '/*',
@@ -149,8 +197,8 @@ describe('sql/ 目录调度闸门与命名', () => {
       'SELECT 1;'
     ].join('\n');
     const sql = classifyScheduleFile({
-      path: '/p/sql/hive/dwd/dwd_order.sql',
-      relativePath: 'sql/hive/dwd/dwd_order.sql',
+      path: '/p/sql/hive/olist_dwd/dwd_order.sql',
+      relativePath: 'sql/hive/olist_dwd/dwd_order.sql',
       name: 'dwd_order.sql',
       ext: 'sql',
       size: 1,
@@ -215,7 +263,7 @@ describe('@程序参数 消费与代码头剥离', () => {
     assert.equal(detectSqlType(body), '0');
 
     const node = buildTaskNode(
-      { path: '/p/sql/hive/quality/dwd_order.sql', relativePath: 'sql/hive/quality/dwd_order.sql', name: 'dwd_order.sql', ext: 'sql', size: 1, taskType: 'SQL' },
+      { path: '/p/sql/hive/olist_quality/dwd_order.sql', relativePath: 'sql/hive/olist_quality/dwd_order.sql', name: 'dwd_order.sql', ext: 'sql', size: 1, taskType: 'SQL' },
       content,
       0,
       { datasource: { id: 2, code: 400002, name: 'olist_hive_prod', type: 'HIVE' }, workerGroup: 'default', environmentCode: -1, description: '', name: 't' }

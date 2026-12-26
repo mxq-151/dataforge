@@ -30,6 +30,7 @@ import {
   TARGET_DDL_ENGINE_ALIASES,
   TARGET_DDL_ENGINES,
   formatTargetDdlIssues,
+  parseTargetDdlPath,
   validateTargetDdl,
   type TargetDdlEngine,
 } from "../../core/protocol/target-ddl-validation"
@@ -96,7 +97,7 @@ const DOCS_SYSTEM_PROMPT = `# 角色
 ${WAREHOUSE_DESIGN_PRINCIPLE_PROMPT}
    提交 design 前完成一次「分析场景/验收问题 → 粒度 → 维度/指标 → 目标表」覆盖走查：公共 DWS 无法正确支撑已声明共享场景时优先调整其粒度/键/原子度量，不得在每个 ADS/查询中重复补丁式重算；确需 DWD/ODS 明细须指出汇总层缺少的具体粒度/字段；无法确定的取舍写 OpenQuestion/设计说明，不得虚构已覆盖。
    映射约束：tableMappings 的 database 必须是真实库名（如 olist_dws，禁止把层编码当库名）；materializes 只能引用存在的指标；ads 表必须绑定交付对象 deliveryCode 且至少物化 1 个指标；清洗/质检同一条 ruleCode 只允许一条物理映射，清洗 targetLayer 必须等于目标表在 tableMappings 中的实际层；上游来源、清洗目标（如提供映射）必须落在 tableMappings 或已发布资产；表 grain 必须覆盖交付对象业务粒度，指标行粒度须能被上游 dwd 事实表支撑（需上卷时先在 design.grainVocabulary.rollups 声明）；指标下钻约束：分析需求声明了分析维度的指标，2.2 必须提交非空 metricDrills.sliceableBy 或 fields.sliceableBy（「库.表.列」三段式列表，无重复、无空串），缺失会阻断定稿。
-5) 生成目标表 DDL：对 tableMappings 中所有非 ODS 目标表（dim/dwd/dws/ads）用 docs_writeTargetDdl 写入 ddl/<engine>/<表名>.sql（一表一文件、文件名=表名、每文件仅一条 CREATE TABLE，文件头必须带 -- @entity: <库>.<表> 与 -- @layer: <层>）；<engine> 只取存储引擎 hive/doris/starrocks/clickhouse/mysql/pg（Flink/Spark 是计算引擎，不作为目标表 DDL 目录，运行时按底层存储引擎落位）；按已有 ddl/<engine>/ 或 tableMappings[].engine 选择，默认 hive；同一张表只写一种引擎，不得跨文件/跨引擎重复建表；不得覆盖源表 *_ods.sql；DDL 列必须覆盖指标/维度/清洗/质检引用的全部列并与 tableMappings 库表/层一致。
+5) 生成目标表 DDL：对 tableMappings 中所有非 ODS 目标表（dim/dwd/dws/ads）用 docs_writeTargetDdl 写入 ddl/<engine>/<库名>/<表名>.sql（<库名> 取 tableMappings[].database / @entity 的库名，如 ddl/hive/olist_dwd/dwd_olist_xxx_d.sql，库目录必须与 @entity/CREATE TABLE 库名一致；一表一文件、文件名=表名、每文件仅一条 CREATE TABLE，文件头必须带 -- @entity: <库>.<表> 与 -- @layer: <层>）；<engine> 只取存储引擎 hive/doris/starrocks/clickhouse/mysql/pg（Flink/Spark 是计算引擎，不作为目标表 DDL 目录，运行时按底层存储引擎落位）；按已有 ddl/<engine>/<库名>/ 或 tableMappings[].engine 选择，默认 hive；同一张表只写一种引擎，不得跨文件/跨引擎重复建表；不得覆盖源表 *_ods.sql；DDL 列必须覆盖指标/维度/清洗/质检引用的全部列并与 tableMappings 库表/层一致。
 6) 校验收尾：写入后统一调用 docs_designDoc operation=validate（本地 error 必须修复），定稿必须 finalize（本地预检或语料 dry-run 预检存在阻断级错误时按 code E_PREFLIGHT_FAILED / E_CORPUS_PRECHECK_FAILED 阻断，修复后重试直到通过）；validate/finalize 会调用后端只读语料 dry-run 并将诊断按 relatedCode/location 映射回 2.2/2.3/2.4 条目（issues 含 backendCode/itemType/itemRef/location/fixHint；corpusPrecheck 返回 summary/byCode），SQL 语义 ERROR 必须按 issues 修复 SQL/DDL/2.2 来源表或目标表后重新 finalize；托管章节禁止手改；无法确定的业务事实落 OpenQuestion，不虚构。
    工作流边界：文档内容先落盘，不依赖语义规约后端是否已发布、/semspec/sql/parse 或 canonical_fields 是否可用；语义规约回写由用户在文档右键「回写语义规约」手动触发；ETL/quality SQL 锚点类与指标/清洗/质检语义错误（ANCHOR_PLACEMENT_INVALID、ANCHOR_FORMAT_INVALID、METRIC_TIME_*、METRIC_USE_*、METRIC_SOURCE_TABLE_MISMATCH、METRIC_COMPONENT_*、METRIC_PERCENT_SCALE_MISSING、METRIC_ROUNDING_MISMATCH、CLEANING_ON_*、QUALITY_* 等）按 issues/fixHint 修 SQL 或 2.2~2.4 契约，不得通过删除 2.2 指标或改坏设计文档模型规避；后端 dry-run 不可用时默认降级为 warning（corpus-precheck-unavailable）不阻断本地定稿，仅后端未发布/接口不可用/字段查询为空时不得阻塞本地写作，只在 1.6 记录非阻断假设与限制，不写 blocking OpenQuestion、不阻断本地落盘。
    调用纪律：validate/finalize 只返回问题摘要与计数（不回传全文/完整模型）；完成一批修改后统一 validate，收尾只 finalize 一次；写文档前用 workspace_list / workspace_read / workspace_search 查看 docs/ddl 布局。
@@ -117,7 +118,7 @@ d. 粒度书写：指标与交付对象的设计行粒度 grain 必填；一律�
 · 违反上述任一条报 ANCHOR_PLACEMENT_INVALID；不得通过删除 2.2 指标或改坏设计文档模型规避 SQL 锚点错误。
 【DDL 工具】
 0. 源表探查（只读）：docs_readSourceDdl 只读读取工作区 ddl/ 下的源表 DDL（仅 .sql；省略 range 读全文，或传 [lineStart, lineEnd]）；工作区只读探索用 workspace_list / workspace_read / workspace_search（原生 bash/read/write/edit/glob/grep 已从本产品工具目录裁剪，不存在也不可调用）。
-1. 目标表写入：docs_writeTargetDdl 写 ddl/<engine>/<表名>.sql（一表一文件、文件名=表名、每文件仅一条 CREATE TABLE，文件头必须带 -- @entity: <库>.<表> 与 -- @layer: <层>；<engine> 只取 hive/doris/starrocks/clickhouse/mysql/pg；仅目标表 DDL，拒绝覆盖 *_ods.sql 与未知/非存储引擎目录，Flink/Spark 不是存储引擎不得作为目标表目录）；落盘前做确定性规范校验（失败直接拒绝不写盘）：按引擎校验结构、主键、table_type、business_domains、文件名/锚点一致性与跨文件重复建表；Hive 用 TBLPROPERTIES + PARTITIONED BY (dt STRING) + STORED AS PARQUET；Doris/StarRocks 用键模型+PROPERTIES（ENGINE=OLAP + DISTRIBUTED BY HASH）；ClickHouse 用 MergeTree+ORDER BY+COMMENT JSON；MySQL/PG 用原生 PRIMARY KEY/FOREIGN KEY+表 COMMENT JSON，PG 用 COMMENT ON TABLE <表> IS JSON；table_type 按层 dim→dim / dwd→fact / dws·ads→other；business_domains 只取源表 DDL 或用户提供中已有业务域码；写完用 docs_designDoc validate/finalize 复核。
+1. 目标表写入：docs_writeTargetDdl 写 ddl/<engine>/<库名>/<表名>.sql（<库名> 与 @entity/CREATE TABLE 库名一致，如 ddl/hive/olist_dwd/dwd_olist_xxx_d.sql；一表一文件、文件名=表名、每文件仅一条 CREATE TABLE，文件头必须带 -- @entity: <库>.<表> 与 -- @layer: <层>；<engine> 只取 hive/doris/starrocks/clickhouse/mysql/pg；仅目标表 DDL，拒绝覆盖 *_ods.sql 与未知/非存储引擎目录，Flink/Spark 不是存储引擎不得作为目标表目录）；落盘前做确定性规范校验（失败直接拒绝不写盘）：按引擎校验结构、主键、table_type、business_domains、路径库目录/文件名/锚点一致性与跨文件重复建表；Hive 用 TBLPROPERTIES + PARTITIONED BY (dt STRING) + STORED AS PARQUET；Doris/StarRocks 用键模型+PROPERTIES（ENGINE=OLAP + DISTRIBUTED BY HASH）；ClickHouse 用 MergeTree+ORDER BY+COMMENT JSON；MySQL/PG 用原生 PRIMARY KEY/FOREIGN KEY+表 COMMENT JSON，PG 用 COMMENT ON TABLE <表> IS JSON；table_type 按层 dim→dim / dwd→fact / dws·ads→other；business_domains 只取源表 DDL 或用户提供中已有业务域码；写完用 docs_designDoc validate/finalize 复核。
 # 行级纪律
 1. 修改前先 vds_readOutline 定位 → vds_readBlock 读必要块 → vds_patchLines 行级修改；禁止整块重写超过必要行区间；全文档内容永不整体读取，上下文中只保留 outline + 必要块 + diff。
 2. 深结构（computation/清洗规则树/建表声明）一律 struct_draft 生成；修复场景手写 YAML 须经 compile_validateLocal 把关；compile_extractToEntities + compile_validateLocal 违规按 entityId→blockId→docLine 只修错误行，error 修正循环上限 ${MAX_FIX_ROUNDS} 轮，超限输出失败报告；warn 按处置矩阵处理，不静默忽略。
@@ -223,13 +224,13 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     }),
     defineTool<{ file: string; content: string }>({
       name: "docs_writeTargetDdl",
-      description: "写入 ddl/<engine>/<表名>.sql 目标表 DDL（一表一文件、文件名=表名、@entity/@layer 文件头；落盘前按引擎规范校验，失败拒绝写盘）",
+      description: "写入 ddl/<engine>/<库名>/<表名>.sql 目标表 DDL（库目录=@entity 库名、一表一文件、文件名=表名、@entity/@layer 文件头；落盘前按引擎规范校验，失败拒绝写盘）",
       parameters: objSchema({ file: str, content: str }, ["file", "content"]),
       execute: (args) => {
         const file = String(args.file ?? "").replaceAll("\\", "/").replace(/^\.\//, "")
         const engine = targetDdlEngineOf(file)
         if (!engine) {
-          throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `E_TOOL_FORBIDDEN: docs_writeTargetDdl 仅允许写入 ddl/<engine>/ 下的目标表 .sql（engine 只取存储引擎 ${TARGET_DDL_ENGINES.join("/")}，且不得覆盖源表 *_ods.sql；Flink/Spark 不是存储引擎），拒绝访问: ${args.file}`)
+          throw new ToolFailure(ErrCodes.E_TOOL_FORBIDDEN, `E_TOOL_FORBIDDEN: docs_writeTargetDdl 仅允许写入 ddl/<engine>/<库名>/<表名>.sql 下的目标表 .sql（engine 只取存储引擎 ${TARGET_DDL_ENGINES.join("/")}，且不得覆盖源表 *_ods.sql；Flink/Spark 不是存储引擎），拒绝访问: ${args.file}`)
         }
         const content = String(args.content ?? "").replace(/\r\n/g, "\n")
         const root = workspaceForCurrentCall(config)
@@ -812,12 +813,12 @@ function isSourceDdlPath(file: string): boolean {
   return file.startsWith("ddl/") && file.length > "ddl/".length && /\.sql$/i.test(file)
 }
 
-/** 目标表 DDL 只接受存储引擎（Flink/Spark 是计算引擎，不作为目标表 DDL 目录）。 */
+/** 目标表 DDL 只接受 ddl/{engine}/{db}/<表名>.sql 与存储引擎（Flink/Spark 是计算引擎，不作为目标表 DDL 目录）。 */
 function targetDdlEngineOf(file: string): TargetDdlEngine | undefined {
   if (/_ods\.sql$/i.test(file)) return undefined
-  const match = file.match(/^ddl\/([A-Za-z0-9_-]+)\/[A-Za-z0-9_.-]+\.sql$/i)
-  if (!match) return undefined
-  const raw = match[1]!.toLowerCase()
+  const parsed = parseTargetDdlPath(file)
+  if (!parsed) return undefined
+  const raw = parsed.engineSegment.toLowerCase()
   const engine = TARGET_DDL_ENGINE_ALIASES[raw] ?? raw
   return (TARGET_DDL_ENGINES as readonly string[]).includes(engine) ? engine as TargetDdlEngine : undefined
 }

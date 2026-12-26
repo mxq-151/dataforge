@@ -11,7 +11,7 @@
 ## 1. 通用约定
 
 1. **一表一文件**：一个目标表对应一个 ETL SQL 文件；质检 SQL 文件按需（有质检规则时）生成；禁止同表多文件；同文件多语句目标表必须落在 `@entity` 主目标表集合内（否则 `ETL_ENTITY_TARGET_MISMATCH`）。调度侧一个目标表对应一个 ETL 任务（quality 文件可按需作为独立任务）。**不生成 DDL（`CREATE` / `ALTER` / `DROP`）文件**。
-2. **落位确定性**：ETL `sql/{engine}/{layer}/{table}.sql`、质检 `sql/{engine}/quality/{table}.sql`、`spark-app/src/main/{java|scala}/...`、`flink-app/src/main/{java|scala}/...`；由渲染器决定，LLM 与人工不得手改路径。
+2. **落位确定性**：ETL `sql/{engine}/{db}/{table}.sql`、质检 `sql/{engine}/{业务}_quality/{ruleCode}.sql`、`spark-app/src/main/{java|scala}/...`、`flink-app/src/main/{java|scala}/...`；由渲染器决定，LLM 与人工不得手改路径。
 3. **引擎一致**：`@引擎` = 目录 `sql/{engine}` / 工程目录 = 目标表 `SourceEntity.payload.engine`；Java/Scala 仅 `spark-app → spark`、`flink-app → flink`。
 4. **命名**：库名必须是 `design.tableMappings.database` 中的真实库名（形如 `{layer}_{domain}[_{env}]`，生产库以 `_prod` 结尾，如 `dwd_olist_prod`），禁止用层编码（`dwd`/`dws` 等）当库名；表名/字段名 snake_case，禁止类型/周期后缀（`_fact`/`_dim`/`_di`/`_df`/`_agg`/`_snap`），类型只通过元数据体现；禁止拼音混英文、保留字、无意义编号。
 5. **参数化**：业务日期统一 `${dt}`（小时分区可加 `${hr}`），禁止写死日期/时间；文件中每个 `${变量}` 必须在代码头 `@程序参数` 声明且名称完全一致。

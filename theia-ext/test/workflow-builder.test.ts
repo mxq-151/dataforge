@@ -119,7 +119,7 @@ describe('任务节点与本地依赖', () => {
   });
 
   test('@程序参数 未映射变量输出提示（dt/hr 映射内置时间变量不提示）', async () => {
-    const sql = file('sql/hive/dwd/dwd_order.sql', 'SQL', 'sql');
+    const sql = file('sql/hive/olist_dwd/dwd_order.sql', 'SQL', 'sql');
     const content = [
       '/*',
       ' * @备注: 测试',

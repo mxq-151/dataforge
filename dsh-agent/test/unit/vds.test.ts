@@ -337,8 +337,8 @@ SELECT pay_amt FROM dwd_order;
 
   it("codeOutline / patchCode / commitCodeVersion", () => {
     const store = newStore()
-    const file = "sql/hive/dwd/dwd_order_etl.sql"
-    fs.mkdirSync(path.join(root, "sql/hive/dwd"), { recursive: true })
+    const file = "sql/hive/olist_dwd/dwd_order_etl.sql"
+    fs.mkdirSync(path.join(root, "sql/hive/olist_dwd"), { recursive: true })
     fs.writeFileSync(path.join(root, file), SQL, "utf8")
     const outline = store.codeOutline(file)
     expect(outline.broken).toBeUndefined()
@@ -386,7 +386,7 @@ SELECT pay_amt FROM dwd_order;
 
   it("newCodeFile 直接入链", () => {
     const store = newStore()
-    const file = "sql/doris/dws/dws_x_agg.sql"
+    const file = "sql/doris/olist_dwd/dwd_x_agg.sql"
     const node = store.newCodeFile(file, SQL, { runId: "r" })
     expect(node.version).toBe(1)
     expect(store.codeOutline(file).segments.length).toBe(2)

@@ -593,7 +593,8 @@ customer / user / buyer（同一客户实体只能选 customer；buyer 仅表角
 | 规范对象 | docs-agent 落点 | 校验 / 门禁 |
 |---|---|---|
 | 库名 | `tableMappings[].database`、`sources`、`cleaningMappings.sourceTable`、2.2 `sourceTable`/`targetTable`、2.5 `引用表` | 必须是真实库名（如 `olist_dws`），禁止层编码；`database` 非法会被预检拦截 |
-| 表名 | `tableMappings[].table`（裸表名）、DDL 产物 `ddl/<engine>/<表名>.sql`（一表一文件、文件名=表名、文件头带 `-- @entity`/`-- @layer`；旧式 `<table>.ddl.sql` 仅兼容读取） | `table-name-invalid` / `table-name-layer-mismatch` / `table-name-shape` / `table-name-missing-cycle` / `table-name-missing-dimension-or-metric` |
+| 表名 | `tableMappings[].table`（裸表名）、DDL 产物 `ddl/<engine>/<库名>/<表名>.sql`（库名目录=真实数据库名，如 `ddl/hive/olist_dwd/dwd_olist_order_fact_d.sql`；一表一文件、文件名=表名、文件头带 `-- @entity`/`-- @layer`；旧式 `<table>.ddl.sql` 仅兼容读取） | `table-name-invalid` / `table-name-layer-mismatch` / `table-name-shape` / `table-name-missing-cycle` / `table-name-missing-dimension-or-metric` |
+| SQL 任务路径 | `sql/<engine>/<库名>/<target_table>.sql`（`<target_table>`=目标表名，如 `sql/hive/olist_dwd/dwd_olist_order_fact_d.sql`；质检 SQL 落 `sql/<engine>/<业务>_quality/<ruleCode>.sql`（如 `sql/spark/olist_quality/q01_order_pk_unique.sql`）；不再接受旧式 `sql/<engine>/<layer>/...` 与 `sql/<engine>/quality/...`） | 路径库目录必须等于 `@entity` 数据库 / `tableMappings.database`（错库报 `SQL_PATH_MISMATCH`）；库分层、文件名层前缀、`@entity` 表名层前缀、`@layer` 锚点与 `tableMappings.layer` 必须一致（错层报 `SQL_LAYER_MISMATCH` / `E_LAYER_MISMATCH`） |
 | 表分层与类型 | `tableMappings[].layer`、DDL `TBLPROPERTIES` | `ddl-table-type-missing/invalid/mismatch`、`ddl-primary-key-missing`、`ddl-business-domain-missing/unregistered`、`ddl-foreign-key-*` |
 | 字段名 | 2.2 可下钻维度、2.5 引用字段、2.6 子/父字段、2.7 字段（统一「库.表.列」三段式）；ETL/质检锚点中的列名/输出别名 | 字段必须真实存在于目标表（`tableFields` 列清单）；2.2/2.6/2.7 不接受 canonical ID 或裸列名 |
 | 条目编码 | 2.2 指标编码、2.3 清洗规则编码、2.4 质检规则编码、2.5 值域编码 | 统一 `^[a-z][a-z0-9_]*$`，与 `@metric` / `@cleaning` / `@quality` 锚点编码一致 |

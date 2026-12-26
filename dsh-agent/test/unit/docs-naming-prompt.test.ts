@@ -74,7 +74,8 @@ describe("docs-agent 系统提示词命名契约（精简版）", () => {
   it("包含源表 DDL 只读探查、多引擎目标表 DDL 写入与 docs_designDoc 分批纪律", () => {
     expect(prompt).toContain("docs_readSourceDdl")
     expect(prompt).toContain("docs_writeTargetDdl")
-    expect(prompt).toContain("ddl/<engine>/<表名>.sql")
+    expect(prompt).toContain("ddl/<engine>/<库名>/<表名>.sql")
+    expect(prompt).toContain("ddl/hive/olist_dwd/")
     expect(prompt).toContain("一表一文件")
     expect(prompt).toContain("文件名=表名")
     expect(prompt).toContain("-- @entity: <库>.<表> 与 -- @layer: <层>")

@@ -42,7 +42,7 @@ export interface GateInput {
   pinnedPublishVersion?: number
   records: VerificationRecord[]
   staleEntities: string[]
-  /** true = sql/{engine}/quality/*.sql（走 DQ 样例门；否则走样例执行门）。 */
+  /** true = sql/{engine}/{业务}_quality/*.sql（走 DQ 样例门；否则走样例执行门）。 */
   isQuality: boolean
   /** 当前文件内容（用于调度代码头 v2 校验；缺省跳过）。 */
   content?: string

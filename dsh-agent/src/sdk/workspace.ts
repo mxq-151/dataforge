@@ -10,6 +10,74 @@ export type Engine = (typeof ENGINES)[number]
 export const LAYERS = ["ods", "dwd", "dws", "ads", "dim", "dqc", "tmp"] as const
 export type Layer = (typeof LAYERS)[number]
 
+/** 归一化层编码；非法/空返回 undefined（大小写不敏感）。 */
+export function normalizeLayerCode(value: string | undefined | null): Layer | undefined {
+  const normalized = String(value ?? "").trim().toLowerCase()
+  return (LAYERS as readonly string[]).includes(normalized) ? normalized as Layer : undefined
+}
+
+/** 从表名（可带库前缀）解析层前缀；没有已知层前缀返回 undefined。 */
+export function layerPrefixOfTable(tableName: string | undefined | null): Layer | undefined {
+  const raw = String(tableName ?? "").trim()
+  if (!raw) return undefined
+  const bare = raw.includes(".") ? raw.slice(raw.lastIndexOf(".") + 1) : raw
+  const prefix = bare.split("_")[0] ?? ""
+  return normalizeLayerCode(prefix)
+}
+
+/** 从数据库名解析分层（兼容 olist_dwd 的后缀与 dwd_olist_prod 的前缀；无已知分层返回 undefined）。 */
+export function layerOfDatabase(database: string | undefined | null): Layer | undefined {
+  const tokens = String(database ?? "").trim().toLowerCase().split(/[_-]+/).filter(Boolean)
+  for (const token of [tokens[tokens.length - 1], tokens[0]]) {
+    const layer = normalizeLayerCode(token)
+    if (layer) return layer
+  }
+  return undefined
+}
+
+/** 质检 SQL 目录：{业务}_quality（如 olist_quality）；单独 quality 为已废弃旧目录。 */
+export function isQualityDirectoryName(name: string | undefined | null): boolean {
+  const normalized = String(name ?? "").trim().toLowerCase()
+  return /^[a-z0-9][a-z0-9_-]*_quality$/.test(normalized)
+}
+
+export interface SqlPathInfo {
+  database: string
+  dbLayer?: Layer
+}
+
+/** 解析 SQL 路径 sql/{engine}/{db}/<表名>.sql 的库目录与库分层；质检目录/非标准路径返回 undefined。 */
+export function sqlPathInfoOf(filePath: string | undefined | null): SqlPathInfo | undefined {
+  const parts = String(filePath ?? "").replaceAll("\\", "/").split("/").filter(Boolean)
+  let sqlIndex = -1
+  for (let i = parts.length - 4; i >= 0; i -= 1) {
+    if ((parts[i] ?? "").toLowerCase() === "sql") {
+      sqlIndex = i
+      break
+    }
+  }
+  if (sqlIndex < 0) return undefined
+  const dir = (parts[sqlIndex + 2] ?? "").toLowerCase()
+  if (!dir || isQualityDirectoryName(dir)) return undefined
+  const dbLayer = layerOfDatabase(dir)
+  return { database: dir, ...(dbLayer ? { dbLayer } : {}) }
+}
+
+export function sqlPathDirectoryOf(filePath: string | undefined | null): string | undefined {
+  const parts = String(filePath ?? "").replaceAll("\\", "/").split("/").filter(Boolean)
+  for (let i = parts.length - 4; i >= 0; i -= 1) {
+    if ((parts[i] ?? "").toLowerCase() === "sql") {
+      const dir = (parts[i + 2] ?? "").toLowerCase()
+      return dir || undefined
+    }
+  }
+  return undefined
+}
+
+export function isQualitySqlPath(filePath: string | undefined | null): boolean {
+  return isQualityDirectoryName(sqlPathDirectoryOf(filePath))
+}
+
 export interface WorkspaceLayout {
   root: string
   docs: string

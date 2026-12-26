@@ -7,6 +7,7 @@
 import fs from "node:fs"
 import path from "node:path"
 import { ErrCodes, ToolFailure } from "../../shared/errors"
+import { isQualitySqlPath } from "../../sdk/workspace"
 import { Events } from "../../shared/events"
 import type {
   ArtifactOutline,
@@ -709,7 +710,7 @@ export class VdsStore {
     const staleEntities = entityIds.filter((entityId) =>
       this.index.listAnchors({ entityId }).some((anchor) => anchor.stale === true),
     )
-    const isQuality = /^sql\/[^/]+\/quality\//.test(artifact.replaceAll("\\", "/"))
+    const isQuality = isQualitySqlPath(artifact)
     const normalizedArtifact = artifact.replaceAll("\\", "/")
     const corpusRequired = this.corpusPrecheckRequired() && /\.sql$/i.test(normalizedArtifact)
     let corpusPrecheck: NonNullable<Parameters<typeof evaluateCodeCommitGate>[0]["corpusPrecheck"]> | undefined
