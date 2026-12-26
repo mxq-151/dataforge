@@ -34,20 +34,18 @@ export const AssetsProposalDialog: React.FC<AssetsProposalDialogProps> = ({ prev
         </div>
         <div className="df-modal__body">
           <div className="df-fs-dialog__message">
-            将当前设计文档的 {preview.total} 项条目写入语义规约：写入/更新 {preview.writes} 项，removed 删除 {preview.removals} 项，
-            批次内已消失资产删除 {preview.stale} 项。
+            将当前设计文档及其语料快照上传到后端，解析并生成语义规约资产草稿。
           </div>
           <div className="df-fs-dialog__hint">batchId：<code>{preview.batchId}</code></div>
           <div className="df-fs-dialog__warning">
             仅写入待审批草稿与删除墓碑；请在「知识库 → 资产审批」中人工处理，系统不会自动审批或全局发布。
           </div>
-          {preview.removals > 0 && <div className="df-fs-dialog__warning">removed 条目会写删除墓碑，请再次确认。</div>}
           {error && <div className="df-form__error" style={{ whiteSpace: 'pre-wrap' }}>{error}</div>}
         </div>
         <div className="df-modal__footer">
           <button className="df-modal__btn" onClick={onCancel} disabled={busy}>取消</button>
           <button className="df-modal__btn df-modal__btn--primary" onClick={() => void submit()} disabled={busy}>
-            {busy ? '提交中…' : preview.removals > 0 ? '确认写入并删除' : '确认写入草稿'}
+            {busy ? '提交中…' : '确认写入草稿'}
           </button>
         </div>
       </div>

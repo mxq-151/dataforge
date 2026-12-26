@@ -38,7 +38,6 @@ import {
   normalizeQualitySeverity,
   normalizeQualityTrigger,
 } from './record-gate';
-import { parseRuleObject } from './rule-sql';
 import { backendCodeForLocalIssue } from './diagnostic-codes';
 
 export interface DesignTableColumnSpec {
@@ -2722,7 +2721,20 @@ export function warehouseDesignSpecIssues(model: DesignDocModel): WarehouseDesig
       );
     }
     for (const sourceKey of ['businessInputs', 'parserInputs']) {
-      const structuredInputs = parseRuleObject(rule.fields?.[sourceKey]);
+      const rawInputs = rule.fields?.[sourceKey];
+      let structuredInputs: Record<string, unknown> | undefined;
+      if (rawInputs && typeof rawInputs === 'object' && !Array.isArray(rawInputs)) {
+        structuredInputs = rawInputs as Record<string, unknown>;
+      } else if (typeof rawInputs === 'string' && rawInputs.trim().startsWith('{')) {
+        try {
+          const parsed = JSON.parse(rawInputs) as unknown;
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            structuredInputs = parsed as Record<string, unknown>;
+          }
+        } catch {
+          // 非 JSON 文本忽略，与旧 parseRuleObject 行为一致。
+        }
+      }
       if (!structuredInputs) continue;
       for (const forbidden of ['sourceTable', 'column', 'fromFields']) {
         const value = structuredInputs[forbidden];

@@ -49,7 +49,7 @@ export interface FileBrowserViewProps {
   /** 右键设计文档：读取模型并生成提案预览（不写资产） */
   onPreviewAssets?: (node: FsNode) => Promise<AssetsProposalPreview | { ok: false; error: string }>;
   /** 用户确认后：写入本批次草稿并处理 removed 墓碑 */
-  onSubmitAssets?: (node: FsNode, confirmedStaleAssetIds: string[]) => Promise<AssetsProposalResult>;
+  onSubmitAssets?: (node: FsNode) => Promise<AssetsProposalResult>;
   /** 只读查看 req-doc 的交付映射（按 handoff.json v2 的域指针） */
   onOpenDeliveryMap?: () => void;
   /** 新建文件 / 文件夹 / 包（parentDir 为父目录绝对路径） */
@@ -1352,28 +1352,20 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
       {dialog?.kind === 'assets' && (
         <ConfirmDialog
           title="回写语义规约"
-          confirmText={dialog.preview.removals + dialog.preview.stale > 0 ? `写入 ${dialog.preview.writes} 项并删除 ${dialog.preview.removals + dialog.preview.stale} 项` : `写入 ${dialog.preview.writes} 项草稿`}
+          confirmText="确认写入草稿"
           message={
             <div>
-              <div>将当前设计文档的指标、清洗、质检、验收与交付对象写入语义规约。</div>
+              <div>将当前设计文档及其语料快照上传到后端，解析并生成语义规约资产草稿。</div>
               <div className="df-fs-dialog__hint">batchId：<code>{dialog.preview.batchId}</code></div>
               <div className="df-fs-dialog__hint">
-                共 {dialog.preview.total} 项：写入/更新 {dialog.preview.writes} 项，removed 删除 {dialog.preview.removals} 项；
-                另有批次内已消失资产 {dialog.preview.stale} 项将一并删除。
                 写入后仅生成草稿，需在「知识库 → 资产审批」中人工审批，不会自动发布。
               </div>
-              {(dialog.preview.removals > 0 || dialog.preview.stale > 0) && (
-                <div className="df-fs-dialog__warning">
-                  removed 条目和批次内已消失资产会执行删除（写墓碑）；请确认这些资产确实应从本批次移除。
-                </div>
-              )}
-              {dialog.preview.warning && <div className="df-fs-dialog__warning">{dialog.preview.warning}</div>}
             </div>
           }
           onCancel={closePicker}
           onConfirm={async () => {
             const result = await runOperation(
-              () => onSubmitAssets?.(dialog.node, dialog.preview.staleAssetIds) ?? Promise.resolve({ ok: false, error: '当前环境不支持回写语义规约' }),
+              () => onSubmitAssets?.(dialog.node) ?? Promise.resolve({ ok: false, error: '当前环境不支持回写语义规约' }),
               '回写语义规约已写入'
             );
             if (result.ok) setDialog(undefined);

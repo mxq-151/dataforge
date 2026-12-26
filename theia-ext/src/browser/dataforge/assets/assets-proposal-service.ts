@@ -16,11 +16,8 @@ import {
   designDocModelPathForDoc,
   designDocModelSchema,
   verifyDesignDocModel,
-  buildDesignDocProposalPlan,
   type DesignDocModel,
-  type DesignDocProposalPlan,
 } from '@dataforge/contracts';
-import { workspaceAssetsApi } from '../api/workspaceAssets';
 import { storageBindingCorpusApi, type StorageBindingCorpusFile } from '../api/storageBindingCorpus';
 
 const asMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -34,13 +31,6 @@ async function sha256(text: string): Promise<string> {
 export interface AssetsProposalPreview {
   ok: true;
   batchId: string;
-  total: number;
-  writes: number;
-  removals: number;
-  /** 上次批次写入、当前模型已不存在，且经用户在预览中确认删除的资产。 */
-  stale: number;
-  staleAssetIds: string[];
-  warning?: string;
   docPath: string;
 }
 
@@ -68,44 +58,35 @@ export class AssetsProposalService {
   @inject(DataforgeService)
   protected readonly dataforge: DataforgeService;
 
-  /** 右键后只做只读检查与计划预览，不写任何资产。 */
+  /** 右键后只做只读模型/保存态检查，不写任何资产。 */
   async preview(path: string): Promise<AssetsProposalPreview | { ok: false; error: string }> {
     try {
-      const loaded = await this.loadPlan(path);
+      const loaded = await this.loadVerifiedModel(path);
       if (!loaded.ok) return loaded;
-      let staleAssetIds: string[] = [];
-      let warning: string | undefined;
-      try {
-        staleAssetIds = await this.staleBatchAssetIds(loaded.plan);
-      } catch (error) {
-        warning = `无法读取批次旧资产，本次只处理模型内条目：${asMessage(error)}`;
-      }
-      return {
-        ok: true,
-        batchId: loaded.plan.batchId,
-        total: loaded.plan.assets.length,
-        writes: loaded.plan.assets.length - loaded.plan.removed.length,
-        removals: loaded.plan.removed.length,
-        stale: staleAssetIds.length,
-        staleAssetIds,
-        ...(warning ? { warning } : {}),
-        docPath: loaded.docPath,
-      };
+      const batchId = this.batchIdFor(loaded.docPath);
+      if (!batchId.ok) return batchId;
+      return { ok: true, batchId: batchId.value, docPath: loaded.docPath };
     } catch (error) {
       return { ok: false, error: asMessage(error) };
     }
   }
 
-  async submit(path: string, confirmedStaleAssetIds: string[] = []): Promise<AssetsProposalResult> {
-    void confirmedStaleAssetIds;
+  protected batchIdFor(docPath: string): { ok: true; value: string } | { ok: false; error: string } {
+    const projectName = this.dataforge.selectedProject?.name?.trim();
+    if (!projectName) return { ok: false, error: '缺少当前项目名称，无法生成 batchId' };
+    const fileName = docPath.split('/').pop() ?? docPath;
+    const batchId = `${projectName}_${fileName}`;
+    if (batchId.length > 512) return { ok: false, error: 'batchId 超过后端 512 字符上限' };
+    return { ok: true, value: batchId };
+  }
+
+  async submit(path: string): Promise<AssetsProposalResult> {
     try {
       const loaded = await this.loadVerifiedModel(path);
       if (!loaded.ok) return loaded;
-      const projectName = this.dataforge.selectedProject?.name?.trim();
-      if (!projectName) return { ok: false, error: '缺少当前项目名称，无法生成 batchId' };
-      const fileName = loaded.docPath.split('/').pop() ?? loaded.docPath;
-      const batchId = `${projectName}_${fileName}`;
-      if (batchId.length > 512) return { ok: false, error: 'batchId 超过后端 512 字符上限' };
+      const batchId = this.batchIdFor(loaded.docPath);
+      if (!batchId.ok) return batchId;
+      const resolvedBatchId = batchId.value;
       const root = this.dataforge.projectWorkspaceRoot ?? this.dataforge.workspaceRoot;
       if (!root) return { ok: false, error: '缺少当前项目工作区' };
       const files = await this.collectCorpusFiles(root);
@@ -113,11 +94,11 @@ export class AssetsProposalService {
         return { ok: false, error: '工作区未找到 docs/**/*.md、sql/{engine}/**/*.sql 或 ddl/{engine}/**/*.sql' };
       }
       // 只上传语料快照；后端解析设计文档/ETL SQL/DDL 并直接写入语义规约资产草稿与 StorageBinding 语料。
-      const uploaded = await storageBindingCorpusApi.upload({ files, designDocPath: loaded.docPath, batchId });
+      const uploaded = await storageBindingCorpusApi.upload({ files, designDocPath: loaded.docPath, batchId: resolvedBatchId });
       return {
         ok: true,
         path,
-        batchId,
+        batchId: resolvedBatchId,
         written: 0,
         deleted: 0,
         message: `语料快照 ${uploaded.data?.snapshotId ?? ''} 已上传，后端已解析语料并生成语义规约资产草稿；`
@@ -169,26 +150,6 @@ export class AssetsProposalService {
     return out;
   }
 
-  /** 只读列出本批次中不在当前模型计划内的活跃资产，供用户确认是否删除。 */
-  protected async staleBatchAssetIds(plan: DesignDocProposalPlan): Promise<string[]> {
-    const plannedIds = new Set(plan.assets.map(asset => asset.assetId));
-    const stale: string[] = [];
-    let offset = 0;
-    for (;;) {
-      const batch = await workspaceAssetsApi.listBatch({ batchId: plan.batchId, offset, limit: 200 });
-      const records = batch.data?.records ?? [];
-      for (const asset of records) {
-        // SourceField 是语义规约既有的外部资产，design 文档只合并关系补丁，绝不能作为批次残留被删除。
-        if (asset.entityType === 'SourceField') continue;
-        if (!asset.entityType && /^table:[^/]+\/[^/]+\/[^/]+\/[^/]+$/.test(asset.assetId ?? '')) continue;
-        if (asset.deleteTag !== 1 && !plannedIds.has(asset.assetId)) stale.push(asset.assetId);
-      }
-      if (records.length === 0 || offset + records.length >= (batch.data?.total ?? records.length)) break;
-      offset += records.length;
-    }
-    return stale;
-  }
-
   protected async loadVerifiedModel(path: string): Promise<
     { ok: true; model: DesignDocModel; docPath: string } | { ok: false; error: string }
   > {
@@ -230,28 +191,6 @@ export class AssetsProposalService {
       };
     }
     return { ok: true, model, docPath };
-  }
-
-  protected async loadPlan(path: string): Promise<
-    { ok: true; plan: DesignDocProposalPlan; docPath: string }
-    | { ok: false; error: string }
-  > {
-    const loaded = await this.loadVerifiedModel(path);
-    if (!loaded.ok) return loaded;
-    const { model, docPath } = loaded;
-    const projectName = this.dataforge.selectedProject?.name?.trim();
-    if (!projectName) return { ok: false, error: '缺少当前项目名称，无法生成 batchId' };
-    // 文档先落盘、用户手动回写语料：预览只做本地模型校验与数量统计，不依赖后端 /semspec/sql/parse；
-    // 真正的语料解析、语义规约校验与草稿写入在后端上传接口完成。
-    const plan = buildDesignDocProposalPlan({
-      model,
-      docPath,
-      projectName,
-      ruleValidations: {},
-      allowUnvalidatedRules: true,
-    });
-    if (plan.assets.length === 0) return { ok: false, error: '设计模型中没有可提交的条目' };
-    return { ok: true, plan, docPath };
   }
 
   protected relativeDocPath(path: string): { ok: true; docPath: string } | { ok: false; error: string } {

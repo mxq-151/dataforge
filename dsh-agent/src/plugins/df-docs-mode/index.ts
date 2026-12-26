@@ -34,23 +34,6 @@ import {
   type TargetDdlEngine,
 } from "../../core/protocol/target-ddl-validation"
 import { issueSignature, splitIssuesByBaseline, splitIssuesBySignatures } from "../../core/design-doc-model/issue-diff"
-import {
-  activeRuleEntries,
-  currentMappingReceipt,
-  isReceiptCurrent,
-  itemRequiresSqlValidation,
-  rememberIssuedMappingReceipts,
-  ruleMappingRefs,
-  ruleSqlForItem,
-  validateRuleItems,
-  validateRuleMappings,
-  wasMappingReceiptIssued,
-  withMappingValidationReceipt,
-  withValidationReceipt,
-  type SqlRuleCollection,
-  type SqlRuleValidationIssue,
-} from "../../core/design-doc-model/sql-rule-validation"
-import { hasRuleSqlAnchor } from "@dataforge/contracts/design-doc-model/rule-sql"
 import { preflightDesignDocModel, type CanonicalFieldsConfig } from "../../core/design-doc-model/preflight"
 import {
   runDocsCorpusPrecheck,
@@ -169,52 +152,6 @@ export function apply(ctx: DshContext, config?: Record<string, unknown>): void {
     name: "df-docs-mode",
     order: 80,
     text: (context) => isDocsAgent(context as { agent?: never }) ? DOCS_SYSTEM_PROMPT : "",
-  })
-
-  const ruleValidationOptions = {
-    dialect: process.env.DATAFORGE_SQL_DIALECT ?? "hive",
-    storageEngine: process.env.DATAFORGE_SQL_STORAGE_ENGINE ?? "hive",
-    catalogScope: "published" as const,
-  }
-  // 已签收 mapping 清单按工作区+文档隔离；只存不可逆 scope hash，不泄露项目路径。
-  const receiptScopeFor = (docPath: string): string => {
-    const root = workspaceForCurrentCall(config)
-    return sha256Text(`${root}\u0000${docPath.replaceAll("\\", "/")}`)
-  }
-  const validationOptions = (options: { publishVersion?: number } = {}) => ({
-    ...ruleValidationOptions,
-    ...(options.publishVersion !== undefined ? { publishVersion: options.publishVersion } : {}),
-  })
-  const validateRules = async (
-    entries: Array<{ collection: SqlRuleCollection; item: DesignDocItem; model?: DesignDocModel }>,
-    options: { reuseCurrent?: boolean; publishVersion?: number } = {},
-  ) => {
-    const result = await validateRuleItems({
-      client: gateway.client,
-      entries,
-      reuseCurrent: options.reuseCurrent ?? false,
-      options: validationOptions(options),
-    })
-    return result
-  }
-  const validateMappings = async (
-    entries: Array<{
-      collection: SqlRuleCollection
-      item: DesignDocItem
-      ref: ReturnType<typeof ruleMappingRefs>[number]
-      model?: DesignDocModel
-    }>,
-  ) => validateRuleMappings({ client: gateway.client, entries, options: validationOptions() })
-  const sqlRuleFailure = (
-    issues: SqlRuleValidationIssue[],
-    extra: Record<string, unknown> = {},
-  ) => ok({
-    ok: false,
-    code: "E_SQL_RULE_VALIDATION_FAILED",
-    message: `SQL 转语义规约后端校验未通过（${issues.length} 项）；文档与模型未写入。请按 itemRef/requiredInputs/diagnostic 修复后重试，禁止绕过。`,
-    issues,
-    passed: false,
-    ...extra,
   })
 
   const tools = [

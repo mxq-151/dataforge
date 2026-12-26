@@ -144,13 +144,6 @@ export class AgentClient {
     });
   }
 
-  setSessionModel(id: string, model: { provider: string; id: string }): Promise<{ ok: boolean }> {
-    return this.request(`/agent/sessions/${encodeURIComponent(id)}/model`, {
-      method: 'POST',
-      body: JSON.stringify({ model })
-    });
-  }
-
   connect(listener: AgentEventListener): void {
     this.listener = listener;
     if (this.abort) {

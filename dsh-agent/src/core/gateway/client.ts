@@ -548,78 +548,6 @@ export interface CorpusDryRunResponseVO {
   resolvedEngine?: string | null
 }
 
-interface SqlRuleParseRequestVO {
-  sql: string
-  dialect?: string
-  defaultDatabase?: string
-  storageEngine?: string
-  catalogScope?: "workspace" | "published" | string
-  publishVersion?: number
-  businessInputs?: Record<string, Record<string, unknown>>
-}
-
-export interface SqlRuleRequiredInputVO {
-  path: string
-  reason: string
-}
-
-interface SqlRuleSourceLocationVO {
-  statementIndex: number
-  line?: number
-  column?: number
-  start?: number
-  end?: number
-  statementSql?: string
-}
-
-export interface SqlRuleCandidateVO {
-  entityType: "Metric" | "CleaningRule" | "QualityRule" | string
-  code: string | null
-  name?: string | null
-  assetId?: string | null
-  status: "READY" | "NEEDS_INPUT" | "UNSUPPORTED" | string
-  confidence?: string
-  location?: SqlRuleSourceLocationVO | null
-  expressionSql?: string | null
-  payload?: Record<string, unknown> | null
-  relations?: Record<string, unknown> | null
-  evidence?: Record<string, unknown> | null
-  requiredInputs?: SqlRuleRequiredInputVO[]
-  warnings?: string[]
-  defaulted?: string[]
-}
-
-interface SqlRuleUnmappedVO {
-  code?: string | null
-  entityType?: string | null
-  reasonCode?: string | null
-  message?: string | null
-  location?: SqlRuleSourceLocationVO | null
-  sql?: string | null
-}
-
-interface SqlRuleDiagnosticVO {
-  code: string
-  severity: "error" | "warning" | string
-  message: string
-  location?: SqlRuleSourceLocationVO | null
-}
-
-export interface SqlRuleParseResultVO {
-  parserVersion: string
-  catalog?: {
-    scope?: string
-    publishVersion?: number | null
-    complete?: boolean
-    warning?: string | null
-    partitions?: Array<Record<string, unknown>>
-  }
-  items: SqlRuleCandidateVO[]
-  unmapped: SqlRuleUnmappedVO[]
-  diagnostics: SqlRuleDiagnosticVO[]
-  stats?: Record<string, number>
-}
-
 /** 执行结果（success/failed/blocked 三种信封共用 data 形状）。 */
 interface SqlExecutionVO {
   success?: boolean
@@ -952,11 +880,6 @@ export class SemspecClient {
       throw new ToolFailure(ErrCodes.SEMSPEC_BACKEND_ERROR, `POST ${path} 返回缺少 data 对象`, { details: { httpStatus: status, raw: parsed } })
     }
     return env.data as SqlValidateResponseVO
-  }
-
-  /** SQL → 三类治理规则候选的只读解析与契约校验；不创建草稿、不写语义规约。 */
-  async parseSqlRules(req: SqlRuleParseRequestVO): Promise<SqlRuleParseResultVO> {
-    return this.request<SqlRuleParseResultVO>("/semspec/sql/parse", { method: "POST", body: req })
   }
 
   /** 语料 dry-run 预检：与回写共用后端语料解析器，不落快照、不写草稿。 */

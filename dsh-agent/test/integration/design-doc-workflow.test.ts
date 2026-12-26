@@ -11,7 +11,6 @@ import { apply as applyDocs } from "../../src/plugins/df-docs-mode"
 import { emptyDesignDocModel, loadVerifiedDesignDocModel, normalizeDesignDocModel, sha256Text, writeDesignDocModel } from "../../src/core/design-doc-model/store"
 import { projectDesignDocModel } from "@dataforge/contracts"
 import { designDocRecordGateIssues } from "../../src/core/design-doc-model/record-gate"
-import { isReceiptCurrent, ruleImplementationSql, ruleSqlForItem, sqlRuleContentHash } from "../../src/core/design-doc-model/sql-rule-validation"
 import type { DesignDocItem } from "@dataforge/contracts"
 
 let root: string

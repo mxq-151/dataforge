@@ -8,8 +8,6 @@ export * from './verify';
 export * from './versioning';
 export * from './grain';
 export * from './grain-support';
-export * from './proposal';
-export * from './rule-sql';
 export * from './record-gate';
 export * from './design-spec';
 export * from './diagnostic-codes';

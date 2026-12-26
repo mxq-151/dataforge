@@ -10,16 +10,16 @@
  *              DimensionLevel）的 payload 字段命名（名称统一 name，去编码字段）；
  *   3. sync     触发数据源全量元数据同步（POST /devops/datasource/{id}/sync-metadata），
  *              由 DDL 元数据链路重建 SourceEntity/SourceField；
- *   4. lineage  重放 OpenLineage/Marquez 任务拓扑（DataTask/LineageEdge）；
- *   5. publish  全局发布（先 precheck）+ 向量索引重建；
- *   6. verify   按类型统计并抽查 payload 是否符合新规范。
+ *   4. publish  全局发布（先 precheck）；
+ *   5. verify   按类型统计并抽查 payload 是否符合新规范。
  *
- * 规则资产（Metric/CleaningRule/QualityRule/CleaningVersion）的重建由
- * scripts/design-doc-to-semspec.mjs 按数仓设计文档完成，在本脚本 delete 之后执行。
+ * 规则资产（Metric/CleaningRule/QualityRule）由前端「回写语义规约」上传语料快照，
+ * 后端解析后生成草稿；scripts/design-doc-to-semspec.mjs 仅提交 ValueDomain
+ * 与 SourceField 关系补丁。
  *
  * 用法：
  *   node scripts/semspec-rebuild-v128.mjs --host http://localhost:8082 \
- *     [--datasource-id 2] [--phases delete,migrate,sync,lineage,publish,vectors,verify] [--dry-run]
+ *     [--datasource-id 2] [--phases delete,migrate,sync,publish,verify] [--dry-run]
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -46,7 +46,7 @@ function parseArgs(argv) {
 const args = parseArgs(process.argv);
 const host = (args.host || process.env.DF_HOST || 'http://localhost:8082').replace(/\/$/, '');
 const datasourceId = args['datasource-id'] || process.env.DF_DATASOURCE_ID || '';
-const phases = String(args.phases || 'delete,migrate,sync,lineage,publish,vectors,verify')
+const phases = String(args.phases || 'delete,migrate,sync,publish,verify')
   .split(',').map(item => item.trim()).filter(Boolean);
 
 // ── 登录 / API（与 design-doc-to-semspec.mjs 同协议）──────────────
@@ -219,15 +219,7 @@ async function phaseSync() {
   console.log('sync done');
 }
 
-// ── Phase 4：任务拓扑重放 ─────────────────────────────────────────
-async function phaseLineage() {
-  console.log('lineage sync...');
-  if (args.dryRun) return;
-  const res = await api('POST', '/semspec/lineage/sync');
-  console.log('lineage done:', JSON.stringify(res.data ?? {}).slice(0, 300));
-}
-
-// ── Phase 4.5：清理血缘同步噪声 ───────────────────────────────────
+// ── Phase 4：清理血缘同步噪声 ───────────────────────────────────
 // Marquez 全量同步会把交互会话任务（task:dataforge/kyuubi_user_* 等）与重复的
 // 哈希形 lineage:ol_* 边一并入图；保留 --keep-task-prefix 指定的 ETL 任务前缀，
 // 删除其余 DataTask 与哈希形 LineageEdge（与既有具名边重复，触发 R-GI6）。
@@ -255,7 +247,7 @@ async function phasePruneLineage() {
   console.log(`prune-lineage: tasks deleted=${prunedTasks}/${taskHeads.length}, hash edges deleted=${prunedEdges}/${edgeHeads.length}`);
 }
 
-// ── Phase 5：全局发布 + 向量索引重建 ──────────────────────────────
+// ── Phase 5：全局发布 ────────────────────────────────────────────
 async function phasePublish() {
   const precheck = await api('GET', '/semspec/releases/precheck');
   const blockers = precheck.data?.blockers ?? precheck.data?.errors ?? [];
@@ -264,13 +256,6 @@ async function phasePublish() {
     const res = await api('POST', '/semspec/releases');
     console.log('published:', JSON.stringify(res.data ?? {}).slice(0, 400));
   }
-}
-
-async function phaseVectors() {
-  console.log('vector index rebuild...');
-  if (args.dryRun) return;
-  const res = await api('POST', '/semspec/indexes/vectors/rebuild', {});
-  console.log('vectors:', JSON.stringify(res.data ?? {}).slice(0, 300));
 }
 
 // ── Phase 6：验证 ─────────────────────────────────────────────────
@@ -327,10 +312,8 @@ const RUNNERS = {
   delete: phaseDelete,
   migrate: phaseMigrate,
   sync: phaseSync,
-  lineage: phaseLineage,
   'prune-lineage': phasePruneLineage,
   publish: phasePublish,
-  vectors: phaseVectors,
   verify: phaseVerify,
 };
 
@@ -338,7 +321,7 @@ async function main() {
   console.log(`host=${host} phases=${phases.join(',')} dryRun=${!!args.dryRun}`);
   for (const phase of phases) {
     const runner = RUNNERS[phase];
-    if (!runner) throw new Error(`未知 phase：${phase}（可选 backup/delete/migrate/sync/lineage/publish/vectors/verify）`);
+    if (!runner) throw new Error(`未知 phase：${phase}（可选 backup/delete/migrate/sync/prune-lineage/publish/verify）`);
     console.log(`──── phase ${phase} ────`);
     await runner();
   }

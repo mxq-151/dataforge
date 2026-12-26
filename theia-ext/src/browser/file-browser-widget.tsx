@@ -668,7 +668,7 @@ export class FileBrowserWidget extends ReactWidget {
           onSubmitSchedule={this.submitSchedule}
           onCompile={this.compileFile}
           onPreviewAssets={node => this.assetsService.preview(node.path)}
-          onSubmitAssets={(node, staleIds) => this.assetsService.submit(node.path, staleIds)}
+          onSubmitAssets={node => this.assetsService.submit(node.path)}
           onOpenDeliveryMap={this.openDeliveryMap}
           onCreateEntry={(parentDir, name, kind) => this.createEntry(parentDir, name, kind)}
           onCreatePackage={(parentDir, language, name) => this.createPackage(parentDir, language, name)}

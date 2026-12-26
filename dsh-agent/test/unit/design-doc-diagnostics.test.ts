@@ -10,7 +10,6 @@ import {
   type DesignDocModel,
 } from "@dataforge/contracts"
 import { mapBackendDiagnosticsToPreflightIssues } from "../../src/core/design-doc-model/preflight"
-import { validateRuleItem } from "../../src/core/design-doc-model/sql-rule-validation"
 
 describe("诊断码双向映射（contracts/diagnostic-codes）", () => {
   it("P2 及既有本地码映射到真实后端诊断码", () => {
@@ -162,27 +161,5 @@ describe("design-spec issue.backendCode", () => {
     const issues = warehouseDesignSpecIssues(specModel({}))
     const unmapped = issues.find(issue => backendCodeForLocalIssue(issue.code) === undefined && issue.backendCode !== undefined)
     expect(unmapped).toBeUndefined()
-  })
-})
-
-describe("SQL parse diagnostics 消费入口映射", () => {
-  it("validateRuleItem 将后端诊断码映射为本地 code 并保留 backendCode", async () => {
-    const item = { code: "m01", name: "m01", fields: {} } as const
-    const result = await validateRuleItem({
-      client: {
-        parseSqlRules: async () => ({
-          parserVersion: "v1",
-          items: [{ entityType: "Metric", code: "m01", status: "READY" }],
-          unmapped: [],
-          diagnostics: [{ code: "DESIGN_WINDOW_SPEC_INVALID", severity: "error", message: "窗口规格非法" }],
-        }),
-      } as never,
-      collection: "indicators",
-      item: item as never,
-      sourceOverride: { sql: "-- @metric: m01\nSELECT 1 AS value", businessInputs: {}, source: "fields.validationSql" },
-    })
-    const diagnosticIssue = result.issues.find(issue => issue.backendCode === "DESIGN_WINDOW_SPEC_INVALID")
-    expect(diagnosticIssue?.code).toBe("metric-window-spec-invalid")
-    expect(diagnosticIssue?.message).toContain("窗口规格非法")
   })
 })

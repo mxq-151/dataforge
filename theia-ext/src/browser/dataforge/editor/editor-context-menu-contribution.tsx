@@ -241,7 +241,7 @@ export class EditorContextMenuContribution implements FrontendApplicationContrib
           preview={preview}
           onCancel={close}
           onConfirm={async () => {
-            const result = await this.assetsProposal.submit(path, preview.staleAssetIds);
+            const result = await this.assetsProposal.submit(path);
             if (result.ok) {
               close();
               await this.messages.info(result.message ?? '回写语义规约已写入');

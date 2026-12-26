@@ -37,35 +37,10 @@ export interface WorkspaceAssetDetail extends WorkspaceAssetSummary {
   relations: Record<string, unknown> | null;
 }
 
-export interface BatchDeletedAsset {
-  assetId: string;
-  entityType: string;
-  assetVersion: number;
-  contentHash: string | null;
-  publishVersion: number;
-  publishedAt?: string | null;
-}
-
-export interface BatchDeletedPage {
-  publishVersion: number;
-  batchId: string;
-  records: BatchDeletedAsset[];
-  total: number;
-  offset: number;
-  size: number;
-  current?: number;
-  pages?: number;
-}
-
 export interface AssetWriteOutcome {
   assetId: string;
   assetVersion: number;
   contentHash?: string | null;
-}
-
-export interface AssetContent {
-  payload: Record<string, unknown>;
-  relations?: Record<string, unknown>;
 }
 
 const jsonInit = (method: string, body?: unknown): RequestOptions => ({
@@ -93,47 +68,6 @@ export const workspaceAssetsApi = {
     });
   },
 
-  /** 批次当前活跃资产；batchId 由项目名 + 设计文档文件名组成。 */
-  async listBatch(params: {
-    batchId: string;
-    entityType?: string;
-    offset?: number;
-    limit?: number;
-    includePayload?: boolean;
-  }): Promise<ApiResult<WorkspaceAssetPage>> {
-    return resultRequest<WorkspaceAssetPage>(`${BASE}/batch`, {
-      method: 'GET',
-      cache: 'no-store',
-      params: {
-        batchId: params.batchId,
-        ...(params.entityType ? { entityType: params.entityType } : {}),
-        offset: String(params.offset ?? 0),
-        limit: String(params.limit ?? 200),
-        includePayload: String(params.includePayload ?? false)
-      }
-    });
-  },
-
-  /** 发布版中属于该批次、当前已无活跃头（删除墓碑或缺失）的资产。 */
-  async listBatchDeleted(params: {
-    batchId: string;
-    publishVersion?: number;
-    offset?: number;
-    limit?: number;
-  }): Promise<ApiResult<BatchDeletedPage>> {
-    return resultRequest<BatchDeletedPage>(`${BASE}/batch/deleted`, {
-      method: 'GET',
-      cache: 'no-store',
-      suppressError: true,
-      params: {
-        batchId: params.batchId,
-        ...(params.publishVersion !== undefined ? { publishVersion: String(params.publishVersion) } : {}),
-        offset: String(params.offset ?? 0),
-        limit: String(params.limit ?? 200)
-      }
-    });
-  },
-
   async detail(assetId: string): Promise<ApiResult<WorkspaceAssetDetail>> {
     return resultRequest<WorkspaceAssetDetail>(`${BASE}/detail`, {
       method: 'GET',
@@ -148,37 +82,6 @@ export const workspaceAssetsApi = {
       cache: 'no-store',
       params: { assetId }
     });
-  },
-
-  async createDraft(
-    assetId: string,
-    entityType: string,
-    content: AssetContent,
-    batchId?: string
-  ): Promise<ApiResult<AssetWriteOutcome>> {
-    return resultRequest<AssetWriteOutcome>(`${BASE}/drafts`, jsonInit('POST', {
-      assetId,
-      entityType,
-      content,
-      ...(batchId ? { batchId } : {})
-    }));
-  },
-
-  async updateDraft(
-    assetId: string,
-    assetVersion: number,
-    content: AssetContent,
-    expectedContentHash?: string | null,
-    batchId?: string
-  ): Promise<ApiResult<AssetWriteOutcome>> {
-    return resultRequest<AssetWriteOutcome>(
-      `${BASE}/drafts/${assetId.split('/').map(encodeURIComponent).join('/')}/${assetVersion}`,
-      jsonInit('PUT', {
-        content,
-        ...(expectedContentHash ? { expectedContentHash } : {}),
-        ...(batchId ? { batchId } : {})
-      })
-    );
   },
 
   /** 推荐请求体审批，避免 assetId 中 `/` 的路径转义问题。 */

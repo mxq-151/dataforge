@@ -5,7 +5,6 @@ import {
   DESIGN_DOC_SCHEMA_VERSION,
   LOCAL_TO_BACKEND_CODE,
   backendCodeForLocalIssue,
-  buildDesignDocProposalPlan,
   createDocumentFromDesignDocModel,
   formatMetricSourceTable,
   mapBackendDiagnosticsToLocalIssues,
@@ -17,7 +16,6 @@ import {
   warehouseDesignSpecIssues,
   type DesignDocItem,
   type DesignDocModel,
-  type ProposalRuleValidation,
 } from '@dataforge/contracts';
 
 function metric(overrides: Partial<DesignDocItem> = {}, fields: Record<string, string> = {}): DesignDocItem {
@@ -333,162 +331,6 @@ describe('2.2 新规范投影', () => {
     assert.ok(hierarchySection.includes('| olist_dim.dim_region.district_code | olist_dim.dim_region.city_code | 区属于市 |'), hierarchySection);
     const aliasSection = doc.slice(doc.indexOf('### 2.7 字段别名'));
     assert.ok(aliasSection.includes('| olist_dim.dim_product.product_category_en | 商品品类、品类 | 标准品类名 |'), aliasSection);
-  });
-});
-
-describe('回写计划（新规范）', () => {
-  const validationsFor = (input: DesignDocModel): Record<string, ProposalRuleValidation> => {
-    const result: Record<string, ProposalRuleValidation> = {};
-    for (const collection of ['indicators', 'cleaningRules', 'qualityRules'] as const) {
-      for (const item of input[collection]) {
-        if (item.changeStatus === 'removed') continue;
-        const entityType = collection === 'indicators' ? 'Metric' : collection === 'cleaningRules' ? 'CleaningRule' : 'QualityRule';
-        result[item.code] = {
-          entityType,
-          code: item.code,
-          status: 'READY',
-          assetId: collection === 'cleaningRules' ? 'cleaning:hive/olist_dwd/fill/v2/cln_a' : undefined,
-          payload: collection === 'indicators'
-            ? { computation: { kind: 'agg', fn: 'sum' }, sourceTable: 'dwd_order', grain: '订单' }
-            : collection === 'cleaningRules'
-              ? { ruleCode: 'cln_a', cleaningVersion: 'v2', status: 'active' }
-              : { ruleType: 'NOT_NULL' },
-          relations: {},
-        };
-      }
-    }
-    return result;
-  };
-
-  test('预览场景允许缺少后端实时校验（allowUnvalidatedRules）', () => {
-    const input = model();
-    const plan = buildDesignDocProposalPlan({
-      model: input,
-      docPath: 'docs/olist/olist_数仓设计.md',
-      projectName: 'olist_project',
-      ruleValidations: {},
-      allowUnvalidatedRules: true,
-    });
-    assert.ok(plan.assets.some(asset => asset.entityType === 'Metric'));
-    assert.ok(plan.assets.some(asset => asset.entityType === 'CleaningRule'));
-  });
-
-  test('指标回写业务字段：definition 与 caliber 均写合并文本；字段补丁合并为单一资产', () => {
-    const field = 'olist_dim.dim_product.product_category_en';
-    const input = model([metric({}, {
-      aliases: '["GMV","交易额"]',
-      definition: '平台成交总额',
-      caliber: '有效订单金额之和',
-      owner: '数据组',
-      direction: 'higher_better',
-      rounding: '2',
-      drillPaths: '[{"name":"by_state","steps":[]}]',
-    })], {
-      valueDomains: [{
-        name: 'order_status',
-        valueType: 'string',
-        source: '内嵌枚举',
-        values: [{ code: 'PAID', label: '已支付' }],
-        usedBy: [field],
-      }],
-      fieldAliases: [{ field, aliases: ['商品品类', '品类'] }],
-    });
-    const plan = buildDesignDocProposalPlan({
-      model: input,
-      docPath: 'docs/olist/olist_数仓设计.md',
-      projectName: 'olist_project',
-      ruleValidations: validationsFor(input),
-    });
-    const metricAsset = plan.assets.find(asset => asset.entityType === 'Metric')!;
-    assert.deepEqual(metricAsset.content.payload.aliases, ['GMV', '交易额']);
-    assert.equal(metricAsset.content.payload.definition, '平台成交总额；口径：有效订单金额之和');
-    assert.equal(metricAsset.content.payload.caliber, '平台成交总额；口径：有效订单金额之和');
-    assert.equal(metricAsset.content.payload.grain, '订单');
-    assert.equal(metricAsset.content.payload.sourceTable, 'dwd_order');
-    assert.equal(Object.hasOwn(metricAsset.content.payload, 'usesCleaning'), false);
-    assert.equal(Object.hasOwn(metricAsset.content.payload, 'requiredFilters'), false);
-    assert.equal(Object.hasOwn(metricAsset.content.payload, 'indicatorKind'), false);
-    assert.equal(Object.hasOwn(metricAsset.content.payload, 'meaning'), false);
-    assert.equal(Object.hasOwn(metricAsset.content.relations, 'usesCleaning'), false);
-
-    const fieldAssets = plan.assets.filter(asset => asset.entityType === 'SourceField' && asset.assetId === 'table:hive/olist_dim/dim_product/product_category_en');
-    assert.equal(fieldAssets.length, 1, '字段 relations 与 payload 补丁应合并为单一资产');
-    assert.deepEqual(fieldAssets[0]!.payloadPatch, { aliases: ['商品品类', '品类'] });
-    assert.deepEqual(fieldAssets[0]!.content.relations, { usesValueDomain: 'valuedomain:order_status' });
-  });
-
-  test('值域引用表回写：payload 不展开 values，携带 source/sourceTable 与列映射', () => {
-    const input = model();
-    input.design = {
-      ...(input.design ?? { layers: [], tableMappings: [] }),
-      valueDomains: [{
-        name: 'city_code',
-        label: '城市编码',
-        valueType: 'string',
-        source: '引用表',
-        sourceTable: 'olist_dim.dim_city(code_col=city_code; label_col=city_name; parent_col=province_code)',
-        values: [],
-        usedBy: ['olist_dim.dim_region.city_code'],
-        remark: '维表约 300 行',
-      }],
-    };
-    const plan = buildDesignDocProposalPlan({
-      model: input, docPath: 'docs/olist/olist_数仓设计.md', projectName: 'p',
-      ruleValidations: validationsFor(input),
-    });
-    const valueDomain = plan.assets.find(asset => asset.entityType === 'ValueDomain')!;
-    assert.deepEqual(valueDomain.content.payload, {
-      name: 'city_code',
-      label: '城市编码',
-      valueType: 'string',
-      source: '引用表',
-      values: [],
-      sourceTable: 'olist_dim.dim_city',
-      codeColumn: 'city_code',
-      labelColumn: 'city_name',
-      parentColumn: 'province_code',
-      remark: '维表约 300 行',
-    });
-    const patch = plan.assets.find(asset => asset.assetId === 'table:hive/olist_dim/dim_region/city_code')!;
-    assert.deepEqual(patch.relationPatch, { usesValueDomain: 'valuedomain:city_code' });
-  });
-
-  test('清洗/质检无 validationSql 时仍可基于元数据生成回写计划；指标缺 READY 候选拒绝', () => {
-    const input = model([metric()]);
-    input.qualityRules = [{
-      code: 'q01',
-      name: '订单主键唯一',
-      proposedId: 'quality:q01',
-      fields: {
-        meaning: '订单主键唯一', type: 'PRIMARY_KEY_UNIQUE', acceptance: 'abnormal_cnt <= 0',
-        severity: 'P0', handling: 'reject', trigger: 'periodic', params: '{"keyColumns":["order_id"]}', remark: '主键唯一',
-      },
-    }];
-    const ruleValidations = validationsFor(input);
-    delete ruleValidations.cln_a;
-    delete ruleValidations.q01;
-    const plan = buildDesignDocProposalPlan({
-      model: input,
-      docPath: 'docs/olist/olist_数仓设计.md',
-      projectName: 'olist_project',
-      ruleValidations,
-    });
-    const cleaning = plan.assets.find(asset => asset.entityType === 'CleaningRule')!;
-    assert.equal(cleaning.content.payload.ruleCode, 'cln_a');
-    assert.equal(cleaning.content.payload.cleaningVersion, 'v2');
-    assert.equal(cleaning.content.payload.meaning, '金额缺失按 0 填充');
-    const quality = plan.assets.find(asset => asset.entityType === 'QualityRule')!;
-    assert.deepEqual(quality.content.payload.params, { keyColumns: ['order_id'] });
-    assert.equal(quality.content.payload.acceptance, 'abnormal_cnt <= 0');
-
-    const missingMetric = validationsFor(input);
-    delete missingMetric.m01_gmv;
-    assert.throws(() => buildDesignDocProposalPlan({
-      model: input,
-      docPath: 'docs/olist/olist_数仓设计.md',
-      projectName: 'olist_project',
-      ruleValidations: missingMetric,
-    }), /E_SQL_RULE_VALIDATION_REQUIRED/);
   });
 });
 

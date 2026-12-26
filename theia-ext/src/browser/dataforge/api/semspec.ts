@@ -158,27 +158,6 @@ export interface ProjectionResultVO {
   error?: string | null;
 }
 
-export interface VectorIndexStatusVO {
-  modelId?: string | null;
-  ready?: boolean;
-  lastRun?: string | null;
-  currentVersion?: {
-    publishVersion?: number;
-    expectedAssets?: number;
-    searchableVectors?: number;
-    missingVectors?: number;
-    complete?: boolean;
-  } | null;
-  versions?: Array<Record<string, unknown>>;
-  [key: string]: unknown;
-}
-
-export interface LineageSyncResultVO {
-  taskCount: number;
-  edgeCount: number;
-  unmappedDatasets: string[];
-}
-
 const API_BASE_V2 = '/api/semspec';
 const RELEASES_BASE = `${API_BASE_V2}/releases`;
 
@@ -264,13 +243,6 @@ export const semspecApi = {
     });
   },
 
-  async getPublishVersion(publishVersion: number): Promise<ApiResult<PublishVersionVO>> {
-    return resultRequest<PublishVersionVO>(`${RELEASES_BASE}/${publishVersion}`, {
-      method: 'GET',
-      cache: 'no-store'
-    });
-  },
-
   /**
    * 全库发布：把当前工作区固化成不可变发布版。
    *
@@ -286,26 +258,6 @@ export const semspecApi = {
   /** 发布图未就绪或投影失败后，按指定成功发布版重试投影。 */
   async retryProjection(publishVersion: number): Promise<ApiResult<ProjectionResultVO>> {
     return resultRequest<ProjectionResultVO>(`${RELEASES_BASE}/${publishVersion}/projection`, {
-      method: 'POST'
-    });
-  },
-
-  async getVectorIndexStatus(): Promise<ApiResult<VectorIndexStatusVO>> {
-    return resultRequest<VectorIndexStatusVO>(`${API_BASE_V2}/indexes/vectors/status`, {
-      method: 'GET',
-      cache: 'no-store'
-    });
-  },
-
-  async rebuildVectorIndex(publishVersion?: number): Promise<ApiResult<Record<string, unknown>>> {
-    return resultRequest<Record<string, unknown>>(`${API_BASE_V2}/indexes/vectors/rebuild`, {
-      method: 'POST',
-      ...(publishVersion === undefined ? {} : { body: JSON.stringify({ publishVersion }) })
-    });
-  },
-
-  async syncLineage(): Promise<ApiResult<LineageSyncResultVO>> {
-    return resultRequest<LineageSyncResultVO>(`${API_BASE_V2}/lineage/sync`, {
       method: 'POST'
     });
   }
