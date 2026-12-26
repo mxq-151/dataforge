@@ -1,4 +1,4 @@
-.knowledge-base-panel {
+.semantic-management-panel {
   width: 100%;
   height: 100%;
   background-color: #252526;
@@ -8,7 +8,7 @@
   overflow: hidden;
 }
 
-.knowledge-base-panel__header {
+.semantic-management-panel__header {
   padding: 10px 16px;
   display: flex;
   align-items: center;
@@ -17,14 +17,14 @@
   border-bottom: 1px solid #3c3c3c;
 }
 
-.knowledge-base-panel__title {
+.semantic-management-panel__title {
   font-size: 14px;
   font-weight: 600;
   color: #ffffff;
   margin: 0;
 }
 
-.knowledge-base-panel__add-btn {
+.semantic-management-panel__add-btn {
   width: 28px;
   height: 28px;
   border: none;
@@ -38,16 +38,16 @@
   transition: background-color 0.2s;
 }
 
-.knowledge-base-panel__add-btn:hover {
+.semantic-management-panel__add-btn:hover {
   background-color: #1177bb;
 }
 
-.knowledge-base-panel__search {
+.semantic-management-panel__search {
   margin: 12px 16px;
   position: relative;
 }
 
-.knowledge-base-panel__search-icon {
+.semantic-management-panel__search-icon {
   position: absolute;
   left: 10px;
   top: 50%;
@@ -55,7 +55,7 @@
   color: #858585;
 }
 
-.knowledge-base-panel__search-input {
+.semantic-management-panel__search-input {
   width: 100%;
   padding: 6px 10px 6px 32px;
   background-color: #3c3c3c;
@@ -67,21 +67,21 @@
   transition: border-color 0.2s;
 }
 
-.knowledge-base-panel__search-input:focus {
+.semantic-management-panel__search-input:focus {
   border-color: #0e639c;
 }
 
-.knowledge-base-panel__search-input::placeholder {
+.semantic-management-panel__search-input::placeholder {
   color: #858585;
 }
 
-.knowledge-base-panel__content {
+.semantic-management-panel__content {
   flex: 1;
   overflow-y: auto;
   display: flex;
 }
 
-.knowledge-base-panel__tree {
+.semantic-management-panel__tree {
   width: 300px;
   min-width: 220px;
   border-right: 1px solid #3c3c3c;
@@ -91,11 +91,11 @@
   flex-direction: column;
 }
 
-.knowledge-base-panel__type-node {
+.semantic-management-panel__type-node {
   margin-bottom: 2px;
 }
 
-.knowledge-base-panel__node-header {
+.semantic-management-panel__node-header {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -105,41 +105,41 @@
   transition: background-color 0.15s;
 }
 
-.knowledge-base-panel__type-header {
+.semantic-management-panel__type-header {
   font-size: 13px;
   font-weight: 600;
   color: #ffffff;
   border-left: 3px solid transparent;
 }
 
-.knowledge-base-panel__type-header:hover {
+.semantic-management-panel__type-header:hover {
   background-color: #2a2d2e;
   border-left-color: #0e639c;
 }
 
-.knowledge-base-panel__chevron {
+.semantic-management-panel__chevron {
   flex-shrink: 0;
   color: #858585;
   transition: transform 0.15s;
 }
 
-.knowledge-base-panel__icon {
+.semantic-management-panel__icon {
   flex-shrink: 0;
   color: #858585;
 }
 
-.knowledge-base-panel__icon--primary {
+.semantic-management-panel__icon--primary {
   color: #0e639c;
 }
 
-.knowledge-base-panel__node-label {
+.semantic-management-panel__node-label {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.knowledge-base-panel__count {
+.semantic-management-panel__count {
   font-size: 11px;
   color: #858585;
   background-color: #3c3c3c;
@@ -148,7 +148,7 @@
   flex-shrink: 0;
 }
 
-.knowledge-base-panel__children {
+.semantic-management-panel__children {
   animation: slideDown 0.2s ease-out;
 }
 
@@ -163,7 +163,7 @@
   }
 }
 
-.knowledge-base-panel__document {
+.semantic-management-panel__document {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -175,34 +175,34 @@
   position: relative;
 }
 
-.knowledge-base-panel__document:hover {
+.semantic-management-panel__document:hover {
   background-color: #2a2d2e;
 }
 
-.knowledge-base-panel__document--active {
+.semantic-management-panel__document--active {
   background-color: #094771;
   color: #ffffff;
 }
 
-.knowledge-base-panel__document-title {
+.semantic-management-panel__document-title {
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.knowledge-base-panel__document-actions {
+.semantic-management-panel__document-actions {
   opacity: 0;
   transition: opacity 0.15s;
   display: flex;
   gap: 4px;
 }
 
-.knowledge-base-panel__document:hover .knowledge-base-panel__document-actions {
+.semantic-management-panel__document:hover .semantic-management-panel__document-actions {
   opacity: 1;
 }
 
-.knowledge-base-panel__action-btn {
+.semantic-management-panel__action-btn {
   width: 20px;
   height: 20px;
   border: none;
@@ -216,20 +216,20 @@
   transition: background-color 0.15s;
 }
 
-.knowledge-base-panel__action-btn:hover {
+.semantic-management-panel__action-btn:hover {
   background-color: rgba(255, 255, 255, 0.1);
 }
 
-.knowledge-base-panel__action-btn--danger {
+.semantic-management-panel__action-btn--danger {
   color: #f44336;
 }
 
-.knowledge-base-panel__action-btn--danger:hover {
+.semantic-management-panel__action-btn--danger:hover {
   background-color: rgba(244, 67, 54, 0.15);
   color: #ff5252;
 }
 
-.knowledge-base-panel__detail {
+.semantic-management-panel__detail {
   flex: 1;
   display: flex;
   flex-direction: column;
@@ -237,19 +237,19 @@
   background-color: #1e1e1e;
 }
 
-.knowledge-base-panel__detail-header {
+.semantic-management-panel__detail-header {
   padding: 16px 20px;
   border-bottom: 1px solid #3c3c3c;
 }
 
-.knowledge-base-panel__detail-header-top {
+.semantic-management-panel__detail-header-top {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   margin-bottom: 8px;
 }
 
-.knowledge-base-panel__detail-header h3 {
+.semantic-management-panel__detail-header h3 {
   font-size: 16px;
   font-weight: 600;
   color: #ffffff;
@@ -257,14 +257,14 @@
   flex: 1;
 }
 
-.knowledge-base-panel__detail-toolbar {
+.semantic-management-panel__detail-toolbar {
   display: flex;
   gap: 6px;
   margin-left: 16px;
   flex-shrink: 0;
 }
 
-.knowledge-base-panel__toolbar-btn {
+.semantic-management-panel__toolbar-btn {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -279,45 +279,45 @@
   white-space: nowrap;
 }
 
-.knowledge-base-panel__toolbar-btn:hover {
+.semantic-management-panel__toolbar-btn:hover {
   background-color: #3c3c3c;
   color: #ffffff;
   border-color: #0e639c;
 }
 
-.knowledge-base-panel__toolbar-btn--active {
+.semantic-management-panel__toolbar-btn--active {
   background-color: #0e639c;
   color: white;
   border-color: #0e639c;
 }
 
-.knowledge-base-panel__toolbar-btn--active:hover {
+.semantic-management-panel__toolbar-btn--active:hover {
   background-color: #1177bb;
   border-color: #1177bb;
 }
 
-.knowledge-base-panel__toolbar-btn--save {
+.semantic-management-panel__toolbar-btn--save {
   background-color: #0e639c;
   color: white;
   border-color: #0e639c;
 }
 
-.knowledge-base-panel__toolbar-btn--save:hover {
+.semantic-management-panel__toolbar-btn--save:hover {
   background-color: #1177bb;
   border-color: #1177bb;
 }
 
-.knowledge-base-panel__toolbar-btn--cancel:hover {
+.semantic-management-panel__toolbar-btn--cancel:hover {
   background-color: rgba(244, 67, 54, 0.1);
   color: #f44336;
   border-color: #f44336;
 }
 
-.knowledge-base-panel__toolbar-btn span {
+.semantic-management-panel__toolbar-btn span {
   font-size: 12px;
 }
 
-.knowledge-base-panel__detail-meta {
+.semantic-management-panel__detail-meta {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -326,7 +326,7 @@
   flex-wrap: wrap;
 }
 
-.knowledge-base-panel__badge {
+.semantic-management-panel__badge {
   background-color: #3c3c3c;
   color: #cccccc;
   padding: 2px 8px;
@@ -334,24 +334,24 @@
   font-size: 11px;
 }
 
-.knowledge-base-panel__badge--primary {
+.semantic-management-panel__badge--primary {
   background-color: #0e639c;
   color: white;
 }
 
-.knowledge-base-panel__detail-content {
+.semantic-management-panel__detail-content {
   padding: 20px;
   flex: 1;
   overflow-y: auto;
 }
 
-.knowledge-base-panel__detail-content p {
+.semantic-management-panel__detail-content p {
   line-height: 1.6;
   color: #cccccc;
   font-size: 14px;
 }
 
-.knowledge-base-panel__content-editor {
+.semantic-management-panel__content-editor {
   width: 100%;
   min-height: calc(100vh - 250px);
   padding: 20px;
@@ -366,16 +366,16 @@
   outline: none;
 }
 
-.knowledge-base-panel__content-editor:focus {
+.semantic-management-panel__content-editor:focus {
   border-color: #1177bb;
   box-shadow: 0 0 0 2px rgba(14, 99, 156, 0.2);
 }
 
-.knowledge-base-panel__content-editor::placeholder {
+.semantic-management-panel__content-editor::placeholder {
   color: #858585;
 }
 
-.knowledge-base-panel__source-view {
+.semantic-management-panel__source-view {
   margin: 0;
   padding: 16px;
   background-color: #1e1e1e;
@@ -390,13 +390,13 @@
   overflow-x: auto;
 }
 
-.knowledge-base-panel__markdown-preview {
+.semantic-management-panel__markdown-preview {
   color: #cccccc;
   font-size: 14px;
   line-height: 1.7;
 }
 
-.knowledge-base-panel__markdown-preview h1 {
+.semantic-management-panel__markdown-preview h1 {
   font-size: 24px;
   font-weight: 700;
   color: #ffffff;
@@ -405,11 +405,11 @@
   border-bottom: 1px solid #3c3c3c;
 }
 
-.knowledge-base-panel__markdown-preview h1:first-child {
+.semantic-management-panel__markdown-preview h1:first-child {
   margin-top: 0;
 }
 
-.knowledge-base-panel__markdown-preview h2 {
+.semantic-management-panel__markdown-preview h2 {
   font-size: 20px;
   font-weight: 600;
   color: #ffffff;
@@ -418,50 +418,50 @@
   border-bottom: 1px solid #3c3c3c;
 }
 
-.knowledge-base-panel__markdown-preview h3 {
+.semantic-management-panel__markdown-preview h3 {
   font-size: 16px;
   font-weight: 600;
   color: #ffffff;
   margin: 16px 0 8px 0;
 }
 
-.knowledge-base-panel__markdown-preview h4 {
+.semantic-management-panel__markdown-preview h4 {
   font-size: 14px;
   font-weight: 600;
   color: #ffffff;
   margin: 14px 0 6px 0;
 }
 
-.knowledge-base-panel__markdown-preview h5,
-.knowledge-base-panel__markdown-preview h6 {
+.semantic-management-panel__markdown-preview h5,
+.semantic-management-panel__markdown-preview h6 {
   font-size: 13px;
   font-weight: 600;
   color: #cccccc;
   margin: 12px 0 6px 0;
 }
 
-.knowledge-base-panel__markdown-preview p {
+.semantic-management-panel__markdown-preview p {
   margin: 0 0 12px 0;
   line-height: 1.7;
 }
 
-.knowledge-base-panel__markdown-preview ul,
-.knowledge-base-panel__markdown-preview ol {
+.semantic-management-panel__markdown-preview ul,
+.semantic-management-panel__markdown-preview ol {
   margin: 0 0 12px 0;
   padding-left: 24px;
 }
 
-.knowledge-base-panel__markdown-preview li {
+.semantic-management-panel__markdown-preview li {
   margin-bottom: 4px;
   line-height: 1.6;
 }
 
-.knowledge-base-panel__markdown-preview li > ul,
-.knowledge-base-panel__markdown-preview li > ol {
+.semantic-management-panel__markdown-preview li > ul,
+.semantic-management-panel__markdown-preview li > ol {
   margin-bottom: 0;
 }
 
-.knowledge-base-panel__markdown-preview blockquote {
+.semantic-management-panel__markdown-preview blockquote {
   margin: 0 0 12px 0;
   padding: 8px 16px;
   border-left: 4px solid #0e639c;
@@ -469,11 +469,11 @@
   color: #b0b0b0;
 }
 
-.knowledge-base-panel__markdown-preview blockquote p {
+.semantic-management-panel__markdown-preview blockquote p {
   margin: 0;
 }
 
-.knowledge-base-panel__markdown-preview code {
+.semantic-management-panel__markdown-preview code {
   background-color: #3c3c3c;
   color: #e06c75;
   padding: 2px 6px;
@@ -482,7 +482,7 @@
   font-family: 'Menlo', 'Monaco', 'Courier New', monospace;
 }
 
-.knowledge-base-panel__markdown-preview pre {
+.semantic-management-panel__markdown-preview pre {
   margin: 0 0 12px 0;
   padding: 16px;
   background-color: #1e1e1e;
@@ -491,7 +491,7 @@
   overflow-x: auto;
 }
 
-.knowledge-base-panel__markdown-preview pre code {
+.semantic-management-panel__markdown-preview pre code {
   background-color: transparent;
   color: #cccccc;
   padding: 0;
@@ -499,76 +499,76 @@
   line-height: 1.5;
 }
 
-.knowledge-base-panel__markdown-preview table {
+.semantic-management-panel__markdown-preview table {
   width: 100%;
   border-collapse: collapse;
   margin: 0 0 12px 0;
 }
 
-.knowledge-base-panel__markdown-preview th,
-.knowledge-base-panel__markdown-preview td {
+.semantic-management-panel__markdown-preview th,
+.semantic-management-panel__markdown-preview td {
   padding: 8px 12px;
   border: 1px solid #3c3c3c;
   text-align: left;
 }
 
-.knowledge-base-panel__markdown-preview th {
+.semantic-management-panel__markdown-preview th {
   background-color: #2a2d2e;
   font-weight: 600;
   color: #ffffff;
 }
 
-.knowledge-base-panel__markdown-preview tr:nth-child(even) {
+.semantic-management-panel__markdown-preview tr:nth-child(even) {
   background-color: #252526;
 }
 
-.knowledge-base-panel__markdown-preview a {
+.semantic-management-panel__markdown-preview a {
   color: #4fc1ff;
   text-decoration: none;
 }
 
-.knowledge-base-panel__markdown-preview a:hover {
+.semantic-management-panel__markdown-preview a:hover {
   text-decoration: underline;
 }
 
-.knowledge-base-panel__markdown-preview hr {
+.semantic-management-panel__markdown-preview hr {
   border: none;
   border-top: 1px solid #3c3c3c;
   margin: 16px 0;
 }
 
-.knowledge-base-panel__markdown-preview img {
+.semantic-management-panel__markdown-preview img {
   max-width: 100%;
   border-radius: 4px;
 }
 
-.knowledge-base-panel__markdown-preview strong {
+.semantic-management-panel__markdown-preview strong {
   color: #ffffff;
   font-weight: 600;
 }
 
-.knowledge-base-panel__markdown-preview em {
+.semantic-management-panel__markdown-preview em {
   color: #b0b0b0;
 }
 
-.knowledge-base-panel__markdown-preview del {
+.semantic-management-panel__markdown-preview del {
   color: #858585;
 }
 
-.knowledge-base-panel__markdown-preview input[type="checkbox"] {
+.semantic-management-panel__markdown-preview input[type="checkbox"] {
   margin-right: 6px;
   accent-color: #0e639c;
 }
 
-.knowledge-base-panel__loading,
-.knowledge-base-panel__empty {
+.semantic-management-panel__loading,
+.semantic-management-panel__empty {
   padding: 40px 16px;
   text-align: center;
   font-size: 13px;
   color: #858585;
 }
 
-.knowledge-base-panel__footer-info {
+.semantic-management-panel__footer-info {
   padding: 12px 16px;
   text-align: center;
   font-size: 11px;
@@ -577,20 +577,20 @@
   margin-top: auto;
 }
 
-.knowledge-base-panel__detail-description {
+.semantic-management-panel__detail-description {
   padding: 12px 20px;
   background-color: #252526;
   border-bottom: 1px solid #3c3c3c;
 }
 
-.knowledge-base-panel__detail-description p {
+.semantic-management-panel__detail-description p {
   margin: 0;
   font-size: 13px;
   color: #858585;
   line-height: 1.5;
 }
 
-.knowledge-base-panel__confirm-backdrop {
+.semantic-management-panel__confirm-backdrop {
   position: fixed;
   top: 0;
   left: 0;
@@ -613,7 +613,7 @@
   }
 }
 
-.knowledge-base-panel__confirm-dialog {
+.semantic-management-panel__confirm-dialog {
   background-color: #2d2d2d;
   border-radius: 8px;
   padding: 32px;
@@ -634,13 +634,13 @@
   }
 }
 
-.knowledge-base-panel__confirm-icon {
+.semantic-management-panel__confirm-icon {
   text-align: center;
   margin-bottom: 16px;
   color: #f44336;
 }
 
-.knowledge-base-panel__confirm-title {
+.semantic-management-panel__confirm-title {
   font-size: 18px;
   font-weight: 600;
   color: #ffffff;
@@ -648,7 +648,7 @@
   text-align: center;
 }
 
-.knowledge-base-panel__confirm-message {
+.semantic-management-panel__confirm-message {
   font-size: 14px;
   color: #cccccc;
   line-height: 1.5;
@@ -656,13 +656,13 @@
   text-align: center;
 }
 
-.knowledge-base-panel__confirm-actions {
+.semantic-management-panel__confirm-actions {
   display: flex;
   gap: 12px;
   justify-content: center;
 }
 
-.knowledge-base-panel__confirm-btn {
+.semantic-management-panel__confirm-btn {
   padding: 8px 24px;
   border: none;
   border-radius: 4px;
@@ -673,28 +673,28 @@
   min-width: 100px;
 }
 
-.knowledge-base-panel__confirm-btn--cancel {
+.semantic-management-panel__confirm-btn--cancel {
   background-color: #3c3c3c;
   color: #cccccc;
 }
 
-.knowledge-base-panel__confirm-btn--cancel:hover {
+.semantic-management-panel__confirm-btn--cancel:hover {
   background-color: #4c4c4c;
   color: #ffffff;
 }
 
-.knowledge-base-panel__confirm-btn--danger {
+.semantic-management-panel__confirm-btn--danger {
   background-color: #f44336;
   color: white;
 }
 
-.knowledge-base-panel__confirm-btn--danger:hover {
+.semantic-management-panel__confirm-btn--danger:hover {
   background-color: #d32f2f;
 }
 
 /* ---------- 顶栏 Tab 切换（业务术语 / 业务域 / 业务语义规约 / 规范词表 / 形状约束 / 发布历史，横向排列） ---------- */
 
-.knowledge-base-panel__tabs {
+.semantic-management-panel__tabs {
   display: flex;
   flex: 1;
   flex-direction: row;
@@ -704,7 +704,7 @@
   gap: 4px;
 }
 
-.knowledge-base-panel__tab {
+.semantic-management-panel__tab {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -718,21 +718,21 @@
   transition: background-color 0.15s, color 0.15s;
 }
 
-.knowledge-base-panel__tab:hover {
+.semantic-management-panel__tab:hover {
   background-color: #3c3c3c;
   color: #ffffff;
 }
 
-.knowledge-base-panel__tab--active {
+.semantic-management-panel__tab--active {
   background-color: #0e639c;
   color: #ffffff;
 }
 
 /* 语义规约面板占满 header 之下的剩余空间（数据资产/发布历史/术语词典/SQL 校验等同构读面） */
-.knowledge-base-panel > .semspec-panel,
-.knowledge-base-panel > .publish-history,
-.knowledge-base-panel > .lexicon-tab,
-.knowledge-base-panel > .sql-validation-tab {
+.semantic-management-panel > .semspec-panel,
+.semantic-management-panel > .publish-history,
+.semantic-management-panel > .lexicon-tab,
+.semantic-management-panel > .sql-validation-tab {
   flex: 1;
   height: auto;
   min-height: 0;

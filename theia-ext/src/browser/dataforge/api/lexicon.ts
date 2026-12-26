@@ -3,7 +3,7 @@
  *
  * 后端契约（LexiconController）：
  * - 按业务域管理，资产 ID 统一为 `lexicon:<businessDomain>`；`common` 为默认域，
- *   且仅 `common` 域词典参与问数检索（路径2），其余业务域用于知识库沉淀；
+ *   且仅 `common` 域词典参与问数检索（路径2），其余业务域用于语义管理沉淀；
  * - 管理面统一返回 `Result<T>`（`{ code, message, data, meta? }`）；
  * - `domains` / meta / head / versions / published 为只读；
  * - draft/validate（试校验，不落库）、draft（PUT 整份文档 + expectedContentHash CAS）、

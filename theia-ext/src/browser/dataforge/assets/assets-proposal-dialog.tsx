@@ -38,7 +38,7 @@ export const AssetsProposalDialog: React.FC<AssetsProposalDialogProps> = ({ prev
           </div>
           <div className="df-fs-dialog__hint">batchId：<code>{preview.batchId}</code></div>
           <div className="df-fs-dialog__warning">
-            仅写入待审批草稿与删除墓碑；请在「知识库 → 资产审批」中人工处理，系统不会自动审批或全局发布。
+            仅写入待审批草稿与删除墓碑；请在「语义管理 → 资产审批」中人工处理，系统不会自动审批或全局发布。
           </div>
           {error && <div className="df-form__error" style={{ whiteSpace: 'pre-wrap' }}>{error}</div>}
         </div>

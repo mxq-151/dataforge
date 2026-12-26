@@ -1,9 +1,9 @@
 /**
- * 知识库「术语词典」页签：问数语义词典（/api/semspec/lexicon/**）可视化管理。
+ * 语义管理「术语词典」页签：问数语义词典（/api/semspec/lexicon/**）可视化管理。
  *
  * 页面结构（对应后端两张表模型）：
  * - 业务域栏：选择已创建业务域或输入编码创建字典（ID = lexicon:<businessDomain>）；
- *   仅 common 域参与问数检索，其余业务域用于知识库沉淀；
+ *   仅 common 域参与问数检索，其余业务域用于语义管理沉淀；
  * - 顶部状态栏：当前头版本、业务域、状态、内容指纹、更新人/时间、发布状态，
  *   以及校验 / 保存草稿（已审批或已发布时为创建新草稿）/ 审批 / 版本历史 / 去发布 / 刷新；
  * - 同义词表：标准词/分组名 + 同义词标签列表，支持过滤定位、新增/删除、上下移动（数组顺序即优先级）；
@@ -58,7 +58,7 @@ import {
 import './LexiconManagementTab.css';
 
 interface LexiconManagementTabProps {
-  /** 跳转到发布中心（知识库「发布历史」页签）。 */
+  /** 跳转到发布中心（语义管理「发布历史」页签）。 */
   onOpenPublish?: () => void;
   /** 未保存变更状态上报，供父级切换页签前确认。 */
   onDirtyChange?: (dirty: boolean) => void;
@@ -1043,7 +1043,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
           value={activeDomain}
           disabled={busy}
           aria-label="业务域"
-          title="选择业务域（common 参与问数检索，其余业务域用于知识库沉淀）"
+          title="选择业务域（common 参与问数检索，其余业务域用于语义管理沉淀）"
           onChange={event => {
             if (!handleSwitchDomain(event.target.value)) {
               event.target.value = activeDomain;
@@ -1138,7 +1138,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
             </div>
           )}
           <div className="lex-create-dialog__hint">
-            仅 common 域参与问数检索，其他业务域用于知识库沉淀；编码不能包含冒号、斜杠或空白，最长 64 个字符。
+            仅 common 域参与问数检索，其他业务域用于语义管理沉淀；编码不能包含冒号、斜杠或空白，最长 64 个字符。
           </div>
         </div>
         <div className="lex-create-dialog__footer">
@@ -1219,7 +1219,7 @@ const LexiconManagementTab: React.FC<LexiconManagementTabProps> = ({ onOpenPubli
             术语词典按业务域管理（资产 ID = lexicon:{activeDomain}）。
             {activeDomain === DEFAULT_LEXICON_DOMAIN
               ? ' common 域词典用于问数检索的同义词扩展、问题兜底拆词与业务词提示；'
-              : ' 该业务域词典用于知识库沉淀，不参与问数检索；'}
+              : ' 该业务域词典用于语义管理沉淀，不参与问数检索；'}
             可从内置默认配置创建首份草稿，或在上方输入业务域编码创建空白字典。
           </div>
           {meta && (

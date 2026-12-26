@@ -8,12 +8,12 @@
  *   （table:{cluster}/{db}/{table}/{column} → 父段）本地分组内联到表详情——新读面
  *   不再提供按 assetId 的单表详情，字段内联由前端拼装；
  * - 发布状态：GET /api/semspec/releases/current 展示当前发布版（只读）；
- *   发布动作已移至知识库「发布历史」页签，本面板不再提供发布入口。
+ *   发布动作已移至语义管理「发布历史」页签，本面板不再提供发布入口。
  *
  * 2026-12 起旧 /api/semspec/assets 清单/详情读面已下线，本面板整体切换到
  * /releases/assets 偏移分页读面（collectPublishedAssets 累加，超页数上限显式提示）。
  *
- * 样式与知识库模块共用 SemspecPanel.css（同一套 .semspec-panel 视觉）。
+ * 样式与语义管理模块共用 SemspecPanel.css（同一套 .semspec-panel 视觉）。
  */
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
@@ -381,7 +381,7 @@ const SemspecPanel: React.FC = () => {
         ) : (
           <span
             className="semspec-panel__release-item semspec-panel__release-item--missing"
-            title="还没有任何成功发布版本：到知识库「发布历史」页签点「发布语义规约」固化当前工作区，智能体才读得到"
+            title="还没有任何成功发布版本：到语义管理「发布历史」页签点「发布语义规约」固化当前工作区，智能体才读得到"
           >
             <Activity size={12} />
             未发布：智能体读不到资产

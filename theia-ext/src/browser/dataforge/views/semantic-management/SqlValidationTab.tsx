@@ -1,5 +1,5 @@
 /**
- * 知识库「SQL 校验」页签：输入 SQL 并选择数据源，调用 semspec 的
+ * 语义管理「SQL 校验」页签：输入 SQL 并选择数据源，调用 semspec 的
  * POST /api/semspec/sql/validate 接口，判断 SQL 是否通过校验。
  *
  * 规则唯一实现方在后端，本页只消费校验结果：

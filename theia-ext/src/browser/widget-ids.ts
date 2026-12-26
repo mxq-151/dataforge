@@ -25,7 +25,7 @@ export const SIDE_ENTRIES: SideEntry[] = [
   { id: CHAT_WIDGET_ID, label: '开发助手', icon: 'comment-discussion' },
   { id: 'dataforge.widget.data-explore', label: '数据探索', icon: 'database' },
   { id: 'dataforge.widget.integration', label: '数据集成', icon: 'plug' },
-  { id: 'dataforge.widget.knowledge', label: '知识库', icon: 'book' },
+  { id: 'dataforge.widget.semantic-management', label: '语义管理', icon: 'book' },
   { id: 'dataforge.widget.files', label: '文件浏览器', icon: 'files' },
   { id: 'dataforge.widget.schedule', label: '调度管理', icon: 'calendar' },
   { id: 'dataforge.widget.lineage', label: '数据血缘', icon: 'git-branch' },

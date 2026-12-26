@@ -13,7 +13,7 @@ import {
   lexiconContentSignature,
   parseViolationTarget,
   violationsForIndex
-} from '../src/browser/dataforge/views/knowledge-base/lexiconModel';
+} from '../src/browser/dataforge/views/semantic-management/lexiconModel';
 import type { LexiconContent, LexiconViolation } from '../src/browser/dataforge/api/lexicon';
 
 const contentOf = (patch: Partial<LexiconContent> = {}): LexiconContent => ({

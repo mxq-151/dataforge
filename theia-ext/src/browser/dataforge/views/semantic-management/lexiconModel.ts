@@ -309,7 +309,7 @@ export function hasErrorViolations(violations: LexiconViolation[]): boolean {
   return violations.some(violation => violation.severity === 'error');
 }
 
-/** 后端 LocalDateTime → yyyy-MM-dd HH:mm:ss（展示口径与知识库其他页签一致）。 */
+/** 后端 LocalDateTime → yyyy-MM-dd HH:mm:ss（展示口径与语义管理其他页签一致）。 */
 export function formatLexiconTime(value?: string | null): string {
   if (!value) {
     return '—';

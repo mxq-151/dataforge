@@ -19,7 +19,7 @@ import type { WorkspaceService } from './workspace-service';
 
 /** 旧版本会把模块 screen 直接放进主区 dock；启动时清理这些遗留 widget */
 const LEGACY_MODULE_SCREEN_IDS = [
-  'dataforge.widget.knowledge.view',
+  'dataforge.widget.semantic-management.view',
   'dataforge.widget.system.view',
   'dataforge.widget.integration.view',
   'dataforge.widget.lineage.view',

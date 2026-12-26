@@ -1358,7 +1358,7 @@ export const FileBrowserView: React.FC<FileBrowserViewProps> = ({
               <div>将当前设计文档及其语料快照上传到后端，解析并生成语义规约资产草稿。</div>
               <div className="df-fs-dialog__hint">batchId：<code>{dialog.preview.batchId}</code></div>
               <div className="df-fs-dialog__hint">
-                写入后仅生成草稿，需在「知识库 → 资产审批」中人工审批，不会自动发布。
+                写入后仅生成草稿，需在「语义管理 → 资产审批」中人工审批，不会自动发布。
               </div>
             </div>
           }

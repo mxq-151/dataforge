@@ -102,7 +102,7 @@ export class AssetsProposalService {
         written: 0,
         deleted: 0,
         message: `语料快照 ${uploaded.data?.snapshotId ?? ''} 已上传，后端已解析语料并生成语义规约资产草稿；`
-          + '请到「知识库 → 资产审批」审批后执行全局发布。',
+          + '请到「语义管理 → 资产审批」审批后执行全局发布。',
       };
     } catch (error) {
       return { ok: false, error: `语料上传/语义规约解析失败，未写入语义规约：${asMessage(error)}` };

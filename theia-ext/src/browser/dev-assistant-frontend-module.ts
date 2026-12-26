@@ -13,7 +13,7 @@ import { ProjectListWidget } from './project-list-widget';
 import { ChatWidget } from './chat-widget';
 import { FileBrowserWidget } from './file-browser-widget';
 import { OutputWidget } from './output-widget';
-import { KnowledgeBaseWidget } from './knowledge-base-widget';
+import { SemanticManagementWidget } from './semantic-management-widget';
 import { SystemManagementWidget } from './system-management-widget';
 import { DataIntegrationWidget } from './data-integration-widget';
 import { DataLineageWidget } from './data-lineage-widget';
@@ -90,12 +90,12 @@ export default new ContainerModule(bind => {
     }))
     .inSingletonScope();
 
-  // 知识库：真实 dataforge 模块（views/knowledge-base）直接挂到主区
-  bind(KnowledgeBaseWidget).toSelf();
+  // 语义管理：真实 dataforge 模块（views/semantic-management）直接挂到主区
+  bind(SemanticManagementWidget).toSelf();
   bind(WidgetFactory)
     .toDynamicValue(ctx => ({
-      id: KnowledgeBaseWidget.ID,
-      createWidget: () => ctx.container.get(KnowledgeBaseWidget)
+      id: SemanticManagementWidget.ID,
+      createWidget: () => ctx.container.get(SemanticManagementWidget)
     }))
     .inSingletonScope();
 
@@ -174,8 +174,8 @@ export default new ContainerModule(bind => {
 
   // 其余一级入口：每一个都是一等模块单元。
   // - 左栏只放入口（ModuleLauncherWidget），点击后把对应模块挂到主区；
-  // - 真实模块（知识库/指标管理）复用已有 widget；
-  // - 其余入口注册一个主区占位 screen（<id>.view），与知识库/指标管理走同一套路由。
+  // - 真实模块（语义管理/指标管理）复用已有 widget；
+  // - 其余入口注册一个主区占位 screen（<id>.view），与语义管理/指标管理走同一套路由。
   for (const entry of SIDE_ENTRIES.slice(1)) {
     bind(WidgetFactory)
       .toDynamicValue(ctx => ({
@@ -185,7 +185,7 @@ export default new ContainerModule(bind => {
       .inSingletonScope();
 
     if (
-      entry.id === 'dataforge.widget.knowledge' ||
+      entry.id === 'dataforge.widget.semantic-management' ||
       entry.id === 'dataforge.widget.system' ||
       entry.id === 'dataforge.widget.integration' ||
       entry.id === 'dataforge.widget.lineage' ||

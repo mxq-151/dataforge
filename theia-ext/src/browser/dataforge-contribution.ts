@@ -58,7 +58,7 @@ const DATAFORGE_LOGO_MENU: MenuPath = ['dataforge/logo'];
 const PLACEHOLDER_DESCRIPTIONS: Record<string, string> = {
   'dataforge.widget.data-explore': '基于自然语言的数据探索与取数（演示未接入）。',
   'dataforge.widget.integration': '数据集成任务的编排与运行监控（演示未接入）。',
-  'dataforge.widget.knowledge': '项目文档与规范知识库检索（演示未接入）。',
+  'dataforge.widget.semantic-management': '术语词典与语义发布管理（演示未接入）。',
   'dataforge.widget.files': '跨项目的文件浏览入口（演示未接入）。',
   'dataforge.widget.schedule': '调度任务的提交、回滚与诊断（演示未接入）。',
   'dataforge.widget.lineage': '表级 / 字段级血缘图谱（演示未接入）。',
@@ -215,7 +215,7 @@ export class DataforgeContribution implements FrontendApplicationContribution, C
     [CHAT_WIDGET_ID]: 'dev_assist',
     'dataforge.widget.data-explore': 'data_explore',
     'dataforge.widget.integration': 'data_integration',
-    'dataforge.widget.knowledge': 'knowledge_base',
+    'dataforge.widget.semantic-management': 'semantic_management',
     'dataforge.widget.files': 'file_browser',
     'dataforge.widget.schedule': 'schedule_management',
     'dataforge.widget.lineage': 'data_lineage',

@@ -6,7 +6,7 @@ export interface Message {
 }
 
 // 对话视图类型请直接从 ./agent-backend 或 ./agent-view 引入；
-// 本文件保留指标/知识库等模块使用的通用类型，避免形成循环依赖。
+// 本文件保留指标/语义管理等模块使用的通用类型，避免形成循环依赖。
 
 export interface FileNode {
   id: string;
@@ -21,7 +21,7 @@ export type ActiveTab =
   | 'dataExplore'
   | 'indicatorManagement'
   | 'dataIntegration'
-  | 'knowledgeBase'
+  | 'semanticManagement'
   | 'fileBrowser'
   | 'scheduleManagement'
   | 'dataLineage'
@@ -42,7 +42,7 @@ export const MENU_CODE_MAP: Record<string, string> = {
   dataExplore: 'data_explore',
   indicatorManagement: 'indicator_management',
   dataIntegration: 'data_integration',
-  knowledgeBase: 'knowledge_base',
+  semanticManagement: 'semantic_management',
   fileBrowser: 'file_browser',
   scheduleManagement: 'schedule_management',
   dataLineage: 'data_lineage',

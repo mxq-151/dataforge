@@ -4,23 +4,23 @@ import PublishHistoryTab from './PublishHistoryTab';
 import AssetApprovalTab from './AssetApprovalTab';
 import LexiconManagementTab from './LexiconManagementTab';
 import SqlValidationTab from './SqlValidationTab';
-import './KnowledgeBasePanel.css';
+import './SemanticManagementPanel.css';
 
-/** 知识库页签：术语词典 / 资产审批 / 发布历史 / SQL 校验，横向排列在标题右侧。 */
-type KnowledgeTab = 'lexicon' | 'approvals' | 'publish' | 'sql';
+/** 语义管理页签：术语词典 / 资产审批 / 发布历史 / SQL 校验，横向排列在标题右侧。 */
+type SemanticManagementTab = 'lexicon' | 'approvals' | 'publish' | 'sql';
 
-const TABS: Array<{ key: KnowledgeTab; label: string; icon: React.ReactNode }> = [
+const TABS: Array<{ key: SemanticManagementTab; label: string; icon: React.ReactNode }> = [
   { key: 'lexicon', label: '术语词典', icon: <BookOpen size={14} /> },
   { key: 'approvals', label: '资产审批', icon: <ClipboardCheck size={14} /> },
   { key: 'publish', label: '发布历史', icon: <History size={14} /> },
   { key: 'sql', label: 'SQL 校验', icon: <ShieldCheck size={14} /> }
 ];
 
-const KnowledgeBasePanel: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<KnowledgeTab>('lexicon');
+const SemanticManagementPanel: React.FC = () => {
+  const [activeTab, setActiveTab] = useState<SemanticManagementTab>('lexicon');
   const [lexiconDirty, setLexiconDirty] = useState(false);
 
-  const switchTab = (key: KnowledgeTab): void => {
+  const switchTab = (key: SemanticManagementTab): void => {
     if (key === activeTab) {
       return;
     }
@@ -35,16 +35,16 @@ const KnowledgeBasePanel: React.FC = () => {
   };
 
   return (
-    <div className="knowledge-base-panel">
-      <div className="knowledge-base-panel__header">
-        <h2 className="knowledge-base-panel__title">知识库</h2>
-        <div className="knowledge-base-panel__tabs" role="tablist">
+    <div className="semantic-management-panel">
+      <div className="semantic-management-panel__header">
+        <h2 className="semantic-management-panel__title">语义管理</h2>
+        <div className="semantic-management-panel__tabs" role="tablist">
           {TABS.map(tab => (
             <button
               key={tab.key}
               role="tab"
               aria-selected={activeTab === tab.key}
-              className={`knowledge-base-panel__tab ${activeTab === tab.key ? 'knowledge-base-panel__tab--active' : ''}`}
+              className={`semantic-management-panel__tab ${activeTab === tab.key ? 'semantic-management-panel__tab--active' : ''}`}
               onClick={() => switchTab(tab.key)}
             >
               {tab.icon}
@@ -67,4 +67,4 @@ const KnowledgeBasePanel: React.FC = () => {
   );
 };
 
-export default KnowledgeBasePanel;
+export default SemanticManagementPanel;

@@ -23,7 +23,7 @@ import {
   resolveDomainsFor,
   RESOURCE_TYPES,
   summarizePayload
-} from '../src/browser/dataforge/views/knowledge-base/publishHistoryModel';
+} from '../src/browser/dataforge/views/semantic-management/publishHistoryModel';
 
 /** 新读面 /publish/assets 行构造（payload 为 {payload,relations} 包裹或裸属性包）。 */
 const publishedRow = (
